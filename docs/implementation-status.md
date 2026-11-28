@@ -1,5 +1,9 @@
 # 実装状況
 
+## 2026-11-29 Hy4 の n-gram 表を hard-link して登録・失敗した取得を画面に出す
+- `maya_s._link_tables_here`: Hy4 の L・M・S を取得したとき、XS のフォルダの共通の表をそのサイズのフォルダへ hard-link（取得先の中だけ・上書きしない・別のディスクは断る）。
+- `DownloadsPanel`: 直近 24 時間に失敗した取得・登録を理由つきで出す（`data-model-download-failed`・閉じたものは端末で覚える）。
+- 試験: `test_hy4_l_hard_links_the_shared_table_from_the_xs_folder`・E2E「失敗した取得を理由と一緒に出す（320px）」。
 ## 2026-11-29 自動の入力は、送る前に tmux のコピーモードを抜ける
 - ペインがコピーモードだと、送ったキーをコピーモードが受け取り CLI に届かない（自動再開の Enter が毎分空振りした）。`manager._leave_copy_mode` を `inject_input`・`press_enter` の前に。使い捨ての tmux で、抜けてから届くことを確かめた。
 ## 2026-11-29 自動再開: Claude の「Resume this conversation?」の確認では Enter だけを送る

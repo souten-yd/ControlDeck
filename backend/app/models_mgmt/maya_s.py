@@ -1215,6 +1215,38 @@ def register(setup_id: str, folder: str, *, context: int = 65536, gpu_index: int
     return _register(setup_id, folder, context=context, gpu_index=gpu_index)
 
 
+def _link_tables_here(tables: list[dict], model_dir: Path) -> bool:
+    """目録の表（present・path が別のサイズのフォルダ）を model_dir へ hard-link する。全部置けたら True。
+
+    同じ repo の取得先の中（model_dir の親）だけ・symlink は辿らない・既に在る名前は上書きしない・
+    別のディスク（hard-link できない）なら置かずに False（写すと 60GB を超えるので写さない）。"""
+    try:
+        root = model_dir.parent.resolve(strict=True)
+        model_real = model_dir.resolve(strict=True)
+    except OSError:
+        return False
+    for f in tables:
+        name = Path(str(f.get("name") or "")).name
+        source = Path(str(f.get("path") or ""))
+        if not (f.get("present") and name and source.name == name):
+            return False
+        target = model_real / name
+        if target.is_file() and not target.is_symlink():
+            continue
+        try:
+            if source.is_symlink() or not source.is_file():
+                return False
+            real = source.resolve(strict=True)
+            if root not in real.parents or target.exists() or target.is_symlink():
+                return False
+            os.link(real, target)
+        except OSError:
+            logger.warning("Hy4 の n-gram 表を %s へ hard-link できませんでした", model_real)
+            return False
+        logger.info("Hy4 の n-gram 表 %s を %s へ hard-link しました", name, model_real)
+    return True
+
+
 def _register(setup_id: str, folder: str, *, context: int = 65536, gpu_index: int = 0,
               port: int | None = None, keep: dict | None = None) -> dict:
     """The work of register(), without the lock (download and refresh call it while holding it).
@@ -1268,6 +1300,11 @@ def _register(setup_id: str, folder: str, *, context: int = 65536, gpu_index: in
                                 or (model_dir / str(f.get("name") or "")).is_file() for f in tables)
         linked = tables and all(f.get("present") for f in tables) \
             and any(r.get("family") == "hy4" for r in _registry())
+        if tables and not (in_dir or linked):
+            # 取得で XS のフォルダに表が在るなら、このサイズのフォルダへ hard-link する（Maya 本体の setup と同じ置き方・
+            # 同じディスクなので容量は増えない）。2026-11-29: L だけを「ダウンロードして登録」すると、表は XS のフォルダに
+            # 取れたのに、ここで断って登録できなかった（利用者「Hy4 が登録されたと出るが一覧に出ない」）。
+            in_dir = _link_tables_here(tables, model_dir)
         if tables and not (in_dir or linked):
             raise MayaError(f"Hy4 の n-gram テーブル（全サイズで同じ 1 ファイル）は XS のフォルダに在ります。"
                             f"先に Maya-XS を登録するか、テーブル（{', '.join(str(f.get('name')) for f in tables)}）"

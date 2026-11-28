@@ -517,6 +517,43 @@ def test_hy4_registers_its_alias_and_engine_arguments(engine, monkeypatch):
     assert cfg["port"] == instance["port"] and cfg["fit_max_tokens"] is True
 
 
+def test_hy4_l_hard_links_the_shared_table_from_the_xs_folder(engine, monkeypatch):
+    """目的: L だけを取ったとき（表は XS のフォルダに在る・Hy4 は未登録）、表を L のフォルダへ hard-link して登録する。
+    在る名前は上書きしない。取得先の外を指す表は置かない。
+    根拠: 2026-11-29 利用者「Hy4 が登録されたと出るが一覧に出ない」。L の取得は済んだのに、ここで
+    「先に Maya-XS を登録するか…」と断って失敗し、画面にも失敗が出なかった。"""
+    root = engine.root / "LLM"
+    (root / "Maya-L").mkdir(parents=True)
+    (root / "Maya-XS").mkdir()
+    table = root / "Maya-XS" / "Hy4-Flash-Maya-XS-IQ2_XXS-00002-of-00002.gguf"
+    table.write_bytes(b"t" * 16)
+    row = _hy4_row(root, vision_present=False, tier="Maya-L", setup_id="hy4-flash-maya-l", sub="Maya-L")
+    monkeypatch.setattr(maya_s, "_probe", lambda _f: {"quants": [row], "build": {}, "version": "1.1.84"})
+    monkeypatch.setattr(maya_s, "_folder", lambda folder: root)
+
+    def setup(argv, **kwargs):
+        (engine.source / "maya-hy4-flash-maya-l.json").write_text(json.dumps({"args": [], "port": 8080}))
+        return subprocess.CompletedProcess(argv, 0)
+
+    monkeypatch.setattr(maya_s.subprocess, "run", setup)
+    instance = maya_s.register("hy4-flash-maya-l", str(root))
+    linked = root / "Maya-L" / table.name
+    assert instance["alias"] == "maya-hy4-l"
+    assert linked.is_file() and not linked.is_symlink() and linked.stat().st_ino == table.stat().st_ino
+
+    # 取得先の外の表は置かない（断る）
+    outside = engine.root / "elsewhere" / table.name
+    outside.parent.mkdir()
+    outside.write_bytes(b"x")
+    maya_s.unregister("maya-hy4-l")
+    linked.unlink()
+    monkeypatch.setattr(maya_s, "_registry", lambda: [])
+    row["files"][1]["path"] = str(outside)
+    with pytest.raises(maya_s.MayaError, match="XS のフォルダ"):
+        maya_s.register("hy4-flash-maya-l", str(root))
+    assert not linked.exists()
+
+
 def test_hy4_vision_comes_from_the_pack_and_deepseek_settings_stay_away(engine, tmp_path):
     """Hy4-Flash の画像の判定: pack（hy4.txt の vision.dim）に入っていて --vision off でないとき。
     個別設定に DeepSeek 専用の鍵（dspark・vision の入/切）が出ない。
