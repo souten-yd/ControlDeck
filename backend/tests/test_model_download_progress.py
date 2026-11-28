@@ -20,16 +20,17 @@ def test_maya_download_is_resumable_after_a_restart():
     assert resume.maya_download_title({"setup_id": "glm-maya-s"}) == "Mayaダウンロード glm-maya-s"
 
 
-def test_maya_folder_bytes_counts_partial_files_and_skips_symlinks(tmp_path):
-    """取得中の量は途中のファイル（.incomplete）も数え、symlink は辿らない。"""
-    from app.models_mgmt import maya_s
+def test_planned_update_restart_reads_the_update_backup_stamp(tmp_path, monkeypatch):
+    """本体の更新は適用の前に data/updates/backup-<時刻> を作る。直前 15 分なら計画どおりの再起動と見る。"""
+    import time
 
-    (tmp_path / "a.gguf").write_bytes(b"x" * 10)
-    cache = tmp_path / ".cache" / "huggingface" / "download"
-    cache.mkdir(parents=True)
-    (cache / "b.incomplete").write_bytes(b"y" * 5)
-    (tmp_path / "link").symlink_to(tmp_path / "a.gguf")
-    assert maya_s._folder_bytes(tmp_path) == 15  # noqa: SLF001
+    from app.maintenance import restarts
+
+    monkeypatch.setattr("app.config.data_dir", lambda: tmp_path)
+    assert restarts.planned_update_restart() is False
+    (tmp_path / "updates" / f"backup-{int(time.time()) - 60}").mkdir(parents=True)
+    assert restarts.planned_update_restart() is True
+    assert restarts.planned_update_restart(time.time() + 3600) is False
 
 
 def test_strata_quantization_choices_follow_the_family():

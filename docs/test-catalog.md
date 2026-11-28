@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 292 ファイル、3070 テスト（目的の未記入 93 ファイル）
+- backend: 292 ファイル、3071 テスト（目的の未記入 93 ファイル）
 - E2E: 156 spec、370 テスト
 
 ## backend（backend/tests）
@@ -1979,6 +1979,7 @@
 - `test_shutdown_does_not_cancel_resumable_job` — 目的: サーバーの停止で task が cancel されても、再開できる Job を「キャンセル」に
 - `test_startup_resumes_interrupted_job_with_factory_and_owner` — 目的: 起動後に、中断された Job を保存した引数から作り直すこと。
 - `test_startup_stops_after_three_resume_attempts` — 目的: 自動の再開を 3 回試したら、それ以上作り直さず理由を Job に残すこと。
+- `test_planned_update_restart_does_not_count_as_a_resume_attempt` — 目的: 本体の更新（計画どおり）の再起動は、自動の再開の回数（3 回）に数えないこと。
 - `test_resumed_record_keeps_the_first_created_at` — 目的: 自動で作り直した Job の記録は、最初に作った時刻を引き継ぐこと。
 - `test_startup_does_not_resume_record_older_than_seven_days` — 目的: 作られてから 7 日を過ぎた Job は再開せず、記録を消すこと。
 - `test_startup_resume_can_be_disabled_by_config` — 目的: 設定 jobs.auto_resume=false で、起動後の自動再開を止められること。
@@ -2435,7 +2436,7 @@
 - `test_the_first_model_can_be_removed_but_keeps_its_engine_config`
 - `test_registry_ignores_rows_that_could_escape_the_engine_folder`
 - `test_download_plan_uses_the_repo_named_folder_and_checks_space`
-- `test_download_fetches_only_the_manifest_files_at_the_pinned_revision`
+- `test_download_fetches_only_the_manifest_files_at_the_pinned_revision` — 目的: マニフェストのファイルだけを、固定の revision から、自前の取得（Range で続きから）で取る。
 - `test_download_refuses_without_space`
 - `test_deleting_files_keeps_shared_tables_and_anything_outside`
 - `test_refresh_after_an_engine_update_keeps_port_and_tuning`
@@ -2597,7 +2598,7 @@
 目的: 目的: モデルの取得が、再起動の後も続き（Maya）、進み具合（今の量・全体・何個目のファイルか）を画面に渡せること。 Strata の量子化の選択肢が系列ごとであること。 根拠: 2026-11-28 利用者「インクリングの SQ20 って Q2 なの？」「ダウンロードが進んでいるのか分からない。今の量・最大・ 速度・何分の何かを分かるように」「自動再開機能は有効なのに効いていない」（本体の自動更新の再起動で Maya の取得の hf download が止められ、続きが取られなかった）。
 
 - `test_maya_download_is_resumable_after_a_restart` — Maya の「ダウンロードして登録」は再開の種類に登録されている（再起動の後、同じ引数で作り直す）。
-- `test_maya_folder_bytes_counts_partial_files_and_skips_symlinks` — 取得中の量は途中のファイル（.incomplete）も数え、symlink は辿らない。
+- `test_planned_update_restart_reads_the_update_backup_stamp` — 本体の更新は適用の前に data/updates/backup-<時刻> を作る。直前 15 分なら計画どおりの再起動と見る。
 - `test_strata_quantization_choices_follow_the_family` — 量子化の選択肢は系列ごと（Inkling の SQ-20 を選ぶと、画面が qwen の一覧の先頭「q2_0」を出していた）。
 
 ### backend/tests/test_model_download_root.py

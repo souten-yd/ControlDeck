@@ -996,6 +996,40 @@ def test_startup_stops_after_three_resume_attempts(client, monkeypatch, tmp_path
     assert _job_row(old_id).error == "自動の再開を 3 回試してやめました"
 
 
+def test_planned_update_restart_does_not_count_as_a_resume_attempt(client, monkeypatch, tmp_path):
+    """目的: 本体の更新（計画どおり）の再起動は、自動の再開の回数（3 回）に数えないこと。
+    根拠: 2026-11-28、Release が続いて更新の再起動が 3 回を超え、Maya の取得の再開の記録が消えた。"""
+    import json
+
+    from app.maintenance import restarts
+
+    root = _use_tmp_resume_dir(monkeypatch, tmp_path)
+    seen = []
+
+    def factory(params):
+        async def run(job):
+            await asyncio.Event().wait()
+
+        return run
+
+    monkeypatch.setitem(jobs._resumable_kinds, "test.resume",
+                        jobs._ResumableKind(factory, lambda params: "再開"))
+    monkeypatch.setattr(restarts, "planned_update_restart", lambda now=None: True)
+    _seed_interrupted(root, tmp_path, kind="test.resume", params={"alias": "m1"}, owner_user_id=None, attempts=2)
+
+    async def scenario():
+        ids = await jobs.resume_after_startup()
+        assert len(ids) == 1
+        doc = json.loads((root / f"{ids[0]}.json").read_text(encoding="utf-8"))
+        seen.append(doc["attempts"])
+        for job_id in ids:
+            jobs.cancel(job_id)
+        await asyncio.sleep(0)
+
+    _run(scenario())
+    assert seen == [2]
+
+
 def test_resumed_record_keeps_the_first_created_at(client, monkeypatch, tmp_path):
     """目的: 自動で作り直した Job の記録は、最初に作った時刻を引き継ぐこと。
     根拠: 再開のたびに時刻を書き直すと、7 日の期限が延び続ける（2026-11-27 Opus の監査）。"""

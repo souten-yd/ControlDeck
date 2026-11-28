@@ -558,6 +558,11 @@ async def resume_after_startup() -> list[str]:
         logger.exception("再開できる Job の記録を読めませんでした")
         return []
     resumed: list[str] = []
+    # 本体の更新（計画どおり）の再起動は、再開の回数（RESUME_MAX_ATTEMPTS）に数えない（2026-11-29。
+    # 更新が 3 回続いて Maya の取得の再開の記録が消えた）。落ちて繰り返す再起動だけを数える。
+    from app.maintenance.restarts import planned_update_restart
+
+    planned = planned_update_restart()
     for item in candidates:
         params = item["params"]
         spec = _resumable_kinds.get(item["kind"])
@@ -573,7 +578,7 @@ async def resume_after_startup() -> list[str]:
                 item["kind"], f"{base_title}（再起動のあと続きから）", runner,
                 owner_user_id=item["owner_user_id"],
                 resume=params,
-                _resume_attempts=int(item["attempts"]) + 1,
+                _resume_attempts=int(item["attempts"]) + (0 if planned else 1),
                 _resume_created_at=float(item["created_at"]),
             )
         except Exception as exc:  # noqa: BLE001 - 1 件の失敗で起動後の再開全体を止めない
