@@ -1,5 +1,7 @@
 # 実装状況
 
+## 2026-11-29 自動再開: Claude の「Resume this conversation?」の確認では Enter だけを送る
+- 貼り付け＋Enter では確認の画面で選べず、4 回送っても進まなかった。`resume._resume_dialog` で見分け、`manager.press_enter`（鍵の名前は固定）で「1. Resume」を選ぶ。回数に数えない。
 ## 2026-11-29 CLI の上限からの自動再開が効いていなかった
 - `commander/resume.parse_reset`: 時刻だけの文言（Claude「resets 2:50am」）は 12 時間より前なら翌日、それより近い過去は戻った時刻のまま（送る時刻に読み直して翌日へ延び、一度も送れていなかった）。
 - 普通のターミナルで動く AI の CLI も見回る（`resume._terminal_rows`・`_cli_of`）。Nexarch のコンソールの一覧には出さない（`manager._apply_commander_marks` は印の無いセッションでも再開の印だけ読む）。

@@ -676,6 +676,22 @@ class TerminalManager:
             raise KeyError("セッションが見つかりません")
         os.write(session.master_fd, b"\x03")
 
+    def press_enter(self, sid: str) -> None:
+        """Enter だけを送る（貼り付けない）。確認の画面で「1 つ目を選ぶ」ために使う（2026-11-29）。
+        鍵の名前は固定（利用者の入力は通らない）。"""
+        if tmux_available():
+            target = _target(sid)
+            result = self._run_tmux(["send-keys", "-t", target, "Enter"])
+            if result.returncode != 0:
+                if _tmux_missing(result, target):
+                    raise KeyError("セッションが見つかりません")
+                raise SessionStateError("Enter を送れませんでした")
+            return
+        session = self._fallback.get(sid)
+        if session is None or not session.alive():
+            raise KeyError("セッションが見つかりません")
+        os.write(session.master_fd, b"\r")
+
     def inject_input(self, sid: str, text: str, *, submit: bool = True) -> int:
         """Bracket-paste an explicit automation payload into one exact session.
 

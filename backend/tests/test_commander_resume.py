@@ -75,6 +75,9 @@ class FakeManager:
     def capture_text(self, sid, lines=60):
         return self.screen
 
+    def press_enter(self, sid):
+        self.sent.append((sid, "<Enter>", True))
+
     def inject_input(self, sid, text, *, submit=True):
         self.sent.append((sid, text, submit))
         return len(text)
@@ -247,3 +250,24 @@ class _ProcPath:
                 raise OSError
             return data
         return self._real(*self._parts).read_bytes()
+
+
+RESUME_DIALOG = (LIMIT_SCREEN + "──────\n  Resume this conversation?\n\n  This conversation has been inactive for 8h 5m\n"
+                 "  ❯ 1. Resume\n    2. Start a new conversation\n\n  Enter to confirm · Esc to resume\n")
+
+
+def test_resume_dialog_is_answered_with_enter_only(monkeypatch):
+    """目的: Claude の「Resume this conversation?」の確認が出ていたら、貼り付けずに Enter だけで「1. Resume」を選ぶ。
+    回数に数えない。根拠: 2026-11-29、貼り付け＋Enter を 4 回送っても確認の画面のまま進まなかった。"""
+    from app.commander import consoles
+    from app.terminals import manager as manager_module
+
+    fake = FakeManager(RESUME_DIALOG)
+    monkeypatch.setattr(manager_module, "manager", fake)
+    monkeypatch.setattr(consoles, "list_consoles", lambda: [_row()])
+    monkeypatch.setattr(resume, "_terminal_rows", lambda: [])
+    monkeypatch.setattr(resume, "plan", lambda row, now: {"action": "send", "due": now})
+    monkeypatch.setattr(resume, "_audit", lambda *a: None)
+    assert resume.tick(now=5000.0) == []
+    assert fake.sent == [("aa000001", "<Enter>", True)] and fake.tags == {}
+    assert not resume._resume_dialog(LIMIT_SCREEN)  # noqa: SLF001
