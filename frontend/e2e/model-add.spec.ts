@@ -206,6 +206,33 @@ test("Models のメイン画面: ダウンロード中の取得をまとめて�
   await page.screenshot({ path: "test-results/model-downloads-320.png" });
 });
 
+// 目的: 直近に失敗した取得・登録を、理由と一緒に「ダウンロード中」の上に出し、閉じられること。
+// 根拠: 2026-11-29 利用者「Hy4 が登録されたと出るが一覧に表示されない」。登録の段で失敗した Job が、この欄から黙って消えていた。
+test("Models のメイン画面: 失敗した取得を理由と一緒に出す（320px）", async ({ page, context }) => {
+  test.skip(!hasSession(), "E2E 資格情報がありません");
+  await page.setViewportSize({ width: 320, height: 800 });
+  await establishSession(page, context);
+  await mock(page, []);
+  await page.addInitScript(() => localStorage.removeItem("cd.model-downloads.dismissed"));
+  const failed = {
+    id: "dl-f", kind: "model.maya-s.download", title: "Mayaダウンロード hy4-flash-maya-l（再起動のあと続きから）",
+    status: "failed", progress: {}, can_resume: false, finished_at: Date.now() / 1000 - 600,
+    error: "MayaError: Hy4 の n-gram テーブル（全サイズで同じ 1 ファイル）は XS のフォルダに在ります。",
+  };
+  const old = { ...failed, id: "dl-old", finished_at: Date.now() / 1000 - 3 * 86400 };
+  await page.route("**/api/v1/jobs?kind=model.*", (r) => r.fulfill({ json: [failed, old] }));
+  await page.goto("/models");
+  const card = page.locator('[data-model-download-failed="dl-f"]');
+  await expect(card).toContainText("Mayaダウンロード hy4-flash-maya-l は失敗しました");
+  await expect(card).toContainText("n-gram テーブル");
+  await expect(card).not.toContainText("MayaError");
+  await expect(page.locator('[data-model-download-failed="dl-old"]')).toHaveCount(0);   // 24 時間より前は出さない
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
+  await page.screenshot({ path: "test-results/model-download-failed-320.png" });
+  await card.getByRole("button", { name: "この知らせを閉じる" }).click();
+  await expect(card).toHaveCount(0);
+});
+
 // 目的: Strata の量子化の選択肢が系列ごと（Inkling を選ぶと SQ-20 などが出て、qwen の「q2_0」を出さない）。
 // 根拠: 2026-11-28 利用者（写真）「インクリングの SQ20 って Q2 なの？ちゃんと取れてるのかが分からない」。
 test("Strata の設定: 量子化の選択肢は系列ごと", async ({ page, context }) => {

@@ -3,8 +3,8 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 292 ファイル、3073 テスト（目的の未記入 93 ファイル）
-- E2E: 156 spec、370 テスト
+- backend: 292 ファイル、3074 テスト（目的の未記入 93 ファイル）
+- E2E: 156 spec、371 テスト
 
 ## backend（backend/tests）
 
@@ -2447,6 +2447,7 @@
 - `test_deepseek_vision_is_detected_from_the_pack_and_can_be_switched` — DeepSeek（maya-ds4）は pack に vision tower が入っていて --vision off でなければ画像を読む（Maya #416）。
 - `test_vision_flag_is_written_only_when_chosen_and_a_refusal_saves_nothing` — レビュー指摘（2026-11-18）: tower の無いモデルでほかの項目を保存すると --vision off まで書いていた
 - `test_hy4_registers_its_alias_and_engine_arguments` — Hy4-Flash の登録: 別名 maya-hy4-xs、表示名「Hy4-Flash · Maya-XS」、setup への引数
+- `test_hy4_l_hard_links_the_shared_table_from_the_xs_folder` — 目的: L だけを取ったとき（表は XS のフォルダに在る・Hy4 は未登録）、表を L のフォルダへ hard-link して登録する。
 - `test_hy4_vision_comes_from_the_pack_and_deepseek_settings_stay_away` — Hy4-Flash の画像の判定: pack（hy4.txt の vision.dim）に入っていて --vision off でないとき。
 - `test_hy4_download_plan_counts_the_shared_ngram_table` — Hy4-Flash の「ダウンロードして登録」の見積もり: trunk と共通の n-gram 表（S・M・L も
 - `test_hy4_bigger_sizes_need_the_shared_ngram_placed_or_linked` — S・M・L の n-gram 表（全サイズ共通、XS のフォルダに在り）: このサイズのフォルダにも在るか、
@@ -5162,6 +5163,7 @@
 - llama.cpp は目録を出さず、手元のファイルを選んで登録する
 - Radiance: 作者の文章の LLM を系列ごとに・無検閲の切り替え・開発者のメモが出ない
 - Models のメイン画面: ダウンロード中の取得をまとめて出す（320px）
+- Models のメイン画面: 失敗した取得を理由と一緒に出す（320px）
 - Strata の設定: 量子化の選択肢は系列ごと
 
 ### frontend/e2e/model-display-name.spec.ts

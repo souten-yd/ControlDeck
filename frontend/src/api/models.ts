@@ -431,6 +431,7 @@ export interface ModelJob {
   error: string;
   can_resume?: boolean;
   result?: Record<string, unknown>;
+  finished_at?: number | null;
 }
 
 export const getModelJob = (jobId: string) =>
