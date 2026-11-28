@@ -467,24 +467,11 @@ def land(team_id: str) -> dict:
     return leader_mcp._read(team_id)  # noqa: SLF001
 
 
-PLANNED_UPDATE_WINDOW = 15 * 60
-
-
 def _planned_update_restart(now: float | None = None) -> bool:
-    """直前の再起動が本体の更新（計画どおり）か。更新は適用の前に data/updates/backup-<時刻> を作る。
+    """直前の再起動が本体の更新か（app.maintenance.restarts）。更新の再起動は自動の再開の回数に数えない。"""
+    from app.maintenance.restarts import planned_update_restart
 
-    2026-11-28: Claude の Release が続き、更新の再起動が 30 分に 2 回を超えて、NewsHub のチームの自動の再開が
-    上限で止まった。上限は落ちて再起動を繰り返すのを止めるためのものなので、更新の再起動は数えない。
-    """
-    from app.config import data_dir
-
-    now = time.time() if now is None else now
-    try:
-        stamps = [int(p.name.split("-", 1)[1]) for p in (data_dir() / "updates").glob("backup-*")
-                  if p.name.split("-", 1)[1].isdigit()]
-    except OSError:
-        return False
-    return bool(stamps) and now - max(stamps) < PLANNED_UPDATE_WINDOW
+    return planned_update_restart(now)
 
 
 def recover_interrupted() -> dict:

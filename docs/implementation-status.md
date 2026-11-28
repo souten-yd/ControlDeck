@@ -3,6 +3,10 @@
 ## 2026-11-29 CLI の上限からの自動再開が効いていなかった
 - `commander/resume.parse_reset`: 時刻だけの文言（Claude「resets 2:50am」）は 12 時間より前なら翌日、それより近い過去は戻った時刻のまま（送る時刻に読み直して翌日へ延び、一度も送れていなかった）。
 - 普通のターミナルで動く AI の CLI も見回る（`resume._terminal_rows`・`_cli_of`）。Nexarch のコンソールの一覧には出さない（`manager._apply_commander_marks` は印の無いセッションでも再開の印だけ読む）。
+## 2026-11-29 Maya の取得を続きから取れるように・更新の再起動を Job の再開の回数に数えない
+- hf の CLI（2.4.0）は続きから取らない（途中のファイルがプロセスごとに新しい名前）。Maya の取得を `hf._download_file`（`.part`・Range・大きさの検証）へ替えた（`maya_s._prepare_download`・`_fetch_files`・`_verify_download`）。hf の CLI の断片（`.cache/huggingface/download/**/*.incomplete`）は取得の始めに片付ける。
+- `app/maintenance/restarts.planned_update_restart()`: 直前 15 分に更新の控え（`data/updates/backup-<時刻>`）があれば計画どおりの再起動。Job の再開（3 回）と AI チームの再開（1 時間 6 回）で数えない。
+- 試験: `test_maya_register.py`（取得の URL・断片の片付け・2 回目は取らない）・`test_jobs_persistence.py::test_planned_update_restart_does_not_count_as_a_resume_attempt`・`test_model_download_progress.py`。
 ## 2026-11-29 チームリーダーへ伝える・チームの画面が落ちる不具合
 - 走っているチームリーダーへ伝える口（`POST /commander/teams/{id}/leader/note`・画面の「チームリーダーに伝える」）。`team_status`・`wait` の `new_notes` で届き、`wait` は伝言が来たら早く戻る。読むまで `finish` は 409。
 - #731 で `TeamView` の早い return の後に置いた `useNavigate()` を前へ（React #310 でチームの画面が落ちていた）。`docs/ISSUES.md` に記録。

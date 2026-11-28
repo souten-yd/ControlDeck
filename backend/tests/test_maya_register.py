@@ -240,44 +240,41 @@ def test_download_plan_uses_the_repo_named_folder_and_checks_space(engine, monke
 
 
 def test_download_fetches_only_the_manifest_files_at_the_pinned_revision(engine, monkeypatch):
+    """目的: マニフェストのファイルだけを、固定の revision から、自前の取得（Range で続きから）で取る。
+    根拠: 2026-11-29、hf の CLI（2.4）は続きから取らず、本体の更新のたびに 0 から取り直していた（81GB の断片）。
+    hf の CLI が残した続きから取れない断片は片付ける。2 回目は何も取らない。"""
+    import asyncio
+
+    from app.models_mgmt import hf
+
     base = engine.root / "LLM"
     root = base / "DeepSeek-V4.1-Flash-1017-Maya-GGUF"
     base.mkdir(exist_ok=True)
     monkeypatch.setattr(maya_s, "_folder", lambda folder: Path(folder))
     monkeypatch.setattr(maya_s, "_probe", lambda folder: {"quants": [_ds_catalog(engine, monkeypatch, Path(folder))],
                                                          "build": {}, "version": "x"})
-    monkeypatch.setattr(maya_s, "_hf_bin", lambda: "/usr/bin/hf")
+    monkeypatch.setattr(hf, "ensure_external_allowed", lambda *_a: None)
     seen = []
 
-    def fake_run(argv, **kwargs):
-        seen.append(argv)
-        for i, a in enumerate(argv):
-            if a == "--include":
-                p = root / argv[i + 1]
-                p.parent.mkdir(parents=True, exist_ok=True)
-                p.write_bytes(b"x" * 10)
-        return subprocess.CompletedProcess(argv, 0)
+    async def fake_file(job, client, url, destination, **kwargs):
+        seen.append(url)
+        destination.write_bytes(b"x" * 10)
+        return 10
 
-    class FakePopen:
-        """取得は Popen で走らせ、終わるまでの間に進み具合を数える（2026-11-28）。ここではすぐ終わる。"""
-
-        def __init__(self, argv, **kwargs):
-            fake_run(argv)
-            self.returncode = 0
-
-        def poll(self):
-            return 0
-
-    monkeypatch.setattr(maya_s.subprocess, "Popen", FakePopen)
-    item, got = maya_s._download("deepseek-maya-xs", str(base))
-    argv = seen[0]
-    assert got == root and argv[:3] == ["/usr/bin/hf", "download", "peasantsmith/ds"]
-    assert argv[argv.index("--revision") + 1] == "c33d87b" and argv[argv.index("--local-dir") + 1] == str(root)
-    includes = [argv[i + 1] for i, a in enumerate(argv) if a == "--include"]
-    assert includes == ["Maya-XS/m-1.gguf", "Maya-XS/t-4.gguf", "dspark/d.bin"]
+    monkeypatch.setattr(hf, "_download_file", fake_file)
+    item, got, plan = maya_s._prepare_download("deepseek-maya-xs", str(base))
+    stale = got / ".cache" / "huggingface" / "download" / "Maya-XS" / "abc.1234abcd.incomplete"
+    stale.parent.mkdir(parents=True)
+    stale.write_bytes(b"x")
+    asyncio.run(maya_s._fetch_files(None, item, got, plan))
+    assert got == root
+    assert seen == [f"https://huggingface.co/peasantsmith/ds/resolve/c33d87b/{p}"
+                    for p in ("Maya-XS/m-1.gguf", "Maya-XS/t-4.gguf", "dspark/d.bin")]
+    assert not stale.exists()
     # Everything there now: a second run downloads nothing.
     seen.clear()
-    maya_s._download("deepseek-maya-xs", str(base))
+    item, got, plan = maya_s._prepare_download("deepseek-maya-xs", str(base))
+    asyncio.run(maya_s._fetch_files(None, item, got, plan))
     assert seen == []
 
 
@@ -291,7 +288,7 @@ def test_download_refuses_without_space(engine, monkeypatch):
     ran = []
     monkeypatch.setattr(maya_s.subprocess, "run", lambda *a, **k: ran.append(a))
     with pytest.raises(maya_s.MayaError, match="空き容量"):
-        maya_s._download("deepseek-maya-xs", str(base))
+        maya_s._prepare_download("deepseek-maya-xs", str(base))
     assert ran == []
 
 

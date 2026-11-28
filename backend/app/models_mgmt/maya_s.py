@@ -1391,13 +1391,6 @@ def _legacy_folder() -> Path | None:
     return Path(model_path).parent.parent if model_path else models_dir()
 
 
-def _hf_bin() -> str:
-    found = shutil.which("hf") or str(Path.home() / ".local" / "bin" / "hf")
-    if not Path(found).is_file():
-        raise MayaError("hf（Hugging Face の CLI）が見つかりません")
-    return found
-
-
 def _existing_parent(path: Path) -> Path:
     while not path.exists() and path != path.parent:
         path = path.parent
@@ -1418,20 +1411,6 @@ def _wanted(item: dict) -> list[dict]:
     return [f for f in item.get("files") or [] if f.get("required") or f.get("what") == "drafter"]
 
 
-def _folder_bytes(root: Path) -> int:
-    """取得先の中のファイルの合計（途中のファイル .incomplete を含む。symlink は辿らない）。"""
-    total = 0
-    for dirpath, _dirs, names in os.walk(root, followlinks=False):
-        for name in names:
-            try:
-                st = os.lstat(os.path.join(dirpath, name))
-            except OSError:
-                continue
-            if not stat.S_ISLNK(st.st_mode):
-                total += st.st_size
-    return total
-
-
 def _download_plan(item: dict, folder: Path) -> dict:
     """Size, destination and free space for 「ダウンロードして登録」 (shown before the owner agrees)."""
     root = _download_root(item, folder)
@@ -1450,21 +1429,6 @@ def _download_plan(item: dict, folder: Path) -> dict:
                 and need + 2e9 <= free)}
 
 
-def _download_argv(item: dict, root: Path) -> list[str]:
-    includes = []
-    for f in _wanted(item):
-        if f.get("present"):
-            continue
-        rel = Path(f["path"]).resolve().relative_to(root.resolve())
-        includes += ["--include", str(rel)]
-    if not includes:
-        return []
-    argv = [_hf_bin(), "download", str(item["repo"])]
-    if item.get("revision"):
-        argv += ["--revision", str(item["revision"])]
-    return argv + includes + ["--local-dir", str(root)]
-
-
 def _sha256(path: Path) -> str:
     import hashlib
     digest = hashlib.sha256()
@@ -1474,9 +1438,8 @@ def _sha256(path: Path) -> str:
     return digest.hexdigest()
 
 
-def _download(setup_id: str, folder: str, job=None) -> tuple[dict, Path]:
-    """Fetch exactly the manifest's files for one quant at its pinned revision. Only on the owner's
-    explicit request (「ダウンロードして登録」). Resumable: hf keeps partial files in <root>/.cache."""
+def _prepare_download(setup_id: str, folder: str) -> tuple[dict, Path, dict]:
+    """取得の前の確かめ（量子化・空き容量・取得先）。取得先のフォルダは作る。"""
     base = _folder(folder)
     item = next((q for q in catalog(str(base))["quants"] if q["setup_id"] == setup_id), None)
     if item is None:
@@ -1489,35 +1452,78 @@ def _download(setup_id: str, folder: str, job=None) -> tuple[dict, Path]:
     root.mkdir(parents=True, exist_ok=True)
     if root != base:
         item = next(q for q in catalog(str(root))["quants"] if q["setup_id"] == setup_id)
-    argv = _download_argv(item, root)
-    if argv:
-        if job:
-            job.set_progress(f"{display_name(item)} をダウンロード中（約{plan['download_gb']}GB → {root}）", 0, 3)
-        log = root.parent / f".maya-download-{setup_id}.log" if os.access(root.parent, os.W_OK) else root / ".maya-download.log"
-        wanted = _wanted(item)
-        start_bytes = _folder_bytes(root)
-        total_bytes = start_bytes + int(float(plan["download_gb"]) * 1e9)
-        try:
-            with log.open("w", encoding="utf-8") as stream:
-                proc = subprocess.Popen(argv, cwd=str(root), stdin=subprocess.DEVNULL, stdout=stream,
-                                        stderr=subprocess.STDOUT, env={**os.environ, "HF_HUB_DISABLE_PROGRESS_BARS": "1"})
-                deadline = time.monotonic() + 48 * 3600
-                # 取得中はフォルダの中の量を数えて、今の量・全体・ファイルの何個目かを進み具合に出す
-                # （2026-11-28 利用者「ダウンロードが進んでいるのか分からない」）。hf download は進み具合を返さない。
-                while proc.poll() is None:
-                    if time.monotonic() > deadline:
-                        proc.kill()
-                        raise MayaError("ダウンロードが 48 時間で終わりませんでした。もう一度実行すると続きから取ります")
-                    time.sleep(3)
-                    if job:
-                        present = sum(1 for f in wanted if Path(str(f.get("path") or "")).is_file())
-                        job.set_progress(f"{display_name(item)} をダウンロード中（{present}/{len(wanted)} ファイル・{root}）",
-                                         min(_folder_bytes(root), total_bytes), total_bytes)
-                returncode = proc.returncode
-        except OSError as exc:
-            raise MayaError("ダウンロードを実行できませんでした") from exc
-        if returncode:
-            raise MayaError(f"ダウンロードに失敗しました（exit {returncode}）。もう一度実行すると続きから取ります。{log}")
+    return item, root, plan
+
+
+def _pending_files(item: dict, root: Path) -> list[tuple[str, Path, int]]:
+    """まだ無いファイルの (repo の中の道・保存先・大きさ)。保存先は取得先の中だけ（外へ書かない）。"""
+    out = []
+    real_root = root.resolve()
+    for f in _wanted(item):
+        if f.get("present"):
+            continue
+        target = Path(f["path"])
+        rel = target.resolve().relative_to(real_root)      # 外なら ValueError
+        out.append((rel.as_posix(), target, int(f.get("size") or 0)))
+    return out
+
+
+def _stale_hf_cli_partials(root: Path) -> list[Path]:
+    """hf の CLI（huggingface_hub 2.4 以降）が残した、続きから取れない途中のファイル。
+
+    2.4 から途中のファイルはプロセスごとに新しい名前（<etag>.<乱数>.incomplete）で、続きから取らない
+    （上流 PR #4228）。2026-11-28 に再起動のたびに作り直され、Maya の取得先に 81GB の断片が残った。
+    """
+    cache = root / ".cache" / "huggingface" / "download"
+    if not cache.is_dir() or cache.is_symlink():
+        return []
+    return [p for p in cache.rglob("*.incomplete") if p.is_file() and not p.is_symlink()]
+
+
+async def _fetch_files(job, item: dict, root: Path, plan: dict) -> None:
+    """マニフェストのファイルを、固定の revision から、自前の取得（Range で続きから・hf.py）で取る。
+
+    2026-11-29: それまでの hf の CLI は 2.4 から続きから取らず、本体の更新のたびに 0 から取り直していた。
+    停止・本体の再起動では .part を残し、次の実行（自動の再開を含む）で続きから取る。取り消しだけ .part を消す。
+    """
+    from app.models_mgmt import hf
+
+    pending = _pending_files(item, root)
+    if not pending:
+        return
+    for stale in _stale_hf_cli_partials(root):          # 続きから取れない断片は片付ける（場所だけ食う）
+        stale.unlink(missing_ok=True)
+    repo = str(item["repo"])
+    hf._validate_repo(repo)
+    hf._validate_files([rel for rel, _t, _s in pending])
+    revision = str(item.get("revision") or "main")
+    known = [size for _r, _t, size in pending]
+    total = sum(known) if all(known) else int(float(plan.get("download_gb") or 0) * 1e9)
+
+    class _Quiet:
+        def set_progress(self, *_a, **_k) -> None:
+            pass
+
+    progress = job or _Quiet()
+    done = 0
+    hf.ensure_external_allowed("Hugging Face のモデル取得（Maya）")
+    async with hf._client(None, with_auth=False) as client:
+        for index, (rel, target, size) in enumerate(pending, 1):
+            target.parent.mkdir(parents=True, exist_ok=True)
+            url = f"{hf.HF_RESOLVE}/{repo}/resolve/{revision}/{rel}"
+            try:
+                done += await hf._download_file(
+                    progress, client, url, target, label=f"{display_name(item)} {target.name}（{index}/{len(pending)} ファイル目）",
+                    done_bytes=done, total_bytes=total, expected_size=size)
+            except asyncio.CancelledError:
+                if job is not None and not hf._keep_partial(job):
+                    target.with_suffix(target.suffix + ".part").unlink(missing_ok=True)
+                raise
+            except hf.HfError as exc:
+                raise MayaError(f"{exc}。もう一度実行すると続きから取ります") from exc
+
+
+def _verify_download(setup_id: str, root: Path, job=None) -> dict:
     item = next(q for q in catalog(str(root))["quants"] if q["setup_id"] == setup_id)
     missing = [f["name"] for f in _wanted(item) if not f.get("present")]
     if missing:
@@ -1527,14 +1533,20 @@ def _download(setup_id: str, folder: str, job=None) -> tuple[dict, Path]:
     for f in _wanted(item):
         if f.get("sha256") and _sha256(Path(f["path"])) != f["sha256"]:
             raise MayaError(f"{f['name']} の SHA-256 が一致しません。消して取り直してください")
-    return item, root
+    return item
 
 
 async def download_and_register_stream(job=None, *, setup_id: str, folder: str, context: int = 65536,
                                        gpu_index: int = 0, replace: str = "") -> dict:
+    """取得は非同期で（停止・取り消しが効く・Range で続きから）、検証と登録は排他の中で。"""
+    item, root, plan = await asyncio.to_thread(_prepare_download, setup_id, folder)
+    if job and _pending_files(item, root):
+        job.set_progress(f"{display_name(item)} をダウンロード中（約{plan['download_gb']}GB → {root}）", 0, 3)
+    await _fetch_files(job, item, root, plan)
+
     def run() -> dict:
         with _operation_lock():
-            item, root = _download(setup_id, folder, job)
+            _verify_download(setup_id, root, job)
             if job:
                 job.set_progress("Mayaのセットアップ中（ダウンロードは終わりました）", 2, 3)
             if replace:
