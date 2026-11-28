@@ -330,27 +330,27 @@ export function PlusMenu({
       {open && pos && createPortal(
         <div ref={menu} role="menu" aria-label="添付・機能・権限" style={{ left: pos.left, bottom: pos.bottom, maxHeight: pos.maxHeight }}
           className="fixed z-[100] w-[min(18rem,calc(100vw-1.5rem))] touch-pan-y overflow-y-auto overscroll-contain rounded-2xl border border-zinc-200/80 bg-white/95 p-1 shadow-xl shadow-black/10 backdrop-blur-xl dark:border-white/10 dark:bg-zinc-900/95 dark:shadow-black/60">
-          {toggles.length > 0 && (
-            <>
-              <div role="group" aria-label="切り替え" className="flex gap-1 p-1">
-                {toggles.map((t) => (
-                  <button key={t.id} type="button" role="menuitemcheckbox" aria-checked={t.on} disabled={t.disabled}
-                    data-plus-item data-plus-toggle={t.id} title={t.hint}
-                    onClick={() => { close(false); t.onToggle(); }}
-                    className={`flex min-h-11 min-w-[4.5rem] flex-col items-center justify-center gap-0.5 rounded-xl px-2 py-1.5 text-[11px] font-semibold transition ${FOCUS} ${
-                      t.on ? "bg-accent-600 text-white shadow-sm hover:bg-accent-700" : "bg-zinc-100 text-zinc-700 hover:bg-zinc-200 dark:bg-white/[0.06] dark:text-zinc-200 dark:hover:bg-white/[0.1]"}`}>
-                    <span aria-hidden className="text-[18px] leading-none">{t.icon}</span>
-                    <span>{t.label}</span>
-                  </button>
-                ))}
-              </div>
-              <div role="separator" className={SEPARATOR} />
-            </>
-          )}
-          {[{ id: "attach", icon: <IconPaperclip />, label: "ファイルを添付", hint: "画像・コード・文書・PDF", disabled: attachDisabled,
-            title: "画像は VLM へ、コード・文書・PDF は会話の資料へ", onSelect: onAttach }, ...actions].map((action) => (
+          {/* 先頭の行: 添付と、切り替えのアイコンのボタン（Nexarch など。行を増やさない＝狭い画面でメニューを伸ばさない） */}
+          <div className="flex items-center gap-1">
+            <button type="button" role="menuitem" data-plus-item data-plus-action="attach" disabled={attachDisabled}
+              title="画像は VLM へ、コード・文書・PDF は会話の資料へ"
+              onClick={() => { close(false); onAttach(); }} className={`${ROW} min-w-0 flex-1`}>
+              <span aria-hidden className={ICON}><IconPaperclip /></span>
+              <span className="min-w-0 flex-1 truncate text-sm font-medium text-zinc-900 dark:text-zinc-50">ファイルを添付</span>
+            </button>
+            {toggles.map((t) => (
+              <button key={t.id} type="button" role="menuitemcheckbox" aria-checked={t.on} disabled={t.disabled}
+                data-plus-item data-plus-toggle={t.id} title={t.hint} aria-label={`${t.label}（${t.on ? "入" : "切"}）: ${t.hint}`}
+                onClick={() => { close(false); t.onToggle(); }}
+                className={`grid h-11 w-11 shrink-0 place-items-center rounded-xl text-[18px] transition ${FOCUS} ${
+                  t.on ? "bg-accent-600 text-white shadow-sm hover:bg-accent-700" : "bg-zinc-100 text-zinc-700 hover:bg-zinc-200 dark:bg-white/[0.06] dark:text-zinc-200 dark:hover:bg-white/[0.1]"}`}>
+                <span aria-hidden className="leading-none">{t.icon}</span>
+              </button>
+            ))}
+          </div>
+          {actions.map((action) => (
             <button key={action.id} type="button" role="menuitem" data-plus-item data-plus-action={action.id} disabled={action.disabled}
-              title={"title" in action ? action.title : action.hint}
+              title={action.hint}
               onClick={() => { close(false); action.onSelect(); }} className={ROW}>
               <span aria-hidden className={ICON}>{action.icon}</span>
               <span className="min-w-0 flex-1 truncate text-sm font-medium text-zinc-900 dark:text-zinc-50">{action.label}</span>
