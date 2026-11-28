@@ -676,11 +676,19 @@ class TerminalManager:
             raise KeyError("セッションが見つかりません")
         os.write(session.master_fd, b"\x03")
 
+    def _leave_copy_mode(self, target: str) -> None:
+        """ペインがコピーモード（画面をさかのぼって読む）なら抜ける。抜けないと送ったキーをコピーモードが受け取り、
+        CLI へ届かない（2026-11-29: 自動再開の Enter を毎分送っても Claude の確認の画面が消えなかった）。"""
+        mode = self._run_tmux(["display-message", "-p", "-t", target, "#{pane_in_mode}"])
+        if mode.returncode == 0 and str(mode.stdout or "").strip() == "1":
+            self._run_tmux(["send-keys", "-t", target, "-X", "cancel"])
+
     def press_enter(self, sid: str) -> None:
         """Enter だけを送る（貼り付けない）。確認の画面で「1 つ目を選ぶ」ために使う（2026-11-29）。
         鍵の名前は固定（利用者の入力は通らない）。"""
         if tmux_available():
             target = _target(sid)
+            self._leave_copy_mode(target)
             result = self._run_tmux(["send-keys", "-t", target, "Enter"])
             if result.returncode != 0:
                 if _tmux_missing(result, target):
@@ -709,6 +717,7 @@ class TerminalManager:
             )
             if exists.returncode != 0:
                 raise KeyError("セッションが見つかりません")
+            self._leave_copy_mode(target)
             buffer_name = f"cdauto-{secrets.token_hex(8)}"
             try:
                 loaded = subprocess.run(

@@ -1,5 +1,7 @@
 # 実装状況
 
+## 2026-11-29 自動の入力は、送る前に tmux のコピーモードを抜ける
+- ペインがコピーモードだと、送ったキーをコピーモードが受け取り CLI に届かない（自動再開の Enter が毎分空振りした）。`manager._leave_copy_mode` を `inject_input`・`press_enter` の前に。使い捨ての tmux で、抜けてから届くことを確かめた。
 ## 2026-11-29 自動再開: Claude の「Resume this conversation?」の確認では Enter だけを送る
 - 貼り付け＋Enter では確認の画面で選べず、4 回送っても進まなかった。`resume._resume_dialog` で見分け、`manager.press_enter`（鍵の名前は固定）で「1. Resume」を選ぶ。回数に数えない。
 ## 2026-11-29 CLI の上限からの自動再開が効いていなかった
