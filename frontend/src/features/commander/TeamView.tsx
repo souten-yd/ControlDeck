@@ -118,6 +118,9 @@ export function TeamView({
   const show = useToasts((s) => s.show);
   const { data: teams, isLoading } = useQuery({ queryKey: ["commander-teams"], queryFn: fetchTeams, refetchInterval: 10_000 });
   const [selected, setSelected] = useState<string>(() => {
+    // 会話のカードの「チームの画面」から開いたとき（?view=team&team=<id>）はそのチームを選ぶ（CT1）
+    const fromUrl = new URLSearchParams(window.location.search).get("team");
+    if (fromUrl && /^t[0-9a-f]{8}$/.test(fromUrl)) return fromUrl;
     try { return localStorage.getItem(SELECTED_KEY) ?? ""; } catch { return ""; }
   });
   const [membersSheet, setMembersSheet] = useState(false);
@@ -256,6 +259,8 @@ export function TeamView({
           ariaLabel="チームの操作"
           trigger={<IconDots />}
           items={[
+            ...(team.origin?.conversation_id ? [{ label: "依頼した会話を開く",
+              onSelect: () => navigate(`/assistant?conversation=${encodeURIComponent(team.origin?.conversation_id ?? "")}`) }] : []),
             ...(expert ? [{ label: "メンバーを選ぶ", onSelect: () => setMembersSheet(true) }] : []),
             {
               label: team.notify === false ? "通知: オフ（オンにする）" : "通知: オン（オフにする）",
@@ -329,6 +334,14 @@ export function TeamView({
           </p>
         )}
       </div>
+      {team.draft && (
+        <p data-team-draft-waiting className="mb-3 rounded-xl bg-amber-50 px-3 py-2 text-sm text-amber-900 dark:bg-amber-950/40 dark:text-amber-100">
+          AI アシスタントが作った依頼書の下書きです。依頼した会話で読んで「この内容で任せる」を押すと始まります。
+          {team.origin?.conversation_id && (
+            <Link className="ml-1 font-semibold underline" to={`/assistant?conversation=${encodeURIComponent(team.origin.conversation_id)}`}>会話を開く</Link>
+          )}
+        </p>
+      )}
       <LeaderTimeline team={team} expert={expert} onChanged={refresh} onHandoff={setHandoffTask} />
       {showBoard && <>
       {expert && (

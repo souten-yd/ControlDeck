@@ -3,8 +3,8 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 292 ファイル、3074 テスト（目的の未記入 93 ファイル）
-- E2E: 156 spec、371 テスト
+- backend: 292 ファイル、3075 テスト（目的の未記入 93 ファイル）
+- E2E: 157 spec、373 テスト
 
 ## backend（backend/tests）
 
@@ -1060,8 +1060,9 @@
 - `test_local_only_blocks_web_research_and_leader_endpoints` — 目的: 閉じたチーム（local_only・既定切）で、チームリーダーの Web の調査を断ることと、
 - `test_through_fake_leader_runs_whole_flow`
 - `test_api_leader_land_answer_resume_and_settings`
-- `test_assistant_tools_create_team_in_conversation_workdir`
+- `test_assistant_tools_create_team_in_conversation_workdir` — 目的: 会話からチームへの口（CT1・2026-11-29）。アシスタントは依頼書の下書きを作り（走らせない）、利用者が確かめて
 - `test_planned_update_restarts_do_not_count_toward_the_auto_resume_cap` — 目的: 本体の更新（計画どおり）の再起動は、自動の再開の上限（当時 30 分に 2 回・今は 1 時間に 6 回）に数えない。
+- `test_nexarch_toggle_note_names_only_real_tools` — 目的: ＋の Nexarch のトグル（code_team）で OpenCode に付ける指示が、実在するアシスタントの道具だけを名指すこと。
 
 ### backend/tests/test_commander_team_watch.py
 
@@ -4830,6 +4831,13 @@
 目的: 目的: AI アシスタントの上の行（「auto」のボタンの右）にある「秘密の会話」の鍵のボタンを守る。 新しい会話で押す→確認→OK で閉じた鍵・入力欄の 🔒・送ると confidential:true で作られる／既存の会話で押すと API が呼ばれ閉じた鍵／ キャンセルは何も変えない／閉じた鍵は説明だけで解除の操作が出ない／320px で上の行の要素が重ならずはみ出さない（ライト・ダーク）。 根拠: 2026-11-21 利用者「Web 検索などの通信ロックは重要なので、分かりやすいところに置きたい。右上の『auto』の右側に、鍵が開いているマークを」。 撮影: E2E_SHOT_DIR（無ければ playwright の出力先）。
 
 - secret lock button in the top bar (${label}, ${scheme})
+
+### frontend/e2e/assistant-team-conversation.spec.ts
+
+目的: 目的: 会話から AI チームへ（CT1）。会話の入力欄の上に、その会話から頼んだチームのカードを出す。 - 下書き: 依頼書を読む・直す・「この内容で任せる」（直した文を送る）・「やめる」。押すまで走らない。 - 走っている: 進み具合・チームからの質問にカードで答える・「進み具合を説明して」で会話へ送る。 - 終わった: まとめ・「直してほしいこと」で入力欄へ下書き・チームの画面で取り込む。 ＋メニューに「AI チームに任せる」が出る。320px でもはみ出さない。 根拠: 2026-11-29 利用者「AI アシスタントで色々話して、そのまま OpenCode で開発するか AI チームに依頼するかを選べる。 AI チームを選んだら、AI アシスタントで進捗や結果の説明・質疑・修正依頼ができると良い」。
+
+- 会話のチームのカード: 下書き・走っている・終わった（${width}px）
+- ＋の Nexarch のトグルで AI チームに任せる（390px）
 
 ### frontend/e2e/assistant-usb-devices.spec.ts
 

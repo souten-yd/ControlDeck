@@ -332,9 +332,13 @@ ROUTES: tuple[Route, ...] = (
           ("audit", "path_check"), _o("commander/team_git.py", "commander/leader_mcp.py", "commander/team_leader.py"), "nexarch",
           "作業フォルダの許可の中だけ・.git/info/exclude へ足す・Nexarch が git init した作業場所は終わりに fast-forward だけ"),
     Route("nx-team-assistant-request", "mcp", "board", "mcp",
-          "AI アシスタントの会話の OpenCode から、その作業場所でチームを作ってチームリーダーに頼む・状態の要約を引く",
-          ("auth", "path_check"), _o("addons/agent_mcp.py", "commander/team_leader.py"), "nexarch",
-          "保存先は会話の作業場所そのまま（新しいフォルダを作らない）", tools=("control_deck.nexarch_team_request", "control_deck.nexarch_team_status")),
+          "AI アシスタントの会話の OpenCode から、その作業場所で依頼書の下書きのチームを作る（走らせない・利用者が会話のカードで確かめて始める）・"
+          "状態・結果と 1 ファイルの差分・伝言/質問への回答/終わったチームへの追加の依頼（CT1・2026-11-29）",
+          ("auth", "path_check", "approval"), _o("addons/agent_mcp.py", "commander/team_leader.py", "project_lab/team_view.py"), "nexarch",
+          "保存先は会話の作業場所そのまま（新しいフォルダを作らない）。チームに会話の番号（origin）を残す（鍵の実行 → 発言の job_id → 会話）。"
+          "この利用者が作ったチームだけ。回答と追加の依頼は利用者が会話でそう言ったときだけ（道具の説明）。取り込みは道具にしない",
+          tools=("control_deck.nexarch_team_request", "control_deck.nexarch_team_status",
+                 "control_deck.nexarch_team_result", "control_deck.nexarch_team_message")),
     Route("nx-team-models", "cli_accounts", "backend", "file",
           "担い手のモデルと考えるレベルの一覧: codex の models_cache.json（slug と考えるレベルだけ）・ゲートウェイのモデルの一覧・claude は固定の別名。5 分覚える。"
           "画面には 1 つの形（ローカル・opencode・openrouter・claude・codex の group と endpoint）で返す（/model-choices・brief B）",

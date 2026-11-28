@@ -13,6 +13,7 @@ import { api, wsUrl } from "../../api/client";
 import { useMeta } from "../../api/hooks";
 import { useAuth, useToasts } from "../../stores";
 import { IconChip, IconConversation, IconLock, IconLockOpen, IconMic, IconSparkle, IconSearch, IconSend, IconSpeaker, IconStop, IconTerminal } from "../../components/icons";
+import { IconCommander } from "../../navigation";
 import { SHELL_TOPBAR_CLASS, ShellMenuButton, useShell } from "../../layouts/shell";
 import { FilePicker } from "../../components/FilePicker";
 import { detectAssistantMode, resolveConversationPrefs, SEARCH_MODES, updateConversationPrefs, validChoice, validDepth, wantsResearch, type AssistantMode as Mode, type AssistantModeChoice, type ConversationPrefs, type ResearchDepth } from "./assistantMode";
@@ -44,7 +45,8 @@ import {
 import { GenStatsBadge, MessageBubble, RoleModels, SpeakerToggle } from "./ChatMessage";
 import { ModelPicker, defaultChoiceId, findChoice, useModelChoices } from "./ModelPicker";
 import { UsbChip, UsbHint } from "./ProjectUsb";
-import { agentIcon, ComposerPill, modeIcon, permissionIcon, PlusMenu, type PlusAction } from "./PlusMenu";
+import { agentIcon, ComposerPill, modeIcon, permissionIcon, PlusMenu, type PlusAction, type PlusToggle } from "./PlusMenu";
+import { ConversationTeams, loadTeamMode, saveTeamMode } from "./ConversationTeams";
 import {
   PERMISSION_MODES, StopContext,
   type OpenCodePermission, type OpenCodeTool, type PermissionMode,
@@ -333,6 +335,12 @@ export default function AssistantChat() {
   const isCodeAnswer = (m: Msg) => m.answeredBy === "code" || (m.tools?.length ?? 0) > 0 || (m.permissions?.length ?? 0) > 0;
   const lastCodeIndex = messages.reduce((last, m, i) => (isCodeAnswer(m) ? i : last), -1);
   const inCodeConversation = lastCodeIndex >= 0;
+  const [teamMode, setTeamMode] = useState(false);
+  const setTeamModeFor = (on: boolean) => {
+    setTeamMode(on);
+    if (convId) saveTeamMode(convId, on);
+  };
+  useEffect(() => { setTeamMode(convId ? loadTeamMode(convId) : false); }, [convId]);
   const pendingHandoff = messages.slice(lastCodeIndex + 1).some((m) => m.role === "assistant" && !m.streaming && m.content.trim());
   const conversationContext = { inCodeConversation, hasAnswers: pendingHandoff };
   const archiveWaiting = attachments.some((a) => a.kind === "archive" && a.status === "ready");
@@ -1220,7 +1228,7 @@ export default function AssistantChat() {
       if (hold) deferredQueueRef.current = true;
       const json = selectedMode === "code"
         ? { content: text, mode: "code", base_url: baseUrl, model, code_project: codeProjectName, code_project_path: codeFolder,
-          attachments: [...readyArchives, ...readyImages].map((a) => a.id), code_research: researchFirst, code_research_depth: choice === "investigate" ? researchDepth : "auto", code_agent: agent, ...sentPrefs }
+          attachments: [...readyArchives, ...readyImages].map((a) => a.id), code_research: researchFirst, code_research_depth: choice === "investigate" ? researchDepth : "auto", code_agent: agent, code_team: teamMode, ...sentPrefs }
         : { content: text, mode: choice === "auto" ? "auto" : selectedMode, base_url: baseUrl, model, engine,
           searxng_url: searxngUrl, attachments: readyImages.map((a) => a.id), deep_depth: deepDepth, deep_sources: deepSources, voice_style: talkRef.current !== "off" ? voiceStyle() : "",
           code_project_path: deepSources.includes("local_code") ? deepProjectPath : "", ...sentPrefs };
@@ -1299,7 +1307,7 @@ export default function AssistantChat() {
           method: "POST",
           json: { content: text, mode: "code", base_url: baseUrl, model, code_project: codeProjectName, code_project_path: codeFolder,
             // 画像は OpenCode の発言に添付する（OpenCode のモデルが画像を読めなければサーバーが 422 で知らせる）
-            attachments: [...readyArchives, ...readyImages].map((a) => a.id), code_research: researchFirst, code_research_depth: choice === "investigate" ? researchDepth : "auto", code_agent: agent, ...sentPrefs },
+            attachments: [...readyArchives, ...readyImages].map((a) => a.id), code_research: researchFirst, code_research_depth: choice === "investigate" ? researchDepth : "auto", code_agent: agent, code_team: teamMode, ...sentPrefs },
         });
         setAttachments((prev) => prev.filter((a) => a.kind !== "archive" && a.kind !== "image"));
         if (choice === "investigate") finishOneShot();
@@ -1792,6 +1800,25 @@ export default function AssistantChat() {
       },
     });
   }
+  // ＋の Nexarch（AI チームに任せる）のトグル（CT1・2026-11-29 利用者「＋の中に Nexarch のボタンをトグルのアイコンボタン
+  // として、AI チームの入口に」）。入れると OpenCode のモードにし、この会話の依頼は AI チームへの依頼書の下書きになる。
+  const plusToggles: PlusToggle[] = opencodeAvailable ? [{
+    id: "nexarch", icon: <IconCommander />, label: "Nexarch", on: teamMode, disabled: busy,
+    hint: teamMode ? "AI チームに任せる（入）: 押すと、この会話で OpenCode が作る形に戻す" : "AI チームに任せる: 会話で決めたことを依頼書にして、チームに頼む",
+    onToggle: () => {
+      const next = !teamMode;
+      setTeamModeFor(next);
+      if (next) {
+        if (effectiveMode !== "code") chooseMode("code");
+        show(inCodeConversation
+          ? "Nexarch: 頼みたいことを書いて送ると、AI チームへの依頼書の下書きを作ります"
+          : "Nexarch: 作業場所（プロジェクト）を選び、頼みたいことを書いて送ってください");
+        window.setTimeout(() => composerRef.current?.focus({ preventScroll: true }), 50);
+      } else {
+        show("この会話で OpenCode が作る形に戻しました");
+      }
+    },
+  }] : [];
   const historyProps = {
     conversations,
     currentId: convId,
@@ -2273,6 +2300,9 @@ export default function AssistantChat() {
               onClose={() => setCodePicker(false)}
             />
           )}
+          {convId && <ConversationTeams conversationId={convId}
+            onAsk={(text) => { if (!busy) void send(text); else { setInput(text); composerRef.current?.focus({ preventScroll: true }); } }}
+            onDraftInput={(text) => { setInput(text); window.setTimeout(() => composerRef.current?.focus({ preventScroll: true }), 30); }} />}
           {convId && <QueuedRequests items={queueItems} held={Boolean(queue?.held)} removed={removedQueue}
             onEdit={editQueued} onDelete={(id) => void deleteQueued(id)} onRestore={() => void restoreQueued()}
             onSendNow={() => void sendQueuedNow()} onClear={() => void clearQueued()}
@@ -2412,6 +2442,7 @@ export default function AssistantChat() {
                 permission={opencodeAvailable ? { mode: permissionMode, editable: canChangePermissionMode, onChange: (m) => void changePermissionMode(m) } : null}
                 agent={opencodeAvailable ? { mode: codeAgent, onChange: changeCodeAgent } : null}
                 actions={plusActions}
+                toggles={plusToggles}
                 devTarget={devTarget}
               />
               <div className="flex min-w-0 flex-1 items-center gap-1 overflow-hidden">
@@ -2435,6 +2466,10 @@ export default function AssistantChat() {
                     <IconLock />
                     <span data-pill-label className="sr-only">秘密の会話</span>
                   </button>
+                )}
+                {teamMode && (
+                  <ComposerPill icon={<IconCommander className="text-base" />} label="Nexarch" kind="nexarch"
+                    title="Nexarch: AI チームに任せる（タップで切る）" onClick={() => setTeamModeFor(false)} />
                 )}
                 {planActive ? (
                   <ComposerPill icon={agentIcon("plan", "text-base")} label="プラン" tone="plan"

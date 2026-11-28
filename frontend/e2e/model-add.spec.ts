@@ -220,13 +220,19 @@ test("Models のメイン画面: 失敗した取得を理由と一緒に出す�
     error: "MayaError: Hy4 の n-gram テーブル（全サイズで同じ 1 ファイル）は XS のフォルダに在ります。",
   };
   const old = { ...failed, id: "dl-old", finished_at: Date.now() / 1000 - 3 * 86400 };
-  await page.route("**/api/v1/jobs?kind=model.*", (r) => r.fulfill({ json: [failed, old] }));
+  // 同じ取得の古い失敗（最初の題の書き方）は、最新の 1 件にまとめる（2026-11-29 利用者の画面で 3 枚重なった）
+  const sameEarlier = { ...failed, id: "dl-same", title: "Mayaダウンロード Hy4-Flash · Maya-L", finished_at: Date.now() / 1000 - 1200 };
+  // あとで取り直して終わった取得の失敗は出さない
+  const retried = { ...failed, id: "dl-r1", title: "Mayaダウンロード Hy4-Flash · Maya-M", finished_at: Date.now() / 1000 - 900 };
+  const retriedOk = { ...retried, id: "dl-r2", status: "completed", error: "", finished_at: Date.now() / 1000 - 60 };
+  await page.route("**/api/v1/jobs?kind=model.*", (r) => r.fulfill({ json: [failed, old, sameEarlier, retried, retriedOk] }));
   await page.goto("/models");
   const card = page.locator('[data-model-download-failed="dl-f"]');
   await expect(card).toContainText("Mayaダウンロード hy4-flash-maya-l は失敗しました");
   await expect(card).toContainText("n-gram テーブル");
   await expect(card).not.toContainText("MayaError");
   await expect(page.locator('[data-model-download-failed="dl-old"]')).toHaveCount(0);   // 24 時間より前は出さない
+  await expect(page.locator("[data-model-download-failed]")).toHaveCount(1);             // 同じ取得は 1 件・取り直したものは出さない
   expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
   await page.screenshot({ path: "test-results/model-download-failed-320.png" });
   await card.getByRole("button", { name: "この知らせを閉じる" }).click();

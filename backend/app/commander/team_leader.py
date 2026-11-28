@@ -21,6 +21,7 @@ Codex・OpenRouter・OpenCode・ローカル LLM が使えるように」。
 from __future__ import annotations
 
 import logging
+import re
 import shlex
 import threading
 import time
@@ -399,6 +400,70 @@ def create_for_assistant(goal: object, work_path: str, *, owner_user_id: int = 0
     team = teams.create_team(" ".join(goal_text.split())[:teams.NAME_MAX], workdir_path=work_path, created_by="assistant",
                              owner_user_id=owner_user_id)
     return start(team["id"], goal_text)
+
+
+# 会話からチームへ（CT1・2026-11-29）。アシスタントは会話の文脈から依頼書を書き、チームは下書きとして作る。
+# 利用者が会話の画面のカードで読んで直し、「この内容で任せる」を押して初めて走る（費用のかかる仕事を確認なしに始めない）。
+BRIEF_FIELDS = (("goal", "目的"), ("background", "背景・会話で決めたこと"), ("acceptance", "受け入れ条件"),
+                ("out_of_scope", "やらないこと"), ("constraints", "守ること"))
+CONVERSATION_ID = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+
+
+def compose_brief(fields: dict) -> str:
+    """依頼書の各欄を 1 つの文にする（見出しつき）。目的は必須。"""
+    if not isinstance(fields, dict):
+        raise teams.TeamError("依頼書の形が正しくありません")
+    goal = teams.clean_text(fields.get("goal"), "目的", 4000)
+    if not goal:
+        raise teams.TeamError("依頼書の目的を書いてください")
+    parts = []
+    for key, label in BRIEF_FIELDS:
+        value = teams.clean_text(fields.get(key), label, 6000) if fields.get(key) else ""
+        if value:
+            parts.append(f"## {label}\n{value}")
+    return "\n\n".join(parts)[:GOAL_MAX]
+
+
+def create_draft_for_assistant(fields: dict, work_path: str, *, owner_user_id: int = 0,
+                               conversation_id: str = "") -> dict:
+    """会話の作業場所で、依頼書の下書きのチームを作る（走らせない）。会話と結び付ける（origin）。"""
+    text = compose_brief(fields)
+    title = teams.clean_line(" ".join(str(fields.get("goal") or "").split())[:teams.NAME_MAX], "チーム名", teams.NAME_MAX)
+    team = teams.create_team(title, workdir_path=work_path, created_by="assistant", owner_user_id=owner_user_id)
+    origin = {"conversation_id": conversation_id} if conversation_id and CONVERSATION_ID.fullmatch(conversation_id) else {}
+
+    def save(t: dict) -> None:
+        t["draft"] = {"text": text, "at": teams._now()}  # noqa: SLF001
+        if origin:
+            t["origin"] = origin
+        leader_mcp.add_timeline(t, "progress", "AI アシスタントが依頼書の下書きを作りました（利用者の確認を待っています）")
+
+    leader_mcp._mutate(team["id"], save)  # noqa: SLF001
+    return leader_mcp._read(team["id"])  # noqa: SLF001
+
+
+def start_draft(team_id: str, text: object = None) -> dict:
+    """利用者が下書きを確かめて「この内容で任せる」を押した。直した文があればそれで始める。"""
+    team = leader_mcp._read(team_id)  # noqa: SLF001
+    draft = team.get("draft")
+    if not isinstance(draft, dict):
+        raise teams.TeamError("このチームに依頼書の下書きはありません", 409)
+    body = text if isinstance(text, str) and text.strip() else draft.get("text")
+    started = start(team_id, body)
+
+    def clear(t: dict) -> None:
+        t.pop("draft", None)
+
+    leader_mcp._mutate(team_id, clear)  # noqa: SLF001
+    return {**started, "draft": None}
+
+
+def discard_draft(team_id: str) -> dict:
+    """下書きのまま「やめる」。一度も走っていないチームだけを消す（作業場所は会話のものなので消さない）。"""
+    team = leader_mcp._read(team_id)  # noqa: SLF001
+    if not isinstance(team.get("draft"), dict) or team.get("leader_run") or team.get("tasks"):
+        raise teams.TeamError("下書きのチームではありません", 409)
+    return teams.delete_team(team_id)
 
 
 def close(team_id: str, summary: str, *, landed: bool = False) -> dict:

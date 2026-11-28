@@ -50,6 +50,11 @@ def team_summary(project_path: Path) -> dict | None:
     team = _team_of(project_path)
     if team is None:
         return None
+    return summary_of(team)
+
+
+def summary_of(team: dict) -> dict:
+    """1 つのチームの状態・仕事・変更ファイル（会話の AI アシスタントの道具からも使う・2026-11-29）。"""
     git = team.get("git") or {}
     leader = team.get("leader_run") or {}
     result = team.get("result") or {}
@@ -71,11 +76,16 @@ def team_summary(project_path: Path) -> dict | None:
 
 def team_file_diff(project_path: Path, file_path: str) -> dict:
     """チームのブランチの 1 ファイルの差分（元のブランチから）。ファイルは変更ファイルの一覧にあるものだけ。"""
-    from app.commander import team_git
-
     team = _team_of(project_path)
     if team is None:
         raise KeyError("チームの作業場所ではありません")
+    return file_diff_of(team, file_path)
+
+
+def file_diff_of(team: dict, file_path: str) -> dict:
+    """1 つのチームのブランチの 1 ファイルの差分。ファイルは変更ファイルの一覧にあるものだけ。"""
+    from app.commander import team_git
+
     git = team.get("git") or {}
     base, branch = str(git.get("base_branch") or ""), str(git.get("team_branch") or "")
     if not (git.get("enabled") and base and branch):

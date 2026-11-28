@@ -1,5 +1,13 @@
 # 実装状況
 
+## 2026-11-29 会話から AI チームへ（CT1）
+- 利用者「AI アシスタントで話して、OpenCode で作るか AI チームに任せるかを選べる。チームを選んだら会話で進捗・結果の説明・質疑・修正依頼ができると良い」。計画は `docs/PLAN-nexarch-team.md`「2026-11-29 会話からチームへ」。
+- アシスタントの道具: `nexarch_team_request`（依頼書の下書き・走らせない）・`nexarch_team_status`（計画・仕事・質問 id・結果）・`nexarch_team_result`（変更の一覧・1 ファイルの差分）・`nexarch_team_message`（note・answer・request）。この利用者が作ったチームだけ。取り込みは道具にしない。
+- チームに `origin.conversation_id`（鍵の実行 → 発言の job_id → 会話）と `draft`。`POST /commander/teams/{id}/draft/start`（直した文で始める）・`DELETE /commander/teams/{id}/draft`（走っていない下書きを消す）。
+- 会話の画面: 入力欄の上にその会話のチームの札（既定はたたむ・確認待ち・質問 N・進行中 n/m・終わった）。開くと下書きを読む・直す・任せる、質問にその場で答える、伝える・止める、「変更を説明して」（会話へ）・「直してほしいこと」（入力欄へ）。＋の中に **Nexarch のトグル**（アイコンのボタン・利用者の指定）: 入れると OpenCode のモードにし、入力欄に Nexarch の印、送る発言に `code_team`。サーバーはその回の OpenCode に「自分で書き換えず、依頼書の下書きを作る・チームの道具で説明する」指示を付ける（`chat_persist.NEXARCH_TEAM_NOTE`）。チームの画面から「依頼した会話を開く」、`?view=team&team=<id>` で開く。
+- Models の失敗の知らせ: 再起動のあと続きから再開した Job の失敗が別々に出ていた（同じ Maya-L が 3 枚）。同じ取得は最新の 1 件だけ、あとで取り直したものは出さない（`DownloadsPanel.failuresToShow`）。
+- v0.199 の「チームリーダーに伝える」が JSON の印を付けずに送っていた（本番で 422 の恐れ）のを直した。
+- 試験: `test_assistant_tools_create_team_in_conversation_workdir`（下書き・始める・伝言・回答・結果・他人のチーム・やめる）・E2E `assistant-team-conversation.spec.ts`（320/1280px）。
 ## 2026-11-29 Hy4 の n-gram 表を hard-link して登録・失敗した取得を画面に出す
 - `maya_s._link_tables_here`: Hy4 の L・M・S を取得したとき、XS のフォルダの共通の表をそのサイズのフォルダへ hard-link（取得先の中だけ・上書きしない・別のディスクは断る）。
 - `DownloadsPanel`: 直近 24 時間に失敗した取得・登録を理由つきで出す（`data-model-download-failed`・閉じたものは端末で覚える）。

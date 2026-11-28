@@ -40,6 +40,8 @@ export function modeIcon(id: string, fallback: ReactNode): ReactNode {
 }
 
 export interface PlusAction { id: string; icon: ReactNode; label: string; hint: string; disabled?: boolean; onSelect: () => void }
+/** ＋の中の切り替え（アイコンのトグル）。2026-11-29 利用者「＋の中に Nexarch のボタンをトグルのアイコンボタンとして、AI チームの入口に」 */
+export interface PlusToggle { id: string; icon: ReactNode; label: string; hint: string; on: boolean; disabled?: boolean; onToggle: () => void }
 
 const FOCUS = "focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-500/50 disabled:opacity-40";
 // 行はどれも 1 行「アイコン・名前」（2026-11-22 利用者「説明の 2 行目を無くして 1 行に」。説明は title へ）
@@ -188,7 +190,7 @@ function DevTargetSection({ state, detail, onDetail }: { state: DevTargetState; 
 }
 
 export function PlusMenu({
-  disabled, onAttach, attachDisabled, mode, modeOptions, detectedLabel, routing, onModeChange, permission, agent, actions = [], devTarget = null,
+  disabled, onAttach, attachDisabled, mode, modeOptions, detectedLabel, routing, onModeChange, permission, agent, actions = [], toggles = [], devTarget = null,
 }: {
   disabled?: boolean;
   onAttach: () => void;
@@ -205,6 +207,8 @@ export function PlusMenu({
   agent?: { mode: "build" | "plan"; onChange: (mode: "build" | "plan") => void } | null;
   /** 会話の引き継ぎなど、そのときだけ出す操作 */
   actions?: PlusAction[];
+  /** 切り替え（Nexarch など）。メニューの先頭にアイコンのトグルとして並べる */
+  toggles?: PlusToggle[];
   /** OpenCode の「開発の作業場」を使うときだけ（作るときは選べる・選んだ作業場は表示だけ） */
   devTarget?: DevTargetState | null;
 }) {
@@ -326,10 +330,27 @@ export function PlusMenu({
       {open && pos && createPortal(
         <div ref={menu} role="menu" aria-label="添付・機能・権限" style={{ left: pos.left, bottom: pos.bottom, maxHeight: pos.maxHeight }}
           className="fixed z-[100] w-[min(18rem,calc(100vw-1.5rem))] touch-pan-y overflow-y-auto overscroll-contain rounded-2xl border border-zinc-200/80 bg-white/95 p-1 shadow-xl shadow-black/10 backdrop-blur-xl dark:border-white/10 dark:bg-zinc-900/95 dark:shadow-black/60">
-          {[{ id: "attach", icon: <IconPaperclip />, label: "ファイルを添付", hint: "画像・コード・文書・PDF", disabled: attachDisabled,
-            title: "画像は VLM へ、コード・文書・PDF は会話の資料へ", onSelect: onAttach }, ...actions].map((action) => (
+          {/* 先頭の行: 添付と、切り替えのアイコンのボタン（Nexarch など。行を増やさない＝狭い画面でメニューを伸ばさない） */}
+          <div className="flex items-center gap-1">
+            <button type="button" role="menuitem" data-plus-item data-plus-action="attach" disabled={attachDisabled}
+              title="画像は VLM へ、コード・文書・PDF は会話の資料へ"
+              onClick={() => { close(false); onAttach(); }} className={`${ROW} min-w-0 flex-1`}>
+              <span aria-hidden className={ICON}><IconPaperclip /></span>
+              <span className="min-w-0 flex-1 truncate text-sm font-medium text-zinc-900 dark:text-zinc-50">ファイルを添付</span>
+            </button>
+            {toggles.map((t) => (
+              <button key={t.id} type="button" role="menuitemcheckbox" aria-checked={t.on} disabled={t.disabled}
+                data-plus-item data-plus-toggle={t.id} title={t.hint} aria-label={`${t.label}（${t.on ? "入" : "切"}）: ${t.hint}`}
+                onClick={() => { close(false); t.onToggle(); }}
+                className={`grid h-11 w-11 shrink-0 place-items-center rounded-xl text-[18px] transition ${FOCUS} ${
+                  t.on ? "bg-accent-600 text-white shadow-sm hover:bg-accent-700" : "bg-zinc-100 text-zinc-700 hover:bg-zinc-200 dark:bg-white/[0.06] dark:text-zinc-200 dark:hover:bg-white/[0.1]"}`}>
+                <span aria-hidden className="leading-none">{t.icon}</span>
+              </button>
+            ))}
+          </div>
+          {actions.map((action) => (
             <button key={action.id} type="button" role="menuitem" data-plus-item data-plus-action={action.id} disabled={action.disabled}
-              title={"title" in action ? action.title : action.hint}
+              title={action.hint}
               onClick={() => { close(false); action.onSelect(); }} className={ROW}>
               <span aria-hidden className={ICON}>{action.icon}</span>
               <span className="min-w-0 flex-1 truncate text-sm font-medium text-zinc-900 dark:text-zinc-50">{action.label}</span>

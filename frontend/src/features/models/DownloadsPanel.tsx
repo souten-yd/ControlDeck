@@ -28,6 +28,24 @@ const recentFailure = (job: ModelJob, dismissed: string[]) =>
   DOWNLOAD_KINDS.includes(job.kind) && job.status === "failed" && !dismissed.includes(job.id)
   && !!job.finished_at && Date.now() / 1000 - job.finished_at < FAILED_WINDOW_S;
 
+/** 同じ取得かどうかの鍵。再起動のあと続きから再開した Job は題が「hy4-flash-maya-l（再起動のあと続きから）」になり、
+ *  最初の「Hy4-Flash · Maya-L」と書き方が違うので、記号・空白・大小を落として比べる（2026-11-29 利用者の画面で同じ失敗が 3 枚出た）。 */
+export const downloadKey = (job: ModelJob) =>
+  `${job.kind}:${job.title.replace(/（再起動のあと続きから）$/, "").toLowerCase().replace(/[^\p{L}\p{N}]/gu, "")}`;
+
+/** 出す失敗: 同じ取得は最新の 1 件だけ。あとで同じものを取り直した（走っている・終わった）なら出さない。 */
+export function failuresToShow(jobs: ModelJob[], dismissed: string[]): ModelJob[] {
+  const latest = new Map<string, ModelJob>();
+  for (const job of jobs) {
+    if (!DOWNLOAD_KINDS.includes(job.kind)) continue;
+    const key = downloadKey(job);
+    const prev = latest.get(key);
+    const at = (j: ModelJob) => j.finished_at ?? Number.MAX_SAFE_INTEGER;    // 走っているものは最新
+    if (!prev || at(job) >= at(prev)) latest.set(key, job);
+  }
+  return [...latest.values()].filter((job) => recentFailure(job, dismissed));
+}
+
 export function DownloadsPanel() {
   const qc = useQueryClient();
   const { data } = useQuery({
@@ -36,11 +54,14 @@ export function DownloadsPanel() {
   });
   const [dismissed, setDismissed] = useState<string[]>(readDismissed);
   const jobs = (data ?? []).filter(active);
-  const failed = (data ?? []).filter((job) => recentFailure(job, dismissed));
+  const failed = failuresToShow(data ?? [], dismissed);
   if (!jobs.length && !failed.length) return null;
   const refresh = () => void qc.invalidateQueries({ queryKey: ["model-downloads"] });
   const dismiss = (id: string) => {
-    const next = [...dismissed, id].slice(-50);
+    // 同じ取得の古い失敗もまとめて閉じる（あとから出てこないように）
+    const target = (data ?? []).find((job) => job.id === id);
+    const same = target ? (data ?? []).filter((job) => downloadKey(job) === downloadKey(target)).map((job) => job.id) : [id];
+    const next = [...new Set([...dismissed, ...same])].slice(-100);
     setDismissed(next);
     try { localStorage.setItem(DISMISS_KEY, JSON.stringify(next)); } catch { /* 覚えられなくても閉じる */ }
   };

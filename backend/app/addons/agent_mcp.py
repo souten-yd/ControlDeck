@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 import re
 import time
 from pathlib import Path
@@ -17,6 +18,8 @@ from app.models import User
 from app.project_lab import service as project_lab
 from app.security.deps import user_permissions
 from app.security.localhost import is_loopback
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/addons/agent-mcp", tags=["addons"])
 MCP_TOKEN_TTL_SECONDS = 8 * 60 * 60
@@ -71,60 +74,171 @@ def _research_tool() -> dict[str, Any] | None:
     }
 
 
-# AI アシスタントの会話の OpenCode の作業場所で、Nexarch のチームリーダーに一文で頼む（T3c）
+# AI アシスタントの会話と Nexarch の AI チームの間の口（T3c・CT1 2026-11-29）。
+# 依頼書の下書きを作る（走らせない。利用者が会話の画面で確かめて始める）・状態・結果と差分・伝言/回答/追加の依頼。
+# 取り込み（元のブランチへ入れる）は道具にしない（チームの画面の利用者の操作だけ）。
 NEXARCH_REQUEST_TOOL = "control_deck.nexarch_team_request"
 NEXARCH_STATUS_TOOL = "control_deck.nexarch_team_status"
-NEXARCH_TOOLS = (NEXARCH_REQUEST_TOOL, NEXARCH_STATUS_TOOL)
+NEXARCH_RESULT_TOOL = "control_deck.nexarch_team_result"
+NEXARCH_MESSAGE_TOOL = "control_deck.nexarch_team_message"
+NEXARCH_TOOLS = (NEXARCH_REQUEST_TOOL, NEXARCH_STATUS_TOOL, NEXARCH_RESULT_TOOL, NEXARCH_MESSAGE_TOOL)
+_TEAM_ID = {"type": "string", "pattern": "^t[0-9a-f]{8}$"}
 
 
 def _nexarch_tools(project_id: object, permissions: set[str]) -> list[dict[str, Any]]:
     if not isinstance(project_id, str) or "terminal.use" not in permissions:
         return []
+    text = lambda limit, desc: {"type": "string", "maxLength": limit, "description": desc}  # noqa: E731
     return [
         {"name": NEXARCH_REQUEST_TOOL,
-         "description": ("Nexarch の AI チームのチームリーダーへ一文で頼む。チームリーダーが調べ・計画し・段ごとに担い手へ振り・評価・統合・試験する。"
-                         "この会話の作業場所で動く。返り値の team_id で nexarch_team_status を引く（終わるまで数分〜数十分）。"),
-         "inputSchema": {"type": "object", "additionalProperties": False, "required": ["text"],
-                         "properties": {"text": {"type": "string", "minLength": 1, "maxLength": 4000, "description": "頼むこと（一文〜数行）"}}}},
+         "description": ("Nexarch の AI チーム（チームリーダーが調べ・計画し・担い手へ振り・評価・統合・試験する）への依頼書の下書きを作る。"
+                         "この会話で話して決めたことを、一文に潰さず欄ごとに書く。チームは**まだ走らない**: 利用者が会話の画面のカードで"
+                         "読んで直し「この内容で任せる」を押すと始まる。利用者が『チームに任せる』と言ったときに使う。"
+                         "返り値の team_id で nexarch_team_status を引く。"),
+         "inputSchema": {"type": "object", "additionalProperties": False, "required": ["goal"], "properties": {
+             "goal": {"type": "string", "minLength": 1, "maxLength": 4000, "description": "目的（何を作る・直すか。1〜数行）"},
+             "background": text(6000, "背景・会話で決めたこと（方針・選んだ案と理由・参考にするファイル）"),
+             "acceptance": text(6000, "受け入れ条件（何が通れば完了か。試験・画面・数値）"),
+             "out_of_scope": text(3000, "やらないこと"),
+             "constraints": text(3000, "守ること（触らないファイル・外部取得の禁止・互換など）")}}},
         {"name": NEXARCH_STATUS_TOOL,
-         "description": "頼んだチームの状態の要約（進み具合・結果・質問・使用量）。",
+         "description": ("頼んだチームの状態: 下書きか・計画・仕事ごとの状態・最近の出来事・待っている質問（id つき）・結果・使用量。"
+                         "利用者に進み具合を説明するときに使う。"),
          "inputSchema": {"type": "object", "additionalProperties": False, "required": ["team_id"],
-                         "properties": {"team_id": {"type": "string", "pattern": "^t[0-9a-f]{8}$"}}}},
+                         "properties": {"team_id": _TEAM_ID}}},
+        {"name": NEXARCH_RESULT_TOOL,
+         "description": ("チームの結果の中身: まとめ・変更したファイルの一覧（増減の行数）。path を渡すと、そのファイルの差分"
+                         "（元のブランチから・一覧にあるファイルだけ）。利用者に何を変えたかを説明するときに使う。"),
+         "inputSchema": {"type": "object", "additionalProperties": False, "required": ["team_id"],
+                         "properties": {"team_id": _TEAM_ID, "path": {"type": "string", "maxLength": 400}}}},
+        {"name": NEXARCH_MESSAGE_TOOL,
+         "description": ("チームへ伝える。kind=note: 走っているチームリーダーへの伝言（次の確認で読む）。"
+                         "kind=answer: チームの質問（question_id）への回答。kind=request: 終わったチームへの追加・修正の依頼（続きとして走る）。"
+                         "answer と request は、利用者がこの会話でそう言ったときだけ、利用者の言ったとおりに送る（自分で決めて答えない）。"),
+         "inputSchema": {"type": "object", "additionalProperties": False, "required": ["team_id", "kind", "text"], "properties": {
+             "team_id": _TEAM_ID, "kind": {"type": "string", "enum": ["note", "answer", "request"]},
+             "text": {"type": "string", "minLength": 1, "maxLength": 4000},
+             "question_id": {"type": "string", "maxLength": 40}}}},
     ]
 
 
+def _conversation_of(claims: dict[str, Any]) -> str:
+    """道具の鍵の実行（opencode:<job>）から会話を引く（発言の job_id）。引けなければ空。"""
+    job_id = str(claims.get("sub") or "").removeprefix("opencode:")
+    if not job_id or not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", job_id):
+        return ""
+    from app.database import SessionLocal
+    from app.models import ChatMessage
+
+    try:
+        with SessionLocal() as db:
+            row = db.query(ChatMessage.conversation_id).filter(ChatMessage.job_id == job_id).first()
+    except Exception:  # noqa: BLE001 - 引けなくてもチームは作る（会話のカードに出ないだけ）
+        logger.exception("道具の実行から会話を引けませんでした")
+        return ""
+    return str(row[0]) if row and row[0] else ""
+
+
+def _team_for(team_id: object, claims: dict[str, Any]) -> dict:
+    """道具が触れるチーム: 番号の形・在ること・この利用者が作ったもの（他の利用者のチームは見せない）。"""
+    from app.commander import leader_mcp
+
+    if not isinstance(team_id, str) or not re.fullmatch(r"t[0-9a-f]{8}", team_id):
+        raise HTTPException(status_code=422, detail="team_id の形が正しくありません")
+    try:
+        team = leader_mcp._read(team_id)  # noqa: SLF001
+    except leader_mcp.ToolError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    owner = claims.get("actor_user_id")
+    if team.get("owner_user_id") and team.get("owner_user_id") != owner:
+        raise HTTPException(status_code=404, detail="そのチームは見つかりません")
+    return team
+
+
+def _status_of(team: dict) -> dict:
+    from app.commander import leader_mcp
+
+    run = team.get("leader_run") or {}
+    result = team.get("result") or {}
+    draft = team.get("draft") if isinstance(team.get("draft"), dict) else None
+    return {
+        "team_id": team["id"], "name": team["name"],
+        "state": "draft" if draft else (run.get("status") or ""),
+        "draft": draft["text"][:6000] if draft else None,
+        "goal": str(run.get("goal") or "")[:600],
+        "plan": [{"title": str(p.get("title") or "")[:160], "tier": p.get("tier") or "", "state": p.get("state") or p.get("status") or ""}
+                 for p in (team.get("plan") or {}).get("items", [])[:30]] if isinstance(team.get("plan"), dict) else [],
+        "tasks": [{"id": t.get("id"), "title": str(t.get("title") or "")[:160], "status": t.get("status"), "tier": t.get("tier") or ""}
+                  for t in team.get("tasks", []) if t.get("status") != "dropped"][-30:],
+        "progress": [r["text"][:300] for r in team.get("timeline", [])[-10:]],
+        "pending_questions": [{"id": q["id"], "question": q["question"]} for q in team.get("questions", []) if q.get("answer") is None],
+        "result": {k: result.get(k) for k in ("summary", "outcome", "remaining", "checks", "landed")} if result else None,
+        "usage": leader_mcp.usage_total(team),
+    }
+
+
 def _run_nexarch(name: str, arguments: dict[str, Any], claims: dict[str, Any], permissions: set[str]) -> dict:
-    """同期の処理（チームを作る・状態を読む）。呼び出し側が to_thread へ出す。"""
+    """同期の処理（下書きを作る・状態・結果・伝える）。呼び出し側が to_thread へ出す。"""
     from app.commander import leader_mcp, team_leader, teams
+    from app.project_lab import team_view
 
     project_id = claims.get("project_id")
     if not _nexarch_tools(project_id, permissions):
         raise HTTPException(status_code=404, detail="nexarch toolが見つかりません")
     if name == NEXARCH_REQUEST_TOOL:
-        if set(arguments) != {"text"} or not isinstance(arguments["text"], str):
-            raise HTTPException(status_code=422, detail="text（頼むこと）だけを渡してください")
+        allowed = {"goal", "background", "acceptance", "out_of_scope", "constraints"}
+        if not set(arguments) <= allowed or not isinstance(arguments.get("goal"), str):
+            raise HTTPException(status_code=422, detail="goal（目的）と、依頼書の欄だけを渡してください")
         try:
             folder = project_lab.resolve_project(str(project_id))
             owner = claims.get("actor_user_id")
-            team = team_leader.create_for_assistant(
-                arguments["text"], str(folder), owner_user_id=owner if isinstance(owner, int) else 0)
+            team = team_leader.create_draft_for_assistant(
+                arguments, str(folder), owner_user_id=owner if isinstance(owner, int) else 0,
+                conversation_id=_conversation_of(claims))
         except (project_lab.ProjectLabError, teams.TeamError) as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
-        return {"team_id": team["id"], "status": "running", "note": "頼みました。nexarch_team_status で進み具合を見られます"}
-    team_id = arguments.get("team_id")
-    if set(arguments) != {"team_id"} or not isinstance(team_id, str) or not re.fullmatch(r"t[0-9a-f]{8}", team_id):
-        raise HTTPException(status_code=422, detail="team_id だけを渡してください")
+        return {"team_id": team["id"], "state": "draft",
+                "note": "依頼書の下書きを作りました。利用者が会話の画面のカードで確かめて「この内容で任せる」を押すと始まります。"
+                        "利用者にそう伝えてください"}
+    team = _team_for(arguments.get("team_id"), claims)
+    if name == NEXARCH_STATUS_TOOL:
+        if set(arguments) != {"team_id"}:
+            raise HTTPException(status_code=422, detail="team_id だけを渡してください")
+        return _status_of(team)
+    if name == NEXARCH_RESULT_TOOL:
+        if not set(arguments) <= {"team_id", "path"}:
+            raise HTTPException(status_code=422, detail="team_id と path だけを渡してください")
+        if arguments.get("path"):
+            try:
+                return team_view.file_diff_of(team, str(arguments["path"]))
+            except KeyError as exc:
+                raise HTTPException(status_code=404, detail=str(exc).strip("'")) from exc
+        summary = team_view.summary_of(team)
+        return {k: summary[k] for k in ("id", "name", "leader_status", "summary", "landed", "base_branch",
+                                        "team_branch", "files", "added", "removed")}
+    if not set(arguments) <= {"team_id", "kind", "text", "question_id"} or arguments.get("kind") not in ("note", "answer", "request"):
+        raise HTTPException(status_code=422, detail="kind は note・answer・request のどれかです")
+    kind, message = arguments["kind"], str(arguments.get("text") or "")
     try:
-        team = leader_mcp._read(team_id)  # noqa: SLF001
+        if kind == "note":
+            leader_mcp.add_note(team["id"], message, "AI アシスタント")
+            return {"ok": True, "note": "チームリーダーへ伝えました（次の確認で読みます）"}
+        if kind == "answer":
+            qid = str(arguments.get("question_id") or "")
+            if not qid:
+                raise HTTPException(status_code=422, detail="question_id を渡してください")
+            leader_mcp.answer_question(team["id"], qid, message)
+            return {"ok": True, "note": "質問に答えました"}
+        if (team.get("leader_run") or {}).get("status") == "running":
+            raise HTTPException(status_code=409, detail="チームリーダーが走っています。走っている間は kind=note で伝えてください")
+        if isinstance(team.get("draft"), dict):
+            raise HTTPException(status_code=409, detail="まだ下書きです。利用者が会話の画面で「この内容で任せる」を押すと始まります")
+        team_leader.start(team["id"], message)
+        return {"ok": True, "note": "追加の依頼として、チームリーダーが続きから進めます"}
     except leader_mcp.ToolError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
-    run = team.get("leader_run") or {}
-    result = team.get("result") or {}
-    return {"team_id": team_id, "name": team["name"], "state": run.get("status") or "", "goal": str(run.get("goal") or "")[:300],
-            "progress": [r["text"] for r in team.get("timeline", [])[-8:]],
-            "pending_questions": [q["question"] for q in team.get("questions", []) if q.get("answer") is None],
-            "result": {k: result.get(k) for k in ("summary", "outcome", "remaining", "changes", "checks", "usage")} if result else None,
-            "usage": leader_mcp.usage_total(team)}
+        raise HTTPException(status_code=exc.status, detail=str(exc)) from exc
+    except teams.TeamError as exc:
+        raise HTTPException(status_code=getattr(exc, "status_code", 422), detail=str(exc)) from exc
 
 
 KNOWLEDGE_TOOL = "control_deck.knowledge_search"
