@@ -1,5 +1,8 @@
 # 実装状況
 
+## 2026-11-29 ＋のモード・権限・Nexarch を 1 行に 3 つのトグル
+- 利用者「モードと権限をアイコン 1 つ分にして、Nexarch のボタンと 3 つ並べて、押すとトグルで機能が変わるように」。`PlusMenu` の `data-mode-row` を 3 列に。モード（ビルド⇄プラン・`data-agent-toggle`）・権限（Auto⇄確認・`data-permission-toggle`・変更できないときは押せない）・Nexarch（`data-plus-toggle`）。どれもアイコンの下にいまの状態の名前、説明は aria-label と title。Nexarch は添付の行から移した。
+- E2E: `assistant-dev-targets`・`assistant-plan`・`assistant-claude-layout`・`assistant-team-conversation` を新しいボタンに合わせた。
 ## 2026-11-29 会話から AI チームへ（CT1）
 - 利用者「AI アシスタントで話して、OpenCode で作るか AI チームに任せるかを選べる。チームを選んだら会話で進捗・結果の説明・質疑・修正依頼ができると良い」。計画は `docs/PLAN-nexarch-team.md`「2026-11-29 会話からチームへ」。
 - アシスタントの道具: `nexarch_team_request`（依頼書の下書き・走らせない）・`nexarch_team_status`（計画・仕事・質問 id・結果）・`nexarch_team_result`（変更の一覧・1 ファイルの差分）・`nexarch_team_message`（note・answer・request）。この利用者が作ったチームだけ。取り込みは道具にしない。

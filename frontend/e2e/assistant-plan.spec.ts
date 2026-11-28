@@ -105,7 +105,7 @@ test("the plus menu switches between build and plan, and Shift+Tab leaves plan b
   const shell = page.locator("[data-assistant-shell]");
   await expect(shell.getByText("作りました")).toBeVisible();
   await shell.locator("[data-assistant-plus]").click();
-  await page.locator('[data-agent-option="plan"]').click();
+  await page.locator("[data-agent-toggle]").click();
   const card = shell.locator("[data-assistant-input-card]");
   await expect(card).toHaveAttribute("data-agent", "plan");
   await shell.locator("[data-assistant-input]").press("Shift+Tab");      // プラン → ビルド（Auto のまま）
@@ -113,7 +113,7 @@ test("the plus menu switches between build and plan, and Shift+Tab leaves plan b
   await expect(shell.locator('[data-composer-pill="permission"]')).toContainText("Auto");
   expect(modes).toEqual([]);                                             // もともと Auto なので送り直さない
   await shell.locator("[data-assistant-plus]").click();
-  await page.locator('[data-agent-option="plan"]').click();
+  await page.locator("[data-agent-toggle]").click();
   await shell.locator('[data-composer-pill="plan"] button').click();      // 札をタップするとビルドに戻る
   await expect(card).toHaveAttribute("data-agent", "build");
 });
@@ -165,7 +165,7 @@ test("research with plan goes to OpenCode: investigate first, then plan", async 
   const shell = page.locator("[data-assistant-shell]");
   await expect(shell.getByText("作りました")).toBeVisible();
   await shell.locator("[data-assistant-plus]").click();
-  await page.locator('[data-agent-option="plan"]').click();
+  await page.locator("[data-agent-toggle]").click();
   await shell.locator("[data-assistant-plus]").click();
   await page.locator('[data-mode-option="investigate"]').click();
   // 書き込み先が分かり、選べる（2026-11-18 利用者「プロジェクトを選べない。どこに書き込まれるのか」）
@@ -189,7 +189,7 @@ test("plan with auto plans in OpenCode, and leaving plan stops going to OpenCode
   const shell = page.locator("[data-assistant-shell]");
   await expect(shell.getByText("作りました")).toBeVisible();
   await shell.locator("[data-assistant-plus]").click();
-  await page.locator('[data-agent-option="plan"]').click();
+  await page.locator("[data-agent-toggle]").click();
   const input = shell.locator("[data-assistant-input]");
   await input.fill("ログイン画面の作り直しを考えて");
   await expect(shell.locator("[data-mode-detected]")).toContainText("OpenCode");
@@ -198,7 +198,7 @@ test("plan with auto plans in OpenCode, and leaving plan stops going to OpenCode
   expect(sent[0]).toMatchObject({ mode: "code", code_agent: "plan", mode_choice: "auto" });
   expect(Boolean(sent[0].code_research)).toBe(false);
   await shell.locator("[data-assistant-plus]").click();
-  await page.locator('[data-agent-option="build"]').click();
+  await page.locator("[data-agent-toggle]").click();
   await input.fill("ログイン画面の作り直しを考えて");
   await expect(shell.locator("[data-mode-detected]")).not.toContainText("OpenCode");   // プランを外せば自動では回さない
 });
@@ -228,7 +228,8 @@ test("the plus menu stays on a short screen, scrolls inside and follows the arro
   });
   expect(boxes.menu.bottom).toBeLessThanOrEqual(boxes.height);
   expect(boxes.menu.bottom).toBeGreaterThanOrEqual(Math.min(boxes.plus.top - 24, boxes.height - 10));
-  await expect(menu.getByRole("group", { name: "OpenCode の権限" })).toContainText("箱の中は確認なし");   // 選ぶ前に読める
+  // 選ぶ前に読める（アイコン 1 つ分にしたので、説明はボタンの名前と title に。2026-11-29）
+  await expect(menu.locator("[data-permission-toggle]")).toHaveAttribute("aria-label", /箱の中は確認なし/);
   // 会話の欄の自動スクロールでは閉じない（生成中に触っている最中に消えていた）
   await shell.getByText("作りました").evaluate((el) => el.dispatchEvent(new Event("scroll")));
   await expect(menu).toBeVisible();
@@ -236,7 +237,7 @@ test("the plus menu stays on a short screen, scrolls inside and follows the arro
   await page.mouse.wheel(0, 1000);
   await expect.poll(() => menu.evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
   await expect(menu).toBeVisible();                                      // 中のスクロールでは閉じない
-  await expect(menu.locator('[data-permission-option="ask"]')).toBeInViewport();
+  await expect(menu.locator("[data-permission-toggle]")).toBeInViewport();
   await menu.locator('[data-mode-option="auto"]').focus();
   await page.keyboard.press("ArrowRight");
   await expect(menu.locator('[data-mode-option="chat"]')).toBeFocused();

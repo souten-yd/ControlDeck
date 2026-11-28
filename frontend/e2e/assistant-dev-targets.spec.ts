@@ -110,23 +110,24 @@ for (const [width, height] of [[1280, 900], [320, 700]]) {
       await page.screenshot({ path: `test-results/assistant-dev-targets-${width}-${scheme}-view-detail.png` });
       await group.locator("[data-target-detail]").click();
 
-      // モードと権限は半分の幅で左右に並べた 1 行（2026-11-22 利用者）。ボタンはフラットアイコンのみ。既存の動き（PUT permission-mode）は同じ
+      // モード・権限・Nexarch は 1 行に 3 つ（2026-11-29 利用者「アイコン 1 つ分にして 3 つ並べ、押すとトグル」）。既存の動き（PUT permission-mode）は同じ
       const agentRow = menu.getByRole("group", { name: "OpenCode のモード" });
       const permRow = menu.getByRole("group", { name: "OpenCode の権限" });
       const a = (await agentRow.boundingBox())!, p = (await permRow.boundingBox())!;
       expect(Math.abs(a.y - p.y)).toBeLessThanOrEqual(2);          // 同じ行
       expect(a.x + a.width).toBeLessThanOrEqual(p.x + 1);          // 左がモード、右が権限
       expect(Math.max(a.height, p.height)).toBeLessThanOrEqual(64); // 1 行に収まる
-      for (const b of await menu.locator("[data-agent-option], [data-permission-option]").all()) {
+      for (const b of await menu.locator("[data-agent-toggle], [data-permission-toggle], [data-plus-toggle]").all()) {
         expect((await b.boundingBox())!.height).toBeGreaterThanOrEqual(44);
         expect(await b.locator("svg").count()).toBeGreaterThan(0);    // 2026-11-22 フラットアイコンのみ
         expect(await b.getAttribute("aria-label")).toBeTruthy();     // アイコンだけでも名前が残る
       }
-      await permRow.locator('[data-permission-option="ask"]').click();
+      await expect(permRow.locator("[data-permission-toggle]")).toHaveAttribute("data-current", "auto");
+      await permRow.locator("[data-permission-toggle]").click();                // 押すたびに切り替わる（自動 → 確認）
       await expect.poll(() => state.permissionPuts.length).toBe(1);
       expect(state.permissionPuts[0]).toMatchObject({ mode: "ask" });
       await shell.locator("[data-assistant-plus]").click();
-      await menu.locator('[data-agent-option="plan"]').click();
+      await menu.locator("[data-agent-toggle]").click();                         // ビルド → プラン
       await expect(shell.locator('[data-composer-pill="plan"]')).toBeVisible();
       await page.keyboard.press("Escape");
 

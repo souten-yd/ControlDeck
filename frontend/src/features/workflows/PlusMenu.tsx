@@ -56,6 +56,8 @@ const TONE = {
   amber: "border-amber-500/40 bg-amber-50 text-amber-700 dark:border-amber-500/40 dark:bg-amber-500/10 dark:text-amber-300",
 };
 const UNSELECTED = "border-transparent bg-zinc-50 text-zinc-700 hover:bg-zinc-100 dark:bg-white/[0.03] dark:text-zinc-200 dark:hover:bg-white/[0.07]";
+/** モード・権限・Nexarch の 3 つ並びのボタン（アイコンと、その下にいまの状態の名前） */
+const TOGGLE_BUTTON = "flex min-h-11 w-full flex-col items-center justify-center gap-1 rounded-xl border px-1 py-1.5 transition";
 const PERMISSION_NOTE: Record<PermissionMode, string> = { auto: "箱の中は確認なし", ask: "実行・編集は毎回確認" };
 
 /** 矢印の向きで、見た目どおり隣の項目を選ぶ（上下は端で反対側へ回る） */
@@ -97,20 +99,6 @@ export function agentIcon(mode: "build" | "plan", className?: string): ReactNode
 export function permissionIcon(mode: PermissionMode, className?: string): ReactNode {
   const Icon = PERMISSION_ICONS[mode];
   return <Icon className={className} />;
-}
-
-/** アイコンだけの半分の幅のトグル（上に小さな名前、下に 2 押し）。モードと権限を左右に並べて 1 行にする。
- *  2026-11-22 利用者「文字ではなくフラットデザインのアイコンで（どれを選んでいるかは分かるように）」。
- *  名前の行だけ残し、選択は既存の TONE 色、名前と説明は aria-label と title へ移す。 */
-function IconToggle({ label, aria, note, children }: { label: string; aria: string; note: string; children: ReactNode }) {
-  return (
-    <div role="group" aria-label={aria} className="min-w-0">
-      <span className="block truncate px-0.5 text-[10px] leading-4 text-zinc-500 dark:text-zinc-400" title={note}>
-        {label}<span data-toggle-note className="sr-only">: {note}</span>
-      </span>
-      <span className="grid grid-cols-2 gap-1">{children}</span>
-    </div>
-  );
 }
 
 /** 開発対象（作業場の機能の組み合わせ）。作るときは選べ、選んだ作業場は表示だけ。
@@ -338,15 +326,6 @@ export function PlusMenu({
               <span aria-hidden className={ICON}><IconPaperclip /></span>
               <span className="min-w-0 flex-1 truncate text-sm font-medium text-zinc-900 dark:text-zinc-50">ファイルを添付</span>
             </button>
-            {toggles.map((t) => (
-              <button key={t.id} type="button" role="menuitemcheckbox" aria-checked={t.on} disabled={t.disabled}
-                data-plus-item data-plus-toggle={t.id} title={t.hint} aria-label={`${t.label}（${t.on ? "入" : "切"}）: ${t.hint}`}
-                onClick={() => { close(false); t.onToggle(); }}
-                className={`grid h-11 w-11 shrink-0 place-items-center rounded-xl text-[18px] transition ${FOCUS} ${
-                  t.on ? "bg-accent-600 text-white shadow-sm hover:bg-accent-700" : "bg-zinc-100 text-zinc-700 hover:bg-zinc-200 dark:bg-white/[0.06] dark:text-zinc-200 dark:hover:bg-white/[0.1]"}`}>
-                <span aria-hidden className="leading-none">{t.icon}</span>
-              </button>
-            ))}
           </div>
           {actions.map((action) => (
             <button key={action.id} type="button" role="menuitem" data-plus-item data-plus-action={action.id} disabled={action.disabled}
@@ -379,41 +358,59 @@ export function PlusMenu({
           </div>
 
           {devTarget && <DevTargetSection state={devTarget} detail={detail} onDetail={setDetail} />}
-          {(agent || permission) && <div role="separator" className={SEPARATOR} />}
-          {(agent || permission) && (
-            <div data-mode-row className="grid grid-cols-2 gap-2 px-1.5 pb-0.5">
-          {agent && (
-            <IconToggle label="モード" aria="OpenCode のモード" note={AGENT_MODES.find((m) => m[0] === agent.mode)?.[4] ?? ""}>
-              {AGENT_MODES.map(([id, Icon, label, hint]) => {
-                const selected = agent.mode === id;
+          {(agent || permission || toggles.length > 0) && <div role="separator" className={SEPARATOR} />}
+          {(agent || permission || toggles.length > 0) && (
+            // モード・権限・Nexarch を 1 行に 3 つ。どれも押すたびに切り替わる 1 つのボタン（2026-11-29 利用者「モードと権限を
+            // アイコン 1 つ分にして、Nexarch のボタンと 3 つ並べ、押すとトグルで機能が変わるように」）。いまの状態はアイコンと下の名前で分かる
+            <div data-mode-row className="grid grid-cols-3 gap-1.5 px-1 pb-0.5 pt-0.5">
+              {agent && (() => {
+                const current = AGENT_MODES.find((m) => m[0] === agent.mode) ?? AGENT_MODES[0];
+                const next = agent.mode === "plan" ? "build" : "plan";
+                const nextLabel = AGENT_MODES.find((m) => m[0] === next)?.[2] ?? "";
+                const Icon = current[1];
                 return (
-                  <button key={id} type="button" role="menuitemradio" aria-checked={selected} data-plus-item data-agent-option={id}
-                    aria-label={label} title={hint}
-                    onClick={() => { agent.onChange(id); close(); }}
-                    className={`grid h-11 w-full place-items-center rounded-xl border ${FOCUS} ${!selected ? UNSELECTED : id === "plan" ? TONE.plan : TONE.accent}`}>
-                    <Icon className="text-[17px]" />
-                  </button>
+                  <div role="group" aria-label="OpenCode のモード" className="min-w-0">
+                    <button type="button" role="menuitem" data-plus-item data-agent-toggle data-current={agent.mode}
+                      aria-label={`モード: ${current[2]}（押すと${nextLabel}）`} title={`${current[3]}。押すと${nextLabel}へ`}
+                      onClick={() => { agent.onChange(next); close(); }}
+                      className={`${TOGGLE_BUTTON} ${FOCUS} ${agent.mode === "plan" ? TONE.plan : TONE.accent}`}>
+                      <Icon className="text-[18px]" />
+                      <span className="text-[10px] font-semibold leading-none">{current[2]}</span>
+                    </button>
+                  </div>
                 );
-              })}
-            </IconToggle>
-          )}
-          {permission && (
-            <IconToggle label="権限" aria="OpenCode の権限"
-              note={permission.editable ? PERMISSION_NOTE[permission.mode] : `${PERMISSION_NOTE[permission.mode]}・変更は管理者`}>
-              {PERMISSION_MODES.map((option) => {
-                const selected = option.id === permission.mode;
-                const Icon = PERMISSION_ICONS[option.id];
+              })()}
+              {permission && (() => {
+                const next: PermissionMode = permission.mode === "auto" ? "ask" : "auto";
+                const current = PERMISSION_MODES.find((o) => o.id === permission.mode);
+                const nextLabel = PERMISSION_MODES.find((o) => o.id === next)?.label ?? "";
+                const Icon = PERMISSION_ICONS[permission.mode];
+                const note = permission.editable ? PERMISSION_NOTE[permission.mode] : `${PERMISSION_NOTE[permission.mode]}・変更は管理者`;
                 return (
-                  <button key={option.id} type="button" role="menuitemradio" aria-checked={selected} data-plus-item
-                    data-permission-option={option.id} disabled={!permission.editable && !selected} aria-label={option.label} title={option.hint}
-                    onClick={() => { if (permission.editable) permission.onChange(option.id); close(); }}
-                    className={`grid h-11 w-full place-items-center rounded-xl border ${FOCUS} ${!selected ? UNSELECTED : option.id === "auto" ? TONE.accent : TONE.amber}`}>
-                    <Icon className="text-[17px]" />
-                  </button>
+                  <div role="group" aria-label="OpenCode の権限" className="min-w-0">
+                    <button type="button" role="menuitem" data-plus-item data-permission-toggle data-current={permission.mode}
+                      disabled={!permission.editable}
+                      aria-label={`権限: ${current?.label ?? ""}（${note}${permission.editable ? `・押すと${nextLabel}` : ""}）`}
+                      title={`${current?.hint ?? ""}${permission.editable ? `。押すと${nextLabel}へ` : "（変更は管理者）"}`}
+                      onClick={() => { if (permission.editable) permission.onChange(next); close(); }}
+                      className={`${TOGGLE_BUTTON} ${FOCUS} ${permission.mode === "auto" ? TONE.accent : TONE.amber}`}>
+                      <Icon className="text-[18px]" />
+                      <span className="text-[10px] font-semibold leading-none">{current?.label ?? ""}</span>
+                    </button>
+                  </div>
                 );
-              })}
-            </IconToggle>
-          )}
+              })()}
+              {toggles.map((t) => (
+                <div key={t.id} role="group" aria-label={t.label} className="min-w-0">
+                  <button type="button" role="menuitemcheckbox" aria-checked={t.on} disabled={t.disabled}
+                    data-plus-item data-plus-toggle={t.id} title={t.hint} aria-label={`${t.label}（${t.on ? "入" : "切"}）: ${t.hint}`}
+                    onClick={() => { close(false); t.onToggle(); }}
+                    className={`${TOGGLE_BUTTON} ${FOCUS} ${t.on ? "border-accent-600 bg-accent-600 text-white hover:bg-accent-700" : UNSELECTED}`}>
+                    <span aria-hidden className="text-[18px] leading-none">{t.icon}</span>
+                    <span className="text-[10px] font-semibold leading-none">{t.label}</span>
+                  </button>
+                </div>
+              ))}
             </div>
           )}
         </div>,
