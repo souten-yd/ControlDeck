@@ -503,6 +503,10 @@ export interface Team {
   leader_runs?: { status: string; endpoint: string; seconds?: number; reason?: string; ended_at?: number }[];
   usage_total?: { input_tokens: number; output_tokens: number; cost_usd: number };
   git?: { enabled?: boolean; origin_was_git?: boolean; base_branch?: string; team_branch?: string; reason?: string };
+  /** 会話から作った依頼書の下書き（CT1）。利用者が「この内容で任せる」を押すまで走らない。 */
+  draft?: { text: string; at: number } | null;
+  /** 作った会話（CT1）。会話の画面のカードと、チームの画面の「会話を開く」に使う。 */
+  origin?: { conversation_id?: string };
   autonomy?: "high" | "ask";
   web_research?: boolean;
   git_init?: boolean;
@@ -542,9 +546,17 @@ export async function answerLeaderQuestion(id: string, questionId: string, answe
 export async function resumeLeader(id: string): Promise<Team> {
   return api<Team>(`${teamUrl(id)}/leader/resume`, { method: "POST" });
 }
+/** 会話から作った依頼書の下書きを始める（直した文があればそれで）。 */
+export async function startTeamDraft(id: string, text = ""): Promise<Team> {
+  return api<Team>(`${teamUrl(id)}/draft/start`, { method: "POST", json: { text } });
+}
+/** 依頼書の下書きのまま、やめる（走っていないチームを消す）。 */
+export async function discardTeamDraft(id: string): Promise<void> {
+  await api(`${teamUrl(id)}/draft`, { method: "DELETE" });
+}
 /** 走っているチームリーダーへ伝える（指示・レビューの指摘）。team_status・wait の new_notes で届く。 */
 export async function noteLeader(id: string, text: string): Promise<void> {
-  await api(`${teamUrl(id)}/leader/note`, { method: "POST", body: JSON.stringify({ text }) });
+  await api(`${teamUrl(id)}/leader/note`, { method: "POST", json: { text } });
 }
 export async function stopLeader(id: string): Promise<void> {
   await api(`${teamUrl(id)}/leader/stop`, { method: "POST" });

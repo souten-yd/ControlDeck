@@ -543,8 +543,27 @@ class SendBody(BaseModel):
     code_research_depth: str = Field(default="auto", max_length=16)   # 調査の深さ（web・academic なら絞る）
     # OpenCode のエージェント: build（作る・直す）／plan（計画だけ。編集もコマンドの変更もしない）
     code_agent: Literal["build", "plan"] = "build"
+    # Nexarch（AI チーム）に任せる（CT1・2026-11-29。＋の Nexarch のトグル）。この回は自分で書き換えず、依頼書の
+    # 下書き（nexarch_team_request）とチームの状態・結果・伝言の道具で、利用者とチームの間をつなぐ
+    code_team: bool = False
     # 特許の案件に結び付いた会話（Patent の画面から開いたとき）。立てると、この会話から作る記憶は必ず protected
     patent_case_id: int | None = Field(default=None, ge=1)
+
+
+# ＋の Nexarch（AI チームに任せる）を入れた回に OpenCode へ付ける指示（CT1・2026-11-29）
+NEXARCH_TEAM_NOTE = (
+    "## Nexarch（AI チームに任せる）\n"
+    "利用者は、この会話の開発を Nexarch の AI チームに任せる設定にしています。**自分でファイルを書き換えたり、"
+    "実装のコマンドを走らせたりしないでください。** 利用者と話して依頼を詰め、チームとの間をつなぐのがこの回の役目です。\n"
+    "- 新しい作業の依頼: 会話で決めたことを `control_deck.nexarch_team_request` の欄（目的・背景と会話で決めたこと・"
+    "受け入れ条件・やらないこと・守ること）にまとめて、依頼書の下書きを作る。曖昧なところは先に利用者へ聞いて詰める。"
+    "下書きは、利用者が入力欄の上のカードで読んで直し「この内容で任せる」を押すと始まる、と伝える。\n"
+    "- 進み具合・結果の説明: `nexarch_team_status`・`nexarch_team_result`（変更のファイル一覧・1 ファイルの差分）で調べて、"
+    "分かりやすく説明する。推測で答えない。\n"
+    "- 伝える・答える・直してもらう: `nexarch_team_message`（走っている間は note、質問には answer、終わったチームへの"
+    "追加・修正の依頼は request）。answer と request は、利用者がこの会話でそう言ったときだけ、言ったとおりに送る。\n"
+    "- 元のブランチへの取り込みはしない（チームの画面で利用者が行う）。"
+)
 
 
 # ---- 添付: chat_attachments.py へ移した（元の名前はここからも使える） ----
@@ -1513,6 +1532,8 @@ async def _run_chat_job_impl(job: jobs.Job, assistant_id: str, conv_id: str,
 
                 if note := await asyncio.to_thread(restore_note):
                     lead.append(f"## コードを戻しました\n{note}")
+            if params.get("code_team"):
+                lead.append(NEXARCH_TEAM_NOTE)
             if params.get("code_agent") == "plan":
                 lead.append("## プラン\nいまはプランです。ファイルの編集や変更を伴うコマンドはせず、read・grep・glob・"
                             "webfetch で調べ、実装の手順をまとめて利用者の確認を求めてください。")
@@ -2600,6 +2621,8 @@ async def _start_send(db: Session, conv: Conversation, body: SendBody, owner_use
         user_meta["research_depth"] = body.research_depth
     if body.agent_choice:
         user_meta["agent_choice"] = body.agent_choice
+    if body.code_team and body.mode == "code":
+        user_meta["code_team"] = True
     if body.model_choice:
         user_meta["model_choice"] = body.model_choice
         if body.code_model:
@@ -2665,6 +2688,7 @@ async def _start_job(db: Session, conv_id: str, body: SendBody, owner_user_id: i
               "code_research": body.code_research and body.mode == "code",
               "code_research_depth": body.code_research_depth,
               "code_agent": body.code_agent if body.mode == "code" else "build",
+              "code_team": bool(body.code_team and body.mode == "code"),
               "plan": body.plan.model_dump() if body.plan is not None else None}
     label = {"auto": "自動判定", "chat": "チャット生成", "web": "Web検索", "academic": "学術検索",
              "deep": "Deepサーチ", "research": "複合調査", "code": "OpenCode"}.get(body.mode, "生成")

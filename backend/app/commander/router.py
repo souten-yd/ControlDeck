@@ -741,6 +741,46 @@ def close_team(
     return team
 
 
+class _DraftStart(BaseModel):
+    text: str = Field(default="", max_length=20000)
+
+
+@router.post("/teams/{team_id}/draft/start")
+def start_team_draft(
+    team_id: str, body: _DraftStart, request: Request,
+    user: User = Depends(require_permission("terminal.use")), db: Session = Depends(get_db),
+):
+    """会話から作った依頼書の下書きを、利用者が確かめて始める（直した文があればそれで）。CT1・2026-11-29。"""
+    from app.commander import leader_mcp, team_leader
+
+    try:
+        team = team_leader.start_draft(team_id, body.text)
+    except leader_mcp.ToolError as exc:
+        raise HTTPException(status_code=exc.status, detail=str(exc)) from exc
+    except teams.TeamError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+    _team_audit(db, user, request, "draft.start", team_id, edited=bool(body.text.strip()), length=len(body.text))
+    return team
+
+
+@router.delete("/teams/{team_id}/draft")
+def discard_team_draft(
+    team_id: str, request: Request,
+    user: User = Depends(require_permission("terminal.use")), db: Session = Depends(get_db),
+):
+    """依頼書の下書きのまま「やめる」（一度も走っていないチームだけを消す。作業場所は消さない）。"""
+    from app.commander import leader_mcp, team_leader
+
+    try:
+        team_leader.discard_draft(team_id)
+    except leader_mcp.ToolError as exc:
+        raise HTTPException(status_code=exc.status, detail=str(exc)) from exc
+    except teams.TeamError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+    _team_audit(db, user, request, "draft.discard", team_id)
+    return {"ok": True}
+
+
 class _LeaderNote(BaseModel):
     text: str = Field(min_length=1, max_length=4000)
 

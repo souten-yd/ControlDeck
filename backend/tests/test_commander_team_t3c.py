@@ -942,6 +942,11 @@ def test_api_leader_land_answer_resume_and_settings(admin_client, env, monkeypat
 
 
 def test_assistant_tools_create_team_in_conversation_workdir(env, monkeypatch):
+    """目的: 会話からチームへの口（CT1・2026-11-29）。アシスタントは依頼書の下書きを作り（走らせない）、利用者が確かめて
+    始める。会話と結び付ける（origin）。状態・結果・伝言・回答・追加の依頼ができ、他の利用者のチームには触れない。
+    根拠: 利用者「会話をしてチームに依頼するイメージ。AI アシスタントで進捗や結果の説明・質疑・修正依頼ができると良い」。"""
+    from fastapi import HTTPException
+
     from app.addons import agent_mcp
     from app.project_lab import service as project_lab
 
@@ -949,22 +954,64 @@ def test_assistant_tools_create_team_in_conversation_workdir(env, monkeypatch):
     chat = env.tmp / "root" / "CodeDEV" / "chat-1"
     chat.mkdir(parents=True)
     monkeypatch.setattr(project_lab, "resolve_project", lambda pid: chat)
-    claims = {"project_id": "chat-1"}
+    monkeypatch.setattr(agent_mcp, "_conversation_of", lambda claims: "conv-1")
+    claims = {"project_id": "chat-1", "actor_user_id": 7}
     perms = {"terminal.use"}
     assert [t["name"] for t in agent_mcp._nexarch_tools("chat-1", perms)] == list(agent_mcp.NEXARCH_TOOLS)  # noqa: SLF001
     assert agent_mcp._nexarch_tools(None, perms) == [] and agent_mcp._nexarch_tools("chat-1", set()) == []  # noqa: SLF001
-    out = agent_mcp._run_nexarch(agent_mcp.NEXARCH_REQUEST_TOOL, {"text": "ログインを作って"}, claims, perms)  # noqa: SLF001
+    run = lambda name, args, cl=claims: agent_mcp._run_nexarch(name, args, cl, perms)  # noqa: E731, SLF001
+
+    # 下書き: 走らない・会話と結び付く・依頼書は欄ごとの見出しつき
+    out = run(agent_mcp.NEXARCH_REQUEST_TOOL, {"goal": "ログインを作る", "acceptance": "pytest が通る", "constraints": "外部取得しない"})
     team = get_team(out["team_id"])
-    assert team["workdir"] == str(chat.resolve()) and team["created_by"] == "assistant" and team["leader_run"]["status"] == "running"
-    status = agent_mcp._run_nexarch(agent_mcp.NEXARCH_STATUS_TOOL, {"team_id": out["team_id"]}, claims, perms)  # noqa: SLF001
-    assert status["state"] == "running" and status["progress"] and "ログイン" in status["goal"]
-    from fastapi import HTTPException
-    for name, args, cl, pm in ((agent_mcp.NEXARCH_REQUEST_TOOL, {"text": "x", "z": 1}, claims, perms),
-                               (agent_mcp.NEXARCH_STATUS_TOOL, {"team_id": "../x"}, claims, perms),
-                               (agent_mcp.NEXARCH_REQUEST_TOOL, {"text": "x"}, {}, perms),
-                               (agent_mcp.NEXARCH_REQUEST_TOOL, {"text": "x"}, claims, set())):
+    assert out["state"] == "draft" and not team.get("leader_run")
+    assert team["workdir"] == str(chat.resolve()) and team["created_by"] == "assistant" and team["origin"] == {"conversation_id": "conv-1"}
+    assert "## 目的\nログインを作る" in team["draft"]["text"] and "## 受け入れ条件\npytest が通る" in team["draft"]["text"]
+    status = run(agent_mcp.NEXARCH_STATUS_TOOL, {"team_id": out["team_id"]})
+    assert status["state"] == "draft" and "ログイン" in status["draft"]
+    with pytest.raises(HTTPException) as exc:     # 下書きのうちは追加の依頼で始められない（利用者の確認が先）
+        run(agent_mcp.NEXARCH_MESSAGE_TOOL, {"team_id": out["team_id"], "kind": "request", "text": "始めて"})
+    assert exc.value.status_code == 409
+
+    # 利用者が直して始める → 走る・下書きは消える
+    started = team_leader.start_draft(out["team_id"], "## 目的\nログインを作る（直した）")
+    assert get_team(out["team_id"])["leader_run"]["status"] == "running" and "draft" not in get_team(out["team_id"])
+    assert "直した" in get_team(out["team_id"])["leader_run"]["goal"] and started["draft"] is None
+    assert run(agent_mcp.NEXARCH_STATUS_TOOL, {"team_id": out["team_id"]})["state"] == "running"
+
+    # 走っている間: 伝言は届く・追加の依頼は 409・質問に答えられる
+    assert run(agent_mcp.NEXARCH_MESSAGE_TOOL, {"team_id": out["team_id"], "kind": "note", "text": "画面は 320px も"})["ok"]
+    assert get_team(out["team_id"])["leader_notes"][-1]["by"] == "AI アシスタント"
+    with pytest.raises(HTTPException) as exc:
+        run(agent_mcp.NEXARCH_MESSAGE_TOOL, {"team_id": out["team_id"], "kind": "request", "text": "もう 1 つ"})
+    assert exc.value.status_code == 409
+    from app.commander import leader_mcp
+    assert leader_mcp.tool_ask_user(out["team_id"], {"question": "DB はどれ？", "required": True})["asked"]
+    pending = run(agent_mcp.NEXARCH_STATUS_TOOL, {"team_id": out["team_id"]})["pending_questions"]
+    assert pending and pending[0]["question"] == "DB はどれ？"
+    assert run(agent_mcp.NEXARCH_MESSAGE_TOOL, {"team_id": out["team_id"], "kind": "answer", "text": "SQLite",
+                                                "question_id": pending[0]["id"]})["ok"]
+    assert get_team(out["team_id"])["questions"][0]["answer"] == "SQLite"
+
+    # 結果: まとめと変更の一覧（git の無いチームでも形はそろう）
+    result = run(agent_mcp.NEXARCH_RESULT_TOOL, {"team_id": out["team_id"]})
+    assert result["id"] == out["team_id"] and result["files"] == []
+
+    # 他の利用者のチームは見せない・形の正しくない引数は断る
+    for name, args, cl in ((agent_mcp.NEXARCH_STATUS_TOOL, {"team_id": out["team_id"]}, {**claims, "actor_user_id": 8}),
+                           (agent_mcp.NEXARCH_REQUEST_TOOL, {"goal": "x", "z": 1}, claims),
+                           (agent_mcp.NEXARCH_STATUS_TOOL, {"team_id": "../x"}, claims),
+                           (agent_mcp.NEXARCH_MESSAGE_TOOL, {"team_id": out["team_id"], "kind": "land", "text": "x"}, claims),
+                           (agent_mcp.NEXARCH_REQUEST_TOOL, {"goal": "x"}, {})):
         with pytest.raises(HTTPException):
-            agent_mcp._run_nexarch(name, args, cl, pm)  # noqa: SLF001
+            agent_mcp._run_nexarch(name, args, cl, perms)  # noqa: SLF001
+
+    # 下書きのまま「やめる」は、走っていないチームだけを消す（作業場所は残す）
+    draft = run(agent_mcp.NEXARCH_REQUEST_TOOL, {"goal": "やっぱりやめる"})
+    team_leader.discard_draft(draft["team_id"])
+    assert chat.is_dir() and all(t["id"] != draft["team_id"] for t in teams.list_teams())
+    with pytest.raises(teams.TeamError):
+        team_leader.discard_draft(out["team_id"])   # 走ったチームは消さない
 
 
 @pytest.mark.planned_restart_real
@@ -984,3 +1031,19 @@ def test_planned_update_restarts_do_not_count_toward_the_auto_resume_cap(env, se
         assert out["resumed"] == 1 and out["capped"] == 0
     assert any("本体の更新で再起動" in r["text"] for r in get_team(team["id"])["timeline"])
     assert team_leader._planned_update_restart(time.time() + 3600) is False   # 古い更新は計画どおりと見ない  # noqa: SLF001
+
+
+def test_nexarch_toggle_note_names_only_real_tools():
+    """目的: ＋の Nexarch のトグル（code_team）で OpenCode に付ける指示が、実在するアシスタントの道具だけを名指すこと。
+    根拠: 2026-11-29 利用者「＋の中に Nexarch のトグルを AI チームの入口に」。指示と道具の名前がずれると、モデルが
+    無い道具を呼んで依頼書が作られない。"""
+    import re as _re
+
+    from app.addons import agent_mcp
+    from app.workflows import chat_persist
+
+    named = set(_re.findall(r"nexarch_team_[a-z]+", chat_persist.NEXARCH_TEAM_NOTE))
+    real = {name.removeprefix("control_deck.") for name in agent_mcp.NEXARCH_TOOLS}
+    assert named and named <= real
+    assert "書き換えたり" in chat_persist.NEXARCH_TEAM_NOTE                 # 自分では書かない
+    assert chat_persist.SendBody.model_fields["code_team"].default is False      # 既定は切（OpenCode がこの会話で作る）
