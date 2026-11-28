@@ -967,6 +967,7 @@ def test_assistant_tools_create_team_in_conversation_workdir(env, monkeypatch):
             agent_mcp._run_nexarch(name, args, cl, pm)  # noqa: SLF001
 
 
+@pytest.mark.planned_restart_real
 def test_planned_update_restarts_do_not_count_toward_the_auto_resume_cap(env, sent, monkeypatch):
     """目的: 本体の更新（計画どおり）の再起動は、自動の再開の上限（当時 30 分に 2 回・今は 1 時間に 6 回）に数えない。
     根拠: 2026-11-28、Claude の Release が続いて更新の再起動が 30 分に 2 回を超え、NewsHub のチームの自動の再開が

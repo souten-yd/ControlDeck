@@ -7,6 +7,8 @@ hf download が止められ、続きが取られなかった）。
 """
 from __future__ import annotations
 
+import pytest
+
 from app.jobs import service as jobs
 
 
@@ -20,6 +22,7 @@ def test_maya_download_is_resumable_after_a_restart():
     assert resume.maya_download_title({"setup_id": "glm-maya-s"}) == "Mayaダウンロード glm-maya-s"
 
 
+@pytest.mark.planned_restart_real
 def test_planned_update_restart_reads_the_update_backup_stamp(tmp_path, monkeypatch):
     """本体の更新は適用の前に data/updates/backup-<時刻> を作る。直前 15 分なら計画どおりの再起動と見る。"""
     import time

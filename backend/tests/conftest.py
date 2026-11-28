@@ -123,6 +123,19 @@ def _notify_at_noon():
 
 
 @pytest.fixture(autouse=True)
+def _not_a_planned_update_restart(request, monkeypatch):
+    """「直前の再起動は本体の更新か」を既定で「いいえ」にする（前の試験が作った updates/backup-* で変わらないように）。
+    判定そのものを確かめる試験は印 planned_restart_real を付ける。"""
+    if request.node.get_closest_marker("planned_restart_real"):
+        yield
+        return
+    from app.maintenance import restarts
+
+    monkeypatch.setattr(restarts, "planned_update_restart", lambda now=None: False)
+    yield
+
+
+@pytest.fixture(autouse=True)
 def _fresh_feature_cache():
     """feature 一覧の覚え書きを test をまたいで持ち越さない。
 
@@ -146,3 +159,7 @@ def _no_auto_browser():
     browser.is_enabled = lambda: False
     yield
     browser.is_enabled = original
+
+
+def pytest_configure(config):
+    config.addinivalue_line("markers", "planned_restart_real: 本体の更新の再起動の判定を本物で確かめる試験")
