@@ -188,6 +188,12 @@ def _terminal_rows() -> list[dict]:
     return rows
 
 
+def _resume_dialog(text: str) -> bool:
+    """画面の下の方に Claude の「Resume this conversation?」の確認があり、1 つ目が「Resume」か。"""
+    tail = "\n".join(text.splitlines()[-14:])
+    return "Resume this conversation?" in tail and re.search(r"❯\s*1\.\s*Resume\b", tail) is not None
+
+
 def tick(now: float | None = None) -> list[str]:
     """1 回分の見回り。送ったセッションの id を返す（同期・tmux を呼ぶので thread で動かす）。
 
@@ -218,6 +224,13 @@ def tick(now: float | None = None) -> list[str]:
                 # 送る直前に読み直す（この 1 分の間に利用者が続けていたら送らない）
                 text = manager.capture_text(sid, status.CAPTURE_LINES)
                 if status.classify(str(row["commander_cli"]), text)["state"] != status.LIMITED:
+                    continue
+                if _resume_dialog(text):
+                    # Claude の「Resume this conversation?」（長く止まった会話）。貼り付けと Enter がまとめて届くと
+                    # 選べず、2026-11-29 に 4 回送っても進まなかった。Enter だけで「1. Resume」を選ぶ（回数に数えない。
+                    # 選ぶと、確認の前に送られた文がそのまま送られる）。
+                    manager.press_enter(sid)
+                    logger.info("AI Commander: %s の再開の確認で「Resume」を選びました", sid)
                     continue
                 from app.commander import settings as commander_settings
 
