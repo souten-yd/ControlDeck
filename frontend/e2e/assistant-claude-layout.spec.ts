@@ -246,7 +246,7 @@ for (const width of [1280, 320]) {
     }
     await expect(menu.locator('[data-mode-option="auto"]')).toHaveAttribute("aria-checked", "true");
     // OpenCode が使えるなら、機能の判定に関係なく権限を選べる（以前は OpenCode の判定中だけ出て、消えた）
-    await expect(menu.getByRole("group", { name: "OpenCode の権限" }).locator('[data-permission-option="auto"]')).toHaveAttribute("aria-checked", "true");
+    await expect(menu.getByRole("group", { name: "OpenCode の権限" }).locator("[data-permission-toggle]")).toHaveAttribute("data-current", "auto");
     const menuBox = (await menu.boundingBox())!;
     expect(menuBox.x).toBeGreaterThanOrEqual(0);
     expect(menuBox.x + menuBox.width).toBeLessThanOrEqual(width);
