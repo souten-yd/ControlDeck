@@ -271,3 +271,26 @@ def test_resume_dialog_is_answered_with_enter_only(monkeypatch):
     assert resume.tick(now=5000.0) == []
     assert fake.sent == [("aa000001", "<Enter>", True)] and fake.tags == {}
     assert not resume._resume_dialog(LIMIT_SCREEN)  # noqa: SLF001
+
+
+def test_keys_leave_tmux_copy_mode_first(monkeypatch):
+    """目的: ペインがコピーモード（画面をさかのぼって読む）なら、送る前に抜ける。抜けないと送ったキーを
+    コピーモードが受け取り、CLI へ届かない。根拠: 2026-11-29、自動再開の Enter を毎分送っても確認の画面が消えず、
+    ペインは copy-mode のままだった（使い捨ての tmux で、抜けてから届くことを確かめた）。"""
+    import subprocess
+
+    from app.terminals.manager import manager
+
+    calls = []
+
+    def fake_run(args):
+        calls.append(args)
+        out = "1\n" if args[0] == "display-message" else ""
+        return subprocess.CompletedProcess(args, 0, out, "")
+
+    monkeypatch.setattr(manager, "_run_tmux", fake_run)
+    monkeypatch.setattr("app.terminals.manager.tmux_available", lambda: True)
+    manager.press_enter("0c0ffee0")
+    assert calls == [["display-message", "-p", "-t", "cdterm-0c0ffee0", "#{pane_in_mode}"],
+                     ["send-keys", "-t", "cdterm-0c0ffee0", "-X", "cancel"],
+                     ["send-keys", "-t", "cdterm-0c0ffee0", "Enter"]]
