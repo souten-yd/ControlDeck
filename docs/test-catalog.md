@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 308 ファイル、3303 テスト（目的の未記入 93 ファイル）
+- backend: 308 ファイル、3304 テスト（目的の未記入 93 ファイル）
 - E2E: 164 spec、394 テスト
 
 ## backend（backend/tests）
@@ -1646,6 +1646,7 @@
 - `test_private_ok_policy_for_hub_and_health_blocks_only_metadata`
 - `test_private_ok_policy_is_not_external_but_public_is_stopped_in_secret_scope`
 - `test_ollama_hf_search_goes_through_hf`
+- `test_pinned_get_sync_reads_a_streamed_body_that_arrives_after_the_headers` — 本文が後から流れてくる（読み込み済みでない）応答も最後まで読める。
 
 ### backend/tests/test_electricity.py
 

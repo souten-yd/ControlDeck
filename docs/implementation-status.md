@@ -1,5 +1,8 @@
 # 実装状況
 
+## 2026-11-29 更新の確認が「公式の正式 Release を確認できません」になる不具合を直す
+- v0.223 の外への出口の統合（#776）の `egress.pinned_stream_sync` が、後始末の入れ物を捨てて応答を閉じていた。本文が後から流れる本物の応答で StreamClosed になり、本体・Strata・Radiance・Maya の更新の確認と Add-on の取得が失敗していた。入れ物を外の stack に入れて持つ。試験は本文が後から流れる応答で確かめる。
+
 ## 2026-11-29 Add-on の書き出しが失敗していたのを直す
 - SonicForge・MediaForge が `host.files.export`（複数形）で書き出しを呼び、ホストの口（`host.file.export`）に無いので断られていた。ホストの受け口で同じ口へ読み替える（`EmbeddedAddonView.tsx` の `BRIDGE_METHOD_ALIASES`）。Add-on 側の名前は UI の作り直しで直す。
 
