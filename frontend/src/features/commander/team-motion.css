@@ -1,0 +1,158 @@
+/* Nexarch の AI チームの動き（2026-11-29 利用者「グラフィカルでアトラクティブで楽しく。動きがもっとあるとよい」）。
+ *
+ * 決まり:
+ * - 動かすのは transform と opacity だけ（合成で動き、CPU を食わない）。SVG の線の流れ（stroke-dashoffset）だけは例外で、
+ *   本数が少ない（走っている仕事へ入る線だけ）。
+ * - 動きを控えめにするとき（<html data-motion="reduce">: 端末の「視差効果を減らす」など。lib/motion.ts）は、
+ *   流れる・回る・跳ねる・飛び散る動きを止め、意味のある小さな動き（明滅・フェード）だけを残す。
+ *   残す要素には .cd-calm を付ける（index.css の全体の止める規則から外れる）。
+ */
+
+/* ---- 明滅（作業中・要対応の印）: 控えめでも残す ---- */
+@keyframes nx-breathe {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.4; }
+}
+.nx-breathe { animation: nx-breathe 2.4s ease-in-out infinite; }
+
+/* ---- 作業中の光の輪（アバターの後ろ）---- */
+.nx-halo { position: relative; }
+.nx-halo::before {
+  content: "";
+  position: absolute;
+  inset: -5px;
+  border-radius: 9999px;
+  background: radial-gradient(circle, color-mix(in oklab, var(--color-accent-500) 45%, transparent) 30%, transparent 70%);
+  animation: nx-breathe 2.4s ease-in-out infinite;
+  pointer-events: none;
+}
+
+/* ---- 線の上を走る光（いま進んでいる段へ入る線）---- */
+@keyframes nx-sweep {
+  from { transform: translateX(-100%); }
+  to { transform: translateX(260%); }
+}
+.nx-sweep { overflow: hidden; }
+.nx-sweep::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  width: 40%;
+  background: linear-gradient(90deg, transparent, rgb(255 255 255 / 0.85), transparent);
+  animation: nx-sweep 1.8s ease-in-out infinite;
+}
+:root[data-motion="reduce"] .nx-sweep::after { display: none; animation: none; }
+
+/* 縦の線（路線図の次の段へ向かう線）を上から下へ走る光 */
+@keyframes nx-sweep-y {
+  from { transform: translateY(-100%); }
+  to { transform: translateY(260%); }
+}
+.nx-sweep-y { overflow: hidden; }
+.nx-sweep-y::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  height: 40%;
+  background: linear-gradient(180deg, transparent, var(--color-accent-500), transparent);
+  animation: nx-sweep-y 1.6s ease-in-out infinite;
+}
+:root[data-motion="reduce"] .nx-sweep-y::after { display: none; animation: none; }
+
+/* ---- 作業中のバー（行き先の分からない進み具合）---- */
+@keyframes nx-shimmer {
+  from { transform: translateX(-100%); }
+  to { transform: translateX(250%); }
+}
+.nx-shimmer { position: relative; overflow: hidden; }
+.nx-shimmer::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  width: 40%;
+  border-radius: inherit;
+  background: var(--color-accent-500);
+  animation: nx-shimmer 1.4s ease-in-out infinite;
+}
+/* 控えめ: 走る棒の代わりに、棒全体がゆっくり明滅する */
+:root[data-motion="reduce"] .nx-shimmer::after { width: 100%; transform: none; animation: nx-breathe 2.4s ease-in-out infinite; }
+
+/* ---- 計画の流れの線（走っている仕事へ入る線を流す）---- */
+@keyframes nx-dash { to { stroke-dashoffset: -20; } }
+.nx-edge-flow { stroke-dasharray: 5 5; animation: nx-dash 0.9s linear infinite; }
+:root[data-motion="reduce"] .nx-edge-flow { animation: none; }
+
+/* ---- 新しく入った行（時系列）・開いた中身: 下からふわっと ---- */
+@keyframes nx-enter {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes nx-fade { from { opacity: 0; } to { opacity: 1; } }
+.nx-enter { animation: nx-enter 0.45s ease-out both; }
+/* 控えめ: 動かさずに薄く出すだけ */
+:root[data-motion="reduce"] .nx-enter { animation: nx-fade 0.4s ease-out both; }
+
+/* ---- 質問: 気づける程度に跳ねる「？」---- */
+@keyframes nx-bob {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-3px); }
+}
+.nx-bob { animation: nx-bob 1.6s ease-in-out infinite; }
+:root[data-motion="reduce"] .nx-bob { animation: nx-breathe 2.4s ease-in-out infinite; }
+
+/* 質問の枠の光（琥珀）。枠の外側の影を明滅させる（影の値は動かさず、重ねた層の opacity だけ）。 */
+.nx-attn { position: relative; }
+.nx-attn::before {
+  content: "";
+  position: absolute;
+  inset: -2px;
+  border-radius: inherit;
+  border: 2px solid rgb(245 158 11 / 0.7);
+  box-shadow: 0 0 14px rgb(245 158 11 / 0.35);
+  animation: nx-breathe 2.4s ease-in-out infinite;
+  pointer-events: none;
+}
+
+/* ---- 完了の祝い: 一度だけ小さく弾ける ---- */
+@keyframes nx-burst {
+  0% { opacity: 0; transform: translate(0, 0) rotate(0) scale(0.4); }
+  15% { opacity: 1; }
+  100% { opacity: 0; transform: translate(var(--dx), var(--dy)) rotate(var(--rot)) scale(1); }
+}
+.nx-confetti {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 7px;
+  height: 7px;
+  border-radius: 2px;
+  opacity: 0;
+  animation: nx-burst 1.2s cubic-bezier(0.2, 0.7, 0.3, 1) both;
+  animation-delay: var(--delay, 0s);
+  pointer-events: none;
+}
+:root[data-motion="reduce"] .nx-confetti { display: none; }
+
+@keyframes nx-pop {
+  0% { transform: scale(0.6); opacity: 0; }
+  60% { transform: scale(1.12); opacity: 1; }
+  100% { transform: scale(1); }
+}
+.nx-pop { animation: nx-pop 0.6s cubic-bezier(0.2, 0.8, 0.3, 1.2) both; }
+:root[data-motion="reduce"] .nx-pop { animation: nx-fade 0.4s ease-out both; }
+
+/* ---- 進み具合の輪: 値が変わったらなめらかに満ちる ---- */
+.nx-ring-fill { transition: stroke-dashoffset 0.9s cubic-bezier(0.3, 0.7, 0.3, 1); }
+
+/* ---- いま進んでいる段: 広がる輪（控えめでは明滅だけ）---- */
+@keyframes nx-ping {
+  0% { transform: scale(1); opacity: 0.55; }
+  80%, 100% { transform: scale(1.7); opacity: 0; }
+}
+.nx-ping { animation: nx-ping 1.8s cubic-bezier(0, 0, 0.2, 1) infinite; }
+:root[data-motion="reduce"] .nx-ping { animation: nx-breathe 2.4s ease-in-out infinite; transform: none; }
+
+/* ---- 作業中の破線の輪: ゆっくり回る（控えめでは回さない）---- */
+@keyframes nx-spin { to { transform: rotate(360deg); } }
+.nx-spin { animation: nx-spin 8s linear infinite; }
+:root[data-motion="reduce"] .nx-spin { animation: none; }

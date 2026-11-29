@@ -10,6 +10,7 @@
  *   "swap"  要素そのものが指に付いて動き、切り替えるとき出て行って新しい中身が反対側から入る（チャンネルの切り替え）。
  *   "track" 要素は幅 N 枚分の帯で、親を窓にして -index × 幅 だけずらして置く（まとめのカード）。 */
 import { useCallback, useEffect, useLayoutEffect, useRef, type MouseEvent, type PointerEvent } from "react";
+import { prefersReducedMotion } from "../lib/motion";
 
 const EDGE = 20, LOCK = 8, COMMIT = 0.25, FLICK = 0.45;
 
@@ -33,7 +34,7 @@ export function useSwipe<T extends HTMLElement>({ index, count, onIndex, mode, d
     const m = Array.from(el.querySelectorAll<HTMLElement>("[data-swipe-move]"));
     return m.length ? m : [el];
   };
-  const reduced = () => typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const reduced = () => prefersReducedMotion();
   const dur = (ms: number) => (reduced() ? 80 : ms);
   const width = () => {
     const el = ref.current;

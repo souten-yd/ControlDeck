@@ -7,30 +7,19 @@
  * - 収まらない項目は speed(px/秒) で流し、端で pauseMs 止まる。1 件だけなら同じ項目を流し続ける（めくらない）。
  * - 最後の次は最初へ戻る。めくる動きは flipMs（上へ抜けて次が下から入る）。
  * - 触れる（マウスは載せている間）・押す（タッチは押すたび 停止/再開）と一時停止。
- * - prefers-reduced-motion: 流さず・めくる動きもなく、省略表示（…）で holdMs ごとに切り替える。
+ * - 動きを控えめにするとき（lib/motion: 端末の「視差効果を減らす」など）: 横には流さず省略表示（…）にし、読む時間ごとに
+ *   次へ「ふわっと」切り替える（フェードだけ。2026-11-29 iPhone で動きが一切無く、切り替わりも気づけなかった）。
  * - 幅の変化・項目の変化で測り直す。
  * 使い方: <Marquee items={[{ key: "a", node: <>本文</> }, ...]} activeKey={key} onChange={setKey} className="min-w-0 flex-1" />
  *   key は項目の同一性（項目が増減しても表示中の項目を保つ）。activeKey/onChange は、表示中の項目に合わせて
  *   札・「1/3」・閉じる等を外に出したいときだけ（外側で表示中の項目を知る）。固定したい札・× は Marquee の外に置く。
  *   項目の中身が表示中に変わるときは node を変える（key は同じ）。 */
 import { countRender, marqueeCss, marqueeDebug } from "../lib/debugFlags";
+import { useReducedMotion } from "../lib/motion";
 import { createPortal } from "react-dom";
 import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 
 export interface MarqueeItem { key: string; node: ReactNode }
-
-function useReducedMotion(): boolean {
-  const [reduced, setReduced] = useState(false);
-  useEffect(() => {
-    const mq = window.matchMedia?.("(prefers-reduced-motion: reduce)");
-    if (!mq) return;
-    setReduced(mq.matches);
-    const on = () => setReduced(mq.matches);
-    mq.addEventListener("change", on);
-    return () => mq.removeEventListener("change", on);
-  }, []);
-  return reduced;
-}
 
 let cssSeq = 0;
 /** ?marquee=css 用: @keyframes の <style> を足し、要素にインラインで当てて、その CSSAnimation を返す（止める・位置の持ち越しは WAAPI と同じ道）。 */
@@ -191,7 +180,8 @@ function Slide({ node, multi, speed, pauseMs, holdMs, reduced, paused, onDone, o
   return (<>
     <span ref={outer} data-marquee={run ? "run" : "fit"}
       className={`block overflow-hidden whitespace-nowrap ${reduced ? "text-ellipsis" : ""}`}>
-      <span ref={inner} data-inner className="inline-block will-change-transform [backface-visibility:hidden]">{node}</span>
+      {/* 控えめ（流さない）ときは inline にする: inline-block のままだと「…」が付かずに途中で切れる */}
+      <span ref={inner} data-inner className={reduced ? "inline" : "inline-block will-change-transform [backface-visibility:hidden]"}>{node}</span>
     </span>
   </>);
 }
@@ -213,6 +203,7 @@ function MarqueeBase({ items, activeKey, onChange, className = "", speed = 50, p
   const root = useRef<HTMLDivElement>(null);
   const enter = useRef<HTMLDivElement>(null);
   const flipped = useRef(false);
+  const faded = useRef(false);
 
   useEffect(() => { if (cur && cur.key !== curKey) setCurKey(cur.key); }, [cur, curKey]);
   useEffect(() => { if (cur) onChange?.(cur.key); }, [cur?.key]);   // eslint-disable-line react-hooks/exhaustive-deps
@@ -224,12 +215,18 @@ function MarqueeBase({ items, activeKey, onChange, className = "", speed = 50, p
     if (!reduced) {
       setLeaving({ node: items[idx].node, x: m });
       flipped.current = true;
-    }
+    } else faded.current = true;
     setCurKey(items[(idx + 1) % items.length].key);
   }, [items, idx, reduced]);
 
   // めくる: 前の層は上へ抜け、次の層は下から入る。
   useLayoutEffect(() => {
+    if (faded.current) {
+      // 控えめ: 動かさずに薄く出す（位置は変えない）
+      faded.current = false;
+      enter.current?.animate?.([{ opacity: 0 }, { opacity: 1 }], { duration: 400, easing: "ease-out" });
+      return;
+    }
     if (!flipped.current) return;
     flipped.current = false;
     enter.current?.animate?.([{ transform: "translate3d(0,100%,0)", opacity: 0 }, { transform: "translate3d(0,0,0)", opacity: 1 }],
@@ -249,7 +246,7 @@ function MarqueeBase({ items, activeKey, onChange, className = "", speed = 50, p
   const touchToggle = useRef(false);
   if (!cur) return null;
   return (
-    <div ref={root} className={`relative overflow-hidden [contain:layout_paint_style] ${className}`} data-testid="marquee" data-count={items.length}
+    <div ref={root} className={`relative overflow-hidden [contain:layout_paint_style] ${className}`} data-testid="marquee" data-count={items.length} data-reduced={reduced ? "true" : undefined}
       onPointerEnter={(e) => { if (e.pointerType === "mouse") setPaused(true); }}
       onPointerLeave={(e) => { if (e.pointerType === "mouse") setPaused(false); }}
       onPointerDown={(e) => { if (e.pointerType !== "mouse") { touchToggle.current = !touchToggle.current; setPaused(touchToggle.current); } }}>
@@ -262,7 +259,7 @@ function MarqueeBase({ items, activeKey, onChange, className = "", speed = 50, p
         // テロップの枠の中に置くとテロップ自体を押し出して隠す（2026-11-26 iPhone の写し）。body の上端に重ねる
         // テロップが複数（お知らせ・ニュース）あっても重ならないよう、共通の箱に縦に積む
         createPortal(<div data-testid="marquee-debug" className="whitespace-pre-wrap break-all rounded bg-black/75 p-1 font-mono text-[9px] leading-tight text-white">
-          {stats.map(([k, l]) => `${k.slice(0, 12)} ${l}`).join("\n")}
+          {[`motion=${reduced ? "reduce" : "full"}(${document.documentElement.dataset.motionSource ?? "system"})`, ...stats.map(([k, l]) => `${k.slice(0, 12)} ${l}`)].join("\n")}
         </div>, debugRoot())
       )}
       {leaving && (

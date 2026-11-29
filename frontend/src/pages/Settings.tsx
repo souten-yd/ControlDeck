@@ -2,6 +2,7 @@ import { lazy, Suspense, useEffect, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useMeta } from "../api/hooks";
 import { clearDebugFlags, liveOff, marqueeCss, marqueeDebug } from "../lib/debugFlags";
+import { setMotionChoice, useMotionSetting, type MotionChoice } from "../lib/motion";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import type { ReactNode, SVGProps } from "react";
 import { api } from "../api/client";
@@ -364,7 +365,39 @@ function AppearanceSection() {
         </span>
         <input type="checkbox" checked={oled} onChange={(e) => setOled(e.target.checked)} className="h-5 w-5 accent-current" />
       </label>
+      <MotionSetting />
     </section>
+  );
+}
+
+/** 画面の動き（この端末に保存）。2026-11-29 利用者「iPhone だとニュースの文字の動きや Nexarch のアニメーションが一切表示されない」。
+ *  iPhone の「視差効果を減らす」が入っていると控えめになる。その状態を見せ、ここで「いつも動かす」も選べる。 */
+function MotionSetting() {
+  const { choice, system, reduced } = useMotionSetting();
+  const options: [MotionChoice, string][] = [["system", "端末に合わせる"], ["full", "いつも動かす"], ["calm", "控えめ"]];
+  return (
+    <div data-testid="motion-setting" data-motion-effective={reduced ? "reduce" : "full"} className="mt-5">
+      <h3 className="mb-2 text-sm font-semibold">画面の動き</h3>
+      <div className="flex flex-wrap gap-2" role="group" aria-label="画面の動き">
+        {options.map(([id, label]) => (
+          <button key={id} type="button" onClick={() => setMotionChoice(id)} aria-pressed={choice === id}
+            className={`min-h-11 rounded-xl px-4 text-sm font-medium ${choice === id
+              ? "bg-accent-600 text-white"
+              : "bg-zinc-100 text-zinc-600 hover:bg-zinc-200 dark:bg-zinc-800 dark:text-zinc-300"}`}>
+            {label}
+          </button>
+        ))}
+      </div>
+      <p data-testid="motion-status" className="mt-2 text-xs text-zinc-500 dark:text-zinc-400">
+        {system
+          ? "この端末は「視差効果を減らす」（動きを減らす）がオンです。"
+          : "この端末は動きを減らす設定になっていません。"}
+        {reduced
+          ? "いまは控えめです: 流れる文字・回る動きを止め、ふわっと切り替わる動きと点の明滅だけにしています。"
+          : "いまは動きをすべて出しています（流れる文字・めくる動き・チームの動き）。"}
+        （この端末に保存します）
+      </p>
+    </div>
   );
 }
 

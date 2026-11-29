@@ -2,7 +2,10 @@
  *
  * 何をするチームか・誰がいて・どこまで進んだかを、文字の札を並べずに図で見せる。
  * 段（調査→計画→実装→評価→統合→試験）はタスクと計画の段から求め、丸いノードを 1 本の道でつなぐ
- * （終わった所までは緑、いまの段は青で脈打つ、まだは灰色）。進んでいる所だけ控えめに動かす（`motion-safe`）。
+ * （終わった所までは緑、いまの段は青で脈打つ、まだは灰色）。進んでいる所だけ動かす（team-motion.css。端末が動きを減らす設定なら明滅だけ）。
+ * 2026-11-29 利用者「グラフィカルでアトラクティブで楽しく。動きがもっとあるとよい」: 進み具合の輪（Linear）・計画の流れ図
+ * （GitHub Actions のジョブのグラフ・LangGraph Studio の動いている線）・最近の出来事（Claude Code のチームの動いている感じ）・
+ * 質問の札・完了の祝いを足した。
  * 担い手の状態は「色・形・動き・文字」で分ける（色だけに頼らない）。判定は `memberStatus()` の 1 か所。
  *   作業中 = 青・破線の輪がゆっくり回る / 待ち = 琥珀・砂時計・輪は動かない / 止まった = 赤・斜線と ×・実線の輪 / 済み = 緑・チェック。
  * 段やアバターを押すと、その中身（仕事・最後の行・CLI とモデル・使用量・報告）がその場で開く。
@@ -17,9 +20,13 @@ import {
   type TeamTask,
 } from "../../api/commander";
 import {
-  IconBranch, IconChat, IconCheck, IconChevronRight, IconClipboardList, IconHammer, IconSearch, IconTest, IconX,
+  IconBranch, IconChat, IconCheck, IconChevronRight, IconClipboardList, IconFastForward, IconHammer, IconRestart, IconSearch, IconSend,
+  IconSparkle, IconStop, IconTest, IconX,
 } from "../../components/icons";
 import { UsageLine } from "./UsageLine";
+import { flowState, TeamPlanFlow } from "./TeamPlanFlow";
+import "./team-motion.css";
+import { prefersReducedMotion } from "../../lib/motion";
 
 type StageId = "explore" | "plan" | "implement" | "review" | "integrate" | "verify";
 type StageState = "done" | "active" | "attention" | "waiting";
@@ -120,7 +127,7 @@ function leaderStatus(team: Team): MemberStatus {
 }
 
 const RING_TONE: Record<MemberStatusKind, string> = {
-  working: "border-2 border-dashed border-accent-500 motion-safe:animate-[spin_8s_linear_infinite]",
+  working: "border-2 border-dashed border-accent-500 nx-spin",
   waiting: "border-2 border-amber-400 dark:border-amber-500",
   stopped: "border-2 border-red-500",
   done: "border-2 border-emerald-500",
@@ -144,7 +151,7 @@ function Hourglass({ className = "" }: { className?: string }) {
 function Avatar({ initial, tone, status, size = "md" }: { initial: string; tone: string; status: MemberStatusKind; size?: "md" | "lg" }) {
   const dim = size === "lg" ? "h-14 w-14" : "h-11 w-11";
   return (
-    <span aria-hidden data-avatar-ring={status} className={`relative flex ${dim} shrink-0 items-center justify-center`}>
+    <span aria-hidden data-avatar-ring={status} className={`relative flex ${dim} shrink-0 items-center justify-center ${status === "working" ? "nx-halo cd-calm" : ""}`}>
       <span className={`absolute inset-0 rounded-full ${RING_TONE[status]}`} />
       <span className={`relative flex h-[78%] w-[78%] items-center justify-center overflow-hidden rounded-full text-sm font-bold text-white ${tone} ${status === "stopped" ? "opacity-70 saturate-50" : ""}`}>
         {initial}
@@ -162,7 +169,7 @@ function Avatar({ initial, tone, status, size = "md" }: { initial: string; tone:
 }
 
 function StatusTag({ status, className = "" }: { status: MemberStatus; className?: string }) {
-  return <span data-status-tag={status.kind} className={`rounded-full px-1.5 py-px text-[10px] font-semibold ${TAG_TONE[status.kind]} ${className}`}>{status.tag}</span>;
+  return <span data-status-tag={status.kind} className={`whitespace-nowrap rounded-full px-1.5 py-px text-[10px] font-semibold ${TAG_TONE[status.kind]} ${className}`}>{status.tag}</span>;
 }
 
 /** 難しい仕事の担い手か（役割の名前が「難」を含む）。 */
@@ -258,6 +265,120 @@ export function missionSummary(team: Team): { text: string; attention: number } 
   return { text: `完了 ${done}／${tasks.length} 件`, attention };
 }
 
+
+// ---- 見て楽しい表示の部品（2026-11-29 利用者「グラフィカルでアトラクティブで楽しく。動きがもっとあるとよい」）----
+
+/** 全体の進み具合（計画の項目の済み／全体。計画が無ければ仕事の数）。 */
+export function missionProgress(team: Team): { done: number; total: number } {
+  const items = (team.plan?.items ?? []).filter((i) => !i.removed);
+  if (items.length > 0) {
+    const live = items.map((i) => flowState(i, i.task_id != null ? team.tasks.find((t) => t.id === i.task_id) : undefined)).filter((s) => s !== "dropped");
+    return { done: live.filter((s) => s === "done").length, total: live.length };
+  }
+  const tasks = team.tasks.filter((t) => t.status !== "dropped");
+  return { done: tasks.filter((t) => t.status === "done").length, total: tasks.length };
+}
+
+/** 進み具合の輪（Linear の進み具合の輪にならう）。値が変わるとなめらかに満ちる。 */
+function ProgressRing({ done, total, finished }: { done: number; total: number; finished: boolean }) {
+  const pct = total > 0 ? Math.round((done / total) * 100) : 0;
+  const r = 19, c = 2 * Math.PI * r;
+  return (
+    <span data-mission-progress={pct} role="img" aria-label={`進み具合 ${done}/${total}`} className="relative flex h-12 w-12 shrink-0 items-center justify-center">
+      <svg viewBox="0 0 48 48" className="absolute inset-0 h-12 w-12 -rotate-90" aria-hidden>
+        <circle cx="24" cy="24" r={r} fill="none" strokeWidth="5" className="stroke-zinc-200 dark:stroke-zinc-800" />
+        <circle cx="24" cy="24" r={r} fill="none" strokeWidth="5" strokeLinecap="round" strokeDasharray={c}
+          strokeDashoffset={c * (1 - pct / 100)} className={`nx-ring-fill ${finished || pct === 100 ? "stroke-emerald-500" : "stroke-accent-500"}`} />
+      </svg>
+      <span className="num relative text-[11px] font-bold leading-none">{finished && pct === 100 ? <IconCheck className="h-4 w-4 text-emerald-600 dark:text-emerald-400" /> : `${pct}%`}</span>
+    </span>
+  );
+}
+
+/** 時系列の出来事の種類ごとの印と色。 */
+const FEED_META: Record<string, { Icon: typeof IconSearch; tone: string }> = {
+  request: { Icon: IconSend, tone: "bg-zinc-500" },
+  plan: { Icon: IconClipboardList, tone: "bg-accent-500" },
+  decision: { Icon: IconClipboardList, tone: "bg-accent-500" },
+  progress: { Icon: IconSparkle, tone: "bg-sky-500" },
+  ask: { Icon: IconChat, tone: "bg-amber-500" },
+  answer: { Icon: IconCheck, tone: "bg-amber-500" },
+  integrate: { Icon: IconBranch, tone: "bg-violet-500" },
+  land: { Icon: IconBranch, tone: "bg-emerald-500" },
+  finish: { Icon: IconCheck, tone: "bg-emerald-500" },
+  handoff: { Icon: IconFastForward, tone: "bg-orange-500" },
+  resume: { Icon: IconRestart, tone: "bg-sky-500" },
+  stop: { Icon: IconStop, tone: "bg-red-500" },
+};
+const FEED_KINDS = ["progress", "ask", "answer", "finish", "decision", "handoff", "resume", "stop", "integrate", "land"];
+
+/** いま起きたこと（最新 3 件）。新しく入った行は下からふわっと出る（Claude Code のチームの「動いている感じ」にならう）。 */
+function MissionFeed({ team }: { team: Team }) {
+  const rows = (team.timeline ?? []).filter((r) => FEED_KINDS.includes(r.kind)).slice(-3).reverse();
+  if (rows.length === 0) return null;
+  return (
+    <ol data-mission-feed aria-label="最近の出来事" className="mt-3 grid min-w-0 gap-1.5">
+      {rows.map((r, i) => {
+        const meta = FEED_META[r.kind] ?? FEED_META.progress;
+        return (
+          <li key={`${r.at}-${r.text}`} data-mission-feed-row={r.kind}
+            className={`nx-enter cd-calm flex min-w-0 items-start gap-2 text-xs ${i === 0 ? "text-zinc-800 dark:text-zinc-100" : "text-zinc-500 dark:text-zinc-400"}`}>
+            <span aria-hidden className={`mt-px flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-white ${meta.tone} ${i === 0 ? "" : "opacity-60"}`}><meta.Icon className="h-3 w-3" /></span>
+            <span className="min-w-0 flex-1 break-words leading-5">{r.text}</span>
+            <time className="num shrink-0 leading-5 text-[10px] text-zinc-400">{new Date(r.at * 1000).toLocaleTimeString("ja-JP", { hour: "2-digit", minute: "2-digit" })}</time>
+          </li>
+        );
+      })}
+    </ol>
+  );
+}
+
+const CONFETTI = ["bg-emerald-400", "bg-accent-500", "bg-amber-400", "bg-violet-500", "bg-rose-400", "bg-sky-400"];
+
+/** 完了の祝い。弾ける紙ふぶきはこの端末で結果ごとに 1 回だけ（何度も開くたびに騒がない）。 */
+function Celebrate({ team }: { team: Team }) {
+  const result = team.result!;
+  const key = `cd-nx-celebrated:${team.id}:${result.finished_at}`;
+  const [burst] = useState(() => {
+    try { if (sessionStorage.getItem(key)) return false; sessionStorage.setItem(key, "1"); } catch { /* 保存できなくても祝う */ }
+    return true;
+  });
+  return (
+    <div data-mission-celebrate={result.landed ? "landed" : "done"} role="status"
+      className="nx-enter cd-calm relative mt-3 flex min-w-0 items-center gap-3 overflow-hidden rounded-2xl border border-emerald-200 bg-gradient-to-r from-emerald-50 to-teal-50 px-3 py-2.5 dark:border-emerald-900 dark:from-emerald-950/50 dark:to-teal-950/30">
+      <span className="relative flex h-9 w-9 shrink-0 items-center justify-center">
+        {burst && CONFETTI.concat(CONFETTI).map((tone, i) => {
+          const a = (i / 12) * Math.PI * 2;
+          return <span key={i} aria-hidden data-confetti className={`nx-confetti ${tone}`} style={{
+            ["--dx" as string]: `${Math.round(Math.cos(a) * (26 + (i % 3) * 8))}px`, ["--dy" as string]: `${Math.round(Math.sin(a) * (22 + (i % 2) * 10))}px`,
+            ["--rot" as string]: `${(i % 2 ? 1 : -1) * (90 + i * 20)}deg`, ["--delay" as string]: `${(i % 4) * 40}ms`, marginLeft: -3.5, marginTop: -3.5,
+          }} />;
+        })}
+        <span className="nx-pop cd-calm relative flex h-9 w-9 items-center justify-center rounded-full bg-emerald-500 text-white shadow-md shadow-emerald-500/30"><IconCheck className="h-5 w-5" /></span>
+      </span>
+      <span className="min-w-0 flex-1">
+        <span className="block text-sm font-bold text-emerald-800 dark:text-emerald-200">チームの仕事が完了しました</span>
+        <span className="block text-xs text-emerald-700/80 dark:text-emerald-300/80">
+          {result.landed ? "元のブランチへ取り込み済みです" : result.can_land ? "下の「取り込む」で元のブランチへ入れられます" : "結果を下にまとめました"}
+        </span>
+      </span>
+    </div>
+  );
+}
+
+/** 質問があるときの目立つ札（押すと質問の欄へ移る）。 */
+function QuestionChip({ count }: { count: number }) {
+  return (
+    <button type="button" data-mission-question={count}
+      onClick={() => document.querySelector("[data-team-attention]")?.scrollIntoView({ behavior: prefersReducedMotion() ? "auto" : "smooth", block: "center" })}
+      className="nx-enter cd-calm mt-3 flex min-h-11 w-full min-w-0 items-center gap-2 rounded-2xl border border-amber-300 bg-amber-50 px-3 text-left text-sm font-semibold text-amber-900 dark:border-amber-700 dark:bg-amber-950/40 dark:text-amber-100">
+      <span aria-hidden className="nx-bob cd-calm flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-amber-500 text-xs font-black text-white">?</span>
+      <span className="min-w-0 flex-1 break-words">チームリーダーが質問しています{count > 1 ? `（${count} 件）` : ""}</span>
+      <span className="shrink-0 text-xs underline">答える</span>
+    </button>
+  );
+}
+
 /** チームの表示（リーダー・6 段の道・担い手のアバター・押すと開く中身）。 */
 export function TeamMission({
   team, expert, consoles, consoleName, onOpenConsole,
@@ -278,21 +399,27 @@ export function TeamMission({
   const opened = members.find((m) => memberKey(m) === openMember);
 
   const nameOf = (m: TeamMember) => (isHeadless(m) ? `${m.label || m.cli || "ヘッドレス"}` : consoleName(memberKey(m)));
+  const progress = missionProgress(team);
+  const pendingQuestions = (team.questions ?? []).filter((q) => q.answer === null).length;
+  const finished = team.result?.outcome === "done" && team.leader_run?.status !== "running";
 
   return (
     <section data-team-mission aria-label="チームの進み具合" className="mb-4 min-w-0 overflow-hidden rounded-3xl border border-zinc-200 bg-gradient-to-br from-white to-zinc-50 p-3 shadow-sm dark:border-zinc-800 dark:from-zinc-900 dark:to-zinc-950">
       <div data-mission-leader={leader.kind} className="flex min-w-0 items-center gap-3">
         <Avatar initial="★" tone={ROLE_AVATAR.leader} status={leader.kind} size="lg" />
         <div className="min-w-0 flex-1">
-          <p className="flex items-center gap-1.5 text-xs font-semibold text-zinc-500 dark:text-zinc-400">
-            チームリーダー<StatusTag status={leader} />
+          <p className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs font-semibold text-zinc-500 dark:text-zinc-400">
+            <span className="shrink-0 whitespace-nowrap">チームリーダー</span><StatusTag status={leader} className="shrink-0" />
             {team.leader_run?.model_label && (
-              <span data-mission-leader-model className="min-w-0 truncate rounded-full bg-zinc-100 px-1.5 py-0.5 text-[10px] font-medium text-zinc-600 dark:bg-zinc-800 dark:text-zinc-300">{team.leader_run.model_label}</span>
+              <span data-mission-leader-model className="min-w-0 max-w-full truncate rounded-full bg-zinc-100 px-1.5 py-0.5 text-[10px] font-medium text-zinc-600 dark:bg-zinc-800 dark:text-zinc-300">{team.leader_run.model_label}</span>
             )}
           </p>
           <p data-mission-summary data-mission-attention={summary.attention} className="mt-0.5 min-w-0 break-words text-sm font-semibold">{summary.text}</p>
         </div>
+        {progress.total > 0 && <ProgressRing done={progress.done} total={progress.total} finished={finished} />}
       </div>
+      {pendingQuestions > 0 && <QuestionChip count={pendingQuestions} />}
+      {finished && <Celebrate team={team} />}
 
       <div data-mission-stages className="mt-4 flex min-w-0">
         {stages.map(({ id, label, state, total, done, Icon }, i) => {
@@ -308,9 +435,9 @@ export function TeamMission({
               onClick={() => setOpenStage(open ? null : id)}
               className="relative flex min-h-14 min-w-0 flex-1 flex-col items-center gap-1 rounded-xl px-0 pb-1 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent-500"
             >
-              {i > 0 && <span aria-hidden data-mission-line={state} className={`absolute right-1/2 top-[15px] h-1 w-full rounded-full ${LINE_STYLE[state]}`} />}
+              {i > 0 && <span aria-hidden data-mission-line={state} className={`absolute right-1/2 top-[15px] h-1 w-full rounded-full ${LINE_STYLE[state]} ${state === "active" ? "nx-sweep" : ""}`} />}
               <span aria-hidden className={`relative z-10 flex h-8 w-8 items-center justify-center rounded-full ${NODE_STYLE[state]} ${open ? "ring-2 ring-accent-400 ring-offset-2 ring-offset-white dark:ring-offset-zinc-900" : ""}`}>
-                {state === "active" && <span className="absolute inset-0 rounded-full bg-accent-400/50 motion-safe:animate-ping" />}
+                {state === "active" && <span data-mission-ping className="nx-ping cd-calm absolute inset-0 rounded-full bg-accent-400/60" />}
                 {state === "done" ? <IconCheck className="relative h-4 w-4" /> : state === "attention" ? <IconX className="relative h-4 w-4" /> : <Icon className="relative h-4 w-4" />}
               </span>
               <span className={`whitespace-nowrap text-[11px] font-semibold leading-none ${LABEL_STYLE[state]}`}>{label}</span>
@@ -321,14 +448,14 @@ export function TeamMission({
       </div>
 
       {openStage && (
-        <div data-mission-stage-tasks={openStage} className="mt-2 rounded-2xl border border-zinc-200 bg-white p-2 text-xs dark:border-zinc-700 dark:bg-zinc-900">
+        <div data-mission-stage-tasks={openStage} className="nx-enter cd-calm mt-2 rounded-2xl border border-zinc-200 bg-white p-2 text-xs dark:border-zinc-700 dark:bg-zinc-900">
           {stageTasks.length === 0 ? (
             <p className="px-1 py-1.5 text-zinc-500">この段の仕事はまだありません。</p>
           ) : (
             <ul className="grid gap-1">
               {stageTasks.map((t) => (
                 <li key={t.id} className="flex min-w-0 items-start gap-2 rounded-xl px-1 py-1">
-                  <span className={`mt-1 h-1.5 w-1.5 shrink-0 rounded-full ${t.status === "done" ? "bg-emerald-500" : t.status === "blocked" ? "bg-red-500" : t.status === "doing" ? "bg-blue-500 motion-safe:animate-pulse" : "bg-zinc-300"}`} />
+                  <span className={`mt-1 h-1.5 w-1.5 shrink-0 rounded-full ${t.status === "done" ? "bg-emerald-500" : t.status === "blocked" ? "bg-red-500" : t.status === "doing" ? "nx-breathe cd-calm bg-blue-500" : "bg-zinc-300"}`} />
                   <span className="min-w-0 flex-1 break-words">
                     <span className="num mr-1 text-zinc-400">#{t.id}</span>{t.title}
                     {t.assignee && <span className="ml-1 text-zinc-500">— {consoleName(t.assignee)}</span>}
@@ -339,6 +466,8 @@ export function TeamMission({
           )}
         </div>
       )}
+
+      <TeamPlanFlow team={team} consoleName={consoleName} />
 
       {members.length > 0 && (
         <div data-mission-members className="mt-3 grid min-w-0 grid-cols-4 gap-1 pb-1 sm:flex sm:flex-wrap">
@@ -363,6 +492,7 @@ export function TeamMission({
                 {/* どのモデルが担当しているか（利用者 2026-11-28）。普段から出す */}
                 {m.model_label && <span data-mission-member-model className="block w-full truncate text-[10px] text-zinc-500 dark:text-zinc-400" title={m.model || m.model_label}>{m.model_label}</span>}
                 {expert && m.model && m.model !== m.model_label && <span className="block w-full truncate font-mono text-[9px] text-zinc-400">{m.model}</span>}
+                {st.kind === "working" && <span aria-hidden data-mission-member-busy className="nx-shimmer cd-calm mt-0.5 block h-1 w-10 rounded-full bg-accent-100 dark:bg-accent-900/50" />}
               </button>
             );
           })}
@@ -370,6 +500,7 @@ export function TeamMission({
       )}
 
       {opened && <MemberDetails team={team} m={opened} title={nameOf(opened)} consoles={consoles} onOpenConsole={onOpenConsole} />}
+      <MissionFeed team={team} />
     </section>
   );
 }
@@ -386,7 +517,7 @@ function MemberDetails({ team, m, title, consoles, onOpenConsole }: {
   const item = consoles.find((c) => c.id === m.session_id);
   const usage = running?.run?.usage;
   return (
-    <div data-mission-member-details={key} className="mt-2 min-w-0 rounded-2xl border border-zinc-200 bg-white p-3 text-xs dark:border-zinc-700 dark:bg-zinc-900">
+    <div data-mission-member-details={key} className="nx-enter cd-calm mt-2 min-w-0 rounded-2xl border border-zinc-200 bg-white p-3 text-xs dark:border-zinc-700 dark:bg-zinc-900">
       <p className="flex flex-wrap items-center gap-1.5 text-sm font-semibold">
         <span className="min-w-0 break-words">{title}</span>
         <StatusTag status={st} />

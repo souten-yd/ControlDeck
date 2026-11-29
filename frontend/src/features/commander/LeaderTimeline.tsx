@@ -11,6 +11,7 @@ import {
 import { primaryButtonClass, secondaryButtonClass } from "../../components/ui";
 import { useToasts } from "../../stores";
 import { MaterialAttach } from "./TeamMaterials";
+import "./team-motion.css";
 
 const MarkdownMessage = lazy(() => import("../workflows/MarkdownMessage"));
 
@@ -18,6 +19,11 @@ const inputClass = "min-h-11 w-full rounded-xl border border-zinc-300 bg-white p
 const TIER_LABEL = { explore: "調べる", implement: "実装", review: "評価", hard: "難所" } as const;
 const SECTION = "mb-3 rounded-xl border border-zinc-200 p-3 dark:border-zinc-700";
 const SECTION_TITLE = "mb-1.5 text-xs font-semibold text-zinc-500 dark:text-zinc-400";
+/** 時系列の点の色（出来事の種類）。 */
+const TIMELINE_DOT: Record<string, string> = {
+  request: "bg-zinc-500", plan: "bg-accent-500", decision: "bg-accent-500", progress: "bg-sky-500", ask: "bg-amber-500", answer: "bg-amber-500",
+  integrate: "bg-violet-500", land: "bg-emerald-500", finish: "bg-emerald-500", handoff: "bg-orange-500", resume: "bg-sky-500", stop: "bg-red-500",
+};
 
 /** 仕事 1 件の状態を、段に合わせた一言にする（調べ中・実装中・評価中・統合済み など）。 */
 export function taskPhrase(task: TeamTask): string {
@@ -92,8 +98,8 @@ function Question({ team, qid, question, options }: { team: Team; qid: string; q
     setBusy(false);
   };
   return (
-    <div data-team-question className="rounded-xl bg-amber-50 p-3 dark:bg-amber-950/30">
-      <p className="break-words text-sm font-semibold text-amber-900 dark:text-amber-200">チームリーダーからの質問</p>
+    <div data-team-question className="nx-attn cd-calm rounded-xl bg-amber-50 p-3 dark:bg-amber-950/30">
+      <p className="flex items-center gap-2 break-words text-sm font-semibold text-amber-900 dark:text-amber-200"><span aria-hidden className="nx-bob cd-calm flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-amber-500 text-xs font-black text-white">?</span>チームリーダーからの質問</p>
       <p className="mt-1 whitespace-pre-wrap break-words text-sm">{question}</p>
       {options.length > 0 && (
         <div className="mt-2 flex flex-wrap gap-2">
@@ -271,7 +277,7 @@ export function LeaderTimeline({ team, expert, onChanged, onHandoff }: { team: T
       )}
       {run?.status === "running" && (
         <p data-team-leader-run="running" role="status" className="mb-3 flex items-center justify-between gap-2 rounded-xl bg-accent-50 px-3 py-2 text-xs font-semibold text-accent-800 dark:bg-accent-950/40 dark:text-accent-200">
-          <span>チームリーダーが進めています…{expert && run.endpoint ? `（${run.endpoint}）` : ""}</span>
+          <span className="flex min-w-0 items-center gap-2"><span aria-hidden className="nx-breathe cd-calm h-2 w-2 shrink-0 rounded-full bg-accent-500" />チームリーダーが進めています…{expert && run.endpoint ? `（${run.endpoint}）` : ""}</span>
           <button type="button" onClick={() => void act(() => stopLeader(team.id), "止めました")} className="shrink-0 text-xs font-semibold text-red-600 underline dark:text-red-400">止める</button>
         </p>
       )}
@@ -301,9 +307,10 @@ export function LeaderTimeline({ team, expert, onChanged, onHandoff }: { team: T
                 ))}
               </ul>
             )}
-            <ol className="grid gap-0.5 text-xs text-zinc-600 dark:text-zinc-300">
+            <ol className="ml-1 grid gap-1.5 border-l-2 border-zinc-200 pl-3 text-xs text-zinc-600 dark:border-zinc-700 dark:text-zinc-300">
               {rows.slice(-12).map((r, i) => (
-                <li key={`${r.at}-${i}`} className="flex min-w-0 gap-2">
+                <li key={`${r.at}-${i}`} data-team-timeline-row={r.kind} className="relative flex min-w-0 gap-2">
+                  <span aria-hidden className={`absolute -left-[19px] top-1 h-2.5 w-2.5 rounded-full ring-2 ring-white dark:ring-zinc-900 ${TIMELINE_DOT[r.kind] ?? "bg-zinc-400"}`} />
                   <time className="shrink-0 text-zinc-400">{new Date(r.at * 1000).toLocaleTimeString("ja-JP", { hour: "2-digit", minute: "2-digit" })}</time>
                   <span className="min-w-0 break-words">{r.text}</span>
                 </li>

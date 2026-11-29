@@ -3,6 +3,7 @@ import { Link, useParams } from "react-router-dom";
 import { DEFAULT_PREFS, relativeTime, useNewsPrefs, useReader, useReaderAction, type ReaderBlock, type ReaderPage } from "../api/news";
 import { newsRootProps } from "../features/news/newsTheme";
 import "../styles/news.css";
+import { prefersReducedMotion } from "../lib/motion";
 
 /** ニュースリーダー（/news/read/<記事の id>）。上から 要約 → 元の記事のリンク → 本文（英語なら日本語の訳）。
  *  取り出した本文をすぐ出し、要約と訳ができた段落から順に差し替える（2026-11-24 利用者の要望）。 */
@@ -131,7 +132,7 @@ export default function NewsReaderPage() {
       </article>
       {!barVisible && (
         <button type="button" className="nr-top" aria-label="一番上へ戻る" title="一番上へ戻る" data-testid="reader-top"
-          onClick={() => topRef.current?.scrollIntoView({ behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth", block: "start" })}>
+          onClick={() => topRef.current?.scrollIntoView({ behavior: prefersReducedMotion() ? "auto" : "smooth", block: "start" })}>
           <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M12 5l-7 7m7-7l7 7M12 5v14" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" /></svg>
         </button>
       )}

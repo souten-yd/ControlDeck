@@ -1,6 +1,10 @@
 @import "tailwindcss";
 
 @custom-variant dark (&:where(.dark, .dark *));
+/* 動きの強さは <html data-motion> で決める（lib/motion.ts。端末の「視差効果を減らす」と設定 → 表示 の「画面の動き」から）。
+   Tailwind の motion-safe:／motion-reduce: も media query ではなくこれを見る（設定で「いつも動かす」を選べるように）。 */
+@custom-variant motion-safe (&:where(:root:not([data-motion="reduce"]) *));
+@custom-variant motion-reduce (&:where(:root[data-motion="reduce"] *));
 
 @theme {
   --color-accent-50: #eff6ff;
@@ -326,13 +330,17 @@ html.cd-keyboard-fit .assistant-composer-safe {
   scrollbar-color: rgb(113 113 122 / 0.4) transparent;
 }
 
-@media (prefers-reduced-motion: reduce) {
-  *,
-  *::before,
-  *::after {
-    animation-duration: 0.01ms !important;
-    transition-duration: 0.01ms !important;
-  }
+/* 動きを控えめにするとき（data-motion="reduce"）: 大きく動く・回る・流れる動きは止める。
+   ただし .cd-calm を付けた要素（状態の点の明滅・フェードなど、意味のある小さな動き）は残す。
+   2026-11-29 以前は端末の設定だけで全部を 0.01ms にしていて、iPhone では動きが一切出なかった
+   （WebKit の手引き: 前庭を刺激すると分かっている動きだけを外す https://webkit.org/blog/7551/responsive-design-for-motion/）。
+   繰り返しの animation は 1 回で止める（0.01ms で無限に回すと描き直しが続く）。 */
+:root[data-motion="reduce"] *:not(.cd-calm),
+:root[data-motion="reduce"] *:not(.cd-calm)::before,
+:root[data-motion="reduce"] *:not(.cd-calm)::after {
+  animation-duration: 0.01ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0.01ms !important;
 }
 
 /* React Flow ズームコントロール: テーマ対応で視認性を改善（既定は白背景固定で暗所で見えない） */
@@ -413,9 +421,7 @@ html.cd-keyboard-fit .assistant-composer-safe {
   animation: cd-pop-in 120ms ease-out;
   transform-origin: top left;
 }
-@media (prefers-reduced-motion: reduce) {
-  .cd-pop { animation: none; }
-}
+:root[data-motion="reduce"] .cd-pop { animation: none; }
 .cd-pop-right {
   transform-origin: top right;
 }

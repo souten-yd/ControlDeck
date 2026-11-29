@@ -17,6 +17,7 @@ import { projectLabApi } from "../../api/projectLab";
 import { ACCENTS, useTheme, useToasts } from "../../stores";
 import { AddonStatusChip, addonStateMessage } from "./AddonStatus";
 import { beginCapture } from "../../lib/audioSession";
+import { prefersReducedMotion, useReducedMotion } from "../../lib/motion";
 
 interface BridgeRequest {
   id: string;
@@ -65,6 +66,7 @@ function useThemeTokens(): ThemeTokens {
   const accent = useTheme((state) => state.accent);
   const oled = useTheme((state) => state.oled);
   const [mediaRevision, setMediaRevision] = useState(0);
+  const reducedNow = useReducedMotion();
   useEffect(() => {
     const dark = matchMedia("(prefers-color-scheme: dark)");
     const motion = matchMedia("(prefers-reduced-motion: reduce)");
@@ -95,9 +97,9 @@ function useThemeTokens(): ThemeTokens {
       density: "comfortable",
       locale: navigator.language.toLowerCase().startsWith("ja") ? "ja" : "en",
       safe_area: { top: 0, right: 0, bottom: 0, left: 0 },
-      motion_reduced: matchMedia("(prefers-reduced-motion: reduce)").matches,
+      motion_reduced: prefersReducedMotion(),
     };
-  }, [accent, mediaRevision, oled, theme]);
+  }, [accent, mediaRevision, oled, theme, reducedNow]);
 }
 
 function bridgeError(error: unknown) {

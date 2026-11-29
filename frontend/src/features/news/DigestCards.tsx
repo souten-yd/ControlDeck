@@ -1,6 +1,7 @@
 import { Fragment, useLayoutEffect, useRef, useState, type MouseEvent, type ReactNode } from "react";
 import { useDigest, useDigests, type Digest } from "../../api/news";
 import { digestLines } from "./NewsHomeCard";
+import { prefersReducedMotion } from "../../lib/motion";
 
 const external = (url: string) => /^https?:\/\//.test(url);
 
@@ -106,7 +107,7 @@ function Badges({ digest }: { digest: Digest }) {
 }
 
 const dayLabel = (d: Digest) => (d.period === "weekly" ? `${d.day} の週` : d.day);
-const reducedMotion = () => typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches
+const reducedMotion = () => prefersReducedMotion()
   || !!document.querySelector('.nw[data-reduce="true"]');
 
 type Period = "daily" | "weekly";
