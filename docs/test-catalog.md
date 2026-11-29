@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 322 ファイル、3419 テスト（目的の未記入 93 ファイル）
+- backend: 323 ファイル、3429 テスト（目的の未記入 93 ファイル）
 - E2E: 168 spec、398 テスト
 
 ## backend（backend/tests）
@@ -699,6 +699,23 @@
 - `test_signal_display_node`
 - `test_chatflow_end_to_end` — trigger(chat) -> signal.display で入力メッセージが表示信号に流れる。
 
+### backend/tests/test_cli_box.py
+
+目的: CLI の箱（Nexarch・AI アシスタントから開く Claude・Codex を、ネットワークの無い podman で動かす。2026-11-30）。 目的と根拠: 利用者の決定（2026-11-29）。①外への通信は許可した宛先だけ ②守る資料（data 全体・patents・standards・Noesis の金庫）は クラウドの CLI の箱に見せない ③秘密（~/.ssh・gh の token・ゲートウェイの鍵）は置かない ④API キーは使わない（定額のログインだけ）。 - egress_proxy: CONNECT の宛先ホストで許可リスト（CLI の種類ごと）。許可外・IP 直指定・443 以外・平文 HTTP・ 公開でない名前の解決結果は断って記録する（実機で example.com が届かないことは real_cli_box の試験）。 - cli_box.guard: 守る場所を含む・守る場所の中のマウントは起動しない。 - ログインの写し: 定額のログインのファイルだけ。API キーの類は写さない。箱で更新されたトークンは元へ書き戻す（壊れた写しでは戻さない）。 - 箱の argv: --network none・data と ~/.ssh が無い・環境に鍵が無い（実機の podman は real_cli_box）。 - sandbox_gateway: リーダーの口（mcp_api・any_tool）を中継できる。
+
+- `test_egress_decision`
+- `test_only_public_addresses_are_dialled`
+- `test_proxy_denies_and_records_everything_outside_the_list`
+- `test_proxy_passes_an_allowed_host_through_without_looking_inside`
+- `test_each_cli_profile_lists_only_login_and_api_hosts`
+- `test_guard_refuses_protected_places`
+- `test_stage_login_copies_only_subscription_login_files`
+- `test_refreshed_login_is_written_back_but_a_broken_copy_is_not`
+- `test_relay_can_carry_the_leader_mcp_api_and_any_tool`
+- `test_real_box_has_no_network_no_data_no_secrets` — 実機: 箱に直接の外向きが無く、許可した宛先だけに届き、data・~/.ssh・環境の鍵が見えない。
+- `test_assistant_box_config_holds_no_gateway_key_and_launches_in_a_pod` — 目的: AI アシスタントの OpenCode の箱が `--network host` でなく pod で動き、設定に鍵・本物の token を置かないこと。
+- `test_assistant_keeps_host_network_only_for_what_the_relay_cannot_carry` — チームリーダー（別の MCP の口）・ゲートウェイ以外の直結のエンドポイントは中継に載らないので、箱の link を作らない（従来どおり）。
+
 ### backend/tests/test_cli_features.py
 
 目的: 設定 → オプション機能の「AI の CLI（Nexarch）」（Claude Code・Codex・Gemini）の試験。 目的: 利用者の npm のグローバル（端末でも使う実体）へ導入・更新・削除する。管理領域に別の写しを作らない。 根拠: 2026-11-27 利用者「各 CLI の導入と削除と更新ができるように Settings の機能に追加して」。npm は呼ばず （取得しない）、呼び方だけを確かめる。既存の npm の機能の試験は管理領域への導入で、同じ観点は無い。
@@ -1035,10 +1052,8 @@
 - `test_watch_ignores_headless_tasks`
 - `test_api_policy_run_and_stop`
 - `test_stream_state_codex_counts_failed_ops_and_fills_progress`
-- `test_codex_sandbox_probe_runs_once_and_remembers`
-- `test_codex_without_sandbox_uses_danger_full_access_and_marks`
-- `test_codex_without_sandbox_off_stops_with_launch_error`
-- `test_sandbox_ok_machine_keeps_workspace_write`
+- `test_claude_and_codex_run_in_the_box_and_are_marked` — Claude・Codex は常に箱で動く（2026-11-30）。箱を切る設定は無い。run と一覧に「箱」の印が付く。
+- `test_box_unavailable_stops_with_launch_error` — podman が無ければ箱の外では動かさない（逃げ道を作らない）。
 - `test_all_writes_failed_retries_same_member_once_then_hands_off`
 - `test_all_writes_failed_does_not_reach_review_and_report_is_unverified`
 - `test_all_writes_failed_single_member_blocks`

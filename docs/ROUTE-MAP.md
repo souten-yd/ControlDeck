@@ -5,11 +5,11 @@
 地図に無いルート（ゲートウェイの呼び出し元・MCP の道具・通知の種類・外部への出口・tmux への送り込み）は `backend/tests/test_route_map.py` が落とす。`./deck.sh route-verify` は、地図がコードの実際（実在・逆向き・守りの裏付け・地図の外の出口）と合っているかも確かめる。
 秘密（鍵の値）は書かない。「どこに保存されるか」だけを書く。
 
-- ルート: 129 本、ノード: 45 個
+- ルート: 132 本、ノード: 47 個
 
 ## 検証の結果（`./deck.sh route-verify`）
 
-- 検査 681 件: 合格 678・既知の不合格 3・新しい不合格 0
+- 検査 703 件: 合格 700・既知の不合格 3・新しい不合格 0
 - 守りなしのルート: `notify-media`, `notify-news`, `notify-alert`
 
 | 検査 | 合格 | 既知の不合格 | 新しい不合格 |
@@ -18,10 +18,10 @@
 | `egress_internal_only` | 25 | 0 | 0 |
 | `egress_outside_map` | 0 | 1 | 0 |
 | `gateway_caller_exists` | 5 | 0 | 0 |
-| `guard` | 288 | 2 | 0 |
+| `guard` | 300 | 2 | 0 |
 | `mcp_tool_exists` | 32 | 0 | 0 |
 | `notify_kind_exists` | 23 | 0 | 0 |
-| `owner_exists` | 295 | 0 | 0 |
+| `owner_exists` | 305 | 0 | 0 |
 
 既知の不合格（`route_verify.KNOWN_GAPS`。直ったら消す）:
 
@@ -223,7 +223,7 @@ flowchart LR
 | `mcp-project-grants` | ControlDeck の MCP サーバー | Add-on（外部アプリ） | mcp | Project のファイルを Add-on へ渡す・Add-on の出力を受ける（許可の付与） | `auth` `path_check` `approval` | `backend/app/addons/agent_mcp.py`<br>`backend/app/addons/execution.py` |  |
 | `mcp-addon-tools` | ControlDeck の MCP サーバー | Add-on（外部アプリ） | mcp | Add-on が宣言した道具（動的）。名前は Add-on ごと | `auth` `approval` `audit` | `backend/app/addons/agent_mcp.py`<br>`backend/app/addons/execution.py`<br>`backend/app/addons/registry.py` |  |
 
-### Nexarch（AI Commander・チーム）（34 本）
+### Nexarch（AI Commander・チーム）（36 本）
 
 ```mermaid
 flowchart LR
@@ -234,9 +234,11 @@ flowchart LR
   workdir["作業フォルダ（Nexarch の担当の作業場所。/data1tb・/data2tb の中）"]
   secret_store["鍵の保存（暗号化・0600）"]
   opencode["OpenCode（serve・実行）"]
+  cli_box["CLI の箱（Nexarch の Claude・Codex。ネットワークなし）"]
+  egress_proxy["外向きの許可リスト proxy（egress_proxy。CLI の種類ごと）"]
+  mcp["ControlDeck の MCP サーバー"]
   mcp_bridge["MCP の橋（stdio）"]
   board["チームの板（teams.json）"]
-  mcp["ControlDeck の MCP サーバー"]
   web["公開インターネット（Web・学術・フォーラム）"]
   knowledge["ナレッジ・特許・規格"]
   cli_accounts["CLI アカウントのフォルダ（ログインの鍵が入る）"]
@@ -255,7 +257,9 @@ flowchart LR
   backend -->|"nx-team-retry-inject (tmux)"| console
   backend -->|"nx-team-run (subprocess)"| workdir
   secret_store -->|"nx-team-zen (file)"| opencode
-  backend -->|"nx-team-sandbox-probe (subprocess)"| workdir
+  backend -->|"nx-team-box (subprocess)"| cli_box
+  cli_box -->|"box-egress (relay)"| egress_proxy
+  cli_box -->|"box-relay-cli (relay)"| mcp
   backend -->|"nx-team-git (subprocess)"| workdir
   backend -->|"nx-team-handoff-inject (tmux)"| console
   backend -->|"nx-team-leader-run (subprocess)"| workdir
@@ -293,7 +297,9 @@ flowchart LR
 | `nx-team-retry-inject` | backend（FastAPI） | Nexarch のコンソール（Claude・Codex・OpenCode の CLI） | tmux | 確認のコマンドが落ちたとき、失敗の出力を付けて担当へ自動で再挑戦を送る（2 回まで。直せなければ blocked と通知） | `audit` | `backend/app/commander/team_checks.py` |  |
 | `nx-team-run` | backend（FastAPI） | 作業フォルダ（Nexarch の担当の作業場所。/data1tb・/data2tb の中） | subprocess | チームのタスクをヘッドレスの CLI（claude・codex・opencode）で 1 回実行し、JSON の行から進み具合・報告・使用量・上限を板へ（LLM なし） | `audit` `path_check` `no_secrets` | `backend/app/commander/team_runner.py` | shell なし・最小の環境（PATH・HOME・LANG など）＋アカウントの設定フォルダ・出力は一時ファイル（上限 50MB）・2 時間で打ち切り・止められる。本文・出力はログに出さない。監査ログは担当・CLI・終了コード・時間・上限かだけ |
 | `nx-team-zen` | 鍵の保存（暗号化・0600） | OpenCode（serve・実行） | file | AI チームの担い手が OpenCode（Zen・Go）のモデル（opencode-go/glm-5.3 など）のとき、Zen の鍵を OpenCode へ渡し、OpenCode が opencode.ai へ直接つなぐ | `no_secrets` | `backend/app/commander/team_runner.py`<br>`backend/app/integrations/opencode/zen.py` | ゲートウェイを通らない（外部へ直結）。鍵は箱なら 0600 の --env-file（使い終わったら消す）、ホストなら子の環境変数だけ。argv・ログに出さない。コンソール（TUI）では断る（鍵を渡す道が無い）。2026-11-28 本番で GLM をチームに当てようとして欠けが分かった |
-| `nx-team-sandbox-probe` | backend（FastAPI） | 作業フォルダ（Nexarch の担当の作業場所。/data1tb・/data2tb の中） | subprocess | codex のサンドボックス（bwrap）がこの機械で使えるかを一度だけ調べて覚える（`bwrap --ro-bind / / --dev /dev true`）。使えなければ codex を danger-full-access で動かす（チームの設定で止めることもできる） | `no_secrets` | `backend/app/commander/team_runner.py` | shell なし・引数は固定・10 秒。Ubuntu の kernel.apparmor_restrict_unprivileged_userns=1 では bwrap が落ち、codex は書き込みも shell も全部失敗するのに完了と返す |
+| `nx-team-box` | backend（FastAPI） | CLI の箱（Nexarch の Claude・Codex。ネットワークなし） | subprocess | Nexarch の担い手・チームリーダーの Claude・Codex は、ネットワークの無い podman の箱で動かす（作業場の写しだけ・ログインの写しだけ・依存は読み取り専用・API キーなし）。箱を切る設定は無い（箱の外で使うならターミナルから開く） | `path_check` `no_secrets` `loopback` | `backend/app/maintenance/cli_box.py`<br>`backend/app/maintenance/box_forward.py`<br>`backend/app/commander/team_runner.py` | 箱は --network none。外へは Unix ソケット 1 本（許可リスト proxy）、ControlDeck へは実行ごとの中継のソケットだけ。data 全体・~/.ssh・gh・他の作業場は見えない（cli_box.guard が起動前に検査）。ログインは .credentials.json・auth.json などの定額のログインだけを実行ごとの HOME へ写し、更新されたら元へ書き戻す。読み取りの担い手は作業場を読み取り専用でつなぐ |
+| `box-egress` | CLI の箱（Nexarch の Claude・Codex。ネットワークなし） | 外向きの許可リスト proxy（egress_proxy。CLI の種類ごと） | relay | 箱の CLI の外向きの通信の唯一の道。CONNECT の宛先ホストを CLI の種類ごとの許可リスト（Claude: api.anthropic.com・claude.ai・platform.claude.com・console.anthropic.com、Codex: api.openai.com・chatgpt.com・auth.openai.com、OpenCode: opencode.ai）と照らし、許可外は 403 で断って記録する | `audit` `no_secrets` `loopback` | `backend/app/maintenance/egress_proxy.py`<br>`backend/app/maintenance/cli_box.py` | 443 だけ・IP 直指定と平文 HTTP は断る・名前の解決結果がすべて公開アドレスのときだけ通す（許可した名前が LAN を指しても断る）・TLS の中身は見ない。断った宛先は egress/denied.jsonl（0600）に残る。計測・エラー送信の宛先は許可しない（箱の環境で出させない） |
+| `box-relay-cli` | CLI の箱（Nexarch の Claude・Codex。ネットワークなし） | ControlDeck の MCP サーバー | relay | 箱の Claude・Codex が ControlDeck の道具・チームリーダーの口を呼ぶ道（実行ごとの中継を Unix ソケットで）。本物の token は箱の外の中継だけが持つ。ops の道具は作業場に ops を付けたときだけ（既存の仕組み） | `auth` `approval` `no_secrets` `loopback` | `backend/app/maintenance/sandbox_gateway.py`<br>`backend/app/maintenance/cli_box.py`<br>`backend/app/commander/team_runner.py` | 担い手は MCP_ALLOWED_TOOLS だけ、リーダーはリーダーの口だけ（それ以外のパスは 403）。箱から来た Authorization は捨てる |
 | `nx-team-git` | backend（FastAPI） | 作業フォルダ（Nexarch の担当の作業場所。/data1tb・/data2tb の中） | subprocess | 上限で止まった担当の作業フォルダの変更（git status --short・git diff --stat）を引き継ぎの本文のために読む | `path_check` `no_secrets` | `backend/app/commander/team_runner.py`<br>`backend/app/commander/team_dispatch.py` | shell なし・引数は固定・15 秒・読むだけ。git が無い・リポジトリでなければ省く |
 | `nx-team-handoff-inject` | backend（FastAPI） | Nexarch のコンソール（Claude・Codex・OpenCode の CLI） | tmux | 上限で止まったタスクを次の候補（画面のコンソール）へ、引き継ぎの文を付けて送り直す。待ちのタスクを空いた担当へ自動で送る（配り手） | `audit` | `backend/app/commander/team_dispatch.py`<br>`backend/app/commander/teams.py` | 同時に走らせる数・担い手ごとに 1 つ・担当ファイルの重なり・ローカルの同時の数の決まりの範囲だけ |
 | `nx-team-leader-run` | backend（FastAPI） | 作業フォルダ（Nexarch の担当の作業場所。/data1tb・/data2tb の中） | subprocess | 「頼む」（一文）: 任命されたチームリーダー（claude・codex・opencode）をヘッドレスで長く走らせる。MCP の nexarch_team だけを渡し、書かせない（claude は dontAsk＋MCP と読む道具だけ・codex は read-only）。上限ならセカンダリで team_status から再開・finish が無ければ最大 3 回再開 | `audit` `path_check` `no_secrets` | `backend/app/commander/team_leader.py`<br>`backend/app/commander/team_runner.py` | token は argv に出さない（claude は 0600 の設定ファイル・codex は環境変数＋env_vars・opencode は 0600 の runtime config）。本文・出力・token はログに出さない |
@@ -421,7 +427,7 @@ flowchart LR
 | `notify-webpush` | 通知の入口（notify_event） | Web Push（Apple・Google の push service） | egress | Web Push（RFC 8291 暗号化・VAPID）。利用者ごとの設定・お休みモードを通ってから | `approval` `ssrf_guard` `no_secrets` | `backend/app/alerts/events.py`<br>`backend/app/alerts/webpush.py` | 送り先は既知の push service だけ。通知の文は Apple・Google の中継を通るので短く、秘密を載せない |
 | `notify-channels` | backend（FastAPI） | Discord・Slack・メール | egress | 通知チャンネル（Discord・Slack・メール）への送信 | `approval` `no_secrets` `ssrf_guard` | `backend/app/alerts/notify.py`<br>`backend/app/alerts/router.py` | 送り先の URL・認証は暗号化して保存（保存は alerts/router.py）。Webhook の出口は egress.guarded_client: 内部のアドレス（ループバック・LAN・メタデータ）へは出ず、LAN の機器へ送るときだけ管理者が設定 egress.lan_allowed_hosts に書く。リダイレクトは辿らない。秘密の会話のスコープでは止まる |
 
-### 箱（開発用の作業場）とホストの中継（7 本）
+### 箱（開発用の作業場）とホストの中継（8 本）
 
 ```mermaid
 flowchart LR
@@ -436,6 +442,7 @@ flowchart LR
   frontend -->|"sbx-host-adb-stop (subprocess)"| host_systemd
   sandbox_box -->|"sbx-relay-llm (relay)"| sandbox_relay
   sandbox_box -->|"sbx-relay-mcp (relay)"| mcp
+  sandbox_box -->|"sbx-assistant-pod (relay)"| sandbox_relay
   backend -->|"sbx-lifecycle (subprocess)"| host_systemd
   sandbox_box -->|"sbx-usb-devices (file)"| host_usb
   sandbox_box -->|"sbx-usb-muxd (file)"| host_usb
@@ -447,6 +454,7 @@ flowchart LR
 | `sbx-host-adb-stop` | 画面（frontend / React） | systemd・Podman・ホストの CLI | subprocess | ホストの adb サーバーを止める（adb kill-server。利用者の権限・shell なし。機器のシートの「ホストの adb を止める」） | `auth` `audit` `approval` | `backend/app/maintenance/devices.py`<br>`backend/app/integrations/opencode/router.py` | 管理者だけ（settings.manage・監査 opencode.host_adb_stop）。止めるのは adb のサーバーだけで、機器・ほかのプロセスには触れない |
 | `sbx-relay-llm` | 箱の OpenCode（sandbox） | 箱の中継（sandbox_gateway） | relay | 箱の OpenCode が本番のゲートウェイへ届く唯一の道（models・chat・load の 3 つだけ。受けた頭は上流へ渡さない） | `loopback` `approval` `confidential` | `backend/app/maintenance/sandbox_gateway.py` | 起動の引数で機能を許す（--allow-llm・--allow-load）。許さない機能のパスは 403。cloud: は --allow-cloud のときだけ |
 | `sbx-relay-mcp` | 箱の OpenCode（sandbox） | ControlDeck の MCP サーバー | relay | 箱から呼べる ControlDeck の道具（MCP_ALLOWED_TOOLS だけ）。MCP のトークンは箱の外の中継だけが持つ | `auth` `approval` `no_secrets` | `backend/app/maintenance/sandbox_gateway.py` | 箱から来た Authorization は捨てる。更新後のトークンも箱へ返さない |
+| `sbx-assistant-pod` | 箱の OpenCode（sandbox） | 箱の中継（sandbox_gateway） | relay | AI アシスタントの OpenCode の箱は pod（pasta）で動き、本番のゲートウェイ・MCP へは実行ごと（会話サーバーごと）の中継の 1 ポートだけ届く（`--network host` をやめた）。設定には鍵も本物の token も置かない | `loopback` `no_secrets` `approval` | `backend/app/maintenance/cli_box.py`<br>`backend/app/integrations/opencode/provider.py`<br>`backend/app/integrations/opencode/chat_server.py` | ゲートウェイ宛の設定だけ中継に載せる。チームリーダーの別の口・ゲートウェイ以外の直結のエンドポイント・TUI（ターミナル）は従来の host network のまま |
 | `sbx-lifecycle` | backend（FastAPI） | systemd・Podman・ホストの CLI | subprocess | 箱（作業場）の作成・起動・停止・取り込み・マージ（systemd・podman・git） | `auth` `audit` `path_check` `approval` | `backend/app/maintenance/sandbox.py`<br>`backend/app/maintenance/workspaces.py`<br>`backend/app/maintenance/dev_check.py`<br>`backend/app/maintenance/change_policy.py` |  |
 | `sbx-usb-devices` | 箱の OpenCode（sandbox） | ホストの USB 機器（/sys と /dev）と usbmuxd のソケット | file | 箱へ渡す USB 機器（シリアル・adb・fastboot の --device と keep-groups。作業場と OpenCode のプロジェクトの箱） | `auth` `audit` `path_check` `approval` | `backend/app/maintenance/devices.py`<br>`backend/app/integrations/opencode/usb.py`<br>`backend/app/integrations/opencode/provider.py`<br>`backend/app/maintenance/sandbox.py` | 既定は渡さない（プロジェクトは off）。渡すのは /sys から解決した実体だけで、/dev 全体・--privileged・ブロックデバイスは渡さない。設定は管理者だけ（settings.manage・監査 opencode.devices）で、箱の中から変えられない（設定は data にあり、プロジェクトの外） |
 | `sbx-usb-muxd` | 箱の OpenCode（sandbox） | ホストの USB 機器（/sys と /dev）と usbmuxd のソケット | file | iOS 開発用にホストの usbmuxd のソケットを箱へ bind（iPhone の機器があるとき、渡す設定のときだけ） | `approval` `audit` | `backend/app/maintenance/devices.py`<br>`backend/app/integrations/opencode/usb.py` | usbmuxd が動いていなければ渡さず画面に案内するだけ（インストールはしない） |
@@ -587,6 +595,8 @@ flowchart LR
 | `mcp_bridge` | MCP の橋（stdio） |
 | `sandbox_box` | 箱の OpenCode（sandbox） |
 | `sandbox_relay` | 箱の中継（sandbox_gateway） |
+| `cli_box` | CLI の箱（Nexarch の Claude・Codex。ネットワークなし） |
+| `egress_proxy` | 外向きの許可リスト proxy（egress_proxy。CLI の種類ごと） |
 | `terminal` | Terminal（tmux・PTY） |
 | `console` | Nexarch のコンソール（Claude・Codex・OpenCode の CLI） |
 | `workdir` | 作業フォルダ（Nexarch の担当の作業場所。/data1tb・/data2tb の中） |
