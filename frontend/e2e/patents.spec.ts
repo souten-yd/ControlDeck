@@ -108,7 +108,8 @@ for (const width of [1280, 320]) {
     // 区画の切り替えは履歴に積まない。戻ると一覧へ。
     await page.goBack();
     await expect(page).toHaveURL(/\/patents$/);
-    await page.getByRole("link", { name: new RegExp(title) }).click();
+    // 案件のカードから開く（同じ案件は上の「期限」の線の一覧にも出るので、案件の一覧の中で探す）
+    await page.getByRole("list", { name: "案件" }).getByRole("link", { name: new RegExp(title) }).click();
     await expect(page).toHaveURL(/\/patents\/\d+$/);
 
     // 削除は ⋯ の中だけ、確認つき
@@ -275,7 +276,7 @@ test("Patent: 公報が無いときの分析と公報の画面（1280px）", asy
   await expect(page.getByPlaceholder(/公報番号で探す/)).toBeVisible();
   await expect(page.getByRole("button", { name: "公報・論文を取り込む" })).toBeVisible();
 
-  // 公開データの取得も、確認のチェックを入れるまで送れない
+  // 公開データの取得も、確認のチェックは無い（自動の検査の説明が出る）
   await page.getByRole("button", { name: "公開データを取得" }).click();
   const sheet = page.getByRole("dialog");
   await expect(sheet.locator("option", { hasText: "EPO" })).toHaveJSProperty("disabled", true);

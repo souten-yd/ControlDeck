@@ -14,6 +14,14 @@
 - 共通の部品（`frontend/src/features/settings/primitives.tsx`）: カード・行・スイッチ（中身はチェックボックスのまま）・横並びの選択肢・関連する設定の案内。Home に出す CPU ファンの選択は「表示」から「GPU とファン › ファンと温度」へ移し、案内を残した。
 - 試験: 新しい E2E `frontend/e2e/models-settings-ux.spec.ts`（まとまり・前の URL・エキスパート切/入・共通設定の 3 枠・保存が送る項目・320px・写し）。既存の spec は意図を保って直した（`gpu-settings`・`vram-margin`・`resource-load-profile-ui`・`llama-runtime-settings`・`fan-temperature-margin`）。
 - 残した課題・決めてほしい点（クラウドの AI のキーが Settings と Frontier の 2 か所にある件など）は上の文書の 6・7 節。
+## 2026-11-29 Patent の画面の磨き込みと、資料 → 知識 → アイデアの 3 段の画面（K5）
+- 利用者「特許の開発もクロードが進めて。特に使いやすい UI/UX を心がけて、見てて楽しくなるデザインにして」。画面だけ（backend は変えていない）。
+- 一覧（`pages/Patents.tsx`）: 上に全案件の期限の線（`features/patents/DeadlineTimeline.tsx` の `DeadlineRail`。今日 → 1 年先、超過は左の帯、手を打つもの〔超過・14 日以内〕を下に列挙）。カードは期限が近い順（切り替え可）・段階の帯（`StageTrack`）・左の帯の色で期限の近さ・題名は 2 行まで。これまでは作成順で、超過した案件が埋もれた。
+- 案件（`pages/PatentCase.tsx`）: 区画のタブを横へ送る形に（`SegmentedTabs` に `scroll` を足した。390px で「概…ヒア…請…」と切れて読めなかった）。右の欄が出ない幅（〜1279px）でも、いちばん近い期限を 1 行で出す（`KeyStrip`）。「期限」は 出来事 → 今日 → 期限 を 1 本の縦の線に（`CaseTimeline`）。
+- 請求項（`features/patents/ClaimJudge.tsx`）: 構成要件 × 文献の対応表（`CoverageMatrix`）。どの文献にも ○ が無い構成要件に「相違点の候補」の印。印から文献ごとの判定（根拠・直す操作）へ移る。並べるだけで、新しい判断は足さない。
+- K5（`/knowledge/flow`。`pages/KnowledgeFlow.tsx`・`features/knowledge/FlowBoard.tsx`・`FlowIdea.tsx`・`FlowEntry.tsx`）: 資料を探す → 資料の知識（承認済みだけ根拠にできる）→ 引用元へ行って戻る（本文の引用した所に印。ボタンでもブラウザの戻るでも押した知識へ戻る）→ アイデアを自分の言葉で書いて案件にする。PC は 2 列（知識とアイデアが同時に見える）、iPhone は 1 列。入口は Patent の一覧と Knowledge。いまある API だけで作った（案件の作成・概要の更新・先行文献の登録）。根拠を版つきで固定する Idea Canvas（K4）の API はまだ無い。
+- 使い回し: 期限の色と閾値は `features/patents/shared.tsx` の `urgencyOf` 1 か所（一覧・線・時系列・帯・印）。動きは Nexarch の `features/commander/team-motion.css`（明滅・ふわっと出す・線の流れ）をそのまま使い、新しい動きの定義は足していない。動きを減らす設定では、期限の明滅は残り、線の流れは止まる。
+- 試験: `e2e/patents-ux.spec.ts`（7 件。模擬のデータは `e2e/fixtures/patents-mock.ts`）。`e2e/button-sweep.spec.ts` は 2026-11-22 に無くなった「確認のチェックボックス」を探して main でも落ちていたので、いまの形（チェックは無い・自動の検査の説明が出る）を確かめるように直した。
 ## 2026-11-29 アシスタント → Nexarch の本番の評価で見つけた直し 3 つ
 - 評価: 練習のプロジェクト（CodeDEV/nx-eval-todo）で、相談→依頼書→任せる→進み具合→変更の説明→修正依頼→止める・続ける→番号を見失ったとき、を本番のモデルで流した（記録は `~/ControlDeck-評価/`）。
 - 同じ会話にまだ始めていない下書きがあれば、新しく作らずに書き直す（`team_leader.create_draft_for_assistant`。依頼書を直すたびに下書きのチームが増えた）。

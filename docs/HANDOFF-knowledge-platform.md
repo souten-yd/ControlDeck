@@ -119,7 +119,7 @@ data_dir 配下: `knowledge/{general,patents,standards}.sqlite3`、`knowledge/gr
 | R3-2 | 収集元・検索語の自動検査（2026-11-22 に手動の承認から置き換え。`patents/egress.py`: 未公開の文章と 25 字以上連続で一致する塊だけ止め、言い換えの案を返す）・特許ウォッチ・期限の通知 | ☑ backend（`knowledge/sources.py`・`patents/watch.py`）と画面（案件の「ウォッチ」、公報タブの「公開データを取得」「取得先の設定」）。EPO・USPTO の鍵は利用者が登録 |
 | R3-3 | AI クレームチャートの判定（`patents/judge.py`・`ClaimJudge.tsx`。○△×?、引用の実在確認で ? に落とす、人の行ごとの修正と確認済み、請求項・原文の版で stale） | ☑ 実装（本番での評価は `~/ControlDeck-評価/`） |
 | R3-4 | 知識エッセンス（抽出・レビュー）。PatentBuddy の K1a〜K2（#29〜#33）を作り直す。段 K1 | ☑ K1a・K1b・K2（横断検索・比較）完了 |
-| R3-5 | 知識マップ・横断比較・Idea Canvas。PatentBuddy の K3〜K5・3 段の画面（#34〜#38、#23 の関係の保存）を作り直す。段 K2〜K5 | ◐ 横断比較（K2）・知識マップ・技術仮説のリンク（K3）は済み。Idea Canvas・3 段の画面は未 |
+| R3-5 | 知識マップ・横断比較・Idea Canvas。PatentBuddy の K3〜K5・3 段の画面（#34〜#38、#23 の関係の保存）を作り直す。段 K2〜K5 | ◐ 横断比較（K2）・知識マップ・技術仮説のリンク（K3）・3 段の画面（K5。2026-11-29）は済み。Idea Canvas（K4。根拠を版つきで固定して保存する API）は未 |
 | R3-6 | 集計・一括取り込み/書き出し・保存先の画面・PDF の精度 | ◐ 集計（特許の分析）を前倒し: 書誌の読み取り（1 ページ目の OCR）・`/api/v1/patents/analytics`・類似マップ・案件に近い公報・書誌の手直し。画面は R3-UI |
 | R3-UI | Patent を ControlDeck のページとして作り直す・分析のダッシュボード | ☑ `/patents`（案件・分析・公報）、`/patents/:id`（左に節、右に次の期限・次にやること）。Fable が作成し Claude が確認 |
 
@@ -139,7 +139,7 @@ PatentBuddy の Draft PR #10・#23・#24・#29〜#40 は 2026-11-21 に閉じた
 | K2 | 承認済みのエッセンスの横断検索と、別文献 2〜3 件の比較（#36） | 検索は `search_documents` を通し、承認済みのエッセンスだけを返す（版と引用を再照合）。比較は並べて見せるだけ（AI の判断を足さない） | ☑ `knowledge/cross.py`・Knowledge の「知識の横断」タブ |
 | K3 | 知識マップ（1〜2 hop、読み取りだけ）と技術仮説のリンク（承認済みの知識の間に `basis=inferred` で明示登録 → 別の操作で承認）。#23 の関係の保存（根拠つきのノード・エッジ、版で stale）を最小限（#34・#35・#23） | ナレッジのストアに関係の表（R2-3 の書誌の関係と同じ置き場に寄せる）。上限（ノード 61・エッジ 60）と打ち切りの表示 | ☑ `knowledge/map.py`・`knowledge/links.py` |
 | K4 | Idea Canvas: 利用者が自分の言葉で発明の仮説を書き、根拠（承認済みのエッセンス 0〜3 件）を固定して版で保存。AI は作らない・保存しない・出願しない（#37） | ローカル専用。保存時に根拠の版と承認を再照合。アイデアから特許の案件を作る導線 | ☐ |
-| K5 | 資料 → 知識 → アイデアの 3 段の画面（PC 2 列・iPhone 1 列、引用元へ行って戻る）（#38） | Patent / Knowledge の React の画面として作り直す | ☐ |
+| K5 | 資料 → 知識 → アイデアの 3 段の画面（PC 2 列・iPhone 1 列、引用元へ行って戻る）（#38） | Patent / Knowledge の React の画面として作り直す | ☑ `/knowledge/flow`（`features/knowledge/FlowBoard.tsx`・`FlowIdea.tsx`・`FlowEntry.tsx`。2026-11-29）。3 段目は K4 の API が無いので、Patent の案件（作成・概要・先行文献 A）へ書く。K4 ができたら `FlowIdea.tsx` の保存先を替える |
 | K6 | 容量の表示・図の候補の位置・PNG/WebP の圧縮（#40 の一部）。Knowledge Atlas（#39）は K3 の後で要否を決める | R3-6 にまとめる。公報の取得（EPO・USPTO）は ControlDeck の `knowledge/sources.py` を使い、PB の取得は持ち込まない | ☐ |
 
 **進め方**: 段ごとに PR。実装は開発用の箱の OpenCode（`docs/HANDOFF-opencode-dev-environment.md`。モデルの順番は GLM-5.3 → 無料の高性能 → ローカル）に任せ、Claude（Opus）が指示書・監査・実機の確認・マージを持つ。箱に渡すのは PatentBuddy と ControlDeck のコードだけで、利用者の発明の内容（案件のデータ）は渡さない。PB の diff は `gh pr diff <番号> -R souten-yd/PatentBuddy` で読む。
@@ -160,6 +160,16 @@ PatentBuddy の Draft PR #10・#23・#24・#29〜#40 は 2026-11-21 に閉じた
 - GitHub: souten-yd/PatentBuddy（Draft PR #10・#23・#24・#29〜#40 は 2026-11-21 に閉じた。ブランチは残す）、souten-yd/ResearchDataHub。Archive は反映の後。
 
 ## 9. 作業記録（新しい順に追記）
+
+- 2026-11-29 Claude（画面だけ。backend は変えていない）: Patent の画面の磨き込みと K5。
+  一覧に全案件の期限の線と期限が近い順のカード、案件に切れないタブ・期限の帯・出来事 → 今日 → 期限の時系列、請求項に構成要件 × 文献の対応表。
+  K5 は `/knowledge/flow`: 資料（`/knowledge/find`）→ 知識（文献ごとの essences か `/knowledge/essences/search`。承認済みだけ根拠にできる）→
+  引用元（本文の `[start, end)` に印。合わなければ本文から探し、無ければ引用だけ出す）→ アイデア（利用者の言葉。AI は書かない）。
+  **足りない API（提案）**: (1) K4 の Idea Canvas（アイデアの版・根拠 0〜3 件の版と承認の再照合・アイデアから案件へ）。いまは案件の概要と先行文献 A の
+  関連のメモに書くだけで、根拠の版は固定されない。(2) 言葉なしで承認済みの知識を新しい順に返す入口（いまの検索は言葉が要るので、3 段の画面は検索から始まる）。
+  (3) 引用の前後だけを返す入口（`GET /knowledge/documents/{ref}` は画面で読める範囲までなので、長い資料の後ろの引用は位置を示せない）。
+  (4) 案件の一覧に、段階の総数・先行文献の数・未確認の AI 支援の数（カードに出すには 1 件ずつ取りに行く必要がある）。
+  試験は `frontend/e2e/patents-ux.spec.ts`（模擬のデータ `e2e/fixtures/patents-mock.ts`）。
 
 - 2026-11-27 ハブの関係・概要で検索の語を広げる（`knowledge/hub_expand.py`・`hub_expand_eval.py`）。RAG は既定オン（言い方の違いで Recall@10 +0.08）。**特許の検索への拡張は実装済みだが既定オフ**: ハブ（ニュース中心）が特許・半導体の語を持たず、無関係な語が足されて下がった。ハブに技術文書・特許の Things が入ったら `hub_expand_eval build/run` で測り直し、`news.hub.features.expand_patent` を再判断する。画面（先行文献の検索）に「広げた語」（理由つき・× で外せる）を出す。
 
