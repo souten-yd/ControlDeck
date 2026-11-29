@@ -2,7 +2,8 @@
  * 目的: AI アシスタントの「調べる範囲」（公開範囲／全範囲）の切り替えを守る。
  * ＋のメニューに 2 択が出る（既定は公開範囲）／全範囲を押すとロックせずに確認のシートが開く／やめるは何も変えない／
  * 「金庫の会話」は fork に confidential:true を送り、元の会話の confidential API を呼ばずに分岐先へ移る／
- * 「この会話をロック」は confidential API を呼ぶ／ロックした会話は全範囲のままで公開範囲へ戻せない／
+ * 「この会話をロック」は confidential API を呼ぶ／金庫の会話の上に帯が出て「元の会話へ」で戻れる／
+ * 公開範囲で外した守るデータの件数（meta の protected_hidden）の案内が回答の下に出て、同じシートを開く（ロックした会話では出ない）／ロックした会話は全範囲のままで公開範囲へ戻せない／
  * 新しい会話は分岐の元が無いのでロックして始める 1 択／自動のロック（meta の auto_confidential）の知らせが会話の中に出る／
  * 320px と 1280px・ライトとダークで横にはみ出さない。
  * 根拠: 2026-11-29 利用者「検索時には調査対象を制限範囲（流出を許容）か、全範囲（流出を防止）の選択ができ、
@@ -14,7 +15,8 @@ import { establishSession, hasSession } from "./support/session";
 
 const msg = (id: string, role: string, content: string, meta: object = {}) => ({
   id, role, content, thinking: "", status: "completed", job_id: null, model: "", error: "", meta, created_at: "2026-11-29T00:00:00Z" });
-const TALK = [msg("u1", "user", "軸受の予圧の決め方を、うちの規格も踏まえて整理して"), msg("a1", "assistant", "公開されている資料の範囲では、予圧は剛性と寿命の釣り合いで決めます。")];
+const TALK = [msg("u1", "user", "軸受の予圧の決め方を、うちの規格も踏まえて整理して"),
+  msg("a1", "assistant", "公開されている資料の範囲では、予圧は剛性と寿命の釣り合いで決めます。", { protected_hidden: 3 })];
 
 for (const [label, width, height] of [["pc-1280", 1280, 800], ["mobile-320", 320, 700]] as const) {
   for (const scheme of ["light", "dark"] as const) {
@@ -50,13 +52,18 @@ for (const [label, width, height] of [["pc-1280", 1280, 800], ["mobile-320", 320
         locked = true;
         return route.fulfill({ json: { id: "cvs", title: "軸受の予圧", confidential: true } });
       });
+      await page.route(/\/api\/v1\/chat\/conversations(\?.*)?$/, (route) => route.request().method() === "GET" ? route.fulfill({ json: [
+        { id: "cvs", title: "軸受の予圧", updated_at: "2026-11-29T00:00:00Z", archived: false, confidential: locked },
+        { id: "cvv", title: "🔒 金庫: 軸受の予圧", updated_at: "2026-11-29T00:00:00Z", archived: false, confidential: true },
+        { id: "cva", title: "規格の確認", updated_at: "2026-11-29T00:00:00Z", archived: false, confidential: true },
+      ] }) : route.fallback());
       await page.route(/\/api\/v1\/memory\/conversations\/cv[sva]\/flags$/, (route) => route.fulfill({ json: { no_use: false, no_save: false } }));
 
       const shell = page.locator("[data-assistant-shell]");
       const plus = shell.locator("[data-assistant-plus]");
       const menu = page.getByRole("menu", { name: "添付・機能・権限" });
       const scope = menu.locator("[data-plus-scope]");
-      const sheet = page.getByRole("dialog", { name: "全範囲で調べる" });
+      const sheet = page.getByRole("dialog", { name: "ロックして全範囲で調べる" });
       const pill = shell.locator('[data-composer-pill="secret"]');
       const open = async (id: string) => {
         await page.evaluate((v) => localStorage.setItem("cd-chat-conversation", v), id);
@@ -67,6 +74,16 @@ for (const [label, width, height] of [["pc-1280", 1280, 800], ["mobile-320", 320
       // (1) 既定は公開範囲。＋のメニューに 2 択が出て、鍵の印は無い
       await open("cvs");
       await expect(pill).toHaveCount(0);
+      await expect(shell.locator("[data-locked-strip]")).toHaveCount(0);
+      // 公開範囲で外した資料の案内（件数だけ）。「全範囲で調べる」は同じシートを開く
+      const hidden = shell.locator("[data-protected-hidden]");
+      await expect(hidden).toContainText("3 件ありましたが、公開範囲なので使っていません");
+      expect(await noOverflow()).toBe(true);
+      await shot("0-hidden-notice");
+      await hidden.getByRole("button", { name: "全範囲で調べる" }).click();
+      await expect(sheet).toBeVisible();
+      await sheet.locator("[data-scope-cancel]").click();
+      expect(calls).toEqual([]);
       await plus.click();
       await expect(scope).toHaveAttribute("data-plus-scope", "public");
       await expect(scope.locator('[data-scope-option="public"]')).toHaveAttribute("aria-checked", "true");
@@ -99,6 +116,12 @@ for (const [label, width, height] of [["pc-1280", 1280, 800], ["mobile-320", 320
       expect(await page.evaluate(() => localStorage.getItem("cd-chat-conversation"))).toBe("cvv");
       await expect(pill).toBeVisible();
       await expect(sheet).toBeHidden();
+      // 金庫の会話の帯。ロックした会話では、外した資料の案内は出ない
+      const strip = shell.locator('[data-locked-strip="vault"]');
+      await expect(strip).toContainText("金庫の会話（全範囲・ローカル LLM だけ）");
+      await expect(hidden).toHaveCount(0);
+      const stb = (await strip.boundingBox())!;
+      expect(stb.x + stb.width).toBeLessThanOrEqual(width + 0.5);
       await shot("3-vault");
       // ロックした会話は全範囲のまま。公開範囲へは戻せない・シートも開かない
       await plus.click();
@@ -108,14 +131,22 @@ for (const [label, width, height] of [["pc-1280", 1280, 800], ["mobile-320", 320
       await scope.locator('[data-scope-option="full"]').click();
       await expect(sheet).toHaveCount(0);
 
-      // (4) この会話をロック: confidential API を呼び、同じ会話が全範囲になる
+      // 帯の「元の会話へ」で、ロックしていない元の会話へ戻る
+      await page.keyboard.press("Escape");
+      await strip.locator("[data-vault-back]").click();
+      await expect(shell.locator("[data-locked-strip]")).toHaveCount(0);
+      expect(await page.evaluate(() => localStorage.getItem("cd-chat-conversation"))).toBe("cvs");
+      await expect(pill).toHaveCount(0);
+
+      // (4) この会話をロック: confidential API を呼び、同じ会話が全範囲になる（金庫ではないので「ロックした会話」の帯・戻る先なし）
       calls.length = 0;
-      await open("cvs");
       await plus.click();
       await scope.locator('[data-scope-option="full"]').click();
       await sheet.locator('[data-scope-choice="lock"]').click();
       await expect(pill).toBeVisible();
       expect(calls).toEqual(["confidential"]);
+      await expect(shell.locator('[data-locked-strip="locked"]')).toContainText("ロックした会話");
+      await expect(shell.locator("[data-vault-back]")).toHaveCount(0);
       expect(await page.evaluate(() => localStorage.getItem("cd-chat-conversation"))).toBe("cvs");   // 同じ会話のまま
 
       // (5) 新しい会話: 分岐の元が無いので、ロックして始める 1 択

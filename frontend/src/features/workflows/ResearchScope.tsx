@@ -8,11 +8,36 @@
  * 先に置くのは金庫の会話（いまの会話をロックしない方）。違いは 2 つの小さな図（会話が 2 つになる／同じ会話が変わる）で見せる。
  * 動きは足していない（色の切り替えだけ）。
  */
-import type { ReactNode } from "react";
+import { createContext, useContext, type ReactNode } from "react";
 import { BottomSheet, secondaryButtonClass } from "../../components/ui";
 import { IconBranch, IconChat, IconChevronRight, IconLock } from "../../components/icons";
 
 export type ResearchScope = "public" | "full";
+
+/** 会話の調べる範囲と、ロックのシートを開く口。ロックの操作はこのシートだけから起こす（上の行の鍵・AI 設定・＋・回答の下の案内は、どれもここを開く） */
+export const ResearchScopeContext = createContext<{ locked: boolean; open: () => void } | null>(null);
+
+/** 金庫の会話 → 元の会話（この端末で作った金庫だけ覚える。サーバーは分岐の元を持たない） */
+const LS_VAULT = "cd-vault-source";
+export const VAULT_TITLE = "🔒 金庫: ";
+export function rememberVaultSource(vaultId: string, sourceId: string): void {
+  try {
+    const map = JSON.parse(localStorage.getItem(LS_VAULT) || "{}") as Record<string, string>;
+    const entries = [...Object.entries(map).filter(([id]) => id !== vaultId), [vaultId, sourceId] as [string, string]].slice(-50);
+    localStorage.setItem(LS_VAULT, JSON.stringify(Object.fromEntries(entries)));
+  } catch { /* 覚えられなくても、題から元の会話を探す */ }
+}
+/** 元の会話の id。覚えが無ければ、題（「🔒 金庫: 元の題」）が合うロックしていない会話を探す。見つからなければ null */
+export function vaultSource(vaultId: string, title: string, conversations: { id: string; title: string; confidential?: boolean }[] | undefined): string | null {
+  if (!conversations) return null;
+  let remembered = "";
+  try { remembered = (JSON.parse(localStorage.getItem(LS_VAULT) || "{}") as Record<string, string>)[vaultId] ?? ""; } catch { /* 下の題で探す */ }
+  if (remembered && conversations.some((c) => c.id === remembered)) return remembered;
+  if (!title.startsWith(VAULT_TITLE)) return null;
+  const source = title.slice(VAULT_TITLE.length);
+  const found = conversations.filter((c) => c.id !== vaultId && !c.confidential && c.title === source);
+  return found.length === 1 ? found[0].id : null;
+}
 
 /** 図の 1 こま（会話）。locked は琥珀（上の行の鍵・入力欄の鍵と同じ色）、faded は「この形ではなくなる」 */
 function Conv({ label, note, locked, faded }: { label: string; note: string; locked?: boolean; faded?: boolean }) {
@@ -82,11 +107,10 @@ export function ResearchScopeSheet({ canVault, vaultBlocked, busy, isNew, onVaul
   onClose: () => void;
 }) {
   return (
-    <BottomSheet title="全範囲で調べる" onClose={onClose}>
+    <BottomSheet title="ロックして全範囲で調べる" onClose={onClose}>
       <div data-scope-sheet className="space-y-2.5">
         <p className="text-xs leading-relaxed text-zinc-600 dark:text-zinc-300">
-          守るデータ（自分のアイデア・案件・規格）も調べます。外へ出さないよう、ロックした会話でだけ使えます
-          <span className="text-zinc-500 dark:text-zinc-400">（ローカル LLM だけ・外部の調査なし）</span>。
+          ロックした会話は、守るデータ（自分のアイデア・案件・規格）も調べます。外へ出さないよう、ローカル LLM だけを使い、外部の調査と外部の AI を使いません。
         </p>
         {canVault && (
           <Choice kind="vault" title="金庫の会話で調べる" badge="おすすめ" disabled={busy || !!vaultBlocked} onClick={onVault}>
@@ -119,5 +143,42 @@ export function AutoLockNotice({ reason }: { reason: string }) {
         </p>
       </div>
     </div>
+  );
+}
+
+/** ロックした会話の上の細い帯。金庫の会話なら元の会話へ戻れる（金庫は分岐なので、元の会話は公開範囲のまま残っている）。 */
+export function LockedStrip({ vault, onBack }: { vault: boolean; onBack?: () => void }) {
+  return (
+    <div data-locked-strip={vault ? "vault" : "locked"}
+      className="flex min-h-9 min-w-0 shrink-0 items-center gap-1.5 border-b border-amber-200/70 bg-amber-50/70 px-4 text-[11px] leading-4 text-amber-900 dark:border-amber-500/20 dark:bg-amber-500/[0.07] dark:text-amber-100">
+      <IconLock aria-hidden className="shrink-0 text-[13px] text-amber-600 dark:text-amber-300" />
+      <p className="min-w-0 flex-1 py-1">
+        <span className="font-semibold">{vault ? "金庫の会話" : "ロックした会話"}</span>
+        {/* 320px は「元の会話へ」と 1 行に並ぶ長さへ縮める（読み上げは同じ文） */}
+        <span className="opacity-80">（全範囲・ローカル<span className="max-[359px]:sr-only"> LLM </span>だけ）</span>
+      </p>
+      {onBack && (
+        <button type="button" data-vault-back onClick={onBack}
+          className="-mr-2 flex min-h-11 shrink-0 items-center rounded-lg px-2 text-[12px] font-semibold text-amber-800 hover:bg-amber-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-500/50 dark:text-amber-200 dark:hover:bg-amber-500/15">
+          元の会話へ
+        </button>
+      )}
+    </div>
+  );
+}
+
+/** 公開範囲で、守るデータを外した回の案内（応答の meta の protected_hidden＝件数だけ。中身は届いていない）。
+ *  ロックした会話・0 件では出さない。「全範囲で調べる」はロックのシートを開くだけ。 */
+export function HiddenProtectedNotice({ count }: { count: number }) {
+  const scope = useContext(ResearchScopeContext);
+  if (!scope || scope.locked || !(count > 0)) return null;
+  return (
+    <p data-protected-hidden role="note" className="flex min-w-0 flex-wrap items-center gap-x-1 px-1 text-[11px] leading-4 text-zinc-500 dark:text-zinc-400">
+      <span className="min-w-0"><IconLock aria-hidden className="mr-1 inline align-[-2px] text-[12px]" />規格・アイデアの資料が {count} 件ありましたが、公開範囲なので使っていません</span>
+      <button type="button" onClick={scope.open}
+        className="-my-2 flex min-h-11 shrink-0 items-center rounded-lg px-1.5 font-semibold text-accent-700 hover:bg-accent-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-500/50 dark:text-accent-300 dark:hover:bg-accent-500/15">
+        全範囲で調べる
+      </button>
+    </p>
   );
 }
