@@ -4,6 +4,7 @@
  * その呼び出し元が cloud: のモデルを選んだ」がそろったときだけなので、その状態を先頭に 1 行で出す。
  * キーは保存後に画面へ戻ってこない（末尾 4 文字だけ）。 */
 import { useDeferredValue, useMemo, useState } from "react";
+import { Link } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   CLOUD_QUERY_KEY, cloudGatewayId, getCloudAccount, getCloudState, getCloudUsage, listCloudRemoteModels,
@@ -235,9 +236,6 @@ function ProviderCard({ provider: p }: { provider: CloudProvider }) {
   const show = useToasts((s) => s.show);
   const save = useSaveProvider(p.id);
   const [open, setOpen] = useState(p.configured);
-  const [editingKey, setEditingKey] = useState(false);
-  const [key, setKey] = useState("");
-  const [removing, setRemoving] = useState(false);
   const [picking, setPicking] = useState(false);
   const [confirmingAllow, setConfirmingAllow] = useState(false);
   const [baseUrl, setBaseUrl] = useState(p.base_url);
@@ -246,14 +244,6 @@ function ProviderCard({ provider: p }: { provider: CloudProvider }) {
   const panelId = `cloud-provider-${p.id}`;
   const busy = save.isPending;
 
-  const submitKey = (e: React.FormEvent) => {
-    e.preventDefault();
-    const value = key.trim();
-    if (!value) return;
-    save.mutate({ api_key: value }, {
-      onSuccess: () => { setKey(""); setEditingKey(false); show(`${p.name} の API キーを保存しました`); },
-    });
-  };
   const budgetValue = budget.trim() === "" ? 0 : Number(budget);
   const budgetValid = Number.isFinite(budgetValue) && budgetValue >= 0 && budgetValue <= 100_000;
   const submitBudget = (e: React.FormEvent) => {
@@ -272,7 +262,7 @@ function ProviderCard({ provider: p }: { provider: CloudProvider }) {
     if (!done) { show("コピーできませんでした。長押しで選択してください", "error"); return; }
     done.then(() => show("コピーしました"), () => show("コピーできませんでした", "error"));
   };
-  const enableBlocked = !p.configured ? "先に API キーを保存します"
+  const enableBlocked = !p.configured ? "先に Settings の「API キー」でキーを入れます"
     : isCustom && !p.base_url ? "先に送信先の URL を保存します" : "";
   const ratio = p.monthly_budget_usd > 0 ? p.spent_this_month_usd / p.monthly_budget_usd : 0;
   const policy = POLICIES.find((o) => o.id === p.data_policy);
@@ -323,36 +313,17 @@ function ProviderCard({ provider: p }: { provider: CloudProvider }) {
             </form>
           )}
 
-          <div className="text-xs">
-            <div className="flex flex-wrap items-center justify-between gap-x-3">
-              <label htmlFor={`${panelId}-key`} className="font-medium">API キー
-                <span className="ml-1 font-normal text-zinc-500">（Settings の「API キー」でもまとめて管理できます）</span></label>
-              {p.keys_url && (
-                <a href={p.keys_url} target="_blank" rel="noopener noreferrer"
-                  className="inline-flex min-h-11 items-center text-accent-600 underline dark:text-accent-400">キーを取得<span aria-hidden className="ml-0.5">↗</span></a>
-              )}
-            </div>
-            {p.configured && !editingKey ? (
-              <div className="flex flex-wrap items-center gap-2">
-                <p className="min-w-0 flex-1 whitespace-nowrap">設定済み <span className="num font-mono" aria-label={`末尾 ${p.key_hint}`}>••••{p.key_hint}</span></p>
-                <button type="button" onClick={() => setEditingKey(true)} disabled={busy} className={smallButton}>変更</button>
-                <button type="button" onClick={() => setRemoving(true)} disabled={busy}
-                  className={`${smallButton} text-red-600 dark:text-red-400`}>削除</button>
-              </div>
-            ) : (
-              <form onSubmit={submitKey}>
-                <div className="flex gap-2">
-                  <input id={`${panelId}-key`} type="password" value={key} onChange={(e) => setKey(e.target.value)}
-                    autoComplete="off" autoCapitalize="off" autoCorrect="off" spellCheck={false}
-                    placeholder={p.configured ? "新しいキー" : "キーを貼り付け"} className={`${field} font-mono`} />
-                  <button type="submit" disabled={busy || !key.trim()} className={smallButton}>{busy ? "保存中…" : "保存"}</button>
-                </div>
-                <div className="mt-1 flex flex-wrap items-center gap-x-3">
-                  <p className="min-w-0 flex-1 text-[11px] text-zinc-500">暗号化して保存します。保存後は末尾 4 文字しか表示しません。</p>
-                  {editingKey && <button type="button" onClick={() => { setEditingKey(false); setKey(""); }} className="min-h-11 text-xs text-zinc-600 underline dark:text-zinc-300">変更をやめる</button>}
-                </div>
-              </form>
-            )}
+          {/* キーの入力は Settings の「API キー」だけ（2026-11-29 利用者が (b) を選んだ: 入力の場所を 1 か所に）。
+              ここは状態と、そこへの道だけを出す。 */}
+          <div className="flex flex-wrap items-center gap-2 text-xs" data-frontier-key-status={p.id}>
+            <p className="min-w-0 flex-1">
+              <span className="font-medium">API キー</span>
+              <span className="ml-2">{p.configured
+                ? <>設定済み <span className="num font-mono" aria-label={`末尾 ${p.key_hint}`}>••••{p.key_hint}</span></>
+                : <span className="text-amber-700 dark:text-amber-300">未設定</span>}</span>
+            </p>
+            <Link to="/settings/keys" data-frontier-key-link
+              className={`${smallButton} inline-flex items-center`}>{p.configured ? "API キーで変える" : "API キーで入れる"}</Link>
           </div>
 
           <Toggle label="このプロバイダを有効にする" hint={enableBlocked || "切ると、キーを残したまま使えなくします"}
@@ -441,15 +412,6 @@ function ProviderCard({ provider: p }: { provider: CloudProvider }) {
           )}
         </div>
       )}
-      {removing && (
-        <ConfirmDialog title={`${p.name} の API キーを削除しますか？`}
-          message="保存したキーを消し、このプロバイダを無効にします。選んだモデルと上限の設定は残ります。"
-          confirmLabel="削除する" busy={busy} onClose={() => setRemoving(false)}
-          onConfirm={() => save.mutate({ api_key: "" }, {
-            onSuccess: () => { setRemoving(false); setEditingKey(false); setKey(""); show(`${p.name} の API キーを削除しました`); },
-            onError: () => setRemoving(false),
-          })} />
-      )}
       {confirmingAllow && (
         <ConfirmDialog danger={false} title="データの扱いを「制限しない」にしますか？"
           message={`${p.name} が、入力を保存したり学習に使ったりする提供元にも回せるようになります（無料モデルの多くが該当します）。プロンプト・会話・コードが相手側に残ることがあります。機密の作業では選ばないでください。`}
@@ -489,7 +451,7 @@ function AccountBlock({ provider: p }: { provider: CloudProvider }) {
             {a.management_key && (
               <p role="alert" className="mb-1.5 flex items-start gap-1 rounded-lg bg-red-50 px-2 py-1.5 text-[11px] leading-relaxed text-red-800 dark:bg-red-950/40 dark:text-red-200">
                 <IconWarning className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-                <span>このキーは管理用キーです。残高は見られますが、モデルへの問い合わせはできません。{p.name} の Keys で通常の API キーを作り、「変更」から入れ直してください。</span>
+                <span>このキーは管理用キーです。残高は見られますが、モデルへの問い合わせはできません。{p.name} の Keys で通常の API キーを作り、Settings の「API キー」から入れ直してください。</span>
               </p>
             )}
             {a.balance !== null ? (

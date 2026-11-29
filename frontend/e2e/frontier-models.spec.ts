@@ -2,12 +2,13 @@ import { expect, test } from "@playwright/test";
 import { emptyCloud, mockCloud, remoteModels } from "./support/cloudModels";
 import { establishSession, hasSession } from "./support/session";
 
-/** Models の「フロンティアモデル」: キーを保存 → 有効 → モデルを選ぶ → 外部への送信を許可、を 320px で通す。
+/** Models の「フロンティアモデル」: キーは Settings の「API キー」で入れる（2026-11-29 利用者が入力を 1 か所に決めた）→
+ * 有効 → モデルを選ぶ → 外部への送信を許可、を 320px で通す。
  *
  * API は page.route で差し替える。本物の設定には書かず、外部へも送らない。 */
 const KEY = "sk-or-e2e-secret-value-9f3c";
 
-test("キーを保存して有効にし、モデルを選び、確認のうえで外部への送信を許可できる（320px）", async ({ page, context }) => {
+test("キーは Settings で入れ、有効にし、モデルを選び、確認のうえで外部への送信を許可できる（320px）", async ({ page, context }) => {
   test.skip(!hasSession(), "E2E credentials are required");
   await page.setViewportSize({ width: 320, height: 700 });
   const state = emptyCloud();
@@ -26,25 +27,25 @@ test("キーを保存して有効にし、モデルを選び、確認のうえ�
   const card = group.locator("li", { has: page.getByRole("button", { name: /^OpenRouter/ }) });
   await expect(card.getByText("未設定")).toBeVisible();
   await card.getByRole("button", { name: /^OpenRouter/ }).click();
-  const link = card.getByRole("link", { name: /キーを取得/ });
-  await expect(link).toHaveAttribute("href", "https://openrouter.ai/settings/keys");
-  await expect(link).toHaveAttribute("target", "_blank");
-  await expect(link).toHaveAttribute("rel", "noopener noreferrer");
 
-  // キーが無いあいだは有効にできない。
+  // キーの入力はここには無く、Settings の「API キー」への道だけがある。キーが無いあいだは有効にできない。
+  await expect(card.locator('input[type="password"]')).toHaveCount(0);
+  await expect(card.locator('[data-frontier-key-link]')).toHaveAttribute("href", "/settings/keys");
+  await expect(card.locator('[data-frontier-key-status]')).toContainText("未設定");
   const enable = card.getByRole("checkbox", { name: /このプロバイダを有効にする/ });
   await expect(enable).toBeDisabled();
-  const keyInput = card.getByLabel(/^API キー/);
-  await expect(keyInput).toHaveAttribute("type", "password");
-  await expect(keyInput).toHaveAttribute("autocomplete", "off");
-  await keyInput.fill(KEY);
-  await card.getByRole("button", { name: "保存", exact: true }).first().click();
 
-  // 保存後は末尾 4 文字だけ。入力欄もキーも画面に残らない。
+  // Settings でキーを入れた後と同じ状態にする（Settings 側の入力は settings-keys.spec.ts が確かめる）。
+  const openrouter = state.providers.find((p) => p.id === "openrouter")!;
+  openrouter.configured = true;
+  openrouter.key_hint = KEY.slice(-4);
+  await page.reload();
+  await page.getByRole("button", { name: "Frontier" }).click();
+  const head = card.getByRole("button", { name: /^OpenRouter/ });
+  if (await head.getAttribute("aria-expanded") !== "true") await head.click();   // キーのあるカードは開いて出る
+  // 末尾 4 文字だけ。キーは画面に出ない。
   await expect(card.getByText("••••9f3c")).toBeVisible();
-  await expect(card.getByLabel(/^API キー/)).toHaveCount(0);
   expect(await page.content()).not.toContain(KEY);
-  expect(puts[0]).toEqual({ path: "openrouter", body: { api_key: KEY } });
   await expect(card.getByText("無効", { exact: true })).toBeVisible();
 
   await expect(enable).toBeEnabled();
