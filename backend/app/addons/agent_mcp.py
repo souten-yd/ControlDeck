@@ -81,7 +81,10 @@ NEXARCH_REQUEST_TOOL = "control_deck.nexarch_team_request"
 NEXARCH_STATUS_TOOL = "control_deck.nexarch_team_status"
 NEXARCH_RESULT_TOOL = "control_deck.nexarch_team_result"
 NEXARCH_MESSAGE_TOOL = "control_deck.nexarch_team_message"
-NEXARCH_TOOLS = (NEXARCH_REQUEST_TOOL, NEXARCH_STATUS_TOOL, NEXARCH_RESULT_TOOL, NEXARCH_MESSAGE_TOOL)
+NEXARCH_LIST_TOOL = "control_deck.nexarch_team_list"
+NEXARCH_CONTROL_TOOL = "control_deck.nexarch_team_control"
+NEXARCH_TOOLS = (NEXARCH_REQUEST_TOOL, NEXARCH_STATUS_TOOL, NEXARCH_RESULT_TOOL, NEXARCH_MESSAGE_TOOL,
+                 NEXARCH_LIST_TOOL, NEXARCH_CONTROL_TOOL)
 _TEAM_ID = {"type": "string", "pattern": "^t[0-9a-f]{8}$"}
 
 
@@ -119,6 +122,15 @@ def _nexarch_tools(project_id: object, permissions: set[str]) -> list[dict[str, 
              "team_id": _TEAM_ID, "kind": {"type": "string", "enum": ["note", "answer", "request"]},
              "text": {"type": "string", "minLength": 1, "maxLength": 4000},
              "question_id": {"type": "string", "maxLength": 40}}}},
+        {"name": NEXARCH_LIST_TOOL,
+         "description": ("チームの一覧: この会話から頼んだチーム（in_this_conversation）と、この利用者の最近のチーム。"
+                         "team_id を見失ったとき・利用者が「前のチーム」「あのチーム」と言ったときに最初に使う。"),
+         "inputSchema": {"type": "object", "additionalProperties": False, "properties": {}}},
+        {"name": NEXARCH_CONTROL_TOOL,
+         "description": ("チームリーダーを止める（stop・走っている仕事も止まる。再起動しても勝手に動かない）・止まったものを"
+                         "今の状態から続ける（resume）。利用者がこの会話で止めて・続けてと言ったときだけ使う。"),
+         "inputSchema": {"type": "object", "additionalProperties": False, "required": ["team_id", "action"], "properties": {
+             "team_id": _TEAM_ID, "action": {"type": "string", "enum": ["stop", "resume"]}}}},
     ]
 
 
@@ -200,7 +212,38 @@ def _run_nexarch(name: str, arguments: dict[str, Any], claims: dict[str, Any], p
         return {"team_id": team["id"], "state": "draft",
                 "note": "依頼書の下書きを作りました。利用者が会話の画面のカードで確かめて「この内容で任せる」を押すと始まります。"
                         "利用者にそう伝えてください"}
+    if name == NEXARCH_LIST_TOOL:
+        if arguments:
+            raise HTTPException(status_code=422, detail="引数はありません")
+        owner = claims.get("actor_user_id")
+        conversation = _conversation_of(claims)
+        rows = [t for t in teams.list_teams() if not t.get("owner_user_id") or t.get("owner_user_id") == owner]
+        rows.sort(key=lambda t: float(t.get("created_at") or 0), reverse=True)
+
+        def brief(t: dict) -> dict:
+            st = _status_of(t)
+            return {"team_id": t["id"], "name": t["name"], "state": st["state"],
+                    "in_this_conversation": bool(conversation) and (t.get("origin") or {}).get("conversation_id") == conversation,
+                    "pending_questions": len(st["pending_questions"]),
+                    "last": st["progress"][-1] if st["progress"] else ""}
+
+        mine = [brief(t) for t in rows if conversation and (t.get("origin") or {}).get("conversation_id") == conversation]
+        recent = [brief(t) for t in rows[:10] if t["id"] not in {m["team_id"] for m in mine}]
+        return {"in_this_conversation": mine, "recent": recent}
     team = _team_for(arguments.get("team_id"), claims)
+    if name == NEXARCH_CONTROL_TOOL:
+        if set(arguments) != {"team_id", "action"} or arguments.get("action") not in ("stop", "resume"):
+            raise HTTPException(status_code=422, detail="action は stop か resume です")
+        try:
+            if arguments["action"] == "stop":
+                stopped = team_leader.stop(team["id"])
+                return {"ok": True, "stopped": bool(stopped), "note": "止めました。続けるときは action=resume"}
+            if isinstance(team.get("draft"), dict):
+                raise HTTPException(status_code=409, detail="まだ下書きです。利用者が会話の画面で「この内容で任せる」を押すと始まります")
+            team_leader.resume(team["id"])
+            return {"ok": True, "note": "今の状態から続けます"}
+        except teams.TeamError as exc:
+            raise HTTPException(status_code=getattr(exc, "status_code", 422), detail=str(exc)) from exc
     if name == NEXARCH_STATUS_TOOL:
         if set(arguments) != {"team_id"}:
             raise HTTPException(status_code=422, detail="team_id だけを渡してください")
