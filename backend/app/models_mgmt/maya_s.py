@@ -1568,9 +1568,23 @@ def _verify_download(setup_id: str, root: Path, job=None) -> dict:
     if job:
         job.set_progress("ファイルを検証中（SHA-256）", 1, 3)
     for f in _wanted(item):
-        if f.get("sha256") and _sha256(Path(f["path"])) != f["sha256"]:
-            raise MayaError(f"{f['name']} の SHA-256 が一致しません。消して取り直してください")
+        allowed = _allowed_sha256(f.get("sha256"))
+        actual = _sha256(Path(f["path"])) if allowed else ""
+        if allowed and actual not in allowed:
+            # 診断のため、手元の値の先頭と、上流の値の数を出す（照合の側の誤りか、ファイルの破損かを見分ける）
+            raise MayaError(f"{f['name']} の SHA-256 が一致しません（手元 {actual[:12]}…・上流の値 {len(allowed)} 個のどれとも違う）。"
+                            "消して取り直してください")
     return item
+
+
+def _allowed_sha256(value: object) -> set[str]:
+    """マニフェストの sha256 は 1 つの値か、当てはまる値のリスト（どれかと一致すればよい）。
+
+    2026-11-29: GLM Maya-M の 1 つ目のファイルは上流のマニフェストが 2 つの値を持つ（Maya 本体の
+    tools/maya_import.py も "sha": [...] のどれかとの一致で扱う）。文字列とだけ比べていたので、正しいファイルでも
+    必ず「一致しません」になった。"""
+    values = [value] if isinstance(value, str) else value if isinstance(value, (list, tuple)) else []
+    return {v.strip().lower() for v in values if isinstance(v, str) and v.strip()}
 
 
 async def download_and_register_stream(job=None, *, setup_id: str, folder: str, context: int = 65536,

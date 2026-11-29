@@ -605,3 +605,30 @@ def test_chat_starts_the_requested_maya_model_when_stopped(monkeypatch):
     request = rp.RuntimeChatRequest("http://127.0.0.1:8101/v1", "maya-deepseek-xs", [{"role": "user", "content": "hi"}])
     asyncio.run(rp.MayaRuntimeProvider()._prepare(request))
     assert started == ["maya-deepseek-xs"]
+
+
+def test_verify_download_accepts_a_list_of_sha256(monkeypatch, tmp_path):
+    """上流のマニフェストの sha256 は 1 つの値か、当てはまる値のリスト（どれかと一致すればよい）。
+
+    根拠: 2026-11-29 本番。GLM Maya-M の 1 つ目のファイルは上流が 2 つの値を持ち、文字列とだけ比べていたので
+    正しいファイル（1 つ目の値と一致）でも「SHA-256 が一致しません。消して取り直してください」になった。"""
+    import hashlib
+
+    from app.models_mgmt import maya_s
+
+    good = tmp_path / "a.gguf"
+    good.write_bytes(b"maya")
+    digest = hashlib.sha256(b"maya").hexdigest()
+
+    def item(sha):
+        return {"setup_id": "x", "quants": None,
+                "files": [{"name": "a.gguf", "path": str(good), "present": True, "required": True, "sha256": sha}]}
+
+    for sha, ok in ((digest, True), ([digest, "0" * 64], True), (["0" * 64, digest.upper()], True),
+                    (["0" * 64], False), ("0" * 64, False), ("", True), ([], True)):
+        monkeypatch.setattr(maya_s, "catalog", lambda _root, sha=sha: {"quants": [item(sha)]})
+        if ok:
+            maya_s._verify_download("x", tmp_path)
+        else:
+            with pytest.raises(maya_s.MayaError):
+                maya_s._verify_download("x", tmp_path)
