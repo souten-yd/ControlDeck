@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 308 ファイル、3304 テスト（目的の未記入 93 ファイル）
+- backend: 310 ファイル、3315 テスト（目的の未記入 93 ファイル）
 - E2E: 164 spec、394 テスト
 
 ## backend（backend/tests）
@@ -1364,6 +1364,7 @@
 - `test_clean_env_does_not_pass_the_trusted_gate_path_to_tests` — U21: 関門を信頼できる版で動かすときの PYTHONPATH を子（作業場の pytest）へ渡さない。渡すと作業場のテストが
 - `test_route_verify_check_passes_skips_and_fails`
 - `test_feature_map_check_passes_skips_and_fails`
+- `test_generated_docs_and_git_driver_checks`
 
 ### backend/tests/test_dev_sandbox.py
 
@@ -1961,6 +1962,16 @@
 - `test_serving_process_must_match_selected_instance`
 - `test_file_modified_since_process_start_is_not_attested`
 - `test_optional_projector_and_draft_are_part_of_identity`
+
+### backend/tests/test_git_merge_driver.py
+
+目的: 生成物・追記の記録の docs が、本物の git rebase でぶつからずに合流できること（.gitattributes と merge driver `regen`）。 目的と根拠: 2026-11-29、docs/test-catalog.md・ROUTE-MAP.md・FEATURE-MAP.md（生成物）と implementation-status.md・ISSUES.md （先頭への追記）が rebase のたびにぶつかり、手で「main の版を取って作り直す」を 10 回以上した。一時のリポジトリで、2 つの枝が 同じ行を変えてぶつかる状況を本物の rebase で作り、driver で自動で解けること（driver が無ければぶつかること）を確かめる。
+
+- `test_rebase_with_driver_resolves_generated_docs_and_keeps_both_appended_records`
+- `test_rebase_without_driver_conflicts_on_generated_docs`
+- `test_driver_merges_cleanly_when_only_one_side_changed`
+- `test_register_and_configured`
+- `test_gitattributes_points_every_generated_doc_at_the_driver`
 
 ### backend/tests/test_gitrepos.py
 
@@ -3840,6 +3851,16 @@
 - `test_downgrade_uses_ordered_versions`
 - `test_prerelease_cannot_replace_stable_release`
 - `test_unorderable_changed_version_fails_closed`
+
+### backend/tests/test_release_check.py
+
+目的: Release の前の関門 `./deck.sh release-check`（app.maintenance.release_check）の呼び分けと判定。 目的と根拠: 2026-11-29、v0.223 で更新の確認そのものが壊れたのに、試験は読み込み済みの応答の模擬で見逃した。本物の GitHub への 読むだけの通信は命令の実行時だけで、ここでは「どの既存の関数を呼ぶか」「1 つでも失敗したら不合格か」「何もダウンロードしないか」を 模擬で確かめる。
+
+- `test_probes_cover_self_update_every_addon_and_every_runtime`
+- `test_probes_call_the_existing_functions_and_pass`
+- `test_any_failure_fails_the_gate_and_names_the_cause`
+- `test_strata_error_state_is_a_failure`
+- `test_main_rejects_arguments_and_returns_exit_code`
 
 ### backend/tests/test_remote_desktop.py
 

@@ -365,6 +365,32 @@ def check_feature_map(outcome: tuple[int, str] | None) -> Result:
                    "（どの機能の持ち物か）。生成物が古いだけなら `./deck.sh feature-map` で作り直す。許す例外は KNOWN_GAPS に理由つきで書く"])
 
 
+GENERATED_DOCS = (("docs/test-catalog.md", "./deck.sh test-catalog"), ("docs/ROUTE-MAP.md", "./deck.sh route-map"),
+                  ("docs/FEATURE-MAP.md", "./deck.sh feature-map"))
+
+
+def check_generated_docs(stale: list[str] | None) -> Result:
+    """生成物（目録・ルートマップ・機能マップ）が古くないか。rebase・merge の後は merge driver が main 側を取るので、
+    作り直しが要る（2026-11-29: 手で作り直す作業が 10 回以上）。stale は古い生成物のパス（None は流していない）。"""
+    name = "生成物が古くない"
+    if stale is None:
+        return Result(name, SKIP, "コード・資料の変更が無いので流していません")
+    if not stale:
+        return Result(name, OK, "目録・ルートマップ・機能マップは最新です")
+    commands = dict(GENERATED_DOCS)
+    return Result(name, NG, f"古い生成物があります: {', '.join(stale)}",
+                  [f"`{commands[p]}` で作り直す（生成物は手で編集しない。rebase・merge の後は必ず作り直す）" for p in stale])
+
+
+def check_git_driver(registered: bool) -> Result:
+    """生成物のぶつかりを自動で解く merge driver が、この clone の git config に登録されているか（未登録は案内だけ）。"""
+    name = "git の合流の設定"
+    if registered:
+        return Result(name, OK, "生成物の merge driver（regen）は登録済みです")
+    return Result(name, SKIP, "生成物の merge driver が未登録です。`./deck.sh git-setup` を 1 回流すと、rebase で目録・ルートマップ・"
+                              "機能マップのぶつかりが自動で解けます")
+
+
 def render_report(results: list[Result]) -> tuple[str, bool]:
     lines = [f"[{LABEL[r.status]}] {r.name}: {r.message}" for r in results]
     failed = [r for r in results if r.status == NG]
@@ -491,6 +517,19 @@ def run_feature_map(repo: Path = REPO) -> tuple[int, str]:
     return result.returncode, result.stdout + result.stderr
 
 
+def run_generated_stale(repo: Path = REPO) -> list[str]:
+    """生成物ごとに `--check` を流し、古いもののパスを返す（feature-map の古さは「機能マップの検査」が見るのでここでも見て重ねて出す）。"""
+    modules = {"docs/test-catalog.md": "app.maintenance.test_catalog", "docs/ROUTE-MAP.md": "app.route_map",
+               "docs/FEATURE-MAP.md": "app.feature_map"}
+    stale = []
+    for path, module in modules.items():
+        result = subprocess.run([sys.executable, "-m", module, "--check"], cwd=repo / "backend", capture_output=True,
+                                text=True, env=_clean_env(), timeout=600, check=False)
+        if result.returncode and "生成物が古い" in result.stdout:
+            stale.append(path)
+    return stale
+
+
 def run_build(repo: Path = REPO) -> tuple[int, str] | None:
     import shutil
 
@@ -574,6 +613,13 @@ def run_all(base: str = "", *, full: bool = False, skip_visual: bool = False, re
     # 11. 機能マップのずれ（コード・資料の置き場が変わったとき）
     touches_features = code_changed or any(p.startswith("docs/") or p == "backend/app/feature_map.py" for p in diff.changed)
     results.append(check_feature_map(run_feature_map(repo) if touches_features else None))
+    # 12. 生成物が古くない（rebase・merge の後は merge driver が main 側を取るので作り直しが要る）
+    touches_docs = touches_features or any(p.startswith("backend/tests/") or p == "backend/app/route_map.py" for p in diff.changed)
+    results.append(check_generated_docs(run_generated_stale(repo) if touches_docs else None))
+    # 13. git の合流の設定（案内だけ）
+    from app.maintenance import git_merge
+
+    results.append(check_git_driver(git_merge.configured(repo)))
     return render_report(results)
 
 

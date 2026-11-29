@@ -486,8 +486,8 @@ ROUTES: tuple[Route, ...] = (
           _o("features/package_updates.py"), "external"),
     Route("ext-release-update", "backend", "github", "egress",
           "ControlDeck・Strata・機能の Release の確認と取得（許可したホストだけ・署名・ハッシュの検証）", ("ssrf_guard", "audit", "approval"),
-          _o("features/release_bundle.py", "maintenance/self_update.py", "maintenance/auto_update.py", "models_mgmt/strata.py", "web_collector/egress.py"), "external",
-          "本番の更新は承認待ち・Job 待ちがある。確認・取得は egress.pinned_get_sync / pinned_stream_sync（https・許可ホストだけ、リダイレクトの各段も検査、検査済みの IP へ接続、秘密の会話では止まる）。以前は urlopen で最後の URL だけを見ていた"),
+          _o("features/release_bundle.py", "maintenance/self_update.py", "maintenance/release_check.py", "maintenance/auto_update.py", "models_mgmt/strata.py", "web_collector/egress.py"), "external",
+          "本番の更新は承認待ち・Job 待ちがある。確認・取得は egress.pinned_get_sync / pinned_stream_sync（https・許可ホストだけ、リダイレクトの各段も検査、検査済みの IP へ接続、秘密の会話では止まる）。以前は urlopen で最後の URL だけを見ていた。Release の前の関門 `./deck.sh release-check`（maintenance/release_check.py）は、新しい出口を作らず、これらの既存の関数を本物の GitHub へ読むだけで呼ぶ（何もダウンロード・適用しない）"),
     Route("ext-android-sdk", "backend", "google_sdk", "egress",
           "Android SDK（コマンドライン）の取得: 利用者が設定の「導入」を押し、ライセンスへの同意にチェックを入れたときだけ。目録で固定した公式の zip（sha256 照合）と、sdkmanager が取る SDK の部品",
           ("auth", "audit", "approval", "path_check", "confidential"),
@@ -733,6 +733,10 @@ def main(argv: list[str]) -> int:
     if problems:
         print("\n".join(problems), file=sys.stderr)
         return 1
+    if "--check" in argv:    # 生成物が古いかの検査（dev-check）。書き換えない
+        stale = (not DOC.exists()) or DOC.read_text(encoding="utf-8") != render()
+        print("不合格 docs/ROUTE-MAP.md: 生成物が古い（`./deck.sh route-map` で作り直す）" if stale else "合格")
+        return 1 if stale else 0
     DOC.write_text(render(), encoding="utf-8")
     print(f"wrote {DOC.relative_to(REPO)}")
     return 0

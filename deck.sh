@@ -21,6 +21,8 @@
 #   ./deck.sh route-map   情報の伝達ルートの地図 docs/ROUTE-MAP.md を backend/app/route_map.py から作り直す（手で編集しない）
 #   ./deck.sh feature-map  機能の地図 docs/FEATURE-MAP.md を backend/app/feature_map.py とコードから作り直す（手で編集しない。--check でずれの検査）
 #   ./deck.sh route-verify  ルートマップの妥当性検証（地図がコードの実際と合っているか。既知の不合格は route_verify.KNOWN_GAPS。新しい不合格で終了コード 1）
+#   ./deck.sh git-setup  生成物の docs（目録・ルートマップ・機能マップ）のぶつかりを自動で解く git の合流の設定を登録する（clone・worktree ごとに 1 回）
+#   ./deck.sh release-check  Release の前に、新しい版のコードで更新の確認が本物の GitHub に対して通るかを読むだけで試す（失敗したら Release しない）
 #   ./deck.sh dev-check [--base <ref>] [--full] [--skip-visual]  開発の関門（完了の前に。差分に応じた検査・合否は終了コード）
 #   ./deck.sh ui-review <png...> [--spec 説明]  画面の撮影を、画像を読めるローカルのモデルに見せて見た目の問題を返させる
 #   ./deck.sh knowledge-migrate [--apply] 旧 RAG・ResearchDataHub のデータを統合ナレッジへ取り込む（既定は計画の表示だけ）
@@ -737,6 +739,18 @@ cmd_feature_map() {
   run_dev_tool app.feature_map "$@"
 }
 
+# 生成物の docs のぶつかりを自動で解く merge driver を、この clone の git config に登録する。
+cmd_git_setup() {
+  check_root
+  run_dev_tool app.maintenance.git_merge "$@"
+}
+
+# Release の前の関門。本物の GitHub へ読むだけの通信をして、更新の確認が成り立つかを確かめる（何もダウンロード・適用しない）。
+cmd_release_check() {
+  check_root
+  run_dev_tool app.maintenance.release_check "$@"
+}
+
 cmd_route_verify() {
   check_root
   run_dev_tool app.route_verify "$@"
@@ -1006,6 +1020,8 @@ case "${1:-start}" in
   route-map) shift; cmd_route_map "$@" ;;
   feature-map) shift; cmd_feature_map "$@" ;;
   route-verify) shift; cmd_route_verify "$@" ;;
+  git-setup) shift; cmd_git_setup "$@" ;;
+  release-check) shift; cmd_release_check "$@" ;;
   dev-check) shift; cmd_dev_check "$@" ;;
   ui-review) shift; cmd_ui_review "$@" ;;
   knowledge-migrate) shift; cmd_knowledge_migrate "$@" ;;
