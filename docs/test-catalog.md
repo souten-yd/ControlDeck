@@ -3,8 +3,8 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 319 ファイル、3398 テスト（目的の未記入 93 ファイル）
-- E2E: 166 spec、396 テスト
+- backend: 321 ファイル、3414 テスト（目的の未記入 93 ファイル）
+- E2E: 168 spec、398 テスト
 
 ## backend（backend/tests）
 
@@ -1639,6 +1639,21 @@
 - `test_physical_block_device_rejects_non_device_path`
 - `test_disk_api_returns_extended_telemetry`
 
+### backend/tests/test_display_power.py
+
+目的: 画面表示（ディスプレイマネージャ）の入・切（設定 → 画面表示）。 目的: - 補助・sudoers が未設定なら「一度だけの設定が要ります」を返し、入・切は断る（systemctl を呼ばない）。 - 切る前に ControlDeck が巻き込まれない（linger）ことを確かめ、無ければ断る。 - 切ったあと状態を確かめ、切りきれなければ自動で戻す。入に戻す操作はいつでも通る。 - 補助に渡す命令は `display on|off` だけ（組み立ての固定）。helper 側は許可リストの unit の start/stop だけ。 - 権限は settings.manage だけ・監査に残る。検証用インスタンスは何も操作しない。 実機の画面・gdm は止めない（subprocess は全部差し替え）。 根拠: 利用者の依頼（2026-11-30）「RAM の占有を解放するため、ディスプレイ表示の有効化／無効化を選択できるように」。 特権の操作（L2）なので、強制の場所ごとに固定する。
+
+- `test_turn_off_and_back_on`
+- `test_not_set_up_refuses_both_directions_without_calling_helper`
+- `test_off_is_refused_without_linger_but_on_is_allowed`
+- `test_off_that_does_not_take_effect_is_rolled_back`
+- `test_isolated_instance_touches_nothing`
+- `test_helper_command_is_fixed_display_on_off`
+- `test_helper_ready_checks_sudoers_for_both_commands_without_running_them`
+- `test_api_requires_permission_and_audits`
+- `test_privileged_helper_only_starts_or_stops_one_allowlisted_manager`
+- `test_sudoers_template_allows_only_display_on_and_off`
+
 ### backend/tests/test_egress_unify.py
 
 目的: 外への HTTP の出口を egress の 1 か所へ寄せたことの試験（2026-11-29 利用者「ルート・機能・ゲートウェイの統合も最適化して適用して」）。 目的: - Workflow の http.request・ダウンロード・webhook ノードと通知の Webhook が、内部のアドレス（ループバック・プライベート・ リンクローカル＝クラウドのメタデータ）へ届かないこと。リダイレクトで内部へ向かう先も断つこと。 - 秘密の会話のスコープ（守るデータの実行も同じスコープ）では、通信の前に止まること。 - LAN の機器を呼ぶ正当な使い方は、管理者の設定（egress.lan_allowed_hosts）だけが許し、ワークフローの定義では広げられないこと。 設定でもループバック・メタデータ・公開の範囲（0.0.0.0/0）は許せないこと。 - 外部の正当な宛先は通ること。 - 取得先が決まっているもの（GitHub・Hugging Face・Docker Hub）は、https・許可ホストだけ。リダイレクトの各段も検査すること。 外へは出ない（相手はローカルの試験サーバー・MockTransport。名前の解決は差し替え）。 根拠: 2026-11-29 利用者「ルートマップの安全最適化及び処理最適化」。docs/route-consolidation.md §7、`./deck.sh route-verify` の KNOWN_GAPS（高: nodes の http 系 3 ノード・中: 通知の Webhook）。
@@ -1946,6 +1961,17 @@
 - `test_presets_list_codedev_and_installed_addon_libraries`
 - `test_addon_library_is_hidden_and_closed_until_the_addon_is_installed`
 - `test_installed_addon_opens_assets_only_not_the_rest_of_its_data`
+
+### backend/tests/test_files_data_roots.py
+
+目的: Files のルートに /data1tb・/data2tb（データディスクの根）を足したときの守り。 目的: - 根が存在すれば開始位置（presets）と許可ルートに出て、存在しなければ出ない。 - 根から辿っても、ControlDeck の data（DB・鍵・守る資料 knowledge の patents・standards・Add-on の認証情報）は 読むのも書くのも拒否。明示のルート（Add-on のライブラリ）の中だけは通る。 - 本番の checkout（app-strata・app-latest）は読めるが書けない（再起動・自動更新の後に任意のコードが動くのを防ぐ）。 - 秘密の拒否（~/.ssh など）は新しい根でも効く。判定は symlink・.. の解決の後で、根の外へ出られない。 根拠: 利用者の依頼（2026-11-30）「Files にて /data1tb、/data2tb をルートとして選択できるように」、 および「守る資料の置き場・DB・鍵は拒否のまま」。
+
+- `test_existing_mount_roots_are_selectable_and_missing_are_not`
+- `test_data_dir_is_denied_for_read_and_write_through_the_new_root`
+- `test_explicit_addon_library_inside_data_stays_reachable`
+- `test_production_checkout_is_read_only`
+- `test_symlink_and_dotdot_cannot_reach_data_or_leave_the_roots`
+- `test_home_secret_deny_still_applies_with_mount_roots`
 
 ### backend/tests/test_files_deny_list.py
 
@@ -5452,6 +5478,12 @@
 
 - diagnostics page shows self-test, restarts and a redacted report (${width}px)
 
+### frontend/e2e/display-settings.spec.ts
+
+目的: 目的: 設定 → 機能と拡張 →「画面表示（RAM の解放）」の見え方を守る。 補助が未設定なら案内（sudo ./deck.sh service を 1 回）が出てスイッチは押せない／準備済みで入ならスイッチが押せて、押すと PUT が出る／ 切った状態では「なし」「入にする」が分かる／320px と 1280px・ライトとダークで横にはみ出さない。 根拠: 利用者の依頼（2026-11-30）「RAM の占有を解放するため、ディスプレイ表示の有効化／無効化を選択できるように」。実機の gdm は触らない（API は page.route で差し替え）。 撮影: E2E_SHOT_DIR（無ければ playwright の出力先）。
+
+- display settings: setup note and switch (${label}, ${scheme})
+
 ### frontend/e2e/fan-temperature-margin.spec.ts
 
 目的: 目的: ファン制御 v2 の設定画面で、利用者が決める最小限の値（上限温度・マージン）を編集して保存でき、 方式の選択・温度マップ・プリセットが無く（PID だけ）、推移に各部の温度とファンの回転数（rpm）が出て、 自動調整を確認してから始められること。iPhone 幅（320px）でも横にはみ出さないこと。 根拠: 2026-11-17 利用者の依頼「設定が多すぎて分からない・入れ子・プリセットが謎」で画面を作り直し、 2026-11-18 実機の比較で PID だけを残した（「いい方式のみ採用」「調整していないプリセットは消す。 デフォルトは残す」「回転数と各部の温度のグラフを出す」）。旧画面の「プリセットの保存・削除」と 「温度追従のマージン」の確認はこのファイルで置き換えた。 API は page.route で模擬する（実機の GPU とファンを動かさない）。
@@ -5478,6 +5510,12 @@
 目的: **未記入**
 
 - archives safely and previews PDF/audio/video in responsive surfaces
+
+### frontend/e2e/files-mount-roots.spec.ts
+
+目的: 目的: Files の開始位置に /data1tb・/data2tb（あるものだけ）が選べ、選ぶとその中が開く。ControlDeck の data は開けず 403 になる。 根拠: 利用者の依頼（2026-11-30）「Files にて /data1tb、/data2tb をルートとして選択できるように」。守る資料の置き場・DB・鍵は拒否のまま。 検証用インスタンスの data は一時の場所なので、本番の data には触れない。この機械に /data1tb が無ければ skip。撮影: E2E_SHOT_DIR。
+
+- files: data disk roots are selectable (${label})
 
 ### frontend/e2e/frontier-models.spec.ts
 
