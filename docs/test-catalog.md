@@ -3,8 +3,8 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 298 ファイル、3155 テスト（目的の未記入 93 ファイル）
-- E2E: 162 spec、392 テスト
+- backend: 298 ファイル、3157 テスト（目的の未記入 93 ファイル）
+- E2E: 163 spec、393 テスト
 
 ## backend（backend/tests）
 
@@ -3881,6 +3881,8 @@
 - `test_every_external_egress_file_is_an_egress_owner`
 - `test_every_tmux_injection_file_is_a_tmux_owner`
 - `test_route_map_doc_matches_the_data`
+- `test_no_exact_duplicate_routes` — 同じ src・dst・channel・carries の完全な重複を作らない（同じ機能に別のルートを作らない決まり）。
+- `test_route_map_api_requires_admin_and_matches_the_data`
 
 ### backend/tests/test_runtime_catalog.py
 
@@ -5557,6 +5559,12 @@
 目的: 目的: LLM 共通設定の「Add-on への GPU の譲り方」パネル（方針の説明と連動、載せ直し制御、 譲り合いの目安）がモバイル（320px・横溢れなし）と PC の両幅で出ることを確かめる。 根拠: 退避(yield)機構は 2026-09-04 の 4deb560「画像生成をRAMへ載せてLLMと共存させ、退避(yield)機構を廃止する」で 廃止され、この spec が確かめていた cold/warm 実測・今すぐ退避の UI は GPU Broker パネルごと画面から無くなった。 2026-11-22 の監査で本 spec が main で落ちていることを確認（HANDOFF-opencode-dev-environment 不具合と課題 14）。 保証していた「退避の根拠の説明」は対象の機能が製品から削除されたため立て直せず、後継パネルの説明に読み替えた。
 
 - explains the add-on GPU policy and reload controls at mobile and desktop widths
+
+### frontend/e2e/route-map.spec.ts
+
+目的: 目的: ルートマップの画面（GET /api/v1/route-map の実データ）が、図・絞り込み・検索・詳細を出し、 320px では図の代わりに分野ごとの小さな図と「元 → 先」の一覧になり、横にはみ出さないこと。エキスパートの切/入で詳細が出し分けられること。 根拠: 2026-11-29 利用者「ルートマップって可視化できないか？」。
+
+- route map (${width}px, ${scheme})
 
 ### frontend/e2e/runtime-preferred-model.spec.ts
 

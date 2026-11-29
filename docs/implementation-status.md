@@ -1,5 +1,9 @@
 # 実装状況
 
+## 2026-11-29 ルートマップの画面と、ルートの重複の洗い出し
+- 利用者「ルートマップって可視化できないか？」「同じ機能なのに別のルートが発生しないように。無駄なルートは統廃合」。`GET /api/v1/route-map`（管理者・`route_map_api.py`。`route_map.py` のデータをそのまま返し、守りの無いルートと同じ元・先・道の組を添える）。画面 `/route-map`（Diagnostics から開く）: 全体の図（道で色・守りの無いルートは点線と赤い印）・分野/道/守り/検索の絞り込み・ノードやルートの詳細。320px は分野ごとの小さな図と「元 → 先」の一覧。普段は要約、詳細はエキスパート。新しい依存なし（SVG は自前）。
+- 重複の判定は `docs/route-consolidation.md`（同じ src・dst・channel の 15 組を調べ、書き分けだけと実装の重複に分けた。統廃合のコードはまだ変えていない）。`test_route_map.py` に完全な重複が増えたら落ちる試験とAPI の試験を追加。E2E `route-map.spec.ts`（320/1280・ライト/ダーク）。
+
 ## 2026-11-29 AI アシスタントから Nexarch の仕事ごとの操作・取り込み・閉じる
 - チームを閉じるとき、走っている担い手・リーダーの実行を既存の stop・stop_team で止めてから閉じる（`team_runner.stop_team_and_wait`。画面もアシスタントの道具も同じ。`docs/ISSUES.md`）。
 - 利用者「基本的には AI アシスタントから全ての状態にアクセスでき、管理できるように」。画面で止まった仕事をアシスタントが直接扱えなかった。`agent_mcp.py` に `nexarch_team_task`（redo・drop・fix_checks・candidates・reassign・stop。既存の `leader_mcp._redo`・`tool_drop_task`・`tool_fix_checks`・`team_roles.choose_handoff`・`team_runner.stop_run` を呼ぶ）と `nexarch_team_finish`（land・close。`confirmed_by_user` が無ければ内容だけ返し何も変えない）を追加。`nexarch_team_status` の tasks に止まった理由（blocked_reason・blocked_note・確認の失敗の出力の末尾）と担い手を出す。状態を変える道具は監査 `nexarch.assistant_tool`。試験 `test_assistant_nexarch_tasks.py`（8 件）。画面の操作との対応表は `docs/HANDOFF-nexarch-devx.md`。

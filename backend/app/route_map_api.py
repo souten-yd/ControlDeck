@@ -1,0 +1,50 @@
+"""ルートマップの API。地図の正本は route_map.py のデータで、ここはそれを JSON にして返すだけ（手で写さない）。
+
+目的: 画面（設定の「ルートマップ」）が、全体の図・絞り込み・詳細をこの 1 本の応答から描く。
+鍵の値は地図に元から入っていない（「どこに保存されるか」だけ）。管理者（settings.manage）だけが読める。
+根拠: 2026-11-29 利用者「ルートマップって可視化できないか？」。
+"""
+from __future__ import annotations
+
+from collections import defaultdict
+
+from fastapi import APIRouter, Depends
+
+from app import route_map
+from app.models import User
+from app.security.deps import require_permission
+
+router = APIRouter(prefix="/route-map", tags=["route-map"])
+ADMIN = require_permission("settings.manage")
+
+CHANNEL_LABELS = {
+    "api": "画面・API", "mcp": "MCP の道具", "gateway": "LLM ゲートウェイ", "tmux": "tmux への送り込み",
+    "file": "ファイル・保存", "notify": "通知", "egress": "外部への通信", "relay": "中継", "subprocess": "外部プロセス",
+}
+
+
+def build() -> dict:
+    """地図のデータを画面向けの形にする。同じ src・dst・channel の組（`shared`）と守りの無いルートも添える。"""
+    groups: dict[tuple[str, str, str], list[str]] = defaultdict(list)
+    for route in route_map.ROUTES:
+        groups[(route.src, route.dst, route.channel)].append(route.id)
+    shared = [{"src": s, "dst": d, "channel": c, "routes": ids} for (s, d, c), ids in groups.items() if len(ids) > 1]
+    return {
+        "nodes": [{"id": n.id, "label": n.label} for n in route_map.NODES],
+        "routes": [{
+            "id": r.id, "src": r.src, "dst": r.dst, "channel": r.channel, "carries": r.carries,
+            "guards": list(r.guards), "owner": list(r.owner), "area": r.area, "notes": r.notes,
+            "callers": list(r.callers), "tools": list(r.tools), "kinds": list(r.kinds),
+        } for r in route_map.ROUTES],
+        "channels": [{"id": c, "label": CHANNEL_LABELS.get(c, c)} for c in route_map.CHANNELS],
+        "guards": [{"id": k, "label": v} for k, v in route_map.GUARDS.items()],
+        "areas": [{"id": k, "label": v} for k, v in route_map.AREAS.items()],
+        "unguarded": [r.id for r in route_map.ROUTES if not r.guards],
+        "shared": shared,
+    }
+
+
+@router.get("")
+def get_route_map(user: User = Depends(ADMIN)):
+    del user
+    return build()

@@ -414,6 +414,9 @@ app.include_router(features_router, prefix=API)
 from app.diagnostics.router import router as diagnostics_router  # noqa: E402
 
 app.include_router(diagnostics_router, prefix=API)
+from app.route_map_api import router as route_map_router  # noqa: E402
+
+app.include_router(route_map_router, prefix=API)
 app.include_router(skills_router, prefix=API)
 app.include_router(plugins_router, prefix=API)
 app.include_router(addons_router, prefix=API)
