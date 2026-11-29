@@ -1997,7 +1997,7 @@ async def run_chat(
     # LLM endpoint（llama.cpp instance）はondemand hookを通らないため先に起動保証する
     from app.models_mgmt import local_llm
 
-    await local_llm.ensure_ready_by_base_url(endpoint)
+    await local_llm.ensure_ready_by_base_url(endpoint, model=model_id)
     unit = f"cdfeature-opencode-{re.sub(r'[^a-zA-Z0-9_-]', '', job.id)[:24]}"
     command = _run_argv(runtime, binary, instruction[:32_000], model_id, project)
     if session_id:

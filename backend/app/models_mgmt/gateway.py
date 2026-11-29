@@ -238,11 +238,6 @@ def resolve_endpoint(model: str) -> tuple[str, int]:
     return str(match["alias"]), int(match["port"])
 
 
-def _target_endpoint(model: str) -> tuple[str, int]:
-    """後方互換の別名。"""
-    return resolve_endpoint(model)
-
-
 def resolve_internal_target(base: str, model: str) -> tuple[str, str]:
     """ゲートウェイ宛の (base_url, model) を実エンドポイントへ解決する。
 
@@ -349,11 +344,6 @@ def client_headers(base: str, caller: str) -> dict[str, str]:
 def confidential_headers(base: str, confidential: bool) -> dict[str, str]:
     """機密の印。ゲートウェイ宛にだけ付ける（外部の endpoint へ内部の印を出さない）。"""
     return {CONFIDENTIAL_HEADER: "1"} if confidential and is_gateway_url(base) else {}
-
-
-def _greedy_sampling_for(instance: dict, request: Request) -> bool:
-    """Retired speculative-runtime override; preserve normal model sampling."""
-    return False
 
 
 async def _admit(alias: str, port: int, payload: dict[str, Any]) -> dict:
@@ -818,8 +808,6 @@ async def gateway_chat(request: Request):
         return await _cloud_chat(request, payload)
     instance = await asyncio.to_thread(resolve_instance, str(payload.get("model") or ""))
     alias, port = str(instance["alias"]), int(instance["port"])
-    # 起動前に方針を決める（ensure_ready の後では「起動していたか」が分からない）。
-    greedy_sampling = _greedy_sampling_for(instance, request)
     # 載せ替えは調停役が決める。載っているモデルなら待たずに、別のモデルが載っていれば実行中が終わるまで
     # 待たされる（503 にはしない）。以降の _model_startup・lease・ensure_ready は載ったモデルへの通常の経路。
     ticket = await swap_scheduler.acquire(alias, request=request)
@@ -862,9 +850,6 @@ async def gateway_chat(request: Request):
     except (Exception, asyncio.CancelledError):
         await release_all()
         raise
-    # Model-level sampling settings are preserved for all remaining runtimes.
-    if greedy_sampling:
-        payload["temperature"] = 0.0
     target = f"http://127.0.0.1:{port}/v1/chat/completions"
 
     def note_stream_phase(chunk: bytes) -> None:

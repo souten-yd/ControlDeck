@@ -144,7 +144,8 @@ def _warm_opencode_llm() -> None:
     endpoint = str(provider.get_settings().get("base_url") or "").strip().rstrip("/")
     if not endpoint:
         return
-    task = asyncio.create_task(local_llm.ensure_ready_by_base_url(endpoint))
+    model = str(provider.get_settings().get("model") or "").strip()
+    task = asyncio.create_task(local_llm.ensure_ready_by_base_url(endpoint, model=model))
     _warmups.add(task)
     task.add_done_callback(_warmups.discard)
 

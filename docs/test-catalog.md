@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 321 ファイル、3414 テスト（目的の未記入 93 ファイル）
+- backend: 322 ファイル、3419 テスト（目的の未記入 93 ファイル）
 - E2E: 168 spec、398 テスト
 
 ## backend（backend/tests）
@@ -49,6 +49,12 @@
 - `test_stdio_bridge_keeps_generic_message_when_the_host_is_unreachable` — 接続そのものが立たないときは status が無いので、従来どおりの 1 文で返す。
 - `test_stdio_bridge_reports_status_when_the_rejection_body_is_unreadable` — 本文が JSON でなくても status だけは返す。無言で潰さない。
 - `test_bridge_keepalive_asks_the_host_so_the_token_is_renewed` — 目的: 橋は開いている間、定期的にホストへ問い合わせて token の更新を受ける（ホストは期限切れを loopback でも通さない）。
+
+### backend/tests/test_addon_ai_residency_runtime.py
+
+目的: Add-on の常駐の保持（SonicForge の会話・会議の間に LLM を温める）が、選択中のランタイムで成立すること。 目的: Strata など llama.cpp 以外を選択中でも create_hold が 503 にならず、そのランタイムを起こして そのランタイムの residency_key で保持を作る。 根拠: 以前は llama.ensure_ready / llama.get_instance 固定で、Strata 選択中は alias が見つからず 503 だった （LLM・GPU の入口の統合 段 1・R5）。
+
+- `test_hold_is_created_for_a_strata_target`
 
 ### backend/tests/test_addon_api.py
 
@@ -2057,20 +2063,6 @@
 - `test_detect_provider_prefers_complete_sysfs_without_cli`
 - `test_detect_provider_falls_back_when_sysfs_is_incomplete`
 
-### backend/tests/test_gpu_release.py
-
-目的: GPUランタイム配布物の取得・検証・展開（ネットワーク不要な部分）。
-
-- `test_extract_keeps_layout_and_finds_binary`
-- `test_extract_rejects_path_traversal`
-- `test_extract_rejects_links_pointing_outside`
-- `test_extract_keeps_soname_symlinks` — 共有ライブラリの soname リンクは配布物に必ず含まれる。壊さず展開する。
-- `test_extract_rejects_unknown_format`
-- `test_download_verifies_published_checksum`
-- `test_checksums_parse_only_wellformed_lines` — SHA256SUMS は壊れた行を含みうる。読める行だけを採り、例外にしない。
-- `test_prune_versions_keeps_requested`
-- `test_relink_swaps_target_in_place`
-
 ### backend/tests/test_gpu_runtime_addon.py
 
 目的: アドオンとして管理するGPUランタイム（llama.cpp / Strata）。
@@ -2694,11 +2686,12 @@
 - `test_local_llm_lists_only_managed_llama`
 - `test_local_llm_ready_dispatches_to_llama`
 - `test_provider_selection_keeps_llama_and_generic_endpoints`
-- `test_gateway_never_forces_greedy_sampling_for_llama`
 - `test_gateway_dispatches_strata_alias_without_rewriting_other_models`
 - `test_strata_registration_remains_explicit_and_preserves_models`
 - `test_auto_does_not_choose_unactivated_strata`
 - `test_cold_auto_uses_runtime_preference_but_keeps_running_and_explicit_models`
+- `test_ensure_ready_by_gateway_url_warms_the_resolved_model`
+- `test_ensure_ready_by_gateway_url_without_registered_model_is_false`
 
 ### backend/tests/test_localhost_access.py
 
@@ -3947,6 +3940,20 @@
 
 - `test_failed_attempt_limiter_bounds_key_count`
 
+### backend/tests/test_release_assets.py
+
+目的: GPUランタイム配布物の取得・検証・展開（ネットワーク不要な部分）。
+
+- `test_extract_keeps_layout_and_finds_binary`
+- `test_extract_rejects_path_traversal`
+- `test_extract_rejects_links_pointing_outside`
+- `test_extract_keeps_soname_symlinks` — 共有ライブラリの soname リンクは配布物に必ず含まれる。壊さず展開する。
+- `test_extract_rejects_unknown_format`
+- `test_download_verifies_published_checksum`
+- `test_checksums_parse_only_wellformed_lines` — SHA256SUMS は壊れた行を含みうる。読める行だけを採り、例外にしない。
+- `test_prune_versions_keeps_requested`
+- `test_relink_swaps_target_in_place`
+
 ### backend/tests/test_release_bundle_feature.py
 
 目的: **未記入**
@@ -4890,6 +4897,9 @@
 - `test_managed_ollama_model_is_loaded_before_generation`
 - `test_external_endpoint_is_not_started_or_loaded`
 - `test_llm_node_reports_managed_runtime_start_failure`
+- `test_stopped_strata_is_started_through_local_llm`
+- `test_runtime_that_fails_to_start_raises_startup_error`
+- `test_ai_utility_node_starts_stopped_runtime_before_calling`
 
 ### backend/tests/test_workflow_node_catalog.py
 

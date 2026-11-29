@@ -9,7 +9,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from app.addon_runtime.auth import RuntimePrincipal, require_runtime_capability
 from app.addon_runtime.service import audit_runtime
 from app.addons import tokens
-from app.models_mgmt import llama, resource_provider
+from app.models_mgmt import local_llm, resource_provider
 from app.models_mgmt.ai_gateway import AITargetUnavailable, resolve_ai_target
 
 
@@ -39,6 +39,13 @@ def _fresh_credential(principal: RuntimePrincipal) -> dict[str, str | int]:
     }
 
 
+def _mark_used(target) -> None:
+    """選択中のランタイムの最終利用時刻を更新する（アイドル解放で落とされないように）。"""
+    runtime = local_llm.runtime_of(target.model)
+    if runtime:
+        local_llm.module_for(runtime).mark_used_by_base_url(target.base_url)
+
+
 async def _managed_text_target():
     try:
         target = await resolve_ai_target("text.generate")
@@ -64,17 +71,18 @@ async def create_hold(request: Request, principal: AIAuth):
             "heartbeat_interval_seconds": 0,
             "expires_at": None,
         }
-    if not await llama.ensure_ready(target.model, timeout_seconds=180):
+    # 選択中のランタイム（llama.cpp・Strata・Maya・Radiance）を local_llm 経由で温める（以前は llama.cpp 固定で Strata は 503）
+    if not await local_llm.ensure_ready(target.model, timeout_seconds=180):
         raise HTTPException(status_code=503, detail="AI model failed to become ready")
-    instance = await asyncio.to_thread(llama.get_instance, target.model)
-    residency_key = llama.residency_key(instance)
+    instance = await asyncio.to_thread(local_llm.get_instance, target.model)
+    residency_key = local_llm.residency_key(instance)
     provider = resource_provider.provider()
     hold_id = provider.create_residency_hold(
         residency_key,
         _owner(principal),
         ttl_seconds=HOLD_TTL_SECONDS,
     )
-    llama.mark_used_by_base_url(target.base_url)
+    _mark_used(target)
     expires_at = int(time.time()) + HOLD_TTL_SECONDS
     audit_runtime(
         request,
@@ -108,7 +116,7 @@ async def renew_hold(hold_id: str, request: Request, principal: AIAuth):
         ttl_seconds=HOLD_TTL_SECONDS,
     ):
         raise HTTPException(status_code=404, detail="residency hold expired or was not found")
-    llama.mark_used_by_base_url(target.base_url)
+    _mark_used(target)
     expires_at = int(time.time()) + HOLD_TTL_SECONDS
     return {
         "held": True,

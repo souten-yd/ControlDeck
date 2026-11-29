@@ -297,7 +297,7 @@ def test_code_mode_records_tools_and_permissions_and_answers_them(admin_client, 
     async def fake_create(srv, title):
         return "ses_new"
 
-    async def fake_ready(url):
+    async def fake_ready(url, **_kw):
         return None
 
     hold = asyncio.Event()
@@ -591,7 +591,7 @@ def test_code_mode_rejects_a_second_message_while_working_and_never_stays_genera
     async def boom(name="", path=""):
         raise KeyError("unexpected")
 
-    async def fake_ready(url):
+    async def fake_ready(url, **_kw):
         return None
 
     monkeypatch.setattr(chat_server, "resolve_project", boom)

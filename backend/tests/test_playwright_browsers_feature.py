@@ -177,12 +177,12 @@ def test_errors_point_to_the_feature_item(monkeypatch):
     monkeypatch.setattr(system_packages.shutil, "which", lambda name: None)
     monkeypatch.setattr(system_packages.glob, "glob", lambda pattern: [])
     from app.knowledge import pdf_ingest
-    from app.models_mgmt import gpu_release
+    from app.models_mgmt import release_assets
 
     with pytest.raises(pdf_ingest.PdfError, match="設定 → 機能と拡張 → PDF・画像の文字の読み取り.*sudo apt install -y poppler-utils tesseract-ocr tesseract-ocr-jpn"):
         pdf_ingest._require("pdftotext")
-    with pytest.raises(gpu_release.ReleaseError, match="設定 → 機能と拡張 → zstd.*sudo apt install -y zstd"):
-        gpu_release._decompress_zst(Path("a.zst"), Path("a"))
+    with pytest.raises(release_assets.ReleaseError, match="設定 → 機能と拡張 → zstd.*sudo apt install -y zstd"):
+        release_assets._decompress_zst(Path("a.zst"), Path("a"))
 
 
 def test_maya_tokenizers_guidance_and_ensure(monkeypatch, tmp_path):

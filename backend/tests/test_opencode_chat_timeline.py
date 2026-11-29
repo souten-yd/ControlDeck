@@ -46,7 +46,7 @@ def _fake_opencode(monkeypatch, tmp_path, resolved: list):
     async def fake_create(srv, title):
         return "ses_new"
 
-    async def fake_ready(url):
+    async def fake_ready(url, **_kw):
         return None
 
     async def fake_turn(srv, sid, text, *, on_text, on_reasoning, on_tool, on_permission, agent="build", on_status=None, **_kw):

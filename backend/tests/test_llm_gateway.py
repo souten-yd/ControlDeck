@@ -89,9 +89,9 @@ def test_unknown_model_falls_back_to_highest_priority_llm(monkeypatch):
         {"alias": "second", "role": "llm", "port": 8091},
     ])
     # 指定があればそれ、無ければ一覧の先頭（＝優先度最上位）
-    assert gateway._target_endpoint("second") == ("second", 8091)
-    assert gateway._target_endpoint("") == ("top", 8090)
-    assert gateway._target_endpoint("does-not-exist") == ("top", 8090)
+    assert gateway.resolve_endpoint("second") == ("second", 8091)
+    assert gateway.resolve_endpoint("") == ("top", 8090)
+    assert gateway.resolve_endpoint("does-not-exist") == ("top", 8090)
 
 
 def test_admission_waits_using_shared_capacity(monkeypatch):

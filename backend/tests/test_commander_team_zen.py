@@ -49,7 +49,7 @@ def fake_opencode(monkeypatch, tmp_path):
     monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path))
     import app.models_mgmt.local_llm as local_llm
 
-    async def ready(_url):
+    async def ready(_url, **_kw):
         return None
 
     monkeypatch.setattr(local_llm, "ensure_ready_by_base_url", ready)
