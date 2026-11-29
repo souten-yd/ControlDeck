@@ -63,17 +63,23 @@ def glm_entry(maya, key: str, tier: str, setup_id: str, folder: Path | None) -> 
     shards = int(m.get("shards") or 0)
     names = [m["file"].format(i=i, n=shards) for i in range(1, shards + 1)] if m.get("file") else []
     sizes = m.get("bytes") or {}
-    sub = m.get("folder") or key
+    # repo の中のフォルダ。Maya 本体は Derisked だけ "folder": ""（ファイルが repo の直下）と宣言する。
+    # 以前は空を「無い」と読み、手元のフォルダ名（key）を repo の中の道へ付けて、存在しない
+    # Maya-M-Derisked/…gguf を取りに行き 404 になった（2026-11-29 利用者）。手元のフォルダ名は key のまま。
+    remote_sub = str(m["folder"]) if "folder" in m and m["folder"] is not None else key
+    sub = remote_sub or key
     row = {"family": "glm", "setup_id": setup_id, "tier": tier, "quant": key,
            "size_gb": round(float(m.get("download_gb") or 0), 1), "memory_gb": round(float(m.get("download_gb") or 0)),
            "repo": m.get("repo", ""), "folder_name": "", "subfolder": sub}
     row["revision"] = str(m.get("revision") or "main")
-    row["hf"] = _hf(row["repo"], str(m.get("revision") or ""), [f"{sub}/*"], "<フォルダ>")
+    includes = [f"{remote_sub}/*"] if remote_sub else ["*.gguf"]
+    row["hf"] = _hf(row["repo"], str(m.get("revision") or ""), includes, "<フォルダ>")
     if folder is not None:
         d = folder if folder.name == sub else folder / sub
         row["model_dir"] = str(d)
         # ダウンロードの --local-dir（リポジトリの中の相対パスがこの下にそのまま並ぶ）。
-        row["repo_root"] = str(d.parent)
+        # repo の直下にファイルがあるとき（remote_sub が空）は、モデルのフォルダそのものが repo の根。
+        row["repo_root"] = str(d if not remote_sub else d.parent)
         sha = m.get("sha256") if isinstance(m.get("sha256"), dict) else {}
         row["files"] = _files(d, {n: sizes.get(n) for n in names}, what="model", sha=sha)
         vision = m.get("vision") or {}
@@ -81,7 +87,7 @@ def glm_entry(maya, key: str, tier: str, setup_id: str, folder: Path | None) -> 
             vd = d / vision.get("folder", "vision")
             row["files"] += _files(vd, {vision[k]: None for k in ("mmproj", "vocab") if vision.get(k)},
                                    required=False, what="vision")
-        row["hf"] = _hf(row["repo"], str(m.get("revision") or ""), [f"{sub}/*"], str(d.parent))
+        row["hf"] = _hf(row["repo"], str(m.get("revision") or ""), includes, row["repo_root"])
     return row
 
 

@@ -29,7 +29,7 @@ function fmtTok(n: number): string {
 /** 生成統計の左下表示: 思考状態 / tok/s / コンテキスト使用量。
  * ヒント文と同じ行高に収まる枠なしのプレーン表示（入力欄の位置を動かさない）。 */
 const PHASE_LABEL: Record<string, string> = {
-  loading: "モデル準備中", waiting: "応答待ち", retrieve: "資料を検索中", prefill: "プリフィル中", thinking: "思考中", answer: "生成中", answering: "生成中",
+  loading: "モデルを起動中", queued: "順番待ち", waiting: "応答待ち", retrieve: "資料を検索中", prefill: "読み込み中（プリフィル）", thinking: "思考中", answer: "生成中", answering: "生成中",
   tool: "道具を実行中", background: "裏のエージェント作業中", retry: "再試行待ち", code: "OpenCode 実行中",
 };
 
@@ -63,9 +63,11 @@ export function GenStatsBadge({ stats, busy }: {
     );
   }
   const done = stats.phase === "done" || !busy;
-  const label = done ? "完了" : stats.phase === "tool" && stats.detail ? `${stats.detail} を実行中` : PHASE_LABEL[stats.phase] ?? "生成中";
+  // 順番待ちは「何を待っているか」が要点なので、バックエンドの文言（順番待ち（○○の起動の終わりを待っています））をそのまま出す。
+  const label = done ? "完了" : stats.phase === "tool" && stats.detail ? `${stats.detail} を実行中`
+    : stats.phase === "queued" && stats.detail ? stats.detail : PHASE_LABEL[stats.phase] ?? "生成中";
   const dot = done ? "bg-zinc-400" : stats.phase === "thinking" ? "animate-pulse bg-violet-500"
-    : ["loading", "waiting", "prefill", "retry"].includes(stats.phase) ? "animate-pulse bg-amber-500" : "animate-pulse bg-emerald-500";
+    : ["loading", "queued", "waiting", "prefill", "retry"].includes(stats.phase) ? "animate-pulse bg-amber-500" : "animate-pulse bg-emerald-500";
   // コンテキストの使用量の分子。OpenCode は used_tokens（直近 step の入力＋その後の生成）を送る:
   // そこへ全 step の累積 gen_tokens を足すと、前の step の出力が直近 step の入力に既に入っているので
   // 二重に数える（2026-11-27 レビューで発見）。ふつうのチャットは 1 回の呼び出しなので prompt + gen で正しい。

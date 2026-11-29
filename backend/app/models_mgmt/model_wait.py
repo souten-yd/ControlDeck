@@ -1,0 +1,61 @@
+"""会話の始まりの「いま何を待っているか」を画面の段へ直す。
+
+会話の最初の 1 トークンが出るまでの間に、モデルは (1) 起動・載せ替え中、(2) 他のモデルの起動や
+実行中の要求の終わり待ち、(3) 載っていてプロンプトを読んでいる（プリフィル）のどれかにいる。
+以前は最初から「プリフィル中」と出していたので、モデルのロード中でもプリフィルに見えた
+（2026-11-29 利用者「モデルをロードしていなくて会話を始めると『プリフィル中』と出る」）。
+
+返す段は画面の文言と対応する: loading=モデルを起動中 / queued=順番待ち / prefill=読み込み中（プリフィル）/
+waiting=応答待ち（外のモデルなど、こちらでは段が見えない）。
+"""
+from __future__ import annotations
+
+import asyncio
+
+WAIT_POLL_SECONDS = 1.0
+
+
+def classify(wait: dict | None, *, local: bool, loaded: bool | None, starting: bool = False) -> dict:
+    """段の判定（副作用なし）。wait は SwapScheduler.wait_state、loaded は載っているか（不明は None）。"""
+    if not local:
+        return {"phase": "waiting", "detail": "モデルの応答を待っています"}
+    if wait:
+        kind = wait.get("kind")
+        names = "・".join(wait.get("waiting_for") or [])
+        if kind == "loading":
+            return {"phase": "loading", "detail": "モデルを起動中（載せ替え）"}
+        if kind == "queued_start":
+            return {"phase": "queued", "detail": f"順番待ち（{names} の起動の終わりを待っています）"}
+        if kind == "queued_swap":
+            return {"phase": "queued", "detail": f"順番待ち（{names} の載せ替えの終わりを待っています）"}
+        return {"phase": "queued", "detail": "順番待ち（実行中の生成の終わりを待っています）"}
+    if loaded is False:
+        return {"phase": "loading", "detail": "モデルを起動中" if starting else "モデルを読み込んでいます"}
+    return {"phase": "prefill", "detail": "読み込み中（プリフィル）"}
+
+
+def _loaded_state(alias: str) -> tuple[bool | None, bool]:
+    from app.models_mgmt import swap_scheduler
+
+    info = swap_scheduler.default_snapshot().models.get(alias)
+    if info is None or info.role != "llm":
+        return None, False
+    return info.loaded, info.starting
+
+
+async def current(base_url: str, model: str) -> dict:
+    """いまの段。調べられなければ、実態の分からない「応答待ち」ではなく安全側の prefill にはしない。"""
+    from app.models_mgmt import gateway, swap_scheduler
+
+    if not gateway.is_gateway_url(base_url):
+        from app.security.offline import is_local_endpoint
+        return classify(None, local=bool(is_local_endpoint(base_url, model)), loaded=None)
+    if str(model or "").startswith("cloud:"):
+        return classify(None, local=False, loaded=None)
+    try:
+        alias = str((await asyncio.to_thread(gateway.resolve_instance, model))["alias"])
+        loaded, starting = await asyncio.to_thread(_loaded_state, alias)
+        wait = swap_scheduler.get_scheduler().wait_state(alias)
+    except Exception:  # noqa: BLE001 - 表示のための調べものが会話を止めない
+        return {"phase": "waiting", "detail": "モデルの応答を待っています"}
+    return classify(wait, local=True, loaded=loaded, starting=starting)
