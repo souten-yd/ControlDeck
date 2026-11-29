@@ -254,7 +254,7 @@ def _run(cp, conv, msg):
         job = jobs.create("chat.completion", "t", lambda j: cp._run_chat_job(
             j, msg, conv, [{"role": "user", "content": "インバータは？"}],
             {"base_url": LOCAL[0], "model": LOCAL[1], "thinking": "off", "max_output_tokens": 128, "mode": "chat"}))
-        for _ in range(300):
+        for _ in range(3000):          # 全体の実行の負荷で 6 秒では終わらないことがあった（最大 60 秒待つ）
             await asyncio.sleep(0.02)
             if job.status not in ("queued", "running"):
                 break
@@ -282,35 +282,53 @@ def _confidential(conv) -> bool:
         return db.get(Conversation, conv).confidential_at is not None
 
 
-@pytest.mark.parametrize("collection,expected", [("std", True), ("idea-lit", True), ("gen", False)])
-def test_chat_conversation_locks_automatically_after_reading_protected_knowledge(client, monkeypatch, collection, expected):
+@pytest.mark.parametrize("collection", ["std", "idea-lit", "gen"])
+def test_unlocked_conversation_never_reads_protected_data_and_is_not_locked(client, monkeypatch, collection):
+    """調べる範囲が「公開範囲」（ロックしていない会話）では、ローカルのモデルでも守るデータ（規格・自分のアイデア）を
+    知識の結果に含めない。守るデータに当たって会話がうっかりロックされることも無い（2026-11-29 利用者
+    「不用意に会話のロックを防ぐ仕組みを」）。守らない一般の資料は今までどおり返る。"""
     import app.workflows.chat_persist as cp
     from app.knowledge import store
 
     store.create_collection("std", shard="standards", kind="standard")
     store.create_collection("idea-lit", shard="patents", kind="patent")
     store.create_collection("gen")
-    for name in ("std", "idea-lit", "gen"):
-        if name != collection:
-            continue
-        store.add_document(name, [store.NewChunk("インバータの試験")], title="資料", body="インバータの試験")
+    store.add_document(collection, [store.NewChunk("インバータの試験")], title="資料", body="インバータの試験")
     conv, msg = f"pr-cv-{collection}", f"pr-am-{collection}"
     _setup_conv(conv, msg)
     requests: list = []
     _chat_provider(monkeypatch, cp, requests)
     job = _run(cp, conv, msg)
     assert job.status == "succeeded", job.error
-    assert _confidential(conv) is expected
-    notices = [e for e in job.events if "ローカル LLM だけになりました" in json.dumps(e, ensure_ascii=False)]
-    assert bool(notices) is expected
-    if expected:
-        from app.audit import service as audit  # noqa: F401  監査の action 名を固定する
-        from app.database import SessionLocal
-        from app.models import AuditLog
+    assert _confidential(conv) is False
+    seen = json.dumps([m for r in requests[1:] for m in r.messages], ensure_ascii=False)
+    assert ("インバータの試験" in seen) is (collection == "gen")
 
-        with SessionLocal() as db:
-            actions = {row.action for row in db.query(AuditLog).all()}
-        assert "conversation.auto_confidential" in actions
+
+@pytest.mark.parametrize("collection", ["std", "idea-lit"])
+def test_locked_conversation_reads_protected_data_with_the_local_model(client, monkeypatch, collection):
+    """「全範囲」（ロックした会話）では、ローカルのモデルへ守るデータを渡す。"""
+    import app.workflows.chat_persist as cp
+    from app.database import SessionLocal
+    from app.knowledge import store
+    from app.models import Conversation
+
+    store.create_collection("std", shard="standards", kind="standard")
+    store.create_collection("idea-lit", shard="patents", kind="patent")
+    store.add_document(collection, [store.NewChunk("インバータの試験")], title="資料", body="インバータの試験")
+    conv, msg = f"pr-lk-{collection}", f"pr-lm-{collection}"
+    _setup_conv(conv, msg)
+    with SessionLocal() as db:
+        from datetime import datetime, timezone
+
+        db.get(Conversation, conv).confidential_at = datetime.now(timezone.utc)
+        db.commit()
+    requests: list = []
+    _chat_provider(monkeypatch, cp, requests)
+    job = _run(cp, conv, msg)
+    assert job.status == "succeeded", job.error
+    seen = json.dumps([m for r in requests[1:] for m in r.messages], ensure_ascii=False)
+    assert "インバータの試験" in seen
 
 
 def test_auto_lock_is_one_way_and_not_applied_twice(admin_client):

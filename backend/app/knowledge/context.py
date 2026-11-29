@@ -97,10 +97,17 @@ def is_local_model(base_url: str, model: str) -> bool:
 
 
 async def search_and_build(question: str, *, consumer: str, budget_chars: int, bound=(), names=None,
-                           max_docs: int = 8) -> tuple[Built, list[dict]]:
+                           max_docs: int = 8, exclude_protected: bool = False) -> tuple[Built, list[dict]]:
+    """exclude_protected: 守るデータ（規格・自分のアイデア）を結果から外す。調べる範囲が「公開範囲」の会話（ロックしていない
+    会話）では、ローカルのモデルでも外す（守るデータに当たって会話がうっかりロックされないように。2026-11-29 利用者）。"""
     vector, model = await query_vector(question)
     ranked = await asyncio.to_thread(documents.search_documents, question, names=names, consumer=consumer,
                                      bound=list(bound), query_vector=vector, model=model,
-                                     mode="hybrid" if vector is not None else "fulltext", limit=max_docs)
+                                     mode="hybrid" if vector is not None else "fulltext",
+                                     limit=max_docs * 2 if exclude_protected else max_docs)
+    if exclude_protected:
+        from app.knowledge import protection
+
+        ranked = [d for d in ranked if not protection.is_protected_doc(d)][:max_docs]
     built = await asyncio.to_thread(build, question, ranked, budget_chars, max_docs=max_docs)
     return built, ranked

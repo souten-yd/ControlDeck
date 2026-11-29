@@ -192,6 +192,8 @@ scripts/ 配下は deck.sh への互換ラッパーのみ。新しい運用操�
 - 守るデータ: 利用者自身の発明・案件（`backend/app/patents/` と、知識の patents の分野の非公開の文書）・規格（standards の分野の全文書）・ai_use が local_only / prohibited の文書。公開の文書・インターネットや API から取った資料は守らない。
 - 扱い: **ローカル LLM へは承認なしで使ってよい。それ以外（クラウドの LLM・会話に結び付けた例外・書き出し）はすべて拒否**。AI の判断や指示文に頼らず、データを渡す直前の関数で止める。
 - 判定と関門は `backend/app/knowledge/protection.py` の 1 か所（`is_protected_doc`・`is_protected_collection`・`require_local_for`）。**新しい LLM の呼び出し・道具・書き出しを足すときは、データを渡す前に protection を通す**。会話が守るデータを読んだら既存の秘密の印（`confidential_at`）を自動で付ける。
+- **調べる範囲を選ぶ（うっかりロックを防ぐ。2026-11-29 利用者）**: ロックしていない会話は「公開範囲」で、ローカルのモデルでも守るデータを知識の結果に含めない（`context.search_and_build(exclude_protected=True)`）。守るデータを調べるのは「全範囲」＝ロックした会話だけ。今の会話をロックしたくないときは「金庫の会話」（分岐 `POST /chat/conversations/{id}/fork` の `confidential: true`。分岐先だけロック）で調べる。自動のロックは抜けに備える最後の安全網として残す。
+- 公式 API・フィードから取った公報（`patent-sources`）は公開として保存し、守らない。守るデータを読んだワークフローの実行では、許可の一覧（`nodes.PROTECTED_SAFE_NODES`）に無いノードを実行前に断る。
 - 残る課題は `docs/ISSUES.md`「守るデータ…」の節。
 
 ## 情報の伝達ルートの地図（利用者の決まり 2026-11-27・必須）

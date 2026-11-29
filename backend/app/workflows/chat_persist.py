@@ -246,6 +246,9 @@ class ForkBody(BaseModel):
     message_id: str = Field(min_length=1, max_length=64)
     # True: そのメッセージまでを含める（「ここから分岐」）。False: その手前まで（「編集して送り直す」）
     include: bool = True
+    # True: 分岐先だけをロック（秘密の印）にする＝「金庫の会話」。元の会話はロックしない。守るデータ（規格・自分のアイデア）を
+    # 全範囲で調べたいが、今の会話はクラウドのモデルで続けたいとき（2026-11-29 利用者「不用意に会話のロックを防ぐ」）
+    confidential: bool = False
 
 
 def _ordered_messages(db: Session, conv_id: str) -> list[ChatMessage]:
@@ -298,8 +301,11 @@ def fork_conversation(
     picked = messages[: index + 1 if body.include else index]
     if any(_still_generating(m) for m in picked):
         raise HTTPException(status_code=409, detail="生成中のメッセージは分岐できません")
-    target = Conversation(id=_new_id(), owner_user_id=user.id, confidential_at=source.confidential_at,   # 秘密は分岐先にも
-                          title=f"分岐: {source.title}"[:200] if source.title else "分岐した会話")
+    vault = body.confidential and source.confidential_at is None
+    target = Conversation(id=_new_id(), owner_user_id=user.id,
+                          confidential_at=source.confidential_at or (utcnow() if body.confidential else None),   # 秘密は分岐先にも
+                          title=(f"🔒 金庫: {source.title}" if vault else f"分岐: {source.title}")[:200] if source.title
+                          else ("🔒 金庫の会話" if vault else "分岐した会話"))
     db.add(target)
     db.flush()
     new_ids = {m.id: _new_id() for m in picked}
@@ -352,7 +358,8 @@ def fork_conversation(
     except Exception as exc:  # noqa: BLE001
         logger.warning("会話 %s の資料を分岐先へ写せませんでした: %s", conv_id, exc)
     audit.record(db, "chat.conversation.fork", user=user, resource_type="conversation", resource_id=target.id,
-                 request=request, metadata={"source": conv_id, "messages": len(picked), "include": body.include})
+                 request=request, metadata={"source": conv_id, "messages": len(picked), "include": body.include,
+                                            "vault": vault})
     return {**_conv_out(target), "attachments": carry, "documents_copied": documents,
             "opencode_context_reset": any(
                 (json.loads(m.meta_json or "{}") or {}).get("opencode_session") for m in picked if m.meta_json
@@ -2017,7 +2024,10 @@ async def _run_chat_job_impl(job: jobs.Job, assistant_id: str, conv_id: str,
                 knowledge_tool = {
                     "consumer": "local" if await asyncio.to_thread(kcontext.is_local_model, base_url, model) else "cloud",
                     "bound": [conversation_collection(conv_id)],
-                    "max_chars": _knowledge_chars(context_budget.for_model(base_url, model))}
+                    "max_chars": _knowledge_chars(context_budget.for_model(base_url, model)),
+                    # 調べる範囲: ロックした会話（秘密の印＝「全範囲」）だけ守るデータを含める。ロックしていない会話は
+                    # 「公開範囲」で、ローカルのモデルでも守るデータを返さない（うっかりロックを防ぐ。2026-11-29 利用者）
+                    "full_scope": _offline.in_confidential_scope()}
         if web_tool and not _offline.external_research_blocked():
             # 調べ方の指示と今の日時（天気などで今日がいつか分からず過去を調べるのを防ぐ）。最初の system の直後に置く
             head = 1 if messages and messages[0].get("role") == "system" else 0
@@ -2100,7 +2110,7 @@ async def _run_chat_job_impl(job: jobs.Job, assistant_id: str, conv_id: str,
                             gen_tokens=0, prompt_tokens=None, context_max=None)
                     result, record = await chat_tools.run_knowledge(
                         call, consumer=knowledge_tool["consumer"], bound=knowledge_tool["bound"],
-                        max_chars=knowledge_tool["max_chars"])
+                        max_chars=knowledge_tool["max_chars"], exclude_protected=not knowledge_tool["full_scope"])
                     from app.knowledge import protection
 
                     if knowledge_tool["consumer"] == "local" and protection.sources_protected(record.get("sources")):
