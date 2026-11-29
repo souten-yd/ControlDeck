@@ -608,7 +608,7 @@ export function MessageBubble({
         <span aria-hidden>🛠️</span>このプランで作る（ビルドに切り替えて送る）
       </button>
     )}
-    {!msg.streaming && !!msg.protectedHidden && <HiddenProtectedNotice count={msg.protectedHidden} />}
+    {!msg.streaming && !!msg.protectedHidden && <HiddenProtectedNotice count={msg.protectedHidden} msg={msg} />}
     {!msg.streaming && (msg.memoryUsed || msg.memoryCreated) && <MemoryUsed conversationId={conversationId} count={msg.memoryUsed?.count ?? 0}
       ids={msg.memoryUsed?.ids ?? []} created={msg.memoryCreated} />}
     {!msg.streaming && assistantActions.length > 0 && (msg.content || msg.messageId) && <MessageActions align="start" disabled={actionsDisabled} actions={assistantActions} onSelect={onAction} />}

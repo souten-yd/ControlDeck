@@ -975,6 +975,13 @@ export default function AssistantChat() {
       return null;
     }
   };
+  // 「守る資料を除外」の印は、最新の回答にだけ・件数がそれまでの回答より増えたときだけ出す（2026-11-29 利用者「しつこいので簡潔に」）
+  const hiddenNoticeOn = (() => {
+    const answers = messages.filter((m) => m.role === "assistant");
+    const last = answers[answers.length - 1];
+    if (!last?.protectedHidden) return null;
+    return last.protectedHidden > Math.max(0, ...answers.slice(0, -1).map((m) => m.protectedHidden ?? 0)) ? last : null;
+  })();
   // 金庫の会話: いまの会話はロックせず、ここまでを写した分岐先だけをロックして移る（全範囲で調べるため）
   const vaultFrom = [...messages].reverse().find((m) => m.messageId && !m.streaming)?.messageId ?? null;
   const openVault = async () => {
@@ -1900,7 +1907,7 @@ export default function AssistantChat() {
     <StopContext.Provider value={runningJob ? () => void stopRunning() : null}>
     <RunCommandContext.Provider value={can("settings.manage") ? (request) => setRunRequest(request) : null}>
     <DiffAskContext.Provider value={busy || hasContent ? null : (text) => { setCodeAgent("build"); rememberPrefs({ agent: "build" }); void send(text, "build", "code"); }}>
-    <ResearchScopeContext.Provider value={{ locked: confidential || (!convId && newSecret), open: () => setScopeSheet(true) }}>
+    <ResearchScopeContext.Provider value={{ locked: confidential || (!convId && newSecret), open: () => setScopeSheet(true), hiddenOn: hiddenNoticeOn }}>
     <section
       data-assistant-shell
       aria-label={assistantName}

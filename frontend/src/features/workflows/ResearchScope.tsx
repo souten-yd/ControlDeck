@@ -15,7 +15,11 @@ import { IconBranch, IconChat, IconChevronRight, IconLock } from "../../componen
 export type ResearchScope = "public" | "full";
 
 /** 会話の調べる範囲と、ロックのシートを開く口。ロックの操作はこのシートだけから起こす（上の行の鍵・AI 設定・＋・回答の下の案内は、どれもここを開く） */
-export const ResearchScopeContext = createContext<{ locked: boolean; open: () => void } | null>(null);
+export const ResearchScopeContext = createContext<{
+  locked: boolean; open: () => void;
+  /** 「守る資料を除外」の印を出す回答（最新の回答だけ・件数が前より増えたときだけ。発言の object で照らす） */
+  hiddenOn?: unknown;
+} | null>(null);
 
 /** 金庫の会話 → 元の会話（この端末で作った金庫だけ覚える。サーバーは分岐の元を持たない） */
 const LS_VAULT = "cd-vault-source";
@@ -110,16 +114,16 @@ export function ResearchScopeSheet({ canVault, vaultBlocked, busy, isNew, onVaul
     <BottomSheet title="ロックして全範囲で調べる" onClose={onClose}>
       <div data-scope-sheet className="space-y-2.5">
         <p className="text-xs leading-relaxed text-zinc-600 dark:text-zinc-300">
-          ロックした会話は、守るデータ（自分のアイデア・案件・規格）も調べます。外へ出さないよう、ローカル LLM だけを使い、外部の調査と外部の AI を使いません。
+          守るデータも調べます（ローカル LLM だけ）。
         </p>
         {canVault && (
           <Choice kind="vault" title="金庫の会話で調べる" badge="おすすめ" disabled={busy || !!vaultBlocked} onClick={onVault}>
-            {vaultBlocked || "この会話はロックしません。ここまでを写した別の会話だけをロックして、そちらへ移ります。"}
+            {vaultBlocked || "この会話はロックせず、写しへ移ります。"}
           </Choice>
         )}
         <Choice kind="lock" title={isNew ? "この会話をロックして始める" : "この会話をロックして全範囲で調べる"} disabled={busy} onClick={onLock}>
           <span className="font-medium text-amber-700 dark:text-amber-300">解除できません。</span>
-          {isNew ? "この会話は最後までローカル LLM だけになります。" : "この会話は外部の AI・外部の調査に戻せません。動いている生成は止めます。"}
+          {isNew ? "最後までローカル LLM だけ。" : "外部の AI に戻せません。"}
         </Choice>
         <button type="button" data-scope-cancel onClick={onClose} className={`${secondaryButtonClass} w-full`}>
           やめる（公開範囲のまま）
@@ -129,20 +133,15 @@ export function ResearchScopeSheet({ canVault, vaultBlocked, busy, isNew, onVaul
   );
 }
 
-/** 自動でロックされた回の知らせ（応答の meta の auto_confidential）。なぜ・この後どうなるかを会話の中に残す。 */
+/** 自動でロックされた回の知らせ（応答の meta の auto_confidential）。なぜロックされたかだけを 1 行で残す。
+ *  「ローカル LLM だけ」は上の帯が常に言っているので、ここでは繰り返さない（2026-11-29 利用者「しつこいので簡潔に」）。 */
 export function AutoLockNotice({ reason }: { reason: string }) {
   return (
-    <div data-auto-lock role="status"
-      className="flex min-w-0 items-start gap-2 rounded-xl border border-amber-300/80 bg-amber-50 px-3 py-2 text-amber-900 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-100">
-      <IconLock aria-hidden className="mt-0.5 shrink-0 text-base text-amber-600 dark:text-amber-300" />
-      <div className="min-w-0 text-xs leading-relaxed">
-        <p className="text-[13px] font-semibold leading-5">この会話は自動でロックされました</p>
-        <p>{reason || "守るデータ（規格・自分のアイデア）を読みました。"}</p>
-        <p className="text-amber-800/80 dark:text-amber-200/70">
-          この後は外部の AI・外部の調査を使いません（解除できません）。外部の AI を使う続きは、新しい会話でどうぞ。
-        </p>
-      </div>
-    </div>
+    <p data-auto-lock role="status" title={`${reason ? `${reason}。` : ""}解除できません`}
+      className="inline-flex max-w-full items-center gap-1 rounded-full border border-amber-300/80 bg-amber-50 px-2 py-0.5 text-[11px] font-semibold leading-5 text-amber-800 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-200">
+      <IconLock aria-hidden className="shrink-0 text-[12px]" />
+      <span className="truncate">守る資料を読んだので自動でロックしました</span>
+    </p>
   );
 }
 
@@ -167,17 +166,18 @@ export function LockedStrip({ vault, onBack }: { vault: boolean; onBack?: () => 
   );
 }
 
-/** 公開範囲で、守るデータを外した回の案内（応答の meta の protected_hidden＝件数だけ。中身は届いていない）。
- *  ロックした会話・0 件では出さない。「全範囲で調べる」はロックのシートを開くだけ。 */
-export function HiddenProtectedNotice({ count }: { count: number }) {
+/** 公開範囲で、守るデータを外した印（応答の meta の protected_hidden＝件数だけ。中身は届いていない）。
+ *  灰色の 1 行。出す回答は呼ぶ側が 1 つに決める（hiddenOn）。ロックした会話・0 件では出さない。「全範囲で」はロックのシートを開くだけ。 */
+export function HiddenProtectedNotice({ count, msg }: { count: number; msg: unknown }) {
   const scope = useContext(ResearchScopeContext);
-  if (!scope || scope.locked || !(count > 0)) return null;
+  if (!scope || scope.locked || scope.hiddenOn !== msg || !(count > 0)) return null;
   return (
-    <p data-protected-hidden role="note" className="flex min-w-0 flex-wrap items-center gap-x-1 px-1 text-[11px] leading-4 text-zinc-500 dark:text-zinc-400">
-      <span className="min-w-0"><IconLock aria-hidden className="mr-1 inline align-[-2px] text-[12px]" />規格・アイデアの資料が {count} 件ありましたが、公開範囲なので使っていません</span>
-      <button type="button" onClick={scope.open}
-        className="-my-2 flex min-h-11 shrink-0 items-center rounded-lg px-1.5 font-semibold text-accent-700 hover:bg-accent-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-500/50 dark:text-accent-300 dark:hover:bg-accent-500/15">
-        全範囲で調べる
+    <p data-protected-hidden role="note" className="flex min-w-0 items-center gap-1 px-1 text-[11px] leading-4 text-zinc-500 dark:text-zinc-400">
+      <IconLock aria-hidden className="shrink-0 text-[12px]" />
+      <span className="min-w-0 truncate" title="規格・アイデアの資料は、公開範囲なので使っていません">守る資料 {count} 件を除外</span>
+      <button type="button" onClick={scope.open} aria-label="全範囲で調べる（ロックの仕方を選ぶ）"
+        className="-my-3.5 flex min-h-11 shrink-0 items-center rounded-lg px-1.5 font-medium text-accent-700 underline-offset-2 hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-500/50 dark:text-accent-300">
+        全範囲で
       </button>
     </p>
   );
