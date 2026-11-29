@@ -183,3 +183,14 @@ def _fresh_job_slots():
 
 def pytest_configure(config):
     config.addinivalue_line("markers", "planned_restart_real: 本体の更新の再起動の判定を本物で確かめる試験")
+
+
+@pytest.fixture(autouse=True)
+def _reset_shutdown_state():
+    """終了の印を試験ごとに戻す。lifespan を閉じた試験（TestClient）が印を立てたままだと、後の試験の
+    チーム通知（team_watch.send）やリーダーの wait が「終了中」と見て何もしなくなる（2026-11-29）。"""
+    from app.maintenance import shutdown
+
+    shutdown.reset()
+    yield
+    shutdown.reset()
