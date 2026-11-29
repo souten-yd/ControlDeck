@@ -219,16 +219,27 @@ def link_for(team_id: object) -> str:
 async def send(title: str, message: str, kind: str = "team_blocked", *, url: str = "/") -> None:
     """有効な通知先すべて（Web Push など）へ送る。届かなくても見張りは止めない。
     ControlDeck の通知（この ControlDeck の通知）は、種類 kind の利用者の設定とお休みモードを通る。url は押したときに開く所。"""
+    from app.maintenance import shutdown
+
+    if shutdown.is_shutting_down():
+        return   # 終了中は新しい to_thread・通信を始めない（interpreter shutdown 後の to_thread が RuntimeError になる）
     try:
         from app.alerts.notify import send_notification
 
         for channel_type, destination in await _channels():
             await send_notification(channel_type, destination, title, message, kind=kind, link=url)
     except Exception:  # noqa: BLE001
-        logger.exception("Nexarch のチームの通知を送れませんでした")
+        if shutdown.is_shutting_down():
+            logger.debug("終了中のため、チームの通知を送らなかった", exc_info=True)
+        else:
+            logger.exception("Nexarch のチームの通知を送れませんでした")
 
 
 async def run_once(now: float | None = None) -> list[dict]:
+    from app.maintenance import shutdown
+
+    if shutdown.is_shutting_down():
+        return []
     events = await asyncio.to_thread(tick, now)
     for event in events:
         await send(event["title"], event["message"], notify_kind(event), url=link_for(event.get("team")))

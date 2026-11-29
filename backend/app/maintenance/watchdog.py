@@ -151,7 +151,12 @@ def _stall_watcher() -> None:
         if reported:
             continue
         reported = True
-        logger.error("event loop が %.1f 秒応答していない。全 thread の stack を記録する", age)
+        from app.maintenance import shutdown
+
+        if shutdown.is_shutting_down():
+            logger.error("終了処理中に event loop が %.1f 秒応答していない（終了の見張りが上限で落とす）。全 thread の stack を記録する", age)
+        else:
+            logger.error("event loop が %.1f 秒応答していない。全 thread の stack を記録する", age)
         faulthandler.dump_traceback(file=sys.stderr, all_threads=True)
 
 

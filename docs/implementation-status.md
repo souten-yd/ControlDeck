@@ -9,6 +9,8 @@
 ## 2026-11-29 ルートマップに「鍵が効く所」
 - 利用者「ルートマップで鍵の場所を表示して」。鍵（会話の秘密の印）に当たる守りを `route_map.py` の `LOCK_GUARDS`（confidential・local_only・content_fingerprint）に分類し、`lock_routes()` が ROUTES の guards から役割を導く（stop＝外へ出る道で断る／local＝ローカル LLM だけ／keep＝外へ出さない／local_path＝ゲートウェイからローカルのランタイムへ続く道。手でルートを並べない）。`GET /api/v1/route-map` に `lock`（分類・役割の一言・ルートごとの役割）を足した。
 - 画面: 俯瞰に「鍵が効く所 N 本 →」の入口（守りのないルートの赤い入口の隣）。押すと鍵の守りを持つルートだけの図（分野をまたぐ）と一覧で、左の入口からゲートウェイを経てローカル LLM へ進む道と、外部 LLM・Web へ出る道の手前の関所の棒（断る所）が見える。通常の図でも鍵の守りを持つ線・箱に鍵の印（凡例つき）、一覧の行にも印。詳細の欄に「鍵: …」の一言（文は backend の `LOCK_ROLES`・`LOCK_GUARDS`）。PC 幅で 5 層まで横スクロールなしで収まるよう層の最小幅を詰めた。
+## 2026-11-29 終了処理の詰まり（watchdog の ABRT）の修正
+- 更新の再起動のあと、止まらない thread（リーダーの MCP wait は最大 600 秒ブロック）が残り、主 thread が join で待って watchdog に ABRT されていた（72 時間で 18 回）。`maintenance/shutdown.py`（終了の印・上限つきの後始末・終了の見張り）、lifespan の終了を 1 手 8 秒の上限に、終了中の通知は何もしない。診断は「終了処理が上限で強制終了」を別に数える。`docs/ISSUES.md`、試験 `test_shutdown_hang.py`。
 
 ## 2026-11-29 鍵のない会話から守る資料を Deep Research の情報源にしない
 - チャットの検索（`/chat/search` の deep）は、鍵のない会話（会話の指定なしを含む）で守る資料のコレクション（特許・規格）を情報源にすると 409。それまではその場だけ秘密にして結果を鍵のない会話へ返していた（後でクラウドへ履歴ごと出る道）。試験 `test_chat_search_refuses_protected_sources_unless_the_conversation_is_locked`。

@@ -25,6 +25,9 @@ logging.basicConfig(
 )
 logger = logging.getLogger("control_deck")
 
+# 終了処理の 1 手あたりの上限（秒）。全体は maintenance/shutdown.py の EXIT_GUARD_SECONDS が締める。
+SHUTDOWN_STEP_SECONDS = 8.0
+
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -180,36 +183,43 @@ async def lifespan(app: FastAPI):
     yield
     # これから loop が閉じ、残りの task が cancel される。停止による cancel を
     # 利用者の取り消しと区別し、再開できる Job の記録を残す。
-    jobs_service.begin_shutdown()
+    jobs_service.begin_shutdown()   # 終了の印も立つ（maintenance/shutdown.py）。待つ側・通知の側がこれを見て早く戻る
+    from app.maintenance import shutdown as shutdown_state
     from app.maintenance.watchdog import sd_notify
 
     sd_notify("STOPPING=1")
-    # 電気代を即時保存（正常終了時。最大 persistence_interval 分の損失を防ぐ）
-    from app.monitoring.electricity import accumulator
-
-    await asyncio.to_thread(accumulator.persist, "shutdown")
-    from app.diagnostics.load import recorder as _load_recorder
-
-    try:
-        await asyncio.to_thread(_load_recorder.flush)  # 負荷の記録の最後の 1 分
-        from app.diagnostics import loadstore as _loadstore
-
-        await asyncio.to_thread(_loadstore.close)
-    except Exception:  # noqa: BLE001 - 終了を止めない
-        logger.debug("負荷の記録の最後の保存に失敗", exc_info=True)
-    if machine_wide:  # 起こしたときだけ止める（検証用・テスト用では読み込んでいない）
-        await searxng.lifecycle_stop()  # SearXNG も一緒に停止
+    # 後始末の途中・その後（thread の join）で詰まっても、上限で記録して落ちる。止まった本体を systemd の
+    # watchdog（ABRT）に落とさせない（実測: 72 時間で 18 回）。
+    shutdown_state.start_exit_guard()
     import contextlib
 
+    async def bounded(name: str, awaitable) -> None:
+        await shutdown_state.bounded(name, awaitable, SHUTDOWN_STEP_SECONDS)
+
+    # 電気代を即時保存（正常終了時。最大 persistence_interval 分の損失を防ぐ）
+    from app.monitoring.electricity import accumulator
+    from app.diagnostics.load import recorder as _load_recorder
+    from app.diagnostics import loadstore as _loadstore
+
+    await bounded("電気代の保存", asyncio.to_thread(accumulator.persist, "shutdown"))
+    await bounded("負荷の記録の最後の保存", asyncio.to_thread(_load_recorder.flush))  # 負荷の記録の最後の 1 分
+    await bounded("負荷の記録を閉じる", asyncio.to_thread(_loadstore.close))
+    if machine_wide:  # 起こしたときだけ止める（検証用・テスト用では読み込んでいない）
+        await bounded("SearXNG の停止", searxng.lifecycle_stop())  # SearXNG も一緒に停止
     for task in tasks:
         task.cancel()
-        with contextlib.suppress(asyncio.CancelledError):
-            await task
+    # 全部の task を同時に取り消して待つ（1 つずつ待つと、取り消しに応じない task の数だけ上限が積み上がる）
+    done, pending = await asyncio.wait(tasks, timeout=SHUTDOWN_STEP_SECONDS)
+    if pending:
+        logger.warning("終了時に取り消しへ応じなかった常駐 task が %d 件。置いて先へ進む", len(pending))
+    for task in done:
+        with contextlib.suppress(asyncio.CancelledError, Exception):
+            task.result()
     # Controllerが再適用しないよう先にタスクを停止してからautoへ戻す。
     # ファン制御を起こしたときだけ戻す（検証用・テスト用のインスタンスが本番のファンを触らない）
     if machine_wide:
         from app.monitoring.fan_control import shutdown as fan_control_shutdown
-        await asyncio.to_thread(fan_control_shutdown)
+        await bounded("ファンを auto へ戻す", asyncio.to_thread(fan_control_shutdown))
 
 
 app = FastAPI(title="Ubuntu Control Deck", lifespan=lifespan, docs_url=None, redoc_url=None)

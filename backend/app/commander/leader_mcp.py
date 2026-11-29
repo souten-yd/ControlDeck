@@ -34,6 +34,7 @@ from pydantic import BaseModel, Field
 
 from app.addons import tokens
 from app.commander import team_dispatch, team_git, team_roles, team_runner, teams, workdir
+from app.maintenance import shutdown
 from app.security.localhost import is_loopback
 
 logger = logging.getLogger(__name__)
@@ -843,11 +844,12 @@ def tool_wait(team_id: str, args: dict) -> dict:
         tasks = [_find(team, rid) for rid in ids]
         done = [task_state(t) in FINISHED for t in tasks]
         stopped = (team.get("leader_run") or {}).get("status") != "running"
-        if stopped or (all(done) if mode == "all" else any(done)) or time.monotonic() >= deadline or _has_unread(team):
+        if stopped or (all(done) if mode == "all" else any(done)) or time.monotonic() >= deadline or _has_unread(team) \
+                or shutdown.is_shutting_down():   # 終了中は待たない（最大 600 秒ここで塞ぎ、本体が落ちなかった）
             break
         if any(task_state(t) == "queued" for t in tasks):
             team_dispatch.kick(team_id)  # 空きができたのに配り手の見回りを待たない
-        time.sleep(POLL)
+        shutdown.sleep(POLL)
     info = team.get("git") or {}
     _mark_collected(team_id, [str(t["id"]) for t, d in zip(tasks, done) if d])
     team = _read(team_id)
@@ -1065,9 +1067,10 @@ def tool_wait_answer(team_id: str, args: dict) -> dict:
             raise ToolError("その質問はありません", 404)
         if question.get("answer") is not None:
             return {"answered": True, "answer": question["answer"]}
-        if (team.get("leader_run") or {}).get("status") != "running" or time.monotonic() >= deadline:
+        if (team.get("leader_run") or {}).get("status") != "running" or time.monotonic() >= deadline \
+                or shutdown.is_shutting_down():
             return {"answered": False, "note": "まだ答えがありません（別の作業を進めてから、もう一度 wait_answer）"}
-        time.sleep(POLL)
+        shutdown.sleep(POLL)
 
 
 def answer_question(team_id: str, question_id: str, answer: object) -> dict:

@@ -70,6 +70,15 @@ def oom_kills(since: float) -> list[dict]:
     return out
 
 
+FORCED_EXIT_MARK = "強制終了する"   # maintenance/shutdown.py の記録の語尾（直った後も詰まったかを見分ける）
+
+
+def forced_exits(since: float) -> list[float]:
+    """終了処理が上限を超えて、終了の見張りが落とした時刻（本体の log から）。"""
+    rows = _journal(["--user", "-u", WEB_UNIT, "-g", FORCED_EXIT_MARK], since)
+    return [row["ts"] for row in rows if "終了処理が" in row["message"] and FORCED_EXIT_MARK in row["message"]]
+
+
 def unit_events(since: float) -> dict:
     """systemd（利用者側）の記録から、本体の再起動と管理下の異常終了を抜き出す。"""
     rows = _journal(["--user", "SYSLOG_IDENTIFIER=systemd"], since)
@@ -103,6 +112,11 @@ def unit_events(since: float) -> dict:
         stopped = restart.get("stopped_at") or restart["ts"]
         if restart["cause"] == "手動・通常の再起動" and any(0 <= stopped - ts <= 600 for ts in updates):
             restart["cause"] = "更新"
+    forced = forced_exits(since)
+    for restart in restarts:
+        stopped = restart.get("stopped_at") or restart["ts"]
+        if any(0 <= ts - stopped <= 180 for ts in forced):
+            restart["cause"] = "終了処理が上限で強制終了"   # watchdog の ABRT ではなく、こちらの見張りが落とした
     return {"restarts": restarts, "failures": failures}
 
 

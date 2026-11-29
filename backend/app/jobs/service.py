@@ -211,12 +211,18 @@ def begin_shutdown() -> None:
     """
     global _shutdown_started
     _shutdown_started = True
+    from app.maintenance import shutdown
+
+    shutdown.begin()
 
 
 def begin_startup() -> None:
     """起動のたびに停止の印を戻す（同じプロセスで lifespan を繰り返す試験のため）。"""
     global _shutdown_started
     _shutdown_started = False
+    from app.maintenance import shutdown
+
+    shutdown.reset()
 
 
 def is_shutting_down() -> bool:
