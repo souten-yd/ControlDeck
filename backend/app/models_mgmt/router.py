@@ -7,6 +7,7 @@ from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, WebSocket
 from pydantic import BaseModel, ConfigDict, Field, field_validator
+from sqlalchemy.orm import Session
 
 from app.audit import service as audit
 from app.database import SessionLocal, get_db
@@ -395,11 +396,21 @@ class SettingsBody(BaseModel):
 
 
 @router.put("/settings")
-def put_settings(body: SettingsBody, user: User = Depends(require_permission("workflows.edit"))):
+def put_settings(body: SettingsBody, request: Request, db: Session = Depends(get_db),
+                 user: User = Depends(require_permission("settings.manage"))):
+    """Ollama の設定。宛先（base_url）は守るデータの出口になりうるので settings.manage で、検証して監査に残す。"""
     patch = {k: v for k, v in body.model_dump().items() if v is not None}
     if "kv_cache_type" in patch and patch["kv_cache_type"] not in ollama.KV_CACHE_TYPES:
         raise HTTPException(status_code=422, detail=f"kv_cache_type は {ollama.KV_CACHE_TYPES} のいずれか")
-    return ollama.save_settings(patch)
+    try:
+        saved = ollama.save_settings(patch)
+    except ValueError as exc:
+        audit.record(db, "ollama.settings", user=user, resource_type="ollama", result="denied", request=request,
+                     metadata={"base_url": str(patch.get("base_url", ""))[:200], "reason": str(exc)})
+        raise HTTPException(status_code=422, detail=f"base_url: {exc}") from exc
+    audit.record(db, "ollama.settings", user=user, resource_type="ollama", request=request,
+                 metadata={"keys": sorted(patch), **({"base_url": saved.get("base_url")} if "base_url" in patch else {})})
+    return saved
 
 
 @router.get("/ollama-env")

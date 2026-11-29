@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "react-router-dom";
 import { api } from "../api/client";
 import { useMeta } from "../api/hooks";
@@ -16,6 +17,9 @@ export default function LoginPage() {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const navigate = useNavigate();
+  const qc = useQueryClient();
+  // 未ログインの /meta は最小限（機能の構成は返さない）。ログインできたら取り直してから画面へ進む
+  const refreshMeta = () => qc.invalidateQueries({ queryKey: ["meta"] });
   const setUser = useAuth((s) => s.setUser);
   const { data: meta } = useMeta();
 
@@ -30,6 +34,7 @@ export default function LoginPage() {
       });
       rememberUsername(user.username);
       setUser(user);
+      await refreshMeta();
       navigate("/", { replace: true });
     } catch (err) {
       const msg = err instanceof Error ? err.message : "ログインに失敗しました";
@@ -48,7 +53,7 @@ export default function LoginPage() {
     setBusy(true); setError(null);
     try {
       const user = await loginWithPasskey();
-      rememberUsername(user.username); setUser(user); navigate("/", { replace: true });
+      rememberUsername(user.username); setUser(user); await refreshMeta(); navigate("/", { replace: true });
     } catch (error) { setError(passkeyError(error)); }
     finally { setBusy(false); }
   };

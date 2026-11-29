@@ -70,7 +70,7 @@ def resolve_session(db: Session, token: str) -> tuple[UserSession, User] | None:
     # 有期限設定へ戻した場合は、無期限だったセッションにも未使用時間を適用。
     was_persistent = expires == NON_EXPIRING
     if timeout_minutes and was_persistent:
-        last_seen = row.last_seen_at
+        last_seen = row.last_seen_at or now      # 最後に使った時刻が分からなければ今から数える
         if last_seen.tzinfo is None:
             last_seen = last_seen.replace(tzinfo=timezone.utc)
         expires = last_seen + timeout

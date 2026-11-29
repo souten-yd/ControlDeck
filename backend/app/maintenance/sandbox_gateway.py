@@ -18,6 +18,8 @@ MCP（ControlDeck の道具）も同じ口で中継する（P2a）。箱の持�
 from __future__ import annotations
 
 import argparse
+import asyncio
+import contextlib
 import json
 import logging
 import os
@@ -45,6 +47,7 @@ _DROP_RESPONSE_HEADERS = {
 }
 MCP_API = "/api/v1/addons/agent-mcp"
 MCP_TOKEN_ENV = "CONTROL_DECK_SANDBOX_MCP_TOKEN"
+KEEPALIVE_SECONDS = 30 * 60
 # 箱から呼べる ControlDeck の道具。これ以外（診断・ナレッジ・Add-on の道具など）は 403。
 MCP_ALLOWED_TOOLS = frozenset({
     "control_deck.lab_projects", "control_deck.lab_run_start", "control_deck.lab_run_status",
@@ -76,13 +79,22 @@ def _wants_cloud(body: bytes) -> bool:
 def create_app(*, name: str, upstream: str, allow_load: bool = False, allow_cloud: bool = False,
                transport: httpx.AsyncBaseTransport | None = None,
                max_concurrent: int = MAX_CONCURRENT, mcp_token: str = "",
-               allow_llm: bool = True, allow_tools: bool = True, allow_ops: bool = False) -> Starlette:
+               allow_llm: bool = True, allow_tools: bool = True, allow_ops: bool = False,
+               keepalive_seconds: float = KEEPALIVE_SECONDS) -> Starlette:
     base = upstream.rstrip("/")
     # 道具を許さない箱は ops も許さない（ops は道具の上に乗る）
     tool_names = MCP_ALLOWED_TOOLS | OPS_TOOLS if allow_ops and allow_tools else MCP_ALLOWED_TOOLS
     if not allow_tools:
         mcp_token = ""            # 道具を許さない作業場は、MCP のトークンを中継も使わない
     state = {"active": 0}
+    # 上流は期限切れのトークンを通さない（2026-11-29 安全の監査 6）。期限の半分を切ると上流が新しいトークンを
+    # 返すので、それへ乗り換える。使われないあいだも keepalive が定期的に問い合わせて更新し続ける
+    token = {"value": mcp_token}
+
+    def adopt_renewed(headers) -> None:
+        renewed = headers.get("x-control-deck-mcp-token")
+        if renewed and renewed != token["value"]:
+            token["value"] = renewed
 
     def allowed(method: str, path: str) -> str | None:
         """通してよい呼び出しなら上流のパスを返す。"""
@@ -167,7 +179,7 @@ def create_app(*, name: str, upstream: str, allow_load: bool = False, allow_clou
                             "x-control-deck-sandbox": name})
             if is_mcp:
                 # 箱の持ち主のトークンは箱の外のここだけが持つ。箱から来た Authorization は上で捨てている
-                headers["authorization"] = f"Bearer {mcp_token}"
+                headers["authorization"] = f"Bearer {token['value']}"
                 headers["accept-encoding"] = "identity"
             client = httpx.AsyncClient(timeout=httpx.Timeout(20, read=3600 if is_mcp else 900),
                                        follow_redirects=False, transport=transport)
@@ -176,6 +188,8 @@ def create_app(*, name: str, upstream: str, allow_load: bool = False, allow_clou
                     client.build_request(method, f"{base}{upstream_path}", headers=headers, content=bytes(body)),
                     stream=True,
                 )
+                if is_mcp:
+                    adopt_renewed(response.headers)
             except httpx.HTTPError as exc:
                 await client.aclose()
                 release()
@@ -219,7 +233,27 @@ def create_app(*, name: str, upstream: str, allow_load: bool = False, allow_clou
 
         return StreamingResponse(stream(), status_code=response.status_code, headers=out_headers)
 
-    return Starlette(routes=[
+    async def keepalive() -> None:
+        while True:
+            await asyncio.sleep(keepalive_seconds)
+            try:
+                async with httpx.AsyncClient(timeout=20, follow_redirects=False, transport=transport) as client:
+                    response = await client.get(f"{base}{MCP_API}/tools", headers={
+                        "x-requested-with": "ControlDeck", "authorization": f"Bearer {token['value']}"})
+                    adopt_renewed(response.headers)
+            except httpx.HTTPError:
+                pass        # 上流の再起動中など。次の周期でやり直す
+
+    @contextlib.asynccontextmanager
+    async def lifespan(_app):
+        task = asyncio.create_task(keepalive()) if mcp_token else None
+        try:
+            yield
+        finally:
+            if task is not None:
+                task.cancel()
+
+    return Starlette(lifespan=lifespan, routes=[
         Route("/healthz", healthz, methods=["GET"]),
         Route("/{path:path}", relay, methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS", "HEAD"]),
     ])

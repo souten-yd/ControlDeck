@@ -763,11 +763,9 @@ def podman_argv(box: Sandbox, command: list[str], *, interactive: bool = False, 
         **_android_env(),
         **(env or {}),
     }
-    gh = Path.home() / ".config" / "gh"
+    # gh の token（~/.config/gh）は箱へ渡さない。meta の github は旧版の名残で、いまは無視する
+    # （箱は外へ出られるので、token が出る形になる。2026-11-29 安全の監査 2。PR の取り込みはホスト側）
     extra: list[str] = []
-    if box.meta.get("github") and (gh / "hosts.yml").is_file():
-        extra = ["-v", f"{gh}:/run/gh:ro"]
-        environment["GH_CONFIG_DIR"] = "/run/gh"
     # 箱ごとの /tmp（空のルートの /tmp は全部の箱で共有され、消す時が無いので溜まり続けた。2026-11-21）。
     # 箱を消すと一緒に消える
     tmp = box.path / "tmp"
@@ -1475,7 +1473,7 @@ def main(argv: list[str]) -> int:
     new.add_argument("name")
     new.add_argument("--repo", default=str(Path(__file__).resolve().parents[3]))
     new.add_argument("--ref", default="")
-    new.add_argument("--github", action="store_true", help="この PC の gh の設定を読み取り専用で見せる")
+    new.add_argument("--github", action="store_true", help="（廃止・無視される）gh の token は箱へ渡さない。PR はホスト側で取り込む")
     new.add_argument("--owner", default="", help="箱の AI が ControlDeck の道具を使うときの利用者（省くと管理者が 1 人ならその人）")
     new.add_argument("--allow-load", action="store_true", help="箱の AI にモデルの読み込み（切り替え）を許す")
     new.add_argument("--no-zen", action="store_true", help="OpenCode Zen のキーを箱の OpenCode へ渡さない")

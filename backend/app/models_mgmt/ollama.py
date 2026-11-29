@@ -32,6 +32,53 @@ class OllamaError(Exception):
     pass
 
 
+def validate_base_url(value: str) -> str:
+    """Ollama の宛先として受けてよい URL を返す。受けられなければ ValueError。
+
+    受けるのは loopback（127.0.0.1・::1・localhost）か、管理者が設定 egress.lan_allowed_hosts に書いた LAN の宛先だけ。
+    Ollama は「ローカル」とみなされ、守るデータの LLM 呼び出しがここへ向かう。外部の URL を設定できると、守るデータが
+    外へ出る（2026-11-29 安全の監査 4）。
+    """
+    import ipaddress
+    from urllib.parse import urlsplit
+
+    from app.config import get_config
+    from app.web_collector.egress import _is_lan
+
+    text = str(value or "").strip().rstrip("/")
+    try:
+        parts = urlsplit(text)
+        port = parts.port
+    except ValueError as exc:
+        raise ValueError("URL の形が正しくありません") from exc
+    if parts.scheme not in ("http", "https") or not parts.hostname:
+        raise ValueError("http:// か https:// で始まる URL にしてください")
+    if parts.username or parts.password or parts.query or parts.fragment or parts.path not in ("", "/"):
+        raise ValueError("認証情報・パス・クエリは付けられません（ホストとポートだけ）")
+    host = parts.hostname.lower().rstrip(".")
+    if host == "localhost":
+        return text
+    try:
+        ip = ipaddress.ip_address(host)
+    except ValueError:
+        ip = None
+    if ip is not None and ip.is_loopback:
+        return text
+    allowed = [str(item).strip().lower() for item in get_config().egress.lan_allowed_hosts]
+    if ip is None:
+        if host in allowed:
+            return text
+    elif _is_lan(host):
+        for entry in allowed:
+            try:
+                if ip in ipaddress.ip_network(entry, strict=False):
+                    return text
+            except ValueError:
+                continue
+    del port
+    raise ValueError("宛先は loopback か、設定 egress.lan_allowed_hosts に書いた LAN の宛先だけです")
+
+
 def _settings_path() -> Path:
     return data_dir() / "ollama-settings.json"
 
@@ -216,6 +263,8 @@ def get_settings() -> dict:
 
 
 def save_settings(patch: dict) -> dict:
+    if "base_url" in patch:
+        patch = {**patch, "base_url": validate_base_url(patch["base_url"])}     # ValueError は呼び出し側が 422 にする
     s = get_settings()
     s.update({k: v for k, v in patch.items() if k in DEFAULT_SETTINGS})
     _settings_path().write_text(json.dumps(s, ensure_ascii=False, indent=2))
@@ -223,7 +272,13 @@ def save_settings(patch: dict) -> dict:
 
 
 def base_url() -> str:
-    return str(get_settings().get("base_url") or DEFAULT_BASE_URL).rstrip("/")
+    """使う宛先。保存済みの値が今の検査を通らなければ（古い設定・書き換え）既定へ戻す。"""
+    configured = str(get_settings().get("base_url") or DEFAULT_BASE_URL).rstrip("/")
+    try:
+        return validate_base_url(configured)
+    except ValueError:
+        logger.warning("Ollama の base_url が許可されない宛先です。既定へ戻して使います")
+        return DEFAULT_BASE_URL
 
 
 async def _get(path: str, timeout: float = 15) -> httpx.Response:

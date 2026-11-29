@@ -93,7 +93,8 @@ def test_opencode_plugins_visible_readonly_without_exposing_other_features(repo,
     assert [v for v in volumes if v.endswith(":rw")] == [f"{box.path}:{box.path}:rw", f"{box.path / 'tmp'}:/tmp:rw"]
 
 
-def test_github_config_only_when_allowed(repo, monkeypatch, tmp_path):
+def test_github_config_is_never_mounted_into_the_box(repo, monkeypatch, tmp_path):
+    """目的: 箱（外へ出られる）へ gh の token を渡さない。根拠: 2026-11-29 安全の監査 2。github=True でも渡らない。"""
     home = tmp_path / "home"
     (home / ".config" / "gh").mkdir(parents=True)
     (home / ".config" / "gh" / "hosts.yml").write_text("github.com: {}\n")
@@ -101,8 +102,8 @@ def test_github_config_only_when_allowed(repo, monkeypatch, tmp_path):
     monkeypatch.setattr(sandbox.shutil, "which", lambda name: f"/usr/bin/{name}")
     box = sandbox.create("work3", str(repo), github=True)
     argv = sandbox.podman_argv(box, ["true"])
-    assert f"{home / '.config' / 'gh'}:/run/gh:ro" in argv
-    assert "GH_CONFIG_DIR=/run/gh" in argv
+    assert not any(".config/gh" in part or "/run/gh" in part for part in argv)
+    assert not any(part.startswith("GH_CONFIG_DIR") for part in argv)
 
 
 def test_destroy_stays_inside_the_sandbox_root(repo, monkeypatch):

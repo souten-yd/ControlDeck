@@ -7,16 +7,17 @@ import re as _re
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import FastAPI, Request
+from fastapi import Depends, FastAPI, Request, Response
 from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from app.security.compression import SelectiveGZipMiddleware
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
+from sqlalchemy.orm import Session
 
 from app.bootstrap import init_db, seed_roles
 from app.config import REPO_ROOT, get_config
-from app.database import SessionLocal
+from app.database import SessionLocal, get_db
 from app.monitoring.collector import collector
 from app.security.rate_limit import api_rate_limiter
 
@@ -39,7 +40,12 @@ async def lifespan(app: FastAPI):
             "サーバーが %s で待ち受けます。外部公開せず Tailscale/WireGuard/リバースプロキシ+HTTPS を推奨します",
             cfg.server.host,
         )
+    from app.config import data_dir
+    from app.security import data_perms
+
+    data_perms.harden(data_dir())     # DB・鍵が他のユーザーから読めないように（0700 / 0600）
     init_db()
+    data_perms.harden(data_dir())     # 初回に作られた DB もここで直す
     db = SessionLocal()
     try:
         seed_roles(db)
@@ -450,9 +456,20 @@ if opencode_enabled():
 
 
 @app.get("/api/v1/meta")
-def meta():
-    """ログイン画面用の公開メタ情報（秘密情報を含めない）。"""
+def meta(request: Request, response: Response, db: Session = Depends(get_db)):
+    """画面用のメタ情報。未ログインにはログイン画面に要るもの（名前・色・テーマ）だけを返す。
+
+    有効な機能の id・プラグインのナビ（機能の構成）はログイン済みにだけ返す（2026-11-29 安全の監査 §1.1）。"""
     ui = get_config().ui
+    from app.security.sessions import SESSION_COOKIE, resolve_session, set_session_cookie
+
+    token = request.cookies.get(SESSION_COOKIE, "")
+    resolved = resolve_session(db, token)
+    if resolved is None:
+        return {"app_name": ui.app_name, "accent_color": ui.accent_color, "default_theme": ui.default_theme,
+                "metric_refresh_seconds": ui.metric_refresh_seconds, "enabled_features": [], "plugin_navigation": []}
+    if getattr(resolved[0], "renewed", False):
+        set_session_cookie(response, token)
     from app.features.registry import list_features
     from app.plugins.registry import enabled_navigation
     from app.remote_desktop import toggle as remote_toggle

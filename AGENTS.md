@@ -201,6 +201,13 @@ scripts/ 配下は deck.sh への互換ラッパーのみ。新しい運用操�
 - **知識の DB への書き込みは `backend/app/knowledge/intake.py` だけ。ライセンスの判定（`standards_license.evaluate`）は intake の中だけ**（2026-11-29 利用者「入り口を統合して、その前でライセンス判定して DB に登録。いろんな経路で判定する経路は入れない」）。`intake.admit` が区分・本文の保存・埋め込み・LLM 利用を決め、`intake.write` が文書の付加情報（meta の license）として書く。汎用の口・一括の取り込み・規格の登録（`knowledge/standards.py` が入力から license_input を作る）・コピーはすべて intake を呼ぶ。経路ごとに「規格なら 422」を書かず、`store.add_document` を intake の外から呼ばない（`test_every_write_goes_through_intake…` がコードで検査）。規格の画面の入口は Knowledge の「規格」タブ 1 つ、検索は共通の `/knowledge/find`（範囲＝規格）。
 - 残る課題は `docs/ISSUES.md`「守るデータ…」の節。
 
+## 秘密と本番の起動設定の守り（2026-11-29 安全の監査・利用者「安全、データ保護、セキュリティをきっちり」）
+
+- **Files の拒否**（`backend/app/files/service.py`）: 秘密（`~/.claude`・`~/.codex`・`~/.keys`・`~/.config/gh`・`~/.ssh`・`~/.gnupg`・opencode の `auth.json`・ブラウザのプロファイル・data の鍵と DB など）は読み書きとも拒否。本番の起動設定（`~/.config/systemd`・`~/.config/autostart`・shell の rc）は書き込みを拒否。判定はパスの実体解決（symlink・`..`）の後。新しい秘密の置き場を作ったら拒否の一覧へ足す。
+- **データの権限**: data は 0700、DB・鍵・設定の JSON は 0600（起動時に `security/data_perms.py` が作る・直す）。プロセス全体の umask は変えない。
+- **箱（OpenCode）へ認証情報を渡さない**: gh の token（`~/.config/gh`・`GH_TOKEN`）・git の認証・SSH の鍵束は箱へ渡さない。PR の取り込みはホスト側（export.git）。
+- 期限切れの MCP token は loopback でも通さない（橋・中継が定期の問い合わせで更新する）。セッションは未使用 30 日で失効する。
+
 ## 情報の伝達ルートの地図（利用者の決まり 2026-11-27・必須）
 
 利用者「情報伝達のルートを調査して明確にし、新たに AI を追加したり機能を開発する際はそのルートマップを保守する方法で開発を進めれば迷わないのではないか」。

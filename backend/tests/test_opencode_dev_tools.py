@@ -343,17 +343,44 @@ def test_reviewer_cannot_edit_and_gets_ast_grep(installed, monkeypatch, tmp_path
 
 
 def test_github_cli_only_when_allowed(monkeypatch, tmp_path):
+    """目的: gh の設定は host 実行で許したときだけ。箱では設定が True でも渡さない（監査 2・2026-11-29）。"""
     gh = tmp_path / "gh-config"
     gh.mkdir()
     (gh / "hosts.yml").write_text("github.com: {}\n")
     monkeypatch.setenv("GH_CONFIG_DIR", str(gh))
     monkeypatch.setattr(provider, "review_tool_bin", lambda: None)
+    monkeypatch.setattr(provider, "isolation_mode", lambda: "host")
     monkeypatch.setattr(provider, "get_settings", lambda: {**provider.DEFAULT_SETTINGS})
     assert "GH_CONFIG_DIR" not in provider._runtime_env("v2", tmp_path), "既定は渡さない"
     monkeypatch.setattr(provider, "get_settings", lambda: {**provider.DEFAULT_SETTINGS, "github_cli": True})
     assert provider._runtime_env("v2", tmp_path)["GH_CONFIG_DIR"] == str(gh)
+    monkeypatch.setattr(provider, "isolation_mode", lambda: "box")
+    assert "GH_CONFIG_DIR" not in provider._runtime_env("v2", tmp_path), "箱へは渡さない"
+    monkeypatch.setattr(provider, "isolation_mode", lambda: "host")
     (gh / "hosts.yml").unlink()
     assert "GH_CONFIG_DIR" not in provider._runtime_env("v2", tmp_path), "ログインしていなければ渡さない"
+
+
+def test_box_launch_has_no_github_credentials(monkeypatch, tmp_path):
+    """目的: 箱の podman 引数に gh の設定・token の環境変数が出ない。根拠: 監査 2。"""
+    gh = tmp_path / "gh-config"
+    gh.mkdir()
+    (gh / "hosts.yml").write_text("github.com: {}\n")
+    monkeypatch.setenv("GH_CONFIG_DIR", str(gh))
+    monkeypatch.setenv("GH_TOKEN", "x")
+    monkeypatch.setattr(provider, "review_tool_bin", lambda: None)
+    monkeypatch.setattr(provider, "isolation_mode", lambda: "box")
+    monkeypatch.setattr(provider, "get_settings", lambda: {**provider.DEFAULT_SETTINGS, "github_cli": True})
+    from app.maintenance import sandbox
+    monkeypatch.setattr(sandbox.shutil, "which", lambda name: f"/usr/bin/{name}")
+    project = tmp_path / "proj"
+    project.mkdir()
+    config = tmp_path / "cfg"
+    config.mkdir()
+    argv, _ = provider._launch("v2", ["opencode", "serve"], project, config, interactive=False,
+                               extra_env={"GH_TOKEN": "y", "GITHUB_TOKEN": "z"})
+    text = "\n".join(argv)
+    assert str(gh) not in text and "GH_CONFIG_DIR" not in text and "GH_TOKEN" not in text and "GITHUB_TOKEN" not in text
 
 
 def test_gh_token_and_destructive_commands_are_denied():

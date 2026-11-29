@@ -1976,6 +1976,9 @@ async def node_scrape(config: dict, ctx: dict) -> dict:
 # ---- OCR（tesseract） ----
 
 
+_OCR_LANG = re.compile(r"[a-z]{3}(?:_[A-Za-z0-9]{1,16})?(?:\+[a-z]{3}(?:_[A-Za-z0-9]{1,16})?){0,5}")
+
+
 async def node_ocr(config: dict, ctx: dict) -> dict:
     import shutil as _shutil
 
@@ -1990,7 +1993,9 @@ async def node_ocr(config: dict, ctx: dict) -> dict:
         p = resolve(path)
     except (FileAccessError, FileNotFoundError) as e:
         raise NodeError(str(e))
-    lang = str(config.get("lang", "jpn+eng"))
+    lang = str(config.get("lang", "jpn+eng")).strip()
+    if not _OCR_LANG.fullmatch(lang):
+        raise NodeError("OCR の言語は tesseract の言語コード（jpn・eng・jpn+eng など）だけ指定できます")
 
     def run() -> str:
         import subprocess
@@ -2081,7 +2086,8 @@ async def node_ssh(config: dict, ctx: dict) -> dict:
     command = render_template(str(config.get("command", "")), ctx)
     if not host or not command:
         raise NodeError("host と command は必須です")
-    if not re.fullmatch(r"[A-Za-z0-9._@-]+", host) or (user and not re.fullmatch(r"[A-Za-z0-9._-]+", user)):
+    if (not re.fullmatch(r"[A-Za-z0-9._@-]+", host) or (user and not re.fullmatch(r"[A-Za-z0-9._-]+", user))
+            or host.startswith("-") or user.startswith("-")):
         raise NodeError("host / user に使用できない文字が含まれます")
     target = f"{user}@{host}" if user else host
     port = str(int(config.get("port", 22)))
@@ -2103,6 +2109,46 @@ GIT_SUBCOMMANDS = {
 }
 
 
+# git に別のコマンドを走らせる・任意のファイルへ書く・設定を差し替える引数（値は --name=値 でも次の引数でも）。
+# 2026-11-29 安全の監査 7（引数注入: clone --upload-pack=… / diff --output=… など）
+_GIT_DANGEROUS_LONG = frozenset({
+    "upload-pack", "receive-pack", "exec", "output", "config", "config-env", "git-dir", "work-tree", "exec-path",
+    "template", "separate-git-dir", "ext-diff", "textconv", "open-files-in-pager", "namespace", "super-prefix",
+    "upload-archive", "receive-pack", "no-index-hook",
+})
+# clone・fetch・pull・ls-remote の -u は --upload-pack、clone の -c は --config（core.sshCommand などで任意のコマンド）
+_GIT_DANGEROUS_SHORT = {"clone": "uc", "fetch": "u", "pull": "u"}
+_GIT_BAD_URL = re.compile(r"^(ext|fd)::", re.I)
+
+
+def git_safe_args(subcommand: str, extra: list[str]) -> list[str]:
+    """git ノードの引数を検査して返す（順序は変えない。-m の値のような位置が崩れないように）。
+
+    - 危ない長い引数（--upload-pack・--output・--config など。--名前=値 も）は NodeError
+    - clone・fetch・pull・ls-remote の短い引数に u（--upload-pack）、clone に c（--config）を含む束は NodeError
+    - 転送方式 ext:: / fd:: の位置引数は NodeError
+    - 利用者が書いた `--` より後ろは位置引数として扱う（先頭が - でも引数にならない）
+    """
+    short_bad = _GIT_DANGEROUS_SHORT.get(subcommand, "")
+    after_separator = False
+    for item in extra:
+        if after_separator:
+            pass
+        elif item == "--":
+            after_separator = True
+            continue
+        elif item.startswith("--"):
+            name = item[2:].split("=", 1)[0]
+            if name in _GIT_DANGEROUS_LONG:
+                raise NodeError(f"git の引数 --{name} は使えません")
+        elif item.startswith("-") and item != "-":
+            if any(char in short_bad for char in item[1:]):
+                raise NodeError(f"git {subcommand} の引数 {item} は使えません")
+        if _GIT_BAD_URL.match(item):
+            raise NodeError("git の転送方式 ext:: / fd:: は使えません")
+    return extra
+
+
 async def node_git(config: dict, ctx: dict) -> dict:
     subcommand = str(config.get("subcommand", "status")).strip()
     if subcommand not in GIT_SUBCOMMANDS:
@@ -2110,7 +2156,7 @@ async def node_git(config: dict, ctx: dict) -> dict:
     args_raw = render_template(str(config.get("args", "")), ctx).strip()
     import shlex
 
-    extra = shlex.split(args_raw) if args_raw else []
+    extra = git_safe_args(subcommand, shlex.split(args_raw) if args_raw else [])
     cwd = _resolve_cwd(config, ctx)
     timeout = min(float(config.get("timeout", 120)), 600)
     return await _run_command(["git", subcommand, *extra], cwd, timeout)

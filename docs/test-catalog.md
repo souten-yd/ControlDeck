@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 313 ファイル、3354 テスト（目的の未記入 93 ファイル）
+- backend: 318 ファイル、3385 テスト（目的の未記入 93 ファイル）
 - E2E: 165 spec、395 テスト
 
 ## backend（backend/tests）
@@ -48,6 +48,7 @@
 - `test_stdio_bridge_passes_host_rejection_reason_to_the_caller` — host が返した拒否理由をそのまま呼ぶ側へ渡す。
 - `test_stdio_bridge_keeps_generic_message_when_the_host_is_unreachable` — 接続そのものが立たないときは status が無いので、従来どおりの 1 文で返す。
 - `test_stdio_bridge_reports_status_when_the_rejection_body_is_unreadable` — 本文が JSON でなくても status だけは返す。無言で潰さない。
+- `test_bridge_keepalive_asks_the_host_so_the_token_is_renewed` — 目的: 橋は開いている間、定期的にホストへ問い合わせて token の更新を受ける（ホストは期限切れを loopback でも通さない）。
 
 ### backend/tests/test_addon_api.py
 
@@ -499,6 +500,14 @@
 - `test_rule_plan_matches_routing_cases_and_sets_depth` — ルールで決まるべき依頼はルールで正しく決まる（LLM に回してチャットにしない）。
 - `test_frontend_and_backend_share_the_routing_words` — 画面とサーバーが同じ語の表を読む（ずれると判定が食い違う）。
 - `test_llm_plan_can_choose_deep`
+
+### backend/tests/test_audit_aggregation.py
+
+目的: 監査の記録のノイズ。 目的: Add-on の定常の成功の呼び出し（token の照会・Job の途中経過・lease の延長・橋）は 1 件ずつ残さず、 時間ごとの件数にする。失敗・拒否・Job の終了・管理操作は今までどおり 1 件ずつ。 根拠: 2026-11-29 全体の監査 §1.6（166,759 件中 89,893 件が token 照会の成功で、本物の操作が埋もれ肥大していた）。
+
+- `test_routine_successes_become_one_hourly_row_with_a_count`
+- `test_failures_and_terminal_updates_stay_individual`
+- `test_other_actions_are_not_aggregated`
 
 ### backend/tests/test_auth.py
 
@@ -1291,6 +1300,15 @@
 - `test_password_change_reauthenticates_revokes_sessions_and_audits`
 - `test_totp_verify_and_disable_have_shared_user_endpoint_limits`
 
+### backend/tests/test_data_perms.py
+
+目的: data ディレクトリの権限の是正。 目的: 起動時に data を 0700、DB・鍵・設定 JSON を 0600 相当にする。既存の 0775 / 0644 を直し、 所有者が違うもの・symlink は触らず、全体の umask は変えない。根拠: 2026-11-29 全体の監査 §2.1。
+
+- `test_harden_fixes_directory_db_and_keys`
+- `test_harden_keeps_owner_exec_bits_and_does_not_follow_symlinks`
+- `test_harden_does_not_change_process_umask`
+- `test_harden_missing_directory_does_not_raise`
+
 ### backend/tests/test_database_runtime.py
 
 目的: **未記入**
@@ -1374,7 +1392,7 @@
 - `test_names_are_validated`
 - `test_podman_mounts_only_the_box_writable`
 - `test_opencode_plugins_visible_readonly_without_exposing_other_features`
-- `test_github_config_only_when_allowed`
+- `test_github_config_is_never_mounted_into_the_box` — 目的: 箱（外へ出られる）へ gh の token を渡さない。根拠: 2026-11-29 安全の監査 2。github=True でも渡らない。
 - `test_destroy_stays_inside_the_sandbox_root`
 - `test_mirror_config_points_inside_the_box`
 - `test_opencode_cannot_stop_production_through_deck_sh`
@@ -1928,6 +1946,16 @@
 - `test_presets_list_codedev_and_installed_addon_libraries`
 - `test_addon_library_is_hidden_and_closed_until_the_addon_is_installed`
 - `test_installed_addon_opens_assets_only_not_the_rest_of_its_data`
+
+### backend/tests/test_files_deny_list.py
+
+目的: Files の拒否リスト。 目的: 秘密（認証情報・署名鍵・鍵の保存庫）は読むのも書くのも拒否し、本番の起動設定（systemd の unit・ シェルの rc・autostart）は書くのだけ拒否する。判定はパスの正規化（symlink・..）の後で行う。 根拠: 2026-11-29 全体の監査 §2.4（~/.claude・~/.codex・~/.keys・~/.config/gh などが読めた）。
+
+- `test_secrets_are_denied_for_read_and_write`
+- `test_data_key_store_is_denied`
+- `test_systemd_units_and_shell_rc_are_write_only_denied`
+- `test_deny_is_checked_after_normalization`
+- `test_ordinary_files_still_work`
 
 ### backend/tests/test_flow_app.py
 
@@ -2656,7 +2684,7 @@
 - `test_forwarded_headers_cannot_claim_to_be_local`
 - `test_a_request_without_a_peer_address_is_not_local`
 - `test_llm_gateway_needs_no_key_from_this_machine_but_still_does_from_outside`
-- `test_expired_mcp_token_still_works_from_this_machine_only`
+- `test_expired_mcp_token_is_refused_even_from_this_machine` — 目的: 期限切れの MCP token は loopback からでも通さない。根拠: 漏れた古い token が永続的に使える
 - `test_a_tampered_token_is_refused_even_from_this_machine` — 期限を見ないだけで、署名を見ないわけではない。
 
 ### backend/tests/test_logs_redaction.py
@@ -3252,7 +3280,6 @@
 - `test_deep_research_default_sources_in_normal_conversation`
 - `test_confidential_is_one_way_audited_and_can_start_secret`
 - `test_fork_of_secret_conversation_stays_secret`
-- `test_search_endpoint_refuses_web_and_academic_for_secret_conversation`
 - `test_local_target_replaces_cloud_with_local_default_or_refuses`
 - `test_confidential_mark_only_when_request_supports_it`
 - `test_chat_auto_mode_web_search_tool_only_in_normal_conversation`
@@ -3260,6 +3287,17 @@
 - `test_chat_web_mode_becomes_plain_chat_in_secret_conversation` — 明示の「Web」「学術」でも、秘密の会話は検索をせず普通の会話にして、止めていることを示す。
 - `test_send_in_secret_conversation_uses_local_model_and_refuses_opencode`
 - `test_pressing_midway_cancels_running_generation`
+
+### backend/tests/test_ollama_base_url_guard.py
+
+目的: Ollama の宛先（base_url）の検証。 目的: Ollama は「ローカル」とみなされ、守るデータの LLM 呼び出しがここへ向かう。宛先を外部の URL に 書き換えられると守るデータが外へ出るので、loopback か管理者が許した LAN の宛先だけを受け、 変更は settings.manage で監査に残す。根拠: 2026-11-29 全体の監査 §2.5。
+
+- `test_loopback_is_accepted`
+- `test_external_and_odd_urls_are_rejected`
+- `test_lan_only_when_admin_allowed`
+- `test_stored_bad_url_falls_back_to_default`
+- `test_put_settings_requires_manage_validates_and_audits`
+- `test_settings_endpoint_permission_is_settings_manage`
 
 ### backend/tests/test_opencode_box_git_worktree.py
 
@@ -3351,7 +3389,8 @@
 - `test_team_worker_research_respects_team_settings` — 目的: Nexarch のチームの担い手の精密調査（control_deck.research）が、チームの設定に従うこと。
 - `test_context7_is_off_until_turned_on`
 - `test_reviewer_cannot_edit_and_gets_ast_grep`
-- `test_github_cli_only_when_allowed`
+- `test_github_cli_only_when_allowed` — 目的: gh の設定は host 実行で許したときだけ。箱では設定が True でも渡さない（監査 2・2026-11-29）。
+- `test_box_launch_has_no_github_credentials` — 目的: 箱の podman 引数に gh の設定・token の環境変数が出ない。根拠: 監査 2。
 - `test_gh_token_and_destructive_commands_are_denied`
 - `test_opencode_runs_in_a_project_box`
 - `test_host_mode_and_missing_podman_fall_back`
@@ -3815,7 +3854,6 @@
 - `test_public_patent_publications_from_apis_are_not_protected` — 公式 API・フィードから取った公報は公開として保存し、守るデータにしない（外へ出てよい）。
 - `test_workflow_refuses_egress_nodes_after_reading_protected_data` — 守るデータを読んだ実行では、許可の一覧に無いノード（HTTP・Webhook・ダウンロード・スクレイピング・SSH・Python・
 - `test_engine_calls_the_protected_gate_before_every_node` — engine の 1 ノードの実行の入口が、実行の前に refuse_after_protected を呼ぶこと（入口を通らない道を作らない）。
-- `test_chat_search_refuses_protected_sources_unless_the_conversation_is_locked` — 鍵のない会話（会話の指定が無い場合も）からは、守る資料のコレクションを Deep Research の情報源にできない。
 
 ### backend/tests/test_radiance_runtime.py
 
@@ -4211,9 +4249,7 @@
 - `test_pc_state_recovery_sample_persists_progress`
 - `test_install_substitutes_llm_model` — コピー時に base_url/model を渡すとサンプル既定 LLM が差し替わる。
 - `test_register_workflow_validates_definition`
-- `test_chat_search_rejects_unknown_mode`
 - `test_generated_definition_validator`
-- `test_workflow_generation_uses_configured_schema_mode` — reasoningを無制限に走らせず、構造化出力を要求する。
 - `test_persistent_chat_defaults_to_fast_non_thinking_mode`
 
 ### backend/tests/test_sandbox_gateway.py
@@ -4234,6 +4270,8 @@
 - `test_mcp_tools_listing_is_narrowed_and_renewed_token_is_not_passed_on`
 - `test_mcp_upstream_errors_pass_through_and_token_stays_out_of_logs`
 - `test_relay_reads_the_token_from_the_environment_not_argv`
+- `test_relay_adopts_the_renewed_mcp_token_and_never_shows_it_to_the_box` — 目的: 上流は期限切れの token を通さないので、中継は上流が返す更新後の token へ乗り換える。箱へは見せない。
+- `test_relay_keepalive_renews_the_token_while_idle` — 目的: 使われないまま 8 時間たっても token が切れないよう、中継が定期的に上流へ問い合わせて更新する。
 
 ### backend/tests/test_searxng_helper.py
 
@@ -4244,6 +4282,21 @@
 - `test_is_local_detection`
 - `test_ensure_running_noop_for_remote_and_unregistered` — リモート URL は何もしない。未登録環境でも例外を出さない（検索側のエラーに任せる）。
 - `test_idle_check_stops_regardless_of_starter` — 起動元を問わずアイドル停止する。利用時刻不明時は猶予を仕切り直す。
+
+### backend/tests/test_security_small_holes.py
+
+目的: 細かい穴（2026-11-29 全体の監査 §2.6・§1.1）。 目的: git ノードの引数注入、OCR の言語指定、ssh の host、SMTP の出口、未ログインの /meta を塞ぐ。 根拠: 監査 7。ノード・通知は管理者が設定するが、守るデータを読んだ実行や取り込んだ文章が引数・宛先に混ざる形を断つ。
+
+- `test_git_dangerous_arguments_are_refused`
+- `test_ordinary_git_arguments_still_pass_in_order`
+- `test_node_git_refuses_before_running`
+- `test_ocr_lang_rejects_non_language_codes`
+- `test_ocr_lang_accepts_language_codes`
+- `test_ssh_host_cannot_start_with_dash`
+- `test_smtp_does_not_connect_to_internal_addresses` — 目的: SMTP も egress の関所を通す。許可していない内部の宛先へは接続を試みない。
+- `test_smtp_lan_host_needs_the_admin_allow_list`
+- `test_smtp_ports_are_limited`
+- `test_meta_is_minimal_without_login_and_full_with_login`
 
 ### backend/tests/test_selection_only_explicit.py
 
@@ -4264,6 +4317,9 @@
 - `test_revocation_and_disabled_user_reject_persistent_session`
 - `test_secure_cookie_on_login`
 - `test_negative_timeout_rejected`
+- `test_default_is_30_days_of_disuse` — 目的: セッションの既定は「使わないまま 30 日で切る」。根拠: 利用者の決定（2026-11-29）・監査 1.5（23 本が無期限だった）。
+- `test_idle_30_days_expires_but_use_extends`
+- `test_existing_non_expiring_session_counts_from_last_use` — 目的: 期限なしだった既存のセッションを、いきなり全員ログアウトさせない。最後に使った時刻から数える。
 
 ### backend/tests/test_settings_keys.py
 

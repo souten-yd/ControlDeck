@@ -59,8 +59,12 @@ def test_llm_gateway_needs_no_key_from_this_machine_but_still_does_from_outside(
     assert outside.value.status_code in (401, 503)
 
 
-def test_expired_mcp_token_still_works_from_this_machine_only():
+def test_expired_mcp_token_is_refused_even_from_this_machine():
+    """目的: 期限切れの MCP token は loopback からでも通さない。根拠: 漏れた古い token が永続的に使える
+    （2026-11-29 全体の監査 §1.3）。長い session は橋・中継が token を更新し続ける（別の試験）。"""
     import time
+
+    from fastapi import HTTPException
 
     from app.addons import agent_mcp, tokens
 
@@ -68,18 +72,21 @@ def test_expired_mcp_token_still_works_from_this_machine_only():
         "control-deck", subject="opencode:tui-1", kind="agent-mcp",
         actor_user_id=1, ttl_seconds=1,
     )
-    expired_at = int(time.time()) + 5
-
-    def verify(*, allow_expired):
-        return tokens.verify(
-            token, addon_id="control-deck", kind="agent-mcp",
-            max_ttl_seconds=agent_mcp.MCP_TOKEN_TTL_SECONDS,
-            now=expired_at, allow_expired=allow_expired,
-        )
-
-    assert verify(allow_expired=True)["sub"] == "opencode:tui-1"
+    # 署名の検証としては期限切れが弾かれる（allow_expired の既定は False）
     with pytest.raises(tokens.AddonTokenError):
-        verify(allow_expired=False)
+        tokens.verify(token, addon_id="control-deck", kind="agent-mcp",
+                      max_ttl_seconds=agent_mcp.MCP_TOKEN_TTL_SECONDS, now=int(time.time()) + 5)
+    # エンドポイントの入口（loopback＋固定ヘッダ）でも通らない
+    import app.addons.agent_mcp as module
+
+    real_time = time.time
+    time.time = lambda: real_time() + 5
+    try:
+        with pytest.raises(HTTPException) as refused:
+            module._bearer_user(f"Bearer {token}", None, _request("127.0.0.1", HEADER))
+    finally:
+        time.time = real_time
+    assert refused.value.status_code == 401
 
 
 def test_a_tampered_token_is_refused_even_from_this_machine():

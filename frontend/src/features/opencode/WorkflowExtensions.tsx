@@ -48,7 +48,7 @@ export interface Workflow {
   /** この PC で設定済みの gh を session から使わせるか。 */
   github_cli?: boolean;
   /** この PC の gh が導入・ログイン済みか。 */
-  github?: { installed: boolean; configured: boolean };
+  github?: { installed: boolean; configured: boolean; blocked_in_box?: boolean };
   /** OpenCode を動かす場所。box: プロジェクトの箱（推奨）、host: 利用者と同じ権限。 */
   isolation?: "box" | "host";
   /** いま実際に使われる場所（podman が無ければ host）。 */
@@ -172,10 +172,11 @@ export function WorkflowExtensions({ value, onChange, editable }: {
         onChange={(v) => onChange({ ...value, context7: v })} />
       {!has("context7") && <p className="-mt-1 text-[11px]">{installLink("context7")}</p>}
       <Toggle label="GitHub 連携（この PC の gh を使う）"
-        hint={!value.github?.installed ? "gh（GitHub CLI）が見つかりません"
+        hint={value.github?.blocked_in_box ? "箱で動かしているあいだは渡しません（箱は外へ出られるため token が漏れる恐れ）。PR の取り込みは ControlDeck が行います"
+          : !value.github?.installed ? "gh（GitHub CLI）が見つかりません"
           : !value.github?.configured ? "gh がログインしていません。ターミナルで gh auth login を実行してください"
           : "AI が gh と git push で PR・Issue・Actions を扱えます。この PC の GitHub の権限をそのまま使います"}
-        value={Boolean(value.github_cli)} disabled={!editable || !value.github?.configured}
+        value={Boolean(value.github_cli)} disabled={!editable || !value.github?.configured || Boolean(value.github?.blocked_in_box)}
         onChange={(v) => onChange({ ...value, github_cli: v })} />
       {value.github_cli && (
         <p className="-mt-1 rounded-lg bg-amber-50 px-2 py-1.5 text-[11px] text-amber-800 dark:bg-amber-950/40 dark:text-amber-200">

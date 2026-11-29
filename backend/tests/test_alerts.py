@@ -81,8 +81,8 @@ def test_email_notification_uses_starttls_login_and_message(monkeypatch):
     calls = []
 
     class SMTP:
-        def __init__(self, host, port, timeout):
-            calls.append(("connect", host, port, timeout))
+        def __init__(self, host, port, timeout, pinned=None):
+            calls.append(("connect", host, port, timeout, pinned))
 
         def __enter__(self):
             return self
@@ -102,7 +102,9 @@ def test_email_notification_uses_starttls_login_and_message(monkeypatch):
         def send_message(self, message):
             calls.append(("message", message["Subject"], message["From"], message["To"], message.get_content().strip()))
 
-    monkeypatch.setattr(notify.smtplib, "SMTP", SMTP)
+    monkeypatch.setattr(notify, "_PinnedSMTP", SMTP)
+    # 出口の関所（egress）が名前を検査して、検査したアドレスへ固定する（2026-11-29 安全の監査 7）
+    monkeypatch.setattr(notify.egress, "resolve_public_sync", lambda host, port, policy: ["203.0.113.5"])
     destination = json.dumps(
         {
             "host": "smtp.example.com",
@@ -115,7 +117,7 @@ def test_email_notification_uses_starttls_login_and_message(monkeypatch):
         }
     )
     assert asyncio.run(notify.send_notification("email", destination, "Alert", "CPU is high")) is True
-    assert calls[0] == ("connect", "smtp.example.com", 587, 15)
+    assert calls[0] == ("connect", "smtp.example.com", 587, 15, "203.0.113.5")
     assert ("starttls", True) in calls
     assert ("login", "mailer", "secret") in calls
     assert ("message", "Alert", "deck@example.com", "admin@example.com", "CPU is high") in calls

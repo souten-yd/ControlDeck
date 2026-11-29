@@ -1094,3 +1094,27 @@ def test_stdio_bridge_reports_status_when_the_rejection_body_is_unreadable(monke
     with pytest.raises(bridge.BridgeError) as raised:
         bridge._host_request("/call", payload={"name": "media.generate"})
     assert "500" in str(raised.value)
+
+
+def test_bridge_keepalive_asks_the_host_so_the_token_is_renewed(monkeypatch):
+    """目的: 橋は開いている間、定期的にホストへ問い合わせて token の更新を受ける（ホストは期限切れを loopback でも通さない）。
+    根拠: 2026-11-29 全体の監査 §1.3。失敗しても橋は落ちない。"""
+    from app.integrations.opencode import addon_mcp_bridge as bridge
+
+    calls = []
+
+    def host_request(path, **_kwargs):
+        calls.append(path)
+        if len(calls) == 1:
+            raise bridge.BridgeError("down")
+        if len(calls) >= 3:
+            raise SystemExit
+        return {}
+
+    monkeypatch.setattr(bridge, "_host_request", host_request)
+    monkeypatch.setattr(bridge.time, "sleep", lambda _s: None)
+    try:
+        bridge._keepalive_loop(0)
+    except SystemExit:
+        pass
+    assert calls == ["/tools", "/tools", "/tools"]
