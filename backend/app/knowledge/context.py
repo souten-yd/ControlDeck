@@ -22,6 +22,8 @@ class Built:
     text: str
     mode: str                       # full / outline / empty
     sources: list[dict] = field(default_factory=list)
+    # 公開範囲で外した守るデータの件数（ロックしていない会話の画面に「全範囲なら見つかるかもしれない」を出す合図。中身は渡さない）
+    hidden_protected: int = 0
 
     def as_dict(self) -> dict:
         return {"text": self.text, "mode": self.mode, "sources": self.sources}
@@ -105,9 +107,13 @@ async def search_and_build(question: str, *, consumer: str, budget_chars: int, b
                                      bound=list(bound), query_vector=vector, model=model,
                                      mode="hybrid" if vector is not None else "fulltext",
                                      limit=max_docs * 2 if exclude_protected else max_docs)
+    hidden = 0
     if exclude_protected:
         from app.knowledge import protection
 
-        ranked = [d for d in ranked if not protection.is_protected_doc(d)][:max_docs]
+        kept = [d for d in ranked if not protection.is_protected_doc(d)]
+        hidden = len(ranked) - len(kept)
+        ranked = kept[:max_docs]
     built = await asyncio.to_thread(build, question, ranked, budget_chars, max_docs=max_docs)
+    built.hidden_protected = hidden
     return built, ranked

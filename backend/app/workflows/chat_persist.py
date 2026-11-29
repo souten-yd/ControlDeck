@@ -2113,6 +2113,10 @@ async def _run_chat_job_impl(job: jobs.Job, assistant_id: str, conv_id: str,
                         max_chars=knowledge_tool["max_chars"], exclude_protected=not knowledge_tool["full_scope"])
                     from app.knowledge import protection
 
+                    if record.get("hidden_protected"):
+                        # 公開範囲で外した守るデータがあった合図（件数だけ。中身はモデルにも画面にも渡さない）
+                        buf["meta"]["protected_hidden"] = int(buf["meta"].get("protected_hidden") or 0) + int(record["hidden_protected"])
+
                     if knowledge_tool["consumer"] == "local" and protection.sources_protected(record.get("sources")):
                         # 守るデータ（規格・自分のアイデア）がモデルへ渡った。この会話は自動で秘密（解除不可）にする。
                         # 以後はローカルだけ・外部の調査なし・OpenCode へ引き継がない（履歴がクラウドへ出ないように）
