@@ -68,6 +68,8 @@ class Server:
     owner: int | None = None
     # 作業場（開発用の箱）の中で動くサーバーなら、その箱の名前。空は今までのプロジェクトの箱
     workspace: str = ""
+    # 起こしたときの ControlDeck の版（コードのコミット）。本体が更新されたら、道具の一覧が古いので作り直す
+    app_version: str = ""
 
     @property
     def base(self) -> str:
@@ -100,6 +102,43 @@ def _state_path(key: str) -> Path:
     if not key.isalnum():
         raise ChatServerError("不正なサーバーキーです")
     return _state_dir() / f"{key}.json"
+
+
+_APP_VERSION: str | None = None
+
+
+def app_version() -> str:
+    """いま動いている ControlDeck のコードの版（git のコミット）。読めなければ空（その場合は作り直しの判定をしない）。"""
+    global _APP_VERSION
+    if _APP_VERSION is None:
+        try:
+            out = subprocess.run(["git", "rev-parse", "HEAD"], cwd=str(Path(__file__).resolve().parent),
+                                 capture_output=True, text=True, timeout=5)
+            _APP_VERSION = out.stdout.strip() if out.returncode == 0 else ""
+        except (OSError, subprocess.SubprocessError):
+            _APP_VERSION = ""
+    return _APP_VERSION
+
+
+def _busy(key: str) -> bool:
+    """このサーバーで生成中の会話の回があるか（作り直すと、その回が途中で切れる）。"""
+    from app.database import SessionLocal
+    from app.models import ChatMessage
+
+    try:
+        with SessionLocal() as db:
+            return db.query(ChatMessage.id).filter(
+                ChatMessage.role == "assistant", ChatMessage.status == "generating",
+                ChatMessage.meta_json.like(f'%"server_key": "{key}"%')).first() is not None
+    except Exception:  # noqa: BLE001 - 分からなければ作り直さない（安全側）
+        return True
+
+
+def stale(server: Server) -> bool:
+    """本体が更新された後の古いサーバーか（道具の一覧が古い）。2026-11-29 の本番の評価: v0.208 で足した
+    nexarch_team_control が、前から常駐していた会話の OpenCode に見えず、アシスタントがチームを止められなかった。"""
+    current = app_version()
+    return bool(current) and server.app_version != current
 
 
 def load(key: str) -> Server | None:
@@ -304,7 +343,7 @@ def _start(project: Path, owner_user_id: int | None, key: str) -> Server:
     os.chmod(env_file, 0o600)
     server = Server(key=key, port=port, password=password, unit=f"cd-opencode-chat-{key}",
                     config=str(config), project=str(project), permission_file=str(permission_file),
-                    started_at=time.time(), last_used=time.time(), owner=owner_user_id)
+                    started_at=time.time(), last_used=time.time(), owner=owner_user_id, app_version=app_version())
     set_mode(server, str(settings.get("chat_permission_mode") or "auto"))
     command = [str(binary), "serve", "--hostname", "127.0.0.1", "--port", str(port)]
     command, launch_env = provider._launch(
@@ -395,7 +434,7 @@ def _start_workspace(box, owner_user_id: int | None, key: str, *, network: str =
     os.chmod(env_file, 0o600)
     server = Server(key=key, port=port, password=password, unit=f"cd-opencode-chat-{key}",
                     config=str(config_dir), project=str(box.repo), permission_file=str(permission_file),
-                    started_at=time.time(), last_used=time.time(), owner=owner_user_id, workspace=box.name)
+                    started_at=time.time(), last_used=time.time(), owner=owner_user_id, app_version=app_version(), workspace=box.name)
     set_mode(server, str(provider.get_settings().get("chat_permission_mode") or "auto"))
     command = [str(binary), "serve", "--hostname", "127.0.0.1", "--port", str(port)]
     try:
@@ -435,6 +474,10 @@ async def ensure(project: Path, owner_user_id: int | None, *, network: str = "ga
     async with lock:
         await asyncio.to_thread(reap_idle, keep=key)
         server = await asyncio.to_thread(load, key)
+        if server is not None and stale(server) and not await asyncio.to_thread(_busy, key):
+            logger.info("本体が更新されたので、会話の OpenCode のサーバー %s を作り直します", key)
+            await asyncio.to_thread(stop, key)
+            server = None
         if server is not None and await _healthy(server):
             await asyncio.to_thread(touch, server)
             if box is not None:
