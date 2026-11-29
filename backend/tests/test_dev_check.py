@@ -156,3 +156,11 @@ def test_clean_env_does_not_pass_the_trusted_gate_path_to_tests(monkeypatch):
     monkeypatch.setenv("CONTROL_DECK_DEV_CHECK_REPO", "/box/repo")
     env = dc._clean_env()
     assert "PYTHONPATH" not in env and "CONTROL_DECK_DEV_CHECK_REPO" not in env
+
+
+def test_route_verify_check_passes_skips_and_fails():
+    # 目的: ルートマップの検証を関門に入れる。コードも地図も変えていなければ流さず、新しい不合格（終了コード 1）で落とす
+    assert dc.check_route_verify([], None).status == dc.SKIP
+    assert dc.check_route_verify(["backend/app/a.py"], (0, "検査 3 件 / 既知の不合格 1 件 / 新しい不合格 0 件\n合格\n")).status == dc.OK
+    bad = dc.check_route_verify(["backend/app/a.py"], (1, "検査 3 件 / 既知の不合格 1 件 / 新しい不合格 1 件\n不合格\n"))
+    assert bad.status == dc.NG and "新しい不合格 1 件" in bad.message

@@ -99,6 +99,136 @@ def test_route_map_doc_matches_the_data():
         "docs/ROUTE-MAP.md が backend/app/route_map.py と食い違っています。./deck.sh route-map で作り直してください"
 
 
+# ---------------------------------------------------------------- 妥当性検証（app/route_verify.py）
+# 目的: 地図がコードの実際と合っているか（実在・逆向き・守りの裏付け・地図の外の出口）を関門にし、
+# 既知の不合格（KNOWN_GAPS）以外が出たら落とす。根拠: 2026-11-29 利用者「ルートマップに妥当性検証を」。
+from app import route_verify  # noqa: E402
+
+
+def test_route_verify_has_no_new_failures():
+    findings = route_verify.verify()
+    new = route_verify.failures(findings)
+    assert not new, "地図とコードが合っていません（./deck.sh route-verify）:\n" + "\n".join(
+        f"- {f.target} {f.check}: {f.detail} {f.evidence}" for f in new)
+
+
+def test_known_gaps_state_reason_issue_and_risk():
+    for key, gap in route_verify.KNOWN_GAPS.items():
+        assert gap.reason and gap.issue and gap.risk in ("高", "中", "低"), key
+
+
+def _fake_repo(tmp_path, files: dict[str, str]):
+    for rel, text in files.items():
+        path = tmp_path / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+    return tmp_path
+
+
+def _route(route_id="r1", channel="api", guards=("auth",), owner=("backend/app/x.py",)):
+    return route_map.Route(route_id, "user", "backend", channel, "x", tuple(guards), tuple(owner), "ui")
+
+
+def test_verify_detects_a_missing_owner_file(tmp_path):
+    root = _fake_repo(tmp_path, {"backend/app/__init__.py": ""})
+    found = route_verify.check_owners([_route(owner=("backend/app/missing.py",))], root)
+    assert [f.ok for f in found] == [False]
+
+
+def test_verify_detects_an_unbacked_guard_claim_and_accepts_a_backed_one(tmp_path):
+    root = _fake_repo(tmp_path, {"backend/app/x.py": "def f():\n    return 1\n",
+                                 "backend/app/y.py": "def f(user=Depends(require_permission('a'))):\n    return 1\n"})
+    bad = route_verify.check_guards([_route(owner=("backend/app/x.py",))], root)
+    good = route_verify.check_guards([_route(owner=("backend/app/y.py",))], root)
+    assert [f.ok for f in bad] == [False] and "裏付けられない" in bad[0].detail
+    assert [f.ok for f in good] == [True] and good[0].evidence == "backend/app/y.py:1"
+
+
+def test_verify_ignores_a_marker_that_is_only_in_a_comment(tmp_path):
+    root = _fake_repo(tmp_path, {"backend/app/x.py": "# require_permission は後で足す\nx = 1\n"})
+    assert [f.ok for f in route_verify.check_guards([_route()], root)] == [False]
+
+
+def test_verify_finds_a_guard_through_an_imported_module(tmp_path):
+    root = _fake_repo(tmp_path, {"backend/app/x.py": "from app import helper\n",
+                                 "backend/app/helper.py": "def g():\n    resolve(\n"})
+    found = route_verify.check_guards([_route(guards=("path_check",))], root)
+    assert [f.ok for f in found] == [True]
+
+
+def test_verify_detects_an_egress_outside_the_map_and_accepts_allowed_or_guarded(tmp_path):
+    root = _fake_repo(tmp_path, {
+        "backend/app/leak.py": "import httpx\nasync def f():\n    async with httpx.AsyncClient() as c:\n        await c.get('https://example.com')\n",
+        "backend/app/inner.py": "import httpx\ndef f():\n    httpx.Client()\n",
+        "backend/app/safe.py": "import httpx\nfrom app.security.offline import guarded_client\ndef f():\n    guarded_client()\n    httpx.Client()\n",
+        "backend/app/words.py": "requests = []\nrequests.append(1)\n",
+    })
+    found = route_verify.check_egress([_route(channel="api")], root, allowed={"backend/app/inner.py": "内部だけ"})
+    by = {f.target: f for f in found}
+    assert not by["backend/app/leak.py"].ok and by["backend/app/leak.py"].check == "egress_outside_map"
+    assert by["backend/app/inner.py"].ok
+    # guarded_client を使うが egress の owner でない → 地図に足し忘れ
+    assert not by["backend/app/safe.py"].ok and by["backend/app/safe.py"].check == "guard_user_is_egress_owner"
+    assert "backend/app/words.py" not in by  # 名前が requests なだけの変数は出口ではない
+
+
+def test_verify_still_checks_calls_of_an_egress_owner(tmp_path):
+    root = _fake_repo(tmp_path, {"backend/app/o.py": "import httpx\ndef f():\n    httpx.Client()\n"})
+    found = route_verify.check_egress([_route(channel="egress", owner=("backend/app/o.py",))], root)
+    assert [f.check for f in found] == ["egress_call_unguarded"]  # owner でも、検査を通らない呼び出しは出口として不合格
+
+
+def test_verify_detects_names_that_vanished_or_are_missing_from_the_map():
+    routes = [dataclasses_replace(_route(), tools=("control_deck.gone",), kinds=("k",))]
+    found = route_verify.check_name_sets(routes, {"tools": {"control_deck.new"}, "kinds": {"k"}})
+    checks = {(f.check, f.ok) for f in found}
+    assert ("mcp_tool_exists", False) in checks and ("mcp_tool_on_map", False) in checks and ("notify_kind_exists", True) in checks
+
+
+def dataclasses_replace(route, **kwargs):
+    import dataclasses
+    return dataclasses.replace(route, **kwargs)
+
+
+def test_known_gaps_do_not_fail_but_stale_ones_do():
+    gap = route_verify.Gap("理由", "課題", "低")
+    still = route_verify._apply_known([route_verify.Finding("a", "c", False, "d")], {("a", "c"): gap})
+    assert route_verify.failures(still) == [] and still[0].known
+    stale = route_verify._apply_known([route_verify.Finding("a", "c", True, "d")], {("a", "c"): gap})
+    assert len(route_verify.failures(stale)) == 1  # 直ったのに KNOWN_GAPS に残っている
+
+
+def test_func_calls_is_function_scoped():
+    source = "def a():\n    guarded_client()\n\ndef b():\n    return 1\n"
+    assert route_verify.func_calls(source, "a", ("guarded_client",))
+    assert not route_verify.func_calls(source, "b", ("guarded_client",))
+
+
+def test_unguarded_routes_are_listed_not_failed():
+    assert route_verify.unguarded([_route(guards=())]) == ["r1"]
+
+
+def test_verify_checks_each_call_even_in_an_egress_owner(tmp_path):
+    # 目的: egress の owner であることを理由に、出口の検査を通らない呼び出しを許さない（呼び出し＝それを含む関数ごと）
+    root = _fake_repo(tmp_path, {"backend/app/o.py": (
+        "import httpx\nfrom app.security.offline import guarded_client\n"
+        "def safe():\n    guarded_client()\n    httpx.Client()\n"
+        "def raw():\n    httpx.AsyncClient()\n"
+        "def inner():\n    httpx.Client()\n")})
+    route = _route(channel="egress", guards=("ssrf_guard",), owner=("backend/app/o.py",))
+    by = {f.target: f for f in route_verify.check_egress([route], root, allowed_calls={"backend/app/o.py::inner": "内部だけ"})}
+    assert "backend/app/o.py::safe" not in by
+    assert not by["backend/app/o.py::raw"].ok and by["backend/app/o.py::raw"].check == "egress_call_unguarded"
+    assert by["backend/app/o.py::inner"].ok
+
+
+def test_verify_flags_an_egress_route_without_ssrf_guard_or_approval():
+    found = route_verify.check_egress_claims([_route("e1", channel="egress", guards=("confidential",)),
+                                              _route("e2", channel="egress", guards=("approval",)),
+                                              _route("a1", channel="api", guards=())])
+    assert [f.target for f in found] == ["e1"]
+
+
 def test_no_exact_duplicate_routes():
     """同じ src・dst・channel・carries の完全な重複を作らない（同じ機能に別のルートを作らない決まり）。
     同じ元・先・道でも、流れるものが違えば別のルート。同じなら既存のルートへ callers・owner として足す。

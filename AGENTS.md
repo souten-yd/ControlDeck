@@ -191,6 +191,7 @@ scripts/ 配下は deck.sh への互換ラッパーのみ。新しい運用操�
 
 - 新しく AI（モデル・CLI・道具）を足す、情報を渡す機能（LLM の呼び出し・MCP の道具・通知・外部への通信・tmux への送り込み・鍵の保存）を作るときは、**先に `backend/app/route_map.py` にルート（from・to・channel・流れるもの・守り・owner）を書き**、`./deck.sh route-map` で図と表（`docs/ROUTE-MAP.md`）を作り直す。`docs/ROUTE-MAP.md` は手で編集しない。
 - 地図はデータで持ち、`backend/tests/test_route_map.py` がコードの実際の一覧（`cloud.CALLERS`・MCP の道具・`events.KINDS`・`ensure_external_allowed` / `guarded_client` を使うファイル・`inject_input` を呼ぶファイル）と突き合わせる。**地図に無いルートがあると試験が落ち、開発の関門（`./deck.sh dev-check`）が不合格になる**。backend のコードを変えると、この試験は常に流れる。
+- 地図が「コードの実際と合っているか」は `./deck.sh route-verify`（`backend/app/route_verify.py`）で確かめる: owner・callers・tools・kinds の実在と逆向き、guards の各印の実装の裏付け、地図の外の外部への出口。新しい不合格で終了コード 1（dev-check にも入る）。既知の不合格は `KNOWN_GAPS`（理由と担当の課題つき）に明示し、直ったら消す。内部だけへ出るファイルは `ALLOWED_EGRESS` に理由つきで足す。結果の要約は `docs/ROUTE-MAP.md` の先頭。
 - 地図に鍵の値は書かない（「どこに保存されるか」「誰が読まないか」だけ）。守りの無いルートは表の guards が「なし」になるので、足すときに守り（`confidential`・`local_only`・`approval` など）が要らないか考える。
 - **機能開発では必ず地図を先に読む**（2026-11-29 利用者「このルートマップは機能開発の際は必ず参照し、変更があった場合はルートの動作評価やテスト、メンテなどを必ず行う」）。計画の段で、使う既存のルートを地図から選び、足す・変えるルートを PR の本文に書く。
 - **ルートを足した・変えたら、そのルートの動作を評価する**: そのルートを通る試験（正常・守りが効いて断る場合の両方）を足すか直し、実際の経路（ゲートウェイ・MCP・通知・外部の出口）で一度動かして確かめる。消したルートは地図とコードの両方から消す（地図だけ残さない）。

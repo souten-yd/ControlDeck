@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 298 ファイル、3157 テスト（目的の未記入 93 ファイル）
+- backend: 298 ファイル、3172 テスト（目的の未記入 93 ファイル）
 - E2E: 163 spec、393 テスト
 
 ## backend（backend/tests）
@@ -1324,6 +1324,7 @@
 - `test_report_lists_failures_and_the_verdict`
 - `test_gather_diff_sees_changes_added_lines_and_untracked_files`
 - `test_clean_env_does_not_pass_the_trusted_gate_path_to_tests` — U21: 関門を信頼できる版で動かすときの PYTHONPATH を子（作業場の pytest）へ渡さない。渡すと作業場のテストが
+- `test_route_verify_check_passes_skips_and_fails`
 
 ### backend/tests/test_dev_sandbox.py
 
@@ -3881,6 +3882,20 @@
 - `test_every_external_egress_file_is_an_egress_owner`
 - `test_every_tmux_injection_file_is_a_tmux_owner`
 - `test_route_map_doc_matches_the_data`
+- `test_route_verify_has_no_new_failures`
+- `test_known_gaps_state_reason_issue_and_risk`
+- `test_verify_detects_a_missing_owner_file`
+- `test_verify_detects_an_unbacked_guard_claim_and_accepts_a_backed_one`
+- `test_verify_ignores_a_marker_that_is_only_in_a_comment`
+- `test_verify_finds_a_guard_through_an_imported_module`
+- `test_verify_detects_an_egress_outside_the_map_and_accepts_allowed_or_guarded`
+- `test_verify_still_checks_calls_of_an_egress_owner`
+- `test_verify_detects_names_that_vanished_or_are_missing_from_the_map`
+- `test_known_gaps_do_not_fail_but_stale_ones_do`
+- `test_func_calls_is_function_scoped`
+- `test_unguarded_routes_are_listed_not_failed`
+- `test_verify_checks_each_call_even_in_an_egress_owner`
+- `test_verify_flags_an_egress_route_without_ssrf_guard_or_approval`
 - `test_no_exact_duplicate_routes` — 同じ src・dst・channel・carries の完全な重複を作らない（同じ機能に別のルートを作らない決まり）。
 - `test_route_map_api_requires_admin_and_matches_the_data`
 

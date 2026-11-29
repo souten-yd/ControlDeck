@@ -1,0 +1,594 @@
+"""ルートマップの妥当性検証（静的。コードは実行しない）。`./deck.sh route-verify`。
+
+目的: 地図（app/route_map.py）が「コードの実際と合っているか」を機械で確かめる。
+  1. owner の実在、callers・tools・kinds の実在と、逆向き（地図にだけあって、コードから消えたもの）
+  2. 守りの主張の裏付け: guards の各印について、owner のファイル（とそれが import する app の module）に
+     その守りの実装（印ごとの目印）が見つかること。見つからない主張は「主張が裏付けられない」で不合格
+  3. 守りなしのルートの一覧（不合格にしない）
+  4. 外部への出口の網羅: 通信の呼び出し（httpx・requests・urlopen・aiohttp）を持つファイルのうち、
+     guarded_client / ensure_external_allowed を通らず、地図の egress の owner でもないものは「地図の外の出口」で不合格
+      （内部だけの宛先のものは ALLOWED_EGRESS に理由つきで載せる）
+
+既知の不合格は KNOWN_GAPS に（理由と直す担当の課題つきで）明示する。黙って許さない: 直ったのに残っている項目も不合格にする。
+根拠: 2026-11-29 利用者「ルートマップに妥当性検証を」。
+"""
+from __future__ import annotations
+
+import ast
+import re
+import sys
+from dataclasses import dataclass
+from pathlib import Path
+
+from app import route_map
+
+REPO = route_map.REPO
+APP = REPO / "backend" / "app"
+
+# ------------------------------------------------------------ 守りの印 → 実装の目印（owner の本文に探す）
+GUARD_MARKERS: dict[str, tuple[str, ...]] = {
+    "local_only": ("require_local_target", "local_only=True", "require_local_for", "require_local_endpoint", "local_only"),
+    "confidential": ("confidential_request_kwargs", "in_confidential_scope", "ensure_external_allowed",
+                     "refuse_confidential_cloud", "protection.", "confidential"),
+    "ssrf_guard": ("guarded_client", "guarded_transport", "ensure_external_allowed", "allowed_endpoint"),
+    "auth": ("require_permission", "require_admin", "_team_for", "require_user", "get_current_user",
+             "compare_digest", "hmac.", "Bearer", "authorization"),
+    "audit": ("audit.record", "record_audit", "audit_log", "audit_event"),
+    "path_check": ("realpath", "is_relative_to", "resolve("),
+    # 「値を持たない」という否定の主張は静的には証明できない。暗号化・0600・伏せ字の実装が在ることだけを裏付けにする
+    "no_secrets": ("secretbox", "crypto", "settings_keys", "keystore", "0600", "chmod", "redact", "mask_secret"),
+    "loopback": ("127.0.0.1", "is_loopback", "require_loopback", "localhost"),
+    # 許可・設定・承認は実装が多様（外部送信の許可・権限・Add-on の許可など）。広い目印で「何か無いか」だけ見る
+    "approval": ("ensure_external_allowed", "require_permission", "require_admin", "approv", "allowed_origins",
+                 "consent", "confirm", "enabled", "allow"),
+}
+
+# 入口（router など）に守りが在る印。owner を import する側のファイルも「呼び出し側の守り」として探す
+ENTRANCE_GUARDS = ("auth", "audit", "approval", "path_check")
+
+# ------------------------------------------------------------ 外部への出口の検出
+NETWORK_CALLS = {"httpx.Client", "httpx.AsyncClient", "urllib.request.urlopen", "urlopen",
+                 "requests.get", "requests.post", "requests.put", "requests.delete", "requests.request",
+                 "requests.Session", "aiohttp.ClientSession"}
+GUARD_CALLS = {"guarded_client", "guarded_transport", "ensure_external_allowed"}
+# 出口の検査を実装する側（定義そのもの）は対象外
+EGRESS_IMPLEMENTERS = {"backend/app/security/offline.py"}
+
+# 内部だけへ出るファイル（理由つき）。外へ出うるものは入れず、KNOWN_GAPS に書く。
+ALLOWED_EGRESS: dict[str, str] = {
+    "backend/app/addon_runtime/retrieval_ai.py": "宛先は loopback だけ（retrieval endpoint must be loopback の検査）",
+    "backend/app/applications/webview.py": "宛先は 127.0.0.1:登録ポート（管理アプリの画面の中継）",
+    "backend/app/project_lab/webview.py": "宛先は 127.0.0.1:登録ポート（Project Lab のプレビューの中継）",
+    "backend/app/news/cpu_llm.py": "宛先は 127.0.0.1 の CPU 用 llama-server だけ（取得は別ファイル）",
+    "backend/app/workflows/chat_persist.py": "宛先は 127.0.0.1 の llama.cpp の /slots だけ",
+    "backend/app/workflows/searxng.py": "宛先は同じ機械の SearXNG の healthz",
+    "backend/app/maintenance/sandbox.py": "宛先は 127.0.0.1（箱のゲートウェイ・本体の health）だけ",
+    "backend/app/maintenance/sandbox_gateway.py": "箱からの中継。宛先はホストの loopback のゲートウェイ・MCP だけ（外部は中継が断つ）",
+    "backend/app/maintenance/visual_review.py": "宛先は本番の LLM ゲートウェイ（loopback）で、外部・cloud のモデルは選ばない（pick_models）",
+    "backend/app/models_mgmt/container_runtime.py": "宛先は 127.0.0.1:ポート（コンテナランタイムの health）",
+    "backend/app/models_mgmt/router.py": "宛先は 127.0.0.1:ポート（/metrics）",
+    "backend/app/models_mgmt/strata_gateway.py": "宛先は 127.0.0.1:ポート（Strata の health・metrics）",
+    "backend/app/models_mgmt/llama.py": "宛先は 127.0.0.1:ポート（llama-server の health・slots）",
+    "backend/app/models_mgmt/ai_gateway.py": "上流は loopback の中継だけ（ip_address(...).is_loopback の検査）",
+    "backend/app/models_mgmt/providers.py": "宛先は 127.0.0.1 のローカルの LLM の探索",
+    "backend/app/models_mgmt/gateway.py": "宛先は登録済みのランタイムとミラーの上流（利用者の設定）。外部モデルは cloud.py の経路",
+    "backend/app/integrations/opencode/chat_server.py": "宛先は 127.0.0.1 の OpenCode serve・ゲートウェイ（trust_env=False）",
+    "backend/app/integrations/opencode/addon_mcp_bridge.py": "宛先は本体の MCP（loopback。橋は箱の外のホストで動く）",
+    "backend/app/addons/health.py": "宛先は loopback か addons.allowed_origins（利用者が許した origin）だけ（approved_health_url）",
+    "backend/app/addons/execution.py": "宛先は登録済み Add-on の runtime（loopback か allowed_origins）",
+    "backend/app/addons/proxy.py": "宛先は登録済み Add-on の runtime（loopback か allowed_origins）",
+    "backend/app/skills/execution.py": "宛先は approved_health_url（loopback か allowed_origins）",
+    "backend/app/resources/addon_provider.py": "宛先は登録済み Add-on の資源の入口（loopback か allowed_origins）",
+}
+
+
+# egress の owner のファイルの中でも、呼び出し（それを含む関数）ごとに内部だけ・検査済みと言えるもの（理由つき。キーは "ファイル::関数"）
+ALLOWED_CALLS: dict[str, str] = {
+    "backend/app/features/release_bundle.py::_bounded_get": "https と許可ホスト（api.github.com）だけ。最終 URL も再検査する",
+    "backend/app/features/release_bundle.py::_download": "https と許可ホスト（GitHub の配布ホスト）だけ。最終 URL も再検査する",
+    "backend/app/features/release_bundle.py::_wait_health": "更新したサービス自身の health（同じ機械）",
+    "backend/app/features/release_bundle.py::health": "導入したサービス自身の health_url（同じ機械）",
+    "backend/app/maintenance/self_update.py::_health_check": "宛先は 127.0.0.1:本体のポートだけ",
+    "backend/app/models_mgmt/maya_s.py::health": "宛先は 127.0.0.1:ポートだけ",
+    "backend/app/models_mgmt/maya_s.py::prompt_room": "宛先は 127.0.0.1:ポートだけ",
+    "backend/app/news/hub_discovery.py::_probe_local": "宛先は 127.0.0.1:8787 だけ",
+    "backend/app/alerts/webpush.py::send_to": "送る前に send_one が allowed_endpoint（既知の push service の許可リスト）で検査する",
+}
+
+
+@dataclass(frozen=True)
+class Gap:
+    reason: str
+    issue: str  # 直す担当の課題
+    risk: str   # 危険度（高・中・低）
+
+
+# 既知の不合格。キーは (ルート id か ファイル, 検査の名前)。直ったら消す（残っていると不合格になる）。
+_PUBLIC = "公開情報の取得で機密は送らない。ただし guarded_client を通らず、オフラインの設定・内部アドレス拒否が効かない"
+_ISSUE_CALL = "route-verify 課題: この呼び出しを guarded_client へ寄せる（または許可の理由を ALLOWED_CALLS に書く）"
+_ISSUE_EGRESS = "route-verify 課題: 地図の外の出口を guarded_client へ寄せ、egress のルートとして地図に足す"
+KNOWN_GAPS: dict[tuple[str, str], Gap] = {
+    ("backend/app/models_mgmt/gpu_release.py", "egress_outside_map"):
+        Gap(f"GitHub Releases の取得（follow_redirects=True）。{_PUBLIC}", _ISSUE_EGRESS, "中"),
+    ("backend/app/models_mgmt/radiance.py", "egress_outside_map"):
+        Gap(f"Docker Hub のタグ取得（urlopen）。{_PUBLIC}", _ISSUE_EGRESS, "低"),
+    ("backend/app/models_mgmt/sly_radiance.py", "egress_outside_map"):
+        Gap(f"GitHub API のリリース取得（urlopen）。{_PUBLIC}", _ISSUE_EGRESS, "低"),
+    ("backend/app/models_mgmt/ollama.py", "egress_outside_map"):
+        Gap("huggingface.co の検索（固定 URL）と、設定で変えられる Ollama の base_url への通信。guarded_client を通らない", _ISSUE_EGRESS, "中"),
+    ("backend/app/speech/supertonic.py", "egress_outside_map"):
+        Gap(f"保管庫づくりの取得（Hugging Face・PyPI・git。follow_redirects=True）。{_PUBLIC}", _ISSUE_EGRESS, "低"),
+    ("backend/app/workflows/asr.py", "egress_outside_map"):
+        Gap(f"ASR モデルの取得（Hugging Face・GitHub。follow_redirects=True）。{_PUBLIC}", _ISSUE_EGRESS, "中"),
+    ("backend/app/workflows/cpu_reranker.py", "egress_outside_map"):
+        Gap(f"reranker モデルの取得（Hugging Face・PyTorch。follow_redirects=True）。{_PUBLIC}", _ISSUE_EGRESS, "低"),
+    ("backend/app/models_mgmt/cloud.py", "egress_outside_map"):
+        Gap("外部 LLM（OpenRouter・OpenAI 等）への送信そのもの。守りは confidential・local_only の呼び出し側の印で、"
+            "ensure_external_allowed を通らず、地図に egress のルートも無い（地図の誤り: ゲートウェイの外向きの出口）",
+            "route-verify 課題: 外部 LLM の出口を egress のルートとして地図に足し、ensure_external_allowed を通す", "高"),
+    ("backend/app/models_mgmt/runtime_provider.py", "egress_outside_map"):
+        Gap("宛先は request.base_url（local_only でなければ外部へ出る。trust_env=not local_only）。"
+            "守りは呼び出し側の local_only で、この出口自体は検査しない", _ISSUE_EGRESS, "中"),
+    ("backend/app/workflows/rag_graph.py", "egress_outside_map"):
+        Gap("宛先は引数の base_url（resolve_target 後）。外部の base_url が来うる。出口の検査なし", _ISSUE_EGRESS, "中"),
+    ("backend/app/flow_app/bundle/flowapp/runner.py", "egress_outside_map"):
+        Gap("フロー App のノードの base_url（利用者が設定する任意の URL）への POST。出口の検査なし", _ISSUE_EGRESS, "中"),
+    ("backend/app/applications/health.py", "egress_outside_map"):
+        Gap("管理アプリのヘルスチェックの URL（利用者が設定する任意の http(s)）。内部アドレスを拒否しない（GET だけ・管理者の設定）", _ISSUE_EGRESS, "低"),
+    # --- 呼び出しごとの検査（egress の owner でも、出口の検査を通らない呼び出し）
+    ("backend/app/workflows/nodes.py::node_http_request", "egress_call_unguarded"):
+        Gap("Workflow の http.request ノード。利用者が決めた任意の URL へ素の httpx で送る（出口の検査・confidential・オフラインの確認なし）", _ISSUE_CALL, "高"),
+    ("backend/app/workflows/nodes.py::node_http_download", "egress_call_unguarded"):
+        Gap("Workflow のダウンロードノード。任意の URL から取得して保存する（出口の検査なし）", _ISSUE_CALL, "高"),
+    ("backend/app/workflows/nodes.py::node_webhook", "egress_call_unguarded"):
+        Gap("Workflow の webhook ノード。利用者が決めた URL へ素の httpx で送る（出口の検査なし）", _ISSUE_CALL, "高"),
+    ("backend/app/alerts/notify.py::send_notification", "egress_call_unguarded"):
+        Gap("通知の Webhook（Discord・Slack・汎用）。利用者が設定した URL へ素の httpx で送る。内部アドレスを拒否しない（管理者の設定）", _ISSUE_CALL, "中"),
+    ("backend/app/workflows/nodes.py::node_llm", "egress_call_unguarded"):
+        Gap("LLM ノード（Ollama の base_url）。設定の base_url が外部でも出口の検査なし", _ISSUE_CALL, "中"),
+    ("backend/app/workflows/nodes.py::call", "egress_call_unguarded"):
+        Gap("LLM ノードの呼び出し。base_url が外部でも出口の検査なし", _ISSUE_CALL, "中"),
+    ("backend/app/workflows/nodes.py::node_ai_utility", "egress_call_unguarded"):
+        Gap("AI 補助 API ノード。endpoint が外部でも出口の検査なし", _ISSUE_CALL, "中"),
+    ("backend/app/workflows/nodes.py::_agent_llm", "egress_call_unguarded"):
+        Gap("エージェントの LLM 呼び出し。base_url が外部でも出口の検査なし", _ISSUE_CALL, "中"),
+    ("backend/app/workflows/rag.py::embed", "egress_call_unguarded"):
+        Gap("埋め込みの base_url が外部でも出口の検査なし（local_only は呼び出し側）", _ISSUE_CALL, "中"),
+    ("backend/app/workflows/rag.py::_rerank", "egress_call_unguarded"):
+        Gap("rerank の base が外部でも出口の検査なし", _ISSUE_CALL, "中"),
+    ("backend/app/workflows/rag.py::_llm_complete", "egress_call_unguarded"):
+        Gap("RAG の LLM の base_url が外部でも出口の検査なし", _ISSUE_CALL, "中"),
+    ("backend/app/models_mgmt/hf_search.py::trending_gguf", "egress_call_unguarded"):
+        Gap("huggingface.co の取得（固定ホスト）。guarded_client を通らない", _ISSUE_CALL, "低"),
+    ("backend/app/models_mgmt/hf_search.py::search", "egress_call_unguarded"):
+        Gap("huggingface.co の検索（固定ホスト）。検索語が外へ出る。guarded_client を通らない", _ISSUE_CALL, "低"),
+    ("backend/app/models_mgmt/maya_s.py::_latest_release", "egress_call_unguarded"):
+        Gap("GitHub のリリース取得（urlopen・固定ホスト）。出口の検査なし", _ISSUE_CALL, "低"),
+    ("backend/app/models_mgmt/strata.py::_download_installer", "egress_call_unguarded"):
+        Gap("Strata の導入物の取得（urlopen）。出口の検査なし", _ISSUE_CALL, "低"),
+    ("backend/app/models_mgmt/strata.py::_release_status", "egress_call_unguarded"):
+        Gap("Strata のリリース確認（urlopen・固定ホスト）。出口の検査なし", _ISSUE_CALL, "低"),
+    ("backend/app/maintenance/self_update.py::_remote_release", "egress_call_unguarded"):
+        Gap("GitHub のリリース確認（urlopen・固定ホスト）。出口の検査なし", _ISSUE_CALL, "低"),
+    ("backend/app/news/hub_link.py::_client", "egress_call_unguarded"):
+        Gap("ニュースハブとの通信（利用者が登録した LAN の URL・リダイレクトなし）。出口の検査なし", _ISSUE_CALL, "低"),
+    ("ext-hf-search", "egress_without_claim"):
+        Gap("外部へ出る egress だが guards に ssrf_guard も approval も無い（confidential だけ）", "route-verify 課題: guards に ssrf_guard か approval の実装を足す（または地図を直す）", "低"),
+    ("ext-hf-catalog-details", "egress_without_claim"):
+        Gap("外部へ出る egress だが guards に ssrf_guard も approval も無い（confidential だけ）", "route-verify 課題: guards に ssrf_guard か approval の実装を足す（または地図を直す）", "低"),
+    ("ext-news-hub-link", "egress_without_claim"):
+        Gap("LAN のハブへ出る egress だが guards に ssrf_guard も approval も無い（地図の誤りか実装の不足）", "route-verify 課題: guards に ssrf_guard か approval の実装を足す（または地図を直す）", "低"),
+    ("ext-hub-expand", "egress_without_claim"):
+        Gap("検索の問いの文を LAN のハブへ送る egress だが guards に ssrf_guard も approval も無い", "route-verify 課題: guards に ssrf_guard か approval の実装を足す（または地図を直す）", "中"),
+    # --- 守りの主張が裏付けられないもの
+    ("ext-release-update", "guard:ssrf_guard"):
+        Gap("地図は ssrf_guard と書くが、更新の取得（release_bundle・self_update・auto_update・strata）は guarded_client・ensure_external_allowed を通らない。"
+            "地図の誤りか、実装の不足", "route-verify 課題: 更新の取得を guarded_client へ寄せるか、地図から ssrf_guard を外す", "中"),
+    ("llm-visual-review", "guard:local_only"):
+        Gap("実装は在る（pick_models が external・cloud のモデルを除き、宛先は loopback のゲートウェイ）が、"
+            "require_local_target などの共通の守りを通らない。共通の関数へ寄せるか目印を足す", "route-verify 課題: local_only の共通の関数へ寄せる", "低"),
+    ("notify-channels", "guard:no_secrets"):
+        Gap("地図は「送り先の URL・認証は暗号化して保存」と書くが、owner（alerts/notify.py）に暗号化の実装は無い（保存側は別のファイル）。"
+            "地図の誤り: 保存する側のファイルを owner に足す", "route-verify 課題: 保存側を owner に足すか、暗号化を確認する", "低"),
+    ("sbx-relay-mcp", "guard:no_secrets"):
+        Gap("「トークンを箱へ返さない」はヘッダを捨てる実装（x-control-deck-mcp-token など）で、暗号化・0600 等の目印は無い。否定の主張は静的には証明できない",
+            "route-verify 課題: 返さないことを確かめる試験を足す", "低"),
+}
+
+
+# ------------------------------------------------------------ 結果
+@dataclass
+class Finding:
+    target: str    # ルート id かファイル
+    check: str
+    ok: bool
+    detail: str
+    evidence: str = ""  # path:line
+    known: bool = False
+    gap: Gap | None = None
+
+
+def _read(path: Path) -> str:
+    try:
+        return path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return ""
+
+
+def _code_lines(text: str):
+    """コメントだけの行を除いて (行番号, 行) を返す。"""
+    for number, line in enumerate(text.splitlines(), 1):
+        if not line.lstrip().startswith("#"):
+            yield number, line
+
+
+def find_marker(text: str, markers) -> tuple[str, int] | None:
+    for number, line in _code_lines(text):
+        for marker in markers:
+            if marker in line:
+                return marker, number
+    return None
+
+
+def _imported_app_files(text: str, root: Path) -> list[Path]:
+    """owner のファイルが import する app の module のファイル（1 段）。"""
+    try:
+        tree = ast.parse(text)
+    except SyntaxError:
+        return []
+    names: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom) and node.module and node.level == 0 and node.module.startswith("app"):
+            names.add(node.module)
+            names.update(f"{node.module}.{alias.name}" for alias in node.names)
+        elif isinstance(node, ast.Import):
+            names.update(a.name for a in node.names if a.name.startswith("app"))
+    files: list[Path] = []
+    for name in sorted(names):
+        base = root / "backend" / Path(*name.split("."))
+        for candidate in (base.with_suffix(".py"), base / "__init__.py"):
+            if candidate.is_file():
+                files.append(candidate)
+    return files
+
+
+def importers(root: Path) -> dict[str, list[Path]]:
+    """app のファイル（リポジトリからの相対）→ それを import している app のファイル。"""
+    index: dict[str, list[Path]] = {}
+    for path in sorted((root / "backend" / "app").rglob("*.py")):
+        for target in _imported_app_files(_read(path), root):
+            index.setdefault(_rel(target, root), []).append(path)
+    return index
+
+
+def func_calls(source: str, func: str, markers) -> bool:
+    """関数単位の確認: source の中の関数 func の本文に、markers のどれかが現れるか。"""
+    try:
+        tree = ast.parse(source)
+    except SyntaxError:
+        return False
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name == func:
+            segment = ast.get_source_segment(source, node) or ""
+            return any(marker in segment for marker in markers)
+    return False
+
+
+def _rel(path: Path, root: Path) -> str:
+    return path.relative_to(root).as_posix()
+
+
+def network_call_files(root: Path, app_dir: Path | None = None) -> dict[str, tuple[int, set[str]]]:
+    """通信の呼び出し（ast の Call）を持つファイル → (最初の行, 呼び出しの名前の集合)。出口の検査の呼び出しも名前に含める。"""
+    app_dir = app_dir or root / "backend" / "app"
+    found: dict[str, tuple[int, set[str]]] = {}
+    for path in sorted(app_dir.rglob("*.py")):
+        if path.name == "route_verify.py" or path.name == "route_map.py":
+            continue
+        try:
+            tree = ast.parse(_read(path))
+        except SyntaxError:
+            continue
+        line = 0
+        names: set[str] = set()
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.Call):
+                continue
+            name = _dotted(node.func)
+            if name in NETWORK_CALLS or name.endswith(".urlopen"):
+                line = line or node.lineno
+                names.add(name)
+            elif name.split(".")[-1] in GUARD_CALLS:
+                names.add("guard")
+        if line:
+            found[_rel(path, root)] = (line, names)
+    return found
+
+
+def _dotted(node: ast.AST) -> str:
+    parts: list[str] = []
+    while isinstance(node, ast.Attribute):
+        parts.append(node.attr)
+        node = node.value
+    if isinstance(node, ast.Name):
+        parts.append(node.id)
+    return ".".join(reversed(parts))
+
+
+def unguarded_calls(path: Path, root: Path) -> list[tuple[str, int, str]]:
+    """ファイルの中の通信の呼び出しごとに、それを含む関数（無ければ module 直下）が出口の検査を呼んでいるかを見る。
+    検査を呼ばない呼び出しを (関数名, 行, 呼び出しの名前) で返す。"""
+    try:
+        tree = ast.parse(_read(path))
+    except SyntaxError:
+        return []
+    out: list[tuple[str, int, str]] = []
+
+    def walk(node: ast.AST, func: ast.AST | None) -> None:
+        for child in ast.iter_child_nodes(node):
+            inner = child if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef)) else func
+            if isinstance(child, ast.Call):
+                name = _dotted(child.func)
+                if name in NETWORK_CALLS or name.endswith(".urlopen"):
+                    scope = func if func is not None else tree
+                    guarded = any(isinstance(n, ast.Call) and _dotted(n.func).split(".")[-1] in GUARD_CALLS
+                                  for n in ast.walk(scope))
+                    if not guarded:
+                        out.append((getattr(func, "name", "<module>"), child.lineno, name))
+            walk(child, inner)
+
+    walk(tree, None)
+    return out
+
+
+def guard_users(root: Path, calls: set[str]) -> dict[str, int]:
+    """出口の検査（guarded_client など）を呼ぶファイル → 最初の行。"""
+    users: dict[str, int] = {}
+    for path in sorted((root / "backend" / "app").rglob("*.py")):
+        rel = _rel(path, root)
+        if rel in EGRESS_IMPLEMENTERS or path.name in ("route_verify.py", "route_map.py"):
+            continue
+        try:
+            tree = ast.parse(_read(path))
+        except SyntaxError:
+            continue
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Call) and _dotted(node.func).split(".")[-1] in calls:
+                users[rel] = node.lineno
+                break
+    return users
+
+
+# ------------------------------------------------------------ 検査
+def check_owners(routes, root: Path) -> list[Finding]:
+    out: list[Finding] = []
+    for route in routes:
+        for path in route.owner:
+            ok = (root / path).is_file()
+            out.append(Finding(route.id, "owner_exists", ok, f"owner: {path}" + ("" if ok else "（ファイルがありません）"),
+                               path if ok else ""))
+    return out
+
+
+def check_name_sets(routes, actual: dict[str, set[str]]) -> list[Finding]:
+    """callers・tools・kinds の双方向（地図→コード＝実在、コード→地図＝逆向き）。actual は {callers|tools|kinds: 実際の集合}。"""
+    out: list[Finding] = []
+    for field, label in (("callers", "gateway_caller"), ("tools", "mcp_tool"), ("kinds", "notify_kind")):
+        if field not in actual:
+            continue
+        real = actual[field]
+        mapped: dict[str, str] = {}
+        for route in routes:
+            for name in getattr(route, field):
+                mapped[name] = route.id
+        for name, route_id in sorted(mapped.items()):
+            ok = name in real
+            out.append(Finding(route_id, f"{label}_exists", ok,
+                               f"{name}" + ("" if ok else "（コードに無い＝消えたルートが地図に残っている）")))
+        for name in sorted(real - set(mapped)):
+            out.append(Finding("(地図)", f"{label}_on_map", False, f"{name}（コードにあるが地図に無い）"))
+    return out
+
+
+def check_guards(routes, root: Path) -> list[Finding]:
+    out: list[Finding] = []
+    callers = importers(root)
+    for route in routes:
+        texts: list[tuple[str, str]] = []
+        entrance: list[tuple[str, str]] = []
+        for path in route.owner:
+            full = root / path
+            text = _read(full)
+            if not text:
+                continue
+            texts.append((path, text))
+            for extra in _imported_app_files(text, root):
+                texts.append((_rel(extra, root), _read(extra)))
+            for caller in callers.get(path, []):
+                entrance.append((_rel(caller, root), _read(caller)))
+        for guard in route.guards:
+            markers = GUARD_MARKERS.get(guard, ())
+            hit = None
+            for path, text in texts + (entrance if guard in ENTRANCE_GUARDS else []):
+                found = find_marker(text, markers)
+                if found:
+                    hit = (path, *found)
+                    break
+            if hit:
+                where = "" if hit[0] in route.owner else "（owner の import か呼び出し側）"
+                out.append(Finding(route.id, f"guard:{guard}", True, f"目印 {hit[1]}{where}", f"{hit[0]}:{hit[2]}"))
+            else:
+                out.append(Finding(route.id, f"guard:{guard}", False,
+                                   f"主張が裏付けられない（owner とその import に {' / '.join(markers)} が無い）"))
+    return out
+
+
+def unguarded(routes) -> list[str]:
+    return [route.id for route in routes if not route.guards]
+
+
+def check_egress(routes, root: Path, *, allowed=None, guard_calls=GUARD_CALLS, allowed_calls=None) -> list[Finding]:
+    allowed = ALLOWED_EGRESS if allowed is None else allowed
+    allowed_calls = ALLOWED_CALLS if allowed_calls is None else allowed_calls
+    egress_owners = {p for r in routes if r.channel == "egress" for p in r.owner}
+    out: list[Finding] = []
+    users = guard_users(root, guard_calls)
+    for path, line in sorted(users.items()):
+        if path not in egress_owners:
+            out.append(Finding(path, "guard_user_is_egress_owner", False,
+                               "出口の検査を使うが、地図の egress ルートの owner でない", f"{path}:{line}"))
+    for path, (line, names) in sorted(network_call_files(root).items()):
+        names = names - {"guard"}
+        if path in allowed:
+            out.append(Finding(path, "egress_internal_only", True, f"許可: {allowed[path]}", f"{path}:{line}"))
+            continue
+        if path in users or path in egress_owners:
+            # owner であること・検査を使うことでは許さない。呼び出しごと（それを含む関数）に検査を通るかを見る
+            seen: set[str] = set()
+            for func, call_line, name in unguarded_calls(root / path, root):
+                if func in seen:
+                    continue
+                seen.add(func)
+                if f"{path}::{func}" in allowed_calls:
+                    out.append(Finding(f"{path}::{func}", "egress_call_internal_only", True,
+                                       f"許可: {allowed_calls[f'{path}::{func}']}", f"{path}:{call_line}"))
+                    continue
+                out.append(Finding(f"{path}::{func}", "egress_call_unguarded", False,
+                                   f"{name} が出口の検査（guarded_client / ensure_external_allowed）を通らない関数 {func} の中にある",
+                                   f"{path}:{call_line}"))
+            continue
+        if False:
+            out.append(Finding(path, "egress_internal_only", True, f"許可: {allowed[path]}", f"{path}:{line}"))
+        else:
+            out.append(Finding(path, "egress_outside_map", False,
+                               f"地図の外の出口: {', '.join(sorted(names))}（guarded_client を通らず egress の owner でもない）",
+                               f"{path}:{line}"))
+    return out
+
+
+def check_egress_claims(routes) -> list[Finding]:
+    """channel=egress のルートで ssrf_guard も approval も無い（守りの主張が無いまま外へ出る）ものを不合格にする。"""
+    return [Finding(r.id, "egress_without_claim", False, "egress だが guards に ssrf_guard も approval も無い") 
+            for r in routes if r.channel == "egress" and not {"ssrf_guard", "approval"} & set(r.guards)]
+
+
+def check_tmux(routes, root: Path) -> list[Finding]:
+    owners = {p for r in routes if r.channel == "tmux" for p in r.owner}
+    out: list[Finding] = []
+    for path in sorted((root / "backend" / "app").rglob("*.py")):
+        rel = _rel(path, root)
+        if path.name in ("route_verify.py", "route_map.py"):
+            continue
+        try:
+            tree = ast.parse(_read(path))
+        except SyntaxError:
+            continue
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Call) and _dotted(node.func).split(".")[-1] == "inject_input":
+                if rel not in owners:
+                    out.append(Finding(rel, "tmux_inject_is_owner", False, "inject_input を呼ぶが tmux ルートの owner でない", f"{rel}:{node.lineno}"))
+                break
+    return out
+
+
+def actual_name_sets() -> dict[str, set[str]]:
+    from app.addons import agent_mcp
+    from app.alerts import events
+    from app.models_mgmt import cloud
+
+    return {
+        "callers": set(cloud.CALLERS),
+        "tools": {value for name, value in vars(agent_mcp).items()
+                  if name.endswith("_TOOL") and isinstance(value, str) and value.startswith("control_deck.")},
+        "kinds": {kind.id for kind in events.KINDS},
+    }
+
+
+def _apply_known(findings: list[Finding], known: dict[tuple[str, str], Gap]) -> list[Finding]:
+    seen: set[tuple[str, str]] = set()
+    for f in findings:
+        key = (f.target, f.check)
+        if not f.ok and key in known:
+            f.known, f.gap = True, known[key]
+            seen.add(key)
+    for key, gap in known.items():
+        if key not in seen:
+            findings.append(Finding(key[0], key[1], False,
+                                    "KNOWN_GAPS に残っているが、もう不合格ではありません（直ったので KNOWN_GAPS から消してください）"))
+    return findings
+
+
+def verify(routes=None, root: Path = REPO, *, actual=None, known=None, allowed=None, allowed_calls=None) -> list[Finding]:
+    routes = route_map.ROUTES if routes is None else routes
+    findings = check_owners(routes, root)
+    findings += check_name_sets(routes, actual_name_sets() if actual is None else actual)
+    findings += check_guards(routes, root)
+    findings += check_egress(routes, root, allowed=allowed, allowed_calls=allowed_calls)
+    findings += check_egress_claims(routes)
+    findings += check_tmux(routes, root)
+    return _apply_known(findings, KNOWN_GAPS if known is None else known)
+
+
+def failures(findings: list[Finding]) -> list[Finding]:
+    """新しい不合格（既知でないもの）。"""
+    return [f for f in findings if not f.ok and not f.known]
+
+
+def summary(findings: list[Finding], routes=None) -> dict:
+    routes = route_map.ROUTES if routes is None else routes
+    kinds: dict[str, list[int]] = {}
+    for f in findings:
+        base = f.check.split(":")[0]
+        row = kinds.setdefault(base, [0, 0, 0])
+        row[0 if f.ok else (1 if f.known else 2)] += 1
+    return {"kinds": kinds, "unguarded": unguarded(routes),
+            "known": sorted((f.target, f.check, f.gap.risk, f.gap.reason) for f in findings if f.known and f.gap)}
+
+
+def render_summary(findings: list[Finding], routes=None) -> list[str]:
+    """docs/ROUTE-MAP.md の先頭に出す要約（行の番号など動きやすいものは入れない）。"""
+    data = summary(findings, routes)
+    total = len(findings)
+    bad = sum(v[2] for v in data["kinds"].values())
+    known = sum(v[1] for v in data["kinds"].values())
+    lines = ["## 検証の結果（`./deck.sh route-verify`）", "",
+             f"- 検査 {total} 件: 合格 {total - bad - known}・既知の不合格 {known}・新しい不合格 {bad}",
+             "- 守りなしのルート: " + (", ".join(f"`{i}`" for i in data["unguarded"]) or "なし"),
+             "", "| 検査 | 合格 | 既知の不合格 | 新しい不合格 |", "|---|---|---|---|"]
+    lines += [f"| `{name}` | {v[0]} | {v[1]} | {v[2]} |" for name, v in sorted(data["kinds"].items())]
+    if data["known"]:
+        lines += ["", "既知の不合格（`route_verify.KNOWN_GAPS`。直ったら消す）:", ""]
+        lines += [f"- `{target}` {check}（危険度 {risk}）: {reason}" for target, check, risk, reason in data["known"]]
+    return lines + [""]
+
+
+def render_table(findings: list[Finding]) -> str:
+    rows = ["| ルート/ファイル | 検査 | 合否 | 根拠 |", "|---|---|---|---|"]
+    for f in findings:
+        mark = "合格" if f.ok else ("既知の不合格" if f.known else "不合格")
+        rows.append(f"| {f.target} | {f.check} | {mark} | {f.evidence or '-'} {f.detail} |")
+    return "\n".join(rows)
+
+
+def main(argv: list[str]) -> int:
+    problems = route_map.validate()
+    if problems:
+        print("\n".join(problems), file=sys.stderr)
+        return 1
+    findings = verify()
+    show_all = "--all" in argv
+    shown = findings if show_all else [f for f in findings if not f.ok]
+    print(render_table(shown) if shown else "（不合格なし）")
+    print("")
+    print("守りなしのルート（不合格にはしない）: " + (", ".join(unguarded(route_map.ROUTES)) or "なし"))
+    fails = failures(findings)
+    known = [f for f in findings if f.known]
+    for f in known:
+        print(f"既知 [{f.gap.risk}] {f.target} {f.check}: {f.gap.reason}（担当: {f.gap.issue}）")
+    print(f"検査 {len(findings)} 件 / 既知の不合格 {len(known)} 件 / 新しい不合格 {len(fails)} 件")
+    print("合格" if not fails else "不合格")
+    return 1 if fails else 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv[1:]))
