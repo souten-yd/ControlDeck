@@ -6,7 +6,11 @@ import { establishSession, hasSession } from "./support/session";
  *  根拠: 2026-11-21 利用者「各ボタンなどの機能動作も確認して」。
  *  検証用インスタンスにはローカルのモデル・埋め込みが無いので、AI のボタンは「押せない理由が出ること」までを確かめる
  *  （AI の実行結果は本番の評価 ~/ControlDeck-評価/ で確かめる）。外部へ送るボタン（取得する・いま取得）は押さない。
- *  押したボタンと結果の一覧は test-results/button-sweep.json に書く。 */
+ *  押したボタンと結果の一覧は test-results/button-sweep.json に書く。
+ *  外へ送る検索語の「確認のチェックボックス」は 2026-11-22 に無くなった（サーバーが案件の未公開の文章との重なりを自動で検査する形へ
+ *  置き換え。features/patents/Sources.tsx の OutboundNote、patents.spec.ts「ウォッチは確認のチェックが無く…」と同じ根拠）。
+ *  この spec は古い形（チェックを入れるまで送れない）を探して main でも落ちていたので、いまの形
+ *  （チェックは無い・1 行の説明が出る・検索語を入れれば押せる）を確かめるように直した（2026-11-29）。 */
 
 test.use({ actionTimeout: 10_000 });
 
@@ -180,13 +184,14 @@ test("Patent と Knowledge のボタンの動作（1280px）", async ({ page, co
     await expect(pane.getByText("特開2026-000123")).toHaveCount(0);
     return `検索の結果の操作ボタン ${hits} 個`;
   });
-  await check("案件 / ウォッチ", "ウォッチを追加（確認のチェック）→ 直して保存 → 削除", async () => {
+  await check("案件 / ウォッチ", "ウォッチを追加（確認のチェックは無い・自動の検査の説明）→ 直して保存 → 削除", async () => {
     await open("ウォッチ");
     await pane.getByRole("button", { name: "ウォッチを追加" }).click();
     const sheet = page.getByRole("dialog");
     await sheet.getByRole("combobox").first().selectOption("openalex");
     await sheet.getByRole("textbox", { name: "検索語" }).fill("gan inverter switching loss");
-    await sheet.getByLabel(/外部の検索サービスへ送られます/).check();
+    await expect(sheet.getByRole("checkbox")).toHaveCount(0);
+    await expect(sheet.getByText("案件の未公開の文章と重なる語は、自動で止めます")).toBeVisible();
     await sheet.getByRole("button", { name: "追加", exact: true }).click();
     await toast("ウォッチを追加しました");
     await pane.getByRole("button", { name: "ウォッチの操作" }).first().click();
@@ -194,8 +199,8 @@ test("Patent と Knowledge のボタンの動作（1280px）", async ({ page, co
     const edit = page.getByRole("dialog");
     {
       await edit.getByRole("textbox", { name: "検索語" }).fill("gan inverter loss");
-      await expect(edit.getByRole("button", { name: "保存", exact: true })).toBeDisabled();   // 語を変えたら確認をやり直す
-      await edit.getByLabel(/外部の検索サービスへ送られます/).check();
+      await expect(edit.getByRole("checkbox")).toHaveCount(0);                              // 直すときも確認のチェックは無い
+      await expect(edit.getByRole("button", { name: "保存", exact: true })).toBeEnabled();
       await edit.getByRole("button", { name: "保存", exact: true }).click();
       await expect(pane.getByText("gan inverter loss")).toBeVisible();
     }
@@ -252,12 +257,15 @@ test("Patent と Knowledge のボタンの動作（1280px）", async ({ page, co
     await expect(page).toHaveURL(/\/settings\/keys$/);
     await page.goto("/patents?tab=docs");
   });
-  await check("Patent / 公報", "公開データを取得（確認のチェックが要る・取得するは押さない）", async () => {
+  await check("Patent / 公報", "公開データを取得（確認のチェックは無い・取得するは押さない）", async () => {
     await page.getByRole("button", { name: "公開データを取得" }).click();
     const sheet = page.getByRole("dialog");
     const get = sheet.getByRole("button", { name: "取得する" });
-    await sheet.locator('input[type="text"], input:not([type])').last().fill("gan inverter");
-    await expect(get).toBeDisabled();
+    await expect(get).toBeDisabled();                                   // 検索語が空のうちは押せない
+    await sheet.getByRole("textbox", { name: "検索語" }).fill("gan inverter");
+    await expect(sheet.getByRole("checkbox")).toHaveCount(0);
+    await expect(sheet.getByText("案件の未公開の文章と重なる語は、自動で止めます")).toBeVisible();
+    await expect(get).toBeEnabled();                                    // 押せるが、外部へ送るので押さない
     await page.keyboard.press("Escape");
   });
 
