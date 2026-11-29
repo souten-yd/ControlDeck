@@ -9,7 +9,7 @@
 
 ## 検証の結果（`./deck.sh route-verify`）
 
-- 検査 653 件: 合格 650・既知の不合格 3・新しい不合格 0
+- 検査 654 件: 合格 651・既知の不合格 3・新しい不合格 0
 - 守りなしのルート: `notify-media`, `notify-news`, `notify-alert`
 
 | 検査 | 合格 | 既知の不合格 | 新しい不合格 |
@@ -18,7 +18,7 @@
 | `egress_internal_only` | 24 | 0 | 0 |
 | `egress_outside_map` | 0 | 1 | 0 |
 | `gateway_caller_exists` | 5 | 0 | 0 |
-| `guard` | 280 | 2 | 0 |
+| `guard` | 281 | 2 | 0 |
 | `mcp_tool_exists` | 21 | 0 | 0 |
 | `notify_kind_exists` | 23 | 0 | 0 |
 | `owner_exists` | 287 | 0 | 0 |
@@ -77,7 +77,7 @@ flowchart LR
 | id | from | to | channel | 流れるもの | guards | owner | 備考 |
 |---|---|---|---|---|---|---|---|
 | `ui-browser` | 利用者（ブラウザ・iPhone） | 画面（frontend / React） | api | 画面の操作・表示（PWA・iPhone の殻を含む） | `auth` | `backend/app/main.py` | ログインは auth（パスワード・passkey・TOTP）。アカウントは souten だけ |
-| `ui-api-core` | 画面（frontend / React） | backend（FastAPI） | api | 画面の操作と表示データ（Dashboard・Apps・Files・Logs・System・設定・認証・アクセス管理） | `auth` `audit` `path_check` | `backend/app/main.py`<br>`backend/app/auth/router.py`<br>`backend/app/files/router.py`<br>`backend/app/applications/router.py`<br>`backend/app/access/router.py` | 機能の束の単位。endpoint を 1 本ずつは並べない |
+| `ui-api-core` | 画面（frontend / React） | backend（FastAPI） | api | 画面の操作と表示データ（Dashboard・Apps・Files・Logs・System・設定・認証・アクセス管理） | `auth` `audit` `path_check` | `backend/app/main.py`<br>`backend/app/auth/router.py`<br>`backend/app/files/router.py`<br>`backend/app/applications/router.py`<br>`backend/app/access/router.py` | 機能の束の単位。endpoint を 1 本ずつは並べない。Files は秘密（~/.claude・~/.codex・~/.keys・~/.config/gh・~/.ssh・data の鍵など）を読み書きとも拒否し、本番の起動設定（systemd の unit・shell の rc・autostart）は書き込みを拒否する（実体解決の後で判定。files/service.py）。data は 0700・DB と鍵は 0600（起動時に是正。security/data_perms.py）。セッションは未使用 30 日で失効。未ログインの /meta は最小限 |
 | `ui-api-models` | 画面（frontend / React） | backend（FastAPI） | api | モデルの導入・起動・停止・切り替え・ライブラリ・リソース（ランタイム共通の目録・取得・停止/再開・ファイル登録の読み取り・設定の形を含む） | `auth` `audit` `path_check` | `backend/app/models_mgmt/router.py`<br>`backend/app/models_mgmt/model_paths.py`<br>`backend/app/models_mgmt/runtime_catalog.py`<br>`backend/app/models_mgmt/runtime_settings.py`<br>`backend/app/resources/router.py`<br>`backend/app/jobs/router.py` |  |
 | `ui-api-features` | 画面（frontend / React） | backend（FastAPI） | api | 機能（オプション）の導入・更新・設定、Add-on の管理 | `auth` `audit` | `backend/app/features/router.py`<br>`backend/app/addons/router.py` |  |
 | `ui-api-chat` | 画面（frontend / React） | AI アシスタント（チャット） | api | チャットの発言・会話・添付・音声入力・ストリーム | `auth` `confidential` | `backend/app/workflows/chat_router.py`<br>`backend/app/workflows/chat_persist.py`<br>`backend/app/workflows/asr.py` | 秘密の会話は confidential_scope で外部（Web 調査・外部モデル）を断つ。規格・自分のアイデア（patents の非公開）を読んだ会話は knowledge/protection.py の判定で自動で秘密（解除不可）にする |
@@ -144,7 +144,7 @@ flowchart LR
 | `llm-local-maya` | LLM ゲートウェイ（/api/v1/llm/v1） | Maya | gateway | Maya（Maya-S・DS-XS）への転送 | `loopback` | `backend/app/models_mgmt/maya_s.py` |  |
 | `llm-local-radiance` | LLM ゲートウェイ（/api/v1/llm/v1） | Radiance | gateway | Radiance（podman のコンテナ）への転送 | `loopback` | `backend/app/models_mgmt/radiance.py`<br>`backend/app/models_mgmt/container_runtime.py` |  |
 | `llm-local-sly` | LLM ゲートウェイ（/api/v1/llm/v1） | Sly-Radiance | gateway | Sly-Radiance への転送 | `loopback` | `backend/app/models_mgmt/sly_radiance.py` |  |
-| `llm-local-ollama` | LLM ゲートウェイ（/api/v1/llm/v1） | Ollama | gateway | Ollama への転送 | `loopback` | `backend/app/models_mgmt/ollama.py` |  |
+| `llm-local-ollama` | LLM ゲートウェイ（/api/v1/llm/v1） | Ollama | gateway | Ollama への転送 | `loopback` `audit` | `backend/app/models_mgmt/ollama.py` | 宛先 base_url は settings.manage だけが変えられ、loopback か egress.lan_allowed_hosts の宛先だけ受け、変更は監査に残る |
 | `llm-cloud` | LLM ゲートウェイ（/api/v1/llm/v1） | 外部 LLM（OpenRouter ほか） | gateway | 外部モデル（cloud:）へ転送。月の上限・データの扱い（zdr・deny）を要求ごとに付ける | `confidential` `content_fingerprint` `approval` `audit` `ssrf_guard` `no_secrets` | `backend/app/models_mgmt/gateway.py`<br>`backend/app/models_mgmt/cloud.py`<br>`backend/app/models_mgmt/content_guard.py` | 秘密の印は呼び出し元の許可より先に 403。印が無くても、本文が守るデータ（非公開の特許文書・規格・local_only 文書・案件）の写しなら 403（content_guard）。送り先は固定 URL（custom だけ HTTPS の利用者指定）。キーは暗号化して保存 |
 | `llm-cloud-egress` | backend（FastAPI） | 外部 LLM（OpenRouter ほか） | egress | 外部プロバイダ（OpenRouter・OpenAI 等）への管理系の通信（モデル一覧・ZDR 一覧・残高。キーを付けて送るのはモデル一覧と残高） | `confidential` `approval` `audit` | `backend/app/models_mgmt/cloud.py` | 送る直前に ensure_external_allowed（秘密の会話のスコープでは止める）を通る。モデルへの生成の送信はゲートウェイ（llm-cloud） |
 | `llm-provider-egress` | backend（FastAPI） | 外部 LLM（OpenRouter ほか） | egress | LLM の出口 runtime_provider（chat・embeddings・rerank・Ollama native）。宛先は呼び出し元が決める（loopback のランタイム・ゲートウェイ・外部の OpenAI 互換） | `confidential` `local_only` `approval` | `backend/app/models_mgmt/runtime_provider.py` | 送る前に check_destination: 機密・ローカル専用は cloud: と loopback 以外を断ち、外へ出うる宛先は秘密の会話のスコープで止める。Workflow・RAG・Knowledge・アシスタントの LLM 呼び出しはすべてここを通る |

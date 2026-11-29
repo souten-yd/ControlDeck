@@ -311,3 +311,42 @@ def test_relay_reads_the_token_from_the_environment_not_argv(monkeypatch):
 
     assert gw.MCP_TOKEN_ENV == "CONTROL_DECK_SANDBOX_MCP_TOKEN"
     assert "--mcp-token" not in inspect.getsource(gw.main), "トークンは argv で受けない（ps から見える）"
+
+
+def test_relay_adopts_the_renewed_mcp_token_and_never_shows_it_to_the_box():
+    """目的: 上流は期限切れの token を通さないので、中継は上流が返す更新後の token へ乗り換える。箱へは見せない。
+    根拠: 2026-11-29 全体の監査 §1.3（期限の免除をやめる代わりに更新で保つ）。"""
+    seen = []
+
+    def handler(request):
+        seen.append(request.headers["authorization"])
+        return _resp(chunks=[b'{"tools": []}'], headers={"content-type": "application/json", "x-control-deck-mcp-token": "renewed.sig"})
+
+    async def go():
+        async with _mcp_client(handler) as c:
+            first = await c.get(f"{MCP}/tools")
+            await c.get(f"{MCP}/tools")
+            assert "x-control-deck-mcp-token" not in first.headers
+
+    run(go())
+    assert seen == [f"Bearer {TOKEN}", "Bearer renewed.sig"]
+
+
+def test_relay_keepalive_renews_the_token_while_idle():
+    """目的: 使われないまま 8 時間たっても token が切れないよう、中継が定期的に上流へ問い合わせて更新する。"""
+    seen = []
+
+    def handler(request):
+        seen.append(request.headers["authorization"])
+        return _resp(chunks=[b'{"tools": []}'], headers={"x-control-deck-mcp-token": "renewed.sig"})
+
+    async def go():
+        app = gw.create_app(name="box1", upstream="http://prod.invalid", transport=httpx.MockTransport(handler),
+                            mcp_token=TOKEN, keepalive_seconds=0.05)
+        async with app.router.lifespan_context(app):
+            await asyncio.sleep(0.3)
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://relay") as c:
+                await c.get(f"{MCP}/tools")
+
+    run(go())
+    assert seen[0] == f"Bearer {TOKEN}" and seen[-1] == "Bearer renewed.sig" and len(seen) >= 3

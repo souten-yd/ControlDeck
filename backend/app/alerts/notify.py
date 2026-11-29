@@ -2,9 +2,11 @@
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import json
 import logging
 import smtplib
+import socket
 import ssl
 from email.message import EmailMessage
 
@@ -39,7 +41,8 @@ async def send_notification(channel_type: str, destination: str, title: str, mes
             settings = json.loads(destination)
             await asyncio.to_thread(_send_email, settings, title, message)
             return True
-        except (json.JSONDecodeError, KeyError, TypeError, ValueError, OSError, smtplib.SMTPException) as e:
+        except (json.JSONDecodeError, KeyError, TypeError, ValueError, OSError, smtplib.SMTPException,
+                egress.EgressRejected, ExternalResearchBlocked) as e:
             # destination、SMTP応答、認証情報はlogへ残さない。
             logger.warning("通知送信失敗 (%s, %s)", channel_type, type(e).__name__)
             return False
@@ -64,6 +67,30 @@ async def send_notification(channel_type: str, destination: str, title: str, mes
         return False
 
 
+SMTP_PORTS = frozenset({25, 465, 587, 2525})
+
+
+class _PinnedSMTP(smtplib.SMTP):
+    """host は名前（STARTTLS の証明書の照合に使う）のまま、接続は検査済みのアドレスへ固定する。"""
+
+    def __init__(self, *args, pinned: str, **kwargs):
+        self._pinned = pinned
+        super().__init__(*args, **kwargs)
+
+    def _get_socket(self, host, port, timeout):
+        return super()._get_socket(self._pinned, port, timeout)
+
+
+class _PinnedSMTPSSL(smtplib.SMTP_SSL):
+    def __init__(self, *args, pinned: str, **kwargs):
+        self._pinned = pinned
+        super().__init__(*args, **kwargs)
+
+    def _get_socket(self, host, port, timeout):
+        sock = socket.create_connection((self._pinned, port), timeout, self.source_address)
+        return self.context.wrap_socket(sock, server_hostname=self._host)
+
+
 def _send_email(settings: dict, title: str, message: str) -> None:
     host = settings["host"]
     port = int(settings["port"])
@@ -81,11 +108,16 @@ def _send_email(settings: dict, title: str, message: str) -> None:
     email["To"] = ", ".join(recipients)
     email.set_content(message)
 
+    # 出口は egress の 1 か所（Webhook と同じ）。内部のアドレス（ループバック・メタデータ・許可していない LAN）へは
+    # 接続しない。LAN の SMTP サーバーは設定 egress.lan_allowed_hosts に書く。検査したアドレスへ固定して接続する
+    # （名前を引き直させない）。ポートは SMTP の標準のものだけ。2026-11-29 安全の監査 7
+    policy = dataclasses.replace(egress.configured_lan_policy(), ports=SMTP_PORTS)
+    pinned = egress.resolve_public_sync(str(host), port, policy)[0]
     context = ssl.create_default_context()
     if security == "tls":
-        smtp: smtplib.SMTP = smtplib.SMTP_SSL(host, port, timeout=15, context=context)
+        smtp: smtplib.SMTP = _PinnedSMTPSSL(host, port, timeout=15, context=context, pinned=pinned)
     else:
-        smtp = smtplib.SMTP(host, port, timeout=15)
+        smtp = _PinnedSMTP(host, port, timeout=15, pinned=pinned)
     with smtp:
         smtp.ehlo()
         if security == "starttls":

@@ -197,6 +197,13 @@ scripts/ 配下は deck.sh への互換ラッパーのみ。新しい運用操�
 - 公式 API・フィードから取った公報（`patent-sources`）は公開として保存し、守らない。守るデータを読んだワークフローの実行では、許可の一覧（`nodes.PROTECTED_SAFE_NODES`）に無いノードを実行前に断る。
 - 残る課題は `docs/ISSUES.md`「守るデータ…」の節。
 
+## 秘密と本番の起動設定の守り（2026-11-29 安全の監査・利用者「安全、データ保護、セキュリティをきっちり」）
+
+- **Files の拒否**（`backend/app/files/service.py`）: 秘密（`~/.claude`・`~/.codex`・`~/.keys`・`~/.config/gh`・`~/.ssh`・`~/.gnupg`・opencode の `auth.json`・ブラウザのプロファイル・data の鍵と DB など）は読み書きとも拒否。本番の起動設定（`~/.config/systemd`・`~/.config/autostart`・shell の rc）は書き込みを拒否。判定はパスの実体解決（symlink・`..`）の後。新しい秘密の置き場を作ったら拒否の一覧へ足す。
+- **データの権限**: data は 0700、DB・鍵・設定の JSON は 0600（起動時に `security/data_perms.py` が作る・直す）。プロセス全体の umask は変えない。
+- **箱（OpenCode）へ認証情報を渡さない**: gh の token（`~/.config/gh`・`GH_TOKEN`）・git の認証・SSH の鍵束は箱へ渡さない。PR の取り込みはホスト側（export.git）。
+- 期限切れの MCP token は loopback でも通さない（橋・中継が定期の問い合わせで更新する）。セッションは未使用 30 日で失効する。
+
 ## 情報の伝達ルートの地図（利用者の決まり 2026-11-27・必須）
 
 利用者「情報伝達のルートを調査して明確にし、新たに AI を追加したり機能を開発する際はそのルートマップを保守する方法で開発を進めれば迷わないのではないか」。

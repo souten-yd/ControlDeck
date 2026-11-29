@@ -314,15 +314,6 @@ def test_register_workflow_validates_definition(admin_client):
     assert r.json()["id"]
 
 
-def test_chat_search_rejects_unknown_mode(admin_client):
-    r = admin_client.post(
-        "/api/v1/chat/search",
-        json={"query": "テスト", "mode": "nope"},
-        headers=CSRF_HEADERS,
-    )
-    assert r.status_code == 422
-
-
 def test_generated_definition_validator():
     from app.workflows.chat_router import _extract_json, _validate_generated
 
@@ -342,38 +333,6 @@ def test_generated_definition_validator():
     bad = {"nodes": [{"id": "a", "type": "magic.node", "config": {}}], "edges": []}
     problems = _validate_generated(bad)
     assert problems and "magic.node" in problems[0]
-
-
-def test_workflow_generation_uses_configured_schema_mode(admin_client, monkeypatch):
-    """reasoningを無制限に走らせず、構造化出力を要求する。"""
-    from app.workflows import chat_router
-
-    seen = {}
-
-    async def fake_llm(messages, base_url, model, api_key, temperature=0.4, **kwargs):
-        seen.update(kwargs)
-        return json.dumps({
-            "name": "生成テスト",
-            "nodes": [
-                {"id": "trigger", "type": "trigger", "config": {"mode": "manual"}},
-                {"id": "out", "type": "signal.display", "config": {"value": "ok"}},
-            ],
-            "edges": [{"source": "trigger", "target": "out"}],
-        })
-
-    monkeypatch.setattr(chat_router, "_llm", fake_llm)
-    monkeypatch.setattr(chat_router, "_workflow_max_tokens", lambda base_url, model: 32768)
-    r = admin_client.post(
-        "/api/v1/chat/generate-workflow",
-        json={"goal": "okを表示"},
-        headers=CSRF_HEADERS,
-    )
-
-    assert r.status_code == 200, r.text
-    assert r.json()["valid"] is True
-    assert seen["max_tokens"] == 32768
-    assert seen["disable_thinking"] is True
-    assert seen["response_format"]["type"] == "json_schema"
 
 
 def test_persistent_chat_defaults_to_fast_non_thinking_mode():

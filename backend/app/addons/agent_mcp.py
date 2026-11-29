@@ -17,7 +17,6 @@ from app.database import get_db
 from app.models import User
 from app.project_lab import service as project_lab
 from app.security.deps import user_permissions
-from app.security.localhost import is_loopback
 
 logger = logging.getLogger(__name__)
 
@@ -929,10 +928,9 @@ def _bearer_user(
     db: Session,
     request: Request | None = None,
 ) -> tuple[User, dict[str, Any]]:
-    # OpenCode の session は何日も開いたままになる。同じ機械の中からの呼び出しなら
-    # 期限は見ない。token は「どの利用者として動くか」を決めるために残す。誰として
-    # 動くかが分からないと、見える Add-on tool も監査の記録も決められない。
-    local = request is not None and is_loopback(request)
+    # 期限切れの token は loopback からでも通さない（漏れた古い token が永続的に使えてしまうため。
+    # 2026-11-29 安全の監査 6）。何日も開く session は、橋が定期的に問い合わせて token を更新し続ける
+    # （addon_mcp_bridge._keepalive_loop。host は期限の半分を切ると RENEW_HEADER で新しい token を返す）。
     if not authorization or not authorization.startswith("Bearer "):
         raise HTTPException(status_code=401, detail="OpenCode Add-on MCP tokenが必要です")
     try:
@@ -941,7 +939,6 @@ def _bearer_user(
             addon_id="control-deck",
             kind="agent-mcp",
             max_ttl_seconds=MCP_TOKEN_TTL_SECONDS,
-            allow_expired=local,
         )
     except tokens.AddonTokenError as exc:
         raise HTTPException(status_code=401, detail="OpenCode Add-on MCP tokenが無効です") from exc

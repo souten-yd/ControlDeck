@@ -1,5 +1,18 @@
 # 実装状況
 
+## 2026-11-29 安全の直し（第 1 陣・全体の監査 2〜7・D1・セッション期限）
+- 根拠は `~/ControlDeck-評価/2026-11-29-全体の機能と経路と安全の監査.md`。利用者「安全、データ保護、セキュリティなどの観点を踏まえて、きっちりしてほしい」。
+- 箱（AI アシスタント用 OpenCode・開発用サンドボックス）へ gh の token を渡さない（`provider.github_cli_config_dir` は箱では None・`sandbox.podman_argv` の gh マウントを廃止・`BOX_SECRET_ENV` を箱の環境から落とす）。PR の取り込みはホスト側のまま。画面の GitHub 連携は箱では選べない。試験 `test_github_cli_only_when_allowed`・`test_box_launch_has_no_github_credentials`・`test_github_config_is_never_mounted_into_the_box`。
+- Files の拒否を拡張（秘密は読み書き拒否、systemd の unit・shell の rc・autostart は書き込み拒否、実体解決の後・末尾が symlink でもリンク先で判定）。試験 `test_files_deny_list.py`。
+- Ollama の `base_url`: `settings.manage`・loopback か `egress.lan_allowed_hosts` の宛先だけ・監査 `ollama.settings`・保存済みの不正な値は既定へ戻す。試験 `test_ollama_base_url_guard.py`。
+- data を 0700・DB と鍵を 0600 へ起動時に是正（`security/data_perms.py`）。試験 `test_data_perms.py`。
+- 期限切れの MCP token は loopback でも通さない。橋（`addon_mcp_bridge._keepalive_loop`）と箱の中継（`sandbox_gateway` の keepalive と更新後 token の乗り換え）が 30 分ごとに問い合わせて更新する。試験 `test_expired_mcp_token_is_refused_even_from_this_machine`・`test_relay_*`・`test_bridge_keepalive_*`。
+- 旧 API の削除: `/chat/stream`（WebSocket）・`/chat/search`・`/chat/generate-workflow`（フロント・E2E から未参照。検索・生成の部品は MCP の精密調査・`/chat/build` が使うので残す）と、それだけを呼ぶ試験。ROUTE-MAP・FEATURE-MAP・test-catalog を作り直した。
+- 細かい穴: git ノードの危ない引数（`--upload-pack`・`--output`・`--config`・clone/fetch の `-u`・`-c`・`ext::`）を拒否、OCR の言語は言語コードだけ、ssh の host/user の先頭 `-` を拒否、SMTP は egress の関所（標準の SMTP ポート・検査したアドレスへ固定・LAN は `egress.lan_allowed_hosts`）、未ログインの `/meta` は名前・色・テーマだけ（ログイン後に取り直す）。試験 `test_security_small_holes.py`。
+- 監査のノイズ: Add-on の定常の成功（token 照会・Job の途中経過・lease の延長・橋）は時間ごとの件数 1 行に集計（`audit/service.py`）。失敗・拒否・Job の終了は 1 件ずつ。試験 `test_audit_aggregation.py`。
+- セッションに期限（利用者の決定）: 既定を「未使用 30 日で失効（使っていれば延びる）」に。期限なしだった既存のセッションは最後に使った時刻から数える。TOTP・箱・MCP の token は変えない。試験 `test_session_lifetime.py`。
+- 残り（別の段）: TOTP の必須化・アカウントの整理（利用者に確認）、ゲートウェイの呼び出し元ごとの token・箱の pod 化、opencode の `auth.json` を箱から隠す（Go/Zen の認証が auth.json にあるか実機確認が要る）。
+
 ## 2026-11-29 更新の確認が「公式の正式 Release を確認できません」になる不具合を直す
 - v0.223 の外への出口の統合（#776）の `egress.pinned_stream_sync` が、後始末の入れ物を捨てて応答を閉じていた。本文が後から流れる本物の応答で StreamClosed になり、本体・Strata・Radiance・Maya の更新の確認と Add-on の取得が失敗していた。入れ物を外の stack に入れて持つ。試験は本文が後から流れる応答で確かめる。
 

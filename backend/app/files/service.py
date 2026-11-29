@@ -20,18 +20,44 @@ class FileAccessError(PermissionError):
     pass
 
 
-def _deny_roots() -> list[Path]:
+# 読むのも書くのも拒否（秘密・認証情報・署名鍵）。ホームからの相対。2026-11-29 安全の監査 3
+_SECRET_RELATIVE = (
+    ".ssh", ".gnupg", ".pki", ".mozilla", ".keys", ".claude", ".claude.json", ".codex",
+    ".aws", ".kube", ".docker", ".azure", ".npmrc", ".netrc", ".pypirc", ".git-credentials", ".bash_history",
+    ".cargo/credentials", ".cargo/credentials.toml", ".local/share/keyrings", ".local/share/opencode/auth.json",
+    ".local/share/opencode/mcp-auth.json", ".opencode/auth.json",
+    ".config/gh", ".config/git/credentials", ".config/gcloud", ".config/sonicforge/release",
+    ".config/google-chrome", ".config/google-chrome-for-testing", ".config/google-chrome-headless", ".config/chromium",
+    ".config/BraveSoftware", ".config/microsoft-edge", ".config/opera", ".config/vivaldi", ".config/Code/User/globalStorage",
+    ".config/opencode/auth.json", ".config/containers/auth.json", ".local/share/containers/auth.json",
+)
+# 書くのだけ拒否（本番の起動設定・ログイン時に動くもの）。書けると再起動後に任意のコードが動く
+_WRITE_ONLY_RELATIVE = (
+    ".config/systemd", ".config/autostart", ".config/environment.d", ".config/fish", ".bashrc", ".bash_profile",
+    ".bash_login", ".bash_logout", ".profile", ".zshrc", ".zprofile", ".zshenv", ".xsession", ".xinitrc",
+    ".config/git", ".gitconfig", ".local/bin", ".local/share/applications", ".local/share/systemd",
+)
+# data ディレクトリの鍵・秘密の保存庫
+_DATA_SECRET_NAMES = (
+    "secret.key", "addon-token.key", "grd-tls.key", "grd-tls.crt", "control-deck.db", "control-deck.db-wal", "control-deck.db-shm",
+    "cloud-providers.json", "llm-gateway.json", "opencode-zen.json",
+)
+
+
+def _deny_roots(*, write: bool = False) -> list[Path]:
+    """拒否する場所（実体解決済み）。write=True なら書き込みだけの拒否も含む。"""
     home = Path.home()
-    return [
-        home / ".ssh",
-        home / ".gnupg",
-        home / ".pki",
-        home / ".mozilla",
-        home / ".config" / "google-chrome",
-        home / ".config" / "chromium",
-        data_dir() / "secret.key",
-        data_dir() / "control-deck.db",
-    ]
+    names = _SECRET_RELATIVE + (_WRITE_ONLY_RELATIVE if write else ())
+    roots = [home / name for name in names] + [data_dir() / name for name in _DATA_SECRET_NAMES]
+    # 拒否の場所自体が symlink でも、リンク先も拒否する
+    return [*roots, *{normalize(str(root)) for root in roots}]
+
+
+def _check_denied(candidates: list[Path], *, write: bool) -> None:
+    for deny in _deny_roots(write=write):
+        for target in candidates:
+            if target == deny or is_within(target, deny):
+                raise FileAccessError(f"アクセスが拒否されています: {target}")
 
 
 def addon_libraries() -> list[tuple[str, Path]]:
@@ -91,8 +117,14 @@ def presets() -> list[dict]:
     return rows or [{"id": str(root), "label": root.name or str(root), "path": str(root)} for root in roots]
 
 
-def resolve(path: str, *, must_exist: bool = True) -> Path:
-    """パスを検証して返す。新規作成対象は親ディレクトリで検証する。"""
+def resolve(path: str, *, must_exist: bool = True, write: bool | None = None) -> Path:
+    """パスを検証して返す。新規作成対象は親ディレクトリで検証する。
+
+    write=True（既定は新規作成のとき True）なら、書き込みだけ拒否する場所（systemd の unit など）も拒否する。
+    拒否の判定は実体解決（symlink・..）の後で、末尾が symlink ならそのリンク先でも行う。
+    """
+    if write is None:
+        write = not must_exist
     roots = allowed_roots()
     if not roots:
         raise FileAccessError("ファイルアクセスが設定されていません（files.allowed_roots が空です）")
@@ -110,9 +142,12 @@ def resolve(path: str, *, must_exist: bool = True) -> Path:
         resolved = normalize(str(p.parent)) / p.name
     if not any(is_within(resolved, root) for root in roots):
         raise FileAccessError(f"許可されたディレクトリの外です: {resolved}")
-    for deny in _deny_roots():
-        if is_within(resolved, deny) or resolved == deny:
-            raise FileAccessError(f"アクセスが拒否されています: {resolved}")
+    candidates = [resolved]
+    if os.path.lexists(resolved):
+        candidates.append(normalize(str(resolved)))     # 末尾が symlink なら、リンク先も検査する
+        if not any(is_within(candidates[-1], root) for root in roots):
+            raise FileAccessError(f"許可されたディレクトリの外です: {candidates[-1]}")
+    _check_denied(candidates, write=write)
     return resolved
 
 
@@ -180,7 +215,7 @@ def make_directory(path: str) -> None:
 def rename(path: str, new_name: str) -> str:
     if "/" in new_name or new_name in ("", ".", ".."):
         raise FileAccessError("不正な名前です")
-    src = resolve(path)
+    src = resolve(path, write=True)
     dst = resolve(str(src.parent / new_name), must_exist=False)
     if dst.exists():
         raise FileExistsError(f"既に存在します: {new_name}")
@@ -190,7 +225,7 @@ def rename(path: str, new_name: str) -> str:
 
 def copy(src_path: str, dst_dir: str) -> str:
     src = resolve(src_path)
-    dst_parent = resolve(dst_dir)
+    dst_parent = resolve(dst_dir, write=True)
     if not dst_parent.is_dir():
         raise NotADirectoryError(f"コピー先がディレクトリではありません: {dst_dir}")
     dst = resolve(str(dst_parent / src.name), must_exist=False)
@@ -206,8 +241,8 @@ def copy(src_path: str, dst_dir: str) -> str:
 
 
 def move(src_path: str, dst_dir: str) -> str:
-    src = resolve(src_path)
-    dst_parent = resolve(dst_dir)
+    src = resolve(src_path, write=True)
+    dst_parent = resolve(dst_dir, write=True)
     if not dst_parent.is_dir():
         raise NotADirectoryError(f"移動先がディレクトリではありません: {dst_dir}")
     dst = resolve(str(dst_parent / src.name), must_exist=False)
@@ -220,7 +255,7 @@ def move(src_path: str, dst_dir: str) -> str:
 
 
 def delete(path: str) -> None:
-    p = resolve(path)
+    p = resolve(path, write=True)
     if any(p == root for root in allowed_roots()):
         raise FileAccessError("許可ルート自体は削除できません")
     if p.is_dir() and not p.is_symlink():
@@ -255,7 +290,7 @@ def _trash_meta(item_id: str) -> tuple[Path, dict]:
 
 
 def move_to_trash(path: str, owner_user_id: int) -> dict:
-    src = resolve(path)
+    src = resolve(path, write=True)
     if any(src == root for root in allowed_roots()):
         raise FileAccessError("許可ルート自体は削除できません")
     item_id = str(uuid.uuid4())

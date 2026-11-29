@@ -22,8 +22,9 @@ class ServerConfig(BaseModel):
 
 
 class SecurityConfig(BaseModel):
-    # 0 は期限なし。正の値なら未使用時間で失効する。
-    session_timeout_minutes: int = Field(default=0, ge=0)
+    # 0 は期限なし。正の値なら未使用時間で失効する（使っていれば延びる）。既定は 30 日（利用者の決定・2026-11-29）。
+    # 期限なしだった既存のセッションは、最後に使った時刻から数える（security/sessions.py）。
+    session_timeout_minutes: int = Field(default=30 * 24 * 60, ge=0)
     allow_arbitrary_commands: bool = False
     # HTTPS リバースプロキシ配下で true にする（Cookie に Secure を付与）
     secure_cookies: bool = False

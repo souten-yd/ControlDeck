@@ -1,8 +1,7 @@
 """ワークフロー Chat / アシスタント API。
 
-- chat/stream: Ollama(OpenAI互換) との対話（ストリーミング WS）
-- chat/search: Web(SearXNG/DuckDuckGo)・学術串刺し・Deep サーチをチャットから利用
-- chat/generate-workflow: 目的→フロー定義生成（プレビュー用）
+- （旧 /chat/stream・/chat/search・/chat/generate-workflow は削除した。2026-11-29 安全の監査 D1。
+  送信は chat_persist の /chat/messages/{id}/stream、生成は /chat/build を使う。検索・生成の部品は残してある）
 - chat/register-workflow: 定義の検証・登録（任意で即実行）
 - chat/build WS: 生成→検証→登録→実行→結果確認→LLM 修正の自動ループ
 
@@ -23,11 +22,10 @@ from app.database import SessionLocal, get_db
 from app.models import User, Workflow, WorkflowExecution
 from app.security.deps import authenticate_websocket, require_permission
 from app.workflows import catalog, engine
-from app.security import offline
 from app.security.offline import NOTICE as OFFLINE_NOTICE
 from app.security.offline import confidential_request_kwargs, confidential_scope, external_research_blocked
 from app.workflows import external_search as ext
-from app.workflows.nodes import NodeError, node_web_search
+from app.workflows.nodes import node_web_search
 
 router = APIRouter(prefix="/chat", tags=["chat"])
 
@@ -109,71 +107,6 @@ async def _llm(
         raise HTTPException(status_code=502, detail=str(exc)) from exc
 
 
-# ---- チャット（ストリーミング） ----
-
-
-@router.websocket("/stream")
-async def chat_stream(websocket: WebSocket):
-    """Ollama チャットのストリーミング。最初のメッセージ {messages, base_url, model}。"""
-    db = SessionLocal()
-    try:
-        user = await authenticate_websocket(websocket, db, "workflows.run")
-        if user is None:
-            return
-    finally:
-        db.close()
-    await websocket.accept()
-    try:
-        first = await asyncio.wait_for(websocket.receive_text(), timeout=15)
-        req = json.loads(first)
-    except Exception:
-        await websocket.close(code=4400)
-        return
-    base = str(req.get("base_url") or "http://127.0.0.1:11434/v1").rstrip("/")
-    model = str(req.get("model") or "llama3.2")
-    messages = req.get("messages") or []
-    # think: リクエスト指定 > モデル個別設定
-    from app.models_mgmt import ollama as _ollama
-    from app.models_mgmt.runtime_provider import (
-        GenerationCancelled, RuntimeChatRequest, provider_for_base_url, resolve_target,
-    )
-
-    base, model = resolve_target(base, model)
-    think_spec = resolve_think(base, model, req.get("think"))
-    think = think_spec.ollama_think
-
-    provider = provider_for_base_url(base)
-    request_id = f"legacy-ws-{id(websocket)}"
-    runtime_request = RuntimeChatRequest(
-        client="assistant",
-        base_url=base, model=model, messages=messages, max_tokens=2048,
-        thinking=think, disable_thinking=think is False, keep_alive=_keep_alive(),
-        reasoning_effort=think_spec.reasoning_effort,
-    )
-    try:
-        async for chunk in provider.stream_chat(runtime_request, request_id=request_id):
-            if chunk.type == "thinking":
-                await websocket.send_text(json.dumps({"type": "thinking", "content": chunk.content}))
-            elif chunk.type == "content":
-                await websocket.send_text(json.dumps({"type": "delta", "content": chunk.content}))
-        await websocket.send_text(json.dumps({"type": "done"}))
-    except WebSocketDisconnect:
-        return
-    except GenerationCancelled:
-        return
-    except Exception as e:
-        try:
-            await websocket.send_text(json.dumps({"type": "error", "message": f"{type(e).__name__}: {e}"}))
-        except Exception:
-            pass
-    finally:
-        await provider.cancel(request_id)
-        try:
-            await websocket.close()
-        except RuntimeError:
-            pass
-
-
 # ---- 検索（チャットのコンテキスト注入用） ----
 
 
@@ -227,58 +160,6 @@ async def searxng_warmup(user: User = Depends(require_permission("workflows.run"
     url = await searxng.resolve_url("")
     asyncio.get_event_loop().create_task(searxng.ensure_running(url))
     return {"ok": True, "url": url}
-
-
-@router.post("/search")
-async def chat_search(body: SearchBody, user: User = Depends(require_permission("workflows.run"))):
-    """チャット用の検索。mode=web/academic は結果一覧、deep は引用付きレポートを返す。"""
-    limit = max(1, min(body.max_results, 20))
-    locked = bool(body.conversation_id) and _is_confidential(body.conversation_id, user)
-    if body.rag_collection and not locked:
-        from app.knowledge import protection
-
-        if protection.is_protected_collection(body.rag_collection):
-            # 鍵のない会話からは、守る資料（自分のアイデア・規格）を引き出す道を出さない（2026-11-29 利用者「ロックされて
-            # いない場合は LLM から秘密情報を引き出せない・経路を出さない」）。その場だけ秘密にして結果を鍵のない会話へ
-            # 返すと、後でクラウドのモデルへ履歴ごと出るため、鍵をかけた会話でだけ情報源にできる
-            raise HTTPException(status_code=409, detail="守る資料（自分のアイデア・規格）は、鍵をかけた会話でだけ情報源にできます")
-    if locked:
-        # 秘密の会話を指定した検索。外部の検索は断り、Deep は外部の情報源なしで動かす（通信の直前の検査も効く）
-        if body.mode in ("web", "academic"):
-            raise HTTPException(status_code=409, detail=OFFLINE_NOTICE)
-        # LLM もローカルへ（外部のモデルを選んでいても。ローカルが無ければ断る）。ゲートウェイの最後の砦とは別の入口の守り
-        try:
-            body.base_url, body.model = offline.local_target(body.base_url, body.model)
-        except offline.LocalModelUnavailable as exc:
-            raise HTTPException(status_code=409, detail=str(exc)) from exc
-        with confidential_scope():
-            return await _deep_search(body) if body.mode == "deep" else _unknown_mode(body)
-    if body.mode == "academic":
-        fed = await ext.federated(body.query, limit)
-        return {"mode": "academic", "results": fed["results"][: limit * 3], "errors": fed["errors"]}
-
-    if body.mode == "web":
-        try:
-            results = await _web_results(body, body.query, limit)
-        except NodeError as e:
-            raise HTTPException(status_code=502, detail=str(e))
-        return {"mode": "web", "results": results}
-
-    return await _deep_search(body) if body.mode == "deep" else _unknown_mode(body)
-
-
-def _unknown_mode(body: "SearchBody"):
-    raise HTTPException(status_code=422, detail=f"未知の検索モード: {body.mode}")
-
-
-def _is_confidential(conversation_id: str, user: User) -> bool:
-    """この利用者の会話で、秘密の印があるか。"""
-    from app.database import SessionLocal
-    from app.models import Conversation
-
-    with SessionLocal() as db:
-        conv = db.get(Conversation, conversation_id)
-        return conv is not None and conv.owner_user_id == user.id and conv.confidential_at is not None
 
 
 async def _deep_search(body: SearchBody, progress=None) -> dict:
@@ -413,14 +294,6 @@ async def _deep_search_impl(body: SearchBody, progress=None) -> dict:
 # ---- ワークフロー生成 ----
 
 
-class GenerateBody(BaseModel):
-    goal: str = Field(min_length=1, max_length=4000)
-    base_url: str = "http://127.0.0.1:11434/v1"
-    model: str = "llama3.2"
-    api_key: str = ""
-    name: str = ""
-
-
 GEN_SYSTEM = """あなたは Control Deck のワークフロー設計器です。ユーザーの目的から、
 実行可能なワークフロー定義を **JSON のみ** で出力します。形式:
 {"name":"...", "nodes":[{"id":"n1","type":"...","name":"...","config":{...}}],
@@ -519,32 +392,6 @@ def _quality(definition: dict, run_ok: bool | None = None) -> dict:
     from app.workflows.validation import quality_score
 
     return quality_score(definition.get("nodes", []), definition.get("edges", []), run_ok)
-
-
-@router.post("/generate-workflow")
-async def generate_workflow(body: GenerateBody, user: User = Depends(require_permission("workflows.edit"))):
-    """目的からワークフロー定義を生成して検証結果とともに返す（登録は別 API）。"""
-    content = await _llm(
-        [{"role": "system", "content": _gen_system(body.base_url, body.model)},
-         {"role": "user", "content": body.goal}],
-        body.base_url, body.model, body.api_key, temperature=0.2,
-        max_tokens=_workflow_max_tokens(body.base_url, body.model), disable_thinking=True,
-        response_format={"type": "json_schema", "schema": WORKFLOW_SCHEMA},
-    )
-    try:
-        data = _extract_json(content)
-    except (ValueError, json.JSONDecodeError) as e:
-        raise HTTPException(status_code=422, detail=f"生成 JSON の解析に失敗: {e}")
-    definition = {"nodes": data.get("nodes", []), "edges": data.get("edges", [])}
-    warnings = _validate_generated(definition)
-    quality = _quality(definition)
-    return {
-        "name": body.name or data.get("name", "生成ワークフロー"),
-        "definition": definition,
-        "valid": not warnings,
-        "warnings": warnings + quality["warnings"],
-        "quality": quality,
-    }
 
 
 class RegisterBody(BaseModel):

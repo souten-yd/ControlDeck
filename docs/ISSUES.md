@@ -9,6 +9,13 @@
 
 ---
 
+## [対応済み・一部残り] 秘密・本番の起動設定・セッションの守りが薄かった（全体の監査 2〜7・根本・急ぎ）（2026-11-29）
+- **経緯**: 2026-11-29 の全体の監査（`~/ControlDeck-評価/2026-11-29-全体の機能と経路と安全の監査.md`）。
+- **状況**: AI アシスタント用の箱が gh の token を読めた・Files が ~/.claude・~/.keys（署名鍵）などを読め systemd の unit へ書けた・Ollama の base_url が無検証・data が 0775／DB が 0644・期限切れの MCP token が loopback で通った・セッションが期限なし・git/OCR/SMTP/`/meta` の細かい穴・監査の 96% が定常ノイズ。
+- **対処**: 第 1 陣（`fix/security-batch1`）で上の全部を直した（詳細は implementation-status「安全の直し（第 1 陣）」）。
+- **残り**: ① opencode の `auth.json` は箱から見える（assistant の箱は Go/Zen の認証をこれに頼っている可能性。実機で確かめて env 渡しへ切り替えてから隠す）② TOTP の必須化・アカウントの整理（利用者に確認）③ ゲートウェイの loopback 鍵なし（呼び出し元ごとの token）・箱の pod 化（LLM の入口の統合と箱入れの段）。
+- **担当**: Claude。
+
 ## [対応済み・一部残り] async の入口から同期の I/O・subprocess を直接呼び、event loop が最長 3.7 秒塞がれていた（根本・急ぎ）（2026-11-29）
 - **経緯**: 2026-11-29 の本番の診断（stall の記録）。止まった場所は `config.data_dir`（mkdir）← `maya_s.installed`（3 回・最長 3.7 秒）、`maya_s._registry`・`local_llm.list_instances`（`resource_provider.reservations` 経由を含む）、`features/registry._python_lib_version`（subprocess）← `package_updates.release_status`、`terminals/manager.open_connection`（subprocess）← `terminal_ws`、`container_runtime.image_exists`（podman）← `sly_radiance.installed`、`hf._download_file`・`maya_s._fetch_files`（stat・unlink・書き込み）など。画面の遅さ（`/commander/teams` p50 1.1 秒・スマホの AI アシスタントを開くと p95 5.5 秒）は、`list_teams` 自体は約 15 ms（実データの写し 1.4 MB で計測）で、**loop が塞がれて要求が待たされる**のが主因。
 - **根本**: 絶対のルール 9 のとおり「async の関数の中で同期の I/O・subprocess を呼ばない」。葉の関数の個別の高速化ではなく、呼び出しの元を thread へ出した。

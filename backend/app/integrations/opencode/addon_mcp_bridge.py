@@ -11,6 +11,7 @@ import json
 import os
 import re
 import sys
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -298,7 +299,27 @@ def handle_message(message: dict[str, Any]) -> dict[str, Any] | None:
         }
 
 
+KEEPALIVE_SECONDS = 30 * 60
+
+
+def _keepalive_loop(interval: float = KEEPALIVE_SECONDS) -> None:
+    """token の期限が切れないよう、開いている間は定期的にホストへ問い合わせる。
+
+    host は期限の半分を切ると新しい token を返す（RENEW_HEADER）。使われないまま何時間も開いた session でも、
+    この問い合わせで更新され続ける。host 側は期限切れの token を loopback でも通さない（2026-11-29 安全の監査 6）ので、
+    更新を session 任せにせず橋が自分で保つ。失敗は無視する（host の再起動中など。次の周期でやり直す）。
+    """
+    while True:
+        time.sleep(interval)
+        try:
+            _host_request("/tools")
+        except BridgeError:
+            pass
+
+
 def main() -> int:
+    if os.environ.get("CONTROL_DECK_ADDON_MCP_TOKEN"):
+        threading.Thread(target=_keepalive_loop, name="mcp-token-keepalive", daemon=True).start()
     for raw in sys.stdin.buffer:
         if len(raw) > MAX_MESSAGE_BYTES:
             return 1

@@ -78,6 +78,9 @@ DEFAULT_SETTINGS = {
     "chat_permission_mode": "auto",
 }
 CHAT_PERMISSION_MODES = ("auto", "ask")
+# 箱（インターネットへ出られる）の環境へ持ち込まない認証情報の変数
+BOX_SECRET_ENV = frozenset({"GH_CONFIG_DIR", "GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN",
+                            "GIT_ASKPASS", "SSH_ASKPASS", "SSH_AUTH_SOCK", "NPM_TOKEN", "NODE_AUTH_TOKEN"})
 
 # 拡張とそれを持つアドオン（設定 → オプション機能で導入・更新・削除する）。
 # OpenCode には管理領域のパスを file:// で渡し、実行時に取りに行かせない。
@@ -499,6 +502,10 @@ def github_cli_config_dir() -> Path | None:
     """session に渡す gh の設定の場所。使わない設定・未設定なら None。"""
     if not get_settings().get("github_cli"):
         return None
+    if isolation_mode() == "box":
+        # 箱はインターネットへ出られる（host network）。gh の token（PR・Release の権限）を箱へ渡さない
+        # （2026-11-29 安全の監査 2）。PR の取り込みはホスト側（export.git）が行う。host 実行のときだけ従来どおり
+        return None
     configured = os.environ.get("GH_CONFIG_DIR")
     if configured:
         path = Path(configured).expanduser()
@@ -512,7 +519,8 @@ def github_cli_status() -> dict:
     """画面向け: この PC の gh が使える状態か（token は読まない）。"""
     gh = shutil.which("gh")
     base = os.environ.get("GH_CONFIG_DIR") or str(Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "gh")
-    return {"installed": bool(gh), "configured": (Path(base).expanduser() / "hosts.yml").is_file()}
+    return {"installed": bool(gh), "configured": (Path(base).expanduser() / "hosts.yml").is_file(),
+            "blocked_in_box": isolation_mode() == "box"}
 
 
 def review_tool_bin() -> Path | None:
@@ -1641,8 +1649,8 @@ def _launch(runtime: str, command: list[str], project: Path, config: Path, *,
     gitconfig = real_home / ".gitconfig"
     if gitconfig.is_file():
         readonly_paths.append(gitconfig)
-    if env.get("GH_CONFIG_DIR"):
-        readonly_paths.append(Path(env["GH_CONFIG_DIR"]))
+    # 箱へは GitHub・Git の認証情報を渡さない（gh の設定・token の環境変数）。host 側の env にあっても落とす
+    env = {k: v for k, v in env.items() if k not in BOX_SECRET_ENV}
     box_env = {
         **env,
         "HOME": str(home), "XDG_DATA_HOME": str(real_home / ".local" / "share"),

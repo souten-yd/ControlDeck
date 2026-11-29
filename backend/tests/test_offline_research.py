@@ -251,14 +251,6 @@ def test_fork_of_secret_conversation_stays_secret(admin_client):
     assert r.json()["confidential"] is True
 
 
-def test_search_endpoint_refuses_web_and_academic_for_secret_conversation(admin_client):
-    secret_conv = _new_conversation(admin_client, confidential=True)
-    for mode in ("web", "academic"):
-        r = admin_client.post("/api/v1/chat/search", json={"query": "x", "mode": mode, "conversation_id": secret_conv["id"]},
-                              headers=CSRF_HEADERS)
-        assert r.status_code == 409 and "外部への調査は止めています" in r.json()["detail"]
-
-
 def test_local_target_replaces_cloud_with_local_default_or_refuses(monkeypatch):
     from fastapi import HTTPException
 
