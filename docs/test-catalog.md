@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 302 ファイル、3211 テスト（目的の未記入 93 ファイル）
+- backend: 303 ファイル、3223 テスト（目的の未記入 93 ファイル）
 - E2E: 163 spec、393 テスト
 
 ## backend（backend/tests）
@@ -2443,6 +2443,23 @@
 - `test_update_stream_is_a_noop_when_already_latest`
 - `test_update_stream_requires_a_managed_install`
 - `test_rocm_builds_are_declared_as_rocm10`
+
+### backend/tests/test_llm_chokepoint.py
+
+目的: LLM の出口が runtime_provider（post_json・check_destination）の 1 か所であること。 目的: Workflow のノード・RAG・クラウドの管理通信が、呼び出し元の名乗り（client）・機密の印・ローカル限定・ 秘密のスコープの検査を同じ関所で受けること、守るデータの関門が残ること、旧来の応答の形・エラー文が保たれることを、 実際には外へ出ない偽の通信で確かめる。 根拠: 2026-11-29 利用者「色々ルートがあるとどうにも防げないので、ルートの最適化と統廃合、整理整頓が大事」 （AGENTS.md「道は関所に集める」。route_verify.KNOWN_GAPS の LLM 直叩き 10 件を解消）。
+
+- `test_post_json_names_the_caller_and_marks_confidential_for_the_gateway`
+- `test_post_json_refuses_external_destination_for_confidential_and_in_secret_scope`
+- `test_post_json_allows_loopback_even_in_secret_scope`
+- `test_node_llm_goes_through_the_chokepoint_as_workflows`
+- `test_node_llm_after_protected_data_stays_local_only_and_marks_the_request`
+- `test_node_llm_external_url_is_stopped_in_secret_scope`
+- `test_node_llm_http_error_text_is_kept`
+- `test_ai_utility_embedding_and_agent_use_the_chokepoint`
+- `test_rag_llm_embed_and_graph_go_through_the_chokepoint`
+- `test_rag_embed_still_refuses_external_urls_and_post_llm_turns_refusals_into_rag_errors`
+- `test_cloud_provider_calls_stop_in_secret_scope_before_sending`
+- `test_route_gaps_for_the_llm_paths_are_gone`
 
 ### backend/tests/test_llm_gateway.py
 
