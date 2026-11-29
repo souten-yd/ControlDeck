@@ -70,14 +70,6 @@ def test_oldest_entries_drop_once_the_size_limit_is_passed(store, monkeypatch):
     assert not first.path.exists()
 
 
-def test_discard_removes_one_entry_and_reports_unknown_ids(store):
-    stored = store.put(PNG, "image/png")
-    assert store.discard(stored.id) is True
-    assert not stored.path.exists()
-    assert store.discard(stored.id) is False
-    assert store.discard("../escape") is False
-
-
 def test_a_new_store_does_not_inherit_the_previous_one(tmp_path):
     root = tmp_path / "shm"
     left_over = attachments.AttachmentStore(root).put(PNG, "image/png")
@@ -112,9 +104,6 @@ def test_upload_endpoint_returns_a_path_and_rejects_other_types(admin_client, tm
     )
     assert bad.status_code == 422
 
-    gone = admin_client.delete(f"/api/v1/terminals/attachments/{body['id']}", headers=CSRF_HEADERS)
-    assert gone.status_code == 204
-    assert not Path(body["path"]).exists()
 
 
 def test_upload_requires_authentication(client):

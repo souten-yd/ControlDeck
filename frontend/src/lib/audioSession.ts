@@ -39,7 +39,3 @@ export function preparePlayback(): void {
   if (captures === 0) setType("playback");
 }
 
-/** テスト用: いまマイクを開いている数 */
-export function activeCaptures(): number {
-  return captures;
-}

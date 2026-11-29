@@ -49,11 +49,6 @@ def list_dir(path: str, user: User = Depends(require_permission("files.view"))):
     return _wrap(files.list_dir, path)
 
 
-@router.get("/info")
-def info(path: str, user: User = Depends(require_permission("files.view"))):
-    return _wrap(files.file_info, path)
-
-
 @router.get("/download")
 def download(path: str, user: User = Depends(require_permission("files.view"))):
     p: Path = _wrap(files.resolve, path)

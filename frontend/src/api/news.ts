@@ -181,10 +181,6 @@ export function useNewsItems(query: NewsQuery, enabled = true, refetchMinutes = 
 
 export const useNewsArchive = (enabled = true) =>
   useQuery({ queryKey: [...key, "archive"], queryFn: () => api<ArchiveDays>("/news/archive"), enabled, staleTime: 60_000 });
-export const useNewsTrends = () =>
-  useQuery({ queryKey: [...key, "trends"], queryFn: () => api<NewsTrends>("/news/trends?days=14"), staleTime: 60_000 });
-export const useNewsProfile = () =>
-  useQuery({ queryKey: [...key, "profile"], queryFn: () => api<NewsProfile>("/news/profile"), staleTime: 30_000 });
 export const useNewsHome = () =>
   useQuery({ queryKey: [...key, "home"], queryFn: () => api<NewsHome>("/news/home"), staleTime: 30_000 });
 export const useNewsChannels = () =>

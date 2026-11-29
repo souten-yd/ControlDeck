@@ -42,6 +42,14 @@
 - Files: `files.mount_roots`（既定 /data1tb・/data2tb。あれば選べる）。ControlDeck の data は読み書きとも丸ごと拒否（明示のルート内の Add-on ライブラリだけ通る）、本番の checkout（app-strata・app-latest）は書き込みだけ拒否。試験 `test_files_data_roots.py`。
 - 本番操作の道具 `ops_display`（読むだけ）は案として `docs/PLAN-agent-production-tools.md` に書いた（未実装）。
 
+## 2026-11-30 API の棚卸しと退役（利用者「API の棚卸しと整理整頓と機能の統廃合などを行って、開発保守性と、無駄なコードとルートは退役させて」）
+- 棚卸しは `~/ControlDeck-評価/2026-11-30-APIの棚卸し.md`。全 790 本を、画面・E2E・backend の内部・試験・Add-on/Noesis/helper・本番の journal で突き合わせた。API 790 → 771 本（19 本退役）。
+- 退役（呼び手が無い・試験だけ・同じ仕事の別口）: `GET /diagnostics/events|memory|journal`（画面は summary・report だけ）、`GET /files/info`、`POST /workflows/dry-run-definition` と `POST /workflows/preview-definition`（同じ処理の 2 口。`POST /workflows/{id}/dry-run` へ寄せた）、`POST /workflows/{id}/intelligence/patch-preview`（診断の返答に preview が入り、適用が再計算する）、`GET /workflow-executions/{id}/events`（画面は stream）、`GET /workflows/{id}/executions/{eid}/artifacts`、`POST .../load-inputs`、`GET|POST /chat/conversations/{id}/references*`（3 本。登録簿は内部で使う）、`DELETE /terminals/attachments/{id}`（置き場が自動で掃除する）、`GET /news/trends`・`GET /news/profile`（ホームの 1 回の読み込みが持つ）、`GET /project-lab/projects/{id}/publish-state`、`POST /features/maya-s/model/prepare-jobs`（画面は existing-jobs・build-jobs）、`POST /apps/test-run`（WS `/apps/test-run/stream` が同じ仕事）。
+- 画面の死んだ呼び出し: `useNewsTrends`・`useNewsProfile`・`digestLead`・`CheckButton`・`COMMON_CONTROL_KEYS`・`motionChoice`・`activeCaptures`。
+- 試験: 退役した口を叩いていた試験は、内部の関数（`execution_events.replay`・`reference_registry`）や、残す口（`/workflows/{id}/dry-run`・`/news/home`・WS test-run）へ向け直した。`diagnostics.recorder.memory_history`・`files.service.file_info`・`terminals.attachments.discard` も一緒に消した。
+- 消さなかった外部の契約: Add-on の契約面（`/addon-runtime/*`・`/resources/*`・`/addons/execution-contributions`・agent-tools invoke・`/opencode/run`）、MCP の道具（`/addons/agent-mcp/*`・`/commander/leader-mcp/*`）、`/workflows/{id}/dry-run`（MediaForge の E2E 台本が呼ぶ）、Webhook（`/hooks/{token}`）、ゲートウェイ（`/llm/v1/*`）。
+- 「後で」（別の担い手の領域）は棚卸しの表に理由つきで残した。
+
 ## 2026-11-29 安全の直し（第 1 陣・全体の監査 2〜7・D1・セッション期限）
 - 根拠は `~/ControlDeck-評価/2026-11-29-全体の機能と経路と安全の監査.md`。利用者「安全、データ保護、セキュリティなどの観点を踏まえて、きっちりしてほしい」。
 - 箱（AI アシスタント用 OpenCode・開発用サンドボックス）へ gh の token を渡さない（`provider.github_cli_config_dir` は箱では None・`sandbox.podman_argv` の gh マウントを廃止・`BOX_SECRET_ENV` を箱の環境から落とす）。PR の取り込みはホスト側のまま。画面の GitHub 連携は箱では選べない。試験 `test_github_cli_only_when_allowed`・`test_box_launch_has_no_github_credentials`・`test_github_config_is_never_mounted_into_the_box`。

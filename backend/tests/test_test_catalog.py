@@ -50,7 +50,6 @@ LEGACY_WITHOUT_PURPOSE = {
     "test_files_api.py",
     "test_generation_provenance.py",
     "test_gpu_monitoring.py",
-    "test_inline_code.py",
     "test_jobs_stream_cleanup.py",
     "test_llama_reload_cost.py",
     "test_llama_resource_provider.py",

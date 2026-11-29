@@ -53,9 +53,14 @@ def test_execution_events_are_ordered_replayable_and_redacted(admin_client):
         time.sleep(0.05)
     assert detail["status"] == "SUCCEEDED"
 
-    response = admin_client.get(f"/api/v1/workflow-executions/{execution_id}/events")
-    assert response.status_code == 200, response.text
-    body = response.json()
+    from app.database import SessionLocal
+    from app.workflows import events as execution_events
+
+    def replay(after=0):
+        with SessionLocal() as db:
+            return execution_events.replay(db, execution_id, after)
+
+    body = replay()
     sequences = [event["sequence"] for event in body["events"]]
     event_types = [event["type"] for event in body["events"]]
     assert {event["execution_id"] for event in body["events"]} == {execution_id}
@@ -65,30 +70,24 @@ def test_execution_events_are_ordered_replayable_and_redacted(admin_client):
     assert event_types[-1] == "execution.finished"
     assert "node.started" in event_types
     assert "node.finished" in event_types
-    assert "never-persist-this" not in json.dumps(body, ensure_ascii=False)
+    assert "never-persist-this" not in json.dumps(body, ensure_ascii=False, default=str)
 
-    replay = admin_client.get(
-        f"/api/v1/workflow-executions/{execution_id}/events",
-        params={"after_sequence": sequences[1]},
-    ).json()
-    assert all(event["sequence"] > sequences[1] for event in replay["events"])
-    assert replay["latest_sequence"] == body["latest_sequence"]
-    assert replay["has_more"] is False
+    tail = replay(sequences[1])
+    assert all(event["sequence"] > sequences[1] for event in tail["events"])
+    assert tail["latest_sequence"] == body["latest_sequence"]
+    assert tail["has_more"] is False
 
-    reset = admin_client.get(
-        f"/api/v1/workflow-executions/{execution_id}/events",
-        params={"after_sequence": body["latest_sequence"] + 100},
-    ).json()
+    reset = replay(body["latest_sequence"] + 100)
     assert reset["reset_required"] is True
     assert reset["events"] == []
 
     assert admin_client.delete(f"/api/v1/workflows/{workflow_id}", headers=CSRF_HEADERS).status_code == 200
-    assert admin_client.get(f"/api/v1/workflow-executions/{execution_id}/events").status_code == 404
+    with SessionLocal() as db, pytest.raises(LookupError):
+        execution_events.replay(db, execution_id, 0)
 
 
 def test_execution_event_endpoints_require_authentication(client):
     client.cookies.clear()
-    assert client.get("/api/v1/workflow-executions/1/events").status_code == 401
     assert client.get("/api/v1/workflow-executions/1/stream").status_code == 401
 
 

@@ -48,15 +48,6 @@ export function digestSummary(digests: (Digest | null | undefined)[], day = toda
   return null;
 }
 
-/** 今日の日刊のまとめの本文の最初の 1〜2 文（平文）。今日の分でない・作られなかった・見出しの一覧（LLM なし）なら null。 */
-export function digestLead(digest: Digest | null | undefined, day = today()): string | null {
-  if (!digest || digest.period !== "daily" || digest.day !== day || !digest.body || digest.fallback) return null;
-  const line = digestLines(digest.body)[0];
-  if (!line) return null;
-  const sentences = line.match(/[^。！？]+[。！？]?/g) ?? [line];
-  return sentences.slice(0, 2).join("").trim() || null;
-}
-
 const hostOf = (url: string | null) => { try { return url ? new URL(url).hostname.replace(/^www\./, "") : ""; } catch { return ""; } };
 
 /** テロップだけの部品。自分でニュース・まとめを読み、流す文字が変わったときだけ Marquee へ新しい項目を渡す。

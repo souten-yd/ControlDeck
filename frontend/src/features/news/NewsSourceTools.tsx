@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { checkNewsSource, discoverNewsSite, type CheckResult, type DiscoverResult, type NewsConfig } from "../../api/news";
+import { discoverNewsSite, type CheckResult, type DiscoverResult, type NewsConfig } from "../../api/news";
 
 const btn = "min-h-9 shrink-0 rounded-lg border border-zinc-300 px-3 text-xs hover:border-zinc-400 disabled:opacity-40 dark:border-zinc-700";
 const field = "h-10 min-w-0 flex-1 rounded-lg border border-zinc-300 bg-white px-3 text-sm dark:border-zinc-700 dark:bg-zinc-900";
@@ -21,25 +21,6 @@ export function CheckResultView({ result, testId = "news-check-result" }: { resu
         </ul>
       )}
     </div>
-  );
-}
-
-/** ソース 1 つの「通信確認」ボタンと、その結果。押すとその場で 1 回取る（保存はしない）。 */
-export function CheckButton({ kind, value, name = "", label = "通信確認", testId, onResult }: { kind: string; value: string; name?: string; label?: string; testId?: string; onResult?: (r: CheckResult | null, failed: string) => void }) {
-  const [state, setState] = useState<{ busy: boolean; result: CheckResult | null; failed: string }>({ busy: false, result: null, failed: "" });
-  const run = async () => {
-    setState({ busy: true, result: null, failed: "" });
-    onResult?.(null, "");
-    try { const result = await checkNewsSource({ kind, value, name }); setState({ busy: false, result, failed: "" }); onResult?.(result, ""); }
-    catch (e) { const failed = e instanceof Error ? e.message : "確認できませんでした"; setState({ busy: false, result: null, failed }); onResult?.(null, failed); }
-  };
-  return (
-    <>
-      <button type="button" className={btn} disabled={state.busy} onClick={run} data-testid={testId ?? `news-check-${kind}`}>{state.busy ? "確認中…" : label}</button>
-      {!onResult && (state.result || state.failed) && (
-        <div className="basis-full">{state.result ? <CheckResultView result={state.result} /> : <p role="alert" className="mt-1 text-xs text-red-600">{state.failed}</p>}</div>
-      )}
-    </>
   );
 }
 

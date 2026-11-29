@@ -91,14 +91,6 @@ class AttachmentStore:
         self._sweep()
         return sorted(self._entries(), key=lambda item: item.path.stat().st_mtime)
 
-    def discard(self, identifier: str) -> bool:
-        """1 件だけ消す。id は自前で発行したものだけを受け付ける。"""
-        for entry in self._entries():
-            if entry.id == identifier:
-                entry.path.unlink(missing_ok=True)
-                return True
-        return False
-
     def clear(self) -> None:
         for entry in self._entries():
             entry.path.unlink(missing_ok=True)

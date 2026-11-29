@@ -2,13 +2,11 @@ from __future__ import annotations
 
 import json
 import re
-import subprocess
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, HTTPException, Request, UploadFile, WebSocket
 from fastapi.responses import FileResponse
-from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -158,48 +156,6 @@ def health_commands(user: User = Depends(require_permission("apps.edit"))) -> li
 def installed_system_services(user: User = Depends(require_permission("apps.edit"))) -> list[dict[str, object]]:
     """root所有catalogに導入済みのsafe metadataだけを返す。"""
     return system_services.catalog_for_api()
-
-
-class TestRunBody(BaseModel):
-    application_type: str
-    python_path: str | None = None
-    code: str
-    working_directory: str | None = None
-
-
-@router.post("/test-run")
-async def test_run(
-    body: TestRunBody,
-    user: User = Depends(require_permission("apps.edit")),
-):
-    """インラインコードを一時的に実行して動作確認する（stdout/stderr/終了コードを返す）。
-
-    apps.edit 権限が必要。30 秒でタイムアウト、出力は上限つき。shell=False。
-    継続実行するアプリの確認にはストリーミング版（WS /apps/test-run/stream）を使う。
-    """
-    import asyncio
-    from pathlib import Path as _Path
-
-    try:
-        argv, tmp, cwd = testrun.prepare(
-            body.application_type, body.python_path, body.code, body.working_directory
-        )
-    except testrun.TestRunError as e:
-        raise HTTPException(status_code=422, detail=str(e))
-
-    def run() -> dict:
-        try:
-            r = subprocess.run(argv, capture_output=True, text=True, timeout=30, cwd=cwd)
-            return {"exit_code": r.returncode, "stdout": r.stdout[-16000:], "stderr": r.stderr[-8000:], "ok": r.returncode == 0}
-        finally:
-            _Path(tmp).unlink(missing_ok=True)
-
-    try:
-        return await asyncio.to_thread(run)
-    except subprocess.TimeoutExpired:
-        raise HTTPException(status_code=408, detail="実行がタイムアウトしました（30 秒）")
-    except OSError as e:
-        raise HTTPException(status_code=500, detail=f"実行に失敗しました: {e}")
 
 
 @router.websocket("/test-run/stream")

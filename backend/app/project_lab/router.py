@@ -680,11 +680,3 @@ def project_unpublish(
         metadata={"repository": result["repository"], "removed": ",".join(result["removed"])},
     )
     return result
-
-
-@router.get("/projects/{project_id}/publish-state")
-def project_publish_state(
-    project_id: str, user: User = Depends(require_permission("project_lab.publish")),
-):
-    _project_or_404(project_id)
-    return {"projectId": project_id, "current": publish.get_state(project_id)}

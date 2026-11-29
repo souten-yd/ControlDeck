@@ -13,7 +13,7 @@ from pydantic import BaseModel, Field
 
 from app.audit import service as audit
 from app.database import get_db
-from app.diagnostics import journal, loadstore, recorder, report, selftest, store
+from app.diagnostics import loadstore, report, selftest, store
 from app.jobs import service as jobs
 from app.models import User
 from app.security.deps import require_permission
@@ -27,26 +27,6 @@ async def summary(hours: float = Query(24.0, ge=1, le=168), user: User = Depends
     """画面の「概要」: 自己診断・再起動・OOM・詰まり・遅い API を一度に返す。"""
     del user
     return await asyncio.to_thread(report.build, hours)
-
-
-@router.get("/events")
-def events(hours: float = Query(24.0, ge=0.1, le=168), kind: str = Query("", max_length=40),
-           limit: int = Query(300, ge=1, le=2000), user: User = Depends(ADMIN)):
-    del user
-    kinds = {k for k in kind.split(",") if k} or None
-    return {"events": report.redact_value(store.read(since=time.time() - hours * 3600, kinds=kinds, limit=limit))}
-
-
-@router.get("/memory")
-def memory(hours: float = Query(6.0, ge=0.1, le=24), user: User = Depends(ADMIN)):
-    del user
-    return {"history": recorder.memory_history(since=time.time() - hours * 3600), "now": recorder.memory_sample(top=10)}
-
-
-@router.get("/journal")
-async def journal_summary(hours: float = Query(72.0, ge=1, le=336), user: User = Depends(ADMIN)):
-    del user
-    return await asyncio.to_thread(journal.summary, hours)
 
 
 @router.post("/selftest")

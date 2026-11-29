@@ -62,15 +62,11 @@ def test_large_output_is_offloaded_downloaded_and_deleted(admin_client):
     assert reference["size_bytes"] > artifacts.OFFLOAD_THRESHOLD
     assert "storage_key" not in reference
 
-    listed = admin_client.get(
-        f"/api/v1/workflows/{workflow_id}/executions/{execution_id}/artifacts",
-    )
-    assert listed.status_code == 200, listed.text
-    assert len(listed.json()) == 1
-    metadata = listed.json()[0]
-    assert metadata["artifact_id"] == reference["artifact_id"]
-    assert metadata["downloadable"] is True
-    assert "storage_key" not in metadata
+    with SessionLocal() as db:
+        rows = db.query(WorkflowArtifact).filter(WorkflowArtifact.execution_id == execution_id).all()
+        assert len(rows) == 1
+        assert rows[0].id == reference["artifact_id"] or str(rows[0].id) == str(reference["artifact_id"])
+        assert not rows[0].sensitive
 
     downloaded = admin_client.get(
         f"/api/v1/workflow-artifacts/{reference['artifact_id']}/download",

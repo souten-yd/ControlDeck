@@ -219,11 +219,11 @@ resolved secretはredactする。旧`on_error=continue|branch|stop`を維持し�
 
 既存 API は削除せず deprecated header と adapter を段階導入する。
 
-- `POST /workflows/preview-definition`, `POST /workflows/{id}/preview`, `POST /workflows/{id}/test`
+- `POST /workflows/preview-definition`（2026-11-30 退役）, `POST /workflows/{id}/preview`, `POST /workflows/{id}/test`
 - `POST /workflows/{id}/publish-check`, `POST /workflows/{id}/publish`, `POST /workflows/{id}/validate-publish-run`
 - `POST /workflows/{id}/nodes/{node_id}/test`
 - `POST /workflows/{id}/executions/{execution_id}/resume-from/{node_id}`
-- `POST /workflows/{id}/executions/{execution_id}/retry`, `.../load-inputs`
+- `POST /workflows/{id}/executions/{execution_id}/retry`, `.../load-inputs`（2026-11-30 退役）
 - `GET /workflows/{id}/executions/{execution_id}/nodes`, `.../artifacts`
 - test case CRUD/run/batch、publish/version detail/restore
 - AI diagnose/patch/patch apply、pause submit

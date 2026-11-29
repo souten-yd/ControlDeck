@@ -200,21 +200,6 @@ def test_installer_api_does_not_start_model(admin_client):
     assert addons["maya-s"]["kind"] == "gpu-runtime"
 
 
-def test_prepare_endpoint_requires_installed_runtime(admin_client, monkeypatch):
-    monkeypatch.setattr(maya_s, "installed", lambda: False)
-    response = admin_client.post("/api/v1/features/maya-s/model/prepare-jobs",
-                                 json={"gpu_index": 0},
-                                 headers={"X-Requested-With": "ControlDeck"})
-    assert response.status_code == 422
-
-
-def test_prepare_endpoint_rejects_untrusted_extra_fields(admin_client):
-    response = admin_client.post("/api/v1/features/maya-s/model/prepare-jobs",
-                                 json={"gpu_index": 0, "source_url": "https://malicious.invalid"},
-                                 headers={"X-Requested-With": "ControlDeck"})
-    assert response.status_code == 422
-
-
 def test_partial_download_config_is_not_marked_ready(managed):
     source = _installed(managed)
     (source / "maya-glm-maya-s-hip.json").write_text("{}")
@@ -404,7 +389,7 @@ def test_model_preparation_jobs_are_listed_as_model_jobs():
     """Modelsの進行表示は kind=model. のジョブを拾う。Maya-Sの準備・起動もそこへ出す。"""
     from pathlib import Path
     router = (Path(__file__).parents[1] / "app" / "features" / "router.py").read_text(encoding="utf-8")
-    for kind in ("prepare", "start", "existing"):
+    for kind in ("start", "existing"):
         assert f'jobs.create("model.maya-s.{kind}"' in router
 
 

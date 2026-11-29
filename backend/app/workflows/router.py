@@ -208,28 +208,6 @@ async def workflow_node_catalog(user: User = Depends(require_permission("workflo
     return [*node_catalog(), *await workflow_catalog(user_permissions(user))]
 
 
-@router.post("/workflows/dry-run-definition")
-def dry_run_definition(
-    body: DryRunBody,
-    user: User = Depends(require_permission("workflows.run")),
-):
-    """編集中definitionを保存/実行せず静的シミュレーションする。"""
-    from app.workflows.dry_run import simulate_definition
-
-    return simulate_definition(body.definition, body.input)
-
-
-@router.post("/workflows/preview-definition")
-def preview_definition(
-    body: DryRunBody,
-    user: User = Depends(require_permission("workflows.run")),
-):
-    """Canonical editor preview endpoint; never creates an execution or calls an executor."""
-    from app.workflows.dry_run import simulate_definition
-
-    return simulate_definition(body.definition, body.input)
-
-
 def _get(db: Session, workflow_id: int) -> Workflow:
     wf = db.get(Workflow, workflow_id)
     if wf is None:
@@ -1078,25 +1056,6 @@ async def diagnose_workflow(
     return {**diagnosis, "source": source, "fallback_reason": fallback_reason, "discarded_options": discarded_options, "evaluation": {"model": body.model if source == "ai" else None, "provider": provider_type, "temperature": 0.1, "elapsed_ms": elapsed_ms}}
 
 
-@router.post("/workflows/{workflow_id}/intelligence/patch-preview")
-def preview_workflow_intelligence_patch(
-    workflow_id: int,
-    body: WorkflowOperationPatchBody,
-    user: User = Depends(require_permission("workflows.edit")),
-    db: Session = Depends(get_db),
-):
-    from app.workflows.intelligence import PATCH_VERSION, WorkflowPatchError, preview_patch
-
-    workflow = _get(db, workflow_id)
-    if body.patch_version != PATCH_VERSION:
-        raise HTTPException(status_code=422, detail=f"patch_version {body.patch_version} は未対応です")
-    try:
-        preview = preview_patch(json.loads(workflow.definition_json or "{}"), body.operations)
-    except WorkflowPatchError as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
-    return {"base_updated_at": workflow.updated_at, **preview}
-
-
 @router.post("/workflows/{workflow_id}/intelligence/patch-apply")
 def apply_workflow_intelligence_patch(
     workflow_id: int,
@@ -1261,7 +1220,7 @@ def _value_at_path(root: Any, path: str) -> tuple[bool, Any]:
 
 def _evaluate_test_case(row: WorkflowTestCase, execution: WorkflowExecution) -> dict:
     context = json.loads(execution.context_json or "{}")
-    outputs = _final_outputs(context)
+    outputs = final_outputs(context)
     expected = json.loads(row.expected_outputs_json or "{}")
     assertions = json.loads(row.assertions_json or "[]")
     checks: list[dict] = []
@@ -1646,21 +1605,6 @@ def list_executions(
     ]
 
 
-@router.get("/workflow-executions/{execution_id}/events")
-def get_execution_events(
-    execution_id: int,
-    after_sequence: int = Query(default=0, ge=0),
-    limit: int = Query(default=200, ge=1, le=200),
-    user: User = Depends(require_permission("workflows.edit")),
-    db: Session = Depends(get_db),
-):
-    """Return an ordered replay window for reconnecting debuggers."""
-    try:
-        return execution_events.replay(db, execution_id, after_sequence, limit)
-    except LookupError as exc:
-        raise HTTPException(status_code=404, detail="実行が見つかりません") from exc
-
-
 @router.get("/workflow-executions/{execution_id}/stream")
 async def stream_execution_events(
     execution_id: int,
@@ -1796,31 +1740,6 @@ def get_execution_nodes(
     } for row in rows]
 
 
-@router.get("/workflows/{workflow_id}/executions/{execution_id}/artifacts")
-def list_execution_artifacts(
-    workflow_id: int,
-    execution_id: int,
-    user: User = Depends(require_permission("workflows.run")),
-    db: Session = Depends(get_db),
-):
-    _get(db, workflow_id)
-    execution = db.get(WorkflowExecution, execution_id)
-    if execution is None or execution.workflow_id != workflow_id:
-        raise HTTPException(status_code=404, detail="実行が見つかりません")
-    rows = db.execute(
-        select(WorkflowArtifact)
-        .where(WorkflowArtifact.execution_id == execution_id)
-        .order_by(WorkflowArtifact.created_at, WorkflowArtifact.id)
-    ).scalars().all()
-    return [workflow_artifacts.reference(row) | {
-        "execution_id": row.execution_id,
-        "node_run_id": row.node_run_id,
-        "node_id": row.node_id,
-        "created_at": row.created_at,
-        "downloadable": not row.sensitive,
-    } for row in rows]
-
-
 @router.get("/workflow-artifacts/{artifact_id}/download")
 def download_workflow_artifact(
     artifact_id: int,
@@ -1925,28 +1844,6 @@ async def resume_execution_from_node(
         "execution_id": new_execution_id, "source_execution_id": execution_id,
         "node_id": node_id, "version_mode": body.version_mode,
     }
-
-
-def _final_outputs(context: dict) -> dict[str, dict]:
-    """後方互換用。新規コードはcontracts.final_outputsを利用する。"""
-    return final_outputs(context)
-
-
-@router.post("/workflows/{workflow_id}/executions/{execution_id}/load-inputs")
-def load_execution_inputs(
-    workflow_id: int,
-    execution_id: int,
-    user: User = Depends(require_permission("workflows.run")),
-    db: Session = Depends(get_db),
-):
-    """Load redacted trigger inputs from a past execution into the preview form."""
-    _get(db, workflow_id)
-    execution = db.get(WorkflowExecution, execution_id)
-    if execution is None or execution.workflow_id != workflow_id:
-        raise HTTPException(status_code=404, detail="実行が見つかりません")
-    raw_context = json.loads(execution.context_json or "{}")
-    context = redact(raw_context, sensitive_values=collect_sensitive_values(raw_context))
-    return {"execution_id": execution.id, "input": context.get("__input__", {})}
 
 
 @router.get("/workflow-executions/{execution_id}/live")

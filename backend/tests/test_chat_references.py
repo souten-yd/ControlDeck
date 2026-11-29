@@ -24,25 +24,19 @@ def test_reference_registry_uses_short_base36_ids_and_deduplicates(admin_client)
     assert registered[35]["reference_id"] == "R10"
     assert duplicate[0]["reference_id"] == "R1"
 
-    catalog = admin_client.get(f"/api/v1/chat/conversations/{conv_id}/references")
-    assert catalog.status_code == 200
-    assert len(catalog.json()["references"]) == 36
-    assert "excerpt" not in catalog.json()["references"][0]
+    from app.workflows.reference_registry import reference_out, resolve_references
 
-    detail = admin_client.get(f"/api/v1/chat/conversations/{conv_id}/references/R1")
-    assert detail.status_code == 200
-    assert detail.json()["excerpt"] == "根拠 1"
-
-    resolved = admin_client.post(
-        f"/api/v1/chat/conversations/{conv_id}/references/resolve",
-        json={"reference_ids": ["R10", "R1", "NOT_FOUND"]}, headers=CSRF_HEADERS,
-    )
-    assert [item["reference_id"] for item in resolved.json()["references"]] == ["R10", "R1"]
+    with SessionLocal() as db:
+        resolved = resolve_references(db, conv_id, ["R10", "R1", "NOT_FOUND"])
+        assert [item.short_id for item in resolved] == ["R10", "R1"]
+        assert reference_out(resolved[1], include_excerpt=True)["excerpt"] == "根拠 1"
+        assert "excerpt" not in reference_out(resolved[1])
 
     assert admin_client.delete(
         f"/api/v1/chat/conversations/{conv_id}", headers=CSRF_HEADERS,
     ).status_code == 204
-    assert admin_client.get(f"/api/v1/chat/conversations/{conv_id}/references/R1").status_code == 404
+    with SessionLocal() as db:
+        assert resolve_references(db, conv_id, ["R1"]) == []
 
 
 def test_send_expands_only_explicitly_requested_references(admin_client, monkeypatch):
