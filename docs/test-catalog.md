@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 296 ファイル、3138 テスト（目的の未記入 93 ファイル）
+- backend: 297 ファイル、3146 テスト（目的の未記入 93 ファイル）
 - E2E: 161 spec、391 テスト
 
 ## backend（backend/tests）
@@ -472,6 +472,19 @@
 
 - `test_auto_target_follows_selected_runtime_preference_and_loaded`
 - `test_auto_target_is_none_when_nothing_registered`
+
+### backend/tests/test_assistant_nexarch_tasks.py
+
+目的: AI アシスタントから Nexarch の仕事ごとの操作・取り込み・閉じる（nexarch_team_task・nexarch_team_finish）の試験。 目的: 利用者（2026-11-29）「基本的には AI アシスタントから全ての状態にアクセスでき、管理できるように」。 画面で「仕事『核…』が止まっています（確認が通らず、自動で直せませんでした）」と出ても、アシスタントはチーム全体の 止める・再開と伝言しかできなかった。次を守る: - 各 action が既存の処理（leader_mcp・team_roles・team_runner・team_leader）を呼ぶ（新しい処理を並べて作らない）。 - 他の利用者のチーム・チームリーダーの仕事でないものには触れない。状態が合わない仕事は 409 で断る。 - status に止まった理由（blocked_reason）と確認の失敗の出力の末尾が出る。 - 取り込み・閉じるは利用者の確認（confirmed_by_user）が無ければ何も変えず、内容だけ返す。状態を変える道具は監査の対象。 根拠: 利用者の依頼（2026-11-29）と、本番の画面で止まった仕事をアシスタントから直接扱えなかったこと。 既存の試験（t3c の assistant_tools）は status・message・control だけで、これらは見ていない（docs/test-catalog.md で確認）。
+
+- `test_status_shows_why_a_task_is_blocked` — 画面と同じ「止まった理由」を、アシスタントが読めること（理由・次の手の案内・確認の失敗の出力の末尾）。
+- `test_each_task_action_calls_the_existing_function`
+- `test_task_actions_refuse_wrong_state_and_foreign_things`
+- `test_real_drop_and_redo_change_the_board` — 既存の処理を通した結果が板に出ること（取り下げは dropped・理由つき。やり直しは todo＋指示）。
+- `test_finish_needs_user_confirmation_then_calls_land_and_close`
+- `test_land_refuses_when_nothing_to_land` — 取り込める結果が無いチームは、確認があっても既存の land が 409 で断る。
+- `test_tools_are_listed_and_mutations_are_audited`
+- `test_close_stops_running_worker_and_leader_runs` — 目的: チームを閉じるとき、走っている担い手・リーダーの実行を止めてから閉じる（画面もアシスタントの道具も同じ処理）。
 
 ### backend/tests/test_assistant_planner.py
 
