@@ -1,5 +1,8 @@
 # 実装状況
 
+## 2026-11-30 診断の画面の上の操作をアイコンに
+- 利用者「診断のボタンが大きい。アイコンにしてミニマル表示できないか」。更新・ルートマップ・ダウンロード・AI 用レポートをコピーをアイコンのボタンに（説明は title・aria-label。コピーが主の操作）。ボタンの下の説明の文は title へ移した。
+
 ## 2026-11-29 安全の直し（第 1 陣・全体の監査 2〜7・D1・セッション期限）
 - 根拠は `~/ControlDeck-評価/2026-11-29-全体の機能と経路と安全の監査.md`。利用者「安全、データ保護、セキュリティなどの観点を踏まえて、きっちりしてほしい」。
 - 箱（AI アシスタント用 OpenCode・開発用サンドボックス）へ gh の token を渡さない（`provider.github_cli_config_dir` は箱では None・`sandbox.podman_argv` の gh マウントを廃止・`BOX_SECRET_ENV` を箱の環境から落とす）。PR の取り込みはホスト側のまま。画面の GitHub 連携は箱では選べない。試験 `test_github_cli_only_when_allowed`・`test_box_launch_has_no_github_credentials`・`test_github_config_is_never_mounted_into_the_box`。
