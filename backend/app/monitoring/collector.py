@@ -150,6 +150,10 @@ class MetricsCollector:
             "power": self._power_section(cpu_power, gpu_power, total_power),
             "uptime_seconds": time.time() - psutil.boot_time(),
         }
+        # 負荷の記録（長く残す集計）。同じ標本に /proc の指標を足して溜める。失敗しても収集は続ける
+        from app.diagnostics.load import recorder as load_recorder
+
+        load_recorder.sample(snapshot)
         return snapshot
 
     def _power_section(self, cpu_power, gpu_power, total_power) -> dict:
@@ -211,7 +215,11 @@ class MetricsCollector:
     async def run(self) -> None:
         self.gpu = await asyncio.to_thread(detect_provider)
         psutil.cpu_percent(interval=None)  # 初回サンプル
-        last_minute_flush = time.monotonic()
+        from app.diagnostics import load as load_history
+
+        load_history.recorder.enabled = bool(get_config().monitoring.load_history)
+        load_history.mark("restart", "本体の起動", pid=__import__("os").getpid())
+        last_minute_flush = last_load_flush = time.monotonic()
         while True:
             try:
                 snapshot = await asyncio.to_thread(self._collect_once)
@@ -229,6 +237,12 @@ class MetricsCollector:
                     await asyncio.to_thread(self._flush_minute)
                 except Exception as e:
                     logger.warning("metrics persistence failed: %s", e)
+            if time.monotonic() - last_load_flush >= 60:
+                last_load_flush = time.monotonic()
+                try:
+                    await asyncio.to_thread(load_history.recorder.flush)
+                except Exception as e:
+                    logger.warning("load history persistence failed: %s", e)
             from app.maintenance.watchdog import beat
 
             beat("collector")

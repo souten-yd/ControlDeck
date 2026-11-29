@@ -922,10 +922,24 @@ async def _run_job(job: Job, runner: Callable[[Job], Awaitable[Any]]) -> None:
             await asyncio.gather(job.progress_flush_task, return_exceptions=True)
         await _cancel_resource_state(job, job.resource_broker or resource_broker)
         job.finished_at = time.time()
+        _mark_job_for_load_history(job)
         _notify_job(job)
         await asyncio.to_thread(_db_write, job, True)
         _running_count = max(0, _running_count - 1)
         _dispatch()
+
+
+def _mark_job_for_load_history(job: "Job") -> None:
+    """負荷のグラフの縦線: 20 秒以上かかった Job だけ、始まりの時刻で 1 件（短い Job で線を埋めない）。"""
+    try:
+        started = getattr(job, "started_at", None) or getattr(job, "created_at", None)
+        if isinstance(started, (int, float)) and job.finished_at - started >= 20:
+            from app.diagnostics.load import mark
+
+            mark("job", str(job.title or job.kind)[:80], ts=float(started), kind_of=job.kind,
+                 seconds=round(job.finished_at - started, 1), status=job.status)
+    except Exception:  # noqa: BLE001 - 記録のために Job を落とさない
+        pass
 
 
 def _is_oom_error(error: BaseException) -> bool:

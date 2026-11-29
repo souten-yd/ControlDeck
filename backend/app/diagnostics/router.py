@@ -2,15 +2,18 @@
 from __future__ import annotations
 
 import asyncio
+import csv
+import io
+import json
 import time
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
-from fastapi.responses import PlainTextResponse
+from fastapi.responses import PlainTextResponse, Response
 from pydantic import BaseModel, Field
 
 from app.audit import service as audit
 from app.database import get_db
-from app.diagnostics import journal, recorder, report, selftest, store
+from app.diagnostics import journal, loadstore, recorder, report, selftest, store
 from app.jobs import service as jobs
 from app.models import User
 from app.security.deps import require_permission
@@ -116,3 +119,49 @@ def client_timing(body: ClientTiming, user: User = Depends(require_permission("w
     store.record("client_timing", page=body.page, marks=marks, api=api, standalone=body.standalone,
                  connection=body.connection, rate_key=f"client|{body.page}")
 
+
+
+# ---- 負荷の記録（長く残す集計。diagnostics/load.py） -------------------------
+_LOAD_PREFIXES = ("cpu.", "psi.", "mem.", "disk.", "net.", "gpu.", "grp.", "svc.", "app.", "self.")
+
+
+@router.get("/load")
+def load_series(hours: float = Query(1.0, ge=0.25, le=24 * 180), prefix: str = Query("", max_length=200),
+                user: User = Depends(ADMIN)):
+    """折れ線用の時系列。点は最大およそ 300 に畳む（1 時間→1 分、24 時間→5 分、7 日→30 分、30 日→3 時間）。
+    prefix はカンマ区切り（例: cpu.,psi.）。空なら svc. 以外すべて。"""
+    del user
+    now = time.time()
+    prefixes = tuple(p for p in prefix.split(",") if p in _LOAD_PREFIXES) or tuple(p for p in _LOAD_PREFIXES if p != "svc.")
+    bucket = loadstore.pick_bucket(hours * 3600)
+    return {"bucket": bucket, "since": now - hours * 3600, "until": now,
+            "points": loadstore.series(now - hours * 3600, now, bucket, prefixes),
+            "events": loadstore.events(now - hours * 3600, now)}
+
+
+@router.get("/load/summary")
+async def load_summary(hours: float = Query(24.0, ge=1, le=24 * 180), user: User = Depends(ADMIN)):
+    del user
+    return await asyncio.to_thread(loadstore.summary, hours)
+
+
+@router.get("/load/export")
+async def load_export(hours: float = Query(24.0, ge=0.25, le=24 * 180), format: str = Query("csv", pattern="^(csv|json)$"),
+                      step: str = Query("minute", pattern="^(minute|hour)$"), request: Request = None,
+                      user: User = Depends(ADMIN), db=Depends(get_db)):
+    """期間を選んで書き出す（管理者だけ。監査に残す）。1 分の行は保持（既定 14 日）の範囲まで。"""
+    now = time.time()
+    header, table = await asyncio.to_thread(loadstore.export_rows, now - hours * 3600, now, step)
+    audit.record(db, "diagnostics.load_export", user=user, resource_type="system", resource_id="diagnostics",
+                 request=request, metadata={"hours": hours, "format": format, "step": step, "rows": len(table)})
+    stamp = time.strftime("%Y%m%d-%H%M")
+    if format == "json":
+        body = json.dumps({"columns": header, "rows": table}, ensure_ascii=False)
+        return Response(body, media_type="application/json",
+                        headers={"Content-Disposition": f'attachment; filename="controldeck-load-{stamp}.json"'})
+    out = io.StringIO()
+    writer = csv.writer(out)
+    writer.writerow(header)
+    writer.writerows(table)
+    return Response(out.getvalue(), media_type="text/csv; charset=utf-8",
+                    headers={"Content-Disposition": f'attachment; filename="controldeck-load-{stamp}.csv"'})

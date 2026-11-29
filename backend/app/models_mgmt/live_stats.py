@@ -102,6 +102,18 @@ def end(request: _Request, usage: dict | None = None, timings: dict | None = Non
         last.prompt_tokens, last.completion_tokens, last.at = prompt, completion, now
 
 
+def activity() -> tuple[int, float]:
+    """(いま走っている要求の数, 生成中の要求の合計 tok/s)。負荷の記録が数秒ごとに読む（軽い）。"""
+    now = time.monotonic()
+    with _lock:
+        rows = [r for rs in _active.values() for r in rs]
+    tps = 0.0
+    for r in rows:
+        if r.first_at is not None and r.events > 1 and now - r.first_at > 0.5:
+            tps += (r.events - 1) / (now - r.first_at)
+    return len(rows), tps
+
+
 def snapshot(port: int) -> dict:
     """What the capacity view shows for one engine."""
     now = time.monotonic()

@@ -17,6 +17,41 @@ AI へは MCP の道具 `control_deck.diagnostics` と「AI 用レポートを�
 | Nexarch の実行の固まり（出力も CPU も動かず止めた） | 担い手・リーダーの実行が 30 分出力せず CPU も動かないとき止めて続きからやり直し、監査 `commander.team.stalled`・チームの `stall_total`・timeline に残す。診断レポートの「Nexarch の固まり」 | 2026-11-29 更新でチームの実行が固まり、打ち切りの 2〜6 時間まで止まって見えた |
 | チームの板（teams.json）の破損からの復元 | 読み込みのときに teams.json が壊れていたら 1 世代前の teams.json.bak から復元（両方壊れていたら空として扱う）。復元・喪失を `teams_store_recovered` として記録し、WARNING ログも出す（レポートの「警告・エラー」へ出る） | 2026-11-28 利用者「PC の再起動や更新のときに、途中から再開できるように。データが消えないか心配」。tmp → os.replace は原子だが、壊れたときに前の状態へ戻れる根拠を残す |
 
+## 負荷の記録（`load.py`・`loadstore.py`・`procstats.py`、長く残す）
+
+「今後の最適化につなげたい」（2026-11-29 利用者）ための常時の計測。新しい集め係は作らず、既存の
+`MetricsCollector`（2 秒ごと）の標本に /proc の指標を足し、1 分ごとに平均・最大へ集計して
+`data/diagnostics/load.sqlite3`（SQLite・WAL）へまとめ書きする（1 分 1 回・1 行は zlib で約 1.5KB）。
+保持は設定 `monitoring.load_minute_retention_days`（既定 14 日）・`load_hour_retention_days`（180 日）・
+`load_max_mb`（200MB。超えたら古い 1 分の行から間引く）・`load_history`（切るなら false）。
+終わった 1 時間は 1 時間の行へ畳む（1 分の行を消しても 30 日・180 日の表示は 1 時間の行で出る）。
+指標の名前は平らな文字列（`cpu.percent` など）で、足すときは `load.py` の `_sample` に `add(名前, 値)` を 1 行足すだけ。
+取れない環境（PSI が無い・権限が無い）の指標は出さない（None を溜めない）。
+
+| 指標 | 内容 | 間隔 | 保持 |
+|---|---|---|---|
+| `cpu.percent` / `cpu.core_max` / `cpu.iowait` | 全体・コアごとの最大・iowait（%）。/proc/stat の差分 | 2 秒 | 1 分 14 日・1 時間 180 日 |
+| `cpu.load1/5/15` / `cpu.freq_mhz` / `cpu.temp_c` | load average・周波数・温度（collector の値） | 2 秒 | 同上 |
+| `psi.cpu_some/full` / `psi.io_some/full` / `psi.mem_some/full` | /proc/pressure の avg10（詰まりの度合い、%） | 2 秒 | 同上 |
+| `mem.used_pct` / `mem.used_gb` / `mem.available_gb` / `mem.swap_used_gb` | 既存 `net_memory`（正味）・available・swap | 2 秒 | 同上 |
+| `mem.swap_in_bps` / `mem.swap_out_bps` / `mem.major_faults_ps` | /proc/vmstat の差分（byte/秒・回/秒） | 2 秒 | 同上 |
+| `disk.<dev>.rd_bps/wr_bps/r_iops/w_iops/busy_pct/await_ms` | /proc/diskstats の差分（物理ディスク全体だけ）。io が無い間は await を出さない | 2 秒 | 同上 |
+| `disk.total.*` / `net.rx_bps` / `net.tx_bps` | collector の合計 | 2 秒 | 同上 |
+| `disk.mount.<名前>.free_gb` / `used_pct` | `/`・`/data1tb`・`/data2tb`・`/data`（同じデバイスは 1 度だけ） | 30 秒 | 同上 |
+| `gpu.util` / `vram_used_gb` / `vram_pct` / `temp_c` / `hotspot_c` / `power_w` / `clock_mhz` | 既存の GPU provider の値（取れるものだけ） | 2 秒 | 同上 |
+| `grp.<組>.cpu/rss_gb/rd_bps/wr_bps` | 組（controldeck・llm・opencode・newshub・browser・addon・other）ごと。CPU は 1 コア = 100%。/proc/<pid>/stat・io・cgroup だけ（コマンドラインは読まない） | 10 秒 | 同上 |
+| `svc.<サービス>.cpu/rss_gb/rd_bps/wr_bps` | systemd の unit（無ければプロセス名）ごと。1 分ごとに CPU 上位 8・RSS 上位 8 だけ残す（1 時間の行では、載っていない分は 0 として平均） | 10 秒 | 同上 |
+| `app.loop_lag_ms` / `app.loop_stalls` / `app.slow_requests` | event loop の遅れ・1 秒以上の詰まりの回数・2 秒以上の遅い要求の数（1 分あたり） | 2 秒 / 1 分 | 同上 |
+| `app.llm_busy` / `app.llm_tps` | ゲートウェイの LLM の同時要求数・生成中の合計 tok/s（`live_stats.activity()`。生成中だけ平均する） | 2 秒 | 同上 |
+| `self.cpu_pct` / `self.write_kb` | 計測自身の CPU（thread 時間 ÷ 経過、%）と 1 分の書き込み | 1 分 | 同上 |
+| 出来事（`events` 表） | `restart`（本体の起動）・`model_start` / `model_stop`（LLM の unit の出現と消失）・`job`（20 秒以上かかった Job。始まりの時刻） | 起きたとき | 180 日 |
+
+- API（管理者だけ）: `GET /diagnostics/load?hours=&prefix=`（折れ線用。点は最大約 300 に畳む）、`/load/summary`（平均・p95・最大・詰まりの多い時間帯・組の上位）、`/load/export?hours=&format=csv|json&step=minute|hour`（監査 `diagnostics.load_export`）。
+- 画面: 診断の「負荷の記録」（1 時間・24 時間・7 日・30 日）。普段は要約 4 つと CPU・PSI のグラフ・組の上位 3 つ。メモリ・ディスク・GPU のグラフ、サービスごとの内訳、出来事の一覧、書き出し、計測自体の負荷はエキスパートで開く。出来事は縦線。
+- レポート: 直近 24 時間の要約（各項目の平均・p95・最大、詰まりの多い時間帯、負荷の上位の組・サービス、計測自体）が「負荷の記録」の節に入る。MCP の `control_deck.diagnostics` は同じレポートを返すのでそのまま読める。
+- 見方: PSI の `some` は「待たされたタスクがある時間の割合」、`full` は「全タスクが止まった割合」。メモリの `full` が上がる・`io_some` が長く高い・swap out が続くときは詰まっている。CPU 使用率が低いのに遅いときは PSI と iowait を見る。
+- 計測の負荷（2026-11-29 実測）: 計測自身の CPU 0.13〜0.16%、書き込み 8〜16KB/分。詳細は `implementation-status.md`。`self.cpu_pct` / `self.write_kb` で常時見える。
+
 ## journal から抜き出すもの（`journal.py`、開いたときに読む）
 
 | 何を見つけるか | どう見るか | きっかけ |
