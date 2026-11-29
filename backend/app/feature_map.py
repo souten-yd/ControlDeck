@@ -107,7 +107,7 @@ FEATURES: tuple[Feature, ...] = (
     _f("skills", "Skills", "ai", "AI に渡す技能（同梱・登録）", api=["/skills"], code=[_B + "skills/**", _F + "features/settings/RecommendedSkills.tsx"]),
     _f("knowledge", "Knowledge", "ai", "知識の保管庫（検索・本文・関連・規格・守るデータ）",
        api=["/knowledge"],
-       code=[_B + "knowledge/**", _B + "workflows/knowledge_router.py", _B + "workflows/rag*.py", _B + "workflows/cpu_reranker*.py", _B + "workflows/chunkers.py",
+       code=[_B + "knowledge/**", _B + "devdata/**", _B + "workflows/knowledge_router.py", _B + "workflows/rag*.py", _B + "workflows/cpu_reranker*.py", _B + "workflows/chunkers.py",
              _B + "workflows/pdf_import.py", _B + "workflows/archive_import.py", _F + "pages/Knowledge.tsx", _F + "pages/KnowledgeFlow.tsx",
              _F + "features/knowledge/**", _F + "api/knowledge.ts"],
        docs=["*knowledge*.md", "reranker-evaluation.md", "standards-license-policy.md", "research-patent-standards-rag.md", "design-rag-*.md"]),

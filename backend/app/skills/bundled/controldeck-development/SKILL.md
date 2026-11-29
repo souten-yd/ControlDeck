@@ -85,6 +85,7 @@ metadata:
 
 ### 守ること
 
+- **特許・規格・アイデアの機能は見本データで開発する**: 本物の守るデータ（案件・アイデア・規格）は開発に使わない。検証用インスタンス・mirror は空なら架空の見本（`backend/app/devdata/`）が自動で入る。手動は `python -m app.devdata seed`（本番の data は拒む）。
 - **外部からの取得をしない**（pip・npm install・モデルや資料のダウンロード・外部の API）。必要なら手を止めて報告する。依存（`requirements.txt`・`package.json`・`package-lock.json`）は利用者の了承なしに足さない。
 - `shell=True`・`os.system` を使わない。subprocess は配列引数。パスは `Path.resolve()` で正規化して許可の範囲を確かめる。
 - 秘密（鍵・トークン・パスワード）をログ・画面・テストの期待値・コミットへ出さない。
