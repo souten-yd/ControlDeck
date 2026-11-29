@@ -4,6 +4,8 @@
 - Workflow の http.request・ダウンロード・webhook と通知の Webhook を `egress.guarded_client` へ（内部アドレス・リダイレクトの各段・秘密のスコープで断る）。LAN は管理者の設定 `egress.lan_allowed_hosts` で許したものだけ（メタデータの 169.254.x.x は通さない）。
 - GitHub・HF・PyPI・Docker Hub などの取得は `egress.pinned_get_sync` / `pinned_stream_sync` / `pinned_client`（https・許可ホスト・各段の検査）。HF のクライアントを 1 系統に、ollama の HF 検索の重複を消した。リダイレクトの判定 `egress.redirect_target` を 7 か所で共通に。
 - route-verify の例外 38 → 3（LLM の出口の統合 #772 と合わせて）。試験 `test_egress_unify.py`（63 件）。
+## 2026-11-29 モデルの起動中に別のモデルを要求しても失敗させない・起動の段ごとの時間・停止の成功判定
+- 調停役 `swap_scheduler` が起動中のモデル（Strata の `runtime_status` STARTING/LOADING・`provider_adapters` の予約中）を「載せている途中」と数え、別のモデルの要求は失敗させず終わりを待ってから載せ替える（status の `waiting_for_start`）。利用者の起動操作は `?on_conflict=wait|switch`（既定 wait・switch は `cancel_start` で先の起動を止める）。`strata_start_trace.py` が起動の段ごとの時間とログの各行の時刻を記録（`GET /models/strata/start-timings`・診断レポート）。`strata_gateway.stop_instance` は `server_stop_failed` でもプロセスが無ければ成功。試験は `test_swap_scheduler.py`・`test_llm_providers.py`・`test_strata_gateway.py`。画面の選択ボタンは未実装。
 
 ## 2026-11-29 鍵のない会話から守る資料を Deep Research の情報源にしない
 - チャットの検索（`/chat/search` の deep）は、鍵のない会話（会話の指定なしを含む）で守る資料のコレクション（特許・規格）を情報源にすると 409。それまではその場だけ秘密にして結果を鍵のない会話へ返していた（後でクラウドへ履歴ごと出る道）。試験 `test_chat_search_refuses_protected_sources_unless_the_conversation_is_locked`。

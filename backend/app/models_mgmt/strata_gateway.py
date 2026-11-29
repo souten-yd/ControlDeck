@@ -10,6 +10,7 @@ import asyncio
 import hashlib
 from functools import wraps
 import json
+import logging
 import math
 import os
 import re
@@ -24,6 +25,9 @@ import httpx
 
 from app.config import data_dir
 from app.models_mgmt import strata, strata_catalog
+from app.models_mgmt.strata_start_trace import StartTrace
+
+logger = logging.getLogger("control_deck.strata_gateway")
 
 # 目録は strata_catalog.py の 1 か所だけに置き、ここはそこから作る（2026-11-26 M1）。
 _FAMILIES = {item.id: strata_catalog.quant_ids(item.id) for item in strata_catalog.families()}
@@ -496,6 +500,20 @@ def _start(alias: str, *, explicit: bool) -> tuple[bool, str]:
 
 
 def _start_locked(alias: str, *, explicit: bool) -> tuple[bool, str]:
+    trace = StartTrace(alias, strata._root() if strata.installed() else None, explicit=explicit)
+    try:
+        ok, error = _start_body(alias, explicit, trace)
+    except BaseException as exc:
+        if "prepare" in trace.stages:
+            trace.finish(False, f"{type(exc).__name__}: {exc}")
+        raise
+    # launch まで進んだ起動だけ記録する（すでに起動済み・設定なしの早戻りは記録しない）。
+    if "prepare" in trace.stages:
+        trace.finish(ok, error)
+    return ok, error
+
+
+def _start_body(alias: str, explicit: bool, trace: StartTrace) -> tuple[bool, str]:
     cfg = _read().get(alias)
     if not cfg:
         return False, "モデル設定が見つかりません"
@@ -528,15 +546,19 @@ def _start_locked(alias: str, *, explicit: bool) -> tuple[bool, str]:
     # any value an earlier launch saved into the preset's engine arguments.
     if cfg["family"] not in NO_THINKING_FAMILIES:
         args += ["--set", "reasoning-effort=off", "--set", "reasoning-budget-tokens=off"]
+    trace.mark("prepare")
+    trace.watch_log()
     try:
         result = _run(args, timeout=7200 if explicit else 420)
     except StrataGatewayError as exc:
         return False, str(exc)
     if result.returncode:
         return False, (result.stderr or result.stdout)[-700:].strip() or "Strataの起動に失敗しました"
+    trace.mark("launch")
     _invalidate_status()
     if not get_instance(alias)["loaded"] or not _api_ready(cfg["port"]):
         return False, "Strataコマンドは終了しましたが、モデルAPIの起動を確認できません。取得のみで終了した可能性があります"
+    trace.mark("verify")
     if explicit:
         items = _read()
         if alias in items:
@@ -546,6 +568,7 @@ def _start_locked(alias: str, *, explicit: bool) -> tuple[bool, str]:
     from app.models_mgmt import large_model_lifecycle
     large_model_lifecycle.mark_used(large_model_lifecycle.STRATA, alias)
     large_model_lifecycle.follow_selection(large_model_lifecycle.STRATA)
+    trace.mark("finish")
     return True, ""
 
 
@@ -580,17 +603,58 @@ def start_instance(alias: str) -> tuple[bool, str]:
     return _start(alias, explicit=True)
 
 
+def _unit_name(alias: str) -> str:
+    return "control-deck-strata-" + alias
+
+
+def _unit_active(alias: str) -> bool:
+    result = subprocess.run(["systemctl", "--user", "is-active", _unit_name(alias)],
+                            capture_output=True, text=True, timeout=20, check=False)
+    return result.stdout.strip() in ("active", "activating", "deactivating", "reloading")
+
+
+def _process_gone(alias: str) -> bool:
+    """Strata の稼働一覧にも user unit にも、このモデルが残っていないか。"""
+    _invalidate_status()
+    active = any(row.get("profile") == f"launch-cd-{alias}" and str(row.get("state", "")).lower() != "stopped"
+                 for row in _running())
+    return not active and not _unit_active(alias)
+
+
 @_exclusive_operation
 def stop_instance(alias: str) -> tuple[bool, str]:
     if alias not in _read():
         return False, "Strataモデルが見つかりません"
     result = _run(["launch", "--stop", "--preset", "cd-" + alias], timeout=240)
-    if result.returncode:
-        return False, (result.stderr or result.stdout)[-400:].strip() or "停止に失敗しました"
-    subprocess.run(["systemctl", "--user", "stop", "control-deck-strata-" + alias],
+    failed = (result.stderr or result.stdout)[-400:].strip() or "停止に失敗しました" if result.returncode else ""
+    subprocess.run(["systemctl", "--user", "stop", _unit_name(alias)],
                    capture_output=True, timeout=40, check=False)
     _invalidate_status()
+    if failed:
+        # server_stop_failed でもプロセスが消えていれば、停止の目的（降ろす）は果たされている。
+        if _process_gone(alias):
+            logger.warning("Strata の停止がエラーを返しましたが、プロセスは無いので成功とみなします: %s (%s)", alias, failed)
+            return True, ""
+        return False, failed
     return True, ""
+
+
+def cancel_start(alias: str) -> tuple[bool, str]:
+    """起動の途中のモデルを止める。起動は操作ロックを持ったまま待つので、ロックを取らずに unit を止める
+    （launch が失敗で戻り、ロックが外れる）。そのあと通常の停止で残りを片付ける。"""
+    if alias not in _read():
+        return False, "Strataモデルが見つかりません"
+    subprocess.run(["systemctl", "--user", "stop", _unit_name(alias)],
+                   capture_output=True, timeout=40, check=False)
+    _invalidate_status()
+    # 起動の操作ロックが外れるのを待ってから、通常の停止で残りを片付ける。
+    deadline = time.monotonic() + 60
+    while time.monotonic() < deadline:
+        if _operation_lock.acquire(blocking=False):
+            _operation_lock.release()
+            break
+        time.sleep(0.5)
+    return stop_instance(alias)
 
 
 async def health(alias: str) -> dict:
@@ -653,3 +717,9 @@ def mark_used_by_base_url(base_url: str) -> str | None:
     if alias:
         large_model_lifecycle.mark_used(large_model_lifecycle.STRATA, alias)
     return alias
+
+
+def start_timings(limit: int = 20) -> list[dict]:
+    from app.models_mgmt import strata_start_trace
+
+    return strata_start_trace.recent(limit)

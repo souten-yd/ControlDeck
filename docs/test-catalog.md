@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 305 ファイル、3262 テスト（目的の未記入 93 ファイル）
+- backend: 305 ファイル、3270 テスト（目的の未記入 93 ファイル）
 - E2E: 163 spec、393 テスト
 
 ## backend（backend/tests）
@@ -2565,6 +2565,8 @@
 - `test_a_failed_load_gives_its_slot_back` — 返さないと、以後その分だけ上限が目減りする。
 - `test_reloading_a_model_that_is_already_loaded_is_allowed`
 - `test_ollama_provider_orders_preferred_registered_model_first`
+- `test_load_waits_for_another_models_start_then_proceeds` — 別のモデルの起動の途中に起動を頼まれたら、上限で失敗させず、先の終わりを待ってから進む（既定）。
+- `test_load_switch_cancels_the_other_start` — 利用者が切り替えを選んだら、先の起動を止めてすぐ進む。
 
 ### backend/tests/test_load_history.py
 
@@ -4282,6 +4284,9 @@
 - `test_legacy_memory_values_are_not_launch_changes_when_equal`
 - `test_strata_refuses_quantizations_it_cannot_run_at_registration` — Strata は Unsloth の UD-*・GSQ-RCO・Q8_0 だけを動かす。ほかの K 量子化（Q4_K_S など）は登録の時点で断り、llama.cpp を案内する。
 - `test_inkling_2_mini_keeps_thinking_but_not_qwen_only_arguments` — 目的: Inkling 2 Mini を登録・起動するとき、Qwen 用の引数だけを渡さないことを守る。
+- `test_stop_succeeds_when_stop_fails_but_the_process_is_gone` — server_stop_failed が返っても、プロセス・unit が無ければ降ろせている（成功とみなす）。根拠: 2026-11-29 本番。
+- `test_stop_still_fails_when_the_process_remains`
+- `test_start_records_stage_timings_and_launch_log_lines` — 起動の段ごとの時間と launch ログの各行の時刻を残す（Strata のログが消えても原因を見分けられる）。
 
 ### backend/tests/test_strata_memory.py
 
@@ -4332,6 +4337,9 @@
 - `test_overload_never_starves_another_model` — 到着が処理より速い過負荷でも、別のモデルの要求は上限の時間内に実行される（待てば必ず実行される）。
 - `test_stream_cleanup_runs_even_when_the_relay_never_starts_or_is_cut` — クライアントが relay の始まる前・途中で切れても、lease と調停役の枠が戻る。上流のエラーでも戻る。
 - `test_swap_queue_api` — GET /models/swap-queue が調停役の状態を返す。
+- `test_request_waits_for_a_model_that_is_still_starting_then_swaps` — 起動の途中のモデルがあるとき、別のモデルの要求は失敗させず、先の起動が終わってから載せ替える。
+- `test_a_start_stuck_in_starting_is_not_waited_for_forever` — 起動中のまま止まって残ったモデルを、要求がいつまでも待ち続けない（STARTING_MAX_WAIT を超えたら通常の載せ替えへ）。
+- `test_request_for_the_starting_model_itself_just_waits_and_runs` — 起動中のモデル自身の要求も、二重に起動せず、起動が終わるのを待って実行する。
 
 ### backend/tests/test_system_services.py
 

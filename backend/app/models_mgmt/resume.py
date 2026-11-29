@@ -58,11 +58,15 @@ def strata_start_runner(params: dict[str, Any]) -> Runner:
     if not alias:
         raise ValueError("Strata起動の alias がありません")
 
+    on_conflict = "switch" if params.get("on_conflict") == "switch" else "wait"
+
     async def run(job: jobs.Job) -> dict:
         job.set_progress("Strataモデルを取得・起動しています。容量と環境により時間がかかります", 0, 1)
         from app.models_mgmt import provider_adapters
 
-        await provider_adapters.load_model("strata", alias)
+        await provider_adapters.load_model(
+            "strata", alias, on_conflict=on_conflict,
+            progress=lambda text: job.set_progress(text, 0, 1))
         job.set_progress("起動完了", 1, 1)
         return {"alias": alias, "loaded": True}
 

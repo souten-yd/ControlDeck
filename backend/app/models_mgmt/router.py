@@ -1650,7 +1650,11 @@ async def strata_start_job(
 
     # 初回起動は重みの取得を含む。再起動で中断されても続きから起動し直せるよう
     # 対象の alias を Job に預ける（Strata 自身が取得を続きからできるかは実機で確認）。
-    resume = {"alias": alias}
+    # 別のモデルの起動の途中なら、既定は終わるのを待ってから切り替える。switch なら先の起動を止めて切り替える。
+    on_conflict = request.query_params.get("on_conflict", "wait")
+    if on_conflict not in ("wait", "switch"):
+        raise HTTPException(status_code=422, detail="on_conflict は wait か switch です")
+    resume = {"alias": alias, "on_conflict": on_conflict}
     job = jobs.create("model.strata.start", f"Strata初回起動: {alias}",
                       model_resume.strata_start_runner(resume),
                       owner_user_id=user.id,
@@ -1659,6 +1663,13 @@ async def strata_start_job(
     audit.record(db, "strata.start", user=user, resource_type="model",
                  resource_id=alias, request=request, metadata={"job_id": job.id})
     return {"job_id": job.id}
+
+
+@router.get("/strata/start-timings")
+async def strata_start_timings(limit: int = 20, user: User = Depends(require_permission("workflows.run"))):
+    """Strata の起動の段ごとの時間（準備・launch・確認・仕上げ・ログの各行の時刻）。"""
+    from app.models_mgmt import strata_gateway
+    return {"timings": await asyncio.to_thread(strata_gateway.start_timings, max(1, min(limit, 100)))}
 
 
 @router.post("/strata/instances/{alias}/stop")

@@ -15,6 +15,7 @@ AI へは MCP の道具 `control_deck.diagnostics` と「AI 用レポートを�
 | 画面の寸法（iPhone で上下が切れる） | 開いたとき・寸法が変わったときに、報告される高さ（innerHeight・visualViewport）、画面の実寸、Safe Area、殻と入力欄の位置を送る。レポートの「画面の寸法」に新しい順 | 2026-11-17 ホーム画面アプリで下が切れる。「100vh が縮む」前提の修正（#428）で直らず、実機の値で原因が分かった（WebView 自体が 59 短くなる。screen 932 / inner 873） |
 | メモリ不足の前触れ | 30 秒ごとに空き・swap・VRAM・RSS 上位と unit。空きが少ないときの上位を記録 | 2026-11-16 Strata が 65〜67GB で OOM、何が重なったかが残っていなかった |
 | Nexarch の実行の固まり（出力も CPU も動かず止めた） | 担い手・リーダーの実行が 30 分出力せず CPU も動かないとき止めて続きからやり直し、監査 `commander.team.stalled`・チームの `stall_total`・timeline に残す。診断レポートの「Nexarch の固まり」 | 2026-11-29 更新でチームの実行が固まり、打ち切りの 2〜6 時間まで止まって見えた |
+| Strata の起動の段ごとの時間 | 起動のたびに、段（準備・launch・確認・仕上げ）の秒・launch ログの各行が出た時刻・メモリの空き（開始と終了）・失敗時のログの末尾を `data/runtimes/strata/start-timings.jsonl`（最新 100 件）へ。`GET /models/strata/start-timings`、診断レポートの「Strata の起動の段ごとの時間」。調停役が起動中のモデルを待っている間は `swap_scheduler` の status の `waiting_for_start` | 2026-11-29 launch が 37 分かかったが、Strata のログが消えて何を待ったか分からなかった |
 | チームの板（teams.json）の破損からの復元 | 読み込みのときに teams.json が壊れていたら 1 世代前の teams.json.bak から復元（両方壊れていたら空として扱う）。復元・喪失を `teams_store_recovered` として記録し、WARNING ログも出す（レポートの「警告・エラー」へ出る） | 2026-11-28 利用者「PC の再起動や更新のときに、途中から再開できるように。データが消えないか心配」。tmp → os.replace は原子だが、壊れたときに前の状態へ戻れる根拠を残す |
 
 ## 負荷の記録（`load.py`・`loadstore.py`・`procstats.py`、長く残す）
