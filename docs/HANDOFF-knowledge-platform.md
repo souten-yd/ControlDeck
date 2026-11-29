@@ -8,7 +8,7 @@
 - 規格の利用可否（保存・AI 利用）の判断: `docs/standards-license-policy.md`
 - 規約の原本: `AGENTS.md`、引き継ぎの入口: `CLAUDE.md`
 
-最終更新: 2026-11-22 K3（知識マップ・技術仮説のリンク）を追加 — K1a・K1b・K2・K3 完了（GLM-5.3、開発の箱の OpenCode）
+最終更新: 2026-11-29 Nexarch タスク #5（文書）で R3-6 の一括取り込み・書き出しと CLI の完了を反映 — 前回は 2026-11-22 K3（知識マップ・技術仮説のリンク）を追加（K1a・K1b・K2・K3 完了、GLM-5.3、開発の箱の OpenCode）
 
 ## 1. 目的と利用者の決定（時系列）
 
@@ -120,7 +120,7 @@ data_dir 配下: `knowledge/{general,patents,standards}.sqlite3`、`knowledge/gr
 | R3-3 | AI クレームチャートの判定（`patents/judge.py`・`ClaimJudge.tsx`。○△×?、引用の実在確認で ? に落とす、人の行ごとの修正と確認済み、請求項・原文の版で stale） | ☑ 実装（本番での評価は `~/ControlDeck-評価/`） |
 | R3-4 | 知識エッセンス（抽出・レビュー）。PatentBuddy の K1a〜K2（#29〜#33）を作り直す。段 K1 | ☑ K1a・K1b・K2（横断検索・比較）完了 |
 | R3-5 | 知識マップ・横断比較・Idea Canvas。PatentBuddy の K3〜K5・3 段の画面（#34〜#38、#23 の関係の保存）を作り直す。段 K2〜K5 | ◐ 横断比較（K2）・知識マップ・技術仮説のリンク（K3）・3 段の画面（K5。2026-11-29）は済み。Idea Canvas（K4。根拠を版つきで固定して保存する API）は未 |
-| R3-6 | 集計・一括取り込み/書き出し・保存先の画面・PDF の精度 | ◐ 集計（特許の分析）を前倒し: 書誌の読み取り（1 ページ目の OCR）・`/api/v1/patents/analytics`・類似マップ・案件に近い公報・書誌の手直し。画面は R3-UI |
+| R3-6 | 集計・一括取り込み/書き出し・保存先の画面・PDF の精度 | ◐ 集計（特許の分析）を前倒し: 書誌の読み取り（1 ページ目の OCR）・`/api/v1/patents/analytics`・類似マップ・案件に近い公報・書誌の手直し。画面は R3-UI。**一括取り込み・書き出しと CLI は 2026-11-29 に実装済み**: `POST /api/v1/knowledge/collections/{name}/import`（`workflows.edit`）・`GET .../export`（`workflows.edit`。全文の一括の複製なので 2026-11-29 Claude のレビューで run から上げた）、`./deck.sh knowledge-import` / `knowledge-export`、上限（64 MiB・20 万行など）・本文 SHA-256 と識別子による重複判定・壊れた行（行番号と理由を最大 200 件）・CSV 無害化・監査 `knowledge.bulk_import/export`。**守り（Claude のレビュー）**: 機密のコレクションでは行の public を機密のまま入れる（`allow_public` を明示したときだけ公開）・規格の分野は一括で出し入れしない・行の解析はスレッド。詳細と試験件数は `docs/implementation-status.md` の同日節。**残り**: 集計画面・保存先の画面・PDF の精度 |
 | R3-UI | Patent を ControlDeck のページとして作り直す・分析のダッシュボード | ☑ `/patents`（案件・分析・公報）、`/patents/:id`（左に節、右に次の期限・次にやること）。Fable が作成し Claude が確認 |
 
 
@@ -170,6 +170,7 @@ PatentBuddy の Draft PR #10・#23・#24・#29〜#40 は 2026-11-21 に閉じた
   (3) 引用の前後だけを返す入口（`GET /knowledge/documents/{ref}` は画面で読める範囲までなので、長い資料の後ろの引用は位置を示せない）。
   (4) 案件の一覧に、段階の総数・先行文献の数・未確認の AI 支援の数（カードに出すには 1 件ずつ取りに行く必要がある）。
   試験は `frontend/e2e/patents-ux.spec.ts`（模擬のデータ `e2e/fixtures/patents-mock.ts`）。
+- 2026-11-29 Nexarch タスク #5（文書）: 一括取り込み・書き出しの内容を `docs/implementation-status.md` の同日節に文書化（API 2 つ・CLI 2 つ・上限・同じ文書の判定・壊れた行の扱い・`published_at` を meta へ・CSV の無害化・監査・権限・試験件数・未確認事項を実装済み／未実装に分けて記載）。この文書の R3-6 に完了と残り（集計画面・保存先の画面・PDF の精度）を反映。`./deck.sh route-map` と `./deck.sh test-catalog` を再生成し、差分なし（外への通信ルートの増加なし）を確認。試験: `tests/test_knowledge_bulk.py` 22 passed、knowledge 系 `tests/test_knowledge*.py` 106 passed、`tests/test_route_map.py` 9 passed。
 
 - 2026-11-27 ハブの関係・概要で検索の語を広げる（`knowledge/hub_expand.py`・`hub_expand_eval.py`）。RAG は既定オン（言い方の違いで Recall@10 +0.08）。**特許の検索への拡張は実装済みだが既定オフ**: ハブ（ニュース中心）が特許・半導体の語を持たず、無関係な語が足されて下がった。ハブに技術文書・特許の Things が入ったら `hub_expand_eval build/run` で測り直し、`news.hub.features.expand_patent` を再判断する。画面（先行文献の検索）に「広げた語」（理由つき・× で外せる）を出す。
 

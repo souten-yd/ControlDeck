@@ -38,6 +38,51 @@
 - K5（`/knowledge/flow`。`pages/KnowledgeFlow.tsx`・`features/knowledge/FlowBoard.tsx`・`FlowIdea.tsx`・`FlowEntry.tsx`）: 資料を探す → 資料の知識（承認済みだけ根拠にできる）→ 引用元へ行って戻る（本文の引用した所に印。ボタンでもブラウザの戻るでも押した知識へ戻る）→ アイデアを自分の言葉で書いて案件にする。PC は 2 列（知識とアイデアが同時に見える）、iPhone は 1 列。入口は Patent の一覧と Knowledge。いまある API だけで作った（案件の作成・概要の更新・先行文献の登録）。根拠を版つきで固定する Idea Canvas（K4）の API はまだ無い。
 - 使い回し: 期限の色と閾値は `features/patents/shared.tsx` の `urgencyOf` 1 か所（一覧・線・時系列・帯・印）。動きは Nexarch の `features/commander/team-motion.css`（明滅・ふわっと出す・線の流れ）をそのまま使い、新しい動きの定義は足していない。動きを減らす設定では、期限の明滅は残り、線の流れは止まる。
 - 試験: `e2e/patents-ux.spec.ts`（7 件。模擬のデータは `e2e/fixtures/patents-mock.ts`）。`e2e/button-sweep.spec.ts` は 2026-11-22 に無くなった「確認のチェックボックス」を探して main でも落ちていたので、いまの形（チェックは無い・自動の検査の説明が出る）を確かめるように直した。
+## 2026-11-29 統合ナレッジ R3-6: 一括取り込み（NDJSON/CSV）・書き出し
+
+### 実装済み — API（既存の knowledge ルータに追加。権限は既存の決まりどおり）
+- `POST /api/v1/knowledge/collections/{name}/import`: NDJSON/CSV を 1 行 1 文書で取り込む。**ファイル全体（64 MiB まで）を読んでから 1 行ずつ解析する**（書き出しとは逆に、取り込みは全件を先に読む）。権限は **`workflows.edit`**。アップロードは `data_dir()/knowledge/imports/` へ置き、Job（`knowledge.import`）で `bulk.import_file` を実行して最後に削除する。書き込む前に 24 時間より古い残骸（`.ndjson` / `.jsonl` / `.json` / `.csv`）を消し、消せなくても警告を出して取り込みを続ける。保存は既存の `ingest.ingest_text`（= `store.add_document`）を通し、新しい保存の仕組みは作っていない。監査は **`knowledge.bulk_import`**（ジョブ id・ファイル名・形式・バイト数を記録。同期の `db.commit` は `asyncio.to_thread` へ出す）。
+- `GET /api/v1/knowledge/collections/{name}/export`: NDJSON/CSV で 1 文書ずつストリーム書き出し（全件をメモリに載せない）。権限は **`workflows.edit`**（Claude のレビューで run から上げた。下の「Claude のレビューで直したこと」）。監査は **`knowledge.bulk_export`**（形式とコレクションの機密区分を記録。件数は流しながら返すので数えない）。**日本語のコレクション名でも書き出せる**: HTTP ヘッダは latin-1 なので、ASCII に落とした名前を `filename=`、元の名前を RFC 5987 の `filename*=UTF-8''<percent-encoded>` に入れる。
+
+### 実装済み — CLI（`backend/app/knowledge/bulk_cli.py`。`bulk` / `store` の既存処理を使い回す）
+- `./deck.sh knowledge-import COLLECTION PATH [--format ndjson|csv] [--apply]`: 既定は dry run（計画の JSON 表示のみ・書き込まない）。`--apply` で取り込む。計画は `bulk.import_file(dry_run=True)` の結果を使い、行数・取り込み・重複・壊れた行の数と壊れた行の最初の 5 件（行番号と理由）を出す。
+- `./deck.sh knowledge-export COLLECTION PATH [--format ndjson|csv] [--force]`: 1 文書ずつファイルへ書く。`.part` へ書いて `os.replace` で差し替える atomic write（途中失敗では `.part` を消す。既存の `.part` は利用者の別ファイルの可能性があるので消さずに断る）。既存ファイルの上書きには `--force` が要る。
+- `--help` は subparsers をやめて `import` / `export` ごとの ArgumentParser に分け、利用者が打たない subcommand 名を出さないようにした。
+
+### 実装済み — データの扱い
+- 上限: 1 ファイル **64 MiB**・**20 万行**（API のアップロードも同じ値で 413）、1 行 **400 万文字**、1 文書本文 **200 万文字**、1 欄 **4096 文字**、識別子 **200 件**。長さの上限に当たった行の扱いは次の 2 種類で異なる。
+  - **行ごと飛ばす**（理由を残す）: 1 行が **400 万文字**超、本文が **200 万文字**超、識別子が **200 件**超のとき（いずれも `BulkError` としてその行を飛ばし、行番号と理由を残す）。
+  - **欄を切って取り込む**（行は飛ばさない）: `source`・`url` などの欄が **4096 文字**超のときはその欄を 4096 文字で切り、題名が **300 文字**超のときは 300 文字で切って取り込む（`bulk._field` / `_first_line` の truncate）。
+- 同じ文書の判定: 本文の SHA-256 から **`ext_id=import:<sha256>`** を作り、`sha256` も文書へ残す。登録済みの識別子（公報番号・DOI など、`own=1`）と本文の SHA-256 を `load_existing` で SQL 2 本まとめて読み、埋め込みの前に同じ行を飛ばす。取り込んだ行もその場で集合へ足すので同じファイル内の重複も埋め込まない。dry run も同じ判定を使う（CLI の計画表示）。戻り値の **`duplicates` は合計**、**`duplicates_by` は `{"identifier": n, "text": m}` の内訳**（識別子だけ同じ／本文が同じ。CLI の計画にもそのまま出る）。
+- 壊れた行の扱い: 止めずに飛ばし、**行番号と理由を最大 200 件**残す（超えた分は件数だけ）。予期しない行の失敗も飛ばすが、内部の詳細はログにだけ残す。取り消しは通す。
+- `published_at`（64 文字まで）は文書の表に列が無いため **`meta["published_at"]` へ入れる**（meta に既に値があればそちらを優先）。
+- CSV の無害化（**OWASP の CSV Injection** 対策）: 書き出し時に先頭が `= + - @`・タブ・CR の値と先頭が `'` の値に `'` を付ける。取り込み時に先頭の `'` を 1 つ外し、往復で元の文字列に戻る。
+- CSV の列: 取り込みは `title,text,source,url,ext_id,sensitivity,identifiers,ai_use,meta`、書き出しは `ref,title,text,source,url,sensitivity,ai_use,identifiers,meta`（`ref` は取り込み側で作り直すので読まない）。`text` は必須。識別子は `scheme:value` を `;` で区切る。
+  - 1 行目が見出しのときは **`text` 列が要る**。既知の欄名（`title` / `source` / `url` / `ext_id` / `sensitivity` / `identifiers` / `ai_use` / `meta` / `published_at`、小文字で比較）が 1 つでも並ぶのに `text` が無い見出し（例: `title,body`）はファイルごと `BulkError` で断り、API は **Job を作らず 422** にする（静かに別の欄へ入るのを防ぐ）。
+  - 既知の欄名が無い 1 行目（例: `A,B`）は**見出しなし**とみなし、今までどおり既定の並びで読む（`title=A`・`text=B`）。
+- NDJSON の行分割は `\n` だけ（`str.splitlines()` は U+2028・U+0085・`\x0b` でも切るので使わない）。本文にそれらを含んでも 1 行として読む。CRLF の末尾 `\r` は JSON 解析時に空白として無視される。
+
+### 見つけて直した不具合・試験の結果・未実装
+- **見つけて直した不具合**: NDJSON/CSV の往復の試験で、一括取り込みが `url` を落としている不具合を見つけた。`ingest_text` に `url` を追加して既存の `store.add_document` へ渡す `bulk.import_file` 側の最小の修正（呼び出し元の `standards.py` は既定値で挙動不変）。
+- **レビューの指摘を直した不具合（2026-11-29 Nexarch タスク #7）**:
+  - 日本語のコレクション名で書き出すと `Content-Disposition` が latin-1 でエンコードできず 500 になっていた。ASCII の `filename` と RFC 5987 の `filename*` に分け、日本語名をコレクション名として受け付けるようにした（`store.COLLECTION_RE` を Unicode の文字へ広げ、`rag` のメッセージも合わせた）。監査にはコレクションの機密区分を足した（件数は数えない）。
+  - NDJSON の行分割に `splitlines()` を使っていたため、本文の U+2028・U+0085 などで 1 行が割れていた。`count_lines` と同じ `\n` だけを区切りにした。
+  - CSV の見出しを `text` 列の有無だけで判定していたため、`title,body` のような見出しを 1 文書として取り込み、以降を既定の並びで読んでいた。既知の欄名が並ぶのに `text` が無いときはファイルごと `BulkError`（API は Job を作らず 422）にした。既知の欄名が無い見出しなし CSV は従来どおり。
+  - 取り込みの監査 `audit.record` が `async def` の中で `db.commit` を同期で待っていた。`asyncio.to_thread` へ出した（書き出しは `def` endpoint なのでそのまま）。
+  - プロセス再起動で `data_dir()/knowledge/imports/` にアップロードの残骸が残っていた。次の取り込みの前に 24 時間より古いファイルを消す（消せなければ警告を出して続ける）。
+  - 重複は合計しか出していなかった。`duplicates_by`（識別子／本文）の内訳を `import_file` の戻り値へ足し、CLI の計画にもそのまま出るようにした。
+  - `.gitignore` の `.venv` を `.venv/` と `/.venv` に分け、worktree の symlink を無視しつつサブディレクトリの同名ファイルを巻き込まないようにした。
+- **試験の結果（実測値。合成データのみ・埋め込みは `_no_embed`）**: `tests/test_knowledge_bulk.py` **27 passed**（タスク #7 で 5 件追加）、knowledge 系 `tests/test_knowledge*.py` **111 passed**、`tests/test_route_map.py` **9 passed**（外への通信ルートの増加なし）。指定の 3 ファイル（`test_knowledge_bulk.py` / `test_knowledge_r3.py` / `test_knowledge_documents.py`）は **39 passed**。全体は **3504 passed・6 skipped**（1 件のタイミング依存の `test_dev_sandbox` が初回だけ失敗し、単体再実行で passed。knowledge の変更とは無関係）。往復（全項目が保たれること）、同じファイルの再投入と識別子だけ同じ行の重複、壊れた行の種類ごとの行番号と理由、権限の分かれ目（`workflows.edit` / `workflows.run`）、機密区分・`ai_use` の既定を確かめ、既存の CSV 無害化・上限 413・監査の試験も広げた。タスク #7 では日本語名の書き出し・Unicode 区切り・CSV 見出し・古い残骸の掃除・重複の内訳を確かめた。`./deck.sh test-catalog` を再生成（3101 → 3106 テスト）。knowledge は端末の中だけの処理で外部への通信は増えていない。
+- **未実装・未確認（実装済みと分ける）**: 実データ（特許の公報・未公開の発明）での取り込みは未実施（試験はすべて合成データ）。画面（Knowledge の取り込み・書き出しの UI）は未着手。この変更は API・CLI・試験・文書のみ。nginx 越しの **64 MiB** の上限（リバースプロキシ側のボディサイズ制限）は未確認。集計画面・保存先の画面・PDF の精度は残り（`docs/HANDOFF-knowledge-platform.md` の R3-6 を参照）。
+
+- **Claude（Opus）のレビューで直したこと**（チームのリーダーが最後の再レビューの前に落ちたため、Claude が引き取った）:
+  1. 機密のコレクションへの取り込みで、行の `sensitivity: public` が文書を公開にしていた（公開の文書はクラウドの LLM 向けの横断検索に返る）。機密のまま入れて `sensitivity_kept` に数え、`allow_public`（API・CLI `--allow-public`）を明示したときだけ公開にした。
+  2. 規格の分野のコレクションも一括で取り込めた（行の ai_use が規格のライセンスの判定を飛ばす）・全文を書き出せた（購入した規格の複製）。両方とも断る（API は Job を作る前・書き出しを始める前に 422）。
+  3. 書き出しの権限を `workflows.run` → `workflows.edit`（全文の一括の複製）。
+  4. 計画だけ（dry run）の取り込みは、64MB のファイルの解析を await なしで event loop の上で回していた。行の解析と SHA-256 はスレッドへ、行のループは 200 行ごとに譲る。
+  5. CSV の 1 セルの上限をプロセス全体で上げ下げしていた（同時の取り込みの途中で戻る）。読み込み時に一度だけ上げる。
+  試験 3 件を足した（直す前のコードで 3 件とも落ちる）。
+
 ## 2026-11-29 アシスタント → Nexarch の本番の評価で見つけた直し 3 つ
 - 評価: 練習のプロジェクト（CodeDEV/nx-eval-todo）で、相談→依頼書→任せる→進み具合→変更の説明→修正依頼→止める・続ける→番号を見失ったとき、を本番のモデルで流した（記録は `~/ControlDeck-評価/`）。
 - 同じ会話にまだ始めていない下書きがあれば、新しく作らずに書き直す（`team_leader.create_draft_for_assistant`。依頼書を直すたびに下書きのチームが増えた）。

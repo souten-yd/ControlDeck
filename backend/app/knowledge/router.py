@@ -6,10 +6,13 @@
 from __future__ import annotations
 
 import asyncio
+import re
+import uuid
 from pathlib import Path
+from urllib.parse import quote
 
-from fastapi import APIRouter, Depends, HTTPException, Request
-from fastapi.responses import FileResponse
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
+from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
 from app.audit import service as audit
@@ -341,6 +344,132 @@ async def pdf_job(name: str, body: PdfJobBody, request: Request, user: User = De
     audit.record(db, "knowledge.add_pdf", user=user, resource_type="knowledge", resource_id=name, request=request,
                  metadata={"job_id": job.id, "file": path.name})
     return {"job_id": job.id}
+
+
+# ---- 一括取り込み・書き出し（NDJSON/CSV） ----
+
+@router.post("/collections/{name}/import", status_code=201)
+async def import_collection(name: str, request: Request, file: UploadFile = File(...),
+                            format: str = Form(""), allow_public: bool = Form(False),
+                            user: User = Depends(EDIT), db=Depends(get_db)):
+    """NDJSON/CSV を一括で取り込む（1 行 1 文書）。保存は既存の取り込み（ingest.ingest_text）を通す。
+
+    機密のコレクションでは行の sensitivity=public を機密のまま入れる（allow_public=true を明示したときだけ公開）。
+    規格の分野のコレクションは断る（bulk の docstring）。
+
+    アップロードは data_dir()/knowledge/imports/ に置き、Job の最後（成功・失敗・取り消し）で消す。
+    上限を超えたファイルは 413（読む前に断る）。
+    """
+    from app.config import data_dir
+    from app.jobs import service as jobs
+    from app.knowledge import bulk
+    from app.workflows import rag
+
+    try:
+        fmt = bulk.normalize_format(format)
+    except bulk.BulkError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    if not await asyncio.to_thread(rag.collection_exists, name):
+        raise HTTPException(status_code=404, detail="コレクションが見つかりません")
+    if (await asyncio.to_thread(store.require_collection, name)).shard == bulk.STANDARDS_SHARD:
+        raise HTTPException(status_code=422, detail=bulk.STANDARDS_REFUSED)
+
+    suffix = Path(file.filename or "").suffix.lower()
+    if suffix not in (".ndjson", ".jsonl", ".json", ".csv"):
+        suffix = ""
+    directory = data_dir() / "knowledge" / "imports"
+    await asyncio.to_thread(directory.mkdir, parents=True, exist_ok=True)
+    # プロセス再起動で残った古いアップロードを先に掃除する（消せなくても取り込みは続ける）。
+    await asyncio.to_thread(bulk.cleanup_old_imports, directory)
+    target = directory / f"{uuid.uuid4().hex}{suffix}"
+    written = 0
+    newlines = 0
+    ends_with_newline = True
+    try:
+        with target.open("wb") as out:
+            while chunk := await file.read(1024 * 1024):
+                written += len(chunk)
+                if written > bulk.MAX_IMPORT_BYTES:
+                    raise HTTPException(
+                        status_code=413,
+                        detail=f"一括取り込みのファイルは {bulk.MAX_IMPORT_BYTES // (1024 * 1024)} MiB までです")
+                # 書きながら改行を数え、上限超過ならここで 413（書いた分は下で消す）。
+                newlines += chunk.count(b"\n")
+                ends_with_newline = chunk.endswith(b"\n")
+                if newlines + (0 if ends_with_newline else 1) > bulk.MAX_LINES:
+                    raise HTTPException(status_code=413, detail=bulk.MAX_LINES_MESSAGE)
+                await asyncio.to_thread(out.write, chunk)
+        if written == 0:
+            raise HTTPException(status_code=422, detail="ファイルが空です")
+
+        def read_first_line() -> str:
+            # 見出しは短いので先頭行だけ読む。文字コードが途中で切れても取り込み自体は止めない。
+            with target.open("rb") as fh:
+                return fh.readline(65536).decode("utf-8-sig", errors="replace")
+
+        first_line = await asyncio.to_thread(read_first_line)
+        try:
+            detected = bulk.detect_format(fmt, target.name, first_line)
+            if detected == bulk.CSV:
+                bulk.validate_csv_header_line(first_line)
+        except bulk.BulkError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except BaseException:
+        target.unlink(missing_ok=True)
+        raise
+
+    async def run(job: jobs.Job) -> dict:
+        try:
+            return await bulk.import_file(name, target, format=fmt, job=job, allow_public=allow_public)
+        finally:
+            await asyncio.to_thread(target.unlink, missing_ok=True)
+
+    try:
+        job = jobs.create("knowledge.import", f"一括取り込み: {name}"[:120], run, owner_user_id=user.id)
+    except BaseException:
+        target.unlink(missing_ok=True)
+        raise
+    # audit.record は db.commit を伴う同期処理なので event loop を止めない。
+    await asyncio.to_thread(audit.record, db, "knowledge.bulk_import", user=user, resource_type="knowledge",
+                            resource_id=name, request=request,
+                            metadata={"job_id": job.id, "file": Path(file.filename or "").name[:200],
+                                      "format": fmt or "auto", "bytes": written, "allow_public": allow_public})
+    return {"job_id": job.id, "format": fmt or "auto"}
+
+
+def _download_disposition(name: str, fmt: str) -> str:
+    """Content-Disposition を組み立てる。
+
+    HTTP ヘッダは latin-1 しか書けないので、ASCII の filename に加え、元の名前は
+    RFC 5987 の filename* で渡す。filename には引用符・改行・空白を残さない。
+    """
+    safe = re.sub(r"[^A-Za-z0-9._-]+", "_", name).strip("_") or "export"
+    return f"attachment; filename=\"{safe}.{fmt}\"; filename*=UTF-8''{quote(name + '.' + fmt)}"
+
+
+@router.get("/collections/{name}/export")
+def export_collection(name: str, request: Request, format: str = "ndjson", user: User = Depends(EDIT),
+                      db=Depends(get_db)):
+    """コレクションを NDJSON/CSV で書き出す（1 文書ずつ返す。全件をメモリに載せない）。
+
+    全文の一括の複製なので編集の権限から（閲覧の権限では書き出せない）。規格の分野は断る（購入した規格の複製）。"""
+    from app.knowledge import bulk
+    from app.workflows import rag
+
+    try:
+        fmt = bulk.normalize_format(format) or bulk.NDJSON
+    except bulk.BulkError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    if not rag.collection_exists(name):
+        raise HTTPException(status_code=404, detail="コレクションが見つかりません")
+    ref = store.require_collection(name)
+    if ref.shard == bulk.STANDARDS_SHARD:     # 書き出しを始めてからでは断れない（壊れたファイルが届く）
+        raise HTTPException(status_code=422, detail=bulk.STANDARDS_REFUSED)
+    audit.record(db, "knowledge.bulk_export", user=user, resource_type="knowledge", resource_id=name,
+                 request=request, metadata={"format": fmt, "sensitivity": ref.sensitivity})
+    media_type = "application/x-ndjson; charset=utf-8" if fmt == bulk.NDJSON else "text/csv; charset=utf-8"
+    return StreamingResponse(bulk.iter_export(name, fmt), media_type=media_type,
+                             headers={"Content-Disposition": _download_disposition(name, fmt)})
 
 
 # ---- 規格 ----
