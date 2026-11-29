@@ -1,23 +1,25 @@
 /** 特許の案件ページ（/patents/:id）。浮いたシートではなく ControlDeck のページとして開く
  *  （2026-11-21 利用者「開発フローがフローティングウィンドウになっている。コントロールデックと統合してほしい」）。
- *  PC（1024px〜）は左に区画の一覧・中央に中身・右（1280px〜）に「次の期限」「次にやること」。それより狭い幅はタブで 1 枚。 */
+ *  PC（1024px〜）は左に区画の一覧・中央に中身・右（1280px〜）に「次の期限」「次にやること」。
+ *  それより狭い幅は、横へ送れる区画のタブ（ラベルを切らない）と、いちばん近い期限を 1 行で出す帯（KeyStrip）。
+ *  2026-11-29: 390px でタブが「概…ヒア…請…」と読めなかったこと、右の欄が出ない幅では「期限」を開くまで期限が見えなかったことを直した。 */
 import { useRef, useState, type KeyboardEvent } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { patentsApi, type CaseDetail, type PatentMeta } from "../api/patents";
 import { useAuth, useToasts } from "../stores";
 import { ConfirmDialog, DropdownMenu, EmptyState, SegmentedTabs, Skeleton, type MenuItem } from "../components/ui";
-import { IconChevronLeft, IconDots } from "../components/icons";
+import { IconChevronLeft, IconChevronRight, IconDots } from "../components/icons";
 import { PageHeader } from "../components/PageHeader";
 import { AssistTab, ClaimsTab, DeadlinesTab, HearingTab, RefsTab, SummaryTab } from "../features/patents/CaseSections";
 import { SimilarSection } from "../features/patents/CaseSimilar";
 import { WatchSection } from "../features/patents/CaseWatch";
-import { DeadlineChip, card, errorText } from "../features/patents/shared";
+import { DeadlineChip, StageTrack, card, daysText, errorText, needsAction, sortDeadlines, subheading, textLink } from "../features/patents/shared";
 
 type Section = "summary" | "hearing" | "claims" | "refs" | "watch" | "deadlines" | "assist" | "similar";
-const SECTIONS: ReadonlyArray<readonly [Section, string, string?]> = [
-  ["summary", "概要"], ["hearing", "ヒアリング", "話す"], ["claims", "請求項", "請求"], ["refs", "文献"], ["watch", "ウォッチ", "監視"],
-  ["deadlines", "期限"], ["assist", "AI 支援", "AI"], ["similar", "分析"],
+const SECTIONS: ReadonlyArray<readonly [Section, string]> = [
+  ["summary", "概要"], ["hearing", "ヒアリング"], ["claims", "請求項"], ["refs", "文献"], ["watch", "ウォッチ"],
+  ["deadlines", "期限"], ["assist", "AI 支援"], ["similar", "分析"],
 ];
 const SECTION_HINT: Record<Section, string> = {
   summary: "発明の名称・段階・課題と解決手段",
@@ -91,7 +93,8 @@ export default function PatentCasePage() {
       ) : !c || !meta ? <Skeleton className="h-64" /> : (
         <>
           <StageSteps meta={meta} c={c} />
-          <SegmentedTabs tabs={SECTIONS} value={section} onChange={setSection} className="mb-4 lg:hidden" />
+          <KeyStrip c={c} onOpen={setSection} />
+          <SegmentedTabs scroll ariaLabel="案件の区画" tabs={SECTIONS} value={section} onChange={setSection} className="mb-4 lg:hidden" />
           <div className="items-start lg:grid lg:grid-cols-[11rem_minmax(0,1fr)] lg:gap-6 xl:grid-cols-[11rem_minmax(0,1fr)_16rem]">
             <SectionNav value={section} onChange={setSection} />
             <section aria-labelledby="patent-section-title" className={`${card} min-w-0 md:p-5`}>
@@ -120,25 +123,41 @@ export default function PatentCasePage() {
   );
 }
 
-/** 段階の表示。PC は 11 段の点、狭い幅は「3/11 先行技術調査」と細い帯。変えるのは「概要」か ⋯ の「次の段階へ」。 */
+/** 段階の表示。「9/11 拒絶理由対応」と次の段階の名前、その下に段階の帯。変えるのは「概要」か ⋯ の「次の段階へ」。 */
 function StageSteps({ meta, c }: { meta: PatentMeta; c: CaseDetail }) {
   const index = Math.max(0, meta.stages.findIndex((s) => s.id === c.stage));
   const total = meta.stages.length;
+  const next = meta.stages[index + 1];
   return (
     <div className="mb-4">
       <p className="flex items-baseline gap-2 text-sm">
         <span className="num shrink-0 text-xs font-medium text-zinc-500">{index + 1}/{total}</span>
         <span className="min-w-0 truncate font-medium">{c.stage_label}</span>
+        {next && <span className="ml-auto hidden shrink-0 text-xs text-zinc-500 sm:inline">次は {next.label}</span>}
       </p>
-      <ol aria-label="段階" className="mt-2 flex gap-1">
-        {meta.stages.map((s, i) => (
-          <li key={s.id} aria-current={i === index ? "step" : undefined} title={`${i + 1}. ${s.label}`}
-            className={`h-1.5 min-w-0 flex-1 rounded-full ${i < index ? "bg-accent-600/40 dark:bg-accent-500/40" : i === index ? "bg-accent-600 dark:bg-accent-500" : "bg-zinc-200 dark:bg-zinc-800"}`}>
-            <span className="sr-only">{i + 1}. {s.label}{i === index ? "（いま）" : i < index ? "（済み）" : ""}</span>
-          </li>
-        ))}
-      </ol>
+      <StageTrack index={index} total={total} labels={meta.stages.map((s) => s.label)} className="mt-2" />
     </div>
+  );
+}
+
+/** 右の欄が出ない幅（〜1279px）で、いちばん近い期限を 1 行で出す。押すと「期限」が開く。
+ *  過ぎた・14 日以内なら琥珀色の枠で知らせる。期限が無いときは出さない（空の箱を置かない）。 */
+function KeyStrip({ c, onOpen }: { c: CaseDetail; onOpen: (s: Section) => void }) {
+  const next = sortDeadlines(c.deadlines)[0];
+  if (!next) return null;
+  const alert = needsAction(next.days_left);
+  return (
+    <button type="button" aria-label={`次の期限: ${next.label}、${daysText(next.days_left)}。期限を開く`} onClick={() => onOpen("deadlines")}
+      className={`mb-3 flex min-h-11 w-full items-center gap-2 rounded-xl border px-3 py-1.5 text-left text-sm transition-colors xl:hidden ${alert
+        ? "border-amber-400/60 bg-amber-50 dark:border-amber-500/40 dark:bg-amber-900/15"
+        : "border-zinc-200 bg-white hover:border-zinc-300 dark:border-zinc-800 dark:bg-zinc-900 dark:hover:border-zinc-700"}`}>
+      <span className="min-w-0 flex-1">
+        <span className="block text-[11px] font-semibold text-zinc-500">次の期限</span>
+        <span className="block truncate">{next.label}</span>
+      </span>
+      <DeadlineChip days={next.days_left} />
+      <IconChevronRight aria-hidden className="shrink-0 text-zinc-400" />
+    </button>
   );
 }
 
@@ -177,11 +196,11 @@ function SectionNav({ value, onChange }: { value: Section; onChange: (s: Section
 
 /** 右の欄（1280px〜）: 次の期限と、今の段階でやること。 */
 function SidePanel({ c, onOpen }: { c: CaseDetail; onOpen: (s: Section) => void }) {
-  const next = [...c.deadlines].sort((a, b) => a.days_left - b.days_left).slice(0, 3);
+  const next = sortDeadlines(c.deadlines).slice(0, 3);
   return (
     <aside aria-label="案件の要点" className="sticky top-4 hidden space-y-4 xl:block">
       <section className={card}>
-        <h3 className="text-xs font-semibold text-zinc-500">次の期限</h3>
+        <h3 className={subheading}>次の期限</h3>
         {next.length === 0 ? <p className="mt-2 text-sm text-zinc-500">まだありません。出願日などを「期限」に記録すると出ます。</p> : (
           <ul className="mt-2 space-y-2">
             {next.map((d) => (
@@ -192,14 +211,14 @@ function SidePanel({ c, onOpen }: { c: CaseDetail; onOpen: (s: Section) => void 
             ))}
           </ul>
         )}
-        <button type="button" className="mt-1 min-h-11 text-xs text-accent-700 hover:underline dark:text-accent-300" onClick={() => onOpen("deadlines")}>期限を開く</button>
+        <button type="button" className={`${textLink} mt-1`} onClick={() => onOpen("deadlines")}>期限を開く</button>
       </section>
       {c.stage_info && (
         <section className={card}>
-          <h3 className="text-xs font-semibold text-zinc-500">次にやること</h3>
+          <h3 className={subheading}>次にやること</h3>
           <p className="mt-2 text-sm leading-relaxed">{c.stage_info.goal}</p>
           {c.stage_info.ai.length > 0 && (
-            <button type="button" className="mt-1 min-h-11 text-xs text-accent-700 hover:underline dark:text-accent-300" onClick={() => onOpen("assist")}>AI 支援を使う</button>
+            <button type="button" className={`${textLink} mt-1`} onClick={() => onOpen("assist")}>AI 支援を使う</button>
           )}
         </section>
       )}

@@ -9,6 +9,7 @@ import { IconFolder, IconPlus, IconSearch, IconTrash } from "../components/icons
 import { PageHeader } from "../components/PageHeader";
 import { knowledgeApi } from "../api/knowledge";
 import { EssenceCross } from "../features/knowledge/EssenceCross";
+import { FlowEntry } from "../features/knowledge/FlowEntry";
 import { JobProgress } from "../features/knowledge/JobProgress";
 import { KnowledgeSearch } from "../features/knowledge/KnowledgeSearch";
 import { StandardsPanel } from "../features/knowledge/StandardsPanel";
@@ -81,6 +82,7 @@ export default function KnowledgePage() {
         </div>
       )}
 
+      {(tab === "find" || tab === "cross") && <FlowEntry className="mb-3" />}
       {tab === "cross" ? <EssenceCross /> : tab === "find" ? <KnowledgeSearch /> : tab === "standards" ? <StandardsPanel /> : isLoading ? (
         <Skeleton className="h-24" />
       ) : !cols || cols.length === 0 ? (
