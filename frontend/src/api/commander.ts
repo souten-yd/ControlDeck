@@ -310,8 +310,8 @@ export interface TeamMember {
   cli?: string;
   account?: string;
   label?: string;
-  /** codex で、この機械ではサンドボックスが使えない（danger-full-access で動かす）。 */
-  no_sandbox?: boolean;
+  /** 箱（ネットワークの無い podman）で動く（Claude・Codex は常に箱。OpenCode は隔離の設定に従う）。 */
+  boxed?: boolean;
   role: TeamRole;
   model?: string;
   effort?: string;
@@ -341,7 +341,7 @@ export interface TaskRun {
   tail: string;
   exit_code: number | null;
   reset_at?: number | null;
-  /** "none" = サンドボックスなしで動かした（この機械では使えない）。 */
+  /** "box" = 箱で動かした（外への通信は許可した宛先だけ・守る資料と秘密は見えない）。 */
   sandbox?: string;
   failed_ops?: number;
   /** 例: 「失敗した操作 2 件」。 */
@@ -477,8 +477,6 @@ export interface Team {
   max_parallel?: number;
   local_parallel?: number;
   auto_run?: boolean;
-  /** codex のサンドボックスがこの機械で使えないとき、サンドボックスなしで動かす（既定 true。false なら止める）。 */
-  codex_without_sandbox?: boolean;
   /** チームの作業場所（CodeDEV の team-日時）。 */
   workdir?: string;
   workdir_folder?: string;
@@ -581,7 +579,7 @@ export async function updateTeam(
   id: string,
   fields: {
     name?: string; brief?: string; reset_before_dispatch?: boolean; on_limit?: OnLimit; fallback?: string[];
-    max_parallel?: number; local_parallel?: number; auto_run?: boolean; codex_without_sandbox?: boolean;
+    max_parallel?: number; local_parallel?: number; auto_run?: boolean;
     autonomy?: "high" | "ask"; web_research?: boolean; git_init?: boolean;
     local_only?: boolean; auto_resume?: boolean;
   },

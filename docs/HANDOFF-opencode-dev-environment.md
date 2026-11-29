@@ -55,6 +55,36 @@
 - Project Lab の実行（`project_lab/runs.py::_launch`）: systemd の一時ユニット、書けるのはプロジェクトだけ、メモリ 2GB、CPU 200%、同時 3 本、対象は CodeDEV の中だけ。LLM による評価は未実装（`llmEvaluation: False`）。ControlDeck の MCP に実行の道具は無い（ファイルの受け渡しの許可だけ）。
 - （P2a 前の事実）箱の OpenCode には ControlDeck の MCP を載せていなかった。P2a で、中継経由の bridge として載せた（`sandbox.py::opencode_config`）。
 
+## CLI の箱（Nexarch の Claude・Codex と AI アシスタントの OpenCode。2026-11-30、第 3 段）
+
+利用者の決定（2026-11-29、memory nexarch-no-sandbox-claude-codex の改定）: Nexarch・AI アシスタントから開く Claude・Codex・OpenCode は箱で動かす。①外への通信は許可した宛先だけ ②守る資料（knowledge の patents・standards、Noesis の金庫、data 全体）はクラウドの CLI の箱に見せない ③秘密（ゲートウェイの鍵・鍵の保存庫・Cookie・gh の token・~/.ssh）は置かない ④本番の操作は ControlDeck の道具（ops）で渡す（「本番モード」は作らない）。**ターミナル（tmux）は制限しない**（ターミナルから開いた Claude・Codex は箱の外のまま）。実装は `maintenance/cli_box.py`・`egress_proxy.py`・`box_forward.py`・`commander/team_runner.py`（`_build_boxed`）、AI アシスタントは `integrations/opencode/provider.py`（`_BOX_LINKS`・`_launch`）。
+
+**方式の比較（実機 podman 4.9.3 + pasta、外向きを塞ぐ手段）**
+
+| 方式 | 結果 | 採否 |
+|---|---|---|
+| pasta の経路オプション（`--no-copy-routes --no-copy-addrs --no-map-gw`） | podman が付け直し、箱から 1.1.1.1:443・LAN のルーターへ届いた | 不可（外向きを塞げない） |
+| 箱の中で既定経路を消す | 箱は root でなく CAP_NET_ADMIN が無い | 不可 |
+| iptables・nftables で出口を絞る | rootless では触れない | 不可 |
+| **`--network none` ＋ Unix ソケット**（箱の中の `box_forward` が 127.0.0.1 のポートをソケットへ橋渡し） | 直接の外向きが無い（1.1.1.1・LAN・ホストの 127.0.0.1:8765 すべて届かない）。外へは許可リスト proxy のソケット 1 本だけ | **採用（Claude・Codex）** |
+| pod（pasta）＋中継の `-T` 1 ポート | ホストへは中継 1 ポートだけ。外へは直接出られる | AI アシスタントの OpenCode に採用（Zen・Go の API へ直接つなぐ・会話サーバーをホストから呼ぶため。守る資料・秘密は元々見えない） |
+
+**外向きの許可リスト**（`egress_proxy.py`・箱の外で動く共有の 1 本・CLI の種類ごと）: `CONNECT host:443` の宛先ホストで判定。Claude: api.anthropic.com・claude.ai・platform.claude.com・console.anthropic.com。Codex: api.openai.com・chatgpt.com・auth.openai.com。OpenCode: opencode.ai。許可外・IP 直指定・443 以外・平文 HTTP は 403 で断り、`data/sandboxes/.egress/denied.jsonl`（0600）に記録。名前の解決結果が公開アドレスだけのときだけ通す。計測・エラー送信（statsig など）は許可せず、箱の環境で出させない（`CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC` など）。実機で、Claude は 3 つの許可先だけで動き、断られたのは mcp-proxy.anthropic.com、Codex は oaiusercontent.com（ファイル保管）と ab.chatgpt.com（計測）だった（どちらも本来の作業に不要）。GitHub は許可していない（箱の中で push・fetch しない。取り込みは今までどおりホスト側）。
+
+**箱の中身（Claude・Codex）**
+- 見えるもの: 作業場の写し（チームの worktree。読み取りの担い手＝explore・review は**読み取り専用**）・git の worktree 用の場所（worktree の分だけ書ける）・CLI 自身（npm の prefix、読み取り）・依存（元の venv・node_modules は overlay の読み取り）・この実行の HOME（`data/sandboxes/.cli/<id>/home`。ログインの写しだけ。終わりに消す）・実行ごとの `/tmp`・ホストの `/usr`・`/etc`・`/opt`（読み取り）。
+- 見えないもの: data 全体（`.cli/<id>` の道の空の親だけ）・~/.ssh・~/.config/gh・~/.claude・~/.codex（箱の HOME は別）・他の作業場・ゲートウェイの鍵。マウントは `cli_box.guard` が起動前に検査し、守る場所を含む・守る場所の中なら起動しない（`files._deny_roots` と data を再利用）。
+- 環境: PATH・HOME・LANG・プロキシ・CLI の設定フォルダだけ。API キーの環境変数は渡さない（`accounts.API_KEY_ENV`）。Claude は `forceLoginMethod=claudeai`、Codex は `forced_login_method="chatgpt"`（定額のログインだけ）。
+- ログイン: 定額のログインのファイルだけを実行ごとの HOME へ写す（Claude: `.credentials.json` と最小の `.claude.json`、Codex: `auth.json`）。箱の中でトークンが更新されたら、終わりに元へ書き戻す（壊れた写しでは戻さない）。
+- ControlDeck の道具: 実行ごとの中継（`sandbox_gateway --uds`。担い手は `MCP_ALLOWED_TOOLS` だけ、チームリーダーは `--mcp-api /api/v1/commander/leader-mcp --any-tool`）。本物の token は箱の外の中継だけが持ち、箱の橋渡しには偽の値（`box`）を渡す。ops の道具は作業場に `ops` を付けた箱だけ（既存の仕組み。AI チームの担い手には付けない）。
+- codex は自身の bwrap がこの機械で使えないので、箱の中で `-s danger-full-access`（箱が隔離）。チームの「サンドボックスなし」設定（`codex_without_sandbox`）と画面のメニューは廃止し、箱の印（`boxed`）に置き換えた。**箱を切る設定は無い**。
+
+**AI アシスタントの OpenCode（監査 2）**: `--network host` をやめ、設定フォルダごとの pod（pasta `-T <中継のポート>`、会話サーバーは serve のポートだけ `-p`）と中継（`sandbox_gateway --allow-llm --allow-tools --any-tool`）で動かす。箱の設定にはゲートウェイの鍵も本物の MCP token も置かない（baseURL は中継、token は `box`）。実機で、ホストの 127.0.0.1:8765 へ届かないこと・中継へ届くことを確認。中継に載らないもの（チームリーダーの別の MCP の口・ゲートウェイ以外の直結のエンドポイント・ターミナルの TUI）は従来の host network のまま（残り）。
+
+**実機の確認（2026-11-30）**: Claude（定額のログイン）が箱の中でログインし、作業場に `hello.txt` を作って `DONE` と返した。Codex（ChatGPT のログイン）が箱の中で `codex.txt` を作って `DONE` と返した。`dev-check` の合格とあわせて、チームの実運用（長い実行・試験を流す変更）は本番で評価する。
+
+**開発への影響**: 箱の中の Claude・Codex は GitHub・npm・PyPI へ出られない（取り込みは今までどおり作業場の写し→PR）。ControlDeck の開発は元の venv・node_modules を読み取りで共有するので、試験・ビルドは箱の中で流せる。無進行の見張り（IdleWatch）は箱の中の CPU を数えられない（出力が止まって 30 分たつと止める。長い無言の試験は注意。残り）。
+
 ## ファイル地図
 
 | 場所 | 役割 |

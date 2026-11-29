@@ -511,16 +511,17 @@ def container_argv(command: list[str], *, workdir: Path, writable: list[Path], r
                    overlays: list[tuple[Path, Path]] = (), env: dict[str, str] | None = None,
                    interactive: bool = False, name: str = "", detach: bool = False,
                    env_file: Path | None = None, binds: list[tuple[Path, Path]] = (),
-                   hide: list[Path] = (), pod: str = "", devices: list[str] = ()) -> list[str]:
+                   hide: list[Path] = (), pod: str = "", devices: list[str] = (), network: str = "") -> list[str]:
     """イメージを使わない箱の podman 引数。書けるのは writable だけ、他はホストを読み取り専用で見せる。
 
     サンドボックス（./deck.sh sandbox）と OpenCode のプロジェクトの箱が共有する。
     pod を指定すると、その pod の中で動く（userns・network は pod 側で決まる）。未指定は従来どおり host network。
+    network="none" はネットワークを持たない箱（CLI の箱。外へは Unix ソケットだけ。maintenance/cli_box.py）。
     """
     podman = shutil.which("podman")
     if not podman:
         raise SandboxError("podman が必要です")
-    isolation = ["--pod", pod] if pod else ["--userns=keep-id", "--network", "host"]
+    isolation = ["--pod", pod] if pod else ["--userns=keep-id", "--network", network or "host"]
     argv = [podman, "run", "--rm", *isolation, "--shm-size=1g", "--security-opt", "label=disable"]
     if interactive:
         argv += ["-it"]

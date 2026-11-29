@@ -7,11 +7,12 @@ CLI を 1 回、新しい会話で走らせ、JSON の行を読んで進み具�
   - claude: `claude -p <本文> --output-format stream-json --verbose --permission-mode acceptEdits
     --permission-prompts none --allowedTools Bash,Edit,Read,Write,Glob,Grep`（許可に無い道具は聞かずに拒否）。
     アカウントは CLAUDE_CONFIG_DIR（既定のアカウントなら付けない）。
-  - codex: `codex exec --json -C <作業フォルダ> -s workspace-write --skip-git-repo-check -o <最後の返事のファイル> <本文>`。
-    アカウントは CODEX_HOME。この機械で bwrap（サンドボックス）が使えないとき（Ubuntu の
-    kernel.apparmor_restrict_unprivileged_userns=1）は書き込みも shell もすべて失敗するのに「完了」と返すので、
-    使えるかを一度だけ調べて覚え（codex_sandbox_ok）、使えなければ `-s danger-full-access`（チームの codex_without_sandbox が
-    既定 true のとき。false なら LaunchError）。メンバーの表示と runs に「サンドボックスなし」の印を出す。
+  - codex: `codex exec --json -C <作業フォルダ> -s danger-full-access --skip-git-repo-check -o <最後の返事のファイル> <本文>`。
+    アカウントは CODEX_HOME。codex 自身のサンドボックス（bwrap）はこの機械では使えない（Ubuntu の
+    kernel.apparmor_restrict_unprivileged_userns=1）ので、箱の中で動かして箱を隔離にする。
+  - claude・codex は箱（ネットワークの無い podman。外へは許可した宛先だけ・守る資料と秘密は見えない。
+    maintenance/cli_box.py・2026-11-30）で動かす。箱の外で動かす設定は無い（箱の外で使うならターミナルから開く）。
+    メンバーの表示と runs に「箱」の印を出す。
   - opencode: ControlDeck の OpenCode（v2）を OpenCode 画面と同じ設定（provider の設定フォルダ・ゲートウェイ・箱）で
     `opencode run <本文> --format json --auto --model controldeck/<モデル> --standalone`。作業フォルダは cwd。
 - 作業フォルダはチームの作業場所（teams.ensure_workdir）。commander.workdir.resolve_dir で検証してから使う。
@@ -69,9 +70,6 @@ LIMIT_RE = re.compile(
     r"|too many requests|\b429\b|quota|insufficient[_ ]credits?|credit balance|resource[_ ]exhausted", re.I)
 _EPOCH_RE = re.compile(r"limit reached\|(\d{10})")
 
-_sandbox_state: dict = {}
-_sandbox_lock = threading.Lock()
-SANDBOX_PROBE_TIMEOUT = 10
 _active: dict[tuple[str, int], dict] = {}
 _active_lock = threading.Lock()
 
@@ -84,32 +82,16 @@ def _spawn(func, *args) -> None:
     threading.Thread(target=func, args=args, name="nexarch-run", daemon=True).start()
 
 
-def codex_sandbox_ok() -> bool:
-    """codex のサンドボックス（bwrap）がこの機械で使えるか。一度だけ調べて覚える（shell なし・timeout 付き）。
+def member_boxed(member: dict) -> bool:
+    """この担い手は箱（ネットワークの無い podman）で動く。Claude・Codex は常に箱。OpenCode は OpenCode 画面の隔離の設定に従う。"""
+    cli = member.get("cli")
+    if cli in ("claude", "codex"):
+        return True
+    if cli == "opencode":
+        from app.integrations.opencode import provider
 
-    bwrap が無ければ調べようがない（codex 自身が持つ）ので使えるものとする。
-    """
-    with _sandbox_lock:
-        if "ok" in _sandbox_state:
-            return bool(_sandbox_state["ok"])
-        bwrap = shutil.which("bwrap")
-        if not bwrap:
-            ok = True
-        else:
-            try:
-                done = subprocess.run(  # noqa: S603 - shell=False・引数は固定
-                    [bwrap, "--ro-bind", "/", "/", "--dev", "/dev", "true"], capture_output=True,
-                    timeout=SANDBOX_PROBE_TIMEOUT, stdin=subprocess.DEVNULL, check=False)
-                ok = done.returncode == 0
-            except (OSError, subprocess.SubprocessError):
-                ok = False
-        _sandbox_state["ok"] = ok
-        return ok
-
-
-def member_sandbox_free(member: dict) -> bool:
-    """この担い手は、この機械ではサンドボックスなしで動く（codex で bwrap が使えない）。"""
-    return member.get("cli") == "codex" and not codex_sandbox_ok()
+        return provider.isolation_mode() == "box"
+    return False
 
 
 # ---------------------------------------------------------------- 起動の組み立て
@@ -278,7 +260,7 @@ def leader_mcp_server(mcp: dict, *, claude: bool = False) -> dict:
 
 
 def build_launch(member: dict, text: str, cwd: Path, last_file: Path, *,
-                 allow_no_sandbox: bool = True, mcp: dict | None = None,
+                 mcp: dict | None = None,
                  readonly: bool = False, tools_mcp: dict | None = None) -> tuple[list[str], dict[str, str], object]:
     """(argv, env, cleanup)。CLI ごとの引数の組み立て。実行ファイルは accounts.executable_path。
 
@@ -317,68 +299,98 @@ def build_launch(member: dict, text: str, cwd: Path, last_file: Path, *,
         account_env = accounts.env_for(cli, account) or {}
     except (FileNotFoundError, ValueError) as exc:
         raise LaunchError(str(exc)) from exc
-    mcp_env: dict[str, str] = {}
+    if not shutil.which("podman"):
+        raise LaunchError("箱（podman）が使えないので、Claude・Codex を安全に動かせません")
+    # 2026-11-30: Claude・Codex は箱（ネットワークの無い podman。外へは許可した宛先だけ・守る資料と秘密は見えない）で動かす。
+    # 箱の外で動かす道は無い（ターミナルから開けば箱の外。maintenance/cli_box.py）。
+    from app.maintenance import cli_box
+
+    try:
+        run = cli_box.Run(cli_id, cwd, readonly=readonly or bool(mcp), account_env=account_env or None)
+    except (cli_box.BoxError, OSError) as exc:
+        raise LaunchError(f"箱を作れません: {exc}") from exc
+    try:
+        return _build_boxed(run, cli_id, exe, member, text, cwd, last_file, mcp=mcp, readonly=readonly,
+                            tools_mcp=tools_mcp, model=model, effort=effort)
+    except cli_box.BoxError as exc:
+        run.cleanup()
+        raise LaunchError(f"箱を作れません: {exc}") from exc
+    except BaseException:
+        run.cleanup()
+        raise
+
+
+def _bridge_spec(run, spec: dict) -> dict:
+    """箱の中の橋渡しが呼ぶ口（箱の中継）。本物の token は箱の外の中継だけが持つ。"""
+    from urllib.parse import urlparse
+
+    return {"url": run.relay_url(urlparse(str(spec["url"])).path), "token": "box"}
+
+
+def _build_boxed(run, cli_id: str, exe: str, member: dict, text: str, cwd: Path, last_file: Path, *, mcp: dict | None,
+                 readonly: bool, tools_mcp: dict | None, model: str, effort: str):
+    from urllib.parse import urlparse
+
     worker_mcp = _worker_mcp_spec(tools_mcp) if tools_mcp else None
+    real = mcp or worker_mcp
+    if real:    # ControlDeck の口は箱の外の中継が通す（リーダーの口は token が許す道具だけ・担い手は許可した道具だけ）
+        run.start_relay(token=str(real["token"]), api=urlparse(str(real["url"])).path, any_tool=bool(mcp))
+    box_mcp = _bridge_spec(run, mcp) if mcp else None
+    box_worker = _bridge_spec(run, worker_mcp) if worker_mcp else None
+    writable_files: list[Path] = []
     if cli_id == "claude":
         argv = [exe, "-p", text, "--output-format", "stream-json", "--verbose", "--permission-prompts", "none",
                 # 定額のログインだけ（API キーは使わない。accounts.CLAUDE_SUBSCRIPTION_SETTINGS）
                 "--settings", json.dumps(accounts.CLAUDE_SUBSCRIPTION_SETTINGS)]
-        if mcp:
-            config = last_file.with_name("mcp.json")
+
+        def write_mcp(name: str, spec: dict) -> Path:
+            config = run.sock_dir / "mcp.json"
             fd = os.open(config, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
             with os.fdopen(fd, "w", encoding="utf-8") as handle:
-                json.dump({"mcpServers": {LEADER_MCP_NAME: {"type": "stdio", **leader_mcp_server(mcp, claude=True)}}}, handle)
+                json.dump({"mcpServers": {name: {"type": "stdio", **leader_mcp_server(spec, claude=True)}}}, handle)
+            return config
+
+        if box_mcp:
+            config = write_mcp(LEADER_MCP_NAME, box_mcp)
             argv += ["--permission-mode", "dontAsk", "--allowedTools", LEADER_TOOLS, "--mcp-config", str(config), "--strict-mcp-config"]
         else:
-            if worker_mcp:  # 担い手の ControlDeck の MCP: 0600 の設定ファイル（token は中だけ）
-                config = last_file.with_name("mcp.json")
-                fd = os.open(config, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-                with os.fdopen(fd, "w", encoding="utf-8") as handle:
-                    json.dump({"mcpServers": {WORKER_MCP_NAME: {"type": "stdio", **leader_mcp_server(worker_mcp, claude=True)}}}, handle)
-                argv += ["--mcp-config", str(config), "--strict-mcp-config"]
+            if box_worker:
+                argv += ["--mcp-config", str(write_mcp(WORKER_MCP_NAME, box_worker)), "--strict-mcp-config"]
             if readonly:
                 argv += ["--permission-mode", "plan",
-                         "--allowedTools", READONLY_TOOLS + (f",{WORKER_MCP_TOOLS}" if worker_mcp else "")]
+                         "--allowedTools", READONLY_TOOLS + (f",{WORKER_MCP_TOOLS}" if box_worker else "")]
             else:
                 argv += ["--permission-mode", "acceptEdits",
-                         "--allowedTools", CLAUDE_TOOLS + (f",{WORKER_MCP_TOOLS}" if worker_mcp else "")]
+                         "--allowedTools", CLAUDE_TOOLS + (f",{WORKER_MCP_TOOLS}" if box_worker else "")]
         if model:
             argv += ["--model", model]
         if effort:
             argv += ["--effort", effort]
     else:
-        mode = "read-only" if (readonly or mcp) else "workspace-write"
-        if not codex_sandbox_ok():
-            if not allow_no_sandbox:
-                raise LaunchError("Codex のサンドボックスがこの機械で使えません")
-            mode = "danger-full-access"
-        argv = [exe, "exec", "--json", "-C", str(cwd), "-s", mode, "--skip-git-repo-check", "-o", str(last_file)]
+        # codex 自身のサンドボックス（bwrap）は箱の中では使えない。箱が隔離なので danger-full-access で動かし、
+        # 読み取りの担い手は作業場を読み取り専用でつなぐことで守る（cli_box.Run(readonly)）
+        argv = [exe, "exec", "--json", "-C", str(cwd), "-s", "danger-full-access", "--skip-git-repo-check", "-o", str(last_file)]
+        last_file.touch(mode=0o600)
+        writable_files.append(last_file)       # 最後の返事だけを箱から書ける（ホストの一時フォルダの他のファイルは見せない）
         if model:
             argv += ["-m", model]
         if effort:
             argv += ["-c", f"model_reasoning_effort={effort}"]
-        if mcp:
-            spec = leader_mcp_server(mcp)
-            name = LEADER_MCP_NAME
+        bridge = box_mcp or box_worker
+        mcp_env: dict[str, str] = {}
+        if bridge:
+            spec = leader_mcp_server(bridge)
+            name = LEADER_MCP_NAME if box_mcp else WORKER_MCP_NAME
             argv += ["-c", f"mcp_servers.{name}.command={json.dumps(spec['command'][0])}",
                      "-c", f"mcp_servers.{name}.args={json.dumps(spec['command'][1:])}",
                      "-c", f"mcp_servers.{name}.env_vars={json.dumps(sorted(spec['environment']))}",
                      "-c", f"mcp_servers.{name}.tool_timeout_sec=3600",
-                     # codex exec の承認は never なので、MCP の道具は既定で「承認が要る」として失敗する（2026-11-27 実機:
-                     # "MCP tool call requires approval, but approval policy is never"）。nexarch_team だけを承認済みにする
-                     "-c", f'mcp_servers.{name}.default_tools_approval_mode="approve"']
-            mcp_env = dict(spec["environment"])  # token は argv ではなく codex の環境変数で渡し、env_vars で橋渡しへ転送する
-        elif worker_mcp:
-            spec = leader_mcp_server(worker_mcp)
-            name = WORKER_MCP_NAME
-            argv += ["-c", f"mcp_servers.{name}.command={json.dumps(spec['command'][0])}",
-                     "-c", f"mcp_servers.{name}.args={json.dumps(spec['command'][1:])}",
-                     "-c", f"mcp_servers.{name}.env_vars={json.dumps(sorted(spec['environment']))}",
-                     "-c", f"mcp_servers.{name}.tool_timeout_sec=3600",
+                     # codex exec の承認は never なので、MCP の道具は既定で「承認が要る」として失敗する（2026-11-27 実機）
                      "-c", f'mcp_servers.{name}.default_tools_approval_mode="approve"']
             mcp_env = dict(spec["environment"])
         argv += [*accounts.CODEX_SUBSCRIPTION_ARGS, text]   # ChatGPT のログインだけ（API キーは使わない）
-    return argv, accounts.without_api_keys({**_base_env(exe), **account_env, **mcp_env}), (lambda: None)
+        return run.finish(argv, exe=exe, env=mcp_env, writable_files=writable_files)
+    return run.finish(argv, exe=exe, writable_files=writable_files)
 
 
 # ---------------------------------------------------------------- 出力の JSON の行の読み取り
@@ -740,7 +752,7 @@ def _stalled_now(idle: IdleWatch, key: tuple[str, int]) -> bool:
     return idle.poll(now)
 
 
-def _execute(key: tuple[str, int], member: dict, text: str, cwd: Path, allow_no_sandbox: bool = True,
+def _execute(key: tuple[str, int], member: dict, text: str, cwd: Path,
              *, mcp: dict | None = None, readonly: bool = False, timeout: float = RUN_TIMEOUT,
              tools_mcp: dict | None = None, idle_timeout: float | None = None) -> dict:
     """CLI を 1 回走らせて結果の dict を返す（同期）。出力も CPU も動かないまま idle_timeout 秒（既定 IDLE_TIMEOUT）
@@ -751,7 +763,7 @@ def _execute(key: tuple[str, int], member: dict, text: str, cwd: Path, allow_no_
     try:
         os.chmod(tmp, 0o700)
         out_path, err_path, last_path = tmp / "stdout", tmp / "stderr", tmp / "last"
-        argv, env, cleanup = build_launch(member, text, cwd, last_path, allow_no_sandbox=allow_no_sandbox, mcp=mcp,
+        argv, env, cleanup = build_launch(member, text, cwd, last_path, mcp=mcp,
                                          readonly=readonly, tools_mcp=tools_mcp)
         out_fd = os.open(out_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
         err_fd = os.open(err_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
@@ -878,11 +890,11 @@ def _notify(events: list[dict]) -> None:
 
 
 def _worker(team_id: str, task_id: int, run_id: str, member: dict, text: str, cwd: Path,
-            allow_no_sandbox: bool = True, readonly: bool = False, tools_mcp: dict | None = None) -> None:
+            readonly: bool = False, tools_mcp: dict | None = None) -> None:
     key = (team_id, task_id)
     try:
         try:
-            result = _execute(key, member, text, cwd, allow_no_sandbox, readonly=readonly, tools_mcp=tools_mcp)
+            result = _execute(key, member, text, cwd, readonly=readonly, tools_mcp=tools_mcp)
         except LaunchError as exc:
             result = {"launch_error": str(exc)[:300]}
         except Exception:  # noqa: BLE001 - スレッドの失敗で落とさない
@@ -1133,8 +1145,7 @@ def start_run(team_id: str, task_id: int, by: str, extra: str = "", *, retry: bo
         reason = team_dispatch.blocker(team, task, member, check_overlap=False, retry=retry)
         if reason:
             raise teams.TeamError(reason, 409)
-    sandbox_free = member_sandbox_free(member)  # 初回だけ bwrap を調べる（排他の外）
-    allow_no_sandbox = team.get("codex_without_sandbox", True) is not False
+    boxed = member_boxed(member)
     workdir_path = teams.ensure_workdir(team_id)
     with teams._lock:
         own = str(teams._find_task(teams._find_team(teams._load(), team_id), task_id).get("cwd") or "")
@@ -1175,15 +1186,15 @@ def start_run(team_id: str, task_id: int, by: str, extra: str = "", *, retry: bo
         task["run"] = {"run_id": run_id, "status": "running", "member": teams.member_key(member), "cli": member.get("cli"),
                        "started_at": now, "last_line": "", "progress": [], "usage": None, "tail": "", "exit_code": None}
         entry = teams.runs_open(task, member, kind="headless")
-        if sandbox_free:
-            entry["sandbox"] = "none"
-            task["run"]["sandbox"] = "none"
+        if boxed:
+            entry["sandbox"] = "box"
+            task["run"]["sandbox"] = "box"
         worker_tools = tools_mcp_for(team, task)
         teams._event(task, ("再挑戦" if retry else "実行を開始") + f"（{member.get('cli')}・ヘッドレス）"
                      + ("・引き継ぎつき" if note and not retry else ""), by)
         teams._save(all_teams)
         view = teams._task_view(team, task)
-    _spawn(_worker, team_id, task_id, run_id, dict(member), text, cwd, allow_no_sandbox, readonly, worker_tools)
+    _spawn(_worker, team_id, task_id, run_id, dict(member), text, cwd, readonly, worker_tools)
     return view
 
 

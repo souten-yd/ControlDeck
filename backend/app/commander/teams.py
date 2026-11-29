@@ -433,7 +433,7 @@ def create_team(name: str, *, workdir_path: str = "", created_by: str = "", owne
             "id": "t" + secrets.token_hex(4), "name": name, "created_at": _now(),
             "members": [], "tasks": [], "next_task_id": 1, "notify": True,
             "brief": "", "reset_before_dispatch": True,
-            "on_limit": "handoff", "fallback": [], "codex_without_sandbox": True, "max_parallel": 3, "local_parallel": 1, "auto_run": True,
+            "on_limit": "handoff", "fallback": [], "max_parallel": 3, "local_parallel": 1, "auto_run": True,
             "roles": roles, "leader": leader, "limits": {}, "created_by": created_by,
             "git_init": True, "web_research": True, "autonomy": "high", "local_only": False,
             "auto_resume": True,
@@ -481,10 +481,6 @@ def update_team(team_id: str, fields: dict) -> dict:
                 if isinstance(value, bool) or not isinstance(value, int) or not 1 <= value <= top:
                     raise TeamError(f"{label}は 1〜{top} の整数にしてください")
                 team[key] = value
-        if fields.get("codex_without_sandbox") is not None:
-            if not isinstance(fields["codex_without_sandbox"], bool):
-                raise TeamError("サンドボックスなしの入り切りは真偽で指定してください")
-            team["codex_without_sandbox"] = fields["codex_without_sandbox"]
         for key, label in (("git_init", "git の初期化"), ("web_research", "Web の調査"),
                            ("local_only", "閉じたチーム"), ("auto_resume", "自動の再開")):
             if fields.get(key) is not None:
@@ -1154,9 +1150,9 @@ def list_teams() -> list[dict]:
         for m in team.get("members", []):
             row = {**m, "kind": "headless" if is_headless(m) else "console", "key": member_key(m),
                    "model_label": model_label(str(m.get("cli") or ""), str(m.get("account") or ""), str(m.get("model") or ""))}
-            if is_headless(m) and m.get("cli") == "codex":
+            if is_headless(m):
                 from app.commander import team_runner
-                row["no_sandbox"] = team_runner.member_sandbox_free(m)  # この機械では codex のサンドボックスが使えない
+                row["boxed"] = team_runner.member_boxed(m)   # 箱（ネットワークの無い podman）で動く印
             members.append(row)
         from app.commander import leader_mcp, team_roles
 
@@ -1167,6 +1163,6 @@ def list_teams() -> list[dict]:
                     "on_limit": team.get("on_limit", "handoff"), "fallback": team.get("fallback", []),
                     "max_parallel": team.get("max_parallel", 3), "local_parallel": team.get("local_parallel", 1),
                     "auto_run": team.get("auto_run", True),
-                    "codex_without_sandbox": team.get("codex_without_sandbox", True), "workdir": team.get("workdir", ""),
+                    "workdir": team.get("workdir", ""),
                     "workdir_folder": team.get("workdir_folder", ""), "workdir_name": team.get("workdir_name", "")})
     return out

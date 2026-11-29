@@ -162,12 +162,12 @@ def _set_status(team_id: str, status: str, reason: str = "", notify: str = "") -
         team_runner._notify([{"title": "Nexarch", "message": notify_text, "notify_kind": "team_finish", "team": team_id}])  # noqa: SLF001
 
 
-def _attempt(team_id: str, ep: dict, text: str, cwd, token: str, allow_no_sandbox: bool) -> dict:
+def _attempt(team_id: str, ep: dict, text: str, cwd, token: str) -> dict:
     key = (team_id, 0)
     with team_runner._active_lock:  # noqa: SLF001
         team_runner._active[key] = {"proc": None, "stop": False, "live": {}, "started": time.monotonic()}  # noqa: SLF001
     try:
-        result = team_runner._execute(key, ep, text, cwd, allow_no_sandbox, mcp={"url": mcp_url(), "token": token},  # noqa: SLF001
+        result = team_runner._execute(key, ep, text, cwd, mcp={"url": mcp_url(), "token": token},  # noqa: SLF001
                                       timeout=team_runner.LEADER_TIMEOUT)
     except team_runner.LaunchError as exc:
         result = {"launch_error": str(exc)[:200]}
@@ -232,7 +232,6 @@ def _loop(team_id: str, goal: str, follow_up: bool) -> None:
     resumes = 0
     while True:
         team = leader_mcp._read(team_id)  # noqa: SLF001
-        allow_no_sandbox = team.get("codex_without_sandbox", True) is not False
         now = time.time()
         chain = _chain(team)
         if team.get("local_only"):  # 閉じたチーム: ローカル LLM の endpoint だけ（brief C・2026-11-28）
@@ -253,7 +252,7 @@ def _loop(team_id: str, goal: str, follow_up: bool) -> None:
         n = _begin(team_id, goal, resume=resume, ep=ep, carry={"resumes": resumes, "crashes": crashes})
         text = build_prompt(goal, resume=resume, follow_up=follow_up and n == 1)
         started = time.monotonic()
-        result = _attempt(team_id, ep, text, cwd, leader_mcp.issue_token(team_id, n), allow_no_sandbox)
+        result = _attempt(team_id, ep, text, cwd, leader_mcp.issue_token(team_id, n))
         seconds = round(time.monotonic() - started, 1)
         state = result.get("state")
         usage = dict(state.usage) if state else None

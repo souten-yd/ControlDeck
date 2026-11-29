@@ -9,6 +9,13 @@
 
 ---
 
+## [対応済み・一部残り] Nexarch・AI アシスタントの CLI が箱の外・host network で動いていた（監査 2・根本・急ぎ）（2026-11-30）
+- **経緯**: 2026-11-29 の全体の監査（指摘 2）と利用者の決定（Claude・Codex・OpenCode を箱で。外への通信は許可した宛先だけ・守る資料と秘密は見せない）。
+- **状況**: Nexarch の担い手・リーダーの Claude・Codex は箱の外（`danger-full-access`）、AI アシスタントの OpenCode の箱は `--network host`（本番のゲートウェイへ鍵なしで届く）だった。
+- **対処**: `feat/cli-box`。Claude・Codex は `--network none` の箱＋許可リスト proxy＋実行ごとの中継（`maintenance/cli_box.py`）。AI アシスタントの OpenCode は pod＋中継。詳細は `docs/HANDOFF-opencode-dev-environment.md`「CLI の箱」。
+- **残り**: ① チームリーダーが OpenCode のとき・ゲートウェイ以外の直結のエンドポイント・ターミナルの TUI は host network のまま（中継に載らない／ターミナルは制限しない決定）。② IdleWatch が箱の中の CPU を数えられない（出力が止まって 30 分で止める）。③ 箱の中の git は `.git` が読み取りなのでコミットはホスト側。④ AI アシスタントの OpenCode の箱は外へ直接出られる（Zen・Go の API のため。Claude・Codex のような許可リスト化は未了）。
+- **担当**: Claude。
+
 ## [対応済み・一部残り] 秘密・本番の起動設定・セッションの守りが薄かった（全体の監査 2〜7・根本・急ぎ）（2026-11-29）
 - **経緯**: 2026-11-29 の全体の監査（`~/ControlDeck-評価/2026-11-29-全体の機能と経路と安全の監査.md`）。
 - **状況**: AI アシスタント用の箱が gh の token を読めた・Files が ~/.claude・~/.keys（署名鍵）などを読め systemd の unit へ書けた・Ollama の base_url が無検証・data が 0775／DB が 0644・期限切れの MCP token が loopback で通った・セッションが期限なし・git/OCR/SMTP/`/meta` の細かい穴・監査の 96% が定常ノイズ。

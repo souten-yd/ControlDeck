@@ -7,6 +7,12 @@
 - **R11**: `models_mgmt/gpu_release.py` → `release_assets.py`（試験も `test_release_assets.py`）、常に False の `gateway._greedy_sampling_for`・別名 `_target_endpoint` を削除、`runtime_lifecycle`・`local_llm` の説明を実態に。
 - **R12**: ルートマップ訂正。アシスタント・ワークフロー・ニュース・特許/ナレッジの内部の LLM は直結（ノード `runtime_provider`、道 `llm-direct-local`）、`llm-local-ollama` はゲートウェイの転送ではなく直結。route-verify の新しい不合格 0。
 - 試験: `test_workflow_llm_autoload.py`（Strata 起動・失敗・AI 補助ノード）、`test_addon_ai_residency_runtime.py`、`test_local_llm_gateway.py`（ゲートウェイ URL の温め）。**未検証**: 実機の Strata での起動（試験は模擬）。
+## 2026-11-30 Nexarch・AI アシスタントの Claude・Codex・OpenCode を箱で（CLI の箱・第 3 段）
+- 利用者の決定（2026-11-29）。Nexarch の担い手・リーダーの Claude・Codex は `maintenance/cli_box.py` の箱（`--network none`・外へは `egress_proxy.py` の許可リスト proxy の Unix ソケットだけ・ControlDeck へは実行ごとの中継 `sandbox_gateway --uds`・箱の中の `box_forward.py` が 127.0.0.1 のポートをソケットへ橋渡し）。方式の比較と実測は `docs/HANDOFF-opencode-dev-environment.md`「CLI の箱」（pasta は外向きを塞げない）。
+- 守り: 外向きは CLI ごとの許可ホストだけ（Claude: api.anthropic.com・claude.ai・platform.claude.com・console.anthropic.com／Codex: api.openai.com・chatgpt.com・auth.openai.com／OpenCode: opencode.ai）。許可外は 403 で断り `.egress/denied.jsonl` に記録。data 全体・~/.ssh・gh・ゲートウェイの鍵は箱に見せない（`cli_box.guard`）。API キーなし・定額のログインの写しだけ（更新は元へ書き戻す）。
+- AI アシスタントの OpenCode は `--network host` をやめて pod＋中継（設定に鍵も本物の token も置かない）。チームの「サンドボックスなし」設定（`codex_without_sandbox`）と codex の bwrap の調べを廃止し、箱の印（`boxed`・run の `sandbox: "box"`）へ。
+- 試験: `test_cli_box.py`（許可判定・断る記録・公開アドレスだけ・guard・ログインの写し・リーダーの口の中継・AI アシスタントの pod・実機の podman）。Nexarch の試験は箱の身代わり（conftest `_FakeBoxRun`）。実機: Claude・Codex が箱でログインして作業場に変更を作り、worktree で試験を流せた。
+- 残り: TUI・リーダーが OpenCode のとき・直結のエンドポイントは host network のまま、IdleWatch が箱の CPU を数えない、箱の中の git コミットはホスト側（`docs/ISSUES.md`）。
 
 ## 2026-11-30 Noesis の知識の「PC の写し」（計画 N3）
 - 利用者「データは QNAP に置き、PC にも保管する選択肢を ON/OFF で。よく使う DB を選んで保管」（計画 1.6.2）。`backend/app/knowledge/noesis_replica.py`。**既定は切（何も写さず、Noesis へも問い合わせない）**。

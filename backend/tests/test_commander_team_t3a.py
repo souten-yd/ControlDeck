@@ -174,7 +174,6 @@ def env(tmp_path, monkeypatch):
     monkeypatch.setattr(team_runner, "_spawn", lambda func, *args: func(*args))
     monkeypatch.setattr(team_checks, "_spawn", lambda func, *args: func(*args))
     monkeypatch.setattr(team_runner, "POLL_INTERVAL", 0.02)
-    monkeypatch.setattr(team_runner, "codex_sandbox_ok", lambda: True)
     yield e
     with team_runner._active_lock:
         team_runner._active.clear()
@@ -299,9 +298,10 @@ def test_claude_argv_and_account_env(env):
     assert argv[argv.index("--permission-prompts") + 1] == "none"
     tools = argv[argv.index("--allowedTools") + 1].split(",")
     assert {"Bash", "Edit", "Read", "Write"} <= set(tools)
-    assert e["CLAUDE_CONFIG_DIR"].endswith("/claude/work")
-    default, e2, _ = team_runner.build_launch({"cli": "claude", "account": "default"}, "x", env.work, env.tmp / "last")
-    assert "CLAUDE_CONFIG_DIR" not in e2
+    from tests.conftest import _FakeBoxRun   # 箱の身代わり。本物はアカウントの設定フォルダのログインだけを写す
+    assert _FakeBoxRun.last.account_env["CLAUDE_CONFIG_DIR"].endswith("/claude/work")
+    team_runner.build_launch({"cli": "claude", "account": "default"}, "x", env.work, env.tmp / "last")
+    assert _FakeBoxRun.last.account_env is None and _FakeBoxRun.last.readonly is False
 
 
 def test_codex_argv_and_account_env(env):
@@ -309,10 +309,11 @@ def test_codex_argv_and_account_env(env):
     argv, e, _ = team_runner.build_launch({"cli": "codex", "account": "sub"}, "【本文】", env.work, env.tmp / "last")
     assert argv[1:3] == ["exec", "--json"]
     assert argv[argv.index("-C") + 1] == str(env.work)
-    assert argv[argv.index("-s") + 1] == "workspace-write"
+    assert argv[argv.index("-s") + 1] == "danger-full-access"   # 箱が隔離（codex 自身の bwrap はこの機械で使えない）
     assert argv[argv.index("-o") + 1] == str(env.tmp / "last")
     assert argv[-1] == "【本文】"
-    assert e["CODEX_HOME"].endswith("/codex/sub")
+    from tests.conftest import _FakeBoxRun
+    assert _FakeBoxRun.last.account_env["CODEX_HOME"].endswith("/codex/sub")
 
 
 def test_opencode_argv_uses_provider_config(env, monkeypatch, tmp_path):
@@ -576,11 +577,14 @@ def test_worker_tools_mcp_launch_args(env):
     argv, envv, _c = team_runner.build_launch({"cli": "claude"}, "本文", env.work, last, tools_mcp=spec)
     cfg = json.loads(_Path(argv[argv.index("--mcp-config") + 1]).read_text(encoding="utf-8"))
     server = cfg["mcpServers"]["controldeck_addons"]
-    assert server["env"]["CONTROL_DECK_ADDON_MCP_URL"].endswith("/api/v1/addons/agent-mcp")
-    claims = addon_tokens.verify(server["env"]["CONTROL_DECK_ADDON_MCP_TOKEN"],
+    from tests.conftest import _FakeBoxRun
+    # 箱の中の橋渡しは中継（偽の token）を指し、本物の token は箱の外の中継だけが持つ
+    assert server["env"]["CONTROL_DECK_ADDON_MCP_URL"].endswith("/api/v1/addons/agent-mcp") and server["env"]["CONTROL_DECK_ADDON_MCP_TOKEN"] == "box"
+    real_token = _FakeBoxRun.last.relays[-1]["token"]
+    claims = addon_tokens.verify(real_token,
                                  addon_id="control-deck", kind="agent-mcp", max_ttl_seconds=MCP_TOKEN_TTL_SECONDS)
     assert claims["actor_user_id"] == 7 and claims["sub"] == "opencode:team-t0123abcd-5"
-    assert server["env"]["CONTROL_DECK_ADDON_MCP_TOKEN"] not in " ".join(argv)
+    assert real_token not in " ".join(argv)
     allowed = argv[argv.index("--allowedTools") + 1]
     assert "mcp__controldeck_addons__*" in allowed and "Bash,Edit" in allowed.replace(" ", "")
     assert "--strict-mcp-config" in argv
@@ -614,6 +618,9 @@ def test_start_run_passes_tools_mcp_bound_to_owner_and_run(env, monkeypatch):
         argv, envv, cleanup = real_build(member, text, cwd, last_file, **kw)
         if "--mcp-config" in argv:
             captured["mcp"] = json.loads(Path(argv[argv.index("--mcp-config") + 1]).read_text(encoding="utf-8"))
+            from tests.conftest import _FakeBoxRun
+            captured["real_token"] = _FakeBoxRun.last.relays[-1]["token"]   # 箱の外の中継が持つ本物
+            captured.setdefault("real_tokens", []).append(captured["real_token"])
         captured.setdefault("tools_mcp", kw.get("tools_mcp"))
         return argv, envv, cleanup
 
@@ -624,7 +631,8 @@ def test_start_run_passes_tools_mcp_bound_to_owner_and_run(env, monkeypatch):
     tid = mk_task(get_team(team["id"]), member)
     teams.dispatch_task(team["id"], tid, "t")
     server = captured["mcp"]["mcpServers"]["controldeck_addons"]
-    claims = addon_tokens.verify(server["env"]["CONTROL_DECK_ADDON_MCP_TOKEN"],
+    assert server["env"]["CONTROL_DECK_ADDON_MCP_TOKEN"] == "box"
+    claims = addon_tokens.verify(captured["real_token"],
                                  addon_id="control-deck", kind="agent-mcp", max_ttl_seconds=MCP_TOKEN_TTL_SECONDS)
     assert claims["actor_user_id"] == 7 and claims["sub"] == f"opencode:team-{team['id']}-{tid}"
     # 読み取りの仕事（explore・review）は -ro の token（サーバー側で書く道具を断る）
@@ -634,7 +642,7 @@ def test_start_run_passes_tools_mcp_bound_to_owner_and_run(env, monkeypatch):
         teams._find_task(teams._find_team(all_teams, team["id"]), tid2)["readonly"] = True  # noqa: SLF001
         teams._save(all_teams)  # noqa: SLF001
     teams.dispatch_task(team["id"], tid2, "t")
-    claims = addon_tokens.verify(captured["mcp"]["mcpServers"]["controldeck_addons"]["env"]["CONTROL_DECK_ADDON_MCP_TOKEN"],
+    claims = addon_tokens.verify(captured["real_tokens"][-1],
                                  addon_id="control-deck", kind="agent-mcp", max_ttl_seconds=MCP_TOKEN_TTL_SECONDS)
     assert claims["sub"] == f"opencode:team-{team['id']}-{tid2}-ro"
     # 作成者の分からないチームには MCP を付けない
@@ -1060,51 +1068,26 @@ def test_stream_state_codex_counts_failed_ops_and_fills_progress():
     assert ok.writes_ok == 1 and not ok.writes_all_failed and ok.failed_ops == 0
 
 
-def test_codex_sandbox_probe_runs_once_and_remembers(monkeypatch, tmp_path):
-    counter = tmp_path / "count"
-    for code, expected in ((0, True), (1, False)):
-        fake = tmp_path / f"bwrap{code}"
-        fake.write_text(f"#!{sys.executable}\nimport sys\nopen({str(counter)!r}, 'a').write('x')\nsys.exit({code})\n")
-        fake.chmod(0o755)
-        team_runner._sandbox_state.clear()
-        import shutil
-        monkeypatch.setattr(shutil, "which", lambda name, f=fake: str(f) if name == "bwrap" else None)
-        counter.write_text("")
-        assert team_runner.codex_sandbox_ok() is expected and team_runner.codex_sandbox_ok() is expected
-        assert counter.read_text() == "x"  # 1 回だけ
-    team_runner._sandbox_state.clear()
-
-
-def test_codex_without_sandbox_uses_danger_full_access_and_marks(env, monkeypatch):
-    monkeypatch.setattr(team_runner, "codex_sandbox_ok", lambda: False)
+def test_claude_and_codex_run_in_the_box_and_are_marked(env):
+    """Claude・Codex は常に箱で動く（2026-11-30）。箱を切る設定は無い。run と一覧に「箱」の印が付く。"""
     team = mk_team([H("codex", label="夜")])
-    argv, _e, _c = team_runner.build_launch({"cli": "codex", "account": "default"}, "x", env.work, env.tmp / "last")
+    tid = mk_task(team, keys(team)[0])
+    teams.dispatch_task(team["id"], tid, "t")
+    task = get_task(team["id"], tid)
+    assert task["status"] == "review" and task["run"]["sandbox"] == "box" and task["runs"][0]["sandbox"] == "box"
+    argv = env.calls("codex")[0]["argv"]
     assert argv[argv.index("-s") + 1] == "danger-full-access"
-    tid = mk_task(team, keys(team)[0])
-    teams.dispatch_task(team["id"], tid, "t")
-    task = get_task(team["id"], tid)
-    assert task["status"] == "review" and task["run"]["sandbox"] == "none" and task["runs"][0]["sandbox"] == "none"
-    assert env.calls("codex")[0]["argv"][env.calls("codex")[0]["argv"].index("-s") + 1] == "danger-full-access"
     shown = [t for t in teams.list_teams() if t["id"] == team["id"]][0]
-    assert shown["members"][0]["no_sandbox"] is True and shown["codex_without_sandbox"] is True
+    assert shown["members"][0]["boxed"] is True and "codex_without_sandbox" not in shown
+    assert "codex_without_sandbox" not in teams.create_team("x")
 
 
-def test_codex_without_sandbox_off_stops_with_launch_error(env, monkeypatch):
-    monkeypatch.setattr(team_runner, "codex_sandbox_ok", lambda: False)
-    team = mk_team([H("codex")], codex_without_sandbox=False)
-    tid = mk_task(team, keys(team)[0])
-    teams.dispatch_task(team["id"], tid, "t")
-    task = get_task(team["id"], tid)
-    assert task["status"] == "blocked" and "サンドボックスがこの機械で使えません" in task["run"]["tail"] and not env.calls()
-    with pytest.raises(teams.TeamError):
-        teams.update_team(team["id"], {"codex_without_sandbox": "no"})
-
-
-def test_sandbox_ok_machine_keeps_workspace_write(env):
-    argv, _e, _c = team_runner.build_launch({"cli": "codex", "account": "default"}, "x", env.work, env.tmp / "last")
-    assert argv[argv.index("-s") + 1] == "workspace-write"
-    shown = teams.create_team("x")
-    assert shown["codex_without_sandbox"] is True
+def test_box_unavailable_stops_with_launch_error(env, monkeypatch):
+    """podman が無ければ箱の外では動かさない（逃げ道を作らない）。"""
+    import shutil
+    monkeypatch.setattr(shutil, "which", lambda name, *a, **k: None)
+    with pytest.raises(team_runner.LaunchError, match="箱"):
+        team_runner.build_launch({"cli": "claude", "account": "default"}, "x", env.work, env.tmp / "last")
 
 
 def test_all_writes_failed_retries_same_member_once_then_hands_off(env, sent):

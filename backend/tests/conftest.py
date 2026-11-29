@@ -214,6 +214,7 @@ def _fresh_job_slots():
 
 def pytest_configure(config):
     config.addinivalue_line("markers", "planned_restart_real: 本体の更新の再起動の判定を本物で確かめる試験")
+    config.addinivalue_line("markers", "real_cli_box: CLI の箱（egress proxy・box_forward・マウントの検査）を本物で確かめる試験")
 
 
 @pytest.fixture(autouse=True)
@@ -225,3 +226,64 @@ def _reset_shutdown_state():
     shutdown.reset()
     yield
     shutdown.reset()
+
+
+class _FakeBoxRun:
+    last = None
+    """CLI の箱（podman・systemd）を使わない身代わり。コマンドをそのまま返し、箱の外の中継・proxy は起こさない。
+    箱そのものの試験は test_cli_box.py（`real_cli_box` の印を付けた試験は本物を使う）。"""
+
+    def __init__(self, cli_id, cwd, *, readonly=False, account_env=None):
+        import tempfile
+        from pathlib import Path
+
+        self.cli_id, self.cwd, self.readonly, self.account_env = cli_id, cwd, readonly, account_env
+        self.sock_dir = Path(tempfile.mkdtemp(prefix="fake-clibox-"))
+        self.relays: list[dict] = []
+        _FakeBoxRun.last = self
+
+    def relay_url(self, api):
+        return f"http://127.0.0.1:18900{api}"
+
+    def start_relay(self, **kwargs):
+        self.relays.append(kwargs)
+
+    def finish(self, command, *, exe, env=None, writable_files=(), readonly_extra=()):
+        env = dict(env or {})
+        if self.relays:
+            from app.maintenance import sandbox
+
+            env["FAKE_BOX_TOKEN"] = self.relays[-1]["token"]
+            env["FAKE_BOX_URL"] = f"{sandbox._upstream_url()}{self.relays[-1]['api']}"   # 本物の中継と同じ上流
+        if self.relays and env.get("CONTROL_DECK_ADDON_MCP_TOKEN") == "box":
+            # 本物の箱では箱の外の中継が本物の token を付ける。身代わりでは試験の偽の CLI が直に本番の口を呼ぶ
+            from app.config import get_config
+
+            relay = self.relays[-1]
+            env["CONTROL_DECK_ADDON_MCP_TOKEN"] = relay["token"]
+            env["CONTROL_DECK_ADDON_MCP_URL"] = f"http://127.0.0.1:{get_config().server.port}{relay['api']}"
+        return list(command), env, self.cleanup
+
+    def cleanup(self):
+        import shutil
+
+        shutil.rmtree(self.sock_dir, ignore_errors=True)
+
+
+@pytest.fixture(autouse=True)
+def _fake_cli_box(request):
+    if request.node.get_closest_marker("real_cli_box"):
+        yield
+        return
+    import shutil as _shutil
+    from app.maintenance import cli_box
+
+    original, original_which = cli_box.Run, _shutil.which
+    cli_box.Run = _FakeBoxRun
+    # podman の有無に依らず箱の分岐へ進む（team_runner の podman の確認）
+    _shutil.which = lambda name, *a, **k: (original_which(name, *a, **k) or ("/usr/bin/podman" if name == "podman" else None))
+    try:
+        yield
+    finally:
+        cli_box.Run = original
+        _shutil.which = original_which
