@@ -88,10 +88,6 @@ export interface StandardRow {
   ref: string; designation: string; title: string; edition: string; status: string; storage: string; ai_use: string;
   needs_review: boolean; reasons: string[]; chunks: number;
 }
-export interface StandardHit {
-  ref: string; designation: string; title: string; edition: string; status: string; exact: boolean; fulltext: boolean;
-  clauses: { clause: string; heading: string; page: number | null; snippet: string }[];
-}
 export interface StandardInput {
   designation: string; title: string; edition: string; instrument: string; text: string; pdf_path: string;
   permission_ref: string; reviewer: string; reviewed_on: string;
@@ -138,8 +134,6 @@ export const knowledgeApi = {
   standards: () => api<{ standards: StandardRow[]; instruments: Record<string, string> }>("/knowledge/standards"),
   decide: (body: Partial<StandardInput>) => api<LicenseDecision>("/knowledge/standards/decide", { method: "POST", json: body }),
   addStandard: (body: StandardInput) => api<{ job_id: string }>("/knowledge/standards", { method: "POST", json: body }),
-  searchStandards: (query: string, include_superseded = false) =>
-    api<{ results: StandardHit[] }>("/knowledge/standards/search", { method: "POST", json: { query, include_superseded } }),
   removeStandard: (ref: string) => api(`/knowledge/standards/${encodeURIComponent(ref)}`, { method: "DELETE" }),
 };
 

@@ -1941,7 +1941,7 @@
 - 利用者「特許・規格は書誌全体が関係する。上位何件に絞れない。コンテキストが十分なら全文を入れて回答」「PDF から画像・文章・波形グラフ・表を抽出して記録し、体系的に引き出す規格検索」「発明を音声で長く話し、AI が本質・請求項に分解するヒアリング」「知らなくていい情報は隠す」。調査と採用した方式は `docs/research-patent-standards-rag.md`、引き継ぎは `docs/HANDOFF-knowledge-platform.md`（引き継ぎ資料の決まりを `AGENTS.md` に追加）。
 - 文書単位の検索（断片を文書ごとに集める、番号の完全一致を先頭）、入るなら全文・入らなければ骨格（要約・請求項の全文・適用範囲・引用規格）と該当箇所を元の順で（`knowledge/documents.py`・`context.py`）。予算はモデルの窓から（`context_budget` の徹底の量）。
 - 書誌の関係: 公報番号・規格番号・DOI を規則で取り出し（`biblio.py`）、引用する・引用される・別の版で結び、検索で 1 hop 広げる。LLM の GraphRAG は使わない。
-- 規格: Knowledge →「規格の管理」。入手経路から本文の保存・AI 利用を判定して見せ（理由は既定で隠す）、条項見出しで分割、番号で引く、新しい版で旧版を自動で旧版にする。購入した ISO/IEC/JIS は番号と題名だけ。
+- 規格: Knowledge →「規格」（旧「規格の管理」）。入手経路から本文の保存・AI 利用を判定して見せ（理由は既定で隠す）、条項見出しで分割、番号で引く、新しい版で旧版を自動で旧版にする。購入した ISO/IEC/JIS は番号と題名だけ。
 - PDF: ページの文章（Poppler）、文字の少ないページは OCR（Tesseract jpn+eng）、図のページの画像と埋め込み画像、ローカルの VLM で図・表・グラフ（軸・単位・値）の説明（モデルの推論・未確認）。原本は保存先の設定どおり。Knowledge の資料に PDF を選ぶと自動でこの取り込みになる。
 - 文書の表示（本文・図のタップ拡大・関係する文書・詳細は折りたたみ）。Knowledge →「探す」で資料・特許・規格を横断。
 - AI アシスタントの道具 `search_knowledge`: ControlDeck 管理のローカル GGUF なら機密も、そうでなければ公開・AI 利用の許されたものだけ。
@@ -6769,3 +6769,9 @@ Settings > ファンコントロールにamdgpuのファンカーブを使う多
 - 外部Ollamaのサービス環境変数変更は対象外。画面に共通値から換算した `OLLAMA_GPU_OVERHEAD` を表示。
 - 検証: Backend全体1584件成功/2件skip、最終Maya重複フラグ修正後の独立集中テスト16件成功。Frontend production build成功。320px/1280pxの設定保存・再読込、関連Models UI、アクセシビリティ18件成功。Strata実CLIのplanとllama.cpp実バイナリhelpで対応引数を確認。
 - 大型モデルの再ロード・推論負荷試験は未実施。詳細は `docs/models-vram-margin.md`。独立レビューは必須修正0件。サンドボックスミラーでも320px/1280pxの共通設定保存を確認。最終コードのCI: `43872798598`。PR #405。配備は正式Releaseから行う。
+
+## 規格の入口の統合・知識の DB への書き込みの入口（2026-11-29）
+
+- 書き込み: 知識の DB への文書の書き込みは `knowledge/intake.py`（`admit` で区分とライセンスの判定、`write` で登録）だけ。`standards_license.evaluate` の呼び出しも intake の中だけ。汎用の資料集の口（`rag.add_document`・ingest・PDF・分類表・一括の取り込み・コピー・資料の取り込み・移行）は license_input を持たないので規格の分野へ入れない（入口が 1 か所で断る）。穴は本当にあった（`/collections/standards/documents` から判定なしで本文が入った）。規格の登録は `standards.register` → intake。作り直し（rebuild）は登録時の入手経路から入口で判定し直す。ニュースの記事（news/rag.py）は範囲外で、別の設計で統合する。
+- 画面: 規格の入口は Knowledge の「規格」タブ 1 つ（一覧・登録・本文と判定・探す）。探すは共通の `/knowledge/find`（範囲＝規格。旧版は既定で除く）。独自の `POST /knowledge/standards/search` は廃止。「資料の管理」には規格の資料集を出さない。「探す」の規格の結果は「規格」タブの詳細へ移る。
+- 試験: `test_every_write_goes_through_intake_and_standards_need_license_input`（入口の外の書き込み・判定の検出を含む）。E2E `knowledge`。

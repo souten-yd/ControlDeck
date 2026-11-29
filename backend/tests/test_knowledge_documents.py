@@ -117,24 +117,91 @@ def test_standards_are_split_by_clause_and_gated_by_license():
     assert allowed["license"]["storage"] == "shared_server" and allowed["fulltext_stored"]
     assert bought["license"]["ai_use"] == "prohibited" and not bought["fulltext_stored"]
     assert documents.document_text(bought["doc_ref"]) == ""                    # 購入した本文は持たない
-    hits = standards.search("試験レベル")
-    assert hits[0]["clauses"][0]["clause"] == "5"
-    assert standards.search("JIS C 61000-4-2")[0]["exact"]
-    assert "IEC 61000-4-3" in standards.search("IEC 61000-4-3")[0]["designation"]
+    def found(question):       # 規格の検索は共通の検索（documents.search_documents・/knowledge/find）だけ
+        return documents.search_documents(question, names=["standards"], consumer="human", mode="fulltext", expand=False)
+
+    hits = found("試験レベル")
+    assert hits[0]["hits"][0]["locator"]["clause"] == "5"
+    assert found("JIS C 61000-4-2")[0]["relation"] == "exact"
+    assert "IEC 61000-4-3" in found("IEC 61000-4-3")[0]["title"]
     rows = {s["designation"]: s for s in standards.list_standards()}
     assert rows["IEC 61000-4-3:2020"]["storage"] == "personal_copy"
     outline = documents.document_outline(allowed["doc_ref"], [], limit=5000)
     assert "適用範囲" in outline and "引用規格" in outline
 
 
-def test_new_edition_supersedes_the_current_one():
+def test_every_write_goes_through_intake_and_standards_need_license_input(admin_client, monkeypatch, tmp_path):
+    """知識の DB への書き込みは intake（入口）だけ。ライセンスの判定も intake の中だけ。
+
+    - 汎用の口（資料集の文書追加・ingest・PDF・分類表・RAG の取り込みノードの関数・コピー）は license_input を持たないので、
+      規格の分野（shard=standards）へは入れない。経路ごとの「規格なら断る」は書かない（入口の 1 か所）。
+    - store.add_document と standards_license.evaluate の呼び出しは intake.py の外に無いこと（コードの検査。news の記事は別の設計）。
+    根拠: 2026-11-29 利用者「ライセンス判定は入り口を統合して、その前で判定して DB に登録。いろんな経路で判定しない」・
+    Claude の調査（資料の管理から standards へ直接足せた穴）。
+    """
+    import re
+    from pathlib import Path
+
+    from app.knowledge import ingest, standards, store
+    from app.workflows import rag
+
+    async def no_embed(*a, **k):
+        raise AssertionError("入口で断る前に埋め込みへ進んではいけない")
+
+    monkeypatch.setattr(rag, "_embed_batched", no_embed)
+    monkeypatch.setattr(ingest, "_embed", no_embed)
+    standards.ensure_collection()
+    r = admin_client.post("/api/v1/knowledge/collections/standards/documents",
+                          json={"text": "購入した規格の本文", "source": "x"}, headers=CSRF_HEADERS)
+    assert r.status_code == 422 and "Knowledge" in r.json()["detail"] and "規格" in r.json()["detail"], r.text
+    with pytest.raises(rag.RagError):                                   # RAG の取り込みノードなど、API を通らない呼び出しも同じ
+        asyncio.run(rag.add_document("standards", "購入した規格の本文", "x"))
+    with pytest.raises(store.KnowledgeError):
+        asyncio.run(ingest.ingest_text("standards", "購入した規格の本文", title="x"))
+    with pytest.raises(store.KnowledgeError):
+        asyncio.run(ingest.ingest_pdf("standards", tmp_path / "none.pdf"))
+    with pytest.raises(store.KnowledgeError):
+        asyncio.run(ingest.ingest_classification("standards", "A01B\t説明"))
+    with pytest.raises(store.KnowledgeError):
+        store.copy_collection("standards", "standards-copy")
+    assert store.list_documents("standards") == []
+    # 規格でない資料集は今までどおり入口を通って足せる
+    store.create_collection("docs")
+
+    async def fake_embed(chunks, collection):
+        return "", False
+
+    monkeypatch.setattr(ingest, "_embed", fake_embed)
+    asyncio.run(ingest.ingest_text("docs", "一般の資料", title="A"))
+    assert len(store.list_documents("docs")) == 1
+    # 入口の外から DB へ書く所・ライセンスを判定する所が無いこと
+    app_dir = Path(store.__file__).resolve().parents[1]
+    writers, judges = [], []
+    for path in app_dir.rglob("*.py"):
+        rel = path.relative_to(app_dir).as_posix()
+        text = path.read_text(encoding="utf-8")
+        if re.search(r"\b(?:k?store)\.add_document\b|\bstore\.add_document\b", text) and rel not in (
+                "knowledge/intake.py", "news/rag.py"):
+            writers.append(rel)
+        if re.search(r"\bsl\.evaluate\(|standards_license\.evaluate\(", text) and rel not in (
+                "knowledge/intake.py", "knowledge/standards_license.py"):
+            judges.append(rel)
+    assert writers == [] and judges == [], (writers, judges)
+
+
+def test_new_edition_supersedes_the_current_one(admin_client):
     from app.knowledge import standards
 
     for edition in ("2008", "2025"):
         asyncio.run(standards.register(designation=f"IEC 61000-4-2:{edition}", title="ESD", instrument="purchase"))
     status = {s["edition"]: s["status"] for s in standards.list_standards()}
     assert status == {"2008": "superseded", "2025": "current"}
-    assert [r["edition"] for r in standards.search("IEC 61000-4-2")] == ["2025"]
+    found = admin_client.post("/api/v1/knowledge/find", json={"query": "IEC 61000-4-2", "scope": "standards"},
+                              headers=CSRF_HEADERS).json()["results"]
+    assert len(found) == 1                                                       # 旧版は共通の検索でも出さない
+    assert len(admin_client.post("/api/v1/knowledge/find", json={"query": "IEC 61000-4-2", "scope": "standards",
+                                                                 "include_superseded": True},
+                                 headers=CSRF_HEADERS).json()["results"]) == 2
 
 
 def _pdf(pages: list[str]) -> bytes:

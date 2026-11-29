@@ -1,15 +1,16 @@
-/** 規格（JIS・IEC・ISO など）。登録する前に、本文を保存できるか・AI に使えるかを利用条件から判定して見せる。
+/** 規格の入口（Knowledge › 規格。一覧・登録・探す・本文と判定はここだけ）。登録する前に、本文を保存できるか・AI に使えるかを利用条件から判定して見せる。
  *  判定の理由（規約の条項）は「理由」に隠し、必要なときだけ開く。 */
 import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
-  knowledgeApi, AI_USE_LABEL, STATUS_LABEL, STORAGE_LABEL, type StandardHit, type StandardInput,
+  knowledgeApi, AI_USE_LABEL, STATUS_LABEL, STORAGE_LABEL, type StandardInput,
 } from "../../api/knowledge";
 import { BottomSheet, EmptyState, IconButton, Skeleton, primaryButtonClass, secondaryButtonClass } from "../../components/ui";
 import { FilePicker } from "../../components/FilePicker";
-import { IconPlus, IconSearch } from "../../components/icons";
+import { IconPlus } from "../../components/icons";
 import { useAuth, useToasts } from "../../stores";
 import { DocumentSheet } from "./DocumentSheet";
+import { KnowledgeSearch } from "./KnowledgeSearch";
 
 const input = "w-full rounded-xl border border-zinc-300 bg-white px-3 py-2 text-sm dark:border-zinc-700 dark:bg-zinc-900";
 const INSTRUMENT_LABEL: Record<string, string> = {
@@ -22,42 +23,20 @@ const INSTRUMENT_LABEL: Record<string, string> = {
   user_authored: "自分で書いたメモ（本文の転記なし）",
 };
 
-export function StandardsPanel() {
+export function StandardsPanel({ initialOpen = null, onOpened }: { initialOpen?: string | null; onOpened?: () => void }) {
   const can = useAuth((s) => s.can);
   const [adding, setAdding] = useState(false);
   const [open, setOpen] = useState<string | null>(null);
-  const [query, setQuery] = useState("");
-  const [hits, setHits] = useState<StandardHit[] | null>(null);
   const { data, isLoading } = useQuery({ queryKey: ["standards"], queryFn: knowledgeApi.standards });
-  const search = useMutation({ mutationFn: () => knowledgeApi.searchStandards(query.trim()), onSuccess: (r) => setHits(r.results) });
+  useEffect(() => { if (initialOpen) { setOpen(initialOpen); onOpened?.(); } }, [initialOpen]); // eslint-disable-line react-hooks/exhaustive-deps
   const rows = data?.standards ?? [];
   return (
     <div className="space-y-4">
-      <form className="flex gap-2" onSubmit={(e) => { e.preventDefault(); if (query.trim()) search.mutate(); }}>
-        <input className={input} value={query} onChange={(e) => setQuery(e.target.value)} placeholder="規格番号・条項の言葉で探す" />
-        <IconButton label="探す" variant="primary" type="submit" disabled={!query.trim()}><IconSearch /></IconButton>
+      {/* 検索は共通の検索（Knowledge の「探す」と同じ）。範囲を規格に固定する */}
+      <div className="flex items-start gap-2">
+        <div className="min-w-0 flex-1"><KnowledgeSearch initialScope="standards" lockScope /></div>
         {can("workflows.edit") && <IconButton label="規格を登録" onClick={() => setAdding(true)}><IconPlus /></IconButton>}
-      </form>
-      {hits && (hits.length === 0 ? <p className="text-sm text-zinc-500">見つかりませんでした（旧版は出しません）。</p> : (
-        <ul className="space-y-2">
-          {hits.map((h) => (
-            <li key={h.ref} className="rounded-2xl border border-zinc-200 bg-white p-3 dark:border-zinc-800 dark:bg-zinc-900">
-              <button className="w-full text-left" onClick={() => setOpen(h.ref)}>
-                <span className="flex items-center gap-2">
-                  <span className="min-w-0 flex-1 truncate text-sm font-semibold">{h.designation} {h.title}</span>
-                  {h.exact && <span className="shrink-0 rounded-full bg-accent-600/15 px-2 py-0.5 text-[11px] text-accent-700 dark:text-accent-300">番号が一致</span>}
-                </span>
-                {h.clauses.length === 0 && !h.fulltext && <span className="mt-1 block text-xs text-zinc-500">本文は保存していません（番号と題名だけ）</span>}
-                {h.clauses.map((c, i) => (
-                  <span key={i} className="mt-1 block text-xs text-zinc-600 dark:text-zinc-400">
-                    {c.clause && <span className="mr-1 font-semibold text-accent-600">{c.clause} {c.heading}</span>}{c.snippet}
-                  </span>
-                ))}
-              </button>
-            </li>
-          ))}
-        </ul>
-      ))}
+      </div>
       {isLoading ? <Skeleton className="h-20" /> : rows.length === 0 ? (
         <EmptyState actions={can("workflows.edit") && <button className={primaryButtonClass} onClick={() => setAdding(true)}>規格を登録</button>}>
           規格がありません。番号と入手のしかたを入れると、本文を保存できるか・AI に使えるかを判定して登録します。
