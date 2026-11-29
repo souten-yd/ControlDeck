@@ -171,3 +171,36 @@ def test_gateway_does_not_block_public_patent_documents(knowledge, cloud_store, 
     public = _japanese(51, 500)
     _add("patents", "patent-sources", public, sensitivity="public")
     assert _post(client, _request(public[100:400])).status_code == 200
+
+
+def test_gateway_refuses_cloud_when_the_index_cannot_be_built(knowledge, cloud_store, client, monkeypatch, caplog):
+    """守るデータとの照合ができない（索引を作れない）ときは、クラウドへ通さない（fail-closed）。
+    根拠: 利用者「新しいアイデアと規格は絶対に外に出してはいけない」（2026-11-29）。Claude のレビューで fail-open から変えた。"""
+    from app.models_mgmt import content_guard
+
+    def broken():
+        raise RuntimeError("DB が壊れている")
+
+    monkeypatch.setattr(content_guard, "_index", None)
+    monkeypatch.setattr(content_guard, "rebuild", broken)
+    with caplog.at_level("WARNING", logger="control_deck.audit"):
+        r = _post(client, _request("こんにちは"))
+    assert r.status_code == 503 and "照合" in r.json()["detail"]
+    assert cloud_store == []
+    assert "protected_content_unchecked" in caplog.text
+
+
+def test_public_text_inside_protected_data_is_not_blocked(knowledge, cloud_store, client):
+    """守るデータの中に公開の文書と同じ文章（論文・公報の引用、公開の論文を取り込んだ PDF）があっても、その公開の文章を
+    送る要求は断らない。守るデータにしか無い文章は今までどおり断る。
+    根拠: 2026-11-29 本番の写しで、公開の論文 30 件を誤って断った（案件・PDF が論文の文章を含んでいた）。Claude が見つけて
+    公開の指紋の差し引きを足した。"""
+    from app.models_mgmt import content_guard
+
+    public = _japanese(61, 400)
+    own = _japanese(62, 400)
+    _add("general", "papers", public, sensitivity="public")
+    _add("patents", "ideas", public + own)        # 公開の文章を引用した自分のアイデア
+    content_guard.rebuild()                       # 起動時に裏で作り始めた索引と競らないよう、ここで作り直す
+    assert _post(client, _request(public[50:250])).status_code == 200      # 公開の部分は通る
+    assert _post(client, _request(own[50:250])).status_code == 403         # 自分のアイデアの部分は断る

@@ -141,8 +141,11 @@ class Index:
         return int(np.isin(doc, docs_ok).sum()), int(len(docs_ok))
 
 
-def build_index(items: list[tuple[str, str]]) -> Index:
-    """(文書の参照, 本文) の一覧から作る。"""
+def build_index(items: list[tuple[str, str]], public: np.ndarray | None = None) -> Index:
+    """(文書の参照, 本文) の一覧から作る。public（公開・守らない文書の指紋。ソート済み）に出る指紋は持たない:
+    守るデータの中の公開の文章（論文・公報の引用・公開の論文を取り込んだ PDF）で、公開の文書を送る要求まで断らない
+    ようにする。残るのは自分のアイデア・規格にしか無い文章の指紋だけ（2026-11-29 本番の写しで、公開の論文 30 件を
+    誤って断ったのを Claude が見つけて足した）。"""
     t0 = time.perf_counter()
     parts_h, parts_d, refs, chars = [], [], [], 0
     for ref, text in items:
@@ -159,6 +162,8 @@ def build_index(items: list[tuple[str, str]]) -> Index:
         h, d = h[order], d[order]
         _, first, counts = np.unique(h, return_index=True, return_counts=True)
         common = np.repeat(counts >= DF_MAX, counts)
+        if public is not None and len(public):
+            common |= np.isin(h, public, assume_unique=False)
         if common.any():
             h, d = h[~common], d[~common]
     else:
@@ -169,12 +174,43 @@ def build_index(items: list[tuple[str, str]]) -> Index:
 # ---- 守るデータの集め方 ----
 
 def _protected(doc: dict, shard: str) -> bool:
-    """knowledge/protection.is_protected_doc と同じ規則（protection.py が main に入ったらそちらへ寄せる）。"""
-    if str(doc.get("ai_use") or "allowed") in ("local_only", "prohibited"):
-        return True
-    if shard == "standards":
-        return True
-    return shard == "patents" and doc.get("sensitivity") != "public"
+    """守るデータかどうかは knowledge/protection.is_protected_doc の 1 か所で決める（関所の規則を写さない）。"""
+    from app.knowledge import protection
+
+    return protection.is_protected_doc({**doc, "shard": shard})
+
+
+def _doc_text(conn, doc_id: int) -> str:
+    body = conn.execute("SELECT text FROM bodies WHERE doc_id=?", (doc_id,)).fetchone()
+    if body is not None:
+        return body[0] or ""
+    return "\n".join(r[0] for r in conn.execute("SELECT text FROM chunks WHERE doc_id=? ORDER BY idx", (doc_id,)))
+
+
+def public_fingerprints() -> np.ndarray:
+    """守らない文書（公開のニュース・論文・公報・一般の資料）の指紋の集合（ソート済み・重複なし）。build_index が差し引く。
+    1 文書ずつ読んで指紋だけ持つ（本文を溜めない）。"""
+    from app.knowledge import store
+
+    parts: list[np.ndarray] = []
+    for shard in store.SHARDS:
+        try:
+            if not store.shard_path(shard).exists():
+                continue
+            conn = store.connect(shard)
+        except Exception:  # noqa: BLE001
+            logger.exception("公開の指紋: %s を開けません", shard)
+            continue
+        try:
+            for row in conn.execute("SELECT id, sensitivity, ai_use FROM documents").fetchall():
+                if _protected(dict(row), shard):
+                    continue
+                fp = fingerprint(_doc_text(conn, row["id"]))
+                if len(fp):
+                    parts.append(np.unique(fp))
+        finally:
+            conn.close()
+    return np.unique(np.concatenate(parts)) if parts else np.empty(0, dtype=np.uint64)
 
 
 def _knowledge_items() -> list[tuple[str, str]]:
@@ -240,11 +276,15 @@ _building = threading.Event()
 
 
 def _watch_token() -> tuple:
-    """守るデータの DB の更新時刻（本体と WAL）。1 要求あたり stat 数回。"""
+    """守るデータの DB の更新時刻（本体と WAL）。1 要求あたり stat 数回。
+    news の分野は公開の記事だけ（守るデータを含まない）で数分おきに更新されるので見ない（差し引く公開の指紋が少し古くても
+    守りは緩まない。作り直しで CPU を使い続けないため）。"""
     from app.knowledge import store
 
     out = []
     for shard in store.SHARDS:
+        if shard == "news":
+            continue
         try:
             base = str(store.shard_path(shard))
         except Exception:  # noqa: BLE001
@@ -258,12 +298,23 @@ def _watch_token() -> tuple:
     return tuple(out)
 
 
+_seq = 0          # 作り直しを始めた順番
+_applied = 0      # 今の _index を作った作り直しの順番
+
+
 def rebuild() -> Index:
-    global _index, _token
-    token = _watch_token()
-    idx = build_index(collect())
+    """守るデータの指紋を作り直す。後から始めた作り直しの結果だけを採る（裏の作り直しが、後から始めた作り直しの結果を
+    古い状態で上書きしないように。2026-11-29 Claude が試験の競り合いから見つけた）。"""
+    global _index, _token, _seq, _applied
     with _lock:
-        _index, _token = idx, token
+        _seq += 1
+        mine = _seq
+    token = _watch_token()
+    idx = build_index(collect(), public_fingerprints())
+    with _lock:
+        if mine < _applied:
+            return _index if _index is not None else idx
+        _index, _token, _applied = idx, token, mine
     logger.info("守るデータの指紋を作りました: 文書 %d 件・指紋 %d 個・%.1f MB・%.2f 秒", len(idx.refs), len(idx.hashes),
                 idx.nbytes / 1e6, idx.seconds)
     return idx
@@ -287,9 +338,10 @@ def _rebuild_bg() -> None:
 
 def reset() -> None:
     """試験用: 覚えた指紋を捨てる。"""
-    global _index, _token
+    global _index, _token, _applied
     with _lock:
         _index, _token = None, None
+        _applied = _seq + 1   # 捨てる前に始まった作り直しの結果は採らない
 
 
 def stats() -> dict:
@@ -332,18 +384,30 @@ async def ensure_ready() -> Index | None:
         try:
             return await asyncio.to_thread(rebuild)
         except Exception:  # noqa: BLE001
-            logger.exception("守るデータの指紋を作れません（この要求は指紋の検査なしで通します）")
-            return None
+            # 守るデータは「絶対に外へ出さない」（利用者 2026-11-29）。照合できないときは通さない側に倒す（fail-closed）
+            logger.exception("守るデータの指紋を作れません（クラウドの LLM への要求を止めます）")
+            raise IndexUnavailable() from None
     if _watch_token() != _token:
         _rebuild_bg()
     return _index
 
 
+class IndexUnavailable(RuntimeError):
+    """守るデータの指紋の索引を作れない（照合できない）。"""
+
+
 async def refuse_protected_content(request, payload: dict) -> None:
-    """クラウド行きの要求の本文が守るデータと一致したら 403。本文は記録しない（一致の数と文書の数だけ）。"""
+    """クラウド行きの要求の本文が守るデータと一致したら 403。本文は記録しない（一致の数と文書の数だけ）。
+    索引を作れない（照合できない）ときは 503 で止める（fail-closed）。"""
     from fastapi import HTTPException
 
-    index = await ensure_ready()
+    try:
+        index = await ensure_ready()
+    except IndexUnavailable:
+        _audit_log.warning("audit action=gateway.protected_content_unchecked caller=%s model=%s result=denied",
+                           request.headers.get("x-control-deck-client", "")[:32], str(payload.get("model") or "")[:120])
+        raise HTTPException(status_code=503, detail="守るデータとの照合の準備ができないため、外部の AI へは送れません"
+                            "（診断の画面で知識の DB を確かめてください）") from None
     matched, docs = inspect(payload, index)
     if matched:
         _audit_log.warning("audit action=gateway.protected_content_blocked caller=%s model=%s matches=%d docs=%d result=denied",
