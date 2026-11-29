@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 312 ファイル、3348 テスト（目的の未記入 93 ファイル）
+- backend: 313 ファイル、3354 テスト（目的の未記入 93 ファイル）
 - E2E: 165 spec、395 テスト
 
 ## backend（backend/tests）
@@ -1564,6 +1564,17 @@
 - `test_workspace_progress_states_todo_and_server_from_latest_message` — 目的: Project Lab の「作業場」タブの進み具合（作業中・質問待ち・完了・止まった・ToDo の n/m・最後に動いた時刻）が、
 - `test_workspace_progress_flags_interrupted_turns` — 目的: 進み具合が「中断（interrupted）」と「失敗（failed）」を区別して返す（会話の一覧の「中断」の印の根拠）。
 - `test_workspace_progress_with_no_workspaces` — 目的: 作業場が 1 つも無いとき、進み具合の API は落ちずに空で返る。
+
+### backend/tests/test_devdata.py
+
+目的: 開発用の見本データ（app/devdata）。 目的: 本物の守るデータ（案件・アイデア・規格）を開発の環境へ入れず、架空の見本で特許・規格の機能を中身の入った状態で 動かせること。見本は決定的で、本番の data には入らず、本物の置き場を開かず、規格は本物と同じ入口（intake）を通ること。 根拠: 2026-11-29 利用者「秘密データがあると Claude や Codex が特許・規格の UI・コードを改善できない。ユーザーには全く負担がない状況に」。 自動投入は検証用インスタンス（CONTROL_DECK_ISOLATED=1）の起動時だけ。試験は空の data_dir を持つ子プロセスで確かめる（共有の試験用 data を汚さない）。
+
+- `test_auto_seed_fills_an_empty_isolated_instance_with_fictional_data`
+- `test_seed_is_deterministic_and_idempotent`
+- `test_nothing_is_seeded_unless_isolated`
+- `test_production_data_dir_is_refused` — 本番の data（リポジトリの隣の data・設定の既定）を指すときは、検証用の旗があっても何もしない・手動でも拒む。
+- `test_generator_opens_no_path_outside_its_own_data_dir` — 見本の生成が開くファイル・DB は、今の data_dir（と DB・Python 自身・設定）だけ。本番の data は開かない。
+- `test_conversations_include_a_locked_one_owned_by_the_user`
 
 ### backend/tests/test_devices_usb.py
 
