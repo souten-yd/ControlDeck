@@ -1,5 +1,6 @@
-# Python
+# Python（ディレクトリの .venv と、worktree の symlink .venv（ルートのみ）を無視する）
 .venv/
+/.venv
 venv/
 .controldeck/
 __pycache__/

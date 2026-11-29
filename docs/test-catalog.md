@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 295 ファイル、3108 テスト（目的の未記入 93 ファイル）
+- backend: 296 ファイル、3135 テスト（目的の未記入 93 ファイル）
 - E2E: 161 spec、391 テスト
 
 ## backend（backend/tests）
@@ -2070,6 +2070,38 @@
 - `test_read_page_uses_the_browser_for_js_pages`
 - `test_robots_rules_longest_match_wildcards_and_failures`
 - `test_robots_5xx_means_not_allowed_and_4xx_means_allowed`
+
+### backend/tests/test_knowledge_bulk.py
+
+目的: ナレッジの一括取り込み（NDJSON/CSV）と書き出し。 目的: - 大量の文献を 1 行 1 文書で取り込めること。壊れた行・登録済みの識別子・同じ本文は止めずに飛ばし、 行番号と理由を残すこと（最大 200 件・超えたら truncated）。取り込みは既存の ingest_text を通し、 ext_id と sha256 を本文から決めること。登録済みの識別子と本文の sha256 は load_existing の SQL 2 本 （識別子の判定はそのうち 1 本）で読み、埋め込みの前で重複を飛ばすこと。 - 予期しない行の失敗もジョブを止めず、内部の詳細を利用者へ出さないこと。CSV のフィールド上限を 読み終えたら元へ戻し、ほかの処理に副作用を残さないこと。 - 書き出しは 200 件ずつ読み（全件をメモリに載せない）、本文は保存した全文・書誌は識別子を返すこと。 - CSV は表計算ソフトで数式が動かないよう無害化し、取り込むと元の文字列・meta へ戻ること（往復で変わらない）。 - API は 413（上限超過）・404（無いコレクション）・422（不正な形式）を返し、Job の最後に一時ファイルを消すこと。 - 行数 20 万行・1 行 400 万文字の上限を守り、超えた行は行番号つきで飛ばすこと。title は必須で、 書き出しでは空の title に本文の先頭行を充てること。進み具合に内訳を入れ、更新は最大 200 回であること。 - published_at は文書の表に列が無いので meta へ入れ、meta に既に値があればそちらを優先すること。 - 往復: NDJSON と CSV のどちらも、識別子・meta・機密区分・ai_use を変えた 3 文書が別コレクションへ同じ値で移ること。 - 冪等: 同じファイルを 2 回取り込んでも増えず、識別子だけ同じで本文が違う行も重複として飛ばされること。 - 壊れた行は種類ごとに（JSON でない・title 無し・text 無し・本文が長すぎ・行が長すぎ）行番号と理由を残し、 正常な行は取り込めること。上限（MAX_LINES）超過は import_file も API も 413/BulkError で断つこと。 - CSV の式の無害化は = + - @ タブ CR 始まりと ' 始まりのすべてで先頭に ' が付き、取り込むと元へ戻ること。 - 権限: 取り込みは workflows.edit、書き出しは workflows.run。run だけの利用者（operator）は書き出し 200・ 取り込み 403、run も edit も無い利用者（viewer）は両方 403 であること。機密区分・ai_use を書かない行は コレクションの既定（ai_use は allowed）を使うこと。取り込み・書き出しは監査（knowledge.bulk_import / knowledge.bulk_export）に残ること。 - CLI: knowledge-import の既定は計画の表示だけで文書を増やさず、--apply で取り込むこと。計画は bulk.import_file(dry_run=True) と同じ判定で数え、壊れた行の例は最初の 5 件に切ること。同じ本文の再投入では 埋め込みを呼ばないこと。knowledge-export は 1 文書ずつファイルへ書き、既存ファイルは --force が無ければ 上書きしないこと（エラーは stderr と終了コード 1）。--help は利用者が打たない subcommand 名を出さず、 自分のコマンド名と COLLECTION PATH を出すこと。書き出しは .part へ書いてから os.replace し、途中失敗で 元のファイルを壊さず .part も残さないこと。既存の .part は利用者のファイルの可能性があるので消さず断ること。 - レビュー指摘の回帰（2026-11-29 タスク #7、タスク #9 で修正）: 書き出しの Content-Disposition を ASCII の filename と RFC 5987 の filename* に分け、監査に機密区分を入れること（日本語名・引用符・改行はヘッダの 組み立て関数を直接呼んで確かめ、API は英数名で確認する）。U+2028 などを本文に含む NDJSON の 1 行が割れないこと。既知の欄名だけの CSV 見出し（text 列なし）はファイルごと断り、API は Job を 作らず 422 にすること。見出しなしの CSV は今までどおり既定の並びで読むこと。24 時間より古い一時ファイルが 次の取り込みの前に消えること。重複の内訳（duplicates_by）が識別子と本文で分かれること。 根拠: docs/PLAN-knowledge-platform.md §10.3 R3-6「一括取り込み（NDJSON/CSV）・書き出し」（ResearchDataHub の 一括取り込みを統合する）。2026-11-29 Nexarch タスク #2（基本・上限・必須項目・進み具合）を、同日タスク #3で 往復・冪等・壊れた行の理由・権限・機密区分・監査まで広げた。同日タスク #7 でレビューの指摘（日本語名の 500・ 行分割・CSV 見出し・監査・残骸・重複の内訳）をこのファイルへ足した。同じ観点の既存の試験は ./deck.sh test-catalog で 確かめ、新規ファイルは作らずこのファイルを広げた（上限の import_file と 413・CSV の無害化・API の監査は 既存の試験を拡張し、重複する試験は足していない）。埋め込みは既存の _no_embed で置き換え、実データは使わない。
+
+- `test_ndjson_import_skips_bad_rows_and_records_sha256`
+- `test_duplicate_identifiers_and_unchanged_text_are_skipped_with_one_sql`
+- `test_csv_export_is_safe_and_import_restores_the_text`
+- `test_csv_import_accepts_long_text_and_keeps_going_after_a_bad_row`
+- `test_unexpected_row_error_is_skipped_without_leaking_details`
+- `test_csv_field_size_limit_is_restored`
+- `test_export_reads_in_batches_and_returns_biblio`
+- `test_limits_reject_too_many_lines_and_too_long_rows`
+- `test_title_is_required_and_export_fills_title_from_first_line`
+- `test_progress_has_breakdown_and_is_capped`
+- `test_published_at_is_kept_in_meta`
+- `test_import_and_export_api`
+- `test_roundtrip_preserves_all_fields_in_ndjson_and_csv` — NDJSON と CSV の往復で、書誌・本文・機密区分・ai_use・識別子・meta が変わらないことを守る。
+- `test_import_twice_and_same_identifier_other_text_are_duplicates` — 同じファイルの再投入と、識別子だけ同じ行が増えないことを守る（冪等）。
+- `test_bad_rows_record_line_and_reason_and_keep_going` — 壊れた行の種類ごとに行番号と理由を残し、正常な行は飛ばさないことを守る。
+- `test_bulk_api_permissions_separate_view_and_edit` — 取り込みは workflows.edit、書き出しは workflows.run 要ることを守る（test_knowledge_essence と同じ作り）。
+- `test_sensitivity_and_ai_use_defaults_come_from_collection` — 行に書かない機密区分・ai_use はコレクションの既定／allowed になることを守る。
+- `test_bulk_cli_plan_apply_and_export` — CLI が計画表示では何も変えず、--apply で取り込み、書き出しと上書き拒否を守ることを確かめる。
+- `test_bulk_cli_reimport_skips_embedding` — 2 回目の --apply は本文ハッシュで飛ばし、埋め込みを呼ばないことを守る（重い処理の削減）。
+- `test_bulk_cli_help_shows_own_command` — --help に利用者が打たない subcommand 名を出さず、自分のコマンド名と引数を出すことを守る。
+- `test_bulk_cli_export_failure_keeps_original_and_removes_part` — 書き出しの途中失敗で元のファイルが壊れず .part も残らないことを守る。
+- `test_bulk_cli_export_refuses_to_overwrite_an_existing_part_file` — 固定名の .part に利用者のファイルがあっても消さないことを守る。
+- `test_export_japanese_collection_name_uses_rfc5987` — 書き出しの Content-Disposition を守る（タスク #7、タスク #9 で修正）。
+- `test_ndjson_unicode_line_separators_do_not_split_a_row` — splitlines() が切る U+2028/U+0085 を含んでも NDJSON の 1 行が壊れないことを守る（タスク #7）。
+- `test_csv_header_without_text_column_is_rejected` — 既知の欄名だけの見出しを静かに別の欄へ入れず、API は Job を作らず 422 にすることを守る（タスク #7）。
+- `test_old_import_files_are_cleaned_before_upload` — プロセス再起動で残った古い一時ファイルが次の取り込み前に消えることを守る（タスク #7）。
+- `test_duplicates_by_separates_identifier_and_text` — 重複の合計と内訳（識別子／本文）が分かれることを守る（タスク #7）。
 
 ### backend/tests/test_knowledge_documents.py
 

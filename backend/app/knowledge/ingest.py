@@ -237,9 +237,10 @@ async def ingest_classification(collection: str, text: str, *, source: str = "")
                                    title=source or "分類コード表", body=text, model=model, identifiers=[])
 
 
-async def ingest_text(collection: str, text: str, *, title: str = "", source: str = "", clauses: bool = False,
-                      sensitivity: str | None = None, ai_use: str = "allowed", store_fulltext: bool = True,
-                      meta: dict | None = None, ext_id: str | None = None, identifiers: list | None = None) -> dict:
+async def ingest_text(collection: str, text: str, *, title: str = "", source: str = "", url: str = "",
+                      clauses: bool = False, sensitivity: str | None = None, ai_use: str = "allowed",
+                      store_fulltext: bool = True, meta: dict | None = None, ext_id: str | None = None,
+                      identifiers: list | None = None, sha256: str = "") -> dict:
     if store_fulltext:
         chunks = clause_chunks(text) if clauses else paragraph_chunks(text)
     else:
@@ -248,6 +249,6 @@ async def ingest_text(collection: str, text: str, *, title: str = "", source: st
     if ai_use in ("local_only", "allowed") and store_fulltext:
         model, _ = await _embed(chunks, collection)
     return await asyncio.to_thread(
-        store.add_document, collection, chunks, source=source or title, title=title, ext_id=ext_id,
-        body=text if store_fulltext else None, sensitivity=sensitivity, meta=meta, model=model, ai_use=ai_use,
-        identifiers=identifiers)
+        store.add_document, collection, chunks, source=source or title, title=title, url=url, ext_id=ext_id,
+        sha256=sha256, body=text if store_fulltext else None, sensitivity=sensitivity, meta=meta, model=model,
+        ai_use=ai_use, identifiers=identifiers)
