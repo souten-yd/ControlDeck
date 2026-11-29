@@ -4,7 +4,7 @@
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
 - backend: 292 ファイル、3079 テスト（目的の未記入 93 ファイル）
-- E2E: 159 spec、381 テスト
+- E2E: 160 spec、387 テスト
 
 ## backend（backend/tests）
 
@@ -5203,6 +5203,17 @@
 - 取得ジョブ: 停止済みのジョブも取り消せる（確認ダイアログ・320px）
 - ファイル登録の FilePicker: ルートは /data1tb と /data2tb だけ
 - 画面写真: ${width}px ${scheme} エキスパート${expert ?
+
+### frontend/e2e/models-settings-ux.spec.ts
+
+目的: Models と Settings の作り直し（情報の並び・普段とエキスパートの分け方・重複の解消）の受け入れ E2E。 目的: - Settings のカテゴリが 3 つのまとまり（自分と端末／AI／この PC の管理）で並び、まとめる前の URL （/settings/experience・/settings/hardware・/settings/memory）がまとめた先の該当する所を開くこと。 - エキスパートの切り替えが Settings と Models の両方にあり、1 つの値であること。切のときは細かい設定 （監査ログ・VRAM マージン・Deep Research の上限など）を出さず、隠していることを 1 行で知らせ、その場で開けること。 - Models の「LLM 共通設定」が、普段は 3 枠（既定のランタイム・起動と停止・GPU の譲り方）だけで、 AI アシスタントの設定（名前・会話の自動圧縮・Deep Research）は Settings →「AI アシスタント」の 1 か所にあり、 共通設定からはそこへ案内すること。保存は、それぞれの画面が持つ項目だけを送ること（互いに古い値で上書きしない）。 - 320px ではみ出さず、選んでいるカテゴリの札が見えること。写しを 320/1280px・ライト/ダーク・エキスパート切/入で残すこと。 根拠: 2026-11-29 利用者「Models と Settings の全項目の重複や見やすさを確認して、見やすい UI/UX と使いやすさを追求して、 大きく改修して」。決まりは AGENTS.md「UI ルール」（不要な表示は隠しエキスパートで開く・要対応の印は常に出す）。 棚卸しと対応表は docs/research-models-settings-ux-20261129.md。 API は page.route で差し替え（support/modelsMock）、外部へは何も取りに行かない。 */
+
+- Settings: カテゴリは 3 つのまとまりで並び、まとめる前の URL はまとめた先を開く（1280px）
+- Settings: 320px ではみ出さず、後ろの方のカテゴリを直接開いても選んでいる札が見える
+- エキスパート: 切では細かい設定を隠して 1 行で知らせ、その場で開ける。値は Settings と Models で同じ
+- Models: LLM 共通設定は普段 3 枠だけ。AI アシスタントの設定は Settings の 1 か所にあり、保存は互いの項目を送らない
+- Models: Ollama につながらないときは知らせが 1 つで、そこから既定のランタイムを選べる
+- 写し: Models と Settings（${width}px・${theme}・エキスパート${expert ?
 
 ### frontend/e2e/models-swap-queue.spec.ts
 
