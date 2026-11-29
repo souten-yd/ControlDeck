@@ -9,7 +9,7 @@
 
 ## 検証の結果（`./deck.sh route-verify`）
 
-- 検査 654 件: 合格 651・既知の不合格 3・新しい不合格 0
+- 検査 655 件: 合格 652・既知の不合格 3・新しい不合格 0
 - 守りなしのルート: `notify-media`, `notify-news`, `notify-alert`
 
 | 検査 | 合格 | 既知の不合格 | 新しい不合格 |
@@ -21,7 +21,7 @@
 | `guard` | 280 | 2 | 0 |
 | `mcp_tool_exists` | 21 | 0 | 0 |
 | `notify_kind_exists` | 23 | 0 | 0 |
-| `owner_exists` | 288 | 0 | 0 |
+| `owner_exists` | 289 | 0 | 0 |
 
 既知の不合格（`route_verify.KNOWN_GAPS`。直ったら消す）:
 
