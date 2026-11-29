@@ -200,7 +200,7 @@ def test_opencode_todo_check_counts_a_copied_answer_once_and_ignores_old_ones():
         return json.dumps({"todos": [{"status": "in_progress", "updated_at": now - 100}],
                            "tools": [{"started_at": now + i} for i in range(25)]})
 
-    recent = datetime.now(timezone.utc) - timedelta(hours=2)
+    recent = datetime.now(timezone.utc) + timedelta(minutes=1)      # 全体実行で他の試験の行より新しくする（直近 50 件に入れる）
     old = datetime.now(timezone.utc) - timedelta(days=5)
     db = SessionLocal()
     try:
