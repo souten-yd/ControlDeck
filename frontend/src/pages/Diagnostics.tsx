@@ -4,7 +4,8 @@ import { useEffect, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "../api/client";
 import { PageHeader } from "../components/PageHeader";
-import { SegmentedTabs, Skeleton } from "../components/ui";
+import { IconButton, SegmentedTabs, Skeleton } from "../components/ui";
+import { IconBranch, IconCopy, IconDownload, IconRestart } from "../components/icons";
 import { useToasts } from "../stores";
 import { writeClipboard } from "../lib/clipboard";
 import { LoadHistory } from "../features/diagnostics/LoadHistory";
@@ -140,26 +141,25 @@ export default function DiagnosticsPage() {
       <div className="flex flex-wrap items-center gap-2">
         <SegmentedTabs value={hours} onChange={(value) => setHours(value as "6" | "24" | "72")}
           tabs={[["6", "6時間"], ["24", "24時間"], ["72", "3日"]] as const} />
-        <button type="button" onClick={() => void refetch()} disabled={isFetching}
-          className="min-h-11 rounded-xl px-3 text-sm text-zinc-600 hover:bg-zinc-100 disabled:opacity-50 dark:text-zinc-300 dark:hover:bg-zinc-800">
-          {isFetching ? "更新中…" : "更新"}
-        </button>
         <ExpertSwitch />
-        <Link to="/route-map" className="min-h-11 content-center rounded-xl px-3 text-sm text-zinc-600 hover:bg-zinc-100 dark:text-zinc-300 dark:hover:bg-zinc-800">ルートマップ</Link>
-        <div className="ml-auto flex flex-wrap gap-2">
-          <button type="button" onClick={() => void copyReport()} disabled={busy !== ""}
-            className="min-h-11 rounded-xl bg-accent-600 px-4 text-sm font-semibold text-white hover:bg-accent-700 disabled:opacity-50">
-            {busy === "report" ? "作成中…" : "AI 用レポートをコピー"}
-          </button>
-          <button type="button" onClick={() => void downloadReport()} disabled={busy !== ""}
-            className="min-h-11 rounded-xl border border-zinc-300 px-4 text-sm font-medium hover:bg-zinc-50 disabled:opacity-50 dark:border-zinc-700 dark:hover:bg-zinc-800">
-            ダウンロード
-          </button>
+        {/* 2026-11-30 利用者「診断のボタンが大きい。アイコンにしてミニマル表示できないか」→ 操作はアイコンのボタンに（説明は title・aria-label） */}
+        <div className="ml-auto flex items-center gap-1.5">
+          <IconButton label={isFetching ? "更新中…" : "更新"} variant="ghost" onClick={() => void refetch()} disabled={isFetching}>
+            <IconRestart className={isFetching ? "animate-spin" : ""} />
+          </IconButton>
+          <Link to="/route-map" aria-label="ルートマップ" title="ルートマップ"
+            className="inline-flex size-11 items-center justify-center rounded-xl text-zinc-500 hover:bg-zinc-100 hover:text-zinc-800 dark:text-zinc-400 dark:hover:bg-zinc-800 dark:hover:text-zinc-100">
+            <IconBranch />
+          </Link>
+          <IconButton label="ダウンロード（鍵・トークン・メールアドレスは伏せてあります）" onClick={() => void downloadReport()} disabled={busy !== ""}>
+            <IconDownload />
+          </IconButton>
+          <IconButton label={busy === "report" ? "作成中…" : "AI 用レポートをコピー（鍵・トークン・メールアドレスは伏せてあります。AI アシスタントは道具 control_deck.diagnostics で同じ内容を読めます）"}
+            variant="primary" onClick={() => void copyReport()} disabled={busy !== ""}>
+            <IconCopy />
+          </IconButton>
         </div>
       </div>
-      <p className="text-[11px] text-zinc-500">
-        レポートは鍵・トークン・メールアドレスを伏せてあります。AI アシスタント（OpenCode）は道具 <code className="break-all">control_deck.diagnostics</code> で同じ内容を直接読めます。
-      </p>
 
       {error && !data && (
         <p role="alert" className="rounded-xl bg-red-50 p-3 text-sm text-red-700 dark:bg-red-500/10 dark:text-red-400">
