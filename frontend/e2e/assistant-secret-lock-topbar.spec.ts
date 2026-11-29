@@ -3,7 +3,7 @@
  * 新しい会話で押す→ロックのシート→ロックして始めるで閉じた鍵・入力欄の 🔒・送ると confidential:true で作られる／
  * 既存の会話で押すと同じシートが開き、この会話をロックで API が呼ばれ閉じた鍵／やめるは何も変えない／
  * ロックの入口はシート 1 つ（2026-11-29 利用者「不用意に会話のロックを防ぐ」「道は関所に集める」。以前の確認ダイアログは無くした。
- * シートの中身・金庫の会話は assistant-research-scope.spec.ts）／閉じた鍵は説明だけで解除の操作が出ない／320px で上の行の要素が重ならずはみ出さない（ライト・ダーク）。
+ * シートの中身・金庫の会話は assistant-lock-sheet.spec.ts）／閉じた鍵は説明だけで解除の操作が出ない／320px で上の行の要素が重ならずはみ出さない（ライト・ダーク）。
  * 根拠: 2026-11-21 利用者「Web 検索などの通信ロックは重要なので、分かりやすいところに置きたい。右上の『auto』の右側に、鍵が開いているマークを」。
  * 撮影: E2E_SHOT_DIR（無ければ playwright の出力先）。
  */
@@ -55,15 +55,15 @@ for (const [label, width, height] of [["pc-1280", 1280, 800], ["mobile-320", 320
       await checkBar();
       await shot("1-open");
       await openLock.click();
-      const dialog = page.getByRole("dialog", { name: "ロックして全範囲で調べる" });
+      const dialog = page.getByRole("dialog", { name: "この会話に鍵をかける" });
       await expect(dialog).toContainText("解除できません");
       await expect(page.getByRole("alertdialog")).toHaveCount(0);
       await shot("2-confirm");
-      await dialog.locator("[data-scope-cancel]").click();
+      await dialog.locator("[data-lock-cancel]").click();
       await expect(openLock).toBeVisible();
       await expect(pill).toHaveCount(0);
       await openLock.click();
-      await dialog.locator('[data-scope-choice="lock"]').click();
+      await dialog.locator('[data-lock-choice="lock"]').click();
       await expect(closedLock).toBeVisible();
       await expect(pill).toBeVisible();
       await checkBar();
@@ -97,7 +97,7 @@ for (const [label, width, height] of [["pc-1280", 1280, 800], ["mobile-320", 320
       await expect(openLock).toBeVisible();
       const called = page.waitForRequest((r) => r.method() === "POST" && r.url().endsWith(`/chat/conversations/${id}/confidential`));
       await openLock.click();
-      await dialog.locator('[data-scope-choice="lock"]').click();
+      await dialog.locator('[data-lock-choice="lock"]').click();
       await called;
       await expect(closedLock).toBeVisible();
       await expect(pill).toBeVisible();

@@ -12,7 +12,7 @@ import { CodeDoneCard, OpenCodeChanges } from "./OpenCodeChanges";
 import { MessageMedia } from "./WorkspaceMedia";
 import { MessageActions, MessageEditor, type MessageAction } from "./MessageActions";
 import { MemoryUsed } from "./MemoryUsed";
-import { AutoLockNotice, HiddenProtectedNotice, OfflineAnswerNotice } from "./ResearchScope";
+import { AutoLockNotice, HiddenProtectedNotice, OfflineAnswerNotice } from "./ConversationLock";
 import { OpenCodeActivity, CODE_STEPS_CARD, ToolRow } from "./OpenCodeActivity";
 import { MODES, type GenData, type GenStats, type Msg, type Quality } from "./chatState";
 

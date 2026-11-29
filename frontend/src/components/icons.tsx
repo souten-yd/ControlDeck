@@ -110,13 +110,6 @@ export const IconUsb = (p: SVGProps<SVGSVGElement>) => (
     <circle cx="17" cy="7" r="1.3" />
   </Icon>
 );
-/** 公開範囲（外へ出てよい範囲。調べる範囲の切り替え） */
-export const IconGlobe = (p: SVGProps<SVGSVGElement>) => (
-  <Icon {...p}>
-    <circle cx="12" cy="12" r="9" />
-    <path d="M3 12h18M12 3c2.6 2.6 3.8 5.6 3.8 9s-1.2 6.4-3.8 9c-2.6-2.6-3.8-5.6-3.8-9S9.4 5.6 12 3z" />
-  </Icon>
-);
 export const IconLock = (p: SVGProps<SVGSVGElement>) => (
   <Icon {...p}>
     <rect x="5" y="11" width="14" height="9" rx="2" />

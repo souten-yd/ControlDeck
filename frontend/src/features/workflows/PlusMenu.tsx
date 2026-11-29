@@ -32,7 +32,7 @@
  * 横の「USB」の札は無くした（二重になるため）。渡している間は＋に小さな印を付ける。 */
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { IconChat, IconClipboardList, IconFastForward, IconGlobe, IconHammer, IconLock, IconPaperclip, IconPause, IconPlay, IconPlus, IconSearch, IconSettings, IconSparkle, IconTerminal, IconUsb } from "../../components/icons";
+import { IconChat, IconClipboardList, IconFastForward, IconHammer, IconPaperclip, IconPause, IconPlay, IconPlus, IconSearch, IconSettings, IconSparkle, IconTerminal, IconUsb } from "../../components/icons";
 import { AUTO_MODE_OPTION, type ModeOption } from "./ModeChip";
 import { PERMISSION_MODES, type PermissionMode } from "./OpenCodeActivity";
 import type { UsbControl } from "./ProjectUsb";
@@ -235,12 +235,8 @@ function UsbRow({ usb, onOpen }: { usb: UsbControl; onOpen: () => void }) {
   );
 }
 
-/** 調べる範囲（公開範囲／全範囲）。locked はロックした会話（全範囲のまま変えられない）。全範囲は確認のシートを開くだけで、ここでは切り替えない */
-export interface PlusScope { locked: boolean; onFull: () => void }
-const SCOPE_NOTE = { public: "守るデータを除く・外部の AI も可", full: "守るデータも・ローカル LLM だけ" };
-
 export function PlusMenu({
-  disabled, onAttach, attachDisabled, mode, modeOptions, detectedLabel, routing, onModeChange, permission, agent, actions = [], toggles = [], devTarget = null, usb = null, scope = null,
+  disabled, onAttach, attachDisabled, mode, modeOptions, detectedLabel, routing, onModeChange, permission, agent, actions = [], toggles = [], devTarget = null, usb = null,
 }: {
   disabled?: boolean;
   onAttach: () => void;
@@ -263,8 +259,6 @@ export function PlusMenu({
   devTarget?: DevTargetState | null;
   /** OpenCode のプロジェクトへ USB 機器を渡す（管理者で、機器がつながっているときだけ） */
   usb?: UsbControl | null;
-  /** 調べる範囲の切り替え（2026-11-29 利用者「制限範囲か全範囲を選べ、不用意に会話のロックを防ぐ」） */
-  scope?: PlusScope | null;
 }) {
   const [open, setOpen] = useState(false);
   const [detail, setDetail] = useState(false);
@@ -446,36 +440,6 @@ export function PlusMenu({
               })}
             </div>
           </div>
-
-          {scope && (
-            // 機能のセグメントと同じ形の 2 択。全範囲はロックを伴うので、押しても切り替えず確認のシートを開く。
-            // ロックした会話は全範囲のまま（公開範囲へは戻せないので押せない）
-            <div role="group" aria-label="調べる範囲" data-plus-scope={scope.locked ? "full" : "public"} className="pt-1">
-              <p aria-hidden className={HEADING}>
-                <span className="shrink-0">調べる範囲</span>
-                <span className="min-w-0 flex-1 truncate text-right text-[10px] font-normal text-zinc-500 dark:text-zinc-500">
-                  {scope.locked ? SCOPE_NOTE.full : SCOPE_NOTE.public}
-                </span>
-              </p>
-              <div className={`${SEGMENTS} !grid-cols-2`}>
-                <button type="button" role="menuitemradio" aria-checked={!scope.locked} data-plus-item data-scope-option="public"
-                  disabled={scope.locked} aria-label={`公開範囲: ${SCOPE_NOTE.public}${scope.locked ? "（ロックした会話は戻せません）" : ""}`}
-                  title={scope.locked ? "ロックした会話は公開範囲へ戻せません" : "公開範囲: 守るデータ（自分のアイデア・案件・規格）は調べません。外部の AI も使えます"}
-                  onClick={() => close()} className={`${SEGMENT} ${scope.locked ? SEGMENT_OFF : SEGMENT_ON}`}>
-                  <IconGlobe aria-hidden className="shrink-0 text-[15px]" />
-                  <span className="max-w-full truncate text-[11px] font-medium leading-none">公開範囲</span>
-                </button>
-                <button type="button" role="menuitemradio" aria-checked={scope.locked} data-plus-item data-scope-option="full"
-                  aria-label={`全範囲: ${SCOPE_NOTE.full}${scope.locked ? "（ロック中。解除できません）" : "（会話のロックが要ります。押すと選び方を確かめます）"}`}
-                  title={scope.locked ? "全範囲: 守るデータも調べます。ローカル LLM だけ・外部の調査なし（解除できません）" : "全範囲: 守るデータも調べます。会話のロックが要るので、押すとロックの仕方を選べます"}
-                  onClick={() => { close(false); if (!scope.locked) scope.onFull(); }}
-                  className={`${SEGMENT} ${scope.locked ? `${SEGMENT_ON} !text-amber-700 dark:!text-amber-300` : SEGMENT_OFF}`}>
-                  <IconLock aria-hidden className="shrink-0 text-[15px]" />
-                  <span className="max-w-full truncate text-[11px] font-medium leading-none">全範囲</span>
-                </button>
-              </div>
-            </div>
-          )}
 
           {devTarget && <DevTargetSection state={devTarget} detail={detail} onDetail={setDetail} />}
           {(agent || permission || toggles.length > 0 || usb) && <div role="separator" className={SEPARATOR} />}

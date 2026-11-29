@@ -1,14 +1,13 @@
 /**
- * 目的: AI アシスタントの「調べる範囲」（公開範囲／全範囲）の切り替えを守る。
- * ＋のメニューに 2 択が出る（既定は公開範囲）／全範囲を押すとロックせずに確認のシートが開く／やめるは何も変えない／
- * 「金庫の会話」は fork に confidential:true を送り、元の会話の confidential API を呼ばずに分岐先へ移る／
- * 「この会話をロック」は confidential API を呼ぶ／金庫の会話の上に帯が出て「元の会話へ」で戻れる／
- * 公開範囲で外した守るデータの件数（meta の protected_hidden）の印が、最新の回答にだけ・件数が前より増えたときだけ 1 行で出て、
- * 同じシートを開く（ロックした会話では出ない。2026-11-29 利用者「ワーニング表示がしつこいので簡潔に」）／ロックした会話は全範囲のままで公開範囲へ戻せない／
- * 新しい会話は分岐の元が無いのでロックして始める 1 択／自動のロック（meta の auto_confidential）の知らせが会話の中に出る／
- * ロックした会話では回答ごとの「外部への調査は止めています」を出さない（帯が言う）／320px と 1280px・ライトとダークで横にはみ出さない。
- * 根拠: 2026-11-29 利用者「検索時には調査対象を制限範囲（流出を許容）か、全範囲（流出を防止）の選択ができ、
- * 不用意に会話のロックを防ぐ仕組みを作って」。
+ * 目的: AI アシスタントの「会話に鍵をかける」シート（鍵の入口の 1 つの関所）と、鍵まわりの小さな印を守る。
+ * 鍵のボタンを押してもその場では鍵をかけず、シートが開く（図が 2 つ・やめるは何も変えない）／
+ * 「金庫で続ける」は fork に confidential:true を送り、元の会話の confidential API を呼ばずに写しへ移る／金庫の上に帯が出て「元の会話へ」で戻れる／
+ * 「この会話に鍵をかける」は confidential API を呼ぶ（帯は出るが戻る先は無い）／新しい会話は写す元が無いので 1 択／
+ * 鍵のない会話で外した守る資料の件数（meta の protected_hidden）の印が、最新の回答にだけ・件数が前より増えたときだけ 1 行で出て、同じシートを開く／
+ * 自動で鍵がかかった回（meta の auto_confidential）の 1 行の札／鍵をかけた会話では回答ごとの「外部への調査は止めています」を出さない（帯が言う）／
+ * ＋のメニューに別の切り替えは無い／「全範囲」「公開範囲」の語を画面に出さない／320px と 1280px・ライトとダークで横にはみ出さない。
+ * 根拠: 2026-11-29 利用者「不用意に会話のロックを防ぐ仕組みを作って」「ワーニング表示がしつこいので簡潔に」
+ * 「保護機能（鍵マーク）が元からあるので、それを使えばよい。別に作る必要はない」。
  * API は page.route で差し替える（LLM を動かさない）。撮影: E2E_SHOT_DIR（無ければ playwright の出力先）。
  */
 import { expect, test } from "@playwright/test";
@@ -24,11 +23,11 @@ const QUIET = [...TALK, msg("u2", "user", "寿命の式は？"), msg("a2", "assi
 
 for (const [label, width, height] of [["pc-1280", 1280, 800], ["mobile-320", 320, 700]] as const) {
   for (const scheme of ["light", "dark"] as const) {
-    test(`research scope: toggle, sheet, vault, auto lock (${label}, ${scheme})`, async ({ page, context }, testInfo) => {
+    test(`lock sheet: vault, lock, hidden mark, auto lock (${label}, ${scheme})`, async ({ page, context }, testInfo) => {
       test.skip(!hasSession(), "ログイン情報がありません");
       const shot = async (name: string) => {
         const dir = process.env.E2E_SHOT_DIR || testInfo.outputDir;
-        await page.screenshot({ path: `${dir}/research-scope-${label}-${scheme}-${name}.png` });
+        await page.screenshot({ path: `${dir}/lock-sheet-${label}-${scheme}-${name}.png` });
       };
       const noOverflow = () => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth);
       await page.emulateMedia({ colorScheme: scheme });
@@ -66,120 +65,108 @@ for (const [label, width, height] of [["pc-1280", 1280, 800], ["mobile-320", 320
       await page.route(/\/api\/v1\/memory\/conversations\/cv[svaq]\/flags$/, (route) => route.fulfill({ json: { no_use: false, no_save: false } }));
 
       const shell = page.locator("[data-assistant-shell]");
-      const plus = shell.locator("[data-assistant-plus]");
-      const menu = page.getByRole("menu", { name: "添付・機能・権限" });
-      const scope = menu.locator("[data-plus-scope]");
-      const sheet = page.getByRole("dialog", { name: "ロックして全範囲で調べる" });
+      const openLock = shell.getByRole("button", { name: "この会話を秘密にする（通信のロック）" });
+      const sheet = page.getByRole("dialog", { name: "この会話に鍵をかける" });
       const pill = shell.locator('[data-composer-pill="secret"]');
+      const hidden = shell.locator("[data-protected-hidden]");
+      const noOldWords = async () => expect(await page.locator("body").innerText()).not.toMatch(/全範囲|公開範囲/);
       const open = async (id: string) => {
         await page.evaluate((v) => localStorage.setItem("cd-chat-conversation", v), id);
         await page.goto("/assistant");
         await expect(shell.locator("[data-assistant-message]").first()).toBeVisible();
       };
 
-      // (1) 既定は公開範囲。＋のメニューに 2 択が出て、鍵の印は無い
+      // (1) 鍵のない会話: 帯も鍵の印も無い。外した資料の印は最新の回答にだけ 1 行。リンクは鍵のシートを開く
       await open("cvs");
       await expect(pill).toHaveCount(0);
       await expect(shell.locator("[data-locked-strip]")).toHaveCount(0);
-      // 公開範囲で外した資料の案内（件数だけ）。「全範囲で調べる」は同じシートを開く
-      const hidden = shell.locator("[data-protected-hidden]");
-      await expect(hidden).toHaveCount(1);   // 古い回答（1 件）の分は出さない。最新の回答にだけ
+      await expect(hidden).toHaveCount(1);   // 古い回答（1 件）の分は出さない
       await expect(hidden).toContainText("守る資料 3 件を除外");
       expect((await hidden.boundingBox())!.height).toBeLessThanOrEqual(24);   // 1 行
       expect(await noOverflow()).toBe(true);
-      await shot("0-hidden-notice");
-      await hidden.getByRole("button", { name: /全範囲で/ }).click();
+      await noOldWords();
+      await shot("1-hidden-mark");
+      await hidden.getByRole("button", { name: "鍵をかけて調べる" }).click();
       await expect(sheet).toBeVisible();
-      await sheet.locator("[data-scope-cancel]").click();
+      await sheet.locator("[data-lock-cancel]").click();
       expect(calls).toEqual([]);
-      await plus.click();
-      await expect(scope).toHaveAttribute("data-plus-scope", "public");
-      await expect(scope.locator('[data-scope-option="public"]')).toHaveAttribute("aria-checked", "true");
-      const box = (await menu.boundingBox())!;
-      expect(box.x).toBeGreaterThanOrEqual(0);
-      expect(box.x + box.width).toBeLessThanOrEqual(width + 0.5);
-      await shot("1-menu-public");
+      // ＋のメニューに別の切り替えは無い（入口は鍵だけ）
+      await shell.locator("[data-assistant-plus]").click();
+      const menu = page.getByRole("menu", { name: "添付・機能・権限" });
+      await expect(menu).toBeVisible();
+      await expect(menu.getByText(/調べる範囲|全範囲|公開範囲/)).toHaveCount(0);
+      await page.keyboard.press("Escape");
 
-      // (2) 全範囲 → ロックせずに確認のシート。図が 2 つ・やめるは何も変えない
-      await scope.locator('[data-scope-option="full"]').click();
+      // (2) 鍵のボタン → その場では鍵をかけず、シート。図が 2 つ・やめるは何も変えない
+      await openLock.click();
       await expect(sheet).toBeVisible();
-      await expect(sheet.locator("[data-scope-diagram]")).toHaveCount(2);
-      await expect(sheet.locator('[data-scope-choice="lock"]')).toContainText("解除できません");
+      await expect(sheet.locator("[data-lock-diagram]")).toHaveCount(2);
+      await expect(sheet.locator('[data-lock-choice="lock"]')).toContainText("解除できません");
       expect(await noOverflow()).toBe(true);
       const sb = (await sheet.boundingBox())!;
       expect(sb.x + sb.width).toBeLessThanOrEqual(width + 0.5);
+      await noOldWords();
       await shot("2-sheet");
-      await sheet.locator("[data-scope-cancel]").click();
+      await sheet.locator("[data-lock-cancel]").click();
       await expect(sheet).toBeHidden();
       expect(calls).toEqual([]);
       await expect(pill).toHaveCount(0);
 
-      // (3) 金庫の会話: 分岐先だけロック。元の会話の confidential API は呼ばない。分岐先へ移る
-      await plus.click();
-      await scope.locator('[data-scope-option="full"]').click();
-      await sheet.locator('[data-scope-choice="vault"]').click();
+      // (3) 金庫で続ける: 写しにだけ鍵。元の会話の confidential API は呼ばない。写しへ移る
+      await openLock.click();
+      await sheet.locator('[data-lock-choice="vault"]').click();
       await expect(shell.locator("[data-assistant-title]")).toContainText("金庫: 軸受の予圧");
       expect(calls).toEqual(["fork"]);
       expect(forkBody).toMatchObject({ message_id: "a1", include: true, confidential: true });
       expect(await page.evaluate(() => localStorage.getItem("cd-chat-conversation"))).toBe("cvv");
       await expect(pill).toBeVisible();
       await expect(sheet).toBeHidden();
-      // 金庫の会話の帯。ロックした会話では、外した資料の案内は出ない
+      // 金庫の帯。鍵をかけた会話では、外した資料の印は出ない
       const strip = shell.locator('[data-locked-strip="vault"]');
-      await expect(strip).toContainText("金庫の会話（全範囲・ローカル LLM だけ）");
+      await expect(strip).toContainText("金庫（鍵つき・ローカル LLM だけ）");
       await expect(hidden).toHaveCount(0);
       const stb = (await strip.boundingBox())!;
       expect(stb.x + stb.width).toBeLessThanOrEqual(width + 0.5);
+      expect(stb.height).toBeLessThanOrEqual(46);   // 1 行
+      await noOldWords();
       await shot("3-vault");
-      // ロックした会話は全範囲のまま。公開範囲へは戻せない・シートも開かない
-      await plus.click();
-      await expect(scope).toHaveAttribute("data-plus-scope", "full");
-      await expect(scope.locator('[data-scope-option="public"]')).toBeDisabled();
-      await shot("4-menu-full");
-      await scope.locator('[data-scope-option="full"]').click();
-      await expect(sheet).toHaveCount(0);
-
-      // 帯の「元の会話へ」で、ロックしていない元の会話へ戻る
-      await page.keyboard.press("Escape");
+      // 帯の「元の会話へ」で、鍵のない元の会話へ戻る
       await strip.locator("[data-vault-back]").click();
       await expect(shell.locator("[data-locked-strip]")).toHaveCount(0);
       expect(await page.evaluate(() => localStorage.getItem("cd-chat-conversation"))).toBe("cvs");
       await expect(pill).toHaveCount(0);
 
-      // (4) この会話をロック: confidential API を呼び、同じ会話が全範囲になる（金庫ではないので「ロックした会話」の帯・戻る先なし）
+      // (4) この会話に鍵をかける: confidential API を呼ぶ。同じ会話のまま・帯は出るが戻る先は無い
       calls.length = 0;
-      await plus.click();
-      await scope.locator('[data-scope-option="full"]').click();
-      await sheet.locator('[data-scope-choice="lock"]').click();
+      await openLock.click();
+      await sheet.locator('[data-lock-choice="lock"]').click();
       await expect(pill).toBeVisible();
       expect(calls).toEqual(["confidential"]);
-      await expect(shell.locator('[data-locked-strip="locked"]')).toContainText("ロックした会話");
+      await expect(shell.locator('[data-locked-strip="locked"]')).toContainText("鍵つき（ローカル LLM だけ）");
       await expect(shell.locator("[data-vault-back]")).toHaveCount(0);
-      expect(await page.evaluate(() => localStorage.getItem("cd-chat-conversation"))).toBe("cvs");   // 同じ会話のまま
+      expect(await page.evaluate(() => localStorage.getItem("cd-chat-conversation"))).toBe("cvs");
 
-      // (5) 新しい会話: 分岐の元が無いので、ロックして始める 1 択
+      // (5) 新しい会話: 写す元が無いので 1 択
       await page.evaluate(() => localStorage.removeItem("cd-chat-conversation"));
       await page.goto("/assistant");
-      await plus.click();
-      await scope.locator('[data-scope-option="full"]').click();
-      await expect(sheet.locator('[data-scope-choice="vault"]')).toHaveCount(0);
-      await expect(sheet.locator('[data-scope-choice="lock"]')).toContainText("ロックして始める");
-      await shot("5-sheet-new");
-      await sheet.locator('[data-scope-choice="lock"]').click();
+      await openLock.click();
+      await expect(sheet.locator('[data-lock-choice="vault"]')).toHaveCount(0);
+      await expect(sheet.locator('[data-lock-choice="lock"]')).toContainText("解除できません");
+      await shot("4-sheet-new");
+      await sheet.locator('[data-lock-choice="lock"]').click();
       await expect(pill).toBeVisible();
 
-      // (6) 自動のロックの知らせ: なぜ・この後どうなるかが会話の中に出る
+      // (6) 自動で鍵がかかった回: 1 行の札（ローカル LLM だけ、は上の帯が言う）。回答ごとの「外部への調査は止めています」は出さない
       await open("cva");
       const notice = shell.locator("[data-auto-lock]");
-      await expect(notice).toContainText("自動でロック");
+      await expect(notice).toContainText("自動で鍵をかけました");
       expect(await notice.evaluate((e) => (e.lastElementChild as HTMLElement).scrollWidth <= (e.lastElementChild as HTMLElement).clientWidth)).toBe(true);   // 切れていない
-      expect((await notice.boundingBox())!.height).toBeLessThanOrEqual(28);   // 1 行（ローカル LLM だけ、は上の帯が言う）
-      await expect(shell.locator('[data-locked-strip="locked"]')).toContainText("ローカル");
-      const nb = (await notice.boundingBox())!;
-      expect(nb.x + nb.width).toBeLessThanOrEqual(width + 0.5);
+      expect((await notice.boundingBox())!.height).toBeLessThanOrEqual(28);
+      await expect(shell.locator('[data-locked-strip="locked"]')).toContainText("ローカル LLM だけ");
+      await expect(shell.locator("[data-secret-notice]")).toHaveCount(0);
       expect(await noOverflow()).toBe(true);
-      await expect(shell.locator("[data-secret-notice]")).toHaveCount(0);   // 帯がある会話では、回答ごとの「外部への調査は止めています」を繰り返さない
-      await shot("6-auto-lock");
+      await noOldWords();
+      await shot("5-auto-lock");
 
       // (7) 件数が前の回答より増えていなければ、印は出さない
       await open("cvq");

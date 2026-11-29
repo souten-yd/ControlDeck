@@ -110,9 +110,9 @@ export interface Msg {
   answeredBy?: string;
   /** オフライン調査（外部へ調査しない）で答えた。外部の検索・取得はしていない */
   confidentialAnswer?: boolean;
-  /** この回で会話が自動でロックされた（守るデータを読んだ）。サーバーの知らせの文 */
+  /** この回で会話に自動で鍵がかかった（守る資料を読んだ）。サーバーの知らせの文 */
   autoConfidential?: string;
-  /** 公開範囲なので外した守るデータの件数（中身は届かない） */
+  /** 鍵のない会話なので外した守る資料の件数（中身は届かない） */
   protectedHidden?: number;
   /** 答えに使った記憶（件数と ID。本文は持たない）と、この回で作った記憶 */
   memoryUsed?: { count: number; ids: number[] };
