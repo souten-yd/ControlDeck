@@ -82,8 +82,32 @@ check_python() {
     || die "Python 3.11 以上が必要です（現在: $($PYTHON_BIN --version)）。Ubuntu 24.04 以降を推奨します"
 }
 
+# 本番の置き場（systemd の上書き設定 *.conf の WorkingDirectory。無ければ空＝初回の導入では守りを効かせない）。
+# 2026-11-29: 作業場所（git worktree）で ./deck.sh（既定は start）や dev-check を流すと、venv・node_modules が無いため
+# PyPI・npm から取得し、さらに start が本番の起動設定（systemd の unit）をその作業場所へ書き換えた（作業場所を消すと
+# 本番の起動前の検査が失敗する状態になった）。本番以外の置き場では、取得と起動設定の書き換えをしない。
+production_root() {
+  local conf wd out=""
+  for conf in "$HOME/.config/systemd/user/$SERVICE.service.d/"*.conf; do
+    [ -f "$conf" ] || continue
+    wd="$(sed -n 's/^WorkingDirectory=//p' "$conf" | tail -1)"
+    [ -n "$wd" ] && out="${wd%/backend}"
+  done
+  echo "$out"
+}
+
+# $1: 何をしようとしたか。本番の置き場でなければ止める（CONTROL_DECK_ALLOW_FETCH=1 で明示したときだけ通す）
+require_production_root() {
+  local prod; prod="$(production_root)"
+  [ -z "$prod" ] && return 0
+  [ "$REPO_ROOT" = "$prod" ] && return 0
+  [ "${CONTROL_DECK_ALLOW_FETCH:-0}" = 1 ] && return 0
+  die "$1 は本番の置き場（$prod）でだけ自動で行います。作業場所では既存のものを symlink してください（ln -s /data1tb/ControlDeck/runtime-lifecycle/.venv .venv・ln -s <既存の>/frontend/node_modules frontend/node_modules）。外部から取得してよいと利用者が認めたときだけ CONTROL_DECK_ALLOW_FETCH=1 で実行します"
+}
+
 ensure_venv() {
   if [ ! -x "$VENV/bin/python" ]; then
+    require_production_root "Python の仮想環境の作成と依存の取得"
     info "Python 仮想環境を構築しています (.venv) ..."
     if ! "$PYTHON_BIN" -m venv "$VENV" 2>/dev/null; then
       rm -rf "$VENV"
@@ -96,6 +120,7 @@ ensure_venv() {
   local current
   current="$(sha256sum "$req" | cut -d' ' -f1)"
   if [ ! -f "$stamp" ] || [ "$(cat "$stamp")" != "$current" ]; then
+    require_production_root "Python の依存の取得（pip install）"
     info "Python 依存をインストールしています ..."
     "$VENV/bin/pip" install --quiet --upgrade pip
     "$VENV/bin/pip" install --quiet -r "$req"
@@ -172,6 +197,7 @@ ensure_frontend_deps() {
   local current=""
   [ -f "$lock" ] && current="$(sha256sum "$lock" | cut -d' ' -f1)"
   if [ ! -d "$REPO_ROOT/frontend/node_modules" ] || [ ! -f "$stamp" ] || [ "$(cat "$stamp")" != "$current" ]; then
+    require_production_root "フロントエンドの依存の取得（npm）"
     info "フロントエンド依存をインストールしています ..."
     if [ -n "$current" ]; then
       (cd "$REPO_ROOT/frontend" && npm ci --silent --no-fund --no-audit) || die "フロントエンド依存の導入に失敗しました"
@@ -349,6 +375,10 @@ export_cache_paths() {
 }
 
 install_web_unit() {
+  local prod; prod="$(production_root)"
+  if [ -n "$prod" ] && [ "$REPO_ROOT" != "$prod" ]; then
+    die "本番の起動設定（$SERVICE.service）は本番の置き場（$prod）からだけ書き換えます。作業場所で start・service を実行しないでください（検証は ./deck.sh e2e の検証用インスタンスで）"
+  fi
   local unit_dir="$HOME/.config/systemd/user"
   local unit_tmp mount_point
   mkdir -p "$unit_dir"

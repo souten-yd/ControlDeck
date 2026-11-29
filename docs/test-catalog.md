@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 303 ファイル、3223 テスト（目的の未記入 93 ファイル）
+- backend: 304 ファイル、3228 テスト（目的の未記入 93 ファイル）
 - E2E: 163 spec、393 テスト
 
 ## backend（backend/tests）
@@ -1304,6 +1304,16 @@
 - `test_pg_restore_rejects_symlink_input`
 - `test_backup_archive_extracts_regular_known_root`
 - `test_backup_archive_rejects_escape_and_links`
+
+### backend/tests/test_deck_sh_production_guard.py
+
+目的: deck.sh の守り: 本番の置き場以外では、依存の取得（pip・npm）と本番の起動設定（systemd の unit）の書き換えをしない。 目的と根拠: 2026-11-29 本番。作業場所（git worktree）で ./deck.sh の起動系や dev-check を流すと、venv・node_modules が無い ため PyPI・npm から許可なく取得し、さらに本番の起動設定が作業場所を指すように書き換わった（作業場所を消すと本番の 起動前の検査が失敗する状態）。本番の置き場は systemd の上書き設定 *.conf の WorkingDirectory から読む。 試験は deck.sh から関数だけを取り出して、偽の HOME で動かす（起動系のコマンドは実行しない）。
+
+- `test_production_root_may_fetch`
+- `test_a_worktree_may_not_fetch_or_rewrite_the_unit`
+- `test_explicit_permission_allows_fetching_in_a_worktree`
+- `test_first_install_without_a_drop_in_is_not_blocked`
+- `test_the_guard_is_called_before_pip_npm_and_unit_writing`
 
 ### backend/tests/test_dedupe_parts.py
 

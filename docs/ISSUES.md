@@ -10,6 +10,12 @@
 ---
 
 
+
+## [対応済み] 作業場所で deck.sh を流すと、許可なく PyPI・npm から取得し、本番の起動設定まで書き換えた（2026-11-29）
+- 症状: git worktree（wt-*）は venv・node_modules を持たない。そこで `./deck.sh test`・`dev-check`・（引数なしの）`./deck.sh`（既定は start）を流すと、`ensure_venv` が PyPI から pip、`ensure_frontend_deps` が npm ci で取得した（利用者の許可の要る外部からの取得）。さらに start は `install_web_unit` で本番の起動設定（`~/.config/systemd/user/control-deck-web.service`）をその作業場所へ書き換え、作業場所を消したあと、本番の再起動で起動前の検査（ExecStartPre）が失敗する状態になった。Claude が見つけて unit を app-strata に戻し、daemon-reload・起動前の検査が通ることを確認した（本番は止めていない）。
+- 直し: `deck.sh` の `production_root`（systemd の上書き設定の WorkingDirectory）と `require_production_root`。本番の置き場以外では pip・npm の取得と unit の書き換えを断り、既存のものを symlink するよう案内する。外部からの取得を利用者が認めたときだけ `CONTROL_DECK_ALLOW_FETCH=1`。試験 `test_deck_sh_production_guard.py`。
+- 運用: 作業場所を作ったら最初に `ln -s /data1tb/ControlDeck/runtime-lifecycle/.venv .venv`（node_modules も既存へ symlink）。担い手への指示にも書く（メモリ sandbox-test-venv）。
+
 ## [判断] OS で外への通信を 1 か所に絞る（カーネルのファイアウォール＋出口の中継）は今は採らない（2026-11-29）
 - 案: ControlDeck 本体のプロセスはインターネットへの接続を OS で拒否し、外向きは小さな出口の中継だけに許す（Stripe の Smokescreen と同じ考え）。
 - 実測: ControlDeck は user unit で動くため、systemd の `IPAddressDeny=`/`IPAddressAllow=` は効かない（設定しても LAN へ通った）。実現には sudo でのファイアウォールの設定が要る。
