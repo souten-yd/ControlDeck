@@ -51,6 +51,12 @@ def confidential_scope(active: bool = True) -> Iterator[None]:
         _confidential.reset(token)
 
 
+def enter_confidential() -> None:
+    """動いている途中の会話の実行を、ここから先は秘密のスコープにする（会話が守るデータを読んで自動で秘密になったとき）。
+    contextvar は実行（Job）の中だけに効き、実行が終われば消える。会話の印（confidential_at）は呼び出し側が DB に付ける。"""
+    _confidential.set(True)
+
+
 def ensure_external_allowed(what: str) -> None:
     """通信する直前に呼ぶ。秘密の会話のスコープの中なら ExternalResearchBlocked。"""
     if _confidential.get():

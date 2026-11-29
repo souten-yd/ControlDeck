@@ -12,7 +12,7 @@ import json
 import re
 from typing import Iterable
 
-from app.knowledge import store, textproc
+from app.knowledge import protection, store, textproc
 
 CONSUMERS = ("human", "local", "cloud")
 MAX_RELATED = 6
@@ -33,6 +33,9 @@ def allowed_for(doc: dict, consumer: str, bound: Iterable[str] = ()) -> bool:
     if consumer == "local":
         return ai_use in ("local_only", "allowed")
     if ai_use != "allowed":
+        return False
+    # 守るデータ（規格・自分のアイデア）は、会話に結び付けた例外（bound）でもクラウドへ渡さない（protection.py）
+    if protection.is_protected_doc(doc):
         return False
     return doc.get("sensitivity") == "public" or doc.get("collection") in set(bound)
 

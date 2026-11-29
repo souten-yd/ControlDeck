@@ -43,7 +43,7 @@ import time
 from pathlib import Path
 from typing import Iterator
 
-from app.knowledge import biblio, documents, ingest, store
+from app.knowledge import biblio, documents, ingest, protection, store
 
 logger = logging.getLogger(__name__)
 
@@ -387,6 +387,14 @@ def _refuse_standards(ref: store.CollectionRef) -> None:
         raise BulkError(STANDARDS_REFUSED)
 
 
+def refuse_export(ref: store.CollectionRef) -> None:
+    """書き出し（外へ出す操作）を断る。規格、または守るデータ（patents の分野の非公開の文書・ai_use が外へ出せない文書）を
+    含むコレクションは、文書を除くのではなくコレクションごと断る（分かりやすさ優先。2026-11-29 利用者の決定）。"""
+    _refuse_standards(ref)
+    if protection.collection_has_protected_docs(ref):
+        raise BulkError(protection.EXPORT_REFUSAL)
+
+
 def _parse_all(text: str, fmt: str) -> list[tuple[int, dict | None, str, str]]:
     """全行を解析し、本文の SHA-256 も付ける（スレッドで呼ぶ。event loop を止めない）。"""
     out = []
@@ -535,7 +543,7 @@ def iter_export(collection: str, format: str = NDJSON) -> Iterator[bytes]:
     """コレクションの文書を 200 件ずつ読み、1 文書ずつ返す。"""
     fmt = normalize_format(format) or NDJSON
     ref = store.require_collection(collection)
-    _refuse_standards(ref)
+    refuse_export(ref)
     if fmt == CSV:
         yield _csv_line(list(CSV_EXPORT_FIELDS))
     last_id = 0

@@ -520,3 +520,24 @@ def test_voice_conversation_speaks_as_the_chosen_voice_gender(monkeypatch):
     assert voice_style.voice_guard(history, "") == history                       # 文字の会話には足さない
     monkeypatch.setattr(settings, "load", lambda: (_ for _ in ()).throw(OSError("x")))
     assert "話し手は" not in voice_style.voice_guard(history, "friendly")[-1]["content"]   # 読めなければ足さない
+
+
+def test_fork_to_a_vault_locks_only_the_new_conversation(admin_client):
+    """「金庫の会話」: 分岐先だけをロック（秘密の印）にして、元の会話はロックしない。守るデータを全範囲で調べても、
+    元の会話はクラウドのモデルで続けられる（2026-11-29 利用者「不用意に会話のロックを防ぐ仕組みを」）。監査に vault を残す。"""
+    from app.database import SessionLocal
+    from app.models import AuditLog
+
+    conv_id, ids, _image = _seed_conversation(admin_client)
+    r = admin_client.post(f"/api/v1/chat/conversations/{conv_id}/fork", json={"message_id": ids["a1"], "confidential": True},
+                          headers=CSRF_HEADERS)
+    assert r.status_code == 201, r.text
+    vault = r.json()
+    assert vault["confidential"] is True and vault["title"].startswith("🔒")
+    data = admin_client.get("/api/v1/chat/conversations").json()
+    listing = {c["id"]: c for c in (data if isinstance(data, list) else data.get("conversations", []))}
+    assert listing[conv_id]["confidential"] is False                       # 元はロックしない
+    with SessionLocal() as db:
+        rows = [r for r in db.query(AuditLog).filter(AuditLog.action == "chat.conversation.fork").all()
+                if r.resource_id == vault["id"]]
+        assert rows and '"vault": true' in rows[-1].metadata_json

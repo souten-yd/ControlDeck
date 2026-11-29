@@ -463,8 +463,10 @@ def export_collection(name: str, request: Request, format: str = "ndjson", user:
     if not rag.collection_exists(name):
         raise HTTPException(status_code=404, detail="コレクションが見つかりません")
     ref = store.require_collection(name)
-    if ref.shard == bulk.STANDARDS_SHARD:     # 書き出しを始めてからでは断れない（壊れたファイルが届く）
-        raise HTTPException(status_code=422, detail=bulk.STANDARDS_REFUSED)
+    try:    # 書き出しを始めてからでは断れない（壊れたファイルが届く）。規格・守るデータを含むものは断る
+        bulk.refuse_export(ref)
+    except bulk.BulkError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
     audit.record(db, "knowledge.bulk_export", user=user, resource_type="knowledge", resource_id=name,
                  request=request, metadata={"format": fmt, "sensitivity": ref.sensitivity})
     media_type = "application/x-ndjson; charset=utf-8" if fmt == bulk.NDJSON else "text/csv; charset=utf-8"

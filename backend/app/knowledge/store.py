@@ -961,6 +961,10 @@ def search_all(question: str, *, consumer: str, bound: Iterable[str] = (), **kwa
     others = [n for n in names if n not in bound_set]
     mine = [n for n in names if n in bound_set]
     merged = search(mine, question, **kwargs) + search(others, question, exclude_confidential=True, **kwargs)
+    # 守るデータ（規格・自分のアイデア）は、会話に結び付けたコレクションでもクラウド向けには返さない
+    from app.knowledge import protection
+
+    merged = [m for m in merged if not protection.is_protected_doc(m)]
     merged.sort(key=lambda m: -m["score"])
     return merged[:int(kwargs.get("limit", 80))]
 

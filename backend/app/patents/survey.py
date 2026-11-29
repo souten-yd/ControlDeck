@@ -150,10 +150,15 @@ def _clean_ipc(value) -> tuple[list[str], int]:
 
 
 def _unpublished_source(case: dict) -> tuple[str, str]:
-    """語の risk を判定するための、まだ公開していない案件の文章（請求項とヒアリングの記録）。"""
+    """語の risk を判定するための、まだ公開していない案件の文章（請求項・案件の各欄・名称・アイデアの答え）。"""
     data = case.get("data") or {}
     parts = [c["text"] for c in case.get("claims", [])]
-    parts += [str(data[key]) for key in ("claims_draft", "hearing") if data.get(key)]
+    # 請求項・ヒアリングに加え、課題・解決手段・効果・実施形態・メモ・技術分野・名称、アイデア（派生案）の答えも
+    # 未公開の文章（利用者の決定 2026-11-29: アイデアは外へ出さない）。patents/store.DATA_FIELDS と同じ欄を全部見る
+    parts += [str(data[key]) for key in pstore.DATA_FIELDS if data.get(key)]
+    if case.get("title"):
+        parts.append(str(case["title"]))
+    parts += [str(a.get("answer") or "") for a in case.get("assists", []) if a.get("task") == "idea" and a.get("answer")]
     source = "\n".join(parts)
     return source, judge._flat(source)
 

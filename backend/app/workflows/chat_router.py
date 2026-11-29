@@ -23,6 +23,7 @@ from app.database import SessionLocal, get_db
 from app.models import User, Workflow, WorkflowExecution
 from app.security.deps import authenticate_websocket, require_permission
 from app.workflows import catalog, engine
+from app.security import offline
 from app.security.offline import NOTICE as OFFLINE_NOTICE
 from app.security.offline import confidential_request_kwargs, confidential_scope, external_research_blocked
 from app.workflows import external_search as ext
@@ -236,6 +237,11 @@ async def chat_search(body: SearchBody, user: User = Depends(require_permission(
         # 秘密の会話を指定した検索。外部の検索は断り、Deep は外部の情報源なしで動かす（通信の直前の検査も効く）
         if body.mode in ("web", "academic"):
             raise HTTPException(status_code=409, detail=OFFLINE_NOTICE)
+        # LLM もローカルへ（外部のモデルを選んでいても。ローカルが無ければ断る）。ゲートウェイの最後の砦とは別の入口の守り
+        try:
+            body.base_url, body.model = offline.local_target(body.base_url, body.model)
+        except offline.LocalModelUnavailable as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
         with confidential_scope():
             return await _deep_search(body) if body.mode == "deep" else _unknown_mode(body)
     if body.mode == "academic":
@@ -267,6 +273,21 @@ def _is_confidential(conversation_id: str, user: User) -> bool:
 
 
 async def _deep_search(body: SearchBody, progress=None) -> dict:
+    """守るコレクション（規格・自分のアイデア）を情報源にするなら、ローカルの LLM だけ（実行前に断る）。
+    さらに外部の情報源は渡さず、通信の直前でも止まるよう秘密のスコープの中で動かす（knowledge/protection.py）。"""
+    from app.knowledge import protection
+
+    if body.rag_collection and protection.is_protected_collection(body.rag_collection):
+        try:
+            protection.require_local_for([body.rag_collection], body.base_url, body.model)
+        except protection.ProtectedLocalOnly as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        with confidential_scope():
+            return await _deep_search_impl(body, progress)
+    return await _deep_search_impl(body, progress)
+
+
+async def _deep_search_impl(body: SearchBody, progress=None) -> dict:
     """反復型Deep Research。検索実装とruntimeを共通engineへ注入する。
 
     秘密の会話のスコープの中なら、情報源は添付・RAG とローカルコードだけ（外部の情報源は渡さない）。

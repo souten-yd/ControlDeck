@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 298 ファイル、3172 テスト（目的の未記入 93 ファイル）
+- backend: 299 ファイル、3188 テスト（目的の未記入 93 ファイル）
 - E2E: 163 spec、393 テスト
 
 ## backend（backend/tests）
@@ -633,6 +633,7 @@
 - `test_japanese_questions_get_a_final_language_instruction` — 日本語の質問には、生成の直前に「日本語で」を足す（2026-11-17: DS-XS が検索資料に引かれて中国語で答えた）。
 - `test_voice_conversation_gets_spoken_rules_and_the_chosen_style` — 会話モードの発言には、話し言葉の決まり（絵文字・箇条書きなし、短く、相手の言語で）と選んだ回答傾向を最後に足す。
 - `test_voice_conversation_speaks_as_the_chosen_voice_gender` — 会話モードの話し方を、Models の TTS で選んだ声の性別に合わせる（F1〜F5 は女性、M1〜M5 は男性）。
+- `test_fork_to_a_vault_locks_only_the_new_conversation` — 「金庫の会話」: 分岐先だけをロック（秘密の印）にして、元の会話はロックしない。守るデータを全範囲で調べても、
 
 ### backend/tests/test_chat_queue.py
 
@@ -3590,6 +3591,26 @@
 - `test_websocket_keeps_prefix_when_command_has_base`
 - `test_token_http_route_needs_no_cookie_and_allows_null_origin`
 - `test_launch_fills_base_but_does_not_record_the_token` — {base} は run の番号が決まってから埋める。記録（command_json）には鍵を残さない。
+
+### backend/tests/test_protection.py
+
+目的: 守るデータ（自分のアイデア・案件・規格）をローカル LLM だけに限る守り（knowledge/protection.py）。 目的: - allowed_for / 横断検索: 規格・patents の分野の非公開の文書は、会話に結び付けた（bound）例外でもクラウドへ返さない。 公開・一般の bound は今までどおり。 - G1: 守るコレクションを使う LLM の呼び出し（HyDE・グラフ構築・ワークフローの LLM ノードとエージェント・Deep Research の RAG 源）は、接続先がローカルでなければ LLM を呼ぶ前に断る。ローカルなら通る。守らないコレクションは今までどおり。 - G2: 会話で守るデータがモデルへ渡ったら、会話に秘密の印が自動で付き（監査つき）、次の送信でクラウドのモデルを選んでも ローカルへ替わる。守らない結果では付かない。 - G6: 機密の要求（confidential）は、外部 URL の直叩きも拒否する。 - G8: 守るデータを含むコレクションは、API・CLI のどちらでも書き出せない。 - G5: 案件の課題などの欄の 25 文字の連続一致で、検索語を外へ送る前に止める。 根拠: 2026-11-29 利用者「新しいアイデアは絶対に外に出してはいけない。…AI アシスタントがロックされた時はローカル LLM 以外は 使えない。規格データも外に出してはいけない」。docs/ISSUES.md の G1〜G8。
+
+- `test_allowed_for_never_gives_protected_docs_to_cloud_even_when_bound`
+- `test_cross_search_for_cloud_drops_protected_docs_in_bound_collections`
+- `test_protected_collection_definition`
+- `test_hyde_and_graph_refuse_before_calling_the_llm`
+- `test_workflow_llm_node_and_agent_are_local_only_after_reading_protected_collection`
+- `test_deep_research_rag_source_requires_local_llm_and_runs_without_external_sources`
+- `test_confidential_request_refuses_external_url_direct`
+- `test_bulk_export_refuses_collections_with_protected_docs_api_and_cli`
+- `test_survey_source_covers_problem_solution_effect_embodiment_notes_title_and_idea`
+- `test_unlocked_conversation_never_reads_protected_data_and_is_not_locked` — 調べる範囲が「公開範囲」（ロックしていない会話）では、ローカルのモデルでも守るデータ（規格・自分のアイデア）を
+- `test_locked_conversation_reads_protected_data_with_the_local_model` — 「全範囲」（ロックした会話）では、ローカルのモデルへ守るデータを渡す。
+- `test_auto_lock_is_one_way_and_not_applied_twice` — 自動の印は既存の秘密の印（confidential_at・解除不可）。付いた会話の次の送信は既存の仕組み
+- `test_public_patent_publications_from_apis_are_not_protected` — 公式 API・フィードから取った公報は公開として保存し、守るデータにしない（外へ出てよい）。
+- `test_workflow_refuses_egress_nodes_after_reading_protected_data` — 守るデータを読んだ実行では、許可の一覧に無いノード（HTTP・Webhook・ダウンロード・スクレイピング・SSH・Python・
+- `test_engine_calls_the_protected_gate_before_every_node` — engine の 1 ノードの実行の入口が、実行の前に refuse_after_protected を呼ぶこと（入口を通らない道を作らない）。
 
 ### backend/tests/test_radiance_runtime.py
 
