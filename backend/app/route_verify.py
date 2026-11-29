@@ -82,6 +82,20 @@ ALLOWED_EGRESS: dict[str, str] = {
 }
 
 
+# egress の owner のファイルの中でも、呼び出し（それを含む関数）ごとに内部だけ・検査済みと言えるもの（理由つき。キーは "ファイル::関数"）
+ALLOWED_CALLS: dict[str, str] = {
+    "backend/app/features/release_bundle.py::_bounded_get": "https と許可ホスト（api.github.com）だけ。最終 URL も再検査する",
+    "backend/app/features/release_bundle.py::_download": "https と許可ホスト（GitHub の配布ホスト）だけ。最終 URL も再検査する",
+    "backend/app/features/release_bundle.py::_wait_health": "更新したサービス自身の health（同じ機械）",
+    "backend/app/features/release_bundle.py::health": "導入したサービス自身の health_url（同じ機械）",
+    "backend/app/maintenance/self_update.py::_health_check": "宛先は 127.0.0.1:本体のポートだけ",
+    "backend/app/models_mgmt/maya_s.py::health": "宛先は 127.0.0.1:ポートだけ",
+    "backend/app/models_mgmt/maya_s.py::prompt_room": "宛先は 127.0.0.1:ポートだけ",
+    "backend/app/news/hub_discovery.py::_probe_local": "宛先は 127.0.0.1:8787 だけ",
+    "backend/app/alerts/webpush.py::send_to": "送る前に send_one が allowed_endpoint（既知の push service の許可リスト）で検査する",
+}
+
+
 @dataclass(frozen=True)
 class Gap:
     reason: str
@@ -91,6 +105,7 @@ class Gap:
 
 # 既知の不合格。キーは (ルート id か ファイル, 検査の名前)。直ったら消す（残っていると不合格になる）。
 _PUBLIC = "公開情報の取得で機密は送らない。ただし guarded_client を通らず、オフラインの設定・内部アドレス拒否が効かない"
+_ISSUE_CALL = "route-verify 課題: この呼び出しを guarded_client へ寄せる（または許可の理由を ALLOWED_CALLS に書く）"
 _ISSUE_EGRESS = "route-verify 課題: 地図の外の出口を guarded_client へ寄せ、egress のルートとして地図に足す"
 KNOWN_GAPS: dict[tuple[str, str], Gap] = {
     ("backend/app/models_mgmt/gpu_release.py", "egress_outside_map"):
@@ -120,6 +135,51 @@ KNOWN_GAPS: dict[tuple[str, str], Gap] = {
         Gap("フロー App のノードの base_url（利用者が設定する任意の URL）への POST。出口の検査なし", _ISSUE_EGRESS, "中"),
     ("backend/app/applications/health.py", "egress_outside_map"):
         Gap("管理アプリのヘルスチェックの URL（利用者が設定する任意の http(s)）。内部アドレスを拒否しない（GET だけ・管理者の設定）", _ISSUE_EGRESS, "低"),
+    # --- 呼び出しごとの検査（egress の owner でも、出口の検査を通らない呼び出し）
+    ("backend/app/workflows/nodes.py::node_http_request", "egress_call_unguarded"):
+        Gap("Workflow の http.request ノード。利用者が決めた任意の URL へ素の httpx で送る（出口の検査・confidential・オフラインの確認なし）", _ISSUE_CALL, "高"),
+    ("backend/app/workflows/nodes.py::node_http_download", "egress_call_unguarded"):
+        Gap("Workflow のダウンロードノード。任意の URL から取得して保存する（出口の検査なし）", _ISSUE_CALL, "高"),
+    ("backend/app/workflows/nodes.py::node_webhook", "egress_call_unguarded"):
+        Gap("Workflow の webhook ノード。利用者が決めた URL へ素の httpx で送る（出口の検査なし）", _ISSUE_CALL, "高"),
+    ("backend/app/alerts/notify.py::send_notification", "egress_call_unguarded"):
+        Gap("通知の Webhook（Discord・Slack・汎用）。利用者が設定した URL へ素の httpx で送る。内部アドレスを拒否しない（管理者の設定）", _ISSUE_CALL, "中"),
+    ("backend/app/workflows/nodes.py::node_llm", "egress_call_unguarded"):
+        Gap("LLM ノード（Ollama の base_url）。設定の base_url が外部でも出口の検査なし", _ISSUE_CALL, "中"),
+    ("backend/app/workflows/nodes.py::call", "egress_call_unguarded"):
+        Gap("LLM ノードの呼び出し。base_url が外部でも出口の検査なし", _ISSUE_CALL, "中"),
+    ("backend/app/workflows/nodes.py::node_ai_utility", "egress_call_unguarded"):
+        Gap("AI 補助 API ノード。endpoint が外部でも出口の検査なし", _ISSUE_CALL, "中"),
+    ("backend/app/workflows/nodes.py::_agent_llm", "egress_call_unguarded"):
+        Gap("エージェントの LLM 呼び出し。base_url が外部でも出口の検査なし", _ISSUE_CALL, "中"),
+    ("backend/app/workflows/rag.py::embed", "egress_call_unguarded"):
+        Gap("埋め込みの base_url が外部でも出口の検査なし（local_only は呼び出し側）", _ISSUE_CALL, "中"),
+    ("backend/app/workflows/rag.py::_rerank", "egress_call_unguarded"):
+        Gap("rerank の base が外部でも出口の検査なし", _ISSUE_CALL, "中"),
+    ("backend/app/workflows/rag.py::_llm_complete", "egress_call_unguarded"):
+        Gap("RAG の LLM の base_url が外部でも出口の検査なし", _ISSUE_CALL, "中"),
+    ("backend/app/models_mgmt/hf_search.py::trending_gguf", "egress_call_unguarded"):
+        Gap("huggingface.co の取得（固定ホスト）。guarded_client を通らない", _ISSUE_CALL, "低"),
+    ("backend/app/models_mgmt/hf_search.py::search", "egress_call_unguarded"):
+        Gap("huggingface.co の検索（固定ホスト）。検索語が外へ出る。guarded_client を通らない", _ISSUE_CALL, "低"),
+    ("backend/app/models_mgmt/maya_s.py::_latest_release", "egress_call_unguarded"):
+        Gap("GitHub のリリース取得（urlopen・固定ホスト）。出口の検査なし", _ISSUE_CALL, "低"),
+    ("backend/app/models_mgmt/strata.py::_download_installer", "egress_call_unguarded"):
+        Gap("Strata の導入物の取得（urlopen）。出口の検査なし", _ISSUE_CALL, "低"),
+    ("backend/app/models_mgmt/strata.py::_release_status", "egress_call_unguarded"):
+        Gap("Strata のリリース確認（urlopen・固定ホスト）。出口の検査なし", _ISSUE_CALL, "低"),
+    ("backend/app/maintenance/self_update.py::_remote_release", "egress_call_unguarded"):
+        Gap("GitHub のリリース確認（urlopen・固定ホスト）。出口の検査なし", _ISSUE_CALL, "低"),
+    ("backend/app/news/hub_link.py::_client", "egress_call_unguarded"):
+        Gap("ニュースハブとの通信（利用者が登録した LAN の URL・リダイレクトなし）。出口の検査なし", _ISSUE_CALL, "低"),
+    ("ext-hf-search", "egress_without_claim"):
+        Gap("外部へ出る egress だが guards に ssrf_guard も approval も無い（confidential だけ）", "route-verify 課題: guards に ssrf_guard か approval の実装を足す（または地図を直す）", "低"),
+    ("ext-hf-catalog-details", "egress_without_claim"):
+        Gap("外部へ出る egress だが guards に ssrf_guard も approval も無い（confidential だけ）", "route-verify 課題: guards に ssrf_guard か approval の実装を足す（または地図を直す）", "低"),
+    ("ext-news-hub-link", "egress_without_claim"):
+        Gap("LAN のハブへ出る egress だが guards に ssrf_guard も approval も無い（地図の誤りか実装の不足）", "route-verify 課題: guards に ssrf_guard か approval の実装を足す（または地図を直す）", "低"),
+    ("ext-hub-expand", "egress_without_claim"):
+        Gap("検索の問いの文を LAN のハブへ送る egress だが guards に ssrf_guard も approval も無い", "route-verify 課題: guards に ssrf_guard か approval の実装を足す（または地図を直す）", "中"),
     # --- 守りの主張が裏付けられないもの
     ("ext-release-update", "guard:ssrf_guard"):
         Gap("地図は ssrf_guard と書くが、更新の取得（release_bundle・self_update・auto_update・strata）は guarded_client・ensure_external_allowed を通らない。"
@@ -255,6 +315,32 @@ def _dotted(node: ast.AST) -> str:
     return ".".join(reversed(parts))
 
 
+def unguarded_calls(path: Path, root: Path) -> list[tuple[str, int, str]]:
+    """ファイルの中の通信の呼び出しごとに、それを含む関数（無ければ module 直下）が出口の検査を呼んでいるかを見る。
+    検査を呼ばない呼び出しを (関数名, 行, 呼び出しの名前) で返す。"""
+    try:
+        tree = ast.parse(_read(path))
+    except SyntaxError:
+        return []
+    out: list[tuple[str, int, str]] = []
+
+    def walk(node: ast.AST, func: ast.AST | None) -> None:
+        for child in ast.iter_child_nodes(node):
+            inner = child if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef)) else func
+            if isinstance(child, ast.Call):
+                name = _dotted(child.func)
+                if name in NETWORK_CALLS or name.endswith(".urlopen"):
+                    scope = func if func is not None else tree
+                    guarded = any(isinstance(n, ast.Call) and _dotted(n.func).split(".")[-1] in GUARD_CALLS
+                                  for n in ast.walk(scope))
+                    if not guarded:
+                        out.append((getattr(func, "name", "<module>"), child.lineno, name))
+            walk(child, inner)
+
+    walk(tree, None)
+    return out
+
+
 def guard_users(root: Path, calls: set[str]) -> dict[str, int]:
     """出口の検査（guarded_client など）を呼ぶファイル → 最初の行。"""
     users: dict[str, int] = {}
@@ -341,8 +427,9 @@ def unguarded(routes) -> list[str]:
     return [route.id for route in routes if not route.guards]
 
 
-def check_egress(routes, root: Path, *, allowed=None, guard_calls=GUARD_CALLS) -> list[Finding]:
+def check_egress(routes, root: Path, *, allowed=None, guard_calls=GUARD_CALLS, allowed_calls=None) -> list[Finding]:
     allowed = ALLOWED_EGRESS if allowed is None else allowed
+    allowed_calls = ALLOWED_CALLS if allowed_calls is None else allowed_calls
     egress_owners = {p for r in routes if r.channel == "egress" for p in r.owner}
     out: list[Finding] = []
     users = guard_users(root, guard_calls)
@@ -352,15 +439,37 @@ def check_egress(routes, root: Path, *, allowed=None, guard_calls=GUARD_CALLS) -
                                "出口の検査を使うが、地図の egress ルートの owner でない", f"{path}:{line}"))
     for path, (line, names) in sorted(network_call_files(root).items()):
         names = names - {"guard"}
-        if path in users or path in egress_owners:
-            continue
         if path in allowed:
+            out.append(Finding(path, "egress_internal_only", True, f"許可: {allowed[path]}", f"{path}:{line}"))
+            continue
+        if path in users or path in egress_owners:
+            # owner であること・検査を使うことでは許さない。呼び出しごと（それを含む関数）に検査を通るかを見る
+            seen: set[str] = set()
+            for func, call_line, name in unguarded_calls(root / path, root):
+                if func in seen:
+                    continue
+                seen.add(func)
+                if f"{path}::{func}" in allowed_calls:
+                    out.append(Finding(f"{path}::{func}", "egress_call_internal_only", True,
+                                       f"許可: {allowed_calls[f'{path}::{func}']}", f"{path}:{call_line}"))
+                    continue
+                out.append(Finding(f"{path}::{func}", "egress_call_unguarded", False,
+                                   f"{name} が出口の検査（guarded_client / ensure_external_allowed）を通らない関数 {func} の中にある",
+                                   f"{path}:{call_line}"))
+            continue
+        if False:
             out.append(Finding(path, "egress_internal_only", True, f"許可: {allowed[path]}", f"{path}:{line}"))
         else:
             out.append(Finding(path, "egress_outside_map", False,
                                f"地図の外の出口: {', '.join(sorted(names))}（guarded_client を通らず egress の owner でもない）",
                                f"{path}:{line}"))
     return out
+
+
+def check_egress_claims(routes) -> list[Finding]:
+    """channel=egress のルートで ssrf_guard も approval も無い（守りの主張が無いまま外へ出る）ものを不合格にする。"""
+    return [Finding(r.id, "egress_without_claim", False, "egress だが guards に ssrf_guard も approval も無い") 
+            for r in routes if r.channel == "egress" and not {"ssrf_guard", "approval"} & set(r.guards)]
 
 
 def check_tmux(routes, root: Path) -> list[Finding]:
@@ -409,12 +518,13 @@ def _apply_known(findings: list[Finding], known: dict[tuple[str, str], Gap]) -> 
     return findings
 
 
-def verify(routes=None, root: Path = REPO, *, actual=None, known=None, allowed=None) -> list[Finding]:
+def verify(routes=None, root: Path = REPO, *, actual=None, known=None, allowed=None, allowed_calls=None) -> list[Finding]:
     routes = route_map.ROUTES if routes is None else routes
     findings = check_owners(routes, root)
     findings += check_name_sets(routes, actual_name_sets() if actual is None else actual)
     findings += check_guards(routes, root)
-    findings += check_egress(routes, root, allowed=allowed)
+    findings += check_egress(routes, root, allowed=allowed, allowed_calls=allowed_calls)
+    findings += check_egress_claims(routes)
     findings += check_tmux(routes, root)
     return _apply_known(findings, KNOWN_GAPS if known is None else known)
 

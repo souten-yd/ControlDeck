@@ -6,7 +6,7 @@
 - 重複の判定は `docs/route-consolidation.md`（同じ src・dst・channel の 15 組を調べ、書き分けだけと実装の重複に分けた。統廃合のコードはまだ変えていない）。`test_route_map.py` に完全な重複が増えたら落ちる試験とAPI の試験を追加。E2E `route-map.spec.ts`（320/1280・ライト/ダーク）。
 ## 2026-11-29 ルートマップの妥当性検証（`./deck.sh route-verify`）
 - 依頼: 利用者「ルートマップに妥当性検証を」。`backend/app/route_verify.py` が、地図をコードの実際と静的に突き合わせる: owner の実在、callers・tools・kinds の実在と逆向き、guards の各印の実装の裏付け（印ごとの目印を owner・その import・呼び出し側から探す）、守りなしの一覧、通信の呼び出しを持つファイルのうち地図の外の出口。
-- 既知の不合格は `KNOWN_GAPS`（理由・担当の課題・危険度つき）に明示し、直ったのに残っていれば不合格にする。内部だけへ出るファイルは `ALLOWED_EGRESS` に理由つき。`dev-check` に組み込み、`docs/ROUTE-MAP.md` の先頭に要約を出す。
+- egress の owner でも、ファイル内の通信の呼び出しごと（それを含む関数）に出口の検査を通るかを見る（内部宛・検査済みは `ALLOWED_CALLS` に理由つき）。egress のルートで ssrf_guard も approval も無いものも不合格にする。既知の不合格は `KNOWN_GAPS`（理由・担当の課題・危険度つき）に明示し、直ったのに残っていれば不合格にする。内部だけへ出るファイルは `ALLOWED_EGRESS` に理由つき。`dev-check` に組み込み、`docs/ROUTE-MAP.md` の先頭に要約を出す。
 
 ## 2026-11-29 AI アシスタントから Nexarch の仕事ごとの操作・取り込み・閉じる
 - チームを閉じるとき、走っている担い手・リーダーの実行を既存の stop・stop_team で止めてから閉じる（`team_runner.stop_team_and_wait`。画面もアシスタントの道具も同じ。`docs/ISSUES.md`）。
