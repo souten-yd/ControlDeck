@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 304 ファイル、3229 テスト（目的の未記入 93 ファイル）
+- backend: 305 ファイル、3262 テスト（目的の未記入 93 ファイル）
 - E2E: 163 spec、393 テスト
 
 ## backend（backend/tests）
@@ -1605,6 +1605,44 @@
 - `test_smartctl_uses_fixed_argv_and_parses_json`
 - `test_physical_block_device_rejects_non_device_path`
 - `test_disk_api_returns_extended_telemetry`
+
+### backend/tests/test_egress_unify.py
+
+目的: 外への HTTP の出口を egress の 1 か所へ寄せたことの試験（2026-11-29 利用者「ルート・機能・ゲートウェイの統合も最適化して適用して」）。 目的: - Workflow の http.request・ダウンロード・webhook ノードと通知の Webhook が、内部のアドレス（ループバック・プライベート・ リンクローカル＝クラウドのメタデータ）へ届かないこと。リダイレクトで内部へ向かう先も断つこと。 - 秘密の会話のスコープ（守るデータの実行も同じスコープ）では、通信の前に止まること。 - LAN の機器を呼ぶ正当な使い方は、管理者の設定（egress.lan_allowed_hosts）だけが許し、ワークフローの定義では広げられないこと。 設定でもループバック・メタデータ・公開の範囲（0.0.0.0/0）は許せないこと。 - 外部の正当な宛先は通ること。 - 取得先が決まっているもの（GitHub・Hugging Face・Docker Hub）は、https・許可ホストだけ。リダイレクトの各段も検査すること。 外へは出ない（相手はローカルの試験サーバー・MockTransport。名前の解決は差し替え）。 根拠: 2026-11-29 利用者「ルートマップの安全最適化及び処理最適化」。docs/route-consolidation.md §7、`./deck.sh route-verify` の KNOWN_GAPS（高: nodes の http 系 3 ノード・中: 通知の Webhook）。
+
+- `test_http_request_node_refuses_internal_addresses`
+- `test_webhook_node_refuses_internal_addresses`
+- `test_download_node_refuses_internal_addresses`
+- `test_http_request_node_refuses_redirect_to_internal` — 外部（公開とみなす名前）が 302 でクラウドのメタデータへ向けても、各段の検査で断つ。以前は follow_redirects=True で届いた。
+- `test_download_node_refuses_redirect_to_internal`
+- `test_http_request_node_follows_safe_redirect_and_returns_body`
+- `test_http_request_post_becomes_get_on_303`
+- `test_webhook_node_posts_to_external`
+- `test_webhook_node_does_not_follow_redirects`
+- `test_download_node_saves_external_file`
+- `test_nodes_stop_in_confidential_scope` — 秘密の会話・守るデータの実行（同じスコープ）では、通信の前に止まる。サーバーには届かない。
+- `test_node_config_cannot_widen_the_lan_allowlist` — ノードの設定（利用者・LLM が書く）に allow_lan などを足しても、内部へは出られない。許可は管理者の設定だけ。
+- `test_notification_webhook_refuses_internal_addresses`
+- `test_notification_webhook_reaches_external_and_not_in_secret_scope`
+- `test_notification_webhook_does_not_follow_redirect_to_internal`
+- `test_lan_policy_allows_only_listed_lan_hosts`
+- `test_lan_policy_cannot_open_loopback_metadata_or_everything`
+- `test_lan_policy_does_not_widen_ports_for_public_hosts`
+- `test_empty_lan_policy_equals_default`
+- `test_config_lan_allowed_hosts_is_validated`
+- `test_configured_lan_policy_reads_admin_config`
+- `test_redirect_target_resolves_relative_location`
+- `test_redirect_target_ignores_non_redirects`
+- `test_pinned_get_sync_requires_https_and_allowed_host`
+- `test_pinned_get_sync_checks_every_redirect_hop`
+- `test_pinned_get_sync_follows_to_allowed_cdn_and_enforces_limit`
+- `test_pinned_get_sync_http_error_is_oserror`
+- `test_pinned_get_sync_stops_in_confidential_scope`
+- `test_pinned_client_checks_redirect_hops`
+- `test_hf_search_client_is_pinned_to_hugging_face` — 検索の「次のページ」の URL が別のホストでも、トークンつきの要求は出ない。
+- `test_private_ok_policy_for_hub_and_health_blocks_only_metadata`
+- `test_private_ok_policy_is_not_external_but_public_is_stopped_in_secret_scope`
+- `test_ollama_hf_search_goes_through_hf`
 
 ### backend/tests/test_electricity.py
 
