@@ -386,3 +386,20 @@ def test_ollama_hf_search_goes_through_hf(monkeypatch):
 
     monkeypatch.setattr(hf, "search_models", fake)
     assert run(ollama.hf_search("q")) == [{"repo": "a/b", "downloads": 3, "likes": 2, "pull_hint": "hf.co/a/b"}]
+
+
+def test_pinned_get_sync_reads_a_streamed_body_that_arrives_after_the_headers(monkeypatch):
+    """本文が後から流れてくる（読み込み済みでない）応答も最後まで読める。
+    根拠: 2026-11-29 本番。後始末の入れ物を捨てて応答が閉じられ、GitHub の Release の確認が 200 なのに StreamClosed で失敗し、
+    本体・Strata・Radiance・Maya の更新の確認と Add-on の取得が止まった。content= の応答（読み込み済み）では起きないので見逃していた。"""
+    import gc
+
+    class Body(httpx.SyncByteStream):
+        def __iter__(self):
+            gc.collect()                       # 捨てられた後始末があれば、ここで回収されて応答が閉じられる
+            yield b'{"tag_name": '
+            yield b'"ControlDeck_v1.0"}'
+
+    _mock_sync(monkeypatch, lambda request: httpx.Response(200, stream=Body()))
+    body = egress.pinned_get_sync("https://api.github.com/r", hosts=egress.GITHUB_API, limit=1000)
+    assert body == b'{"tag_name": "ControlDeck_v1.0"}'

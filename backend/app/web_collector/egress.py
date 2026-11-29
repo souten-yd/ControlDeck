@@ -357,8 +357,10 @@ def pinned_stream_sync(url: str, *, hosts: Iterable[str], headers: dict | None =
                 if nxt is None:
                     if response.status_code >= 400:
                         raise EgressHttpError(response.status_code)
-                    hop.pop_all()                      # 閉じるのは外の stack（呼び出し側が読み終えるまで開けておく）
-                    stack.callback(response.close)
+                    # 閉じるのは外の stack（呼び出し側が読み終えるまで開けておく）。pop_all() の返す入れ物は必ず外の stack に
+                    # 入れて持つ。捨てると client.stream の後始末（generator）が回収されたときに応答が閉じられ、本文を読めない
+                    # （2026-11-29 本番: Release の確認が 200 なのに StreamClosed で「確認できません」）。
+                    stack.enter_context(hop.pop_all())
                     yield response
                     return
             current = nxt
