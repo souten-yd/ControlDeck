@@ -395,7 +395,7 @@ async def ingest(records: list[dict]) -> dict:
     import asyncio
 
     from app.knowledge import ingest as kingest
-    from app.knowledge import store
+    from app.knowledge import intake, store
     from app.workflows import rag
 
     added, unchanged, refs = 0, 0, []
@@ -409,7 +409,7 @@ async def ingest(records: list[dict]) -> dict:
         import hashlib
 
         result = await asyncio.to_thread(
-            store.add_document, name, chunks, source=rec["source"], title=rec["title"], url=rec["url"],
+            intake.intake, name, chunks, source=rec["source"], title=rec["title"], url=rec["url"],
             ext_id=rec["ext_id"], sha256=hashlib.sha256(rec["body"].encode()).hexdigest(), body=rec["body"],
             meta={"biblio": rec["biblio"]}, model=model, sensitivity="public")
         # 公式 API・フィードから取った公開の資料は外へ出てよい（利用者の決定 2026-11-29。守るのは自分のアイデアと規格だけ）。

@@ -12,7 +12,7 @@ for (const width of [1280, 320]) {
     await page.goto("/knowledge");
     await expect(page.getByRole("button", { name: "探す", exact: true }).first()).toBeVisible();
 
-    await page.getByRole("button", { name: "規格の管理" }).click();
+    await page.getByRole("button", { name: "規格", exact: true }).first().click();
     await page.getByRole("button", { name: "規格を登録" }).first().click();
     const sheet = page.getByRole("dialog");
     const number = `IEC 61000-4-${width === 320 ? 3 : 2}:2025`;
@@ -32,6 +32,17 @@ for (const width of [1280, 320]) {
     await page.screenshot({ path: `test-results/knowledge-standards-${width}.png`, fullPage: true });
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
     expect(overflow).toBeLessThanOrEqual(0);
+
+    // 規格の入口は「規格」タブ 1 つ: 「資料の管理」には規格の資料集を出さない・横断の検索の規格の結果は「規格」タブの詳細へ行く
+    await page.getByRole("button", { name: "資料の管理" }).click();
+    await expect(page.getByRole("button", { name: "standards", exact: true })).toHaveCount(0);
+    await page.getByRole("button", { name: "探す", exact: true }).first().click();
+    await page.getByPlaceholder(/言葉・公報番号・規格番号で探す/).fill(number.split(":")[0]);
+    await page.getByRole("button", { name: "規格", exact: true }).last().click();
+    await page.getByRole("button", { name: "探す", exact: true }).last().click();
+    await page.getByText(/イミュニティ試験/).first().click();
+    await expect(page.getByRole("dialog")).toBeVisible();
+    await expect(page.getByRole("button", { name: "規格を登録" }).first()).toBeVisible();   // 規格タブへ移っている
   });
 }
 

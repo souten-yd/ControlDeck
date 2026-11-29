@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 310 ファイル、3315 テスト（目的の未記入 93 ファイル）
+- backend: 310 ファイル、3316 テスト（目的の未記入 93 ファイル）
 - E2E: 164 spec、394 テスト
 
 ## backend（backend/tests）
@@ -2251,6 +2251,7 @@
 - `test_whole_documents_when_they_fit_else_outline_with_all_claims`
 - `test_cloud_consumers_get_no_confidential_or_prohibited_documents`
 - `test_standards_are_split_by_clause_and_gated_by_license`
+- `test_every_write_goes_through_intake_and_standards_need_license_input` — 知識の DB への書き込みは intake（入口）だけ。ライセンスの判定も intake の中だけ。
 - `test_new_edition_supersedes_the_current_one`
 - `test_pdf_pages_figures_and_original_are_kept`
 - `test_assistant_tool_respects_the_consumer`

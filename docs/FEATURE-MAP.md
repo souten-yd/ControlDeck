@@ -5,7 +5,7 @@
 画面・API・ファイル・オプション機能がどの機能にも属さない、2 つの機能が同じパスを持つ、などは `./deck.sh feature-map --check`（dev-check の 1 項目）が落とす。
 関数単位の地図は作らない。同じ内容は画面（ルートマップの「機能」）と `GET /api/v1/feature-map` でも引ける。
 
-- 機能: 34 件、画面: 29 本、API: 787 本、ファイル: 736 件、資料: 86 件、オプション機能: 31 件、ルートマップのルート: 127 本
+- 機能: 34 件、画面: 29 本、API: 786 本、ファイル: 737 件、資料: 86 件、オプション機能: 31 件、ルートマップのルート: 127 本
 - どの機能にも属さない: API 0・画面 0・ファイル 0・オプション機能 0（資料 0・backend の試験 6・E2E 26 は持ち主が決まらないだけで不合格にしない）
 
 ## 開発
@@ -28,7 +28,7 @@
 | 音声（入力・読み上げ）（`speech`） | - | 8 | 13 | 3 | 0 | 3 | 2 |
 | 会話の記憶（`memory`） | - | 10 | 6 | 0 | 0 | 0 | 1 |
 | Skills（`skills`） | - | 2 | 6 | 2 | 0 | 0 | 0 |
-| Knowledge（`knowledge`） | `/knowledge`<br>`/knowledge/flow` | 38 | 53 | 18 | 6 | 6 | 10 |
+| Knowledge（`knowledge`） | `/knowledge`<br>`/knowledge/flow` | 37 | 54 | 18 | 6 | 6 | 10 |
 | Patent（`patents`） | `/patents`<br>`/patents/:id` | 42 | 23 | 6 | 3 | 0 | 4 |
 | Models（`models`） | `/models` | 93 | 65 | 68 | 18 | 10 | 13 |
 | LLM ゲートウェイ（`llm-gateway`） | - | 22 | 11 | 7 | 0 | 4 | 12 |
@@ -197,8 +197,8 @@ AI。AI に渡す技能（同梱・登録）
 AI。知識の保管庫（検索・本文・関連・規格・守るデータ）
 
 - 画面: `/knowledge`（`frontend/src/pages/Knowledge.tsx`）、`/knowledge/flow`（`frontend/src/pages/KnowledgeFlow.tsx`）
-- API（38 本）: `/knowledge/assets`（1）、`/knowledge/collections`（15）、`/knowledge/defaults`（1）、`/knowledge/documents`（8）、`/knowledge/essences`（4）、`/knowledge/find`（1）、`/knowledge/links`（1）、`/knowledge/rebuild`（2）、`/knowledge/standards`（5）
-- ファイル（53 件）: `backend/app/knowledge/`（27）、`backend/app/workflows/`（9）、`frontend/src/api/`（1）、`frontend/src/features/knowledge/`（14）、`frontend/src/pages/`（2）
+- API（37 本）: `/knowledge/assets`（1）、`/knowledge/collections`（15）、`/knowledge/defaults`（1）、`/knowledge/documents`（8）、`/knowledge/essences`（4）、`/knowledge/find`（1）、`/knowledge/links`（1）、`/knowledge/rebuild`（2）、`/knowledge/standards`（4）
+- ファイル（54 件）: `backend/app/knowledge/`（28）、`backend/app/workflows/`（9）、`frontend/src/api/`（1）、`frontend/src/features/knowledge/`（14）、`frontend/src/pages/`（2）
 - 試験（backend 18 件）: `test_explicit_knowledge_query.py`、`test_hub_expand.py`、`test_knowledge_bulk.py`、`test_knowledge_documents.py`、`test_knowledge_essence.py`、`test_knowledge_essence_cross.py`、`test_knowledge_links.py`、`test_knowledge_map.py`、`test_knowledge_r3.py`、`test_knowledge_rebuild.py`、`test_knowledge_storage.py`、`test_knowledge_store.py`、`test_llm_chokepoint.py`、`test_patent_analytics.py`、`test_patent_watch.py`、`test_protection.py`、`test_settings_keys.py`、`test_standards_license.py`
 - E2E（6 件）: `button-sweep.spec.ts`、`knowledge-essence-cross.spec.ts`、`knowledge-essence.spec.ts`、`knowledge-map.spec.ts`、`knowledge.spec.ts`、`patents-ux.spec.ts`
 - 資料: `docs/HANDOFF-knowledge-platform.md`、`docs/PLAN-knowledge-platform.md`、`docs/design-rag-multimodel-attachments.md`、`docs/reranker-evaluation.md`、`docs/research-patent-standards-rag.md`、`docs/standards-license-policy.md`

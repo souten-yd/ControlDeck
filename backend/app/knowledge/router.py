@@ -17,7 +17,7 @@ from pydantic import BaseModel, Field
 
 from app.audit import service as audit
 from app.database import get_db
-from app.knowledge import documents, standards, store
+from app.knowledge import documents, intake, standards, store
 from app.knowledge import standards_license as sl
 from app.models import User
 from app.security.deps import require_permission
@@ -41,6 +41,7 @@ class FindBody(BaseModel):
     scope: str = Field(default="all", pattern="^(all|general|patents|standards|news)$")
     limit: int = Field(default=10, ge=1, le=30)
     include_conversations: bool = False
+    include_superseded: bool = False   # 規格の旧版（現行の要求として使わない）。既定は除く
 
 
 @router.post("/find")
@@ -63,6 +64,8 @@ async def find(body: FindBody, user: User = VIEW):
     ranked = await asyncio.to_thread(
         documents.search_documents, body.query, names=collections, consumer="human", query_vector=vector, model=model,
         mode="hybrid" if vector is not None else "fulltext", limit=body.limit)
+    if not body.include_superseded:
+        ranked = await asyncio.to_thread(standards.drop_superseded, ranked)
     return {"results": [{
         "ref": d["ref"], "title": d["title"], "collection": d["collection"], "relation": d["relation"],
         "via": d.get("via", ""), "sensitivity": d["sensitivity"],
@@ -371,8 +374,10 @@ async def import_collection(name: str, request: Request, file: UploadFile = File
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     if not await asyncio.to_thread(rag.collection_exists, name):
         raise HTTPException(status_code=404, detail="コレクションが見つかりません")
-    if (await asyncio.to_thread(store.require_collection, name)).shard == bulk.STANDARDS_SHARD:
-        raise HTTPException(status_code=422, detail=bulk.STANDARDS_REFUSED)
+    try:   # 書き込みの判定は入口（intake）だけ。規格の分野は一括では入れない
+        await asyncio.to_thread(intake.admit, name)
+    except store.KnowledgeError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
 
     suffix = Path(file.filename or "").suffix.lower()
     if suffix not in (".ndjson", ".jsonl", ".json", ".csv"):
@@ -496,11 +501,6 @@ class StandardBody(DecideBody):
     note: str = Field(default="", max_length=2000)
 
 
-class StandardSearchBody(BaseModel):
-    query: str = Field(min_length=1, max_length=500)
-    include_superseded: bool = False
-
-
 @router.get("/standards")
 def list_standards(user: User = VIEW):
     return {"standards": _wrap(standards.list_standards),
@@ -546,11 +546,6 @@ async def add_standard(body: StandardBody, request: Request, user: User = Depend
     audit.record(db, "knowledge.add_standard", user=user, resource_type="standard", resource_id=body.designation,
                  request=request, metadata={"job_id": job.id, "instrument": body.instrument})
     return {"job_id": job.id}
-
-
-@router.post("/standards/search")
-def search_standards(body: StandardSearchBody, user: User = VIEW):
-    return {"results": _wrap(standards.search, body.query, include_superseded=body.include_superseded)}
 
 
 @router.delete("/standards/{ref}")

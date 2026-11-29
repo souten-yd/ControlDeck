@@ -25,7 +25,7 @@ from pathlib import Path
 import httpx
 import numpy as np
 
-from app.knowledge import migrate, store
+from app.knowledge import intake, migrate, store
 from app.workflows import chunkers
 
 logger = logging.getLogger("control_deck.rag")
@@ -232,6 +232,10 @@ async def add_document(
         cfg.update({k: v for k, v in config_override.items() if k in DEFAULT_CONFIG})
     if ref is None or config_override:
         await asyncio.to_thread(set_config, collection, cfg)
+    try:   # 入口の判定（埋め込みの前に。規格などは license_input の無いこの口からは入れない）
+        admission = await asyncio.to_thread(intake.admit, collection)
+    except store.KnowledgeError as exc:
+        raise RagError(str(exc)) from exc
     # strategy: この文書だけの分け方（コレクションの設定は変えない）。Web の取り込みは見出しで分ける
     # （2026-11-21 本番の評価: 見出しで分けると検索の当たり 19→23/26、答えの正解 20→23/26）
     chunk_objs = chunkers.chunk(text, {**cfg, "strategy": strategy} if strategy in chunkers.STRATEGIES else cfg)
@@ -250,7 +254,7 @@ async def add_document(
     chunks = [store.NewChunk(text=c.text, parent=c.parent, vector=e) for c, e in zip(chunk_objs, embeddings)]
     try:
         result = await asyncio.to_thread(
-            store.add_document, collection, chunks, source=source or "document", title=source or "",
+            intake.write, admission, chunks, source=source or "document", title=source or "",
             meta={"strategy": cfg["strategy"]}, model=cfg["embed_model"], replace_collection=reset, body=text,
             basis=basis)
     except store.KnowledgeError as exc:

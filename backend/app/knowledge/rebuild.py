@@ -115,9 +115,14 @@ async def _reingest(ref: str, describe_figures: bool, force: bool = False) -> st
     doc = await asyncio.to_thread(documents.get_document, ref)
     original = next(a for a in doc["assets"] if a["role"] == "original")
     path = store.blob_path(original["sha256"])
+    from app.knowledge import intake
+
+    # 規格は登録のときの入手経路などから入口で判定し直す（判定は intake の中だけ）
+    license_input = intake.license_from_meta(doc["meta"])
+    extra = {"license_input": license_input, "clauses": True, "meta": doc["meta"]} if license_input else {}
     result = await ingest.ingest_pdf(doc["collection"], path, title="", ext_id=doc["ext_id"],
                                      sensitivity=doc["sensitivity"], ai_use=doc["ai_use"], describe_figures=describe_figures,
-                                     force=force)
+                                     force=force, **extra)
     new_ref = f"{documents.parse_ref(ref)[0]}:{result['doc_id']}"
     if new_ref != ref:
         await asyncio.to_thread(_repoint, ref, new_ref)

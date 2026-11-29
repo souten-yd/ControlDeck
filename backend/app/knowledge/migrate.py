@@ -25,7 +25,7 @@ from pathlib import Path
 import numpy as np
 
 from app.config import data_dir
-from app.knowledge import store
+from app.knowledge import intake, store
 
 LEGACY_DEFAULT_MODEL = "nomic-embed-text"
 ANSWER_TITLE = re.compile(r"^\w{0,12}回答[:：]")
@@ -132,7 +132,7 @@ def import_legacy_collection(path: Path) -> dict:
                 meta = {}
             # 旧 RAG は AI の回答も原文と同じに入っていた。「…回答:」は推論として取り込む
             basis = "model_inference" if ANSWER_TITLE.match(doc["source"] or "") else "source_fact"
-            result = store.add_document(name, chunks, source=doc["source"] or "document",
+            result = intake.intake(name, chunks, source=doc["source"] or "document",
                                         title=doc["source"] or "", meta=meta, model=model,
                                         ext_id=f"legacy:{doc['id']}", basis=basis)
             _set_created(name, result["doc_id"], doc["added_at"])
@@ -235,7 +235,7 @@ def import_rdh(path: Path) -> dict:
                 except json.JSONDecodeError:
                     meta = {}
                 meta["researchdatahub"] = {"doc_id": doc["id"], "collection": coll["name"], "doc_date": doc["doc_date"]}
-                result = store.add_document(name, chunks, source=doc["source"] or "", title=doc["title"] or "",
+                result = intake.intake(name, chunks, source=doc["source"] or "", title=doc["title"] or "",
                                             url=doc["url"] or "", ext_id=doc["ext_id"], sha256=doc["hash"] or "",
                                             body=doc["body"], meta=meta)
                 if result.get("unchanged"):

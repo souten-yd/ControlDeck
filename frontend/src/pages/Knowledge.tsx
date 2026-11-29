@@ -17,6 +17,7 @@ import { RebuildSheet } from "../features/knowledge/RebuildSheet";
 
 interface Collection {
   collection: string;
+  shard?: string;
   chunks: number;
   documents: number;
   strategy: string;
@@ -55,11 +56,14 @@ export default function KnowledgePage() {
   const [deleting, setDeleting] = useState<string | null>(null);
   const [tab, setTab] = useState<"find" | "cross" | "collections" | "standards">("find");
   const [rebuilding, setRebuilding] = useState(false);
+  const [standardRef, setStandardRef] = useState<string | null>(null);
 
   const { data: cols, isLoading } = useQuery({
     queryKey: ["knowledge"],
     queryFn: () => api<Collection[]>("/knowledge/collections"),
   });
+  // 規格の資料集は「規格」タブだけで扱う（登録は判定つきの入口 1 本。ここには出さない）
+  const managed = (cols ?? []).filter((c) => c.shard !== "standards");
   const del = useMutation({
     mutationFn: (name: string) => api(`/knowledge/collections/${name}`, { method: "DELETE" }),
     onSuccess: () => {
@@ -75,7 +79,7 @@ export default function KnowledgePage() {
           <IconButton variant="primary" label="コレクション作成" onClick={() => setCreating(true)}><IconPlus /></IconButton>
         )} />
       <SegmentedTabs className="mb-4" value={tab} onChange={setTab}
-        tabs={[["find", "探す"], ["cross", "知識の横断", "知識横断"], ["collections", "資料の管理", "資料管理"], ["standards", "規格の管理", "規格管理"]] as const} />
+        tabs={[["find", "探す"], ["cross", "知識の横断", "知識横断"], ["collections", "資料の管理", "資料管理"], ["standards", "規格"]] as const} />
       {tab === "collections" && can("settings.manage") && (
         <div className="-mt-1 mb-3 flex justify-end">
           <button className="min-h-11 rounded-xl px-3 text-sm text-accent-700 hover:bg-accent-600/10 dark:text-accent-300" onClick={() => setRebuilding(true)}>作り直し</button>
@@ -83,13 +87,15 @@ export default function KnowledgePage() {
       )}
 
       {(tab === "find" || tab === "cross") && <FlowEntry className="mb-3" />}
-      {tab === "cross" ? <EssenceCross /> : tab === "find" ? <KnowledgeSearch /> : tab === "standards" ? <StandardsPanel /> : isLoading ? (
+      {tab === "cross" ? <EssenceCross /> : tab === "find" ? (
+        <KnowledgeSearch onOpenStandard={(ref) => { setStandardRef(ref); setTab("standards"); }} />
+      ) : tab === "standards" ? <StandardsPanel initialOpen={standardRef} onOpened={() => setStandardRef(null)} /> : isLoading ? (
         <Skeleton className="h-24" />
-      ) : !cols || cols.length === 0 ? (
+      ) : managed.length === 0 ? (
         <EmptyState>コレクションがありません。作成して文書を取り込みましょう。</EmptyState>
       ) : (
         <ul className="space-y-3">
-          {cols.map((c) => (
+          {managed.map((c) => (
             <li key={c.collection} className="rounded-2xl border border-zinc-200 bg-white p-4 shadow-sm dark:border-zinc-800 dark:bg-zinc-900">
               <div className="flex items-center gap-3">
                 <span className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-accent-600/15 text-accent-600 dark:text-accent-400">📚</span>
