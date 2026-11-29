@@ -1,0 +1,33 @@
+# LLM・GPU の入口の統合の計画（2026-11-29）
+
+利用者（2026-11-29）「MediaForge や SonicForge 含めて ControlDeck 全体のゲートウェイの最適化も進めて。LLM 管理機能の最適化を図って欲しい。無駄なルートの乱立などがあれば統一して IF を合わせた上で、切り替えできるとか後で改修が容易になるように工夫できないか」。AGENTS.md「道は関所に集める」の LLM の関所の仕上げ。
+
+## 棚卸しの要点（2026-11-29、読むだけの調査）
+- **入口が 6 系統**: A ゲートウェイの HTTP（OpenCode・外部・箱）／B 内部の runtime_provider の直結（アシスタント・ニュース・RAG）／C ワークフローの直接の呼び出し（#772 で runtime_provider.post_json へ寄せた）／D Add-on 用 AI ゲートウェイ（Add-on と、特許・知識が private 関数を借りて使う）／E Add-on の埋め込み・rerank・常駐の保持（llama.cpp 固定）／F 本体の子プロセスの独自ランタイム（CPU のニュース用 LLM・reranker）。A・B・C は同じ「宛先を解決して送る」を別実装し、GPU の借り受け（lease）・載せ替えの調停（swap_scheduler）が入口によって効いたり効かなかったりする。
+- **ランタイムの共通の型が無い**（local_llm.py が同名の関数を持つ慣習で委譲）。ランタイムを 1 つ足すと 14〜16 か所を触る。Ollama は管理の一員でない（既定の selected_runtime なのに）。
+- **モデルの選び方の入口が 10 か所**、**GPU の解放のループが 4 重＋アイドル解放 3 ループ**、**サイズの決め打ち 28GiB が 3〜4 か所**、「ローカル専用か」の判定が 7 か所。
+- 不具合の疑い: R4 ワークフローの LLM ノードが Strata・Maya・Radiance を起動しない（停止中なら接続失敗）／R5 Add-on の常駐の保持（SonicForge の会話中に LLM を温める）が llama.cpp 固定で、Strata 選択中は 503／R10 OpenCode・Nexarch の事前の温めがゲートウェイの URL では何もしない。
+- MediaForge・SonicForge のソースは GitHub（souten-yd/ControlDeckMediaForge・ControlDeckSonicForge）。Add-on との契約面（`/addon-runtime/{id}/ai/*`・`/resources/*`・逆向きの `/addon/v1/resources/*`・capability 名・loopback の認可）は**変えない**（変えると Add-on の作り直しが要る）。
+
+## 目指す形
+- **ランタイムの登録表と共通の IF（Adapter）**: `installed / instances / get / start / stop / health / ensure_ready / chat_endpoint / prepare_request / fit_output / capabilities / gpu_footprint`。既存のモジュールを包んで登録し、ランタイムを足すときは Adapter を 1 つ書いて登録するだけにする。Ollama は start/stop を持たない Adapter、cloud は lease の要らない Adapter として同じ表に入れる。
+- **入口は 1 つ（LlmClient）**: 内部の呼び出しはすべて `LlmClient.complete/stream/embed`（lease・載せ替えの調停・OOM の記録・守るデータの関門を 1 か所で）。外向けの HTTP ゲートウェイ（A）と Add-on 用（D）はその薄い包装。
+- **選び方は 1 つ（route）**: selected_runtime・preferred_models・capability を 1 つのルーティングの設定にまとめ、`gateway.resolve_instance` と `ai_gateway.resolve_ai_target` を同じ関数にする。切り替え（既定のランタイム・用途ごとのモデル）は設定だけで変わる。
+- **GPU**: ResourceProvider の IF（良い作り）は変えない。解放のループを Adapter.stop を使う 1 つの「解放計画」に、28GiB の決め打ちを Adapter.gpu_footprint（実測）に寄せる。
+- **ローカル専用の判定は 1 関数**（`is_local(target)`）。
+
+## 段（各段は単独でマージでき、振る舞いを変えない・不具合だけを直す順）
+| 段 | 中身 | 危険 |
+|---|---|---|
+| 0 | 計測: 入口ごとの要求の件数（本番のログ）、MediaForge・SonicForge が A を直接叩くか、R4・R5 の実機の再現 | なし（読むだけ） |
+| 1 | 掃除と不具合: route_map の訂正（assistant・news・workflows は直結、Ollama の転送は無い）、死んだコードと紛らわしい名前（`gpu_release` → 役割の名前、`runtime_lifecycle` の整理）、R10 温めをゲートウェイの URL に対応、R5 常駐の保持を local_llm 経由に、R4 を local_llm.ensure_ready_by_base_url へ | 低 |
+| 2 | Adapter の Protocol と登録表を local_llm に（既存を包むだけ）。gpu_footprint・chat_endpoint・prompt_room を足し、28GiB を寄せる | 低 |
+| 3 | 選び方の一本化（resolve_instance と _xxx_target を route(request) に。OpenCode の窓の再現・_auto_target・runtime_route も） | 中 |
+| 4 | admission の部品化（lease＋ensure_ready＋release を 1 つのコンテキストマネージャに。A・D・E が使う。中身は移すだけ） | 中 |
+| 5 | 内部の入口の統一（B を LlmClient に寄せ、内部の経路にも lease・調停を通す）。**最も危険**: 設定のフラグで切り替えられるようにし、実機で時間をかけて確かめる | 高 |
+| 6 | 解放のループの統合・Ollama の Adapter 化 | 中〜高 |
+| 7 | 管理の REST と画面を共通のスキーマに（画面の変更を伴うので別 PR） | 中 |
+
+- 本番の中核（`gateway.gateway_chat`・`_acquire_gateway_lease`・swap_scheduler・`release_on_request` の解放量の申告）は事故の跡が詰まっているので、中身を書き換えず呼び出し側を寄せる。
+- 各段でルートマップを直し、route-verify の例外を増やさない（AGENTS.md「道は関所に集める」）。
+- Add-on の契約面は変えない。変える必要が出たら、GitHub のソースから作り直して版を上げる（手元の写しは無い）。
