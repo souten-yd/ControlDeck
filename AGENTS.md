@@ -76,6 +76,8 @@ scripts/ 配下は deck.sh への互換ラッパーのみ。新しい運用操�
 - マイルストーンが達成された時点で、検証済み `main` のSHAをタグ付けし、GitHub Releaseを公開する。PRのマージとReleaseの発行は別工程として必ず双方を確認する。
 - リリース時は更新方法、前バージョンへの復旧方法、テスト・未検証事項、対応PRを記録する。
 - 運用詳細・チェックリストは `docs/development-release-policy.md` を正とする。
+- **Release の前に `./deck.sh release-check`**（出す予定のコミットの新しいコードで、本物の GitHub へ読むだけの通信をし、本体の更新の確認・Add-on の Release の情報・Strata/Maya-S/Radiance/Sly-Radiance の更新の確認が通るかを試す。何もダウンロード・適用しない。失敗したら Release しない。2026-11-29 v0.223 で更新の確認そのものが壊れ、模擬の試験では見逃した）。
+- **clone・worktree ごとに `./deck.sh git-setup` を 1 回**: 生成物の docs（`test-catalog.md`・`ROUTE-MAP.md`・`FEATURE-MAP.md`）のぶつかりを merge driver が自動で解く（main 側を取る）。解いた後は dev-check の「生成物が古くない」が作り直しを促す（`./deck.sh test-catalog`・`route-map`・`feature-map`）。`implementation-status.md`・`ISSUES.md` は `merge=union`（両方を残す）。未登録は dev-check が案内する。
 
 ## 不具合・診断・テストの決まり（必須）
 

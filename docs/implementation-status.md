@@ -1,5 +1,11 @@
 # 実装状況
 
+## 2026-11-29 開発の仕組み 3 点（生成物のぶつかりの自動解消・release-check・スキルの教訓）
+- 利用者の了承（2026-11-29）。生成物（`test-catalog.md`・`ROUTE-MAP.md`・`FEATURE-MAP.md`）が rebase のたびにぶつかり、手で作り直していた。`.gitattributes` で生成物に `merge=regen`・`ISSUES.md` にも `merge=union` を指し、merge driver（`app/maintenance/git_merge.py`・`./deck.sh git-setup` で clone ごとに 1 回登録）が普通の 3 方向の合流を試し、ぶつかったら自分側（rebase では main 側）を取る。dev-check に「生成物が古くない」（目録・ルートマップに `--check` を足した）と「git の合流の設定」（未登録は案内だけ）を追加。
+- `./deck.sh release-check`（`app/maintenance/release_check.py`）: Release の前に、本物の GitHub へ読むだけの通信で、本体の更新の確認（`_remote_release`。`status()` は本番の checkout を要求し worktree では断られるため通信の部分を直接）・Add-on の Release の情報と成果物の選択・Strata/Maya-S/Radiance/Sly-Radiance の最新版の確認を試す。何もダウンロード・適用しない。新しい出口は作らず既存の egress 経由の関数を呼ぶ（ルートマップの `ext-release-update` に記載）。2026-11-29 の v0.223 の StreamClosed を模擬の試験が見逃したことの対策。
+- `controldeck-development` スキルに、実データの写しで確かめる・外の通信は本物の形で試す・機能マップとルートマップを先に見る（知識 DB の入口は 1 つ）を足した。AGENTS.md に Release の前の release-check と git-setup を記載。
+- 試験: `test_git_merge_driver.py`（一時のリポジトリでの本物の rebase。driver ありで自動解消・無しでぶつかる）・`test_release_check.py`・`test_dev_check.py`。確かめられなかった点: GitHub の画面のマージには効かない。
+
 ## 2026-11-29 更新の確認が「公式の正式 Release を確認できません」になる不具合を直す
 - v0.223 の外への出口の統合（#776）の `egress.pinned_stream_sync` が、後始末の入れ物を捨てて応答を閉じていた。本文が後から流れる本物の応答で StreamClosed になり、本体・Strata・Radiance・Maya の更新の確認と Add-on の取得が失敗していた。入れ物を外の stack に入れて持つ。試験は本文が後から流れる応答で確かめる。
 

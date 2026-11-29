@@ -172,3 +172,15 @@ def test_feature_map_check_passes_skips_and_fails():
     assert dc.check_feature_map((0, "機能 34 件 / API 787 本 / 既知の例外 0 件 / 新しい不合格 0 件\n合格\n")).status == dc.OK
     bad = dc.check_feature_map((1, "機能 34 件 / API 787 本 / 既知の例外 0 件 / 新しい不合格 2 件\n不合格\n"))
     assert bad.status == dc.NG and "新しい不合格 2 件" in bad.message
+
+
+def test_generated_docs_and_git_driver_checks():
+    # 目的: rebase の後に生成物が古いまま残らないようにする（merge driver は main 側を取るだけなので作り直しが要る）。
+    # driver 未登録は案内だけ（落とさない）
+    assert dc.check_generated_docs(None).status == dc.SKIP
+    assert dc.check_generated_docs([]).status == dc.OK
+    bad = dc.check_generated_docs(["docs/test-catalog.md"])
+    assert bad.status == dc.NG and "./deck.sh test-catalog" in bad.fixes[0]
+    assert dc.check_git_driver(True).status == dc.OK
+    missing = dc.check_git_driver(False)
+    assert missing.status == dc.SKIP and "git-setup" in missing.message
