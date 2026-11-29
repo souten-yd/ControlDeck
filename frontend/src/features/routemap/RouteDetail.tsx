@@ -2,7 +2,8 @@
  * 普段: 元 → 先・道・流れるもの・守り・ファイル。エキスパート: 備考・呼び出し元・道具・通知の種類・同じ組・id。 */
 import { useMemo } from "react";
 import { ExpertHint, useExpert } from "../../components/ExpertSwitch";
-import { bundleKey, channelColor, GUARD_GLYPH, shortLabel, type RmRoute, type RouteMapData, type Selection } from "./model";
+import { IconLock } from "../../components/icons";
+import { bundleKey, channelColor, GUARD_GLYPH, isLocked, lockIndex, shortLabel, type RmRoute, type RouteMapData, type Selection } from "./model";
 
 export function Swatch({ channel, className = "h-2.5 w-2.5" }: { channel: string; className?: string }) {
   return <span aria-hidden className={`inline-block shrink-0 rounded-full ${className}`} style={{ background: channelColor(channel) }} />;
@@ -38,6 +39,7 @@ export function RouteRow({ route, data, selected, onSelect, anchor }: {
           <span className="line-clamp-2 break-words text-zinc-500 dark:text-zinc-400">{route.carries}</span>
           {expert && <code className="break-all text-[10px] text-zinc-400">{route.id}</code>}
         </span>
+        {isLocked(lockIndex(data), route.id) && <span data-locked title="鍵が効く道" className="mt-0.5 shrink-0 text-zinc-500 dark:text-zinc-400"><IconLock aria-label="鍵が効く道" className="h-3.5 w-3.5" /></span>}
         {!route.guards.length && <OpenBadge className="mt-0.5" />}
       </button>
     </li>
@@ -77,6 +79,7 @@ export function DetailBody({ data, selection, routes, onSelect, onCentre, centre
         <p className="break-words text-zinc-600 dark:text-zinc-300">{names.get(selection.id)}{expert && <code className="ml-1 text-[10px] text-zinc-400">{selection.id}</code>}</p>
         <p className="flex flex-wrap items-center gap-2 text-zinc-500">
           <span>出る {outs.length} 本・入る {ins.length} 本</span>
+          {here.some((r) => isLocked(lockIndex(data), r.id)) && <span className="inline-flex items-center gap-1"><IconLock aria-hidden className="h-3.5 w-3.5" />鍵が効く道 {here.filter((r) => isLocked(lockIndex(data), r.id)).length} 本</span>}
           {here.some((r) => !r.guards.length) && <OpenBadge count={here.filter((r) => !r.guards.length).length} />}
         </p>
         {centre !== selection.id && (
@@ -108,6 +111,8 @@ export function DetailBody({ data, selection, routes, onSelect, onCentre, centre
   const r = data.routes.find((x) => x.id === selection.id);
   if (!r) return null;
   const group = data.shared.find((g) => g.routes.includes(r.id));
+  const lock = lockIndex(data).get(r.id);
+  const lockText = (list: { id: string; label: string }[] | undefined, id: string) => list?.find((x) => x.id === id)?.label ?? id;
   const guardLabel = new Map(data.guards.map((g) => [g.id, g.label]));
   const nodeButton = (id: string) => (
     <button type="button" onClick={() => onSelect({ kind: "node", id })} title={names.get(id)}
@@ -128,6 +133,14 @@ export function DetailBody({ data, selection, routes, onSelect, onCentre, centre
         <span className="inline-flex items-center gap-1.5 rounded-full bg-zinc-100 px-2 py-0.5 text-zinc-700 dark:bg-zinc-800 dark:text-zinc-200"><Swatch channel={r.channel} />{channelLabel(r.channel)}</span>
         <span className="text-zinc-500">{data.areas.find((a) => a.id === r.area)?.label}</span>
       </p>
+      {lock && (
+        <div data-testid="route-lock" className="rounded-xl border border-zinc-300 bg-zinc-50 p-2.5 dark:border-zinc-700 dark:bg-zinc-800/60">
+          <p className="flex items-start gap-1.5 font-semibold leading-5 text-zinc-800 dark:text-zinc-100">
+            <IconLock aria-hidden className="mt-0.5 h-4 w-4 shrink-0" /><span>鍵: {lockText(data.lock?.roles, lock.role)}</span>
+          </p>
+          {lock.guards.length > 0 && <ul className="mt-1 space-y-0.5 pl-[22px] leading-relaxed text-zinc-600 dark:text-zinc-300">{lock.guards.map((g) => <li key={g}>{lockText(data.lock?.guards, g)}</li>)}</ul>}
+        </div>
+      )}
       <dl className="space-y-3">
         <div><dt className={dt}>流れるもの</dt><dd className="mt-0.5 break-words text-sm leading-relaxed">{r.carries}</dd></div>
         <div>

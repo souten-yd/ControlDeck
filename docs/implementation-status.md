@@ -6,6 +6,9 @@
 - route-verify の例外 38 → 3（LLM の出口の統合 #772 と合わせて）。試験 `test_egress_unify.py`（63 件）。
 ## 2026-11-29 モデルの起動中に別のモデルを要求しても失敗させない・起動の段ごとの時間・停止の成功判定
 - 調停役 `swap_scheduler` が起動中のモデル（Strata の `runtime_status` STARTING/LOADING・`provider_adapters` の予約中）を「載せている途中」と数え、別のモデルの要求は失敗させず終わりを待ってから載せ替える（status の `waiting_for_start`）。利用者の起動操作は `?on_conflict=wait|switch`（既定 wait・switch は `cancel_start` で先の起動を止める）。`strata_start_trace.py` が起動の段ごとの時間とログの各行の時刻を記録（`GET /models/strata/start-timings`・診断レポート）。`strata_gateway.stop_instance` は `server_stop_failed` でもプロセスが無ければ成功。試験は `test_swap_scheduler.py`・`test_llm_providers.py`・`test_strata_gateway.py`。画面の選択ボタンは未実装。
+## 2026-11-29 ルートマップに「鍵が効く所」
+- 利用者「ルートマップで鍵の場所を表示して」。鍵（会話の秘密の印）に当たる守りを `route_map.py` の `LOCK_GUARDS`（confidential・local_only・content_fingerprint）に分類し、`lock_routes()` が ROUTES の guards から役割を導く（stop＝外へ出る道で断る／local＝ローカル LLM だけ／keep＝外へ出さない／local_path＝ゲートウェイからローカルのランタイムへ続く道。手でルートを並べない）。`GET /api/v1/route-map` に `lock`（分類・役割の一言・ルートごとの役割）を足した。
+- 画面: 俯瞰に「鍵が効く所 N 本 →」の入口（守りのないルートの赤い入口の隣）。押すと鍵の守りを持つルートだけの図（分野をまたぐ）と一覧で、左の入口からゲートウェイを経てローカル LLM へ進む道と、外部 LLM・Web へ出る道の手前の関所の棒（断る所）が見える。通常の図でも鍵の守りを持つ線・箱に鍵の印（凡例つき）、一覧の行にも印。詳細の欄に「鍵: …」の一言（文は backend の `LOCK_ROLES`・`LOCK_GUARDS`）。PC 幅で 5 層まで横スクロールなしで収まるよう層の最小幅を詰めた。
 
 ## 2026-11-29 鍵のない会話から守る資料を Deep Research の情報源にしない
 - チャットの検索（`/chat/search` の deep）は、鍵のない会話（会話の指定なしを含む）で守る資料のコレクション（特許・規格）を情報源にすると 409。それまではその場だけ秘密にして結果を鍵のない会話へ返していた（後でクラウドへ履歴ごと出る道）。試験 `test_chat_search_refuses_protected_sources_unless_the_conversation_is_locked`。

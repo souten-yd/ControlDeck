@@ -272,3 +272,33 @@ def test_route_map_api_requires_admin_and_matches_the_data(admin_client):
     import re
 
     assert not re.search(r"(sk-[A-Za-z0-9]{10,}|hf_[A-Za-z0-9]{10,}|Bearer [A-Za-z0-9]{12,})", response.text)
+    # 鍵が効く所は、guards から導いた値と一致する（画面に手で写さない）
+    lock = {r["id"]: r for r in data["lock"]["routes"]}
+    assert {g["id"] for g in data["lock"]["guards"]} == set(route_map.LOCK_GUARDS)
+    assert {r["id"] for r in data["lock"]["roles"]} == set(route_map.LOCK_ROLES)
+    by_id = {r.id: r for r in route_map.ROUTES}
+    assert {rid for rid, r in lock.items() if r["guards"]} == {r.id for r in route_map.ROUTES if set(r.guards) & set(route_map.LOCK_GUARDS)}
+    assert all(r["role"] in route_map.LOCK_ROLES for r in lock.values())
+    assert all(set(r["guards"]) <= set(by_id[rid].guards) for rid, r in lock.items())
+
+
+def test_lock_routes_show_where_the_lock_stops_and_where_it_goes_local():
+    """目的: 「鍵が効く所」の役割が地図のデータから正しく導かれること。クラウドへ出る道は stop（断る所）、
+    ローカル専用の道は local、ゲートウェイからローカルのランタイムへ続く道は local_path で、外部へ出る道を local と見せない。
+    根拠: 2026-11-29 利用者「ルートマップで鍵の場所を表示して」。鍵は守るデータへの唯一の入口で、鍵をかけた会話はローカル LLM だけ。"""
+    assert not [p for p in route_map.validate() if "LOCK_GUARDS" in p]
+    lock = route_map.lock_routes()
+    by_id = {r.id: r for r in route_map.ROUTES}
+    external = {r.dst for r in route_map.ROUTES if r.channel == "egress"}
+    # ゲートウェイからクラウドへの道（本文の照合）と、runtime_provider の出口（check_destination）は「断る所」
+    assert lock["llm-cloud"][0] == "stop" and "content_fingerprint" in lock["llm-cloud"][1]
+    assert lock["llm-provider-egress"][0] == "stop"
+    # 守るデータを使う内部の LLM 呼び出しはローカルだけ
+    assert lock["llm-internal-features"][0] == "local"
+    # ローカルのランタイムへ続く道が添えられ、どれも同じ機械の中だけ
+    paths = [rid for rid, (role, _locks) in lock.items() if role == "local_path"]
+    assert "llm-local-llama" in paths
+    assert all("loopback" in by_id[rid].guards and by_id[rid].dst not in external for rid in paths)
+    for rid, (role, locks) in lock.items():
+        assert (role == "stop") == (by_id[rid].dst in external and bool(locks)), rid
+        assert bool(locks) == (role != "local_path"), rid

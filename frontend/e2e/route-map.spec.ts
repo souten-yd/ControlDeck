@@ -2,6 +2,7 @@
 //  - 最初の画面で全体（本数・守りのないルートの印・分野のカード）を出し、全 127 本の図は出さないこと（エキスパートの中だけ）
 //  - 分野・所を選ぶとその範囲だけの図になり、同じ元・先・道のルートが 1 本の線にまとまること
 //  - 箱・線・行を押すと詳細（流れるもの・守り・ファイル）が出て、PC 幅では図に重ならず、320px では下からのシートになること
+//  - 「鍵が効く所」（鍵の守りを持つルート）の入口・図・鍵の印・断る所・詳細の一言が出ること（2026-11-29 利用者「ルートマップで鍵の場所を表示して」）
 //  - 検索・守りのないルートの一覧・エキスパートの出し分け・動きを減らす設定で流れの点が止まること・横にはみ出さないこと
 // を確かめる。根拠: 2026-11-29 利用者「ルートマップって可視化できないか？」「UI/UX はデザイン性と利便性を備えて欲しい」。
 import { expect, test, type Page } from "@playwright/test";
@@ -73,6 +74,7 @@ for (const width of [1280, 320]) {
         const [a, b] = [boxes[i], boxes[j]];
         expect(a[0] < b[2] - 1 && b[0] < a[2] - 1 && a[1] < b[3] - 1 && b[1] < a[3] - 1, `boxes ${i} and ${j} overlap`).toBe(false);
       }
+      expect(await diagram.locator("[data-lock-mark]").count()).toBeGreaterThan(0);          // 通常の図にも鍵の印
       await noOverflow(page, width);
       await page.waitForTimeout(400);
       await shot("area");
@@ -120,6 +122,41 @@ for (const width of [1280, 320]) {
         await part("unguarded-diagram");
         await page.getByTestId("route-back").click();
       }
+
+      // ---- 鍵が効く所: 鍵の守りを持つルートだけの図（分野をまたぐ）。断る所とローカル LLM へ続く道が見える
+      const lockOpen = page.getByTestId("route-lock-open");
+      await expect(lockOpen).toBeVisible();
+      const locked = Number((await lockOpen.innerText()).match(/(\d+) 本/)![1]);
+      expect(locked).toBeGreaterThan(5);
+      await lockOpen.click();
+      await expect(page).toHaveURL(/v=lock/);
+      const lockDiagram = page.getByTestId("route-diagram");
+      await expect(lockDiagram).toBeVisible();
+      await expect(page.getByTestId("route-list").locator("[data-locked]")).toHaveCount(locked);
+      expect(await lockDiagram.locator("[data-lock-mark]").count()).toBeGreaterThan(3);      // 線の鍵の印
+      expect(await lockDiagram.locator("[data-lock-node]").count()).toBeGreaterThan(3);      // 箱の鍵の印
+      expect(await lockDiagram.locator("[data-lock-stop]").count()).toBeGreaterThan(0);      // クラウドへ出る道で断る所
+      await expect(lockDiagram.locator("[data-node=openrouter]")).toBeVisible();
+      await expect(lockDiagram.locator("[data-node=llama]")).toBeVisible();                  // ローカル LLM へ続く道
+      await expect(lockDiagram.locator("[data-node=llama] [data-lock-node]")).toHaveCount(0); // 鍵の守りを持たない道の先に印を付けない
+      await expect(page.locator("[data-legend-lock]")).toBeVisible();
+      await noOverflow(page, width);
+      await page.waitForTimeout(400);
+      await shot("lock");
+      await part("lock-diagram");
+      await page.locator("[data-route-row=llm-cloud]").click();
+      const lockNote = page.getByTestId("route-detail").getByTestId("route-lock");
+      await expect(lockNote).toContainText("鍵:");
+      await expect(lockNote).toContainText("断");
+      await page.waitForTimeout(300);
+      await shot("lock-detail");
+      if (!pc) { await page.getByRole("dialog").getByRole("button", { name: "閉じる" }).click(); await expect(page.getByRole("dialog")).toHaveCount(0); }
+      else await page.getByRole("button", { name: "詳細を閉じる" }).click();
+      await page.locator("[data-route-row=llm-local-llama]").click();                        // 添えた道: 鍵の説明は出すが、鍵の守りの印は無い
+      await expect(page.getByTestId("route-detail").getByTestId("route-lock")).toContainText("ローカル");
+      if (!pc) await page.getByRole("dialog").getByRole("button", { name: "閉じる" }).click();
+      await page.getByTestId("route-back").click();
+      await expect(page.getByTestId("route-summary")).toBeVisible();
 
       // ---- 検索
       const box = page.getByLabel("ルートを検索");

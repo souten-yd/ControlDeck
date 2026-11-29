@@ -24,7 +24,7 @@ CHANNEL_LABELS = {
 
 
 def build() -> dict:
-    """地図のデータを画面向けの形にする。同じ src・dst・channel の組（`shared`）と守りの無いルートも添える。"""
+    """地図のデータを画面向けの形にする。同じ src・dst・channel の組（`shared`）・守りの無いルート・鍵が効く所（`lock`）も添える。"""
     groups: dict[tuple[str, str, str], list[str]] = defaultdict(list)
     for route in route_map.ROUTES:
         groups[(route.src, route.dst, route.channel)].append(route.id)
@@ -41,6 +41,12 @@ def build() -> dict:
         "areas": [{"id": k, "label": v} for k, v in route_map.AREAS.items()],
         "unguarded": [r.id for r in route_map.ROUTES if not r.guards],
         "shared": shared,
+        # 鍵（会話の秘密の印）が効く所。分類と役割は route_map.py（LOCK_GUARDS・LOCK_ROLES・lock_routes）から
+        "lock": {
+            "guards": [{"id": k, "label": v} for k, v in route_map.LOCK_GUARDS.items()],
+            "roles": [{"id": k, "label": v} for k, v in route_map.LOCK_ROLES.items()],
+            "routes": [{"id": rid, "role": role, "guards": list(locks)} for rid, (role, locks) in route_map.lock_routes().items()],
+        },
     }
 
 

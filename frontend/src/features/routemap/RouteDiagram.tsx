@@ -3,7 +3,7 @@
  * 押す・乗せると、つながる線と箱だけ濃くなり、流れの向きに点が動く（動きを減らす設定では出さない）。 */
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
-  bundleKey, bundleRoutes, channelColor, COMPACT, layoutGraph, MINI, WIDE, wrapLabel,
+  bundleKey, bundleRoutes, channelColor, COMPACT, layoutGraph, lockIndex, MINI, WIDE, wrapLabel,
   type Bundle, type RmRoute, type RouteMapData, type Selection,
 } from "./model";
 
@@ -21,6 +21,16 @@ export function useWidth<T extends HTMLElement>(): [React.RefObject<T>, number] 
     return () => ro.disconnect();
   }, []);
   return [ref, width];
+}
+
+/** 鍵の印（SVG の中で使う。中心が原点、大きさ約 9px）。 */
+export function LockGlyph({ className = "" }: { className?: string }) {
+  return (
+    <g className={className} aria-hidden>
+      <path d="M-2.2,-0.6 v-1.5 a2.2,2.2 0 0 1 4.4,0 v1.5" fill="none" strokeWidth={1.4} stroke="currentColor" />
+      <rect x={-3.6} y={-0.8} width={7.2} height={5.4} rx={1.3} fill="currentColor" />
+    </g>
+  );
 }
 
 /** カードに載せる小さな図（名前なし・押せない）。分野の形をひと目で見せる。 */
@@ -47,7 +57,7 @@ export function RouteDiagram({ data, routes, selection, onSelect, focus, testId 
   const [hover, setHover] = useState<Selection>(null);
   const compact = width > 0 && width < 520;
   const names = useMemo(() => new Map(data.nodes.map((n) => [n.id, n.label])), [data]);
-  const bundles = useMemo(() => bundleRoutes(routes), [routes]);
+  const bundles = useMemo(() => bundleRoutes(routes, lockIndex(data)), [routes, data]);
   const layout = useMemo(() => (width ? layoutGraph(bundles, { ...(compact ? COMPACT : WIDE), width }) : null), [bundles, width, compact]);
 
   // 濃くする範囲: 選んだもの（無ければ乗せているもの）とつながる線・箱
@@ -81,6 +91,8 @@ export function RouteDiagram({ data, routes, selection, onSelect, focus, testId 
                   <path d={e.d} strokeWidth={e.width + (on ? 1.2 : 0)} strokeDasharray={allOpen ? "6 4" : undefined} style={{ stroke: color }} />
                   {on && <path d={e.d} strokeWidth={Math.max(1.4, e.width * 0.45)} className={`rm-flow stroke-white dark:stroke-zinc-950 ${e.reverse ? "rm-flow-rev" : ""}`} />}
                   <path d={`M${e.arrow.x},${e.arrow.y} l${-7 * e.arrow.dir},${-4.2 - e.width / 2} v${8.4 + e.width} z`} style={{ fill: color }} stroke="none" />
+                  {/* 鍵をかけた会話・守るデータがここで断られる道（外へ出る道）: 先の箱の手前に関所の棒 */}
+                  {e.bundle.stop > 0 && <path data-lock-stop d={`M${e.arrow.x - 11 * e.arrow.dir},${e.arrow.y - 7} v14`} strokeWidth={3.2} className="stroke-zinc-900 dark:stroke-zinc-50" />}
                 </g>
               );
             })}
@@ -98,16 +110,20 @@ export function RouteDiagram({ data, routes, selection, onSelect, focus, testId 
           </g>
           {layout.edges.map((e) => {
             const n = e.bundle.routes.length;
-            if (n === 1 && !e.bundle.unguarded) return null;
+            if (n === 1 && !e.bundle.unguarded && !e.bundle.lock) return null;
             const on = litBundles.has(e.bundle.key);
+            const locked = e.bundle.lock > 0;
             const text = e.bundle.unguarded ? (n > 1 ? `!${n}` : "!") : String(n);   // 守りなしを含む束は赤い札（内訳は詳細に出す）
-            const w = Math.max(16, text.length * 6.4 + 9);
+            const label = n === 1 && locked ? "" : text;
+            const w = Math.max(16, label.length * 6.4 + 9 + (locked ? (label ? 10 : 0) : 0));
+            const tx = locked && label ? 5 : 0;
             return (
               <g key={e.bundle.key} pointerEvents="none" opacity={dim && !on ? 0.15 : 1} className="transition-opacity duration-200" transform={`translate(${e.badge.x} ${e.badge.y})`}>
                 {e.bundle.unguarded
                   ? <rect x={-w / 2} y={-8} width={w} height={16} rx={8} style={{ fill: "var(--rm-alert)" }} className="cd-calm rm-alert" />
                   : <rect x={-w / 2} y={-8} width={w} height={16} rx={8} strokeWidth={1.5} style={{ stroke: channelColor(e.bundle.channel) }} className="fill-white dark:fill-zinc-900" />}
-                <text y={3.8} textAnchor="middle" fontSize={10.5} fontWeight={700} className={e.bundle.unguarded ? "fill-white" : "fill-zinc-700 dark:fill-zinc-200"}>{text}</text>
+                {locked && <g data-lock-mark transform={`translate(${label ? -w / 2 + 8 : 0} -0.6)`}><LockGlyph className="text-zinc-800 dark:text-zinc-100" /></g>}
+                {label && <text x={tx} y={3.8} textAnchor="middle" fontSize={10.5} fontWeight={700} className={e.bundle.unguarded ? "fill-white" : "fill-zinc-700 dark:fill-zinc-200"}>{label}</text>}
               </g>
             );
           })}
@@ -132,6 +148,12 @@ export function RouteDiagram({ data, routes, selection, onSelect, focus, testId 
                 {lines.map((line, i) => (
                   <text key={i} x={n.w / 2} y={n.h / 2 + font * 0.36 + (i - (lines.length - 1) / 2) * (font + 2)} textAnchor="middle" fontSize={font} fontWeight={centre ? 700 : 500} className={ink}>{line}</text>
                 ))}
+                {n.lock > 0 && (
+                  <g data-lock-node transform="translate(4 3)">
+                    <circle r={7.5} className={centre && !selected ? "fill-zinc-800 stroke-zinc-500 dark:fill-zinc-100 dark:stroke-zinc-400" : "fill-white stroke-zinc-300 dark:fill-zinc-900 dark:stroke-zinc-600"} strokeWidth={1.2} />
+                    <g transform="translate(0 -0.8) scale(0.92)"><LockGlyph className={centre && !selected ? "text-white dark:text-zinc-900" : "text-zinc-700 dark:text-zinc-200"} /></g>
+                  </g>
+                )}
                 {n.unguarded > 0 && <circle cx={n.w - 3} cy={3} r={4.5} style={{ fill: "var(--rm-alert)" }} className="stroke-white dark:stroke-zinc-900" strokeWidth={1.5} />}
               </g>
             );

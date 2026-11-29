@@ -33,6 +33,22 @@ GUARDS = {
     "loopback": "同じ機械（127.0.0.1）の中だけ",
     "content_fingerprint": "要求の本文を守るデータの指紋と照らし、写しなら断る（印に頼らない最後の関所）",
 }
+# 鍵（会話の秘密の印 confidential_at）に当たる守り。値は「この守りが鍵について何をしているか」の一言。
+# 守るデータ（自分のアイデア・規格）へは鍵が唯一の入口で、鍵をかけた会話ではローカルの LLM だけを使う。
+# 画面（ルートマップの「鍵が効く所」）はここから作る。鍵に当たる守りを GUARDS に足したら、ここにも足す。
+# 根拠: 2026-11-29 利用者「ルートマップで鍵の場所を表示して」。
+LOCK_GUARDS = {
+    "confidential": "鍵をかけた会話と守るデータは、この道から外へ出しません",
+    "local_only": "この道ではローカルの LLM だけを使います（クラウドへは行きません）",
+    "content_fingerprint": "鍵の印が無くても、本文が守るデータの写しならここで断ります",
+}
+# 鍵から見たルートの役割（lock_routes が決める）。値は詳細に出す一言。
+LOCK_ROLES = {
+    "stop": "外へ出る道です。鍵をかけた会話と守るデータは、ここで断られます",
+    "local": "鍵をかけた会話と守るデータは、この道でローカルの LLM だけへ進みます",
+    "keep": "鍵をかけた会話の中身は、この道の先でも外へ出しません",
+    "local_path": "ローカルの LLM へ続く道です（同じ機械の中だけ）。鍵をかけた会話はこちらへ進みます",
+}
 AREAS = {
     "ui": "利用者・画面・API",
     "llm": "LLM（ゲートウェイ・ローカル・外部）",
@@ -575,7 +591,33 @@ def validate() -> list[str]:
         for end in (route.src, route.dst):
             if end not in node_ids:
                 problems.append(f"{route.id}: ノードが無い: {end}")
+    for guard in LOCK_GUARDS:
+        if guard not in GUARDS:
+            problems.append(f"LOCK_GUARDS が GUARDS にありません: {guard}")
     return problems
+
+
+def lock_routes() -> dict[str, tuple[str, tuple[str, ...]]]:
+    """鍵が効くルート。ルートの id → （役割・鍵に当たる守り）。ROUTES の guards から導く（手で並べない）。
+
+    - 鍵に当たる守り（LOCK_GUARDS）を持つルートが「鍵が効く所」。宛先が外部（egress の道の宛先）なら stop
+      （鍵をかけた会話・守るデータはここで断られる）、local_only なら local、ほかは keep。
+    - local_path は、鍵が効く道の着いた所（ゲートウェイ）から、同じ機械の中（loopback）のランタイムへ続くゲートウェイの道。
+      鍵の守りは持たないが、「鍵をかけた会話がどこへ進むか」を図で見せるために添える。
+    """
+    external = {r.dst for r in ROUTES if r.channel == "egress"}
+    out: dict[str, tuple[str, tuple[str, ...]]] = {}
+    for route in ROUTES:
+        locks = tuple(g for g in route.guards if g in LOCK_GUARDS)
+        if locks:
+            role = "stop" if route.dst in external else "local" if "local_only" in locks else "keep"
+            out[route.id] = (role, locks)
+    reached = {r.dst for r in ROUTES if r.id in out and r.dst not in external}
+    for route in ROUTES:
+        if (route.id not in out and route.src in reached and route.dst not in external
+                and route.channel == "gateway" and "loopback" in route.guards):
+            out[route.id] = ("local_path", ())
+    return out
 
 
 # ------------------------------------------------------------------ 文書の生成
