@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 306 ファイル、3284 テスト（目的の未記入 93 ファイル）
+- backend: 307 ファイル、3291 テスト（目的の未記入 93 ファイル）
 - E2E: 164 spec、394 テスト
 
 ## backend（backend/tests）
@@ -1591,10 +1591,12 @@
 - `test_test_selection_refuses_pytest_options`
 - `test_store_round_trip`
 - `test_journal_parses_oom_and_restarts`
+- `test_journal_does_not_count_requested_stops_as_failures` — 目的: 止める指示（利用者・載せ替え）に伴う終了を、異常終了として数えないこと。指示なしの終了は数える。
 - `test_stall_watcher_records_the_blocking_function` — loop を 1.6 秒塞ぐと、塞いだ関数の場所が記録に残る。
 - `test_api_requires_admin_and_returns_report`
 - `test_agent_mcp_offers_diagnostics_to_admins`
 - `test_client_timing_is_recorded_and_summarised` — 画面側の時間（2026-11-17「会話の読み込みが遅い」: サーバー側は速く、通信か描画かを分けるため）。
+- `test_opencode_todo_check_counts_a_copied_answer_once_and_ignores_old_ones` — 目的: アクションリスト未更新の診断が、会話の複製で重なった同じ回答を 1 件と数え、3 日より前の回答を数えないこと。
 
 ### backend/tests/test_disk_monitoring.py
 
@@ -3146,6 +3148,7 @@
 - `test_digest_shows_headlines_while_the_llm_is_working` — 目的: まとめを作っている間も、先に見出しの一覧（作成中の印つき）が見られ、LLM ができたら置き換わること。
 - `test_prep_topics_are_not_split_into_letters` — 目的: LLM の返した話題の語が 1 文字ずつに分かれて保存されないこと。
 - `test_split_topics_already_saved_are_repaired_on_open` — 目的: すでに崩れて保存された 1 文字の語を、DB を開くときに外す（何度流しても同じ）。根拠: 上と同じ不具合の残り。
+- `test_single_character_topics_are_not_counted_as_breakage` — 目的: 正しい 1 文字の話題の語（X・V・π・金・雪）を「崩れ」として外さず、再起動のたびに直したと数えないこと。
 
 ### backend/tests/test_news_reader.py
 
@@ -3692,6 +3695,14 @@
 
 - `test_summary_lists_changed_files_and_tasks`
 - `test_file_diff_only_for_changed_files`
+
+### backend/tests/test_project_tmp_cleanup.py
+
+目的: OpenCode の箱の /tmp（data/sandboxes/project-tmp）の自動の片付け。実際の置き場は触らず、一時の置き場だけで確かめる。 目的: 使われていない下書き（作業場所が消えた・7 日使われない・試験の一時）だけを消し、使われているものと外のものは消さないこと。 根拠: 2026-11-29 本番の置き場 67 個・12.9 GiB（大半は箱の中の pytest-of-*）が溜まっていた。
+
+- `test_cleanup_deletes_only_unused_scratch_and_keeps_live_projects` — 目的: 消す条件（作業場所が消えた・7 日使われない・試験の一時だけ）を満たすものだけを消し、使われているものは残すこと。
+- `test_plan_is_read_only_and_symlinks_are_not_followed` — 目的: plan は何も消さない。置き場の中のリンクは辿らず、root の外を消さない。
+- `test_mark_used_records_origin_once_and_task_is_registered`
 
 ### backend/tests/test_project_view_websocket.py
 
@@ -4380,6 +4391,7 @@
 - `test_relative_exec_rejected`
 - `test_invalid_restart_policy_rejected`
 - `test_description_sanitized`
+- `test_tests_never_touch_the_real_user_systemd` — 目的: 試験がユニットを書く・systemctl で状態を変える先が、本番の ~/.config/systemd/user と systemd --user に届かないこと。
 
 ### backend/tests/test_team_notify_kinds.py
 
