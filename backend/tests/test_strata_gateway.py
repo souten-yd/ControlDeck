@@ -420,3 +420,52 @@ def test_inkling_2_mini_keeps_thinking_but_not_qwen_only_arguments(monkeypatch, 
                         lambda **kw: original_client(transport=httpx.MockTransport(transport), **kw))
     assert strata_gateway.apply_thinking("ink-think") is True
     assert sent == [{"defaults": {"reasoning_effort": "low", "reasoning_budget_tokens": 2048}}]
+
+
+def test_stop_succeeds_when_stop_fails_but_the_process_is_gone(monkeypatch, tmp_path):
+    """server_stop_failed が返っても、プロセス・unit が無ければ降ろせている（成功とみなす）。根拠: 2026-11-29 本番。"""
+    _managed(monkeypatch, tmp_path)
+    monkeypatch.setattr(strata_gateway, "_read", lambda: {"qwen": {}})
+    monkeypatch.setattr(strata_gateway, "_run", lambda args, **kw: subprocess.CompletedProcess(
+        args, 1, stdout="server_stop_failed", stderr=""))
+    monkeypatch.setattr(subprocess, "run", lambda *a, **kw: subprocess.CompletedProcess(a, 3, stdout="inactive\n", stderr=""))
+    assert strata_gateway.stop_instance("qwen") == (True, "")
+
+
+def test_stop_still_fails_when_the_process_remains(monkeypatch, tmp_path):
+    _managed(monkeypatch, tmp_path)
+    monkeypatch.setattr(strata_gateway, "_read", lambda: {"qwen": {}})
+    monkeypatch.setattr(strata_gateway, "_run", lambda args, **kw: subprocess.CompletedProcess(
+        args, 1, stdout="server_stop_failed", stderr=""))
+    monkeypatch.setattr(strata_gateway, "_running", lambda: [{"profile": "launch-cd-qwen", "state": "ready"}])
+    monkeypatch.setattr(subprocess, "run", lambda *a, **kw: subprocess.CompletedProcess(a, 0, stdout="active\n", stderr=""))
+    ok, error = strata_gateway.stop_instance("qwen")
+    assert not ok and "server_stop_failed" in error
+
+
+def test_start_records_stage_timings_and_launch_log_lines(monkeypatch, tmp_path):
+    """起動の段ごとの時間と launch ログの各行の時刻を残す（Strata のログが消えても原因を見分けられる）。"""
+    from app.models_mgmt import strata_start_trace as trace
+
+    _managed(monkeypatch, tmp_path)
+    monkeypatch.setattr(trace, "_path", lambda: tmp_path / "timings.jsonl")
+    monkeypatch.setattr(trace, "POLL_SECONDS", 0.02)
+    monkeypatch.setattr(strata, "_root", lambda: tmp_path)
+    monkeypatch.setattr(strata_gateway, "_read", lambda: {"qwen": {
+        "family": "qwen", "model": "m", "context": "32k", "port": 8095, "activated": True}})
+    states = iter([False, True, True])
+    monkeypatch.setattr(strata_gateway, "get_instance", lambda _a: {"loaded": next(states)})
+    monkeypatch.setattr(strata_gateway, "_api_ready", lambda _p: True)
+    monkeypatch.setattr(strata_gateway, "apply_thinking", lambda _a: True)
+
+    def fake_run(args, *, timeout=30):
+        import time as _t
+        (tmp_path / "launch-x.log").write_text("memory guard: waiting\nloading weights\n")
+        _t.sleep(0.15)
+        return subprocess.CompletedProcess(args, 0, stdout="", stderr="")
+    monkeypatch.setattr(strata_gateway, "_run", fake_run)
+    assert strata_gateway.start_instance("qwen") == (True, "")
+    rows = trace.recent()
+    assert len(rows) == 1 and rows[0]["ok"] and rows[0]["alias"] == "qwen"
+    assert {"prepare", "launch", "verify", "finish"} <= set(rows[0]["stages"])
+    assert [line[1] for line in rows[0]["log_lines"]] == ["memory guard: waiting", "loading weights"]

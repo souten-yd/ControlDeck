@@ -36,6 +36,7 @@ class World:
             "E": ModelInfo("E", "llama.cpp", role="embedding"),
         }
         self.infos.update(extra or {})
+        self.starting: set[str] = set()
         self.swaps: list[tuple[set, str]] = []
         self.fail: dict[str, str] = {}
         self.active: dict[str, int] = {}
@@ -45,7 +46,8 @@ class World:
     def snapshot(self) -> Snapshot:
         models = {}
         for alias, info in self.infos.items():
-            models[alias] = ModelInfo(**{**info.__dict__, "loaded": alias in self.loaded})
+            models[alias] = ModelInfo(**{**info.__dict__, "loaded": alias in self.loaded,
+                                         "starting": alias in self.starting})
         large = any(models[a].runtime in ss.LARGE_RUNTIMES and models[a].role == "llm" for a in self.loaded)
         return Snapshot(models, large)
 
@@ -673,3 +675,46 @@ def test_swap_queue_api(admin_client):
     for key in ("loaded", "running", "swapping", "queue", "next", "recent_swaps", "settings"):
         assert key in body
     assert body["settings"]["aging_seconds"] == 30 and body["settings"]["prefetch"] is True
+
+
+def test_request_waits_for_a_model_that_is_still_starting_then_swaps():
+    """起動の途中のモデルがあるとき、別のモデルの要求は失敗させず、先の起動が終わってから載せ替える。
+
+    根拠: 2026-11-29、Inkling の起動の途中に qwen-flash-next を呼ぶと、起動中を「載っていない」と数えて
+    同時ロード上限で失敗し、失敗が続く扱い（503）になった。
+    """
+    async def scenario():
+        world = World([])
+        world.starting = {"A"}
+        sched = world.scheduler()
+        task = asyncio.create_task(world.run(sched, "C", 0.01))
+        await asyncio.sleep(0.4)
+        assert not task.done(), "起動中は待たせる（失敗させない）"
+        assert world.swaps == [], "起動中に載せ替えを始めていない"
+        status = await sched.status()
+        assert status["queue"][0]["waiting_for_start"] == ["A"]
+        assert status["next"]["waiting_for_start"] == ["A"]
+        # 先の起動が終わった（A が載った）。C は載せ替えで載る。
+        world.starting = set()
+        world.loaded = {"A"}
+        await task
+        assert world.swaps == [({"A"}, "C")]
+        assert sched._failures == {} and sched._cooldown_until == {}, "失敗が続く扱いになっていない"
+        assert world.violations == []
+    run(scenario())
+
+
+def test_request_for_the_starting_model_itself_just_waits_and_runs():
+    """起動中のモデル自身の要求も、二重に起動せず、起動が終わるのを待って実行する。"""
+    async def scenario():
+        world = World([])
+        world.starting = {"A"}
+        sched = world.scheduler()
+        task = asyncio.create_task(world.run(sched, "A", 0.01))
+        await asyncio.sleep(0.2)
+        assert not task.done() and world.swaps == []
+        world.starting = set()
+        world.loaded = {"A"}
+        await task
+        assert world.swaps == []
+    run(scenario())

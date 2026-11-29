@@ -66,6 +66,7 @@ PREFETCH_HEADROOM_BYTES = 8 * 1024**3
 POLL_SECONDS = 1.0
 SNAPSHOT_TTL_SECONDS = 1.0
 LARGE_RUNTIMES = ("maya-s", "strata", *CONTAINER_RUNTIMES)
+STARTING_STATES = ("STARTING", "LOADING", "LAUNCHING")
 CLIENT_GONE = "クライアントが切断しました"
 
 
@@ -86,6 +87,7 @@ class ModelInfo:
     warm_seconds: float | None = None  # load_profiles の実測（warm / cold）
     cold_seconds: float | None = None
     recently_unloaded: bool = False
+    starting: bool = False  # 起動の途中（Job・プロセス・unit が動いているが、まだ応答できない）
 
 
 @dataclass(frozen=True)
@@ -100,6 +102,10 @@ class Snapshot:
             return False
         # 大きなランタイムが載っていなければ llama.cpp は並べて起動できる（今までどおり broker が決める）。
         return not (info.runtime == "llama.cpp" and not self.large_loaded)
+
+    def starting_aliases(self) -> list[str]:
+        """起動の途中の LLM（載っている途中）。載せ替えはこれが終わるまで始めない。"""
+        return [a for a, i in self.models.items() if i.role == "llm" and i.starting and not i.loaded]
 
     def bypass(self, alias: str) -> bool:
         info = self.models.get(alias)
@@ -118,6 +124,7 @@ class Ticket:
     counted: bool = False  # 実行中として数えるか（補助のモデル・/load は数えない）
     needs_load: bool = False  # /load だけ: 載っていないので呼び出し側が載せる
     waited: float = 0.0
+    waiting_for: tuple[str, ...] = ()  # 起動の途中のモデルの終わりを待っているとき、その名前
 
     def release(self) -> None:
         if self.scheduler is not None:
@@ -156,6 +163,12 @@ def default_snapshot() -> Snapshot:
         telemetry = broker.telemetry
     except Exception:  # noqa: BLE001 - 実測が読めなくても調停は続ける
         telemetry = None
+    try:
+        from app.models_mgmt import provider_adapters
+
+        inflight = set(provider_adapters.inflight_loads())
+    except Exception:  # noqa: BLE001
+        inflight = set()
     for item in local_llm.list_instances():
         alias = str(item.get("alias") or "")
         if not alias:
@@ -163,6 +176,8 @@ def default_snapshot() -> Snapshot:
         runtime = str(item.get("runtime") or "")
         role = str(item.get("role") or "llm")
         loaded = bool(item.get("loaded"))
+        starting = (not loaded and role == "llm" and (
+            str(item.get("runtime_status") or "").upper() in STARTING_STATES or (runtime, alias) in inflight))
         if loaded and role == "llm" and runtime in LARGE_RUNTIMES:
             large = True
         warm = cold = None
@@ -183,7 +198,7 @@ def default_snapshot() -> Snapshot:
             except (TypeError, ValueError):
                 parallel = 1
         models[alias] = ModelInfo(alias, runtime, role, loaded, parallel, str(item.get("model_path") or ""),
-                                  warm, cold, unloaded)
+                                  warm, cold, unloaded, starting)
     snap = Snapshot(models, large)
     _snapshot_cache = (now, snap)
     return snap
@@ -315,6 +330,7 @@ class SwapScheduler:
         self._history: deque[dict[str, Any]] = deque(maxlen=20)
         self._next: dict[str, Any] | None = None
         self._latched: str | None = None
+        self._waiting_logged: tuple[str, ...] = ()
         self._last_snapshot: Snapshot | None = None
         self._last_settings = Settings()
         self.swap_count = 0
@@ -503,6 +519,26 @@ class SwapScheduler:
                 self._grant(ticket, count=False, needs_load=not snap.models[ticket.alias].loaded)
         needers = [w for w in self._waiters if snap.needs_swap(w.alias)]
         stay = [w for w in self._waiters if not snap.needs_swap(w.alias)]
+        # 別の起動（利用者の操作・先の要求）が途中なら、載せ替えを始めずに終わりを待つ。起動中のモデルを
+        # 「載っていない」と見て別のモデルを起こそうとすると、同時ロード上限で失敗が続いた（2026-11-29）。
+        starting = tuple(snap.starting_aliases())
+        for ticket in needers:
+            ticket.waiting_for = starting
+        if needers and starting:
+            self._latched = None
+            target, switch_score, reason = self._pick(needers, snap, settings, now)
+            self._next = {"alias": target, "reason": reason, "switching": False,
+                          "waiting_for_start": list(starting)}
+            if self._waiting_logged != starting:
+                self._waiting_logged = starting
+                logger.info("起動中のモデルの終わりを待ちます: 待っている要求=%s 待つ相手=%s",
+                            sorted({w.alias for w in needers}), list(starting))
+            for ticket in list(stay):
+                info = snap.models[ticket.alias]
+                if self._running.get(ticket.alias, 0) < max(1, info.parallel):
+                    self._grant(ticket, count=True)
+            return
+        self._waiting_logged = ()
         # 切り替えるか続けるかを同じ点数で比べる。決めたら、実行中が終わるまで元のモデルの新しい要求は待ち行列へ。
         if needers:
             target, switch_score, reason = self._pick(needers, snap, settings, now)
@@ -651,7 +687,8 @@ class SwapScheduler:
                 oldest = max(now - t.enqueued_at for t in tickets)
             queue.append({"alias": alias, "waiting": len(tickets), "oldest_wait_seconds": round(oldest, 1),
                           "needs_swap": snap.needs_swap(alias), "score": round(score, 4),
-                          "estimate_seconds": round(seconds, 1), "warm": warm})
+                          "estimate_seconds": round(seconds, 1), "warm": warm,
+                          "waiting_for_start": list(tickets[0].waiting_for)})
         queue.sort(key=lambda row: -row["oldest_wait_seconds"])
         return {
             "loaded": [a for a, i in snap.models.items() if i.loaded and i.role == "llm"],

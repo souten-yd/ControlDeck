@@ -186,6 +186,16 @@ def start_instance(alias: str) -> tuple[bool, str]:
     return module_for(str(item["runtime"])).start_instance(alias)
 
 
+def cancel_start(alias: str) -> tuple[bool, str]:
+    """起動の途中のモデルを止める（利用者が「切り替える」を選んだとき）。起動の操作ロックを待たずに止める。"""
+    item = find(alias)
+    if item is None:
+        return False, f"モデル設定が見つかりません: {alias}"
+    module = module_for(str(item["runtime"]))
+    cancel = getattr(module, "cancel_start", None)
+    return cancel(alias) if cancel else module.stop_instance(alias)
+
+
 def stop_instance(alias: str) -> tuple[bool, str]:
     item = find(alias)
     if item is None:

@@ -455,3 +455,35 @@ def test_ollama_provider_orders_preferred_registered_model_first(monkeypatch):
     finally:
         server.shutdown()
         server.server_close()
+
+
+def test_load_waits_for_another_models_start_then_proceeds(_one_model_at_a_time, monkeypatch):
+    """別のモデルの起動の途中に起動を頼まれたら、上限で失敗させず、先の終わりを待ってから進む（既定）。"""
+    adapters, loaded = _one_model_at_a_time
+    monkeypatch.setattr(adapters, "START_CONFLICT_POLL_SECONDS", 0.01)
+    monkeypatch.setattr(adapters.local_llm, "RUNTIMES", ("ollama",), raising=False)
+    adapters._inflight.add(("ollama", "first"))
+    seen = []
+
+    async def run():
+        task = asyncio.create_task(adapters.load_model("ollama", "second", progress=seen.append))
+        await asyncio.sleep(0.1)
+        assert not task.done()
+        adapters._inflight.discard(("ollama", "first"))
+        loaded.add("first")
+        loaded.discard("first")
+        return await task
+
+    assert asyncio.run(run()) == {"model": "second", "loaded": True}
+    assert any("終わるのを待っています" in text for text in seen)
+
+
+def test_load_switch_cancels_the_other_start(_one_model_at_a_time, monkeypatch):
+    """利用者が切り替えを選んだら、先の起動を止めてすぐ進む。"""
+    adapters, _loaded = _one_model_at_a_time
+    monkeypatch.setattr(adapters.local_llm, "RUNTIMES", ("ollama",), raising=False)
+    adapters._inflight.add(("ollama", "first"))
+    cancelled = []
+    monkeypatch.setattr(adapters.local_llm, "cancel_start", lambda alias: cancelled.append(alias) or (True, ""))
+    asyncio.run(adapters.load_model("ollama", "second", on_conflict="switch"))
+    assert cancelled == ["first"]

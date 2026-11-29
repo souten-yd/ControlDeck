@@ -53,7 +53,7 @@
 - 原因: 上流の Maya のマニフェストは、このファイルの sha256 を 2 つの値のリストで持つ（どれかと一致すればよい。Maya 本体の `tools/maya_import.py` も同じ扱い）。`maya_s._verify_download` は文字列とだけ比べていたので、リストだと中身によらず必ず不一致だった。手元のファイルは 1 つ目の値と一致（Claude が sha256sum で確認）。
 - 直し: `_allowed_sha256` で 1 つの値もリストも「当てはまる値の集合」にして比べる。不一致の文に手元の値の先頭と上流の値の数を出す（照合の誤りとファイルの破損を見分ける）。試験 `test_verify_download_accepts_a_list_of_sha256`。
 
-## [対応中] モデルの起動が長く待つ・起動中に別のモデルを起動すると失敗する（根本・急ぎ）
+## [対応済み] モデルの起動が長く待つ・起動中に別のモデルを起動すると失敗する（根本・急ぎ）
 - **経緯**: 2026-11-29 利用者「Inkling mini がずっと起動処理中で、Qwen FN の起動が失敗した」。
 - **状況（本番のログ）**:
   - 11:03 に Inkling mini を新しく登録して起動した。Strata の `launch` は 11:04:17 に始まったが、エンジンが動いたのは 11:41:28 だった（37 分、その間の CPU は 1 分半）。何を待っていたかは、Strata のログが止めたときに消えていて分からない。
@@ -61,11 +61,17 @@
   - そのとき、この PC のメモリの空きは 13GB（91GB 中）だった。Strata には、メモリが足りないときに読み込みを待つ「memory guard」がある。ほかの作業（E2E・AI チーム・Claude の評価）が多く動いていた。
   - 起動の途中（Inkling の起動の Job が走っている間）に Qwen FN を起動すると、「同時ロード上限は 1 件です」で 0.3 秒で失敗した。ゲートウェイの調停役は、起動中のモデルを「載っていない」と数えて Qwen FN を起こそうとし、失敗の 503 を繰り返した（Claude の評価の下書きの要求）。
   - Strata の停止が「server_stop_failed」を返すことがある（プロセスは消えていた）。
-- **対処（次）**:
+- **対処（fix/model-start-concurrency）**:
   1. 起動中のモデルを調停役が「載せている途中」と数え、ほかのモデルの要求は失敗させずに待たせる（起動の Job の終わりまで）。
   2. 利用者が起動中に別のモデルの起動を押したら、断らずに「いまの起動を取り消して切り替える」か「終わってから切り替える」を選べるようにする。
   3. Strata の起動の段ごとの時間（待ち・読み込み・調整）を ControlDeck 側でも残す（Strata のログが消えても分かるように）。
   4. 停止の「server_stop_failed」は、プロセスが消えていれば成功として扱う。
+- **直した内容**:
+  1. 起動中を「載せている途中」と数える。調停役の snapshot に `starting`（Strata の `runtime_status` が STARTING/LOADING、または `provider_adapters` の起動の予約中）を足し、起動中のモデルがあるあいだは別のモデルの載せ替えを始めずに待つ（失敗・cooldown の数え直しをしない）。待つ間の状態は status の `queue[].waiting_for_start`・`next.waiting_for_start` とログ。
+  2. 利用者の起動操作（Strata の start-jobs）は `?on_conflict=wait|switch`。既定 wait は先の起動の終わりを待ってから載せ替える（Job の進捗に「○○の起動が終わるのを待っています」）。switch は先の起動の unit を止めて（`cancel_start`。起動が持つ操作ロックを待たない）すぐ切り替える。画面からの選択ボタンは未実装（API まで）。
+  3. `strata_start_trace.py`: 起動の段ごとの秒・launch ログの各行の時刻・メモリの空き・失敗時のログ末尾を `data/runtimes/strata/start-timings.jsonl` へ。`GET /models/strata/start-timings` と診断レポート。
+  4. `strata_gateway.stop_instance`: 停止が失敗（`server_stop_failed`）でも、稼働一覧と user unit に残っていなければ成功とみなす（警告ログつき）。
+- **残り**: 起動が 37 分かかった本当の原因は、次に起きたときに段ごとの記録で見る（再現しない）。画面に wait/switch の選択が無い。Strata の launch の内部の段（待ち・読み込み・調整）はログの各行の時刻から読む。
 - **担当**: Claude
 
 ## [対応済み] 更新でチームの実行が固まると最大 2〜6 時間止まって見えた（根本・急ぎ）

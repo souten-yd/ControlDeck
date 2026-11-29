@@ -194,6 +194,18 @@ def _nexarch_stalls() -> dict:
     return {"events": events}
 
 
+def _strata_starts() -> list[dict]:
+    """Strata の起動の段ごとの時間（準備・launch・確認・仕上げ）。長く待った原因の見分け用。
+
+    根拠: 2026-11-29 launch が 37 分かかったが、Strata のログが消えて原因が分からなかった。"""
+    try:
+        from app.models_mgmt import strata_start_trace
+
+        return strata_start_trace.recent(8)
+    except Exception:  # noqa: BLE001
+        return []
+
+
 def _load_summary(hours: float) -> dict | None:
     """負荷の記録（長く残す集計）の要約。記録が無い・読めないときは None（報告は止めない）。"""
     try:
@@ -251,6 +263,7 @@ def build(hours: float = 24.0, include_tests: bool = False) -> dict:
         "fan": _fan_summary(hours),
         "console_locks": _console_locks(),
         "nexarch_stalls": _nexarch_stalls(),
+        "strata_starts": _strata_starts(),
         "load": _load_summary(min(hours, 24.0)),
     }
     if include_tests:
@@ -340,6 +353,14 @@ def to_markdown(data: dict) -> str:
         out += ["", "## Nexarch の固まり（出力も CPU も動かず止めた実行）", ""]
         out += [f"- {_fmt(e['ts'])} {e['who']}: {e['minutes']} 分止まって止めた（続けて {e['count']} 回目・チーム {e['team']}）"
                 for e in ns["events"][-10:]]
+    starts = data.get("strata_starts")
+    if starts:
+        out += ["", "## Strata の起動の段ごとの時間（新しい 8 件）", ""]
+        for r in starts[-8:][::-1]:
+            stages = " / ".join(f"{k} {v:.0f}秒" for k, v in (r.get("stages") or {}).items())
+            out.append(f"- {_fmt(r['at'])} {r['alias']}: {'成功' if r.get('ok') else '失敗'}・合計 {r.get('total_seconds')} 秒"
+                       f"（{stages}）・メモリ空き {r.get('mem_available_gib_start')}→{r.get('mem_available_gib_end')} GiB"
+                       + (f"・{r['error'][:80]}" if r.get("error") else ""))
     load = data.get("load")
     if load:
         out += ["", f"## 負荷の記録（直近 {load['hours']:.0f} 時間、{load['minutes']} 分、平均 / 95 パーセンタイル（1 分平均の）/ 最大）", ""]

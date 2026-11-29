@@ -2,8 +2,9 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import os
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from pathlib import Path
 
 from app.models_mgmt import display_names
@@ -100,6 +101,7 @@ def _ollama_model(model: dict) -> dict:
         },
     }
 
+logger = logging.getLogger("control_deck.provider_adapters")
 
 # 上限の判定は「今いくつ載っているか」を数えて行う。数え終えてから実際に
 # 載るまでの間に別の要求が同じ判断をすると、両方が通る。実測: 上限 1 に対し
@@ -110,6 +112,11 @@ def _ollama_model(model: dict) -> dict:
 # 数分かかりうるので区間には入れず、進行中のものを予約として数える。
 _admission = asyncio.Lock()
 _inflight: set[tuple[str, str]] = set()
+
+
+def inflight_loads() -> list[tuple[str, str]]:
+    """いま起動の途中の (provider, model)。調停役が「載せている途中」と数える。"""
+    return sorted(_inflight)
 
 
 async def _enforce_load_limit(provider_kind: str, model_id: str) -> None:
@@ -280,7 +287,60 @@ async def list_models(provider_id: str) -> list[dict]:
     } for model in provider.get("models", [])]
 
 
-async def load_model(provider_id: str, model_id: str, keep_alive: str | int | None = None) -> dict:
+START_CONFLICT_POLL_SECONDS = 2.0
+
+
+def _other_starting(kind: str, model_id: str) -> list[tuple[str, str]]:
+    """自分以外で起動の途中のモデル（この処理の予約・Strata などの起動中の状態）。"""
+    found = {item for item in _inflight if item[1] != model_id}
+    try:
+        for item in local_llm.llm_instances():
+            alias = str(item.get("alias") or "")
+            if (alias and alias != model_id and not item.get("loaded")
+                    and str(item.get("runtime_status") or "").upper() in ("STARTING", "LOADING", "LAUNCHING")):
+                found.add((str(item.get("runtime") or ""), alias))
+    except Exception:  # noqa: BLE001 - 状態が読めなくても起動は続ける
+        logger.debug("起動中のモデルを調べられません", exc_info=True)
+    return sorted(found)
+
+
+async def _settle_other_starts(kind: str, model_id: str, on_conflict: str,
+                               progress: Callable[[str], None] | None) -> None:
+    """別のモデルの起動の途中に起動を頼まれたとき、失敗させずに順に進める。
+
+    wait（既定）: 先の起動が終わるまで待ち、そのあと載せ替える（先のモデルは release_for が降ろす）。
+    switch（利用者が選んだとき）: 先の起動を止めて、すぐ切り替える。
+    """
+    if kind not in local_llm.RUNTIMES:
+        return
+    announced: tuple = ()
+    while True:
+        others = _other_starting(kind, model_id)
+        if not others:
+            if announced and progress:
+                progress(f"{model_id} を起動しています")
+            return
+        names = ", ".join(alias for _kind, alias in others)
+        if on_conflict == "switch":
+            if progress:
+                progress(f"{names} の起動を止めて切り替えます")
+            logger.warning("起動中のモデルを止めて切り替えます: %s → %s", names, model_id)
+            for other_kind, alias in others:
+                ok, error = await asyncio.to_thread(local_llm.cancel_start, alias)
+                if not ok:
+                    raise ProviderError(f"{alias} の起動を止められませんでした: {error}")
+                _inflight.discard((other_kind, alias))
+            return
+        if tuple(others) != announced:
+            announced = tuple(others)
+            if progress:
+                progress(f"{names} の起動が終わるのを待っています（終わってから {model_id} に切り替えます）")
+            logger.info("起動中のモデルの終わりを待ちます: %s 待つ相手=%s", model_id, names)
+        await asyncio.sleep(START_CONFLICT_POLL_SECONDS)
+
+
+async def load_model(provider_id: str, model_id: str, keep_alive: str | int | None = None, *,
+                     on_conflict: str = "wait", progress: Callable[[str], None] | None = None) -> dict:
     provider = await _provider(provider_id)
     if "load" not in provider["capabilities"]:
         raise UnsupportedOperation("このproviderはモデルのロード操作に対応していません")
@@ -291,6 +351,7 @@ async def load_model(provider_id: str, model_id: str, keep_alive: str | int | No
     except RuntimeError as e:
         raise ProviderError(str(e)) from e
     kind = str(provider["provider"])
+    await _settle_other_starts(kind, model_id, on_conflict, progress)
     if kind in ("strata", *CONTAINER_RUNTIMES):
         # A large model takes the card: free the other large models (and, for Radiance, idle
         # llama.cpp chat models) first, so the load limit counts what will actually remain.
