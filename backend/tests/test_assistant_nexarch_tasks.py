@@ -7,6 +7,7 @@
 - 他の利用者のチーム・チームリーダーの仕事でないものには触れない。状態が合わない仕事は 409 で断る。
 - status に止まった理由（blocked_reason）と確認の失敗の出力の末尾が出る。
 - 取り込み・閉じるは利用者の確認（confirmed_by_user）が無ければ何も変えず、内容だけ返す。状態を変える道具は監査の対象。
+根拠: 利用者の依頼（2026-11-29）と、本番の画面で止まった仕事をアシスタントから直接扱えなかったこと。
 既存の試験（t3c の assistant_tools）は status・message・control だけで、これらは見ていない（docs/test-catalog.md で確認）。
 """
 from __future__ import annotations
