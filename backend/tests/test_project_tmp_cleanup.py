@@ -1,4 +1,8 @@
-"""OpenCode の箱の /tmp（data/sandboxes/project-tmp）の自動の片付け。実際の置き場は触らず、一時の置き場だけで確かめる。"""
+"""OpenCode の箱の /tmp（data/sandboxes/project-tmp）の自動の片付け。実際の置き場は触らず、一時の置き場だけで確かめる。
+
+目的: 使われていない下書き（作業場所が消えた・7 日使われない・試験の一時）だけを消し、使われているものと外のものは消さないこと。
+根拠: 2026-11-29 本番の置き場 67 個・12.9 GiB（大半は箱の中の pytest-of-*）が溜まっていた。
+"""
 import os
 import time
 from pathlib import Path

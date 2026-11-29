@@ -14,6 +14,8 @@
 ## 2026-11-29 event loop を塞ぐ同期の I/O・subprocess を async の入口から外す
 - 本番の診断の stall（最長 3.7 秒）の直し（`docs/ISSUES.md`）。`local_llm`・`providers`・`provider_adapters`・`strata_gateway.health`・`runtime_route`・`ai_residency`・`resources/broker.snapshot`・`addons/execution` の discover・各ランタイムの `available_update`・`features` の release-status・HF 取得の前処理を `asyncio.to_thread` へ。端末の接続は `TerminalStreamRegistry.acquire_async`（tmux の subprocess だけ thread）。
 - `container_runtime.image_exists`（15 秒）・`features/registry._python_lib_version`（30 秒）は短い時間だけ覚え、導入・更新・削除（pull・remove_image・install・update・uninstall）で捨てる。会話のチーム一覧の取得間隔は 8 秒から 15 秒。試験は `test_event_loop_offload.py`。
+## 2026-11-29 診断の異常終了の水増し・試験の隔離・語の崩れ・箱の下書きの片付け
+- 止める指示の後の終了は異常と数えない（`diagnostics/journal` の `requested_stop`）。試験が本番の `~/.config/systemd/user` を汚さない（`CONTROL_DECK_USER_UNIT_DIR`・conftest の systemctl wrapper）。正しい 1 文字の話題の語を崩れとしない（`news/db.strip_split_runs`）。箱の `/tmp` の自動の片付け（`maintenance/project_tmp.py`）。アクションリスト未更新の診断は複製を 1 件と数え 72 時間に限る。詳細は `docs/ISSUES.md`。
 
 ## 2026-11-29 鍵のない会話から守る資料を Deep Research の情報源にしない
 - チャットの検索（`/chat/search` の deep）は、鍵のない会話（会話の指定なしを含む）で守る資料のコレクション（特許・規格）を情報源にすると 409。それまではその場だけ秘密にして結果を鍵のない会話へ返していた（後でクラウドへ履歴ごと出る道）。試験 `test_chat_search_refuses_protected_sources_unless_the_conversation_is_locked`。
