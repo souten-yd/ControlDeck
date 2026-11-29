@@ -5,11 +5,11 @@
 地図に無いルート（ゲートウェイの呼び出し元・MCP の道具・通知の種類・外部への出口・tmux への送り込み）は `backend/tests/test_route_map.py` が落とす。`./deck.sh route-verify` は、地図がコードの実際（実在・逆向き・守りの裏付け・地図の外の出口）と合っているかも確かめる。
 秘密（鍵の値）は書かない。「どこに保存されるか」だけを書く。
 
-- ルート: 127 本、ノード: 44 個
+- ルート: 123 本、ノード: 44 個
 
 ## 検証の結果（`./deck.sh route-verify`）
 
-- 検査 653 件: 合格 615・既知の不合格 38・新しい不合格 0
+- 検査 649 件: 合格 611・既知の不合格 38・新しい不合格 0
 - 守りなしのルート: `notify-media`, `notify-news`, `notify-alert`
 
 | 検査 | 合格 | 既知の不合格 | 新しい不合格 |
@@ -20,7 +20,7 @@
 | `egress_outside_map` | 0 | 12 | 0 |
 | `egress_without_claim` | 0 | 4 | 0 |
 | `gateway_caller_exists` | 5 | 0 | 0 |
-| `guard` | 266 | 4 | 0 |
+| `guard` | 262 | 4 | 0 |
 | `mcp_tool_exists` | 21 | 0 | 0 |
 | `notify_kind_exists` | 23 | 0 | 0 |
 | `owner_exists` | 268 | 0 | 0 |
@@ -181,7 +181,7 @@ flowchart LR
 | `llm-local-ollama` | LLM ゲートウェイ（/api/v1/llm/v1） | Ollama | gateway | Ollama への転送 | `loopback` | `backend/app/models_mgmt/ollama.py` |  |
 | `llm-cloud` | LLM ゲートウェイ（/api/v1/llm/v1） | 外部 LLM（OpenRouter ほか） | gateway | 外部モデル（cloud:）へ転送。月の上限・データの扱い（zdr・deny）を要求ごとに付ける | `confidential` `approval` `audit` `ssrf_guard` `no_secrets` | `backend/app/models_mgmt/gateway.py`<br>`backend/app/models_mgmt/cloud.py` | 秘密の印は呼び出し元の許可より先に 403。送り先は固定 URL（custom だけ HTTPS の利用者指定）。キーは暗号化して保存 |
 
-### AI アシスタントと OpenCode（8 本）
+### AI アシスタントと OpenCode（7 本）
 
 ```mermaid
 flowchart LR
@@ -194,7 +194,6 @@ flowchart LR
   secret_store["鍵の保存（暗号化・0600）"]
   sandbox_box["箱の OpenCode（sandbox）"]
   assistant -->|"asst-opencode-serve (api)"| opencode
-  assistant -->|"asst-opencode-model (api)"| opencode
   opencode_tui -->|"asst-opencode-tui (tmux)"| terminal
   assistant -->|"asst-run-inline (tmux)"| terminal
   backend -->|"asst-runtime-config (file)"| opencode
@@ -205,8 +204,7 @@ flowchart LR
 
 | id | from | to | channel | 流れるもの | guards | owner | 備考 |
 |---|---|---|---|---|---|---|---|
-| `asst-opencode-serve` | AI アシスタント（チャット） | OpenCode（serve・実行） | api | AI アシスタントの OpenCode 会話（opencode serve の API。本文・道具の実行・許可の問い合わせ・中断） | `auth` `loopback` `approval` `no_secrets` `path_check` | `backend/app/integrations/opencode/chat_server.py`<br>`backend/app/workflows/chat_persist.py` | サーバーはプロジェクト×利用者ごと。パスワードは環境変数ファイル（0600）で渡し argv に載せない。権限は controldeck-permission プラグイン |
-| `asst-opencode-model` | AI アシスタント（チャット） | OpenCode（serve・実行） | api | 会話のモデルを OpenCode のセッションのモデルへ（会話で選んだモデルをそのまま。使えなければ Models の既定の OpenCode のモデル） | `confidential` `approval` `no_secrets` | `backend/app/integrations/opencode/model_choice.py`<br>`backend/app/workflows/chat_persist.py`<br>`backend/app/integrations/opencode/chat_server.py` | 外部のモデルは OpenCode への外部送信の許可があるときだけ。秘密の会話は OpenCode を使わず一覧にも外部を出さない。選んだモデルは発言の meta に残る |
+| `asst-opencode-serve` | AI アシスタント（チャット） | OpenCode（serve・実行） | api | AI アシスタントの OpenCode 会話（opencode serve の API。本文・道具の実行・許可の問い合わせ・中断）と、会話のモデルのセッションへの指定 | `auth` `loopback` `approval` `no_secrets` `path_check` `confidential` | `backend/app/integrations/opencode/chat_server.py`<br>`backend/app/integrations/opencode/model_choice.py`<br>`backend/app/workflows/chat_persist.py` | サーバーはプロジェクト×利用者ごと。パスワードは環境変数ファイル（0600）で渡し argv に載せない。権限は controldeck-permission プラグイン。会話のモデルは OpenCode のセッションのモデルへそのまま渡す（使えなければ Models の既定）。外部のモデルは OpenCode への外部送信の許可があるときだけ。秘密の会話は OpenCode を使わず一覧にも外部を出さない。選んだモデルは発言の meta に残る |
 | `asst-opencode-tui` | OpenCode の TUI（tmux） | Terminal（tmux・PTY） | tmux | OpenCode の TUI を tmux のセッションで開く（--standalone。閉じたら記録だけ残す） | `auth` `path_check` | `backend/app/integrations/opencode/tui_history.py`<br>`backend/app/integrations/opencode/router.py` |  |
 | `asst-run-inline` | AI アシスタント（チャット） | Terminal（tmux・PTY） | tmux | 返事のコマンドの「▶ 実行」を、画面の中で実行する（tmux のセッションへ貼る・出力を読む・Ctrl-C・sudo のパスワードを標準入力で渡す） | `auth` `audit` `no_secrets` | `backend/app/terminals/run.py`<br>`backend/app/terminals/manager.py` | 管理者だけ・作った本人のセッションだけ。コマンドの本文とパスワードは監査・ログに残さない（長さと指紋だけ）。パスワードは求められているときだけ送る（409） |
 | `asst-runtime-config` | backend（FastAPI） | OpenCode（serve・実行） | file | OpenCode の隔離した runtime config（モデル・ゲートウェイの URL・MCP の橋・識別ヘッダ）を生成して渡す | `no_secrets` `loopback` | `backend/app/integrations/opencode/provider.py` | 利用者のグローバル設定は触らない。MCP のトークンは短命・利用者に結びつく |
@@ -251,7 +249,7 @@ flowchart LR
 | `mcp-project-grants` | ControlDeck の MCP サーバー | Add-on（外部アプリ） | mcp | Project のファイルを Add-on へ渡す・Add-on の出力を受ける（許可の付与） | `auth` `path_check` `approval` | `backend/app/addons/agent_mcp.py`<br>`backend/app/addons/execution.py` |  |
 | `mcp-addon-tools` | ControlDeck の MCP サーバー | Add-on（外部アプリ） | mcp | Add-on が宣言した道具（動的）。名前は Add-on ごと | `auth` `approval` `audit` | `backend/app/addons/agent_mcp.py`<br>`backend/app/addons/execution.py`<br>`backend/app/addons/registry.py` |  |
 
-### Nexarch（AI Commander・チーム）（36 本）
+### Nexarch（AI Commander・チーム）（34 本）
 
 ```mermaid
 flowchart LR
@@ -262,8 +260,8 @@ flowchart LR
   workdir["作業フォルダ（Nexarch の担当の作業場所。/data1tb・/data2tb の中）"]
   secret_store["鍵の保存（暗号化・0600）"]
   opencode["OpenCode（serve・実行）"]
-  board["チームの板（teams.json）"]
   mcp_bridge["MCP の橋（stdio）"]
+  board["チームの板（teams.json）"]
   mcp["ControlDeck の MCP サーバー"]
   web["公開インターネット（Web・学術・フォーラム）"]
   knowledge["ナレッジ・特許・規格"]
@@ -286,7 +284,6 @@ flowchart LR
   backend -->|"nx-team-sandbox-probe (subprocess)"| workdir
   backend -->|"nx-team-git (subprocess)"| workdir
   backend -->|"nx-team-handoff-inject (tmux)"| console
-  backend -->|"nx-team-dispatcher (file)"| board
   backend -->|"nx-team-leader-run (subprocess)"| workdir
   mcp_bridge -->|"nx-team-leader-mcp (mcp)"| board
   mcp_bridge -->|"nx-team-worker-mcp (mcp)"| mcp
@@ -299,7 +296,6 @@ flowchart LR
   frontend -->|"nx-team-handoff-choose (api)"| backend
   backend -->|"nx-team-root (file)"| workdir
   backend -->|"nx-team-inputs (file)"| workdir
-  backend -->|"nx-team-auto-resume (file)"| board
   backend -->|"ws-auto-project (file)"| codedev
   backend -->|"nx-automation-inject (tmux)"| terminal
   backend -->|"nx-team-board (file)"| board
@@ -326,7 +322,6 @@ flowchart LR
 | `nx-team-sandbox-probe` | backend（FastAPI） | 作業フォルダ（Nexarch の担当の作業場所。/data1tb・/data2tb の中） | subprocess | codex のサンドボックス（bwrap）がこの機械で使えるかを一度だけ調べて覚える（`bwrap --ro-bind / / --dev /dev true`）。使えなければ codex を danger-full-access で動かす（チームの設定で止めることもできる） | `no_secrets` | `backend/app/commander/team_runner.py` | shell なし・引数は固定・10 秒。Ubuntu の kernel.apparmor_restrict_unprivileged_userns=1 では bwrap が落ち、codex は書き込みも shell も全部失敗するのに完了と返す |
 | `nx-team-git` | backend（FastAPI） | 作業フォルダ（Nexarch の担当の作業場所。/data1tb・/data2tb の中） | subprocess | 上限で止まった担当の作業フォルダの変更（git status --short・git diff --stat）を引き継ぎの本文のために読む | `path_check` `no_secrets` | `backend/app/commander/team_runner.py`<br>`backend/app/commander/team_dispatch.py` | shell なし・引数は固定・15 秒・読むだけ。git が無い・リポジトリでなければ省く |
 | `nx-team-handoff-inject` | backend（FastAPI） | Nexarch のコンソール（Claude・Codex・OpenCode の CLI） | tmux | 上限で止まったタスクを次の候補（画面のコンソール）へ、引き継ぎの文を付けて送り直す。待ちのタスクを空いた担当へ自動で送る（配り手） | `audit` | `backend/app/commander/team_dispatch.py`<br>`backend/app/commander/teams.py` | 同時に走らせる数・担い手ごとに 1 つ・担当ファイルの重なり・ローカルの同時の数の決まりの範囲だけ |
-| `nx-team-dispatcher` | backend（FastAPI） | チームの板（teams.json） | file | 待ちのタスクを空いた担い手へ割り当て（60 秒ごと＋タスクが終わったとき）・上限の方針（引き継ぐ／回復を待つ）・中断の回収 | `audit` | `backend/app/commander/team_dispatch.py`<br>`backend/app/commander/team_runner.py` |  |
 | `nx-team-leader-run` | backend（FastAPI） | 作業フォルダ（Nexarch の担当の作業場所。/data1tb・/data2tb の中） | subprocess | 「頼む」（一文）: 任命されたチームリーダー（claude・codex・opencode）をヘッドレスで長く走らせる。MCP の nexarch_team だけを渡し、書かせない（claude は dontAsk＋MCP と読む道具だけ・codex は read-only）。上限ならセカンダリで team_status から再開・finish が無ければ最大 3 回再開 | `audit` `path_check` `no_secrets` | `backend/app/commander/team_leader.py`<br>`backend/app/commander/team_runner.py` | token は argv に出さない（claude は 0600 の設定ファイル・codex は環境変数＋env_vars・opencode は 0600 の runtime config）。本文・出力・token はログに出さない |
 | `nx-team-leader-mcp` | MCP の橋（stdio） | チームの板（teams.json） | mcp | チームリーダーが nexarch_team の道具で Nexarch の板を動かす（計画・振り分け・待つ・結果・確認・統合・質問・終わり）。token は実行ごと・チームに縛る・期限つき・loopback だけ | `auth` `loopback` `audit` `no_secrets` | `backend/app/commander/leader_mcp.py`<br>`backend/app/integrations/opencode/addon_mcp_bridge.py` | 道具は team_status・write_plan・research・delegate・wait・read_result・run_checks・fix_checks・integrate・ask_user・wait_answer・report・finish（別の MCP サーバー nexarch_team の道具で、agent_mcp の control_deck.* ではない）。別のチームは触れない。再開後は古い token が使えない。呼び出しの履歴は道具の名前と成否だけ。担い手は段（tier）からコードが決める |
 | `nx-team-worker-mcp` | MCP の橋（stdio） | ControlDeck の MCP サーバー | mcp | チームの担い手（opencode・claude・codex）が ControlDeck の MCP の道具（板の読み・ノート・計画の補助）を呼ぶ。token は実行ごと・チームと担当に縛る・期限つき・loopback だけ。作った利用者の権限で動き、作成者が分からない旧チームには付けない | `auth` `loopback` `audit` `no_secrets` | `backend/app/commander/team_runner.py`<br>`backend/app/addons/agent_mcp.py`<br>`backend/app/integrations/opencode/addon_mcp_bridge.py` | 調べる・レビューの担当には読み取りの道具だけを渡し、書き込みの道具はサーバー側でも断る。OpenCode が有効なときだけ付け、local_only のチームはローカルの担い手だけ。token は argv・ログに出さない（0600 の設定・環境変数だけ） |
@@ -339,10 +334,9 @@ flowchart LR
 | `nx-team-handoff-choose` | 画面（frontend / React） | backend（FastAPI） | api | 引き継ぎ先が無くて止まったタスクへ、画面で選んだ担い手（コンソールとモデル別）で引き継いで再開する。選べばその役割のセカンダリへ足せる | `auth` `audit` | `backend/app/commander/router.py`<br>`backend/app/commander/team_roles.py` |  |
 | `nx-team-root` | backend（FastAPI） | 作業フォルダ（Nexarch の担当の作業場所。/data1tb・/data2tb の中） | file | チームの保存先（Nexarch の設定の team_root）の下へ `<名前>-日時` の作業場所を作る（git init・manifest）。AI アシスタントから作るときは会話の作業場所をそのまま使う | `auth` `audit` `path_check` | `backend/app/commander/settings.py`<br>`backend/app/commander/teams.py`<br>`backend/app/integrations/opencode/projects.py` | 保存先は作業フォルダの決まり（/data1tb・/data2tb の中・realpath・data_dir など禁止）で検証。未設定なら CodeDEV の自動の作業場所 |
 | `nx-team-inputs` | backend（FastAPI） | 作業フォルダ（Nexarch の担当の作業場所。/data1tb・/data2tb の中） | file | チームへ渡す資料（ファイル・フォルダ）を作業場所の .nexarch/inputs へ読み取り専用（0444）の写しとして置き、依頼の全文を .nexarch/request.md へ。worktree には .nexarch のハードリンクと、あれば frontend/node_modules・.venv の相対リンクを渡す（中身は写さない） | `auth` `path_check` `no_secrets` | `backend/app/commander/team_inputs.py`<br>`backend/app/commander/team_leader.py`<br>`backend/app/commander/team_git.py`<br>`backend/app/commander/workdir.py`<br>`backend/app/commander/router.py` | 作業フォルダと同じ決まり（許可ルート・realpath・拒否の場所・リンク逃げ）。シンボリックリンクでの資料の公開はしない・元資料は書かない・件数と大きさに上限 |
-| `nx-team-auto-resume` | backend（FastAPI） | チームの板（teams.json） | file | ControlDeck の起動時に、実行中のまま残ったチームリーダーを保存済みの依頼から続きで再開する（自動再開は 1 時間に 6 回まで・本体の更新の再起動は数えない・チームごとに永続）。続けて失敗したら止めて知らせる。利用者が止めたチームは再開しない | `audit` | `backend/app/commander/team_watch.py`<br>`backend/app/commander/team_leader.py`<br>`backend/app/commander/teams.py` | teams.json は置き換えで書き、直前の 1 世代を .bak に残す。壊れていたら .bak から戻して診断に出す |
 | `ws-auto-project` | backend（FastAPI） | CodeDEV（作業場所の置き場。Project Lab・OpenCode・Nexarch が共有） | file | 作業場所の自動作成（nexarch-/team-/chat-日時のフォルダ・git init）と表示名・作成元（.controldeck/project.json） | `auth` `audit` `path_check` | `backend/app/integrations/opencode/projects.py`<br>`backend/app/commander/consoles.py`<br>`backend/app/workflows/chat_persist.py`<br>`backend/app/project_lab/service.py` | フォルダ名は変えない（OpenCode の会話の履歴がパスに結び付く）。表示名だけ変えられる |
 | `nx-automation-inject` | backend（FastAPI） | Terminal（tmux・PTY） | tmux | Terminal の automation が対象のセッションへコマンドを送る | `auth` `audit` `approval` | `backend/app/terminals/automation_worker.py`<br>`backend/app/terminals/automation.py`<br>`backend/app/terminals/manager.py` |  |
-| `nx-team-board` | backend（FastAPI） | チームの板（teams.json） | file | タスク板の保存（teams.json・0600・置き換えで書く） | `auth` `no_secrets` | `backend/app/commander/teams.py` |  |
+| `nx-team-board` | backend（FastAPI） | チームの板（teams.json） | file | タスク板（teams.json・0600・置き換えで書き、直前の 1 世代を .bak に残す）の保存と、板への書き込み: 待ちのタスクの割り当て（60 秒ごと＋タスクが終わったとき・上限の方針・中断の回収）、起動時の自動再開（1 時間に 6 回まで・本体の更新の再起動は数えない。続けて失敗したら止めて知らせる。利用者が止めたチームは再開しない） | `auth` `no_secrets` `audit` | `backend/app/commander/teams.py`<br>`backend/app/commander/team_dispatch.py`<br>`backend/app/commander/team_runner.py`<br>`backend/app/commander/team_watch.py`<br>`backend/app/commander/team_leader.py` | 壊れていたら .bak から戻して診断に出す |
 | `nx-team-watch` | Nexarch のコンソール（Claude・Codex・OpenCode の CLI） | チームの板（teams.json） | tmux | 作業中のタスクの担当を 60 秒ごとに見て、報告の取り込み・止まった・上限の印を板へ | `audit` | `backend/app/commander/team_watch.py` |  |
 | `nx-claude-usage` | Nexarch のコンソール（Claude・Codex・OpenCode の CLI） | 使用率のファイル（usage・Codex の記録） | file | Claude Code の statusline が使用率（5 時間・週）と回復の時刻だけを書く | `no_secrets` | `backend/app/commander/statusline.py`<br>`backend/app/commander/usage.py` | ログインの鍵は読まない（statusline の JSON に鍵は入らない） |
 | `nx-codex-usage` | 使用率のファイル（usage・Codex の記録） | backend（FastAPI） | file | Codex の sessions の記録（rollout）の最後の rate_limits を読む | `no_secrets` | `backend/app/commander/usage.py` | auth.json など鍵のファイルは読まない |
@@ -479,7 +473,7 @@ flowchart LR
 | `sbx-usb-devices` | 箱の OpenCode（sandbox） | ホストの USB 機器（/sys と /dev）と usbmuxd のソケット | file | 箱へ渡す USB 機器（シリアル・adb・fastboot の --device と keep-groups。作業場と OpenCode のプロジェクトの箱） | `auth` `audit` `path_check` `approval` | `backend/app/maintenance/devices.py`<br>`backend/app/integrations/opencode/usb.py`<br>`backend/app/integrations/opencode/provider.py`<br>`backend/app/maintenance/sandbox.py` | 既定は渡さない（プロジェクトは off）。渡すのは /sys から解決した実体だけで、/dev 全体・--privileged・ブロックデバイスは渡さない。設定は管理者だけ（settings.manage・監査 opencode.devices）で、箱の中から変えられない（設定は data にあり、プロジェクトの外） |
 | `sbx-usb-muxd` | 箱の OpenCode（sandbox） | ホストの USB 機器（/sys と /dev）と usbmuxd のソケット | file | iOS 開発用にホストの usbmuxd のソケットを箱へ bind（iPhone の機器があるとき、渡す設定のときだけ） | `approval` `audit` | `backend/app/maintenance/devices.py`<br>`backend/app/integrations/opencode/usb.py` | usbmuxd が動いていなければ渡さず画面に案内するだけ（インストールはしない） |
 
-### 秘密（鍵）の保存と読む所（9 本）
+### 秘密（鍵）の保存と読む所（8 本）
 
 ```mermaid
 flowchart LR
@@ -490,7 +484,6 @@ flowchart LR
   console["Nexarch のコンソール（Claude・Codex・OpenCode の CLI）"]
   backend -->|"sec-cloud-keys (file)"| secret_store
   backend -->|"sec-research-keys (file)"| secret_store
-  backend -->|"sec-source-keys (file)"| secret_store
   backend -->|"sec-gateway-key (file)"| secret_store
   backend -->|"sec-hub-token (file)"| secret_store
   backend -->|"sec-vapid (file)"| secret_store
@@ -502,8 +495,7 @@ flowchart LR
 | id | from | to | channel | 流れるもの | guards | owner | 備考 |
 |---|---|---|---|---|---|---|---|
 | `sec-cloud-keys` | backend（FastAPI） | 鍵の保存（暗号化・0600） | file | クラウド AI の API キー（cloud-providers.json） | `no_secrets` | `backend/app/models_mgmt/cloud.py`<br>`backend/app/security/crypto.py` | 読むのはゲートウェイが外部モデルへ転送する瞬間だけ |
-| `sec-research-keys` | backend（FastAPI） | 鍵の保存（暗号化・0600） | file | 調査のキー（Reddit・Stack Exchange） | `no_secrets` | `backend/app/workflows/research_keys.py` | 読むのは調査の道具だけ |
-| `sec-source-keys` | backend（FastAPI） | 鍵の保存（暗号化・0600） | file | 特許・論文の公開データのキー | `no_secrets` | `backend/app/knowledge/sources.py` |  |
+| `sec-research-keys` | backend（FastAPI） | 鍵の保存（暗号化・0600） | file | 調査のキー（Reddit・Stack Exchange）・特許・論文の公開データのキー（EPO・USPTO・特許庁）・OpenCode Zen のキー・Hugging Face のトークン。保存の部品は security/keystore（暗号は security/crypto）1 つ | `no_secrets` | `backend/app/workflows/research_keys.py`<br>`backend/app/knowledge/sources.py`<br>`backend/app/integrations/opencode/zen.py`<br>`backend/app/models_mgmt/hf.py`<br>`backend/app/security/keystore.py` | 読むのは調査の道具・公開データの取得・箱の OpenCode・Hugging Face の取得だけ |
 | `sec-gateway-key` | backend（FastAPI） | 鍵の保存（暗号化・0600） | file | ゲートウェイの API キー（外部クライアント用。内部の呼び出しは発行済みの鍵を使う） | `no_secrets` `auth` | `backend/app/models_mgmt/gateway.py`<br>`backend/app/security/crypto.py` |  |
 | `sec-hub-token` | backend（FastAPI） | 鍵の保存（暗号化・0600） | file | ニュースハブのトークンと秘密鍵（hub.json・0600） | `no_secrets` | `backend/app/news/hub_link.py` |  |
 | `sec-vapid` | backend（FastAPI） | 鍵の保存（暗号化・0600） | file | Web Push の VAPID 秘密鍵 | `no_secrets` | `backend/app/alerts/webpush.py` |  |

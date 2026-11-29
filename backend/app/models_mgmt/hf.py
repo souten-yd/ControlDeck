@@ -28,6 +28,7 @@ from typing import Any
 
 import httpx
 
+from app.security import keystore
 from app.security.offline import ensure_external_allowed
 
 logger = logging.getLogger("control_deck.models.hf")
@@ -53,14 +54,9 @@ def _headers() -> dict[str, str]:
     """gated repo 用のトークンがあれば付ける。無ければ匿名。"""
     from app.models_mgmt import gateway  # 設定の置き場を共用する
 
-    token = ""
     try:
-        token = str(gateway._load().get("hf_token") or "")
-        if token:
-            from app.security.crypto import decrypt_text
-
-            token = decrypt_text(token)
-    except Exception:  # noqa: BLE001 - トークン不備で匿名アクセスまで止めない
+        token = keystore.unseal(gateway._load().get("hf_token"))  # トークン不備で匿名アクセスまで止めない
+    except Exception:  # noqa: BLE001
         token = ""
     headers = {"User-Agent": "ControlDeck/1.0"}
     if token:
@@ -71,11 +67,9 @@ def _headers() -> dict[str, str]:
 def set_token(token: str) -> None:
     """gated repo 用トークンを保存する（空で解除）。"""
     from app.models_mgmt import gateway
-    from app.security.crypto import encrypt_text
-
     data = gateway._load()
     if token.strip():
-        data["hf_token"] = encrypt_text(token.strip())
+        data["hf_token"] = keystore.seal(token.strip())
     else:
         data.pop("hf_token", None)
     gateway._save(data)

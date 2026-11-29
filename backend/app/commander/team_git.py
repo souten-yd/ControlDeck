@@ -58,6 +58,17 @@ def run(cwd: Path | str, *args: str, timeout: int = TIMEOUT) -> tuple[int, str]:
     return done.returncode, (done.stdout + done.stderr)
 
 
+def changes_summary(cwd: Path | str) -> str:
+    """作業フォルダの `git status --short` と `git diff --stat`（15 秒）。git が無い・リポジトリでなければ空。"""
+    sections: list[str] = []
+    for args in (("status", "--short"), ("diff", "--stat")):
+        code, out = run(cwd, *args, timeout=15)
+        if code != 0:
+            return ""
+        sections.append(f"git {' '.join(args)}:\n{out.strip() or '（変更なし）'}")
+    return "\n\n".join(sections)[:3000]
+
+
 def _ok(cwd: Path | str, *args: str) -> str:
     code, out = run(cwd, *args)
     if code != 0:

@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 299 ファイル、3188 テスト（目的の未記入 93 ファイル）
+- backend: 301 ファイル、3199 テスト（目的の未記入 93 ファイル）
 - E2E: 163 spec、393 テスト
 
 ## backend（backend/tests）
@@ -1288,6 +1288,16 @@
 - `test_backup_archive_extracts_regular_known_root`
 - `test_backup_archive_rejects_escape_and_links`
 
+### backend/tests/test_dedupe_parts.py
+
+目的: 統合した部品の試験（2026-11-29 docs/route-consolidation.md）。 目的: (1) Web 検索の実体が research_tools.engine_search 1 つで、web.search ノードの出力の形が変わらない。 (2) プロセスのグループの終了が team_runner.kill_group 1 つ。 (3) git の変更の要約が team_git.changes_summary 1 つ。 根拠: 同じことを別々に書いた部品を統合したので、統合前の振る舞い（出力の形・戻り値）が変わっていないことを固定する（docs/route-consolidation.md 第 7 節）。
+
+- `test_duckduckgo_results_keep_the_node_output_shape`
+- `test_search_engine_failure_is_a_node_error`
+- `test_searx_for_uses_the_same_engine_search`
+- `test_kill_group_stops_a_process_group_immediately_and_gracefully`
+- `test_changes_summary_in_repo_and_outside`
+
 ### backend/tests/test_deep_research.py
 
 目的: 反復Deep Research、GitHub構造解析、CTX profileの回帰テスト。
@@ -2085,6 +2095,17 @@
 - `test_read_page_uses_the_browser_for_js_pages`
 - `test_robots_rules_longest_match_wildcards_and_failures`
 - `test_robots_5xx_means_not_allowed_and_4xx_means_allowed`
+
+### backend/tests/test_keystore.py
+
+目的: 鍵の保存庫の共通部品（security/keystore）と、それを使う 4 か所の保存の形が変わっていないことの試験。 目的: 部品を 1 つにまとめても既存の鍵のファイル（場所・JSON の形・Fernet の暗号文・0600）がそのまま読める・書けること。 根拠: 2026-11-29 の統合（docs/route-consolidation.md #15）。保存の形が変わると本番の既存の鍵が読めなくなる。
+
+- `test_seal_roundtrip_and_broken_token_is_empty`
+- `test_write_json_is_0600_atomic_and_read_json_tolerates_garbage`
+- `test_research_keys_file_shape_is_unchanged`
+- `test_knowledge_sources_keys_unchanged`
+- `test_zen_file_shape_is_unchanged`
+- `test_old_ciphertext_written_before_the_refactor_is_still_readable` — 統合前のコードと同じ形（Fernet・crypto.encrypt_text）で書いた鍵のファイルを読める。
 
 ### backend/tests/test_knowledge_bulk.py
 

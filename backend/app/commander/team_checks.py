@@ -117,7 +117,7 @@ def _run_one(cmd: str, cwd: Path) -> dict:
     SIGXFSZ になる。2026-11-28 にチームの実行で Codex が落ちたのと同じ。team_runner.output_too_large）。"""
     import tempfile
 
-    from app.commander.team_runner import output_too_large
+    from app.commander.team_runner import kill_group, output_too_large
 
     started = time.monotonic()
     with tempfile.NamedTemporaryFile() as out_file:
@@ -137,7 +137,7 @@ def _run_one(cmd: str, cwd: Path) -> dict:
                 elif output_too_large(path):
                     note = f"（出力が {OUTPUT_FILE_MAX // (1024 * 1024)}MB を超えたので止めました）\n"
                 if note:
-                    _kill_group(proc)
+                    kill_group(proc, 0)
                     break
                 time.sleep(0.2)
             proc.wait()
@@ -146,15 +146,6 @@ def _run_one(cmd: str, cwd: Path) -> dict:
         except (OSError, ValueError) as exc:
             code, out = 127, f"実行できませんでした: {exc}"
     return {"cmd": cmd, "exit_code": code, "seconds": round(time.monotonic() - started, 2), "tail": _tail(out)}
-
-
-def _kill_group(proc: subprocess.Popen) -> None:
-    import signal
-
-    try:
-        os.killpg(proc.pid, signal.SIGKILL)
-    except (ProcessLookupError, PermissionError):
-        proc.kill()
 
 
 def _workdir_for(sid: str) -> Path | None:

@@ -13,12 +13,12 @@ import base64
 import json
 import logging
 import re
-import threading
 import time
 import urllib.parse
 import xml.etree.ElementTree as ET
 
 from app.config import data_dir
+from app.security import keystore
 
 logger = logging.getLogger("control_deck.knowledge.sources")
 
@@ -52,52 +52,24 @@ class SourceError(RuntimeError):
 
 # ---- 鍵の保存（暗号化） ----
 
-_lock = threading.Lock()
-
-
 def _path():
     return data_dir() / CONFIG_NAME
 
 
-def _load_raw() -> dict:
-    try:
-        return json.loads(_path().read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
-        return {}
+_store = keystore.NamedKeys(lambda: _path())
+_lock = _store.lock
+_load_raw = _store.load
 
 
 def _secret(name: str) -> str:
-    from app.security.crypto import decrypt_text
-
-    token = _load_raw().get("keys", {}).get(name)
-    if not token:
-        return ""
-    try:
-        return decrypt_text(token)
-    except Exception:  # noqa: BLE001 - 壊れた鍵は未設定として扱う
-        return ""
+    return _store.secret(name)
 
 
 def set_keys(values: dict[str, str]) -> None:
     """鍵を保存する（空文字は削除）。知らない名前は拒む。"""
-    from app.security.crypto import encrypt_text
-
     known = {k for s in SOURCES.values() for k in s["keys"]}
-    with _lock:
-        raw = _load_raw()
-        keys = raw.setdefault("keys", {})
-        for name, value in values.items():
-            if name not in known:
-                raise SourceError(f"知らない鍵です: {name}")
-            if value:
-                keys[name] = encrypt_text(str(value).strip())
-            else:
-                keys.pop(name, None)
-        path = _path()
-        tmp = path.with_suffix(".tmp")
-        tmp.write_text(json.dumps(raw), encoding="utf-8")
-        tmp.chmod(0o600)
-        tmp.replace(path)
+    _store.set_many(values, known=known.__contains__, unknown=lambda n: SourceError(f"知らない鍵です: {n}"),
+                    strip_empty=False)
 
 
 def listing() -> list[dict]:

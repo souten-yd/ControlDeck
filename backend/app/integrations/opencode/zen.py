@@ -6,11 +6,10 @@ Zen の無料モデルは OpenCode の中からしか使えない（他の道具
 """
 from __future__ import annotations
 
-import json
-import os
 from pathlib import Path
 
 from app.config import data_dir
+from app.security import keystore
 
 MAX_LENGTH = 512
 
@@ -24,24 +23,12 @@ def _path() -> Path:
 
 
 def _read() -> dict:
-    try:
-        value = json.loads(_path().read_text(encoding="utf-8"))
-        return value if isinstance(value, dict) else {}
-    except (OSError, ValueError):
-        return {}
+    return keystore.read_json(_path())
 
 
 def get() -> str:
-    """復号したキー。無ければ空。"""
-    from app.security.crypto import decrypt_text
-
-    token = _read().get("key")
-    if not token:
-        return ""
-    try:
-        return decrypt_text(str(token))
-    except Exception:  # noqa: BLE001 - 秘密鍵が変わった等。キー無しとして扱い、値は出さない
-        return ""
+    """復号したキー。無ければ空（秘密鍵が変わった等も空。値は出さない）。"""
+    return keystore.unseal(_read().get("key"))
 
 
 def hint() -> str:
@@ -53,20 +40,13 @@ def configured() -> bool:
 
 
 def set(key: str) -> None:  # noqa: A001
-    from app.security.crypto import encrypt_text
-
     key = (key or "").strip()
     if not key:
         clear()
         return
     if len(key) > MAX_LENGTH or any(ch.isspace() for ch in key):
         raise ZenKeyError("キーの形が正しくありません")
-    path = _path()
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(".tmp")
-    tmp.write_text(json.dumps({"key": encrypt_text(key), "key_hint": key[-4:]}), encoding="utf-8")
-    os.chmod(tmp, 0o600)
-    os.replace(tmp, path)
+    keystore.write_json(_path(), {"key": keystore.seal(key), "key_hint": key[-4:]})
 
 
 def clear() -> None:
