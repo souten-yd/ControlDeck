@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 292 ファイル、3080 テスト（目的の未記入 93 ファイル）
+- backend: 293 ファイル、3081 テスト（目的の未記入 93 ファイル）
 - E2E: 160 spec、387 テスト
 
 ## backend（backend/tests）
@@ -1786,6 +1786,12 @@
 - `test_reading_permissions_does_not_query` — 権限の判定で問い合わせが走らないこと。
 - `test_the_session_is_handed_back_before_the_upstream_round_trip` — 上流へ行く間、pool の接続を抱えたままにしない。
 - `test_waiting_for_a_connection_cannot_outlast_the_watchdog` — 枯渇しても落とされない。watchdog は 30 秒で SIGABRT を送る。
+
+### backend/tests/test_gateway_cloud_stream_cleanup.py
+
+目的: 目的: クラウド（OpenRouter など）への流し込み（stream）の応答が終わったとき、後片付けが例外を出さないこと。 根拠: 2026-11-29 本番のログで、クラウドの流し込みの応答が終わるたびに `NameError: name 'release_all' is not defined` が出ていた（ローカルのモデルの処理の中にだけある関数を、クラウドの後片付けから呼んでいた）。
+
+- `test_cloud_stream_finish_does_not_raise`
 
 ### backend/tests/test_gateway_cold_start.py
 

@@ -1,5 +1,7 @@
 # 実装状況
 
+## 2026-11-29 クラウドの流し込みの後片付けの NameError
+- `gateway._cloud_chat` の流し込みの後片付け `finish` から、ローカルの処理の中にだけある `release_all` の呼び出しを外した（応答が終わるたびに NameError）。試験 `test_gateway_cloud_stream_cleanup.py`。モデルの起動が長く待つ件は `docs/ISSUES.md` に記録（対応中）。
 ## 2026-11-29 Models と Settings の作り直し（並び・普段とエキスパート・重複の解消）
 - 依頼: 利用者「Models と Settings の全項目の重複や見やすさを確認して、見やすい UI/UX と使いやすさを追求して、大きく改修して」。棚卸し・対応表・残した課題は `docs/research-models-settings-ux-20261129.md`。画面だけの変更（API・保存先は同じ）。
 - エキスパートの切り替えを共通の部品へ（`frontend/src/components/ExpertSwitch.tsx`。Nexarch と同じ値）。Models（一覧の上・LLM 共通設定・登録シート）と Settings（各カテゴリの題名の右）に置いた。隠した項目は「詳しい設定は隠しています: …［エキスパートで開く］」の 1 行で知らせる。
