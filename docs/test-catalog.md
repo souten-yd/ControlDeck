@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 295 ファイル、3107 テスト（目的の未記入 93 ファイル）
+- backend: 295 ファイル、3108 テスト（目的の未記入 93 ファイル）
 - E2E: 161 spec、391 テスト
 
 ## backend（backend/tests）
@@ -2544,6 +2544,7 @@
 - `test_vision_requests_reach_maya_once_its_encoder_is_set_up`
 - `test_start_lowers_ondemand_helpers_but_refuses_other_llms` — 資料検索の補助（埋め込み・並べ替え）は Maya の起動を塞がず、先に降ろす。本物の LLM は 409。
 - `test_chat_starts_the_requested_maya_model_when_stopped` — 止まっている Maya を AI チャットから使うと、要求したモデルを起動してから答える（他の runtime と同じ）。
+- `test_verify_download_accepts_a_list_of_sha256` — 上流のマニフェストの sha256 は 1 つの値か、当てはまる値のリスト（どれかと一致すればよい）。
 
 ### backend/tests/test_memory_net_usage.py
 
