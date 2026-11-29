@@ -9,6 +9,20 @@
 
 ---
 
+## [対応済み] 更新の再起動のあと、終了処理が詰まって watchdog に ABRT される（根本・急ぎ）（2026-11-29）
+- 経緯: 本番の診断レポート。本体の再起動 72 時間 62 回のうち「終了処理の詰まり（watchdog）」18 回（`Main process exited, code=dumped, status=6/ABRT` / `Failed with result 'watchdog'`）。更新の SIGTERM のあと、`control_deck.watchdog: event loop が 12.x 秒応答していない` が出て落ちる。ほかに 14:32 の SIGKILL（stop の timeout）と、`team_watch: ... cannot schedule new futures after interpreter shutdown`。
+- 原因（04:01 の記録）: `Cancel 3 running task(s), timeout graceful shutdown exceeded`→`Application shutdown complete` のあと、全 thread の stack で、主 thread は `threading._shutdown`（止まらない thread の join）で待っていた。待たせていたのは anyio の worker thread で走る同期 API `leader_mcp.call` → `tool_wait`（リーダーの MCP `wait`。最大 600 秒 `time.sleep` で待つ）。lifespan は終わっているのでプロセスが落ちず、event loop も ping（watchdog_loop は取り消し済み）も無いまま、`WatchdogSec=30` で ABRT された。「event loop を塞ぐ」のではなく「loop が閉じたあとの join」。通知の RuntimeError も同じ終了中に to_thread を投げていた。
+- 直し:
+  - `app/maintenance/shutdown.py`（新）: 終了の印（`jobs_service.begin_shutdown()` で立つ）。ブロックして待つ側は `shutdown.sleep` と `is_shutting_down()` で早く戻る（`tool_wait`・`tool_wait_answer`）。
+  - 終了の見張り `start_exit_guard`（本番＝WATCHDOG_USEC ありのときだけ）: 終了の間は watchdog へ ping を送り続け、25 秒で超えたら全 thread の stack を記録して `os._exit(0)`。ABRT・SIGKILL に任せず、記録つきで確実に落ちる（uvicorn の graceful 30 秒 + 25 秒 < 既定の stop 90 秒）。
+  - lifespan の終了を 1 手ずつ上限 8 秒に（`shutdown.bounded`: 電気代・負荷の保存・SearXNG・ファン。常駐 task の取り消しは同時に待つ）。止まっても先へ進み、loop は塞がない。
+  - `team_watch.send`・`run_once` は終了中は何もしない（例外を出さない）。
+  - stall watcher は終了中は専用の文で記録する。
+- 見分け方（直ったか）: 診断の「本体の再起動」で、`終了処理の詰まり（watchdog）` が 0 になること。上限で落とした場合は `終了処理が上限で強制終了`（本体の log の「強制終了する」から分類。`diagnostics/journal.py`）。後者が出るなら、まだ止まる処理が残っている（stack が journal に残る）ので、そこを直す。
+- 残り: 担い手の CLI（nexarch-run の daemon thread・別プロセスグループ）は終了時に止めない（再起動後に `recover_interrupted` が回収する）。
+- 試験: `backend/tests/test_shutdown_hang.py`。
+- 担当: Claude
+
 
 
 ## [対応済み] 作業場所で deck.sh を流すと、許可なく PyPI・npm から取得し、本番の起動設定まで書き換えた（2026-11-29）
