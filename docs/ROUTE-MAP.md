@@ -9,13 +9,13 @@
 
 ## 検証の結果（`./deck.sh route-verify`）
 
-- 検査 676 件: 合格 673・既知の不合格 3・新しい不合格 0
+- 検査 677 件: 合格 674・既知の不合格 3・新しい不合格 0
 - 守りなしのルート: `notify-media`, `notify-news`, `notify-alert`
 
 | 検査 | 合格 | 既知の不合格 | 新しい不合格 |
 |---|---|---|---|
 | `egress_call_internal_only` | 10 | 0 | 0 |
-| `egress_internal_only` | 24 | 0 | 0 |
+| `egress_internal_only` | 25 | 0 | 0 |
 | `egress_outside_map` | 0 | 1 | 0 |
 | `gateway_caller_exists` | 5 | 0 | 0 |
 | `guard` | 286 | 2 | 0 |

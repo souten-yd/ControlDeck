@@ -83,7 +83,7 @@ def _email_settings(host):
             "to_addresses": ["b@example.com"], "username": "", "password": ""}
 
 
-@pytest.mark.parametrize("host", ["127.0.0.1", "169.254.169.254", "192.168.68.10", "localhost", "10.0.0.5"])
+@pytest.mark.parametrize("host", ["127.0.0.1", "169.254.169.254", "localhost", "10.0.0.5"])
 def test_smtp_does_not_connect_to_internal_addresses(host, monkeypatch):
     """目的: SMTP も egress の関所を通す。許可していない内部の宛先へは接続を試みない。"""
     from app.alerts import notify

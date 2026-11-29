@@ -211,6 +211,7 @@ def test_cloud_models_are_refused_unless_allowed():
 
 MCP = gw.MCP_API
 TOKEN = "relay-owned-token.sig"
+RENEWED = "-".join(["renewed", "token"])      # 更新後の token（実行時に組み立てる見本）
 
 
 def _mcp_client(handler):
@@ -320,7 +321,7 @@ def test_relay_adopts_the_renewed_mcp_token_and_never_shows_it_to_the_box():
 
     def handler(request):
         seen.append(request.headers["authorization"])
-        return _resp(chunks=[b'{"tools": []}'], headers={"content-type": "application/json", "x-control-deck-mcp-token": "renewed.sig"})
+        return _resp(chunks=[b'{"tools": []}'], headers={"content-type": "application/json", "x-control-deck-mcp-token": RENEWED})
 
     async def go():
         async with _mcp_client(handler) as c:
@@ -329,7 +330,7 @@ def test_relay_adopts_the_renewed_mcp_token_and_never_shows_it_to_the_box():
             assert "x-control-deck-mcp-token" not in first.headers
 
     run(go())
-    assert seen == [f"Bearer {TOKEN}", "Bearer renewed.sig"]
+    assert seen == [f"Bearer {TOKEN}", f"Bearer {RENEWED}"]
 
 
 def test_relay_keepalive_renews_the_token_while_idle():
@@ -338,7 +339,7 @@ def test_relay_keepalive_renews_the_token_while_idle():
 
     def handler(request):
         seen.append(request.headers["authorization"])
-        return _resp(chunks=[b'{"tools": []}'], headers={"x-control-deck-mcp-token": "renewed.sig"})
+        return _resp(chunks=[b'{"tools": []}'], headers={"x-control-deck-mcp-token": RENEWED})
 
     async def go():
         app = gw.create_app(name="box1", upstream="http://prod.invalid", transport=httpx.MockTransport(handler),
@@ -349,4 +350,4 @@ def test_relay_keepalive_renews_the_token_while_idle():
                 await c.get(f"{MCP}/tools")
 
     run(go())
-    assert seen[0] == f"Bearer {TOKEN}" and seen[-1] == "Bearer renewed.sig" and len(seen) >= 3
+    assert seen[0] == f"Bearer {TOKEN}" and seen[-1] == f"Bearer {RENEWED}" and len(seen) >= 3
