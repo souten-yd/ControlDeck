@@ -66,9 +66,11 @@ def _import(argv: list[str]) -> None:
     parser.add_argument("path", metavar="PATH", type=Path)
     parser.add_argument("--format", default="", help="ndjson か csv（省略時は拡張子と中身から判定）")
     parser.add_argument("--apply", action="store_true", help="取り込む（指定しなければ計画の表示だけ）")
+    parser.add_argument("--allow-public", action="store_true",
+                        help="機密のコレクションでも、行の sensitivity=public を公開として入れる（既定は機密のまま）")
     args = parser.parse_args(argv)
     result = asyncio.run(bulk.import_file(args.collection, args.path, format=args.format,
-                                          dry_run=not args.apply))
+                                          dry_run=not args.apply, allow_public=args.allow_public))
     if not args.apply:
         # 計画に出す壊れた行の例は最初の 5 件だけ（それ以上あったことは errors_truncated で伝える）。
         truncated = result["errors_truncated"] or len(result["errors"]) > MAX_PLAN_ERRORS

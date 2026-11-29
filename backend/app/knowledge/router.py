@@ -350,8 +350,12 @@ async def pdf_job(name: str, body: PdfJobBody, request: Request, user: User = De
 
 @router.post("/collections/{name}/import", status_code=201)
 async def import_collection(name: str, request: Request, file: UploadFile = File(...),
-                            format: str = Form(""), user: User = Depends(EDIT), db=Depends(get_db)):
+                            format: str = Form(""), allow_public: bool = Form(False),
+                            user: User = Depends(EDIT), db=Depends(get_db)):
     """NDJSON/CSV を一括で取り込む（1 行 1 文書）。保存は既存の取り込み（ingest.ingest_text）を通す。
+
+    機密のコレクションでは行の sensitivity=public を機密のまま入れる（allow_public=true を明示したときだけ公開）。
+    規格の分野のコレクションは断る（bulk の docstring）。
 
     アップロードは data_dir()/knowledge/imports/ に置き、Job の最後（成功・失敗・取り消し）で消す。
     上限を超えたファイルは 413（読む前に断る）。
@@ -367,6 +371,8 @@ async def import_collection(name: str, request: Request, file: UploadFile = File
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     if not await asyncio.to_thread(rag.collection_exists, name):
         raise HTTPException(status_code=404, detail="コレクションが見つかりません")
+    if (await asyncio.to_thread(store.require_collection, name)).shard == bulk.STANDARDS_SHARD:
+        raise HTTPException(status_code=422, detail=bulk.STANDARDS_REFUSED)
 
     suffix = Path(file.filename or "").suffix.lower()
     if suffix not in (".ndjson", ".jsonl", ".json", ".csv"):
@@ -414,7 +420,7 @@ async def import_collection(name: str, request: Request, file: UploadFile = File
 
     async def run(job: jobs.Job) -> dict:
         try:
-            return await bulk.import_file(name, target, format=fmt, job=job)
+            return await bulk.import_file(name, target, format=fmt, job=job, allow_public=allow_public)
         finally:
             await asyncio.to_thread(target.unlink, missing_ok=True)
 
@@ -427,7 +433,7 @@ async def import_collection(name: str, request: Request, file: UploadFile = File
     await asyncio.to_thread(audit.record, db, "knowledge.bulk_import", user=user, resource_type="knowledge",
                             resource_id=name, request=request,
                             metadata={"job_id": job.id, "file": Path(file.filename or "").name[:200],
-                                      "format": fmt or "auto", "bytes": written})
+                                      "format": fmt or "auto", "bytes": written, "allow_public": allow_public})
     return {"job_id": job.id, "format": fmt or "auto"}
 
 
@@ -442,9 +448,11 @@ def _download_disposition(name: str, fmt: str) -> str:
 
 
 @router.get("/collections/{name}/export")
-def export_collection(name: str, request: Request, format: str = "ndjson", user: User = VIEW,
+def export_collection(name: str, request: Request, format: str = "ndjson", user: User = Depends(EDIT),
                       db=Depends(get_db)):
-    """コレクションを NDJSON/CSV で書き出す（1 文書ずつ返す。全件をメモリに載せない）。"""
+    """コレクションを NDJSON/CSV で書き出す（1 文書ずつ返す。全件をメモリに載せない）。
+
+    全文の一括の複製なので編集の権限から（閲覧の権限では書き出せない）。規格の分野は断る（購入した規格の複製）。"""
     from app.knowledge import bulk
     from app.workflows import rag
 
@@ -455,6 +463,8 @@ def export_collection(name: str, request: Request, format: str = "ndjson", user:
     if not rag.collection_exists(name):
         raise HTTPException(status_code=404, detail="コレクションが見つかりません")
     ref = store.require_collection(name)
+    if ref.shard == bulk.STANDARDS_SHARD:     # 書き出しを始めてからでは断れない（壊れたファイルが届く）
+        raise HTTPException(status_code=422, detail=bulk.STANDARDS_REFUSED)
     audit.record(db, "knowledge.bulk_export", user=user, resource_type="knowledge", resource_id=name,
                  request=request, metadata={"format": fmt, "sensitivity": ref.sensitivity})
     media_type = "application/x-ndjson; charset=utf-8" if fmt == bulk.NDJSON else "text/csv; charset=utf-8"

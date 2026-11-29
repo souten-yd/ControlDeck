@@ -13,13 +13,17 @@
 - 行数 20 万行・1 行 400 万文字の上限を守り、超えた行は行番号つきで飛ばすこと。title は必須で、
   書き出しでは空の title に本文の先頭行を充てること。進み具合に内訳を入れ、更新は最大 200 回であること。
 - published_at は文書の表に列が無いので meta へ入れ、meta に既に値があればそちらを優先すること。
-- 往復: NDJSON と CSV のどちらも、識別子・meta・機密区分・ai_use を変えた 3 文書が別コレクションへ同じ値で移ること。
+- 往復: NDJSON と CSV のどちらも、識別子・meta・機密区分・ai_use を変えた 3 文書が別コレクションへ同じ値で移ること
+  （公開の文書を公開のまま移すので allow_public=True を明示する）。
+- 機密を下げない: 機密のコレクションへの取り込みでは、行の public を機密のまま入れて数え（sensitivity_kept）、
+  allow_public=True のときだけ公開で入れること。規格の分野のコレクションは取り込み・書き出しとも断ること（API は 422）。
+  根拠: 2026-11-29 Claude のレビュー（公開の文書はクラウド LLM 向けの横断検索に返る・購入した規格のライセンス）。
 - 冪等: 同じファイルを 2 回取り込んでも増えず、識別子だけ同じで本文が違う行も重複として飛ばされること。
 - 壊れた行は種類ごとに（JSON でない・title 無し・text 無し・本文が長すぎ・行が長すぎ）行番号と理由を残し、
   正常な行は取り込めること。上限（MAX_LINES）超過は import_file も API も 413/BulkError で断つこと。
 - CSV の式の無害化は = + - @ タブ CR 始まりと ' 始まりのすべてで先頭に ' が付き、取り込むと元へ戻ること。
-- 権限: 取り込みは workflows.edit、書き出しは workflows.run。run だけの利用者（operator）は書き出し 200・
-  取り込み 403、run も edit も無い利用者（viewer）は両方 403 であること。機密区分・ai_use を書かない行は
+- 権限: 取り込みも書き出しも workflows.edit（書き出しは全文の一括の複製。2026-11-29 Claude のレビューで run から上げた）。
+  run だけの利用者（operator）も、run も edit も無い利用者（viewer）も両方 403 であること。機密区分・ai_use を書かない行は
   コレクションの既定（ai_use は allowed）を使うこと。取り込み・書き出しは監査（knowledge.bulk_import /
   knowledge.bulk_export）に残ること。
 - CLI: knowledge-import の既定は計画の表示だけで文書を増やさず、--apply で取り込むこと。計画は
@@ -183,7 +187,7 @@ def test_csv_export_is_safe_and_import_restores_the_text(monkeypatch, tmp_path):
     store.create_collection("copy")
     path = tmp_path / "out.csv"
     path.write_bytes(data)
-    assert asyncio.run(bulk.import_file("copy", path))["imported"] == 1 + len(formulas)
+    assert asyncio.run(bulk.import_file("copy", path, allow_public=True))["imported"] == 1 + len(formulas)
     shard = store.require_collection("copy").shard
     copied = next(d for d in store.list_documents("copy") if d["title"] == "数式")
     ref = f"{shard}:{copied['id']}"
@@ -461,7 +465,7 @@ def test_roundtrip_preserves_all_fields_in_ndjson_and_csv(monkeypatch, tmp_path)
         store.create_collection(collection)
         path = tmp_path / f"out.{ext}"
         path.write_bytes(b"".join(bulk.iter_export("src", fmt)))
-        out = asyncio.run(bulk.import_file(collection, path, format=fmt))
+        out = asyncio.run(bulk.import_file(collection, path, format=fmt, allow_public=True))
         assert out["imported"] == 3 and out["failed"] == 0 and out["duplicates"] == 0, out
         shard = store.require_collection(collection).shard
         for doc in docs:
@@ -564,7 +568,7 @@ def test_bulk_api_permissions_separate_view_and_edit(client):
     upload = {"file": ("in.ndjson", b'{"title": "A", "text": "a"}\n', "application/x-ndjson")}
 
     login("bulk-operator", "bulk-operator-9")
-    assert client.get(f"{base}/export?format=ndjson").status_code == 200
+    assert client.get(f"{base}/export?format=ndjson").status_code == 403   # 全文の一括の複製は edit から
     assert client.post(f"{base}/import", files=upload, data={"format": "ndjson"},
                        headers=CSRF_HEADERS).status_code == 403
 
@@ -906,3 +910,53 @@ def test_duplicates_by_separates_identifier_and_text(monkeypatch, tmp_path):
     # dry run（CLI の計画）でも同じ内訳が出る。
     plan = asyncio.run(bulk.import_file("docs", dup, dry_run=True))
     assert plan["duplicates_by"] == {"identifier": 1, "text": 1}
+
+
+def test_confidential_collection_keeps_rows_confidential_unless_allowed(monkeypatch, tmp_path):
+    """機密のコレクションへの取り込みは、行の public で機密を下げない（allow_public=True を明示したときだけ公開）。
+
+    根拠: 公開の文書はクラウドの LLM 向けの横断検索にも返る。別の場所の書き出しを取り込むだけで、未公開の情報が
+    外へ出せる状態にならないようにする（2026-11-29 Claude のレビュー）。"""
+    from app.knowledge import bulk, store
+
+    _no_embed(monkeypatch)
+    store.create_collection("secret")                      # 既定は confidential
+    rows = [{"title": "A", "text": "未公開の発明 A", "sensitivity": "public"},
+            {"title": "B", "text": "未公開の発明 B", "sensitivity": "confidential"},
+            {"title": "C", "text": "未公開の発明 C"}]
+    plan = asyncio.run(bulk.import_file("secret", _write(tmp_path / "p.ndjson", rows), dry_run=True))
+    assert plan["sensitivity_kept"] == 1
+    out = asyncio.run(bulk.import_file("secret", _write(tmp_path / "a.ndjson", rows)))
+    assert out["imported"] == 3 and out["sensitivity_kept"] == 1
+    assert {d["sensitivity"] for d in store.list_documents("secret")} == {"confidential"}
+
+    store.create_collection("secret2")
+    out = asyncio.run(bulk.import_file("secret2", _write(tmp_path / "b.ndjson", rows), allow_public=True))
+    assert out["sensitivity_kept"] == 0
+    got = {d["title"]: d["sensitivity"] for d in store.list_documents("secret2")}
+    assert got == {"A": "public", "B": "confidential", "C": "confidential"}
+
+
+def test_standards_shard_is_refused_for_bulk_import_and_export(monkeypatch, tmp_path):
+    """規格の分野のコレクションは一括で出し入れしない（購入した規格はライセンスの判定を通る PDF の取り込みだけ）。"""
+    from app.knowledge import bulk, store
+
+    _no_embed(monkeypatch)
+    store.create_collection("iso", shard="standards")
+    with pytest.raises(bulk.BulkError):
+        asyncio.run(bulk.import_file("iso", _write(tmp_path / "s.ndjson", [{"title": "A", "text": "a"}])))
+    with pytest.raises(bulk.BulkError):
+        list(bulk.iter_export("iso"))
+    assert store.list_documents("iso") == []
+
+
+def test_csv_field_limit_is_not_restored_mid_import(monkeypatch, tmp_path):
+    """1 セルの上限はモジュールで一度だけ上げ、取り込みのあとも下げない（同時の取り込みの途中で戻さない）。"""
+    import csv
+
+    from app.knowledge import bulk, store
+
+    _no_embed(monkeypatch)
+    store.create_collection("docs")
+    asyncio.run(bulk.import_file("docs", _write(tmp_path / "a.ndjson", [{"title": "A", "text": "a"}])))
+    assert csv.field_size_limit() >= bulk.MAX_LINE_CHARS

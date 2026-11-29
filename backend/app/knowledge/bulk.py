@@ -22,6 +22,13 @@
   残して飛ばす。``title`` は必須で、空の行は飛ばす。書き出しでは title が空なら本文の先頭行を充てる。
 - 行の ``published_at``（64 文字まで）は文書の表に列が無いので ``meta["published_at"]`` へ入れる
   （meta に既に値があればそちらを優先する）。
+- **機密を下げない**（2026-11-29 Claude のレビュー）: 機密（confidential）のコレクションへの取り込みでは、行の
+  ``sensitivity: public`` を機密のまま入れ、件数を ``sensitivity_kept`` に返す。公開の文書はクラウドの LLM 向けの
+  横断検索にも返るので、別の場所の書き出しを取り込むだけで未公開の情報が外へ出せる状態にならないようにする。
+  公開として入れるのは、取り込む人が ``allow_public=True``（API の allow_public・CLI の --allow-public）を明示したときだけ。
+- **規格（standards の分野）は一括で出し入れしない**: 購入した規格は、ライセンスの判定（``standards_license``）を通る
+  PDF の取り込みだけにする（行の ai_use で判定を飛ばさない・全文の複製を書き出さない）。
+- 行の解析（CSV・JSON・本文の SHA-256）はスレッドで行い、event loop を止めない。
 """
 from __future__ import annotations
 
@@ -69,6 +76,14 @@ CSV_HEADER_ERROR = "CSV の見出しに text 列がありません（title,text,
 # アップロードの一時ファイル。プロセスが落ちた残骸を次の取り込みの前に掃除する。
 IMPORT_SUFFIXES = (".ndjson", ".jsonl", ".json", ".csv")
 IMPORT_TTL_SECONDS = 24 * 60 * 60
+
+# 既定の 128K 文字では本文の長い 1 セルで csv が例外になる。上限はプロセス全体の設定なので、読み込み時に一度だけ
+# 上げて戻さない（取り込みのたびに上げ下げすると、同時に走る別の取り込みの途中で戻ってしまう）。上げるだけなので
+# ほかの CSV の処理を壊さない。
+csv.field_size_limit(max(csv.field_size_limit(), MAX_LINE_CHARS))
+
+STANDARDS_SHARD = "standards"
+STANDARDS_REFUSED = "規格の分野のコレクションは一括で取り込み・書き出しできません（購入した規格はライセンスの判定を通る PDF の取り込みだけ）"
 
 # 表計算ソフトが数式として解釈する先頭文字（OWASP の CSV Injection 対策）。
 _DANGEROUS = frozenset("=+-@\t\r")
@@ -309,42 +324,36 @@ def iter_rows(text: str, fmt: str) -> Iterator[tuple[int, dict | None, str]]:
             except BulkError as exc:
                 yield line_no, None, str(exc)
         return
-    # 既定の 128K 文字では本文の長い 1 セルで csv が例外になる（1 行の上限まで読めるようにする）。
-    # 上限はプロセス全体の設定なので、読み終えたら必ず元に戻す（ほかの CSV 処理に効かせない）。
-    old_limit = csv.field_size_limit()
-    csv.field_size_limit(max(old_limit, MAX_LINE_CHARS))
-    try:
-        reader = csv.reader(io.StringIO(text, newline=""))
-        header = list(CSV_FIELDS)
-        first = True
-        while True:
-            try:
-                cells = next(reader)
-            except StopIteration:
-                return
-            except csv.Error as exc:
-                # 1 セルの文字数が field_size_limit を超えた場合も「行が長すぎ」として扱う。
-                reason = LINE_TOO_LONG if "field larger than field limit" in str(exc) else f"CSV を読めません: {exc}"
-                yield reader.line_num, None, reason
+    # 1 セルの上限はモジュールの読み込みで上げてある（上の field_size_limit）
+    reader = csv.reader(io.StringIO(text, newline=""))
+    header = list(CSV_FIELDS)
+    first = True
+    while True:
+        try:
+            cells = next(reader)
+        except StopIteration:
+            return
+        except csv.Error as exc:
+            # 1 セルの文字数が field_size_limit を超えた場合も「行が長すぎ」として扱う。
+            reason = LINE_TOO_LONG if "field larger than field limit" in str(exc) else f"CSV を読めません: {exc}"
+            yield reader.line_num, None, reason
+            continue
+        line_no = reader.line_num
+        if not any(cell.strip() for cell in cells):
+            continue
+        if sum(len(cell) for cell in cells) > MAX_LINE_CHARS:
+            yield line_no, None, LINE_TOO_LONG
+            continue
+        if first:
+            first = False
+            names, is_header = _csv_header(cells)
+            if is_header:
+                header = names
                 continue
-            line_no = reader.line_num
-            if not any(cell.strip() for cell in cells):
-                continue
-            if sum(len(cell) for cell in cells) > MAX_LINE_CHARS:
-                yield line_no, None, LINE_TOO_LONG
-                continue
-            if first:
-                first = False
-                names, is_header = _csv_header(cells)
-                if is_header:
-                    header = names
-                    continue
-            try:
-                yield line_no, parse_csv_row(cells, header), ""
-            except BulkError as exc:
-                yield line_no, None, str(exc)
-    finally:
-        csv.field_size_limit(old_limit)
+        try:
+            yield line_no, parse_csv_row(cells, header), ""
+        except BulkError as exc:
+            yield line_no, None, str(exc)
 
 
 # ---- 取り込み ----
@@ -373,8 +382,22 @@ def _progress(job, message: str, done: int, total: int) -> None:
         job.set_progress(message, done, total)
 
 
+def _refuse_standards(ref: store.CollectionRef) -> None:
+    if ref.shard == STANDARDS_SHARD:
+        raise BulkError(STANDARDS_REFUSED)
+
+
+def _parse_all(text: str, fmt: str) -> list[tuple[int, dict | None, str, str]]:
+    """全行を解析し、本文の SHA-256 も付ける（スレッドで呼ぶ。event loop を止めない）。"""
+    out = []
+    for line_no, row, reason in iter_rows(text, fmt):
+        digest = hashlib.sha256(row["text"].encode("utf-8")).hexdigest() if row is not None else ""
+        out.append((line_no, row, reason, digest))
+    return out
+
+
 async def import_file(collection: str, path: Path, *, format: str = "", job=None,
-                      dry_run: bool = False) -> dict:
+                      dry_run: bool = False, allow_public: bool = False) -> dict:
     """1 ファイルをコレクションへ取り込み、件数と理由を返す（``dry_run`` では保存しない）。
 
     保存は ``ingest.ingest_text`` を通す（埋め込み・全文検索の索引・書誌は既存の処理が行う）。
@@ -385,6 +408,8 @@ async def import_file(collection: str, path: Path, *, format: str = "", job=None
     ``duplicates`` は合計、``duplicates_by`` は「識別子が同じ」「本文が同じ」の内訳（CLI の計画にも出る）。
     """
     path = Path(path)
+    ref = await asyncio.to_thread(store.require_collection, collection)
+    _refuse_standards(ref)
     size = await asyncio.to_thread(lambda: path.stat().st_size)
     if size > MAX_IMPORT_BYTES:
         raise BulkError(f"ファイルが大きすぎます（上限 {MAX_IMPORT_BYTES // (1024 * 1024)} MiB）")
@@ -392,12 +417,14 @@ async def import_file(collection: str, path: Path, *, format: str = "", job=None
     total = count_lines(data)
     if total > MAX_LINES:
         raise BulkError(MAX_LINES_MESSAGE)
-    text = _decode(data)
-    fmt = detect_format(format, path.name, text)
+    text = await asyncio.to_thread(_decode, data)
+    del data
+    fmt = detect_format(format, path.name, text[:65536])
     existing, existing_sha = await asyncio.to_thread(load_existing, collection)
 
     label = "確認中" if dry_run else "取り込み中"
-    imported = duplicates = failed = 0
+    imported = duplicates = failed = kept = 0
+    keep_confidential = ref.sensitivity == "confidential" and not allow_public
     duplicates_by = {"identifier": 0, "text": 0}
 
     def duplicate(kind: str) -> None:
@@ -416,7 +443,14 @@ async def import_file(collection: str, path: Path, *, format: str = "", job=None
         if len(errors) < MAX_ERRORS:
             errors.append({"line": line_no, "reason": reason})
 
-    for line_no, row, reason in iter_rows(text, fmt):
+    rows = await asyncio.to_thread(_parse_all, text, fmt)
+    del text
+    for index, (line_no, row, reason, digest) in enumerate(rows):
+        if index % 200 == 0:
+            await asyncio.sleep(0)       # 計画だけ（dry run）でも、ほかの要求を待たせない
+        if row is not None and keep_confidential and row["sensitivity"] == "public":
+            row["sensitivity"] = "confidential"     # 機密のコレクションでは下げない（docstring）
+            kept += 1
         if row is None:
             fail(line_no, reason)
         else:
@@ -424,7 +458,6 @@ async def import_file(collection: str, path: Path, *, format: str = "", job=None
             # 内部の詳細はログだけへ残し、利用者には一般的な文言を返す（取り消し BaseException は通す）。
             try:
                 pairs = {(ident.scheme, ident.value) for ident in row["identifiers"]}
-                digest = hashlib.sha256(row["text"].encode("utf-8")).hexdigest()
                 by_identifier = bool(pairs & existing)
                 by_text = digest in existing_sha
                 if by_identifier or by_text:
@@ -462,7 +495,7 @@ async def import_file(collection: str, path: Path, *, format: str = "", job=None
     _progress(job, "完了", total, total)
     return {"collection": collection, "format": fmt, "total": total, "imported": imported,
             "duplicates": duplicates, "duplicates_by": duplicates_by, "failed": failed, "errors": errors,
-            "errors_truncated": failed > len(errors), "dry_run": dry_run}
+            "errors_truncated": failed > len(errors), "dry_run": dry_run, "sensitivity_kept": kept}
 
 
 # ---- 書き出し ----
@@ -502,6 +535,7 @@ def iter_export(collection: str, format: str = NDJSON) -> Iterator[bytes]:
     """コレクションの文書を 200 件ずつ読み、1 文書ずつ返す。"""
     fmt = normalize_format(format) or NDJSON
     ref = store.require_collection(collection)
+    _refuse_standards(ref)
     if fmt == CSV:
         yield _csv_line(list(CSV_EXPORT_FIELDS))
     last_id = 0

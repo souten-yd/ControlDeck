@@ -42,7 +42,7 @@
 
 ### 実装済み — API（既存の knowledge ルータに追加。権限は既存の決まりどおり）
 - `POST /api/v1/knowledge/collections/{name}/import`: NDJSON/CSV を 1 行 1 文書で取り込む。**ファイル全体（64 MiB まで）を読んでから 1 行ずつ解析する**（書き出しとは逆に、取り込みは全件を先に読む）。権限は **`workflows.edit`**。アップロードは `data_dir()/knowledge/imports/` へ置き、Job（`knowledge.import`）で `bulk.import_file` を実行して最後に削除する。書き込む前に 24 時間より古い残骸（`.ndjson` / `.jsonl` / `.json` / `.csv`）を消し、消せなくても警告を出して取り込みを続ける。保存は既存の `ingest.ingest_text`（= `store.add_document`）を通し、新しい保存の仕組みは作っていない。監査は **`knowledge.bulk_import`**（ジョブ id・ファイル名・形式・バイト数を記録。同期の `db.commit` は `asyncio.to_thread` へ出す）。
-- `GET /api/v1/knowledge/collections/{name}/export`: NDJSON/CSV で 1 文書ずつストリーム書き出し（全件をメモリに載せない）。権限は **`workflows.run`**。監査は **`knowledge.bulk_export`**（形式とコレクションの機密区分を記録。件数は流しながら返すので数えない）。**日本語のコレクション名でも書き出せる**: HTTP ヘッダは latin-1 なので、ASCII に落とした名前を `filename=`、元の名前を RFC 5987 の `filename*=UTF-8''<percent-encoded>` に入れる。
+- `GET /api/v1/knowledge/collections/{name}/export`: NDJSON/CSV で 1 文書ずつストリーム書き出し（全件をメモリに載せない）。権限は **`workflows.edit`**（Claude のレビューで run から上げた。下の「Claude のレビューで直したこと」）。監査は **`knowledge.bulk_export`**（形式とコレクションの機密区分を記録。件数は流しながら返すので数えない）。**日本語のコレクション名でも書き出せる**: HTTP ヘッダは latin-1 なので、ASCII に落とした名前を `filename=`、元の名前を RFC 5987 の `filename*=UTF-8''<percent-encoded>` に入れる。
 
 ### 実装済み — CLI（`backend/app/knowledge/bulk_cli.py`。`bulk` / `store` の既存処理を使い回す）
 - `./deck.sh knowledge-import COLLECTION PATH [--format ndjson|csv] [--apply]`: 既定は dry run（計画の JSON 表示のみ・書き込まない）。`--apply` で取り込む。計画は `bulk.import_file(dry_run=True)` の結果を使い、行数・取り込み・重複・壊れた行の数と壊れた行の最初の 5 件（行番号と理由）を出す。
@@ -74,6 +74,14 @@
   - `.gitignore` の `.venv` を `.venv/` と `/.venv` に分け、worktree の symlink を無視しつつサブディレクトリの同名ファイルを巻き込まないようにした。
 - **試験の結果（実測値。合成データのみ・埋め込みは `_no_embed`）**: `tests/test_knowledge_bulk.py` **27 passed**（タスク #7 で 5 件追加）、knowledge 系 `tests/test_knowledge*.py` **111 passed**、`tests/test_route_map.py` **9 passed**（外への通信ルートの増加なし）。指定の 3 ファイル（`test_knowledge_bulk.py` / `test_knowledge_r3.py` / `test_knowledge_documents.py`）は **39 passed**。全体は **3504 passed・6 skipped**（1 件のタイミング依存の `test_dev_sandbox` が初回だけ失敗し、単体再実行で passed。knowledge の変更とは無関係）。往復（全項目が保たれること）、同じファイルの再投入と識別子だけ同じ行の重複、壊れた行の種類ごとの行番号と理由、権限の分かれ目（`workflows.edit` / `workflows.run`）、機密区分・`ai_use` の既定を確かめ、既存の CSV 無害化・上限 413・監査の試験も広げた。タスク #7 では日本語名の書き出し・Unicode 区切り・CSV 見出し・古い残骸の掃除・重複の内訳を確かめた。`./deck.sh test-catalog` を再生成（3101 → 3106 テスト）。knowledge は端末の中だけの処理で外部への通信は増えていない。
 - **未実装・未確認（実装済みと分ける）**: 実データ（特許の公報・未公開の発明）での取り込みは未実施（試験はすべて合成データ）。画面（Knowledge の取り込み・書き出しの UI）は未着手。この変更は API・CLI・試験・文書のみ。nginx 越しの **64 MiB** の上限（リバースプロキシ側のボディサイズ制限）は未確認。集計画面・保存先の画面・PDF の精度は残り（`docs/HANDOFF-knowledge-platform.md` の R3-6 を参照）。
+
+- **Claude（Opus）のレビューで直したこと**（チームのリーダーが最後の再レビューの前に落ちたため、Claude が引き取った）:
+  1. 機密のコレクションへの取り込みで、行の `sensitivity: public` が文書を公開にしていた（公開の文書はクラウドの LLM 向けの横断検索に返る）。機密のまま入れて `sensitivity_kept` に数え、`allow_public`（API・CLI `--allow-public`）を明示したときだけ公開にした。
+  2. 規格の分野のコレクションも一括で取り込めた（行の ai_use が規格のライセンスの判定を飛ばす）・全文を書き出せた（購入した規格の複製）。両方とも断る（API は Job を作る前・書き出しを始める前に 422）。
+  3. 書き出しの権限を `workflows.run` → `workflows.edit`（全文の一括の複製）。
+  4. 計画だけ（dry run）の取り込みは、64MB のファイルの解析を await なしで event loop の上で回していた。行の解析と SHA-256 はスレッドへ、行のループは 200 行ごとに譲る。
+  5. CSV の 1 セルの上限をプロセス全体で上げ下げしていた（同時の取り込みの途中で戻る）。読み込み時に一度だけ上げる。
+  試験 3 件を足した（直す前のコードで 3 件とも落ちる）。
 
 ## 2026-11-29 アシスタント → Nexarch の本番の評価で見つけた直し 3 つ
 - 評価: 練習のプロジェクト（CodeDEV/nx-eval-todo）で、相談→依頼書→任せる→進み具合→変更の説明→修正依頼→止める・続ける→番号を見失ったとき、を本番のモデルで流した（記録は `~/ControlDeck-評価/`）。
