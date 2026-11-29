@@ -66,7 +66,7 @@ def ops(admin_client, monkeypatch):
     http = TestClient(app)
 
     def headers(who="admin", box="ops-box", token=None):
-        token = token or agent_mcp.issue_opencode_token(users[who], "ops-test")
+        token = token or agent_mcp.issue_opencode_token(users[who], f"sandbox-{box}" if box else "ops-test")
         out = {"Authorization": f"Bearer {token}", "X-Requested-With": "ControlDeck"}
         if box:
             out["x-control-deck-sandbox"] = box
@@ -111,6 +111,17 @@ def test_call_is_refused_without_permission_as_if_missing(ops, monkeypatch, kwar
         response = ops.call(name, {"unit": "control-deck-web.service", "reason": "試験のため"}, **kwargs)
         assert response.status_code == 404, name
     assert _audits() == []
+
+
+def test_header_of_another_box_with_a_different_token_is_refused(ops, monkeypatch):
+    """箱の名前の頭を偽っても通らない: token の持ち主（中継が箱の名前で発行）と頭の箱が同じときだけ。
+    根拠: 2026-11-29 Claude のレビュー。AI アシスタントの OpenCode（network host）は管理者の MCP の token を持ち、
+    頭だけなら ops の箱を名乗れた。"""
+    _fake_run(monkeypatch, "x")
+    for correlation in ("assistant-chat-1", "sandbox-plain-box"):
+        token = agent_mcp.issue_opencode_token(ops.users["admin"], correlation)
+        assert ops.call(ops_tools.OPS_STATUS_TOOL, token=token).status_code == 404, correlation
+        assert not set(ops_tools.OPS_TOOLS) & set(ops.tools(token=token))
 
 
 def test_team_worker_token_cannot_use_ops(ops, monkeypatch):

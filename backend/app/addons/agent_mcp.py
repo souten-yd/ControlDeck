@@ -91,6 +91,11 @@ def ops_allowed(request: Request, permissions: set[str], claims: dict[str, Any])
     name = request.headers.get(SANDBOX_HEADER, "")
     if not _BOX_NAME.fullmatch(name):
         return False
+    # 箱の名前の頭だけでは信じない（同じ機械で管理者の MCP の token を持つ別のもの、例えば AI アシスタントの OpenCode が
+    # 頭を偽れる）。中継の token はその箱の名前で発行される（sandbox.py: issue_opencode_token(..., f"sandbox-{name}")）ので、
+    # token の持ち主と頭の箱が同じときだけ通す（2026-11-29 Claude のレビュー）。
+    if str((claims or {}).get("sub") or "") != f"opencode:sandbox-{name}":
+        return False
     from app.maintenance import sandbox
 
     try:
