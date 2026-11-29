@@ -193,6 +193,13 @@ def _voice_input():
                   if dropped or gate["passed"] else f"{flt['preset']}"))
 
 
+def _noesis_replica():
+    """Noesis の PC の写し: 守る資料の写しが平文で置かれていないか・同期の失敗・遅れ・大きさの上限（既定は切で何もしない）。"""
+    from app.knowledge import noesis_replica
+
+    return noesis_replica.diagnose()
+
+
 def _chat_rerank():
     """会話の資料の再ランク: 時間切れで打ち切っていないか（GPU が埋まって reranker が CPU で遅いと起きる）。
 
@@ -378,7 +385,7 @@ CHECKS = [("データベース", _database), ("ディスク", _disk), ("メモ�
           ("OpenCode の裏のエージェント", _opencode_background),
           ("音声入力", _voice_input),
           ("音声合成", _speech_output),
-          ("会話の資料の再ランク", _chat_rerank)]
+          ("会話の資料の再ランク", _chat_rerank), ("Noesis の PC の写し", _noesis_replica)]
 
 
 _latest: dict | None = None

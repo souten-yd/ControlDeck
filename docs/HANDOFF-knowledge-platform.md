@@ -161,6 +161,8 @@ PatentBuddy の Draft PR #10・#23・#24・#29〜#40 は 2026-11-21 に閉じた
 
 ## 9. 作業記録（新しい順に追記）
 
+- **2026-11-30 N3（PC の写し）**: `backend/app/knowledge/noesis_replica.py` を追加（既定は切・分野を選ぶ・`/changes?shard=` で追いつく・上限と LRU・金庫は暗号化＋ローカル LLM だけ）。設定は News の「PC の写し」。読み出しの切り替え（N7）は未着手で、つなぎ口は `readable_shards`・`get_document`・`list_documents`。詳細は `docs/implementation-status.md` の 2026-11-30。
+
 - 2026-11-29 Claude（画面だけ。backend は変えていない）: Patent の画面の磨き込みと K5。
   一覧に全案件の期限の線と期限が近い順のカード、案件に切れないタブ・期限の帯・出来事 → 今日 → 期限の時系列、請求項に構成要件 × 文献の対応表。
   K5 は `/knowledge/flow`: 資料（`/knowledge/find`）→ 知識（文献ごとの essences か `/knowledge/essences/search`。承認済みだけ根拠にできる）→

@@ -3,8 +3,8 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 318 ファイル、3385 テスト（目的の未記入 93 ファイル）
-- E2E: 165 spec、395 テスト
+- backend: 319 ファイル、3398 テスト（目的の未記入 93 ファイル）
+- E2E: 166 spec、396 テスト
 
 ## backend（backend/tests）
 
@@ -3249,6 +3249,24 @@
 - `test_reader_takes_turn_before_prep_and_prep_yields` — リーダーが順番を待っている間は、下ごしらえが次のバッチの前に譲る（CPU の LLM を 2 つ起動しない）。
 - `test_reader_failed_flag_only_for_failed_extraction` — 目的: 本文の取り出しに失敗した記事だけ、一覧・ホームの応答に reader_failed=true が付く（成功・未取得・要約だけ失敗は false）。
 
+### backend/tests/test_noesis_replica.py
+
+目的: 目的: Noesis の知識の「PC の写し」（app/knowledge/noesis_replica.py・計画 N3）の試験。Noesis との通信（hub_link.call）は模擬で、本物の Noesis には触れない。 根拠: 2026-11-30 利用者「推論 PC は LLM 利用のためメモリや SSD 容量は基本使わず、データは QNAP に置きたい。ただし二重管理のため、PC にもデータを保管する 選択肢を ON/OFF で切り替えられたり、よく使うデータベースを選択して保管できるように」（docs/PLAN-integrated-knowledge.md 1.6.2）。 守ること: - 既定は切で、何も写さず Noesis へも問い合わせない。選んだ分野だけ追いつく。 - reset（Noesis の作り直し）で取り直し、削除は墓標で消す。1 ページごとに cursor を保存する。 - 大きさの上限を超えたら、使っていない分野から外す（LRU）。N 日使わない分野も外す。 - 守る資料（金庫）は、選ぶまで写さない・確認が要る・連携の鍵に vault が無ければ選べない・写しは暗号化・読めるのはローカル LLM の道だけ。 - 切にすると写しが消える（確認つき）。
+
+- `test_default_off_writes_nothing`
+- `test_only_selected_shards_catch_up`
+- `test_cursor_saved_per_page_and_resumes`
+- `test_tombstone_deletes_and_idempotent`
+- `test_reset_refetches_from_scratch`
+- `test_over_limit_evicts_least_recently_used`
+- `test_unused_days_evicts`
+- `test_vault_not_copied_until_selected_and_needs_confirmation`
+- `test_vault_needs_link_vault_permission`
+- `test_vault_replica_is_encrypted_and_local_llm_only`
+- `test_turn_off_deletes_replica_with_confirmation`
+- `test_hub_down_keeps_replica_readable`
+- `test_status_exposes_per_shard_health`
+
 ### backend/tests/test_notify_events.py
 
 目的: 通知の入口（種類の有効・無効・お休みモード）と、各検出の所からの呼び出し。 目的: - 種類を切った人には送らない。既定（chat_done は無効）どおりに動く。 - お休みモード（既定 22:00〜07:00）の間は送らない。日またぎ・境界（22:00 は休み、07:00 は送る）・無効・開始=終了。 - 緊急の監視の警報（urgent）は、お休み中でも「緊急は送る」を有効にしたときだけ送る（既定は無効）。 - 設定の API は本人の分だけ読み書きできる（他人の行に触れない）。不正な種類・時刻は 422。 - 会話の回の終わり（コード開発・質問待ち・失敗・調査・長い会話）と、起動時の中断・待ちの通知が入口へ届く。 - 秘密の会話は、題も要約も載せない。要約にパス・鍵・URL を載せない。 - 実際の Web Push は外へ送らない（webpush.send_in_background / send_to を差し替える）。 根拠: 2026-11-23 利用者の依頼（お休みモード・通知の種類の拡充）。Push は Apple・Google の push service を通るため、秘密を載せない。
@@ -5952,6 +5970,12 @@
 
 - ニュースの画像生成: 精度の選択（${width}px）
 - ニュースの画像生成: 機能と拡張で段ごとに導入（${width}px）
+
+### frontend/e2e/settings-noesis-replica.spec.ts
+
+目的: 設定 → ニュース →「PC の写し」: 既定は切（何も写さない）・入にすると分野を選べる・守る資料は印と確認・状態はエキスパートの中。API は page.route で模擬する（Noesis へは通信しない）。 根拠: 2026-11-30 利用者「推論 PC は… 二重管理のため、PC にもデータを保管する選択肢を ON/OFF で… よく使うデータベースを選択して保管できるように」。320px で崩れない。 */
+
+- PC の写し: 既定は切 → 入 → 分野の選択（${width}px）
 
 ### frontend/e2e/settings-playwright-browsers.spec.ts
 

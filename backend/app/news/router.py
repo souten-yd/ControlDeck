@@ -595,6 +595,63 @@ def hub_disconnect(request: Request, user: User = HUB_MANAGE, db=Depends(get_db)
     return _hub_status()
 
 
+class ReplicaBody(BaseModel):
+    enabled: bool | None = None
+    shards: list[str] | None = Field(default=None, max_length=64)
+    max_gb: float | None = Field(default=None, ge=0.1, le=4000)
+    evict_days: int | None = Field(default=None, ge=0, le=3650)
+    sync_minutes: int | None = Field(default=None, ge=1, le=1440)
+    confirm_vault: list[str] = Field(default_factory=list, max_length=64)
+    confirm_delete: bool = False
+
+
+class ReplicaSyncBody(BaseModel):
+    reset: bool = False
+    shard: str = Field(default="", max_length=40)
+
+
+@router.get("/hub/replica")
+def replica_status(user: User = HUB_MANAGE):
+    """PC の写し（Noesis の知識の複製。既定は切）の設定・分野ごとの状態。"""
+    from app.knowledge import noesis_replica
+
+    return noesis_replica.status()
+
+
+@router.get("/hub/replica/available")
+def replica_available(user: User = HUB_MANAGE):
+    """Noesis の分野の一覧（件数・大きさ・金庫の印）。写す分野を選ぶ画面用。"""
+    from app.knowledge import noesis_replica
+
+    try:
+        return noesis_replica.available()
+    except hub_link.HubError as exc:
+        raise _hub_error(exc) from exc
+
+
+@router.put("/hub/replica")
+def replica_configure(body: ReplicaBody, request: Request, user: User = HUB_MANAGE, db=Depends(get_db)):
+    """入切・写す分野・上限・使わない日数。金庫の分野は confirm_vault に入れた分野だけ選べる。切は写しを消す（confirm_delete が要る）。"""
+    from app.knowledge import noesis_replica
+
+    try:
+        result = noesis_replica.configure(body.model_dump(exclude={"confirm_vault", "confirm_delete"}), confirm_vault=body.confirm_vault, confirm_delete=body.confirm_delete)
+    except noesis_replica.ReplicaError as exc:
+        audit.record(db, "news.hub_replica", user=user, request=request, resource_type="noesis_replica", result="failure", metadata={"error": exc.message[:200]})
+        raise HTTPException(status_code=exc.status, detail=exc.message) from exc
+    audit.record(db, "news.hub_replica", user=user, request=request, resource_type="noesis_replica",
+                 metadata={"enabled": result["config"]["enabled"], "shards": result["config"]["shards"]})
+    return result
+
+
+@router.post("/hub/replica/sync")
+async def replica_sync(body: ReplicaSyncBody, user: User = HUB_MANAGE):
+    from app.knowledge import noesis_replica
+
+    result = await noesis_replica.sync(reset=body.reset, shard=body.shard)
+    return {"result": result, "status": noesis_replica.status()}
+
+
 @router.post("/hub/secret")
 def hub_send_secret(request: Request, user: User = HUB_MANAGE, db=Depends(get_db)):
     """利用者が押したときだけ、OpenRouter の鍵をハブの公開鍵で封じて渡す（値は画面・ログ・応答・監査に出さない）。"""

@@ -7,6 +7,7 @@ import { useAuth, useToasts } from "../../stores";
 import { NewsSourcesSettings } from "./NewsSourcesSettings";
 import { NewsRuntimeCards } from "./NewsRuntimeSettings";
 import { NewsHubCard } from "./NewsHubSettings";
+import { NoesisReplicaCard } from "./NoesisReplicaCard";
 import { Card, DirtyContext, DirtyReporter, field, ghost, primary } from "./settingsUi";
 
 /** 語の入力（Enter か読点・カンマで追加、× で外す）。 */
@@ -271,7 +272,7 @@ export function NewsSettings() {
       {tab === "basic" && <><ChannelsCard /><NewsRuntimeCards part="update" /></>}
       {tab === "sources" && <NewsSourcesSettings />}
       {tab === "llm" && <NewsRuntimeCards part="llm" />}
-      {tab === "hub" && <NewsHubCard />}
+      {tab === "hub" && <><NewsHubCard /><NoesisReplicaCard /></>}
       {tab === "image" && <NewsRuntimeCards part="imagegen" />}
       {tab === "display" && <PrefsCards />}
       {tab === "store" && <><NewsRuntimeCards part="rag" /><ArchiveCard /></>}

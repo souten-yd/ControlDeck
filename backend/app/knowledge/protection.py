@@ -52,6 +52,13 @@ def _collection_shard(name: str) -> str:
     return ref.shard if ref is not None else ""
 
 
+def is_noesis_vault_shard(shard_id: str) -> bool:
+    """Noesis（QNAP）の分野の名前が守る資料（金庫）か。Noesis の決まり（`_vault` で終わる・standards は常に金庫）と ControlDeck の
+    守る分野名（PROTECTED_SHARDS）。PC の写し（knowledge/noesis_replica）が、Noesis の申告が無くても金庫として扱うために使う（fail-closed）。"""
+    name = str(shard_id or "")
+    return name.endswith("_vault") or name == "standards" or name in PROTECTED_SHARDS
+
+
 def is_protected_doc(doc: dict) -> bool:
     """この文書を、ローカル LLM 以外へ渡してはならないか。分野が分からない文書は、ai_use だけで判定する。"""
     if str(doc.get("ai_use") or "allowed") in LOCAL_ONLY_AI_USE:
