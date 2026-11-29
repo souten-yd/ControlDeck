@@ -164,3 +164,11 @@ def test_route_verify_check_passes_skips_and_fails():
     assert dc.check_route_verify(["backend/app/a.py"], (0, "検査 3 件 / 既知の不合格 1 件 / 新しい不合格 0 件\n合格\n")).status == dc.OK
     bad = dc.check_route_verify(["backend/app/a.py"], (1, "検査 3 件 / 既知の不合格 1 件 / 新しい不合格 1 件\n不合格\n"))
     assert bad.status == dc.NG and "新しい不合格 1 件" in bad.message
+
+
+def test_feature_map_check_passes_skips_and_fails():
+    # 目的: 機能マップのずれの検査を関門に入れる。コードを変えていなければ流さず、新しい不合格（終了コード 1）で落とす
+    assert dc.check_feature_map(None).status == dc.SKIP
+    assert dc.check_feature_map((0, "機能 34 件 / API 787 本 / 既知の例外 0 件 / 新しい不合格 0 件\n合格\n")).status == dc.OK
+    bad = dc.check_feature_map((1, "機能 34 件 / API 787 本 / 既知の例外 0 件 / 新しい不合格 2 件\n不合格\n"))
+    assert bad.status == dc.NG and "新しい不合格 2 件" in bad.message

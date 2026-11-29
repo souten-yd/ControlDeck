@@ -1,5 +1,11 @@
 # 実装状況
 
+## 2026-11-29 機能マップ（新規）と鍵の図の簡素化
+- 利用者「ルートマップがすごく分かりやすいので、機能マップのようなものがあれば開発が効率的にならないか」。`backend/app/feature_map.py`: 機能 34 件ごとに、画面（App.tsx の route 表）・API（FastAPI の実際の経路）・backend/frontend のファイル・試験（import と開く画面から）・資料・ルートマップのルート（owner から）・オプション機能（registry）をコードから結ぶ。人が書くのは機能の区切り（`FEATURES`）だけ。まとまりは navigation.tsx の NAV_GROUPS を再利用。
+- `./deck.sh feature-map`（`docs/FEATURE-MAP.md` を作る）・`--check`（ずれの検査。どの機能にも属さない API・画面・ファイル・オプション機能、同じパスを 2 機能が持つ、同じ経路の二重登録、古い分類、生成物の古さ。例外は `KNOWN_GAPS`＝現在 0 件）・dev-check の「機能マップの検査」。`GET /api/v1/feature-map`（管理者）。画面はルートマップの「機能（置き場）」切り替え（一覧・検索・詳細。ファイルなどは押して開く。API の全経路はエキスパート）。
+- 鍵の図の簡素化: 利用者「鍵っていっぱいあるけど管理しきれるのか」。実際は鍵は会話の 1 つ（`confidential_at`）で、効かせる関所は 5 つ（`route_map.LOCK_GATES`。試験が `GUARDS`・`LOCK_GUARDS` と実在を確かめる）。鍵の図の上に「鍵は 1 つ → 関所 5 つ → 断る先」の要約を置き、線・箱・行ごとの鍵の印は省いた（断る棒・ローカルへの道は残す）。俯瞰の入口は「鍵の関所 5 つ」。
+- 試験: `test_feature_map.py`・`test_route_map.py`（関所）・`test_dev_check.py`・E2E `route-map.spec.ts`（機能の切り替え・鍵の要約）。
+
 ## 2026-11-29 外への HTTP の出口を egress の 1 か所へ（安全の最適化）
 - Workflow の http.request・ダウンロード・webhook と通知の Webhook を `egress.guarded_client` へ（内部アドレス・リダイレクトの各段・秘密のスコープで断る）。LAN は管理者の設定 `egress.lan_allowed_hosts` で許したものだけ（メタデータの 169.254.x.x は通さない）。
 - GitHub・HF・PyPI・Docker Hub などの取得は `egress.pinned_get_sync` / `pinned_stream_sync` / `pinned_client`（https・許可ホスト・各段の検査）。HF のクライアントを 1 系統に、ollama の HF 検索の重複を消した。リダイレクトの判定 `egress.redirect_target` を 7 か所で共通に。

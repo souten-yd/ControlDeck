@@ -48,10 +48,12 @@ export function MiniDiagram({ routes, className = "" }: { routes: RmRoute[]; cla
   );
 }
 
-export function RouteDiagram({ data, routes, selection, onSelect, focus, testId }: {
+export function RouteDiagram({ data, routes, selection, onSelect, focus, testId, lockMarks = true }: {
   data: RouteMapData; routes: RmRoute[]; selection: Selection; onSelect: (s: Selection) => void;
   /** この図の中心にしたノード（色を変える） */
   focus?: string; testId?: string;
+  /** 線・箱ごとの鍵の印を出すか。鍵の図は要約の関所 5 つで示すので false（断る棒・ローカルへの道は残す） */
+  lockMarks?: boolean;
 }) {
   const [ref, width] = useWidth<HTMLDivElement>();
   const [hover, setHover] = useState<Selection>(null);
@@ -110,9 +112,9 @@ export function RouteDiagram({ data, routes, selection, onSelect, focus, testId 
           </g>
           {layout.edges.map((e) => {
             const n = e.bundle.routes.length;
-            if (n === 1 && !e.bundle.unguarded && !e.bundle.lock) return null;
+            if (n === 1 && !e.bundle.unguarded && !(lockMarks && e.bundle.lock)) return null;
             const on = litBundles.has(e.bundle.key);
-            const locked = e.bundle.lock > 0;
+            const locked = lockMarks && e.bundle.lock > 0;
             const text = e.bundle.unguarded ? (n > 1 ? `!${n}` : "!") : String(n);   // 守りなしを含む束は赤い札（内訳は詳細に出す）
             const label = n === 1 && locked ? "" : text;
             const w = Math.max(16, label.length * 6.4 + 9 + (locked ? (label ? 10 : 0) : 0));
@@ -148,7 +150,7 @@ export function RouteDiagram({ data, routes, selection, onSelect, focus, testId 
                 {lines.map((line, i) => (
                   <text key={i} x={n.w / 2} y={n.h / 2 + font * 0.36 + (i - (lines.length - 1) / 2) * (font + 2)} textAnchor="middle" fontSize={font} fontWeight={centre ? 700 : 500} className={ink}>{line}</text>
                 ))}
-                {n.lock > 0 && (
+                {lockMarks && n.lock > 0 && (
                   <g data-lock-node transform="translate(4 3)">
                     <circle r={7.5} className={centre && !selected ? "fill-zinc-800 stroke-zinc-500 dark:fill-zinc-100 dark:stroke-zinc-400" : "fill-white stroke-zinc-300 dark:fill-zinc-900 dark:stroke-zinc-600"} strokeWidth={1.2} />
                     <g transform="translate(0 -0.8) scale(0.92)"><LockGlyph className={centre && !selected ? "text-white dark:text-zinc-900" : "text-zinc-700 dark:text-zinc-200"} /></g>

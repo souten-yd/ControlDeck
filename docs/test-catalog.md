@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 307 ファイル、3291 テスト（目的の未記入 93 ファイル）
+- backend: 308 ファイル、3303 テスト（目的の未記入 93 ファイル）
 - E2E: 164 spec、394 テスト
 
 ## backend（backend/tests）
@@ -1363,6 +1363,7 @@
 - `test_gather_diff_sees_changes_added_lines_and_untracked_files`
 - `test_clean_env_does_not_pass_the_trusted_gate_path_to_tests` — U21: 関門を信頼できる版で動かすときの PYTHONPATH を子（作業場の pytest）へ渡さない。渡すと作業場のテストが
 - `test_route_verify_check_passes_skips_and_fails`
+- `test_feature_map_check_passes_skips_and_fails`
 
 ### backend/tests/test_dev_sandbox.py
 
@@ -1853,6 +1854,21 @@
 - `test_every_feature_has_a_known_category`
 - `test_opencode_tools_are_grouped_with_opencode`
 - `test_status_reports_the_category`
+
+### backend/tests/test_feature_map.py
+
+目的: 機能マップ（backend/app/feature_map.py）が、コードの実際と食い違わないこと。 目的: 新しい API・画面・ファイル・オプション機能を足したのに、どの機能の持ち物か書き忘れると落とす（同じ仕事をするものを 探せる地図を、古くしない）。2 つの機能が同じパスを持つ・同じ経路が 2 回登録される・古い分類が残る、も落とす。 根拠: 2026-11-29 利用者「機能マップのようなものがあれば開発が効率的にならないか」。route_verify と同じ作り。
+
+- `test_the_real_repo_has_no_unassigned_or_conflicting_items`
+- `test_feature_map_doc_matches_the_code`
+- `test_more_specific_pattern_wins_and_equal_ones_conflict`
+- `test_api_longest_prefix_wins_and_same_prefix_is_ambiguous`
+- `test_unassigned_and_duplicate_api_are_reported`
+- `test_stale_known_gap_and_stale_patterns_fail`
+- `test_a_known_gap_does_not_fail_when_it_still_applies`
+- `test_every_group_is_known_and_features_are_unique`
+- `test_screens_come_from_the_route_table_with_navigation_names`
+- `test_feature_map_api_requires_admin_and_matches_the_data`
 
 ### backend/tests/test_feature_search_tools.py
 
@@ -4043,6 +4059,7 @@
 - `test_no_exact_duplicate_routes` — 同じ src・dst・channel・carries の完全な重複を作らない（同じ機能に別のルートを作らない決まり）。
 - `test_route_map_api_requires_admin_and_matches_the_data`
 - `test_lock_routes_show_where_the_lock_stops_and_where_it_goes_local` — 目的: 「鍵が効く所」の役割が地図のデータから正しく導かれること。クラウドへ出る道は stop（断る所）、
+- `test_lock_gates_cover_the_lock_guards_and_exist_in_code`
 
 ### backend/tests/test_runtime_catalog.py
 
@@ -5747,7 +5764,7 @@
 
 ### frontend/e2e/route-map.spec.ts
 
-目的: 目的: ルートマップの画面（GET /api/v1/route-map の実データ）が、 - 最初の画面で全体（本数・守りのないルートの印・分野のカード）を出し、全 127 本の図は出さないこと（エキスパートの中だけ） - 分野・所を選ぶとその範囲だけの図になり、同じ元・先・道のルートが 1 本の線にまとまること - 箱・線・行を押すと詳細（流れるもの・守り・ファイル）が出て、PC 幅では図に重ならず、320px では下からのシートになること - 「鍵が効く所」（鍵の守りを持つルート）の入口・図・鍵の印・断る所・詳細の一言が出ること（2026-11-29 利用者「ルートマップで鍵の場所を表示して」） - 検索・守りのないルートの一覧・エキスパートの出し分け・動きを減らす設定で流れの点が止まること・横にはみ出さないこと を確かめる。根拠: 2026-11-29 利用者「ルートマップって可視化できないか？」「UI/UX はデザイン性と利便性を備えて欲しい」。
+目的: 目的: ルートマップの画面（GET /api/v1/route-map の実データ）が、 - 最初の画面で全体（本数・守りのないルートの印・分野のカード）を出し、全 127 本の図は出さないこと（エキスパートの中だけ） - 分野・所を選ぶとその範囲だけの図になり、同じ元・先・道のルートが 1 本の線にまとまること - 箱・線・行を押すと詳細（流れるもの・守り・ファイル）が出て、PC 幅では図に重ならず、320px では下からのシートになること - 「鍵の関所」: 鍵は 1 つ・関所 5 つ・断る先の要約が出て、図は線ごとの鍵の印を省き、断る棒とローカルへの道を残すこと（2026-11-29 利用者「鍵っていっぱいあるけど管理しきれるのか」） - 「機能」への切り替え: 機能の一覧・検索・詳細（ファイルは押して開く）が出て、どの API・画面も機能に属していること（機能マップ。2026-11-29 利用者） - 検索・守りのないルートの一覧・エキスパートの出し分け・動きを減らす設定で流れの点が止まること・横にはみ出さないこと を確かめる。根拠: 2026-11-29 利用者「ルートマップって可視化できないか？」「UI/UX はデザイン性と利便性を備えて欲しい」。
 
 - route map (${width}px, ${scheme})
 

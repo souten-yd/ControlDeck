@@ -19,10 +19,12 @@ export function OpenBadge({ count, className = "" }: { count?: number; className
 
 const glyph = "inline-flex h-5 min-w-5 shrink-0 items-center justify-center rounded-full border border-zinc-300 px-1 text-[10px] text-zinc-600 dark:border-zinc-600 dark:text-zinc-300";
 
-export function RouteRow({ route, data, selected, onSelect, anchor }: {
+export function RouteRow({ route, data, selected, onSelect, anchor, lockMark = true }: {
   route: RmRoute; data: RouteMapData; selected?: boolean; onSelect: (s: Selection) => void;
   /** このノードから見た向きで書く（→ 相手 / ← 相手） */
   anchor?: string;
+  /** 行ごとの鍵の印（鍵の図では要約の関所で示すので出さない） */
+  lockMark?: boolean;
 }) {
   const expert = useExpert();
   const names = useMemo(() => new Map(data.nodes.map((n) => [n.id, n.label])), [data]);
@@ -39,7 +41,7 @@ export function RouteRow({ route, data, selected, onSelect, anchor }: {
           <span className="line-clamp-2 break-words text-zinc-500 dark:text-zinc-400">{route.carries}</span>
           {expert && <code className="break-all text-[10px] text-zinc-400">{route.id}</code>}
         </span>
-        {isLocked(lockIndex(data), route.id) && <span data-locked title="鍵が効く道" className="mt-0.5 shrink-0 text-zinc-500 dark:text-zinc-400"><IconLock aria-label="鍵が効く道" className="h-3.5 w-3.5" /></span>}
+        {lockMark && isLocked(lockIndex(data), route.id) && <span data-locked title="鍵が効く道" className="mt-0.5 shrink-0 text-zinc-500 dark:text-zinc-400"><IconLock aria-label="鍵が効く道" className="h-3.5 w-3.5" /></span>}
         {!route.guards.length && <OpenBadge className="mt-0.5" />}
       </button>
     </li>

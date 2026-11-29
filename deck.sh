@@ -19,6 +19,7 @@
 #   ./deck.sh e2e [spec]   本番とは別の検証用インスタンスを起こして画面の E2E を実行
 #   ./deck.sh test-catalog テストの目録 docs/test-catalog.md を作り直す（手書きの説明は残る。venv は作らない）
 #   ./deck.sh route-map   情報の伝達ルートの地図 docs/ROUTE-MAP.md を backend/app/route_map.py から作り直す（手で編集しない）
+#   ./deck.sh feature-map  機能の地図 docs/FEATURE-MAP.md を backend/app/feature_map.py とコードから作り直す（手で編集しない。--check でずれの検査）
 #   ./deck.sh route-verify  ルートマップの妥当性検証（地図がコードの実際と合っているか。既知の不合格は route_verify.KNOWN_GAPS。新しい不合格で終了コード 1）
 #   ./deck.sh dev-check [--base <ref>] [--full] [--skip-visual]  開発の関門（完了の前に。差分に応じた検査・合否は終了コード）
 #   ./deck.sh ui-review <png...> [--spec 説明]  画面の撮影を、画像を読めるローカルのモデルに見せて見た目の問題を返させる
@@ -731,6 +732,11 @@ cmd_route_map() {
   run_dev_tool app.route_map "$@"
 }
 
+cmd_feature_map() {
+  check_root
+  run_dev_tool app.feature_map "$@"
+}
+
 cmd_route_verify() {
   check_root
   run_dev_tool app.route_verify "$@"
@@ -998,6 +1004,7 @@ case "${1:-start}" in
   sandbox) shift; cmd_sandbox "$@" ;;
   test-catalog) shift; cmd_test_catalog "$@" ;;
   route-map) shift; cmd_route_map "$@" ;;
+  feature-map) shift; cmd_feature_map "$@" ;;
   route-verify) shift; cmd_route_verify "$@" ;;
   dev-check) shift; cmd_dev_check "$@" ;;
   ui-review) shift; cmd_ui_review "$@" ;;

@@ -42,6 +42,35 @@ LOCK_GUARDS = {
     "local_only": "この道ではローカルの LLM だけを使います（クラウドへは行きません）",
     "content_fingerprint": "鍵の印が無くても、本文が守るデータの写しならここで断ります",
 }
+
+
+@dataclass(frozen=True)
+class LockGate:
+    id: str
+    label: str      # 画面に出す短い名前
+    what: str       # 一言の説明（鍵を見て何をするか）
+    guards: tuple[str, ...]   # 効かせる守り（LOCK_GUARDS の印）
+    owner: tuple[str, ...]    # 関所を持つファイル
+    marker: str     # その関所の目印（ファイルにこの語がある。試験が確かめる）
+
+
+# 鍵の関所。**鍵は会話の 1 つ（confidential_at）だけ**で、効かせる所はここの 5 つに集めてある（AGENTS.md「道は関所に集める」）。
+# 28 本の線すべてに鍵が付いているように見えても、実際に鍵を見て断る・絞るのはこの 5 か所。画面（ルートマップの鍵の図の要約）はここから作る。
+# 守りの印（LOCK_GUARDS）は全部どれかの関所に結ぶ（試験が確かめる）。関所を足す・減らしたらここと試験を直す。
+# 根拠: 2026-11-29 利用者「鍵っていっぱいあるけど管理しきれるのか」。
+LOCK_GATES: tuple[LockGate, ...] = (
+    LockGate("lock-source", "鍵のおおもと", "会話の鍵（confidential_at）をかける・外す入口。鍵をかけた会話は、使える機能が絞られる（フォークも鍵を引き継ぐ）",
+             ("confidential",), ("backend/app/workflows/chat_persist.py",), "confidential_at"),
+    LockGate("protected-search", "守る資料の検索", "守るデータ（自分のアイデア・規格）は、鍵をかけた会話からだけ検索に出る",
+             ("confidential",), ("backend/app/knowledge/protection.py",), "is_protected_collection"),
+    LockGate("llm-destination", "LLM の行き先", "鍵をかけた会話は、ローカルの LLM だけを行き先にできる（クラウドは断る）",
+             ("local_only",), ("backend/app/models_mgmt/runtime_provider.py", "backend/app/models_mgmt/gateway.py"), "check_destination"),
+    LockGate("egress", "外への HTTP", "外へ出る通信は、鍵をかけた会話と守るデータなら断る",
+             ("confidential",), ("backend/app/web_collector/egress.py",), "ensure_external_allowed"),
+    LockGate("content-match", "本文の照合", "鍵の印が無くても、本文が守るデータの写しなら断る（印に頼らない最後の関所）",
+             ("content_fingerprint",), ("backend/app/models_mgmt/content_guard.py",), "fingerprint"),
+)
+
 # 鍵から見たルートの役割（lock_routes が決める）。値は詳細に出す一言。
 LOCK_ROLES = {
     "stop": "外へ出る道です。鍵をかけた会話と守るデータは、ここで断られます",
@@ -594,6 +623,9 @@ def validate() -> list[str]:
     for guard in LOCK_GUARDS:
         if guard not in GUARDS:
             problems.append(f"LOCK_GUARDS が GUARDS にありません: {guard}")
+    gate_guards = {g for gate in LOCK_GATES for g in gate.guards}
+    for guard in sorted(set(LOCK_GUARDS) ^ gate_guards):
+        problems.append(f"鍵の守り {guard} が LOCK_GUARDS と LOCK_GATES で食い違っています")
     return problems
 
 

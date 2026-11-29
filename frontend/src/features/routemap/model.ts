@@ -15,8 +15,10 @@ export interface RouteMapData {
   nodes: RmNode[]; routes: RmRoute[]; channels: RmLabel[]; guards: RmLabel[]; areas: RmLabel[];
   unguarded: string[]; shared: { src: string; dst: string; channel: string; routes: string[] }[];
   /** 鍵（会話の秘密の印）が効く所。分類と役割は backend/app/route_map.py（LOCK_GUARDS・LOCK_ROLES・lock_routes）が決める */
-  lock?: { guards: RmLabel[]; roles: RmLabel[]; routes: LockRoute[] };
+  lock?: { guards: RmLabel[]; roles: RmLabel[]; routes: LockRoute[]; gates?: LockGate[] };
 }
+/** 鍵の関所（効かせる所）。鍵は会話の 1 つで、効かせるのはこの数か所（backend の route_map.LOCK_GATES が正本） */
+export interface LockGate { id: string; label: string; what: string; guards: string[]; owner: string[] }
 /** role: stop = 外へ出る道で断る、local = ローカル LLM だけ、keep = 外へ出さない、local_path = ローカル LLM へ続く道（鍵の守りは持たない） */
 export interface LockRoute { id: string; role: string; guards: string[] }
 const lockCache = new WeakMap<RouteMapData, Map<string, LockRoute>>();

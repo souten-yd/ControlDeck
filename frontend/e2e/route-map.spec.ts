@@ -2,7 +2,8 @@
 //  - 最初の画面で全体（本数・守りのないルートの印・分野のカード）を出し、全 127 本の図は出さないこと（エキスパートの中だけ）
 //  - 分野・所を選ぶとその範囲だけの図になり、同じ元・先・道のルートが 1 本の線にまとまること
 //  - 箱・線・行を押すと詳細（流れるもの・守り・ファイル）が出て、PC 幅では図に重ならず、320px では下からのシートになること
-//  - 「鍵が効く所」（鍵の守りを持つルート）の入口・図・鍵の印・断る所・詳細の一言が出ること（2026-11-29 利用者「ルートマップで鍵の場所を表示して」）
+//  - 「鍵の関所」: 鍵は 1 つ・関所 5 つ・断る先の要約が出て、図は線ごとの鍵の印を省き、断る棒とローカルへの道を残すこと（2026-11-29 利用者「鍵っていっぱいあるけど管理しきれるのか」）
+//  - 「機能」への切り替え: 機能の一覧・検索・詳細（ファイルは押して開く）が出て、どの API・画面も機能に属していること（機能マップ。2026-11-29 利用者）
 //  - 検索・守りのないルートの一覧・エキスパートの出し分け・動きを減らす設定で流れの点が止まること・横にはみ出さないこと
 // を確かめる。根拠: 2026-11-29 利用者「ルートマップって可視化できないか？」「UI/UX はデザイン性と利便性を備えて欲しい」。
 import { expect, test, type Page } from "@playwright/test";
@@ -123,23 +124,24 @@ for (const width of [1280, 320]) {
         await page.getByTestId("route-back").click();
       }
 
-      // ---- 鍵が効く所: 鍵の守りを持つルートだけの図（分野をまたぐ）。断る所とローカル LLM へ続く道が見える
+      // ---- 鍵の関所: 要約（鍵は 1 つ → 関所 5 つ → 断る先）と、断る棒・ローカルへの道だけの図。線ごとの鍵の印は無い
       const lockOpen = page.getByTestId("route-lock-open");
       await expect(lockOpen).toBeVisible();
-      const locked = Number((await lockOpen.innerText()).match(/(\d+) 本/)![1]);
-      expect(locked).toBeGreaterThan(5);
+      await expect(lockOpen).toContainText("鍵の関所 5 つ");
       await lockOpen.click();
       await expect(page).toHaveURL(/v=lock/);
+      await expect(page.getByTestId("lock-summary")).toBeVisible();
+      await expect(page.getByTestId("lock-gate-count")).toContainText("5 つ");
+      await expect(page.locator("[data-lock-gate]")).toHaveCount(5);
       const lockDiagram = page.getByTestId("route-diagram");
       await expect(lockDiagram).toBeVisible();
-      await expect(page.getByTestId("route-list").locator("[data-locked]")).toHaveCount(locked);
-      expect(await lockDiagram.locator("[data-lock-mark]").count()).toBeGreaterThan(3);      // 線の鍵の印
-      expect(await lockDiagram.locator("[data-lock-node]").count()).toBeGreaterThan(3);      // 箱の鍵の印
-      expect(await lockDiagram.locator("[data-lock-stop]").count()).toBeGreaterThan(0);      // クラウドへ出る道で断る所
+      await expect(page.getByTestId("route-list").locator("[data-locked]")).toHaveCount(0);     // 行ごとの鍵の印は省く
+      await expect(lockDiagram.locator("[data-lock-mark]")).toHaveCount(0);                     // 線の鍵の印も省く
+      await expect(lockDiagram.locator("[data-lock-node]")).toHaveCount(0);                     // 箱の鍵の印も省く
+      expect(await lockDiagram.locator("[data-lock-stop]").count()).toBeGreaterThan(0);        // クラウドへ出る道で断る所は残す
       await expect(lockDiagram.locator("[data-node=openrouter]")).toBeVisible();
-      await expect(lockDiagram.locator("[data-node=llama]")).toBeVisible();                  // ローカル LLM へ続く道
-      await expect(lockDiagram.locator("[data-node=llama] [data-lock-node]")).toHaveCount(0); // 鍵の守りを持たない道の先に印を付けない
-      await expect(page.locator("[data-legend-lock]")).toBeVisible();
+      await expect(lockDiagram.locator("[data-node=llama]")).toBeVisible();                    // ローカル LLM へ続く道は残す
+      await expect(page.locator("[data-legend-lock]")).toHaveCount(0);
       await noOverflow(page, width);
       await page.waitForTimeout(400);
       await shot("lock");
@@ -156,6 +158,35 @@ for (const width of [1280, 320]) {
       await expect(page.getByTestId("route-detail").getByTestId("route-lock")).toContainText("ローカル");
       if (!pc) await page.getByRole("dialog").getByRole("button", { name: "閉じる" }).click();
       await page.getByTestId("route-back").click();
+      await expect(page.getByTestId("route-summary")).toBeVisible();
+
+      // ---- 機能マップ: 機能の一覧・検索・詳細（ルートマップの切り替え）
+      await page.getByRole("tab", { name: "機能（置き場）" }).or(page.getByRole("button", { name: "機能（置き場）" })).first().click();
+      await expect(page).toHaveURL(/v=features/);
+      await expect(page.getByTestId("feature-overview")).toBeVisible({ timeout: 30_000 });
+      expect(Number(await page.getByTestId("feature-total").innerText())).toBeGreaterThan(20);
+      await expect(page.getByTestId("feature-ok")).toBeVisible();                              // どの API・画面も機能に属している
+      await noOverflow(page, width);
+      await page.waitForTimeout(400);
+      await shot("features");
+      const featureBox = page.getByLabel("機能を検索");
+      await featureBox.fill("news");
+      await expect(page.getByTestId("feature-card-news")).toBeVisible();
+      await expect(page.getByTestId("feature-card-terminal")).toHaveCount(0);
+      await featureBox.fill("zzzz該当なしzzzz");
+      await expect(page.getByText("条件に合う機能はありません")).toBeVisible();
+      await featureBox.fill("");
+      await page.getByTestId("feature-card-knowledge").click();
+      await expect(page).toHaveURL(/v=feature%3Aknowledge|v=feature:knowledge/);
+      await expect(page.getByTestId("feature-detail")).toBeVisible();
+      await expect(page.getByTestId("feature-api")).toBeVisible();
+      await page.getByTestId("feature-files").locator("summary").click();                    // ファイルの一覧は押して開く
+      await expect(page.getByTestId("feature-files").locator("code").first()).toBeVisible();
+      await noOverflow(page, width);
+      await page.waitForTimeout(300);
+      await shot("feature-detail");
+      await page.getByTestId("feature-back").click();
+      await page.getByRole("tab", { name: "ルート（情報の流れ）" }).or(page.getByRole("button", { name: "ルート（情報の流れ）" })).first().click();
       await expect(page.getByTestId("route-summary")).toBeVisible();
 
       // ---- 検索
