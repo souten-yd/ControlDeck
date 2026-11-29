@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 292 ファイル、3079 テスト（目的の未記入 93 ファイル）
+- backend: 292 ファイル、3080 テスト（目的の未記入 93 ファイル）
 - E2E: 160 spec、387 テスト
 
 ## backend（backend/tests）
@@ -4263,6 +4263,7 @@
 
 - `test_validation_and_rounding`
 - `test_margin_save_does_not_stop_or_reconfigure_running_models`
+- `test_assistant_settings_save_does_not_touch_runtimes` — 目的: Settings の「AI アシスタント」（名前・会話の圧縮・Deep Research）だけの保存では、ランタイムの選択の適用や
 - `test_maya_native_flags_and_decreasing_margin` — Each Maya engine's own VRAM-reserve flag gets the common margin (Maya #1026), in the engine's own unit:
 - `test_duplicate_flags_larger_reserve_and_invalid_values`
 - `test_radiance_uses_common_minimum_without_changing_model_config`

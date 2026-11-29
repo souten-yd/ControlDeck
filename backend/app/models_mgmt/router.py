@@ -50,8 +50,10 @@ async def put_runtime_policy(
             merged[nested] = {**current[nested], **body[nested]}
     try:
         policy = runtime_policy.RuntimePolicy.model_validate(merged)
-        deferred_only = policy.model_dump(exclude={"preferred_models", "vram_margin_gib", "swap_scheduler"}) == {
-            k: v for k, v in current.items() if k not in {"preferred_models", "vram_margin_gib", "swap_scheduler"}}
+        # 次の起動から効く・ランタイムに関係しない項目だけの変更なら、選択の適用（載せ替えの判断）を走らせない。
+        # 2026-11-29: Settings の「AI アシスタント」（名前・会話の圧縮・Deep Research）を保存するだけで適用が走っていた。
+        deferred = {"preferred_models", "vram_margin_gib", "swap_scheduler", "assistant_name", "compaction", "deep_research"}
+        deferred_only = policy.model_dump(exclude=deferred) == {k: v for k, v in current.items() if k not in deferred}
         if not deferred_only:
             policy = runtime_policy.normalize_gpu_profile(policy)
         changed_preferences = {key: alias for key, alias in policy.preferred_models.items()
