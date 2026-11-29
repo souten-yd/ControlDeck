@@ -1,5 +1,7 @@
 # 実装状況
 
+## 2026-11-29 クラウドの AI のキーの入力は Settings の「API キー」だけ
+- 利用者の決定（(b)）: キーの入力を 1 か所に。Models › Frontier のキーの入力欄・変更・削除を外し、状態（設定済み・末尾 4 文字／未設定）と Settings の「API キー」へのリンク（`data-frontier-key-link`）だけにした。有効の切り替え・モデル・上限・データの扱いは Frontier のまま。E2E `frontier-models.spec.ts` を合わせた（入力欄が無い・リンク・Settings で入れた後の状態）。
 ## 2026-11-29 クラウドの流し込みの後片付けの NameError
 - `gateway._cloud_chat` の流し込みの後片付け `finish` から、ローカルの処理の中にだけある `release_all` の呼び出しを外した（応答が終わるたびに NameError）。試験 `test_gateway_cloud_stream_cleanup.py`。モデルの起動が長く待つ件は `docs/ISSUES.md` に記録（対応中）。
 ## 2026-11-29 Models と Settings の作り直し（並び・普段とエキスパート・重複の解消）
