@@ -333,6 +333,8 @@ export interface TaskRun {
   started_at: number;
   ended_at?: number;
   elapsed?: number;
+  /** 最後に出力が来た時刻（実行中だけ。画面の「N 分 出力なし」）。 */
+  last_output_at?: number;
   last_line: string;
   progress: string[];
   usage: RunUsage | null;

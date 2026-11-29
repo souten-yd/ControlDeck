@@ -1142,10 +1142,13 @@ def call_tool(team_id: str, name: str, arguments: dict) -> dict:
     func = TOOLS.get(name)
     if func is None:
         raise ToolError("道具が見つかりません", 404)
+    from app.commander import team_runner
+
     started = time.monotonic()
     ok = False
     try:
-        result = func(team_id, arguments)
+        with team_runner.tool_busy(team_id):   # 呼び出し中はリーダーがこちらを待っている（無進行の見張りで数えない）
+            result = func(team_id, arguments)
         ok = True
         return result
     finally:

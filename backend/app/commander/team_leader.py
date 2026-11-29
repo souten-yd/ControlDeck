@@ -267,6 +267,14 @@ def _loop(team_id: str, goal: str, follow_up: bool) -> None:
             _audit(team_id, ep, seconds, "stopped")
             _set_status(team_id, "stopped", "利用者が止めました")
             return
+        if result.get("stalled") and not finish:
+            minutes = max(1, round(float(result.get("idle_seconds") or 0) / 60))
+            _record(team_id, "failed", ep, seconds, usage, f"出力が {minutes} 分止まった")
+            _audit(team_id, ep, seconds, "stalled")
+            if not _stall_resume(team_id, minutes):
+                return
+            resume = True
+            continue
         failing = result.get("exit") != 0 or bool(state and state.is_error) or result.get("timed_out") or result.get("too_large")
         if finish:
             _record(team_id, "done", ep, seconds, usage)
@@ -302,6 +310,37 @@ def _loop(team_id: str, goal: str, follow_up: bool) -> None:
             return
         leader_mcp.timeline(team_id, "resume", f"チームリーダーがまだ終わっていないので再開します（{resumes}/{MAX_RESUMES}）")
         resume = True
+
+
+def _stall_resume(team_id: str, minutes: int) -> bool:
+    """固まって止めたリーダーを続きから再開してよいか。再起動の自動再開と同じ回数（AUTO_RESUME_MAX・窓）に数え、
+    印（stalled）を auto_resume_log に残す。上限なら failed にして通知し False。"""
+    outcome = {"ok": True, "count": 0}
+
+    def save(team: dict) -> None:
+        log = [row for row in team.get("auto_resume_log", []) if isinstance(row, dict)]
+        now = time.time()
+        recent = sum(1 for row in log if now - float(row.get("at") or 0) < AUTO_RESUME_WINDOW and not row.get("planned"))
+        team["stall_total"] = int(team.get("stall_total") or 0) + 1
+        outcome["count"] = recent + 1
+        if recent >= AUTO_RESUME_MAX or team.get("auto_resume", True) is False:
+            outcome["ok"] = False
+            leader_mcp.add_timeline(team, "stop", f"チームリーダーの出力が {minutes} 分止まったので止めました。"
+                                    + ("自動の再開をやめている設定です" if team.get("auto_resume", True) is False
+                                       else f"自動で再開できる回数の上限（{AUTO_RESUME_WINDOW // 60} 分で {AUTO_RESUME_MAX} 回）に達しました"))
+            return
+        log.append({"at": now, "stalled": True})
+        del log[:-20]
+        team["auto_resume_log"] = log
+        leader_mcp.add_timeline(team, "stall", f"チームリーダーの出力が {minutes} 分止まったので止めました。続きから再開します"
+                                f"（{AUTO_RESUME_WINDOW // 60} 分で {AUTO_RESUME_MAX} 回のうち {recent + 1} 回目）")
+
+    leader_mcp._mutate(team_id, save)  # noqa: SLF001
+    team_runner.audit_stall(team_id, "leader", minutes, outcome["count"])
+    if not outcome["ok"]:
+        _set_status(team_id, "failed", f"出力が {minutes} 分止まったまま、自動で再開できませんでした",
+                    f"のチームリーダーの出力が止まり、自動の再開もできません（結果を見てください）")
+    return bool(outcome["ok"])
 
 
 def _audit(team_id: str, ep: dict, seconds: float, result: str) -> None:

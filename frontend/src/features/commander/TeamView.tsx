@@ -84,6 +84,15 @@ const RUN_RESULT_LABEL: Record<string, string> = {
   interrupted: "中断", replaced: "入れ替え", write_failed: "書き込みがすべて失敗",
 };
 
+/** 実行中の「出力なし」の分数（2 分未満は出さない）。15 分を超えたら目立たせる（固まりの疑い）。 */
+const QUIET_SHOW_MIN = 2;
+const QUIET_WARN_MIN = 15;
+function quietMinutes(run: { status: string; last_output_at?: number } | null | undefined): number | null {
+  if (!run || run.status !== "running" || !run.last_output_at) return null;
+  const min = Math.floor((Date.now() / 1000 - run.last_output_at) / 60);
+  return min >= QUIET_SHOW_MIN ? min : null;
+}
+
 function fmtSeconds(value: number | null | undefined): string {
   if (value == null) return "";
   const s = Math.max(0, Math.round(value));
@@ -469,6 +478,13 @@ export function TeamView({
                             実行中（ヘッドレス）{task.run.elapsed != null ? `・${fmtSeconds(task.run.elapsed)}` : ""}
                           </span>
                         )}
+                        {(() => {
+                          const quiet = quietMinutes(task.run);
+                          if (quiet == null) return null;
+                          // 15 分を超えたら要対応の印として常に出す。それまでは控えめにエキスパートだけ
+                          if (quiet >= QUIET_WARN_MIN) return <span data-team-quiet data-quiet-warn className={WARN_CLASS}>{quiet} 分 出力なし</span>;
+                          return expert ? <span data-team-quiet className="text-[11px] text-zinc-500 dark:text-zinc-400">{quiet} 分 出力なし</span> : null;
+                        })()}
                         {expert && task.status === "doing" && task.wait_until && (
                           <span data-team-waiting className={WARN_CLASS}>回復を待つ（〜{fmtClock(task.wait_until)}）</span>
                         )}
