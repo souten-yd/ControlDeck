@@ -5,55 +5,28 @@
 地図に無いルート（ゲートウェイの呼び出し元・MCP の道具・通知の種類・外部への出口・tmux への送り込み）は `backend/tests/test_route_map.py` が落とす。`./deck.sh route-verify` は、地図がコードの実際（実在・逆向き・守りの裏付け・地図の外の出口）と合っているかも確かめる。
 秘密（鍵の値）は書かない。「どこに保存されるか」だけを書く。
 
-- ルート: 125 本、ノード: 44 個
+- ルート: 127 本、ノード: 44 個
 
 ## 検証の結果（`./deck.sh route-verify`）
 
-- 検査 649 件: 合格 621・既知の不合格 28・新しい不合格 0
+- 検査 653 件: 合格 650・既知の不合格 3・新しい不合格 0
 - 守りなしのルート: `notify-media`, `notify-news`, `notify-alert`
 
 | 検査 | 合格 | 既知の不合格 | 新しい不合格 |
 |---|---|---|---|
-| `egress_call_internal_only` | 9 | 0 | 0 |
-| `egress_call_unguarded` | 0 | 11 | 0 |
-| `egress_internal_only` | 23 | 0 | 0 |
-| `egress_outside_map` | 0 | 9 | 0 |
-| `egress_without_claim` | 0 | 4 | 0 |
+| `egress_call_internal_only` | 10 | 0 | 0 |
+| `egress_internal_only` | 24 | 0 | 0 |
+| `egress_outside_map` | 0 | 1 | 0 |
 | `gateway_caller_exists` | 5 | 0 | 0 |
-| `guard` | 269 | 4 | 0 |
+| `guard` | 280 | 2 | 0 |
 | `mcp_tool_exists` | 21 | 0 | 0 |
 | `notify_kind_exists` | 23 | 0 | 0 |
-| `owner_exists` | 271 | 0 | 0 |
+| `owner_exists` | 287 | 0 | 0 |
 
 既知の不合格（`route_verify.KNOWN_GAPS`。直ったら消す）:
 
-- `backend/app/alerts/notify.py::send_notification` egress_call_unguarded（危険度 中）: 通知の Webhook（Discord・Slack・汎用）。利用者が設定した URL へ素の httpx で送る。内部アドレスを拒否しない（管理者の設定）
-- `backend/app/applications/health.py` egress_outside_map（危険度 低）: 管理アプリのヘルスチェックの URL（利用者が設定する任意の http(s)）。内部アドレスを拒否しない（GET だけ・管理者の設定）
 - `backend/app/flow_app/bundle/flowapp/runner.py` egress_outside_map（危険度 中）: フロー App のノードの base_url（利用者が設定する任意の URL）への POST。出口の検査なし
-- `backend/app/maintenance/self_update.py::_remote_release` egress_call_unguarded（危険度 低）: GitHub のリリース確認（urlopen・固定ホスト）。出口の検査なし
-- `backend/app/models_mgmt/gpu_release.py` egress_outside_map（危険度 中）: GitHub Releases の取得（follow_redirects=True）。公開情報の取得で機密は送らない。ただし guarded_client を通らず、オフラインの設定・内部アドレス拒否が効かない
-- `backend/app/models_mgmt/hf_search.py::search` egress_call_unguarded（危険度 低）: huggingface.co の検索（固定ホスト）。検索語が外へ出る。guarded_client を通らない
-- `backend/app/models_mgmt/hf_search.py::trending_gguf` egress_call_unguarded（危険度 低）: huggingface.co の取得（固定ホスト）。guarded_client を通らない
-- `backend/app/models_mgmt/maya_s.py::_latest_release` egress_call_unguarded（危険度 低）: GitHub のリリース取得（urlopen・固定ホスト）。出口の検査なし
-- `backend/app/models_mgmt/ollama.py` egress_outside_map（危険度 中）: huggingface.co の検索（固定 URL）と、設定で変えられる Ollama の base_url への通信。guarded_client を通らない
-- `backend/app/models_mgmt/radiance.py` egress_outside_map（危険度 低）: Docker Hub のタグ取得（urlopen）。公開情報の取得で機密は送らない。ただし guarded_client を通らず、オフラインの設定・内部アドレス拒否が効かない
-- `backend/app/models_mgmt/sly_radiance.py` egress_outside_map（危険度 低）: GitHub API のリリース取得（urlopen）。公開情報の取得で機密は送らない。ただし guarded_client を通らず、オフラインの設定・内部アドレス拒否が効かない
-- `backend/app/models_mgmt/strata.py::_download_installer` egress_call_unguarded（危険度 低）: Strata の導入物の取得（urlopen）。出口の検査なし
-- `backend/app/models_mgmt/strata.py::_release_status` egress_call_unguarded（危険度 低）: Strata のリリース確認（urlopen・固定ホスト）。出口の検査なし
-- `backend/app/news/hub_link.py::_client` egress_call_unguarded（危険度 低）: ニュースハブとの通信（利用者が登録した LAN の URL・リダイレクトなし）。出口の検査なし
-- `backend/app/speech/supertonic.py` egress_outside_map（危険度 低）: 保管庫づくりの取得（Hugging Face・PyPI・git。follow_redirects=True）。公開情報の取得で機密は送らない。ただし guarded_client を通らず、オフラインの設定・内部アドレス拒否が効かない
-- `backend/app/workflows/asr.py` egress_outside_map（危険度 中）: ASR モデルの取得（Hugging Face・GitHub。follow_redirects=True）。公開情報の取得で機密は送らない。ただし guarded_client を通らず、オフラインの設定・内部アドレス拒否が効かない
-- `backend/app/workflows/cpu_reranker.py` egress_outside_map（危険度 低）: reranker モデルの取得（Hugging Face・PyTorch。follow_redirects=True）。公開情報の取得で機密は送らない。ただし guarded_client を通らず、オフラインの設定・内部アドレス拒否が効かない
-- `backend/app/workflows/nodes.py::node_http_download` egress_call_unguarded（危険度 高）: Workflow のダウンロードノード。任意の URL から取得して保存する（出口の検査なし）
-- `backend/app/workflows/nodes.py::node_http_request` egress_call_unguarded（危険度 高）: Workflow の http.request ノード。利用者が決めた任意の URL へ素の httpx で送る（出口の検査・confidential・オフラインの確認なし）
-- `backend/app/workflows/nodes.py::node_webhook` egress_call_unguarded（危険度 高）: Workflow の webhook ノード。利用者が決めた URL へ素の httpx で送る（出口の検査なし）
-- `ext-hf-catalog-details` egress_without_claim（危険度 低）: 外部へ出る egress だが guards に ssrf_guard も approval も無い（confidential だけ）
-- `ext-hf-search` egress_without_claim（危険度 低）: 外部へ出る egress だが guards に ssrf_guard も approval も無い（confidential だけ）
-- `ext-hub-expand` egress_without_claim（危険度 中）: 検索の問いの文を LAN のハブへ送る egress だが guards に ssrf_guard も approval も無い
-- `ext-news-hub-link` egress_without_claim（危険度 低）: LAN のハブへ出る egress だが guards に ssrf_guard も approval も無い（地図の誤りか実装の不足）
-- `ext-release-update` guard:ssrf_guard（危険度 中）: 地図は ssrf_guard と書くが、更新の取得（release_bundle・self_update・auto_update・strata）は guarded_client・ensure_external_allowed を通らない。地図の誤りか、実装の不足
 - `llm-visual-review` guard:local_only（危険度 低）: 実装は在る（pick_models が external・cloud のモデルを除き、宛先は loopback のゲートウェイ）が、require_local_target などの共通の守りを通らない。共通の関数へ寄せるか目印を足す
-- `notify-channels` guard:no_secrets（危険度 低）: 地図は「送り先の URL・認証は暗号化して保存」と書くが、owner（alerts/notify.py）に暗号化の実装は無い（保存側は別のファイル）。地図の誤り: 保存する側のファイルを owner に足す
 - `sbx-relay-mcp` guard:no_secrets（危険度 低）: 「トークンを箱へ返さない」はヘッダを捨てる実装（x-control-deck-mcp-token など）で、暗号化・0600 等の目印は無い。否定の主張は静的には証明できない
 
 ## 守りの印（guards）
@@ -337,7 +310,7 @@ flowchart LR
 | `nx-codex-usage` | 使用率のファイル（usage・Codex の記録） | backend（FastAPI） | file | Codex の sessions の記録（rollout）の最後の rate_limits を読む | `no_secrets` | `backend/app/commander/usage.py` | auth.json など鍵のファイルは読まない |
 | `nx-accounts` | backend（FastAPI） | CLI アカウントのフォルダ（ログインの鍵が入る） | file | CLI アカウントのフォルダを作る・消す・ログイン済みかをファイルの有無だけで判定 | `auth` `audit` `no_secrets` | `backend/app/commander/accounts.py`<br>`backend/app/commander/router.py` | 中身（auth.json・.credentials.json）は読まない・返さない |
 
-### 外部への通信の出口（17 本）
+### 外部への通信の出口（19 本）
 
 ```mermaid
 flowchart LR
@@ -359,6 +332,8 @@ flowchart LR
   models_mgmt -->|"ext-hf-search (egress)"| hf
   models_mgmt -->|"ext-hf-catalog-details (egress)"| hf
   backend -->|"ext-hf-download (egress)"| hf
+  backend -->|"ext-runtime-fetch (egress)"| github
+  backend -->|"ext-app-health (egress)"| web
   news -->|"ext-news-sources (egress)"| web
   knowledge -->|"ext-knowledge-sources (egress)"| web
   backend -->|"ext-package-updates (egress)"| pkg_registry
@@ -374,20 +349,22 @@ flowchart LR
 
 | id | from | to | channel | 流れるもの | guards | owner | 備考 |
 |---|---|---|---|---|---|---|---|
-| `ext-research-search` | Workflow エンジン・Project Lab | 公開インターネット（Web・学術・フォーラム） | egress | Web・学術・特許・市場の検索、ページの取得、フォーラム・Reddit の検索 | `confidential` `ssrf_guard` `approval` | `backend/app/workflows/research_tools.py`<br>`backend/app/workflows/external_search.py`<br>`backend/app/workflows/nodes.py`<br>`backend/app/workflows/research_keys.py` | ensure_external_allowed を通る。秘密の会話・オフライン調査では通信の前に止まる |
+| `ext-research-search` | Workflow エンジン・Project Lab | 公開インターネット（Web・学術・フォーラム） | egress | Web・学術・特許・市場の検索、ページの取得、フォーラム・Reddit の検索 | `confidential` `ssrf_guard` `approval` | `backend/app/workflows/research_tools.py`<br>`backend/app/workflows/external_search.py`<br>`backend/app/workflows/nodes.py`<br>`backend/app/workflows/research_keys.py` | ensure_external_allowed を通る。秘密の会話・オフライン調査では通信の前に止まる。Workflow の http.request・ダウンロード・webhook ノードも同じ出口（egress.guarded_client）: 内部のアドレス（ループバック・LAN・メタデータ）と、リダイレクトで内部へ向かう先を断つ。LAN の機器を呼ぶときだけ管理者が設定 egress.lan_allowed_hosts に宛先を書く（ノードの設定・LLM は広げられない） |
 | `ext-web-collector` | backend（FastAPI） | 公開インターネット（Web・学術・フォーラム） | egress | Web 収集（取得・ブラウザ・robots・データ API） | `confidential` `ssrf_guard` | `backend/app/web_collector/egress.py`<br>`backend/app/web_collector/browser.py`<br>`backend/app/web_collector/fetch.py`<br>`backend/app/web_collector/data_api.py`<br>`backend/app/web_collector/robots.py` | 出口（guarded_client）が内部アドレスを断つ。接続の直前に ensure_external_allowed |
 | `ext-github-research` | Workflow エンジン・Project Lab | GitHub | egress | GitHub の調査（リポジトリ・Issue の検索） | `confidential` `ssrf_guard` | `backend/app/workflows/github_research.py` |  |
-| `ext-hf-search` | モデル管理 | Hugging Face | egress | Hugging Face のモデル検索 | `confidential` | `backend/app/models_mgmt/hf_search.py` |  |
-| `ext-hf-catalog-details` | モデル管理 | Hugging Face | egress | Models の目録のカードを開いたときに、量子化ごとのファイルの大きさを読む（24 時間覚える） | `confidential` | `backend/app/models_mgmt/catalog_details.py` |  |
-| `ext-hf-download` | backend（FastAPI） | Hugging Face | egress | モデルの取得（目録・検索からの HuggingFace の metadata 問い合わせと resolve の本体。llama.cpp・Radiance・Sly-Radiance・Strata・Maya の全 5 ランタイムが共通の取得 Job を使い、停止・再開・取り消しも同じ道） | `auth` `audit` `path_check` `ssrf_guard` `confidential` | `backend/app/models_mgmt/hf.py`<br>`backend/app/models_mgmt/maya_s.py` | Maya の取得（maya_s._fetch_files）も 2026-11-29 から hf の CLI をやめ、同じ hf._download_file（Range で続きから）を使う。出口は guarded transport（web_collector/egress）: 名前解決→全アドレス検査→検査済み IP へ接続。redirect は自動で追わず各段を https か確認してから追う。metadata の問い合わせ・取得・再開の前に ensure_external_allowed（秘密の会話・オフライン調査では止まる）。量子化のサブフォルダは tree API で全片を列挙し、選んだ量子化だけを取得する |
+| `ext-hf-search` | モデル管理 | Hugging Face | egress | Hugging Face のモデル検索（Ollama 画面の検索も hf.search_models へ寄せた） | `confidential` `ssrf_guard` | `backend/app/models_mgmt/hf_search.py`<br>`backend/app/models_mgmt/hf.py`<br>`backend/app/models_mgmt/ollama.py` | 出口は hf._client(follow=True) = egress.pinned_client（HF のホストの中だけ・次のページの URL もリダイレクトも。トークンを別のホストへ送らない）。以前は素の httpx（follow_redirects=True） |
+| `ext-hf-catalog-details` | モデル管理 | Hugging Face | egress | Models の目録のカードを開いたときに、量子化ごとのファイルの大きさを読む（24 時間覚える） | `confidential` `ssrf_guard` | `backend/app/models_mgmt/catalog_details.py`<br>`backend/app/models_mgmt/hf.py` | 出口は hf（guarded transport）。秘密の会話・オフライン調査では止まる |
+| `ext-hf-download` | backend（FastAPI） | Hugging Face | egress | モデルの取得（目録・検索からの HuggingFace の metadata 問い合わせと resolve の本体。llama.cpp・Radiance・Sly-Radiance・Strata・Maya の全 5 ランタイムが共通の取得 Job を使い、停止・再開・取り消しも同じ道） | `auth` `audit` `path_check` `ssrf_guard` `confidential` | `backend/app/models_mgmt/hf.py`<br>`backend/app/models_mgmt/maya_s.py`<br>`backend/app/models_mgmt/strata.py`<br>`backend/app/models_mgmt/radiance.py`<br>`backend/app/models_mgmt/sly_radiance.py` | Maya の取得（maya_s._fetch_files）も 2026-11-29 から hf の CLI をやめ、同じ hf._download_file（Range で続きから）を使う。出口は guarded transport（web_collector/egress）: 名前解決→全アドレス検査→検査済み IP へ接続。redirect は自動で追わず各段を https か確認してから追う。metadata の問い合わせ・取得・再開の前に ensure_external_allowed（秘密の会話・オフライン調査では止まる）。量子化のサブフォルダは tree API で全片を列挙し、選んだ量子化だけを取得する。各ランタイムの最新版の確認（maya_s・strata・radiance・sly_radiance）は egress.pinned_get_sync（GitHub API・Docker Hub の固定ホスト・各段のリダイレクトを検査） |
+| `ext-runtime-fetch` | backend（FastAPI） | GitHub | egress | ランタイムの導入物（llama.cpp などの GitHub Releases・SHA256SUMS・本体）と、音声認識・reranker・TTS のモデルの取得（Hugging Face・GitHub・PyPI の固定ホスト） | `ssrf_guard` `confidential` | `backend/app/models_mgmt/gpu_release.py`<br>`backend/app/workflows/asr.py`<br>`backend/app/workflows/cpu_reranker.py`<br>`backend/app/speech/supertonic.py`<br>`backend/app/web_collector/egress.py` | 出口は egress.pinned_client: guarded transport（検査済みの IP へ接続）に加え、リダイレクトの各段も https と許可ホストの中だけ。以前は素の httpx（follow_redirects=True） |
+| `ext-app-health` | backend（FastAPI） | 公開インターネット（Web・学術・フォーラム） | egress | 管理アプリのヘルスチェック（管理者が設定した http(s) の URL への GET。同じ機械・LAN が普通） | `ssrf_guard` `auth` | `backend/app/applications/health.py`<br>`backend/app/web_collector/egress.py` | 出口は egress.guarded_sync_client（PRIVATE_OK_POLICY）: LAN・ループバックは通すが、クラウドのメタデータ（169.254.x.x）へは出ない。リダイレクトは辿らない |
 | `ext-news-sources` | ニュース機能 | 公開インターネット（Web・学術・フォーラム） | egress | ニュースの取得（RSS・ページ・Google ニュース・画像） | `ssrf_guard` | `backend/app/news/sources.py`<br>`backend/app/news/probe.py`<br>`backend/app/news/gnews.py`<br>`backend/app/news/images.py`<br>`backend/app/news/sourcemgr.py` | 公開情報だけ。出口は guarded_client |
 | `ext-knowledge-sources` | ナレッジ・特許・規格 | 公開インターネット（Web・学術・フォーラム） | egress | 特許・論文の公開データ（EPO・USPTO・特許庁）の取り込み | `ssrf_guard` `no_secrets` | `backend/app/knowledge/sources.py` | キーは暗号化して保存。取り込んだ文書は既定で confidential |
 | `ext-package-updates` | backend（FastAPI） | PyPI・npm | egress | pip・npm の更新の確認（公開情報を読むだけ） | `ssrf_guard` | `backend/app/features/package_updates.py` |  |
-| `ext-release-update` | backend（FastAPI） | GitHub | egress | ControlDeck・Strata・機能の Release の確認と取得（許可したホストだけ・署名・ハッシュの検証） | `ssrf_guard` `audit` `approval` | `backend/app/features/release_bundle.py`<br>`backend/app/maintenance/self_update.py`<br>`backend/app/maintenance/auto_update.py`<br>`backend/app/models_mgmt/strata.py` | 本番の更新は承認待ち・Job 待ちがある |
+| `ext-release-update` | backend（FastAPI） | GitHub | egress | ControlDeck・Strata・機能の Release の確認と取得（許可したホストだけ・署名・ハッシュの検証） | `ssrf_guard` `audit` `approval` | `backend/app/features/release_bundle.py`<br>`backend/app/maintenance/self_update.py`<br>`backend/app/maintenance/auto_update.py`<br>`backend/app/models_mgmt/strata.py`<br>`backend/app/web_collector/egress.py` | 本番の更新は承認待ち・Job 待ちがある。確認・取得は egress.pinned_get_sync / pinned_stream_sync（https・許可ホストだけ、リダイレクトの各段も検査、検査済みの IP へ接続、秘密の会話では止まる）。以前は urlopen で最後の URL だけを見ていた |
 | `ext-android-sdk` | backend（FastAPI） | Google の公式配布（dl.google.com。Android SDK の cmdline-tools と sdkmanager の取得先） | egress | Android SDK（コマンドライン）の取得: 利用者が設定の「導入」を押し、ライセンスへの同意にチェックを入れたときだけ。目録で固定した公式の zip（sha256 照合）と、sdkmanager が取る SDK の部品 | `auth` `audit` `approval` `path_check` `confidential` | `backend/app/features/android_sdk.py`<br>`backend/app/features/router.py`<br>`backend/app/features/registry.py` | 自動更新・自動取得はしない。https と host（dl.google.com）を固定し、取得の直前に ensure_external_allowed。zip は sha256 を照合し、パスの逃げ出し・リンクを拒否して展開。sdkmanager は argv（shell=True 禁止）、ライセンスの yes は同意したときだけ |
 | `ext-feature-install` | backend（FastAPI） | PyPI・npm | subprocess | 機能の導入（pip・npm をユーザー空間へ。shell=True 禁止・sudo 不要） | `auth` `audit` `path_check` | `backend/app/features/registry.py`<br>`backend/app/features/cli.py`<br>`backend/app/features/playwright_browsers.py` |  |
-| `ext-news-hub-link` | backend（FastAPI） | QNAP ニュースハブ | egress | ニュースハブとのペアリング・差分の同期・仕事の貸し出し（LAN。リダイレクトを辿らない） | `auth` `no_secrets` `audit` | `backend/app/news/hub_link.py`<br>`backend/app/news/hub_sync.py`<br>`backend/app/news/hub_jobs.py`<br>`backend/app/news/hub_discovery.py` | 指紋の目視確認が済むまで同期しない。トークン・秘密鍵は暗号化して保存 |
-| `ext-hub-expand` | ナレッジ・特許・規格 | QNAP ニュースハブ | egress | 検索の語の拡張（問いの文をハブの検索 API へ送り、別名・上位下位の語をもらう。特許・Web 調査・RAG。LAN・読むだけ・LLM なし） | `confidential` `no_secrets` | `backend/app/knowledge/hub_expand.py`<br>`backend/app/workflows/rag.py`<br>`backend/app/patents/service.py`<br>`backend/app/workflows/research_tools.py` | 設定（news.hub.features.expand_*）で入り切り。特許は秘密の区分として問い、ハブのつなぎが許さなければ空で元の語だけ。インターネットへは何も送らない（広げた語を Web 検索に使うときの出口は既存の ensure_external_allowed） |
+| `ext-news-hub-link` | backend（FastAPI） | QNAP ニュースハブ | egress | ニュースハブとのペアリング・差分の同期・仕事の貸し出し（LAN。リダイレクトを辿らない） | `auth` `no_secrets` `audit` `ssrf_guard` | `backend/app/news/hub_link.py`<br>`backend/app/news/hub_sync.py`<br>`backend/app/news/hub_jobs.py`<br>`backend/app/news/hub_discovery.py` | 指紋の目視確認が済むまで同期しない。トークン・秘密鍵は暗号化して保存。出口は egress.guarded_sync_client（PRIVATE_OK_POLICY: LAN・ループバックは通し、メタデータは通さない。検査済みの IP へ接続） |
+| `ext-hub-expand` | ナレッジ・特許・規格 | QNAP ニュースハブ | egress | 検索の語の拡張（問いの文をハブの検索 API へ送り、別名・上位下位の語をもらう。特許・Web 調査・RAG。LAN・読むだけ・LLM なし） | `confidential` `no_secrets` `ssrf_guard` | `backend/app/knowledge/hub_expand.py`<br>`backend/app/workflows/rag.py`<br>`backend/app/patents/service.py`<br>`backend/app/workflows/research_tools.py`<br>`backend/app/news/hub_link.py` | 設定（news.hub.features.expand_*）で入り切り。特許は秘密の区分として問い、ハブのつなぎが許さなければ空で元の語だけ。インターネットへは何も送らない（広げた語を Web 検索に使うときの出口は既存の ensure_external_allowed） |
 | `ext-hub-key-seal` | backend（FastAPI） | QNAP ニュースハブ | egress | 利用者が押したときだけ、OpenRouter の鍵をハブの公開鍵で封じて渡す（ECIES） | `approval` `no_secrets` | `backend/app/news/hub_link.py` | 秘密が外（NAS）へ出る唯一の道。封じた形だけが流れ、ログ・応答には出ない |
 | `ext-news-hub-llm` | QNAP ニュースハブ | LLM ゲートウェイ（/api/v1/llm/v1） | gateway | ハブから借りた仕事（要約・抽出）が ControlDeck のゲートウェイ（caller=news）を使う | `approval` `audit` | `backend/app/news/hub_jobs.py` | ローカルのモデルなら GPU を使う。クラウドのモデルのときは外部送信の許可が無ければその種類は借りない |
 | `ext-git-service` | backend（FastAPI） | GitHub | subprocess | git リポジトリの操作（gitrepos） | `auth` `audit` `path_check` | `backend/app/gitrepos/service.py` |  |
@@ -436,7 +413,7 @@ flowchart LR
 | `notify-alert` | backend（FastAPI） | 通知の入口（notify_event） | notify | アラートルールの発火 | **なし** | `backend/app/alerts/engine.py` |  |
 | `notify-patent` | ナレッジ・特許・規格 | 通知の入口（notify_event） | notify | 特許の期限（件数だけ。案件名は載せない） | `confidential` | `backend/app/patents/watch.py` |  |
 | `notify-webpush` | 通知の入口（notify_event） | Web Push（Apple・Google の push service） | egress | Web Push（RFC 8291 暗号化・VAPID）。利用者ごとの設定・お休みモードを通ってから | `approval` `ssrf_guard` `no_secrets` | `backend/app/alerts/events.py`<br>`backend/app/alerts/webpush.py` | 送り先は既知の push service だけ。通知の文は Apple・Google の中継を通るので短く、秘密を載せない |
-| `notify-channels` | backend（FastAPI） | Discord・Slack・メール | egress | 通知チャンネル（Discord・Slack・メール）への送信 | `approval` `no_secrets` | `backend/app/alerts/notify.py` | 送り先の URL・認証は暗号化して保存 |
+| `notify-channels` | backend（FastAPI） | Discord・Slack・メール | egress | 通知チャンネル（Discord・Slack・メール）への送信 | `approval` `no_secrets` `ssrf_guard` | `backend/app/alerts/notify.py`<br>`backend/app/alerts/router.py` | 送り先の URL・認証は暗号化して保存（保存は alerts/router.py）。Webhook の出口は egress.guarded_client: 内部のアドレス（ループバック・LAN・メタデータ）へは出ず、LAN の機器へ送るときだけ管理者が設定 egress.lan_allowed_hosts に書く。リダイレクトは辿らない。秘密の会話のスコープでは止まる |
 
 ### 箱（開発用の作業場）とホストの中継（7 本）
 
