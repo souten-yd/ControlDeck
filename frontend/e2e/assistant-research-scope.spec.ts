@@ -6,7 +6,7 @@
  * 公開範囲で外した守るデータの件数（meta の protected_hidden）の印が、最新の回答にだけ・件数が前より増えたときだけ 1 行で出て、
  * 同じシートを開く（ロックした会話では出ない。2026-11-29 利用者「ワーニング表示がしつこいので簡潔に」）／ロックした会話は全範囲のままで公開範囲へ戻せない／
  * 新しい会話は分岐の元が無いのでロックして始める 1 択／自動のロック（meta の auto_confidential）の知らせが会話の中に出る／
- * 320px と 1280px・ライトとダークで横にはみ出さない。
+ * ロックした会話では回答ごとの「外部への調査は止めています」を出さない（帯が言う）／320px と 1280px・ライトとダークで横にはみ出さない。
  * 根拠: 2026-11-29 利用者「検索時には調査対象を制限範囲（流出を許容）か、全範囲（流出を防止）の選択ができ、
  * 不用意に会話のロックを防ぐ仕組みを作って」。
  * API は page.route で差し替える（LLM を動かさない）。撮影: E2E_SHOT_DIR（無ければ playwright の出力先）。
@@ -47,7 +47,7 @@ for (const [label, width, height] of [["pc-1280", 1280, 800], ["mobile-320", 320
       await page.route(/\/api\/v1\/chat\/conversations\/cva\/messages$/, (route) => route.fulfill({ json: {
         conversation: { id: "cva", title: "規格の確認", confidential: true },
         messages: [msg("u1", "user", "社内規格の締付トルクの表を見せて"),
-          msg("a1", "assistant", "社内規格では、M8 の締付トルクは次のとおりです。", { auto_confidential: "この会話は規格・アイデアを読んだので、ローカル LLM だけになりました" })] } }));
+          msg("a1", "assistant", "社内規格では、M8 の締付トルクは次のとおりです。", { confidential: true, auto_confidential: "この会話は規格・アイデアを読んだので、ローカル LLM だけになりました" })] } }));
       await page.route(/\/api\/v1\/chat\/conversations\/cvs\/fork$/, (route) => {
         forkBody = route.request().postDataJSON();
         calls.push("fork");
@@ -178,6 +178,7 @@ for (const [label, width, height] of [["pc-1280", 1280, 800], ["mobile-320", 320
       const nb = (await notice.boundingBox())!;
       expect(nb.x + nb.width).toBeLessThanOrEqual(width + 0.5);
       expect(await noOverflow()).toBe(true);
+      await expect(shell.locator("[data-secret-notice]")).toHaveCount(0);   // 帯がある会話では、回答ごとの「外部への調査は止めています」を繰り返さない
       await shot("6-auto-lock");
 
       // (7) 件数が前の回答より増えていなければ、印は出さない

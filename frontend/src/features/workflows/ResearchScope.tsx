@@ -182,3 +182,15 @@ export function HiddenProtectedNotice({ count, msg }: { count: number; msg: unkn
     </p>
   );
 }
+
+/** 外部への調査を止めて答えた回の印。ロックした会話（金庫を含む）では上の帯が常に言っているので、回答のたびには出さない
+ *  （2026-11-29 利用者「ワーニング表示がしつこい」）。帯の無い所（ロックしていないのに止めた回）だけに残す。 */
+export function OfflineAnswerNotice() {
+  const scope = useContext(ResearchScopeContext);
+  if (scope?.locked) return null;
+  return (
+    <p data-secret-notice role="status" className="text-[11px] text-zinc-500 dark:text-zinc-400">
+      🔒 外部への調査は止めています（秘密の会話）
+    </p>
+  );
+}
