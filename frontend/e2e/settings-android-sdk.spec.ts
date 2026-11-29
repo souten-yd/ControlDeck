@@ -105,7 +105,9 @@ for (const width of [390, 1280]) {
     await page.evaluate(() => localStorage.setItem("cd-chat-conversation", "a1"));
     await page.goto("/assistant");
     const shell = page.locator("[data-assistant-shell]");
-    await shell.getByTestId("usb-chip").click();
+    // 機器のシートは＋の USB の行から開く（2026-11-29 に作業フォルダの横の札から＋の中へ移した）
+    await shell.locator("[data-assistant-plus]").click();
+    await page.getByRole("menu", { name: "添付・機能・権限" }).locator("[data-usb-open]").click();
     const sheet = page.getByTestId("usb-sheet");
     await expect(sheet.getByTestId("usb-host-adb")).toHaveCount(0);          // 切のときは出さない
     await expect(sheet.getByTestId("usb-sdk-link")).toContainText("設定で入れる");

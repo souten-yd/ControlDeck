@@ -80,8 +80,9 @@ for (const [width, height] of [[1280, 900], [320, 700]]) {
       await expect(group.locator("[data-target-note]")).toContainText("PR");
       // コンパクト: 高さは画面の 60% 以下、押せる所は 44px 以上、はみ出さない
       const box = (await menu.boundingBox())!;
-      // 会話の引き継ぎなど「そのときだけ出す操作」の行（各 44px）は数えない
-      const extra = (await menu.locator("[data-plus-action]:not([data-plus-action=attach])").count()) * 44;
+      // 会話の引き継ぎなど「そのときだけ出す操作」の行（各 44px）は数えない。2026-11-29 から短い名前の操作は
+      // 添付と同じ先頭の 1 行に入り行を増やさないので、数えないのは 1 行ずつ出す操作（data-plus-action-row）だけ
+      const extra = (await menu.locator("[data-plus-action-row]").count()) * 44;
       expect(box.height - extra).toBeLessThanOrEqual(height * 0.6);
       expect(box.width).toBeLessThanOrEqual(300);   // 2026-11-22 横幅も小さく（1280px で旧 336px）
       expect(box.x).toBeGreaterThanOrEqual(0);

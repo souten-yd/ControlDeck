@@ -1,9 +1,12 @@
 /** OpenCode のプロジェクトの箱へ USB 機器（M5Stack・ESP32・Android・iOS の書き込み用）を渡す設定。
- *  - 作業フォルダの横の小さな「USB」の札: 機器が 1 台以上つながっているときだけ（管理者だけ）。押すとシート。
+ *  - ＋のメニューの「USB 機器」の行（useProjectUsb）: 機器が 1 台以上つながっているときだけ（管理者だけ）。
+ *    右のスイッチで渡す（自動・全部）/渡さない、行を押すとシート。渡している間は＋に小さな印。
+ *    2026-11-29 利用者「OpenCode 利用時の USB 接続許可もプラスメニューにて操作したい」。以前は作業フォルダの横に
+ *    「USB」の札を出していた（＋と二重になるので札は無くした）。
  *  - シート: つながっている機器の一覧（名前・推定・パス）と「このプロジェクトに渡す: 切／自動（全部）／選ぶ」。既定は切。
  *  - 返事に Permission denied など USB の権限・見つからないエラーが出たら、その下に UsbHint（押すと同じシート）。
  *  反映は箱を起こすとき。常駐の会話サーバーが動いていれば「起こし直す」で今の設定を反映する。 */
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 import { api } from "../../api/client";
@@ -144,26 +147,64 @@ function UsbSheet({ project, data, onClose }: { project: string; data?: DevicesR
   );
 }
 
-/** 作業フォルダの横の「USB」の札。管理者で、機器が 1 台以上つながっているときだけ出る。 */
-export function UsbChip({ project }: { project: string }) {
+/** ＋のメニューへ渡す USB の操作。管理者で、機器が 1 台以上つながっているときだけ control を返す（それ以外は null）。
+ *  シートは＋のメニューが閉じた後に開くので、呼ぶ側（入力欄）で sheet を描く。 */
+export type UsbControl = {
+  count: number;
+  /** 機器の名前（1 台目。2 台以上は「ほか n 台」） */
+  summary: string;
+  mode: Mode;
+  /** 選ぶのとき、選んだ台数 */
+  selectedCount: number;
+  /** 設定を変えたが、動いている会話サーバーにはまだ渡っていない */
+  restartNeeded: boolean;
+  saving: boolean;
+  /** スイッチ: 入 = 自動（全部）、切 = 渡さない */
+  onToggle: () => void;
+  onOpen: () => void;
+};
+
+export function useProjectUsb(project: string): { control: UsbControl | null; sheet: ReactNode } {
   const allowed = useAuth((s) => s.can)("settings.manage");
+  const qc = useQueryClient();
+  const show = useToasts((s) => s.show);
   const [open, setOpen] = useState(false);
   const { data } = useDevices(allowed && !!project);
+  const count = data?.devices.length ?? 0;
+  const key = ["opencode-project-usb", project];
   const { data: setting } = useQuery({
-    queryKey: ["opencode-project-usb", project], enabled: allowed && !!project && (data?.devices.length ?? 0) > 0,
+    queryKey: key, enabled: allowed && !!project && count > 0,
     queryFn: () => api<Setting>(`/opencode/projects/${encodeURIComponent(project)}/usb`),
   });
-  if (!allowed || !project || !data || data.devices.length === 0) return null;
-  const on = setting && setting.mode !== "off";
-  return (
-    <>
-      <button type="button" data-testid="usb-chip" onClick={() => setOpen(true)} aria-label={`USB 機器（${data.devices.length} 台つながっています）`}
-        className={`min-h-11 shrink-0 rounded-lg border px-2.5 text-xs font-medium ${on ? "border-accent-500 bg-accent-50 text-accent-700 dark:bg-accent-950/30 dark:text-accent-300" : "border-zinc-300 text-zinc-600 dark:border-zinc-700 dark:text-zinc-300"}`}>
-        USB{on ? "・渡す" : ""}
-      </button>
-      {open && <UsbSheet project={project} data={data} onClose={() => setOpen(false)} />}
-    </>
-  );
+  const save = useMutation({
+    mutationFn: (next: { mode: Mode; selected: Entry[] }) =>
+      api<Setting>(`/opencode/projects/${encodeURIComponent(project)}/usb`, { method: "PUT", json: next }),
+    onSuccess: (result) => {
+      qc.setQueryData(key, result);
+      show(result.mode === "off"
+        ? "USB 機器を渡さないようにしました（次に箱を起こすときから）"
+        : "USB 機器を渡します。箱の中の AI が書き込めます（次に箱を起こすときから）");
+    },
+    onError: (e) => show(e instanceof Error ? e.message : "保存できませんでした", "error"),
+  });
+  const sheet = open && project ? <UsbSheet project={project} data={data} onClose={() => setOpen(false)} /> : null;
+  if (!allowed || !project || !data || count === 0) return { control: null, sheet };
+  const first = data.devices[0];
+  const mode = setting?.mode ?? "off";
+  return {
+    control: {
+      count,
+      summary: `${first.guess || first.label}${count > 1 ? `・ほか ${count - 1} 台` : ""}`,
+      mode,
+      selectedCount: setting?.selected.length ?? 0,
+      restartNeeded: !!setting?.restart_needed && mode !== "off",
+      saving: save.isPending || !setting,
+      // 「選ぶ」から切ると選んだ一覧も消える（シートの「切」と同じ）
+      onToggle: () => save.mutate(mode === "off" ? { mode: "auto", selected: [] } : { mode: "off", selected: [] }),
+      onOpen: () => setOpen(true),
+    },
+    sheet,
+  };
 }
 
 /** 返事に USB の権限・見つからないエラーが出たとき、その下に出す案内（押すと同じシート）。 */
