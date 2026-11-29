@@ -65,6 +65,8 @@ def is_protected_doc(doc: dict) -> bool:
     分野が分からない文書は ai_use だけで判定する。"""
     if str(doc.get("ai_use") or "allowed") in LOCAL_ONLY_AI_USE:
         return True      # 列が外へ出すなと言っているものは、方針が何と言っていても守る（二重の守り）
+    if _shard_of(doc) == "standards":
+        return True      # 規格の分野は方針の値に関係なく常に守る（方針が壊れても漏らさない。2026-11-30 Claude のレビュー）
     policy = intake.policy_of(doc)
     if policy is not None:
         return bool(policy["protected"])

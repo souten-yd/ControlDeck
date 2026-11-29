@@ -333,3 +333,12 @@ def test_legacy_cleanup_moves_only_files_that_match_the_migrated_data(tmp_path):
     assert bad.exists() and pending.exists()
     with pytest.raises(ValueError):
         migrate.clean_legacy(None, apply=True)
+
+
+def test_standards_are_protected_even_if_the_policy_says_otherwise():
+    """規格の分野は、meta の方針が「守らない」と言っていても守る（方針が壊れた・書き換えられたときの二重の守り）。
+    根拠: 2026-11-30 Claude のレビュー（判定を入口へ寄せた後も、規格の流出だけは分野で必ず止める）。"""
+    from app.knowledge import protection
+    doc = {"collection": "standards", "shard": "standards", "sensitivity": "confidential", "ai_use": "allowed",
+           "meta": {"policy": {"protected": False, "sensitivity": "confidential", "ai_use": "allowed"}}}
+    assert protection.is_protected_doc(doc)
