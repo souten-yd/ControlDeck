@@ -1,0 +1,206 @@
+"""クラウド行きの要求の本文を、守るデータの指紋と照らして断る最後の関所（models_mgmt/content_guard.py）。
+
+目的:
+- 呼び出し側の機密の印（ヘッダ）が無くても、本文が守るデータ（patents の分野の非公開文書・standards・ai_use が local_only/prohibited・
+  案件の請求項やヒアリング）の写しなら、cloud: への要求が 403 で止まる。公開の文書・無関係な文章は止まらない。
+- 判定は「同じ文書の指紋が近くに K 個以上かたまって一致」。散らばった決まり文句の一致・各文書に共通の定型文では止まらない。
+- 守るデータが変わったら指紋が作り直される。止めたときの監査に本文を残さない。
+
+根拠: 2026-11-29 利用者「難しい守備方法じゃなくて効率的に効果的な防御方法を」「道は関所に集める」。印に頼る守りは、
+印を付け忘れた道（新しい呼び出し・外部の API 利用）から漏れるため、ゲートウェイの出口で本文そのものを見る。
+N・W・K・SPAN・DF_MAX の値は合成データでの誤検知・検知の測定で決めた（docs/ の報告・content_guard.py の冒頭）。
+"""
+from __future__ import annotations
+
+import random
+
+import httpx
+import pytest
+
+from app.knowledge import store as kstore
+from app.models_mgmt import cloud, content_guard as cg, gateway
+
+BODY = {"model": "cloud:openrouter/anthropic/claude-x"}
+
+
+def _japanese(seed: int, chars: int) -> str:
+    """互いに無関係な日本語風の文章（漢字を一様に選ぶ。決まり文句を含まない）。"""
+    r = random.Random(seed)
+    return "".join(chr(0x4E00 + r.randrange(2500)) if r.random() > 0.15 else "のをにがは" [r.randrange(5)] for _ in range(chars))
+
+
+def _request(*texts: str) -> dict:
+    return dict(BODY, messages=[{"role": "user", "content": t} for t in texts])
+
+
+SECRET = _japanese(1, 600)
+
+
+def test_fingerprint_survives_width_whitespace_and_punctuation_changes():
+    index = cg.build_index([("standards:1", SECRET)])
+    copied = SECRET[100:260].replace("の", "の ").replace("、", "")
+    assert index.match(copied)[0] >= cg.K
+    assert index.match(_japanese(2, 600))[0] == 0
+
+
+def test_short_excerpt_below_the_window_is_not_a_match():
+    """連続 N 文字に満たない抜き書き（語・短い句）は止めない。検索語や用語は日常に出る。"""
+    index = cg.build_index([("case:1", SECRET)])
+    assert index.match(SECRET[50:50 + cg.N - 1])[0] == 0
+
+
+def test_scattered_phrase_matches_do_not_block():
+    """別々の場所の短い一致を寄せ集めても、かたまっていなければ止めない（同じ分野の語彙・定型）。"""
+    index = cg.build_index([("case:1", SECRET)])
+    pieces = [SECRET[i:i + cg.N + 4] for i in (0, 150, 300, 450)]
+    filler = _japanese(3, 400)
+    assert index.match(filler.join([""] + pieces + [""]))[0] == 0
+
+
+def test_boilerplate_in_many_documents_is_not_indexed():
+    """DF_MAX 以上の文書に出る指紋は定型文として持たない（請求項の決まり文句での誤検知を避ける）。"""
+    boiler = _japanese(9, 200)
+    docs = [(f"standards:{i}", boiler + _japanese(100 + i, 300)) for i in range(cg.DF_MAX + 1)]
+    index = cg.build_index(docs)
+    assert index.match(boiler)[0] == 0
+    assert index.match(docs[0][1][200:])[0] >= cg.K     # 文書ごとに固有の部分は残る
+
+
+def test_request_text_reads_parts_and_tool_call_arguments():
+    payload = {"messages": [{"role": "user", "content": [{"type": "text", "text": "A"}]},
+                            {"role": "assistant", "tool_calls": [{"function": {"arguments": "B"}}]}]}
+    assert {"A", "B"} <= set(cg.request_text(payload).split("\n"))
+
+
+# ---- 守るデータの集め方（実際の知識ストア・案件）----
+
+@pytest.fixture
+def knowledge(monkeypatch):
+    import shutil
+
+    from app.config import data_dir
+
+    for sub in ("knowledge", "rag"):
+        shutil.rmtree(data_dir() / sub, ignore_errors=True)
+    kstore._schema_ready.clear()
+    cg.reset()
+    yield
+    cg.reset()
+
+
+def _add(shard: str, name: str, text: str, **kw):
+    kstore.create_collection(name, shard=shard, sensitivity=kw.pop("collection_sensitivity", "confidential"))
+    kstore.add_document(name, [kstore.NewChunk(text)], body=text, title=name, **kw)
+
+
+def test_collect_takes_only_protected_documents(knowledge):
+    _add("patents", "idea-secret", _japanese(11, 400), sensitivity="confidential")
+    _add("patents", "patent-sources", _japanese(12, 400), sensitivity="public")
+    _add("standards", "std", _japanese(13, 400))
+    _add("general", "local-only", _japanese(14, 400), ai_use="local_only")
+    _add("general", "plain", _japanese(15, 400))
+    refs = {ref.split(":")[0] for ref, _ in cg._knowledge_items()}
+    texts = [t for _, t in cg._knowledge_items()]
+    assert sorted(refs) == ["general", "patents", "standards"]
+    assert len(texts) == 3                                       # patent-sources（公開）と plain は入らない
+    assert _japanese(12, 400) not in texts and _japanese(15, 400) not in texts
+
+
+def test_collect_takes_patent_cases(knowledge):
+    from app.patents import store as pstore
+
+    case = pstore.create_case("案件", {"problem": _japanese(21, 300), "solution": _japanese(22, 300)})
+    pstore.save_claims(case["id"], _japanese(23, 300))
+    text = dict(cg._case_items())[f"case:{case['id']}"]
+    assert _japanese(21, 300) in text and _japanese(22, 300) in text and _japanese(23, 300) in text
+
+
+def test_index_rebuilds_when_protected_data_changes(knowledge):
+    import asyncio
+    import time
+
+    _add("standards", "std", _japanese(31, 500))
+    index = asyncio.run(cg.ensure_ready())
+    assert cg.inspect(_request(_japanese(32, 500)), index)[0] == 0
+    _add("standards", "std2", _japanese(32, 500))        # 守るデータが増えた
+    asyncio.run(cg.ensure_ready())                       # 変化を見て裏で作り直す
+    deadline = time.time() + 10
+    while cg._building.is_set() and time.time() < deadline:
+        time.sleep(0.05)
+    assert cg.inspect(_request(_japanese(32, 500)), cg._index)[0] >= cg.K
+
+
+# ---- ゲートウェイ（印なし・cloud:）----
+
+@pytest.fixture
+def cloud_store(monkeypatch, tmp_path):
+    monkeypatch.setattr(cloud, "data_dir", lambda: tmp_path)
+    cloud.save_provider("openrouter", {"api_key": "sk-or-v1-" + "x" * 20})
+    cloud.save_provider("openrouter", {"enabled": True, "models": ["anthropic/claude-x"]})
+    cloud.save_egress({"assistant": True, "opencode": True, "api": True})
+    sent: list = []
+
+    class Transport(httpx.AsyncBaseTransport):
+        async def handle_async_request(self, request):
+            sent.append(request)
+            return httpx.Response(200, json={"choices": [{"message": {"content": "hi"}}], "usage": {}})
+
+    real = httpx.AsyncClient
+    monkeypatch.setattr(httpx, "AsyncClient", lambda *a, **k: real(*a, **dict(k, transport=Transport())))
+    return sent
+
+
+def _post(client, payload):
+    headers = {"Authorization": f"Bearer {gateway.get_api_key(create=True)}", gateway.CLIENT_HEADER: "assistant"}
+    return client.post("/api/v1/llm/v1/chat/completions", headers=headers, json=payload)
+
+
+def test_gateway_blocks_a_copy_without_any_confidential_mark(knowledge, cloud_store, client, caplog):
+    secret = _japanese(41, 500)
+    _add("standards", "std", secret)
+    with caplog.at_level("WARNING", logger="control_deck.audit"):
+        blocked = _post(client, _request("次の文章を要約して", secret[120:300]))
+    assert blocked.status_code == 403 and "守るデータ" in blocked.json()["detail"]
+    assert cloud_store == []
+    assert "protected_content_blocked" in caplog.text and secret[120:140] not in caplog.text
+    ok = _post(client, _request("次の文章を要約して", _japanese(42, 500)))
+    assert ok.status_code == 200 and len(cloud_store) == 1
+
+
+def test_gateway_does_not_block_public_patent_documents(knowledge, cloud_store, client):
+    public = _japanese(51, 500)
+    _add("patents", "patent-sources", public, sensitivity="public")
+    assert _post(client, _request(public[100:400])).status_code == 200
+
+
+def test_gateway_refuses_cloud_when_the_index_cannot_be_built(knowledge, cloud_store, client, monkeypatch, caplog):
+    """守るデータとの照合ができない（索引を作れない）ときは、クラウドへ通さない（fail-closed）。
+    根拠: 利用者「新しいアイデアと規格は絶対に外に出してはいけない」（2026-11-29）。Claude のレビューで fail-open から変えた。"""
+    from app.models_mgmt import content_guard
+
+    def broken():
+        raise RuntimeError("DB が壊れている")
+
+    monkeypatch.setattr(content_guard, "_index", None)
+    monkeypatch.setattr(content_guard, "rebuild", broken)
+    with caplog.at_level("WARNING", logger="control_deck.audit"):
+        r = _post(client, _request("こんにちは"))
+    assert r.status_code == 503 and "照合" in r.json()["detail"]
+    assert cloud_store == []
+    assert "protected_content_unchecked" in caplog.text
+
+
+def test_public_text_inside_protected_data_is_not_blocked(knowledge, cloud_store, client):
+    """守るデータの中に公開の文書と同じ文章（論文・公報の引用、公開の論文を取り込んだ PDF）があっても、その公開の文章を
+    送る要求は断らない。守るデータにしか無い文章は今までどおり断る。
+    根拠: 2026-11-29 本番の写しで、公開の論文 30 件を誤って断った（案件・PDF が論文の文章を含んでいた）。Claude が見つけて
+    公開の指紋の差し引きを足した。"""
+    from app.models_mgmt import content_guard
+
+    public = _japanese(61, 400)
+    own = _japanese(62, 400)
+    _add("general", "papers", public, sensitivity="public")
+    _add("patents", "ideas", public + own)        # 公開の文章を引用した自分のアイデア
+    content_guard.rebuild()                       # 起動時に裏で作り始めた索引と競らないよう、ここで作り直す
+    assert _post(client, _request(public[50:250])).status_code == 200      # 公開の部分は通る
+    assert _post(client, _request(own[50:250])).status_code == 403         # 自分のアイデアの部分は断る

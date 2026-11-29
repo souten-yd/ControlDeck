@@ -33,6 +33,7 @@ GUARD_MARKERS: dict[str, tuple[str, ...]] = {
     "ssrf_guard": ("guarded_client", "guarded_transport", "ensure_external_allowed", "allowed_endpoint"),
     "auth": ("require_permission", "require_admin", "_team_for", "require_user", "get_current_user",
              "compare_digest", "hmac.", "Bearer", "authorization"),
+    "content_fingerprint": ("content_guard", "refuse_protected_content"),
     "audit": ("audit.record", "record_audit", "audit_log", "audit_event"),
     "path_check": ("realpath", "is_relative_to", "resolve("),
     # 「値を持たない」という否定の主張は静的には証明できない。暗号化・0600・伏せ字の実装が在ることだけを裏付けにする

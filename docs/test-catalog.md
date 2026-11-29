@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 301 ファイル、3199 テスト（目的の未記入 93 ファイル）
+- backend: 302 ファイル、3211 テスト（目的の未記入 93 ファイル）
 - E2E: 163 spec、393 テスト
 
 ## backend（backend/tests）
@@ -1224,6 +1224,23 @@
 - `test_every_patent_flow_llm_call_is_local_only`
 - `test_patent_package_has_no_other_llm_entrypoints` — patents/ の中の LLM 呼び出しは上の表にあるものだけ（新しい呼び出し口が黙って増えない）。
 - `test_embedding_destination_must_be_loopback`
+
+### backend/tests/test_content_guard.py
+
+目的: クラウド行きの要求の本文を、守るデータの指紋と照らして断る最後の関所（models_mgmt/content_guard.py）。 目的: - 呼び出し側の機密の印（ヘッダ）が無くても、本文が守るデータ（patents の分野の非公開文書・standards・ai_use が local_only/prohibited・ 案件の請求項やヒアリング）の写しなら、cloud: への要求が 403 で止まる。公開の文書・無関係な文章は止まらない。 - 判定は「同じ文書の指紋が近くに K 個以上かたまって一致」。散らばった決まり文句の一致・各文書に共通の定型文では止まらない。 - 守るデータが変わったら指紋が作り直される。止めたときの監査に本文を残さない。 根拠: 2026-11-29 利用者「難しい守備方法じゃなくて効率的に効果的な防御方法を」「道は関所に集める」。印に頼る守りは、 印を付け忘れた道（新しい呼び出し・外部の API 利用）から漏れるため、ゲートウェイの出口で本文そのものを見る。 N・W・K・SPAN・DF_MAX の値は合成データでの誤検知・検知の測定で決めた（docs/ の報告・content_guard.py の冒頭）。
+
+- `test_fingerprint_survives_width_whitespace_and_punctuation_changes`
+- `test_short_excerpt_below_the_window_is_not_a_match` — 連続 N 文字に満たない抜き書き（語・短い句）は止めない。検索語や用語は日常に出る。
+- `test_scattered_phrase_matches_do_not_block` — 別々の場所の短い一致を寄せ集めても、かたまっていなければ止めない（同じ分野の語彙・定型）。
+- `test_boilerplate_in_many_documents_is_not_indexed` — DF_MAX 以上の文書に出る指紋は定型文として持たない（請求項の決まり文句での誤検知を避ける）。
+- `test_request_text_reads_parts_and_tool_call_arguments`
+- `test_collect_takes_only_protected_documents`
+- `test_collect_takes_patent_cases`
+- `test_index_rebuilds_when_protected_data_changes`
+- `test_gateway_blocks_a_copy_without_any_confidential_mark`
+- `test_gateway_does_not_block_public_patent_documents`
+- `test_gateway_refuses_cloud_when_the_index_cannot_be_built` — 守るデータとの照合ができない（索引を作れない）ときは、クラウドへ通さない（fail-closed）。
+- `test_public_text_inside_protected_data_is_not_blocked` — 守るデータの中に公開の文書と同じ文章（論文・公報の引用、公開の論文を取り込んだ PDF）があっても、その公開の文章を
 
 ### backend/tests/test_context_budget.py
 

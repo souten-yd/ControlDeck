@@ -121,6 +121,9 @@ async def lifespan(app: FastAPI):
     if not machine_wide:
         logger.warning("検証用インスタンス（CONTROL_DECK_ISOLATED=1）: ファン制御・通知・外部プロセスの管理を起動しません")
     from app.diagnostics import recorder as diagnostics_recorder
+    from app.models_mgmt import content_guard
+
+    content_guard._rebuild_bg()   # クラウド行きの要求を照らす守るデータの指紋を、起動時に裏で作る（スレッド）
 
     tasks = [
         *diagnostics_recorder.start(),

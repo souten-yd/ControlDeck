@@ -31,6 +31,7 @@ GUARDS = {
     "no_secrets": "鍵・トークンの値を読まない・返さない・ログに出さない（暗号化して保存）",
     "ssrf_guard": "出口の検査（内部アドレスへ出ない・許した宛先だけ）",
     "loopback": "同じ機械（127.0.0.1）の中だけ",
+    "content_fingerprint": "要求の本文を守るデータの指紋と照らし、写しなら断る（印に頼らない最後の関所）",
 }
 AREAS = {
     "ui": "利用者・画面・API",
@@ -189,8 +190,9 @@ ROUTES: tuple[Route, ...] = (
     Route("llm-local-sly", "gateway", "sly", "gateway", "Sly-Radiance への転送", ("loopback",), _o("models_mgmt/sly_radiance.py"), "llm"),
     Route("llm-local-ollama", "gateway", "ollama", "gateway", "Ollama への転送", ("loopback",), _o("models_mgmt/ollama.py"), "llm"),
     Route("llm-cloud", "gateway", "openrouter", "gateway", "外部モデル（cloud:）へ転送。月の上限・データの扱い（zdr・deny）を要求ごとに付ける",
-          ("confidential", "approval", "audit", "ssrf_guard", "no_secrets"), _o("models_mgmt/gateway.py", "models_mgmt/cloud.py"), "llm",
-          "秘密の印は呼び出し元の許可より先に 403。送り先は固定 URL（custom だけ HTTPS の利用者指定）。キーは暗号化して保存"),
+          ("confidential", "content_fingerprint", "approval", "audit", "ssrf_guard", "no_secrets"),
+          _o("models_mgmt/gateway.py", "models_mgmt/cloud.py", "models_mgmt/content_guard.py"), "llm",
+          "秘密の印は呼び出し元の許可より先に 403。印が無くても、本文が守るデータ（非公開の特許文書・規格・local_only 文書・案件）の写しなら 403（content_guard）。送り先は固定 URL（custom だけ HTTPS の利用者指定）。キーは暗号化して保存"),
     # ------------------------------------------------------------ assistant
     Route("asst-opencode-serve", "assistant", "opencode", "api",
           "AI アシスタントの OpenCode 会話（opencode serve の API。本文・道具の実行・許可の問い合わせ・中断）と、会話のモデルのセッションへの指定",
