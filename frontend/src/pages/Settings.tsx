@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useState } from "react";
+import { Fragment, lazy, Suspense, useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useMeta } from "../api/hooks";
 import { clearDebugFlags, liveOff, marqueeCss, marqueeDebug } from "../lib/debugFlags";
@@ -30,11 +30,14 @@ import { UpdateHistoryList } from "../features/settings/UpdateHistory";
 import { OPENCODE_SETUP_KEYS, OpenCodeFeatureSetup, setupPending, useOpenCodeWorkflow } from "../features/opencode/FeatureSetup";
 import { addonLabel, useInstalledAddons, type AddonActivity, type InstalledAddon } from "../api/addons";
 import { AddonStatusChip, addonStateMessage } from "../features/addons/AddonStatus";
-import { IconBell, IconChevronRight, IconChip, IconKey, IconMenu, IconNews, IconPalette, IconPlugin, IconSearch, IconShield, IconUser, IconUsers } from "../components/icons";
+import { IconBell, IconChevronRight, IconChip, IconKey, IconNews, IconPalette, IconPlugin, IconSearch, IconShield, IconUser, IconUsers } from "../components/icons";
 import { KeysSettings } from "../features/settings/KeysSettings";
 import { MemorySettings } from "../features/settings/MemorySettings";
 import { DevWorkspaceSettings } from "../features/settings/DevWorkspaceSettings";
 import { RemoteDesktopSettings } from "../features/settings/RemoteDesktopSettings";
+import { AssistantPolicySettings } from "../features/settings/AssistantPolicySettings";
+import { ExpertHint, ExpertSwitch, useExpert } from "../components/ExpertSwitch";
+import { ChoiceButtons, ExpertBadge, RelatedLinks, SettingRow, SettingRows, SettingsCard, SwitchRow, settingsCardClass, settingsSelectClass, switchClass } from "../features/settings/primitives";
 
 const AccessManagement = lazy(() => import("../features/auth/AccessManagement"));
 
@@ -81,11 +84,13 @@ export default function SettingsPage() {
   return <SettingsLayout />;
 }
 
-type SectionId = "account" | "users" | "appearance" | "experience" | "news" | "notifications" | "features" | "keys" | "memory" | "dev" | "gpu" | "hardware" | "system";
+type SectionId = "account" | "appearance" | "news" | "memory" | "keys" | "dev" | "notifications" | "gpu" | "features" | "users" | "system";
+type GroupId = "personal" | "ai" | "system";
 type Can = (permission: string) => boolean;
 
 interface SettingsSectionDef {
   id: SectionId;
+  group: GroupId;
   label: string;
   summary: string;
   icon: (p: SVGProps<SVGSVGElement>) => ReactNode;
@@ -94,53 +99,60 @@ interface SettingsSectionDef {
   allowed: (can: Can) => boolean;
 }
 
-/** 設定のカテゴリ。順番は「よく触る順」。ここに無い設定はカテゴリ内の「詳細」に入れる。 */
+/** カテゴリのまとまり（2026-11-29）。13 個が 1 列に並んでいたのを、誰の・何の設定かで 3 つに分けた。 */
+const SETTINGS_GROUPS: { id: GroupId; label: string }[] = [
+  { id: "personal", label: "自分と端末" },
+  { id: "ai", label: "AI" },
+  { id: "system", label: "この PC の管理" },
+];
+
+/** 前のカテゴリの URL。まとめた先を開き、その中の該当する所を見せる（古いリンク・ブックマークを切らない）。
+ *  操作性 → 表示と操作、温度管理 → GPU とファン（ファンと温度の面）。 */
+const SECTION_ALIASES: Record<string, SectionId> = { experience: "appearance", hardware: "gpu", assistant: "memory" };
+
+/** 設定のカテゴリ。まとまりの中は「よく触る順」。細かい設定は各カテゴリの中でエキスパートに入れる。 */
 const SETTINGS_SECTIONS: SettingsSectionDef[] = [
-  { id: "account", label: "アカウント", summary: "パスワード・二要素認証・パスキー・ログイン中の端末",
+  { id: "account", group: "personal", label: "アカウント", summary: "パスワード・二要素認証・パスキー・ログイン中の端末",
     icon: IconUser, keywords: ["パスワード", "二要素", "TOTP", "パスキー", "顔認証", "指紋", "セッション", "ログアウト", "端末"],
     allowed: () => true },
-  { id: "appearance", label: "表示", summary: "テーマ・アクセントカラー・Home のグラフの履歴・メニューの項目",
-    icon: IconPalette, keywords: ["履歴", "グラフ", "Home", "ホーム", "分", "テーマ", "ダーク", "ライト", "アクセント", "色", "OLED", "下部メニュー", "ナビゲーション", "モバイル", "メニュー", "表示", "非表示", "隠す"],
+  { id: "appearance", group: "personal", label: "表示と操作", summary: "テーマ・色・画面の動き・フリックなどの操作・メニューに出す項目",
+    icon: IconPalette, keywords: ["履歴", "グラフ", "Home", "ホーム", "分", "テーマ", "ダーク", "ライト", "アクセント", "色", "OLED", "動き", "アニメーション", "ナビゲーション", "モバイル", "メニュー", "表示", "非表示", "隠す",
+      "操作性", "フリック", "スワイプ", "ジェスチャー", "画面を消さない", "スリープ", "消灯", "読み上げ", "先頭", "スクロール", "便利", "よく使う機能", "切り分け"],
     allowed: () => true },
-  { id: "news", label: "ニュース", summary: "チャンネル（検索テーマ）・ソース・表示のデザイン・好み・アーカイブ",
+  { id: "news", group: "personal", label: "ニュース", summary: "チャンネル（検索テーマ）・ソース・表示のデザイン・好み・アーカイブ",
     icon: IconNews, keywords: ["ニュース", "チャンネル", "検索テーマ", "RSS", "ソース", "放送局", "紙面", "コンパクト", "テロップ", "ON AIR", "ミュート", "おすすめ", "アーカイブ", "書き出し", "Google ニュース"],
     allowed: () => true },
-  { id: "experience", label: "操作性", summary: "フリックでメニュー・画面を消さない・題名で先頭へ",
-    icon: IconMenu, keywords: ["フリック", "スワイプ", "メニュー", "ジェスチャー", "画面", "スリープ", "消灯", "読み上げ", "先頭", "スクロール", "便利"],
-    allowed: () => true },
-  { id: "features", label: "機能と拡張", summary: "オプション機能の導入・更新、リモートデスクトップの有効・無効、拡張機能、推奨スキル",
-    icon: IconPlugin, keywords: ["オプション機能", "アドオン", "拡張機能", "導入", "アンインストール", "OpenCode", "Maya", "Strata", "llama.cpp", "MediaForge", "SonicForge", "スキル", "manifest", "リモートデスクトップ", "RDP", "xrdp", "リモート"],
-    allowed: (can) => can("settings.manage") },
-  { id: "keys", label: "API キー", summary: "クラウドの AI（OpenRouter など）と特許の公開データ（EPO・USPTO・特許庁）のキー",
+  { id: "memory", group: "ai", label: "AI アシスタント", summary: "アシスタントの名前・会話の自動圧縮・会話をまたぐ記憶",
+    icon: IconShield, keywords: ["AI の記憶", "記憶", "メモリ", "覚えて", "覚える", "忘れる", "守られた", "秘密", "外部の AI", "プライバシー", "アシスタント", "名前", "表示名", "圧縮", "コンテキスト", "Deep Research", "レポート", "根拠"],
+    allowed: (can) => can("workflows.run") },
+  { id: "keys", group: "ai", label: "API キー", summary: "クラウドの AI（OpenRouter など）と特許の公開データ（EPO・USPTO・特許庁）のキー",
     icon: IconKey, keywords: ["キー", "API", "鍵", "OpenRouter", "OpenAI", "Anthropic", "Gemini", "EPO", "USPTO", "特許庁", "JPO", "トークン", "パスワード"],
     allowed: (can) => can("settings.manage") },
-  { id: "memory", label: "AI の記憶", summary: "会話をまたぐ記憶の使い方・作り方と、覚えていることの一覧",
-    icon: IconShield, keywords: ["記憶", "メモリ", "覚えて", "覚える", "忘れる", "守られた", "秘密", "外部の AI", "OpenCode", "プライバシー"],
-    allowed: (can) => can("workflows.run") },
-  { id: "dev", label: "開発（作業場）", summary: "既定のモデルと役割・隔離・自動レビュー・権限モード・ディスクの下限・関門・取り込み先",
+  { id: "dev", group: "ai", label: "開発（作業場）", summary: "既定のモデルと役割・隔離・自動レビュー・権限モード・ディスクの下限・関門・取り込み先",
     icon: IconChip, keywords: ["開発", "作業場", "開発対象", "役割", "モデル", "隔離", "箱", "自動レビュー", "権限", "ディスク", "下限", "自動保存", "関門", "取り込み", "PR", "OpenCode", "dev-check"],
     allowed: (can) => can("settings.manage") || can("workflows.run") },
-  { id: "gpu", label: "GPU 設定", summary: "発熱を抑えるクロック・電圧と、電力・静音",
-    icon: IconChip, keywords: ["GPU", "クロック", "周波数", "電圧", "アンダーボルト", "電力", "静音", "VRAM", "R9700", "ホットスポット"],
-    allowed: (can) => can("settings.manage") || can("workflows.edit") },
-  { id: "hardware", label: "温度管理", summary: "GPUのファン制御と温度",
-    icon: IconChip, keywords: ["ファン", "温度", "GPU", "R9700", "回転数", "PID", "カーブ"],
-    allowed: (can) => can("settings.manage") },
-  { id: "notifications", label: "通知", summary: "通知チャンネルとアラートルール",
+  { id: "notifications", group: "system", label: "通知", summary: "通知チャンネルとアラートルール",
     icon: IconBell, keywords: ["通知", "アラート", "Discord", "Slack", "メール", "Webhook", "CPU"],
     allowed: (can) => can("system.view") },
-  { id: "users", label: "ユーザーと権限", summary: "ユーザーの追加・ロール・権限",
+  { id: "gpu", group: "system", label: "GPU とファン", summary: "発熱を抑えるクロック・電圧、電力・静音、ファンの制御と温度",
+    icon: IconChip, keywords: ["GPU 設定", "GPU", "クロック", "周波数", "電圧", "アンダーボルト", "電力", "静音", "VRAM", "R9700", "ホットスポット", "温度管理", "ファン", "温度", "回転数", "PID", "カーブ", "CPU ファン"],
+    allowed: (can) => can("settings.manage") || can("workflows.edit") },
+  { id: "features", group: "system", label: "機能と拡張", summary: "オプション機能の導入・更新、リモートデスクトップの有効・無効、拡張機能、推奨スキル",
+    icon: IconPlugin, keywords: ["オプション機能", "アドオン", "拡張機能", "導入", "アンインストール", "OpenCode", "Maya", "Strata", "llama.cpp", "MediaForge", "SonicForge", "スキル", "リモートデスクトップ", "RDP", "リモート", "自動更新"],
+    allowed: (can) => can("settings.manage") },
+  { id: "users", group: "system", label: "ユーザーと権限", summary: "ユーザーの追加・ロール・権限",
     icon: IconUsers, keywords: ["ユーザー", "ロール", "権限", "管理者", "アカウント追加"],
     allowed: (can) => can("users.manage") },
-  { id: "system", label: "更新とバックアップ", summary: "本体の更新・バックアップ・監査ログ",
+  { id: "system", group: "system", label: "更新とバックアップ", summary: "本体の更新・バックアップ・監査ログ",
     icon: IconShield, keywords: ["更新", "アップデート", "リリース", "バックアップ", "復元", "監査ログ", "ログ"],
     allowed: (can) => can("settings.manage") || can("audit.view") },
 ];
 
 /** Settings that live on other screens, so a search here still reaches them. */
 const OTHER_SCREEN_ITEMS: { label: string; screen: string; to: string; keywords: string[] }[] = [
-  { label: "コンテキスト長・思考・量子化", screen: "AI モデル（個別設定）", to: "/models", keywords: ["コンテキスト", "CTX", "思考", "reasoning", "量子化", "KV", "VISION", "投機デコード", "Maya", "Strata", "llama"] },
-  { label: "アイドル時に自動アンロード・既定のランタイム", screen: "AI モデル（共通設定）", to: "/models", keywords: ["アイドル", "自動アンロード", "自動停止", "ランタイム", "排他", "Deep Research", "アシスタント表示名"] },
+  { label: "コンテキスト長・思考・量子化", screen: "Models（モデルごとの設定）", to: "/models", keywords: ["コンテキスト", "CTX", "思考", "reasoning", "量子化", "KV", "VISION", "投機デコード", "Maya", "Strata", "llama"] },
+  { label: "既定のランタイム・自動アンロード・GPU の譲り方", screen: "Models（LLM 共通設定）", to: "/models", keywords: ["アイドル", "自動アンロード", "自動停止", "ランタイム", "排他", "VRAM マージン", "載せ替え", "保存場所", "譲り方", "MediaForge", "SonicForge"] },
+  { label: "クラウドの AI を使う・外部への送信", screen: "Models（Frontier）", to: "/models?tab=frontier", keywords: ["フロンティア", "Frontier", "クラウド", "外部", "送信", "OpenRouter", "残高", "上限"] },
   { label: "既定のモデル・役割とモデル・開発ワークフロー", screen: "OpenCode 設定", to: "@opencode", keywords: ["役割", "モデル", "開発担当", "Superpowers", "Adversarial", "レビュー", "Auto Advisor", "相談", "OpenCode", "ワークフロー"] },
 ];
 
@@ -152,7 +164,7 @@ function matches(def: SettingsSectionDef, query: string) {
   return { hit: !!word, word };
 }
 
-/** 設定のカテゴリ一覧（PC は左、モバイルは最初の画面）と選んだカテゴリの中身。
+/** 設定のカテゴリ一覧（PC は左、モバイルは横に流れる札）と選んだカテゴリの中身。
  * カテゴリごとに URL（/settings/:section）を持ち、他の画面から直接リンクできる。 */
 function SettingsLayout() {
   const can = useAuth((s) => s.can);
@@ -161,8 +173,9 @@ function SettingsLayout() {
   const navigate = useNavigate();
   const [query, setQuery] = useState("");
   const visible = SETTINGS_SECTIONS.filter((def) => def.allowed(can));
-  // 旧リンク（/settings?extension=...）は拡張機能のカテゴリへ。
-  const requested = searchParams.get("extension") ? "features" : section;
+  // 旧リンク（/settings?extension=...）は拡張機能のカテゴリへ。まとめたカテゴリの旧 URL は、まとめた先へ。
+  const raw = searchParams.get("extension") ? "features" : section;
+  const requested = raw ? (SECTION_ALIASES[raw] ?? raw) : raw;
   const current = visible.find((def) => def.id === requested) ?? null;
   const shown = current ?? visible[0];
   const results = visible.map((def) => ({ def, ...matches(def, query) })).filter((r) => r.hit);
@@ -172,6 +185,18 @@ function SettingsLayout() {
   const q = query.trim().toLowerCase();
   const elsewhere = !q ? [] : OTHER_SCREEN_ITEMS.map((item) => item.to === "@opencode" ? { ...item, to: opencodePath ?? "" } : item).filter((item) => item.to !== "" && (
     item.label.toLowerCase().includes(q) || item.keywords.some((k) => k.toLowerCase().includes(q))));
+  // 携帯の札の並びは横に長い。開いているカテゴリの札が画面の外にあるときは、札の列だけを横へ送って見せる
+  // （ページは動かさない）。直接リンクで後ろの方のカテゴリを開いても、どこにいるかが分かる。
+  const listRef = useRef<HTMLUListElement>(null);
+  useEffect(() => {
+    const list = listRef.current;
+    const active = list?.querySelector<HTMLElement>("[aria-current='page']");
+    if (!list || !active || list.scrollWidth <= list.clientWidth) return;
+    const left = active.offsetLeft - list.offsetLeft;
+    if (left < list.scrollLeft || left + active.offsetWidth > list.scrollLeft + list.clientWidth) {
+      list.scrollLeft = Math.max(0, left - 16);
+    }
+  }, [shown?.id]);
 
   return (
     <div className="mx-auto max-w-5xl p-4 md:p-6">
@@ -187,23 +212,40 @@ function SettingsLayout() {
               onKeyDown={(e) => { if (e.key === "Enter" && results[0]) navigate(`/settings/${results[0].def.id}`); }}
               className="min-h-11 w-full rounded-xl border border-zinc-200 bg-white pl-9 pr-3 text-sm dark:border-zinc-700 dark:bg-zinc-900" />
           </label>
-          <ul data-settings-categories className="-mx-4 flex gap-1.5 overflow-x-auto overscroll-x-contain px-4 pb-1 [scrollbar-width:none] md:sticky md:top-4 md:mx-0 md:block md:space-y-1 md:overflow-visible md:px-0 md:pb-0">
-            {results.map(({ def, word }) => {
+          <ul ref={listRef} data-settings-categories className="-mx-4 flex gap-1.5 overflow-x-auto overscroll-x-contain px-4 pb-1 [scrollbar-width:none] md:sticky md:top-4 md:mx-0 md:block md:space-y-0.5 md:overflow-visible md:px-0 md:pb-0">
+            {results.map(({ def, word }, index) => {
               const Icon = def.icon;
               const active = def.id === shown?.id;
-              return <li key={def.id} className="shrink-0">
-                <Link to={`/settings/${def.id}`} aria-current={active ? "page" : undefined} title={def.summary}
-                  className={`flex min-h-11 items-center gap-2 rounded-full border px-3.5 text-sm transition-colors md:min-h-12 md:gap-3 md:rounded-xl md:border-0 md:px-3 md:py-2 ${active
-                    ? "border-accent-500/50 bg-accent-50 text-accent-700 dark:border-accent-500/40 dark:bg-accent-600/15 dark:text-accent-300"
-                    : "border-zinc-200 bg-white hover:bg-zinc-100 dark:border-zinc-700 dark:bg-zinc-900 dark:hover:bg-zinc-800/70 md:bg-transparent md:dark:bg-transparent"}`}>
-                  <span className="hidden h-8 w-8 shrink-0 place-items-center rounded-lg bg-zinc-100 text-base text-zinc-600 dark:bg-zinc-800 dark:text-zinc-300 md:grid"><Icon /></span>
-                  <span className="min-w-0 flex-1">
-                    <span className="block whitespace-nowrap font-medium">{def.label}</span>
-                    {word && <span className="hidden text-xs text-zinc-500 md:block">一致: {word}</span>}
-                  </span>
-                </Link>
-              </li>;
+              const group = SETTINGS_GROUPS.find((g) => g.id === def.group)!;
+              const firstOfGroup = index === 0 || results[index - 1].def.group !== def.group;
+              return <Fragment key={def.id}>
+                {/* まとまりの名前。PC は小さな見出し、携帯は札の間の細い区切り（名前は読み上げにだけ渡す）。 */}
+                {firstOfGroup && (
+                  <li role="presentation" data-settings-group={group.id}
+                    className={`shrink-0 ${index === 0 ? "hidden md:block" : "my-2 w-px self-stretch bg-zinc-200 dark:bg-zinc-700 md:my-0 md:mt-4 md:w-auto md:bg-transparent md:dark:bg-transparent"}`}>
+                    <span className="sr-only md:not-sr-only md:block md:px-3 md:pb-1 md:text-xs md:font-medium md:text-zinc-500 md:dark:text-zinc-400">{group.label}</span>
+                  </li>
+                )}
+                <li className="shrink-0">
+                  <Link to={`/settings/${def.id}`} aria-current={active ? "page" : undefined} title={def.summary}
+                    className={`flex min-h-11 items-center gap-2 rounded-full border px-3.5 text-sm transition-colors md:gap-3 md:rounded-xl md:border-0 md:px-3 md:py-1.5 ${active
+                      ? "border-accent-500/50 bg-accent-50 text-accent-700 dark:border-accent-500/40 dark:bg-accent-600/15 dark:text-accent-300"
+                      : "border-zinc-200 bg-white hover:bg-zinc-100 dark:border-zinc-700 dark:bg-zinc-900 dark:hover:bg-zinc-800/70 md:bg-transparent md:dark:bg-transparent"}`}>
+                    <span className={`hidden h-7 w-7 shrink-0 place-items-center rounded-lg text-base md:grid ${active
+                      ? "bg-accent-600 text-white" : "bg-zinc-100 text-zinc-600 dark:bg-zinc-800 dark:text-zinc-300"}`}><Icon /></span>
+                    <span className="min-w-0 flex-1">
+                      <span className="block whitespace-nowrap font-medium">{def.label}</span>
+                      {word && <span className="hidden text-xs text-zinc-500 md:block">一致: {word}</span>}
+                    </span>
+                  </Link>
+                </li>
+              </Fragment>;
             })}
+            {elsewhere.length > 0 && (
+              <li role="presentation" className="my-2 w-px shrink-0 self-stretch bg-zinc-200 dark:bg-zinc-700 md:my-0 md:mt-4 md:w-auto md:bg-transparent md:dark:bg-transparent">
+                <span className="sr-only md:not-sr-only md:block md:px-3 md:pb-1 md:text-xs md:font-medium md:text-zinc-500 md:dark:text-zinc-400">ほかの画面にある設定</span>
+              </li>
+            )}
             {elsewhere.map((item) => (
               <li key={item.label} className="shrink-0">
                 <Link to={item.to} title={item.screen} className="flex min-h-11 items-center gap-2 rounded-full border border-zinc-200 bg-white px-3.5 text-sm hover:bg-zinc-100 dark:border-zinc-700 dark:bg-zinc-900 dark:hover:bg-zinc-800/70 md:min-h-12 md:gap-3 md:rounded-xl md:border-0 md:bg-transparent md:px-3 md:py-2 md:dark:bg-transparent">
@@ -219,10 +261,14 @@ function SettingsLayout() {
         <main className="min-w-0">
           {shown && <>
             <header className="mb-4 md:pt-1">
-              <h2 className="text-xl font-semibold tracking-tight">{shown.label}</h2>
-              <p className="mt-1 text-xs text-zinc-500">{shown.summary}</p>
+              <div className="flex items-center justify-between gap-3">
+                <h2 className="min-w-0 text-lg font-semibold tracking-tight md:text-xl">{shown.label}</h2>
+                {/* 細かい設定・履歴・数値はこの切り替えの中（利用者ごとに覚える。Models・Nexarch と同じ値）。 */}
+                <ExpertSwitch />
+              </div>
+              <p className="text-xs leading-relaxed text-zinc-500 dark:text-zinc-400">{shown.summary}</p>
             </header>
-            <div className="space-y-6"><SettingsSectionBody id={shown.id} /></div>
+            <div className="space-y-6"><SettingsSectionBody id={shown.id} from={raw ?? ""} /></div>
           </>}
         </main>
       </div>
@@ -230,38 +276,82 @@ function SettingsLayout() {
   );
 }
 
-function SettingsSectionBody({ id }: { id: SectionId }) {
+function SettingsSectionBody({ id, from }: { id: SectionId; from: string }) {
   const can = useAuth((s) => s.can);
+  const expert = useExpert();
   switch (id) {
     case "account": return <><AccountSection /><SessionsSection /></>;
-    case "appearance": return <><AppearanceSection /><HomeHistorySettings /><DebugFlagsSettings /><CpuFanSettings /><MobileNavigationSettings /><NavigationVisibilitySettings /></>;
+    case "appearance": return <AppearanceAndOperation focusOperation={from === "experience"} />;
     case "news": return <NewsSettings />;
-    case "experience": return <ExperienceSettings />;
     case "features": return <FeaturesSection />;
     case "keys": return <KeysSettings />;
-    case "memory": return <MemorySettings />;
+    case "memory": return <>
+      <AssistantPolicySettings />
+      <div className="space-y-4" data-memory-section>
+        <div>
+          <h3 className="text-base font-semibold tracking-tight">AI の記憶</h3>
+          <p className="mt-1 text-xs leading-relaxed text-zinc-500 dark:text-zinc-400">会話をまたいで覚えておくことの使い方と、覚えていることの一覧です。</p>
+        </div>
+        <MemorySettings />
+      </div>
+      <RelatedLinks items={[
+        { label: "使うモデル・コンテキストの長さ・思考の深さ", where: "Models", to: "/models" },
+        { label: "クラウドの AI に送ってよいか", where: "Models › Frontier", to: "/models?tab=frontier" },
+      ]} />
+    </>;
     case "dev": return <DevWorkspaceSettings />;
-    case "gpu": return <GpuSettings />;
-    case "hardware": return <FanControlSettings />;
+    case "gpu": return <GpuAndFanSection tab={from === "hardware" ? "fan" : "gpu"} />;
     case "notifications": return <AlertsSettings />;
     case "users": return <Suspense fallback={<Skeleton className="h-40 rounded-2xl" />}><AccessManagement /></Suspense>;
     case "system": return <>
       {can("settings.manage") && <ControlDeckUpdateSection />}
       {can("settings.manage") && <BackupSection />}
-      {can("audit.view") && <AuditSection />}
+      {can("audit.view") && expert && <AuditSection />}
+      {can("audit.view") && <ExpertHint items={["監査ログ（だれが・いつ・何をしたか）"]} />}
+      <RelatedLinks items={[
+        ...(can("settings.manage") ? [{ label: "オプション機能の自動更新", where: "機能と拡張", to: "/settings/features" }] : []),
+      ]} />
     </>;
   }
 }
 
-const card = "rounded-2xl border border-zinc-200 bg-white p-4 dark:border-zinc-800 dark:bg-zinc-900 md:p-5";
+/** GPU の設定（性能と電力）とファン（温度）は同じ機械の話なので 1 つのカテゴリにまとめ、面で切り替える（2026-11-29）。
+ *  面は URL に持つ（/settings/gpu・/settings/hardware）。前の「GPU 設定」「温度管理」のリンクはそのまま開く。 */
+function GpuAndFanSection({ tab }: { tab: "gpu" | "fan" }) {
+  const can = useAuth((s) => s.can);
+  const canGpu = can("settings.manage") || can("workflows.edit");
+  const canFan = can("settings.manage");
+  const active = tab === "fan" && canFan ? "fan" : canGpu ? "gpu" : "fan";
+  const tabs = [...(canGpu ? [["gpu", "性能と電力", "/settings/gpu"]] as const : []), ...(canFan ? [["fan", "ファンと温度", "/settings/hardware"]] as const : [])];
+  return <>
+    {tabs.length > 1 && (
+      <nav aria-label="GPU とファン" className="flex gap-1 rounded-xl bg-zinc-100 p-1 dark:bg-zinc-800">
+        {tabs.map(([id, label, to]) => (
+          <Link key={id} to={to} aria-current={active === id ? "page" : undefined}
+            className={`grid min-h-11 flex-1 place-items-center rounded-lg px-2 text-sm font-medium ${active === id
+              ? "bg-white shadow-sm dark:bg-zinc-900" : "text-zinc-500 hover:text-zinc-700 dark:hover:text-zinc-300"}`}>
+            {label}
+          </Link>
+        ))}
+      </nav>
+    )}
+    {active === "gpu" ? <GpuSettings /> : <>
+      <FanControlSettings />
+      {/* Home に出す CPU ファンの選択。前は「表示」にあったが、ファンの話なのでここへ移した（表示からは案内だけ）。 */}
+      <CpuFanSettings />
+    </>}
+  </>;
+}
+
+const card = settingsCardClass;
 
 function AccountSection() {
   const user = useAuth((s) => s.user);
   return (
     <section className={card}>
       <dl className="flex flex-wrap gap-x-8 gap-y-1 text-sm">
-        <div className="flex gap-3"><dt className="text-zinc-400">ユーザー名</dt><dd>{user?.username}</dd></div>
-        <div className="flex gap-3"><dt className="text-zinc-400">ロール</dt><dd>{user?.role}</dd></div>
+        <div className="flex gap-3"><dt className="text-zinc-500 dark:text-zinc-400">ユーザー名</dt><dd className="font-medium">{user?.username}</dd></div>
+        <div className="flex gap-3"><dt className="text-zinc-500 dark:text-zinc-400">ロール</dt><dd className="font-medium">{user?.role}</dd></div>
       </dl>
       <div className="mt-4 border-t border-zinc-100 pt-4 dark:border-zinc-800"><TotpSettings /></div>
       <div className="mt-4 border-t border-zinc-100 pt-4 dark:border-zinc-800"><PasswordSettings /></div>
@@ -270,33 +360,52 @@ function AccountSection() {
   );
 }
 
-/** Home のグラフの履歴の長さ。Home 側には選択の行を置かない（利用者の依頼 2026-11-23）。 */
+/** 表示と操作。見た目 → 操作 → Home → メニュー、の順（よく触る順）。前の「操作性」のカテゴリはここへまとめた。 */
+function AppearanceAndOperation({ focusOperation }: { focusOperation: boolean }) {
+  const expert = useExpert();
+  const can = useAuth((s) => s.can);
+  const operationRef = useRef<HTMLDivElement>(null);
+  // 前の「操作性」のリンクで来たときは、操作の枠までスクロールして見せる。
+  useEffect(() => { if (focusOperation) operationRef.current?.scrollIntoView({ block: "start" }); }, [focusOperation]);
+  const flagsOn = marqueeCss() || marqueeDebug() || liveOff();
+  return <>
+    <AppearanceSection />
+    <div ref={operationRef} className="scroll-mt-4"><ExperienceSettings /></div>
+    <HomeHistorySettings />
+    <MobileNavigationSettings />
+    <NavigationVisibilitySettings />
+    {/* 切り分け用の目印は開発の道具。付いているとき（挙動が普段と違う＝要対応）は、エキスパートでなくても出す。 */}
+    {(expert || flagsOn) && <DebugFlagsSettings />}
+    <ExpertHint items={flagsOn ? [] : ["切り分け用の目印"]} />
+    <RelatedLinks items={[
+      { label: "ニュースの見た目（デザイン・文字の大きさ・テロップ）", where: "ニュース", to: "/settings/news" },
+      ...(can("settings.manage") ? [{ label: "Home に出す CPU ファン", where: "GPU とファン › ファンと温度", to: "/settings/hardware" }] : []),
+    ]} />
+  </>;
+}
+
 /** 実機でテロップのカクつきを切り分ける目印（URL の ?marquee=css / ?live=off）。付いていれば見せて、ここから解除できる。 */
 function DebugFlagsSettings() {
   const [, bump] = useState(0);
   const on = [marqueeCss() && "テロップを CSS の @keyframes で動かす（?marquee=css）", marqueeDebug() && "テロップの下に動きの計測を出す（?marquee=debug）", liveOff() && "ホームの取り直しとメトリクスの描き直しを止める（?live=off）"].filter(Boolean) as string[];
   return (
-    <section className={card} data-testid="debug-flags">
-      <h3 className="mb-1 text-sm font-semibold">切り分け用の目印</h3>
-      <p className="mb-2 text-xs text-zinc-400">
-        {on.length ? "いま付いています: " + on.join(" / ") : "付いていません。URL の末尾に ?marquee=css（テロップを CSS で動かす）や ?live=off（ホームの定期の更新を止める）を付けて開くと、この端末に覚えます。"}
-      </p>
+    <SettingsCard testId="debug-flags" title="切り分け用の目印" badge={on.length ? undefined : <ExpertBadge />}
+      description={on.length ? "いま付いています: " + on.join(" / ") : "付いていません。URL の末尾に ?marquee=css（テロップを CSS で動かす）や ?live=off（ホームの定期の更新を止める）を付けて開くと、この端末に覚えます。"}>
       {on.length > 0 && (
         <button type="button" className="min-h-11 rounded-xl border border-zinc-300 px-4 text-sm dark:border-zinc-700"
           onClick={() => { clearDebugFlags(); bump((n) => n + 1); }}>解除する（再読み込みで元に戻る）</button>
       )}
-    </section>
+    </SettingsCard>
   );
 }
 
+/** Home のグラフの履歴の長さ。Home 側には選択の行を置かない（利用者の依頼 2026-11-23）。 */
 function HomeHistorySettings() {
   const [minutes, setMinutes] = useState(readHistoryMinutes);
   const preset = HISTORY_RANGES.some(([m]) => m === minutes) ? String(minutes) : "custom";
   const [custom, setCustom] = useState(String(minutes));
   return (
-    <section className={card}>
-      <h3 className="mb-1 text-sm font-semibold">Home のグラフの履歴</h3>
-      <p className="mb-3 text-xs text-zinc-400">CPU・RAM・GPU・VRAM のグラフに出す期間です（このブラウザに保存します）。長くするほど読み込みに時間がかかります。</p>
+    <SettingsCard title="Home のグラフの履歴" description="CPU・RAM・GPU・VRAM のグラフに出す期間です（この端末に保存します）。長くするほど読み込みに時間がかかります。">
       <div className="flex flex-wrap items-center gap-2">
         <label htmlFor="home-history" className="sr-only">履歴の期間</label>
         <select id="home-history" value={preset}
@@ -304,7 +413,7 @@ function HomeHistorySettings() {
             if (e.target.value === "custom") { setCustom(String(minutes)); return; }
             setMinutes(writeHistoryMinutes(Number(e.target.value)));
           }}
-          className="min-h-11 rounded-xl border border-zinc-300 bg-white px-3 text-sm dark:border-zinc-700 dark:bg-zinc-900">
+          className={settingsSelectClass}>
           {HISTORY_RANGES.map(([m, label]) => <option key={m} value={m}>{label}</option>)}
           <option value="custom">任意（分）</option>
         </select>
@@ -319,7 +428,7 @@ function HomeHistorySettings() {
           </form>
         )}
       </div>
-    </section>
+    </SettingsCard>
   );
 }
 
@@ -331,42 +440,33 @@ function AppearanceSection() {
   const oled = useTheme((s) => s.oled);
   const setOled = useTheme((s) => s.setOled);
   return (
-    <section className={card}>
-      <h3 className="mb-2 text-sm font-semibold">テーマ</h3>
-      <div className="flex gap-2">
-        {(["system", "light", "dark"] as Theme[]).map((t) => (
-          <button key={t} onClick={() => setTheme(t)} aria-pressed={theme === t}
-            className={`min-h-11 rounded-xl px-4 text-sm font-medium ${theme === t
-              ? "bg-accent-600 text-white"
-              : "bg-zinc-100 text-zinc-600 hover:bg-zinc-200 dark:bg-zinc-800 dark:text-zinc-300"}`}>
-            {t === "system" ? "システム" : t === "light" ? "ライト" : "ダーク"}
-          </button>
-        ))}
-      </div>
-      <h3 className="mb-2 mt-5 text-sm font-semibold">アクセントカラー</h3>
-      <div className="flex flex-wrap gap-3">
-        {ACCENTS.map((a) => (
-          <button key={a.id} onClick={() => setAccent(a.id)} aria-label={a.label} aria-pressed={accent === a.id} title={a.label}
-            className={`grid h-11 w-11 place-items-center rounded-full transition-transform hover:scale-105 ${accent === a.id
-              ? "ring-2 ring-offset-2 ring-zinc-400 dark:ring-zinc-500 dark:ring-offset-zinc-900" : ""}`}
-            style={{ backgroundColor: a.color }}>
-            {accent === a.id && (
-              <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="#fff" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
-                <path d="m5 12 5 5L20 7" />
-              </svg>
-            )}
-          </button>
-        ))}
-      </div>
-      <label className="mt-5 flex items-center justify-between rounded-xl border border-zinc-200 px-4 py-3 dark:border-zinc-700">
-        <span>
-          <span className="block text-sm">OLED 完全黒</span>
-          <span className="block text-xs text-zinc-400">ダークモード時に背景を純黒にします（有機 EL の省電力向け）</span>
-        </span>
-        <input type="checkbox" checked={oled} onChange={(e) => setOled(e.target.checked)} className="h-5 w-5 accent-current" />
-      </label>
-      <MotionSetting />
-    </section>
+    <SettingsCard title="見た目" description="この端末に保存します（携帯と PC で別々に選べます）。">
+      <SettingRows>
+        <SettingRow label="テーマ">
+          <ChoiceButtons<Theme> ariaLabel="テーマ" value={theme} onChange={setTheme}
+            options={[["system", "システム"], ["light", "ライト"], ["dark", "ダーク"]]} />
+        </SettingRow>
+        <SettingRow label="アクセントカラー">
+          <div className="flex flex-wrap gap-1" role="group" aria-label="アクセントカラー">
+            {ACCENTS.map((a) => (
+              <button key={a.id} type="button" onClick={() => setAccent(a.id)} aria-label={a.label} aria-pressed={accent === a.id} title={a.label}
+                className="grid h-11 w-11 place-items-center rounded-full">
+                <span className={`grid h-8 w-8 place-items-center rounded-full transition-transform hover:scale-105 ${accent === a.id
+                  ? "ring-2 ring-zinc-400 ring-offset-2 dark:ring-zinc-500 dark:ring-offset-zinc-900" : ""}`} style={{ backgroundColor: a.color }}>
+                  {accent === a.id && (
+                    <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="#fff" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+                      <path d="m5 12 5 5L20 7" />
+                    </svg>
+                  )}
+                </span>
+              </button>
+            ))}
+          </div>
+        </SettingRow>
+        <SwitchRow label="OLED 完全黒" hint="ダークのとき、背景を真っ黒にします（有機 EL の省電力向け）" checked={oled} onChange={setOled} />
+        <MotionSetting />
+      </SettingRows>
+    </SettingsCard>
   );
 }
 
@@ -374,28 +474,20 @@ function AppearanceSection() {
  *  iPhone の「視差効果を減らす」が入っていると控えめになる。その状態を見せ、ここで「いつも動かす」も選べる。 */
 function MotionSetting() {
   const { choice, system, reduced } = useMotionSetting();
-  const options: [MotionChoice, string][] = [["system", "端末に合わせる"], ["full", "いつも動かす"], ["calm", "控えめ"]];
   return (
-    <div data-testid="motion-setting" data-motion-effective={reduced ? "reduce" : "full"} className="mt-5">
-      <h3 className="mb-2 text-sm font-semibold">画面の動き</h3>
-      <div className="flex flex-wrap gap-2" role="group" aria-label="画面の動き">
-        {options.map(([id, label]) => (
-          <button key={id} type="button" onClick={() => setMotionChoice(id)} aria-pressed={choice === id}
-            className={`min-h-11 rounded-xl px-4 text-sm font-medium ${choice === id
-              ? "bg-accent-600 text-white"
-              : "bg-zinc-100 text-zinc-600 hover:bg-zinc-200 dark:bg-zinc-800 dark:text-zinc-300"}`}>
-            {label}
-          </button>
-        ))}
+    <div data-testid="motion-setting" data-motion-effective={reduced ? "reduce" : "full"} className="py-3 last:pb-0">
+      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+        <p className="min-w-0 flex-1 basis-24 text-sm">画面の動き</p>
+        <ChoiceButtons<MotionChoice> ariaLabel="画面の動き" value={choice} onChange={setMotionChoice}
+          options={[["system", "端末に合わせる"], ["full", "いつも動かす"], ["calm", "控えめ"]]} />
       </div>
-      <p data-testid="motion-status" className="mt-2 text-xs text-zinc-500 dark:text-zinc-400">
+      <p data-testid="motion-status" className="mt-2 text-xs leading-relaxed text-zinc-500 dark:text-zinc-400">
         {system
           ? "この端末は「視差効果を減らす」（動きを減らす）がオンです。"
           : "この端末は動きを減らす設定になっていません。"}
         {reduced
           ? "いまは控えめです: 流れる文字・回る動きを止め、ふわっと切り替わる動きと点の明滅だけにしています。"
           : "いまは動きをすべて出しています（流れる文字・めくる動き・チームの動き）。"}
-        （この端末に保存します）
       </p>
     </div>
   );
@@ -454,18 +546,12 @@ function BackupSection() {
     }
   };
   return (
-    <section className="rounded-2xl border border-zinc-200 bg-white p-4 dark:border-zinc-800 dark:bg-zinc-900 md:p-5">
-      <h2 className="mb-3 text-sm font-semibold">バックアップ</h2>
-      <div className="flex items-center justify-between gap-4">
-        <p className="text-sm text-zinc-500">
-          DB・設定・暗号鍵・アプリ定義をまとめてダウンロードします。
-          <span className="mt-0.5 block text-xs text-zinc-400">復元は <code className="font-mono">./deck.sh restore &lt;ファイル&gt;</code> で行います。</span>
-        </p>
-        <button onClick={download} disabled={busy} className="shrink-0 rounded-xl bg-accent-600 px-4 py-2 text-sm font-medium text-white hover:bg-accent-700 disabled:opacity-40">
-          {busy ? "作成中..." : "ダウンロード"}
-        </button>
-      </div>
-    </section>
+    <SettingsCard title="バックアップ"
+      description={<>データベース・設定・暗号鍵・アプリの定義を 1 つのファイルにまとめてダウンロードします。
+        <span className="mt-0.5 block">元に戻すときは、この PC のターミナルで <code className="font-mono">./deck.sh restore &lt;ファイル&gt;</code> を実行します。</span></>}
+      action={<button onClick={download} disabled={busy} className="min-h-11 shrink-0 rounded-xl bg-accent-600 px-4 text-sm font-medium text-white hover:bg-accent-700 disabled:opacity-40">
+        {busy ? "作成中..." : "ダウンロード"}
+      </button>} />
   );
 }
 
@@ -727,7 +813,7 @@ function ControlDeckUpdateSection() {
               <span className="block text-[11px] text-zinc-500">LLM の推論・OpenCode のセッション・Job・Add-on の生成が無い状態が続いたら適用します。結果は下の履歴と、次に開いた画面の知らせに出ます</span>
             </span>
             <input type="checkbox" checked={auto.data.enabled} onChange={(e) => void saveAuto({ enabled: e.target.checked })}
-              aria-label="自動で適用する" className="h-5 w-5 shrink-0" />
+              aria-label="自動で適用する" className={switchClass} />
           </label>
           {auto.data.enabled && (
             <label className="flex min-h-11 items-center justify-between gap-3">
@@ -735,7 +821,7 @@ function ControlDeckUpdateSection() {
                 <span className="block text-[11px] text-zinc-500">新しい Release を見つけたら、待たずにすぐ適用します。走っている AI チーム・Job・OpenCode は再起動で中断されます</span>
               </span>
               <input type="checkbox" checked={auto.data.force} onChange={(e) => void saveAuto({ force: e.target.checked })}
-                aria-label="使われているときでも更新する" data-auto-update-force className="h-5 w-5 shrink-0" />
+                aria-label="使われているときでも更新する" data-auto-update-force className={switchClass} />
             </label>
           )}
           {auto.data.enabled && !auto.data.force && (

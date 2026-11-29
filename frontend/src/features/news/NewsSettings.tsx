@@ -191,7 +191,7 @@ function PrefsCards() {
           <Toggle label="ON AIR（モニター）を出す" value={d.onair} onChange={(v) => display({ onair: v })} />
           <Toggle label="テロップを出す" value={d.ticker} onChange={(v) => display({ ticker: v })} />
           <Toggle label="数字の区画を出す" value={d.numbers} onChange={(v) => display({ numbers: v })} />
-          <Toggle label="動きを減らす" hint="テロップ・点滅を止めます（OS の設定でも止まります）" value={d.reduce_motion} onChange={(v) => display({ reduce_motion: v })} />
+          <Toggle label="ニュースの動きを減らす" hint="ニュースのテロップ・点滅だけを止めます。画面全体の動きは「表示と操作」の「画面の動き」で選びます" value={d.reduce_motion} onChange={(v) => display({ reduce_motion: v })} />
         </div>
       </Card>
       <Card id="news-taste" title="好み" hint="おすすめの順位と、出さない記事の設定です（あなたのアカウントに保存されます）。">

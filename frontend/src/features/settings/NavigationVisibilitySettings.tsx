@@ -14,7 +14,7 @@ export function NavigationVisibilitySettings() {
     <section aria-labelledby="navigation-visibility-title" className="rounded-2xl border border-zinc-200 bg-white p-4 dark:border-zinc-800 dark:bg-zinc-900 md:p-5">
       <div className="flex items-start justify-between gap-3">
         <div>
-          <h2 id="navigation-visibility-title" className="text-sm font-semibold text-zinc-500">メニューの表示</h2>
+          <h2 id="navigation-visibility-title" className="text-sm font-semibold">メニューの表示</h2>
           <p className="mt-1 text-xs leading-relaxed text-zinc-400">この端末のメニューに出す項目を選べます。隠した項目も検索（Ctrl K）からは開けます。新しく入った機能・拡張機能は初めから表示されます。</p>
         </div>
         <button type="button" onClick={reset} disabled={hiddenKeys.length === 0} className="min-h-11 shrink-0 rounded-xl px-3 text-xs font-medium text-accent-600 hover:bg-accent-50 disabled:opacity-40 dark:hover:bg-accent-600/10">すべて表示に戻す</button>
