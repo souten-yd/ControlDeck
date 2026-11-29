@@ -429,8 +429,21 @@ def create_draft_for_assistant(fields: dict, work_path: str, *, owner_user_id: i
     """会話の作業場所で、依頼書の下書きのチームを作る（走らせない）。会話と結び付ける（origin）。"""
     text = compose_brief(fields)
     title = teams.clean_line(" ".join(str(fields.get("goal") or "").split())[:teams.NAME_MAX], "チーム名", teams.NAME_MAX)
-    team = teams.create_team(title, workdir_path=work_path, created_by="assistant", owner_user_id=owner_user_id)
     origin = {"conversation_id": conversation_id} if conversation_id and CONVERSATION_ID.fullmatch(conversation_id) else {}
+    # 同じ会話にまだ始めていない下書きがあれば、新しく作らずに書き直す（2026-11-29 の本番の評価: 依頼書を
+    # 直すたびに下書きのチームが増え、どれを任せるのか分かりにくかった）
+    if origin:
+        current = next((t for t in reversed(teams._load()) if (t.get("origin") or {}).get("conversation_id") == conversation_id  # noqa: SLF001
+                        and isinstance(t.get("draft"), dict) and not t.get("leader_run") and not t.get("tasks")), None)
+        if current is not None:
+            def rewrite(t: dict) -> None:
+                t["draft"] = {"text": text, "at": teams._now()}  # noqa: SLF001
+                t["name"] = title
+                leader_mcp.add_timeline(t, "progress", "AI アシスタントが依頼書の下書きを書き直しました（利用者の確認を待っています）")
+
+            leader_mcp._mutate(current["id"], rewrite)  # noqa: SLF001
+            return leader_mcp._read(current["id"])  # noqa: SLF001
+    team = teams.create_team(title, workdir_path=work_path, created_by="assistant", owner_user_id=owner_user_id)
 
     def save(t: dict) -> None:
         t["draft"] = {"text": text, "at": teams._now()}  # noqa: SLF001

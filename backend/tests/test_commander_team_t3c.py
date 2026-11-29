@@ -979,6 +979,10 @@ def test_assistant_tools_create_team_in_conversation_workdir(env, monkeypatch):
     assert "## 目的\nログインを作る" in team["draft"]["text"] and "## 受け入れ条件\npytest が通る" in team["draft"]["text"]
     status = run(agent_mcp.NEXARCH_STATUS_TOOL, {"team_id": out["team_id"]})
     assert status["state"] == "draft" and "ログイン" in status["draft"]
+    # 同じ会話でもう一度下書きを作ると、新しく作らずに書き直す（2026-11-29 の本番の評価で 2 つできた）
+    again = run(agent_mcp.NEXARCH_REQUEST_TOOL, {"goal": "ログインを作る（メールで）"})
+    assert again["team_id"] == out["team_id"] and "メールで" in get_team(out["team_id"])["draft"]["text"]
+    assert sum(1 for t in teams.list_teams() if (t.get("origin") or {}).get("conversation_id") == "conv-1") == 1
     with pytest.raises(HTTPException) as exc:     # 下書きのうちは追加の依頼で始められない（利用者の確認が先）
         run(agent_mcp.NEXARCH_MESSAGE_TOOL, {"team_id": out["team_id"], "kind": "request", "text": "始めて"})
     assert exc.value.status_code == 409
