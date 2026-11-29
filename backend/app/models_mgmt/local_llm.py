@@ -1,7 +1,7 @@
-"""Common interface for ControlDeck-managed llama.cpp instances.
+"""ControlDeck が管理するローカルランタイム（llama.cpp・Strata・Maya-S・Radiance・Sly-Radiance）の共通の入口。
 
-Strata is an independent optional Terminal add-on and does not implicitly
-replace or alter the ControlDeck local LLM gateway.
+同名の関数を持つ各ランタイムのモジュールへ委譲する。Strata は任意の Terminal Add-on で、
+ControlDeck のローカル LLM ゲートウェイを暗黙に置き換えたり変更したりしない。
 """
 from __future__ import annotations
 
@@ -167,11 +167,30 @@ async def ensure_ready(alias: str, *, timeout_seconds: int = 240) -> bool:
         return await module_for(str(item["runtime"])).ensure_ready(alias, timeout_seconds=timeout_seconds)
 
 
-async def ensure_ready_by_base_url(base_url: str, *, timeout_seconds: int = 240) -> bool:
+async def ensure_ready_by_base_url(base_url: str, *, timeout_seconds: int = 240, model: str = "") -> bool:
+    """base_url が管理中のローカルモデルなら起こす。ゲートウェイの URL なら、選択中・指定のモデルを起こす。
+
+    ゲートウェイの URL（…/api/v1/llm/v1）は自分のポートなので、以前はポートから instance が
+    見つからず何もしなかった（OpenCode・Nexarch の事前の温めが空振り・段 1・R10）。
+    `model` が空・auto なら選択中のランタイムのモデル（gateway.resolve_instance と同じ規則）。
+    cloud: のモデルは起こすものが無いので False。
+    """
     from urllib.parse import urlsplit
 
+    from app.models_mgmt import gateway
+
     parsed = urlsplit(base_url)
-    if parsed.hostname not in ("127.0.0.1", "localhost", "::1") or not parsed.port:
+    if parsed.hostname not in ("127.0.0.1", "localhost", "::1"):
+        return False
+    if gateway.is_gateway_url(base_url):
+        if str(model or "").startswith("cloud:"):
+            return False
+        try:
+            instance = await asyncio.to_thread(gateway.resolve_instance, model)
+        except Exception:  # noqa: BLE001 - 登録が無い・ポート未解決は「温める先が無い」
+            return False
+        return await ensure_ready(str(instance["alias"]), timeout_seconds=timeout_seconds)
+    if not parsed.port:
         return False
     instance = await asyncio.to_thread(instance_for_port, parsed.port)
     if instance is None:

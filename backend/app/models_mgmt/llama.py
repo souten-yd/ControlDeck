@@ -26,7 +26,7 @@ from pathlib import Path
 import httpx
 
 from app.config import data_dir
-from app.models_mgmt import gpu_release
+from app.models_mgmt import release_assets
 
 logger = logging.getLogger("control_deck.llama")
 
@@ -994,8 +994,8 @@ def runtime_status() -> dict:
 async def latest_tag() -> str:
     """llama-builder の最新リリースタグ。取得できなければ現行版へ落とす。"""
     try:
-        release = await gpu_release.fetch_release(RELEASE_REPO)
-    except gpu_release.ReleaseError:
+        release = await release_assets.fetch_release(RELEASE_REPO)
+    except release_assets.ReleaseError:
         return current_tag()
     return release["tag"] or current_tag()
 
@@ -1003,8 +1003,8 @@ async def latest_tag() -> str:
 async def list_assets(tag: str = "") -> list[dict]:
     """リリースの Linux 向け asset（backend 判別付き）を返す。tag 未指定は最新。"""
     try:
-        release = await gpu_release.fetch_release(RELEASE_REPO, tag=tag)
-    except gpu_release.ReleaseError as exc:
+        release = await release_assets.fetch_release(RELEASE_REPO, tag=tag)
+    except release_assets.ReleaseError as exc:
         raise RuntimeError(str(exc)) from exc
     return [{**asset, "tag": release["tag"]} for asset in _classify_assets(release["assets"])]
 
@@ -1029,8 +1029,8 @@ async def available_update() -> dict:
     result = {"installed_tag": installed, "latest_tag": "", "published_at": "",
               "update_available": False, "backends": await asyncio.to_thread(installed_backends), "error": ""}
     try:
-        release = await gpu_release.fetch_release(RELEASE_REPO)
-    except gpu_release.ReleaseError as exc:
+        release = await release_assets.fetch_release(RELEASE_REPO)
+    except release_assets.ReleaseError as exc:
         result["error"] = str(exc)
         return result
     result["latest_tag"] = release["tag"]
@@ -1056,14 +1056,14 @@ async def _fetch_backend(job, backend: str, tag: str, assets: list[dict],
         job.log(f"{tag} / {BACKEND_LABELS.get(backend, backend)}: {asset['name']}"
                 f"（{asset['size'] // 1024 // 1024}MB{'・SHA256照合あり' if expected else ''}）")
     try:
-        digest = await gpu_release.download_asset(
+        digest = await release_assets.download_asset(
             job, asset, archive, expected_sha256=expected,
             label=f"ダウンロード中（{BACKEND_LABELS.get(backend, backend)}）",
         )
         if job is not None:
             job.set_progress(f"展開中（{BACKEND_LABELS.get(backend, backend)}）")
-        extracted = gpu_release.extract_archive(archive, dest_root / "extracted")
-    except gpu_release.ReleaseError as exc:
+        extracted = release_assets.extract_archive(archive, dest_root / "extracted")
+    except release_assets.ReleaseError as exc:
         shutil.rmtree(dest_root, ignore_errors=True)
         raise RuntimeError(str(exc)) from exc
     finally:
@@ -1081,13 +1081,13 @@ async def install_stream(job, backend: str, tag: str = ""):
     ROCm 10 系へ統一されているため、ホストが別メジャーなら警告を残す。
     """
     resolved_tag = tag or await latest_tag()
-    release = await gpu_release.fetch_release(RELEASE_REPO, tag=resolved_tag)
+    release = await release_assets.fetch_release(RELEASE_REPO, tag=resolved_tag)
     assets = _classify_assets(release["assets"])
-    checksums = await gpu_release.fetch_checksums(release["assets"])
+    checksums = await release_assets.fetch_checksums(release["assets"])
     result = await _fetch_backend(job, backend, resolved_tag, assets, checksums)
     switch_backend(backend, resolved_tag)
     save_config({"sha256": result["sha256"], "installed_at": _now_iso()})
-    gpu_release.invalidate_cache(RELEASE_REPO)
+    release_assets.invalidate_cache(RELEASE_REPO)
     warning = backend_warning(backend)
     if job is not None:
         job.log(f"導入完了: {BACKEND_LABELS.get(backend, backend)} 版 llama-server → {current_link()}")
@@ -1113,9 +1113,9 @@ async def update_stream(job, tag: str = ""):
         return {"backend": active, "tag": previous, "version": previous,
                 "previous_version": previous, "updated": False,
                 "backends": targets, "warning": backend_warning(active)}
-    release = await gpu_release.fetch_release(RELEASE_REPO, tag=resolved_tag, use_cache=False)
+    release = await release_assets.fetch_release(RELEASE_REPO, tag=resolved_tag, use_cache=False)
     assets = _classify_assets(release["assets"])
-    checksums = await gpu_release.fetch_checksums(release["assets"])
+    checksums = await release_assets.fetch_checksums(release["assets"])
     results = []
     for backend in targets:
         results.append(await _fetch_backend(job, backend, resolved_tag, assets, checksums))
@@ -1127,8 +1127,8 @@ async def update_stream(job, tag: str = ""):
     # 重複したまま切ると保持数が目減りし、ロールバック先の直前版まで消える。
     ordered = dict.fromkeys([resolved_tag, *installed_tags()])
     keep = list(ordered)[:RETAIN_VERSIONS]
-    removed = gpu_release.prune_versions(runtimes_dir(), [*keep, "current"])
-    gpu_release.invalidate_cache(RELEASE_REPO)
+    removed = release_assets.prune_versions(runtimes_dir(), [*keep, "current"])
+    release_assets.invalidate_cache(RELEASE_REPO)
     warning = backend_warning(activate)
     if job is not None:
         job.log(f"更新完了: {previous} → {resolved_tag}（{', '.join(targets)}）")

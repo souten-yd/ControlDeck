@@ -4,7 +4,7 @@ import tarfile
 
 import pytest
 
-from app.models_mgmt import gpu_release
+from app.models_mgmt import release_assets
 
 
 def _targz(path, entries):
@@ -21,8 +21,8 @@ def test_extract_keeps_layout_and_finds_binary(tmp_path):
         "sample-runtime/server/build/llama-server": b"ELF",
         "sample-runtime/BUILD_INFO.json": b"{}",
     })
-    extracted = gpu_release.extract_archive(archive, tmp_path / "extracted")
-    binary = gpu_release.find_binary(extracted, "llama-server")
+    extracted = release_assets.extract_archive(archive, tmp_path / "extracted")
+    binary = release_assets.find_binary(extracted, "llama-server")
     assert binary is not None
     # 配布物の相対レイアウト（server/build/）を崩さない。同梱ライブラリの解決に要る。
     assert binary.relative_to(extracted).as_posix() == "sample-runtime/server/build/llama-server"
@@ -31,8 +31,8 @@ def test_extract_keeps_layout_and_finds_binary(tmp_path):
 def test_extract_rejects_path_traversal(tmp_path):
     archive = tmp_path / "evil.tar.gz"
     _targz(archive, {"../escaped": b"x"})
-    with pytest.raises(gpu_release.ReleaseError):
-        gpu_release.extract_archive(archive, tmp_path / "extracted")
+    with pytest.raises(release_assets.ReleaseError):
+        release_assets.extract_archive(archive, tmp_path / "extracted")
     assert not (tmp_path / "escaped").exists()
 
 
@@ -43,8 +43,8 @@ def test_extract_rejects_links_pointing_outside(tmp_path):
         info.type = tarfile.SYMTYPE
         info.linkname = "/etc/passwd"
         tar.addfile(info)
-    with pytest.raises(gpu_release.ReleaseError):
-        gpu_release.extract_archive(archive, tmp_path / "extracted")
+    with pytest.raises(release_assets.ReleaseError):
+        release_assets.extract_archive(archive, tmp_path / "extracted")
 
     relative = tmp_path / "relative.tar.gz"
     with tarfile.open(relative, "w:gz") as tar:
@@ -52,8 +52,8 @@ def test_extract_rejects_links_pointing_outside(tmp_path):
         info.type = tarfile.SYMTYPE
         info.linkname = "../../../../etc/passwd"
         tar.addfile(info)
-    with pytest.raises(gpu_release.ReleaseError):
-        gpu_release.extract_archive(relative, tmp_path / "extracted2")
+    with pytest.raises(release_assets.ReleaseError):
+        release_assets.extract_archive(relative, tmp_path / "extracted2")
 
 
 def test_extract_keeps_soname_symlinks(tmp_path):
@@ -68,7 +68,7 @@ def test_extract_keeps_soname_symlinks(tmp_path):
         link.type = tarfile.SYMTYPE
         link.linkname = "libggml-hip.so.1"
         tar.addfile(link)
-    extracted = gpu_release.extract_archive(archive, tmp_path / "extracted")
+    extracted = release_assets.extract_archive(archive, tmp_path / "extracted")
     linked = extracted / "pkg" / "lib" / "libggml-hip.so"
     assert linked.is_symlink() and linked.resolve().name == "libggml-hip.so.1"
 
@@ -76,8 +76,8 @@ def test_extract_keeps_soname_symlinks(tmp_path):
 def test_extract_rejects_unknown_format(tmp_path):
     archive = tmp_path / "runtime.zip"
     archive.write_bytes(b"PK")
-    with pytest.raises(gpu_release.ReleaseError):
-        gpu_release.extract_archive(archive, tmp_path / "extracted")
+    with pytest.raises(release_assets.ReleaseError):
+        release_assets.extract_archive(archive, tmp_path / "extracted")
 
 
 def test_download_verifies_published_checksum(tmp_path, monkeypatch):
@@ -112,14 +112,14 @@ def test_download_verifies_published_checksum(tmp_path, monkeypatch):
         def stream(self, *_args, **_kwargs):
             return _Stream()
 
-    monkeypatch.setattr(gpu_release.httpx, "AsyncClient", _Client)
+    monkeypatch.setattr(release_assets.httpx, "AsyncClient", _Client)
     asset = {"name": "a.tar.gz", "size": len(payload), "download_url": "https://example/a"}
     import asyncio
 
     target = tmp_path / "a.tar.gz"
-    assert asyncio.run(gpu_release.download_asset(None, asset, target, expected_sha256=digest)) == digest
-    with pytest.raises(gpu_release.ReleaseError):
-        asyncio.run(gpu_release.download_asset(None, asset, target, expected_sha256="0" * 64))
+    assert asyncio.run(release_assets.download_asset(None, asset, target, expected_sha256=digest)) == digest
+    with pytest.raises(release_assets.ReleaseError):
+        asyncio.run(release_assets.download_asset(None, asset, target, expected_sha256="0" * 64))
     # 不一致のファイルは残さない。次の導入で「検証済み」と誤認させないため。
     assert not target.exists()
 
@@ -148,20 +148,20 @@ def test_checksums_parse_only_wellformed_lines(monkeypatch):
         async def get(self, _url):
             return _Response()
 
-    monkeypatch.setattr(gpu_release.httpx, "AsyncClient", _Client)
+    monkeypatch.setattr(release_assets.httpx, "AsyncClient", _Client)
     assets = [{"name": "SHA256SUMS", "size": len(body), "download_url": "https://example/s"}]
-    assert asyncio.run(gpu_release.fetch_checksums(assets)) == {
+    assert asyncio.run(release_assets.fetch_checksums(assets)) == {
         "runtime.tar.zst": digest, "star.tar": digest,
     }
     # SHA256SUMS が無いリリースでも失敗させない（照合をスキップする）。
-    assert asyncio.run(gpu_release.fetch_checksums([])) == {}
+    assert asyncio.run(release_assets.fetch_checksums([])) == {}
 
 
 def test_prune_versions_keeps_requested(tmp_path):
     for name in ("v1", "v2", "v3"):
         (tmp_path / name).mkdir()
     (tmp_path / "current").symlink_to(tmp_path / "v3", target_is_directory=True)
-    removed = gpu_release.prune_versions(tmp_path, ["v3", "current"])
+    removed = release_assets.prune_versions(tmp_path, ["v3", "current"])
     assert removed == ["v1", "v2"]
     assert (tmp_path / "v3").is_dir() and (tmp_path / "current").is_symlink()
 
@@ -170,7 +170,7 @@ def test_relink_swaps_target_in_place(tmp_path):
     (tmp_path / "a").mkdir()
     (tmp_path / "b").mkdir()
     link = tmp_path / "current"
-    gpu_release.relink(link, tmp_path / "a")
+    release_assets.relink(link, tmp_path / "a")
     assert link.resolve() == (tmp_path / "a").resolve()
-    gpu_release.relink(link, tmp_path / "b")
+    release_assets.relink(link, tmp_path / "b")
     assert link.resolve() == (tmp_path / "b").resolve()

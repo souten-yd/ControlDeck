@@ -45,13 +45,6 @@ def test_provider_selection_keeps_llama_and_generic_endpoints(monkeypatch):
     assert runtime_provider.provider_for_base_url("http://example.com/v1").kind == "openai-compatible"
 
 
-def test_gateway_never_forces_greedy_sampling_for_llama(monkeypatch):
-    monkeypatch.setattr(llama, "list_instances", lambda: [
-        {"alias": "qwen", "role": "llm", "port": 8080, "loaded": True},
-    ])
-    assert gateway._greedy_sampling_for({"alias": "qwen", "runtime": "llama.cpp"}, None) is False
-
-
 def test_gateway_dispatches_strata_alias_without_rewriting_other_models(monkeypatch):
     from app.models_mgmt import strata
     monkeypatch.setattr(strata, "installed", lambda: True)
@@ -121,3 +114,46 @@ def test_cold_auto_uses_runtime_preference_but_keeps_running_and_explicit_models
     rows[0]['loaded'] = False
     rows[1]['activated'] = False
     assert gateway.resolve_instance(gateway.AUTO_MODEL)['alias'] == 'first'
+
+
+# 目的: OpenCode・Nexarch の事前の温めが、ゲートウェイの URL でも選択中・指定のモデルを起こすこと。
+# 根拠: ゲートウェイの URL（…/api/v1/llm/v1）は自分のポートで、ポートから instance を引く旧実装は
+#       何もしなかった（LLM・GPU の入口の統合 段 1・R10）。cloud: は起こすものが無い。
+def test_ensure_ready_by_gateway_url_warms_the_resolved_model(monkeypatch):
+    import asyncio
+
+    from app.models_mgmt import gateway, local_llm
+
+    warmed: list[str] = []
+
+    async def ready(alias, *, timeout_seconds=240):
+        warmed.append(alias)
+        return True
+
+    seen: list[str] = []
+
+    def resolve(model):
+        seen.append(model)
+        return {"alias": "strata-a", "port": 8200}
+
+    monkeypatch.setattr(gateway, "resolve_instance", resolve)
+    monkeypatch.setattr(local_llm, "ensure_ready", ready)
+    url = "http://127.0.0.1:8765/api/v1/llm/v1"
+    assert asyncio.run(local_llm.ensure_ready_by_base_url(url, model="auto")) is True
+    assert warmed == ["strata-a"] and seen == ["auto"]
+    assert asyncio.run(local_llm.ensure_ready_by_base_url(url, model="cloud:x")) is False
+    assert warmed == ["strata-a"]
+
+
+def test_ensure_ready_by_gateway_url_without_registered_model_is_false(monkeypatch):
+    import asyncio
+
+    from fastapi import HTTPException
+
+    from app.models_mgmt import gateway, local_llm
+
+    def resolve(model):
+        raise HTTPException(status_code=404, detail="x")
+
+    monkeypatch.setattr(gateway, "resolve_instance", resolve)
+    assert asyncio.run(local_llm.ensure_ready_by_base_url("http://127.0.0.1:8765/api/v1/llm/v1")) is False

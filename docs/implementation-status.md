@@ -1,5 +1,13 @@
 # 実装状況
 
+## 2026-11-30 LLM・GPU の入口の統合 段 1（掃除と不具合。計画 docs/PLAN-llm-gateway-unification.md）
+- **R4**: ワークフローの LLM ノード・AI 補助ノードが Strata・Maya・Radiance も起動する（`runtime_lifecycle.ensure_managed_runtime_ready` → `local_llm.ensure_ready_by_base_url`。管理外の宛先は素通し）。AI 補助ノードは起動の呼び出し自体が無かった。`auto_load` で切れる。
+- **R5**: Add-on の常駐の保持（`addon_runtime/ai_residency.py`）が `local_llm` 経由になり、Strata 選択中の 503 が無くなった。契約面（`/addon-runtime/{id}/ai/residency/*`）は不変。
+- **R10**: `local_llm.ensure_ready_by_base_url(url, model=)` がゲートウェイの URL なら選択中・指定のモデルを温める（OpenCode の run・TUI・チャット・Nexarch の AI チームが model を渡す）。
+- **R11**: `models_mgmt/gpu_release.py` → `release_assets.py`（試験も `test_release_assets.py`）、常に False の `gateway._greedy_sampling_for`・別名 `_target_endpoint` を削除、`runtime_lifecycle`・`local_llm` の説明を実態に。
+- **R12**: ルートマップ訂正。アシスタント・ワークフロー・ニュース・特許/ナレッジの内部の LLM は直結（ノード `runtime_provider`、道 `llm-direct-local`）、`llm-local-ollama` はゲートウェイの転送ではなく直結。route-verify の新しい不合格 0。
+- 試験: `test_workflow_llm_autoload.py`（Strata 起動・失敗・AI 補助ノード）、`test_addon_ai_residency_runtime.py`、`test_local_llm_gateway.py`（ゲートウェイ URL の温め）。**未検証**: 実機の Strata での起動（試験は模擬）。
+
 ## 2026-11-30 Noesis の知識の「PC の写し」（計画 N3）
 - 利用者「データは QNAP に置き、PC にも保管する選択肢を ON/OFF で。よく使う DB を選んで保管」（計画 1.6.2）。`backend/app/knowledge/noesis_replica.py`。**既定は切（何も写さず、Noesis へも問い合わせない）**。
 - 設定: 設定 → ニュース → Noesis とつなぐ の下の「PC の写し」。入切と写す分野（Noesis の `GET /knowledge/shards` の件数・大きさ・金庫の印から選ぶ）が普段の表示。大きさの上限（GB・既定 5）・使わない日数（既定 30・0 で外さない）・同期の間隔・分野ごとの状態は「詳しい設定・状態（エキスパート）」。

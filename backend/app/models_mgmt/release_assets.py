@@ -25,7 +25,7 @@ import httpx
 
 from app.web_collector import egress
 
-logger = logging.getLogger("control_deck.gpu_release")
+logger = logging.getLogger("control_deck.release_assets")
 
 API_ROOT = "https://api.github.com"
 USER_AGENT = "ControlDeck"

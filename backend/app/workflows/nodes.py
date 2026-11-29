@@ -1338,6 +1338,14 @@ async def node_ai_utility(config: dict, ctx: dict) -> dict:
         await asyncio.to_thread(ensure_gpu_profile, base_url=base_url)
     except RuntimeError as exc:
         raise NodeError(str(exc)) from exc
+    if str(config.get("auto_load", True)).lower() not in {"0", "false", "off", "no"}:
+        # 停止中の Strata・Maya・Radiance・llama.cpp を起動してから呼ぶ（node_llm と同じ。接続失敗を待たない）
+        from app.models_mgmt.runtime_lifecycle import RuntimeStartupError, ensure_managed_runtime_ready
+
+        try:
+            await ensure_managed_runtime_ready(base_url, timeout_seconds=float(config.get("startup_timeout") or 240))
+        except (RuntimeStartupError, ValueError) as exc:
+            raise NodeError(f"AI補助のランタイム準備失敗: {exc}") from exc
 
     if operation == "embedding":
         raw = render_template(str(config.get("input") or ""), ctx)

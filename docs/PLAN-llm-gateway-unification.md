@@ -31,3 +31,12 @@
 - 本番の中核（`gateway.gateway_chat`・`_acquire_gateway_lease`・swap_scheduler・`release_on_request` の解放量の申告）は事故の跡が詰まっているので、中身を書き換えず呼び出し側を寄せる。
 - 各段でルートマップを直し、route-verify の例外を増やさない（AGENTS.md「道は関所に集める」）。
 - Add-on の契約面は変えない。変える必要が出たら、GitHub のソースから作り直して版を上げる（手元の写しは無い）。
+
+
+## 段 1 の状態（2026-11-30、実装済み・未マージ）
+- R12: ルートマップを訂正。assistant・workflows・news・特許/ナレッジの内部の LLM は「内部の直結（ノード `runtime_provider`）」へ、`llm-local-ollama` は「ゲートウェイからの転送」ではなく runtime_provider からの直結に直した。直結の道 `llm-direct-local` を足した。route-verify の新しい不合格 0。
+- R4: ワークフローの `node_llm` は `runtime_lifecycle.ensure_managed_runtime_ready`（`local_llm.ensure_ready_by_base_url`）で Strata・Maya・Radiance も起動する。`node_ai_utility` は起動の呼び出し自体が無かったので足した（`auto_load` で切れる）。
+- R5: Add-on の常駐の保持（`addon_runtime/ai_residency.py`）を `local_llm` 経由にした（選択中のランタイムの residency_key で保持）。
+- R10: `local_llm.ensure_ready_by_base_url(url, model=...)` がゲートウェイの URL なら `gateway.resolve_instance` の規則（選択中・指定のモデル）で温める。OpenCode（run・TUI・チャット）・Nexarch が model を渡す。
+- R11: `models_mgmt/gpu_release.py` → `release_assets.py`（実体は GitHub の Release の取得）、常に False だった `gateway._greedy_sampling_for`・別名 `_target_endpoint` を削除、`runtime_lifecycle`・`local_llm` の説明を実態に直した。
+- 段 2 への注意: `local_llm.ensure_ready_by_base_url` は「管理外は False」（llama.py の同名は「管理外は True」）。段 2 の Adapter 化では、管理外の扱いを呼び出し側（`runtime_lifecycle.ensure_managed_runtime_ready` は管理外を通す）で揃えること。`llama.ensure_ready_by_base_url` は news/llm.py・workflows/rag*.py・rag_graph.py・runtime_provider.py にまだ残る（llama 固定のまま。段 3〜5 で local_llm へ）。

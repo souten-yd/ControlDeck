@@ -329,7 +329,7 @@ def test_opencode_argv_uses_provider_config(env, monkeypatch, tmp_path):
     monkeypatch.setattr(provider, "_launch", lambda rt, argv, project, cfg, interactive, **kw: (argv, {"XDG_CONFIG_HOME": str(cfg)}))
     monkeypatch.setattr(accounts, "opencode_connection", lambda account: {"name": account, "model": "qwen-local"})
 
-    async def ready(url):
+    async def ready(url, **_kw):
         seen["ready"] = url
 
     monkeypatch.setattr(local_llm, "ensure_ready_by_base_url", ready)

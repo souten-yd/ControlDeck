@@ -1489,7 +1489,7 @@ async def _run_chat_job_impl(job: jobs.Job, assistant_id: str, conv_id: str,
             # LLM（llama.cpp 等）は ondemand の仕組みを通らないので、先に起こしておく
             settings = await asyncio.to_thread(opencode_provider.get_settings)
             await on_status({"phase": "loading", "detail": "モデルを準備しています"})
-            await local_llm.ensure_ready_by_base_url(str(settings["base_url"]))
+            await local_llm.ensure_ready_by_base_url(str(settings["base_url"]), model=str(settings.get("model") or ""))
             job.log("progress", phase="opencode", label="OpenCode を準備しています", iteration=0, details={})
             server = await chat_server.ensure(project, job.owner_user_id)
             session_id, previous_project = await asyncio.to_thread(_last_code_session, project)

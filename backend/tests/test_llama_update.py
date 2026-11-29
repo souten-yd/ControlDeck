@@ -3,7 +3,7 @@ import asyncio
 
 import pytest
 
-from app.models_mgmt import gpu_release, llama
+from app.models_mgmt import release_assets, llama
 
 
 def test_tag_ordering_is_numeric_not_lexicographic():
@@ -21,7 +21,7 @@ def test_available_update_compares_against_the_installed_tag(monkeypatch):
     async def _release(_repo, *, tag="", use_cache=True):
         return {"tag": "llama-gpu-b10687", "published_at": "2026-08-30T01:16:56Z", "assets": []}
 
-    monkeypatch.setattr(gpu_release, "fetch_release", _release)
+    monkeypatch.setattr(release_assets, "fetch_release", _release)
     result = asyncio.run(llama.available_update())
     assert result["update_available"] is True
     assert result["latest_tag"] == "llama-gpu-b10687"
@@ -29,7 +29,7 @@ def test_available_update_compares_against_the_installed_tag(monkeypatch):
     async def _older(_repo, *, tag="", use_cache=True):
         return {"tag": "llama-gpu-b9544", "published_at": "", "assets": []}
 
-    monkeypatch.setattr(gpu_release, "fetch_release", _older)
+    monkeypatch.setattr(release_assets, "fetch_release", _older)
     assert asyncio.run(llama.available_update())["update_available"] is False
 
 
@@ -38,9 +38,9 @@ def test_available_update_reports_network_failure_without_raising(monkeypatch):
     monkeypatch.setattr(llama, "installed_backends", lambda *_args: ["vulkan"])
 
     async def _fail(_repo, *, tag="", use_cache=True):
-        raise gpu_release.ReleaseError("GitHub APIの利用制限に達しました")
+        raise release_assets.ReleaseError("GitHub APIの利用制限に達しました")
 
-    monkeypatch.setattr(gpu_release, "fetch_release", _fail)
+    monkeypatch.setattr(release_assets, "fetch_release", _fail)
     result = asyncio.run(llama.available_update())
     assert result["update_available"] is False and result["error"]
 
@@ -54,8 +54,8 @@ def test_update_stream_refreshes_every_installed_backend(monkeypatch):
     monkeypatch.setattr(llama, "installed_backends", lambda tag="": ["rocm", "vulkan"])
     monkeypatch.setattr(llama, "installed_tags", lambda: ["llama-gpu-b10687", "llama-gpu-b10001"])
     monkeypatch.setattr(llama, "save_config", lambda patch: patch)
-    monkeypatch.setattr(gpu_release, "prune_versions", lambda _root, _keep: [])
-    monkeypatch.setattr(gpu_release, "invalidate_cache", lambda _repo: None)
+    monkeypatch.setattr(release_assets, "prune_versions", lambda _root, _keep: [])
+    monkeypatch.setattr(release_assets, "invalidate_cache", lambda _repo: None)
 
     async def _latest():
         return "llama-gpu-b10687"
@@ -78,8 +78,8 @@ def test_update_stream_refreshes_every_installed_backend(monkeypatch):
 
     switched = []
     monkeypatch.setattr(llama, "latest_tag", _latest)
-    monkeypatch.setattr(gpu_release, "fetch_release", _release)
-    monkeypatch.setattr(gpu_release, "fetch_checksums", _checksums)
+    monkeypatch.setattr(release_assets, "fetch_release", _release)
+    monkeypatch.setattr(release_assets, "fetch_checksums", _checksums)
     monkeypatch.setattr(llama, "_fetch_backend", _fetch_backend)
     monkeypatch.setattr(llama, "switch_backend", lambda backend, tag: switched.append((backend, tag)))
 

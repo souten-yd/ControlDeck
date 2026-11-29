@@ -17,7 +17,8 @@ def test_managed_ollama_model_is_loaded_before_generation(monkeypatch):
         calls.append(("provider-load", provider, model, keep_alive))
         return {"loaded": True}
 
-    monkeypatch.setattr(runtime_lifecycle.llama, "ensure_ready_by_base_url", llama_ready)
+    monkeypatch.setattr(runtime_lifecycle.local_llm, "instance_for_port", lambda port: None)
+    monkeypatch.setattr(runtime_lifecycle.local_llm, "ensure_ready_by_base_url", llama_ready)
     monkeypatch.setattr(runtime_lifecycle.ollama, "base_url", lambda: "http://127.0.0.1:11434")
     monkeypatch.setattr(runtime_lifecycle.provider_adapters, "load_model", provider_load)
 
@@ -39,7 +40,8 @@ def test_external_endpoint_is_not_started_or_loaded(monkeypatch):
         nonlocal loaded
         loaded = True
 
-    monkeypatch.setattr(runtime_lifecycle.llama, "ensure_ready_by_base_url", llama_ready)
+    monkeypatch.setattr(runtime_lifecycle.local_llm, "instance_for_port", lambda port: None)
+    monkeypatch.setattr(runtime_lifecycle.local_llm, "ensure_ready_by_base_url", llama_ready)
     monkeypatch.setattr(runtime_lifecycle.ollama, "base_url", lambda: "http://127.0.0.1:11434")
     monkeypatch.setattr(runtime_lifecycle.provider_adapters, "load_model", provider_load)
 
@@ -57,3 +59,62 @@ def test_llm_node_reports_managed_runtime_start_failure(monkeypatch):
 
     with pytest.raises(nodes.NodeError, match="LLM準備失敗: モデルロード失敗"):
         asyncio.run(nodes.node_llm({"model": "local", "prompt": "hello"}, {}))
+
+
+# 目的: 停止中の Strata・Maya・Radiance を、ワークフローの LLM・AI 補助ノードが起動して答えられること。
+# 根拠: 以前の ensure_chat_model_ready は llama.ensure_ready_by_base_url（llama.cpp 専用）しか呼ばず、
+#       Strata などの管理ポートは「管理外」として素通しされ、停止中なら接続失敗だった（段 1・R4）。
+def test_stopped_strata_is_started_through_local_llm(monkeypatch):
+    started: list[str] = []
+
+    async def ready(base_url: str, *, timeout_seconds: int = 240) -> bool:
+        started.append(base_url)
+        return True
+
+    monkeypatch.setattr(runtime_lifecycle.local_llm, "instance_for_port",
+                        lambda port: {"alias": "strata-a", "runtime": "strata", "port": port})
+    monkeypatch.setattr(runtime_lifecycle.local_llm, "ensure_ready_by_base_url", ready)
+    monkeypatch.setattr(runtime_lifecycle.ollama, "base_url", lambda: "http://127.0.0.1:11434")
+
+    asyncio.run(runtime_lifecycle.ensure_chat_model_ready("http://127.0.0.1:8123/v1", "m"))
+    assert started == ["http://127.0.0.1:8123/v1"]
+
+
+def test_runtime_that_fails_to_start_raises_startup_error(monkeypatch):
+    async def not_ready(base_url: str, *, timeout_seconds: int = 240) -> bool:
+        return False
+
+    monkeypatch.setattr(runtime_lifecycle.local_llm, "instance_for_port",
+                        lambda port: {"alias": "maya", "runtime": "maya-s", "port": port})
+    monkeypatch.setattr(runtime_lifecycle.local_llm, "ensure_ready_by_base_url", not_ready)
+
+    with pytest.raises(runtime_lifecycle.RuntimeStartupError, match="maya-s"):
+        asyncio.run(runtime_lifecycle.ensure_managed_runtime_ready("http://127.0.0.1:8124/v1"))
+
+
+def test_ai_utility_node_starts_stopped_runtime_before_calling(monkeypatch):
+    order: list[str] = []
+
+    async def ready(base_url: str, *, timeout_seconds: float = 240) -> None:
+        order.append("ready")
+
+    async def post(request, path, payload, **kwargs):
+        order.append("post")
+
+        class _R:
+            content = b"{}"
+            status_code = 200
+
+            def json(self):
+                return {"data": [{"embedding": [0.1]}], "model": "m"}
+
+        return _R()
+
+    monkeypatch.setattr(runtime_lifecycle, "ensure_managed_runtime_ready", ready)
+    monkeypatch.setattr("app.models_mgmt.runtime_policy.ensure_gpu_profile", lambda **kw: None)
+    monkeypatch.setattr("app.models_mgmt.runtime_provider.resolve_target", lambda b, m: (b, m))
+    monkeypatch.setattr(nodes, "_llm_post", post)
+
+    out = asyncio.run(nodes.node_ai_utility(
+        {"operation": "embedding", "base_url": "http://127.0.0.1:8125/v1", "model": "m", "input": "hi"}, {}))
+    assert order == ["ready", "post"] and out["count"] == 1

@@ -1158,7 +1158,7 @@ async def create_session(
     endpoint = (body.base_url or opencode.get_settings()["base_url"]).strip().rstrip("/")
     from app.models_mgmt import local_llm
 
-    warmup = asyncio.create_task(local_llm.ensure_ready_by_base_url(endpoint))
+    warmup = asyncio.create_task(local_llm.ensure_ready_by_base_url(endpoint, model=(body.model or str(opencode.get_settings().get("model") or "")).strip()))
     _llm_warmup_tasks.add(warmup)
     warmup.add_done_callback(_llm_warmup_tasks.discard)
 
