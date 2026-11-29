@@ -5,6 +5,12 @@
 - `./deck.sh release-check`（`app/maintenance/release_check.py`）: Release の前に、本物の GitHub へ読むだけの通信で、本体の更新の確認（`_remote_release`。`status()` は本番の checkout を要求し worktree では断られるため通信の部分を直接）・Add-on の Release の情報と成果物の選択・Strata/Maya-S/Radiance/Sly-Radiance の最新版の確認を試す。何もダウンロード・適用しない。新しい出口は作らず既存の egress 経由の関数を呼ぶ（ルートマップの `ext-release-update` に記載）。2026-11-29 の v0.223 の StreamClosed を模擬の試験が見逃したことの対策。
 - `controldeck-development` スキルに、実データの写しで確かめる・外の通信は本物の形で試す・機能マップとルートマップを先に見る（知識 DB の入口は 1 つ）を足した。AGENTS.md に Release の前の release-check と git-setup を記載。
 - 試験: `test_git_merge_driver.py`（一時のリポジトリでの本物の rebase。driver ありで自動解消・無しでぶつかる）・`test_release_check.py`・`test_dev_check.py`。確かめられなかった点: GitHub の画面のマージには効かない。
+## 2026-11-29 本番の操作の道具（ops_*）の目録と第 1 段
+- 利用者「必要そうな道具は一通り網羅的に準備してほしい」「本番更新したらもう動かなくなって手動で何とかしないといけないのが面倒」。目録と計画は `docs/PLAN-agent-production-tools.md`（見る・操作・開発の支援。道具ごとの危険度・バックアップ・監査・秘密・箱の種類・試験・段）。
+- 第 1 段（11 本）: 見る = `ops_status`・`ops_health`・`ops_logs`・`ops_resources`・`ops_history`・`ops_git`・`ops_backup_list`／操作 = `ops_restart`（許可した unit だけ。本体は 3 秒遅らせた独立ジョブ）・`ops_update`（最新の Release。self_update の手順）・`ops_rollback`（前の版へ戻す。新設 `self_update.rollback`: バックアップ → reset → build → 再起動 → 健康確認 → 失敗なら元へ。DB の移行を含む範囲は断る）・`ops_backup_create`。実装は `addons/ops_tools.py`。
+- 許可は作業場の capability `ops`（`tools` が前提・`settings.manage` が要る）。中継（`sandbox_gateway --allow-ops`）が ops の箱にだけ通し、`agent_mcp.ops_allowed` が箱・権限・担い手を再度確かめる（満たさなければ 404）。操作は成否とも監査 `ops.tool`、reason 必須、出力は `redact`。
+- ルートマップ `mcp-ops`・同梱スキル `controldeck-ops`（復旧の順番）。試験 `test_ops_tools.py`。
+- 未実装（第 2 段以降）: `ops` を付ける画面・ログの守る資料の照合・DB／ファイル／設定／Add-on／ランタイム／GitHub の道具。
 
 ## 2026-11-29 更新の確認が「公式の正式 Release を確認できません」になる不具合を直す
 - v0.223 の外への出口の統合（#776）の `egress.pinned_stream_sync` が、後始末の入れ物を捨てて応答を閉じていた。本文が後から流れる本物の応答で StreamClosed になり、本体・Strata・Radiance・Maya の更新の確認と Add-on の取得が失敗していた。入れ物を外の stack に入れて持つ。試験は本文が後から流れる応答で確かめる。

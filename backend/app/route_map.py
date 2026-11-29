@@ -290,6 +290,16 @@ ROUTES: tuple[Route, ...] = (
           "MCP の相手のモデルは分からないので公開の区分だけ。ハブへは読む API だけ（LAN）。件数・大きさに上限", tools=("control_deck.news_knowledge",)),
     Route("mcp-diagnostics", "mcp", "backend", "mcp", "診断の情報（ログの要約など）", ("auth", "no_secrets"),
           _o("addons/agent_mcp.py", "diagnostics/report.py"), "mcp", tools=("control_deck.diagnostics",)),
+    Route("mcp-ops", "mcp", "host_systemd", "mcp",
+          "本番の操作の道具（状態・ログ・資源・履歴・git・健康確認・バックアップ・unit の再起動・本体の更新・前の版へ戻す）。capability `ops` の箱だけ",
+          ("auth", "approval", "audit", "no_secrets", "loopback"),
+          _o("addons/agent_mcp.py", "addons/ops_tools.py", "maintenance/self_update.py", "maintenance/sandbox_gateway.py"), "mcp",
+          "許可は 3 重: 中継が ops の箱にだけ通す・agent_mcp が箱の ops と settings.manage を確かめる（AI チームの担い手は不可）・unit と版を固定の集合に絞る。"
+          "操作は成否とも監査（ops.tool）。ログ・履歴の出力は diagnostics.report.redact で伏せる。更新・戻しは self_update の独立ジョブ（バックアップ・健康確認・自動で元へ）。"
+          "守る資料の DB・ファイルを読む道具は第 2 段まで作らない",
+          tools=("control_deck.ops_status", "control_deck.ops_health", "control_deck.ops_logs", "control_deck.ops_resources",
+                 "control_deck.ops_history", "control_deck.ops_git", "control_deck.ops_backup_list", "control_deck.ops_backup_create",
+                 "control_deck.ops_restart", "control_deck.ops_update", "control_deck.ops_rollback")),
     Route("mcp-contract", "mcp", "backend", "mcp", "道具の契約（引数の仕様）の取得", ("auth",),
           _o("addons/agent_mcp.py", "addons/contract.py"), "mcp", tools=("control_deck.tool_contract",)),
     Route("mcp-project-grants", "mcp", "addons", "mcp", "Project のファイルを Add-on へ渡す・Add-on の出力を受ける（許可の付与）",
