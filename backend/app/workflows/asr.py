@@ -24,6 +24,7 @@ from app.audit import service as audit
 from app.config import data_dir
 from app.database import get_db
 from app.jobs import service as jobs
+from app.web_collector import egress
 from app.models import User
 from app.security.deps import require_permission
 
@@ -313,7 +314,9 @@ async def _download(url: str, target: Path, size: int, sha256: str, root: Path, 
     received = 0
     try:
         timeout = httpx.Timeout(30.0, read=60.0)   # 止まった接続で導入（と本番の自動更新）を待たせ続けない
-        async with httpx.AsyncClient(timeout=timeout, follow_redirects=True, headers={"User-Agent": "ControlDeck"}) as client:
+        # 取得先は Hugging Face と GitHub（とその配布の CDN）だけ。リダイレクトの各段も https・許可ホストの中だけ（egress）
+        async with egress.pinned_client((*egress.HF_HOSTS, *egress.GITHUB_DOWNLOAD), timeout=timeout,
+                                        headers={"User-Agent": "ControlDeck"}) as client:
             async with client.stream("GET", url) as response:
                 response.raise_for_status()
                 with part.open("wb") as stream:

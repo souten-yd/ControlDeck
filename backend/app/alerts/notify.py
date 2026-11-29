@@ -10,6 +10,9 @@ from email.message import EmailMessage
 
 import httpx
 
+from app.security.offline import ExternalResearchBlocked
+from app.web_collector import egress
+
 logger = logging.getLogger("control_deck.alerts")
 
 
@@ -47,9 +50,14 @@ async def send_notification(channel_type: str, destination: str, title: str, mes
     else:  # generic webhook
         payload = {"title": title, "message": message}
     try:
-        async with httpx.AsyncClient(timeout=15) as client:
+        # 出口は egress の 1 か所。Webhook の URL は管理者が設定するが、内部のアドレス（ループバック・LAN・メタデータ）へは
+        # 出さない。LAN の機器（Gotify・Home Assistant など）へ送るときは設定 egress.lan_allowed_hosts に書く。リダイレクトは辿らない。
+        async with egress.guarded_client(timeout=15, policy=egress.configured_lan_policy()) as client:
             r = await client.post(destination, json=payload)
         return r.status_code < 400
+    except (egress.EgressRejected, ExternalResearchBlocked) as e:
+        logger.warning("通知送信を止めました (%s, %s)", channel_type, type(e).__name__)   # URL は載せない（token を含みうる）
+        return False
     except httpx.HTTPError as e:
         # Webhook URLにはtokenが含まれ得るため例外本文を出さない。
         logger.warning("通知送信失敗 (%s, %s)", channel_type, type(e).__name__)

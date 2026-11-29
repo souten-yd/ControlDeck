@@ -16,14 +16,15 @@ import shutil
 import subprocess
 import sys
 import tempfile
-import urllib.request
 from pathlib import Path
 
 from app.config import data_dir
+from app.web_collector import egress
 
 RELEASE_REPO = "Niko1221/Strata"
 INSTALLER_URL = "https://github.com/Niko1221/Strata/releases/latest/download/install.sh"
 LATEST_API = "https://api.github.com/repos/Niko1221/Strata/releases/latest"
+_INSTALLER_HOSTS = egress.GITHUB_DOWNLOAD   # github.com から配布の CDN（githubusercontent.com）へ移る
 
 
 class StrataError(RuntimeError):
@@ -108,11 +109,10 @@ def runtime_status() -> dict:
 
 
 def _download_installer() -> bytes:
-    request = urllib.request.Request(INSTALLER_URL, headers={"User-Agent": "ControlDeck-Strata-Addon"})
     try:
-        with urllib.request.urlopen(request, timeout=120) as response:
-            # Prevent a wrongly published artifact from exhausting disk/RAM.
-            payload = response.read(2_000_001)
+        # 取得先は INSTALLER_URL のホスト（とそのリダイレクト先で許したもの）だけ。上限は egress が見る（誤公開で RAM・ディスクを埋めない）
+        payload = egress.pinned_get_sync(INSTALLER_URL, hosts=_INSTALLER_HOSTS, limit=2_000_000, timeout=120,
+                                         headers={"User-Agent": "ControlDeck-Strata-Addon"})
     except Exception as exc:
         raise StrataError("公式Strataインストーラーを取得できません") from exc
     if len(payload) > 2_000_000 or not payload.startswith((b"#!/", b"# ")):
@@ -185,11 +185,9 @@ def _release_status() -> dict:
     state = {"installed_tag": current, "latest_tag": "", "update_available": False,
              "published_at": "", "error": ""}
     try:
-        request = urllib.request.Request(LATEST_API, headers={
-            "Accept": "application/vnd.github+json", "User-Agent": "ControlDeck-Strata-Addon",
-        })
-        with urllib.request.urlopen(request, timeout=20) as response:
-            metadata = json.load(response)
+        metadata = json.loads(egress.pinned_get_sync(
+            LATEST_API, hosts=egress.GITHUB_API, limit=2_000_000,
+            headers={"Accept": "application/vnd.github+json", "User-Agent": "ControlDeck-Strata-Addon"}))
         tag = str(metadata.get("tag_name") or "")
         state["latest_tag"] = tag
         state["published_at"] = str(metadata.get("published_at") or "")

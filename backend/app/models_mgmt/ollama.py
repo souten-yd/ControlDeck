@@ -374,25 +374,20 @@ async def pull_stream(model: str) -> AsyncIterator[dict]:
 
 
 async def hf_search(query: str, limit: int = 20) -> list[dict]:
-    """HuggingFace の GGUF モデルを検索する（Ollama で pull 可能な hf.co/... を提示）。"""
-    params = {"search": query, "filter": "gguf", "limit": str(limit), "sort": "downloads", "direction": "-1"}
+    """HuggingFace の GGUF モデルを検索する（Ollama で pull 可能な hf.co/... を提示）。
+    検索そのものは Hugging Face の出口（models_mgmt/hf.search_models。guarded）へ寄せた。ここは pull の指定を添えるだけ。"""
+    from app.models_mgmt import hf
+
     try:
-        async with httpx.AsyncClient(timeout=20, headers={"User-Agent": "ControlDeck/1.0"}) as client:
-            r = await client.get("https://huggingface.co/api/models", params=params)
-    except httpx.HTTPError as e:
-        raise OllamaError(f"HuggingFace 検索に失敗しました: {e}")
-    if r.status_code >= 400:
-        raise OllamaError(f"HuggingFace 検索エラー ({r.status_code})")
-    out = []
-    for m in r.json():
-        repo = m.get("id", "")
-        out.append({
-            "repo": repo,
-            "downloads": m.get("downloads", 0),
-            "likes": m.get("likes", 0),
-            "pull_hint": f"hf.co/{repo}",  # 量子化違いは :Q4_K_M 等で指定
-        })
-    return out
+        rows = await hf.search_models(query, limit)
+    except hf.HfError as e:
+        raise OllamaError(str(e)) from e
+    return [{
+        "repo": row["repo"],
+        "downloads": row["downloads"],
+        "likes": row["likes"],
+        "pull_hint": f"hf.co/{row['repo']}",  # 量子化違いは :Q4_K_M 等で指定
+    } for row in rows]
 
 
 # ---- ローカル GGUF の登録（既存ダウンロードモデルの取り込み） ----

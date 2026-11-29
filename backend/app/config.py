@@ -232,6 +232,30 @@ class AddonsConfig(BaseModel):
             raise ValueError("addons.allowed_originsを重複させることはできません")
         return normalized
 
+class EgressConfig(BaseModel):
+    """外部への HTTP の出口（web_collector/egress）の、管理者が許す LAN の宛先。既定は空＝LAN・ループバック・メタデータへは出ない。
+
+    Workflow の http.request・ダウンロード・webhook ノードと通知の Webhook が、LAN の機器（NAS・Home Assistant・Gotify など）を
+    呼ぶ正当な使い方のための明示の許可。ワークフローの定義（利用者・LLM が書ける）では広げられず、この設定ファイルだけが決める。
+    書けるのは IP（192.168.1.10）・CIDR（192.168.1.0/24）・名前（nas.local。解決先が LAN のときだけ通す）。
+    ループバック・リンクローカル（169.254.169.254 のメタデータ）・公開の範囲は書いても通らない。"""
+
+    lan_allowed_hosts: list[str] = Field(default_factory=list, max_length=32)
+
+    @field_validator("lan_allowed_hosts")
+    @classmethod
+    def _lan_hosts(cls, value: list[str]) -> list[str]:
+        import re
+
+        out: list[str] = []
+        for entry in value:
+            text = str(entry).strip().lower()
+            if not re.fullmatch(r"[a-z0-9._:/\-]{1,253}", text):
+                raise ValueError("egress.lan_allowed_hostsは IP・CIDR・ホスト名で書いてください")
+            out.append(text)
+        return list(dict.fromkeys(out))
+
+
 class Config(BaseModel):
     server: ServerConfig = ServerConfig()
     security: SecurityConfig = SecurityConfig()
@@ -244,6 +268,7 @@ class Config(BaseModel):
     ui: UIConfig = UIConfig()
     applications: ApplicationsConfig = ApplicationsConfig()
     addons: AddonsConfig = AddonsConfig()
+    egress: EgressConfig = EgressConfig()
     data_dir: str = "~/.local/share/control-deck"
     # GitHub 管理でクローンするリポジトリの格納先
     git_apps_dir: str = "~/ControlDeckApps"

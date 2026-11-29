@@ -14,7 +14,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from html.parser import HTMLParser
-from urllib.parse import urljoin, urlsplit
+from urllib.parse import urlsplit
 
 from sqlalchemy import func, select, update
 
@@ -86,8 +86,8 @@ async def fetch_page_image(url: str) -> str | None:
         async with egress.guarded_client(timeout=PER_ITEM_SECONDS, headers={"User-Agent": UA, "Accept": "text/html,application/xhtml+xml;q=0.9,*/*;q=0.5"}) as client:
             for _ in range(MAX_REDIRECTS + 1):
                 async with client.stream("GET", current) as resp:
-                    if resp.status_code in (301, 302, 303, 307, 308) and resp.headers.get("location"):
-                        nxt = urljoin(current, resp.headers["location"])
+                    nxt = egress.redirect_target(current, resp)
+                    if nxt is not None:
                         if urlsplit(nxt).scheme not in ("http", "https"):
                             return None
                         current = nxt

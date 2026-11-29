@@ -1,5 +1,10 @@
 # 実装状況
 
+## 2026-11-29 外への HTTP の出口を egress の 1 か所へ（安全の最適化）
+- Workflow の http.request・ダウンロード・webhook と通知の Webhook を `egress.guarded_client` へ（内部アドレス・リダイレクトの各段・秘密のスコープで断る）。LAN は管理者の設定 `egress.lan_allowed_hosts` で許したものだけ（メタデータの 169.254.x.x は通さない）。
+- GitHub・HF・PyPI・Docker Hub などの取得は `egress.pinned_get_sync` / `pinned_stream_sync` / `pinned_client`（https・許可ホスト・各段の検査）。HF のクライアントを 1 系統に、ollama の HF 検索の重複を消した。リダイレクトの判定 `egress.redirect_target` を 7 か所で共通に。
+- route-verify の例外 38 → 3（LLM の出口の統合 #772 と合わせて）。試験 `test_egress_unify.py`（63 件）。
+
 ## 2026-11-29 鍵のない会話から守る資料を Deep Research の情報源にしない
 - チャットの検索（`/chat/search` の deep）は、鍵のない会話（会話の指定なしを含む）で守る資料のコレクション（特許・規格）を情報源にすると 409。それまではその場だけ秘密にして結果を鍵のない会話へ返していた（後でクラウドへ履歴ごと出る道）。試験 `test_chat_search_refuses_protected_sources_unless_the_conversation_is_locked`。
 

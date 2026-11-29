@@ -17,13 +17,15 @@ import json
 import os
 import re
 import threading
-import urllib.request
 from pathlib import Path
 
 import httpx
 
 from app.config import data_dir
 from app.models_mgmt import container_runtime as cr
+from app.web_collector import egress
+
+_FETCH_LIMIT = 2_000_000   # リリースの情報の本文の上限（バイト）
 
 RUNTIME = "radiance"
 IMAGE = "docker.io/stilldeadcode/radiance"
@@ -119,12 +121,11 @@ def _version_key(tag: str) -> tuple[int, int, int]:
 
 
 def _latest_tag() -> str:
-    try:
-        request = urllib.request.Request(_TAGS, headers={"Accept": "application/json",
-                                                         "User-Agent": "ControlDeck-Radiance"})
-        with urllib.request.urlopen(request, timeout=20) as response:
-            rows = json.load(response).get("results", [])
-    except (OSError, ValueError, AttributeError) as exc:
+    try:   # 取得先は Docker Hub だけ（egress の固定ホストの取得。リダイレクトの各段も検査する）
+        body = egress.pinned_get_sync(_TAGS, hosts=egress.DOCKER_HUB, limit=_FETCH_LIMIT,
+                                      headers={"Accept": "application/json", "User-Agent": "ControlDeck-Radiance"})
+        rows = json.loads(body).get("results", [])
+    except (OSError, ValueError, AttributeError, egress.EgressRejected) as exc:
         raise RadianceError("Radianceのリリースタグを取得できません") from exc
     tags = [str(row.get("name")) for row in rows
             if isinstance(row, dict) and _TAG.fullmatch(str(row.get("name")))]

@@ -23,7 +23,7 @@ from datetime import datetime
 
 import httpx
 
-from app.models_mgmt.hf import HF_API, HfError, _headers
+from app.models_mgmt.hf import HF_API, HfError, _client
 
 logger = logging.getLogger("control_deck.models_mgmt.hf_search")
 
@@ -243,7 +243,7 @@ async def _list_query(client, *, params: list[tuple[str, str]], want: int) -> li
 async def trending_gguf(limit: int = 20) -> list[dict]:
     """話題の GGUF（trendingScore の高い順）。ニュースの専門ページ（app/news）が AI モデルの新着として使う。
     1 行は summarize と同じ形（id・url・created・downloads・likes・pipeline・params_b …）。"""
-    async with httpx.AsyncClient(timeout=30, headers=_headers(), follow_redirects=True) as client:
+    async with _client(30, follow=True) as client:
         rows = await _list_query(client, params=[("filter", "gguf"), ("sort", "trendingScore"), ("direction", "-1")], want=limit)
     return [summarize(row, via="trending") for row in rows[:limit]]
 
@@ -373,7 +373,7 @@ async def search(query: str, *, author: str = "", sort: str = "updated", limit: 
     warnings: list[str] = []
     queries: list[dict] = []
 
-    async with httpx.AsyncClient(timeout=30, headers=_headers(), follow_redirects=True) as client:
+    async with _client(30, follow=True) as client:
         sem = asyncio.Semaphore(4)
 
         async def run(label: str, extra: list[tuple[str, str]], *, by_downloads: bool = False, size: int = 0) -> None:

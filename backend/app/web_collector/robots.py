@@ -80,10 +80,9 @@ async def check(url: str, *, policy: egress.Policy | None = None, timeout: float
                 url_robots = f"{origin}/robots.txt"
                 for _ in range(3):  # robots.txt のリダイレクトは 3 段まで（各段は検査される）
                     response = await client.get(url_robots)
-                    if response.status_code in (301, 302, 303, 307, 308) and response.headers.get("location"):
-                        from urllib.parse import urljoin
-
-                        url_robots = urljoin(url_robots, response.headers["location"])
+                    nxt = egress.redirect_target(url_robots, response)
+                    if nxt is not None:
+                        url_robots = nxt
                         continue
                     status = response.status_code
                     body = response.text[:500_000] if status < 400 else ""

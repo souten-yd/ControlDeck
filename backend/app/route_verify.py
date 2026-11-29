@@ -30,7 +30,8 @@ GUARD_MARKERS: dict[str, tuple[str, ...]] = {
     "local_only": ("require_local_target", "local_only=True", "require_local_for", "require_local_endpoint", "local_only"),
     "confidential": ("confidential_request_kwargs", "in_confidential_scope", "ensure_external_allowed",
                      "refuse_confidential_cloud", "protection.", "confidential"),
-    "ssrf_guard": ("guarded_client", "guarded_transport", "ensure_external_allowed", "allowed_endpoint"),
+    "ssrf_guard": ("guarded_client", "guarded_transport", "guarded_sync_client", "pinned_client", "pinned_get_sync", "pinned_stream_sync",
+                   "ensure_external_allowed", "allowed_endpoint"),
     "auth": ("require_permission", "require_admin", "_team_for", "require_user", "get_current_user",
              "compare_digest", "hmac.", "Bearer", "authorization"),
     "content_fingerprint": ("content_guard", "refuse_protected_content"),
@@ -52,7 +53,8 @@ NETWORK_CALLS = {"httpx.Client", "httpx.AsyncClient", "urllib.request.urlopen", 
                  "requests.get", "requests.post", "requests.put", "requests.delete", "requests.request",
                  "requests.Session", "aiohttp.ClientSession"}
 # check_destination: LLM の出口の関所（runtime_provider。機密・ローカル専用の検査のあと ensure_external_allowed を呼ぶ）
-GUARD_CALLS = {"guarded_client", "guarded_transport", "ensure_external_allowed", "check_destination"}
+GUARD_CALLS = {"guarded_client", "guarded_transport", "guarded_sync_client", "pinned_client", "pinned_get_sync",
+               "pinned_stream_sync", "ensure_external_allowed", "check_destination"}
 # 出口の検査を実装する側（定義そのもの）は対象外
 EGRESS_IMPLEMENTERS = {"backend/app/security/offline.py"}
 
@@ -73,6 +75,7 @@ ALLOWED_EGRESS: dict[str, str] = {
     "backend/app/models_mgmt/llama.py": "宛先は 127.0.0.1:ポート（llama-server の health・slots）",
     "backend/app/models_mgmt/ai_gateway.py": "上流は loopback の中継だけ（ip_address(...).is_loopback の検査）",
     "backend/app/models_mgmt/providers.py": "宛先は 127.0.0.1 のローカルの LLM の探索",
+    "backend/app/models_mgmt/ollama.py": "宛先は設定の Ollama の base_url（既定は 127.0.0.1:11434。管理者の設定）。Hugging Face の検索は hf.search_models（guarded）へ寄せた",
     "backend/app/models_mgmt/gateway.py": "宛先は登録済みのランタイムとミラーの上流（利用者の設定）。外部モデルは cloud.py の経路",
     "backend/app/integrations/opencode/chat_server.py": "宛先は 127.0.0.1 の OpenCode serve・ゲートウェイ（trust_env=False）",
     "backend/app/integrations/opencode/addon_mcp_bridge.py": "宛先は本体の MCP（loopback。橋は箱の外のホストで動く）",
@@ -86,14 +89,15 @@ ALLOWED_EGRESS: dict[str, str] = {
 
 # egress の owner のファイルの中でも、呼び出し（それを含む関数）ごとに内部だけ・検査済みと言えるもの（理由つき。キーは "ファイル::関数"）
 ALLOWED_CALLS: dict[str, str] = {
-    "backend/app/features/release_bundle.py::_bounded_get": "https と許可ホスト（api.github.com）だけ。最終 URL も再検査する",
-    "backend/app/features/release_bundle.py::_download": "https と許可ホスト（GitHub の配布ホスト）だけ。最終 URL も再検査する",
     "backend/app/features/release_bundle.py::_wait_health": "更新したサービス自身の health（同じ機械）",
     "backend/app/features/release_bundle.py::health": "導入したサービス自身の health_url（同じ機械）",
     "backend/app/maintenance/self_update.py::_health_check": "宛先は 127.0.0.1:本体のポートだけ",
     "backend/app/models_mgmt/maya_s.py::health": "宛先は 127.0.0.1:ポートだけ",
     "backend/app/models_mgmt/maya_s.py::prompt_room": "宛先は 127.0.0.1:ポートだけ",
     "backend/app/news/hub_discovery.py::_probe_local": "宛先は 127.0.0.1:8787 だけ",
+    "backend/app/models_mgmt/radiance.py::prompt_room": "宛先は 127.0.0.1:ポートだけ",
+    "backend/app/models_mgmt/sly_radiance.py::prompt_room": "宛先は 127.0.0.1:ポートだけ",
+    "backend/app/web_collector/egress.py::guarded_sync_client": "出口の検査そのものの定義（GuardedSyncBackend が名前解決→全アドレス検査→検査済みの IP へ接続）",
     "backend/app/alerts/webpush.py::send_to": "送る前に send_one が allowed_endpoint（既知の push service の許可リスト）で検査する",
 }
 
@@ -110,65 +114,13 @@ _PUBLIC = "公開情報の取得で機密は送らない。ただし guarded_cli
 _ISSUE_CALL = "route-verify 課題: この呼び出しを guarded_client へ寄せる（または許可の理由を ALLOWED_CALLS に書く）"
 _ISSUE_EGRESS = "route-verify 課題: 地図の外の出口を guarded_client へ寄せ、egress のルートとして地図に足す"
 KNOWN_GAPS: dict[tuple[str, str], Gap] = {
-    ("backend/app/models_mgmt/gpu_release.py", "egress_outside_map"):
-        Gap(f"GitHub Releases の取得（follow_redirects=True）。{_PUBLIC}", _ISSUE_EGRESS, "中"),
-    ("backend/app/models_mgmt/radiance.py", "egress_outside_map"):
-        Gap(f"Docker Hub のタグ取得（urlopen）。{_PUBLIC}", _ISSUE_EGRESS, "低"),
-    ("backend/app/models_mgmt/sly_radiance.py", "egress_outside_map"):
-        Gap(f"GitHub API のリリース取得（urlopen）。{_PUBLIC}", _ISSUE_EGRESS, "低"),
-    ("backend/app/models_mgmt/ollama.py", "egress_outside_map"):
-        Gap("huggingface.co の検索（固定 URL）と、設定で変えられる Ollama の base_url への通信。guarded_client を通らない", _ISSUE_EGRESS, "中"),
-    ("backend/app/speech/supertonic.py", "egress_outside_map"):
-        Gap(f"保管庫づくりの取得（Hugging Face・PyPI・git。follow_redirects=True）。{_PUBLIC}", _ISSUE_EGRESS, "低"),
-    ("backend/app/workflows/asr.py", "egress_outside_map"):
-        Gap(f"ASR モデルの取得（Hugging Face・GitHub。follow_redirects=True）。{_PUBLIC}", _ISSUE_EGRESS, "中"),
-    ("backend/app/workflows/cpu_reranker.py", "egress_outside_map"):
-        Gap(f"reranker モデルの取得（Hugging Face・PyTorch。follow_redirects=True）。{_PUBLIC}", _ISSUE_EGRESS, "低"),
     ("backend/app/flow_app/bundle/flowapp/runner.py", "egress_outside_map"):
         Gap("フロー App のノードの base_url（利用者が設定する任意の URL）への POST。出口の検査なし", _ISSUE_EGRESS, "中"),
-    ("backend/app/applications/health.py", "egress_outside_map"):
-        Gap("管理アプリのヘルスチェックの URL（利用者が設定する任意の http(s)）。内部アドレスを拒否しない（GET だけ・管理者の設定）", _ISSUE_EGRESS, "低"),
     # --- 呼び出しごとの検査（egress の owner でも、出口の検査を通らない呼び出し）
-    ("backend/app/workflows/nodes.py::node_http_request", "egress_call_unguarded"):
-        Gap("Workflow の http.request ノード。利用者が決めた任意の URL へ素の httpx で送る（出口の検査・confidential・オフラインの確認なし）", _ISSUE_CALL, "高"),
-    ("backend/app/workflows/nodes.py::node_http_download", "egress_call_unguarded"):
-        Gap("Workflow のダウンロードノード。任意の URL から取得して保存する（出口の検査なし）", _ISSUE_CALL, "高"),
-    ("backend/app/workflows/nodes.py::node_webhook", "egress_call_unguarded"):
-        Gap("Workflow の webhook ノード。利用者が決めた URL へ素の httpx で送る（出口の検査なし）", _ISSUE_CALL, "高"),
-    ("backend/app/alerts/notify.py::send_notification", "egress_call_unguarded"):
-        Gap("通知の Webhook（Discord・Slack・汎用）。利用者が設定した URL へ素の httpx で送る。内部アドレスを拒否しない（管理者の設定）", _ISSUE_CALL, "中"),
-    ("backend/app/models_mgmt/hf_search.py::trending_gguf", "egress_call_unguarded"):
-        Gap("huggingface.co の取得（固定ホスト）。guarded_client を通らない", _ISSUE_CALL, "低"),
-    ("backend/app/models_mgmt/hf_search.py::search", "egress_call_unguarded"):
-        Gap("huggingface.co の検索（固定ホスト）。検索語が外へ出る。guarded_client を通らない", _ISSUE_CALL, "低"),
-    ("backend/app/models_mgmt/maya_s.py::_latest_release", "egress_call_unguarded"):
-        Gap("GitHub のリリース取得（urlopen・固定ホスト）。出口の検査なし", _ISSUE_CALL, "低"),
-    ("backend/app/models_mgmt/strata.py::_download_installer", "egress_call_unguarded"):
-        Gap("Strata の導入物の取得（urlopen）。出口の検査なし", _ISSUE_CALL, "低"),
-    ("backend/app/models_mgmt/strata.py::_release_status", "egress_call_unguarded"):
-        Gap("Strata のリリース確認（urlopen・固定ホスト）。出口の検査なし", _ISSUE_CALL, "低"),
-    ("backend/app/maintenance/self_update.py::_remote_release", "egress_call_unguarded"):
-        Gap("GitHub のリリース確認（urlopen・固定ホスト）。出口の検査なし", _ISSUE_CALL, "低"),
-    ("backend/app/news/hub_link.py::_client", "egress_call_unguarded"):
-        Gap("ニュースハブとの通信（利用者が登録した LAN の URL・リダイレクトなし）。出口の検査なし", _ISSUE_CALL, "低"),
-    ("ext-hf-search", "egress_without_claim"):
-        Gap("外部へ出る egress だが guards に ssrf_guard も approval も無い（confidential だけ）", "route-verify 課題: guards に ssrf_guard か approval の実装を足す（または地図を直す）", "低"),
-    ("ext-hf-catalog-details", "egress_without_claim"):
-        Gap("外部へ出る egress だが guards に ssrf_guard も approval も無い（confidential だけ）", "route-verify 課題: guards に ssrf_guard か approval の実装を足す（または地図を直す）", "低"),
-    ("ext-news-hub-link", "egress_without_claim"):
-        Gap("LAN のハブへ出る egress だが guards に ssrf_guard も approval も無い（地図の誤りか実装の不足）", "route-verify 課題: guards に ssrf_guard か approval の実装を足す（または地図を直す）", "低"),
-    ("ext-hub-expand", "egress_without_claim"):
-        Gap("検索の問いの文を LAN のハブへ送る egress だが guards に ssrf_guard も approval も無い", "route-verify 課題: guards に ssrf_guard か approval の実装を足す（または地図を直す）", "中"),
     # --- 守りの主張が裏付けられないもの
-    ("ext-release-update", "guard:ssrf_guard"):
-        Gap("地図は ssrf_guard と書くが、更新の取得（release_bundle・self_update・auto_update・strata）は guarded_client・ensure_external_allowed を通らない。"
-            "地図の誤りか、実装の不足", "route-verify 課題: 更新の取得を guarded_client へ寄せるか、地図から ssrf_guard を外す", "中"),
     ("llm-visual-review", "guard:local_only"):
         Gap("実装は在る（pick_models が external・cloud のモデルを除き、宛先は loopback のゲートウェイ）が、"
             "require_local_target などの共通の守りを通らない。共通の関数へ寄せるか目印を足す", "route-verify 課題: local_only の共通の関数へ寄せる", "低"),
-    ("notify-channels", "guard:no_secrets"):
-        Gap("地図は「送り先の URL・認証は暗号化して保存」と書くが、owner（alerts/notify.py）に暗号化の実装は無い（保存側は別のファイル）。"
-            "地図の誤り: 保存する側のファイルを owner に足す", "route-verify 課題: 保存側を owner に足すか、暗号化を確認する", "低"),
     ("sbx-relay-mcp", "guard:no_secrets"):
         Gap("「トークンを箱へ返さない」はヘッダを捨てる実装（x-control-deck-mcp-token など）で、暗号化・0600 等の目印は無い。否定の主張は静的には証明できない",
             "route-verify 課題: 返さないことを確かめる試験を足す", "低"),

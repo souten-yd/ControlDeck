@@ -23,10 +23,10 @@ import subprocess
 import time
 import sys
 import tempfile
-import urllib.request
 from pathlib import Path
 
 from app.config import data_dir
+from app.web_collector import egress
 
 logger = logging.getLogger(__name__)
 
@@ -213,13 +213,11 @@ def _exec(argv: list[str], *, cwd: Path | None = None, timeout: int = 120,
 
 
 def _latest_release() -> str:
-    try:
-        request = urllib.request.Request(
-            _RELEASE, headers={"Accept": "application/vnd.github+json",
-                               "User-Agent": "ControlDeck-Maya-S"})
-        with urllib.request.urlopen(request, timeout=20) as response:
-            meta = json.load(response)
-    except (OSError, ValueError) as exc:
+    try:   # 取得先は GitHub API だけ（egress の固定ホストの取得）
+        meta = json.loads(egress.pinned_get_sync(
+            _RELEASE, hosts=egress.GITHUB_API, limit=2_000_000,
+            headers={"Accept": "application/vnd.github+json", "User-Agent": "ControlDeck-Maya-S"}))
+    except (OSError, ValueError, egress.EgressRejected) as exc:
         raise MayaError("Project MayaのGitHub Releaseを取得できません") from exc
     tag = meta.get("tag_name")
     if not isinstance(tag, str) or not _TAG.fullmatch(tag):

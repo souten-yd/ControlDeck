@@ -131,8 +131,9 @@ async def http_get(url: str, headers: dict, max_bytes: int, *, policy: egress.Po
                 if parts.scheme != "https" or not _allowed_host(parts.hostname or ""):
                     raise DataApiError(f"API の許可リスト外へのリダイレクト: {parts.hostname}", status="security_rejected", stop=True)
                 async with client.stream("GET", current) as response:
-                    if response.status_code in (301, 302, 303, 307, 308) and response.headers.get("location"):
-                        current = urljoin(current, response.headers["location"])
+                    nxt = egress.redirect_target(current, response)
+                    if nxt is not None:
+                        current = nxt
                         continue
                     chunks, size, truncated = [], 0, False
                     async for chunk in response.aiter_bytes():

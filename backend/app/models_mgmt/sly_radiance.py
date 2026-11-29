@@ -18,13 +18,15 @@ import json
 import os
 import re
 import threading
-import urllib.request
 from pathlib import Path
 
 import httpx
 
 from app.config import data_dir
 from app.models_mgmt import container_runtime as cr
+from app.web_collector import egress
+
+_FETCH_LIMIT = 2_000_000   # リリースの情報の本文の上限（バイト）
 
 RUNTIME = "sly-radiance"
 IMAGE = "ghcr.io/slybase/vllm-sly-radiance"
@@ -129,12 +131,11 @@ def _version_key(tag: str) -> tuple[int, int, int]:
 
 def _latest_tag() -> str:
     """The newest GitHub Release `vX.Y.Z` as the image tag `X.Y.Z-rocm10.1`."""
-    try:
-        request = urllib.request.Request(_RELEASE, headers={"Accept": "application/vnd.github+json",
-                                                            "User-Agent": "ControlDeck-SlyRadiance"})
-        with urllib.request.urlopen(request, timeout=20) as response:
-            name = str(json.load(response).get("tag_name") or "")
-    except (OSError, ValueError, AttributeError) as exc:
+    try:   # 取得先は GitHub API だけ（egress の固定ホストの取得）
+        body = egress.pinned_get_sync(_RELEASE, hosts=egress.GITHUB_API, limit=_FETCH_LIMIT,
+                                      headers={"Accept": "application/vnd.github+json", "User-Agent": "ControlDeck-SlyRadiance"})
+        name = str(json.loads(body).get("tag_name") or "")
+    except (OSError, ValueError, AttributeError, egress.EgressRejected) as exc:
         raise SlyRadianceError("Sly-Radianceのリリースを取得できません") from exc
     match = _RELEASE_TAG.fullmatch(name)
     if not match:

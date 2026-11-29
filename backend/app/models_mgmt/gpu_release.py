@@ -23,6 +23,8 @@ from pathlib import Path
 
 import httpx
 
+from app.web_collector import egress
+
 logger = logging.getLogger("control_deck.gpu_release")
 
 API_ROOT = "https://api.github.com"
@@ -59,9 +61,9 @@ async def fetch_release(repo: str, *, tag: str = "", use_cache: bool = True) -> 
     url = (f"{API_ROOT}/repos/{repo}/releases/tags/{tag}" if tag
            else f"{API_ROOT}/repos/{repo}/releases/latest")
     try:
-        async with httpx.AsyncClient(timeout=20, headers={"User-Agent": USER_AGENT}) as client:
+        async with egress.pinned_client(egress.GITHUB_API, timeout=20, headers={"User-Agent": USER_AGENT}) as client:
             response = await client.get(url)
-    except httpx.HTTPError as exc:
+    except (httpx.HTTPError, egress.EgressRejected) as exc:
         raise ReleaseError(f"リリース情報を取得できませんでした（{repo}）") from exc
     if response.status_code == 404:
         raise ReleaseError(f"リリースが見つかりません（{repo}{f' / {tag}' if tag else ''}）")
@@ -113,13 +115,13 @@ async def fetch_checksums(assets: list[dict]) -> dict[str, str]:
     if entry is None or entry["size"] > MAX_CHECKSUM_BYTES:
         return {}
     try:
-        async with httpx.AsyncClient(timeout=20, follow_redirects=True,
-                                     headers={"User-Agent": USER_AGENT}) as client:
+        async with egress.pinned_client(egress.GITHUB_DOWNLOAD, timeout=20,
+                                        headers={"User-Agent": USER_AGENT}) as client:
             response = await client.get(entry["download_url"])
         if response.status_code >= 400:
             return {}
         text = response.text
-    except (httpx.HTTPError, UnicodeDecodeError):
+    except (httpx.HTTPError, egress.EgressRejected, UnicodeDecodeError):
         return {}
     sums: dict[str, str] = {}
     for line in text.splitlines():
@@ -138,8 +140,8 @@ async def download_asset(job, asset: dict, destination: Path, *, expected_sha256
     done = 0
     total = int(asset.get("size") or 0)
     try:
-        async with httpx.AsyncClient(timeout=None, follow_redirects=True,
-                                     headers={"User-Agent": USER_AGENT}) as client:
+        async with egress.pinned_client(egress.GITHUB_DOWNLOAD, timeout=None,
+                                        headers={"User-Agent": USER_AGENT}) as client:
             async with client.stream("GET", asset["download_url"]) as response:
                 if response.status_code >= 400:
                     raise ReleaseError(f"ダウンロードに失敗しました（HTTP {response.status_code}）")
@@ -150,7 +152,7 @@ async def download_asset(job, asset: dict, destination: Path, *, expected_sha256
                         done += len(chunk)
                         if job is not None:
                             job.set_progress(label, done, total or done)
-    except httpx.HTTPError as exc:
+    except (httpx.HTTPError, egress.EgressRejected) as exc:
         destination.unlink(missing_ok=True)
         raise ReleaseError("ダウンロード中に通信が切れました") from exc
     hexdigest = digest.hexdigest()

@@ -147,11 +147,7 @@ def test_catalog_matches_the_readme_rows():
 
 
 def test_release_tag_conversion(monkeypatch):
-    class Response:
-        def __enter__(self): return self
-        def __exit__(self, *a): return False
-        def read(self): return b'{"tag_name": "v1.14.0"}'
-    monkeypatch.setattr(sly.urllib.request, "urlopen", lambda *a, **k: Response())
+    monkeypatch.setattr(sly.egress, "pinned_get_sync", lambda *a, **k: b'{"tag_name": "v1.14.0"}')
     assert sly._latest_tag() == "1.14.0-rocm10.1"
     assert sly._version_key("1.14.0-rocm10.1") > sly._version_key(sly.PINNED_TAG)
 

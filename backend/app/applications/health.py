@@ -21,6 +21,7 @@ from app.config import get_config
 from app.files import service as files
 from app.models import ManagedApplication
 from app.schemas.apps import HealthCheckConfig, HealthCheckResult
+from app.web_collector import egress
 
 _cache: dict[int, HealthCheckResult] = {}
 _runtime_states: dict[int, str] = {}
@@ -131,7 +132,8 @@ def run(config: HealthCheckConfig, *, process_running: bool) -> HealthCheckResul
         if config.type == "http":
             if not config.url.startswith(("http://", "https://")):
                 return _result(False, "HTTP URLが不正です", started)
-            with httpx.Client(timeout=config.timeout_seconds, follow_redirects=False) as client:
+            # 出口は egress の 1 か所。管理アプリの URL は同じ機械・LAN が普通なので通すが、クラウドのメタデータ（169.254.x.x）へは出ない
+            with egress.guarded_sync_client(timeout=config.timeout_seconds, policy=egress.PRIVATE_OK_POLICY) as client:
                 with client.stream("GET", config.url) as response:
                     body = b""
                     for chunk in response.iter_bytes():
@@ -151,7 +153,7 @@ def run(config: HealthCheckConfig, *, process_running: bool) -> HealthCheckResul
             ok, message = _run_allowed_command(config.command_id, config.timeout_seconds)
             return _result(ok, message, started)
         return _result(False, "未対応のヘルスチェックです", started)
-    except (OSError, httpx.HTTPError, files.FileAccessError, ValueError) as e:
+    except (OSError, httpx.HTTPError, egress.EgressRejected, files.FileAccessError, ValueError) as e:
         return _result(False, f"確認失敗: {e}", started)
 
 
