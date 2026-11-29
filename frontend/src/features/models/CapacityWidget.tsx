@@ -54,6 +54,7 @@ function EndpointRows({ item }: { item: EndpointCapacity }) {
   const kvPct = item.ctx_total > 0 ? Math.min(100, (item.ctx_used / item.ctx_total) * 100) : 0;
   // 色は受付の線を基準にする。線に届いたら赤、手前で橙。
   const admitPct = item.usable > 0 ? (item.ctx_used / item.usable) * 100 : 0;
+  const generating = item.phase === "think" || item.phase === "generate";
   const tone = admitPct >= 100 ? "bg-red-500" : admitPct >= 75 ? "bg-amber-500" : "bg-accent-600";
   // 待ち行列と埋まり具合から、体感の混み具合を一語で示す。
   return (
@@ -69,7 +70,7 @@ function EndpointRows({ item }: { item: EndpointCapacity }) {
       {/* 前処理と生成は両方いつも出す。動いていない間は直前に測った値。 */}
       <Row label={item.phase === "prefill" ? "前処理中" : "前処理"}>
         <span className="flex flex-wrap items-baseline gap-x-2">
-          {item.prefill_tokens_per_second > 0 || item.phase === "prefill"
+          {item.prefill_tokens_per_second > 0
             ? <span>{item.prefill_tokens_per_second.toFixed(0)} tok/s</span>
             : <span className="text-zinc-400">—</span>}
           {item.phase === "prefill" && item.prompt_tokens > 0 && (
@@ -82,14 +83,17 @@ function EndpointRows({ item }: { item: EndpointCapacity }) {
       </Row>
       <Row label={item.phase === "think" ? "思考中" : item.phase === "generate" ? "生成中" : "生成"}>
         <span className="flex flex-wrap items-baseline gap-x-2">
-          {item.tokens_per_second > 0 || item.busy > 0
+          {/* 生成している間だけ合計を出す。読み込み中（前処理）や待機中は直前の 1 本の値を「前回」と添える
+              （以前は前処理中も「0.0 tok/s」や前の会話の値が現在の速さに見えた）。 */}
+          {generating && item.tokens_per_second > 0
             ? <span>{item.tokens_per_second.toFixed(1)} tok/s</span>
-            : <span className="text-zinc-400">—</span>}
-          {item.tokens_per_second_single > 0 && (
-            <span className="text-[10px] text-zinc-400">
-              {item.busy > 0 ? `1本あたり ${item.tokens_per_second_single.toFixed(1)}` : "前回"}
-            </span>
+            : item.tokens_per_second_single > 0
+              ? <span>{item.tokens_per_second_single.toFixed(1)} tok/s</span>
+              : <span className="text-zinc-400">—</span>}
+          {generating && item.busy > 1 && item.tokens_per_second_single > 0 && (
+            <span className="text-[10px] text-zinc-400">1本あたり {item.tokens_per_second_single.toFixed(1)}</span>
           )}
+          {!generating && item.tokens_per_second_single > 0 && <span className="text-[10px] text-zinc-400">前回</span>}
         </span>
       </Row>
       <Row label="待ち行列">

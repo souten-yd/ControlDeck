@@ -90,6 +90,11 @@
 - 直し: `close` が、既存の `stop`（リーダー）と `team_runner.stop_team`（担い手）を使って走っている実行を止め、終わるまで待ってから閉じる（`team_runner.stop_team_and_wait`）。止まらなければ 409。画面とアシスタントの道具（`nexarch_team_finish` の close）は同じ `team_leader.close` を通る。試験 `test_close_stops_running_worker_and_leader_runs`。
 - 担当: Claude。
 
+## [対応済み] アシスタントの会話の始まりが常に「プリフィル中」・Models の tok/s が実態とずれる・Maya-M-Derisked の取得が 404（2026-11-29）
+- **会話の始まりの段**: 原因は、`chat_persist` が最初の 1 トークンまでを一律 `phase=prefill`（「モデルの準備とプロンプトの読み込み」）で送っていたこと。ゲートウェイは起動・順番待ちの間は応答を返さないので、画面はモデルの起動中・他モデルの起動待ちでも「プリフィル中」のままだった。直し: `models_mgmt/model_wait.py` が 1 秒ごとに「起動中（loading）／順番待ち（queued。待つ相手の名前つき）／読み込み中（prefill）／応答待ち（外のモデル）」を判定して stats に送る（`SwapScheduler.wait_state` が待ちの理由を返す）。画面（`ChatMessage.tsx`）は段ごとの文言で出す。試験 `test_model_wait_phase.py`・`e2e/assistant-model-wait-phase.spec.ts`。
+- **tok/s**: (1) llama.cpp の速さは累計の差分を「窓（45 秒）の最古の点」で割っていたので、止まっている間が薄めて実際の 1/3〜1/10 に見えた（前処理 1,000 が 100 台）。動いた間隔だけで割り、動いていない間は直前の値を残す（画面は「前回」）。1 本あたりは「生成している slot」で割る（前処理中の slot で割ると遅く出た）。(2) Strata / Maya-S は、中継の時間から推した値（プロンプト全体 ÷ 最初の文字まで、流れた塊の数 ÷ 時間）でなく、エンジンの `/metrics` の自分の値（`live.tok_s`・`decode_tok_s`・`prompt_read ÷ prompt_ms`）を使う（キャッシュ読みで前処理が大きく、先読みで生成が小さく出ていた）。(3) 「1本あたり」に前の会話の値が出ていた・前処理中に「0.0 tok/s」や前の値が現在の値に見えた点を、`live_stats.snapshot` と `CapacityWidget` で直した。試験 `test_live_stats.py`・`test_llama_kv_capacity.py`。残り: Radiance の前処理は ControlDeck の中継の時間の推定のまま（エンジンが値を持たない）。
+- **Maya-M-Derisked の 404**: 上流の repo（`peasantsmith/GLM-5.3-Flash-Maya-M-Derisked-IQ2_S-GGUF`）は存在し、ファイルは repo の直下にある（2026-11-29 に HF の一覧で確認）。Maya 本体の `maya.py` もこの項目だけ `"folder": ""` と宣言している。`maya_probe.glm_entry` が空を「無い」と読んで手元のフォルダ名 `Maya-M-Derisked/` を repo の中の道に付け、存在しない `Maya-M-Derisked/…gguf` を取りに行っていた（目録の URL・ファイル名の誤りではなく、写し方の誤り）。直し: repo 内のフォルダ（空もそのまま）と手元のフォルダ名を分け、空なら repo の根をモデルのフォルダにする。試験 `test_glm_derisked_files_are_at_the_repo_root`。
+
 ## [対応済み] Maya の取得が「SHA-256 が一致しません」で失敗する（正しいファイルでも）（2026-11-29）
 - 症状: GLM Maya-M の取得が、検証の段で `GLM-5.3-Flash-Maya-M-IQ2_S-00001-of-00003.gguf の SHA-256 が一致しません。消して取り直してください` で失敗した。
 - 原因: 上流の Maya のマニフェストは、このファイルの sha256 を 2 つの値のリストで持つ（どれかと一致すればよい。Maya 本体の `tools/maya_import.py` も同じ扱い）。`maya_s._verify_download` は文字列とだけ比べていたので、リストだと中身によらず必ず不一致だった。手元のファイルは 1 つ目の値と一致（Claude が sha256sum で確認）。

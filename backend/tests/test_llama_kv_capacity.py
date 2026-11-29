@@ -279,3 +279,21 @@ def test_throughput_starts_over_after_a_long_silence(monkeypatch):
     resumed = llama._throughput(port, 600.0)
     assert stale == 0.0, "古すぎる基準は捨てて測り直す"
     assert resumed == pytest.approx(10.0), "測り直した後は普通に出る"
+
+
+def test_throughput_is_not_diluted_by_idle_time_in_the_window(monkeypatch):
+    """動いていない間を割り算に入れない。
+
+    目的: 数秒の前処理・生成が、窓（45 秒）の残りの待機で薄まらず、動いていた間の速さで出る。
+    根拠: 2026-11-29 利用者「Models の tok/sec の表示がおかしい」。窓の最古の点との差で割っていたので、
+    10 秒間 50 tok/s で動いて 30 秒止まっていると 12 tok/s に見えた（前処理は 1,000 が 100 台）。
+    """
+    port = 65003
+    llama._THROUGHPUT_SAMPLES.pop(port, None)
+    clock = [3000.0]
+    monkeypatch.setattr(llama, "time", SimpleNamespace(**{**vars(llama.time), "monotonic": lambda: clock[0]}))
+    llama._throughput(port, 0.0)
+    clock[0] += 10.0
+    assert llama._throughput(port, 500.0) == pytest.approx(50.0)     # 10 秒で 500 トークン
+    clock[0] += 30.0                                                  # 30 秒止まる
+    assert llama._throughput(port, 500.0) == pytest.approx(50.0), "止まっていた時間で薄めない"

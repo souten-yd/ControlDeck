@@ -1018,9 +1018,18 @@ async def llama_capacity(user: User = Depends(require_permission("workflows.run"
     others = [item for item in await asyncio.to_thread(local_llm.llm_instances)
               if item.get("runtime") != "llama.cpp" and item.get("loaded")]
     contexts = await asyncio.gather(*(_engine_context(item) for item in others)) if others else []
-    for item, (ctx_active, ctx_max) in zip(others, contexts, strict=True):
+    for item, (ctx_active, ctx_max, own) in zip(others, contexts, strict=True):
         port = int(item.get("port") or 0)
         stats = live_stats.snapshot(port)
+        # エンジンが自分で測った速さがあればそれを使う（Strata / Maya-S）。無い分は ControlDeck の中継の計測。
+        busy_now = min(max(1, int(item.get("n_parallel") or 1)), stats["busy"])
+        if own["live"] > 0 and busy_now > 0:
+            stats["tokens_per_second"] = own["live"] * max(1, busy_now - stats["prefilling"])
+            stats["tokens_per_second_single"] = own["live"]
+        elif own["decode"] > 0 and busy_now == 0:
+            stats["tokens_per_second"], stats["tokens_per_second_single"] = 0.0, own["decode"]
+        if own["prefill"] > 0:
+            stats["prefill_tokens_per_second"] = own["prefill"]
         slots = max(1, int(item.get("n_parallel") or 1))
         ctx = ctx_max or int(item.get("ctx_size") or 0)
         endpoints.append({
@@ -1045,8 +1054,8 @@ async def llama_capacity(user: User = Depends(require_permission("workflows.run"
             "last_local": last_local}
 
 
-async def _engine_context(item: dict) -> tuple[int | None, int | None]:
-    """(コンテキストに入っているトークン数, 最大)。Strata と Maya-S は自分の /metrics を読み、
+async def _engine_context(item: dict) -> tuple[int | None, int | None, dict]:
+    """(コンテキストに入っているトークン数, 最大, エンジン自身の速さ)。Strata と Maya-S は自分の /metrics を読み、
     それ以外（Radiance）は ControlDeck が中継した直前の 1 本から数える。"""
     import httpx
 
@@ -1062,10 +1071,11 @@ async def _engine_context(item: dict) -> tuple[int | None, int | None]:
                 engine = data.get("engine") if isinstance(data, dict) and isinstance(data.get("engine"), dict) else {}
                 limit = engine.get("max_context")
                 return (live_stats.context_from_metrics(data),
-                        int(limit) if isinstance(limit, int) and not isinstance(limit, bool) and limit > 0 else None)
+                        int(limit) if isinstance(limit, int) and not isinstance(limit, bool) and limit > 0 else None,
+                        live_stats.speeds_from_metrics(data))
         except (httpx.HTTPError, ValueError):
             pass
-    return live_stats.last_context(port), None
+    return live_stats.last_context(port), None, live_stats.speeds_from_metrics(None)
 
 
 @router.get("/llama/endpoints/{endpoint_id}/capacity")

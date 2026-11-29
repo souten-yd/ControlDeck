@@ -12,6 +12,18 @@
 - 監査のノイズ: Add-on の定常の成功（token 照会・Job の途中経過・lease の延長・橋）は時間ごとの件数 1 行に集計（`audit/service.py`）。失敗・拒否・Job の終了は 1 件ずつ。試験 `test_audit_aggregation.py`。
 - セッションに期限（利用者の決定）: 既定を「未使用 30 日で失効（使っていれば延びる）」に。期限なしだった既存のセッションは最後に使った時刻から数える。TOTP・箱・MCP の token は変えない。試験 `test_session_lifetime.py`。
 - 残り（別の段）: TOTP の必須化・アカウントの整理（利用者に確認）、ゲートウェイの呼び出し元ごとの token・箱の pod 化、opencode の `auth.json` を箱から隠す（Go/Zen の認証が auth.json にあるか実機確認が要る）。
+## 2026-11-29 会話の始まりの段・Models の tok/s・Maya-M-Derisked の 404 を直す
+- 利用者の 3 件の報告。会話の最初の 1 トークンまでを一律「プリフィル中」と送っていたのをやめ、`models_mgmt/model_wait.py` が「モデルを起動中／順番待ち（待つ相手の名前つき）／読み込み中（プリフィル）／応答待ち」を判定して送る（`SwapScheduler.wait_state`）。画面は段ごとの文言。
+- tok/s: llama.cpp は止まっている間で薄めず動いた間隔だけで割り、動いていない間は直前の値を「前回」で残す。Strata / Maya-S はエンジンの `/metrics` の自分の値を使う。「1本あたり」・前処理中の表示のずれも直す。
+- Maya-M-Derisked: repo の直下にあるファイルへ `Maya-M-Derisked/` を付けて 404 だった（`maya_probe.glm_entry`）。上流は存在する。詳細は ISSUES.md。
+- 試験: `test_model_wait_phase.py`・`test_live_stats.py`・`test_llama_kv_capacity.py`・`test_maya_probe.py`・`e2e/assistant-model-wait-phase.spec.ts`。
+## 2026-11-30 開発用の見本データ（特許・規格・アイデアの機能を、本物の守るデータなしで開発する）
+- 利用者（2026-11-29）「秘密データがあると Claude・Codex がインターフェースやコードを触れない。ユーザーには全く負担がない状況に」。方針: 守るのはデータだけ。開発の環境には本物の守るデータを入れず、**架空の見本データ**で機能を中身の入った状態で動かす。
+- `backend/app/devdata/`: 見本の生成器（公報 24＝2099 年の架空の番号・案件 4・規格 6＝DEMO-STD・アイデアのメモ 3・一般の資料 5・ニュース 8（Noesis 連携の模擬の hub_id 付き 1 を含む）・会話 2＝ふつう 1 と鍵 1）。決定的（固定の種）。規格は本物と同じ入口（`standards.register` → `intake`）を通り、契約の許諾で本文を保存するもの・通達・経路未記録で題名だけのものと、版の入れ替わり（旧版）が判定の道で出る。`biblio` に DEMO-STD の接頭辞を足した。
+- 自動投入: 検証用インスタンス（`./deck.sh e2e`・箱の中の複製 mirror＝CONTROL_DECK_ISOLATED=1）の起動時、データが空なら 1 回（`main.py` の lifespan。会話は `app.cli create-admin` が管理者の持ち物として入れる）。**本番の data には入れない**（`devdata/guard.py`: リポジトリの隣の data・設定の既定・本番の設定ファイルが指す置き場を拒む。CONTROL_DECK_ISOLATED でない起動は何もしない）。手動は `python -m app.devdata seed`。
+- 試験 `test_devdata.py`（子プロセスの空の data_dir で、入る・決定的・冪等・旗なしでは入らない・本番の置き場を拒む・本番の data のパスを開かない・会話の鍵）。既存の E2E（patents・patents-ux・knowledge・assistant-lock-sheet 23 件）は見本の入った検証用インスタンスでも合格。
+- 写し: `~/ControlDeck-評価/開発用見本データ/`（Patent・Knowledge の規格・鍵の会話。PC 幅と 320px）。確かめられなかった点: 箱の中の mirror（podman）での実起動は同じ環境変数の道で、実機では起こしていない。
+
 ## 2026-11-29 開発の仕組み 3 点（生成物のぶつかりの自動解消・release-check・スキルの教訓）
 - 利用者の了承（2026-11-29）。生成物（`test-catalog.md`・`ROUTE-MAP.md`・`FEATURE-MAP.md`）が rebase のたびにぶつかり、手で作り直していた。`.gitattributes` で生成物に `merge=regen`・`ISSUES.md` にも `merge=union` を指し、merge driver（`app/maintenance/git_merge.py`・`./deck.sh git-setup` で clone ごとに 1 回登録）が普通の 3 方向の合流を試し、ぶつかったら自分側（rebase では main 側）を取る。dev-check に「生成物が古くない」（目録・ルートマップに `--check` を足した）と「git の合流の設定」（未登録は案内だけ）を追加。
 - `./deck.sh release-check`（`app/maintenance/release_check.py`）: Release の前に、本物の GitHub へ読むだけの通信で、本体の更新の確認（`_remote_release`。`status()` は本番の checkout を要求し worktree では断られるため通信の部分を直接）・Add-on の Release の情報と成果物の選択・Strata/Maya-S/Radiance/Sly-Radiance の最新版の確認を試す。何もダウンロード・適用しない。新しい出口は作らず既存の egress 経由の関数を呼ぶ（ルートマップの `ext-release-update` に記載）。2026-11-29 の v0.223 の StreamClosed を模擬の試験が見逃したことの対策。

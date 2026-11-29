@@ -682,6 +682,26 @@ class SwapScheduler:
 
     # ── 見える化 ─────────────────────────────────────────
 
+    def wait_state(self, alias: str) -> dict[str, Any] | None:
+        """このモデルの要求がいま「順番待ち」なら、その理由。待っていなければ None。
+
+        画面の「プリフィル中」は、モデルを起動している間・他のモデルの起動を待っている間にも
+        出ていた（会話の始まりの段が 1 つしか無かった。2026-11-29 利用者）。段を区別して返す。
+        kind: "queued_start"（別の起動の終わりを待つ）/ "queued_swap"（別モデルの載せ替えを待つ）/
+        "loading"（このモデルを載せている）/ "queued"（実行中の要求の終わりを待つ）。
+        """
+        mine = [w for w in self._waiters if w.alias == alias]
+        if self._swapping == alias:
+            return {"kind": "loading", "alias": alias}
+        if not mine:
+            return None
+        waiting_for = tuple(mine[0].waiting_for)
+        if waiting_for:
+            return {"kind": "queued_start", "alias": alias, "waiting_for": list(waiting_for)}
+        if self._swapping:
+            return {"kind": "queued_swap", "alias": alias, "waiting_for": [self._swapping]}
+        return {"kind": "queued", "alias": alias}
+
     async def status(self) -> dict[str, Any]:
         snap = await asyncio.to_thread(self._snapshot)
         settings = await asyncio.to_thread(self._settings)

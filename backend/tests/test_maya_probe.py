@@ -90,3 +90,30 @@ def test_hy4_bigger_sizes_keep_the_shared_ngram_and_mmproj_in_the_xs_folder(tmp_
     # 自分で取得するときのコマンド: S のフォルダに加えて、テーブルを XS から取る
     assert '--include "Maya-S/*"' in row["hf"]
     assert '--include "Maya-XS/Hy4-Flash-Maya-XS-IQ2_XXS-00002-of-00002.gguf"' in row["hf"]
+
+
+def test_glm_derisked_files_are_at_the_repo_root(tmp_path):
+    """Maya-M-Derisked は repo の直下にファイルがある（Maya 本体の "folder": ""）。取得の道へ手元のフォルダ名を付けない。
+
+    根拠: 2026-11-29 利用者の画面「Maya ダウンロード GLM-5.3-Flash · Maya-M-Derisked は失敗しました ダウンロード失敗 (404)」。
+    空の folder を「無い」と読んで Maya-M-Derisked/…gguf を取りに行っていた。上流の repo
+    （peasantsmith/GLM-5.3-Flash-Maya-M-Derisked-IQ2_S-GGUF）には Maya-M-Derisked/ という階層が無い（2026-11-29 に一覧で確認）。
+    """
+    names = [f"GLM-5.3-Flash-Maya-M-Derisked-IQ2_S-{i:05d}-of-00003.gguf" for i in (1, 2, 3)]
+    maya = SimpleNamespace(glm_downloads=lambda: {
+        "Maya-M-Derisked": {"repo": "peasantsmith/GLM-5.3-Flash-Maya-M-Derisked-IQ2_S-GGUF", "revision": "main",
+                            "folder": "", "file": "GLM-5.3-Flash-Maya-M-Derisked-IQ2_S-{i:05d}-of-{n:05d}.gguf",
+                            "shards": 3, "download_gb": 116.0, "bytes": {n: 10 for n in names}},
+        "Maya-M": {"repo": "peasantsmith/GLM-5.3-Flash-Maya-GGUF", "revision": "main", "folder": "Maya-M",
+                   "file": "GLM-5.3-Flash-Maya-M-IQ2_S-{i:05d}-of-{n:05d}.gguf", "shards": 3, "download_gb": 116.0}})
+    row = maya_probe.glm_entry(maya, "Maya-M-Derisked", "Maya-M-Derisked", "glm-maya-m-derisked", tmp_path / "models")
+    local = tmp_path / "models" / "Maya-M-Derisked"
+    assert row["model_dir"] == str(local)                 # 手元のフォルダ名は区別のため残す
+    assert row["repo_root"] == str(local), "repo の根はモデルのフォルダ。ここからの相対が repo の中の道になる"
+    rels = [Path(f["path"]).relative_to(row["repo_root"]).as_posix() for f in row["files"]]
+    assert rels == names, "repo の直下のファイル名そのもの（Maya-M-Derisked/ を付けない）"
+    assert 'Maya-M-Derisked/*' not in row["hf"]
+    # 通常の Maya-M は従来どおり repo の中の Maya-M/ から
+    plain = maya_probe.glm_entry(maya, "Maya-M", "Maya-M", "glm-maya-m", tmp_path / "models")
+    assert plain["repo_root"] == str(tmp_path / "models")
+    assert Path(plain["files"][0]["path"]).relative_to(plain["repo_root"]).parts[0] == "Maya-M"
