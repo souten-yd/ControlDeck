@@ -41,7 +41,7 @@ import time
 from collections import deque
 from pathlib import Path
 
-from app.commander import accounts, resume, team_watch, teams, workdir
+from app.commander import accounts, resume, team_git, team_watch, teams, workdir
 
 logger = logging.getLogger(__name__)
 
@@ -709,20 +709,28 @@ def _tail_of(path: Path, limit: int = TAIL_MAX) -> str:
         return ""
 
 
-def _kill(proc: subprocess.Popen) -> None:
-    try:
-        os.killpg(proc.pid, signal.SIGTERM)
-    except (ProcessLookupError, PermissionError, OSError):
-        pass
-    deadline = time.monotonic() + KILL_GRACE
-    while proc.poll() is None and time.monotonic() < deadline:
-        time.sleep(0.1)
+def kill_group(proc: subprocess.Popen, grace: float = KILL_GRACE) -> None:
+    """プロセスのグループを止める唯一の関数（チームの担い手・確認コマンド共通）。
+    grace > 0: まず SIGTERM で grace 秒待ち、残れば SIGKILL。grace <= 0: すぐ SIGKILL。グループを撃てなければ本体だけ kill。"""
+    if grace > 0:
+        try:
+            os.killpg(proc.pid, signal.SIGTERM)
+        except (ProcessLookupError, PermissionError, OSError):
+            pass
+        deadline = time.monotonic() + grace
+        while proc.poll() is None and time.monotonic() < deadline:
+            time.sleep(0.1)
     if proc.poll() is None:
         try:
             os.killpg(proc.pid, signal.SIGKILL)
-        except (ProcessLookupError, PermissionError, OSError):
+        except ProcessLookupError:
             pass
+        except (PermissionError, OSError):
+            proc.kill()
         proc.wait()
+
+
+_kill = kill_group
 
 
 def _stalled_now(idle: IdleWatch, key: tuple[str, int]) -> bool:
@@ -1262,18 +1270,5 @@ def recover_interrupted() -> int:
 
 
 def git_changes(cwd: Path) -> str:
-    """作業フォルダの `git status --short` と `git diff --stat`（shell なし・15 秒）。git が無い・リポジトリでなければ空。"""
-    sections: list[str] = []
-    env = {k: v for k, v in _base_env().items() if k != "NO_COLOR"}
-    env["GIT_TERMINAL_PROMPT"] = "0"
-    for args in (("status", "--short"), ("diff", "--stat")):
-        try:
-            done = subprocess.run(  # noqa: S603 - shell=False・引数は固定・作業フォルダは検証済み
-                ["git", *args], cwd=str(cwd), capture_output=True, text=True, timeout=15, env=env,
-                check=False, stdin=subprocess.DEVNULL)
-        except (OSError, subprocess.SubprocessError):
-            return ""
-        if done.returncode != 0:
-            return ""
-        sections.append(f"git {' '.join(args)}:\n{done.stdout.strip() or '（変更なし）'}")
-    return "\n\n".join(sections)[:3000]
+    """作業フォルダの `git status --short` と `git diff --stat`（git の呼び出しは team_git.run に 1 つ）。git が無い・リポジトリでなければ空。"""
+    return team_git.changes_summary(cwd)

@@ -8,11 +8,10 @@
 """
 from __future__ import annotations
 
-import json
 import re
-import threading
 
 from app.config import data_dir
+from app.security import keystore
 
 FIELDS = ("reddit_client_id", "reddit_client_secret", "reddit_username", "stackexchange_key")
 
@@ -31,7 +30,6 @@ class ResearchKeyError(ValueError):
     pass
 
 
-_lock = threading.Lock()
 _DOMAIN = re.compile(r"^(?=.{4,100}$)[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$")
 
 
@@ -41,54 +39,24 @@ def _path():
     return d / "keys.json"
 
 
-def _load() -> dict:
-    try:
-        return json.loads(_path().read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
-        return {}
-
-
-def _save(raw: dict) -> None:
-    path = _path()
-    tmp = path.with_suffix(".tmp")
-    tmp.write_text(json.dumps(raw), encoding="utf-8")
-    tmp.chmod(0o600)
-    tmp.replace(path)
+_store = keystore.NamedKeys(lambda: _path())
+_lock = _store.lock
+_load = _store.load
+_save = _store.save
 
 
 def secret(name: str) -> str:
-    from app.security.crypto import decrypt_text
-
-    token = _load().get("keys", {}).get(name)
-    if not token:
-        return ""
-    try:
-        return decrypt_text(token)
-    except Exception:  # noqa: BLE001 - 壊れた鍵は未設定として扱う
-        return ""
+    return _store.secret(name)
 
 
 def set_keys(values: dict[str, str]) -> None:
     """キーを保存する（空文字は削除）。知らない名前は拒む。"""
-    from app.security.crypto import encrypt_text
-
-    with _lock:
-        raw = _load()
-        keys = raw.setdefault("keys", {})
-        for name, value in values.items():
-            if name not in FIELDS:
-                raise ResearchKeyError("知らない項目です")
-            if str(value).strip():
-                keys[name] = encrypt_text(str(value).strip())
-            else:
-                keys.pop(name, None)
-        _save(raw)
+    _store.set_many(values, known=FIELDS.__contains__, unknown=lambda _n: ResearchKeyError("知らない項目です"))
 
 
 def hint(name: str) -> str:
     """末尾 4 文字（短い値は出さない）。"""
-    value = secret(name)
-    return f"••••{value[-4:]}" if len(value) >= 12 else ("••••" if value else "")
+    return keystore.tail_hint(secret(name))
 
 
 def reddit() -> dict | None:

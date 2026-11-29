@@ -618,6 +618,71 @@ def _merge(groups: list[list[dict]], limit: int) -> list[dict]:
     return out[:limit]
 
 
+class SearchEngineError(RuntimeError):
+    """検索エンジン（SearXNG・DuckDuckGo）の取得の失敗。文は利用者に見せてよい（キーを含まない）。"""
+
+
+def _unwrap_ddg(href: str) -> str:
+    """DuckDuckGo のリダイレクト（/l/?uddg=...）を実 URL へ戻す。"""
+    from urllib.parse import parse_qs, unquote
+
+    if "uddg=" in href:
+        qs = parse_qs(urlsplit(href).query)
+        if qs.get("uddg"):
+            return unquote(qs["uddg"][0])
+    return href if href.startswith("http") else ("https:" + href if href.startswith("//") else href)
+
+
+async def engine_search(engine: str, query: str, limit: int, *, searxng_url: str = "", categories: str = "",
+                        time_range: str = "", pageno: int = 1) -> list[dict]:
+    """検索エンジン 1 回分: [{"title","url","snippet"}]。Web 検索ノード（web.search）と調査の道具の共通の実体。
+    engine: searxng（自前/公開インスタンス, JSON API。ローカルのため通常の httpx）/ それ以外は duckduckgo（キー不要 HTML。固定ホスト・guarded_client）。
+    オフライン調査（アシスタントの調査の中だけ）では SearXNG の起動も検索も止める。"""
+    ensure_external_allowed("Web 検索")
+    import httpx
+
+    results: list[dict] = []
+    if engine == "searxng":
+        from app.workflows import searxng
+
+        # 未指定なら登録済みローカルインスタンスを自動検出。停止していれば自動起動を試みる
+        base = await searxng.resolve_url(searxng_url)
+        await searxng.ensure_running(base)
+        params: dict = {"q": query, "format": "json"}
+        if categories:
+            params["categories"] = categories
+        if time_range in ("day", "week", "month", "year"):
+            params["time_range"] = time_range
+        if pageno > 1:
+            params["pageno"] = pageno
+        try:
+            async with httpx.AsyncClient(timeout=30, follow_redirects=True, headers={"User-Agent": "ControlDeck/1.0"}) as client:
+                r = await client.get(base + "/search", params=params)
+        except httpx.HTTPError as e:
+            raise SearchEngineError(f"SearXNG 取得失敗: {e}")
+        if r.status_code >= 400:
+            raise SearchEngineError(f"SearXNG エラー {r.status_code}（JSON 出力が有効か確認してください）")
+        for it in r.json().get("results", [])[:limit]:
+            results.append({"title": it.get("title", ""), "url": it.get("url", ""), "snippet": (it.get("content", "") or "")[:500]})
+        return results
+    from bs4 import BeautifulSoup
+
+    try:
+        r = await _get("https://html.duckduckgo.com/html/", params={"q": query}, accept="text/html",
+                       headers={"User-Agent": "Mozilla/5.0 ControlDeck"})
+    except (httpx.HTTPError, egress.EgressRejected) as e:
+        raise SearchEngineError(f"検索取得失敗: {e}")
+    soup = BeautifulSoup(r.text, "html.parser")
+    for res in soup.select(".result")[:limit]:
+        a = res.select_one("a.result__a")
+        if not a:
+            continue
+        snip = res.select_one(".result__snippet")
+        results.append({"title": a.get_text(" ", strip=True), "url": _unwrap_ddg(a.get("href", "")),
+                        "snippet": snip.get_text(" ", strip=True)[:500] if snip else ""})
+    return results
+
+
 async def _searx_site(query: str, prefix: str, time_range: str, limit: int, searx, notes: list[str]) -> list[dict]:
     """SearXNG（site: つき）。足りなければ ページ送り → 語の言い換え → 期間の解除の順に広げる（site は保つ）。"""
     scope = f"site:{prefix} " if prefix else ""
@@ -1145,15 +1210,14 @@ async def run_read_page_tool(call: dict, *, register, max_chars: int, ranker=rer
 
 
 def searx_for(params: dict, base_url: str, model: str):
-    """SearXNG の呼び出し（searx(query, limit, time_range, pageno)）。既存の node_web_search（ローカルの SearXNG）を使う。"""
-    from app.workflows.nodes import node_web_search
+    """SearXNG の呼び出し（searx(query, limit, time_range, pageno)）。検索の実体は engine_search（web.search ノードと共通）。"""
 
     async def searx(query: str, limit: int, time_range: str, pageno: int) -> list[dict]:
-        engine = params.get("engine", "searxng")
-        config = {"query": query, "engine": engine, "searxng_url": params.get("searxng_url", ""),
-                  "categories": "general" if query.startswith("site:") else "general,science,news",
-                  "max_results": limit, "time_range": time_range, "pageno": pageno}
-        return (await node_web_search(config, {}))["results"]
+        return await engine_search(
+            params.get("engine", "searxng"), query, max(1, min(int(limit or 8), 30)),
+            searxng_url=params.get("searxng_url", ""),
+            categories="general" if query.startswith("site:") else "general,science,news",
+            time_range=time_range, pageno=pageno)
 
     return searx
 

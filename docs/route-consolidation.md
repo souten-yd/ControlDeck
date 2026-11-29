@@ -1,7 +1,7 @@
 # ルートの重複の洗い出しと統廃合の案（2026-11-29）
 
 利用者の決まり（2026-11-29）「同じ機能なのに別のルートが発生しないようにすること。現在無駄なルートがある場合は統廃合処理を実施すること」。
-この文書は**調べた結果と案**であり、統廃合のコードの変更はまだしていない（Claude がレビューして決める）。
+この文書は**調べた結果と案**。2026-11-29 に第 7 節のとおり一部を実施した（残りは案のまま）。
 地図の正本は `backend/app/route_map.py`、画面は「ルートマップ」（`/route-map`、Diagnostics から開く。エキスパートで「同じ元・先・道のルートの組」を一覧できる）。
 
 ## 見方
@@ -134,3 +134,21 @@
 - `test_no_exact_duplicate_routes`（新規）: `src・dst・channel・carries` が同じルートを増やすと落ちる。
 - 画面のルートマップ（エキスパート）で「同じ元・先・道のルートの組」を一覧し、新しい組が増えたら見直す。
 - 新しい出口を作るときは `web_collector/egress` の `guarded_client`、LLM は `runtime_provider`（ゲートウェイ）、通知は `notify_event`、鍵は `security/crypto`（将来 `keystore`）を使う（AGENTS.md の同日の決まり）。
+
+## 7. 実施した統廃合（2026-11-29 feat/dedupe-parts）
+
+### やったこと
+
+| 統合したもの | 前 → 共通の部品 | 保存・振る舞い |
+|---|---|---|
+| 鍵の保存庫の型（#15） | `research_keys`・`knowledge/sources`・`integrations/opencode/zen`・`models_mgmt/hf` の各自の「読む・暗号化・0600 で原子的に書く・壊れた鍵は未設定・末尾 4 文字」→ `security/keystore.py`（`seal`/`unseal`/`tail_hint`/`read_json`/`write_json`/`NamedKeys`）。暗号は従来どおり `security/crypto` | ファイルの場所・JSON の形・Fernet の暗号文・0600・tmp→replace は不変。`tests/test_keystore.py` で各ファイルの形と「統合前の形で書いた暗号文が読める」ことを固定 |
+| Web 検索の 2 系統（#6） | `nodes.py` の SearXNG・DuckDuckGo の取得と解析 → `research_tools.engine_search`。`node_web_search` は入力の整形と出力（results・urls・count・text・first_url）だけ、`searx_for` も同じ関数を呼ぶ | 出力の形は不変。DuckDuckGo だけ `guarded_client` 経由（固定ホスト・内部アドレスを検査）に変わった。SearXNG はローカルのインスタンスを使うので従来どおり通常の httpx |
+| チームの git の二重・プロセスの終了の二重（#7・#8） | `team_runner.git_changes` の独自 `subprocess.run(git)` → `team_git.changes_summary`（`team_git.run` 経由。hooks 無効・gpgsign 無効）。`team_runner._kill` と `team_checks._kill_group` → `team_runner.kill_group(proc, grace)`（grace=0 は即 SIGKILL） | 戻り値・上限（3000 文字）は不変。グループを撃てないとき本体だけ kill する挙動は確認コマンド側の従来どおり |
+| 地図の書き分けだけの重複（第 5 節） | `asst-opencode-model` → `asst-opencode-serve`、`nx-team-dispatcher`・`nx-team-auto-resume` → `nx-team-board`、`sec-source-keys` → `sec-research-keys`（owner に keystore・zen・hf を足した） | ルート 4 本減。`route-verify` の新しい不合格 0 |
+
+### やらなかったこと（理由）
+
+- `ext-news-hub-llm` → `llm-gw-news`、`nx-team-leader-research-web` → `ext-research-search`: 元ノード（`news_hub`・`mcp_bridge`）が違うので、まとめると元が嘘になる。
+- cloud・hub・VAPID の鍵の保存庫: 複数の項目・鍵ペアで形が違う（次の段）。`hf.py` は gateway の設定ファイルに同居する形のまま、暗号の呼び出しだけ keystore に寄せた。AGENTS.md の「`secretbox` / `settings_keys`」という名前は実体が無いので、keystore へ直す（下記）。
+- `hf_search` の HTTP クライアント統一・egress・LLM 呼び出しの統合: 別の担い手（egress-unify）と `feat/protect-ideas-standards` の担当。
+- `nx-*`・`mcp-*` など、守りの違いを書く行は意味があるので残した。

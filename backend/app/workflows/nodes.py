@@ -2185,61 +2185,17 @@ async def node_web_search(config: dict, ctx: dict) -> dict:
         raise NodeError("検索クエリが空です")
     engine = str(config.get("engine", "duckduckgo"))
     limit = max(1, min(int(config.get("max_results", 8) or 8), 30))
-    results: list[dict] = []
-    # オフライン調査（アシスタントの調査の中だけ）。SearXNG はローカルでも中で Web を引くので、起動も検索も止める
-    from app.security.offline import ensure_external_allowed
+    # 検索の実体（SearXNG・DuckDuckGo）は research_tools.engine_search に 1 つだけ置く（オフライン調査の遮断もそこ）
+    from app.workflows import research_tools
 
-    ensure_external_allowed("Web 検索")
-
-    if engine == "searxng":
-        from app.workflows import searxng
-
-        # 未指定なら登録済みローカルインスタンスを自動検出。停止していれば自動起動を試みる
-        base = await searxng.resolve_url(render_template(str(config.get("searxng_url", "")), ctx))
-        await searxng.ensure_running(base)
-        params = {"q": query, "format": "json"}
-        cat = str(config.get("categories", "") or "").strip()
-        if cat:
-            params["categories"] = cat
-        if str(config.get("time_range") or "") in ("day", "week", "month", "year"):
-            params["time_range"] = str(config["time_range"])
-        if int(config.get("pageno") or 1) > 1:
-            params["pageno"] = int(config["pageno"])
-        try:
-            async with httpx.AsyncClient(timeout=30, follow_redirects=True, headers={"User-Agent": "ControlDeck/1.0"}) as client:
-                r = await client.get(base + "/search", params=params)
-        except httpx.HTTPError as e:
-            raise NodeError(f"SearXNG 取得失敗: {e}")
-        if r.status_code >= 400:
-            raise NodeError(f"SearXNG エラー {r.status_code}（JSON 出力が有効か確認してください）")
-        for it in r.json().get("results", [])[:limit]:
-            results.append({"title": it.get("title", ""), "url": it.get("url", ""), "snippet": (it.get("content", "") or "")[:500]})
-    else:  # duckduckgo（キー不要）
-        from bs4 import BeautifulSoup
-
-        try:
-            async with httpx.AsyncClient(timeout=25, follow_redirects=True, headers={"User-Agent": "Mozilla/5.0 ControlDeck"}) as client:
-                r = await client.get("https://html.duckduckgo.com/html/", params={"q": query})
-        except httpx.HTTPError as e:
-            raise NodeError(f"検索取得失敗: {e}")
-        from urllib.parse import parse_qs, unquote, urlparse
-
-        def unwrap(href: str) -> str:
-            # DuckDuckGo のリダイレクト(/l/?uddg=...)を実 URL へ復元
-            if "uddg=" in href:
-                qs = parse_qs(urlparse(href).query)
-                if qs.get("uddg"):
-                    return unquote(qs["uddg"][0])
-            return href if href.startswith("http") else ("https:" + href if href.startswith("//") else href)
-
-        soup = BeautifulSoup(r.text, "html.parser")
-        for res in soup.select(".result")[:limit]:
-            a = res.select_one("a.result__a")
-            if not a:
-                continue
-            snip = res.select_one(".result__snippet")
-            results.append({"title": a.get_text(" ", strip=True), "url": unwrap(a.get("href", "")),
-                            "snippet": snip.get_text(" ", strip=True)[:500] if snip else ""})
+    try:
+        results = await research_tools.engine_search(
+            engine, query, limit,
+            searxng_url=render_template(str(config.get("searxng_url", "")), ctx) if engine == "searxng" else "",
+            categories=str(config.get("categories", "") or "").strip(),
+            time_range=str(config.get("time_range") or ""), pageno=int(config.get("pageno") or 1))
+    except research_tools.SearchEngineError as e:
+        raise NodeError(str(e))
 
     urls = [x["url"] for x in results if x["url"]]
     combined = "\n\n".join(f"# {x['title']}\n{x['snippet']}\n{x['url']}" for x in results)
