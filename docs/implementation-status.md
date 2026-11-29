@@ -1,5 +1,8 @@
 # 実装状況
 
+## 2026-11-29 deck.sh: 本番の置き場以外では依存の取得と起動設定の書き換えをしない
+- 作業場所で deck.sh を流して PyPI・npm から許可なく取得し、本番の起動設定を作業場所へ書き換えた問題の直し（`docs/ISSUES.md`）。`production_root`・`require_production_root`、試験 `test_deck_sh_production_guard.py`。
+
 ## 2026-11-29 同じことをする部品の統合（鍵の保存庫・Web 検索・チームの git/kill）
 - 利用者「ルート・機能・ゲートウェイの統合も必要なら最適化して適用して」。`security/keystore.py`（鍵の保存庫の共通部品。暗号は security/crypto、保存の形は不変）へ `research_keys`・`knowledge/sources`・`zen`・`hf` を寄せた。Web 検索の実体は `research_tools.engine_search` 1 つ（`web.search` ノードと調査の道具が共通。DuckDuckGo だけ guarded_client 経由）。`team_git.changes_summary`・`team_runner.kill_group` に git と終了を一本化。地図のルートを 4 本まとめた。詳細は `docs/route-consolidation.md` 第 7 節。
 ## 2026-11-29 クラウド行きの要求の本文を守るデータの指紋で照合する最後の関所
