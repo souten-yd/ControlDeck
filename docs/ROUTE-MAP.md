@@ -9,7 +9,7 @@
 
 ## 検証の結果（`./deck.sh route-verify`）
 
-- 検査 649 件: 合格 611・既知の不合格 38・新しい不合格 0
+- 検査 651 件: 合格 613・既知の不合格 38・新しい不合格 0
 - 守りなしのルート: `notify-media`, `notify-news`, `notify-alert`
 
 | 検査 | 合格 | 既知の不合格 | 新しい不合格 |
@@ -20,10 +20,10 @@
 | `egress_outside_map` | 0 | 12 | 0 |
 | `egress_without_claim` | 0 | 4 | 0 |
 | `gateway_caller_exists` | 5 | 0 | 0 |
-| `guard` | 262 | 4 | 0 |
+| `guard` | 263 | 4 | 0 |
 | `mcp_tool_exists` | 21 | 0 | 0 |
 | `notify_kind_exists` | 23 | 0 | 0 |
-| `owner_exists` | 268 | 0 | 0 |
+| `owner_exists` | 269 | 0 | 0 |
 
 既知の不合格（`route_verify.KNOWN_GAPS`。直ったら消す）:
 
@@ -79,6 +79,7 @@
 | `no_secrets` | 鍵・トークンの値を読まない・返さない・ログに出さない（暗号化して保存） |
 | `ssrf_guard` | 出口の検査（内部アドレスへ出ない・許した宛先だけ） |
 | `loopback` | 同じ機械（127.0.0.1）の中だけ |
+| `content_fingerprint` | 要求の本文を守るデータの指紋と照らし、写しなら断る（印に頼らない最後の関所） |
 
 ## 領域ごとのルート
 
@@ -179,7 +180,7 @@ flowchart LR
 | `llm-local-radiance` | LLM ゲートウェイ（/api/v1/llm/v1） | Radiance | gateway | Radiance（podman のコンテナ）への転送 | `loopback` | `backend/app/models_mgmt/radiance.py`<br>`backend/app/models_mgmt/container_runtime.py` |  |
 | `llm-local-sly` | LLM ゲートウェイ（/api/v1/llm/v1） | Sly-Radiance | gateway | Sly-Radiance への転送 | `loopback` | `backend/app/models_mgmt/sly_radiance.py` |  |
 | `llm-local-ollama` | LLM ゲートウェイ（/api/v1/llm/v1） | Ollama | gateway | Ollama への転送 | `loopback` | `backend/app/models_mgmt/ollama.py` |  |
-| `llm-cloud` | LLM ゲートウェイ（/api/v1/llm/v1） | 外部 LLM（OpenRouter ほか） | gateway | 外部モデル（cloud:）へ転送。月の上限・データの扱い（zdr・deny）を要求ごとに付ける | `confidential` `approval` `audit` `ssrf_guard` `no_secrets` | `backend/app/models_mgmt/gateway.py`<br>`backend/app/models_mgmt/cloud.py` | 秘密の印は呼び出し元の許可より先に 403。送り先は固定 URL（custom だけ HTTPS の利用者指定）。キーは暗号化して保存 |
+| `llm-cloud` | LLM ゲートウェイ（/api/v1/llm/v1） | 外部 LLM（OpenRouter ほか） | gateway | 外部モデル（cloud:）へ転送。月の上限・データの扱い（zdr・deny）を要求ごとに付ける | `confidential` `content_fingerprint` `approval` `audit` `ssrf_guard` `no_secrets` | `backend/app/models_mgmt/gateway.py`<br>`backend/app/models_mgmt/cloud.py`<br>`backend/app/models_mgmt/content_guard.py` | 秘密の印は呼び出し元の許可より先に 403。印が無くても、本文が守るデータ（非公開の特許文書・規格・local_only 文書・案件）の写しなら 403（content_guard）。送り先は固定 URL（custom だけ HTTPS の利用者指定）。キーは暗号化して保存 |
 
 ### AI アシスタントと OpenCode（7 本）
 
