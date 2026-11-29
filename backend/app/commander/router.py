@@ -525,7 +525,6 @@ class _TeamUpdate(BaseModel):
     max_parallel: int | None = None
     local_parallel: int | None = None
     auto_run: bool | None = None
-    codex_without_sandbox: bool | None = None
     git_init: bool | None = None
     web_research: bool | None = None
     # 閉じたチーム（ローカルだけ）: ローカル LLM 以外の担い手・外部のモデル・Web の調査を断る。既定は切

@@ -271,6 +271,9 @@ def stop(key: str) -> None:
     if server is None:
         return
     _stop_unit(server.unit)
+    from app.integrations.opencode import provider
+
+    provider.release_box(Path(server.config))     # 箱の外の中継と pod（AI アシスタントの箱）
     _state_path(key).unlink(missing_ok=True)
     if server.workspace:
         # 設定は箱のホームの中（箱ごと残る）。消すのはパスワードの env-file と権限のファイルだけ
@@ -358,6 +361,7 @@ def _start(project: Path, owner_user_id: int | None, key: str) -> Server:
             *(f"--setenv={k}={v}" for k, v in launch_env.items()), *command]
     result = subprocess.run(argv, capture_output=True, text=True, timeout=30, check=False)
     if result.returncode != 0:
+        provider.release_box(config)
         shutil.rmtree(config, ignore_errors=True)
         raise ChatServerError(f"OpenCode のサーバーを起動できませんでした（{result.stderr.strip()[:200]}）")
     _save(server)

@@ -80,7 +80,10 @@ def create_app(*, name: str, upstream: str, allow_load: bool = False, allow_clou
                transport: httpx.AsyncBaseTransport | None = None,
                max_concurrent: int = MAX_CONCURRENT, mcp_token: str = "",
                allow_llm: bool = True, allow_tools: bool = True, allow_ops: bool = False,
-               keepalive_seconds: float = KEEPALIVE_SECONDS) -> Starlette:
+               keepalive_seconds: float = KEEPALIVE_SECONDS, mcp_api: str = MCP_API,
+               any_tool: bool = False) -> Starlette:
+    """mcp_api は中継する MCP の口（既定は担い手の道具。Nexarch のチームリーダーは /api/v1/commander/leader-mcp）。
+    any_tool は道具の名前の絞り込みをしない（リーダーの口は token 自身が許す道具だけを持つ）。"""
     base = upstream.rstrip("/")
     # 道具を許さない箱は ops も許さない（ops は道具の上に乗る）
     tool_names = MCP_ALLOWED_TOOLS | OPS_TOOLS if allow_ops and allow_tools else MCP_ALLOWED_TOOLS
@@ -102,9 +105,9 @@ def create_app(*, name: str, upstream: str, allow_load: bool = False, allow_clou
             return path
         if allow_llm and method == "POST" and path == f"{API}/chat/completions":
             return path
-        if mcp_token and method == "GET" and path == f"{MCP_API}/tools":
+        if mcp_token and method == "GET" and path == f"{mcp_api}/tools":
             return path
-        if mcp_token and method == "POST" and path == f"{MCP_API}/call":
+        if mcp_token and method == "POST" and path == f"{mcp_api}/call":
             return path
         match = _LOAD.fullmatch(path)
         if allow_llm and allow_load and method == "POST" and match and match.group(1) not in {".", ".."}:
@@ -122,7 +125,7 @@ def create_app(*, name: str, upstream: str, allow_load: bool = False, allow_clou
             logger.info("%s %s 403 %.0fms", method, path[:120], (time.monotonic() - started) * 1000)
             if not allow_llm and path.startswith(API):
                 return _deny("この作業場にはローカル LLM を借りる機能がありません")
-            if not allow_tools and path.startswith(MCP_API):
+            if not allow_tools and path.startswith(mcp_api):
                 return _deny("この作業場には ControlDeck の道具を使う機能がありません")
             return _deny("このサンドボックスの中継は、モデル一覧・チャット・許可した ControlDeck の道具（・許可した場合のモデル読み込み）だけを通します")
         if state["active"] >= max_concurrent:
@@ -164,13 +167,13 @@ def create_app(*, name: str, upstream: str, allow_load: bool = False, allow_clou
                 release()
                 done(403)
                 return _deny("このサンドボックスでは外部のモデル（cloud:）は使えません。ローカルのモデルを選んでください")
-            is_mcp = upstream_path.startswith(MCP_API)
+            is_mcp = upstream_path.startswith(mcp_api)
             if is_mcp and upstream_path.endswith("/call"):
                 try:
                     tool = json.loads(bytes(body)).get("name")
                 except (ValueError, AttributeError):
                     tool = None
-                if not isinstance(tool, str) or tool not in tool_names:
+                if not isinstance(tool, str) or (not any_tool and tool not in tool_names):
                     release()
                     done(403)
                     return _deny("この道具はサンドボックスからは呼べません")
@@ -201,7 +204,7 @@ def create_app(*, name: str, upstream: str, allow_load: bool = False, allow_clou
             raise
         out_headers = {k: v for k, v in response.headers.items()
                        if k.lower() not in _DROP_RESPONSE_HEADERS and k.lower() != "content-length"}
-        if upstream_path == f"{MCP_API}/tools":
+        if upstream_path == f"{mcp_api}/tools":
             # 道具の一覧も許可した道具だけに絞る（見えない道具は呼ばせない）
             try:
                 raw = await response.aread()
@@ -216,7 +219,7 @@ def create_app(*, name: str, upstream: str, allow_load: bool = False, allow_clou
                                 media_type=response.headers.get("content-type"))
             try:
                 listed = json.loads(raw)
-                tools = [t for t in listed.get("tools", []) if isinstance(t, dict) and t.get("name") in tool_names]
+                tools = [t for t in listed.get("tools", []) if isinstance(t, dict) and (any_tool or t.get("name") in tool_names)]
             except (ValueError, AttributeError):
                 return _deny("本番の MCP の応答を読めません", 502)
             return JSONResponse({"tools": tools}, headers=out_headers)
@@ -238,7 +241,7 @@ def create_app(*, name: str, upstream: str, allow_load: bool = False, allow_clou
             await asyncio.sleep(keepalive_seconds)
             try:
                 async with httpx.AsyncClient(timeout=20, follow_redirects=False, transport=transport) as client:
-                    response = await client.get(f"{base}{MCP_API}/tools", headers={
+                    response = await client.get(f"{base}{mcp_api}/tools", headers={
                         "x-requested-with": "ControlDeck", "authorization": f"Bearer {token['value']}"})
                     adopt_renewed(response.headers)
             except httpx.HTTPError:
@@ -262,12 +265,15 @@ def create_app(*, name: str, upstream: str, allow_load: bool = False, allow_clou
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="sandbox_gateway")
     parser.add_argument("--name", required=True)
-    parser.add_argument("--port", type=int, required=True)
+    parser.add_argument("--port", type=int, default=0)
     parser.add_argument("--upstream", default="")
     parser.add_argument("--allow-load", action="store_true")
     parser.add_argument("--allow-cloud", action="store_true")
     parser.add_argument("--allow-llm", action="store_true", help="ローカル LLM（models・chat・load）を通す")
     parser.add_argument("--allow-tools", action="store_true", help="ControlDeck の道具（MCP）を通す")
+    parser.add_argument("--uds", default="", help="TCP ではなくこの Unix ソケットで待つ（CLI の箱。箱にネットワークは無い）")
+    parser.add_argument("--mcp-api", default=MCP_API, help="中継する MCP の口のパス")
+    parser.add_argument("--any-tool", action="store_true", help="道具の名前を絞らない（チームリーダーの口）")
     parser.add_argument("--allow-ops", action="store_true", help="本番の操作の道具（ops_*）を通す（--allow-tools も要る）")
     args = parser.parse_args(argv)
     mcp_token = os.environ.get(MCP_TOKEN_ENV, "")
@@ -281,8 +287,10 @@ def main(argv: list[str] | None = None) -> int:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
     uvicorn.run(create_app(name=args.name, upstream=upstream, allow_load=args.allow_load,
                            allow_cloud=args.allow_cloud, mcp_token=mcp_token,
-                           allow_llm=args.allow_llm, allow_tools=args.allow_tools, allow_ops=args.allow_ops),
-                host="127.0.0.1", port=args.port, log_level="warning", access_log=False)
+                           allow_llm=args.allow_llm, allow_tools=args.allow_tools, allow_ops=args.allow_ops,
+                           mcp_api=args.mcp_api, any_tool=args.any_tool),
+                **({"uds": args.uds} if args.uds else {"host": "127.0.0.1", "port": args.port}),
+                log_level="warning", access_log=False)
     return 0
 
 

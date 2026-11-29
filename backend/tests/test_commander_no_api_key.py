@@ -29,7 +29,6 @@ def with_keys(monkeypatch, tmp_path):
     for key, value in KEYS.items():
         monkeypatch.setenv(key, value)
     monkeypatch.setattr(accounts, "executable_path", lambda cli: f"/opt/bin/{cli.id}")
-    monkeypatch.setattr(team_runner, "codex_sandbox_ok", lambda: True)
     return tmp_path
 
 

@@ -977,13 +977,24 @@ def _runtime_config(
     権限を判断させる操作を ask にし、ControlDeck の権限プラグインを読ませる。
     """
     safe_job_id = re.sub(r"[^a-zA-Z0-9_-]", "", job_id)[:24]
+    # 箱（既定）では、ControlDeck のゲートウェイ・MCP へは箱の外の中継を通す（`--network host` をやめた。2026-11-30）。
+    # 中継は ControlDeck のゲートウェイ宛の設定だけを通せる。チームリーダーの別の口（extra_mcp）・ゲートウェイ以外の
+    # 直結のエンドポイントは、中継に載らないので従来の host network のまま（_launch が link の有無で決める）
+    link = None
+    if isolation_mode() == "box" and not extra_mcp and is_gateway_url(base_url):
+        from app.maintenance import cli_box
+
+        link = cli_box.new_assistant_link(_config_dir_for(safe_job_id))
     payload = _config_payload(safe_job_id, base_url, model, owner_user_id=owner_user_id, project_id=project_id,
-                              with_local_models=chat_server)
+                              with_local_models=chat_server, box_link=link)
     if chat_server:
         payload["_chat_server"] = True
     if extra_mcp:
         payload.setdefault("mcp", {}).update(extra_mcp)
-    return _write_v2_config(safe_job_id, payload)
+    config = _write_v2_config(safe_job_id, payload)
+    if link is not None:
+        _BOX_LINKS[str(config)] = link
+    return config
 
 
 # 権限プラグイン（依存なし）。ControlDeck のコードと一緒に配る（npm で取りに行かない）。
@@ -1021,6 +1032,7 @@ def _config_payload(
     project_id: str | None = None,
     local_only: bool = False,
     with_local_models: bool = False,
+    box_link=None,
 ) -> dict:
     """設定の中身（書き込み前）。形は旧来の OpenCode 形式で、_v2_payload が v2 へ読み替える。
 
@@ -1029,6 +1041,8 @@ def _config_payload(
     runtime = "v2"
     from app.security import offline
 
+    if box_link is not None:   # 箱の中の OpenCode は、箱の外の中継（127.0.0.1:<ポート>）だけを見る。鍵は箱へ置かない
+        base_url = box_link.box_base("/api/v1/llm/v1")
     local_only = local_only or offline.in_confidential_scope()   # 秘密は全役割をローカルへ（外部のモデルも並べない）
     limits = _model_limits(model)
     payload = {
@@ -1181,6 +1195,10 @@ def _config_payload(
 
         bridge = Path(__file__).with_name("addon_mcp_bridge.py").resolve()
         token = issue_opencode_token(owner_user_id, safe_job_id, project_id=project_id)
+        mcp_url = f"http://127.0.0.1:{get_config().server.port}/api/v1/addons/agent-mcp"
+        if box_link is not None:   # 本物の token は箱の外の中継だけが持つ（箱の設定には偽の値）
+            box_link.mcp_token = token
+            mcp_url, token = box_link.box_base("/api/v1/addons/agent-mcp"), "box"
         payload["mcp"] = {
             "controldeck_addons": {
                 "type": "local",
@@ -1188,9 +1206,7 @@ def _config_payload(
                 "enabled": True,
                 "timeout": MCP_CLIENT_TIMEOUT_MS,
                 "environment": {
-                    "CONTROL_DECK_ADDON_MCP_URL": (
-                        f"http://127.0.0.1:{get_config().server.port}/api/v1/addons/agent-mcp"
-                    ),
+                    "CONTROL_DECK_ADDON_MCP_URL": mcp_url,
                     "CONTROL_DECK_ADDON_MCP_TOKEN": token,
                     "CONTROL_DECK_ADDON_MCP_RESULT_DIR": str(_mcp_result_dir()),
                 },
@@ -1457,9 +1473,27 @@ def _link_cli_config(config_dir: Path) -> None:
         logger.exception("cli.jsonを共有設定へ繋げられませんでした")
 
 
+def _config_dir_for(safe_job_id: str) -> Path:
+    """_write_v2_config が返す設定フォルダ（書く前に中継の名前を決めるために、同じ式を 1 か所に持つ）。"""
+    return _integration_dir() / f"runtime-config-v2-{safe_job_id}"
+
+
+# 箱の外の中継につなぐ設定（設定フォルダ → 中継）。_launch が pod と中継を起こし、_discard_runtime_config が止める
+_BOX_LINKS: dict = {}
+
+
+def release_box(config: Path) -> None:
+    """設定フォルダに結びついた中継と pod を止める（会話サーバーを止めるときも使う）。"""
+    _BOX_LINKS.pop(str(config), None)
+    if isolation_mode() == "box":
+        from app.maintenance import cli_box
+
+        cli_box.stop_assistant(cli_box.assistant_name(config))
+
+
 def _write_v2_config(safe_job_id: str, payload: dict) -> Path:
     """v2 用の config directory を作り、そのパス（XDG_CONFIG_HOME 相当）を返す。"""
-    root = _integration_dir() / f"runtime-config-v2-{safe_job_id}"
+    root = _config_dir_for(safe_job_id)
     if not root.resolve().is_relative_to(_integration_dir()):
         raise CodeAgentError("runtime config pathがintegration directory外です")
     config_dir = root / "opencode"
@@ -1669,7 +1703,19 @@ def _launch(runtime: str, command: list[str], project: Path, config: Path, *,
     if usb_plan is not None:
         box_env.update(usb_plan["env"])
         usb.attach_notes(config, usb_plan["notes"])
-    argv = sandbox.container_argv(command, workdir=project, writable=writable, readonly=readonly_paths,
+    pod = ""
+    link = _BOX_LINKS.get(str(config))
+    if link is not None and not interactive:
+        # ControlDeck の口は箱の外の中継だけ（pod の pasta で、ホストへは中継のポート 1 つしか届かない）。
+        # 会話サーバー（serve）だけは、ホストから箱の `--port` を呼べるよう、そのポートを公開する
+        from app.maintenance import cli_box
+
+        serve_port = int(command[command.index("--port") + 1]) if "serve" in command and "--port" in command else None
+        try:
+            pod = cli_box.start_assistant(link, serve_port=serve_port)
+        except cli_box.BoxError as exc:
+            raise CodeAgentError(f"箱の中継を起こせません: {exc}") from exc
+    argv = sandbox.container_argv(command, workdir=project, writable=writable, readonly=readonly_paths, pod=pod,
                                   overlays=_worktree_dependency_overlays(project),
                                   env=box_env, interactive=interactive, env_file=env_file,
                                   binds=[(project_tmp_dir(project), Path("/tmp")), *(usb_plan["binds"] if usb_plan else [])],
@@ -1678,7 +1724,8 @@ def _launch(runtime: str, command: list[str], project: Path, config: Path, *,
 
 
 def _discard_runtime_config(runtime: str, config: Path) -> None:
-    """job 別の runtime config（v2 は directory）をまとめて消す。"""
+    """job 別の runtime config（v2 は directory）をまとめて消す。箱の外の中継と pod もここで止める。"""
+    release_box(config)
     shutil.rmtree(config, ignore_errors=True)
 
 

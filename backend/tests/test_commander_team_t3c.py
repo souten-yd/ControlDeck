@@ -55,6 +55,9 @@ elif any(a.startswith("mcp_servers.nexarch_team.command=") for a in args):  # co
     extra = json.loads(pairs["mcp_servers.nexarch_team.args"])
     names = json.loads(pairs["mcp_servers.nexarch_team.env_vars"])
     mcp_cfg = {"cmd": [command, *extra], "env": {k: os.environ[k] for k in names}}
+if mcp_cfg and os.environ.get("FAKE_BOX_TOKEN"):   # 箱の身代わり: 箱の外の中継が付ける本物の token・URL を偽の CLI へ戻す
+    mcp_cfg["env"]["CONTROL_DECK_ADDON_MCP_TOKEN"] = os.environ["FAKE_BOX_TOKEN"]
+    mcp_cfg["env"]["CONTROL_DECK_ADDON_MCP_URL"] = os.environ["FAKE_BOX_URL"]
 with open(REC, "a") as f:
     f.write(json.dumps({"kind": CLI, "leader": bool(mcp_cfg), "argv": args, "cwd": os.getcwd(),
                         "token_in_argv": any((os.environ.get("CONTROL_DECK_ADDON_MCP_TOKEN") or "\0") in a for a in args)}) + "\n")
@@ -147,6 +150,8 @@ def server(monkeypatch):
             break
         time.sleep(0.05)
     monkeypatch.setattr(team_leader, "mcp_url", lambda: f"http://127.0.0.1:{port}/api/v1/commander/leader-mcp")
+    from app.maintenance import sandbox
+    monkeypatch.setattr(sandbox, "_upstream_url", lambda: f"http://127.0.0.1:{port}")   # 箱の身代わりの「中継の上流」
     yield f"http://127.0.0.1:{port}/api/v1/commander/leader-mcp"
     srv.should_exit = True
     thread.join(timeout=5)
@@ -610,11 +615,14 @@ def test_launch_args_pass_mcp_without_token_in_argv(env, monkeypatch):
     assert argv[argv.index("--permission-mode") + 1] == "dontAsk" and "--strict-mcp-config" in argv
     assert argv[argv.index("--allowedTools") + 1] == "mcp__nexarch_team__*,Read,Glob,Grep"
     config = json.loads(Path(argv[argv.index("--mcp-config") + 1]).read_text(encoding="utf-8"))["mcpServers"]["nexarch_team"]
-    assert config["env"]["CONTROL_DECK_ADDON_MCP_TOKEN"] == "SECRET-TOKEN" and config["args"][0].endswith("addon_mcp_bridge.py")
+    # 箱の中の橋渡しへは偽の token（"box"）。本物は箱の外の中継だけが持つ
+    assert config["env"]["CONTROL_DECK_ADDON_MCP_TOKEN"] == "box" and config["args"][0].endswith("addon_mcp_bridge.py")
+    from tests.conftest import _FakeBoxRun
+    assert _FakeBoxRun.last.relays[-1]["token"] == "SECRET-TOKEN" and _FakeBoxRun.last.relays[-1]["any_tool"] is True
     assert oct(Path(argv[argv.index("--mcp-config") + 1]).stat().st_mode & 0o777) == "0o600"
     argv, e, _ = team_runner.build_launch({"cli": "codex", "account": "default"}, "本文", env.work, env.tmp / "last", mcp=mcp)
     joined = " ".join(argv)
-    assert "SECRET-TOKEN" not in joined and argv[argv.index("-s") + 1] == "read-only"
+    assert "SECRET-TOKEN" not in joined and argv[argv.index("-s") + 1] == "danger-full-access" and _FakeBoxRun.last.readonly is True
     assert "mcp_servers.nexarch_team.command=" in joined and "mcp_servers.nexarch_team.env_vars=" in joined
     assert 'mcp_servers.nexarch_team.default_tools_approval_mode="approve"' in joined  # 無いと exec では道具が承認待ちで失敗する（実機）
     assert e["CONTROL_DECK_ADDON_MCP_TOKEN"] == "SECRET-TOKEN"  # 環境変数で渡し、env_vars で橋渡しへ転送する
@@ -639,7 +647,8 @@ def test_readonly_launch_for_explore_and_review(env, monkeypatch):
     argv, _, _ = team_runner.build_launch({"cli": "claude", "account": "default"}, "t", env.work, env.tmp / "last", readonly=True)
     assert argv[argv.index("--permission-mode") + 1] == "plan" and "Edit" not in argv[argv.index("--allowedTools") + 1]
     argv, _, _ = team_runner.build_launch({"cli": "codex", "account": "default"}, "t", env.work, env.tmp / "last", readonly=True)
-    assert argv[argv.index("-s") + 1] == "read-only"
+    from tests.conftest import _FakeBoxRun
+    assert argv[argv.index("-s") + 1] == "danger-full-access" and _FakeBoxRun.last.readonly is True   # 箱が作業場を読み取り専用でつなぐ
     seen: dict = {}
     monkeypatch.setattr(team_runner, "_opencode_launch", lambda model, cwd, text, **kw: seen.update(kw) or ([env.scripts["claude"]], {}, lambda: None))
     monkeypatch.setattr(accounts_mod(), "opencode_connection", lambda account: {"model": "m"})
