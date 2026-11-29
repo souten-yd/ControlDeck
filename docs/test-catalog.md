@@ -3,8 +3,8 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 316 ファイル、3371 テスト（目的の未記入 93 ファイル）
-- E2E: 164 spec、394 テスト
+- backend: 318 ファイル、3385 テスト（目的の未記入 93 ファイル）
+- E2E: 165 spec、395 テスト
 
 ## backend（backend/tests）
 
@@ -1583,6 +1583,17 @@
 - `test_workspace_progress_flags_interrupted_turns` — 目的: 進み具合が「中断（interrupted）」と「失敗（failed）」を区別して返す（会話の一覧の「中断」の印の根拠）。
 - `test_workspace_progress_with_no_workspaces` — 目的: 作業場が 1 つも無いとき、進み具合の API は落ちずに空で返る。
 
+### backend/tests/test_devdata.py
+
+目的: 開発用の見本データ（app/devdata）。 目的: 本物の守るデータ（案件・アイデア・規格）を開発の環境へ入れず、架空の見本で特許・規格の機能を中身の入った状態で 動かせること。見本は決定的で、本番の data には入らず、本物の置き場を開かず、規格は本物と同じ入口（intake）を通ること。 根拠: 2026-11-29 利用者「秘密データがあると Claude や Codex が特許・規格の UI・コードを改善できない。ユーザーには全く負担がない状況に」。 自動投入は検証用インスタンス（CONTROL_DECK_ISOLATED=1）の起動時だけ。試験は空の data_dir を持つ子プロセスで確かめる（共有の試験用 data を汚さない）。
+
+- `test_auto_seed_fills_an_empty_isolated_instance_with_fictional_data`
+- `test_seed_is_deterministic_and_idempotent`
+- `test_nothing_is_seeded_unless_isolated`
+- `test_production_data_dir_is_refused` — 本番の data（リポジトリの隣の data・設定の既定）を指すときは、検証用の旗があっても何もしない・手動でも拒む。
+- `test_generator_opens_no_path_outside_its_own_data_dir` — 見本の生成が開くファイル・DB は、今の data_dir（と DB・Python 自身・設定）だけ。本番の data は開かない。
+- `test_conversations_include_a_locked_one_owned_by_the_user`
+
 ### backend/tests/test_devices_usb.py
 
 目的: USB 機器の見つけ方（sysfs ベース）と、OpenCode のプロジェクトの箱への受け渡し。 目的: (1) M5Paper の WCH ドライバ（/dev/ttyCH343USB0・by-id 無し）のように、by-id が無い USB シリアルも /sys/class/tty の「USB の親」から見つかり、抜き差しで番号が変わっても同じ id で解決される。ブロックデバイス・USB でない tty は出ない。 (2) fastboot・iOS（usbmuxd のソケットの有無）が一覧に出る。(3) プロジェクトの箱は既定 off（argv が変わらない）で、 auto / selected のときだけ --device・keep-groups・usbmuxd の bind・環境変数・エージェントへの説明が入る。 入力のパスは --device に渡らない。設定は管理者だけで、監査 opencode.devices に残り、プロジェクトの外（data）に置く。 根拠: 2026-11-27 利用者「OpenCode で開発したソフトが USB 経由で書き込めない（M5Paper）」「M5 や iOS、Android の開発で アクセス・書き込みできるように」。podman は呼ばず argv を見る。sysfs・/dev は一時フォルダの偽物（devices.SYS_ROOT・DEV_ROOT）。
@@ -2444,6 +2455,8 @@
 - `test_busy_during_covers_requests_that_ended_since_the_last_sample`
 - `test_context_from_engine_metrics`
 - `test_external_model_calls_are_not_a_local_llm_working` — 外部モデル（ゲートウェイ経由の cloud:・外の URL）を待っている間は、LLM の電気代に数えない。
+- `test_speeds_come_from_the_engine_own_numbers` — Strata / Maya-S は自分で測った速さを持つ。中継の時間から推した値より優先する。
+- `test_per_request_speed_divides_by_generating_requests` — 生成中の「1本あたり」は、生成している本数で割った値。前の会話の値を出さない。
 
 ### backend/tests/test_llama_idle_external_clients.py
 
@@ -2476,6 +2489,7 @@
 - `test_capacity_api_excludes_embedding_and_reranker` — embedding / reranker は RAG の補助で並列駆動の対象ではない。
 - `test_throughput_survives_polling_slower_than_the_window` — 見に来る間隔が窓より広くても速度が出ること。
 - `test_throughput_starts_over_after_a_long_silence` — 間が空きすぎたら測り直す。
+- `test_throughput_is_not_diluted_by_idle_time_in_the_window` — 動いていない間を割り算に入れない。
 
 ### backend/tests/test_llama_reload_cost.py
 
@@ -2701,6 +2715,7 @@
 - `test_hy4_list_row_reads_the_manifest_sizes_and_memory`
 - `test_hy4_xs_files_cover_trunk_ngram_and_mmproj_in_one_folder`
 - `test_hy4_bigger_sizes_keep_the_shared_ngram_and_mmproj_in_the_xs_folder`
+- `test_glm_derisked_files_are_at_the_repo_root` — Maya-M-Derisked は repo の直下にファイルがある（Maya 本体の "folder": ""）。取得の道へ手元のフォルダ名を付けない。
 
 ### backend/tests/test_maya_register.py
 
@@ -2941,6 +2956,15 @@
 - `test_openai_payload_carries_reasoning_effort`
 - `test_llama_instance_api_accepts_think`
 - `test_migration_moves_shared_reasoning_to_each_model` — 共通設定を消しただけだと体感が変わるので、旧値を個別未設定のモデルへ落とす。
+
+### backend/tests/test_model_wait_phase.py
+
+目的: 会話の始まりの段（起動・順番待ち・プリフィル）を実態どおり出す（models_mgmt/model_wait.py）。 目的: 最初の 1 トークンが出るまでの間、モデルを起動している間や他のモデルの起動を待っている間に 「プリフィル中」と出さない。載っていてプロンプトを読んでいる間だけプリフィルと出す。 根拠: 2026-11-29 利用者「AI アシスタントでモデルをロードしていなくて会話を始めると『プリフィル中』と表示されるが、 実際はモデルのロード中だったり、状態がおかしい」。会話の最初に一律で phase=prefill を送っていた。
+
+- `test_loaded_model_is_prefill_and_unloaded_is_loading`
+- `test_waiting_for_another_start_names_the_model_being_waited_for`
+- `test_external_model_is_not_called_prefill` — クラウドなどこちらで段が見えないモデルは、プリフィルと言わず応答待ち。
+- `test_scheduler_reports_why_a_request_is_waiting`
 
 ### backend/tests/test_models_local_register.py
 
@@ -5178,6 +5202,12 @@
 
 - model picker: grouped list, same model across modes, per conversation (${width}px ${scheme})
 - Models frontier: OpenCode model is chosen and saved here (${width}px ${scheme})
+
+### frontend/e2e/assistant-model-wait-phase.spec.ts
+
+目的: 目的: 会話の始まりの段（モデルを起動中・順番待ち（何を待っているか）・読み込み中（プリフィル））が、段ごとに 別の文言で出て、320px でも横にあふれないこと。 根拠: 2026-11-29 利用者「モデルをロードしていなくて会話を始めると『プリフィル中』と表示されるが、実際はモデルの ロード中だったり、状態がおかしい」。一律で「プリフィル中」と出していた。
+
+- start of a chat shows ${item.phase} as its own stage (${width}px)
 
 ### frontend/e2e/assistant-offline-research.spec.ts
 
