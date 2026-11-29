@@ -884,3 +884,21 @@ def test_split_topics_already_saved_are_repaired_on_open():
         assert news_db._repair_split_topics(conn) == 0
     with news_db.session() as db:
         assert json.loads(db.get(NewsItem, item_id).topics) == ["Gemini", "tasks"]
+
+
+def test_single_character_topics_are_not_counted_as_breakage():
+    """目的: 正しい 1 文字の話題の語（X・V・π・金・雪）を「崩れ」として外さず、再起動のたびに直したと数えないこと。
+    根拠: 2026-11-29 本番で「1 文字の崩れを N 件直しました」が再起動ごとに出ていた。実データの該当 9 件はどれも LLM・ハブが付けた
+    正しい語（["Shrek 5", "animation", "X"]・["雪", "雨"]・["π", ...]）で、割れた語ではなかった。割れた連なり（2 つ以上続く）だけ外す。"""
+    assert news_db.strip_split_runs(["Shrek 5", "animation", "X"]) == ["Shrek 5", "animation", "X"]
+    assert news_db.strip_split_runs(["日本海側", "雪", "雨"]) == ["日本海側", "雪", "雨"]
+    assert news_db.strip_split_runs(["Gemini", "t", "a", "s", "k", "X"]) == ["Gemini"]
+    assert news_db.strip_split_runs(["Gemini", "天", "気", "予"]) == ["Gemini"]
+    assert news_db.strip_split_runs(["Gemini", "tasks", "t", "a"]) == ["Gemini", "tasks"]
+    with news_db.session() as db:
+        row = NewsItem(kind="news", source="a", source_key="a", title="t", url="https://x.test/single-ok", summary="",
+                       published_at=datetime.now(timezone.utc), topics=json.dumps(["Shrek 5", "X"]))
+        db.add(row)
+        db.commit()
+    with news_db.engine().begin() as conn:
+        assert news_db._repair_split_topics(conn) == 0

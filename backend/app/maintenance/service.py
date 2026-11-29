@@ -1,6 +1,7 @@
 """自己メンテナンスループ。
 
 1 時間ごと（起動 5 分後に初回）に以下を実行する:
+- OpenCode の箱の /tmp（data/sandboxes/project-tmp）の片付け（maintenance/project_tmp.py の決まり）
 - 管理アプリログのローテーション（copytruncate + gzip、世代管理、保持日数）
 - 期限切れ・失効セッションの purge
 - 監査ログの保持期間超過分の削除
@@ -147,11 +148,18 @@ def _purge_file_trash() -> dict:
     return {"purged": removed, "retention_days": get_config().files.trash_retention_days}
 
 
+def _clean_project_tmp() -> dict:
+    from app.maintenance import project_tmp
+
+    return project_tmp.run()
+
+
 TASKS = {
     "rotate_app_logs": _rotate_app_logs,
     "purge_sessions": _purge_sessions,
     "purge_audit_logs": _purge_audit_logs,
     "purge_file_trash": _purge_file_trash,
+    "clean_project_tmp": _clean_project_tmp,
     "optimize_db": _optimize_db,
     "check_disk": _check_disk,
 }

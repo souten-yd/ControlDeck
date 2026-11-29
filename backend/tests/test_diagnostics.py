@@ -86,6 +86,33 @@ def test_journal_parses_oom_and_restarts(monkeypatch):
     assert [f["unit"] for f in events["failures"]] == ["cdapp-llama-rerank-x.service"]
 
 
+def test_journal_does_not_count_requested_stops_as_failures(monkeypatch):
+    """目的: 止める指示（利用者・載せ替え）に伴う終了を、異常終了として数えないこと。指示なしの終了は数える。
+    根拠: 2026-11-29 本番で「異常終了 cd-opencode-chat ×7・radiance ×4・bge-m3 ×6」と出たが、journal を読むと
+    Stopping の直後の 143・1（podman run が SIGTERM で返す値）と、読み込み中の llama-server が SIGTERM に応じず SIGKILL になった
+    'timeout' ばかりだった。本当の異常（起動時の VRAM 不足 status=1・209/STDOUT）には Stopping が先に無い。"""
+    from app.diagnostics import journal
+
+    t = 1_700_000_000.0
+    rows = [
+        {"ts": t, "message": "Stopping control-deck-radiance-a.service - podman run ...", "unit": ""},
+        {"ts": t + 1, "message": "control-deck-radiance-a.service: Main process exited, code=exited, status=143/n/a", "unit": ""},
+        {"ts": t + 1, "message": "control-deck-radiance-a.service: Failed with result 'exit-code'.", "unit": ""},
+        {"ts": t + 10, "message": "Stopping cdapp-llama-embed-x.service - llama.cpp...", "unit": ""},
+        {"ts": t + 30, "message": "cdapp-llama-embed-x.service: Main process exited, code=killed, status=9/KILL", "unit": ""},
+        {"ts": t + 30, "message": "cdapp-llama-embed-x.service: Failed with result 'timeout'.", "unit": ""},
+        {"ts": t + 100, "message": "Starting control-deck-sly-radiance-b.service - podman run ...", "unit": ""},
+        {"ts": t + 130, "message": "control-deck-sly-radiance-b.service: Main process exited, code=exited, status=1/FAILURE", "unit": ""},
+        {"ts": t + 130, "message": "control-deck-sly-radiance-b.service: Failed with result 'exit-code'.", "unit": ""},
+    ]
+    monkeypatch.setattr(journal, "_journal", lambda args, since, timeout=30: rows)
+    failed = [f for f in journal.unit_events(t - 1)["failures"] if f["kind"] == "failed"]
+    by_unit = {f["unit"]: f for f in failed}
+    assert by_unit["control-deck-radiance-a.service"]["requested_stop"] is True
+    assert by_unit["cdapp-llama-embed-x.service"]["requested_stop"] and by_unit["cdapp-llama-embed-x.service"]["stop_timeout"]
+    assert "requested_stop" not in by_unit["control-deck-sly-radiance-b.service"]
+
+
 def test_stall_watcher_records_the_blocking_function(tmp_path, monkeypatch):
     """loop を 1.6 秒塞ぐと、塞いだ関数の場所が記録に残る。"""
     import threading
@@ -156,3 +183,39 @@ def test_client_timing_is_recorded_and_summarised(admin_client, tmp_path, monkey
     assert rows[0]["slow_api"][0]["path"] == "/api/v1/chat/conversations/{id}/messages"
     assert admin_client.post("/api/v1/diagnostics/client", headers=CSRF_HEADERS,
                              json={"page": "../x", "marks": {}}).status_code == 422
+
+
+def test_opencode_todo_check_counts_a_copied_answer_once_and_ignores_old_ones():
+    """目的: アクションリスト未更新の診断が、会話の複製で重なった同じ回答を 1 件と数え、3 日より前の回答を数えないこと。
+    根拠: 2026-11-29 本番で「直近の回答 2 件」と出たが、11-26 の同じ回答（90 回の操作・未完 8 項目）が 2 つの会話に複製されていただけだった。
+    判定そのもの（開いた項目があり、最後の更新の後に 20 回以上の操作）は本当の不具合を見ているので変えない。"""
+    import json
+    from datetime import datetime, timedelta, timezone
+
+    from app.database import SessionLocal
+    from app.diagnostics import selftest
+    from app.models import ChatMessage, Conversation
+
+    def meta(now):
+        return json.dumps({"todos": [{"status": "in_progress", "updated_at": now - 100}],
+                           "tools": [{"started_at": now + i} for i in range(25)]})
+
+    recent = datetime.now(timezone.utc) - timedelta(hours=2)
+    old = datetime.now(timezone.utc) - timedelta(days=5)
+    db = SessionLocal()
+    try:
+        for cid in ("c1", "c2", "c3"):
+            db.add(Conversation(id=cid, owner_user_id=None))
+        db.flush()
+        for cid, made in (("c1", recent), ("c2", recent), ("c3", old)):
+            db.add(ChatMessage(id="todo-" + cid, conversation_id=cid, role="assistant", status="completed", content="x", created_at=made,
+                               meta_json=meta(made.timestamp())))
+        db.commit()
+        status, detail = selftest._opencode_todos()
+    finally:
+        db.rollback()
+        db.query(ChatMessage).filter(ChatMessage.conversation_id.in_(["c1", "c2", "c3"])).delete()
+        db.query(Conversation).filter(Conversation.id.in_(["c1", "c2", "c3"])).delete()
+        db.commit()
+        db.close()
+    assert status == "warn" and "1 件" in detail

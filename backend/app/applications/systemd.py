@@ -6,6 +6,7 @@
 """
 from __future__ import annotations
 
+import os
 import re
 import subprocess
 from datetime import datetime, timezone
@@ -22,7 +23,10 @@ RESTART_POLICIES = {"no", "on-failure", "always", "on-success"}
 
 
 def user_unit_dir() -> Path:
-    d = Path.home() / ".config" / "systemd" / "user"
+    # CONTROL_DECK_USER_UNIT_DIR は試験の隔離用（本番では設定しない）。2026-11-29: 試験が本番の ~/.config/systemd/user へ
+    # cdapp-1.service などを書き、消えた一時ディレクトリを指したまま残って「異常終了 209/STDOUT」を出していた。
+    override = os.environ.get("CONTROL_DECK_USER_UNIT_DIR", "").strip()
+    d = Path(override) if override else Path.home() / ".config" / "systemd" / "user"
     d.mkdir(parents=True, exist_ok=True)
     return d
 

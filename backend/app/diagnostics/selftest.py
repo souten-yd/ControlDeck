@@ -7,6 +7,7 @@ import shutil
 import subprocess
 import threading
 import time
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from app.config import data_dir
@@ -130,7 +131,7 @@ def _opencode_box():
     size = sum(f.stat().st_size for d in folders for f in d.rglob("*") if f.is_file())
     text = f"/tmp はプロジェクトごと・他のプロジェクトは見えない。下書きの置き場 {len(folders)} 個・{size / 2**30:.1f} GiB"
     if size > 10 * 2**30:
-        return "warn", text + "（大きい。不要なプロジェクトの下書きを data/sandboxes/project-tmp から消してください）"
+        return "warn", text + "（大きい。使われていない物は maintenance が 1 時間ごとに片付けます: maintenance/project_tmp.py）"
     return True, text
 
 
@@ -260,6 +261,9 @@ def _chat_tool_text():
     return True, "道具の呼び出しの文字は出ていません"
 
 
+TODO_HOURS = 72
+
+
 def _opencode_todos():
     """OpenCode のアクションリストが、作業の進みに合わせて更新されているか。"""
     import json
@@ -276,7 +280,18 @@ def _opencode_todos():
     finally:
         db.close()
     stale = 0
+    seen: set[tuple] = set()
+    horizon = datetime.now(timezone.utc) - timedelta(hours=TODO_HOURS)
     for row in rows:
+        # 会話の複製で同じ回答が 2 つの会話に残る（同じ時刻・同じ内容）。1 件と数える。古い回答（3 日より前）は数えない
+        # （2026-11-29 本番: 11-26 の同じ回答が 2 件と数えられ、3 日たっても出続けた）
+        made = row.created_at.replace(tzinfo=timezone.utc) if row.created_at and row.created_at.tzinfo is None else row.created_at
+        if made and made < horizon:
+            continue
+        key = (row.created_at, len(row.content or ""), len(row.meta_json or ""))
+        if key in seen:
+            continue
+        seen.add(key)
         try:
             meta = json.loads(row.meta_json or "{}")
         except ValueError:

@@ -70,6 +70,34 @@ if _tmux_real:
     )
     _wrapper.chmod(0o700)
     os.environ["PATH"] = str(_bin) + os.pathsep + os.environ.get("PATH", "")
+# 2026-11-29: 試験が本番の systemd --user に cdapp-1.service などを書いて起動していた（一時ディレクトリが消えると 209/STDOUT で
+# failed のまま残る）。ユニットの置き場を試験用に分け、systemctl・systemd-run は状態を変える命令を何もせず成功で返す
+# （読み取りの is-active・show・status・cat・list-* だけ本物へ通す）。tmux の wrapper と同じ作り。
+_unit_dir = Path(_tmp) / "systemd-user"
+_unit_dir.mkdir()
+os.environ["CONTROL_DECK_USER_UNIT_DIR"] = str(_unit_dir)
+_wrapper_dir = Path(_tmp) / "bin"
+_wrapper_dir.mkdir(exist_ok=True)
+for _name in ("systemctl", "systemd-run"):
+    _real = shutil.which(_name)
+    if not _real:
+        continue
+    _script = _wrapper_dir / _name
+    _script.write_text(
+        "#!/bin/sh\n"
+        + ('exit 0\n' if _name == "systemd-run" else
+           'for arg do\n'
+           '  case "$arg" in\n'
+           '    -*) ;;\n'
+           '    is-active|is-enabled|is-failed|show|status|cat|list-units|list-unit-files|list-timers|list-sockets|show-environment|is-system-running)\n'
+           + '      exec ' + shlex.quote(_real) + ' "$@";;\n'
+           '    *) exit 0;;\n'
+           '  esac\ndone\nexit 0\n'),
+        encoding="utf-8",
+    )
+    _script.chmod(0o700)
+if str(_wrapper_dir) not in os.environ.get("PATH", "").split(os.pathsep):
+    os.environ["PATH"] = str(_wrapper_dir) + os.pathsep + os.environ.get("PATH", "")
 # 添付の置き場も本番（/dev/shm/control-deck-terminal-<uid>）と分ける（attachments._default_root）。
 os.environ["CONTROL_DECK_ATTACHMENTS_DIR"] = str(Path(_tmp) / "attachments")
 
