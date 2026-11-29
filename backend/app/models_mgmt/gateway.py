@@ -766,14 +766,13 @@ async def _cloud_chat(request: Request, payload: dict):
 
         async def finish() -> None:
             # relay が一度も始まらない（クライアントが先に切れた等）と、relay の finally は走らない。
-            # 応答の終わりで必ず走るこの後始末が、上流の接続・lease・調停役の枠を返す（どれも二重に呼んでよい）。
+            # 応答の終わりで必ず走るこの後始末が、上流の接続を返す（二重に呼んでよい）。
+            # クラウドには GPU の lease・調停役の枠が無いので release_all は呼ばない（ローカルの処理の中だけにある関数。
+            # 2026-11-29 本番: クラウドの流し込みの応答が終わるたびに NameError: release_all が出ていた）。
             try:
                 await upstream.aclose()
             finally:
-                try:
-                    await client.aclose()
-                finally:
-                    await release_all()
+                await client.aclose()
 
         return StreamingResponse(relay(), media_type="text/event-stream", background=BackgroundTask(finish))
     try:
