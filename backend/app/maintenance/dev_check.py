@@ -349,6 +349,22 @@ def check_route_verify(changed: list[str], outcome: tuple[int, str] | None) -> R
                    "守りの不足ならコード。既知として許すなら route_verify.KNOWN_GAPS に理由と課題を書く）"])
 
 
+def check_feature_map(outcome: tuple[int, str] | None) -> Result:
+    """機能マップのずれの検査（`./deck.sh feature-map --check`）。どの機能にも属さない API・画面・ファイル、
+    2 つの機能が同じパスを持つ、古い分類・古い生成物（docs/FEATURE-MAP.md）で落とす。コードを変えたときだけ。"""
+    name = "機能マップの検査"
+    if outcome is None:
+        return Result(name, SKIP, "コードの変更が無いので流していません")
+    code, out = outcome
+    last = [line for line in out.strip().splitlines() if line.startswith("機能 ")]
+    summary = last[-1] if last else ""
+    if code == 0:
+        return Result(name, OK, summary or "合格")
+    return Result(name, NG, f"機能マップにずれがあります。{summary}",
+                  ["`./deck.sh feature-map --check` を流す。新しい API・画面・ファイルは backend/app/feature_map.py の FEATURES に足す"
+                   "（どの機能の持ち物か）。生成物が古いだけなら `./deck.sh feature-map` で作り直す。許す例外は KNOWN_GAPS に理由つきで書く"])
+
+
 def render_report(results: list[Result]) -> tuple[str, bool]:
     lines = [f"[{LABEL[r.status]}] {r.name}: {r.message}" for r in results]
     failed = [r for r in results if r.status == NG]
@@ -469,6 +485,12 @@ def run_route_verify(repo: Path = REPO) -> tuple[int, str]:
     return result.returncode, result.stdout + result.stderr
 
 
+def run_feature_map(repo: Path = REPO) -> tuple[int, str]:
+    result = subprocess.run([sys.executable, "-m", "app.feature_map", "--check"], cwd=repo / "backend", capture_output=True,
+                            text=True, env=_clean_env(), timeout=600, check=False)
+    return result.returncode, result.stdout + result.stderr
+
+
 def run_build(repo: Path = REPO) -> tuple[int, str] | None:
     import shutil
 
@@ -549,6 +571,9 @@ def run_all(base: str = "", *, full: bool = False, skip_visual: bool = False, re
     # 10. ルートマップの検証
     touches_map = code_changed or any(p in ("backend/app/route_map.py", "deck.sh") for p in diff.changed)
     results.append(check_route_verify(diff.changed, run_route_verify(repo) if touches_map else None))
+    # 11. 機能マップのずれ（コード・資料の置き場が変わったとき）
+    touches_features = code_changed or any(p.startswith("docs/") or p == "backend/app/feature_map.py" for p in diff.changed)
+    results.append(check_feature_map(run_feature_map(repo) if touches_features else None))
     return render_report(results)
 
 

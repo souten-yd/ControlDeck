@@ -276,6 +276,7 @@ def test_route_map_api_requires_admin_and_matches_the_data(admin_client):
     lock = {r["id"]: r for r in data["lock"]["routes"]}
     assert {g["id"] for g in data["lock"]["guards"]} == set(route_map.LOCK_GUARDS)
     assert {r["id"] for r in data["lock"]["roles"]} == set(route_map.LOCK_ROLES)
+    assert [g["id"] for g in data["lock"]["gates"]] == [g.id for g in route_map.LOCK_GATES]
     by_id = {r.id: r for r in route_map.ROUTES}
     assert {rid for rid, r in lock.items() if r["guards"]} == {r.id for r in route_map.ROUTES if set(r.guards) & set(route_map.LOCK_GUARDS)}
     assert all(r["role"] in route_map.LOCK_ROLES for r in lock.values())
@@ -302,3 +303,19 @@ def test_lock_routes_show_where_the_lock_stops_and_where_it_goes_local():
     for rid, (role, locks) in lock.items():
         assert (role == "stop") == (by_id[rid].dst in external and bool(locks)), rid
         assert bool(locks) == (role != "local_path"), rid
+
+
+def test_lock_gates_cover_the_lock_guards_and_exist_in_code():
+    # 目的: 鍵の図の要約「鍵は 1 つ → 関所 5 つ」は route_map.LOCK_GATES から作る（手で画面に写さない）。
+    #  関所の守りは GUARDS・LOCK_GUARDS と食い違わず、関所のファイルと目印がコードに実在し、関所は 5 つ（増減は意識して直す）
+    gates = route_map.LOCK_GATES
+    assert len(gates) == 5, "鍵の関所の数が変わった。画面の文言（鍵の関所 5 つ）・AGENTS.md・この試験を合わせて直す"
+    assert len({g.id for g in gates}) == len(gates)
+    used = {guard for g in gates for guard in g.guards}
+    assert used == set(route_map.LOCK_GUARDS)
+    assert used <= set(route_map.GUARDS)
+    for gate in gates:
+        texts = [(REPO / p).read_text(encoding="utf-8") for p in gate.owner]
+        assert any(gate.marker in t for t in texts), f"{gate.id}: 目印 {gate.marker} が {gate.owner} に無い"
+    locked_guards = {g for _, (_, locks) in route_map.lock_routes().items() for g in locks}
+    assert locked_guards == set(route_map.LOCK_GUARDS)

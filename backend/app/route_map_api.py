@@ -44,6 +44,7 @@ def build() -> dict:
         # 鍵（会話の秘密の印）が効く所。分類と役割は route_map.py（LOCK_GUARDS・LOCK_ROLES・lock_routes）から
         "lock": {
             "guards": [{"id": k, "label": v} for k, v in route_map.LOCK_GUARDS.items()],
+            "gates": [{"id": g.id, "label": g.label, "what": g.what, "guards": list(g.guards), "owner": list(g.owner)} for g in route_map.LOCK_GATES],
             "roles": [{"id": k, "label": v} for k, v in route_map.LOCK_ROLES.items()],
             "routes": [{"id": rid, "role": role, "guards": list(locks)} for rid, (role, locks) in route_map.lock_routes().items()],
         },

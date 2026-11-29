@@ -17,6 +17,8 @@ import { ExpertHint, ExpertSwitch, useExpert } from "../components/ExpertSwitch"
 import { IconLock } from "../components/icons";
 import { MiniDiagram, RouteDiagram, useWidth } from "../features/routemap/RouteDiagram";
 import { DetailBody, detailTitle, OpenBadge, RouteRow, Swatch } from "../features/routemap/RouteDetail";
+import { FeatureDetail, FeatureOverview, type FeatureMapData } from "../features/routemap/FeatureMap";
+import { LockSummary } from "../features/routemap/LockSummary";
 import {
   bundleRoutes, channelColor, channelMix, degreeRank, isLocked, lockIndex, searchRoutes, shortLabel,
   type RmRoute, type RouteMapData, type Selection,
@@ -46,7 +48,7 @@ function Overview({ data, go }: { data: RouteMapData; go: (v: string) => void })
     return { ...a, routes, open: routes.filter((r) => !r.guards.length).length, mix: channelMix(routes, data.channels), top: degreeRank(routes).slice(0, 3) };
   }).filter((a) => a.routes.length), [data]);
   const open = data.unguarded.length;
-  const lockCount = data.routes.filter((r) => isLocked(lockIndex(data), r.id)).length;
+  const lockGates = data.lock?.gates?.length ?? 0;
 
   return (
     <div className="space-y-4">
@@ -57,10 +59,10 @@ function Overview({ data, go }: { data: RouteMapData; go: (v: string) => void })
             <span className="text-sm text-zinc-500">本のルートが、{data.nodes.length} の所を {areas.length} の分野でつないでいます</span>
           </p>
           <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
-            {lockCount > 0 && (
+            {lockGates > 0 && (
               <button type="button" data-testid="route-lock-open" onClick={() => go("lock")}
                 className="inline-flex min-h-11 items-center gap-2 rounded-xl border border-zinc-300 bg-zinc-50 px-3 text-sm font-semibold text-zinc-800 hover:border-zinc-400 dark:border-zinc-700 dark:bg-zinc-800/60 dark:text-zinc-100 dark:hover:border-zinc-500">
-                <IconLock aria-hidden className="h-4 w-4" />鍵が効く所 {lockCount} 本<span aria-hidden>→</span>
+                <IconLock aria-hidden className="h-4 w-4" />鍵の関所 {lockGates} つ<span aria-hidden>→</span>
               </button>
             )}
           {open > 0 ? (
@@ -148,9 +150,11 @@ function Overview({ data, go }: { data: RouteMapData; go: (v: string) => void })
   );
 }
 
-function Focus({ data, routes, title, note, centre, wide, tabs, go, forceDiagram = false, extra }: {
+function Focus({ data, routes, title, note, centre, wide, tabs, go, forceDiagram = false, extra, lockView = false }: {
   data: RouteMapData; routes: RmRoute[]; title: string; note?: string; centre?: string; wide: boolean;
   tabs?: React.ReactNode; go: (v: string) => void; forceDiagram?: boolean; extra?: React.ReactNode;
+  /** 鍵の図: 線・行ごとの鍵の印は出さず、要約の関所で示す（断る棒・ローカルへの道は残す） */
+  lockView?: boolean;
 }) {
   const [selection, setSelection] = useState<Selection>(null);
   const bundles = useMemo(() => bundleRoutes(routes, lockIndex(data)), [routes, data]);
@@ -167,7 +171,7 @@ function Focus({ data, routes, title, note, centre, wide, tabs, go, forceDiagram
   const list = (
     <div data-testid="route-list">
       <h3 className="mb-1 px-1 text-sm font-semibold">この範囲のルート <span className="font-normal tabular-nums text-zinc-500">{routes.length} 本</span></h3>
-      <ul>{sorted.map((r) => <RouteRow key={r.id} route={r} data={data} selected={selectedRoute === r.id} onSelect={setSelection} />)}</ul>
+      <ul>{sorted.map((r) => <RouteRow key={r.id} route={r} data={data} selected={selectedRoute === r.id} onSelect={setSelection} lockMark={!lockView} />)}</ul>
     </div>
   );
 
@@ -192,10 +196,10 @@ function Focus({ data, routes, title, note, centre, wide, tabs, go, forceDiagram
                   {mix.map((c) => <li key={c.id} className="inline-flex items-center gap-1"><span aria-hidden className="inline-block h-1 w-4 rounded-full" style={{ background: channelColor(c.id) }} />{c.label}</li>)}
                   {open.length > 0 && <li className="inline-flex items-center gap-1"><span aria-hidden className="inline-flex h-3.5 w-3.5 items-center justify-center rounded-full bg-red-500 text-[9px] font-bold text-white">!</span>守りなし</li>}
                   <li className="inline-flex items-center gap-1"><span aria-hidden className="inline-flex h-3.5 min-w-3.5 items-center justify-center rounded-full border border-zinc-400 px-0.5 text-[9px] font-bold">3</span>まとめた本数</li>
-                  {locked && <li data-legend-lock className="inline-flex items-center gap-1"><IconLock aria-hidden className="h-3.5 w-3.5 text-zinc-700 dark:text-zinc-200" />鍵が効く</li>}
+                  {locked && !lockView && <li data-legend-lock className="inline-flex items-center gap-1"><IconLock aria-hidden className="h-3.5 w-3.5 text-zinc-700 dark:text-zinc-200" />鍵が効く</li>}
                   {stops && <li className="inline-flex items-center gap-1"><span aria-hidden className="inline-block h-3.5 w-[3px] rounded-full bg-zinc-900 dark:bg-zinc-50" />鍵の会話はここで断る</li>}
                 </ul>
-                <RouteDiagram data={data} routes={routes} selection={selection} onSelect={setSelection} focus={centre} testId="route-diagram" />
+                <RouteDiagram data={data} routes={routes} selection={selection} onSelect={setSelection} focus={centre} testId="route-diagram" lockMarks={!lockView} />
                 <p className="mt-1 px-1 text-[11px] text-zinc-400">箱や線を押すと詳細が出ます</p>
               </section>
             ) : <p className={`${card} p-3 text-xs text-zinc-500`}>範囲が広いので図は出していません（線が {bundles.length} 本）。語を足すか、分野・所を選ぶと図になります。</p>}
@@ -230,22 +234,32 @@ export default function RouteMapPage() {
   const { data, error } = useQuery({ queryKey: ["route-map"], queryFn: () => api<RouteMapData>("/route-map"), staleTime: 5 * 60_000, refetchOnWindowFocus: false });
   const [params, setParams] = useSearchParams();
   const view = params.get("v") ?? "";
+  const inFeatures = view === "features" || view.startsWith("feature:");
+  const featureQuery = useQuery({ queryKey: ["feature-map"], queryFn: () => api<FeatureMapData>("/feature-map"), enabled: inFeatures, staleTime: 5 * 60_000, refetchOnWindowFocus: false });
   const q = params.get("q") ?? "";
   const [typed, setTyped] = useState(q);
   useEffect(() => { setTyped(q); }, [q]);
   const [ref, width] = useWidth<HTMLDivElement>();
   const wide = width >= 880;
   const go = (v: string) => { setParams(v ? { v } : {}); ref.current?.scrollIntoView({ block: "start" }); };
+  const goFeatures = (v: string) => { setParams({ v }); ref.current?.scrollIntoView({ block: "start" }); };
   const search = (text: string) => {
     setTyped(text);
     // 打っている間は履歴を積まない（戻るボタンで 1 文字ずつ戻らないように）
-    setParams(text.trim() ? { q: text } : view ? { v: view } : {}, { replace: q !== "" });
+    // 機能の一覧では v=features を残したまま絞る（ルートの検索は v を外して全ルートから探す）
+    setParams(inFeatures ? (text.trim() ? { v: "features", q: text } : { v: view }) : text.trim() ? { q: text } : view ? { v: view } : {}, { replace: q !== "" });
   };
 
   const names = useMemo(() => new Map((data?.nodes ?? []).map((n) => [n.id, n.label])), [data]);
   const [kind, id = ""] = view.split(":");
   let content: React.ReactNode = null;
-  if (data) {
+  if (inFeatures) {
+    const fm = featureQuery.data;
+    const one = kind === "feature" ? fm?.features.find((f) => f.id === id) : undefined;
+    content = !fm ? (featureQuery.error ? null : <Skeleton className="h-64" />)
+      : one ? <FeatureDetail feature={one} routeData={data} go={(v) => (v.startsWith("feature") ? goFeatures(v) : go(v))} />
+      : <FeatureOverview data={fm} q={q} go={goFeatures} />;
+  } else if (data) {
     const areaTabs = (
       <SegmentedTabs scroll ariaLabel="分野" value={kind === "area" ? id : ""} onChange={(a) => go(`area:${a}`)}
         tabs={data.areas.filter((a) => data.routes.some((r) => r.area === a.id)).map((a) => [a.id, shortLabel(a.label, 20)] as const)} />
@@ -274,8 +288,9 @@ export default function RouteMapPage() {
     } else if (kind === "lock") {
       const lock = lockIndex(data);
       const paths = data.routes.filter((r) => lock.has(r.id) && !isLocked(lock, r.id)).length;
-      content = <Focus key={view} data={data} wide={wide} go={go} forceDiagram routes={data.routes.filter((r) => lock.has(r.id))} title="鍵が効く所"
-        note={`鍵（会話の秘密の印）が守りになっている道です。守るデータ（自分のアイデア・規格）へは鍵が唯一の入口で、鍵をかけた会話はローカルの LLM へだけ進み、外へ出る道では関所の棒の所で断られます${paths ? `（鍵の守りは持たないが、ローカルの LLM へ続く道 ${paths} 本も添えています）` : ""}。`} />;
+      content = <Focus key={view} data={data} wide={wide} go={go} forceDiagram lockView routes={data.routes.filter((r) => lock.has(r.id))} title="鍵の関所"
+        extra={<LockSummary data={data} />}
+        note={`鍵は会話の 1 つで、効かせる所は上の関所だけです。図は、その関所が絡む道だけを描いています。外へ出る道では棒の所で断られ、鍵をかけた会話はローカルの LLM へだけ進みます${paths ? `（ローカルの LLM へ続く道 ${paths} 本も添えています）` : ""}。`} />;
     } else if (kind === "all" && expert) {
       content = <Focus key={view} data={data} wide={wide} go={go} forceDiagram routes={data.routes} title="全体の図" note="全ルートを 1 枚に描いています（エキスパート）。線が多いので、箱を押してつながりを濃くして読みます。" />;
     } else {
@@ -285,15 +300,18 @@ export default function RouteMapPage() {
 
   return (
     <div ref={ref} className="mx-auto max-w-6xl space-y-4 p-4 pb-24 sm:p-6">
-      <PageHeader title="ルートマップ" description="情報がどこから・どの道で・どこへ流れ、どんな守りを通るかの地図です（正本は backend/app/route_map.py）" />
+      <PageHeader title="ルートマップ" description="情報の流れ（ルート）と、機能の置き場（機能）の地図です。正本は backend/app/route_map.py と feature_map.py" />
+      <SegmentedTabs ariaLabel="見方" value={inFeatures ? "features" : "route"} onChange={(v) => (v === "features" ? goFeatures("features") : go(""))}
+        tabs={[["route", "ルート（情報の流れ）"], ["features", "機能（置き場）"]] as const} />
       <div className="flex flex-wrap items-center gap-2">
         <Link to="/diagnostics" className={`${ghost} -ml-2 shrink-0`}>← Diagnostics</Link>
-        <input type="search" value={typed} onChange={(e) => search(e.target.value)} placeholder="検索（所・流れるもの・ファイル・id）" aria-label="ルートを検索"
+        <input type="search" value={typed} onChange={(e) => search(e.target.value)} placeholder={inFeatures ? "検索（機能・画面・API・ファイル・試験・資料）" : "検索（所・流れるもの・ファイル・id）"} aria-label={inFeatures ? "機能を検索" : "ルートを検索"}
           className="order-last min-h-11 min-w-0 basis-full rounded-xl border sm:order-none sm:flex-1 sm:basis-0 border-zinc-300 bg-white px-3 text-sm dark:border-zinc-700 dark:bg-zinc-900" />
         <ExpertSwitch className="ml-auto" />
       </div>
+      {inFeatures && featureQuery.error && !featureQuery.data && <p role="alert" className="rounded-xl bg-red-50 p-3 text-sm text-red-700 dark:bg-red-500/10 dark:text-red-400">機能マップを読み込めませんでした: {featureQuery.error instanceof Error ? featureQuery.error.message : String(featureQuery.error)}</p>}
       {error && !data && <p role="alert" className="rounded-xl bg-red-50 p-3 text-sm text-red-700 dark:bg-red-500/10 dark:text-red-400">ルートマップを読み込めませんでした: {error instanceof Error ? error.message : String(error)}</p>}
-      {!data ? (!error && <Skeleton className="h-64" />) : content}
+      {inFeatures ? content : !data ? (!error && <Skeleton className="h-64" />) : content}
     </div>
   );
 }
