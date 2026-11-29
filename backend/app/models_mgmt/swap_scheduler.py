@@ -67,6 +67,9 @@ POLL_SECONDS = 1.0
 SNAPSHOT_TTL_SECONDS = 1.0
 LARGE_RUNTIMES = ("maya-s", "strata", *CONTAINER_RUNTIMES)
 STARTING_STATES = ("STARTING", "LOADING", "LAUNCHING")
+# 起動中を待つ上限（秒）。起動が「起動中」のまま止まって残っても、要求を待たせ続けない（2026-11-29 Claude のレビュー）。
+# 大きなモデルの実測の最長（Inkling の 37 分）より長くとる。超えたら起動中とは見なさず、通常の載せ替えへ進む
+STARTING_MAX_WAIT = 45 * 60
 CLIENT_GONE = "クライアントが切断しました"
 
 
@@ -521,7 +524,17 @@ class SwapScheduler:
         stay = [w for w in self._waiters if not snap.needs_swap(w.alias)]
         # 別の起動（利用者の操作・先の要求）が途中なら、載せ替えを始めずに終わりを待つ。起動中のモデルを
         # 「載っていない」と見て別のモデルを起こそうとすると、同時ロード上限で失敗が続いた（2026-11-29）。
-        starting = tuple(snap.starting_aliases())
+        seen = self.__dict__.setdefault("_starting_since", {})
+        current = snap.starting_aliases()
+        for alias in list(seen):
+            if alias not in current:
+                del seen[alias]
+        for alias in current:
+            seen.setdefault(alias, now)
+        stale = [a for a in current if now - seen[a] > STARTING_MAX_WAIT]
+        if stale:
+            logger.warning("起動中のまま %d 分を超えたので、待たずに進みます: %s", STARTING_MAX_WAIT // 60, stale)
+        starting = tuple(a for a in current if a not in stale)
         for ticket in needers:
             ticket.waiting_for = starting
         if needers and starting:

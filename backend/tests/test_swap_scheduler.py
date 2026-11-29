@@ -704,6 +704,28 @@ def test_request_waits_for_a_model_that_is_still_starting_then_swaps():
     run(scenario())
 
 
+def test_a_start_stuck_in_starting_is_not_waited_for_forever(monkeypatch):
+    """起動中のまま止まって残ったモデルを、要求がいつまでも待ち続けない（STARTING_MAX_WAIT を超えたら通常の載せ替えへ）。
+    根拠: 2026-11-29 Claude のレビュー。起動中の判定は外の状態（Strata の状態・進行中の載せ替え）で、止まって残りうる。"""
+    import time as _time
+
+    from app.models_mgmt import swap_scheduler as ss
+
+    async def scenario():
+        world = World([])
+        world.starting = {"A"}
+        base = _time.monotonic()
+        offset = [0.0]
+        sched = world.scheduler(clock=lambda: base + offset[0])
+        task = asyncio.create_task(world.run(sched, "C", 0.01))
+        await asyncio.sleep(0.3)
+        assert not task.done() and world.swaps == [], "上限の前は待つ"
+        offset[0] = ss.STARTING_MAX_WAIT + 1          # 起動中のまま上限を超えた
+        await asyncio.wait_for(task, 5)
+        assert world.swaps and world.swaps[-1][1] == "C", "上限を超えたら待たずに載せ替える"
+    run(scenario())
+
+
 def test_request_for_the_starting_model_itself_just_waits_and_runs():
     """起動中のモデル自身の要求も、二重に起動せず、起動が終わるのを待って実行する。"""
     async def scenario():
