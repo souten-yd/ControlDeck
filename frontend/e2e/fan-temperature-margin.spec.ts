@@ -131,7 +131,11 @@ test("only the PID control is offered and the history shows each temperature and
   await mockFanApi(page, state);
   await page.goto("/settings/hardware");
 
-  // 方式の選択・温度マップは無い。効き具合（Kp・Ti）だけ
+  // 方式の選択・温度マップは無い。効き具合（Kp・Ti）だけ。
+  // 2026-11-29: 効き具合は自動調整が決める値なので、普段は隠してエキスパートで開く（隠していることは 1 行で知らせる）
+  await expect(page.getByTestId("fan-pid-gains")).toHaveCount(0);
+  await expect(page.locator("[data-expert-hint]").filter({ hasText: "効き具合" })).toBeVisible();
+  await page.locator("[data-expert-hint]").filter({ hasText: "効き具合" }).getByRole("button", { name: "エキスパートで開く" }).click();
   await expect(page.getByTestId("fan-pid-gains")).toBeVisible();
   await expect(page.getByRole("radiogroup", { name: "制御の方式" })).toHaveCount(0);
   await expect(page.getByText(/温度マップ/)).toHaveCount(0);

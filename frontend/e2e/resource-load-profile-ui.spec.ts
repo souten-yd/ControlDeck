@@ -23,6 +23,8 @@ const json = (route: Route, body: unknown) => route.fulfill({
 });
 
 test("explains the add-on GPU policy and reload controls at mobile and desktop widths", async ({ page }) => {
+  // 方針は普段も出る。載せ直しの時間・実測はエキスパートのときだけ（2026-11-29 の整理）。ここでは全部を確かめるので入にする
+  await page.addInitScript(() => localStorage.setItem("control-deck:commander-expert", "1"));
   await login(page);
   await page.route("**/api/v1/models/runtime-environment", (route) => json(route, {
     platform: "linux", gpu: "fixture", runtimes: [{

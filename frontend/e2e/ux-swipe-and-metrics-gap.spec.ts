@@ -66,7 +66,8 @@ test("flick opens and closes the menu, and can be turned off", async ({ page, co
   expect(await flick(page, { x: 180, y: 400 }, { x: 180, y: 400 }, { steps: 0 })).toBe(false);
 
   // 横にスクロールできるカテゴリの並びで始めた指では開かない
-  await page.goto("/settings/experience");
+  // （2026-11-29: /settings/experience は「表示と操作」の操作性の枠まで送るので、札の並びが見えている /settings/appearance で確かめる）
+  await page.goto("/settings/appearance");
   const chips = page.locator("[data-settings-categories]");
   expect(await chips.evaluate((el) => el.scrollWidth > el.clientWidth)).toBe(true);
   const box = (await chips.boundingBox())!;

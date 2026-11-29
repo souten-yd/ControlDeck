@@ -55,15 +55,20 @@ test("llama.cpp instance save excludes read-only status fields", async ({ page }
   await page.getByRole("button", { name: "LLM 共通設定" }).click();
   const common = page.getByRole("dialog", { name: "LLM 共通設定" });
   await expect(common.getByText("起動と停止", { exact: true })).toBeVisible();
-  // 「Deep Research」を含む見出しは 2 つ（コンテキストの量と、根拠・レポートの設定）。後者を開く
-  await common.locator("summary", { hasText: "根拠の量" }).click();
+  // 2026-11-29: Deep Research の上限は Models の共通設定から Settings →「AI アシスタント」へ移した（エキスパートで開く）。
+  // 共通設定には残らず、案内のリンクだけがある。
   await expect(common.getByText("Deep Research専用CTX")).toHaveCount(0);
   await expect(common.getByText("チャット・ワークフロー生成の出力token上限")).toHaveCount(0);
-  await expect(common.getByLabel("根拠の文字数上限")).toHaveValue("90000");
-  await expect(common.getByLabel("レポートの長さ上限（トークン）")).toHaveValue("32768");   // 既定（runtime_policy.py）。262144 も選べること（次の行）;
-  await expect(common.getByLabel("レポートの長さ上限（トークン）").locator("option[value='262144']")).toHaveCount(1);
-  expect(["300", "600", "1200", "1800", "3600"]).toContain(await common.getByLabel("制限時間（秒）").inputValue());
-  await common.getByRole("button", { name: "閉じる" }).click();
+  await expect(common.getByLabel("根拠の文字数の上限")).toHaveCount(0);
+  await expect(common.getByRole("link", { name: /Deep Research の上限/ })).toHaveAttribute("href", "/settings/memory");
+  await page.evaluate(() => localStorage.setItem("control-deck:commander-expert", "1"));
+  await page.goto("/settings/memory");
+  await expect(page.getByLabel("根拠の文字数の上限", { exact: true })).toHaveValue("90000");
+  await expect(page.getByLabel("レポートの長さの上限", { exact: true })).toHaveValue("32768");   // 既定（runtime_policy.py）。262144 も選べること（次の行）;
+  await expect(page.getByLabel("レポートの長さの上限", { exact: true }).locator("option[value='262144']")).toHaveCount(1);
+  expect(["300", "600", "1200", "1800", "3600"]).toContain(await page.getByLabel("Deep Research の制限時間", { exact: true }).inputValue());
+  await page.evaluate(() => localStorage.setItem("control-deck:commander-expert", "0"));
+  await page.goto("/models");
 
   const status = await page.evaluate(async () => (await fetch("/api/v1/models/llama/status")).json());
   const alias = status.selected_alias as string;
