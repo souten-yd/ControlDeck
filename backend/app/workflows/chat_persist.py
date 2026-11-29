@@ -564,7 +564,10 @@ NEXARCH_TEAM_NOTE = (
     "追加・修正の依頼は request）。answer と request は、利用者がこの会話でそう言ったときだけ、言ったとおりに送る。\n"
     "- チームの番号が分からないとき・「前のチーム」と言われたときは `nexarch_team_list`。止める・続けるは"
     "`nexarch_team_control`（利用者がそう言ったときだけ）。\n"
-    "- 元のブランチへの取り込みはしない（チームの画面で利用者が行う）。"
+    "- 止まった・やり直したい仕事は `nexarch_team_status` の tasks（blocked_reason・failed_check）で理由を見て、"
+    "`nexarch_team_task`（redo・drop・fix_checks・reassign・stop）で直す。利用者が頼んだことだけ。\n"
+    "- 元のブランチへの取り込み・チームを閉じるのは `nexarch_team_finish`。まず confirmed_by_user なしで呼んで内容を利用者に見せ、"
+    "はっきり頼まれた後にだけ confirmed_by_user=true で呼ぶ。"
 )
 
 

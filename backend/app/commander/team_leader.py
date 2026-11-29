@@ -523,6 +523,13 @@ def close(team_id: str, summary: str, *, landed: bool = False) -> dict:
     """チームを「完了」にして閉じる（外で引き取って仕上げたチームなど）。走っているチームリーダーは先に止める。
     残った待ち・止まった仕事は取り下げる。2026-11-28: Claude が引き取って仕上げたチームが「止まった」のまま残っていた。"""
     text = teams.clean_text(summary, "まとめ", teams.TEXT_MAX) or "完了にしました"
+    # 走っているリーダー・担い手の実行は、閉じる前に止める（既存の stop と stop_run を使い回す）。
+    # 2026-11-29 本番: 閉じても担い手の実行（箱の podman）が止まらず動き続け、手で止めた（docs/ISSUES.md）。
+    with teams._lock:  # noqa: SLF001
+        teams._find_team(teams._load(), team_id)  # noqa: SLF001
+    stop(team_id)
+    if not team_runner.stop_team_and_wait(team_id):
+        raise teams.TeamError("走っている実行が止まりませんでした。少し待ってからもう一度閉じてください", 409)
     with teams._lock:  # noqa: SLF001
         team = teams._find_team(teams._load(), team_id)  # noqa: SLF001
         if (team.get("leader_run") or {}).get("status") == "running":
