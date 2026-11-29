@@ -32,7 +32,7 @@ import { RuntimeCatalog } from "../features/models/RuntimeCatalog";
 import { RuntimeRegisterFromFile } from "../features/models/RuntimeRegisterFromFile";
 import { RuntimeSettings } from "../features/models/RuntimeSettings";
 import { applyInspectValues, nextPort, type SettingValues } from "../features/models/runtimeSettings";
-import { useExpert } from "../features/commander/TeamRoles";
+import { ExpertHint, ExpertSwitch, useExpert } from "../components/ExpertSwitch";
 
 interface Model {
   id?: string;
@@ -60,112 +60,14 @@ interface Model {
   folder?: string;
 }
 
-interface CompactionPolicy { enabled: boolean; mode: "auto" | "percent"; percent: number; max_tokens: number }
-
-/** 会話を畳み始めるプロンプトの大きさ。backend の app/models_mgmt/compaction.py と同じ式。 */
-const COMPACTION_BANDS: Array<[number, number]> = [[32768, 70], [131072, 75], [262144, 80]];
-function compactionThreshold(window: number, c: CompactionPolicy): number | null {
-  if (!c.enabled || window <= 0) return null;
-  let value: number;
-  if (c.mode === "percent") value = Math.floor((window * c.percent) / 100);
-  else {
-    const percent = COMPACTION_BANDS.find(([limit]) => window <= limit)?.[1] ?? 85;
-    value = Math.floor((window * percent) / 100);
-    if (c.max_tokens) value = Math.min(value, c.max_tokens);
-  }
-  return value > 0 ? Math.max(2048, value) : null;
-}
-const DEFAULT_COMPACTION: CompactionPolicy = { enabled: true, mode: "auto", percent: 80, max_tokens: 262144 };
-
-/** ControlDeckが常駐管理するローカルLLMランタイム。Ollamaは外部プロセス扱い。 */
-type LocalRuntime = "llama.cpp" | "strata" | "maya-s" | "radiance" | "sly-radiance";
+import {
+  DEFAULT_ADDON_GPU, DEFAULT_SWAP_SCHEDULER, RELOAD_SECONDS, RUNTIME_LABEL,
+  type AddonGpuPolicy, type LocalRuntime, type RuntimeEnvironment, type RuntimePolicy, type SwapSchedulerPolicy,
+} from "../features/models/runtimePolicy";
 /** 補足文の1項目（「18.6 GB」など）の途中で折り返さない。折り返しは項目の区切りでだけ起こす。 */
 const nowrap = (text: string) => text.replace(/ /g, "\u00a0");
-const RUNTIME_LABEL: Record<string, string> = {
-  "llama.cpp": "llama.cpp", strata: "Strata", "maya-s": "Maya", radiance: "Radiance", "sly-radiance": "Sly-Radiance", ollama: "Ollama",
-};
 interface RunningModel { name?: string; model?: string; digest?: string; size_vram?: number; expires_at?: string }
 interface OllamaStatus { available: boolean; version: string; base_url: string }
-interface AddonGpuPolicy {
-  mode: "auto" | "swap" | "llm_first";
-  restore: boolean;
-  restore_delay_sec: number;
-  max_lend_sec: number;
-}
-interface SwapSchedulerPolicy { aging_seconds: number; prefetch: boolean }
-const DEFAULT_SWAP_SCHEDULER: SwapSchedulerPolicy = { aging_seconds: 30, prefetch: true };
-const DEFAULT_ADDON_GPU: AddonGpuPolicy = { mode: "auto", restore: true, restore_delay_sec: 15, max_lend_sec: 1800 };
-/** 降ろした LLM を載せ直すのにかかる時間の実測（R9700）。会話の KV は llama.cpp 以外は失う。 */
-const RELOAD_SECONDS: Record<string, string> = {
-  "llama.cpp": "約10秒（会話の KV も戻る）", radiance: "約15秒＋読み直し", "sly-radiance": "約4〜6分（初回は約10分）", strata: "約50〜120秒＋読み直し", "maya-s": "約60秒以上＋読み直し",
-};
-interface RuntimePolicy {
-  selected_runtime: "ollama" | LocalRuntime;
-  selected_backend: "rocm" | "vulkan" | "";
-  coexistence: "exclusive" | "coexist";
-  idle_unload_enabled: boolean;
-  idle_unload_minutes: number;
-  max_loaded_models: number;
-  vram_margin_gib: number;
-  gateway_only: boolean;
-  drain_timeout_sec: number;
-  preferred_models?: Partial<Record<"ollama" | LocalRuntime, string>>;
-  assistant_name: string;
-  chat: { timeout_seconds: number };
-  deep_research: {
-    auto_from_context?: boolean;
-    evidence_context_chars: number;
-    max_report_tokens: number;
-    timeout_seconds: number;
-  };
-  compaction: CompactionPolicy;
-  addon_gpu?: AddonGpuPolicy;
-  swap_scheduler?: SwapSchedulerPolicy;
-  amd_gpu: {
-    enabled: boolean;
-    profile: "quiet" | "balanced" | "full" | "custom";
-    power_limit_watts: number;
-    memory_clock_mode: "auto" | "minimum" | "limit";
-    memory_clock_level: number;
-    core_clock_mode: "auto" | "limit";
-    core_clock_level: number;
-  };
-}
-interface RuntimeEnvironment {
-  platform: string;
-  gpu: string;
-  runtimes: Array<{
-    id: string; runtime: "ollama" | LocalRuntime; backend: string; label: string;
-    available: boolean; installed: boolean; selected: boolean; running?: boolean;
-    /** ホスト環境との不一致など、選ぶ前に伝えるべき注意。空なら問題なし。 */
-    warning?: string;
-    /** 導入・更新を担当するアドオンのid。未導入時の導線に使う。 */
-    addon_id?: string;
-    experimental?: boolean;
-    /** 他のモデルと同時にロードできるか。Strata / Maya-S / Radiance は GPU を占有するので false。 */
-    coexist?: boolean;
-  }>;
-  policy: RuntimePolicy;
-  startup_models?: Array<{ runtime: "ollama" | LocalRuntime; alias: string; name: string; ready: boolean }>;
-  /** チャットモデルごとの 1 リクエストの窓（会話の自動圧縮のプレビュー用） */
-  compaction_windows?: Array<{ alias: string; runtime: string; name: string; window: number }>;
-  context_budgets?: Array<{
-    alias: string; name: string; window: number; output_tokens: number;
-    research_evidence_chars: number; research_report_tokens: number; research_max_sources: number;
-    search_pages: number; investigate_calls: number; rag_top_k: number; rag_chars: number; handoff_chars: number;
-  }>;
-  addon_gpu_state?: { lending: boolean; lent: Array<{ runtime: string; alias: string }>; waiting_llm_requests: number };
-  amd_gpu: null | {
-    bdf: string;
-    vram_bytes: number;
-    power: { current_watts: number; min_watts: number; max_watts: number; default_watts: number };
-    memory: { supported: boolean; performance_level: string; levels: Array<{ level: number; mhz: number; current: boolean }> };
-    core: { supported: boolean; levels: Array<{ level: number; mhz: number; current: boolean }> };
-    helper_installed: boolean;
-    presets: Record<"quiet" | "balanced" | "full", { power_limit_watts: number; memory_clock_mode: "auto" | "limit"; memory_clock_level: number; core_clock_mode: "auto"; core_clock_level: number }>;
-  };
-}
-
 
 
 function gb(n: number): string {
@@ -299,7 +201,7 @@ function JobProgress({ job }: { job: JobInfo }) {
           {cancel.isPending ? "キャンセル中…" : "キャンセル"}
         </button>
       )}
-      <p className="mt-1 text-[10px] text-zinc-400">サーバー側で実行中 — ブラウザを閉じても継続します</p>
+      <p className="mt-1 text-[11px] text-zinc-400">サーバー側で実行中 — ブラウザを閉じても継続します</p>
     </div>
   );
 }
@@ -354,6 +256,7 @@ export default function ModelsPage() {
   const [acting, setActing] = useState<string | null>(null);
   const [reordering, setReordering] = useState(false);
   const [swapConfirm, setSwapConfirm] = useState<{ id: string; running: string } | null>(null);
+  const expert = useExpert();
 
   const { data: status } = useQuery({ queryKey: ["ollama-status"], queryFn: () => api<OllamaStatus>("/models/status"), refetchInterval: 15000 });
   const { data: runtimeEnv } = useQuery({ queryKey: ["runtime-environment"], queryFn: () => api<RuntimeEnvironment>("/models/runtime-environment") });
@@ -565,14 +468,18 @@ export default function ModelsPage() {
           ...(can("settings.manage") ? [["frontier", "Frontier"]] as const : [])] as const}
       />
       {tab === "llm" && (
-      <p className="mb-3 px-0.5 text-xs leading-relaxed text-zinc-500">
-        使用中のランタイム: {isLocal
-          ? `${RUNTIME_LABEL[selectedRuntime] ?? selectedRuntime}${selectedRuntime === "llama.cpp" && runtimeEnv?.policy.selected_backend
-            ? ` / ${BACKEND_LABEL[runtimeEnv.policy.selected_backend] ?? runtimeEnv.policy.selected_backend}` : ""}`
-          : "Ollama"}。
-        {isLocal && " 登録したモデルはすべてゲートウェイの同じアドレスで使えます。"}
-        {!isLocal && status && (status.available ? ` · Ollama ${status.version}` : " · Ollama に接続できません")}
-      </p>
+      <div className="mb-2 flex items-center justify-between gap-3 px-0.5" data-models-status>
+        <p className="min-w-0 text-xs leading-relaxed text-zinc-500 dark:text-zinc-400">
+          既定のランタイム: <span className="font-medium text-zinc-700 dark:text-zinc-200">{isLocal
+            ? `${RUNTIME_LABEL[selectedRuntime] ?? selectedRuntime}${selectedRuntime === "llama.cpp" && runtimeEnv?.policy.selected_backend
+              ? ` / ${BACKEND_LABEL[runtimeEnv.policy.selected_backend] ?? runtimeEnv.policy.selected_backend}` : ""}`
+            : "Ollama"}</span>
+          {!isLocal && status?.available && expert && ` · Ollama ${status.version}`}
+          {isLocal && expert && "。登録したモデルはすべてゲートウェイの同じアドレスで使えます。"}
+        </p>
+        {/* 細かい設定（従来の登録・数値の調整など）を開く切り替え。Nexarch・Settings と同じ値。 */}
+        <ExpertSwitch />
+      </div>
       )}
 
       {/* 待ちがあるときだけ出る。ゲートウェイの状態なので、ランタイムの接続の状態に関係なく出す */}
@@ -584,13 +491,23 @@ export default function ModelsPage() {
       {tab === "frontier" && can("settings.manage") && <FrontierModelsGroup />}
       {tab === "llm" && (<>
       {!isLocal && status && !status.available ? (
-        <div className="rounded-2xl border border-dashed border-amber-300 bg-amber-50 p-6 text-sm text-amber-700 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-400">
-          Ollama（{status.base_url}）に接続できません。<code className="font-mono">ollama serve</code> の起動、または設定でエンドポイントを確認してください。
+        <div className="rounded-2xl border border-dashed border-amber-300 bg-amber-50 p-4 text-sm text-amber-800 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-300 sm:p-5" data-ollama-unavailable>
+          <p className="font-medium">Ollama に接続できません</p>
+          <p className="mt-1 text-xs leading-relaxed">
+            既定のランタイムが Ollama になっていますが、この PC で Ollama が動いていません。ほかのランタイム（llama.cpp・Strata など）を使うときは、既定のランタイムを選び直してください。
+            {expert && <> 接続先: <span className="font-mono">{status.base_url}</span>（<span className="font-mono">ollama serve</span> で起動します）</>}
+          </p>
+          {can("workflows.edit") && (
+            <button type="button" onClick={() => setSettingsOpen(true)}
+              className="mt-3 min-h-11 rounded-xl border border-amber-400 bg-white px-4 text-sm font-medium text-amber-900 hover:bg-amber-100 dark:border-amber-700 dark:bg-transparent dark:text-amber-200 dark:hover:bg-amber-900/30">
+              既定のランタイムを選ぶ
+            </button>
+          )}
         </div>
       ) : isLoading ? (
         <Skeleton className="h-24" />
       ) : !liveModels || liveModels.length === 0 ? (
-        <EmptyState>モデルがありません。右上の「＋」から追加してください。</EmptyState>
+        <EmptyState>まだモデルがありません。右上の「＋」から登録できます。</EmptyState>
       ) : (
         <ul className="space-y-2">
           {liveModels.map((m) => {
@@ -619,21 +536,22 @@ export default function ModelsPage() {
                 <button onClick={openDetail}
                   aria-label={isLocal ? `${id}の個別設定を開く` : `${m.name}の詳細を開く`}
                   className="min-h-11 min-w-0 flex-1 py-0.5 text-left">
-                  <p className="flex items-center gap-1.5 truncate text-sm font-semibold leading-5">
-                    <span className="truncate" title={isLocal ? `ゲートウェイでの名前: ${id}` : undefined}>{isLocal ? (m.display_name || id) : m.name}</span>
+                  {/* 名前は 1 行をまるごと使う。札（共有・新しい版・VISION）は、入り切らなければ次の行へ回る（携帯で名前が数文字に縮んでいた） */}
+                  <p className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-sm font-semibold leading-5">
+                    <span className="min-w-0 max-w-full truncate" title={isLocal ? `ゲートウェイでの名前: ${id}` : undefined}>{isLocal ? (m.display_name || id) : m.name}</span>
                     {/* どのランタイムが載せるモデルかを一覧で見分けられるようにする。 */}
                     {shared && (
-                      <span className="shrink-0 rounded bg-zinc-100 px-1.5 py-0.5 text-[10px] font-normal text-zinc-500 dark:bg-zinc-800 dark:text-zinc-400">
+                      <span className="shrink-0 rounded bg-zinc-100 px-1.5 py-0.5 text-[11px] font-normal text-zinc-500 dark:bg-zinc-800 dark:text-zinc-400">
                         :{endpoint!.port} 共有
                       </span>
                     )}
                     {m.update_available && (
-                      <span className="shrink-0 rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800 dark:bg-amber-950/60 dark:text-amber-300">
+                      <span className="shrink-0 rounded bg-amber-100 px-1.5 py-0.5 text-[11px] font-semibold text-amber-800 dark:bg-amber-950/60 dark:text-amber-300">
                         新しい版あり
                       </span>
                     )}
                     {m.vision_enabled && (
-                      <span className="shrink-0 rounded bg-violet-100 px-1.5 py-0.5 text-[10px] font-semibold tracking-wide text-violet-700 dark:bg-violet-950/60 dark:text-violet-300">
+                      <span className="shrink-0 rounded bg-violet-100 px-1.5 py-0.5 text-[11px] font-semibold tracking-wide text-violet-700 dark:bg-violet-950/60 dark:text-violet-300">
                         VISION
                       </span>
                     )}
@@ -728,7 +646,7 @@ export default function ModelsPage() {
           {localDeleting.runtime === "maya-s" && <label className="mt-2 flex items-start gap-2 rounded-xl border border-red-200 bg-red-50/60 px-3 py-2.5 dark:border-red-900 dark:bg-red-950/20">
             <input type="checkbox" checked={deleteFile} onChange={(e) => setDeleteFile(e.target.checked)} className="mt-0.5 h-4 w-4 shrink-0" />
             <span className="text-xs">モデルのファイルも削除する
-              <span className="block text-[10px] text-zinc-500">
+              <span className="block text-[11px] text-zinc-500">
                 取り消せません。このモデルの一覧に載っているファイルだけを消します。ほかの Maya のモデルが使う共有のファイル（n-gram 表など）は残します。
               </span>
             </span>
@@ -736,7 +654,7 @@ export default function ModelsPage() {
           {localDeleting.runtime !== "strata" && localDeleting.runtime !== "maya-s" && <label className="mt-2 flex items-start gap-2 rounded-xl border border-red-200 bg-red-50/60 px-3 py-2.5 dark:border-red-900 dark:bg-red-950/20">
             <input type="checkbox" checked={deleteFile} onChange={(e) => setDeleteFile(e.target.checked)} className="mt-0.5 h-4 w-4 shrink-0" />
             <span className="text-xs">GGUF ファイル本体も削除する
-              <span className="block text-[10px] text-zinc-500">
+              <span className="block text-[11px] text-zinc-500">
                 取り消せません。他のモデル設定が同じファイルを参照している場合は削除されません。
               </span>
             </span>
@@ -784,7 +702,7 @@ function DuplicateDialog({ alias, busy, onConfirm, onClose }: {
         <span className="mb-1 block text-xs font-medium text-zinc-500">新しいモデル名（alias）</span>
         <input value={name} onChange={(e) => setName(e.target.value)} autoFocus
           className="w-full rounded-xl border border-zinc-300 bg-white px-3 py-2 font-mono text-sm dark:border-zinc-700 dark:bg-zinc-900" />
-        {!valid && <span className="mt-1 block text-[10px] text-red-500">英数字・._:- で、元と違う名前にしてください</span>}
+        {!valid && <span className="mt-1 block text-[11px] text-red-500">英数字・._:- で、元と違う名前にしてください</span>}
       </label>
     </ConfirmDialog>
   );
@@ -944,7 +862,7 @@ function LocalRegister({ onDone }: { onDone: () => void }) {
                 />
                 <div className="min-w-0 flex-1">
                   <p className="truncate font-mono text-xs">{f.name}</p>
-                  <p className="num text-[10px] text-zinc-400">{gb(f.size)}</p>
+                  <p className="num text-[11px] text-zinc-400">{gb(f.size)}</p>
                 </div>
               </label>
             </li>
@@ -1007,7 +925,7 @@ function HFSearch({ onPull, running }: { onPull: (m: string) => void; running: b
             <li key={m.repo} className="flex items-center gap-2 rounded-xl border border-zinc-200 px-3 py-2 dark:border-zinc-700">
               <div className="min-w-0 flex-1">
                 <p className="truncate font-mono text-xs">{m.repo}</p>
-                <p className="num text-[10px] text-zinc-400">⬇ {m.downloads.toLocaleString()} · ♥ {m.likes}</p>
+                <p className="num text-[11px] text-zinc-400">⬇ {m.downloads.toLocaleString()} · ♥ {m.likes}</p>
               </div>
               <button onClick={() => onPull(m.pull_hint)} disabled={running} className="shrink-0 rounded-lg bg-zinc-100 px-2.5 py-1 text-xs font-medium disabled:opacity-40 dark:bg-zinc-800">取得</button>
             </li>
@@ -1135,7 +1053,7 @@ function ModelConfigSection({ model }: { model: string }) {
         <L label="Deep Research専用CTX">
           <PresetOrCustom defaultLabel="既定（モデルの値）" value={eff.deep_research_num_ctx} presets={CTX_PRESETS} placeholder="例: 262144" onChange={(v) => set("deep_research_num_ctx", v)} />
         </L>
-        <p className="text-[10px] leading-relaxed text-zinc-400">
+        <p className="text-[11px] leading-relaxed text-zinc-400">
           未設定なら通常CTXをそのまま使用します。異なる場合はDeep Research中だけrequestへ適用し、完了後に通常CTXへ戻します。
         </p>
         <L label="出力長 num_predict（最大生成トークン）"><PresetOrCustom defaultLabel="既定（モデルの値）" value={eff.num_predict} presets={PREDICT_PRESETS} placeholder="512" onChange={(v) => set("num_predict", v)} /></L>
@@ -1148,12 +1066,12 @@ function ModelConfigSection({ model }: { model: string }) {
           />
         )}
         <label className="flex items-center justify-between rounded-xl border border-zinc-200 px-3 py-2.5 dark:border-zinc-700">
-          <span className="text-xs">アイドル自動アンロードから除外<span className="block text-[10px] text-zinc-400">常駐させ再ロード待ちをなくす</span></span>
+          <span className="text-xs">アイドル自動アンロードから除外<span className="block text-[11px] text-zinc-400">常駐させ再ロード待ちをなくす</span></span>
           <input type="checkbox" checked={!!eff.idle_exclude} onChange={(e) => set("idle_exclude", e.target.checked)} className="h-4 w-4" />
         </label>
         {(caps?.capabilities ?? []).includes("vision") && (
           <label className="flex items-center justify-between rounded-xl border border-violet-200 bg-violet-50/40 px-3 py-2.5 dark:border-violet-900 dark:bg-violet-950/20">
-            <span className="text-xs">VLM（画像入力）を有効化<span className="block text-[10px] text-zinc-400">チャットの📎から画像を添付できるようにする</span></span>
+            <span className="text-xs">VLM（画像入力）を有効化<span className="block text-[11px] text-zinc-400">チャットの📎から画像を添付できるようにする</span></span>
             <input type="checkbox" checked={!!eff.vlm_enabled} onChange={(e) => set("vlm_enabled", e.target.checked)} className="h-4 w-4" />
           </label>
         )}
@@ -1173,7 +1091,7 @@ function ModelConfigSection({ model }: { model: string }) {
             <L label="乱数シード seed（再現性・空=毎回ランダム）">
               <input type="number" value={eff.seed ?? ""} onChange={(e) => set("seed", e.target.value === "" ? undefined : Number(e.target.value))} placeholder="例: 42" className="w-full rounded-xl border border-zinc-300 bg-white px-3 py-2 text-sm dark:border-zinc-700 dark:bg-zinc-900" />
             </L>
-            <p className="rounded-lg bg-zinc-50 px-2.5 py-2 text-[10px] leading-relaxed text-zinc-400 dark:bg-zinc-800/60">
+            <p className="rounded-lg bg-zinc-50 px-2.5 py-2 text-[11px] leading-relaxed text-zinc-400 dark:bg-zinc-800/60">
               KV キャッシュ量子化（メモリ削減）は⚙全体設定にあります（Ollama サーバー環境変数）。
               {hasThinking && " 思考(think)はチャット/LLMノードに反映されます（Ollama 直結時）。"}
               {hasMtp
@@ -1191,15 +1109,23 @@ function ModelConfigSection({ model }: { model: string }) {
             {saveMut.isPending ? "適用中..." : "保存してロード（反映）"}
           </button>
         </div>
-        <p className="text-[10px] text-zinc-400">num_ctx / num_gpu 等はロード時に確定します。「保存してロード」で即反映されます。</p>
+        <p className="text-[11px] text-zinc-400">num_ctx / num_gpu 等はロード時に確定します。「保存してロード」で即反映されます。</p>
       </div>
     </div>
   );
 }
 
+/** LLM 共通設定。モデルの「動かし方」だけを置く（どのランタイムを使うか・いつ止めるか・GPU をどう譲るか）。
+ *
+ *  2026-11-29 利用者「Models と Settings の全項目の重複や見やすさを確認して…大きく改修して」:
+ *   - 11 個の枠が 1 列に並んでいたのを、普段使う 3 つ（既定のランタイム・起動と停止・GPU の譲り方）に絞った。
+ *     数値の調整（同時にロードする数・VRAM マージン・載せ直しの時間・載せ替えの順番・保存場所）はエキスパートで開く。
+ *   - モデルの動かし方ではない設定（アシスタントの名前・会話の自動圧縮・Deep Research の上限・モデルごとに入れる量）は
+ *     Settings →「AI アシスタント」へ移した。ここからは案内だけ（同じことを 2 か所で設定させない）。 */
 function SettingsSheet({ onClose }: { onClose: () => void }) {
   const show = useToasts((s) => s.show);
   const qc = useQueryClient();
+  const expert = useExpert();
   const { data: runtimeEnv } = useQuery({ queryKey: ["runtime-environment"], queryFn: () => api<RuntimeEnvironment>("/models/runtime-environment") });
   const [policyCfg, setPolicyCfg] = useState<RuntimePolicy | null>(null);
   const policy = policyCfg ?? runtimeEnv?.policy ?? null;
@@ -1216,7 +1142,7 @@ function SettingsSheet({ onClose }: { onClose: () => void }) {
     },
     onError: (e) => show(e instanceof Error ? e.message : "ランタイム設定の適用に失敗", "error"),
   });
-  const input = "w-full rounded-xl border border-zinc-300 bg-white px-3 py-2 text-sm dark:border-zinc-700 dark:bg-zinc-900";
+  const input = "min-h-11 w-full rounded-xl border border-zinc-300 bg-white px-3 py-2 text-sm dark:border-zinc-700 dark:bg-zinc-900";
   if (!policy || !runtimeEnv) return null;
   const chooseRuntime = (item: RuntimeEnvironment["runtimes"][number]) => {
     if (!item.installed) return;
@@ -1230,10 +1156,19 @@ function SettingsSheet({ onClose }: { onClose: () => void }) {
         ? "" : item.backend as RuntimePolicy["selected_backend"],
     });
   };
+  const exclusiveRuntime = runtimeEnv.runtimes.find((item) => item.selected)?.coexist === false;
+  const hidden = [
+    ...(exclusiveRuntime ? [] : ["同時にロードする数"]),
+    "VRAM マージン", "載せ直しの時間", "モデルの載せ替えの順番", "モデルの保存場所",
+  ];
   return (
     <BottomSheet title="LLM 共通設定" onClose={onClose} wide>
       <div className="space-y-3">
-      <SettingsGroup title="既定のランタイム" description={`${runtimeEnv.platform} · ${runtimeEnv.gpu} GPU。モデル名を指定した要求は、そのモデルのランタイムへ自動で切り替わります`}>
+      <div className="flex flex-wrap items-center justify-between gap-x-3">
+        <p className="min-w-0 flex-1 basis-56 text-xs leading-relaxed text-zinc-500 dark:text-zinc-400">どのモデルにも共通の動かし方です。モデルごとの設定は、一覧のモデルを押して開きます。</p>
+        <ExpertSwitch />
+      </div>
+      <SettingsGroup title="既定のランタイム" description="モデルを指定しない要求が使うランタイムです。モデル名を指定した要求は、そのモデルのランタイムへ自動で切り替わります">
         <div className="grid gap-2 sm:grid-cols-3">
           {runtimeEnv.runtimes.filter((r) => r.available || r.installed).map((item) => {
             const selected = policy.selected_runtime === item.runtime && (item.runtime === "ollama" || policy.selected_backend === item.backend);
@@ -1243,25 +1178,25 @@ function SettingsSheet({ onClose }: { onClose: () => void }) {
               <div key={item.id} role="group" aria-label={`${item.label} のランタイム設定`}
                 className={`min-w-0 rounded-xl border ${selected ? "border-accent-500 bg-accent-50/60 ring-1 ring-accent-500 dark:bg-accent-600/10" : "border-zinc-200 dark:border-zinc-700"}`}>
                 <button type="button" onClick={() => chooseRuntime(item)} disabled={!item.installed || savePolicy.isPending} aria-pressed={selected}
-                  className="w-full rounded-xl p-3 text-left disabled:opacity-50">
+                  className="min-h-11 w-full rounded-xl p-3 text-left disabled:opacity-50">
                   <span className="flex flex-wrap items-center gap-1.5 text-sm font-semibold">
                     {item.label}
                     {item.experimental && (
-                      <span className="shrink-0 whitespace-nowrap rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-medium text-amber-700 dark:bg-amber-900/50 dark:text-amber-300">実験的</span>
+                      <span className="shrink-0 whitespace-nowrap rounded bg-amber-100 px-1.5 py-0.5 text-[11px] font-medium text-amber-700 dark:bg-amber-900/50 dark:text-amber-300">実験的</span>
                     )}
                   </span>
-                  <span className={`mt-1 block text-[10px] ${selected ? "text-accent-600 dark:text-accent-400" : "text-zinc-400"}`}>
+                  <span className={`mt-1 block text-[11px] ${selected ? "text-accent-700 dark:text-accent-300" : "text-zinc-500 dark:text-zinc-400"}`}>
                     {selected ? "● 選択中" : !item.installed ? "導入が必要" : item.running ? "稼働中 · 選択する" : "利用可能 · 選択する"}
                   </span>
                   {/* ホストROCmとビルドのメジャー不一致など、選ぶ前に知るべきことをその場に出す。 */}
                   {item.warning && (
-                    <span className="mt-1.5 block rounded-lg bg-amber-50 px-2 py-1.5 text-[10px] leading-relaxed text-amber-800 dark:bg-amber-950/30 dark:text-amber-300">
+                    <span className="mt-1.5 block rounded-lg bg-amber-50 px-2 py-1.5 text-[11px] leading-relaxed text-amber-800 dark:bg-amber-950/30 dark:text-amber-300">
                       {item.warning}
                     </span>
                   )}
                 </button>
                 {models.length > 1 && <div className="px-3 pb-3">
-                  <label className="block text-[11px] text-zinc-500">
+                  <label className="block text-[11px] text-zinc-500 dark:text-zinc-400">
                     起動するモデル
                     <select aria-label={`${item.label} の起動するモデル`} className={`${input} mt-1 min-w-0 text-xs`}
                       disabled={!item.installed || savePolicy.isPending} value={model}
@@ -1279,106 +1214,71 @@ function SettingsSheet({ onClose }: { onClose: () => void }) {
             );
           })}
         </div>
-        <p className="mt-2 text-[10px] leading-relaxed text-zinc-500">複数モデルが登録されているランタイムでは、起動するモデルを選べます。初期値は「自動」です。保存後、モデルが未起動のときの利用に反映されます。</p>
+        {(runtimeEnv.startup_models ?? []).length > 1 && (
+          <p className="text-[11px] leading-relaxed text-zinc-500 dark:text-zinc-400">モデルを複数登録したランタイムでは、起動するモデルを選べます（初めは「自動」）。モデルが止まっているときの次の利用から効きます。</p>
+        )}
         {runtimeEnv.runtimes.some((item) => !item.installed && item.addon_id) && (
-          <p className="mt-2 text-[10px] text-zinc-400">
-            未導入のランタイムは <Link to="/settings/features" className="text-accent-600 underline dark:text-accent-400">設定 → オプション機能</Link> から導入・更新します。
+          <p className="text-[11px] text-zinc-500 dark:text-zinc-400">
+            未導入のランタイムは <Link to="/settings/features" className="text-accent-600 underline dark:text-accent-400">設定 → 機能と拡張</Link> から導入・更新します。
           </p>
         )}
       </SettingsGroup>
-      <SettingsGroup title="起動と停止" description="全ランタイム共通。モデルごとの除外は各モデルの個別設定で指定します">
-        <Toggle label="アイドル時に自動アンロード" hint="使われていないモデルを止めて GPU と RAM を空けます"
+      <SettingsGroup title="起動と停止" description="使われたときに自動で起動します。モデルごとの例外は、各モデルの個別設定で決めます">
+        <Toggle label="使っていないモデルを自動で止める" hint="しばらく使われていないモデルを止めて、GPU と RAM を空けます"
           value={policy.idle_unload_enabled} onChange={(v) => setPolicyCfg({ ...policy, idle_unload_enabled: v })} />
-        {policy.idle_unload_enabled && <L label="止めるまでの時間"><PresetOrCustom value={policy.idle_unload_minutes} presets={[5, 15, 30, 60, 240].map((v) => ({ v, label: `${v}分` }))} placeholder="30" onChange={(v) => setPolicyCfg({ ...policy, idle_unload_minutes: Number(v ?? 30) })} /></L>}
-        {runtimeEnv.runtimes.find((item) => item.selected)?.coexist === false ? (
-          <p className="text-[10px] leading-relaxed text-zinc-500">
+        {policy.idle_unload_enabled && <L label="止めるまでの時間"><PresetOrCustom ariaLabel="止めるまでの時間" value={policy.idle_unload_minutes} presets={[5, 15, 30, 60, 240].map((v) => ({ v, label: `${v}分` }))} placeholder="30" onChange={(v) => setPolicyCfg({ ...policy, idle_unload_minutes: Number(v ?? 30) })} /></L>}
+        {exclusiveRuntime ? (
+          <p className="text-[11px] leading-relaxed text-zinc-500 dark:text-zinc-400">
             {RUNTIME_LABEL[policy.selected_runtime] ?? policy.selected_runtime} は GPU を占有するため、他のモデルと同時にはロードしません（起動時に他のモデルを止めます）。
           </p>
-        ) : <div className="grid gap-2 sm:grid-cols-2">
-          <L label="利用方式">
-            <select value={policy.coexistence} onChange={(e) => setPolicyCfg({ ...policy, coexistence: e.target.value as RuntimePolicy["coexistence"] })} className={input}>
-              <option value="exclusive">排他（推奨・VRAM競合を防ぐ）</option>
-              <option value="coexist">共存（上級者向け）</option>
+        ) : expert && <div className="grid gap-2 sm:grid-cols-2">
+          <L label="同時にロードするか">
+            <select aria-label="同時にロードするか" value={policy.coexistence} onChange={(e) => setPolicyCfg({ ...policy, coexistence: e.target.value as RuntimePolicy["coexistence"] })} className={input}>
+              <option value="exclusive">1 つずつ（推奨・VRAM の取り合いを防ぐ）</option>
+              <option value="coexist">複数を同時に（VRAM に余裕があるとき）</option>
             </select>
           </L>
           {policy.coexistence === "coexist" && <L label="同時にロードできるモデル数">
-            <PresetOrCustom value={policy.max_loaded_models} presets={[1, 2, 3, 4, 8].map((v) => ({ v, label: `${v}モデル` }))} placeholder="1" onChange={(v) => setPolicyCfg({ ...policy, max_loaded_models: Number(v ?? 1) })} />
+            <PresetOrCustom ariaLabel="同時にロードできるモデル数" value={policy.max_loaded_models} presets={[1, 2, 3, 4, 8].map((v) => ({ v, label: `${v}モデル` }))} placeholder="1" onChange={(v) => setPolicyCfg({ ...policy, max_loaded_models: Number(v ?? 1) })} />
           </L>}
         </div>}
-        <p className="text-[10px] leading-relaxed text-zinc-500">思考（reasoning）の深さはモデルごとに違うため、各モデルの個別設定で指定します。</p>
       </SettingsGroup>
-      <SettingsGroup title="GPU メモリ" description="LLM ランタイム共通。次回のモデル起動から適用します">
-        <L label="VRAM マージン（GiB）">
-          <input aria-label="VRAM マージン（GiB）" type="number" min="0" max="256" step="0.25"
-            value={policy.vram_margin_gib ?? 3} className={input}
-            onChange={(e) => setPolicyCfg({ ...policy, vram_margin_gib: Number(e.target.value) })} />
-        </L>
-        <p className="text-[10px] leading-relaxed text-zinc-500">デスクトップや他の GPU 処理のために空ける目安です。RAM の余裕とは別です。Strata・Maya・Radiance・llama.cpp の起動設定へ自動適用し、モデル個別にもっと大きな予約があればそちらを使います。llama.cpp は GPU 層数を自動（999）にする必要があります。実際の空き容量を保証するものではありません。</p>
-        <p className="text-[10px] leading-relaxed text-zinc-500">Ollama は外部サービス側の設定が必要です。OLLAMA_GPU_OVERHEAD={Math.ceil((policy.vram_margin_gib ?? 3) * 1024) * 1024 * 1024}（バイト）をサービスの環境変数に設定し、再起動してください。</p>
-      </SettingsGroup>
-      <CompactionSettingsGroup policy={policy} windows={runtimeEnv.compaction_windows ?? []}
-        onChange={(compaction) => setPolicyCfg({ ...policy, compaction })} />
-      <AddonGpuSettingsGroup policy={policy} state={runtimeEnv.addon_gpu_state}
+      <AddonGpuSettingsGroup policy={policy} state={runtimeEnv.addon_gpu_state} expert={expert}
         onChange={(addon_gpu) => setPolicyCfg({ ...policy, addon_gpu })} />
-      <SwapSchedulerSettingsGroup policy={policy}
-        onChange={(swap_scheduler) => setPolicyCfg({ ...policy, swap_scheduler })} />
-      <SettingsGroup title="AIアシスタント">
-        <L label="アシスタント表示名"><input value={policy.assistant_name} onChange={(e) => setPolicyCfg({ ...policy, assistant_name: e.target.value })} className={input} /></L>
-      </SettingsGroup>
-      <SettingsGroup title="コンテキストに合わせた量" description="Deep Research・調査・検索・RAG・OpenCode への引き継ぎ" collapsible defaultOpen={false}>
-        <p className="text-[10px] leading-relaxed text-zinc-500">
-          使うモデルのコンテキスト長から、各機能が LLM に入れる量を自動で決めます。窓が広いほど多く入れますが、
-          根拠の本文は 13 万トークン（約 39 万文字）で止めます。長い入力ほど精度が落ちることが分かっているためです
-          （RULER・NoLiMa・Context Rot）。RAG は 4〜8 件、回答の分は窓の 10% を空けます。会話の圧縮は上の「会話の自動圧縮」の設定です。
-        </p>
-        {(runtimeEnv.context_budgets ?? []).length > 0 && (
-          <div className="overflow-x-auto">
-            <table className="w-full min-w-[34rem] text-left text-[11px] tabular-nums" aria-label="モデルごとの量">
-              <thead className="text-zinc-500">
-                <tr><th className="py-1 pr-2 font-medium">モデル</th><th className="pr-2 font-medium">窓</th>
-                  <th className="pr-2 font-medium">Deep Research 根拠 / レポート</th><th className="pr-2 font-medium">調査の検索</th>
-                  <th className="pr-2 font-medium">RAG</th><th className="font-medium">OpenCode への引き継ぎ</th></tr>
-              </thead>
-              <tbody>
-                {(runtimeEnv.context_budgets ?? []).map((b) => (
-                  <tr key={b.alias} className="border-t border-zinc-100 dark:border-zinc-800">
-                    <td className="py-1 pr-2">{b.name}</td>
-                    <td className="pr-2">{(b.window / 1024).toLocaleString()}K</td>
-                    <td className="pr-2">{Math.round(b.research_evidence_chars / 1000).toLocaleString()}千字 / {Math.round(b.research_report_tokens / 1024)}K・出典 {b.research_max_sources}</td>
-                    <td className="pr-2">{b.investigate_calls} 回・{b.search_pages} 件</td>
-                    <td className="pr-2">{b.rag_top_k} 件・{Math.round(b.rag_chars / 1000)}千字</td>
-                    <td>{Math.round(b.handoff_chars / 1000)}千字</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </SettingsGroup>
-      <SettingsGroup title="Deep Research" description="根拠の量・レポートの長さ・時間の上限" collapsible defaultOpen={false}>
-        <label className="flex min-h-11 items-center gap-2 text-xs">
-          <input type="checkbox" checked={policy.deep_research.auto_from_context ?? true}
-            onChange={(e) => setPolicyCfg({ ...policy, deep_research: { ...policy.deep_research, auto_from_context: e.target.checked } })} />
-          根拠の量とレポートの長さを、モデルのコンテキスト長から自動で決める（おすすめ）
-        </label>
-        <div className={"grid grid-cols-1 gap-2 sm:grid-cols-3 " + ((policy.deep_research.auto_from_context ?? true) ? "[&>label:nth-child(-n+2)]:opacity-50" : "")}>
-          <L label="根拠の文字数上限">
-            <PresetOrCustom value={policy.deep_research.evidence_context_chars} presets={[30000, 60000, 90000, 150000, 300000].map((v) => ({ v, label: v.toLocaleString() }))} placeholder="90000" onChange={(v) => setPolicyCfg({ ...policy, deep_research: { ...policy.deep_research, evidence_context_chars: Number(v ?? 90000) } })} />
+      {expert && <>
+        <SettingsGroup title="GPU メモリ" description="LLM ランタイム共通。次回のモデル起動から適用します">
+          <L label="VRAM マージン（GiB）">
+            <input aria-label="VRAM マージン（GiB）" type="number" min="0" max="256" step="0.25"
+              value={policy.vram_margin_gib ?? 3} className={input}
+              onChange={(e) => setPolicyCfg({ ...policy, vram_margin_gib: Number(e.target.value) })} />
           </L>
-          <L label="レポートの長さ上限（トークン）">
-            <PresetOrCustom value={policy.deep_research.max_report_tokens} presets={[8192, 16384, 24576, 32768, 65536, 131072, 262144].map((v) => ({ v, label: v.toLocaleString() }))} placeholder="32768" onChange={(v) => setPolicyCfg({ ...policy, deep_research: { ...policy.deep_research, max_report_tokens: Number(v ?? 32768) } })} />
-          </L>
-          <L label="制限時間（秒）">
-            <PresetOrCustom value={policy.deep_research.timeout_seconds} presets={[300, 600, 1200, 1800, 3600].map((v) => ({ v, label: `${v}秒` }))} placeholder="1800" onChange={(v) => setPolicyCfg({ ...policy, deep_research: { ...policy.deep_research, timeout_seconds: Number(v ?? 1800) } })} />
-          </L>
-        </div>
-        <p className="text-[10px] text-zinc-500">自動にすると、根拠の文字数とレポートの長さの上限は使いません（上の「コンテキストに合わせた量」の値になります）。専用CTXは全体へ強制せず、各モデルの個別設定で指定します。</p>
-      </SettingsGroup>
-      <SettingsGroup title="モデルの保存場所" description="GGUF を探すライブラリ" collapsible defaultOpen={false}>
-        <ModelLibraryPanel />
-      </SettingsGroup>
+          <p className="text-[11px] leading-relaxed text-zinc-500 dark:text-zinc-400">デスクトップや他の GPU 処理のために空けておく目安です。RAM の余裕とは別です。Strata・Maya・Radiance・llama.cpp の起動に自動で使い、モデルごとにもっと大きな予約があればそちらを使います。llama.cpp は GPU 層数を自動（999）にしたときだけ効きます。実際の空きを保証するものではありません。</p>
+          {policy.selected_runtime === "ollama" && (
+            <p className="text-[11px] leading-relaxed text-zinc-500 dark:text-zinc-400">Ollama は ControlDeck の外で動くため、Ollama のサービスの環境変数に <span className="font-mono">OLLAMA_GPU_OVERHEAD={Math.ceil((policy.vram_margin_gib ?? 3) * 1024) * 1024 * 1024}</span>（バイト）を設定して再起動してください。</p>
+          )}
+        </SettingsGroup>
+        <SwapSchedulerSettingsGroup policy={policy}
+          onChange={(swap_scheduler) => setPolicyCfg({ ...policy, swap_scheduler })} />
+        <SettingsGroup title="モデルの保存場所" description="モデルのファイルを探すフォルダ" collapsible defaultOpen={false}>
+          <ModelLibraryPanel />
+        </SettingsGroup>
+      </>}
+      <ExpertHint items={hidden} />
+      <nav aria-label="ほかの場所にある設定" data-models-moved-settings className="rounded-xl border border-dashed border-zinc-300 p-2 dark:border-zinc-700">
+        <p className="px-1 text-[11px] font-medium text-zinc-500 dark:text-zinc-400">ほかの場所にある設定</p>
+        {[
+          { label: "アシスタントの名前・会話の自動圧縮・Deep Research の上限", where: "設定 › AI アシスタント", to: "/settings/memory" },
+          { label: "GPU の電力・静音・クロック・ファン", where: "設定 › GPU とファン", to: "/settings/gpu" },
+          { label: "ランタイムの導入・更新", where: "設定 › 機能と拡張", to: "/settings/features" },
+        ].map((item) => (
+          <Link key={item.to} to={item.to} className="flex min-h-11 flex-wrap items-center gap-x-2 rounded-lg px-1 py-1 text-xs hover:bg-zinc-100 dark:hover:bg-zinc-800/70">
+            <span className="min-w-0 flex-1 basis-40">{item.label}</span>
+            <span className="shrink-0 text-[11px] text-zinc-500 dark:text-zinc-400">{item.where} ›</span>
+          </Link>
+        ))}
+      </nav>
       <SheetActions>
-        <button onClick={() => savePolicy.mutate(withoutGpuSettings(policy))} disabled={savePolicy.isPending} className={primaryButton}>{savePolicy.isPending ? "保存中…" : "保存"}</button>
+        <button onClick={() => savePolicy.mutate(sheetPatch(policy))} disabled={savePolicy.isPending} className={primaryButton}>{savePolicy.isPending ? "保存中…" : "保存"}</button>
       </SheetActions>
       </div>
     </BottomSheet>
@@ -1394,9 +1294,10 @@ function Row({ k, v }: { k: string; v: string }) {
     </div>
   );
 }
-/** GPU の電力・静音は設定の「GPU 設定」で変える。ここから古い値で上書きしない */
-function withoutGpuSettings(policy: RuntimePolicy): Partial<RuntimePolicy> {
-  const { amd_gpu: _gpu, ...rest } = policy;
+/** このシートが持つ項目だけを送る。GPU の電力・静音（設定 →「GPU とファン」）と、AI アシスタントの名前・圧縮・
+ *  Deep Research（設定 →「AI アシスタント」）は別の画面で変えるので、ここから古い値で上書きしない。 */
+function sheetPatch(policy: RuntimePolicy): Partial<RuntimePolicy> {
+  const { amd_gpu: _gpu, assistant_name: _name, compaction: _compaction, deep_research: _research, chat: _chat, ...rest } = policy;
   return rest;
 }
 
@@ -1621,7 +1522,7 @@ function LlamaRuntimePanel({ registrationOnly = false }: { registrationOnly?: bo
     <div className="space-y-3">
       <div className="flex items-center gap-2">
         <span className="text-sm font-semibold">llama.cpp</span>
-        <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[10px] text-amber-700 dark:bg-amber-900/50 dark:text-amber-300">実験的</span>
+        <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[11px] text-amber-700 dark:bg-amber-900/50 dark:text-amber-300">実験的</span>
         {st.installed ? (
           <span className="text-xs text-emerald-600 dark:text-emerald-400">
             {BACKEND_LABEL[st.backend] ?? st.backend} 導入済み{st.health?.ok ? " · 稼働中" : ""}
@@ -1803,18 +1704,18 @@ function LlamaInstanceControls({ initial, isNew = false, onCancel, onDelete, onC
             onChange={(enabled) => set("mmproj_path", enabled ? visionDetection.data?.suggested_path ?? "" : "")}
           />
           {visionDetection.isFetching ? (
-            <p className="text-[10px] text-zinc-400">同じフォルダのmmprojを確認中...</p>
+            <p className="text-[11px] text-zinc-400">同じフォルダのmmprojを確認中...</p>
           ) : visionDetection.data?.available ? (
-            <p className="break-all text-[10px] text-emerald-600 dark:text-emerald-400">
+            <p className="break-all text-[11px] text-emerald-600 dark:text-emerald-400">
               VISION対応候補を検出: {visionDetection.data.suggested_path}
               {visionDetection.data.candidates.length > 1 && `（ほか${visionDetection.data.candidates.length - 1}件）`}
             </p>
           ) : visionDetection.isError ? (
-            <p className="text-[10px] text-amber-600 dark:text-amber-400">モデルファイルを確認できないためVISION判定を完了できません。</p>
+            <p className="text-[11px] text-amber-600 dark:text-amber-400">モデルファイルを確認できないためVISION判定を完了できません。</p>
           ) : cfg.model_path ? (
-            <p className="text-[10px] text-zinc-400">同じフォルダにmmprojがないためVISIONは利用できません。</p>
+            <p className="text-[11px] text-zinc-400">同じフォルダにmmprojがないためVISIONは利用できません。</p>
           ) : (
-            <p className="text-[10px] text-zinc-400">GGUFを選ぶとVISION対応を判定します。</p>
+            <p className="text-[11px] text-zinc-400">GGUFを選ぶとVISION対応を判定します。</p>
           )}
         </div>
       </SettingsGroup>
@@ -1842,7 +1743,7 @@ function LlamaInstanceControls({ initial, isNew = false, onCancel, onDelete, onC
       <Toggle label="KVを共有プールにする（推奨）"
         hint="1本で大きく使う／複数本で分け合う を同じ設定のまま切り替えられます"
         value={cfg.kv_unified ?? true} onChange={(value) => set("kv_unified", value)} />
-      <p className="rounded-lg bg-zinc-50 px-2.5 py-2 text-[10px] leading-relaxed text-zinc-500 dark:bg-zinc-800/60">
+      <p className="rounded-lg bg-zinc-50 px-2.5 py-2 text-[11px] leading-relaxed text-zinc-500 dark:bg-zinc-800/60">
         {cfg.kv_unified ?? true ? (<>
           CTX {cfg.ctx_size.toLocaleString()} は<strong>全体で共有するプール</strong>です。
           1本で最大 {cfg.ctx_size.toLocaleString()} まで使え、混雑時は最大 {cfg.n_parallel} 本が
@@ -1875,7 +1776,7 @@ function LlamaInstanceControls({ initial, isNew = false, onCancel, onDelete, onC
             <PresetOrCustom value={cfg.draft_max} presets={[2, 3, 4, 6, 8].map((v) => ({ v, label: String(v) }))}
               placeholder="4" onChange={(v) => set("draft_max", Number(v ?? 4))} />
           </L>
-          <p className="text-[10px] leading-relaxed text-zinc-500">
+          <p className="text-[11px] leading-relaxed text-zinc-500">
             大きいほど速いわけではありません。外した分の検証コストが効くため、
             実測（Qwen3.8-27B + MTP）では8以上で投機なしより遅くなり、4前後が頭打ちでした。
           </p>
@@ -1889,7 +1790,7 @@ function LlamaInstanceControls({ initial, isNew = false, onCancel, onDelete, onC
               </div>
             </L>
             {!cfg.spec_draft_model_path && (
-              <p className="text-[10px] text-amber-600 dark:text-amber-400">
+              <p className="text-[11px] text-amber-600 dark:text-amber-400">
                 ドラフトGGUFを指定しないと起動に失敗します。ターゲットと同じトークナイザのモデルを選んでください。
               </p>
             )}
@@ -1927,14 +1828,14 @@ function LlamaInstanceControls({ initial, isNew = false, onCancel, onDelete, onC
                   </L>
                 </div>
               )}
-              <p className="text-[10px] leading-relaxed text-zinc-500">
+              <p className="text-[11px] leading-relaxed text-zinc-500">
                 下限と最小確率は0でバイナリ既定。効果は生成内容に依存し、ドラフトの当たりが悪いと
                 投機なしより遅くなることがあります。
               </p>
             </div>
           </details>
         </>}
-        {cfg.spec_type === "draft-mtp" && <p className="text-[10px] text-amber-600 dark:text-amber-400">MTP層を含まないモデルでは起動に失敗するため、その場合は無効へ戻してください。</p>}
+        {cfg.spec_type === "draft-mtp" && <p className="text-[11px] text-amber-600 dark:text-amber-400">MTP層を含まないモデルでは起動に失敗するため、その場合は無効へ戻してください。</p>}
       </div>}
 
       {(flags.has("--cpu-moe") || flags.has("--n-cpu-moe")) && <div className="rounded-xl border border-zinc-200 p-2.5 dark:border-zinc-700">
@@ -1947,7 +1848,7 @@ function LlamaInstanceControls({ initial, isNew = false, onCancel, onDelete, onC
         <div className="grid gap-2 sm:grid-cols-2">
           <L label="Deep Research専用CTX"><PresetOrCustom value={cfg.deep_research_ctx_size || undefined} presets={CTX_PRESETS} placeholder="例: 262144" onChange={(v) => set("deep_research_ctx_size", Number(v ?? 0))} /></L>
         </div>
-      <p className="text-[10px] leading-relaxed text-zinc-400">Deep Research専用CTXが通常CTXと異なる場合、開始前に再ロードし、完了・失敗後は通常CTXへ自動復元します。</p>
+      <p className="text-[11px] leading-relaxed text-zinc-400">Deep Research専用CTXが通常CTXと異なる場合、開始前に再ロードし、完了・失敗後は通常CTXへ自動復元します。</p>
         <div className="grid grid-cols-2 gap-2">
           <L label="batch size"><PresetOrCustom value={cfg.batch_size} presets={[512, 1024, 2048, 4096].map((v) => ({ v, label: String(v) }))} placeholder="2048" onChange={(v) => set("batch_size", Number(v ?? 2048))} /></L>
           <L label="ubatch size"><PresetOrCustom value={cfg.ubatch_size} presets={[128, 256, 512, 1024].map((v) => ({ v, label: String(v) }))} placeholder="512" onChange={(v) => set("ubatch_size", Number(v ?? 512))} /></L>
@@ -1963,7 +1864,7 @@ function LlamaInstanceControls({ initial, isNew = false, onCancel, onDelete, onC
         <L label="VLM用 mmproj（GGUF・空で無効）">
           <input value={cfg.mmproj_path ?? ""} onChange={(e) => set("mmproj_path", e.target.value)} placeholder="multimodal projector（*.mmproj*.gguf）のパス" className={`${input} font-mono text-xs`} />
         </L>
-        <p className="text-[10px] leading-relaxed text-zinc-400">mmprojを設定すると画像入力（VLM）が有効になり、チャットの📎から画像を添付できます。</p>
+        <p className="text-[11px] leading-relaxed text-zinc-400">mmprojを設定すると画像入力（VLM）が有効になり、チャットの📎から画像を添付できます。</p>
         {cfg.mmproj_path ? (
           <div className="space-y-1.5">
             <L label="画像1枚あたりの最小トークン数（--image-min-tokens・0=モデル既定に任せる）">
@@ -1974,7 +1875,7 @@ function LlamaInstanceControls({ initial, isNew = false, onCancel, onDelete, onC
                 className={input}
               />
             </L>
-            <p className="text-[10px] leading-relaxed text-zinc-400">
+            <p className="text-[11px] leading-relaxed text-zinc-400">
               モデル既定のままだと、画面の写しのような横長の絵は割り当てが薄くなります（960×540で約480トークン）。
               Qwen-VL系は位置関係を読ませるなら1024以上が要ると起動時に警告するため、既定を1024にしています。
               上げるとそのぶん文脈を消費します。画像を読ませないモデルは0にして外してください。
@@ -1998,7 +1899,7 @@ function LlamaInstanceControls({ initial, isNew = false, onCancel, onDelete, onC
                 ))}
               </select>
             </L>
-            <p className="text-[10px] leading-relaxed text-zinc-500">
+            <p className="text-[11px] leading-relaxed text-zinc-500">
               全層をGPUへ載せている場合、生成速度は変わりません（実測差なし）。効くのは起動時間で、
               cold（page cache無し）で auto/mmap 11.1秒 に対し none 12.9秒、warm では 2.9秒 対 4.8秒でした。
               旧 <code className="font-mono">--mmap</code> / <code className="font-mono">--mlock</code> は
@@ -2023,7 +1924,7 @@ function LlamaInstanceControls({ initial, isNew = false, onCancel, onDelete, onC
         {!isNew && onDelete && <button onClick={onDelete} className="ml-auto min-h-11 text-xs text-red-500">この設定を削除</button>}
       </div>
       {isNew && cfg.port && (
-        <p className="text-[10px] text-zinc-400">
+        <p className="text-[11px] text-zinc-400">
           起動後はエンドポイント <code className="font-mono">http://127.0.0.1:{cfg.port}/v1</code> をチャット/ワークフローの LLM 設定に指定して使えます。
         </p>
       )}
@@ -2060,11 +1961,11 @@ function EmbedRerankPanel() {
   return (
     <div className="space-y-3">
       <p className="text-xs text-zinc-400">
-        RAG 検索の品質を上げる補助モデルです。使うときに自動で載り、しばらく使われなければ止まります（常駐も選べます）。
+        資料の検索（RAG）の質を上げる補助のモデルです。使うときに自動で載り、しばらく使われなければ止まります（常駐も選べます）。
       </p>
       {llamaSt && !llamaSt.installed && (
         <div className="rounded-2xl border border-dashed border-amber-300 bg-amber-50 p-4 text-xs text-amber-700 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-400">
-          llama.cpp が未導入です。GPU（llama.cpp）の埋め込み・reranker を使うには、LLM/VLM タブの「GGUF登録」→ 導入から先にセットアップしてください。
+          llama.cpp が未導入です。GPU で動く埋め込み・並べ替えのモデルを使うには、先に <Link to="/settings/features" className="underline">設定 → 機能と拡張</Link> で llama.cpp を導入してください。
         </div>
       )}
       <RetrievalModelsPanel llamaInstalled={Boolean(llamaSt?.installed)} />
@@ -2090,7 +1991,11 @@ function ModelRegisterSheet({ onClose }: { onClose: () => void }) {
   const choose = (next: LocalRuntime) => { setRuntime(next); setPending(null); };
   return (
     <BottomSheet title="モデル登録" onClose={onClose} wide>
-      <div className="mb-3 flex flex-wrap gap-2">
+      <div className="mb-2 flex items-center justify-between gap-3">
+        <p className="min-w-0 text-xs leading-relaxed text-zinc-500 dark:text-zinc-400">動かすランタイムを選び、モデルを登録します。</p>
+        <ExpertSwitch />
+      </div>
+      <div className="mb-3 flex flex-wrap gap-2" role="group" aria-label="ランタイム">
         {(["llama.cpp", "strata", "radiance", "maya-s"] as const).map((choice) => (
           <button key={choice} type="button" onClick={() => choose(choice)} aria-pressed={runtime === choice}
             disabled={(choice === "strata" && !strataState?.runtime.installed)
@@ -2185,7 +2090,7 @@ function CommonRegisterPanel({ runtime, onReady, onClose }: {
       {/* 導入は登録ではないが、未導入だと登録できないので要対応だけは常に出す。 */}
       {runtime === "llama" && llamaSt && !llamaSt.installed && (
         <p className="rounded-xl border border-amber-300 bg-amber-50 p-3 text-xs text-amber-700 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-300">
-          llama.cpp が未導入です。エキスパートを有効にして「従来の登録」から導入してください。
+          llama.cpp が未導入です。上の「エキスパート」を入れて「従来の登録」から導入するか、設定 → 機能と拡張 で導入してください。
         </p>
       )}
       {/* llama.cpp は目録を使わず、手元のファイルを選んで登録する（2026-11-28 利用者「ラマは目録いらなくて、従来通りの
@@ -2280,8 +2185,8 @@ function StrataMemoryGuide({ estimate, error, alias }: { estimate?: StrataMemory
         </>}
       </dl>
       {estimate.vram_budget_fits === false && <p>VRAMが概算の予算を超えています。KVのVRAM保持長や並列数を下げてください。</p>}
-      <p className="text-[10px] text-zinc-500">{estimate.note}</p>
-      <p className="text-[10px] text-zinc-500">VRAMはモデル・VLM・投機・作業用に6GiB、エキスパートキャッシュに2GiBを仮置き。RAMに収まらない場合はSSDへのアクセスで遅くなることがあります。稼働中は現在の空き容量が減るため、再起動時の目安と異なります。</p>
+      <p className="text-[11px] text-zinc-500">{estimate.note}</p>
+      <p className="text-[11px] text-zinc-500">VRAMはモデル・VLM・投機・作業用に6GiB、エキスパートキャッシュに2GiBを仮置き。RAMに収まらない場合はSSDへのアクセスで遅くなることがあります。稼働中は現在の空き容量が減るため、再起動時の目安と異なります。</p>
     </>}
     {alias && <>
       <p className="font-medium">起動中の確保内訳（RAM / VRAM）</p>
@@ -2297,7 +2202,7 @@ function StrataMemoryGuide({ estimate, error, alias }: { estimate?: StrataMemory
         <div className="overflow-x-auto"><table className="w-full text-left tabular-nums"><thead><tr><th>用途</th><th>配置</th><th>確保量</th></tr></thead><tbody>
           {observed.data.rows.map((row, i) => <tr key={i} title={row.source}><td className="py-1">{row.category}</td><td>{row.location}</td><td className="whitespace-nowrap">{strataGiB(row.bytes)}</td></tr>)}
         </tbody></table></div>
-        <p className="text-[10px] text-zinc-500">{observed.data.note}</p>
+        <p className="text-[11px] text-zinc-500">{observed.data.note}</p>
       </>}
     </>}
   </div>;
@@ -2414,7 +2319,7 @@ function StrataRegisterPanel({ onDone, initial, running = false }: { onDone: () 
       <label className="block text-xs">コンテキスト長（4k〜1024k）
         <div className="mt-1"><PresetOrCustom ariaLabel="Strataコンテキスト" value={context} presets={STRATA_CTX_PRESETS} numeric={false}
           placeholder="96k" disabled={running} onChange={(v) => setContext(String(v ?? "32k").trim().toLowerCase())} /></div>
-        <span className="text-[10px] text-zinc-500">Qwen系は256kを超えるとyarnで拡張します（精度は下がり得ます）。</span>
+        <span className="text-[11px] text-zinc-500">Qwen系は256kを超えるとyarnで拡張します（精度は下がり得ます）。</span>
       </label>
       {select("画像入力", vision, setVision, [["on", "自動（推奨）"], ["gpu", "GPUで処理"], ["cpu", "CPUで処理"], ["off", "使わない"]])}
     </SettingsGroup>
@@ -2444,11 +2349,11 @@ function StrataRegisterPanel({ onDone, initial, running = false }: { onDone: () 
       {!otherEngine && <div className="grid gap-2 sm:grid-cols-2">
         <label className="block text-xs">KVのVRAM保持長（トークン）
           <input aria-label="StrataKVのVRAM保持長" type="number" min={4096} max={1048576} step={1024} placeholder="自動" value={kvResident} disabled={running} onChange={(e) => setKvResident(e.target.value)} className={field} />
-          <span className="text-[10px] text-zinc-500">空欄は自動。例: 32768。残りのKVはRAMから転送します。</span>
+          <span className="text-[11px] text-zinc-500">空欄は自動。例: 32768。残りのKVはRAMから転送します。</span>
         </label>
         <label className="block text-xs">RAM余裕（GiB）
           <input aria-label="StrataRAM余裕" type="number" min={0} max={256} step={1} placeholder="自動" value={ramKeep} disabled={running} onChange={(e) => setRamKeep(e.target.value)} className={field} />
-          <span className="text-[10px] text-zinc-500">起動時に残す余裕の目標値。実行中の使用量の上限ではありません。</span>
+          <span className="text-[11px] text-zinc-500">起動時に残す余裕の目標値。実行中の使用量の上限ではありません。</span>
         </label>
       </div>}
       <StrataMemoryGuide estimate={memoryEstimate.data} error={memoryEstimate.isError} alias={initial?.alias} />
@@ -2519,25 +2424,26 @@ const ADDON_GPU_MODES: Array<{ v: AddonGpuPolicy["mode"]; label: string; hint: s
 ];
 
 /** MediaForge / SonicForge が GPU を要るとき、常駐 LLM をどう譲るか。 */
-function AddonGpuSettingsGroup({ policy, state, onChange }: {
+function AddonGpuSettingsGroup({ policy, state, expert, onChange }: {
   policy: RuntimePolicy;
   state: RuntimeEnvironment["addon_gpu_state"];
+  expert: boolean;
   onChange: (value: AddonGpuPolicy) => void;
 }) {
   const g = policy.addon_gpu ?? DEFAULT_ADDON_GPU;
-  const input = "w-full rounded-xl border border-zinc-300 bg-white px-3 py-2 text-sm dark:border-zinc-700 dark:bg-zinc-900";
+  const input = "min-h-11 w-full rounded-xl border border-zinc-300 bg-white px-3 py-2 text-sm dark:border-zinc-700 dark:bg-zinc-900";
   const set = (patch: Partial<AddonGpuPolicy>) => onChange({ ...g, ...patch });
   const mode = ADDON_GPU_MODES.find((m) => m.v === g.mode) ?? ADDON_GPU_MODES[0];
   const reload = RELOAD_SECONDS[policy.selected_runtime];
   return (
     <SettingsGroup title="Add-on への GPU の譲り方" description="画像（MediaForge）や音楽（SonicForge）の生成が GPU を要るとき、常駐している LLM をどうするか">
       <L label="方針">
-        <select value={g.mode} onChange={(e) => set({ mode: e.target.value as AddonGpuPolicy["mode"] })} className={input}>
+        <select aria-label="方針" value={g.mode} onChange={(e) => set({ mode: e.target.value as AddonGpuPolicy["mode"] })} className={input}>
           {ADDON_GPU_MODES.map((m) => <option key={m.v} value={m.v}>{m.label}</option>)}
         </select>
       </L>
-      <p className="text-[10px] leading-relaxed text-zinc-500">{mode.hint}どの方針でも、走っている推論は切りません。</p>
-      {g.mode !== "llm_first" && (
+      <p className="text-[11px] leading-relaxed text-zinc-500">{mode.hint}どの方針でも、走っている推論は切りません。</p>
+      {expert && g.mode !== "llm_first" && (
         <>
           <Toggle label="生成が終わったら LLM を載せ直す" hint="切ると、次に LLM を使うときに載せ直します"
             value={g.restore} onChange={(v) => set({ restore: v })} />
@@ -2553,13 +2459,15 @@ function AddonGpuSettingsGroup({ policy, state, onChange }: {
           </div>
         </>
       )}
+      {expert && <>
       <ul className="space-y-0.5 text-[11px] text-zinc-600 dark:text-zinc-300">
         <li>画像 1 枚（FLUX.2 Klein）: GPU を借りて約11秒 ／ LLM が載ったままだと 14〜235 秒</li>
         <li>{RUNTIME_LABEL[policy.selected_runtime] ?? policy.selected_runtime} の載せ直し: {reload ?? "—"}</li>
       </ul>
-      <p className="text-[10px] leading-relaxed text-zinc-500">
+      <p className="text-[11px] leading-relaxed text-zinc-500">
         目安: 音楽や枚数の多い画像は「自動」か「GPU 優先」が速い。載せ直しが重い Strata / Maya で画像を数枚だけ作るなら、「LLM 優先」の方が全体では早く済みます（画像の差は数秒、載せ直しは約1分）。
       </p>
+      </>}
       {state?.lending && (
         <p className="rounded-lg bg-amber-50 px-2 py-1 text-[11px] text-amber-800 dark:bg-amber-950/40 dark:text-amber-200">
           いま Add-on へ GPU を貸しています（{state.lent.map((x) => x.alias).join("、")}）{state.waiting_llm_requests ? `。LLM の要求 ${state.waiting_llm_requests} 件が待っています` : ""}
@@ -2582,68 +2490,12 @@ function SwapSchedulerSettingsGroup({ policy, onChange }: {
         <PresetOrCustom value={g.aging_seconds} presets={[10, 30, 60, 120, 300].map((v) => ({ v, label: `${v}秒` }))} placeholder="30"
           onChange={(v) => set({ aging_seconds: Math.max(5, Math.min(600, Number(v ?? 30))) })} />
       </L>
-      <p className="text-[10px] leading-relaxed text-zinc-500">
+      <p className="text-[11px] leading-relaxed text-zinc-500">
         いま載っているモデルを続ける点数と、待っている別のモデルの点数（待っている数 ＋ 最も古い待ち秒 ÷ この秒数、を載せ替えの見込み秒で割る）を比べます。
         小さいほど、少ない待ちでも早く載せ替えます。実行中の要求は切りません。
       </p>
       <Toggle label="次のモデルの重みを先に読む" hint="メモリに余裕（重み ＋ 8 GiB）があるときだけ、載せ替えの待ちを短くします"
         value={g.prefetch} onChange={(v) => set({ prefetch: v })} />
-    </SettingsGroup>
-  );
-}
-
-/** 会話の自動圧縮（AIアシスタントと OpenCode で共通）。窓の大きさに応じた発火点をモデルごとに見せる。 */
-function CompactionSettingsGroup({ policy, windows, onChange }: {
-  policy: RuntimePolicy;
-  windows: NonNullable<RuntimeEnvironment["compaction_windows"]>;
-  onChange: (value: CompactionPolicy) => void;
-}) {
-  const c = policy.compaction ?? DEFAULT_COMPACTION;
-  const input = "w-full rounded-xl border border-zinc-300 bg-white px-3 py-2 text-sm dark:border-zinc-700 dark:bg-zinc-900";
-  const set = (patch: Partial<CompactionPolicy>) => onChange({ ...c, ...patch });
-  return (
-    <SettingsGroup title="会話の自動圧縮" description="会話が長くなったら古いやり取りを要約して続けます。AIアシスタントと OpenCode に効きます">
-      <Toggle label="自動圧縮を有効にする" hint="切ると溢れるまで全文を送り、溢れたときだけ OpenCode が畳みます"
-        value={c.enabled} onChange={(v) => set({ enabled: v })} />
-      {c.enabled && (
-        <div className="grid gap-2 sm:grid-cols-2">
-          <L label="圧縮を始める大きさ">
-            <select value={c.mode} onChange={(e) => set({ mode: e.target.value as CompactionPolicy["mode"] })} className={input}>
-              <option value="auto">自動（コンテキスト長に応じて・推奨）</option>
-              <option value="percent">コンテキストに対する割合</option>
-            </select>
-          </L>
-          {c.mode === "percent" ? (
-            <L label="割合（%）">
-              <PresetOrCustom value={c.percent} presets={[60, 70, 75, 80, 85, 90].map((v) => ({ v, label: `${v}%` }))} placeholder="80"
-                onChange={(v) => set({ percent: Math.max(40, Math.min(95, Number(v ?? 80))) })} />
-            </L>
-          ) : (
-            <L label="上限（トークン）">
-              <PresetOrCustom value={c.max_tokens} presets={[65536, 131072, 262144, 524288, 0].map((v) => ({ v, label: v ? v.toLocaleString() : "上限なし" }))} placeholder="262144"
-                onChange={(v) => set({ max_tokens: Math.max(0, Number(v ?? 262144)) })} />
-            </L>
-          )}
-        </div>
-      )}
-      {c.enabled && c.mode === "auto" && (
-        <p className="text-[10px] leading-relaxed text-zinc-500">
-          自動: 〜32K は 70%、〜128K は 75%、〜256K は 80%、それより広い窓は 85%。窓が広くても上限を超えたら畳みます（読み直しが遅くなり、精度も落ちるため）。
-        </p>
-      )}
-      {c.enabled && windows.length > 0 && (
-        <ul className="space-y-0.5 text-[11px] text-zinc-600 dark:text-zinc-300">
-          {windows.map((w) => {
-            const at = compactionThreshold(w.window, c);
-            return (
-              <li key={w.alias} className="flex flex-wrap justify-between gap-x-2">
-                <span className="font-mono">{w.alias}<span className="ml-1 font-sans text-zinc-400">{RUNTIME_LABEL[w.runtime] ?? w.runtime}</span></span>
-                <span>{at ? `${at.toLocaleString()} / ${w.window.toLocaleString()} で圧縮（${Math.round((100 * at) / w.window)}%）` : "—"}</span>
-              </li>
-            );
-          })}
-        </ul>
-      )}
     </SettingsGroup>
   );
 }
