@@ -3,8 +3,8 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 292 ファイル、3077 テスト（目的の未記入 93 ファイル）
-- E2E: 157 spec、374 テスト
+- backend: 292 ファイル、3079 テスト（目的の未記入 93 ファイル）
+- E2E: 159 spec、381 テスト
 
 ## backend（backend/tests）
 
@@ -1064,6 +1064,7 @@
 - `test_planned_update_restarts_do_not_count_toward_the_auto_resume_cap` — 目的: 本体の更新（計画どおり）の再起動は、自動の再開の上限（当時 30 分に 2 回・今は 1 時間に 6 回）に数えない。
 - `test_nexarch_toggle_note_names_only_real_tools` — 目的: ＋の Nexarch のトグル（code_team）で OpenCode に付ける指示が、実在するアシスタントの道具だけを名指すこと。
 - `test_conversation_of_finds_the_chat_server_turn` — 目的: AI アシスタントの会話の OpenCode（常駐サーバー・鍵の主体 opencode:chat-<サーバーの番号>）から、
+- `test_team_repo_excludes_generated_files` — 目的: チームの作業場所では、試験・道具が作る生成物（__pycache__・*.pyc・.pytest_cache など）を git の除外に入れ、
 
 ### backend/tests/test_commander_team_watch.py
 
@@ -3028,6 +3029,7 @@
 - `test_switching_agent_also_switches_the_session_model_to_the_role` — 役割ごとのモデル: プランへ切り替えたら計画のモデル、ビルドへ戻したら開発のモデルへ、セッションのモデルも切り替える。
 - `test_child_activity_is_stamped_on_the_running_task_row_at_most_every_ten_seconds` — 目的: 裏の子エージェントが動いている印（最後に動いた時刻）を道具の行に載せ、送りすぎない。
 - `test_a_subagent_row_gets_the_role_model_and_the_childs_last_activity` — 目的: task の道具の行に、係のモデル（設定の agents.<係>.model）と子の最後に動いた時刻が付く。
+- `test_stale_server_is_rebuilt_only_when_idle` — 目的: 本体が更新された後の古い会話の OpenCode のサーバーは、生成中の回が無ければ次の回の始めに作り直す
 
 ### backend/tests/test_opencode_chat_timeline.py
 
@@ -4844,10 +4846,11 @@
 
 ### frontend/e2e/assistant-usb-devices.spec.ts
 
-目的: 目的: OpenCode の会話から USB 機器（M5Stack など）をプロジェクトの箱へ渡せること。機器が 1 台以上つながっているときだけ 作業フォルダの横に「USB」の札が出て、押すとシート（機器の一覧・切／自動／選ぶ・道具の有無）が開く。 既定は切で、「自動」を押すと PUT が飛ぶ。返事に Permission denied が出たら、その下に案内が出て同じシートが開く。 つながっている機器が無ければ札は出ない。390px・1280px とも横にはみ出さない。 根拠: 2026-11-27 利用者「OpenCode で開発したソフトが USB 経由で書き込めない（M5Paper）」「M5 や iOS、Android の開発」。 API と WebSocket は模擬する（実機・箱を動かさない）。
+目的: 目的: OpenCode の会話から USB 機器（M5Stack など）をプロジェクトの箱へ渡せること。機器が 1 台以上つながっているときだけ ＋のメニューの最後に「USB」の行が出る（機器の名前・いまの状態・渡す/渡さないのスイッチ）。スイッチで自動（全部）⇄切の PUT が飛び、渡している間は＋に印が付く。行を押すとシート（機器の一覧・切／自動／選ぶ・道具の有無）が開き、 シートの「自動」でも PUT が飛ぶ。返事に Permission denied が出たら、その下に案内が出て同じシートが開く。 つながっている機器が無ければ行は出ない。作業フォルダの横の古い「USB」の札は出ない（＋と二重にしない）。 320px・390px・1280px とも横にはみ出さない・押せる所は 44px 以上。 根拠: 2026-11-27 利用者「OpenCode で開発したソフトが USB 経由で書き込めない（M5Paper）」「M5 や iOS、Android の開発」。 2026-11-29 利用者「OpenCode 利用時の USB 接続許可もプラスメニューにて操作したい」（札から＋の中へ移した）。 API と WebSocket は模擬する（実機・箱を動かさない）。
 
-- USB chip, sheet and error hint (${width}px)
-- no USB chip when no device is connected
+- USB row in the plus menu, sheet and error hint (${width}px)
+- USB switch is reachable with the keyboard
+- no USB row when no device is connected
 
 ### frontend/e2e/assistant-voice-modes.spec.ts
 
@@ -5207,6 +5210,13 @@
 
 - 切り替え待ちの表示 (${width}px ${scheme})
 
+### frontend/e2e/motion-reduced.spec.ts
+
+目的: 端末の「動きを減らす」（iPhone の「視差効果を減らす」）が入っているときの画面の動き。API・WebSocket はモック。 目的・根拠: 2026-11-29 利用者「iPhone だと、ホーム画面のニュースの文字のスムーズな動きや、Nexarch におけるアニメーションが 一切表示されない」。iOS の「視差効果を減らす」で prefers-reduced-motion: reduce になり、index.css が全要素の動きを 0.01ms に縮め、テロップも流さず止めていた（PC は no-preference なので気づけなかった）。 確かめること: ① 端末が reduce なら <html data-motion="reduce">。テロップは流さず省略表示だが、項目の切り替えはフェードで見える（data-reduced）。 ② 設定 → 表示 の「画面の動き」に端末の状態が出て、「いつも動かす」を選ぶと reduce の端末でもテロップが流れる（data-marquee="run"）。 ③ 控えめでも .cd-calm（状態の点の明滅）は動き続け、それ以外（回る・流れる）は止まる。 Chromium の emulateMedia({ reducedMotion: "reduce" }) で iPhone の設定を再現する（WebKit の実機は別に確かめる）。 */
+
+- 動きを減らす端末: 控えめ（流さずフェード）→ 設定で「いつも動かす」にすると流れる
+- 動きを減らさない端末では、これまでどおりテロップが流れる（data-motion=full）
+
 ### frontend/e2e/navigation-layout.spec.ts
 
 目的: **未記入**
@@ -5292,6 +5302,15 @@
 - ニュース設定: 更新のタイミング・LLM（無料の印・許可が無い案内）・RAG（${width}px・許可${egress ?
 - ニュース: 検索を「意味で探す（RAG）」に切り替えられる（消えた古い記事は操作なしで出る）
 - ニュース: まとめは話題ごとの傾向・主な技術・注目点と「3 行」、英語の概要は「訳」の印、設定に重点の欄（${width}px）
+
+### frontend/e2e/nexarch-team-visual.spec.ts
+
+目的: Nexarch の AI チームの「見て楽しい」表示（計画の流れ図・進み具合の輪・最近の出来事・質問の札・完了の祝い・動き）。API はモック。 目的・根拠: 2026-11-29 利用者「Nexarch においては AI チームの表示をさらに見やすく使いやすくできないか。他の AI チームや オープンソースプロジェクト、Claude のチームの情報表示を参考に、グラフィカルでアトラクティブで楽しくなるような表示にして。 動きがもっとあるとよい」。あわせて「iPhone だと Nexarch のアニメーションが一切表示されない」（端末の「視差効果を減らす」）。 確かめること: ① 計画（plan.items）が依存の深さごとの段に並び、線でつながる。走っている仕事へ入る線だけが流れ、走っている仕事には進み具合の棒。 ② 進み具合の輪（済み／全体）・質問の札（押すと質問の欄へ）・最近の出来事（最新 3 件）が出る。完了したら祝いの札が出る。 ③ 動きを減らす端末では、流れる線・回る輪・紙ふぶきは止まり、状態の明滅（.cd-calm）は残る。 ④ 320／390／1280px・ライト／ダークで横にはみ出さない。ノードは押せる大きさ（44px 以上の高さ）。 */
+
+- Nexarch のチーム ${label}px: 計画の流れ図・進み具合の輪・質問の札・最近の出来事（ライト・ダーク）
+- Nexarch のチーム ${label}px: 完了したら祝いの札（紙ふぶきは一度だけ）と 100% の輪
+- Nexarch のチーム: 動きを減らす端末では流れる・回る動きを止め、状態の明滅は残す
+- Nexarch のチーム 1280px: 動きを減らす端末では計画の線を流さない
 
 ### frontend/e2e/notification-settings.spec.ts
 

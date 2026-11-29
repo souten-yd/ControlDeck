@@ -979,6 +979,10 @@ def test_assistant_tools_create_team_in_conversation_workdir(env, monkeypatch):
     assert "## 目的\nログインを作る" in team["draft"]["text"] and "## 受け入れ条件\npytest が通る" in team["draft"]["text"]
     status = run(agent_mcp.NEXARCH_STATUS_TOOL, {"team_id": out["team_id"]})
     assert status["state"] == "draft" and "ログイン" in status["draft"]
+    # 同じ会話でもう一度下書きを作ると、新しく作らずに書き直す（2026-11-29 の本番の評価で 2 つできた）
+    again = run(agent_mcp.NEXARCH_REQUEST_TOOL, {"goal": "ログインを作る（メールで）"})
+    assert again["team_id"] == out["team_id"] and "メールで" in get_team(out["team_id"])["draft"]["text"]
+    assert sum(1 for t in teams.list_teams() if (t.get("origin") or {}).get("conversation_id") == "conv-1") == 1
     with pytest.raises(HTTPException) as exc:     # 下書きのうちは追加の依頼で始められない（利用者の確認が先）
         run(agent_mcp.NEXARCH_MESSAGE_TOOL, {"team_id": out["team_id"], "kind": "request", "text": "始めて"})
     assert exc.value.status_code == 409
@@ -1099,3 +1103,25 @@ def test_conversation_of_finds_the_chat_server_turn(client):
         db.commit()
     assert agent_mcp._conversation_of({"sub": f"opencode:chat-{key}"}) in ("conv-old", "conv-now")   # noqa: SLF001
     assert agent_mcp._conversation_of({"sub": "opencode:chat-zzz"}) == ""                 # noqa: SLF001
+
+
+def test_team_repo_excludes_generated_files(tmp_path):
+    """目的: チームの作業場所では、試験・道具が作る生成物（__pycache__・*.pyc・.pytest_cache など）を git の除外に入れ、
+    差分・統合に出さない。リポジトリに入っている物には影響しない（除外は未管理のものだけに効く）。
+    根拠: 2026-11-29 の本番の評価で、担い手が試験を流すと .pyc ができ、統合で何度も差し戻されてチームが同じ所を回った。"""
+    import subprocess as sp
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    for args in (["init", "-q"], ["-c", "user.name=t", "-c", "user.email=t@l", "commit", "-q", "--allow-empty", "-m", "初版"]):
+        sp.run(["git", *args], cwd=repo, check=True)
+    team_git._exclude(repo)  # noqa: SLF001
+    (repo / "pkg" / "__pycache__").mkdir(parents=True)
+    (repo / "pkg" / "__pycache__" / "a.cpython-312.pyc").write_bytes(b"x")
+    (repo / "b.pyc").write_bytes(b"x")
+    (repo / ".pytest_cache").mkdir()
+    (repo / ".pytest_cache" / "v").write_text("x")
+    (repo / "real.py").write_text("x = 1\n")
+    status = team_git.run(str(repo), "status", "--porcelain", "--untracked-files=all")[1]
+    assert "real.py" in status
+    assert "pyc" not in status and ".pytest_cache" not in status and "__pycache__" not in status

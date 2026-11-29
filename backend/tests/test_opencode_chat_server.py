@@ -898,3 +898,21 @@ def test_a_subagent_row_gets_the_role_model_and_the_childs_last_activity(monkeyp
         _server(tmp_path), sid, "x", on_text=noop, on_reasoning=noop, on_tool=keep, on_permission=noop), 5))
     assert tools[-1]["model"] == "controldeck/slow-local"
     assert any(t.get("last_active_at") for t in tools)
+
+
+def test_stale_server_is_rebuilt_only_when_idle(monkeypatch):
+    """目的: 本体が更新された後の古い会話の OpenCode のサーバーは、生成中の回が無ければ次の回の始めに作り直す
+    （道具の一覧が古い）。生成中の回があれば、その回を切らないよう使い回す。版が読めなければ判定しない。
+    根拠: 2026-11-29 の本番の評価で、v0.208 で足した nexarch_team_control が前から常駐していたサーバーに見えず、
+    アシスタントがチームを止められなかった。"""
+    from app.integrations.opencode import chat_server
+
+    server = chat_server.Server(key="abcdef012345", port=1, password="x", unit="u", config="c", project="p",
+                                permission_file="f", started_at=0, last_used=0, app_version="old")
+    monkeypatch.setattr(chat_server, "app_version", lambda: "new")
+    assert chat_server.stale(server)
+    server.app_version = "new"
+    assert not chat_server.stale(server)
+    monkeypatch.setattr(chat_server, "app_version", lambda: "")
+    server.app_version = "old"
+    assert not chat_server.stale(server)          # 版が読めなければ作り直さない
