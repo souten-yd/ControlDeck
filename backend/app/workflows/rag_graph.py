@@ -68,12 +68,7 @@ async def _extract(text: str, base_url: str, model: str, api_key: str) -> list[d
                 attempt.pop("response_format", None)
             else:
                 attempt["response_format"] = candidate
-            async with httpx.AsyncClient(timeout=120) as client:
-                r = await client.post(
-                    base_url.rstrip("/") + "/chat/completions",
-                    json=attempt,
-                    headers={"Authorization": f"Bearer {api_key or 'sk-no-key'}"},
-                )
+            r = await rag.post_llm(base_url, model, "/chat/completions", attempt, api_key=api_key)
             if r.status_code < 400 or r.status_code not in {400, 404, 415, 422, 501}:
                 break
         if r is None or r.status_code >= 400:

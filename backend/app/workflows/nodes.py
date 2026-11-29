@@ -1091,6 +1091,34 @@ def refuse_after_protected(ntype: str, ctx: dict) -> None:
                         code="PROTECTED_LOCAL_ONLY", retryable=False)
 
 
+def _llm_request(base_url: str, model: str, api_key: str, ctx: dict, *, timeout: float,
+                 temperature: float | None = None, max_tokens: int = 2048) -> Any:
+    """Workflow の LLM 系ノードの要求（LLM の出口 = runtime_provider へ渡す形）。caller=workflows を名乗り、
+    守るデータを読んだ実行（ctx_protected）は機密・ローカル専用の印を付ける（loopback 以外・cloud: は出口が断る）。"""
+    from app.models_mgmt.runtime_provider import RuntimeChatRequest
+
+    protected = ctx_protected(ctx)
+    return RuntimeChatRequest(
+        base_url=base_url, model=model, messages=[], api_key=api_key, temperature=temperature,
+        max_tokens=max_tokens, timeout_seconds=int(timeout), local_only=protected, confidential=protected,
+        client="workflows",
+    )
+
+
+async def _llm_post(request: Any, path: str, payload: dict, *, timeout: float, base: str | None = None) -> httpx.Response:
+    """LLM の出口（runtime_provider.post_json）へ送る。出口が断ったときは NodeError（再試行しない）にする。
+    通信の失敗（httpx.HTTPError）はそのまま上げる（呼び出し側がノードごとの文言にする）。"""
+    from app.models_mgmt.runtime_provider import RuntimeProviderError, post_json
+    from app.security.offline import ExternalResearchBlocked
+
+    try:
+        return await post_json(request, path, payload, timeout=timeout, base=base)
+    except RuntimeProviderError as exc:
+        raise NodeError(str(exc), code="LLM_DESTINATION_REFUSED", retryable=False) from exc
+    except ExternalResearchBlocked as exc:
+        raise NodeError(str(exc), code="EXTERNAL_BLOCKED", retryable=False) from exc
+
+
 async def node_llm(config: dict, ctx: dict) -> dict:
     from app.models_mgmt.runtime_lifecycle import RuntimeStartupError, ensure_chat_model_ready
     from app.models_mgmt.runtime_provider import resolve_target, response_format_candidates
@@ -1190,10 +1218,10 @@ async def node_llm(config: dict, ctx: dict) -> dict:
         opts: dict = {"temperature": payload["temperature"]}
         opts["num_predict"] = payload["max_tokens"]
         try:
-            async with httpx.AsyncClient(timeout=timeout) as client:
-                r = await client.post(base_url[:-3] + "/api/chat", json={
-                    "model": model, "messages": messages, "stream": False,
-                    "think": think, "keep_alive": payload["keep_alive"], "options": opts})
+            r = await _llm_post(_llm_request(base_url, model, api_key, ctx, timeout=timeout), "/api/chat", {
+                "model": model, "messages": messages, "stream": False,
+                "think": think, "keep_alive": payload["keep_alive"], "options": opts},
+                timeout=timeout, base=base_url[:-3])
         except httpx.HTTPError as e:
             raise NodeError(f"LLM 接続失敗: {e}")
         if r.status_code >= 400:
@@ -1201,13 +1229,10 @@ async def node_llm(config: dict, ctx: dict) -> dict:
         msg = r.json().get("message", {})
         return {"content": msg.get("content", ""), "thinking": msg.get("thinking", "") or "", "model": model}
 
+    llm_request = _llm_request(base_url, model, api_key, ctx, timeout=timeout)
+
     async def call(p: dict) -> httpx.Response:
-        async with httpx.AsyncClient(timeout=timeout) as client:
-            return await client.post(
-                f"{base_url}/chat/completions",
-                json=p,
-                headers={"Authorization": f"Bearer {api_key}"},
-            )
+        return await _llm_post(llm_request, "/chat/completions", p, timeout=timeout)
 
     try:
         r: httpx.Response | None = None
@@ -1278,7 +1303,6 @@ async def node_ai_utility(config: dict, ctx: dict) -> dict:
     except RuntimeError as exc:
         raise NodeError(str(exc)) from exc
 
-    headers = {"Authorization": f"Bearer {api_key}"}
     if operation == "embedding":
         raw = render_template(str(config.get("input") or ""), ctx)
         try:
@@ -1288,7 +1312,7 @@ async def node_ai_utility(config: dict, ctx: dict) -> dict:
             inputs = [line for line in raw.splitlines() if line.strip()] or [raw]
         if not inputs or len(inputs) > 100 or any(not isinstance(item, str) or not item.strip() or len(item) > 32_768 for item in inputs):
             raise NodeError("embedding inputは文字列100件以内・各32KiB以内です")
-        endpoint, payload = f"{base_url}/embeddings", {"model": model, "input": inputs}
+        endpoint, payload = "/embeddings", {"model": model, "input": inputs}
     elif operation == "rerank":
         query = render_template(str(config.get("query") or ""), ctx).strip()
         raw_docs = render_template(str(config.get("documents") or ""), ctx)
@@ -1301,14 +1325,14 @@ async def node_ai_utility(config: dict, ctx: dict) -> dict:
         if len(documents) > 100 or any(not isinstance(item, str) or len(item) > 32_768 for item in documents):
             raise NodeError("rerank documentsは文字列100件以内・各32KiB以内です")
         top_n = max(1, min(int(config.get("top_n") or len(documents)), len(documents)))
-        endpoint = f"{base_url}/rerank"
+        endpoint = "/rerank"
         payload = {"model": model, "query": query, "documents": documents, "top_n": top_n}
     else:
         subject = render_template(str(config.get("input") or ""), ctx).strip()
         rubric = render_template(str(config.get("rubric") or "正確性・関連性・明瞭さを評価"), ctx).strip()
         if not subject or len(subject) > 65_536 or len(rubric) > 16_384:
             raise NodeError("judge input/rubricの長さが不正です")
-        endpoint = f"{base_url}/chat/completions"
+        endpoint = "/chat/completions"
         payload = {
             "model": model, "stream": False, "temperature": 0,
             "max_tokens": max(64, min(int(config.get("max_tokens") or 512), 2048)),
@@ -1320,8 +1344,8 @@ async def node_ai_utility(config: dict, ctx: dict) -> dict:
         }
     try:
         report_progress("AI補助APIを実行中", 1, 2)
-        async with httpx.AsyncClient(timeout=timeout) as client:
-            response = await client.post(endpoint, json=payload, headers=headers)
+        response = await _llm_post(_llm_request(base_url, model, api_key, ctx, timeout=timeout), endpoint, payload,
+                                   timeout=timeout)
     except httpx.HTTPError as exc:
         raise NodeError(f"AI補助APIへ接続できません: {type(exc).__name__}") from exc
     if len(response.content) > 2 * 1024 * 1024:
@@ -1462,35 +1486,34 @@ async def _agent_llm(
     tools = [*AGENT_TOOLS, *addon_tools]
     agent_context = {**ctx, "__execution_id": config.get("__execution_id"), "__llm_endpoint__": (base_url, model)}
 
-    async with httpx.AsyncClient(timeout=timeout) as client:
-        for round_no in range(1, max_rounds + 1):
+    llm_request = _llm_request(base_url, model, api_key, ctx, timeout=timeout)
+    for round_no in range(1, max_rounds + 1):
+        try:
+            r = await _llm_post(
+                llm_request, "/chat/completions",
+                {"model": model, "messages": messages, "tools": tools,
+                 "temperature": float(config.get("temperature", 0.4))},
+                timeout=timeout)
+        except httpx.HTTPError as e:
+            raise NodeError(f"LLM 接続失敗: {e}")
+        if r.status_code >= 400:
+            raise NodeError(f"LLM エラー {r.status_code}（モデルが tool calling 非対応の可能性）: {r.text[:150]}")
+        msg = r.json()["choices"][0]["message"]
+        tool_calls = msg.get("tool_calls") or []
+        if not tool_calls:
+            return {"content": msg.get("content", ""), "model": model,
+                    "tool_log": tool_log, "rounds": round_no}
+        messages.append(msg)
+        for tc in tool_calls[:4]:
+            fn = tc.get("function", {})
+            name = fn.get("name", "")
             try:
-                r = await client.post(
-                    f"{base_url}/chat/completions",
-                    json={"model": model, "messages": messages, "tools": tools,
-                          "temperature": float(config.get("temperature", 0.4))},
-                    headers={"Authorization": f"Bearer {api_key}"},
-                )
-            except httpx.HTTPError as e:
-                raise NodeError(f"LLM 接続失敗: {e}")
-            if r.status_code >= 400:
-                raise NodeError(f"LLM エラー {r.status_code}（モデルが tool calling 非対応の可能性）: {r.text[:150]}")
-            msg = r.json()["choices"][0]["message"]
-            tool_calls = msg.get("tool_calls") or []
-            if not tool_calls:
-                return {"content": msg.get("content", ""), "model": model,
-                        "tool_log": tool_log, "rounds": round_no}
-            messages.append(msg)
-            for tc in tool_calls[:4]:
-                fn = tc.get("function", {})
-                name = fn.get("name", "")
-                try:
-                    args = json.loads(fn.get("arguments") or "{}")
-                except json.JSONDecodeError:
-                    args = {}
-                result = await _agent_call_tool(name, args, agent_context)
-                tool_log.append({"round": round_no, "tool": name, "args": args, "result": result[:500]})
-                messages.append({"role": "tool", "tool_call_id": tc.get("id", ""), "content": result})
+                args = json.loads(fn.get("arguments") or "{}")
+            except json.JSONDecodeError:
+                args = {}
+            result = await _agent_call_tool(name, args, agent_context)
+            tool_log.append({"round": round_no, "tool": name, "args": args, "result": result[:500]})
+            messages.append({"role": "tool", "tool_call_id": tc.get("id", ""), "content": result})
     return {"content": "(ツール使用の上限に達しました)", "model": model, "tool_log": tool_log, "rounds": max_rounds}
 
 

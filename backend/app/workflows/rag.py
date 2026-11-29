@@ -175,6 +175,21 @@ def delete_collection(collection: str) -> None:
         graph.unlink()
 
 
+async def post_llm(base_url: str, model: str, path: str, payload: dict, *, api_key: str = "",
+                   client: str = "internal", timeout: float = 120) -> httpx.Response:
+    """RAG の LLM・埋め込み・rerank の出口。runtime_provider.post_json（LLM の関所）を通し、呼び出し元の名乗り・
+    loopback 限定・秘密のスコープの検査を付ける。出口が断ったら RagError。通信の失敗（httpx.HTTPError）はそのまま上げる。"""
+    from app.models_mgmt.runtime_provider import RuntimeChatRequest, RuntimeProviderError, post_json
+    from app.security.offline import ExternalResearchBlocked
+
+    request = RuntimeChatRequest(base_url=base_url, model=model, messages=[], api_key=api_key,
+                                 timeout_seconds=int(timeout), client=client)
+    try:
+        return await post_json(request, path, payload, timeout=timeout)
+    except (RuntimeProviderError, ExternalResearchBlocked) as exc:
+        raise RagError(str(exc)) from exc
+
+
 async def embed(texts: list[str], base_url: str, model: str, api_key: str) -> list[np.ndarray]:
     from app.models_mgmt import llama
     from app.models_mgmt.runtime_policy import ensure_gpu_profile
@@ -186,13 +201,7 @@ async def embed(texts: list[str], base_url: str, model: str, api_key: str) -> li
         raise RagError(str(exc)) from exc
     # llama.cppの埋め込みinstance（BGE-M3等）は停止していればオンデマンド起動する
     await llama.ensure_ready_by_base_url(base_url)
-    url = base_url.rstrip("/") + "/embeddings"
-    async with httpx.AsyncClient(timeout=120) as client:
-        r = await client.post(
-            url,
-            json={"model": model, "input": texts},
-            headers={"Authorization": f"Bearer {api_key or 'sk-no-key'}"},
-        )
+    r = await post_llm(base_url, model, "/embeddings", {"model": model, "input": texts}, api_key=api_key)
     if r.status_code >= 400:
         raise RagError(f"埋め込み API エラー {r.status_code}: {r.text[:200]}")
     data = r.json()
@@ -474,11 +483,10 @@ async def _rerank(question: str, matches: list[dict], top_k: int, *, fast: bool 
     if base is None:
         return matches[:top_k]
     try:
-        async with httpx.AsyncClient(timeout=120) as client:
-            response = await client.post(base.rstrip("/") + "/rerank", json={
-                "model": "reranker", "query": question,
-                "documents": [m["text"] for m in matches], "top_n": top_k,
-            })
+        response = await post_llm(base, "reranker", "/rerank", {
+            "model": "reranker", "query": question,
+            "documents": [m["text"] for m in matches], "top_n": top_k,
+        })
         if response.status_code >= 400:
             return matches[:top_k]
         results = response.json().get("results", [])
@@ -558,13 +566,11 @@ async def _llm_complete(prompt: str, base_url: str, model: str, api_key: str, te
         await asyncio.to_thread(ensure_gpu_profile, base_url=base_url)
     except RuntimeError as exc:
         raise RagError(str(exc)) from exc
-    async with httpx.AsyncClient(timeout=120) as client:
-        r = await client.post(
-            base_url.rstrip("/") + "/chat/completions",
-            json={"model": model, "messages": [{"role": "user", "content": prompt}],
-                  "temperature": temperature, "stream": False, "max_tokens": 2048},
-            headers={"Authorization": f"Bearer {gateway.internal_api_key(base_url, api_key)}", **gateway.client_headers(base_url, gateway.ASSISTANT_CLIENT)},
-        )
+    r = await post_llm(
+        base_url, model, "/chat/completions",
+        {"model": model, "messages": [{"role": "user", "content": prompt}],
+         "temperature": temperature, "stream": False, "max_tokens": 2048},
+        api_key=api_key, client=gateway.ASSISTANT_CLIENT)
     if r.status_code >= 400:
         raise RagError(f"LLM エラー {r.status_code}: {r.text[:150]}")
     return r.json()["choices"][0]["message"]["content"]

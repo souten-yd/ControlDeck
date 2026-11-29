@@ -51,7 +51,8 @@ ENTRANCE_GUARDS = ("auth", "audit", "approval", "path_check")
 NETWORK_CALLS = {"httpx.Client", "httpx.AsyncClient", "urllib.request.urlopen", "urlopen",
                  "requests.get", "requests.post", "requests.put", "requests.delete", "requests.request",
                  "requests.Session", "aiohttp.ClientSession"}
-GUARD_CALLS = {"guarded_client", "guarded_transport", "ensure_external_allowed"}
+# check_destination: LLM の出口の関所（runtime_provider。機密・ローカル専用の検査のあと ensure_external_allowed を呼ぶ）
+GUARD_CALLS = {"guarded_client", "guarded_transport", "ensure_external_allowed", "check_destination"}
 # 出口の検査を実装する側（定義そのもの）は対象外
 EGRESS_IMPLEMENTERS = {"backend/app/security/offline.py"}
 
@@ -123,15 +124,6 @@ KNOWN_GAPS: dict[tuple[str, str], Gap] = {
         Gap(f"ASR モデルの取得（Hugging Face・GitHub。follow_redirects=True）。{_PUBLIC}", _ISSUE_EGRESS, "中"),
     ("backend/app/workflows/cpu_reranker.py", "egress_outside_map"):
         Gap(f"reranker モデルの取得（Hugging Face・PyTorch。follow_redirects=True）。{_PUBLIC}", _ISSUE_EGRESS, "低"),
-    ("backend/app/models_mgmt/cloud.py", "egress_outside_map"):
-        Gap("外部 LLM（OpenRouter・OpenAI 等）への送信そのもの。守りは confidential・local_only の呼び出し側の印で、"
-            "ensure_external_allowed を通らず、地図に egress のルートも無い（地図の誤り: ゲートウェイの外向きの出口）",
-            "route-verify 課題: 外部 LLM の出口を egress のルートとして地図に足し、ensure_external_allowed を通す", "高"),
-    ("backend/app/models_mgmt/runtime_provider.py", "egress_outside_map"):
-        Gap("宛先は request.base_url（local_only でなければ外部へ出る。trust_env=not local_only）。"
-            "守りは呼び出し側の local_only で、この出口自体は検査しない", _ISSUE_EGRESS, "中"),
-    ("backend/app/workflows/rag_graph.py", "egress_outside_map"):
-        Gap("宛先は引数の base_url（resolve_target 後）。外部の base_url が来うる。出口の検査なし", _ISSUE_EGRESS, "中"),
     ("backend/app/flow_app/bundle/flowapp/runner.py", "egress_outside_map"):
         Gap("フロー App のノードの base_url（利用者が設定する任意の URL）への POST。出口の検査なし", _ISSUE_EGRESS, "中"),
     ("backend/app/applications/health.py", "egress_outside_map"):
@@ -145,20 +137,6 @@ KNOWN_GAPS: dict[tuple[str, str], Gap] = {
         Gap("Workflow の webhook ノード。利用者が決めた URL へ素の httpx で送る（出口の検査なし）", _ISSUE_CALL, "高"),
     ("backend/app/alerts/notify.py::send_notification", "egress_call_unguarded"):
         Gap("通知の Webhook（Discord・Slack・汎用）。利用者が設定した URL へ素の httpx で送る。内部アドレスを拒否しない（管理者の設定）", _ISSUE_CALL, "中"),
-    ("backend/app/workflows/nodes.py::node_llm", "egress_call_unguarded"):
-        Gap("LLM ノード（Ollama の base_url）。設定の base_url が外部でも出口の検査なし", _ISSUE_CALL, "中"),
-    ("backend/app/workflows/nodes.py::call", "egress_call_unguarded"):
-        Gap("LLM ノードの呼び出し。base_url が外部でも出口の検査なし", _ISSUE_CALL, "中"),
-    ("backend/app/workflows/nodes.py::node_ai_utility", "egress_call_unguarded"):
-        Gap("AI 補助 API ノード。endpoint が外部でも出口の検査なし", _ISSUE_CALL, "中"),
-    ("backend/app/workflows/nodes.py::_agent_llm", "egress_call_unguarded"):
-        Gap("エージェントの LLM 呼び出し。base_url が外部でも出口の検査なし", _ISSUE_CALL, "中"),
-    ("backend/app/workflows/rag.py::embed", "egress_call_unguarded"):
-        Gap("埋め込みの base_url が外部でも出口の検査なし（local_only は呼び出し側）", _ISSUE_CALL, "中"),
-    ("backend/app/workflows/rag.py::_rerank", "egress_call_unguarded"):
-        Gap("rerank の base が外部でも出口の検査なし", _ISSUE_CALL, "中"),
-    ("backend/app/workflows/rag.py::_llm_complete", "egress_call_unguarded"):
-        Gap("RAG の LLM の base_url が外部でも出口の検査なし", _ISSUE_CALL, "中"),
     ("backend/app/models_mgmt/hf_search.py::trending_gguf", "egress_call_unguarded"):
         Gap("huggingface.co の取得（固定ホスト）。guarded_client を通らない", _ISSUE_CALL, "低"),
     ("backend/app/models_mgmt/hf_search.py::search", "egress_call_unguarded"):

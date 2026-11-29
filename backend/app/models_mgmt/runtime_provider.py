@@ -113,6 +113,65 @@ def response_format_candidates(value: dict[str, Any] | None) -> list[dict[str, A
     return [normalized, None]
 
 
+def _loopback_http(base_url: str) -> bool:
+    """http の loopback（ポートあり・資格情報・クエリなし）か。機密・ローカル専用の要求の宛先の条件。"""
+    try:
+        url = urlsplit(base_url)
+        return not (url.scheme != "http" or not ipaddress.ip_address(url.hostname or "").is_loopback
+                    or not url.port or url.username or url.password or url.query or url.fragment)
+    except ValueError:
+        return False
+
+
+def _is_external_destination(request: RuntimeChatRequest) -> bool:
+    """この要求が PC の外へ出うるか（cloud: ・loopback 以外の宛先）。解決できない宛先は外とみなす。"""
+    if str(request.model or "").startswith("cloud:"):
+        return True
+    try:
+        host = (urlsplit(request.base_url).hostname or "").lower()
+        return not (host == "localhost" or ipaddress.ip_address(host).is_loopback)
+    except ValueError:
+        return True
+
+
+def check_destination(request: RuntimeChatRequest) -> None:
+    """LLM の出口の共通の関門。chat・embeddings・rerank のどれも、送る前にここを通る（道は関所に集める）。
+
+    ① 機密・ローカル専用の要求は cloud: と loopback 以外の宛先を断る ② 外へ出うる宛先は、秘密のスコープ
+    （confidential_scope）の中なら ExternalResearchBlocked で止める。"""
+    if request.confidential and str(request.model or "").startswith("cloud:"):
+        raise RuntimeProviderError("発明の内容を含むため、外部のモデルへは送れません")
+    if request.confidential and not request.local_only and not _loopback_http(request.base_url):
+        # 機密の要求は cloud: だけでなく、外部 URL の直叩きも止める（loopback のゲートウェイ・ローカルのランタイムだけ通す）
+        raise RuntimeProviderError("発明の内容を含むため、この PC のモデル以外の接続先へは送れません")
+    if request.local_only:
+        # ゲートウェイは loopback だが、cloud: はそこから外部へ出る。ローカル専用の要求では通さない。
+        if str(request.model or "").startswith("cloud:"):
+            raise RuntimeProviderError("local-only transport cannot use an external model")
+        if not _loopback_http(request.base_url):
+            raise RuntimeProviderError("local-only transport requires a loopback endpoint")
+    if _is_external_destination(request):
+        from app.security.offline import ensure_external_allowed
+
+        ensure_external_allowed("外部の LLM への送信")
+
+
+async def post_json(
+    request: RuntimeChatRequest, path: str, payload: dict[str, Any], *,
+    timeout: float | None = None, base: str | None = None, normalize: bool = False,
+) -> httpx.Response:
+    """OpenAI 互換の endpoint へ JSON を POST する LLM の出口（chat/completions・embeddings・rerank 共通）。
+
+    呼び出し元の名乗り（client）・機密の印・Authorization・loopback 限定・秘密のスコープの検査を 1 か所で付ける。
+    応答の解釈と HTTP エラーの扱いは呼び出し側に任せる（ノードごとに文言・再送の規則が違うため）。"""
+    check_destination(request)
+    root = base if base is not None else request.base_url
+    root = normalize_openai_base(root) if normalize else root.rstrip("/")
+    async with httpx.AsyncClient(timeout=timeout if timeout is not None else request.timeout_seconds,
+                                 trust_env=not request.local_only, follow_redirects=False) as client:
+        return await client.post(root + path, json=payload, headers=_request_headers(request))
+
+
 class LlmRuntimeProvider(ABC):
     kind = "unknown"
     # 会話で道具（tool calling）を渡してよいか。実機で「呼ぶ・結果を受けて続ける」を確かめた runtime だけ True にする。
@@ -160,28 +219,7 @@ class LlmRuntimeProvider(ABC):
         return True
 
     async def _prepare(self, request: RuntimeChatRequest) -> None:
-        if request.confidential and str(request.model or "").startswith("cloud:"):
-            raise RuntimeProviderError("発明の内容を含むため、外部のモデルへは送れません")
-        if request.confidential and not request.local_only:
-            # 機密の要求は cloud: だけでなく、外部 URL の直叩きも止める（loopback のゲートウェイ・ローカルのランタイムだけ通す）
-            try:
-                url = urlsplit(request.base_url)
-                if (url.scheme != "http" or not ipaddress.ip_address(url.hostname or "").is_loopback
-                        or not url.port or url.username or url.password or url.query or url.fragment):
-                    raise ValueError()
-            except ValueError as exc:
-                raise RuntimeProviderError("発明の内容を含むため、この PC のモデル以外の接続先へは送れません") from exc
-        if request.local_only:
-            # ゲートウェイは loopback だが、cloud: はそこから外部へ出る。ローカル専用の要求では通さない。
-            if str(request.model or "").startswith("cloud:"):
-                raise RuntimeProviderError("local-only transport cannot use an external model")
-            try:
-                url = urlsplit(request.base_url)
-                if (url.scheme != "http" or not ipaddress.ip_address(url.hostname or "").is_loopback
-                        or not url.port or url.username or url.password or url.query or url.fragment):
-                    raise ValueError()
-            except ValueError as exc:
-                raise RuntimeProviderError("local-only transport requires a loopback endpoint") from exc
+        check_destination(request)
         from app.models_mgmt.runtime_policy import ensure_gpu_profile
 
         try:
@@ -280,12 +318,7 @@ class OpenAICompatibleRuntimeProvider(LlmRuntimeProvider):
         return "context size has been exceeded" in message.lower()
 
     async def _post(self, request: RuntimeChatRequest, payload: dict[str, Any]) -> httpx.Response:
-        async with httpx.AsyncClient(timeout=request.timeout_seconds, trust_env=not request.local_only, follow_redirects=False) as client:
-            return await client.post(
-                normalize_openai_base(request.base_url) + "/chat/completions",
-                json=payload,
-                headers=_request_headers(request),
-            )
+        return await post_json(request, "/chat/completions", payload, normalize=True)
 
     async def _complete_impl(self, request: RuntimeChatRequest) -> str:
         from app.models_mgmt import live_stats
@@ -353,6 +386,7 @@ class OpenAICompatibleRuntimeProvider(LlmRuntimeProvider):
     async def _stream_lines(
         self, request: RuntimeChatRequest, payload: dict[str, Any], cancel_event: asyncio.Event,
     ) -> AsyncIterator[RuntimeChunk]:
+        check_destination(request)
         async with httpx.AsyncClient(timeout=None, trust_env=not request.local_only, follow_redirects=False) as client:
             async with client.stream(
                 "POST", normalize_openai_base(request.base_url) + "/chat/completions",
@@ -541,6 +575,7 @@ class OllamaRuntimeProvider(OpenAICompatibleRuntimeProvider):
         if not self._use_native(request):
             return await super()._complete_impl(request)
         response: httpx.Response | None = None
+        check_destination(request)
         for candidate in response_format_candidates(request.response_format):
             async with httpx.AsyncClient(timeout=request.timeout_seconds, trust_env=not request.local_only, follow_redirects=False) as client:
                 response = await client.post(
@@ -565,6 +600,7 @@ class OllamaRuntimeProvider(OpenAICompatibleRuntimeProvider):
             async for chunk in super()._stream_impl(request, cancel_event):
                 yield chunk
             return
+        check_destination(request)
         async with httpx.AsyncClient(timeout=None, trust_env=not request.local_only, follow_redirects=False) as client:
             async with client.stream(
                 "POST", self._native_base(request.base_url) + "/api/chat",
