@@ -237,7 +237,7 @@ function ArchiveCard() {
   );
 }
 
-const TABS = [["basic", "基本"], ["sources", "取得先"], ["llm", "LLM"], ["hub", "ニュースハブ"], ["image", "画像"], ["display", "表示"], ["store", "蓄積"]] as const;
+const TABS = [["basic", "基本"], ["sources", "取得先"], ["llm", "LLM"], ["hub", "Noesis"], ["image", "画像"], ["display", "表示"], ["store", "蓄積"]] as const;
 type NewsTab = typeof TABS[number][0];
 
 /** 設定 → ニュース。節ごとのタブで 1 つだけ出す（縦に長くしない）。タブは URL の ?tab= に残す。

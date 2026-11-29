@@ -26,7 +26,7 @@ function when(value: string): string {
   return value ? new Date(value).toLocaleString("ja-JP", { hour12: false }) : "まだありません";
 }
 
-/** 設定 → ニュース →「QNAP ニュースハブとつなぐ」。出どころ・つなぐ（指紋の見比べ）・鍵を渡す・受け取る範囲・機能の入切・仕事を借りる・診断。 */
+/** 設定 → ニュース →「Noesisとつなぐ」。出どころ・つなぐ（指紋の見比べ）・鍵を渡す・受け取る範囲・機能の入切・仕事を借りる・診断。 */
 export function NewsHubCard() {
   const settings = useNewsSettings();
   const channels = useNewsChannels();
@@ -56,7 +56,7 @@ export function NewsHubCard() {
   const commit = () => save.mutate({ ...settings.data!.settings, hub: draft }, { onSuccess: () => toast("保存しました", "success"), onError: fail });
   const effective = st.effective_source === "hub" ? "ハブから受け取っています" : "この PC が自分で集めています";
   return (
-    <Card id="news-hub" title="QNAP ニュースハブとつなぐ" hint="QNAP の NAS で動くニュースハブ（記事の正本）とつなぎ、記事・物・イベントの差分を受け取ります。ハブの NAS が動いていれば、この PC の電源が切れていてもハブは集め続けます。この画面の設定は、ハブ側の設定とは別です。">
+    <Card id="news-hub" title="Noesisとつなぐ" hint="QNAP の NAS で動くNoesis（記事の正本）とつなぎ、記事・物・イベントの差分を受け取ります。ハブの NAS が動いていれば、この PC の電源が切れていてもハブは集め続けます。この画面の設定は、ハブ側の設定とは別です。">
       <DirtyReporter id="hub" dirty={dirty} />
       <div className="space-y-2" data-testid="hub-source">
         <span className={label}>データの出どころ</span>

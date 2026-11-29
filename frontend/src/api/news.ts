@@ -118,7 +118,7 @@ export interface NewsRuntimeSettings {
   llm: { digest_model: string; gist_enabled: boolean; gist_model: string; digest_focus: string; prep_enabled: boolean; prep_model: string; prep_max_per_run: number };
   rag: { enabled: boolean; fulltext: boolean; on_prune: "keep" | "delete" };
   imagegen: { enabled: boolean; tier: ImagegenTierId; threads: number; max_per_run: number };
-  /** QNAP ニュースハブとつなぐ（backend/app/news/settings.py の hub）。ハブ側の設定とは別。 */
+  /** Noesisとつなぐ（backend/app/news/settings.py の hub）。ハブ側の設定とは別。 */
   hub?: NewsHubSettings;
 }
 export type NewsHubSource = "local" | "hub" | "auto";
@@ -398,7 +398,7 @@ export function useManageMutations() {
   };
 }
 
-// ---- QNAP ニュースハブとつなぐ ----
+// ---- Noesisとつなぐ ----
 const hubKey = [...key, "hub"];
 export const useNewsHub = () => useQuery({ queryKey: hubKey, queryFn: () => api<NewsHubStatus>("/news/hub"), staleTime: 5_000 });
 
