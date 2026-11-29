@@ -1,7 +1,9 @@
 /**
  * 目的: AI アシスタントの上の行（「auto」のボタンの右）にある「秘密の会話」の鍵のボタンを守る。
- * 新しい会話で押す→確認→OK で閉じた鍵・入力欄の 🔒・送ると confidential:true で作られる／既存の会話で押すと API が呼ばれ閉じた鍵／
- * キャンセルは何も変えない／閉じた鍵は説明だけで解除の操作が出ない／320px で上の行の要素が重ならずはみ出さない（ライト・ダーク）。
+ * 新しい会話で押す→ロックのシート→ロックして始めるで閉じた鍵・入力欄の 🔒・送ると confidential:true で作られる／
+ * 既存の会話で押すと同じシートが開き、この会話をロックで API が呼ばれ閉じた鍵／やめるは何も変えない／
+ * ロックの入口はシート 1 つ（2026-11-29 利用者「不用意に会話のロックを防ぐ」「道は関所に集める」。以前の確認ダイアログは無くした。
+ * シートの中身・金庫の会話は assistant-lock-sheet.spec.ts）／閉じた鍵は説明だけで解除の操作が出ない／320px で上の行の要素が重ならずはみ出さない（ライト・ダーク）。
  * 根拠: 2026-11-21 利用者「Web 検索などの通信ロックは重要なので、分かりやすいところに置きたい。右上の『auto』の右側に、鍵が開いているマークを」。
  * 撮影: E2E_SHOT_DIR（無ければ playwright の出力先）。
  */
@@ -53,21 +55,22 @@ for (const [label, width, height] of [["pc-1280", 1280, 800], ["mobile-320", 320
       await checkBar();
       await shot("1-open");
       await openLock.click();
-      const dialog = page.getByRole("alertdialog");
+      const dialog = page.getByRole("dialog", { name: "この会話に鍵をかける" });
       await expect(dialog).toContainText("解除できません");
+      await expect(page.getByRole("alertdialog")).toHaveCount(0);
       await shot("2-confirm");
-      await dialog.getByRole("button", { name: "キャンセル" }).click();
+      await dialog.locator("[data-lock-cancel]").click();
       await expect(openLock).toBeVisible();
       await expect(pill).toHaveCount(0);
       await openLock.click();
-      await page.getByRole("alertdialog").getByRole("button", { name: "秘密にする" }).click();
+      await dialog.locator('[data-lock-choice="lock"]').click();
       await expect(closedLock).toBeVisible();
       await expect(pill).toBeVisible();
       await checkBar();
       await shot("3-closed-new");
       // (d) 閉じた鍵は説明だけ。解除の操作は出ない
       await closedLock.click();
-      await expect(page.getByRole("alertdialog")).toHaveCount(0);
+      await expect(dialog).toHaveCount(0);
       await expect(shell.getByRole("button", { name: /解除する|秘密をやめる|秘密にしない/ })).toHaveCount(0);
       // 設定のシートの表示もそろう（チェックが入っている）
       await model.click();
@@ -94,7 +97,7 @@ for (const [label, width, height] of [["pc-1280", 1280, 800], ["mobile-320", 320
       await expect(openLock).toBeVisible();
       const called = page.waitForRequest((r) => r.method() === "POST" && r.url().endsWith(`/chat/conversations/${id}/confidential`));
       await openLock.click();
-      await page.getByRole("alertdialog").getByRole("button", { name: "秘密にする" }).click();
+      await dialog.locator('[data-lock-choice="lock"]').click();
       await called;
       await expect(closedLock).toBeVisible();
       await expect(pill).toBeVisible();

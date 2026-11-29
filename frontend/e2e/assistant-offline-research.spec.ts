@@ -2,6 +2,7 @@
  * 目的: AI アシスタントの「この会話は秘密」（会話ごと・一方通行）のボタン・確認・印を守る（PC 1280・モバイル 320）。
  * 押す前に確認が出る（解除できないと書く）→ 押すと入力欄に印が出る・横にはみ出さない・再読み込み後も残る・
  * 解除の操作がどこにも無い。新しい会話を「秘密で始める」切り替えもある。
+ * 確認は、ロックの入口を 1 つに集めたシート（LockSheet。2026-11-29 利用者「不用意に会話のロックを防ぐ」）。
  * 根拠: 2026-11-21 利用者「途中から秘密の話をしたくなって押すことはよくある。一度押した会話の文脈には秘密が入っているので、
  * 解除して外部へ調査に出られてはいけない」。撮影: E2E_SHOT_DIR（無ければ playwright の出力先）。
  */
@@ -45,13 +46,13 @@ for (const [label, width, height] of [["pc-1280", 1280, 800], ["mobile-320", 320
     await expect(pill).toHaveCount(0);
     await settings.click();
     await shell.getByRole("button", { name: "この会話を秘密にする", exact: true }).click();
-    const dialog = page.getByRole("alertdialog");
+    const dialog = page.getByRole("dialog", { name: "この会話に鍵をかける" });
     await expect(dialog).toContainText("解除できません");
     await shot("1-confirm");
-    await dialog.getByRole("button", { name: "キャンセル" }).click();
+    await dialog.locator("[data-lock-cancel]").click();
     await expect(pill).toHaveCount(0);
     await shell.getByRole("button", { name: "この会話を秘密にする", exact: true }).click();
-    await page.getByRole("alertdialog").getByRole("button", { name: "秘密にする" }).click();
+    await dialog.locator('[data-lock-choice="lock"]').click();
     await expect(pill).toBeVisible();
     await expect(shell.getByText("秘密の会話", { exact: false }).first()).toBeVisible();
     await expect(shell.getByRole("button", { name: "この会話を秘密にする", exact: true })).toHaveCount(0);   // 解除の操作も、押し直しも無い
@@ -69,7 +70,9 @@ for (const [label, width, height] of [["pc-1280", 1280, 800], ["mobile-320", 320
     await page.goto("/assistant");
     await expect(pill).toHaveCount(0);
     await settings.click();
-    await shell.getByLabel("秘密の会話として始める").check();
+    await shell.getByLabel("秘密の会話として始める").click();   // 入れる前に同じシートで確かめる
+    await expect(pill).toHaveCount(0);
+    await dialog.locator('[data-lock-choice="lock"]').click();
     await expect(pill).toBeVisible();
     await shot("3-start-secret");
   });

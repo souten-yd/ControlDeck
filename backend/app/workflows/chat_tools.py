@@ -81,9 +81,10 @@ async def run_knowledge(call: dict, *, consumer: str, bound: list[str], max_char
         return "ナレッジの検索に失敗しました。ナレッジなしで答えるか、その旨を伝えてください。", {
             "name": SEARCH_KNOWLEDGE, "query": query, "error": type(exc).__name__}
     if built.mode == "empty":
-        return "ナレッジに関係する文書は見つかりませんでした。", {"name": SEARCH_KNOWLEDGE, "query": query, "count": 0}
+        return "ナレッジに関係する文書は見つかりませんでした。", {"name": SEARCH_KNOWLEDGE, "query": query, "count": 0,
+                                                              "hidden_protected": built.hidden_protected}
     return built.text, {"name": SEARCH_KNOWLEDGE, "query": query, "count": len(built.sources), "mode": built.mode,
-                        "sources": built.sources}
+                        "sources": built.sources, "hidden_protected": built.hidden_protected}
 
 
 # Web 検索・ページを読む道具の本体は research_tools.py（サイト指定・日付の確認・件数の担保）

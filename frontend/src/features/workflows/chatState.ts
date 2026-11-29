@@ -78,7 +78,7 @@ export interface PersistMsg {
   error?: string;
   meta?: { changes?: CodeChange[]; reverted?: boolean; resumed?: boolean; mode?: string; mode_choice?: string; model_choice?: string; code_model?: string; model_note?: string; research_depth?: string; agent_choice?: string; agent?: "build" | "plan"; project_path?: string; timeline?: TimelineSeg[]; auto_handoff?: { task: string }; handoff?: { messages: number; chars: number }; archives?: { id: string; name: string }[];
     imports?: { name: string; path: string; files: number }[]; sources?: SourceItem[]; plan?: AssistantPlan; progress?: ResearchProgress[]; research?: DeepResearchResult; compaction?: CompactionNote; attachments?: string[];
-    tools?: OpenCodeTool[]; todos?: OpenCodeTodo[]; permissions?: OpenCodePermission[]; permission_mode?: PermissionMode; confidential?: boolean; checkpoint?: { sha: string; count: number; workspace: string };
+    tools?: OpenCodeTool[]; todos?: OpenCodeTodo[]; permissions?: OpenCodePermission[]; permission_mode?: PermissionMode; confidential?: boolean; auto_confidential?: string; protected_hidden?: number; checkpoint?: { sha: string; count: number; workspace: string };
     media?: ChatMedia;
     memory?: { count: number; ids: number[] }; memory_created?: { created: number; pending: number } };
 }
@@ -110,6 +110,10 @@ export interface Msg {
   answeredBy?: string;
   /** オフライン調査（外部へ調査しない）で答えた。外部の検索・取得はしていない */
   confidentialAnswer?: boolean;
+  /** この回で会話に自動で鍵がかかった（守る資料を読んだ）。サーバーの知らせの文 */
+  autoConfidential?: string;
+  /** 鍵のない会話なので外した守る資料の件数（中身は届かない） */
+  protectedHidden?: number;
   /** 答えに使った記憶（件数と ID。本文は持たない）と、この回で作った記憶 */
   memoryUsed?: { count: number; ids: number[] };
   memoryCreated?: { created: number; pending: number };
@@ -177,6 +181,8 @@ export function restoreMessage(convId: string, m: PersistMsg): Msg {
     permissions: m.meta?.permissions,
     answeredBy: m.meta?.mode,
     confidentialAnswer: m.meta?.confidential,
+    autoConfidential: m.meta?.auto_confidential || undefined,
+    protectedHidden: m.meta?.protected_hidden || undefined,
     memoryUsed: m.meta?.memory,
     memoryCreated: m.meta?.memory_created,
     agent: m.meta?.agent,

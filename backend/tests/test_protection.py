@@ -303,6 +303,13 @@ def test_unlocked_conversation_never_reads_protected_data_and_is_not_locked(clie
     assert _confidential(conv) is False
     seen = json.dumps([m for r in requests[1:] for m in r.messages], ensure_ascii=False)
     assert ("インバータの試験" in seen) is (collection == "gen")
+    # 外したことは件数だけで画面へ知らせる（「全範囲なら見つかるかもしれない」の合図。中身は渡さない）
+    from app.database import SessionLocal
+    from app.models import ChatMessage
+
+    with SessionLocal() as db:
+        meta = json.loads(db.get(ChatMessage, msg).meta_json or "{}")
+    assert bool(meta.get("protected_hidden")) is (collection != "gen")
 
 
 @pytest.mark.parametrize("collection", ["std", "idea-lit"])

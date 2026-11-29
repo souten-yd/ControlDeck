@@ -12,6 +12,7 @@ import { CodeDoneCard, OpenCodeChanges } from "./OpenCodeChanges";
 import { MessageMedia } from "./WorkspaceMedia";
 import { MessageActions, MessageEditor, type MessageAction } from "./MessageActions";
 import { MemoryUsed } from "./MemoryUsed";
+import { AutoLockNotice, HiddenProtectedNotice, OfflineAnswerNotice } from "./ConversationLock";
 import { OpenCodeActivity, CODE_STEPS_CARD, ToolRow } from "./OpenCodeActivity";
 import { MODES, type GenData, type GenStats, type Msg, type Quality } from "./chatState";
 
@@ -396,11 +397,8 @@ export function MessageBubble({
             <span aria-hidden>🛠️</span><span className="truncate">自動で OpenCode に任せました{msg.autoHandoff ? `：${msg.autoHandoff}` : ""}</span>
           </p>
         )}
-        {msg.confidentialAnswer && (
-          <p data-secret-notice role="status" className="text-[11px] text-zinc-500 dark:text-zinc-400">
-            🔒 外部への調査は止めています（秘密の会話）
-          </p>
-        )}
+        {msg.autoConfidential && <AutoLockNotice reason={msg.autoConfidential} />}
+        {msg.confidentialAnswer && <OfflineAnswerNotice />}
         {msg.agent === "plan" && (
           <p data-plan-answer className="inline-flex items-center gap-1 rounded-full border border-sky-300 bg-sky-50 px-2 py-0.5 text-[11px] font-semibold leading-5 text-sky-800 dark:border-sky-700 dark:bg-sky-950/50 dark:text-sky-200">
             <span aria-hidden>📋</span>プラン（ファイルは変えていません）
@@ -606,6 +604,7 @@ export function MessageBubble({
         <span aria-hidden>🛠️</span>このプランで作る（ビルドに切り替えて送る）
       </button>
     )}
+    {!msg.streaming && !!msg.protectedHidden && <HiddenProtectedNotice count={msg.protectedHidden} msg={msg} />}
     {!msg.streaming && (msg.memoryUsed || msg.memoryCreated) && <MemoryUsed conversationId={conversationId} count={msg.memoryUsed?.count ?? 0}
       ids={msg.memoryUsed?.ids ?? []} created={msg.memoryCreated} />}
     {!msg.streaming && assistantActions.length > 0 && (msg.content || msg.messageId) && <MessageActions align="start" disabled={actionsDisabled} actions={assistantActions} onSelect={onAction} />}

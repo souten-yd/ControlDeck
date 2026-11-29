@@ -29,6 +29,7 @@ import { type CodeChange } from "./OpenCodeChanges";
 import { type MessageAction } from "./MessageActions";
 import { reportClientTiming } from "../../lib/clientTiming";
 import { ConfirmDialog } from "../../components/ui";
+import { ConversationLockContext, LockSheet, LockedStrip, VAULT_TITLE, rememberVaultSource, vaultSource } from "./ConversationLock";
 import { RestoreDialog, restoreCode, type RestoreChoice } from "./RestoreDialog";
 import { WS_NEW, WS_PREFIX, WorkspaceBar, selectedWorkspace, workspaceModelPill, workspaceValue, type DevWorkspace, type WorkspaceProgressItem } from "./DevWorkspace";
 import { RunCommandContext, RunCommandSheet, type RunCommandRequest } from "./RunCommandSheet";
@@ -162,7 +163,9 @@ export default function AssistantChat() {
   // 「この会話は秘密」（会話ごと・一方通行）。押した会話は外部への調査と外部の AI を使わない。解除の操作は無い
   const [confidential, setConfidential] = useState(false);
   const [newSecret, setNewSecret] = useState(false);   // 新しい会話を、最初から秘密で始める
-  const [confirmSecret, setConfirmSecret] = useState(false);
+  // 鍵をかける入口はこのシート 1 つ（上の行の鍵・AI 設定・回答の下の印。金庫で続ける／この会話に鍵をかける／やめる）
+  const [lockSheet, setLockSheet] = useState(false);
+  const [lockBusy, setLockBusy] = useState(false);
   const { data: appMeta } = useMeta();
   const opencodeAvailable = !!appMeta?.enabled_features?.includes("opencode-v2") && can("terminal.use");
   // 覚えていた機能が今は使えない（OpenCode を無効にした・権限が無い）ときは、選択を消さずに自動で動かす
@@ -504,6 +507,13 @@ export default function AssistantChat() {
               ? list.map((p) => (p.id === item.id ? { ...p, ...item } : p)) : [...list, item] };
           });
           else if (d.type === "memory") patchMsg((m) => ({ ...m, memoryUsed: { count: Number(d.count) || 0, ids: Array.isArray(d.ids) ? d.ids.map(Number) : [] } }));
+          else if (d.type === "auto_confidential") {
+            // 守るデータを読んで、会話が自動でロックされた。知らせを回答に出し、鍵の印とモデルの一覧（ローカルだけ）もすぐそろえる
+            patchMsg((m) => ({ ...m, autoConfidential: String(d.notice ?? "") || "守るデータ（規格・自分のアイデア）を読みました。" }));
+            setConfidential(true);
+            qc.invalidateQueries({ queryKey: ["chat-conversations"] });
+          }
+          else if (d.type === "protected_hidden") patchMsg((m) => ({ ...m, protectedHidden: Number(d.count) || undefined }));
           else if (d.type === "progress" && d.phase === "offline") patchMsg((m) => ({ ...m, confidentialAnswer: true }));
           else if (d.type === "progress") patchMsg((m) => ({
             ...m, progress: [...(m.progress ?? []), { phase: d.phase, label: d.label, iteration: d.iteration, details: d.details }],
@@ -826,7 +836,6 @@ export default function AssistantChat() {
   };
 
   const makeSecret = async () => {
-    setConfirmSecret(false);
     // まだ作られていない新しい会話は、「秘密の会話として始める」と同じ状態にする（送るとき confidential:true で作る）
     if (!convId) { setNewSecret(true); show("秘密の会話として始めます"); return; }
     try {
@@ -941,11 +950,11 @@ export default function AssistantChat() {
   const [restoreBusy, setRestoreBusy] = useState(false);
   const pendingResend = useRef<string | null>(null);
   type ForkResult = { id: string; title: string; attachments: string[]; documents_copied: boolean; opencode_context_reset: boolean };
-  const forkAt = async (messageId: string, include: boolean): Promise<ForkResult | null> => {
+  const forkAt = async (messageId: string, include: boolean, vault = false): Promise<ForkResult | null> => {
     if (!convIdRef.current || busy) return null;
     try {
       const fork = await api<ForkResult>(`/chat/conversations/${convIdRef.current}/fork`, {
-        method: "POST", json: { message_id: messageId, include },
+        method: "POST", json: vault ? { message_id: messageId, include, confidential: true } : { message_id: messageId, include },
       });
       qc.invalidateQueries({ queryKey: ["chat-conversations"] });
       // 分岐・編集して送り直しても、いまの選択を引き継ぐ（履歴が空の分岐でも固定が外れない）
@@ -964,6 +973,30 @@ export default function AssistantChat() {
     } catch (e) {
       show(e instanceof Error ? e.message : "分岐できませんでした", "error");
       return null;
+    }
+  };
+  // 「守る資料を除外」の印は、最新の回答にだけ・件数がそれまでの回答より増えたときだけ出す（2026-11-29 利用者「しつこいので簡潔に」）
+  const hiddenNoticeOn = (() => {
+    const answers = messages.filter((m) => m.role === "assistant");
+    const last = answers[answers.length - 1];
+    if (!last?.protectedHidden) return null;
+    return last.protectedHidden > Math.max(0, ...answers.slice(0, -1).map((m) => m.protectedHidden ?? 0)) ? last : null;
+  })();
+  // 金庫: いまの会話には鍵をかけず、ここまでを写した別の会話にだけ鍵をかけて移る（守る資料も使うため）
+  const vaultFrom = [...messages].reverse().find((m) => m.messageId && !m.streaming)?.messageId ?? null;
+  const openVault = async () => {
+    const source = convIdRef.current;
+    if (!vaultFrom || lockBusy || !source) return;
+    setLockBusy(true);
+    try {
+      const fork = await forkAt(vaultFrom, true, true);
+      // 移った先は上の帯（金庫の会話・元の会話へ）で分かるので、トーストは出さない（入力欄の鍵に重なっていた）
+      if (fork) {
+        rememberVaultSource(fork.id, source);
+        setLockSheet(false);
+      }
+    } finally {
+      setLockBusy(false);
     }
   };
   const onMessageAction = async (msg: Msg, action: MessageAction) => {
@@ -1874,6 +1907,7 @@ export default function AssistantChat() {
     <StopContext.Provider value={runningJob ? () => void stopRunning() : null}>
     <RunCommandContext.Provider value={can("settings.manage") ? (request) => setRunRequest(request) : null}>
     <DiffAskContext.Provider value={busy || hasContent ? null : (text) => { setCodeAgent("build"); rememberPrefs({ agent: "build" }); void send(text, "build", "code"); }}>
+    <ConversationLockContext.Provider value={{ locked: confidential || (!convId && newSecret), open: () => setLockSheet(true), hiddenOn: hiddenNoticeOn }}>
     <section
       data-assistant-shell
       aria-label={assistantName}
@@ -1897,14 +1931,15 @@ export default function AssistantChat() {
       <HistorySheet open={historyOpen} onClose={() => setHistoryOpen(false)}>
         <ConversationHistory {...historyProps} header={<HistoryHeader action={<HistoryCloseButton onClose={() => setHistoryOpen(false)} />} />} />
       </HistorySheet>
-      {confirmSecret && (
-        <ConfirmDialog
-          title="この会話を秘密にする"
-          message="解除できません。この会話では外部への調査と外部の AI を使いません。いま動いている生成は止めます。"
-          confirmLabel="秘密にする"
-          danger={false}
-          onConfirm={() => void makeSecret()}
-          onClose={() => setConfirmSecret(false)}
+      {lockSheet && (
+        <LockSheet
+          isNew={!convId}
+          canVault={!!convId && messages.length > 0}
+          vaultBlocked={busy ? "回答が終わってから作れます（途中の回答は写せません）。" : !vaultFrom ? "まだ保存された発言がありません。" : ""}
+          busy={lockBusy}
+          onVault={() => void openVault()}
+          onLock={() => { setLockSheet(false); void makeSecret(); }}
+          onClose={() => setLockSheet(false)}
         />
       )}
       {runRequest && (
@@ -1985,7 +2020,7 @@ export default function AssistantChat() {
           <button
             type="button"
             data-secret-lock={confidential || (!convId && newSecret) ? "locked" : "open"}
-            onClick={() => (confidential ? show("この会話は秘密です。外部への調査と外部の AI を使いません。解除できません") : !convId && newSecret ? show("秘密の会話として始めます。送ると、外部への調査と外部の AI を使いません") : setConfirmSecret(true))}
+            onClick={() => (confidential ? show("この会話は秘密です。外部への調査と外部の AI を使いません。解除できません") : !convId && newSecret ? show("秘密の会話として始めます。送ると、外部への調査と外部の AI を使いません") : setLockSheet(true))}
             aria-label={confidential || (!convId && newSecret) ? "秘密の会話（通信のロック中。解除できません）" : "この会話を秘密にする（通信のロック）"}
             title={confidential || (!convId && newSecret) ? "秘密の会話（通信のロック中。解除できません）" : "この会話を秘密にする（通信のロック）"}
             className={`grid h-11 w-11 shrink-0 place-items-center rounded-xl text-xl transition-colors ${
@@ -2065,16 +2100,16 @@ export default function AssistantChat() {
                 </p>
               ) : convId ? (
                 <div className="flex min-w-0 flex-wrap items-center gap-2">
-                  <button type="button" onClick={() => setConfirmSecret(true)}
+                  <button type="button" onClick={() => setLockSheet(true)}
                     className="min-h-11 rounded-lg border border-zinc-300 px-3 text-sm font-medium hover:bg-zinc-100 dark:border-zinc-600 dark:hover:bg-zinc-800">
                     この会話を秘密にする
                   </button>
-                  <span className="min-w-0 flex-1 text-zinc-500 dark:text-zinc-400">押すと、外部への調査と外部の AI を使わなくなります。</span>
+                  <span className="min-w-0 flex-1 text-zinc-500 dark:text-zinc-400">鍵のかけ方（この会話／金庫）を選べます。かけると外部への調査と外部の AI を使いません。</span>
                 </div>
               ) : (
                 <label className="flex min-h-11 min-w-0 items-center gap-2">
                   {/* 一度入れたら外せない（鍵の確認で「解除できません」と伝えているため。2026-11-21） */}
-                  <input type="checkbox" checked={newSecret} disabled={newSecret} onChange={(e) => { if (e.target.checked) setNewSecret(true); }} className="h-5 w-5 shrink-0" />
+                  <input type="checkbox" checked={newSecret} disabled={newSecret} onChange={(e) => { if (e.target.checked) setLockSheet(true); }} className="h-5 w-5 shrink-0" />
                   <span className="min-w-0">
                     <span className="block text-sm font-medium text-zinc-800 dark:text-zinc-100">秘密の会話として始める</span>
                     <span className="block text-zinc-500 dark:text-zinc-400">{newSecret ? "ロックしました。外部への調査と外部の AI を使いません（解除できません）。" : "外部への調査と外部の AI を使いません（解除できません）。"}</span>
@@ -2137,6 +2172,10 @@ export default function AssistantChat() {
           </div>
         )}
 
+        {confidential && convId && (() => {
+          const back = vaultSource(convId, conversationTitle, conversations);
+          return <LockedStrip vault={conversationTitle.startsWith(VAULT_TITLE) || !!back} onBack={back && !busy ? () => void pickConversation(back) : undefined} />;
+        })()}
         {/* メッセージ */}
         <div
           ref={scrollRef}
@@ -2557,6 +2596,7 @@ export default function AssistantChat() {
         </div>
       </div>
     </section>
+    </ConversationLockContext.Provider>
     </DiffAskContext.Provider>
     </RunCommandContext.Provider>
     </StopContext.Provider>
