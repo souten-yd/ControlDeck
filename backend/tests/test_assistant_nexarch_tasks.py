@@ -160,3 +160,38 @@ def test_tools_are_listed_and_mutations_are_audited():
     assert {agent_mcp.NEXARCH_TASK_TOOL, agent_mcp.NEXARCH_FINISH_TOOL} <= set(agent_mcp.NEXARCH_MUTATING_TOOLS)
     assert agent_mcp.NEXARCH_STATUS_TOOL not in agent_mcp.NEXARCH_MUTATING_TOOLS
     assert {agent_mcp.NEXARCH_TASK_TOOL, agent_mcp.NEXARCH_FINISH_TOOL} <= agent_mcp._WORKER_WRITE_TOOLS  # noqa: SLF001
+
+
+def test_close_stops_running_worker_and_leader_runs(board, monkeypatch):
+    """目的: チームを閉じるとき、走っている担い手・リーダーの実行を止めてから閉じる（画面もアシスタントの道具も同じ処理）。
+    根拠: 2026-11-29 本番 t28316bd5 で、閉じても仕事 #10 の実行が止まらず動き続け、手で止めた（docs/ISSUES.md）。"""
+    import threading
+    import time
+
+    stopped = []
+    with team_runner._active_lock:  # noqa: SLF001
+        team_runner._active[(board, 3)] = {"stop": False, "proc": None}  # noqa: SLF001
+    real_stop_run = team_runner.stop_run
+
+    def stop_run(team_id, task_id):
+        stopped.append((team_id, task_id))
+        ok = real_stop_run(team_id, task_id)
+        threading.Timer(0.2, lambda: team_runner._active.pop((team_id, task_id), None)).start()  # noqa: SLF001
+        return ok
+
+    monkeypatch.setattr(team_runner, "stop_run", stop_run)
+    out = _run(agent_mcp.NEXARCH_FINISH_TOOL, {"team_id": board, "action": "close", "confirmed_by_user": True, "summary": "閉じる"})
+    assert out["ok"] and (board, 3) in stopped
+    assert not any(k[0] == board for k in team_runner._active)  # noqa: SLF001
+    assert get_team(board)["leader_run"]["status"] == "done"
+    time.sleep(0.3)
+
+    # 止まらない実行があれば、閉じずに 409
+    with team_runner._active_lock:  # noqa: SLF001
+        team_runner._active[(board, 3)] = {"stop": False, "proc": None}  # noqa: SLF001
+    monkeypatch.setattr(team_runner, "stop_run", lambda t, k: True)
+    monkeypatch.setattr(team_runner, "stop_team_and_wait", lambda t, timeout=10.0: False)
+    with pytest.raises(HTTPException) as exc:
+        _run(agent_mcp.NEXARCH_FINISH_TOOL, {"team_id": board, "action": "close", "confirmed_by_user": True})
+    assert exc.value.status_code == 409
+    team_runner._active.pop((board, 3), None)  # noqa: SLF001

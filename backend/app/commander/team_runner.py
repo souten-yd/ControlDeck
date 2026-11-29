@@ -1202,6 +1202,19 @@ def stop_team(team_id: str) -> None:
         stop_run(team_id, task_id)
 
 
+def stop_team_and_wait(team_id: str, timeout: float = 10.0) -> bool:
+    """チームの走っている実行（担い手・リーダー）を全部止め、終わるまで待つ。終わったら True（閉じる・取り込みの前に使う）。"""
+    stop_team(team_id)
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        with _active_lock:
+            if not any(k[0] == team_id for k in _active):
+                return True
+        time.sleep(0.1)
+    with _active_lock:
+        return not any(k[0] == team_id for k in _active)
+
+
 def is_active(team_id: str, task_id: int) -> bool:
     with _active_lock:
         return (team_id, task_id) in _active

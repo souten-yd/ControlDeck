@@ -10,6 +10,12 @@
 ---
 
 
+## [対応済み] チームを閉じても走っている担い手の実行が止まらなかった（急ぎ）（2026-11-29）
+- 経緯: 2026-11-29 本番のチーム t28316bd5 で、チームを閉じる（POST /teams/{id}/close）と、仕事 #10 のヘッドレスの実行（箱の podman）が止まらず動き続けた。手で /tasks/10/stop して止めた。
+- 原因: `team_leader.close` はリーダーが走っていると 409 で断るだけで、担い手の実行（`team_runner._active`）を止める処理が無かった。画面の「止める」（`/leader/stop`）だけが `stop_team` を呼んでいた。
+- 直し: `close` が、既存の `stop`（リーダー）と `team_runner.stop_team`（担い手）を使って走っている実行を止め、終わるまで待ってから閉じる（`team_runner.stop_team_and_wait`）。止まらなければ 409。画面とアシスタントの道具（`nexarch_team_finish` の close）は同じ `team_leader.close` を通る。試験 `test_close_stops_running_worker_and_leader_runs`。
+- 担当: Claude。
+
 ## [対応済み] Maya の取得が「SHA-256 が一致しません」で失敗する（正しいファイルでも）（2026-11-29）
 - 症状: GLM Maya-M の取得が、検証の段で `GLM-5.3-Flash-Maya-M-IQ2_S-00001-of-00003.gguf の SHA-256 が一致しません。消して取り直してください` で失敗した。
 - 原因: 上流の Maya のマニフェストは、このファイルの sha256 を 2 つの値のリストで持つ（どれかと一致すればよい。Maya 本体の `tools/maya_import.py` も同じ扱い）。`maya_s._verify_download` は文字列とだけ比べていたので、リストだと中身によらず必ず不一致だった。手元のファイルは 1 つ目の値と一致（Claude が sha256sum で確認）。

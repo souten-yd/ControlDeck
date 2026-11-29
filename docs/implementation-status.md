@@ -1,7 +1,8 @@
 # 実装状況
 
 ## 2026-11-29 AI アシスタントから Nexarch の仕事ごとの操作・取り込み・閉じる
-- 利用者「基本的には AI アシスタントから全ての状態にアクセスでき、管理できるように」。画面で止まった仕事をアシスタントが直接扱えなかった。`agent_mcp.py` に `nexarch_team_task`（redo・drop・fix_checks・candidates・reassign・stop。既存の `leader_mcp._redo`・`tool_drop_task`・`tool_fix_checks`・`team_roles.choose_handoff`・`team_runner.stop_run` を呼ぶ）と `nexarch_team_finish`（land・close。`confirmed_by_user` が無ければ内容だけ返し何も変えない）を追加。`nexarch_team_status` の tasks に止まった理由（blocked_reason・blocked_note・確認の失敗の出力の末尾）と担い手を出す。状態を変える道具は監査 `nexarch.assistant_tool`。試験 `test_assistant_nexarch_tasks.py`（7 件）。画面の操作との対応表は `docs/HANDOFF-nexarch-devx.md`。
+- チームを閉じるとき、走っている担い手・リーダーの実行を既存の stop・stop_team で止めてから閉じる（`team_runner.stop_team_and_wait`。画面もアシスタントの道具も同じ。`docs/ISSUES.md`）。
+- 利用者「基本的には AI アシスタントから全ての状態にアクセスでき、管理できるように」。画面で止まった仕事をアシスタントが直接扱えなかった。`agent_mcp.py` に `nexarch_team_task`（redo・drop・fix_checks・candidates・reassign・stop。既存の `leader_mcp._redo`・`tool_drop_task`・`tool_fix_checks`・`team_roles.choose_handoff`・`team_runner.stop_run` を呼ぶ）と `nexarch_team_finish`（land・close。`confirmed_by_user` が無ければ内容だけ返し何も変えない）を追加。`nexarch_team_status` の tasks に止まった理由（blocked_reason・blocked_note・確認の失敗の出力の末尾）と担い手を出す。状態を変える道具は監査 `nexarch.assistant_tool`。試験 `test_assistant_nexarch_tasks.py`（8 件）。画面の操作との対応表は `docs/HANDOFF-nexarch-devx.md`。
 
 ## 2026-11-29 Maya の取得の検証: SHA-256 のリストを受け付ける
 - 上流のマニフェストが 1 つのファイルに複数の sha256 を持つとき（GLM Maya-M の 1 つ目）、正しいファイルでも「一致しません」で失敗していた。どれかと一致すれば合格にした（`docs/ISSUES.md`）。
