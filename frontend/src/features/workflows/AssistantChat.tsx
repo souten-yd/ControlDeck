@@ -29,6 +29,7 @@ import { type CodeChange } from "./OpenCodeChanges";
 import { type MessageAction } from "./MessageActions";
 import { reportClientTiming } from "../../lib/clientTiming";
 import { ConfirmDialog } from "../../components/ui";
+import { ResearchScopeSheet } from "./ResearchScope";
 import { RestoreDialog, restoreCode, type RestoreChoice } from "./RestoreDialog";
 import { WS_NEW, WS_PREFIX, WorkspaceBar, selectedWorkspace, workspaceModelPill, workspaceValue, type DevWorkspace, type WorkspaceProgressItem } from "./DevWorkspace";
 import { RunCommandContext, RunCommandSheet, type RunCommandRequest } from "./RunCommandSheet";
@@ -163,6 +164,9 @@ export default function AssistantChat() {
   const [confidential, setConfidential] = useState(false);
   const [newSecret, setNewSecret] = useState(false);   // 新しい会話を、最初から秘密で始める
   const [confirmSecret, setConfirmSecret] = useState(false);
+  // 調べる範囲で「全範囲」を選んだときの確認（この会話をロック／金庫の会話／やめる）
+  const [scopeSheet, setScopeSheet] = useState(false);
+  const [scopeBusy, setScopeBusy] = useState(false);
   const { data: appMeta } = useMeta();
   const opencodeAvailable = !!appMeta?.enabled_features?.includes("opencode-v2") && can("terminal.use");
   // 覚えていた機能が今は使えない（OpenCode を無効にした・権限が無い）ときは、選択を消さずに自動で動かす
@@ -504,6 +508,12 @@ export default function AssistantChat() {
               ? list.map((p) => (p.id === item.id ? { ...p, ...item } : p)) : [...list, item] };
           });
           else if (d.type === "memory") patchMsg((m) => ({ ...m, memoryUsed: { count: Number(d.count) || 0, ids: Array.isArray(d.ids) ? d.ids.map(Number) : [] } }));
+          else if (d.type === "auto_confidential") {
+            // 守るデータを読んで、会話が自動でロックされた。知らせを回答に出し、鍵の印とモデルの一覧（ローカルだけ）もすぐそろえる
+            patchMsg((m) => ({ ...m, autoConfidential: String(d.notice ?? "") || "守るデータ（規格・自分のアイデア）を読みました。" }));
+            setConfidential(true);
+            qc.invalidateQueries({ queryKey: ["chat-conversations"] });
+          }
           else if (d.type === "progress" && d.phase === "offline") patchMsg((m) => ({ ...m, confidentialAnswer: true }));
           else if (d.type === "progress") patchMsg((m) => ({
             ...m, progress: [...(m.progress ?? []), { phase: d.phase, label: d.label, iteration: d.iteration, details: d.details }],
@@ -941,11 +951,11 @@ export default function AssistantChat() {
   const [restoreBusy, setRestoreBusy] = useState(false);
   const pendingResend = useRef<string | null>(null);
   type ForkResult = { id: string; title: string; attachments: string[]; documents_copied: boolean; opencode_context_reset: boolean };
-  const forkAt = async (messageId: string, include: boolean): Promise<ForkResult | null> => {
+  const forkAt = async (messageId: string, include: boolean, vault = false): Promise<ForkResult | null> => {
     if (!convIdRef.current || busy) return null;
     try {
       const fork = await api<ForkResult>(`/chat/conversations/${convIdRef.current}/fork`, {
-        method: "POST", json: { message_id: messageId, include },
+        method: "POST", json: vault ? { message_id: messageId, include, confidential: true } : { message_id: messageId, include },
       });
       qc.invalidateQueries({ queryKey: ["chat-conversations"] });
       // 分岐・編集して送り直しても、いまの選択を引き継ぐ（履歴が空の分岐でも固定が外れない）
@@ -964,6 +974,21 @@ export default function AssistantChat() {
     } catch (e) {
       show(e instanceof Error ? e.message : "分岐できませんでした", "error");
       return null;
+    }
+  };
+  // 金庫の会話: いまの会話はロックせず、ここまでを写した分岐先だけをロックして移る（全範囲で調べるため）
+  const vaultFrom = [...messages].reverse().find((m) => m.messageId && !m.streaming)?.messageId ?? null;
+  const openVault = async () => {
+    if (!vaultFrom || scopeBusy) return;
+    setScopeBusy(true);
+    try {
+      const fork = await forkAt(vaultFrom, true, true);
+      if (fork) {
+        setScopeSheet(false);
+        show("金庫の会話へ移りました。元の会話はロックしていません（履歴から戻れます）");
+      }
+    } finally {
+      setScopeBusy(false);
     }
   };
   const onMessageAction = async (msg: Msg, action: MessageAction) => {
@@ -1900,11 +1925,22 @@ export default function AssistantChat() {
       {confirmSecret && (
         <ConfirmDialog
           title="この会話を秘密にする"
-          message="解除できません。この会話では外部への調査と外部の AI を使いません。いま動いている生成は止めます。"
+          message="解除できません。この会話では外部への調査と外部の AI を使いません（守るデータも調べる「全範囲」になります）。いま動いている生成は止めます。"
           confirmLabel="秘密にする"
           danger={false}
           onConfirm={() => void makeSecret()}
           onClose={() => setConfirmSecret(false)}
+        />
+      )}
+      {scopeSheet && (
+        <ResearchScopeSheet
+          isNew={!convId}
+          canVault={!!convId && messages.length > 0}
+          vaultBlocked={busy ? "回答が終わってから作れます（途中の回答は写せません）。" : !vaultFrom ? "まだ保存された発言がありません。" : ""}
+          busy={scopeBusy}
+          onVault={() => void openVault()}
+          onLock={() => { setScopeSheet(false); void makeSecret(); }}
+          onClose={() => setScopeSheet(false)}
         />
       )}
       {runRequest && (
@@ -2447,6 +2483,7 @@ export default function AssistantChat() {
                 toggles={plusToggles}
                 devTarget={devTarget}
                 usb={projectUsb.control}
+                scope={{ locked: confidential || (!convId && newSecret), onFull: () => setScopeSheet(true) }}
               />
               {projectUsb.sheet}
               <div className="flex min-w-0 flex-1 items-center gap-1 overflow-hidden">
@@ -2464,8 +2501,8 @@ export default function AssistantChat() {
                   // ほかのアイコン（マイク・スピーカー）と同じフラットなボタン。ロック中だと分かるよう線の色だけ琥珀色
                   // （2026-11-21 利用者「周りがオレンジの鍵を、他のアイコンと同じフラットに」）
                   <button type="button" data-composer-pill="secret" onClick={() => setShowSettings(true)}
-                    title="秘密の会話: 外部への調査と外部の AI を使いません（タップで設定を開く）"
-                    aria-label="秘密の会話: 外部への調査と外部の AI を使いません（タップで設定を開く）"
+                    title="秘密の会話（全範囲）: 守るデータも調べます。外部への調査と外部の AI を使いません（タップで設定を開く）"
+                    aria-label="秘密の会話（全範囲）: 守るデータも調べます。外部への調査と外部の AI を使いません（タップで設定を開く）"
                     className="grid h-11 w-11 shrink-0 place-items-center rounded-full text-lg text-amber-600 transition hover:bg-zinc-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-500/40 dark:text-amber-400 dark:hover:bg-zinc-800">
                     <IconLock />
                     <span data-pill-label className="sr-only">秘密の会話</span>

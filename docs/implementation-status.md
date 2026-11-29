@@ -22,6 +22,11 @@
 - 利用者「色々ルートがあるとどうにも防げないので、ルートの最適化と統廃合、整理整頓が大事」。`models_mgmt/runtime_provider.py` に `post_json`（chat・embeddings・rerank・Ollama native の共通の出口）と `check_destination`（機密・ローカル専用は cloud: と loopback 以外を断ち、外へ出うる宛先は秘密の会話のスコープで `ensure_external_allowed` が止める）を足し、プロバイダの `_prepare`・`_post`・ストリームもここを通す。
 - Workflow の LLM・AI 補助・エージェント（`nodes.py`）と RAG の埋め込み・rerank・HyDE（`rag.py`）・グラフ構築（`rag_graph.py`）は httpx を直に呼ばず `post_json` を通り、`caller=workflows`（RAG の HyDE は従来どおり assistant）を名乗る。守るデータの関門（`ctx_protected`・`require_local_endpoint`・`_require_local_llm`）は残し、守るデータのあとは機密・ローカル専用の印も付ける。応答の解釈・エラー文・再送の規則はノードごとに従来のまま。
 - `models_mgmt/cloud.py` の外部プロバイダへの通信（モデル一覧・ZDR 一覧・残高）は送る直前に `ensure_external_allowed`。地図に `llm-cloud-egress`・`llm-provider-egress` を足し、`route_verify.KNOWN_GAPS` を 10 件減らした（`check_destination` は GUARD_CALLS に追加）。試験は `test_llm_chokepoint.py`。
+## 2026-11-29 調べる範囲の切り替え（公開範囲／全範囲）と金庫の会話の画面
+- 利用者「検索時には調査対象を制限範囲（流出を許容）か、全範囲（流出を防止）の選択ができ、不用意に会話のロックを防ぐ仕組みを作って」。backend（v0.222）はそのまま、AI アシスタントの画面だけ。
+- ＋のメニューに「調べる範囲」の 2 択（機能のセグメントと同じ形。既定は公開範囲、ロックした会話は全範囲のままで公開範囲は押せない）。全範囲を押してもその場ではロックせず、確認のシート（`features/workflows/ResearchScope.tsx`・既存の BottomSheet）を開く: 「金庫の会話で調べる」（おすすめ。fork に `confidential: true`、元の会話はロックせず分岐先へ移る）／「この会話をロックして全範囲で調べる」（既存の confidential API）／やめる。違いは 2 つの小さな図（会話が 2 つになる／同じ会話が変わる）。新しい会話は分岐の元が無いのでロックして始める 1 択、回答の途中は金庫を作れない理由を出す。
+- 自動のロック（応答の meta の `auto_confidential`、実行中は WS の `auto_confidential`）は、その回答の上に琥珀色の知らせ（なぜ・この後は外部を使わない・外部の AI を使う続きは新しい会話で）を出し、鍵の印とモデルの一覧もすぐそろえる。
+- いまの状態の印は足していない（ロック中は上の行の鍵と入力欄の鍵が既にある。公開範囲は印なし＝既定）。上の行の鍵の確認には「全範囲になります」の一言だけ足した。動き・依存の追加なし。E2E `assistant-research-scope.spec.ts`（320/1280・ライト/ダーク）。
 
 ## 2026-11-29 ルートマップの画面と、ルートの重複の洗い出し
 - 利用者「ルートマップって可視化できないか？」「同じ機能なのに別のルートが発生しないように。無駄なルートは統廃合」。`GET /api/v1/route-map`（管理者・`route_map_api.py`。`route_map.py` のデータをそのまま返し、守りの無いルートと同じ元・先・道の組を添える）。画面 `/route-map`（Diagnostics から開く）: 全体の図（道で色・守りの無いルートは点線と赤い印）・分野/道/守り/検索の絞り込み・ノードやルートの詳細。320px は分野ごとの小さな図と「元 → 先」の一覧。普段は要約、詳細はエキスパート。新しい依存なし（SVG は自前）。

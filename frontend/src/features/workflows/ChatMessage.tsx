@@ -12,6 +12,7 @@ import { CodeDoneCard, OpenCodeChanges } from "./OpenCodeChanges";
 import { MessageMedia } from "./WorkspaceMedia";
 import { MessageActions, MessageEditor, type MessageAction } from "./MessageActions";
 import { MemoryUsed } from "./MemoryUsed";
+import { AutoLockNotice } from "./ResearchScope";
 import { OpenCodeActivity, CODE_STEPS_CARD, ToolRow } from "./OpenCodeActivity";
 import { MODES, type GenData, type GenStats, type Msg, type Quality } from "./chatState";
 
@@ -396,6 +397,7 @@ export function MessageBubble({
             <span aria-hidden>🛠️</span><span className="truncate">自動で OpenCode に任せました{msg.autoHandoff ? `：${msg.autoHandoff}` : ""}</span>
           </p>
         )}
+        {msg.autoConfidential && <AutoLockNotice reason={msg.autoConfidential} />}
         {msg.confidentialAnswer && (
           <p data-secret-notice role="status" className="text-[11px] text-zinc-500 dark:text-zinc-400">
             🔒 外部への調査は止めています（秘密の会話）
