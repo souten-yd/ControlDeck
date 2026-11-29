@@ -7,6 +7,8 @@
 ## 2026-11-29 ルートマップの妥当性検証（`./deck.sh route-verify`）
 - 依頼: 利用者「ルートマップに妥当性検証を」。`backend/app/route_verify.py` が、地図をコードの実際と静的に突き合わせる: owner の実在、callers・tools・kinds の実在と逆向き、guards の各印の実装の裏付け（印ごとの目印を owner・その import・呼び出し側から探す）、守りなしの一覧、通信の呼び出しを持つファイルのうち地図の外の出口。
 - egress の owner でも、ファイル内の通信の呼び出しごと（それを含む関数）に出口の検査を通るかを見る（内部宛・検査済みは `ALLOWED_CALLS` に理由つき）。egress のルートで ssrf_guard も approval も無いものも不合格にする。既知の不合格は `KNOWN_GAPS`（理由・担当の課題・危険度つき）に明示し、直ったのに残っていれば不合格にする。内部だけへ出るファイルは `ALLOWED_EGRESS` に理由つき。`dev-check` に組み込み、`docs/ROUTE-MAP.md` の先頭に要約を出す。
+## 2026-11-29 守るデータ（自分のアイデア・案件・規格）をローカル LLM だけに限る
+- 利用者の決定「新しいアイデアは絶対に外に出してはいけない…規格データも外に出してはいけない」。判定を `knowledge/protection.py` の 1 か所に集め、クラウドへは bound の例外でも渡さず（`documents.allowed_for`・`store.search_all`）、守るコレクションを使う LLM の呼び出し（HyDE・グラフ構築・ワークフローの LLM ノード／エージェント・Deep Research の RAG 源）はローカルでなければ実行前に断る。会話が守るデータを読んだら既存の秘密の印を自動で付ける。機密の要求は外部 URL も拒否。書き出しは守るデータを含むコレクションを断る。突合は案件の各欄・名称・アイデアまで。試験 `test_protection.py`（13 件）。残る課題と詳細は `docs/ISSUES.md`、決まりは `AGENTS.md`。
 
 ## 2026-11-29 AI アシスタントから Nexarch の仕事ごとの操作・取り込み・閉じる
 - チームを閉じるとき、走っている担い手・リーダーの実行を既存の stop・stop_team で止めてから閉じる（`team_runner.stop_team_and_wait`。画面もアシスタントの道具も同じ。`docs/ISSUES.md`）。
