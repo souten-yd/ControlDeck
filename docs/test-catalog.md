@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 292 ファイル、3076 テスト（目的の未記入 93 ファイル）
+- backend: 292 ファイル、3077 テスト（目的の未記入 93 ファイル）
 - E2E: 157 spec、374 テスト
 
 ## backend（backend/tests）
@@ -1063,6 +1063,7 @@
 - `test_assistant_tools_create_team_in_conversation_workdir` — 目的: 会話からチームへの口（CT1・2026-11-29）。アシスタントは依頼書の下書きを作り（走らせない）、利用者が確かめて
 - `test_planned_update_restarts_do_not_count_toward_the_auto_resume_cap` — 目的: 本体の更新（計画どおり）の再起動は、自動の再開の上限（当時 30 分に 2 回・今は 1 時間に 6 回）に数えない。
 - `test_nexarch_toggle_note_names_only_real_tools` — 目的: ＋の Nexarch のトグル（code_team）で OpenCode に付ける指示が、実在するアシスタントの道具だけを名指すこと。
+- `test_conversation_of_finds_the_chat_server_turn` — 目的: AI アシスタントの会話の OpenCode（常駐サーバー・鍵の主体 opencode:chat-<サーバーの番号>）から、
 
 ### backend/tests/test_commander_team_watch.py
 

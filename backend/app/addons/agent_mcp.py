@@ -144,7 +144,18 @@ def _conversation_of(claims: dict[str, Any]) -> str:
 
     try:
         with SessionLocal() as db:
-            row = db.query(ChatMessage.conversation_id).filter(ChatMessage.job_id == job_id).first()
+            key = job_id.removeprefix("chat-") if job_id.startswith("chat-") else ""
+            if key and re.fullmatch(r"[0-9a-f]{12}", key):
+                # AI アシスタントの会話の OpenCode は、プロジェクトと利用者ごとに常駐するサーバー（chat_server）で動き、
+                # 鍵の主体は chat-<サーバーの番号>。発言の記録の server_key から、いま生成中の回の会話を引く（無ければ最新）。
+                # 2026-11-29 の本番の評価: 発言の job_id で引いていたため、会話から作ったチームの origin が空だった。
+                pattern = f'%"server_key": "{key}"%'
+                q = db.query(ChatMessage.conversation_id).filter(
+                    ChatMessage.role == "assistant", ChatMessage.meta_json.like(pattern))
+                row = q.filter(ChatMessage.status == "generating").order_by(ChatMessage.created_at.desc()).first() \
+                    or q.order_by(ChatMessage.created_at.desc()).first()
+            else:
+                row = db.query(ChatMessage.conversation_id).filter(ChatMessage.job_id == job_id).first()
     except Exception:  # noqa: BLE001 - 引けなくてもチームは作る（会話のカードに出ないだけ）
         logger.exception("道具の実行から会話を引けませんでした")
         return ""

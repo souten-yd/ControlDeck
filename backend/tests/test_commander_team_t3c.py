@@ -1069,3 +1069,33 @@ def test_nexarch_toggle_note_names_only_real_tools():
     assert named and named <= real
     assert "書き換えたり" in chat_persist.NEXARCH_TEAM_NOTE                 # 自分では書かない
     assert chat_persist.SendBody.model_fields["code_team"].default is False      # 既定は切（OpenCode がこの会話で作る）
+
+
+def test_conversation_of_finds_the_chat_server_turn(client):
+    """目的: AI アシスタントの会話の OpenCode（常駐サーバー・鍵の主体 opencode:chat-<サーバーの番号>）から、
+    いま生成中の回の会話を引けること。生成中が無ければ、そのサーバーの最新の会話。
+    根拠: 2026-11-29 の本番の評価で、会話から作ったチームの origin が空だった（発言の job_id で引いていた）。"""
+    import json as _json
+
+    from app.addons import agent_mcp
+    from app.database import SessionLocal
+    from app.models import ChatMessage, Conversation
+
+    key = "93c9e5adab8f"
+    with SessionLocal() as db:
+        for cid in ("conv-old", "conv-now", "conv-other"):
+            db.add(Conversation(id=cid, title=cid))
+        db.flush()
+        db.add(ChatMessage(id="m-old", conversation_id="conv-old", role="assistant", status="completed",
+                           meta_json=_json.dumps({"mode": "code", "server_key": key}, ensure_ascii=False)))
+        db.add(ChatMessage(id="m-now", conversation_id="conv-now", role="assistant", status="generating",
+                           meta_json=_json.dumps({"mode": "code", "server_key": key}, ensure_ascii=False)))
+        db.add(ChatMessage(id="m-oth", conversation_id="conv-other", role="assistant", status="generating",
+                           meta_json=_json.dumps({"mode": "code", "server_key": "aaaaaaaaaaaa"}, ensure_ascii=False)))
+        db.commit()
+    assert agent_mcp._conversation_of({"sub": f"opencode:chat-{key}"}) == "conv-now"   # noqa: SLF001
+    with SessionLocal() as db:
+        db.query(ChatMessage).filter(ChatMessage.id == "m-now").update({"status": "completed"})
+        db.commit()
+    assert agent_mcp._conversation_of({"sub": f"opencode:chat-{key}"}) in ("conv-old", "conv-now")   # noqa: SLF001
+    assert agent_mcp._conversation_of({"sub": "opencode:chat-zzz"}) == ""                 # noqa: SLF001
