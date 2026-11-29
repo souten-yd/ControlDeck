@@ -209,7 +209,7 @@ async def terminal_ws(
             return
 
     try:
-        stream, created, output_queue = streams.acquire(
+        stream, created, output_queue = await streams.acquire_async(
             session_id, client_instance_id, connection_generation, rows, cols,
         )
     except KeyError:

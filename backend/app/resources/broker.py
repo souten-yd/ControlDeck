@@ -363,7 +363,8 @@ class ResourceBroker:
 
     async def snapshot(self) -> dict:
         async with self._lock:
-            provider_values = self.providers.reservations()
+            # provider の reservations は LLM の一覧（ディスク・subprocess）を読む。loop の外で
+            provider_values = await asyncio.to_thread(self.providers.reservations)
             fixed = self._reservation_totals(provider_values)
             return {
                 "revision": self._revision,

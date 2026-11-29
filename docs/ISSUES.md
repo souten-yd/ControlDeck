@@ -9,6 +9,16 @@
 
 ---
 
+## [対応済み・一部残り] async の入口から同期の I/O・subprocess を直接呼び、event loop が最長 3.7 秒塞がれていた（根本・急ぎ）（2026-11-29）
+- **経緯**: 2026-11-29 の本番の診断（stall の記録）。止まった場所は `config.data_dir`（mkdir）← `maya_s.installed`（3 回・最長 3.7 秒）、`maya_s._registry`・`local_llm.list_instances`（`resource_provider.reservations` 経由を含む）、`features/registry._python_lib_version`（subprocess）← `package_updates.release_status`、`terminals/manager.open_connection`（subprocess）← `terminal_ws`、`container_runtime.image_exists`（podman）← `sly_radiance.installed`、`hf._download_file`・`maya_s._fetch_files`（stat・unlink・書き込み）など。画面の遅さ（`/commander/teams` p50 1.1 秒・スマホの AI アシスタントを開くと p95 5.5 秒）は、`list_teams` 自体は約 15 ms（実データの写し 1.4 MB で計測）で、**loop が塞がれて要求が待たされる**のが主因。
+- **根本**: 絶対のルール 9 のとおり「async の関数の中で同期の I/O・subprocess を呼ばない」。葉の関数の個別の高速化ではなく、呼び出しの元を thread へ出した。
+- **対処（対応済み）**:
+  - 呼び出しの元を `asyncio.to_thread` へ: `local_llm`（health・health_map・ensure_ready・ensure_ready_by_base_url・await_capacity の find / list_instances / instance_for_port / runtime_of）、`providers`（maya_s・radiance の installed・llm_instances・list_instances）、`provider_adapters`（find・list_instances・get_instance）、`strata_gateway.health`、`runtime_route.runtime_snapshot`、`ai_residency.create_hold`、`resources/broker.snapshot`（provider.reservations）、`addons/execution` の discover と `addons/router` の execution-contributions、各ランタイムの `available_update`、`features/router.release_status`・`package_updates.release_status`（registry.status）、`terminals/stream.acquire_async`（tmux の open_connection だけ thread。stream の登録は loop 上）、`hf._download_file`・`hf.download` の前処理と書き込み・`maya_s._fetch_files` の mkdir・unlink。
+  - 頻繁には変わらない subprocess の結果は短い時間だけ覚え、変更の操作で捨てる: `container_runtime.image_exists`（15 秒・pull / remove_image で捨てる）、`features/registry._python_lib_version`（30 秒・install / install_model_tier / update / uninstall で捨てる）。
+  - 画面: 会話のチーム一覧の取得間隔を 8 秒から 15 秒へ（他の画面と同じ queryKey を共有する取得の間隔にそろえた）。
+  - 試験: `test_event_loop_offload.py`（遅い処理を偽物にしても loop が塞がれない・覚え書きが変更で捨てられる）。
+- **残る課題**: `config.data_dir`・`maya_s.root`・`addons/registry._root`・`applications/systemd._systemctl_scope` などの葉は同期のまま（呼び出しの元が同期の関数のため、その元の async 呼び出し側で thread へ出す方針）。`maya_s.installed` を loop 上で呼ぶ経路が他にも残っていないかは、診断の stall の記録で見て順に直す。`/commander/teams` は 1.4 MB 前後の全量を返す形を変えていない（画面が timeline・runs を読むため。絞るなら画面の側の読み方と一緒に別件で）。本番の再計測（直後の stall の件数）は未。
+- **担当**: Claude（fix/loop-blocking）。
 ## [対応済み] 更新の再起動のあと、終了処理が詰まって watchdog に ABRT される（根本・急ぎ）（2026-11-29）
 - 経緯: 本番の診断レポート。本体の再起動 72 時間 62 回のうち「終了処理の詰まり（watchdog）」18 回（`Main process exited, code=dumped, status=6/ABRT` / `Failed with result 'watchdog'`）。更新の SIGTERM のあと、`control_deck.watchdog: event loop が 12.x 秒応答していない` が出て落ちる。ほかに 14:32 の SIGKILL（stop の timeout）と、`team_watch: ... cannot schedule new futures after interpreter shutdown`。
 - 原因（04:01 の記録）: `Cancel 3 running task(s), timeout graceful shutdown exceeded`→`Application shutdown complete` のあと、全 thread の stack で、主 thread は `threading._shutdown`（止まらない thread の join）で待っていた。待たせていたのは anyio の worker thread で走る同期 API `leader_mcp.call` → `tool_wait`（リーダーの MCP `wait`。最大 600 秒 `time.sleep` で待つ）。lifespan は終わっているのでプロセスが落ちず、event loop も ping（watchdog_loop は取り消し済み）も無いまま、`WatchdogSec=30` で ABRT された。「event loop を塞ぐ」のではなく「loop が閉じたあとの join」。通知の RuntimeError も同じ終了中に to_thread を投げていた。

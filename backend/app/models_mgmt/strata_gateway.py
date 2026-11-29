@@ -658,8 +658,8 @@ def cancel_start(alias: str) -> tuple[bool, str]:
 
 
 async def health(alias: str) -> dict:
-    cfg = _read().get(alias)
-    if not cfg or not strata.installed():
+    cfg = (await asyncio.to_thread(_read)).get(alias)
+    if not cfg or not await asyncio.to_thread(strata.installed):
         return {"ok": False, "status_code": None}
     try:
         if not (await asyncio.to_thread(get_instance, alias))["loaded"]:

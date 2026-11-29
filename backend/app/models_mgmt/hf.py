@@ -358,15 +358,21 @@ async def _download_file(job, client: httpx.AsyncClient, url: str, destination: 
     埋めないため（レビュー #25 の要修正 / 2026-11-28）。
     """
     temp = destination.with_suffix(destination.suffix + ".part")
-    if temp.is_symlink() or (temp.exists() and not temp.is_file()):
-        raise HfError(f"途中ファイルが書き替えられています: {temp.name}")
-    if destination.exists() and (destination.is_symlink() or not destination.is_file()):
-        raise HfError(f"保存先がファイルではありません: {destination.name}")
-    existing = temp.stat().st_size if temp.exists() else 0
-    if expected_size and existing > expected_size:
-        # 報告値より大きい残り物は使わない（埋まった残骸を更に延長しない）。
-        temp.unlink(missing_ok=True)
-        existing = 0
+
+    def _prepare() -> int:
+        # ディスクを触る前処理は event loop の外で行う（絶対のルール 9）
+        if temp.is_symlink() or (temp.exists() and not temp.is_file()):
+            raise HfError(f"途中ファイルが書き替えられています: {temp.name}")
+        if destination.exists() and (destination.is_symlink() or not destination.is_file()):
+            raise HfError(f"保存先がファイルではありません: {destination.name}")
+        found = temp.stat().st_size if temp.exists() else 0
+        if expected_size and found > expected_size:
+            # 報告値より大きい残り物は使わない（埋まった残骸を更に延長しない）。
+            temp.unlink(missing_ok=True)
+            found = 0
+        return found
+
+    existing = await asyncio.to_thread(_prepare)
     headers = _headers()                  # 最初の HF のホストにだけ付く（_open_stream が別ホストで落とす）
     if existing:
         headers["Range"] = f"bytes={existing}-"
@@ -374,10 +380,13 @@ async def _download_file(job, client: httpx.AsyncClient, url: str, destination: 
     context, response = await _open_stream(client, url, headers)
     try:
         if response.status_code == 416:  # 既に全部取得済み
-            if expected_size and temp.stat().st_size != expected_size:
-                raise HfError(f"途中のファイルの大きさが報告と合いません: {label}")
-            temp.replace(destination)
-            return destination.stat().st_size
+            def _finish_complete() -> int:
+                if expected_size and temp.stat().st_size != expected_size:
+                    raise HfError(f"途中のファイルの大きさが報告と合いません: {label}")
+                temp.replace(destination)
+                return destination.stat().st_size
+
+            return await asyncio.to_thread(_finish_complete)
         if response.status_code >= 400:
             raise HfError(f"ダウンロード失敗 ({response.status_code}): {label}")
         if existing and response.status_code != 206:
@@ -385,7 +394,7 @@ async def _download_file(job, client: httpx.AsyncClient, url: str, destination: 
             existing, mode = 0, "wb"
         received = existing
         remaining = max(0, expected_size - existing)
-        with temp.open(mode) as target:
+        with await asyncio.to_thread(temp.open, mode) as target:
             async for chunk in response.aiter_bytes(1024 * 1024):
                 if not chunk:
                     continue
@@ -398,7 +407,7 @@ async def _download_file(job, client: httpx.AsyncClient, url: str, destination: 
                     else:
                         remaining -= len(chunk)
                 if chunk:
-                    target.write(chunk)
+                    await asyncio.to_thread(target.write, chunk)
                     received += len(chunk)
                     job.set_progress(f"ダウンロード中: {label}", done_bytes + received, total_bytes or None)
                 if over:
@@ -406,10 +415,14 @@ async def _download_file(job, client: httpx.AsyncClient, url: str, destination: 
                     raise HfError(f"報告された大きさを超える応答です: {label}（{expected_size} バイト）")
     finally:
         await context.__aexit__(None, None, None)
-    if expected_size and temp.stat().st_size != expected_size:
-        # 接続が途中で切れても例外にならないことがある。足りないまま完成にしない（.part は残し、再開で続きを取る）
-        raise HfError(f"受け取った大きさが報告と合いません: {label}（{temp.stat().st_size} / {expected_size} バイト）")
-    temp.replace(destination)
+
+    def _finish() -> None:
+        if expected_size and temp.stat().st_size != expected_size:
+            # 接続が途中で切れても例外にならないことがある。足りないまま完成にしない（.part は残し、再開で続きを取る）
+            raise HfError(f"受け取った大きさが報告と合いません: {label}（{temp.stat().st_size} / {expected_size} バイト）")
+        temp.replace(destination)
+
+    await asyncio.to_thread(_finish)
     return received
 
 
@@ -704,8 +717,8 @@ async def download(job, repo: str, files: list[str], *, library_id: str = "",
     root = (libraries.library_path(library_id, create=True) if library_id
             else libraries.default_models_dir())
     destination_dir = root / repo.replace("/", "--")
-    destination_dir.mkdir(parents=True, exist_ok=True)
-    if destination_dir.is_symlink() or not destination_dir.is_dir():
+    await asyncio.to_thread(destination_dir.mkdir, parents=True, exist_ok=True)
+    if await asyncio.to_thread(lambda: destination_dir.is_symlink() or not destination_dir.is_dir()):
         raise HfError("保存先のフォルダを準備できません")
     if expected_bytes:
         _ensure_free_space(destination_dir, expected_bytes)

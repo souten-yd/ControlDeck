@@ -372,7 +372,7 @@ def agent_tool_name(addon_id: str, contribution_id: str) -> str:
 async def agent_tool_definitions(permissions: set[str]) -> list[dict[str, Any]]:
     result: list[dict[str, Any]] = []
     revision = registry.revision()
-    for contribution in discover("agent_tools", permissions):
+    for contribution in await asyncio.to_thread(discover, "agent_tools", permissions):
         try:
             parameters = await agent_schema(
                 contribution["addon_id"], contribution["id"], permissions=permissions,
@@ -440,7 +440,7 @@ def _contract_notice(name: str) -> str:
 async def agent_mcp_tools(
     permissions: set[str], *, contract_threshold: int = 0,
 ) -> list[dict[str, Any]]:
-    contributions = discover("agent_tools", permissions)
+    contributions = await asyncio.to_thread(discover, "agent_tools", permissions)
     counts: dict[str, int] = {}
     for contribution in contributions:
         contribution_id = str(contribution["id"])
@@ -528,7 +528,7 @@ async def agent_contract(name: str, permissions: set[str]) -> dict[str, Any] | N
     """
     target = await agent_mcp_target(name, permissions)
     if target is None:
-        contributions = discover("agent_tools", permissions)
+        contributions = await asyncio.to_thread(discover, "agent_tools", permissions)
         counts: dict[str, int] = {}
         for contribution in contributions:
             contribution_id = str(contribution["id"])
@@ -569,7 +569,7 @@ def _agent_tool_description(addon_id: str, label: str, input_schema: Any) -> str
 
 
 async def agent_mcp_target(name: str, permissions: set[str]) -> tuple[str, str] | None:
-    contributions = discover("agent_tools", permissions)
+    contributions = await asyncio.to_thread(discover, "agent_tools", permissions)
     counts: dict[str, int] = {}
     for contribution in contributions:
         contribution_id = str(contribution["id"])
@@ -1050,7 +1050,7 @@ def _output_types(schema_value: dict[str, Any]) -> dict[str, str]:
 
 async def workflow_catalog(permissions: set[str]) -> list[dict[str, Any]]:
     result: list[dict[str, Any]] = []
-    for contribution in discover("workflow_executors", permissions):
+    for contribution in await asyncio.to_thread(discover, "workflow_executors", permissions):
         try:
             input_schema, output_schema = await workflow_schemas(
                 contribution["addon_id"], contribution["id"], permissions=permissions,

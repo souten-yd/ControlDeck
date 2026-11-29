@@ -482,14 +482,48 @@ def mcp_entry(feature_id: str) -> Path | None:
     return entry
 
 
+_LIB_VERSION_TTL_S = 30.0
+_lib_version_cache: dict[tuple[str, str, str], tuple[float, str]] = {}
+
+
+def forget_lib_version_cache() -> None:
+    """導入・更新・削除のあとに呼ぶ（覚え書きを捨てる）。"""
+    _lib_version_cache.clear()
+
+
+def _forgets_lib_versions(func):
+    """導入・更新・削除の前後で、ライブラリの版の覚え書きを捨てる。"""
+    import functools
+
+    @functools.wraps(func)
+    def wrapper(*args, **kwargs):
+        forget_lib_version_cache()
+        try:
+            return func(*args, **kwargs)
+        finally:
+            forget_lib_version_cache()
+
+    return wrapper
+
+
 def _python_lib_version(spec: dict, python: Path) -> str:
-    """専用 venv の中のライブラリの版（import できなければ空）。"""
+    """専用 venv の中のライブラリの版（import できなければ空）。
+
+    subprocess で import するので重い。頻繁には変わらないため短い時間だけ覚える。
+    """
+    key = (str(python), str(spec["module"]), str(spec["distribution"]))
+    now = time.monotonic()
+    hit = _lib_version_cache.get(key)
+    if hit is not None and now - hit[0] < _LIB_VERSION_TTL_S:
+        return hit[1]
     code = (f"import {spec['module']}, importlib.metadata as m; print(m.version({spec['distribution']!r}))")
     try:
         result = subprocess.run([str(python), "-I", "-c", code], capture_output=True, text=True, timeout=30, check=False)
     except (OSError, subprocess.TimeoutExpired):
         return ""
-    return result.stdout.strip()[:80] if result.returncode == 0 else ""
+    version = result.stdout.strip()[:80] if result.returncode == 0 else ""
+    _lib_version_cache[key] = (time.monotonic(), version)
+    return version
 
 
 def executable(feature_id: str) -> Path | None:
@@ -912,6 +946,7 @@ def _tail(result: subprocess.CompletedProcess[str]) -> str:
     return f"（{lines[-1][-200:]}）" if lines else ""
 
 
+@_forgets_lib_versions
 def install(feature_id: str, *, accept_licenses: bool = False, platform: str | None = None,
             build_tools: str | None = None) -> dict:
     name = FEATURES[_known(feature_id)]["name"]
@@ -982,6 +1017,7 @@ def _download_models(feature_id: str, tier: str = "small") -> None:
         raise FeatureError(f"{name}のモデルの取得に失敗しました{_tail(result)}")
 
 
+@_forgets_lib_versions
 def install_model_tier(feature_id: str, tier: str) -> dict:
     """精度の段（小・中・大）のモデルを足す。機能（専用 venv）が先に要る。"""
     from app.news import imagegen
@@ -1043,6 +1079,7 @@ def _autoconfigure(feature_id: str) -> None:
         logger.exception("%sの自動設定に失敗しました", feature_id)
 
 
+@_forgets_lib_versions
 def update(feature_id: str) -> dict:
     """管理導入のランタイムを最新版へ更新する。外部PATH上の実体には触れない。"""
     name = FEATURES[_known(feature_id)]["name"]
@@ -1231,6 +1268,7 @@ def disable(feature_id: str) -> dict:
     return status(feature_id)
 
 
+@_forgets_lib_versions
 def uninstall(feature_id: str) -> dict:
     if FEATURES[_known(feature_id)]["kind"] in ("playwright-browsers", "system-packages"):
         # ブラウザの置き場は E2E・箱・Workflow が共有で使う。OS のパッケージは ControlDeck の管理ではない

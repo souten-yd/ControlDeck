@@ -1,6 +1,7 @@
 """Live LLM runtime routing using availability, model, VRAM and context state."""
 from __future__ import annotations
 
+import asyncio
 import json
 from typing import Any
 
@@ -47,7 +48,7 @@ async def runtime_snapshot() -> dict[str, Any]:
         ollama_models = await ollama.list_models()
     except Exception:
         ollama_models = []
-    llama_instances = llama.list_instances()
+    llama_instances = await asyncio.to_thread(llama.list_instances)
     gpu = (collector.latest or {}).get("gpu") or {}
     total = gpu.get("vram_total_bytes")
     used = gpu.get("vram_used_bytes")

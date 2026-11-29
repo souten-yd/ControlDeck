@@ -187,7 +187,7 @@ async def update_stream(job=None) -> dict:
 
 
 async def available_update() -> dict:
-    current = _version()
+    current = await asyncio.to_thread(_version)
     try:
         latest = await asyncio.to_thread(_latest_tag)
         newer = bool(current and _version_key(latest) > _version_key(current))
