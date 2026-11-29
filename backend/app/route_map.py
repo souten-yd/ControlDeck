@@ -517,7 +517,8 @@ ROUTES: tuple[Route, ...] = (
           ("auth", "audit", "path_check"), _o("features/registry.py", "features/cli.py", "features/playwright_browsers.py"), "external"),
     Route("ext-news-hub-link", "backend", "news_hub", "egress", "Noesis とのペアリング・差分の同期・仕事の貸し出し（LAN。リダイレクトを辿らない）",
           ("auth", "no_secrets", "audit", "ssrf_guard"),
-          _o("news/hub_link.py", "news/hub_sync.py", "news/hub_jobs.py", "news/hub_discovery.py"), "external",
+          _o("news/hub_link.py", "news/hub_sync.py", "news/hub_jobs.py", "news/hub_discovery.py", "knowledge/noesis_replica.py"), "external",
+          "（N3: PC の写し knowledge/noesis_replica も、同じ hub_link.call の 1 本で /changes?shard= を読む。新しい通信の道は作らない。既定は切）"
           "指紋の目視確認が済むまで同期しない。トークン・秘密鍵は暗号化して保存。出口は egress.guarded_sync_client（PRIVATE_OK_POLICY: LAN・ループバックは通し、メタデータは通さない。検査済みの IP へ接続）"),
     Route("ext-hub-expand", "knowledge", "news_hub", "egress", "検索の語の拡張（問いの文をハブの検索 API へ送り、別名・上位下位の語をもらう。特許・Web 調査・RAG。LAN・読むだけ・LLM なし）",
           ("confidential", "no_secrets", "ssrf_guard"),

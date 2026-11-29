@@ -1,5 +1,15 @@
 # 実装状況
 
+## 2026-11-30 Noesis の知識の「PC の写し」（計画 N3）
+- 利用者「データは QNAP に置き、PC にも保管する選択肢を ON/OFF で。よく使う DB を選んで保管」（計画 1.6.2）。`backend/app/knowledge/noesis_replica.py`。**既定は切（何も写さず、Noesis へも問い合わせない）**。
+- 設定: 設定 → ニュース → Noesis とつなぐ の下の「PC の写し」。入切と写す分野（Noesis の `GET /knowledge/shards` の件数・大きさ・金庫の印から選ぶ）が普段の表示。大きさの上限（GB・既定 5）・使わない日数（既定 30・0 で外さない）・同期の間隔・分野ごとの状態は「詳しい設定・状態（エキスパート）」。
+- 同期: 選んだ分野ごとに `GET /changes?shard=&cursor=` を news/hub_link.call の 1 本で読む（新しい通信の道なし。ルートマップ ext-news-hub-link の owner に追加）。1 ページごとに cursor を保存・reset は写しを捨てて取り直す・墓標で削除。見張りは hub_sync.tick から。写しは data/noesis-replica/<分野>/replica.sqlite3。上限超過は使っていない分野から外す（LRU）・N 日使わない分野も外す。外した理由は画面に残す。切にすると写しを全部消す（確認つき）。
+- 金庫: 選ぶとき確認が要り、連携の鍵に vault が無いと選べない。本文は 1 行ずつ Fernet で暗号化して置き、読む関数（`get_document`・`list_documents`）はローカル LLM の接続先を名乗らないと `ProtectedLocalOnly`（knowledge/protection.require_local_endpoint）。
+- 診断: 自己診断「Noesis の PC の写し」（金庫の平文の置き残し・失敗・遅れ・上限）。分野ごとの最後の同期・件数・大きさ・遅れは設定の画面にも出る。Noesis が止まっているときは写した分野だけ読める旨を表示。
+- 試験: `backend/tests/test_noesis_replica.py`（13 件）・E2E `settings-noesis-replica.spec.ts`（PC・320px）。Noesis は模擬。**未検証**: 本物の Noesis・大量件数での同期の時間。
+- N7 へのつなぎ口: `readable_shards()`・`get_document()`・`list_documents()`（読み出しの切り替えはしていない）。
+
+
 ## 2026-11-30 診断の画面の上の操作をアイコンに
 - 利用者「診断のボタンが大きい。アイコンにしてミニマル表示できないか」。更新・ルートマップ・ダウンロード・AI 用レポートをコピーをアイコンのボタンに（説明は title・aria-label。コピーが主の操作）。ボタンの下の説明の文は title へ移した。
 

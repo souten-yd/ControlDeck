@@ -315,6 +315,12 @@ async def tick() -> None:
     if not hub_link.ready(state):
         return
     now = time.monotonic()
+    try:      # PC の写し（既定は切。切なら何もしない）。ニュースの出どころの設定とは独立
+        from app.knowledge import noesis_replica
+
+        await noesis_replica.tick()
+    except Exception:  # noqa: BLE001
+        logger.exception("Noesis の写しの見張りに失敗しました")
     if hub["source"] != "local" and now - _last_try["sync"] >= hub["sync_minutes"] * 60:
         _last_try["sync"] = now
         try:

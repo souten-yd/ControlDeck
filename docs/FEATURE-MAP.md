@@ -5,7 +5,7 @@
 画面・API・ファイル・オプション機能がどの機能にも属さない、2 つの機能が同じパスを持つ、などは `./deck.sh feature-map --check`（dev-check の 1 項目）が落とす。
 関数単位の地図は作らない。同じ内容は画面（ルートマップの「機能」）と `GET /api/v1/feature-map` でも引ける。
 
-- 機能: 34 件、画面: 29 本、API: 784 本、ファイル: 744 件、資料: 87 件、オプション機能: 31 件、ルートマップのルート: 128 本
+- 機能: 34 件、画面: 29 本、API: 788 本、ファイル: 746 件、資料: 87 件、オプション機能: 31 件、ルートマップのルート: 128 本
 - どの機能にも属さない: API 0・画面 0・ファイル 0・オプション機能 0（資料 0・backend の試験 6・E2E 26 は持ち主が決まらないだけで不合格にしない）
 
 ## 開発
@@ -28,7 +28,7 @@
 | 音声（入力・読み上げ）（`speech`） | - | 8 | 13 | 3 | 0 | 3 | 2 |
 | 会話の記憶（`memory`） | - | 10 | 6 | 0 | 0 | 0 | 1 |
 | Skills（`skills`） | - | 2 | 6 | 3 | 0 | 0 | 0 |
-| Knowledge（`knowledge`） | `/knowledge`<br>`/knowledge/flow` | 37 | 58 | 19 | 6 | 6 | 10 |
+| Knowledge（`knowledge`） | `/knowledge`<br>`/knowledge/flow` | 37 | 59 | 20 | 6 | 6 | 11 |
 | Patent（`patents`） | `/patents`<br>`/patents/:id` | 42 | 23 | 6 | 3 | 0 | 4 |
 | Models（`models`） | `/models` | 93 | 66 | 69 | 18 | 10 | 13 |
 | LLM ゲートウェイ（`llm-gateway`） | - | 22 | 11 | 7 | 0 | 4 | 12 |
@@ -38,7 +38,7 @@
 
 | 機能 | 画面 | API | ファイル | 試験 | E2E | 資料 | ルート |
 |---|---|---|---|---|---|---|---|
-| News（`news`） | `/news`<br>`/news/sources`<br>`/news/read/:id` | 43 | 58 | 12 | 7 | 1 | 9 |
+| News（`news`） | `/news`<br>`/news/sources`<br>`/news/read/:id` | 47 | 59 | 13 | 7 | 1 | 9 |
 
 ## 管理
 
@@ -55,7 +55,7 @@
 | Add-on（`addons`） | `/x/:addonId/:viewId/*` | 57 | 38 | 31 | 0 | 8 | 17 |
 | Diagnostics（`diagnostics`） | `/diagnostics` | 11 | 12 | 7 | 2 | 1 | 2 |
 | ルートマップ・機能マップ（`route-map`） | `/route-map` | 2 | 11 | 0 | 1 | 3 | 0 |
-| Settings（`settings`） | `/settings`<br>`/settings/:section` | 4 | 13 | 0 | 11 | 0 | 1 |
+| Settings（`settings`） | `/settings`<br>`/settings/:section` | 4 | 13 | 0 | 12 | 0 | 1 |
 | ログイン・権限・監査（`auth-access`） | `/login` | 24 | 33 | 28 | 30 | 1 | 5 |
 | 通知（`alerts`） | - | 21 | 13 | 10 | 0 | 1 | 6 |
 | 画面の骨組み（`shell`） | `/` | 0 | 36 | 0 | 0 | 2 | 0 |
@@ -198,11 +198,11 @@ AI。知識の保管庫（検索・本文・関連・規格・守るデータ）
 
 - 画面: `/knowledge`（`frontend/src/pages/Knowledge.tsx`）、`/knowledge/flow`（`frontend/src/pages/KnowledgeFlow.tsx`）
 - API（37 本）: `/knowledge/assets`（1）、`/knowledge/collections`（15）、`/knowledge/defaults`（1）、`/knowledge/documents`（8）、`/knowledge/essences`（4）、`/knowledge/find`（1）、`/knowledge/links`（1）、`/knowledge/rebuild`（2）、`/knowledge/standards`（4）
-- ファイル（58 件）: `backend/app/devdata/`（4）、`backend/app/knowledge/`（28）、`backend/app/workflows/`（9）、`frontend/src/api/`（1）、`frontend/src/features/knowledge/`（14）、`frontend/src/pages/`（2）
-- 試験（backend 19 件）: `test_devdata.py`、`test_explicit_knowledge_query.py`、`test_hub_expand.py`、`test_knowledge_bulk.py`、`test_knowledge_documents.py`、`test_knowledge_essence.py`、`test_knowledge_essence_cross.py`、`test_knowledge_links.py`、`test_knowledge_map.py`、`test_knowledge_r3.py`、`test_knowledge_rebuild.py`、`test_knowledge_storage.py`、`test_knowledge_store.py`、`test_llm_chokepoint.py`、`test_patent_analytics.py`、`test_patent_watch.py`、`test_protection.py`、`test_settings_keys.py`、`test_standards_license.py`
+- ファイル（59 件）: `backend/app/devdata/`（4）、`backend/app/knowledge/`（29）、`backend/app/workflows/`（9）、`frontend/src/api/`（1）、`frontend/src/features/knowledge/`（14）、`frontend/src/pages/`（2）
+- 試験（backend 20 件）: `test_devdata.py`、`test_explicit_knowledge_query.py`、`test_hub_expand.py`、`test_knowledge_bulk.py`、`test_knowledge_documents.py`、`test_knowledge_essence.py`、`test_knowledge_essence_cross.py`、`test_knowledge_links.py`、`test_knowledge_map.py`、`test_knowledge_r3.py`、`test_knowledge_rebuild.py`、`test_knowledge_storage.py`、`test_knowledge_store.py`、`test_llm_chokepoint.py`、`test_noesis_replica.py`、`test_patent_analytics.py`、`test_patent_watch.py`、`test_protection.py`、`test_settings_keys.py`、`test_standards_license.py`
 - E2E（6 件）: `button-sweep.spec.ts`、`knowledge-essence-cross.spec.ts`、`knowledge-essence.spec.ts`、`knowledge-map.spec.ts`、`knowledge.spec.ts`、`patents-ux.spec.ts`
 - 資料: `docs/HANDOFF-knowledge-platform.md`、`docs/PLAN-knowledge-platform.md`、`docs/design-rag-multimodel-attachments.md`、`docs/reranker-evaluation.md`、`docs/research-patent-standards-rag.md`、`docs/standards-license-policy.md`
-- ルートマップ（10 本）: `ui-api-knowledge`、`llm-gw-assistant`、`llm-internal-features`、`mcp-knowledge`、`mcp-news-knowledge`、`nx-team-leader-research-knowledge`、`ext-runtime-fetch`、`ext-knowledge-sources`、`ext-hub-expand`、`sec-research-keys`
+- ルートマップ（11 本）: `ui-api-knowledge`、`llm-gw-assistant`、`llm-internal-features`、`mcp-knowledge`、`mcp-news-knowledge`、`nx-team-leader-research-knowledge`、`ext-runtime-fetch`、`ext-knowledge-sources`、`ext-news-hub-link`、`ext-hub-expand`、`sec-research-keys`
 
 ### Patent（`patents`）
 
@@ -253,9 +253,9 @@ AI。GPU・メモリの貸し借り（Resource Broker・スケジューラ）
 情報。ニュースの収集・要約・読み上げ・ハブ連携
 
 - 画面: `/news`（`frontend/src/pages/News.tsx`）、`/news/sources`（`frontend/src/pages/NewsSources.tsx`）、`/news/read/:id`（`frontend/src/pages/NewsReader.tsx`）
-- API（43 本）: `/news/archive`（1）、`/news/channels`（2）、`/news/digests`（3）、`/news/export`（1）、`/news/home`（1）、`/news/hub`（8）、`/news/images`（2）、`/news/items`（5）、`/news/llm-options`（1）、`/news/prefs`（2）、`/news/presets`（1）、`/news/profile`（2）、`/news/refresh`（1）、`/news/semantic`（1）、`/news/settings`（2）、`/news/sources`（9）、`/news/trends`（1）
-- ファイル（58 件）: `backend/app/news/`（33）、`frontend/src/api/`（1）、`frontend/src/features/news/`（20）、`frontend/src/pages/`（3）、`frontend/src/styles/`（1）
-- 試験（backend 12 件）: `test_news.py`、`test_news_catalog.py`、`test_news_channels.py`、`test_news_cpu_llm.py`、`test_news_hub_discovery.py`、`test_news_hub_link.py`、`test_news_imagegen.py`、`test_news_images_presets.py`、`test_news_prep_gnews_rank.py`、`test_news_probe.py`、`test_news_rag_llm.py`、`test_news_reader.py`
+- API（47 本）: `/news/archive`（1）、`/news/channels`（2）、`/news/digests`（3）、`/news/export`（1）、`/news/home`（1）、`/news/hub`（12）、`/news/images`（2）、`/news/items`（5）、`/news/llm-options`（1）、`/news/prefs`（2）、`/news/presets`（1）、`/news/profile`（2）、`/news/refresh`（1）、`/news/semantic`（1）、`/news/settings`（2）、`/news/sources`（9）、`/news/trends`（1）
+- ファイル（59 件）: `backend/app/news/`（33）、`frontend/src/api/`（1）、`frontend/src/features/news/`（21）、`frontend/src/pages/`（3）、`frontend/src/styles/`（1）
+- 試験（backend 13 件）: `test_news.py`、`test_news_catalog.py`、`test_news_channels.py`、`test_news_cpu_llm.py`、`test_news_hub_discovery.py`、`test_news_hub_link.py`、`test_news_imagegen.py`、`test_news_images_presets.py`、`test_news_prep_gnews_rank.py`、`test_news_probe.py`、`test_news_rag_llm.py`、`test_news_reader.py`、`test_noesis_replica.py`
 - E2E（7 件）: `news-digest-bubbles.spec.ts`、`news-prep.spec.ts`、`news-reader.spec.ts`、`news-sources-images.spec.ts`、`news-sources-manage.spec.ts`、`news-swipe.spec.ts`、`news.spec.ts`
 - 資料: `docs/design-news-channel.md`
 - ルートマップ（9 本）: `ui-api-news`、`llm-gw-news`、`ext-news-sources`、`ext-news-hub-link`、`ext-hub-expand`、`ext-hub-key-seal`、`ext-news-hub-llm`、`notify-news`、`sec-hub-token`
@@ -386,7 +386,7 @@ AI。GPU・メモリの貸し借り（Resource Broker・スケジューラ）
 - 画面: `/settings`（`frontend/src/pages/Settings.tsx`）、`/settings/:section`（`frontend/src/pages/Settings.tsx`）
 - API（4 本）: `/settings/keys`（4）
 - ファイル（13 件）: `backend/app/`（1）、`frontend/src/features/settings/`（7）、`frontend/src/pages/`（1）、`frontend/src/stores/`（4）
-- E2E（11 件）: `addon-v2-ui.spec.ts`、`blank-screen.spec.ts`、`models-settings-ux.spec.ts`、`navigation-layout.spec.ts`、`settings-keys-research.spec.ts`、`settings-keys.spec.ts`、`settings-news-cpu-llm.spec.ts`、`settings-news-hub.spec.ts`、`settings-news-imagegen-tiers.spec.ts`、`settings-playwright-browsers.spec.ts`、`settings-search-tools.spec.ts`
+- E2E（12 件）: `addon-v2-ui.spec.ts`、`blank-screen.spec.ts`、`models-settings-ux.spec.ts`、`navigation-layout.spec.ts`、`settings-keys-research.spec.ts`、`settings-keys.spec.ts`、`settings-news-cpu-llm.spec.ts`、`settings-news-hub.spec.ts`、`settings-news-imagegen-tiers.spec.ts`、`settings-noesis-replica.spec.ts`、`settings-playwright-browsers.spec.ts`、`settings-search-tools.spec.ts`
 - ルートマップ（1 本）: `ui-api-keys`
 
 ### ログイン・権限・監査（`auth-access`）

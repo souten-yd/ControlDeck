@@ -415,3 +415,27 @@ export const useDisconnectHub = () => useHubAction(() => api<NewsHubStatus>("/ne
 export const useSendHubSecret = () => useHubAction(() => api<NewsHubStatus>("/news/hub/secret", { method: "POST" }));
 export const useHubSyncNow = () => useHubAction((reset: boolean) => api<{ result: { ok: boolean; error?: string; skipped?: string; counts?: Record<string, number> }; status: NewsHubStatus }>("/news/hub/sync", { method: "POST", json: { reset } }));
 export const useHubJobsNow = () => useHubAction(() => api<{ result: { claimed: number; done?: number; failed?: number; rejected?: number; error?: string; skipped?: string }; status: NewsHubStatus }>("/news/hub/jobs/run", { method: "POST" }));
+
+// ---- PC の写し（Noesis の知識の複製。backend/app/knowledge/noesis_replica.py。既定は切） ----
+export interface ReplicaConfig { enabled: boolean; shards: string[]; max_gb: number; evict_days: number; sync_minutes: number }
+export interface ReplicaShard {
+  id: string; label: string; vault: boolean; docs: number; bytes: number; cursor: number; latest: number; lag: number;
+  last_sync_at: string; last_ok_at: string; last_used_at: string; error: string; over_limit: boolean; readable: boolean;
+}
+export interface ReplicaStatus {
+  config: ReplicaConfig; shards: ReplicaShard[]; total_bytes: number; max_bytes: number; evicted: { shard: string; at: string; reason: string }[];
+  hub: { reachable: boolean | null; last_error: string; last_at: string }; offline_readable: string[]; has_data: boolean;
+}
+export interface ReplicaAvailable { vault_permitted: boolean; shards: { id: string; label: string; vault: boolean; state: string; docs: number | null; latest_seq: number | null; size_bytes: number | null }[] }
+export interface ReplicaPatch extends Partial<ReplicaConfig> { confirm_vault?: string[]; confirm_delete?: boolean }
+const replicaKey = [...key, "hub", "replica"];
+export const useReplica = () => useQuery({ queryKey: replicaKey, queryFn: () => api<ReplicaStatus>("/news/hub/replica"), staleTime: 5_000 });
+export const useReplicaAvailable = (on: boolean) => useQuery({ queryKey: [...replicaKey, "available"], queryFn: () => api<ReplicaAvailable>("/news/hub/replica/available"), enabled: on, retry: false, staleTime: 30_000 });
+export function useSaveReplica() {
+  const qc = useQueryClient();
+  return useMutation({ mutationFn: (v: ReplicaPatch) => api<ReplicaStatus>("/news/hub/replica", { method: "PUT", json: v }), onSettled: () => qc.invalidateQueries({ queryKey: replicaKey }) });
+}
+export function useReplicaSync() {
+  const qc = useQueryClient();
+  return useMutation({ mutationFn: (v: { reset?: boolean; shard?: string }) => api<{ result: { ok: boolean; skipped?: string }; status: ReplicaStatus }>("/news/hub/replica/sync", { method: "POST", json: v }), onSettled: () => qc.invalidateQueries({ queryKey: replicaKey }) });
+}
