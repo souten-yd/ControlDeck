@@ -128,9 +128,9 @@ async def _enforce_load_limit(provider_kind: str, model_id: str) -> None:
     """
     from app.models_mgmt.runtime_policy import get_policy
 
-    llm_instances = local_llm.llm_instances()
+    llm_instances = await asyncio.to_thread(local_llm.llm_instances)
     if provider_kind in local_llm.RUNTIMES:
-        target = local_llm.find(model_id)
+        target = await asyncio.to_thread(local_llm.find, model_id)
         if target is not None and str(target.get("role", "llm")) != "llm":
             return
     ollama_running = await ollama.running_models()
@@ -156,9 +156,10 @@ async def list_models(provider_id: str) -> list[dict]:
         except ollama.OllamaError as e:
             raise ProviderError(str(e)) from e
     if provider["provider"] == "llama.cpp" and provider["managed"]:
-        backend = llama.get_config().get("backend", "")
+        backend = (await asyncio.to_thread(llama.get_config)).get("backend", "")
         # embedding/rerankerはLLM一覧に混ぜない（Embed/Rerankerタブで管理）
-        instances = [item for item in llama.list_instances() if str(item.get("role", "llm")) == "llm"]
+        instances = [item for item in await asyncio.to_thread(llama.list_instances)
+                     if str(item.get("role", "llm")) == "llm"]
         health = await asyncio.gather(*(llama.health(str(item["alias"])) for item in instances))
         result = []
         for config, state in zip(instances, health, strict=True):
@@ -373,7 +374,7 @@ async def load_model(provider_id: str, model_id: str, keep_alive: str | int | No
                 return await ollama.load(model_id, keep_alive)
             except ollama.OllamaError as e:
                 raise ProviderError(str(e)) from e
-        if local_llm.find(model_id) is None:
+        if await asyncio.to_thread(local_llm.find, model_id) is None:
             raise ProviderNotFound(f"設定中の{kind}モデルと一致しません")
         if kind in CONTAINER_RUNTIMES:
             # One container model takes the whole card: free the others first, then wait until it serves.
@@ -403,7 +404,7 @@ async def unload_model(provider_id: str, model_id: str) -> dict:
         except ollama.OllamaError as e:
             raise ProviderError(str(e)) from e
     kind = str(provider["provider"])
-    if local_llm.find(model_id) is None:
+    if await asyncio.to_thread(local_llm.find, model_id) is None:
         raise ProviderNotFound(f"設定中の{kind}モデルと一致しません")
     ok, error = await asyncio.to_thread(local_llm.stop_instance, model_id)
     if not ok:
@@ -459,7 +460,7 @@ async def get_model_config(provider_id: str, model_id: str) -> dict:
         return ollama.get_model_config(model_id)
     if provider["provider"] == "llama.cpp" and provider["managed"]:
         try:
-            instance = llama.get_instance(model_id)
+            instance = await asyncio.to_thread(llama.get_instance, model_id)
         except KeyError as exc:
             raise ProviderNotFound("設定中のllama.cppモデルと一致しません") from exc
         return {key: instance.get(key) for key in sorted(_LLAMA_CONFIG_KEYS) if key in instance}
@@ -478,7 +479,7 @@ async def configure_model(provider_id: str, model_id: str, patch: dict) -> dict:
         if unknown:
             raise InvalidConfiguration(f"llama.cppで設定できない項目です: {', '.join(unknown)}")
         try:
-            llama.get_instance(model_id)
+            await asyncio.to_thread(llama.get_instance, model_id)
             result = llama.save_instance(model_id, patch)
             return {"model": model_id, "config": await get_model_config(provider_id, model_id),
                     "selected_alias": result.get("selected_alias")}
@@ -498,7 +499,7 @@ async def provider_health(provider_id: str) -> dict:
         except ollama.OllamaError as exc:
             raise ProviderError(str(exc)) from exc
     if provider["provider"] == "llama.cpp" and provider["managed"]:
-        instances = llama.list_instances()
+        instances = await asyncio.to_thread(llama.list_instances)
         states = await asyncio.gather(*(llama.health(str(item["alias"])) for item in instances))
         details = [
             {"alias": item["alias"], "port": item["port"], "ok": bool(state.get("ok")),

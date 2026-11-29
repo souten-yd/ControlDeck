@@ -11,6 +11,9 @@
 - 画面: 俯瞰に「鍵が効く所 N 本 →」の入口（守りのないルートの赤い入口の隣）。押すと鍵の守りを持つルートだけの図（分野をまたぐ）と一覧で、左の入口からゲートウェイを経てローカル LLM へ進む道と、外部 LLM・Web へ出る道の手前の関所の棒（断る所）が見える。通常の図でも鍵の守りを持つ線・箱に鍵の印（凡例つき）、一覧の行にも印。詳細の欄に「鍵: …」の一言（文は backend の `LOCK_ROLES`・`LOCK_GUARDS`）。PC 幅で 5 層まで横スクロールなしで収まるよう層の最小幅を詰めた。
 ## 2026-11-29 終了処理の詰まり（watchdog の ABRT）の修正
 - 更新の再起動のあと、止まらない thread（リーダーの MCP wait は最大 600 秒ブロック）が残り、主 thread が join で待って watchdog に ABRT されていた（72 時間で 18 回）。`maintenance/shutdown.py`（終了の印・上限つきの後始末・終了の見張り）、lifespan の終了を 1 手 8 秒の上限に、終了中の通知は何もしない。診断は「終了処理が上限で強制終了」を別に数える。`docs/ISSUES.md`、試験 `test_shutdown_hang.py`。
+## 2026-11-29 event loop を塞ぐ同期の I/O・subprocess を async の入口から外す
+- 本番の診断の stall（最長 3.7 秒）の直し（`docs/ISSUES.md`）。`local_llm`・`providers`・`provider_adapters`・`strata_gateway.health`・`runtime_route`・`ai_residency`・`resources/broker.snapshot`・`addons/execution` の discover・各ランタイムの `available_update`・`features` の release-status・HF 取得の前処理を `asyncio.to_thread` へ。端末の接続は `TerminalStreamRegistry.acquire_async`（tmux の subprocess だけ thread）。
+- `container_runtime.image_exists`（15 秒）・`features/registry._python_lib_version`（30 秒）は短い時間だけ覚え、導入・更新・削除（pull・remove_image・install・update・uninstall）で捨てる。会話のチーム一覧の取得間隔は 8 秒から 15 秒。試験は `test_event_loop_offload.py`。
 
 ## 2026-11-29 鍵のない会話から守る資料を Deep Research の情報源にしない
 - チャットの検索（`/chat/search` の deep）は、鍵のない会話（会話の指定なしを含む）で守る資料のコレクション（特許・規格）を情報源にすると 409。それまではその場だけ秘密にして結果を鍵のない会話へ返していた（後でクラウドへ履歴ごと出る道）。試験 `test_chat_search_refuses_protected_sources_unless_the_conversation_is_locked`。

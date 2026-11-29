@@ -130,6 +130,9 @@ def test_terminal_create_accepts_cwd_for_chat_command_runs(admin_client, tmp_pat
 
 def test_terminal_v2_websocket_rejects_non_lab_session_before_attach(admin_client, monkeypatch):
     class RejectAttachRegistry:
+        async def acquire_async(self, *args):
+            return self.acquire(*args)
+
         def acquire(self, *_args):
             raise AssertionError("non-Lab session must be rejected before PTY attach")
 
@@ -145,6 +148,9 @@ def test_terminal_v2_websocket_rejects_non_lab_session_before_attach(admin_clien
 
 def test_terminal_v1_websocket_rejects_v2_lab_session_before_attach(admin_client, monkeypatch):
     class RejectAttachRegistry:
+        async def acquire_async(self, *args):
+            return self.acquire(*args)
+
         def acquire(self, *_args):
             raise AssertionError("V1 must not attach a V2 Lab tmux session")
 
@@ -480,6 +486,9 @@ def test_terminal_websocket_resume_sends_only_sequence_delta(admin_client, monke
     delta = stream.journal.append(b"only-delta")
 
     class FakeRegistry:
+        async def acquire_async(self, *args):
+            return self.acquire(*args)
+
         def acquire(self, *_args):
             stream.connection_generation = 2
             return stream, False, asyncio.Queue()
@@ -530,6 +539,9 @@ def test_terminal_websocket_resume_outside_journal_falls_back_once(admin_client,
     stream.journal.append(b"cc")
 
     class FakeRegistry:
+        async def acquire_async(self, *args):
+            return self.acquire(*args)
+
         def acquire(self, *_args):
             return stream, False, asyncio.Queue()
 
@@ -568,6 +580,9 @@ def test_terminal_websocket_paste_ack_is_exact_and_deduplicated(admin_client, mo
     stream = TerminalClientStream("0123abcd", "pastebackendclient01", conn)  # type: ignore[arg-type]
 
     class FakeRegistry:
+        async def acquire_async(self, *args):
+            return self.acquire(*args)
+
         def acquire(self, _sid, _client, generation, _rows, _cols):
             return stream, False, stream.attach(generation)
 

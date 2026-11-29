@@ -269,6 +269,36 @@ class TerminalStreamRegistry:
         queue = stream.attach(connection_generation)
         return stream, created, queue
 
+    async def acquire_async(
+        self,
+        session_id: str,
+        client_instance_id: str,
+        connection_generation: int,
+        rows: int,
+        cols: int,
+    ) -> tuple[TerminalClientStream, bool, asyncio.Queue[JournalEntry | None]]:
+        """`acquire` と同じだが、tmux を待つ open_connection（subprocess）は thread へ出す。
+
+        event loop を塞がない。streams の変更は所有 loop 上だけで行う。thread から戻る間に
+        同じ鍵の stream が別の要求で作られていたら、こちらの接続は閉じて既存を使う。
+        """
+        self._loop = asyncio.get_running_loop()
+        key = (session_id, client_instance_id)
+        stream = self._streams.get(key)
+        created = stream is None or stream.closed
+        if created:
+            connection = await asyncio.to_thread(self.manager.open_connection, session_id, rows, cols)
+            current = self._streams.get(key)
+            if current is not None and not current.closed:
+                connection.close()
+                stream, created = current, False
+            else:
+                stream = TerminalClientStream(session_id, client_instance_id, connection)
+                self._streams[key] = stream
+                stream.start(lambda: self._remove_if_same(key, stream))
+        queue = stream.attach(connection_generation)
+        return stream, created, queue
+
     def release(self, stream: TerminalClientStream, queue: asyncio.Queue[JournalEntry | None]) -> None:
         stream.detach(queue)
         # 新世代が既に購読中なら、旧WebSocketのfinallyでcleanupを予約しない。

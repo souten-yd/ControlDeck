@@ -10,6 +10,7 @@
 """
 from __future__ import annotations
 
+import asyncio
 import functools
 import hashlib
 import json
@@ -1024,9 +1025,9 @@ def _pick_asset(assets: list[dict], backend: str) -> dict | None:
 
 async def available_update() -> dict:
     """導入済みタグと最新リリースを突き合わせる。取得失敗は例外にしない。"""
-    installed = str(get_config().get("tag") or "")
+    installed = str(await asyncio.to_thread(lambda: get_config().get("tag") or ""))
     result = {"installed_tag": installed, "latest_tag": "", "published_at": "",
-              "update_available": False, "backends": installed_backends(), "error": ""}
+              "update_available": False, "backends": await asyncio.to_thread(installed_backends), "error": ""}
     try:
         release = await gpu_release.fetch_release(RELEASE_REPO)
     except gpu_release.ReleaseError as exc:

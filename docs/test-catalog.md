@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 306 ファイル、3278 テスト（目的の未記入 93 ファイル）
+- backend: 306 ファイル、3284 テスト（目的の未記入 93 ファイル）
 - E2E: 164 spec、394 テスト
 
 ## backend（backend/tests）
@@ -1690,13 +1690,19 @@
 
 ### backend/tests/test_event_loop_offload.py
 
-目的: 重い同期処理を event loop の上で走らせていないことの試験。 目的: 画面の応答（event loop）を止める重い同期処理が、loop の外で動くこと。 診断で、loop のスレッドが manifest の読み込み・DB・subprocess・SSL コンテキストの生成で 数秒止まっていた。重い関数をわざと遅くし、その間に loop の別のタスクが進むことを確かめる。 根拠: 2026-11-23 の本番の診断（直近 24 時間）で、Add-on の見張り 6.1 秒・Workflow の回復 2.9 秒・ランタイムの状態 3.0 秒・ SSL の生成 2〜3 秒など、画面の応答が数秒ずつ止まっていた。
+目的: 重い同期処理を event loop の上で走らせていないことの試験。 目的: 画面の応答（event loop）を止める重い同期処理が、loop の外で動くこと。 診断で、loop のスレッドが manifest の読み込み・DB・subprocess・SSL コンテキストの生成で 数秒止まっていた。重い関数をわざと遅くし、その間に loop の別のタスクが進むことを確かめる。 根拠: 2026-11-23 の本番の診断（直近 24 時間）で、Add-on の見張り 6.1 秒・Workflow の回復 2.9 秒・ランタイムの状態 3.0 秒・ SSL の生成 2〜3 秒など、画面の応答が数秒ずつ止まっていた。 2026-11-29 の本番の診断で、ローカル LLM の一覧（local_llm.list_instances・find）・端末の接続（tmux の subprocess）・ podman の image 確認・ライブラリの版（subprocess）・HF 取得の前処理（stat・unlink）・リソースの snapshot が async の入口から直接呼ばれ、loop を最長 3.7 秒塞いでいた（docs/ISSUES.md）。頻繁には変わらない subprocess の結果 （image_exists・_python_lib_version）は短い時間だけ覚え、変更の操作で捨てることも確かめる。
 
 - `test_manifest_load_is_cached_until_file_changes`
 - `test_addon_health_poll_does_not_block_loop`
 - `test_pause_recovery_does_not_block_loop`
 - `test_runtime_environment_probes_run_off_loop`
 - `test_shared_ssl_context_is_reused`
+- `test_local_llm_health_map_and_ensure_ready_run_lookup_off_loop`
+- `test_terminal_acquire_async_opens_connection_off_loop`
+- `test_image_exists_is_remembered_and_dropped_on_change`
+- `test_python_lib_version_is_remembered_and_dropped_on_install`
+- `test_package_release_status_reads_status_off_loop`
+- `test_resource_snapshot_reads_provider_reservations_off_loop`
 
 ### backend/tests/test_explicit_knowledge_query.py
 

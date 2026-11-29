@@ -109,7 +109,7 @@ async def _candidates() -> list[dict]:
             ]
 
     # Maya-S is listed only after explicit HIP preparation. Never start it on discovery.
-    if maya_s.installed():
+    if await asyncio.to_thread(maya_s.installed):
         maya_items = await asyncio.to_thread(maya_s.list_instances)
         if maya_items:
             first = maya_items[0]
@@ -119,7 +119,7 @@ async def _candidates() -> list[dict]:
 
     # Radiance / Sly-Radiance: one server per registered model; list them under one provider like Strata.
     for module, kind, label in ((radiance, "radiance", "Radiance"), (sly_radiance, "sly-radiance", "Sly-Radiance")):
-        if module.installed():
+        if await asyncio.to_thread(module.installed):
             container_items = await asyncio.to_thread(module.list_instances)
             if container_items:
                 first = container_items[0]
@@ -253,7 +253,7 @@ async def list_providers(*, include_unavailable: bool = True, exclude_port: int 
                     from app.models_mgmt import local_llm
 
                     models = [str(inst["alias"])
-                              for inst in local_llm.list_instances(runtime=str(item["provider"]))]
+                              for inst in await asyncio.to_thread(local_llm.list_instances, runtime=str(item["provider"]))]
                 # エンドポイント候補は、そこに束ねた全モデルを選択肢として出す。
                 models = item.get("aliases") or models
                 return {**item, "available": False, "models": models,

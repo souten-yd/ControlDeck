@@ -372,7 +372,7 @@ async def update_stream(job=None) -> dict:
 
 
 async def available_update() -> dict:
-    current = runtime_status()["version"]
+    current = (await asyncio.to_thread(runtime_status))["version"]
     try:
         latest = await asyncio.to_thread(_latest_release)
         def ver(tag: str) -> tuple[int, int, int]:
@@ -1526,8 +1526,11 @@ async def _fetch_files(job, item: dict, root: Path, plan: dict) -> None:
     pending = _pending_files(item, root)
     if not pending:
         return
-    for stale in _stale_hf_cli_partials(root):          # 続きから取れない断片は片付ける（場所だけ食う）
-        stale.unlink(missing_ok=True)
+    def _clear_stale() -> None:
+        for stale in _stale_hf_cli_partials(root):          # 続きから取れない断片は片付ける（場所だけ食う）
+            stale.unlink(missing_ok=True)
+
+    await asyncio.to_thread(_clear_stale)
     repo = str(item["repo"])
     hf._validate_repo(repo)
     hf._validate_files([rel for rel, _t, _s in pending])
@@ -1544,7 +1547,7 @@ async def _fetch_files(job, item: dict, root: Path, plan: dict) -> None:
     hf.ensure_external_allowed("Hugging Face のモデル取得（Maya）")
     async with hf._client(None, with_auth=False) as client:
         for index, (rel, target, size) in enumerate(pending, 1):
-            target.parent.mkdir(parents=True, exist_ok=True)
+            await asyncio.to_thread(target.parent.mkdir, parents=True, exist_ok=True)
             url = f"{hf.HF_RESOLVE}/{repo}/resolve/{revision}/{rel}"
             try:
                 done += await hf._download_file(
@@ -1552,7 +1555,7 @@ async def _fetch_files(job, item: dict, root: Path, plan: dict) -> None:
                     done_bytes=done, total_bytes=total, expected_size=size)
             except asyncio.CancelledError:
                 if job is not None and not hf._keep_partial(job):
-                    target.with_suffix(target.suffix + ".part").unlink(missing_ok=True)
+                    await asyncio.to_thread(target.with_suffix(target.suffix + ".part").unlink, missing_ok=True)
                 raise
             except hf.HfError as exc:
                 raise MayaError(f"{exc}。もう一度実行すると続きから取ります") from exc

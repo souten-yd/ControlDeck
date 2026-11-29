@@ -52,15 +52,31 @@ def gpu_available() -> bool:
             and podman() is not None and Path("/dev/kfd").exists())
 
 
+_IMAGE_TTL_S = 15.0
+_image_cache: dict[str, tuple[float, bool]] = {}
+
+
+def forget_image_cache() -> None:
+    """pull / rmi など image を変える操作のあとに呼ぶ（覚え書きを捨てる）。"""
+    _image_cache.clear()
+
+
 def image_exists(ref: str) -> bool:
+    """podman に image があるか。subprocess なので、短い時間だけ覚える（頻繁には変わらない）。"""
+    now = time.monotonic()
+    hit = _image_cache.get(ref)
+    if hit is not None and now - hit[0] < _IMAGE_TTL_S:
+        return hit[1]
     binary = podman()
     if binary is None:
         return False
     try:
-        return subprocess.run([binary, "image", "exists", ref], capture_output=True,
-                              timeout=30, check=False).returncode == 0
+        exists = subprocess.run([binary, "image", "exists", ref], capture_output=True,
+                                timeout=30, check=False).returncode == 0
     except (OSError, subprocess.TimeoutExpired):
         return False
+    _image_cache[ref] = (time.monotonic(), exists)
+    return exists
 
 
 def run_checked(argv: list[str], error: type[RuntimeError], label: str, *, timeout: int = 120):
@@ -81,13 +97,16 @@ def pull(ref: str, error: type[RuntimeError], label: str) -> str:
     if binary is None:
         raise error("podman が必要です")
     # No --quiet: podman 4.9 panics with it when the image is already present.
+    forget_image_cache()
     run_checked([binary, "pull", ref], error, label, timeout=3600)
+    forget_image_cache()
     return run_checked([binary, "image", "inspect", ref, "--format", "{{.Digest}}"],
                        error, label).stdout.strip()
 
 
 def remove_image(ref: str) -> None:
     subprocess.run([podman() or "podman", "rmi", ref], capture_output=True, timeout=120, check=False)
+    forget_image_cache()
 
 
 def read_marker(path: Path) -> dict:

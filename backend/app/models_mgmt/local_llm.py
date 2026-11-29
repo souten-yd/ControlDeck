@@ -138,20 +138,20 @@ def residency_key_for_alias(alias: str) -> str:
 
 
 async def health(alias: str) -> dict:
-    item = find(alias)
+    item = await asyncio.to_thread(find, alias)
     if item is None:
         return {"ok": False, "status_code": None}
     return await module_for(str(item["runtime"])).health(alias)
 
 
 async def health_map(instances: list[dict] | None = None) -> dict[str, dict]:
-    items = list_instances() if instances is None else instances
+    items = await asyncio.to_thread(list_instances) if instances is None else instances
     states = await asyncio.gather(*(health(str(item["alias"])) for item in items))
     return {str(item["alias"]): state for item, state in zip(items, states, strict=True)}
 
 
 async def ensure_ready(alias: str, *, timeout_seconds: int = 240) -> bool:
-    item = find(alias)
+    item = await asyncio.to_thread(find, alias)
     if item is None:
         return False
     if not item.get("loaded"):
@@ -173,7 +173,7 @@ async def ensure_ready_by_base_url(base_url: str, *, timeout_seconds: int = 240)
     parsed = urlsplit(base_url)
     if parsed.hostname not in ("127.0.0.1", "localhost", "::1") or not parsed.port:
         return False
-    instance = instance_for_port(parsed.port)
+    instance = await asyncio.to_thread(instance_for_port, parsed.port)
     if instance is None:
         return False
     return await ensure_ready(str(instance["alias"]), timeout_seconds=timeout_seconds)
@@ -215,7 +215,7 @@ async def await_capacity(alias: str, port: int, needed_tokens: int, *,
 
     llama.cpp uses a shared KV cache.
     """
-    if runtime_of(alias) == LLAMA:
+    if await asyncio.to_thread(runtime_of, alias) == LLAMA:
         from app.models_mgmt import llama
 
         return await llama.await_capacity(port, needed_tokens, timeout_seconds=timeout_seconds)

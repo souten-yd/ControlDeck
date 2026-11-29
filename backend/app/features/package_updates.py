@@ -6,6 +6,7 @@ GPU ランタイムの release-status と同じ形（installed_tag・latest_tag�
 from __future__ import annotations
 
 import re
+import asyncio
 import time
 
 from app.features import registry
@@ -58,7 +59,7 @@ async def release_status(feature_id: str) -> dict:
     cached = _cache.get(feature_id)
     if cached and now - cached[0] < _CACHE_S:
         return dict(cached[1])
-    current = _plain(registry.status(feature_id).get("version", ""))
+    current = _plain((await asyncio.to_thread(registry.status, feature_id)).get("version", ""))
     out = {"feature_id": feature_id, "installed_tag": current, "latest_tag": "", "update_available": False,
            "published_at": "", "error": ""}
     try:

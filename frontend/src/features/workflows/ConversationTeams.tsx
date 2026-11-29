@@ -60,7 +60,7 @@ export function ConversationTeams({ conversationId, onAsk, onDraftInput }: {
   onDraftInput: (text: string) => void;
 }) {
   const { data } = useQuery({
-    queryKey: ["commander-teams"], queryFn: fetchTeams, refetchInterval: 8000, retry: false,
+    queryKey: ["commander-teams"], queryFn: fetchTeams, refetchInterval: 15_000, retry: false,
     enabled: Boolean(conversationId),
   });
   const [showAll, setShowAll] = useState(false);

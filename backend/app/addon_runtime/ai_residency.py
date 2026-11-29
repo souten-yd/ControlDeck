@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import time
 from typing import Annotated
 
@@ -65,7 +66,7 @@ async def create_hold(request: Request, principal: AIAuth):
         }
     if not await llama.ensure_ready(target.model, timeout_seconds=180):
         raise HTTPException(status_code=503, detail="AI model failed to become ready")
-    instance = llama.get_instance(target.model)
+    instance = await asyncio.to_thread(llama.get_instance, target.model)
     residency_key = llama.residency_key(instance)
     provider = resource_provider.provider()
     hold_id = provider.create_residency_hold(

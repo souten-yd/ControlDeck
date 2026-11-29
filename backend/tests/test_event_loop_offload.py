@@ -7,6 +7,10 @@
 
 根拠: 2026-11-23 の本番の診断（直近 24 時間）で、Add-on の見張り 6.1 秒・Workflow の回復 2.9 秒・ランタイムの状態 3.0 秒・
 SSL の生成 2〜3 秒など、画面の応答が数秒ずつ止まっていた。
+2026-11-29 の本番の診断で、ローカル LLM の一覧（local_llm.list_instances・find）・端末の接続（tmux の subprocess）・
+podman の image 確認・ライブラリの版（subprocess）・HF 取得の前処理（stat・unlink）・リソースの snapshot が
+async の入口から直接呼ばれ、loop を最長 3.7 秒塞いでいた（docs/ISSUES.md）。頻繁には変わらない subprocess の結果
+（image_exists・_python_lib_version）は短い時間だけ覚え、変更の操作で捨てることも確かめる。
 """
 from __future__ import annotations
 
@@ -123,3 +127,134 @@ def test_shared_ssl_context_is_reused():
     from app.http_tls import shared_ssl_context
 
     assert shared_ssl_context() is shared_ssl_context()
+
+
+# ---- 2026-11-29: ローカル LLM の一覧・端末・subprocess の結果の覚え書き -----------------------------
+
+
+def test_local_llm_health_map_and_ensure_ready_run_lookup_off_loop(monkeypatch):
+    from app.models_mgmt import local_llm
+
+    monkeypatch.setattr(local_llm, "list_instances", _slow(0.3, []))
+    result, ticks = asyncio.run(_ticks_while(local_llm.health_map(), seconds=0.3))
+    assert result == {}
+    assert ticks >= 10
+
+    monkeypatch.setattr(local_llm, "instance_for_port", _slow(0.3, None))
+    ok, ticks = asyncio.run(_ticks_while(
+        local_llm.ensure_ready_by_base_url("http://127.0.0.1:8123/v1"), seconds=0.3))
+    assert ok is False
+    assert ticks >= 10
+
+
+def test_terminal_acquire_async_opens_connection_off_loop():
+    from app.terminals.stream import TerminalStreamRegistry
+
+    main = threading.get_ident()
+    opened = []
+
+    class FakeConnection:
+        initial = b""
+        replay = b""
+        closed = 0
+
+        async def read_loop(self, _on_data):
+            await asyncio.Future()
+
+        def close(self) -> None:
+            self.closed += 1
+
+    class FakeManager:
+        def open_connection(self, *_args):
+            assert threading.get_ident() != main, "open_connection が event loop で呼ばれた"
+            time.sleep(0.3)
+            opened.append(FakeConnection())
+            return opened[-1]
+
+    async def scenario():
+        registry = TerminalStreamRegistry(FakeManager())  # type: ignore[arg-type]
+        (stream, created, queue), ticks_a = await _ticks_while(
+            registry.acquire_async("0123abcd", "streamtestclient0001", 1, 24, 80), seconds=0.3)
+        assert created is True and ticks_a >= 10
+        registry.release(stream, queue)
+        # 同じ鍵で同時に来ても、接続は 1 つだけ残る（負けた側の接続は閉じる）
+        first, second = await asyncio.gather(
+            registry.acquire_async("0123abcd", "streamtestclient0002", 1, 24, 80),
+            registry.acquire_async("0123abcd", "streamtestclient0002", 2, 24, 80))
+        assert first[0] is second[0]
+        assert sum(1 for c in opened if c.closed) == 1
+        for item in (first, second):
+            item[0].close()
+
+    asyncio.run(scenario())
+
+
+def test_image_exists_is_remembered_and_dropped_on_change(monkeypatch):
+    from app.models_mgmt import container_runtime as cr
+
+    calls = []
+
+    class Done:
+        returncode = 0
+
+    monkeypatch.setattr(cr, "podman", lambda: "/usr/bin/podman")
+    monkeypatch.setattr(cr.subprocess, "run", lambda *a, **k: calls.append(a) or Done())
+    cr.forget_image_cache()
+    assert cr.image_exists("img:1") and cr.image_exists("img:1")
+    assert len(calls) == 1
+    cr.remove_image("img:1")              # 変更の操作で捨てる（rmi の 1 回 + 次の確認 1 回）
+    assert cr.image_exists("img:1")
+    assert len(calls) == 3
+    cr.forget_image_cache()
+
+
+def test_python_lib_version_is_remembered_and_dropped_on_install(monkeypatch, tmp_path):
+    from app.features import registry
+
+    calls = []
+
+    class Done:
+        returncode = 0
+        stdout = "1.2.3\n"
+
+    monkeypatch.setattr(registry.subprocess, "run", lambda *a, **k: calls.append(a) or Done())
+    registry.forget_lib_version_cache()
+    spec = {"module": "m", "distribution": "d"}
+    assert registry._python_lib_version(spec, tmp_path / "python") == "1.2.3"
+    assert registry._python_lib_version(spec, tmp_path / "python") == "1.2.3"
+    assert len(calls) == 1
+    registry.forget_lib_version_cache()
+    registry._python_lib_version(spec, tmp_path / "python")
+    assert len(calls) == 2
+    registry.forget_lib_version_cache()
+
+
+def test_package_release_status_reads_status_off_loop(monkeypatch):
+    from app.features import package_updates, registry
+
+    monkeypatch.setattr(registry, "status", _slow(0.3, {"version": "1.0.0"}))
+    monkeypatch.setitem(registry.FEATURES, "loop-test", {"kind": "npm", "package": ""})
+    monkeypatch.setattr(package_updates, "_npm_name", lambda spec: "")
+    package_updates.forget("loop-test")
+    result, ticks = asyncio.run(_ticks_while(package_updates.release_status("loop-test"), seconds=0.3))
+    assert result["installed_tag"] == "1.0.0"
+    assert ticks >= 10
+    package_updates.forget("loop-test")
+
+
+def test_resource_snapshot_reads_provider_reservations_off_loop():
+    from app.resources.broker import ResourceBroker
+    from app.resources.devices import fake_devices
+    from app.resources.probes import ProviderRegistry
+
+    class Slow:
+        id = "slow"
+
+        def reservations(self):
+            time.sleep(0.3)
+            return []
+
+    broker = ResourceBroker(fake_devices(100), ProviderRegistry([Slow()]))
+    snapshot, ticks = asyncio.run(_ticks_while(broker.snapshot(), seconds=0.3))
+    assert "devices" in snapshot
+    assert ticks >= 10

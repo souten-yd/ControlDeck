@@ -81,7 +81,7 @@ async def execution_contributions(user: User = Depends(get_current_user)):
     """Return only enabled, available and user-authorized executable contributions."""
     permissions = user_permissions(user)
     groups = {
-        kind: addon_execution.discover(kind, permissions)
+        kind: await asyncio.to_thread(addon_execution.discover, kind, permissions)
         for kind in ("workflow_executors", "agent_tools", "context_actions")
     }
     schema_errors: dict[str, str] = {}
