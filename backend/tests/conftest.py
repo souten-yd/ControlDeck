@@ -85,7 +85,9 @@ for _name in ("systemctl", "systemd-run"):
     _script = _wrapper_dir / _name
     _script.write_text(
         "#!/bin/sh\n"
-        + ('exit 0\n' if _name == "systemd-run" else
+        + (# --scope -- 命令 は命令をそのまま動かす（端末の起動が使う）。それ以外（--unit の常駐・--on-active の予約）は何もしない
+           'scope=0\nfor arg do\n  case "$arg" in\n    --scope) scope=1;;\n    --) if [ "$scope" = 1 ]; then shift; exec "$@"; fi; break;;\n    *) ;;\n  esac\n  shift\ndone\nexit 0\n'
+           if _name == "systemd-run" else
            'for arg do\n'
            '  case "$arg" in\n'
            '    -*) ;;\n'
