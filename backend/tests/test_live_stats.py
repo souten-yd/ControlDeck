@@ -60,3 +60,38 @@ def test_external_model_calls_are_not_a_local_llm_working():
     assert not live_stats.busy_now() and not live_stats.busy_during(since)
     live_stats.end(timing, None)
     assert not live_stats.busy_during(since)
+
+
+def test_speeds_come_from_the_engine_own_numbers():
+    """Strata / Maya-S は自分で測った速さを持つ。中継の時間から推した値より優先する。
+
+    根拠: 2026-11-29 利用者「Models の tok/sec の表示がおかしい」。実測（Strata 0.1.69）で、読んだ 5,462 トークン・
+    prompt_ms 2085 → 前処理 2,619 tok/s、decode_tok_s 98.7。プロンプト全体 ÷ 最初の文字までの時間では、
+    キャッシュから読んだ分も数えて実際より大きく出る。
+    """
+    metrics = {"live": {"state": "generating", "tok_s": 76.9},
+               "requests": [{"prompt_read": 0, "prompt_ms": 0.0, "decode_tok_s": None},
+                            {"prompt_read": 5462, "prompt_ms": 2085.3, "decode_tok_s": 98.7}]}
+    speeds = live_stats.speeds_from_metrics(metrics)
+    assert speeds["live"] == 76.9 and speeds["decode"] == 98.7
+    assert round(speeds["prefill"]) == 2619
+    idle = live_stats.speeds_from_metrics({"live": {"state": "idle", "tok_s": 50.0}, "requests": []})
+    assert idle == {"live": 0.0, "decode": 0.0, "prefill": 0.0}
+    assert live_stats.speeds_from_metrics(None)["live"] == 0.0
+
+
+def test_per_request_speed_divides_by_generating_requests():
+    """生成中の「1本あたり」は、生成している本数で割った値。前の会話の値を出さない。"""
+    port = 9977
+    live_stats._last.pop(port, None)
+    first, second = live_stats.begin(port), live_stats.begin(port)
+    time.sleep(0.02)
+    for request in (first, second):
+        for _ in range(30):
+            live_stats.delta(request, thinking=False)
+    first.first_at = second.first_at = time.monotonic() - 1.0
+    snap = live_stats.snapshot(port)
+    assert snap["tokens_per_second"] > 0
+    assert abs(snap["tokens_per_second_single"] * 2 - snap["tokens_per_second"]) < 0.2
+    live_stats.end(first)
+    live_stats.end(second)

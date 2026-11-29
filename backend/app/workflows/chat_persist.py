@@ -1963,6 +1963,7 @@ async def _run_chat_job_impl(job: jobs.Job, assistant_id: str, conv_id: str,
         job.log("memory", **_memory.used_meta(memory_used))
 
     handing_off = False
+    wait_watch: asyncio.Task | None = None
     try:
         def runtime_request_for(messages: list[dict], with_tools: bool) -> RuntimeChatRequest:
             return RuntimeChatRequest(
@@ -1990,8 +1991,23 @@ async def _run_chat_job_impl(job: jobs.Job, assistant_id: str, conv_id: str,
                     tok_per_sec=round(rate, 1), gen_tokens=stats["gen_tokens"],
                     prompt_tokens=stats["prompt_tokens"], context_max=stats["context_max"])
 
-        job.log("stats", phase="prefill", detail="モデルの準備とプロンプトの読み込み", tok_per_sec=0, gen_tokens=0,
-                prompt_tokens=None, context_max=stats["context_max"])
+        # 最初の 1 トークンが出るまでの段（起動・順番待ち・プリフィル）を実態どおり出す。
+        # 以前は最初から「プリフィル」と出していたので、モデルのロード中もプリフィルに見えた（2026-11-29）。
+        from app.models_mgmt import model_wait
+
+        async def watch_wait_phase() -> None:
+            last_seen = None
+            while not stats["start"]:
+                state = await model_wait.current(base_url, model)
+                if stats["start"]:
+                    break
+                if (state["phase"], state["detail"]) != last_seen:
+                    last_seen = (state["phase"], state["detail"])
+                    job.log("stats", phase=state["phase"], detail=state["detail"], tok_per_sec=0, gen_tokens=0,
+                            prompt_tokens=None, context_max=stats["context_max"])
+                await asyncio.sleep(model_wait.WAIT_POLL_SECONDS)
+
+        wait_watch = asyncio.get_running_loop().create_task(watch_wait_phase())
         # 道具を呼んだら実行して結果を渡し、続きを生成する（MAX_ROUNDS 回まで。最後の回は道具を渡さない）
         messages = list(history)
         tool_log: list[dict] = []
@@ -2203,6 +2219,9 @@ async def _run_chat_job_impl(job: jobs.Job, assistant_id: str, conv_id: str,
             raise
         await asyncio.to_thread(checkpoint, True, "failed", f"{type(e).__name__}: {e}")
         raise
+    finally:
+        if wait_watch is not None:
+            wait_watch.cancel()
 
 
 async def _server_search(

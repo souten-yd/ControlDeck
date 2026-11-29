@@ -2170,6 +2170,8 @@ KV_HEADROOM_RATIO = 0.85
 # 並列で回したときの全体量が見えないうえ、完了までずっと0のままになる。
 # 累計の差分から全slot合算のスループットを出し、並列化の効果を見えるようにする。
 _THROUGHPUT_SAMPLES: dict[int, deque[tuple[float, float]]] = {}
+# 動いていない間に画面へ残す、直前に測った速さ（(port, "decode"|"prefill") → tok/s。decode は 1 本あたり）。
+_LAST_RATE: dict[tuple[int, str], float] = {}
 # 直前の1点だけを基準にすると、画面を複数開いてポーリング間隔が詰まったときに
 # 「差分が短すぎて計算できない」が続く。一定の窓で最古の点と比べる。
 #
@@ -2226,11 +2228,19 @@ def _throughput(port: int, tokens_total: float) -> float:
     samples.append((now, tokens_total))
     if len(samples) < 2:
         return 0.0
-    oldest_at, oldest_total = samples[0]
+    oldest_at = samples[0][0]
     elapsed = now - oldest_at
     if elapsed < THROUGHPUT_MIN_INTERVAL_SECONDS:
         return 0.0
-    return max(0.0, (tokens_total - oldest_total) / elapsed)
+    # 窓全体の平均にしない。動いていない間（累計が増えない間隔）まで割り算に入れると、数秒の生成や
+    # 前処理が窓の 45 秒で薄まり、実際の 1/3〜1/10 に見える（前処理は 1,000 tok/s が 100 台になる）。
+    # 累計が増えた間隔だけの合計で割り、「動いている間の速さ」を返す。
+    moved_tokens = moved_seconds = 0.0
+    for (t0, v0), (t1, v1) in zip(samples, list(samples)[1:]):
+        if v1 > v0 and t1 > t0:
+            moved_tokens += v1 - v0
+            moved_seconds += t1 - t0
+    return moved_tokens / moved_seconds if moved_seconds > 0 else 0.0
 
 
 async def endpoint_capacity(port: int) -> dict:
@@ -2304,10 +2314,16 @@ async def endpoint_capacity(port: int) -> dict:
                 # tokens_predicted_total はリクエスト完了時にしか増えないので、
                 # 生成中のslotが持つ n_decoded を足して進行分まで含めた累計にする。
                 rate = _throughput(port, values.get("llamacpp:tokens_predicted_total", 0.0) + decoding)
-                result["tokens_per_second"] = round(rate, 1)
-                # 1本あたりは合算を同時実行数で割る。llama.cpp の
-                # predicted_tokens_seconds は完了するまで0のままで、生成中に見えない。
-                result["tokens_per_second_single"] = round(rate / busy, 1) if busy else 0.0
+                generating = busy - prefilling
+                # 合算は「いま生成している間」だけ出す。生成していないときに窓の残りを出すと、前処理中や
+                # 終わった後に古い値が現在の速さに見える。
+                result["tokens_per_second"] = round(rate, 1) if generating > 0 else 0.0
+                # 1本あたりは合算を「生成している slot の数」で割る（前処理中の slot で割ると実際より遅く出る）。
+                # llama.cpp の predicted_tokens_seconds は完了するまで0のままで、生成中に見えない。
+                # 動いていない間は直前の値を残す（画面は「前回」と添える）。
+                if rate > 0:
+                    _LAST_RATE[(int(port), "decode")] = rate / max(1, generating)
+                result["tokens_per_second_single"] = round(_LAST_RATE.get((int(port), "decode"), 0.0), 1)
                 # 前処理の速さは別に数える。tokens_predicted_total は生成した数
                 # なので、読んでいる最中は 0 のままで動かない。
                 result["prefilling"] = prefilling
@@ -2324,13 +2340,14 @@ async def endpoint_capacity(port: int) -> dict:
                 )
                 # 生成とは別の観測列で数える。負の port を鍵にするのは、実在の
                 # port と衝突しないためである。
-                result["prefill_tokens_per_second"] = round(
-                    _throughput(
-                        -int(port),
-                        values.get("llamacpp:prompt_tokens_total", 0.0) + prompt_done,
-                    ),
-                    1,
+                prefill_rate = _throughput(
+                    -int(port),
+                    values.get("llamacpp:prompt_tokens_total", 0.0) + prompt_done,
                 )
+                # 読んでいる間は計測中の値、読み終わったら直前に測った値（画面は「前回」と添える）。
+                if prefill_rate > 0:
+                    _LAST_RATE[(int(port), "prefill")] = prefill_rate
+                result["prefill_tokens_per_second"] = round(_LAST_RATE.get((int(port), "prefill"), 0.0), 1)
             except (httpx.HTTPError, ValueError, IndexError):
                 pass
     except (httpx.HTTPError, ValueError, TypeError):

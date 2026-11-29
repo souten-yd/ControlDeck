@@ -1,5 +1,11 @@
 # 実装状況
 
+## 2026-11-29 会話の始まりの段・Models の tok/s・Maya-M-Derisked の 404 を直す
+- 利用者の 3 件の報告。会話の最初の 1 トークンまでを一律「プリフィル中」と送っていたのをやめ、`models_mgmt/model_wait.py` が「モデルを起動中／順番待ち（待つ相手の名前つき）／読み込み中（プリフィル）／応答待ち」を判定して送る（`SwapScheduler.wait_state`）。画面は段ごとの文言。
+- tok/s: llama.cpp は止まっている間で薄めず動いた間隔だけで割り、動いていない間は直前の値を「前回」で残す。Strata / Maya-S はエンジンの `/metrics` の自分の値を使う。「1本あたり」・前処理中の表示のずれも直す。
+- Maya-M-Derisked: repo の直下にあるファイルへ `Maya-M-Derisked/` を付けて 404 だった（`maya_probe.glm_entry`）。上流は存在する。詳細は ISSUES.md。
+- 試験: `test_model_wait_phase.py`・`test_live_stats.py`・`test_llama_kv_capacity.py`・`test_maya_probe.py`・`e2e/assistant-model-wait-phase.spec.ts`。
+
 ## 2026-11-29 開発の仕組み 3 点（生成物のぶつかりの自動解消・release-check・スキルの教訓）
 - 利用者の了承（2026-11-29）。生成物（`test-catalog.md`・`ROUTE-MAP.md`・`FEATURE-MAP.md`）が rebase のたびにぶつかり、手で作り直していた。`.gitattributes` で生成物に `merge=regen`・`ISSUES.md` にも `merge=union` を指し、merge driver（`app/maintenance/git_merge.py`・`./deck.sh git-setup` で clone ごとに 1 回登録）が普通の 3 方向の合流を試し、ぶつかったら自分側（rebase では main 側）を取る。dev-check に「生成物が古くない」（目録・ルートマップに `--check` を足した）と「git の合流の設定」（未登録は案内だけ）を追加。
 - `./deck.sh release-check`（`app/maintenance/release_check.py`）: Release の前に、本物の GitHub へ読むだけの通信で、本体の更新の確認（`_remote_release`。`status()` は本番の checkout を要求し worktree では断られるため通信の部分を直接）・Add-on の Release の情報と成果物の選択・Strata/Maya-S/Radiance/Sly-Radiance の最新版の確認を試す。何もダウンロード・適用しない。新しい出口は作らず既存の egress 経由の関数を呼ぶ（ルートマップの `ext-release-update` に記載）。2026-11-29 の v0.223 の StreamClosed を模擬の試験が見逃したことの対策。

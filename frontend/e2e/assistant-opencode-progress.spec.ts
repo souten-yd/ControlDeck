@@ -119,7 +119,7 @@ for (const width of [320, 1280]) {
     await page.evaluate(() => localStorage.setItem("cd-chat-conversation", "g1"));
     await page.goto("/assistant");
     const shell = page.locator("[data-assistant-shell]");
-    await expect(shell.locator('[data-gen-phase="prefill"]')).toContainText("プリフィル中");
+    await expect(shell.locator('[data-gen-phase="prefill"]')).toContainText("プリフィル");
     const list = shell.locator("[data-assistant-todos]");
     await expect(list).toContainText("1/3");
     await expect(list).toContainText("波形の計算を実装する");

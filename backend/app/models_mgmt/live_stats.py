@@ -133,7 +133,9 @@ def snapshot(port: int) -> dict:
     return {
         "busy": len(rows), "prefilling": len(prefilling), "phase": phase,
         "tokens_per_second": round(live if generating else last.decode_tps, 1),
-        "tokens_per_second_single": round(last.decode_tps, 1),
+        # 1 本あたり: 生成中の本数で割る（以前は常に直前の 1 件の値で、2 本同時のときも「1本あたり」に
+        # 前の会話の速さを出していた）。生成していなければ直前の値。
+        "tokens_per_second_single": round(live / len(generating) if generating and live > 0 else last.decode_tps, 1),
         "prefill_tokens_per_second": round(last.prefill_tps, 1),
         "last_prompt_tokens": last.prompt_tokens, "last_completion_tokens": last.completion_tokens,
     }
@@ -196,6 +198,41 @@ def context_from_metrics(data: object) -> int | None:
         if prompt:
             return prompt + num(last.get("output_tokens"))
     return None
+
+
+def speeds_from_metrics(data: object) -> dict:
+    """Strata / Maya-S の `/metrics` が自分で測った速さ。ControlDeck が中継の時間から推すより正確。
+
+    推す方法には 2 つの誤りがある。(1) 前処理: 中継した「プロンプト全体 ÷ 最初の 1 文字までの時間」は、
+    キャッシュから読んだ分も数えるので、長い会話ほど実際より大きく出る。エンジンは「実際に読んだトークン
+    ÷ 読んだ時間（prompt_ms）」を持っている。(2) 生成: 流れてきた塊の数を数えると、先読み（MTP）で
+    1 塊に複数トークンが入る分だけ少なく出る。エンジンは数えたトークンで速さを出している。
+
+    返す値: live（生成中の 1 本あたり tok/s。生成していなければ 0）・decode（直前の 1 件の生成速度）・
+    prefill（直前の 1 件の前処理速度）。分からない値は 0。
+    """
+    out = {"live": 0.0, "decode": 0.0, "prefill": 0.0}
+    if not isinstance(data, dict):
+        return out
+
+    def num(value: object) -> float:
+        return float(value) if isinstance(value, (int, float)) and not isinstance(value, bool) else 0.0
+
+    live = data.get("live") if isinstance(data.get("live"), dict) else {}
+    if str(live.get("state") or "") == "generating":
+        out["live"] = num(live.get("tok_s"))
+    requests = data.get("requests") if isinstance(data.get("requests"), list) else []
+    for item in requests:      # 新しい順。速さが測れた最初の 1 件（1 トークンだけの試し打ちは測れない）
+        if not isinstance(item, dict):
+            continue
+        if not out["decode"]:
+            out["decode"] = num(item.get("decode_tok_s"))
+        read, ms = num(item.get("prompt_read")), num(item.get("prompt_ms"))
+        if not out["prefill"] and read > 0 and ms > 0:
+            out["prefill"] = read / (ms / 1000.0)
+        if out["decode"] and out["prefill"]:
+            break
+    return out
 
 
 def last_context(port: int) -> int | None:

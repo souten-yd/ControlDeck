@@ -3,8 +3,8 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 311 ファイル、3340 テスト（目的の未記入 93 ファイル）
-- E2E: 164 spec、394 テスト
+- backend: 312 ファイル、3348 テスト（目的の未記入 93 ファイル）
+- E2E: 165 spec、395 テスト
 
 ## backend（backend/tests）
 
@@ -2416,6 +2416,8 @@
 - `test_busy_during_covers_requests_that_ended_since_the_last_sample`
 - `test_context_from_engine_metrics`
 - `test_external_model_calls_are_not_a_local_llm_working` — 外部モデル（ゲートウェイ経由の cloud:・外の URL）を待っている間は、LLM の電気代に数えない。
+- `test_speeds_come_from_the_engine_own_numbers` — Strata / Maya-S は自分で測った速さを持つ。中継の時間から推した値より優先する。
+- `test_per_request_speed_divides_by_generating_requests` — 生成中の「1本あたり」は、生成している本数で割った値。前の会話の値を出さない。
 
 ### backend/tests/test_llama_idle_external_clients.py
 
@@ -2448,6 +2450,7 @@
 - `test_capacity_api_excludes_embedding_and_reranker` — embedding / reranker は RAG の補助で並列駆動の対象ではない。
 - `test_throughput_survives_polling_slower_than_the_window` — 見に来る間隔が窓より広くても速度が出ること。
 - `test_throughput_starts_over_after_a_long_silence` — 間が空きすぎたら測り直す。
+- `test_throughput_is_not_diluted_by_idle_time_in_the_window` — 動いていない間を割り算に入れない。
 
 ### backend/tests/test_llama_reload_cost.py
 
@@ -2673,6 +2676,7 @@
 - `test_hy4_list_row_reads_the_manifest_sizes_and_memory`
 - `test_hy4_xs_files_cover_trunk_ngram_and_mmproj_in_one_folder`
 - `test_hy4_bigger_sizes_keep_the_shared_ngram_and_mmproj_in_the_xs_folder`
+- `test_glm_derisked_files_are_at_the_repo_root` — Maya-M-Derisked は repo の直下にファイルがある（Maya 本体の "folder": ""）。取得の道へ手元のフォルダ名を付けない。
 
 ### backend/tests/test_maya_register.py
 
@@ -2913,6 +2917,15 @@
 - `test_openai_payload_carries_reasoning_effort`
 - `test_llama_instance_api_accepts_think`
 - `test_migration_moves_shared_reasoning_to_each_model` — 共通設定を消しただけだと体感が変わるので、旧値を個別未設定のモデルへ落とす。
+
+### backend/tests/test_model_wait_phase.py
+
+目的: 会話の始まりの段（起動・順番待ち・プリフィル）を実態どおり出す（models_mgmt/model_wait.py）。 目的: 最初の 1 トークンが出るまでの間、モデルを起動している間や他のモデルの起動を待っている間に 「プリフィル中」と出さない。載っていてプロンプトを読んでいる間だけプリフィルと出す。 根拠: 2026-11-29 利用者「AI アシスタントでモデルをロードしていなくて会話を始めると『プリフィル中』と表示されるが、 実際はモデルのロード中だったり、状態がおかしい」。会話の最初に一律で phase=prefill を送っていた。
+
+- `test_loaded_model_is_prefill_and_unloaded_is_loading`
+- `test_waiting_for_another_start_names_the_model_being_waited_for`
+- `test_external_model_is_not_called_prefill` — クラウドなどこちらで段が見えないモデルは、プリフィルと言わず応答待ち。
+- `test_scheduler_reports_why_a_request_is_waiting`
 
 ### backend/tests/test_models_local_register.py
 
@@ -5122,6 +5135,12 @@
 
 - model picker: grouped list, same model across modes, per conversation (${width}px ${scheme})
 - Models frontier: OpenCode model is chosen and saved here (${width}px ${scheme})
+
+### frontend/e2e/assistant-model-wait-phase.spec.ts
+
+目的: 目的: 会話の始まりの段（モデルを起動中・順番待ち（何を待っているか）・読み込み中（プリフィル））が、段ごとに 別の文言で出て、320px でも横にあふれないこと。 根拠: 2026-11-29 利用者「モデルをロードしていなくて会話を始めると『プリフィル中』と表示されるが、実際はモデルの ロード中だったり、状態がおかしい」。一律で「プリフィル中」と出していた。
+
+- start of a chat shows ${item.phase} as its own stage (${width}px)
 
 ### frontend/e2e/assistant-offline-research.spec.ts
 
