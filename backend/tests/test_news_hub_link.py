@@ -1,4 +1,4 @@
-"""目的: ControlDeck の「Noesisとつなぐ」（app/news/hub_link.py・hub_sync.py・hub_jobs.py と News 設定の hub 節）の試験。
+"""目的: ControlDeck の「Noesis とつなぐ」（app/news/hub_link.py・hub_sync.py・hub_jobs.py と News 設定の hub 節）の試験。
 **ハブの本物のコード（QnapNewsHub の uvicorn を一時の置き場で起こす）と往復**させ、つなぐ → 指紋 → 鍵を渡す → 差分 → 仕事を借りて返す → 画像を送る を通す。
 ハブのリポジトリ（既定 /data1tb/ControlDeck/QnapNewsHub。環境変数 NEWSHUB_REPO で変える）の venv が無い環境では、往復の試験だけ skip する（それ以外はハブ無しで動く）。
 外へは通信せず（127.0.0.1 だけ）、LLM と画像生成のモデルは模擬（ローカル LLM を呼ばない）。

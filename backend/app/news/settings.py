@@ -34,7 +34,7 @@ DEFAULTS: dict = {
     "rag": {"enabled": True, "fulltext": False, "on_prune": "keep"},
     # 画像の無い記事に AI でイメージ画像を作る（CPU だけ。機能「ニュースの画像生成（CPU）」が要る。既定は切）
     "imagegen": {"enabled": False, "tier": "small", "threads": 8, "max_per_run": 30},
-    # Noesisとつなぐ（app/news/hub_*.py。2026-11-25 利用者の案 C）。既定はローカル（今の動きを変えない）。ハブの設定とは別。
+    # Noesis とつなぐ（app/news/hub_*.py。2026-11-25 利用者の案 C）。既定はローカル（今の動きを変えない）。ハブの設定とは別。
     "hub": {"source": "local", "sync_minutes": 5, "kinds": ["items", "entities", "events"], "channels": [], "categories": [],
             "features": {"imagegen": False, "reader": True, "rag": True, "expand_patent": False, "expand_web": False, "expand_rag": True},
             "jobs": {"enabled": False, "kinds": ["summarize_hq", "extract_retry", "image"], "max_per_run": 5, "interval_minutes": 15}},

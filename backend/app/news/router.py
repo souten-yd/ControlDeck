@@ -517,7 +517,7 @@ def _semantic_items(db: Session, user_id: int, hits: list[dict]) -> list[dict]:
     return store.mark_reader_failed(db, out)
 
 
-# ---- Noesisとつなぐ（app/news/hub_link.py・hub_sync.py・hub_jobs.py。設定の管理権限が要る） ----
+# ---- Noesis とつなぐ（app/news/hub_link.py・hub_sync.py・hub_jobs.py。設定の管理権限が要る） ----
 
 HUB_MANAGE = Depends(require_permission("settings.manage"))
 

@@ -1155,7 +1155,7 @@ async def run_search_tool(call: dict, *, searx, register, max_chars: int, now=No
 
 
 async def _hub_expand_searches(query: str, sites, time_range: str, limit: int, searx) -> list[list[dict]]:
-    """Noesisの関係・概要で広げた語で、追加の検索を最大 2 本（元の語＋広げた語）。設定で切ってあれば・つながっていなければ空。
+    """Noesis の関係・概要で広げた語で、追加の検索を最大 2 本（元の語＋広げた語）。設定で切ってあれば・つながっていなければ空。
     追加の検索の失敗は無視する（元の検索の結果は変えない）。外部への出口の検査（ensure_external_allowed）は search_web の中で同じにかかる。"""
     from app.knowledge import hub_expand
 

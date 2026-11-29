@@ -1,4 +1,4 @@
-"""Noesisの仕事を借りる係（`POST /jobs/claim` → 種類ごとの処理 → `POST /jobs/complete`）。
+"""Noesis の仕事を借りる係（`POST /jobs/claim` → 種類ごとの処理 → `POST /jobs/complete`）。
 
 2026-11-25 利用者「ControlDeck に QNAP ニュースハブとつなぐ機能」。ハブは「分析の仕事」を列に積み、つないだ ControlDeck が借りて（lease）返す
 （QnapNewsHub の jobs.py）。ハブの NAS には重い LLM・画像生成が無いので、ControlDeck の既存の処理を貸す。

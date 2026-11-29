@@ -1,4 +1,4 @@
-"""Noesisとつなぐ（ペアリング・鍵の封じた受け渡し・状態の保存・ハブへの呼び出し）。
+"""Noesis とつなぐ（ペアリング・鍵の封じた受け渡し・状態の保存・ハブへの呼び出し）。
 
 2026-11-25 利用者「ControlDeck に QNAP ニュースハブとつなぐ機能」（docs/PLAN-integrated-knowledge.md 1.5 章・案 C。相手の仕様は QnapNewsHub の docs/DESIGN.md 3 章）。
 
@@ -250,7 +250,7 @@ def pair(url: str, code: str, name: str = NAME_DEFAULT) -> dict:
                      public_key=base64.b64encode(mine).decode(), hub_public_key=base64.b64encode(hub_pub).decode(), hub_fingerprint=theirs,
                      my_fingerprint=fingerprint(mine), paired_at=now_iso())
     update(apply)
-    logger.info("Noesisとつなぎました（指紋の確認待ち）")
+    logger.info("Noesis とつなぎました（指紋の確認待ち）")
     return {**public_view(), "claimed_fingerprint_matches": (not claimed) or claimed == theirs}
 
 

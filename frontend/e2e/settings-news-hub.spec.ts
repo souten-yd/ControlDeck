@@ -1,7 +1,7 @@
 import { expect, test } from "@playwright/test";
 import { establishSession, hasSession } from "./support/session";
 
-/** 設定 → ニュースの「Noesisとつなぐ」: 出どころ・つなぐ（指紋の見比べ）・鍵を渡す・診断・つなぎを切る。API は page.route で模擬する（ハブへは通信しない）。
+/** 設定 → ニュースの「Noesis とつなぐ」: 出どころ・つなぐ（指紋の見比べ）・鍵を渡す・診断・つなぎを切る。API は page.route で模擬する（ハブへは通信しない）。
  *  根拠: 2026-11-25 利用者「ControlDeck に QNAP ニュースハブとつなぐ機能」。指紋を利用者が見比べるまで使い始めない／トークン・鍵を画面に出さない／320 で崩れない。 */
 const hubSettings = {
   source: "local", sync_minutes: 5, kinds: ["items", "entities", "events"], channels: [], categories: [],
@@ -49,7 +49,7 @@ for (const width of [1280, 320]) {
     });
     await page.route(/\/api\/v1\/news\/hub\/secret$/, (route) => { secrets += 1; status = { ...status, secret: { sent_at: "2026-11-25T01:03:00Z", error: "" } }; return route.fulfill({ json: status }); });
     await page.goto("/settings/news?tab=hub");
-    const card = page.getByRole("region", { name: "Noesisとつなぐ" });
+    const card = page.getByRole("region", { name: "Noesis とつなぐ" });
     await expect(card.getByTestId("hub-effective")).toContainText("この PC が自分で集めています");      // 既定はローカル
     await expect(card.getByRole("radio", { name: "ローカル" })).toBeChecked();
     // 「探す」: 見つけたハブを一覧（名前・版・URL・指紋）で出し、選ぶと URL が入る（つなぐのは番号と指紋の見比べのまま）
@@ -113,7 +113,7 @@ test("Noesis: 同期の失敗が診断に出る・違う指紋は破棄できる
   await page.route(/\/api\/v1\/news\/hub$/, (route) => route.fulfill({ json: status }));
   await page.route(/\/api\/v1\/news\/hub\/confirm$/, (route) => { denied = route.request().postData() ?? ""; status = { ...empty }; return route.fulfill({ json: status }); });
   await page.goto("/settings/news?tab=hub");
-  const card = page.getByRole("region", { name: "Noesisとつなぐ" });
+  const card = page.getByRole("region", { name: "Noesis とつなぐ" });
   await card.getByRole("button", { name: "違う（破棄する）" }).click();
   await expect(card.getByTestId("hub-pair-form")).toBeVisible();
   expect(denied).toContain("false");

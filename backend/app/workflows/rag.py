@@ -393,7 +393,7 @@ async def search(
 
 
 async def _hub_expand_hits(collection: str, question: str, top_k: int, found: list[dict]):
-    """Noesisの関係・概要で語を広げた問い（OR）でも引き、元の結果へ RRF で融合する。設定で切ってあれば・つながっていなければ・広げる語が無ければ None（元の語だけ）。
+    """Noesis の関係・概要で語を広げた問い（OR）でも引き、元の結果へ RRF で融合する。設定で切ってあれば・つながっていなければ・広げる語が無ければ None（元の語だけ）。
     測定と根拠は docs/implementation-status.md「ハブの関係・概要で検索の語を広げる」。"""
     from app.knowledge import hub_expand
 

@@ -61,7 +61,7 @@ class NewsItem(Base):
     img_prompt: Mapped[str] = mapped_column(Text, default="", server_default="")
     # 下ごしらえの試行の回数（失敗のたびに +1。PREP_DONE なら済み。3 回で諦めて次の取得でも送らない）
     prep_tries: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
-    # Noesisから取り込んだ記事のハブ側の id（自分で集めた記事は NULL）。借りた仕事・差分の削除・更新の突き合わせに使う（app/news/hub_sync.py）
+    # Noesis から取り込んだ記事のハブ側の id（自分で集めた記事は NULL）。借りた仕事・差分の削除・更新の突き合わせに使う（app/news/hub_sync.py）
     hub_id: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)
     # ハブが持つ画像（ハブの中の道。認証が要る）。まだ取り込めていない間だけ入る。取り込んだら空にして image_url を自分の道にする
     hub_image: Mapped[str] = mapped_column(String(300), default="", server_default="")
