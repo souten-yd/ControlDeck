@@ -15,7 +15,7 @@ import hashlib
 import json
 import logging
 
-from app.knowledge import context, ingest, store
+from app.knowledge import context, ingest, intake, store
 
 logger = logging.getLogger("control_deck.news.rag")
 
@@ -30,7 +30,7 @@ def ensure_collection() -> store.CollectionRef:
     ref = store.find_collection(COLLECTION)
     if ref is not None:
         return ref
-    return store.create_collection(COLLECTION, shard="news", kind="news", sensitivity="public",
+    return intake.create_collection(COLLECTION, policy_kind="news", kind="news", shard="news",
                                    description="ニュースの専門ページで取った記事（公開情報）")
 
 
@@ -101,6 +101,7 @@ async def ingest_items(items: list[dict], channel_names: dict[str, list[str]], *
     have = await asyncio.to_thread(_existing_sha, [i["url"] for i, _, _ in prepared])
     todo = [(i, t, b) for i, t, b in prepared if have.get(i["url"]) != hashlib.sha256(t.encode("utf-8")).hexdigest()]
     added, embedded = 0, True
+    admission = await asyncio.to_thread(intake.admit, COLLECTION, kind="news")   # 公開の区分は入口の「種類=news」の規則
     for start in range(0, len(todo), BATCH):
         part = todo[start:start + BATCH]
         chunk_lists = [ingest.paragraph_chunks(text) for _, text, _ in part]
@@ -111,8 +112,8 @@ async def ingest_items(items: list[dict], channel_names: dict[str, list[str]], *
             meta = {"kind": item["kind"], "source_key": item["source_key"], "published_at": item["published_at"],
                     "topics": item.get("topics", []), "channels": channel_names.get(item["url"], []), "fulltext": has_body}
             await asyncio.to_thread(
-                store.add_document, COLLECTION, chunks, source=item["source"], title=item["title"], url=item["url"], ext_id=item["url"],
-                sha256=hashlib.sha256(text.encode("utf-8")).hexdigest(), body=text, sensitivity="public", meta=meta,
+                intake.write, admission, chunks, source=item["source"], title=item["title"], url=item["url"], ext_id=item["url"],
+                sha256=hashlib.sha256(text.encode("utf-8")).hexdigest(), body=text, meta=meta,
                 model=model if ok else "", identifiers=[])
             added += 1
         await asyncio.sleep(0)       # 取得の後に少しずつ（ほかの処理に道を譲る）

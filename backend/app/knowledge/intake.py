@@ -11,12 +11,17 @@
 - 規格の分野（shard=standards）は license_input（入手経路など）が無いと admit が断る。汎用の口（資料集の文書追加・
   取り込みジョブ・PDF・グラフ・コピー・RAG ノード・一括取り込み）は license_input を持たないので、規格へは入れない。
   経路ごとに「規格なら 422」を書かない。規格は knowledge/standards.py（利用者の入力から license_input を作る）だけが入れる。
-- ``store.add_document`` を呼んでよいのはこのファイルだけ（news の記事は別の設計で扱う。tests/test_knowledge_intake.py が
-  入口の外からの呼び出しをコードで検出する）。
+- ``store.add_document`` を呼んでよいのはこのファイルだけ（tests/test_knowledge_documents.py が入口の外からの呼び出しを
+  コードで検出する）。
+- **方針（policy）**: 区分（sensitivity）・AI 利用（ai_use）・守る資料か（protected）・本文の保存の可否は ``admit`` が
+  1 回だけ決め、文書の meta.policy に書く。後の段（分割・埋め込み・図表の説明・作り直し・外部 LLM への送信の関門）は
+  この値を読むだけで、自分では判定しない。読み出し側（knowledge/protection.py）は meta.policy を読む（policy が無い古い
+  文書だけ、従来どおり分野・区分から ``protected_for`` で推測する＝安全側）。種類（kind）ごとの既定は KIND_RULES の表。
 """
 from __future__ import annotations
 
 import asyncio
+import json
 from dataclasses import dataclass, field
 
 from app.knowledge import standards_license as sl
@@ -28,16 +33,79 @@ STANDARDS_ENTRY_MESSAGE = ("規格は Knowledge › 規格 から登録してく
 
 LicenseInput = sl.LicenseRecord
 
+POLICY_VERSION = 1
+LOCAL_ONLY_AI_USE = ("local_only", "prohibited")
+# 守る資料の分野（自分のアイデア＝特許の分野・規格）。公開と明示された特許の分野の文書だけ守らない。
+PROTECTED_SHARDS = ("patents", "standards")
+
+# 種類（kind）ごとの区分の規則。経路（API・ノード・取得ループ）は種類を名乗るだけで、区分は自分では決めない。
+#   public: 公開情報（インターネット・公式 API から取ったもの）。区分は常に public
+#   confidential: 常に機密（会話の資料。公開へは上げない）
+#   それ以外は、利用者の指定 → 資料集の区分の順。機密の資料集へ public を入れるには allow_public が要る
+KIND_RULES: dict[str, str] = {
+    "document": "inherit",           # 画面・API・ノードからの汎用の取り込み
+    "bulk": "inherit",               # 一括取り込み（NDJSON/CSV）
+    "workflow": "inherit",           # ワークフローのノード
+    "patent_literature": "inherit",  # 特許・論文の文献（既定は機密。公開済みの公報だけ allow_public で public）
+    "rebuild": "inherit",            # 作り直し（既存の文書の区分を引き継ぐ）
+    "standard": "inherit",           # 規格（ライセンス判定は license_input）
+    "news": "public",                # ニュースの記事
+    "public_source": "public",       # 公式 API・フィードから取った公開データ
+    "conversation": "confidential",  # 会話の添付・会話の資料
+    # 保存の道がまだ無い種類（Web 調査の結果・生成物を知識へ載せるときは、新しい経路を作らずこの種類で入口を通す。
+    # 既定は機密＝守る側。生成物は入力のうち最も厳しい区分を継承する規則を、保存の道を作るときに足す）
+    "web_research": "inherit",
+    "generated": "inherit",
+}
+
 
 @dataclass(frozen=True)
 class Admission:
-    """入口の判定の結果。write だけがこれを受け取って DB へ書く。"""
+    """入口の判定の結果（方針）。write だけがこれを受け取って DB へ書く。後の段は値を読むだけ。"""
     collection: str
     shard: str
     store_fulltext: bool = True
-    ai_use: str | None = None          # None は呼び出し元の指定に従う（規格だけ判定で決まる）
+    ai_use: str | None = None          # admit が必ず決める。None は入口を通っていない入れ物（write が断る）
     meta: dict = field(default_factory=dict)
     decision: dict | None = None
+    kind: str = "document"
+    sensitivity: str | None = None
+    policy: dict | None = None
+
+    @property
+    def embed_allowed(self) -> bool:
+        """埋め込み・図表の説明など AI 処理をしてよいか（本文を保存する文書で、利用が禁止でないとき）。後の段はこれを読む。"""
+        return bool(self.store_fulltext and self.ai_use in ("local_only", "allowed"))
+
+
+def protected_for(shard: str, sensitivity: str, ai_use: str) -> bool:
+    """守る資料か（外へ出さない・ローカル LLM だけ）。方針を作るとき（admit）と、方針の無い古い文書の読み出し
+    （protection.py）が同じ規則を使う＝この規則はここだけ。"""
+    if ai_use in LOCAL_ONLY_AI_USE:
+        return True
+    if shard == "standards":
+        return True
+    return shard == "patents" and sensitivity != "public"
+
+
+def policy_of(doc: dict) -> dict | None:
+    """文書（検索の行・文書の辞書）に付いた方針を読む。区分・AI 利用が文書の列と食い違う（列だけ後から変わった）ものは
+    古い方針として使わない（None＝従来の推測へ戻る）。"""
+    raw = doc.get("policy")
+    if raw is None and isinstance(doc.get("meta"), dict):
+        raw = doc["meta"].get("policy")
+    if isinstance(raw, str):
+        try:
+            raw = json.loads(raw)
+        except json.JSONDecodeError:
+            return None
+    if not isinstance(raw, dict) or "protected" not in raw:
+        return None
+    if "sensitivity" in doc and doc["sensitivity"] != raw.get("sensitivity"):
+        return None
+    if "ai_use" in doc and doc["ai_use"] != raw.get("ai_use"):
+        return None
+    return raw
 
 
 def evaluate_license(record: LicenseInput) -> sl.Decision:
@@ -56,28 +124,78 @@ def license_from_meta(meta: dict) -> LicenseInput | None:
                             reviewed_on=inp.get("reviewed_on", ""), storage=inp.get("storage"), ai_use=inp.get("ai_use"))
 
 
-def admit(collection: str, license_input: LicenseInput | None = None) -> Admission:
-    """書き込んでよいかと、保存・AI 利用の範囲を決める（同期。スレッドで呼んでもよい）。"""
+def _decide_sensitivity(ref: store.CollectionRef, kind: str, requested: str | None, allow_public: bool) -> tuple[str, bool]:
+    """区分を決める。戻りは (区分, 公開の指定を機密のまま保ったか)。"""
+    if requested is not None and requested not in store.SENSITIVITY:
+        raise store.KnowledgeError(f"不正な機密区分: {requested}")
+    rule = KIND_RULES[kind]
+    if rule == "public":
+        return "public", False
+    if rule == "confidential":
+        return "confidential", requested == "public"
+    level = requested or ref.sensitivity
+    if level == "public" and ref.sensitivity == "confidential" and not allow_public:
+        return "confidential", True      # 機密の資料集は下げない（公開にするのは allow_public を明示したときだけ）
+    return level, False
+
+
+def admit(collection: str, license_input: LicenseInput | None = None, *, kind: str = "document",
+          sensitivity: str | None = None, ai_use: str | None = None, allow_public: bool = False,
+          public: bool = False) -> Admission:
+    """書き込んでよいかと、区分・保存・AI 利用の範囲（方針）を決める（同期。スレッドで呼んでもよい）。
+
+    kind: 種類（KIND_RULES）。sensitivity / ai_use: 利用者・呼び出し元の指定（規則で上書きされうる）。
+    allow_public: 機密の資料集へ公開の文書を入れてよい（利用者が明示したとき）。
+    public: 利用者が「公開済みの資料」と明示した（公開の指定と allow_public を合わせたもの。公開化の唯一の道）。"""
+    if kind not in KIND_RULES:
+        raise store.KnowledgeError(f"不明な種類: {kind}")
+    if ai_use is not None and ai_use not in store.AI_USE:
+        raise store.KnowledgeError(f"不正な ai_use: {ai_use}")
     ref = store.require_collection(collection)
-    if ref.shard != STANDARDS_SHARD:
-        return Admission(collection=collection, shard=ref.shard)
-    if license_input is None:
-        raise store.KnowledgeError(STANDARDS_ENTRY_MESSAGE)
-    decision = evaluate_license(license_input)
-    return Admission(
-        collection=collection, shard=ref.shard, store_fulltext=decision.storage == "shared_server",
-        ai_use=decision.ai_use, decision=decision.to_dict(),
-        meta={"license": decision.to_dict(),
-              "license_input": {"instrument": license_input.instrument, "permission_ref": license_input.permission_ref,
-                                "reviewer": license_input.reviewer, "reviewed_on": license_input.reviewed_on,
-                                "storage": license_input.storage, "ai_use": license_input.ai_use}})
+    meta: dict = {}
+    decision: dict | None = None
+    store_fulltext = True
+    if ref.shard == STANDARDS_SHARD:
+        if license_input is None:
+            raise store.KnowledgeError(STANDARDS_ENTRY_MESSAGE)
+        decided = evaluate_license(license_input)
+        decision = decided.to_dict()
+        store_fulltext = decided.storage == "shared_server"
+        ai_use = decided.ai_use          # 規格の利用は判定の値（呼び出し元の指定は効かない）
+        meta = {"license": decision,
+                "license_input": {"instrument": license_input.instrument, "permission_ref": license_input.permission_ref,
+                                  "reviewer": license_input.reviewer, "reviewed_on": license_input.reviewed_on,
+                                  "storage": license_input.storage, "ai_use": license_input.ai_use}}
+        kind = "standard"
+    if public:
+        sensitivity, allow_public = "public", True
+    level, kept = _decide_sensitivity(ref, kind, sensitivity, allow_public)
+    ai_use = ai_use or "allowed"
+    policy = {"v": POLICY_VERSION, "kind": kind, "shard": ref.shard, "sensitivity": level, "ai_use": ai_use,
+              "protected": protected_for(ref.shard, level, ai_use), "store_fulltext": store_fulltext,
+              "sensitivity_kept": kept, "decided_by": "intake"}
+    return Admission(collection=collection, shard=ref.shard, store_fulltext=store_fulltext, ai_use=ai_use,
+                     meta={**meta, "policy": policy}, decision=decision, kind=kind, sensitivity=level, policy=policy)
 
 
-def write(admission: Admission, chunks: list[store.NewChunk], *, ai_use: str = "allowed", meta: dict | None = None,
+def create_collection(name: str, *, policy_kind: str = "document", **kwargs) -> store.CollectionRef:
+    """資料集を作る。既定の区分は種類（KIND_RULES）で決まる（公開の種類だけ public・それ以外は機密）。
+    経路は区分を自分では渡せない（公開の資料集を作る道は、公開の種類を名乗る入口だけ）。"""
+    if policy_kind not in KIND_RULES:
+        raise store.KnowledgeError(f"不明な種類: {policy_kind}")
+    if "sensitivity" in kwargs:
+        raise store.KnowledgeError("資料集の区分は種類で決まります（intake.create_collection へ渡せません）")
+    sensitivity = "public" if KIND_RULES[policy_kind] == "public" else "confidential"
+    return store.create_collection(name, sensitivity=sensitivity, **kwargs)
+
+
+def write(admission: Admission, chunks: list[store.NewChunk], *, meta: dict | None = None,
           body: str | None = None, **kwargs) -> dict:
-    """判定済みの文書を DB へ書く。保存が許されないなら本文は書かない。規格の ai_use は判定の値で上書きする。"""
-    if not isinstance(admission, Admission):
+    """判定済みの文書を DB へ書く。保存が許されないなら本文は書かない。区分・AI 利用は方針の値だけを使う。"""
+    if not isinstance(admission, Admission) or not admission.policy or admission.ai_use is None:
         raise store.KnowledgeError("入口（intake.admit）の判定がありません")
+    if "sensitivity" in kwargs or "ai_use" in kwargs:
+        raise store.KnowledgeError("区分・AI 利用は入口（intake.admit）で決めます。write へは渡せません")
     # 入れ物（Admission）は入口の外でも作れてしまうので、書く直前に本当の分野を確かめ直す。分野を偽った入れ物や、
     # 判定の記録の無い規格の入れ物では書かない（2026-11-29 Claude のレビュー）。
     if store.require_collection(admission.collection).shard != admission.shard:
@@ -89,13 +207,16 @@ def write(admission: Admission, chunks: list[store.NewChunk], *, ai_use: str = "
         if not chunks:
             raise store.KnowledgeError("保存が許されない文書は題名などの断片だけを渡してください")
     merged = {**(meta or {}), **admission.meta}
-    return store.add_document(admission.collection, chunks, ai_use=admission.ai_use or ai_use, meta=merged or None,
-                              body=body if admission.store_fulltext else None, **kwargs)
+    return store.add_document(admission.collection, chunks, ai_use=admission.ai_use, sensitivity=admission.sensitivity,
+                              meta=merged or None, body=body if admission.store_fulltext else None, **kwargs)
 
 
-def intake(collection: str, chunks: list[store.NewChunk], *, license_input: LicenseInput | None = None, **kwargs) -> dict:
+def intake(collection: str, chunks: list[store.NewChunk], *, license_input: LicenseInput | None = None,
+           kind: str = "document", sensitivity: str | None = None, ai_use: str | None = None,
+           allow_public: bool = False, **kwargs) -> dict:
     """判定して書く（分割・埋め込みの前後に判定の値が要らない経路の入口）。"""
-    return write(admit(collection, license_input), chunks, **kwargs)
+    return write(admit(collection, license_input, kind=kind, sensitivity=sensitivity, ai_use=ai_use,
+                       allow_public=allow_public), chunks, **kwargs)
 
 
 async def aintake(collection: str, chunks: list[store.NewChunk], **kwargs) -> dict:

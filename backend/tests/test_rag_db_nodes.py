@@ -13,11 +13,11 @@ def run(coro):
 def test_chunkers():
     from app.workflows import chunkers
 
-    assert chunkers.chunk("", {"strategy": "fixed", "size": 800}) == []
-    assert [c.text for c in chunkers.chunk("short", {"strategy": "fixed", "size": 800})] == ["short"]
-    chunks = chunkers.chunk("x" * 2000, {"strategy": "fixed", "size": 800, "overlap": 100})
+    assert chunkers.chunk("", {"strategy": "recursive", "size": 800}) == []
+    assert [c.text for c in chunkers.chunk("short", {"strategy": "recursive", "size": 800})] == ["short"]
+    chunks = chunkers.chunk("x" * 2000, {"strategy": "recursive", "size": 800, "overlap": 100})
     assert len(chunks) >= 2
-    assert all(len(c.text) <= 800 for c in chunks)
+    assert all(len(c.text) <= 800 + 100 for c in chunks)   # 再帰分割は直前の末尾（overlap）を前へ足す
     # parent_child は子が親テキストを保持する
     pc = chunkers.chunk("段落一。文が続く。\n\n段落二。別の内容。", {"strategy": "parent_child", "size": 20, "parent_mode": "paragraph", "parent_size": 100})
     assert pc and all(c.parent for c in pc)

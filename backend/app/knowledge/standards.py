@@ -23,8 +23,8 @@ def ensure_collection() -> store.CollectionRef:
     if ref is None:
         from app.workflows import rag
 
-        ref = store.create_collection(COLLECTION, shard="standards", kind="standard", sensitivity="confidential",
-                                      config=dict(rag.DEFAULT_CONFIG), description="規格（番号・版・条項）")
+        ref = intake.create_collection(COLLECTION, policy_kind="standard", shard="standards", kind="standard",
+                                       config=dict(rag.DEFAULT_CONFIG), description="規格（番号・版・条項）")
     return ref
 
 

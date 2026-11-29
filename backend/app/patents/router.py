@@ -574,14 +574,15 @@ def literature(user: User = VIEW):
 async def add_literature(body: LiteratureBody, request: Request, user: User = Depends(EDIT), db=Depends(get_db)):
     """公報・論文などを特許の分野（patents.sqlite3）へ取り込む。既定は機密。公開済みの公報だけ public にできる。"""
     from app.jobs import service as jobs
+    from app.knowledge import intake
     from app.knowledge import store as kstore
     from app.workflows import rag
 
     if not (body.text.strip() or body.url.strip() or body.path.strip()):
         raise HTTPException(status_code=422, detail="取り込むテキスト・URL・ファイルのいずれかを指定してください")
     if await asyncio.to_thread(kstore.find_collection, LITERATURE_COLLECTION) is None:
-        await asyncio.to_thread(kstore.create_collection, LITERATURE_COLLECTION, shard="patents", kind="patent",
-                                sensitivity="confidential", config=dict(rag.DEFAULT_CONFIG),
+        await asyncio.to_thread(intake.create_collection, LITERATURE_COLLECTION, policy_kind="patent_literature",
+                                shard="patents", kind="patent", config=dict(rag.DEFAULT_CONFIG),
                                 description="Patent 機能で取り込んだ公報・論文")
 
     async def run(job: jobs.Job) -> dict:
@@ -603,9 +604,8 @@ async def add_literature(body: LiteratureBody, request: Request, user: User = De
             raise rag.RagError("取り込むテキストがありません")
         job.set_progress("分割・埋め込み中", 1, 3)
         out = await rag.add_document(LITERATURE_COLLECTION, text, source or "document",
-                                     strategy="markdown" if body.url else None)
-        if body.public:
-            await asyncio.to_thread(_mark_public, out["doc_id"])
+                                     strategy="markdown" if body.url else None, kind="patent_literature",
+                                     public=body.public)   # 公開の区分は入口が決める（後から SQL で書き換えない）
         job.set_progress("完了", 3, 3)
         return out
 
@@ -615,14 +615,3 @@ async def add_literature(body: LiteratureBody, request: Request, user: User = De
                  resource_id=LITERATURE_COLLECTION, request=request,
                  metadata={"job_id": job.id, "public": body.public, "source": (body.url or body.path or "text")[:200]})
     return {"job_id": job.id}
-
-
-def _mark_public(doc_id: int) -> None:
-    from app.knowledge import store as kstore
-
-    conn = kstore.connect("patents")
-    try:
-        conn.execute("UPDATE documents SET sensitivity='public' WHERE id=?", (int(doc_id),))
-        conn.commit()
-    finally:
-        conn.close()

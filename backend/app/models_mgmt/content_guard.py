@@ -202,7 +202,7 @@ def public_fingerprints() -> np.ndarray:
             logger.exception("公開の指紋: %s を開けません", shard)
             continue
         try:
-            for row in conn.execute("SELECT id, sensitivity, ai_use FROM documents").fetchall():
+            for row in conn.execute("SELECT id, sensitivity, ai_use, CASE WHEN json_valid(meta) THEN json_extract(meta,'$.policy') END AS policy FROM documents").fetchall():
                 if _protected(dict(row), shard):
                     continue
                 fp = fingerprint(_doc_text(conn, row["id"]))
@@ -226,7 +226,7 @@ def _knowledge_items() -> list[tuple[str, str]]:
             logger.exception("守るデータの指紋: %s を開けません", shard)
             continue
         try:
-            for row in conn.execute("SELECT id, sensitivity, ai_use FROM documents").fetchall():
+            for row in conn.execute("SELECT id, sensitivity, ai_use, CASE WHEN json_valid(meta) THEN json_extract(meta,'$.policy') END AS policy FROM documents").fetchall():
                 if not _protected(dict(row), shard):
                     continue
                 body = conn.execute("SELECT text FROM bodies WHERE doc_id=?", (row["id"],)).fetchone()

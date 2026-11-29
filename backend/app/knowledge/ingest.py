@@ -1,7 +1,7 @@
 """文書の取り込み（PDF・テキスト）。分割・埋め込み・原本と図の保存・図表の説明を 1 か所にまとめる。
 
 - 一般・特許はページ（テキストは段落）単位、規格は条項単位（「4.2.1 見出し」「附属書 A」）で分割する。
-- 埋め込みは ai_use が local_only / allowed のときだけ（規格の利用判定。埋め込みも AI 処理に数える）。
+- 埋め込みなどの AI 処理は入口の方針（intake.Admission.embed_allowed）に従うときだけ（ここでは区分・AI 利用を判定しない）。
   埋め込みが使えない（モデル停止など）ときは全文検索だけで続け、結果に書く。
 """
 from __future__ import annotations
@@ -107,13 +107,15 @@ def _progress(job, message: str, done: int, total: int) -> None:
 
 
 async def ingest_pdf(collection: str, path: Path, *, title: str = "", sensitivity: str | None = None,
-                     ai_use: str = "allowed", clauses: bool = False, describe_figures: bool = True,
+                     ai_use: str | None = None, clauses: bool = False, describe_figures: bool = True,
                      license_input=None, admission: intake.Admission | None = None, meta: dict | None = None,
+                     kind: str = "document", allow_public: bool = False,
                      ext_id: str | None = None, identifiers: list | None = None, job=None, force: bool = False) -> dict:
     # 書き込みの判定は入口（intake）だけ。本文の保存・AI 利用はその結果に従う
-    admission = admission or await asyncio.to_thread(intake.admit, collection, license_input)
+    admission = admission or await asyncio.to_thread(
+        lambda: intake.admit(collection, license_input, kind=kind, sensitivity=sensitivity, ai_use=ai_use,
+                             allow_public=allow_public))
     store_fulltext = admission.store_fulltext
-    ai_use = admission.ai_use or ai_use
     _progress(job, "PDF を読んでいます", 0, 5)
     data = await asyncio.to_thread(Path(path).read_bytes)
     extracted = await pdf_ingest.extract(Path(path))
@@ -126,7 +128,7 @@ async def ingest_pdf(collection: str, path: Path, *, title: str = "", sensitivit
             png = await pdf_ingest.render_page(Path(path), page)
             if png:
                 figures.append((page, png))
-        if describe_figures and ai_use in ("local_only", "allowed"):
+        if describe_figures and admission.embed_allowed:
             for i, (page, png) in enumerate(figures):
                 _progress(job, f"図表を読み取っています（{i + 1}/{len(figures)}）", 2, 5)
                 text = await pdf_ingest.describe_page(png, job)
@@ -154,7 +156,7 @@ async def ingest_pdf(collection: str, path: Path, *, title: str = "", sensitivit
         if name and name not in title:
             title = f"{title} {name}".strip()
     model, embedded = "", False
-    if ai_use in ("local_only", "allowed") and store_fulltext:
+    if admission.embed_allowed:
         _progress(job, "埋め込みを作っています", 3, 5)
         model, embedded = await _embed(chunks, collection)
     _progress(job, "保存しています", 4, 5)
@@ -164,8 +166,7 @@ async def ingest_pdf(collection: str, path: Path, *, title: str = "", sensitivit
     result = await asyncio.to_thread(
         intake.write, admission, chunks, source=Path(path).name, title=title or Path(path).stem,
         ext_id=ext_id or f"pdf:{extracted.sha256}", sha256=extracted.sha256, body=body or None,
-        sensitivity=sensitivity, meta={**meta, "pdf": info}, model=model, ai_use=ai_use,
-        identifiers=identifiers, force=force)
+        meta={**meta, "pdf": info}, model=model, identifiers=identifiers, force=force)
     if result.get("unchanged"):
         _progress(job, "同じ PDF が登録済みです", 5, 5)
         return {**result, "pdf": info}
@@ -237,27 +238,28 @@ async def ingest_classification(collection: str, text: str, *, source: str = "")
     if not chunks:
         raise store.KnowledgeError("分類コード表の行がありません（1 行 1 コード「コード<TAB>説明」）")
     admission = await asyncio.to_thread(intake.admit, collection)
-    model, _ = await _embed(chunks, collection)
+    model = (await _embed(chunks, collection))[0] if admission.embed_allowed else ""
     return await asyncio.to_thread(intake.write, admission, chunks, source=source or "分類コード表",
                                    title=source or "分類コード表", body=text, model=model, identifiers=[])
 
 
 async def ingest_text(collection: str, text: str, *, title: str = "", source: str = "", url: str = "",
-                      clauses: bool = False, sensitivity: str | None = None, ai_use: str = "allowed",
+                      clauses: bool = False, sensitivity: str | None = None, ai_use: str | None = None,
                       license_input=None, admission: intake.Admission | None = None, meta: dict | None = None,
+                      kind: str = "document", allow_public: bool = False,
                       ext_id: str | None = None, identifiers: list | None = None, sha256: str = "", metadata_only: bool = False) -> dict:
     # 書き込みの判定は入口（intake）だけ。本文の保存・AI 利用・埋め込みはその結果に従う
-    admission = admission or await asyncio.to_thread(intake.admit, collection, license_input)
+    admission = admission or await asyncio.to_thread(
+        lambda: intake.admit(collection, license_input, kind=kind, sensitivity=sensitivity, ai_use=ai_use,
+                             allow_public=allow_public))
     store_fulltext = admission.store_fulltext and not metadata_only
-    ai_use = admission.ai_use or ai_use
     if store_fulltext:
         chunks = clause_chunks(text) if clauses else paragraph_chunks(text)
     else:
         chunks = [store.NewChunk(text=title or source, locator={"kind": "metadata"})]
     model = ""
-    if ai_use in ("local_only", "allowed") and store_fulltext:
+    if admission.embed_allowed and store_fulltext:
         model, _ = await _embed(chunks, collection)
     return await asyncio.to_thread(
         intake.write, admission, chunks, source=source or title, title=title, url=url, ext_id=ext_id,
-        sha256=sha256, body=text if store_fulltext else None, sensitivity=sensitivity, meta=meta, model=model,
-        ai_use=ai_use, identifiers=identifiers)
+        sha256=sha256, body=text if store_fulltext else None, meta=meta, model=model, identifiers=identifiers)

@@ -9,6 +9,12 @@ CLI:
   python -m app.knowledge.migrate               # 何が取り込まれるかを表示（書かない）
   python -m app.knowledge.migrate --apply       # 取り込む
   python -m app.knowledge.migrate --apply --rdh /path/to/library.sqlite3
+  python -m app.knowledge.migrate --verify-legacy                      # 旧 rag/*.db が移行先と一致するかを確かめる（書かない）
+  python -m app.knowledge.migrate --clean-legacy --backup-dir DIR      # 一致したものだけ DIR へ移す（利用者の承認が要る。下記）
+
+旧 rag/*.db の片付け（clean_legacy）: 移行先の資料集に、旧ファイルの全文書（ext_id=legacy:<旧 id>）が同じ断片の本文・順序で
+入っているものだけを対象にする。1 つでも違えば動かさない。消さずに backup-dir へ移す（戻せる）。**本番の data では
+利用者の了承を得てから**実行する（既定は検証だけで何も動かさない）。
 """
 from __future__ import annotations
 
@@ -109,7 +115,8 @@ def import_legacy_collection(path: Path) -> dict:
     # 検索は同じ名前が無ければ次元で選ぶ（store.search の allow_other_models）。
     model = str(config.get("embed_model") or LEGACY_DEFAULT_MODEL)
     kind = "conversation" if name.startswith("chat-") else "general"
-    store.create_collection(name, shard="general", kind=kind, sensitivity="confidential", config=config,
+    intake.create_collection(name, policy_kind="conversation" if kind == "conversation" else "document",
+                             shard="general", kind=kind, config=config,
                             description=str(config.get("description", "")), legacy_source=str(path))
     conn = _ro(path)
     imported_chunks = 0
@@ -220,8 +227,8 @@ def import_rdh(path: Path) -> dict:
         for coll in conn.execute("SELECT * FROM collections ORDER BY id").fetchall():
             name = f"rdh-{coll['name']}"[:64]
             if store.find_collection(name) is None:
-                store.create_collection(name, shard="patents", kind=coll["kind"] or "generic",
-                                        sensitivity="confidential", description=coll["description"] or "",
+                intake.create_collection(name, policy_kind="patent_literature", shard="patents",
+                                        kind=coll["kind"] or "generic", description=coll["description"] or "",
                                         legacy_source=f"{path}#collection={coll['id']}")
                 report["collections"] += 1
             for doc in conn.execute("SELECT * FROM documents WHERE collection_id=? ORDER BY id",
@@ -321,12 +328,78 @@ def apply_all(rdh: Path | None) -> dict:
     return out
 
 
+def verify_legacy(path: Path) -> dict:
+    """旧 rag/<name>.db の中身が、移行先（知識の DB）と一致するかを確かめる（読むだけ）。
+    ok: 取り込み済みで、全文書が同じ断片の本文・順序で移行先にある／deleted: 利用者が資料集を消した記録がある。"""
+    name = path.stem
+    status = _status(f"rag:{name}")
+    out = {"name": name, "status": status, "ok": False, "documents": 0, "chunks": 0, "problems": []}
+    if status == "deleted":
+        out.update(ok=True, note="資料集は利用者が削除済み（移行先に無いのが正）")
+        return out
+    if status != "imported":
+        out["problems"].append("まだ取り込まれていません")
+        return out
+    ref = store.find_collection(name)
+    if ref is None:
+        out["problems"].append("移行先の資料集がありません")
+        return out
+    legacy = _ro(path)
+    new = store.connect(ref.shard)
+    try:
+        for doc in legacy.execute("SELECT id FROM documents ORDER BY id").fetchall():
+            old_chunks = [r[0] or "" for r in legacy.execute(
+                "SELECT text FROM chunks WHERE doc_id=? ORDER BY idx, id", (doc["id"],))]
+            row = new.execute("SELECT id FROM documents WHERE collection_id=? AND ext_id=?",
+                              (ref.id, f"legacy:{doc['id']}")).fetchone()
+            out["documents"] += 1
+            out["chunks"] += len(old_chunks)
+            if row is None:
+                out["problems"].append(f"文書 {doc['id']} が移行先にありません")
+                continue
+            new_chunks = [r[0] for r in new.execute("SELECT text FROM chunks WHERE doc_id=? ORDER BY idx", (row["id"],))]
+            if new_chunks != old_chunks:
+                out["problems"].append(f"文書 {doc['id']} の断片が違います（旧 {len(old_chunks)}・新 {len(new_chunks)}）")
+    finally:
+        legacy.close()
+        new.close()
+    out["ok"] = not out["problems"]
+    return out
+
+
+def clean_legacy(backup_dir: Path | None = None, *, apply: bool = False) -> dict:
+    """旧 rag/*.db のうち、移行先と一致が確かめられたものだけを backup_dir へ移す（apply=False は検証の表示だけ）。
+    本番の data へは利用者の了承の後に実行する。1 つでも不一致のファイルは動かさない。"""
+    import shutil
+
+    results = [verify_legacy(p) for p in (sorted(legacy_dir().glob("*.db")) if legacy_dir().exists() else [])]
+    moved: list[str] = []
+    if apply:
+        if backup_dir is None:
+            raise ValueError("backup_dir が必要です（消さずに移します）")
+        backup_dir.mkdir(parents=True, exist_ok=True)
+        for item in results:
+            if item["ok"]:
+                src = legacy_dir() / f"{item['name']}.db"
+                shutil.move(str(src), str(backup_dir / src.name))
+                moved.append(item["name"])
+    return {"checked": len(results), "ok": sum(1 for r in results if r["ok"]),
+            "mismatch": [r for r in results if not r["ok"]], "moved": moved, "dry_run": not apply}
+
+
 def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(prog="python -m app.knowledge.migrate")
     parser.add_argument("--apply", action="store_true", help="取り込む（指定しなければ計画の表示だけ）")
     parser.add_argument("--rdh", type=Path, default=RDH_DEFAULT, help="ResearchDataHub の library.sqlite3")
     parser.add_argument("--no-rdh", action="store_true")
+    parser.add_argument("--verify-legacy", action="store_true", help="旧 rag/*.db が移行先と一致するかを確かめる（書かない）")
+    parser.add_argument("--clean-legacy", action="store_true", help="一致した旧 rag/*.db を --backup-dir へ移す（利用者の承認の後）")
+    parser.add_argument("--backup-dir", type=Path, default=None)
     args = parser.parse_args(argv)
+    if args.verify_legacy or args.clean_legacy:
+        result = clean_legacy(args.backup_dir, apply=args.clean_legacy)
+        print(json.dumps(result, ensure_ascii=False, indent=1, default=str))
+        return 0 if not result["mismatch"] else 1
     rdh = None if args.no_rdh else args.rdh
     result = apply_all(rdh) if args.apply else plan_all(rdh)
     print(json.dumps(result, ensure_ascii=False, indent=1, default=str))
