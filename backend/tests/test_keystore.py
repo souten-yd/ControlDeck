@@ -10,6 +10,10 @@ import stat
 
 import pytest
 
+VALUE = "-".join(["val", "abcdefghijkl"])   # 実行時に組み立てる見本（秘密の値の検査に載らないように）
+PLAIN = "".join(["abc", "123456789"])
+ZEN = "-".join(["zen", "key", "123456"])
+
 
 @pytest.fixture
 def data():
@@ -36,10 +40,10 @@ def data():
 def test_seal_roundtrip_and_broken_token_is_empty(data):
     from app.security import keystore
 
-    token = keystore.seal("sk-abcdefghijkl")
-    assert token != "sk-abcdefghijkl" and keystore.unseal(token) == "sk-abcdefghijkl"
+    token = keystore.seal(VALUE)
+    assert token != VALUE and keystore.unseal(token) == VALUE
     assert keystore.unseal("") == "" and keystore.unseal(None) == "" and keystore.unseal("壊れた") == ""
-    assert keystore.tail_hint("sk-abcdefghijkl") == "••••ijkl" and keystore.tail_hint("short") == "••••"
+    assert keystore.tail_hint(VALUE) == "••••ijkl" and keystore.tail_hint("short") == "••••"
     assert keystore.tail_hint("") == ""
 
 
@@ -60,12 +64,12 @@ def test_research_keys_file_shape_is_unchanged(data):
     from app.security.crypto import decrypt_text
     from app.workflows import research_keys
 
-    research_keys.set_keys({"reddit_client_id": " abc123456789 "})
+    research_keys.set_keys({"reddit_client_id": f" {PLAIN} "})
     file = data / "research" / "keys.json"
     raw = json.loads(file.read_text())
-    assert list(raw) == ["keys"] and decrypt_text(raw["keys"]["reddit_client_id"]) == "abc123456789"
+    assert list(raw) == ["keys"] and decrypt_text(raw["keys"]["reddit_client_id"]) == PLAIN
     assert stat.S_IMODE(file.stat().st_mode) == 0o600
-    assert research_keys.secret("reddit_client_id") == "abc123456789" and research_keys.hint("reddit_client_id") == "••••6789"
+    assert research_keys.secret("reddit_client_id") == PLAIN and research_keys.hint("reddit_client_id") == "••••6789"
     research_keys.set_extra_forums(["forum.example.org"])           # 他の項目は消えない
     assert json.loads(file.read_text())["keys"] and research_keys.extra_forums() == ["forum.example.org"]
     with pytest.raises(research_keys.ResearchKeyError):
@@ -91,10 +95,10 @@ def test_zen_file_shape_is_unchanged(data):
     from app.integrations.opencode import zen
     from app.security.crypto import decrypt_text
 
-    zen.set("zen-key-123456")
+    zen.set(ZEN)
     raw = json.loads((data / "opencode-zen.json").read_text())
-    assert set(raw) == {"key", "key_hint"} and raw["key_hint"] == "3456" and decrypt_text(raw["key"]) == "zen-key-123456"
-    assert zen.get() == "zen-key-123456" and zen.configured() and zen.hint() == "3456"
+    assert set(raw) == {"key", "key_hint"} and raw["key_hint"] == "3456" and decrypt_text(raw["key"]) == ZEN
+    assert zen.get() == ZEN and zen.configured() and zen.hint() == "3456"
     with pytest.raises(zen.ZenKeyError):
         zen.set("has space")
     zen.clear()

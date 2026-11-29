@@ -2,6 +2,7 @@
 
 目的: (1) Web 検索の実体が research_tools.engine_search 1 つで、web.search ノードの出力の形が変わらない。
 (2) プロセスのグループの終了が team_runner.kill_group 1 つ。 (3) git の変更の要約が team_git.changes_summary 1 つ。
+根拠: 同じことを別々に書いた部品を統合したので、統合前の振る舞い（出力の形・戻り値）が変わっていないことを固定する（docs/route-consolidation.md 第 7 節）。
 """
 from __future__ import annotations
 
