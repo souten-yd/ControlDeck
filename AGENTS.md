@@ -76,6 +76,8 @@ scripts/ 配下は deck.sh への互換ラッパーのみ。新しい運用操�
 - マイルストーンが達成された時点で、検証済み `main` のSHAをタグ付けし、GitHub Releaseを公開する。PRのマージとReleaseの発行は別工程として必ず双方を確認する。
 - リリース時は更新方法、前バージョンへの復旧方法、テスト・未検証事項、対応PRを記録する。
 - 運用詳細・チェックリストは `docs/development-release-policy.md` を正とする。
+- **Release の前に `./deck.sh release-check`**（出す予定のコミットの新しいコードで、本物の GitHub へ読むだけの通信をし、本体の更新の確認・Add-on の Release の情報・Strata/Maya-S/Radiance/Sly-Radiance の更新の確認が通るかを試す。何もダウンロード・適用しない。失敗したら Release しない。2026-11-29 v0.223 で更新の確認そのものが壊れ、模擬の試験では見逃した）。
+- **clone・worktree ごとに `./deck.sh git-setup` を 1 回**: 生成物の docs（`test-catalog.md`・`ROUTE-MAP.md`・`FEATURE-MAP.md`）のぶつかりを merge driver が自動で解く（main 側を取る）。解いた後は dev-check の「生成物が古くない」が作り直しを促す（`./deck.sh test-catalog`・`route-map`・`feature-map`）。`implementation-status.md`・`ISSUES.md` は `merge=union`（両方を残す）。未登録は dev-check が案内する。
 
 ## 不具合・診断・テストの決まり（必須）
 
@@ -195,6 +197,7 @@ scripts/ 配下は deck.sh への互換ラッパーのみ。新しい運用操�
 - **調べる範囲を選ぶ（うっかりロックを防ぐ。2026-11-29 利用者）**: ロックしていない会話は「公開範囲」で、ローカルのモデルでも守るデータを知識の結果に含めない（`context.search_and_build(exclude_protected=True)`）。守るデータを調べるのは「全範囲」＝ロックした会話だけ。今の会話をロックしたくないときは「金庫の会話」（分岐 `POST /chat/conversations/{id}/fork` の `confidential: true`。分岐先だけロック）で調べる。自動のロックは抜けに備える最後の安全網として残す。
 - **鍵が唯一の入口・鍵のない会話には道を出さない**（2026-11-29 利用者「保護機能（鍵マーク）が元からあるのでそれを使う」「ロックされていない場合は LLM から秘密情報を引き出せない・経路を出さない。同じ機能は統一」）: 守るデータを使えるのは鍵（`confidential_at`）をかけた会話だけ。鍵のない会話では、知識の結果からも、チャットの検索（Deep Research の情報源）からも、守るデータへの道を出さない。新しい入口を足すときも、別の範囲の切り替えを作らず鍵を使う。自動のロックは同じ鍵をかける安全網。
 - 公式 API・フィードから取った公報（`patent-sources`）は公開として保存し、守らない。守るデータを読んだワークフローの実行では、許可の一覧（`nodes.PROTECTED_SAFE_NODES`）に無いノードを実行前に断る。
+- **知識の DB への書き込みは `backend/app/knowledge/intake.py` だけ。ライセンスの判定（`standards_license.evaluate`）は intake の中だけ**（2026-11-29 利用者「入り口を統合して、その前でライセンス判定して DB に登録。いろんな経路で判定する経路は入れない」）。`intake.admit` が区分・本文の保存・埋め込み・LLM 利用を決め、`intake.write` が文書の付加情報（meta の license）として書く。汎用の口・一括の取り込み・規格の登録（`knowledge/standards.py` が入力から license_input を作る）・コピーはすべて intake を呼ぶ。経路ごとに「規格なら 422」を書かず、`store.add_document` を intake の外から呼ばない（`test_every_write_goes_through_intake…` がコードで検査）。規格の画面の入口は Knowledge の「規格」タブ 1 つ、検索は共通の `/knowledge/find`（範囲＝規格）。
 - 残る課題は `docs/ISSUES.md`「守るデータ…」の節。
 
 ## 秘密と本番の起動設定の守り（2026-11-29 安全の監査・利用者「安全、データ保護、セキュリティをきっちり」）

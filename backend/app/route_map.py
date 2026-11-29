@@ -186,8 +186,8 @@ ROUTES: tuple[Route, ...] = (
     Route("ui-api-workflows", "frontend", "workflows", "api", "Workflow・フロー App・Project Lab の編集と実行", ("auth", "audit"),
           _o("workflows/router.py", "flow_app/router.py", "project_lab/router.py"), "ui"),
     Route("ui-api-knowledge", "frontend", "knowledge", "api", "ナレッジ・特許・規格・メモリの検索と管理", ("auth", "confidential"),
-          _o("knowledge/router.py", "patents/router.py", "memory/router.py"), "ui",
-          "文書ごとに機密区分（confidential 既定）。外部 LLM 向けの横断検索は confidential を返さない。守るデータ（規格・patents の非公開）は会話に結び付けた例外でもクラウドへ返さず、守るコレクションを使う LLM はローカルだけ・書き出しは断る（knowledge/protection.py）"),
+          _o("knowledge/router.py", "knowledge/intake.py", "patents/router.py", "memory/router.py"), "ui",
+          "文書ごとに機密区分（confidential 既定）。外部 LLM 向けの横断検索は confidential を返さない。守るデータ（規格・patents の非公開）は会話に結び付けた例外でもクラウドへ返さず、守るコレクションを使う LLM はローカルだけ・書き出しは断る（knowledge/protection.py）。知識の DB への書き込みは knowledge/intake.py の入口 1 本（規格のライセンス判定は intake の中だけ。規格の登録は knowledge/standards.py → intake）"),
     Route("ui-api-news", "frontend", "news", "api", "ニュースの閲覧・ソース管理・ハブの設定", ("auth",), _o("news/router.py"), "ui"),
     Route("ui-api-monitor", "frontend", "backend", "api", "監視・ファン・GPU・電源・診断・アラート", ("auth", "audit"),
           _o("monitoring/router.py", "power/router.py", "diagnostics/router.py", "alerts/router.py"), "ui"),
@@ -291,6 +291,16 @@ ROUTES: tuple[Route, ...] = (
           "MCP の相手のモデルは分からないので公開の区分だけ。ハブへは読む API だけ（LAN）。件数・大きさに上限", tools=("control_deck.news_knowledge",)),
     Route("mcp-diagnostics", "mcp", "backend", "mcp", "診断の情報（ログの要約など）", ("auth", "no_secrets"),
           _o("addons/agent_mcp.py", "diagnostics/report.py"), "mcp", tools=("control_deck.diagnostics",)),
+    Route("mcp-ops", "mcp", "host_systemd", "mcp",
+          "本番の操作の道具（状態・ログ・資源・履歴・git・健康確認・バックアップ・unit の再起動・本体の更新・前の版へ戻す）。capability `ops` の箱だけ",
+          ("auth", "approval", "audit", "no_secrets", "loopback"),
+          _o("addons/agent_mcp.py", "addons/ops_tools.py", "maintenance/self_update.py", "maintenance/sandbox_gateway.py"), "mcp",
+          "許可は 3 重: 中継が ops の箱にだけ通す・agent_mcp が箱の ops と settings.manage を確かめる（AI チームの担い手は不可）・unit と版を固定の集合に絞る。"
+          "操作は成否とも監査（ops.tool）。ログ・履歴の出力は diagnostics.report.redact で伏せる。更新・戻しは self_update の独立ジョブ（バックアップ・健康確認・自動で元へ）。"
+          "守る資料の DB・ファイルを読む道具は第 2 段まで作らない",
+          tools=("control_deck.ops_status", "control_deck.ops_health", "control_deck.ops_logs", "control_deck.ops_resources",
+                 "control_deck.ops_history", "control_deck.ops_git", "control_deck.ops_backup_list", "control_deck.ops_backup_create",
+                 "control_deck.ops_restart", "control_deck.ops_update", "control_deck.ops_rollback")),
     Route("mcp-contract", "mcp", "backend", "mcp", "道具の契約（引数の仕様）の取得", ("auth",),
           _o("addons/agent_mcp.py", "addons/contract.py"), "mcp", tools=("control_deck.tool_contract",)),
     Route("mcp-project-grants", "mcp", "addons", "mcp", "Project のファイルを Add-on へ渡す・Add-on の出力を受ける（許可の付与）",
@@ -487,8 +497,8 @@ ROUTES: tuple[Route, ...] = (
           _o("features/package_updates.py"), "external"),
     Route("ext-release-update", "backend", "github", "egress",
           "ControlDeck・Strata・機能の Release の確認と取得（許可したホストだけ・署名・ハッシュの検証）", ("ssrf_guard", "audit", "approval"),
-          _o("features/release_bundle.py", "maintenance/self_update.py", "maintenance/auto_update.py", "models_mgmt/strata.py", "web_collector/egress.py"), "external",
-          "本番の更新は承認待ち・Job 待ちがある。確認・取得は egress.pinned_get_sync / pinned_stream_sync（https・許可ホストだけ、リダイレクトの各段も検査、検査済みの IP へ接続、秘密の会話では止まる）。以前は urlopen で最後の URL だけを見ていた"),
+          _o("features/release_bundle.py", "maintenance/self_update.py", "maintenance/release_check.py", "maintenance/auto_update.py", "models_mgmt/strata.py", "web_collector/egress.py"), "external",
+          "本番の更新は承認待ち・Job 待ちがある。確認・取得は egress.pinned_get_sync / pinned_stream_sync（https・許可ホストだけ、リダイレクトの各段も検査、検査済みの IP へ接続、秘密の会話では止まる）。以前は urlopen で最後の URL だけを見ていた。Release の前の関門 `./deck.sh release-check`（maintenance/release_check.py）は、新しい出口を作らず、これらの既存の関数を本物の GitHub へ読むだけで呼ぶ（何もダウンロード・適用しない）"),
     Route("ext-android-sdk", "backend", "google_sdk", "egress",
           "Android SDK（コマンドライン）の取得: 利用者が設定の「導入」を押し、ライセンスへの同意にチェックを入れたときだけ。目録で固定した公式の zip（sha256 照合）と、sdkmanager が取る SDK の部品",
           ("auth", "audit", "approval", "path_check", "confidential"),
@@ -734,6 +744,10 @@ def main(argv: list[str]) -> int:
     if problems:
         print("\n".join(problems), file=sys.stderr)
         return 1
+    if "--check" in argv:    # 生成物が古いかの検査（dev-check）。書き換えない
+        stale = (not DOC.exists()) or DOC.read_text(encoding="utf-8") != render()
+        print("不合格 docs/ROUTE-MAP.md: 生成物が古い（`./deck.sh route-map` で作り直す）" if stale else "合格")
+        return 1 if stale else 0
     DOC.write_text(render(), encoding="utf-8")
     print(f"wrote {DOC.relative_to(REPO)}")
     return 0

@@ -45,8 +45,9 @@ DEFAULT_MODEL_CHAIN = ["opencode-go/glm-5.3", "opencode/hy4-flash-free", "openco
                        "controldeck/auto"]
 LOCAL_MODEL = "controldeck/auto"
 # 作業場の機能（2026-11-22）。meta の capabilities（文字列の集合）で持ち、中継・設定・mirror-start が強制する。
+#   ops: 本番の操作の道具（control_deck.ops_*。tools が前提・settings.manage の人だけ付けられる）
 #   llm: ローカル LLM を借りる / tools: ControlDeck の道具（MCP）/ mirror: ControlDeck の複製 / gpu: GPU を借りる（P4 未実装）
-CAPABILITIES = ("llm", "tools", "mirror", "gpu")
+CAPABILITIES = ("llm", "tools", "mirror", "gpu", "ops")
 ADOPT_MODES = ("pr", "branch")
 TARGETS = ("app", "llm_app", "controldeck")
 # 使用量の上限・残高切れ・レート制限の印。語の区切りで見る（"rate" だけだと generate・accurate に当たり、
@@ -622,7 +623,7 @@ def gateway_unit(box: Sandbox) -> str:
     return f"{CONTAINER_PREFIX}{box.name}-gateway"
 
 
-def _gateway_healthy(port: int, *, llm: bool = True, tools: bool = True) -> bool:
+def _gateway_healthy(port: int, *, llm: bool = True, tools: bool = True, ops: bool = False) -> bool:
     """中継が動いていて、箱の機能（llm・tools）と同じ設定で動いているか。違えば作り直す（機能を変えた・古い中継）。"""
     import urllib.request
 
@@ -634,6 +635,7 @@ def _gateway_healthy(port: int, *, llm: bool = True, tools: bool = True) -> bool
             # MCP のトークンを持たない古い中継は動いていても作り直す（箱から道具が呼べない）。
             # llm・tools の印が無い古い中継は「全部許す」中継なので、機能が足りない箱では作り直す
             return (bool(data.get("llm", True)) == llm and bool(data.get("tools", bool(data.get("mcp")))) == tools
+                    and bool(data.get("ops", False)) == ops
                     and (bool(data.get("mcp")) or not tools))
     except Exception:  # noqa: BLE001
         return False
@@ -684,7 +686,8 @@ def gateway_stop(box: Sandbox) -> None:
 def ensure_gateway(box: Sandbox) -> None:
     """箱の外（ホスト）で LLM ゲートウェイの中継を動かす。動いていて health が通れば使い回す。"""
     llm, tools = "llm" in box.capabilities, "tools" in box.capabilities
-    if _gateway_healthy(box.gateway_port, llm=llm, tools=tools):
+    ops = tools and "ops" in box.capabilities
+    if _gateway_healthy(box.gateway_port, llm=llm, tools=tools, ops=ops):
         return
     systemd_run = shutil.which("systemd-run")
     if not systemd_run:
@@ -702,6 +705,8 @@ def ensure_gateway(box: Sandbox) -> None:
         command.append("--allow-llm")
     if tools:
         command.append("--allow-tools")
+    if ops:
+        command.append("--allow-ops")
     if box.allow_load and llm:
         command.append("--allow-load")
     if box.meta.get("allow_cloud"):
@@ -717,7 +722,7 @@ def ensure_gateway(box: Sandbox) -> None:
     if result.returncode != 0:
         raise SandboxError(f"ゲートウェイの中継を起こせませんでした: {(result.stderr or result.stdout).strip()[:300]}")
     for _ in range(30):
-        if _gateway_healthy(box.gateway_port, llm=llm, tools=tools):
+        if _gateway_healthy(box.gateway_port, llm=llm, tools=tools, ops=ops):
             return
         time.sleep(0.5)
     raise SandboxError("ゲートウェイの中継が起動しませんでした（journalctl --user -u "

@@ -73,6 +73,8 @@ def _history_entry(state: dict[str, Any]) -> dict:
     entry = {key: state.get(key) for key in (
         "phase", "automatic", "release_tag", "old_sha", "new_sha", "target_sha", "error", "started_at", "finished_at")}
     entry["automatic"] = bool(entry["automatic"])
+    if state.get("kind"):    # 前の版へ戻した記録の印（無ければ通常の更新。既存の記録の形は変えない）
+        entry["kind"] = str(state["kind"])
     entry["finished_at"] = entry["finished_at"] or int(time.time())
     return entry
 
@@ -367,7 +369,130 @@ def apply(expected_sha: str) -> None:
             raise
 
 
+# ---------------------------------------------------------------- 前の版へ戻す（2026-11-29 本番の操作の道具）
+# 根拠: 更新で壊れたとき、Claude が手で前の版を入れていた（v0.223 → v0.224）。更新と同じ型（バックアップ → 切り替え →
+# build → 再起動 → 健康確認 → 失敗なら元へ戻す）で、前の Release へ戻す道を道具から踏めるようにする。
+MIGRATIONS_PATH = "backend/alembic/versions"
+
+
+def rollback_target(target: str = "previous") -> dict:
+    """戻し先の Release（名前とコミット）を決める。戻せないなら SelfUpdateError。
+
+    target: "previous"（直近の成功した更新の前の版）か、Release の名前（ControlDeck_vX.Y）。
+    戻し先は、いまの版より前（祖先）の正式 Release に限る。DB の移行（alembic）を含む版は戻さない
+    （コードだけ戻すと DB の形と合わなくなる。バックアップから戻す判断は人が行う）。"""
+    head = _preflight()
+    names = _release_names()
+    by_tag = {tag: sha for sha, tag in names.items()}
+    if target == "previous":
+        sha = next((str(item.get("old_sha") or "") for item in history()
+                    if item.get("phase") == "succeeded" and item.get("new_sha") == head
+                    and item.get("old_sha") and item.get("old_sha") != head), "")
+        if not _SHA_RE.fullmatch(sha):
+            raise SelfUpdateError("前の版の記録がありません。Release の名前（ControlDeck_vX.Y）を指定してください")
+        tag = names.get(sha, "")
+    else:
+        if not re.fullmatch(r"ControlDeck_v[0-9]+\.[0-9]+(?:\.[0-9]+)?", target) or target not in by_tag:
+            raise SelfUpdateError("戻し先は正式な Release の名前（ControlDeck_vX.Y）で指定してください")
+        sha, tag = by_tag[target], target
+    if sha == head:
+        raise SelfUpdateError("戻し先はいまの版と同じです")
+    if subprocess.run(["git", "-C", str(REPO_ROOT), "merge-base", "--is-ancestor", sha, head],
+                      capture_output=True, timeout=30, check=False).returncode != 0:
+        raise SelfUpdateError("戻し先がいまの版より前の版ではありません")
+    if _git("diff", "--name-only", sha, head, "--", MIGRATIONS_PATH):
+        raise SelfUpdateError("この範囲には DB の移行が含まれます。コードだけ戻すと DB と合わなくなるため戻しません（バックアップからの復元を人が判断してください）")
+    return {"target_sha": sha, "release_tag": tag, "current_sha": head, "current_release_tag": names.get(head, "")}
+
+
+def start_rollback(target_sha: str, *, release_tag: str = "") -> dict:
+    """前の版へ戻す独立の systemd ジョブを始める（本体はジョブの途中で再起動される）。"""
+    if not _SHA_RE.fullmatch(target_sha):
+        raise SelfUpdateError("戻し先コミットが不正です")
+    if _saved_state().get("phase") in ("scheduled", "running"):
+        raise SelfUpdateError("更新または戻しが進行中です")
+    if _cmd(["systemctl", "--user", "is-active", _SERVICE], check=False) != "active":
+        raise SelfUpdateError("ControlDeckユーザーサービスが見つかりません")
+    _write_state({"phase": "scheduled", "kind": "rollback", "target_sha": target_sha, "started_at": int(time.time()),
+                  "automatic": False, "release_tag": release_tag})
+    unit = "control-deck-rollback-" + target_sha[:12]
+    command = [
+        "systemd-run", "--user", "--collect", "--unit", unit,
+        "--working-directory", str(REPO_ROOT / "backend"),
+        "--description", "Explicit ControlDeck rollback",
+        str(REPO_ROOT / ".venv" / "bin" / "python"), "-m",
+        "app.maintenance.self_update", "--rollback", target_sha,
+    ]
+    try:
+        _cmd(command, timeout=15, cwd=REPO_ROOT / "backend")
+    except SelfUpdateError:
+        failed = {"phase": "failed", "kind": "rollback", "error": "systemd戻しジョブを開始できません", "target_sha": target_sha,
+                  "automatic": False, "release_tag": release_tag, "finished_at": int(time.time())}
+        _write_state(failed)
+        _record_history(failed)
+        raise
+    return {"scheduled": True, "unit": unit, "target_sha": target_sha}
+
+
+def rollback(target_sha: str) -> None:
+    """前の版へ戻す。バックアップ → reset → build → 再起動 → 健康確認。失敗なら元の版へ戻す。"""
+    if not _SHA_RE.fullmatch(target_sha):
+        raise SelfUpdateError("戻し先コミットが不正です")
+    lock_path = _state_path().with_suffix(".lock")
+    lock_path.parent.mkdir(parents=True, exist_ok=True)
+    with lock_path.open("a+") as lock:
+        try:
+            fcntl.flock(lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as exc:
+            raise SelfUpdateError("既に更新中です") from exc
+        old = ""
+        moved = False
+        carried = {key: value for key, value in _saved_state().items() if key == "release_tag"}
+        started_at = int(time.time())
+
+        def save(value: dict[str, Any]) -> None:
+            state = dict(value, kind="rollback", automatic=False, **carried)
+            _write_state(state)
+            _record_history({"started_at": started_at, **state})
+
+        try:
+            old = _preflight()
+            save({"phase": "running", "step": "backup", "old_sha": old, "target_sha": target_sha, "started_at": started_at})
+            if _git("cat-file", "-t", target_sha, check=False) != "commit":
+                raise SelfUpdateError("戻し先のコミットがこのチェックアウトにありません")
+            backup = _state_path().parent / ("backup-" + str(int(time.time())))
+            backup.mkdir(parents=True, mode=0o700, exist_ok=False)
+            _cmd(["bash", str(REPO_ROOT / "deck.sh"), "backup", str(backup)], timeout=300)
+            _git("reset", "--hard", target_sha, timeout=60)
+            moved = True
+            save({"phase": "running", "step": "build", "old_sha": old, "target_sha": target_sha})
+            _prepare()
+            save({"phase": "running", "step": "restart", "old_sha": old, "target_sha": target_sha})
+            _cmd(["systemctl", "--user", "restart", _SERVICE], timeout=120)
+            _cmd(["systemctl", "--user", "is-active", _SERVICE], timeout=15)
+            _health_check()
+            save({"phase": "succeeded", "old_sha": old, "new_sha": target_sha, "finished_at": int(time.time())})
+        except Exception as exc:
+            error = str(exc) if isinstance(exc, SelfUpdateError) else "戻しに失敗しました"
+            if moved:
+                try:
+                    if old and not _git("status", "--porcelain", "--untracked-files=no"):
+                        _git("reset", "--hard", old, timeout=60)
+                        _prepare()
+                        _cmd(["systemctl", "--user", "restart", _SERVICE], timeout=120)
+                        _health_check()
+                    else:
+                        error += "。作業ツリーが変更されているため手動復旧が必要です"
+                except Exception:
+                    error += "。自動で元の版へ戻せませんでした"
+            save({"phase": "failed", "error": error, "old_sha": old, "target_sha": target_sha, "finished_at": int(time.time())})
+            raise
+
+
 if __name__ == "__main__":
-    if len(sys.argv) != 3 or sys.argv[1] != "--apply":
-        raise SystemExit("Usage: python -m app.maintenance.self_update --apply COMMIT_SHA")
-    apply(sys.argv[2])
+    if len(sys.argv) == 3 and sys.argv[1] == "--rollback":
+        rollback(sys.argv[2])
+    elif len(sys.argv) == 3 and sys.argv[1] == "--apply":
+        apply(sys.argv[2])
+    else:
+        raise SystemExit("Usage: python -m app.maintenance.self_update --apply|--rollback COMMIT_SHA")

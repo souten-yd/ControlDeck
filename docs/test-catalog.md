@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 313 ファイル、3335 テスト（目的の未記入 93 ファイル）
+- backend: 316 ファイル、3371 テスト（目的の未記入 93 ファイル）
 - E2E: 164 spec、394 テスト
 
 ## backend（backend/tests）
@@ -1382,6 +1382,7 @@
 - `test_clean_env_does_not_pass_the_trusted_gate_path_to_tests` — U21: 関門を信頼できる版で動かすときの PYTHONPATH を子（作業場の pytest）へ渡さない。渡すと作業場のテストが
 - `test_route_verify_check_passes_skips_and_fails`
 - `test_feature_map_check_passes_skips_and_fails`
+- `test_generated_docs_and_git_driver_checks`
 
 ### backend/tests/test_dev_sandbox.py
 
@@ -1990,6 +1991,16 @@
 - `test_file_modified_since_process_start_is_not_attested`
 - `test_optional_projector_and_draft_are_part_of_identity`
 
+### backend/tests/test_git_merge_driver.py
+
+目的: 生成物・追記の記録の docs が、本物の git rebase でぶつからずに合流できること（.gitattributes と merge driver `regen`）。 目的と根拠: 2026-11-29、docs/test-catalog.md・ROUTE-MAP.md・FEATURE-MAP.md（生成物）と implementation-status.md・ISSUES.md （先頭への追記）が rebase のたびにぶつかり、手で「main の版を取って作り直す」を 10 回以上した。一時のリポジトリで、2 つの枝が 同じ行を変えてぶつかる状況を本物の rebase で作り、driver で自動で解けること（driver が無ければぶつかること）を確かめる。
+
+- `test_rebase_with_driver_resolves_generated_docs_and_keeps_both_appended_records`
+- `test_rebase_without_driver_conflicts_on_generated_docs`
+- `test_driver_merges_cleanly_when_only_one_side_changed`
+- `test_register_and_configured`
+- `test_gitattributes_points_every_generated_doc_at_the_driver`
+
 ### backend/tests/test_gitrepos.py
 
 目的: GitHub 管理サービスのユニットテスト（ネットワーク不要分）。
@@ -2268,6 +2279,7 @@
 - `test_whole_documents_when_they_fit_else_outline_with_all_claims`
 - `test_cloud_consumers_get_no_confidential_or_prohibited_documents`
 - `test_standards_are_split_by_clause_and_gated_by_license`
+- `test_every_write_goes_through_intake_and_standards_need_license_input` — 知識の DB への書き込みは intake（入口）だけ。ライセンスの判定も intake の中だけ。
 - `test_new_edition_supersedes_the_current_one`
 - `test_pdf_pages_figures_and_original_are_kept`
 - `test_assistant_tool_respects_the_consumer`
@@ -3484,6 +3496,35 @@
 - `test_turn_records_checkpoint_when_the_agent_committed_by_itself`
 - `test_turn_without_new_commit_has_no_checkpoint`
 
+### backend/tests/test_ops_tools.py
+
+目的: 本番の操作の道具（control_deck.ops_*。addons/ops_tools.py）の許可・断り・秘密の伏せ・更新と戻しの失敗時の復元。 目的（何を守るか）: - 許可の無い箱・権限の無い利用者・AI チームの担い手からは、一覧に出ず呼べない（404。有無を教えない）。 - 許可外の unit（sshd・更新ジョブ・箱の中継）は再起動もログの閲覧もできない。 - ログ・履歴の出力に鍵・トークンが出ない。 - 本体の更新・戻しは dry_run で何も始めない。戻しが途中で失敗したら元の版へ自動で戻る（模擬）。DB の移行を含む範囲は戻さない。 - 操作は成否とも監査（ops.tool）に残り、reason が要る。 - 箱の中継は ops の箱にだけ ops の道具を通す（OPS_TOOLS は ops_tools の集合と同じ）。 根拠: 2026-11-29 利用者「本番更新したらもう動かなくなって手動で何とかしないといけないのが面倒」。本番の操作を道具で渡す以上、 許可の外し忘れ・unit の取り違え・秘密の漏れ・更新の失敗が、そのまま本番の事故になる。 本番の systemctl・self_update は呼ばない（すべて模擬）。
+
+- `test_tools_listed_only_for_ops_box_and_settings_manage`
+- `test_call_is_refused_without_permission_as_if_missing`
+- `test_header_of_another_box_with_a_different_token_is_refused` — 箱の名前の頭を偽っても通らない: token の持ち主（中継が箱の名前で発行）と頭の箱が同じときだけ。
+- `test_team_worker_token_cannot_use_ops`
+- `test_restart_refuses_units_outside_the_allowlist`
+- `test_logs_refuse_units_outside_managed_set`
+- `test_restart_of_other_unit_runs_systemctl_and_audits`
+- `test_restart_web_is_delayed_and_refused_during_an_update`
+- `test_mutating_tools_require_a_reason_and_failures_are_audited`
+- `test_logs_redact_secrets_and_bound_output`
+- `test_history_hides_secret_in_error`
+- `test_update_dry_run_starts_nothing_and_mismatch_is_refused`
+- `test_update_when_already_latest_does_not_start`
+- `test_rollback_dry_run_and_schema_refusal`
+- `test_rollback_restores_old_version_when_health_check_fails`
+- `test_rollback_success_records_history`
+- `test_rollback_target_refuses_schema_changes_and_non_ancestors`
+- `test_backup_goes_outside_update_markers_and_never_returns_contents`
+- `test_git_state_uses_read_only_git_commands`
+- `test_relay_passes_ops_tools_only_with_allow_ops`
+- `test_relay_ops_names_match_the_tool_module`
+- `test_ops_capability_needs_tools_and_settings_manage`
+- `test_gateway_health_distinguishes_ops`
+- `test_ops_skill_names_only_real_tools_and_is_in_the_catalog` — 復旧のスキル（controldeck-ops）が、存在しない道具を教えない。第 2 段の道具には印を付ける。
+
 ### backend/tests/test_parallel_slots.py
 
 目的: ローカル LLM の並列のスロット数から調査の同時実行数を決める部分のテスト（LLM・GPU・通信はすべてモック）。 目的: ランタイムの種類・設定の上書き・読めないときの安全側の値を固定し、調査で LLM を呼ぶ処理がスロット由来の本数を超えず、LLM を使わないページ読み取りはスロットに縛られないことを守る。 根拠: 2026-11-23 利用者「並列数が 5 並列なら、1 並列でメインの会話を継続して、あとの 4 並列で調査の要約など。並列数は事前に設定した ものを読み取って。並列 1 の場合は従来通り」。2026-11-15 の実測: Radiance・llama.cpp は並列で伸び、Strata は伸びず、Maya-S は並列で起動しない。
@@ -3878,6 +3919,16 @@
 - `test_downgrade_uses_ordered_versions`
 - `test_prerelease_cannot_replace_stable_release`
 - `test_unorderable_changed_version_fails_closed`
+
+### backend/tests/test_release_check.py
+
+目的: Release の前の関門 `./deck.sh release-check`（app.maintenance.release_check）の呼び分けと判定。 目的と根拠: 2026-11-29、v0.223 で更新の確認そのものが壊れたのに、試験は読み込み済みの応答の模擬で見逃した。本物の GitHub への 読むだけの通信は命令の実行時だけで、ここでは「どの既存の関数を呼ぶか」「1 つでも失敗したら不合格か」「何もダウンロードしないか」を 模擬で確かめる。
+
+- `test_probes_cover_self_update_every_addon_and_every_runtime`
+- `test_probes_call_the_existing_functions_and_pass`
+- `test_any_failure_fails_the_gate_and_names_the_cause`
+- `test_strata_error_state_is_a_failure`
+- `test_main_rejects_arguments_and_returns_exit_code`
 
 ### backend/tests/test_remote_desktop.py
 

@@ -17,7 +17,7 @@ from pathlib import Path
 
 from app.config import data_dir
 
-from app.knowledge import pdf_ingest, store
+from app.knowledge import intake, pdf_ingest, store
 
 logger = logging.getLogger("control_deck.knowledge.ingest")
 
@@ -108,8 +108,12 @@ def _progress(job, message: str, done: int, total: int) -> None:
 
 async def ingest_pdf(collection: str, path: Path, *, title: str = "", sensitivity: str | None = None,
                      ai_use: str = "allowed", clauses: bool = False, describe_figures: bool = True,
-                     store_fulltext: bool = True, meta: dict | None = None, ext_id: str | None = None,
-                     identifiers: list | None = None, job=None, force: bool = False) -> dict:
+                     license_input=None, admission: intake.Admission | None = None, meta: dict | None = None,
+                     ext_id: str | None = None, identifiers: list | None = None, job=None, force: bool = False) -> dict:
+    # 書き込みの判定は入口（intake）だけ。本文の保存・AI 利用はその結果に従う
+    admission = admission or await asyncio.to_thread(intake.admit, collection, license_input)
+    store_fulltext = admission.store_fulltext
+    ai_use = admission.ai_use or ai_use
     _progress(job, "PDF を読んでいます", 0, 5)
     data = await asyncio.to_thread(Path(path).read_bytes)
     extracted = await pdf_ingest.extract(Path(path))
@@ -158,7 +162,7 @@ async def ingest_pdf(collection: str, path: Path, *, title: str = "", sensitivit
             "figure_pages": [p for p, _ in figures], "figures_described": sorted(described),
             "embedded": embedded, "source_sha256": extracted.sha256, "fulltext_stored": store_fulltext}
     result = await asyncio.to_thread(
-        store.add_document, collection, chunks, source=Path(path).name, title=title or Path(path).stem,
+        intake.write, admission, chunks, source=Path(path).name, title=title or Path(path).stem,
         ext_id=ext_id or f"pdf:{extracted.sha256}", sha256=extracted.sha256, body=body or None,
         sensitivity=sensitivity, meta={**meta, "pdf": info}, model=model, ai_use=ai_use,
         identifiers=identifiers, force=force)
@@ -232,15 +236,20 @@ async def ingest_classification(collection: str, text: str, *, source: str = "")
         chunks.append(store.NewChunk(text=f"{code}\t{m.group(2).strip()}", locator={"code": code}))
     if not chunks:
         raise store.KnowledgeError("分類コード表の行がありません（1 行 1 コード「コード<TAB>説明」）")
+    admission = await asyncio.to_thread(intake.admit, collection)
     model, _ = await _embed(chunks, collection)
-    return await asyncio.to_thread(store.add_document, collection, chunks, source=source or "分類コード表",
+    return await asyncio.to_thread(intake.write, admission, chunks, source=source or "分類コード表",
                                    title=source or "分類コード表", body=text, model=model, identifiers=[])
 
 
 async def ingest_text(collection: str, text: str, *, title: str = "", source: str = "", url: str = "",
                       clauses: bool = False, sensitivity: str | None = None, ai_use: str = "allowed",
-                      store_fulltext: bool = True, meta: dict | None = None, ext_id: str | None = None,
-                      identifiers: list | None = None, sha256: str = "") -> dict:
+                      license_input=None, admission: intake.Admission | None = None, meta: dict | None = None,
+                      ext_id: str | None = None, identifiers: list | None = None, sha256: str = "", metadata_only: bool = False) -> dict:
+    # 書き込みの判定は入口（intake）だけ。本文の保存・AI 利用・埋め込みはその結果に従う
+    admission = admission or await asyncio.to_thread(intake.admit, collection, license_input)
+    store_fulltext = admission.store_fulltext and not metadata_only
+    ai_use = admission.ai_use or ai_use
     if store_fulltext:
         chunks = clause_chunks(text) if clauses else paragraph_chunks(text)
     else:
@@ -249,6 +258,6 @@ async def ingest_text(collection: str, text: str, *, title: str = "", source: st
     if ai_use in ("local_only", "allowed") and store_fulltext:
         model, _ = await _embed(chunks, collection)
     return await asyncio.to_thread(
-        store.add_document, collection, chunks, source=source or title, title=title, url=url, ext_id=ext_id,
+        intake.write, admission, chunks, source=source or title, title=title, url=url, ext_id=ext_id,
         sha256=sha256, body=text if store_fulltext else None, sensitivity=sensitivity, meta=meta, model=model,
         ai_use=ai_use, identifiers=identifiers)

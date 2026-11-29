@@ -1,3 +1,10 @@
-# 実装の記録は全ての PR が先頭へ書き足すので、並べて作るとほぼ必ずぶつかる（2026-11-22 の評価の U19）。
+# 実装の記録・問題の台帳は全ての PR が先頭へ書き足すので、並べて作るとほぼ必ずぶつかる（2026-11-22 の評価の U19）。
 # 両方の行を残す合流にする（git の union。手で解く必要を無くす。GitHub の画面のマージには効かない）。
 docs/implementation-status.md merge=union
+docs/ISSUES.md merge=union
+# 生成物（./deck.sh test-catalog・route-map・feature-map）は rebase のたびにぶつかる（2026-11-29 だけで 10 回以上）。
+# merge driver `regen` が普通の合流を試し、ぶつかったら自分側（rebase では main 側）を取る。合流の後に dev-check が
+# 「生成物が古い」を見つけるので作り直す。driver の登録は版管理されないので `./deck.sh git-setup` で 1 回行う。
+docs/test-catalog.md merge=regen
+docs/ROUTE-MAP.md merge=regen
+docs/FEATURE-MAP.md merge=regen

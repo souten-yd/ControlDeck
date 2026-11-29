@@ -636,6 +636,9 @@ def delete_document(name: str, doc_id: int) -> bool:
 
 def copy_collection(source: str, target: str) -> bool:
     """会話の分岐用。文書・チャンク・ベクトルを写す（原本ファイルは共有）。"""
+    from app.knowledge import intake
+
+    intake.admit(source)   # 書き込みの判定は入口だけ（規格の分野は license_input が無いので写せない）
     src = find_collection(source)
     if src is None or find_collection(target) is not None:
         return False

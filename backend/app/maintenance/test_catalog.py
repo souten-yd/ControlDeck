@@ -147,6 +147,10 @@ def render(existing_text: str = "") -> str:
 def main(argv: list[str]) -> int:
     target = REPO / "docs" / "test-catalog.md"
     previous = target.read_text(encoding="utf-8") if target.is_file() else ""
+    if "--check" in argv:    # 生成物が古いかの検査（dev-check）。書き換えない
+        stale = render(previous) != previous
+        print("不合格 docs/test-catalog.md: 生成物が古い（`./deck.sh test-catalog` で作り直す）" if stale else "合格")
+        return 1 if stale else 0
     target.write_text(render(previous), encoding="utf-8")
     print(f"wrote {target.relative_to(REPO)}")
     return 0

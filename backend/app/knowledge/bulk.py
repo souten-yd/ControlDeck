@@ -1,7 +1,7 @@
 """ナレッジの一括取り込み（NDJSON/CSV）と書き出し。
 
 - 1 行 1 文書。取り込みはファイル全体（64 MiB まで）を読んでから 1 行ずつ解析する（書き出しは 1 文書ずつ
-  ストリームする）。保存は既存の ``ingest.ingest_text``（= ``store.add_document``）を通す。保存の仕組みは作らない。
+  ストリームする）。保存は既存の ``ingest.ingest_text``（= 入口 ``intake``）を通す。保存の仕組みは作らない。
 - 壊れた行は止めずに飛ばし、行番号と理由を最大 ``MAX_ERRORS`` 件残す（超えた分は件数だけ）。
   予期しない行の失敗も飛ばすが、内部の詳細はログにだけ残す（取り消しは通す）。
 - 登録済みの識別子（公報番号・DOI など）と本文の SHA-256 は ``load_existing`` で SQL 2 本まとめて読み、
@@ -26,8 +26,8 @@
   ``sensitivity: public`` を機密のまま入れ、件数を ``sensitivity_kept`` に返す。公開の文書はクラウドの LLM 向けの
   横断検索にも返るので、別の場所の書き出しを取り込むだけで未公開の情報が外へ出せる状態にならないようにする。
   公開として入れるのは、取り込む人が ``allow_public=True``（API の allow_public・CLI の --allow-public）を明示したときだけ。
-- **規格（standards の分野）は一括で出し入れしない**: 購入した規格は、ライセンスの判定（``standards_license``）を通る
-  PDF の取り込みだけにする（行の ai_use で判定を飛ばさない・全文の複製を書き出さない）。
+- **規格（standards の分野）は一括で出し入れしない**: 取り込みは入口（``intake``）が license_input の無い書き込みとして断り、
+  書き出しはここで断る（行の ai_use で判定を飛ばさない・全文の複製を書き出さない）。
 - 行の解析（CSV・JSON・本文の SHA-256）はスレッドで行い、event loop を止めない。
 """
 from __future__ import annotations
@@ -43,7 +43,7 @@ import time
 from pathlib import Path
 from typing import Iterator
 
-from app.knowledge import biblio, documents, ingest, protection, store
+from app.knowledge import biblio, documents, ingest, intake, protection, store
 
 logger = logging.getLogger(__name__)
 
@@ -417,7 +417,10 @@ async def import_file(collection: str, path: Path, *, format: str = "", job=None
     """
     path = Path(path)
     ref = await asyncio.to_thread(store.require_collection, collection)
-    _refuse_standards(ref)
+    try:   # 書き込みの判定は入口だけ（規格の分野はここで断られる）。1 行ずつ失敗にしないよう先に確かめる
+        await asyncio.to_thread(intake.admit, collection)
+    except store.KnowledgeError as exc:
+        raise BulkError(str(exc)) from exc
     size = await asyncio.to_thread(lambda: path.stat().st_size)
     if size > MAX_IMPORT_BYTES:
         raise BulkError(f"ファイルが大きすぎます（上限 {MAX_IMPORT_BYTES // (1024 * 1024)} MiB）")

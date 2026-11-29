@@ -76,6 +76,14 @@ BUNDLED = (
         license="MIT",
     ),
     SkillEntry(
+        id="controldeck-ops",
+        name="本番の復旧",
+        summary="本番が動かない・更新後に壊れたときの順番（状態→ログ→前の版へ戻す→直した版を入れる→再起動は原因の後）と、してはいけないこと。",
+        version="1.0.0",
+        source="bundled",
+        license="MIT",
+    ),
+    SkillEntry(
         id="controldeck-sound-effects",
         name="効果音制作",
         summary="音源・素材感・空間・長さを組み立ててから SonicForge へ渡す手順。",
