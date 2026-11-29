@@ -236,7 +236,9 @@ for (const width of [1280, 320]) {
     await expect(menu).toBeVisible();
     await expect(menu.getByRole("menuitem", { name: /ファイルを添付/ })).toBeVisible();
     // 2026-11-22: 添付の行は 1 行（説明は title へ。textContent はラベルだけ）
-    await expect(menu.getByRole("menuitem", { name: /ファイルを添付/ })).toHaveText("ファイルを添付");
+    // 2026-11-29 利用者「＋をもっとコンパクトに」: 先頭の 1 行のボタンに並べ、見える名前は短い「添付」（読み上げは正式な名前）
+    await expect(menu.getByRole("menuitem", { name: /ファイルを添付/ })).toHaveText("添付");
+    await expect(menu.locator("[data-plus-quick] [data-plus-action]")).toHaveCount(2);   // 添付・会話モードが同じ 1 行
     // 検索系は「調査」1 つにまとめた（2026-11-17: 利用者「検索を改修したはずだがこの部分は変わらないのか」）
     for (const id of ["auto", "chat", "investigate", "gen", "run", "code"]) {
       await expect(menu.locator(`[data-mode-option="${id}"]`)).toBeAttached();
@@ -319,7 +321,9 @@ test("a chat can be handed off to OpenCode from the plus menu in the same conver
   await shell.locator("[data-assistant-plus]").click();
   const menu = page.getByRole("menu", { name: "添付・機能・権限" });
   const handoff = menu.locator('[data-plus-action="handoff"]');
-  await expect(handoff).toContainText("OpenCode に引き継ぐ");
+  // 2026-11-29: 先頭の 1 行のボタン（短い名前「引き継ぐ」）。正式な名前は読み上げの名前に残す
+  await expect(handoff).toHaveAccessibleName("OpenCode に引き継ぐ");
+  await expect(handoff).toContainText("引き継ぐ");
   expect((await handoff.boundingBox())!.height).toBeGreaterThanOrEqual(44);
   await handoff.click();
   await expect(shell.locator('[data-composer-pill="mode"] [data-pill-label]')).toHaveText("OpenCode");

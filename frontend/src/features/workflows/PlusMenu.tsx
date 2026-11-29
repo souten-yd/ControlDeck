@@ -22,11 +22,20 @@
  * position:fixed の基準がずわり、bottom の値が画面の上端寄りになる。直し: fixed の探り要素で基準を実測して
  * ＋の上端に合わせ、見えている範囲（cd-keyboard-fit の --cd-app-top/--cd-app-height）からはみ出す分だけ
  * 上下へずらし、それでも足りない分はメニューの中だけスクロールする（画面全体は動かさない）。 */
+/*
+ * 2026-11-29 利用者「プラスメニューをもっとスタイリッシュでコンパクトに。OpenCode 利用時の USB 接続許可も
+ * プラスメニューにて操作したい」。添付・会話モード・引き継ぎなどの操作は 1 行の小さなボタン（アイコンと短い名前。
+ * 正式な名前は aria-label・title）に並べ、行を積まない。機能と開発対象は枠線のタイルをやめ、1 つの面の中の
+ * セグメント（選んだものだけ白く浮く）にする。モード・権限・Nexarch は 1 行 3 つのまま（押すたびに切り替わる・
+ * アイコンと小さな名前で状態が分かる）で、枠線をやめて色の面で状態を出す。USB 機器は、つながっているときだけ
+ * 最後に 1 行（機器の名前・いまの状態・渡す/渡さないのスイッチ。行を押すと詳しいシート）。以前の作業フォルダの
+ * 横の「USB」の札は無くした（二重になるため）。渡している間は＋に小さな印を付ける。 */
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { IconChat, IconClipboardList, IconFastForward, IconHammer, IconPaperclip, IconPause, IconPlay, IconPlus, IconSearch, IconSettings, IconSparkle, IconTerminal } from "../../components/icons";
+import { IconChat, IconClipboardList, IconFastForward, IconHammer, IconPaperclip, IconPause, IconPlay, IconPlus, IconSearch, IconSettings, IconSparkle, IconTerminal, IconUsb } from "../../components/icons";
 import { AUTO_MODE_OPTION, type ModeOption } from "./ModeChip";
 import { PERMISSION_MODES, type PermissionMode } from "./OpenCodeActivity";
+import type { UsbControl } from "./ProjectUsb";
 import { CAPABILITIES, TARGETS, targetInfo, type DevTargetState } from "./workspaceTargets";
 
 /** 機能のアイコン。＋のタイルと入力欄の札は線のアイコンでそろえる（2026-11-20 利用者「スタイリッシュに」）。
@@ -39,25 +48,41 @@ export function modeIcon(id: string, fallback: ReactNode): ReactNode {
   return Icon ? <Icon /> : fallback;
 }
 
-export interface PlusAction { id: string; icon: ReactNode; label: string; hint: string; disabled?: boolean; onSelect: () => void }
+/** 操作。short があれば先頭の 1 行のボタン（短い名前）に並べ、無ければ 1 行ずつの行で出す */
+export interface PlusAction { id: string; icon: ReactNode; label: string; hint: string; short?: string; disabled?: boolean; onSelect: () => void }
 /** ＋の中の切り替え（アイコンのトグル）。2026-11-29 利用者「＋の中に Nexarch のボタンをトグルのアイコンボタンとして、AI チームの入口に」 */
 export interface PlusToggle { id: string; icon: ReactNode; label: string; hint: string; on: boolean; disabled?: boolean; onToggle: () => void }
 
 const FOCUS = "focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-500/50 disabled:opacity-40";
 // 行はどれも 1 行「アイコン・名前」（2026-11-22 利用者「説明の 2 行目を無くして 1 行に」。説明は title へ）
 const ROW = `flex h-11 w-full items-center gap-2.5 rounded-xl px-2 text-left transition-colors hover:bg-zinc-100 dark:hover:bg-white/[0.06] ${FOCUS}`;
-const ICON = "grid h-7 w-7 shrink-0 place-items-center rounded-lg bg-zinc-100 text-[17px] text-zinc-600 dark:bg-white/[0.06] dark:text-zinc-300";
-const HEADING = "flex min-w-0 items-baseline gap-2 px-1.5 pb-0.5 pt-1 text-[11px] font-medium text-zinc-500 dark:text-zinc-400";
-const SEPARATOR = "mx-1 my-0.5 border-t border-zinc-100 dark:border-white/[0.06]";
+const ICON = "grid h-7 w-7 shrink-0 place-items-center rounded-lg bg-zinc-100 text-[16px] text-zinc-600 dark:bg-white/[0.06] dark:text-zinc-300";
+const HEADING = "flex min-w-0 items-baseline gap-2 px-1.5 pb-1 pt-1.5 text-[11px] font-medium text-zinc-500 dark:text-zinc-400";
+const SEPARATOR = "mx-1.5 my-1 border-t border-zinc-200/70 dark:border-white/[0.07]";
+/** 先頭の 1 行の操作ボタン（添付・会話モードなど）。アイコンの下に短い名前（モード・権限・Nexarch の行と同じ形。3 つ並べても名前を省略しない） */
+const CHIP = `flex h-11 min-w-0 flex-1 flex-col items-center justify-center gap-[3px] rounded-xl bg-zinc-100/80 px-1 text-zinc-700 transition-colors hover:bg-zinc-200/70 dark:bg-white/[0.05] dark:text-zinc-200 dark:hover:bg-white/[0.1] ${FOCUS}`;
+const CHIP_LABEL = "max-w-full truncate text-[10px] font-semibold leading-none";
+/** 機能・開発対象のセグメント（1 つの面の中で、選んだものだけ白く浮く） */
+const SEGMENTS = "grid grid-cols-3 gap-0.5 rounded-[14px] bg-zinc-100/80 p-0.5 dark:bg-white/[0.04]";
+const SEGMENT = `flex h-11 min-w-0 items-center justify-center gap-1.5 rounded-xl px-1 transition-colors ${FOCUS}`;
+const SEGMENT_ON = "bg-white text-accent-700 shadow-sm ring-1 ring-black/[0.06] dark:bg-zinc-700/80 dark:text-accent-300 dark:ring-white/10";
+const SEGMENT_OFF = "text-zinc-600 hover:bg-white/70 hover:text-zinc-900 dark:text-zinc-300 dark:hover:bg-white/[0.07] dark:hover:text-zinc-50";
+/** モード・権限・Nexarch の色の面（枠線なし。入力欄の札の TONE と同じ色の系統） */
+const FACE = {
+  plan: "bg-sky-100 text-sky-800 hover:bg-sky-200/70 dark:bg-sky-500/20 dark:text-sky-200 dark:hover:bg-sky-500/25",
+  accent: "bg-accent-50 text-accent-700 hover:bg-accent-100 dark:bg-accent-500/15 dark:text-accent-300 dark:hover:bg-accent-500/20",
+  amber: "bg-amber-50 text-amber-700 hover:bg-amber-100 dark:bg-amber-500/15 dark:text-amber-300 dark:hover:bg-amber-500/20",
+  solid: "bg-accent-600 text-white hover:bg-accent-700",
+  off: "bg-zinc-100/80 text-zinc-600 hover:bg-zinc-200/70 dark:bg-white/[0.05] dark:text-zinc-300 dark:hover:bg-white/[0.1]",
+};
 /** 選択中の色。メニューと入力欄の札で揃える */
 const TONE = {
   plan: "border-sky-400 bg-sky-100 text-sky-800 dark:border-sky-600 dark:bg-sky-900/60 dark:text-sky-100",
   accent: "border-accent-500/40 bg-accent-50 text-accent-700 dark:border-accent-500/40 dark:bg-accent-600/15 dark:text-accent-300",
   amber: "border-amber-500/40 bg-amber-50 text-amber-700 dark:border-amber-500/40 dark:bg-amber-500/10 dark:text-amber-300",
 };
-const UNSELECTED = "border-transparent bg-zinc-50 text-zinc-700 hover:bg-zinc-100 dark:bg-white/[0.03] dark:text-zinc-200 dark:hover:bg-white/[0.07]";
 /** モード・権限・Nexarch の 3 つ並びのボタン（アイコンと、その下にいまの状態の名前） */
-const TOGGLE_BUTTON = "flex min-h-11 w-full flex-col items-center justify-center gap-1 rounded-xl border px-1 py-1.5 transition";
+const TOGGLE_BUTTON = "flex h-11 w-full flex-col items-center justify-center gap-[3px] rounded-xl px-1 transition-colors";
 const PERMISSION_NOTE: Record<PermissionMode, string> = { auto: "箱の中は確認なし", ask: "実行・編集は毎回確認" };
 
 /** 矢印の向きで、見た目どおり隣の項目を選ぶ（上下は端で反対側へ回る） */
@@ -119,15 +144,14 @@ function DevTargetSection({ state, detail, onDetail }: { state: DevTargetState; 
   };
   return (
     <>
-      <div role="separator" className={SEPARATOR} />
-      <div role="group" aria-label="開発対象" data-dev-target>
+      <div role="group" aria-label="開発対象" data-dev-target className="pt-1">
         <p aria-hidden className={HEADING}>
           <span className="shrink-0">開発対象</span>
           <span className="min-w-0 flex-1 truncate text-right text-[10px] font-normal text-zinc-500 dark:text-zinc-500">
             {editable ? "作るときに選ぶ" : "この作業場（変えられません）"}
           </span>
         </p>
-        <div className="grid grid-cols-3 gap-1">
+        <div className={SEGMENTS}>
           {TARGETS.map((t) => {
             const selected = t.id === state.target;
             const reason = editable ? targetReason(t.id) : "";
@@ -135,7 +159,7 @@ function DevTargetSection({ state, detail, onDetail }: { state: DevTargetState; 
               <button key={t.id} type="button" role="menuitemradio" aria-checked={selected} data-plus-item data-target-option={t.id}
                 disabled={!editable || Boolean(reason)} title={reason || t.label}
                 onClick={() => state.onTarget(t.id)}
-                className={`flex h-11 min-w-0 flex-col items-center justify-center rounded-xl border px-1 ${FOCUS} ${selected ? TONE.accent : UNSELECTED} ${!editable && selected ? "disabled:opacity-100" : ""}`}>
+                className={`${SEGMENT} ${selected ? SEGMENT_ON : SEGMENT_OFF} ${!editable && selected ? "disabled:opacity-100" : ""}`}>
                 <span className="block max-w-full truncate text-[12px] font-medium leading-tight">{t.short}</span>
               </button>
             );
@@ -177,8 +201,42 @@ function DevTargetSection({ state, detail, onDetail }: { state: DevTargetState; 
   );
 }
 
+/** USB 機器の 1 行。左（名前と状態）を押すと詳しいシート、右のスイッチで渡す（自動・全部）/渡さない。
+ *  スイッチはメニューを閉じない（入切がその場で見える）。 */
+function UsbRow({ usb, onOpen }: { usb: UsbControl; onOpen: () => void }) {
+  const on = usb.mode !== "off";
+  const state = usb.mode === "auto" ? "全部を渡す" : usb.mode === "selected" ? `選んだ ${usb.selectedCount} 台を渡す` : "渡さない";
+  return (
+    <div role="group" aria-label="USB 機器" data-plus-usb className="mt-1 flex items-center gap-1">
+      <button type="button" role="menuitem" data-plus-item data-usb-open onClick={onOpen}
+        aria-label={`USB 機器: ${usb.summary}（${state}）。詳しく・選ぶ`} title="つながっている機器・渡す機器を選ぶ・会話サーバーを起こし直す"
+        className={`${ROW} min-w-0 flex-1`}>
+        <span aria-hidden className={`${ICON} ${on ? "!bg-accent-50 !text-accent-700 dark:!bg-accent-500/15 dark:!text-accent-300" : ""}`}><IconUsb /></span>
+        <span className="min-w-0 flex-1">
+          <span className="flex items-baseline gap-1.5">
+            <span className="shrink-0 text-[13px] font-medium leading-4 text-zinc-900 dark:text-zinc-50">USB</span>
+            <span data-usb-state className={`truncate text-[11px] font-medium leading-4 ${on ? "text-accent-700 dark:text-accent-300" : "text-zinc-500 dark:text-zinc-400"}`}>
+              {state}{usb.restartNeeded ? "・要起こし直し" : ""}
+            </span>
+          </span>
+          <span className="block truncate text-[11px] leading-4 text-zinc-500 dark:text-zinc-400">{usb.summary}</span>
+        </span>
+      </button>
+      <button type="button" role="menuitemcheckbox" aria-checked={on} data-plus-item data-usb-toggle disabled={usb.saving}
+        aria-label={on ? "USB 機器を渡さない" : "USB 機器を全部渡す（箱の中の AI が書き込めます）"}
+        title={on ? "渡さないようにする" : "つながっている機器を全部渡す（箱の中の AI が書き込み・消去できます）"}
+        onClick={usb.onToggle}
+        className={`grid h-11 w-12 shrink-0 place-items-center rounded-xl hover:bg-zinc-100 dark:hover:bg-white/[0.06] ${FOCUS}`}>
+        <span aria-hidden className={`flex h-6 w-10 items-center rounded-full p-0.5 transition-colors ${on ? "bg-accent-600" : "bg-zinc-300 dark:bg-zinc-600"}`}>
+          <span className={`h-5 w-5 rounded-full bg-white shadow transition-transform ${on ? "translate-x-4" : ""}`} />
+        </span>
+      </button>
+    </div>
+  );
+}
+
 export function PlusMenu({
-  disabled, onAttach, attachDisabled, mode, modeOptions, detectedLabel, routing, onModeChange, permission, agent, actions = [], toggles = [], devTarget = null,
+  disabled, onAttach, attachDisabled, mode, modeOptions, detectedLabel, routing, onModeChange, permission, agent, actions = [], toggles = [], devTarget = null, usb = null,
 }: {
   disabled?: boolean;
   onAttach: () => void;
@@ -199,6 +257,8 @@ export function PlusMenu({
   toggles?: PlusToggle[];
   /** OpenCode の「開発の作業場」を使うときだけ（作るときは選べる・選んだ作業場は表示だけ） */
   devTarget?: DevTargetState | null;
+  /** OpenCode のプロジェクトへ USB 機器を渡す（管理者で、機器がつながっているときだけ） */
+  usb?: UsbControl | null;
 }) {
   const [open, setOpen] = useState(false);
   const [detail, setDetail] = useState(false);
@@ -307,48 +367,72 @@ export function PlusMenu({
   const selectedMode = modes.find((option) => option.id === mode);
   const autoHint = routing ? "計画中…" : `いまは ${detectedLabel}`;
   const modeHint = mode === "auto" ? autoHint : selectedMode?.hint;
+  // 短い名前のある操作は先頭の 1 行へ（添付を入れて 3 つまで。あふれた分と短い名前の無い操作は行で出す）
+  const quick = actions.filter((a) => a.short).slice(0, 2);
+  const rows = actions.filter((a) => !quick.includes(a));
+  const usbOn = !!usb && usb.mode !== "off";
   return (
     <>
       <button ref={button} type="button" onClick={toggle} disabled={disabled} data-assistant-plus
-        aria-label="添付・機能・権限" aria-haspopup="menu" aria-expanded={open} title="添付・機能・権限"
-        className={`grid h-11 w-11 shrink-0 place-items-center rounded-full text-xl transition focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-500/40 disabled:opacity-50 ${
+        aria-label="添付・機能・権限" aria-haspopup="menu" aria-expanded={open}
+        aria-describedby={usbOn ? "plus-usb-on" : undefined} title={usbOn ? "添付・機能・権限（USB 機器を渡しています）" : "添付・機能・権限"}
+        className={`relative grid h-11 w-11 shrink-0 place-items-center rounded-full text-xl transition focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-500/40 disabled:opacity-50 ${
           open ? "bg-zinc-100 text-zinc-900 dark:bg-zinc-800 dark:text-zinc-50" : "text-zinc-600 hover:bg-zinc-100 dark:text-zinc-300 dark:hover:bg-zinc-800"}`}>
         <IconPlus className={`transition-transform ${open ? "rotate-45" : ""}`} />
+        {/* USB 機器を渡している間は＋に小さな印（箱の中の AI が機器へ書き込める状態を、開かなくても分かるように。
+            入力欄の札にすると 320px で他の札と並び切らないので、＋の印にした） */}
+        {usbOn && (
+          <>
+            <span aria-hidden data-plus-badge="usb" className="absolute right-2 top-2 h-2 w-2 rounded-full bg-accent-500 ring-2 ring-white dark:ring-zinc-900" />
+            <span id="plus-usb-on" className="sr-only">USB 機器を渡しています</span>
+          </>
+        )}
       </button>
       {open && pos && createPortal(
         <div ref={menu} role="menu" aria-label="添付・機能・権限" style={{ left: pos.left, bottom: pos.bottom, maxHeight: pos.maxHeight }}
-          className="fixed z-[100] w-[min(18rem,calc(100vw-1.5rem))] touch-pan-y overflow-y-auto overscroll-contain rounded-2xl border border-zinc-200/80 bg-white/95 p-1 shadow-xl shadow-black/10 backdrop-blur-xl dark:border-white/10 dark:bg-zinc-900/95 dark:shadow-black/60">
-          {/* 先頭の行: 添付と、切り替えのアイコンのボタン（Nexarch など。行を増やさない＝狭い画面でメニューを伸ばさない） */}
-          <div className="flex items-center gap-1">
+          className="fixed z-[100] w-[min(18rem,calc(100vw-1.5rem))] touch-pan-y overflow-y-auto overscroll-contain rounded-[20px] border border-zinc-200/80 bg-white/95 p-1.5 shadow-2xl shadow-black/10 ring-1 ring-black/[0.02] backdrop-blur-xl dark:border-white/10 dark:bg-zinc-900/95 dark:shadow-black/60">
+          {/* 先頭の 1 行: 添付・会話モード・引き継ぎなどの操作（アイコンと短い名前。行を積まない） */}
+          <div data-plus-quick className="flex items-center gap-1">
             <button type="button" role="menuitem" data-plus-item data-plus-action="attach" disabled={attachDisabled}
-              title="画像は VLM へ、コード・文書・PDF は会話の資料へ"
-              onClick={() => { close(false); onAttach(); }} className={`${ROW} min-w-0 flex-1`}>
-              <span aria-hidden className={ICON}><IconPaperclip /></span>
-              <span className="min-w-0 flex-1 truncate text-sm font-medium text-zinc-900 dark:text-zinc-50">ファイルを添付</span>
+              aria-label="ファイルを添付" title="ファイルを添付: 画像は VLM へ、コード・文書・PDF は会話の資料へ"
+              onClick={() => { close(false); onAttach(); }} className={CHIP}>
+              <IconPaperclip aria-hidden className="shrink-0 text-[17px]" />
+              <span className={CHIP_LABEL}>添付</span>
             </button>
+            {quick.map((action) => (
+              <button key={action.id} type="button" role="menuitem" data-plus-item data-plus-action={action.id} disabled={action.disabled}
+                aria-label={action.label} title={`${action.label}: ${action.hint}`}
+                onClick={() => { close(false); action.onSelect(); }} className={CHIP}>
+                <span aria-hidden className="shrink-0 text-[17px] leading-none">{action.icon}</span>
+                <span className={CHIP_LABEL}>{action.short}</span>
+              </button>
+            ))}
           </div>
-          {actions.map((action) => (
-            <button key={action.id} type="button" role="menuitem" data-plus-item data-plus-action={action.id} disabled={action.disabled}
-              title={action.hint}
-              onClick={() => { close(false); action.onSelect(); }} className={ROW}>
-              <span aria-hidden className={ICON}>{action.icon}</span>
-              <span className="min-w-0 flex-1 truncate text-sm font-medium text-zinc-900 dark:text-zinc-50">{action.label}</span>
-            </button>
-          ))}
+          {rows.length > 0 && (
+            <div className="pt-1">
+              {rows.map((action) => (
+                <button key={action.id} type="button" role="menuitem" data-plus-item data-plus-action={action.id} data-plus-action-row
+                  disabled={action.disabled} title={action.hint}
+                  onClick={() => { close(false); action.onSelect(); }} className={ROW}>
+                  <span aria-hidden className={ICON}>{action.icon}</span>
+                  <span className="min-w-0 flex-1 truncate text-[13px] font-medium text-zinc-900 dark:text-zinc-50">{action.label}</span>
+                </button>
+              ))}
+            </div>
+          )}
 
-          <div role="separator" className={SEPARATOR} />
-          <div role="group" aria-label="機能">
+          <div role="group" aria-label="機能" className="pt-1">
             <p aria-hidden className={HEADING}>
               <span className="shrink-0">機能</span>
               <span className="min-w-0 flex-1 truncate text-right text-[10px] font-normal text-zinc-500 dark:text-zinc-500">{modeHint}</span>
             </p>
-            <div className="grid grid-cols-3 gap-1">
+            <div className={SEGMENTS}>
               {modes.map((option) => {
                 const selected = option.id === mode;
                 return (
                   <button key={option.id} type="button" role="menuitemradio" aria-checked={selected} data-plus-item data-mode-option={option.id}
                     title={option.id === "auto" ? autoHint : option.hint} onClick={() => { onModeChange(option.id); close(); }}
-                    className={`flex h-11 min-w-0 items-center justify-center gap-1.5 rounded-xl border px-1 ${FOCUS} ${selected ? TONE.accent : UNSELECTED}`}>
+                    className={`${SEGMENT} ${selected ? SEGMENT_ON : SEGMENT_OFF}`}>
                     <span aria-hidden className="text-[15px] leading-none">{modeIcon(option.id, option.icon)}</span>
                     <span className="max-w-full truncate text-[11px] font-medium leading-none">{option.tile ?? option.label}</span>
                   </button>
@@ -358,11 +442,11 @@ export function PlusMenu({
           </div>
 
           {devTarget && <DevTargetSection state={devTarget} detail={detail} onDetail={setDetail} />}
-          {(agent || permission || toggles.length > 0) && <div role="separator" className={SEPARATOR} />}
+          {(agent || permission || toggles.length > 0 || usb) && <div role="separator" className={SEPARATOR} />}
           {(agent || permission || toggles.length > 0) && (
             // モード・権限・Nexarch を 1 行に 3 つ。どれも押すたびに切り替わる 1 つのボタン（2026-11-29 利用者「モードと権限を
             // アイコン 1 つ分にして、Nexarch のボタンと 3 つ並べ、押すとトグルで機能が変わるように」）。いまの状態はアイコンと下の名前で分かる
-            <div data-mode-row className="grid grid-cols-3 gap-1.5 px-1 pb-0.5 pt-0.5">
+            <div data-mode-row className="grid grid-cols-3 gap-1">
               {agent && (() => {
                 const current = AGENT_MODES.find((m) => m[0] === agent.mode) ?? AGENT_MODES[0];
                 const next = agent.mode === "plan" ? "build" : "plan";
@@ -373,8 +457,8 @@ export function PlusMenu({
                     <button type="button" role="menuitem" data-plus-item data-agent-toggle data-current={agent.mode}
                       aria-label={`モード: ${current[2]}（押すと${nextLabel}）`} title={`${current[3]}。押すと${nextLabel}へ`}
                       onClick={() => { agent.onChange(next); close(); }}
-                      className={`${TOGGLE_BUTTON} ${FOCUS} ${agent.mode === "plan" ? TONE.plan : TONE.accent}`}>
-                      <Icon className="text-[18px]" />
+                      className={`${TOGGLE_BUTTON} ${FOCUS} ${agent.mode === "plan" ? FACE.plan : FACE.accent}`}>
+                      <Icon className="text-[17px]" />
                       <span className="text-[10px] font-semibold leading-none">{current[2]}</span>
                     </button>
                   </div>
@@ -393,8 +477,8 @@ export function PlusMenu({
                       aria-label={`権限: ${current?.label ?? ""}（${note}${permission.editable ? `・押すと${nextLabel}` : ""}）`}
                       title={`${current?.hint ?? ""}${permission.editable ? `。押すと${nextLabel}へ` : "（変更は管理者）"}`}
                       onClick={() => { if (permission.editable) permission.onChange(next); close(); }}
-                      className={`${TOGGLE_BUTTON} ${FOCUS} ${permission.mode === "auto" ? TONE.accent : TONE.amber}`}>
-                      <Icon className="text-[18px]" />
+                      className={`${TOGGLE_BUTTON} ${FOCUS} ${permission.mode === "auto" ? FACE.accent : FACE.amber}`}>
+                      <Icon className="text-[17px]" />
                       <span className="text-[10px] font-semibold leading-none">{current?.label ?? ""}</span>
                     </button>
                   </div>
@@ -405,14 +489,15 @@ export function PlusMenu({
                   <button type="button" role="menuitemcheckbox" aria-checked={t.on} disabled={t.disabled}
                     data-plus-item data-plus-toggle={t.id} title={t.hint} aria-label={`${t.label}（${t.on ? "入" : "切"}）: ${t.hint}`}
                     onClick={() => { close(false); t.onToggle(); }}
-                    className={`${TOGGLE_BUTTON} ${FOCUS} ${t.on ? "border-accent-600 bg-accent-600 text-white hover:bg-accent-700" : UNSELECTED}`}>
-                    <span aria-hidden className="text-[18px] leading-none">{t.icon}</span>
+                    className={`${TOGGLE_BUTTON} ${FOCUS} ${t.on ? FACE.solid : FACE.off}`}>
+                    <span aria-hidden className="text-[17px] leading-none">{t.icon}</span>
                     <span className="text-[10px] font-semibold leading-none">{t.label}</span>
                   </button>
                 </div>
               ))}
             </div>
           )}
+          {usb && <UsbRow usb={usb} onOpen={() => { close(false); usb.onOpen(); }} />}
         </div>,
         document.body,
       )}

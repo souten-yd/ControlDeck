@@ -44,7 +44,7 @@ import {
 } from "./chatState";
 import { GenStatsBadge, MessageBubble, RoleModels, SpeakerToggle } from "./ChatMessage";
 import { ModelPicker, defaultChoiceId, findChoice, useModelChoices } from "./ModelPicker";
-import { UsbChip, UsbHint } from "./ProjectUsb";
+import { UsbHint, useProjectUsb } from "./ProjectUsb";
 import { agentIcon, ComposerPill, modeIcon, permissionIcon, PlusMenu, type PlusAction, type PlusToggle } from "./PlusMenu";
 import { ConversationTeams, loadTeamMode, saveTeamMode } from "./ConversationTeams";
 import {
@@ -361,6 +361,9 @@ export default function AssistantChat() {
     : modeChoice === "investigate"
       ? plansInOpenCode ? "code" : (researchDepth !== "auto" ? researchDepth : SEARCH_MODES.includes(displayedDecision.mode) ? displayedDecision.mode : "web")
       : modeChoice;
+  // USB 機器を渡す操作は＋の中（2026-11-29 利用者「USB 接続許可もプラスメニューにて操作したい」）。
+  // 以前の作業フォルダの横の札と同じく、OpenCode の作業フォルダを出している間だけ（機器の一覧を見に行くのもその間だけ）
+  const projectUsb = useProjectUsb(effectiveMode === "code" ? usbProject : "");
 
   // モデルの一覧（種類ごとのまとまり）。OpenCode で使うモデルは、選んだモデル → Models の既定 → 従来の順番、の順
   const { data: choices } = useModelChoices(can("workflows.edit"), convId || null, confidential || (!convId && newSecret));
@@ -1773,13 +1776,13 @@ export default function AssistantChat() {
     } : null;
   const plusActions: PlusAction[] = [
     {
-      id: "talk", icon: <IconConversation />, label: "会話モード", hint: "声で話して、声で聞く",
+      id: "talk", icon: <IconConversation />, label: "会話モード", short: "会話モード", hint: "声で話して、声で聞く",
       disabled: busy || asr.active || asr.phase === "installing", onSelect: startTalk,
     },
   ];
   if (opencodeAvailable && pendingHandoff && effectiveMode !== "code") {
     plusActions.push({
-      id: "handoff", icon: <IconTerminal />, label: "OpenCode に引き継ぐ",
+      id: "handoff", icon: <IconTerminal />, label: "OpenCode に引き継ぐ", short: "引き継ぐ",
       hint: "この会話をもとに作業",
       onSelect: () => {
         chooseMode("code");
@@ -1790,7 +1793,7 @@ export default function AssistantChat() {
   }
   if (opencodeAvailable && inCodeConversation && effectiveMode === "code" && modeChoice !== "investigate") {
     plusActions.push({
-      id: "investigate-for-code", icon: <IconSearch />, label: "調べて OpenCode に渡す",
+      id: "investigate-for-code", icon: <IconSearch />, label: "調べて OpenCode に渡す", short: "調べて渡す",
       hint: "調べた結果を次の作業へ",
       onSelect: () => {
         returnChoiceRef.current = storedChoice;
@@ -2274,7 +2277,6 @@ export default function AssistantChat() {
                 title="フォルダから選択（CodeDEV外はコピーして取り込みます）"
                 className="grid w-10 shrink-0 place-items-center rounded-lg border border-zinc-300 text-base dark:border-zinc-700"
               >📁</button>
-              <UsbChip project={usbProject} />
             </div>
           )}
           {effectiveMode === "code" && (codeProject.startsWith(WS_PREFIX) || codeProject === WS_NEW) && (
@@ -2444,7 +2446,9 @@ export default function AssistantChat() {
                 actions={plusActions}
                 toggles={plusToggles}
                 devTarget={devTarget}
+                usb={projectUsb.control}
               />
+              {projectUsb.sheet}
               <div className="flex min-w-0 flex-1 items-center gap-1 overflow-hidden">
                 {modeChoice === "auto" ? (
                   <span data-mode-detected aria-live="polite" className="min-w-0 truncate px-1 text-xs text-zinc-500 dark:text-zinc-400">
