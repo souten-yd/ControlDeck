@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 304 ファイル、3228 テスト（目的の未記入 93 ファイル）
+- backend: 304 ファイル、3229 テスト（目的の未記入 93 ファイル）
 - E2E: 163 spec、393 テスト
 
 ## backend（backend/tests）
@@ -3676,6 +3676,7 @@
 - `test_public_patent_publications_from_apis_are_not_protected` — 公式 API・フィードから取った公報は公開として保存し、守るデータにしない（外へ出てよい）。
 - `test_workflow_refuses_egress_nodes_after_reading_protected_data` — 守るデータを読んだ実行では、許可の一覧に無いノード（HTTP・Webhook・ダウンロード・スクレイピング・SSH・Python・
 - `test_engine_calls_the_protected_gate_before_every_node` — engine の 1 ノードの実行の入口が、実行の前に refuse_after_protected を呼ぶこと（入口を通らない道を作らない）。
+- `test_chat_search_refuses_protected_sources_unless_the_conversation_is_locked` — 鍵のない会話（会話の指定が無い場合も）からは、守る資料のコレクションを Deep Research の情報源にできない。
 
 ### backend/tests/test_radiance_runtime.py
 

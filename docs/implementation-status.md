@@ -1,5 +1,8 @@
 # 実装状況
 
+## 2026-11-29 鍵のない会話から守る資料を Deep Research の情報源にしない
+- チャットの検索（`/chat/search` の deep）は、鍵のない会話（会話の指定なしを含む）で守る資料のコレクション（特許・規格）を情報源にすると 409。それまではその場だけ秘密にして結果を鍵のない会話へ返していた（後でクラウドへ履歴ごと出る道）。試験 `test_chat_search_refuses_protected_sources_unless_the_conversation_is_locked`。
+
 ## 2026-11-29 deck.sh: 本番の置き場以外では依存の取得と起動設定の書き換えをしない
 - 作業場所で deck.sh を流して PyPI・npm から許可なく取得し、本番の起動設定を作業場所へ書き換えた問題の直し（`docs/ISSUES.md`）。`production_root`・`require_production_root`、試験 `test_deck_sh_production_guard.py`。
 
