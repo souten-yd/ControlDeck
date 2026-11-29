@@ -72,6 +72,13 @@ applications:
   #     unit: xrdp.service
   #     actions: [start, stop, restart]
 
+egress:
+  # Workflow の http.request・ダウンロード・webhook ノードと通知の Webhook が呼んでよい LAN の宛先（管理者だけが決める）。
+  # 既定は空: 内部のアドレス（LAN・ループバック・クラウドのメタデータ）へは出ません。
+  # IP・CIDR・ホスト名（解決先が LAN のときだけ通します）。ループバックと 169.254.x.x は書いても通りません。
+  lan_allowed_hosts: []
+  # lan_allowed_hosts: ["192.168.1.0/24", "nas.local"]
+
 addons:
   # Add-on v2 serviceは既定でloopbackだけへ接続します。非loopbackを許可する場合は、
   # pathなしのHTTPS originを管理者が明示してください。

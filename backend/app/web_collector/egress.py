@@ -11,7 +11,10 @@ from __future__ import annotations
 import asyncio
 import ipaddress
 import socket
+from collections.abc import Iterable
+from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass, field
+from urllib.parse import urljoin
 
 import httpcore
 import httpx
@@ -22,7 +25,36 @@ _BENCHMARK = ipaddress.ip_network("198.18.0.0/15")
 
 
 class EgressRejected(Exception):
-    """安全のため接続しなかった（内部のアドレス・許可されないポート・解決できない名前）。"""
+    """安全のため接続しなかった（内部のアドレス・許可されないポート・解決できない名前・許可ホストの外）。"""
+
+
+class EgressHttpError(OSError):
+    """固定ホストの取得（pinned_get_sync）が 4xx・5xx を返した。以前の urlopen の HTTPError（OSError）と同じ扱いで捕まえられる。"""
+
+    def __init__(self, status: int):
+        super().__init__(f"HTTP {status}")
+        self.status = status
+
+
+# リダイレクトの応答の状態。各所で同じ集合を持たず、ここの redirect_target だけが判定する
+REDIRECT_STATUSES = frozenset({301, 302, 303, 307, 308})
+MAX_REDIRECTS = 5   # 追う段数の上限の既定（呼び出し側が短くしてよい）
+
+
+def redirect_location(current: str, status: int, headers) -> str | None:
+    """状態と応答のヘッダー（大文字小文字を区別しない対応表。小文字のキーの dict でもよい）から、次の URL（絶対）。"""
+    if status in REDIRECT_STATUSES:
+        location = headers.get("location")
+        if location:
+            return urljoin(current, location)
+    return None
+
+
+def redirect_target(current: str, response) -> str | None:
+    """応答がリダイレクト（Location つき）なら次の URL（絶対）、でなければ None。
+    リダイレクトは自動で追わず（guarded_client は follow_redirects=False）、呼び出し側が **各段の URL を検査してから** この関数で
+    次の URL を得て追う。以前は取得・API・robots・画像・検査の 6 か所が同じ判定を別々に書いていた。"""
+    return redirect_location(current, response.status_code, response.headers)
 
 
 @dataclass(frozen=True)
@@ -31,6 +63,13 @@ class Policy:
     # 試験だけで使う: 名前 → 返すアドレス（実際の DNS を引かない）と、公開とみなす範囲（ローカルの試験サーバー）
     resolver_override: dict[str, list[str]] = field(default_factory=dict)
     allow_networks: tuple[str, ...] = ()
+    # 管理者が設定で許した LAN の宛先（lan_policy）。名前は解決した先が LAN（プライベート・CGNAT）のときだけ通す
+    allow_hosts: frozenset[str] = frozenset()
+    # 許した LAN の宛先だけ、ポートを問わない（LAN の機器は 80/443 以外が普通）。それ以外の宛先は ports のまま
+    lan_any_port: bool = False
+    # LAN とループバックも通す（利用者・管理者が登録した LAN の機器・同じ機械のアプリへの接続用: ハブ・ヘルスチェック）。
+    # リンクローカル（169.254.169.254 のクラウドのメタデータ）・未指定・マルチキャストは通さない。ポートは問わない。
+    private_ok: bool = False
 
 
 DEFAULT_POLICY = Policy()
@@ -56,14 +95,59 @@ def is_public(address: str) -> bool:
     return True
 
 
-async def resolve_public(host: str, port: int, policy: Policy = DEFAULT_POLICY) -> list[str]:
-    """名前を解決し、**すべて**が公開のアドレスなら返す。1 つでも内部なら拒否（混ぜて返す DNS への備え）。"""
+def _is_lan(address: str) -> bool:
+    """LAN の宛先（プライベート・CGNAT）。ループバック・リンクローカル（クラウドのメタデータ）・未指定は含めない。"""
+    try:
+        ip = ipaddress.ip_address(address.split("%", 1)[0])
+    except ValueError:
+        return False
+    if ip.is_loopback or ip.is_link_local or ip.is_unspecified or ip.is_multicast:
+        return False
+    return ip.is_private or (isinstance(ip, ipaddress.IPv4Address) and ip in _CGNAT)
+
+
+def _prepare(host: str, port: int, policy: Policy) -> str:
+    """解決の前の共通の検査（オフライン・ポート）。名前は [] を外して返す。"""
     from app.security.offline import ensure_external_allowed
 
-    ensure_external_allowed(f"接続 {host}:{port}")  # オフライン調査（アシスタントの調査の中だけ）。名前解決の前に止める
-    if port not in policy.ports:
+    if not policy.private_ok:   # private_ok は解決の後、公開のアドレスが混ざるときだけ止める（_judge）。同じ機械・LAN は外部ではない
+        ensure_external_allowed(f"接続 {host}:{port}")  # オフライン調査（アシスタントの調査の中だけ）。名前解決の前に止める
+    if port not in policy.ports and not (policy.lan_any_port and (policy.allow_hosts or policy.allow_networks or policy.private_ok)):
         raise EgressRejected(f"ポート {port} への接続は許可していません")
-    host = host.strip("[]")
+    return host.strip("[]")
+
+
+def _judge(host: str, port: int, addresses: list[str], policy: Policy) -> list[str]:
+    """解決したアドレスの検査（共通）。**すべて**が公開か、許した LAN の宛先でなければ拒否（混ぜて返す DNS への備え）。"""
+    if not addresses:
+        raise EgressRejected(f"名前を解決できません: {host}")
+    allowed = [ipaddress.ip_network(n, strict=False) for n in policy.allow_networks]
+    listed_host = host.lower() in policy.allow_hosts
+
+    def listed(address: str) -> bool:
+        ip = ipaddress.ip_address(address.split("%", 1)[0])
+        if any(ip in n for n in allowed):
+            return True
+        if policy.private_ok and (_is_lan(address) or ip.is_loopback):
+            return True
+        return listed_host and _is_lan(address)
+
+    if policy.private_ok and any(is_public(a) for a in addresses):
+        from app.security.offline import ensure_external_allowed
+
+        ensure_external_allowed(f"接続 {host}:{port}")
+
+    bad = [a for a in addresses if not is_public(a) and not listed(a)]
+    if bad:
+        raise EgressRejected(f"内部のアドレスへは接続しません（{host} → {bad[0]}）")
+    if port not in policy.ports and not all(listed(a) for a in addresses):   # ポートを広げるのは許した LAN の宛先だけ
+        raise EgressRejected(f"ポート {port} への接続は許可していません")
+    return addresses
+
+
+async def resolve_public(host: str, port: int, policy: Policy = DEFAULT_POLICY) -> list[str]:
+    """名前を解決し、**すべて**が公開（または許した LAN）のアドレスなら返す。1 つでも内部なら拒否。"""
+    host = _prepare(host, port, policy)
     if host in policy.resolver_override:
         addresses = list(policy.resolver_override[host])
     else:
@@ -76,13 +160,46 @@ async def resolve_public(host: str, port: int, policy: Policy = DEFAULT_POLICY) 
             except socket.gaierror as exc:
                 raise EgressRejected(f"名前を解決できません: {host}") from exc
             addresses = list(dict.fromkeys(info[4][0] for info in infos))
-    if not addresses:
-        raise EgressRejected(f"名前を解決できません: {host}")
-    allowed = [ipaddress.ip_network(n) for n in policy.allow_networks]
-    bad = [a for a in addresses if not is_public(a) and not any(ipaddress.ip_address(a) in n for n in allowed)]
-    if bad:
-        raise EgressRejected(f"内部のアドレスへは接続しません（{host} → {bad[0]}）")
-    return addresses
+    return _judge(host, port, addresses, policy)
+
+
+def resolve_public_sync(host: str, port: int, policy: Policy = DEFAULT_POLICY) -> list[str]:
+    """resolve_public の同期版（urlopen の代わりの固定ホストの取得用。検査は同じ _prepare・_judge）。"""
+    host = _prepare(host, port, policy)
+    if host in policy.resolver_override:
+        addresses = list(policy.resolver_override[host])
+    else:
+        try:
+            ipaddress.ip_address(host)
+            addresses = [host]
+        except ValueError:
+            try:
+                infos = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+            except socket.gaierror as exc:
+                raise EgressRejected(f"名前を解決できません: {host}") from exc
+            addresses = list(dict.fromkeys(info[4][0] for info in infos))
+    return _judge(host, port, addresses, policy)
+
+
+def lan_policy(entries: Iterable[str]) -> Policy:
+    """管理者が設定（workflows.lan_allowed_hosts）で許した LAN の宛先だけを通す方針。IP・CIDR は allow_networks、名前は
+    allow_hosts（解決先が LAN のときだけ）。ループバック・リンクローカルは名前・CIDR で許しても通さない（_is_lan・下の確認）。
+    entries が空なら既定の方針と同じ（LAN へは出ない）。"""
+    networks: list[str] = []
+    hosts: set[str] = set()
+    for entry in entries:
+        text = str(entry).strip().lower()
+        if not text:
+            continue
+        try:
+            net = ipaddress.ip_network(text, strict=False)
+        except ValueError:
+            hosts.add(text)
+            continue
+        if not (_is_lan(str(net.network_address)) and _is_lan(str(net.broadcast_address))):
+            continue   # 許せるのは LAN の範囲の中だけ（0.0.0.0/0・公開・ループバック・メタデータの 169.254.169.254 は設定しても通さない）
+        networks.append(str(net))
+    return Policy(allow_networks=tuple(networks), allow_hosts=frozenset(hosts), lan_any_port=bool(networks or hosts))
 
 
 class GuardedBackend(httpcore.AsyncNetworkBackend):
@@ -135,3 +252,130 @@ async def open_guarded(host: str, port: int, policy: Policy = DEFAULT_POLICY, ti
         except (OSError, asyncio.TimeoutError) as exc:
             last = exc
     raise EgressRejected(f"接続できません: {host}:{port}（{last}）")
+
+
+class GuardedSyncBackend(httpcore.NetworkBackend):
+    """GuardedBackend の同期版（同期の取得 pinned_get_sync 用）。"""
+
+    def __init__(self, policy: Policy = DEFAULT_POLICY) -> None:
+        self._inner = httpcore.SyncBackend()
+        self._policy = policy
+
+    def connect_tcp(self, host, port, timeout=None, local_address=None, socket_options=None):
+        addresses = resolve_public_sync(host, int(port), self._policy)
+        last: Exception | None = None
+        for address in addresses:
+            try:
+                return self._inner.connect_tcp(address, port, timeout=timeout, local_address=local_address,
+                                               socket_options=socket_options)
+            except (httpcore.ConnectError, httpcore.ConnectTimeout, OSError) as exc:
+                last = exc
+        raise httpcore.ConnectError(str(last) if last else "接続できません")
+
+    def connect_unix_socket(self, *args, **kwargs):
+        raise EgressRejected("UNIX ソケットへは接続しません")
+
+    def sleep(self, seconds: float) -> None:
+        self._inner.sleep(seconds)
+
+
+# 利用者・管理者が登録した LAN の機器・同じ機械のアプリへ（ニュースハブ・ヘルスチェック）。公開・LAN・ループバックは通し、メタデータは通さない
+PRIVATE_OK_POLICY = Policy(private_ok=True, lan_any_port=True)
+
+
+def guarded_sync_client(*, timeout: float | httpx.Timeout = 30, policy: Policy = DEFAULT_POLICY, headers: dict | None = None,
+                        ssl_context=None) -> httpx.Client:
+    transport = httpx.HTTPTransport(trust_env=False, retries=0)
+    transport._pool = httpcore.ConnectionPool(  # noqa: SLF001 - httpx は network_backend を受け取らない
+        ssl_context=ssl_context or httpx.create_ssl_context(trust_env=False), max_connections=10, http1=True, http2=False,
+        retries=0, network_backend=GuardedSyncBackend(policy))
+    return httpx.Client(transport=transport, timeout=timeout, follow_redirects=False, trust_env=False, headers=headers or {})
+
+
+def configured_lan_policy() -> Policy:
+    """設定（egress.lan_allowed_hosts）で管理者が許した LAN の宛先の方針。空なら既定と同じ。"""
+    from app.config import get_config
+
+    return lan_policy(get_config().egress.lan_allowed_hosts)
+
+
+# ---- 取得先が決まっているもの（GitHub・Hugging Face・Docker Hub・PyPI）の取得 ----
+# 許可のホストを固定する: "github.com" は完全一致、".githubusercontent.com" のように点で始めると末尾一致（CDN など）。
+GITHUB_API = ("api.github.com",)
+GITHUB_DOWNLOAD = ("github.com", "api.github.com", ".githubusercontent.com")
+HF_HOSTS = ("huggingface.co", ".huggingface.co", "hf.co", ".hf.co")
+PYPI_HOSTS = ("pypi.org", "files.pythonhosted.org")
+DOCKER_HUB = ("hub.docker.com",)
+
+
+def host_allowed(host: str, hosts: Iterable[str]) -> bool:
+    host = (host or "").lower().rstrip(".")
+    return any(host == h or (h.startswith(".") and (host.endswith(h) or host == h[1:])) for h in hosts)
+
+
+def _ensure_pinned(url: str, hosts: Iterable[str]) -> None:
+    parts = httpx.URL(url)
+    if parts.scheme != "https" or not host_allowed(parts.host, hosts):
+        raise EgressRejected(f"許可していない取得先です: {parts.host}")
+
+
+def pinned_client(hosts: Iterable[str], *, timeout: float | httpx.Timeout = 30, headers: dict | None = None,
+                  max_redirects: int = 5, policy: Policy = DEFAULT_POLICY) -> httpx.AsyncClient:
+    """取得先が決まっているものの非同期クライアント。guarded transport（各接続で名前解決→全アドレス検査）に加え、
+    **リダイレクトの各段も** https かつ許可ホストの中だけ（request フック。httpx はリダイレクトの各要求でも呼ぶ）。
+    ダウンロード（HF・GitHub の CDN へ移る）のため follow_redirects は有効。"""
+    from app.security.offline import ensure_external_allowed
+
+    allowed = tuple(hosts)
+
+    async def check(request: httpx.Request) -> None:
+        ensure_external_allowed(f"取得 {request.url.host}")
+        _ensure_pinned(str(request.url), allowed)
+
+    return httpx.AsyncClient(transport=guarded_transport(policy), timeout=timeout, follow_redirects=True,
+                             max_redirects=max_redirects, trust_env=False, headers=headers or {},
+                             event_hooks={"request": [check]})
+
+
+@contextmanager
+def pinned_stream_sync(url: str, *, hosts: Iterable[str], headers: dict | None = None, timeout: float = 20,
+                       max_redirects: int = 5):
+    """固定ホストの同期の取得（urlopen の代わり）の本体。リダイレクトを **各段で** https・許可ホストか検査して追い、最後の
+    応答（4xx・5xx は EgressHttpError）を渡す。接続は guarded（検査済みの IP に固定）。呼び出し側が本文を上限つきで読む。"""
+    from app.security.offline import ensure_external_allowed
+
+    allowed = tuple(hosts)
+    with ExitStack() as stack:
+        client = stack.enter_context(guarded_sync_client(timeout=timeout, headers=headers))
+        current = url
+        for _ in range(max_redirects + 1):
+            ensure_external_allowed(f"取得 {httpx.URL(current).host}")
+            _ensure_pinned(current, allowed)
+            with ExitStack() as hop:
+                response = hop.enter_context(client.stream("GET", current))
+                nxt = redirect_target(current, response)
+                if nxt is None:
+                    if response.status_code >= 400:
+                        raise EgressHttpError(response.status_code)
+                    hop.pop_all()                      # 閉じるのは外の stack（呼び出し側が読み終えるまで開けておく）
+                    stack.callback(response.close)
+                    yield response
+                    return
+            current = nxt
+        raise EgressRejected("リダイレクトが多すぎます")
+
+
+def pinned_get_sync(url: str, *, hosts: Iterable[str], limit: int, headers: dict | None = None,
+                    timeout: float = 20, max_redirects: int = 5) -> bytes:
+    """固定ホストの同期の取得（urlopen の代わり）。本文は limit まで。許可の外・内部のアドレス・上限超過 → EgressRejected。
+    4xx・5xx → EgressHttpError（OSError）。"""
+    with pinned_stream_sync(url, hosts=hosts, headers=headers, timeout=timeout, max_redirects=max_redirects) as response:
+        if int(response.headers.get("content-length") or 0) > limit:
+            raise EgressRejected(f"取得が上限（{limit} バイト）を超えました")
+        chunks, size = [], 0
+        for chunk in response.iter_bytes():
+            size += len(chunk)
+            if size > limit:
+                raise EgressRejected(f"取得が上限（{limit} バイト）を超えました")
+            chunks.append(chunk)
+        return b"".join(chunks)

@@ -137,8 +137,9 @@ async def _get(url: str, *, params: dict | None = None, accept: str = "applicati
         for _ in range(4):
             same = urlsplit(current).hostname == urlsplit(url).hostname   # 認証のヘッダーは別のホストへ付けない
             response = await client.get(current, params=params if current == url else None, headers=headers if same else None)
-            if response.status_code in (301, 302, 303, 307, 308) and response.headers.get("location"):
-                current = urljoin(current, response.headers["location"])
+            nxt = egress.redirect_target(current, response)
+            if nxt is not None:
+                current = nxt
                 continue
             return response
     return response

@@ -28,6 +28,7 @@ from app.addons import registry as addon_registry
 from app.addons.schema import AddonManifestV2, load_manifest_file
 from app.applications import systemd
 from app.config import data_dir, get_config
+from app.web_collector import egress
 
 PACKAGE_MANIFEST = "control-deck-feature.json"
 MAX_METADATA_BYTES = 2 * 1024 * 1024
@@ -164,18 +165,12 @@ def _bounded_get(url: str, *, allowed_hosts: set[str], limit: int) -> bytes:
     parsed = urllib.parse.urlsplit(url)
     if parsed.scheme != "https" or parsed.hostname not in allowed_hosts:
         raise ReleaseBundleError("catalog URL host is not trusted")
-    request = urllib.request.Request(url, headers={"Accept": "application/vnd.github+json", "User-Agent": "ControlDeck"})
-    with urllib.request.urlopen(request, timeout=30) as response:
-        final = urllib.parse.urlsplit(response.geturl())
-        if final.scheme != "https" or final.hostname not in allowed_hosts:
-            raise ReleaseBundleError("download redirected outside trusted hosts")
-        length = response.headers.get("Content-Length")
-        if length and int(length) > limit:
-            raise ReleaseBundleError("download exceeds catalog size limit")
-        content = response.read(limit + 1)
-    if len(content) > limit:
-        raise ReleaseBundleError("download exceeds catalog size limit")
-    return content
+    # 出口は egress の 1 か所: 検査済みの IP へ接続し、リダイレクトの各段も https・許可ホストだけ（以前は最後の URL だけ見ていた）
+    try:
+        return egress.pinned_get_sync(url, hosts=tuple(allowed_hosts), limit=limit, timeout=30,
+                                      headers={"Accept": "application/vnd.github+json", "User-Agent": "ControlDeck"})
+    except egress.EgressRejected as exc:
+        raise ReleaseBundleError("download redirected outside trusted hosts or exceeds catalog size limit") from exc
 
 
 def _metadata(spec: dict[str, Any]) -> dict[str, Any]:
@@ -232,17 +227,17 @@ def _download(spec: dict[str, Any], asset: dict[str, Any], destination: Path) ->
     if parsed.scheme != "https" or parsed.hostname not in allowed:
         raise ReleaseBundleError("release download host is not trusted")
     limit = int(spec["max_download_bytes"])
-    request = urllib.request.Request(url, headers={"User-Agent": "ControlDeck"})
     written = 0
-    with urllib.request.urlopen(request, timeout=60) as response, destination.open("xb") as stream:
-        final = urllib.parse.urlsplit(response.geturl())
-        if final.scheme != "https" or final.hostname not in allowed:
-            raise ReleaseBundleError("release download redirected outside trusted hosts")
-        while chunk := response.read(1024 * 1024):
-            written += len(chunk)
-            if written > limit:
-                raise ReleaseBundleError("download exceeds catalog size limit")
-            stream.write(chunk)
+    try:   # 出口は egress の 1 か所（リダイレクトの各段も https・許可ホストだけ）
+        with egress.pinned_stream_sync(url, hosts=tuple(allowed), timeout=60,
+                                       headers={"User-Agent": "ControlDeck"}) as response, destination.open("xb") as stream:
+            for chunk in response.iter_bytes(1024 * 1024):
+                written += len(chunk)
+                if written > limit:
+                    raise ReleaseBundleError("download exceeds catalog size limit")
+                stream.write(chunk)
+    except egress.EgressRejected as exc:
+        raise ReleaseBundleError("release download redirected outside trusted hosts") from exc
 
 
 # ── 発行者署名 ─────────────────────────────────────────────────────────

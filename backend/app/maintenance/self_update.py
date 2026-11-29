@@ -14,11 +14,11 @@ import re
 import subprocess
 import sys
 import time
-import urllib.request
 from pathlib import Path
 from typing import Any
 
 from app.config import REPO_ROOT, data_dir
+from app.web_collector import egress
 
 _ORIGINS = {
     "https://github.com/souten-yd/ControlDeck",
@@ -136,13 +136,10 @@ def _preflight() -> str:
 
 
 def _remote_release() -> tuple[str, str]:
-    request = urllib.request.Request(
-        "https://api.github.com/repos/souten-yd/ControlDeck/releases/latest",
-        headers={"Accept": "application/vnd.github+json", "User-Agent": "ControlDeck-Updater"},
-    )
-    try:
-        with urllib.request.urlopen(request, timeout=20) as response:
-            metadata = json.load(response)
+    try:   # 取得先は GitHub API だけ（egress の固定ホストの取得。リダイレクトの各段も検査する）
+        metadata = json.loads(egress.pinned_get_sync(
+            "https://api.github.com/repos/souten-yd/ControlDeck/releases/latest", hosts=egress.GITHUB_API, limit=2_000_000,
+            headers={"Accept": "application/vnd.github+json", "User-Agent": "ControlDeck-Updater"}))
         tag = metadata.get("tag_name", "")
         if (metadata.get("draft") or metadata.get("prerelease")
                 or not re.fullmatch(r"ControlDeck_v[0-9]+\.[0-9]+(?:\.[0-9]+)?", tag)):

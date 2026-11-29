@@ -30,6 +30,7 @@ from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 from app.config import data_dir
 from app.http_tls import shared_ssl_context
 from app.security.crypto import decrypt_text, encrypt_text
+from app.web_collector import egress
 
 logger = logging.getLogger("control_deck.news.hub")
 
@@ -171,7 +172,10 @@ def normalize_url(value: object) -> str:
 
 def _client(timeout: float | None = None) -> httpx.Client:
     limit = READ_TIMEOUT if timeout is None else max(0.05, float(timeout))
-    return httpx.Client(verify=shared_ssl_context(), follow_redirects=False, timeout=httpx.Timeout(limit, connect=min(CONNECT_TIMEOUT, limit)), trust_env=False)
+    # 出口は egress の 1 か所。ハブは利用者が登録した LAN（または同じ機械）の宛先なので LAN・ループバックは通すが、
+    # クラウドのメタデータ（169.254.x.x）へは出ない。リダイレクトは辿らない（call が拒否する）。接続は検査済みの IP に固定。
+    return egress.guarded_sync_client(timeout=httpx.Timeout(limit, connect=min(CONNECT_TIMEOUT, limit)),
+                                      policy=egress.PRIVATE_OK_POLICY, ssl_context=shared_ssl_context())
 
 
 def _detail(response: httpx.Response) -> str:
@@ -199,6 +203,8 @@ def call(method: str, path: str, *, url: str | None = None, token: str | None = 
             response = client.request(method, f"{url}{API}{path}", headers=head, params=params, json=json_body, content=content)
     except httpx.TimeoutException:
         raise HubError(f"ハブが時間内に答えませんでした（試したアドレス: {url}）") from None
+    except egress.EgressRejected as exc:
+        raise HubError(f"ハブへは接続しません（{exc}）") from None
     except httpx.HTTPError as exc:
         raise HubError(f"ハブにつながりません（{type(exc).__name__}。試したアドレス: {url}。ポートは通常 {DEFAULT_PORT}。設定の「探す」で LAN から探せます）") from None
     if 300 <= response.status_code < 400:

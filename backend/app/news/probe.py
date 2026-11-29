@@ -15,10 +15,11 @@ import re
 import time
 from dataclasses import dataclass
 from html.parser import HTMLParser
-from urllib.parse import urljoin, urlsplit, urlunsplit
+from urllib.parse import urlsplit, urlunsplit
 from urllib.robotparser import RobotFileParser
 
 from app.news import sources
+from app.web_collector import egress
 
 MAX_BYTES = 2 * 1024 * 1024
 FETCH_TIMEOUT = 15
@@ -115,8 +116,8 @@ async def fetch(url: str, *, follow: bool = True) -> Fetched:
     current, hops = _https(url), 0
     while True:
         status, headers, body = await http_fetch(current)
-        if 300 <= status < 400 and headers.get("location"):
-            target = urljoin(current, headers["location"])
+        target = egress.redirect_location(current, status, headers)
+        if target is not None:
             if not follow:
                 raise ProbeError("redirect", target, status, location=target)
             hops += 1

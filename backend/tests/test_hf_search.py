@@ -10,6 +10,7 @@ import httpx
 import pytest
 
 from app.models_mgmt import hf_search as hs
+from app.web_collector import egress
 from app.workflows import chat_tools
 
 
@@ -82,8 +83,8 @@ def hub(monkeypatch):
     monkeypatch.setattr(hs, "_registered_index", lambda: [])
 
     def install(hub_):
-        original = httpx.AsyncClient
-        monkeypatch.setattr(hs.httpx, "AsyncClient", lambda *a, **k: original(*a, transport=httpx.MockTransport(hub_.handler), **k))
+        # 検索の出口は egress.pinned_client（guarded transport）。通信だけ試験用に差し替え、HF のホストの検査はそのまま通す
+        monkeypatch.setattr(egress, "guarded_transport", lambda policy=None: httpx.MockTransport(hub_.handler))
         return hub_
     return install
 

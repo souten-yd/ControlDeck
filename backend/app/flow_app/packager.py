@@ -30,6 +30,7 @@ COPIED_MODULES = (
     ("app/workflows/nodes.py", "app/workflows/nodes.py"),
     ("app/workflows/redaction.py", "app/workflows/redaction.py"),
     ("app/workflows/contracts.py", "app/workflows/contracts.py"),
+    ("app/web_collector/egress.py", "app/web_collector/egress.py"),   # http系ノードの出口（内部アドレスの拒否・リダイレクトの検査）
 )
 FEATURE_STUB = '''"""配布アプリではオプトインfeatureを持たない。"""
 
@@ -40,6 +41,38 @@ def is_enabled(feature_id: str) -> bool:
 
 def opencode_enabled() -> bool:
     return False
+'''
+OFFLINE_STUB = '''"""配布アプリには「秘密の会話」のスコープが無い（本体の app/security/offline.py の代わり）。"""
+
+
+class ExternalResearchBlocked(Exception):
+    pass
+
+
+def in_confidential_scope() -> bool:
+    return False
+
+
+def ensure_external_allowed(what: str) -> None:
+    return None
+'''
+CONFIG_STUB = '''"""配布アプリの設定の代わり。LAN の機器を呼ぶときだけ、環境変数 FLOW_APP_LAN_ALLOWED_HOSTS（カンマ区切りの
+IP・CIDR・名前）で明示する。既定は空＝内部のアドレス（ループバック・LAN・メタデータ）へは出ない。"""
+import os
+
+
+class _Egress:
+    @property
+    def lan_allowed_hosts(self):
+        return [x.strip() for x in os.environ.get("FLOW_APP_LAN_ALLOWED_HOSTS", "").split(",") if x.strip()]
+
+
+class _Config:
+    egress = _Egress()
+
+
+def get_config():
+    return _Config()
 '''
 FILES_STUB = '''"""配布アプリ向けのfile操作。Control Deckのallowed rootsではなく、
 実行したユーザーのカレントディレクトリを基準に素直に解決する。"""
@@ -201,12 +234,14 @@ def _stage(flow: dict[str, Any], staging: Path) -> list[str]:
         destination = staging / target
         destination.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(repo_root / source, destination)
-    for package in ("app", "app/workflows", "app/features", "app/files"):
+    for package in ("app", "app/workflows", "app/features", "app/files", "app/security", "app/web_collector"):
         directory = staging / package
         directory.mkdir(parents=True, exist_ok=True)
         (directory / "__init__.py").write_text("", encoding="utf-8")
     (staging / "app" / "features" / "registry.py").write_text(FEATURE_STUB, encoding="utf-8")
     (staging / "app" / "files" / "service.py").write_text(FILES_STUB, encoding="utf-8")
+    (staging / "app" / "security" / "offline.py").write_text(OFFLINE_STUB, encoding="utf-8")
+    (staging / "app" / "config.py").write_text(CONFIG_STUB, encoding="utf-8")
     return _vendor(_site_packages(), staging)
 
 

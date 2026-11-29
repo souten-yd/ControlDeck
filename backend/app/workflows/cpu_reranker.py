@@ -33,6 +33,7 @@ import httpx
 
 from app.config import data_dir
 from app.jobs import service as jobs
+from app.web_collector import egress
 
 logger = logging.getLogger("control_deck.workflows.cpu_reranker")
 
@@ -413,7 +414,7 @@ async def _download(job: jobs.Job, model_id: str) -> None:
     total = sum(size for size, _ in spec["files"].values())
     done = 0
     timeout = httpx.Timeout(30.0, read=60.0)
-    async with httpx.AsyncClient(timeout=timeout, follow_redirects=True, headers={"User-Agent": "ControlDeck"}) as client:
+    async with egress.pinned_client(egress.HF_HOSTS, timeout=timeout, headers={"User-Agent": "ControlDeck"}) as client:
         for name, (size, sha256) in spec["files"].items():
             target = _inside(folder / name, root)
             if _size_ok(target, size):

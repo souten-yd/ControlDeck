@@ -18,8 +18,20 @@ from typing import Any
 
 import httpx
 
+from urllib.parse import urlsplit
+
+from app.security.offline import ExternalResearchBlocked
+from app.web_collector import egress
+
 TEMPLATE_RE = re.compile(r"\{\{\s*([\w.-]+)\s*\}\}")
 _progress_reporter: contextvars.ContextVar[Any] = contextvars.ContextVar("workflow_node_progress", default=None)
+
+
+def _egress_client(timeout: float) -> httpx.AsyncClient:
+    """http.request・ダウンロード・webhook ノードの外への通信の入口（egress の 1 か所）。
+    宛先は利用者・LLM が書ける URL なので、内部のアドレス（ループバック・プライベート・リンクローカル・メタデータ）は
+    拒否する。LAN の機器を呼ぶ正当な使い方は、管理者が設定 egress.lan_allowed_hosts に書いた宛先だけ許す（ノードの設定では広げられない）。"""
+    return egress.guarded_client(timeout=timeout, policy=egress.configured_lan_policy())
 
 
 def report_progress(message: str, current: int = 0, total: int = 0) -> None:
@@ -145,8 +157,27 @@ async def node_http_request(config: dict, ctx: dict) -> dict:
     body = config.get("body")
     if isinstance(body, str) and body.strip():
         body = render_template(body, ctx)
-    async with httpx.AsyncClient(timeout=timeout, follow_redirects=True) as client:
-        r = await client.request(method, url, content=body if isinstance(body, str) else None)
+    content = body if isinstance(body, str) else None
+    # 出口は egress の 1 か所（内部アドレスの拒否・各段のリダイレクトの検査・秘密の会話の停止）。LAN は管理者の設定だけが許す
+    try:
+        async with _egress_client(timeout) as client:
+            current = url
+            for _hop in range(egress.MAX_REDIRECTS + 1):
+                r = await client.request(method, current, content=content)
+                nxt = egress.redirect_target(current, r)
+                if nxt is None:
+                    break
+                if urlsplit(nxt).scheme not in ("http", "https"):
+                    raise NodeError("http(s) 以外へのリダイレクトは辿りません")
+                if r.status_code in (301, 302, 303) and method not in ("GET", "HEAD"):
+                    method, content = "GET", None   # httpx の既定と同じ（本文を捨てて GET へ）
+                current = nxt
+            else:
+                raise NodeError("リダイレクトが多すぎます")
+    except (egress.EgressRejected, ExternalResearchBlocked) as exc:
+        raise NodeError(str(exc)) from exc
+    except httpx.HTTPError as exc:
+        raise NodeError(f"HTTP リクエストに失敗しました: {type(exc).__name__}") from exc
     expect = config.get("expect_status")
     ok = (r.status_code == int(expect)) if expect else r.status_code < 400
     output = {"status_code": r.status_code, "ok": ok, "body": r.text[:4096]}
@@ -291,8 +322,13 @@ async def node_webhook(config: dict, ctx: dict) -> dict:
         "discord": {"content": message},
         "slack": {"text": message},
     }.get(fmt, {"message": message})
-    async with httpx.AsyncClient(timeout=30) as client:
-        r = await client.post(url, json=payload)
+    try:
+        async with _egress_client(30) as client:   # リダイレクトは辿らない（元から）。内部アドレス・秘密の会話は egress が止める
+            r = await client.post(url, json=payload)
+    except (egress.EgressRejected, ExternalResearchBlocked) as exc:
+        raise NodeError(str(exc)) from exc
+    except httpx.HTTPError as exc:
+        raise NodeError(f"webhook の送信に失敗しました: {type(exc).__name__}") from exc
     return {"status_code": r.status_code, "ok": r.status_code < 400}
 
 
@@ -1842,17 +1878,30 @@ async def node_http_download(config: dict, ctx: dict) -> dict:
     timeout = min(float(config.get("timeout", 300)), 1800)
     written = 0
     try:
-        async with httpx.AsyncClient(timeout=timeout, follow_redirects=True) as client:
-            async with client.stream("GET", url) as r:
-                if r.status_code >= 400:
-                    raise NodeError(f"ダウンロード失敗: HTTP {r.status_code}")
-                dest.parent.mkdir(parents=True, exist_ok=True)
-                with open(dest, "wb") as f:
-                    async for chunk in r.aiter_bytes(65536):
-                        written += len(chunk)
-                        if written > limit:
-                            raise NodeError("ファイルサイズが上限（500MB）を超えました")
-                        f.write(chunk)
+        async with _egress_client(timeout) as client:
+            current = url
+            for _hop in range(egress.MAX_REDIRECTS + 1):
+                async with client.stream("GET", current) as r:
+                    nxt = egress.redirect_target(current, r)
+                    if nxt is not None:
+                        if urlsplit(nxt).scheme not in ("http", "https"):
+                            raise NodeError("http(s) 以外へのリダイレクトは辿りません")
+                        current = nxt
+                        continue
+                    if r.status_code >= 400:
+                        raise NodeError(f"ダウンロード失敗: HTTP {r.status_code}")
+                    dest.parent.mkdir(parents=True, exist_ok=True)
+                    with open(dest, "wb") as f:
+                        async for chunk in r.aiter_bytes(65536):
+                            written += len(chunk)
+                            if written > limit:
+                                raise NodeError("ファイルサイズが上限（500MB）を超えました")
+                            f.write(chunk)
+                    break
+            else:
+                raise NodeError("リダイレクトが多すぎます")
+    except (egress.EgressRejected, ExternalResearchBlocked) as e:
+        raise NodeError(f"ダウンロードしません: {e}") from e
     except httpx.HTTPError as e:
         raise NodeError(f"ダウンロード失敗: {e}")
     return {"path": str(dest), "bytes": written, "url": url}

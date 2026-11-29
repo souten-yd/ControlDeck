@@ -152,3 +152,15 @@
 - cloud・hub・VAPID の鍵の保存庫: 複数の項目・鍵ペアで形が違う（次の段）。`hf.py` は gateway の設定ファイルに同居する形のまま、暗号の呼び出しだけ keystore に寄せた。AGENTS.md の「`secretbox` / `settings_keys`」という名前は実体が無いので、keystore へ直す（下記）。
 - `hf_search` の HTTP クライアント統一・egress・LLM 呼び出しの統合: 別の担い手（egress-unify）と `feat/protect-ideas-standards` の担当。
 - `nx-*`・`mcp-*` など、守りの違いを書く行は意味があるので残した。
+
+## 8. 出口の統合の実施結果（2026-11-29 `feat/egress-unify`）
+
+利用者「ルートマップの安全最適化及び処理最適化」「ルート・機能・ゲートウェイの統合なども必要であれば最適化して適用して」。4 の優先 1・3・5・8 と、3.1 の外部へ出る取得の大半を `web_collector/egress.py` の 1 か所へ寄せた。
+
+- **優先 1**（Workflow の `http.request`・ダウンロード・webhook）: `egress.guarded_client` へ。内部アドレスの拒否・リダイレクトの各段の検査・秘密の会話のスコープでの停止。LAN の機器を呼ぶ正当な使い方は **管理者の設定 `egress.lan_allowed_hosts`**（`config.yaml`。IP・CIDR・名前）だけが許す。ワークフローの定義（利用者・LLM が書ける）では広げられない。ループバック・リンクローカル（メタデータ）・公開の範囲は設定しても通らない。
+- **優先 3**（リダイレクトのループ）: 判定 `egress.redirect_target` / `redirect_location` を 1 つにし、`research_tools`・`web_collector/fetch`・`data_api`・`robots`・`news/images`・`news/probe`・`models_mgmt/hf` の 7 か所が使う（各段の検査は各呼び出し側が引き続き行う）。
+- **優先 5**（HF の 2 系統）: `hf_search` は `hf._client(follow=True)`（= `egress.pinned_client(HF_HOSTS)`）へ。Ollama 画面の HF 検索（`ollama.hf_search`）の重複実装は `hf.search_models` へ寄せて消した。
+- **優先 8**（通知）: `alerts/notify.send_notification` の Webhook を `guarded_client` へ。
+- **固定ホストの取得**: `egress.pinned_get_sync` / `pinned_stream_sync`（同期。urlopen の代わり）と `pinned_client`（非同期のダウンロード）。https・許可ホスト（`GITHUB_API`・`GITHUB_DOWNLOAD`・`HF_HOSTS`・`PYPI_HOSTS`・`DOCKER_HUB`）だけ、**リダイレクトの各段も検査**、接続は検査済みの IP に固定。対象: `release_bundle`（`_bounded_get`・`_download`。以前は最後の URL だけ検査）・`self_update`・`maya_s`・`strata`・`radiance`・`sly_radiance`・`gpu_release`・`asr`・`cpu_reranker`・`supertonic`。
+- **LAN・同じ機械への接続**（ニュースハブ・管理アプリのヘルスチェック）: `egress.guarded_sync_client(policy=PRIVATE_OK_POLICY)`。LAN・ループバックは通し、クラウドのメタデータ（169.254.x.x）へは出ない。
+- 残り（`route_verify.KNOWN_GAPS` の 13 件）: LLM の base_url を叩く `nodes.py` の LLM 系・`rag.py`・`rag_graph.py`・`flow_app runner`・`cloud.py`・`runtime_provider.py`（優先 2。別の担い手の作業中）と、`llm-visual-review` の `local_only`・`sbx-relay-mcp` の `no_secrets`（静的に証明できない主張）。

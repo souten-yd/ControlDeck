@@ -183,8 +183,9 @@ async def collect(url: str, *, mode: str = "article", timeout: float = TIMEOUT_S
                 if urlsplit(current).scheme not in ("http", "https"):
                     return _page(url, "security_rejected", final_url=current, error="http(s) 以外へのリダイレクト")
                 async with client.stream("GET", current) as response:
-                    if response.status_code in (301, 302, 303, 307, 308) and response.headers.get("location"):
-                        current = urljoin(current, response.headers["location"])
+                    nxt = egress.redirect_target(current, response)
+                    if nxt is not None:
+                        current = nxt
                         continue
                     content_type = response.headers.get("content-type", "").casefold()
                     declared = int(response.headers.get("content-length") or 0)

@@ -30,6 +30,7 @@ import httpx
 
 from app.config import data_dir
 from app.jobs import service as jobs
+from app.web_collector import egress
 
 logger = logging.getLogger("control_deck.speech.supertonic")
 
@@ -376,7 +377,8 @@ async def ensure_archive(job: jobs.Job) -> dict:
     global last_archive_error
     root = archive_root()
     timeout = httpx.Timeout(30.0, read=60.0)
-    async with httpx.AsyncClient(timeout=timeout, follow_redirects=True, headers={"User-Agent": "ControlDeck"}) as client:
+    async with egress.pinned_client((*egress.HF_HOSTS, *egress.PYPI_HOSTS), timeout=timeout,
+                                    headers={"User-Agent": "ControlDeck"}) as client:
         await _archive_model(job, root, client)   # 重みが無ければ導入できないので、ここは失敗を上げる
         failed = await _archive_pypi(job, root, client)
     failed += await _archive_git(job, root)

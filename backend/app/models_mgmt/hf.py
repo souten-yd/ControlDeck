@@ -29,6 +29,8 @@ from typing import Any
 import httpx
 
 from app.security import keystore
+from app.web_collector import egress
+
 from app.security.offline import ensure_external_allowed
 
 logger = logging.getLogger("control_deck.models.hf")
@@ -81,12 +83,12 @@ def has_token() -> bool:
     return bool(gateway._load().get("hf_token"))
 
 
-def _client(timeout: float | None = 30.0, *, with_auth: bool = True) -> httpx.AsyncClient:
+def _client(timeout: float | None = 30.0, *, with_auth: bool = True, follow: bool = False) -> httpx.AsyncClient:
     """外部への出口を通した httpx クライアント。
 
     guarded transport（web_collector/egress.py）が接続の前に名前解決して全アドレスを検査し、
     検査済みの IP だけに接続する（DNS rebinding・内部アドレス・プロキシ経由の回避を防ぐ）。
-    redirect は自動で追わない（各段を _open_stream で検査してから追う）。
+    redirect は自動で追わない（各段を _open_stream で検査してから追う）。follow=True（検索・一覧）は HF のホストの中だけ追う。
 
     with_auth=False は、取得（redirect を自分で追う）用。トークンをクライアントの既定
     ヘッダにすると、CDN など別のホストへ移る redirect にも付いて漏れる。取得では
@@ -94,6 +96,9 @@ def _client(timeout: float | None = 30.0, *, with_auth: bool = True) -> httpx.As
     """
     from app.web_collector.egress import guarded_transport
 
+    if follow:
+        # 検索・一覧（JSON）用: Hugging Face のホストの中だけ、リダイレクトと「次のページ」の URL も許す（トークンを別のホストへ送らない）
+        return egress.pinned_client(egress.HF_HOSTS, timeout=timeout or 30.0, headers=_headers() if with_auth else {"User-Agent": "ControlDeck/1.0"})
     connect_only = httpx.Timeout(None if timeout is None else timeout, connect=20.0)
     return httpx.AsyncClient(
         transport=guarded_transport(), timeout=connect_only,
@@ -327,15 +332,17 @@ async def _open_stream(client: httpx.AsyncClient, url: str, headers: dict[str, s
             send.pop("Authorization", None)   # 別ホスト（CDN など）へトークンを送らない
         context = client.stream("GET", url, headers=send)
         response = await context.__aenter__()
-        if response.status_code not in (301, 302, 303, 307, 308):
+        if response.status_code not in egress.REDIRECT_STATUSES:
             return context, response
-        location = str(response.headers.get("location", ""))
+        target = egress.redirect_target(url, response)
+        if target is None:      # Location の無い 3xx は、そのまま呼び出し側が状態で扱う
+            return context, response
         await context.__aexit__(None, None, None)
         try:
-            target = str(httpx.URL(url).join(location))
+            scheme = httpx.URL(target).scheme
         except httpx.InvalidURL as exc:
-            raise HfError(f"リダイレクト先が不正です: {location!r}") from exc
-        if httpx.URL(target).scheme != "https":
+            raise HfError("リダイレクト先が不正です") from exc
+        if scheme != "https":
             raise HfError("リダイレクト先が https ではありません")
         url = target
     raise HfError("リダイレクトが多すぎます")
