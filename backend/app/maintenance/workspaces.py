@@ -42,9 +42,9 @@ PRESETS: dict[str, dict] = {
     "controldeck": {"label": "ControlDeck 本体", "short": "本体", "capabilities": ["llm", "tools", "mirror"], "adopt": "pr"},
 }
 CAPABILITY_LABELS = {"llm": "ローカル LLM を借りる", "tools": "ControlDeck の道具", "mirror": "ControlDeck の複製",
-                     "gpu": "GPU を借りる"}
+                     "gpu": "GPU を借りる", "ops": "本番の操作の道具"}
 # 作るのに settings.manage が要る機能と開発対象。ほかは今の OpenCode の権限（terminal.use）
-MANAGE_CAPABILITIES = frozenset({"gpu"})
+MANAGE_CAPABILITIES = frozenset({"gpu", "ops"})
 MANAGE_TARGETS = frozenset({"controldeck"})
 AUTO_NAME = re.compile(r"^ws-(\d{8})-(\d+)$")
 
@@ -131,6 +131,8 @@ def plan(source: str, target: str = "", capabilities: list[str] | None = None) -
         if unknown:
             raise SandboxError(f"知らない機能です: {', '.join(map(str, unknown))}")
         caps = [c for c in sandbox.CAPABILITIES if c in set(capabilities)]
+    if "ops" in caps and "tools" not in caps:
+        raise SandboxError("本番の操作の道具（ops）は、ControlDeck の道具（tools）と一緒にだけ付けられます")
     if "mirror" in caps and not is_controldeck:
         raise SandboxError("ControlDeck の複製（mirror）は、元が ControlDeck 本体のときだけ使えます")
     return target, caps, str(preset["adopt"])

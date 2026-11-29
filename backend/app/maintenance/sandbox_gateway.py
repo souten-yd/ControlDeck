@@ -51,6 +51,12 @@ MCP_ALLOWED_TOOLS = frozenset({
     "control_deck.lab_run_logs", "control_deck.lab_run_stop",
     "control_deck.report", "control_deck.research",
 })
+# 本番の操作の道具（capability `ops` の箱にだけ中継が通す。addons/ops_tools.py の OPS_TOOLS と同じ集合を試験が確かめる）
+OPS_TOOLS = frozenset({
+    "control_deck.ops_status", "control_deck.ops_health", "control_deck.ops_logs", "control_deck.ops_resources",
+    "control_deck.ops_history", "control_deck.ops_git", "control_deck.ops_backup_list", "control_deck.ops_backup_create",
+    "control_deck.ops_restart", "control_deck.ops_update", "control_deck.ops_rollback",
+})
 _LOAD = re.compile(rf"^{re.escape(API)}/models/([^/\s?#%]+)/load$")
 
 
@@ -70,8 +76,10 @@ def _wants_cloud(body: bytes) -> bool:
 def create_app(*, name: str, upstream: str, allow_load: bool = False, allow_cloud: bool = False,
                transport: httpx.AsyncBaseTransport | None = None,
                max_concurrent: int = MAX_CONCURRENT, mcp_token: str = "",
-               allow_llm: bool = True, allow_tools: bool = True) -> Starlette:
+               allow_llm: bool = True, allow_tools: bool = True, allow_ops: bool = False) -> Starlette:
     base = upstream.rstrip("/")
+    # 道具を許さない箱は ops も許さない（ops は道具の上に乗る）
+    tool_names = MCP_ALLOWED_TOOLS | OPS_TOOLS if allow_ops and allow_tools else MCP_ALLOWED_TOOLS
     if not allow_tools:
         mcp_token = ""            # 道具を許さない作業場は、MCP のトークンを中継も使わない
     state = {"active": 0}
@@ -92,7 +100,7 @@ def create_app(*, name: str, upstream: str, allow_load: bool = False, allow_clou
         return None
 
     async def healthz(request: Request) -> Response:
-        return JSONResponse({"status": "ok", "sandbox": name, "mcp": bool(mcp_token), "llm": allow_llm, "tools": allow_tools})
+        return JSONResponse({"status": "ok", "sandbox": name, "mcp": bool(mcp_token), "llm": allow_llm, "tools": allow_tools, "ops": bool(allow_ops and allow_tools)})
 
     async def relay(request: Request) -> Response:
         started = time.monotonic()
@@ -150,7 +158,7 @@ def create_app(*, name: str, upstream: str, allow_load: bool = False, allow_clou
                     tool = json.loads(bytes(body)).get("name")
                 except (ValueError, AttributeError):
                     tool = None
-                if not isinstance(tool, str) or tool not in MCP_ALLOWED_TOOLS:
+                if not isinstance(tool, str) or tool not in tool_names:
                     release()
                     done(403)
                     return _deny("この道具はサンドボックスからは呼べません")
@@ -194,7 +202,7 @@ def create_app(*, name: str, upstream: str, allow_load: bool = False, allow_clou
                                 media_type=response.headers.get("content-type"))
             try:
                 listed = json.loads(raw)
-                tools = [t for t in listed.get("tools", []) if isinstance(t, dict) and t.get("name") in MCP_ALLOWED_TOOLS]
+                tools = [t for t in listed.get("tools", []) if isinstance(t, dict) and t.get("name") in tool_names]
             except (ValueError, AttributeError):
                 return _deny("本番の MCP の応答を読めません", 502)
             return JSONResponse({"tools": tools}, headers=out_headers)
@@ -226,6 +234,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--allow-cloud", action="store_true")
     parser.add_argument("--allow-llm", action="store_true", help="ローカル LLM（models・chat・load）を通す")
     parser.add_argument("--allow-tools", action="store_true", help="ControlDeck の道具（MCP）を通す")
+    parser.add_argument("--allow-ops", action="store_true", help="本番の操作の道具（ops_*）を通す（--allow-tools も要る）")
     args = parser.parse_args(argv)
     mcp_token = os.environ.get(MCP_TOKEN_ENV, "")
     upstream = args.upstream
@@ -238,7 +247,7 @@ def main(argv: list[str] | None = None) -> int:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
     uvicorn.run(create_app(name=args.name, upstream=upstream, allow_load=args.allow_load,
                            allow_cloud=args.allow_cloud, mcp_token=mcp_token,
-                           allow_llm=args.allow_llm, allow_tools=args.allow_tools),
+                           allow_llm=args.allow_llm, allow_tools=args.allow_tools, allow_ops=args.allow_ops),
                 host="127.0.0.1", port=args.port, log_level="warning", access_log=False)
     return 0
 
