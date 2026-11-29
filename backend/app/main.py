@@ -43,6 +43,9 @@ async def lifespan(app: FastAPI):
     db = SessionLocal()
     try:
         seed_roles(db)
+        from app.devdata import auto_seed
+
+        await asyncio.to_thread(auto_seed)   # 検証用インスタンスで DB が空のときだけ、開発用の見本データを入れる（本番は何もしない）
         from app.bootstrap import remove_retired_repair_app
 
         removed = remove_retired_repair_app(db)

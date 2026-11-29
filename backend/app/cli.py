@@ -106,6 +106,13 @@ def main() -> None:
                 password = _read_password()
             user = create_admin(db, username, password)
             print(f"管理者 {user.username} を作成しました")
+            from app.config import isolated
+
+            if isolated():   # 検証用インスタンス: 見本の会話をこの管理者の持ち物として入れる（本番では何もしない）
+                from app import devdata
+
+                if not devdata.guard.is_production_data():
+                    devdata.seed_conversations(user.id)
         elif command == "reset-password":
             user = db.execute(select(User).where(User.username == username)).scalar_one_or_none()
             if user is None:

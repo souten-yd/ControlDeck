@@ -39,7 +39,7 @@ _EP = re.compile(r"\bEP\s*(\d)\s*(\d{3})\s*(\d{3})\s*(?:[AB]\d)?\b", re.I)
 _JP_KIND = {"特開": "jp-a", "特表": "jp-t", "再表": "jp-r", "特願": "jp-app", "実開": "jp-u", "実登": "jp-y"}
 
 _STD = re.compile(
-    r"\b(ISO\s*/\s*IEC|IEC\s*/\s*IEEE|ISO|IEC|CISPR|EN|IEEE(?:\s+Std)?|UL|ITU-[TR]\s*[A-Z]\.?|ASTM\s+[A-Z]|JIS\s*[A-Z])"
+    r"\b(DEMO-STD|ISO\s*/\s*IEC|IEC\s*/\s*IEEE|ISO|IEC|CISPR|EN|IEEE(?:\s+Std)?|UL|ITU-[TR]\s*[A-Z]\.?|ASTM\s+[A-Z]|JIS\s*[A-Z])"
     r"\s*(\d{1,6}(?:[-.]\d{1,4})*)"
     r"(?:\s*[:：]\s*((?:19|20)\d{2}))?", re.I)
 _DOI = re.compile(r"\b(10\.\d{4,9}/[^\s\"<>）)\]]+)", re.I)
