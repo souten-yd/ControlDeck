@@ -3,8 +3,8 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 297 ファイル、3146 テスト（目的の未記入 93 ファイル）
-- E2E: 161 spec、391 テスト
+- backend: 298 ファイル、3155 テスト（目的の未記入 93 ファイル）
+- E2E: 162 spec、392 テスト
 
 ## backend（backend/tests）
 
@@ -2460,6 +2460,20 @@
 - `test_a_failed_load_gives_its_slot_back` — 返さないと、以後その分だけ上限が目減りする。
 - `test_reloading_a_model_that_is_already_loaded_is_allowed`
 - `test_ollama_provider_orders_preferred_registered_model_first`
+
+### backend/tests/test_load_history.py
+
+目的: 負荷の記録（diagnostics/load.py・loadstore.py・procstats.py）。 目的: 最適化の材料にする負荷（CPU・PSI・メモリ・ディスク・GPU・組ごとの内訳）を、再起動で消えない形で 1 分ごとに残す。計算の誤り（差分・組分け）と、保持・間引き・書き出しの権限が崩れないこと。 根拠: 2026-11-29 利用者「処理負荷率や読み書き、メモリ利用率などを計測しておき、今後の最適化につなげたい」。
+
+- `test_proc_deltas_from_a_fake_proc`
+- `test_classify_groups_by_unit_and_name`
+- `test_process_sampler_groups_cpu_rss_io_and_detects_model_units`
+- `test_recorder_aggregates_avg_and_max_and_writes_once_per_minute`
+- `test_only_top_services_are_kept_and_models_start_stop_are_marked`
+- `test_hour_rollup_retention_and_size_cap`
+- `test_merge_weights_and_service_missing_minutes_count_as_zero`
+- `test_load_api_is_admin_only_and_exports`
+- `test_load_export_is_refused_for_non_admins`
 
 ### backend/tests/test_local_llm_gateway.py
 
@@ -5065,6 +5079,12 @@
 目的: 目的: 設定 → 開発（作業場）に、役割の要約・隔離・ディスクの下限が出て、編集が既存の API（workflow・settings）へ届くこと。 根拠: 開発の設定が OpenCode 画面・AI アシスタントに散らばっていたので 1 か所に集めた（ROADMAP U10）。新しい設定値は持たない。
 
 - dev workspace settings at ${width}px
+
+### frontend/e2e/diagnostics-load.spec.ts
+
+目的: 目的: 診断の「負荷の記録」が、期間の切り替え・要約・グラフ・出来事の縦線を出し、320px と PC 幅で 横にはみ出さず、エキスパートの切/入で詳細（メモリ・ディスク・書き出し）が出し分けられること。 根拠: 2026-11-29 利用者「診断機能を拡張し、処理負荷率や読み書き、メモリ利用率などを計測しておき…」。 API は合成データで差し替える（記録は 1 分ごとに溜まるので、起動直後の検証用インスタンスには無い）。
+
+- diagnostics load history (${width}px, ${scheme})
 
 ### frontend/e2e/diagnostics.spec.ts
 

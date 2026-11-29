@@ -27,6 +27,8 @@ MEMORY_INTERVAL = 30.0
 _loop_tick = time.monotonic()
 _loop_thread_id: int | None = None
 _started = False
+# 負荷の記録が 1 分ごとに差分を読む（詰まりの回数・遅い要求の数）
+counters: dict[str, int] = {"loop_stall": 0, "slow_request": 0}
 
 # 要求ごとの所要時間（直近 200 件ずつ）
 _route_times: dict[str, deque[float]] = defaultdict(lambda: deque(maxlen=200))
@@ -97,6 +99,7 @@ def _stall_watcher(tick=lambda: _loop_tick, thread=lambda: _loop_thread_id, stop
             for sample in samples:
                 counts["\n".join(sample)] += 1
             top = max(counts, key=counts.get) if counts else ""
+            counters["loop_stall"] += 1
             store.record("loop_stall", seconds=seconds, stack=top.split("\n") if top else [],
                          samples=len(samples))
             stalled_since = None
@@ -118,6 +121,7 @@ def install_middleware(app) -> None:
             key = f"{request.method} {getattr(route, 'path', None) or '<unmatched>'}"
             _route_times[key].append(seconds)
             if seconds >= SLOW_REQUEST_SECONDS and not key.endswith(("/stream", "/events")):
+                counters["slow_request"] += 1
                 store.record("slow_request", route=key, seconds=round(seconds, 2), status=status)
 
 
