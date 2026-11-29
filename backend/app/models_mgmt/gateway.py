@@ -33,6 +33,7 @@ from fastapi.responses import JSONResponse, StreamingResponse
 from starlette.background import BackgroundTask
 
 from app.config import data_dir
+from app.models_mgmt import content_guard
 from app.security.crypto import decrypt_text, encrypt_text
 from app.security.localhost import is_loopback
 
@@ -715,6 +716,8 @@ async def _cloud_chat(request: Request, payload: dict):
     from app.models_mgmt import cloud
 
     refuse_confidential_cloud(request, str(payload.get("model") or ""))
+    # 最後の関所: 機密の印が無くても、本文が守るデータの写しなら断る（どの道から来た要求でも）
+    await content_guard.refuse_protected_content(request, payload)
     header = request.headers.get(CLIENT_HEADER, "")
     caller = header if header in cloud.CALLERS else "api"
     try:

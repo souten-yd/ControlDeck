@@ -1,0 +1,352 @@
+"""クラウド行きの LLM の要求の本文を、守るデータの指紋と照らして断る（ゲートウェイの最後の関所。2026-11-29）。
+
+利用者「難しい守備方法じゃなくて効率的に効果的な防御方法を」。呼び出し側の機密の印（ヘッダ）に頼らず、どの道から来た要求でも、
+本文に守るデータの文章が写されていれば止める。AI の判断・指示文には頼らない。
+
+- 守るデータ: 知識の文書のうち `protection.is_protected_doc` に当たるもの（patents の分野の非公開・standards の分野・
+  ai_use が local_only / prohibited）の本文と、`app/patents/` の案件（請求項・ヒアリング・課題・解決手段・効果・実施形態・メモ）。
+  公開の文書・API から取った公報は対象外（誤検知を避ける）。`knowledge/protection.py` が main に入るまでは同じ規則を `_protected` に写している。
+- 指紋: 本文を patents/egress.py と同じ正規化（judge._flat: NFKC・小文字・空白と句読点を除く）で平らにし、連続 N 文字の窓の
+  hash（numpy の rolling hash を混ぜたもの）を作り、winnowing（連続 W 個の窓の最小 hash だけを残す）で数を減らす。
+  W 個の窓の最小を取るので、N+W-1 文字以上の連続一致は必ず同じ指紋を共有する（取りこぼしがない保証）。
+- 判定: 要求の messages の文字列から同じ指紋（位置つき）を作り、**同じ文書の指紋が SPAN 文字以内に K 個以上かたまって**
+  一致したら断る（403）。散らばった一致（同じ分野の決まり文句・語彙）は数えない。写しの一致は近くに連なるため。
+- 置き場: メモリ（ソート済みの uint64 配列＋文書の番号の配列）。守るデータの DB ファイルの更新時刻が変わったら、
+  event loop を止めずにスレッドで作り直す（作り直しの間は前の指紋で判定）。本文は保持しない（hash と文書の参照だけ）。
+"""
+from __future__ import annotations
+
+import logging
+import os
+import threading
+import time
+import unicodedata
+from dataclasses import dataclass
+
+import numpy as np
+from numpy.lib.stride_tricks import sliding_window_view
+
+logger = logging.getLogger("control_deck.gateway.content_guard")
+_audit_log = logging.getLogger("control_deck.audit")
+
+# 窓の長さ・winnowing の幅・断る一致数。tests/test_content_guard_eval.py と docs の測定で決めた（誤検知 0 を優先）
+N = 16
+W = 4
+K = 3
+SPAN = 60
+DF_MAX = 8   # この数以上の文書に出る指紋は定型文（請求項の決まり文句・規格の定型）なので持たない
+MAX_CASE_FIELD = 200_000
+REFUSAL = "守るデータ（規格・自分のアイデア・案件）の本文を含むため、外部のモデルへは送れません"
+
+_B = np.uint64(0x100000001B3)
+_M1 = np.uint64(0xFF51AFD7ED558CCD)
+_M2 = np.uint64(0xC4CEB9FE1A85EC53)
+_S33, _S29 = np.uint64(33), np.uint64(29)
+
+
+def _flat(text: str) -> str:
+    from app.patents import judge
+
+    return judge._flat(text)
+
+
+def _rolling(cp: np.ndarray) -> np.ndarray:
+    """長さ N の連続する文字列ごとの hash（倍々に伸ばす: N=16 なら乗算 4 回）。"""
+    h, m = cp, 1
+    with np.errstate(over="ignore"):
+        while m * 2 <= N:
+            h = h[:len(h) - m] * (_B ** np.uint64(m)) + h[m:]
+            m *= 2
+        if m < N:      # N が 2 のべきでないとき: 残りを 1 文字ずつ足す
+            r = N - m
+            h = h[:len(h) - r] * (_B ** np.uint64(r)) + _rolling_tail(cp, m, r, len(h) - r)
+        h = h.copy()
+        h ^= h >> _S33
+        h *= _M1
+        h ^= h >> _S29
+        h *= _M2
+        h ^= h >> _S33
+    return h
+
+
+def _rolling_tail(cp: np.ndarray, m: int, r: int, count: int) -> np.ndarray:
+    t = np.zeros(count, dtype=np.uint64)
+    for j in range(r):
+        t = t * _B + cp[m + j:m + j + count]
+    return t
+
+
+def fingerprint_pos(text: str) -> tuple[np.ndarray, np.ndarray]:
+    """本文の指紋（winnowing 後の hash と、平らにした本文での位置。位置の重複は除く）。窓が作れなければ空。"""
+    flat = _flat(text)
+    n = len(flat)
+    if n < N:
+        return np.empty(0, dtype=np.uint64), np.empty(0, dtype=np.int64)
+    cp = np.frombuffer(flat.encode("utf-32-le"), dtype=np.uint32).astype(np.uint64)
+    h = _rolling(cp)
+    count = len(h)
+    if count >= W:
+        # 窓 W 個ごとの最小（同値は右）の位置。位置は単調に増えるので、前と違うものだけ残せば重複がない
+        length = count - W + 1
+        best, pos = h[:length].copy(), np.arange(length)
+        for k in range(1, W):
+            cand = h[k:k + length]
+            mask = cand <= best
+            best = np.where(mask, cand, best)
+            pos = np.where(mask, np.arange(length) + k, pos)
+        pos = pos[np.concatenate(([True], pos[1:] != pos[:-1]))]
+    else:
+        pos = np.array([int(h.argmin())])
+    return h[pos], pos
+
+
+def fingerprint(text: str) -> np.ndarray:
+    """重複なしの指紋（守るデータ側に持つ形。位置は持たない）。"""
+    return np.unique(fingerprint_pos(text)[0])
+
+
+@dataclass
+class Index:
+    hashes: np.ndarray      # ソート済み
+    docs: np.ndarray        # hashes と並びが同じ。refs への添字
+    refs: list[str]
+    built: float
+    seconds: float
+    chars: int
+
+    @property
+    def nbytes(self) -> int:
+        return int(self.hashes.nbytes + self.docs.nbytes)
+
+    def match(self, text: str) -> tuple[int, int]:
+        """(同じ文書の中で SPAN 文字以内に K 個以上かたまって一致した指紋の最大数, その文書の数)。
+        散らばった一致（同じ分野の決まり文句）は数えない。写しなら一致は近くに連なる。"""
+        h, pos = fingerprint_pos(text)
+        if not len(h) or not len(self.hashes):
+            return 0, 0
+        at = np.searchsorted(self.hashes, h)
+        at[at >= len(self.hashes)] = len(self.hashes) - 1
+        hit = self.hashes[at] == h
+        if int(hit.sum()) < K:
+            return 0, 0
+        doc, p = self.docs[at[hit]].astype(np.int64), pos[hit]
+        order = np.lexsort((p, doc))
+        doc, p = doc[order], p[order]
+        # 各 i から K 個先までが同じ文書で SPAN 以内なら「かたまり」
+        ok = (doc[K - 1:] == doc[:len(doc) - K + 1]) & (p[K - 1:] - p[:len(p) - K + 1] <= SPAN)
+        if not ok.any():
+            return 0, 0
+        # かたまりの大きさ（その文書の一致数）と文書の数
+        docs_ok = np.unique(doc[:len(ok)][ok])
+        return int(np.isin(doc, docs_ok).sum()), int(len(docs_ok))
+
+
+def build_index(items: list[tuple[str, str]]) -> Index:
+    """(文書の参照, 本文) の一覧から作る。"""
+    t0 = time.perf_counter()
+    parts_h, parts_d, refs, chars = [], [], [], 0
+    for ref, text in items:
+        fp = fingerprint(text)
+        chars += len(text)
+        if not len(fp):
+            continue
+        parts_h.append(fp)
+        parts_d.append(np.full(len(fp), len(refs), dtype=np.uint32))
+        refs.append(ref)
+    if parts_h:
+        h, d = np.concatenate(parts_h), np.concatenate(parts_d)
+        order = np.argsort(h, kind="stable")
+        h, d = h[order], d[order]
+        _, first, counts = np.unique(h, return_index=True, return_counts=True)
+        common = np.repeat(counts >= DF_MAX, counts)
+        if common.any():
+            h, d = h[~common], d[~common]
+    else:
+        h, d = np.empty(0, dtype=np.uint64), np.empty(0, dtype=np.uint32)
+    return Index(h, d, refs, time.time(), time.perf_counter() - t0, chars)
+
+
+# ---- 守るデータの集め方 ----
+
+def _protected(doc: dict, shard: str) -> bool:
+    """knowledge/protection.is_protected_doc と同じ規則（protection.py が main に入ったらそちらへ寄せる）。"""
+    if str(doc.get("ai_use") or "allowed") in ("local_only", "prohibited"):
+        return True
+    if shard == "standards":
+        return True
+    return shard == "patents" and doc.get("sensitivity") != "public"
+
+
+def _knowledge_items() -> list[tuple[str, str]]:
+    from app.knowledge import store
+
+    out: list[tuple[str, str]] = []
+    for shard in store.SHARDS:
+        try:
+            if not store.shard_path(shard).exists():
+                continue
+            conn = store.connect(shard)
+        except Exception:  # noqa: BLE001
+            logger.exception("守るデータの指紋: %s を開けません", shard)
+            continue
+        try:
+            for row in conn.execute("SELECT id, sensitivity, ai_use FROM documents").fetchall():
+                if not _protected(dict(row), shard):
+                    continue
+                body = conn.execute("SELECT text FROM bodies WHERE doc_id=?", (row["id"],)).fetchone()
+                if body is not None:
+                    text = body[0]
+                else:
+                    text = "\n".join(r[0] for r in conn.execute(
+                        "SELECT text FROM chunks WHERE doc_id=? ORDER BY idx", (row["id"],)))
+                out.append((f"{shard}:{row['id']}", text))
+        finally:
+            conn.close()
+    return out
+
+
+def _case_items() -> list[tuple[str, str]]:
+    from app.patents import store as pstore
+
+    out: list[tuple[str, str]] = []
+    try:
+        cases = pstore.list_cases()
+    except Exception:  # noqa: BLE001
+        logger.exception("守るデータの指紋: 案件を読めません")
+        return out
+    for summary in cases:
+        try:
+            case = pstore.get_case(int(summary["id"]))
+        except Exception:  # noqa: BLE001
+            continue
+        data = case.get("data") or {}
+        fields = [str(v) for k, v in data.items() if isinstance(v, str) and v]
+        fields += [str(c.get("text") or "") for c in case.get("claims", [])]
+        fields += [str(e.get("note") or "") for e in case.get("events", [])]
+        out.append((f"case:{case['id']}", "\n".join(f[:MAX_CASE_FIELD] for f in fields)))
+    return out
+
+
+def collect() -> list[tuple[str, str]]:
+    return _knowledge_items() + _case_items()
+
+
+# ---- 作り直し（更新時刻が変わったら、スレッドで） ----
+
+_lock = threading.Lock()
+_index: Index | None = None
+_token: tuple | None = None
+_building = threading.Event()
+
+
+def _watch_token() -> tuple:
+    """守るデータの DB の更新時刻（本体と WAL）。1 要求あたり stat 数回。"""
+    from app.knowledge import store
+
+    out = []
+    for shard in store.SHARDS:
+        try:
+            base = str(store.shard_path(shard))
+        except Exception:  # noqa: BLE001
+            continue
+        for path in (base, base + "-wal"):
+            try:
+                st = os.stat(path)
+                out.append((path, st.st_mtime_ns, st.st_size))
+            except OSError:
+                continue
+    return tuple(out)
+
+
+def rebuild() -> Index:
+    global _index, _token
+    token = _watch_token()
+    idx = build_index(collect())
+    with _lock:
+        _index, _token = idx, token
+    logger.info("守るデータの指紋を作りました: 文書 %d 件・指紋 %d 個・%.1f MB・%.2f 秒", len(idx.refs), len(idx.hashes),
+                idx.nbytes / 1e6, idx.seconds)
+    return idx
+
+
+def _rebuild_bg() -> None:
+    if _building.is_set():
+        return
+    _building.set()
+
+    def run() -> None:
+        try:
+            rebuild()
+        except Exception:  # noqa: BLE001
+            logger.exception("守るデータの指紋の作り直しに失敗しました（前の指紋で判定を続けます）")
+        finally:
+            _building.clear()
+
+    threading.Thread(target=run, name="content-guard-rebuild", daemon=True).start()
+
+
+def reset() -> None:
+    """試験用: 覚えた指紋を捨てる。"""
+    global _index, _token
+    with _lock:
+        _index, _token = None, None
+
+
+def stats() -> dict:
+    idx = _index
+    return {"ready": idx is not None, "docs": len(idx.refs) if idx else 0, "fingerprints": len(idx.hashes) if idx else 0,
+            "bytes": idx.nbytes if idx else 0, "build_seconds": round(idx.seconds, 3) if idx else None,
+            "building": _building.is_set(), "N": N, "W": W, "K": K, "SPAN": SPAN}
+
+
+def _strings(value, out: list[str]) -> None:
+    if isinstance(value, str):
+        out.append(value)
+    elif isinstance(value, dict):
+        for v in value.values():
+            _strings(v, out)
+    elif isinstance(value, list):
+        for v in value:
+            _strings(v, out)
+
+
+def request_text(payload: dict) -> str:
+    """要求の messages（content の文字列・パーツ・tool_calls の引数まで）の文字列を連結する。"""
+    out: list[str] = []
+    _strings(payload.get("messages"), out)
+    return "\n".join(out)
+
+
+def inspect(payload: dict, index: Index | None) -> tuple[int, int]:
+    """(一致した指紋の数, 文書の数)。index が無ければ (0, 0)。"""
+    if index is None:
+        return 0, 0
+    return index.match(request_text(payload))
+
+
+async def ensure_ready() -> Index | None:
+    """初回は作り終わるまで待つ（event loop は止めない）。以降は更新時刻が変わっていれば裏で作り直す。"""
+    import asyncio
+
+    if _index is None:
+        try:
+            return await asyncio.to_thread(rebuild)
+        except Exception:  # noqa: BLE001
+            logger.exception("守るデータの指紋を作れません（この要求は指紋の検査なしで通します）")
+            return None
+    if _watch_token() != _token:
+        _rebuild_bg()
+    return _index
+
+
+async def refuse_protected_content(request, payload: dict) -> None:
+    """クラウド行きの要求の本文が守るデータと一致したら 403。本文は記録しない（一致の数と文書の数だけ）。"""
+    from fastapi import HTTPException
+
+    index = await ensure_ready()
+    matched, docs = inspect(payload, index)
+    if matched:
+        _audit_log.warning("audit action=gateway.protected_content_blocked caller=%s model=%s matches=%d docs=%d result=denied",
+                           request.headers.get("x-control-deck-client", "")[:32], str(payload.get("model") or "")[:120],
+                           matched, docs)
+        raise HTTPException(status_code=403, detail=REFUSAL)

@@ -2,6 +2,8 @@
 
 ## 2026-11-29 同じことをする部品の統合（鍵の保存庫・Web 検索・チームの git/kill）
 - 利用者「ルート・機能・ゲートウェイの統合も必要なら最適化して適用して」。`security/keystore.py`（鍵の保存庫の共通部品。暗号は security/crypto、保存の形は不変）へ `research_keys`・`knowledge/sources`・`zen`・`hf` を寄せた。Web 検索の実体は `research_tools.engine_search` 1 つ（`web.search` ノードと調査の道具が共通。DuckDuckGo だけ guarded_client 経由）。`team_git.changes_summary`・`team_runner.kill_group` に git と終了を一本化。地図のルートを 4 本まとめた。詳細は `docs/route-consolidation.md` 第 7 節。
+## 2026-11-29 クラウド行きの要求の本文を守るデータの指紋で照合する最後の関所
+- 利用者「難しい守備方法じゃなくて効率的に効果的な防御方法を」。`models_mgmt/content_guard.py`（ゲートウェイの `_cloud_chat`）: 守るデータ（patents の分野の非公開文書・standards・ai_use が local_only/prohibited・案件の請求項/ヒアリング/課題/解決手段/効果/実施形態/メモ）を judge._flat で正規化し、連続 16 文字の窓の hash を winnowing（幅 4）で間引いてメモリ（ソート済み uint64＋文書の番号）に持つ。`cloud:` の要求の messages 本文から同じ指紋を作り、同じ文書の指紋が 60 文字以内に 3 個以上一致したら、機密の印が無くても 403（監査 `gateway.protected_content_blocked`、本文は残さず一致数と文書数だけ）。8 文書以上に出る指紋は定型文として持たない（DF_MAX=8）。DB の更新時刻が変わったら裏のスレッドで作り直し、起動時にも作る。`knowledge/protection.py` が main に入るまでは同じ規則を `_protected` に写している。
 
 ## 2026-11-29 ルートマップの画面と、ルートの重複の洗い出し
 - 利用者「ルートマップって可視化できないか？」「同じ機能なのに別のルートが発生しないように。無駄なルートは統廃合」。`GET /api/v1/route-map`（管理者・`route_map_api.py`。`route_map.py` のデータをそのまま返し、守りの無いルートと同じ元・先・道の組を添える）。画面 `/route-map`（Diagnostics から開く）: 全体の図（道で色・守りの無いルートは点線と赤い印）・分野/道/守り/検索の絞り込み・ノードやルートの詳細。320px は分野ごとの小さな図と「元 → 先」の一覧。普段は要約、詳細はエキスパート。新しい依存なし（SVG は自前）。
