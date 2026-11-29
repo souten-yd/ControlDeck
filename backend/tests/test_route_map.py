@@ -97,3 +97,48 @@ def test_route_map_doc_matches_the_data():
     assert doc.is_file(), f"docs/ROUTE-MAP.md がありません。./deck.sh route-map で作ってください"
     assert doc.read_text(encoding="utf-8") == route_map.render(), \
         "docs/ROUTE-MAP.md が backend/app/route_map.py と食い違っています。./deck.sh route-map で作り直してください"
+
+
+def test_no_exact_duplicate_routes():
+    """同じ src・dst・channel・carries の完全な重複を作らない（同じ機能に別のルートを作らない決まり）。
+    同じ元・先・道でも、流れるものが違えば別のルート。同じなら既存のルートへ callers・owner として足す。
+    根拠: 2026-11-29 利用者「同じ機能なのに別のルートが発生しないようにすること」。"""
+    seen: dict[tuple[str, str, str, str], str] = {}
+    duplicates = []
+    for route in route_map.ROUTES:
+        key = (route.src, route.dst, route.channel, route.carries.strip())
+        if key in seen:
+            duplicates.append(f"{seen[key]} と {route.id}")
+        seen.setdefault(key, route.id)
+    assert not duplicates, f"同じ元・先・道・流れるものの重複ルートです。1 本にまとめてください: {duplicates}"
+
+
+def test_route_map_api_requires_admin_and_matches_the_data(admin_client):
+    from fastapi.testclient import TestClient
+
+    from app.main import app
+
+    anonymous = TestClient(app)
+    assert anonymous.get("/api/v1/route-map").status_code in (401, 403)
+
+    response = admin_client.get("/api/v1/route-map")
+    assert response.status_code == 200, response.text
+    data = response.json()
+    assert {n["id"] for n in data["nodes"]} == {n.id for n in route_map.NODES}
+    assert [r["id"] for r in data["routes"]] == [r.id for r in route_map.ROUTES]
+    assert len(data["routes"]) == len(route_map.ROUTES)
+    first = data["routes"][0]
+    assert set(first) == {"id", "src", "dst", "channel", "carries", "guards", "owner", "area", "notes", "callers", "tools", "kinds"}
+    assert [c["id"] for c in data["channels"]] == list(route_map.CHANNELS)
+    assert {g["id"] for g in data["guards"]} == set(route_map.GUARDS)
+    assert {a["id"] for a in data["areas"]} == set(route_map.AREAS)
+    # 守りの無いルートと、同じ元・先・道の組は、データから導いた値と一致する
+    assert data["unguarded"] == [r.id for r in route_map.ROUTES if not r.guards]
+    for group in data["shared"]:
+        assert len(group["routes"]) > 1
+        assert all(any(r["id"] == rid and (r["src"], r["dst"], r["channel"]) == (group["src"], group["dst"], group["channel"])
+                       for r in data["routes"]) for rid in group["routes"])
+    # 地図に鍵の値は入っていない（鍵・トークンらしい文字列が応答に無い）
+    import re
+
+    assert not re.search(r"(sk-[A-Za-z0-9]{10,}|hf_[A-Za-z0-9]{10,}|Bearer [A-Za-z0-9]{12,})", response.text)

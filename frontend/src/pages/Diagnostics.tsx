@@ -9,6 +9,7 @@ import { useToasts } from "../stores";
 import { writeClipboard } from "../lib/clipboard";
 import { LoadHistory } from "../features/diagnostics/LoadHistory";
 import { ExpertSwitch } from "../components/ExpertSwitch";
+import { Link } from "react-router-dom";
 
 type Status = "ok" | "warn" | "fail";
 interface Check { name: string; status: Status; detail: string; seconds: number }
@@ -144,6 +145,7 @@ export default function DiagnosticsPage() {
           {isFetching ? "更新中…" : "更新"}
         </button>
         <ExpertSwitch />
+        <Link to="/route-map" className="min-h-11 content-center rounded-xl px-3 text-sm text-zinc-600 hover:bg-zinc-100 dark:text-zinc-300 dark:hover:bg-zinc-800">ルートマップ</Link>
         <div className="ml-auto flex flex-wrap gap-2">
           <button type="button" onClick={() => void copyReport()} disabled={busy !== ""}
             className="min-h-11 rounded-xl bg-accent-600 px-4 text-sm font-semibold text-white hover:bg-accent-700 disabled:opacity-50">

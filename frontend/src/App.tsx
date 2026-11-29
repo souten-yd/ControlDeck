@@ -53,6 +53,7 @@ function lazyPage<P extends object>(load: () => Promise<{ default: React.Compone
 
 const OpenCodePage = lazyPage(() => import("./features/opencode/OpenCodePage"));
 const DiagnosticsPage = lazyPage(() => import("./pages/Diagnostics"));
+const RouteMapPage = lazyPage(() => import("./pages/RouteMap"));
 const ApplicationsPage = lazyPage(() => import("./pages/Applications"));
 const ProjectLabPage = lazyPage(() => import("./pages/ProjectLab"));
 
@@ -131,6 +132,7 @@ function buildRouter() {
       { path: "apps", element: <AppsPage /> },
       { path: "logs", element: <LogsPage /> },
       { path: "diagnostics", element: <Suspense fallback={null}><DiagnosticsPage /></Suspense> },
+      { path: "route-map", element: <Suspense fallback={null}><RouteMapPage /></Suspense> },
       { path: "files", element: <FilesPage /> },
       { path: "terminal", element: <TerminalPage /> },
       { path: "commander", element: <CommanderPage /> },
