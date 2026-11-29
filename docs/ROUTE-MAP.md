@@ -2,10 +2,44 @@
 
 **このファイルは `./deck.sh route-map` が `backend/app/route_map.py` から作る。手で編集しない**（試験が内容の一致を見る）。
 新しく AI（モデル・CLI・道具）を足す・情報を渡す機能を作るときは、先に `backend/app/route_map.py` にルートを書き、作り直す。
-地図に無いルート（ゲートウェイの呼び出し元・MCP の道具・通知の種類・外部への出口・tmux への送り込み）は `backend/tests/test_route_map.py` が落とす。
+地図に無いルート（ゲートウェイの呼び出し元・MCP の道具・通知の種類・外部への出口・tmux への送り込み）は `backend/tests/test_route_map.py` が落とす。`./deck.sh route-verify` は、地図がコードの実際（実在・逆向き・守りの裏付け・地図の外の出口）と合っているかも確かめる。
 秘密（鍵の値）は書かない。「どこに保存されるか」だけを書く。
 
 - ルート: 127 本、ノード: 44 個
+
+## 検証の結果（`./deck.sh route-verify`）
+
+- 検査 622 件: 合格 606・既知の不合格 16・新しい不合格 0
+- 守りなしのルート: `notify-media`, `notify-news`, `notify-alert`
+
+| 検査 | 合格 | 既知の不合格 | 新しい不合格 |
+|---|---|---|---|
+| `egress_internal_only` | 23 | 0 | 0 |
+| `egress_outside_map` | 0 | 12 | 0 |
+| `gateway_caller_exists` | 5 | 0 | 0 |
+| `guard` | 266 | 4 | 0 |
+| `mcp_tool_exists` | 21 | 0 | 0 |
+| `notify_kind_exists` | 23 | 0 | 0 |
+| `owner_exists` | 268 | 0 | 0 |
+
+既知の不合格（`route_verify.KNOWN_GAPS`。直ったら消す）:
+
+- `backend/app/applications/health.py` egress_outside_map（危険度 低）: 管理アプリのヘルスチェックの URL（利用者が設定する任意の http(s)）。内部アドレスを拒否しない（GET だけ・管理者の設定）
+- `backend/app/flow_app/bundle/flowapp/runner.py` egress_outside_map（危険度 中）: フロー App のノードの base_url（利用者が設定する任意の URL）への POST。出口の検査なし
+- `backend/app/models_mgmt/cloud.py` egress_outside_map（危険度 高）: 外部 LLM（OpenRouter・OpenAI 等）への送信そのもの。守りは confidential・local_only の呼び出し側の印で、ensure_external_allowed を通らず、地図に egress のルートも無い（地図の誤り: ゲートウェイの外向きの出口）
+- `backend/app/models_mgmt/gpu_release.py` egress_outside_map（危険度 中）: GitHub Releases の取得（follow_redirects=True）。公開情報の取得で機密は送らない。ただし guarded_client を通らず、オフラインの設定・内部アドレス拒否が効かない
+- `backend/app/models_mgmt/ollama.py` egress_outside_map（危険度 中）: huggingface.co の検索（固定 URL）と、設定で変えられる Ollama の base_url への通信。guarded_client を通らない
+- `backend/app/models_mgmt/radiance.py` egress_outside_map（危険度 低）: Docker Hub のタグ取得（urlopen）。公開情報の取得で機密は送らない。ただし guarded_client を通らず、オフラインの設定・内部アドレス拒否が効かない
+- `backend/app/models_mgmt/runtime_provider.py` egress_outside_map（危険度 中）: 宛先は request.base_url（local_only でなければ外部へ出る。trust_env=not local_only）。守りは呼び出し側の local_only で、この出口自体は検査しない
+- `backend/app/models_mgmt/sly_radiance.py` egress_outside_map（危険度 低）: GitHub API のリリース取得（urlopen）。公開情報の取得で機密は送らない。ただし guarded_client を通らず、オフラインの設定・内部アドレス拒否が効かない
+- `backend/app/speech/supertonic.py` egress_outside_map（危険度 低）: 保管庫づくりの取得（Hugging Face・PyPI・git。follow_redirects=True）。公開情報の取得で機密は送らない。ただし guarded_client を通らず、オフラインの設定・内部アドレス拒否が効かない
+- `backend/app/workflows/asr.py` egress_outside_map（危険度 中）: ASR モデルの取得（Hugging Face・GitHub。follow_redirects=True）。公開情報の取得で機密は送らない。ただし guarded_client を通らず、オフラインの設定・内部アドレス拒否が効かない
+- `backend/app/workflows/cpu_reranker.py` egress_outside_map（危険度 低）: reranker モデルの取得（Hugging Face・PyTorch。follow_redirects=True）。公開情報の取得で機密は送らない。ただし guarded_client を通らず、オフラインの設定・内部アドレス拒否が効かない
+- `backend/app/workflows/rag_graph.py` egress_outside_map（危険度 中）: 宛先は引数の base_url（resolve_target 後）。外部の base_url が来うる。出口の検査なし
+- `ext-release-update` guard:ssrf_guard（危険度 中）: 地図は ssrf_guard と書くが、更新の取得（release_bundle・self_update・auto_update・strata）は guarded_client・ensure_external_allowed を通らない。地図の誤りか、実装の不足
+- `llm-visual-review` guard:local_only（危険度 低）: 実装は在る（pick_models が external・cloud のモデルを除き、宛先は loopback のゲートウェイ）が、require_local_target などの共通の守りを通らない。共通の関数へ寄せるか目印を足す
+- `notify-channels` guard:no_secrets（危険度 低）: 地図は「送り先の URL・認証は暗号化して保存」と書くが、owner（alerts/notify.py）に暗号化の実装は無い（保存側は別のファイル）。地図の誤り: 保存する側のファイルを owner に足す
+- `sbx-relay-mcp` guard:no_secrets（危険度 低）: 「トークンを箱へ返さない」はヘッダを捨てる実装（x-control-deck-mcp-token など）で、暗号化・0600 等の目印は無い。否定の主張は静的には証明できない
 
 ## 守りの印（guards）
 

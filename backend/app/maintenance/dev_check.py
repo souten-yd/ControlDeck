@@ -333,6 +333,22 @@ def check_alembic(changed: list[str], heads: list[str]) -> Result:
                   ["新しい移行の down_revision を最新の head にする（枝を 1 本にそろえる）"])
 
 
+def check_route_verify(changed: list[str], outcome: tuple[int, str] | None) -> Result:
+    """ルートマップの妥当性検証（`./deck.sh route-verify`）。backend のコードか地図を変えたときだけ。
+    既知の不合格（route_verify.KNOWN_GAPS）は落とさず、新しい不合格・直ったのに残った既知で落とす。"""
+    name = "ルートマップの検証"
+    if outcome is None:
+        return Result(name, SKIP, "backend のコード・地図の変更が無いので流していません")
+    code, out = outcome
+    last = [line for line in out.strip().splitlines() if line.startswith("検査 ")]
+    summary = last[-1] if last else ""
+    if code == 0:
+        return Result(name, OK, summary or "合格")
+    return Result(name, NG, f"新しい不合格があります。{summary}",
+                  ["`./deck.sh route-verify` を流して不合格を直す（地図が誤りなら route_map.py、"
+                   "守りの不足ならコード。既知として許すなら route_verify.KNOWN_GAPS に理由と課題を書く）"])
+
+
 def render_report(results: list[Result]) -> tuple[str, bool]:
     lines = [f"[{LABEL[r.status]}] {r.name}: {r.message}" for r in results]
     failed = [r for r in results if r.status == NG]
@@ -447,6 +463,12 @@ def run_pytest(files: list[str], repo: Path = REPO) -> tuple[int, str]:
     return result.returncode, result.stdout
 
 
+def run_route_verify(repo: Path = REPO) -> tuple[int, str]:
+    result = subprocess.run([sys.executable, "-m", "app.route_verify"], cwd=repo / "backend", capture_output=True,
+                            text=True, env=_clean_env(), timeout=600, check=False)
+    return result.returncode, result.stdout + result.stderr
+
+
 def run_build(repo: Path = REPO) -> tuple[int, str] | None:
     import shutil
 
@@ -524,6 +546,9 @@ def run_all(base: str = "", *, full: bool = False, skip_visual: bool = False, re
     versions = {p.name: p.read_text(encoding="utf-8", errors="replace")
                 for p in (repo / "backend" / "alembic" / "versions").glob("*.py")}
     results.append(check_alembic(diff.changed, alembic_heads(versions)))
+    # 10. ルートマップの検証
+    touches_map = code_changed or any(p in ("backend/app/route_map.py", "deck.sh") for p in diff.changed)
+    results.append(check_route_verify(diff.changed, run_route_verify(repo) if touches_map else None))
     return render_report(results)
 
 

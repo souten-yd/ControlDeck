@@ -579,6 +579,13 @@ def _mermaid(area: str, nodes: dict[str, Node]) -> list[str]:
     return lines
 
 
+def _verify_summary() -> list[str]:
+    """先頭の検証の結果の要約（app/route_verify.py。コードとの突き合わせの結果）。"""
+    from app import route_verify
+
+    return route_verify.render_summary(route_verify.verify(ROUTES, REPO))
+
+
 def render() -> str:
     nodes = {n.id: n for n in NODES}
     out = [
@@ -587,11 +594,12 @@ def render() -> str:
         "**このファイルは `./deck.sh route-map` が `backend/app/route_map.py` から作る。手で編集しない**（試験が内容の一致を見る）。",
         "新しく AI（モデル・CLI・道具）を足す・情報を渡す機能を作るときは、先に `backend/app/route_map.py` にルートを書き、作り直す。",
         "地図に無いルート（ゲートウェイの呼び出し元・MCP の道具・通知の種類・外部への出口・tmux への送り込み）は"
-        " `backend/tests/test_route_map.py` が落とす。",
+        " `backend/tests/test_route_map.py` が落とす。`./deck.sh route-verify` は、地図がコードの実際（実在・逆向き・守りの裏付け・地図の外の出口）と合っているかも確かめる。",
         "秘密（鍵の値）は書かない。「どこに保存されるか」だけを書く。",
         "",
         f"- ルート: {len(ROUTES)} 本、ノード: {len(NODES)} 個",
         "",
+        *_verify_summary(),
         "## 守りの印（guards）",
         "",
         "| 印 | 意味 |",
