@@ -188,7 +188,7 @@ def save_provider(provider_id: str, patch: dict) -> dict:
 
 def api_key(provider_id: str) -> str:
     """プロバイダの API キー（平文）。無ければ空。呼び出した側が、画面・ログ・応答へ出さない責任を持つ
-    （ニュースハブへ封じて渡す app/news/hub_link.py が使う）。"""
+    （Noesis へ封じて渡す app/news/hub_link.py が使う）。"""
     from app.security.crypto import decrypt_text
 
     _provider(provider_id)

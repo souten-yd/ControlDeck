@@ -1,4 +1,4 @@
-"""QNAP ニュースハブを LAN で自動で見つける（設定 →「探す」ボタン）。
+"""Noesis を LAN で自動で見つける（設定 →「探す」ボタン）。
 
 2026-11-25 利用者「公開されている場合自動でアドレスを検知できないか？」（ハブの URL にポートを付けずに入れて「ハブにつながりません（ConnectError）」になった）。
 相手の仕様は QnapNewsHub の docs/DESIGN.md 3.5（UDP の発見の応答）。
@@ -104,7 +104,7 @@ def _probe_local() -> dict | None:
     except (httpx.HTTPError, ValueError):
         return None
     if reply.status_code == 200 and isinstance(body, dict) and body.get("status") == "ok" and isinstance(body.get("version"), str):
-        return {"name": "QNAP News Hub（この PC）", "version": body["version"][:30], "url": LOCAL_URL, "fingerprint": ""}
+        return {"name": "Noesis（この PC）", "version": body["version"][:30], "url": LOCAL_URL, "fingerprint": ""}
     return None
 
 

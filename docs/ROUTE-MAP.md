@@ -190,7 +190,7 @@ flowchart LR
   backend["backend（FastAPI）"]
   web["公開インターネット（Web・学術・フォーラム）"]
   knowledge["ナレッジ・特許・規格"]
-  news_hub["QNAP ニュースハブ"]
+  news_hub["Noesis"]
   addons["Add-on（外部アプリ）"]
   mcp_bridge -->|"mcp-transport (mcp)"| mcp
   mcp -->|"mcp-lab (mcp)"| workflows
@@ -211,7 +211,7 @@ flowchart LR
 | `mcp-report` | ControlDeck の MCP サーバー | backend（FastAPI） | mcp | 作業結果の報告 | `auth` `path_check` | `backend/app/addons/agent_mcp.py`<br>`backend/app/integrations/opencode/reports.py` |  |
 | `mcp-research` | ControlDeck の MCP サーバー | 公開インターネット（Web・学術・フォーラム） | mcp | 調査（Web・学術・Deep・複合）の実行 | `auth` `confidential` `ssrf_guard` | `backend/app/addons/agent_mcp.py`<br>`backend/app/workflows/deep_research.py` | 外部へ出る調査。秘密の会話・オフライン指定では出口で止まる |
 | `mcp-knowledge` | ControlDeck の MCP サーバー | ナレッジ・特許・規格 | mcp | ナレッジの検索 | `auth` `confidential` | `backend/app/addons/agent_mcp.py`<br>`backend/app/knowledge/store.py` |  |
-| `mcp-news-knowledge` | ControlDeck の MCP サーバー | QNAP ニュースハブ | mcp | ニュースハブの Things のカード（概要・別名・関係・主張・変化と矛盾）と根拠の記事を引く | `auth` `confidential` | `backend/app/addons/agent_mcp.py`<br>`backend/app/knowledge/hub_expand.py` | MCP の相手のモデルは分からないので公開の区分だけ。ハブへは読む API だけ（LAN）。件数・大きさに上限 |
+| `mcp-news-knowledge` | ControlDeck の MCP サーバー | Noesis | mcp | Noesis の Things のカード（概要・別名・関係・主張・変化と矛盾）と根拠の記事を引く | `auth` `confidential` | `backend/app/addons/agent_mcp.py`<br>`backend/app/knowledge/hub_expand.py` | MCP の相手のモデルは分からないので公開の区分だけ。ハブへは読む API だけ（LAN）。件数・大きさに上限 |
 | `mcp-diagnostics` | ControlDeck の MCP サーバー | backend（FastAPI） | mcp | 診断の情報（ログの要約など） | `auth` `no_secrets` | `backend/app/addons/agent_mcp.py`<br>`backend/app/diagnostics/report.py` |  |
 | `mcp-contract` | ControlDeck の MCP サーバー | backend（FastAPI） | mcp | 道具の契約（引数の仕様）の取得 | `auth` | `backend/app/addons/agent_mcp.py`<br>`backend/app/addons/contract.py` |  |
 | `mcp-project-grants` | ControlDeck の MCP サーバー | Add-on（外部アプリ） | mcp | Project のファイルを Add-on へ渡す・Add-on の出力を受ける（許可の付与） | `auth` `path_check` `approval` | `backend/app/addons/agent_mcp.py`<br>`backend/app/addons/execution.py` |  |
@@ -324,7 +324,7 @@ flowchart LR
   knowledge["ナレッジ・特許・規格"]
   pkg_registry["PyPI・npm"]
   google_sdk["Google の公式配布（dl.google.com。Android SDK の cmdline-tools と sdkmanager の取得先）"]
-  news_hub["QNAP ニュースハブ"]
+  news_hub["Noesis"]
   gateway["LLM ゲートウェイ（/api/v1/llm/v1）"]
   workflows -->|"ext-research-search (egress)"| web
   backend -->|"ext-web-collector (egress)"| web
@@ -363,10 +363,10 @@ flowchart LR
 | `ext-release-update` | backend（FastAPI） | GitHub | egress | ControlDeck・Strata・機能の Release の確認と取得（許可したホストだけ・署名・ハッシュの検証） | `ssrf_guard` `audit` `approval` | `backend/app/features/release_bundle.py`<br>`backend/app/maintenance/self_update.py`<br>`backend/app/maintenance/auto_update.py`<br>`backend/app/models_mgmt/strata.py`<br>`backend/app/web_collector/egress.py` | 本番の更新は承認待ち・Job 待ちがある。確認・取得は egress.pinned_get_sync / pinned_stream_sync（https・許可ホストだけ、リダイレクトの各段も検査、検査済みの IP へ接続、秘密の会話では止まる）。以前は urlopen で最後の URL だけを見ていた |
 | `ext-android-sdk` | backend（FastAPI） | Google の公式配布（dl.google.com。Android SDK の cmdline-tools と sdkmanager の取得先） | egress | Android SDK（コマンドライン）の取得: 利用者が設定の「導入」を押し、ライセンスへの同意にチェックを入れたときだけ。目録で固定した公式の zip（sha256 照合）と、sdkmanager が取る SDK の部品 | `auth` `audit` `approval` `path_check` `confidential` | `backend/app/features/android_sdk.py`<br>`backend/app/features/router.py`<br>`backend/app/features/registry.py` | 自動更新・自動取得はしない。https と host（dl.google.com）を固定し、取得の直前に ensure_external_allowed。zip は sha256 を照合し、パスの逃げ出し・リンクを拒否して展開。sdkmanager は argv（shell=True 禁止）、ライセンスの yes は同意したときだけ |
 | `ext-feature-install` | backend（FastAPI） | PyPI・npm | subprocess | 機能の導入（pip・npm をユーザー空間へ。shell=True 禁止・sudo 不要） | `auth` `audit` `path_check` | `backend/app/features/registry.py`<br>`backend/app/features/cli.py`<br>`backend/app/features/playwright_browsers.py` |  |
-| `ext-news-hub-link` | backend（FastAPI） | QNAP ニュースハブ | egress | ニュースハブとのペアリング・差分の同期・仕事の貸し出し（LAN。リダイレクトを辿らない） | `auth` `no_secrets` `audit` `ssrf_guard` | `backend/app/news/hub_link.py`<br>`backend/app/news/hub_sync.py`<br>`backend/app/news/hub_jobs.py`<br>`backend/app/news/hub_discovery.py` | 指紋の目視確認が済むまで同期しない。トークン・秘密鍵は暗号化して保存。出口は egress.guarded_sync_client（PRIVATE_OK_POLICY: LAN・ループバックは通し、メタデータは通さない。検査済みの IP へ接続） |
-| `ext-hub-expand` | ナレッジ・特許・規格 | QNAP ニュースハブ | egress | 検索の語の拡張（問いの文をハブの検索 API へ送り、別名・上位下位の語をもらう。特許・Web 調査・RAG。LAN・読むだけ・LLM なし） | `confidential` `no_secrets` `ssrf_guard` | `backend/app/knowledge/hub_expand.py`<br>`backend/app/workflows/rag.py`<br>`backend/app/patents/service.py`<br>`backend/app/workflows/research_tools.py`<br>`backend/app/news/hub_link.py` | 設定（news.hub.features.expand_*）で入り切り。特許は秘密の区分として問い、ハブのつなぎが許さなければ空で元の語だけ。インターネットへは何も送らない（広げた語を Web 検索に使うときの出口は既存の ensure_external_allowed） |
-| `ext-hub-key-seal` | backend（FastAPI） | QNAP ニュースハブ | egress | 利用者が押したときだけ、OpenRouter の鍵をハブの公開鍵で封じて渡す（ECIES） | `approval` `no_secrets` | `backend/app/news/hub_link.py` | 秘密が外（NAS）へ出る唯一の道。封じた形だけが流れ、ログ・応答には出ない |
-| `ext-news-hub-llm` | QNAP ニュースハブ | LLM ゲートウェイ（/api/v1/llm/v1） | gateway | ハブから借りた仕事（要約・抽出）が ControlDeck のゲートウェイ（caller=news）を使う | `approval` `audit` | `backend/app/news/hub_jobs.py` | ローカルのモデルなら GPU を使う。クラウドのモデルのときは外部送信の許可が無ければその種類は借りない |
+| `ext-news-hub-link` | backend（FastAPI） | Noesis | egress | Noesis とのペアリング・差分の同期・仕事の貸し出し（LAN。リダイレクトを辿らない） | `auth` `no_secrets` `audit` `ssrf_guard` | `backend/app/news/hub_link.py`<br>`backend/app/news/hub_sync.py`<br>`backend/app/news/hub_jobs.py`<br>`backend/app/news/hub_discovery.py` | 指紋の目視確認が済むまで同期しない。トークン・秘密鍵は暗号化して保存。出口は egress.guarded_sync_client（PRIVATE_OK_POLICY: LAN・ループバックは通し、メタデータは通さない。検査済みの IP へ接続） |
+| `ext-hub-expand` | ナレッジ・特許・規格 | Noesis | egress | 検索の語の拡張（問いの文をハブの検索 API へ送り、別名・上位下位の語をもらう。特許・Web 調査・RAG。LAN・読むだけ・LLM なし） | `confidential` `no_secrets` `ssrf_guard` | `backend/app/knowledge/hub_expand.py`<br>`backend/app/workflows/rag.py`<br>`backend/app/patents/service.py`<br>`backend/app/workflows/research_tools.py`<br>`backend/app/news/hub_link.py` | 設定（news.hub.features.expand_*）で入り切り。特許は秘密の区分として問い、ハブのつなぎが許さなければ空で元の語だけ。インターネットへは何も送らない（広げた語を Web 検索に使うときの出口は既存の ensure_external_allowed） |
+| `ext-hub-key-seal` | backend（FastAPI） | Noesis | egress | 利用者が押したときだけ、OpenRouter の鍵をハブの公開鍵で封じて渡す（ECIES） | `approval` `no_secrets` | `backend/app/news/hub_link.py` | 秘密が外（NAS）へ出る唯一の道。封じた形だけが流れ、ログ・応答には出ない |
+| `ext-news-hub-llm` | Noesis | LLM ゲートウェイ（/api/v1/llm/v1） | gateway | ハブから借りた仕事（要約・抽出）が ControlDeck のゲートウェイ（caller=news）を使う | `approval` `audit` | `backend/app/news/hub_jobs.py` | ローカルのモデルなら GPU を使う。クラウドのモデルのときは外部送信の許可が無ければその種類は借りない |
 | `ext-git-service` | backend（FastAPI） | GitHub | subprocess | git リポジトリの操作（gitrepos） | `auth` `audit` `path_check` | `backend/app/gitrepos/service.py` |  |
 
 ### 通知（13 本）
@@ -469,7 +469,7 @@ flowchart LR
 | `sec-cloud-keys` | backend（FastAPI） | 鍵の保存（暗号化・0600） | file | クラウド AI の API キー（cloud-providers.json） | `no_secrets` | `backend/app/models_mgmt/cloud.py`<br>`backend/app/security/crypto.py` | 読むのはゲートウェイが外部モデルへ転送する瞬間だけ |
 | `sec-research-keys` | backend（FastAPI） | 鍵の保存（暗号化・0600） | file | 調査のキー（Reddit・Stack Exchange）・特許・論文の公開データのキー（EPO・USPTO・特許庁）・OpenCode Zen のキー・Hugging Face のトークン。保存の部品は security/keystore（暗号は security/crypto）1 つ | `no_secrets` | `backend/app/workflows/research_keys.py`<br>`backend/app/knowledge/sources.py`<br>`backend/app/integrations/opencode/zen.py`<br>`backend/app/models_mgmt/hf.py`<br>`backend/app/security/keystore.py` | 読むのは調査の道具・公開データの取得・箱の OpenCode・Hugging Face の取得だけ |
 | `sec-gateway-key` | backend（FastAPI） | 鍵の保存（暗号化・0600） | file | ゲートウェイの API キー（外部クライアント用。内部の呼び出しは発行済みの鍵を使う） | `no_secrets` `auth` | `backend/app/models_mgmt/gateway.py`<br>`backend/app/security/crypto.py` |  |
-| `sec-hub-token` | backend（FastAPI） | 鍵の保存（暗号化・0600） | file | ニュースハブのトークンと秘密鍵（hub.json・0600） | `no_secrets` | `backend/app/news/hub_link.py` |  |
+| `sec-hub-token` | backend（FastAPI） | 鍵の保存（暗号化・0600） | file | Noesis のトークンと秘密鍵（hub.json・0600） | `no_secrets` | `backend/app/news/hub_link.py` |  |
 | `sec-vapid` | backend（FastAPI） | 鍵の保存（暗号化・0600） | file | Web Push の VAPID 秘密鍵 | `no_secrets` | `backend/app/alerts/webpush.py` |  |
 | `sec-sessions` | backend（FastAPI） | 鍵の保存（暗号化・0600） | file | パスワード・セッション・passkey・TOTP | `no_secrets` `auth` | `backend/app/security/passwords.py`<br>`backend/app/security/sessions.py`<br>`backend/app/auth/passkeys.py`<br>`backend/app/auth/totp.py` |  |
 | `sec-mcp-token` | backend（FastAPI） | MCP の橋（stdio） | file | MCP の短命トークン（利用者に結びつく）を OpenCode の runtime config へ | `no_secrets` `auth` | `backend/app/addons/tokens.py`<br>`backend/app/integrations/opencode/provider.py` |  |
@@ -585,7 +585,7 @@ flowchart LR
 | `hf` | Hugging Face |
 | `pkg_registry` | PyPI・npm |
 | `google_sdk` | Google の公式配布（dl.google.com。Android SDK の cmdline-tools と sdkmanager の取得先） |
-| `news_hub` | QNAP ニュースハブ |
+| `news_hub` | Noesis |
 | `secret_store` | 鍵の保存（暗号化・0600） |
 | `host_systemd` | systemd・Podman・ホストの CLI |
 | `host_usb` | ホストの USB 機器（/sys と /dev）と usbmuxd のソケット |

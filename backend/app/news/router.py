@@ -110,7 +110,7 @@ def _reader_item(item_id: int, user: User, db: Session) -> NewsItem:
     if item is None or (item.user_id is not None and item.user_id != user.id) or item.kind == "event":
         raise HTTPException(status_code=404, detail="記事が見つかりません")
     if item.hub_id is not None and not news_settings.load()["hub"]["features"]["reader"]:
-        raise HTTPException(status_code=409, detail="ハブから受け取った記事のリーダーは、設定で切になっています（ニュースの設定 → ニュースハブ）")
+        raise HTTPException(status_code=409, detail="ハブから受け取った記事のリーダーは、設定で切になっています（ニュースの設定 → Noesis）")
     return item
 
 
@@ -517,7 +517,7 @@ def _semantic_items(db: Session, user_id: int, hits: list[dict]) -> list[dict]:
     return store.mark_reader_failed(db, out)
 
 
-# ---- QNAP ニュースハブとつなぐ（app/news/hub_link.py・hub_sync.py・hub_jobs.py。設定の管理権限が要る） ----
+# ---- Noesis とつなぐ（app/news/hub_link.py・hub_sync.py・hub_jobs.py。設定の管理権限が要る） ----
 
 HUB_MANAGE = Depends(require_permission("settings.manage"))
 

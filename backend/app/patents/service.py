@@ -31,7 +31,7 @@ async def _query_vector(question: str):
 
 async def search(question: str, *, limit: int = 20, mode: str = "hybrid", exclude_terms: tuple[str, ...] = (), expansion: dict | None = None) -> list[dict]:
     """文書を単位に探す（断片を文書ごとに集め、番号の完全一致・書誌の関係も出す）。
-    設定でオンのとき（news.hub.features.expand_patent。既定オフ: 測定は docs/implementation-status.md）、ニュースハブの関係・概要で広げた語の OR の問いでも引いて融合する。
+    設定でオンのとき（news.hub.features.expand_patent。既定オフ: 測定は docs/implementation-status.md）、Noesis の関係・概要で広げた語の OR の問いでも引いて融合する。
     広げた語は expansion["terms"] に入れて返す（画面に理由つきで出し、利用者が exclude_terms で外せる）。"""
     from app.knowledge import documents
 

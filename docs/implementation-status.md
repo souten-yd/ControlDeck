@@ -786,10 +786,10 @@
 
 利用者「設定が複雑化して、めちゃ縦に長い」（スマホの撮影: 設定 → ニュース → ニュースハブ）。機能・保存の API・保存の中身は変えていない。
 
-- **入口を分ける**: 設定 → ニュースを、横にすべる札（PC は折り返し。設定のカテゴリ札と同じ見た目）で「基本（チャンネル・更新のタイミング）・取得先・LLM・ニュースハブ・画像・表示（デザイン・好み）・蓄積（RAG・アーカイブ）」に分け、一度に出すのは 1 つ。今のタブは URL の `?tab=`（「基本」は付けない。機能と拡張の `?tab=` と同じ作法）。`NewsSettings.tsx`・`NewsRuntimeCards` は `part` で 1 枚だけ出す。
-- **詳しい設定は畳む**: ニュースハブの「受け取る範囲・機能の入切・仕事を借りる」と「診断」を `Fold`（`settingsUi.tsx`。`<details>`・既定は閉じる・開閉は localStorage `controldeck.fold.*` に端末ごとに覚える）に入れた。同期の失敗は畳んだ外に出し続ける。
+- **入口を分ける**: 設定 → ニュースを、横にすべる札（PC は折り返し。設定のカテゴリ札と同じ見た目）で「基本（チャンネル・更新のタイミング）・取得先・LLM・Noesis・画像・表示（デザイン・好み）・蓄積（RAG・アーカイブ）」に分け、一度に出すのは 1 つ。今のタブは URL の `?tab=`（「基本」は付けない。機能と拡張の `?tab=` と同じ作法）。`NewsSettings.tsx`・`NewsRuntimeCards` は `part` で 1 枚だけ出す。
+- **詳しい設定は畳む**: Noesisの「受け取る範囲・機能の入切・仕事を借りる」と「診断」を `Fold`（`settingsUi.tsx`。`<details>`・既定は閉じる・開閉は localStorage `controldeck.fold.*` に端末ごとに覚える）に入れた。同期の失敗は畳んだ外に出し続ける。
 - **説明を短く**: `Card` の説明は先頭の 1 文だけ出し、残りは「？」を押したときだけ出す（全カード共通）。
-- **縦の長さ（設定 → ニュース → ニュースハブのカード。つないで確認済み・仕事を借りる入・実画面の撮影で計測）**: 390px 2149 → 785px、320px 2571 → 867px、1280px 1482 → 575px（前はこのカードの上にチャンネル・ソース・更新・LLM・画像・RAG のカードが続いていたため、ニュース全体はさらに長かった）。ライト・ダークとも同じ高さ。
+- **縦の長さ（設定 → ニュース → Noesisのカード。つないで確認済み・仕事を借りる入・実画面の撮影で計測）**: 390px 2149 → 785px、320px 2571 → 867px、1280px 1482 → 575px（前はこのカードの上にチャンネル・ソース・更新・LLM・画像・RAG のカードが続いていたため、ニュース全体はさらに長かった）。ライト・ダークとも同じ高さ。
 - **未保存の保護**: 未保存の変更があるタブから移るときは、画面の中の確認（`ConfirmDialog`:「保存せずに移る」／キャンセル＝戻って保存）を出し、そのタブの札に点（`tab-dirty`）を付ける。カードが `DirtyReporter` で未保存を知らせ、`NewsSettings` が束ねる。E2E「未保存で別のタブへ移ると確認が出て、戻ると入力が残っている」を追加。
 - **試験**: 新しい作りに合わせ、E2E の入口を `?tab=` かタブ操作に直した（`news.spec.ts`・`settings-news-hub.spec.ts`・`settings-news-cpu-llm.spec.ts`・`settings-news-imagegen-tiers.spec.ts`・`news-prep.spec.ts`・`news-sources-manage.spec.ts`・`news-sources-images.spec.ts`）。確かめる内容は同じ。
 
@@ -798,7 +798,7 @@
 - 原因: `backend/app/news/prep.py`・`gist.py` が `extract_topics(*語)` と LLM の語を（題・概要・追加の語の）引数に展開し、3 つ目の語が 1 文字ずつに分かれていた。同じコードを移した QnapNewsHub で、ホットトピックの上位 10 が「n・s・e・t・r…」になって見つかった（利用者のスクリーンショット）。
 - 直し: `extract_topics(" ".join(語))`。保存済みの崩れは、ニュースの DB を開くときに 1 文字の語を外す（`db._repair_split_topics`・何度流しても同じ）。
 - 試験: `test_prep_topics_are_not_split_into_letters`・`test_split_topics_already_saved_are_repaired_on_open`。
-## 2026-11-25 ニュースハブを LAN で自動で見つける「探す」ボタン
+## 2026-11-25 Noesisを LAN で自動で見つける「探す」ボタン
 
 利用者がハブの URL に `http://192.168.x.x`（ポートなし・別の機械）を入れて「ハブにつながりません（ConnectError）」になった。「公開されている場合自動でアドレスを検知できないか？」
 - **探す**（設定 → ニュース → ハブとつなぐ。`backend/app/news/hub_discovery.py`・`POST /news/hub/discover`・`NewsHubSettings.tsx`）: ① `http://127.0.0.1:8787/api/v1/health` を試す ② UDP の発見の問い `{"q":"qnapnewshub-discover","v":1}` を各インターフェースのブロードキャスト（と 255.255.255.255）の UDP 8788 へ 1 回送り、1.5 秒の答えを集める ③ 見つけたハブを名前・版・URL・指紋で一覧し、選ぶと URL が入る。
@@ -809,9 +809,9 @@
 - **確かめたこと**: `backend/tests/test_news_hub_discovery.py`（ポートの補い・答えの検査〔送り元と URL の一致・形〕・UDP の往復・権限・本物のハブを 127.0.0.2 で起こして UDP で見つける往復〔発見つきのハブの venv が無ければ skip〕）。E2E `settings-news-hub.spec.ts`（探す → 一覧 → 選ぶと URL・見つからないとき試した場所・320・1280）。
 - **確かめていないこと**: 本物の LAN（複数のインターフェース・VLAN・QNAP の実機）でのブロードキャストの到達・QTS のファイアウォール・ハブ側の発見の応答が入った Release（ハブの main に載るまで、本番のハブは答えない。そのときは URL を手で入れる）。
 
-## 2026-11-25 News を QNAP ニュースハブとつなぐ（v0.3 の ControlDeck 側・案 C の最初の接続）
+## 2026-11-25 News を Noesisとつなぐ（v0.3 の ControlDeck 側・案 C の最初の接続）
 
-- 設定 → ニュースに「QNAP ニュースハブとつなぐ」を追加（`backend/app/news/hub_link.py`・`hub_sync.py`・`hub_jobs.py`、画面 `NewsHubSettings.tsx`）。相手の仕様はハブの `docs/DESIGN.md` 3 章。
+- 設定 → ニュースに「Noesisとつなぐ」を追加（`backend/app/news/hub_link.py`・`hub_sync.py`・`hub_jobs.py`、画面 `NewsHubSettings.tsx`）。相手の仕様はハブの `docs/DESIGN.md` 3 章。
 - **データの出どころ**（設定 `hub.source`）: ローカル（既定・今の動き）／ハブ／自動（ハブが続けて 2 回答えなければ自分で集め、答えたらハブへ戻る）。つないでいない・指紋を確かめていないときは常にローカル。ハブのあいだは自分では集めず、「取り直す」はハブの同期になる。受け取る範囲（種類・チャンネル・分類・間隔）と機能の入・切（画像生成・リーダー・RAG）は `hub` 設定（ハブ側の設定とは別）。
 - **つなぐ**: URL＋6 桁で `POST /link/pair`。X25519 の鍵対を作り、トークンと秘密鍵は既存の Fernet で暗号化して `data/news/hub.json`（0600）。**両方の指紋を出し、利用者が「同じ」を押すまで同期・仕事・鍵の受け渡しをしない**（ハブの指紋は返された公開鍵から自分で計算）。「違う」で破棄。切る＝トークン・鍵・cursor を捨てる（取り込んだ記事は残す）。監査に pair・confirm・disconnect・secret。
 - **鍵を渡す**: 押したときだけ。ハブの `link.seal` と同じ ECIES（X25519＋HKDF-SHA256＋AES-GCM・追加データに名前）。値は画面・ログ・応答・監査に出ない。

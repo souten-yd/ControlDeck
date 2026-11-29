@@ -3019,7 +3019,7 @@
 
 ### backend/tests/test_news_hub_link.py
 
-目的: 目的: ControlDeck の「QNAP ニュースハブとつなぐ」（app/news/hub_link.py・hub_sync.py・hub_jobs.py と News 設定の hub 節）の試験。 **ハブの本物のコード（QnapNewsHub の uvicorn を一時の置き場で起こす）と往復**させ、つなぐ → 指紋 → 鍵を渡す → 差分 → 仕事を借りて返す → 画像を送る を通す。 ハブのリポジトリ（既定 /data1tb/ControlDeck/QnapNewsHub。環境変数 NEWSHUB_REPO で変える）の venv が無い環境では、往復の試験だけ skip する（それ以外はハブ無しで動く）。 外へは通信せず（127.0.0.1 だけ）、LLM と画像生成のモデルは模擬（ローカル LLM を呼ばない）。 根拠: 2026-11-25 利用者「ControlDeck に QNAP ニュースハブとつなぐ機能（v0.3 の ControlDeck 側）」（docs/PLAN-integrated-knowledge.md 1.5 章・案 C、QnapNewsHub の docs/DESIGN.md 3 章）。 守ること: - 封じ方（ECIES: X25519＋HKDF-SHA256＋AES-GCM・追加データに名前）がハブの link.py と同じで、**ハブが開けた鍵が送った鍵と一致する**（ハブの本物のコードで確かめる）。 - 指紋はハブの公開鍵から自分で計算し、ハブの画面の指紋と同じ。利用者が「同じ」と確かめるまで、同期・仕事・鍵の受け渡しをしない。 - トークン・秘密鍵・OpenRouter の鍵は、保存ファイル（暗号化）・画面の応答・ログに平文で出ない。 - 差分は冪等（二重に入れない）・cursor は 1 ページごとに保存・reset や範囲の変更で取り直す・delete と archive で消す（star は残す）。 - 出どころ: 既定は local（今の動きを変えない）・auto はハブが 2 回答えなければ local へ、答えたらハブへ・hub のあいだは自分で集めない。 - 借りた仕事は種類ごとに既存の処理で返し、画像は送ってから結果を返す。ハブが取り消されたら認証エラーを画面に出す。
+目的: 目的: ControlDeck の「Noesis とつなぐ」（app/news/hub_link.py・hub_sync.py・hub_jobs.py と News 設定の hub 節）の試験。 **ハブの本物のコード（QnapNewsHub の uvicorn を一時の置き場で起こす）と往復**させ、つなぐ → 指紋 → 鍵を渡す → 差分 → 仕事を借りて返す → 画像を送る を通す。 ハブのリポジトリ（既定 /data1tb/ControlDeck/QnapNewsHub。環境変数 NEWSHUB_REPO で変える）の venv が無い環境では、往復の試験だけ skip する（それ以外はハブ無しで動く）。 外へは通信せず（127.0.0.1 だけ）、LLM と画像生成のモデルは模擬（ローカル LLM を呼ばない）。 根拠: 2026-11-25 利用者「ControlDeck に QNAP ニュースハブとつなぐ機能（v0.3 の ControlDeck 側）」（docs/PLAN-integrated-knowledge.md 1.5 章・案 C、QnapNewsHub の docs/DESIGN.md 3 章）。 守ること: - 封じ方（ECIES: X25519＋HKDF-SHA256＋AES-GCM・追加データに名前）がハブの link.py と同じで、**ハブが開けた鍵が送った鍵と一致する**（ハブの本物のコードで確かめる）。 - 指紋はハブの公開鍵から自分で計算し、ハブの画面の指紋と同じ。利用者が「同じ」と確かめるまで、同期・仕事・鍵の受け渡しをしない。 - トークン・秘密鍵・OpenRouter の鍵は、保存ファイル（暗号化）・画面の応答・ログに平文で出ない。 - 差分は冪等（二重に入れない）・cursor は 1 ページごとに保存・reset や範囲の変更で取り直す・delete と archive で消す（star は残す）。 - 出どころ: 既定は local（今の動きを変えない）・auto はハブが 2 回答えなければ local へ、答えたらハブへ・hub のあいだは自分で集めない。 - 借りた仕事は種類ごとに既存の処理で返し、画像は送ってから結果を返す。ハブが取り消されたら認証エラーを画面に出す。
 
 - `test_defaults_keep_todays_behavior_and_settings_are_validated`
 - `test_fingerprint_matches_hub_formula_and_url_is_checked`
@@ -5803,10 +5803,10 @@
 
 ### frontend/e2e/settings-news-hub.spec.ts
 
-目的: 設定 → ニュースの「QNAP ニュースハブとつなぐ」: 出どころ・つなぐ（指紋の見比べ）・鍵を渡す・診断・つなぎを切る。API は page.route で模擬する（ハブへは通信しない）。 根拠: 2026-11-25 利用者「ControlDeck に QNAP ニュースハブとつなぐ機能」。指紋を利用者が見比べるまで使い始めない／トークン・鍵を画面に出さない／320 で崩れない。 */
+目的: 設定 → ニュースの「Noesis とつなぐ」: 出どころ・つなぐ（指紋の見比べ）・鍵を渡す・診断・つなぎを切る。API は page.route で模擬する（ハブへは通信しない）。 根拠: 2026-11-25 利用者「ControlDeck に QNAP ニュースハブとつなぐ機能」。指紋を利用者が見比べるまで使い始めない／トークン・鍵を画面に出さない／320 で崩れない。 */
 
-- ニュースハブ: つなぐ → 指紋の確認 → 診断（${width}px）
-- ニュースハブ: 同期の失敗が診断に出る・違う指紋は破棄できる
+- Noesis: つなぐ → 指紋の確認 → 診断（${width}px）
+- Noesis: 同期の失敗が診断に出る・違う指紋は破棄できる
 
 ### frontend/e2e/settings-news-imagegen-tiers.spec.ts
 

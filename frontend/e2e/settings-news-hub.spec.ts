@@ -1,7 +1,7 @@
 import { expect, test } from "@playwright/test";
 import { establishSession, hasSession } from "./support/session";
 
-/** 設定 → ニュースの「QNAP ニュースハブとつなぐ」: 出どころ・つなぐ（指紋の見比べ）・鍵を渡す・診断・つなぎを切る。API は page.route で模擬する（ハブへは通信しない）。
+/** 設定 → ニュースの「Noesis とつなぐ」: 出どころ・つなぐ（指紋の見比べ）・鍵を渡す・診断・つなぎを切る。API は page.route で模擬する（ハブへは通信しない）。
  *  根拠: 2026-11-25 利用者「ControlDeck に QNAP ニュースハブとつなぐ機能」。指紋を利用者が見比べるまで使い始めない／トークン・鍵を画面に出さない／320 で崩れない。 */
 const hubSettings = {
   source: "local", sync_minutes: 5, kinds: ["items", "entities", "events"], channels: [], categories: [],
@@ -25,7 +25,7 @@ const HUB_FP = "1a2b-3c4d-5e6f-7a8b-9c0d";
 const MY_FP = "aaaa-bbbb-cccc-dddd-eeee";
 
 for (const width of [1280, 320]) {
-  test(`ニュースハブ: つなぐ → 指紋の確認 → 診断（${width}px）`, async ({ page, context }) => {
+  test(`Noesis: つなぐ → 指紋の確認 → 診断（${width}px）`, async ({ page, context }) => {
     test.skip(!hasSession(), "ログイン情報がありません");
     await page.setViewportSize({ width, height: width === 320 ? 640 : 900 });
     await establishSession(page, context);
@@ -49,13 +49,13 @@ for (const width of [1280, 320]) {
     });
     await page.route(/\/api\/v1\/news\/hub\/secret$/, (route) => { secrets += 1; status = { ...status, secret: { sent_at: "2026-11-25T01:03:00Z", error: "" } }; return route.fulfill({ json: status }); });
     await page.goto("/settings/news?tab=hub");
-    const card = page.getByRole("region", { name: "QNAP ニュースハブとつなぐ" });
+    const card = page.getByRole("region", { name: "Noesis とつなぐ" });
     await expect(card.getByTestId("hub-effective")).toContainText("この PC が自分で集めています");      // 既定はローカル
     await expect(card.getByRole("radio", { name: "ローカル" })).toBeChecked();
     // 「探す」: 見つけたハブを一覧（名前・版・URL・指紋）で出し、選ぶと URL が入る（つなぐのは番号と指紋の見比べのまま）
     await card.getByRole("button", { name: "探す" }).click();
     await expect(card.getByTestId("hub-discover-none")).toContainText("試した場所: http://127.0.0.1:8787、255.255.255.255:8788（UDP）");
-    foundHubs = [{ name: "QNAP News Hub", version: "0.1.1", url: "http://192.0.2.20:8787", fingerprint: HUB_FP, from: "192.0.2.20" }];
+    foundHubs = [{ name: "Noesis", version: "0.1.1", url: "http://192.0.2.20:8787", fingerprint: HUB_FP, from: "192.0.2.20" }];
     await card.getByRole("button", { name: "探す" }).click();
     await expect(card.getByTestId("hub-discover-list")).toContainText(HUB_FP);
     await card.getByTestId("hub-discover-list").getByRole("button").first().click();
@@ -102,7 +102,7 @@ for (const width of [1280, 320]) {
   });
 }
 
-test("ニュースハブ: 同期の失敗が診断に出る・違う指紋は破棄できる", async ({ page, context }) => {
+test("Noesis: 同期の失敗が診断に出る・違う指紋は破棄できる", async ({ page, context }) => {
   test.skip(!hasSession(), "ログイン情報がありません");
   await page.setViewportSize({ width: 1280, height: 900 });
   await establishSession(page, context);
@@ -113,7 +113,7 @@ test("ニュースハブ: 同期の失敗が診断に出る・違う指紋は破
   await page.route(/\/api\/v1\/news\/hub$/, (route) => route.fulfill({ json: status }));
   await page.route(/\/api\/v1\/news\/hub\/confirm$/, (route) => { denied = route.request().postData() ?? ""; status = { ...empty }; return route.fulfill({ json: status }); });
   await page.goto("/settings/news?tab=hub");
-  const card = page.getByRole("region", { name: "QNAP ニュースハブとつなぐ" });
+  const card = page.getByRole("region", { name: "Noesis とつなぐ" });
   await card.getByRole("button", { name: "違う（破棄する）" }).click();
   await expect(card.getByTestId("hub-pair-form")).toBeVisible();
   expect(denied).toContain("false");

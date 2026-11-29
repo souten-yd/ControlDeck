@@ -204,10 +204,10 @@ async def news_loop() -> None:
     await asyncio.sleep(FIRST_DELAY_SECONDS)
     while True:
         if os.environ.get("CONTROL_DECK_NEWS_AUTO") != "0":
-            try:      # ニュースハブとの同期・仕事の貸し出し（失敗しても自分の取得は止めない）
+            try:      # Noesis との同期・仕事の貸し出し（失敗しても自分の取得は止めない）
                 await hub_sync.tick()
             except Exception:  # noqa: BLE001
-                logger.exception("ニュースハブの見張りに失敗しました")
+                logger.exception("Noesis の見張りに失敗しました")
             try:
                 conf = settings.load()
                 if hub_sync.effective_source(conf) == "hub":      # 出どころがハブのあいだは、自分では集めない（auto は答えなくなったらここを通って集め始める）

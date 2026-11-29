@@ -1,4 +1,4 @@
-"""ニュースハブの差分の同期（`GET /changes?cursor=`）と、データの出どころの切り替え。
+"""Noesis の差分の同期（`GET /changes?cursor=`）と、データの出どころの切り替え。
 
 2026-11-25 利用者「ControlDeck に QNAP ニュースハブとつなぐ機能」。相手の仕様は QnapNewsHub の docs/DESIGN.md 3.3 章・changes.py。
 
@@ -320,9 +320,9 @@ async def tick() -> None:
         try:
             result = await sync()
             if result.get("ok"):
-                logger.info("ニュースハブと同期しました: %s", result["counts"])
+                logger.info("Noesis と同期しました: %s", result["counts"])
         except Exception:  # noqa: BLE001 - 1 回の失敗で見張りを止めない
-            logger.exception("ニュースハブとの同期に失敗しました")
+            logger.exception("Noesis との同期に失敗しました")
     if hub["jobs"]["enabled"] and now - _last_try["jobs"] >= hub["jobs"]["interval_minutes"] * 60 and not settings.in_quiet(conf, datetime.now()):
         _last_try["jobs"] = now
         try:
@@ -330,7 +330,7 @@ async def tick() -> None:
 
             await hub_jobs.run_once()
         except Exception:  # noqa: BLE001
-            logger.exception("ニュースハブの仕事を借りられませんでした")
+            logger.exception("Noesis の仕事を借りられませんでした")
 
 
 def reset_timers() -> None:

@@ -279,7 +279,7 @@ class GuardedSyncBackend(httpcore.NetworkBackend):
         self._inner.sleep(seconds)
 
 
-# 利用者・管理者が登録した LAN の機器・同じ機械のアプリへ（ニュースハブ・ヘルスチェック）。公開・LAN・ループバックは通し、メタデータは通さない
+# 利用者・管理者が登録した LAN の機器・同じ機械のアプリへ（Noesis・ヘルスチェック）。公開・LAN・ループバックは通し、メタデータは通さない
 PRIVATE_OK_POLICY = Policy(private_ok=True, lan_any_port=True)
 
 

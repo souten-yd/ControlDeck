@@ -29,7 +29,7 @@ FP = "1a2b-3c4d-5e6f-7a8b-9c0d"
 
 
 def reply(src_url: str = "http://192.0.2.20:8787", **over) -> bytes:
-    body = {"q": "qnapnewshub-here", "v": 1, "name": "QNAP News Hub", "version": "0.1.1", "urls": [src_url], "fingerprint": FP, **over}
+    body = {"q": "qnapnewshub-here", "v": 1, "name": "Noesis", "version": "0.1.1", "urls": [src_url], "fingerprint": FP, **over}
     return json.dumps(body).encode()
 
 
@@ -59,7 +59,7 @@ def test_connect_error_message_names_the_address_tried():
 
 def test_parse_reply_accepts_matching_source_only():
     ok = hub_discovery.parse_reply(reply(), "192.0.2.20")
-    assert ok == {"name": "QNAP News Hub", "version": "0.1.1", "url": "http://192.0.2.20:8787", "fingerprint": FP}
+    assert ok == {"name": "Noesis", "version": "0.1.1", "url": "http://192.0.2.20:8787", "fingerprint": FP}
     # 別のホストを指す URL（誘導）は採らない。複数あれば送り元と一致するものだけ
     assert hub_discovery.parse_reply(reply("http://192.0.2.99:8787"), "192.0.2.20") is None
     assert hub_discovery.parse_reply(reply("http://nas.local:8787"), "192.0.2.20") is None

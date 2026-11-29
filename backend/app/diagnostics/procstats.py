@@ -176,7 +176,7 @@ def mount_free(paths: list[str]) -> dict[str, dict[str, float]]:
 # ---- プロセスの組分け ----------------------------------------------------
 GROUPS = ("controldeck", "llm", "opencode", "newshub", "browser", "addon", "other")
 GROUP_LABELS = {"controldeck": "ControlDeck 本体", "llm": "LLM ランタイム", "opencode": "OpenCode",
-                "newshub": "NewsHub", "browser": "ブラウザ", "addon": "Add-on", "other": "その他"}
+                "newshub": "Noesis", "browser": "ブラウザ", "addon": "Add-on", "other": "その他"}
 _BROWSER = re.compile(r"chrom|firefox|brave|msedge|headless_shell|playwright|webkit", re.I)
 _LLM = re.compile(r"strata|llama|maya|radiance|vllm|ollama", re.I)
 
