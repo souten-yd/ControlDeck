@@ -58,7 +58,8 @@ async function openAssistant(page: Page) {
   });
   await page.route(/\/api\/v1\/chat\/conversations\/tc1\/queue$/, (route) =>
     route.fulfill({ json: { items: [], generating_message_id: null, held: false } }));
-  await page.route(/\/api\/v1\/commander\/teams$/, (route) => route.fulfill({ json: { teams: [DRAFT, RUNNING, DONE, OTHER] } }));
+  const board = { teams: [DRAFT, RUNNING, DONE, OTHER] as Record<string, unknown>[] };
+  await page.route(/\/api\/v1\/commander\/teams$/, (route) => route.fulfill({ json: board }));
   await page.route(/\/api\/v1\/commander\/teams\/t\w+\/(draft\/start|draft|questions\/q1\/answer)$/, (route) => {
     calls.push({ url: route.request().url().replace(/^.*\/teams\//, ""), body: route.request().postDataJSON() });
     return route.fulfill({ json: { ok: true } });
@@ -66,7 +67,7 @@ async function openAssistant(page: Page) {
   await page.evaluate(() => localStorage.setItem("cd-chat-conversation", "tc1"));
   await page.goto("/assistant");
   await expect(page.locator("[data-assistant-shell]")).toBeVisible();
-  return { calls, sent };
+  return { calls, sent, board };
 }
 
 for (const width of [320, 1280]) {
@@ -148,4 +149,24 @@ test("＋の Nexarch のトグルで AI チームに任せる（390px）", async
   await expect(pill).toHaveCount(0);
   await page.getByRole("button", { name: "添付・機能・権限" }).click();
   await expect(page.locator('[data-plus-toggle="nexarch"]')).toHaveAttribute("aria-checked", "false");
+});
+
+// 目的: 会話を開いている間にチームから新しい質問が来たら、知らせを出してその札を開く（CT2）。開いた最初の状態では鳴らさない。
+// 根拠: 2026-11-29 利用者「AI チームを選んだら、AI アシスタントで進捗や結果の説明・質疑ができると良い」。
+test("会話を開いている間の新しい質問で知らせて札を開く（390px）", async ({ page, context }) => {
+  test.skip(!hasSession(), "E2E 資格情報がありません");
+  test.setTimeout(60_000);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await establishSession(page, context);
+  const quiet = { ...RUNNING, questions: [] };
+  const { board } = await openAssistant(page);
+  board.teams = [quiet];
+  await page.reload();
+  const card = page.locator('[data-conversation-team="t0000000b"]');
+  await expect(card).toContainText("進行中 1/2");
+  await expect(card.locator("[data-conversation-team-body]")).toHaveCount(0);
+  board.teams = [{ ...RUNNING }];                                   // 次の読み直しで質問が来る
+  await expect(page.getByText("AI チーム「検索を速くする」から質問があります")).toBeVisible({ timeout: 15_000 });
+  await expect(card.locator("[data-conversation-team-body]")).toBeVisible();
+  await expect(card).toContainText("索引はどれにしますか");
 });

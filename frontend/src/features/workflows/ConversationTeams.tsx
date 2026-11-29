@@ -7,7 +7,7 @@
  *  - 終わった: まとめ・「変更を説明して」（会話へ）・「直してほしいこと」（入力欄へ）。取り込みはチームの画面で。
  *  計画は docs/PLAN-nexarch-team.md「2026-11-29 会話からチームへ」。
  */
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -64,8 +64,35 @@ export function ConversationTeams({ conversationId, onAsk, onDraftInput }: {
     enabled: Boolean(conversationId),
   });
   const [showAll, setShowAll] = useState(false);
+  const show = useToasts((s) => s.show);
   const mine = (data ?? []).filter((t) => t.origin?.conversation_id === conversationId)
     .sort((a, b) => a.created_at - b.created_at);
+  // 会話を開いている間の出来事（CT2・2026-11-29）: 新しい質問・終わりを知らせ、その札を開く。
+  // 最初に読んだときの状態は知らせない（開き直すたびに鳴らない）。
+  const seen = useRef<Map<string, string> | null>(null);
+  const [opened, setOpened] = useState<Record<string, number>>({});
+  const signature = mine.map((t) => `${t.id}:${phaseOf(t)}:${(t.questions ?? []).filter((q) => q.answer === null).map((q) => q.id).join(",")}`).join("|");
+  useEffect(() => {
+    const now = new Map(mine.map((t) => [t.id, `${phaseOf(t)}:${(t.questions ?? []).filter((q) => q.answer === null).map((q) => q.id).join(",")}`]));
+    const before = seen.current;
+    seen.current = now;
+    if (!before) return;
+    for (const team of mine) {
+      const prev = before.get(team.id);
+      if (prev === undefined) continue;
+      const [prevPhase, prevQs] = prev.split(":");
+      const pending = (team.questions ?? []).filter((q) => q.answer === null && !prevQs.split(",").includes(q.id));
+      if (pending.length) {
+        show(`AI チーム「${team.name}」から質問があります`, "info");
+        setOpened((o) => ({ ...o, [team.id]: Date.now() }));
+      } else if (prevPhase === "running" && phaseOf(team) === "finished") {
+        show(`AI チーム「${team.name}」が${team.leader_run?.status === "done" ? "終わりました" : "止まりました"}`, "info");
+        setOpened((o) => ({ ...o, [team.id]: Date.now() }));
+      }
+    }
+    // signature が変わったときだけ（mine は毎回新しい配列）
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [signature]);
   if (!mine.length) return null;
   // 下書き・走っているものは必ず出す。終わったものは最新の 1 件だけ（ほかは「ほか N 件」）
   const live = mine.filter((t) => ["draft", "running"].includes(phaseOf(t)));
@@ -80,7 +107,7 @@ export function ConversationTeams({ conversationId, onAsk, onDraftInput }: {
         </button>
       )}
       {[...shownDone, ...live].map((team) => (
-        <TeamCard key={team.id} team={team} onAsk={onAsk} onDraftInput={onDraftInput} />
+        <TeamCard key={team.id} team={team} onAsk={onAsk} onDraftInput={onDraftInput} openAt={opened[team.id] ?? 0} />
       ))}
     </div>
   );
@@ -105,9 +132,14 @@ function chipOf(team: Team): { text: string; tone: string } {
     : { text: "止まった", tone: "bg-red-100 text-red-800 dark:bg-red-950/60 dark:text-red-200" };
 }
 
-function TeamCard({ team, onAsk, onDraftInput }: { team: Team; onAsk: (text: string) => void; onDraftInput: (text: string) => void }) {
+function TeamCard({ team, onAsk, onDraftInput, openAt = 0 }: {
+  team: Team; onAsk: (text: string) => void; onDraftInput: (text: string) => void;
+  /** 新しい質問・終わりで開いた時刻（変わったら開く） */
+  openAt?: number;
+}) {
   // 既定はたたむ（320px で会話が隠れないように）。開閉はこの端末で覚えない（質問・下書きは札で気づける）
   const [open, setOpen] = useState(false);
+  useEffect(() => { if (openAt) setOpen(true); }, [openAt]);
   const chip = chipOf(team);
   const phase = phaseOf(team);
   return (

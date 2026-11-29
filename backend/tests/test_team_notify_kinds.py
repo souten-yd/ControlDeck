@@ -36,7 +36,7 @@ def test_send_passes_the_kind_to_the_channel(monkeypatch):
     async def channels():
         return [("controldeck", "")]
 
-    async def fake_send(channel_type, url, title, message, kind="alert", urgent=False):
+    async def fake_send(channel_type, url, title, message, kind="alert", urgent=False, **_kw):
         sent.append((channel_type, kind))
         return True
 
@@ -44,3 +44,18 @@ def test_send_passes_the_kind_to_the_channel(monkeypatch):
     monkeypatch.setattr("app.alerts.notify.send_notification", fake_send)
     asyncio.run(team_watch.send("Nexarch", "質問しています", "team_question"))
     assert sent == [("controldeck", "team_question")]
+
+
+def test_team_notification_opens_the_conversation_or_the_team(tmp_path, monkeypatch):
+    """目的: チームの通知を押すと、会話から頼んだチームはその会話、ほかはチームの画面のそのチームを開く（CT2・2026-11-29）。
+    根拠: それまでチームの通知は全部トップ（/）を開いていた。利用者「AI アシスタントで進捗・結果の説明・質疑ができると良い」。"""
+    from app.commander import team_watch, teams
+
+    rows = [{"id": "t0000000a", "origin": {"conversation_id": "conv-1"}}, {"id": "t0000000b"}]
+    monkeypatch.setattr(teams, "_load", lambda: rows)
+    assert team_watch.link_for("t0000000a") == "/assistant?conversation=conv-1"
+    assert team_watch.link_for("t0000000b") == "/commander?view=team&team=t0000000b"
+    assert team_watch.link_for("t0000000c") == "/commander?view=team"      # 見つからない
+    assert team_watch.link_for("../x") == "/commander?view=team"
+    rows[0]["origin"] = {"conversation_id": "a/../b"}                          # 形の正しくない会話は使わない
+    assert team_watch.link_for("t0000000a") == "/commander?view=team&team=t0000000a"
