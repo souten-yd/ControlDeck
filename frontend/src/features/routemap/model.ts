@@ -14,14 +14,26 @@ export interface RmLabel { id: string; label: string }
 export interface RouteMapData {
   nodes: RmNode[]; routes: RmRoute[]; channels: RmLabel[]; guards: RmLabel[]; areas: RmLabel[];
   unguarded: string[]; shared: { src: string; dst: string; channel: string; routes: string[] }[];
+  /** 鍵（会話の秘密の印）が効く所。分類と役割は backend/app/route_map.py（LOCK_GUARDS・LOCK_ROLES・lock_routes）が決める */
+  lock?: { guards: RmLabel[]; roles: RmLabel[]; routes: LockRoute[] };
 }
+/** role: stop = 外へ出る道で断る、local = ローカル LLM だけ、keep = 外へ出さない、local_path = ローカル LLM へ続く道（鍵の守りは持たない） */
+export interface LockRoute { id: string; role: string; guards: string[] }
+const lockCache = new WeakMap<RouteMapData, Map<string, LockRoute>>();
+export function lockIndex(data: RouteMapData): Map<string, LockRoute> {
+  let map = lockCache.get(data);
+  if (!map) { map = new Map((data.lock?.routes ?? []).map((r) => [r.id, r])); lockCache.set(data, map); }
+  return map;
+}
+/** 鍵の守りを持つルートか（local_path は図に添えるだけの道なので含めない）。 */
+export const isLocked = (lock: Map<string, LockRoute>, id: string) => (lock.get(id)?.guards.length ?? 0) > 0;
 
 export type Selection = { kind: "node"; id: string } | { kind: "bundle"; key: string } | { kind: "route"; id: string } | null;
 
 /** 守りの印の 1 文字（小さな丸に出す。意味は詳細の文）。 */
 export const GUARD_GLYPH: Record<string, string> = {
   confidential: "秘", local_only: "地", approval: "許", audit: "記", auth: "認",
-  path_check: "径", no_secrets: "鍵", ssrf_guard: "出", loopback: "内",
+  path_check: "径", no_secrets: "鍵", ssrf_guard: "出", loopback: "内", content_fingerprint: "照",
 };
 
 /** 道（channel）の色。値は styles/index.css の --rm-*（ライト/ダークの組）。線・見本・帯で同じ色を使う。 */
@@ -66,16 +78,21 @@ export function searchRoutes(data: RouteMapData, q: string): RmRoute[] {
 }
 
 /** 束: 同じ元・先・道のルートをまとめた 1 本の線。 */
-export interface Bundle { key: string; src: string; dst: string; channel: string; routes: RmRoute[]; unguarded: number }
+export interface Bundle {
+  key: string; src: string; dst: string; channel: string; routes: RmRoute[]; unguarded: number;
+  /** 鍵の守りを持つルートの数と、そのうち「ここで断る」（外へ出る道）の数 */
+  lock: number; stop: number;
+}
 export const bundleKey = (r: Pick<RmRoute, "src" | "dst" | "channel">) => `${r.src}>${r.dst}#${r.channel}`;
-export function bundleRoutes(routes: RmRoute[]): Bundle[] {
+export function bundleRoutes(routes: RmRoute[], lock?: Map<string, LockRoute>): Bundle[] {
   const map = new Map<string, Bundle>();
   for (const r of routes) {
     const key = bundleKey(r);
     let b = map.get(key);
-    if (!b) { b = { key, src: r.src, dst: r.dst, channel: r.channel, routes: [], unguarded: 0 }; map.set(key, b); }
+    if (!b) { b = { key, src: r.src, dst: r.dst, channel: r.channel, routes: [], unguarded: 0, lock: 0, stop: 0 }; map.set(key, b); }
     b.routes.push(r);
     if (!r.guards.length) b.unguarded += 1;
+    if (lock && isLocked(lock, r.id)) { b.lock += 1; if (lock.get(r.id)!.role === "stop") b.stop += 1; }
   }
   return [...map.values()];
 }
@@ -110,11 +127,11 @@ export interface LayoutOptions {
   /** 層の間（線の通る幅）: 最小・ほしい幅・最大。箱の幅より先に確保する */
   gapX: [min: number, want: number, max: number]; pad: number;
 }
-export const WIDE: Omit<LayoutOptions, "width"> = { boxW: [96, 160], minH: 38, portGap: 9, vGap: 14, gapX: [52, 84, 200], pad: 10 };
+export const WIDE: Omit<LayoutOptions, "width"> = { boxW: [84, 160], minH: 38, portGap: 9, vGap: 14, gapX: [32, 84, 200], pad: 10 };
 export const COMPACT: Omit<LayoutOptions, "width"> = { boxW: [70, 92], minH: 34, portGap: 8, vGap: 10, gapX: [20, 26, 64], pad: 6 };
 export const MINI: Omit<LayoutOptions, "width"> = { boxW: [14, 14], minH: 5, portGap: 2.2, vGap: 3, gapX: [34, 34, 34], pad: 2 };
 
-export interface LNode { id: string; layer: number; x: number; y: number; w: number; h: number; count: number; unguarded: number }
+export interface LNode { id: string; layer: number; x: number; y: number; w: number; h: number; count: number; unguarded: number; lock: number }
 export interface LEdge {
   bundle: Bundle; d: string; width: number;
   /** 矢じりの先（先のノードの縁）と向き（+1 = 右向き） */
@@ -294,7 +311,7 @@ export function layoutGraph(bundles: Bundle[], opt: LayoutOptions): GraphLayout 
       };
       // 札は線が散らばっている側に置き、先に置いた札と重なるなら線に沿ってずらす
       let badge = at(nearA ? 0.3 : 0.7);
-      if (bundle.routes.length > 1 || bundle.unguarded) {
+      if (bundle.routes.length > 1 || bundle.unguarded || bundle.lock) {
         const room = (c: { x: number; y: number }) => Math.min(Infinity, ...placed.map((o) => Math.max(Math.abs(o.x - c.x) / 19, Math.abs(o.y - c.y) / 17)));
         const tries = (nearA ? [0.3, 0.5, 0.7, 0.22, 0.78] : [0.7, 0.5, 0.3, 0.78, 0.22]).map(at);
         badge = tries.find((c) => room(c) >= 1) ?? tries.reduce((best, c) => (room(c) > room(best) ? c : best));
@@ -307,11 +324,11 @@ export function layoutGraph(bundles: Bundle[], opt: LayoutOptions): GraphLayout 
     }
   }
 
-  const stat = new Map<string, { count: number; unguarded: number }>();
+  const stat = new Map<string, { count: number; unguarded: number; lock: number }>();
   for (const b of bundles) {
     for (const id of b.src === b.dst ? [b.src] : [b.src, b.dst]) {
-      const s = stat.get(id) ?? { count: 0, unguarded: 0 };
-      s.count += b.routes.length; s.unguarded += b.unguarded;
+      const s = stat.get(id) ?? { count: 0, unguarded: 0, lock: 0 };
+      s.count += b.routes.length; s.unguarded += b.unguarded; s.lock += b.lock;
       stat.set(id, s);
     }
   }
