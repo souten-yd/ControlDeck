@@ -8,7 +8,8 @@ import { IconSearch, IconTrash } from "../../components/icons";
 import { useAssistantAsr, useVoiceMeter } from "../workflows/useAssistantAsr";
 import { RELATION_LABEL } from "../../api/knowledge";
 import { DocumentSheet } from "../knowledge/DocumentSheet";
-import { DeadlineChip, Field, STATUS_LABEL, input, inputBase } from "./shared";
+import { Field, STATUS_LABEL, input, inputBase, subheading } from "./shared";
+import { CaseTimeline } from "./DeadlineTimeline";
 import { ClaimJudge, type JudgeCandidate } from "./ClaimJudge";
 
 const MarkdownMessage = lazy(() => import("../workflows/MarkdownMessage"));
@@ -68,43 +69,27 @@ export function DeadlinesTab({ c, meta, editable, onSaved, onError }: TabProps) 
   const removeEvent = useMutation({ mutationFn: (eventId: number) => patentsApi.removeEvent(c.id, eventId), onSuccess: onSaved, onError });
   return (
     <div className="space-y-4">
-      <section>
-        <h3 className="mb-2 text-xs font-semibold text-zinc-500">期限の目安</h3>
-        {c.deadlines.length === 0 ? <p className="text-sm text-zinc-500">出願日などの出来事を記録すると、期限の目安を出します。</p> : (
-          <ul className="space-y-2">
-            {c.deadlines.map((d) => (
-              <li key={d.key} className="flex items-start gap-2 text-sm">
-                <span className="min-w-0 flex-1"><span className="block">{d.label}</span>
-                  <span className="num block text-xs text-zinc-500">{d.due} · {d.basis}</span></span>
-                <DeadlineChip days={d.days_left} />
-              </li>
-            ))}
-          </ul>
-        )}
-        <p className="mt-2 text-xs text-zinc-500">目安です。正式な期限は特許庁の通知・弁理士に確認してください。</p>
-      </section>
-      <section>
-        <h3 className="mb-2 text-xs font-semibold text-zinc-500">出来事</h3>
-        <ul className="space-y-1">
-          {c.events.map((e) => (
-            <li key={e.id} className="flex items-center gap-2 text-sm">
-              <span className="num shrink-0 text-xs text-zinc-500">{e.date}</span>
-              <span className="min-w-0 flex-1 truncate">{meta.event_kinds[e.kind] ?? e.kind}{e.note ? ` — ${e.note}` : ""}</span>
-              {editable && <IconButton label="削除" onClick={() => removeEvent.mutate(e.id)}><IconTrash /></IconButton>}
-            </li>
-          ))}
-        </ul>
-        {editable && (
-          <form className="mt-3 grid gap-2 sm:grid-cols-[1fr_9rem]" onSubmit={(e) => { e.preventDefault(); add.mutate(); }}>
-            <select className={input} value={kind} onChange={(e) => setKind(e.target.value)}>
+      {c.deadlines.length === 0 && c.events.length === 0 ? (
+        <p className="text-sm text-zinc-500">出願日などの出来事を記録すると、期限の目安を出します。</p>
+      ) : (
+        <CaseTimeline events={c.events} deadlines={c.deadlines}
+          eventLabel={(e) => `${meta.event_kinds[e.kind] ?? e.kind}${e.note ? ` — ${e.note}` : ""}`}
+          eventAction={editable ? (e) => <IconButton label="削除" onClick={() => removeEvent.mutate(e.id)}><IconTrash /></IconButton> : undefined} />
+      )}
+      {c.deadlines.length > 0 && <p className="text-xs text-zinc-500">期限は目安です。正式な期限は特許庁の通知・弁理士に確認してください。</p>}
+      {editable && (
+        <section>
+          <h3 className={`${subheading} mb-2`}>出来事を記録する</h3>
+          <form className="grid gap-2 sm:grid-cols-[1fr_9rem]" onSubmit={(e) => { e.preventDefault(); add.mutate(); }}>
+            <select className={input} aria-label="出来事の種類" value={kind} onChange={(e) => setKind(e.target.value)}>
               {Object.entries(meta.event_kinds).map(([k, label]) => <option key={k} value={k}>{label}</option>)}
             </select>
-            <input className={input} type="date" value={date} onChange={(e) => setDate(e.target.value)} required />
-            <input className={`${input} sm:col-span-2`} placeholder="メモ（任意）" value={note} onChange={(e) => setNote(e.target.value)} />
+            <input className={input} type="date" aria-label="日付" value={date} onChange={(e) => setDate(e.target.value)} required />
+            <input className={`${input} sm:col-span-2`} placeholder="メモ（任意）" aria-label="メモ（任意）" value={note} onChange={(e) => setNote(e.target.value)} />
             <button className={`${secondaryButtonClass} sm:col-span-2`} disabled={!date || add.isPending}>出来事を記録</button>
           </form>
-        )}
-      </section>
+        </section>
+      )}
     </div>
   );
 }
@@ -134,7 +119,7 @@ export function ClaimsTab({ c, meta, editable, onSaved, onError }: TabProps) {
       </section>
       {c.claim_elements.length > 0 && (
         <section>
-          <h3 className="mb-2 text-xs font-semibold text-zinc-500">構成要件（最新版）</h3>
+          <h3 className={`${subheading} mb-2`}>構成要件（最新版）</h3>
           <div className="space-y-3">
             {c.claim_elements.map((claim) => (
               <div key={claim.no} className="rounded-xl bg-zinc-50 p-3 dark:bg-zinc-800/50">
@@ -215,7 +200,7 @@ export function RefsTab({ c, meta, editable, onSaved, onError }: TabProps) {
   return (
     <div className="space-y-4">
       <section>
-        <h3 className="mb-2 text-xs font-semibold text-zinc-500">登録した先行文献</h3>
+        <h3 className={`${subheading} mb-2`}>登録した先行文献</h3>
         {c.refs.length === 0 ? <p className="text-sm text-zinc-500">まだありません。</p> : (
           <ul className="space-y-2">
             {c.refs.map((r) => (

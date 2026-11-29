@@ -28,6 +28,7 @@ const NewsPage = lazy(() => import("./pages/News"));
 const NewsReaderPage = lazy(() => import("./pages/NewsReader"));
 const NewsSourcesPage = lazy(() => import("./pages/NewsSources"));
 const PatentCasePage = lazy(() => import("./pages/PatentCase"));
+const KnowledgeFlowPage = lazy(() => import("./pages/KnowledgeFlow"));
 import ModelsPage from "./pages/Models";
 import AssistantPage from "./pages/Assistant";
 import AddonHostPage from "./pages/AddonHost";
@@ -141,6 +142,7 @@ function buildRouter() {
       { path: "remote", element: <RemotePage /> },
       { path: "github", element: <GitHubPage /> },
       { path: "knowledge", element: <KnowledgePage /> },
+      { path: "knowledge/flow", element: <LazyPage><KnowledgeFlowPage /></LazyPage> },
       { path: "patents", element: <LazyPage><PatentsPage /></LazyPage> },
       { path: "patents/:id", element: <LazyPage><PatentCasePage /></LazyPage> },
       { path: "news", element: <LazyPage><NewsPage /></LazyPage> },

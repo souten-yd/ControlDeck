@@ -65,34 +65,48 @@ export const secondaryButtonClass =
   "inline-flex min-h-11 items-center justify-center gap-1.5 rounded-xl border border-zinc-300 px-4 text-sm font-medium hover:border-zinc-400 disabled:opacity-40 dark:border-zinc-700 dark:hover:border-zinc-600";
 
 /** 画面内の切替（タブ）。幅は文字数に比例させ、長いラベルだけが切れるのを防ぐ。
- *  3つ目の要素は380px未満でだけ出す短い表記（読み上げ名は常に元のラベル）。 */
+ *  3つ目の要素は380px未満でだけ出す短い表記（読み上げ名は常に元のラベル）。
+ *  scroll: タブが多くて 1 行に収まらないとき（案件の 8 区画など）。ラベルを切らず・縮めず、横へ送る。
+ *  選んだタブは見える位置へ寄せる。高さは 44px（指で送りながら押すので）。 */
 export function SegmentedTabs<T extends string>({
   tabs,
   value,
   onChange,
   className = "",
+  scroll = false,
+  ariaLabel,
 }: {
   tabs: ReadonlyArray<readonly [T, string, string?]>;
   value: T;
   onChange: (value: T) => void;
   className?: string;
+  scroll?: boolean;
+  ariaLabel?: string;
 }) {
+  const active = useRef<HTMLButtonElement | null>(null);
+  useEffect(() => {
+    // 帯の中だけを横へ送る（scrollIntoView はページの縦の位置まで動かすことがある）
+    const el = active.current, box = el?.parentElement;
+    if (scroll && el && box) box.scrollLeft = el.offsetLeft - (box.clientWidth - el.offsetWidth) / 2;
+  }, [scroll, value]);
   return (
-    <div className={`flex gap-1 rounded-xl bg-zinc-100 p-1 dark:bg-zinc-800/80 ${className}`}>
+    <div role={ariaLabel ? "group" : undefined} aria-label={ariaLabel}
+      className={`flex gap-1 rounded-xl bg-zinc-100 p-1 dark:bg-zinc-800/80 ${scroll ? "overflow-x-auto overscroll-x-contain [scrollbar-width:none] [&::-webkit-scrollbar]:hidden" : ""} ${className}`}>
       {tabs.map(([id, label, short]) => (
         <button
           key={id}
+          ref={value === id ? active : undefined}
           type="button"
-          aria-label={short ? label : undefined}
+          aria-label={short && !scroll ? label : undefined}
           aria-pressed={value === id}
           onClick={() => onChange(id)}
-          className={`min-h-9 min-w-0 flex-auto truncate rounded-lg px-1 text-xs font-medium transition min-[380px]:px-2 ${
+          className={`rounded-lg text-xs font-medium transition ${scroll ? "min-h-11 shrink-0 whitespace-nowrap px-3" : "min-h-9 min-w-0 flex-auto truncate px-1 min-[380px]:px-2"} ${
             value === id
               ? "bg-white text-zinc-900 shadow-sm dark:bg-zinc-950 dark:text-zinc-50"
               : "text-zinc-500 hover:text-zinc-800 dark:hover:text-zinc-200"
           }`}
         >
-          {short ? <><span className="min-[380px]:hidden">{short}</span><span className="hidden min-[380px]:inline">{label}</span></> : label}
+          {short && !scroll ? <><span className="min-[380px]:hidden">{short}</span><span className="hidden min-[380px]:inline">{label}</span></> : label}
         </button>
       ))}
     </div>
