@@ -44,16 +44,54 @@ _DATA_SECRET_NAMES = (
 )
 
 
+# 書くのだけ拒否: 本番が動いている checkout と、そのリリース置き場（data_dir の親の下）。書けると再起動・自動更新の後に
+# 任意のコードが動き、自動更新の差分も壊れる。読むのは可（調べ・差分の確認のため）。
+_CHECKOUT_WRITE_ONLY = ("app-strata", "app-latest")
+
+
+def mount_roots() -> list[Path]:
+    """データディスクの根（/data1tb・/data2tb）のうち、いま存在するもの。無ければ出さない。"""
+    roots: list[Path] = []
+    for raw in get_config().files.mount_roots:
+        path = normalize(raw)
+        if path.is_dir() and path not in roots:
+            roots.append(path)
+    return roots
+
+
+def _data_dir_resolved() -> Path:
+    return normalize(str(data_dir()))
+
+
+def _in_data_dir_unlisted(target: Path) -> bool:
+    """ControlDeck の data の中で、明示のルート（設定・Add-on のライブラリ）の外か。
+
+    data には DB・鍵・設定・守る資料（knowledge の patents・standards）・Add-on の認証情報が入る。データディスクの根
+    から辿れる経路では丸ごと拒否する。Add-on のライブラリ（assets）など、別に許したルートの中だけ通す。
+    """
+    data = _data_dir_resolved()
+    if not is_within(target, data):
+        return False
+    mounts = set(mount_roots())
+    explicit = [root for root in allowed_roots() if root not in mounts]
+    return not any(is_within(target, root) for root in explicit)
+
+
 def _deny_roots(*, write: bool = False) -> list[Path]:
     """拒否する場所（実体解決済み）。write=True なら書き込みだけの拒否も含む。"""
     home = Path.home()
     names = _SECRET_RELATIVE + (_WRITE_ONLY_RELATIVE if write else ())
     roots = [home / name for name in names] + [data_dir() / name for name in _DATA_SECRET_NAMES]
+    if write:
+        roots += [data_dir().parent / name for name in _CHECKOUT_WRITE_ONLY]
     # 拒否の場所自体が symlink でも、リンク先も拒否する
     return [*roots, *{normalize(str(root)) for root in roots}]
 
 
 def _check_denied(candidates: list[Path], *, write: bool) -> None:
+    for target in candidates:
+        if _in_data_dir_unlisted(target):
+            raise FileAccessError(f"アクセスが拒否されています（ControlDeck の data）: {target}")
     for deny in _deny_roots(write=write):
         for target in candidates:
             if target == deny or is_within(target, deny):
@@ -89,7 +127,8 @@ def addon_library_roots() -> list[Path]:
 
 
 def allowed_roots() -> list[Path]:
-    return [normalize(r) for r in get_config().files.allowed_roots] + addon_library_roots()
+    roots = [normalize(r) for r in get_config().files.allowed_roots] + addon_library_roots()
+    return roots + [m for m in mount_roots() if m not in roots]
 
 
 def presets() -> list[dict]:
@@ -113,6 +152,11 @@ def presets() -> list[dict]:
             "label": f"{names.get(addon_id, addon_id)} ライブラリ",
             "path": str(library),
         })
+    # データディスクの根。許可ルートに入っているものだけ（あれば選べる・無ければ出さない）。
+    allowed = set(roots)
+    for mount in mount_roots():
+        if mount in allowed:
+            rows.append({"id": f"mount:{mount}", "label": str(mount), "path": str(mount)})
     # CodeDEVもAdd-onも無い環境（テスト用configなど）で選択肢を空にしない。
     return rows or [{"id": str(root), "label": root.name or str(root), "path": str(root)} for root in roots]
 

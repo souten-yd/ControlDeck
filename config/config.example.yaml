@@ -19,6 +19,8 @@ files:
   # Models のファイル選択もこの許可ルートを使う。追加ディスクの例:
   # allowed_roots: ["/home/USER", "/data1tb/LLM", "/data2tb"]
   # 既存の config.yaml に追記し、Web サービスを再起動すると反映される。
+  # mount_roots（既定 /data1tb・/data2tb）: 存在すれば Files のルートに選べる。ControlDeck の data（DB・鍵・守る資料）は
+  # 読み書きとも拒否、本番の checkout（app-strata・app-latest）は読むだけ。使わないなら mount_roots: [] にする。
   max_upload_size_gb: 100
   trash_enabled: true
   trash_retention_days: 30

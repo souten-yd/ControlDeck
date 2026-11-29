@@ -5,8 +5,8 @@
 画面・API・ファイル・オプション機能がどの機能にも属さない、2 つの機能が同じパスを持つ、などは `./deck.sh feature-map --check`（dev-check の 1 項目）が落とす。
 関数単位の地図は作らない。同じ内容は画面（ルートマップの「機能」）と `GET /api/v1/feature-map` でも引ける。
 
-- 機能: 34 件、画面: 29 本、API: 788 本、ファイル: 746 件、資料: 87 件、オプション機能: 31 件、ルートマップのルート: 128 本
-- どの機能にも属さない: API 0・画面 0・ファイル 0・オプション機能 0（資料 0・backend の試験 6・E2E 26 は持ち主が決まらないだけで不合格にしない）
+- 機能: 34 件、画面: 29 本、API: 790 本、ファイル: 750 件、資料: 88 件、オプション機能: 31 件、ルートマップのルート: 128 本
+- どの機能にも属さない: API 0・画面 0・ファイル 0・オプション機能 0（資料 1・backend の試験 6・E2E 27 は持ち主が決まらないだけで不合格にしない）
 
 ## 開発
 
@@ -46,8 +46,8 @@
 |---|---|---|---|---|---|---|---|
 | Apps（`apps`） | `/apps` | 25 | 15 | 7 | 4 | 0 | 2 |
 | Logs（`logs`） | `/logs` | 4 | 4 | 1 | 1 | 0 | 0 |
-| Files（`files`） | `/files` | 26 | 6 | 3 | 1 | 0 | 1 |
-| Remote（`remote`） | `/remote` | 6 | 10 | 2 | 1 | 0 | 0 |
+| Files（`files`） | `/files` | 26 | 6 | 4 | 2 | 0 | 1 |
+| Remote（`remote`） | `/remote` | 8 | 14 | 3 | 1 | 0 | 0 |
 | System（`system`） | `/system` | 5 | 8 | 15 | 0 | 0 | 1 |
 | ファン・GPU 調整・電源（`hardware-tuning`） | - | 17 | 20 | 7 | 0 | 1 | 1 |
 | ControlDeck の更新・保守（`self-update`） | - | 10 | 29 | 82 | 0 | 9 | 11 |
@@ -289,18 +289,18 @@ AI。GPU・メモリの貸し借り（Resource Broker・スケジューラ）
 - 画面: `/files`（`frontend/src/pages/Files.tsx`）
 - API（26 本）: `/files`（1）、`/files/archive`（2）、`/files/copy`（1）、`/files/directory`（1）、`/files/download`（1）、`/files/extract`（1）、`/files/info`（1）、`/files/list`（1）、`/files/move`（1）、`/files/presets`（1）、`/files/preview`（1）、`/files/rename`（1）、`/files/roots`（1）、`/files/text`（2）、`/files/trash`（4）、`/files/upload`（1）、`/files/uploads`（5）
 - ファイル（6 件）: `backend/app/files/`（4）、`frontend/src/features/files/`（1）、`frontend/src/pages/`（1）
-- 試験（backend 3 件）: `test_egress_unify.py`、`test_files_api.py`、`test_files_deny_list.py`
-- E2E（1 件）: `file-archive-preview.spec.ts`
+- 試験（backend 4 件）: `test_egress_unify.py`、`test_files_api.py`、`test_files_data_roots.py`、`test_files_deny_list.py`
+- E2E（2 件）: `file-archive-preview.spec.ts`、`files-mount-roots.spec.ts`
 - ルートマップ（1 本）: `ui-api-core`
 
 ### Remote（`remote`）
 
-管理。リモートデスクトップ（guacd）
+管理。リモートデスクトップ（guacd）・画面表示の入・切
 
 - 画面: `/remote`（`frontend/src/pages/Remote.tsx`）
-- API（6 本）: `/remote/connections`（3）、`/remote/status`（1）、`/settings/remote-desktop`（2）
-- ファイル（10 件）: `backend/app/remote_desktop/`（7）、`frontend/src/features/remote/`（1）、`frontend/src/features/settings/`（1）、`frontend/src/pages/`（1）
-- 試験（backend 2 件）: `test_remote_desktop.py`、`test_remote_desktop_toggle.py`
+- API（8 本）: `/remote/connections`（3）、`/remote/status`（1）、`/settings/display`（2）、`/settings/remote-desktop`（2）
+- ファイル（14 件）: `backend/app/display_power/`（3）、`backend/app/remote_desktop/`（7）、`frontend/src/features/remote/`（1）、`frontend/src/features/settings/`（2）、`frontend/src/pages/`（1）
+- 試験（backend 3 件）: `test_display_power.py`、`test_remote_desktop.py`、`test_remote_desktop_toggle.py`
 - E2E（1 件）: `remote-desktop-toggle.spec.ts`
 
 ### System（`system`）
@@ -441,6 +441,6 @@ AI。GPU・メモリの貸し借り（Resource Broker・スケジューラ）
 
 ## 持ち主が決まらないもの（不合格にはしない）
 
-- 資料（0）: なし
+- 資料（1）: `docs/design-display-power.md`
 - backend の試験（`app.` を import していない）（6）: `test_addon_runtime_job_credentials.py`、`test_apps_api.py`、`test_apps_url.py`、`test_deck_sh_production_guard.py`、`test_dev_skill_planning.py`、`test_workflow_try_control.py`
-- E2E（画面を開かず、名前でも決まらない）（26）: `a11y.spec.ts`、`addon-locale.spec.ts`、`client-id.spec.ts`、`dashboard-fans.spec.ts`、`dev-workspace-settings.spec.ts`、`fan-temperature-margin.spec.ts`、`feature-auto-update.spec.ts`、`feature-boot-restore.spec.ts`、`generated-blazor-gui.spec.ts`、`generated-blazor-navigation.spec.ts`、`generated-blazor-query.spec.ts`、`generated-blazor-state.spec.ts`、`gpu-settings.spec.ts`、`home-compact.spec.ts`、`home-cpu-fan-colors.spec.ts`、`home-marquee-decouple.spec.ts`、`home-marquee-flags.spec.ts`、`home-marquee-flip.spec.ts`、`home-marquee-mobile.spec.ts`、`home-marquee-smooth.spec.ts`、`motion-reduced.spec.ts`、`navigation-visibility.spec.ts`、`notification-settings.spec.ts`、`persistent-login.spec.ts`、`update-history.spec.ts`、`ux-swipe-and-metrics-gap.spec.ts`
+- E2E（画面を開かず、名前でも決まらない）（27）: `a11y.spec.ts`、`addon-locale.spec.ts`、`client-id.spec.ts`、`dashboard-fans.spec.ts`、`dev-workspace-settings.spec.ts`、`display-settings.spec.ts`、`fan-temperature-margin.spec.ts`、`feature-auto-update.spec.ts`、`feature-boot-restore.spec.ts`、`generated-blazor-gui.spec.ts`、`generated-blazor-navigation.spec.ts`、`generated-blazor-query.spec.ts`、`generated-blazor-state.spec.ts`、`gpu-settings.spec.ts`、`home-compact.spec.ts`、`home-cpu-fan-colors.spec.ts`、`home-marquee-decouple.spec.ts`、`home-marquee-flags.spec.ts`、`home-marquee-flip.spec.ts`、`home-marquee-mobile.spec.ts`、`home-marquee-smooth.spec.ts`、`motion-reduced.spec.ts`、`navigation-visibility.spec.ts`、`notification-settings.spec.ts`、`persistent-login.spec.ts`、`update-history.spec.ts`、`ux-swipe-and-metrics-gap.spec.ts`
