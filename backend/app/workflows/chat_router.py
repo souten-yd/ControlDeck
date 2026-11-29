@@ -233,7 +233,16 @@ async def searxng_warmup(user: User = Depends(require_permission("workflows.run"
 async def chat_search(body: SearchBody, user: User = Depends(require_permission("workflows.run"))):
     """チャット用の検索。mode=web/academic は結果一覧、deep は引用付きレポートを返す。"""
     limit = max(1, min(body.max_results, 20))
-    if body.conversation_id and _is_confidential(body.conversation_id, user):
+    locked = bool(body.conversation_id) and _is_confidential(body.conversation_id, user)
+    if body.rag_collection and not locked:
+        from app.knowledge import protection
+
+        if protection.is_protected_collection(body.rag_collection):
+            # 鍵のない会話からは、守る資料（自分のアイデア・規格）を引き出す道を出さない（2026-11-29 利用者「ロックされて
+            # いない場合は LLM から秘密情報を引き出せない・経路を出さない」）。その場だけ秘密にして結果を鍵のない会話へ
+            # 返すと、後でクラウドのモデルへ履歴ごと出るため、鍵をかけた会話でだけ情報源にできる
+            raise HTTPException(status_code=409, detail="守る資料（自分のアイデア・規格）は、鍵をかけた会話でだけ情報源にできます")
+    if locked:
         # 秘密の会話を指定した検索。外部の検索は断り、Deep は外部の情報源なしで動かす（通信の直前の検査も効く）
         if body.mode in ("web", "academic"):
             raise HTTPException(status_code=409, detail=OFFLINE_NOTICE)
