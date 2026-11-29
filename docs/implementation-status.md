@@ -1,5 +1,8 @@
 # 実装状況
 
+## 2026-11-29 Nexarch: 実行が固まったら自動で止めて続きからやり直す（無進行の見張り）
+- 更新・モデルの切り替えで OpenCode が返事待ちのまま固まると、打ち切り（担い手 2 時間・リーダー 6 時間）まで止まって見えた（`docs/ISSUES.md`）。`team_runner._execute` に `IdleWatch`: 出力が 30 分来ず、かつ /proc の子孫の CPU の増えが窓の 1% 未満のときだけ `stalled` として止める。担い手は todo＋引き継ぎで続きから（続けて 2 回で blocked＋通知）、リーダーは自動再開の上限（1 時間 6 回）に数えて続きから。リーダーが担い手・道具の呼び出しを待つ間は数えない。
+- 画面: 実行中のタスクに「N 分 出力なし」（15 分超で黄色）。診断: 監査 `commander.team.stalled`・診断レポートの「Nexarch の固まり」・チームの `stall_total`。試験 `test_commander_team_stall_watch.py`。
 ## 2026-11-29 クラウドの AI のキーの入力は Settings の「API キー」だけ
 - 利用者の決定（(b)）: キーの入力を 1 か所に。Models › Frontier のキーの入力欄・変更・削除を外し、状態（設定済み・末尾 4 文字／未設定）と Settings の「API キー」へのリンク（`data-frontier-key-link`）だけにした。有効の切り替え・モデル・上限・データの扱いは Frontier のまま。E2E `frontier-models.spec.ts` を合わせた（入力欄が無い・リンク・Settings で入れた後の状態）。
 ## 2026-11-29 クラウドの流し込みの後片付けの NameError

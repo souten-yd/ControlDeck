@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 293 ファイル、3081 テスト（目的の未記入 93 ファイル）
+- backend: 294 ファイル、3094 テスト（目的の未記入 93 ファイル）
 - E2E: 161 spec、391 テスト
 
 ## backend（backend/tests）
@@ -887,6 +887,24 @@
 - `test_drop_and_finish_and_close_clear_stale_tasks` — 取り下げ（dropped）: 別の仕事でやり直した・使わなかった仕事を、警告と段の数から外す。finish(done) と「閉じる」は
 - `test_model_label_names_who_works` — 担い手のわかりやすいモデル名（画面のアバター・進み具合・チームリーダーに出す）。
 - `test_closed_team_without_leader_result_has_a_full_result` — チームリーダーの結果が無いまま閉じたチームでも、結果は画面が読む形（remaining・usage など）になる。
+
+### backend/tests/test_commander_team_stall_watch.py
+
+目的: Nexarch の実行の「無進行の見張り」（固まったら自動で止めて続きからやり直す）の試験。 目的: 担い手・チームリーダーのヘッドレスの実行が、プロセスは生きているのに何も進まない状態 （更新・ゲートウェイ・モデルの切り替えで、OpenCode がモデルの返事を待ったまま固まる）になったとき、 打ち切りの上限（担い手 2 時間・リーダー 6 時間）を待たずに見つけて止め、続きからやり直す。次を守る。 - 出力が来ず、かつ CPU も動かないときだけ「固まった」（stalled）とみなして止める。 - CPU を使って静かに動くもの（試験・ビルド）・出力を出し続けるものは止めない。 - リーダーが担い手や道具の呼び出しを待っている間は数えない（誤検知を避ける）。 - 担い手: todo＋resume_note で続きから。続けて 2 回固まったら blocked＋通知。終われば数え直す。 - リーダー: 自動再開と同じ回数（AUTO_RESUME_MAX）に数え、上限なら failed。 - 固まって止めた回数がチームの記録（timeline・stall_total）と診断レポートに出る。 根拠: 2026-11-29 更新でチームの実行が固まり、最大 2〜6 時間止まって見えた（docs/ISSUES.md）。 時間は試験で数秒に縮める（IDLE_TIMEOUT・IDLE_SAMPLE_INTERVAL）。既存の試験（t3a の再挑戦・出力の上限）は 無進行を見ていない（docs/test-catalog.md で確認）。
+
+- `test_silent_and_idle_process_is_stopped_as_stalled`
+- `test_silent_but_busy_process_is_not_stopped` — 試験・ビルドのように CPU を使って静かに動くものは止めない（2.5 秒の間、窓 1 秒に対し CPU はほぼ 100%）。
+- `test_process_that_keeps_printing_is_not_stopped`
+- `test_leader_waiting_for_workers_or_tools_is_not_counted`
+- `test_tool_busy_marks_the_leader_only_during_a_call`
+- `test_call_tool_wraps_the_call_in_tool_busy`
+- `test_worker_stall_resumes_from_where_it_stopped_then_finishes`
+- `test_worker_second_consecutive_stall_blocks_and_notifies`
+- `test_stall_resume_note_carries_handover`
+- `test_leader_stall_counts_toward_auto_resume_max`
+- `test_leader_loop_restarts_after_stall` — _loop: 固まりの結果なら finish が無い限り _stall_resume を通り、続きから（resume=True）もう一度走る。
+- `test_stall_is_audited_and_shown_in_diagnostics`
+- `test_group_cpu_seconds_counts_descendants`
 
 ### backend/tests/test_commander_team_t2b.py
 

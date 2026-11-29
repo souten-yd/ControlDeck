@@ -54,6 +54,14 @@ HEAD_MAX = 8000   # 最後の返事の先頭（長いレビューの報告の前
 CLAUDE_TOOLS = "Bash,Edit,Read,Write,Glob,Grep"
 KILL_GRACE = 5.0
 WAIT_UNKNOWN = 30 * 60
+# 無進行の見張り（2026-11-29）: 更新・モデルの切り替えで OpenCode がモデルの返事を待ったまま固まると、打ち切り
+# （担い手 2 時間・リーダー 6 時間）まで止まって見えた。出力が IDLE_TIMEOUT 秒来ず、かつその間の CPU の増えが
+# 窓の IDLE_CPU_RATIO（1%）に満たないときだけ「固まった」とみなす。1% = 30 分で 18 CPU 秒。待ちのプロセスの
+# 時計・GC は 30 分でも 1 秒前後なので十分下で、試験・ビルドのように CPU を使って静かなものは上に出る。
+IDLE_TIMEOUT = 30 * 60
+IDLE_CPU_RATIO = 0.01
+IDLE_SAMPLE_INTERVAL = 10.0   # CPU を数える間隔（秒。/proc の走査は軽いが 0.3 秒ごとにはしない）
+STALL_BLOCK_AT = 2            # 同じタスクで続けて固まったら blocked
 
 # 上限・レート制限のエラーの文（失敗したときの JSON のエラー・終了時の文から見分ける）
 LIMIT_RE = re.compile(
@@ -596,6 +604,101 @@ def _read_lines(path: Path, offset: int, pending: bytes) -> tuple[int, bytes, li
     return offset + len(chunk), rest, [p for p in parts if p and len(p) <= LINE_MAX]
 
 
+_CLK_TCK = os.sysconf("SC_CLK_TCK") if hasattr(os, "sysconf") else 100
+
+
+def group_cpu_seconds(pid: int) -> float | None:
+    """pid が作ったプロセスのグループと子孫の CPU 時間の合計（秒。自分と待ち済みの子の utime+stime）。/proc が読めなければ None。
+
+    子孫は ppid をたどって集める（setsid した孫も拾う）。終わった子の分は親の cutime/cstime へ移るので
+    合計はほぼ単調に増える。"""
+    rows: dict[int, tuple[int, int, int]] = {}
+    try:
+        names = os.listdir("/proc")
+    except OSError:
+        return None
+    for name in names:
+        if not name.isdigit():
+            continue
+        try:
+            with open(f"/proc/{name}/stat", "rb") as handle:
+                raw = handle.read().decode("utf-8", "replace")
+            rest = raw[raw.rindex(")") + 2:].split()
+            ticks = int(rest[11]) + int(rest[12]) + int(rest[13]) + int(rest[14])
+            rows[int(name)] = (int(rest[1]), int(rest[2]), ticks)
+        except (OSError, ValueError, IndexError):
+            continue
+    if pid not in rows:
+        return None
+    mine = {pid}
+    grew = True
+    while grew:
+        grew = False
+        for p, (ppid, pgrp, _t) in rows.items():
+            if p not in mine and (ppid in mine or pgrp == pid):
+                mine.add(p)
+                grew = True
+    return sum(rows[p][2] for p in mine) / _CLK_TCK
+
+
+class IdleWatch:
+    """出力が来ない時間と CPU の増えで「固まった」を見分ける（_execute の loop が毎回 poll を呼ぶ）。"""
+
+    def __init__(self, pid: int, idle_timeout: float, now: float) -> None:
+        self.pid, self.idle_timeout = pid, idle_timeout
+        self.quiet_from = now      # 最後に動きが見えた時刻（出力・待ちの道具の呼び出し）
+        self.samples: deque[tuple[float, float]] = deque()
+        self.next_sample = now
+
+    def touch(self, now: float) -> None:
+        self.quiet_from = max(self.quiet_from, now)
+
+    def poll(self, now: float) -> bool:
+        """固まったなら True。"""
+        if now >= self.next_sample:
+            self.next_sample = now + IDLE_SAMPLE_INTERVAL
+            cpu = group_cpu_seconds(self.pid)
+            if cpu is not None:
+                self.samples.append((now, cpu))
+                while len(self.samples) > 2 and self.samples[1][0] <= now - self.idle_timeout:
+                    self.samples.popleft()
+        if now - self.quiet_from < self.idle_timeout or len(self.samples) < 2:
+            return False
+        first, last = self.samples[0], self.samples[-1]
+        span = last[0] - first[0]
+        if span < self.idle_timeout * 0.9:
+            return False   # 窓の全部を見ていない（始めたばかり）
+        return (last[1] - first[1]) < IDLE_CPU_RATIO * span
+
+
+def _waiting_on_us(key: tuple[str, int]) -> bool:
+    """リーダーが、こちらの仕事を待っている最中か（待ちの道具の呼び出し中・同じチームに実行中の担い手がいる）。"""
+    with _active_lock:
+        entry = _active.get(key) or {}
+        if int(entry.get("busy") or 0) > 0:
+            return True
+        return key[1] == 0 and any(k[0] == key[0] and k[1] != 0 for k in _active)
+
+
+class tool_busy:  # noqa: N801 - with 文で使う
+    """MCP の道具の呼び出し中、リーダーは「こちらを待っている」ので、無進行に数えない。"""
+
+    def __init__(self, team_id: str) -> None:
+        self.key = (team_id, 0)
+
+    def __enter__(self) -> None:
+        with _active_lock:
+            entry = _active.get(self.key)
+            if entry is not None:
+                entry["busy"] = int(entry.get("busy") or 0) + 1
+
+    def __exit__(self, *exc: object) -> None:
+        with _active_lock:
+            entry = _active.get(self.key)
+            if entry is not None:
+                entry["busy"] = max(0, int(entry.get("busy") or 0) - 1)
+
+
 def _tail_of(path: Path, limit: int = TAIL_MAX) -> str:
     try:
         size = path.stat().st_size
@@ -622,10 +725,18 @@ def _kill(proc: subprocess.Popen) -> None:
         proc.wait()
 
 
+def _stalled_now(idle: IdleWatch, key: tuple[str, int]) -> bool:
+    now = time.monotonic()
+    if _waiting_on_us(key):
+        idle.touch(now)   # こちらの仕事を待っている間は数えない（誤検知を避ける）
+    return idle.poll(now)
+
+
 def _execute(key: tuple[str, int], member: dict, text: str, cwd: Path, allow_no_sandbox: bool = True,
              *, mcp: dict | None = None, readonly: bool = False, timeout: float = RUN_TIMEOUT,
-             tools_mcp: dict | None = None) -> dict:
-    """CLI を 1 回走らせて結果の dict を返す（同期）。本文・出力は返さずログにも出さない。"""
+             tools_mcp: dict | None = None, idle_timeout: float | None = None) -> dict:
+    """CLI を 1 回走らせて結果の dict を返す（同期）。出力も CPU も動かないまま idle_timeout 秒（既定 IDLE_TIMEOUT）
+    たつと固まったとみなして止め、結果に stalled: True を付ける。本文・出力は返さずログにも出さない。"""
     cli_id = str(member.get("cli") or "")
     tmp = Path(tempfile.mkdtemp(prefix="nexarch-run-"))
     cleanup = None
@@ -657,15 +768,22 @@ def _execute(key: tuple[str, int], member: dict, text: str, cwd: Path, allow_no_
         offset, pending = 0, b""
         timed_out = False
         too_large = False
+        stalled = False
+        idle = IdleWatch(proc.pid, float(idle_timeout if idle_timeout is not None else IDLE_TIMEOUT), time.monotonic())
+        with _active_lock:
+            if key in _active:
+                _active[key]["last_output_at"] = time.time()
         while True:
             code = proc.poll()
             offset, pending, lines = _read_lines(out_path, offset, pending)
             for line in lines:
                 state.feed(line)
             if lines:
+                idle.touch(time.monotonic())
                 with _active_lock:
                     if key in _active:
                         _active[key]["live"] = state.snapshot()
+                        _active[key]["last_output_at"] = time.time()
             if code is not None:
                 offset, pending, lines = _read_lines(out_path, offset, pending)
                 for line in lines:
@@ -680,6 +798,9 @@ def _execute(key: tuple[str, int], member: dict, text: str, cwd: Path, allow_no_
             elif time.monotonic() - started > timeout:
                 timed_out = True
                 _kill(proc)
+            elif _stalled_now(idle, key):
+                stalled = True   # 出力も CPU も動かない（モデルの返事待ちで固まった）。止めて続きからやり直す
+                _kill(proc)
             elif not too_large and output_too_large(out_path, err_path):
                 too_large = True   # 出力が上限を超えた（ディスクを食い尽くさない）。止めて失敗にする
                 _kill(proc)
@@ -692,7 +813,8 @@ def _execute(key: tuple[str, int], member: dict, text: str, cwd: Path, allow_no_
             except OSError:
                 pass
         stderr_tail = _tail_of(err_path)
-        return {"exit": code, "timed_out": timed_out, "too_large": too_large, "state": state, "final": (final or state.last_text)[-20000:],
+        return {"exit": code, "timed_out": timed_out, "stalled": stalled, "idle_seconds": idle.idle_timeout if stalled else 0,
+                "too_large": too_large, "state": state, "final": (final or state.last_text)[-20000:],
                 "stderr": stderr_tail, "seconds": round(time.monotonic() - started, 1)}
     finally:
         if cleanup is not None:
@@ -723,6 +845,19 @@ def _audit(team_id: str, task_id: int, member: dict, code: int | None, seconds: 
                              "limited": limited, "result": result})
     except Exception:  # noqa: BLE001 - 監査の失敗で実行の結果を失わない
         logger.exception("実行の監査ログを書けませんでした")
+
+
+def audit_stall(team_id: str, who: str, minutes: int, count: int) -> None:
+    """固まって止めた記録（診断レポートの「Nexarch の固まり」が読む）。"""
+    try:
+        from app.audit import service as audit
+        from app.database import SessionLocal
+
+        with SessionLocal() as db:
+            audit.record(db, "commander.team.stalled", username="nexarch", resource_type="commander_team",
+                         resource_id=team_id, metadata={"who": who, "minutes": minutes, "count": count})
+    except Exception:  # noqa: BLE001 - 監査の失敗で結果を失わない
+        logger.exception("固まりの監査ログを書けませんでした")
 
 
 def _notify(events: list[dict]) -> None:
@@ -811,6 +946,30 @@ def _complete(team_id: str, task_id: int, run_id: str, member: dict, result: dic
             task["status"] = "blocked"
             teams._event(task, "実行を止めた", "Nexarch")
             audit_args = (code, seconds, False, "stopped")
+        elif result.get("stalled"):
+            # 出力も CPU も動かないまま固まった（更新・モデルの切り替えで返事が来ない）。止めて、続きからやり直す
+            minutes = max(1, round(float(result.get("idle_seconds") or 0) / 60))
+            run["status"] = "failed"
+            run["reason"] = "stalled"
+            run["stalled"] = True
+            teams.runs_close(task, "stalled", usage=usage, exit_code=code)
+            audit_args = (code, seconds, False, "stalled")
+            count = int(task.get("stall_count") or 0) + 1
+            task["stall_count"] = count
+            team["stall_total"] = int(team.get("stall_total") or 0) + 1
+            from app.commander import leader_mcp
+
+            leader_mcp.add_timeline(team, "stall", f"タスク #{task['id']} の担い手の出力が {minutes} 分止まったので止めました（{count} 回目）")
+            if count >= STALL_BLOCK_AT:
+                task["status"] = "blocked"
+                teams._event(task, f"出力が {minutes} 分止まったので止めた（続けて {count} 回・自動では直せず）", "Nexarch")
+                events += _blocked_event(team, task)
+            else:
+                from app.commander import team_dispatch
+
+                task["status"] = "todo"
+                task["resume_note"] = team_dispatch.resume_text(team, task, f"出力が {minutes} 分止まったので止めました")
+                teams._event(task, f"出力が {minutes} 分止まったので止めた → 続きからやり直す", "Nexarch")
         else:
             failing = code != 0 or bool(state and state.is_error) or result.get("timed_out") or result.get("too_large")
             texts = ((state.errors if state else []) + [result.get("stderr", "")]
@@ -868,6 +1027,7 @@ def _complete(team_id: str, task_id: int, run_id: str, member: dict, result: dic
                     followup = lambda: _policy_after(team_id, task_id)  # noqa: E731
             else:
                 run["status"] = "finished"
+                task.pop("stall_count", None)   # 固まりは「続けて」数える。終われば数え直す
                 teams.runs_close(task, "ok", usage=usage, exit_code=code)
                 audit_args = (code, seconds, False, "ok")
                 report = teams.parse_report(str(result.get("final") or "")) or _synth_report(str(result.get("final") or ""))
@@ -884,6 +1044,8 @@ def _complete(team_id: str, task_id: int, run_id: str, member: dict, result: dic
         teams._save(all_teams)
     if audit_args:
         _audit(team_id, task_id, member, *audit_args)
+    if audit_args and audit_args[3] == "stalled":
+        audit_stall(team_id, f"task:{task_id}", max(1, round(float(result.get("idle_seconds") or 0) / 60)), int(task.get("stall_count") or 1))
     _notify(events)
     return followup
 
@@ -1052,6 +1214,8 @@ def live_overlay(team_id: str, task_id: int, run: dict) -> dict:
         live = dict(entry.get("live") or {}) if entry else {}
     out = {**run, **live}
     out["elapsed"] = round(max(0.0, time.time() - float(run.get("started_at") or time.time())), 1)
+    if entry and entry.get("last_output_at"):
+        out["last_output_at"] = entry["last_output_at"]   # 画面の「N 分 出力なし」の元
     return out
 
 

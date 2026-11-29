@@ -169,6 +169,31 @@ def _console_locks() -> dict:
     return {"summary": summary(), "events": events}
 
 
+def _nexarch_stalls() -> dict:
+    """Nexarch の実行が「出力も CPU も動かず固まった」と見て止めた記録（監査 commander.team.stalled）。
+
+    根拠: 2026-11-29 更新で OpenCode がモデルの返事を待ったまま固まり、打ち切りの 2〜6 時間まで止まって見えた。"""
+    from sqlalchemy import select
+
+    from app.database import SessionLocal
+    from app.models import AuditLog
+
+    events: list[dict] = []
+    try:
+        with SessionLocal() as db:
+            rows = db.execute(select(AuditLog).where(AuditLog.action == "commander.team.stalled")
+                              .order_by(AuditLog.timestamp.desc()).limit(15)).scalars().all()
+        for row in reversed(rows):
+            meta = json.loads(row.metadata_json or "{}")
+            events.append({"ts": (row.timestamp.replace(tzinfo=timezone.utc)
+                                  if row.timestamp.tzinfo is None else row.timestamp).timestamp(),
+                           "team": row.resource_id, "who": str(meta.get("who") or ""),
+                           "minutes": meta.get("minutes"), "count": meta.get("count")})
+    except Exception:  # noqa: BLE001 - 報告は監査の不調で止めない
+        pass
+    return {"events": events}
+
+
 def build(hours: float = 24.0, include_tests: bool = False) -> dict:
     since = time.time() - hours * 3600
     events = store.read(since=since, limit=None)
@@ -214,6 +239,7 @@ def build(hours: float = 24.0, include_tests: bool = False) -> dict:
         "tests": next((e for e in events if e.get("kind") == "tests"), None),
         "fan": _fan_summary(hours),
         "console_locks": _console_locks(),
+        "nexarch_stalls": _nexarch_stalls(),
     }
     if include_tests:
         data["tests"] = selftest.run_tests()
@@ -297,6 +323,11 @@ def to_markdown(data: dict) -> str:
         out += [f"- {_fmt(e['ts'])} {e['action'].removeprefix('commander.console.')}: {e['name']}"
                 + (f"（{e['detail']}）" if e["detail"] else "")
                 for e in cl["events"][-10:]] or ["- 出来事なし"]
+    ns = data.get("nexarch_stalls")
+    if ns and ns["events"]:
+        out += ["", "## Nexarch の固まり（出力も CPU も動かず止めた実行）", ""]
+        out += [f"- {_fmt(e['ts'])} {e['who']}: {e['minutes']} 分止まって止めた（続けて {e['count']} 回目・チーム {e['team']}）"
+                for e in ns["events"][-10:]]
     if data.get("tests"):
         t = data["tests"]
         out += ["", f"## テスト: {t.get('summary') or t.get('exit_code')}", ""] + [f"- {line}" for line in t.get("failed", [])[:20]]
