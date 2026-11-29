@@ -10,6 +10,11 @@
 - `PlusMenu`: 添付・会話モード・「OpenCode に引き継ぐ」「調べて OpenCode に渡す」は先頭の 1 行のボタン（アイコンの下に短い名前・正式な名前は aria-label と title。`PlusAction.short`）。短い名前の無い操作だけ 1 行ずつ（`data-plus-action-row`）。機能と開発対象は枠線のタイルから 1 つの面のセグメント（選んだものだけ白く浮く）へ。モード・権限・Nexarch は 1 行 3 つのまま枠線をやめ色の面で状態を出す。OpenCode の会話でのメニューの高さ 316px → 236px（USB の行を足しても 284px）。幅は 288px のまま。
 - USB: 作業フォルダの横の「USB」の札をやめ、＋の最後に「USB」の行（機器の名前・渡さない/全部を渡す/選んだ n 台・要起こし直し・スイッチ）。スイッチは自動（全部）⇄切の PUT、行を押すと今までのシート。渡している間は＋に小さな印（入力欄の札は 320px で並び切らないため）。条件は札と同じ（管理者・OpenCode の作業フォルダ・機器が 1 台以上）。`ProjectUsb.useProjectUsb`。
 - E2E: `assistant-usb-devices` を＋の行・スイッチ・印・キーボード（矢印で USB のスイッチへ）に書き換え（320/390/1280px）。`assistant-claude-layout`・`assistant-dev-targets`・`settings-android-sdk` を新しい形に合わせた。
+## 2026-11-29 iPhone で動きが出ない（視差効果を減らす）・Nexarch のチームを図と動きで見せる
+- 利用者「iPhone だとホームのニュースの文字の動きや Nexarch のアニメーションが一切表示されない」。原因: iPhone の「視差効果を減らす」で `prefers-reduced-motion: reduce` になり、`index.css` が全要素の animation／transition を 0.01ms にし、テロップ（`Marquee`）も流さず止めていた。WebKit の手引き（前庭を刺激する動きだけを外す）に合わせて直した。
+- 動きの強さを `lib/motion.ts` の 1 か所で決め、`<html data-motion="reduce|full">` に出す。設定 → 表示 に「画面の動き」（端末に合わせる／いつも動かす／控えめ・端末に保存・端末の状態も出す）。Tailwind の `motion-safe:`／`motion-reduce:` と CSS の止める規則・JS（テロップ・スワイプ・まとめ・スクロール・アドオン）はこれを見る。控えめでも `.cd-calm` の動き（明滅・フェード）は残し、テロップは項目の切り替えをフェードで見せる（省略の「…」も出るように）。`?marquee=debug` に `motion=` を出す。
+- Nexarch のチーム（`TeamMission`）: 進み具合の輪・質問の札（押すと質問の欄へ）・完了の祝い（紙ふぶきは結果ごとに 1 回）・最近の出来事 3 件・計画の流れ図（`TeamPlanFlow`。広い枠は依存を線でつなぎ、走っている仕事へ入る線だけ流す。狭い枠は段を縦の路線図に）・作業中の光の輪と進み具合の棒・段の線を走る光。動きは `team-motion.css`（transform と opacity）。質問の欄は琥珀の光る枠、時系列は点つきの縦線。
+- 試験: E2E `nexarch-team-visual.spec.ts`（320/390/1280px・ライト/ダーク・控えめ）・`motion-reduced.spec.ts`（reduce の端末でフェード・設定で「いつも動かす」）。
 
 ## 2026-11-29 会話から AI チームへ CT2: 出来事を会話で知らせる・通知から会話を開く
 - チームの通知（質問・終わり・止まった・上限など 9 か所）に、どのチームか（`team`）を必ず持たせ、送るところで開く先を決める（`team_watch.link_for`）。会話から頼んだチームはその会話（`/assistant?conversation=`）、ほかはチームの画面のそのチーム（`/commander?view=team&team=`）。それまでは全部トップを開いていた。`send_notification(link=)`（`/` で始まる道だけ）。

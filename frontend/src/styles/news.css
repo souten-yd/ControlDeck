@@ -76,7 +76,7 @@
 .nw-ticker-track:hover, .nw[data-paused="true"] .nw-ticker-track { animation-play-state: paused; }
 .nw[data-reduce="true"] .nw-ticker-track { animation: none; }
 .nw[data-reduce="true"] .nw-dup { display: none; }
-@media (prefers-reduced-motion: reduce) { .nw-ticker-track { animation: none; } .nw-dup { display: none; } .nw-live i { animation: none; } }
+:root[data-motion="reduce"] .nw-ticker-track { animation: none; } :root[data-motion="reduce"] .nw-dup { display: none; } :root[data-motion="reduce"] .nw-live i { animation: none; }
 @keyframes nw-marquee { from { transform: translate3d(0, 0, 0); } to { transform: translate3d(-50%, 0, 0); } }
 .nw-ticker-track a { font-size: .85rem; } .nw-ticker-track a:hover { color: var(--nw-accent); }
 .nw-ticker-track span.src { color: var(--nw-muted); margin-right: 6px; font-size: .75rem; }
@@ -442,7 +442,7 @@
 .nw-bubble-tip { margin: 8px 0 0; font-size: .7rem; text-align: center; }
 .nw-digest-topic-btn { background: color-mix(in srgb, var(--nw-accent) 12%, transparent); color: var(--nw-accent); border: 1px solid color-mix(in srgb, var(--nw-accent) 40%, transparent); border-radius: 999px; padding: 0 8px; margin: 1px 2px; min-height: 24px; font: inherit; font-size: .9em; cursor: pointer; }
 .nw-digest-head-btn { background: transparent; border: 0; padding: 4px 0; margin: 0; color: inherit; font-weight: inherit; font-size: inherit; text-decoration: underline dotted; text-underline-offset: 3px; min-height: 32px; }
-@media (prefers-reduced-motion: reduce) { .nw-bubble { will-change: auto; } }
+:root[data-motion="reduce"] .nw-bubble { will-change: auto; }
 
 /* ニュースリーダー（/news/read/<id>）。読みやすさ優先: 行の長さは 40 字前後、行間は広め、携帯でもはみ出さない。 */
 .nr { max-width: 44rem; margin: 0 auto; display: flex; flex-direction: column; gap: 14px; min-width: 0; }
@@ -481,4 +481,4 @@
   animation: nr-top-in .18s ease-out; }
 .nr-top:focus-visible { outline: 2px solid var(--nw-fg); outline-offset: 2px; }
 @keyframes nr-top-in { from { opacity: 0; transform: translate3d(0, 8px, 0); } to { opacity: 1; transform: none; } }
-@media (prefers-reduced-motion: reduce) { .nr-top { animation: none; } }
+:root[data-motion="reduce"] .nr-top { animation: none; }

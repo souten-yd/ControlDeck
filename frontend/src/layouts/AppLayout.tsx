@@ -28,6 +28,7 @@ import { useNavigationVisibility } from "../stores/navigationVisibility";
 import { useMobileNavigation } from "../stores/mobileNavigation";
 import { addonLabel, invokeAddonCommand, useEffectiveAddons } from "../api/addons";
 import { SHELL_TOPBAR_CLASS, ShellContext, ShellMenuButton, shellIconButtonClass } from "./shell";
+import { prefersReducedMotion } from "../lib/motion";
 
 const SIDEBAR_KEY = "cd-sidebar";
 
@@ -564,7 +565,7 @@ function scrollCurrentToTop() {
       if (el.scrollTop > 0 && el.scrollHeight > el.clientHeight && (!target || el.scrollTop > target.scrollTop)) target = el;
     }
   }
-  target?.scrollTo({ top: 0, behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+  target?.scrollTo({ top: 0, behavior: prefersReducedMotion() ? "auto" : "smooth" });
 }
 
 /** peek: 閉じた状態から指で引いている間（useNavSwipe が指の位置へ動かす）。置くだけで開いたことにはしない */
