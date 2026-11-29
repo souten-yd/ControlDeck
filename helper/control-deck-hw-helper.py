@@ -470,7 +470,43 @@ def control_system_service(action: str, service_id: str) -> None:
     print(json.dumps({"ok": True, "service_id": service_id, "action": action}))
 
 
+# 画面表示（ディスプレイマネージャ）の入・切。操作できるのはこの許可リストの unit の start/stop だけ。
+# isolate・set-default は使わない（isolate は手で起こした他の unit まで止める。set-default は再起動後も残り戻せなくなる）。
+# stop だけなので、再起動すれば既定の graphical.target のまま表示が戻る。
+DISPLAY_MANAGER_UNITS = ("gdm.service", "gdm3.service", "lightdm.service", "sddm.service")
+
+
+def control_display(action: str) -> None:
+    if action not in ("on", "off") or not SYSTEMCTL.is_file() or SYSTEMCTL.is_symlink():
+        fail("不正な画面表示の操作です")
+    present = []
+    for unit in DISPLAY_MANAGER_UNITS:
+        shown = subprocess.run(
+            [str(SYSTEMCTL), "--no-ask-password", "show", "-p", "LoadState", "--value", "--", unit],
+            stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=15, check=False,
+        )
+        if shown.returncode == 0 and shown.stdout.strip() == "loaded":
+            present.append(unit)
+    if len(present) != 1:
+        fail("ディスプレイマネージャを 1 つに決められません")
+    verb = "start" if action == "on" else "stop"
+    try:
+        result = subprocess.run(
+            [str(SYSTEMCTL), "--no-ask-password", verb, "--", present[0]],
+            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            timeout=60, check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        fail("systemctlを実行できません")
+    if result.returncode != 0:
+        fail(f"systemctl {verb}が失敗しました（終了コード {result.returncode}）")
+    print(json.dumps({"ok": True, "display": action, "unit": present[0]}))
+
+
 def main() -> None:
+    if len(sys.argv) == 3 and sys.argv[1] == "display":
+        control_display(sys.argv[2])
+        return
     if len(sys.argv) == 8 and sys.argv[1] == "apply-amd":
         apply_amd(*sys.argv[2:])
         return
@@ -489,7 +525,7 @@ def main() -> None:
     if len(sys.argv) == 4 and sys.argv[1] == "fan-curve" and sys.argv[2] == "reset":
         with_od_lock(lambda: control_fan_curve("reset", sys.argv[3]))
         return
-    fail("usage: control-deck-hw-helper apply-amd ... | fan-curve apply|reset ... | fan-zero-rpm allow|deny BDF | system-service ACTION ID（ACTION は start|stop|restart|enable|disable）")
+    fail("usage: control-deck-hw-helper apply-amd ... | fan-curve apply|reset ... | fan-zero-rpm allow|deny BDF | display on|off | system-service ACTION ID（ACTION は start|stop|restart|enable|disable）")
 
 
 if __name__ == "__main__":

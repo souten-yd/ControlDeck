@@ -20,6 +20,7 @@ server:
 files:
   allowed_roots:
     - {_sandbox}
+  mount_roots: []
 commander:
   workdir_roots:
     - {_sandbox}

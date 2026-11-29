@@ -42,6 +42,10 @@ class SecurityConfig(BaseModel):
 
 class FilesConfig(BaseModel):
     allowed_roots: list[str] = []
+    # データディスクの根。あれば Files のルートに選べる（無ければ出さない）。2026-11-30 利用者
+    # 「Files にて /data1tb、/data2tb をルートとして選択できるように」。ControlDeck の data（DB・鍵・守る資料）は
+    # このルートの中でも読み書きとも拒否し、本番の checkout は書き込みだけ拒否する（app/files/service.py）。
+    mount_roots: list[str] = ["/data1tb", "/data2tb"]
     max_upload_size_gb: int = 100
     trash_enabled: bool = True
     trash_retention_days: int = 30

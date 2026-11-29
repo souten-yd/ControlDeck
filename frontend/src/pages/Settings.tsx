@@ -34,6 +34,7 @@ import { IconBell, IconChevronRight, IconChip, IconKey, IconNews, IconPalette, I
 import { KeysSettings } from "../features/settings/KeysSettings";
 import { MemorySettings } from "../features/settings/MemorySettings";
 import { DevWorkspaceSettings } from "../features/settings/DevWorkspaceSettings";
+import { DisplaySettings } from "../features/settings/DisplaySettings";
 import { RemoteDesktopSettings } from "../features/settings/RemoteDesktopSettings";
 import { AssistantPolicySettings } from "../features/settings/AssistantPolicySettings";
 import { ExpertHint, ExpertSwitch, useExpert } from "../components/ExpertSwitch";
@@ -137,8 +138,8 @@ const SETTINGS_SECTIONS: SettingsSectionDef[] = [
   { id: "gpu", group: "system", label: "GPU とファン", summary: "発熱を抑えるクロック・電圧、電力・静音、ファンの制御と温度",
     icon: IconChip, keywords: ["GPU 設定", "GPU", "クロック", "周波数", "電圧", "アンダーボルト", "電力", "静音", "VRAM", "R9700", "ホットスポット", "温度管理", "ファン", "温度", "回転数", "PID", "カーブ", "CPU ファン"],
     allowed: (can) => can("settings.manage") || can("workflows.edit") },
-  { id: "features", group: "system", label: "機能と拡張", summary: "オプション機能の導入・更新、リモートデスクトップの有効・無効、拡張機能、推奨スキル",
-    icon: IconPlugin, keywords: ["オプション機能", "アドオン", "拡張機能", "導入", "アンインストール", "OpenCode", "Maya", "Strata", "llama.cpp", "MediaForge", "SonicForge", "スキル", "リモートデスクトップ", "RDP", "リモート", "自動更新"],
+  { id: "features", group: "system", label: "機能と拡張", summary: "オプション機能の導入・更新、画面表示（RAM の解放）、リモートデスクトップの有効・無効、拡張機能、推奨スキル",
+    icon: IconPlugin, keywords: ["オプション機能", "アドオン", "拡張機能", "導入", "アンインストール", "OpenCode", "Maya", "Strata", "llama.cpp", "MediaForge", "SonicForge", "スキル", "画面表示", "ディスプレイ", "gdm", "RAM を解放", "リモートデスクトップ", "RDP", "リモート", "自動更新"],
     allowed: (can) => can("settings.manage") },
   { id: "users", group: "system", label: "ユーザーと権限", summary: "ユーザーの追加・ロール・権限",
     icon: IconUsers, keywords: ["ユーザー", "ロール", "権限", "管理者", "アカウント追加"],
@@ -517,7 +518,7 @@ function FeaturesSection() {
         </button>
       ))}
     </div>
-    {tab === "features" && <><RemoteDesktopSettings /><AddonsSection /></>}
+    {tab === "features" && <><DisplaySettings /><RemoteDesktopSettings /><AddonsSection /></>}
     {tab === "extensions" && <ExtensionsSection />}
     {tab === "skills" && <RecommendedSkills />}
   </>;

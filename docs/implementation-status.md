@@ -12,6 +12,11 @@
 
 ## 2026-11-30 診断の画面の上の操作をアイコンに
 - 利用者「診断のボタンが大きい。アイコンにしてミニマル表示できないか」。更新・ルートマップ・ダウンロード・AI 用レポートをコピーをアイコンのボタンに（説明は title・aria-label。コピーが主の操作）。ボタンの下の説明の文は title へ移した。
+## 2026-11-30 画面表示の入・切（RAM の解放）と Files の /data1tb・/data2tb
+- 利用者の依頼 2 件。設計・実測・方式の比較は `docs/design-display-power.md`。
+- 画面表示: 設定 → 機能と拡張 →「画面表示（RAM の解放）」。方式は gdm の stop/start のみ（isolate・set-default は使わない）。`display_power/`（`GET/PUT /settings/display`・監査・切る前に linger を確認・切った後に状態を確認し切れなければ自動で戻す）。特権補助に `display on|off`（許可リストの unit だけ）、sudoers に完全一致 2 行。補助が未設定なら「一度だけ `sudo ./deck.sh service`」を案内しスイッチは押せない。この機械の実測では表示まわりの RAM は約 1.1 GB、表示は内蔵 GPU で R9700 の VRAM は使わない。試験 `test_display_power.py`（実機は止めない）。
+- Files: `files.mount_roots`（既定 /data1tb・/data2tb。あれば選べる）。ControlDeck の data は読み書きとも丸ごと拒否（明示のルート内の Add-on ライブラリだけ通る）、本番の checkout（app-strata・app-latest）は書き込みだけ拒否。試験 `test_files_data_roots.py`。
+- 本番操作の道具 `ops_display`（読むだけ）は案として `docs/PLAN-agent-production-tools.md` に書いた（未実装）。
 
 ## 2026-11-29 安全の直し（第 1 陣・全体の監査 2〜7・D1・セッション期限）
 - 根拠は `~/ControlDeck-評価/2026-11-29-全体の機能と経路と安全の監査.md`。利用者「安全、データ保護、セキュリティなどの観点を踏まえて、きっちりしてほしい」。
