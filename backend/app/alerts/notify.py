@@ -14,7 +14,7 @@ logger = logging.getLogger("control_deck.alerts")
 
 
 async def send_notification(channel_type: str, destination: str, title: str, message: str, *,
-                            kind: str = "alert", urgent: bool = False) -> bool:
+                            kind: str = "alert", urgent: bool = False, link: str = "/") -> bool:
     if channel_type == "push":
         # 宛先を持たない。監視を見られる人（system.view）の、通知を受け取る端末すべてへ送る。
         from app.alerts.events import notify_event
@@ -22,7 +22,8 @@ async def send_notification(channel_type: str, destination: str, title: str, mes
         try:
             # 種類の有効・無効とお休みモードを通す入口から送る（kind は呼び出し元が決める）
             result = await asyncio.to_thread(
-                notify_event, kind, title=title, body=message, url="/", permission="system.view",
+                notify_event, kind, title=title, body=message, url=link if link.startswith("/") and not link.startswith("//") else "/",
+                permission="system.view",
                 urgent=urgent, wait=True,
             )
         except Exception as e:  # noqa: BLE001

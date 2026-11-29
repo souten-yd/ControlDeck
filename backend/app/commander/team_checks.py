@@ -310,7 +310,7 @@ def _finish(team_id: str, task_id: int, result: dict) -> None:
                     notified = task.setdefault("notified", {})
                     if not notified.get(team_watch.KIND_BLOCKED):
                         notified[team_watch.KIND_BLOCKED] = True
-                        blocked_event = {"title": "Nexarch",
+                        blocked_event = {"title": "Nexarch", "team": team_id,
                                          "message": team_watch.message_for(task, team_watch.KIND_BLOCKED, "")}
         teams._save(all_teams)
     _audit(team_id, task_id, result)

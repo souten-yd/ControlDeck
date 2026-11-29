@@ -200,14 +200,30 @@ def notify_kind(event: dict) -> str:
     return str(event.get("notify_kind") or NOTIFY_KIND.get(str(event.get("kind") or ""), "team_blocked"))
 
 
-async def send(title: str, message: str, kind: str = "team_blocked") -> None:
+def link_for(team_id: object) -> str:
+    """通知を押したときに開く所（CT2・2026-11-29）。会話から頼んだチームはその会話、ほかはチームの画面のそのチーム。
+    それまでは全部トップ（/）を開いていた。"""
+    if not isinstance(team_id, str) or not re.fullmatch(r"t[0-9a-f]{8}", team_id):
+        return "/commander?view=team"
+    try:
+        with teams._lock:  # noqa: SLF001
+            team = teams._find_team(teams._load(), team_id)  # noqa: SLF001
+    except Exception:  # noqa: BLE001 - 見つからなくても通知は送る
+        return "/commander?view=team"
+    conversation = str((team.get("origin") or {}).get("conversation_id") or "")
+    if re.fullmatch(r"[A-Za-z0-9_-]{1,64}", conversation):
+        return f"/assistant?conversation={conversation}"
+    return f"/commander?view=team&team={team_id}"
+
+
+async def send(title: str, message: str, kind: str = "team_blocked", *, url: str = "/") -> None:
     """有効な通知先すべて（Web Push など）へ送る。届かなくても見張りは止めない。
-    ControlDeck の通知（この ControlDeck の通知）は、種類 kind の利用者の設定とお休みモードを通る。"""
+    ControlDeck の通知（この ControlDeck の通知）は、種類 kind の利用者の設定とお休みモードを通る。url は押したときに開く所。"""
     try:
         from app.alerts.notify import send_notification
 
-        for channel_type, url in await _channels():
-            await send_notification(channel_type, url, title, message, kind=kind)
+        for channel_type, destination in await _channels():
+            await send_notification(channel_type, destination, title, message, kind=kind, link=url)
     except Exception:  # noqa: BLE001
         logger.exception("Nexarch のチームの通知を送れませんでした")
 
@@ -215,7 +231,7 @@ async def send(title: str, message: str, kind: str = "team_blocked") -> None:
 async def run_once(now: float | None = None) -> list[dict]:
     events = await asyncio.to_thread(tick, now)
     for event in events:
-        await send(event["title"], event["message"], notify_kind(event))
+        await send(event["title"], event["message"], notify_kind(event), url=link_for(event.get("team")))
     return events
 
 

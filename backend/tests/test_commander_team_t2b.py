@@ -92,7 +92,7 @@ def fake(monkeypatch, work):
 def sent(monkeypatch):
     out: list[tuple[str, str]] = []
 
-    async def fake_send(title, message, kind="team_blocked"):
+    async def fake_send(title, message, kind="team_blocked", url="/"):
         out.append((title, message))
 
     monkeypatch.setattr(team_watch, "send", fake_send)

@@ -61,7 +61,7 @@ def fake(monkeypatch):
 def sent(monkeypatch):
     out: list[tuple[str, str]] = []
 
-    async def fake_send(title, message, kind="team_blocked"):
+    async def fake_send(title, message, kind="team_blocked", url="/"):
         out.append((title, message))
 
     monkeypatch.setattr(team_watch, "send", fake_send)
@@ -235,7 +235,7 @@ def test_run_once_sends_through_notification_channels(admin_client, fake, monkey
     async def fake_channels():
         return [("push", ""), ("discord", "https://example.invalid/hook")]
 
-    async def fake_send_notification(channel_type, url, title, message, *, kind="alert", urgent=False):  # noqa: ARG001
+    async def fake_send_notification(channel_type, url, title, message, *, kind="alert", urgent=False, **_kw):  # noqa: ARG001
         calls.append((channel_type, title, message, kind))
         return True
 

@@ -1,5 +1,9 @@
 # 実装状況
 
+## 2026-11-29 会話から AI チームへ CT2: 出来事を会話で知らせる・通知から会話を開く
+- チームの通知（質問・終わり・止まった・上限など 9 か所）に、どのチームか（`team`）を必ず持たせ、送るところで開く先を決める（`team_watch.link_for`）。会話から頼んだチームはその会話（`/assistant?conversation=`）、ほかはチームの画面のそのチーム（`/commander?view=team&team=`）。それまでは全部トップを開いていた。`send_notification(link=)`（`/` で始まる道だけ）。
+- 会話を開いている間に、その会話のチームに新しい質問が来た・終わったら、知らせを出して札を開く（`ConversationTeams`。開いた最初の状態では鳴らさない）。
+- 試験: `test_team_notification_opens_the_conversation_or_the_team`・E2E「会話を開いている間の新しい質問で知らせて札を開く」。
 ## 2026-11-29 ＋のモード・権限・Nexarch を 1 行に 3 つのトグル
 - 利用者「モードと権限をアイコン 1 つ分にして、Nexarch のボタンと 3 つ並べて、押すとトグルで機能が変わるように」。`PlusMenu` の `data-mode-row` を 3 列に。モード（ビルド⇄プラン・`data-agent-toggle`）・権限（Auto⇄確認・`data-permission-toggle`・変更できないときは押せない）・Nexarch（`data-plus-toggle`）。どれもアイコンの下にいまの状態の名前、説明は aria-label と title。Nexarch は添付の行から移した。
 - E2E: `assistant-dev-targets`・`assistant-plan`・`assistant-claude-layout`・`assistant-team-conversation` を新しいボタンに合わせた。

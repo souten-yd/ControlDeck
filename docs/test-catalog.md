@@ -3,8 +3,8 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 292 ファイル、3075 テスト（目的の未記入 93 ファイル）
-- E2E: 157 spec、373 テスト
+- backend: 292 ファイル、3076 テスト（目的の未記入 93 ファイル）
+- E2E: 157 spec、374 テスト
 
 ## backend（backend/tests）
 
@@ -4111,6 +4111,7 @@
 - `test_team_kinds_are_listed_in_their_own_group`
 - `test_watch_events_map_to_notify_kinds`
 - `test_send_passes_the_kind_to_the_channel`
+- `test_team_notification_opens_the_conversation_or_the_team` — 目的: チームの通知を押すと、会話から頼んだチームはその会話、ほかはチームの画面のそのチームを開く（CT2・2026-11-29）。
 
 ### backend/tests/test_terminal_attachments.py
 
@@ -4838,6 +4839,7 @@
 
 - 会話のチームのカード: 下書き・走っている・終わった（${width}px）
 - ＋の Nexarch のトグルで AI チームに任せる（390px）
+- 会話を開いている間の新しい質問で知らせて札を開く（390px）
 
 ### frontend/e2e/assistant-usb-devices.spec.ts
 

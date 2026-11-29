@@ -728,7 +728,8 @@ def _audit(team_id: str, task_id: int, member: dict, code: int | None, seconds: 
 def _notify(events: list[dict]) -> None:
     for event in events:
         try:
-            asyncio.run(team_watch.send(event["title"], event["message"], team_watch.notify_kind(event)))
+            asyncio.run(team_watch.send(event["title"], event["message"], team_watch.notify_kind(event),
+                                        url=team_watch.link_for(event.get("team"))))
         except Exception:  # noqa: BLE001
             logger.exception("チームの通知を送れませんでした")
 
@@ -894,7 +895,7 @@ def _blocked_event(team: dict, task: dict) -> list[dict]:
     if notified.get(team_watch.KIND_BLOCKED):
         return []
     notified[team_watch.KIND_BLOCKED] = True
-    return [{"title": "Nexarch", "message": team_watch.message_for(task, team_watch.KIND_BLOCKED, "")}]
+    return [{"title": "Nexarch", "team": team["id"], "message": team_watch.message_for(task, team_watch.KIND_BLOCKED, "")}]
 
 
 def _restart(team_id: str, task_id: int) -> None:
