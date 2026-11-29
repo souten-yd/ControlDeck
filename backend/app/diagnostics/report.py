@@ -288,8 +288,15 @@ def to_markdown(data: dict) -> str:
     out += [f"- {_fmt(o['ts'])} {o['process']}（{o['unit']}）anon {o['anon_rss_gb']} GiB / shmem {o['shmem_rss_gb']} GiB"
             for o in j["oom_kills"]] or ["- なし"]
     out += ["", "## 管理下の常駐の異常終了", ""]
-    fails = Counter((f["unit"], f["kind"]) for f in j["unit_failures"] if f["kind"] in ("failed", "oom", "watchdog"))
+    real = [f for f in j["unit_failures"] if f["kind"] in ("failed", "oom", "watchdog") and not f.get("requested_stop")]
+    fails = Counter((f["unit"], f["kind"]) for f in real)
     out += [f"- {unit}: {kind} × {n}" for (unit, kind), n in fails.most_common(15)] or ["- なし"]
+    # 止める指示に伴う終了は正常。ただし停止が間に合わず SIGKILL になったもの（読み込み中の停止など）は別に数える
+    asked = [f for f in j["unit_failures"] if f["kind"] == "failed" and f.get("requested_stop")]
+    if asked:
+        killed = Counter(f["unit"] for f in asked if f.get("stop_timeout"))
+        out += [f"- （正常）止める指示に伴う終了 {len(asked)} 件は数えていません"
+                + (f"。うち停止が間に合わず強制終了: " + "、".join(f"{u} × {n}" for u, n in killed.most_common(5)) if killed else "")]
     fan = data.get("fan")
     if fan is not None:
         out += ["", "## ファン制御（1 分ごとの記録: data/diagnostics/fan-*.csv）", ""]

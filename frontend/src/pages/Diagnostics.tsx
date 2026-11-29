@@ -15,7 +15,7 @@ type Status = "ok" | "warn" | "fail";
 interface Check { name: string; status: Status; detail: string; seconds: number }
 interface Restart { ts: number; cause: string; details: string[] }
 interface Oom { ts: number; process: string; unit: string; anon_rss_gb: number; shmem_rss_gb: number }
-interface UnitFailure { ts: number; unit: string; kind: string; message: string }
+interface UnitFailure { ts: number; unit: string; kind: string; message: string; requested_stop?: boolean }
 interface Stall { where: string; count: number; total_seconds: number; max_seconds: number; stack?: string[] }
 interface RouteStat { route: string; count: number; p50: number; p95: number; max: number }
 interface ErrorRow { level: string; logger: string; message: string; count: number; last: number; traceback: string }
@@ -126,7 +126,7 @@ export default function DiagnosticsPage() {
   const abnormal = restarts.filter((r) => r.cause !== "更新" && r.cause !== "手動・通常の再起動");
   const stopHangs = abnormal.filter((r) => r.cause.startsWith("終了処理")).length;
   const failures = Object.entries((data?.journal.unit_failures ?? [])
-    .filter((f) => f.kind !== "exited")
+    .filter((f) => f.kind !== "exited" && !f.requested_stop)
     .reduce<Record<string, { unit: string; kind: string; count: number; last: number }>>((acc, f) => {
       const key = `${f.unit}|${f.kind}`;
       acc[key] = acc[key] ? { ...acc[key], count: acc[key].count + 1, last: Math.max(acc[key].last, f.ts) } : { unit: f.unit, kind: f.kind, count: 1, last: f.ts };

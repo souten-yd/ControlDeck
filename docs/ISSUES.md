@@ -35,6 +35,17 @@
 
 
 
+## [対応済み・一部残り] 診断の「異常終了」の水増し・試験が本番の systemd を汚す・語の崩れの誤検知・箱の下書きの溜まり（2026-11-29）
+- **経緯**: 2026-11-29 の本番の診断。管理下の常駐の異常終了（cd-opencode-chat ×7・sly-test ×7・bge-m3 ×6・radiance ×4 ほか）、`1 文字の崩れを N 件直しました` の繰り返し、箱の下書き 67 個・12.9 GiB、アクションリスト未更新 2 件。journal（読むだけ）で 1 件ずつ分けた。
+- **正常の停止を failed と数えていた**: 止める指示（Stopping）の直後の `exit 143/1`（podman run が SIGTERM で返す値）と、読み込み中の llama-server が SIGTERM に応じず SIGKILL になる `'timeout'`。diagnostics/journal.py が指示のない終了だけを異常とし、`requested_stop`（と `stop_timeout`）の印を付ける。レポート・画面は数えない。
+- **本当の異常**: ①Radiance・Sly-Radiance の起動時の VRAM 不足（`torch.OutOfMemoryError`・`startup failed with out of memory`。他の常駐が GPU を持っている間に起動）②`cdapp-1.service`・`cdapp-2.service` の `209/STDOUT`（下記の試験の残骸）③Strata `launch` の `exit 6`（11-26 に 2 回のみ・ログなし・再現なし）。
+- **試験が本番の `~/.config/systemd/user` に cdapp-1/2.service を書き、起動していた**（根本）: 一時ディレクトリが消えた後は stdout の出力先が無く 209/STDOUT で failed のまま残り、本番の同じ番号のアプリのユニットを上書きしうる。直し: `CONTROL_DECK_USER_UNIT_DIR`（試験の隔離）と conftest の `systemctl`・`systemd-run` の wrapper（状態を変える命令は何もしない）。試験 `test_tests_never_touch_the_real_user_systemd`。本番の cdapp-1・2 の残骸は本番に手を出さない決まりのため未削除（登録されているアプリは 6・7・8 だけ）。
+- **語の崩れ**: 1 文字の語を全部「崩れ」とみなして外していたが、LLM・ハブが付ける 1 文字の語（X・V・π・金・雪）は正しい語で、再取り込みのたびに戻り、再起動のたびに「直した」と数えていた。割れた語の連なり（英数字 2 つ以上・日本語 3 つ以上）だけ外す（`news/db.strip_split_runs`）。割れる元の本体の不具合は 2026-11-25 に直した prep.py・gist.py の引数の展開で、その後の新しい崩れは見つからなかった。QnapNewsHub 側の一度きりの修復（db.py）も同じ考え方だが一度しか流れず、いまのハブの DB に 1 文字の語は無いので触っていない。
+- **箱の下書き**: `maintenance/project_tmp.py`（`clean_project_tmp`・1 時間ごと）。使用中は触らない・1 日未満は触らない・作業場所が消えたら消す・7 日使われなければ消す・1 日以上なら箱の中の `pytest-of-*` だけ消す。`project_tmp_dir` が `.origin`・`.last-used` を残す。
+- **アクションリスト**: 判定（開いた項目があり最後の更新から 20 回以上の操作）は本当の不具合を見ている（11-26 の M5Paper の回答: 90 回の書き込み・未完 8）。誤検知ではないが、会話の複製で同じ回答が 2 件と数えられ、3 日たっても出続けた。1 件と数え、72 時間より前は数えない。
+- **残り（他の担い手の領域）**: ①bge-m3 の停止が 20 秒で終わらない（起動直後の llama-server が SIGTERM に応じない。`models_mgmt/llama.py` の TimeoutStopSec か停止の順序）②起動前に空き VRAM を見て待つ（swap_scheduler・sly_radiance）③Radiance・Sly の unit に `SuccessExitStatus=143` を付ければ journal の上でも正常になる（container_runtime）。
+- 担当: Claude。
+
 ## [対応済み] 作業場所で deck.sh を流すと、許可なく PyPI・npm から取得し、本番の起動設定まで書き換えた（2026-11-29）
 - 症状: git worktree（wt-*）は venv・node_modules を持たない。そこで `./deck.sh test`・`dev-check`・（引数なしの）`./deck.sh`（既定は start）を流すと、`ensure_venv` が PyPI から pip、`ensure_frontend_deps` が npm ci で取得した（利用者の許可の要る外部からの取得）。さらに start は `install_web_unit` で本番の起動設定（`~/.config/systemd/user/control-deck-web.service`）をその作業場所へ書き換え、作業場所を消したあと、本番の再起動で起動前の検査（ExecStartPre）が失敗する状態になった。Claude が見つけて unit を app-strata に戻し、daemon-reload・起動前の検査が通ることを確認した（本番は止めていない）。
 - 直し: `deck.sh` の `production_root`（systemd の上書き設定の WorkingDirectory）と `require_production_root`。本番の置き場以外では pip・npm の取得と unit の書き換えを断り、既存のものを symlink するよう案内する。外部からの取得を利用者が認めたときだけ `CONTROL_DECK_ALLOW_FETCH=1`。試験 `test_deck_sh_production_guard.py`。

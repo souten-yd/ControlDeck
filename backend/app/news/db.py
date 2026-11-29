@@ -219,8 +219,32 @@ def _open(file: Path) -> Engine:
     return engine
 
 
+def strip_split_runs(words: list) -> list:
+    """話題の語のうち、語が 1 文字ずつに割れてできた連なりだけを外す（何度流しても同じ）。
+    割れた語は 1 文字の語が続く（英数字は 2 つ以上・日本語は 3 つ以上）（"news" → n・e・w・s）。孤立した 1 文字の語（X・V・π・金・雪）は LLM やハブが付けた
+    正しい話題の語なので残す。2026-11-29: 以前は 1 文字なら全部外していたため、正しい語を再起動のたびに「崩れ」として数えていた。"""
+    out: list = []
+    run: list = []
+
+    def flush() -> None:
+        # 2 つ続きは英数字だけのとき（"ab" → a・b）。日本語の 1 文字の語は並ぶことがある（雪・雨）ので 3 つ以上で割れとみなす
+        if len(run) < (2 if all(w.strip().isascii() for w in run) else 3):
+            out.extend(run)
+        run.clear()
+
+    for word in words:
+        if isinstance(word, str) and len(word.strip()) == 1:
+            run.append(word)
+            continue
+        flush()
+        if isinstance(word, str):
+            out.append(word)
+    flush()
+    return out
+
+
 def _repair_split_topics(conn) -> int:
-    """話題の語に紛れ込んだ 1 文字の語を外す（何度流しても同じ）。直した記事の数。
+    """話題の語に割れて紛れ込んだ 1 文字の連なりを外す（何度流しても同じ）。直した記事の数。
     2026-11-25: 下ごしらえと一言要約が extract_topics(*語) と LLM の語を引数に展開していて、3 つ目の語が 1 文字ずつに分かれて
     保存されていた（同じ不具合の QnapNewsHub ではホットトピックの上位が「n・s・e・t」になった）。直したのは prep.py・gist.py。"""
     import json
@@ -236,7 +260,7 @@ def _repair_split_topics(conn) -> int:
             continue
         if not isinstance(words, list):
             continue
-        kept = [w for w in words if isinstance(w, str) and len(w.strip()) > 1]
+        kept = strip_split_runs(words)
         if len(kept) != len(words):
             conn.exec_driver_sql("UPDATE news_items SET topics = ? WHERE id = ?", (json.dumps(kept, ensure_ascii=False), item_id))
             fixed += 1

@@ -15,6 +15,7 @@ from datetime import datetime
 
 WEB_UNIT = "control-deck-web.service"
 MANAGED = re.compile(r"^(control-deck-|cdapp-|cd-)[\w.@-]+\.(service|scope)$")
+STOP_WINDOW = 180.0      # 止める指示からこの秒数の間の終了は、指示に伴う終了とみなす
 _FAILED = re.compile(r"^(?P<unit>[\w.@\\-]+): Failed with result '(?P<result>[\w-]+)'")
 _EXITED = re.compile(r"^(?P<unit>[\w.@\\-]+): Main process exited, code=(?P<code>\w+), status=(?P<status>[^ ]+)")
 _OOM_UNIT = re.compile(r"^(?P<unit>[\w.@\\-]+): A process of this unit has been killed by the OOM killer")
@@ -85,8 +86,14 @@ def unit_events(since: float) -> dict:
     restarts: list[dict] = []
     failures: list[dict] = []
     pending: dict | None = None
+    stopping: dict[str, float] = {}      # unit -> 止める指示（Stopping）の時刻。次の起動で消す
     for row in rows:
         message, unit = row["message"], row["unit"]
+        head = message.split(" ", 2)
+        if head[0] == "Stopping" and len(head) > 1 and MANAGED.match(head[1].replace("\\x2d", "-")):
+            stopping[head[1]] = row["ts"]
+        elif head[0] in ("Starting", "Started") and len(head) > 1:
+            stopping.pop(head[1], None)
         if unit == WEB_UNIT or message.startswith(WEB_UNIT):
             if message.startswith("Stopping ") or "Watchdog timeout" in message or "Failed with result" in message \
                     or "Main process exited" in message or "killed by the OOM killer" in message:
@@ -102,6 +109,12 @@ def unit_events(since: float) -> dict:
             found = pattern.match(message)
             if found and MANAGED.match(found.group("unit").replace("\\x2d", "-")):
                 event = {"ts": row["ts"], "unit": found.group("unit"), "kind": kind, "message": message[:200]}
+                # 止める指示（利用者・載せ替え・片付け）の後の終了は異常ではない（podman run は SIGTERM で 143・1 を返し、
+                # llama-server は読み込み中だと SIGTERM に応じず SIGKILL になる）。2026-11-29: 診断が正常な停止を failed と数えていた
+                asked = stopping.get(found.group("unit"))
+                if asked is not None and 0 <= row["ts"] - asked <= STOP_WINDOW and kind in ("failed", "exited"):
+                    event["requested_stop"] = True
+                    event["stop_timeout"] = "'timeout'" in message or "status=9/KILL" in message
                 if kind == "exited" and found.group("code") == "exited" and found.group("status") in ("0/SUCCESS",):
                     break
                 failures.append(event)

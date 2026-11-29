@@ -1596,6 +1596,9 @@ def project_tmp_dir(project: Path) -> Path:
     safe = "".join(c if c.isalnum() or c in "-_" else "_" for c in resolved.name)[:40] or "project"
     folder = data_dir().resolve() / "sandboxes" / "project-tmp" / f"{safe}-{hashlib.sha1(str(resolved).encode()).hexdigest()[:10]}"
     folder.mkdir(parents=True, exist_ok=True)
+    from app.maintenance import project_tmp
+
+    project_tmp.mark_used(folder, resolved)       # 作ったプロジェクトの場所と使った時刻（maintenance の片付けが見る）
     return folder
 
 
