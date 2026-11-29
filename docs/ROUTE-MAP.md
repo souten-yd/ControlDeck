@@ -485,6 +485,8 @@ flowchart LR
 | `control_deck.nexarch_team_status` | `nx-team-assistant-request` |
 | `control_deck.nexarch_team_result` | `nx-team-assistant-request` |
 | `control_deck.nexarch_team_message` | `nx-team-assistant-request` |
+| `control_deck.nexarch_team_list` | `nx-team-assistant-request` |
+| `control_deck.nexarch_team_control` | `nx-team-assistant-request` |
 
 ### 通知の種類
 

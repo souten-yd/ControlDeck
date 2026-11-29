@@ -772,6 +772,16 @@ def test_startup_auto_resume_of_interrupted_leader(env, sent, monkeypatch):
     # 利用者が止めたものは再開しない
     stopped = team_leader.create_and_start("止める案件")
     team_leader.stop(stopped["id"])
+    # 実行が無ければ、止めたときに記録も「止めた」になる（2026-11-29: running のまま抜けられなかった）
+    assert get_team(stopped["id"])["leader_run"]["status"] == "stopped"
+    out = team_leader.recover_interrupted()
+    assert out["resumed"] == 0
+    # 走っている最中に止めた印（stop_requested）が付いたまま再起動した場合も、再開しない
+    racing = team_leader.create_and_start("止める途中で再起動した案件")
+    with teams._lock:  # noqa: SLF001
+        all_teams = teams._load()  # noqa: SLF001
+        teams._find_team(all_teams, racing["id"])["leader_run"]["stop_requested"] = True  # noqa: SLF001
+        teams._save(all_teams)  # noqa: SLF001
     out = team_leader.recover_interrupted()
     assert out["stopped"] == 1 and out["resumed"] == 0
     assert get_team(stopped["id"])["leader_run"]["status"] == "stopped"
@@ -1005,6 +1015,18 @@ def test_assistant_tools_create_team_in_conversation_workdir(env, monkeypatch):
                            (agent_mcp.NEXARCH_REQUEST_TOOL, {"goal": "x"}, {})):
         with pytest.raises(HTTPException):
             agent_mcp._run_nexarch(name, args, cl, perms)  # noqa: SLF001
+
+    # 一覧: この会話のチームと最近のチーム（番号を見失ったとき）
+    listed = run(agent_mcp.NEXARCH_LIST_TOOL, {})
+    assert [t["team_id"] for t in listed["in_this_conversation"]] == [out["team_id"]]
+    assert listed["in_this_conversation"][0]["in_this_conversation"] is True
+    # 止める・続ける（利用者が言ったとき）。止めたら running でなくなり、続けると running へ
+    assert run(agent_mcp.NEXARCH_CONTROL_TOOL, {"team_id": out["team_id"], "action": "stop"})["ok"]
+    assert get_team(out["team_id"])["leader_run"]["status"] != "running"
+    assert run(agent_mcp.NEXARCH_CONTROL_TOOL, {"team_id": out["team_id"], "action": "resume"})["ok"]
+    assert get_team(out["team_id"])["leader_run"]["status"] == "running"
+    with pytest.raises(HTTPException):
+        run(agent_mcp.NEXARCH_CONTROL_TOOL, {"team_id": out["team_id"], "action": "land"})
 
     # 下書きのまま「やめる」は、走っていないチームだけを消す（作業場所は残す）
     draft = run(agent_mcp.NEXARCH_REQUEST_TOOL, {"goal": "やっぱりやめる"})

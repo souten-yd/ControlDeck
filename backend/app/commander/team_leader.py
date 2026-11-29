@@ -506,7 +506,23 @@ def stop(team_id: str) -> bool:
         leader_mcp._mutate(team_id, mark)  # noqa: SLF001
     except leader_mcp.ToolError:
         pass
-    return team_runner.stop_run(team_id, 0)
+    stopped = team_runner.stop_run(team_id, 0)
+    if not stopped and not team_runner.is_active(team_id, 0):
+        # 実行が無いのに記録だけ「実行中」のもの（再起動の直後・実行のスレッドが先に落ちた）は、記録を止めたにする。
+        # 2026-11-29: 会話から「止めて」と頼んでも running のまま抜けられなかった（試験で見つけた）。
+        def settle(team: dict) -> None:
+            run = team.get("leader_run")
+            if isinstance(run, dict) and run.get("status") == "running":
+                run.update({"status": "stopped", "ended_at": teams._now(), "reason": "利用者が止めました"})  # noqa: SLF001
+                run.pop("stop_requested", None)
+                leader_mcp.add_timeline(team, "stop", "利用者が止めました")
+
+        try:
+            leader_mcp._mutate(team_id, settle)  # noqa: SLF001
+        except leader_mcp.ToolError:
+            pass
+        return True
+    return stopped
 
 
 def land(team_id: str) -> dict:
