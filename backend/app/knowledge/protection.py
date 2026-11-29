@@ -64,8 +64,19 @@ def is_protected_doc(doc: dict) -> bool:
 
 
 def is_protected_collection(name: str) -> bool:
-    """このコレクションの内容を LLM へ渡すとき、ローカルだけに限るか（standards・patents の分野のコレクション）。"""
-    return bool(name) and _collection_shard(str(name)) in PROTECTED_SHARDS
+    """このコレクションの内容を LLM へ渡すとき、ローカルだけに限るか。standards の分野は常に。patents の分野は、
+    公開のコレクション（公式 API・フィードから取った公報だけを入れる patent-sources など）を除いて守る。"""
+    if not name:
+        return False
+    try:
+        ref = store.find_collection(str(name))
+    except store.KnowledgeError:
+        return False
+    if ref is None:
+        return False
+    if ref.shard == "standards":
+        return True
+    return ref.shard == "patents" and ref.sensitivity != "public"
 
 
 def protected_collections(names) -> list[str]:

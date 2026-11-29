@@ -1071,6 +1071,26 @@ def ctx_protected(ctx: dict) -> bool:
     return False
 
 
+# 守るデータ（規格・自分のアイデア）を読んだ実行で、そのあと動かしてよいノードの種類（許可の一覧。足したノードは既定で断る）。
+# データを PC の外へ出さないもの（加工・条件・ファイル・待ち）と、接続先をローカルだけに確かめる LLM 系（llm.chat・ai.utility）だけ。
+# 外へ出うるもの（http.*・notify.webhook・web.*・cmd.*・academic/research・flow.call/map の別のフロー・db.query・rag.build の
+# 別のコレクションへの写し・通知へ本文が載りうる human.* と event.emit・Add-on のノード）は断る。2026-11-29 Claude のレビュー。
+PROTECTED_SAFE_NODES = frozenset({
+    "trigger", "signal.display", "output.render", "flow.return", "flow.error", "flow.note", "test.assert",
+    "condition.if", "control.merge", "util.wait", "control.delay", "file.exists", "var.set", "string.op",
+    "data.transform", "data.template", "data.filter", "data.aggregate", "data.batch", "data.queue", "data.cache",
+    "data.state", "text.markdown", "file.read", "file.write", "file.op", "file.glob", "util.now",
+    "llm.chat", "ai.route", "ai.utility", "rag.query", "control.try", "control.rate_limit", "control.circuit_breaker",
+})
+
+
+def refuse_after_protected(ntype: str, ctx: dict) -> None:
+    """守るデータを読んだ実行で、許可の一覧に無いノードを実行前に断る（engine の run_single が呼ぶ）。"""
+    if ntype not in PROTECTED_SAFE_NODES and ctx_protected(ctx):
+        raise NodeError(f"このフローは規格・自分のアイデアを読んだので、外へ出うるノード（{ntype}）は使えません",
+                        code="PROTECTED_LOCAL_ONLY", retryable=False)
+
+
 async def node_llm(config: dict, ctx: dict) -> dict:
     from app.models_mgmt.runtime_lifecycle import RuntimeStartupError, ensure_chat_model_ready
     from app.models_mgmt.runtime_provider import resolve_target, response_format_candidates
@@ -1243,6 +1263,13 @@ async def node_ai_utility(config: dict, ctx: dict) -> dict:
     from app.models_mgmt.runtime_provider import resolve_target
 
     base_url, model = resolve_target(base_url, model)
+    if ctx_protected(ctx):     # 守るデータを読んだあとの埋め込み・並べ替え・判定は、ローカルの接続先だけ
+        from app.knowledge import protection
+
+        try:
+            protection.require_local_endpoint(base_url, model)
+        except protection.ProtectedLocalOnly as exc:
+            raise NodeError(str(exc), code="PROTECTED_LOCAL_ONLY", retryable=False) from exc
     api_key = str(config.get("api_key") or "sk-no-key")
     timeout = max(5.0, min(float(config.get("timeout") or 120), 300.0))
     report_progress("AI補助処理を準備中", 0, 2)

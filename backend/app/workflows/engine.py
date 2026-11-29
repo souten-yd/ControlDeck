@@ -568,6 +568,9 @@ async def _execute_graph(
             executor = workflow_executor(ntype)
         if executor is None:
             raise NodeError(f"未知のノード種類: {ntype}")
+        from app.workflows.nodes import refuse_after_protected
+
+        refuse_after_protected(ntype, run_context)   # 規格・自分のアイデアを読んだ実行では、外へ出うるノードを断る
         entry: dict[str, Any] = {"status": "PENDING", "name": node.get("name") or nid, "type": ntype}
         run_context[nid] = entry
         node_run_id = await asyncio.to_thread(_start_node_run, execution_id, node, run_context) if execution_id is not None else None

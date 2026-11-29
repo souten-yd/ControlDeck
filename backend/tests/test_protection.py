@@ -323,3 +323,64 @@ def test_auto_lock_is_one_way_and_not_applied_twice(admin_client):
     assert _confidential(conv)
     assert admin_client.post(f"/api/v1/chat/conversations/{conv}/confidential", headers=CSRF_HEADERS,
                              json={"confidential": False}).status_code == 409
+
+
+def test_public_patent_publications_from_apis_are_not_protected(monkeypatch, tmp_path):
+    """公式 API・フィードから取った公報は公開として保存し、守るデータにしない（外へ出てよい）。
+    根拠: 利用者の決定 2026-11-29「インターネットや API から取ってきたデータは外に出ても大丈夫」。それまでは
+    patent-sources が機密の既定で作られ、公報までローカル LLM だけになっていた（Claude のレビューで発見）。"""
+    import asyncio
+
+    from app.knowledge import ingest, protection, sources, store
+
+    async def no_embed(chunks, collection):
+        return "", False
+
+    monkeypatch.setattr(ingest, "_embed", no_embed)
+    rec = {"kind": "patent", "ext_id": "EP1234567A1", "title": "公開の公報", "url": "https://example.org/ep",
+           "source": "epo", "body": "公開された請求項の本文", "biblio": {}}
+    asyncio.run(sources.ingest([rec]))
+    ref = store.find_collection("patent-sources")
+    assert ref.shard == "patents" and ref.sensitivity == "public"
+    assert not protection.is_protected_collection("patent-sources")
+    docs = store.list_documents("patent-sources")
+    assert docs and all(d["sensitivity"] == "public" for d in docs)
+    assert not any(protection.is_protected_doc({**d, "collection": "patent-sources"}) for d in docs)
+    # 利用者の資料のコレクション（機密）は守る
+    store.create_collection("my-ideas", shard="patents", kind="patent")
+    assert protection.is_protected_collection("my-ideas")
+
+
+def test_workflow_refuses_egress_nodes_after_reading_protected_data():
+    """守るデータを読んだ実行では、許可の一覧に無いノード（HTTP・Webhook・ダウンロード・スクレイピング・SSH・Python・
+    別のフロー・Add-on など）を実行前に断る。読んでいなければ今までどおり。
+    根拠: 2026-11-29 Claude のレビュー（LLM ノードだけを止めても、http.request などで外へ送れた）。"""
+    import pytest as _pytest
+
+    from app.workflows import nodes
+
+    protected_ctx = {"n1": {"status": "SUCCEEDED", "output": {"context": "規格の本文", "protected": True}}}
+    plain_ctx = {"n1": {"status": "SUCCEEDED", "output": {"context": "公開の記事"}}}
+    for ntype in ("http.request", "notify.webhook", "http.download", "web.scrape", "cmd.python", "cmd.ssh",
+                  "flow.call", "rag.build", "human.approval", "code.agent", "addon.someone.send"):
+        with _pytest.raises(nodes.NodeError) as exc:
+            nodes.refuse_after_protected(ntype, protected_ctx)
+        assert exc.value.code == "PROTECTED_LOCAL_ONLY"
+        nodes.refuse_after_protected(ntype, plain_ctx)          # 読んでいなければ通る
+    for ntype in ("llm.chat", "data.transform", "file.write", "condition.if", "rag.query"):
+        nodes.refuse_after_protected(ntype, protected_ctx)      # ローカルで完結する・接続先を自分で確かめるものは通る
+    # 名前付き変数に入った印も見る
+    nodes.refuse_after_protected("http.request", {"__vars__": {"x": {"protected": False}}})
+    with _pytest.raises(nodes.NodeError):
+        nodes.refuse_after_protected("http.request", {"__vars__": {"x": {"protected": True}}})
+
+
+def test_engine_calls_the_protected_gate_before_every_node():
+    """engine の 1 ノードの実行の入口が、実行の前に refuse_after_protected を呼ぶこと（入口を通らない道を作らない）。"""
+    import inspect
+
+    from app.workflows import engine
+
+    src = inspect.getsource(engine)
+    assert "refuse_after_protected(ntype, run_context)" in src
+    assert src.index("refuse_after_protected(ntype, run_context)") < src.index('entry: dict[str, Any] = {"status": "PENDING"')
