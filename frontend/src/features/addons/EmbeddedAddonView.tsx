@@ -61,6 +61,9 @@ interface ProjectBridgeRequest {
   reject: (reason: Error) => void;
 }
 
+/** Add-on が古い名前で呼ぶブリッジの口の読み替え（Add-on の作り直しで正しい名前に直るまで）。 */
+const BRIDGE_METHOD_ALIASES: Record<string, string> = { "host.files.export": "host.file.export" };
+
 function useThemeTokens(): ThemeTokens {
   const theme = useTheme((state) => state.theme);
   const accent = useTheme((state) => state.accent);
@@ -433,6 +436,10 @@ export function EmbeddedAddonView({
             return;
           }
           if (typeof request.id !== "string" || typeof request.method !== "string") return;
+          // SonicForge 0.6.37・MediaForge 0.33.24 は書き出しを複数形の名前で呼ぶ（ホストの口は単数形）。
+          // 未登録の名前は断られ、書き出しが全部失敗していた（2026-11-29 の棚卸しで発見）。同じ口へ読み替える。
+          const alias = BRIDGE_METHOD_ALIASES[request.method];
+          if (alias) request.method = alias;
           if (request.session_nonce !== sessionRef.current?.session_nonce) {
             channel.port1.postMessage({ type: "response", id: request.id, ok: false, error: { code: "invalid_session", message: "Bridge sessionが一致しません" } });
             return;
