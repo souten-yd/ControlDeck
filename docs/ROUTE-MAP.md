@@ -5,23 +5,23 @@
 地図に無いルート（ゲートウェイの呼び出し元・MCP の道具・通知の種類・外部への出口・tmux への送り込み）は `backend/tests/test_route_map.py` が落とす。`./deck.sh route-verify` は、地図がコードの実際（実在・逆向き・守りの裏付け・地図の外の出口）と合っているかも確かめる。
 秘密（鍵の値）は書かない。「どこに保存されるか」だけを書く。
 
-- ルート: 127 本、ノード: 44 個
+- ルート: 128 本、ノード: 44 個
 
 ## 検証の結果（`./deck.sh route-verify`）
 
-- 検査 655 件: 合格 652・既知の不合格 3・新しい不合格 0
+- 検査 676 件: 合格 673・既知の不合格 3・新しい不合格 0
 - 守りなしのルート: `notify-media`, `notify-news`, `notify-alert`
 
 | 検査 | 合格 | 既知の不合格 | 新しい不合格 |
 |---|---|---|---|
 | `egress_call_internal_only` | 10 | 0 | 0 |
-| `egress_internal_only` | 24 | 0 | 0 |
+| `egress_internal_only` | 25 | 0 | 0 |
 | `egress_outside_map` | 0 | 1 | 0 |
 | `gateway_caller_exists` | 5 | 0 | 0 |
-| `guard` | 280 | 2 | 0 |
-| `mcp_tool_exists` | 21 | 0 | 0 |
+| `guard` | 285 | 2 | 0 |
+| `mcp_tool_exists` | 32 | 0 | 0 |
 | `notify_kind_exists` | 23 | 0 | 0 |
-| `owner_exists` | 289 | 0 | 0 |
+| `owner_exists` | 293 | 0 | 0 |
 
 既知の不合格（`route_verify.KNOWN_GAPS`。直ったら消す）:
 
@@ -180,7 +180,7 @@ flowchart LR
 | `asst-reports` | OpenCode（serve・実行） | backend（FastAPI） | mcp | 作業結果（UI 検証・精密調査・レビュー）を control_deck.report で受け取り画面へ | `auth` `path_check` | `backend/app/integrations/opencode/reports.py` |  |
 | `asst-zen-key` | 鍵の保存（暗号化・0600） | 箱の OpenCode（sandbox） | file | OpenCode Zen（無料モデル）の鍵。箱の OpenCode が opencode.ai へ直接つなぐときだけ環境変数で渡す | `no_secrets` | `backend/app/integrations/opencode/zen.py` | Zen はゲートウェイを通らない（外部へ直結）。値は返さず末尾 4 文字だけ |
 
-### ControlDeck の MCP の道具（10 本）
+### ControlDeck の MCP の道具（11 本）
 
 ```mermaid
 flowchart LR
@@ -191,6 +191,7 @@ flowchart LR
   web["公開インターネット（Web・学術・フォーラム）"]
   knowledge["ナレッジ・特許・規格"]
   news_hub["Noesis"]
+  host_systemd["systemd・Podman・ホストの CLI"]
   addons["Add-on（外部アプリ）"]
   mcp_bridge -->|"mcp-transport (mcp)"| mcp
   mcp -->|"mcp-lab (mcp)"| workflows
@@ -199,6 +200,7 @@ flowchart LR
   mcp -->|"mcp-knowledge (mcp)"| knowledge
   mcp -->|"mcp-news-knowledge (mcp)"| news_hub
   mcp -->|"mcp-diagnostics (mcp)"| backend
+  mcp -->|"mcp-ops (mcp)"| host_systemd
   mcp -->|"mcp-contract (mcp)"| backend
   mcp -->|"mcp-project-grants (mcp)"| addons
   mcp -->|"mcp-addon-tools (mcp)"| addons
@@ -213,6 +215,7 @@ flowchart LR
 | `mcp-knowledge` | ControlDeck の MCP サーバー | ナレッジ・特許・規格 | mcp | ナレッジの検索 | `auth` `confidential` | `backend/app/addons/agent_mcp.py`<br>`backend/app/knowledge/store.py` |  |
 | `mcp-news-knowledge` | ControlDeck の MCP サーバー | Noesis | mcp | Noesis の Things のカード（概要・別名・関係・主張・変化と矛盾）と根拠の記事を引く | `auth` `confidential` | `backend/app/addons/agent_mcp.py`<br>`backend/app/knowledge/hub_expand.py` | MCP の相手のモデルは分からないので公開の区分だけ。ハブへは読む API だけ（LAN）。件数・大きさに上限 |
 | `mcp-diagnostics` | ControlDeck の MCP サーバー | backend（FastAPI） | mcp | 診断の情報（ログの要約など） | `auth` `no_secrets` | `backend/app/addons/agent_mcp.py`<br>`backend/app/diagnostics/report.py` |  |
+| `mcp-ops` | ControlDeck の MCP サーバー | systemd・Podman・ホストの CLI | mcp | 本番の操作の道具（状態・ログ・資源・履歴・git・健康確認・バックアップ・unit の再起動・本体の更新・前の版へ戻す）。capability `ops` の箱だけ | `auth` `approval` `audit` `no_secrets` `loopback` | `backend/app/addons/agent_mcp.py`<br>`backend/app/addons/ops_tools.py`<br>`backend/app/maintenance/self_update.py`<br>`backend/app/maintenance/sandbox_gateway.py` | 許可は 3 重: 中継が ops の箱にだけ通す・agent_mcp が箱の ops と settings.manage を確かめる（AI チームの担い手は不可）・unit と版を固定の集合に絞る。操作は成否とも監査（ops.tool）。ログ・履歴の出力は diagnostics.report.redact で伏せる。更新・戻しは self_update の独立ジョブ（バックアップ・健康確認・自動で元へ）。守る資料の DB・ファイルを読む道具は第 2 段まで作らない |
 | `mcp-contract` | ControlDeck の MCP サーバー | backend（FastAPI） | mcp | 道具の契約（引数の仕様）の取得 | `auth` | `backend/app/addons/agent_mcp.py`<br>`backend/app/addons/contract.py` |  |
 | `mcp-project-grants` | ControlDeck の MCP サーバー | Add-on（外部アプリ） | mcp | Project のファイルを Add-on へ渡す・Add-on の出力を受ける（許可の付与） | `auth` `path_check` `approval` | `backend/app/addons/agent_mcp.py`<br>`backend/app/addons/execution.py` |  |
 | `mcp-addon-tools` | ControlDeck の MCP サーバー | Add-on（外部アプリ） | mcp | Add-on が宣言した道具（動的）。名前は Add-on ごと | `auth` `approval` `audit` | `backend/app/addons/agent_mcp.py`<br>`backend/app/addons/execution.py`<br>`backend/app/addons/registry.py` |  |
@@ -501,6 +504,17 @@ flowchart LR
 | `control_deck.knowledge_search` | `mcp-knowledge` |
 | `control_deck.news_knowledge` | `mcp-news-knowledge` |
 | `control_deck.diagnostics` | `mcp-diagnostics` |
+| `control_deck.ops_status` | `mcp-ops` |
+| `control_deck.ops_health` | `mcp-ops` |
+| `control_deck.ops_logs` | `mcp-ops` |
+| `control_deck.ops_resources` | `mcp-ops` |
+| `control_deck.ops_history` | `mcp-ops` |
+| `control_deck.ops_git` | `mcp-ops` |
+| `control_deck.ops_backup_list` | `mcp-ops` |
+| `control_deck.ops_backup_create` | `mcp-ops` |
+| `control_deck.ops_restart` | `mcp-ops` |
+| `control_deck.ops_update` | `mcp-ops` |
+| `control_deck.ops_rollback` | `mcp-ops` |
 | `control_deck.tool_contract` | `mcp-contract` |
 | `control_deck.project_output_grant` | `mcp-project-grants` |
 | `control_deck.project_input_grant` | `mcp-project-grants` |

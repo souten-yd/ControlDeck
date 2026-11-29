@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 310 ファイル、3316 テスト（目的の未記入 93 ファイル）
+- backend: 311 ファイル、3340 テスト（目的の未記入 93 ファイル）
 - E2E: 164 spec、394 テスト
 
 ## backend（backend/tests）
@@ -3456,6 +3456,35 @@
 - `test_turn_records_checkpoint_and_sends_restore_note_to_the_agent`
 - `test_turn_records_checkpoint_when_the_agent_committed_by_itself`
 - `test_turn_without_new_commit_has_no_checkpoint`
+
+### backend/tests/test_ops_tools.py
+
+目的: 本番の操作の道具（control_deck.ops_*。addons/ops_tools.py）の許可・断り・秘密の伏せ・更新と戻しの失敗時の復元。 目的（何を守るか）: - 許可の無い箱・権限の無い利用者・AI チームの担い手からは、一覧に出ず呼べない（404。有無を教えない）。 - 許可外の unit（sshd・更新ジョブ・箱の中継）は再起動もログの閲覧もできない。 - ログ・履歴の出力に鍵・トークンが出ない。 - 本体の更新・戻しは dry_run で何も始めない。戻しが途中で失敗したら元の版へ自動で戻る（模擬）。DB の移行を含む範囲は戻さない。 - 操作は成否とも監査（ops.tool）に残り、reason が要る。 - 箱の中継は ops の箱にだけ ops の道具を通す（OPS_TOOLS は ops_tools の集合と同じ）。 根拠: 2026-11-29 利用者「本番更新したらもう動かなくなって手動で何とかしないといけないのが面倒」。本番の操作を道具で渡す以上、 許可の外し忘れ・unit の取り違え・秘密の漏れ・更新の失敗が、そのまま本番の事故になる。 本番の systemctl・self_update は呼ばない（すべて模擬）。
+
+- `test_tools_listed_only_for_ops_box_and_settings_manage`
+- `test_call_is_refused_without_permission_as_if_missing`
+- `test_header_of_another_box_with_a_different_token_is_refused` — 箱の名前の頭を偽っても通らない: token の持ち主（中継が箱の名前で発行）と頭の箱が同じときだけ。
+- `test_team_worker_token_cannot_use_ops`
+- `test_restart_refuses_units_outside_the_allowlist`
+- `test_logs_refuse_units_outside_managed_set`
+- `test_restart_of_other_unit_runs_systemctl_and_audits`
+- `test_restart_web_is_delayed_and_refused_during_an_update`
+- `test_mutating_tools_require_a_reason_and_failures_are_audited`
+- `test_logs_redact_secrets_and_bound_output`
+- `test_history_hides_secret_in_error`
+- `test_update_dry_run_starts_nothing_and_mismatch_is_refused`
+- `test_update_when_already_latest_does_not_start`
+- `test_rollback_dry_run_and_schema_refusal`
+- `test_rollback_restores_old_version_when_health_check_fails`
+- `test_rollback_success_records_history`
+- `test_rollback_target_refuses_schema_changes_and_non_ancestors`
+- `test_backup_goes_outside_update_markers_and_never_returns_contents`
+- `test_git_state_uses_read_only_git_commands`
+- `test_relay_passes_ops_tools_only_with_allow_ops`
+- `test_relay_ops_names_match_the_tool_module`
+- `test_ops_capability_needs_tools_and_settings_manage`
+- `test_gateway_health_distinguishes_ops`
+- `test_ops_skill_names_only_real_tools_and_is_in_the_catalog` — 復旧のスキル（controldeck-ops）が、存在しない道具を教えない。第 2 段の道具には印を付ける。
 
 ### backend/tests/test_parallel_slots.py
 
