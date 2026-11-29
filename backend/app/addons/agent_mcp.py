@@ -83,8 +83,15 @@ NEXARCH_RESULT_TOOL = "control_deck.nexarch_team_result"
 NEXARCH_MESSAGE_TOOL = "control_deck.nexarch_team_message"
 NEXARCH_LIST_TOOL = "control_deck.nexarch_team_list"
 NEXARCH_CONTROL_TOOL = "control_deck.nexarch_team_control"
+# 仕事ごとの操作（画面の仕事のカードの「もう一度・取り下げ・止める・担い手を替える」とリーダーの fix_checks）と、
+# 結果の取り込み・チームを閉じる（画面の「取り込む」「完了にする」）。2026-11-29 利用者「AI アシスタントから全ての状態に
+# アクセスでき、管理できるように」。処理は既存の関数（leader_mcp・team_roles・team_leader）を呼ぶだけ。
+NEXARCH_TASK_TOOL = "control_deck.nexarch_team_task"
+NEXARCH_FINISH_TOOL = "control_deck.nexarch_team_finish"
 NEXARCH_TOOLS = (NEXARCH_REQUEST_TOOL, NEXARCH_STATUS_TOOL, NEXARCH_RESULT_TOOL, NEXARCH_MESSAGE_TOOL,
-                 NEXARCH_LIST_TOOL, NEXARCH_CONTROL_TOOL)
+                 NEXARCH_LIST_TOOL, NEXARCH_CONTROL_TOOL, NEXARCH_TASK_TOOL, NEXARCH_FINISH_TOOL)
+# 監査に残す（状態を変える）道具
+NEXARCH_MUTATING_TOOLS = (NEXARCH_MESSAGE_TOOL, NEXARCH_CONTROL_TOOL, NEXARCH_TASK_TOOL, NEXARCH_FINISH_TOOL)
 _TEAM_ID = {"type": "string", "pattern": "^t[0-9a-f]{8}$"}
 
 
@@ -131,6 +138,28 @@ def _nexarch_tools(project_id: object, permissions: set[str]) -> list[dict[str, 
                          "今の状態から続ける（resume）。利用者がこの会話で止めて・続けてと言ったときだけ使う。"),
          "inputSchema": {"type": "object", "additionalProperties": False, "required": ["team_id", "action"], "properties": {
              "team_id": _TEAM_ID, "action": {"type": "string", "enum": ["stop", "resume"]}}}},
+        {"name": NEXARCH_TASK_TOOL,
+         "description": ("チームの仕事（task_id は nexarch_team_status の tasks[].id）を 1 つずつ扱う。止まった・やり直したい仕事に使う。"
+                         "action=redo: note（指摘・指示）つきでもう一度やらせる。drop: 取り下げる（reason）。"
+                         "fix_checks: 確認のコマンド（checks・1 行ずつ）を直して確かめ直す（blocked_reason が check_command_error・same_failure の仕事や確認待ちの仕事）。"
+                         "candidates: 担い手の候補の一覧（choice_id）。reassign: 候補の choice_id の担い手へ替えて再開（止まった仕事だけ）。"
+                         "stop: 走っている実行を止める。状態に合わない操作は 409 で断る。利用者がこの会話で頼んだことだけ行う。"),
+         "inputSchema": {"type": "object", "additionalProperties": False, "required": ["team_id", "action"], "properties": {
+             "team_id": _TEAM_ID,
+             "action": {"type": "string", "enum": ["redo", "drop", "fix_checks", "candidates", "reassign", "stop"]},
+             "task_id": {"type": "integer", "minimum": 1},
+             "note": text(4000, "redo の指示"), "reason": text(200, "drop の理由"),
+             "checks": {"type": "array", "maxItems": 8, "items": {"type": "string", "maxLength": 300}},
+             "choice_id": text(200, "reassign の担い手（candidates の choice_id）")}}},
+        {"name": NEXARCH_FINISH_TOOL,
+         "description": ("チームの結果を元のブランチへ取り込む（land）・チームを完了にして閉じる（close・残った仕事は取り下げ）。"
+                         "どちらも戻しにくいので、confirmed_by_user を付けない呼び出しは何も変えず、内容（変更ファイル数・残る仕事）だけ返す。"
+                         "利用者へそれを見せて、利用者がこの会話ではっきり「取り込んで」「閉じて」と言った後にだけ confirmed_by_user=true で呼ぶ。"
+                         "close の summary は完了のまとめ。外（PR など）で取り込み済みなら landed_outside=true。"),
+         "inputSchema": {"type": "object", "additionalProperties": False, "required": ["team_id", "action"], "properties": {
+             "team_id": _TEAM_ID, "action": {"type": "string", "enum": ["land", "close"]},
+             "confirmed_by_user": {"type": "boolean"}, "summary": text(4000, "close のまとめ"),
+             "landed_outside": {"type": "boolean"}}}},
     ]
 
 
@@ -178,6 +207,28 @@ def _team_for(team_id: object, claims: dict[str, Any]) -> dict:
     return team
 
 
+def _task_row(team: dict, task: dict) -> dict:
+    """status の仕事 1 行。止まった仕事には理由と確認の失敗の出力の末尾を添える（アシスタントが次の手を選べるように）。"""
+    from app.commander import leader_mcp
+
+    row = {"id": task.get("id"), "title": str(task.get("title") or "")[:160], "status": task.get("status"), "tier": task.get("tier") or "",
+           "assignee": leader_mcp._assignee(team, task)}  # noqa: SLF001
+    if task.get("status") not in ("blocked", "rejected", "review"):
+        return row
+    row["blocked_reason"] = str(task.get("blocked_reason") or "")
+    if row["blocked_reason"]:
+        row["blocked_note"] = leader_mcp.BLOCKED_NOTES.get(row["blocked_reason"], "")
+    checks = task.get("checks_result") if isinstance(task.get("checks_result"), dict) else {}
+    failed = next((r for r in checks.get("results", []) if r.get("exit_code") != 0), None)
+    if failed:
+        row["failed_check"] = {"cmd": str(failed.get("cmd") or "")[:200], "exit_code": failed.get("exit_code"),
+                               "tail": str(failed.get("tail") or "")[-600:]}
+    elif task.get("status") == "blocked":
+        run = task.get("run") if isinstance(task.get("run"), dict) else {}
+        row["tail"] = str(run.get("tail") or "")[-600:]
+    return row
+
+
 def _status_of(team: dict) -> dict:
     from app.commander import leader_mcp
 
@@ -191,10 +242,9 @@ def _status_of(team: dict) -> dict:
         "goal": str(run.get("goal") or "")[:600],
         "plan": [{"title": str(p.get("title") or "")[:160], "tier": p.get("tier") or "", "state": p.get("state") or p.get("status") or ""}
                  for p in (team.get("plan") or {}).get("items", [])[:30]] if isinstance(team.get("plan"), dict) else [],
-        "tasks": [{"id": t.get("id"), "title": str(t.get("title") or "")[:160], "status": t.get("status"), "tier": t.get("tier") or ""}
-                  for t in team.get("tasks", []) if t.get("status") != "dropped"][-30:],
+        "tasks": [_task_row(team, t) for t in team.get("tasks", []) if t.get("status") != "dropped"][-30:],
         "progress": [r["text"][:300] for r in team.get("timeline", [])[-10:]],
-        "pending_questions": [{"id": q["id"], "question": q["question"]} for q in team.get("questions", []) if q.get("answer") is None],
+        "pending_questions": [{"id": q["id"], "question": q["question"], **({"options": q["options"][:8]} if q.get("options") else {})} for q in team.get("questions", []) if q.get("answer") is None],
         "result": {k: result.get(k) for k in ("summary", "outcome", "remaining", "checks", "landed")} if result else None,
         "usage": leader_mcp.usage_total(team),
     }
@@ -255,6 +305,10 @@ def _run_nexarch(name: str, arguments: dict[str, Any], claims: dict[str, Any], p
             return {"ok": True, "note": "今の状態から続けます"}
         except teams.TeamError as exc:
             raise HTTPException(status_code=getattr(exc, "status_code", 422), detail=str(exc)) from exc
+    if name == NEXARCH_TASK_TOOL:
+        return _nexarch_task(team, arguments)
+    if name == NEXARCH_FINISH_TOOL:
+        return _nexarch_finish(team, arguments)
     if name == NEXARCH_STATUS_TOOL:
         if set(arguments) != {"team_id"}:
             raise HTTPException(status_code=422, detail="team_id だけを渡してください")
@@ -291,6 +345,89 @@ def _run_nexarch(name: str, arguments: dict[str, Any], claims: dict[str, Any], p
         return {"ok": True, "note": "追加の依頼として、チームリーダーが続きから進めます"}
     except leader_mcp.ToolError as exc:
         raise HTTPException(status_code=exc.status, detail=str(exc)) from exc
+    except teams.TeamError as exc:
+        raise HTTPException(status_code=getattr(exc, "status_code", 422), detail=str(exc)) from exc
+
+
+def _nexarch_task(team: dict, arguments: dict[str, Any]) -> dict:
+    """仕事ごとの操作。画面・チームリーダーと同じ既存の処理を呼ぶ（redo=leader_mcp._redo・drop=tool_drop_task・
+    fix_checks=tool_fix_checks・reassign=team_roles.choose_handoff・stop=team_runner.stop_run）。状態の判断も既存の側が持つ。"""
+    from app.commander import leader_mcp, models as model_list, team_dispatch, team_roles, team_runner, teams
+
+    allowed = {"team_id", "action", "task_id", "note", "reason", "checks", "choice_id"}
+    action = arguments.get("action")
+    if not set(arguments) <= allowed or action not in ("redo", "drop", "fix_checks", "candidates", "reassign", "stop"):
+        raise HTTPException(status_code=422, detail="action は redo・drop・fix_checks・candidates・reassign・stop のどれかです")
+    team_id = team["id"]
+    try:
+        if action == "candidates":
+            rows = model_list.role_choices()["choices"]
+            return {"candidates": [{"choice_id": c["id"], "label": c["label"], "group": c["group"]} for c in rows[:40]],
+                    "note": "reassign の choice_id に渡す。外部のモデル（openrouter・opencode）は利用者が選んだものだけ"}
+        task_id = arguments.get("task_id")
+        if not isinstance(task_id, int) or isinstance(task_id, bool):
+            raise HTTPException(status_code=422, detail="task_id（nexarch_team_status の tasks[].id）を渡してください")
+        task = leader_mcp._find(team, task_id)  # noqa: SLF001 - チームリーダーの仕事だけ
+        if action == "drop":
+            return leader_mcp.tool_drop_task(team_id, {"run_ids": [task_id], "reason": arguments.get("reason") or ""}) \
+                | {"note": "取り下げました（画面の警告と段の数から外れます）"}
+        if action == "fix_checks":
+            return leader_mcp.tool_fix_checks(team_id, {"run_id": task_id, "checks": arguments.get("checks")})
+        if action == "stop":
+            if not team_runner.stop_run(team_id, task_id):
+                raise HTTPException(status_code=409, detail="実行中ではありません")
+            return {"ok": True, "note": "走っている実行を止めました"}
+        if action == "redo":
+            note = str(arguments.get("note") or "").strip()
+            if not note:
+                raise HTTPException(status_code=422, detail="note（指摘・指示）を渡してください")
+            if task.get("status") in ("done", "dropped"):
+                raise HTTPException(status_code=409, detail=f"#{task_id} はやり直せません（状態: {task.get('status')}）")
+            out = leader_mcp._redo(team_id, task_id, note)  # noqa: SLF001
+            team_dispatch.kick(team_id)
+            return out
+        # reassign
+        choice = next((c for c in model_list.role_choices()["choices"] if c["id"] == arguments.get("choice_id")), None)
+        if choice is None:
+            raise HTTPException(status_code=422, detail="choice_id が候補にありません（action=candidates で調べる）")
+        done = team_roles.choose_handoff(team_id, task_id, choice["endpoint"], False, "AI アシスタント")
+        return {"ok": True, "task": {"id": done.get("id"), "status": done.get("status"), "assignee": done.get("assignee")},
+                "note": f"{choice['label']} へ替えて再開します"}
+    except leader_mcp.ToolError as exc:
+        raise HTTPException(status_code=exc.status, detail=str(exc)) from exc
+    except teams.TeamError as exc:
+        raise HTTPException(status_code=getattr(exc, "status_code", 422), detail=str(exc)) from exc
+
+
+def _nexarch_finish(team: dict, arguments: dict[str, Any]) -> dict:
+    """結果の取り込み（team_leader.land）・チームを閉じる（team_leader.close）。画面の操作と同じ処理。
+    戻しにくいので、利用者の確認（confirmed_by_user）が無い呼び出しは何も変えず、起きることだけ返す。"""
+    from app.commander import team_leader, teams
+    from app.project_lab import team_view
+
+    if not set(arguments) <= {"team_id", "action", "confirmed_by_user", "summary", "landed_outside"} \
+            or arguments.get("action") not in ("land", "close"):
+        raise HTTPException(status_code=422, detail="action は land か close です")
+    action, confirmed = arguments["action"], arguments.get("confirmed_by_user") is True
+    if isinstance(team.get("draft"), dict):
+        raise HTTPException(status_code=409, detail="まだ下書きです。利用者が会話の画面で「この内容で任せる」を押すと始まります")
+    open_tasks = [t for t in team.get("tasks", []) if t.get("leader_managed") and t.get("status") in ("todo", "doing", "blocked", "rejected", "review")]
+    if not confirmed:
+        if action == "land":
+            summary = team_view.summary_of(team)
+            can = bool((team.get("result") or {}).get("can_land")) and not (team.get("result") or {}).get("landed")
+            return {"needs_confirmation": True, "action": "land", "can_land": can, "base_branch": summary.get("base_branch"),
+                    "team_branch": summary.get("team_branch"), "files": len(summary.get("files") or []),
+                    "added": summary.get("added"), "removed": summary.get("removed"),
+                    "note": "取り込むとチームのブランチが元のブランチへ入ります。利用者へ内容を見せて、はっきり頼まれたら confirmed_by_user=true で呼ぶ"}
+        return {"needs_confirmation": True, "action": "close", "open_tasks": [{"id": t["id"], "status": t["status"]} for t in open_tasks][:30],
+                "note": "閉じると残りの仕事 {} 件は取り下げになります。利用者へ見せて、はっきり頼まれたら confirmed_by_user=true で呼ぶ".format(len(open_tasks))}
+    try:
+        if action == "land":
+            done = team_leader.land(team["id"])
+            return {"ok": True, "landed": bool((done.get("result") or {}).get("landed")), "note": "チームのブランチを元のブランチへ取り込みました"}
+        done = team_leader.close(team["id"], str(arguments.get("summary") or ""), landed=arguments.get("landed_outside") is True)
+        return {"ok": True, "state": (done.get("leader_run") or {}).get("status"), "note": "チームを完了にして閉じました"}
     except teams.TeamError as exc:
         raise HTTPException(status_code=getattr(exc, "status_code", 422), detail=str(exc)) from exc
 
@@ -715,7 +852,7 @@ def worker_scope(claims: dict[str, Any] | None) -> dict | None:
 # 読み取りの担い手（explore・review）には渡さない・呼んでも断る道具（サーバー側で拒否）。
 # report・research・knowledge・lab の見る道具は結果を出すだけなので渡す。
 _WORKER_WRITE_TOOLS = frozenset({
-    NEXARCH_REQUEST_TOOL, LAB_RUN_START_TOOL, LAB_RUN_STOP_TOOL,
+    NEXARCH_REQUEST_TOOL, NEXARCH_TASK_TOOL, NEXARCH_FINISH_TOOL, LAB_RUN_START_TOOL, LAB_RUN_STOP_TOOL,
     PROJECT_OUTPUT_GRANT_TOOL, PROJECT_INPUT_GRANT_TOOL,
 })
 
@@ -1058,7 +1195,13 @@ async def call_tool(
     if body.name in NEXARCH_TOOLS:
         import asyncio as _asyncio
 
-        return await _asyncio.to_thread(_run_nexarch, body.name, body.arguments, claims, permissions)
+        out = await _asyncio.to_thread(_run_nexarch, body.name, body.arguments, claims, permissions)
+        if body.name in NEXARCH_MUTATING_TOOLS:
+            audit.record(db, "nexarch.assistant_tool", user=user, resource_type="commander_team",
+                         resource_id=str(body.arguments.get("team_id") or ""), request=request,
+                         metadata={"tool": body.name.rsplit(".", 1)[-1], "action": body.arguments.get("action") or body.arguments.get("kind"),
+                                   "task_id": body.arguments.get("task_id"), "confirmed": body.arguments.get("confirmed_by_user") is True})
+        return out
     if body.name in LAB_TOOLS:
         import asyncio as _asyncio
 
