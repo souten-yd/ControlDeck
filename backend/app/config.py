@@ -92,6 +92,32 @@ class MonitoringConfig(BaseModel):
     minute_retention_days: int = 30
     hour_retention_days: int = 365
     electricity: ElectricityConfig = ElectricityConfig()
+    # 負荷の記録（diagnostics/load.py）: 1 分ごとの集計を SQLite へ長く残す。最適化の材料にする
+    load_history: bool = True
+    load_minute_retention_days: int = 14
+    load_hour_retention_days: int = 180
+    load_max_mb: int = 200
+
+    @field_validator("load_minute_retention_days")
+    @classmethod
+    def _load_minute_days(cls, v: int) -> int:
+        if not (1 <= v <= 60):
+            raise ValueError("load_minute_retention_days は 1〜60 の範囲である必要があります")
+        return v
+
+    @field_validator("load_hour_retention_days")
+    @classmethod
+    def _load_hour_days(cls, v: int) -> int:
+        if not (7 <= v <= 730):
+            raise ValueError("load_hour_retention_days は 7〜730 の範囲である必要があります")
+        return v
+
+    @field_validator("load_max_mb")
+    @classmethod
+    def _load_max_mb(cls, v: int) -> int:
+        if not (20 <= v <= 5000):
+            raise ValueError("load_max_mb は 20〜5000 の範囲である必要があります")
+        return v
 
 
 class LogsConfig(BaseModel):

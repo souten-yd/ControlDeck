@@ -185,6 +185,15 @@ async def lifespan(app: FastAPI):
     from app.monitoring.electricity import accumulator
 
     await asyncio.to_thread(accumulator.persist, "shutdown")
+    from app.diagnostics.load import recorder as _load_recorder
+
+    try:
+        await asyncio.to_thread(_load_recorder.flush)  # 負荷の記録の最後の 1 分
+        from app.diagnostics import loadstore as _loadstore
+
+        await asyncio.to_thread(_loadstore.close)
+    except Exception:  # noqa: BLE001 - 終了を止めない
+        logger.debug("負荷の記録の最後の保存に失敗", exc_info=True)
     if machine_wide:  # 起こしたときだけ止める（検証用・テスト用では読み込んでいない）
         await searxng.lifecycle_stop()  # SearXNG も一緒に停止
     import contextlib

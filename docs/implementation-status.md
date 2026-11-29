@@ -4,6 +4,11 @@
 - チームを閉じるとき、走っている担い手・リーダーの実行を既存の stop・stop_team で止めてから閉じる（`team_runner.stop_team_and_wait`。画面もアシスタントの道具も同じ。`docs/ISSUES.md`）。
 - 利用者「基本的には AI アシスタントから全ての状態にアクセスでき、管理できるように」。画面で止まった仕事をアシスタントが直接扱えなかった。`agent_mcp.py` に `nexarch_team_task`（redo・drop・fix_checks・candidates・reassign・stop。既存の `leader_mcp._redo`・`tool_drop_task`・`tool_fix_checks`・`team_roles.choose_handoff`・`team_runner.stop_run` を呼ぶ）と `nexarch_team_finish`（land・close。`confirmed_by_user` が無ければ内容だけ返し何も変えない）を追加。`nexarch_team_status` の tasks に止まった理由（blocked_reason・blocked_note・確認の失敗の出力の末尾）と担い手を出す。状態を変える道具は監査 `nexarch.assistant_tool`。試験 `test_assistant_nexarch_tasks.py`（8 件）。画面の操作との対応表は `docs/HANDOFF-nexarch-devx.md`。
 
+## 2026-11-29 診断: 負荷の記録（CPU・PSI・メモリ・ディスク・GPU・組ごとの内訳を長く残す）
+- 依頼: 利用者「診断機能を拡張し、処理負荷率や読み書き、メモリ利用率などを計測しておき、今後の最適化につなげたい」。既存の `MetricsCollector` の標本（2 秒）に /proc の指標を足し（新しい集め係は作らない）、1 分ごとに平均・最大へ集計して `data/diagnostics/load.sqlite3` へまとめ書き。保持は 1 分 14 日・1 時間 180 日・200MB（設定で変更可）。指標の表は `docs/diagnostics.md`「負荷の記録」。
+- 追加: PSI・iowait・load・周波数、swap の出入りと major fault、ディスクごとの速さ・IOPS・busy・待ち時間、マウントの空き、組（本体・LLM・OpenCode・NewsHub・ブラウザ・Add-on・その他）とサービスごとの CPU・RSS・読み書き（/proc/<pid>、コマンドラインは読まない）、event loop の遅れ・詰まり・遅い要求の数、LLM の tok/s、出来事（起動・モデルの起動停止・20 秒超の Job）。
+- API（管理者だけ）`/diagnostics/load`・`/load/summary`・`/load/export`（CSV/JSON、監査つき）。診断レポート（と MCP `control_deck.diagnostics`）に直近 24 時間の要約。画面は診断の「負荷の記録」（普段は要約と CPU・PSI、詳細と書き出しはエキスパート）。試験 `test_load_history.py`（9）・E2E `diagnostics-load.spec.ts`。
+- 計測の負荷（この機械で実測）: 計測自身の CPU 0.13〜0.16%（1 コア比。目安 0.5% 未満）。書き込みは、毎分 1 回のまとめ書き（圧縮後 約 1.1KB）で OS へ 8〜16KB/分 ≒ 1 日 12〜23MB（WAL の 4KB ページ単位。目安の数 MB は超える。毎分つなぎ直す版は 96KB/分だったので、つなぎっぱなし＋排他＋WAL の畳みを 8MB ごとにして減らした。さらに減らすなら journal を切る手があるが、強制終了で壊れうるので採っていない）。
 ## 2026-11-29 Maya の取得の検証: SHA-256 のリストを受け付ける
 - 上流のマニフェストが 1 つのファイルに複数の sha256 を持つとき（GLM Maya-M の 1 つ目）、正しいファイルでも「一致しません」で失敗していた。どれかと一致すれば合格にした（`docs/ISSUES.md`）。
 

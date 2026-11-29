@@ -194,6 +194,17 @@ def _nexarch_stalls() -> dict:
     return {"events": events}
 
 
+def _load_summary(hours: float) -> dict | None:
+    """負荷の記録（長く残す集計）の要約。記録が無い・読めないときは None（報告は止めない）。"""
+    try:
+        from app.diagnostics import loadstore
+
+        data = loadstore.summary(hours)
+        return data if data["minutes"] else None
+    except Exception:  # noqa: BLE001
+        return None
+
+
 def build(hours: float = 24.0, include_tests: bool = False) -> dict:
     since = time.time() - hours * 3600
     events = store.read(since=since, limit=None)
@@ -240,6 +251,7 @@ def build(hours: float = 24.0, include_tests: bool = False) -> dict:
         "fan": _fan_summary(hours),
         "console_locks": _console_locks(),
         "nexarch_stalls": _nexarch_stalls(),
+        "load": _load_summary(min(hours, 24.0)),
     }
     if include_tests:
         data["tests"] = selftest.run_tests()
@@ -328,6 +340,32 @@ def to_markdown(data: dict) -> str:
         out += ["", "## Nexarch の固まり（出力も CPU も動かず止めた実行）", ""]
         out += [f"- {_fmt(e['ts'])} {e['who']}: {e['minutes']} 分止まって止めた（続けて {e['count']} 回目・チーム {e['team']}）"
                 for e in ns["events"][-10:]]
+    load = data.get("load")
+    if load:
+        out += ["", f"## 負荷の記録（直近 {load['hours']:.0f} 時間、{load['minutes']} 分、平均 / 95 パーセンタイル（1 分平均の）/ 最大）", ""]
+        m = load["metrics"]
+        rows = [("CPU 使用率 %", "cpu.percent"), ("コア最大 %", "cpu.core_max"), ("iowait %", "cpu.iowait"),
+                ("load 1 分", "cpu.load1"), ("PSI cpu some %", "psi.cpu_some"), ("PSI io some %", "psi.io_some"),
+                ("PSI io full %", "psi.io_full"), ("PSI memory some %", "psi.mem_some"),
+                ("PSI memory full %", "psi.mem_full"), ("メモリ正味 %", "mem.used_pct"),
+                ("available GiB", "mem.available_gb"), ("swap 使用 GiB", "mem.swap_used_gb"),
+                ("swap out byte/s", "mem.swap_out_bps"), ("major fault /s", "mem.major_faults_ps"),
+                ("GPU 使用率 %", "gpu.util"), ("VRAM %", "gpu.vram_pct"), ("GPU 温度 °C", "gpu.temp_c"),
+                ("GPU 電力 W", "gpu.power_w"), ("LLM 生成 tok/s", "app.llm_tps"), ("event loop 遅れ ms", "app.loop_lag_ms")]
+        out += [f"- {label}: {m[k]['avg']} / {m[k]['p95']} / {m[k]['max']}" for label, k in rows if k in m]
+        disks = sorted({k.split(".")[1] for k in m if k.startswith("disk.nvme") or k.startswith("disk.sd")})
+        out += [f"- ディスク {d}: busy {m[f'disk.{d}.busy_pct']['avg']}%（最大 {m[f'disk.{d}.busy_pct']['max']}%）"
+                f"・待ち {m.get(f'disk.{d}.await_ms', {}).get('avg', '-')} ms"
+                f"・読み {m.get(f'disk.{d}.rd_bps', {}).get('avg', 0) / 2**20:.1f} MiB/s・書き {m.get(f'disk.{d}.wr_bps', {}).get('avg', 0) / 2**20:.1f} MiB/s"
+                for d in disks if f"disk.{d}.busy_pct" in m]
+        if load["busy_hours"]:
+            out += ["- 詰まり（PSI）の多い時間帯: " + "、".join(f"{_fmt(h['ts'])[:11]}時 平均 {h['psi_avg']}% 最大 {h['psi_max']}%" for h in load["busy_hours"])]
+        if load["groups"]:
+            out += ["", "### 負荷の上位の組（CPU は 1 コア = 100%）", ""]
+            out += [f"- {g['group']}: CPU 平均 {g['cpu_avg']}% 最大 {g['cpu_max']}%・RSS {g['rss_gb_avg']} GiB・書き {(g['wr_bps_avg'] or 0) / 2**20:.2f} MiB/s" for g in load["groups"]]
+        if load["top_services"]:
+            out += ["- サービス上位: " + "、".join(f"{s['service']} {s['cpu_avg']}%" for s in load["top_services"])]
+        out += [f"- 計測自体: CPU {m.get('self.cpu_pct', {}).get('avg', '-')}%・書き込み {m.get('self.write_kb', {}).get('avg', '-')} KB/分・記録の大きさ {load['db_mb']} MB"]
     if data.get("tests"):
         t = data["tests"]
         out += ["", f"## テスト: {t.get('summary') or t.get('exit_code')}", ""] + [f"- {line}" for line in t.get("failed", [])[:20]]
