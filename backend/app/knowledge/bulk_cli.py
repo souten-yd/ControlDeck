@@ -32,7 +32,7 @@ def export_file(collection: str, path: Path, format: str = "", *, force: bool = 
     if path.exists() and not force:
         raise bulk.BulkError(f"ファイルが既にあります: {path}（--force で上書き）")
     fmt = bulk.normalize_format(format) or bulk.NDJSON
-    store.require_collection(collection)  # 無いコレクションなら空のファイルを作らずに断る
+    bulk.refuse_export(store.require_collection(collection))  # 無い・守るデータを含むなら空のファイルを作らずに断る
     path.parent.mkdir(parents=True, exist_ok=True)
     # 同じディレクトリの一時ファイルへ書いて最後に差し替える。途中で失敗しても元のファイルは壊れず、
     # 切れたファイルを取り込む事故も防ぐ（.part は失敗時に消す）。

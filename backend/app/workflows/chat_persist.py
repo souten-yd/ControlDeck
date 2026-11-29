@@ -1172,6 +1172,25 @@ async def _materials_without_tools(messages: list[dict], material_tool: dict | N
     return [*kept[:head], {"role": "system", "content": note}, *kept[head:]]
 
 
+def _auto_confidential(conv_id: str, owner_user_id) -> bool:
+    """会話に秘密の印（confidential_at・解除不可）を付ける。新しく付けたら True、すでに秘密なら False。監査に残す（本文は残さない）。"""
+    with SessionLocal() as db:
+        conv = db.get(Conversation, conv_id)
+        if conv is None or conv.confidential_at is not None:
+            return False
+        conv.confidential_at = utcnow()
+        db.commit()
+        try:
+            from app.audit import service as audit
+
+            audit.record(db, "conversation.auto_confidential", username="system", resource_type="conversation",
+                         resource_id=conv_id, result="success",
+                         metadata={"reason": "protected_knowledge_read", "owner_user_id": owner_user_id})
+        except Exception:   # noqa: BLE001 - 監査の失敗で印を戻さない（守りを優先）
+            logger.exception("自動の秘密の印の監査に失敗しました")
+    return True
+
+
 def _used_patent_collection(record: dict) -> bool:
     """ナレッジの検索が、特許の分野（patents シャード）の文書を返したか。"""
     from app.knowledge import store as kstore
@@ -2033,7 +2052,7 @@ async def _run_chat_job_impl(job: jobs.Job, assistant_id: str, conv_id: str,
             if not calls or last:
                 break   # 最後の回にまだ呼ぼうとしても、それ以上は実行しない
             hand = next((c for c in calls if c["name"] == chat_tools.HAND_OFF_OPENCODE), None)
-            if hand is not None and code_target and any(code_target) and web_tool:
+            if hand is not None and code_target and any(code_target) and web_tool and not _offline.external_research_blocked():
                 hand_off = {"task": str(chat_tools.arguments_of(hand).get("task") or "")[:500]}
                 break
             rounds += 1
@@ -2082,6 +2101,21 @@ async def _run_chat_job_impl(job: jobs.Job, assistant_id: str, conv_id: str,
                     result, record = await chat_tools.run_knowledge(
                         call, consumer=knowledge_tool["consumer"], bound=knowledge_tool["bound"],
                         max_chars=knowledge_tool["max_chars"])
+                    from app.knowledge import protection
+
+                    if knowledge_tool["consumer"] == "local" and protection.sources_protected(record.get("sources")):
+                        # 守るデータ（規格・自分のアイデア）がモデルへ渡った。この会話は自動で秘密（解除不可）にする。
+                        # 以後はローカルだけ・外部の調査なし・OpenCode へ引き継がない（履歴がクラウドへ出ないように）
+                        if await asyncio.to_thread(_auto_confidential, conv_id, params.get("owner_user_id")):
+                            _offline.enter_confidential()
+                            code_target = None
+                            web_tool = False
+                            buf["meta"]["auto_confidential"] = protection.AUTO_LOCK_NOTICE
+                            job.log("auto_confidential", notice=protection.AUTO_LOCK_NOTICE)
+                        elif _offline.in_confidential_scope() is False:
+                            _offline.enter_confidential()
+                            code_target = None
+                            web_tool = False
                     if await asyncio.to_thread(_used_patent_collection, record):
                         # 特許のナレッジを使った回 = 特許の流れ。この会話から作る記憶は protected
                         owner = params.get("owner_user_id")

@@ -536,6 +536,16 @@ def graph_db(collection: str) -> sqlite3.Connection:
 # ---- 検索強化: HyDE / マルチクエリ（RAG-Fusion） ----
 
 
+def _require_local_llm(collections, base_url: str, model: str) -> None:
+    """守るコレクションを使う LLM の呼び出しは、接続先がローカルでなければ実行前に RagError で断る（knowledge/protection.py）。"""
+    from app.knowledge import protection
+
+    try:
+        protection.require_local_for(collections, base_url, model)
+    except protection.ProtectedLocalOnly as exc:
+        raise RagError(str(exc)) from exc
+
+
 async def _llm_complete(prompt: str, base_url: str, model: str, api_key: str, temperature: float = 0.3) -> str:
     from app.models_mgmt import gateway, llama
     from app.models_mgmt.runtime_policy import ensure_gpu_profile
@@ -565,6 +575,9 @@ async def search_enhanced(
     hyde: bool = False, multi_query: int = 0, llm_base_url: str = "", llm_model: str = "",
 ) -> dict:
     """HyDE / マルチクエリで検索を強化する。LLM を用いる（llm_base_url/model 必須）。"""
+    if (hyde or multi_query) and llm_base_url and llm_model:
+        # 質問を LLM へ送る。守るコレクション（規格・自分のアイデア）はローカルの LLM だけ（実行前に断る）
+        _require_local_llm([collection], llm_base_url, llm_model)
     queries = [question]
     if (hyde or multi_query) and llm_base_url and llm_model:
         try:

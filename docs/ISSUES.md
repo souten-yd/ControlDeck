@@ -9,6 +9,25 @@
 
 ---
 
+## [対応済み・一部残り] 守るデータ（自分のアイデア・案件・規格）がクラウド・書き出しへ出る経路（根本・急ぎ）（2026-11-29）
+- **経緯**: 2026-11-29 利用者の決定「新しいアイデアは絶対に外に出してはいけない。インターネットや API から取ってきたデータは外に出ても大丈夫。AI アシスタントがロックされた時はローカル LLM 以外は使えない。規格データも外に出してはいけない」。担い手の調査で経路が見つかった。
+- **決まり**: 守るデータ（patents の分野の非公開の文書・案件、standards の分野の全文書、ai_use が local_only / prohibited の文書）は、ローカル LLM へは承認なしで使ってよく、それ以外（クラウドの LLM・会話に結び付けた例外・書き出し）はすべて拒否。判定は `backend/app/knowledge/protection.py` の 1 か所。
+- **対処（対応済み）**:
+  - G1: 守るコレクションを使う LLM の呼び出しは、ローカルでなければ実行前に断る（`protection.require_local_for`）。`workflows/rag.py` の HyDE・multi_query、`rag_graph.build_graph`、ワークフローの `node_llm`・エージェントの rag_query（`nodes.ctx_protected` の印）、Deep Research の RAG 源（`chat_router._deep_search`。外部の情報源は止めるスコープの中で動かす）。
+  - G2: 会話で守るデータがローカルのモデルへ渡ったら、既存の秘密の印（`Conversation.confidential_at`・解除不可）を自動で付け、監査（`conversation.auto_confidential`）に残し、その実行の残りも秘密のスコープにして OpenCode へ引き継がない（`chat_persist._auto_confidential`・`offline.enter_confidential`）。次の送信は既存の仕組みでローカルへ替わる。
+  - G3: `documents.allowed_for` と `store.search_all` で、守るデータは bound（会話に結び付けた）でもクラウドへ返さない。
+  - G5: `patents/survey._unpublished_source` が課題・解決手段・効果・実施形態・メモ・技術分野・名称・アイデアの答えも突合する（`patents/egress.py` の 25 文字の連続一致をそのまま使う）。
+  - G6: `RuntimeChatRequest.confidential=True` は loopback 以外の接続先を拒否（`runtime_provider._prepare`）。秘密スコープの `chat_search` は `offline.local_target` で置換する。
+  - G8: 一括書き出し（API・CLI）は standards、または patents の非公開の文書を含むコレクションをコレクションごと断る（`bulk.refuse_export`）。ローカルのバックアップ（`knowledge/backup.py`）は今のまま。
+  - 試験: `backend/tests/test_protection.py`。
+- **残る課題**:
+  - G4: Nexarch・OpenCode の Zen / Claude / Codex の担い手はゲートウェイを通らないので、作業場所へのファイルのコピーは内容を判定できない。
+  - G7: ミラーモードの `require_local_target`。
+  - G3 の残り: 会話へ添付した規格の PDF は一般の会話コレクションに入るので、規格と判定できない。
+  - ワークフローの印は「同じ実行の中のノードの出力」を見る過剰な守りで、LLM 以外のノード（http.request など）から守るデータを外へ送る経路は塞いでいない。`require_local_target` は GGUF のローカルだけを通すので、Strata など GGUF でないローカルのランタイムは守るデータの LLM としては断られる（守る側に倒した）。
+  - 画面: 自動の印の通知は会話の実行ログ（`auto_confidential`）と秘密の印の表示（既存）で出る。専用の文の表示は未実装。
+- **担当**: Claude
+
 
 ## [対応済み] チームを閉じても走っている担い手の実行が止まらなかった（急ぎ）（2026-11-29）
 - 経緯: 2026-11-29 本番のチーム t28316bd5 で、チームを閉じる（POST /teams/{id}/close）と、仕事 #10 のヘッドレスの実行（箱の podman）が止まらず動き続けた。手で /tasks/10/stop して止めた。

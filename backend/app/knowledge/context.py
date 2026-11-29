@@ -10,7 +10,7 @@ import asyncio
 import logging
 from dataclasses import dataclass, field
 
-from app.knowledge import documents
+from app.knowledge import documents, protection
 
 logger = logging.getLogger("control_deck.knowledge.context")
 
@@ -42,7 +42,8 @@ def build(question: str, ranked: list[dict], budget_chars: int, *, max_docs: int
         texts[doc["ref"]] = documents.document_text(doc["ref"])
         total += len(texts[doc["ref"]]) + 80
     sources = [{"label": f"D{i}", "ref": d["ref"], "title": d["title"], "collection": d["collection"],
-                "relation": d.get("relation", "match")} for i, d in enumerate(docs, 1)]
+                "relation": d.get("relation", "match"), "protected": protection.is_protected_doc(d)}
+               for i, d in enumerate(docs, 1)]
     if total <= budget_chars:
         body = "\n\n".join(f"{_header(i, d)}\n{texts[d['ref']]}" for i, d in enumerate(docs, 1))
         return Built(_preamble("full") + body, "full", sources)

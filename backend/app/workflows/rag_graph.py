@@ -102,6 +102,8 @@ async def build_graph(collection: str, base_url: str, model: str, api_key: str,
     # 抽出LLM（llama.cpp instance）が停止中ならオンデマンド起動する
     from app.models_mgmt import llama
 
+    # チャンクの本文を LLM へ送るので、守るコレクション（規格・自分のアイデア）はローカルの LLM だけ
+    rag._require_local_llm([collection], base_url, model)
     await llama.ensure_ready_by_base_url(base_url)
     if not rag.collection_exists(collection):
         raise rag.RagError(f"コレクションが存在しません: {collection}")

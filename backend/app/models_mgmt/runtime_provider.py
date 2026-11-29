@@ -162,6 +162,15 @@ class LlmRuntimeProvider(ABC):
     async def _prepare(self, request: RuntimeChatRequest) -> None:
         if request.confidential and str(request.model or "").startswith("cloud:"):
             raise RuntimeProviderError("発明の内容を含むため、外部のモデルへは送れません")
+        if request.confidential and not request.local_only:
+            # 機密の要求は cloud: だけでなく、外部 URL の直叩きも止める（loopback のゲートウェイ・ローカルのランタイムだけ通す）
+            try:
+                url = urlsplit(request.base_url)
+                if (url.scheme != "http" or not ipaddress.ip_address(url.hostname or "").is_loopback
+                        or not url.port or url.username or url.password or url.query or url.fragment):
+                    raise ValueError()
+            except ValueError as exc:
+                raise RuntimeProviderError("発明の内容を含むため、この PC のモデル以外の接続先へは送れません") from exc
         if request.local_only:
             # ゲートウェイは loopback だが、cloud: はそこから外部へ出る。ローカル専用の要求では通さない。
             if str(request.model or "").startswith("cloud:"):

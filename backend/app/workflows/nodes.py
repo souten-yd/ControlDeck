@@ -1055,6 +1055,22 @@ def _strip_json_fences(text: str) -> str:
     return m.group(1).strip() if m else text.strip()
 
 
+def ctx_protected(ctx: dict) -> bool:
+    """ここまでのノード（名前付き変数を含む）の出力に、守るデータを読んだ印（node_rag_query の protected）があるか。
+    どのノードの出力が LLM のプロンプトに入るかは見ない（過剰に守る側）。"""
+    def marked(entry) -> bool:
+        out = entry.get("output") if isinstance(entry, dict) else None
+        return isinstance(out, dict) and out.get("protected") is True
+
+    for key, entry in (ctx or {}).items():
+        if key == "__vars__":
+            if any(isinstance(v, dict) and v.get("protected") is True for v in (entry or {}).values()):
+                return True
+        elif marked(entry):
+            return True
+    return False
+
+
 async def node_llm(config: dict, ctx: dict) -> dict:
     from app.models_mgmt.runtime_lifecycle import RuntimeStartupError, ensure_chat_model_ready
     from app.models_mgmt.runtime_provider import resolve_target, response_format_candidates
@@ -1067,6 +1083,14 @@ async def node_llm(config: dict, ctx: dict) -> dict:
     # ゲートウェイ宛は実エンドポイントへ解決する。以降のGPUプロファイル・起動待ち・
     # 直接HTTP呼び出しはいずれも実ポート前提のため。
     base_url, model = resolve_target(base_url, model)
+    if ctx_protected(ctx):
+        # このフローは守るデータ（規格・自分のアイデア）を読んでいる。プロンプトに入りうるので、ローカルの LLM だけ
+        from app.knowledge import protection
+
+        try:
+            protection.require_local_endpoint(base_url, model)
+        except protection.ProtectedLocalOnly as exc:
+            raise NodeError(str(exc), code="PROTECTED_LOCAL_ONLY", retryable=False) from exc
     try:
         await asyncio.to_thread(ensure_gpu_profile, base_url=base_url)
     except RuntimeError as e:
@@ -1372,6 +1396,14 @@ async def _agent_call_tool(name: str, args: dict, ctx: dict) -> str:
                 f"{x['title']} ({x.get('meta', {}).get('year', '')})\n{x.get('snippet', '')[:300]}\n{x.get('url', '')}"
                 for x in fed["results"][:8]) or "(結果なし)"
         if name == "rag_query":
+            from app.knowledge import protection
+
+            endpoint = ctx.get("__llm_endpoint__")
+            if endpoint is not None:   # エージェントの LLM がローカルでなければ、守るコレクションは引かせない
+                try:
+                    protection.require_local_for([str(args.get("collection", "docs") or "docs")], *endpoint)
+                except protection.ProtectedLocalOnly as exc:
+                    return f"ツールエラー: {exc}"
             out = await node_rag_query({"collection": str(args.get("collection", "docs") or "docs"),
                                         "question": str(args.get("question", ""))}, ctx)
             return str(out.get("context", ""))[:4000] or "(該当なし)"
@@ -1401,7 +1433,7 @@ async def _agent_llm(
 
     addon_tools = await agent_tool_definitions(execution_permissions(config.get("__execution_id")))
     tools = [*AGENT_TOOLS, *addon_tools]
-    agent_context = {**ctx, "__execution_id": config.get("__execution_id")}
+    agent_context = {**ctx, "__execution_id": config.get("__execution_id"), "__llm_endpoint__": (base_url, model)}
 
     async with httpx.AsyncClient(timeout=timeout) as client:
         for round_no in range(1, max_rounds + 1):
@@ -2078,6 +2110,19 @@ async def node_rag_query(config: dict, ctx: dict) -> dict:
         mq = int(config.get("multi_query", 0) or 0)
     except (TypeError, ValueError):
         mq = 0
+    collection_name = str(config.get("collection", "default"))
+    result = await _rag_query_run(config, question, mode, hyde, mq)
+    from app.knowledge import protection
+
+    if protection.is_protected_collection(collection_name):
+        # 守るデータの印。後ろの LLM ノード・エージェントはローカルだけに限る（ctx_protected）
+        result = {**result, "protected": True}
+    return result
+
+
+async def _rag_query_run(config: dict, question: str, mode, hyde: bool, mq: int) -> dict:
+    from app.workflows import rag
+
     try:
         if hyde or mq:
             return await rag.search_enhanced(

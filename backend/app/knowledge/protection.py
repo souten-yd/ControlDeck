@@ -1,0 +1,125 @@
+"""守るデータ（自分のアイデア・案件・規格）の判定と、ローカル LLM だけに限る関門を 1 か所に集める。
+
+利用者の決定（2026-11-29）: 「新しいアイデア（新規創出のアイデア情報）は絶対に外に出してはいけない。インターネットや API から
+取ってきたデータは外に出ても大丈夫。AI アシスタントがロックされた時はローカル LLM 以外は使えない。規格データも外に出しては
+いけない」。扱いは **守るデータはローカル LLM へは承認なしで使ってよい。それ以外（クラウドの LLM・会話に結び付けた例外・
+書き出し）はすべて拒否**。AI の判断・指示文には頼らず、データを渡す直前の関数がここを呼ぶ。
+
+守るデータ（保護データ）:
+- (A) 利用者自身の発明・案件の情報: `app/patents/` の案件と、知識の patents の分野の **公開でない文書**（sensitivity != public）。
+- (B) 規格: 知識の standards の分野の文書すべて。
+- ai_use が local_only / prohibited の文書（利用者・規格の許諾判定が「外へ出すな」と決めたもの）。
+公開の文書（patents の分野でも sensitivity=public）・インターネットや API から取った資料は守らない。
+
+新しい LLM の呼び出し・道具・書き出しを足すときは、データを渡す前にここの `is_protected_*`・`require_local_for` を通す（AGENTS.md）。
+"""
+from __future__ import annotations
+
+from app.knowledge import store
+
+PROTECTED_SHARDS = ("patents", "standards")
+LOCAL_ONLY_AI_USE = ("local_only", "prohibited")
+
+REFUSAL = "規格・自分のアイデアのコレクションはローカル LLM だけで使えます"
+EXPORT_REFUSAL = ("規格・自分のアイデア（特許の分野の非公開の文書）を含むコレクションは、外へ出す書き出しができません"
+                  "（ローカルのバックアップを使ってください）")
+AUTO_LOCK_NOTICE = "この会話は規格・アイデアを読んだので、ローカル LLM だけになりました"
+
+
+class ProtectedLocalOnly(Exception):
+    """守るデータを、ローカルでない接続先へ渡そうとした。実行前に断る。"""
+
+
+def _shard_of(doc: dict) -> str:
+    """文書（または断片）の分野。参照（`shard:id`）の接頭辞を先に見る（DB を引かない）。無ければコレクション名から。"""
+    shard = str(doc.get("shard") or "")
+    if not shard:
+        for key in ("ref", "doc_ref", "chunk_ref"):
+            head, sep, _ = str(doc.get(key) or "").partition(":")
+            if sep and head in store.SHARDS:
+                shard = head
+                break
+    if not shard and doc.get("collection"):
+        shard = _collection_shard(str(doc["collection"]))
+    return shard
+
+
+def _collection_shard(name: str) -> str:
+    try:
+        ref = store.find_collection(name)
+    except store.KnowledgeError:
+        return ""    # 名前が不正＝存在しない。守る対象ではない
+    return ref.shard if ref is not None else ""
+
+
+def is_protected_doc(doc: dict) -> bool:
+    """この文書を、ローカル LLM 以外へ渡してはならないか。分野が分からない文書は、ai_use だけで判定する。"""
+    if str(doc.get("ai_use") or "allowed") in LOCAL_ONLY_AI_USE:
+        return True
+    shard = _shard_of(doc)
+    if shard == "standards":
+        return True
+    # patents の分野は、公開と明示された文書だけ守らない（欠けていたら守る側）
+    return shard == "patents" and doc.get("sensitivity") != "public"
+
+
+def is_protected_collection(name: str) -> bool:
+    """このコレクションの内容を LLM へ渡すとき、ローカルだけに限るか（standards・patents の分野のコレクション）。"""
+    return bool(name) and _collection_shard(str(name)) in PROTECTED_SHARDS
+
+
+def protected_collections(names) -> list[str]:
+    return [n for n in dict.fromkeys(names or []) if is_protected_collection(n)]
+
+
+def sources_protected(sources) -> bool:
+    """知識の道具が返した出典（context.build の sources）のうち、守るデータが 1 つでもあるか。"""
+    return any(bool(s.get("protected")) or is_protected_collection(str(s.get("collection") or ""))
+               for s in sources or [] if isinstance(s, dict))
+
+
+def collection_has_protected_docs(ref: store.CollectionRef) -> bool:
+    """書き出しを断る判定。standards の分野、または patents の分野に公開でない文書があれば True。
+    （ai_use だけが local_only の一般の文書は、利用者が自分で決めた区分なので書き出しは今までどおり）"""
+    if ref.shard == "standards":
+        return True
+    if ref.shard != "patents":
+        return False
+    conn = store.connect(ref.shard)
+    try:
+        return conn.execute("SELECT 1 FROM documents WHERE collection_id=? AND sensitivity!='public' LIMIT 1",
+                            (ref.id,)).fetchone() is not None
+    finally:
+        conn.close()
+
+
+def is_local_endpoint(base_url: str, model: str) -> bool:
+    """接続先が ControlDeck の管理するローカルの LLM か（local-only の契約 require_local_target と同じ判定）。
+    ゲートウェイ宛・cloud: は実エンドポイントへ解決してから見る。解決できない・分からないものは False（守る側）。"""
+    from fastapi import HTTPException
+
+    from app.knowledge import context
+    from app.models_mgmt.runtime_provider import resolve_target
+
+    if str(model or "").startswith("cloud:"):
+        return False
+    try:
+        resolved_url, resolved_model = resolve_target(base_url, model)
+    except HTTPException:
+        return False
+    if str(resolved_model or "").startswith("cloud:"):
+        return False
+    return context.is_local_model(resolved_url, resolved_model)
+
+
+def require_local_endpoint(base_url: str, model: str) -> None:
+    """守るデータを渡す接続先がローカルでなければ ProtectedLocalOnly。"""
+    if not is_local_endpoint(base_url, model):
+        raise ProtectedLocalOnly(REFUSAL)
+
+
+def require_local_for(collections, base_url: str, model: str) -> None:
+    """collections のどれかが守るコレクションなら、接続先がローカルでなければ実行前に断る（ProtectedLocalOnly）。
+    守るコレクションが無ければ何もしない（今までどおり）。"""
+    if protected_collections(collections):
+        require_local_endpoint(base_url, model)
