@@ -432,7 +432,7 @@ def test_llm_agent_discovers_and_dispatches_remote_tool(monkeypatch):
         async def __aexit__(self, *_args):
             return None
 
-        async def post(self, _url, *, json, headers):
+        async def post(self, _url, *, json, headers):  # post_json（LLM の関所）経由でも同じ形で届く
             posts.append(json)
             if len(posts) == 1:
                 assert any(tool["function"]["name"] == tool_name for tool in json["tools"])
@@ -446,7 +446,7 @@ def test_llm_agent_discovers_and_dispatches_remote_tool(monkeypatch):
     monkeypatch.setattr(execution, "agent_tool_definitions", definitions)
     monkeypatch.setattr(execution, "execution_permissions", lambda _value: {"workflows.run"})
     monkeypatch.setattr(execution, "invoke_agent_tool_name", invoke)
-    monkeypatch.setattr(nodes.httpx, "AsyncClient", lambda timeout: FakeClient())
+    monkeypatch.setattr(nodes.httpx, "AsyncClient", lambda **_kw: FakeClient())
 
     result = asyncio.run(nodes._agent_llm(
         "http://127.0.0.1:9999/v1", "fake", "key", "", "run", {"__execution_id": 9}, {},

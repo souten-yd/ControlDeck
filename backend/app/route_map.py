@@ -162,7 +162,8 @@ ROUTES: tuple[Route, ...] = (
           "llm", "秘密の会話は機密の印を付けて、ゲートウェイが cloud: を 403 で断る", callers=("assistant",)),
     Route("llm-gw-workflows", "workflows", "gateway", "gateway", "Workflow の LLM ノード（AI 補助・judge）",
           ("approval", "audit"), _o("workflows/nodes.py"), "llm",
-          "気になる点: caller=workflows を名乗って送る場所が見つからない（nodes.py は識別ヘッダ無しで送り、api として扱われる）",
+          "LLM・AI 補助・エージェントの要求は runtime_provider.post_json（LLM の関所）を通り、caller=workflows を名乗る。"
+          "守るデータを読んだ実行は機密・ローカル専用の印を付け、loopback 以外・cloud: は出口が断つ",
           callers=("workflows",)),
     Route("llm-gw-news", "news", "gateway", "gateway", "ニュースの要約・一言・分類（公開情報だけ）", ("approval", "audit"),
           _o("news/llm.py", "news/hub_jobs.py"), "llm", "ハブから借りた仕事（要約・抽出）も同じ道。送るのは記事の題・抜粋・出どころだけ",
@@ -193,6 +194,15 @@ ROUTES: tuple[Route, ...] = (
           ("confidential", "content_fingerprint", "approval", "audit", "ssrf_guard", "no_secrets"),
           _o("models_mgmt/gateway.py", "models_mgmt/cloud.py", "models_mgmt/content_guard.py"), "llm",
           "秘密の印は呼び出し元の許可より先に 403。印が無くても、本文が守るデータ（非公開の特許文書・規格・local_only 文書・案件）の写しなら 403（content_guard）。送り先は固定 URL（custom だけ HTTPS の利用者指定）。キーは暗号化して保存"),
+    Route("llm-cloud-egress", "backend", "openrouter", "egress",
+          "外部プロバイダ（OpenRouter・OpenAI 等）への管理系の通信（モデル一覧・ZDR 一覧・残高。キーを付けて送るのはモデル一覧と残高）",
+          ("confidential", "approval", "audit"), _o("models_mgmt/cloud.py"), "llm",
+          "送る直前に ensure_external_allowed（秘密の会話のスコープでは止める）を通る。モデルへの生成の送信はゲートウェイ（llm-cloud）"),
+    Route("llm-provider-egress", "backend", "openrouter", "egress",
+          "LLM の出口 runtime_provider（chat・embeddings・rerank・Ollama native）。宛先は呼び出し元が決める（loopback のランタイム・ゲートウェイ・外部の OpenAI 互換）",
+          ("confidential", "local_only", "approval"), _o("models_mgmt/runtime_provider.py"), "llm",
+          "送る前に check_destination: 機密・ローカル専用は cloud: と loopback 以外を断ち、外へ出うる宛先は秘密の会話のスコープで止める。"
+          "Workflow・RAG・Knowledge・アシスタントの LLM 呼び出しはすべてここを通る"),
     # ------------------------------------------------------------ assistant
     Route("asst-opencode-serve", "assistant", "opencode", "api",
           "AI アシスタントの OpenCode 会話（opencode serve の API。本文・道具の実行・許可の問い合わせ・中断）と、会話のモデルのセッションへの指定",

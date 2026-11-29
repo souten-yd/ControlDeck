@@ -17,6 +17,7 @@ ControlDeck の LLM ゲートウェイに `cloud:<プロバイダ>/<モデル>` 
 from __future__ import annotations
 
 import json
+import logging
 import os
 import re
 import threading
@@ -30,6 +31,10 @@ from app.config import data_dir
 
 PREFIX = "cloud:"
 CALLERS = ("opencode", "assistant", "workflows", "news", "api")
+
+
+_audit_log = logging.getLogger("control_deck.audit")
+
 CALLER_LABELS = {"opencode": "OpenCode", "assistant": "AI アシスタント", "workflows": "Workflow",
                  "news": "ニュース（公開情報だけ）", "api": "ゲートウェイを直接使う外部クライアント"}
 
@@ -485,6 +490,7 @@ async def remote_models_report(provider_id: str, refresh: bool = False) -> dict:
     refresh のときは、ZDR 一覧の 1 時間の覚えも使わず取り直す。
     """
     import httpx
+    from app.security.offline import ExternalResearchBlocked, ensure_external_allowed
 
     from app.security.crypto import decrypt_text
 
@@ -495,6 +501,11 @@ async def remote_models_report(provider_id: str, refresh: bool = False) -> dict:
     base = _base_url(provider_id, entry)
     if not base:
         raise CloudError("送信先の URL を設定してください")
+    try:
+        ensure_external_allowed("外部プロバイダのモデル一覧の取得")   # 出口の関所。秘密の会話のスコープでは止める
+    except ExternalResearchBlocked as exc:
+        raise CloudError(str(exc), 403) from exc
+    _audit_log.info("audit action=cloud.models.list provider=%s result=sent", provider_id)
     try:
         async with httpx.AsyncClient(timeout=20, follow_redirects=False) as client:
             response = await client.get(f"{base}/models",
@@ -549,7 +560,12 @@ async def _excluded_by_account(keyed_ids: set[str]) -> dict | None:
     秘密は送らない（Authorization を付けない）。失敗しても画面は壊さない。
     """
     import httpx
+    from app.security.offline import ExternalResearchBlocked, ensure_external_allowed
 
+    try:
+        ensure_external_allowed("OpenRouter の公開モデル一覧の取得")
+    except ExternalResearchBlocked:
+        return None
     try:
         async with httpx.AsyncClient(timeout=20, follow_redirects=False) as client:
             response = await client.get("https://openrouter.ai/api/v1/models")
@@ -663,9 +679,14 @@ _zdr_cache: tuple[float, set[str]] = (0.0, set())
 async def _zdr_models() -> set[str]:
     """OpenRouter の、保存しない（Zero Data Retention）経路があるモデル。公開の一覧で、キーは送らない。1 時間持つ。"""
     import httpx
+    from app.security.offline import ExternalResearchBlocked, ensure_external_allowed
 
     global _zdr_cache
     if time.time() - _zdr_cache[0] < 3600 and _zdr_cache[1]:
+        return _zdr_cache[1]
+    try:
+        ensure_external_allowed("OpenRouter の ZDR 一覧の取得")
+    except ExternalResearchBlocked:
         return _zdr_cache[1]
     try:
         async with httpx.AsyncClient(timeout=20, follow_redirects=False) as client:
@@ -681,6 +702,7 @@ async def _zdr_models() -> set[str]:
 async def account(provider_id: str) -> dict:
     """残高と使用額（OpenRouter の /key）。他のプロバイダは API で残高を返さない。"""
     import httpx
+    from app.security.offline import ExternalResearchBlocked, ensure_external_allowed
 
     from app.http_tls import shared_ssl_context
     from app.security.crypto import decrypt_text
@@ -693,6 +715,10 @@ async def account(provider_id: str) -> dict:
         raise CloudError("先に API キーを設定してください")
     headers = {"Authorization": f"Bearer {decrypt_text(entry['key'])}"}
     credits: dict = {}
+    try:
+        ensure_external_allowed("OpenRouter の残高の取得")
+    except ExternalResearchBlocked as exc:
+        raise CloudError(str(exc), 403) from exc
     try:
         async with httpx.AsyncClient(timeout=20, follow_redirects=False, verify=shared_ssl_context()) as client:
             response = await client.get("https://openrouter.ai/api/v1/key", headers=headers)
