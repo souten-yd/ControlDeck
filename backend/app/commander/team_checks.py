@@ -11,6 +11,10 @@
   落ちたコマンドで止める（残りは実行しない）。
 - 落ちたら（failed）担当へ自動でもう一度送る（リセットしない＝前の文脈を使う）。2 回まで。
   それでも落ちれば status を blocked にして通知（種類 blocked）。T3 で別のモデルへの付け替えを足す前提。
+- 失敗は「コードの不合格」と「確認のコマンドの誤り」に分ける（classify_failure）。誤り（pytest の終了コード 4・5・127 など）は
+  担い手へ再挑戦させず blocked（blocked_reason=check_command_error）でリーダーへ渡す。同じ指紋（fingerprint）の失敗が続くときも
+  残りの再挑戦を使わずリーダーへ回す（blocked_reason=same_failure）。本当の不合格で再挑戦が尽きたら、一度だけ hard の役割の担い手へ格上げする。
+  根拠: 2026-11-29 本番のチーム t28316bd5 の仕事 #2（`backend/tests/...` の誤りで 4 巡・実行 24 回・約 17 分を空費した）。
 - 監査ログ commander.team.checks にはコマンドの文字列と終了コードだけを入れる（出力は入れない）。
 根拠: 利用者の方針（2026-11-27）「勝手に完成している状態を目指して欲しい。ユーザーの負担はない形」と
 docs/PLAN-nexarch-team.md（検証できる完了報告・落ちたら自動で直させる）。
@@ -18,8 +22,10 @@ docs/PLAN-nexarch-team.md（検証できる完了報告・落ちたら自動で�
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import logging
 import os
+import re
 import shlex
 import subprocess
 import threading
@@ -35,6 +41,7 @@ CHECK_TIMEOUT = 600
 TAIL_MAX = 2000
 _running: set[tuple[str, int]] = set()
 _pending_rerun: dict[tuple[str, int], bool] = {}   # ヘッドレスの再挑戦（確認の実行が終わってから始める）
+_pending_escalate: dict[tuple[str, int], bool] = {}   # より強い担い手への格上げ（確認の実行が終わってから送る）
 _running_lock = threading.Lock()
 
 
@@ -62,12 +69,21 @@ def _run_guarded(team_id: str, task_id: int) -> None:
     finally:
         with _running_lock:
             _running.discard((team_id, task_id))
+    if _pending_escalate.pop((team_id, task_id), False):
+        _dispatch_escalated(team_id, task_id)
     if _pending_rerun.pop((team_id, task_id), False):
         from app.commander import team_runner
         try:
             team_runner.start_run(team_id, task_id, "Nexarch", retry=True)
         except teams.TeamError as exc:
             logger.info("ヘッドレスの再挑戦をすぐには始められませんでした（待ちに戻します）: %s", exc)
+
+
+def _dispatch_escalated(team_id: str, task_id: int) -> None:
+    try:
+        teams.dispatch_task(team_id, task_id, "Nexarch")
+    except teams.TeamError as exc:
+        logger.info("格上げ先へすぐには送れませんでした（待ちに戻します）: %s", exc)
 
 
 def _env() -> dict[str, str]:
@@ -158,7 +174,7 @@ def _resolve_check(entry: object, base: Path) -> tuple[str, Path | None]:
     """1 つの確認のコマンドと実行場所。{command, cwd} の cwd は実行場所（base）の中の相対パスとして
     realpath で検証する（brief E・リンクで外へ出られない・外なら None）。"""
     if isinstance(entry, dict):
-        command = str(entry.get("command") or "")
+        command = teams.normalize_check_command(str(entry.get("command") or ""))
         raw = str(entry.get("cwd") or "")
         if not raw:
             return command, base
@@ -169,7 +185,7 @@ def _resolve_check(entry: object, base: Path) -> tuple[str, Path | None]:
         if not target.is_relative_to(base) or not target.is_dir():
             return command, None
         return command, target
-    return str(entry), base
+    return teams.normalize_check_command(str(entry)), base
 
 
 def run_checks(team_id: str, task_id: int) -> dict:
@@ -254,6 +270,52 @@ def _audit(team_id: str, task_id: int, result: dict) -> None:
         logger.exception("確認の監査ログを書けませんでした")
 
 
+BLOCK_COMMAND_ERROR = "check_command_error"
+BLOCK_SAME_FAILURE = "same_failure"
+KIND_COMMAND_ERROR = "command_error"
+COMMAND_ERROR_TEXT = "確認のコマンドの誤り（コードの不合格ではない）"
+_TESTRUNNER_RE = re.compile(r"(^|[\s/])(pytest|py\.test|deck\.sh)(\s|$)|-m\s+pytest")
+_MISSING_EXEC_RE = re.compile(r"^(?P<exe>[^\s:]+): .*No such file or directory\s*$", re.M)
+
+
+def classify_failure(row: dict) -> str:
+    """落ちた確認 1 行を「code」（コードの不合格）か「command」（確認のコマンドの誤り）に分ける。
+
+    command: 終了コード 126・127（実行できない・コマンドが無い）／pytest 系の 4（使い方の誤り・file or directory not found）・
+    5（試験が 1 つも集まらない）／出力に「file or directory not found」「command not found」や、コマンド自身の
+    「<実行ファイル>: ... No such file or directory」があるとき。試験の中身が出す No such file（コードの不具合）は command にしない。"""
+    code = row.get("exit_code")
+    tail = str(row.get("tail") or "")
+    cmd = str(row.get("cmd") or "")
+    if code in (126, 127):
+        return "command"
+    if code in (4, 5) and _TESTRUNNER_RE.search(cmd):
+        return "command"
+    try:
+        exe = os.path.basename(shlex.split(cmd)[0])
+    except (ValueError, IndexError):
+        exe = ""
+    if _TESTRUNNER_RE.search(cmd) and re.search(r"ERROR: file or directory not found", tail, re.I):
+        return "command"
+    if re.search(r"command not found", tail) and code not in (0, None):
+        return "command"
+    for m in _MISSING_EXEC_RE.finditer(tail):
+        if re.match(r"[^\s:]+: line \d+:", m.group(0)):
+            continue  # スクリプトの中の行（コード・スクリプトの不具合）。コマンド自身が実行できない形ではない
+        if exe and os.path.basename(m.group("exe")) in (exe, "env", "bash", "sh"):
+            return "command"
+    return "code"
+
+
+def fingerprint(row: dict) -> str:
+    """失敗の指紋。同じコマンドで出力の要点が同じなら同じ値（数字・時間・アドレスの違いは無視する）。"""
+    tail = re.sub(r"0x[0-9a-fA-F]+", "0x", str(row.get("tail") or "")[-600:])
+    tail = re.sub(r"\d+", "#", tail)
+    tail = " ".join(tail.split())
+    raw = f"{row.get('cmd') or ''}\n{row.get('exit_code')}\n{tail}"
+    return hashlib.sha1(raw.encode("utf-8", errors="replace")).hexdigest()[:16]  # noqa: S324 - 同一性の印で、安全には使わない
+
+
 def _retry_text(task: dict, attempt: int, result: dict) -> str:
     failed = next((r for r in result["results"] if r["exit_code"] != 0), None)
     detail = f"$ {failed['cmd']}（終了コード {failed['exit_code']}）\n{_tail(failed['tail'], teams.RETRY_TAIL)}" if failed else ""
@@ -263,9 +325,65 @@ def _retry_text(task: dict, attempt: int, result: dict) -> str:
     )
 
 
+def _block(team: dict, task: dict, reason: str, why: str, fp: str, notice: str | None = None) -> dict | None:
+    """確認の失敗で blocked にして、リーダーへ渡す（理由つき）。通知の出来事（要るなら）を返す。"""
+    task["status"] = "blocked"
+    if reason:
+        task["blocked_reason"] = reason
+    else:
+        task.pop("blocked_reason", None)
+    task["blocked_fps"] = (list(task.get("blocked_fps") or []) + [fp])[-6:]
+    teams._event(task, f"状態 review → blocked（{why}）", "Nexarch")
+    if team.get("notify", True) is False:
+        return None
+    notified = task.setdefault("notified", {})
+    if notified.get(team_watch.KIND_BLOCKED):
+        return None
+    notified[team_watch.KIND_BLOCKED] = True
+    return {"title": "Nexarch", "team": team["id"], "message": team_watch.message_for(task, team_watch.KIND_BLOCKED, why if notice is None else notice)}
+
+
+def _stronger_member(team: dict, task: dict) -> dict | None:
+    """本当の不合格が続いたときの引き継ぎ先: hard の役割の担い手のうち、今の担い手より強い（役割の候補の順で前の）もの。
+
+    順の取り方は既存の仕組みそのまま（役割 hard の chain＝primary → secondary。新しい設定は足さない）。
+    今の担い手が hard の chain に載っていれば、それより前の候補だけ（同じか後ろは「より強い」ではない）。載っていなければ最初の使える候補。
+    閉じたチーム（local_only）はローカル LLM の候補だけ（ローカルの中で格上げ）。回復待ちの候補は使わない。"""
+    from app.commander import team_roles
+
+    hard = team_roles.tier_role(team, "hard")
+    if hard is None or hard["id"] == task.get("role"):
+        return None
+    current = teams.find_member(team, str(task.get("assignee") or ""))
+    current_ep = team_roles.member_endpoint(current) if current else None
+    chain = team_roles.chain(hard)
+    limit = len(chain)
+    if current_ep is not None:
+        keys = [team_roles.endpoint_key(e) for e in chain]
+        if team_roles.endpoint_key(current_ep) in keys:
+            limit = keys.index(team_roles.endpoint_key(current_ep))
+    now = time.time()
+    for index, ep in enumerate(chain[:limit]):
+        if team.get("local_only") and teams.endpoint_local_problem(ep):
+            continue
+        if team_roles.cooling_until(team, ep, now) is not None:
+            continue
+        member = team_roles.ensure_member(team, hard, ep)
+        if member is None:
+            continue
+        hard["last_index"] = index
+        return member
+    return None
+
+
 def _finish(team_id: str, task_id: int, result: dict) -> None:
-    """結果を書く。failed なら自動で再送（2 回まで）、尽きたら blocked＋通知。"""
+    """結果を書く。failed は種類で分ける（classify_failure）。
+
+    - 確認のコマンドの誤り: 担い手へ再挑戦させず blocked（check_command_error）でリーダーへ。
+    - 前回と同じ指紋の失敗: 残りの再挑戦を使わず blocked（same_failure）でリーダーへ。
+    - 本当の不合格: 自動で再送（2 回まで）。尽きたら一度だけ、より強い担い手へ格上げ。それでも尽きたら blocked＋通知。"""
     blocked_event: dict | None = None
+    escalate = False
     with teams._lock:
         all_teams = teams._load()
         try:
@@ -275,15 +393,29 @@ def _finish(team_id: str, task_id: int, result: dict) -> None:
             return  # 確認の間に消された
         if task.get("status") != "review":
             return  # 差し戻し・合格などで状況が変わった。古い結果は捨てる
+        failed_row = next((r for r in result.get("results", []) if r.get("exit_code") != 0), None)
+        fp = fingerprint(failed_row) if result["status"] == "failed" and failed_row else ""
+        command_error = bool(fp) and classify_failure(failed_row) == "command"
+        if result["status"] == "failed":
+            result["kind"] = KIND_COMMAND_ERROR if command_error else "code"
+            result["fingerprint"] = fp
         task["checks_result"] = result
         member = teams.find_member(team, str(task.get("assignee") or ""))
         headless = member is not None and teams.is_headless(member)
         rerun: tuple[str] | None = None
         label = {"passed": "合格", "failed": "不合格", "error": "実行できず"}[result["status"]]
-        teams._event(task, f"確認: {label}", "Nexarch")
+        teams._event(task, f"確認: {label}" + (f"（{COMMAND_ERROR_TEXT}）" if command_error else ""), "Nexarch")
+        if result["status"] == "passed":
+            task.pop("last_check_fp", None)
         if result["status"] == "failed":
             attempts = int(task.get("attempts") or 0)
-            if attempts < teams.MAX_RETRIES:
+            same = bool(fp) and fp == task.get("last_check_fp")
+            task["last_check_fp"] = fp
+            if command_error:
+                blocked_event = _block(team, task, BLOCK_COMMAND_ERROR, COMMAND_ERROR_TEXT, fp)
+            elif same:
+                blocked_event = _block(team, task, BLOCK_SAME_FAILURE, "同じ失敗が続いています（再挑戦しても変わらない）", fp)
+            elif attempts < teams.MAX_RETRIES:
                 text = _retry_text(task, attempts + 1, result)
                 try:
                     if headless:  # 排他の外で実行を始める（下）。新しい会話なので前回の報告を添える
@@ -304,18 +436,39 @@ def _finish(team_id: str, task_id: int, result: dict) -> None:
                         task.pop(key, None)
                     teams._event(task, f"自動で再挑戦 {attempts + 1}/{teams.MAX_RETRIES}", "Nexarch")
             else:
-                task["status"] = "blocked"
-                teams._event(task, "状態 review → blocked（自動で直せず）", "Nexarch")
-                if team.get("notify", True) is not False:
-                    notified = task.setdefault("notified", {})
-                    if not notified.get(team_watch.KIND_BLOCKED):
-                        notified[team_watch.KIND_BLOCKED] = True
-                        blocked_event = {"title": "Nexarch", "team": team_id,
-                                         "message": team_watch.message_for(task, team_watch.KIND_BLOCKED, "")}
+                stronger = None if task.get("escalated") else _stronger_member(team, task)
+                if stronger is not None:
+                    old = teams.find_member(team, str(task.get("assignee") or ""))
+                    from app.commander import team_dispatch, team_roles
+
+                    prev_label = team_dispatch.member_label(old) if old else "前の担当"
+                    new_label = team_dispatch.member_label(stronger)
+                    task["assignee"] = teams.member_key(stronger)
+                    task["role"] = (team_roles.tier_role(team, "hard") or {}).get("id") or task.get("role")
+                    task["escalated"] = True
+                    task["attempts"] = 0
+                    task["status"] = "todo"
+                    task["resume_note"] = (f"前の担当（{prev_label}）は、確認のコマンドが通らないまま再挑戦が尽きました。"
+                                           f"より強い担当として引き継ぎます。\n"
+                                           + (f"$ {failed_row['cmd']}（終了コード {failed_row['exit_code']}）\n{_tail(failed_row['tail'], teams.RETRY_TAIL)}"
+                                              if failed_row else ""))
+                    for key in ("stalled_at", "limited_at", "closed_noted", "notified", "run", "last_check_fp"):
+                        task.pop(key, None)
+                    teams._event(task, f"再挑戦が尽きた（コードの不合格）→ より強い担当（{new_label}）へ格上げ", "Nexarch")
+                    escalate = True
+                else:
+                    blocked_event = _block(team, task, "", "自動で直せず", fp, notice="")
         teams._save(all_teams)
     _audit(team_id, task_id, result)
     if rerun is not None:
         _pending_rerun[(team_id, task_id)] = True
+    if escalate:
+        with _running_lock:
+            inside = (team_id, task_id) in _running
+        if inside:
+            _pending_escalate[(team_id, task_id)] = True   # 確認の実行が終わってから送る（次の確認が「実行中」で飛ばされないように）
+        else:
+            _dispatch_escalated(team_id, task_id)
     if blocked_event:
         try:
             asyncio.run(team_watch.send(blocked_event["title"], blocked_event["message"], "team_blocked"))

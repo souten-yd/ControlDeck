@@ -449,7 +449,8 @@ def test_failed_run_retries_twice_then_blocks_with_notification(env, sent):
 
 
 def test_checks_failure_reruns_headless_then_blocks(env, sent):
-    ng = f"{shlex_q(sys.executable)} -c \"import sys; sys.exit(1)\""
+    # 毎回出力が違う不合格にする（同じ指紋の失敗は再挑戦を打ち切るため。team_checks.fingerprint）
+    ng = f"{shlex_q(sys.executable)} -c \"import random, sys; print(''.join(random.choices('abcdefghijklmnop', k=16))); sys.exit(1)\""
     team = mk_team([H("claude")])
     tid = mk_task(team, keys(team)[0], checks=[ng])
     teams.dispatch_task(team["id"], tid, "t")

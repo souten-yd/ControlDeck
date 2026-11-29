@@ -172,3 +172,15 @@
 - **状況**: 箱は作業場所だけをつなぐので、外を指すリンクはたどれない。ホストが自動でリンク先をつなぐ作りにすると、箱の中の AI が作ったリンク（例: 鍵のフォルダ）までつないでしまうので採らない。
 - **対処**: チームの作業場所には、依存を外へのリンクで置かない。venv はその作業場所の中に作る（今回はチームが `./hub.sh setup` で作り直した。利用者が取得を了承）。git の worktree の担い手は、従来どおり本体の依存を overlay で見る（`provider._worktree_dependency_overlays`）。
 - **担当**: Claude
+
+## [対応済み] 確認のコマンドの誤りで、担い手が直せないまま再挑戦を繰り返す（根本・急ぎ）
+- **経緯**: 2026-11-29、本番のチーム t28316bd5 の仕事 #2。リーダーが書いた確認が `env -u CONTROL_DECK_CONFIG ./deck.sh test backend/tests/...` だった。`deck.sh test` は `backend/` へ cd してから pytest を呼ぶので、`backend/tests/...` は「ERROR: file or directory not found」（pytest の終了コード 4＝使い方の誤り）。**コードは正しかった**のに、担い手（HY4 Flash）は確認のコマンドを変えられず、「自動で再挑戦 2 回 → blocked → リーダーが『もう一度』」を 4 巡（実行 24 回・約 17 分）繰り返した。モデルの能力ではなく仕組みの問題。
+- **原因**: (1) `deck.sh test` が `backend/` を前置きした引数を受けられなかった。(2) 確認の失敗を、コードの不合格と確認のコマンドの誤りに分けていなかった（どちらも担い手へ再挑戦させた）。(3) 前回と同じ失敗かを見ず、同じ指示で再送を重ねられた。(4) 担い手が確認のコマンドを変えられないのに、リーダーにも確認を直す道具がなかった。
+- **対処**:
+  - `deck.sh test` は引数の先頭の `backend/`（`./backend/` も）を外す。確認を組む側（`teams.normalize_check_command`。`teams.clean_checks`・リーダーの `clean_checks`/`valid_check`・実行時）でも同じに揃える。
+  - `team_checks.classify_failure`: 終了コード 126・127、pytest/deck.sh 系の 4・5、出力の「file or directory not found」「command not found」、コマンド自身の「<実行ファイル>: ... No such file or directory」は「確認のコマンドの誤り」。担い手へ再挑戦させず blocked（`blocked_reason=check_command_error`）でリーダーへ渡し、履歴に「確認のコマンドの誤り（コードの不合格ではない）」と出す。
+  - リーダーの新しい道具 `fix_checks`（確認の誤り・同じ失敗の繰り返しで止まった仕事／確認待ちの仕事だけ）で確認を直して確かめ直せる。`team_status`・`wait` の結果に `blocked_reason`・`blocked_note`・`checks_result.kind` を添える。
+  - 失敗の指紋（`team_checks.fingerprint`: コマンド・終了コード・出力の末尾の数字を除いた要点）が前回と同じなら、残りの再挑戦を使わず blocked（`same_failure`）。リーダーの「もう一度」（`delegate` の note）も、同じ指紋が 2 巡続き指示も前回と同じなら、「同じ失敗が続いています。指示か確認を変えてください」を返し再送しない。
+  - 本当の不合格（指紋が違う）で再挑戦が尽きたら、一度だけ hard の役割の候補の順で今の担い手より前のもの（載っていなければ最初の使える候補）へ格上げ（`_stronger_member`）。`local_only` はローカルの候補だけ・回復待ちの候補は使わない。
+- **試験**: `backend/tests/test_commander_team_check_errors.py`。
+- **担当**: Claude

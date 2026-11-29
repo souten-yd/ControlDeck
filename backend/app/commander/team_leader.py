@@ -53,7 +53,7 @@ def mcp_url() -> str:
 def valid_check(cmd: object) -> str | None:
     """確認のコマンドが T2b の許す形か。通れば整えた文字列、通らなければ None。"""
     try:
-        text = teams.clean_line(cmd, "確認のコマンド", teams.CHECK_MAX)
+        text = teams.normalize_check_command(teams.clean_line(cmd, "確認のコマンド", teams.CHECK_MAX))
         argv = shlex.split(text)
     except (teams.TeamError, ValueError):
         return None
@@ -83,6 +83,7 @@ PROMPT = """あなたは Nexarch のチームリーダーです。利用者の�
 7. run_checks(where="team") で統合後の全体を確かめ、review の担い手に全体を評価させる。
 8. 作業場所が ControlDeck（./deck.sh がある）なら、7 の確認に `./deck.sh dev-check --base origin/main --skip-visual` を入れ、最後の行が「合格」になるまで直させる。
 9. 最後に finish（何をしたか・確認の結果・残りを書く。完成できなければ outcome=blocked）。
+仕事が blocked で blocked_reason が check_command_error（確認のコマンドの誤り。コードの不合格ではない）か same_failure（同じ失敗の繰り返し）のときは、担い手へ「もう一度」を送らず、fix_checks で確認のコマンドを直して確かめ直す（deck.sh test の引数は backend/ を付けない）。
 進み具合は report で 1 行ずつ残す。利用者への質問は ask_user（聞かずに進める設定のときは、最善の判断で進めて判断を report に残す）。
 外部からの取得・本番データの変更・秘密に関わることは、設定にかかわらず ask_user(required=true) で聞く。"""
 

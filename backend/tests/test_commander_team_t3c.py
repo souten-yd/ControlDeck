@@ -123,7 +123,10 @@ def install_fake(env: Env, steps: dict[str, str]) -> None:
 
 
 @pytest.fixture(autouse=True)
-def _default_fake(env):
+def _default_fake(env, monkeypatch):
+    # 偽の担い手は今の作業フォルダへ f<番号>.txt を書く。作業フォルダの無い実行（調べもの・レビュー）でリポジトリの
+    # backend/ に f0.txt が残っていた（2026-11-29 に気づき、試験の作業フォルダを一時ディレクトリへ）
+    monkeypatch.chdir(env.tmp)
     install_fake(env, {})
 
 

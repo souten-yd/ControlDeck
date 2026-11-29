@@ -586,10 +586,22 @@ PY
   esac
 }
 
+# `deck.sh test` は backend/ へ cd してから pytest を呼ぶ。そのため `backend/tests/x.py` と書くと
+# 「file or directory not found」（終了コード 4）になる。担い手もリーダーも書きがちな形なので、
+# 引数の先頭の `backend/`（`./backend/` も）は外して渡す（`-k` などのフラグ・他の引数は触らない）。
+# 根拠: 2026-11-29 本番のチーム t28316bd5 の仕事 #2（docs/ISSUES.md）。
 cmd_test() {
   check_root; check_python; ensure_venv
   cd "$REPO_ROOT/backend"
-  exec "$VENV/bin/python" -m pytest -q "$@"
+  local args=() a
+  for a in "$@"; do
+    case "$a" in
+      ./backend/*) a="${a#./backend/}" ;;
+      backend/*) a="${a#backend/}" ;;
+    esac
+    args+=("$a")
+  done
+  exec "$VENV/bin/python" -m pytest -q ${args[@]+"${args[@]}"}
 }
 
 # 画面の E2E を、本番とは別の検証用インスタンスで走らせる。

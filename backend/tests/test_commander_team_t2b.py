@@ -32,7 +32,10 @@ REPORT5 = ("完了報告: 画面を作った\n変更ファイル: src/a.py\n試�
            "確認: pytest -q → 12 passed\n残り: なし")
 PY = shlex.quote(sys.executable)
 OK = f"{PY} -c \"import sys; sys.exit(0)\""
-NG = f"{PY} -c \"import sys; print('boom-' + 'output'); sys.exit(1)\""
+# 毎回出力が違う不合格（本当のコードの不合格。同じ指紋の失敗は再挑戦を打ち切るので、再挑戦の試験は毎回違う出力にする）
+NG = f"{PY} -c \"import random, sys; print('boom-' + 'output', ''.join(random.choices('abcdefghijklmnop', k=16))); sys.exit(1)\""
+# 毎回同じ出力の不合格（指紋が同じ）
+NG_SAME = f"{PY} -c \"import sys; print('boom-same'); sys.exit(1)\""
 ENV_DUMP = f"{PY} -c \"import os; print(sorted(os.environ))\""
 
 
