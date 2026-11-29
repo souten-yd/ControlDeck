@@ -3,6 +3,12 @@
 ## 2026-11-29 Nexarch: 実行が固まったら自動で止めて続きからやり直す（無進行の見張り）
 - 更新・モデルの切り替えで OpenCode が返事待ちのまま固まると、打ち切り（担い手 2 時間・リーダー 6 時間）まで止まって見えた（`docs/ISSUES.md`）。`team_runner._execute` に `IdleWatch`: 出力が 30 分来ず、かつ /proc の子孫の CPU の増えが窓の 1% 未満のときだけ `stalled` として止める。担い手は todo＋引き継ぎで続きから（続けて 2 回で blocked＋通知）、リーダーは自動再開の上限（1 時間 6 回）に数えて続きから。リーダーが担い手・道具の呼び出しを待つ間は数えない。
 - 画面: 実行中のタスクに「N 分 出力なし」（15 分超で黄色）。診断: 監査 `commander.team.stalled`・診断レポートの「Nexarch の固まり」・チームの `stall_total`。試験 `test_commander_team_stall_watch.py`。
+## 2026-11-29 AI チーム: 確認のコマンドの誤りと同じ失敗の繰り返しを止める
+- 本番のチーム t28316bd5 の仕事 #2（`deck.sh test backend/tests/...` が終了コード 4 で、コードは正しいのに 4 巡・実行 24 回）の根本対処。`deck.sh test` は引数の `backend/` を外す。確認を組む側（`teams.normalize_check_command`）も同じに揃える。
+- `team_checks.classify_failure` で「コードの不合格」と「確認のコマンドの誤り」（終了コード 126・127・pytest 系の 4・5・command not found など）を分ける。誤りは担い手へ再挑戦させず blocked（`check_command_error`）でリーダーへ。履歴に「確認のコマンドの誤り（コードの不合格ではない）」。リーダーの新しい道具 `fix_checks` で確認を直して確かめ直す。
+- 失敗の指紋（`team_checks.fingerprint`）が前回と同じなら残りの再挑戦を使わず blocked（`same_failure`）。リーダーの「もう一度」も同じ指紋が 2 巡続き指示も同じなら「同じ失敗が続いています。指示か確認を変えてください」を返して再送しない。
+- 本当の不合格で再挑戦が尽きたら一度だけ、hard の役割の候補の順で今より前の担い手へ格上げ（`local_only` はローカルの中だけ）。試験 `test_commander_team_check_errors.py`。`docs/ISSUES.md` に記録。
+
 ## 2026-11-29 クラウドの AI のキーの入力は Settings の「API キー」だけ
 - 利用者の決定（(b)）: キーの入力を 1 か所に。Models › Frontier のキーの入力欄・変更・削除を外し、状態（設定済み・末尾 4 文字／未設定）と Settings の「API キー」へのリンク（`data-frontier-key-link`）だけにした。有効の切り替え・モデル・上限・データの扱いは Frontier のまま。E2E `frontier-models.spec.ts` を合わせた（入力欄が無い・リンク・Settings で入れた後の状態）。
 ## 2026-11-29 クラウドの流し込みの後片付けの NameError

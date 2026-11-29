@@ -189,6 +189,27 @@ def clean_files(value: object) -> list[str]:
     return out
 
 
+def normalize_check_command(text: str) -> str:
+    """`deck.sh test` の引数の先頭の `backend/` を外す。deck.sh test は backend/ へ cd してから pytest を呼ぶので、
+    `backend/tests/x.py` は「file or directory not found」（終了コード 4）になる。コードが正しくても落ちる罠だった
+    （2026-11-29 本番のチーム t28316bd5 の仕事 #2）。deck.sh 側でも外すが、確認の組み立て・実行の前にも揃える。
+    フラグや deck.sh test より前の引数は触らない。変わらなければ元の文字列をそのまま返す。"""
+    import shlex
+
+    try:
+        argv = shlex.split(text)
+    except ValueError:
+        return text
+    for i in range(len(argv) - 1):
+        if argv[i].rsplit("/", 1)[-1] == "deck.sh" and argv[i + 1] == "test":
+            tail = [a[len("./backend/"):] if a.startswith("./backend/") else a[len("backend/"):] if a.startswith("backend/") else a
+                    for a in argv[i + 2:]]
+            if tail == argv[i + 2:]:
+                return text
+            return shlex.join(argv[:i + 2] + tail)
+    return text
+
+
 def clean_checks(value: object) -> list[dict]:
     """確認のコマンド（1 行ずつ・制御文字不可）。空行は捨てる。
 
@@ -202,12 +223,12 @@ def clean_checks(value: object) -> list[dict]:
     out: list[dict] = []
     for item in value:
         if isinstance(item, dict):
-            command = clean_line(item.get("command"), "確認のコマンド", CHECK_MAX, required=False)
+            command = normalize_check_command(clean_line(item.get("command"), "確認のコマンド", CHECK_MAX, required=False))
             cwd = team_inputs.clean_cwd(item.get("cwd"))
             if command:
                 out.append({"command": command, "cwd": cwd} if cwd else command)
             continue
-        text = clean_line(item, "確認のコマンド", CHECK_MAX, required=False)
+        text = normalize_check_command(clean_line(item, "確認のコマンド", CHECK_MAX, required=False))
         if text:
             out.append(text)
     if len(out) > CHECKS_MAX:

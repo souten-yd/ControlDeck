@@ -328,6 +328,15 @@ def tool_drop_task(team_id: str, args: dict) -> dict:
     return _mutate(team_id, save)
 
 
+# 確認の失敗で止まった理由（team_checks）。リーダーが次の手（fix_checks・note を変えた delegate）を選べるよう、team_status・wait に添える
+BLOCKED_NOTES = {
+    "check_command_error": "確認のコマンドの誤りです（コードの不合格ではない）。担い手へは再挑戦させていません。"
+                           "fix_checks でコマンドを直して確認し直してください（例: deck.sh test の引数は backend/ を付けない）",
+    "same_failure": "前回と同じ失敗が続いたので、残りの再挑戦を使わず止めました。指示（delegate の note）か確認（fix_checks）を変えてください",
+}
+SAME_FAILURE_WARNING = "同じ失敗が続いています。指示か確認を変えてください"
+
+
 def _assignee(team: dict, task: dict) -> str:
     member = teams.find_member(team, str(task.get("assignee") or ""))
     return team_dispatch.member_label(member) if member else ""
@@ -336,7 +345,10 @@ def _assignee(team: dict, task: dict) -> str:
 def _brief(team: dict, task: dict) -> dict:
     return {"run_id": str(task["id"]), "title": task["title"], "tier": task.get("tier") or "", "item_id": task.get("item_id") or "",
             "state": task_state(task), "status": task["status"], "assignee": _assignee(team, task),
-            "checks": (task.get("checks_result") or {}).get("status") or "", "branch": task.get("branch") or ""}
+            "checks": (task.get("checks_result") or {}).get("status") or "", "branch": task.get("branch") or "",
+            **({"blocked_reason": task.get("blocked_reason") or "",
+                "blocked_note": BLOCKED_NOTES.get(str(task.get("blocked_reason") or ""), "")}
+               if task.get("status") == "blocked" and task.get("blocked_reason") in BLOCKED_NOTES else {})}
 
 
 def _cut(text: object, limit: int) -> str:
@@ -366,7 +378,7 @@ def _result(team: dict, task: dict, info: dict) -> dict:
     checks = task.get("checks_result") if isinstance(task.get("checks_result"), dict) else None
     if checks:
         failed = next((r for r in checks.get("results", []) if r.get("exit_code") != 0), None)
-        out["checks_result"] = {"status": checks.get("status"), "commands": [r.get("cmd") for r in checks.get("results", [])],
+        out["checks_result"] = {"status": checks.get("status"), "kind": checks.get("kind") or "", "commands": [r.get("cmd") for r in checks.get("results", [])],
                                 **({"failed": {"cmd": failed["cmd"], "exit_code": failed["exit_code"], "tail": _cut(failed.get("tail"), 800)}}
                                    if failed else {})}
     if info.get("enabled") and task.get("branch"):
@@ -721,6 +733,10 @@ def _redo(team_id: str, task_id: int, note: str) -> dict:
         # 走っている・待っている仕事の worktree でコミットや取り込みをしない（担い手が書いている最中のファイルを巻き込む）。
         # 指示だけ覚え、今の実行の後（待ちなら次の実行）に渡す（save の中で同じ判定をもう一度する）。
         return {"task": task_id, "conflicts": [], **_mutate(team_id, lambda t: _queue_note(t, task_id, note))}
+    fps = list(task.get("blocked_fps") or [])
+    if len(fps) >= 2 and fps[-1] == fps[-2] and note.strip() == str(task.get("last_redo_note") or "").strip():
+        # 同じ指紋の失敗が 2 巡続き、指示も前回と同じ。黙って同じ形で再送しない（2026-11-29 本番: 4 巡・実行 24 回の空費）
+        return {"task": task_id, "conflicts": [], "redone": False, "warning": SAME_FAILURE_WARNING}
     conflicts: list[str] = []
     if task.get("branch") and info.get("enabled") and task.get("cwd"):
         with _git_lock:
@@ -740,6 +756,7 @@ def _redo(team_id: str, task_id: int, note: str) -> dict:
         task_["attempts"] = 0
         task_["status"] = "todo"
         task_["resume_note"] = text[:teams.TEXT_MAX]
+        task_["last_redo_note"] = note[:teams.TEXT_MAX]
         teams._event(task_, "もう一度（チームリーダーの指示）", "チームリーダー")  # noqa: SLF001
         for planned in (t.get("plan") or {}).get("items", []):
             if planned.get("task_id") == task_id:
@@ -747,7 +764,7 @@ def _redo(team_id: str, task_id: int, note: str) -> dict:
         add_timeline(t, "delegate", f"仕事 #{task_id} をもう一度やらせます")
 
     _mutate(team_id, save)
-    return {"task": task_id, "conflicts": conflicts}
+    return {"task": task_id, "conflicts": conflicts, "redone": True}
 
 
 def tool_delegate(team_id: str, args: dict) -> dict:
@@ -768,6 +785,9 @@ def tool_delegate(team_id: str, args: dict) -> dict:
                 raise ToolError("この項目は振ってあります。やり直すなら note（指摘・指示）を渡してください")
             run = _redo(team_id, int(item["task_id"]), note)
             run_id = str(run["task"])
+            if run.get("warning"):
+                return {"run_id": run_id, "state": task_state(next(t for t in _read(team_id)["tasks"] if str(t["id"]) == run_id)),
+                        "redone": False, "warning": run["warning"]}
         else:
             unmet = [d for d in item.get("depends_on", []) if task_state(next((t for t in team["tasks"] if t["id"] == items[d].get("task_id")),
                                                                               {"status": "todo"})) not in FINISHED]
@@ -910,6 +930,45 @@ def tool_run_checks(team_id: str, args: dict) -> dict:
 
     _mutate(team_id, save)
     return summary
+
+
+def tool_fix_checks(team_id: str, args: dict) -> dict:
+    """確認のコマンドを直して、その場で確かめ直す（確認のコマンドの誤りで止まった仕事・確認待ちの仕事だけ）。
+
+    担い手のコードは触らない。直した確認で落ちれば、通常どおり担い手へ再挑戦させる（コードの不合格のとき）。"""
+    _strict(args, {"run_id", "checks"}, {"run_id", "checks"})
+    checks, dropped = clean_checks(args["checks"])
+    if not checks:
+        raise ToolError("直した確認のコマンドがありません（1 行・パイプや && なしの形だけ通ります）")
+    team = _read(team_id)
+    task = _find(team, args["run_id"])
+    task_id = int(task["id"])
+
+    def save(t: dict) -> None:
+        task_ = next(x for x in t["tasks"] if x["id"] == task_id)
+        reason = task_.get("blocked_reason")
+        ok = task_.get("status") == "review" or (task_.get("status") == "blocked" and reason in BLOCKED_NOTES)
+        if not ok:
+            raise ToolError(f"#{task_id} の確認は直せません（状態: {task_.get('status')}"
+                            f"{'・理由: ' + str(reason) if reason else ''}）。確認の失敗で止まった仕事・確認待ちの仕事だけ", 409)
+        task_["checks"] = checks
+        for key in ("blocked_reason", "notified", "last_check_fp", "blocked_fps", "checks_result"):
+            task_.pop(key, None)
+        task_["status"] = "review"
+        teams._event(task_, "確認のコマンドを直した（チームリーダー）→ 確認し直し", "チームリーダー")  # noqa: SLF001
+        add_timeline(t, "checks", f"仕事 #{task_id} の確認のコマンドを直しました")
+
+    _mutate(team_id, save)
+    from app.commander import team_checks
+
+    result = team_checks.run_checks(team_id, task_id)
+    task = _find(_read(team_id), task_id)
+    out = {"run_id": str(task_id), "dropped": dropped, "status": task.get("status"), "checks": (result or {}).get("status") or ""}
+    failed = next((r for r in (result or {}).get("results", []) if r.get("exit_code") != 0), None)
+    if failed:
+        out["failed"] = {"cmd": failed["cmd"], "exit_code": failed["exit_code"], "tail": _cut(failed.get("tail"), 800),
+                         "kind": (result or {}).get("kind") or ""}
+    return out
 
 
 def tool_integrate(team_id: str, args: dict) -> dict:
@@ -1065,7 +1124,7 @@ def tool_finish(team_id: str, args: dict) -> dict:
 
 TOOLS = {
     "team_status": tool_team_status, "write_plan": tool_write_plan, "research": tool_research, "delegate": tool_delegate,
-    "wait": tool_wait, "read_result": tool_read_result, "run_checks": tool_run_checks, "integrate": tool_integrate,
+    "wait": tool_wait, "read_result": tool_read_result, "run_checks": tool_run_checks, "fix_checks": tool_fix_checks, "integrate": tool_integrate,
     "ask_user": tool_ask_user, "wait_answer": tool_wait_answer, "report": tool_report, "finish": tool_finish,
     "drop_task": tool_drop_task,
 }
@@ -1118,6 +1177,11 @@ def tool_defs() -> list[dict]:
              "team なら計画の全項目の checks。1 行・パイプや && なしの形だけ流し、捨てたものは dropped に返す。返り値は status（passed・failed・error）と"
              "コマンドごとの終了コード・秒数・出力の末尾。",
              {"where": {"type": "string"}, "commands": {"type": "array", "items": {"type": "string"}}}, ["where"]),
+        tool("fix_checks", "確認のコマンドを直して、その場で確かめ直す。仕事が確認のコマンドの誤り（blocked_reason=check_command_error）・"
+                           "同じ失敗の繰り返し（same_failure）で止まったとき・確認待ちのときに使う（担い手のコードは触らない）。checks は新しい確認のコマンド"
+                           "（1 行・パイプや && なし。deck.sh test の引数は backend/ を付けない）。返り値は確認の合否と、落ちたコマンドの終了コード・出力の末尾・kind"
+                           "（command_error=確認の誤り / code=コードの不合格）。コードの不合格なら担い手へ自動で再挑戦させる。",
+             {"run_id": {"type": "string"}, "checks": {"type": "array", "items": {"type": "string"}, "minItems": 1}}, ["run_id", "checks"]),
         tool("integrate", "終わった implement・hard の仕事をチームのブランチへ merge する。競合したら競合のファイルを返す（delegate の note で implement へ戻せる）。",
              {"run_ids": _RUN_IDS}, ["run_ids"]),
         tool("ask_user", "利用者へ質問する（画面に出て通知される）。聞いたら question_id を返すので wait_answer で待つ。聞かずに進める設定のチームでは聞かずに"

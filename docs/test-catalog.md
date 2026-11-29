@@ -849,6 +849,24 @@
 - `test_console_list_carries_state_and_last_line` — コンソールの一覧に状態・最後の行・上限の行が付く（画面は tmux の capture-pane）。
 - `test_narrow_screen_with_queued_message_is_still_working` — 幅が狭くて中断の案内が切れても、作業中の行（記号＋動詞…＋経過時間）で作業中と判定する。
 
+### backend/tests/test_commander_team_check_errors.py
+
+目的: Nexarch の AI チーム: 確認のコマンドの誤りと、同じ失敗の繰り返しの試験（2026-11-29）。 目的: 「コードは正しいのに確認のコマンドが間違っていて、担い手が直せないまま再挑戦を繰り返す」罠を塞ぐ。 - `deck.sh test` に `backend/tests/...` と書いても動く（deck.sh と、確認を組む側の両方で backend/ を外す）。 - 落ちた確認を「コードの不合格」と「確認のコマンドの誤り」に分ける（pytest の終了コード 4・5・127 など）。誤りなら担い手へ再挑戦させず、 blocked（check_command_error）でリーダーへ渡し、画面の履歴にも出す。リーダーは fix_checks で確認を直して確かめ直せる。 - 前回と同じ指紋の失敗は、残りの再挑戦を使わずリーダーへ回す（same_failure）。リーダーの「もう一度」も、同じ指紋が 2 巡続き指示も同じなら 警告を返して再送しない。 - 本当の不合格で再挑戦が尽きたら一度だけ、より強い担い手（hard の役割の候補の順で前のもの）へ格上げする。local_only はローカルの中だけ。 根拠: 2026-11-29 本番のチーム t28316bd5 の仕事 #2。`./deck.sh test backend/tests/...` が終了コード 4 で落ち、コードは正しいのに 4 巡（実行 24 回・約 17 分）を空費した（docs/ISSUES.md）。
+
+- `test_deck_sh_test_strips_backend_prefix`
+- `test_normalize_check_command`
+- `test_classify_failure`
+- `test_fingerprint_ignores_numbers_but_not_content`
+- `test_command_error_blocks_without_retrying_the_worker`
+- `test_same_fingerprint_stops_remaining_retries`
+- `test_different_failures_still_use_both_retries`
+- `test_leader_sees_reason_and_fix_checks_reruns`
+- `test_fix_checks_refuses_other_states_and_empty`
+- `test_redo_with_same_note_after_two_same_failures_warns`
+- `test_escalates_once_to_stronger_hard_endpoint`
+- `test_no_escalation_when_hard_is_not_stronger`
+- `test_escalation_picks_only_earlier_candidates_and_keeps_local_only`
+
 ### backend/tests/test_commander_team_inputs.py
 
 目的: Nexarch の AI チームへの資料の受け渡し（app/commander/team_inputs.py・run/auto API の input_paths）の試験。 目的: 「大量のファイルを受け渡すときは、場所を指定して読み込ませる」（brief E・2026-11-28 利用者 「場所を指定して読み込ませるなど工夫できないか」）を仕組みで守る。 - 選んだファイル・フォルダは作業場所の .nexarch/inputs/ へ読み取り専用の写しとして置く （シンボリックリンクでの資料の公開はしない・元資料は書かない）。 - チームリーダーにはパスの一覧だけを渡す（大量の資料をプロンプトへ展開しない）。 - 検証: 作業フォルダと同じ決まり（commander.workdir の許可ルート内・realpath・機密禁止の場所は外・リンク逃げ）。 - 上限: 件数・1 件の大きさ・合計（必要以上にコピーしない・ディスクを食い尽くさない）。 - worktree へ .nexarch（依頼全文・資料）を渡し、frontend/node_modules・.venv は作業場所にあればリンクする （今はチームリーダーが手で写している・2026-11-28 の PLAN の要望）。 根拠: 2026-11-28 の依頼（brief E）。隔離テストは env -u CONTROL_DECK_CONFIG で流す。
