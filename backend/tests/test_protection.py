@@ -325,8 +325,12 @@ def test_locked_conversation_reads_protected_data_with_the_local_model(client, m
         db.commit()
     requests: list = []
     _chat_provider(monkeypatch, cp, requests)
+    # ロックした会話は入口でモデルを「この PC のローカルモデル」へ置き換える（offline.local_target）。置き換え先は
+    # 登録済みのモデルの状態で変わり、全体の実行ではほかの試験の登録に左右された。ここでは試験のローカルの接続先に固定する
+    monkeypatch.setattr("app.security.offline.local_target", lambda base_url, model: LOCAL)
     job = _run(cp, conv, msg)
     assert job.status == "succeeded", job.error
+    assert all(r.base_url.startswith("http://127.0.0.1:18080") for r in requests), [r.base_url for r in requests]
     seen = json.dumps([m for r in requests[1:] for m in r.messages], ensure_ascii=False)
     assert "インバータの試験" in seen
 

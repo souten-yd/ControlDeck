@@ -166,5 +166,20 @@ def _no_auto_browser():
     browser.is_enabled = original
 
 
+@pytest.fixture(autouse=True)
+def _fresh_job_slots():
+    """ジョブの実行の枠（最大 MAX_CONCURRENT）を試験ごとに空にする。
+
+    試験ごとに新しい event loop（asyncio.run）を使うため、前の試験で終わらずに loop ごと捨てられたジョブがあると
+    `_running_count` が戻らず、4 つたまると以後のジョブが永久に queued のままになった（全体の実行でだけ落ちる
+    test_protection・test_workflow_pauses・test_rag_db_nodes の原因。2026-11-29 Claude が特定）。
+    待ち行列は前の試験の loop のものなので捨てる。monkeypatch は使わない（上の片付けの順の理由と同じ）。"""
+    from app.jobs import service
+
+    service._running_count = 0
+    service._pending.clear()
+    yield
+
+
 def pytest_configure(config):
     config.addinivalue_line("markers", "planned_restart_real: 本体の更新の再起動の判定を本物で確かめる試験")
