@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 305 ファイル、3271 テスト（目的の未記入 93 ファイル）
+- backend: 306 ファイル、3278 テスト（目的の未記入 93 ファイル）
 - E2E: 164 spec、394 テスト
 
 ## backend（backend/tests）
@@ -4163,6 +4163,18 @@
 - `test_saving_here_writes_to_the_original_store_and_blank_means_unchanged`
 - `test_delete_is_explicit`
 - `test_opencode_zen_key_is_listed_saved_and_deleted_without_exposing_it` — 目的: 「開発」の組に OpenCode Zen の項目が出て、保存・削除でき、値は返さず末尾 4 文字だけ。
+
+### backend/tests/test_shutdown_hang.py
+
+目的: 終了処理で本体が落ちない試験（2026-11-29）。 目的: 更新の再起動（SIGTERM）のあと、止まらない thread が残っても本体が watchdog に ABRT されず、上限時間内に記録つきで終わること。 - 終了の印で、ブロックして待つ側（リーダーの MCP wait）が待たずに返る。終了中の通知は何もせず例外を出さない。 - 止まる後始末（to_thread）に上限を付け、その間も event loop が回る。 - 非 daemon の thread が残っても、終了の見張りが上限で stack を記録して落ちる。 - 診断で「上限で強制終了」と ABRT を見分けられる。 根拠: 2026-11-29 本番の診断レポート。再起動 62 回中 18 回が `Failed with result 'watchdog'`（ABRT）。04:01 の記録で、lifespan の終了後に 主 thread が `threading._shutdown` で待ち、anyio の worker thread の `leader_mcp.tool_wait`（最大 600 秒）が残っていた（docs/ISSUES.md）。
+
+- `test_sleep_returns_at_once_when_shutting_down`
+- `test_blocking_wait_tool_returns_when_shutdown_begins` — リーダーの wait（最大 600 秒）は、終了の印で待たずに返る。
+- `test_notification_while_shutting_down_does_nothing_and_does_not_raise`
+- `test_bounded_step_does_not_block_the_loop_and_keeps_going` — 止まる後始末（to_thread）が上限で外れ、その間も loop は回る。
+- `test_exit_guard_kills_a_process_stuck_in_thread_join` — 止まらない thread が残っても、上限で stack を記録して落ちる（ABRT を待たない）。
+- `test_exit_guard_is_off_without_systemd_watchdog`
+- `test_diagnostics_tells_forced_exit_from_watchdog_abort` — 直ったかを見分ける: 上限で落ちたものは「終了処理が上限で強制終了」。ABRT は従来の分類のまま。
 
 ### backend/tests/test_signal_origin.py
 
