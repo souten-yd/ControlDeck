@@ -13,6 +13,7 @@ import { getLlamaCapacity } from "../../api/models";
 import { useToasts } from "../../stores";
 import { ConfirmDialog, primaryButtonClass, secondaryButtonClass } from "../../components/ui";
 import { FanHistoryChart, SENSOR_KINDS, type SensorKind } from "./FanCharts";
+import { ExpertHint, useExpert } from "../../components/ExpertSwitch";
 
 type FanSettings = {
   enabled: boolean;
@@ -396,6 +397,7 @@ function AutoTuneSection({ tune, canStart, startHint }: {
 }
 
 export function FanControlSettings() {
+  const expert = useExpert();
   const show = useToasts((state) => state.show);
   const qc = useQueryClient();
   const [draft, setDraft] = useState<FanSettings | null>(null);
@@ -594,6 +596,8 @@ export function FanControlSettings() {
             hint="回転を下げるときと、温度・電力が下がったと見るまでの遅さ。上げる側は温度の上昇をすぐ追います。上限を超えたときは関係なくすぐ最大です。"
             onChange={(smoothing_s) => update({ smoothing_s })} />
 
+          {/* 自動調整が決める値。普段は触らないのでエキスパートのときだけ出す（2026-11-29）。 */}
+          {expert && (
           <div className="py-3" data-testid="fan-pid-gains">
             <p className="text-sm font-medium">効き具合 <span className="text-[11px] font-normal text-zinc-500">（自動調整が決めます）</span></p>
             <p className={muted}>
@@ -610,6 +614,7 @@ export function FanControlSettings() {
               </label>
             </div>
           </div>
+          )}
 
           <div className="py-3">
             <p className="mb-2 text-sm font-medium">PC起動時の動作</p>
@@ -621,6 +626,7 @@ export function FanControlSettings() {
           </div>
         </div>
         <p className={"mt-2 " + muted}>{data.warning}</p>
+        <ExpertHint className="mt-3" items={["効き具合（Kp・Ti）"]} />
       </section>
 
       {/* ---- 記録から作り直す（ふだんはこちら） ---- */}

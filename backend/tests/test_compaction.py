@@ -27,7 +27,8 @@ def test_threshold_follows_the_window():
 def test_frontend_uses_the_same_bands():
     from pathlib import Path
 
-    source = (Path(__file__).resolve().parents[2] / "frontend/src/pages/Models.tsx").read_text(encoding="utf-8")
+    # 2026-11-29 の作り直しで、圧縮の段は Models.tsx から共通の runtimePolicy.ts へ移した
+    source = (Path(__file__).resolve().parents[2] / "frontend/src/features/models/runtimePolicy.ts").read_text(encoding="utf-8")
     bands = ", ".join(f"[{limit}, {percent}]" for limit, percent in compaction.AUTO_BANDS)
     assert f"COMPACTION_BANDS: Array<[number, number]> = [{bands}]" in source
     assert f"?? {compaction.AUTO_TOP_PERCENT}" in source

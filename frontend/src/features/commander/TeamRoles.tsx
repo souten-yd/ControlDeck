@@ -4,7 +4,8 @@
  * UI の決まり（2026-11-27 利用者）: 不要な表示は隠し、必要ならエキスパートで開く。エキスパートが切のときは
  * モデル・考えるレベル・役割の詳細（数・プライマリ／セカンダリ）・チームリーダーの任命を出さない（既定の値で動く）。
  * 毎回使う「目標」「引き継ぎ先を選ぶ」と、危険・要対応（引き継ぎ先なし・上限）は切でも出す。 */
-import { useState, useSyncExternalStore } from "react";
+import { useState } from "react";
+import { ExpertSwitch, setExpert, useExpert } from "../../components/ExpertSwitch";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   chooseHandoff, createAutoTeam, emptyEndpoint, fetchAccounts, fetchCommanderSettings, fetchModelChoices, fetchModels, putTeamDefaults, setTeamRoles,
@@ -24,42 +25,8 @@ const groupTitle = "text-xs font-semibold text-zinc-600 dark:text-zinc-300";
 const CLI_OPTIONS: ReadonlyArray<readonly [string, string]> = [["claude", "Claude Code"], ["codex", "Codex"], ["opencode", "OpenCode"]];
 const CLI_NAME: Record<string, string> = Object.fromEntries(CLI_OPTIONS);
 
-// ---------------------------------------------------------------- エキスパートの切り替え（この端末の利用者ごとに覚える・既定は切）
-
-const EXPERT_KEY = "control-deck:commander-expert";
-const expertListeners = new Set<() => void>();
-let expertMemory = false;
-function readExpert(): boolean {
-  try { return localStorage.getItem(EXPERT_KEY) === "1"; } catch { return expertMemory; }
-}
-function subscribeExpert(listener: () => void) {
-  expertListeners.add(listener);
-  return () => { expertListeners.delete(listener); };
-}
-export function setExpert(value: boolean) {
-  expertMemory = value;
-  try { localStorage.setItem(EXPERT_KEY, value ? "1" : "0"); } catch { /* 保存できない端末はこの画面の間だけ */ }
-  expertListeners.forEach((l) => l());
-}
-export function useExpert(): boolean {
-  return useSyncExternalStore(subscribeExpert, readExpert, () => false);
-}
-
-export function ExpertSwitch() {
-  const on = useExpert();
-  return (
-    <button
-      type="button" role="switch" aria-checked={on} aria-label="エキスパート" data-commander-expert={on ? "on" : "off"}
-      title="細かい設定と詳しい表示を開きます（この端末に覚えます）" onClick={() => setExpert(!on)}
-      className="flex min-h-11 shrink-0 items-center gap-1.5 text-xs font-medium text-zinc-600 dark:text-zinc-300"
-    >
-      <span className={`relative h-5 w-9 rounded-full transition ${on ? "bg-accent-600" : "bg-zinc-300 dark:bg-zinc-700"}`}>
-        <span className={`absolute top-0.5 h-4 w-4 rounded-full bg-white shadow transition-all ${on ? "left-[18px]" : "left-0.5"}`} />
-      </span>
-      エキスパート
-    </button>
-  );
-}
+// エキスパートの切り替えは Models・Settings でも使うので components/ExpertSwitch へ移した（ここからも同じ名前で使える）。
+export { ExpertSwitch, setExpert, useExpert };
 
 // ---------------------------------------------------------------- 表示
 

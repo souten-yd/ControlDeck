@@ -2083,7 +2083,7 @@ export default function AssistantChat() {
               )}
             </div>
             <div data-memory-conversation className="min-w-0 rounded-lg border border-zinc-200 bg-white px-2.5 py-1 text-xs leading-relaxed dark:border-zinc-700 dark:bg-zinc-900 sm:col-span-2">
-              <p className="pt-1 text-zinc-500 dark:text-zinc-400">記憶（設定の「AI の記憶」で全体の設定を変えられます）</p>
+              <p className="pt-1 text-zinc-500 dark:text-zinc-400">記憶（設定の「AI アシスタント」の「AI の記憶」で全体の設定を変えられます）</p>
               <label className="flex min-h-11 min-w-0 items-center gap-2">
                 <input type="checkbox" checked={memFlags.no_use} onChange={(e) => void setMemFlag("no_use", e.target.checked)} className="h-5 w-5 shrink-0" />
                 <span className="min-w-0 text-sm font-medium text-zinc-800 dark:text-zinc-100">この会話で記憶を使わない</span>

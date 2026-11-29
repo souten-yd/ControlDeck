@@ -1,9 +1,13 @@
 import { expect, test } from "@playwright/test";
 import { establishSession } from "./support/session";
+import { presetExpert } from "./support/expert";
+
 
 for (const width of [320, 1280]) {
   test(`common VRAM margin persists at ${width}px`, async ({ page, context }) => {
     await page.setViewportSize({ width, height: 900 });
+    // VRAM マージンは数値の調整なので、エキスパートのときだけ出る（2026-11-29 の整理）
+    await presetExpert(page, true);
     await establishSession(page, context);
     const errors: string[] = [];
     page.on("pageerror", error => errors.push(error.message));

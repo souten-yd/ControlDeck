@@ -1,5 +1,15 @@
 # 実装状況
 
+## 2026-11-29 Models と Settings の作り直し（並び・普段とエキスパート・重複の解消）
+- 依頼: 利用者「Models と Settings の全項目の重複や見やすさを確認して、見やすい UI/UX と使いやすさを追求して、大きく改修して」。棚卸し・対応表・残した課題は `docs/research-models-settings-ux-20261129.md`。画面だけの変更（API・保存先は同じ）。
+- エキスパートの切り替えを共通の部品へ（`frontend/src/components/ExpertSwitch.tsx`。Nexarch と同じ値）。Models（一覧の上・LLM 共通設定・登録シート）と Settings（各カテゴリの題名の右）に置いた。隠した項目は「詳しい設定は隠しています: …［エキスパートで開く］」の 1 行で知らせる。
+- Settings: カテゴリを 3 つのまとまり（自分と端末／AI／この PC の管理）に分け、13 → 11 個に。「操作性」→「表示と操作」、「GPU 設定」＋「温度管理」→「GPU とファン」（面: 性能と電力／ファンと温度）、「AI の記憶」→「AI アシスタント」（名前・会話の自動圧縮・記憶）。前の URL（`/settings/experience`・`/settings/hardware`・`/settings/memory`）はそのまま開く。携帯は選んでいる札を見える所へ送る。
+- Settings のエキスパート: 切り分け用の目印（付いているときは常に出す）・監査ログ・ファンの効き具合（Kp・Ti）・圧縮を始める大きさ・Deep Research の上限・モデルごとに入れる量。
+- Models: 「LLM 共通設定」を普段は 3 枠（既定のランタイム・起動と停止・GPU の譲り方）に。同時にロードする数・VRAM マージン・載せ直しの時間・載せ替えの順番・保存場所はエキスパート。アシスタントの名前・会話の自動圧縮・Deep Research・コンテキストに合わせた量は Settings →「AI アシスタント」へ移し、共通設定からは案内だけ。保存は各画面が持つ項目だけを送る（互いに古い値で上書きしない）。
+- Models: 「Ollama に接続できません」を 1 か所にし、「既定のランタイムを選ぶ」ボタンを足した（接続先とコマンドはエキスパート）。Embed タブの古い案内を今の道筋へ。
+- 共通の部品（`frontend/src/features/settings/primitives.tsx`）: カード・行・スイッチ（中身はチェックボックスのまま）・横並びの選択肢・関連する設定の案内。Home に出す CPU ファンの選択は「表示」から「GPU とファン › ファンと温度」へ移し、案内を残した。
+- 試験: 新しい E2E `frontend/e2e/models-settings-ux.spec.ts`（まとまり・前の URL・エキスパート切/入・共通設定の 3 枠・保存が送る項目・320px・写し）。既存の spec は意図を保って直した（`gpu-settings`・`vram-margin`・`resource-load-profile-ui`・`llama-runtime-settings`・`fan-temperature-margin`）。
+- 残した課題・決めてほしい点（クラウドの AI のキーが Settings と Frontier の 2 か所にある件など）は上の文書の 6・7 節。
 ## 2026-11-29 アシスタント → Nexarch の本番の評価で見つけた直し 3 つ
 - 評価: 練習のプロジェクト（CodeDEV/nx-eval-todo）で、相談→依頼書→任せる→進み具合→変更の説明→修正依頼→止める・続ける→番号を見失ったとき、を本番のモデルで流した（記録は `~/ControlDeck-評価/`）。
 - 同じ会話にまだ始めていない下書きがあれば、新しく作らずに書き直す（`team_leader.create_draft_for_assistant`。依頼書を直すたびに下書きのチームが増えた）。

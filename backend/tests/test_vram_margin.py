@@ -46,6 +46,27 @@ def test_margin_save_does_not_stop_or_reconfigure_running_models(policy, monkeyp
     assert rp.vram_margin_mib() == 4096
 
 
+def test_assistant_settings_save_does_not_touch_runtimes(policy, monkeypatch, admin_client):
+    """目的: Settings の「AI アシスタント」（名前・会話の圧縮・Deep Research）だけの保存では、ランタイムの選択の適用や
+    GPU の設定を走らせない（次の会話から効く）。根拠: 2026-11-29 の Models・Settings の作り直しで、AI アシスタントの
+    項目を Settings へ移した。名前を変えるだけで載せ替えの判断が走っていた。"""
+    from app.models_mgmt import amd_gpu
+
+    def forbidden(*a, **kw):
+        pytest.fail('assistant-only save must not alter a running runtime')
+
+    async def environment():
+        return {'policy': rp.get_policy().model_dump()}
+
+    monkeypatch.setattr(rp, 'apply_selection', forbidden)
+    monkeypatch.setattr(amd_gpu, 'apply_profile', forbidden)
+    monkeypatch.setattr(rp, 'environment', environment)
+    response = admin_client.put('/api/v1/models/runtime-policy', json={'assistant_name': 'あいちゃん'},
+                                headers={'X-Requested-With': 'ControlDeck'})
+    assert response.status_code == 200, response.text
+    assert rp.get_policy().assistant_name == 'あいちゃん'
+
+
 @pytest.mark.parametrize('family,flag,value,decreased', [
     ('glm', '--vram-reserve-mib', '3072', '2048'),
     ('qwen', '--vram-reserve-mib', '3072', '2048'),
