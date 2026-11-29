@@ -164,6 +164,13 @@ def test_every_write_goes_through_intake_and_standards_need_license_input(admin_
         asyncio.run(ingest.ingest_classification("standards", "A01B\t説明"))
     with pytest.raises(store.KnowledgeError):
         store.copy_collection("standards", "standards-copy")
+    # 入れ物（Admission）を入口の外で作って write へ渡しても書けない（分野を偽る・判定の記録の無い規格）。2026-11-29 Claude のレビュー
+    from app.knowledge import intake
+    chunk = [store.NewChunk(text="購入した規格の本文", locator={})] if hasattr(store, "NewChunk") else []
+    for forged in (intake.Admission(collection="standards", shard="general"),
+                   intake.Admission(collection="standards", shard="standards")):
+        with pytest.raises(store.KnowledgeError):
+            intake.write(forged, chunk)
     assert store.list_documents("standards") == []
     # 規格でない資料集は今までどおり入口を通って足せる
     store.create_collection("docs")

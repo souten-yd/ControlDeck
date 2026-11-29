@@ -78,6 +78,12 @@ def write(admission: Admission, chunks: list[store.NewChunk], *, ai_use: str = "
     """判定済みの文書を DB へ書く。保存が許されないなら本文は書かない。規格の ai_use は判定の値で上書きする。"""
     if not isinstance(admission, Admission):
         raise store.KnowledgeError("入口（intake.admit）の判定がありません")
+    # 入れ物（Admission）は入口の外でも作れてしまうので、書く直前に本当の分野を確かめ直す。分野を偽った入れ物や、
+    # 判定の記録の無い規格の入れ物では書かない（2026-11-29 Claude のレビュー）。
+    if store.require_collection(admission.collection).shard != admission.shard:
+        raise store.KnowledgeError("入口の判定と資料集の分野が合いません")
+    if admission.shard == STANDARDS_SHARD and not admission.decision:
+        raise store.KnowledgeError(STANDARDS_ENTRY_MESSAGE)
     if not admission.store_fulltext:
         chunks = [c for c in chunks if (c.locator or {}).get("kind") == "metadata"]   # 保存が許されない本文は書かない
         if not chunks:
