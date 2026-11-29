@@ -81,6 +81,9 @@ def test_the_browser_tools_go_to_the_subagent_only(installed):
     assert "幅" in system and "prompt" not in v2["agents"]["ui-verifier"]
     # system は既定の指示を置き換えるので、Code Mode の呼び方を先頭に足す（無いと MCP を呼べない）。
     assert system.startswith(provider.CODE_MODE_PRIMER) and "tools.playwright" in system
+    # 結果は execute の中で絞って返し、待ち・再試行もコードの中で回す（MCP の Code Mode の勧め・2026-11-29 採用。
+    # 大きな結果をそのまま返すと文脈を食い、道具の 1 回ごとにモデルを往復すると遅い）。
+    assert "最大 5 行" in provider.CODE_MODE_PRIMER and "ループ" in provider.CODE_MODE_PRIMER
     assert {"action": "playwright_*", "resource": "*", "effect": "deny"} in v2["agents"]["build"]["permissions"]
 
 
