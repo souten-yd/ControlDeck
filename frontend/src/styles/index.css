@@ -425,3 +425,28 @@ html.cd-keyboard-fit .assistant-composer-safe {
 .cd-pop-right {
   transform-origin: top right;
 }
+
+/* ルートマップ（pages/RouteMap.tsx）: 道（channel）の色と、控えめな動き。
+   色はライト/ダークの組で 1 か所に持つ（線・見本・帯が同じ変数を使う）。 */
+:root {
+  --rm-api: #2a78d6; --rm-mcp: #9a5fd1; --rm-gateway: #1baf7a; --rm-tmux: #eb6834; --rm-file: #7b8794;
+  --rm-notify: #c99a14; --rm-egress: #d6366a; --rm-relay: #0e9aa7; --rm-subprocess: #8a6a3f;
+  --rm-other: #a1a1aa; --rm-alert: #ef4444;
+}
+.dark {
+  --rm-api: #4a93ec; --rm-mcp: #b07be0; --rm-gateway: #25b985; --rm-tmux: #ee7a4b; --rm-file: #a1a9b3;
+  --rm-notify: #e5b83a; --rm-egress: #e5588a; --rm-relay: #2cb8c4; --rm-subprocess: #b8955f;
+}
+@keyframes rm-rise { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+.rm-rise { animation: rm-rise 320ms cubic-bezier(0.2, 0.7, 0.2, 1) both; animation-delay: calc(var(--i, 0) * 35ms); }
+@keyframes rm-fade { from { opacity: 0; } to { opacity: 1; } }
+.rm-fade { animation: rm-fade 220ms ease-out both; }
+/* 選んだ線の上を、流れの向きに点が動く */
+@keyframes rm-flow { to { stroke-dashoffset: -26; } }
+.rm-flow { stroke-dasharray: 2 11; opacity: 0.85; animation: rm-flow 1s linear infinite; pointer-events: none; }
+.rm-flow-rev { animation-direction: reverse; }
+/* 要対応の印（守りのないルート）のゆっくりした明滅。意味のある小さな動きなので .cd-calm と併せて使う */
+@keyframes rm-alert { 50% { opacity: 0.55; } }
+.rm-alert { animation: rm-alert 1.8s ease-in-out infinite; }
+:root[data-motion="reduce"] .rm-flow { display: none; }
+:root[data-motion="reduce"] .rm-rise { animation: none; }
