@@ -3168,7 +3168,7 @@
 
 ### backend/tests/test_news_hub_discovery.py
 
-目的: 目的: ControlDeck の設定「ハブを探す」（app/news/hub_discovery.py）と、ハブの URL のポート補いの試験。 根拠: 2026-11-25 利用者「公開されている場合自動でアドレスを検知できないか？」（URL にポートを付けず「ハブにつながりません（ConnectError）」になった）・ QnapNewsHub の docs/DESIGN.md 3.5。守ること: - URL にポートが無ければ 8788 を補う（http・https とも）。明示があればそのまま。つながらないときの知らせに試したアドレスを出す。 - 発見の答えは、送り元の IP と同じホストの URL だけ採る（なりすまし・SSRF の誘導を防ぐ）。形（魔法の文字列・版・型・長さ・指紋の形・大きさ）が違う答えは捨てる。 - 発見は情報を受け取るだけ（つなぐ状態・トークンに触れない）。管理権限が要る。 - 本物のハブ（QnapNewsHub に discovery.py がある版の venv。無ければ skip）を一時に起こし、UDP で見つける往復を通す。外へは通信しない（127.0.0.x だけ）。
+目的: 目的: ControlDeck の設定「ハブを探す」（app/news/hub_discovery.py）と、ハブの URL のポート補いの試験。 根拠: 2026-11-25 利用者「公開されている場合自動でアドレスを検知できないか？」（URL にポートを付けず「ハブにつながりません（ConnectError）」になった）・ QnapNewsHub の docs/DESIGN.md 3.5。守ること: - URL にポートが無ければ 8790 を補う（http・https とも）。明示があればそのまま。つながらないときの知らせに試したアドレスを出す。 - 発見の答えは、送り元の IP と同じホストの URL だけ採る（なりすまし・SSRF の誘導を防ぐ）。形（魔法の文字列・版・型・長さ・指紋の形・大きさ）が違う答えは捨てる。 - 発見は情報を受け取るだけ（つなぐ状態・トークンに触れない）。管理権限が要る。 - 本物のハブ（QnapNewsHub に discovery.py がある版の venv。無ければ skip）を一時に起こし、UDP で見つける往復を通す。外へは通信しない（127.0.0.x だけ）。
 
 - `test_default_port_is_added_only_when_missing`
 - `test_bad_urls_are_still_refused`
@@ -3180,7 +3180,7 @@
 - `test_discover_does_not_touch_link_state`
 - `test_discover_needs_permission`
 - `test_find_a_real_hub_over_udp` — 本物のハブ（発見の応答つきの版）を 127.0.0.2 で起こし、UDP の問いで見つけて、health が答えることまで確かめる。
-- `test_probe_local_tries_8788_first_then_legacy_8787` — 2026-12-01 既定を 8788 に変えた。古い版（8787）の Noesis もこの PC の確かめで見失わない。8788 にいればそちらだけ。
+- `test_probe_local_tries_only_8790` — 2026-12-01 利用者の決定で Noesis の待ち受けは 8790 に固定。この PC の確かめは 8790 だけを試し、古い 8787・8790 は探さない。
 
 ### backend/tests/test_news_hub_link.py
 

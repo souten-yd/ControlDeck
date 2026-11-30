@@ -1,5 +1,11 @@
 # 実装状況
 
+## 2026-12-01 Noesis のポートを 8790 に固定
+
+- 利用者の決定: Noesis の待ち受けは 8790 に固定、8787 は使わない（その QNAP では別のアプリ〔node〕が 8787・8788 を使っていて、Noesis が起動しなかった）。
+- `hub_link.DEFAULT_PORT`・`hub_discovery.HUB_PORT`・`DISCOVERY_PORT`（UDP）を 8790 に。この PC の確かめは 127.0.0.1:8790 だけ（古い 8787 を探すのはやめた）。画面の案内（ポートを省くと 8790）も。Noesis 側は 0.2.4（TCP・UDP・QPKG とも 8790）。
+- 試験: `test_probe_local_tries_only_8790`。
+
 ## 2026-11-30 ハブ（Noesis）への呼び出しのクライアント使い回し
 
 - 原因: `hub_link.call` が毎回 `egress.guarded_sync_client` を作り直していた。測ると 1 回約 15 ms は httpx の `HTTPTransport` が捨てる SSL 文脈（CA 証明書の読み込み）を作る分、残りが TCP の張り直し（DNS・TLS・許可の検査は 127.0.0.1 では 0.02 ms 未満）。
@@ -923,7 +929,7 @@
 - **探す**（設定 → ニュース → ハブとつなぐ。`backend/app/news/hub_discovery.py`・`POST /news/hub/discover`・`NewsHubSettings.tsx`）: ① `http://127.0.0.1:8788/api/v1/health` を試す（無ければ古い版の既定 8787 も） ② UDP の発見の問い `{"q":"qnapnewshub-discover","v":1}` を各インターフェースのブロードキャスト（と 255.255.255.255）の UDP 8788 へ 1 回送り、1.5 秒の答えを集める ③ 見つけたハブを名前・版・URL・指紋で一覧し、選ぶと URL が入る。
 - **答えを信じすぎない**: 答えの URL は、その答えが来た送り元の IP と同じホストのものだけ採る（なりすまし・SSRF の誘導を防ぐ）。形（魔法の文字列・版・型・長さ・指紋の形・2 KiB 以内）が違う答えは捨てる。32 件まで。
 - **発見は情報だけ**: つなぐのは従来どおり番号（6 桁）と指紋の見比べ。発見はトークン・鍵・状態に触れない（`hub.json` は書かない）。
-- **ポートの補い**: `hub_link.normalize_url` は、URL にポートが無ければ 8788 を補う（http・https とも。明示はそのまま。IPv6 も）。つながらないときの知らせに「試したアドレス」と探すボタンの案内を出す。
+- **ポートの補い**: `hub_link.normalize_url` は、URL にポートが無ければ 8790 を補う（2026-12-01 に 8788 → 8790）（http・https とも。明示はそのまま。IPv6 も）。つながらないときの知らせに「試したアドレス」と探すボタンの案内を出す。
 - ハブ側（QnapNewsHub の feat/lan-discovery。`discovery.py`）: LAN に出しているときだけ UDP 8788 で答える（秘密なし・1 秒あたりの上限つき）。設定で切・ポート変更、「つなぐ」の画面に LAN の URL を表示。
 - **確かめたこと**: `backend/tests/test_news_hub_discovery.py`（ポートの補い・答えの検査〔送り元と URL の一致・形〕・UDP の往復・権限・本物のハブを 127.0.0.2 で起こして UDP で見つける往復〔発見つきのハブの venv が無ければ skip〕）。E2E `settings-news-hub.spec.ts`（探す → 一覧 → 選ぶと URL・見つからないとき試した場所・320・1280）。
 - **確かめていないこと**: 本物の LAN（複数のインターフェース・VLAN・QNAP の実機）でのブロードキャストの到達・QTS のファイアウォール・ハブ側の発見の応答が入った Release（ハブの main に載るまで、本番のハブは答えない。そのときは URL を手で入れる）。

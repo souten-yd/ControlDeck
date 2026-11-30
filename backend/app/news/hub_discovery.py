@@ -3,8 +3,8 @@
 2026-11-25 利用者「公開されている場合自動でアドレスを検知できないか？」（ハブの URL にポートを付けずに入れて「ハブにつながりません（ConnectError）」になった）。
 相手の仕様は QnapNewsHub の docs/DESIGN.md 3.5（UDP の発見の応答）。
 
-- ① この PC の `http://127.0.0.1:8788/api/v1/health` を試す（無ければ古い版の既定 8787 も）。② UDP の発見の問い `{"q":"qnapnewshub-discover","v":1}` を、各インターフェースのブロードキャストのアドレスと
-  255.255.255.255 の UDP 8788 へ 1 回ずつ送り、1.5 秒のあいだ答えを集める。③ 見つかったハブを（名前・版・URL・指紋で）返す。
+- ① この PC の `http://127.0.0.1:8790/api/v1/health` を試す。② UDP の発見の問い `{"q":"qnapnewshub-discover","v":1}` を、各インターフェースのブロードキャストのアドレスと
+  255.255.255.255 の UDP 8790 へ 1 回ずつ送り、1.5 秒のあいだ答えを集める。③ 見つかったハブを（名前・版・URL・指紋で）返す。
 - **答えを信じすぎない**: 答えの URL は、**その答えが来た送り元の IP と同じホストのものだけ**採る（別のホストへ誘導する答え・なりすまし・SSRF の誘導を捨てる）。
   形の検査（大きさ・魔法の文字列・版・各項目の型と長さ・URL は http/https・利用者情報・パス・クエリ無し）を通らない答えは捨てる。1 回の探しで 32 件まで。
 - 発見は**情報を受け取るだけ**。つなぐのは従来どおり、ハブの番号（6 桁）と指紋の見比べが要る（hub_link.pair / confirm。変えない）。この関数はトークン・鍵・状態に触れない。
@@ -26,9 +26,8 @@ import httpx
 
 logger = logging.getLogger("control_deck.news.hub_discovery")
 
-DISCOVERY_PORT = 8788
-HUB_PORT = 8788          # 既定のポート（2026-12-01 に 8787 から変更。推論 PC の常駐・QPKG とそろえた）
-LEGACY_HUB_PORT = 8787   # 古い版の Noesis（0.1.x）の既定。この PC の確かめで 8788 に無いときだけ試す
+DISCOVERY_PORT = 8790
+HUB_PORT = 8790          # Noesis の待ち受けのポート（2026-12-01 利用者の決定で 8790 に固定。8787・8790 は QNAP の別のアプリが使っていた。古い 8787 は探さない）
 MAGIC_Q = "qnapnewshub-discover"
 MAGIC_A = "qnapnewshub-here"
 PROTOCOL = 1
@@ -36,7 +35,6 @@ WAIT_SECONDS = 1.5
 MAX_REPLY = 2048
 MAX_FOUND = 32
 LOCAL_URL = f"http://127.0.0.1:{HUB_PORT}"
-LEGACY_LOCAL_URL = f"http://127.0.0.1:{LEGACY_HUB_PORT}"
 _FP = re.compile(r"^[0-9a-f]{4}(-[0-9a-f]{4}){4}$")
 _SIOCGIFBRDADDR = 0x8919
 
@@ -110,9 +108,9 @@ def _probe_url(base: str) -> dict | None:
 
 
 def _probe_local(tried: list[str] | None = None) -> dict | None:
-    """この PC の 127.0.0.1:8788 にハブがいるか（health が status=ok と版を返す）。無ければ古い版の既定 8787 も試す。指紋は health に無いので空。
+    """この PC の 127.0.0.1:8790 にハブがいるか（health が status=ok と版を返す）。指紋は health に無いので空。
     試した場所は tried へ足す。"""
-    for base in (LOCAL_URL, LEGACY_LOCAL_URL):
+    for base in (LOCAL_URL,):
         if tried is not None:
             tried.append(base)
         hub = _probe_url(base)
