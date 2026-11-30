@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 326 ファイル、3472 テスト（目的の未記入 92 ファイル）
+- backend: 328 ファイル、3486 テスト（目的の未記入 92 ファイル）
 - E2E: 168 spec、398 テスト
 
 ## backend（backend/tests）
@@ -3321,6 +3321,18 @@
 - `test_reader_takes_turn_before_prep_and_prep_yields` — リーダーが順番を待っている間は、下ごしらえが次のバッチの前に譲る（CPU の LLM を 2 つ起動しない）。
 - `test_reader_failed_flag_only_for_failed_extraction` — 目的: 本文の取り出しに失敗した記事だけ、一覧・ホームの応答に reader_failed=true が付く（成功・未取得・要約だけ失敗は false）。
 
+### backend/tests/test_noesis_migrate.py
+
+目的: 目的: ControlDeck の一般（公開）の知識を Noesis へ移す道具（app/knowledge/noesis_migrate.py・計画 N4）の試験。Noesis は模擬（hub_link.call を差し替える）で、本物の Noesis・本番の DB には触れない。 根拠: 2026-11-30 利用者の依頼（N4: 一般の公開の知識だけを Noesis の公開の分野へ。特許・規格・自分のアイデア・守る資料は読まない・移さない。冪等・再開・dry_run・元は書かない・件数と中身の指紋で照合）。 守ること: - 区分が公開でない・conversation・ai_use が allowed でない・守る資料（ControlDeck の protection の判定）は移さない。公開でない文書は中身を読まない。 - dry_run は書かない。再実行は同じ内容を送らない（目録の指紋で判定）。元の DB は読み取り専用で、変わらない。 - 埋め込みは全チャンクが指定のモデルと同じときだけ持ち込み、違えば作り直しの印。 - 中身の指紋の作りは Noesis（shardstore.doc_fingerprint）と同じ（固定値で縛る。Noesis 側の試験も同じ値）。 - 本番の Noesis（--linked）へは --confirm-production が無いと書かない。
+
+- `test_fingerprints_match_the_noesis_spec` — 指紋の作りは Noesis と同じ固定値（片方だけ変わったら両方の試験が落ちる）。
+- `test_only_public_unprotected_documents_are_selected_and_source_is_untouched` — 公開・allowed・守る資料でない文書だけを選び、理由を数える。公開でない文書の中身は読まない。元の DB は読み取り専用で変わらない。
+- `test_dry_run_writes_nothing_and_apply_is_idempotent_and_resumable` — dry_run は書かない・apply は 3 件・再実行は送らない（同じ指紋）・欠けた分だけ続きから送る。
+- `test_verify_reports_ok_missing_and_mismatch` — 照合: 全部入れば ok・全体の指紋が一致。欠け・中身の違いを検出する。
+- `test_copy_public_copies_only_public_rows` — 写し（検証用）は公開の行だけ。会話・機密・守る資料の文字列は写しのどこにも無い。
+- `test_production_requires_confirmation_and_unreachable_stops` — 本番（--linked）へは --confirm-production が無いと書かない。届かないときは 3 回で中断する。
+- `test_ident_survives_noesis_normalization` — Noesis の入口は識別子の中の URL・DOI・arXiv を別の形へ正規化する（実データで 4 件が衝突した）。符号化した識別子は正規化で変わらない。
+
 ### backend/tests/test_noesis_replica.py
 
 目的: 目的: Noesis の知識の「PC の写し」（app/knowledge/noesis_replica.py・計画 N3）の試験。Noesis との通信（hub_link.call）は模擬で、本物の Noesis には触れない。 根拠: 2026-11-30 利用者「推論 PC は LLM 利用のためメモリや SSD 容量は基本使わず、データは QNAP に置きたい。ただし二重管理のため、PC にもデータを保管する 選択肢を ON/OFF で切り替えられたり、よく使うデータベースを選択して保管できるように」（docs/PLAN-integrated-knowledge.md 1.6.2）。 守ること: - 既定は切で、何も写さず Noesis へも問い合わせない。選んだ分野だけ追いつく。 - reset（Noesis の作り直し）で取り直し、削除は墓標で消す。1 ページごとに cursor を保存する。 - 大きさの上限を超えたら、使っていない分野から外す（LRU）。N 日使わない分野も外す。 - 守る資料（金庫）は、選ぶまで写さない・確認が要る・連携の鍵に vault が無ければ選べない・写しは暗号化・読めるのはローカル LLM の道だけ。 - 切にすると写しが消える（確認つき）。
@@ -3338,6 +3350,18 @@
 - `test_turn_off_deletes_replica_with_confirmation`
 - `test_hub_down_keeps_replica_readable`
 - `test_status_exposes_per_shard_health`
+
+### backend/tests/test_noesis_shadow.py
+
+目的: 目的: 影の読み（app/knowledge/noesis_shadow.py・計画 N7 の土台）の試験。Noesis は模擬。 根拠: 2026-11-30 利用者の依頼（Noesis からも引いて結果を比べる・既定は切・答えには使わず一致率・遅さ・欠けを記録するだけ・守る資料の検索では呼ばない・新しい外への道を作らない）。 守ること: 既定は切で Noesis へ問い合わせない／守る資料の検索（範囲が不明・守るコレクション・守る文書を含む結果）では呼ばない／失敗しても本流（検索結果）に響かない／記録に問いの文を残さない。
+
+- `test_default_is_off_in_settings`
+- `test_compare_overlap_top1_and_missing`
+- `test_eligibility_never_includes_protected_searches` — 守る資料の検索では呼ばない: 範囲が不明（names なし）で保護除外も無い・守るコレクション・守る文書を含む結果。
+- `test_observe_records_without_question_text_and_swallows_errors`
+- `test_schedule_is_off_by_default_and_does_not_block_search`
+- `test_ident_lookup_matches_migration_ident` — 検索の結果（general:ID）から引いた識別子が、移行が付けた識別子と同じ（比べる前提）。
+- `test_eval_questions_are_deterministic_and_single_line` — 検索の評価（noesis_shadow_eval）の問いは、同じ種なら同じ。文の問いは 1 行の中から（改行をまたがない）。根拠: 実データで改行をまたぐ問いが Noesis の空白の畳みで当たらず、差が測れなかった（2026-11-30）。
 
 ### backend/tests/test_notify_events.py
 

@@ -1,5 +1,11 @@
 # 実装状況
 
+## 2026-11-30 N4（一般の公開の知識の Noesis への移行の道具）と N7 の土台（影の読み）
+- **N4**: `backend/app/knowledge/noesis_migrate.py`（`plan`＝dry_run・`apply`・`verify`・`copy-public`）。対象は一般（general）の公開の文書だけ。守るかの判定は既存の関門（`protection.is_protected_doc`・`intake.effective_policy`）を使い、新しい判定を書かない。区分が公開でない文書は SQL の段階で読まない。会話の資料・ai_use が allowed でないもの・守る資料は移さない。
+  移すもの: 文書・本文・チャンクと位置・方針（policy）・段の版（doc_stages）・埋め込み（全チャンクが `--embed-model` と同じなら持ち込み、違えば `meta.controldeck.embed.state=rebuild` の印だけ）。書くのは Noesis の `POST /knowledge/documents`（入口 intake）だけ・通信は `hub_link.call` の 1 本。元の DB は `mode=ro` で開く。冪等・再開は Noesis の `GET /knowledge/manifest/{分野}`（中身の指紋）で「同じ内容は送らない」。照合は件数・文書ごとの sha256・埋め込みの数・区分・全体の指紋。本番へは `--linked --confirm-production` のときだけ。
+- **N7 の土台（影の読み）**: `backend/app/knowledge/noesis_shadow.py`。設定 `news.hub.features.shadow_read`（既定 false・News のハブの設定に切り替え）。入のとき `context.search_and_build` の後に別タスクで Noesis（公開の general だけ）も引き、上位 5・10 の一致率・1 位・欠け・時間を `data/noesis-shadow/log.jsonl` に記録するだけ（答えには使わない・問いの文は残さない）。守る資料の検索では呼ばない。集計 `GET /news/hub/shadow`・診断「Noesis の影の読み」。評価は `noesis_shadow_eval.py`。
+- 試験: `test_noesis_migrate.py`・`test_noesis_shadow.py`（Noesis は模擬）。写し 1,500 件での実測は `~/ControlDeck-評価/2026-11-30-N4の写しでの移行と影の読み.md`。**未検証**: 本番・QNAP 実機・本番の検索の流れでの影の読み。本番の一般の分野の公開の文書は 0 件（移すものが無い）。
+
 ## 2026-11-30 LLM・GPU の入口の統合 段 1（掃除と不具合。計画 docs/PLAN-llm-gateway-unification.md）
 - **R4**: ワークフローの LLM ノード・AI 補助ノードが Strata・Maya・Radiance も起動する（`runtime_lifecycle.ensure_managed_runtime_ready` → `local_llm.ensure_ready_by_base_url`。管理外の宛先は素通し）。AI 補助ノードは起動の呼び出し自体が無かった。`auto_load` で切れる。
 - **R5**: Add-on の常駐の保持（`addon_runtime/ai_residency.py`）が `local_llm` 経由になり、Strata 選択中の 503 が無くなった。契約面（`/addon-runtime/{id}/ai/residency/*`）は不変。
