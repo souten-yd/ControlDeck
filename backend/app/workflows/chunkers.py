@@ -1,11 +1,9 @@
 """テキストのチャンク分割ストラテジ群。
 
-RAG の精度はチャンク設計で大きく変わるため、一般的な戦略を網羅する:
-- fixed: 文字数固定 + オーバーラップ
-- recursive: 区切り階層（段落→行→文→語）で目標サイズに寄せる
-- sentence: 文単位で目標サイズにまとめる
-- paragraph: 空行区切りの段落
-- markdown: 見出し(#)単位。親見出しをパンくずとして各チャンクへ付与
+方式は実際に使われる 3 つだけ（2026-11-30 統廃合。fixed・sentence・paragraph は本番の全コレクションが recursive で
+使っておらず消した。一般的な評価でも再帰分割が安定して高い）:
+- recursive: 区切り階層（段落→行→文→語）で目標サイズに寄せる（既定）
+- markdown: 見出し(#)単位。親見出しをパンくずとして各チャンクへ付与（Web・特許文献の取り込み）
 - parent_child: 子（小）で検索し親（大）を文脈として返すための階層分割
     - parent_mode="paragraph": 段落/大ブロックを親、その中を子に分割
     - parent_mode="full_doc": ドキュメント全体を親、全体を子に分割
@@ -27,9 +25,6 @@ class Chunk:
     metadata: dict = field(default_factory=dict)
 
 
-_SENT_RE = re.compile(r"(?<=[。．.!?！？\n])\s*")
-
-
 def _clean(text: str) -> str:
     return text.replace("\r\n", "\n").replace("\r", "\n").strip()
 
@@ -43,26 +38,6 @@ def fixed_chunks(text: str, size: int, overlap: int) -> list[str]:
     while start < len(text):
         out.append(text[start : start + size])
         start += step
-    return out
-
-
-def _split_sentences(text: str) -> list[str]:
-    return [s for s in _SENT_RE.split(text) if s.strip()]
-
-
-def sentence_chunks(text: str, size: int, overlap: int) -> list[str]:
-    sents = _split_sentences(_clean(text))
-    out: list[str] = []
-    cur = ""
-    for s in sents:
-        if cur and len(cur) + len(s) > size:
-            out.append(cur.strip())
-            # オーバーラップ: 末尾の overlap 文字を次チャンク先頭へ
-            cur = (cur[-overlap:] if overlap else "") + s
-        else:
-            cur += s
-    if cur.strip():
-        out.append(cur.strip())
     return out
 
 
@@ -169,12 +144,6 @@ def chunk(text: str, config: dict) -> list[Chunk]:
     overlap = int(config.get("overlap", 100) or 0)
     if not _clean(text):
         return []
-    if strategy == "fixed":
-        return [Chunk(t) for t in fixed_chunks(text, size, overlap)]
-    if strategy == "sentence":
-        return [Chunk(t) for t in sentence_chunks(text, size, overlap)]
-    if strategy == "paragraph":
-        return [Chunk(t) for t in paragraph_chunks(text, size)]
     if strategy == "markdown":
         return markdown_chunks(text, size)
     if strategy == "parent_child":
@@ -189,4 +158,4 @@ def chunk(text: str, config: dict) -> list[Chunk]:
     return [Chunk(t) for t in recursive_chunks(text, size, overlap)]
 
 
-STRATEGIES = ["recursive", "fixed", "sentence", "paragraph", "markdown", "parent_child"]
+STRATEGIES = ["recursive", "markdown", "parent_child"]

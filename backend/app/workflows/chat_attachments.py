@@ -220,6 +220,7 @@ async def register_chat_document(conv_id: str, text: str, source: str, *, basis:
     return await rag.add_document(
         conversation_collection(conv_id), cleaned[:800_000], source,
         config_override={"description": description, **_collection_embed_override()}, basis=basis,
+        kind="conversation",
     )
 
 
@@ -231,7 +232,7 @@ async def _save_pdf(conv_id: str, name: str, data: bytes) -> dict:
 
     try:
         text, pages = await asyncio.to_thread(pdf_import.extract, data)
-    except Exception as exc:  # pypdf等の解析失敗
+    except Exception as exc:  # PDF の解析失敗
         raise HTTPException(status_code=422, detail=f"文書を読み取れません: {exc}") from exc
     doc_id = await asyncio.to_thread(pdf_import.save, _attachment_dir(conv_id) / "documents", name, data, text, pages)
     chunks = 0
@@ -299,7 +300,7 @@ async def upload_attachment(
     try:
         # PDF の読み取りは重いことがあるので event loop の外で行う。
         text = await asyncio.to_thread(_extract_document_text, name, content_type, data)
-    except Exception as exc:  # pypdf等の解析失敗
+    except Exception as exc:  # PDF の解析失敗
         raise HTTPException(status_code=422, detail=f"文書を読み取れません: {exc}") from exc
     try:
         result = await _register_chat_document(conv_id, text, name)

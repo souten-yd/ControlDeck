@@ -81,7 +81,12 @@ def _require(tool: str) -> str:
     return path
 
 
-async def extract(path: Path, *, ocr: bool = True) -> Extracted:
+async def extract(path: Path, *, ocr: bool = True, max_pages: int | None = None, ocr_limit: int | None = None,
+                  images: bool = True) -> Extracted:
+    """PDF から文字を取り出す（PDF の読みはここだけ。知識の取り込み・チャットの添付・Web 調査が共通で使う）。
+
+    max_pages: 先頭の何ページまで読むか（超えても失敗にせず打ち切る。チャット・Web 用）。ocr_limit: OCR をかける最大ページ数。
+    images: 埋め込み画像・図表ページの検出（知識の取り込みだけ。文字だけ欲しい経路は False で速くする）。"""
     data = await asyncio.to_thread(path.read_bytes)
     if len(data) > MAX_PDF_BYTES:
         raise PdfError("PDF は 100MiB 以内にしてください")
@@ -95,12 +100,15 @@ async def extract(path: Path, *, ocr: bool = True) -> Extracted:
     page_count = int(match.group(1)) if match else 0
     if page_count <= 0:
         raise PdfError("ページがありません")
-    if page_count > MAX_PAGES:
+    if max_pages is None and page_count > MAX_PAGES:
         raise PdfError(f"ページが多すぎます（{MAX_PAGES} ページまで）")
-    code, out, _ = await _run(_require("pdftotext"), "-layout", "-enc", "UTF-8", str(path), "-", timeout=300)
+    if max_pages is not None:
+        page_count = min(page_count, max_pages)
+    code, out, _ = await _run(_require("pdftotext"), "-layout", "-enc", "UTF-8", "-l", str(page_count), str(path), "-",
+                              timeout=300)
     texts = out.decode("utf-8", "replace").split("\f") if code == 0 else []
     pages = [Page(i + 1, texts[i] if i < len(texts) else "") for i in range(page_count)]
-    image_pages = await _image_pages(path)
+    image_pages = await _image_pages(path) if images else set()
     for page in pages:
         page.has_images = page.number in image_pages
     tmp_root = data_dir() / "tmp" / "pdf"
@@ -108,7 +116,7 @@ async def extract(path: Path, *, ocr: bool = True) -> Extracted:
     with tempfile.TemporaryDirectory(dir=tmp_root) as tmp:
         work = Path(tmp)
         if ocr and shutil.which("tesseract"):
-            for page in pages:
+            for page in pages[:ocr_limit]:
                 if len(re.sub(r"\s", "", page.text)) >= OCR_MIN_CHARS:
                     continue
                 png = await render_page(path, page.number, dpi=200, work=work)
@@ -120,9 +128,21 @@ async def extract(path: Path, *, ocr: bool = True) -> Extracted:
                 if code == 0 and out.strip():
                     page.text = out.decode("utf-8", "replace")
                     page.method = "ocr"
-        images = await _embedded_images(path, work)
+        embedded = await _embedded_images(path, work) if images else []
     figure_pages = [p.number for p in pages if p.has_images or _FIGURE_HINT.search(p.text)][:MAX_FIGURE_PAGES]
-    return Extracted(hashlib.sha256(data).hexdigest(), page_count, pages, images, figure_pages)
+    return Extracted(hashlib.sha256(data).hexdigest(), page_count, pages, embedded, figure_pages)
+
+
+async def extract_text(data: bytes, *, max_pages: int, ocr: bool = True, ocr_limit: int | None = None) -> tuple[str, int]:
+    """PDF のバイト列から本文（ページ印なし）とページ数。チャットの添付・Web 調査の PDF 用。"""
+    tmp_root = data_dir() / "tmp" / "pdf"
+    tmp_root.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=tmp_root) as tmp:
+        path = Path(tmp) / "in.pdf"
+        await asyncio.to_thread(path.write_bytes, data)
+        got = await extract(path, ocr=ocr, max_pages=max_pages, ocr_limit=ocr_limit, images=False)
+    text = "\n\n".join(p.text.strip() for p in got.pages if p.text.strip())
+    return text.encode("utf-8", "replace").decode("utf-8"), got.page_count
 
 
 async def _image_pages(path: Path) -> set[int]:

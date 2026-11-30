@@ -122,6 +122,7 @@ async def _reingest(ref: str, describe_figures: bool, force: bool = False) -> st
     extra = {"license_input": license_input, "clauses": True, "meta": doc["meta"]} if license_input else {}
     result = await ingest.ingest_pdf(doc["collection"], path, title="", ext_id=doc["ext_id"],
                                      sensitivity=doc["sensitivity"], ai_use=doc["ai_use"], describe_figures=describe_figures,
+                                     kind="rebuild", allow_public=True,
                                      force=force, **extra)
     new_ref = f"{documents.parse_ref(ref)[0]}:{result['doc_id']}"
     if new_ref != ref:

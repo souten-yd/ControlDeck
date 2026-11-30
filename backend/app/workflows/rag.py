@@ -119,6 +119,8 @@ def _managed_embed_defaults() -> dict:
 def _merged(raw: dict) -> dict:
     cfg = dict(DEFAULT_CONFIG)
     cfg.update({k: v for k, v in (raw or {}).items() if k in DEFAULT_CONFIG})
+    if cfg.get("strategy") not in chunkers.STRATEGIES:
+        cfg["strategy"] = DEFAULT_CONFIG["strategy"]   # 廃止した分割方式（fixed・sentence・paragraph）で作った設定は再帰分割として扱う
     # 埋め込みが既定値のまま（=明示設定なし）なら管理中の推奨モデルへ動的追従
     if (cfg["embed_base_url"] == DEFAULT_CONFIG["embed_base_url"]
             and cfg["embed_model"] == DEFAULT_CONFIG["embed_model"]):
@@ -190,6 +192,12 @@ async def post_llm(base_url: str, model: str, path: str, payload: dict, *, api_k
         raise RagError(str(exc)) from exc
 
 
+def parse_embeddings(data: dict) -> list[list[float]]:
+    """埋め込み API（/embeddings）の応答から、入力の順のベクトルを取り出す。応答の読み方はここだけ
+    （RAG の取り込み・検索と、ワークフローの AI 補助ノードの embedding が同じ関数を使う）。"""
+    return [list(item["embedding"]) for item in data.get("data", [])]
+
+
 async def embed(texts: list[str], base_url: str, model: str, api_key: str) -> list[np.ndarray]:
     from app.models_mgmt import llama
     from app.models_mgmt.runtime_policy import ensure_gpu_profile
@@ -204,8 +212,7 @@ async def embed(texts: list[str], base_url: str, model: str, api_key: str) -> li
     r = await post_llm(base_url, model, "/embeddings", {"model": model, "input": texts}, api_key=api_key)
     if r.status_code >= 400:
         raise RagError(f"埋め込み API エラー {r.status_code}: {r.text[:200]}")
-    data = r.json()
-    return [np.array(item["embedding"], dtype=np.float32) for item in data["data"]]
+    return [np.array(vec, dtype=np.float32) for vec in parse_embeddings(r.json())]
 
 
 async def _embed_batched(texts: list[str], cfg: dict, api_key: str) -> list[np.ndarray]:
@@ -221,11 +228,13 @@ async def _embed_batched(texts: list[str], cfg: dict, api_key: str) -> list[np.n
 async def add_document(
     collection: str, text: str, source: str, api_key: str = "",
     config_override: dict | None = None, reset: bool = False, basis: str = "source_fact",
-    strategy: str | None = None,
+    strategy: str | None = None, kind: str = "document", public: bool = False,
 ) -> dict:
     """文書を取り込む。コレクション設定のチャンク戦略で分割し、埋め込み+全文索引に登録する。
 
-    basis: 原文の事実（source_fact）か、AI の回答（model_inference）か。AI の回答を根拠として扱わないため（計画 §10.2）。"""
+    basis: 原文の事実（source_fact）か、AI の回答（model_inference）か。AI の回答を根拠として扱わないため（計画 §10.2）。
+    kind: 入口の種類（intake.KIND_RULES。会話の資料は conversation・ノードは workflow・特許文献は patent_literature）。
+    public: 公開済みの資料として登録する（区分は入口が決める。機密の資料集へは public を明示したときだけ入る）。"""
     ref = await asyncio.to_thread(_ensure, collection)
     cfg = _merged(ref.config if ref else {})
     if config_override:
@@ -233,7 +242,8 @@ async def add_document(
     if ref is None or config_override:
         await asyncio.to_thread(set_config, collection, cfg)
     try:   # 入口の判定（埋め込みの前に。規格などは license_input の無いこの口からは入れない）
-        admission = await asyncio.to_thread(intake.admit, collection)
+        admission = await asyncio.to_thread(
+            lambda: intake.admit(collection, kind=kind, public=public))
     except store.KnowledgeError as exc:
         raise RagError(str(exc)) from exc
     # strategy: この文書だけの分け方（コレクションの設定は変えない）。Web の取り込みは見出しで分ける
@@ -246,6 +256,8 @@ async def add_document(
     # 以前は接続できないだけで取り込みが丸ごと失敗していた（2026-11-21 ボタンの確認で発見）。
     embed_error = ""
     try:
+        if not admission.embed_allowed:   # 利用が禁止の資料は AI 処理（埋め込み）へ送らない（入口の方針に従う）
+            raise RagError("この資料は AI 利用が禁止のため埋め込みません")
         embeddings: list = await _embed_batched([c.text for c in chunk_objs], cfg, api_key)
     except (RagError, httpx.HTTPError, OSError) as exc:
         embed_error = f"{type(exc).__name__}: {exc}"[:300]

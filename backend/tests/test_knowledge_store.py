@@ -62,7 +62,7 @@ def test_no_silent_truncation_and_batched_embedding(monkeypatch):
     fake, calls = _fake_embed()
     monkeypatch.setattr(rag, "embed", fake)
     text = "\n\n".join(f"段落{i}の本文です。" for i in range(2500))
-    result = run(rag.add_document("bulk", text, "big.txt", config_override={"strategy": "paragraph", "size": 20}))
+    result = run(rag.add_document("bulk", text, "big.txt", config_override={"strategy": "recursive", "size": 20}))
     assert result["added_chunks"] == result["total_chunks"] >= 2500
     assert max(calls) <= rag.EMBED_BATCH
 
@@ -73,7 +73,7 @@ def test_two_character_japanese_terms_hit_fulltext(monkeypatch):
     fake, _ = _fake_embed()
     monkeypatch.setattr(rag, "embed", fake)
     run(rag.add_document("ja", "定格電圧は二百ボルトとする。\n\n筐体は樹脂製。", "spec",
-                         config_override={"strategy": "paragraph", "size": 30}))
+                         config_override={"strategy": "recursive", "size": 30}))
     found = run(rag.search("ja", "電圧", 3, mode_override="fulltext"))
     assert found["count"] >= 1 and "電圧" in found["matches"][0]["text"]
     # 文章の質問でも 2-gram の OR で拾う

@@ -1,7 +1,7 @@
 """1 ページの取得（W1: HTTP）。Deep Research・Workflow・公開データの取得・Patent の調査が同じ `collect` を使う。
 
 - 接続は egress（解決した IP にそのまま接続）。リダイレクトは各段で同じ検査を通して最大 MAX_REDIRECTS 段。
-- 応答の大きさ・時間に上限。PDF は pypdf で（ページ数の上限）。HTML は extract（Trafilatura か従来の抽出）。
+- 応答の大きさ・時間に上限。PDF は pdf_ingest（Poppler）で（ページ数の上限）。HTML は extract（Trafilatura か従来の抽出）。
 - 失敗は例外にせず `status` で返す（blocked / timeout / empty / security_rejected / http_error / too_large /
   unsupported / captcha）。呼び出し側は status を見て扱いを決める。
 - 応答の形は docs/PLAN-web-collector.md §2（設計案 §7）に合わせる。
@@ -11,7 +11,6 @@ from __future__ import annotations
 import asyncio
 import datetime as dt
 import hashlib
-import io
 import re
 from urllib.parse import urljoin, urlsplit
 
@@ -130,18 +129,12 @@ def _decode(content: bytes, content_type: str) -> str:
     return content.decode("utf-8", errors="replace")
 
 
-def _pdf_text(content: bytes, limit_chars: int) -> str:
-    from pypdf import PdfReader
+async def _pdf_text(content: bytes, limit_chars: int) -> str:
+    """PDF の本文。読みは知識の取り込みと同じ pdf_ingest（Poppler）。Web 調査では時間のかかる OCR はしない。"""
+    from app.knowledge import pdf_ingest
 
-    reader = PdfReader(io.BytesIO(content))
-    pages, used = [], 0
-    for page in reader.pages[:PDF_MAX_PAGES]:
-        text = page.extract_text() or ""
-        pages.append(text)
-        used += len(text)
-        if used >= limit_chars:
-            break
-    return "\n\n".join(pages)
+    text, _ = await pdf_ingest.extract_text(content, max_pages=PDF_MAX_PAGES, ocr=False)
+    return text[:limit_chars]
 
 
 async def collect(url: str, *, mode: str = "article", timeout: float = TIMEOUT_S, max_bytes: int = MAX_BYTES,
@@ -223,10 +216,10 @@ async def collect(url: str, *, mode: str = "article", timeout: float = TIMEOUT_S
                      error=f"HTTP {status_code}")
     if "pdf" in content_type or current.casefold().endswith(".pdf") or content[:5] == b"%PDF-":
         try:
-            text = await asyncio.to_thread(_pdf_text, content, limit_chars)
+            text = await _pdf_text(content, limit_chars)
         except Exception as exc:  # noqa: BLE001 - 壊れた PDF
             return _page(url, "empty", **base, error=f"PDF を読めません: {exc}"[:300])
-        return _page(url, "success" if text.strip() else "empty", **base, markdown=text[:limit_chars], extractor="pypdf")
+        return _page(url, "success" if text.strip() else "empty", **base, markdown=text[:limit_chars], extractor="pdftotext")
     if content_type and "html" not in content_type and not content_type.startswith("text/"):
         return _page(url, "unsupported", **base, error=f"本文として扱えない種類: {content_type}")
     html = _decode(content, content_type)

@@ -402,8 +402,8 @@ async def ingest(records: list[dict]) -> dict:
     for rec in records:
         name, shard, kind = COLLECTIONS[rec["kind"]]
         if await asyncio.to_thread(store.find_collection, name) is None:
-            await asyncio.to_thread(store.create_collection, name, shard=shard, kind=kind, config=dict(rag.DEFAULT_CONFIG),
-                                    sensitivity="public", description="公開データの取得（公式 API・フィード）")
+            await asyncio.to_thread(intake.create_collection, name, policy_kind="public_source", shard=shard, kind=kind,
+                                    config=dict(rag.DEFAULT_CONFIG), description="公開データの取得（公式 API・フィード）")
         chunks = kingest.paragraph_chunks(rec["body"])
         model, _ = await kingest._embed(chunks, name)
         import hashlib
@@ -411,7 +411,7 @@ async def ingest(records: list[dict]) -> dict:
         result = await asyncio.to_thread(
             intake.intake, name, chunks, source=rec["source"], title=rec["title"], url=rec["url"],
             ext_id=rec["ext_id"], sha256=hashlib.sha256(rec["body"].encode()).hexdigest(), body=rec["body"],
-            meta={"biblio": rec["biblio"]}, model=model, sensitivity="public")
+            meta={"biblio": rec["biblio"]}, model=model, kind="public_source")
         # 公式 API・フィードから取った公開の資料は外へ出てよい（利用者の決定 2026-11-29。守るのは自分のアイデアと規格だけ）。
         # 既に機密で作られたコレクションは書き換えない（利用者が同じ所へ入れた文書まで公開にしない＝守る側に倒す）
         ref = f"{shard}:{result['doc_id']}"

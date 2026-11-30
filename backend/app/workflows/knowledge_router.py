@@ -67,9 +67,6 @@ def _strategies() -> list[dict]:
 
     labels = {
         "recursive": "再帰分割（既定・汎用）",
-        "fixed": "固定長",
-        "sentence": "文単位",
-        "paragraph": "段落単位",
         "markdown": "Markdown 見出し単位",
         "parent_child": "親子（子で検索し親を文脈に）",
     }

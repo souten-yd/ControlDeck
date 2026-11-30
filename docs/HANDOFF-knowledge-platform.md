@@ -31,6 +31,13 @@
 ControlDeck 本体は「関門を通せばマージと Release を毎回尋ねない」常設の承認がある（`docs/POLICY-autonomous-development.md`）。
 ただし本番データの変更・外部からの取得（pip・npm・モデル）・本番モデルの停止は、その都度の了承が要る。
 
+## 1.5 取り込みの統廃合（2026-11-30 段 1 済み・次は段 2）
+
+棚卸しと案 A: `~/ControlDeck-評価/2026-11-29-取り込みとRAG構築の道の棚卸し.md`。段 1（入口の方針・判定の集約・PDF の 1 系統化・使っていない分割の削除・旧 rag の片付けの道具）は `docs/implementation-status.md` の同名の節。
+- 知識の DB への書き込みと区分・AI 利用の判定は `knowledge/intake.py` だけ。文書の `meta.policy`（kind・sensitivity・ai_use・protected・store_fulltext）を後の段が読む。新しい経路は `intake.admit(kind=…)` を使い、自分で区分を決めない（`test_ingest_stage1.py` がコードで検査）。
+- 残り（段 2 以降）: 既存の文書へ方針を埋め戻す（今は方針の無い古い文書は従来の推測で守っている＝安全側。13,227 ニュース・293 会話・特許 1 件。件数と中身を照合してから）、段ごとの版と再処理の一般化、削除の増分、news.sqlite3 の二重（Noesis 正本）、全文検索 3 方式、HTML の取り出しの集約、essence・rag_graph と Noesis の抽出の統合。
+- 旧 `data/rag/*.db`（47 個）は未削除。`python -m app.knowledge.migrate --verify-legacy` で一致を確かめ、利用者の了承の後に `--clean-legacy --backup-dir` で移す。
+
 ## 2. いまの状態（2026-11-21）
 
 - PR **#473** をマージ（`7a5a647`）、**ControlDeck v0.102** として Release（2026-11-21）。worktree `/data1tb/ControlDeck/knowledge-platform` は以後の作業用。

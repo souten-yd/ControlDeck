@@ -10,7 +10,6 @@
 from __future__ import annotations
 
 import hashlib
-import io
 import json
 import logging
 import os
@@ -41,13 +40,15 @@ def repair_text(text: str) -> str:
 
 
 def extract(data: bytes) -> tuple[str, int]:
-    """PDF の文字とページ数。画像だけの PDF は文字が空になる。"""
-    from pypdf import PdfReader
+    """PDF の文字とページ数（スレッドから呼ぶ同期版）。PDF の読みは知識の取り込みと同じ pdf_ingest
+    （Poppler の pdftotext＋文字の無いページは Tesseract で OCR）。以前の pypdf は字形名（/uni30E6）のまま取り出し、
+    画像だけの PDF は空だった。OCR は先頭 MAX_PAGES ページまで（時間の上限）。"""
+    import asyncio
 
-    reader = PdfReader(io.BytesIO(data))
-    text = repair_text("\n\n".join((page.extract_text() or "") for page in reader.pages))
-    # 壊れた対応表からは UTF-8 にできない文字が出ることがある（保存と登録で落とさない）
-    return text.encode("utf-8", "replace").decode("utf-8"), len(reader.pages)
+    from app.knowledge import pdf_ingest
+
+    text, pages = asyncio.run(pdf_ingest.extract_text(data, max_pages=pdf_ingest.MAX_PAGES, ocr_limit=MAX_PAGES))
+    return repair_text(text), pages
 
 
 def save(folder: Path, name: str, data: bytes, text: str, pages: int) -> str:

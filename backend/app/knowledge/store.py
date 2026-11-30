@@ -927,7 +927,7 @@ def _hydrate(scored: list[tuple[float, str, int]], exclude_confidential: bool) -
                 marks = ",".join("?" * len(part))
                 for row in conn.execute(
                         "SELECT c.id, c.text, c.parent, c.locator, d.id AS doc_id, d.title, d.source, d.url, "
-                        "d.sensitivity, d.basis, d.ai_use, col.name AS collection FROM chunks c "
+                        "d.sensitivity, d.basis, d.ai_use, CASE WHEN json_valid(d.meta) THEN json_extract(d.meta,'$.policy') END AS policy, col.name AS collection FROM chunks c "
                         "JOIN documents d ON d.id=c.doc_id JOIN collections col ON col.id=c.collection_id "
                         f"WHERE c.id IN ({marks})", part):
                     rows[(shard, int(row["id"]))] = row
@@ -948,7 +948,7 @@ def _hydrate(scored: list[tuple[float, str, int]], exclude_confidential: bool) -
                     "chunk_ref": f"{shard}:{cid}", "doc_ref": f"{shard}:{row['doc_id']}",
                     "collection": row["collection"], "title": row["title"], "source": row["source"],
                     "url": row["url"], "sensitivity": row["sensitivity"], "basis": row["basis"], "ai_use": row["ai_use"],
-                    "locator": locator})
+                    "policy": row["policy"], "locator": locator})
     return out
 
 

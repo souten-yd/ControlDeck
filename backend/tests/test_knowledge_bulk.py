@@ -477,6 +477,8 @@ def test_roundtrip_preserves_all_fields_in_ndjson_and_csv(monkeypatch, tmp_path)
             assert got["sensitivity"] == doc["sensitivity"] and got["ai_use"] == doc["ai_use"]
             assert {(i["scheme"], i["value"]) for i in got["identifiers"]} == {
                 (i.scheme, i.value) for i in doc["identifiers"]}
+            policy = got["meta"].pop("policy")      # 方針は取り込み先の入口が決め直して付ける（元の値は運ばない）
+            assert policy["decided_by"] == "intake" and policy["sensitivity"] == doc["sensitivity"]
             assert got["meta"] == doc["meta"]
 
 

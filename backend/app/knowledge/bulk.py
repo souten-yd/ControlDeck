@@ -435,7 +435,6 @@ async def import_file(collection: str, path: Path, *, format: str = "", job=None
 
     label = "確認中" if dry_run else "取り込み中"
     imported = duplicates = failed = kept = 0
-    keep_confidential = ref.sensitivity == "confidential" and not allow_public
     duplicates_by = {"identifier": 0, "text": 0}
 
     def duplicate(kind: str) -> None:
@@ -459,9 +458,12 @@ async def import_file(collection: str, path: Path, *, format: str = "", job=None
     for index, (line_no, row, reason, digest) in enumerate(rows):
         if index % 200 == 0:
             await asyncio.sleep(0)       # 計画だけ（dry run）でも、ほかの要求を待たせない
-        if row is not None and keep_confidential and row["sensitivity"] == "public":
-            row["sensitivity"] = "confidential"     # 機密のコレクションでは下げない（docstring）
-            kept += 1
+        admission = None
+        if row is not None:
+            # 区分の決め方（機密の資料集は公開へ下げない）は入口だけ。計画（dry_run）も同じ関数で数える
+            admission = intake.admit(collection, kind="bulk", sensitivity=row["sensitivity"], ai_use=row["ai_use"],
+                                     allow_public=allow_public)
+            kept += 1 if admission.policy["sensitivity_kept"] else 0
         if row is None:
             fail(line_no, reason)
         else:
@@ -484,7 +486,7 @@ async def import_file(collection: str, path: Path, *, format: str = "", job=None
                         meta["imported_ext_id"] = row["ext_id"]
                     result = await ingest.ingest_text(
                         collection, row["text"], title=row["title"], source=row["source"], url=row["url"],
-                        sensitivity=row["sensitivity"], ai_use=row["ai_use"], meta=meta or None,
+                        admission=admission, meta=meta or None,
                         ext_id=f"import:{digest}", identifiers=row["identifiers"] or None, sha256=digest)
                     if result.get("unchanged"):
                         # ext_id は本文の SHA-256 から作るので、unchanged は本文が同じ場合。
@@ -528,7 +530,8 @@ def _export_record(ref: str) -> dict:
     return {"ref": ref, "title": doc["title"] or _first_line(text), "text": text,
             "source": doc["source"], "url": doc["url"], "sensitivity": doc["sensitivity"],
             "ai_use": doc["ai_use"], "identifiers": doc["identifiers"],
-            "references": doc["references"], "meta": doc["meta"]}
+            "references": doc["references"],
+            "meta": {k: v for k, v in doc["meta"].items() if k != "policy"}}   # 方針は取り込む側の入口が決め直す
 
 
 def _identifiers_cell(identifiers: list[dict]) -> str:

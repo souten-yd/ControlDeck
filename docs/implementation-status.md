@@ -13,6 +13,16 @@
 - AI アシスタントの OpenCode は `--network host` をやめて pod＋中継（設定に鍵も本物の token も置かない）。チームの「サンドボックスなし」設定（`codex_without_sandbox`）と codex の bwrap の調べを廃止し、箱の印（`boxed`・run の `sandbox: "box"`）へ。
 - 試験: `test_cli_box.py`（許可判定・断る記録・公開アドレスだけ・guard・ログインの写し・リーダーの口の中継・AI アシスタントの pod・実機の podman）。Nexarch の試験は箱の身代わり（conftest `_FakeBoxRun`）。実機: Claude・Codex が箱でログインして作業場に変更を作り、worktree で試験を流せた。
 - 残り: TUI・リーダーが OpenCode のとき・直結のエンドポイントは host network のまま、IdleWatch が箱の CPU を数えない、箱の中の git コミットはホスト側（`docs/ISSUES.md`）。
+## 取り込みの統廃合 段 1（2026-11-30・案 A）
+
+- 方針（policy）: 区分（sensitivity）・AI 利用（ai_use）・守る資料か（protected）・本文の保存の可否は `knowledge/intake.admit` が 1 回だけ決め、文書の `meta.policy` に付ける（列の `sensitivity`・`ai_use` は従来どおり維持）。種類（kind）ごとの規則は `intake.KIND_RULES`（document・bulk・workflow・patent_literature・rebuild・standard・news・public_source・conversation・web_research・generated）。資料集の作成も `intake.create_collection`（公開の種類だけ public）。
+- 後の段は方針を読むだけ: ingest の図表の説明・埋め込みは `Admission.embed_allowed`、`rag.add_document` も利用が prohibited なら埋め込まない。`protection.is_protected_doc` は meta.policy の protected を読み、方針の無い古い文書・列と食い違う方針は従来の推測（`intake.protected_for`。規則はここ 1 か所）へ戻る。`ai_use` が local_only・prohibited の列は方針に関わらず守る。検索の行（`store._hydrate`）と守るデータの指紋（content_guard）に方針が載る。
+- 経路の判定を消した: ingest の ai_use 分岐、bulk の公開→機密の引き下げ（intake へ。件数は `sensitivity_kept`）、patents の `_mark_public` の SQL 直書き（`rag.add_document(kind="patent_literature", public=…)` の 1 回の書き込みで決める）、news/rag.py の `sensitivity="public"`（kind=news）、sources・standards・migrate の資料集作成。news/rag.py も intake を通る（news.sqlite3 の二重と Noesis 同期は段 1 の対象外）。
+- PDF の読みを pdf_ingest の 1 系統へ: チャット添付（`pdf_import.extract`）・Web 調査（`web_collector/fetch._pdf_text`）の pypdf を廃止（`pdf_ingest.extract_text`。Web は OCR なし・ページ上限、チャットは OCR 先頭 40 ページまで）。実 PDF 6 本＋日本語のスキャン PDF で比較: 旧の語の再現率 0.87〜1.00（差は pypdf の語頭欠落）・速さ 2〜3 倍・スキャン PDF は旧 2 文字→新 96 文字（OCR）。
+- 分割の方式: `fixed`・`sentence`・`paragraph` を削除（本番の 59 コレクションは全て recursive）。markdown は特許文献の URL・Web が使うので残した。廃止した方式の設定は再帰分割として扱う。
+- 埋め込み: ワークフローの AI 補助ノードの embedding は応答の読み方を `rag.parse_embeddings` と共通化（送信は LLM の関所のまま）。
+- 旧 `data/rag/*.db` の片付け: `python -m app.knowledge.migrate --verify-legacy`（一致の確認だけ）→ 利用者の了承の後に `--clean-legacy --backup-dir DIR`（一致したものだけを消さずに移す）。
+- 試験: `test_ingest_stage1.py`（各入口が intake を通り方針が付く・判定が入口の外に無いことのコード検査・方針に後段が従う・PDF が劣らない・旧 rag の片付け）。
 
 ## 2026-11-30 Noesis の知識の「PC の写し」（計画 N3）
 - 利用者「データは QNAP に置き、PC にも保管する選択肢を ON/OFF で。よく使う DB を選んで保管」（計画 1.6.2）。`backend/app/knowledge/noesis_replica.py`。**既定は切（何も写さず、Noesis へも問い合わせない）**。

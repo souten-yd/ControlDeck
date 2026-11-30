@@ -15,10 +15,10 @@
 """
 from __future__ import annotations
 
-from app.knowledge import store
+from app.knowledge import intake, store
 
-PROTECTED_SHARDS = ("patents", "standards")
-LOCAL_ONLY_AI_USE = ("local_only", "prohibited")
+PROTECTED_SHARDS = intake.PROTECTED_SHARDS
+LOCAL_ONLY_AI_USE = intake.LOCAL_ONLY_AI_USE
 
 REFUSAL = "規格・自分のアイデアのコレクションはローカル LLM だけで使えます"
 EXPORT_REFUSAL = ("規格・自分のアイデア（特許の分野の非公開の文書）を含むコレクションは、外へ出す書き出しができません"
@@ -60,14 +60,18 @@ def is_noesis_vault_shard(shard_id: str) -> bool:
 
 
 def is_protected_doc(doc: dict) -> bool:
-    """この文書を、ローカル LLM 以外へ渡してはならないか。分野が分からない文書は、ai_use だけで判定する。"""
+    """この文書を、ローカル LLM 以外へ渡してはならないか。入口（intake）が書いた方針（meta.policy）の protected を読む。
+    方針の無い古い文書・方針と列が食い違う文書は、従来どおり分野・区分から推測する（同じ規則 intake.protected_for。安全側）。
+    分野が分からない文書は ai_use だけで判定する。"""
     if str(doc.get("ai_use") or "allowed") in LOCAL_ONLY_AI_USE:
-        return True
-    shard = _shard_of(doc)
-    if shard == "standards":
-        return True
+        return True      # 列が外へ出すなと言っているものは、方針が何と言っていても守る（二重の守り）
+    if _shard_of(doc) == "standards":
+        return True      # 規格の分野は方針の値に関係なく常に守る（方針が壊れても漏らさない。2026-11-30 Claude のレビュー）
+    policy = intake.policy_of(doc)
+    if policy is not None:
+        return bool(policy["protected"])
     # patents の分野は、公開と明示された文書だけ守らない（欠けていたら守る側）
-    return shard == "patents" and doc.get("sensitivity") != "public"
+    return intake.protected_for(_shard_of(doc), str(doc.get("sensitivity") or ""), str(doc.get("ai_use") or "allowed"))
 
 
 def is_protected_collection(name: str) -> bool:
@@ -81,9 +85,7 @@ def is_protected_collection(name: str) -> bool:
         return False
     if ref is None:
         return False
-    if ref.shard == "standards":
-        return True
-    return ref.shard == "patents" and ref.sensitivity != "public"
+    return intake.protected_for(ref.shard, ref.sensitivity, "allowed")
 
 
 def protected_collections(names) -> list[str]:
@@ -99,10 +101,10 @@ def sources_protected(sources) -> bool:
 def collection_has_protected_docs(ref: store.CollectionRef) -> bool:
     """書き出しを断る判定。standards の分野、または patents の分野に公開でない文書があれば True。
     （ai_use だけが local_only の一般の文書は、利用者が自分で決めた区分なので書き出しは今までどおり）"""
-    if ref.shard == "standards":
-        return True
-    if ref.shard != "patents":
-        return False
+    if intake.protected_for(ref.shard, "public", "allowed"):
+        return True      # 区分に関係なく守る分野（規格）
+    if not intake.protected_for(ref.shard, "confidential", "allowed"):
+        return False     # 区分で決まる分野（特許）以外は、ai_use だけの文書を書き出しから除く対象にしない
     conn = store.connect(ref.shard)
     try:
         return conn.execute("SELECT 1 FROM documents WHERE collection_id=? AND sensitivity!='public' LIMIT 1",

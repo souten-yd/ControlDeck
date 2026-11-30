@@ -1399,7 +1399,9 @@ async def node_ai_utility(config: dict, ctx: dict) -> dict:
     try:
         data = response.json()
         if operation == "embedding":
-            vectors = [item["embedding"] for item in data.get("data", [])]
+            from app.workflows import rag
+
+            vectors = rag.parse_embeddings(data)    # 埋め込み応答の読み方は RAG の取り込み・検索と共通
             return {"vectors": vectors, "count": len(vectors), "dim": len(vectors[0]) if vectors else 0,
                     "model": data.get("model") or model}
         if operation == "rerank":
@@ -2245,6 +2247,7 @@ async def node_rag_build(config: dict, ctx: dict) -> dict:
             api_key=str(config.get("api_key", "")),
             config_override=override,
             reset=bool(config.get("reset")),
+            kind="workflow",
         )
     except rag.RagError as e:
         raise NodeError(f"RAG 構築失敗: {e}")

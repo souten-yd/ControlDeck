@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 323 ファイル、3429 テスト（目的の未記入 93 ファイル）
+- backend: 324 ファイル、3440 テスト（目的の未記入 93 ファイル）
 - E2E: 168 spec、398 テスト
 
 ## backend（backend/tests）
@@ -2186,6 +2186,22 @@
 - `test_news_cards_cap_size_and_are_empty_when_not_linked`
 - `test_hub_link_call_accepts_a_short_timeout` — 検索の補助は待てないので、呼び出しごとに短い timeout を渡せる（既定の 30 秒を変えない）。
 - `test_the_module_sends_nothing_outside_the_hub` — 外へ送るのは hub_link.call だけ（httpx・requests・guarded_client を直に使わない）。
+
+### backend/tests/test_ingest_stage1.py
+
+目的: 取り込みの統廃合 段 1: 区分・保存・AI 利用の判定は入口（knowledge/intake.py）の 1 か所、後の段は方針（meta.policy）に従う。 根拠: 2026-11-29 利用者「ライセンス判定は入口を統合し、その前で判定してから登録。いろんな経路で判定しない」。 棚卸し ~/ControlDeck-評価/2026-11-29-取り込みとRAG構築の道の棚卸し.md（6 章の書き込み時の判定 9 か所・案 A）。 目的は 4 つ。 1. 各入口（API・ノード・会話の添付・特許文献・ニュース・公開データ・一括・作り直し）が intake を通り、方針が文書に付くこと。 2. 判定（区分の決定・公開化の SQL・ai_use の分岐）が入口の外のコードに無いこと（コードの検査）。 3. 後の段（守る資料の判定・埋め込み）が方針の値に従うこと。方針の無い古い文書・列と食い違う方針は従来の推測へ戻る（安全側）。 4. PDF の読みを pdf_ingest へ寄せても結果が劣らないこと（旧 pypdf との語の再現率）。旧 rag の片付けは一致したものだけを動かすこと。
+
+- `test_every_entrance_goes_through_intake_and_gets_a_policy` — 目的: 入口ごとに種類が intake へ渡り、区分・AI 利用・守るかが方針として文書に付く。
+- `test_bulk_import_clamps_public_rows_in_a_confidential_collection_via_intake` — 目的: 機密の資料集へ public の行を入れても機密のまま（入口の規則）。allow_public を明示したときだけ公開。件数は sensitivity_kept。
+- `test_write_refuses_values_not_decided_by_intake` — 目的: write へ区分・AI 利用を直接渡せない（経路が自前で決めない）。方針の無い入れ物は書けない。
+- `test_decisions_do_not_exist_outside_intake` — 目的: 区分・公開化・AI 利用の分岐が入口の外のコードに無い（コードの検査。判定を経路ごとに書き戻さない）。
+- `test_protection_reads_policy_and_falls_back_to_inference` — 目的: 守る資料かは方針の値を読む。方針が無い古い文書・列と食い違う方針は、分野・区分からの推測（安全側）。
+- `test_search_rows_carry_policy_and_cloud_search_follows_it` — 目的: 検索の行に方針が載り、後段（守る資料の除外）がそれに従う。特許の機密文書は cloud 向けに出ない。
+- `test_embedding_follows_prohibited_ai_use` — 目的: 利用が prohibited の資料は埋め込み（AI 処理）へ送らない。後の段は方針に従うだけ（自分では判定しない）。
+- `test_chat_attachment_and_web_pdf_use_the_main_parser_and_are_not_worse_than_pypdf` — 目的: チャット添付・Web 調査の PDF の読みを知識の取り込みと同じ pdf_ingest（Poppler）へ寄せても結果が劣らない。
+- `test_unused_chunk_strategies_are_removed_and_old_configs_fall_back` — 目的: 本番の全コレクションが使っていない方式（fixed・sentence・paragraph）を消す。既存の設定は再帰分割として扱う。
+- `test_legacy_cleanup_moves_only_files_that_match_the_migrated_data` — 目的: 旧 data/rag/*.db は、移行先に同じ断片が全部あるものだけを（消さずに）移す。未移行・不一致は動かさない。
+- `test_standards_are_protected_even_if_the_policy_says_otherwise` — 規格の分野は、meta の方針が「守らない」と言っていても守る（方針が壊れた・書き換えられたときの二重の守り）。
 
 ### backend/tests/test_inline_code.py
 
