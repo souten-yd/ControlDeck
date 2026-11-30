@@ -16,6 +16,12 @@
   env -u CONTROL_DECK_CONFIG .venv/bin/python -m app.knowledge.noesis_migrate plan   --source-db 写し.sqlite3 [--target-url URL --token-file F]   # dry_run（書かない）
   env -u CONTROL_DECK_CONFIG .venv/bin/python -m app.knowledge.noesis_migrate apply  --source-db 写し.sqlite3 --target-url URL --token-file F
   env -u CONTROL_DECK_CONFIG .venv/bin/python -m app.knowledge.noesis_migrate verify --source-db 写し.sqlite3 --target-url URL --token-file F
+
+機密（confidential）の文書は **金庫の分野（既定 general_vault）へ** 移す（利用者の決定 2026-11-30。--sensitivity confidential）。
+- 会話の添付（collection chat-*。kind=conversation を含む）も移す（meta.controldeck.conversation に会話の印）。守る資料（protection.is_protected_doc が真。ai_use が allowed でないものを含む）は
+  公開と同じく **読まない・移さない**（件数だけ報告）。区分と方針は intake.effective_policy をそのまま渡し、Noesis の入口が金庫の決まり（confidential・ai_use は local_only 以上）で受ける。
+- 金庫の分野は Noesis の管理者が先に足す（id が _vault で終わる分野は常に金庫）。連携の鍵に vault の範囲（つなぐ前に Noesis の設定 link.allow_vault を入）が要る。無ければ plan・apply が理由つきで断る。
+- purge: この道具が入れた文書（識別子 controldeck:）だけを宛先の分野から消す（戻し方。元は触らない）。
 """
 from __future__ import annotations
 
@@ -36,6 +42,8 @@ from app.news import hub_link
 
 SOURCE_SHARD = "general"       # N4 の対象は一般の分野だけ（特許・規格は N5・N6）
 TARGET_SHARD = "general"       # Noesis の公開の分野（registry.BUILTIN の general）
+VAULT_SHARD = "general_vault"  # 機密（confidential）の行き先。Noesis の金庫の分野（id が _vault で終わる分野は常に金庫。事前に管理者が足す。無ければ plan・apply が断る）
+SENSITIVITIES = ("public", "confidential")
 IDENT_PREFIX = "controldeck"
 META_VERSION = 1
 # Noesis の入口（knowledge/intake.py）の上限。入口が黙って切り詰めると中身の指紋が合わなくなるので、送る前にここで切り、切った件数を数える
@@ -48,6 +56,25 @@ POST_TIMEOUT = 180.0
 
 class MigrateError(Exception):
     """利用者に見せてよい理由つきの失敗。"""
+
+
+def default_shard(sensitivity: str) -> str:
+    return VAULT_SHARD if sensitivity == "confidential" else TARGET_SHARD
+
+
+def expected_flags(sensitivity: str) -> tuple[str, str]:
+    """Noesis に入った後の (区分, ai_use)。金庫の分野は入口が常に confidential・ai_use を local_only 以上にする（allowed の文書も local_only で入る。Noesis の LLM には ai_use に関わらず入らない）。"""
+    return ("confidential", "local_only") if sensitivity == "confidential" else ("public", "allowed")
+
+
+def _check_sensitivity(sensitivity: str, shard: str) -> None:
+    if sensitivity not in SENSITIVITIES:
+        raise MigrateError("--sensitivity は public か confidential です")
+    vault_id = shard.endswith("_vault")
+    if sensitivity == "confidential" and not vault_id:
+        raise MigrateError("機密（confidential）の文書は金庫の分野（id が _vault で終わる分野。既定 general_vault）へだけ移せます")
+    if sensitivity == "public" and (vault_id or shard == "standards"):
+        raise MigrateError("公開の文書を金庫の分野へは移しません")
 
 
 # ---- 中身の指紋（Noesis の knowledge/shardstore.doc_fingerprint と同じ作り。両方の試験が同じ固定値で縛る） ----
@@ -88,12 +115,14 @@ def _has_table(conn: sqlite3.Connection, name: str) -> bool:
     return conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (name,)).fetchone() is not None
 
 
-def classify(row: sqlite3.Row) -> str | None:
-    """移してよいか。None は移してよい、文字列は移さない理由。判定は ControlDeck の関所（protection・intake）に任せる。"""
-    if row["ckind"] == "conversation":
+def classify(row: sqlite3.Row, sensitivity: str = "public") -> str | None:
+    """移してよいか。None は移してよい、文字列は移さない理由。判定は ControlDeck の関所（protection・intake）に任せる。
+    公開の移行は会話の資料（kind=conversation）を移さない。機密の移行（金庫へ）は、利用者の決定（2026-11-30）で会話の添付（collection chat-*）も移す。
+    守る資料（protection.is_protected_doc。ai_use が allowed でないものを含む）はどちらも移さない。"""
+    if sensitivity == "public" and row["ckind"] == "conversation":
         return "conversation"
-    if row["sensitivity"] != "public":
-        return "not_public"
+    if row["sensitivity"] != sensitivity:
+        return f"not_{sensitivity}"
     if row["ai_use"] != "allowed":
         return f"ai_use:{row['ai_use']}"
     doc = {"shard": SOURCE_SHARD, "sensitivity": row["sensitivity"], "ai_use": row["ai_use"], "meta": row["meta"], "collection": row["cname"]}
@@ -102,14 +131,15 @@ def classify(row: sqlite3.Row) -> str | None:
     return None
 
 
-def candidates(conn: sqlite3.Connection):
-    """区分が公開の文書の行（中身は読まない。meta は方針の判定に要る）。公開でない文書は読まない。"""
+def candidates(conn: sqlite3.Connection, sensitivity: str = "public"):
+    """指定の区分（既定は公開）の文書の行（中身は読まない。meta は方針の判定に要る）。ほかの区分の文書は読まない。"""
     return conn.execute("SELECT d.id, d.collection_id, d.ext_id, d.title, d.source, d.url, d.sha256, d.sensitivity, d.basis, d.meta, d.chunk_count, d.created, d.updated, d.ai_use, "
-                        "c.name AS cname, c.kind AS ckind FROM documents d JOIN collections c ON c.id = d.collection_id WHERE d.sensitivity = ? ORDER BY d.id", ("public",))
+                        "c.name AS cname, c.kind AS ckind FROM documents d JOIN collections c ON c.id = d.collection_id WHERE d.sensitivity = ? ORDER BY d.id", (sensitivity,))
 
 
-def count_non_public(conn: sqlite3.Connection) -> int:
-    return int(conn.execute("SELECT COUNT(*) FROM documents WHERE sensitivity != 'public'").fetchone()[0])
+def count_non_public(conn: sqlite3.Connection, sensitivity: str = "public") -> int:
+    """指定の区分でない文書の数（読まない・数えるだけ）。"""
+    return int(conn.execute("SELECT COUNT(*) FROM documents WHERE sensitivity != ?", (sensitivity,)).fetchone()[0])
 
 
 @dataclass
@@ -144,8 +174,9 @@ def _stages(conn: sqlite3.Connection, doc_id: int) -> dict | None:
     return out
 
 
-def build(conn: sqlite3.Connection, row: sqlite3.Row, *, embed_model: str, target_shard: str = TARGET_SHARD) -> Item:
+def build(conn: sqlite3.Connection, row: sqlite3.Row, *, embed_model: str, target_shard: str | None = None, sensitivity: str = "public") -> Item:
     """文書 1 件を Noesis の POST /knowledge/documents の形にする（読むだけ）。入口の上限を超える文書は skip に理由を入れる。"""
+    target_shard = target_shard or default_shard(sensitivity)
     ident = ident_of(row["cname"], row["ext_id"], int(row["id"]))
     policy = intake.effective_policy({"shard": SOURCE_SHARD, "sensitivity": row["sensitivity"], "ai_use": row["ai_use"], "meta": row["meta"], "collection": row["cname"]})
     store_fulltext = policy.get("store_fulltext") is not False
@@ -209,33 +240,35 @@ def build(conn: sqlite3.Connection, row: sqlite3.Row, *, embed_model: str, targe
     cd = {"v": META_VERSION, "collection": row["cname"], "collection_kind": row["ckind"], "ext_id": row["ext_id"], "doc_id": int(row["id"]), "basis": row["basis"],
           "created": row["created"], "updated": row["updated"], "sha256": row["sha256"], "policy": policy, "stages": _stages(conn, int(row["id"])), "embed": embed,
           "blank_chunks_dropped": blank, "identifiers": own}
+    if sensitivity == "confidential" and str(row["cname"]).startswith("chat-"):
+        cd["conversation"] = {"collection": row["cname"], "id": str(row["cname"])[len("chat-"):]}      # チャットの添付。後で会話から引けるように会話の印を残す（公開の移行の meta は変えない）
     meta = {"controldeck": cd}
     if len(json.dumps(meta, ensure_ascii=False)) > META_MAX:
         cd["identifiers"] = []
-    pol = {"ai_use": "allowed", "store_fulltext": store_fulltext, "sensitivity": "public", "basis": str(row["basis"] or "source_fact"),
-           "decision": {"by": "controldeck-n4", "policy_v": policy.get("v"), "protected": bool(policy.get("protected"))}}
+    pol = {"ai_use": "allowed", "store_fulltext": store_fulltext, "sensitivity": sensitivity, "basis": str(row["basis"] or "source_fact"),
+           "decision": {"by": "controldeck-n4" if sensitivity == "public" else "controldeck-n4-vault", "policy_v": policy.get("v"), "protected": bool(policy.get("protected"))}}
     payload = {"shard": target_shard, "ident": ident, "kind": "other", "title": title, "url": url, "source": source, "meta": meta, "body": body if store_fulltext else None,
                "chunks": chunks, "vectors": send_vectors, "policy": pol}
     return Item(ident, int(row["id"]), payload, fingerprint("other", title, url, source, payload["body"], chunks), meta_fingerprint(meta),
                 len(send_vectors or []), embed["state"], clamped)
 
 
-def select(conn: sqlite3.Connection, *, embed_model: str, limit: int = 0):
-    """移す文書を順に返す（Item）。移さない文書は理由を数える。戻りの (items, skipped, non_public)。"""
+def select(conn: sqlite3.Connection, *, embed_model: str, limit: int = 0, sensitivity: str = "public", target_shard: str | None = None):
+    """移す文書を順に返す（Item）。移さない文書は理由を数える。戻りの (items, skipped, 指定の区分でない文書の数)。"""
     items, skipped = [], {}
-    for row in candidates(conn):
-        why = classify(row)
+    for row in candidates(conn, sensitivity):
+        why = classify(row, sensitivity)
         if why:
             skipped[why] = skipped.get(why, 0) + 1
             continue
-        item = build(conn, row, embed_model=embed_model)
+        item = build(conn, row, embed_model=embed_model, target_shard=target_shard, sensitivity=sensitivity)
         if item.skip:
             skipped[item.skip] = skipped.get(item.skip, 0) + 1
             continue
         items.append(item)
         if limit and len(items) >= limit:
             break
-    return items, skipped, count_non_public(conn)
+    return items, skipped, count_non_public(conn, sensitivity)
 
 
 # ---- Noesis ----
@@ -243,12 +276,13 @@ def select(conn: sqlite3.Connection, *, embed_model: str, limit: int = 0):
 class Target:
     """Noesis の宛先。url・token を渡さなければ、つないで確かめた本番の Noesis（hub_link の保存した値）。"""
 
-    def __init__(self, url: str | None = None, token: str | None = None, shard: str = TARGET_SHARD) -> None:
+    def __init__(self, url: str | None = None, token: str | None = None, shard: str = TARGET_SHARD, vault: bool = False) -> None:
         if bool(url) != bool(token):
             raise MigrateError("宛先の URL と鍵は両方を渡してください（片方だけは使えません）")
         self.url = hub_link.normalize_url(url) if url else None
         self.token = token
         self.shard = shard
+        self.vault = vault      # 金庫の分野へ書く（連携の鍵の vault の範囲が要る。目録・分野の一覧は include_vault=true で読む）
 
     @property
     def production(self) -> bool:
@@ -261,13 +295,28 @@ class Target:
         """この道具が入れた文書（識別子が controldeck: で始まるもの）の目録。ident → 行。"""
         out, after = {}, 0
         while True:
-            page = self.call("GET", f"/knowledge/manifest/{self.shard}", params={"after_id": after, "limit": PAGE})
+            page = self.call("GET", f"/knowledge/manifest/{self.shard}", params={"after_id": after, "limit": PAGE, **({"include_vault": "true"} if self.vault else {})})
             for d in page.get("docs", []):
                 if str(d.get("ident", "")).startswith(IDENT_PREFIX + ":"):
                     out[d["ident"]] = d
             after = page.get("next_after")
             if not after:
                 return out
+
+
+    def check_shard(self) -> None:
+        """宛先の分野が Noesis にあり、金庫かどうかが移行の向き（機密→金庫・公開→公開）と合うことを確かめる。合わなければ書かない。"""
+        try:
+            listing = self.call("GET", "/knowledge/shards", params={"include_vault": "true"} if self.vault else None)
+        except hub_link.HubError as exc:
+            if exc.status == 403:
+                raise MigrateError("連携の鍵に金庫（vault）の範囲がありません。Noesis の設定 link.allow_vault を入にして、つなぎ直してください") from None
+            raise
+        row = next((s for s in listing.get("shards", []) if s.get("id") == self.shard), None)
+        if row is None:
+            raise MigrateError(f"Noesis に分野 {self.shard} がありません（管理者が設定の「知識の分野」で金庫の分野として足してください）")
+        if bool(row.get("vault")) != self.vault:
+            raise MigrateError(f"分野 {self.shard} は{'金庫' if row.get('vault') else '公開'}の分野です。移行の向きと合いません")
 
 
 def read_token(path: str) -> str:
@@ -280,9 +329,10 @@ def read_token(path: str) -> str:
     return token
 
 
-def _same(item: Item, theirs: dict) -> bool:
+def _same(item: Item, theirs: dict, sensitivity: str = "public") -> bool:
+    sens, use = expected_flags(sensitivity)
     return (theirs.get("fp") == item.fp and theirs.get("meta_fp") == item.meta_fp and int(theirs.get("n_vecs") or 0) == item.n_vecs
-            and theirs.get("sensitivity") == "public" and theirs.get("ai_use") == "allowed")
+            and theirs.get("sensitivity") == sens and theirs.get("ai_use") == use)
 
 
 def _summary(items: list[Item]) -> dict:
@@ -294,21 +344,26 @@ def _summary(items: list[Item]) -> dict:
             "collections": sorted({it.payload["meta"]["controldeck"]["collection"] for it in items})}
 
 
-def run(source_db, target: Target | None, *, apply: bool = False, embed_model: str = "", limit: int = 0, progress=None) -> dict:
+def run(source_db, target: Target | None, *, apply: bool = False, embed_model: str = "", limit: int = 0, progress=None, sensitivity: str = "public") -> dict:
     """計画（apply=False。dry_run）または移行。Noesis の目録で、新規・更新・同じ（送らない）に分ける。再実行しても同じ結果になる。"""
     started = time.monotonic()
     if apply and target is None:
         raise MigrateError("書き込むには宛先（Target）が要ります")
+    shard = target.shard if target else default_shard(sensitivity)
+    _check_sensitivity(sensitivity, shard)
+    if target is not None and target.vault != (sensitivity == "confidential"):
+        raise MigrateError("宛先の指定（金庫か公開か）と --sensitivity が合いません")
     conn = open_ro(source_db)
     try:
-        items, skipped, non_public = select(conn, embed_model=embed_model, limit=limit)
+        items, skipped, non_public = select(conn, embed_model=embed_model, limit=limit, sensitivity=sensitivity, target_shard=shard)
     finally:
         conn.close()
-    report = {"mode": "apply" if apply else "dry_run", "source_shard": SOURCE_SHARD, "target_shard": target.shard if target else TARGET_SHARD, "selected": len(items), "skipped": skipped,
-              "excluded_not_public": non_public, **_summary(items)}
+    report = {"mode": "apply" if apply else "dry_run", "source_shard": SOURCE_SHARD, "target_shard": shard, "sensitivity": sensitivity, "selected": len(items), "skipped": skipped,
+              f"excluded_not_{sensitivity}": non_public, **_summary(items)}
     theirs: dict[str, dict] = {}
     if target is not None:
         try:
+            target.check_shard()
             theirs = target.manifest()
         except hub_link.HubError as exc:
             if apply:
@@ -319,7 +374,7 @@ def run(source_db, target: Target | None, *, apply: bool = False, embed_model: s
     todo = []
     for it in items:
         old = theirs.get(it.ident)
-        kind = "same" if old is not None and _same(it, old) else "update" if old is not None else "new"
+        kind = "same" if old is not None and _same(it, old, sensitivity) else "update" if old is not None else "new"
         plan[kind] += 1
         if kind != "same":
             todo.append(it)
@@ -331,7 +386,7 @@ def run(source_db, target: Target | None, *, apply: bool = False, embed_model: s
     errors: list[dict] = []
     for n, it in enumerate(todo, 1):
         try:
-            res = target.call("POST", "/knowledge/documents", json_body=it.payload, timeout=POST_TIMEOUT)
+            res = target.call("POST", "/knowledge/documents", json_body={**it.payload, **({"include_vault": True} if target.vault else {})}, timeout=POST_TIMEOUT)
         except hub_link.HubError as exc:
             done["failed"] += 1
             errors.append({"ident": it.ident, "error": exc.message[:200], "status": exc.status})
@@ -357,14 +412,19 @@ def run(source_db, target: Target | None, *, apply: bool = False, embed_model: s
     return report
 
 
-def verify(source_db, target: Target, *, embed_model: str = "") -> dict:
+def verify(source_db, target: Target, *, embed_model: str = "", sensitivity: str = "public") -> dict:
     """照合: 元の選んだ文書と Noesis の目録を、件数・文書ごとの中身の指紋・埋め込みの数・区分・meta で突き合わせる。全体の指紋（sha256）も出す。"""
+    _check_sensitivity(sensitivity, target.shard)
+    if target.vault != (sensitivity == "confidential"):
+        raise MigrateError("宛先の指定（金庫か公開か）と --sensitivity が合いません")
     conn = open_ro(source_db)
     try:
-        items, skipped, non_public = select(conn, embed_model=embed_model)
+        items, skipped, non_public = select(conn, embed_model=embed_model, sensitivity=sensitivity, target_shard=target.shard)
     finally:
         conn.close()
+    target.check_shard()
     theirs = target.manifest()
+    want_sens, want_use = expected_flags(sensitivity)
     expected = {it.ident: it for it in items}
     missing = sorted(i for i in expected if i not in theirs)
     mismatch = []
@@ -373,7 +433,7 @@ def verify(source_db, target: Target, *, embed_model: str = "") -> dict:
         if t is None:
             continue
         bad = [k for k, ok in (("fp", t.get("fp") == it.fp), ("meta_fp", t.get("meta_fp") == it.meta_fp), ("n_vecs", int(t.get("n_vecs") or 0) == it.n_vecs),
-                               ("sensitivity", t.get("sensitivity") == "public"), ("ai_use", t.get("ai_use") == "allowed")) if not ok]
+                               ("sensitivity", t.get("sensitivity") == want_sens), ("ai_use", t.get("ai_use") == want_use)) if not ok]
         if bad:
             mismatch.append({"ident": ident, "fields": bad})
     extra = sorted(i for i in theirs if i not in expected)      # Noesis にあって、元の選んだ集合に無い（元で消された・条件が変わった）。消さない
@@ -382,12 +442,31 @@ def verify(source_db, target: Target, *, embed_model: str = "") -> dict:
     ok = not missing and not mismatch and agg_src == agg_dst
     return {"ok": ok, "expected": len(expected), "noesis": len(theirs), "matched": len(expected) - len(missing) - len(mismatch), "missing": missing[:20], "missing_count": len(missing),
             "mismatch": mismatch[:20], "mismatch_count": len(mismatch), "extra_in_noesis": extra[:20], "extra_count": len(extra), "fingerprint_source": agg_src, "fingerprint_noesis": agg_dst,
-            "skipped": skipped, "excluded_not_public": non_public}
+            "sensitivity": sensitivity, "shard": target.shard, "skipped": skipped, f"excluded_not_{sensitivity}": non_public}
+
+
+# ---- 戻す（この道具が入れた文書だけを Noesis から消す） ----
+
+def purge(target: Target) -> dict:
+    """この道具が入れた文書（識別子が controldeck: で始まるもの）だけを宛先の分野から消す（Noesis は墓標を残す）。元の ControlDeck の文書は触らない・ほかの文書（手で入れたもの）も消さない。
+    消したあと同じ移行をやり直せる（冪等）。"""
+    target.check_shard()
+    docs = target.manifest()
+    done = {"deleted": 0, "failed": 0}
+    errors: list[dict] = []
+    for ident, row in docs.items():
+        try:
+            target.call("DELETE", f"/knowledge/documents/{target.shard}/{int(row['id'])}", params={"include_vault": "true"} if target.vault else None)
+            done["deleted"] += 1
+        except hub_link.HubError as exc:
+            done["failed"] += 1
+            errors.append({"ident": ident, "error": exc.message[:200], "status": exc.status})
+    return {"mode": "purge", "shard": target.shard, "found": len(docs), **done, "errors": errors[:20]}
 
 
 # ---- 公開の行だけの写しを作る（検証用） ----
 
-def copy_public(source_db, out_db, *, embed_model: str = "", limit: int = 0) -> dict:
+def copy_public(source_db, out_db, *, embed_model: str = "", limit: int = 0, sensitivity: str = "public") -> dict:
     """元の DB から、移す条件（select と同じ判定）を通る文書だけを、新しい DB ファイルへ写す。区分が公開でない行は読まない。元は読み取り専用。
     検証用の隔離環境で、本番の DB に触れずに移行と検索を試すために使う。写し先は data/knowledge/general.sqlite3 と同じ形（store.SCHEMA）。"""
     out = Path(out_db)
@@ -395,7 +474,7 @@ def copy_public(source_db, out_db, *, embed_model: str = "", limit: int = 0) -> 
         raise MigrateError(f"写し先が既にあります（上書きしません）: {out}")
     src = open_ro(source_db)
     try:
-        items, skipped, non_public = select(src, embed_model=embed_model, limit=limit)
+        items, skipped, non_public = select(src, embed_model=embed_model, limit=limit, sensitivity=sensitivity)
         doc_ids = [it.doc_id for it in items]
     finally:
         src.close()
@@ -433,7 +512,7 @@ def copy_public(source_db, out_db, *, embed_model: str = "", limit: int = 0) -> 
         counts = {t: dst.execute(f"SELECT COUNT(*) FROM {t}").fetchone()[0] for t in ("collections", "documents", "chunks", "vectors", "bodies")}
     finally:
         dst.close()
-    return {"out": str(out), "copied": counts, "skipped": skipped, "excluded_not_public": non_public}
+    return {"out": str(out), "copied": counts, "skipped": skipped, f"excluded_not_{sensitivity}": non_public}
 
 
 # ---- CLI ----
@@ -442,12 +521,12 @@ def _target_from(args) -> Target | None:
     if args.target_url:
         if not args.token_file:
             raise MigrateError("--target-url には --token-file が要ります")
-        return Target(args.target_url, read_token(args.token_file), args.target_shard)
+        return Target(args.target_url, read_token(args.token_file), args.target_shard, vault=args.sensitivity == "confidential")
     if args.linked:
-        if args.command == "apply" and not args.confirm_production:
+        if args.command in ("apply", "purge") and not args.confirm_production:
             raise MigrateError("つないでいる本番の Noesis へ書くには --confirm-production が要ります（試すときは --target-url で検証用の Noesis を指定してください）")
-        return Target(None, None, args.target_shard)
-    if args.command in ("apply", "verify"):
+        return Target(None, None, args.target_shard, vault=args.sensitivity == "confidential")
+    if args.command in ("apply", "verify", "purge"):
         raise MigrateError("宛先を指定してください（--target-url と --token-file。本番は --linked）")
     return None
 
@@ -464,9 +543,10 @@ def _default_embed_model() -> str:
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="noesis_migrate", description=__doc__.split("\n")[0])
     sub = ap.add_subparsers(dest="command", required=True)
-    for name in ("plan", "apply", "verify", "copy-public"):
+    for name in ("plan", "apply", "verify", "purge", "copy-public"):
         p = sub.add_parser(name)
         p.add_argument("--source-db", default="", help="元の general.sqlite3（既定は設定の知識の置き場）。読み取り専用で開く")
+        p.add_argument("--sensitivity", default="public", choices=SENSITIVITIES, help="移す区分。public（既定）は公開の分野へ、confidential は Noesis の金庫の分野へ（守る資料は移さない）")
         p.add_argument("--embed-model", default=None, help="Noesis 側の埋め込みのモデル名。全チャンクがこれと同じなら持ち込む（既定は ControlDeck の RAG の設定）")
         if name == "copy-public":
             p.add_argument("--out", required=True)
@@ -474,24 +554,30 @@ def main(argv: list[str] | None = None) -> int:
             continue
         p.add_argument("--target-url", default="")
         p.add_argument("--token-file", default="")
-        p.add_argument("--target-shard", default=TARGET_SHARD)
+        p.add_argument("--target-shard", default=None, help="Noesis の分野（既定: public は general、confidential は general_vault）")
         p.add_argument("--linked", action="store_true", help="つないでいる本番の Noesis を宛先にする")
-        if name != "verify":
+        if name not in ("verify", "purge"):
             p.add_argument("--limit", type=int, default=0)
-        if name == "apply":
+        if name in ("apply", "purge"):
             p.add_argument("--confirm-production", action="store_true")
     args = ap.parse_args(argv)
     try:
         source = args.source_db or str(store.shard_path(SOURCE_SHARD))
         embed = args.embed_model if args.embed_model is not None else _default_embed_model()
         if args.command == "copy-public":
-            result = copy_public(source, args.out, embed_model=embed, limit=args.limit)
+            result = copy_public(source, args.out, embed_model=embed, limit=args.limit, sensitivity=args.sensitivity)
         else:
+            args.target_shard = args.target_shard or default_shard(args.sensitivity)
+            _check_sensitivity(args.sensitivity, args.target_shard)
             target = _target_from(args)
-            if args.command == "verify":
-                result = verify(source, target, embed_model=embed)
+            if args.command == "purge":
+                if target is None:
+                    raise MigrateError("宛先を指定してください（--target-url と --token-file。本番は --linked --confirm-production）")
+                result = purge(target)
+            elif args.command == "verify":
+                result = verify(source, target, embed_model=embed, sensitivity=args.sensitivity)
             else:
-                result = run(source, target, apply=args.command == "apply", embed_model=embed, limit=args.limit, progress=lambda m: print(m, file=sys.stderr))
+                result = run(source, target, apply=args.command == "apply", embed_model=embed, limit=args.limit, progress=lambda m: print(m, file=sys.stderr), sensitivity=args.sensitivity)
     except (MigrateError, hub_link.HubError) as exc:
         print(f"失敗: {getattr(exc, 'message', None) or exc}", file=sys.stderr)
         return 2
