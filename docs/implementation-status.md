@@ -1,5 +1,9 @@
 # 実装状況
 
+## 2026-11-30 ゲートウェイの「いま使われているか」（GET /api/v1/llm/v1/status）
+- Noesis が推論 PC の LLM の空きを見て、背景で分析を流すための口。`/v1/chat/completions` の要求を前景・背景（ヘッダー `X-LLM-Priority: background`）に分けて処理中の数を数え、`{active_requests, background_requests, last_foreground_at, loaded, now}` を返す。認証は `/v1/models` と同じ、上流の中継設定のときは中継。時刻は前景の開始と終了で更新、数は例外・ストリームの送り終わり・切断で戻す（`gateway.gateway_chat` が `_gateway_chat` を包む）。
+- 試験: `test_gateway_status.py`。**未検証**: 実機の Noesis からの呼び出し。数はプロセス内（複数 worker では合算されない）。
+
 ## 2026-11-30 N4（一般の公開の知識の Noesis への移行の道具）と N7 の土台（影の読み）
 - **N4**: `backend/app/knowledge/noesis_migrate.py`（`plan`＝dry_run・`apply`・`verify`・`copy-public`）。対象は一般（general）の公開の文書だけ。守るかの判定は既存の関門（`protection.is_protected_doc`・`intake.effective_policy`）を使い、新しい判定を書かない。区分が公開でない文書は SQL の段階で読まない。会話の資料・ai_use が allowed でないもの・守る資料は移さない。
   移すもの: 文書・本文・チャンクと位置・方針（policy）・段の版（doc_stages）・埋め込み（全チャンクが `--embed-model` と同じなら持ち込み、違えば `meta.controldeck.embed.state=rebuild` の印だけ）。書くのは Noesis の `POST /knowledge/documents`（入口 intake）だけ・通信は `hub_link.call` の 1 本。元の DB は `mode=ro` で開く。冪等・再開は Noesis の `GET /knowledge/manifest/{分野}`（中身の指紋）で「同じ内容は送らない」。照合は件数・文書ごとの sha256・埋め込みの数・区分・全体の指紋。本番へは `--linked --confirm-production` のときだけ。

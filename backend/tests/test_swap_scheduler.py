@@ -442,6 +442,7 @@ class GwRequest:
     def __init__(self, model, stream=False):
         self.model = model
         self.stream = stream
+        self.headers = {}
 
     async def json(self):
         return {"model": self.model, "stream": self.stream, "messages": [{"role": "user", "content": "hi"}]}

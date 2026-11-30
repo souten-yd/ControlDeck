@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 328 ファイル、3486 テスト（目的の未記入 92 ファイル）
+- backend: 329 ファイル、3496 テスト（目的の未記入 92 ファイル）
 - E2E: 168 spec、398 テスト
 
 ## backend（backend/tests）
@@ -2038,6 +2038,21 @@
 - `test_overlapping_cold_calls_remeasure_after_shared_start`
 - `test_interrupted_startup_waiter_does_not_hold_the_model_lock`
 - `test_failed_model_start_releases_lease_and_allows_the_next_call`
+
+### backend/tests/test_gateway_status.py
+
+目的: 目的: ゲートウェイが「いま前景（人のチャット・OpenCode など）で使われているか」を GET /v1/status で返すこと。 背景（X-LLM-Priority: background）の要求は前景に数えず、数は例外・ストリームの送り終わり・切断でも必ず戻ること。 根拠: 2026-11-30 Noesis が推論 PC の LLM が空いているときだけ Radiance を載せて 8 並列で分析を流すために必要な契約。 数が戻らないと「ずっと使用中」になり背景の分析が永久に止まる。
+
+- `test_foreground_and_background_are_counted_separately`
+- `test_background_never_touches_foreground_time`
+- `test_foreground_time_updates_at_start_and_end`
+- `test_count_returns_when_the_request_raises`
+- `test_stream_is_counted_until_the_last_chunk`
+- `test_stream_count_returns_when_the_client_disconnects_before_reading`
+- `test_stream_count_returns_when_the_body_stops_midway`
+- `test_status_requires_the_gateway_key`
+- `test_status_reports_counts_loaded_and_now`
+- `test_status_is_relayed_when_an_upstream_gateway_is_configured`
 
 ### backend/tests/test_generation_provenance.py
 

@@ -23,6 +23,7 @@ import json
 import logging
 import re
 import secrets
+import time
 import uuid
 from weakref import WeakValueDictionary
 from typing import Any, AsyncIterator
@@ -793,10 +794,89 @@ async def _cloud_chat(request: Request, payload: dict):
     return JSONResponse(content=data)
 
 
+# 「いま前景で使われているか」を数える（Noesis など背景の利用者が、空いているときだけ流すため）。
+# 要求ヘッダー X-LLM-Priority: background の要求は背景、無ければ前景。時刻は前景の開始と終了の両方で更新する。
+PRIORITY_HEADER = "x-llm-priority"
+_usage: dict[str, Any] = {"foreground": 0, "background": 0, "last_foreground_at": None}
+
+
+def _is_background(request: Request) -> bool:
+    return (request.headers.get(PRIORITY_HEADER) or "").strip().lower() == "background"
+
+
+def _usage_begin(background: bool) -> list[bool]:
+    """処理中の数を 1 つ増やす。返す札は _usage_end に渡す（二重に呼んでも 1 回しか戻らない）。"""
+    _usage["background" if background else "foreground"] += 1
+    if not background:
+        _usage["last_foreground_at"] = time.time()
+    return [background, False]
+
+
+def _usage_end(token: list[bool]) -> None:
+    if token[1]:
+        return
+    token[1] = True
+    background = token[0]
+    key = "background" if background else "foreground"
+    _usage[key] = max(0, _usage[key] - 1)
+    if not background:
+        _usage["last_foreground_at"] = time.time()
+
+
+@router.get("/v1/status")
+async def gateway_status(request: Request):
+    """ゲートウェイがいま前景で使われているか。背景（X-LLM-Priority: background）の要求は数えない。"""
+    _authorize(request)
+    upstream = upstream_base()
+    if upstream:
+        return await _relay_to_upstream(request, upstream, "GET", "/status")
+    from app.models_mgmt import local_llm
+
+    llms = await asyncio.to_thread(local_llm.llm_instances)
+    return {"active_requests": _usage["foreground"], "background_requests": _usage["background"],
+            "last_foreground_at": _usage["last_foreground_at"],
+            "loaded": [str(i["alias"]) for i in llms if i.get("loaded")], "now": time.time()}
+
+
 @router.post("/v1/chat/completions")
 async def gateway_chat(request: Request):
-    """受け入れ制御を挟んでローカルランタイムへ転送する。stream もそのまま中継する。"""
+    """処理中の数を数えてから _gateway_chat へ渡す。ストリームは送り終わり・切断で戻す。"""
     _authorize(request)
+    token = _usage_begin(_is_background(request))
+    try:
+        response = await _gateway_chat(request)
+    except BaseException:
+        _usage_end(token)
+        raise
+    if not isinstance(response, StreamingResponse):
+        _usage_end(token)
+        return response
+    inner = response.body_iterator
+
+    async def counted():
+        try:
+            async for chunk in inner:
+                yield chunk
+        finally:
+            _usage_end(token)
+
+    response.body_iterator = counted()
+    previous = response.background
+
+    async def finish_count() -> None:
+        # 本文が一度も流れずに切れても、応答の終わりで必ず戻す。
+        try:
+            if previous is not None:
+                await previous()
+        finally:
+            _usage_end(token)
+
+    response.background = BackgroundTask(finish_count)
+    return response
+
+
+async def _gateway_chat(request: Request):
+    """受け入れ制御を挟んでローカルランタイムへ転送する。stream もそのまま中継する。"""
     upstream = upstream_base()
     if upstream:
         return await _relay_to_upstream(request, upstream, "POST", "/chat/completions", await request.body())
