@@ -7,6 +7,10 @@
 - 埋め込みは全チャンクが指定のモデルと同じときだけ持ち込み、違えば作り直しの印。
 - 中身の指紋の作りは Noesis（shardstore.doc_fingerprint）と同じ（固定値で縛る。Noesis 側の試験も同じ値）。
 - 本番の Noesis（--linked）へは --confirm-production が無いと書かない。
+機密版（2026-11-30 利用者の決定: 機密 298 件を Noesis の金庫へ。--sensitivity confidential）:
+- 機密だけを選ぶ（公開は読まない）。会話の添付も移し、会話の印を meta に残す。守る資料（ai_use が allowed でない・方針が protected）は移さず件数だけ。
+- 金庫の分野へだけ書く（向きの取り違え・vault の範囲が無い・分野が無いは書かない）。Noesis が local_only に上げる区分でも冪等・照合が通る。purge は道具が入れた文書だけ消す。
+- 金庫の文書が公開の検索・LLM の入口・vault の無い鍵に出ないことは Noesis 側の試験（tests/test_knowledge_shards.py）が縛る。
 """
 from __future__ import annotations
 
@@ -72,15 +76,29 @@ class FakeNoesis:
         self.docs: dict[str, dict] = {}
         self.posts = 0
         self.down = False
+        self.ids: dict[str, int] = {}
+        self.vault_scope = True      # 連携の鍵に vault の範囲があるか（無ければ金庫の分野は 403）
+        self.shards = {"general": False, "general_vault": True, "patents_vault": True}
 
     def call(self, method, path, *, url=None, token=None, json_body=None, params=None, **_kw):
         if self.down:
             raise hub_link.HubError("届きません", 0)
+        if path == "/knowledge/shards":
+            if (params or {}).get("include_vault") and not self.vault_scope:
+                raise hub_link.HubError("vault が要ります", 403)
+            return {"shards": [{"id": k, "vault": v} for k, v in self.shards.items() if not v or (params or {}).get("include_vault")]}
+        shard = path.rsplit("/", 1)[-1] if path.startswith("/knowledge/manifest/") else (json_body or {}).get("shard")
+        if self.shards.get(shard) and not ((params or {}).get("include_vault") or (json_body or {}).get("include_vault")):
+            raise hub_link.HubError("金庫は include_vault が要ります", 403)      # 実物は金庫の分野なら書き込みで自動に vault を要求する。ここでは付け忘れを検出する
         if path.startswith("/knowledge/manifest/"):
-            ids = sorted(self.docs)
-            rows = [self._row(i) for i in ids][int(params["after_id"]):int(params["after_id"]) + int(params["limit"])]
-            after = int(params["after_id"]) + len(rows)
-            return {"docs": rows, "next_after": after if after < len(ids) and len(rows) == int(params["limit"]) else None}
+            rows = [self._row(k) for k in sorted(self.docs, key=self._id) if self._id(k) > int(params["after_id"])][:int(params["limit"])]
+            return {"docs": rows, "next_after": rows[-1]["id"] if len(rows) == int(params["limit"]) else None}
+        if method == "DELETE":
+            doc_id = int(path.rsplit("/", 1)[-1])
+            ident = next((k for k in self.docs if self._id(k) == doc_id), None)
+            assert ident is not None and params.get("include_vault") == "true"
+            del self.docs[ident]
+            return {"ok": True}
         assert method == "POST" and path == "/knowledge/documents"
         self.posts += 1
         b = json_body
@@ -88,10 +106,14 @@ class FakeNoesis:
         self.docs[b["ident"]] = b
         return {"created": before is None, "unchanged": before == b}
 
+    def _id(self, ident):
+        return self.ids.setdefault(ident, len(self.ids) + 1)
+
     def _row(self, ident):
         b = self.docs[ident]
-        return {"id": 0, "ident": ident, "fp": nm.fingerprint(b["kind"], b["title"], b["url"], b["source"], b["body"], b["chunks"]), "meta_fp": nm.meta_fingerprint(b["meta"]),
-                "n_vecs": len(b["vectors"] or []), "sensitivity": "public", "ai_use": b["policy"]["ai_use"]}
+        return {"id": self._id(ident), "ident": ident, "fp": nm.fingerprint(b["kind"], b["title"], b["url"], b["source"], b["body"], b["chunks"]), "meta_fp": nm.meta_fingerprint(b["meta"]),
+                "n_vecs": len(b["vectors"] or []), "sensitivity": "confidential" if self.shards.get(b["shard"]) else "public",
+                "ai_use": "local_only" if self.shards.get(b["shard"]) else b["policy"]["ai_use"]}
 
 
 @pytest.fixture
@@ -104,6 +126,10 @@ def noesis(monkeypatch):
 
 def target():
     return nm.Target("http://127.0.0.1:18791", "tok")
+
+
+def vtarget():
+    return nm.Target("http://127.0.0.1:18791", "tok", nm.VAULT_SHARD, vault=True)
 
 
 def test_fingerprints_match_the_noesis_spec():
@@ -182,3 +208,99 @@ def test_ident_survives_noesis_normalization():
         ident = nm.ident_of("news", ext, 1)
         assert "/" not in ident.split("/", 1)[1] and ":" not in ident.split(":", 1)[1]
     assert nm.ident_of("pub", "a b", 1) == "controldeck:pub/a%20b" and nm.ident_of("pub", None, 7) == "controldeck:pub/doc7"
+
+
+# ---- 機密（confidential）→ 金庫の分野（2026-11-30 利用者の決定。会話の添付も移す・守る資料は移さない） ----
+
+@pytest.fixture
+def vsrc(tmp_path):
+    p = tmp_path / "general.sqlite3"
+    chat_meta = {"chat": 1}
+    _make_db(p, [
+        {"coll": "papers", "ext": "p1", "sens": "confidential", "title": "機密論文", "chunks": ["秘1", "秘2"], "model": MODEL},
+        {"coll": "chat-abc", "ckind": "conversation", "csens": "confidential", "ext": "a1", "sens": "confidential", "meta": chat_meta, "chunks": ["添付の秘密"]},
+        {"coll": "chat-abc", "ckind": "conversation", "csens": "confidential", "ext": None, "sens": "confidential", "chunks": ["添付2"]},
+        {"coll": "chat-zzz", "ckind": "general", "csens": "confidential", "ext": "z1", "sens": "confidential", "chunks": ["別の会話"], "model": "other-model"},
+        {"coll": "papers", "ext": "lo", "sens": "confidential", "ai": "local_only", "chunks": ["局所の機密"]},
+        {"coll": "papers", "ext": "pr", "sens": "confidential", "ai": "prohibited", "chunks": ["禁止の機密"]},
+        {"coll": "papers", "ext": "pp", "sens": "confidential", "title": "守る", "meta": {"policy": {"v": 1, "protected": True, "sensitivity": "confidential", "ai_use": "allowed", "store_fulltext": True}}, "chunks": ["方針で守る機密"]},
+        {"coll": "pub", "ext": "open", "title": "公開", "chunks": ["公開の本文"]},
+    ])
+    return p
+
+
+def test_confidential_selection_takes_chat_attachments_and_skips_protected(vsrc):
+    """機密だけを選ぶ（公開は読まない）。会話の添付（collection chat-*）は移す。守る資料（ai_use が allowed でない・方針が protected）は移さず件数だけ数える。会話の印が meta に残る。"""
+    rep = nm.run(vsrc, None, embed_model=MODEL, sensitivity="confidential")
+    assert rep["sensitivity"] == "confidential" and rep["target_shard"] == "general_vault"
+    assert rep["selected"] == 4 and rep["skipped"] == {"ai_use:local_only": 1, "ai_use:prohibited": 1, "protected": 1} and rep["excluded_not_confidential"] == 1
+    assert rep["embed"] == {"carried": 1, "rebuild": 1, "none": 2}
+    conn = nm.open_ro(vsrc)
+    items, _, _ = nm.select(conn, embed_model=MODEL, sensitivity="confidential")
+    by = {i.ident: i for i in items}
+    chat = by["controldeck:chat-abc/a1"].payload
+    assert chat["shard"] == "general_vault" and chat["policy"]["sensitivity"] == "confidential"
+    assert chat["meta"]["controldeck"]["conversation"] == {"collection": "chat-abc", "id": "abc"} and chat["meta"]["controldeck"]["collection_kind"] == "conversation"
+    assert "conversation" not in by["controldeck:papers/p1"].payload["meta"]["controldeck"]
+    # 公開の移行は従来どおり会話・機密を選ばず、公開の文書の meta は変わらない
+    pub = nm.run(vsrc, None, embed_model=MODEL)
+    assert pub["selected"] == 1 and pub["target_shard"] == "general"
+
+
+def test_confidential_apply_writes_only_to_vault_idempotent_and_verifies(vsrc, noesis):
+    """金庫へ書く（include_vault つき）。再実行は送らない・欠けた分だけ続きから・照合は全体の指紋まで一致。Noesis が local_only に上げる区分でも「同じ」と判定する。"""
+    rep = nm.run(vsrc, vtarget(), embed_model=MODEL, sensitivity="confidential")
+    assert rep["plan"] == {"new": 4, "update": 0, "same": 0} and noesis.posts == 0
+    rep = nm.run(vsrc, vtarget(), apply=True, embed_model=MODEL, sensitivity="confidential")
+    assert rep["written"] == {"created": 4, "updated": 0, "unchanged": 0, "failed": 0}
+    assert all(d["shard"] == "general_vault" for d in noesis.docs.values())
+    assert nm.run(vsrc, vtarget(), apply=True, embed_model=MODEL, sensitivity="confidential")["plan"]["same"] == 4 and noesis.posts == 4
+    del noesis.docs["controldeck:papers/p1"]
+    assert nm.run(vsrc, vtarget(), apply=True, embed_model=MODEL, sensitivity="confidential")["plan"] == {"new": 1, "update": 0, "same": 3}
+    ok = nm.verify(vsrc, vtarget(), embed_model=MODEL, sensitivity="confidential")
+    assert ok["ok"] and ok["expected"] == 4 and ok["matched"] == 4 and ok["fingerprint_source"] == ok["fingerprint_noesis"]
+    noesis.docs["controldeck:chat-abc/a1"]["chunks"][0]["text"] = "改ざん"
+    assert nm.verify(vsrc, vtarget(), embed_model=MODEL, sensitivity="confidential")["mismatch_count"] == 1
+
+
+def test_direction_and_scope_guards(vsrc, noesis):
+    """向きの取り違えを断る: 機密を公開の分野へ・公開を金庫へは書かない。連携の鍵に vault が無ければ（403）理由つきで断る。分野が無い・向きが違う分野も書かない。"""
+    with pytest.raises(nm.MigrateError):
+        nm.run(vsrc, nm.Target("http://127.0.0.1:18791", "tok", "general"), apply=True, embed_model=MODEL, sensitivity="confidential")
+    with pytest.raises(nm.MigrateError):
+        nm.run(vsrc, vtarget(), apply=True, embed_model=MODEL, sensitivity="public")
+    assert nm.main(["plan", "--source-db", str(vsrc), "--sensitivity", "confidential", "--target-shard", "general"]) == 2
+    noesis.vault_scope = False
+    with pytest.raises(nm.MigrateError, match="allow_vault"):
+        nm.run(vsrc, vtarget(), apply=True, embed_model=MODEL, sensitivity="confidential")
+    noesis.vault_scope = True
+    del noesis.shards["general_vault"]
+    with pytest.raises(nm.MigrateError, match="ありません"):
+        nm.run(vsrc, vtarget(), apply=True, embed_model=MODEL, sensitivity="confidential")
+    noesis.shards["general_vault"] = False      # 金庫でない分野 → 向きが違う
+    with pytest.raises(nm.MigrateError):
+        nm.run(vsrc, vtarget(), apply=True, embed_model=MODEL, sensitivity="confidential")
+    assert noesis.posts == 0
+
+
+def test_copy_confidential_copies_only_selected_rows(vsrc, tmp_path):
+    """機密の写し（検証用）は選んだ機密の行だけ。公開・守る資料・ai_use が allowed でない文書の文字列は写しのどこにも無い。"""
+    out = tmp_path / "copy" / "general.sqlite3"
+    res = nm.copy_public(vsrc, out, embed_model=MODEL, sensitivity="confidential")
+    assert res["copied"]["documents"] == 4
+    raw = out.read_bytes()
+    for other in ("公開の本文", "方針で守る機密", "局所の機密", "禁止の機密"):
+        assert other.encode() not in raw
+    assert nm.run(out, None, embed_model=MODEL, sensitivity="confidential")["selected"] == 4
+
+
+def test_purge_removes_only_migrated_documents_and_can_be_rerun(vsrc, noesis, capsys):
+    """戻し方: purge はこの道具が入れた文書（controldeck:）だけを金庫の分野から消す。手で入れた文書は残り、元の DB は変わらず、消したあと移行をやり直せる。本番（--linked）は --confirm-production が要る。"""
+    nm.run(vsrc, vtarget(), apply=True, embed_model=MODEL, sensitivity="confidential")
+    noesis.docs["note:hand-made"] = {**next(iter(noesis.docs.values())), "ident": "note:hand-made"}      # 手で入れた文書
+    before = hashlib.sha256(vsrc.read_bytes()).hexdigest()
+    res = nm.purge(vtarget())
+    assert res["found"] == 4 and res["deleted"] == 4 and res["failed"] == 0 and list(noesis.docs) == ["note:hand-made"]
+    assert hashlib.sha256(vsrc.read_bytes()).hexdigest() == before
+    assert nm.run(vsrc, vtarget(), apply=True, embed_model=MODEL, sensitivity="confidential")["plan"] == {"new": 4, "update": 0, "same": 0}
+    assert nm.main(["purge", "--sensitivity", "confidential", "--linked"]) == 2      # --confirm-production が無い

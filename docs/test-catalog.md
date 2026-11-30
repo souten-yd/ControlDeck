@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 329 ファイル、3496 テスト（目的の未記入 92 ファイル）
+- backend: 329 ファイル、3501 テスト（目的の未記入 92 ファイル）
 - E2E: 168 spec、398 テスト
 
 ## backend（backend/tests）
@@ -3338,7 +3338,7 @@
 
 ### backend/tests/test_noesis_migrate.py
 
-目的: 目的: ControlDeck の一般（公開）の知識を Noesis へ移す道具（app/knowledge/noesis_migrate.py・計画 N4）の試験。Noesis は模擬（hub_link.call を差し替える）で、本物の Noesis・本番の DB には触れない。 根拠: 2026-11-30 利用者の依頼（N4: 一般の公開の知識だけを Noesis の公開の分野へ。特許・規格・自分のアイデア・守る資料は読まない・移さない。冪等・再開・dry_run・元は書かない・件数と中身の指紋で照合）。 守ること: - 区分が公開でない・conversation・ai_use が allowed でない・守る資料（ControlDeck の protection の判定）は移さない。公開でない文書は中身を読まない。 - dry_run は書かない。再実行は同じ内容を送らない（目録の指紋で判定）。元の DB は読み取り専用で、変わらない。 - 埋め込みは全チャンクが指定のモデルと同じときだけ持ち込み、違えば作り直しの印。 - 中身の指紋の作りは Noesis（shardstore.doc_fingerprint）と同じ（固定値で縛る。Noesis 側の試験も同じ値）。 - 本番の Noesis（--linked）へは --confirm-production が無いと書かない。
+目的: 目的: ControlDeck の一般（公開）の知識を Noesis へ移す道具（app/knowledge/noesis_migrate.py・計画 N4）の試験。Noesis は模擬（hub_link.call を差し替える）で、本物の Noesis・本番の DB には触れない。 根拠: 2026-11-30 利用者の依頼（N4: 一般の公開の知識だけを Noesis の公開の分野へ。特許・規格・自分のアイデア・守る資料は読まない・移さない。冪等・再開・dry_run・元は書かない・件数と中身の指紋で照合）。 守ること: - 区分が公開でない・conversation・ai_use が allowed でない・守る資料（ControlDeck の protection の判定）は移さない。公開でない文書は中身を読まない。 - dry_run は書かない。再実行は同じ内容を送らない（目録の指紋で判定）。元の DB は読み取り専用で、変わらない。 - 埋め込みは全チャンクが指定のモデルと同じときだけ持ち込み、違えば作り直しの印。 - 中身の指紋の作りは Noesis（shardstore.doc_fingerprint）と同じ（固定値で縛る。Noesis 側の試験も同じ値）。 - 本番の Noesis（--linked）へは --confirm-production が無いと書かない。 機密版（2026-11-30 利用者の決定: 機密 298 件を Noesis の金庫へ。--sensitivity confidential）: - 機密だけを選ぶ（公開は読まない）。会話の添付も移し、会話の印を meta に残す。守る資料（ai_use が allowed でない・方針が protected）は移さず件数だけ。 - 金庫の分野へだけ書く（向きの取り違え・vault の範囲が無い・分野が無いは書かない）。Noesis が local_only に上げる区分でも冪等・照合が通る。purge は道具が入れた文書だけ消す。 - 金庫の文書が公開の検索・LLM の入口・vault の無い鍵に出ないことは Noesis 側の試験（tests/test_knowledge_shards.py）が縛る。
 
 - `test_fingerprints_match_the_noesis_spec` — 指紋の作りは Noesis と同じ固定値（片方だけ変わったら両方の試験が落ちる）。
 - `test_only_public_unprotected_documents_are_selected_and_source_is_untouched` — 公開・allowed・守る資料でない文書だけを選び、理由を数える。公開でない文書の中身は読まない。元の DB は読み取り専用で変わらない。
@@ -3347,6 +3347,11 @@
 - `test_copy_public_copies_only_public_rows` — 写し（検証用）は公開の行だけ。会話・機密・守る資料の文字列は写しのどこにも無い。
 - `test_production_requires_confirmation_and_unreachable_stops` — 本番（--linked）へは --confirm-production が無いと書かない。届かないときは 3 回で中断する。
 - `test_ident_survives_noesis_normalization` — Noesis の入口は識別子の中の URL・DOI・arXiv を別の形へ正規化する（実データで 4 件が衝突した）。符号化した識別子は正規化で変わらない。
+- `test_confidential_selection_takes_chat_attachments_and_skips_protected` — 機密だけを選ぶ（公開は読まない）。会話の添付（collection chat-*）は移す。守る資料（ai_use が allowed でない・方針が protected）は移さず件数だけ数える。会話の印が meta に残る。
+- `test_confidential_apply_writes_only_to_vault_idempotent_and_verifies` — 金庫へ書く（include_vault つき）。再実行は送らない・欠けた分だけ続きから・照合は全体の指紋まで一致。Noesis が local_only に上げる区分でも「同じ」と判定する。
+- `test_direction_and_scope_guards` — 向きの取り違えを断る: 機密を公開の分野へ・公開を金庫へは書かない。連携の鍵に vault が無ければ（403）理由つきで断る。分野が無い・向きが違う分野も書かない。
+- `test_copy_confidential_copies_only_selected_rows` — 機密の写し（検証用）は選んだ機密の行だけ。公開・守る資料・ai_use が allowed でない文書の文字列は写しのどこにも無い。
+- `test_purge_removes_only_migrated_documents_and_can_be_rerun` — 戻し方: purge はこの道具が入れた文書（controldeck:）だけを金庫の分野から消す。手で入れた文書は残り、元の DB は変わらず、消したあと移行をやり直せる。本番（--linked）は --confirm-production が要る。
 
 ### backend/tests/test_noesis_replica.py
 
