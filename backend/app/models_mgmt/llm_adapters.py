@@ -1,0 +1,191 @@
+"""ローカル LLM ランタイムの共通の型（Adapter）と登録表。
+
+統合の計画 docs/PLAN-llm-gateway-unification.md 段 2。**既存のモジュール（llama.py・strata_gateway.py・
+maya_s.py・radiance.py・sly_radiance.py・ollama.py）を包むだけ**で、振る舞いは変えない。
+ランタイムごとに散らばっていた「GPU をどれだけ抱えるか（28GiB の決め打ち）」「実エンドポイントの形」
+「プロンプトの余裕（文脈の窓の残り）」をここへ寄せる。ランタイムを足すときは Adapter を 1 つ書いて
+`register` するだけにする（段 3 以降で選び方・admission もこの表を使う）。
+
+管理外の扱い（段 1 の注意）: `local_llm.ensure_ready_by_base_url` は管理外の宛先に False、
+`llama.ensure_ready_by_base_url` は True（素通し）を返す。違いは呼び出し側で揃えている
+（`runtime_lifecycle.ensure_managed_runtime_ready` が先に `instance_for_port` で管理外を通す）。
+この段では揃え方を変えず、試験（test_llm_adapters.py）で固定する。
+"""
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any, Protocol, runtime_checkable
+
+# Strata・Maya-S・コンテナ系（Radiance・Sly）が抱える GPU の目安。重みはディスクからの MoE 配信で、
+# ファイルの大きさは常駐量にならないので固定の見積りを使う（実際は約 28GiB）。以前は
+# resource_provider.py の 3 か所に同じ値が決め打ちされていた。
+LARGE_RUNTIME_BYTES = 28 * 1024**3
+
+
+@runtime_checkable
+class RuntimeAdapter(Protocol):
+    """ローカル LLM ランタイムの共通の口。"""
+
+    runtime: str
+    managed: bool          # ControlDeck が起動・停止を持つか（Ollama は False）
+    fits_output: bool      # ゲートウェイが prompt_room で出力の長さを縮めるか
+
+    def gpu_footprint(self, instance: dict, *, include_mmproj: bool = True) -> int: ...
+
+    def chat_endpoint(self, instance: dict) -> tuple[str, str]: ...
+
+    async def prompt_room(self, instance: dict, messages: list) -> tuple[int, int] | None: ...
+
+
+def file_bytes(instance: dict, keys: tuple[str, ...] = ("model_path", "mmproj_path")) -> int:
+    """instance の重みファイルの合計の大きさ。読めないものは 0。"""
+    total = 0
+    for key in keys:
+        path = str(instance.get(key) or "")
+        if not path:
+            continue
+        try:
+            total += Path(path).stat().st_size
+        except OSError:
+            continue
+    return total
+
+
+class _BaseAdapter:
+    runtime = ""
+    managed = True
+    fits_output = False
+    large = False  # True なら重みの大きさでなく LARGE_RUNTIME_BYTES を抱えるとみなす
+
+    def gpu_footprint(self, instance: dict, *, include_mmproj: bool = True) -> int:
+        if self.large:
+            return LARGE_RUNTIME_BYTES
+        return file_bytes(instance, ("model_path", "mmproj_path") if include_mmproj else ("model_path",))
+
+    def upstream_model_id(self, instance: dict) -> str:
+        return str(instance["alias"])
+
+    def chat_endpoint(self, instance: dict) -> tuple[str, str]:
+        """(実インスタンスの base_url, 上流へ送るモデル名)。gateway.resolve_internal_target と同じ形。"""
+        return f"http://127.0.0.1:{int(instance['port'])}/v1", self.upstream_model_id(instance)
+
+    async def prompt_room(self, instance: dict, messages: list) -> tuple[int, int] | None:
+        return None  # 文脈の窓の残りを数えないランタイム
+
+    # 以降は local_llm の同名関数が使う module への薄い委譲（既存の module_for と同じ実体）。
+    def module(self):
+        from app.models_mgmt import local_llm
+        return local_llm.module_for(self.runtime)
+
+    def installed(self) -> bool:
+        return bool(self.module().installed())
+
+    def instances(self) -> list[dict]:
+        from app.models_mgmt import local_llm
+        return local_llm.list_instances(runtime=self.runtime)
+
+
+class LlamaAdapter(_BaseAdapter):
+    runtime = "llama.cpp"
+
+    def installed(self) -> bool:
+        return bool(self.module().is_installed())
+
+
+class StrataAdapter(_BaseAdapter):
+    runtime = "strata"
+    large = True
+
+    def upstream_model_id(self, instance: dict) -> str:
+        return "strata"  # Strata は alias でなくこの名前で受ける
+
+    def installed(self) -> bool:
+        from app.models_mgmt import strata
+        return bool(strata.installed())
+
+
+class MayaSAdapter(_BaseAdapter):
+    runtime = "maya-s"
+    large = True
+    fits_output = True  # prompt + 出力が文脈を超えると断られるので、出力側を縮める
+
+    async def prompt_room(self, instance: dict, messages: list) -> tuple[int, int] | None:
+        from app.models_mgmt import maya_s
+        return await maya_s.prompt_room(messages, port=int(instance["port"]))
+
+
+class RadianceAdapter(_BaseAdapter):
+    runtime = "radiance"
+    large = True
+    # radiance.prompt_room はあるが、ゲートウェイは縮めに使っていない（振る舞いを変えない）。
+
+    async def prompt_room(self, instance: dict, messages: list) -> tuple[int, int] | None:
+        from app.models_mgmt import radiance
+        return await radiance.prompt_room(str(instance["alias"]), messages)
+
+
+class SlyRadianceAdapter(_BaseAdapter):
+    runtime = "sly-radiance"
+    large = True
+    fits_output = True  # vLLM も Maya-S と同じく、文脈を超える出力を断る
+
+    async def prompt_room(self, instance: dict, messages: list) -> tuple[int, int] | None:
+        from app.models_mgmt import sly_radiance
+        return await sly_radiance.prompt_room(str(instance["alias"]), messages)
+
+
+class OllamaAdapter:
+    """Ollama。ControlDeck は起動・停止を持たない（管理の一員でない・段 6 で扱う）。
+
+    local_llm の管理対象（`local_llm.RUNTIMES`）には入れない。ここでは宛先の形と「管理外」であることだけを持つ。
+    GPU の量は Ollama 自身がロードで決めるので、ここでは申告しない（0）。
+    """
+
+    runtime = "ollama"
+    managed = False
+    fits_output = False
+
+    def gpu_footprint(self, instance: dict, *, include_mmproj: bool = True) -> int:
+        return 0
+
+    def chat_endpoint(self, instance: dict) -> tuple[str, str]:
+        from app.models_mgmt import ollama
+        return f"{ollama.base_url()}/v1", str(instance.get("alias") or instance.get("name") or "")
+
+    async def prompt_room(self, instance: dict, messages: list) -> tuple[int, int] | None:
+        return None
+
+
+_ADAPTERS: dict[str, Any] = {}
+
+
+def register(adapter: Any) -> Any:
+    """Adapter を登録表へ入れる（同じ runtime は置き換え）。"""
+    _ADAPTERS[str(adapter.runtime)] = adapter
+    return adapter
+
+
+def get(runtime: str) -> Any | None:
+    return _ADAPTERS.get(str(runtime))
+
+
+def adapters(*, managed_only: bool = False) -> list[Any]:
+    return [a for a in _ADAPTERS.values() if a.managed or not managed_only]
+
+
+def is_large(runtime: str) -> bool:
+    """重みの大きさでなく固定の目安（LARGE_RUNTIME_BYTES）で見積もるランタイムか。"""
+    return bool(getattr(get(runtime), "large", False))
+
+
+def gpu_footprint(instance: dict, *, include_mmproj: bool = True) -> int:
+    """instance が抱える GPU の目安。登録の無いランタイムは llama.cpp と同じく重みファイルの大きさ。"""
+    adapter = get(str(instance.get("runtime")))
+    if adapter is None:
+        return file_bytes(instance, ("model_path", "mmproj_path") if include_mmproj else ("model_path",))
+    return adapter.gpu_footprint(instance, include_mmproj=include_mmproj)
+
+
+for _adapter in (LlamaAdapter(), StrataAdapter(), MayaSAdapter(), RadianceAdapter(),
+                 SlyRadianceAdapter(), OllamaAdapter()):
+    register(_adapter)

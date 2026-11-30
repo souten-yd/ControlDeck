@@ -249,3 +249,10 @@ def installed_runtimes() -> dict[str, bool]:
     return {LLAMA: llama.is_installed(), STRATA: strata.installed(),
             MAYA_S: maya_s.installed(), RADIANCE: radiance.installed(),
             SLY_RADIANCE: sly_radiance.installed()}
+
+
+def adapter_for(runtime: str):
+    """ランタイムの Adapter（登録表は llm_adapters）。登録の無い名前は None。"""
+    from app.models_mgmt import llm_adapters
+
+    return llm_adapters.get(runtime)

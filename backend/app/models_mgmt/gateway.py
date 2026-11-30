@@ -257,9 +257,12 @@ def resolve_internal_target(base: str, model: str) -> tuple[str, str]:
         # 送ってよいか（呼び出し元の許可・上限額・データの扱い）をそこで判定させる。
         return base, model
     instance = resolve_instance(model)
-    alias, port = str(instance["alias"]), int(instance["port"])
-    upstream_id = "strata" if instance.get("runtime") == "strata" else alias
-    return f"http://127.0.0.1:{port}/v1", upstream_id
+    from app.models_mgmt import llm_adapters
+
+    adapter = llm_adapters.get(str(instance.get("runtime")))
+    if adapter is None:  # 登録の無いランタイムは従来どおり alias 宛て
+        return f"http://127.0.0.1:{int(instance['port'])}/v1", str(instance["alias"])
+    return adapter.chat_endpoint(instance)
 
 
 def instance_sees_images(instance: dict) -> bool:
