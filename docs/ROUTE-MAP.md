@@ -9,7 +9,7 @@
 
 ## 検証の結果（`./deck.sh route-verify`）
 
-- 検査 703 件: 合格 700・既知の不合格 3・新しい不合格 0
+- 検査 704 件: 合格 701・既知の不合格 3・新しい不合格 0
 - 守りなしのルート: `notify-media`, `notify-news`, `notify-alert`
 
 | 検査 | 合格 | 既知の不合格 | 新しい不合格 |
@@ -21,7 +21,7 @@
 | `guard` | 300 | 2 | 0 |
 | `mcp_tool_exists` | 32 | 0 | 0 |
 | `notify_kind_exists` | 23 | 0 | 0 |
-| `owner_exists` | 305 | 0 | 0 |
+| `owner_exists` | 306 | 0 | 0 |
 
 既知の不合格（`route_verify.KNOWN_GAPS`。直ったら消す）:
 
@@ -141,7 +141,7 @@ flowchart LR
 | `llm-internal-features` | ナレッジ・特許・規格 | 内部の LLM の直結（runtime_provider。ゲートウェイの HTTP へ戻らず実インスタンスを叩く） | gateway | 特許・ナレッジ・要約・Add-on の内部の LLM 呼び出し（runtime_provider 経由） | `confidential` `local_only` `audit` | `backend/app/models_mgmt/runtime_provider.py`<br>`backend/app/patents/judge.py`<br>`backend/app/patents/service.py`<br>`backend/app/patents/survey.py`<br>`backend/app/knowledge/analysis.py`<br>`backend/app/knowledge/essence.py`<br>`backend/app/knowledge/pdf_ingest.py` | 発明の内容は confidential の印を付け、ローカル以外へ出ない |
 | `llm-visual-review` | backend（FastAPI） | LLM ゲートウェイ（/api/v1/llm/v1） | gateway | 画面の撮影の PNG を画像を読めるローカル LLM に見せる（関門） | `confidential` `local_only` | `backend/app/maintenance/visual_review.py` | 識別ヘッダは visual-review（CALLERS に無いので api 扱い）。機密の印で外部を断つ |
 | `llm-addon-ai` | Add-on（外部アプリ） | Add-on 用 AI ゲートウェイ（ローカル専用） | api | Add-on からの AI 利用（ローカル専用・Add-on のトークン） | `auth` `local_only` `loopback` | `backend/app/models_mgmt/ai_gateway.py`<br>`backend/app/addon_runtime/ai.py` |  |
-| `llm-direct-local` | 内部の LLM の直結（runtime_provider。ゲートウェイの HTTP へ戻らず実インスタンスを叩く） | llama.cpp | gateway | 内部の LLM 要求（アシスタント・ワークフロー・ニュース・特許・ナレッジ）のローカルの実インスタンスへの直結（ゲートウェイの HTTP は通らない） | `loopback` `audit` | `backend/app/models_mgmt/runtime_provider.py` | gateway.resolve_internal_target が同じ解決規則で実ポートへ解く。Strata・Maya・Radiance・Sly・Ollama へも同じ形。GPU の借り受け・載せ替えの調停は、ゲートウェイ経由（OpenCode・外部・箱）のほうが厚い（統合の計画 docs/PLAN-llm-gateway-unification.md 段 5） |
+| `llm-direct-local` | 内部の LLM の直結（runtime_provider。ゲートウェイの HTTP へ戻らず実インスタンスを叩く） | llama.cpp | gateway | 内部の LLM 要求（アシスタント・ワークフロー・ニュース・特許・ナレッジ）のローカルの実インスタンスへの直結（ゲートウェイの HTTP は通らない） | `loopback` `audit` | `backend/app/models_mgmt/runtime_provider.py`<br>`backend/app/models_mgmt/llm_adapters.py` | 実エンドポイントの形・GPU の抱え量（28GiB）・出力の縮めは Adapter の登録表（llm_adapters、段 2）が持つ。gateway.resolve_internal_target が同じ解決規則で実ポートへ解く。Strata・Maya・Radiance・Sly・Ollama へも同じ形。GPU の借り受け・載せ替えの調停は、ゲートウェイ経由（OpenCode・外部・箱）のほうが厚い（統合の計画 docs/PLAN-llm-gateway-unification.md 段 5） |
 | `llm-local-llama` | LLM ゲートウェイ（/api/v1/llm/v1） | llama.cpp | gateway | ローカル LLM への転送（GPU の受け入れ制御・必要なら読み込み） | `loopback` `audit` | `backend/app/models_mgmt/gateway.py`<br>`backend/app/models_mgmt/llama.py` | 呼ばれたらロードする方式（起動中だけに絞らない） |
 | `llm-local-strata` | LLM ゲートウェイ（/api/v1/llm/v1） | Strata | gateway | Strata への転送 | `loopback` | `backend/app/models_mgmt/strata_gateway.py`<br>`backend/app/models_mgmt/strata.py` |  |
 | `llm-local-maya` | LLM ゲートウェイ（/api/v1/llm/v1） | Maya | gateway | Maya（Maya-S・DS-XS）への転送 | `loopback` | `backend/app/models_mgmt/maya_s.py` |  |

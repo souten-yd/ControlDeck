@@ -16,8 +16,8 @@ from collections import deque
 from pathlib import Path
 from typing import Callable
 
-from app.models_mgmt import local_llm
-from app.models_mgmt.container_runtime import CONTAINER_RUNTIMES
+from app.models_mgmt import llm_adapters, local_llm
+from app.models_mgmt.llm_adapters import LARGE_RUNTIME_BYTES
 from app.models_mgmt.runtime_policy import get_policy
 from app.resources.devices import DeviceCollection
 from app.resources.providers import ProviderReservation, ResourceProvider
@@ -26,8 +26,7 @@ from app.resources.telemetry import ResourceTelemetry
 
 logger = logging.getLogger("control_deck.resources")
 
-# 大きなランタイムの GPU の目安。reservations() と同じ値（実際は ~28GiB を抱える）。
-LARGE_RUNTIME_BYTES = 28 * 1024**3
+# 大きなランタイムの GPU の目安（実際は ~28GiB を抱える）は Adapter の登録表が持つ（llm_adapters.LARGE_RUNTIME_BYTES）。
 
 
 
@@ -89,19 +88,9 @@ class LocalLlmCapacityProvider(ResourceProvider):
         instance = local_llm.get_instance(alias)
         current = local_llm.find(alias) or instance
         loaded = bool(current.get("loaded"))
-        model_bytes = 0
-        for key in ("model_path", "mmproj_path"):
-            path = str(instance.get(key) or "")
-            if not path:
-                continue
-            try:
-                model_bytes += Path(path).stat().st_size
-            except OSError:
-                continue
         # Strata uses many sharded MoE weights, not one model_path; reserve a
         # conservative VRAM envelope rather than reporting a zero-size model.
-        if str(instance.get("runtime")) in ("strata", "maya-s", *CONTAINER_RUNTIMES):
-            model_bytes = 28 * 1024**3
+        model_bytes = llm_adapters.gpu_footprint(instance)
         device = self._devices.get("gpu0")
         headroom = 0 if loaded else 512 * 1024 * 1024
         peak = 0 if loaded else max(model_bytes + 2 * 1024**3, int(model_bytes * 1.75))
@@ -185,14 +174,11 @@ class LocalLlmCapacityProvider(ResourceProvider):
         observed = device.observed_used_bytes if device is not None else 0
         sizes = []
         for item in running:
-            if item.get("runtime") in ("strata", "maya-s", *CONTAINER_RUNTIMES):
-                # Disk-streamed MoE GGUF size is not GPU residency.
-                sizes.append(min(28 * 1024**3, device.total_bytes) if device else 28 * 1024**3)
-                continue
-            try:
-                sizes.append(Path(str(item.get("model_path") or "")).stat().st_size)
-            except OSError:
-                sizes.append(0)
+            # Disk-streamed MoE GGUF size is not GPU residency（大きなランタイムは Adapter の固定の目安）。
+            size = llm_adapters.gpu_footprint(item, include_mmproj=False)
+            if llm_adapters.is_large(str(item.get("runtime"))) and device:
+                size = min(size, device.total_bytes)
+            sizes.append(size)
         total_size = sum(sizes)
         reserved_total = max(observed, total_size)
         values = []
