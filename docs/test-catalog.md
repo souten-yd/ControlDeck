@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 324 ファイル、3440 テスト（目的の未記入 93 ファイル）
+- backend: 324 ファイル、3436 テスト（目的の未記入 92 ファイル）
 - E2E: 168 spec、398 テスト
 
 ## backend（backend/tests）
@@ -2205,13 +2205,12 @@
 
 ### backend/tests/test_inline_code.py
 
-目的: **未記入**
+目的: インラインコードのアプリ作成と、テスト実行（WS /apps/test-run/stream）。非ストリームの POST /apps/test-run は退役（呼び手が無く、WS と同じ仕事）。
 
 - `test_create_app_with_inline_python_code`
-- `test_test_run_python`
-- `test_test_run_shell`
-- `test_test_run_captures_error`
-- `test_test_run_requires_edit_permission`
+- `test_test_run_stream_python` — 目的: コードを流すと標準出力が届き、終了コード 0 で閉じる。
+- `test_test_run_stream_captures_exit_code` — 目的: 失敗した終了コードがそのまま届く。
+- `test_test_run_stream_rejects_without_login` — 目的: 未ログインではコードが走らない。
 
 ### backend/tests/test_jobs_persistence.py
 
@@ -2812,8 +2811,6 @@
 - `test_uninstall_refuses_symlink_directory`
 - `test_gateway_ready_never_starts_or_downloads_model`
 - `test_installer_api_does_not_start_model`
-- `test_prepare_endpoint_requires_installed_runtime`
-- `test_prepare_endpoint_rejects_untrusted_extra_fields`
 - `test_partial_download_config_is_not_marked_ready`
 - `test_old_s24_config_or_marker_never_claims_maya_s_ready`
 - `test_lock_prevents_parallel_model_operations`
@@ -4643,7 +4640,6 @@
 - `test_expired_entries_are_swept`
 - `test_oldest_entries_drop_once_the_count_limit_is_passed`
 - `test_oldest_entries_drop_once_the_size_limit_is_passed`
-- `test_discard_removes_one_entry_and_reports_unknown_ids`
 - `test_a_new_store_does_not_inherit_the_previous_one`
 - `test_upload_endpoint_returns_a_path_and_rejects_other_types`
 - `test_upload_requires_authentication`
