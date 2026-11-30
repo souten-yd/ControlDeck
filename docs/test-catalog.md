@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 324 ファイル、3436 テスト（目的の未記入 92 ファイル）
+- backend: 325 ファイル、3444 テスト（目的の未記入 92 ファイル）
 - E2E: 168 spec、398 テスト
 
 ## backend（backend/tests）
@@ -2202,6 +2202,19 @@
 - `test_unused_chunk_strategies_are_removed_and_old_configs_fall_back` — 目的: 本番の全コレクションが使っていない方式（fixed・sentence・paragraph）を消す。既存の設定は再帰分割として扱う。
 - `test_legacy_cleanup_moves_only_files_that_match_the_migrated_data` — 目的: 旧 data/rag/*.db は、移行先に同じ断片が全部あるものだけを（消さずに）移す。未移行・不一致は動かさない。
 - `test_standards_are_protected_even_if_the_policy_says_otherwise` — 規格の分野は、meta の方針が「守らない」と言っていても守る（方針が壊れた・書き換えられたときの二重の守り）。
+
+### backend/tests/test_ingest_stage2.py
+
+目的: 取り込みの統廃合 段 2: 後の段は入口が付けた方針を「読むだけ」・段の版の記録と、版が変わった段以降だけの作り直し。 根拠: 2026-11-30 利用者の依頼（棚卸し 6.1 の「後段が ai_use を自分で見て飛ばす 5 か所」を方針の参照に統一・10.2/D11 の段の版）。 目的は 4 つ。 1. 後の段（作り直し・要旨・分析・API）が `ai_use == "prohibited"` を自分で判定せず、intake.effective_policy を読むこと（コードの検査）。 方針の無い古い文書・列と食い違う方針は今までと同じ結果（列の値）になること（読み替えは 1 か所）。 2. 方針を読む形にした後も、prohibited の文書・守る資料が埋め込み・外部 LLM に使う道・要旨・分析へ流れないこと。 3. 文書ごとに parser・splitter・埋め込みモデル・方針の版と各段の完了印が付き、DB の追加は冪等で既存を壊さないこと。 4. rebuild --changed-only が版の変わった段以降だけを選ぶこと（既定の plan は変わらない・記録の無い文書は対象外）。
+
+- `test_later_stages_read_the_policy_and_never_judge_ai_use_themselves` — 目的: 後の段が `["ai_use"] == "prohibited"` を自分で判定するコードを書き戻さない（コードの検査）。読むのは intake.effective_policy だけ。
+- `test_effective_policy_reads_the_policy_and_legacy_gives_the_same_answer_as_the_column` — 目的: 方針があればそれ、無い・列と食い違う・壊れているときは列の値（今までと同じ結果）になる。読み替えは intake.effective_policy の 1 か所。
+- `test_prohibited_docs_do_not_flow_to_analysis_essence_or_embedding_with_or_without_policy` — 目的: 方針を読む形にした後も、prohibited の文書は要旨・分析・埋め込みへ流れない。方針の有る文書・無い古い文書・方針が
+- `test_rebuild_plan_skips_prohibited_docs_for_embedding` — 目的: 作り直しの計画（既定も --changed-only も）が prohibited の文書を埋め込みへ回さない。
+- `test_versions_are_recorded_per_document_and_the_db_addition_is_idempotent` — 目的: 文書ごとに parser・splitter（と大きさ）・埋め込みモデル・方針の版と各段の完了印が残る。表は追加だけで、既に開いた
+- `test_rebuild_changed_only_selects_only_the_stages_that_changed` — 目的: 版が変わった段以降だけを選ぶ。読みの版→manual（原本 PDF が無い）、埋め込みのモデル→埋め込みだけ、変化なし・記録なしは対象外。
+- `test_rebuild_apply_changed_only_reembeds_only_changed_docs` — 目的: --changed-only の apply が、版の変わった文書の埋め込みだけを作り直す。
+- `test_standards_stay_protected_after_reading_the_policy` — 目的: 方針を読む形にした後も、規格の分野の文書は ai_use が allowed でも守る資料で、方針が無い古い文書でも同じ。
 
 ### backend/tests/test_inline_code.py
 

@@ -119,7 +119,7 @@ async def analyze(ref: str, body: AnalysisBody, request: Request, user: User = D
     from app.patents import service as patents_service
 
     doc = await asyncio.to_thread(_wrap, documents.get_document, ref)
-    if doc["ai_use"] == "prohibited":
+    if intake.effective_policy(doc)["ai_use"] == "prohibited":
         raise HTTPException(status_code=422, detail="この文書は利用条件により AI に入力できません")
     try:
         await patents_service.resolve_local_target()
@@ -165,7 +165,7 @@ async def extract_essences(ref: str, request: Request, user: User = Depends(EDIT
     from app.patents import service as patents_service
 
     doc = await asyncio.to_thread(_wrap, documents.get_document, ref)
-    if doc["ai_use"] == "prohibited":
+    if intake.effective_policy(doc)["ai_use"] == "prohibited":
         raise HTTPException(status_code=422, detail="この文書は利用条件により AI に入力できません")
     try:
         await patents_service.resolve_local_target()
