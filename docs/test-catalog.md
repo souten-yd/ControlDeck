@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 324 ファイル、3457 テスト（目的の未記入 92 ファイル）
+- backend: 326 ファイル、3472 テスト（目的の未記入 92 ファイル）
 - E2E: 168 spec、398 テスト
 
 ## backend（backend/tests）
@@ -2203,6 +2203,19 @@
 - `test_legacy_cleanup_moves_only_files_that_match_the_migrated_data` — 目的: 旧 data/rag/*.db は、移行先に同じ断片が全部あるものだけを（消さずに）移す。未移行・不一致は動かさない。
 - `test_standards_are_protected_even_if_the_policy_says_otherwise` — 規格の分野は、meta の方針が「守らない」と言っていても守る（方針が壊れた・書き換えられたときの二重の守り）。
 
+### backend/tests/test_ingest_stage2.py
+
+目的: 取り込みの統廃合 段 2: 後の段は入口が付けた方針を「読むだけ」・段の版の記録と、版が変わった段以降だけの作り直し。 根拠: 2026-11-30 利用者の依頼（棚卸し 6.1 の「後段が ai_use を自分で見て飛ばす 5 か所」を方針の参照に統一・10.2/D11 の段の版）。 目的は 4 つ。 1. 後の段（作り直し・要旨・分析・API）が `ai_use == "prohibited"` を自分で判定せず、intake.effective_policy を読むこと（コードの検査）。 方針の無い古い文書・列と食い違う方針は今までと同じ結果（列の値）になること（読み替えは 1 か所）。 2. 方針を読む形にした後も、prohibited の文書・守る資料が埋め込み・外部 LLM に使う道・要旨・分析へ流れないこと。 3. 文書ごとに parser・splitter・埋め込みモデル・方針の版と各段の完了印が付き、DB の追加は冪等で既存を壊さないこと。 4. rebuild --changed-only が版の変わった段以降だけを選ぶこと（既定の plan は変わらない・記録の無い文書は対象外）。
+
+- `test_later_stages_read_the_policy_and_never_judge_ai_use_themselves` — 目的: 後の段が `["ai_use"] == "prohibited"` を自分で判定するコードを書き戻さない（コードの検査）。読むのは intake.effective_policy だけ。
+- `test_effective_policy_reads_the_policy_and_legacy_gives_the_same_answer_as_the_column` — 目的: 方針があればそれ、無い・列と食い違う・壊れているときは列の値（今までと同じ結果）になる。読み替えは intake.effective_policy の 1 か所。
+- `test_prohibited_docs_do_not_flow_to_analysis_essence_or_embedding_with_or_without_policy` — 目的: 方針を読む形にした後も、prohibited の文書は要旨・分析・埋め込みへ流れない。方針の有る文書・無い古い文書・方針が
+- `test_rebuild_plan_skips_prohibited_docs_for_embedding` — 目的: 作り直しの計画（既定も --changed-only も）が prohibited の文書を埋め込みへ回さない。
+- `test_versions_are_recorded_per_document_and_the_db_addition_is_idempotent` — 目的: 文書ごとに parser・splitter（と大きさ）・埋め込みモデル・方針の版と各段の完了印が残る。表は追加だけで、既に開いた
+- `test_rebuild_changed_only_selects_only_the_stages_that_changed` — 目的: 版が変わった段以降だけを選ぶ。読みの版→manual（原本 PDF が無い）、埋め込みのモデル→埋め込みだけ、変化なし・記録なしは対象外。
+- `test_rebuild_apply_changed_only_reembeds_only_changed_docs` — 目的: --changed-only の apply が、版の変わった文書の埋め込みだけを作り直す。
+- `test_standards_stay_protected_after_reading_the_policy` — 目的: 方針を読む形にした後も、規格の分野の文書は ai_use が allowed でも守る資料で、方針が無い古い文書でも同じ。
+
 ### backend/tests/test_inline_code.py
 
 目的: インラインコードのアプリ作成と、テスト実行（WS /apps/test-run/stream）。非ストリームの POST /apps/test-run は退役（呼び手が無く、WS と同じ仕事）。
@@ -2618,6 +2631,18 @@
 - `test_update_stream_is_a_noop_when_already_latest`
 - `test_update_stream_requires_a_managed_install`
 - `test_rocm_builds_are_declared_as_rocm10`
+
+### backend/tests/test_llm_adapters.py
+
+目的: ローカル LLM ランタイムの Adapter（登録表）が、散らばっていた決め打ちと同じ値を返すことを守る。 目的: 統合の計画の段 2（docs/PLAN-llm-gateway-unification.md）は「既存を包むだけ・振る舞いを変えない」。 (1) GPU の抱え量（28GiB の決め打ち 3 か所を Adapter へ寄せた）が以前の値と一致する。 (2) 実エンドポイントの形（Strata だけ上流のモデル名が "strata"）が gateway の以前の規則と一致する。 (3) ゲートウェイが出力を縮める（prompt_room）のは Maya-S と Sly-Radiance だけ、のまま。 (4) 管理外の宛先の扱いの違い（local_llm は False、llama は True、runtime_lifecycle は素通し）を固定する。 根拠: 2026-11-29 の棚卸し（ランタイム 1 つを足すのに 14〜16 か所、28GiB が 3〜4 か所）と、段 1 の 「管理外の扱いの違いを呼び出し側で揃える」注意。揃え方が黙って変わると、停止中の Strata・Maya を起こす道や 管理外（Ollama・クラウド）を素通しする道が壊れる。
+
+- `test_registry_covers_every_managed_runtime_and_ollama_is_unmanaged`
+- `test_large_runtimes_keep_the_old_28gib_value`
+- `test_llama_and_unknown_footprint_is_the_weight_file_size`
+- `test_provider_resource_request_and_reservations_use_the_same_numbers_as_before`
+- `test_chat_endpoint_matches_the_old_gateway_rule`
+- `test_only_maya_and_sly_shrink_the_output`
+- `test_unmanaged_destinations_are_treated_differently_and_the_caller_aligns_them` — local_llm は管理外 False、llama は True。runtime_lifecycle は管理外を（例外なしで）通す。
 
 ### backend/tests/test_llm_chokepoint.py
 

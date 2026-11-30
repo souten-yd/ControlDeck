@@ -5,7 +5,7 @@
 画面・API・ファイル・オプション機能がどの機能にも属さない、2 つの機能が同じパスを持つ、などは `./deck.sh feature-map --check`（dev-check の 1 項目）が落とす。
 関数単位の地図は作らない。同じ内容は画面（ルートマップの「機能」）と `GET /api/v1/feature-map` でも引ける。
 
-- 機能: 34 件、画面: 29 本、API: 772 本、ファイル: 754 件、資料: 88 件、オプション機能: 31 件、ルートマップのルート: 133 本
+- 機能: 34 件、画面: 29 本、API: 772 本、ファイル: 756 件、資料: 88 件、オプション機能: 31 件、ルートマップのルート: 133 本
 - どの機能にも属さない: API 0・画面 0・ファイル 0・オプション機能 0（資料 1・backend の試験 7・E2E 27 は持ち主が決まらないだけで不合格にしない）
 
 ## 開発
@@ -28,11 +28,11 @@
 | 音声（入力・読み上げ）（`speech`） | - | 8 | 13 | 3 | 0 | 3 | 2 |
 | 会話の記憶（`memory`） | - | 10 | 6 | 0 | 0 | 0 | 1 |
 | Skills（`skills`） | - | 2 | 6 | 2 | 0 | 0 | 0 |
-| Knowledge（`knowledge`） | `/knowledge`<br>`/knowledge/flow` | 37 | 59 | 21 | 6 | 6 | 11 |
+| Knowledge（`knowledge`） | `/knowledge`<br>`/knowledge/flow` | 37 | 60 | 22 | 6 | 6 | 11 |
 | Patent（`patents`） | `/patents`<br>`/patents/:id` | 42 | 23 | 6 | 3 | 0 | 4 |
-| Models（`models`） | `/models` | 93 | 66 | 70 | 18 | 10 | 13 |
+| Models（`models`） | `/models` | 93 | 67 | 71 | 18 | 10 | 14 |
 | LLM ゲートウェイ（`llm-gateway`） | - | 22 | 11 | 8 | 0 | 4 | 14 |
-| AI リソース仲介（`ai-resources`） | - | 5 | 11 | 16 | 0 | 2 | 1 |
+| AI リソース仲介（`ai-resources`） | - | 5 | 11 | 17 | 0 | 2 | 1 |
 
 ## 情報
 
@@ -198,8 +198,8 @@ AI。知識の保管庫（検索・本文・関連・規格・守るデータ）
 
 - 画面: `/knowledge`（`frontend/src/pages/Knowledge.tsx`）、`/knowledge/flow`（`frontend/src/pages/KnowledgeFlow.tsx`）
 - API（37 本）: `/knowledge/assets`（1）、`/knowledge/collections`（15）、`/knowledge/defaults`（1）、`/knowledge/documents`（8）、`/knowledge/essences`（4）、`/knowledge/find`（1）、`/knowledge/links`（1）、`/knowledge/rebuild`（2）、`/knowledge/standards`（4）
-- ファイル（59 件）: `backend/app/devdata/`（4）、`backend/app/knowledge/`（29）、`backend/app/workflows/`（9）、`frontend/src/api/`（1）、`frontend/src/features/knowledge/`（14）、`frontend/src/pages/`（2）
-- 試験（backend 21 件）: `test_devdata.py`、`test_explicit_knowledge_query.py`、`test_hub_expand.py`、`test_ingest_stage1.py`、`test_knowledge_bulk.py`、`test_knowledge_documents.py`、`test_knowledge_essence.py`、`test_knowledge_essence_cross.py`、`test_knowledge_links.py`、`test_knowledge_map.py`、`test_knowledge_r3.py`、`test_knowledge_rebuild.py`、`test_knowledge_storage.py`、`test_knowledge_store.py`、`test_llm_chokepoint.py`、`test_noesis_replica.py`、`test_patent_analytics.py`、`test_patent_watch.py`、`test_protection.py`、`test_settings_keys.py`、`test_standards_license.py`
+- ファイル（60 件）: `backend/app/devdata/`（4）、`backend/app/knowledge/`（30）、`backend/app/workflows/`（9）、`frontend/src/api/`（1）、`frontend/src/features/knowledge/`（14）、`frontend/src/pages/`（2）
+- 試験（backend 22 件）: `test_devdata.py`、`test_explicit_knowledge_query.py`、`test_hub_expand.py`、`test_ingest_stage1.py`、`test_ingest_stage2.py`、`test_knowledge_bulk.py`、`test_knowledge_documents.py`、`test_knowledge_essence.py`、`test_knowledge_essence_cross.py`、`test_knowledge_links.py`、`test_knowledge_map.py`、`test_knowledge_r3.py`、`test_knowledge_rebuild.py`、`test_knowledge_storage.py`、`test_knowledge_store.py`、`test_llm_chokepoint.py`、`test_noesis_replica.py`、`test_patent_analytics.py`、`test_patent_watch.py`、`test_protection.py`、`test_settings_keys.py`、`test_standards_license.py`
 - E2E（6 件）: `button-sweep.spec.ts`、`knowledge-essence-cross.spec.ts`、`knowledge-essence.spec.ts`、`knowledge-map.spec.ts`、`knowledge.spec.ts`、`patents-ux.spec.ts`
 - 資料: `docs/HANDOFF-knowledge-platform.md`、`docs/PLAN-knowledge-platform.md`、`docs/design-rag-multimodel-attachments.md`、`docs/reranker-evaluation.md`、`docs/research-patent-standards-rag.md`、`docs/standards-license-policy.md`
 - ルートマップ（11 本）: `ui-api-knowledge`、`llm-gw-assistant`、`llm-internal-features`、`mcp-knowledge`、`mcp-news-knowledge`、`nx-team-leader-research-knowledge`、`ext-runtime-fetch`、`ext-knowledge-sources`、`ext-news-hub-link`、`ext-hub-expand`、`sec-research-keys`
@@ -221,11 +221,11 @@ AI。ローカル LLM の登録・起動・設定（llama・Strata・Radiance・
 
 - 画面: `/models`（`frontend/src/pages/Models.tsx`）
 - API（93 本）: `/models`（1）、`/models/acquire-jobs`（1）、`/models/catalog`（3）、`/models/display-names`（1）、`/models/gguf-scan`（1）、`/models/hf`（5）、`/models/hf-search`（1）、`/models/instances`（1）、`/models/libraries`（3）、`/models/llama`（25）、`/models/ollama-env`（1）、`/models/options-spec`（1）、`/models/pull-jobs`（1）、`/models/radiance`（7）、`/models/register`（1）、`/models/register-jobs`（1）、`/models/retrieval`（6）、`/models/running`（1）、`/models/runtime-environment`（1）、`/models/runtime-policy`（1）、`/models/settings`（3）、`/models/sly-radiance`（8）、`/models/status`（1）、`/models/storage`（1）、`/models/strata`（10）、`/models/swap-queue`（1）、`/models/{model:path}`（6）
-- ファイル（66 件）: `backend/app/models_mgmt/`（44）、`backend/app/schemas/`（1）、`frontend/src/api/`（1）、`frontend/src/features/models/`（19）、`frontend/src/pages/`（1）
-- 試験（backend 70 件）: `test_addon_gpu_lending.py`、`test_addon_retrieval_ai.py`、`test_addon_runtime_ai.py`、`test_amd_gpu_profiles.py`、`test_assistant_auto_model.py`、`test_cloud_models.py`、`test_commander_team_t3b.py`、`test_commander_team_zen.py`、`test_compaction.py`、`test_confidential_local_only.py`、`test_content_guard.py`、`test_context_budget.py`、`test_deep_research.py`、`test_egress_unify.py`、`test_event_loop_offload.py`、`test_gateway_cloud_stream_cleanup.py`、`test_generation_provenance.py`、`test_gpu_runtime_addon.py`、`test_hf_download.py`、`test_hf_search.py`、`test_large_model_lifecycle.py`、`test_live_stats.py`、`test_llama_idle_external_clients.py`、`test_llama_kv_capacity.py`、`test_llama_reload_cost.py`、`test_llama_resource_provider.py`、`test_llama_runtime.py`、`test_llama_update.py`、`test_llm_chokepoint.py`、`test_llm_gateway.py`、`test_llm_last_seen.py`、`test_llm_providers.py`、`test_local_llm_gateway.py`、`test_maya_probe.py`、`test_maya_register.py`、`test_maya_s_addon.py`、`test_mirror_llm_upstream.py`、`test_model_catalog_models.py`、`test_model_display_names.py`、`test_model_download_progress.py`、`test_model_download_root.py`、`test_model_libraries.py`、`test_model_paths_bounds.py`、`test_model_thinking.py`、`test_model_wait_phase.py`、`test_models_local_register.py`、`test_notify_events.py`、`test_ollama_base_url_guard.py`、`test_opencode_workflow.py`、`test_ops_tools.py`、`test_parallel_slots.py`、`test_playwright_browsers_feature.py`、`test_radiance_runtime.py`、`test_release_assets.py`、`test_release_check.py`、`test_route_map.py`、`test_runtime_catalog.py`、`test_runtime_policy.py`、`test_runtime_provider.py`、`test_selection_only_explicit.py`、`test_settings_keys.py`、`test_sly_radiance.py`、`test_strata_catalog.py`、`test_strata_gateway.py`、`test_strata_memory.py`、`test_strata_optional.py`、`test_swap_scheduler.py`、`test_vram_margin.py`、`test_workflow_intelligence.py`、`test_workflow_llm_autoload.py`
+- ファイル（67 件）: `backend/app/models_mgmt/`（45）、`backend/app/schemas/`（1）、`frontend/src/api/`（1）、`frontend/src/features/models/`（19）、`frontend/src/pages/`（1）
+- 試験（backend 71 件）: `test_addon_gpu_lending.py`、`test_addon_retrieval_ai.py`、`test_addon_runtime_ai.py`、`test_amd_gpu_profiles.py`、`test_assistant_auto_model.py`、`test_cloud_models.py`、`test_commander_team_t3b.py`、`test_commander_team_zen.py`、`test_compaction.py`、`test_confidential_local_only.py`、`test_content_guard.py`、`test_context_budget.py`、`test_deep_research.py`、`test_egress_unify.py`、`test_event_loop_offload.py`、`test_gateway_cloud_stream_cleanup.py`、`test_generation_provenance.py`、`test_gpu_runtime_addon.py`、`test_hf_download.py`、`test_hf_search.py`、`test_large_model_lifecycle.py`、`test_live_stats.py`、`test_llama_idle_external_clients.py`、`test_llama_kv_capacity.py`、`test_llama_reload_cost.py`、`test_llama_resource_provider.py`、`test_llama_runtime.py`、`test_llama_update.py`、`test_llm_adapters.py`、`test_llm_chokepoint.py`、`test_llm_gateway.py`、`test_llm_last_seen.py`、`test_llm_providers.py`、`test_local_llm_gateway.py`、`test_maya_probe.py`、`test_maya_register.py`、`test_maya_s_addon.py`、`test_mirror_llm_upstream.py`、`test_model_catalog_models.py`、`test_model_display_names.py`、`test_model_download_progress.py`、`test_model_download_root.py`、`test_model_libraries.py`、`test_model_paths_bounds.py`、`test_model_thinking.py`、`test_model_wait_phase.py`、`test_models_local_register.py`、`test_notify_events.py`、`test_ollama_base_url_guard.py`、`test_opencode_workflow.py`、`test_ops_tools.py`、`test_parallel_slots.py`、`test_playwright_browsers_feature.py`、`test_radiance_runtime.py`、`test_release_assets.py`、`test_release_check.py`、`test_route_map.py`、`test_runtime_catalog.py`、`test_runtime_policy.py`、`test_runtime_provider.py`、`test_selection_only_explicit.py`、`test_settings_keys.py`、`test_sly_radiance.py`、`test_strata_catalog.py`、`test_strata_gateway.py`、`test_strata_memory.py`、`test_strata_optional.py`、`test_swap_scheduler.py`、`test_vram_margin.py`、`test_workflow_intelligence.py`、`test_workflow_llm_autoload.py`
 - E2E（18 件）: `assistant-model-picker.spec.ts`、`frontier-models.spec.ts`、`llama-runtime-settings.spec.ts`、`maya-ds4-vision.spec.ts`、`maya-register.spec.ts`、`model-add.spec.ts`、`model-display-name.spec.ts`、`model-provider-common.spec.ts`、`models-runtime-common.spec.ts`、`models-settings-ux.spec.ts`、`models-swap-queue.spec.ts`、`resource-load-profile-ui.spec.ts`、`runtime-preferred-model.spec.ts`、`sly-radiance.spec.ts`、`speech-engines.spec.ts`、`strata-catalog.spec.ts`、`strata-memory-settings.spec.ts`、`vram-margin.spec.ts`
 - 資料: `docs/HANDOFF-model-catalog.md`、`docs/HANDOVER-model-management-v2.md`、`docs/PLAN-model-catalog.md`、`docs/design-llama-multi-instance.md`、`docs/design-llm-runtime-chat-contract.md`、`docs/design-local-llm-runtimes.md`、`docs/design-maya-s-optional-addon.md`、`docs/design-model-management-v2.md`、`docs/design-opencode-extended-stack.md`、`docs/strata-r9700-acceptance.md`
-- ルートマップ（13 本）: `ui-api-models`、`llm-local-llama`、`llm-local-strata`、`llm-local-maya`、`llm-local-radiance`、`llm-local-sly`、`llm-local-ollama`、`ext-hf-search`、`ext-hf-catalog-details`、`ext-hf-download`、`ext-runtime-fetch`、`ext-release-update`、`sec-research-keys`
+- ルートマップ（14 本）: `ui-api-models`、`llm-direct-local`、`llm-local-llama`、`llm-local-strata`、`llm-local-maya`、`llm-local-radiance`、`llm-local-sly`、`llm-local-ollama`、`ext-hf-search`、`ext-hf-catalog-details`、`ext-hf-download`、`ext-runtime-fetch`、`ext-release-update`、`sec-research-keys`
 - オプション機能: `llama-cpp`、`maya-s`、`radiance`、`sly-radiance`、`strata`
 
 ### LLM ゲートウェイ（`llm-gateway`）
@@ -244,7 +244,7 @@ AI。GPU・メモリの貸し借り（Resource Broker・スケジューラ）
 
 - API（5 本）: `/resources`（1）、`/resources/leases`（1）、`/resources/requests`（3）
 - ファイル（11 件）: `backend/app/resources/`（11）
-- 試験（backend 16 件）: `test_addon_gpu_lending.py`、`test_addon_residency_provider.py`、`test_event_loop_offload.py`、`test_gateway_cold_start.py`、`test_jobs_persistence.py`、`test_llama_reload_cost.py`、`test_llama_resource_provider.py`、`test_resource_api.py`、`test_resource_broker.py`、`test_resource_devices.py`、`test_resource_exclusive_step_aside.py`、`test_resource_host_placement.py`、`test_resource_load_profile_persistence.py`、`test_resource_queue_receipt.py`、`test_resource_scheduler.py`、`test_resource_telemetry.py`
+- 試験（backend 17 件）: `test_addon_gpu_lending.py`、`test_addon_residency_provider.py`、`test_event_loop_offload.py`、`test_gateway_cold_start.py`、`test_jobs_persistence.py`、`test_llama_reload_cost.py`、`test_llama_resource_provider.py`、`test_llm_adapters.py`、`test_resource_api.py`、`test_resource_broker.py`、`test_resource_devices.py`、`test_resource_exclusive_step_aside.py`、`test_resource_host_placement.py`、`test_resource_load_profile_persistence.py`、`test_resource_queue_receipt.py`、`test_resource_scheduler.py`、`test_resource_telemetry.py`
 - 資料: `docs/design-ai-resource-broker.md`、`docs/models-vram-margin.md`
 - ルートマップ（1 本）: `ui-api-models`
 
