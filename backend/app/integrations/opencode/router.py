@@ -471,6 +471,28 @@ def set_workspace_devices(
     return result
 
 
+class OpsLevelBody(BaseModel):
+    level: str = Field(max_length=8)        # none / read / write
+
+
+@router.put("/workspaces/{name}/ops")
+def set_workspace_ops(
+    name: str, body: OpsLevelBody, request: Request,
+    user: User = Depends(require_permission("settings.manage")), db=Depends(get_db),
+):
+    """作業場の本番の道具（ops_*）の段階を変える: none（付けない）・read（読むだけ）・write（読む + 操作）。
+    管理者（settings.manage）だけ。箱の中の AI はこの API を呼べない（箱の中継は許可した道だけ通す）。"""
+    from app.maintenance import workspaces
+
+    try:
+        result = workspaces.set_ops(name, user.username, body.level)
+    except workspaces.SandboxError as exc:
+        raise _workspace_error(exc) from exc
+    audit.record(db, "opencode.workspace.ops", user=user, resource_type="opencode_workspace", resource_id=name,
+                 request=request, metadata={"level": result["level"], "changed": result["changed"]})
+    return result
+
+
 @router.delete("/workspaces/{name}")
 def delete_workspace(
     name: str, request: Request, confirm: bool = False,

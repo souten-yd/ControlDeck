@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 326 ファイル、3451 テスト（目的の未記入 92 ファイル）
+- backend: 326 ファイル、3472 テスト（目的の未記入 92 ファイル）
 - E2E: 168 spec、398 テスト
 
 ## backend（backend/tests）
@@ -3612,7 +3612,7 @@
 
 ### backend/tests/test_ops_tools.py
 
-目的: 本番の操作の道具（control_deck.ops_*。addons/ops_tools.py）の許可・断り・秘密の伏せ・更新と戻しの失敗時の復元。 目的（何を守るか）: - 許可の無い箱・権限の無い利用者・AI チームの担い手からは、一覧に出ず呼べない（404。有無を教えない）。 - 許可外の unit（sshd・更新ジョブ・箱の中継）は再起動もログの閲覧もできない。 - ログ・履歴の出力に鍵・トークンが出ない。 - 本体の更新・戻しは dry_run で何も始めない。戻しが途中で失敗したら元の版へ自動で戻る（模擬）。DB の移行を含む範囲は戻さない。 - 操作は成否とも監査（ops.tool）に残り、reason が要る。 - 箱の中継は ops の箱にだけ ops の道具を通す（OPS_TOOLS は ops_tools の集合と同じ）。 根拠: 2026-11-29 利用者「本番更新したらもう動かなくなって手動で何とかしないといけないのが面倒」。本番の操作を道具で渡す以上、 許可の外し忘れ・unit の取り違え・秘密の漏れ・更新の失敗が、そのまま本番の事故になる。 本番の systemctl・self_update は呼ばない（すべて模擬）。
+目的: 本番の操作の道具（control_deck.ops_*。addons/ops_tools.py）の許可・断り・秘密の伏せ・更新と戻しの失敗時の復元。 目的（何を守るか）: - 許可の無い箱・権限の無い利用者・AI チームの担い手からは、一覧に出ず呼べない（404。有無を教えない）。 - 許可外の unit（sshd・更新ジョブ・箱の中継）は再起動もログの閲覧もできない。 - ログ・履歴の出力に鍵・トークンが出ない。 - 本体の更新・戻しは dry_run で何も始めない。戻しが途中で失敗したら元の版へ自動で戻る（模擬）。DB の移行を含む範囲は戻さない。 - 操作は成否とも監査（ops.tool）に残り、reason が要る。 - 箱の中継は ops の箱にだけ ops の道具を通す（OPS_TOOLS は ops_tools の集合と同じ）。 - 第 2 段（2026-11-30）: 読むだけの箱（capability `ops_read`。クラウドの CLI の既定）には操作の道具が出ず・呼べない（中継と agent_mcp の両方）。 ログとジョブの題は守る資料の照合（content_guard）を通し、照合できないときは返さない。薄い操作（unit・Add-on の更新・ランタイム・ジョブ）は 既存の関所を呼ぶだけで、止める系は dry_run と confirmed_by_user が要る。戻した版の保留は自動更新が最新へ上げ直すのを止め、新しい Release か手動の更新で解ける。 根拠: 2026-11-29 利用者「本番更新したらもう動かなくなって手動で何とかしないといけないのが面倒」。本番の操作を道具で渡す以上、 許可の外し忘れ・unit の取り違え・秘密の漏れ・更新の失敗が、そのまま本番の事故になる。 本番の systemctl・self_update は呼ばない（すべて模擬）。
 
 - `test_tools_listed_only_for_ops_box_and_settings_manage`
 - `test_call_is_refused_without_permission_as_if_missing`
@@ -3638,6 +3638,27 @@
 - `test_ops_capability_needs_tools_and_settings_manage`
 - `test_gateway_health_distinguishes_ops`
 - `test_ops_skill_names_only_real_tools_and_is_in_the_catalog` — 復旧のスキル（controldeck-ops）が、存在しない道具を教えない。第 2 段の道具には印を付ける。
+- `test_every_ops_tool_refuses_a_token_that_is_not_the_boxs_own` — 能力の検査: 箱の名前の頭だけ偽っても、token の持ち主が箱と一致しなければ全ての道具が 404（新しい道具を足しても外れない）。
+- `test_read_only_box_gets_read_tools_only`
+- `test_relay_read_only_passes_read_tools_only`
+- `test_workspace_ops_level_is_set_by_admin_and_needs_tools`
+- `test_ops_endpoint_needs_settings_manage`
+- `test_cli_box_ops_default_is_read_only` — クラウドの CLI の箱へ渡す本番の道具の既定は「読むだけ」。start_relay の既定は渡さない（""）で、渡す呼び出しがこの定数を使う。
+- `test_logs_hide_lines_that_copy_protected_text`
+- `test_logs_are_refused_when_the_guard_cannot_check`
+- `test_jobs_list_hides_protected_titles_and_secrets`
+- `test_config_read_redacts_values_and_rejects_unknown_sections`
+- `test_addons_and_runtimes_are_read_only_views`
+- `test_unit_stop_refuses_web_needs_confirmation_and_dry_run_changes_nothing`
+- `test_job_cancel_calls_the_existing_gate_with_confirmation`
+- `test_job_cancel_endpoint_still_uses_the_same_gate` — 画面の取り消し API は、道具と同じ関所（cancel_visible_job）を通る（経路を 2 つにしない）。
+- `test_addon_update_goes_through_the_feature_update_gate`
+- `test_runtime_tools_use_the_local_llm_gate`
+- `test_rollback_holds_the_latest_release_and_auto_update_skips_it`
+- `test_hold_is_optional_and_a_manual_update_clears_it`
+- `test_history_and_rollback_plan_show_the_hold`
+- `test_auto_update_settings_api_accepts_hold_flag`
+- `test_selftest_warns_when_a_rollback_hold_lingers` — 戻した版の保留が 3 日以上続くと診断が警告する（気づかないと本番が古い版のまま残る）。
 
 ### backend/tests/test_parallel_slots.py
 

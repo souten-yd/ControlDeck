@@ -234,6 +234,10 @@ def start(expected_sha: str, *, automatic: bool = False, release_tag: str = "") 
         raise SelfUpdateError("ControlDeckユーザーサービスが見つかりません")
     _write_state({"phase": "scheduled", "target_sha": expected_sha, "started_at": int(time.time()),
                   "automatic": bool(automatic), "release_tag": release_tag or current.get("release_tag", "")})
+    if not automatic:                       # 利用者・道具の明示の更新は、戻した版の保留を解く
+        from app.maintenance import auto_update
+
+        auto_update.clear_hold()
     unit = "control-deck-update-" + expected_sha[:12]
     command = [
         "systemd-run", "--user", "--collect", "--unit", unit,
@@ -405,6 +409,23 @@ def rollback_target(target: str = "previous") -> dict:
     return {"target_sha": sha, "release_tag": tag, "current_sha": head, "current_release_tag": names.get(head, "")}
 
 
+def _hold_latest(target_sha: str) -> dict | None:
+    """戻すとき、そのときの最新 Release を自動更新から外す（戻した版を保留にする。設定 hold_on_rollback）。
+    最新が分からない（GitHub へ届かない）ときは保留せず None。保留した内容を返す。"""
+    from app.maintenance import auto_update
+
+    if not auto_update.get_settings().get("hold_on_rollback"):
+        return None
+    try:
+        tag, remote = _remote_release()
+    except SelfUpdateError:
+        return None
+    if not remote or remote == target_sha:
+        return None
+    auto_update.set_hold(remote, tag)
+    return {"sha": remote, "release_tag": tag}
+
+
 def start_rollback(target_sha: str, *, release_tag: str = "") -> dict:
     """前の版へ戻す独立の systemd ジョブを始める（本体はジョブの途中で再起動される）。"""
     if not _SHA_RE.fullmatch(target_sha):
@@ -415,6 +436,7 @@ def start_rollback(target_sha: str, *, release_tag: str = "") -> dict:
         raise SelfUpdateError("ControlDeckユーザーサービスが見つかりません")
     _write_state({"phase": "scheduled", "kind": "rollback", "target_sha": target_sha, "started_at": int(time.time()),
                   "automatic": False, "release_tag": release_tag})
+    held = _hold_latest(target_sha)
     unit = "control-deck-rollback-" + target_sha[:12]
     command = [
         "systemd-run", "--user", "--collect", "--unit", unit,
@@ -430,8 +452,12 @@ def start_rollback(target_sha: str, *, release_tag: str = "") -> dict:
                   "automatic": False, "release_tag": release_tag, "finished_at": int(time.time())}
         _write_state(failed)
         _record_history(failed)
+        if held:
+            from app.maintenance import auto_update
+
+            auto_update.clear_hold()
         raise
-    return {"scheduled": True, "unit": unit, "target_sha": target_sha}
+    return {"scheduled": True, "unit": unit, "target_sha": target_sha, "held": held}
 
 
 def rollback(target_sha: str) -> None:

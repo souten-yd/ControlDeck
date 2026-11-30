@@ -42,9 +42,10 @@ PRESETS: dict[str, dict] = {
     "controldeck": {"label": "ControlDeck 本体", "short": "本体", "capabilities": ["llm", "tools", "mirror"], "adopt": "pr"},
 }
 CAPABILITY_LABELS = {"llm": "ローカル LLM を借りる", "tools": "ControlDeck の道具", "mirror": "ControlDeck の複製",
-                     "gpu": "GPU を借りる", "ops": "本番の操作の道具"}
+                     "gpu": "GPU を借りる", "ops": "本番の道具（読む + 操作）", "ops_read": "本番の道具（読むだけ）"}
 # 作るのに settings.manage が要る機能と開発対象。ほかは今の OpenCode の権限（terminal.use）
-MANAGE_CAPABILITIES = frozenset({"gpu", "ops"})
+MANAGE_CAPABILITIES = frozenset({"gpu", "ops", "ops_read"})
+OPS_LEVELS = ("none", "read", "write")
 MANAGE_TARGETS = frozenset({"controldeck"})
 AUTO_NAME = re.compile(r"^ws-(\d{8})-(\d+)$")
 
@@ -131,8 +132,10 @@ def plan(source: str, target: str = "", capabilities: list[str] | None = None) -
         if unknown:
             raise SandboxError(f"知らない機能です: {', '.join(map(str, unknown))}")
         caps = [c for c in sandbox.CAPABILITIES if c in set(capabilities)]
-    if "ops" in caps and "tools" not in caps:
-        raise SandboxError("本番の操作の道具（ops）は、ControlDeck の道具（tools）と一緒にだけ付けられます")
+    if ("ops" in caps or "ops_read" in caps) and "tools" not in caps:
+        raise SandboxError("本番の道具（ops）は、ControlDeck の道具（tools）と一緒にだけ付けられます")
+    if "ops" in caps and "ops_read" in caps:
+        caps.remove("ops_read")           # 操作は読むを含む。二重に持たない
     if "mirror" in caps and not is_controldeck:
         raise SandboxError("ControlDeck の複製（mirror）は、元が ControlDeck 本体のときだけ使えます")
     return target, caps, str(preset["adopt"])
@@ -160,6 +163,7 @@ def summary(box: Sandbox) -> dict:
         "repo_path": str(box.repo),
         "target": box.target, "target_label": PRESETS[box.target]["short"],
         "capabilities": [c for c in sandbox.CAPABILITIES if c in box.capabilities], "adopt": box.adopt_mode,
+        "ops_level": {"": "none", "read": "read", "write": "write"}[sandbox.ops_level(box.capabilities)],
         # 渡している USB 機器（既定は無し。選び直しは set_devices だけ）
         "devices": box.devices,
         # OpenCode（会話サーバー）がこの作業場で作業中か。消すときの確認の文言が強くなる
@@ -233,6 +237,28 @@ def create(username: str, source: str, name: str = "", *, target: str = "",
         # 作業場は git の履歴から作る。元のフォルダの未コミットの変更は入らない
         result["source_dirty"] = bool(sandbox._git("status", "--porcelain", cwd=repo))  # 元は利用者のもの（信用する）
     return result
+
+
+def set_ops(name: str, username: str, level: str) -> dict:
+    """この作業場の本番の道具の段階を変える（none = 付けない・read = 読むだけ・write = 読む + 操作）。
+    権限（settings.manage）の確認は呼ぶ側（router）が済ませる。tools の無い作業場には付けられない。
+    反映: 中継は箱の機能と違う設定なら作り直される（次に箱を使うとき）。ここでは動いている中継を止めて、次の利用で起こし直す。
+    返す: {level, capabilities, changed}。"""
+    if level not in OPS_LEVELS:
+        raise SandboxError(f"段階は {' / '.join(OPS_LEVELS)} のどれかです")
+    box = get(name, username)
+    before = sandbox.ops_level(box.capabilities)
+    caps = {c for c in box.capabilities if c not in ("ops", "ops_read")}
+    if level != "none":
+        if "tools" not in caps:
+            raise SandboxError("本番の道具（ops）は、ControlDeck の道具（tools）がある作業場にだけ付けられます")
+        caps.add("ops" if level == "write" else "ops_read")
+    after = "" if level == "none" else "write" if level == "write" else "read"
+    if after != before:
+        box.meta["capabilities"] = [c for c in sandbox.CAPABILITIES if c in caps]
+        sandbox._save_meta(box.path, box.meta)
+        sandbox.gateway_stop(box)          # 古い設定の中継を止める（次に使うとき、今の機能で起き直す）
+    return {"level": level, "capabilities": [c for c in sandbox.CAPABILITIES if c in caps], "changed": after != before}
 
 
 def set_devices(name: str, username: str, selected: list[dict]) -> dict:

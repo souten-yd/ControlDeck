@@ -255,12 +255,9 @@ def remove_model_tier(
     return state
 
 
-@router.post("/{feature_id}/update-jobs", status_code=201)
-async def update_job(
-    feature_id: str, request: Request, body: FeatureJobRequest,
-    user: User = Depends(require_permission("settings.manage")), db=Depends(get_db),
-):
-    """管理導入をtrusted providerの最新版へ更新する。有効/無効の状態は変えない。"""
+def start_update_job(feature_id: str, user_id: int, idempotency_key: str | None = None) -> jobs.Job:
+    """管理導入の機能・Add-on の更新ジョブを始める（画面の更新と、本番の道具 ops_addon_update が同じ関所を通る）。
+    呼べないものは HTTPException（404 未知 / 422 管理外）。イベントループの上（async の中）から呼ぶこと（jobs.create の都合）。"""
     if feature_id not in registry.KNOWN_FEATURES:
         raise HTTPException(status_code=404, detail="未知のアドオンです")
     current = registry.status(feature_id)
@@ -286,8 +283,17 @@ async def update_job(
         job.set_progress("完了", 1, 1)
         return state
 
-    job = jobs.create("feature.update", f"アドオン更新: {feature_id}", run, owner_user_id=user.id,
-                      idempotency_key=request.headers.get("idempotency-key"))
+    return jobs.create("feature.update", f"アドオン更新: {feature_id}", run, owner_user_id=user_id,
+                       idempotency_key=idempotency_key)
+
+
+@router.post("/{feature_id}/update-jobs", status_code=201)
+async def update_job(
+    feature_id: str, request: Request, body: FeatureJobRequest,
+    user: User = Depends(require_permission("settings.manage")), db=Depends(get_db),
+):
+    """管理導入をtrusted providerの最新版へ更新する。有効/無効の状態は変えない。"""
+    job = start_update_job(feature_id, user.id, request.headers.get("idempotency-key"))
     audit.record(db, "feature.update", user=user, resource_type="feature",
                  resource_id=feature_id, request=request, metadata={"job_id": job.id})
     return {"job_id": job.id}

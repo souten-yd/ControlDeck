@@ -13,8 +13,10 @@ from sqlalchemy.orm import Session
 from app.addon_runtime import grants as runtime_grants
 from app.addons import execution, ops_tools, registry, tokens
 from app.addons.ops_tools import (  # noqa: F401 — *_TOOL は route_map / route_verify が vars() で拾う
-    OPS_BACKUP_CREATE_TOOL, OPS_BACKUP_LIST_TOOL, OPS_GIT_TOOL, OPS_HEALTH_TOOL, OPS_HISTORY_TOOL, OPS_LOGS_TOOL,
-    OPS_RESOURCES_TOOL, OPS_RESTART_TOOL, OPS_ROLLBACK_TOOL, OPS_STATUS_TOOL, OPS_UPDATE_TOOL,
+    OPS_ADDON_UPDATE_TOOL, OPS_ADDONS_TOOL, OPS_BACKUP_CREATE_TOOL, OPS_BACKUP_LIST_TOOL, OPS_CONFIG_READ_TOOL, OPS_GIT_TOOL,
+    OPS_HEALTH_TOOL, OPS_HISTORY_TOOL, OPS_JOB_CANCEL_TOOL, OPS_JOBS_TOOL, OPS_LOGS_TOOL, OPS_RESOURCES_TOOL, OPS_RESTART_TOOL,
+    OPS_ROLLBACK_TOOL, OPS_RUNTIME_START_TOOL, OPS_RUNTIME_STOP_TOOL, OPS_RUNTIMES_TOOL, OPS_STATUS_TOOL, OPS_UNIT_START_TOOL,
+    OPS_UNIT_STOP_TOOL, OPS_UPDATE_TOOL,
 )
 from app.audit import service as audit
 from app.database import get_db
@@ -81,26 +83,35 @@ SANDBOX_HEADER = "x-control-deck-sandbox"
 _BOX_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
 
 
-def ops_allowed(request: Request, permissions: set[str], claims: dict[str, Any]) -> bool:
-    """本番の道具（ops_*）を使ってよいか。3 つ全部が要る:
-    settings.manage を持つ利用者のトークン・AI チームの担い手ではない・capability `ops` を持つ箱から中継経由で来た。
+def ops_level(request: Request, permissions: set[str], claims: dict[str, Any]) -> str:
+    """本番の道具（ops_*）の段階。"write"（読む + 操作）・"read"（読むだけ）・""（使えない）。
+    3 つ全部が要る: settings.manage を持つ利用者のトークン・AI チームの担い手ではない・capability `ops` / `ops_read` を持つ箱から中継経由で来た。
     箱の名前は中継が付ける頭（箱からは付けられない）。箱が見つからない・改ざんなら断る。"""
     if "settings.manage" not in permissions or worker_scope(claims) is not None:
-        return False
+        return ""
     name = request.headers.get(SANDBOX_HEADER, "")
     if not _BOX_NAME.fullmatch(name):
-        return False
+        return ""
     # 箱の名前の頭だけでは信じない（同じ機械で管理者の MCP の token を持つ別のもの、例えば AI アシスタントの OpenCode が
     # 頭を偽れる）。中継の token はその箱の名前で発行される（sandbox.py: issue_opencode_token(..., f"sandbox-{name}")）ので、
     # token の持ち主と頭の箱が同じときだけ通す（2026-11-29 Claude のレビュー）。
     if str((claims or {}).get("sub") or "") != f"opencode:sandbox-{name}":
-        return False
+        return ""
     from app.maintenance import sandbox
 
     try:
-        return "ops" in sandbox.load(name).capabilities
+        return sandbox.ops_level(sandbox.load(name).capabilities)
     except Exception:  # noqa: BLE001 — 箱を確かめられないときは出さない（安全側）
-        return False
+        return ""
+
+
+def ops_allowed(request: Request, permissions: set[str], claims: dict[str, Any]) -> bool:
+    return bool(ops_level(request, permissions, claims))
+
+
+def ops_tool_allowed(level: str, name: str) -> bool:
+    """段階 level の箱がこの道具を使ってよいか。読むだけの箱は状態を変えない道具だけ。"""
+    return name in ops_tools.OPS_TOOLS if level == "write" else name in ops_tools.READ_TOOLS if level == "read" else False
 
 
 # AI アシスタントの会話と Nexarch の AI チームの間の口（T3c・CT1 2026-11-29）。
@@ -1176,25 +1187,25 @@ async def list_tools(
         tools.append(_news_knowledge_tool())
     tools.extend(t for t in _lab_tools(permissions) if not (readonly_worker and t["name"] in _WORKER_WRITE_TOOLS))
     tools.extend(_nexarch_tools(claims.get("project_id"), permissions))
-    if ops_allowed(request, permissions, claims):
-        tools.extend(ops_tools.tool_definitions())
+    level = ops_level(request, permissions, claims)
+    if level:
+        tools.extend(t for t in ops_tools.tool_definitions() if ops_tool_allowed(level, t["name"]))
     return {"tools": tools}
 
 
 async def _call_ops(body: "AgentMcpCall", user: User, permissions: set[str], claims: dict[str, Any], db: Session,
                     request: Request) -> dict:
     """本番の道具。許可が無ければ「道具が無い」と同じ 404（有無を教えない）。操作は成否とも監査に残す。"""
-    import asyncio as _asyncio
-
-    if not ops_allowed(request, permissions, claims):
+    if not ops_tool_allowed(ops_level(request, permissions, claims), body.name):
         raise HTTPException(status_code=404, detail="ops toolが見つかりません")
     mutating = body.name in ops_tools.MUTATING_TOOLS
+    target = next((body.arguments[key] for key in ("unit", "addon_id", "alias", "job_id") if isinstance(body.arguments.get(key), str)), None)
     metadata = {"tool": body.name.rsplit(".", 1)[-1], "sandbox": request.headers.get(SANDBOX_HEADER, ""),
-                "unit": body.arguments.get("unit") if isinstance(body.arguments.get("unit"), str) else None,
+                "unit": target[:100] if target else None,
                 "dry_run": body.arguments.get("dry_run") is True,
                 "reason": ops_tools._redact(str(body.arguments.get("reason") or ""))[:200]}
     try:
-        out = await _asyncio.to_thread(ops_tools.run, body.name, body.arguments)
+        out = await ops_tools.run_async(body.name, body.arguments, user.id)
     except ops_tools.OpsError as exc:
         if mutating:
             audit.record(db, "ops.tool", user=user, resource_type="system", resource_id=metadata["tool"], result="failure",

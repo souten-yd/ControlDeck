@@ -7,6 +7,9 @@
 - 本体の更新・戻しは dry_run で何も始めない。戻しが途中で失敗したら元の版へ自動で戻る（模擬）。DB の移行を含む範囲は戻さない。
 - 操作は成否とも監査（ops.tool）に残り、reason が要る。
 - 箱の中継は ops の箱にだけ ops の道具を通す（OPS_TOOLS は ops_tools の集合と同じ）。
+- 第 2 段（2026-11-30）: 読むだけの箱（capability `ops_read`。クラウドの CLI の既定）には操作の道具が出ず・呼べない（中継と agent_mcp の両方）。
+  ログとジョブの題は守る資料の照合（content_guard）を通し、照合できないときは返さない。薄い操作（unit・Add-on の更新・ランタイム・ジョブ）は
+  既存の関所を呼ぶだけで、止める系は dry_run と confirmed_by_user が要る。戻した版の保留は自動更新が最新へ上げ直すのを止め、新しい Release か手動の更新で解ける。
 
 根拠: 2026-11-29 利用者「本番更新したらもう動かなくなって手動で何とかしないといけないのが面倒」。本番の操作を道具で渡す以上、
 許可の外し忘れ・unit の取り違え・秘密の漏れ・更新の失敗が、そのまま本番の事故になる。
@@ -26,6 +29,7 @@ from app.addons import agent_mcp, ops_tools
 from app.database import SessionLocal, get_db
 from app.maintenance import sandbox, sandbox_gateway as gw, self_update, workspaces
 from app.models import AuditLog, Role, User
+from tests.conftest import CSRF_HEADERS
 
 BASE = "/api/v1/addons/agent-mcp"
 
@@ -37,7 +41,8 @@ class FakeBox:
 
 @pytest.fixture
 def ops(admin_client, monkeypatch):
-    boxes = {"ops-box": FakeBox({"llm", "tools", "ops"}), "plain-box": FakeBox({"llm", "tools"})}
+    boxes = {"ops-box": FakeBox({"llm", "tools", "ops"}), "plain-box": FakeBox({"llm", "tools"}),
+             "read-box": FakeBox({"llm", "tools", "ops_read"})}
     monkeypatch.setattr(sandbox, "load", lambda name, **kw: boxes[name])
     users = {}
     with SessionLocal() as db:
@@ -399,6 +404,8 @@ def test_relay_passes_ops_tools_only_with_allow_ops():
 
 def test_relay_ops_names_match_the_tool_module():
     assert gw.OPS_TOOLS == frozenset(ops_tools.OPS_TOOLS)
+    assert gw.OPS_READ_TOOLS == frozenset(ops_tools.READ_TOOLS), "読むだけの箱へ通す集合は、状態を変えない道具と同じ"
+    assert set(ops_tools.ASYNC_TOOLS) == set(ops_tools._ASYNC_HANDLERS) | {ops_tools.OPS_LOGS_TOOL}
     assert not gw.OPS_TOOLS & gw.MCP_ALLOWED_TOOLS
     assert {t["name"] for t in ops_tools.tool_definitions()} == set(ops_tools.OPS_TOOLS)
 
@@ -440,5 +447,393 @@ def test_ops_skill_names_only_real_tools_and_is_in_the_catalog():
     named = set(re.findall(r"control_deck\.ops_[a-z_]+", text))
     assert named <= set(ops_tools.OPS_TOOLS) and named, named - set(ops_tools.OPS_TOOLS)
     assert "controldeck-ops" in catalog.BY_ID
-    for phrase in ("前の版へ戻す", "本番の checkout を直接書き換えない", "ターミナル", "（第 2 段で追加）", "watchdog"):
+    for phrase in ("前の版へ戻す", "本番の checkout を直接書き換えない", "ターミナル", "（第 3 段で追加）", "watchdog"):
         assert phrase in text, phrase
+
+
+# ================================================================ 第 2 段（2026-11-30）
+ALL_NEW_MUTATING = (ops_tools.OPS_UNIT_STOP_TOOL, ops_tools.OPS_UNIT_START_TOOL, ops_tools.OPS_ADDON_UPDATE_TOOL,
+                    ops_tools.OPS_RUNTIME_START_TOOL, ops_tools.OPS_RUNTIME_STOP_TOOL, ops_tools.OPS_JOB_CANCEL_TOOL)
+
+
+@pytest.mark.parametrize("name", ops_tools.OPS_TOOLS)
+def test_every_ops_tool_refuses_a_token_that_is_not_the_boxs_own(ops, monkeypatch, name):
+    """能力の検査: 箱の名前の頭だけ偽っても、token の持ち主が箱と一致しなければ全ての道具が 404（新しい道具を足しても外れない）。"""
+    _fake_run(monkeypatch, "x")
+    token = agent_mcp.issue_opencode_token(ops.users["admin"], "assistant-chat-1")
+    response = ops.call(name, {"unit": "qnapnewshub.service", "reason": "試験のため"}, token=token)
+    assert response.status_code == 404
+    assert _audits() == []
+
+
+def test_read_only_box_gets_read_tools_only(ops, monkeypatch):
+    _fake_run(monkeypatch, "LoadState=loaded")
+    listed = set(ops.tools(box="read-box"))
+    assert set(ops_tools.READ_TOOLS) <= listed
+    assert not listed & set(ops_tools.MUTATING_TOOLS), "読むだけの箱には操作の道具を出さない"
+    for name in ops_tools.MUTATING_TOOLS:
+        response = ops.call(name, {"unit": "qnapnewshub.service", "reason": "試験のため", "confirmed_by_user": True}, box="read-box")
+        assert response.status_code == 404, name
+    assert _audits() == []
+    assert ops.call(ops_tools.OPS_GIT_TOOL, box="read-box").status_code == 200
+    assert set(ops.tools(box="ops-box")) >= set(ops_tools.OPS_TOOLS)
+
+
+def test_relay_read_only_passes_read_tools_only():
+    async def go(**kwargs):
+        client, _ = _relay(allow_ops=True, **kwargs)
+        async with client as c:
+            codes = {}
+            for name in ("control_deck.ops_status", "control_deck.ops_restart", "control_deck.ops_unit_stop"):
+                codes[name] = (await c.post(f"{gw.MCP_API}/call", json={"name": name, "arguments": {}})).status_code
+            return codes, (await c.get("/healthz")).json()
+
+    codes, health = asyncio.run(go(ops_read_only=True))
+    assert codes == {"control_deck.ops_status": 200, "control_deck.ops_restart": 403, "control_deck.ops_unit_stop": 403}
+    assert health["ops"] is True and health["ops_write"] is False
+    codes, health = asyncio.run(go())
+    assert set(codes.values()) == {200} and health["ops_write"] is True
+
+
+def test_workspace_ops_level_is_set_by_admin_and_needs_tools(monkeypatch, tmp_path):
+    saved, stopped = [], []
+
+    class Box:
+        name = "ws-1"
+        path = tmp_path
+        meta = {"capabilities": ["llm", "tools"]}
+
+        @property
+        def capabilities(self):
+            return frozenset(self.meta["capabilities"])
+
+    box = Box()
+    monkeypatch.setattr(workspaces, "get", lambda name, username: box)
+    monkeypatch.setattr(sandbox, "_save_meta", lambda path, meta: saved.append(list(meta["capabilities"])))
+    monkeypatch.setattr(sandbox, "gateway_stop", lambda b: stopped.append(b.name))
+    assert workspaces.set_ops("ws-1", "u", "read")["capabilities"] == ["llm", "tools", "ops_read"]
+    assert sandbox.ops_level(box.capabilities) == "read"
+    assert workspaces.set_ops("ws-1", "u", "write")["capabilities"] == ["llm", "tools", "ops"], "操作は読むを含む。二重に持たない"
+    assert workspaces.set_ops("ws-1", "u", "write")["changed"] is False
+    assert workspaces.set_ops("ws-1", "u", "none")["capabilities"] == ["llm", "tools"]
+    assert len(saved) == 3 and stopped == ["ws-1"] * 3, "変えたら古い設定の中継を止める"
+    with pytest.raises(sandbox.SandboxError):
+        workspaces.set_ops("ws-1", "u", "root")
+    box.meta["capabilities"] = ["llm"]
+    with pytest.raises(sandbox.SandboxError):
+        workspaces.set_ops("ws-1", "u", "read")
+    assert workspaces.required_permission("app", ["tools", "ops_read"]) == "settings.manage"
+    assert "ops_read" in workspaces.plan("controldeck", "llm_app", ["tools", "ops_read"])[1]
+    assert "ops_read" not in workspaces.plan("controldeck", "llm_app", ["tools", "ops", "ops_read"])[1]
+
+
+def test_ops_endpoint_needs_settings_manage(admin_client, monkeypatch):
+    from app.integrations.opencode import router as oc_router
+
+    from fastapi.testclient import TestClient
+
+    app = FastAPI()          # opencode のルーターは機能が有効なときだけ main に付くので、同じ DB・同じログインで単体のアプリへ付ける
+    app.include_router(oc_router.router, prefix="/api/v1")
+    api = TestClient(app, cookies=admin_client.cookies)
+    monkeypatch.setattr(workspaces, "set_ops", lambda name, username, level: {"level": level, "capabilities": [], "changed": True})
+    response = api.put("/api/v1/opencode/workspaces/ws-1/ops", json={"level": "read"}, headers=CSRF_HEADERS)
+    assert response.status_code == 200 and response.json()["level"] == "read"
+    assert any(route.path.endswith("/workspaces/{name}/ops") for route in oc_router.router.routes)
+    with SessionLocal() as db:
+        assert db.execute(select(AuditLog).where(AuditLog.action == "opencode.workspace.ops")).scalars().first() is not None
+
+
+def test_cli_box_ops_default_is_read_only():
+    """クラウドの CLI の箱へ渡す本番の道具の既定は「読むだけ」。start_relay の既定は渡さない（""）で、渡す呼び出しがこの定数を使う。"""
+    from app.maintenance import cli_box
+
+    assert cli_box.OPS_DEFAULT == "read"
+
+
+# ---------------------------------------------------------------- 守る資料の照合（ログ・ジョブ）
+PROTECTED = ("本発明は、基板の端部に設けた凹部へ弾性体を嵌合させ、嵌合の深さに応じて共振周波数を連続的に変化させることで、"
+             "従来は不可能であった広帯域の振動吸収を実現する。")
+
+
+def _guard_index(monkeypatch):
+    from app.models_mgmt import content_guard
+
+    index = content_guard.build_index([("doc-1", PROTECTED)])
+
+    async def ready():
+        return index
+
+    monkeypatch.setattr(content_guard, "ensure_ready", ready)
+
+
+def test_logs_hide_lines_that_copy_protected_text(ops, monkeypatch):
+    _guard_index(monkeypatch)
+    raw = "\n".join(["Nov 30 12:00:00 host x: ordinary line", f"Nov 30 12:00:01 host x: prompt={PROTECTED}", "Nov 30 12:00:02 host x: tail line"])
+    _fake_run(monkeypatch, raw)
+    body = ops.call(ops_tools.OPS_LOGS_TOOL, {"unit": "control-deck-web.service"}).json()
+    assert "弾性体" not in body["log"] and body["protected_lines_hidden"] == 1
+    assert "ordinary line" in body["log"] and "tail line" in body["log"], "当たらない行は返す"
+    for box in ("ops-box", "read-box"):
+        assert "弾性体" not in ops.call(ops_tools.OPS_LOGS_TOOL, {"unit": "control-deck-web.service"}, box=box).text
+
+
+def test_logs_are_refused_when_the_guard_cannot_check(ops, monkeypatch):
+    from app.models_mgmt import content_guard
+
+    async def broken():
+        raise content_guard.IndexUnavailable()
+
+    monkeypatch.setattr(content_guard, "ensure_ready", broken)
+    _fake_run(monkeypatch, "Nov 30 12:00:00 host x: ordinary line")
+    response = ops.call(ops_tools.OPS_LOGS_TOOL, {"unit": "control-deck-web.service"})
+    assert response.status_code == 503 and "ordinary" not in response.text, "照合できないなら返さない（fail-closed）"
+
+
+def test_jobs_list_hides_protected_titles_and_secrets(ops, monkeypatch):
+    from app.jobs import service as jobs
+
+    _guard_index(monkeypatch)
+
+    async def fake_list(kind_prefix="", limit=30, owner_user_id=None):
+        return [{"id": "j1", "kind": "workflow", "title": PROTECTED, "status": "failed", "error": "token=abcd1234efgh5678", "created_at": 1.0},
+                {"id": "j2", "kind": "model.pull", "title": "モデル取得", "status": "running", "error": "", "created_at": 2.0}]
+
+    monkeypatch.setattr(jobs, "list_any", fake_list)
+    body = ops.call(ops_tools.OPS_JOBS_TOOL, {}, box="read-box").json()
+    assert "弾性体" not in json.dumps(body, ensure_ascii=False) and "abcd1234efgh5678" not in json.dumps(body)
+    assert body["protected_hidden"] == 1 and [j["title"] for j in body["jobs"]][1] == "モデル取得"
+    only = ops.call(ops_tools.OPS_JOBS_TOOL, {"status": "running"}).json()
+    assert [j["id"] for j in only["jobs"]] == ["j2"]
+    assert ops.call(ops_tools.OPS_JOBS_TOOL, {"status": "x"}).status_code == 422
+
+
+def test_config_read_redacts_values_and_rejects_unknown_sections(ops, monkeypatch):
+    import types
+
+    from app import config
+
+    class Section:
+        def model_dump(self, mode="json"):
+            return {"host": "127.0.0.1", "api" + "_key": "hunter2hunter2", "nested": {"pass" + "word": "supersecretvalue1"}}
+
+    real = config.get_config()
+    monkeypatch.setattr(config, "get_config", lambda: types.SimpleNamespace(data_dir=real.data_dir, server=Section()))
+    body = ops.call(ops_tools.OPS_CONFIG_READ_TOOL, {"section": "server"}, box="read-box").json()
+    assert "hunter2hunter2" not in json.dumps(body) and "supersecretvalue1" not in json.dumps(body) and body["value"]["host"] == "127.0.0.1"
+    assert "server" in ops.call(ops_tools.OPS_CONFIG_READ_TOOL).json()["sections"]
+    assert ops.call(ops_tools.OPS_CONFIG_READ_TOOL, {"section": "../../etc"}).status_code == 422
+    assert ops.call(ops_tools.OPS_CONFIG_READ_TOOL, {"section": "auto_update"}).json()["value"]["hold_on_rollback"] in (True, False)
+
+
+def test_addons_and_runtimes_are_read_only_views(ops, monkeypatch):
+    from app.features import registry
+    from app.models_mgmt import local_llm
+
+    monkeypatch.setattr(registry, "list_features", lambda: [{"id": "demo", "name": "デモ", "kind": "release-bundle", "installed": True,
+                                                             "enabled": True, "managed": True, "version": "1.0", "health": "healthy",
+                                                             "error": "token=abcd1234efgh5678", "executable": "/secret/path"}])
+    monkeypatch.setattr(local_llm, "list_instances", lambda: [{"runtime": "strata", "alias": "m1", "loaded": True, "port": 8101,
+                                                              "model_path": "/data/models/dir/model.gguf", "role": "llm"}])
+    addons = ops.call(ops_tools.OPS_ADDONS_TOOL, box="read-box").json()
+    assert addons["addons"][0]["id"] == "demo" and "executable" not in addons["addons"][0] and "abcd1234efgh5678" not in json.dumps(addons)
+    rows = ops.call(ops_tools.OPS_RUNTIMES_TOOL, box="read-box").json()["instances"]
+    assert rows[0]["model"] == "model.gguf" and "/data/models" not in json.dumps(rows), "ディレクトリは返さない"
+
+
+# ---------------------------------------------------------------- 薄い操作（既存の関所を呼ぶだけ・止める系は確認つき）
+def test_unit_stop_refuses_web_needs_confirmation_and_dry_run_changes_nothing(ops, monkeypatch):
+    seen = []
+    _fake_run(monkeypatch, "LoadState=loaded\nActiveState=active\nSubState=running", record=seen)
+    base = {"unit": "qnapnewshub.service", "reason": "試験のため"}
+    assert ops.call(ops_tools.OPS_UNIT_STOP_TOOL, {**base, "unit": "control-deck-web.service"}).status_code == 403, "本体は止めない（道具ごと使えなくなる）"
+    assert ops.call(ops_tools.OPS_UNIT_STOP_TOOL, {**base, "unit": "sshd.service"}).status_code == 403
+    assert ops.call(ops_tools.OPS_UNIT_START_TOOL, {**base, "unit": "cd-sandbox-x-gateway.service"}).status_code == 403
+    assert ops.call(ops_tools.OPS_UNIT_STOP_TOOL, base).status_code == 409, "確認（confirmed_by_user）が無ければ止めない"
+    dry = ops.call(ops_tools.OPS_UNIT_STOP_TOOL, {**base, "dry_run": True}).json()
+    assert dry["dry_run"] is True and dry["stopped"] is False
+    assert not any(argv[:3] == ["systemctl", "--user", "stop"] for argv in seen)
+    done = ops.call(ops_tools.OPS_UNIT_STOP_TOOL, {**base, "confirmed_by_user": True}).json()
+    assert done["stopped"] is True and ["systemctl", "--user", "stop", "qnapnewshub.service"] in seen
+    assert ops.call(ops_tools.OPS_UNIT_START_TOOL, {**base, "unit": "cdapp-demo.service"}).json()["started"] is True
+    assert ["systemctl", "--user", "start", "cdapp-demo.service"] in seen
+    rows = _audits()
+    assert [json.loads(r.metadata_json)["tool"] for r in rows if r.result == "success"][-2:] == ["ops_unit_stop", "ops_unit_start"]
+    assert any(json.loads(r.metadata_json).get("unit") == "qnapnewshub.service" for r in rows)
+
+
+def test_job_cancel_calls_the_existing_gate_with_confirmation(ops, monkeypatch):
+    from app.jobs import router as jobs_router
+    from app.jobs import service as jobs
+
+    calls = []
+
+    async def gate(job_id, user_id):
+        calls.append((job_id, user_id))
+        if job_id == "gone":
+            raise LookupError(job_id)
+        return True
+
+    async def get_any(job_id):
+        return {"id": job_id, "kind": "model.pull", "title": "取得", "status": "running", "owner_user_id": None} if job_id != "none" else None
+
+    monkeypatch.setattr(jobs_router, "cancel_visible_job", gate)
+    monkeypatch.setattr(jobs, "get_any", get_any)
+    monkeypatch.setattr(jobs, "visible_to", lambda record, uid: True)
+    base = {"reason": "止まらないため"}
+    assert ops.call(ops_tools.OPS_JOB_CANCEL_TOOL, {**base, "job_id": "j1"}).status_code == 409 and calls == []
+    assert ops.call(ops_tools.OPS_JOB_CANCEL_TOOL, {**base, "job_id": "j1", "dry_run": True}).json()["plan"]["id"] == "j1" and calls == []
+    assert ops.call(ops_tools.OPS_JOB_CANCEL_TOOL, {**base, "job_id": "none", "confirmed_by_user": True}).status_code == 404
+    assert ops.call(ops_tools.OPS_JOB_CANCEL_TOOL, {**base, "job_id": "../x", "confirmed_by_user": True}).status_code == 422
+    assert ops.call(ops_tools.OPS_JOB_CANCEL_TOOL, {**base, "job_id": "j1", "confirmed_by_user": True}).json()["canceled"] is True
+    assert calls == [("j1", ops.users["admin"])], "取り消しは jobs/router の関所を、箱の持ち主として通る"
+
+
+def test_job_cancel_endpoint_still_uses_the_same_gate(admin_client, monkeypatch):
+    """画面の取り消し API は、道具と同じ関所（cancel_visible_job）を通る（経路を 2 つにしない）。"""
+    from app.jobs import router as jobs_router
+
+    async def gate(job_id, user_id):
+        return True
+
+    monkeypatch.setattr(jobs_router, "cancel_visible_job", gate)
+    assert admin_client.post("/api/v1/jobs/j-x/cancel", headers=CSRF_HEADERS).status_code == 200
+
+    async def missing(job_id, user_id):
+        raise LookupError(job_id)
+
+    monkeypatch.setattr(jobs_router, "cancel_visible_job", missing)
+    assert admin_client.post("/api/v1/jobs/j-x/cancel", headers=CSRF_HEADERS).status_code == 404
+
+
+def test_addon_update_goes_through_the_feature_update_gate(ops, monkeypatch):
+    import types
+
+    from app.features import registry
+    from app.features import router as features_router
+
+    started = []
+    monkeypatch.setattr(features_router, "start_update_job", lambda addon_id, user_id, key=None: started.append((addon_id, user_id)) or types.SimpleNamespace(id="job-9"))
+    monkeypatch.setattr(registry, "status", lambda feature_id: {"version": "1.0", "managed": True, "installed": True})
+    known = sorted(registry.KNOWN_FEATURES)[0]
+    base = {"addon_id": known, "reason": "新しい版のため"}
+    assert ops.call(ops_tools.OPS_ADDON_UPDATE_TOOL, {**base, "addon_id": "no-such-addon"}).status_code == 404
+    assert ops.call(ops_tools.OPS_ADDON_UPDATE_TOOL, {**base, "addon_id": "../x"}).status_code == 404
+    assert ops.call(ops_tools.OPS_ADDON_UPDATE_TOOL, base).status_code == 409 and started == []
+    assert ops.call(ops_tools.OPS_ADDON_UPDATE_TOOL, {**base, "dry_run": True}).json()["dry_run"] is True and started == []
+    assert ops.call(ops_tools.OPS_ADDON_UPDATE_TOOL, {**base, "confirmed_by_user": True}).json()["job_id"] == "job-9"
+    assert started == [(known, ops.users["admin"])]
+
+
+def test_runtime_tools_use_the_local_llm_gate(ops, monkeypatch):
+    from app.models_mgmt import local_llm
+
+    calls = []
+    items = {"m1": {"runtime": "strata", "alias": "m1", "loaded": False, "port": 8101},
+             "m2": {"runtime": "strata", "alias": "m2", "loaded": True, "port": 8102}}
+
+    async def ensure_ready(alias, *, timeout_seconds=240):
+        calls.append(("start", alias))
+        return alias != "bad"
+
+    monkeypatch.setattr(local_llm, "find", lambda alias: items.get(alias))
+    monkeypatch.setattr(local_llm, "ensure_ready", ensure_ready)
+    monkeypatch.setattr(local_llm, "stop_instance", lambda alias: calls.append(("stop", alias)) or (True, ""))
+    base = {"reason": "試験のため"}
+    assert ops.call(ops_tools.OPS_RUNTIME_START_TOOL, {**base, "alias": "nope"}).status_code == 404
+    assert ops.call(ops_tools.OPS_RUNTIME_START_TOOL, {**base, "alias": "m1;rm"}).status_code == 422
+    assert ops.call(ops_tools.OPS_RUNTIME_START_TOOL, {**base, "alias": "m1", "dry_run": True}).json()["started"] is False and calls == []
+    assert ops.call(ops_tools.OPS_RUNTIME_START_TOOL, {**base, "alias": "m2"}).json()["started"] is False and calls == [], "載っていれば何もしない"
+    assert ops.call(ops_tools.OPS_RUNTIME_START_TOOL, {**base, "alias": "m1"}).json()["started"] is True and calls == [("start", "m1")]
+    assert ops.call(ops_tools.OPS_RUNTIME_STOP_TOOL, {**base, "alias": "m2"}).status_code == 409
+    assert ops.call(ops_tools.OPS_RUNTIME_STOP_TOOL, {**base, "alias": "m2", "confirmed_by_user": True}).json()["stopped"] is True
+    assert calls == [("start", "m1"), ("stop", "m2")]
+    monkeypatch.setattr(local_llm, "stop_instance", lambda alias: (False, "token=abcd1234efgh5678 失敗"))
+    failed = ops.call(ops_tools.OPS_RUNTIME_STOP_TOOL, {**base, "alias": "m2", "confirmed_by_user": True})
+    assert failed.status_code == 502 and "abcd1234efgh5678" not in failed.text
+    assert [r.result for r in _audits()][-1] == "failure"
+
+
+# ---------------------------------------------------------------- 戻した版を保留にする
+@pytest.fixture
+def hold_env(tmp_path, monkeypatch):
+    from app.maintenance import auto_update
+
+    monkeypatch.setattr(auto_update, "data_dir", lambda: tmp_path)
+    return auto_update
+
+
+def test_rollback_holds_the_latest_release_and_auto_update_skips_it(hold_env, monkeypatch):
+    auto_update = hold_env
+    started = []
+    latest = {"release_tag": "ControlDeck_v0.224", "remote_sha": "b" * 40, "update_available": True, "job": {}}
+    monkeypatch.setattr(self_update, "status", lambda *a, **k: dict(latest))
+    monkeypatch.setattr(self_update, "start", lambda sha, **kw: started.append(sha) or {})
+    monkeypatch.setattr(self_update, "_remote_release", lambda: ("ControlDeck_v0.224", "b" * 40))
+
+    async def no_notify(*a, **k):
+        return None
+
+    monkeypatch.setattr(auto_update, "notify", no_notify)
+    assert self_update._hold_latest("a" * 40) == {"sha": "b" * 40, "release_tag": "ControlDeck_v0.224"}
+    assert auto_update.get_hold()["sha"] == "b" * 40
+    assert asyncio.run(auto_update.tick(None, 1000.0)) is None and started == [], "戻した版を保留にしたので、最新へ上げ直さない"
+    latest.update(release_tag="ControlDeck_v0.225", remote_sha="c" * 40)
+    asyncio.run(auto_update.tick(None, 1000.0))
+    assert started == ["c" * 40] and auto_update.get_hold() is None, "新しい Release が出たら保留は解ける"
+
+
+def test_hold_is_optional_and_a_manual_update_clears_it(hold_env, monkeypatch):
+    auto_update = hold_env
+    monkeypatch.setattr(self_update, "_remote_release", lambda: ("ControlDeck_v0.224", "b" * 40))
+    auto_update.save_settings({"hold_on_rollback": False})
+    assert self_update._hold_latest("a" * 40) is None and auto_update.get_hold() is None, "設定が切なら保留しない"
+    auto_update.save_settings({"hold_on_rollback": True})
+    assert self_update._hold_latest("b" * 40) is None, "戻し先が最新と同じなら保留しない"
+    auto_update.set_hold("b" * 40, "ControlDeck_v0.224")
+    monkeypatch.setattr(self_update, "status", lambda *a, **k: {"error": "", "can_update": True, "remote_sha": "b" * 40, "update_available": True,
+                                                                 "release_tag": "ControlDeck_v0.224"})
+    monkeypatch.setattr(self_update, "_cmd", lambda *a, **k: "active")
+    monkeypatch.setattr(self_update, "_write_state", lambda state: None)
+    self_update.start("b" * 40)
+    assert auto_update.get_hold() is None, "利用者・道具の明示の更新は保留を解く"
+    auto_update.set_hold("b" * 40)
+    self_update.start("b" * 40, automatic=True)
+    assert auto_update.get_hold() is not None, "自動の更新は保留を解かない"
+
+
+def test_history_and_rollback_plan_show_the_hold(ops, hold_env, monkeypatch):
+    auto_update = hold_env
+    auto_update.set_hold("b" * 40, "ControlDeck_v0.224")
+    monkeypatch.setattr(self_update, "status", lambda refresh=True: {"current_sha": "a" * 40, "job": {}})
+    monkeypatch.setattr(self_update, "history", lambda: [])
+    assert ops.call(ops_tools.OPS_HISTORY_TOOL, box="read-box").json()["held"]["release_tag"] == "ControlDeck_v0.224"
+    monkeypatch.setattr(self_update, "rollback_target", lambda target: {"target_sha": "a" * 40, "release_tag": "ControlDeck_v0.223"})
+    plan = ops.call(ops_tools.OPS_ROLLBACK_TOOL, {"reason": "不具合のため", "dry_run": True}).json()
+    assert "自動更新の対象から外します" in plan["warning"]
+    auto_update.save_settings({"hold_on_rollback": False})
+    plan = ops.call(ops_tools.OPS_ROLLBACK_TOOL, {"reason": "不具合のため", "dry_run": True}).json()
+    assert "保留も切" in plan["warning"]
+
+
+def test_auto_update_settings_api_accepts_hold_flag(admin_client, hold_env):
+    response = admin_client.put("/api/v1/system/control-deck-update/auto", json={"hold_on_rollback": False}, headers=CSRF_HEADERS)
+    assert response.status_code == 200 and response.json()["hold_on_rollback"] is False, response.text
+    assert admin_client.put("/api/v1/system/control-deck-update/auto", json={"hold_on_rollback": "yes"}, headers=CSRF_HEADERS).status_code == 422
+
+
+def test_selftest_warns_when_a_rollback_hold_lingers(hold_env):
+    """戻した版の保留が 3 日以上続くと診断が警告する（気づかないと本番が古い版のまま残る）。"""
+    import time
+
+    from app.diagnostics import selftest
+
+    auto_update = hold_env
+    assert selftest._update_hold()[0] is True
+    auto_update.set_hold("b" * 40, "ControlDeck_v0.224")
+    assert selftest._update_hold()[0] is True, "保留したばかりは正常"
+    path = auto_update._hold_path()
+    old = json.loads(path.read_text())
+    old["at"] = int(time.time()) - 4 * 86400
+    path.write_text(json.dumps(old))
+    status, text = selftest._update_hold()
+    assert status == "warn" and "ControlDeck_v0.224" in text and "ops_update" in text

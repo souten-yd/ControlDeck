@@ -12,6 +12,7 @@ import { WorkspaceMergeButton } from "./WorkspaceMerge";
 import { WorkspaceCheckpoints } from "./RestoreDialog";
 import { WorkspaceMediaSection } from "./WorkspaceMedia";
 import { WorkspaceDevices } from "./WorkspaceDevices";
+import { WorkspaceOps, type OpsLevel } from "./WorkspaceOps";
 
 export type DevWorkspace = {
   name: string; source: string; source_label: string; branch: string;
@@ -24,6 +25,8 @@ export type DevWorkspace = {
   model_chain?: string[];
   /** 渡している USB 機器（既定は無し） */
   devices?: { kind: "serial" | "adb"; id: string }[];
+  /** 本番の道具（ops_*）の段階（古い API では無い）。付けられるのは settings.manage だけ */
+  ops_level?: OpsLevel;
 };
 
 /** 作業場のモデルの並びの先頭を、ヘッダの札の文言にする（例 opencode-go/glm-5.3 → GLM-5.3（作業場））。 */
@@ -365,6 +368,7 @@ export function WorkspaceResultCard({ workspace, busy }: { workspace: DevWorkspa
           </button>
           {diff && <WorkspaceDiff name={name} />}
           <WorkspaceDevices name={name} selected={workspace.devices ?? []} />
+          <WorkspaceOps name={name} level={workspace.ops_level ?? "none"} hasTools={(workspace.capabilities ?? []).includes("tools")} />
           <WorkspaceMediaSection name={name} ago={ago} />
           <WorkspaceCheckpoints name={name} busy={busy} onRestored={() => void qc.invalidateQueries({ queryKey: changesKey })} />
           {check && !check.passed && !check.stale && (

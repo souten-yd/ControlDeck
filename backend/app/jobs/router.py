@@ -57,20 +57,15 @@ async def get_job(
     return persisted
 
 
-@router.post("/{job_id}/cancel")
-async def cancel_job(
-    job_id: str, request: Request,
-    user: User = Depends(require_permission("workflows.edit")), db=Depends(get_db),
-):
+async def cancel_visible_job(job_id: str, user_id: int) -> bool:
+    """user_id に見える Job を取り消す（画面の取り消しと、本番の道具 ops_job_cancel が同じ関所を通る）。
+    見えない・無い Job は LookupError、取り消せなければ False、取り消せたら True。"""
     job = jobs.get(job_id)
     record = job if job is not None else await jobs.get_any(job_id)
-    if record is None or not jobs.visible_to(record, user.id):
-        raise HTTPException(status_code=404, detail="ジョブが見つかりません")
+    if record is None or not jobs.visible_to(record, user_id):
+        raise LookupError(job_id)
     if job is None:
-        try:
-            canceled = await opencode_recovery.cancel_surviving(record)
-        except opencode_recovery.RecoveryError as exc:
-            raise HTTPException(status_code=503, detail=str(exc)) from exc
+        canceled = await opencode_recovery.cancel_surviving(record)      # RecoveryError は呼び出し側で扱う
     else:
         canceled = None
     if job is not None and job.kind == "chat.completion":
@@ -84,6 +79,20 @@ async def cancel_job(
         # を取り消す。停止した Job を取り消す道が無いと、記録と途中のファイルが
         # 30 日の期限まで残り続けるだけになる。
         canceled = await asyncio.to_thread(jobs.cancel_interrupted_row, job_id)
+    return bool(canceled)
+
+
+@router.post("/{job_id}/cancel")
+async def cancel_job(
+    job_id: str, request: Request,
+    user: User = Depends(require_permission("workflows.edit")), db=Depends(get_db),
+):
+    try:
+        canceled = await cancel_visible_job(job_id, user.id)
+    except LookupError:
+        raise HTTPException(status_code=404, detail="ジョブが見つかりません") from None
+    except opencode_recovery.RecoveryError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
     if not canceled:
         raise HTTPException(status_code=409, detail="実行中のジョブではありません")
     await asyncio.to_thread(audit.record, db, "job.cancel", user=user, resource_type="job", resource_id=job_id, request=request)
