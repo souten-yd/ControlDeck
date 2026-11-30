@@ -548,7 +548,7 @@ ROUTES: tuple[Route, ...] = (
           "（N3: PC の写し knowledge/noesis_replica も、同じ hub_link.call の 1 本で /changes?shard= を読む。新しい通信の道は作らない。既定は切）"
           "（N4: 一般の公開の知識の移行 noesis_migrate は POST /knowledge/documents〔Noesis の入口 intake〕と GET /knowledge/manifest だけを同じ hub_link.call で呼ぶ。本番へは --linked --confirm-production のときだけ。"
           "N7 の土台: 影の読み noesis_shadow は検索のあと POST /knowledge/search〔公開の general だけ・読むだけ〕を呼び、結果の一致率・時間を記録するだけ。設定 news.hub.features.shadow_read 既定は切・守る資料の検索では呼ばない）"
-          "指紋の目視確認が済むまで同期しない。トークン・秘密鍵は暗号化して保存。出口は egress.guarded_sync_client（PRIVATE_OK_POLICY: LAN・ループバックは通し、メタデータは通さない。検査済みの IP へ接続）"),
+          "クライアントは宛先（スキーム・ホスト・ポート）ごとに 1 つを使い回す（keep-alive。作るたびに約 15 ms＋接続の張り直しだったため。timeout・トークンは要求ごと）。接続を張るたびの出口の検査は変わらない。指紋の目視確認が済むまで同期しない。トークン・秘密鍵は暗号化して保存。出口は egress.guarded_sync_client（PRIVATE_OK_POLICY: LAN・ループバックは通し、メタデータは通さない。検査済みの IP へ接続）"),
     Route("ext-hub-expand", "knowledge", "news_hub", "egress", "検索の語の拡張（問いの文をハブの検索 API へ送り、別名・上位下位の語をもらう。特許・Web 調査・RAG。LAN・読むだけ・LLM なし）",
           ("confidential", "no_secrets", "ssrf_guard"),
           _o("knowledge/hub_expand.py", "workflows/rag.py", "patents/service.py", "workflows/research_tools.py", "news/hub_link.py"), "external",

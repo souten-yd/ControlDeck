@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 329 ファイル、3496 テスト（目的の未記入 92 ファイル）
+- backend: 330 ファイル、3503 テスト（目的の未記入 92 ファイル）
 - E2E: 168 spec、398 テスト
 
 ## backend（backend/tests）
@@ -2201,6 +2201,18 @@
 - `test_news_cards_cap_size_and_are_empty_when_not_linked`
 - `test_hub_link_call_accepts_a_short_timeout` — 検索の補助は待てないので、呼び出しごとに短い timeout を渡せる（既定の 30 秒を変えない）。
 - `test_the_module_sends_nothing_outside_the_hub` — 外へ送るのは hub_link.call だけ（httpx・requests・guarded_client を直に使わない）。
+
+### backend/tests/test_hub_link_reuse.py
+
+目的: 目的: ハブ（Noesis）への呼び出しが、宛先ごとに HTTP クライアント（接続）を使い回し、しかも出口の検査を毎回の接続で保つことを確かめる。 根拠: 2026-11-30 利用者「ControlDeck が Noesis を呼ぶたびにクライアントを作り直している（1 回約 22 ms。ハブの処理は 5〜6 ms）。N7 の前に直す」。 守ること: 同じ宛先は同じクライアント・接続（keep-alive）／宛先が変われば別／閉じたら作り直し／許可の外の宛先（メタデータ）へは再利用でも出ない／例外のあとも使える／並行の呼び出しで壊れない。 外へは通信しない（127.0.0.1 の一時のサーバーだけ）。
+
+- `test_same_destination_reuses_the_client_and_the_connection`
+- `test_different_destination_gets_another_client`
+- `test_closed_client_is_rebuilt_and_close_clients_empties`
+- `test_clients_are_bounded`
+- `test_egress_check_still_applies_on_a_reused_client` — メタデータの宛先は、使い回しのクライアントでも毎回断る（接続のたびの検査）。
+- `test_client_survives_errors_and_timeout_is_per_request`
+- `test_concurrent_calls_share_the_client`
 
 ### backend/tests/test_ingest_stage1.py
 
