@@ -38,7 +38,7 @@
 
 | 機能 | 画面 | API | ファイル | 試験 | E2E | 資料 | ルート |
 |---|---|---|---|---|---|---|---|
-| News（`news`） | `/news`<br>`/news/sources`<br>`/news/read/:id` | 46 | 59 | 14 | 7 | 1 | 9 |
+| News（`news`） | `/news`<br>`/news/sources`<br>`/news/read/:id` | 46 | 59 | 15 | 7 | 1 | 9 |
 
 ## 管理
 
@@ -255,7 +255,7 @@ AI。GPU・メモリの貸し借り（Resource Broker・スケジューラ）
 - 画面: `/news`（`frontend/src/pages/News.tsx`）、`/news/sources`（`frontend/src/pages/NewsSources.tsx`）、`/news/read/:id`（`frontend/src/pages/NewsReader.tsx`）
 - API（46 本）: `/news/archive`（1）、`/news/channels`（2）、`/news/digests`（3）、`/news/export`（1）、`/news/home`（1）、`/news/hub`（13）、`/news/images`（2）、`/news/items`（5）、`/news/llm-options`（1）、`/news/prefs`（2）、`/news/presets`（1）、`/news/profile`（1）、`/news/refresh`（1）、`/news/semantic`（1）、`/news/settings`（2）、`/news/sources`（9）
 - ファイル（59 件）: `backend/app/news/`（33）、`frontend/src/api/`（1）、`frontend/src/features/news/`（21）、`frontend/src/pages/`（3）、`frontend/src/styles/`（1）
-- 試験（backend 14 件）: `test_news.py`、`test_news_catalog.py`、`test_news_channels.py`、`test_news_cpu_llm.py`、`test_news_hub_discovery.py`、`test_news_hub_link.py`、`test_news_imagegen.py`、`test_news_images_presets.py`、`test_news_prep_gnews_rank.py`、`test_news_probe.py`、`test_news_rag_llm.py`、`test_news_reader.py`、`test_noesis_migrate.py`、`test_noesis_replica.py`
+- 試験（backend 15 件）: `test_hub_link_reuse.py`、`test_news.py`、`test_news_catalog.py`、`test_news_channels.py`、`test_news_cpu_llm.py`、`test_news_hub_discovery.py`、`test_news_hub_link.py`、`test_news_imagegen.py`、`test_news_images_presets.py`、`test_news_prep_gnews_rank.py`、`test_news_probe.py`、`test_news_rag_llm.py`、`test_news_reader.py`、`test_noesis_migrate.py`、`test_noesis_replica.py`
 - E2E（7 件）: `news-digest-bubbles.spec.ts`、`news-prep.spec.ts`、`news-reader.spec.ts`、`news-sources-images.spec.ts`、`news-sources-manage.spec.ts`、`news-swipe.spec.ts`、`news.spec.ts`
 - 資料: `docs/design-news-channel.md`
 - ルートマップ（9 本）: `ui-api-news`、`llm-gw-news`、`ext-news-sources`、`ext-news-hub-link`、`ext-hub-expand`、`ext-hub-key-seal`、`ext-news-hub-llm`、`notify-news`、`sec-hub-token`

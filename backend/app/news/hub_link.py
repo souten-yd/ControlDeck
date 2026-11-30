@@ -12,6 +12,7 @@
 """
 from __future__ import annotations
 
+import atexit
 import base64
 import hashlib
 import json
@@ -170,12 +171,49 @@ def normalize_url(value: object) -> str:
     return text.rstrip("/")
 
 
-def _client(timeout: float | None = None) -> httpx.Client:
-    limit = READ_TIMEOUT if timeout is None else max(0.05, float(timeout))
-    # 出口は egress の 1 か所。ハブは利用者が登録した LAN（または同じ機械）の宛先なので LAN・ループバックは通すが、
-    # クラウドのメタデータ（169.254.x.x）へは出ない。リダイレクトは辿らない（call が拒否する）。接続は検査済みの IP に固定。
-    return egress.guarded_sync_client(timeout=httpx.Timeout(limit, connect=min(CONNECT_TIMEOUT, limit)),
-                                      policy=egress.PRIVATE_OK_POLICY, ssl_context=shared_ssl_context())
+_clients: dict[tuple[str, str, int], httpx.Client] = {}   # 宛先（スキーム・ホスト・ポート）ごとの使い回しのクライアント（古い順）
+_clients_lock = threading.Lock()
+MAX_CLIENTS = 8
+
+
+def _origin(url: str) -> tuple[str, str, int]:
+    parts = urlsplit(url)
+    return (parts.scheme, (parts.hostname or "").lower(), parts.port or (443 if parts.scheme == "https" else 80))
+
+
+def _client(url: str) -> httpx.Client:
+    """宛先ごとに 1 つのクライアントを使い回す（keep-alive）。**作るたびに約 15 ms（httpx が CA 証明書を読み直す）＋接続の張り直し**が掛かり、
+    5 ms で済むハブの呼び出しの待ちの大半だったため。出口は egress の 1 か所のまま: ハブは利用者が登録した LAN（または同じ機械）の宛先なので LAN・ループバックは通すが、
+    クラウドのメタデータ（169.254.x.x）へは出ない。接続を張るたびに名前解決→全アドレス検査→検査済みの IP へ固定（GuardedSyncBackend）。
+    リダイレクトは辿らない（call が拒否する）。timeout・トークンは要求ごとに渡すので、クライアントは宛先だけで分ける（URL が変われば別のクライアント）。"""
+    key = _origin(url)
+    with _clients_lock:
+        client = _clients.pop(key, None)
+        if client is None or client.is_closed:
+            client = egress.guarded_sync_client(timeout=READ_TIMEOUT, policy=egress.PRIVATE_OK_POLICY, ssl_context=shared_ssl_context())
+        _clients[key] = client   # 最近使ったものを末尾へ
+        while len(_clients) > MAX_CLIENTS:
+            old = _clients.pop(next(iter(_clients)))
+            try:
+                old.close()
+            except Exception:  # noqa: BLE001
+                pass
+        return client
+
+
+def close_clients() -> None:
+    """使い回しのクライアントを全部閉じる（プロセスの終わり・試験の後始末）。"""
+    with _clients_lock:
+        olds = list(_clients.values())
+        _clients.clear()
+    for old in olds:
+        try:
+            old.close()
+        except Exception:  # noqa: BLE001
+            pass
+
+
+atexit.register(close_clients)
 
 
 def _detail(response: httpx.Response) -> str:
@@ -199,8 +237,9 @@ def call(method: str, path: str, *, url: str | None = None, token: str | None = 
         url, token = state["url"], _token(state)
     head = {"Authorization": f"Bearer {token}", "Accept": "application/json", **(headers or {})} if token else {"Accept": "application/json", **(headers or {})}
     try:
-        with _client(timeout) as client:
-            response = client.request(method, f"{url}{API}{path}", headers=head, params=params, json=json_body, content=content)
+        limit = READ_TIMEOUT if timeout is None else max(0.05, float(timeout))
+        response = _client(url).request(method, f"{url}{API}{path}", headers=head, params=params, json=json_body, content=content,
+                                        timeout=httpx.Timeout(limit, connect=min(CONNECT_TIMEOUT, limit)))
     except httpx.TimeoutException:
         raise HubError(f"ハブが時間内に答えませんでした（試したアドレス: {url}）") from None
     except egress.EgressRejected as exc:

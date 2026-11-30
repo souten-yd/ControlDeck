@@ -1,5 +1,12 @@
 # 実装状況
 
+## 2026-11-30 ハブ（Noesis）への呼び出しのクライアント使い回し
+
+- 原因: `hub_link.call` が毎回 `egress.guarded_sync_client` を作り直していた。測ると 1 回約 15 ms は httpx の `HTTPTransport` が捨てる SSL 文脈（CA 証明書の読み込み）を作る分、残りが TCP の張り直し（DNS・TLS・許可の検査は 127.0.0.1 では 0.02 ms 未満）。
+- 直し: `hub_link._client(url)` が宛先（スキーム・ホスト・ポート）ごとに 1 つのクライアントを持ち keep-alive で使い回す（最大 8・古いものから閉じる・プロセスの終わりで close・閉じたものは作り直し）。timeout・トークンは要求ごと。`egress.guarded_sync_client` は SSL 文脈を `verify` に渡して無駄な読み込みを無くした。接続のたびの名前解決→全アドレス検査→検査済み IP への固定、リダイレクトを辿らない、は変えない。
+- 測定（同じ問い 100 回・一時の Noesis）: p50 21.6 ms → 0.5 ms、p95 40.9 ms → 3.6 ms。
+- 試験: `backend/tests/test_hub_link_reuse.py`（7 件）。
+
 ## 2026-11-30 ゲートウェイの「いま使われているか」（GET /api/v1/llm/v1/status）
 - Noesis が推論 PC の LLM の空きを見て、背景で分析を流すための口。`/v1/chat/completions` の要求を前景・背景（ヘッダー `X-LLM-Priority: background`）に分けて処理中の数を数え、`{active_requests, background_requests, last_foreground_at, loaded, now}` を返す。認証は `/v1/models` と同じ、上流の中継設定のときは中継。時刻は前景の開始と終了で更新、数は例外・ストリームの送り終わり・切断で戻す（`gateway.gateway_chat` が `_gateway_chat` を包む）。
 - 試験: `test_gateway_status.py`。**未検証**: 実機の Noesis からの呼び出し。数はプロセス内（複数 worker では合算されない）。

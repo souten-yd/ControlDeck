@@ -326,15 +326,19 @@ def test_hub_link_call_accepts_a_short_timeout(monkeypatch):
     seen = []
     real = hub_link._client
 
-    def spy(timeout=None):
-        seen.append(timeout)
-        return real(timeout)
+    class Spy:
+        def __init__(self, client):
+            self.client = client
 
-    monkeypatch.setattr(hub_link, "_client", spy)
+        def request(self, *args, **kwargs):
+            seen.append(kwargs.get("timeout"))
+            return self.client.request(*args, **kwargs)
+
+    monkeypatch.setattr(hub_link, "_client", lambda url: Spy(real(url)))
     with pytest.raises(hub_link.HubError):
         hub_link.call("GET", "/x", url="http://127.0.0.1:9", token="t", timeout=0.2)
-    assert seen == [0.2]
-    assert hub_link._client().timeout.read == hub_link.READ_TIMEOUT
+    assert seen[0].read == 0.2 and seen[0].connect == 0.2
+    assert real("http://127.0.0.1:9").timeout.read == hub_link.READ_TIMEOUT
 
 
 def test_the_module_sends_nothing_outside_the_hub():

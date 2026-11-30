@@ -285,7 +285,8 @@ PRIVATE_OK_POLICY = Policy(private_ok=True, lan_any_port=True)
 
 def guarded_sync_client(*, timeout: float | httpx.Timeout = 30, policy: Policy = DEFAULT_POLICY, headers: dict | None = None,
                         ssl_context=None) -> httpx.Client:
-    transport = httpx.HTTPTransport(trust_env=False, retries=0)
+    # verify に渡して httpx に CA 証明書を読み直させない（捨てる文脈の生成に約 15 ms）。
+    transport = httpx.HTTPTransport(trust_env=False, retries=0, verify=ssl_context or True)
     transport._pool = httpcore.ConnectionPool(  # noqa: SLF001 - httpx は network_backend を受け取らない
         ssl_context=ssl_context or httpx.create_ssl_context(trust_env=False), max_connections=10, http1=True, http2=False,
         retries=0, network_backend=GuardedSyncBackend(policy))
