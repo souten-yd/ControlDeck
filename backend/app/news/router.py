@@ -561,7 +561,7 @@ def hub_pair(body: HubPairBody, request: Request, user: User = HUB_MANAGE, db=De
 
 @router.post("/hub/discover")
 def hub_discover(user: User = HUB_MANAGE):
-    """LAN でハブを探す（127.0.0.1:8787 の確認と UDP の発見の問い。約 1.5 秒）。見つけた URL は入力の候補にするだけで、つなぐには番号と指紋の見比べが要る。
+    """LAN でハブを探す（127.0.0.1:8788（無ければ 8787）の確認と UDP の発見の問い。約 1.5 秒）。見つけた URL は入力の候補にするだけで、つなぐには番号と指紋の見比べが要る。
     endpoint を def にして threadpool で待つ（event loop を止めない）。"""
     return hub_discovery.discover()
 

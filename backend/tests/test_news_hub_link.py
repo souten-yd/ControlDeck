@@ -164,7 +164,7 @@ def test_defaults_keep_todays_behavior_and_settings_are_validated():
 def test_fingerprint_matches_hub_formula_and_url_is_checked():
     pub = bytes(range(32))
     assert hub_link.fingerprint(pub) == "-".join(hashlib.sha256(pub).hexdigest()[:20][i:i + 4] for i in range(0, 20, 4))
-    assert hub_link.normalize_url("http://nas.local:8787/") == "http://nas.local:8787"
+    assert hub_link.normalize_url("http://nas.local:8788/") == "http://nas.local:8788"
     for bad in ("ftp://x", "http://u:p@x", "http://x/?a=1", "nas.local", ""):
         with pytest.raises(hub_link.HubError):
             hub_link.normalize_url(bad)

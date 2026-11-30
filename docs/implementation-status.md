@@ -920,10 +920,10 @@
 ## 2026-11-25 Noesisを LAN で自動で見つける「探す」ボタン
 
 利用者がハブの URL に `http://192.168.x.x`（ポートなし・別の機械）を入れて「ハブにつながりません（ConnectError）」になった。「公開されている場合自動でアドレスを検知できないか？」
-- **探す**（設定 → ニュース → ハブとつなぐ。`backend/app/news/hub_discovery.py`・`POST /news/hub/discover`・`NewsHubSettings.tsx`）: ① `http://127.0.0.1:8787/api/v1/health` を試す ② UDP の発見の問い `{"q":"qnapnewshub-discover","v":1}` を各インターフェースのブロードキャスト（と 255.255.255.255）の UDP 8788 へ 1 回送り、1.5 秒の答えを集める ③ 見つけたハブを名前・版・URL・指紋で一覧し、選ぶと URL が入る。
+- **探す**（設定 → ニュース → ハブとつなぐ。`backend/app/news/hub_discovery.py`・`POST /news/hub/discover`・`NewsHubSettings.tsx`）: ① `http://127.0.0.1:8788/api/v1/health` を試す（無ければ古い版の既定 8787 も） ② UDP の発見の問い `{"q":"qnapnewshub-discover","v":1}` を各インターフェースのブロードキャスト（と 255.255.255.255）の UDP 8788 へ 1 回送り、1.5 秒の答えを集める ③ 見つけたハブを名前・版・URL・指紋で一覧し、選ぶと URL が入る。
 - **答えを信じすぎない**: 答えの URL は、その答えが来た送り元の IP と同じホストのものだけ採る（なりすまし・SSRF の誘導を防ぐ）。形（魔法の文字列・版・型・長さ・指紋の形・2 KiB 以内）が違う答えは捨てる。32 件まで。
 - **発見は情報だけ**: つなぐのは従来どおり番号（6 桁）と指紋の見比べ。発見はトークン・鍵・状態に触れない（`hub.json` は書かない）。
-- **ポートの補い**: `hub_link.normalize_url` は、URL にポートが無ければ 8787 を補う（http・https とも。明示はそのまま。IPv6 も）。つながらないときの知らせに「試したアドレス」と探すボタンの案内を出す。
+- **ポートの補い**: `hub_link.normalize_url` は、URL にポートが無ければ 8788 を補う（http・https とも。明示はそのまま。IPv6 も）。つながらないときの知らせに「試したアドレス」と探すボタンの案内を出す。
 - ハブ側（QnapNewsHub の feat/lan-discovery。`discovery.py`）: LAN に出しているときだけ UDP 8788 で答える（秘密なし・1 秒あたりの上限つき）。設定で切・ポート変更、「つなぐ」の画面に LAN の URL を表示。
 - **確かめたこと**: `backend/tests/test_news_hub_discovery.py`（ポートの補い・答えの検査〔送り元と URL の一致・形〕・UDP の往復・権限・本物のハブを 127.0.0.2 で起こして UDP で見つける往復〔発見つきのハブの venv が無ければ skip〕）。E2E `settings-news-hub.spec.ts`（探す → 一覧 → 選ぶと URL・見つからないとき試した場所・320・1280）。
 - **確かめていないこと**: 本物の LAN（複数のインターフェース・VLAN・QNAP の実機）でのブロードキャストの到達・QTS のファイアウォール・ハブ側の発見の応答が入った Release（ハブの main に載るまで、本番のハブは答えない。そのときは URL を手で入れる）。
@@ -6885,3 +6885,5 @@ Settings > ファンコントロールにamdgpuのファンカーブを使う多
 - 書き込み: 知識の DB への文書の書き込みは `knowledge/intake.py`（`admit` で区分とライセンスの判定、`write` で登録）だけ。`standards_license.evaluate` の呼び出しも intake の中だけ。汎用の資料集の口（`rag.add_document`・ingest・PDF・分類表・一括の取り込み・コピー・資料の取り込み・移行）は license_input を持たないので規格の分野へ入れない（入口が 1 か所で断る）。穴は本当にあった（`/collections/standards/documents` から判定なしで本文が入った）。規格の登録は `standards.register` → intake。作り直し（rebuild）は登録時の入手経路から入口で判定し直す。ニュースの記事（news/rag.py）は範囲外で、別の設計で統合する。
 - 画面: 規格の入口は Knowledge の「規格」タブ 1 つ（一覧・登録・本文と判定・探す）。探すは共通の `/knowledge/find`（範囲＝規格。旧版は既定で除く）。独自の `POST /knowledge/standards/search` は廃止。「資料の管理」には規格の資料集を出さない。「探す」の規格の結果は「規格」タブの詳細へ移る。
 - 試験: `test_every_write_goes_through_intake_and_standards_need_license_input`（入口の外の書き込み・判定の検出を含む）。E2E `knowledge`。
+
+- **Noesis の既定ポートを 8788 に（2026-12-01）**: `hub_link.DEFAULT_PORT`・`hub_discovery.HUB_PORT` を 8787 → 8788。この PC の確かめは 8788 を先に、無ければ古い版（0.1.x）の 8787 も試す（`LEGACY_HUB_PORT`。試した場所に両方出る）。保存済みの URL（ポートつき）は変えない。確かめていないこと: 全体の試験（機械が混んで終わらず、news・route-map・test-catalog・feature-map・ops_tools 関連 184 件＋地図 3 本は合格）・実画面。
