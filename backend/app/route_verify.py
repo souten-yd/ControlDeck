@@ -95,7 +95,7 @@ ALLOWED_CALLS: dict[str, str] = {
     "backend/app/maintenance/self_update.py::_health_check": "宛先は 127.0.0.1:本体のポートだけ",
     "backend/app/models_mgmt/maya_s.py::health": "宛先は 127.0.0.1:ポートだけ",
     "backend/app/models_mgmt/maya_s.py::prompt_room": "宛先は 127.0.0.1:ポートだけ",
-    "backend/app/news/hub_discovery.py::_probe_url": "宛先は 127.0.0.1:8788 と 8787（古い版）だけ",
+    "backend/app/news/hub_discovery.py::_probe_url": "宛先は 127.0.0.1:8790 だけ",
     "backend/app/models_mgmt/radiance.py::prompt_room": "宛先は 127.0.0.1:ポートだけ",
     "backend/app/models_mgmt/sly_radiance.py::prompt_room": "宛先は 127.0.0.1:ポートだけ",
     "backend/app/web_collector/egress.py::guarded_sync_client": "出口の検査そのものの定義（GuardedSyncBackend が名前解決→全アドレス検査→検査済みの IP へ接続）",
