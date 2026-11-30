@@ -14,6 +14,8 @@ from app.resources.schema import ResourceRequest
 
 
 class Request:
+    headers: dict = {}
+
     async def json(self) -> dict:
         return {"model": "chat", "messages": [{"role": "user", "content": "hello"}]}
 
