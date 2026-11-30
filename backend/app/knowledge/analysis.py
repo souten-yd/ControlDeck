@@ -11,7 +11,7 @@ import asyncio
 import hashlib
 import time
 
-from app.knowledge import documents, store
+from app.knowledge import documents, intake, store
 
 KINDS = {
     "summary": {
@@ -102,7 +102,7 @@ async def run(job, ref: str, kind: str) -> dict:
     except patents_service.LocalAIUnavailable as exc:
         raise AnalysisUnavailable(str(exc)) from exc
     doc = await asyncio.to_thread(documents.get_document, ref)
-    if doc["ai_use"] == "prohibited":
+    if intake.effective_policy(doc)["ai_use"] == "prohibited":
         raise AnalysisUnavailable("この文書は利用条件により AI に入力できません")
     source_revision = await asyncio.to_thread(revision, ref)
     text = await asyncio.to_thread(documents.document_text, ref)

@@ -31,11 +31,26 @@
 ControlDeck 本体は「関門を通せばマージと Release を毎回尋ねない」常設の承認がある（`docs/POLICY-autonomous-development.md`）。
 ただし本番データの変更・外部からの取得（pip・npm・モデル）・本番モデルの停止は、その都度の了承が要る。
 
-## 1.5 取り込みの統廃合（2026-11-30 段 1 済み・次は段 2）
+## 1.5 取り込みの統廃合（2026-11-30 段 1・段 2 済み・次は段 3）
 
 棚卸しと案 A: `~/ControlDeck-評価/2026-11-29-取り込みとRAG構築の道の棚卸し.md`。段 1（入口の方針・判定の集約・PDF の 1 系統化・使っていない分割の削除・旧 rag の片付けの道具）は `docs/implementation-status.md` の同名の節。
 - 知識の DB への書き込みと区分・AI 利用の判定は `knowledge/intake.py` だけ。文書の `meta.policy`（kind・sensitivity・ai_use・protected・store_fulltext）を後の段が読む。新しい経路は `intake.admit(kind=…)` を使い、自分で区分を決めない（`test_ingest_stage1.py` がコードで検査）。
 - 残り（段 2 以降）: 既存の文書へ方針を埋め戻す（今は方針の無い古い文書は従来の推測で守っている＝安全側。13,227 ニュース・293 会話・特許 1 件。件数と中身を照合してから）、段ごとの版と再処理の一般化、削除の増分、news.sqlite3 の二重（Noesis 正本）、全文検索 3 方式、HTML の取り出しの集約、essence・rag_graph と Noesis の抽出の統合。
+- **段 2（済み）**: 後の段（rebuild・essence・analysis・router の 8 か所）は `intake.effective_policy(doc)` で方針を読むだけ（`["ai_use"] == "prohibited"` の自前の分岐は試験 `test_ingest_stage2.py` がコードで禁止）。方針の無い古い文書・列と食い違う方針の読み替え（legacy）はこの関数 1 か所。文書ごとの段の版は `doc_stages` 表（`knowledge/stages.py`・追加の表だけ・開くたびに冪等に作る）に parser／splitter（と大きさ）／埋め込みモデル／方針の版と各段の完了印を持ち、`python -m app.knowledge.rebuild --changed-only [--apply]` が「版が変わった段以降だけ」を選ぶ（読み・分割が古い PDF は原本から取り込み直し・埋め込みのモデルが違うものは埋め込みだけ・原本の無いものと方針の版違いは manual に出すだけ）。既定（--changed-only なし）の振る舞いは変えていない。読み・分割の結果を変える修正をしたら `stages.PARSER_VER`／`SPLITTER_VER` を 1 上げる。
+- **分割の使われ方の一覧（段 3 で 2 種類に絞る前の材料。絞るのは検索の品質を測ってから＝今回は絞らない・D4）**:
+
+  | 分割 | 実装 | どこで使われるか | 記録される名前 |
+  |---|---|---|---|
+  | ページ印つきの段落（1200 字） | `knowledge/ingest.py paragraph_chunks` | PDF・テキストの取り込み（`ingest_pdf`/`ingest_text`、一般・特許）、ニュース（`news/rag.py`）、公開データの取得（`knowledge/sources.py`）、開発用の見本 | text/pdf + paragraph |
+  | 条項（最大 2400 字） | `knowledge/ingest.py clause_chunks` | 規格の登録（`knowledge/standards.py` が `clauses=True`）・規格の作り直し | clause |
+  | 再帰（既定・800 字／100 重なり） | `workflows/chunkers.py recursive_chunks` | `rag.add_document` の既定＝画面・API・ワークフローの `rag.build`・チャット添付・会話の資料（本番の 59 コレクションは全てこれ） | recursive |
+  | Markdown 見出し | `chunkers.markdown_chunks` | Web・特許文献の URL 取り込み（`knowledge_router`・`patents/router.py` が文書ごとに指定） | markdown |
+  | 親子 | `chunkers.parent_child_chunks` | コレクションの設定でだけ（本番では使われていない） | parent_child |
+  | 請求項の分割 | `textproc.split_claims` | 特許の請求項の表示・分析（索引の分割ではない） | （記録しない） |
+  | 根拠の抜粋 | `workflows/research_tools.split_passages`（700／1400 字） | Web 調査の抜粋の選び出し（保存しない・RAG の索引ではない） | （記録しない） |
+  | 会話の圧縮 | `workflows/chat_compaction._chunks` | 会話の要約（RAG ではない） | （記録しない） |
+
+  索引に入る分割は上の 5 つ。段 3 の候補は「段落（ページ印・paragraph）＋条項（clause）」と「再帰＋親子」の 2 系統に寄せること（paragraph と recursive の差は大きさと重なりだけで、検索の品質の差を測ってから）。
 - 旧 `data/rag/*.db`（47 個）は未削除。`python -m app.knowledge.migrate --verify-legacy` で一致を確かめ、利用者の了承の後に `--clean-legacy --backup-dir` で移す。
 
 ## 2. いまの状態（2026-11-21）

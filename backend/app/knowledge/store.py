@@ -87,6 +87,17 @@ CREATE TABLE IF NOT EXISTS legacy_imports(
   source TEXT PRIMARY KEY, status TEXT NOT NULL, detail TEXT NOT NULL DEFAULT '', updated REAL NOT NULL);
 """
 
+# 段の版の記録（2026-11-30 取り込みの統廃合 段 2・棚卸し 10.2/D11）。文書ごとに、どの版の読み・分割・埋め込み・方針で
+# 作ったか（と各段の完了印）を持つ。追加の表だけ（既存の表・列は変えない）。無い文書は「記録なし」＝今までどおり。
+STAGES_DDL = """
+CREATE TABLE IF NOT EXISTS doc_stages(
+  doc_id INTEGER PRIMARY KEY, parser TEXT NOT NULL DEFAULT '', parser_ver INTEGER NOT NULL DEFAULT 0,
+  splitter TEXT NOT NULL DEFAULT '', splitter_ver INTEGER NOT NULL DEFAULT 0, splitter_params TEXT NOT NULL DEFAULT '{}',
+  embed_model TEXT NOT NULL DEFAULT '', policy_ver INTEGER NOT NULL DEFAULT 0,
+  parse_done INTEGER NOT NULL DEFAULT 0, split_done INTEGER NOT NULL DEFAULT 0,
+  embed_done INTEGER NOT NULL DEFAULT 0, index_done INTEGER NOT NULL DEFAULT 0, updated REAL NOT NULL DEFAULT 0)
+"""
+
 
 class KnowledgeError(ValueError):
     pass
@@ -146,6 +157,7 @@ AI_USE = ("prohibited", "local_only", "allowed")
 
 
 def _add_missing_columns(conn: sqlite3.Connection) -> None:
+    conn.execute(STAGES_DDL)   # 後から足した表（冪等）
     for table, columns in _LATE_COLUMNS.items():
         have = {r[1] for r in conn.execute(f"PRAGMA table_info({table})")}
         for name, decl in columns:
@@ -326,7 +338,7 @@ def _delete_document_side_rows(conn: sqlite3.Connection, doc_ids: list[int]) -> 
     for start in range(0, len(doc_ids), 500):
         part = doc_ids[start:start + 500]
         marks = ",".join("?" * len(part))
-        for table in ("bodies", "document_assets", "annotations", "identifiers"):
+        for table in ("bodies", "document_assets", "annotations", "identifiers", "doc_stages"):
             conn.execute(f"DELETE FROM {table} WHERE doc_id IN ({marks})", part)
 
 
@@ -489,7 +501,7 @@ def add_document(name: str, chunks: list[NewChunk], *, source: str = "", title: 
                  url: str = "", ext_id: str | None = None, sha256: str = "", body: str | None = None,
                  sensitivity: str | None = None, basis: str = "source_fact", meta: dict | None = None,
                  model: str = "", replace_collection: bool = False, ai_use: str = "allowed",
-                 identifiers: list | None = None, force: bool = False) -> dict:
+                 identifiers: list | None = None, force: bool = False, stages: dict | None = None) -> dict:
     """1 文書を 1 トランザクションで登録する。件数の上限で切り詰めない。
 
     同じ ext_id の文書があれば置き換える（冪等な再投入）。sha256 も同じなら何も書かない。
@@ -572,6 +584,16 @@ def add_document(name: str, chunks: list[NewChunk], *, source: str = "", title: 
                 wrote_vectors = True
         if wrote_vectors:
             _bump_vectors(conn)
+        if stages is not None:
+            st = stages
+            conn.execute(
+                "INSERT OR REPLACE INTO doc_stages(doc_id, parser, parser_ver, splitter, splitter_ver, splitter_params, "
+                "embed_model, policy_ver, parse_done, split_done, embed_done, index_done, updated) "
+                "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                (doc_id, st.get("parser", ""), int(st.get("parser_ver", 0)), st.get("splitter", ""),
+                 int(st.get("splitter_ver", 0)), json.dumps(st.get("splitter_params") or {}, ensure_ascii=False),
+                 st.get("embed_model", "") if wrote_vectors else "", int(st.get("policy_ver", 0)),
+                 1, 1, 1 if wrote_vectors else 0, 1, now))
         conn.execute("UPDATE collections SET updated=? WHERE id=?", (now, ref.id))
         conn.commit()
         total = conn.execute("SELECT COUNT(*) FROM chunks WHERE collection_id=?", (ref.id,)).fetchone()[0]

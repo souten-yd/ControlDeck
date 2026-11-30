@@ -92,8 +92,15 @@ def policy_of(doc: dict) -> dict | None:
     """文書（検索の行・文書の辞書）に付いた方針を読む。区分・AI 利用が文書の列と食い違う（列だけ後から変わった）ものは
     古い方針として使わない（None＝従来の推測へ戻る）。"""
     raw = doc.get("policy")
-    if raw is None and isinstance(doc.get("meta"), dict):
-        raw = doc["meta"].get("policy")
+    if raw is None:
+        meta = doc.get("meta")
+        if isinstance(meta, str):
+            try:
+                meta = json.loads(meta or "{}")
+            except json.JSONDecodeError:
+                meta = None
+        if isinstance(meta, dict):
+            raw = meta.get("policy")
     if isinstance(raw, str):
         try:
             raw = json.loads(raw)
@@ -106,6 +113,20 @@ def policy_of(doc: dict) -> dict | None:
     if "ai_use" in doc and doc["ai_use"] != raw.get("ai_use"):
         return None
     return raw
+
+
+def effective_policy(doc: dict) -> dict:
+    """後の段（作り直し・要旨・分析・API）が文書の方針を読む唯一の口。**読むだけで判定しない**。
+    入口が付けた方針があればそれ、方針の無い古い文書（や列と食い違う方針）は、文書の列の値から今までと同じ結果になる
+    方針（legacy=True）に読み替える。読み替えはここ 1 か所だけ（後の段が自分で ai_use を見て分岐しない）。"""
+    policy = policy_of(doc)
+    if policy is not None:
+        return policy
+    ai_use = str(doc.get("ai_use") or "allowed")
+    level = str(doc.get("sensitivity") or "")
+    shard = str(doc.get("shard") or "")
+    return {"v": 0, "legacy": True, "kind": "", "shard": shard, "sensitivity": level, "ai_use": ai_use,
+            "protected": protected_for(shard, level, ai_use), "store_fulltext": True, "decided_by": "legacy"}
 
 
 def evaluate_license(record: LicenseInput) -> sl.Decision:
@@ -190,7 +211,7 @@ def create_collection(name: str, *, policy_kind: str = "document", **kwargs) -> 
 
 
 def write(admission: Admission, chunks: list[store.NewChunk], *, meta: dict | None = None,
-          body: str | None = None, **kwargs) -> dict:
+          body: str | None = None, stages: dict | None = None, **kwargs) -> dict:
     """判定済みの文書を DB へ書く。保存が許されないなら本文は書かない。区分・AI 利用は方針の値だけを使う。"""
     if not isinstance(admission, Admission) or not admission.policy or admission.ai_use is None:
         raise store.KnowledgeError("入口（intake.admit）の判定がありません")
@@ -207,8 +228,12 @@ def write(admission: Admission, chunks: list[store.NewChunk], *, meta: dict | No
         if not chunks:
             raise store.KnowledgeError("保存が許されない文書は題名などの断片だけを渡してください")
     merged = {**(meta or {}), **admission.meta}
+    # 段の版の記録（parser・splitter は呼び出し元が stages.describe で渡す。方針の版・埋め込みの版はここで付ける）
+    embedded = any(c.vector is not None for c in chunks)
+    record = {**(stages or {}), "policy_ver": int(admission.policy.get("v", POLICY_VERSION)),
+              "embed_model": str(kwargs.get("model") or "") if embedded else ""}
     return store.add_document(admission.collection, chunks, ai_use=admission.ai_use, sensitivity=admission.sensitivity,
-                              meta=merged or None, body=body if admission.store_fulltext else None, **kwargs)
+                              meta=merged or None, body=body if admission.store_fulltext else None, stages=record, **kwargs)
 
 
 def intake(collection: str, chunks: list[store.NewChunk], *, license_input: LicenseInput | None = None,
