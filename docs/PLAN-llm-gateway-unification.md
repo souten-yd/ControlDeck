@@ -40,3 +40,11 @@
 - R10: `local_llm.ensure_ready_by_base_url(url, model=...)` がゲートウェイの URL なら `gateway.resolve_instance` の規則（選択中・指定のモデル）で温める。OpenCode（run・TUI・チャット）・Nexarch が model を渡す。
 - R11: `models_mgmt/gpu_release.py` → `release_assets.py`（実体は GitHub の Release の取得）、常に False だった `gateway._greedy_sampling_for`・別名 `_target_endpoint` を削除、`runtime_lifecycle`・`local_llm` の説明を実態に直した。
 - 段 2 への注意: `local_llm.ensure_ready_by_base_url` は「管理外は False」（llama.py の同名は「管理外は True」）。段 2 の Adapter 化では、管理外の扱いを呼び出し側（`runtime_lifecycle.ensure_managed_runtime_ready` は管理外を通す）で揃えること。`llama.ensure_ready_by_base_url` は news/llm.py・workflows/rag*.py・rag_graph.py・runtime_provider.py にまだ残る（llama 固定のまま。段 3〜5 で local_llm へ）。
+
+## 段 2 の状態（2026-11-30、実装済み・未マージ）
+- `models_mgmt/llm_adapters.py`: Adapter の Protocol（`runtime / managed / fits_output / gpu_footprint / chat_endpoint / prompt_room`）と登録表（`register / get / adapters / is_large / gpu_footprint`）。llama.cpp・Strata・Maya-S・Radiance・Sly-Radiance と、管理外の Ollama（`managed=False`・GPU 0・`local_llm.RUNTIMES` には入れない）。既存のモジュールを包むだけで、`local_llm` の関数・`module_for` は変えていない（`local_llm.adapter_for` を足しただけ）。
+- 28GiB の決め打ち 3 か所（`resource_provider` の `resource_request`・`reservations`・`LARGE_RUNTIME_BYTES`）は `llm_adapters.LARGE_RUNTIME_BYTES` / `gpu_footprint` に寄せた（値は同じ）。`release_on_request` の解放量の式は触っていない（定数の出どころが変わっただけ）。
+- `gateway.resolve_internal_target` の実エンドポイント（Strata だけ上流の名前が `strata`）は `adapter.chat_endpoint` から。`gateway_chat`・`_acquire_gateway_lease`・swap_scheduler は無変更（`_fit_maya_output` / `_fit_sly_output` も従来のまま。`prompt_room` を Adapter が持つのは、段 3 以降で呼び出し側を寄せる足場）。
+- 管理外の扱いは揃えず、試験 `test_llm_adapters.py` で固定: `local_llm.ensure_ready_by_base_url` は管理外 False、`llama.ensure_ready_by_base_url` は True、`runtime_lifecycle.ensure_managed_runtime_ready` は管理外を呼ぶ前に通す。
+- 小さな差: 以前の `reservations` は model_path が空の llama.cpp で `Path("")`（= カレントの大きさ）を数えていたが、0 になった（実害のない誤りの除去）。
+- 段 3 以降は未着手（選び方の一本化・admission）。`llama.ensure_ready_by_base_url` の残り（news/llm.py・workflows/rag*.py・runtime_provider.py）も段 3〜5 のまま。

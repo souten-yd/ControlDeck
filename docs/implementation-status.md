@@ -13,6 +13,13 @@
 - AI アシスタントの OpenCode は `--network host` をやめて pod＋中継（設定に鍵も本物の token も置かない）。チームの「サンドボックスなし」設定（`codex_without_sandbox`）と codex の bwrap の調べを廃止し、箱の印（`boxed`・run の `sandbox: "box"`）へ。
 - 試験: `test_cli_box.py`（許可判定・断る記録・公開アドレスだけ・guard・ログインの写し・リーダーの口の中継・AI アシスタントの pod・実機の podman）。Nexarch の試験は箱の身代わり（conftest `_FakeBoxRun`）。実機: Claude・Codex が箱でログインして作業場に変更を作り、worktree で試験を流せた。
 - 残り: TUI・リーダーが OpenCode のとき・直結のエンドポイントは host network のまま、IdleWatch が箱の CPU を数えない、箱の中の git コミットはホスト側（`docs/ISSUES.md`）。
+## 取り込みの統廃合 段 2（2026-11-30）
+
+- 後の段は方針を読むだけ: rebuild・essence・analysis・router の `ai_use == "prohibited"` の自前の分岐 8 か所を `intake.effective_policy(doc)` の参照に統一（判定の関数は増やさない。方針の無い古い文書・列と食い違う方針の読み替えはこの 1 か所＝結果は今までと同じ）。ライセンスの判定は intake だけのまま。規格の分野は方針に関係なく常に守る。
+- 段の版の記録: `doc_stages` 表（追加のみ・冪等）に文書ごとの parser／splitter（＋大きさ）／埋め込みモデル／方針の版と各段の完了印。入口（`intake.write`→`store.add_document`）が同じトランザクションで書く。`rebuild --changed-only` が版の変わった段以降だけを選ぶ（既定は変更なし）。
+- 分割の絞り込み（D4）は検索の品質の測定が先なので今回はしない。使われ方の一覧は `docs/HANDOFF-knowledge-platform.md` 1.5。
+- 試験: `test_ingest_stage2.py`。
+
 ## 取り込みの統廃合 段 1（2026-11-30・案 A）
 
 - 方針（policy）: 区分（sensitivity）・AI 利用（ai_use）・守る資料か（protected）・本文の保存の可否は `knowledge/intake.admit` が 1 回だけ決め、文書の `meta.policy` に付ける（列の `sensitivity`・`ai_use` は従来どおり維持）。種類（kind）ごとの規則は `intake.KIND_RULES`（document・bulk・workflow・patent_literature・rebuild・standard・news・public_source・conversation・web_research・generated）。資料集の作成も `intake.create_collection`（公開の種類だけ public）。

@@ -9,6 +9,11 @@
 
   python -m app.knowledge.rebuild            # 何を直すかを表示
   python -m app.knowledge.rebuild --apply    # 直す（--no-vlm で図表の読み取りを省く）
+  python -m app.knowledge.rebuild --changed-only [--apply]   # 段の版（stages.py）が変わった文書の、変わった段以降だけ
+
+--changed-only（2026-11-30 取り込みの統廃合 段 2）: 文書ごとの段の記録（doc_stages）と今の版を比べ、読み・分割の版が古い PDF は
+原本から取り込み直し、埋め込みのモデルが違うものは埋め込みだけ作り直す。方針の版が古い・原本の無い文書は manual に出す
+（自動では直さない）。記録の無い古い文書は対象にしない。既定（--changed-only なし）の振る舞いは変わらない。
 """
 from __future__ import annotations
 
@@ -19,7 +24,7 @@ import sys
 
 import numpy as np
 
-from app.knowledge import documents, store
+from app.knowledge import documents, intake, stages, store
 from app.knowledge.migrate import ANSWER_TITLE
 
 
@@ -28,7 +33,7 @@ def _docs(shard: str) -> list[dict]:
         return []
     conn = store.connect(shard)
     try:
-        rows = conn.execute("SELECT d.id, d.title, d.basis, d.ai_use, d.meta, c.name AS collection, c.kind AS ckind "
+        rows = conn.execute("SELECT d.id, d.title, d.basis, d.ai_use, d.sensitivity, d.meta, c.name AS collection, c.kind AS ckind "
                             "FROM documents d JOIN collections c ON c.id=d.collection_id").fetchall()
     finally:
         conn.close()
@@ -46,14 +51,14 @@ def plan() -> dict:
                 retag.append(ref)
             meta = json.loads(d["meta"] or "{}")
             pdf = meta.get("pdf") or {}
-            if pdf.get("figure_pages") and not pdf.get("figures_described") and d["ai_use"] != "prohibited":
+            if pdf.get("figure_pages") and not pdf.get("figures_described") and intake.effective_policy(d)["ai_use"] != "prohibited":
                 describe.append(ref)
             if d["ckind"] in ("patent", "generic") and "pdf" not in meta:
                 doc = documents.get_document(ref)
                 if any(a["role"] == "original" and a.get("mime") == "application/pdf" for a in doc["assets"]):
                     reingest.append(ref)
                     continue
-            if d["ai_use"] == "prohibited":
+            if intake.effective_policy(d)["ai_use"] == "prohibited":
                 continue
             model = rag.get_config(d["collection"])["embed_model"]
             conn = store.connect(shard)
@@ -65,6 +70,29 @@ def plan() -> dict:
             if row[0] and (row[1] or 0) < row[0]:
                 reembed.append(ref)
     return {"retag_ai_answers": retag, "reembed": reembed, "reingest_pdf": reingest, "describe_figures": describe}
+
+
+def plan_changed() -> dict:
+    """段の版が変わった文書の、変わった段以降だけの計画（stages.stale_stage）。記録の無い文書は対象外。"""
+    from app.workflows import rag
+
+    reingest, reembed, manual = [], [], []
+    for shard in store.SHARDS:
+        for d in _docs(shard):
+            ref = f"{shard}:{d['id']}"
+            d["shard"] = shard
+            model = rag.get_config(d["collection"])["embed_model"]
+            stage = stages.stale_stage(stages.get(shard, d["id"]), embed_model=model, policy_ver=intake.POLICY_VERSION)
+            if stage is None:
+                continue
+            if stage == "embed":
+                if intake.effective_policy(d)["ai_use"] != "prohibited":
+                    reembed.append(ref)
+                continue
+            doc = documents.get_document(ref)
+            has_pdf = any(a["role"] == "original" and a.get("mime") == "application/pdf" for a in doc["assets"])
+            (reingest if has_pdf else manual).append(ref)
+    return {"reingest_pdf": reingest, "reembed": reembed, "manual": manual}
 
 
 def _retag(refs: list[str]) -> int:
@@ -160,19 +188,21 @@ async def apply_job(job, *, describe_figures: bool = True) -> dict:
     return out
 
 
-async def apply(*, describe_figures: bool = True, job=None) -> dict:
-    todo = await asyncio.to_thread(plan)
-    out = {"retagged": await asyncio.to_thread(_retag, todo["retag_ai_answers"]), "reembedded": 0, "reingested": [],
+async def apply(*, describe_figures: bool = True, job=None, changed_only: bool = False) -> dict:
+    todo = await asyncio.to_thread(plan_changed if changed_only else plan)
+    out = {"retagged": await asyncio.to_thread(_retag, todo.get("retag_ai_answers", [])), "reembedded": 0, "reingested": [],
            "errors": []}
+    if changed_only:
+        out["manual"] = todo["manual"]
     # 図表の読み取りは画像モデル（GPU）を使うので、サーバーの中（画面の「作り直し」）でだけ行う
-    describe = todo["describe_figures"] if describe_figures else []
+    describe = todo.get("describe_figures", []) if describe_figures else []
     total = len(todo["reembed"]) + len(todo["reingest_pdf"]) + len(describe)
     done = 0
     for ref in todo["reingest_pdf"]:
         if job is not None:
             job.set_progress(f"PDF を作り直しています（{done + 1}/{total}）", done, total)
         try:
-            out["reingested"].append(await _reingest(ref, describe_figures))
+            out["reingested"].append(await _reingest(ref, describe_figures, force=changed_only))
         except Exception as exc:  # noqa: BLE001 - 1 件の失敗で全体を止めない（結果に残す）
             out["errors"].append({"ref": ref, "error": str(exc)[:200]})
         done += 1
@@ -184,7 +214,7 @@ async def apply(*, describe_figures: bool = True, job=None) -> dict:
         except Exception as exc:  # noqa: BLE001
             out["errors"].append({"ref": ref, "error": str(exc)[:200]})
         done += 1
-    for ref in await asyncio.to_thread(lambda: plan()["reembed"]):
+    for ref in await asyncio.to_thread(lambda: (plan_changed() if changed_only else plan())["reembed"]):
         if job is not None:
             job.set_progress(f"埋め込みを作り直しています（{done + 1}/{total}）", done, total)
         try:
@@ -198,15 +228,16 @@ async def apply(*, describe_figures: bool = True, job=None) -> dict:
 def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(prog="./deck.sh knowledge-rebuild")
     parser.add_argument("--apply", action="store_true")
+    parser.add_argument("--changed-only", action="store_true", help="段の版が変わった文書の、変わった段以降だけ")
     parser.add_argument("--no-vlm", action="store_true", help="図表の読み取り（画像モデル）を省く")
     args = parser.parse_args(argv)
     if args.apply:
         # CLI はサーバーの外で動くので、GPU の順番待ち（broker）を通れない。画像モデルは使わない
-        result = asyncio.run(apply(describe_figures=False))
-        if not args.no_vlm and plan()["describe_figures"]:
+        result = asyncio.run(apply(describe_figures=False, changed_only=args.changed_only))
+        if not args.no_vlm and not args.changed_only and plan()["describe_figures"]:
             result["note"] = "図表の読み取りは画面の Knowledge →「資料の管理」→「作り直し」から（GPU の順番待ちはサーバーの中にあるため）"
     else:
-        todo = plan()
+        todo = plan_changed() if args.changed_only else plan()
         result = {k: {"count": len(v), "examples": v[:5]} for k, v in todo.items()}
     print(json.dumps(result, ensure_ascii=False, indent=1))
     return 0

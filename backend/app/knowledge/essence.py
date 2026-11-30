@@ -20,7 +20,7 @@ import logging
 import re
 import time
 
-from app.knowledge import analysis, documents, store
+from app.knowledge import analysis, documents, intake, store
 
 logger = logging.getLogger("control_deck.knowledge.essence")
 
@@ -234,7 +234,7 @@ def list_essences(ref: str, limit: int = 50) -> list[dict]:
 def start(ref: str) -> int:
     """抽出を 1 件予約する（Job は呼び出し側が回す。AI に渡せない文書はここで断る）。"""
     doc = documents.get_document(ref)
-    if doc["ai_use"] == "prohibited":
+    if intake.effective_policy(doc)["ai_use"] == "prohibited":
         raise store.KnowledgeError("この文書は利用条件により AI に入力できません")
     shard, doc_id = documents.parse_ref(ref)
     now = _now()
@@ -397,7 +397,7 @@ async def run(job, ref: str, essence_id: int) -> dict:
         job.set_progress("ローカル専用のモデルを確認中", 0, 3)
         target = await patents_service.resolve_local_target()
         doc = await asyncio.to_thread(documents.get_document, ref)
-        if doc["ai_use"] == "prohibited":
+        if intake.effective_policy(doc)["ai_use"] == "prohibited":
             raise analysis.AnalysisUnavailable("この文書は利用条件により AI に入力できません")
         source_revision = await asyncio.to_thread(analysis.revision, ref)
         text = await asyncio.to_thread(documents.document_text, ref)

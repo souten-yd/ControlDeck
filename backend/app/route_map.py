@@ -231,7 +231,8 @@ ROUTES: tuple[Route, ...] = (
           ("auth", "local_only", "loopback"), _o("models_mgmt/ai_gateway.py", "addon_runtime/ai.py"), "llm"),
     Route("llm-direct-local", "runtime_provider", "llama", "gateway",
           "内部の LLM 要求（アシスタント・ワークフロー・ニュース・特許・ナレッジ）のローカルの実インスタンスへの直結（ゲートウェイの HTTP は通らない）",
-          ("loopback", "audit"), _o("models_mgmt/runtime_provider.py"), "llm",
+          ("loopback", "audit"), _o("models_mgmt/runtime_provider.py", "models_mgmt/llm_adapters.py"), "llm",
+          "実エンドポイントの形・GPU の抱え量（28GiB）・出力の縮めは Adapter の登録表（llm_adapters、段 2）が持つ。"
           "gateway.resolve_internal_target が同じ解決規則で実ポートへ解く。Strata・Maya・Radiance・Sly・Ollama へも同じ形。"
           "GPU の借り受け・載せ替えの調停は、ゲートウェイ経由（OpenCode・外部・箱）のほうが厚い（統合の計画 docs/PLAN-llm-gateway-unification.md 段 5）"),
     Route("llm-local-llama", "gateway", "llama", "gateway", "ローカル LLM への転送（GPU の受け入れ制御・必要なら読み込み）", ("loopback", "audit"),

@@ -25,7 +25,7 @@ from pathlib import Path
 import httpx
 import numpy as np
 
-from app.knowledge import intake, migrate, store
+from app.knowledge import intake, migrate, stages, store
 from app.workflows import chunkers
 
 logger = logging.getLogger("control_deck.rag")
@@ -248,6 +248,7 @@ async def add_document(
         raise RagError(str(exc)) from exc
     # strategy: この文書だけの分け方（コレクションの設定は変えない）。Web の取り込みは見出しで分ける
     # （2026-11-21 本番の評価: 見出しで分けると検索の当たり 19→23/26、答えの正解 20→23/26）
+    used_strategy = strategy if strategy in chunkers.STRATEGIES else cfg["strategy"]
     chunk_objs = chunkers.chunk(text, {**cfg, "strategy": strategy} if strategy in chunkers.STRATEGIES else cfg)
     if not chunk_objs:
         raise RagError("入力テキストが空です")
@@ -268,7 +269,8 @@ async def add_document(
         result = await asyncio.to_thread(
             intake.write, admission, chunks, source=source or "document", title=source or "",
             meta={"strategy": cfg["strategy"]}, model=cfg["embed_model"], replace_collection=reset, body=text,
-            basis=basis)
+            basis=basis, stages=stages.describe(
+                "text", used_strategy, size=cfg.get("size"), overlap=cfg.get("overlap")))
     except store.KnowledgeError as exc:
         raise RagError(str(exc)) from exc
     return {

@@ -15,7 +15,7 @@ import hashlib
 import json
 import logging
 
-from app.knowledge import context, ingest, intake, store
+from app.knowledge import context, ingest, intake, stages, store
 
 logger = logging.getLogger("control_deck.news.rag")
 
@@ -114,7 +114,7 @@ async def ingest_items(items: list[dict], channel_names: dict[str, list[str]], *
             await asyncio.to_thread(
                 intake.write, admission, chunks, source=item["source"], title=item["title"], url=item["url"], ext_id=item["url"],
                 sha256=hashlib.sha256(text.encode("utf-8")).hexdigest(), body=text, meta=meta,
-                model=model if ok else "", identifiers=[])
+                model=model if ok else "", identifiers=[], stages=stages.describe("text", "paragraph", size=1200))
             added += 1
         await asyncio.sleep(0)       # 取得の後に少しずつ（ほかの処理に道を譲る）
     return {"added": added, "unchanged": len(prepared) - len(todo), "bodies": bodies, "embedded": embedded}

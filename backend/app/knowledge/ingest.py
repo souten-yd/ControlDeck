@@ -17,7 +17,7 @@ from pathlib import Path
 
 from app.config import data_dir
 
-from app.knowledge import intake, pdf_ingest, store
+from app.knowledge import intake, pdf_ingest, stages, store
 
 logger = logging.getLogger("control_deck.knowledge.ingest")
 
@@ -85,6 +85,10 @@ def paragraph_chunks(text: str, size: int = 1200) -> list[store.NewChunk]:
             if part.strip():
                 out.append(store.NewChunk(text=part, locator={"page": page}))
     return out
+
+
+def _split_params(clauses: bool) -> dict:
+    return {"max_chars": MAX_CLAUSE_CHARS} if clauses else {"size": 1200}
 
 
 async def _embed(chunks: list[store.NewChunk], collection: str) -> tuple[str, bool]:
@@ -166,7 +170,8 @@ async def ingest_pdf(collection: str, path: Path, *, title: str = "", sensitivit
     result = await asyncio.to_thread(
         intake.write, admission, chunks, source=Path(path).name, title=title or Path(path).stem,
         ext_id=ext_id or f"pdf:{extracted.sha256}", sha256=extracted.sha256, body=body or None,
-        meta={**meta, "pdf": info}, model=model, identifiers=identifiers, force=force)
+        meta={**meta, "pdf": info}, model=model, identifiers=identifiers, force=force,
+        stages=stages.describe("pdf", "clause" if clauses else "paragraph", **_split_params(clauses)))
     if result.get("unchanged"):
         _progress(job, "同じ PDF が登録済みです", 5, 5)
         return {**result, "pdf": info}
@@ -262,4 +267,5 @@ async def ingest_text(collection: str, text: str, *, title: str = "", source: st
         model, _ = await _embed(chunks, collection)
     return await asyncio.to_thread(
         intake.write, admission, chunks, source=source or title, title=title, url=url, ext_id=ext_id,
-        sha256=sha256, body=text if store_fulltext else None, meta=meta, model=model, identifiers=identifiers)
+        sha256=sha256, body=text if store_fulltext else None, meta=meta, model=model, identifiers=identifiers,
+        stages=stages.describe("text", "clause" if clauses else "paragraph", **_split_params(clauses)))
