@@ -32,7 +32,6 @@ counters: dict[str, int] = {"loop_stall": 0, "slow_request": 0}
 
 # 要求ごとの所要時間（直近 200 件ずつ）
 _route_times: dict[str, deque[float]] = defaultdict(lambda: deque(maxlen=200))
-_memory: deque[dict] = deque(maxlen=2880)  # 30 秒 × 24 時間
 
 
 # ---- 警告・エラー -------------------------------------------------------
@@ -192,7 +191,6 @@ async def _memory_loop() -> None:
     while True:
         try:
             sample = await asyncio.to_thread(memory_sample)
-            _memory.append(sample)
             # 空きが少ないときは、そのときの上位を記録へ（OOM の直前の様子を残す）
             if sample["available_gb"] < max(4.0, sample["total_gb"] * 0.06):
                 if not low_reported:
@@ -204,10 +202,6 @@ async def _memory_loop() -> None:
         except Exception:  # noqa: BLE001
             logger.debug("メモリの記録に失敗", exc_info=True)
         await asyncio.sleep(MEMORY_INTERVAL)
-
-
-def memory_history(since: float = 0.0) -> list[dict]:
-    return [{k: v for k, v in row.items() if k != "top"} for row in _memory if row["ts"] >= since]
 
 
 # ---- 起動 ----------------------------------------------------------------

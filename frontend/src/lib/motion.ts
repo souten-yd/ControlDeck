@@ -50,8 +50,6 @@ function apply() {
   listeners.forEach((l) => l());
 }
 
-export function motionChoice(): MotionChoice { return choice; }
-
 export function setMotionChoice(next: MotionChoice): void {
   choice = next;
   try { if (next === "system") localStorage.removeItem(KEY); else localStorage.setItem(KEY, next); } catch { /* 保存できなくても今の画面には効く */ }

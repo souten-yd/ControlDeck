@@ -46,7 +46,7 @@ LLM生成promptも同じcatalogを使い、未掲載の実装済みノードを�
 5. 副作用ノード数と分類、到達不能ノード、承認・retry設定をsummaryへ集約する。
 
 APIは保存済み用`POST /workflows/{id}/dry-run`と、編集中定義用
-`POST /workflows/dry-run-definition`を提供する。いずれも`workflows.run`権限を要求する。
+`POST /workflows/dry-run-definition`を提供する（2026-11-30 退役: 定義を送る口は `POST /workflows/{id}/dry-run` へ一本化）。いずれも`workflows.run`権限を要求する。
 
 ## UI/UX
 

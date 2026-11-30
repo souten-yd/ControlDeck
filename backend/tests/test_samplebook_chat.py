@@ -111,19 +111,14 @@ def test_every_sample_is_safe_previewable_and_publishable(admin_client):
     samples = admin_client.get("/api/v1/workflows/samples").json()
     assert any(sample["id"] == "order-analysis" and sample["node_count"] >= 6 for sample in samples)
     for sample in samples:
-        preview = admin_client.post(
-            "/api/v1/workflows/preview-definition",
-            json={"definition": sample["definition"], "input": {}},
-            headers=CSRF_HEADERS,
-        )
-        assert preview.status_code == 200, f"{sample['id']}: {preview.text}"
-        assert preview.json()["valid"] is True, f"{sample['id']}: {preview.json()['errors']}"
-
         installed = admin_client.post(
             f"/api/v1/workflows/samples/{sample['id']}/install", headers=CSRF_HEADERS,
         )
         assert installed.status_code == 201, f"{sample['id']}: {installed.text}"
         workflow_id = installed.json()["id"]
+        preview = admin_client.post(f"/api/v1/workflows/{workflow_id}/dry-run", json={"input": {}}, headers=CSRF_HEADERS)
+        assert preview.status_code == 200, f"{sample['id']}: {preview.text}"
+        assert preview.json()["valid"] is True, f"{sample['id']}: {preview.json()['errors']}"
         checked = admin_client.post(
             f"/api/v1/workflows/{workflow_id}/publish-check",
             json={"definition": sample["definition"]},

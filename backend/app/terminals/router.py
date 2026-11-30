@@ -131,15 +131,6 @@ def list_attachments(user: User = Depends(require_permission("terminal.use"))):
     }
 
 
-@router.delete("/attachments/{attachment_id}", status_code=204)
-def delete_attachment(
-    attachment_id: str, user: User = Depends(require_permission("terminal.use")),
-):
-    del user
-    if not attachments.store.discard(attachment_id):
-        raise HTTPException(status_code=404, detail="添付が見つかりません")
-
-
 @router.delete("/{session_id}")
 def delete_terminal(
     session_id: str,

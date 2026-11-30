@@ -1311,15 +1311,6 @@ export const NODE_DOCS: Record<string, string> = {
     "JSON arrayの各項目を公開済みサブフローへ渡し、型付き結果を入力順でまとめます。\n\n■ 子の入力\n{{trigger.item}}、{{trigger.index}}、{{trigger.total}}が自動で渡ります。messageや追加入力にはMapノードの{{ID.item}}等を使えます。\n\n■ 再現性と安全性\n全項目は開始時に選ばれた同じ公開Versionで実行します。最大100件、並列1〜5、再帰cycleは子を起動する前に拒否します。失敗は親を停止するか、resultsへ型付きerrorとして収集できます。",
 };
 
-/**
- * 全ノード共通の実行制御設定（エディタの「実行制御」セクションで編集）。
- * - retry_count / retry_wait: 失敗時の自動リトライ
- * - on_error: stop(全体停止) / continue(無視して続行) / branch(error ハンドルへ分岐)
- * - require_approval: 実行前に承認を要求（情報パネルから承認/却下）
- * - join: "all" で全入力エッジの完了を待つ合流ノードになる
- */
-export const COMMON_CONTROL_KEYS = ["retry_count", "retry_wait", "node_timeout", "on_error", "require_approval", "join"] as const;
-
 export const DEFAULT_DEFINITION = {
   nodes: [
     { id: "trigger", type: "trigger", name: "トリガー", config: { mode: "manual" }, position: { x: 80, y: 160 } },

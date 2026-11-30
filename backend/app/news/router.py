@@ -80,16 +80,6 @@ def archive(kind: str = "", user: User = Depends(get_current_user), db: Session 
     return store.archive_days(db, user.id, kinds=_kinds(kind))
 
 
-@router.get("/trends")
-def trends(days: int = Query(14, ge=1, le=90), user: User = Depends(get_current_user), db: Session = Depends(get_news_db)):
-    return store.trends(db, user.id, days)
-
-
-@router.get("/profile")
-def get_profile(user: User = Depends(get_current_user), db: Session = Depends(get_news_db)):
-    return profile.summary(db, user.id)
-
-
 @router.put("/profile/mute")
 def mute_topic(body: MuteBody, user: User = Depends(get_current_user), db: Session = Depends(get_news_db)):
     """「あなたの興味」から語を外す（muted=false で戻す）。"""

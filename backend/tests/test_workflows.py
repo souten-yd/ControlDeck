@@ -132,8 +132,8 @@ def test_preview_test_outputs_and_historical_inputs_are_integrated_and_redacted(
     workflow_id = created.json()["id"]
 
     preview = admin_client.post(
-        "/api/v1/workflows/preview-definition",
-        json={"definition": definition, "input": {"message": "hello", "api_token": "hidden"}},
+        f"/api/v1/workflows/{workflow_id}/dry-run",
+        json={"input": {"message": "hello", "api_token": "hidden"}},
         headers=CSRF_HEADERS,
     )
     assert preview.status_code == 200, preview.text
@@ -161,13 +161,6 @@ def test_preview_test_outputs_and_historical_inputs_are_integrated_and_redacted(
     assert detail["input"] == {"message": "hello", "password": "***"}
     assert detail["outputs"]["answer"]["value"] == "hello / ***"
     assert "do-not-store" not in json.dumps(detail, ensure_ascii=False)
-
-    loaded = admin_client.post(
-        f"/api/v1/workflows/{workflow_id}/executions/{execution_id}/load-inputs",
-        headers=CSRF_HEADERS,
-    )
-    assert loaded.status_code == 200, loaded.text
-    assert loaded.json()["input"] == {"message": "hello", "password": "***"}
 
     from app.database import SessionLocal
     from app.models import WorkflowExecution

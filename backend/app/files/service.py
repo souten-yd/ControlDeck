@@ -221,19 +221,6 @@ def list_dir(path: str) -> dict:
     return {"path": str(d), "entries": entries}
 
 
-def file_info(path: str) -> dict:
-    p = resolve(path)
-    st = p.stat()
-    return {
-        "name": p.name,
-        "path": str(p),
-        "is_dir": p.is_dir(),
-        "size": st.st_size,
-        "mtime": st.st_mtime,
-        "mode": oct(st.st_mode & 0o7777),
-    }
-
-
 TEXT_MAX_BYTES = 5 * 1024 * 1024
 
 

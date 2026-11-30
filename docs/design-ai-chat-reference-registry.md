@@ -51,6 +51,7 @@ Deep Search内部の一時的な `[1]` は、保存前に対応する永続IDへ
 
 ## 6. 文献解決ツールAPI
 
+（2026-11-30 退役: 次の 3 本の HTTP 口は呼び手が無く削除した。登録簿 `reference_registry` は内部で使う）
 - `GET /api/v1/chat/conversations/{conversation_id}/references`: 軽量カタログ
 - `GET /api/v1/chat/conversations/{conversation_id}/references/{reference_id}`: 1件を本文付きで解決
 - `POST /api/v1/chat/conversations/{conversation_id}/references/resolve`: 最大12件を一括解決

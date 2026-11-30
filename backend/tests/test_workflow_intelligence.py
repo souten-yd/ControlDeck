@@ -114,8 +114,6 @@ def test_intelligence_preview_apply_conflict_auto_test_and_audit(admin_client):
     assert report.json()["suggested_tests"][0]["inputs"] == {"message": "hello"}
 
     operations = [{"op": "set_config", "node_id": "llm", "key": "retry_count", "value": 2}]
-    preview = admin_client.post(f"/api/v1/workflows/{workflow_id}/intelligence/patch-preview", json={"patch_version": 1, "operations": operations}, headers=CSRF)
-    assert preview.status_code == 200 and preview.json()["valid"] is True
     conflict = admin_client.post(f"/api/v1/workflows/{workflow_id}/intelligence/patch-apply", json={"patch_version": 1, "operations": operations, "expected_updated_at": "2000-01-01T00:00:00Z"}, headers=CSRF)
     assert conflict.status_code == 409 and conflict.json()["detail"]["code"] == "WORKFLOW_CONFLICT"
     applied = admin_client.post(f"/api/v1/workflows/{workflow_id}/intelligence/patch-apply", json={"patch_version": 1, "operations": operations, "expected_updated_at": workflow["updated_at"]}, headers=CSRF)

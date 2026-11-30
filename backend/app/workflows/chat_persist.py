@@ -457,57 +457,11 @@ def list_messages(conv_id: str, user: User = Depends(require_permission("workflo
     return {"conversation": _conv_out(conv), "messages": [_msg_out(m) for m in rows]}
 
 
-class ReferenceResolveBody(BaseModel):
-    reference_ids: list[str] = Field(min_length=1, max_length=12)
-
-
 def _owned_conversation(db: Session, conv_id: str, user: User) -> Conversation:
     conv = db.get(Conversation, conv_id)
     if conv is None or conv.owner_user_id != user.id:
         raise HTTPException(status_code=404, detail="会話が見つかりません")
     return conv
-
-
-@router.get("/conversations/{conv_id}/references")
-def list_references(
-    conv_id: str, user: User = Depends(require_permission("workflows.run")), db: Session = Depends(get_db),
-):
-    """会話内の文献カタログ。本文はpreviewだけにしてレスポンスを小さく保つ。"""
-    from app.workflows.reference_registry import reference_out
-
-    _owned_conversation(db, conv_id, user)
-    rows = db.execute(select(ChatReference).where(
-        ChatReference.conversation_id == conv_id,
-    ).order_by(ChatReference.sequence)).scalars().all()
-    return {"references": [reference_out(ref) for ref in rows]}
-
-
-@router.get("/conversations/{conv_id}/references/{reference_id}")
-def get_reference(
-    conv_id: str, reference_id: str,
-    user: User = Depends(require_permission("workflows.run")), db: Session = Depends(get_db),
-):
-    """文献IDを1件解決する、エージェントツール向けの最小API。"""
-    from app.workflows.reference_registry import reference_out, resolve_references
-
-    _owned_conversation(db, conv_id, user)
-    refs = resolve_references(db, conv_id, [reference_id])
-    if not refs:
-        raise HTTPException(status_code=404, detail="文献が見つかりません")
-    return reference_out(refs[0], include_excerpt=True)
-
-
-@router.post("/conversations/{conv_id}/references/resolve")
-def resolve_reference_tool(
-    conv_id: str, body: ReferenceResolveBody,
-    user: User = Depends(require_permission("workflows.run")), db: Session = Depends(get_db),
-):
-    """複数の短い文献IDを一括解決する。provider固有tool callingは要求しない。"""
-    from app.workflows.reference_registry import reference_out, resolve_references
-
-    _owned_conversation(db, conv_id, user)
-    refs = resolve_references(db, conv_id, body.reference_ids)
-    return {"references": [reference_out(ref, include_excerpt=True) for ref in refs]}
 
 
 # ---- 送信（サーバー側生成ジョブ） ----

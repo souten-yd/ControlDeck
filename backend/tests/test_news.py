@@ -312,7 +312,7 @@ def test_events_are_recorded_for_recipients_only_even_when_disabled_or_quiet(cli
     login(client, "news-bob")
     assert client.get("/api/v1/news/items?view=latest&kind=event").json()["items"] == []
     assert client.get("/api/v1/news/archive").json()["total"] == 0
-    assert client.get("/api/v1/news/trends").json()["topics"] == []
+    assert client.get("/api/v1/news/home").json()["trends"]["topics"] == []
     only = client.post(f"/api/v1/news/items/{mine[0]['id']}/action", json={"action": "open"}, headers=CSRF_HEADERS)
     assert only.status_code == 404                                                   # 他人宛ての event は見えない・触れない
     assert bob != alice
@@ -395,7 +395,7 @@ def test_profile_api_and_mute(client):
     b = add("https://a.test/p2", topics=["Spam"], source_key="rss:q", source="Q")
     act(me, a, "star"); act(me, b, "dislike")
     login(client, "news-prof")
-    prof = client.get("/api/v1/news/profile").json()
+    prof = client.get("/api/v1/news/home").json()["interest"]
     assert {x["topic"] for x in prof["topics"]} == {"Qwen", "GGUF"}
     assert prof["sources"][0]["source"] == "P" and prof["avoided_sources"][0]["source"] == "Q"
     after = client.put("/api/v1/news/profile/mute", json={"topic": "Qwen", "muted": True}, headers=CSRF_HEADERS).json()
@@ -474,7 +474,6 @@ def test_filters_pagination_search_archive_trends_starred(client):
     assert top["topic"] == "Qwen" and top["total"] == 7 and len(top["counts"]) == 14
     assert "Old" not in [t["topic"] for t in tr["topics"]] and tr["sources"][0] == {"source": "Feed", "count": 7}
     assert len(tr["topics"]) <= 8
-    assert client.get("/api/v1/news/trends?days=14").status_code == 200 and client.get("/api/v1/news/trends?days=0").status_code == 422
     # star の一覧
     client.post(f"/api/v1/news/items/{ids[0]}/action", json={"action": "star"}, headers=CSRF_HEADERS)
     st = client.get("/api/v1/news/items?view=starred").json()["items"]
