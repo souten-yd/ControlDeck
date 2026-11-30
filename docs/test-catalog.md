@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 325 ファイル、3444 テスト（目的の未記入 92 ファイル）
+- backend: 326 ファイル、3451 テスト（目的の未記入 92 ファイル）
 - E2E: 168 spec、398 テスト
 
 ## backend（backend/tests）
@@ -2631,6 +2631,18 @@
 - `test_update_stream_is_a_noop_when_already_latest`
 - `test_update_stream_requires_a_managed_install`
 - `test_rocm_builds_are_declared_as_rocm10`
+
+### backend/tests/test_llm_adapters.py
+
+目的: ローカル LLM ランタイムの Adapter（登録表）が、散らばっていた決め打ちと同じ値を返すことを守る。 目的: 統合の計画の段 2（docs/PLAN-llm-gateway-unification.md）は「既存を包むだけ・振る舞いを変えない」。 (1) GPU の抱え量（28GiB の決め打ち 3 か所を Adapter へ寄せた）が以前の値と一致する。 (2) 実エンドポイントの形（Strata だけ上流のモデル名が "strata"）が gateway の以前の規則と一致する。 (3) ゲートウェイが出力を縮める（prompt_room）のは Maya-S と Sly-Radiance だけ、のまま。 (4) 管理外の宛先の扱いの違い（local_llm は False、llama は True、runtime_lifecycle は素通し）を固定する。 根拠: 2026-11-29 の棚卸し（ランタイム 1 つを足すのに 14〜16 か所、28GiB が 3〜4 か所）と、段 1 の 「管理外の扱いの違いを呼び出し側で揃える」注意。揃え方が黙って変わると、停止中の Strata・Maya を起こす道や 管理外（Ollama・クラウド）を素通しする道が壊れる。
+
+- `test_registry_covers_every_managed_runtime_and_ollama_is_unmanaged`
+- `test_large_runtimes_keep_the_old_28gib_value`
+- `test_llama_and_unknown_footprint_is_the_weight_file_size`
+- `test_provider_resource_request_and_reservations_use_the_same_numbers_as_before`
+- `test_chat_endpoint_matches_the_old_gateway_rule`
+- `test_only_maya_and_sly_shrink_the_output`
+- `test_unmanaged_destinations_are_treated_differently_and_the_caller_aligns_them` — local_llm は管理外 False、llama は True。runtime_lifecycle は管理外を（例外なしで）通す。
 
 ### backend/tests/test_llm_chokepoint.py
 
