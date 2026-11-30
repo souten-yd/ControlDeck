@@ -218,7 +218,7 @@ ROUTES: tuple[Route, ...] = (
           callers=("news",)),
     Route("llm-gw-api", "user", "gateway", "gateway", "ゲートウェイを直接使う外部クライアント（識別ヘッダ無し・未知の値は api 扱い）",
           ("auth", "approval", "audit", "confidential"), _o("models_mgmt/gateway.py", "models_mgmt/cloud.py"), "llm",
-          "鍵は設定の API キー。同じ機械（loopback）＋ x-requested-with: ControlDeck は鍵なしで通る", callers=("api",)),
+          "鍵は設定の API キー。同じ機械（loopback）＋ x-requested-with: ControlDeck は鍵なしで通る。GET /v1/status は前景の利用の有無（数と時刻だけ・本文は流れない。X-LLM-Priority: background は数えない）", callers=("api",)),
     Route("llm-internal-features", "knowledge", "runtime_provider", "gateway", "特許・ナレッジ・要約・Add-on の内部の LLM 呼び出し（runtime_provider 経由）",
           ("confidential", "local_only", "audit"),
           _o("models_mgmt/runtime_provider.py", "patents/judge.py", "patents/service.py", "patents/survey.py", "knowledge/analysis.py",
