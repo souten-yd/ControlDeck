@@ -274,3 +274,4 @@ PatentBuddy の Draft PR #10・#23・#24・#29〜#40 は 2026-11-21 に閉じた
 - 2026-11-21 Claude: 方式を調査して採用（research-patent-standards-rag.md）。
 - 2026-11-21 Claude: 本書を作成。R2 を開始。PR #473 に Patent 画面・PatentBuddy 撤去・保存先の設定まで入っている（全体テスト 1859 passed、E2E patents 通過）。
 - 2026-11-19 Claude: 統合ストア・旧データの取り込み・規格の判定・保存先の設定（PR #473）。本番データの複製で取り込みのリハーサル成功。
+- **2026-11-30 N4・N7 の土台**: `knowledge/noesis_migrate.py`（一般の公開の知識を Noesis へ。plan/apply/verify/copy-public。本番は `--linked --confirm-production`）と `knowledge/noesis_shadow.py`（影の読み。`news.hub.features.shadow_read` 既定切）。本番の general は公開 0 件で、移す中身はまだ無い。N7 の本体（読みの切り替え）は、Noesis の検索に語の OR・順位付けが入ってから（評価 `~/ControlDeck-評価/2026-11-30-N4の写しでの移行と影の読み.md`）。落とし穴: Noesis の入口は識別子の中の URL・DOI を正規化して別の名前にする（識別子は `/ : @` を符号化）。

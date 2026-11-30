@@ -180,6 +180,11 @@ export function NewsHubCard() {
         <Toggle label="特許の検索" hint="自分の発明の語はハブへ「秘密」として問います（ハブのつなぎが許していなければ広げません）。ハブが知らない分野では効きません（既定は切）" value={draft.features.expand_patent} disabled={dis} onChange={(on) => set({ features: { ...draft.features, expand_patent: on } })} />
       </div>
 
+      <div className="space-y-2" data-testid="hub-shadow-settings">
+        <span className={label}>Noesis からも引いて結果を比べる（影の読み）</span>
+        <Toggle label="知識（RAG）の検索を Noesis でも引く" hint="答えには使わず、上位の一致率・遅さ・欠けを記録するだけです（守る資料の検索では呼びません。既定は切。集計は診断の「Noesis の影の読み」）" value={draft.features.shadow_read} disabled={dis} onChange={(on) => set({ features: { ...draft.features, shadow_read: on } })} />
+      </div>
+
       <div className="space-y-2" data-testid="hub-jobs-settings">
         <Toggle label="ハブの仕事を借りて処理する" hint="ハブの NAS には重い LLM・画像生成が無いので、この PC の既存の処理を貸します（既定は切）" value={draft.jobs.enabled} disabled={dis} onChange={(on) => set({ jobs: { ...draft.jobs, enabled: on } })} />
         {draft.jobs.enabled && <>
