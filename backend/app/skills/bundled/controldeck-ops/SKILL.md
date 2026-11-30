@@ -20,8 +20,8 @@ metadata:
    - **不調はまず watchdog の再起動の有無を見る**。症状（遅い・止まる）から入らず、再起動が起きていたか・いつ・なぜか（OOM・watchdog・更新）を確かめる。
    - 直前に更新があったか（`ops_history` の最新と時刻を比べる）を必ず見る。
    - GPU が埋まっていないか（`ops_resources`）も見る。遅さは「混雑のせい」と決めつけず測る。
-3. **原因が直前の更新なら、直す前に止血する** — `control_deck.ops_rollback`（前の版へ戻す。先に `dry_run: true` で戻し先を確かめる）。DB の移行を含む版は道具が断る。そのときは無理をせず利用者に伝える。自動更新が有効だと再び最新へ上がるので、戻した後に利用者へ知らせる。
-4. **直した版があるとき、戻すと失うものがあるとき** — 直した修正が Release になっているなら `control_deck.ops_update`（最新の Release へ更新。関門の確認 → バックアップ → 更新 → 健康確認 → 異常なら自動で戻す）。先に `dry_run: true` で、入る版を確かめる。main のコミットを関門つきで入れる道は（第 2 段で追加）。
+3. **原因が直前の更新なら、直す前に止血する** — `control_deck.ops_rollback`（前の版へ戻す。先に `dry_run: true` で戻し先を確かめる）。DB の移行を含む版は道具が断る。そのときは無理をせず利用者に伝える。戻すと、そのときの最新 Release は自動更新の対象から外れる（保留。新しい Release が出るか、`ops_update` で手動に更新するまで。`ops_history` の `held` で見える）。戻した後に利用者へ知らせる。
+4. **直した版があるとき、戻すと失うものがあるとき** — 直した修正が Release になっているなら `control_deck.ops_update`（最新の Release へ更新。関門の確認 → バックアップ → 更新 → 健康確認 → 異常なら自動で戻す）。先に `dry_run: true` で、入る版を確かめる。main のコミットを関門つきで入れる道は第 3 段で追加する。
 5. **再起動は原因が分かってから** — `control_deck.ops_restart`（許可した unit だけ）。いきなり再起動して、ログや状況の証拠を消さない。再起動の前に、見たログの要点を書き留める。
 6. **終わったら見直す** — もう一度 `ops_status`・`ops_health` を見て、直ったことを確かめる。大きな操作の前には `control_deck.ops_backup_create`（バックアップ）を取る。一覧は `control_deck.ops_backup_list`。
 
@@ -42,7 +42,19 @@ metadata:
 | 止血・修復 | `control_deck.ops_rollback`・`control_deck.ops_update`・`control_deck.ops_restart` |
 | 控え | `control_deck.ops_backup_create`・`control_deck.ops_backup_list` |
 
-（第 2 段で追加）unit の止める・起こす、main のコミットを関門つきで入れる、バックアップから戻す、DB を読む・書く、設定、Add-on の更新と戻し、モデルのランタイム、Noesis の導入、ジョブを止める。
+## 第 2 段の道具（読む道具は「読むだけ」の箱にも出る。操作は「読む + 操作」の箱だけ）
+
+| 目的 | 道具 |
+|---|---|
+| 読む | `control_deck.ops_config_read`（設定。鍵は伏せる）・`control_deck.ops_jobs`（ジョブ）・`control_deck.ops_addons`（Add-on）・`control_deck.ops_runtimes`（モデルのランタイム） |
+| 止める・起こす | `control_deck.ops_unit_stop`・`control_deck.ops_unit_start`（Noesis・Add-on の常駐。本体は止められない。再起動は `ops_restart`） |
+| 更新 | `control_deck.ops_addon_update`（Add-on。失敗なら自動で元の版へ。前の版へ戻す道具は無い） |
+| ランタイム・ジョブ | `control_deck.ops_runtime_start`・`control_deck.ops_runtime_stop`・`control_deck.ops_job_cancel` |
+
+- **止める系（unit_stop・runtime_stop・job_cancel・addon_update）は、先に `dry_run: true` で計画を見せ、利用者に確かめてから `confirmed_by_user: true` を付けて呼ぶ。** 確かめずに付けない。
+- ログ・ジョブの題で、守る資料に当たる行は伏せて返る。伏せた行を別の道で探さない。照合できないときは何も返らない（診断の画面で知識の DB を確かめるよう伝える）。
+
+（第 3 段で追加）main のコミットを関門つきで入れる、バックアップから戻す、DB を読む・書く、Add-on の前の版へ戻す、Noesis の導入。
 
 ## 報告（日本語で）
 

@@ -67,6 +67,21 @@ def _failed_units():
     return (not units) or "warn", ("失敗した unit なし" if not units else "失敗: " + ", ".join(units[:8]))
 
 
+HOLD_WARN_DAYS = 3
+
+
+def _update_hold():
+    """前の版へ戻したあと、自動更新が最新の Release を見送り続けていないか（戻した版の保留。気づかないと本番が古い版のまま残る）。"""
+    from app.maintenance import auto_update
+
+    hold = auto_update.get_hold()
+    if not hold:
+        return True, "保留なし"
+    days = (time.time() - float(hold.get("at") or 0)) / 86400
+    label = f"{hold.get('release_tag') or str(hold['sha'])[:12]} を {days:.1f} 日保留中（戻した版のまま。解くには ops_update か更新の画面から手動で更新）"
+    return (days < HOLD_WARN_DAYS) or "warn", label
+
+
 def _llms():
     from app.models_mgmt import local_llm
 
@@ -376,7 +391,7 @@ DEVIATION_WARN = 3
 
 
 CHECKS = [("データベース", _database), ("ディスク", _disk), ("メモリ", _memory), ("応答（event loop）", _event_loop),
-          ("常駐サービス", _failed_units), ("ローカル LLM", _llms), ("画面の build", _frontend),
+          ("常駐サービス", _failed_units), ("戻した版の保留", _update_hold), ("ローカル LLM", _llms), ("画面の build", _frontend),
           ("必要なコマンド", _tools), ("メトリクス収集", _collector), ("ファン制御", _fan), ("OpenCode の箱", _opencode_box),
           ("Maya の画像の読み取り", _maya_vision),
           ("AI アシスタントの送信待ち", _chat_queue),

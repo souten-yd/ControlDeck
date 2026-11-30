@@ -38,6 +38,9 @@ from app.maintenance import egress_proxy, sandbox
 
 log = logging.getLogger(__name__)
 
+# クラウドの CLI の箱へ本番の道具を渡すときの既定は「読むだけ」（2026-11-30。操作は利用者が作業場の画面で ops を付けたときだけ）。
+# start_relay の既定は "" （渡さない）。渡す呼び出しは、この定数を使う
+OPS_DEFAULT = "read"
 EGRESS_PORT = 3128            # 箱の中で待つ外向きの proxy のポート（127.0.0.1）
 RELAY_PORT = 18900            # 箱の中で待つ ControlDeck の中継のポート
 STALE_SECONDS = 6 * 3600
@@ -306,7 +309,10 @@ class Run:
         """箱の中の CLI が呼ぶ ControlDeck の口（中継。本物のトークンは箱の外の中継が付ける）。"""
         return f"http://127.0.0.1:{RELAY_PORT}{api}"
 
-    def start_relay(self, *, token: str, api: str, any_tool: bool = False, ops: bool = False) -> None:
+    def start_relay(self, *, token: str, api: str, any_tool: bool = False, ops: str = "") -> None:
+        """ops は本番の道具の段階: ""（渡さない。この引数の既定）・"read"（読むだけ。OPS_DEFAULT）・"write"（読む + 操作）。"""
+        if ops not in ("", "read", "write"):
+            raise BoxError("ops は '' / 'read' / 'write' のどれかです")
         env_file = self.dir / "relay.env"
         fd = os.open(env_file, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
         with os.fdopen(fd, "w", encoding="utf-8") as handle:
@@ -320,6 +326,8 @@ class Run:
             command.append("--any-tool")
         if ops:
             command.append("--allow-ops")
+            if ops == "read":
+                command.append("--ops-read-only")
         _systemd_run(self.relay_unit, command, rw=self.sock_dir, env_file=env_file)
         self._relay = True
         for _ in range(40):

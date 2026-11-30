@@ -29,7 +29,9 @@ from app.config import data_dir
 
 logger = logging.getLogger("control_deck.auto_update")
 
-DEFAULTS = {"enabled": True, "idle_minutes": 10, "check_interval_minutes": 5, "force": True}
+# hold_on_rollback: 前の版へ戻したとき、そのときの最新 Release を自動更新の対象から外す（戻した版を保留にする。
+# 2026-11-30。外さないと、戻した直後の次の確認で自動更新が最新へ上げ直す）。新しい Release が出たら保留は自動で解ける。
+DEFAULTS = {"enabled": True, "idle_minutes": 10, "check_interval_minutes": 5, "force": True, "hold_on_rollback": True}
 OPENCODE_COMMANDS = {"opencode", "opencode2", "podman"}
 
 
@@ -50,6 +52,7 @@ def get_settings() -> dict:
         pass
     values["enabled"] = bool(values["enabled"])
     values["force"] = bool(values["force"])
+    values["hold_on_rollback"] = bool(values["hold_on_rollback"])
     values["idle_minutes"] = max(1, min(240, int(values["idle_minutes"])))
     values["check_interval_minutes"] = max(5, min(1440, int(values["check_interval_minutes"])))
     return values
@@ -66,6 +69,32 @@ def save_settings(patch: dict) -> dict:
     tmp.write_text(json.dumps(values), encoding="utf-8")
     os.replace(tmp, path)
     return get_settings()
+
+
+def _hold_path() -> Path:
+    return data_dir() / "updates" / "hold.json"
+
+
+def get_hold() -> dict | None:
+    """保留中の Release（戻したときの最新）。無ければ None。"""
+    try:
+        value = json.loads(_hold_path().read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return value if isinstance(value, dict) and isinstance(value.get("sha"), str) and value["sha"] else None
+
+
+def set_hold(sha: str, release_tag: str = "") -> None:
+    """この Release を自動更新の対象から外す（戻した版を保留にする）。"""
+    path = _hold_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps({"sha": sha, "release_tag": release_tag, "at": int(time.time())}), encoding="utf-8")
+    os.replace(tmp, path)
+
+
+def clear_hold() -> None:
+    _hold_path().unlink(missing_ok=True)
 
 
 def _prompt_path() -> Path:
@@ -180,6 +209,13 @@ async def tick(idle_since: float | None, now: float) -> float | None:
         return None
     if str((current.get("job") or {}).get("phase")) in ("scheduled", "running"):
         return None
+    hold = get_hold()
+    if hold:
+        if settings["hold_on_rollback"] and str(current.get("remote_sha")) == hold["sha"]:
+            logger.info("更新 %s は、前の版へ戻したため保留しています（新しい Release が出るか、手動の更新で解けます）",
+                        current.get("release_tag"))
+            return None
+        clear_hold()          # 新しい Release が出た・保留を使わない設定: 保留を解く
     if settings["force"]:
         target = str(current["remote_sha"])
         _prompt_path().unlink(missing_ok=True)

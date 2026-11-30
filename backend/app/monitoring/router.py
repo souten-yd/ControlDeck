@@ -138,7 +138,7 @@ def control_deck_auto_update(user: User = Depends(require_permission("settings.m
     """自動適用の設定と、いま待っている理由（使用中なら何で使われているか）。"""
     from app.maintenance import auto_update
 
-    return {**auto_update.get_settings(), "busy": auto_update.busy_reasons()}
+    return {**auto_update.get_settings(), "busy": auto_update.busy_reasons(), "hold": auto_update.get_hold()}
 
 
 @router.put("/control-deck-update/auto")
@@ -151,8 +151,8 @@ def control_deck_auto_update_save(
 
     allowed = set(auto_update.DEFAULTS)
     if not body or set(body) - allowed:
-        raise HTTPException(status_code=422, detail="enabled / idle_minutes / check_interval_minutes / force だけ指定できます")
-    for key in ("enabled", "force"):
+        raise HTTPException(status_code=422, detail="enabled / idle_minutes / check_interval_minutes / force / hold_on_rollback だけ指定できます")
+    for key in ("enabled", "force", "hold_on_rollback"):
         if key in body and not isinstance(body[key], bool):
             raise HTTPException(status_code=422, detail=f"{key} は true / false です")
     for key in ("idle_minutes", "check_interval_minutes"):

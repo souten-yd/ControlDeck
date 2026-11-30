@@ -1,4 +1,4 @@
-"""本番の操作の道具（control_deck.ops_*）。第 1 段: 見る 6・操作 5。
+"""本番の操作の道具（control_deck.ops_*）。第 1 段: 見る 7・操作 4。第 2 段（一部）: 読む 4・薄い操作 6。
 
 道は 1 本: ここは「どの道具が何をするか」を決めるだけで、実際の処理は既存の関所を呼ぶ
 （更新・戻し = maintenance/self_update、診断・秘密の伏せ = diagnostics/report、バックアップ = deck.sh backup）。
@@ -9,6 +9,10 @@
 2. agent_mcp が、`x-control-deck-sandbox`（中継が付ける。箱は付けられない）の箱が `ops` を持ち、
    かつトークンの持ち主が settings.manage を持つときだけ一覧に出し・呼ばせる。AI チームの担い手のトークンは使えない。
 3. 操作は unit・版・対象を固定の集合に絞り、shell を使わない（配列の argv）。
+第 2 段: 箱の段階は 2 つ（capability `ops` = 読む + 操作 / `ops_read` = 読むだけ）。操作の道具は `ops` の箱だけ。
+薄い操作（unit の止める・起こす、Add-on の更新、ランタイムの起動・停止、ジョブを止める）は既存の関所
+（systemctl の許可集合・features/router の更新ジョブ・models_mgmt/local_llm・jobs/router）を呼ぶだけで、新しい経路を作らない。
+ログ・ジョブの題は守る資料の照合（models_mgmt/content_guard。ゲートウェイの最後の関所と同じ索引）を通してから返す。
 
 根拠: 2026-11-29 利用者「本番更新したらもう動かなくなって手動で何とかしないといけないのが面倒」（v0.223 で更新の確認が壊れ、
 Claude が手で v0.224 を入れた）。docs/PLAN-agent-production-tools.md に目録。
@@ -35,10 +39,27 @@ OPS_ROLLBACK_TOOL = "control_deck.ops_rollback"
 OPS_BACKUP_CREATE_TOOL = "control_deck.ops_backup_create"
 OPS_BACKUP_LIST_TOOL = "control_deck.ops_backup_list"
 
-READ_TOOLS = (OPS_STATUS_TOOL, OPS_HEALTH_TOOL, OPS_LOGS_TOOL, OPS_RESOURCES_TOOL, OPS_HISTORY_TOOL, OPS_GIT_TOOL, OPS_BACKUP_LIST_TOOL)
-# 監査に残す（本番の状態を変える）道具
-MUTATING_TOOLS = (OPS_RESTART_TOOL, OPS_UPDATE_TOOL, OPS_ROLLBACK_TOOL, OPS_BACKUP_CREATE_TOOL)
+OPS_CONFIG_READ_TOOL = "control_deck.ops_config_read"
+OPS_JOBS_TOOL = "control_deck.ops_jobs"
+OPS_ADDONS_TOOL = "control_deck.ops_addons"
+OPS_RUNTIMES_TOOL = "control_deck.ops_runtimes"
+OPS_UNIT_STOP_TOOL = "control_deck.ops_unit_stop"
+OPS_UNIT_START_TOOL = "control_deck.ops_unit_start"
+OPS_ADDON_UPDATE_TOOL = "control_deck.ops_addon_update"
+OPS_RUNTIME_START_TOOL = "control_deck.ops_runtime_start"
+OPS_RUNTIME_STOP_TOOL = "control_deck.ops_runtime_stop"
+OPS_JOB_CANCEL_TOOL = "control_deck.ops_job_cancel"
+
+# 状態を変えない道具（capability `ops_read` の箱にも通す）
+READ_TOOLS = (OPS_STATUS_TOOL, OPS_HEALTH_TOOL, OPS_LOGS_TOOL, OPS_RESOURCES_TOOL, OPS_HISTORY_TOOL, OPS_GIT_TOOL, OPS_BACKUP_LIST_TOOL,
+              OPS_CONFIG_READ_TOOL, OPS_JOBS_TOOL, OPS_ADDONS_TOOL, OPS_RUNTIMES_TOOL)
+# 監査に残す（本番の状態を変える）道具。capability `ops` の箱だけ
+MUTATING_TOOLS = (OPS_RESTART_TOOL, OPS_UPDATE_TOOL, OPS_ROLLBACK_TOOL, OPS_BACKUP_CREATE_TOOL,
+                  OPS_UNIT_STOP_TOOL, OPS_UNIT_START_TOOL, OPS_ADDON_UPDATE_TOOL,
+                  OPS_RUNTIME_START_TOOL, OPS_RUNTIME_STOP_TOOL, OPS_JOB_CANCEL_TOOL)
 OPS_TOOLS = READ_TOOLS + MUTATING_TOOLS
+# イベントループの上で動かす道具（Job・LLM の状態は async の関所。run_async だけが呼ぶ）
+ASYNC_TOOLS = (OPS_LOGS_TOOL, OPS_JOBS_TOOL, OPS_ADDON_UPDATE_TOOL, OPS_RUNTIME_START_TOOL, OPS_RUNTIME_STOP_TOOL, OPS_JOB_CANCEL_TOOL)
 
 WEB_UNIT = "control-deck-web.service"
 NOESIS_UNIT = "qnapnewshub.service"
@@ -51,6 +72,11 @@ LOG_MAX_LINES = 500
 LOG_MAX_CHARS = 60_000
 BACKUP_KEEP_LIST = 30
 _RELEASE = re.compile(r"^ControlDeck_v[0-9]+\.[0-9]+(?:\.[0-9]+)?$")
+_ADDON_ID = re.compile(r"^[a-z0-9][a-z0-9-]{0,63}$")
+_ALIAS = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$")
+_JOB_ID = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+JOB_LIMIT = 50
+GUARD_NOTE = "[守る資料に当たるため伏せた行]"
 
 
 class OpsError(Exception):
@@ -213,7 +239,7 @@ def health(arguments: dict[str, Any]) -> dict:
     return out
 
 
-def logs(arguments: dict[str, Any]) -> dict:
+def _log_rows(arguments: dict[str, Any]) -> tuple[str, int, list[str]]:
     _only(arguments, {"unit", "minutes", "lines", "contains", "priority"})
     unit = _unit_arg(arguments, log_allowed)
     minutes = _int(arguments, "minutes", low=1, high=_SECONDS_LIMIT, default=30)
@@ -232,10 +258,58 @@ def logs(arguments: dict[str, Any]) -> dict:
     if contains:                      # 固定の文字列で絞る（正規表現にしない）。大小は区別しない
         needle = contains.lower()
         rows = [row for row in rows if needle in row.lower()]
-    rows = rows[-lines:]
-    text = _redact("\n".join(rows))
+    return unit, minutes, rows[-lines:]
+
+
+def _protect_rows(rows: list[str], index: Any) -> tuple[list[str], int]:
+    """守る資料の本文に当たる行を伏せる（照合は content_guard の索引。新しい判定を書かない）。
+    行ごとに伏せても、行をまたぐ一致が残るなら返さない（403）。"""
+    from app.models_mgmt import content_guard
+
+    def hits(text: str) -> bool:
+        return content_guard.inspect({"messages": [text]}, index)[0] > 0
+
+    if not hits("\n".join(rows)):
+        return rows, 0
+    kept = [GUARD_NOTE if hits(row) else row for row in rows]
+    if hits("\n".join(kept)):
+        raise OpsError(403, "出力に守る資料（規格・自分のアイデア・案件）の本文が含まれるため返せません")
+    return kept, sum(1 for row in kept if row == GUARD_NOTE)
+
+
+async def _guard_ready() -> Any:
+    from app.models_mgmt import content_guard
+
+    try:
+        return await content_guard.ensure_ready()
+    except content_guard.IndexUnavailable:
+        # 守る資料は絶対に外へ出さない。照合できないときは返さない側に倒す（fail-closed）
+        raise OpsError(503, "守る資料との照合の準備ができないため、返せません（診断の画面で知識の DB を確かめてください）") from None
+
+
+async def logs(arguments: dict[str, Any]) -> dict:
+    """journal を返す。redact のあと、守る資料の照合（content_guard）を通した行だけ返す。"""
+    import asyncio
+
+    unit, minutes, rows = await asyncio.to_thread(_log_rows, arguments)
+    index = await _guard_ready()
+    rows, dropped = await asyncio.to_thread(_protect_rows, [_redact(row) for row in rows], index)
+    text = "\n".join(rows)
     truncated = len(text) > LOG_MAX_CHARS
-    return {"unit": unit, "minutes": minutes, "lines": len(rows), "truncated": truncated, "log": text[-LOG_MAX_CHARS:]}
+    return {"unit": unit, "minutes": minutes, "lines": len(rows), "truncated": truncated, "protected_lines_hidden": dropped,
+            "log": text[-LOG_MAX_CHARS:]}
+
+
+def _gpu() -> dict[str, Any] | None:
+    try:
+        from app.monitoring.gpu import detect_provider
+
+        sample = detect_provider().sample()
+        if sample:
+            return {key: sample.get(key) for key in ("name", "utilization_percent", "vram_used_bytes", "vram_total_bytes", "temperature_c")}
+    except Exception:  # noqa: BLE001 — GPU が読めなくても他は返す
+        pass
+    return None
 
 
 def resources(arguments: dict[str, Any]) -> dict:
@@ -252,15 +326,7 @@ def resources(arguments: dict[str, Any]) -> dict:
                 memory[key] = round(int(rest.split()[0]) / 1024 / 1024, 2)     # GiB
     except (OSError, ValueError):
         pass
-    gpu: dict[str, Any] | None = None
-    try:
-        from app.monitoring.gpu import detect_provider
-
-        sample = detect_provider().sample()
-        if sample:
-            gpu = {key: sample.get(key) for key in ("name", "utilization_percent", "vram_used_bytes", "vram_total_bytes", "temperature_c")}
-    except Exception:  # noqa: BLE001 — GPU が読めなくても他は返す
-        gpu = None
+    gpu = _gpu()
     return {"cpus": os.cpu_count(), "load_avg": [round(v, 2) for v in load], "memory_gib": memory,
             "disks": procstats.mount_free(["/", str(data_dir()), str(_repo())]), "gpu": gpu}
 
@@ -283,7 +349,16 @@ def history(arguments: dict[str, Any]) -> dict:
     return {"current": {k: current.get(k) for k in ("current_sha", "current_release_tag", "release_tag", "remote_sha",
                                                      "update_available", "can_update", "error")},
             "job": {k: v for k, v in (current.get("job") or {}).items() if k in ("phase", "step", "kind", "target_sha", "old_sha", "new_sha", "error")},
+            "held": _held(),
             "history": items}
+
+
+def _held() -> dict | None:
+    """戻した版を保留にしているか（自動更新がこの Release を見送っている）。"""
+    from app.maintenance import auto_update
+
+    hold = auto_update.get_hold()
+    return {"release_tag": str(hold.get("release_tag") or ""), "sha": str(hold["sha"])[:12], "at": int(hold.get("at") or 0)} if hold else None
 
 
 def git_state(arguments: dict[str, Any]) -> dict:
@@ -412,8 +487,11 @@ def rollback(arguments: dict[str, Any]) -> dict:
         raise OpsError(409, str(exc)) from exc
     warning = ""
     try:
-        if auto_update.get_settings().get("enabled"):
-            warning = "自動更新が有効です。戻した後、次の確認で再び最新の版へ上がる場合があります。利用者に伝えてください"
+        settings = auto_update.get_settings()
+        if settings.get("enabled"):
+            warning = ("戻すと、そのときの最新 Release を自動更新の対象から外します（新しい Release が出るか、更新を手動で行うまで）"
+                       if settings.get("hold_on_rollback") else
+                       "自動更新が有効で、戻した版の保留も切です。戻した後、次の確認で再び最新の版へ上がります。利用者に伝えてください")
     except Exception:  # noqa: BLE001
         warning = ""
     if dry:
@@ -426,18 +504,282 @@ def rollback(arguments: dict[str, Any]) -> dict:
             "note": "バックアップを取ってから戻します。1〜3 分後に ops_history で結果を確かめてください（失敗なら元の版へ戻ります）"}
 
 
+# ------------------------------------------------------------------ 第 2 段: 読む（config・jobs・addons・runtimes）
+def config_read(arguments: dict[str, Any]) -> dict:
+    """設定を読む（config.yaml の節ごと）。鍵・トークンに当たる値は redact_value で伏せる（診断と同じ関所）。書かない。"""
+    _only(arguments, {"section"})
+    from app.config import Config, get_config
+    from app.diagnostics.report import redact_value
+    from app.maintenance import auto_update
+
+    sections = sorted(Config.model_fields)
+    section = arguments.get("section", "")
+    if section == "":
+        return {"sections": sections + ["auto_update"], "note": "section を渡すとその節を返します"}
+    if section == "auto_update":
+        return {"section": section, "value": auto_update.get_settings(), "held": _held()}
+    if not isinstance(section, str) or section not in sections:
+        raise OpsError(422, f"section は {' / '.join(sections + ['auto_update'])} のどれかです")
+    value = getattr(get_config(), section)
+    dumped = value.model_dump(mode="json") if hasattr(value, "model_dump") else value
+    return {"section": section, "value": redact_value(dumped)}
+
+
+def addons(arguments: dict[str, Any]) -> dict:
+    """Add-on（機能）の状態: 導入・有効・版・健康。"""
+    _only(arguments, set())
+    from app.features import registry
+
+    rows = []
+    for item in registry.list_features():
+        row = {key: item.get(key) for key in ("id", "name", "kind", "installed", "enabled", "managed", "version", "health") if key in item}
+        row["error"] = _redact(str(item.get("error") or ""))[:200]
+        rows.append(row)
+    return {"addons": rows[:120], "total": len(rows)}
+
+
+def runtimes(arguments: dict[str, Any]) -> dict:
+    """モデルのランタイム（llama.cpp・Strata・Maya-S・Radiance 系）の登録と、載っているか。VRAM の使用も添える。"""
+    _only(arguments, set())
+    from app.models_mgmt import local_llm
+
+    try:
+        items = local_llm.list_instances()
+    except Exception as exc:  # noqa: BLE001 — 一覧を作れないのは原因を ops_logs で見る
+        raise OpsError(502, "ランタイムの一覧を作れません。ops_logs で確かめてください") from exc
+    rows = [{"runtime": str(item.get("runtime") or ""), "alias": str(item.get("alias") or ""), "role": str(item.get("role") or "llm"),
+             "loaded": bool(item.get("loaded")), "port": int(item.get("port") or 0), "ctx_size": int(item.get("ctx_size") or 0),
+             "n_parallel": int(item.get("n_parallel") or 0), "selected": bool(item.get("selected")),
+             "model": Path(str(item.get("model_path") or "")).name[:120]} for item in items]
+    return {"instances": rows[:100], "total": len(rows), "gpu": _gpu()}
+
+
+async def jobs_list(arguments: dict[str, Any], user_id: int) -> dict:
+    """ジョブ（実行中・待ち・直近の終わったもの）。題とエラーは redact と守る資料の照合を通す。"""
+    import asyncio
+
+    _only(arguments, {"status", "limit"})
+    status_filter = arguments.get("status", "")
+    if status_filter not in ("", "queued", "running", "succeeded", "failed", "canceled", "interrupted"):
+        raise OpsError(422, "status は queued / running / succeeded / failed / canceled / interrupted のどれかです")
+    limit = _int(arguments, "limit", low=1, high=JOB_LIMIT, default=20)
+    from app.jobs import service as jobs
+
+    items = await jobs.list_any("", 100, user_id)
+    if status_filter:
+        items = [item for item in items if item.get("status") == status_filter]
+    items = items[:limit]
+    texts = [_redact(str(item.get(key) or ""))[:200] for item in items for key in ("title", "error")]
+    index = await _guard_ready()
+    texts, hidden = await asyncio.to_thread(_protect_rows, texts, index)
+    rows = []
+    for number, item in enumerate(items):
+        rows.append({"id": str(item.get("id") or ""), "kind": str(item.get("kind") or "")[:60], "title": texts[number * 2],
+                     "status": item.get("status"), "phase": item.get("phase"), "error": texts[number * 2 + 1],
+                     "created_at": item.get("created_at"), "finished_at": item.get("finished_at")})
+    return {"jobs": rows, "protected_hidden": hidden}
+
+
+# ------------------------------------------------------------------ 第 2 段: 薄い操作（既存の関所を呼ぶだけ）
+def stoppable_unit(unit: str) -> bool:
+    """止める・起こしてよい unit: Noesis と Add-on の常駐（cdapp-*）。本体は止めると道具ごと使えなくなるので再起動だけ。"""
+    return unit == NOESIS_UNIT or bool(_CDAPP.fullmatch(unit))
+
+
+def _unit_target(arguments: dict[str, Any]) -> str:
+    if arguments.get("unit") == WEB_UNIT:
+        raise OpsError(403, "本体は止められません（止めると道具も使えなくなります）。再起動は ops_restart を使ってください")
+    return _unit_arg(arguments, stoppable_unit)
+
+
+def _confirm(arguments: dict[str, Any], dry: bool) -> None:
+    """危険な操作は、利用者に確かめた印（confirmed_by_user: true）が要る。dry_run は要らない（計画を見せるため）。"""
+    if not dry and arguments.get("confirmed_by_user") is not True:
+        raise OpsError(409, "利用者に確かめてから confirmed_by_user: true を付けて呼んでください（先に dry_run で計画を見せられます）")
+
+
+def unit_stop(arguments: dict[str, Any]) -> dict:
+    _only(arguments, {"unit", "reason", "dry_run", "confirmed_by_user"})
+    unit = _unit_target(arguments)
+    reason = _reason(arguments)
+    dry = _bool(arguments, "dry_run")
+    _bool(arguments, "confirmed_by_user")
+    state = _unit_state(unit)
+    if state["load"] != "loaded":
+        raise OpsError(404, "その unit はこの機械にありません")
+    if dry:
+        return {"stopped": False, "dry_run": True, "plan": {"unit": unit, "state": state}, "reason": reason}
+    _confirm(arguments, dry)
+    if _run(["systemctl", "--user", "stop", unit], timeout=120).returncode:
+        raise OpsError(502, "止められませんでした。ops_logs で原因を確かめてください")
+    return {"stopped": True, "state": _unit_state(unit)}
+
+
+def unit_start(arguments: dict[str, Any]) -> dict:
+    _only(arguments, {"unit", "reason", "dry_run"})
+    unit = _unit_target(arguments)
+    reason = _reason(arguments)
+    dry = _bool(arguments, "dry_run")
+    state = _unit_state(unit)
+    if state["load"] != "loaded":
+        raise OpsError(404, "その unit はこの機械にありません")
+    if dry:
+        return {"started": False, "dry_run": True, "plan": {"unit": unit, "state": state}, "reason": reason}
+    if _run(["systemctl", "--user", "start", unit], timeout=120).returncode:
+        raise OpsError(502, "起こせませんでした。ops_logs で原因を確かめてください")
+    return {"started": True, "state": _unit_state(unit)}
+
+
+async def addon_update(arguments: dict[str, Any], user_id: int) -> dict:
+    """Add-on を最新の版へ更新する（画面の更新と同じ関所 features/router.start_update_job。署名・side-by-side 検証・失敗で元へ）。
+    戻し（前の版へ）の既存の関所は無い（release_bundle は失敗時の自動復元だけ）。新しい経路を作らないので道具にしない。"""
+    import asyncio
+
+    _only(arguments, {"addon_id", "reason", "dry_run", "confirmed_by_user"})
+    addon_id = arguments.get("addon_id")
+    from app.features import registry
+
+    if not isinstance(addon_id, str) or not _ADDON_ID.fullmatch(addon_id) or addon_id not in registry.KNOWN_FEATURES:
+        raise OpsError(404, "その Add-on はありません")
+    reason = _reason(arguments)
+    dry = _bool(arguments, "dry_run")
+    _bool(arguments, "confirmed_by_user")
+    current = await asyncio.to_thread(registry.status, addon_id)
+    plan = {"addon_id": addon_id, "kind": registry.FEATURES[addon_id]["kind"], "version": current.get("version"),
+            "managed": bool(current.get("managed")), "installed": bool(current.get("installed"))}
+    if dry:
+        return {"started": False, "dry_run": True, "plan": plan, "reason": reason}
+    _confirm(arguments, dry)
+    from fastapi import HTTPException
+
+    from app.features import router as features_router
+
+    try:
+        job = features_router.start_update_job(addon_id, user_id)
+    except HTTPException as exc:
+        raise OpsError(exc.status_code, str(exc.detail)) from exc
+    return {"started": True, "plan": plan, "job_id": job.id,
+            "note": "更新ジョブを始めました。失敗すると元の版へ自動で戻ります。ops_jobs・ops_addons で結果を確かめてください"}
+
+
+async def _runtime_item(arguments: dict[str, Any]) -> dict:
+    import asyncio
+
+    from app.models_mgmt import local_llm
+
+    alias = arguments.get("alias")
+    if not isinstance(alias, str) or not _ALIAS.fullmatch(alias):
+        raise OpsError(422, "alias は ops_runtimes で見た登録名です")
+    item = await asyncio.to_thread(local_llm.find, alias)
+    if item is None:
+        raise OpsError(404, "その登録名のランタイムはありません")
+    return item
+
+
+async def runtime_start(arguments: dict[str, Any], user_id: int) -> dict:
+    """ランタイムのモデルを起こす（local_llm.ensure_ready: GPU 貸出中は待つ・大型の載せ替えの調停を通す。要求による起動の扱い）。"""
+    _only(arguments, {"alias", "reason", "dry_run"})
+    item = await _runtime_item(arguments)
+    reason = _reason(arguments)
+    dry = _bool(arguments, "dry_run")
+    plan = {"runtime": item.get("runtime"), "alias": item.get("alias"), "loaded": bool(item.get("loaded")), "port": int(item.get("port") or 0)}
+    if dry or item.get("loaded"):
+        return {"started": False, "dry_run": dry, "plan": plan, "reason": reason, "note": "すでに載っています" if item.get("loaded") else "dry_run のため始めていません"}
+    from app.models_mgmt import local_llm
+
+    if not await local_llm.ensure_ready(str(item["alias"]), timeout_seconds=240):
+        raise OpsError(502, "起動できませんでした（時間切れ・VRAM 不足・GPU を Add-on へ貸出中のいずれか）。ops_runtimes・ops_logs で確かめてください")
+    return {"started": True, "plan": plan}
+
+
+async def runtime_stop(arguments: dict[str, Any], user_id: int) -> dict:
+    import asyncio
+
+    _only(arguments, {"alias", "reason", "dry_run", "confirmed_by_user"})
+    item = await _runtime_item(arguments)
+    reason = _reason(arguments)
+    dry = _bool(arguments, "dry_run")
+    _bool(arguments, "confirmed_by_user")
+    plan = {"runtime": item.get("runtime"), "alias": item.get("alias"), "loaded": bool(item.get("loaded")), "port": int(item.get("port") or 0)}
+    if dry:
+        return {"stopped": False, "dry_run": True, "plan": plan, "reason": reason}
+    _confirm(arguments, dry)
+    from app.models_mgmt import local_llm
+
+    ok, error = await asyncio.to_thread(local_llm.stop_instance, str(item["alias"]))
+    if not ok:
+        raise OpsError(502, f"止められませんでした: {_redact(str(error or ''))[:200]}")
+    return {"stopped": True, "plan": plan}
+
+
+async def job_cancel(arguments: dict[str, Any], user_id: int) -> dict:
+    """ジョブを止める（画面の取り消しと同じ関所 jobs/router.cancel_visible_job。持ち主に見えるジョブだけ）。"""
+    _only(arguments, {"job_id", "reason", "dry_run", "confirmed_by_user"})
+    job_id = arguments.get("job_id")
+    if not isinstance(job_id, str) or not _JOB_ID.fullmatch(job_id):
+        raise OpsError(422, "job_id は ops_jobs で見た id です")
+    reason = _reason(arguments)
+    dry = _bool(arguments, "dry_run")
+    _bool(arguments, "confirmed_by_user")
+    from app.jobs import router as jobs_router
+    from app.jobs import service as jobs
+    from app.integrations.opencode import recovery
+
+    record = jobs.get(job_id)
+    record = record if record is not None else await jobs.get_any(job_id)
+    if record is None or not jobs.visible_to(record, user_id):
+        raise OpsError(404, "ジョブが見つかりません")
+    view = record.to_dict() if hasattr(record, "to_dict") else record
+    plan = {"id": job_id, "kind": str(view.get("kind") or "")[:60], "status": view.get("status"),
+            "title": _redact(str(view.get("title") or ""))[:120]}
+    if dry:
+        return {"canceled": False, "dry_run": True, "plan": plan, "reason": reason}
+    _confirm(arguments, dry)
+    try:
+        canceled = await jobs_router.cancel_visible_job(job_id, user_id)
+    except LookupError as exc:
+        raise OpsError(404, "ジョブが見つかりません") from exc
+    except recovery.RecoveryError as exc:
+        raise OpsError(503, _redact(str(exc))[:200]) from exc
+    if not canceled:
+        raise OpsError(409, "実行中のジョブではありません")
+    return {"canceled": True, "plan": plan}
+
+
 _HANDLERS = {
-    OPS_STATUS_TOOL: status, OPS_HEALTH_TOOL: health, OPS_LOGS_TOOL: logs, OPS_RESOURCES_TOOL: resources,
+    OPS_STATUS_TOOL: status, OPS_HEALTH_TOOL: health, OPS_RESOURCES_TOOL: resources,
+    OPS_CONFIG_READ_TOOL: config_read, OPS_ADDONS_TOOL: addons, OPS_RUNTIMES_TOOL: runtimes,
+    OPS_UNIT_STOP_TOOL: unit_stop, OPS_UNIT_START_TOOL: unit_start,
     OPS_HISTORY_TOOL: history, OPS_GIT_TOOL: git_state, OPS_BACKUP_LIST_TOOL: backup_list,
     OPS_RESTART_TOOL: restart, OPS_UPDATE_TOOL: update, OPS_ROLLBACK_TOOL: rollback, OPS_BACKUP_CREATE_TOOL: backup_create,
 }
 
 
+_ASYNC_HANDLERS = {
+    OPS_JOBS_TOOL: jobs_list, OPS_ADDON_UPDATE_TOOL: addon_update, OPS_RUNTIME_START_TOOL: runtime_start,
+    OPS_RUNTIME_STOP_TOOL: runtime_stop, OPS_JOB_CANCEL_TOOL: job_cancel,
+}
+
+
 def run(name: str, arguments: dict[str, Any]) -> dict:
+    """同期の道具だけ（async の道具は run_async）。"""
     handler = _HANDLERS.get(name)
     if handler is None:
         raise OpsError(404, "ops toolが見つかりません")
     return handler(arguments)
+
+
+async def run_async(name: str, arguments: dict[str, Any], user_id: int) -> dict:
+    """呼び出しの入口（agent_mcp が使う）。同期の道具は別スレッドで、async の道具はイベントループの上で動かす。
+    user_id は箱の持ち主（トークンの持ち主）。ジョブの見える範囲・更新ジョブの持ち主になる。"""
+    import asyncio
+
+    if name == OPS_LOGS_TOOL:
+        return await logs(arguments)
+    handler = _ASYNC_HANDLERS.get(name)
+    if handler is not None:
+        return await handler(arguments, user_id)
+    return await asyncio.to_thread(run, name, arguments)
 
 
 # ------------------------------------------------------------------ 一覧（道具の契約）
@@ -447,6 +789,7 @@ def _schema(properties: dict[str, Any], required: list[str] | None = None) -> di
 
 _REASON = {"type": "string", "minLength": 3, "maxLength": 200, "description": "なぜ行うか（監査に残る）"}
 _DRY = {"type": "boolean", "description": "true なら計画だけ返し、何も始めない"}
+_CONFIRMED = {"type": "boolean", "description": "危険な操作は、利用者に確かめた上で true を付ける（dry_run のときは不要）"}
 
 
 def tool_definitions() -> list[dict[str, Any]]:
@@ -476,6 +819,27 @@ def tool_definitions() -> list[dict[str, Any]]:
          "inputSchema": _schema({"reason": _REASON, "expected_release": {"type": "string", "description": "ControlDeck_vX.Y。最新がこれでなければ断る"}, "dry_run": _DRY}, ["reason"])},
         {"name": OPS_ROLLBACK_TOOL, "description": "前の版へ戻す（バックアップ → 戻す → 健康確認 → 失敗なら元へ）。DB の移行を含む範囲は断る。dry_run で戻し先を先に確かめる。",
          "inputSchema": _schema({"reason": _REASON, "target": {"type": "string", "description": "previous（既定）か ControlDeck_vX.Y"}, "dry_run": _DRY}, ["reason"])},
+        {"name": OPS_CONFIG_READ_TOOL, "description": "設定を読む（config の節ごと。鍵・トークンは伏せる）。section 無しで節の一覧。auto_update（自動更新の設定と、戻した版の保留）も読める。",
+         "inputSchema": _schema({"section": {"type": "string", "description": "節の名前（例 server / jobs / egress / auto_update）"}})},
+        {"name": OPS_JOBS_TOOL, "description": "ジョブの一覧と状態（実行中・待ち・直近の終わったもの）。題とエラーは守る資料に当たれば伏せる。",
+         "inputSchema": _schema({"status": {"type": "string", "enum": ["queued", "running", "succeeded", "failed", "canceled", "interrupted"]},
+                                 "limit": {"type": "integer", "minimum": 1, "maximum": JOB_LIMIT}})},
+        {"name": OPS_ADDONS_TOOL, "description": "Add-on（機能）の状態: 導入・有効・版・健康。", "inputSchema": _schema({})},
+        {"name": OPS_RUNTIMES_TOOL, "description": "モデルのランタイム（llama.cpp・Strata・Maya-S・Radiance）の登録名・載っているか・ポート・VRAM の使用。",
+         "inputSchema": _schema({})},
+        {"name": OPS_UNIT_STOP_TOOL, "description": "Noesis か Add-on の常駐（cdapp-*）を止める。本体は止められない（ops_restart を使う）。利用者に確かめ、dry_run → confirmed_by_user で呼ぶ。",
+         "inputSchema": _schema({"unit": {"type": "string"}, "reason": _REASON, "dry_run": _DRY, "confirmed_by_user": _CONFIRMED}, ["unit", "reason"])},
+        {"name": OPS_UNIT_START_TOOL, "description": "止まっている Noesis・Add-on の常駐（cdapp-*）を起こす。",
+         "inputSchema": _schema({"unit": {"type": "string"}, "reason": _REASON, "dry_run": _DRY}, ["unit", "reason"])},
+        {"name": OPS_ADDON_UPDATE_TOOL, "description": "Add-on を最新の版へ更新する（画面の更新と同じ。署名の検証・失敗で元の版へ自動で戻る）。dry_run → confirmed_by_user で呼ぶ。前の版へ戻す道具は無い。",
+         "inputSchema": _schema({"addon_id": {"type": "string", "description": "ops_addons の id"}, "reason": _REASON, "dry_run": _DRY,
+                                 "confirmed_by_user": _CONFIRMED}, ["addon_id", "reason"])},
+        {"name": OPS_RUNTIME_START_TOOL, "description": "モデルのランタイムを起こす（ops_runtimes の alias。GPU を Add-on へ貸出中は待つ）。",
+         "inputSchema": _schema({"alias": {"type": "string"}, "reason": _REASON, "dry_run": _DRY}, ["alias", "reason"])},
+        {"name": OPS_RUNTIME_STOP_TOOL, "description": "モデルのランタイムを止める（ops_runtimes の alias）。使っている人がいるかもしれない。dry_run → confirmed_by_user で呼ぶ。",
+         "inputSchema": _schema({"alias": {"type": "string"}, "reason": _REASON, "dry_run": _DRY, "confirmed_by_user": _CONFIRMED}, ["alias", "reason"])},
+        {"name": OPS_JOB_CANCEL_TOOL, "description": "ジョブを止める（ops_jobs の id。画面の取り消しと同じ）。dry_run → confirmed_by_user で呼ぶ。",
+         "inputSchema": _schema({"job_id": {"type": "string"}, "reason": _REASON, "dry_run": _DRY, "confirmed_by_user": _CONFIRMED}, ["job_id", "reason"])},
     ]
 
 
