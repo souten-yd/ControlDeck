@@ -78,8 +78,8 @@ export function NewsHubCard() {
           onSubmit={(e) => { e.preventDefault(); pair.mutate({ url, code, name: "ControlDeck" }, { onSuccess: () => { setCode(""); toast("つなぎました。指紋を見比べてください", "success"); }, onError: fail }); }}>
           <p className="text-xs font-semibold">ハブとつなぐ</p>
           <p className="text-[11px] text-zinc-500">ハブの画面の「ControlDeck とつなぐ」で番号（6 桁・10 分有効）を出し、ハブの URL と一緒に入れてください。</p>
-          <label className={label}>ハブの URL（ポートを省くと 8787 になります）
-            <input aria-label="ハブの URL" inputMode="url" autoComplete="off" placeholder="http://nas.local:8787" value={url} onChange={(e) => setUrl(e.target.value)} className={`${field} mt-1 w-full`} /></label>
+          <label className={label}>ハブの URL（ポートを省くと 8788 になります）
+            <input aria-label="ハブの URL" inputMode="url" autoComplete="off" placeholder="http://nas.local:8788" value={url} onChange={(e) => setUrl(e.target.value)} className={`${field} mt-1 w-full`} /></label>
           <div className="space-y-2" data-testid="hub-discover">
             <button type="button" className={ghost} disabled={discover.isPending} onClick={() => discover.mutate(undefined, { onSuccess: setFound, onError: fail })}>{discover.isPending ? "探しています…" : "探す"}</button>
             <span className="ml-2 text-[11px] text-zinc-500">この PC と、同じネットワーク（LAN）のハブを探します。見つけても、つなぐには番号と指紋の見比べが要ります。</span>

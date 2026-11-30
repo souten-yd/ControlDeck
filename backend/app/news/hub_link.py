@@ -36,7 +36,7 @@ logger = logging.getLogger("control_deck.news.hub")
 
 INFO = b"qnapnewshub-link-v1"
 API = "/api/v1"
-DEFAULT_PORT = 8787      # ハブの既定のポート（URL に無いとき補う）
+DEFAULT_PORT = 8788      # ハブの既定のポート（URL に無いとき補う）
 CONNECT_TIMEOUT, READ_TIMEOUT = 5.0, 30.0
 NAME_DEFAULT = "ControlDeck"
 SECRET_NAME = "openrouter"
@@ -155,7 +155,7 @@ def public_view(state: dict | None = None) -> dict:
 # ---- ハブへの呼び出し ----
 
 def normalize_url(value: object) -> str:
-    """ハブの URL（http か https・利用者情報・クエリなし）。末尾の / は除く。**ポートが無ければ 8787 を補う**（http・https とも。明示があればそのまま）。"""
+    """ハブの URL（http か https・利用者情報・クエリなし）。末尾の / は除く。**ポートが無ければ 8788 を補う**（http・https とも。明示があればそのまま）。"""
     text = str(value or "").strip()
     try:
         parts = urlsplit(text)
