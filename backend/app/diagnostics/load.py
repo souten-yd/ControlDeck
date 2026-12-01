@@ -194,6 +194,13 @@ class LoadRecorder:
                 self.add(name, value)
             for name, value in millis:
                 self.add(name, value)
+            from app.news import hub_route      # Noesis への経路ごとの時間・読み・書き・ヘッジの回数
+
+            counts, millis = hub_route.drain_load_metrics()
+            for name, value in counts.items():
+                self.add(name, value)
+            for name, value in millis:
+                self.add(name, value)
             self.add("self.cpu_pct", self._cpu_used / elapsed * 100)
             acc, self._acc = self._acc, {}
             events = list(self._events)

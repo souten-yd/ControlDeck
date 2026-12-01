@@ -97,6 +97,7 @@ scripts/ 配下は deck.sh への互換ラッパーのみ。新しい運用操�
    （同じ項目を確かめる別のテストを足さない）。重複を見つけたら目録を元に統廃合する。
    目的の書かれていない既存ファイルは `backend/tests/test_test_catalog.py` の一覧にだけ残し、減らす一方にする。
 5. **試験は `./deck.sh tests run` で流す（囲い・台帳。2026-12-01）**。止まった試験・残った子・ポートの取り合いを防ぎ、結果を台帳（`./deck.sh tests report`）へ残す。`--suite backend|e2e|all`。道具は `tools/testharness/`（ControlDeck に依存しない汎用。設定は `testharness.toml`。設計 `docs/design-test-harness.md`）。
+   **関門は「全部合格」でなく「新しく落ちた 0」**（main と比べて判定。最後の行が `判定: 合格`）。落ちた試験は失敗の台帳（`./deck.sh tests failures`）で **triage（担当・メモ）→ 期限つきの隔離（既定 7 日）→ 直して fixed** と進め、放置しない（新しい失敗・期限切れの隔離・3 日動かない失敗は診断とホームの要対応に出る）。main の結果が無いときは `./deck.sh tests run --base`。
 
 ## 再発明しない・不具合は外の事例で直す・ControlDeck の担い手のコードは必ず評価（必須・2026-11-29 利用者）
 

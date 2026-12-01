@@ -21,7 +21,7 @@ from pathlib import Path
 
 from app.config import data_dir
 from app.knowledge import noesis_migrate, protection, store
-from app.news import hub_link
+from app.news import hub_link, hub_route
 
 logger = logging.getLogger("control_deck.knowledge.noesis_shadow")
 
@@ -85,7 +85,7 @@ def compare(cd: list[str], nz: list[str]) -> dict:
 def query_noesis(question: str, *, url: str | None = None, token: str | None = None) -> tuple[list[str], float]:
     """Noesis の公開の分野を引く（読むだけ）。(識別子の順位, 時間 ms)。失敗は HubError。url・token は評価（検証用の Noesis）だけが渡す。"""
     started = time.monotonic()
-    data = hub_link.call("POST", "/knowledge/search", url=url, token=token, json_body={"q": question[:200], "shards": [SHARD], "deep": True, "limit": NOESIS_LIMIT}, timeout=TIMEOUT)
+    data = (hub_link.call if url else hub_route.read)("POST", "/knowledge/search", **({"url": url, "token": token} if url else {}), json_body={"q": question[:200], "shards": [SHARD], "deep": True, "limit": NOESIS_LIMIT}, timeout=TIMEOUT)
     hits = data.get("hits") if isinstance(data, dict) else None
     if not isinstance(hits, list):
         raise hub_link.HubError("Noesis の検索の応答の形が正しくありません")

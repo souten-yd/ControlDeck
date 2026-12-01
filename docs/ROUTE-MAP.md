@@ -5,11 +5,11 @@
 地図に無いルート（ゲートウェイの呼び出し元・MCP の道具・通知の種類・外部への出口・tmux への送り込み）は `backend/tests/test_route_map.py` が落とす。`./deck.sh route-verify` は、地図がコードの実際（実在・逆向き・守りの裏付け・地図の外の出口）と合っているかも確かめる。
 秘密（鍵の値）は書かない。「どこに保存されるか」だけを書く。
 
-- ルート: 135 本、ノード: 48 個
+- ルート: 136 本、ノード: 48 個
 
 ## 検証の結果（`./deck.sh route-verify`）
 
-- 検査 734 件: 合格 734・既知の不合格 0・新しい不合格 0
+- 検査 741 件: 合格 741・既知の不合格 0・新しい不合格 0
 - 守りなしのルート: `dev-test-run`
 
 | 検査 | 合格 | 既知の不合格 | 新しい不合格 |
@@ -17,10 +17,10 @@
 | `egress_call_internal_only` | 10 | 0 | 0 |
 | `egress_internal_only` | 25 | 0 | 0 |
 | `gateway_caller_exists` | 5 | 0 | 0 |
-| `guard` | 310 | 0 | 0 |
+| `guard` | 312 | 0 | 0 |
 | `mcp_tool_exists` | 44 | 0 | 0 |
 | `notify_kind_exists` | 23 | 0 | 0 |
-| `owner_exists` | 317 | 0 | 0 |
+| `owner_exists` | 322 | 0 | 0 |
 
 ## 守りの印（guards）
 
@@ -39,7 +39,7 @@
 
 ## 領域ごとのルート
 
-### 利用者・画面・API（12 本）
+### 利用者・画面・API（13 本）
 
 ```mermaid
 flowchart LR
@@ -53,6 +53,7 @@ flowchart LR
   opencode["OpenCode（serve・実行）"]
   secret_store["鍵の保存（暗号化・0600）"]
   terminal["Terminal（tmux・PTY）"]
+  test_harness["テスト管理ハーネス（tools/testharness。囲い・掃除・台帳。./deck.sh tests）"]
   user -->|"ui-browser (api)"| frontend
   frontend -->|"ui-api-core (api)"| backend
   frontend -->|"ui-api-models (api)"| backend
@@ -65,6 +66,7 @@ flowchart LR
   frontend -->|"ui-api-opencode (api)"| opencode
   frontend -->|"ui-api-keys (api)"| secret_store
   frontend -->|"ui-terminal-ws (api)"| terminal
+  test_harness -->|"dev-test-ledger-read (file)"| backend
 ```
 
 | id | from | to | channel | 流れるもの | guards | owner | 備考 |
@@ -81,6 +83,7 @@ flowchart LR
 | `ui-api-opencode` | 画面（frontend / React） | OpenCode（serve・実行） | api | OpenCode 画面（TUI・会話・作業場・関門・取り込み） | `auth` `audit` `path_check` | `backend/app/integrations/opencode/router.py` |  |
 | `ui-api-keys` | 画面（frontend / React） | 鍵の保存（暗号化・0600） | api | 外部サービスの鍵の設定（設定済みか・末尾 4 文字しか返さない） | `auth` `no_secrets` `audit` | `backend/app/settings_keys.py` |  |
 | `ui-terminal-ws` | 画面（frontend / React） | Terminal（tmux・PTY） | api | Terminal の入出力（WebSocket・スクロール履歴・添付） | `auth` `audit` | `backend/app/terminals/router.py`<br>`backend/app/terminals/stream.py` |  |
+| `dev-test-ledger-read` | テスト管理ハーネス（tools/testharness。囲い・掃除・台帳。./deck.sh tests） | backend（FastAPI） | file | 試験の台帳（tools/testharness の SQLite。置き場は設定 testharness_store）を読み取り専用で開き、診断の「試験」欄とホームの要対応（tests: の行）に出す。失敗の成果物（ログ・trace・画面写真）の本文は、台帳に載った成果物の置き場の下のログだけ | `auth` `path_check` | `backend/app/diagnostics/testledger.py`<br>`backend/app/diagnostics/router.py`<br>`backend/app/alerts/home_notice.py` | 書き込まない（mode=ro）。診断の API は管理者（settings.manage）だけ・ホームの行も同じ権限。置き場の外のパスは realpath で 403。ホームへ出すかは端末ごとの設定（homeTestFailures）。2026-12-01 T2 |
 
 ### LLM（ゲートウェイ・ローカル・外部）（18 本）
 
@@ -371,8 +374,8 @@ flowchart LR
 | `ext-release-update` | backend（FastAPI） | GitHub | egress | ControlDeck・Strata・機能の Release の確認と取得（許可したホストだけ・署名・ハッシュの検証） | `ssrf_guard` `audit` `approval` | `backend/app/features/release_bundle.py`<br>`backend/app/maintenance/self_update.py`<br>`backend/app/maintenance/release_check.py`<br>`backend/app/maintenance/auto_update.py`<br>`backend/app/models_mgmt/strata.py`<br>`backend/app/web_collector/egress.py` | 本番の更新は承認待ち・Job 待ちがある。確認・取得は egress.pinned_get_sync / pinned_stream_sync（https・許可ホストだけ、リダイレクトの各段も検査、検査済みの IP へ接続、秘密の会話では止まる）。以前は urlopen で最後の URL だけを見ていた。Release の前の関門 `./deck.sh release-check`（maintenance/release_check.py）は、新しい出口を作らず、これらの既存の関数を本物の GitHub へ読むだけで呼ぶ（何もダウンロード・適用しない） |
 | `ext-android-sdk` | backend（FastAPI） | Google の公式配布（dl.google.com。Android SDK の cmdline-tools と sdkmanager の取得先） | egress | Android SDK（コマンドライン）の取得: 利用者が設定の「導入」を押し、ライセンスへの同意にチェックを入れたときだけ。目録で固定した公式の zip（sha256 照合）と、sdkmanager が取る SDK の部品 | `auth` `audit` `approval` `path_check` `confidential` | `backend/app/features/android_sdk.py`<br>`backend/app/features/router.py`<br>`backend/app/features/registry.py` | 自動更新・自動取得はしない。https と host（dl.google.com）を固定し、取得の直前に ensure_external_allowed。zip は sha256 を照合し、パスの逃げ出し・リンクを拒否して展開。sdkmanager は argv（shell=True 禁止）、ライセンスの yes は同意したときだけ |
 | `ext-feature-install` | backend（FastAPI） | PyPI・npm | subprocess | 機能の導入（pip・npm をユーザー空間へ。shell=True 禁止・sudo 不要） | `auth` `audit` `path_check` | `backend/app/features/registry.py`<br>`backend/app/features/cli.py`<br>`backend/app/features/playwright_browsers.py` |  |
-| `ext-news-hub-link` | backend（FastAPI） | Noesis | egress | Noesis とのペアリング・差分の同期・仕事の貸し出し（LAN。リダイレクトを辿らない） | `auth` `no_secrets` `audit` `ssrf_guard` | `backend/app/news/hub_link.py`<br>`backend/app/news/hub_sync.py`<br>`backend/app/news/hub_jobs.py`<br>`backend/app/news/hub_discovery.py`<br>`backend/app/knowledge/noesis_replica.py`<br>`backend/app/knowledge/noesis_migrate.py`<br>`backend/app/knowledge/noesis_shadow.py` | （N3: PC の写し knowledge/noesis_replica も、同じ hub_link.call の 1 本で /changes?shard= を読む。新しい通信の道は作らない。既定は切）（N4: 一般の公開の知識の移行 noesis_migrate は POST /knowledge/documents〔Noesis の入口 intake〕と GET /knowledge/manifest だけを同じ hub_link.call で呼ぶ。本番へは --linked --confirm-production のときだけ。機密（--sensitivity confidential）は Noesis の金庫の分野 general_vault へ、同じ POST /knowledge/documents〔include_vault・連携の鍵の vault の範囲〕と GET /knowledge/shards・manifest・戻しの DELETE /knowledge/documents だけ。守る資料〔protection.is_protected_doc〕は移さない）（N7 の土台: 影の読み noesis_shadow は検索のあと POST /knowledge/search〔公開の general だけ・読むだけ〕を呼び、結果の一致率・時間を記録するだけ。設定 news.hub.features.shadow_read 既定は切・守る資料の検索では呼ばない）クライアントは宛先（スキーム・ホスト・ポート）ごとに 1 つを使い回す（keep-alive。作るたびに約 15 ms＋接続の張り直しだったため。timeout・トークンは要求ごと）。接続を張るたびの出口の検査は変わらない。指紋の目視確認が済むまで同期しない。トークン・秘密鍵は暗号化して保存。出口は egress.guarded_sync_client（PRIVATE_OK_POLICY: LAN・ループバックは通し、メタデータは通さない。検査済みの IP へ接続） |
-| `ext-hub-expand` | ナレッジ・特許・規格 | Noesis | egress | 検索の語の拡張（問いの文をハブの検索 API へ送り、別名・上位下位の語をもらう。特許・Web 調査・RAG。LAN・読むだけ・LLM なし） | `confidential` `no_secrets` `ssrf_guard` | `backend/app/knowledge/hub_expand.py`<br>`backend/app/workflows/rag.py`<br>`backend/app/patents/service.py`<br>`backend/app/workflows/research_tools.py`<br>`backend/app/news/hub_link.py` | 設定（news.hub.features.expand_*）で入り切り。特許は秘密の区分として問い、ハブのつなぎが許さなければ空で元の語だけ。インターネットへは何も送らない（広げた語を Web 検索に使うときの出口は既存の ensure_external_allowed） |
+| `ext-news-hub-link` | backend（FastAPI） | Noesis | egress | Noesis とのペアリング・差分の同期・仕事の貸し出し（LAN。リダイレクトを辿らない） | `auth` `no_secrets` `audit` `ssrf_guard` | `backend/app/news/hub_link.py`<br>`backend/app/news/hub_route.py`<br>`backend/app/news/hub_sync.py`<br>`backend/app/news/hub_jobs.py`<br>`backend/app/news/hub_discovery.py`<br>`backend/app/knowledge/noesis_replica.py`<br>`backend/app/knowledge/noesis_migrate.py`<br>`backend/app/knowledge/noesis_shadow.py` | （N3: PC の写し knowledge/noesis_replica も、同じ hub_link.call の 1 本で /changes?shard= を読む。新しい通信の道は作らない。既定は切）（N4: 一般の公開の知識の移行 noesis_migrate は POST /knowledge/documents〔Noesis の入口 intake〕と GET /knowledge/manifest だけを同じ hub_link.call で呼ぶ。本番へは --linked --confirm-production のときだけ。機密（--sensitivity confidential）は Noesis の金庫の分野 general_vault へ、同じ POST /knowledge/documents〔include_vault・連携の鍵の vault の範囲〕と GET /knowledge/shards・manifest・戻しの DELETE /knowledge/documents だけ。守る資料〔protection.is_protected_doc〕は移さない）（N7 の土台: 影の読み noesis_shadow は検索のあと POST /knowledge/search〔公開の general だけ・読むだけ〕を呼び、結果の一致率・時間を記録するだけ。設定 news.hub.features.shadow_read 既定は切・守る資料の検索では呼ばない）（複数の Noesis 2026-12-01: つなぎ先は一覧〔hub.json。1 件のあいだは旧い形のまま〕。通信の道は増やさず、どの宛先へ呼ぶかを news/hub_route が決めるだけ。書く・仕事を借りる・鍵を渡す・差分の同期は正本〔同じ組の role=primary で世代が最も高い〕へ。読む〔noesis_search・read・changes・hub_expand・影の読み〕は同じ機械の写しを既定に、遅れ・遅さ・届かないときは正本、遅いときだけ両方へ〔ヘッジ・読むだけ〕。別の組〔cluster_id が違う〕は読むだけで並べる。書かない・仕事を借りない。区分・鍵の守りは経路が増えても同じ: 各つなぎ先の鍵は個別に暗号化し、読む道具は公開の区分だけ）クライアントは宛先（スキーム・ホスト・ポート）ごとに 1 つを使い回す（keep-alive。作るたびに約 15 ms＋接続の張り直しだったため。timeout・トークンは要求ごと）。接続を張るたびの出口の検査は変わらない。指紋の目視確認が済むまで同期しない。トークン・秘密鍵は暗号化して保存。出口は egress.guarded_sync_client（PRIVATE_OK_POLICY: LAN・ループバックは通し、メタデータは通さない。検査済みの IP へ接続） |
+| `ext-hub-expand` | ナレッジ・特許・規格 | Noesis | egress | 検索の語の拡張（問いの文をハブの検索 API へ送り、別名・上位下位の語をもらう。特許・Web 調査・RAG。LAN・読むだけ・LLM なし） | `confidential` `no_secrets` `ssrf_guard` | `backend/app/knowledge/hub_expand.py`<br>`backend/app/workflows/rag.py`<br>`backend/app/patents/service.py`<br>`backend/app/workflows/research_tools.py`<br>`backend/app/news/hub_link.py`<br>`backend/app/news/hub_route.py` | 設定（news.hub.features.expand_*）で入り切り。特許は秘密の区分として問い、ハブのつなぎが許さなければ空で元の語だけ。インターネットへは何も送らない（広げた語を Web 検索に使うときの出口は既存の ensure_external_allowed） |
 | `ext-hub-key-seal` | backend（FastAPI） | Noesis | egress | 利用者が押したときだけ、OpenRouter の鍵をハブの公開鍵で封じて渡す（ECIES） | `approval` `no_secrets` | `backend/app/news/hub_link.py` | 秘密が外（NAS）へ出る唯一の道。封じた形だけが流れ、ログ・応答には出ない |
 | `ext-news-hub-llm` | Noesis | 内部の LLM の直結（runtime_provider。ゲートウェイの HTTP へ戻らず実インスタンスを叩く） | gateway | ハブから借りた仕事（要約・抽出）が ControlDeck のゲートウェイ（caller=news）を使う | `approval` `audit` | `backend/app/news/hub_jobs.py` | ローカルのモデルなら GPU を使う。クラウドのモデルのときは外部送信の許可が無ければその種類は借りない |
 | `ext-git-service` | backend（FastAPI） | GitHub | subprocess | git リポジトリの操作（gitrepos） | `auth` `audit` `path_check` | `backend/app/gitrepos/service.py` |  |

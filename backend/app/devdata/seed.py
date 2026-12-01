@@ -7,6 +7,7 @@ import json
 import logging
 import os
 import random
+from pathlib import Path
 from datetime import datetime, timedelta, timezone
 
 from app import config as cfg
@@ -311,6 +312,11 @@ def auto_seed() -> dict | None:
         logger.warning("本番の data を指しているため、見本データは入れません")
         return None
     try:
+        if os.environ.get("CONTROL_DECK_SEED_TEST_LEDGER") == "1":     # deck.sh e2e が test-ledger の spec のときだけ付ける
+            seed_test_ledger()
+    except Exception:   # noqa: BLE001
+        logger.exception("見本の試験の台帳の投入に失敗しました")
+    try:
         result = seed_all()
     except Exception:   # noqa: BLE001 - 見本が入らなくても起動は止めない
         logger.exception("見本データの投入に失敗しました")
@@ -318,3 +324,49 @@ def auto_seed() -> dict | None:
     if result.get("seeded"):
         logger.info("開発用の見本データを入れました: %s", result)
     return result
+
+
+def seed_test_ledger() -> dict:
+    """検証用インスタンスの診断・ホームを確かめるための、架空の試験の台帳（新しい失敗・期限切れの隔離・放置・揺れ）。
+
+    設定 `testharness_store` が明示されているときだけ（既定の置き場＝本物の台帳へは書かない）。空のときだけ 1 回。"""
+    from app.config import REPO_ROOT, get_config
+
+    configured = str(get_config().testharness_store or "").strip()
+    if not configured:
+        return {"seeded": False, "reason": "testharness_store が未設定（本物の台帳を守る）"}
+    root = Path(configured).expanduser()
+    if (root / "results.sqlite3").exists():
+        return {"seeded": False, "reason": "台帳がすでにあります"}
+    import sys
+    import time as _time
+
+    tool = str(REPO_ROOT / "tools" / "testharness")
+    if tool not in sys.path:
+        sys.path.append(tool)
+    from testharness import ledger, readers
+    from testharness.store import Store
+
+    store, now, day = Store(root), _time.time(), 86400
+    conn = ledger.connect(store)
+    run_id = "demo-run-1"
+    cases = [readers.CaseResult("tests.test_demo::test_new_break", "failed", 0.2, "見本: この変更で新しく落ちた", readers.fingerprint("demo new")),
+             readers.CaseResult("tests.test_demo::test_old_quarantine", "failed", 0.1, "見本: 期限切れの隔離", readers.fingerprint("demo quarantine")),
+             readers.CaseResult("tests.test_demo::test_stalled", "failed", 0.1, "見本: 3 日動かない失敗", readers.fingerprint("demo stalled")),
+             readers.CaseResult("tests.test_demo::test_flaky", "failed", 0.1, "見本: 揺れる試験", readers.fingerprint("demo flaky")),
+             readers.CaseResult("tests.test_demo::test_ok", "passed", 0.1)]
+    ledger.start_run(conn, run_id, "backend", repo="ControlDeck", commit="0" * 40, branch="demo/feature", actor="demo", command="pytest", started=now - 600, kind="run", full=True)
+    ledger.finish_run(conn, run_id, outcome="failed", exit_code=1, duration=60, cases=cases, cordon="pgroup")
+    conn.execute("UPDATE cases SET triage=? WHERE run_id=? AND case_id LIKE ?", ("new_here", run_id, "%test_new_break"))
+    conn.execute("UPDATE cases SET triage=? WHERE run_id=? AND (case_id LIKE ? OR case_id LIKE ?)", ("pre_existing", run_id, "%quarantine", "%stalled"))
+    conn.execute("UPDATE cases SET outcome='flaky', triage='flaky' WHERE run_id=? AND case_id LIKE ?", (run_id, "%test_flaky"))
+    conn.commit()
+    ledger.keep_failure_artifacts(conn, store, run_id, tail=["見本のログ 1 行目", "FAILED tests/test_demo.py::test_new_break"], results=[], cases=cases, roots=[root], force=True)
+    from testharness import triage
+
+    triage.record_failures(conn, run_id, now=now)
+    conn.execute("UPDATE failures SET status='quarantined', quarantine_until=?, quarantine_reason='見本', moved_at=? WHERE message LIKE '%期限切れ%'", (now - day, now - 8 * day))
+    conn.execute("UPDATE failures SET moved_at=? WHERE message LIKE '%3 日動かない%'", (now - 5 * day,))
+    conn.commit()
+    conn.close()
+    return {"seeded": True, "store": str(root)}

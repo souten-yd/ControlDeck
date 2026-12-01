@@ -63,7 +63,7 @@ test("Execution Debugger follows the durable event stream at mobile and desktop 
     }, created.id);
 
     await page.goto(`/workflows/${created.id}`);
-    await page.getByRole("button", { name: "実行情報" }).click();
+    await page.getByRole("button", { name: "実行の様子" }).click();
     const debuggerPanel = page.getByLabel("実行デバッグパネル");
     await expect(debuggerPanel).toBeVisible();
     await expect(debuggerPanel.getByRole("status")).toContainText(/ライブ|接続中/);

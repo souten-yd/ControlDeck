@@ -129,6 +129,14 @@ def _collect(db: Session, user: User | None, can, app_states: list[dict] | None 
                                   "to": "/?approvals=1", "at": _ts(rec.get("created_at"))})
         except Exception:  # noqa: BLE001
             logger.debug("承認待ちを読めません", exc_info=True)
+        # 5) 試験の失敗（この変更で新しく落ちた・期限切れの隔離・3 日動かない失敗）。台帳を読むだけ（15 秒の使い回し）。
+        #    ホームに出すかは端末ごとの設定（設定 → 表示と操作）で、画面側が `tests:` の行を外す
+        try:
+            from app.diagnostics import testledger
+
+            items.extend(testledger.notices())
+        except Exception:  # noqa: BLE001
+            logger.debug("試験の台帳を読めません", exc_info=True)
     return items
 
 

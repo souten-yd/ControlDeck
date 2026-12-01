@@ -200,3 +200,29 @@ def test_worker_python_keeps_virtualenv_entrypoint_symlink(tmp_path, monkeypatch
     assert python.is_symlink()
     assert str(python).endswith("/.venv/bin/python")
     assert not str(python).startswith("/usr/bin/")
+
+
+def test_detached_run_unit_is_pointed_at_the_servers_own_config(tmp_path, monkeypatch):
+    """目的: 一時 unit の worker が、起こした server と同じ設定（data・DB）を開くこと。
+    根拠: unit は systemd が起こすので環境を引き継がない。CONTROL_DECK_CONFIG を渡さないと、検証用インスタンス（./deck.sh e2e）の
+    run が本番の既定の設定から探され、見つからず QUEUED のまま残った（2026-12-01）。"""
+    monkeypatch.setattr(automation_systemd, "_venv_python", lambda: tmp_path / ".venv" / "bin" / "python")
+    monkeypatch.setenv("CONTROL_DECK_CONFIG", "/tmp/e2e/config.yaml")
+    monkeypatch.setenv("CONTROL_DECK_ISOLATED", "1")
+    seen: list[list[str]] = []
+    monkeypatch.setattr(
+        automation_systemd.subprocess, "run",
+        lambda argv, **kw: seen.append(argv) or subprocess.CompletedProcess(argv, 0, "", ""),
+    )
+    run = TerminalCommandRun(id=7)
+    automation_systemd.launch_run(run)
+    argv = seen[0]
+    assert "--setenv=CONTROL_DECK_CONFIG=/tmp/e2e/config.yaml" in argv
+    assert "--setenv=CONTROL_DECK_ISOLATED=1" in argv
+    assert argv.index("--setenv=CONTROL_DECK_CONFIG=/tmp/e2e/config.yaml") < argv.index("--")  # worker の引数の前
+    assert not any("DB_URL" in item for item in argv)  # 秘密を含みうる値は渡さない
+    monkeypatch.delenv("CONTROL_DECK_CONFIG")
+    monkeypatch.delenv("CONTROL_DECK_ISOLATED")
+    seen.clear()
+    automation_systemd.launch_run(TerminalCommandRun(id=8))
+    assert not any(item.startswith("--setenv=") for item in seen[0])

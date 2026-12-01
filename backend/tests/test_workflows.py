@@ -608,6 +608,24 @@ def test_publish_check_explains_missing_output(admin_client):
     assert admin_client.delete(f"/api/v1/workflows/{workflow_id}", headers=CSRF_HEADERS).status_code == 200
 
 
+def test_publish_check_without_definition_checks_the_saved_draft(admin_client):
+    """目的: 定義を送らない publish-check が、保存済みの下書きを検査して理由を返すこと。
+    根拠: 実行シート（RunSheet）は `{}` を送るが、本文の definition が必須で常に 422 になり、
+    「公開できない問題があります」の予告が一度も出なかった（2026-12-01）。"""
+    definition = _definition([
+        TRIGGER,
+        {"id": "wait", "type": "util.wait", "config": {"seconds": 0}},
+    ], [{"source": "t", "target": "wait"}])
+    workflow_id = admin_client.post(
+        "/api/v1/workflows", json={"name": "check draft", "definition": definition}, headers=CSRF_HEADERS,
+    ).json()["id"]
+    checked = admin_client.post(f"/api/v1/workflows/{workflow_id}/publish-check", json={}, headers=CSRF_HEADERS)
+    assert checked.status_code == 200, checked.text
+    assert checked.json()["publishable"] is False
+    assert "output.render（推奨）" in checked.json()["blocking"][0]
+    assert admin_client.delete(f"/api/v1/workflows/{workflow_id}", headers=CSRF_HEADERS).status_code == 200
+
+
 def test_output_render_typed_contract_and_sensitive_redaction(admin_client):
     import time
 

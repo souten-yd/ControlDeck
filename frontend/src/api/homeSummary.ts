@@ -7,10 +7,11 @@
  *
  * 要約に無いもの（グラフの種 /system/metrics/history・メトリクスの WebSocket・
  * 承認の本文 /system/approvals・ニュースの設定/チャンネル/好み）は今までどおり。 */
-import { useEffect, useRef } from "react";
+import { useCallback, useEffect, useRef } from "react";
 import { useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { api } from "./client";
 import { liveInterval } from "../lib/debugFlags";
+import { useUxPrefs } from "../stores/uxPrefs";
 import type { AgentToolJob } from "./addonTools";
 import type { CloudAccount, CloudSummary } from "./cloudModels";
 import type { EndpointCapacity, FailedInstance, LastLocal, LlmPower } from "./models";
@@ -57,6 +58,17 @@ export function refreshHomeSummary(qc: QueryClient) {
 
 // 部品ごとの区画の取り出し（関数の参照を固定して、select の結果を毎回作り直さない）
 export const selectAttention = (s: HomeSummary) => s.sections.attention;
+/** 試験の失敗の行（key が `tests:`）をホームに出さない設定（設定 → 表示と操作）のとき外した要対応。件数も合わせる。 */
+export function filterAttention(a: HomeSections["attention"], showTests: boolean): HomeSections["attention"] {
+  if (!a || showTests) return a;
+  const items = a.items.filter((i) => !i.key.startsWith("tests:"));
+  return { items, total: a.total - (a.items.length - items.length) };
+}
+/** 設定に従って試験の行を外した要対応の取り出し（useHomeSummary の select へ渡す。設定が変わると選び直す）。 */
+export function useAttentionSelect() {
+  const show = useUxPrefs((s) => s.homeTestFailures);
+  return useCallback((s: HomeSummary) => filterAttention(s.sections.attention, show), [show]);
+}
 export const selectApps = (s: HomeSummary) => s.sections.apps;
 export const selectRuntimes = (s: HomeSummary) => s.sections.runtimes;
 export const selectCloud = (s: HomeSummary) => s.sections.cloud;

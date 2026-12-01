@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { Toggle } from "../models/formControls";
 import {
-  useConfirmHub, useDisconnectHub, useDiscoverHub, useHubJobsNow, useHubSyncNow, useNewsChannels, useNoesisLink, useNewsSettings, usePairHub, useSaveNewsSettings, useSendHubSecret,
+  useConfirmHub, useDisconnectHub, useDiscoverHub, useHubJobsNow, useRefreshHubRoles, useHubSyncNow, useNewsChannels, useNoesisLink, useNewsSettings, usePairHub, useSaveNewsSettings, useSendHubSecret,
   type HubFound, type NoesisLinkSettings, type NoesisLinkSource,
 } from "../../api/news";
 import { useAuth, useToasts } from "../../stores";
@@ -38,6 +38,7 @@ export function NoesisLinkCard() {
   const discover = useDiscoverHub();
   const [found, setFound] = useState<{ found: HubFound[]; tried: string[] } | null>(null);
   const sendSecret = useSendHubSecret();
+  const refreshRoles = useRefreshHubRoles();
   const syncNow = useHubSyncNow();
   const jobsNow = useHubJobsNow();
   const toast = useToasts((s) => s.show);
@@ -46,6 +47,7 @@ export function NoesisLinkCard() {
   const [url, setUrl] = useState("");
   const [code, setCode] = useState("");
   const [confirmingCut, setConfirmingCut] = useState(false);
+  const [adding, setAdding] = useState(false);
   useEffect(() => { if (settings.data?.settings.hub) setDraft(settings.data.settings.hub); }, [settings.data]);
   if (!settings.data || !draft || !hub.data) return null;
   const st = hub.data;
@@ -54,6 +56,10 @@ export function NoesisLinkCard() {
   const set = (patch: Partial<NoesisLinkSettings>) => setDraft({ ...draft, ...patch });
   const fail = (e: unknown) => toast(e instanceof Error ? e.message : "できませんでした", "error");
   const commit = () => save.mutate({ ...settings.data!.settings, hub: draft }, { onSuccess: () => toast("保存しました", "success"), onError: fail });
+  const links = st.links ?? [];
+  const routes = st.routes;
+  const pending = [...links].reverse().find((l) => !l.verified) ?? (st.linked && !st.verified ? { id: undefined as string | undefined, name: st.name, hub_fingerprint: st.hub_fingerprint, my_fingerprint: st.my_fingerprint } : null);
+  const verifiedLinks = links.filter((l) => l.verified);
   const effective = st.effective_source === "hub" ? "ハブから受け取っています" : "この PC が自分で集めています";
   return (
     <Card id="news-hub" title="Noesis とつなぐ" hint="QNAP の NAS で動く Noesis（記事の正本）とつなぎ、記事・物・イベントの差分を受け取ります。ハブの NAS が動いていれば、この PC の電源が切れていてもハブは集め続けます。この画面の設定は、ハブ側の設定とは別です。">
@@ -73,10 +79,10 @@ export function NoesisLinkCard() {
         <p className="text-xs text-zinc-500" data-testid="hub-effective">いま: <b>{effective}</b>{draft.source !== "local" && !st.verified && "（ハブとつないで、指紋を確かめるまでは自分で集めます）"}</p>
       </div>
 
-      {!st.linked && canEdit && (
+      {(!st.linked || adding) && canEdit && (
         <form className="space-y-2 rounded-xl border border-zinc-200 p-3 dark:border-zinc-700" data-testid="hub-pair-form"
-          onSubmit={(e) => { e.preventDefault(); pair.mutate({ url, code, name: "ControlDeck" }, { onSuccess: () => { setCode(""); toast("つなぎました。指紋を見比べてください", "success"); }, onError: fail }); }}>
-          <p className="text-xs font-semibold">ハブとつなぐ</p>
+          onSubmit={(e) => { e.preventDefault(); pair.mutate({ url, code, name: "ControlDeck" }, { onSuccess: () => { setCode(""); setAdding(false); toast("つなぎました。指紋を見比べてください", "success"); }, onError: fail }); }}>
+          <p className="text-xs font-semibold">{adding ? "2 台目の Noesis を足す" : "ハブとつなぐ"}</p>
           <p className="text-[11px] text-zinc-500">ハブの画面の「ControlDeck とつなぐ」で番号（6 桁・10 分有効）を出し、ハブの URL と一緒に入れてください。</p>
           <label className={label}>ハブの URL（ポートを省くと 8790 になります）
             <input aria-label="ハブの URL" inputMode="url" autoComplete="off" placeholder="http://nas.local:8790" value={url} onChange={(e) => setUrl(e.target.value)} className={`${field} mt-1 w-full`} /></label>
@@ -90,6 +96,7 @@ export function NoesisLinkCard() {
               <ul className="space-y-1.5" data-testid="hub-discover-list">
                 {found.found.map((h) => (
                   <li key={h.url}>
+                    {links.some((l) => l.url === h.url) && <span className="mb-0.5 block text-[11px] text-emerald-700 dark:text-emerald-400">つなぎ済み</span>}
                     <button type="button" className="block w-full rounded-xl border border-zinc-200 p-2 text-left text-xs hover:border-accent-600 dark:border-zinc-700" onClick={() => setUrl(h.url)}>
                       <span className="block font-semibold">{h.name} <span className="font-normal text-zinc-500">{h.version && `v${h.version}`}</span></span>
                       <span className="block break-all font-mono text-zinc-600 dark:text-zinc-400">{h.url}</span>
@@ -106,17 +113,17 @@ export function NoesisLinkCard() {
         </form>
       )}
 
-      {st.linked && !st.verified && (
+      {pending && (
         <div role="group" aria-label="指紋の確認" className="space-y-2 rounded-xl border border-amber-600/40 bg-amber-500/10 p-3" data-testid="hub-fingerprints">
           <p className="text-xs font-semibold text-amber-800 dark:text-amber-300">指紋を見比べてください（途中のなりすましを防ぐのは、この確認だけです）</p>
           <dl className="space-y-1 text-xs">
-            <div><dt className="text-zinc-500">ハブの指紋（ハブの公開鍵から、この PC が計算）</dt><dd className="font-mono text-sm tabular-nums" data-testid="hub-fp-hub">{st.hub_fingerprint}</dd></div>
-            <div><dt className="text-zinc-500">この ControlDeck の指紋</dt><dd className="font-mono text-sm tabular-nums" data-testid="hub-fp-mine">{st.my_fingerprint}</dd></div>
+            <div><dt className="text-zinc-500">ハブの指紋（ハブの公開鍵から、この PC が計算）</dt><dd className="font-mono text-sm tabular-nums" data-testid="hub-fp-hub">{pending.hub_fingerprint}</dd></div>
+            <div><dt className="text-zinc-500">この ControlDeck の指紋</dt><dd className="font-mono text-sm tabular-nums" data-testid="hub-fp-mine">{pending.my_fingerprint}</dd></div>
           </dl>
           <p className="text-[11px] text-zinc-600 dark:text-zinc-400">ハブの画面の指紋（ハブ側）と、ハブの「つないだ ControlDeck」の一覧の指紋（こちら側）が、それぞれ上と同じなら「同じ」を押します。違うときは「違う」を押し、ハブの画面で相手を取り消してください。</p>
           {canEdit && <div className="flex flex-wrap gap-2">
-            <button type="button" className={primary} disabled={confirm.isPending} onClick={() => confirm.mutate(true, { onSuccess: () => toast("使い始めました", "success"), onError: fail })}>同じ（使い始める）</button>
-            <button type="button" className={ghost} disabled={confirm.isPending} onClick={() => confirm.mutate(false, { onSuccess: () => toast("つなぎを破棄しました。ハブの画面で相手を取り消してください", "success"), onError: fail })}>違う（破棄する）</button>
+            <button type="button" className={primary} disabled={confirm.isPending} onClick={() => confirm.mutate({ match: true, link_id: pending.id }, { onSuccess: () => toast("使い始めました", "success"), onError: fail })}>同じ（使い始める）</button>
+            <button type="button" className={ghost} disabled={confirm.isPending} onClick={() => confirm.mutate({ match: false, link_id: pending.id }, { onSuccess: () => toast("つなぎを破棄しました。ハブの画面で相手を取り消してください", "success"), onError: fail })}>違う（破棄する）</button>
           </div>}
         </div>
       )}
@@ -125,10 +132,31 @@ export function NoesisLinkCard() {
         <div className="space-y-2 rounded-xl border border-zinc-200 p-3 text-xs dark:border-zinc-700" data-testid="hub-linked">
           <p><span className="rounded bg-emerald-600/15 px-1.5 py-0.5 font-semibold text-emerald-700 dark:text-emerald-400">つながっています</span> <span className="break-all text-zinc-500">{st.url}</span></p>
           <p className="break-all font-mono tabular-nums text-zinc-500">ハブ {st.hub_fingerprint} ・ この PC {st.my_fingerprint}</p>
+          {verifiedLinks.length > 0 && (
+            <ul className="space-y-1.5" data-testid="hub-links" aria-label="つなぎ先の一覧">
+              {verifiedLinks.map((l) => (
+                <li key={l.id} className="rounded-lg border border-zinc-200 p-2 dark:border-zinc-700" data-testid="hub-link-row">
+                  <p className="flex flex-wrap items-center gap-1.5">
+                    <b>{l.name}</b>
+                    <span className="rounded bg-accent-600/15 px-1.5 py-0.5 font-semibold" data-testid="hub-link-role">{l.group === "other" ? "別の組（読むだけ）" : l.role_label}</span>
+                    {l.machine && <span className="rounded bg-zinc-500/15 px-1.5 py-0.5">{l.machine}</span>}
+                    {l.is_primary && <span className="text-[11px] text-emerald-700 dark:text-emerald-400">書く先</span>}
+                    {routes?.read_first === l.id && <span className="text-[11px] text-sky-700 dark:text-sky-400">読む既定</span>}
+                    <span className={l.reachable === false ? "text-red-600" : "text-zinc-500"}>{l.reachable === false ? "届きません" : l.reachable ? "届いています" : "まだ確かめていません"}</span>
+                  </p>
+                  <p className="break-all text-[11px] text-zinc-500">{l.url}{l.is_local && "（この PC）"}{l.epoch > 0 && ` ・世代 ${l.epoch}`}{l.lag !== null && ` ・正本より ${l.lag} 件遅れ`}{l.stat.ema_ms !== null && ` ・応答 平均 ${Math.round(l.stat.ema_ms)} ms（p95 ${Math.round(l.stat.p95_ms ?? 0)} ms）`}</p>
+                  {canEdit && verifiedLinks.length > 1 && <button type="button" className={`${ghost} mt-1`} disabled={disconnect.isPending} onClick={() => disconnect.mutate(l.id, { onSuccess: () => toast("この 1 台を切りました。ハブの画面でも相手を取り消してください", "success"), onError: fail })}>この 1 台を切る</button>}
+                </li>
+              ))}
+            </ul>
+          )}
+          {routes && verifiedLinks.length > 1 && <p className="text-[11px] text-zinc-500" data-testid="hub-routes-note">読みは近い写しを先に使い、遅れ・遅さ・届かないときだけ正本へ回します。書く・仕事を借りる・同期は正本へ。ヘッジ {routes.counters.hedges} 回・次の候補へ回した {routes.counters.fallbacks} 回。</p>}
+          {canEdit && <div className="flex flex-wrap gap-2"><button type="button" className={ghost} data-testid="hub-add-link" onClick={() => setAdding((v) => !v)}>{adding ? "足すのをやめる" : "2 台目の Noesis を足す"}</button>
+            <button type="button" className={ghost} disabled={refreshRoles.isPending} onClick={() => refreshRoles.mutate(undefined, { onError: fail })}>役割を読み直す</button></div>}
           {canEdit && <div className="flex flex-wrap items-center gap-2">
             <button type="button" className={ghost} data-testid="hub-send-secret" disabled={sendSecret.isPending || !st.openrouter_key}
               onClick={() => sendSecret.mutate(undefined, { onSuccess: () => toast("OpenRouter の鍵をハブへ渡しました", "success"), onError: fail })}>OpenRouter の鍵をハブに渡す</button>
-            {!confirmingCut ? <button type="button" className={ghost} onClick={() => setConfirmingCut(true)}>つなぎを切る</button> : (
+            {verifiedLinks.length > 1 ? null : !confirmingCut ? <button type="button" className={ghost} onClick={() => setConfirmingCut(true)}>つなぎを切る</button> : (
               <span className="flex items-center gap-2" role="alert">
                 <span className="text-red-600">保存したトークンと cursor を捨てます。取り込んだ記事は残ります。</span>
                 <button type="button" className="min-h-10 rounded-lg border border-red-500 px-3 text-xs font-medium text-red-600" disabled={disconnect.isPending}
