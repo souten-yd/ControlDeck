@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 333 ファイル、3534 テスト（目的の未記入 92 ファイル）
+- backend: 334 ファイル、3546 テスト（目的の未記入 92 ファイル）
 - E2E: 170 spec、415 テスト
 
 ## backend（backend/tests）
@@ -1773,6 +1773,7 @@
 - `test_python_lib_version_is_remembered_and_dropped_on_install`
 - `test_package_release_status_reads_status_off_loop`
 - `test_resource_snapshot_reads_provider_reservations_off_loop`
+- `test_vram_gate_reads_the_card_off_the_loop` — 起動前の空きの確認（sysfs・ファイルの大きさ）が event loop を塞がない。
 
 ### backend/tests/test_explicit_knowledge_query.py
 
@@ -4067,6 +4068,22 @@
 - `test_thinking_defaults_reach_the_server`
 - `test_starting_strata_frees_a_resident_llama_chat_model` — Strata does not fit beside Qwen3.8-27B on the R9700: its start must free it too.
 - `test_long_context_uses_yarn_and_memory_options` — Past the training context YaRN is set; i8 / memory saver / RAM offload reach the file.
+
+### backend/tests/test_radiance_vram_gate.py
+
+目的: Radiance・Sly-Radiance の起動前の空き VRAM の確認・待ち・OOM のやり直しの試験。 目的: ほかの常駐が GPU を持っている間に起動して VRAM 不足（OOM）で落ちないこと。足りなければ空けて待ち、 上限で足りなければ起動せず理由（何が GPU を持っているか）を残し、OOM で落ちたときだけ 1 回やり直すこと。 unit の SuccessExitStatus=143（SIGTERM の停止を異常に数えない）と、async の中で同期の I/O をしないこと。 根拠: 2026-11-29 の本番の診断（Radiance・Sly-Radiance の起動時 torch.OutOfMemoryError・docs/ISSUES.md）。 GPU・podman・本番のモデルには触れない（空きも常駐も偽物）。
+
+- `test_enough_room_starts_at_once_without_releasing`
+- `test_short_of_room_frees_then_starts`
+- `test_waits_until_vram_returns_and_shows_it_while_waiting`
+- `test_times_out_without_starting_and_names_the_holder`
+- `test_oom_on_start_retries_once_then_succeeds`
+- `test_oom_twice_gives_up_after_one_retry_and_records_it`
+- `test_old_oom_in_the_log_is_not_a_reason_to_retry`
+- `test_unreadable_gpu_does_not_block`
+- `test_unit_treats_sigterm_exit_as_success`
+- `test_required_bytes_per_runtime`
+- `test_real_card_reader_picks_the_biggest_card`
 
 ### backend/tests/test_rag_db_nodes.py
 

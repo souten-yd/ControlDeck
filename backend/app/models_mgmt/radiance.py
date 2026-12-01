@@ -23,6 +23,7 @@ import httpx
 
 from app.config import data_dir
 from app.models_mgmt import container_runtime as cr
+from app.models_mgmt import vram_gate
 from app.web_collector import egress
 
 _FETCH_LIMIT = 2_000_000   # リリースの情報の本文の上限（バイト）
@@ -271,6 +272,7 @@ def _present(alias: str, cfg: dict) -> dict:
         "base_url": f"http://127.0.0.1:{cfg['port']}/v1",
         "loaded": loaded, "runtime_status": "RUNNING" if loaded else "STOPPED",
         "ctx_size": int(cfg.get("context") or 0), "n_parallel": int(cfg.get("max_num_seqs") or 1),
+        **vram_gate.status(alias),
     }
 
 
@@ -442,7 +444,8 @@ async def wait_ready(alias: str, *, timeout_seconds: int = 900) -> bool:
 async def ensure_ready(alias: str, *, timeout_seconds: int = 900, start: bool | None = None) -> bool:
     """Ready for a request; starts a registered model when "要求時に自動起動" is on."""
     return await cr.ensure_ready(RUNTIME, alias, config=_read().get, health=health, running=_running,
-                                 start=start_instance, timeout_seconds=timeout_seconds, start_allowed=start)
+                                 start=start_instance, timeout_seconds=timeout_seconds, start_allowed=start,
+                                 log_path=_log_path, stop=stop_instance)
 
 
 async def prompt_room(alias: str, messages: list) -> tuple[int, int] | None:

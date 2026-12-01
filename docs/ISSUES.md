@@ -74,8 +74,19 @@
 - **語の崩れ**: 1 文字の語を全部「崩れ」とみなして外していたが、LLM・ハブが付ける 1 文字の語（X・V・π・金・雪）は正しい語で、再取り込みのたびに戻り、再起動のたびに「直した」と数えていた。割れた語の連なり（英数字 2 つ以上・日本語 3 つ以上）だけ外す（`news/db.strip_split_runs`）。割れる元の本体の不具合は 2026-11-25 に直した prep.py・gist.py の引数の展開で、その後の新しい崩れは見つからなかった。Noesis 側の一度きりの修復（db.py）も同じ考え方だが一度しか流れず、いまのハブの DB に 1 文字の語は無いので触っていない。
 - **箱の下書き**: `maintenance/project_tmp.py`（`clean_project_tmp`・1 時間ごと）。使用中は触らない・1 日未満は触らない・作業場所が消えたら消す・7 日使われなければ消す・1 日以上なら箱の中の `pytest-of-*` だけ消す。`project_tmp_dir` が `.origin`・`.last-used` を残す。
 - **アクションリスト**: 判定（開いた項目があり最後の更新から 20 回以上の操作）は本当の不具合を見ている（11-26 の M5Paper の回答: 90 回の書き込み・未完 8）。誤検知ではないが、会話の複製で同じ回答が 2 件と数えられ、3 日たっても出続けた。1 件と数え、72 時間より前は数えない。
-- **残り（他の担い手の領域）**: ①bge-m3 の停止が 20 秒で終わらない（起動直後の llama-server が SIGTERM に応じない。`models_mgmt/llama.py` の TimeoutStopSec か停止の順序）②起動前に空き VRAM を見て待つ（swap_scheduler・sly_radiance）③Radiance・Sly の unit に `SuccessExitStatus=143` を付ければ journal の上でも正常になる（container_runtime）。
+- **残り（他の担い手の領域）**: ①bge-m3 の停止が 20 秒で終わらない（起動直後の llama-server が SIGTERM に応じない。`models_mgmt/llama.py` の TimeoutStopSec か停止の順序）②③は 2026-12-01 に対応済み（下の節）。
 - 担当: Claude。
+
+## [対応済み] Radiance・Sly-Radiance が、ほかの常駐が GPU を持つ間に起動して VRAM 不足（OOM）で落ちた（2026-12-01）
+- 症状: `torch.OutOfMemoryError`・`startup failed with out of memory`（本番の診断・radiance ×4）。原因: 起動の前に空き VRAM を見ていなかった。既存の `release_for` は大きなモデルと llama.cpp の LLM だけを降ろし、GPU の補助（埋め込み・reranker）・止めた直後に VRAM が戻るまでの時間・Add-on は見ていなかった。
+- 直し（`models_mgmt/vram_gate.py`・`container_runtime.ensure_ready`。呼ばれたらロードする方式は変えない）:
+  - 起動の前に、要る量（Radiance: .rad の大きさ＋余白、Sly-Radiance: vLLM が求める `使用率 × カード全体`）と sysfs の空きを比べる。読めない環境は今までどおり確かめずに起動する。
+  - 足りなければ、既存の仕組み（`release_gpu_helpers`・`release_for`）で空け、戻るまで 120 秒まで待つ。待つ間はモデルの一覧に `vram_wait`（「VRAM の空きを待っています」）が付く。足りないまま起動しない。
+  - 上限で足りなければ起動せず、何が GPU を持っているかを 1 行（`vram_problem`・warning ログ）で残す。起動したのに OOM で落ちたときは、1 回だけ空けて止め直してやり直し、だめなら同じく理由を残す。前回の OOM の行は数えない（起動前のログの位置から後ろだけ見る）。
+  - unit に `SuccessExitStatus=143`（SIGTERM で止めたときを異常に数えない）。
+- 試験: `backend/tests/test_radiance_vram_gate.py`・`test_event_loop_offload.py`（偽物の GPU の空き・偽物の常駐）。
+- 残り: 「要対応」（Home の通知）への載せ替えは `models_mgmt` の外（`alerts/home_notice.py`）なので未接続。いまは一覧の `vram_problem` と warning ログ。実機（本番）では未確認。
+- 担当: Claude
 
 ## [対応済み] 作業場所で deck.sh を流すと、許可なく PyPI・npm から取得し、本番の起動設定まで書き換えた（2026-11-29）
 - 症状: git worktree（wt-*）は venv・node_modules を持たない。そこで `./deck.sh test`・`dev-check`・（引数なしの）`./deck.sh`（既定は start）を流すと、`ensure_venv` が PyPI から pip、`ensure_frontend_deps` が npm ci で取得した（利用者の許可の要る外部からの取得）。さらに start は `install_web_unit` で本番の起動設定（`~/.config/systemd/user/control-deck-web.service`）をその作業場所へ書き換え、作業場所を消したあと、本番の再起動で起動前の検査（ExecStartPre）が失敗する状態になった。Claude が見つけて unit を app-strata に戻し、daemon-reload・起動前の検査が通ることを確認した（本番は止めていない）。
