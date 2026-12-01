@@ -5,7 +5,7 @@ import { useToasts } from "../../stores";
 
 /** 許可の範囲（どの担い手に渡すか・台本も渡すか）。導入したあとでも変えられる（次の実行から効く）。 */
 export const GRANT_SCOPES: [string, string][] = [["opencode", "OpenCode"], ["cli_box", "箱の CLI（Claude・Codex）"],
-  ["assistant", "AI アシスタント"], ["workflow", "Workflow"], ["external", "外部クライアント"]];
+  ["assistant", "AI アシスタント"], ["mcp", "MCP（箱の外の CLI）"], ["workflow", "Workflow"], ["external", "外部クライアント"]];
 
 export interface Grants { scope?: string[]; scripts?: boolean }
 

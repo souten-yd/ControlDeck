@@ -37,7 +37,7 @@ interface FileView { path: string; size: number; kind: string; text?: string; tr
 export interface ScanSkill { id: string; name: string; source: string; installed: boolean }
 
 const SCOPES: [string, string][] = [["opencode", "OpenCode"], ["cli_box", "箱の CLI（Claude・Codex）"], ["assistant", "AI アシスタント"],
-  ["workflow", "Workflow"], ["external", "外部クライアント"]];
+  ["mcp", "MCP（箱の外の CLI）"], ["workflow", "Workflow"], ["external", "外部クライアント"]];
 const DEFAULT_SCOPE = ["opencode", "cli_box", "assistant"];
 const SEVERITY: Record<string, { label: string; cls: string; rank: number }> = {
   critical: { label: "重大", cls: "bg-red-100 text-red-700 dark:bg-red-950/60 dark:text-red-300", rank: 4 },

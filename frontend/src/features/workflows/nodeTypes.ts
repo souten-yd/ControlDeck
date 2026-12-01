@@ -3,7 +3,7 @@
 export interface FieldDef {
   key: string;
   label: string;
-  type: "text" | "number" | "select" | "textarea" | "app" | "code" | "inputs" | "extractors" | "workflow" | "checkbox";
+  type: "text" | "number" | "select" | "textarea" | "app" | "code" | "inputs" | "extractors" | "workflow" | "checkbox" | "skills";
   options?: { value: string; label: string }[];
   placeholder?: string;
   hint?: string;
@@ -608,6 +608,7 @@ export const NODE_TYPES: Record<string, NodeTypeDef> = {
       { key: "model", label: "モデル", type: "text", placeholder: "llama3" },
       { key: "api_key", label: "API キー（任意）", type: "text", placeholder: "sk-..." },
       { key: "system", label: "システムプロンプト", type: "textarea", hint: TEMPLATE_HINT },
+      { key: "skills", label: "スキル", type: "skills", hint: "選んだスキルの本文だけを system に足します（台本・資料は渡しません）。許可の範囲に Workflow があるものだけ。手元のフォルダのスキルはローカルのモデルだけ" },
       { key: "prompt", label: "プロンプト", type: "textarea", hint: TEMPLATE_HINT },
       {
         key: "response_format", label: "出力形式", type: "select",

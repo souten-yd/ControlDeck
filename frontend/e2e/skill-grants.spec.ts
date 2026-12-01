@@ -37,10 +37,12 @@ for (const [label, width, height] of [["pc-1280", 1280, 900], ["mobile-320", 320
       await expect(panel.getByLabel("OpenCode")).toBeChecked();
       await panel.getByLabel("箱の CLI（Claude・Codex）").uncheck();
       await panel.getByLabel("AI アシスタント").check();
+      await panel.getByLabel("MCP（箱の外の CLI）").check();
+      await panel.getByLabel("Workflow").check();
       await panel.locator("[data-grants-scripts]").check();
       await panel.locator("[data-grants-save]").click();
       await expect.poll(() => posts.length).toBe(1);
-      expect(posts[0]).toEqual({ scope: ["opencode", "assistant"], scripts: true });
+      expect(posts[0]).toEqual({ scope: ["opencode", "assistant", "mcp", "workflow"], scripts: true });
       await page.locator('[data-skill-id="failed"] [data-skill-grants-open]').click();
       await expect(page.locator('[data-skill-id="failed"] [data-grants-scripts]')).toBeDisabled();
       await page.waitForTimeout(300);

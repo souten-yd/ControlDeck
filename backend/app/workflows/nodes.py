@@ -1155,6 +1155,24 @@ async def _llm_post(request: Any, path: str, payload: dict, *, timeout: float, b
         raise NodeError(str(exc), code="EXTERNAL_BLOCKED", retryable=False) from exc
 
 
+async def _with_skills(system: str, config: dict, base_url: str, model: str) -> str:
+    """ノードの設定「スキル」で選んだものの本文だけを system の後ろへ足す（目録・資料・台本は入れない。自動では選ばない）。
+    選んだスキルが使えない・クラウドのモデルへ渡せない・守る資料の写しを含むときは、黙って抜かず実行を止める。"""
+    raw = config.get("skills")
+    selected = [s.strip() for s in raw.split(",")] if isinstance(raw, str) else [str(s) for s in raw] if isinstance(raw, list) else []
+    selected = [s for s in selected if s]
+    if not selected:
+        return system
+    from app.knowledge import protection
+    from app.skills import serve
+
+    try:
+        text = await serve.workflow_system_text(selected, local=protection.is_local_endpoint(base_url, model))
+    except serve.ServeError as exc:
+        raise NodeError(str(exc), code="SKILL_UNAVAILABLE", retryable=False) from exc
+    return f"{system}\n\n{text}" if system else text
+
+
 async def node_llm(config: dict, ctx: dict) -> dict:
     from app.models_mgmt.runtime_lifecycle import RuntimeStartupError, ensure_chat_model_ready
     from app.models_mgmt.runtime_provider import resolve_target, response_format_candidates
@@ -1194,6 +1212,7 @@ async def node_llm(config: dict, ctx: dict) -> dict:
         report_progress("LLMの準備完了", 1, 1)
     prompt = render_template(str(config.get("prompt", "")), ctx)
     system = render_template(str(config.get("system", "")), ctx)
+    system = await _with_skills(system, config, base_url, model)
     api_key = str(config.get("api_key", "") or "sk-no-key")
     if str(config.get("agent_tools", "") or "") == "1":
         # エージェントモード: LLM が既存ノードをツールとして自律的に呼ぶ

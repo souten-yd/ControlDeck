@@ -357,7 +357,7 @@ def _intake(entry: catalog.SkillEntry, by: str) -> dict:
     return record
 
 
-SCOPES = ("opencode", "cli_box", "assistant", "workflow", "external")
+SCOPES = ("opencode", "cli_box", "assistant", "mcp", "workflow", "external")
 DEFAULT_SCOPE = ("opencode", "cli_box", "assistant")      # 設計書 7.2: Workflow と外部クライアントは切
 
 

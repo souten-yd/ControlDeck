@@ -1998,6 +1998,13 @@ async def _run_chat_job_impl(job: jobs.Job, assistant_id: str, conv_id: str,
                     # 調べる範囲: ロックした会話（秘密の印＝「全範囲」）だけ守るデータを含める。ロックしていない会話は
                     # 「公開範囲」で、ローカルのモデルでも守るデータを返さない（うっかりロックを防ぐ。2026-11-29 利用者）
                     "full_scope": _offline.in_confidential_scope()}
+        # スキル（専門の手順書）の目録・本文・資料の 3 段。範囲に AI アシスタントがあるスキルがあるときだけ道具を出す
+        skill_tool = None
+        if mode == "chat" and getattr(provider, "tools_verified", False) and chat_tools.supported(base_url, model):
+            from app.knowledge import context as kcontext_s
+
+            if await asyncio.to_thread(chat_tools.skills_offered, True):
+                skill_tool = {"local": await asyncio.to_thread(kcontext_s.is_local_model, base_url, model)}
         if web_tool and not _offline.external_research_blocked():
             # 調べ方の指示と今の日時（天気などで今日がいつか分からず過去を調べるのを防ぐ）。最初の system の直後に置く
             head = 1 if messages and messages[0].get("role") == "system" else 0
@@ -2006,7 +2013,8 @@ async def _run_chat_job_impl(job: jobs.Job, assistant_id: str, conv_id: str,
             tool_defs = ([chat_tools.TOOL_SEARCH_MATERIALS] if material_tool is not None else []) + (
                 [chat_tools.TOOL_SEARCH_KNOWLEDGE] if knowledge_tool is not None else []) + (
                 [chat_tools.TOOL_WEB_SEARCH, chat_tools.TOOL_READ_PAGE, chat_tools.TOOL_HF_MODELS] if web_tool and not _offline.external_research_blocked() else []) + (
-                [chat_tools.TOOL_HAND_OFF_OPENCODE] if code_target is not None and web_tool else [])
+                [chat_tools.TOOL_HAND_OFF_OPENCODE] if code_target is not None and web_tool else []) + (
+                chat_tools.TOOLS_SKILL if skill_tool is not None else [])
             with_tools = bool(tool_defs) and rounds < chat_tools.MAX_ROUNDS
             last = bool(tool_defs) and rounds >= chat_tools.MAX_ROUNDS
             if last:
@@ -2028,6 +2036,7 @@ async def _run_chat_job_impl(job: jobs.Job, assistant_id: str, conv_id: str,
                 material_tool = None
                 web_tool = False
                 knowledge_tool = None
+                skill_tool = None
                 continue
             if not calls or last:
                 break   # 最後の回にまだ呼ぼうとしても、それ以上は実行しない
@@ -2108,6 +2117,10 @@ async def _run_chat_job_impl(job: jobs.Job, assistant_id: str, conv_id: str,
                             from app.memory import store as _memory_store
 
                             await asyncio.to_thread(_memory_store.set_flags, conv_id, owner, patent=True)
+                elif call["name"] in chat_tools.SKILL_TOOL_NAMES and skill_tool is not None:
+                    job.log("stats", phase="retrieve", detail="スキルを読んでいます", tok_per_sec=0,
+                            gen_tokens=0, prompt_tokens=None, context_max=None)
+                    result, record = await chat_tools.run_skill(call, local=skill_tool["local"], run=f"conv:{conv_id}")
                 elif call["name"] == chat_tools.HAND_OFF_OPENCODE:
                     # 作業フォルダが決まっていない（この会話で OpenCode を使っておらず、画面でも選んでいない）
                     result, record = (chat_tools.NO_PROJECT_NOTE,

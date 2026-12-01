@@ -17,6 +17,7 @@ import json
 import logging
 import re
 
+from app.skills import serve as skill_serve
 from app.workflows import research_tools
 
 logger = logging.getLogger("control_deck.workflows.chat_tools")
@@ -190,6 +191,60 @@ def flatten_for_final(messages: list[dict]) -> list[dict]:
 def strip_tool_markup(text: str) -> str:
     """本文に書かれてしまった道具の呼び出し（<tool_call>…</tool_call>）を除く。"""
     return _TOOL_MARKUP.sub("", text).strip() if "<tool_call>" in text else text
+
+
+# スキル（専門の手順書）の 3 段の読み込み。本体は skills/serve.py（範囲・台本・手元のフォルダ・守る資料の関所はそこ）
+SKILL_TOOL_NAMES = ("skill_list", "skill_load", "skill_read")
+_SKILL_NAME = {"type": "string", "description": "skill_list に出たスキルの名前（そのまま）"}
+TOOL_SKILL_LIST = {"type": "function", "function": {
+    "name": "skill_list", "description": "",
+    "parameters": {"type": "object", "properties": {"query": {"type": "string", "description": "名前・説明に含む語で絞る（任意）"}}}}}
+TOOL_SKILL_LOAD = {"type": "function", "function": {
+    "name": "skill_load", "description": "",
+    "parameters": {"type": "object", "properties": {"name": _SKILL_NAME}, "required": ["name"]}}}
+TOOL_SKILL_READ = {"type": "function", "function": {
+    "name": "skill_read", "description": "",
+    "parameters": {"type": "object", "properties": {
+        "name": _SKILL_NAME, "path": {"type": "string", "description": "skill_load の末尾の資料の一覧にある相対パス"}},
+        "required": ["name", "path"]}}}
+for _tool in (TOOL_SKILL_LIST, TOOL_SKILL_LOAD, TOOL_SKILL_READ):
+    _tool["function"]["description"] = skill_serve.DESCRIPTIONS[_tool["function"]["name"]]
+TOOLS_SKILL = [TOOL_SKILL_LIST, TOOL_SKILL_LOAD, TOOL_SKILL_READ]
+
+
+def skills_offered(local: bool) -> bool:
+    """このモデルへスキルの道具を出すか（AI アシスタントの範囲で使えるスキルがあるときだけ。無ければ道具の説明で文脈を増やさない）。"""
+    from app.skills import serve
+
+    return serve.has_any("assistant")
+
+
+async def run_skill(call: dict, *, local: bool, run: str) -> tuple[str, dict]:
+    """skill_list / skill_load / skill_read を 1 回。断る理由も文にしてモデルへ返す（会話は止めない）。"""
+    import asyncio
+
+    from app.skills import serve
+
+    name = str(call.get("name") or "")
+    args = arguments_of(call)
+    record: dict = {"name": name}
+    try:
+        if name == "skill_list":
+            text, extra = await asyncio.to_thread(serve.list_text, "assistant", local=local, query=str(args.get("query") or ""))
+        elif name == "skill_load":
+            text, extra = await serve.load_text("assistant", str(args.get("name") or ""), local=local)
+            await serve.record("assistant", run, extra["name"], local=local, tool="load")
+        elif name == "skill_read":
+            text, extra = await serve.read_text("assistant", str(args.get("name") or ""), str(args.get("path") or ""), local=local)
+            await serve.record("assistant", run, extra["name"], local=local, tool="read", context={"path": extra["path"]})
+        else:
+            return f"不明な道具です: {name}", {"name": name, "error": "unknown"}
+    except serve.ServeError as exc:
+        return str(exc), {**record, "error": exc.code}
+    except Exception as exc:  # noqa: BLE001 - 失敗も文にしてモデルへ返す
+        logger.warning("スキルの道具に失敗しました: %s", exc)
+        return "スキルを読めませんでした。スキルなしで答えてください。", {**record, "error": type(exc).__name__}
+    return text, {**record, **{k: v for k, v in extra.items() if k in ("count", "skill", "path")}}
 
 
 def arguments_of(call: dict) -> dict:

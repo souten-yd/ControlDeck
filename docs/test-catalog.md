@@ -3,8 +3,8 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 347 ファイル、3764 テスト（目的の未記入 92 ファイル）
-- E2E: 170 spec、418 テスト
+- backend: 348 ファイル、3773 テスト（目的の未記入 92 ファイル）
+- E2E: 171 spec、419 テスト
 
 ## backend（backend/tests）
 
@@ -4798,6 +4798,20 @@
 - `test_api_refuses_a_rejected_skill_even_with_acknowledge`
 - `test_api_is_administrator_only`
 
+### backend/tests/test_skill_serve.py
+
+目的: スキルを道具・差し込みで担い手へ渡す（段 6）。 目的と根拠: 設計書 docs/design-skill-system.md 6.3・11 章 段 6・12 章 5〜6。 - 許可の範囲に無い担い手には、目録にも本文にも資料にも出さない。 - 台本（scripts/・実行ビット・#!）は、台本を渡す許可があっても、目録の資料・skill_read のどちらにも出さない。 - 目録は件数＋最大 MAX_LIST 行。範囲外の相対パス・symlink は読ませない。 - 手元のフォルダから入れたスキルはクラウドのモデルへ出さない（ローカルのモデルだけ）。クラウドへ返す本文は守る資料の関所を通す。 - 本文・資料を返したときだけ監査 skill.use を残す。Workflow は選んだスキルの本文だけを差し込み、使えなければ止める。
+
+- `test_agent_outside_the_scope_gets_nothing`
+- `test_list_is_count_plus_capped_rows`
+- `test_load_gives_clean_body_and_no_script_in_resources`
+- `test_read_gives_a_resource_but_never_scripts_or_outside_paths`
+- `test_folder_skill_is_never_given_to_a_cloud_model`
+- `test_cloud_body_passes_the_protected_material_gate`
+- `test_use_is_audited_only_when_content_is_returned`
+- `test_workflow_injects_only_the_selected_body`
+- `test_node_llm_adds_selected_skill_to_system`
+
 ### backend/tests/test_skill_sources.py
 
 目的: スキルの出どころを広げる（設計書 docs/design-skill-system.md 7.1・7.3・段 3）。 目的（何を守るか）: - GitHub の URL・ライブラリ・手元のフォルダのどれも、隔離 → 検査 → 許可の道を通る（目録の「検査して導入」の道 `install` は足したスキルに使えない）。 branch・tag は取り込み時に commit（40 桁）へ直して固定する。外への取得は fetch.py（外への出口の関所）だけ（ホストは GitHub の API・archive のみ）。 - ライブラリの一覧は木だけを読み（中身は取らない）、1 日覚える。既定は anthropics/skills と obra/superpowers。 - 手元のフォルダは Files の許可ルートの中だけ・直下に SKILL.md・管理領域は不可。外へは送らない（精密検査の対象外）。 - 更新: 新しい commit は候補として覚えるだけで入れ替えない。差分（足した・消した・変わった行）が出て、再検査して許可すると入れ替わる。 許可は引き継がない。前の版は残り、ハッシュが合えば戻せる。同じ commit なら候補は消える。 - Papercraft は目録に commit 固定で載り、取り込み → 検査 → 許可が通る。 根拠: 設計書 7.1・7.3・11 章の段 3・12 章の利用者の決定 3・4。外への通信・GitHub は全部差し替える（本物の取得はしない）。
@@ -6745,6 +6759,12 @@
 - opens and navigates a 500-node definition without rendering the full canvas
 - stops autosave and offers recovery when another editor wins
 
+### frontend/e2e/workflow-llm-skills.spec.ts
+
+目的: 目的: Workflow の LLM ノードの設定「スキル」で、許可の範囲に Workflow があるスキルだけが選べ、選んだ id が設定に入ることを守る。 - 範囲に Workflow が無い・無効のスキルは出ない。選ぶと config.skills に id の配列が入る（保存は PUT /workflows/{id}）。 - 320px と 1280px・ライトとダークで横にはみ出さない。 根拠: 設計書 docs/design-skill-system.md 6.3（Workflow の LLM ノードは選んだスキルの本文だけを差し込む）・段 6。 スキルの一覧 API は page.route で差し替える。撮影: E2E_SHOT_DIR。
+
+- workflow llm node: pick skills (${label}, ${scheme})
+
 ### frontend/e2e/workflow-preview.spec.ts
 
 目的: **未記入**
@@ -6779,7 +6799,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 517・試験 4182・目的の未記入 142（ラベル無しの従来の説明 154・対象を書いていない 514）
+- 試験ファイル 519・試験 4192・目的の未記入 142（ラベル無しの従来の説明 155・対象を書いていない 516）
 - 対象が消えた試験（統廃合の候補）: 0 件
 
 
@@ -6812,15 +6832,15 @@
 | `project-lab` | 0 | 19 |
 | `remote` | 0 | 4 |
 | `route-map` | 0 | 1 |
-| `self-update` | 1 | 87 |
+| `self-update` | 1 | 88 |
 | `settings` | 0 | 12 |
 | `shell` | 0 | 0 |
-| `skills` | 0 | 6 |
+| `skills` | 0 | 7 |
 | `speech` | 0 | 3 |
 | `system` | 0 | 15 |
 | `terminal` | 0 | 19 |
 | `web-egress` | 0 | 8 |
-| `workflows` | 0 | 63 |
+| `workflows` | 0 | 65 |
 
 試験の無い機能: `memory`、`shell`
 
