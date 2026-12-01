@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 349 ファイル、3788 テスト（目的の未記入 92 ファイル）
+- backend: 349 ファイル、3789 テスト（目的の未記入 92 ファイル）
 - E2E: 172 spec、421 テスト
 
 ## backend（backend/tests）
@@ -5178,6 +5178,7 @@
 
 - `test_three_kinds_of_failure_are_told_apart_and_gate_follows` — 目的: 揺れ・前から（main でも落ちる）・この変更で新しく落ちた、の 3 つが分かれ、関門が新しい失敗と揺れの新顔で不合格になる。
 - `test_unknown_without_base_result_is_pending_until_base_is_run` — 目的: main の結果が無いと新旧を判定できず（不合格・待ちに積む）、`run --base` で main を流すと判定できる。流す仕事は自動では流さない。
+- `test_gate_reclassifies_unknown_after_base_run` — 目的: main を流す前の実行で unknown だった失敗が、`run --base` の後の `tests gate` で新旧に判定し直される
 - `test_status_json_has_what_controldeck_reads` — 目的: `status --json` が最新の実行・新しい失敗・揺れの上位・隔離・放置・待ちを ControlDeck が読める形で返す。
 - `test_triage_edits_are_validated` — 目的: 担当・メモ・理由・commit が無い操作と期限 0 以下の隔離は断り、状態を変えない。
 
@@ -6826,7 +6827,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 521・試験 4209・目的の未記入 142（ラベル無しの従来の説明 156・対象を書いていない 518）
+- 試験ファイル 521・試験 4210・目的の未記入 142（ラベル無しの従来の説明 156・対象を書いていない 518）
 - 対象が消えた試験（統廃合の候補）: 0 件
 
 
