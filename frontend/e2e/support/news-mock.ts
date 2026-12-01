@@ -1,4 +1,5 @@
 import type { Page } from "@playwright/test";
+import { bridgeHomeSummary } from "./home-summary-bridge";
 
 /** ニュースのページの E2E 共通のモック（news.spec.ts から移した）。API は page.route で差し替え、外へ通信しない。 */
 export type Item = {
@@ -78,6 +79,7 @@ export function buildHome(items: Item[], channels: Channel[]) {
 }
 
 export async function mockNews(page: Page, opts: { empty?: boolean; egress?: boolean; design?: string } = {}) {
+  await bridgeHomeSummary(page);     // ホームのデータ源は要約。下の個別の模擬（/news/items・/news/digests）から要約を組み立てる
   const items = opts.empty ? [] : ITEMS.map((i) => ({ ...i, state: { ...i.state } }));
   const channels: Channel[] = CHANNELS.map((c) => ({ ...c }));
   const prefs = DEFAULT_PREFS();

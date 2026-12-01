@@ -1,5 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { establishSession, hasSession } from "./support/session";
+import { bridgeHomeSummary } from "./support/home-summary-bridge";
 
 /** ニュース: 画像の無い記事のアクセントライン・ホームのカード（テロップ・まとめの概要・表示数）・取得の失敗の件数を出さないこと。API は page.route で差し替える。
  *  根拠: 2026-11-23 利用者「無意味なアイコンを貼ったデカデカとしたエリア…アクセントラインだけにして、表示を小さくする」「取れなかった総数が1件ありますと表示されてますけれども、ニュースのところで表示しないでほしい」
@@ -20,6 +21,7 @@ const digest = (d: string, body: string) => ({ id: 1, period: "daily", label: "�
 const NEW_BODY = "## 今日の 3 行\n- Qwen の新モデルが公開された。[1]\n- llama.cpp が高速化した。[2]\n- ROCm の更新が出た。[3]\n\n## テスト\n- 詳細。[1]";
 
 async function mock(page: Page, opts: { digestDay?: number | null; homeItems?: number } = {}) {
+  await bridgeHomeSummary(page);   // ホームのデータ源は要約。下の個別の模擬から要約を組み立てる（段 2）
   const prefs = { display: { design: "broadcast", accent: "", font_size: "m", density: "normal", images: true, columns: "auto", ticker: true, onair: true, numbers: true, reduce_motion: false, home_items: opts.homeItems ?? 5 },
     taste: { strength: 0.5, use_chat: true, half_life_days: 30, mute_terms: [], mute_sources: [], dim_read: true } };
   const saved: unknown[] = [];

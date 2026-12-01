@@ -4,7 +4,7 @@
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
 - backend: 333 ファイル、3533 テスト（目的の未記入 92 ファイル）
-- E2E: 168 spec、398 テスト
+- E2E: 169 spec、401 テスト
 
 ## backend（backend/tests）
 
@@ -5780,6 +5780,14 @@
 目的: ホームの流れる文字（ニュースのテロップ・通知の 1 行）が、3 秒ごとのメトリクス更新の間も滑らかに流れ続ける。API・WebSocket はモック。 目的: ①10 秒の間 rAF で transform の X を毎フレーム集め、流れている間は巻き戻らない ②3 秒ごとの境目で 50ms 以上の止まりが無い ③1 秒あたりのフレームが 50 以上（headless の目安）。計測の値は test-results/home-marquee-smooth.json に残す。 根拠: 2026-11-24 利用者「ホーム画面が更新が 3 秒ごとになっている気がする。ニュースの右から左に移動する文字は 60fps くらい滑らかに。 ブラウザ側で一度情報を受信したらスムーズに動かせないか」。 */
 
 - ホームの流れる文字（${name}）は 3 秒ごとの更新の間も止まらない
+
+### frontend/e2e/home-summary-calls.spec.ts
+
+目的: 目的: ホームのデータ源が要約 1 本になり、開いて 1 分の間に呼ばれる API が「要約＋グラフの種＋（WebSocket）」だけになること。 - 開いた時: 旧い個別の取得（capacity・cloud-summary・jobs・home-notices・alert-events・apps・overview・news の items/digests/settings・ cloud・account）を 1 本も呼ばない。 - 開いたあとの 1 分（時計を進めて数える）: 呼ばれるのは /home/summary だけ（待機 15 秒 → 4 回前後）。承認の 30 秒ごとの取り直しは止まる。 - ?home=legacy の端末（localStorage に覚える）: 旧い個別の取得へ戻り、/home/summary は呼ばない。 - 通知の行を閉じたあとは要約を 1 回だけ取り直す。 根拠: docs/design-home-redesign.md 5.3・5.4（1 分あたり約 42 回 → 4 回）。段 2（2026-12-01）。API は実体（検証用インスタンス）を使い、 数えるだけ。ホームの見た目・testid は他の home-*.spec.ts が確かめる。
+
+- ホーム: 開いて 1 分の間に呼ばれるのは要約だけ（旧い個別の取得を呼ばない）
+- ホーム: ?home=legacy の端末は旧い個別の取得へ戻り、要約を呼ばない（その端末に覚える）
+- ホーム: 通知の行を閉じたあと、要約を 1 回だけ取り直す
 
 ### frontend/e2e/ios-keyboard-field.spec.ts
 

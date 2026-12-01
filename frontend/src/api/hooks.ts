@@ -36,9 +36,10 @@ export function useApps() {
   });
 }
 
-export function useOverview() {
+export function useOverview(enabled = true) {
   return useQuery({
     queryKey: ["overview"],
+    enabled,
     queryFn: () =>
       api<{ metrics: MetricsSnapshot | Record<string, never>; host: HostInfo }>(
         "/system/overview",

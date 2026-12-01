@@ -1,17 +1,20 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "../api/client";
-import { useApps, useOverview } from "../api/hooks";
+import { useOverview } from "../api/hooks";
+import {
+  refreshHomeSummary, selectApps, selectAttention, selectHost, useHomeApprovalsSync, useHomeSummary,
+} from "../api/homeSummary";
 import { METRICS_GAP_MS, useAuth, useMetrics } from "../stores";
 import { formatBps, formatPercent, formatUptime } from "../lib/format";
 import { Skeleton, Sparkline, StatusBadge } from "../components/ui";
-import type { MetricsSnapshot } from "../types";
+import type { ManagedApp, MetricsSnapshot } from "../types";
 import { PageHeader } from "../components/PageHeader";
 import { AgentToolWidget } from "../features/addons/AgentToolWidget";
 import { PendingApprovals } from "../features/approvals/PendingApprovals";
 import { LlmHomeCard } from "../features/models/LlmHomeCard";
-import { countRender, liveInterval } from "../lib/debugFlags";
+import { countRender, homeLegacy, liveInterval } from "../lib/debugFlags";
 import { useMediaQuery } from "../hooks/useMediaQuery";
 import { NewsHomeCard } from "../features/news/NewsHomeCard";
 import { HomeNoticeLine } from "../features/alerts/HomeNoticeLine";
@@ -30,6 +33,29 @@ interface HistoryResponse {
   samples: HistorySample[];
 }
 
+/** ホームの実行中・失敗アプリの一覧。データ源は要約の apps 区画（?home=legacy の端末だけ旧い /apps。1 リリース後に消す）。
+ *  要約は CPU 使用率・稼働秒を持たないので、稼働は started_at から数える（CPU は要約では出さない）。 */
+interface HomeAppRow { id: number; name: string; status: string; uptime_seconds: number | null; cpu_percent: number | null }
+function useHomeApps(): { apps: HomeAppRow[] | undefined; running: number | undefined } {
+  const legacy = homeLegacy();
+  const legacyApps = useQuery({
+    queryKey: ["apps"], queryFn: () => api<ManagedApp[]>("/apps"), enabled: legacy,
+    refetchInterval: () => liveInterval(15_000), refetchIntervalInBackground: false,
+  });
+  const summary = useHomeSummary(selectApps);
+  return useMemo(() => {
+    if (legacy) {
+      const rows = legacyApps.data?.map((a) => ({ id: a.id, name: a.name, status: a.runtime.status as string,
+        uptime_seconds: a.runtime.uptime_seconds, cpu_percent: a.runtime.cpu_percent }));
+      return { apps: rows, running: rows?.filter((a) => a.status === "RUNNING").length };
+    }
+    const now = Date.now();
+    const rows = summary.data?.items.map((a) => ({ id: a.id, name: a.name, status: a.status,
+      uptime_seconds: a.started_at ? Math.max(0, (now - Date.parse(a.started_at)) / 1000) : null, cpu_percent: null }));
+    return { apps: rows, running: summary.data?.running };
+  }, [legacy, legacyApps.data, summary.data]);
+}
+
 /** 3 秒ごとに届くメトリクス（数字・グラフ・電力）を読む部品。ホームの他の部分（テロップ・通知・アプリ）はこの更新で描き直されない。 */
 function HomeMetrics() {
   useEffect(() => countRender("HomeMetrics"));
@@ -40,8 +66,13 @@ function HomeMetrics() {
   // 履歴の長さは 設定 → 表示 で決める（Home には選択の行を置かない）
   const [historyMinutes] = useState(readHistoryMinutes);
   const can = useAuth((s) => s.can);
-  const { data: overview, isLoading } = useOverview();
-  const { data: apps } = useApps();
+  // 稼働時間・実行中アプリ数は要約（?home=legacy の端末だけ旧い /system/overview・/apps）。数字・グラフはメトリクスの WebSocket
+  const legacy = homeLegacy();
+  const { data: overview, isLoading: overviewLoading } = useOverview(legacy);
+  const { running: runningCount } = useHomeApps();
+  const host = useHomeSummary(selectHost);
+  const isLoading = legacy ? overviewLoading : host.isLoading;
+  const bootTime = host.data?.boot_time;
   // グラフはサーバー側保持の履歴でシードし、ブラウザを閉じていた間も空白にしない
   // 閉じていた間（受け取りが途切れた間）は、途切れるたびに読み直して埋める（stores の gapEpoch）
   const gapEpoch = useMetrics((s) => s.gapEpoch);
@@ -80,7 +111,7 @@ function HomeMetrics() {
 
   const m: MetricsSnapshot | null =
     latest ??
-    ((overview?.metrics && "cpu" in overview.metrics
+    ((legacy && overview?.metrics && "cpu" in overview.metrics
       ? (overview.metrics as MetricsSnapshot)
       : null));
 
@@ -89,7 +120,7 @@ function HomeMetrics() {
       ? (m.gpu.vram_used_bytes / m.gpu.vram_total_bytes) * 100
       : null;
 
-  const running = apps?.filter((a) => a.runtime.status === "RUNNING") ?? [];
+  const uptime = m?.uptime_seconds ?? (legacy ? overview?.host.uptime_seconds : bootTime ? Date.now() / 1000 - bootTime : undefined);
 
   return (
     <>
@@ -172,10 +203,10 @@ function HomeMetrics() {
           ) : (
             <>
               <span>
-                稼働 <span className="num font-medium text-zinc-700 dark:text-zinc-300">{formatUptime(m?.uptime_seconds ?? overview?.host.uptime_seconds)}</span>
+                稼働 <span className="num font-medium text-zinc-700 dark:text-zinc-300">{formatUptime(uptime)}</span>
               </span>
               <span>
-                実行中アプリ <span className="num font-medium text-zinc-700 dark:text-zinc-300">{running.length}</span>
+                実行中アプリ <span className="num font-medium text-zinc-700 dark:text-zinc-300">{runningCount ?? 0}</span>
               </span>
               {m?.power.available !== true && m?.power.total_watts_estimated != null && (
                 <span>
@@ -196,8 +227,8 @@ function HomeMetrics() {
 }
 
 function FailedApps() {
-  const { data: apps } = useApps();
-  const failed = apps?.filter((a) => a.runtime.status === "FAILED") ?? [];
+  const { apps } = useHomeApps();
+  const failed = apps?.filter((a) => a.status === "FAILED") ?? [];
   if (failed.length === 0) return null;
   return (
       <section className="rounded-2xl border border-red-200 bg-red-50/60 p-4 dark:border-red-900 dark:bg-red-950/30">
@@ -221,8 +252,8 @@ function FailedApps() {
 }
 
 function RunningApps() {
-  const { data: apps } = useApps();
-  const running = apps?.filter((a) => a.runtime.status === "RUNNING") ?? [];
+  const { apps } = useHomeApps();
+  const running = apps?.filter((a) => a.status === "RUNNING") ?? [];
   return (
     <section>
       <div className="mb-2 flex items-center justify-between">
@@ -248,11 +279,11 @@ function RunningApps() {
               <div className="min-w-0 flex-1">
                 <p className="truncate text-sm font-medium">{a.name}</p>
                 <p className="num text-xs text-zinc-400">
-                  {formatUptime(a.runtime.uptime_seconds)}
-                  {a.runtime.cpu_percent != null && ` · CPU ${a.runtime.cpu_percent.toFixed(0)}%`}
+                  {formatUptime(a.uptime_seconds)}
+                  {a.cpu_percent != null && ` · CPU ${a.cpu_percent.toFixed(0)}%`}
                 </p>
               </div>
-              <StatusBadge status={a.runtime.status} />
+              <StatusBadge status={a.status as ManagedApp["runtime"]["status"]} />
             </li>
           ))}
         </ul>
@@ -265,6 +296,7 @@ function RunningApps() {
 export default function DashboardPage() {
   useEffect(() => countRender("DashboardPage"));
   const can = useAuth((s) => s.can);
+  useHomeApprovalsSync();   // 殻の承認の 30 秒ごとの取り直しを、ホームを開いている間は要約の値で代える
   return (
     <div className="mx-auto max-w-5xl space-y-2.5 p-3 md:space-y-4 md:p-6">
       {/* 題名は殻の上の行（☰ の右）に出る。ページの中には場所を取らない。 */}
@@ -378,15 +410,24 @@ function CostItem({ label, cost, kwh, ok }: { label: string; cost: number | null
 function ActiveAlerts() {
   const qc = useQueryClient();
   const canManage = useAuth((s) => s.can)("settings.manage");
-  const { data: alerts } = useQuery({
+  // データ源は要約の attention 区画の「alert:」の行（?home=legacy の端末だけ旧い /alert-events。1 リリース後に消す）
+  const legacy = homeLegacy();
+  const legacyAlerts = useQuery({
     queryKey: ["alert-events", "active"],
     queryFn: () => api<AlertEvent[]>("/alert-events?active_only=true&limit=10"),
+    enabled: legacy,
     refetchInterval: () => liveInterval(15_000),
   });
+  const summary = useHomeSummary(selectAttention);
+  const summaryAlerts = useMemo(() => summary.data?.items
+    .filter((i) => i.key.startsWith("alert:")).slice(0, 10)
+    .map((i) => ({ id: Number(i.key.slice(6)), rule_name: i.title, message: i.message, status: "active", triggered_at: "" } as AlertEvent)),
+  [summary.data]);
+  const alerts = legacy ? legacyAlerts.data : summaryAlerts;
   const dismiss = useMutation({
     mutationFn: (eventId?: number) =>
       api(`/alert-events/dismiss${eventId ? `?event_id=${eventId}` : ""}`, { method: "POST" }),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ["alert-events", "active"] }),
+    onSuccess: () => (legacy ? qc.invalidateQueries({ queryKey: ["alert-events", "active"] }) : refreshHomeSummary(qc)),
   });
   if (!alerts || alerts.length === 0) return null;
   return (

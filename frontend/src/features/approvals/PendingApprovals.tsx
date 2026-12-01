@@ -13,6 +13,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "../../api/client";
 import { BottomSheet, ConfirmDialog } from "../../components/ui";
 import { useAuth, useToasts } from "../../stores";
+import { homeDrivesApprovals, refreshHomeSummary } from "../../api/homeSummary";
 
 interface Approval {
   id: string; repo: string; pr: number; head_sha: string; title: string; summary: string;
@@ -28,7 +29,8 @@ function useApprovals() {
     queryKey,
     queryFn: () => api<{ approvals: Approval[] }>("/system/approvals"),
     enabled: canManage,
-    refetchInterval: () => liveInterval(30_000),
+    // ホームを開いていて要約が届いている間は、要約の「承認待ち」の顔ぶれが変わったときに取り直す（useHomeApprovalsSync）
+    refetchInterval: () => (homeDrivesApprovals() ? false : liveInterval(30_000)),
     refetchOnWindowFocus: true,
   });
   return { canManage, items: data?.approvals ?? [] };
@@ -60,6 +62,7 @@ function ApprovalCards({ items }: { items: Approval[] }) {
       api<Approval>(`/system/approvals/${id}/${action}`, { method: "POST", json: {} }),
     onSuccess: (record) => {
       qc.invalidateQueries({ queryKey });
+      void refreshHomeSummary(qc);   // ホームの「承認待ち」の通知の行・件数を 1 回だけ取り直す
       show(record.status === "merged" ? "承認しました。変更を取り込みました"
         : record.status === "rejected" ? "却下しました" : record.result, record.status === "failed" ? "error" : "info");
     },
