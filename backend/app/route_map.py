@@ -570,6 +570,15 @@ ROUTES: tuple[Route, ...] = (
           "出口は egress.pinned_get_sync（宛先は api.github.com だけ・https・各段の検査・上限 8MB）。中身は取らない（取るのは skills-fetch の commit 固定の archive だけ）。"
           "GitHub の API は認証なしで 1 時間 60 回までなので、一覧は 1 日覚え、更新の確認は利用者が押したときだけ（自動では確かめない）。"
           "ライブラリの既定は anthropics/skills と obra/superpowers（足す・消すは管理者）。監査 skill.source_preview・skill.library_read・skill.check_update"),
+    Route("skills-asset-fetch", "backend", "pkg_registry", "egress",
+          "スキルが使う部品（Papercraft の three.js）の取得: npm の registry だけ。最初の 1 回（目録が固定した r187）と、設定のスキルの欄の「更新」を押したときだけ",
+          ("ssrf_guard", "approval", "audit"),
+          _o("skills/assets.py", "skills/views.py", "skills/router.py", "skills/registry.py", "skills/capture_support.py", "web_collector/egress.py"), "external",
+          "出口は egress.pinned_get_sync（宛先は registry.npmjs.org だけ・https・各段の検査・メタデータ 2MB・tarball 40MB）。registry の dist.integrity（sha512）と tarball を照らし、"
+          "使う 3 ファイル（three.module.js・three.core.js・LICENSE）だけを取り出す。最初の版は sha256 も目録の固定値と照らす（合わなければ置かない）。"
+          "更新は自動では走らない（管理者 settings.manage が押したときだけ）: 隔離へ取る → 差分（版・大きさ・sha256・変わった行）→ 静的な検査（LLM は使わない）→ 許可で入れ替え。前の版は残し、戻せる。"
+          "置いた部品は読み取り専用で、渡すときは skills/views.py が雛形の CDN の行を置き場への相対パスへ向けた写しを作る（本体は書き換えない・箱の許可リストに cdn は足さない）。"
+          "capture_support はネットワークなしの箱を起こして playwright・Chrome・ffmpeg の有無を数えるだけ（何も取得しない）。監査 skill.asset_update・skill.asset_approve・skill.asset_rollback"),
     Route("skills-folder-intake", "backend", "skill_quarantine", "file",
           "手元のフォルダのスキルの取り込み（Files の許可ルートの中のフォルダを、隔離の置き場へ写してから検査する。守る資料として扱い、外へは送らない）",
           ("path_check", "approval", "audit"),

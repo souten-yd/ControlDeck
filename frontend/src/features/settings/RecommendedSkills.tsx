@@ -7,6 +7,7 @@ import { useToasts } from "../../stores";
 import { AddSkill } from "./AddSkill";
 import { SkillScanReport, VerdictBadge } from "./SkillScanReport";
 import { SkillGrants, grantsSummary, type Grants } from "./SkillGrants";
+import { AssetInfo, CaptureNote, SkillAssets } from "./SkillAssets";
 
 /** OpenCode に読ませる手順書。「何を作るか」ではなく「作る前に何を決めるか」を持たせる。 */
 interface Skill {
@@ -31,6 +32,7 @@ interface Skill {
   candidate?: { ref: string; version: string } | null;
   previous?: { version: string; ref: string } | null;
   grants?: Grants;
+  assets?: AssetInfo[];
 }
 interface UpdateResult { id: string; state: string; message: string }
 
@@ -281,6 +283,8 @@ export function RecommendedSkills() {
             {grantsOpen === skill.id && skill.installed && (
               <SkillGrants id={skill.id} grants={skill.grants} failed={skill.scan?.verdict === "不合格"} />
             )}
+            {skill.installed && skill.assets?.map((a) => <SkillAssets key={a.name} skillId={skill.id} asset={a} />)}
+            {skill.installed && skill.id === "papercraft" && <CaptureNote skillId={skill.id} />}
             {report?.id === skill.id && (
               <SkillScanReport skill={skill} autoStart={report.auto} onClose={() => setReport(null)} />
             )}

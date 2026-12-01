@@ -46,6 +46,9 @@ class SkillEntry:
     execution: ExecutionRequirement | None = None
     # 利用者が足したもの（段 3）。state.json の custom に持つ。目録（このファイル）には無い。
     custom: bool = False
+    # 管理領域に置く部品（skills/assets.py の SPECS の名前）と、それを足した「箱へ渡す見え方」の種類（skills/views.py）
+    assets: tuple[str, ...] = ()
+    overlay: str = ""
     # folder のとき、取り込み元の絶対パス（Files の許可ルートの中）
     origin_path: str = ""
 
@@ -144,7 +147,7 @@ EXTERNAL = (
 
 
 # Papercraft（設計書 3 章。commit は 2026-12-02 に GitHub の API で確かめた固定）。導入は利用者が画面で押す。
-# three.js の管理領域への置き方（adapter）は段 5。ここでは取り込み・検査・許可が通るところまで。
+# three.js は管理領域へ版固定で置き（skills/assets.py）、渡すときに雛形の読み込み先を置き場へ向ける（skills/views.py。段 5）。
 EXTERNAL = EXTERNAL + (
     SkillEntry(
         id="papercraft",
@@ -155,8 +158,10 @@ EXTERNAL = EXTERNAL + (
         repository="https://github.com/xikhar/papercraft",
         ref="30e9aaff8aa244e2237f3ea8921952dcd2e8cda8",
         subpaths=("skills/papercraft",),
-        requires="3D の雛形は three.js を cdn.jsdelivr.net から読みます（箱の中では読めません。管理領域への置き方は段 5）。台本には Python・Pillow・numpy・ffmpeg が要ります。",
+        requires="台本（capture.py など）には Python・Playwright・Pillow・numpy・Chrome・ffmpeg が要ります（担い手の環境に無ければ使えません）。three.js は管理領域に版固定で置いたものを渡します（外へは読みに行きません）。",
         license="MIT",
+        assets=("three",),
+        overlay="papercraft-offline",
     ),
 )
 

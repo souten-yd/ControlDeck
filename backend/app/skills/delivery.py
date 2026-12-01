@@ -49,7 +49,17 @@ def is_script(rel: Path, path: Path) -> bool:
         return True
 
 
-def copy_tree(source: Path, target: Path, *, drop_scripts: bool) -> int:
+def has_scripts(source: Path) -> bool:
+    """除く対象（台本・実行できるファイル・symlink）があるか。無ければ写しを作らず本体（や写し）をそのまま渡せる。"""
+    for path in source.rglob("*"):
+        if path.is_symlink() or (path.is_file() and is_script(path.relative_to(source), path)):
+            return True
+        if path.is_dir() and path.name.lower() in SCRIPT_DIRS:
+            return True
+    return False
+
+
+def copy_tree(source: Path, target: Path, *, drop_scripts: bool, mode: int = 0o644) -> int:
     """source を target へ写す（symlink は写さない）。drop_scripts なら台本を除く。除いた数を返す。"""
     dropped = 0
     target.mkdir(parents=True, exist_ok=True)
@@ -73,7 +83,7 @@ def copy_tree(source: Path, target: Path, *, drop_scripts: bool) -> int:
             continue
         destination.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(path, destination)
-        destination.chmod(0o644)
+        destination.chmod(mode)
     return dropped
 
 
@@ -114,10 +124,14 @@ def _delivered_dir(skill_id: str) -> Path:
     return registry._contained(registry.skills_root() / "delivered" / skill_id)      # noqa: SLF001
 
 
-def _stripped(entry, record: dict, installed: Path) -> Delivered:
-    """台本を除いた写し（なければ作る）。導入した中身のハッシュを写す直前に照らし、写した後の中身のハッシュも持つ。"""
+def _stripped(entry, record: dict, installed: Path, *, view: Path | None = None) -> Delivered:
+    """台本を除いた写し（なければ作る）。導入した中身のハッシュを写す直前に照らし、写した後の中身のハッシュも持つ。
+    view があれば、渡す写し（skills/views.py。Papercraft の three.js を向けた写し）から除く（本体のハッシュは照らし済み）。"""
     tree = str(record.get("tree_sha256") or "")
-    key = f"{tree[:16] or 'unrecorded'}{'-adapter' if entry.adapter else ''}"
+    plain = view or (registry._contained(installed / "runtime") if entry.adapter else installed)    # noqa: SLF001
+    if not has_scripts(plain):                                    # 除くものが無ければ写さない（そのまま渡す）
+        return Delivered(entry.id, plain, False, tree, tree if plain is installed else "")
+    key = f"v-{view.name}" if view else f"{tree[:16] or 'unrecorded'}{'-adapter' if entry.adapter else ''}"
     base = _delivered_dir(entry.id)
     target, marker = base / key, base / f"{key}.sha"
     if target.is_dir() and marker.is_file() and scan.tree_hash(target) == marker.read_text(encoding="utf-8").strip():
@@ -126,12 +140,12 @@ def _stripped(entry, record: dict, installed: Path) -> Delivered:
     work = Path(tempfile.mkdtemp(prefix=".build-", dir=base))
     try:
         full = work / "full"
-        shutil.copytree(installed, full, symlinks=True)
-        if tree and scan.tree_hash(full) != tree:                 # 写している間に書き換わった
+        shutil.copytree(view or installed, full, symlinks=True)
+        if not view and tree and scan.tree_hash(full) != tree:    # 写している間に書き換わった
             raise registry.SkillError("導入した中身と写しが一致しません")
-        source = full / "runtime" if entry.adapter else full
+        source = full / "runtime" if entry.adapter and not view else full
         out = work / "out"
-        copy_tree(source, out, drop_scripts=True)
+        copy_tree(source, out, drop_scripts=True, mode=0o444)
         digest = scan.tree_hash(out)
         if target.exists():
             shutil.rmtree(target, ignore_errors=True)
@@ -172,12 +186,18 @@ def resolve(agent: str, only: set[str] | None = None) -> list[Delivered]:
             continue
         tree = str(record.get("tree_sha256") or "")
         try:
-            if grants.get("scripts", True):
+            if entry.overlay == "papercraft-offline":
+                # 本体は上流のまま。渡すのは、雛形の three.js の読み込み先を置き場へ向けた写し（skills/views.py）。台本の除外もこの写しに効かせる
+                from app.skills import views
+
+                view = views.ensure(entry.id, path, tree, "papercraft", "three")
+                out.append(Delivered(entry.id, view, True, tree, "") if grants.get("scripts", True) else _stripped(entry, record, path, view=view))
+            elif grants.get("scripts", True):
                 root = registry._contained(path / "runtime") if entry.adapter else path     # noqa: SLF001
                 out.append(Delivered(entry.id, root, True, tree, "" if entry.adapter else tree))
             else:
                 out.append(_stripped(entry, record, path))
-        except (OSError, registry.SkillError):
+        except (OSError, registry.SkillError, ValueError, RuntimeError):
             logger.exception("skillを渡せません: %s", entry.id)
     return out
 

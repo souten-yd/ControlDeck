@@ -5,8 +5,8 @@
 画面・API・ファイル・オプション機能がどの機能にも属さない、2 つの機能が同じパスを持つ、などは `./deck.sh feature-map --check`（dev-check の 1 項目）が落とす。
 関数単位の地図は作らない。同じ内容は画面（ルートマップの「機能」）と `GET /api/v1/feature-map` でも引ける。
 
-- 機能: 34 件、画面: 29 本、API: 798 本、ファイル: 804 件、資料: 92 件、オプション機能: 31 件、ルートマップのルート: 147 本
-- どの機能にも属さない: API 0・画面 0・ファイル 0・オプション機能 0（資料 1・backend の試験 8・E2E 32 は持ち主が決まらないだけで不合格にしない）
+- 機能: 34 件、画面: 29 本、API: 804 本、ファイル: 808 件、資料: 92 件、オプション機能: 31 件、ルートマップのルート: 148 本
+- どの機能にも属さない: API 0・画面 0・ファイル 0・オプション機能 0（資料 1・backend の試験 8・E2E 33 は持ち主が決まらないだけで不合格にしない）
 
 ## 開発
 
@@ -27,7 +27,7 @@
 | AI Assistant（`assistant`） | `/assistant` | 29 | 57 | 12 | 33 | 7 | 12 |
 | 音声（入力・読み上げ）（`speech`） | - | 8 | 13 | 3 | 0 | 3 | 2 |
 | 会話の記憶（`memory`） | - | 10 | 6 | 0 | 0 | 0 | 1 |
-| Skills（`skills`） | - | 21 | 19 | 5 | 0 | 1 | 8 |
+| Skills（`skills`） | - | 27 | 23 | 6 | 0 | 1 | 9 |
 | Knowledge（`knowledge`） | `/knowledge`<br>`/knowledge/flow` | 37 | 65 | 27 | 6 | 6 | 12 |
 | Patent（`patents`） | `/patents`<br>`/patents/:id` | 42 | 23 | 6 | 3 | 0 | 4 |
 | Models（`models`） | `/models` | 93 | 70 | 75 | 18 | 10 | 15 |
@@ -65,7 +65,7 @@
 | 機能 | 画面 | API | ファイル | 試験 | E2E | 資料 | ルート |
 |---|---|---|---|---|---|---|---|
 | 基盤（起動・設定・DB）（`platform-core`） | - | 2 | 14 | 2 | 0 | 6 | 2 |
-| 外への取得（Web 収集）（`web-egress`） | - | 0 | 9 | 8 | 0 | 3 | 6 |
+| 外への取得（Web 収集）（`web-egress`） | - | 0 | 9 | 8 | 0 | 3 | 7 |
 
 ## 機能ごと
 
@@ -187,11 +187,11 @@ AI。AI の長期記憶（保存・方針）
 
 AI。AI に渡す技能（同梱・登録）
 
-- API（21 本）: `/skills`（1）、`/skills/check-updates`（1）、`/skills/custom`（1）、`/skills/libraries`（4）、`/skills/sources`（2）、`/skills/{skill_id}`（12）
-- ファイル（19 件）: `backend/app/skills/`（10）、`backend/app/skills/scan/`（6）、`frontend/src/features/settings/`（3）
-- 試験（backend 5 件）: `test_skill_checks.py`、`test_skill_execution.py`、`test_skill_scan.py`、`test_skill_sources.py`、`test_skills.py`
+- API（27 本）: `/skills`（1）、`/skills/check-updates`（1）、`/skills/custom`（1）、`/skills/libraries`（4）、`/skills/sources`（2）、`/skills/{skill_id}`（18）
+- ファイル（23 件）: `backend/app/skills/`（13）、`backend/app/skills/scan/`（6）、`frontend/src/features/settings/`（4）
+- 試験（backend 6 件）: `test_skill_assets.py`、`test_skill_checks.py`、`test_skill_execution.py`、`test_skill_scan.py`、`test_skill_sources.py`、`test_skills.py`
 - 資料: `docs/design-skill-system.md`
-- ルートマップ（8 本）: `skills-fetch`、`skills-source-api`、`skills-folder-intake`、`skills-scan-llm`、`skills-scan-box`、`skills-deliver-box`、`skills-deliver-opencode`、`skills-deep-check`
+- ルートマップ（9 本）: `skills-fetch`、`skills-source-api`、`skills-asset-fetch`、`skills-folder-intake`、`skills-scan-llm`、`skills-scan-box`、`skills-deliver-box`、`skills-deliver-opencode`、`skills-deep-check`
 
 ### Knowledge（`knowledge`）
 
@@ -438,11 +438,11 @@ AI。GPU・メモリの貸し借り（Resource Broker・スケジューラ）
 - ファイル（9 件）: `backend/app/web_collector/`（9）
 - 試験（backend 8 件）: `test_feature_search_tools.py`、`test_hf_search.py`、`test_js_detect.py`、`test_js_render.py`、`test_research_tools.py`、`test_security_small_holes.py`、`test_web_browser.py`、`test_web_data_api.py`
 - 資料: `docs/HANDOFF-web-collector.md`、`docs/PLAN-web-collector.md`、`docs/research-web-collector.md`
-- ルートマップ（6 本）: `ext-web-collector`、`ext-runtime-fetch`、`skills-fetch`、`skills-source-api`、`ext-app-health`、`ext-release-update`
+- ルートマップ（7 本）: `ext-web-collector`、`ext-runtime-fetch`、`skills-fetch`、`skills-source-api`、`skills-asset-fetch`、`ext-app-health`、`ext-release-update`
 - オプション機能: `playwright-browsers`、`searxng`、`system-ocr`、`web-browser`、`web-extract`、`web-robots`
 
 ## 持ち主が決まらないもの（不合格にはしない）
 
 - 資料（1）: `docs/design-display-power.md`
 - backend の試験（`app.` を import していない）（8）: `test_addon_runtime_job_credentials.py`、`test_apps_api.py`、`test_apps_url.py`、`test_deck_sh_production_guard.py`、`test_dev_skill_planning.py`、`test_inline_code.py`、`test_testharness_triage.py`、`test_workflow_try_control.py`
-- E2E（画面を開かず、名前でも決まらない）（32）: `a11y.spec.ts`、`addon-locale.spec.ts`、`client-id.spec.ts`、`dashboard-fans.spec.ts`、`dev-workspace-settings.spec.ts`、`display-settings.spec.ts`、`fan-temperature-margin.spec.ts`、`feature-auto-update.spec.ts`、`feature-boot-restore.spec.ts`、`generated-blazor-gui.spec.ts`、`generated-blazor-navigation.spec.ts`、`generated-blazor-query.spec.ts`、`generated-blazor-state.spec.ts`、`gpu-settings.spec.ts`、`home-compact.spec.ts`、`home-cpu-fan-colors.spec.ts`、`home-marquee-decouple.spec.ts`、`home-marquee-flags.spec.ts`、`home-marquee-flip.spec.ts`、`home-marquee-mobile.spec.ts`、`home-marquee-smooth.spec.ts`、`home-summary-calls.spec.ts`、`motion-reduced.spec.ts`、`navigation-visibility.spec.ts`、`new-home.spec.ts`、`notification-settings.spec.ts`、`persistent-login.spec.ts`、`skill-grants.spec.ts`、`skill-scan-report.spec.ts`、`skill-sources.spec.ts`、`update-history.spec.ts`、`ux-swipe-and-metrics-gap.spec.ts`
+- E2E（画面を開かず、名前でも決まらない）（33）: `a11y.spec.ts`、`addon-locale.spec.ts`、`client-id.spec.ts`、`dashboard-fans.spec.ts`、`dev-workspace-settings.spec.ts`、`display-settings.spec.ts`、`fan-temperature-margin.spec.ts`、`feature-auto-update.spec.ts`、`feature-boot-restore.spec.ts`、`generated-blazor-gui.spec.ts`、`generated-blazor-navigation.spec.ts`、`generated-blazor-query.spec.ts`、`generated-blazor-state.spec.ts`、`gpu-settings.spec.ts`、`home-compact.spec.ts`、`home-cpu-fan-colors.spec.ts`、`home-marquee-decouple.spec.ts`、`home-marquee-flags.spec.ts`、`home-marquee-flip.spec.ts`、`home-marquee-mobile.spec.ts`、`home-marquee-smooth.spec.ts`、`home-summary-calls.spec.ts`、`motion-reduced.spec.ts`、`navigation-visibility.spec.ts`、`new-home.spec.ts`、`notification-settings.spec.ts`、`persistent-login.spec.ts`、`skill-assets.spec.ts`、`skill-grants.spec.ts`、`skill-scan-report.spec.ts`、`skill-sources.spec.ts`、`update-history.spec.ts`、`ux-swipe-and-metrics-gap.spec.ts`

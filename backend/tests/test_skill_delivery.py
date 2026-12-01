@@ -17,6 +17,8 @@ from pathlib import Path
 import pytest
 
 from app.skills import catalog, delivery, registry, scan
+from tests.test_skill_assets import _papercraft_archive, _root, npm  # noqa: F401 - fixture
+from tests.test_skill_sources import github  # noqa: F401 - fixture
 
 SKILL_ID = catalog.BUNDLED[0].id
 real = pytest.mark.real_cli_box
@@ -86,6 +88,7 @@ def test_changed_content_is_not_given_and_the_skill_is_disabled(installed):
 
 def test_a_tampered_script_free_copy_is_rebuilt(installed):
     (path,) = registry.enabled_paths("opencode")
+    (Path(path) / "references" / "guide.md").chmod(0o644)
     (Path(path) / "references" / "guide.md").write_text("tampered copy\n")
     (path2,) = registry.enabled_paths("opencode")
     assert (Path(path2) / "references" / "guide.md").read_text() == "guide\n"
@@ -246,3 +249,27 @@ print(json.dumps(out))
     finally:
         cleanup()
     assert result == {"listing": ["SKILL.md", "assets", "references"], "scripts": False, "skill": "readonly", "home": "writable"}
+
+
+def test_papercraft_view_is_what_gets_handed_over_and_scripts_are_left_out_of_it(github, npm, _root):  # noqa: F811
+    """Papercraft は three.js を向けた写し（views）を渡す。台本を渡さない許可なら、その写しから台本を除く（本体は無傷）。"""
+    entry = catalog.BY_ID["papercraft"]
+    archive = _papercraft_archive()
+    archive["skills/papercraft/scripts/capture.py"] = b"print('capture')\n"
+    github.archives[entry.ref] = archive
+    registry.install("papercraft", by="admin")
+    registry.set_grants("papercraft", scope=["opencode", "cli_box"], scripts=True)
+    (with_scripts,) = registry.enabled_paths("opencode")
+    assert (Path(with_scripts) / "papercraft" / "scripts" / "capture.py").is_file()
+    assert "cdn.jsdelivr.net" not in (Path(with_scripts) / "papercraft/assets/templates/popup-3d/index.html").read_text()
+    registry.set_grants("papercraft", scripts=False)
+    (without,) = registry.enabled_paths("opencode")
+    given = Path(without)
+    assert given != Path(with_scripts) and "delivered" in given.parts
+    assert not (given / "papercraft" / "scripts").exists()
+    assert (given / "papercraft/assets/vendor/three/three.module.js").is_file()                 # 部品と書き換えた雛形は残る
+    assert '"three": "../../vendor/three/three.module.js"' in (given / "papercraft/assets/templates/popup-3d/index.html").read_text()
+    body = _root / "skills" / "versions" / "papercraft" / entry.version / "papercraft" / "scripts" / "capture.py"
+    assert body.is_file() and registry.integrity("papercraft") == "ok"
+    placed = delivery.stage(delivery.resolve("cli_box"), _root / "home" / "skills")
+    assert [p.name for p in placed] == ["papercraft"] and not (placed[0] / "scripts").exists()

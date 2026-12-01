@@ -39,7 +39,7 @@ from collections.abc import Callable
 from typing import ParamSpec, TypeVar
 
 from app.config import data_dir
-from app.skills import catalog, fetch, scan, sources
+from app.skills import assets, catalog, fetch, scan, sources, views
 from app.skills.scan import combine
 
 _LOCK = threading.RLock()
@@ -134,6 +134,10 @@ def _base_entry(skill_id: str) -> catalog.SkillEntry:
 
 def _candidate_version(base: catalog.SkillEntry, ref: str) -> str:
     return ref[:12] if base.custom else f"{base.version.split('+')[0]}+{ref[:7]}"
+
+
+def catalog_entry(skill_id: str) -> catalog.SkillEntry:
+    return _base_entry(skill_id)
 
 
 def _entry(skill_id: str) -> catalog.SkillEntry:
@@ -365,9 +369,19 @@ def _grants(scope: list[str] | None, scripts: bool | None, verdict: str) -> dict
     return {"scope": chosen, "scripts": (verdict == "合格") if scripts is None else bool(scripts)}
 
 
+def _ensure_assets(entry: catalog.SkillEntry, by: str) -> None:
+    """スキルが使う部品（three.js）を置く。無ければ目録が固定した版を 1 回だけ取る（関所経由・sha256 を固定値と照合）。"""
+    for name in entry.assets:
+        try:
+            assets.ensure_pinned(name, by=by or "catalog")
+        except assets.AssetError as exc:
+            raise SkillError(f"部品（{name}）を置けません: {exc}") from exc
+
+
 def _approve(entry: catalog.SkillEntry, *, acknowledge: bool, by: str, via: str,
              scope: list[str] | None = None, scripts: bool | None = None) -> dict:
     """隔離の中身を検査し直し、通ったものだけスキルの置き場へ入れる。"""
+    _ensure_assets(entry, by)
     qdir = _quarantine_dir(entry)
     record = _read_record(qdir)
     content = qdir / "content"
@@ -681,6 +695,8 @@ def remove(skill_id: str) -> dict:
     delivered = _contained(skills_root() / "delivered" / entry.id)
     if delivered.exists():
         shutil.rmtree(delivered)
+    if entry.overlay:
+        views.remove(entry.id)
     if entry.custom:        # 足したスキルは一覧からも消える
         return {**before, "installed": False, "enabled": False, "effective": False}
     return status(entry.id)
@@ -703,6 +719,7 @@ def status(skill_id: str) -> dict:
         "candidate": ({"ref": candidate["ref"], "version": candidate["version"], "checked_at": candidate.get("checked_at", "")}
                       if candidate else None),
         "previous": ({"version": previous.get("version"), "ref": previous.get("ref")} if previous else None),
+        "assets": [assets.status(name) for name in entry.assets],
         "id": entry.id,
         "name": entry.name,
         "summary": entry.summary,
@@ -731,6 +748,11 @@ def _readiness(entry: catalog.SkillEntry, path: Path | None) -> dict[str, object
     from app.skills import execution
     if path and entry.adapter and not (path / "runtime" / "blender-director" / "SKILL.md").is_file():
         return {"state": "update_required", "message": "旧版の実行手順はBlenderMCP向けです。対応版へ更新してください。"}
+    if path and entry.assets:
+        for name in entry.assets:
+            check = assets.integrity(name)
+            if check != "ok":
+                return {"state": "asset_" + check, "message": "部品（three.js）が置かれていないか、書き換わっています。導入し直すか、部品の更新・戻すで直してください。"}
     return execution.check(entry)
 
 

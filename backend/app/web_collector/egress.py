@@ -308,6 +308,8 @@ GITHUB_ARCHIVE = ("github.com", "codeload.github.com")
 GITHUB_DOWNLOAD = ("github.com", "api.github.com", ".githubusercontent.com")
 HF_HOSTS = ("huggingface.co", ".huggingface.co", "hf.co", ".hf.co")
 PYPI_HOSTS = ("pypi.org", "files.pythonhosted.org")
+# スキルの部品（three.js）: npm の registry だけ。メタデータ（版・integrity）と tarball は同じホスト
+NPM_REGISTRY = ("registry.npmjs.org",)
 DOCKER_HUB = ("hub.docker.com",)
 
 

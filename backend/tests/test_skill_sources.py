@@ -57,6 +57,12 @@ class FakeGithub:
         raise AssertionError(url)
 
 
+@pytest.fixture(autouse=True)
+def _no_asset_fetch(monkeypatch):
+    """Papercraft の部品（three.js）の取得は外へ出る。この試験は出どころの試験なので差し替える（部品は test_skill_assets.py）。"""
+    monkeypatch.setattr(registry.assets, "ensure_pinned", lambda name, by="catalog": {})
+
+
 @pytest.fixture()
 def github(monkeypatch):
     return FakeGithub(monkeypatch)
