@@ -115,7 +115,10 @@ async def inspect_repository(
     }
     api = f"https://api.github.com/repos/{quote(owner)}/{quote(repo)}"
     errors: list[str] = []
-    async with httpx.AsyncClient(timeout=30, headers=headers) as client:
+    from app.web_collector import egress
+
+    # 宛先の検査は egress の guarded transport（公開のアドレスだけ・検査済みの IP へ接続。リダイレクトは追わない）
+    async with egress.guarded_client(timeout=30, headers=headers) as client:
         metadata_response = await client.get(api)
         if metadata_response.status_code >= 400:
             return {"sources": [], "errors": [f"GitHub {owner}/{repo}: metadata HTTP {metadata_response.status_code}"]}

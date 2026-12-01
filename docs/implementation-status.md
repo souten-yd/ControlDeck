@@ -1,5 +1,11 @@
 # 実装状況
 
+## 2026-12-01 宛先の検査の抜け 8 か所（route-verify を厳しく）
+
+- route-verify は、素の httpx の呼び出しを、同じ関数で `ensure_external_allowed`（秘密の会話・オフラインでは外へ出さない）を呼べば「検査済み」としていた。これは宛先（内部アドレス・メタデータ・リダイレクト）を検査しない。**宛先の検査（guarded_* / pinned_* / check_destination）を通るときだけ検査済み**に改めた。
+- 見つかった 8 か所を egress の guarded transport へ寄せた: 学術・特許・市場の検索（`external_search._client`。公開のアドレスだけ・リダイレクトの各段も検査）・GitHub の調査（`github_research`）・SearXNG（同じ機械のものだけループバックを許し、それ以外の URL は公開と管理者が許した LAN だけ）・外部プロバイダの一覧・残高（`cloud.py` 4 か所。公開と管理者が許した LAN）・Android SDK の取得（`pinned_stream_sync`。目録のホストだけ）。
+- 試験: `test_ensure_external_allowed_alone_does_not_count_as_destination_check`。実際の arXiv の検索が guarded transport で通ることを確かめた。
+
 ## 2026-12-01 ルートマップの是正（既知の不合格 3 件・守りなし 3 本）
 
 - **フロー App の LLM ノード**（`flow_app/bundle/flowapp/runner.py`）: 利用者が設定した任意の URL へ素の `httpx.AsyncClient` で POST していた（危険度 中）。`egress.guarded_client(PRIVATE_OK_POLICY)` を通し、手元・LAN の推論サーバーは通す・クラウドのメタデータとリダイレクトは断る。地図に `ext-flowapp-llm` を足した。

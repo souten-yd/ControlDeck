@@ -319,3 +319,25 @@ def test_lock_gates_cover_the_lock_guards_and_exist_in_code():
         assert any(gate.marker in t for t in texts), f"{gate.id}: 目印 {gate.marker} が {gate.owner} に無い"
     locked_guards = {g for _, (_, locks) in route_map.lock_routes().items() for g in locks}
     assert locked_guards == set(route_map.LOCK_GUARDS)
+
+
+def test_ensure_external_allowed_alone_does_not_count_as_destination_check(tmp_path):
+    """目的: 素の httpx の呼び出しは、宛先の検査（guarded_* / pinned_* / check_destination）を同じ関数で通るときだけ「検査済み」。
+    「秘密の会話では外へ出さない」関所（ensure_external_allowed）だけでは、内部アドレス・リダイレクトの検査にならない。
+    根拠: 2026-12-01 まで ensure_external_allowed だけで通っていて、公開 API・SearXNG・外部プロバイダの 8 か所を見逃していた。"""
+    from app import route_verify
+
+    src = tmp_path / "backend" / "app" / "x.py"
+    src.parent.mkdir(parents=True)
+    src.write_text(
+        "import httpx\n"
+        "from app.security.offline import ensure_external_allowed\n"
+        "from app.web_collector import egress\n"
+        "async def only_gate():\n"
+        "    ensure_external_allowed('x')\n"
+        "    return httpx.AsyncClient()\n"
+        "async def checked():\n"
+        "    return httpx.AsyncClient(transport=egress.guarded_transport())\n",
+        encoding="utf-8")
+    names = [func for func, _line, _name in route_verify.unguarded_calls(src, tmp_path)]
+    assert names == ["only_gate"]
