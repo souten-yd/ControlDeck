@@ -5,11 +5,11 @@
 地図に無いルート（ゲートウェイの呼び出し元・MCP の道具・通知の種類・外部への出口・tmux への送り込み）は `backend/tests/test_route_map.py` が落とす。`./deck.sh route-verify` は、地図がコードの実際（実在・逆向き・守りの裏付け・地図の外の出口）と合っているかも確かめる。
 秘密（鍵の値）は書かない。「どこに保存されるか」だけを書く。
 
-- ルート: 145 本、ノード: 53 個
+- ルート: 147 本、ノード: 54 個
 
 ## 検証の結果（`./deck.sh route-verify`）
 
-- 検査 814 件: 合格 814・既知の不合格 0・新しい不合格 0
+- 検査 824 件: 合格 824・既知の不合格 0・新しい不合格 0
 - 守りなしのルート: `dev-test-run`
 
 | 検査 | 合格 | 既知の不合格 | 新しい不合格 |
@@ -17,11 +17,11 @@
 | `egress_call_internal_only` | 10 | 0 | 0 |
 | `egress_internal_only` | 26 | 0 | 0 |
 | `gateway_caller_exists` | 5 | 0 | 0 |
-| `guard` | 336 | 0 | 0 |
+| `guard` | 340 | 0 | 0 |
 | `llm_call_is_mapped` | 14 | 0 | 0 |
 | `mcp_tool_exists` | 44 | 0 | 0 |
 | `notify_kind_exists` | 23 | 0 | 0 |
-| `owner_exists` | 356 | 0 | 0 |
+| `owner_exists` | 362 | 0 | 0 |
 
 ## 守りの印（guards）
 
@@ -231,7 +231,7 @@ flowchart LR
 | `mcp-project-grants` | ControlDeck の MCP サーバー | Add-on（外部アプリ） | mcp | Project のファイルを Add-on へ渡す・Add-on の出力を受ける（許可の付与） | `auth` `path_check` `approval` | `backend/app/addons/agent_mcp.py`<br>`backend/app/addons/execution.py` |  |
 | `mcp-addon-tools` | ControlDeck の MCP サーバー | Add-on（外部アプリ） | mcp | Add-on が宣言した道具（動的）。名前は Add-on ごと | `auth` `approval` `audit` | `backend/app/addons/agent_mcp.py`<br>`backend/app/addons/execution.py`<br>`backend/app/addons/registry.py` |  |
 
-### Nexarch（AI Commander・チーム）（36 本）
+### Nexarch（AI Commander・チーム）（37 本）
 
 ```mermaid
 flowchart LR
@@ -253,6 +253,7 @@ flowchart LR
   codedev["CodeDEV（作業場所の置き場。Project Lab・OpenCode・Nexarch が共有）"]
   terminal["Terminal（tmux・PTY）"]
   usage_files["使用率のファイル（usage・Codex の記録）"]
+  skill_store["導入したスキルの置き場（data/skills/versions と、台本を除いた写し delivered）"]
   backend -->|"nx-console-open (tmux)"| console
   console -->|"nx-console-read (tmux)"| backend
   frontend -->|"nx-console-lock (api)"| backend
@@ -289,6 +290,7 @@ flowchart LR
   console -->|"nx-claude-usage (file)"| usage_files
   usage_files -->|"nx-codex-usage (file)"| backend
   backend -->|"nx-accounts (file)"| cli_accounts
+  skill_store -->|"skills-deliver-box (file)"| cli_box
 ```
 
 | id | from | to | channel | 流れるもの | guards | owner | 備考 |
@@ -329,6 +331,7 @@ flowchart LR
 | `nx-claude-usage` | Nexarch のコンソール（Claude・Codex・OpenCode の CLI） | 使用率のファイル（usage・Codex の記録） | file | Claude Code の statusline が使用率（5 時間・週）と回復の時刻だけを書く | `no_secrets` | `backend/app/commander/statusline.py`<br>`backend/app/commander/usage.py` | ログインの鍵は読まない（statusline の JSON に鍵は入らない） |
 | `nx-codex-usage` | 使用率のファイル（usage・Codex の記録） | backend（FastAPI） | file | Codex の sessions の記録（rollout）の最後の rate_limits を読む | `no_secrets` | `backend/app/commander/usage.py` | auth.json など鍵のファイルは読まない |
 | `nx-accounts` | backend（FastAPI） | CLI アカウントのフォルダ（ログインの鍵が入る） | file | CLI アカウントのフォルダを作る・消す・ログイン済みかをファイルの有無だけで判定 | `auth` `audit` `no_secrets` | `backend/app/commander/accounts.py`<br>`backend/app/commander/router.py` | 中身（auth.json・.credentials.json）は読まない・返さない |
+| `skills-deliver-box` | 導入したスキルの置き場（data/skills/versions と、台本を除いた写し delivered） | CLI の箱（Nexarch の Claude・Codex。ネットワークなし） | file | 許可したスキルを、箱の Claude（設定フォルダの skills/）・Codex（HOME の .agents/skills/）へ渡す。実行ごとの HOME へ写し、読み取り専用でつなぐ（段 4。Nexarch は役割ごとに選べる） | `path_check` `audit` | `backend/app/skills/delivery.py`<br>`backend/app/maintenance/cli_box.py`<br>`backend/app/commander/team_runner.py`<br>`backend/app/commander/team_roles.py` | 許可の範囲（grants.scope）に cli_box がある・有効・導入時のハッシュと一致するものだけ（合わなければ渡さず自動で無効）。台本を渡さない許可（要確認の既定）は scripts/・実行ビット・#! の先頭・台本の拡張子を除く。frontmatter は仕様の項目だけ（hooks・allowed-tools を落とす）・Claude は disableSkillShellExecution。利用者の ~/.claude・~/.agents へは書かない。監査 skill.use（担い手・実行・スキル） |
 
 ### 外部への通信の出口（22 本）
 
@@ -442,7 +445,7 @@ flowchart LR
 | `notify-webpush` | 通知の入口（notify_event） | Web Push（Apple・Google の push service） | egress | Web Push（RFC 8291 暗号化・VAPID）。利用者ごとの設定・お休みモードを通ってから | `approval` `ssrf_guard` `no_secrets` | `backend/app/alerts/events.py`<br>`backend/app/alerts/webpush.py` | 送り先は既知の push service だけ。通知の文は Apple・Google の中継を通るので短く、秘密を載せない |
 | `notify-channels` | backend（FastAPI） | Discord・Slack・メール | egress | 通知チャンネル（Discord・Slack・メール）への送信 | `approval` `no_secrets` `ssrf_guard` | `backend/app/alerts/notify.py`<br>`backend/app/alerts/router.py` | 送り先の URL・認証は暗号化して保存（保存は alerts/router.py）。Webhook の出口は egress.guarded_client: 内部のアドレス（ループバック・LAN・メタデータ）へは出ず、LAN の機器へ送るときだけ管理者が設定 egress.lan_allowed_hosts に書く。リダイレクトは辿らない。秘密の会話のスコープでは止まる |
 
-### 箱（開発用の作業場）とホストの中継（13 本）
+### 箱（開発用の作業場）とホストの中継（14 本）
 
 ```mermaid
 flowchart LR
@@ -452,8 +455,9 @@ flowchart LR
   host_systemd["systemd・Podman・ホストの CLI"]
   skill_quarantine["スキルの隔離の置き場（data/skills/quarantine。許可までスキルの置き場へ入れない）"]
   skill_box["スキルの試しの箱（検査用の使い捨て。ネットワークなし・おとりの秘密だけ・読み取り専用のスキル）"]
-  cli_box["CLI の箱（Nexarch の Claude・Codex。ネットワークなし）"]
+  skill_store["導入したスキルの置き場（data/skills/versions と、台本を除いた写し delivered）"]
   sandbox_box["箱の OpenCode（sandbox）"]
+  cli_box["CLI の箱（Nexarch の Claude・Codex。ネットワークなし）"]
   sandbox_relay["箱の中継（sandbox_gateway）"]
   mcp["ControlDeck の MCP サーバー"]
   host_usb["ホストの USB 機器（/sys と /dev）と usbmuxd のソケット"]
@@ -461,6 +465,7 @@ flowchart LR
   test_harness -->|"dev-test-run (subprocess)"| host_systemd
   backend -->|"skills-folder-intake (file)"| skill_quarantine
   backend -->|"skills-scan-box (subprocess)"| skill_box
+  skill_store -->|"skills-deliver-opencode (file)"| sandbox_box
   backend -->|"skills-deep-check (subprocess)"| cli_box
   sandbox_box -->|"sbx-android-sdk (file)"| backend
   frontend -->|"sbx-host-adb-stop (subprocess)"| host_systemd
@@ -478,6 +483,7 @@ flowchart LR
 | `dev-test-run` | テスト管理ハーネス（tools/testharness。囲い・掃除・台帳。./deck.sh tests） | systemd・Podman・ホストの CLI | subprocess | 試験（backend の pytest・画面の E2E）を systemd の scope（cdtest-<run_id>）で囲んで流し、終わりに scope の中を全部止める。残り物（親を失った試験のプロセス・消えた一時の置き場）の掃除。結果は台帳（SQLite）へ | **なし** | `tools/testharness/testharness/cordon.py`<br>`tools/testharness/testharness/sweep.py`<br>`testharness.toml` | 掃除は本番・常駐（systemd の service・app-strata・Noesis-linux）を止めない（sweep.classify の 1 か所で判定）。subprocess は配列引数（shell=True なし）。外へは出ない（標準ライブラリだけ・pip しない）。2026-12-01 pytest が 22.7 時間止まったまま・egress_proxy が 12 本残った件から |
 | `skills-folder-intake` | backend（FastAPI） | スキルの隔離の置き場（data/skills/quarantine。許可までスキルの置き場へ入れない） | file | 手元のフォルダのスキルの取り込み（Files の許可ルートの中のフォルダを、隔離の置き場へ写してから検査する。守る資料として扱い、外へは送らない） | `path_check` `approval` `audit` | `backend/app/skills/sources.py`<br>`backend/app/skills/registry.py`<br>`backend/app/skills/router.py`<br>`backend/app/files/service.py` | files.service.resolve（許可ルート・拒否の場所・symlink の解決）で検証し、直下に SKILL.md・ファイル数と大きさの上限・管理領域は不可。写しは symlink をたどらず（検査が symlink を不合格にする）、確かめた指紋と違えば取り込まない。精密検査（クラウドの CLI）は対象外・LLM はローカルのモデルだけ。監査 skill.add・skill.approve |
 | `skills-scan-box` | backend（FastAPI） | スキルの試しの箱（検査用の使い捨て。ネットワークなし・おとりの秘密だけ・読み取り専用のスキル） | subprocess | 取り込んだスキルの台本を、ネットワークの無い podman の箱で --help と引数なしで 1 回ずつ動かし、strace で通信・おとりの秘密・HOME への書き込みを見る（検査のため。Job） | `path_check` `loopback` `audit` | `backend/app/skills/scan/box.py`<br>`backend/app/skills/checks.py`<br>`backend/app/maintenance/sandbox.py` | 箱は --network none・cap-drop all・no-new-privileges・プロセス 128・メモリ 1GB・1 本 20 秒。スキルは読み取り専用、HOME は使い捨てでおとりだけ。箱の所見は単独では要確認止まり（scan/combine.py）。監査 skill.scan_box |
+| `skills-deliver-opencode` | 導入したスキルの置き場（data/skills/versions と、台本を除いた写し delivered） | 箱の OpenCode（sandbox） | file | 許可したスキルを OpenCode の skills.paths へ渡す（範囲に opencode があるものだけ。台本を渡さない許可は台本を除いた写し）。箱へは読み取り専用で見せる | `path_check` `audit` | `backend/app/skills/delivery.py`<br>`backend/app/integrations/opencode/provider.py` | 渡す直前にハッシュを照らし、合わなければ渡さず自動で無効。Nexarch の役割で選んだスキルだけに絞れる。監査 skill.use |
 | `skills-deep-check` | backend（FastAPI） | CLI の箱（Nexarch の Claude・Codex。ネットワークなし） | subprocess | 精密検査（不合格のスキルを、定額の Claude か Codex に箱の中で全部読ませて改めて判定。結果の画面の「精密検査」を利用者が押したときだけ。公開の出どころのスキルだけ） | `approval` `audit` `confidential` `content_fingerprint` `path_check` | `backend/app/skills/deep_check.py`<br>`backend/app/skills/checks.py`<br>`backend/app/skills/router.py`<br>`backend/app/maintenance/cli_box.py`<br>`backend/app/models_mgmt/content_guard.py` | 渡す直前に本文を content_guard（守る資料の指紋）へ通し、写しがあれば断る（照合できないときも断る）。手元のフォルダ・同梱は対象外。CLI は box-egress の許可リストの宛先だけへ出る（API キーなし・定額のログインの写しだけ）。Claude は Read・Glob・Grep だけを許す。symlink・実行ファイル・hooks・導入フック・Tag の隠し文による不合格は下げない（CLI も呼ばない）。NG は確定。監査 skill.deep_check |
 | `sbx-android-sdk` | 箱の OpenCode（sandbox） | backend（FastAPI） | file | 入っている Android SDK（data/tools/android-sdk）を箱へ読み取り専用で bind し、ANDROID_HOME・ANDROID_SDK_ROOT・PATH を渡す（入っていなければ何も足さない） | `path_check` | `backend/app/features/android_sdk.py`<br>`backend/app/maintenance/sandbox.py`<br>`backend/app/integrations/opencode/provider.py`<br>`backend/app/integrations/opencode/usb.py` | 箱からは書き換えられない（読み取り専用）。Gradle のキャッシュは箱の HOME。作業場の箱は通信が中継だけなので依存の取得は通らない |
 | `sbx-host-adb-stop` | 画面（frontend / React） | systemd・Podman・ホストの CLI | subprocess | ホストの adb サーバーを止める（adb kill-server。利用者の権限・shell なし。機器のシートの「ホストの adb を止める」） | `auth` `audit` `approval` | `backend/app/maintenance/devices.py`<br>`backend/app/integrations/opencode/router.py` | 管理者だけ（settings.manage・監査 opencode.host_adb_stop）。止めるのは adb のサーバーだけで、機器・ほかのプロセスには触れない |
@@ -641,6 +647,7 @@ flowchart LR
 | `sandbox_relay` | 箱の中継（sandbox_gateway） |
 | `cli_box` | CLI の箱（Nexarch の Claude・Codex。ネットワークなし） |
 | `skill_quarantine` | スキルの隔離の置き場（data/skills/quarantine。許可までスキルの置き場へ入れない） |
+| `skill_store` | 導入したスキルの置き場（data/skills/versions と、台本を除いた写し delivered） |
 | `skill_box` | スキルの試しの箱（検査用の使い捨て。ネットワークなし・おとりの秘密だけ・読み取り専用のスキル） |
 | `egress_proxy` | 外向きの許可リスト proxy（egress_proxy。CLI の種類ごと） |
 | `test_harness` | テスト管理ハーネス（tools/testharness。囲い・掃除・台帳。./deck.sh tests） |

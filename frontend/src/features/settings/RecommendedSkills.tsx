@@ -6,6 +6,7 @@ import { ExpertHint, useExpert } from "../../components/ExpertSwitch";
 import { useToasts } from "../../stores";
 import { AddSkill } from "./AddSkill";
 import { SkillScanReport, VerdictBadge } from "./SkillScanReport";
+import { SkillGrants, grantsSummary, type Grants } from "./SkillGrants";
 
 /** OpenCode に読ませる手順書。「何を作るか」ではなく「作る前に何を決めるか」を持たせる。 */
 interface Skill {
@@ -29,6 +30,7 @@ interface Skill {
   installed_ref?: string;
   candidate?: { ref: string; version: string } | null;
   previous?: { version: string; ref: string } | null;
+  grants?: Grants;
 }
 interface UpdateResult { id: string; state: string; message: string }
 
@@ -43,6 +45,7 @@ export function RecommendedSkills() {
   const [removing, setRemoving] = useState<Skill | null>(null);
   const [report, setReport] = useState<{ id: string; auto: boolean } | null>(null);
   const [adding, setAdding] = useState(false);
+  const [grantsOpen, setGrantsOpen] = useState<string | null>(null);
   const expert = useExpert();
 
   const { data, isLoading } = useQuery({
@@ -107,6 +110,7 @@ export function RecommendedSkills() {
         OpenCode に読ませる制作手順。有効にしたものだけが、Control Deck から開いた
         セッションで使われます。反映には OpenCode の起動し直しが要ります。
         外から足したものは、検査して許可するまで使われません。
+        箱の Claude・Codex・OpenCode へは、許可した範囲の担い手にだけ渡ります。
       </p>
       {adding && <AddSkill onClose={() => setAdding(false)} onAdded={(id) => { setAdding(false); setReport({ id, auto: true }); }} />}
 
@@ -163,6 +167,9 @@ export function RecommendedSkills() {
                     実行先: {skill.execution.message}
                     {skill.installed && skill.enabled && !skill.effective && " 現在はOpenCodeへ読み込ませません。"}
                   </p>
+                )}
+                {skill.installed && (
+                  <p data-skill-grants-summary className="mt-1 text-[11px] text-zinc-500">渡す先: {grantsSummary(skill.grants)}</p>
                 )}
                 <p className="mt-1 text-[10px] text-zinc-400">
                   {skill.installed
@@ -233,6 +240,16 @@ export function RecommendedSkills() {
                     有効化
                   </button>
                 )}
+                {skill.installed && (
+                  <button
+                    data-skill-grants-open
+                    onClick={() => setGrantsOpen(grantsOpen === skill.id ? null : skill.id)}
+                    aria-expanded={grantsOpen === skill.id}
+                    className={`${btn} bg-zinc-100 text-zinc-700 hover:bg-zinc-200 dark:bg-zinc-800 dark:text-zinc-200`}
+                  >
+                    渡す範囲
+                  </button>
+                )}
                 <button
                   data-skill-report-open
                   onClick={() => setReport(report?.id === skill.id ? null : { id: skill.id, auto: false })}
@@ -261,6 +278,9 @@ export function RecommendedSkills() {
                 )}
               </div>
             </div>
+            {grantsOpen === skill.id && skill.installed && (
+              <SkillGrants id={skill.id} grants={skill.grants} failed={skill.scan?.verdict === "不合格"} />
+            )}
             {report?.id === skill.id && (
               <SkillScanReport skill={skill} autoStart={report.auto} onClose={() => setReport(null)} />
             )}

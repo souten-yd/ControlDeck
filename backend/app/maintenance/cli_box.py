@@ -285,6 +285,9 @@ class Run:
     account_env: dict[str, str] | None = None
     id: str = field(default_factory=lambda: secrets.token_hex(5))
     profile: str = ""
+    # 許可したスキルを渡すか（段 4）。False（既定）= 渡さない・None = 範囲に cli_box がある全部・集合 = その id だけ（Nexarch の役割ごと）
+    skills: bool | set[str] | None = False
+    skill_context: dict | None = None
 
     def __post_init__(self) -> None:
         if self.cli_id not in PROFILE_OF:
@@ -336,6 +339,32 @@ class Run:
             time.sleep(0.25)
         raise BoxError(f"ControlDeck の中継が起動しませんでした（journalctl --user -u {self.relay_unit}）")
 
+    def skills_dir(self) -> Path:
+        """この CLI がスキルを読む実行ごとの置き場。Claude は設定フォルダの skills、Codex は HOME の .agents/skills（公式の文書）。"""
+        return self.config_dir / "skills" if self.cli_id == "claude" else self.home / ".agents" / "skills"
+
+    def stage_skills(self) -> list[Path]:
+        """許可の範囲に cli_box があるスキルを、実行ごとの HOME へ写す（台本を渡さない許可は台本を除く・ハッシュを照らす）。
+        置いたフォルダを返す。呼び出し側がそれぞれ読み取り専用でつなぐ。使った記録は監査 `skill.use`。"""
+        if self.skills is False or self.cli_id not in ("claude", "codex"):
+            return []
+        from app.skills import delivery
+
+        try:
+            given = delivery.resolve("cli_box", None if self.skills in (None, True) else set(self.skills))
+            placed = delivery.stage(given, self.skills_dir())
+        except Exception:  # noqa: BLE001 - スキルの都合で実行を止めない
+            log.exception("スキルを箱へ置けませんでした")
+            return []
+        if placed and self.cli_id == "claude":     # スキルの本文の !`コマンド` を走らせない（設計書 6.3）
+            settings = self.config_dir / "settings.json"
+            settings.write_text(json.dumps({"disableSkillShellExecution": True}), encoding="utf-8")
+        names = {path.name for path in placed}
+        delivery.record_use(self.cli_id, self.id, [item for item in given
+                                                    if any(n in names for n, _f in delivery.skill_folders(item.path, item.skill_id))],
+                            context=self.skill_context)
+        return placed
+
     def finish(self, command: list[str], *, exe: str, env: dict[str, str] | None = None,
                writable_files: list[Path] = (), readonly_extra: list[Path] = (),
                ) -> tuple[list[str], dict[str, str], Callable[[], None]]:
@@ -353,6 +382,7 @@ class Run:
         egress = ensure_egress(self.profile)
         if self.source is not None:
             stage_login(self.cli_id, self.source, self.config_dir, self.account_env)
+        skill_dirs = self.stage_skills()
         forwarder = self.sock_dir / "box_forward.py"
         shutil.copyfile(Path(__file__).with_name("box_forward.py"), forwarder)
         mappings = ["--map", f"{EGRESS_PORT}={egress}"]
@@ -382,7 +412,7 @@ class Run:
             del box_env[key]                       # API キーは定額のログインだけにするため、箱へ渡さない
         git_writable, git_readonly = provider._git_worktree_mounts(self.cwd)  # noqa: SLF001
         overlays = provider._worktree_dependency_overlays(self.cwd)  # noqa: SLF001
-        readonly = [self.sock_dir, egress.parent, *_cli_mounts(exe), *git_readonly, *readonly_extra]
+        readonly = [self.sock_dir, egress.parent, *_cli_mounts(exe), *git_readonly, *readonly_extra, *skill_dirs]
         if self._relay:
             readonly += [Path(sys.prefix), BRIDGE_DIR]           # ControlDeck の MCP の橋渡し（python）
         writable = [self.home, *git_writable, *writable_files]

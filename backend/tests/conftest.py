@@ -234,11 +234,12 @@ class _FakeBoxRun:
     """CLI の箱（podman・systemd）を使わない身代わり。コマンドをそのまま返し、箱の外の中継・proxy は起こさない。
     箱そのものの試験は test_cli_box.py（`real_cli_box` の印を付けた試験は本物を使う）。"""
 
-    def __init__(self, cli_id, cwd, *, readonly=False, account_env=None):
+    def __init__(self, cli_id, cwd, *, readonly=False, account_env=None, skills=False, skill_context=None):
         import tempfile
         from pathlib import Path
 
         self.cli_id, self.cwd, self.readonly, self.account_env = cli_id, cwd, readonly, account_env
+        self.skills, self.skill_context = skills, skill_context
         self.sock_dir = Path(tempfile.mkdtemp(prefix="fake-clibox-"))
         self.relays: list[dict] = []
         _FakeBoxRun.last = self

@@ -306,6 +306,29 @@ def approve(
     return result
 
 
+class GrantsBody(BaseModel):
+    scope: list[str] | None = None
+    scripts: bool | None = None
+
+
+@router.post("/{skill_id}/grants")
+def grants(
+    skill_id: str,
+    body: GrantsBody,
+    request: Request,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_permission("settings.manage")),
+):
+    """許可の範囲（どの担い手に渡すか・台本も渡すか）を変える。次の実行から効く（動いている実行へは渡し済み）。"""
+    try:
+        result = registry.set_grants(skill_id, scope=body.scope, scripts=body.scripts)
+    except registry.SkillError as exc:
+        raise _fail(exc) from exc
+    audit.record(db, "skill.grants", user=user, resource_type="skill", resource_id=skill_id, request=request,
+                 metadata={"grants": result.get("grants")})
+    return result
+
+
 @router.post("/{skill_id}")
 def apply(
     skill_id: str,
