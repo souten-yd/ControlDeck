@@ -347,3 +347,9 @@
   - 本当の不合格（指紋が違う）で再挑戦が尽きたら、一度だけ hard の役割の候補の順で今の担い手より前のもの（載っていなければ最初の使える候補）へ格上げ（`_stronger_member`）。`local_only` はローカルの候補だけ・回復待ちの候補は使わない。
 - **試験**: `backend/tests/test_commander_team_check_errors.py`。
 - **担当**: Claude
+
+## [未対応] 外部スキルの取得が外への出口の関所とルートマップを通っていない・取り込む前の検査が無い（根本）
+- **経緯**: 2026-12-01、スキルの仕組みの設計（`docs/design-skill-system.md`）の棚卸しで分かった。`backend/app/skills/registry.py` の `_clone_git` は `git fetch` を subprocess で直に呼び、`web_collector/egress`（`pinned_client`）を通らない。ルートマップにスキルの取得・担い手への渡しのルートが無い。取り込みの検査は「symlink が無い・SKILL.md がある・commit が一致」だけで、置いた後の書き換えも分からない（中身のハッシュを覚えていない）。
+- **状況**: いま外から取るのは目録に固定した 1 本（blender-skills・commit 固定）だけで、利用者が URL を足す口は無いので、直ちに害は無い。利用者が自由にスキルを足せるようにする前に直す必要がある。
+- **対処**: 設計書の段 1（取得を `pinned_client` へ・隔離の置き場・静的な検査・ハッシュの記録・ルートを地図へ）。検査の試作と比較は `tools/skill-scan-proto/`・`~/ControlDeck-評価/2026-12-01-スキルの事前検査の試作.md`。
+- **担当**: Claude（設計の承認の後に実装）

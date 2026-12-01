@@ -5,7 +5,7 @@
 画面・API・ファイル・オプション機能がどの機能にも属さない、2 つの機能が同じパスを持つ、などは `./deck.sh feature-map --check`（dev-check の 1 項目）が落とす。
 関数単位の地図は作らない。同じ内容は画面（ルートマップの「機能」）と `GET /api/v1/feature-map` でも引ける。
 
-- 機能: 34 件、画面: 29 本、API: 778 本、ファイル: 789 件、資料: 91 件、オプション機能: 31 件、ルートマップのルート: 136 本
+- 機能: 34 件、画面: 29 本、API: 778 本、ファイル: 789 件、資料: 92 件、オプション機能: 31 件、ルートマップのルート: 136 本
 - どの機能にも属さない: API 0・画面 0・ファイル 0・オプション機能 0（資料 1・backend の試験 8・E2E 29 は持ち主が決まらないだけで不合格にしない）
 
 ## 開発
@@ -27,7 +27,7 @@
 | AI Assistant（`assistant`） | `/assistant` | 29 | 57 | 12 | 33 | 7 | 12 |
 | 音声（入力・読み上げ）（`speech`） | - | 8 | 13 | 3 | 0 | 3 | 2 |
 | 会話の記憶（`memory`） | - | 10 | 6 | 0 | 0 | 0 | 1 |
-| Skills（`skills`） | - | 2 | 6 | 2 | 0 | 0 | 0 |
+| Skills（`skills`） | - | 2 | 6 | 2 | 0 | 1 | 0 |
 | Knowledge（`knowledge`） | `/knowledge`<br>`/knowledge/flow` | 37 | 65 | 27 | 6 | 6 | 11 |
 | Patent（`patents`） | `/patents`<br>`/patents/:id` | 42 | 23 | 6 | 3 | 0 | 4 |
 | Models（`models`） | `/models` | 93 | 69 | 72 | 18 | 10 | 14 |
@@ -190,6 +190,7 @@ AI。AI に渡す技能（同梱・登録）
 - API（2 本）: `/skills`（1）、`/skills/{skill_id}`（1）
 - ファイル（6 件）: `backend/app/skills/`（5）、`frontend/src/features/settings/`（1）
 - 試験（backend 2 件）: `test_skill_execution.py`、`test_skills.py`
+- 資料: `docs/design-skill-system.md`
 
 ### Knowledge（`knowledge`）
 
