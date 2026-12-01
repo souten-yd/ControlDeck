@@ -402,7 +402,13 @@ def test_web_run_allocates_localhost_port_and_substitutes_argv(admin_client, tmp
     monkeypatch.setattr(runs.shutil, "which", lambda value: f"/usr/bin/{value}")
     calls: list[list[str]] = []
 
+    real_run = runs.subprocess.run
+
     def fake_run(argv, **kwargs):
+        # runs.subprocess は全体で共有する module。常駐の別のスレッド（sensors -j など）の呼び出しまで
+        # 吸い込まないよう、対象の systemd-run だけを差し替える（台帳 #30）。
+        if not (argv and argv[0] == "/usr/bin/systemd-run"):
+            return real_run(argv, **kwargs)
         calls.append(argv)
         return SimpleNamespace(returncode=0, stdout="", stderr="")
 
