@@ -24,7 +24,10 @@ from app.resources.schema import ResourceRequest
 
 
 @pytest.fixture(autouse=True)
-def _fresh(monkeypatch):
+def _fresh(monkeypatch, tmp_path):
+    # 負荷の記録の置き場は試験ごとに別にする（全体の実行では、前の試験が同じ置き場へ書いた LLM の記録が混ざって揺れた。2026-12-02）
+    loadstore.close()
+    monkeypatch.setattr(loadstore, "path", lambda: tmp_path / "load.sqlite3")
     llm_trace.reset()
     llm_trace.enabled = True
     yield
