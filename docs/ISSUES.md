@@ -16,6 +16,7 @@
 - **対処（2026-12-02・feat/opencode-skill-scripts）**:
   - ① 済み: OpenCode へは、許可の「台本も渡す」が入でも、スキルごとの `grants.opencode_scripts` を利用者が明示したものにだけ台本を渡す（既定・既存の記録は台本なし。箱の Claude・Codex は今どおり）。画面（Settings → スキルの渡す範囲）に「OpenCode にも台本を渡す」。
   - ② 実機評価と影の実装: pasta `-T <中継>,-o 127.0.0.1` で pod の外向き（TCP・UDP・LAN）が塞がり、-T と -p は生きる。関所経由の遅れは見えない。AI アシスタントの OpenCode の pod は設定 `pod_egress_gate`（既定は切）で、外向きを関所（egress_proxy の opencode の許可リスト）だけにできる。評価は `~/ControlDeck-評価/2026-12-02-OpenCodeの箱を関所に通す評価.md`。
+  - ③ 本物の OpenCode v2.4.3 と Zen 無料枠の実機確認（2026-12-02・評価の追記）: 関所経由の会話 4 回・直 2 回すべて成功。開始〜応答は直 2.6〜3.5 秒・関所 3.1〜5.4 秒でモデルの揺れの範囲。関所は opencode.ai 以外（models.opencode.ai・models.dev・npm・git・任意サイト・IP 直指定）を断り記録する。直し: gate のとき `OPENCODE_DISABLE_MODELS_FETCH=1`（モデル一覧の取得が毎回 3 回断られていた）。未確認: bun が NO_PROXY で中継へ直に行くか（curl は確認済み・本体につないだ実会話は未）、開発の作業場の pod（未対応）。
   - 残り（利用者の判断）: 本物の OpenCode と Zen の会話・webfetch を使う作業で止まる物を使い捨ての環境で確かめてから `pod_egress_gate` を入にする。開発の作業場（`sandbox.ensure_pod`）の pod は未対応。
 - **担当**: Claude。
 
