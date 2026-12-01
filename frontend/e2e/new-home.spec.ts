@@ -216,10 +216,10 @@ test("新しいホーム: 要対応が 0 になると祝い（粒 12 個）。10
   await page.evaluate(() => { const w = window as unknown as { __b: number[] }; w.__b = [];
     new MutationObserver(() => { if (document.querySelectorAll(".hm-burst i").length === 12) w.__b.push(Date.now()); }).observe(document.querySelector(".hm-burst")!, { childList: true }); });
   expect(await page.getByTestId("home-burst").locator("i").count()).toBe(0);              // 最初の表示では出ない
-  await expect(page.getByTestId("home-status-head")).toHaveText("要対応 2 件");
+  await expect(page.getByTestId("home-status-head")).toHaveText("要対応 2");
   mock.set({ attention: [] });
   await refocus(page);                    // 窓へ戻った時の取り直し
-  await expect(page.getByTestId("home-status-head")).toHaveText("すべて順調", { timeout: 10_000 });
+  await expect(page.getByTestId("home-status-head")).toHaveText("順調", { timeout: 10_000 });
   await expect(page.getByTestId("home-burst")).toHaveAttribute("data-count", "12");
   expect(await page.getByTestId("home-burst").locator("i").count()).toBe(12);
   await expect(page.getByTestId("home-attention-empty")).toBeVisible();
@@ -227,10 +227,10 @@ test("新しいホーム: 要対応が 0 になると祝い（粒 12 個）。10
   await page.waitForTimeout(1300);
   mock.set({ attention: attentionItems });
   await refocus(page);
-  await expect(page.getByTestId("home-status-head")).toHaveText("要対応 2 件", { timeout: 10_000 });
+  await expect(page.getByTestId("home-status-head")).toHaveText("要対応 2", { timeout: 10_000 });
   mock.set({ attention: [] });
   await refocus(page);
-  await expect(page.getByTestId("home-status-head")).toHaveText("すべて順調", { timeout: 10_000 });
+  await expect(page.getByTestId("home-status-head")).toHaveText("順調", { timeout: 10_000 });
   await page.waitForTimeout(300);
   const times = await page.evaluate(() => (window as unknown as { __b: number[] }).__b);
   expect(times.length).toBeGreaterThanOrEqual(1);
@@ -244,7 +244,7 @@ for (const [name, opt] of [["設定で祝いを切る", { celebrate: false, moti
     const mock = await open(page, 1280, 720, "light", opt);
     mock.set({ attention: [] });
     await refocus(page);
-    await expect(page.getByTestId("home-status-head")).toHaveText("すべて順調", { timeout: 10_000 });
+    await expect(page.getByTestId("home-status-head")).toHaveText("順調", { timeout: 10_000 });
     await page.waitForTimeout(400);
     expect(await page.getByTestId("home-burst").locator("i").count()).toBe(0);
   });
@@ -316,4 +316,55 @@ test("新しいホーム: 動きが控えめなら繰り返しの動きが無い
     return t?.iterations === Infinity && el?.closest(".hm") && !el.closest(".nw") && !el.closest(".cd-calm") && !el.classList.contains("cd-calm");
   }).map((a) => ((a.effect as KeyframeEffect).target as Element).className.toString()));
   expect(infinite, "控えめでは繰り返しの動きが無い（テロップ・小さな明滅を除く）").toEqual([]);
+});
+
+// 目的: 状態の帯が 1 行の細い帯（高さ ≤ 56px）で、はみ出し・文字の切れが無く、要対応を押すと要対応のカードへ移り、狭い幅では優先の低いチップから省かれること。
+// 根拠: 利用者の要望（2026-12-01「要対応と生成中を 1 行に・高さ方向に細く」）。優先 LLM > ジョブ > アプリ > 電力 > 電気代 > 稼働。省いた物は下のカードに同じ値がある。
+for (const [w, h] of SIZES) for (const scheme of ["light", "dark"] as const) {
+  test(`状態の帯: ${w}x${h} ${scheme} は 1 行で細く、切れ・はみ出しが無い`, async ({ page, context }) => {
+    test.skip(!hasSession(), "E2E credentials required");
+    await establishSession(page, context);
+    await open(page, w, h, scheme, { motion: "calm" });
+    const band = page.getByTestId("home-status");
+    const m = await band.evaluate((el) => {
+      const r = el.getBoundingClientRect();
+      const chips = [...el.querySelectorAll<HTMLElement>(".hm-chip")];
+      const track = el.querySelector<HTMLElement>(".hm-chips")!;
+      const btn = el.querySelector<HTMLElement>(".hm-hero-btn")!;
+      const shown = chips.filter((c) => !c.hidden);
+      const tops = [...btn.children, ...shown].map((c) => Math.round(c.getBoundingClientRect().top + c.getBoundingClientRect().height / 2));
+      return { h: r.height, left: r.left, right: r.right, vw: window.innerWidth, trackOver: track.scrollWidth - track.clientWidth, bandOver: el.scrollWidth - el.clientWidth,
+        rowSpread: Math.max(...tops) - Math.min(...tops), shown: shown.length, total: chips.length,
+        hiddenFromBack: chips.map((c) => (c.hidden ? "T" : "F")).join("") };
+    });
+    expect(m.h, `高さ ${m.h}`).toBeLessThanOrEqual(56);
+    expect(m.left).toBeGreaterThanOrEqual(0); expect(m.right).toBeLessThanOrEqual(m.vw);
+    expect(m.trackOver, "チップが切れていない").toBeLessThanOrEqual(1);
+    expect(m.bandOver).toBeLessThanOrEqual(1);
+    expect(m.rowSpread, "全部が 1 行").toBeLessThanOrEqual(6);
+    expect(m.shown).toBeGreaterThanOrEqual(1);
+    // 省くのは後ろから（隠れた物の後ろに見える物が無い）
+    expect(m.hiddenFromBack).toMatch(/^F+(T*)$/);
+    if (w >= 1280) expect(m.shown, "PC は全部出る").toBe(m.total);
+    if (w === 320) expect(m.shown, "320 は一部が省かれる").toBeLessThan(m.total);
+    if (w >= 1280) {
+      const s = await page.getByTestId("home-grid").evaluate((el) => { const x = el.closest("[data-shell-main]")!; return [x.scrollHeight, x.clientHeight]; });
+      expect(s[0], `スクロールなし（${s}）`).toBeLessThanOrEqual(s[1]);
+    }
+    if (SHOTS) await page.screenshot({ path: `${SHOTS}/band-${w}x${h}-${scheme}.png` });
+  });
+}
+
+test("状態の帯: 要対応を押すと要対応のカードへ移る・チップの優先（LLM が最後まで残る）", async ({ page, context }) => {
+  test.skip(!hasSession(), "E2E credentials required");
+  await establishSession(page, context);
+  await open(page, 320, 700, "light", { motion: "calm" });
+  await expect(page.getByTestId("home-status-head")).toHaveText("要対応 2");
+  const order = await page.getByTestId("home-status").locator(".hm-chip").evaluateAll((els) => els.map((e) => (e as HTMLElement).textContent));
+  expect(order[0]).toMatch(/待機中|生成中|未ロード/);          // 先頭（最優先）は LLM の状態
+  expect(await page.getByTestId("home-status").locator(".hm-chip").first().isVisible()).toBe(true);
+  await page.getByTestId("home-status-btn").click();
+  await page.waitForTimeout(900);
+  const r = await page.getByTestId("home-attention").evaluate((el) => { const b = el.getBoundingClientRect(); return b.top < window.innerHeight && b.bottom > 0; });
+  expect(r, "要対応のカードが画面に入る").toBe(true);
 });

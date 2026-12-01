@@ -1,6 +1,6 @@
 /** ① いまの状態: 「すべて順調／要対応 n 件」の一言と、LLM・ジョブ・アプリ・電力・今日の電気代・稼働時間。
  *  要対応が 0 になった時・ジョブが成功で終わった時に、丸が弾んで小さな祝い（最初の表示・失敗では出さない）。 */
-import { useEffect, useRef } from "react";
+import { useEffect, useLayoutEffect, useRef } from "react";
 import { selectApps, selectAttention, selectCloud, selectHost, selectJobs, selectRuntimes, useHomeSummary } from "../../api/homeSummary";
 import { useMetrics } from "../../stores";
 import { useUxPrefs } from "../../stores/uxPrefs";
@@ -51,27 +51,49 @@ export function StatusBand({ state }: { state: "attention" | "ok" | "idle" | "lo
     if (done) celebrate(orb.current, burst.current, cheer);
   }, [jobs, cheer]);
 
-  const head = state === "loading" ? "読み込み中" : n > 0 ? `要対応 ${n} 件` : "すべて順調";
-  const sub = state === "loading" ? "" : n > 0 ? "ほかは順調に動いています" : busy ? "ローカル LLM が生成しています" : endpoints.length ? "モデルは待機中です" : "動いているモデルはありません";
+  const head = state === "loading" ? "読み込み中" : n > 0 ? `要対応 ${n}` : "順調";
+  const hint = state === "loading" ? "" : n > 0 ? `要対応 ${n} 件。押すと要対応のカードへ移ります` : busy ? "すべて順調・ローカル LLM が生成しています" : "すべて順調";
+  const goAttention = () => {
+    const el = document.querySelector<HTMLElement>("[data-testid=home-attention]");
+    if (!el || getComputedStyle(el).display === "none") return;
+    el.scrollIntoView({ behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth", block: "nearest" });
+  };
+
+  // 右のチップ: 入りきらない物を後ろから省く（優先 LLM > ジョブ > アプリ > 電力 > 電気代 > 稼働）。省いた物は下のカードに同じ値がある。
+  const track = useRef<HTMLUListElement>(null);
+  useLayoutEffect(() => {
+    const el = track.current;
+    if (!el) return;
+    let raf = 0;
+    const fit = () => {
+      const chips = [...el.children] as HTMLElement[];
+      for (const c of chips) c.hidden = false;
+      for (let k = chips.length - 1; k > 0 && el.scrollWidth > el.clientWidth; k--) chips[k].hidden = true;
+    };
+    const again = () => { cancelAnimationFrame(raf); raf = requestAnimationFrame(fit); };
+    fit();
+    const ro = new ResizeObserver(again);
+    ro.observe(el);
+    return () => { ro.disconnect(); cancelAnimationFrame(raf); };
+  });
   return (
     <section className="hm-card hm-hero" style={{ "--i": 0 } as React.CSSProperties} aria-label="いまの状態" data-testid="home-status">
-      <div className="hm-orb" ref={orb} aria-hidden>
-        <span className="hm-orb-ring" />
-        <HomeIcon name="check" className="hm-orb-ok" />
-        <span className="hm-orb-n num">{n > 0 ? n : ""}</span>
-        <span className="hm-burst" ref={burst} data-testid="home-burst" />
-      </div>
-      <div className="hm-hero-text">
-        <p className="hm-hero-h" data-testid="home-status-head" role="status">{head}</p>
-        <p className="hm-hero-s">{sub}</p>
-      </div>
-      <ul className="hm-facts" aria-label="要約">
-        <li><StatusDot tone={llm.tone} /><b>{llm.text}</b><span className="k">ローカル LLM</span></li>
-        <li><b className="num"><Count value={jobCount} /></b><span className="k">ジョブ</span></li>
-        <li><b className="num"><Count value={apps?.running} /></b><span className="k">アプリ</span></li>
-        <li className="hm-f-opt"><b className="num"><Count value={watts == null ? null : Math.round(watts)} /> W</b><span className="k">消費電力</span></li>
-        <li className="hm-f-opt"><b className="num">約 <Count value={power?.today_cost_yen == null ? null : Math.round(power.today_cost_yen)} /> 円</b><span className="k">今日の電気代</span></li>
-        <li className="hm-f-opt2"><b className="num">{uptime == null ? "—" : formatUptime(uptime)}</b><span className="k">稼働</span></li>
+      <button type="button" className="hm-hero-btn" onClick={goAttention} title={hint} aria-label={hint || head} data-testid="home-status-btn">
+        <span className="hm-orb" ref={orb} aria-hidden>
+          <span className="hm-orb-ring" />
+          <HomeIcon name="check" className="hm-orb-ok" />
+          <span className="hm-orb-n" />
+          <span className="hm-burst" ref={burst} data-testid="home-burst" />
+        </span>
+        <span className="hm-hero-h" data-testid="home-status-head" role="status">{head}</span>
+      </button>
+      <ul className="hm-chips" ref={track} aria-label="要約">
+        <li className="hm-chip" title="ローカル LLM"><StatusDot tone={llm.tone} /><b>{llm.text}</b></li>
+        <li className="hm-chip"><b className="num"><Count value={jobCount} /></b><span className="k">ジョブ</span></li>
+        <li className="hm-chip"><b className="num"><Count value={apps?.running} /></b><span className="k">アプリ</span></li>
+        <li className="hm-chip"><b className="num"><Count value={watts == null ? null : Math.round(watts)} /></b><span className="k">W</span></li>
+        <li className="hm-chip" title="今日の電気代"><span className="k">約</span><b className="num"><Count value={power?.today_cost_yen == null ? null : Math.round(power.today_cost_yen)} /></b><span className="k">円</span></li>
+        <li className="hm-chip" title="稼働時間"><span className="k">稼働</span><b className="num">{uptime == null ? "—" : formatUptime(uptime)}</b></li>
       </ul>
     </section>
   );

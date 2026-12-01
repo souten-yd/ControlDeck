@@ -56,45 +56,40 @@
     .hm-news { grid-column: span 7; } .hm-act { grid-column: span 5; }   /* 入口のカードは無くした（2026-12-01）。ニュースを動いているものより先（左）に */
   }
 }
-@container hm (max-width: 1099px) { .hm-facts li.hm-f-opt2, .hm-opt-w { display: none !important; } }
+@container hm (max-width: 1099px) { .hm-opt-w { display: none !important; } }
 @media (min-height: 960px) { @container hm (min-width: 940px) { .hm-home { --pad: 18px; --gap: 14px; } } }
 @media (max-height: 800px) { @container hm (min-width: 940px) {
   .hm-opt-h { display: none !important; } .hm-stats b { font-size: 16px; } .hm-gpu-info { gap: 7px; } .hm-card-h { margin-bottom: 7px; }
   .hm-home { padding-block: 12px; } .hm-power { margin-top: 8px; padding-top: 8px; } .hm-lead { margin: 8px 0 4px; }
 } }
 
-/* ① いまの状態 */
-.hm-hero { flex-direction: row; align-items: center; gap: 14px; padding: 10px 16px; overflow: visible; flex-wrap: wrap; }
-.hm-orb { --c: var(--cd-warn); --cs: var(--warn-soft); position: relative; width: 34px; height: 34px; flex: none; display: grid; place-items: center; border-radius: 50%; background: var(--cs); color: var(--c); transition: background var(--t-slow), color var(--t-slow); }
-.hm-home[data-state="ok"] .hm-orb, .hm-home[data-state="idle"] .hm-orb { --c: var(--cd-ok); --cs: var(--ok-soft); }
-.hm-orb-ring { position: absolute; inset: 0; border-radius: 50%; border: 2px solid var(--c); opacity: .5; animation: hm-breathe 3.2s ease-in-out infinite; }
+/* ① いまの状態: 1 行の細い帯（左に要対応の丸＋短い文、右に小さなチップ。入りきらない物は後ろから省く）。
+   左端の細い縦線とうすいグラデーションが状態の色（要対応＝橙・生成中＝accent・順調＝緑）。 */
+.hm-hero { --bc: var(--cd-ok); --bs: var(--ok-soft); flex-direction: row; align-items: center; gap: 10px; padding: 0 12px 0 14px; min-height: 44px; height: 44px; overflow: visible; position: relative;
+  background: linear-gradient(90deg, var(--bs), transparent 55%), var(--cd-surface); }
+.hm-hero::before { content: ""; position: absolute; left: 0; top: 9px; bottom: 9px; width: 3px; border-radius: 0 3px 3px 0; background: var(--bc); transition: background var(--t-slow); }
+.hm-home[data-state="attention"] .hm-hero { --bc: var(--cd-warn); --bs: var(--warn-soft); }
+.hm-home[data-state="ok"] .hm-hero { --bc: var(--cd-accent); --bs: var(--accent-soft); }
+.hm-hero-btn { all: unset; box-sizing: border-box; display: inline-flex; align-items: center; gap: 8px; flex: none; height: 100%; cursor: pointer; white-space: nowrap; border-radius: var(--r-in); }
+.hm-hero-btn:focus-visible { outline: 2px solid var(--cd-accent); outline-offset: -2px; }
+.hm-orb { --c: var(--bc); position: relative; width: 20px; height: 20px; flex: none; display: grid; place-items: center; border-radius: 50%; background: color-mix(in srgb, var(--bc) 18%, transparent); color: var(--bc); transition: background var(--t-slow), color var(--t-slow); }
+.hm-orb-ring { position: absolute; inset: 0; border-radius: 50%; border: 2px solid var(--bc); opacity: .5; animation: hm-breathe 3.2s ease-in-out infinite; }
 .hm-orb-ok, .hm-orb-n { grid-area: 1 / 1; transition: opacity var(--t-base), transform var(--t-base) var(--spring); }
-.hm-orb-ok { font-size: 21px; stroke-width: 2.4; opacity: 0; transform: scale(.4); }
-.hm-orb-n { font-size: 17px; font-weight: 700; line-height: 1; }
+.hm-orb-ok { font-size: 13px; stroke-width: 2.6; opacity: 0; transform: scale(.4); }
+.hm-orb-n { width: 8px; height: 8px; border-radius: 50%; background: var(--bc); }
 .hm-home[data-state="ok"] .hm-orb-ok, .hm-home[data-state="idle"] .hm-orb-ok { opacity: 1; transform: none; }
 .hm-home[data-state="ok"] .hm-orb-n, .hm-home[data-state="idle"] .hm-orb-n { opacity: 0; transform: scale(.4); }
 .hm-burst { position: absolute; inset: 0; pointer-events: none; }
 .hm-burst i { position: absolute; left: 50%; top: 50%; width: 6px; height: 6px; margin: -3px; border-radius: 50%; background: var(--c2, var(--cd-ok)); opacity: 0; animation: hm-pop 760ms var(--ease) both; }
-.hm-hero-text { min-width: 0; }
-.hm-hero-h { font-size: 16px; font-weight: 700; letter-spacing: -.01em; white-space: nowrap; }
-.hm-hero-s { font-size: 11px; color: var(--cd-ink-3); white-space: nowrap; }
-.hm-facts { width: 100%; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); border-top: 1px solid var(--cd-line); padding-top: 7px; min-width: 0; }
-.hm-facts li { display: grid; grid-template-columns: auto auto; justify-content: start; column-gap: 6px; align-items: center; padding: 0 8px; border-left: 1px solid var(--cd-line); white-space: nowrap; min-width: 0; }
-.hm-facts li:first-child { border-left: 0; padding-left: 0; }
-.hm-facts li b { font-size: 13px; font-weight: 650; grid-row: 1; grid-column: 2; }
-.hm-facts li .hm-dot { grid-row: 1; grid-column: 1; }
-.hm-facts li:not(:has(.hm-dot)) b { grid-column: 1 / -1; }
-.hm-facts li .k { grid-row: 2; grid-column: 1 / -1; font-size: 10px; overflow: hidden; text-overflow: ellipsis; }
-.hm-facts li.hm-f-opt, .hm-facts li.hm-f-opt2 { display: none; }
-@container hm (min-width: 640px) {
-  .hm-hero { flex-wrap: nowrap; padding: 10px 16px; }
-  .hm-orb { width: 40px; height: 40px; } .hm-hero-h { font-size: 17px; }
-  .hm-facts { margin-left: auto; width: auto; display: flex; align-items: stretch; border-top: 0; padding-top: 0; }
-  .hm-facts li { padding: 0 16px; } .hm-facts li:first-child { border-left: 1px solid var(--cd-line); padding-left: 16px; } .hm-facts li:last-child { padding-right: 0; }
-  .hm-facts li b { font-size: 15px; } .hm-facts li .k { font-size: 11px; }
-  .hm-facts li.hm-f-opt, .hm-facts li.hm-f-opt2 { display: grid; }
-}
-@container hm (min-width: 640px) and (max-width: 939px) { .hm-facts li.hm-f-opt2 { display: none; } .hm-facts li { padding: 0 12px; } }
+.hm-hero-h { font-size: 15px; font-weight: 700; letter-spacing: -.01em; white-space: nowrap; }
+.hm-chips { flex: 1 1 0; min-width: 0; display: flex; justify-content: flex-start; align-items: center; gap: 6px; overflow: hidden; white-space: nowrap; }
+.hm-chip { flex: none; display: inline-flex; align-items: center; gap: 4px; height: 24px; padding: 0 9px; border-radius: 999px; border: 1px solid var(--cd-line); background: color-mix(in srgb, var(--cd-surface) 70%, transparent); font-size: 12px; }
+.hm-chip[hidden] { display: none; }
+.hm-chips > .hm-chip:not([hidden]):first-of-type { margin-left: auto; }
+.hm-chip b { font-weight: 650; font-size: 12px; }
+.hm-chip .k { font-size: 11px; }
+.hm-chip:first-child { border-color: color-mix(in srgb, var(--bc) 35%, var(--cd-line)); }
+@container hm (min-width: 640px) { .hm-hero { padding: 0 16px 0 18px; gap: 14px; } .hm-hero-h { font-size: 16px; } .hm-chips { gap: 8px; } .hm-chip { height: 26px; padding: 0 11px; } }
 
 /* ② GPU とモデル */
 .hm-gpu-body { flex: 1; min-height: 0; display: flex; align-items: center; gap: 12px; }
