@@ -1,0 +1,425 @@
+"""AI アシスタント（MCP）が Noesis（ハブ）を使う道具 3 本の中身: noesis_search・noesis_read・noesis_changes。
+
+2026-12-01 調査（~/ControlDeck-評価/2026-12-01-Noesis活用と足りない機能の調査.md の案 A・H）: 旧 `control_deck.news_knowledge` は窓口 1 本で、返すのが
+「カードの文＋記事の題」だけ。記事の id・URL・本文が無く、続きを掘れなかった。Anthropic の道具設計の指針どおり「見つける → 開く → 変化を見る」の少数の道具に直した
+（旧道具はここへ吸収して消した＝同じ機能に別ルートを作らない）。
+
+- `noesis_search`: 問い（・種類・期間・件数）→ 短い一覧。各行に ref（記事 d<id>・物 t<id>・出来事 e<id>）・日付・出どころ・題・1 行の要点。ハブの `/retrieve/seeds`（1 回）。
+- `noesis_read`: ref → 中身。記事はハブの `GET /items/{id}`、物は `/things/context`、出来事は `/events/{id}`。`detail=concise|detailed` で長さを変える。
+- `noesis_changes`: 物か語 → 変化・食い違い（`/watch/changes`）。`metric`・`cond` を渡すと条件つきの数値（`/metrics/compare`。条件違いは平均しない）も。
+
+守る資料（AGENTS.md「守るデータ」・案 H）: MCP の相手のモデルは分からない（cloud とみなす）ので、3 本とも **公開の区分だけ**（`confidential: false`）。
+見張り（`/watch` の一覧）・好み・調査の記録（`/research`）・金庫の分野は **出さない**（次の段で「ローカル LLM のときだけ」を作る）。`noesis_changes` は必ず物を指定して呼び、
+見張りの一覧を引かない。返す前に、行ごとに区分を見て（public 以外は落とす）`protection.is_protected_doc` を通す。ハブへは読む API だけ・LAN（hub_link.call）。
+エラーは例外にせず `{"is_error": true, "error", "fix"}`（MCP の橋は HTTP エラーを握りつぶすので、直せる文を本文で返す）。
+"""
+from __future__ import annotations
+
+import logging
+import math
+import re
+import time
+from collections import OrderedDict
+from datetime import datetime, timedelta, timezone
+
+from app.knowledge import protection
+from app.news import hub_link
+
+logger = logging.getLogger("control_deck.knowledge.noesis_tools")
+
+SEARCH_TOOL, READ_TOOL, CHANGES_TOOL = "control_deck.noesis_search", "control_deck.noesis_read", "control_deck.noesis_changes"
+TOOLS = (SEARCH_TOOL, READ_TOOL, CHANGES_TOOL)
+
+HEADERS = {"X-Requested-With": "Noesis"}
+KINDS = ("article", "thing", "event")
+_SEED_KIND = {"article": "document", "thing": "entity", "event": "event"}
+REF_RE = re.compile(r"^([dtea])(\d{1,9})$")
+_REF_PREFIX = {"article": "d", "thing": "t", "event": "e"}
+LIMIT_DEFAULT, LIMIT_MAX = 8, 20
+SEARCH_CHARS_MAX = 3_000
+READ_CHARS = {"concise": 2_500, "detailed": 8_000}
+BODY_CHARS = {"concise": 0, "detailed": 4_000}
+CHANGES_CHARS_MAX = 4_000
+NUMBERS_CHARS_MAX = 1_500
+CALL_TIMEOUT = 8.0
+_CARD_REL_LABEL = {"upper": "上位", "lower": "下位", "peers": "仲間", "uses": "使う", "used_by": "使われる", "replaces": "置き換える", "replaced_by": "置き換えられる",
+                   "contradicts": "矛盾", "other": "その他"}
+_SEED_NAME_VIAS = ("name_exact", "alias_exact", "in_query")
+_REL_RE = re.compile(r"^(\d{1,4})([dhw])$")
+
+
+_ARTICLE_IDS: "OrderedDict[int, int]" = OrderedDict()      # d<文書 id> → 記事 id（ハブの GET /items/{記事 id} は記事の id で読む。検索の結果が持つ article_id を覚える）
+_ARTICLE_IDS_MAX = 4000
+
+
+def _remember(doc_id: int, article_id: object) -> None:
+    try:
+        aid = int(article_id)
+    except (TypeError, ValueError):
+        return
+    _ARTICLE_IDS[doc_id] = aid
+    _ARTICLE_IDS.move_to_end(doc_id)
+    while len(_ARTICLE_IDS) > _ARTICLE_IDS_MAX:
+        _ARTICLE_IDS.popitem(last=False)
+
+
+class ToolInputError(Exception):
+    """入力の誤り。直し方を含む文で返す（道具の本文に載せる）。"""
+
+    def __init__(self, error: str, fix: str) -> None:
+        super().__init__(error)
+        self.error, self.fix = error, fix
+
+
+def error_result(error: str, fix: str) -> dict:
+    return {"is_error": True, "error": error, "fix": fix}
+
+
+def _hub(method: str, path: str, **kwargs):
+    # hub_link.call は呼び出しのたびに引く（試験はこれを偽物のハブに差し替える）
+    return hub_link.call(method, path, headers=HEADERS, timeout=CALL_TIMEOUT, **kwargs)
+
+
+def _clip(text: object, n: int) -> str:
+    s = " ".join(str(text or "").split())
+    return s if len(s) <= n else s[: max(0, n - 1)] + "…"
+
+
+def _day(value: object) -> str:
+    return str(value or "")[:10]
+
+
+def public_row(row: dict) -> bool:
+    """公開だけ通す。区分が public でない・守る資料の検査（protection）に引っかかる行は落とす。区分の欄が無い行（物のカードなど）は公開として扱う（ハブは confidential:false で答える）。"""
+    sensitivity = str(row.get("sensitivity") or "public")
+    if sensitivity != "public":
+        return False
+    return not protection.is_protected_doc({"sensitivity": sensitivity, "ai_use": str(row.get("ai_use") or "allowed")})
+
+
+# ---- 入力の読み取り ----
+
+def parse_when(value: object, name: str) -> datetime | None:
+    """期間の指定。`7d`・`12h`・`2w`（今から遡る）・日付・ISO の日時。空は None。読めなければ ToolInputError（正しい例つき）。"""
+    raw = str(value or "").strip()
+    if not raw:
+        return None
+    now = datetime.now(timezone.utc)
+    m = _REL_RE.fullmatch(raw)
+    if m:
+        n, unit = int(m.group(1)), m.group(2)
+        return now - (timedelta(hours=n) if unit == "h" else timedelta(days=n * (7 if unit == "w" else 1)))
+    try:
+        parsed = datetime.fromisoformat(raw.replace("Z", "+00:00"))
+    except ValueError:
+        raise ToolInputError(f"{name} を読めません: {raw!r}", f"{name} は 7d（7 日前から）・12h・2w・2026-11-20・2026-11-20T00:00:00Z のどれかで渡してください") from None
+    return parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
+
+
+def _iso(dt: datetime) -> str:
+    return dt.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def parse_ref(ref: object) -> tuple[str, int]:
+    text = str(ref or "").strip()
+    m = REF_RE.fullmatch(text.lower())
+    if not m:
+        raise ToolInputError(f"ref の形が違います: {text!r}", "ref は noesis_search が返す d123（記事）・t45（物）・e6（出来事）の形（a45 は noesis_read の出来事に出る記事）。例: d12345。まず noesis_search で探してください")
+    return m.group(1), int(m.group(2))
+
+
+# ---- noesis_search ----
+
+def _snippet(item: dict) -> str:
+    """一致した所の抜粋。題と同じ文なら出さない（行が長くなるだけ）。"""
+    snippet = _clip((item.get("position") or {}).get("snippet") or "", 90)
+    title = _clip(item.get("title"), 90)
+    return "" if not snippet or title.startswith(snippet[:30]) or snippet.startswith(title[:30]) else snippet
+
+
+def _search_rows(items: list[dict], kinds: tuple[str, ...], limit: int) -> tuple[list[dict], int]:
+    """種の候補（種類ごと・点数の大きい順）→ 表示の行。主張は根拠の記事の行の「要点」にする（記事の行が無ければ主張から作る）。非公開の行は落として数える。"""
+    rows: list[dict] = []
+    seen_refs: dict[str, dict] = {}
+    withheld = 0
+    claims = []
+    for it in items:
+        if not public_row(it):
+            withheld += 1
+            continue
+        kind = it.get("kind")
+        if kind == "claim":
+            claims.append(it)
+            continue
+        if kind == "document" and (it.get("id") or it.get("article_id")):
+            if it.get("id"):
+                _remember(int(it["id"]), it.get("article_id"))
+            row = {"ref": f"d{int(it['id'])}" if it.get("id") else f"a{int(it['article_id'])}", "kind": "article", "date": _day(it.get("published_at")), "source": str(it.get("source") or ""), "title": _clip(it.get("title"), 140),
+                   "point": _snippet(it), "score": float(it.get("score") or 0)}
+        elif kind == "entity" and it.get("id"):
+            row = {"ref": f"t{int(it['id'])}", "kind": "thing", "date": _day(it.get("last_seen")), "source": "", "title": _clip(it.get("name"), 100),
+                   "point": f"{it.get('type', '')}・記事 {int(it.get('article_count') or 0)} 件", "score": float(it.get("score") or 0)}
+        elif kind == "event" and it.get("id"):
+            row = {"ref": f"e{int(it['id'])}", "kind": "event", "date": _day(it.get("last_at") or it.get("published_at")), "source": "", "title": _clip(it.get("title"), 140),
+                   "point": f"記事 {int(it.get('n_articles') or 0)}・出どころ {int(it.get('n_sources') or 0)}" + ("・一次情報あり" if it.get("has_primary") else ""),
+                   "score": float(it.get("score") or 0)}
+        else:
+            continue
+        rows.append(row)
+        seen_refs[row["ref"]] = row
+    if "article" in kinds:
+        for it in claims:
+            doc = next((d for d in it.get("documents") or [] if d.get("id")), None)
+            if doc is None:
+                continue
+            ref = f"d{int(doc['id'])}"
+            if len(it.get("documents") or []) == 1:
+                _remember(int(doc["id"]), it.get("article_id"))
+            text = _clip(it.get("text"), 110)
+            if ref in seen_refs:
+                seen_refs[ref]["point"] = text      # 主張は記事の「1 行の要点」に使う（スニペットより意味が通る）
+            else:
+                row = {"ref": ref, "kind": "article", "date": _day(doc.get("published_at")), "source": str(doc.get("source") or ""), "title": _clip(doc.get("title"), 140),
+                       "point": text, "score": float(it.get("score") or 0) * 0.9}
+                rows.append(row)
+                seen_refs[ref] = row
+    per = max(2, math.ceil(limit / max(1, len(kinds))))
+    picked: list[dict] = []
+    count: dict[str, int] = {}
+    for row in sorted(rows, key=lambda r: (-r["score"], r["ref"])):
+        if count.get(row["kind"], 0) >= per:
+            continue
+        count[row["kind"]] = count.get(row["kind"], 0) + 1
+        picked.append(row)
+    return picked[:limit], withheld
+
+
+def _search_line(row: dict) -> str:
+    head = " ".join(x for x in (row["ref"], row["date"], row["source"]) if x)
+    return f"{head} | {row['title']}" + (f" — {row['point']}" if row["point"] else "")
+
+
+def search(query: str, *, kinds: list[str] | None = None, since: str = "", until: str = "", limit: int = LIMIT_DEFAULT) -> dict:
+    started = time.monotonic()
+    query = " ".join(str(query or "").split())
+    if not query or len(query) > 500:
+        raise ToolInputError("query が空か長すぎます", "query は 1〜500 文字。例: llama.cpp の最近のリリース")
+    chosen = tuple(k for k in (kinds or KINDS))
+    bad = [k for k in chosen if k not in KINDS]
+    if bad:
+        raise ToolInputError(f"kinds に未知の種類があります: {bad}", f"kinds は {list(KINDS)} から選びます（article=記事・thing=物・event=出来事）。省くと全部")
+    limit = max(1, min(int(limit), LIMIT_MAX))
+    lo, hi = parse_when(since, "since"), parse_when(until, "until")
+    want = [_SEED_KIND[k] for k in chosen] + (["claim"] if "article" in chosen else [])
+    body: dict = {"q": query, "kinds": want, "limit": limit, "confidential": False, "budget_ms": 3000}
+    if lo:
+        body["since"] = _iso(lo)
+    if hi:
+        body["until"] = _iso(hi)
+    reply = _hub("POST", "/retrieve/seeds", json_body=body)
+    rows, withheld = _search_rows(reply.get("items", []), chosen, limit)
+    text = "\n".join(_search_line(r) for r in rows)
+    truncated = len(text) > SEARCH_CHARS_MAX
+    out = {"count": len(rows), "text": text[:SEARCH_CHARS_MAX] if rows else "", "truncated": bool(truncated or reply.get("truncated"))}
+    if not rows:
+        out["text"] = "見つかりませんでした。"
+        out["fix"] = "語を減らす・別の言い方（英語と日本語の両方）にする・期間（since）を広げる・kinds を省く、のどれかで再検索してください"
+    else:
+        out["next"] = "行頭の ref を noesis_read に渡すと中身（記事は本文の頭・物はカード・出来事は記事の一覧）を読めます。変化は noesis_changes"
+    if withheld:
+        out["withheld"] = withheld
+    out["elapsed_ms"] = round((time.monotonic() - started) * 1000, 1)
+    return out
+
+
+# ---- noesis_read ----
+
+def card_text(card: dict, *, relations: int, facts: int) -> str:
+    lines = [f"# {card.get('name', '')} (t{card.get('id')}) — {card.get('type', '')}・{card.get('status', '')}"]
+    if card.get("definition"):
+        lines.append(_clip(card["definition"], 300))
+    if card.get("aliases"):
+        lines.append("別名: " + "、".join(str(a) for a in card["aliases"][:6]))
+    for key, rows in (card.get("relations") or {}).items():
+        lines.append(f"{_CARD_REL_LABEL.get(key, key)}: " + "、".join(f"{r.get('name')}" + (f"(t{r['id']})" if r.get("id") else "") for r in rows[:relations]))
+    shown = [f for f in card.get("facts", []) if f.get("text")][:facts]
+    if shown:
+        lines.append("主張: " + " / ".join(_clip(f["text"], 100) + (f" <{(f.get('src_label') or [''])[0]}>" if f.get("src_label") else "") for f in shown))
+    for key, label in (("change_points", "変化"), ("opposing", "反対の見方"), ("open_questions", "未解決")):
+        if card.get(key):
+            lines.append(f"{label}: " + " / ".join(_clip(x, 100) for x in card[key][:3]))
+    return "\n".join(lines)
+
+
+def _article_text(item: dict, detail: str) -> str:
+    concise = detail == "concise"
+    title = item.get("title_ja") or item.get("title") or ""
+    lines = [f"# {_clip(title, 200)} ({item.get('ref') or 'd' + str(item.get('id'))})",
+             " ・ ".join(x for x in (str(item.get("source") or ""), _day(item.get("published_at")), str(item.get("kind") or ""), str(item.get("lang") or "")) if x),
+             f"URL: {item.get('url', '')}"]
+    summary = item.get("summary_ja") or item.get("summary") or ""
+    if summary:
+        lines.append("要約: " + _clip(summary, 500 if concise else 1200))
+    if item.get("gist") and not concise:
+        lines.append("要点: " + _clip(item["gist"], 400))
+    if item.get("topics"):
+        lines.append("話題: " + "、".join(str(t) for t in item["topics"][:8]))
+    if item.get("entities"):
+        lines.append("物: " + "、".join(f"{e.get('name')}(t{e.get('id')})" for e in item["entities"][:8 if concise else 16]))
+    if item.get("events"):
+        lines.append("出来事: " + " / ".join(f"{_clip(e.get('title'), 80)}(e{e.get('id')})" for e in item["events"][:3]))
+    claims = [c for c in item.get("claims", []) if c.get("text")][:3 if concise else 8]
+    if claims:
+        lines.append("主張:\n" + "\n".join(f"- {_clip(c['text'], 140)}" + (f"（{_day(c.get('stated_at'))}）" if c.get("stated_at") else "") for c in claims))
+    if item.get("dup_of"):
+        lines.append(f"同じ内容の記事: d{item['dup_of']}")
+    if item.get("body") and not concise:
+        lines.append("本文:\n" + str(item["body"]) + ("\n…（途中まで。続きは URL）" if item.get("truncated") else ""))
+    return "\n".join(lines)
+
+
+def _event_text(ev: dict, detail: str) -> str:
+    concise = detail == "concise"
+    lines = [f"# {_clip(ev.get('title'), 200)} (e{ev.get('id')})",
+             f"記事 {ev.get('n_articles', 0)}・出どころ {ev.get('n_sources', 0)}" + ("・一次情報あり" if ev.get("has_primary") else "") + f"・{_day(ev.get('first_at'))} 〜 {_day(ev.get('last_at'))}"]
+    if ev.get("summary"):
+        lines.append("要約: " + _clip(ev["summary"], 600))
+    if ev.get("entities"):
+        lines.append("物: " + "、".join(f"{e.get('name')}(t{e.get('id')})" for e in ev["entities"][:8]))
+    if ev.get("origins"):
+        lines.append("出どころの種類: " + "、".join(f"{o.get('label')} {o.get('n')}" for o in ev["origins"][:6]))
+    arts = [a for a in ev.get("articles", []) if public_row(a)]
+    shown = arts[: 6 if concise else 20]
+    if shown:
+        lines.append("記事（古い順）:")
+        lines += [f"- {'a' + str(a['id']) + ' ' if a.get('id') else ''}{_day(a.get('published_at'))} {a.get('source', '')} | {_clip(a.get('title'), 100)} | {a.get('url', '')}" for a in shown]
+        if len(arts) > len(shown):
+            lines.append(f"…ほか {len(arts) - len(shown)} 件（detail=detailed で増やせます）")
+    return "\n".join(lines)
+
+
+def read(ref: str, *, detail: str = "concise") -> dict:
+    started = time.monotonic()
+    if detail not in READ_CHARS:
+        raise ToolInputError(f"detail が違います: {detail!r}", "detail は concise（短い・既定）か detailed（長い）です")
+    kind, number = parse_ref(ref)
+    limit = READ_CHARS[detail]
+    shown_ref = f"{kind}{number}"
+    if kind in ("d", "a"):
+        article_id = number if kind == "a" else _ARTICLE_IDS.get(number)
+        if article_id is None:
+            return error_result(f"d{number} の記事 id が分かりません（d の番号は、検索の結果から読む必要があります）", "もう一度 noesis_search で探し、その結果の行頭の ref（d…）をそのまま noesis_read に渡してください")
+        try:
+            item = _hub("GET", f"/items/{article_id}", params={"body": "true" if detail == "detailed" else "false", "max_chars": BODY_CHARS[detail] or 1, "confidential": "false"})
+        except hub_link.HubError as exc:
+            if exc.status == 404:
+                return error_result(f"{kind}{number} が見つかりません（公開でない記事も 404 になります）", "ref は noesis_search が返した d<数字> を使ってください。ハブが古く記事 1 件の API（GET /items/{記事 id}）がまだ無いこともあります")
+            raise
+        if not public_row(item):
+            return error_result(f"d{number} は公開の記事ではないので、ここでは読めません", "ほかの記事を noesis_search で探してください")
+        text = _article_text(item, detail)
+        extra = {"url": item.get("url", ""), "title": item.get("title_ja") or item.get("title") or ""}
+        shown_ref = str(item.get("ref") or shown_ref)
+    elif kind == "t":
+        per = {"concise": (5, 3), "detailed": (12, 8)}[detail]
+        reply = _hub("POST", "/things/context", json_body={"ids": [number], "max_relations": per[0], "max_facts": per[1], "format": "json", "confidential": False})
+        cards = [c for c in reply.get("items", []) if public_row(c)]
+        if not cards:
+            return error_result(f"t{number} という物は見つかりません（公開の記録に無い）", "ref は noesis_search が返した t<数字> を使ってください")
+        text = card_text(cards[0], relations=per[0], facts=per[1])
+        extra = {"title": cards[0].get("name", "")}
+    else:
+        ev = _hub("GET", f"/events/{number}")
+        if not public_row(ev):
+            return error_result(f"e{number} は公開の出来事ではないので、ここでは読めません", "ほかの出来事を noesis_search で探してください")
+        text = _event_text(ev, detail)
+        extra = {"title": ev.get("title", "")}
+    truncated = len(text) > limit
+    return {"ref": shown_ref, "detail": detail, **extra, "text": text[:limit], "truncated": truncated, "elapsed_ms": round((time.monotonic() - started) * 1000, 1),
+            **({"next": "続きは detail=detailed（長い版）。変化は noesis_changes に物の ref を渡す"} if detail == "concise" else {})}
+
+
+# ---- noesis_changes ----
+
+def _resolve_thing(spec: str) -> tuple[int, str]:
+    """物の指定（t<id>・数字・名前）→ (id, 名前)。名前は /retrieve/seeds で物を探して、名前・別名で当たったものを優先する。"""
+    text = " ".join(str(spec or "").split())
+    if not text or len(text) > 200:
+        raise ToolInputError("thing が空か長すぎます", "thing は物の ref（t6）か名前（llama.cpp）。例: llama.cpp")
+    m = re.fullmatch(r"[tT]?(\d{1,9})", text)
+    if m:
+        return int(m.group(1)), text
+    if REF_RE.fullmatch(text.lower()) and text.lower()[0] in "dea":
+        raise ToolInputError(f"{text} は記事・出来事の ref です。変化を引けるのは物（t<数字>）か物の名前です", "noesis_read で物の ref（t…）を確かめるか、物の名前（例: llama.cpp）を渡してください")
+    reply = _hub("POST", "/retrieve/seeds", json_body={"q": text, "kinds": ["entity"], "limit": 5, "confidential": False, "budget_ms": 3000})
+    ents = [i for i in reply.get("items", []) if i.get("kind") == "entity" and i.get("id") and public_row(i)]
+    if not ents:
+        raise ToolInputError(f"「{text}」という物は見つかりません", "noesis_search（kinds=[\"thing\"]）で名前を確かめてから、t<数字> で渡してください")
+    named = [i for i in ents if (i.get("match") or {}).get("via") in _SEED_NAME_VIAS]
+    best = (named or ents)[0]
+    return int(best["id"]), str(best.get("name") or text)
+
+
+def changes(thing: str, *, since: str = "", metric: str = "", cond: str = "") -> dict:
+    started = time.monotonic()
+    lo = parse_when(since, "since")
+    entity_id, name = _resolve_thing(thing)
+    # 必ず物を指定して引く（thing を省くと見張りの一覧になる＝何を追っているかが出てしまうので、この道具は省かない）
+    params = {"thing": str(entity_id), "format": "text", "confidential": "false"}
+    if lo:
+        params["since"] = _iso(lo)
+    reply = _hub("GET", "/watch/changes", params=params, raw=True)
+    text = reply.text if hasattr(reply, "text") else str(reply)
+    body = text[:CHANGES_CHARS_MAX]
+    out = {"thing": f"t{entity_id}", "name": name, "text": body, "truncated": len(text) > CHANGES_CHARS_MAX}
+    if metric.strip() or cond.strip():
+        cparams = {"thing": str(entity_id), "format": "text", "confidential": "false"}
+        if metric.strip():
+            cparams["metric"] = metric.strip()[:60]
+        if cond.strip():
+            cparams["cond"] = cond.strip()[:200]
+        numbers = _hub("GET", "/metrics/compare", params=cparams, raw=True)
+        ntext = numbers.text if hasattr(numbers, "text") else str(numbers)
+        out["numbers"] = ntext[:NUMBERS_CHARS_MAX]
+        out["numbers_note"] = "条件の違う数値は平均・比較しない。条件（cond 例: hw:R9700,quant:Q4_K_M）をそろえて読む"
+    out["next"] = "気になる出来事・物は ref（e…・t…）を noesis_read へ。記事の ref は noesis_search で"
+    out["elapsed_ms"] = round((time.monotonic() - started) * 1000, 1)
+    return out
+
+
+# ---- 呼び出しの共通の入口（MCP の橋から） ----
+
+def run(tool: str, arguments: dict) -> dict:
+    """3 本の道具の実行（同期）。入力・ハブの誤りは `{"is_error": true, "error", "fix"}` で返す（例外にしない）。"""
+    allowed = {SEARCH_TOOL: {"query", "kinds", "since", "until", "limit"}, READ_TOOL: {"ref", "detail"}, CHANGES_TOOL: {"thing", "since", "metric", "cond"}}
+    if tool not in allowed:
+        return error_result(f"未知の道具: {tool}", f"使える道具は {list(TOOLS)}")
+    unknown = sorted(set(arguments) - allowed[tool])
+    if unknown:
+        return error_result(f"未知の引数があります: {unknown}", f"この道具の引数は {sorted(allowed[tool])} だけです")
+    if not hub_link.ready():
+        return error_result("Noesis（ハブ）につながっていません", "設定のニュースでハブとつなぐと使えます。つながるまでは Web 検索や knowledge_search を使ってください")
+    try:
+        if tool == SEARCH_TOOL:
+            if "query" not in arguments:
+                raise ToolInputError("query がありません", "query（探す内容）を渡してください。例: {\"query\": \"llama.cpp の最近のリリース\"}")
+            kinds = arguments.get("kinds")
+            if kinds is not None and not isinstance(kinds, list):
+                raise ToolInputError("kinds は配列です", "例: [\"article\", \"event\"]")
+            return search(arguments["query"], kinds=kinds, since=arguments.get("since", ""), until=arguments.get("until", ""), limit=arguments.get("limit", LIMIT_DEFAULT))
+        if tool == READ_TOOL:
+            if "ref" not in arguments:
+                raise ToolInputError("ref がありません", "noesis_search が返した ref（d123・t45・e6）を渡してください")
+            return read(arguments["ref"], detail=arguments.get("detail", "concise"))
+        if "thing" not in arguments:
+            raise ToolInputError("thing がありません", "物の ref（t6）か名前（llama.cpp）を渡してください")
+        return changes(arguments["thing"], since=arguments.get("since", ""), metric=str(arguments.get("metric") or ""), cond=str(arguments.get("cond") or ""))
+    except ToolInputError as exc:
+        return error_result(exc.error, exc.fix)
+    except (TypeError, ValueError):
+        return error_result("引数の型が違います", "limit は整数・それ以外は文字列で渡してください")
+    except hub_link.HubError as exc:
+        logger.info("Noesis の道具が失敗しました（%s）: %s", tool, exc.message)
+        fix = {404: "ref・物の名前がハブにありません。noesis_search で探し直してください",
+               401: "ハブとのつなぎが切れています。設定のニュースでつなぎ直してください", 403: "この区分はこの道具では読めません（公開だけ）"}.get(exc.status, "少し待ってもう一度。続くときはハブ（Noesis）の状態を確かめてください")
+        return error_result(exc.message, fix)

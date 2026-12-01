@@ -287,3 +287,10 @@ def _fake_cli_box(request):
     finally:
         cli_box.Run = original
         _shutil.which = original_which
+
+
+def pytest_sessionfinish(session, exitstatus):
+    """全部通ったら、この実行の一時の置き場（/tmp/cd-test-*）を消す。失敗したときは調べるために残す
+    （残り物は `./deck.sh tests sweep` が古いものから消す）。根拠: 2026-12-01 /tmp に cd-test-* が 172 個たまっていた。"""
+    if exitstatus == 0:
+        shutil.rmtree(_tmp, ignore_errors=True)
