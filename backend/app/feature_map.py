@@ -181,7 +181,7 @@ FEATURES: tuple[Feature, ...] = (
     _f("shell", "画面の骨組み", "system", "Home・ナビゲーション・共通部品（ui・icons・hooks）・API クライアント",
        code=[_F + "pages/Dashboard.tsx", _F + "components/**", _F + "hooks/**", _F + "layouts/**", _F + "lib/**", _F + "styles/**", _F + "constants/**", _F + "types/**",
              _F + "api/client.ts", _F + "api/hooks.ts", _F + "main.tsx", _F + "App.tsx", _F + "navigation*.tsx", _F + "vite-env.d.ts"],
-       docs=["ui-ux-guidelines.md", "mobile-layout.md"]),
+       docs=["ui-ux-guidelines.md", "mobile-layout.md", "design-home-redesign.md"]),
     _f("platform-core", "基盤（起動・設定・DB）", "core", "アプリの起動・設定・DB モデル・共通の API（health・meta）・CLI",
        api=["/health", "/meta", "/"],
        code=[_B + "main.py", _B + "server.py", _B + "bootstrap.py", _B + "cli.py", _B + "config.py", _B + "http_tls.py", _B + "websocket_tasks.py", _B + "__init__.py",

@@ -1,0 +1,237 @@
+<!doctype html>
+<html lang="ja" data-theme="light" data-motion="full">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>ControlDeck Home（見本）</title>
+<link rel="stylesheet" href="home.css">
+</head>
+<body>
+<!-- 見本: docs/design-home-redesign.md の画面の案。値はすべて作り物で、サーバーへは一切問い合わせない。
+     URL の目印: ?theme=dark|light  ?expert=1  ?motion=reduce  ?state=busy|ok|idle  ?shot=1（操作の帯を隠し、値を固定） -->
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <symbol id="i-menu" viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></symbol>
+    <symbol id="i-home" viewBox="0 0 24 24"><path d="M4 11l8-7 8 7v8a1 1 0 0 1-1 1h-4v-6h-6v6H5a1 1 0 0 1-1-1z"/></symbol>
+    <symbol id="i-chat" viewBox="0 0 24 24"><path d="M5 5h14a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-7l-5 4v-4H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2z"/></symbol>
+    <symbol id="i-code" viewBox="0 0 24 24"><path d="M8 7l-5 5 5 5M16 7l5 5-5 5M13.5 5l-3 14"/></symbol>
+    <symbol id="i-team" viewBox="0 0 24 24"><circle cx="8" cy="9" r="3"/><circle cx="17" cy="10" r="2.3"/><path d="M2.5 19c.6-3 2.8-4.5 5.5-4.5s4.9 1.5 5.5 4.5M15 15c2.6-.3 5 .9 6 4"/></symbol>
+    <symbol id="i-term" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2.5"/><path d="M7 10l3 2.5-3 2.5M12.5 15H17"/></symbol>
+    <symbol id="i-chip" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2"/><path d="M9.5 2.5v3.5M14.5 2.5v3.5M9.5 18v3.5M14.5 18v3.5M2.5 9.5H6M2.5 14.5H6M18 9.5h3.5M18 14.5h3.5"/></symbol>
+    <symbol id="i-book" viewBox="0 0 24 24"><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H20v15H6.5A2.5 2.5 0 0 0 4 20.5zM4 20.5A2.5 2.5 0 0 0 6.5 23H20"/></symbol>
+    <symbol id="i-patent" viewBox="0 0 24 24"><path d="M6 3h9l4 4v14H6zM14 3v5h5M9 13h7M9 17h5"/></symbol>
+    <symbol id="i-news" viewBox="0 0 24 24"><rect x="3" y="5" width="15" height="15" rx="2"/><path d="M18 9h3v9a2 2 0 0 1-2 2M7 9h7M7 13h7M7 17h4"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></symbol>
+    <symbol id="i-alert" viewBox="0 0 24 24"><path d="M12 4l9 16H3zM12 10v4.5M12 17.5v.01"/></symbol>
+    <symbol id="i-fan" viewBox="0 0 24 24"><circle cx="12" cy="12" r="2.2"/><path d="M12 9.8c0-3.2 1.6-5 3.4-5 1.5 0 2.4 1.2 2.4 2.4 0 1.9-2.6 2.6-5.8 2.6zM12 14.2c0 3.2-1.6 5-3.4 5-1.5 0-2.4-1.2-2.4-2.4 0-1.9 2.6-2.6 5.8-2.6zM9.8 12c-3.2 0-5-1.6-5-3.4 0-1.5 1.2-2.4 2.4-2.4 1.9 0 2.6 2.6 2.6 5.8zM14.2 12c3.2 0 5 1.6 5 3.4 0 1.5-1.2 2.4-2.4 2.4-1.9 0-2.6-2.6-2.6-5.8z"/></symbol>
+    <symbol id="i-bolt" viewBox="0 0 24 24"><path d="M13 3L5 13.5h6L10 21l8-10.5h-6z"/></symbol>
+    <symbol id="i-image" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2.5"/><circle cx="8.5" cy="10" r="1.6"/><path d="M4 17l5-4.5 4 3.5 3-2.5 4 3.5"/></symbol>
+    <symbol id="i-music" viewBox="0 0 24 24"><path d="M9 18V6l10-2v12"/><circle cx="6.5" cy="18" r="2.5"/><circle cx="16.5" cy="16" r="2.5"/></symbol>
+    <symbol id="i-cloud" viewBox="0 0 24 24"><path d="M7 18a4 4 0 0 1-.5-8 5.5 5.5 0 0 1 10.6-1A4.5 4.5 0 0 1 17 18z"/></symbol>
+    <symbol id="i-grid" viewBox="0 0 24 24"><rect x="4" y="4" width="7" height="7" rx="1.5"/><rect x="13" y="4" width="7" height="7" rx="1.5"/><rect x="4" y="13" width="7" height="7" rx="1.5"/><rect x="13" y="13" width="7" height="7" rx="1.5"/></symbol>
+    <symbol id="i-gear" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 3v2.5M12 18.5V21M3 12h2.5M18.5 12H21M5.6 5.6l1.8 1.8M16.6 16.6l1.8 1.8M5.6 18.4l1.8-1.8M16.6 7.4l1.8-1.8"/></symbol>
+    <symbol id="i-chev" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></symbol>
+  </defs>
+</svg>
+
+<div class="shell">
+  <!-- PC の殻（☰ で畳めるサイドバー）。既存の殻をそのまま使う想定で、ここでは見た目だけ写す -->
+  <aside class="side" aria-label="ナビゲーション（見本）">
+    <div class="brand"><span class="logo">C</span>ControlDeck</div>
+    <p class="nav-g">開発</p>
+    <a class="nav"><svg><use href="#i-code"/></svg>OpenCode</a>
+    <a class="nav"><svg><use href="#i-team"/></svg>Nexarch</a>
+    <a class="nav"><svg><use href="#i-term"/></svg>Terminal</a>
+    <p class="nav-g">AI</p>
+    <a class="nav"><svg><use href="#i-chat"/></svg>AI Assistant</a>
+    <a class="nav"><svg><use href="#i-book"/></svg>Knowledge</a>
+    <a class="nav"><svg><use href="#i-patent"/></svg>Patent</a>
+    <a class="nav"><svg><use href="#i-chip"/></svg>Models</a>
+    <p class="nav-g">情報</p>
+    <a class="nav"><svg><use href="#i-news"/></svg>News</a>
+    <p class="nav-g">管理</p>
+    <a class="nav on"><svg><use href="#i-home"/></svg>Home</a>
+    <a class="nav"><svg><use href="#i-grid"/></svg>Apps</a>
+    <a class="nav"><svg><use href="#i-gear"/></svg>Settings</a>
+  </aside>
+
+  <div class="main">
+    <header class="topbar">
+      <button class="icon-btn" aria-label="メニュー"><svg><use href="#i-menu"/></svg></button>
+      <h1>Home</h1>
+      <span class="live" data-testid="live-state"><i></i><span class="live-t">ライブ</span></span>
+      <span class="grow"></span>
+      <label class="expert"><input type="checkbox" id="expert"><span class="sw"></span>エキスパート</label>
+    </header>
+
+    <main class="home" id="home" data-state="attention">
+      <!-- ① いまの状態（1 行で全体が分かる帯） -->
+      <section class="hero card" style="--i:0" aria-label="いまの状態" data-testid="home-status">
+        <div class="orb" id="orb" aria-hidden="true">
+          <span class="orb-ring"></span>
+          <svg class="orb-ok"><use href="#i-check"/></svg>
+          <span class="orb-n num" id="orb-n">2</span>
+          <span class="burst" id="burst"></span>
+        </div>
+        <div class="hero-text">
+          <p class="hero-h" id="hero-h">要対応 2 件</p>
+          <p class="hero-s" id="hero-s">ほかは順調に動いています</p>
+        </div>
+        <ul class="facts" aria-label="要約">
+          <li><span class="dot busy"></span><b id="f-llm">生成中</b><span class="k">ローカル LLM</span></li>
+          <li><b class="num" id="f-jobs">3</b><span class="k">ジョブ</span></li>
+          <li><b class="num" id="f-apps">5</b><span class="k">アプリ</span></li>
+          <li class="f-opt"><b class="num"><span id="f-watt">312</span> W</b><span class="k">消費電力</span></li>
+          <li class="f-opt"><b class="num">約 <span id="f-yen">48</span> 円</b><span class="k">今日の電気代</span></li>
+          <li class="f-opt2"><b class="num" id="f-up">6 日 4 時間</b><span class="k">稼働</span></li>
+        </ul>
+      </section>
+
+      <!-- ② GPU とモデル -->
+      <section class="card gpu" style="--i:1" aria-labelledby="h-gpu" data-load="busy" id="gpu-card">
+        <header class="card-h"><h2 id="h-gpu">GPU とモデル</h2><a class="more">Models<svg><use href="#i-chev"/></svg></a></header>
+        <div class="gpu-body">
+          <div class="ring-wrap">
+            <span class="halo" aria-hidden="true"></span>
+            <svg class="ring" viewBox="0 0 120 120" role="img" aria-label="GPU 使用率と VRAM">
+              <circle class="trk" cx="60" cy="60" r="52"/>
+              <circle class="arc a-gpu" id="arc-gpu" cx="60" cy="60" r="52" pathLength="100"/>
+              <circle class="trk" cx="60" cy="60" r="41"/>
+              <circle class="arc a-vram" id="arc-vram" cx="60" cy="60" r="41" pathLength="100"/>
+            </svg>
+            <div class="ring-c"><span class="big num"><span id="v-gpu">68</span><small>%</small></span><span class="lbl">GPU</span></div>
+          </div>
+          <div class="gpu-info">
+            <div class="model">
+              <span class="dot busy" id="m-dot"></span>
+              <div class="model-n"><b>qwen-4-32b</b><span>Strata · 256k</span></div>
+              <span class="chip busy" id="m-chip"><span class="eq" aria-hidden="true"><i></i><i></i><i></i><i></i></span><span id="m-chip-t">生成中</span></span>
+            </div>
+            <div class="stats">
+              <div><span class="k">速さ</span><b class="num"><span id="v-tps">74.2</span> <small>tok/s</small></b></div>
+              <div><span class="k">並列</span><b class="num"><span id="v-slot">2</span><small> / 4</small></b></div>
+              <div><span class="k">VRAM</span><b class="num"><span id="v-vram">24.1</span><small> / 32 GB</small></b></div>
+            </div>
+            <div class="meter" aria-label="コンテキスト"><span class="k">コンテキスト</span><div class="bar"><i id="bar-ctx" style="--p:.15"></i></div><span class="num v" id="v-ctx">38k</span></div>
+            <p class="foot num"><span><span id="v-gtemp">62</span>°C</span><span class="fan"><svg class="spin"><use href="#i-fan"/></svg><span id="v-gfan">1480</span> rpm</span>
+              <span class="x">前処理 1,020 tok/s</span><span class="x">:8091</span><span class="x">LLM 今日 0.42 kWh</span></p>
+          </div>
+        </div>
+      </section>
+
+      <!-- ③ システム -->
+      <section class="card sys" style="--i:2" aria-labelledby="h-sys">
+        <header class="card-h"><h2 id="h-sys">システム</h2><a class="more">System<svg><use href="#i-chev"/></svg></a></header>
+        <div class="tiles" data-testid="metrics-dual">
+          <div class="tile">
+            <p class="tile-h"><span class="sw-dot cpu"></span>CPU<b class="num"><span id="v-cpu">23</span>%</b></p>
+            <svg class="spark cpu" id="sp-cpu" viewBox="0 0 100 30" preserveAspectRatio="none"><g><path class="area"/><path class="line"/></g></svg>
+            <p class="tile-f num"><span><span id="v-ctemp">54</span>°C</span><span class="fan"><svg class="spin slow"><use href="#i-fan"/></svg>920 rpm</span></p>
+          </div>
+          <div class="tile">
+            <p class="tile-h"><span class="sw-dot ram"></span>RAM<b class="num"><span id="v-ram">41</span>%</b></p>
+            <svg class="spark ram" id="sp-ram" viewBox="0 0 100 30" preserveAspectRatio="none"><g><path class="area"/><path class="line"/></g></svg>
+            <p class="tile-f num"><span data-testid="capacity">52 / 128 GB</span></p>
+          </div>
+        </div>
+        <div class="power">
+          <span class="p-ico"><svg><use href="#i-bolt"/></svg></span>
+          <div><span class="k">消費電力</span><b class="num"><span id="v-watt">312</span> <small>W</small></b></div>
+          <div><span class="k">今日</span><b class="num">約 <span id="v-yen">48</span> <small>円</small></b></div>
+          <div class="x"><span class="k">今月</span><b class="num">約 1,120 <small>円</small></b></div>
+        </div>
+        <p class="foot num x"><span>↓ 1.2 MB/s ↑ 84 kB/s</span><span>VRM 48° ケース 36°</span><span>¥31/kWh · η92%</span></p>
+      </section>
+
+      <!-- ④ 要対応 -->
+      <section class="card att" style="--i:3" aria-labelledby="h-att" id="att-card">
+        <header class="card-h"><h2 id="h-att">要対応</h2><span class="count num" id="att-n">2</span></header>
+        <ul class="att-list" id="att-list">
+          <li class="att-row err" data-testid="home-notice">
+            <span class="lv">エラー</span>
+            <div class="att-t"><b>Noesis が失敗しています</b><span>ログを確認してください</span></div>
+            <a class="act">ログ</a>
+          </li>
+          <li class="att-row note">
+            <span class="lv">承認</span>
+            <div class="att-t"><b>PR #814 のマージ</b><span>関門は合格・L2 の変更を含みます</span></div>
+            <a class="act primary">確認</a>
+          </li>
+        </ul>
+        <div class="att-empty" id="att-empty">
+          <span class="ok-mark"><svg><use href="#i-check"/></svg></span>
+          <b>要対応はありません</b><span>警報・失敗・承認待ちはここに出ます</span>
+        </div>
+        <button class="resolve" id="resolve" type="button">（見本）解決したことにする</button>
+      </section>
+
+      <!-- ⑤ 動いているもの -->
+      <section class="card act-card" style="--i:4" aria-labelledby="h-act">
+        <header class="card-h"><h2 id="h-act">動いているもの</h2><a class="more">ジョブ<svg><use href="#i-chev"/></svg></a></header>
+        <ul class="jobs" id="jobs">
+          <li class="job run"><span class="j-ico"><svg><use href="#i-image"/></svg></span>
+            <div class="j-t"><b>画像を生成</b><span>MediaForge · <span class="num" id="j1-s">5</span> / 8 ステップ</span></div>
+            <div class="j-bar"><i id="j1-b" style="--p:.62"></i></div><span class="num j-p"><span id="j1-p">62</span>%</span></li>
+          <li class="job run"><span class="j-ico"><svg><use href="#i-cloud"/></svg></span>
+            <div class="j-t"><b>調べものの要約</b><span>OpenRouter · <span class="num" id="j2-s">1,204</span> tok</span></div>
+            <span class="eq sm" aria-hidden="true"><i></i><i></i><i></i><i></i></span><span class="j-p">生成中</span></li>
+          <li class="job wait"><span class="j-ico"><svg><use href="#i-music"/></svg></span>
+            <div class="j-t"><b>音楽を生成</b><span>SonicForge · GPU の順番待ち</span></div>
+            <span class="dots" aria-hidden="true"><i></i><i></i><i></i></span><span class="j-p">待機</span></li>
+          <li class="job done opt-h"><span class="j-ico ok"><svg><use href="#i-check"/></svg></span>
+            <div class="j-t"><b>ニュースの取得</b><span>3 分前に完了 · 新着 8 件</span></div>
+            <span class="j-p">完了</span></li>
+        </ul>
+        <div class="apps">
+          <span class="k">アプリ</span>
+          <span class="app"><i></i>Noesis<em class="bad"></em></span><span class="app"><i></i>MediaForge</span><span class="app"><i></i>SonicForge</span>
+          <span class="app opt-w"><i></i>Web 収集</span><span class="app opt-w"><i></i>RDH</span><span class="app-more num">+1</span>
+        </div>
+      </section>
+
+      <!-- ⑥ ニュース -->
+      <section class="card news" style="--i:5" aria-labelledby="h-news">
+        <header class="card-h"><h2 id="h-news">ニュース</h2><span class="badge num">新着 8</span><a class="more">開く<svg><use href="#i-chev"/></svg></a></header>
+        <div class="telop" data-testid="home-telop"><div class="telop-in"><span>ローカル LLM の量子化、新しい手法で長文の精度が改善</span><span>オープンソースの推論エンジンが大型更新</span><span>省電力 GPU の新しいドライバが公開</span><span>ローカル LLM の量子化、新しい手法で長文の精度が改善</span><span>オープンソースの推論エンジンが大型更新</span><span>省電力 GPU の新しいドライバが公開</span></div></div>
+        <a class="digest" data-testid="home-digest"><span class="tag">今日のまとめ</span><span class="digest-t">推論エンジンの更新が相次ぐ ・ 省電力の話題が 3 件</span></a>
+        <article class="lead" data-testid="home-lead"><span class="lead-bar" style="--c:var(--accent)"></span><div><p class="meta"><span class="ch">AI</span>開発者ブログ · 12 分前</p><h3>ローカル LLM の量子化、新しい手法で長文の精度が改善</h3></div></article>
+        <ul class="rows" data-testid="home-rows">
+          <li><span class="cdot" style="--c:var(--ram)"></span><span class="r-t">オープンソースの推論エンジンが大型更新</span><span class="r-m num">34 分</span></li>
+          <li><span class="cdot" style="--c:var(--ok)"></span><span class="r-t">省電力 GPU の新しいドライバが公開</span><span class="r-m num">1 時間</span></li>
+          <li class="opt-h"><span class="cdot" style="--c:var(--fan)"></span><span class="r-t">特許の公開公報、検索 API の仕様が変更</span><span class="r-m num">2 時間</span></li>
+        </ul>
+      </section>
+
+      <!-- ⑦ 入口 -->
+      <section class="card go" style="--i:6" aria-labelledby="h-go">
+        <header class="card-h"><h2 id="h-go">入口</h2></header>
+        <div class="launch">
+          <a class="lz"><svg><use href="#i-chat"/></svg><span>AI Assistant</span></a>
+          <a class="lz"><svg><use href="#i-code"/></svg><span>OpenCode</span></a>
+          <a class="lz"><svg><use href="#i-team"/></svg><span>Nexarch</span><em class="num">2</em></a>
+          <a class="lz"><svg><use href="#i-term"/></svg><span>Terminal</span></a>
+          <a class="lz"><svg><use href="#i-chip"/></svg><span>Models</span></a>
+          <a class="lz"><svg><use href="#i-book"/></svg><span>Knowledge</span></a>
+          <a class="lz"><svg><use href="#i-patent"/></svg><span>Patent</span></a>
+          <a class="lz"><svg><use href="#i-news"/></svg><span>News</span><em class="num">8</em></a>
+        </div>
+        <div class="addons">
+          <span class="k">Add-on</span>
+          <span class="ad"><i class="dot busy"></i>MediaForge</span><span class="ad"><i class="dot wait"></i>SonicForge</span><span class="ad"><i class="dot err"></i>Noesis</span>
+        </div>
+      </section>
+    </main>
+  </div>
+</div>
+
+<!-- 見本だけの操作の帯（本物には無い） -->
+<div class="mockbar" id="mockbar" aria-label="見本の操作">
+  <b>見本</b>
+  <button data-do="theme">ライト / ダーク</button>
+  <button data-do="motion">動き: <span id="mb-motion">ふつう</span></button>
+  <button data-do="state">状態: <span id="mb-state">要対応あり</span></button>
+  <button data-do="celebrate">祝い</button>
+</div>
+<script src="home.js"></script>
+</body>
+</html>
