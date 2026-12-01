@@ -124,7 +124,7 @@ FEATURES: tuple[Feature, ...] = (
        code=[_B + "models_mgmt/gateway.py", _B + "models_mgmt/runtime_provider.py", _B + "models_mgmt/provider_adapters.py", _B + "models_mgmt/providers.py",
              _B + "models_mgmt/ai_gateway.py", _B + "models_mgmt/cloud.py", _B + "models_mgmt/content_guard.py", _B + "models_mgmt/strata_gateway.py",
              _F + "api/cloudModels.ts", _F + "features/models/FrontierModelsPanel.tsx", _F + "features/models/LlmHomeCard.tsx"],
-       docs=["PLAN-llm-gateway-unification.md", "PLAN-frontier-models.md", "design-addon-ai-gateway.md", "design-generic-ai-media-gateway.md"]),
+       docs=["PLAN-llm-gateway-unification.md", "design-llm-route-optimization.md", "PLAN-frontier-models.md", "design-addon-ai-gateway.md", "design-generic-ai-media-gateway.md"]),
     _f("ai-resources", "AI リソース仲介", "ai", "GPU・メモリの貸し借り（Resource Broker・スケジューラ）", api=["/resources"],
        code=[_B + "resources/**"], docs=["design-ai-resource-broker.md", "models-vram-margin.md"]),
     # ---------------------------------------------------------------- 情報

@@ -48,3 +48,8 @@
 - 管理外の扱いは揃えず、試験 `test_llm_adapters.py` で固定: `local_llm.ensure_ready_by_base_url` は管理外 False、`llama.ensure_ready_by_base_url` は True、`runtime_lifecycle.ensure_managed_runtime_ready` は管理外を呼ぶ前に通す。
 - 小さな差: 以前の `reservations` は model_path が空の llama.cpp で `Path("")`（= カレントの大きさ）を数えていたが、0 になった（実害のない誤りの除去）。
 - 段 3 以降は未着手（選び方の一本化・admission）。`llama.ensure_ready_by_base_url` の残り（news/llm.py・workflows/rag*.py・runtime_provider.py）も段 3〜5 のまま。
+
+## 段 0 の計測と、段 3 以降の絞り直し（2026-12-01）
+- 本番の記録の写し（9.9 日）で段 0 を埋めた。設計と採否は `docs/design-llm-route-optimization.md`、測定の台本は `tools/llm-route-eval/`、結果の本文は `~/ControlDeck-評価/2026-12-01-LLMの経路の棚卸しと評価.md`。
+- 要点: ゲートウェイを通らない内部の直結の chat はローカルの chat の約 0.8%。ゲートウェイ経由の上乗せは 1 要求 約 134 ms。アイドル解放の直後の読み直しが 36 回（33.7 分）。Add-on 用 AI ゲートウェイの生成の呼び出しは 0 件。
+- 段 5（内部の入口の統一）は「HTTP は通さず、調停と借り受けの入れ物だけ共有」に絞り、呼び出し元ごとの記録で害の数を確かめてから進める。先に入れるのは、記録・上乗せの削減・載せたまま待つ時間の調整。
