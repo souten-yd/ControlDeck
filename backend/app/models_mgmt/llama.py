@@ -297,10 +297,11 @@ def _migrate_endpoints(cfg: dict) -> None:
             used.add(next_order)
 
 
-def list_endpoints() -> list[dict]:
-    """エンドポイント一覧。所属モデルと稼働状況を添える。"""
+def list_endpoints(instances: list[dict] | None = None) -> list[dict]:
+    """エンドポイント一覧。所属モデルと稼働状況を添える。instances はすでに取った list_instances()（systemctl を二重に起動しない）。"""
     cfg = get_config()
-    instances = list_instances()
+    if instances is None:
+        instances = list_instances()
     result = []
     for endpoint_id, endpoint in cfg["endpoints"].items():
         members = [i for i in instances if str(i.get("endpoint_id")) == endpoint_id]

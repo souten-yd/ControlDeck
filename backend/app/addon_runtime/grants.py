@@ -14,6 +14,7 @@ from app.addon_runtime.service import RuntimeAuthorityError, principal_user_id
 from app.config import data_dir
 from app.files import service as files
 from app.jobs import service as jobs
+from app.jsonfile import write_json
 
 GRANT_TTL_SECONDS = 60 * 60
 MAX_TRANSFER_BYTES = 1024 * 1024 * 1024
@@ -44,16 +45,7 @@ def _id(value: str) -> str:
 
 
 def _atomic_json(path: Path, value: dict[str, Any]) -> None:
-    temporary = path.with_name(f".{path.name}.{os.getpid()}.tmp")
-    descriptor = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
-    try:
-        with os.fdopen(descriptor, "w", encoding="utf-8") as stream:
-            json.dump(value, stream, ensure_ascii=False, separators=(",", ":"))
-            stream.flush()
-            os.fsync(stream.fileno())
-        os.replace(temporary, path)
-    finally:
-        temporary.unlink(missing_ok=True)
+    write_json(path, value, indent=None)
 
 
 def _read(path: Path) -> dict[str, Any]:

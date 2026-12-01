@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 330 ファイル、3513 テスト（目的の未記入 92 ファイル）
+- backend: 332 ファイル、3521 テスト（目的の未記入 92 ファイル）
 - E2E: 168 spec、398 テスト
 
 ## backend（backend/tests）
@@ -2325,6 +2325,16 @@
 - `test_robots_rules_longest_match_wildcards_and_failures`
 - `test_robots_5xx_means_not_allowed_and_4xx_means_allowed`
 
+### backend/tests/test_jsonfile.py
+
+目的: JSON を壊さずに書く共通の関数（app.jsonfile.write_json）。 目的と根拠: 同じ「tmp に書いて置き換える」処理が 5 か所に重複していた（2026-12-01 の重複の点検）。 1 つにまとめ、どの呼び出しでも次を守る: - 一時ファイルは最初から 0600 で作る（鍵の保存庫は書いてから chmod していて、umask しだいで一瞬他人に読めた）。 - 置き換えの途中で失敗しても一時ファイルを残さない。 - 一時ファイルの名前に symlink が置かれていても辿らない（O_NOFOLLOW・O_EXCL）。 - 同じ処理の中の別スレッドが同時に書いても名前がぶつからない。
+
+- `test_temp_file_is_private_from_creation`
+- `test_failed_replace_leaves_no_temp_and_keeps_old`
+- `test_symlink_at_temp_name_is_not_followed`
+- `test_threads_writing_at_once_do_not_collide`
+- `test_compact_and_indented_forms`
+
 ### backend/tests/test_keystore.py
 
 目的: 鍵の保存庫の共通部品（security/keystore）と、それを使う 4 か所の保存の形が変わっていないことの試験。 目的: 部品を 1 つにまとめても既存の鍵のファイル（場所・JSON の形・Fernet の暗号文・0600）がそのまま読める・書けること。 根拠: 2026-11-29 の統合（docs/route-consolidation.md #15）。保存の形が変わると本番の既存の鍵が読めなくなる。
@@ -2579,6 +2589,7 @@
 - `test_throughput_survives_polling_slower_than_the_window` — 見に来る間隔が窓より広くても速度が出ること。
 - `test_throughput_starts_over_after_a_long_silence` — 間が空きすぎたら測り直す。
 - `test_throughput_is_not_diluted_by_idle_time_in_the_window` — 動いていない間を割り算に入れない。
+- `test_capacity_api_asks_systemctl_once_and_off_the_event_loop` — 目的: ホームが数秒ごとに呼ぶ /llama/capacity で、モデルごとに systemctl を起動する
 
 ### backend/tests/test_llama_reload_cost.py
 
@@ -4579,6 +4590,13 @@
 - `test_stop_removes_a_container_left_in_removing` — 停止で unit が止まっても container が残っていれば強制で外す（Radiance と共通の部品）。
 - `test_prefix_cache_is_always_on_in_both_layers` — 目的: Sly の prefix cache を切る値を保存 API の型（router）と save_instance の両層で断り、
 - `test_port_conflict_is_marked_for_the_acquire_retry` — 目的: ポート衝突の例外に印（port_conflict）が付き、取得後の登録が文言に頼らず再試行できること。
+
+### backend/tests/test_source_url.py
+
+目的: 資料の URL の正規化（app.workflows.source_url.canonical_url）。 目的と根拠: 文献の台帳（reference_registry）とディープリサーチに同じ正規化が 2 つあった（2026-12-01 の重複の点検）。 1 つにまとめた。台帳の重複の鍵はこの結果のハッシュで保存済みなので、台帳の結果は前と 1 文字も変えない （下の値は、まとめる前の台帳の関数の出力）。ディープリサーチでは scheme の無い値の末尾の / も落ちるようになった。
+
+- `test_same_result_as_the_registry_had`
+- `test_both_callers_use_the_one_function`
 
 ### backend/tests/test_speech_engines.py
 
