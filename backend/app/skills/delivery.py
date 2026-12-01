@@ -10,6 +10,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import logging
 import re
 import shutil
@@ -34,6 +35,7 @@ class Delivered:
     scripts: bool           # 台本も渡すか
     tree_sha256: str        # 導入のときの中身のハッシュ（記録用）
     expect_hash: str        # path の中身のハッシュ（写したあとに照らす。空なら照らさない）
+    egress: tuple[str, ...] = ()    # このスキルが許可された外への宛先（渡した実行の箱の proxy にだけ足す。既定は空）
 
 
 def is_script(rel: Path, path: Path) -> bool:
@@ -165,9 +167,12 @@ def resolve(agent: str, only: set[str] | None = None) -> list[Delivered]:
     only があれば、その id だけ（Nexarch の役割ごとの選択）。"""
     out: list[Delivered] = []
     state = registry._read_state()                                  # noqa: SLF001
+    killed = bool((state.get("kill_switch") or {}).get("on"))       # 外から入れたスキルを全部止める（同梱は残す）
     for entry in registry.all_entries():
         record = (state.get("installed") or {}).get(entry.id) or {}
         if not record.get("enabled") or (only is not None and entry.id not in only):
+            continue
+        if killed and entry.source != "bundled":
             continue
         version = str(record.get("version") or "")
         if not version:
@@ -199,6 +204,10 @@ def resolve(agent: str, only: set[str] | None = None) -> list[Delivered]:
                 out.append(_stripped(entry, record, path))
         except (OSError, registry.SkillError, ValueError, RuntimeError):
             logger.exception("skillを渡せません: %s", entry.id)
+            continue
+        hosts = tuple(str(h) for h in grants.get("egress") or [])
+        if hosts and out and out[-1].skill_id == entry.id:
+            out[-1] = dataclasses.replace(out[-1], egress=hosts)
     return out
 
 
@@ -239,6 +248,9 @@ def record_use(agent: str, run: str, deliveries: list[Delivered], *, context: di
     """渡したことを監査 `skill.use` に 1 件ずつ残す（どの担い手・どの実行・どのスキル）。失敗しても実行は止めない。"""
     if not deliveries:
         return
+    from app.skills import watch
+
+    watch.begin_run(agent, run, [item.skill_id for item in deliveries])     # 関所の断りを、動いている実行のスキルへ結ぶため
     try:
         from app.audit import service as audit
         from app.database import SessionLocal

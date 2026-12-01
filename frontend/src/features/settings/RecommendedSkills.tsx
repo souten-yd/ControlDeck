@@ -32,6 +32,7 @@ interface Skill {
   candidate?: { ref: string; version: string } | null;
   previous?: { version: string; ref: string } | null;
   grants?: Grants;
+  egress_candidates?: string[];
   assets?: AssetInfo[];
 }
 interface UpdateResult { id: string; state: string; message: string }
@@ -48,7 +49,18 @@ export function RecommendedSkills() {
   const [report, setReport] = useState<{ id: string; auto: boolean } | null>(null);
   const [adding, setAdding] = useState(false);
   const [grantsOpen, setGrantsOpen] = useState<string | null>(null);
+  const [killing, setKilling] = useState(false);
   const expert = useExpert();
+  const kill = useQuery({ queryKey: ["skills-watch"], queryFn: () => api<{ kill_switch: { on: boolean } }>("/skills/watch") });
+  const killSwitch = useMutation({
+    mutationFn: (on: boolean) => api("/skills/kill-switch", { method: "POST", json: { on, confirm: on } }),
+    onSuccess: (_r, on) => {
+      void qc.invalidateQueries({ queryKey: ["skills-watch"] });
+      show(on ? "外から入れたスキルを全部止めました（次の実行から渡しません）" : "外から入れたスキルを使えるように戻しました");
+    },
+    onError: (error: Error) => show(error.message, "error"),
+  });
+  const killed = !!kill.data?.kill_switch.on;
 
   const { data, isLoading } = useQuery({
     queryKey: ["skills"],
@@ -114,6 +126,25 @@ export function RecommendedSkills() {
         外から足したものは、検査して許可するまで使われません。
         箱の Claude・Codex・OpenCode へは、許可した範囲の担い手にだけ渡ります。
       </p>
+      <div data-skill-kill className={`mb-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border p-2 text-xs ${killed ? "border-red-300 bg-red-50 dark:border-red-900 dark:bg-red-950/30" : "border-zinc-200 dark:border-zinc-800"}`}>
+        <p className="min-w-[12rem] flex-1">
+          {killed ? "外から入れたスキルは全部止めています（同梱のスキルは使えます）。" : "おかしな動きがあるときは、外から入れたスキルを全部止められます（同梱のスキルは残ります）。"}
+        </p>
+        {killed
+          ? <button data-skill-kill-off onClick={() => killSwitch.mutate(false)} disabled={killSwitch.isPending}
+              className={`${btn} min-h-9 bg-zinc-100 text-zinc-700 hover:bg-zinc-200 dark:bg-zinc-800 dark:text-zinc-200`}>止めるのをやめる</button>
+          : <button data-skill-kill-on onClick={() => setKilling(true)}
+              className={`${btn} min-h-9 bg-red-600 text-white hover:bg-red-700`}>外のスキルを全部止める</button>}
+      </div>
+      {killing && (
+        <ConfirmDialog
+          title="外から入れたスキルを全部止めますか？"
+          message="次の実行から、同梱以外のスキルを全ての担い手へ渡しません。動いている実行は止まりません（OpenCode の中断などで止めてください）。いつでも戻せます。"
+          confirmLabel="全部止める"
+          onConfirm={() => { setKilling(false); killSwitch.mutate(true); }}
+          onClose={() => setKilling(false)}
+        />
+      )}
       {adding && <AddSkill onClose={() => setAdding(false)} onAdded={(id) => { setAdding(false); setReport({ id, auto: true }); }} />}
 
       {isLoading && <Skeleton className="h-24 w-full" />}
@@ -281,7 +312,7 @@ export function RecommendedSkills() {
               </div>
             </div>
             {grantsOpen === skill.id && skill.installed && (
-              <SkillGrants id={skill.id} grants={skill.grants} failed={skill.scan?.verdict === "不合格"} />
+              <SkillGrants id={skill.id} grants={skill.grants} failed={skill.scan?.verdict === "不合格"} candidates={skill.egress_candidates} />
             )}
             {skill.installed && skill.assets?.map((a) => <SkillAssets key={a.name} skillId={skill.id} asset={a} />)}
             {skill.installed && skill.id === "papercraft" && <CaptureNote skillId={skill.id} />}

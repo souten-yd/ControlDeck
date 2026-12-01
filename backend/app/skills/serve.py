@@ -143,7 +143,7 @@ def list_text(agent: str, *, local: bool, query: str = "") -> tuple[str, dict]:
 
 
 # ---------------------------------------------------------------- 2・3 段目: 本文・資料
-async def _guard(texts: list[str], *, local: bool) -> None:
+async def _guard(texts: list[str], *, local: bool, skills: list[str] | None = None) -> None:
     """クラウドのモデルへ渡す本文は、守る資料の写しを含まないことを確かめる（照合できないときも断る）。"""
     if local:
         return
@@ -152,6 +152,10 @@ async def _guard(texts: list[str], *, local: bool) -> None:
     try:
         await deep_check.guard_outgoing(texts)
     except deep_check.Refused as exc:
+        if skills:
+            from app.skills import watch
+
+            watch.note_gate_denied("守る資料の指紋", "skill_serve", skills=skills)
         raise ServeError(str(exc), "protected") from exc
 
 
@@ -176,7 +180,7 @@ async def load_text(agent: str, name: str, *, local: bool) -> tuple[str, dict]:
         shown = resources[:MAX_RESOURCE_ROWS]
         more = f"\n（ほか {len(resources) - len(shown)} 件）" if len(resources) > len(shown) else ""
         body += "\n\n---\n読める資料（skill_read の path に指定）:\n" + "\n".join(f"- {p}" for p in shown) + more
-    await _guard([body], local=local)
+    await _guard([body], local=local, skills=[item.delivered.skill_id])
     return body, {"skill": item.delivered.skill_id, "name": item.name, "chars": len(body)}
 
 
@@ -215,7 +219,7 @@ async def read_text(agent: str, name: str, path: str, *, local: bool) -> tuple[s
     text = _clip(data.decode("utf-8", errors="replace"), MAX_RESOURCE)
     if inner.as_posix() == "SKILL.md":
         text = delivery.sanitize_frontmatter(text)
-    await _guard([text], local=local)
+    await _guard([text], local=local, skills=[item.delivered.skill_id])
     return text, {"skill": item.delivered.skill_id, "name": item.name, "path": inner.as_posix(), "chars": len(text)}
 
 
@@ -239,7 +243,7 @@ async def workflow_system_text(selected: list[str], *, local: bool) -> str:
             parts.append(f"## スキル: {item.name}\n{_skill_body(item)}")
             used.append(item)
     text = _clip("\n\n".join(parts), MAX_WORKFLOW_TOTAL)
-    await _guard([text], local=local)
+    await _guard([text], local=local, skills=[i.delivered.skill_id for i in used])
     await asyncio.to_thread(audit_use, "workflow", "", used, tool="inject")
     return "次のスキルの指示に従って作業してください。\n\n" + text
 

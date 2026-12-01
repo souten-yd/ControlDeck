@@ -137,6 +137,13 @@ def _collect(db: Session, user: User | None, can, app_states: list[dict] | None 
             items.extend(testledger.notices())
         except Exception:  # noqa: BLE001
             logger.debug("試験の台帳を読めません", exc_info=True)
+        # 6) スキルの検知（許可していない宛先・関所の断り・ハッシュの不一致・再検査で悪化。同じものは 1 行。既読にできる）
+        try:
+            from app.skills import watch
+
+            items.extend(watch.notices())
+        except Exception:  # noqa: BLE001
+            logger.debug("スキルの検知を読めません", exc_info=True)
     return items
 
 
@@ -172,7 +179,11 @@ def home_notices(user: User = Depends(get_current_user), db: Session = Depends(g
 
 @router.post("/home-notices/dismiss")
 def dismiss_home_notice(body: DismissBody, user: User = Depends(get_current_user)):
-    """この件を閉じる（本人の画面だけ。元の状態は変えない）。"""
+    """この件を閉じる（本人の画面だけ。元の状態は変えない。スキルの検知は既読にもする）。"""
+    if body.key.startswith("skill:sk-"):
+        from app.skills import watch
+
+        watch.acknowledge(body.key.split(":")[1])
     with _lock:
         everything = _read_all()
         mine = [k for k in everything.get(str(user.id), []) if isinstance(k, str)]
