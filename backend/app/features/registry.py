@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Literal
 
 from app.config import data_dir
+from app.features import playwright_browsers
 
 logger = logging.getLogger("control_deck.features")
 
@@ -206,6 +207,17 @@ FEATURES: dict[str, dict] = {
         "route_gated": False,
         "summary": "画面の試験（./deck.sh e2e）、Workflow のブラウザ操作、画面確認係の録画で使うブラウザ。版ごとに別の置き場（data/cache/ms-playwright・"
                    "ms-playwright-py・ms-playwright-mcp）へ入れ、互いを消さない。全部で約 1GB（chromium・webkit など）",
+    },
+    # 箱（OpenCode の作業場・箱の Claude・Codex）の Python から import playwright できるようにする（app/features/playwright_browsers.py の末尾）。
+    # 外部（PyPI・Playwright の配布元）から版・sha256 固定で取得するので、導入・更新は利用者のボタン操作のときだけ（自動更新にも入れない）。
+    "box-playwright": {
+        "name": playwright_browsers.BOX_FEATURE_NAME,
+        "kind": "box-playwright",
+        "category": "cli",
+        "route_gated": False,
+        "summary": "箱の中の python3 で `from playwright.sync_api import sync_playwright` を使えるようにする（ローカルの HTML の撮影など）。"
+                   "版・sha256 固定の wheel とヘッドレスのブラウザを data/tools/box-playwright へ入れ、箱へ読み取り専用で渡す（取得は約 170MB・展開後は約 400MB）。"
+                   "画面確認 ui-verify（Node の Playwright MCP）とは別で、E2E のブラウザには触れない",
     },
     # Android SDK（コマンドライン）。OpenCode の箱で Android アプリのビルド・adb・fastboot を使うための管理領域の道具。
     # 外部（Google の公式）から取得するので、導入は利用者のボタン操作（ライセンスへの同意つき）のときだけ（自動更新にも入れない）。
@@ -532,7 +544,7 @@ def executable(feature_id: str) -> Path | None:
         from app.news import cpu_llm
 
         return cpu_llm.model_path() if cpu_llm.model_ready() else None   # モデルのファイル（置いてあれば導入済み）
-    if spec["kind"] in ("playwright-browsers", "system-packages"):
+    if spec["kind"] in ("playwright-browsers", "system-packages", "box-playwright"):
         return None   # 実行ファイルを持たない（置き場・OS のパッケージを状態で見る）
     if spec["kind"] == "android-sdk":
         from app.features import android_sdk
@@ -672,6 +684,16 @@ def _playwright_browsers_status(feature_id: str, spec: dict) -> dict:
     )
 
 
+def _box_playwright_status(feature_id: str, spec: dict) -> dict:
+    detail = playwright_browsers.box_status()
+    note = "" if detail["python_ok"] else "箱の python3 が cp312 ではないため、目録の wheel を使えません"
+    # managed は「更新の入口」（版の差分があるときだけ更新ボタンを出す）。無効化は enabled で表す
+    return {**_plain_status(
+        feature_id, spec, installed=detail["installed"], available=detail["python_ok"], managed=bool(detail["diff"]),
+        version=detail["version"], error=note if not detail["installed"] else "", box_playwright=detail),
+        "enabled": detail["enabled"], "health": "healthy" if detail["enabled"] else ("not-installed" if not detail["installed"] else "disabled")}
+
+
 def _android_sdk_status(feature_id: str, spec: dict) -> dict:
     from app.features import android_sdk
 
@@ -718,6 +740,8 @@ def status(feature_id: str) -> dict:
         return _speech_engine_status(feature_id, spec)
     if spec["kind"] == "playwright-browsers":
         return _playwright_browsers_status(feature_id, spec)
+    if spec["kind"] == "box-playwright":
+        return _box_playwright_status(feature_id, spec)
     if spec["kind"] == "system-packages":
         return _system_packages_status(feature_id, spec)
     if spec["kind"] == "android-sdk":
@@ -969,6 +993,8 @@ def install(feature_id: str, *, accept_licenses: bool = False, platform: str | N
         raise FeatureError(f"{name}は sudo が要るのでボタンでは入れられません。ターミナルで {system_packages.guide(feature_id)}")
     if FEATURES[feature_id]["kind"] == "playwright-browsers":
         return _install_playwright_browsers()
+    if FEATURES[feature_id]["kind"] == "box-playwright":
+        return _install_box_playwright()
     if FEATURES[feature_id]["kind"] == "cpu-llm":
         from app.news import cpu_llm
 
@@ -1046,6 +1072,27 @@ def remove_model_tier(feature_id: str, tier: str) -> dict:
     return status(feature_id)
 
 
+def _forget_capture_support() -> None:
+    from app.skills import capture_support
+
+    capture_support.forget()
+
+
+def _install_box_playwright() -> dict:
+    """箱の Python の Playwright を目録の版へそろえる（導入と更新で同じ）。外部（PyPI・Playwright の配布元）から取得する。"""
+    try:
+        playwright_browsers.box_install()
+    except playwright_browsers.PlaywrightBrowsersError as exc:
+        invalidate_feature_cache()
+        raise FeatureError(str(exc)) from exc
+    except OSError as exc:
+        invalidate_feature_cache()
+        raise FeatureError(f"箱の Python の Playwright の導入に失敗しました（{exc}）") from exc
+    invalidate_feature_cache()
+    _forget_capture_support()
+    return status("box-playwright")
+
+
 def _install_playwright_browsers() -> dict:
     """足りない分を、それぞれの版・それぞれの置き場へ入れる（導入と更新で同じ）。外部から取得する。"""
     from app.features import playwright_browsers
@@ -1102,6 +1149,9 @@ def update(feature_id: str) -> dict:
     if FEATURES[feature_id]["kind"] == "playwright-browsers":
         previous = status(feature_id)["version"]
         return {**_install_playwright_browsers(), "previous_version": previous}
+    if FEATURES[feature_id]["kind"] == "box-playwright":
+        previous = status(feature_id)["version"]
+        return {**_install_box_playwright(), "previous_version": previous}
     if FEATURES[feature_id]["kind"] == "system-packages":
         raise FeatureError(f"{name}は OS のパッケージです。ターミナルで sudo apt update && sudo apt upgrade してください")
     if not _managed_executable(feature_id).is_file():
@@ -1121,8 +1171,20 @@ def update(feature_id: str) -> dict:
     return {**status(feature_id), "previous_version": previous}
 
 
+def _set_box_playwright(enabled: bool) -> dict:
+    try:
+        playwright_browsers.box_set_enabled(enabled)
+    except playwright_browsers.PlaywrightBrowsersError as exc:
+        raise FeatureError(str(exc)) from exc
+    invalidate_feature_cache()
+    _forget_capture_support()
+    return status("box-playwright")
+
+
 def enable(feature_id: str) -> dict:
     current = status(feature_id)
+    if FEATURES[feature_id]["kind"] == "box-playwright":
+        return _set_box_playwright(True)
     if FEATURES[feature_id]["kind"] in ("gpu-runtime", "speech-engine", "cpu-llm", "android-sdk"):
         # route_gated ではないので導入＝有効。切り替えるべき状態を持たない。
         return current
@@ -1253,6 +1315,8 @@ def restore_enabled_services() -> None:
 
 def disable(feature_id: str) -> dict:
     _known(feature_id)
+    if FEATURES[feature_id]["kind"] == "box-playwright":
+        return _set_box_playwright(False)
     if FEATURES[feature_id]["kind"] in ("gpu-runtime", "speech-engine", "cpu-llm", "android-sdk"):
         return status(feature_id)
     state = _read_state()
@@ -1273,6 +1337,14 @@ def uninstall(feature_id: str) -> dict:
     if FEATURES[_known(feature_id)]["kind"] in ("playwright-browsers", "system-packages"):
         # ブラウザの置き場は E2E・箱・Workflow が共有で使う。OS のパッケージは ControlDeck の管理ではない
         raise FeatureError(f"{FEATURES[feature_id]['name']}は機能と拡張からはアンインストールできません")
+    if FEATURES[feature_id]["kind"] == "box-playwright":
+        try:
+            playwright_browsers.box_uninstall()    # data/tools/box-playwright だけ（E2E・Workflow・MCP のブラウザは消さない）
+        except playwright_browsers.PlaywrightBrowsersError as exc:
+            raise FeatureError(str(exc)) from exc
+        invalidate_feature_cache()
+        _forget_capture_support()
+        return status(feature_id)
     disable(feature_id)
     if FEATURES[_known(feature_id)]["kind"] == "android-sdk":
         from app.features import android_sdk

@@ -5,11 +5,11 @@
 地図に無いルート（ゲートウェイの呼び出し元・MCP の道具・通知の種類・外部への出口・tmux への送り込み）は `backend/tests/test_route_map.py` が落とす。`./deck.sh route-verify` は、地図がコードの実際（実在・逆向き・守りの裏付け・地図の外の出口）と合っているかも確かめる。
 秘密（鍵の値）は書かない。「どこに保存されるか」だけを書く。
 
-- ルート: 154 本、ノード: 54 個
+- ルート: 156 本、ノード: 54 個
 
 ## 検証の結果（`./deck.sh route-verify`）
 
-- 検査 875 件: 合格 875・既知の不合格 0・新しい不合格 0
+- 検査 890 件: 合格 890・既知の不合格 0・新しい不合格 0
 - 守りなしのルート: `dev-test-run`
 
 | 検査 | 合格 | 既知の不合格 | 新しい不合格 |
@@ -17,11 +17,11 @@
 | `egress_call_internal_only` | 10 | 0 | 0 |
 | `egress_internal_only` | 26 | 0 | 0 |
 | `gateway_caller_exists` | 5 | 0 | 0 |
-| `guard` | 362 | 0 | 0 |
+| `guard` | 368 | 0 | 0 |
 | `llm_call_is_mapped` | 14 | 0 | 0 |
 | `mcp_tool_exists` | 47 | 0 | 0 |
 | `notify_kind_exists` | 23 | 0 | 0 |
-| `owner_exists` | 388 | 0 | 0 |
+| `owner_exists` | 397 | 0 | 0 |
 
 ## 守りの印（guards）
 
@@ -342,7 +342,7 @@ flowchart LR
 | `nx-accounts` | backend（FastAPI） | CLI アカウントのフォルダ（ログインの鍵が入る） | file | CLI アカウントのフォルダを作る・消す・ログイン済みかをファイルの有無だけで判定 | `auth` `audit` `no_secrets` | `backend/app/commander/accounts.py`<br>`backend/app/commander/router.py` | 中身（auth.json・.credentials.json）は読まない・返さない |
 | `skills-deliver-box` | 導入したスキルの置き場（data/skills/versions と、台本を除いた写し delivered） | CLI の箱（Nexarch の Claude・Codex。ネットワークなし） | file | 許可したスキルを、箱の Claude（設定フォルダの skills/）・Codex（HOME の .agents/skills/）へ渡す。実行ごとの HOME へ写し、読み取り専用でつなぐ（段 4。Nexarch は役割ごとに選べる） | `path_check` `audit` | `backend/app/skills/delivery.py`<br>`backend/app/maintenance/cli_box.py`<br>`backend/app/commander/team_runner.py`<br>`backend/app/commander/team_roles.py` | 許可の範囲（grants.scope）に cli_box がある・有効・導入時のハッシュと一致するものだけ（合わなければ渡さず自動で無効）。台本を渡さない許可（要確認の既定）は scripts/・実行ビット・#! の先頭・台本の拡張子を除く。frontmatter は仕様の項目だけ（hooks・allowed-tools を落とす）・Claude は disableSkillShellExecution。利用者の ~/.claude・~/.agents へは書かない。監査 skill.use（担い手・実行・スキル） |
 
-### 外部への通信の出口（23 本）
+### 外部への通信の出口（24 本）
 
 ```mermaid
 flowchart LR
@@ -376,6 +376,7 @@ flowchart LR
   backend -->|"ext-package-updates (egress)"| pkg_registry
   backend -->|"ext-release-update (egress)"| github
   backend -->|"ext-android-sdk (egress)"| google_sdk
+  backend -->|"ext-box-playwright (egress)"| pkg_registry
   backend -->|"ext-feature-install (subprocess)"| pkg_registry
   backend -->|"ext-news-hub-link (egress)"| news_hub
   knowledge -->|"ext-hub-expand (egress)"| news_hub
@@ -403,6 +404,7 @@ flowchart LR
 | `ext-package-updates` | backend（FastAPI） | PyPI・npm | egress | pip・npm の更新の確認（公開情報を読むだけ） | `ssrf_guard` | `backend/app/features/package_updates.py` |  |
 | `ext-release-update` | backend（FastAPI） | GitHub | egress | ControlDeck・Strata・機能の Release の確認と取得（許可したホストだけ・署名・ハッシュの検証） | `ssrf_guard` `audit` `approval` | `backend/app/features/release_bundle.py`<br>`backend/app/maintenance/self_update.py`<br>`backend/app/maintenance/release_check.py`<br>`backend/app/maintenance/auto_update.py`<br>`backend/app/models_mgmt/strata.py`<br>`backend/app/web_collector/egress.py` | 本番の更新は承認待ち・Job 待ちがある。確認・取得は egress.pinned_get_sync / pinned_stream_sync（https・許可ホストだけ、リダイレクトの各段も検査、検査済みの IP へ接続、秘密の会話では止まる）。以前は urlopen で最後の URL だけを見ていた。Release の前の関門 `./deck.sh release-check`（maintenance/release_check.py）は、新しい出口を作らず、これらの既存の関数を本物の GitHub へ読むだけで呼ぶ（何もダウンロード・適用しない） |
 | `ext-android-sdk` | backend（FastAPI） | Google の公式配布（dl.google.com。Android SDK の cmdline-tools と sdkmanager の取得先） | egress | Android SDK（コマンドライン）の取得: 利用者が設定の「導入」を押し、ライセンスへの同意にチェックを入れたときだけ。目録で固定した公式の zip（sha256 照合）と、sdkmanager が取る SDK の部品 | `auth` `audit` `approval` `path_check` `confidential` | `backend/app/features/android_sdk.py`<br>`backend/app/features/router.py`<br>`backend/app/features/registry.py` | 自動更新・自動取得はしない。https と host（dl.google.com）を固定し、取得の直前に ensure_external_allowed。zip は sha256 を照合し、パスの逃げ出し・リンクを拒否して展開。sdkmanager は argv（shell=True 禁止）、ライセンスの yes は同意したときだけ |
+| `ext-box-playwright` | backend（FastAPI） | PyPI・npm | egress | 箱の Python の Playwright の取得: 利用者が設定の機能と拡張で「導入」「更新」を押したときだけ。目録で固定した PyPI の wheel 4 つ（playwright・greenlet・pyee・typing-extensions）と、同じ版のヘッドレス Chromium（Playwright の配布元） | `auth` `audit` `path_check` `ssrf_guard` `confidential` | `backend/app/features/playwright_browsers.py`<br>`backend/app/features/router.py`<br>`backend/app/features/registry.py`<br>`backend/app/web_collector/egress.py` | 出口は egress.pinned_stream_sync（https・files.pythonhosted.org と cdn.playwright.dev（storage.googleapis.com へ転送）だけ、各段を検査、秘密の会話では止まる）。版・url・sha256・大きさは目録（playwright_browsers.BOX_CATALOG）に固定し、合わなければ置かない。安全な展開は android_sdk.safe_extract を再利用（逃げ出し・リンクを拒否）。.staging へ全部そろえてから入れ替え。`playwright install` は走らせない（他の版のブラウザを消すため）。自動更新・自動取得はしない。更新は版の差分を画面に見せてから |
 | `ext-feature-install` | backend（FastAPI） | PyPI・npm | subprocess | 機能の導入（pip・npm をユーザー空間へ。shell=True 禁止・sudo 不要） | `auth` `audit` `path_check` | `backend/app/features/registry.py`<br>`backend/app/features/cli.py`<br>`backend/app/features/playwright_browsers.py` |  |
 | `ext-news-hub-link` | backend（FastAPI） | Noesis | egress | Noesis とのペアリング・差分の同期・仕事の貸し出し（LAN。リダイレクトを辿らない） | `auth` `no_secrets` `audit` `ssrf_guard` | `backend/app/news/hub_link.py`<br>`backend/app/news/hub_route.py`<br>`backend/app/news/hub_sync.py`<br>`backend/app/news/hub_jobs.py`<br>`backend/app/news/hub_discovery.py`<br>`backend/app/knowledge/noesis_replica.py`<br>`backend/app/knowledge/noesis_migrate.py`<br>`backend/app/knowledge/noesis_shadow.py` | （N3: PC の写し knowledge/noesis_replica も、同じ hub_link.call の 1 本で /changes?shard= を読む。新しい通信の道は作らない。既定は切）（N4: 一般の公開の知識の移行 noesis_migrate は POST /knowledge/documents〔Noesis の入口 intake〕と GET /knowledge/manifest だけを同じ hub_link.call で呼ぶ。本番へは --linked --confirm-production のときだけ。機密（--sensitivity confidential）は Noesis の金庫の分野 general_vault へ、同じ POST /knowledge/documents〔include_vault・連携の鍵の vault の範囲〕と GET /knowledge/shards・manifest・戻しの DELETE /knowledge/documents だけ。守る資料〔protection.is_protected_doc〕は移さない）（N7 の土台: 影の読み noesis_shadow は検索のあと POST /knowledge/search〔公開の general だけ・読むだけ〕を呼び、結果の一致率・時間を記録するだけ。設定 news.hub.features.shadow_read 既定は切・守る資料の検索では呼ばない）（複数の Noesis 2026-12-01: つなぎ先は一覧〔hub.json。1 件のあいだは旧い形のまま〕。通信の道は増やさず、どの宛先へ呼ぶかを news/hub_route が決めるだけ。書く・仕事を借りる・鍵を渡す・差分の同期は正本〔同じ組の role=primary で世代が最も高い〕へ。読む〔noesis_search・read・changes・hub_expand・影の読み〕は同じ機械の写しを既定に、遅れ・遅さ・届かないときは正本、遅いときだけ両方へ〔ヘッジ・読むだけ〕。別の組〔cluster_id が違う〕は読むだけで並べる。書かない・仕事を借りない。区分・鍵の守りは経路が増えても同じ: 各つなぎ先の鍵は個別に暗号化し、読む道具は公開の区分だけ）クライアントは宛先（スキーム・ホスト・ポート）ごとに 1 つを使い回す（keep-alive。作るたびに約 15 ms＋接続の張り直しだったため。timeout・トークンは要求ごと）。接続を張るたびの出口の検査は変わらない。指紋の目視確認が済むまで同期しない。トークン・秘密鍵は暗号化して保存。出口は egress.guarded_sync_client（PRIVATE_OK_POLICY: LAN・ループバックは通し、メタデータは通さない。検査済みの IP へ接続） |
 | `ext-hub-expand` | ナレッジ・特許・規格 | Noesis | egress | 検索の語の拡張（問いの文をハブの検索 API へ送り、別名・上位下位の語をもらう。特許・Web 調査・RAG。LAN・読むだけ・LLM なし） | `confidential` `no_secrets` `ssrf_guard` | `backend/app/knowledge/hub_expand.py`<br>`backend/app/workflows/rag.py`<br>`backend/app/patents/service.py`<br>`backend/app/workflows/research_tools.py`<br>`backend/app/news/hub_link.py`<br>`backend/app/news/hub_route.py` | 設定（news.hub.features.expand_*）で入り切り。特許は秘密の区分として問い、ハブのつなぎが許さなければ空で元の語だけ。インターネットへは何も送らない（広げた語を Web 検索に使うときの出口は既存の ensure_external_allowed） |
@@ -456,7 +458,7 @@ flowchart LR
 | `notify-webpush` | 通知の入口（notify_event） | Web Push（Apple・Google の push service） | egress | Web Push（RFC 8291 暗号化・VAPID）。利用者ごとの設定・お休みモードを通ってから | `approval` `ssrf_guard` `no_secrets` | `backend/app/alerts/events.py`<br>`backend/app/alerts/webpush.py` | 送り先は既知の push service だけ。通知の文は Apple・Google の中継を通るので短く、秘密を載せない |
 | `notify-channels` | backend（FastAPI） | Discord・Slack・メール | egress | 通知チャンネル（Discord・Slack・メール）への送信 | `approval` `no_secrets` `ssrf_guard` | `backend/app/alerts/notify.py`<br>`backend/app/alerts/router.py` | 送り先の URL・認証は暗号化して保存（保存は alerts/router.py）。Webhook の出口は egress.guarded_client: 内部のアドレス（ループバック・LAN・メタデータ）へは出ず、LAN の機器へ送るときだけ管理者が設定 egress.lan_allowed_hosts に書く。リダイレクトは辿らない。秘密の会話のスコープでは止まる |
 
-### 箱（開発用の作業場）とホストの中継（17 本）
+### 箱（開発用の作業場）とホストの中継（18 本）
 
 ```mermaid
 flowchart LR
@@ -483,6 +485,7 @@ flowchart LR
   backend -->|"skills-scan-box (subprocess)"| skill_box
   skill_store -->|"skills-deliver-opencode (file)"| sandbox_box
   backend -->|"skills-deep-check (subprocess)"| cli_box
+  sandbox_box -->|"sbx-box-playwright (file)"| backend
   sandbox_box -->|"sbx-android-sdk (file)"| backend
   frontend -->|"sbx-host-adb-stop (subprocess)"| host_systemd
   sandbox_box -->|"sbx-relay-llm (relay)"| sandbox_relay
@@ -504,6 +507,7 @@ flowchart LR
 | `skills-scan-box` | backend（FastAPI） | スキルの試しの箱（検査用の使い捨て。ネットワークなし・おとりの秘密だけ・読み取り専用のスキル） | subprocess | 取り込んだスキルの台本を、ネットワークの無い podman の箱で --help と引数なしで 1 回ずつ動かし、strace で通信・おとりの秘密・HOME への書き込みを見る（検査のため。Job） | `path_check` `loopback` `audit` | `backend/app/skills/scan/box.py`<br>`backend/app/skills/checks.py`<br>`backend/app/maintenance/sandbox.py` | 箱は --network none・cap-drop all・no-new-privileges・プロセス 128・メモリ 1GB・1 本 20 秒。スキルは読み取り専用、HOME は使い捨てでおとりだけ。箱の所見は単独では要確認止まり（scan/combine.py）。監査 skill.scan_box |
 | `skills-deliver-opencode` | 導入したスキルの置き場（data/skills/versions と、台本を除いた写し delivered） | 箱の OpenCode（sandbox） | file | 許可したスキルを OpenCode の skills.paths へ渡す（範囲に opencode があるものだけ。台本を渡さない許可は台本を除いた写し）。箱へは読み取り専用で見せる | `path_check` `audit` | `backend/app/skills/delivery.py`<br>`backend/app/integrations/opencode/provider.py` | 渡す直前にハッシュを照らし、合わなければ渡さず自動で無効。Nexarch の役割で選んだスキルだけに絞れる。監査 skill.use |
 | `skills-deep-check` | backend（FastAPI） | CLI の箱（Nexarch の Claude・Codex。ネットワークなし） | subprocess | 精密検査（不合格のスキルを、定額の Claude か Codex に箱の中で全部読ませて改めて判定。結果の画面の「精密検査」を利用者が押したときだけ。公開の出どころのスキルだけ） | `approval` `audit` `confidential` `content_fingerprint` `path_check` | `backend/app/skills/deep_check.py`<br>`backend/app/skills/checks.py`<br>`backend/app/skills/router.py`<br>`backend/app/maintenance/cli_box.py`<br>`backend/app/models_mgmt/content_guard.py` | 渡す直前に本文を content_guard（守る資料の指紋）へ通し、写しがあれば断る（照合できないときも断る）。手元のフォルダ・同梱は対象外。CLI は box-egress の許可リストの宛先だけへ出る（API キーなし・定額のログインの写しだけ）。Claude は Read・Glob・Grep だけを許す。symlink・実行ファイル・hooks・導入フック・Tag の隠し文による不合格は下げない（CLI も呼ばない）。NG は確定。監査 skill.deep_check |
+| `sbx-box-playwright` | 箱の OpenCode（sandbox） | backend（FastAPI） | file | 入っていて有効な箱の Python の Playwright（data/tools/box-playwright）を箱へ読み取り専用で bind し、PYTHONPATH を渡す（入っていなければ何も足さない）。ブラウザの置き場は site-packages/sitecustomize.py が Python のプロセスの中だけで向ける | `path_check` | `backend/app/features/playwright_browsers.py`<br>`backend/app/maintenance/sandbox.py`<br>`backend/app/maintenance/cli_box.py`<br>`backend/app/integrations/opencode/provider.py`<br>`backend/app/skills/capture_support.py` | 箱からは書き換えられない（読み取り専用）。箱の node の E2E の ms-playwright は変わらない。capture_support は同じ環境で箱を起こして playwright が import でき、ブラウザがあるかだけを数える（何も取得しない）。ui-verify（箱の Node の Playwright MCP・ホストの Chrome）とは別の道 |
 | `sbx-android-sdk` | 箱の OpenCode（sandbox） | backend（FastAPI） | file | 入っている Android SDK（data/tools/android-sdk）を箱へ読み取り専用で bind し、ANDROID_HOME・ANDROID_SDK_ROOT・PATH を渡す（入っていなければ何も足さない） | `path_check` | `backend/app/features/android_sdk.py`<br>`backend/app/maintenance/sandbox.py`<br>`backend/app/integrations/opencode/provider.py`<br>`backend/app/integrations/opencode/usb.py` | 箱からは書き換えられない（読み取り専用）。Gradle のキャッシュは箱の HOME。作業場の箱は通信が中継だけなので依存の取得は通らない |
 | `sbx-host-adb-stop` | 画面（frontend / React） | systemd・Podman・ホストの CLI | subprocess | ホストの adb サーバーを止める（adb kill-server。利用者の権限・shell なし。機器のシートの「ホストの adb を止める」） | `auth` `audit` `approval` | `backend/app/maintenance/devices.py`<br>`backend/app/integrations/opencode/router.py` | 管理者だけ（settings.manage・監査 opencode.host_adb_stop）。止めるのは adb のサーバーだけで、機器・ほかのプロセスには触れない |
 | `sbx-relay-llm` | 箱の OpenCode（sandbox） | 箱の中継（sandbox_gateway） | relay | 箱の OpenCode が本番のゲートウェイへ届く唯一の道（models・chat・load の 3 つだけ。受けた頭は上流へ渡さない） | `loopback` `approval` `confidential` | `backend/app/maintenance/sandbox_gateway.py` | 起動の引数で機能を許す（--allow-llm・--allow-load）。許さない機能のパスは 403。cloud: は --allow-cloud のときだけ |

@@ -476,6 +476,12 @@ def _tool_dirs() -> list[Path]:
         browsers = _data_dir() / "cache" / store
         if browsers.is_dir():
             dirs.append(browsers)
+    # 箱の Python の Playwright（設定の機能から入れて有効なときだけ。wheel とブラウザ。読み取り専用）
+    from app.features import playwright_browsers
+
+    box_playwright = playwright_browsers.box_root(_data_dir())
+    if playwright_browsers.box_active(box_playwright):
+        dirs.append(box_playwright)
     # Android SDK（設定の機能から入れたときだけ。読み取り専用で見せる）
     android = _data_dir() / "tools" / "android-sdk"
     if (android / "platform-tools").is_dir():
@@ -750,6 +756,14 @@ def _android_env() -> dict[str, str]:
     return android_sdk.box_env(_data_dir() / "tools" / "android-sdk")
 
 
+def _playwright_env() -> dict[str, str]:
+    """箱の Python の Playwright が入っていて有効なときだけ PYTHONPATH を足す（無ければ空＝argv は変わらない。
+    ブラウザの置き場は sitecustomize が Python のプロセスの中だけで向けるので、箱の node の E2E の ms-playwright は変わらない）。"""
+    from app.features import playwright_browsers
+
+    return playwright_browsers.box_env(playwright_browsers.box_root(_data_dir()))
+
+
 def podman_argv(box: Sandbox, command: list[str], *, interactive: bool = False, name: str = "",
                 detach: bool = False, env: dict[str, str] | None = None, env_file: Path | None = None,
                 need_serve_port: bool = False, readonly: list[Path] = ()) -> list[str]:
@@ -775,6 +789,7 @@ def podman_argv(box: Sandbox, command: list[str], *, interactive: bool = False, 
             "OPENAI_BASE_URL": f"http://127.0.0.1:{box.gateway_port}/api/v1/llm/v1", "OPENAI_API_KEY": "sandbox",
         } if "llm" in box.capabilities else {}),
         **_android_env(),
+        **_playwright_env(),
         **(env or {}),
     }
     # gh の token（~/.config/gh）は箱へ渡さない。meta の github は旧版の名残で、いまは無視する

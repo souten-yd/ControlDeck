@@ -3,8 +3,8 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 349 ファイル、3790 テスト（目的の未記入 7 ファイル）
-- E2E: 165 spec、406 テスト
+- backend: 350 ファイル、3801 テスト（目的の未記入 7 ファイル）
+- E2E: 166 spec、409 テスト
 
 ## backend（backend/tests）
 
@@ -565,6 +565,22 @@
 目的: 目的: 廃止した修復用アプリの種データと unit を、起動時に確実に取り除くこと。 評価: 廃止された repair アプリの行と unit が消える。 対象: feature:apps, file:backend/app/bootstrap.py
 
 - `test_remove_retired_repair_app_deletes_seed_and_unit`
+
+### backend/tests/test_box_playwright.py
+
+目的: 機能「箱の Python の Playwright」（features/playwright_browsers.py の box_*）と、箱への受け渡し。 目的: - 取得元の目録（版・sha256・大きさ・https の固定ホスト）が決まっていて、取得は偽物に差し替えて確かめること（本物は落とさない）。 - sha256 が違えば取り込まず、既に入っているものを壊さないこと（.staging へそろえてから入れ替え）。展開は逃げ出し・リンクを拒否すること。 - 導入・更新（版の差分を見せられること）・無効化・有効化・削除が data/tools/box-playwright の中だけで済むこと（他の置き場に触れない）。 - 入っていて有効なときだけ、箱へ読み取り専用でつなぎ PYTHONPATH を渡すこと。入っていない・無効なら argv も環境も変わらない。 PLAYWRIGHT_BROWSERS_PATH は渡さない（箱の node の E2E とぶつかるため。sitecustomize が Python のプロセスの中だけで向ける）。 - capture_support の判定が、入れたあとに「使える」になること（playwright が見える・ブラウザがある）。 - 機能は自動更新・まとめて導入の対象にならないこと。 根拠: 2026-12-02 利用者「（Papercraft の capture.py が箱で動かない件）アドオンとして Settings で導入でき、利用できるようにして」。
+
+- `test_catalog_is_pinned_to_https_hosts_with_hashes`
+- `test_install_places_packages_browser_and_state`
+- `test_hash_mismatch_stops_and_keeps_the_installed_one`
+- `test_unsafe_archive_is_rejected`
+- `test_update_shows_the_version_diff_then_aligns`
+- `test_disable_keeps_files_but_stops_mounting_and_env`
+- `test_nothing_is_added_to_a_box_when_not_installed`
+- `test_cli_and_opencode_boxes_receive_the_python_path`
+- `test_uninstall_removes_only_its_own_folder`
+- `test_registry_feature_lifecycle_and_exclusions`
+- `test_capture_support_becomes_ready_when_python_playwright_is_visible`
 
 ### backend/tests/test_change_policy.py
 
@@ -6438,6 +6454,14 @@
 - 機能と拡張: Android SDK が入っているとき
 - 機器のシート: ホストの adb の案内と設定で入れるリンク（${width}px）
 
+### frontend/e2e/settings-box-playwright.spec.ts
+
+目的: 目的: 設定の機能と拡張に「箱の Python の Playwright」の行があり、未導入なら「導入」で install-jobs へ送られること。 入っていて新しい版があるとき、版の差分（from → to）が出て、「この版へ更新する」を押したときだけ update-jobs へ送られること。 「無効化」で disable が飛ぶこと。細かい版・sha256 はエキスパートのときだけ出ること。390px・1280px とも横にはみ出さない。 根拠: 2026-12-02 利用者「（Papercraft の capture.py が箱で動かない件）アドオンとして Settings で導入でき、利用できるようにして」。 API は page.route で模擬する（PyPI・Playwright の配布元から何も取得しない）。
+
+- 機能と拡張: 箱の Python の Playwright の導入（${width}px）
+- 機能と拡張: 版の差分を見せてから更新する。版と sha256 はエキスパートだけ
+- 機能と拡張: 入っているものは無効化できる
+
 ### frontend/e2e/settings-keys-research.spec.ts
 
 目的: Settings →「API キー」の「調査（フォーラム・検索）」群: Reddit のキーを保存し、「つながりを確かめる」の結果が 1 行で出る。 根拠: 2026-11-23 利用者「Reddit の API を登録するところを作って、入っていたらそれを使って検索できるように。API の登録のところにまとめて」。 守ること: 群が出る・値は画面に出ない・Reddit に断られたときは「承認」と平易に言う・320px で横にはみ出さない。 API は page.route でモックする（Reddit へは繋がない・本番のキーも変えない）。 */
@@ -6778,7 +6802,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 514・試験 4196・目的の未記入 2（ラベル無しの従来の説明 156・対象を書いていない 369）
+- 試験ファイル 516・試験 4210・目的の未記入 2（ラベル無しの従来の説明 157・対象を書いていない 371）
 - 対象が消えた試験（統廃合の候補）: 0 件
 
 
@@ -6794,7 +6818,7 @@
 | `assistant` | 5 | 40 |
 | `auth-access` | 16 | 44 |
 | `diagnostics` | 2 | 12 |
-| `features-registry` | 10 | 16 |
+| `features-registry` | 10 | 17 |
 | `files` | 2 | 5 |
 | `github` | 0 | 1 |
 | `hardware-tuning` | 1 | 6 |
@@ -6805,16 +6829,16 @@
 | `models` | 13 | 81 |
 | `news` | 0 | 23 |
 | `nexarch` | 0 | 29 |
-| `opencode` | 3 | 27 |
+| `opencode` | 3 | 28 |
 | `patents` | 0 | 9 |
 | `platform-core` | 1 | 1 |
 | `project-lab` | 5 | 15 |
 | `remote` | 1 | 3 |
 | `route-map` | 0 | 1 |
-| `self-update` | 4 | 86 |
-| `settings` | 2 | 10 |
+| `self-update` | 4 | 87 |
+| `settings` | 2 | 11 |
 | `shell` | 3 | 0 |
-| `skills` | 1 | 6 |
+| `skills` | 1 | 7 |
 | `speech` | 1 | 2 |
 | `system` | 4 | 11 |
 | `terminal` | 9 | 10 |
