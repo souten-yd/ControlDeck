@@ -12,8 +12,8 @@ for (const width of [1280, 320]) {
     const cookie = (await context.cookies()).find((item) => item.name === "cd_session")!;
     expect(cookie.httpOnly).toBe(true);
     expect(cookie.sameSite).toBe("Lax");
-    expect(cookie.expires - Date.now() / 1000).toBeGreaterThan(364 * 86400);
-    expect(cookie.expires - Date.now() / 1000).toBeLessThanOrEqual(366 * 86400);
+    expect(cookie.expires - Date.now() / 1000).toBeGreaterThan(29 * 86400);
+    expect(cookie.expires - Date.now() / 1000).toBeLessThanOrEqual(31 * 86400);
 
     // Restore only persistent browser state, without logging in again.
     const restored = await browser.newContext({

@@ -663,7 +663,7 @@ cmd_e2e() {
     die "ポート $port は使用中です（CONTROL_DECK_E2E_PORT で変えられます）"
   fi
   # trap は関数を抜けた後に走るので local にしない（set -u で未定義になる）。
-  E2E_WORK="$(mktemp -d "${TMPDIR:-/tmp}/control-deck-e2e.XXXXXX")"; E2E_PID=""
+  E2E_WORK="$(mktemp -d "${TMPDIR:-/tmp}/control-deck-e2e.XXXXXX")"; E2E_PID=""; E2E_FAKE_PID=""
   local work="$E2E_WORK"
   chmod 700 "$work"
   cat > "$work/config.yaml" <<YAML
@@ -677,8 +677,9 @@ YAML
   local password; password="$("$VENV/bin/python" -c 'import secrets; print(secrets.token_urlsafe(18))')"
   cleanup_e2e() {
     if [ -n "${E2E_PID:-}" ]; then kill "$E2E_PID" 2>/dev/null; wait "$E2E_PID" 2>/dev/null || true; fi
+    if [ -n "${E2E_FAKE_PID:-}" ]; then kill -9 "$E2E_FAKE_PID" 2>/dev/null; wait "$E2E_FAKE_PID" 2>/dev/null || true; fi  # 状態を持たない偽サービスは、接続が残っても確実に落とす
     [ -n "${E2E_WORK:-}" ] && rm -rf "$E2E_WORK"
-    E2E_PID=""; E2E_WORK=""
+    E2E_PID=""; E2E_FAKE_PID=""; E2E_WORK=""
   }
   trap cleanup_e2e EXIT INT TERM
   # exec で subshell を server そのものに置き換える。そうしないと kill が subshell にしか
@@ -701,8 +702,20 @@ YAML
     env -u CONTROL_DECK_DB_URL CONTROL_DECK_CONFIG="$work/config.yaml" CONTROL_DECK_ISOLATED=1 \
     "$VENV/bin/python" -m app.cli create-admin e2e-admin --password-stdin >/dev/null) || die "検証用の管理者を作れませんでした"
   info "検証用インスタンス: http://127.0.0.1:$port（終了時に片付けます）"
+  # Add-on v2 の試験用の偽サービス。9130 は本番の MediaForge が使うので、空きポートで起こす。
+  local fake_port; fake_port="$("$VENV/bin/python" -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')"
+  (cd "$REPO_ROOT/tools/fake-addon" && exec env FAKE_ADDON_PORT="$fake_port" "$VENV/bin/python" run.py >"$work/fake-addon.log" 2>&1) &
+  E2E_FAKE_PID=$!
+  local fake_waited=0
+  until curl -fsS -o /dev/null "http://127.0.0.1:$fake_port/health" 2>/dev/null; do
+    sleep 1; fake_waited=$((fake_waited + 1))
+    if [ "$fake_waited" -ge 20 ] || ! kill -0 "$E2E_FAKE_PID" 2>/dev/null; then
+      tail -10 "$work/fake-addon.log" >&2; die "Add-on の偽サービスが起動しませんでした"
+    fi
+  done
   local status=0
   (cd "$REPO_ROOT/frontend" && \
+    CONTROL_DECK_E2E_FAKE_ADDON_URL="http://127.0.0.1:$fake_port" \
     CONTROL_DECK_E2E_URL="http://127.0.0.1:$port" CONTROL_DECK_E2E_USER=e2e-admin CONTROL_DECK_E2E_PASSWORD="$password" \
     npx playwright test "$@") || status=$?
   [ "$status" -eq 0 ] || info "失敗した spec の trace と画面写真: frontend/test-results/、一覧: frontend/playwright-report/"

@@ -139,7 +139,7 @@ test("approves a published workflow from the mobile public app", async ({ page }
     await page.getByRole("button", { name: "公開版を実行" }).click();
     await expect(page.getByText("承認が必要です", { exact: true })).toBeVisible({ timeout: 10_000 });
     await expect(page.getByText("公開処理を続けますか？", { exact: true })).toBeVisible();
-    await expect(page.getByText(`担当: ${username}`)).toBeVisible();
+    await expect(page.getByText(`承認者: ${username}`)).toBeVisible();
     await expect(page.getByText(/^期限:/)).toBeVisible();
     await page.getByRole("button", { name: "承認", exact: true }).click();
     await expect(page.getByText("成功", { exact: true }).first()).toBeVisible({ timeout: 10_000 });
