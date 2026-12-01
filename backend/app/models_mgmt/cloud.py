@@ -760,3 +760,19 @@ async def account(provider_id: str) -> dict:
             "usage": number("usage"), "usage_monthly": number("usage_monthly"), "usage_daily": number("usage_daily"),
             "is_free_tier": bool(data.get("is_free_tier")),
             "free_requests_remaining": free.get("remaining") if isinstance(free.get("remaining"), int) else None}
+
+
+async def summary_for_home() -> dict:
+    """Home の LLM カード用のまとめ（`GET /models/cloud-summary` とホームの要約が共有する）。"""
+    import asyncio
+
+    data = await asyncio.to_thread(summary)
+    last = data.get("last")
+    # ctx の分母（モデルのコンテキスト長）を知らなければ、モデル一覧を 1 時間に 1 回まで取りに行く。
+    if last and last.get("context_length") is None and needs_context_lengths(str(last["provider"]), str(last["model"])):
+        try:
+            await list_remote_models(str(last["provider"]))
+        except (CloudError, ValueError):  # 長さが分からないだけ。Home の表示は分母なしで続ける
+            pass
+        last["context_length"] = context_length(str(last["provider"]), str(last["model"]))
+    return data

@@ -90,6 +90,14 @@ def _llms():
     return True, f"登録 {len(rows)}、読み込み中 {', '.join(map(str, loaded)) or 'なし'}"
 
 
+def _home_summary():
+    """ホームの要約の区画: 計算が遅い（1 秒超）・使い回しが効いていない（1 分の計算回数が上限超え）。
+    ホームを作り直した理由（端末の数だけ重い読み取りが増えていた・イベントループが止まっていた）の再発を見張る。"""
+    from app.home import summary
+
+    return summary.diagnose()
+
+
 def _frontend():
     dist = Path(__file__).resolve().parents[3] / "frontend" / "dist" / "index.html"
     return dist.is_file(), "画面の build あり" if dist.is_file() else f"{dist} がありません"
@@ -398,7 +406,7 @@ DEVIATION_WARN = 3
 
 
 CHECKS = [("データベース", _database), ("ディスク", _disk), ("メモリ", _memory), ("応答（event loop）", _event_loop),
-          ("常駐サービス", _failed_units), ("戻した版の保留", _update_hold), ("ローカル LLM", _llms), ("画面の build", _frontend),
+          ("常駐サービス", _failed_units), ("戻した版の保留", _update_hold), ("ローカル LLM", _llms), ("ホームの要約", _home_summary), ("画面の build", _frontend),
           ("必要なコマンド", _tools), ("メトリクス収集", _collector), ("ファン制御", _fan), ("OpenCode の箱", _opencode_box),
           ("Maya の画像の読み取り", _maya_vision),
           ("AI アシスタントの送信待ち", _chat_queue),

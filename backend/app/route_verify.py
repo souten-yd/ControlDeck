@@ -74,6 +74,7 @@ ALLOWED_EGRESS: dict[str, str] = {
     "backend/app/maintenance/visual_review.py": "宛先は本番の LLM ゲートウェイ（loopback）で、外部・cloud のモデルは選ばない（pick_models）",
     "backend/app/models_mgmt/container_runtime.py": "宛先は 127.0.0.1:ポート（コンテナランタイムの health）",
     "backend/app/models_mgmt/router.py": "宛先は 127.0.0.1:ポート（/metrics）",
+    "backend/app/models_mgmt/capacity.py": "宛先は 127.0.0.1:ポート（/metrics）。models_mgmt/router.py から切り出した（ホームの要約と共有）",
     "backend/app/models_mgmt/strata_gateway.py": "宛先は 127.0.0.1:ポート（Strata の health・metrics）",
     "backend/app/models_mgmt/llama.py": "宛先は 127.0.0.1:ポート（llama-server の health・slots）",
     "backend/app/models_mgmt/ai_gateway.py": "上流は loopback の中継だけ（ip_address(...).is_loopback の検査）",

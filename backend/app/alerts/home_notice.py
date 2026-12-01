@@ -70,7 +70,9 @@ def _short(text: str, limit: int = 120) -> str:
     return text if len(text) <= limit else text[: limit - 1] + "…"
 
 
-def _collect(db: Session, user: User, can) -> list[dict]:
+def _collect(db: Session, user: User | None, can, app_states: list[dict] | None = None) -> list[dict]:
+    """要対応の元を集める。`app_states` を渡すとアプリの状態をそこから使う（ホームの要約の `apps` 区画の結果。
+    `runtime_info` を 2 巡目に回さない）。渡さなければ今までどおり自分で読む。要素は id・name・status・updated_at。"""
     items: list[dict] = []
     # 1) 監視の警報（解除されれば status が変わって消える）
     if can("system.view"):
@@ -87,17 +89,22 @@ def _collect(db: Session, user: User, can) -> list[dict]:
                           "message": _short(e.message), "to": "/settings/notifications", "at": _ts(e.triggered_at)})
     # 2) 失敗したアプリ（動き直せば消える）
     if can("apps.view"):
-        from app.applications import service as apps
+        if app_states is None:
+            from app.applications import service as apps
 
-        for a in db.execute(select(ManagedApplication)).scalars().all():
-            try:
-                runtime = apps.runtime_info(a, include_health=False)
-            except Exception:  # noqa: BLE001 - 1 つの取得失敗で行全体を止めない
-                continue
-            if getattr(runtime, "status", "") == "FAILED":
-                items.append({"key": f"app:{a.id}", "level": "error", "title": f"{a.name} が失敗しています",
-                              "message": "ログを確認してください", "to": f"/logs?app={a.id}&stream=stderr",
-                              "at": _ts(a.updated_at)})
+            app_states = []
+            for a in db.execute(select(ManagedApplication)).scalars().all():
+                try:
+                    runtime = apps.runtime_info(a, include_health=False)
+                except Exception:  # noqa: BLE001 - 1 つの取得失敗で行全体を止めない
+                    continue
+                app_states.append({"id": a.id, "name": a.name, "status": getattr(runtime, "status", ""),
+                                   "updated_at": _ts(a.updated_at)})
+        for a in app_states:
+            if a.get("status") == "FAILED":
+                items.append({"key": f"app:{a['id']}", "level": "error", "title": f"{a['name']} が失敗しています",
+                              "message": "ログを確認してください", "to": f"/logs?app={a['id']}&stream=stderr",
+                              "at": _ts(a.get("updated_at"))})
     if can("settings.manage"):
         # 3) 更新の失敗（次の更新が成功すれば状態が置き換わって消える。古いものは出さない）
         try:
@@ -127,7 +134,11 @@ def _collect(db: Session, user: User, can) -> list[dict]:
 
 def build(db: Session, user: User, can) -> dict:
     """未解決で、本人が閉じていないものを重要度 → 新しさの順に返す。"""
-    items = _collect(db, user, can)
+    return finalize(user, _collect(db, user, can))
+
+
+def finalize(user: User, items: list[dict]) -> dict:
+    """集めた一覧から、本人が閉じたものを外して並べる（`/home-notices` とホームの要約が同じ並びになる共通の後段）。"""
     alive = {i["key"] for i in items}
     with _lock:
         everything = _read_all()

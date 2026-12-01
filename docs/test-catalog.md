@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 332 ファイル、3521 テスト（目的の未記入 92 ファイル）
+- backend: 333 ファイル、3533 テスト（目的の未記入 92 ファイル）
 - E2E: 168 spec、398 テスト
 
 ## backend（backend/tests）
@@ -2180,6 +2180,23 @@
 - `test_same_level_newer_first`
 - `test_update_failure_shown_and_cleared_by_next_success`
 - `test_dismiss_hides_and_cleans_after_resolution`
+
+### backend/tests/test_home_summary.py
+
+目的: ホームの要約（GET /api/v1/home/summary・app/home/summary.py）の使い回し・権限・ETag・計数・診断。 目的: - 区画のキャッシュ: 同時の要求で計算は 1 回（single-flight）・期限（待機 / 動いている時）・権限の無い区画は応答から外す・ 利用者ごとの区画（jobs・news）が混ざらない（共有の区画は端末・利用者の間で 1 回だけ計算する）。 - ETag: 同じ本文なら 304（本文なし）・変わると 200。`Cache-Control: private, no-cache`。 - 要対応（attention）は `apps` 区画の結果を使い（アプリの状態を 2 巡読まない）、並び・閉じた印は今の `/home-notices` と同じ。 - 計数（計算・使い回し・所要時間）が負荷の記録へ渡り、遅い・使い回しが効いていないを診断が出す。 根拠: 2026-12-01 ホームの作り直し（docs/design-home-redesign.md 5 章・#815）。ホームは数秒ごとに複数の API を叩き、 端末の数だけ `list_instances` の subprocess・アプリの状態の読み取りが増えていた。区画の使い回しが壊れても気づけないので、 壊れ方（計算が増える・権限が漏れる・利用者が混ざる）ごとに確かめる。
+
+- `test_concurrent_requests_compute_once` — 同時に何台で開いても、同じ区画の計算は 1 回（single-flight）。
+- `test_ttl_idle_and_busy` — 待機は 10 秒・動いている時（busy の並列がある）は 5 秒で作り直す。期限の内は使い回す。
+- `test_sections_are_filtered_by_permission_but_cache_is_shared` — 権限の無い区画は応答から外す。計算の結果は端末・利用者の間で共有する（権限が違っても 1 回）。
+- `test_per_user_sections_are_not_mixed` — jobs・news は利用者ごと。別の利用者の中身が混ざらず、共有の区画は 1 回だけ計算する。
+- `test_one_failing_section_does_not_fail_the_summary`
+- `test_etag_304_and_change` — 同じ本文なら 304（本文なし）・変わると 200 と新しい ETag。キャッシュは private, no-cache。
+- `test_requires_login`
+- `test_host_has_boot_time_not_uptime` — 毎回変わる値（稼働時間）は本文に入れない（ETag が毎回変わり 304 が効かなくなる）。
+- `test_attention_matches_home_notices_and_reads_apps_once`
+- `test_attention_rows_are_limited_by_source_permission`
+- `test_stats_and_load_metrics_and_diagnose`
+- `test_diagnose_flags_slow_section_and_broken_reuse`
 
 ### backend/tests/test_hub_expand.py
 
