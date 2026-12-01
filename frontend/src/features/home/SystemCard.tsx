@@ -1,0 +1,57 @@
+/** ③ システム: CPU・RAM の数字とグラフ・温度・ファン・消費電力・今日の電気代。
+ *  エキスパートで今月の電気代・通信量・PSU の VRM/ケース温度・単価と効率。 */
+import { useMetrics } from "../../stores";
+import { useExpert } from "../../components/ExpertSwitch";
+import { formatBps } from "../../lib/format";
+import { Count } from "./Count";
+import { HomeIcon } from "./icons";
+import { HomeCard } from "./parts";
+import { Spark } from "./Spark";
+import { useMetricSeries } from "./useMetricSeries";
+
+const GB = 1024 ** 3;
+
+export function SystemCard() {
+  const expert = useExpert();
+  const m = useMetrics((s) => s.latest);
+  const series = useMetricSeries();
+  const p = m?.power;
+  const psu = p?.available === true && p.output_power_w != null;
+  const watts = p ? (psu ? p.output_power_w : p.total_watts_estimated) : null;
+  const mappedGb = (m?.memory.mapped_files ?? 0) / GB;
+  return (
+    <HomeCard title="システム" titleId="h-sys" to="/system" moreLabel="System" index={2} className="hm-sys" testId="home-system">
+      <div className="hm-tiles" data-testid="metrics-dual">
+        <div className="hm-tile" data-testid="home-tile-cpu">
+          <p className="hm-tile-h"><span className="hm-sw cpu" />CPU<b className="num">{m ? <><Count value={Math.round(m.cpu.percent)} />%</> : "—"}</b></p>
+          <Spark values={series.cpu} tone="cpu" flowKey={series.lastTs} label="CPU 使用率の推移" />
+          <p className="hm-tile-f num">
+            <span>{m?.cpu.temperature_c != null ? <><Count value={Math.round(m.cpu.temperature_c)} />°C</> : ""}</span>
+            {m?.cpu.fan_rpm != null && <span className="hm-fan"><HomeIcon name="fan" className="hm-spin slow" />{Math.round(m.cpu.fan_rpm)} rpm</span>}
+          </p>
+        </div>
+        <div className="hm-tile" data-testid="home-tile-ram">
+          <p className="hm-tile-h"><span className="hm-sw ram" />RAM<b className="num">{m ? <><Count value={Math.round(m.memory.percent)} />%</> : "—"}</b></p>
+          <Spark values={series.ram} tone="ram" flowKey={series.lastTs} label="RAM 使用率の推移" />
+          <p className="hm-tile-f num">
+            <span data-testid="capacity">{m ? `${(m.memory.used / GB).toFixed(0)} / ${(m.memory.total / GB).toFixed(0)} GB` : ""}</span>
+            {expert && mappedGb > 4 && <span>モデル {mappedGb.toFixed(0)}</span>}
+          </p>
+        </div>
+      </div>
+      <div className="hm-power">
+        <span className="hm-p-ico"><HomeIcon name="bolt" /></span>
+        <div><span className="k">{psu ? "消費電力" : "推定電力"}</span><b className="num">{watts == null ? "—" : <><Count value={Math.round(watts)} /> <small>W</small></>}</b></div>
+        <div><span className="k">今日</span><b className="num">{p?.today_cost_yen == null ? "—" : <>約 <Count value={Math.round(p.today_cost_yen)} /> <small>円</small></>}</b></div>
+        {expert && <div data-testid="home-month-cost"><span className="k">今月</span><b className="num">{p?.month_cost_yen == null ? "—" : <>約 {Math.round(p.month_cost_yen).toLocaleString()} <small>円</small></>}</b></div>}
+      </div>
+      {expert && p && m && (
+        <p className="hm-foot num">
+          <span>↓ {formatBps(m.io.net_rx_bps)} ↑ {formatBps(m.io.net_tx_bps)}</span>
+          {psu && p.vrm_temperature_c != null && <span>VRM {p.vrm_temperature_c}° ケース {p.case_temperature_c ?? "—"}°</span>}
+          <span>¥{p.price_per_kwh_yen}/kWh · η{Math.round(p.psu_efficiency * 100)}%</span>
+        </p>
+      )}
+    </HomeCard>
+  );
+}

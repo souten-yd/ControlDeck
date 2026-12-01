@@ -1,5 +1,12 @@
 # 実装状況
 
+## 2026-12-01 ホームの作り直し 段 3（見た目の決まりと部品・新しい配置を設定の裏で）
+
+- 設定 → 表示と操作に「新しいホーム」（既定は切）と「ホームの祝い」（既定は入）を足した。端末ごとに `cd-ux-prefs-v1`（localStorage・`stores/uxPrefs.ts`）へ保存（テーマ・画面の動きと同じ）。切なら今までの `Dashboard.tsx`（`pages/Home.tsx` が分ける）。
+- 新しいホーム `frontend/src/features/home/`（7 枚: 状態の帯・GPU とモデル・システム・要対応・動いているもの・ニュース・入口）。色の名前は `styles/index.css` の `--cd-*`、置き方は入れ物の幅の container query（PC 12 列×3 段で 1280×720 スクロールなし／2 列／1 列）。部品は `HomeCard`・`Ring`・`Count`（数える数字）・`Spark`（横に流れるグラフ）・祝い（`celebrate.ts`）。
+- データは `useHomeSummary(select)`・メトリクスの WebSocket・グラフの種だけ（新しい取得なし）。動きは `data-motion`・画面が隠れたら `data-paused`・見えていないカードは IntersectionObserver で止める。
+- 試験: `frontend/e2e/new-home.spec.ts`（320・390・1280×720・1440×900 × ライト・ダーク × エキスパート切・入、祝い、隠れたら止まる、呼ぶ API）。段 4 で既定を入にして旧い画面を消す。
+
 ## 2026-12-01 宛先の検査の抜け 8 か所（route-verify を厳しく）
 
 - route-verify は、素の httpx の呼び出しを、同じ関数で `ensure_external_allowed`（秘密の会話・オフラインでは外へ出さない）を呼べば「検査済み」としていた。これは宛先（内部アドレス・メタデータ・リダイレクト）を検査しない。**宛先の検査（guarded_* / pinned_* / check_destination）を通るときだけ検査済み**に改めた。

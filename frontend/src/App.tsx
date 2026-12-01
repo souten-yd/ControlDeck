@@ -10,7 +10,7 @@ import { useMe, useMeta } from "./api/hooks";
 import { useAuth } from "./stores";
 import AppLayout from "./layouts/AppLayout";
 import LoginPage from "./pages/Login";
-import DashboardPage from "./pages/Dashboard";
+import HomeRoute from "./pages/Home";
 import AppsPage from "./pages/Apps";
 import LogsPage from "./pages/Logs";
 import SystemPage from "./pages/System";
@@ -128,7 +128,7 @@ function buildRouter() {
       </RequireAuth>
     ),
     children: [
-      { index: true, element: <DashboardPage /> },
+      { index: true, element: <HomeRoute /> },
       { path: "apps", element: <AppsPage /> },
       { path: "logs", element: <LogsPage /> },
       { path: "diagnostics", element: <Suspense fallback={null}><DiagnosticsPage /></Suspense> },

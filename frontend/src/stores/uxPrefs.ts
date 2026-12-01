@@ -11,9 +11,13 @@ export interface UxPrefs {
   keepAwake: boolean;
   /** 画面上部の題名を押すと、いま見ている一覧・本文の先頭へ戻る */
   tapTitleToTop: boolean;
+  /** 新しいホーム（ホームの作り直し 段 3。既定は切。段 4 で既定を入に変え、旧い画面を消す） */
+  newHome: boolean;
+  /** 新しいホームの小さな祝い（要対応が 0 になった時・ジョブが終わった時。既定は入） */
+  homeCelebrate: boolean;
 }
 
-export const DEFAULT_UX_PREFS: UxPrefs = { swipeNav: true, keepAwake: true, tapTitleToTop: true };
+export const DEFAULT_UX_PREFS: UxPrefs = { swipeNav: true, keepAwake: true, tapTitleToTop: true, newHome: false, homeCelebrate: true };
 const STORAGE_KEY = "cd-ux-prefs-v1";
 
 function load(): UxPrefs {
@@ -36,7 +40,9 @@ interface UxPrefsState extends UxPrefs {
 export const useUxPrefs = create<UxPrefsState>((set, get) => ({
   ...load(),
   set: (patch) => {
-    const next: UxPrefs = { swipeNav: get().swipeNav, keepAwake: get().keepAwake, tapTitleToTop: get().tapTitleToTop, ...patch };
+    const state = get();
+    const next = { ...patch } as UxPrefs;
+    for (const key of Object.keys(DEFAULT_UX_PREFS) as (keyof UxPrefs)[]) next[key] = patch[key] ?? state[key];
     try { localStorage.setItem(STORAGE_KEY, JSON.stringify(next)); } catch { /* この場では効く */ }
     set(next);
   },

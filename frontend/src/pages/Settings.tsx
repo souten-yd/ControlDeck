@@ -9,6 +9,7 @@ import { api } from "../api/client";
 import { writeClipboard } from "../lib/clipboard";
 import { HISTORY_MAX, HISTORY_MIN, HISTORY_RANGES, readHistoryMinutes, writeHistoryMinutes } from "../lib/homeHistory";
 import { ACCENTS, useAuth, useTheme, useToasts, type Theme } from "../stores";
+import { useUxPrefs } from "../stores/uxPrefs";
 import { BottomSheet, ConfirmDialog, Skeleton } from "../components/ui";
 import { AlertsSettings } from "../features/alerts/AlertsSettings";
 import { TotpSettings } from "../features/auth/TotpSettings";
@@ -117,7 +118,7 @@ const SETTINGS_SECTIONS: SettingsSectionDef[] = [
     icon: IconUser, keywords: ["パスワード", "二要素", "TOTP", "パスキー", "顔認証", "指紋", "セッション", "ログアウト", "端末"],
     allowed: () => true },
   { id: "appearance", group: "personal", label: "表示と操作", summary: "テーマ・色・画面の動き・フリックなどの操作・メニューに出す項目",
-    icon: IconPalette, keywords: ["履歴", "グラフ", "Home", "ホーム", "分", "テーマ", "ダーク", "ライト", "アクセント", "色", "OLED", "動き", "アニメーション", "ナビゲーション", "モバイル", "メニュー", "表示", "非表示", "隠す",
+    icon: IconPalette, keywords: ["履歴", "グラフ", "Home", "ホーム", "新しいホーム", "祝い", "分", "テーマ", "ダーク", "ライト", "アクセント", "色", "OLED", "動き", "アニメーション", "ナビゲーション", "モバイル", "メニュー", "表示", "非表示", "隠す",
       "操作性", "フリック", "スワイプ", "ジェスチャー", "画面を消さない", "スリープ", "消灯", "読み上げ", "先頭", "スクロール", "便利", "よく使う機能", "切り分け"],
     allowed: () => true },
   { id: "news", group: "personal", label: "ニュース", summary: "チャンネル（検索テーマ）・ソース・表示のデザイン・好み・アーカイブ",
@@ -373,6 +374,7 @@ function AppearanceAndOperation({ focusOperation }: { focusOperation: boolean })
     <AppearanceSection />
     <div ref={operationRef} className="scroll-mt-4"><ExperienceSettings /></div>
     <HomeHistorySettings />
+    <HomeLookSettings />
     <MobileNavigationSettings />
     <NavigationVisibilitySettings />
     {/* 切り分け用の目印は開発の道具。付いているとき（挙動が普段と違う＝要対応）は、エキスパートでなくても出す。 */}
@@ -396,6 +398,22 @@ function DebugFlagsSettings() {
         <button type="button" className="min-h-11 rounded-xl border border-zinc-300 px-4 text-sm dark:border-zinc-700"
           onClick={() => { clearDebugFlags(); bump((n) => n + 1); }}>解除する（再読み込みで元に戻る）</button>
       )}
+    </SettingsCard>
+  );
+}
+
+/** 新しいホーム（ホームの作り直し 段 3・docs/design-home-redesign.md）と祝いの切り替え。この端末に保存する（テーマ・画面の動きと同じ）。 */
+function HomeLookSettings() {
+  const newHome = useUxPrefs((s) => s.newHome);
+  const celebrate = useUxPrefs((s) => s.homeCelebrate);
+  const set = useUxPrefs((s) => s.set);
+  return (
+    <SettingsCard testId="home-look-settings" title="新しいホーム" description="1 画面で状態・要対応・GPU とモデル・ニュースを見渡せる新しいホームです。切っておけば今までのホームのままです（この端末に保存します）。">
+      <SettingRows>
+        <SwitchRow label="新しいホームを使う" hint="既定は切です。" checked={newHome} onChange={(v) => set({ newHome: v })} ariaLabel="新しいホーム" data-testid="new-home-switch" />
+        <SwitchRow label="ホームの祝い" hint="要対応が 0 になったとき、ジョブが終わったときに、小さな粒がはじけます（10 秒に 1 回まで。「控えめ」の動きでは出ません）。"
+          checked={celebrate} onChange={(v) => set({ homeCelebrate: v })} ariaLabel="ホームの祝い" data-testid="home-celebrate-switch" />
+      </SettingRows>
     </SettingsCard>
   );
 }
