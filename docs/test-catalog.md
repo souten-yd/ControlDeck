@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 331 ファイル、3518 テスト（目的の未記入 92 ファイル）
+- backend: 332 ファイル、3520 テスト（目的の未記入 92 ファイル）
 - E2E: 168 spec、398 テスト
 
 ## backend（backend/tests）
@@ -4589,6 +4589,13 @@
 - `test_stop_removes_a_container_left_in_removing` — 停止で unit が止まっても container が残っていれば強制で外す（Radiance と共通の部品）。
 - `test_prefix_cache_is_always_on_in_both_layers` — 目的: Sly の prefix cache を切る値を保存 API の型（router）と save_instance の両層で断り、
 - `test_port_conflict_is_marked_for_the_acquire_retry` — 目的: ポート衝突の例外に印（port_conflict）が付き、取得後の登録が文言に頼らず再試行できること。
+
+### backend/tests/test_source_url.py
+
+目的: 資料の URL の正規化（app.workflows.source_url.canonical_url）。 目的と根拠: 文献の台帳（reference_registry）とディープリサーチに同じ正規化が 2 つあった（2026-12-01 の重複の点検）。 1 つにまとめた。台帳の重複の鍵はこの結果のハッシュで保存済みなので、台帳の結果は前と 1 文字も変えない （下の値は、まとめる前の台帳の関数の出力）。ディープリサーチでは scheme の無い値の末尾の / も落ちるようになった。
+
+- `test_same_result_as_the_registry_had`
+- `test_both_callers_use_the_one_function`
 
 ### backend/tests/test_speech_engines.py
 
