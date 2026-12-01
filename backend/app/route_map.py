@@ -551,6 +551,14 @@ ROUTES: tuple[Route, ...] = (
           ("ssrf_guard", "confidential"),
           _o("models_mgmt/release_assets.py", "workflows/asr.py", "workflows/cpu_reranker.py", "speech/supertonic.py", "web_collector/egress.py"), "external",
           "出口は egress.pinned_client: guarded transport（検査済みの IP へ接続）に加え、リダイレクトの各段も https と許可ホストの中だけ。以前は素の httpx（follow_redirects=True）"),
+    Route("skills-fetch", "backend", "github", "egress",
+          "スキルの取り込み（GitHub の commit 固定の tarball。読むだけ。取り込んだものは隔離の置き場へ置き、静的な検査と管理者の許可の後でだけスキルの置き場へ入れる）",
+          ("ssrf_guard", "approval", "audit"),
+          _o("skills/fetch.py", "skills/registry.py", "skills/router.py", "web_collector/egress.py"), "external",
+          "出口は egress.pinned_get_sync（宛先は github.com → codeload.github.com だけ・https・リダイレクトの各段も検査・上限 80MB）。"
+          "以前の registry._clone_git は git を subprocess で直に呼び、この関所を通っていなかった（docs/ISSUES.md）。"
+          "ref は 40 桁の commit だけ（branch・tag は受けない）。展開は `..`・symlink 経由の書き込み・hardlink を断る。"
+          "取得を始める操作は管理者（settings.manage）の POST /skills/{id}/intake か目録の導入だけで、監査（skill.intake・skill.approve）に残る"),
     Route("ext-app-health", "backend", "web", "egress",
           "管理アプリのヘルスチェック（管理者が設定した http(s) の URL への GET。同じ機械・LAN が普通）", ("ssrf_guard", "auth"),
           _o("applications/health.py", "web_collector/egress.py"), "external",

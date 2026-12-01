@@ -1,5 +1,15 @@
 # 実装状況
 
+## 2026-12-02 スキルの仕組み 段 1（検査の土台）
+
+- 設計は `docs/design-skill-system.md`（11 章の段 1）。**静的な検査を本体へ**（`backend/app/skills/scan/`。試作 `tools/skill-scan-proto/scan_static.py` から移し、symlink の先へ降りない・SKILL.md が複数ある集まり（collection）も検査できるようにした。決まりの一覧は `scan/rules.py`）。判定は 合格・要確認・不合格、所見はファイルと行つき。
+- **隔離の置き場**（`<data>/skills/quarantine/<id>/<commit または版>/`）: 取り込んだものはここへ置き、許可までスキルの置き場（versions）へ入れない。許可（`approve`）は中身を検査し直し、置く直前にもハッシュを照らす。不合格は許可の印があっても断る（上書きの口なし）。要確認は `acknowledge` が要る（同梱は除く）。
+- **中身のハッシュ**: 導入時に全ファイルのパス＋SHA-256 を `state.json` へ記録。`enabled_paths` が OpenCode へ渡す前に照らし、合わなければ自動で無効（`disabled_reason: integrity`）。記録の無い旧い導入は「記録なし」と出して止めない。
+- **取得**: `_clone_git`（git の subprocess）をやめ、`skills/fetch.py`（`egress.pinned_get_sync`・commit 40 桁固定・展開は `..`・symlink 経由・hardlink を断る）。ルート `skills-fetch` を地図へ。
+- **API**（管理者 = settings.manage）: `POST /skills/{id}/intake`・`GET /skills/{id}/scan`・`POST /skills/{id}/approve`。既存の導入ボタン（`POST /skills/{id}` の install）は 取り込み → 検査 → 導入まで通す（目録の固定を許可とみなし、不合格だけ断る）。
+- 未実施: LLM の読み取り・箱での試し・結果の画面（段 2）。静的だけでは、試作の別の言い回しの 8 個のうち 5 個を見落とす（試作と同じ数）。
+- 試験: `backend/tests/test_skill_scan.py`（危ない見本 22 の数が試作と一致・同梱 8 が不合格にならない・隔離・ハッシュ・書き換えで自動無効・取得の関所・API の権限）。
+
 ## 2026-12-01 LLM の経路の最適化 段 0・段 1（地図の食い違いを直す・記録と計測。振る舞いは変えない）
 
 - 設計は `docs/design-llm-route-optimization.md`。**段 0**: ルートマップの食い違い 6 件を直した（`rag_graph.py`・`retrieval_ai.py`・`ai_residency.py` を owner に・Add-on 用 AI ゲートウェイからランタイムへの辺 `llm-addon-ai-runtime`・内部の直結の宛先を `local_runtimes` に集約・CPU の LLM の道 `llm-news-cpu`・`llm-gw-*` の備考を実態へ・fan_tune は LLM の利用でない）。`route_verify` に **`llm_call_is_mapped`**（runtime_provider の呼び出し口を使う・LLM の経路の文字列を持つファイルは、地図の llm ルートの owner か理由つきの `LLM_CALL_ALLOWED` でなければ不合格）を足した。

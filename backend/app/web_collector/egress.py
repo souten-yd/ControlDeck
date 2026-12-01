@@ -303,6 +303,8 @@ def configured_lan_policy() -> Policy:
 # ---- 取得先が決まっているもの（GitHub・Hugging Face・Docker Hub・PyPI）の取得 ----
 # 許可のホストを固定する: "github.com" は完全一致、".githubusercontent.com" のように点で始めると末尾一致（CDN など）。
 GITHUB_API = ("api.github.com",)
+# スキルの取り込み: commit 固定の tarball（github.com の archive から codeload へ移る）
+GITHUB_ARCHIVE = ("github.com", "codeload.github.com")
 GITHUB_DOWNLOAD = ("github.com", "api.github.com", ".githubusercontent.com")
 HF_HOSTS = ("huggingface.co", ".huggingface.co", "hf.co", ".hf.co")
 PYPI_HOSTS = ("pypi.org", "files.pythonhosted.org")

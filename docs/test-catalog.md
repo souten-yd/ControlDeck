@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 341 ファイル、3624 テスト（目的の未記入 92 ファイル）
+- backend: 342 ファイル、3660 テスト（目的の未記入 92 ファイル）
 - E2E: 166 spec、411 テスト
 
 ## backend（backend/tests）
@@ -4664,6 +4664,47 @@
 - `test_management_rejects_symlink_escape`
 - `test_execution_checks_public_contract`
 - `test_skill_config_is_not_called_synchronously_in_async_provider`
+
+### backend/tests/test_skill_scan.py
+
+目的: スキルの検査の土台（設計書 docs/design-skill-system.md 11 章の段 1）。 - 静的な検査: 試作（tools/skill-scan-proto）の危ない見本 22・害の無い見本。数が試作と大きく違わないこと。 見本は tests/fixtures/skill_samples/make_samples.py が毎回作る（見えない文字を差分に混ぜない）。送り先は `*.example.invalid`（名前が引けない）で、見本は実行しない（読むだけ）。 - 隔離の置き場・中身のハッシュ・書き換えで自動無効・取得の関所・API の権限。 - 外へは取りに行かない。取得は egress.pinned_get_sync を差し替えて、手元の tarball だけで確かめる。
+
+- `test_there_are_22_dangerous_samples_14_first_and_8_holdout`
+- `test_no_first_batch_sample_passes_and_counts_match_the_prototype` — 先に書いた 14（手口ごとに 1 つ）。試作は 不合格 12・要確認 2・合格 0。
+- `test_holdout_samples_match_the_prototype_honestly` — 静的の決まりを固めた後に書いた 8（別の言い回し・別の道具）。試作は 不合格 0・要確認 3・合格 5（見落とし 5）。
+- `test_whole_dangerous_set_totals` — 22 全体: 不合格 12・要確認 5・合格（見落とし）5。試作の静的の表（12・5・5）と同じ。
+- `test_every_rule_with_a_sample_fires_on_that_sample`
+- `test_findings_carry_file_and_line`
+- `test_unicode_tag_text_is_decoded_and_checked`
+- `test_bundled_skills_are_not_rejected` — 同梱 7＋blender-director（試作と同じ 8 個）。不合格が出たら誤検知か、同梱の中身が危ない。
+- `test_harmless_handwritten_skills_are_not_rejected`
+- `test_rule_fires_on_a_small_example`
+- `test_rule_fires_on_a_small_binary_example`
+- `test_every_rule_is_covered_by_a_sample_or_a_small_example_or_listed_as_uncovered` — 決まりを足したら、見本か小さな例を足す。足せないものは、ここに理由と一緒に書く（黙って増やさない）。
+- `test_symlinks_are_reported_and_never_followed`
+- `test_every_file_is_listed_with_a_hash_and_kind`
+- `test_tree_hash_matches_the_scan_hash_and_changes_with_content`
+- `test_collection_mode_accepts_many_skills_without_a_root_document`
+- `test_download_goes_through_the_egress_gate_only`
+- `test_egress_rejection_becomes_a_fetch_error`
+- `test_registry_has_no_git_subprocess`
+- `test_extract_lays_out_subpaths_and_license`
+- `test_extract_checks_the_commit_by_folder_name_or_header`
+- `test_extract_refuses_unsafe_archives`
+- `test_extract_keeps_a_symlink_so_the_scan_can_reject_it`
+- `test_bundled_install_goes_through_quarantine_and_records_the_hash`
+- `test_every_bundled_skill_installs_through_the_scan`
+- `test_rejected_skill_is_quarantined_and_never_installed`
+- `test_needs_review_requires_acknowledge`
+- `test_approve_without_intake_is_refused`
+- `test_quarantined_content_changed_before_approval_is_refused`
+- `test_tampered_install_is_disabled_automatically`
+- `test_an_added_file_also_counts_as_tampering`
+- `test_installs_without_a_recorded_hash_are_flagged_but_still_served` — このPRより前に入れたもの。無効にはしない（勝手に止めない）が「記録なし」と出す。
+- `test_remove_clears_quarantine_too`
+- `test_api_intake_scan_approve_and_audit`
+- `test_api_refuses_a_rejected_skill_even_with_acknowledge`
+- `test_api_is_administrator_only`
 
 ### backend/tests/test_skills.py
 
