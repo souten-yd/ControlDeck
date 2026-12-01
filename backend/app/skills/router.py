@@ -13,7 +13,7 @@ from app.audit import service as audit
 from app.database import get_db
 from app.models import User
 from app.security.deps import require_permission
-from app.skills import assets, capture_support, checks, registry, sources
+from app.skills import assets, capture_support, checks, registry, sources, watch
 
 router = APIRouter(prefix="/skills", tags=["skills"])
 
@@ -314,6 +314,48 @@ def approve(
 class GrantsBody(BaseModel):
     scope: list[str] | None = None
     scripts: bool | None = None
+    egress: list[str] | None = Field(default=None, max_length=10)     # このスキルを渡した実行の箱だけに足す外への宛先（名前だけ）
+
+
+class KillSwitchBody(BaseModel):
+    on: bool
+    confirm: bool = False            # 止めるときは確認つき（画面の確認ダイアログ）
+
+
+class AckBody(BaseModel):
+    key: str | None = None           # 省くと全部
+
+
+@router.get("/watch")
+def watch_summary(user: User = Depends(require_permission("settings.manage"))):
+    """動いている間の守り（検知・スイッチ・再検査）。診断の「スキル」欄と同じ。"""
+    return watch.summary()
+
+
+@router.post("/watch/ack")
+def watch_ack(body: AckBody, user: User = Depends(require_permission("settings.manage"))):
+    return {"acknowledged": watch.acknowledge(body.key)}
+
+
+@router.post("/watch/rescan")
+def watch_rescan(request: Request, db: Session = Depends(get_db), user: User = Depends(require_permission("settings.manage"))):
+    """導入済みのスキルを静的に検査し直す（診断の画面のボタン）。悪くなったものは知らせ、不合格になった外のスキルは無効にする。"""
+    result = watch.rescan(force=True)
+    audit.record(db, "skill.rescan", user=user, resource_type="skill", resource_id="all", request=request,
+                 metadata={"checked": result["checked"], "worse": [w["id"] for w in result["worse"]]})
+    return result
+
+
+@router.post("/kill-switch")
+def kill_switch(body: KillSwitchBody, request: Request, db: Session = Depends(get_db),
+                user: User = Depends(require_permission("settings.manage"))):
+    """外から入れたスキルを全部止める（同梱は残す）。止めたら次の実行から渡さない（動いている実行は既存の中断で止める）。"""
+    if body.on and not body.confirm:
+        raise HTTPException(status_code=400, detail="確認が必要です（confirm）")
+    result = registry.set_kill_switch(body.on, user.username)
+    audit.record(db, "skill.kill_switch", user=user, resource_type="skill", resource_id="all", request=request,
+                 metadata={"on": result["on"]})
+    return result
 
 
 @router.post("/{skill_id}/grants")
@@ -326,7 +368,7 @@ def grants(
 ):
     """許可の範囲（どの担い手に渡すか・台本も渡すか）を変える。次の実行から効く（動いている実行へは渡し済み）。"""
     try:
-        result = registry.set_grants(skill_id, scope=body.scope, scripts=body.scripts)
+        result = registry.set_grants(skill_id, scope=body.scope, scripts=body.scripts, egress=body.egress)
     except registry.SkillError as exc:
         raise _fail(exc) from exc
     audit.record(db, "skill.grants", user=user, resource_type="skill", resource_id=skill_id, request=request,

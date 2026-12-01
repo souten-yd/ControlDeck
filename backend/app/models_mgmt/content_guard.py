@@ -413,4 +413,7 @@ async def refuse_protected_content(request, payload: dict) -> None:
         _audit_log.warning("audit action=gateway.protected_content_blocked caller=%s model=%s matches=%d docs=%d result=denied",
                            request.headers.get("x-control-deck-client", "")[:32], str(payload.get("model") or "")[:120],
                            matched, docs)
+        from app.skills import watch
+
+        watch.note_gate_denied("守る資料の指紋", "gateway")      # そのとき動いていた実行のスキルへ印（因果は断定しない。スキル段 7）
         raise HTTPException(status_code=403, detail=REFUSAL)

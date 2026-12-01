@@ -43,6 +43,15 @@ async def test_catalog(user: User = Depends(ADMIN)):
     return await asyncio.to_thread(testcatalog.summary)
 
 
+@router.get("/skills")
+async def skills_watch(user: User = Depends(ADMIN)):
+    """診断の「スキル」欄: 動いている間の守り（検知・全部止めるスイッチ・再検査）。読むだけ。"""
+    del user
+    from app.skills import watch
+
+    return await asyncio.to_thread(watch.summary)
+
+
 @router.get("/test-ledger/artifacts/{artifact_id}")
 async def test_ledger_artifact(artifact_id: int, user: User = Depends(ADMIN)):
     """失敗の成果物 1 件（ログは末尾の本文つき・trace と画面写真はパスだけ）。台帳に載った置き場の中のファイルだけ。"""

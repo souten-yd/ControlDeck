@@ -3,8 +3,8 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 348 ファイル、3773 テスト（目的の未記入 92 ファイル）
-- E2E: 171 spec、419 テスト
+- backend: 349 ファイル、3786 テスト（目的の未記入 92 ファイル）
+- E2E: 172 spec、421 テスト
 
 ## backend（backend/tests）
 
@@ -4836,6 +4836,24 @@
 - `test_api_add_check_diff_and_audit`
 - `test_api_source_endpoints_are_administrator_only`
 
+### backend/tests/test_skill_watch.py
+
+目的: 動いている間の守り（スキル段 7）。 目的と根拠: 設計書 docs/design-skill-system.md 9 章・11 章の段 7、利用者の要望「おかしな動きをするスキルはチェックできるようにして」（2026-12-02）。 - 外への通信の許可はスキルごと。そのスキルを渡した実行の箱の proxy にだけ宛先が足り、全体の PROFILES は変わらない。既定は何も足さない。 - 検知 4 種: 箱が断った宛先とスキルの結び付け・関所が断った実行のスキル・ハッシュの不一致・検査の決まりを変えたあとの再検査で悪化。 - 知らせ（要対応）は同じものを 1 行にまとめ、既読にでき、新しい宛先が出たときだけ開き直す。 - 止め方: 外から入れたスキルを全部止める（同梱は残す）。次の実行から渡らない。監査 skill.block・skill.kill_switch。
+
+- `test_egress_is_empty_by_default_and_only_the_granted_host_is_added`
+- `test_grant_hosts_are_validated`
+- `test_only_the_run_that_was_given_the_skill_gets_the_host`
+- `test_denied_hosts_are_tied_to_the_skills_of_that_run`
+- `test_gate_denial_marks_only_skills_of_running_runs`
+- `test_hash_mismatch_is_disabled_and_shown_as_a_signal`
+- `test_old_auto_disable_records_are_picked_up`
+- `test_same_thing_is_one_row_and_can_be_acknowledged`
+- `test_rescan_worse_disables_external_skills_only`
+- `test_rescan_never_disables_bundled_skills`
+- `test_kill_switch_stops_external_skills_from_the_next_run`
+- `test_kill_switch_keeps_bundled_skills`
+- `test_api_kill_switch_needs_confirmation_and_is_audited`
+
 ### backend/tests/test_skills.py
 
 目的: 推奨スキルの導入・更新・無効化・削除。 スキルは OpenCode が読む手順書で、ControlDeck のデータ配下にだけ置く。利用者の `~/.claude/skills` や `~/.config/opencode` へは書かない——そこは利用者自身のもので、 消し忘れると ControlDeck を使っていない OpenCode の挙動まで変えてしまう。
@@ -6545,6 +6563,13 @@
 - skill sources: add from URL, library and folder (${label}, ${scheme})
 - skill sources: check updates, diff and rollback is expert-only (${label}, ${scheme})
 
+### frontend/e2e/skill-watch.spec.ts
+
+目的: 目的: 動いている間の守り（スキル段 7）の画面を守る。 - 診断の「スキル」欄に、未読の検知（許可していない宛先・関所の断り）が 1 行ずつ出て、「既読にする」で POST /skills/watch/ack が送られる。 - 設定 →「スキル」の「外のスキルを全部止める」は確認ダイアログを通ってから POST /skills/kill-switch（on・confirm）を送る。止めたあとは「止めるのをやめる」が出る。 - 320px と 1280px・ライトとダークで横にはみ出さない。 根拠: 設計書 docs/design-skill-system.md 9 章・11 章 段 7、利用者の要望「おかしな動きをするスキルはチェックできるようにして」。API は page.route で差し替える。撮影: E2E_SHOT_DIR。
+
+- skill watch: signals and ack (${label}, ${scheme})
+- skill kill switch: confirm then stop (${label}, ${scheme})
+
 ### frontend/e2e/sly-radiance.spec.ts
 
 目的: 目的: Models の「モデル登録」に Sly-Radiance が出て、目録から取得（共通の取得 Job）→ 取得したフォルダが 共通設定のフォームへ入る、フォルダの中身（safetensors の数・量子化）が見えて量子化の切り替えを提案する、 登録の本文が API の形（同時に答える数 1〜8・先読み・prefill chunk・追加の環境変数）で送られる、ことを守る。 320px と 1280px で横にあふれない。API はすべてモック。 根拠: 2026-11-27 利用者「Sly-Radiance を Radiance と同様のメニュー・導入方法で、目録からの取得・フォルダ選択・並列の設定も」。 AGENTS.md「不具合・診断・テストの決まり」（目的と根拠）。 更新: Nexarch #24。旧「Sly-Radiance目録のモデル／同時実行数／量子化／先読みのフォルダ／詳しい設定」は 共通 UI では「目録から取得」の行と共通フィールド（エキスパート）に置き換わったので、その導線へ追随した。 旧 /models/sly-radiance/catalog は削除済み（#13）。共通 /models/catalog をモックする。 更新: レビュー #25 / 2026-11-28。目録の見出しを「目録から取得」へ固定し、Sly の prefix cache は 常時オンの決まり（切る選択肢を出さない）を画面と保存本文の両方で明示的に確かめる。 */
@@ -6799,7 +6824,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 519・試験 4192・目的の未記入 142（ラベル無しの従来の説明 155・対象を書いていない 516）
+- 試験ファイル 521・試験 4207・目的の未記入 142（ラベル無しの従来の説明 156・対象を書いていない 518）
 - 対象が消えた試験（統廃合の候補）: 0 件
 
 
@@ -6814,7 +6839,7 @@
 | `apps` | 0 | 12 |
 | `assistant` | 0 | 45 |
 | `auth-access` | 0 | 59 |
-| `diagnostics` | 2 | 11 |
+| `diagnostics` | 2 | 12 |
 | `features-registry` | 0 | 23 |
 | `files` | 0 | 7 |
 | `github` | 0 | 1 |
@@ -6832,7 +6857,7 @@
 | `project-lab` | 0 | 19 |
 | `remote` | 0 | 4 |
 | `route-map` | 0 | 1 |
-| `self-update` | 1 | 88 |
+| `self-update` | 1 | 89 |
 | `settings` | 0 | 12 |
 | `shell` | 0 | 0 |
 | `skills` | 0 | 7 |
