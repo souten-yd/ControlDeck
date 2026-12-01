@@ -3,8 +3,8 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 338 ファイル、3588 テスト（目的の未記入 92 ファイル）
-- E2E: 170 spec、416 テスト
+- backend: 340 ファイル、3598 テスト（目的の未記入 92 ファイル）
+- E2E: 166 spec、411 テスト
 
 ## backend（backend/tests）
 
@@ -4854,6 +4854,7 @@
 - `test_schedule_rejects_blind_interactive_session_injection`
 - `test_schedule_unit_contains_only_worker_reference_and_absolute_utc_time`
 - `test_worker_python_keeps_virtualenv_entrypoint_symlink`
+- `test_detached_run_unit_is_pointed_at_the_servers_own_config` — 目的: 一時 unit の worker が、起こした server と同じ設定（data・DB）を開くこと。
 
 ### backend/tests/test_terminal_run.py
 
@@ -4935,6 +4936,24 @@
 - `test_other_repos_run_with_only_a_toml` — 目的: ControlDeck 以外（pytest だけ・Node の TAP・終了コードだけのシェル）が、コードを足さず toml だけで流れて台帳へ入る。
 - `test_config_errors_and_rerun_builders` — 目的: 設定の誤りは分かる文で止まり、失敗の流し直し（T2 の準備）の組み立てが mode ごとに働く。
 - `test_catalog_readers_accept_docstring_comment_and_sidecar` — 目的: 試験の目録（目的・評価・対象）を docstring・JS のコメント・横の *.test.toml のどれからも読める（T3 の準備）。
+
+### backend/tests/test_testharness_triage.py
+
+目的: テスト管理ハーネス（tools/testharness。段 T2）の失敗の振り分け・失敗の台帳・関門の判定を守る。 目的: ① 失敗が「揺れ（流し直しで通る）・前から（main でも落ちる）・この変更で新しく落ちた」に正しく分かれる ② 失敗の台帳の状態 （new → triaged → quarantined → fixed）が移り、同じ指紋がまた落ちたら開き直す ③ 関門が「新しく落ちた 0・揺れの新顔 0・期限切れの隔離 0」で 合否を決め、期限内の前からの失敗・隔離中のものは通す ④ main の結果が無いときは判定できず（不合格）待ちに積み、`run --base` で main を流すと判定できる ⑤ `status --json` が ControlDeck の読む形で出る。一時の置き場の小さな git リポジトリで流す（ControlDeck に依存しない汎用の作りを守る）。 評価: 3 つの失敗が正しい分類になる・各状態の移りが台帳に出る・関門の終了コードが 合格 0／不合格 1・fixed の指紋が再び落ちると new へ戻る。 対象: feature:self-update 根拠: 2026-12-01 利用者「テスト管理ハーネス」T2（docs/design-test-harness.md 2.3）。失敗を放置させず、関門を「全部合格」でなく「新しく落ちた 0」にするため。
+
+- `test_three_kinds_of_failure_are_told_apart_and_gate_follows` — 目的: 揺れ・前から（main でも落ちる）・この変更で新しく落ちた、の 3 つが分かれ、関門が新しい失敗と揺れの新顔で不合格になる。
+- `test_unknown_without_base_result_is_pending_until_base_is_run` — 目的: main の結果が無いと新旧を判定できず（不合格・待ちに積む）、`run --base` で main を流すと判定できる。流す仕事は自動では流さない。
+- `test_status_json_has_what_controldeck_reads` — 目的: `status --json` が最新の実行・新しい失敗・揺れの上位・隔離・放置・待ちを ControlDeck が読める形で返す。
+- `test_triage_edits_are_validated` — 目的: 担当・メモ・理由・commit が無い操作と期限 0 以下の隔離は断り、状態を変えない。
+
+### backend/tests/test_testledger.py
+
+目的: 診断の「試験」欄（GET /diagnostics/test-ledger）とホームの要対応の「試験」の行（tests:）。テスト管理ハーネスの台帳を読むだけの口を守る。 目的: ① 台帳が無い・古い形でも診断が壊れず「台帳なし」と出る ② 台帳の新しい失敗（この変更で新しく落ちた）・期限切れの隔離・3 日動かない失敗が 診断とホームの要対応（/home-notices）に出る ③ 失敗の成果物の本文は、台帳に載った置き場の中のログだけ（外のパスは 403・無い id は 404） ④ 試験の行は設定 `settings.manage` の持ち主だけに出る。 評価: 見本の台帳（devdata.seed_test_ledger）で新 1・期限切れ 1・放置 1・揺れ 1 が出て、ホームに 3 行（error・warning・attention）。置き場の外のファイルは読めない。 対象: feature:diagnostics, api:GET /api/v1/diagnostics/test-ledger 根拠: 2026-12-01 利用者「テスト管理ハーネス」T2。失敗を放置させないため、診断とホームの要対応へ出す（docs/design-test-harness.md 2.3）。
+
+- `test_missing_ledger_is_reported_not_raised`
+- `test_seeded_ledger_shows_in_diagnostics_and_home`
+- `test_artifact_text_is_limited_to_the_ledger_store`
+- `test_old_ledger_without_t2_tables_does_not_break`
 
 ### backend/tests/test_totp.py
 
@@ -5254,6 +5273,7 @@
 - `test_workflow_groups_round_trip_and_reject_invalid_membership`
 - `test_validate_publish_run_publishes_only_changed_draft_and_returns_diagnostics`
 - `test_publish_check_explains_missing_output`
+- `test_publish_check_without_definition_checks_the_saved_draft` — 目的: 定義を送らない publish-check が、保存済みの下書きを検査して理由を返すこと。
 - `test_output_render_typed_contract_and_sensitive_redaction`
 - `test_viewer_cannot_run_workflows`
 - `test_schedule_judgement`
@@ -5359,37 +5379,6 @@
 目的: **未記入**
 
 - system scope service can only be selected from the installed catalog
-
-### frontend/e2e/application-builder-auto-app.spec.ts
-
-目的: **未記入**
-
-- auto-composes a runnable Workflow app before AI or manual refinement
-
-### frontend/e2e/application-builder-build.spec.ts
-
-目的: **未記入**
-
-- App Studio builds and tests generated source in an isolated systemd user unit
-
-### frontend/e2e/application-builder-phase-a.spec.ts
-
-目的: **未記入**
-
-- creates and validates a Phase A project from Workflow without fake build UI
-
-### frontend/e2e/application-builder-workspace.spec.ts
-
-目的: **未記入**
-
-- App Builder uses a focused responsive workspace without losing draft edits
-- E7 source preview keeps Secret names opaque and blocks unauthenticated side effects
-
-### frontend/e2e/application-project-delete.spec.ts
-
-目的: **未記入**
-
-- App Studio deletes a project through the secondary menu with confirmation
 
 ### frontend/e2e/assistant-chat-list-workspace-badge.spec.ts
 
@@ -6419,9 +6408,15 @@
 
 - uses V2 only for this tab
 
+### frontend/e2e/test-ledger.spec.ts
+
+目的: 目的: 診断の「試験（台帳）」欄が台帳の新しい失敗・期限切れの隔離・3 日動かない失敗を出し、失敗を押すとログの本文が出ること。 ホームの要対応へ同じ失敗が出て、設定 → 表示と操作の「試験の失敗をホームに出す」を切ると消え、入にすると戻ること。 根拠: 2026-12-01 テスト管理ハーネス T2。失敗を放置させない（docs/design-test-harness.md 2.3）。 見本の台帳は ./deck.sh e2e が spec 名に test-ledger を含むときだけ入れる（devdata.seed_test_ledger）。
+
+- diagnostics test ledger and home notices follow the setting (${width}px)
+
 ### frontend/e2e/totp-policy.spec.ts
 
-目的: **未記入**
+目的: 「二要素認証を必須にする」方針は設定ファイル（security.totp_requirement）だけで決まる。共通の検証用インスタンスは 既定（任意）で動くので、この spec は方針を有効にした使い捨てのインスタンスを自分で起こす（support/isolatedServer.ts）。
 
 - required TOTP policy confines navigation until enrollment
 
