@@ -1,3 +1,9 @@
+/**
+ * 目的: 公開ワークフローを、キャンバスや内部ノードを見せずに実行・承認できる（モバイルとデスクトップ）。
+ * 評価: 公開ランナーの見出しが出て、実行できる。キャンバス（react-flow）・内部のトリガー・出力ノードの
+ *       名は出ない。モバイルの公開アプリから承認できる。
+ * 対象: feature:workflows
+ */
 import { expect, test } from "@playwright/test";
 
 const username = process.env.CONTROL_DECK_E2E_USER;

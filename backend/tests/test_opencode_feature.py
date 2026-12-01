@@ -1,3 +1,7 @@
+"""目的: OpenCode 機能（v2 の導入・更新・設定・権限）が、有効化の条件と実行時設定を守ること。
+評価: 既定は無効で、無効なら router もノードも無い。管理の導入は専用 prefix で自動では有効にしない。更新は最新を入れ前の版を返し、外部のみの導入は拒否。v1 と OMo は無い。実行時設定は窓の宣言・画像送信・生成物の置き場・compaction・Strata の ctx 制限を反映し、project の symlink 脱出を拒否する。
+対象: feature:opencode, feature:features-registry, file:backend/app/integrations/opencode
+"""
 import asyncio
 import json
 import os

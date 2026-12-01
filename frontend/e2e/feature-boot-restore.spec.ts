@@ -1,3 +1,9 @@
+/**
+ * 目的: 再起動後に、有効だった Add-on（機能）の設定とライブラリの画面が復元して使える。
+ * 評価: 設定の行に「詳細と操作」と無効化が出て、埋め込みの bridge が ready になる。ライブラリが読
+ *       め、はみ出さず、エラーが無い。
+ * 対象: feature:features-registry, feature:addons
+ */
 import { expect, test, type Request } from "@playwright/test";
 import { establishSession, hasSession } from "./support/session";
 

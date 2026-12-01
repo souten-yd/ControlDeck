@@ -1,3 +1,7 @@
+"""目的: 定期保守（ヘルス・ログのローテーション・セッションと監査の掃除・sd_notify）が動き、自己状態の API が返ること。
+評価: 全保守が成功する。ヘルスチェック、copytruncate のローテーション、期限切れのセッション・監査の削除、ソケット無しの sd_notify、自己状態 API。
+対象: feature:self-update, file:backend/app/maintenance
+"""
 import gzip
 from datetime import datetime, timedelta, timezone
 

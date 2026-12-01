@@ -1,3 +1,7 @@
+"""目的: Add-on の画面（sandbox の frame）からホストの機能を呼ぶ bridge が、権限・nonce・CSRF・レート制限を守ること。
+評価: capability・利用者の権限・無効状態を検査する。未知のメソッド・不正な nonce・外部ルートは拒否。握手は nonce に結び付く。本文を残さず監査し、レートを制限する。
+対象: feature:addons, file:backend/app/addons
+"""
 from __future__ import annotations
 
 import json

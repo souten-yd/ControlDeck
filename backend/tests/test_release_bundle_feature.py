@@ -1,3 +1,7 @@
+"""目的: リリース bundle（署名つきの機能配布）の導入・切替・ロールバックが、署名・版・信頼できる host を守ること。
+評価: 署名は版も対象で、古い版を新しい版として出せない。別鍵・別機能・改竄した manifest は拒否。catalog の URL は信頼できる host に限る。並置して導入し原子的に切り替える。provision は smoke の前に管理環境で動き、失敗や新しい健康の失敗は現行へ戻す。lifecycle の環境に host の秘密を引き継がず、Add-on の登録簿を有効・無効に連動させる。
+対象: feature:features-registry, file:backend/app/features
+"""
 from __future__ import annotations
 
 import hashlib

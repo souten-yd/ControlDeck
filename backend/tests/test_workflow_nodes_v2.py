@@ -1,3 +1,7 @@
+"""目的: ワークフローのノード v2（ファイル・git・ループ・変数・scrape・ssh・WOL・python）が、安全な範囲で動くこと。
+評価: ファイルの読み書きは根の外を拒否。git は許可した subcommand だけ。ループは件数・foreach・done の分岐が動く。python 実行は既定で無効。scrape は共通の取得（fetch.collect）を使ってセレクタを抜き出す。ssh の host・WOL の packet を検証。API は v2 ノードを受け付ける。
+対象: feature:workflows, file:backend/app/workflows/nodes.py
+"""
 import asyncio
 
 import pytest

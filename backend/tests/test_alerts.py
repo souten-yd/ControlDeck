@@ -1,3 +1,7 @@
+"""目的: アラート（ルール・評価・通知チャネル）が、発火・解決・暗号化・失敗の扱いを正しく行うこと。
+評価: ルールは発火して解決する。アプリ停止ルールは対象を要る。ログのエラー規則は新しい行だけを数え再起動後も続く。チャネルの CRUD は秘密を伏せ、メールは暗号化・STARTTLS・検証される。外部送信の失敗は報告され、ログに宛先の秘密を出さない。viewer は読むだけ。
+対象: feature:alerts, file:backend/app/alerts
+"""
 import asyncio
 import json
 import logging

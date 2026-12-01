@@ -106,3 +106,18 @@ def test_diagnostics_shows_catalog_counts_only_as_numbers(admin_client):
     assert data["available"] is True and data["files"] > 100 and {"unfilled", "orphans"} <= set(data)
     notices = admin_client.get("/api/v1/home-notices").json()
     assert not any("目録" in str(n) or "catalog" in str(n) for n in notices.get("items", notices if isinstance(notices, list) else []))
+
+
+def test_js_reader_reads_only_the_leading_line_comments(tmp_path):
+    """目的: JS/TS の `//` は先頭のかたまりだけを目録に読む（試験の中のコメントが最後のラベルの続きにつながり、対象の照合が誤った・2026-12-02）。
+    評価: 先頭の `// 目的:` は読み、試験の本文の中の `// 注意` は目的・対象に入らない。"""
+    import sys
+
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools" / "testharness"))
+    from testharness import catalog
+
+    spec = tmp_path / "x.spec.ts"
+    spec.write_text("// 目的: 先頭の目的\n// 対象: feature:x\n\nimport { test } from 'p';\ntest('a', () => {\n  // 注意: 本文のコメント\n});\n", encoding="utf-8")
+    [entry] = [e for e in catalog.read_js(spec) if e]
+    text = repr(entry)
+    assert "先頭の目的" in text and "本文のコメント" not in text

@@ -1,3 +1,7 @@
+"""目的: ワークフローの決定的なノード（データ変換・テンプレート・集計・ファイル glob・並列ループ）が正しく、安全でない入力を拒むこと。
+評価: AI ユーティリティの操作を正規化。JSON スキーマ・CSV の変換、テンプレート・フィルタ・集計が決定的。安全でない入力は拒否。file glob は symlink の脱出を除く。並列ループは反復の文脈を分離。進捗は他の task の状態と混ざらない。
+対象: feature:workflows, file:backend/app/workflows/nodes.py
+"""
 from __future__ import annotations
 
 import asyncio

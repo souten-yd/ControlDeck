@@ -1,3 +1,7 @@
+"""目的: アプリの健康確認（TCP・HTTP・ファイル・許可されたコマンド）が、安全な範囲で動き、失敗をアプリの状態へ反映すること。ファン名の判定も含む。
+評価: TCP/HTTP/ファイルの確認が動き、ファイルは許可された根に限る。コマンドは登録された ID だけで固定 unit・出力を隠し、argv を出さない。失敗は degraded にする。CPU ファンの判定は PSU・GPU のファンを取り違えず、ラベル→選んだ番号の順に使う。
+対象: feature:apps, file:backend/app/applications/health.py
+"""
 import socket
 import subprocess
 import threading

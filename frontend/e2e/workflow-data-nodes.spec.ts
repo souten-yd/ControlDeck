@@ -1,3 +1,8 @@
+/**
+ * 目的: 決定的なデータノード（テンプレート整形・配列フィルター・集計）が実行でき、モバイルのライブラリに出る。
+ * 評価: テストの実行が通り、ライブラリに 3 つのノードが出て、横にはみ出さない。
+ * 対象: feature:workflows, api:POST /api/v1/workflows/{workflow_id}/nodes/{node_id}/test
+ */
 import { expect, test } from "@playwright/test";
 
 const username = process.env.CONTROL_DECK_E2E_USER;

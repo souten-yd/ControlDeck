@@ -1,3 +1,7 @@
+"""目的: ディスクの監視（速度・温度・SMART）が、固定の方法で安全に読まれ、範囲外の値を採らないこと。
+評価: ディスク API は拡張した計測を返す。速度・温度・SMART のスナップショットが出る。smartctl は固定 argv の JSON を解析。sysfs の温度は composite を優先し範囲外を拒否。ブロックデバイス以外のパスは拒否。
+対象: feature:system, file:backend/app/monitoring/disks.py
+"""
 from __future__ import annotations
 
 from pathlib import Path

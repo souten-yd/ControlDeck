@@ -1,3 +1,7 @@
+"""目的: llama.cpp ランタイム管理（設定・インスタンス・起動引数・同一ポート・自動起動）の論理が、利用者の設定を正しく反映すること（DL・GPU 不要の部分）。
+評価: 設定の保存と往復、不正な引数・値の拒否、draft・cache 型・視覚の最小トークンなどの引数が必要なときだけ渡る、同一ポートの共有で代表が 1 件に決まる、自動起動は最優先の 1 件だけ、削除は共有ファイルを守る、保存が稼働中のユニットへ反映される。
+対象: feature:models, file:backend/app/models_mgmt
+"""
 import itertools
 """llama.cpp ランタイム管理のテスト（DL/GPU 不要のロジック部分）。"""
 from types import SimpleNamespace

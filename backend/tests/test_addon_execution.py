@@ -1,3 +1,7 @@
+"""目的: Add-on が宣言した実行（コマンド・文脈アクション・agent ツール・ワークフローのノード・LLM から呼ぶ遠隔ツール）が、宣言どおり動き、自分の範囲に閉じること。LLM のスロット保存（slot save）の判断も含む。
+評価: 宣言された実行が検出・呼び出しされ、権限・可用性・不正なスキーマ・リダイレクト・過大な応答は拒否される。画面遷移は自分の Add-on の経路に限る。agent ツールは不透明な grant だけを委任し、進んでいれば総時間で切らず、無言なら切る。llama の slot は空きや RAM 逼迫・対象外の条件で預けない。
+対象: feature:addons, feature:models, file:backend/app/addons
+"""
 from __future__ import annotations
 
 import asyncio

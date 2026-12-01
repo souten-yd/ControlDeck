@@ -1,3 +1,7 @@
+"""目的: パスの安全検査が、許可の範囲内だけを通し、脱出と秘密の露出を拒むこと。
+評価: 範囲内は許可。traversal・symlink の脱出・接頭辞だけ同じ兄弟は拒否。秘密はマスクされる。
+対象: feature:auth-access, file:backend/app/security/paths.py
+"""
 import os
 from pathlib import Path
 

@@ -1,3 +1,7 @@
+"""目的: 利用者・役割（preset・カスタム）の管理で、自分自身の権限変更や権限の引き上げができないようにし、変更が監査に残ること。
+評価: 自己変更・preset 経由の権限昇格が断られる。利用者・役割の作成から削除までで該当セッションが失効し、監査が残る。viewer は利用者を管理できない。
+対象: feature:auth-access, file:backend/app/security
+"""
 from __future__ import annotations
 
 from sqlalchemy import select

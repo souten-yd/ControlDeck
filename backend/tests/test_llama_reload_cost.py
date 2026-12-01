@@ -1,3 +1,7 @@
+"""目的: llama を正常に止めた後の次の起動を「温かい」ものとして記録し、載せ替えのコスト見積もりを正すこと。
+評価: 正常な停止の後、次のロードが warm と記録される。
+対象: feature:ai-resources, feature:models, file:backend/app/models_mgmt/resource_provider.py
+"""
 from __future__ import annotations
 
 import asyncio

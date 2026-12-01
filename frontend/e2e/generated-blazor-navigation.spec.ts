@@ -1,3 +1,8 @@
+/**
+ * 目的: 生成した Blazor の固定の成功・失敗ページへの遷移が、320px で動く。
+ * 評価: 成功は /done、失敗は /errors へ遷移し見出しが出る。横にはみ出さない。
+ * 対象: feature:app-studio
+ */
 import { expect, test } from "@playwright/test";
 
 test("uses generated fixed success and error page navigation at 320px", async ({ page }) => {

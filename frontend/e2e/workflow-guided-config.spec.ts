@@ -1,3 +1,8 @@
+/**
+ * 目的: ノードの設定で推奨値を使え、上流の型つき変数をカーソル位置へ挿入できる（モバイル）。
+ * 評価: 「推奨:」が表示され、変数の挿入がカーソルの位置に入る。設定の面とボタンは配色が背景と区別できる。
+ * 対象: feature:workflows
+ */
 import { expect, test } from "@playwright/test";
 
 const username = process.env.CONTROL_DECK_E2E_USER;

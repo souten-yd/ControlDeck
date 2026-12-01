@@ -1,3 +1,7 @@
+"""目的: ファイル API（一覧・アップロード・書庫・プレビュー・root の閉じ込め）が、範囲外・危険な書庫を拒否して正しく動くこと。
+評価: root の外・symlink・root 自身の削除を拒否。アップロード・ダウンロード・再開つき転送が往復する。書庫の作成・展開は traversal・リンク・爆弾を拒否し部分展開を残さない。単一ルートの扱い（strip_root）。メディアは Range 対応で危険な inline を拒否。導入済み Add-on の生成物置き場は assets だけ開く。
+対象: feature:files, feature:addons, file:backend/app/files
+"""
 import io
 import stat
 import tarfile

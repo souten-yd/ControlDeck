@@ -1,3 +1,9 @@
+/**
+ * 目的: 導入済みのリリース bundle を設定の機能タブで管理でき、その Add-on から生成できる。
+ * 評価: 機能の行に無効化が出て PREVIEW の印が無い。Media の画面へのリンクで /x/media-f
+ *       orge/workspace に移り、埋め込みの bridge が ready になる。
+ * 対象: feature:features-registry, feature:addons
+ */
 import { expect, test } from "@playwright/test";
 
 const username = process.env.CONTROL_DECK_E2E_USER;

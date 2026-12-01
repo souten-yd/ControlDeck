@@ -1,3 +1,7 @@
+"""目的: AMD GPU の電力・クロックのプロファイルを、固定の helper と GPU の属性だけに書いて適用すること。
+評価: 固定 argv の helper で適用する。preset は auto に戻し、custom は明示のクロックを保つ。特権 helper は検証して GPU の属性だけに書く。quiet は mclk をちょうど 1 段下げる。
+対象: feature:models, file:backend/app/models_mgmt
+"""
 import importlib.util
 from pathlib import Path
 

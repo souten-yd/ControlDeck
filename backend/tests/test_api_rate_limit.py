@@ -1,3 +1,7 @@
+"""目的: HTTP API・ダウンロード・WebSocket の握手のレート制限が、直接の peer を基準に働くこと。
+評価: 直接の peer で制限される。スライディングウィンドウで再試行時間が出て、鍵の数が有界。WebSocket の握手は制限超過で 4429 で閉じる。
+対象: feature:auth-access, file:backend/app/security/rate_limit.py
+"""
 from __future__ import annotations
 
 

@@ -1,3 +1,10 @@
+/**
+ * 目的: 業務イベントを永続的に発行し、受け取る側が型つきの payload を受けられる（エディタの設定を含む）
+ *       。
+ * 評価: トリガーにイベント名の欄（ルールの絞りは無い）、発行側にイベント名と payload の欄がある。公開し
+ *       たフローの実行で受け手の文脈に payload の値が届く（デスクトップ・320px）。
+ * 対象: feature:workflows, route:ui-api-workflows
+ */
 import { expect, test } from "@playwright/test";
 
 const username = process.env.CONTROL_DECK_E2E_USER;

@@ -1,3 +1,7 @@
+"""目的: Add-on の runtime が読む grant の中身と書く出力が、ホストのパスを漏らさず範囲に閉じること。
+評価: 委任された grant だけ読める。メタデータ・内容にホストのパスを出さない。inode のすり替え・symlink の脱出を拒否。出力は Job と export grant に限り、パス・ファイル名・サイズの不一致を拒否する。
+対象: feature:addons, file:backend/app/addon_runtime/grants.py
+"""
 from __future__ import annotations
 
 import hashlib

@@ -1,3 +1,7 @@
+"""目的: Add-on の runtime が受ける service token の検証（introspection）で、許可・無効・委任の主体を正しく扱うこと。
+評価: scoped token で session・CSRF なしに確認できる。無効化中は fail-closed。安定した主体が投影され、失敗の理由は漏らさない。path・header・grant の束縛と、委任の主体の分離を守る。不正な委任は拒否。
+対象: feature:addons, file:backend/app/addon_runtime/auth.py
+"""
 from __future__ import annotations
 
 from copy import deepcopy

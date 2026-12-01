@@ -1,3 +1,9 @@
+/**
+ * 目的: アプリ追加の健康確認で、カタログにあるコマンドだけが選べ、任意の argv を受け付けない。
+ * 評価: 許可コマンドの選択肢は固定の名前だけで、argv やコマンドの自由入力欄が無い。固定 argv を sy
+ *       stemd user unit で実行する旨が出て、はみ出さない。
+ * 対象: feature:apps, api:GET /api/v1/apps/health-commands
+ */
 import { expect, test, type Page } from "@playwright/test";
 
 const username = process.env.CONTROL_DECK_E2E_USER;

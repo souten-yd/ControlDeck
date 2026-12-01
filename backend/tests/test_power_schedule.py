@@ -1,3 +1,7 @@
+"""目的: 電源の操作（即時・予約・再読み込み）が、固定の方法で動き、再認証と安全確認を要すること。
+評価: 即時の電源操作は固定 argv。予約は永続化され、取り逃した動作を再実行しない。TOTP の再認証で不正な符号を拒否。安全確認は件数だけ返しセッションの詳細を出さない。worker は失敗を記録。platform の再読み込みは利用者 unit に予約される。
+対象: feature:hardware-tuning, file:backend/app/power
+"""
 from datetime import datetime, timezone
 from types import SimpleNamespace
 

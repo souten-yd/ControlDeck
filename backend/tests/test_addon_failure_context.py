@@ -1,3 +1,7 @@
+"""目的: Add-on の実行の失敗が、ホストの識別子と上流の参照を保ち、安全なエラーコードだけを返すこと。
+評価: MCP の失敗 Job が両方の識別子と安全なコードを保つ。stdio のエラーは長い説明でも参照を保つ。不透明でない・無制限な参照は拒否。待ちの時間切れでも上流の ID を捏造しない。
+対象: feature:addons, file:backend/app/addons/agent_mcp.py
+"""
 from __future__ import annotations
 
 import io

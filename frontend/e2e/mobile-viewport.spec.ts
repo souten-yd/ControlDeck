@@ -1,3 +1,8 @@
+/**
+ * 目的: 再読み込みと入力欄のフォーカスで、モバイル幅の表示が崩れない。
+ * 評価: 入力の文字の大きさは 16px 以上で、文書・body・root が幅からはみ出さない。
+ * 対象: feature:shell
+ */
 import { expect, test } from "@playwright/test";
 
 for (const viewport of [

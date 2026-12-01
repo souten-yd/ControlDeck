@@ -1,3 +1,7 @@
+"""目的: アプリの URL ショートカットの作成とアイコンのアップロードが、検証され、パスを漏らさないこと。
+評価: URL ショートカットは作れ、不正な URL は拒否される。アイコンのアップロードは無害化され、保存パスを漏らさない。
+対象: feature:apps, api:POST /api/v1/apps
+"""
 from tests.conftest import CSRF_HEADERS
 
 

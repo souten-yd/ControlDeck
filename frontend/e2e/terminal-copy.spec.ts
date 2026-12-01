@@ -1,3 +1,9 @@
+/**
+ * 目的: ターミナルの文字を選んでコピーできる（PC のダブルクリック＋Ctrl+C・携帯の選択コピー）。
+ * 評価: 選択中は ^C を送らずコピーされる。「選択・コピー」で全画面の選択画面が開き、選んだ部分が写せて、はみ
+ *       出さず閉じられる（各幅）。
+ * 対象: feature:terminal, route:ui-terminal-ws
+ */
 import { expect, test } from "@playwright/test";
 import { establishSession, hasSession } from "./support/session";
 

@@ -1,3 +1,9 @@
+/**
+ * 目的: 画面が白くならない。設定の繰り返し読み込み・描画中の例外・機能の停止で、案内かリダイレクトが出る。
+ * 評価: 設定を繰り返し読み込んでも描画が空にならず、エラーが無い。描画中に投げる画面は「この画面を表示できません
+ *       でした」を出して他の画面へ移れる。機能が止まったらルーターを組み直さず転送する。
+ * 対象: feature:shell, feature:settings
+ */
 import { expect, test } from "@playwright/test";
 import { establishSession, hasSession } from "./support/session";
 

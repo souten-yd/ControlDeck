@@ -1,3 +1,7 @@
+"""目的: アプリごとの GPU 使用量（DRM の fdinfo）を、プロセスツリー全体で重複なく数えること。
+評価: DRM fdinfo は常駐 VRAM とエンジン時間を優先して読む。継承された DRM クライアントを 1 度だけ数える。差分は有界。DRM を持たないアプリは 0。
+対象: feature:apps, file:backend/app/applications
+"""
 from __future__ import annotations
 
 from pathlib import Path

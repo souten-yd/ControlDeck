@@ -1,3 +1,10 @@
+/**
+ * 目的: クライアント ID の生成が、randomUUID・getRandomValues・crypto 無しの
+ *       いずれでも契約の形で一意に出る。
+ * 評価: randomUUID があればそれを使い、無ければ getRandomValues、crypto が無く
+ *       ても backend の形式に合う。crypto 無しで 1000 個が一意。
+ * 対象: feature:shell, file:frontend/src/lib/clientId.ts
+ */
 import { expect, test } from "@playwright/test";
 import { createUuid } from "../src/lib/clientId";
 

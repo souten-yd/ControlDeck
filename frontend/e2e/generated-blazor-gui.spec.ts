@@ -1,3 +1,10 @@
+/**
+ * 目的: 生成した Blazor の Entity 画面（サインイン・一覧・作成・更新）が、モバイルとデスクトップ
+ *       で描画され、セッションを守る。
+ * 評価: サインインの見出し、一覧の見出しと行の表示、更新の反映。セッションの cookie は JS から読めず
+ *       、CSRF なしは 401。
+ * 対象: feature:app-studio, feature:project-lab
+ */
 import { expect, test } from "@playwright/test";
 
 test("renders generated Blazor Entity UI at mobile and desktop widths", async ({ page }) => {

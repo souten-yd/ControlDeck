@@ -1,3 +1,7 @@
+"""目的: Add-on が使う資源 lease と Job の API が、所有者・範囲・上限を守り、冪等であること。
+評価: 所有者の強制・host Job の束縛・優先度、lease の更新・確認・無効化後の失敗、Job の更新が段階順・単調・レート制限を守ること、終了の整合の冪等、host_bytes（RAM 併載）の受け渡し、利用者ごとの同時上限が保たれる。
+対象: feature:addons, feature:features-registry, file:backend/app/addon_runtime/resources.py
+"""
 from __future__ import annotations
 
 import time

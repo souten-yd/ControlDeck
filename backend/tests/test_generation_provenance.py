@@ -1,3 +1,7 @@
+"""目的: 生成の来歴（どのモデルの誰が出したか）の証明が、選んだ対象と実際に動く処理の一致を条件にすること。
+評価: 動いているプロセスが選んだインスタンスと一致する。開始後に変えられたファイルや選択後に差し替わった設定は証明しない。projector・draft も同一性に含み、公開の同一性に別名・パス・pid を含めない。
+対象: feature:llm-gateway, feature:models, file:backend/app/models_mgmt/ai_gateway.py
+"""
 from pathlib import Path
 from types import SimpleNamespace
 import time

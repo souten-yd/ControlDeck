@@ -1,3 +1,7 @@
+"""目的: 廃止した修復用アプリの種データと unit を、起動時に確実に取り除くこと。
+評価: 廃止された repair アプリの行と unit が消える。
+対象: feature:apps, file:backend/app/bootstrap.py
+"""
 from sqlalchemy import select
 
 from app.bootstrap import remove_retired_repair_app

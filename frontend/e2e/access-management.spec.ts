@@ -1,3 +1,9 @@
+/**
+ * 目的: 設定の「ユーザーとロール」で、カスタム役割の作成と利用者の管理が画面から行え、モバイルでもデスクトップで
+ *       も崩れない。
+ * 評価: 役割を作り、利用者を作成・更新して一覧に反映される。横にはみ出さない（モバイル・デスクトップ幅）。
+ * 対象: feature:auth-access, file:frontend/e2e/access-management.spec.ts
+ */
 import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
 
 const username = process.env.CONTROL_DECK_E2E_USER;

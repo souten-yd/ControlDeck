@@ -1,3 +1,8 @@
+/**
+ * 目的: 生成した Blazor の型付きの Entity・API クエリが、安全な絞り込みとページングで動く。
+ * 評価: 取得失敗は一般的な文言で内部の詳細を出さない。表の busy 状態、件数表示、API の結果の行が出る。
+ * 対象: feature:app-studio
+ */
 import { expect, test } from "@playwright/test";
 
 test("runs typed entity and API queries with safe filtering and pagination", async ({ page }) => {

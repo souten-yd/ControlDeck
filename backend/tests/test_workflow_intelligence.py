@@ -1,3 +1,7 @@
+"""目的: ワークフローの AI 支援（診断・経路選択・編集の提案）が、最小の文脈と版つきの安全な適用に限ること。
+評価: AI 診断は伏せた最小の文脈だけを送る。AI の経路の出力は LLM ノードへ差し込める。実行時の経路は live の状態で採点し N/A を許す。提案はプレビュー・適用・競合・自動試験・監査を通る。操作の patch は版つき・安全・原子的。
+対象: feature:workflows, feature:models, file:backend/app/workflows/intelligence.py
+"""
 from __future__ import annotations
 
 import asyncio

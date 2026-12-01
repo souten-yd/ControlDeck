@@ -1,3 +1,8 @@
+/**
+ * 目的: 実行デバッガが永続のイベントの流れを追い、モバイルとデスクトップで収まる。
+ * 評価: 実行の成功が表示され、パネルが画面幅に収まる。実行時エラーが無い。
+ * 対象: feature:workflows, api:GET /api/v1/workflow-executions/{execution_id}
+ */
 import { expect, test } from "@playwright/test";
 
 const username = process.env.CONTROL_DECK_E2E_USER;

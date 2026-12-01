@@ -1,3 +1,7 @@
+"""目的: リモートデスクトップ（guacd 経由）の接続の管理とプロトコルの処理が、正しく安全に動くこと。
+評価: 接続の CRUD で password が暗号化される。権限が要る。guacd の命令の encode・部分/複数の parse・パラメーター構築・模擬 guacd との握手。TCP の開閉の判定。
+対象: feature:remote, file:backend/app/remote_desktop
+"""
 import asyncio
 import json
 

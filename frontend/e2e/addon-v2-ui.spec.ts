@@ -1,3 +1,10 @@
+/**
+ * 目的: Add-on v2 の寄与（画面・クイック操作・状態）が、ホストの再読み込み無しに設定やドロワーへ現れる
+ *       。
+ * 評価: 設定の機能に Add-on の行と許可の確認が出る。ドロワーに画面、アカウントと操作にクイック操作が出る
+ *       。無効化・状態の変化が再読み込み無しで反映される。
+ * 対象: feature:addons, feature:settings
+ */
 import { expect, test, type Page } from "@playwright/test";
 import { fakeAddonManifestText, fakeAddonRunning, fakeAddonUrl } from "./support/fakeAddon";
 

@@ -1,3 +1,7 @@
+"""目的: ワークフローの永続状態が、型・版・範囲・同時更新・秘匿を守ること。
+評価: 状態は型つき・版つき・範囲つきでワークフロー削除で消える。同時の加算は原子的で期待版を指定できる。衝突・型・lock・削除と再作成・秘匿を扱う。
+対象: feature:workflows, file:backend/app/workflows
+"""
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor

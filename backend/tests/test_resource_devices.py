@@ -1,3 +1,7 @@
+"""目的: 資源のデバイス集合（観測・申告）が、重複・二重計上なく、構造化された理由を返すこと。
+評価: 重複・未知の更新を拒否。偽のデバイス 2 つを二重計上しない。最新が無いとき選択した provider を再利用。provider の probe は UI 文言でなく構造化された理由を返す。provider 登録簿は予約を明示。
+対象: feature:ai-resources, feature:system, file:backend/app/resources/devices.py
+"""
 from __future__ import annotations
 
 import asyncio

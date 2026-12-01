@@ -1,3 +1,9 @@
+/**
+ * 目的: 通常のターミナルが、再読み込み後も長い履歴（scrollback）を保ち、最古の行まで届く。
+ * 評価: 新しいページが tmux の capture-pane から履歴を取得し、スクロールバーのドラッグで最古
+ *       の行まで届く（各幅）。
+ * 対象: feature:terminal, route:ui-terminal-ws
+ */
 import { expect, test } from "@playwright/test";
 import { establishSession, hasSession } from "./support/session";
 

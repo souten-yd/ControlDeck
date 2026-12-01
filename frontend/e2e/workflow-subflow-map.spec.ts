@@ -1,3 +1,10 @@
+/**
+ * 目的: サブフローの map で、型つきの項目を、版を固定した公開サブフローへ流して実行できる（デスクトップ・3
+ *       20px）。
+ * 評価: map の並列数・失敗の方針（collect）・メッセージのテンプレートを設定でき、実行すると「Map結
+ *       果」に項目ごとの結果が順序つきで出る。
+ * 対象: feature:workflows
+ */
 import { expect, test } from "@playwright/test";
 
 const username = process.env.CONTROL_DECK_E2E_USER;

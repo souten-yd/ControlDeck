@@ -1,3 +1,7 @@
+"""目的: Add-on の登録簿（導入・有効化・健康・無効化・実効一覧）が、権限や互換性に応じて正しい範囲だけを出すこと。
+評価: 新しく要る capability があっても Add-on 全体を隠さない。無効化の保留は完了まで有効。ETag・revision は決定的に変わる。非互換の manifest は見えても有効にならない。未知の grant・symlink は拒否。setup が要る間は実行の寄与を隠す。
+対象: feature:addons, file:backend/app/addons
+"""
 from __future__ import annotations
 
 from copy import deepcopy

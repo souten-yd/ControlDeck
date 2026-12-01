@@ -1,3 +1,10 @@
+/**
+ * 目的: ワークフローの AI 支援で、診断・プレビュー・選択した修正案の適用ができる（320px・1280px）
+ *       。
+ * 評価: 修正案に操作差分の確認が出て、選んだ案を適用すると「適用しました」が出て Baseline テストが準備
+ *       される。モバイルで収まる。
+ * 対象: feature:workflows, route:ui-api-workflows
+ */
 import { expect, test } from "@playwright/test";
 
 const username = process.env.CONTROL_DECK_E2E_USER;

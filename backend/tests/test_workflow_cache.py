@@ -1,3 +1,7 @@
+"""目的: ワークフローの永続キャッシュが、期限・範囲・同時書き込み・秘密の扱いで壊れないこと。
+評価: set・get・上書き・期限切れ・範囲・ワークフロー削除での片付けが動く。削除・サイズ・秘密の安全・有界の検証。同時 set でも有効な 1 件が残る。
+対象: feature:workflows, file:backend/app/workflows
+"""
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor

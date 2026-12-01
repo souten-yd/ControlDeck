@@ -1,3 +1,11 @@
+/**
+ * 目的: Project Lab で、成果物のあるプロジェクトの成果物をプレビューし、ソースファイルを実行でき、ペ
+ *       ージがスクロールで崩れない。
+ * 評価: HTML の成果物は sandbox の iframe で script が動いた状態で表示される。ファ
+ *       イルのシートは検索・形式の絞り込み（実在する拡張子だけ）ができ、選択でプレビューが切り替わる。プロジェク
+ *       トが無い環境では飛ばす。
+ * 対象: feature:project-lab
+ */
 import { expect, test, type Page } from "@playwright/test";
 
 const username = process.env.CONTROL_DECK_E2E_USER;

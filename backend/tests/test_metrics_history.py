@@ -1,3 +1,7 @@
+"""目的: メトリクスの履歴（分・時の集計）を、期間に応じた粒度で返し、再計算が冪等なこと。
+評価: 1 日分は生の粒度、期間に応じて分・時の粒度を選ぶ。時間集計の再計算を繰り返しても同じ結果。
+対象: feature:system, file:backend/app/monitoring
+"""
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone

@@ -1,3 +1,7 @@
+"""目的: LLM の runtime provider（OpenAI 互換・Ollama・llama.cpp）の呼び出しが、ストリーム・構造化出力・取消・秘匿の約束を守ること。
+評価: OpenAI のストリームは本文・思考・usage を正規化。構造化出力は方言のフォールバックを使い、サーバーの失敗は再試行しない。Ollama は native 形式・深い ctx の窓を使う。llama.cpp は Vulkan と ROCm で同じ選択。local-only の通信は proxy を使わず、リダイレクトを追わない。取消で active の登録を片付ける。
+対象: feature:models, file:backend/app/models_mgmt
+"""
 import asyncio
 import json
 

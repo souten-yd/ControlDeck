@@ -1,3 +1,7 @@
+"""目的: パスワード変更と TOTP の検証・無効化が、再認証・セッション失効・監査・共通のレート制限を守ること。
+評価: パスワード変更は再認証を要し、既存セッションを失効させ監査に残る。TOTP の検証と無効化は利用者共通の上限を共有する。
+対象: feature:auth-access, file:backend/app/security
+"""
 from __future__ import annotations
 
 import pyotp

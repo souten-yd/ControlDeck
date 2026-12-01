@@ -1,3 +1,10 @@
+/**
+ * 目的: ログインを保つ（persistent）設定の cookie が、ブラウザの復元後も有効で、期限と属性が正
+ *       しい。
+ * 評価: 復元した文脈でログイン画面にならず auth/me が通る。cookie は HttpOnly・Same
+ *       Site=Lax で期限が約 30 日。
+ * 対象: feature:auth-access, api:GET /api/v1/auth/me
+ */
 import { test, expect } from "@playwright/test";
 import { establishSession, hasSession } from "./support/session";
 

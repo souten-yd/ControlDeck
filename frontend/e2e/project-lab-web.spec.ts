@@ -1,3 +1,10 @@
+/**
+ * 目的: Project Lab の Web プロジェクトを、隔離した profile で起動・プレビュー・停止で
+ *       きる。
+ * 評価: プロジェクトの見出しと実行ボタンが出て、起動するとプレビューの frame が表示される。停止でき、レイ
+ *       アウトが収まる。
+ * 対象: feature:project-lab
+ */
 import { expect, test } from "@playwright/test";
 
 const username = process.env.CONTROL_DECK_E2E_USER;

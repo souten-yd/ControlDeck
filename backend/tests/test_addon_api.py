@@ -1,3 +1,7 @@
+"""目的: Add-on の API（導入・有効化・無効化・実効一覧・SSE）が、認証・CSRF を要し、公開の meta へ漏らさないこと。
+評価: 導入→有効化→実効一覧の ETag→無効化と監査が通る。不正な manifest は fail-closed。CSRF なし・未認証は拒否。実効一覧の SSE は切断後すぐ終わり、共有スレッドを占有しない。
+対象: feature:addons, file:backend/app/addons/router.py
+"""
 from __future__ import annotations
 
 import asyncio

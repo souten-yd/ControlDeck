@@ -1,3 +1,7 @@
+"""目的: 起動時に、有効だった機能のサービスを 1 度だけ復元し、データを変えず、失敗を他へ波及させないこと。
+評価: 有効な導入を 1 度だけ復元しデータは変えない。Add-on の opt-out は古い flag より優先。停止中を直し既存の grant を保つ。無効な entrypoint は起動しない。未導入は再導入しない。1 つの失敗で他を止めず、失敗を修復と偽らない。
+対象: feature:features-registry, file:backend/app/features
+"""
 from pathlib import Path
 
 import pytest

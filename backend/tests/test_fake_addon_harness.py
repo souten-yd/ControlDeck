@@ -1,3 +1,7 @@
+"""目的: 試験用の偽 Add-on（manifest・健康状態・GPU Job）が正しく動き、Add-on の試験の土台として使えること。
+評価: 偽 Add-on の manifest は有効で、健康状態と部分的な可用性を再現し、偽の GPU Job は完了・取消できる。
+対象: feature:addons
+"""
 from __future__ import annotations
 
 import importlib.util

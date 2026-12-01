@@ -1,3 +1,7 @@
+"""目的: システムサービス（systemd の unit）の操作が、カタログの ID と固定の helper の境界を越えないこと。
+評価: カタログは symlink・不正な定義を拒否。API はカタログ ID を使い、許されない操作は helper の前で拒否。特権 helper は固定の systemctl とカタログの unit だけ実行する。
+対象: feature:apps, file:backend/app/applications
+"""
 from __future__ import annotations
 
 import json

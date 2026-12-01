@@ -1,3 +1,7 @@
+"""目的: Add-on の gateway 文書が、許可された host の機能だけを広告すること。
+評価: grant が無ければ host AI を広告しない。許可された capability だけ投影する。device session は grant と宣言した relay の両方が要る。
+対象: feature:addons, file:backend/app/addon_runtime/gateway.py
+"""
 from __future__ import annotations
 
 from app.addon_runtime.auth import RuntimePrincipal

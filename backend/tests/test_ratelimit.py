@@ -1,3 +1,7 @@
+"""目的: 失敗した試行のレート制限が、記録する鍵の数に上限を持つこと。
+評価: 失敗回数の limiter の鍵の数が有界。
+対象: feature:auth-access, file:backend/app/security
+"""
 from app.security import ratelimit
 
 

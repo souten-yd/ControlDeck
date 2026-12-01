@@ -1,3 +1,7 @@
+"""目的: リリース bundle の署名つき manifest と取得物の検証が、厳密であること（identity・digest・size・版の順序）。
+評価: manifest は identity・digest・size を結び、余計な項目・不正な署名・別の公開鍵・正規 JSON でないものを拒否。大きな取得の前に署名を認証し、size を digest より先に確認し、改竄を拒む。降格は順序のある版で判定し、順序づけできない版は fail-closed、prerelease は stable を置き換えない。
+対象: feature:features-registry, file:backend/app/features
+"""
 from __future__ import annotations
 
 import base64

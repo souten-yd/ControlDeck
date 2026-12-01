@@ -1,3 +1,7 @@
+"""目的: 資源のロード実績の profile が永続化され、壊れても起動を止めないこと。
+評価: 再構築後も実績が残り、期間・長さの上限と clear が効く。破損・未来の版のファイルは無視して起動を妨げない。置換の失敗は前の profile を守る。ロードの由来の分類は範囲・窓・1 回限りに従う。
+対象: feature:ai-resources, file:backend/app/resources/telemetry.py
+"""
 from __future__ import annotations
 
 import json

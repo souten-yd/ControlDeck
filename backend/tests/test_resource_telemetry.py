@@ -1,3 +1,7 @@
+"""目的: 資源のロード実績（telemetry）が、観測した値だけから有界に作られ、OOM 実績で下限を下げないこと。
+評価: 最初のトークンは最新の保留中のロード標本だけを完了させる。見積もり形・不正な値の profile は拒否。有界な観測から nearest-rank の p90 を出す。OOM は件数を数え要件の下限を下げない。reset で消える。
+対象: feature:ai-resources, file:backend/app/resources/telemetry.py
+"""
 from __future__ import annotations
 
 import pytest

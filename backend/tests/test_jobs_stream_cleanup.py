@@ -1,3 +1,7 @@
+"""目的: Job の更新ストリームが取り消されたとき、更新待ちと切断待ちを後始末すること。
+評価: 取消されたストリームが更新待ちと切断待ちを結合し、取り残しが無い。
+対象: feature:features-registry, file:backend/app/jobs
+"""
 from __future__ import annotations
 
 import asyncio
