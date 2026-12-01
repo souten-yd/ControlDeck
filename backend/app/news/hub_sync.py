@@ -27,7 +27,7 @@ from datetime import datetime, timezone
 
 from sqlalchemy import delete, select
 
-from app.news import channels, hub_link, imagegen, settings, sources
+from app.news import channels, hub_link, hub_route, imagegen, settings, sources
 from app.news import db as news_db
 from app.news.db import NewsAction, NoesisEntity, NoesisEvent, NewsItem
 
@@ -315,6 +315,11 @@ async def tick() -> None:
     if not hub_link.ready(state):
         return
     now = time.monotonic()
+    try:      # つなぎ先の役割・世代・遅れを読み直す（正本が替わっていれば、次の書き・同期は新しい正本へ）。1 分に 1 回・読み取り 2 本だけ
+        await asyncio.to_thread(hub_route.refresh)
+        state = hub_link.load()
+    except Exception:  # noqa: BLE001
+        logger.exception("Noesis のつなぎ先の読み直しに失敗しました")
     try:      # PC の写し（既定は切。切なら何もしない）。ニュースの出どころの設定とは独立
         from app.knowledge import noesis_replica
 

@@ -3,8 +3,8 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 337 ファイル、3577 テスト（目的の未記入 92 ファイル）
-- E2E: 170 spec、415 テスト
+- backend: 338 ファイル、3588 テスト（目的の未記入 92 ファイル）
+- E2E: 170 spec、416 テスト
 
 ## backend（backend/tests）
 
@@ -3117,6 +3117,22 @@
 - `test_ollama_settings_has_no_dead_idle_unload_keys` — ollama-settings.json に idle アンロードの死んだキーを持たせない。
 - `test_think_normalize_and_config` — think の正規化と個別設定の保存/クリア。
 - `test_native_base_helper`
+
+### backend/tests/test_multi_noesis.py
+
+目的: 目的: 複数の Noesis（正本・写し・別の組）へ同時につないで使い分ける（app/news/hub_link.py の一覧・hub_route.py の規則）の試験。 根拠: 2026-12-01 利用者「複数の Noesis サーバー接続できるようにする」。評価（2026-12-01-検索の経路の選び方と評価の環境）の結論: 読むのは手元の写しを既定・遅れたら正本・遅いときだけヘッジ。 守ること: 読む→写し／書く・同期→正本／写しが遅れている・落ちた→正本／正本が落ちて写しが昇格（世代が上がる）→新しい正本へ書く／ヘッジは読むだけ／別の組は読むだけで書かない／ 旧い 1 件の hub.json は一覧の 1 件に読み替え（ファイルは書き換えない・1 件のあいだは旧い形で保存）。外へは出ない（127.0.0.1 の偽物の Noesis だけ）。
+
+- `test_legacy_flat_hub_json_reads_as_one_link_without_rewriting`
+- `test_one_link_keeps_flat_file_and_two_links_use_list`
+- `test_read_goes_to_local_replica_write_goes_to_primary`
+- `test_lagging_or_down_replica_falls_back_to_primary`
+- `test_promotion_moves_writes_to_new_primary`
+- `test_hedge_only_when_slow_and_only_for_reads`
+- `test_slow_streak_makes_primary_default`
+- `test_other_cluster_is_read_only_source`
+- `test_pair_adds_second_link_and_disconnect_one`
+- `test_status_unreadable_keeps_legacy_behaviour`
+- `test_diagnose_and_load_metrics`
 
 ### backend/tests/test_news.py
 
@@ -6278,6 +6294,7 @@
 
 - Noesis: つなぐ → 指紋の確認 → 診断（${width}px）
 - Noesis: 同期の失敗が診断に出る・違う指紋は破棄できる
+- Noesis: 複数のつなぎ先（正本と写し・2 台目を足す・1 台だけ切る）（${width}px）
 
 ### frontend/e2e/settings-noesis-replica.spec.ts
 

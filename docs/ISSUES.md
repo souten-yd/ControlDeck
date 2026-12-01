@@ -9,6 +9,12 @@
 
 ---
 
+## [未対応] 複数の Noesis の役割が読めない（つなぎの鍵 scope=link は /replication/status を 403）（根本）（2026-12-01）
+- **経緯**: 複数の Noesis への対応（feat/multi-noesis）の実機の確認で、本番のつなぎの鍵で `/replication/status` を呼ぶと 403（Noesis の `peer_user` は scope=peer だけを通す）。`/health` は版と platform を返すが役割・世代・cluster_id は返さない。
+- **状況**: ControlDeck は役割が読めないつなぎ先を「単独（従来どおり 1 台の正本）」として扱うので、1 台の運用は壊れない。2 台（正本と写し）の使い分け・昇格の追従は、役割が読めるまで働かない。
+- **対処**: 次の手は Noesis 側で、scope=link の鍵にも `GET /replication/status`（読むだけ・中身なし）を許す（または `/health` に role・epoch・cluster_id・latest を足す）。入ったら ControlDeck は変更なしで働く（`news/hub_route.probe`）。
+- **担当**: Claude（Noesis のリポジトリ）。
+
 ## [対応済み・一部残り] 試験の補助（egress_proxy）が試験の後に残り、SIGTERM でも止まらない（根本）（2026-12-01）
 - **経緯**: 2026-12-01 の整理で、pytest が 22.7 時間止まったまま・`app.maintenance.egress_proxy` 12 本・MediaForge の試験の子 10 本・待ちの loop が 2 日残っていた。止める合図を無視するものもあった。
 - **根本**: ① `egress_proxy` は親が死んでも見張る仕組みが無かった。② 開発環境（Claude の Bash）は SIGHUP・SIGINT・SIGTERM を**ブロックしたまま**子を起こす（`/proc/self/status` の SigBlk が 0x4003）。シグナルのブロック・無視は exec をまたいで引き継がれるので、子は SIGTERM を受けられない。③ conftest の `/tmp/cd-test-*` が消されず 172 個たまっていた。

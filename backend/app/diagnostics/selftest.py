@@ -223,6 +223,13 @@ def _noesis_replica():
     return noesis_replica.diagnose()
 
 
+def _noesis_links():
+    """Noesis の複数のつなぎ先（正本・写しの使い分け）: 届かない・写しの遅れ・手元が続けて遅い・書く先が決まらない。1 台なら何も言わない。"""
+    from app.news import hub_route
+
+    return hub_route.diagnose()
+
+
 def _noesis_shadow():
     """Noesis の影の読み（検索を Noesis にも引いて比べる）: 既定は切。入のとき、失敗の多さ・つながっていないことを知らせる。"""
     from app.knowledge import noesis_shadow
@@ -415,7 +422,7 @@ CHECKS = [("データベース", _database), ("ディスク", _disk), ("メモ�
           ("OpenCode の裏のエージェント", _opencode_background),
           ("音声入力", _voice_input),
           ("音声合成", _speech_output),
-          ("会話の資料の再ランク", _chat_rerank), ("Noesis の PC の写し", _noesis_replica), ("Noesis の影の読み", _noesis_shadow)]
+          ("会話の資料の再ランク", _chat_rerank), ("Noesis の PC の写し", _noesis_replica), ("Noesis の影の読み", _noesis_shadow), ("Noesis のつなぎ先", _noesis_links)]
 
 
 _latest: dict | None = None

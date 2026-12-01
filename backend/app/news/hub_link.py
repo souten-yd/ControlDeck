@@ -8,6 +8,8 @@
 - **保存**: data_dir/news/hub.json（0600）。トークンと秘密鍵は既存の Fernet（security/crypto）で暗号化し、画面・API の応答・ログ・監査に出さない。
 - **鍵を渡す**: 利用者が押したときだけ、OpenRouter の鍵をハブの公開鍵で封じる（ECIES: 使い捨ての X25519 → ECDH → HKDF-SHA256〔salt = 使い捨て公開鍵 ‖ ハブの公開鍵、info = qnapnewshub-link-v1〕
   → AES-256-GCM〔nonce 12 バイト、追加データ = qnapnewshub-link-v1|<名前>〕）。ハブの `link.seal` と同じ方式（試験でハブの本物のコードと往復する）。
+- **複数のつなぎ先**（2026-12-01 利用者「複数の Noesis サーバー接続できるように」）: hub.json は「つなぎ先の一覧」を持てる（1 件のあいだは従来の平らな形のまま保存するので、前の版へ戻しても読める）。
+  `load()`・`update()`・`call()` の既定は**書く先（正本）**＝同じ組（cluster_id）の中で役割が primary の世代（epoch）が最も高いもの。読む先の選び方（写し・遅れ・ヘッジ）は news/hub_route.py。
 - 呼び出しは同期の httpx（LAN の URL へ。Web 収集の出口は私設 IP を断るのでここでは使わない）。**リダイレクトは辿らない**（トークンを別の宛先へ送らない）。async からは asyncio.to_thread で呼ぶ。
 """
 from __future__ import annotations
@@ -19,6 +21,7 @@ import json
 import logging
 import os
 import threading
+import time
 from datetime import datetime, timezone
 from urllib.parse import urlsplit
 
@@ -57,6 +60,13 @@ def now_iso() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+def _parse_iso(value: object) -> float | None:
+    try:
+        return datetime.strptime(str(value), "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc).timestamp()
+    except ValueError:
+        return None
+
+
 # ---- 暗号（ハブの link.py と同じ方式） ----
 
 def fingerprint(public: bytes) -> str:
@@ -86,18 +96,20 @@ def _path():
 
 
 def _empty() -> dict:
-    return {"url": "", "name": "", "token_enc": "", "private_enc": "", "public_key": "", "hub_public_key": "", "hub_fingerprint": "", "my_fingerprint": "",
+    return {"id": "", "role": "", "epoch": 0, "cluster_id": "", "platform": "", "version": "", "remote_latest": 0, "reachable_now": None, "probed_at": "", "probe_error": "",
+            "url": "", "name": "", "token_enc": "", "private_enc": "", "public_key": "", "hub_public_key": "", "hub_fingerprint": "", "my_fingerprint": "",
             "paired_at": "", "verified": False, "verified_at": "", "cursor": 0, "latest": 0, "scope": "",
             "sync": {"last_at": "", "last_ok_at": "", "last_error": "", "failures": 0, "reachable": None, "counts": {}, "total": {"items": 0, "entities": 0, "events": 0, "removed": 0}},
             "jobs": {"last_at": "", "last_error": "", "done": 0, "failed": 0, "rejected": 0, "recent": []},
             "secret": {"sent_at": "", "error": ""}}
 
 
-def load() -> dict:
-    try:
-        raw = json.loads(_path().read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        raw = {}
+def link_id_of(url: str) -> str:
+    """つなぎ先の識別子（URL から決まる短い印。URL が同じなら同じ）。"""
+    return "n-" + hashlib.sha1(url.strip().rstrip("/").lower().encode("utf-8")).hexdigest()[:8]
+
+
+def _normalize_link(raw: object) -> dict:
     state = _empty()
     if isinstance(raw, dict):
         for key, value in raw.items():
@@ -105,7 +117,71 @@ def load() -> dict:
                 state[key].update(value)
             elif key in state:
                 state[key] = value
+    if state["url"] and not state["id"]:
+        state["id"] = link_id_of(state["url"])
     return state
+
+
+def _load_all() -> list[dict]:
+    """保存した全部のつなぎ先（保存した順）。旧い 1 件の平らな形は、そのまま一覧の 1 件に読み替える（ファイルは書き換えない）。"""
+    try:
+        raw = json.loads(_path().read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        raw = {}
+    if isinstance(raw, dict) and isinstance(raw.get("links"), list):
+        return [s for s in (_normalize_link(r) for r in raw["links"]) if s["url"]]
+    state = _normalize_link(raw)
+    return [state] if state["url"] else []
+
+
+def _save_all(links: list[dict]) -> None:
+    """1 件のあいだは旧い平らな形で保存する（前の版へ戻しても読める）。2 件以上は {"version": 2, "links": [...]}。"""
+    if len(links) == 1:
+        _write(links[0])
+    elif not links:
+        _write(_empty())
+    else:
+        _write({"version": 2, "links": links})
+
+
+def _ready_state(state: dict) -> bool:
+    return bool(state["url"] and state["token_enc"] and state["verified"])
+
+
+def pick_primary(links: list[dict]) -> dict | None:
+    """書く先（正本）。つないで確かめた（verified）つなぎ先のうち、最初の 1 件と同じ組（cluster_id。無ければその 1 件だけ）の中で、
+    役割が primary のものの世代（epoch）が最も高い 1 件。primary が無ければ、写し（replica）でない最初の 1 件、それも無ければ最初の 1 件（従来どおり）。"""
+    ready_links = [s for s in links if _ready_state(s)]
+    if not ready_links:
+        return None
+    first = ready_links[0]
+    group = [s for s in ready_links if first["cluster_id"] and s["cluster_id"] == first["cluster_id"]] or [first]
+    primaries = [s for s in group if s["role"] == "primary"]
+    if primaries:
+        return max(primaries, key=lambda s: int(s["epoch"] or 0))
+    non_replica = [s for s in group if s["role"] != "replica"]
+    return (non_replica or group)[0]
+
+
+def _target_index(links: list[dict], link_id: str | None = None) -> int | None:
+    if link_id:
+        return next((i for i, s in enumerate(links) if s["id"] == link_id), None)
+    chosen = pick_primary(links)
+    if chosen is not None:
+        return links.index(chosen)
+    return 0 if links else None
+
+
+def load(link_id: str | None = None) -> dict:
+    """つなぎ先 1 件の状態。link_id を渡さなければ**書く先（正本）**（つなぎが 1 件なら従来どおりその 1 件。無ければ空の状態）。"""
+    links = _load_all()
+    idx = _target_index(links, link_id)
+    return links[idx] if idx is not None else _empty()
+
+
+def load_links() -> list[dict]:
+    """全部のつなぎ先（保存した順）。"""
+    return _load_all()
 
 
 def _write(state: dict) -> None:
@@ -118,13 +194,21 @@ def _write(state: dict) -> None:
     os.replace(tmp, path)
 
 
-def update(fn) -> dict:  # noqa: ANN001
-    """状態を読んで fn(state) で書き換え、保存して返す（同時に書き換えない）。"""
+def update(fn, link_id: str | None = None) -> dict:  # noqa: ANN001
+    """状態を読んで fn(state) で書き換え、保存して返す（同時に書き換えない）。link_id が無ければ書く先（正本）の状態。"""
     with _lock:
-        state = load()
-        fn(state)
-        _write(state)
-        return state
+        links = _load_all()
+        idx = _target_index(links, link_id)
+        if idx is None:
+            state = _empty()
+            fn(state)
+            if state["url"]:
+                state["id"] = state["id"] or link_id_of(state["url"])
+                _save_all([state])
+            return state
+        fn(links[idx])
+        _save_all(links)
+        return links[idx]
 
 
 def linked(state: dict | None = None) -> bool:
@@ -146,11 +230,25 @@ def _token(state: dict) -> str:
 
 
 def public_view(state: dict | None = None) -> dict:
-    """画面向け。トークン・秘密鍵・番号は含まない。"""
+    """画面向け。トークン・秘密鍵・番号は含まない。state 無しなら書く先（正本）の 1 件（従来の形）。"""
     state = state or load()
     return {"linked": linked(state), "verified": bool(state["verified"]), "url": state["url"], "name": state["name"], "my_fingerprint": state["my_fingerprint"],
             "hub_fingerprint": state["hub_fingerprint"], "paired_at": state["paired_at"], "verified_at": state["verified_at"], "cursor": int(state["cursor"] or 0),
-            "latest": int(state["latest"] or 0), "sync": state["sync"], "jobs": state["jobs"], "secret": state["secret"]}
+            "latest": int(state["latest"] or 0), "sync": state["sync"], "jobs": state["jobs"], "secret": state["secret"], **link_facts(state)}
+
+
+def link_facts(state: dict) -> dict:
+    """つなぎ先の見分け（役割・世代・組・機械・版・状態）。トークン・鍵は含まない。"""
+    return {"id": state["id"], "role": state["role"], "epoch": int(state["epoch"] or 0), "cluster_id": state["cluster_id"], "platform": state["platform"],
+            "version": state["version"], "remote_latest": int(state["remote_latest"] or 0), "reachable": state["reachable_now"], "probed_at": state["probed_at"],
+            "probe_error": state["probe_error"]}
+
+
+def links_view() -> list[dict]:
+    """全部のつなぎ先（画面の一覧）。is_primary = いま書く先。"""
+    links = _load_all()
+    chosen = pick_primary(links)
+    return [{**public_view(s), "is_primary": chosen is not None and s["id"] == chosen["id"]} for s in links]
 
 
 # ---- ハブへの呼び出し ----
@@ -226,26 +324,43 @@ def _detail(response: httpx.Response) -> str:
     return f"ハブが {response.status_code} を返しました"
 
 
-def call(method: str, path: str, *, url: str | None = None, token: str | None = None, json_body: dict | None = None, content: bytes | None = None,
+observe = None      # 呼び出しの時間の受け手（news/hub_route が入れる）。observe(link_id, method, path, ms, status)。受け身の記録だけで、通信を足さない
+
+
+def _observed(link_id: str | None, method: str, path: str, started: float, status: int) -> None:
+    hook = observe
+    if hook is None or not link_id:
+        return
+    try:
+        hook(link_id, method, path, (time.monotonic() - started) * 1000, status)
+    except Exception:  # noqa: BLE001 - 記録の失敗で通信を止めない
+        logger.debug("呼び出しの時間の記録に失敗しました", exc_info=True)
+
+
+def call(method: str, path: str, *, url: str | None = None, token: str | None = None, link_id: str | None = None, json_body: dict | None = None, content: bytes | None = None,
          params: dict | None = None, headers: dict | None = None, raw: bool = False, timeout: float | None = None):
     """ハブの API を呼ぶ。url・token を渡さなければ保存した値（つないで確かめた後だけ）。失敗は HubError。timeout（秒）は検索の補助のように待てない呼び出しが短く切るため。"""
     state = None
     if url is None or token is None:
-        state = load()
+        state = load(link_id)
         if not ready(state):
             raise HubError("ハブとつながっていないか、指紋の確認が済んでいません", 409)
-        url, token = state["url"], _token(state)
+        url, token, link_id = state["url"], _token(state), state["id"]
     head = {"Authorization": f"Bearer {token}", "Accept": "application/json", **(headers or {})} if token else {"Accept": "application/json", **(headers or {})}
+    started = time.monotonic()
     try:
         limit = READ_TIMEOUT if timeout is None else max(0.05, float(timeout))
         response = _client(url).request(method, f"{url}{API}{path}", headers=head, params=params, json=json_body, content=content,
                                         timeout=httpx.Timeout(limit, connect=min(CONNECT_TIMEOUT, limit)))
     except httpx.TimeoutException:
+        _observed(link_id, method, path, started, 0)
         raise HubError(f"ハブが時間内に答えませんでした（試したアドレス: {url}）") from None
     except egress.EgressRejected as exc:
         raise HubError(f"ハブへは接続しません（{exc}）") from None
     except httpx.HTTPError as exc:
+        _observed(link_id, method, path, started, 0)
         raise HubError(f"ハブにつながりません（{type(exc).__name__}。試したアドレス: {url}。ポートは通常 {DEFAULT_PORT}。設定の「探す」で LAN から探せます）") from None
+    _observed(link_id, method, path, started, response.status_code)
     if 300 <= response.status_code < 400:
         raise HubError("ハブがリダイレクトを返しました（URL を確かめてください。辿りません）", response.status_code)
     if response.status_code in (401, 403) and token:
@@ -283,33 +398,42 @@ def pair(url: str, code: str, name: str = NAME_DEFAULT) -> dict:
     claimed = str(reply.get("fingerprint") or "")
     secret_raw = priv.private_bytes(serialization.Encoding.Raw, serialization.PrivateFormat.Raw, serialization.NoEncryption())
 
-    def apply(state: dict) -> None:
-        state.update(_empty())
-        state.update(url=base, name=name, token_enc=encrypt_text(token), private_enc=encrypt_text(base64.b64encode(secret_raw).decode()),
-                     public_key=base64.b64encode(mine).decode(), hub_public_key=base64.b64encode(hub_pub).decode(), hub_fingerprint=theirs,
-                     my_fingerprint=fingerprint(mine), paired_at=now_iso())
-    update(apply)
+    fresh = _empty()
+    fresh.update(id=link_id_of(base), url=base, name=name, token_enc=encrypt_text(token), private_enc=encrypt_text(base64.b64encode(secret_raw).decode()),
+                 public_key=base64.b64encode(mine).decode(), hub_public_key=base64.b64encode(hub_pub).decode(), hub_fingerprint=theirs,
+                 my_fingerprint=fingerprint(mine), paired_at=now_iso())
+    with _lock:
+        links = _load_all()
+        # 同じ URL は置き換え（つなぎ直し）。違う URL は 2 台目として足す（前の 1 台は切らない）
+        links = [s for s in links if s["id"] != fresh["id"]] + [fresh]
+        _save_all(links)
     logger.info("Noesis とつなぎました（指紋の確認待ち）")
-    return {**public_view(), "claimed_fingerprint_matches": (not claimed) or claimed == theirs}
+    return {**public_view(fresh), "claimed_fingerprint_matches": (not claimed) or claimed == theirs}
 
 
-def confirm(match: bool) -> dict:
-    """利用者が、画面の指紋とハブの画面の指紋を見比べた結果。同じなら使い始める。違うなら保存したものを捨てる（ハブの画面で相手を取り消す）。"""
-    if not linked():
+def confirm(match: bool, link_id: str | None = None) -> dict:
+    """利用者が、画面の指紋とハブの画面の指紋を見比べた結果。同じなら使い始める。違うなら保存したものを捨てる（ハブの画面で相手を取り消す）。
+    link_id が無ければ、確認待ちの最後の 1 件（無ければ書く先）。"""
+    links = _load_all()
+    if link_id is None:
+        pending = [s for s in links if linked(s) and not s["verified"]]
+        link_id = (pending[-1] if pending else (load() if links else {"id": ""}))["id"] or None
+    if not links or not any(s["id"] == link_id for s in links):
         raise HubError("まだつながっていません", 409)
     if not match:
-        disconnect()
-        return public_view()
+        return disconnect(link_id)
 
     def apply(state: dict) -> None:
         state["verified"], state["verified_at"] = True, now_iso()
-    update(apply)
+    update(apply, link_id)
     return public_view()
 
 
-def disconnect() -> dict:
-    """つなぎを切る（保存したトークン・鍵・cursor を捨てる）。ハブ側の取り消しは、ハブの画面の「つないだ ControlDeck」から。取り込んだ記事は消さない。"""
-    update(lambda state: (state.clear(), state.update(_empty())))
+def disconnect(link_id: str | None = None) -> dict:
+    """つなぎを切る（保存したトークン・鍵・cursor を捨てる）。link_id が無ければ全部、あればその 1 台だけ。ハブ側の取り消しは、ハブの画面の「つないだ ControlDeck」から。取り込んだ記事は消さない。"""
+    with _lock:
+        links = [s for s in _load_all() if link_id and s["id"] != link_id]
+        _save_all(links)
     return public_view()
 
 

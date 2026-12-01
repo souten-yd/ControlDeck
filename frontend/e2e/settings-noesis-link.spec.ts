@@ -123,3 +123,54 @@ test("Noesis: 同期の失敗が診断に出る・違う指紋は破棄できる
   await card.getByTestId("fold-news-hub-diag").locator("summary").click();
   await expect(card.getByTestId("hub-diag-state")).toContainText("つながっています");
 });
+
+/** 複数の Noesis（2026-12-01）: 一覧に 役割（正本／写し）・機械（QNAP／Linux）・状態・書く先・読む既定・遅れを出し、2 台目を足せる。1 台のときの見た目は変えない。 */
+for (const width of [1280, 320]) {
+  test(`Noesis: 複数のつなぎ先（正本と写し・2 台目を足す・1 台だけ切る）（${width}px）`, async ({ page, context }) => {
+    test.skip(!hasSession(), "ログイン情報がありません");
+    await page.setViewportSize({ width, height: width === 320 ? 640 : 900 });
+    await establishSession(page, context);
+    const row = (o: Record<string, unknown>) => ({
+      linked: true, verified: true, my_fingerprint: MY_FP, hub_fingerprint: HUB_FP, cluster_id: "c1", version: "0.2.7", probe_error: "", group: "main", is_local: false, lag: null,
+      stat: { n: 10, errors: 0, ema_ms: 12, p95_ms: 30, last_ms: 11, slow_streak: 0, hedge_wins: 0, chosen: 5 }, ...o,
+    });
+    const qnap = row({ id: "n-qnap0001", name: "QNAP", url: "http://192.0.2.20:8790", role: "primary", role_label: "正本", machine: "QNAP", epoch: 1, reachable: true, is_primary: true });
+    const pc = row({ id: "n-pc000001", name: "推論 PC", url: "http://127.0.0.1:8790", role: "replica", role_label: "写し", machine: "Linux", epoch: 1, reachable: true, is_primary: false, is_local: true, lag: 3 });
+    const base = { ...empty, linked: true, verified: true, url: qnap.url, name: "QNAP", hub_fingerprint: HUB_FP, my_fingerprint: MY_FP, source: "auto", effective_source: "hub",
+      routes: { write_to: "n-qnap0001", read_first: "n-pc000001", read_reason: "replica_near", counters: { reads: 20, writes: 2, hedges: 1, fallbacks: 0 }, lag_max: 5000 } };
+    let status: Record<string, unknown> = { ...base, links: [qnap] };
+    let cut = "";
+    await page.route(/\/api\/v1\/news\/settings$/, (route) => route.request().method() === "GET" ? route.fulfill({ json: settings }) : route.continue());
+    await page.route(/\/api\/v1\/news\/hub(\?.*)?$/, (route) => {
+      if (route.request().method() === "DELETE") { cut = route.request().url(); status = { ...base, links: [qnap] }; }
+      return route.fulfill({ json: status });
+    });
+    await page.route(/\/api\/v1\/news\/hub\/pair$/, (route) => { status = { ...base, links: [qnap, { ...pc, verified: false }] }; return route.fulfill({ json: status }); });
+    await page.route(/\/api\/v1\/news\/hub\/confirm$/, (route) => { status = { ...base, links: [qnap, pc] }; return route.fulfill({ json: status }); });
+    await page.goto("/settings/news?tab=hub");
+    const card = page.getByRole("region", { name: "Noesis とつなぐ" });
+    await expect(card.getByTestId("hub-link-row")).toHaveCount(1);
+    await expect(card.getByTestId("hub-routes-note")).toHaveCount(0);      // 1 台のあいだは使い分けの説明を出さない
+    await card.getByTestId("hub-add-link").click();
+    await card.getByLabel("ハブの URL").fill("http://127.0.0.1:8790");
+    await card.getByLabel("つなぐ番号").fill("123456");
+    await card.getByRole("button", { name: "つなぐ", exact: true }).click();
+    await expect(card.getByTestId("hub-fingerprints")).toBeVisible();      // 2 台目も指紋の見比べが済むまで使わない
+    await card.getByRole("button", { name: "同じ（使い始める）" }).click();
+    await expect(card.getByTestId("hub-link-row")).toHaveCount(2);
+    await expect(card.getByTestId("hub-link-role")).toHaveText(["正本", "写し"]);
+    await expect(card.getByTestId("hub-links")).toContainText("QNAP");
+    await expect(card.getByTestId("hub-links")).toContainText("Linux");
+    await expect(card.getByTestId("hub-links")).toContainText("正本より 3 件遅れ");
+    await expect(card.getByTestId("hub-links")).toContainText("書く先");
+    await expect(card.getByTestId("hub-links")).toContainText("読む既定");
+    await expect(card.getByTestId("hub-routes-note")).toContainText("ヘッジ 1 回");
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
+    await card.scrollIntoViewIfNeeded();
+    await page.waitForTimeout(6000);
+    await page.screenshot({ path: `test-results/settings-news-hub-multi-${width}.png` });
+    await card.getByTestId("hub-link-row").nth(1).getByRole("button", { name: "この 1 台を切る" }).click();
+    await expect.poll(() => cut).toContain("link_id=n-pc000001");
+    await expect(card.getByTestId("hub-link-row")).toHaveCount(1);
+  });
+}
