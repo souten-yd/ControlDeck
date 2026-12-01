@@ -129,8 +129,17 @@ export interface NoesisLinkSettings {
   features: { imagegen: boolean; reader: boolean; rag: boolean; expand_patent: boolean; expand_web: boolean; expand_rag: boolean; shadow_read: boolean };
   jobs: { enabled: boolean; kinds: string[]; max_per_run: number; interval_minutes: number };
 }
+/** つなぎ先 1 台（複数の Noesis。役割は health と replication/status から自動で読む）。 */
+export interface HubLinkRow {
+  id: string; name: string; url: string; linked: boolean; verified: boolean; my_fingerprint: string; hub_fingerprint: string;
+  role: "primary" | "replica" | "none" | ""; role_label: string; machine: string; epoch: number; cluster_id: string; version: string;
+  reachable: boolean | null; probe_error: string; is_primary: boolean; is_local: boolean; lag: number | null; group: "main" | "other";
+  stat: { n: number; errors: number; ema_ms: number | null; p95_ms: number | null; last_ms: number; slow_streak: number; hedge_wins: number; chosen: number };
+}
+export interface HubRoutes { write_to: string; read_first: string; read_reason: string; counters: { reads: number; writes: number; hedges: number; fallbacks: number }; lag_max: number }
 /** ハブとのつなぎと診断（GET /news/hub。トークン・鍵は含まない）。 */
 export interface NoesisLinkStatus {
+  links?: HubLinkRow[]; routes?: HubRoutes;
   linked: boolean; verified: boolean; url: string; name: string; my_fingerprint: string; hub_fingerprint: string; paired_at: string; verified_at: string;
   cursor: number; latest: number; source: NoesisLinkSource; effective_source: "local" | "hub"; openrouter_key: boolean; imagegen_ready: boolean;
   sync: { last_at: string; last_ok_at: string; last_error: string; failures: number; reachable: boolean | null; counts: Record<string, number>; total: Record<string, number> };
@@ -408,8 +417,9 @@ export const usePairHub = () => useHubAction((v: { url: string; code: string; na
 /** LAN でハブを探した結果（見つけた分と、試した場所）。URL は候補にするだけ。つなぐには番号と指紋の見比べが要る。 */
 export interface HubFound { name: string; version: string; url: string; fingerprint: string; from: string }
 export const useDiscoverHub = () => useMutation({ mutationFn: () => api<{ found: HubFound[]; tried: string[] }>("/news/hub/discover", { method: "POST" }) });
-export const useConfirmHub = () => useHubAction((match: boolean) => api<NoesisLinkStatus>("/news/hub/confirm", { method: "POST", json: { match } }));
-export const useDisconnectHub = () => useHubAction(() => api<NoesisLinkStatus>("/news/hub", { method: "DELETE" }));
+export const useConfirmHub = () => useHubAction((v: { match: boolean; link_id?: string }) => api<NoesisLinkStatus>("/news/hub/confirm", { method: "POST", json: v }));
+export const useDisconnectHub = () => useHubAction((linkId?: string) => api<NoesisLinkStatus>(linkId ? `/news/hub?link_id=${encodeURIComponent(linkId)}` : "/news/hub", { method: "DELETE" }));
+export const useRefreshHubRoles = () => useHubAction(() => api<NoesisLinkStatus>("/news/hub/refresh", { method: "POST" }));
 export const useSendHubSecret = () => useHubAction(() => api<NoesisLinkStatus>("/news/hub/secret", { method: "POST" }));
 export const useHubSyncNow = () => useHubAction((reset: boolean) => api<{ result: { ok: boolean; error?: string; skipped?: string; counts?: Record<string, number> }; status: NoesisLinkStatus }>("/news/hub/sync", { method: "POST", json: { reset } }));
 export const useHubJobsNow = () => useHubAction(() => api<{ result: { claimed: number; done?: number; failed?: number; rejected?: number; error?: string; skipped?: string }; status: NoesisLinkStatus }>("/news/hub/jobs/run", { method: "POST" }));

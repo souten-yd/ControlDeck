@@ -9,6 +9,12 @@
 
 ---
 
+## [未対応] 複数の Noesis の役割が読めない（つなぎの鍵 scope=link は /replication/status を 403）（根本）（2026-12-01）
+- **経緯**: 複数の Noesis への対応（feat/multi-noesis）の実機の確認で、本番のつなぎの鍵で `/replication/status` を呼ぶと 403（Noesis の `peer_user` は scope=peer だけを通す）。`/health` は版と platform を返すが役割・世代・cluster_id は返さない。
+- **状況**: ControlDeck は役割が読めないつなぎ先を「単独（従来どおり 1 台の正本）」として扱うので、1 台の運用は壊れない。2 台（正本と写し）の使い分け・昇格の追従は、役割が読めるまで働かない。
+- **対処**: 次の手は Noesis 側で、scope=link の鍵にも `GET /replication/status`（読むだけ・中身なし）を許す（または `/health` に role・epoch・cluster_id・latest を足す）。入ったら ControlDeck は変更なしで働く（`news/hub_route.probe`）。
+- **担当**: Claude（Noesis のリポジトリ）。
+
 ## [対応済み・一部残り] main でも落ちる E2E（端末・ワークフロー・アプリの組み立て・ログ）（根本）（2026-12-01）
 - **経緯**: ホームの作り直し 段 4（#824）の全体の E2E で 45 件落ちた。そのうち 6 つの spec を origin/main でも流し、同じ 23 件が落ちると分かった。2026-12-01（fix/e2e-main-failures）に、負荷の低いとき（load 1 前後）に対象 39 spec・98 件を 1 回流して顔ぶれを固め（43 件落ち・6 件 skip・49 件合格）、spec ごとに切り分けた。
 - **原因と直し（不具合 3 / 環境 9 / 古さ 多数 / 撤去済みの機能 6 / 負荷・時間待ち 1）**:

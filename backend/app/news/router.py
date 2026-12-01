@@ -16,7 +16,7 @@ from app.audit import service as audit
 from app.database import get_db
 from app.models import User
 from app.news import channels as channels_mod
-from app.news import hub_discovery, hub_jobs, hub_link, hub_sync
+from app.news import hub_discovery, hub_jobs, hub_link, hub_route, hub_sync
 from app.news import feedgen, fetchlog, probe, sourcemgr, cpu_llm, digest, home, imagegen, llm, prefs, prep, presets, profile, rag, reader, service, sources, store
 from app.news import settings as news_settings
 from app.news.db import NewsItem
@@ -520,6 +520,7 @@ class HubPairBody(BaseModel):
 
 class HubConfirmBody(BaseModel):
     match: bool
+    link_id: str | None = Field(default=None, max_length=40)      # 無ければ確認待ちの最後の 1 台
 
 
 class HubSyncBody(BaseModel):
@@ -537,6 +538,7 @@ def _hub_status() -> dict:
     conf = news_settings.load()
     state = hub_link.load()
     return {**hub_link.public_view(state), "source": conf["hub"]["source"], "effective_source": hub_sync.effective_source(conf, state),
+            "links": hub_route.snapshot()["links"], "routes": {k: v for k, v in hub_route.snapshot().items() if k != "links"},
             "openrouter_key": bool(cloud.api_key("openrouter")),
             "imagegen_ready": imagegen.available(conf["imagegen"]["tier"])}
 
@@ -570,7 +572,7 @@ def hub_discover(user: User = HUB_MANAGE):
 def hub_confirm(body: HubConfirmBody, request: Request, user: User = HUB_MANAGE, db=Depends(get_db)):
     """指紋を見比べた結果。同じなら使い始め、違うなら保存したトークンと鍵を捨てる（ハブの画面で、相手を取り消してください）。"""
     try:
-        hub_link.confirm(body.match)
+        hub_link.confirm(body.match, body.link_id)
     except hub_link.HubError as exc:
         raise _hub_error(exc) from exc
     audit.record(db, "news.hub_confirm", user=user, request=request, resource_type="news_hub", metadata={"match": body.match})
@@ -578,10 +580,17 @@ def hub_confirm(body: HubConfirmBody, request: Request, user: User = HUB_MANAGE,
 
 
 @router.delete("/hub")
-def hub_disconnect(request: Request, user: User = HUB_MANAGE, db=Depends(get_db)):
-    """つなぎを切る（保存したトークン・鍵・cursor を捨てる。取り込んだ記事は残す）。ハブ側の取り消しは、ハブの画面の「つないだ ControlDeck」から。"""
-    hub_link.disconnect()
-    audit.record(db, "news.hub_disconnect", user=user, request=request, resource_type="news_hub")
+def hub_disconnect(request: Request, link_id: str | None = None, user: User = HUB_MANAGE, db=Depends(get_db)):
+    """つなぎを切る（保存したトークン・鍵・cursor を捨てる。取り込んだ記事は残す）。link_id が無ければ全部、あればその 1 台だけ。ハブ側の取り消しは、ハブの画面の「つないだ ControlDeck」から。"""
+    hub_link.disconnect(link_id)
+    audit.record(db, "news.hub_disconnect", user=user, request=request, resource_type="news_hub", metadata={"link_id": link_id or "all"})
+    return _hub_status()
+
+
+@router.post("/hub/refresh")
+def hub_refresh(user: User = HUB_MANAGE):
+    """つなぎ先の役割（正本・写し）・世代・遅れを今すぐ読み直す（/health と /replication/status の読み取りだけ）。"""
+    hub_route.refresh(force=True)
     return _hub_status()
 
 
