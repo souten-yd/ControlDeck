@@ -45,6 +45,14 @@ _DROP_RESPONSE_HEADERS = {
     # 上流が返す更新後の MCP トークン。箱へ渡さない（トークンは箱の外に置く）
     "x-control-deck-mcp-token",
 }
+
+
+def redact_response_headers(headers) -> dict[str, str]:
+    """上流の応答の頭から、箱へ渡さないもの（更新後の MCP トークン・Cookie・接続の頭）を除く（no_secrets）。
+    大文字小文字は区別しない。content-length は中継が付け直す。"""
+    return {k: v for k, v in headers.items() if k.lower() not in _DROP_RESPONSE_HEADERS and k.lower() != "content-length"}
+
+
 MCP_API = "/api/v1/addons/agent-mcp"
 MCP_TOKEN_ENV = "CONTROL_DECK_SANDBOX_MCP_TOKEN"
 KEEPALIVE_SECONDS = 30 * 60
@@ -212,8 +220,7 @@ def create_app(*, name: str, upstream: str, allow_load: bool = False, allow_clou
         except BaseException:
             release()
             raise
-        out_headers = {k: v for k, v in response.headers.items()
-                       if k.lower() not in _DROP_RESPONSE_HEADERS and k.lower() != "content-length"}
+        out_headers = redact_response_headers(response.headers)
         if upstream_path == f"{mcp_api}/tools":
             # 道具の一覧も許可した道具だけに絞る（見えない道具は呼ばせない）
             try:

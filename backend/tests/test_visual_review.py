@@ -197,3 +197,12 @@ def test_other_gateway_errors_still_fail_instead_of_switching(tmp_path):
 
     with pytest.raises(vr.ReviewError):
         vr.review(_png(tmp_path, 1), client=httpx.Client(transport=httpx.MockTransport(handler)))
+
+
+def test_require_local_only_model_refuses_cloud_auto_and_empty():
+    """目的: 撮影を送る直前の最後の検査（local_only）が、cloud:・auto・空のモデルを断り、ローカルの名前は通す。
+    根拠: route-verify の既知の不合格「local_only の主張が裏付けられない」を 2026-12-01 に直した（選ぶ側・機密の印に続く三重目）。"""
+    for bad in ("cloud:openrouter/x", "auto", ""):
+        with pytest.raises(vr.ReviewError):
+            vr.require_local_only_model(bad)
+    vr.require_local_only_model("qwen3.8-27b-radiance")
