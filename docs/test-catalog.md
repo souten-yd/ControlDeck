@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 340 ファイル、3598 テスト（目的の未記入 92 ファイル）
+- backend: 341 ファイル、3624 テスト（目的の未記入 92 ファイル）
 - E2E: 166 spec、411 テスト
 
 ## backend（backend/tests）
@@ -2783,6 +2783,33 @@
 - `test_load_waits_for_another_models_start_then_proceeds` — 別のモデルの起動の途中に起動を頼まれたら、上限で失敗させず、先の終わりを待ってから進む（既定）。
 - `test_load_switch_cancels_the_other_start` — 利用者が切り替えを選んだら、先の起動を止めてすぐ進む。
 
+### backend/tests/test_llm_trace.py
+
+目的: LLM の使われ方の記録（呼び出し元ごと）・ゲートウェイの鎖の段ごとの時間・アイドル解放の影（models_mgmt/llm_trace.py）。 目的: 最適化（docs/design-llm-route-optimization.md の P1〜P4）の効果を数で確かめる材料を、振る舞いを変えずに残すこと。 ① 呼び出し元・種類・モデルごとの回数・トークン・時間・載せ替えが 1 分のまとめで出る（要求ごとにディスクへ書かない・軽い） ② ゲートウェイの 1 要求の中の段（認証・解決・調停・準備・借り受け・起動の確認・転送）と list_instances の回数・時間が出る ③ アイドル解放のとき「伸ばすべきだったか」を判断して記録するだけで、解放は止めない 根拠: 2026-12-01 利用者「LLM 関連機能の経路を棚卸しし、無駄や無理を排除して最適化」。設計書の「上乗せ 134 ms の主因は list_instances の引き直し 5〜7 回」は読んだ上での見立てで、この記録で確かめる。誰が使ったかがローカルでは記録に残らなかった。
+
+- `test_record_call_aggregates_per_caller_kind_model_and_drains_once`
+- `test_recording_never_writes_to_disk_per_request_and_is_light`
+- `test_rows_are_capped_so_a_flood_of_names_cannot_grow_memory`
+- `test_disabled_recording_changes_nothing_and_records_nothing`
+- `test_caller_is_inferred_from_the_calling_feature_module_and_can_be_named`
+- `test_live_stats_end_records_the_request_with_tokens_and_swap_flag`
+- `test_tokens_are_read_from_the_tail_without_parsing_the_whole_body`
+- `test_post_json_records_embed_rerank_and_direct_but_not_gateway_or_provider_calls`
+- `test_chain_collects_stage_times_and_list_instances_count_across_threads`
+- `test_stage_without_a_chain_is_a_noop`
+- `test_local_llm_list_instances_is_counted`
+- `test_gateway_request_records_stages_the_list_instances_count_and_the_caller`
+- `test_gateway_failure_still_finishes_the_chain`
+- `test_load_recorder_flush_stores_llm_metrics_and_usage_summary_reads_them`
+- `test_usage_metrics_do_not_flood_the_default_load_series_or_summary`
+- `test_hour_rollup_keeps_per_minute_sums_recoverable`
+- `test_idle_release_is_judged_and_recorded_but_extends_only_after_two_quick_rereads`
+- `test_late_reread_breaks_the_streak_and_is_not_counted_as_quick`
+- `test_median_gap_between_recent_calls_is_reported`
+- `test_idle_history_survives_a_restart_and_keeps_following_the_pending_reread`
+- `test_idle_unload_once_records_the_shadow_and_still_stops_the_model` — 記録を足しても解放は今のまま（止める・止めない判定を変えない）。
+- `test_llm_usage_api_and_report_show_usage_by_caller`
+
 ### backend/tests/test_load_history.py
 
 目的: 負荷の記録（diagnostics/load.py・loadstore.py・procstats.py）。 目的: 最適化の材料にする負荷（CPU・PSI・メモリ・ディスク・GPU・組ごとの内訳）を、再起動で消えない形で 1 分ごとに残す。計算の誤り（差分・組分け）と、保持・間引き・書き出しの権限が崩れないこと。 根拠: 2026-11-29 利用者「処理負荷率や読み書き、メモリ利用率などを計測しておき、今後の最適化につなげたい」。
@@ -3249,6 +3276,7 @@
 - `test_hub_endpoints_need_settings_manage`
 - `test_round_trip_with_real_hub_pair_secret_sync_jobs_image`
 - `test_mismatched_fingerprint_discards_the_pairing`
+- `test_send_openrouter_key_goes_to_every_verified_link` — つなぎ先が 2 台（推論 PC と QNAP）のとき、鍵は確かめた全部へ渡る。1 台目にだけ渡って QNAP に届かなかった（2026-12-01）の再発防止。
 
 ### backend/tests/test_news_imagegen.py
 
@@ -4445,6 +4473,9 @@
 - `test_lock_routes_show_where_the_lock_stops_and_where_it_goes_local` — 目的: 「鍵が効く所」の役割が地図のデータから正しく導かれること。クラウドへ出る道は stop（断る所）、
 - `test_lock_gates_cover_the_lock_guards_and_exist_in_code`
 - `test_ensure_external_allowed_alone_does_not_count_as_destination_check` — 目的: 素の httpx の呼び出しは、宛先の検査（guarded_* / pinned_* / check_destination）を同じ関数で通るときだけ「検査済み」。
+- `test_verify_flags_an_llm_call_outside_the_map_and_accepts_owners_and_allowed`
+- `test_llm_runtime_callers_of_the_real_tree_are_all_mapped`
+- `test_ai_residency_and_the_addon_ai_runtime_edge_are_on_the_map`
 
 ### backend/tests/test_runtime_catalog.py
 

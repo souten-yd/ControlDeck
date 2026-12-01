@@ -201,6 +201,10 @@ class LoadRecorder:
                 self.add(name, value)
             for name, value in millis:
                 self.add(name, value)
+            from app.models_mgmt import llm_trace   # LLM の使われ方（呼び出し元ごと）・鎖の段ごとの時間・アイドル解放の影
+
+            for name, value in llm_trace.drain_load_metrics().items():
+                self.add(name, value)
             self.add("self.cpu_pct", self._cpu_used / elapsed * 100)
             acc, self._acc = self._acc, {}
             events = list(self._events)

@@ -300,9 +300,11 @@ class CpuLlmServer:
             body["chat_template_kwargs"] = {"enable_thinking": think}
         if schema is not None:
             body["response_format"] = {"type": "json_schema", "json_schema": {"name": "prep", "strict": True, "schema": schema}}
+        started = time.monotonic()
         try:
             async with httpx.AsyncClient(timeout=CALL_TIMEOUT, trust_env=False) as client:
                 response = await client.post(f"http://127.0.0.1:{self.port}/v1/chat/completions", json=body)
+            _record_use(response, started)
             if response.status_code != 200:
                 raise CpuLlmUnavailable(f"llama-server が HTTP {response.status_code} を返しました: {response.text[:200]}")
             text = str(response.json()["choices"][0]["message"].get("content") or "")
@@ -313,6 +315,15 @@ class CpuLlmServer:
         if not text.strip():
             raise CpuLlmUnavailable("LLM の答えが空でした")
         return text
+
+
+def _record_use(response, started: float) -> None:
+    """使用の記録（llm_trace）。CPU の LLM は GPU を使わないが、誰がどれだけ使ったかは同じ表に残す。"""
+    from app.models_mgmt import llm_trace
+
+    prompt, completion = llm_trace.tokens_from_body(response.content)
+    llm_trace.record_call("news", "cpu_llm", "news-cpu", prompt_tokens=prompt, completion_tokens=completion,
+                          duration_ms=(time.monotonic() - started) * 1000)
 
 
 @contextlib.asynccontextmanager

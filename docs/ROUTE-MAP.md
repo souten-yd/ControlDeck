@@ -5,11 +5,11 @@
 地図に無いルート（ゲートウェイの呼び出し元・MCP の道具・通知の種類・外部への出口・tmux への送り込み）は `backend/tests/test_route_map.py` が落とす。`./deck.sh route-verify` は、地図がコードの実際（実在・逆向き・守りの裏付け・地図の外の出口）と合っているかも確かめる。
 秘密（鍵の値）は書かない。「どこに保存されるか」だけを書く。
 
-- ルート: 136 本、ノード: 48 個
+- ルート: 139 本、ノード: 51 個
 
 ## 検証の結果（`./deck.sh route-verify`）
 
-- 検査 741 件: 合格 741・既知の不合格 0・新しい不合格 0
+- 検査 768 件: 合格 768・既知の不合格 0・新しい不合格 0
 - 守りなしのルート: `dev-test-run`
 
 | 検査 | 合格 | 既知の不合格 | 新しい不合格 |
@@ -17,10 +17,11 @@
 | `egress_call_internal_only` | 10 | 0 | 0 |
 | `egress_internal_only` | 25 | 0 | 0 |
 | `gateway_caller_exists` | 5 | 0 | 0 |
-| `guard` | 312 | 0 | 0 |
+| `guard` | 316 | 0 | 0 |
+| `llm_call_is_mapped` | 13 | 0 | 0 |
 | `mcp_tool_exists` | 44 | 0 | 0 |
 | `notify_kind_exists` | 23 | 0 | 0 |
-| `owner_exists` | 322 | 0 | 0 |
+| `owner_exists` | 332 | 0 | 0 |
 
 ## 守りの印（guards）
 
@@ -85,7 +86,7 @@ flowchart LR
 | `ui-terminal-ws` | 画面（frontend / React） | Terminal（tmux・PTY） | api | Terminal の入出力（WebSocket・スクロール履歴・添付） | `auth` `audit` | `backend/app/terminals/router.py`<br>`backend/app/terminals/stream.py` |  |
 | `dev-test-ledger-read` | テスト管理ハーネス（tools/testharness。囲い・掃除・台帳。./deck.sh tests） | backend（FastAPI） | file | 試験の台帳（tools/testharness の SQLite。置き場は設定 testharness_store）を読み取り専用で開き、診断の「試験」欄とホームの要対応（tests: の行）に出す。失敗の成果物（ログ・trace・画面写真）の本文は、台帳に載った成果物の置き場の下のログだけ | `auth` `path_check` | `backend/app/diagnostics/testledger.py`<br>`backend/app/diagnostics/router.py`<br>`backend/app/alerts/home_notice.py` | 書き込まない（mode=ro）。診断の API は管理者（settings.manage）だけ・ホームの行も同じ権限。置き場の外のパスは realpath で 403。ホームへ出すかは端末ごとの設定（homeTestFailures）。2026-12-01 T2 |
 
-### LLM（ゲートウェイ・ローカル・外部）（18 本）
+### LLM（ゲートウェイ・ローカル・外部）（21 本）
 
 ```mermaid
 flowchart LR
@@ -100,6 +101,7 @@ flowchart LR
   backend["backend（FastAPI）"]
   addons["Add-on（外部アプリ）"]
   ai_gateway["Add-on 用 AI ゲートウェイ（ローカル専用）"]
+  local_runtimes["ローカルの LLM ランタイム全部（llama.cpp・Strata・Maya・Radiance・Sly-Radiance・Ollama。内部の直結の宛先）"]
   llama["llama.cpp"]
   strata["Strata"]
   maya["Maya"]
@@ -107,6 +109,8 @@ flowchart LR
   sly["Sly-Radiance"]
   ollama["Ollama"]
   openrouter["外部 LLM（OpenRouter ほか）"]
+  cpu_llm["CPU の LLM（ニュースの下ごしらえ用。本体の子プロセスの llama-server・一時のポート・127.0.0.1 だけ）"]
+  load_store["負荷の記録（data/diagnostics/load.sqlite3。1 分ごとのまとめ書き）"]
   opencode -->|"llm-gw-opencode (gateway)"| gateway
   assistant -->|"llm-gw-assistant (gateway)"| runtime_provider
   workflows -->|"llm-gw-workflows (gateway)"| runtime_provider
@@ -115,7 +119,8 @@ flowchart LR
   knowledge -->|"llm-internal-features (gateway)"| runtime_provider
   backend -->|"llm-visual-review (gateway)"| gateway
   addons -->|"llm-addon-ai (api)"| ai_gateway
-  runtime_provider -->|"llm-direct-local (gateway)"| llama
+  ai_gateway -->|"llm-addon-ai-runtime (gateway)"| runtime_provider
+  runtime_provider -->|"llm-direct-local (gateway)"| local_runtimes
   gateway -->|"llm-local-llama (gateway)"| llama
   gateway -->|"llm-local-strata (gateway)"| strata
   gateway -->|"llm-local-maya (gateway)"| maya
@@ -125,19 +130,22 @@ flowchart LR
   gateway -->|"llm-cloud (gateway)"| openrouter
   backend -->|"llm-cloud-egress (egress)"| openrouter
   backend -->|"llm-provider-egress (egress)"| openrouter
+  news -->|"llm-news-cpu (subprocess)"| cpu_llm
+  runtime_provider -->|"llm-trace-record (file)"| load_store
 ```
 
 | id | from | to | channel | 流れるもの | guards | owner | 備考 |
 |---|---|---|---|---|---|---|---|
 | `llm-gw-opencode` | OpenCode（serve・実行） | LLM ゲートウェイ（/api/v1/llm/v1） | gateway | OpenCode の LLM 要求（ControlDeck が生成した runtime config が識別ヘッダを付ける） | `approval` `audit` `confidential` | `backend/app/integrations/opencode/provider.py`<br>`backend/app/models_mgmt/gateway.py` | 外部モデルへ出してよいかは呼び出し元ごとの egress 設定 |
-| `llm-gw-assistant` | AI アシスタント（チャット） | 内部の LLM の直結（runtime_provider。ゲートウェイの HTTP へ戻らず実インスタンスを叩く） | gateway | AI アシスタントの LLM 要求（会話・要約・圧縮・RAG） | `approval` `audit` `confidential` | `backend/app/workflows/chat_router.py`<br>`backend/app/workflows/chat_persist.py`<br>`backend/app/workflows/chat_compaction.py`<br>`backend/app/workflows/rag.py` | 秘密の会話は機密の印を付けて、ゲートウェイが cloud: を 403 で断る |
-| `llm-gw-workflows` | Workflow エンジン・Project Lab | 内部の LLM の直結（runtime_provider。ゲートウェイの HTTP へ戻らず実インスタンスを叩く） | gateway | Workflow の LLM ノード（AI 補助・judge） | `approval` `audit` | `backend/app/workflows/nodes.py` | LLM・AI 補助・エージェントの要求は runtime_provider.post_json（LLM の関所）を通り、caller=workflows を名乗る。守るデータを読んだ実行は機密・ローカル専用の印を付け、loopback 以外・cloud: は出口が断つ |
-| `llm-gw-news` | ニュース機能 | 内部の LLM の直結（runtime_provider。ゲートウェイの HTTP へ戻らず実インスタンスを叩く） | gateway | ニュースの要約・一言・分類（公開情報だけ） | `approval` `audit` | `backend/app/news/llm.py`<br>`backend/app/news/hub_jobs.py` | ハブから借りた仕事（要約・抽出）も同じ道。送るのは記事の題・抜粋・出どころだけ |
-| `llm-gw-api` | 利用者（ブラウザ・iPhone） | LLM ゲートウェイ（/api/v1/llm/v1） | gateway | ゲートウェイを直接使う外部クライアント（識別ヘッダ無し・未知の値は api 扱い） | `auth` `approval` `audit` `confidential` | `backend/app/models_mgmt/gateway.py`<br>`backend/app/models_mgmt/cloud.py` | 鍵は設定の API キー。同じ機械（loopback）＋ x-requested-with: ControlDeck は鍵なしで通る。GET /v1/status は前景の利用の有無（数と時刻だけ・本文は流れない。X-LLM-Priority: background は数えない） |
+| `llm-gw-assistant` | AI アシスタント（チャット） | 内部の LLM の直結（runtime_provider。ゲートウェイの HTTP へ戻らず実インスタンスを叩く） | gateway | AI アシスタントの LLM 要求（会話・要約・圧縮・RAG） | `approval` `audit` `confidential` | `backend/app/workflows/chat_router.py`<br>`backend/app/workflows/chat_persist.py`<br>`backend/app/workflows/chat_compaction.py`<br>`backend/app/workflows/rag.py` | ローカルのモデルへの要求はゲートウェイの HTTP を通らず、内部の直結（llm-direct-local）で実インスタンスへ行く。ゲートウェイを通るのは cloud: を選んだときだけ。秘密の会話は機密の印を付けて、ゲートウェイが cloud: を 403 で断る |
+| `llm-gw-workflows` | Workflow エンジン・Project Lab | 内部の LLM の直結（runtime_provider。ゲートウェイの HTTP へ戻らず実インスタンスを叩く） | gateway | Workflow の LLM ノード（AI 補助・judge） | `approval` `audit` | `backend/app/workflows/nodes.py` | ローカルのモデルへの要求はゲートウェイの HTTP を通らず内部の直結（llm-direct-local）。ゲートウェイを通るのは cloud: のときだけ。LLM・AI 補助・エージェントの要求は runtime_provider.post_json（LLM の関所）を通り、caller=workflows を名乗る。守るデータを読んだ実行は機密・ローカル専用の印を付け、loopback 以外・cloud: は出口が断つ |
+| `llm-gw-news` | ニュース機能 | 内部の LLM の直結（runtime_provider。ゲートウェイの HTTP へ戻らず実インスタンスを叩く） | gateway | ニュースの要約・一言・分類（公開情報だけ） | `approval` `audit` | `backend/app/news/llm.py`<br>`backend/app/news/hub_jobs.py` | ローカルのモデルへの要求は内部の直結（llm-direct-local）。ゲートウェイを通るのは cloud: のときだけ。ハブから借りた仕事（要約・抽出）も同じ道。送るのは記事の題・抜粋・出どころだけ。CPU の下ごしらえは llm-news-cpu |
+| `llm-gw-api` | 利用者（ブラウザ・iPhone） | LLM ゲートウェイ（/api/v1/llm/v1） | gateway | ゲートウェイを直接使う外部クライアント（識別ヘッダ無し・未知の値は api 扱い） | `auth` `approval` `audit` `confidential` | `backend/app/models_mgmt/gateway.py`<br>`backend/app/models_mgmt/cloud.py` | 鍵は設定の API キー。同じ機械（loopback）＋ x-requested-with: ControlDeck は鍵なしで通る。GET /v1/status は前景の利用の有無（数と時刻だけ・本文は流れない。X-LLM-Priority: background は数えない）。使用の記録（llm-trace-record）の呼び出し元は識別ヘッダの値そのまま。外部送信の許可の単位（CALLERS）とは別 |
 | `llm-internal-features` | ナレッジ・特許・規格 | 内部の LLM の直結（runtime_provider。ゲートウェイの HTTP へ戻らず実インスタンスを叩く） | gateway | 特許・ナレッジ・要約・Add-on の内部の LLM 呼び出し（runtime_provider 経由） | `confidential` `local_only` `audit` | `backend/app/models_mgmt/runtime_provider.py`<br>`backend/app/patents/judge.py`<br>`backend/app/patents/service.py`<br>`backend/app/patents/survey.py`<br>`backend/app/knowledge/analysis.py`<br>`backend/app/knowledge/essence.py`<br>`backend/app/knowledge/pdf_ingest.py` | 発明の内容は confidential の印を付け、ローカル以外へ出ない |
-| `llm-visual-review` | backend（FastAPI） | LLM ゲートウェイ（/api/v1/llm/v1） | gateway | 画面の撮影の PNG を画像を読めるローカル LLM に見せる（関門） | `confidential` `local_only` | `backend/app/maintenance/visual_review.py` | 識別ヘッダは visual-review（CALLERS に無いので api 扱い）。機密の印で外部を断つ |
-| `llm-addon-ai` | Add-on（外部アプリ） | Add-on 用 AI ゲートウェイ（ローカル専用） | api | Add-on からの AI 利用（ローカル専用・Add-on のトークン） | `auth` `local_only` `loopback` | `backend/app/models_mgmt/ai_gateway.py`<br>`backend/app/addon_runtime/ai.py` |  |
-| `llm-direct-local` | 内部の LLM の直結（runtime_provider。ゲートウェイの HTTP へ戻らず実インスタンスを叩く） | llama.cpp | gateway | 内部の LLM 要求（アシスタント・ワークフロー・ニュース・特許・ナレッジ）のローカルの実インスタンスへの直結（ゲートウェイの HTTP は通らない） | `loopback` `audit` | `backend/app/models_mgmt/runtime_provider.py`<br>`backend/app/models_mgmt/llm_adapters.py` | 実エンドポイントの形・GPU の抱え量（28GiB）・出力の縮めは Adapter の登録表（llm_adapters、段 2）が持つ。gateway.resolve_internal_target が同じ解決規則で実ポートへ解く。Strata・Maya・Radiance・Sly・Ollama へも同じ形。GPU の借り受け・載せ替えの調停は、ゲートウェイ経由（OpenCode・外部・箱）のほうが厚い（統合の計画 docs/PLAN-llm-gateway-unification.md 段 5） |
+| `llm-visual-review` | backend（FastAPI） | LLM ゲートウェイ（/api/v1/llm/v1） | gateway | 画面の撮影の PNG を画像を読めるローカル LLM に見せる（関門） | `confidential` `local_only` | `backend/app/maintenance/visual_review.py` | 識別ヘッダは visual-review。外部送信の許可は CALLERS に無いので api 扱いだが、使用の記録（llm-trace-record）には visual-review の名で残る。機密の印で外部を断つ |
+| `llm-addon-ai` | Add-on（外部アプリ） | Add-on 用 AI ゲートウェイ（ローカル専用） | api | Add-on からの AI 利用（ローカル専用・Add-on のトークン） | `auth` `local_only` `loopback` | `backend/app/models_mgmt/ai_gateway.py`<br>`backend/app/addon_runtime/ai.py`<br>`backend/app/addon_runtime/retrieval_ai.py`<br>`backend/app/addon_runtime/ai_residency.py` | 生成は ai.py（runtime_provider へ。下の llm-addon-ai-runtime）。埋め込み・rerank は retrieval_ai.py が llama.cpp の補助へ loopback で直接。常駐の保持は ai_residency.py（residency hold）。GPU の借り受けは gateway._acquire_gateway_lease を借りる（調停役の載せ替えの順番には並ばない） |
+| `llm-addon-ai-runtime` | Add-on 用 AI ゲートウェイ（ローカル専用） | 内部の LLM の直結（runtime_provider。ゲートウェイの HTTP へ戻らず実インスタンスを叩く） | gateway | Add-on の生成（capability text.generate・vision.analyze）を、選択中のローカルのランタイムへ内部の直結で渡す | `local_only` `loopback` | `backend/app/models_mgmt/ai_gateway.py`<br>`backend/app/addon_runtime/ai.py` | resolve_ai_target → provider_for_base_url。宛先は llm-direct-local のローカルのランタイム全部。外部のモデルは選べない（require_local_target） |
+| `llm-direct-local` | 内部の LLM の直結（runtime_provider。ゲートウェイの HTTP へ戻らず実インスタンスを叩く） | ローカルの LLM ランタイム全部（llama.cpp・Strata・Maya・Radiance・Sly-Radiance・Ollama。内部の直結の宛先） | gateway | 内部の LLM 要求（アシスタント・ワークフロー・ニュース・特許・ナレッジ）のローカルの実インスタンスへの直結（ゲートウェイの HTTP は通らない） | `loopback` `audit` | `backend/app/models_mgmt/runtime_provider.py`<br>`backend/app/models_mgmt/llm_adapters.py`<br>`backend/app/workflows/rag_graph.py` | 宛先は llama.cpp・Strata・Maya・Radiance・Sly・Ollama の全部（local_runtimes）。fan_tune（ファンの調律の負荷）は LLM の利用ではなく負荷の発生が目的で、この道の外（route_verify の LLM_CALL_ALLOWED）。実エンドポイントの形・GPU の抱え量（28GiB）・出力の縮めは Adapter の登録表（llm_adapters、段 2）が持つ。gateway.resolve_internal_target が同じ解決規則で実ポートへ解く。Strata・Maya・Radiance・Sly・Ollama へも同じ形。GPU の借り受け・載せ替えの調停は、ゲートウェイ経由（OpenCode・外部・箱）のほうが厚い（統合の計画 docs/PLAN-llm-gateway-unification.md 段 5） |
 | `llm-local-llama` | LLM ゲートウェイ（/api/v1/llm/v1） | llama.cpp | gateway | ローカル LLM への転送（GPU の受け入れ制御・必要なら読み込み） | `loopback` `audit` | `backend/app/models_mgmt/gateway.py`<br>`backend/app/models_mgmt/llama.py` | 呼ばれたらロードする方式（起動中だけに絞らない） |
 | `llm-local-strata` | LLM ゲートウェイ（/api/v1/llm/v1） | Strata | gateway | Strata への転送 | `loopback` | `backend/app/models_mgmt/strata_gateway.py`<br>`backend/app/models_mgmt/strata.py` |  |
 | `llm-local-maya` | LLM ゲートウェイ（/api/v1/llm/v1） | Maya | gateway | Maya（Maya-S・DS-XS）への転送 | `loopback` | `backend/app/models_mgmt/maya_s.py` |  |
@@ -147,6 +155,8 @@ flowchart LR
 | `llm-cloud` | LLM ゲートウェイ（/api/v1/llm/v1） | 外部 LLM（OpenRouter ほか） | gateway | 外部モデル（cloud:）へ転送。月の上限・データの扱い（zdr・deny）を要求ごとに付ける | `confidential` `content_fingerprint` `approval` `audit` `ssrf_guard` `no_secrets` | `backend/app/models_mgmt/gateway.py`<br>`backend/app/models_mgmt/cloud.py`<br>`backend/app/models_mgmt/content_guard.py` | 秘密の印は呼び出し元の許可より先に 403。印が無くても、本文が守るデータ（非公開の特許文書・規格・local_only 文書・案件）の写しなら 403（content_guard）。送り先は固定 URL（custom だけ HTTPS の利用者指定）。キーは暗号化して保存 |
 | `llm-cloud-egress` | backend（FastAPI） | 外部 LLM（OpenRouter ほか） | egress | 外部プロバイダ（OpenRouter・OpenAI 等）への管理系の通信（モデル一覧・ZDR 一覧・残高。キーを付けて送るのはモデル一覧と残高） | `confidential` `approval` `audit` | `backend/app/models_mgmt/cloud.py` | 送る直前に ensure_external_allowed（秘密の会話のスコープでは止める）を通る。モデルへの生成の送信はゲートウェイ（llm-cloud） |
 | `llm-provider-egress` | backend（FastAPI） | 外部 LLM（OpenRouter ほか） | egress | LLM の出口 runtime_provider（chat・embeddings・rerank・Ollama native）。宛先は呼び出し元が決める（loopback のランタイム・ゲートウェイ・外部の OpenAI 互換） | `confidential` `local_only` `approval` | `backend/app/models_mgmt/runtime_provider.py` | 送る前に check_destination: 機密・ローカル専用は cloud: と loopback 以外を断ち、外へ出うる宛先は秘密の会話のスコープで止める。Workflow・RAG・Knowledge・アシスタントの LLM 呼び出しはすべてここを通る |
+| `llm-news-cpu` | ニュース機能 | CPU の LLM（ニュースの下ごしらえ用。本体の子プロセスの llama-server・一時のポート・127.0.0.1 だけ） | subprocess | ニュースの下ごしらえ（要約・分類の前処理）を、本体の子プロセスの CPU 専用 llama-server（一時のポート）へ直接渡す | `loopback` | `backend/app/news/cpu_llm.py` | GPU を使わないので載せ替えの調停・GPU の借り受けは通らない（取り合いが起きない）。宛先は 127.0.0.1 の空きポートだけ・外へ出る道が無い。使用は llm-trace-record の kind=cpu_llm に残る |
+| `llm-trace-record` | 内部の LLM の直結（runtime_provider。ゲートウェイの HTTP へ戻らず実インスタンスを叩く） | 負荷の記録（data/diagnostics/load.sqlite3。1 分ごとのまとめ書き） | file | LLM の使われ方の記録（呼び出し元・種類・モデルごとの回数・トークン・時間・載せ替え）・ゲートウェイの鎖の段ごとの時間・アイドル解放の影を、1 分ごとのまとめで残す | `audit` | `backend/app/models_mgmt/llm_trace.py`<br>`backend/app/models_mgmt/live_stats.py`<br>`backend/app/diagnostics/load.py`<br>`backend/app/diagnostics/loadstore.py` | 段 1（docs/design-llm-route-optimization.md）。記録するだけで振る舞いは変えない・要求ごとには書かない（メモリの集計を load.py が 1 分ごとに取る）。本文・鍵は残さない。種類は gateway・direct・embed・rerank・addon・cpu_llm。読み出しは ui-api-monitor（管理者の /diagnostics/llm-usage と診断レポート） |
 
 ### AI アシスタントと OpenCode（7 本）
 
@@ -592,6 +602,9 @@ flowchart LR
 | `gateway` | LLM ゲートウェイ（/api/v1/llm/v1） |
 | `ai_gateway` | Add-on 用 AI ゲートウェイ（ローカル専用） |
 | `runtime_provider` | 内部の LLM の直結（runtime_provider。ゲートウェイの HTTP へ戻らず実インスタンスを叩く） |
+| `local_runtimes` | ローカルの LLM ランタイム全部（llama.cpp・Strata・Maya・Radiance・Sly-Radiance・Ollama。内部の直結の宛先） |
+| `cpu_llm` | CPU の LLM（ニュースの下ごしらえ用。本体の子プロセスの llama-server・一時のポート・127.0.0.1 だけ） |
+| `load_store` | 負荷の記録（data/diagnostics/load.sqlite3。1 分ごとのまとめ書き） |
 | `llama` | llama.cpp |
 | `strata` | Strata |
 | `maya` | Maya |

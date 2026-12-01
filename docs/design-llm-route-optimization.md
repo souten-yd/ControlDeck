@@ -146,6 +146,10 @@
 - **網羅性の確かめ**: 棚卸しの表（A〜F の 27 の呼び出し元）を点検表にし、各行を検証用インスタンス（`./deck.sh e2e`・見本データ）で 1 回ずつ動かして段 1 の記録に出ることを確かめる。本番では実データで同じ表を埋める。
 - **変えないもの**: 「呼ばれたらロードする」方式・Add-on との契約面・`release_on_request` の解放量の式・守る資料の関所（`check_destination`・`content_guard`・`knowledge/protection`）。
 
+### 実装の状況（2026-12-01）
+
+- 段 0・段 1 は実装した（`feat/llm-route-s01`。`docs/implementation-status.md` 参照）。記録の置き場は負荷の記録（`load.sqlite3` の `llm.*` 指標）、読み出しは `GET /diagnostics/llm-usage`。段 2 以降は、段 1 の数（`llm.stage.list_n`・`llm.stage.pre_total`・`llm.idle.*`）を 1 週間見てから判断する。
+
 ## 5. ルートマップとの対応（変える経路の id）
 
 | 段 | ルート | 変え方 |

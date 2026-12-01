@@ -672,6 +672,9 @@ async def score(query: str, documents: list[str], *, model_id: str, timeout: flo
         last_error = str(exc)[:300]
         raise
     elapsed = round(time.monotonic() - started, 2)
+    from app.models_mgmt import llm_trace
+
+    llm_trace.record_call(llm_trace.infer_caller(), "rerank", model_id, duration_ms=elapsed * 1000)
     stats["calls"] += 1
     stats["last_seconds"] = elapsed
     stats["slowest_seconds"] = max(stats["slowest_seconds"], elapsed)

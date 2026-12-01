@@ -2052,6 +2052,10 @@ async def idle_unload_loop() -> None:
                     continue
                 await asyncio.to_thread(stop_instance, str(item["alias"]))
                 logger.info("idle llama.cpp instance unloaded: %s", item["alias"])
+                # 影（P2）: 伸ばすべきだったかを判断して記録するだけ（解放はこのまま）
+                from app.models_mgmt import llm_trace
+
+                llm_trace.idle_release("llama.cpp", str(item["alias"]), policy.idle_unload_minutes)
             await _revive_endpoint_for_opencode(policy.idle_unload_minutes * 60)
         except asyncio.CancelledError:
             raise

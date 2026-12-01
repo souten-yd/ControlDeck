@@ -34,7 +34,7 @@ from fastapi.responses import JSONResponse, StreamingResponse
 from starlette.background import BackgroundTask
 
 from app.config import data_dir
-from app.models_mgmt import content_guard
+from app.models_mgmt import content_guard, llm_trace
 from app.security.crypto import decrypt_text, encrypt_text
 from app.security.localhost import is_loopback
 
@@ -432,13 +432,14 @@ async def _model_startup(alias: str, request: Request) -> AsyncIterator[None]:
     """
     key = (asyncio.get_running_loop(), alias)
     lock = _model_startup_locks.setdefault(key, asyncio.Lock())
-    while True:
-        try:
-            await asyncio.wait_for(lock.acquire(), timeout=0.25)
-            break
-        except TimeoutError:
-            if await request.is_disconnected():
-                raise HTTPException(status_code=499, detail="クライアントが切断しました") from None
+    with llm_trace.stage("startup_lock"):
+        while True:
+            try:
+                await asyncio.wait_for(lock.acquire(), timeout=0.25)
+                break
+            except TimeoutError:
+                if await request.is_disconnected():
+                    raise HTTPException(status_code=499, detail="クライアントが切断しました") from None
     try:
         yield
     finally:
@@ -453,10 +454,13 @@ async def _acquire_gateway_lease(alias: str, request: Request):
     from app.models_mgmt import large_model_lifecycle
 
     # Maya-S and Strata cannot both be resident and the broker cannot release them.
-    await large_model_lifecycle.prepare_switch(alias)
+    with llm_trace.stage("prepare_switch"):
+        await large_model_lifecycle.prepare_switch(alias)
     adapter = provider()
     await adapter.enter_request()
     status = None
+    lease_stage = llm_trace.stage("lease")
+    lease_stage.__enter__()
     try:
         requirement = adapter.resource_request(alias, f"gateway-{uuid.uuid4().hex[:16]}")
         status = await broker.submit(requirement)
@@ -472,8 +476,10 @@ async def _acquire_gateway_lease(alias: str, request: Request):
             )
         await broker.activate(status.lease_id)
         renew = asyncio.create_task(_renew_gateway_lease(status.lease_id))
+        lease_stage.__exit__(None, None, None)
         return adapter, status.lease_id, renew
     except (Exception, asyncio.CancelledError):
+        lease_stage.__exit__(None, None, None)
         if status is not None:
             try:
                 await broker.cancel_request(status.request_id)
@@ -800,6 +806,11 @@ PRIORITY_HEADER = "x-llm-priority"
 _usage: dict[str, Any] = {"foreground": 0, "background": 0, "last_foreground_at": None}
 
 
+def _clean_caller(request: Request) -> str:
+    """使用の記録の呼び出し元（識別ヘッダ。無ければ api。visual-review など CALLERS に無い名乗りもそのまま記録する）。"""
+    return re.sub(r"[^A-Za-z0-9_\-]", "_", request.headers.get(CLIENT_HEADER, "")[:32]) or "api"
+
+
 def _is_background(request: Request) -> bool:
     return (request.headers.get(PRIORITY_HEADER) or "").strip().lower() == "background"
 
@@ -841,15 +852,21 @@ async def gateway_status(request: Request):
 @router.post("/v1/chat/completions")
 async def gateway_chat(request: Request):
     """処理中の数を数えてから _gateway_chat へ渡す。ストリームは送り終わり・切断で戻す。"""
-    _authorize(request)
+    chain = llm_trace.begin_chain()          # 鎖の段ごとの時間（記録だけ。振る舞いは変えない）
+    with llm_trace.stage("auth"):
+        _authorize(request)
     token = _usage_begin(_is_background(request))
     try:
         response = await _gateway_chat(request)
     except BaseException:
         _usage_end(token)
+        if chain is not None:
+            chain.finish()
         raise
     if not isinstance(response, StreamingResponse):
         _usage_end(token)
+        if chain is not None:
+            chain.finish()
         return response
     inner = response.body_iterator
 
@@ -859,6 +876,8 @@ async def gateway_chat(request: Request):
                 yield chunk
         finally:
             _usage_end(token)
+            if chain is not None:
+                chain.finish()
 
     response.body_iterator = counted()
     previous = response.background
@@ -870,6 +889,8 @@ async def gateway_chat(request: Request):
                 await previous()
         finally:
             _usage_end(token)
+            if chain is not None:
+                chain.finish()
 
     response.background = BackgroundTask(finish_count)
     return response
@@ -883,25 +904,34 @@ async def _gateway_chat(request: Request):
     from app.models_mgmt import local_llm, swap_scheduler
 
     try:
-        payload = await request.json()
+        with llm_trace.stage("parse"):
+            payload = await request.json()
     except ValueError:
         raise HTTPException(status_code=400, detail="JSONボディが不正です") from None
     if str(payload.get("model") or "").startswith("cloud:"):
+        chain = llm_trace.current_chain()
+        if chain is not None:
+            chain.done = True        # 外部への転送は鎖の記録の対象外（クラウドの使用は cloud-usage.jsonl）
         refuse_confidential_cloud(request, str(payload.get("model") or ""))
         return await _cloud_chat(request, payload)
-    instance = await asyncio.to_thread(resolve_instance, str(payload.get("model") or ""))
+    with llm_trace.stage("resolve"):
+        instance = await asyncio.to_thread(resolve_instance, str(payload.get("model") or ""))
     alias, port = str(instance["alias"]), int(instance["port"])
+    caller = _clean_caller(request)
     # 載せ替えは調停役が決める。載っているモデルなら待たずに、別のモデルが載っていれば実行中が終わるまで
     # 待たされる（503 にはしない）。以降の _model_startup・lease・ensure_ready は載ったモデルへの通常の経路。
-    ticket = await swap_scheduler.acquire(alias, request=request)
+    with llm_trace.stage("swap"):
+        ticket = await swap_scheduler.acquire(alias, request=request)
+    swapped = (not instance.get("loaded")) or ticket.waited > 1.0
     try:
         async with _model_startup(alias, request):
             adapter, lease_id, renew = await _acquire_gateway_lease(alias, request)
             try:
                 # Same-model callers remeasure only after this startup completes.
-                ready = await _wait_for_client(
-                    asyncio.create_task(local_llm.ensure_ready(alias, timeout_seconds=420)), request
-                )
+                with llm_trace.stage("ready"):
+                    ready = await _wait_for_client(
+                        asyncio.create_task(local_llm.ensure_ready(alias, timeout_seconds=420)), request
+                    )
                 if not ready:
                     logger.warning("モデルの起動に失敗したため 503 を返します: model=%s", alias)
                     raise HTTPException(
@@ -924,12 +954,13 @@ async def _gateway_chat(request: Request):
             ticket.release()
 
     try:
-        await _admit(alias, port, payload)
-        payload["model"] = "strata" if instance.get("runtime") == "strata" else alias
-        if instance.get("runtime") == "maya-s":
-            await _fit_maya_output(payload, port)
-        elif instance.get("runtime") == "sly-radiance":
-            await _fit_sly_output(payload, alias)
+        with llm_trace.stage("admit"):
+            await _admit(alias, port, payload)
+            payload["model"] = "strata" if instance.get("runtime") == "strata" else alias
+            if instance.get("runtime") == "maya-s":
+                await _fit_maya_output(payload, port)
+            elif instance.get("runtime") == "sly-radiance":
+                await _fit_sly_output(payload, alias)
     except (Exception, asyncio.CancelledError):
         await release_all()
         raise
@@ -973,6 +1004,17 @@ async def _gateway_chat(request: Request):
         except Exception:  # noqa: BLE001 - telemetry must not affect inference
             return
 
+    chain = llm_trace.current_chain()
+
+    def chain_ms() -> float:
+        return chain.elapsed_ms() if chain is not None else 0.0
+
+    def note_first_token(started_at: float) -> None:
+        """最初の応答までの時間（転送の開始から）を鎖へ足して、鎖の記録を確定する。"""
+        if chain is not None:
+            chain.add("first_token", (asyncio.get_running_loop().time() - started_at) * 1000)
+            chain.finish()
+
     if payload.get("stream"):
         # 本文を流し始める前に転送先の応答行を見る。エラーをそのまま 200 の
         # 空ストリームとして返すと、OpenAI互換クライアントは「中身の無い応答」
@@ -980,9 +1022,10 @@ async def _gateway_chat(request: Request):
         # llama.cpp の grammar エラーが無限リトライになった）。
         client = httpx.AsyncClient(timeout=None)
         try:
-            upstream = await client.send(
-                client.build_request("POST", target, json=payload), stream=True,
-            )
+            with llm_trace.stage("forward"):
+                upstream = await client.send(
+                    client.build_request("POST", target, json=payload), stream=True,
+                )
         except (Exception, asyncio.CancelledError):
             await client.aclose()
             await release_all()
@@ -1009,7 +1052,8 @@ async def _gateway_chat(request: Request):
             started_at = asyncio.get_running_loop().time()
             first = True
             from app.models_mgmt import live_stats
-            timing = live_stats.begin(port)
+            timing = live_stats.begin(port, caller=caller, kind="gateway", model=alias,
+                                      wait_ms=chain_ms(), swapped=swapped)
             pending = bytearray()
             usage = None
             try:
@@ -1017,6 +1061,7 @@ async def _gateway_chat(request: Request):
                     if first and chunk:
                         record_first_token(started_at)
                         first = False
+                        note_first_token(started_at)
                     note_stream_phase(chunk)
                     try:
                         usage = live_stats.feed_sse(timing, chunk, pending) or usage
@@ -1046,11 +1091,13 @@ async def _gateway_chat(request: Request):
     try:
         started_at = asyncio.get_running_loop().time()
         from app.models_mgmt import live_stats
-        timing = live_stats.begin(port)
+        timing = live_stats.begin(port, caller=caller, kind="gateway", model=alias,
+                                  wait_ms=chain_ms(), swapped=swapped)
         content = None
         try:
-            async with httpx.AsyncClient(timeout=None) as client:
-                upstream = await client.post(target, json=payload)
+            with llm_trace.stage("forward"):
+                async with httpx.AsyncClient(timeout=None) as client:
+                    upstream = await client.post(target, json=payload)
         finally:
             try:
                 body = upstream.json() if "upstream" in locals() and upstream.status_code < 400 else {}
@@ -1060,6 +1107,8 @@ async def _gateway_chat(request: Request):
                            body.get("timings") if isinstance(body, dict) else None)
         _record_gateway_oom(alias, lease_id, upstream)
         record_first_token(started_at)
+        if chain is not None:
+            chain.finish()
         try:
             content = upstream.json()
         except ValueError:

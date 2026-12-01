@@ -217,6 +217,17 @@ def _load_summary(hours: float) -> dict | None:
         return None
 
 
+def _llm_usage(hours: float) -> dict | None:
+    """LLM の使われ方（呼び出し元ごと）・鎖の段ごとの時間・アイドル解放の影。記録が無い・読めないときは None。"""
+    try:
+        from app.models_mgmt import llm_trace
+
+        data = llm_trace.usage_summary(hours)
+        return data if data["by_caller"] or data["stages"] or data["idle"]["releases"] else None
+    except Exception:  # noqa: BLE001
+        return None
+
+
 def build(hours: float = 24.0, include_tests: bool = False) -> dict:
     since = time.time() - hours * 3600
     events = store.read(since=since, limit=None)
@@ -265,6 +276,7 @@ def build(hours: float = 24.0, include_tests: bool = False) -> dict:
         "nexarch_stalls": _nexarch_stalls(),
         "strata_starts": _strata_starts(),
         "load": _load_summary(min(hours, 24.0)),
+        "llm_usage": _llm_usage(min(hours, 24.0)),
     }
     if include_tests:
         data["tests"] = selftest.run_tests()
@@ -394,6 +406,19 @@ def to_markdown(data: dict) -> str:
         if load["top_services"]:
             out += ["- サービス上位: " + "、".join(f"{s['service']} {s['cpu_avg']}%" for s in load["top_services"])]
         out += [f"- 計測自体: CPU {m.get('self.cpu_pct', {}).get('avg', '-')}%・書き込み {m.get('self.write_kb', {}).get('avg', '-')} KB/分・記録の大きさ {load['db_mb']} MB"]
+    usage = data.get("llm_usage")
+    if usage:
+        out += ["", f"## LLM の使われ方（呼び出し元ごと・直近 {usage['hours']:.0f} 時間）", ""]
+        out += [f"- {r['caller']}（{r['kind']}）: {r['calls']} 回・入力 {r['tok_in']} / 出力 {r['tok_out']} トークン・"
+                f"平均 {r['avg_ms']} ms・待ち合計 {r['wait_s']} 秒・載せ替えを伴った {r['swaps']} 回" for r in usage["by_caller"][:20]]
+        if usage["stages"]:
+            out += ["", "### ゲートウェイの鎖の段ごとの時間（ms。1 分ごとの中央値の中央 / 95 パーセンタイルの最大 / 数）", ""]
+            out += [f"- {name}: {v['p50']} / {v['p95']} / {v['n']}" for name, v in sorted(usage["stages"].items())]
+            out += [f"- list_instances の全呼び出し: {usage['list_instances_calls']} 回"]
+        idle = usage["idle"]
+        if idle["releases"] or idle["reread_30m"]:
+            out += ["", f"### アイドル解放の影（解放はそのまま。{idle['releases']} 回解放・うち伸ばすべきだった {idle['would_extend']} 回・"
+                        f"5 分以内に読み直し {idle['reread_5m']} 回・30 分以内 {idle['reread_30m']} 回）"]
     if data.get("tests"):
         t = data["tests"]
         out += ["", f"## テスト: {t.get('summary') or t.get('exit_code')}", ""] + [f"- {line}" for line in t.get("failed", [])[:20]]
