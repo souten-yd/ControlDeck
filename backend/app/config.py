@@ -280,6 +280,9 @@ class Config(BaseModel):
     # OpenCode / Project Lab が扱うプロジェクトの置き場。空ならプロジェクトルート
     # （data_dir の親）配下の CodeDEV を使う。
     codedev_dir: str = ""
+    # テスト管理ハーネス（tools/testharness）の台帳の置き場。診断の「試験」欄とホームの知らせが読む（読むだけ）。
+    # 空なら ~/.local/share/testharness/ControlDeck/（testharness.toml の [harness] store の既定と同じ）。
+    testharness_store: str = ""
     # 検証用のミラー（CONTROL_DECK_ISOLATED=1）だけが読む。ローカルのモデルの代わりに LLM を送る
     # 上流のゲートウェイ（箱の中の中継 http://127.0.0.1:<port>/api/v1/llm/v1）。本番では無視する。
     llm_upstream: str = ""

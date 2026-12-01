@@ -5,7 +5,7 @@ import { useMemo, useRef } from "react";
 import { Link } from "react-router-dom";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { api } from "../../api/client";
-import { refreshHomeSummary, selectAttention, useHomeSummary } from "../../api/homeSummary";
+import { refreshHomeSummary, useAttentionSelect, useHomeSummary } from "../../api/homeSummary";
 import { useExpert } from "../../components/ExpertSwitch";
 import type { HomeNotice, NoticeLevel } from "../alerts/HomeNoticeLine";
 import { HomeIcon } from "./icons";
@@ -15,12 +15,12 @@ import { useFitCount, useLeaving } from "./useHomeLive";
 const LEVEL: Record<NoticeLevel, { label: string; tone: "err" | "warn" | "info" }> = {
   error: { label: "エラー", tone: "err" }, warning: { label: "警告", tone: "warn" }, attention: { label: "注意", tone: "warn" }, info: { label: "情報", tone: "info" },
 };
-const kindOf = (n: HomeNotice) => (n.key.startsWith("approval:") ? { label: "承認", act: "確認", primary: true } : n.key.startsWith("app:") ? { label: LEVEL[n.level].label, act: "ログ", primary: false } : { label: LEVEL[n.level].label, act: "開く", primary: false });
+const kindOf = (n: HomeNotice) => (n.key.startsWith("approval:") ? { label: "承認", act: "確認", primary: true } : n.key.startsWith("app:") ? { label: LEVEL[n.level].label, act: "ログ", primary: false } : n.key.startsWith("tests:") ? { label: LEVEL[n.level].label, act: "試験", primary: false } : { label: LEVEL[n.level].label, act: "開く", primary: false });
 
 export function AttentionCard() {
   const expert = useExpert();
   const qc = useQueryClient();
-  const { data } = useHomeSummary(selectAttention);
+  const { data } = useHomeSummary(useAttentionSelect());
   const dismiss = useMutation({
     mutationFn: (key: string) => api("/home-notices/dismiss", { method: "POST", json: { key } }),
     onSuccess: () => refreshHomeSummary(qc),

@@ -14,6 +14,7 @@ _sandbox.mkdir()
 _config.write_text(
     f"""
 data_dir: {_tmp}/data
+testharness_store: {_tmp}/testharness-store
 server:
   host: 127.0.0.1
   port: 18765

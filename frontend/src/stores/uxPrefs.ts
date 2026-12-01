@@ -18,9 +18,11 @@ export interface UxPrefs {
   homeDefaultMigrated: boolean;
   /** 新しいホームの小さな祝い（要対応が 0 になった時・ジョブが終わった時。既定は入） */
   homeCelebrate: boolean;
+  /** 試験の失敗（この変更で新しく落ちた・期限切れの隔離・3 日動かない失敗）をホームの要対応に出す（既定は入） */
+  homeTestFailures: boolean;
 }
 
-export const DEFAULT_UX_PREFS: UxPrefs = { swipeNav: true, keepAwake: true, tapTitleToTop: true, newHome: true, homeDefaultMigrated: true, homeCelebrate: true };
+export const DEFAULT_UX_PREFS: UxPrefs = { swipeNav: true, keepAwake: true, tapTitleToTop: true, newHome: true, homeDefaultMigrated: true, homeCelebrate: true, homeTestFailures: true };
 const STORAGE_KEY = "cd-ux-prefs-v1";
 
 function load(): UxPrefs {

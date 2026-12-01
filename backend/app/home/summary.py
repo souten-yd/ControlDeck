@@ -371,7 +371,7 @@ _COMPUTE: dict[str, Callable[[User | None], Awaitable[Any]]] = {
 }
 
 # 要対応の行ごとの権限（元の権限のとおり。`home_notice._collect` の印と同じ）
-_ATTENTION_PERM = {"alert": "system.view", "app": "apps.view", "update": "settings.manage", "approval": "settings.manage"}
+_ATTENTION_PERM = {"alert": "system.view", "app": "apps.view", "update": "settings.manage", "approval": "settings.manage", "tests": "settings.manage"}
 
 
 # ---------------------------------------------------------------- 組み立て

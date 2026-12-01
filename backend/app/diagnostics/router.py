@@ -13,7 +13,7 @@ from pydantic import BaseModel, Field
 
 from app.audit import service as audit
 from app.database import get_db
-from app.diagnostics import loadstore, report, selftest, store
+from app.diagnostics import loadstore, report, selftest, store, testledger
 from app.jobs import service as jobs
 from app.models import User
 from app.security.deps import require_permission
@@ -27,6 +27,27 @@ async def summary(hours: float = Query(24.0, ge=1, le=168), user: User = Depends
     """画面の「概要」: 自己診断・再起動・OOM・詰まり・遅い API を一度に返す。"""
     del user
     return await asyncio.to_thread(report.build, hours)
+
+
+@router.get("/test-ledger")
+async def test_ledger(user: User = Depends(ADMIN)):
+    """診断の「試験」欄: テスト管理ハーネスの台帳（最新の実行・新しい失敗・揺れ・隔離・放置）。読むだけ。"""
+    del user
+    return await asyncio.to_thread(testledger.summary)
+
+
+@router.get("/test-ledger/artifacts/{artifact_id}")
+async def test_ledger_artifact(artifact_id: int, user: User = Depends(ADMIN)):
+    """失敗の成果物 1 件（ログは末尾の本文つき・trace と画面写真はパスだけ）。台帳に載った置き場の中のファイルだけ。"""
+    del user
+    try:
+        return await asyncio.to_thread(testledger.read_artifact, artifact_id)
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    except Exception as exc:  # noqa: BLE001 - 台帳が壊れていても診断の画面を壊さない
+        raise HTTPException(status_code=503, detail="台帳を読めません") from exc
 
 
 @router.post("/selftest")

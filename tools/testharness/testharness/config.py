@@ -10,6 +10,9 @@ scope_prefix = "cdtest-"         # systemd の scope の名前の頭（掃除が
 tmp_prefix = "cd-test-"          # 一時の置き場の名前の頭（/tmp/<tmp_prefix>…）
 protect = ["app-strata"]         # このフォルダ名の下のプロセスは掃除で絶対に止めない（本番・常駐）
 env_path_keys = ["TMPDIR"]       # 環境変数の中の置き場のパス（消えていれば孤児の証拠）
+base_branch = "main"             # 失敗の振り分けで「前から落ちるか」を見る基準のブランチ（T2）
+base_stale_days = 3              # この日数より古い基準の結果は「古い」とみなす
+base_links = [".venv"]           # `run --base` の作業場所（git worktree）へ symlink する置き場（無ければ飛ばす。終わりに symlink だけ外す）
 
 [[sweep.shape]]                  # 掃除の対象にしてよい「試験の形」の追加（pytest・playwright・node --test は既定で入る）
 name = "proxy"
@@ -29,7 +32,7 @@ dump_on_timeout = true           # 上限で止める前に SIGABRT を送る（
 unset = ["CONTROL_DECK_CONFIG"]  # 外す変数。それ以外のキーは「追加する変数」
 FOO = "bar"
 [suite.backend.rerun]            # 失敗の流し直し（T2 で使う）。mode = ids（失敗の id を引数へ）| grep（arg の後ろへ「|」でつなぐ）| whole
-mode = "ids"
+mode = "ids"                     # ids は pytest の形（a.b.c::name）を a/b/c.py::name へ直して渡す
 [suite.backend.sweep]
 match = ["extra-regex"]          # この suite の掃除の対象にしてよい形の追加
 ```
@@ -89,6 +92,9 @@ class Config:
     case_timeout: int
     policy: Policy
     suites: dict[str, Suite]
+    base_branch: str = "main"
+    base_stale_days: float = 3.0
+    base_links: tuple[str, ...] = ()
 
 
 def find_config(start: Path | None = None) -> Path:
@@ -142,4 +148,6 @@ def load(path: Path | None = None) -> Config:
             sweep_match=_strs(raw.get("sweep", {}).get("match", []), "sweep.match"))
     if not suites:
         raise ConfigError(f"{path} に [suite.<名前>] がありません")
-    return Config(root, repo, store, float(h.get("timeout", 60)), int(h.get("case_timeout", 300)), policy, suites)
+    return Config(root, repo, store, float(h.get("timeout", 60)), int(h.get("case_timeout", 300)), policy, suites,
+                  base_branch=str(h.get("base_branch", "main")), base_stale_days=float(h.get("base_stale_days", 3)),
+                  base_links=_strs(h.get("base_links", []), "base_links"))

@@ -1,7 +1,7 @@
 /** ① いまの状態: 「すべて順調／要対応 n 件」の一言と、LLM・ジョブ・アプリ・電力・今日の電気代・稼働時間。
  *  要対応が 0 になった時・ジョブが成功で終わった時に、丸が弾んで小さな祝い（最初の表示・失敗では出さない）。 */
 import { useEffect, useLayoutEffect, useRef } from "react";
-import { selectApps, selectAttention, selectCloud, selectHost, selectJobs, selectRuntimes, useHomeSummary } from "../../api/homeSummary";
+import { selectApps, useAttentionSelect, selectCloud, selectHost, selectJobs, selectRuntimes, useHomeSummary } from "../../api/homeSummary";
 import { useMetrics } from "../../stores";
 import { useUxPrefs } from "../../stores/uxPrefs";
 import { formatUptime } from "../../lib/format";
@@ -11,7 +11,7 @@ import { HomeIcon } from "./icons";
 import { StatusDot, type DotTone } from "./parts";
 
 export function StatusBand({ state }: { state: "attention" | "ok" | "idle" | "loading" }) {
-  const attention = useHomeSummary(selectAttention).data;
+  const attention = useHomeSummary(useAttentionSelect()).data;
   const runtimes = useHomeSummary(selectRuntimes).data;
   const jobs = useHomeSummary(selectJobs).data;
   const cloud = useHomeSummary(selectCloud).data;
