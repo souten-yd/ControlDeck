@@ -58,12 +58,13 @@ def _container_instances(runtime: str) -> list[dict]:
     return module.list_instances() if module.installed() else []
 
 
-def list_instances(*, runtime: str = "", role: str = "") -> list[dict]:
+def list_instances(*, runtime: str = "", role: str = "", without_llama: bool = False) -> list[dict]:
     """全ローカルランタイムのモデル設定を優先度順で返す。
 
+    without_llama: llama.cpp の分を除く（llama.cpp はモデルごとに systemctl を起動する。呼び出し側がすでに持っているときに二重に問わない）。
     """
     items: list[dict] = []
-    if runtime in ("", LLAMA):
+    if runtime in ("", LLAMA) and not without_llama:
         items += _llama_instances()
     if runtime in ("", STRATA):
         items += _strata_instances()
@@ -77,9 +78,9 @@ def list_instances(*, runtime: str = "", role: str = "") -> list[dict]:
     return items
 
 
-def llm_instances(*, runtime: str = "") -> list[dict]:
+def llm_instances(*, runtime: str = "", without_llama: bool = False) -> list[dict]:
     """チャットに使える LLM だけ（embedding/reranker を除く）。"""
-    return list_instances(runtime=runtime, role="llm")
+    return list_instances(runtime=runtime, role="llm", without_llama=without_llama)
 
 
 def find(alias: str) -> dict | None:

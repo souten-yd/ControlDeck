@@ -169,7 +169,7 @@ def test_capacity_api_aggregates_running_endpoints(admin_client, monkeypatch):
     monkeypatch.setattr(llama, "list_instances", lambda: [
         {"alias": "llama", "role": "llm", "n_parallel": 4, "port": 8090},
     ])
-    monkeypatch.setattr(llama, "list_endpoints", lambda: [
+    monkeypatch.setattr(llama, "list_endpoints", lambda instances=None: [
         {"id": "ep-8090", "label": "メイン", "port": 8090, "running_alias": "llama",
          "aliases": ["llama"], "base_url": "", "active_alias": "llama"},
         {"id": "ep-8091", "label": "停止中", "port": 8091, "running_alias": "",
@@ -223,7 +223,7 @@ def test_capacity_api_excludes_embedding_and_reranker(admin_client, monkeypatch)
         {"alias": "embed", "role": "embedding", "n_parallel": 4, "port": 8094},
         {"alias": "rerank", "role": "reranker", "n_parallel": 1, "port": 8095},
     ])
-    monkeypatch.setattr(llama, "list_endpoints", lambda: [
+    monkeypatch.setattr(llama, "list_endpoints", lambda instances=None: [
         {"id": "ep-8090", "label": "", "port": 8090, "running_alias": "chat",
          "aliases": ["chat"], "base_url": "", "active_alias": "chat"},
         {"id": "ep-8094", "label": "", "port": 8094, "running_alias": "embed",
@@ -297,3 +297,42 @@ def test_throughput_is_not_diluted_by_idle_time_in_the_window(monkeypatch):
     assert llama._throughput(port, 500.0) == pytest.approx(50.0)     # 10 秒で 500 トークン
     clock[0] += 30.0                                                  # 30 秒止まる
     assert llama._throughput(port, 500.0) == pytest.approx(50.0), "止まっていた時間で薄めない"
+
+
+def test_capacity_api_asks_systemctl_once_and_off_the_event_loop(admin_client, monkeypatch):
+    """目的: ホームが数秒ごとに呼ぶ /llama/capacity で、モデルごとに systemctl を起動する
+    llama.list_instances() を 1 回だけ、イベントループの外で呼ぶ。
+    根拠: 2026-12-01 のホームの負荷の棚卸し（docs/design-home-redesign.md）。以前は 1 回の呼び出しで 4 回、
+    うち 3 回は async def の中で直に呼んでいて、その間サーバ全体の応答が止まっていた。
+    """
+    import threading
+
+    from app.models_mgmt import llama, local_llm
+
+    calls = []
+    loop_thread = {}
+
+    def _instances():
+        calls.append(threading.current_thread().name)
+        return [{"alias": "llama", "role": "llm", "n_parallel": 4, "port": 8090, "loaded": True, "endpoint_id": "ep"}]
+
+    monkeypatch.setattr(llama, "list_instances", _instances)
+    real_endpoints = llama.list_endpoints
+    monkeypatch.setattr(llama, "list_endpoints", lambda instances=None: real_endpoints(instances) if instances is not None else pytest.fail("instances を渡していない"))
+    monkeypatch.setattr(llama, "get_config", lambda: {"endpoints": {"ep": {"id": "ep", "label": "メイン", "port": 8090}}, "instances": {}})
+
+    async def _cap(port):
+        loop_thread["name"] = threading.current_thread().name
+        return {"port": port, "available": True, "slots": 4, "busy": 0, "ctx_total": 8192, "ctx_used": 0,
+                "ctx_free": 8192, "usable": 8192, "deferred": 0, "accepting": True}
+
+    monkeypatch.setattr(llama, "endpoint_capacity", _cap)
+    real_llm = local_llm.list_instances
+    monkeypatch.setattr(local_llm, "list_instances", lambda **kw: real_llm(**kw) if kw.get("without_llama") else pytest.fail("llama.cpp を二重に問うている"))
+    for name in ("_strata_instances", "_maya_s_instances", "_container_instances"):
+        monkeypatch.setattr(local_llm, name, lambda *a: [])
+
+    body = admin_client.get("/api/v1/models/llama/capacity").json()
+    assert [e["id"] for e in body["endpoints"]] == ["ep"]
+    assert len(calls) == 1
+    assert calls[0] != loop_thread["name"]      # イベントループのスレッドで systemctl を待たない
