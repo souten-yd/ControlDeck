@@ -5,7 +5,7 @@
 画面・API・ファイル・オプション機能がどの機能にも属さない、2 つの機能が同じパスを持つ、などは `./deck.sh feature-map --check`（dev-check の 1 項目）が落とす。
 関数単位の地図は作らない。同じ内容は画面（ルートマップの「機能」）と `GET /api/v1/feature-map` でも引ける。
 
-- 機能: 34 件、画面: 29 本、API: 774 本、ファイル: 759 件、資料: 88 件、オプション機能: 31 件、ルートマップのルート: 134 本
+- 機能: 34 件、画面: 29 本、API: 774 本、ファイル: 760 件、資料: 88 件、オプション機能: 31 件、ルートマップのルート: 134 本
 - どの機能にも属さない: API 0・画面 0・ファイル 0・オプション機能 0（資料 1・backend の試験 7・E2E 27 は持ち主が決まらないだけで不合格にしない）
 
 ## 開発
@@ -56,7 +56,7 @@
 | Diagnostics（`diagnostics`） | `/diagnostics` | 8 | 12 | 7 | 2 | 1 | 2 |
 | ルートマップ・機能マップ（`route-map`） | `/route-map` | 2 | 11 | 0 | 1 | 3 | 0 |
 | Settings（`settings`） | `/settings`<br>`/settings/:section` | 4 | 13 | 0 | 12 | 0 | 1 |
-| ログイン・権限・監査（`auth-access`） | `/login` | 24 | 33 | 27 | 30 | 1 | 5 |
+| ログイン・権限・監査（`auth-access`） | `/login` | 24 | 33 | 28 | 30 | 1 | 5 |
 | 通知（`alerts`） | - | 21 | 13 | 9 | 0 | 1 | 6 |
 | 画面の骨組み（`shell`） | `/` | 0 | 36 | 0 | 0 | 2 | 0 |
 
@@ -64,7 +64,7 @@
 
 | 機能 | 画面 | API | ファイル | 試験 | E2E | 資料 | ルート |
 |---|---|---|---|---|---|---|---|
-| 基盤（起動・設定・DB）（`platform-core`） | - | 2 | 13 | 2 | 0 | 6 | 2 |
+| 基盤（起動・設定・DB）（`platform-core`） | - | 2 | 14 | 2 | 0 | 6 | 2 |
 | 外への取得（Web 収集）（`web-egress`） | - | 0 | 9 | 8 | 0 | 3 | 4 |
 
 ## 機能ごと
@@ -396,7 +396,7 @@ AI。GPU・メモリの貸し借り（Resource Broker・スケジューラ）
 - 画面: `/login`（`frontend/src/pages/Login.tsx`）
 - API（24 本）: `/audit`（1）、`/auth/login`（3）、`/auth/logout`（1）、`/auth/me`（1）、`/auth/passkeys`（4）、`/auth/password`（1）、`/auth/sessions`（2）、`/auth/totp`（3）、`/roles`（2）、`/roles/permissions`（1）、`/roles/{role_id}`（2）、`/users`（2）、`/users/{user_id}`（1）
 - ファイル（33 件）: `backend/app/access/`（2）、`backend/app/audit/`（3）、`backend/app/auth/`（5）、`backend/app/schemas/`（3）、`backend/app/security/`（14）、`frontend/src/api/`（1）、`frontend/src/features/auth/`（4）、`frontend/src/pages/`（1）
-- 試験（backend 27 件）: `test_access_management.py`、`test_api_rate_limit.py`、`test_audit_aggregation.py`、`test_auth.py`、`test_compression.py`、`test_credential_security.py`、`test_data_perms.py`、`test_dev_workspace_targets.py`、`test_files_api.py`、`test_frame_proxy_loop_safety.py`、`test_hf_search.py`、`test_keystore.py`、`test_llm_chokepoint.py`、`test_offline_research.py`、`test_passkeys.py`、`test_paths.py`、`test_project_lab.py`、`test_ratelimit.py`、`test_research_forums.py`、`test_route_map.py`、`test_session_lifetime.py`、`test_terminal_run.py`、`test_totp.py`、`test_totp_policy.py`、`test_web_browser.py`、`test_web_push.py`、`test_workflow_runner.py`
+- 試験（backend 28 件）: `test_access_management.py`、`test_api_rate_limit.py`、`test_audit_aggregation.py`、`test_auth.py`、`test_compression.py`、`test_credential_security.py`、`test_data_perms.py`、`test_dev_workspace_targets.py`、`test_files_api.py`、`test_frame_proxy_loop_safety.py`、`test_hf_search.py`、`test_jsonfile.py`、`test_keystore.py`、`test_llm_chokepoint.py`、`test_offline_research.py`、`test_passkeys.py`、`test_paths.py`、`test_project_lab.py`、`test_ratelimit.py`、`test_research_forums.py`、`test_route_map.py`、`test_session_lifetime.py`、`test_terminal_run.py`、`test_totp.py`、`test_totp_policy.py`、`test_web_browser.py`、`test_web_push.py`、`test_workflow_runner.py`
 - E2E（30 件）: `access-management.spec.ts`、`addon-update.spec.ts`、`addon-v2-embedded.spec.ts`、`addon-v2-execution.spec.ts`、`addon-v2-ui.spec.ts`、`alert-log-error.spec.ts`、`api-rate-limit.spec.ts`、`app-health-command.spec.ts`、`app-long-running-layout.spec.ts`、`app-system-service.spec.ts`、`file-archive-preview.spec.ts`、`log-redaction.spec.ts`、`mobile-viewport.spec.ts`、`model-provider-common.spec.ts`、`models-swap-queue.spec.ts`、`passkeys.spec.ts`、`password-settings.spec.ts`、`project-lab.spec.ts`、`release-bundle-settings.spec.ts`、`remote-desktop-toggle.spec.ts`、`resource-load-profile-ui.spec.ts`、`totp-policy.spec.ts`、`workflow-business-event.spec.ts`、`workflow-data-nodes.spec.ts`、`workflow-durable-cache.spec.ts`、`workflow-durable-pause.spec.ts`、`workflow-durable-queue.spec.ts`、`workflow-durable-state.spec.ts`、`workflow-resilience.spec.ts`、`workflow-subflow-map.spec.ts`
 - 資料: `docs/security-model.md`
 - ルートマップ（5 本）: `ui-api-core`、`sec-cloud-keys`、`sec-research-keys`、`sec-gateway-key`、`sec-sessions`
@@ -424,7 +424,7 @@ AI。GPU・メモリの貸し借り（Resource Broker・スケジューラ）
 基盤。アプリの起動・設定・DB モデル・共通の API（health・meta）・CLI
 
 - API（2 本）: `/health`（1）、`/meta`（1）
-- ファイル（13 件）: `backend/app/`（8）、`backend/app/models/`（1）、`backend/app/schemas/`（4）
+- ファイル（14 件）: `backend/app/`（9）、`backend/app/models/`（1）、`backend/app/schemas/`（4）
 - 試験（backend 2 件）: `test_addon_relay_tasks.py`、`test_feature_map.py`
 - 資料: `docs/HANDOFF-ai-commander.md`、`docs/PLAN-integrated-knowledge.md`、`docs/architecture.md`、`docs/implementation-plan.md`、`docs/research-model-catalog-20261128.md`、`docs/research-models-settings-ux-20261129.md`
 - ルートマップ（2 本）: `ui-browser`、`ui-api-core`

@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 330 ファイル、3513 テスト（目的の未記入 92 ファイル）
+- backend: 331 ファイル、3518 テスト（目的の未記入 92 ファイル）
 - E2E: 168 spec、398 テスト
 
 ## backend（backend/tests）
@@ -2324,6 +2324,16 @@
 - `test_read_page_uses_the_browser_for_js_pages`
 - `test_robots_rules_longest_match_wildcards_and_failures`
 - `test_robots_5xx_means_not_allowed_and_4xx_means_allowed`
+
+### backend/tests/test_jsonfile.py
+
+目的: JSON を壊さずに書く共通の関数（app.jsonfile.write_json）。 目的と根拠: 同じ「tmp に書いて置き換える」処理が 5 か所に重複していた（2026-12-01 の重複の点検）。 1 つにまとめ、どの呼び出しでも次を守る: - 一時ファイルは最初から 0600 で作る（鍵の保存庫は書いてから chmod していて、umask しだいで一瞬他人に読めた）。 - 置き換えの途中で失敗しても一時ファイルを残さない。 - 一時ファイルの名前に symlink が置かれていても辿らない（O_NOFOLLOW・O_EXCL）。 - 同じ処理の中の別スレッドが同時に書いても名前がぶつからない。
+
+- `test_temp_file_is_private_from_creation`
+- `test_failed_replace_leaves_no_temp_and_keeps_old`
+- `test_symlink_at_temp_name_is_not_followed`
+- `test_threads_writing_at_once_do_not_collide`
+- `test_compact_and_indented_forms`
 
 ### backend/tests/test_keystore.py
 

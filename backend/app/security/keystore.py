@@ -8,10 +8,11 @@
 from __future__ import annotations
 
 import json
-import os
 import threading
 from collections.abc import Callable
 from pathlib import Path
+
+from app import jsonfile
 
 
 def seal(plain: str) -> str:
@@ -46,12 +47,8 @@ def read_json(path: Path) -> dict:
 
 
 def write_json(path: Path, raw: dict) -> None:
-    """tmp に書いて 0600 にして置き換える（途中で読まれても壊れない）。"""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(".tmp")
-    tmp.write_text(json.dumps(raw), encoding="utf-8")
-    tmp.chmod(0o600)
-    os.replace(tmp, path)
+    """0600 で作った一時ファイルに書いて置き換える（書いている間も他の利用者に読める瞬間を作らない）。"""
+    jsonfile.write_json(path, raw, indent=None, make_parents=True)
 
 
 class NamedKeys:

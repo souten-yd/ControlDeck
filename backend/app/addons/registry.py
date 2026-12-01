@@ -25,6 +25,7 @@ from app.addons.schema import (
     parse_manifest,
 )
 from app.config import data_dir
+from app.jsonfile import write_json
 
 MANIFEST_NAME = "control-deck-addon.json"
 STATE_NAME = "state.json"
@@ -86,20 +87,7 @@ def _validate_directory(directory: Path) -> None:
 
 
 def _atomic_json(path: Path, value: object) -> None:
-    temporary = path.with_name(f".{path.name}.{os.getpid()}.tmp")
-    try:
-        descriptor = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
-        with os.fdopen(descriptor, "w", encoding="utf-8") as stream:
-            json.dump(value, stream, ensure_ascii=False, indent=2)
-            stream.write("\n")
-            stream.flush()
-            os.fsync(stream.fileno())
-        os.replace(temporary, path)
-    finally:
-        try:
-            temporary.unlink()
-        except FileNotFoundError:
-            pass
+    write_json(path, value)
 
 
 def _state_path() -> Path:
