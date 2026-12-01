@@ -9,6 +9,16 @@
 
 ---
 
+## [未対応] main でも落ちる E2E が 5 件ある（根本）（2026-12-01）
+- **経緯**: ホームの作り直し 段 2（#819）のレビューで、全体の E2E の失敗を main（`origin/main`・v0.238 の後）と比べて分かった。同じ検証用インスタンス（`./deck.sh e2e`）で、main でも枝でも同じに落ちる。
+- **状況**: 次の 5 件が毎回落ちる（単独で流しても落ちる）。ホームの変更とは無関係。全体の E2E を関門にできず、新しい不具合を見落とす恐れがある。
+  - `addon-v2-ui.spec.ts`「renders v2 con… state without a host reload」
+  - `blank-screen.spec.ts`「a feature turning off redirects instead of rebuilding the router」
+  - `persistent-login.spec.ts`「persistent login survives restored browser context」（1280px・320px の 2 件）
+  - `workflow-runner.spec.ts`「approves a published workflow from the mobile public app」
+- **対処**: 未。1 件ずつ、落ち始めた PR を `git bisect` で探し、試験の古さか本当の不具合かを分けて直す。直すまでは、関門の E2E ではこの 5 件を「既知」として扱い、増えた失敗だけを見る。
+- **担当**: Claude。
+
 ## [対応済み・一部残り] Nexarch・AI アシスタントの CLI が箱の外・host network で動いていた（監査 2・根本・急ぎ）（2026-11-30）
 - **経緯**: 2026-11-29 の全体の監査（指摘 2）と利用者の決定（Claude・Codex・OpenCode を箱で。外への通信は許可した宛先だけ・守る資料と秘密は見せない）。
 - **状況**: Nexarch の担い手・リーダーの Claude・Codex は箱の外（`danger-full-access`）、AI アシスタントの OpenCode の箱は `--network host`（本番のゲートウェイへ鍵なしで届く）だった。
