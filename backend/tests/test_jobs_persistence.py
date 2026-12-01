@@ -361,7 +361,14 @@ def test_resource_job_oom_is_normalized_profiled_and_not_retried(monkeypatch):
         )
         while job.status in ("queued", "running"):
             await asyncio.sleep(0.01)
-        return job, calls, await broker.snapshot()
+        # status は失敗になった直後に変わり、lease の解放はその後の finally（_cancel_resource_state）で行われる。
+        # 状態を見た瞬間に released とは限らない（揺れの原因）。解放されるまで待つ。
+        deadline = time.monotonic() + 5
+        snapshot = await broker.snapshot()
+        while snapshot["leases"][0]["state"] != "released" and time.monotonic() < deadline:
+            await asyncio.sleep(0.01)
+            snapshot = await broker.snapshot()
+        return job, calls, snapshot
 
     job, calls, snapshot = _run(scenario())
     assert job.status == "failed" and job.error == "resource_oom"
@@ -620,6 +627,11 @@ def test_finished_resumable_job_forgets_record(client, monkeypatch, tmp_path, ou
         while job.status in ("queued", "running"):
             await asyncio.sleep(0.01)
         assert job.status == outcome
+        # status は終端になった直後に変わり、再開用の記録の削除は続く _db_write（別スレッド）で行われる。
+        # 状態を見た瞬間に消えていることは約束ではない（揺れの原因・台帳 #25）。消えるまで待つ。
+        deadline = time.monotonic() + 5
+        while path.exists() and time.monotonic() < deadline:
+            await asyncio.sleep(0.01)
         assert not path.exists()
 
     _run(scenario())
