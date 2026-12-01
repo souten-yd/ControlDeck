@@ -418,8 +418,8 @@ ROUTES: tuple[Route, ...] = (
           "掃除は本番・常駐（systemd の service・app-strata・Noesis-linux）を止めない（sweep.classify の 1 か所で判定）。subprocess は配列引数（shell=True なし）。"
           "外へは出ない（標準ライブラリだけ・pip しない）。2026-12-01 pytest が 22.7 時間止まったまま・egress_proxy が 12 本残った件から"),
     Route("dev-test-ledger-read", "test_harness", "backend", "file",
-          "試験の台帳（tools/testharness の SQLite。置き場は設定 testharness_store）を読み取り専用で開き、診断の「試験」欄とホームの要対応（tests: の行）に出す。失敗の成果物（ログ・trace・画面写真）の本文は、台帳に載った成果物の置き場の下のログだけ",
-          ("auth", "path_check"), _o("diagnostics/testledger.py", "diagnostics/router.py", "alerts/home_notice.py"), "ui",
+          "試験の台帳（tools/testharness の SQLite。置き場は設定 testharness_store）を読み取り専用で開き、診断の「試験」欄とホームの要対応（tests: の行）に出す。失敗の成果物（ログ・trace・画面写真）の本文は、台帳に載った成果物の置き場の下のログだけ。試験の目録の数（目的の未記入・対象の消えた試験）も診断の欄へ（要対応には出さない）",
+          ("auth", "path_check"), _o("diagnostics/testledger.py", "diagnostics/testcatalog.py", "diagnostics/router.py", "alerts/home_notice.py"), "ui",
           "書き込まない（mode=ro）。診断の API は管理者（settings.manage）だけ・ホームの行も同じ権限。置き場の外のパスは realpath で 403。ホームへ出すかは端末ごとの設定（homeTestFailures）。2026-12-01 T2"),
     Route("box-relay-cli", "cli_box", "mcp", "relay",
           "箱の Claude・Codex が ControlDeck の道具・チームリーダーの口を呼ぶ道（実行ごとの中継を Unix ソケットで）。本物の token は箱の外の中継だけが持つ。ops の道具は作業場に ops を付けたときだけ（既存の仕組み）",

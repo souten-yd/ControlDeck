@@ -57,3 +57,12 @@ PLAYWRIGHT_JUNIT_OUTPUT_FILE = "{out}/e2e.xml"
 [suite.e2e.rerun]
 mode = "grep"
 arg = "--grep"
+
+# 試験の目録（T3）。試験の説明（目的・評価・対象）は docstring・コメント・横の *.test.toml から読む。対象の照合の元は ids_command。
+[catalog]
+tests = ["backend/tests/test_*.py", "frontend/e2e/*.spec.ts"]
+exclude = ["backend/tests/conftest.py"]
+ids_command = ["{python}", "-m", "app.maintenance.test_ids"]
+ids_cwd = "backend"
+ids_unset = ["CONTROL_DECK_CONFIG", "CONTROL_DECK_DB_URL"]
+similar = 0.5

@@ -9,7 +9,7 @@
 
 ## 検証の結果（`./deck.sh route-verify`）
 
-- 検査 833 件: 合格 833・既知の不合格 0・新しい不合格 0
+- 検査 834 件: 合格 834・既知の不合格 0・新しい不合格 0
 - 守りなしのルート: `dev-test-run`
 
 | 検査 | 合格 | 既知の不合格 | 新しい不合格 |
@@ -21,7 +21,7 @@
 | `llm_call_is_mapped` | 14 | 0 | 0 |
 | `mcp_tool_exists` | 44 | 0 | 0 |
 | `notify_kind_exists` | 23 | 0 | 0 |
-| `owner_exists` | 368 | 0 | 0 |
+| `owner_exists` | 369 | 0 | 0 |
 
 ## 守りの印（guards）
 
@@ -84,7 +84,7 @@ flowchart LR
 | `ui-api-opencode` | 画面（frontend / React） | OpenCode（serve・実行） | api | OpenCode 画面（TUI・会話・作業場・関門・取り込み） | `auth` `audit` `path_check` | `backend/app/integrations/opencode/router.py` |  |
 | `ui-api-keys` | 画面（frontend / React） | 鍵の保存（暗号化・0600） | api | 外部サービスの鍵の設定（設定済みか・末尾 4 文字しか返さない） | `auth` `no_secrets` `audit` | `backend/app/settings_keys.py` |  |
 | `ui-terminal-ws` | 画面（frontend / React） | Terminal（tmux・PTY） | api | Terminal の入出力（WebSocket・スクロール履歴・添付） | `auth` `audit` | `backend/app/terminals/router.py`<br>`backend/app/terminals/stream.py` |  |
-| `dev-test-ledger-read` | テスト管理ハーネス（tools/testharness。囲い・掃除・台帳。./deck.sh tests） | backend（FastAPI） | file | 試験の台帳（tools/testharness の SQLite。置き場は設定 testharness_store）を読み取り専用で開き、診断の「試験」欄とホームの要対応（tests: の行）に出す。失敗の成果物（ログ・trace・画面写真）の本文は、台帳に載った成果物の置き場の下のログだけ | `auth` `path_check` | `backend/app/diagnostics/testledger.py`<br>`backend/app/diagnostics/router.py`<br>`backend/app/alerts/home_notice.py` | 書き込まない（mode=ro）。診断の API は管理者（settings.manage）だけ・ホームの行も同じ権限。置き場の外のパスは realpath で 403。ホームへ出すかは端末ごとの設定（homeTestFailures）。2026-12-01 T2 |
+| `dev-test-ledger-read` | テスト管理ハーネス（tools/testharness。囲い・掃除・台帳。./deck.sh tests） | backend（FastAPI） | file | 試験の台帳（tools/testharness の SQLite。置き場は設定 testharness_store）を読み取り専用で開き、診断の「試験」欄とホームの要対応（tests: の行）に出す。失敗の成果物（ログ・trace・画面写真）の本文は、台帳に載った成果物の置き場の下のログだけ。試験の目録の数（目的の未記入・対象の消えた試験）も診断の欄へ（要対応には出さない） | `auth` `path_check` | `backend/app/diagnostics/testledger.py`<br>`backend/app/diagnostics/testcatalog.py`<br>`backend/app/diagnostics/router.py`<br>`backend/app/alerts/home_notice.py` | 書き込まない（mode=ro）。診断の API は管理者（settings.manage）だけ・ホームの行も同じ権限。置き場の外のパスは realpath で 403。ホームへ出すかは端末ごとの設定（homeTestFailures）。2026-12-01 T2 |
 
 ### LLM（ゲートウェイ・ローカル・外部）（22 本）
 

@@ -191,7 +191,10 @@ def check_new_tests(new_tests: dict[str, str], catalog_text: str) -> Result:
             fixes.append(f"{path}: {CATALOG_DOC} に載っていない（./deck.sh test-catalog で作り直す）")
     if fixes:
         return Result(name, NG, f"{len(fixes)} 件の不足があります", fixes)
-    return Result(name, OK, f"{len(new_tests)} ファイルとも目的・根拠があり、目録に載っています")
+    # 警告だけ（不合格にしない）: 評価・対象があると目録の照合・重複の確認に使える（./deck.sh tests catalog）
+    thin = [p for p, src in sorted(new_tests.items()) if "評価:" not in src or "対象:" not in src]
+    note = f"（注意: 評価・対象が無いのが {len(thin)} ファイル: {', '.join(thin[:3])}。書くと `tests coverage|dupes` の照合に使える）" if thin else ""
+    return Result(name, OK, f"{len(new_tests)} ファイルとも目的・根拠があり、目録に載っています{note}")
 
 
 def check_catalog_descriptions(base_text: str, now_text: str) -> Result:

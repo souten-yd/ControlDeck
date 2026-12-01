@@ -6,4 +6,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from testharness.cli import main  # noqa: E402
 
-sys.exit(main())
+try:
+    sys.exit(main())
+except BrokenPipeError:      # `tests catalog | head` のように読み手が先に閉じたとき、トレースバックを出さずに終える
+    import os
+
+    os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
+    sys.exit(0)

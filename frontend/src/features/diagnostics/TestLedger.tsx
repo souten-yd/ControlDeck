@@ -56,6 +56,19 @@ function FailureRow({ item }: { item: Failure }) {
   );
 }
 
+interface CatalogCounts { available: boolean; files?: number; tests?: number; unfilled?: number; informal?: number; no_targets?: number; orphans?: number }
+
+/** 試験の目録の数（エキスパートだけ）。目的の未記入・対象の消えた試験は統廃合の手がかりで、要対応には出さない。 */
+function CatalogLine() {
+  const { data } = useQuery({ queryKey: ["diagnostics-test-catalog"], queryFn: () => api<CatalogCounts>("/diagnostics/test-catalog"), staleTime: 600_000 });
+  if (!data?.available) return null;
+  return (
+    <p className="mt-3 text-[11px] text-zinc-500" data-testid="test-catalog-counts">
+      試験の目録: {data.files} ファイル・{data.tests} 件 ・ 目的の未記入 {data.unfilled} ・ 対象が消えた試験 {data.orphans}（./deck.sh tests catalog / dupes / orphans / coverage）
+    </p>
+  );
+}
+
 function Group({ title, rows, testId }: { title: string; rows: Failure[] | undefined; testId: string }) {
   if (!rows?.length) return null;
   return (
@@ -93,6 +106,7 @@ export function TestLedger() {
           )}
         </div>
       )}
+      {expert && <CatalogLine />}
     </section>
   );
 }
