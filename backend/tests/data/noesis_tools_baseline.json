@@ -1,0 +1,382 @@
+{
+ "rows": [
+  {
+   "id": "q01",
+   "category": "recent",
+   "reached": false,
+   "hit": [],
+   "calls": 1,
+   "chars": 2242,
+   "errors": 0
+  },
+  {
+   "id": "q02",
+   "category": "recent",
+   "reached": true,
+   "hit": [
+    "title:労組承認投票"
+   ],
+   "calls": 1,
+   "chars": 1374,
+   "errors": 0
+  },
+  {
+   "id": "q03",
+   "category": "recent",
+   "reached": true,
+   "hit": [
+    "title:サブ画面"
+   ],
+   "calls": 1,
+   "chars": 3369,
+   "errors": 0
+  },
+  {
+   "id": "q04",
+   "category": "recent",
+   "reached": true,
+   "hit": [
+    "title:Steamのブラックフライデーセール",
+    "title:Steamで各社がブラックフライデー"
+   ],
+   "calls": 1,
+   "chars": 2208,
+   "errors": 0
+  },
+  {
+   "id": "q05",
+   "category": "recent",
+   "reached": true,
+   "hit": [
+    "title:One UI 9.5 will fix"
+   ],
+   "calls": 1,
+   "chars": 2823,
+   "errors": 0
+  },
+  {
+   "id": "q06",
+   "category": "recent",
+   "reached": true,
+   "hit": [
+    "title:Sea of Sorrow"
+   ],
+   "calls": 1,
+   "chars": 1998,
+   "errors": 0
+  },
+  {
+   "id": "q07",
+   "category": "recent",
+   "reached": true,
+   "hit": [
+    "title:Code Red"
+   ],
+   "calls": 1,
+   "chars": 1997,
+   "errors": 0
+  },
+  {
+   "id": "q08",
+   "category": "recent",
+   "reached": true,
+   "hit": [
+    "title:Quantum Vulnerability in NIST",
+    "title:NIST post-quan"
+   ],
+   "calls": 1,
+   "chars": 2256,
+   "errors": 0
+  },
+  {
+   "id": "q09",
+   "category": "recent",
+   "reached": true,
+   "hit": [
+    "title:P2PDMA"
+   ],
+   "calls": 1,
+   "chars": 2739,
+   "errors": 0
+  },
+  {
+   "id": "q10",
+   "category": "recent",
+   "reached": true,
+   "hit": [
+    "title:O3DE 26.10"
+   ],
+   "calls": 1,
+   "chars": 1677,
+   "errors": 0
+  },
+  {
+   "id": "q11",
+   "category": "recent",
+   "reached": true,
+   "hit": [
+    "title:codex 0.174.0-alpha"
+   ],
+   "calls": 1,
+   "chars": 1662,
+   "errors": 0
+  },
+  {
+   "id": "q12",
+   "category": "relation",
+   "reached": true,
+   "hit": [
+    "thing:CUDA",
+    "thing:Vulkan",
+    "thing:Soma-1X Lite"
+   ],
+   "calls": 1,
+   "chars": 1716,
+   "errors": 0
+  },
+  {
+   "id": "q13",
+   "category": "relation",
+   "reached": true,
+   "hit": [
+    "thing:Codex",
+    "thing:MCP"
+   ],
+   "calls": 1,
+   "chars": 3041,
+   "errors": 0
+  },
+  {
+   "id": "q14",
+   "category": "relation",
+   "reached": true,
+   "hit": [
+    "thing:OpenAI",
+    "thing:ChatGPT"
+   ],
+   "calls": 1,
+   "chars": 1714,
+   "errors": 0
+  },
+  {
+   "id": "q15",
+   "category": "relation",
+   "reached": true,
+   "hit": [
+    "title:Quantum Vulnerability in NIST",
+    "title:NIST post-quan"
+   ],
+   "calls": 1,
+   "chars": 2054,
+   "errors": 0
+  },
+  {
+   "id": "q16",
+   "category": "relation",
+   "reached": true,
+   "hit": [
+    "title:Inkling 2 Mini"
+   ],
+   "calls": 1,
+   "chars": 2101,
+   "errors": 0
+  },
+  {
+   "id": "q17",
+   "category": "numeric",
+   "reached": false,
+   "hit": [],
+   "calls": 1,
+   "chars": 2204,
+   "errors": 0
+  },
+  {
+   "id": "q18",
+   "category": "numeric",
+   "reached": true,
+   "hit": [
+    "title:AirPods Pro 3 hit new all-time low price",
+    "text:$149"
+   ],
+   "calls": 1,
+   "chars": 2287,
+   "errors": 0
+  },
+  {
+   "id": "q19",
+   "category": "numeric",
+   "reached": true,
+   "hit": [
+    "title:39 Million Swarm PS5"
+   ],
+   "calls": 1,
+   "chars": 3549,
+   "errors": 0
+  },
+  {
+   "id": "q20",
+   "category": "numeric",
+   "reached": true,
+   "hit": [
+    "title:RTX 5090"
+   ],
+   "calls": 1,
+   "chars": 2467,
+   "errors": 0
+  },
+  {
+   "id": "q21",
+   "category": "numeric",
+   "reached": false,
+   "hit": [],
+   "calls": 1,
+   "chars": 2150,
+   "errors": 0
+  },
+  {
+   "id": "q22",
+   "category": "change",
+   "reached": true,
+   "hit": [
+    "text:b128"
+   ],
+   "calls": 1,
+   "chars": 1628,
+   "errors": 0
+  },
+  {
+   "id": "q23",
+   "category": "change",
+   "reached": true,
+   "hit": [
+    "text:0.174.0-alpha"
+   ],
+   "calls": 1,
+   "chars": 1885,
+   "errors": 0
+  },
+  {
+   "id": "q24",
+   "category": "change",
+   "reached": false,
+   "hit": [],
+   "calls": 1,
+   "chars": 1747,
+   "errors": 0
+  },
+  {
+   "id": "q25",
+   "category": "change",
+   "reached": false,
+   "hit": [],
+   "calls": 1,
+   "chars": 1801,
+   "errors": 0
+  },
+  {
+   "id": "q26",
+   "category": "change",
+   "reached": true,
+   "hit": [
+    "text:2.1.332"
+   ],
+   "calls": 1,
+   "chars": 2564,
+   "errors": 0
+  },
+  {
+   "id": "q27",
+   "category": "event",
+   "reached": true,
+   "hit": [
+    "title:Hollow Knight: Silksong’s First Expansion",
+    "title:Sea of Sorrow"
+   ],
+   "calls": 1,
+   "chars": 2142,
+   "errors": 0
+  },
+  {
+   "id": "q28",
+   "category": "event",
+   "reached": true,
+   "hit": [
+    "title:GTA 6 Crushes Multiple PlayStation Records"
+   ],
+   "calls": 1,
+   "chars": 2813,
+   "errors": 0
+  },
+  {
+   "id": "q29",
+   "category": "event",
+   "reached": false,
+   "hit": [],
+   "calls": 1,
+   "chars": 1801,
+   "errors": 0
+  },
+  {
+   "id": "q30",
+   "category": "event",
+   "reached": true,
+   "hit": [
+    "title:Ubuntu 26.10 Provides Some Performance Gains"
+   ],
+   "calls": 1,
+   "chars": 3156,
+   "errors": 0
+  }
+ ],
+ "all": {
+  "n": 30,
+  "reached": 24,
+  "reach_rate": 0.8,
+  "calls_avg": 1.0,
+  "chars_avg": 2239,
+  "errors": 0
+ },
+ "by_category": {
+  "change": {
+   "n": 5,
+   "reached": 3,
+   "reach_rate": 0.6,
+   "calls_avg": 1.0,
+   "chars_avg": 1925,
+   "errors": 0
+  },
+  "event": {
+   "n": 4,
+   "reached": 3,
+   "reach_rate": 0.75,
+   "calls_avg": 1.0,
+   "chars_avg": 2478,
+   "errors": 0
+  },
+  "numeric": {
+   "n": 5,
+   "reached": 3,
+   "reach_rate": 0.6,
+   "calls_avg": 1.0,
+   "chars_avg": 2531,
+   "errors": 0
+  },
+  "recent": {
+   "n": 11,
+   "reached": 10,
+   "reach_rate": 0.909,
+   "calls_avg": 1.0,
+   "chars_avg": 2213,
+   "errors": 0
+  },
+  "relation": {
+   "n": 5,
+   "reached": 5,
+   "reach_rate": 1.0,
+   "calls_avg": 1.0,
+   "chars_avg": 2125,
+   "errors": 0
+  }
+ },
+ "note": "旧 control_deck.news_knowledge（hub_expand.news_cards）を本物のハブへ 2026-12-01 に流した値。問いは noesis_tools_eval.json の 30 件（snapshot 2026-12-01）"
+}

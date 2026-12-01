@@ -9,7 +9,7 @@
 
 ## 検証の結果（`./deck.sh route-verify`）
 
-- 検査 729 件: 合格 729・既知の不合格 0・新しい不合格 0
+- 検査 731 件: 合格 731・既知の不合格 0・新しい不合格 0
 - 守りなしのルート: なし
 
 | 検査 | 合格 | 既知の不合格 | 新しい不合格 |
@@ -18,7 +18,7 @@
 | `egress_internal_only` | 25 | 0 | 0 |
 | `gateway_caller_exists` | 5 | 0 | 0 |
 | `guard` | 310 | 0 | 0 |
-| `mcp_tool_exists` | 42 | 0 | 0 |
+| `mcp_tool_exists` | 44 | 0 | 0 |
 | `notify_kind_exists` | 23 | 0 | 0 |
 | `owner_exists` | 314 | 0 | 0 |
 
@@ -194,7 +194,7 @@ flowchart LR
   mcp -->|"mcp-report (mcp)"| backend
   mcp -->|"mcp-research (mcp)"| web
   mcp -->|"mcp-knowledge (mcp)"| knowledge
-  mcp -->|"mcp-news-knowledge (mcp)"| news_hub
+  mcp -->|"mcp-noesis (mcp)"| news_hub
   mcp -->|"mcp-diagnostics (mcp)"| backend
   mcp -->|"mcp-ops (mcp)"| host_systemd
   mcp -->|"mcp-contract (mcp)"| backend
@@ -209,7 +209,7 @@ flowchart LR
 | `mcp-report` | ControlDeck の MCP サーバー | backend（FastAPI） | mcp | 作業結果の報告 | `auth` `path_check` | `backend/app/addons/agent_mcp.py`<br>`backend/app/integrations/opencode/reports.py` |  |
 | `mcp-research` | ControlDeck の MCP サーバー | 公開インターネット（Web・学術・フォーラム） | mcp | 調査（Web・学術・Deep・複合）の実行 | `auth` `confidential` `ssrf_guard` | `backend/app/addons/agent_mcp.py`<br>`backend/app/workflows/deep_research.py` | 外部へ出る調査。秘密の会話・オフライン指定では出口で止まる |
 | `mcp-knowledge` | ControlDeck の MCP サーバー | ナレッジ・特許・規格 | mcp | ナレッジの検索 | `auth` `confidential` | `backend/app/addons/agent_mcp.py`<br>`backend/app/knowledge/store.py` |  |
-| `mcp-news-knowledge` | ControlDeck の MCP サーバー | Noesis | mcp | Noesis の Things のカード（概要・別名・関係・主張・変化と矛盾）と根拠の記事を引く | `auth` `confidential` | `backend/app/addons/agent_mcp.py`<br>`backend/app/knowledge/hub_expand.py` | MCP の相手のモデルは分からないので公開の区分だけ。ハブへは読む API だけ（LAN）。件数・大きさに上限 |
+| `mcp-noesis` | ControlDeck の MCP サーバー | Noesis | mcp | Noesis（ハブ）を探す・読む・変化を見る道具 3 本（旧 news_knowledge を吸収）。記事・物・出来事の短い一覧→ref で中身→物の変化と条件つきの数値 | `auth` `confidential` | `backend/app/addons/agent_mcp.py`<br>`backend/app/knowledge/noesis_tools.py` | MCP の相手のモデルは分からないので公開の区分だけ（行ごとに区分と protection を検査）。見張りの一覧・好み・調査の記録・金庫の分野は出さない（次の段でローカル LLM のときだけ）。ハブへは読む API だけ（LAN）。件数・大きさに上限 |
 | `mcp-diagnostics` | ControlDeck の MCP サーバー | backend（FastAPI） | mcp | 診断の情報（ログの要約など） | `auth` `no_secrets` | `backend/app/addons/agent_mcp.py`<br>`backend/app/diagnostics/report.py` |  |
 | `mcp-ops` | ControlDeck の MCP サーバー | systemd・Podman・ホストの CLI | mcp | 本番の操作の道具（状態・ログ・資源・履歴・git・健康確認・バックアップ・config・ジョブ・Add-on・ランタイムの読み取りと、unit の再起動・停止・起動・本体と Add-on の更新・前の版へ戻す・ランタイムの起動停止・ジョブを止める）。capability `ops`（読む + 操作）か `ops_read`（読むだけ）の箱だけ | `auth` `approval` `audit` `no_secrets` `loopback` `content_fingerprint` | `backend/app/addons/agent_mcp.py`<br>`backend/app/addons/ops_tools.py`<br>`backend/app/maintenance/self_update.py`<br>`backend/app/maintenance/auto_update.py`<br>`backend/app/maintenance/sandbox_gateway.py`<br>`backend/app/models_mgmt/content_guard.py` | 許可は 3 重: 中継が箱の段階（ops=全部・ops_read=読む道具だけ）に応じて通す・agent_mcp が token の持ち主と箱の一致・箱の段階・settings.manage を確かめる（AI チームの担い手は不可）・unit と版を固定の集合に絞る。操作は成否とも監査（ops.tool）。止める系は dry_run と confirmed_by_user が要る。ログ・履歴・ジョブの出力は redact を通し、ログとジョブの題は content_guard の索引で守る資料に当たる行を伏せる（照合できなければ返さない）。薄い操作は既存の関所を呼ぶだけ（unit = systemctl の許可集合・Add-on の更新 = features/router.start_update_job・ランタイム = models_mgmt/local_llm・ジョブ = jobs/router.cancel_visible_job）。戻した版は自動更新の対象から外す（auto_update の保留。新しい Release か手動の更新で解ける）。守る資料の DB・ファイルを読む道具は第 3 段まで作らない |
 | `mcp-contract` | ControlDeck の MCP サーバー | backend（FastAPI） | mcp | 道具の契約（引数の仕様）の取得 | `auth` | `backend/app/addons/agent_mcp.py`<br>`backend/app/addons/contract.py` |  |
@@ -511,7 +511,9 @@ flowchart LR
 | `control_deck.report` | `mcp-report` |
 | `control_deck.research` | `mcp-research` |
 | `control_deck.knowledge_search` | `mcp-knowledge` |
-| `control_deck.news_knowledge` | `mcp-news-knowledge` |
+| `control_deck.noesis_search` | `mcp-noesis` |
+| `control_deck.noesis_read` | `mcp-noesis` |
+| `control_deck.noesis_changes` | `mcp-noesis` |
 | `control_deck.diagnostics` | `mcp-diagnostics` |
 | `control_deck.ops_status` | `mcp-ops` |
 | `control_deck.ops_health` | `mcp-ops` |

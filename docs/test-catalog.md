@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 333 ファイル、3534 テスト（目的の未記入 92 ファイル）
+- backend: 334 ファイル、3547 テスト（目的の未記入 92 ファイル）
 - E2E: 170 spec、415 テスト
 
 ## backend（backend/tests）
@@ -2201,7 +2201,7 @@
 
 ### backend/tests/test_hub_expand.py
 
-目的: 目的: ハブの関係・概要で検索の語を広げる部品（app/knowledge/hub_expand.py）と、その使う場所（RAG・特許・Web 調査）・MCP の道具（control_deck.news_knowledge）の試験。 ハブの応答はモック（hub_link.call を差し替える。ハブ・インターネットへは通信しない）。 根拠: 2026-11-27 利用者「（Noesisの）関係と概要あたりは参考にすることで、検索ワードを広げるとかそういうのに利用できないか。例えば特許とかにも」。 AGENTS.md「機能を取り込む条件」に従い、効果と時間は hub_expand_eval で測り（docs/implementation-status.md）、効いた所（RAG）だけ既定オン。 守ること: - 重みは 別名 ＞ 上位・下位・置き換え ＞ 仲間・使う ＞ 概要の語。既定は 0.45 未満を足さない（測定で外れを足したため）。理由と元の Thing を付ける。 - 問いと同じ語・短すぎる語・版や hash・一般語（ハブで記事の多すぎる物・一般語の一覧）は外す。purpose=patent は製品名・社名より技術の言葉を重く。 - つながっていない・時間切れ・エラー・403（秘密の区分を許されていない）は空の結果。結果は覚える（失敗は短く）。 - 秘密の区分: 特許は常に confidential=true で問う。通常は今の会話のスコープに従う。MCP の道具は公開だけ（false）。 - 使う場所ごとに設定で入り切り（RAG の既定はオン、Web・特許はオフ）。つながっていなければオンでも呼ばない。広げても元の結果が消えない（融合）。 - MCP の道具の形・件数と大きさの上限。ハブへ呼ぶのは hub_link.call だけ（外部へ送らない）。
+目的: 目的: ハブの関係・概要で検索の語を広げる部品（app/knowledge/hub_expand.py）と、その使う場所（RAG・特許・Web 調査）の試験（MCP の道具は noesis_tools へ吸収した＝tests/test_noesis_tools.py）。 ハブの応答はモック（hub_link.call を差し替える。ハブ・インターネットへは通信しない）。 根拠: 2026-11-27 利用者「（Noesisの）関係と概要あたりは参考にすることで、検索ワードを広げるとかそういうのに利用できないか。例えば特許とかにも」。 AGENTS.md「機能を取り込む条件」に従い、効果と時間は hub_expand_eval で測り（docs/implementation-status.md）、効いた所（RAG）だけ既定オン。 守ること: - 重みは 別名 ＞ 上位・下位・置き換え ＞ 仲間・使う ＞ 概要の語。既定は 0.45 未満を足さない（測定で外れを足したため）。理由と元の Thing を付ける。 - 問いと同じ語・短すぎる語・版や hash・一般語（ハブで記事の多すぎる物・一般語の一覧）は外す。purpose=patent は製品名・社名より技術の言葉を重く。 - つながっていない・時間切れ・エラー・403（秘密の区分を許されていない）は空の結果。結果は覚える（失敗は短く）。 - 秘密の区分: 特許は常に confidential=true で問う。通常は今の会話のスコープに従う。 - 使う場所ごとに設定で入り切り（RAG の既定はオン、Web・特許はオフ）。つながっていなければオンでも呼ばない。広げても元の結果が消えない（融合）。 - ハブへ呼ぶのは hub_link.call だけ（外部へ送らない）。
 
 - `test_weights_reasons_and_exclusions`
 - `test_canonical_name_is_added_when_the_query_used_an_alias`
@@ -2216,8 +2216,6 @@
 - `test_rag_search_fuses_the_expanded_query_only_when_on`
 - `test_patent_search_widens_only_when_on_and_honours_excluded_terms`
 - `test_web_search_adds_up_to_two_queries_when_on`
-- `test_news_knowledge_tool_shape_limits_and_public_only`
-- `test_news_cards_cap_size_and_are_empty_when_not_linked`
 - `test_hub_link_call_accepts_a_short_timeout` — 検索の補助は待てないので、呼び出しごとに短い timeout を渡せる（既定の 30 秒を変えない）。
 - `test_the_module_sends_nothing_outside_the_hub` — 外へ送るのは hub_link.call だけ（httpx・requests・guarded_client を直に使わない）。
 
@@ -3425,6 +3423,26 @@
 - `test_schedule_is_off_by_default_and_does_not_block_search`
 - `test_ident_lookup_matches_migration_ident` — 検索の結果（general:ID）から引いた識別子が、移行が付けた識別子と同じ（比べる前提）。
 - `test_eval_questions_are_deterministic_and_single_line` — 検索の評価（noesis_shadow_eval）の問いは、同じ種なら同じ。文の問いは 1 行の中から（改行をまたがない）。根拠: 実データで改行をまたぐ問いが Noesis の空白の畳みで当たらず、差が測れなかった（2026-11-30）。
+
+### backend/tests/test_noesis_tools.py
+
+目的: 目的: AI アシスタントが Noesis を使う道具 3 本（noesis_search・noesis_read・noesis_changes。app/knowledge/noesis_tools.py）と、 その物差し（noesis_tools_eval.py・問い 30 件 tests/data/noesis_tools_eval.json）の試験。ハブは偽物（hub_link.call を差し替える。本物・インターネットへは出ない）。 根拠: 2026-12-01 調査（~/ControlDeck-評価/2026-12-01-Noesis活用と足りない機能の調査.md 案 A・H）。旧 news_knowledge は記事の id・URL・本文を返さず続きを掘れなかったので、 見つける・開く・変化を見る の 3 本に吸収した（旧道具は消えている）。守ること: - 3 本とも公開の区分だけ（confidential:false で呼び、行ごとに区分と protection を検査）。見張りの一覧（thing 無しの /watch/changes・/watch）・調査の記録は引かない。 - ref は d（記事）・t（物）・e（出来事）。形が違う・無い・入力の誤りは例外でなく is_error＋fix（直せる文）で返す（橋が HTTP エラーを握りつぶすため）。 - 吸収した旧道具が MCP の一覧・呼び出しに残らない。物差しは LLM 無しで、問いは公開の話題だけ（守る資料を入れない）。
+
+- `test_three_tools_defined_and_old_one_is_gone`
+- `test_search_rows_have_refs_and_are_public_only`
+- `test_search_limits_and_fixable_errors`
+- `test_read_ref_shapes_and_errors`
+- `test_read_article_thing_event`
+- `test_read_article_id_comes_from_search_not_the_d_number`
+- `test_read_not_found_and_non_public_are_fixable_errors`
+- `test_changes_always_names_a_thing_and_never_lists_the_watch`
+- `test_hub_failures_and_not_linked_become_error_results`
+- `test_protected_rows_never_pass`
+- `test_mcp_dispatch_runs_the_tools_and_requires_permission`
+- `test_eval_questions_are_public_and_well_formed`
+- `test_eval_judge_and_aggregate`
+- `test_eval_runs_on_fake_hub_without_listing_the_watch`
+- `test_eval_baseline_is_recorded`
 
 ### backend/tests/test_notify_events.py
 
