@@ -32,7 +32,7 @@ class SkillEntry:
     name: str
     summary: str
     version: str
-    source: str                      # "bundled" | "git"
+    source: str                      # "bundled" | "git" | "folder"（手元のフォルダ。段 3）
     # git のとき。ref は必ず固定する。動く先を指すと、同じ導入操作が別物を持ってくる。
     repository: str = ""
     ref: str = ""
@@ -44,6 +44,10 @@ class SkillEntry:
     license: str = ""
     adapter: str = ""
     execution: ExecutionRequirement | None = None
+    # 利用者が足したもの（段 3）。state.json の custom に持つ。目録（このファイル）には無い。
+    custom: bool = False
+    # folder のとき、取り込み元の絶対パス（Files の許可ルートの中）
+    origin_path: str = ""
 
 
 def _bundled_root() -> Path:
@@ -135,6 +139,24 @@ EXTERNAL = (
             capability="3d.scene_recipe",
             schema_version="media-forge.scene-recipe@1",
         ),
+    ),
+)
+
+
+# Papercraft（設計書 3 章。commit は 2026-12-02 に GitHub の API で確かめた固定）。導入は利用者が画面で押す。
+# three.js の管理領域への置き方（adapter）は段 5。ここでは取り込み・検査・許可が通るところまで。
+EXTERNAL = EXTERNAL + (
+    SkillEntry(
+        id="papercraft",
+        name="Papercraft",
+        summary="ゲーム・動く場面・Web ページ・動画を「飛び出す絵本の紙細工」の見た目で作る手順（three.js か Canvas/SVG/CSS）。",
+        version="0.7.0",
+        source="git",
+        repository="https://github.com/xikhar/papercraft",
+        ref="30e9aaff8aa244e2237f3ea8921952dcd2e8cda8",
+        subpaths=("skills/papercraft",),
+        requires="3D の雛形は three.js を cdn.jsdelivr.net から読みます（箱の中では読めません。管理領域への置き方は段 5）。台本には Python・Pillow・numpy・ffmpeg が要ります。",
+        license="MIT",
     ),
 )
 

@@ -147,6 +147,7 @@ NODES: tuple[Node, ...] = (
     Node("sandbox_box", "箱の OpenCode（sandbox）"),
     Node("sandbox_relay", "箱の中継（sandbox_gateway）"),
     Node("cli_box", "CLI の箱（Nexarch の Claude・Codex。ネットワークなし）"),
+    Node("skill_quarantine", "スキルの隔離の置き場（data/skills/quarantine。許可までスキルの置き場へ入れない）"),
     Node("skill_box", "スキルの試しの箱（検査用の使い捨て。ネットワークなし・おとりの秘密だけ・読み取り専用のスキル）"),
     Node("egress_proxy", "外向きの許可リスト proxy（egress_proxy。CLI の種類ごと）"),
     Node("test_harness", "テスト管理ハーネス（tools/testharness。囲い・掃除・台帳。./deck.sh tests）"),
@@ -555,11 +556,26 @@ ROUTES: tuple[Route, ...] = (
     Route("skills-fetch", "backend", "github", "egress",
           "スキルの取り込み（GitHub の commit 固定の tarball。読むだけ。取り込んだものは隔離の置き場へ置き、静的な検査と管理者の許可の後でだけスキルの置き場へ入れる）",
           ("ssrf_guard", "approval", "audit"),
-          _o("skills/fetch.py", "skills/registry.py", "skills/router.py", "web_collector/egress.py"), "external",
+          _o("skills/fetch.py", "skills/registry.py", "skills/router.py", "skills/sources.py", "web_collector/egress.py"), "external",
           "出口は egress.pinned_get_sync（宛先は github.com → codeload.github.com だけ・https・リダイレクトの各段も検査・上限 80MB）。"
+          "段 3: 足したスキル（GitHub の URL・ライブラリ）と更新の新しい版もこの取得を通る（commit 固定・SKILL.md のあるフォルダだけ）。"
           "以前の registry._clone_git は git を subprocess で直に呼び、この関所を通っていなかった（docs/ISSUES.md）。"
           "ref は 40 桁の commit だけ（branch・tag は受けない）。展開は `..`・symlink 経由の書き込み・hardlink を断る。"
           "取得を始める操作は管理者（settings.manage）の POST /skills/{id}/intake か目録の導入だけで、監査（skill.intake・skill.approve）に残る"),
+    Route("skills-source-api", "backend", "github", "egress",
+          "スキルの出どころの調べ（GitHub の API の読み取りだけ: branch・tag を commit に直す・木から SKILL.md のあるフォルダを一覧にする・更新の新しい commit の確認。ライブラリの一覧は 1 日覚える）",
+          ("ssrf_guard", "approval", "audit"),
+          _o("skills/fetch.py", "skills/sources.py", "skills/registry.py", "skills/router.py", "web_collector/egress.py"), "external",
+          "出口は egress.pinned_get_sync（宛先は api.github.com だけ・https・各段の検査・上限 8MB）。中身は取らない（取るのは skills-fetch の commit 固定の archive だけ）。"
+          "GitHub の API は認証なしで 1 時間 60 回までなので、一覧は 1 日覚え、更新の確認は利用者が押したときだけ（自動では確かめない）。"
+          "ライブラリの既定は anthropics/skills と obra/superpowers（足す・消すは管理者）。監査 skill.source_preview・skill.library_read・skill.check_update"),
+    Route("skills-folder-intake", "backend", "skill_quarantine", "file",
+          "手元のフォルダのスキルの取り込み（Files の許可ルートの中のフォルダを、隔離の置き場へ写してから検査する。守る資料として扱い、外へは送らない）",
+          ("path_check", "approval", "audit"),
+          _o("skills/sources.py", "skills/registry.py", "skills/router.py", "files/service.py"), "sandbox",
+          "files.service.resolve（許可ルート・拒否の場所・symlink の解決）で検証し、直下に SKILL.md・ファイル数と大きさの上限・管理領域は不可。"
+          "写しは symlink をたどらず（検査が symlink を不合格にする）、確かめた指紋と違えば取り込まない。精密検査（クラウドの CLI）は対象外・LLM はローカルのモデルだけ。"
+          "監査 skill.add・skill.approve"),
     Route("skills-scan-llm", "backend", "gateway", "gateway",
           "取り込んだスキルの全部の文字をローカル LLM に読ませて判定する（検査のため。Job。いま載っているモデルだけを使い、載せ替えは起こさない）",
           ("confidential", "local_only", "audit"), _o("skills/scan/llm.py", "skills/checks.py"), "llm",

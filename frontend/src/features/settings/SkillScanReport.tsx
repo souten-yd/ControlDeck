@@ -25,9 +25,14 @@ interface Scan {
   source: string; intake_by?: string; approved_by?: string;
   combined: { verdict: Verdict; base_verdict: Verdict; ng_confirmed: boolean; downgraded: boolean; hard_rules: string[]; llm_pending: boolean; box_pending: boolean;
     layers: { static: string; llm: string | null; box: string | null; box_raw: string | null; deep: string | null } };
+  update_from?: { version: string; ref: string } | null; diff_available?: boolean; custom?: boolean;
   llm?: Layer; box?: Layer; deep_check?: Deep; deep_ng?: Deep | null; deep_scope: { ok: boolean; reason: string };
   jobs: { llm?: Progress; box?: Progress; deep?: Progress }; content_present: boolean; content_intact: boolean;
 }
+interface DiffFile { path: string; kind: string; size?: number; size_before?: number; size_after?: number; added_lines?: number; removed_lines?: number;
+  hunks?: string[] | null; truncated?: boolean; head?: string[] }
+interface SkillDiff { from: { version: string; ref: string }; to: { version: string; ref: string }; added: DiffFile[]; removed: DiffFile[];
+  changed: DiffFile[]; unchanged: number; changed_paths: string[] }
 interface FileView { path: string; size: number; kind: string; text?: string; truncated?: boolean; invisible?: number; data_url?: string }
 export interface ScanSkill { id: string; name: string; source: string; installed: boolean }
 
@@ -111,6 +116,11 @@ export function SkillScanReport({ skill, autoStart, onClose }: { skill: ScanSkil
     },
   });
   const scan = query.data;
+  const diffQuery = useQuery({
+    queryKey: ["skill-diff", skill.id, scan?.ref], enabled: !!scan?.diff_available, retry: false,
+    queryFn: () => api<SkillDiff>(`${base}/diff`),
+  });
+  const changedSet = useMemo(() => new Set(diffQuery.data?.changed_paths ?? []), [diffQuery.data]);
   const notTaken = query.isError;
   const refresh = () => { void qc.invalidateQueries({ queryKey: ["skill-scan", skill.id] }); void qc.invalidateQueries({ queryKey: ["skills"] }); };
   const fail = (e: Error) => show(e.message, "error");
@@ -146,7 +156,8 @@ export function SkillScanReport({ skill, autoStart, onClose }: { skill: ScanSkil
   }, [autoStart, notTaken]);  // eslint-disable-line react-hooks/exhaustive-deps
 
   const items = useMemo(() => (scan ? collectItems(scan) : []), [scan]);
-  const shown = items.filter((i) => expert || (SEVERITY[i.severity]?.rank ?? 0) >= 2);
+  const shown = items.filter((i) => expert || (SEVERITY[i.severity]?.rank ?? 0) >= 2)
+    .sort((a, b) => Number(changedSet.has(b.file)) - Number(changedSet.has(a.file)));      // 更新: 差分の中の所見を上に
   const hidden = items.length - shown.length;
   const groups = useMemo(() => {
     const seen = new Map<string, Item[]>();
@@ -198,6 +209,12 @@ export function SkillScanReport({ skill, autoStart, onClose }: { skill: ScanSkil
       </div>
       {!scan.content_intact && !approved && <p role="alert" className="text-xs text-red-600">隔離している間に中身が変わりました。取り込み直してください。</p>}
 
+      {/* 更新の差分（前の版との違い） */}
+      {scan.update_from && !approved && (
+        <DiffCard from={scan.update_from} to={{ version: scan.version, ref: scan.ref }} diff={diffQuery.data} loading={diffQuery.isLoading}
+          error={diffQuery.error as Error | null} expert={expert} onOpen={(path) => setOpen({ path })} />
+      )}
+
       {/* 検査の進み */}
       <section data-scan-layers className="space-y-1 text-xs">
         <LayerRow label="静的な検査" state={`${scan.combined.layers.static}（全ファイル）`} />
@@ -235,6 +252,7 @@ export function SkillScanReport({ skill, autoStart, onClose }: { skill: ScanSkil
                 <div className="flex flex-wrap items-center gap-1.5">
                   <span className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${sev.cls}`}>{sev.label}</span>
                   <span className="rounded bg-zinc-100 px-1.5 py-0.5 text-[10px] dark:bg-zinc-800">{SOURCE[item.source]}</span>
+                  {changedSet.has(item.file) && <span data-in-diff className="rounded bg-violet-100 px-1.5 py-0.5 text-[10px] text-violet-700 dark:bg-violet-950/60 dark:text-violet-300">差分の中</span>}
                   <span className="min-w-0 flex-1">{item.title}</span>
                 </div>
                 {item.file && (
@@ -266,6 +284,7 @@ export function SkillScanReport({ skill, autoStart, onClose }: { skill: ScanSkil
               <button onClick={() => setOpen(open?.path === f.path ? null : { path: f.path })}
                 className={`flex min-h-9 w-full items-center gap-2 rounded px-2 text-left text-[11px] hover:bg-zinc-100 dark:hover:bg-zinc-800 ${open?.path === f.path ? "bg-zinc-100 dark:bg-zinc-800" : ""}`}>
                 <span className="min-w-0 flex-1 break-all">{f.path}</span>
+                {changedSet.has(f.path) && <span className="rounded bg-violet-100 px-1 text-[10px] text-violet-700 dark:bg-violet-950/60 dark:text-violet-300">差分</span>}
                 {fileFindings(f.path) > 0 && <span className="rounded bg-amber-100 px-1 text-[10px] text-amber-700 dark:bg-amber-950/60 dark:text-amber-300">所見 {fileFindings(f.path)}</span>}
                 <span className="shrink-0 text-zinc-400">{f.kind} · {sizeText(f.size)}</span>
               </button>
@@ -353,6 +372,62 @@ export function SkillScanReport({ skill, autoStart, onClose }: { skill: ScanSkil
           confirmLabel="精密検査する" busy={deep.isPending} onConfirm={() => deep.mutate()} onClose={() => setConfirmDeep(false)} />
       )}
     </div>
+  );
+}
+
+function DiffCard({ from, to, diff, loading, error, expert, onOpen }: {
+  from: { version: string; ref: string }; to: { version: string; ref: string }; diff?: SkillDiff; loading: boolean; error: Error | null;
+  expert: boolean; onOpen: (path: string) => void;
+}) {
+  const total = diff ? diff.added.length + diff.removed.length + diff.changed.length : 0;
+  return (
+    <section data-skill-diff className="rounded-lg border border-violet-200 bg-violet-50/60 p-2 text-xs dark:border-violet-900 dark:bg-violet-950/20">
+      <h3 className="font-semibold text-violet-800 dark:text-violet-300">更新の差分（前の版との違い）</h3>
+      <p className="mt-1 break-all text-zinc-600 dark:text-zinc-300">
+        {from.version} → {to.version}{expert && from.ref && to.ref ? `（${from.ref.slice(0, 12)} → ${to.ref.slice(0, 12)}）` : ""}。
+        全部を検査し直しています。前の許可は引き継がないので、許可をやり直してください。
+      </p>
+      {loading && <Skeleton className="mt-2 h-12 w-full" />}
+      {error && <p role="alert" className="mt-1 text-red-600">{error.message}</p>}
+      {diff && (
+        <>
+          <p data-diff-summary className="mt-1">
+            足した {diff.added.length} · 消した {diff.removed.length} · 変わった {diff.changed.length} · 変わらない {diff.unchanged}
+            {total === 0 && "（中身は同じです）"}
+          </p>
+          <ul className="mt-1 max-h-72 space-y-1 overflow-y-auto">
+            {diff.added.map((f) => (
+              <li key={`a${f.path}`} className="rounded border border-emerald-200 p-1.5 dark:border-emerald-900">
+                <button className="break-all text-left text-accent-700 underline dark:text-accent-300" onClick={() => onOpen(f.path)}>＋ {f.path}</button>
+                <span className="ml-2 text-zinc-500">{f.kind} · {sizeText(f.size ?? 0)}</span>
+                {f.head && <pre className="mt-1 whitespace-pre-wrap break-all rounded bg-white p-1 text-[11px] dark:bg-zinc-950">{f.head.join("\n")}</pre>}
+              </li>
+            ))}
+            {diff.removed.map((f) => (
+              <li key={`r${f.path}`} className="rounded border border-red-200 p-1.5 dark:border-red-900">
+                <span className="break-all">－ {f.path}</span><span className="ml-2 text-zinc-500">{f.kind} · {sizeText(f.size ?? 0)}</span>
+              </li>
+            ))}
+            {diff.changed.map((f) => (
+              <li key={`c${f.path}`} className="rounded border border-amber-200 p-1.5 dark:border-amber-900">
+                <button className="break-all text-left text-accent-700 underline dark:text-accent-300" onClick={() => onOpen(f.path)}>～ {f.path}</button>
+                <span className="ml-2 text-zinc-500">
+                  {f.kind === "text" ? `+${f.added_lines} −${f.removed_lines} 行` : `${f.kind} · ${sizeText(f.size_before ?? 0)} → ${sizeText(f.size_after ?? 0)}`}
+                </span>
+                {f.hunks && (
+                  <pre className="mt-1 max-h-40 overflow-auto whitespace-pre-wrap break-all rounded bg-white p-1 text-[11px] dark:bg-zinc-950">
+                    {f.hunks.map((row, i) => (
+                      <span key={i} className={`block ${row.startsWith("+") ? "text-emerald-700 dark:text-emerald-400" : row.startsWith("-") ? "text-red-700 dark:text-red-400" : "text-zinc-500"}`}>{row}</span>
+                    ))}
+                    {f.truncated && <span className="block text-zinc-500">…（長いので先頭だけ）</span>}
+                  </pre>
+                )}
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+    </section>
   );
 }
 
