@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 349 ファイル、3786 テスト（目的の未記入 92 ファイル）
+- backend: 349 ファイル、3788 テスト（目的の未記入 92 ファイル）
 - E2E: 172 spec、421 テスト
 
 ## backend（backend/tests）
@@ -5156,6 +5156,8 @@
 - `test_other_repos_run_with_only_a_toml` — 目的: ControlDeck 以外（pytest だけ・Node の TAP・終了コードだけのシェル）が、コードを足さず toml だけで流れて台帳へ入る。
 - `test_config_errors_and_rerun_builders` — 目的: 設定の誤りは分かる文で止まり、失敗の流し直し（T2 の準備）の組み立てが mode ごとに働く。
 - `test_catalog_readers_accept_docstring_comment_and_sidecar` — 目的: 試験の目録（目的・評価・対象）を docstring・JS のコメント・横の *.test.toml のどれからも読める（T3 の準備）。
+- `test_own_tmpdir_false_keeps_the_callers_tmpdir` — 目的: suite の own_tmpdir=false で TMPDIR を実行ごとの長い置き場へ差し替えない（Unix ソケットの経路が 100 字を超える MediaForge の試験のため）。
+- `test_run_without_results_never_ends_with_a_passing_verdict` — 目的: 結果の無い実行（収集の失敗など）の最後の行が「判定: 合格」にならない。
 
 ### backend/tests/test_testharness_catalog.py
 
@@ -6824,7 +6826,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 521・試験 4207・目的の未記入 142（ラベル無しの従来の説明 156・対象を書いていない 518）
+- 試験ファイル 521・試験 4209・目的の未記入 142（ラベル無しの従来の説明 156・対象を書いていない 518）
 - 対象が消えた試験（統廃合の候補）: 0 件
 
 
