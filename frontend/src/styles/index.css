@@ -22,6 +22,27 @@
     "Hiragino Sans", "Noto Sans CJK JP", sans-serif;
 }
 
+/* ---- 色の名前（ホームの作り直し 段 3・docs/design-home-redesign.md 3.1） ----
+   ホームだけの色は作らず、いまの Tailwind の値（zinc・emerald・amber・red・orange・sky）と accent に名前を付けるだけ。
+   ほかの画面へも同じ名前で広げられる。accent は設定の data-accent に追従し、状態の色（ok・warn・err）は追従しない。
+   赤（err）は失敗・重大だけに使う。状態は色だけで伝えず、必ず言葉か形を添える。 */
+:root {
+  --cd-bg: #fafafa; --cd-surface: #ffffff; --cd-surface-2: #f4f4f5; --cd-line: #e4e4e7;
+  --cd-ink: #18181b; --cd-ink-2: #52525b; --cd-ink-3: #71717a;
+  --cd-accent: var(--color-accent-500); --cd-accent-ink: var(--color-accent-600);
+  --cd-ok: #10b981; --cd-ok-ink: #047857; --cd-warn: #f59e0b; --cd-warn-ink: #b45309; --cd-err: #ef4444; --cd-err-ink: #b91c1c;
+  --cd-idle: #a1a1aa; --cd-ram: #f97316; --cd-fan: #0ea5e9;
+  --cd-shadow: 0 1px 2px rgba(24, 24, 27, .04), 0 8px 24px -16px rgba(24, 24, 27, .18);
+}
+:root.dark {
+  --cd-bg: var(--color-zinc-950, #09090b); --cd-surface: var(--color-zinc-900, #18181b); --cd-surface-2: var(--color-zinc-800, #27272a); --cd-line: #2e2e33;
+  --cd-ink: #f4f4f5; --cd-ink-2: #a1a1aa; --cd-ink-3: #8a8a94;
+  --cd-accent: var(--color-accent-400); --cd-accent-ink: var(--color-accent-300);
+  --cd-ok: #34d399; --cd-ok-ink: #6ee7b7; --cd-warn: #fbbf24; --cd-warn-ink: #fcd34d; --cd-err: #f87171; --cd-err-ink: #fca5a5;
+  --cd-idle: #71717a; --cd-ram: #fb923c; --cd-fan: #38bdf8;
+  --cd-shadow: 0 1px 0 rgba(255, 255, 255, .03) inset;
+}
+
 /* ---- アクセントカラーテーマ（data-accent で切替） ---- */
 :root[data-accent="violet"] {
   --color-accent-50: #f5f3ff;

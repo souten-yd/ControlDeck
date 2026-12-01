@@ -180,7 +180,7 @@ FEATURES: tuple[Feature, ...] = (
     # ---------------------------------------------------------------- 基盤
     _f("shell", "画面の骨組み", "system", "Home・ナビゲーション・共通部品（ui・icons・hooks）・API クライアント・ホームの要約（GET /home/summary）",
        api=["/home"],
-       code=[_B + "home/**", _F + "pages/Dashboard.tsx", _F + "components/**", _F + "hooks/**", _F + "layouts/**", _F + "lib/**", _F + "styles/**", _F + "constants/**", _F + "types/**",
+       code=[_B + "home/**", _F + "pages/Dashboard.tsx", _F + "pages/Home.tsx", _F + "features/home/**", _F + "components/**", _F + "hooks/**", _F + "layouts/**", _F + "lib/**", _F + "styles/**", _F + "constants/**", _F + "types/**",
              _F + "api/client.ts", _F + "api/hooks.ts", _F + "api/homeSummary.ts", _F + "main.tsx", _F + "App.tsx", _F + "navigation*.tsx", _F + "vite-env.d.ts"],
        docs=["ui-ux-guidelines.md", "mobile-layout.md", "design-home-redesign.md"]),
     _f("platform-core", "基盤（起動・設定・DB）", "core", "アプリの起動・設定・DB モデル・共通の API（health・meta）・CLI",

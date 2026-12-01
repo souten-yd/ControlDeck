@@ -72,7 +72,7 @@ const hostOf = (url: string | null) => { try { return url ? new URL(url).hostnam
 /** テロップだけの部品。自分でニュース・まとめを読み、流す文字が変わったときだけ Marquee へ新しい項目を渡す。
  *  ホームの 3 秒ごとの更新・カードの他の部分（記事の行・画像）の描き直しとは切り離してある（カードは中の部品を描き直さない）。
  *  データの取り直しはニュースの設定の間隔（既定 15 分）・ニュースの操作のときだけ。3 秒ごとには取らない。 */
-const NewsTelop = memo(function NewsTelop() {
+export const NewsTelop = memo(function NewsTelop() {
   useEffect(() => countRender("NewsTelop"));
   // 取り直しの間隔はカード本体が持つ（同じ query を見る）。ここでは取り直しの時計を持たない
   const { items, digests } = useHomeNews();
