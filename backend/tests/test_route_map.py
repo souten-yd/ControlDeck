@@ -341,3 +341,41 @@ def test_ensure_external_allowed_alone_does_not_count_as_destination_check(tmp_p
         encoding="utf-8")
     names = [func for func, _line, _name in route_verify.unguarded_calls(src, tmp_path)]
     assert names == ["only_gate"]
+
+
+# ---------------------------------------------------------------- loopback の LLM ランタイムへの呼び出しの網羅（2026-12-01 段 0）
+# 目的: 地図に無い道から 127.0.0.1 の LLM ランタイム（llama・Strata・Maya・Radiance…）を叩く関数が増えるのを止める。
+# 根拠: 設計書 docs/design-llm-route-optimization.md 第 1 節。route-verify は「loopback の LLM 呼び出しは検査の外」で、
+# rag_graph・cpu_llm・retrieval_ai が地図から読み取れないまま残っていた。
+
+
+def test_verify_flags_an_llm_call_outside_the_map_and_accepts_owners_and_allowed(tmp_path):
+    app = tmp_path / "backend" / "app"
+    app.mkdir(parents=True)
+    (app / "stray.py").write_text("async def f(base):\n    return await client.post(f'{base}/chat/completions', json={})\n")
+    (app / "mapped.py").write_text("from app.models_mgmt.runtime_provider import post_json\n")
+    (app / "allowed.py").write_text("URL = '/v1/embeddings'\n")
+    (app / "prose.py").write_text("DESC = 'embedding/rerank/LLM judgeを共通endpointで実行'\n")   # 説明文は経路ではない
+    route = route_map.Route("llm-x", "user", "backend", "api", "x", ("auth",), ("backend/app/mapped.py",), "llm")
+    found = route_verify.check_llm_calls([route], tmp_path, allowed={"backend/app/allowed.py": "別の道で守られる"})
+    result = {f.target: f.ok for f in found}
+    assert result == {"backend/app/stray.py": False, "backend/app/mapped.py": True, "backend/app/allowed.py": True}
+    assert "LLM の経路" in next(f.detail for f in found if not f.ok)
+
+
+def test_llm_runtime_callers_of_the_real_tree_are_all_mapped():
+    findings = route_verify.check_llm_calls(route_map.ROUTES, route_verify.REPO)
+    assert findings, "LLM を呼ぶファイルが 1 つも見つからない（検出の目印が壊れている）"
+    bad = [f"{f.target}: {f.detail}" for f in findings if not f.ok]
+    assert not bad, f"地図に無い LLM 呼び出しの道があります: {bad}"
+    mapped = {f.target for f in findings if f.detail.startswith("地図の llm")}
+    for path in ("backend/app/workflows/rag_graph.py", "backend/app/addon_runtime/retrieval_ai.py", "backend/app/news/cpu_llm.py"):
+        assert path in mapped, f"{path} が地図の llm ルートの owner に無い"
+
+
+def test_ai_residency_and_the_addon_ai_runtime_edge_are_on_the_map():
+    by_id = {r.id: r for r in route_map.ROUTES}
+    assert "backend/app/addon_runtime/ai_residency.py" in by_id["llm-addon-ai"].owner
+    edge = by_id["llm-addon-ai-runtime"]
+    assert (edge.src, edge.dst) == ("ai_gateway", "runtime_provider")
+    assert by_id["llm-direct-local"].dst == "local_runtimes"

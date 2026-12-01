@@ -5,6 +5,9 @@
   2. 守りの主張の裏付け: guards の各印について、owner のファイル（とそれが import する app の module）に
      その守りの実装（印ごとの目印）が見つかること。見つからない主張は「主張が裏付けられない」で不合格
   3. 守りなしのルートの一覧（不合格にしない）
+  5. loopback の LLM ランタイムへの呼び出しの網羅（2026-12-01）: runtime_provider の呼び出し口（provider_for_request・provider_for_base_url・post_json）を
+     import するファイル、または LLM の経路（/chat/completions・/embeddings・/rerank）を組み立てる文字列を持つファイルは、area=llm のルートの owner か、
+     LLM_CALL_ALLOWED（理由つき）でなければ不合格。地図に無い道から 127.0.0.1 のランタイムを叩く関数が増えるのを止める
   4. 外部への出口の網羅: 通信の呼び出し（httpx・requests・urlopen・aiohttp）を持つファイルのうち、
      guarded_client / ensure_external_allowed を通らず、地図の egress の owner でもないものは「地図の外の出口」で不合格
       （内部だけの宛先のものは ALLOWED_EGRESS に理由つきで載せる）
@@ -89,6 +92,17 @@ ALLOWED_EGRESS: dict[str, str] = {
     "backend/app/addons/proxy.py": "宛先は登録済み Add-on の runtime（loopback か allowed_origins）",
     "backend/app/skills/execution.py": "宛先は approved_health_url（loopback か allowed_origins）",
     "backend/app/resources/addon_provider.py": "宛先は登録済み Add-on の資源の入口（loopback か allowed_origins）",
+}
+
+
+# LLM のランタイムを叩く呼び出し口（import したらその道を使う）と、LLM の経路の文字列の末尾
+LLM_CALL_NAMES = {"provider_for_request", "provider_for_base_url", "post_json"}
+LLM_PATH_SUFFIXES = ("/chat/completions", "/embeddings", "/rerank")
+# 地図の llm の owner でなくてよい LLM 呼び出し（理由つき）。LLM の利用の道ではないもの・別の領域の道で守られているもの
+LLM_CALL_ALLOWED: dict[str, str] = {
+    "backend/app/monitoring/fan_tune.py": "ファンの調律の負荷（llama を直接叩く・負荷の発生が目的で LLM の利用ではない。docs/design-llm-route-optimization.md 付録 G）",
+    "backend/app/flow_app/bundle/flowapp/runner.py": "生成した App の実行器（別プロセス・設定の base_url。地図は external 領域の ext-flowapp-llm）",
+    "backend/app/maintenance/sandbox_gateway.py": "箱からの中継（sbx 領域。通すのはゲートウェイの chat だけで、本番のゲートウェイが llm-gw-opencode として検査する）",
 }
 
 
@@ -400,6 +414,47 @@ def check_egress_claims(routes) -> list[Finding]:
             for r in routes if r.channel == "egress" and not {"ssrf_guard", "approval"} & set(r.guards)]
 
 
+def llm_call_files(root: Path) -> dict[str, tuple[int, str]]:
+    """LLM のランタイムを叩く道を持つファイル → (最初の行, 根拠)。models_mgmt の中（ランタイムの層そのもの）は対象外。"""
+    found: dict[str, tuple[int, str]] = {}
+    for path in sorted((root / "backend" / "app").rglob("*.py")):
+        rel = _rel(path, root)
+        if path.name in ("route_verify.py", "route_map.py") or rel.startswith("backend/app/models_mgmt/"):
+            continue
+        try:
+            tree = ast.parse(_read(path))
+        except SyntaxError:
+            continue
+        for node in ast.walk(tree):
+            if isinstance(node, ast.ImportFrom) and (node.module or "").endswith("runtime_provider"):
+                hit = next((a.name for a in node.names if a.name in LLM_CALL_NAMES), "")
+                if hit:
+                    found[rel] = (node.lineno, f"{hit} を使う")
+                    break
+            if isinstance(node, ast.Constant) and isinstance(node.value, str) and node.value.endswith(LLM_PATH_SUFFIXES) \
+                    and len(node.value) < 200 and " " not in node.value:
+                found[rel] = (node.lineno, f"LLM の経路 {node.value.rsplit('/', 1)[-1]} を組み立てる")
+                break
+    return found
+
+
+def check_llm_calls(routes, root: Path, *, allowed=None) -> list[Finding]:
+    """LLM のランタイムを叩く道を持つファイルは、地図の llm の owner か、理由つきの許可でなければ不合格にする。"""
+    allowed = LLM_CALL_ALLOWED if allowed is None else allowed
+    owners = {p for r in routes if r.area == "llm" for p in r.owner}
+    out: list[Finding] = []
+    for path, (line, why) in sorted(llm_call_files(root).items()):
+        if path in owners:
+            out.append(Finding(path, "llm_call_is_mapped", True, "地図の llm ルートの owner", f"{path}:{line}"))
+        elif path in allowed:
+            out.append(Finding(path, "llm_call_is_mapped", True, f"許可: {allowed[path]}", f"{path}:{line}"))
+        else:
+            out.append(Finding(path, "llm_call_is_mapped", False,
+                               f"{why}が、地図の llm ルートの owner でない（route_map.py に道を足すか、LLM_CALL_ALLOWED に理由を書く）",
+                               f"{path}:{line}"))
+    return out
+
+
 def check_tmux(routes, root: Path) -> list[Finding]:
     owners = {p for r in routes if r.channel == "tmux" for p in r.owner}
     out: list[Finding] = []
@@ -453,6 +508,7 @@ def verify(routes=None, root: Path = REPO, *, actual=None, known=None, allowed=N
     findings += check_guards(routes, root)
     findings += check_egress(routes, root, allowed=allowed, allowed_calls=allowed_calls)
     findings += check_egress_claims(routes)
+    findings += check_llm_calls(routes, root)
     findings += check_tmux(routes, root)
     return _apply_known(findings, KNOWN_GAPS if known is None else known)
 

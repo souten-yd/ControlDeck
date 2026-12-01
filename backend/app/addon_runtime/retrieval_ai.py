@@ -6,6 +6,7 @@ import hashlib
 import ipaddress
 import json
 import math
+import time
 from pathlib import Path
 from typing import Annotated, Any, Literal
 from urllib.parse import urlsplit
@@ -127,6 +128,7 @@ async def fetch_result(target: dict[str, str], body: RetrievalRequest) -> dict[s
     else:
         path = "/rerank"
         payload = {"model": target["alias"], "query": body.query, "documents": body.inputs, "top_n": len(body.inputs)}
+    started = time.monotonic()
     async with httpx.AsyncClient(timeout=120, trust_env=False, follow_redirects=False) as client:
         async with client.stream("POST", target["base"] + path, json=payload) as response:
             response.raise_for_status()
@@ -135,6 +137,9 @@ async def fetch_result(target: dict[str, str], body: RetrievalRequest) -> dict[s
                 content.extend(chunk)
                 if len(content) > 4 * 1024 * 1024:
                     raise ValueError("retrieval response exceeds limit")
+    from app.models_mgmt import llm_trace
+
+    llm_trace.record_call("addon_retrieval", "addon", target["alias"], duration_ms=(time.monotonic() - started) * 1000)
     return validate_response(json.loads(content), body.capability, len(body.inputs))
 
 

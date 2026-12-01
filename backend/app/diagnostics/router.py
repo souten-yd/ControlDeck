@@ -123,7 +123,8 @@ def client_timing(body: ClientTiming, user: User = Depends(require_permission("w
 
 
 # ---- 負荷の記録（長く残す集計。diagnostics/load.py） -------------------------
-_LOAD_PREFIXES = ("cpu.", "psi.", "mem.", "disk.", "net.", "gpu.", "grp.", "svc.", "app.", "self.")
+_LOAD_PREFIXES = ("cpu.", "psi.", "mem.", "disk.", "net.", "gpu.", "grp.", "svc.", "app.", "self.", "llm.")
+_LOAD_DEFAULT_SKIP = ("svc.", "llm.")    # 数が多い内訳は prefix を指定したときだけ
 
 
 @router.get("/load")
@@ -133,11 +134,20 @@ def load_series(hours: float = Query(1.0, ge=0.25, le=24 * 180), prefix: str = Q
     prefix はカンマ区切り（例: cpu.,psi.）。空なら svc. 以外すべて。"""
     del user
     now = time.time()
-    prefixes = tuple(p for p in prefix.split(",") if p in _LOAD_PREFIXES) or tuple(p for p in _LOAD_PREFIXES if p != "svc.")
+    prefixes = tuple(p for p in prefix.split(",") if p in _LOAD_PREFIXES) or tuple(p for p in _LOAD_PREFIXES if p not in _LOAD_DEFAULT_SKIP)
     bucket = loadstore.pick_bucket(hours * 3600)
     return {"bucket": bucket, "since": now - hours * 3600, "until": now,
             "points": loadstore.series(now - hours * 3600, now, bucket, prefixes),
             "events": loadstore.events(now - hours * 3600, now)}
+
+
+@router.get("/llm-usage")
+async def llm_usage(hours: float = Query(24.0, ge=0.25, le=24 * 14), user: User = Depends(ADMIN)):
+    """LLM の使われ方（呼び出し元ごと・モデルごと）・ゲートウェイの鎖の段ごとの時間・アイドル解放の影（負荷の記録から）。"""
+    del user
+    from app.models_mgmt import llm_trace
+
+    return await asyncio.to_thread(llm_trace.usage_summary, hours)
 
 
 @router.get("/load/summary")

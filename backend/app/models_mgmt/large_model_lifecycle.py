@@ -337,6 +337,10 @@ async def idle_unload_once(now: float | None = None) -> list[str]:
         if ok:
             stopped.append(f"{runtime}:{alias}")
             logger.info("idle %s model unloaded: %s", runtime, alias)
+            # 影（P2）: 使われ方から見て待ちを伸ばすべきだったかを判断して記録するだけ（解放はこのまま）
+            from app.models_mgmt import llm_trace
+
+            llm_trace.idle_release(runtime, alias, policy.idle_unload_minutes, now)
         else:
             logger.warning("idle %s model could not be unloaded: %s (%s)", runtime, alias, reason)
     return stopped

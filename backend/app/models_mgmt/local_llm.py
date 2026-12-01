@@ -6,7 +6,10 @@ ControlDeck のローカル LLM ゲートウェイを暗黙に置き換えたり
 from __future__ import annotations
 
 import asyncio
+import time
 from typing import Any
+
+from app.models_mgmt import llm_trace
 
 LLAMA = "llama.cpp"
 STRATA = "strata"
@@ -62,7 +65,17 @@ def list_instances(*, runtime: str = "", role: str = "", without_llama: bool = F
     """全ローカルランタイムのモデル設定を優先度順で返す。
 
     without_llama: llama.cpp の分を除く（llama.cpp はモデルごとに systemctl を起動する。呼び出し側がすでに持っているときに二重に問わない）。
+
+    回数と時間を記録する（llm_trace。ゲートウェイの 1 要求の中で何回引き直しているかを数で見るため）。
     """
+    started = time.perf_counter()
+    try:
+        return _list_instances(runtime=runtime, role=role, without_llama=without_llama)
+    finally:
+        llm_trace.note_list_instances((time.perf_counter() - started) * 1000)
+
+
+def _list_instances(*, runtime: str = "", role: str = "", without_llama: bool = False) -> list[dict]:
     items: list[dict] = []
     if runtime in ("", LLAMA) and not without_llama:
         items += _llama_instances()
