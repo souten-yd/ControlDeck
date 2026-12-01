@@ -56,7 +56,11 @@ test("merges branches and resumes a typed human approval at mobile width", async
     await page.goto(`/workflows/${workflowId}`);
     await expect(page.locator(".react-flow__node").filter({ hasText: "結果を合流" })).toBeVisible();
     await expect(page.locator(".react-flow__node").filter({ hasText: "公開承認" }).getByText("✋").first()).toBeVisible();
-    await page.getByRole("button", { name: /Run workflow in editor/ }).click();
+    // 実行は「実行」→ 実行シートの「実行する」（下書きで試す）。承認は「実行の様子」のパネルに出る。
+    await page.getByRole("button", { name: "実行", exact: true }).click();
+    await page.getByRole("button", { name: "実行する", exact: true }).click();
+    await page.getByRole("dialog", { name: "実行結果" }).getByRole("button", { name: "閉じる" }).click();
+    await page.getByRole("button", { name: "実行の様子" }).click();
     const debug = page.getByLabel("実行デバッグパネル");
     await expect(debug).toBeVisible();
     await expect(debug.getByText("2件の結果を承認しますか？")).toBeVisible({ timeout: 10_000 });
@@ -98,7 +102,7 @@ test("merges branches and resumes a typed human approval at mobile width", async
   }
 });
 
-test("edits durable delay, try branches, and a system trigger at 320px", async ({ page }) => {
+test("edits durable delay, try branches, and a system trigger at 320px", async ({ page }, testInfo) => {
   test.setTimeout(45_000);
   test.skip(!username || !password, "CONTROL_DECK_E2E_USER/PASSWORD are required");
   const runtimeErrors: string[] = [];
@@ -112,9 +116,10 @@ test("edits durable delay, try branches, and a system trigger at 320px", async (
   await expect(page.getByLabel("ユーザー名")).toBeHidden();
   runtimeErrors.length = 0;
 
-  const ids = await page.evaluate(async () => {
+  // 監視するファイルは Files の許可ルートの中でなければならない。作業場所の試験の出力先（絶対パス）を使う。
+  const watchedFile = testInfo.outputPath("system-trigger-e2e.txt");
+  const ids = await page.evaluate(async (filePath) => {
     const headers = { "Content-Type": "application/json", "X-Requested-With": "ControlDeck" };
-    const filePath = "/home/souten/ControlDeck/backend/test-results/system-trigger-e2e.txt";
     const initialFile = await fetch("/api/v1/files/text", {
       method: "PUT", credentials: "same-origin", headers,
       body: JSON.stringify({ path: filePath, content: "initial" }),
@@ -160,7 +165,7 @@ test("edits durable delay, try branches, and a system trigger at 320px", async (
     });
     if (!enableParent.ok) throw new Error(await enableParent.text());
     return { parent, child, filePath };
-  });
+  }, watchedFile);
 
   try {
     await page.goto(`/workflows/${ids.parent}`);

@@ -1,11 +1,11 @@
 import { expect, test, type Page } from "@playwright/test";
 import { mkdir, unlink, writeFile } from "node:fs/promises";
-import { homedir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
+import { e2eDataDirectory } from "./support/dataDir";
 
 const username = process.env.CONTROL_DECK_E2E_USER;
 const password = process.env.CONTROL_DECK_E2E_PASSWORD;
-const dataDirectory = process.env.CONTROL_DECK_E2E_DATA_DIR ?? join(homedir(), ".local", "share", "control-deck");
+const dataDirectory = e2eDataDirectory();
 const headers = { "X-Requested-With": "ControlDeck" };
 
 async function login(page: Page) {
@@ -17,7 +17,7 @@ async function login(page: Page) {
   await expect(page).not.toHaveURL(/\/login/);
 }
 
-test("never renders application log secrets at mobile or desktop widths", async ({ page }) => {
+test("never renders application log secrets at mobile or desktop widths", async ({ page }, testInfo) => {
   const secret = "E2E-known-environment-secret";
   const browserErrors: string[] = [];
   page.on("pageerror", (error) => browserErrors.push(error.message));
@@ -25,7 +25,9 @@ test("never renders application log secrets at mobile or desktop widths", async 
     if (message.type() === "error") browserErrors.push(message.text());
   });
   await login(page);
-  const customLog = join(dataDirectory, `e2e-custom-${Date.now()}.log`);
+  // 追加ログは Files の許可ルートの中でなければ登録できない（data_dir は拒否される）。試験の出力先は作業場所の下にある。
+  const customLog = testInfo.outputPath(`e2e-custom-${Date.now()}.log`);
+  await mkdir(dirname(customLog), { recursive: true });
   await writeFile(customLog, "safe custom source\nAPI_KEY=E2E-custom-secret\n", "utf8");
   const response = await page.request.post("/api/v1/apps", {
     headers,

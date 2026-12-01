@@ -155,7 +155,7 @@ test("＋の Nexarch のトグルで AI チームに任せる（390px）", async
 // 根拠: 2026-11-29 利用者「AI チームを選んだら、AI アシスタントで進捗や結果の説明・質疑ができると良い」。
 test("会話を開いている間の新しい質問で知らせて札を開く（390px）", async ({ page, context }) => {
   test.skip(!hasSession(), "E2E 資格情報がありません");
-  test.setTimeout(60_000);
+  test.setTimeout(75_000);
   await page.setViewportSize({ width: 390, height: 844 });
   await establishSession(page, context);
   const quiet = { ...RUNNING, questions: [] };
@@ -166,7 +166,8 @@ test("会話を開いている間の新しい質問で知らせて札を開く�
   await expect(card).toContainText("進行中 1/2");
   await expect(card.locator("[data-conversation-team-body]")).toHaveCount(0);
   board.teams = [{ ...RUNNING }];                                   // 次の読み直しで質問が来る
-  await expect(page.getByText("AI チーム「検索を速くする」から質問があります")).toBeVisible({ timeout: 15_000 });
+  // 読み直しは 15 秒おき（ConversationTeams の refetchInterval。#781 で 10 秒から延びた）。その 1 周より長く待つ。
+  await expect(page.getByText("AI チーム「検索を速くする」から質問があります")).toBeVisible({ timeout: 25_000 });
   await expect(card.locator("[data-conversation-team-body]")).toBeVisible();
   await expect(card).toContainText("索引はどれにしますか");
 });

@@ -124,6 +124,16 @@ def disable_schedule(schedule_id: int, *, remove_files: bool) -> None:
         _systemctl("daemon-reload")
 
 
+# 一時 unit は systemd が起こすので、この server の環境を引き継がない。設定ファイルと検証用の印を渡さないと、
+# worker は既定の設定（＝本番の data・DB）を開き、検証用インスタンス（./deck.sh e2e）が作った run が見つからず、
+# 本番の同じ番号の run を読んでしまう。server と同じ設定を向ける（秘密を含まない 2 つだけ）。
+FORWARDED_ENVIRONMENT = ("CONTROL_DECK_CONFIG", "CONTROL_DECK_ISOLATED")
+
+
+def forwarded_environment_properties() -> list[str]:
+    return [f"--setenv={name}={os.environ[name]}" for name in FORWARDED_ENVIRONMENT if os.environ.get(name)]
+
+
 def launch_run(run: TerminalCommandRun) -> None:
     if run.id < 1:
         raise ValueError("不正なrun IDです")
@@ -136,7 +146,8 @@ def launch_run(run: TerminalCommandRun) -> None:
         "systemd-run", "--user", "--quiet", "--collect", f"--unit={unit}",
         "--property=Type=exec", "--property=NoNewPrivileges=yes", "--property=PrivateTmp=yes",
         "--property=MemoryMax=2G", "--property=CPUQuota=200%", "--property=TasksMax=512",
-        "--property=TimeoutStopSec=30s", f"--working-directory={working}", "--",
+        "--property=TimeoutStopSec=30s", f"--working-directory={working}",
+        *forwarded_environment_properties(), "--",
         str(python), "-m", "app.terminals.automation_worker", "--run-id", str(run.id),
     ]
     result = subprocess.run(argv, capture_output=True, text=True, timeout=30)

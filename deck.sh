@@ -683,6 +683,9 @@ data_dir: $work/data
 testharness_store: $work/testharness-store
 codedev_dir: $work/CodeDEV
 git_apps_dir: $work/apps
+# 検証用インスタンスは機械の tmux を本番と共有し、本番のセッションも上限に数えられる。端末の spec が新しく作れるよう広げる（2026-12-01）
+terminal:
+  max_sessions: 100
 YAML
   local password; password="$("$VENV/bin/python" -c 'import secrets; print(secrets.token_urlsafe(18))')"
   cleanup_e2e() {

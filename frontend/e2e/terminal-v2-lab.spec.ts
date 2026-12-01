@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { createHash } from "node:crypto";
+import { useDomRenderer } from "./support/terminalRenderer";
 
 const username = process.env.CONTROL_DECK_E2E_USER;
 const password = process.env.CONTROL_DECK_E2E_PASSWORD;
@@ -45,6 +46,7 @@ test("uses V2 only for this tab's dedicated Lab session and resumes its local hi
   });
   page.on("pageerror", (error) => runtimeErrors.push(error.message));
 
+  await useDomRenderer(page);
   await page.setViewportSize({ width: 320, height: 700 });
   await page.goto("/terminal?terminalLab=v2");
   await page.getByLabel("ユーザー名").fill(username!);
@@ -219,7 +221,7 @@ test("uses V2 only for this tab's dedicated Lab session and resumes its local hi
 
     await page.getByRole("button", { name: "ターミナルを閉じる" }).click();
     await page.reload();
-    const ownCard = page.locator("li").filter({ hasText: `#${createdId}` });
+    const ownCard = page.locator("li").filter({ hasText: `#${createdId.slice(0, 6)}` });
     await ownCard.getByRole("button", { name: "Connect" }).click();
     await expect(page.locator("[data-terminal-root][data-terminal-engine='v2']")).toBeVisible();
     await expect(page.getByText("Live", { exact: true })).toBeVisible({ timeout: 4_000 });
@@ -236,7 +238,7 @@ test("uses V2 only for this tab's dedicated Lab session and resumes its local hi
       if (index > 0) {
         await page.getByRole("button", { name: "ターミナルを閉じる" }).click();
         await page.setViewportSize(viewport);
-        await page.locator("li").filter({ hasText: `#${createdId}` }).getByRole("button", { name: "Connect" }).click();
+        await page.locator("li").filter({ hasText: `#${createdId.slice(0, 6)}` }).getByRole("button", { name: "Connect" }).click();
         await expect(page.locator("[data-terminal-root][data-terminal-engine='v2']")).toBeVisible();
         await expect(page.getByText("Live", { exact: true })).toBeVisible({ timeout: 4_000 });
       }

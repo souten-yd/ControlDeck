@@ -474,7 +474,8 @@ def _ensure_current_published(
 
 
 class PublishCheckBody(BaseModel):
-    definition: dict
+    # 省略したときは保存済みの下書きを検査する（実行シートの「公開して実行」は編集内容を保存してから呼ぶので定義を送らない）。
+    definition: dict | None = None
 
 
 @router.post("/workflows/{workflow_id}/publish-check")
