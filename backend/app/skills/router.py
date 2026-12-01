@@ -314,6 +314,7 @@ def approve(
 class GrantsBody(BaseModel):
     scope: list[str] | None = None
     scripts: bool | None = None
+    opencode_scripts: bool | None = None     # OpenCode にも台本を渡す（OpenCode の箱は外へ直接出られるため、明示したときだけ）
     egress: list[str] | None = Field(default=None, max_length=10)     # このスキルを渡した実行の箱だけに足す外への宛先（名前だけ）
 
 
@@ -368,7 +369,8 @@ def grants(
 ):
     """許可の範囲（どの担い手に渡すか・台本も渡すか）を変える。次の実行から効く（動いている実行へは渡し済み）。"""
     try:
-        result = registry.set_grants(skill_id, scope=body.scope, scripts=body.scripts, egress=body.egress)
+        result = registry.set_grants(skill_id, scope=body.scope, scripts=body.scripts, egress=body.egress,
+                                     opencode_scripts=body.opencode_scripts)
     except registry.SkillError as exc:
         raise _fail(exc) from exc
     audit.record(db, "skill.grants", user=user, resource_type="skill", resource_id=skill_id, request=request,

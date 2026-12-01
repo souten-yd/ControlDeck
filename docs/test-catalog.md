@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 350 ファイル、3801 テスト（目的の未記入 7 ファイル）
+- backend: 350 ファイル、3805 テスト（目的の未記入 7 ファイル）
 - E2E: 166 spec、409 テスト
 
 ## backend（backend/tests）
@@ -731,6 +731,8 @@
 - `test_real_box_has_no_network_no_data_no_secrets` — 実機: 箱に直接の外向きが無く、許可した宛先だけに届き、data・~/.ssh・環境の鍵が見えない。
 - `test_assistant_box_config_holds_no_gateway_key_and_launches_in_a_pod` — 目的: AI アシスタントの OpenCode の箱が `--network host` でなく pod で動き、設定に鍵・本物の token を置かないこと。
 - `test_assistant_keeps_host_network_only_for_what_the_relay_cannot_carry` — チームリーダー（別の MCP の口）・ゲートウェイ以外の直結のエンドポイントは中継に載らないので、箱の link を作らない（従来どおり）。
+- `test_assistant_pod_network_is_direct_by_default_and_only_the_gate_when_asked` — 目的: pod の外向きの指定。既定（切）は今のまま（中継の `-T` だけ・外へは直接）、関所の設定のときだけ外向きの送り元を
+- `test_pod_egress_gate_setting_is_off_by_default_and_puts_the_proxy_into_the_box_env` — 目的: 設定 pod_egress_gate は既定で切。入にしたとき、箱の環境に関所（HTTPS_PROXY）が入り、ControlDeck の中継は直に使う。
 
 ### backend/tests/test_cli_features.py
 
@@ -1697,6 +1699,7 @@
 
 - `test_sigterm_stops_proxy_even_when_the_parent_ignored_sigterm`
 - `test_proxy_stops_when_its_parent_is_killed`
+- `test_tcp_port_option_also_listens_on_loopback_and_stops_with_the_proxy` — 目的: `--tcp-port` で loopback のポートでも許可リスト proxy が待ち、許可外を断る。止める合図で終わる。
 
 ### backend/tests/test_egress_unify.py
 
@@ -4750,7 +4753,8 @@
 - `test_stage_writes_a_clean_skill_folder_without_extensions`
 - `test_sanitize_frontmatter_keeps_spec_keys_only`
 - `test_set_grants_changes_the_scope_and_refuses_scripts_for_failed`
-- `test_records_before_grants_existed_keep_being_given_to_opencode`
+- `test_records_before_grants_existed_keep_being_given_but_opencode_gets_no_scripts` — 許可の記録が無い古い導入: 箱の CLI へはこれまでどおり台本つき。OpenCode は外へ直接出られるので台本なしに読み替える。
+- `test_opencode_gets_scripts_only_when_the_user_says_so` — 台本も渡すが入でも、OpenCode には opencode_scripts を明示したときだけ（箱の CLI は台本つきのまま）。
 - `test_remove_drops_the_script_free_copy`
 - `test_box_places_skills_where_each_cli_reads_them`
 - `test_box_gives_no_skills_unless_asked_and_honours_the_role_choice`
@@ -6802,7 +6806,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 516・試験 4210・目的の未記入 2（ラベル無しの従来の説明 157・対象を書いていない 371）
+- 試験ファイル 516・試験 4214・目的の未記入 2（ラベル無しの従来の説明 157・対象を書いていない 371）
 - 対象が消えた試験（統廃合の候補）: 0 件
 
 
