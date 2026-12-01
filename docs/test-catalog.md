@@ -3,8 +3,8 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 343 ファイル、3704 テスト（目的の未記入 92 ファイル）
-- E2E: 167 spec、413 テスト
+- backend: 344 ファイル、3723 テスト（目的の未記入 92 ファイル）
+- E2E: 168 spec、415 テスト
 
 ## backend（backend/tests）
 
@@ -4755,6 +4755,30 @@
 - `test_api_refuses_a_rejected_skill_even_with_acknowledge`
 - `test_api_is_administrator_only`
 
+### backend/tests/test_skill_sources.py
+
+目的: スキルの出どころを広げる（設計書 docs/design-skill-system.md 7.1・7.3・段 3）。 目的（何を守るか）: - GitHub の URL・ライブラリ・手元のフォルダのどれも、隔離 → 検査 → 許可の道を通る（目録の「検査して導入」の道 `install` は足したスキルに使えない）。 branch・tag は取り込み時に commit（40 桁）へ直して固定する。外への取得は fetch.py（外への出口の関所）だけ（ホストは GitHub の API・archive のみ）。 - ライブラリの一覧は木だけを読み（中身は取らない）、1 日覚える。既定は anthropics/skills と obra/superpowers。 - 手元のフォルダは Files の許可ルートの中だけ・直下に SKILL.md・管理領域は不可。外へは送らない（精密検査の対象外）。 - 更新: 新しい commit は候補として覚えるだけで入れ替えない。差分（足した・消した・変わった行）が出て、再検査して許可すると入れ替わる。 許可は引き継がない。前の版は残り、ハッシュが合えば戻せる。同じ commit なら候補は消える。 - Papercraft は目録に commit 固定で載り、取り込み → 検査 → 許可が通る。 根拠: 設計書 7.1・7.3・11 章の段 3・12 章の利用者の決定 3・4。外への通信・GitHub は全部差し替える（本物の取得はしない）。
+
+- `test_parse_github_url_forms`
+- `test_branch_is_resolved_to_a_commit_through_the_api_gate`
+- `test_preview_lists_only_folders_with_skill_md_and_fixes_the_commit`
+- `test_resolve_git_refuses_a_folder_without_skill_md`
+- `test_library_defaults_cache_and_management`
+- `test_added_github_skill_goes_through_intake_and_approve`
+- `test_add_custom_rejects_unpinned_catalog_names_and_conflicts`
+- `test_remove_forgets_a_custom_skill`
+- `test_update_check_only_remembers_a_candidate_and_never_swaps`
+- `test_update_shows_the_diff_rescans_everything_and_swaps_on_approve`
+- `test_rollback_returns_to_the_previous_version_only_while_it_is_intact`
+- `test_old_versions_beyond_the_previous_one_are_collected`
+- `test_folder_must_be_inside_allowed_roots_and_hold_skill_md`
+- `test_folder_skill_is_copied_into_quarantine_scanned_and_never_sent_out`
+- `test_folder_update_is_found_by_fingerprint_and_a_changed_folder_cannot_be_imported_stale`
+- `test_papercraft_is_in_the_catalog_pinned_and_goes_through_the_scan`
+- `test_catalog_candidate_is_reviewed_not_auto_installed`
+- `test_api_add_check_diff_and_audit`
+- `test_api_source_endpoints_are_administrator_only`
+
 ### backend/tests/test_skills.py
 
 目的: 推奨スキルの導入・更新・無効化・削除。 スキルは OpenCode が読む手順書で、ControlDeck のデータ配下にだけ置く。利用者の `~/.claude/skills` や `~/.config/opencode` へは書かない——そこは利用者自身のもので、 消し忘れると ControlDeck を使っていない OpenCode の挙動まで変えてしまう。
@@ -6430,6 +6454,13 @@
 
 - skill scan report: rejected, deep check and grants (${label}, ${scheme})
 - skill scan report: needs review, acknowledge and expert (${label}, ${scheme})
+
+### frontend/e2e/skill-sources.spec.ts
+
+目的: 目的: 設定 →「スキル」の「追加」（GitHub の URL・ライブラリ・手元のフォルダ）と「更新を確かめる」・更新の差分の画面を守る。 - URL を調べる → 中のスキルの一覧（commit に固定した表示）→ 取り込む（commit・パスを送る）→ 検査結果の画面が自動で開く。 - ライブラリは既定 2 つ・名前で絞れる・足し引きと読み直しはエキスパートだけ。手元のフォルダは確かめてから取り込む。 - 「更新を確かめる」は押したときだけ問い合わせる。更新ありの行に「更新を検査」が出て、検査結果の画面の先頭に差分 （足した・消した・変わった行）と「差分の中」の所見が出る。前の版へ戻すはエキスパートだけ。 - 320px と 1280px・ライトとダークで横にはみ出さない。 根拠: 設計書 docs/design-skill-system.md 7.1・7.3・段 3 ／ AGENTS.md の UI の決まり（エキスパートで開く）。 API は page.route で差し替える（GitHub へは出ない）。撮影: E2E_SHOT_DIR。
+
+- skill sources: add from URL, library and folder (${label}, ${scheme})
+- skill sources: check updates, diff and rollback is expert-only (${label}, ${scheme})
 
 ### frontend/e2e/sly-radiance.spec.ts
 

@@ -104,7 +104,7 @@ FEATURES: tuple[Feature, ...] = (
        docs=["speech-input-filter.md", "plan-tts-*.md"], addons=["supertonic-3"]),
     _f("memory", "会話の記憶", "ai", "AI の長期記憶（保存・方針）", api=["/memory"],
        code=[_B + "memory/**", _F + "features/settings/MemorySettings.tsx"]),
-    _f("skills", "Skills", "ai", "AI に渡す技能（同梱・登録）", api=["/skills"], code=[_B + "skills/**", _F + "features/settings/RecommendedSkills.tsx"],
+    _f("skills", "Skills", "ai", "AI に渡す技能（同梱・登録）", api=["/skills"], code=[_B + "skills/**", _F + "features/settings/RecommendedSkills.tsx", _F + "features/settings/AddSkill.tsx", _F + "features/settings/SkillScanReport.tsx"],
        docs=["design-skill-system.md"]),
     _f("knowledge", "Knowledge", "ai", "知識の保管庫（検索・本文・関連・規格・守るデータ）",
        api=["/knowledge"],

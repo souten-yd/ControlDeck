@@ -13,6 +13,7 @@
 from __future__ import annotations
 
 import io
+import json
 import os
 import re
 import tarfile
@@ -141,3 +142,74 @@ def extract(data: bytes, dest: Path, *, ref: str, subpaths: tuple[str, ...], nee
             raise FetchError(f"スキルに想定した中身がありません: {sub}")
     if need_license and not license_seen:
         raise FetchError("外部スキルのlicenseがありません")
+
+
+# ---------------------------------------------------------------- 出どころの解決（GitHub の API を読むだけ）
+MAX_API_BYTES = 8 * 1024 * 1024
+_NAME = r"[A-Za-z0-9._-]+"
+
+
+def parse_github_url(text: str) -> dict:
+    """GitHub の URL を {owner, repo, rest} に分ける。`rest` は `/tree/<ref>/<path>` 以降の文字（無ければ空）。"""
+    match = re.fullmatch(rf"https://github\.com/({_NAME})/({_NAME}?)(?:\.git)?(?:/(?:tree|blob)/(.+?))?/?", text.strip())
+    if not match:
+        raise FetchError("GitHub の URL（https://github.com/<owner>/<repo> かその中のフォルダ）を入れてください")
+    return {"owner": match.group(1), "repo": match.group(2), "rest": (match.group(3) or "").strip("/")}
+
+
+def _api(path: str, *, accept: str = "application/vnd.github+json") -> bytes:
+    url = f"https://api.github.com{path}"
+    try:
+        return egress.pinned_get_sync(url, hosts=egress.GITHUB_API, limit=MAX_API_BYTES, timeout=30,
+                                      headers={"User-Agent": USER_AGENT, "Accept": accept,
+                                               "X-GitHub-Api-Version": "2022-11-28"})
+    except egress.EgressRejected as exc:
+        raise FetchError(f"取得できません: {exc}") from exc
+    except OSError as exc:
+        hint = "（GitHub の API は認証なしだと 1 時間 60 回までです）" if "403" in str(exc) or "429" in str(exc) else ""
+        raise FetchError(f"GitHub に問い合わせられませんでした: {exc}{hint}") from exc
+    except ExternalResearchBlocked as exc:
+        raise FetchError(str(exc)) from exc
+
+
+def resolve_commit(owner: str, repo: str, ref: str = "") -> str:
+    """branch・tag・commit（無ければ既定の branch の先頭）を、いまの commit（40 桁）に直す。取り込むのは、この commit に固定した中身。"""
+    if re.fullmatch(r"[0-9a-f]{40}", ref):
+        return ref
+    target = ref or "HEAD"
+    if not re.fullmatch(r"[A-Za-z0-9._/@~^+-]{1,200}", target) or ".." in target:
+        raise FetchError("ref が不正です")
+    text = _api(f"/repos/{owner}/{repo}/commits/{target}", accept="application/vnd.github.sha").decode("ascii", "replace").strip()
+    if not re.fullmatch(r"[0-9a-f]{40}", text):
+        raise FetchError("commit を解決できませんでした")
+    return text
+
+
+def skill_folders(owner: str, repo: str, commit: str) -> list[str]:
+    """その commit の木から、SKILL.md を直下に持つフォルダの一覧（リポジトリの根なら ""）。木だけを読む（中身は取らない）。"""
+    if not re.fullmatch(r"[0-9a-f]{40}", commit):
+        raise FetchError("commit は 40 桁で固定してください")
+    try:
+        tree = json.loads(_api(f"/repos/{owner}/{repo}/git/trees/{commit}?recursive=1"))
+    except ValueError as exc:
+        raise FetchError("GitHub の返事を読めません") from exc
+    if not isinstance(tree, dict) or not isinstance(tree.get("tree"), list):
+        raise FetchError("GitHub の返事を読めません")
+    folders = sorted({str(item["path"]).rsplit("/", 1)[0] if "/" in str(item["path"]) else ""
+                      for item in tree["tree"] if item.get("type") == "blob" and str(item.get("path", "")).split("/")[-1] == "SKILL.md"})
+    return folders[:500]
+
+
+def split_ref_and_path(owner: str, repo: str, rest: str) -> tuple[str, str]:
+    """`<ref>/<path>` を、ref とフォルダの道に分ける。ref に `/` が入ることがあるので、短い方から commit として解決できるかを試す（最大 3 回）。"""
+    if not rest:
+        return "", ""
+    parts = rest.split("/")
+    for size in range(1, min(len(parts), 3) + 1):
+        candidate = "/".join(parts[:size])
+        try:
+            resolve_commit(owner, repo, candidate)
+        except FetchError:
+            continue
+        return candidate, "/".join(parts[size:])
+    raise FetchError("URL の中の branch・tag を解決できませんでした")

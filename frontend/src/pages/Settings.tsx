@@ -139,7 +139,7 @@ const SETTINGS_SECTIONS: SettingsSectionDef[] = [
   { id: "gpu", group: "system", label: "GPU とファン", summary: "発熱を抑えるクロック・電圧、電力・静音、ファンの制御と温度",
     icon: IconChip, keywords: ["GPU 設定", "GPU", "クロック", "周波数", "電圧", "アンダーボルト", "電力", "静音", "VRAM", "R9700", "ホットスポット", "温度管理", "ファン", "温度", "回転数", "PID", "カーブ", "CPU ファン"],
     allowed: (can) => can("settings.manage") || can("workflows.edit") },
-  { id: "features", group: "system", label: "機能と拡張", summary: "オプション機能の導入・更新、画面表示（RAM の解放）、リモートデスクトップの有効・無効、拡張機能、推奨スキル",
+  { id: "features", group: "system", label: "機能と拡張", summary: "オプション機能の導入・更新、画面表示（RAM の解放）、リモートデスクトップの有効・無効、拡張機能、スキル（追加・更新）",
     icon: IconPlugin, keywords: ["オプション機能", "アドオン", "拡張機能", "導入", "アンインストール", "OpenCode", "Maya", "Strata", "llama.cpp", "MediaForge", "SonicForge", "スキル", "画面表示", "ディスプレイ", "gdm", "RAM を解放", "リモートデスクトップ", "RDP", "リモート", "自動更新"],
     allowed: (can) => can("settings.manage") },
   { id: "users", group: "system", label: "ユーザーと権限", summary: "ユーザーの追加・ロール・権限",
@@ -528,7 +528,7 @@ function FeaturesSection() {
     if (id === "features") next.delete("tab"); else next.set("tab", id);
     setSearchParams(next);
   };
-  const tabs = [["features", "オプション機能"], ["extensions", "拡張機能"], ["skills", "推奨スキル"]] as const;
+  const tabs = [["features", "オプション機能"], ["extensions", "拡張機能"], ["skills", "スキル"]] as const;
   return <>
     <div role="tablist" aria-label="機能と拡張" className="grid grid-cols-3 gap-1 rounded-xl bg-zinc-100 p-1 dark:bg-zinc-800">
       {tabs.map(([id, label]) => (

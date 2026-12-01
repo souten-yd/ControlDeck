@@ -301,6 +301,13 @@ ControlDeck で使うときの手当て（段 5）:
 
 > **段 2・2b の実装（2026-12-02）**: `skills/scan/llm.py`（LLM の読み取り。いま載っているモデルだけ・載っていなければ載るのを待つ・返事の上限 4000・読めない塊は要確認・返事は `replies/llm` に 1 回ごとに保存）・`scan/box.py`（箱の試し。`sandbox.container_argv(network="none")` に cap-drop・pids・メモリを足す）・`scan/combine.py`（合成。**箱は単独では要確認止まり**・ハッシュの違う層は使わない）・`deep_check.py`（精密検査。送る直前に `content_guard` の指紋へ通す・失敗は不合格のまま）・`checks.py`（Job と監査 `skill.scan_llm`・`skill.scan_box`・`skill.deep_check`）・画面 `SkillScanReport.tsx`。設計との違い: ① 許可の範囲（担い手・台本）は**記録するだけ**で、渡し分けは段 4。② 取り込み直しても、同じハッシュなら LLM・箱・精密検査の結果と返事を引き継ぐ。NG は `state.json` の `deep_ng` に持ち、取り込み直しても消えない。③ 精密検査の CLI は Claude が Read・Glob・Grep だけ、Codex は道具を絞れないので箱（読み取り専用・ネットワークは許可リスト）と指示で守る。④ 「いまの合成」の合格・要確認・不合格の判断に使う不合格の下げない種類は `combine.HARD_RULES`（symlink・special・実行ファイル・hooks・導入フック・Tag）。
 
+> **段 3 の実装（2026-12-02）**: `skills/sources.py`（出どころの調べ・ライブラリ・フォルダの検証）・`fetch.py` に GitHub の API の読み取り（`parse_github_url`・`resolve_commit`・`skill_folders`・`split_ref_and_path`。宛先は `api.github.com` だけ・中身は取らない）・`registry.py` に足したスキル（`state.json` の `custom`）・更新の候補（`candidates`）・`diff`・`rollback`。
+> - **足したスキルは目録の項目と同じ形**（`SkillEntry(custom=True)`）。だから intake・scan・LLM・箱・精密検査・approve・file は既存の API がそのまま効く。違いは 3 つ: ① 目録の導入の道（`install`）は使えず `approve` の確認を通す ② id は SKILL.md のあるフォルダ名（目録の名前とは重ねない）③ 取り込むと SKILL.md の description を一覧へ覚える。
+> - **出どころ**: GitHub の URL（リポジトリか `/tree/<ref>/<path>`。ref は足すときに commit へ直して固定）・ライブラリ（登録した集まりの木を API で読む・1 日覚える・名前はフォルダ名で、説明は取り込んでから）・手元のフォルダ（`files.service.resolve` と同じ検証・直下に SKILL.md・管理領域は不可。指紋 `local-<12桁>` を版とし、取り込む直前に変わっていないか確かめる。精密検査の対象外）。リポジトリの直下に SKILL.md があるものは取り込めない（`fetch.extract` の subpath が要る形。フォルダに入れた形だけ）。
+> - **更新**: 「更新を確かめる」は押したときだけ GitHub の API で新しい commit（手元のフォルダは指紋）を見る。見つかっても入れ替えず**候補**として覚える（目録の導入の道は固定の版のまま・候補を黙って入れない）。候補の版は隔離へ取り、**前の版との差分**（足した・消した・変わったファイルと変わった行。差分の中の所見を上に）を出し、全部を検査し直し（LLM は全部読む）、許可をやり直して入れ替える（許可は引き継がない）。入れ替えても前の版を 1 つ残し、ハッシュが合えば戻せる（それより古い版は回収）。
+> - **Papercraft** は目録（`catalog.EXTERNAL`）に commit 固定で載せた（導入は利用者が画面で押す）。three.js の管理領域への置き方は段 5。
+> - 設計との違い: ① API は `/skills/intake/{id}` ではなく既存の `/skills/{id}/…` を広げた（足したスキルも id を持つため）。足す API は `POST /skills/custom`、調べる API は `POST /skills/sources/github|folder`・`GET /skills/libraries[/{owner}/{repo}]`。② 「部品（three.js）の更新」は段 5。
+
 ## 12. 利用者の決定（2026-12-02）
 
 設計の時点で尋ねた 8 点への、利用者の決定。

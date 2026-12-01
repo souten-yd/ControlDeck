@@ -13,7 +13,7 @@ from app.audit import service as audit
 from app.database import get_db
 from app.models import User
 from app.security.deps import require_permission
-from app.skills import checks, registry
+from app.skills import checks, registry, sources
 
 router = APIRouter(prefix="/skills", tags=["skills"])
 
@@ -34,13 +34,159 @@ class DeepCheckBody(BaseModel):
     cli: str = Field(pattern="^(claude|codex)$")
 
 
-def _fail(exc: registry.SkillError) -> HTTPException:
+class GithubPreviewBody(BaseModel):
+    url: str = Field(min_length=1, max_length=500)
+
+
+class FolderPreviewBody(BaseModel):
+    path: str = Field(min_length=1, max_length=1000)
+
+
+class CustomBody(BaseModel):
+    source: str = Field(pattern="^(github|folder)$")
+    repository: str = ""
+    ref: str = ""            # branch・tag・commit。取り込み時に commit（40 桁）へ直して固定する
+    path: str = ""
+    folder: str = ""
+
+
+class LibraryBody(BaseModel):
+    repository: str = Field(min_length=3, max_length=200)
+
+
+def _fail(exc: Exception) -> HTTPException:
     return HTTPException(status_code=400, detail=str(exc))
 
 
 @router.get("")
 def list_skills(user: User = Depends(require_permission("settings.manage"))):
     return {"items": registry.list_skills()}
+
+
+@router.post("/sources/github")
+def preview_github(body: GithubPreviewBody, request: Request, db: Session = Depends(get_db),
+                   user: User = Depends(require_permission("settings.manage"))):
+    """GitHub の URL の中にあるスキル（SKILL.md のあるフォルダ）を調べる。GitHub の API の読み取りだけ。取り込みはしない。"""
+    try:
+        result = sources.preview_github(body.url)
+    except sources.SourceError as exc:
+        raise _fail(exc) from exc
+    audit.record(db, "skill.source_preview", user=user, resource_type="skill", resource_id="github", request=request,
+                 metadata={"repository": result["repository"], "commit": result["commit"], "found": len(result["skills"])})
+    return result
+
+
+@router.post("/sources/folder")
+def preview_folder(body: FolderPreviewBody, user: User = Depends(require_permission("settings.manage"))):
+    """手元のフォルダを確かめる（Files の許可ルートの中・直下に SKILL.md）。外へは何も送らない。"""
+    try:
+        folder = sources.validate_folder(body.path, forbidden=registry.skills_root())
+        return {"path": str(folder), "name": folder.name, "id": sources.skill_slug(folder.name),
+                "fingerprint": sources.folder_fingerprint(folder)}
+    except sources.SourceError as exc:
+        raise _fail(exc) from exc
+
+
+@router.get("/libraries")
+def libraries(user: User = Depends(require_permission("settings.manage"))):
+    return {"items": sources.libraries(registry.skills_root()), "defaults": list(sources.DEFAULT_LIBRARIES)}
+
+
+@router.post("/libraries")
+def add_library(body: LibraryBody, request: Request, db: Session = Depends(get_db),
+                user: User = Depends(require_permission("settings.manage"))):
+    try:
+        items = sources.add_library(registry.skills_root(), body.repository)
+    except sources.SourceError as exc:
+        raise _fail(exc) from exc
+    audit.record(db, "skill.library_add", user=user, resource_type="skill", resource_id=body.repository, request=request)
+    return {"items": items}
+
+
+@router.delete("/libraries")
+def remove_library(repository: str, request: Request, db: Session = Depends(get_db),
+                   user: User = Depends(require_permission("settings.manage"))):
+    items = sources.remove_library(registry.skills_root(), repository)
+    audit.record(db, "skill.library_remove", user=user, resource_type="skill", resource_id=repository, request=request)
+    return {"items": items}
+
+
+@router.get("/libraries/{owner}/{repo}")
+def library_listing(owner: str, repo: str, request: Request, refresh: bool = False,
+                    db: Session = Depends(get_db), user: User = Depends(require_permission("settings.manage"))):
+    """ライブラリの一覧（GitHub の API で木を読む・1 日覚える）。"""
+    try:
+        result = sources.library_listing(registry.skills_root(), f"{owner}/{repo}", refresh=refresh)
+    except sources.SourceError as exc:
+        raise _fail(exc) from exc
+    if not result.get("cached"):
+        audit.record(db, "skill.library_read", user=user, resource_type="skill", resource_id=f"{owner}/{repo}", request=request,
+                     metadata={"commit": result["commit"], "found": len(result["skills"])})
+    return result
+
+
+@router.post("/custom")
+def add_custom(body: CustomBody, request: Request, db: Session = Depends(get_db),
+               user: User = Depends(require_permission("settings.manage"))):
+    """出どころ（GitHub の URL・ライブラリ・手元のフォルダ）から選んだスキルを一覧へ足す。branch・tag は commit に直して固定する。
+    取り込み・検査・許可は、足した後に結果の画面で進める（導入はまだしない）。"""
+    try:
+        if body.source == "github":
+            resolved = sources.resolve_git(body.repository, body.ref, body.path)
+            result = registry.add_custom(source="git", repository=resolved["repository"], ref=resolved["ref"], path=resolved["path"],
+                                         ref_name=body.ref if len(body.ref) != 40 else "", by=user.username)
+        else:
+            result = registry.add_custom(source="folder", origin_path=body.folder, by=user.username)
+    except (registry.SkillError, sources.SourceError) as exc:
+        raise _fail(exc) from exc
+    audit.record(db, "skill.add", user=user, resource_type="skill", resource_id=result["id"], request=request,
+                 metadata={"source": body.source, "repository": result.get("repository"), "installed_ref": "",
+                           "version": result.get("available_version"), "origin_path": result.get("origin_path")})
+    return result
+
+
+@router.post("/check-updates")
+async def check_updates(request: Request, db: Session = Depends(get_db),
+                        user: User = Depends(require_permission("settings.manage"))):
+    """導入済みの外のスキルに新しい版があるか確かめる（GitHub の API の読み取りだけ。見つかっても入れ替えない）。"""
+    results = await asyncio.to_thread(registry.check_updates)
+    audit.record(db, "skill.check_update", user=user, resource_type="skill", resource_id="*", request=request,
+                 metadata={"results": {r["id"]: r["state"] for r in results}})
+    return {"items": results}
+
+
+@router.post("/{skill_id}/check-update")
+async def check_update(skill_id: str, request: Request, db: Session = Depends(get_db),
+                       user: User = Depends(require_permission("settings.manage"))):
+    try:
+        result = await asyncio.to_thread(registry.check_update, skill_id)
+    except registry.SkillError as exc:
+        raise _fail(exc) from exc
+    audit.record(db, "skill.check_update", user=user, resource_type="skill", resource_id=skill_id, request=request,
+                 metadata={"state": result["state"]})
+    return result
+
+
+@router.get("/{skill_id}/diff")
+def diff(skill_id: str, user: User = Depends(require_permission("settings.manage"))):
+    """導入済みの版と、取り込んだ新しい版（隔離）の差分。"""
+    try:
+        return registry.diff(skill_id)
+    except registry.SkillError as exc:
+        raise _fail(exc) from exc
+
+
+@router.post("/{skill_id}/rollback")
+def rollback(skill_id: str, request: Request, db: Session = Depends(get_db),
+             user: User = Depends(require_permission("settings.manage"))):
+    """更新で置き換えた 1 つ前の版へ戻す。"""
+    try:
+        result = registry.rollback(skill_id)
+    except registry.SkillError as exc:
+        raise _fail(exc) from exc
+    audit.record(db, "skill.rollback", user=user, resource_type="skill", resource_id=skill_id, request=request,
+                 metadata={"version": result.get("installed_version"), "ref": result.get("installed_ref")})
+    return result
 
 
 @router.post("/{skill_id}/intake")

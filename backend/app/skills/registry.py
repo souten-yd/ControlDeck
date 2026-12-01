@@ -30,14 +30,16 @@ import re
 import shutil
 import tempfile
 import threading
-from dataclasses import asdict
+import difflib
+import hashlib
+from dataclasses import asdict, replace
 from datetime import datetime, timezone
 from pathlib import Path
 from collections.abc import Callable
 from typing import ParamSpec, TypeVar
 
 from app.config import data_dir
-from app.skills import catalog, fetch, scan
+from app.skills import catalog, fetch, scan, sources
 from app.skills.scan import combine
 
 _LOCK = threading.RLock()
@@ -106,11 +108,41 @@ def _write_state(state: dict) -> None:
     os.replace(temp, path)
 
 
-def _entry(skill_id: str) -> catalog.SkillEntry:
+def _custom_entry(record: dict) -> catalog.SkillEntry:
+    return catalog.SkillEntry(
+        id=str(record["id"]), name=str(record.get("name") or record["id"]), summary=str(record.get("summary") or ""),
+        version=str(record["version"]), source=str(record["source"]), repository=str(record.get("repository") or ""),
+        ref=str(record.get("ref") or ""), subpaths=tuple(record.get("subpaths") or ()), license=str(record.get("license") or ""),
+        custom=True, origin_path=str(record.get("origin_path") or ""))
+
+
+def all_entries() -> list[catalog.SkillEntry]:
+    """目録（ControlDeck が commit を固定したもの）と、利用者が足したもの（state.json の custom）。"""
+    custom = [_custom_entry(r) for r in (_read_state().get("custom") or {}).values() if isinstance(r, dict) and r.get("id")]
+    return [*catalog.ALL, *custom]
+
+
+def _base_entry(skill_id: str) -> catalog.SkillEntry:
     found = catalog.BY_ID.get(skill_id)
-    if found is None:
+    if found is not None:
+        return found
+    record = (_read_state().get("custom") or {}).get(skill_id)
+    if not isinstance(record, dict):
         raise SkillError(f"未知のskillです: {skill_id}")
-    return found
+    return _custom_entry(record)
+
+
+def _candidate_version(base: catalog.SkillEntry, ref: str) -> str:
+    return ref[:12] if base.custom else f"{base.version.split('+')[0]}+{ref[:7]}"
+
+
+def _entry(skill_id: str) -> catalog.SkillEntry:
+    """取り込み・検査・許可の対象。更新の候補（新しい commit）が見つかっていれば、その版を指す。"""
+    base = _base_entry(skill_id)
+    candidate = (_read_state().get("candidates") or {}).get(skill_id)
+    if isinstance(candidate, dict) and candidate.get("ref") and base.source in ("git", "folder"):
+        return replace(base, ref=str(candidate["ref"]), version=str(candidate["version"]))
+    return base
 
 
 def _install_dir(skill_id: str, version: str) -> Path:
@@ -146,6 +178,18 @@ def _fill_quarantine(entry: catalog.SkillEntry, content: Path) -> None:
     """取り込む。外から取るものは外への出口の関所（fetch.download）だけを通す。git の subprocess は使わない。"""
     if entry.source == "bundled":
         _copy_bundled(entry, content)
+        return
+    if entry.source == "folder":
+        try:
+            folder = sources.validate_folder(entry.origin_path, forbidden=skills_root())
+            if sources.folder_fingerprint(folder) != entry.ref:
+                raise SkillError("フォルダの中身が、確かめたときから変わっています。「更新を確かめる」からやり直してください")
+            content.mkdir(parents=True)
+            shutil.copytree(folder, content / folder.name, symlinks=True)
+        except sources.SourceError as exc:
+            raise SkillError(f"フォルダを取り込めません: {exc}") from exc
+        except OSError as exc:
+            raise SkillError(f"フォルダの写しに失敗しました: {exc}") from exc
         return
     try:
         data = fetch.download(entry.repository, entry.ref)
@@ -232,6 +276,39 @@ def _read_record(directory: Path) -> dict:
     return raw if isinstance(raw, dict) else {}
 
 
+def _frontmatter(content: Path) -> dict:
+    """取り込んだ SKILL.md の frontmatter（name・description）。読めなければ空。"""
+    import yaml
+
+    for doc in sorted(content.glob("*/SKILL.md"))[:1] or [content / "SKILL.md"]:
+        try:
+            text = doc.read_text(encoding="utf-8")
+            if text.startswith("---"):
+                loaded = yaml.safe_load(text.split("---", 2)[1])
+                return loaded if isinstance(loaded, dict) else {}
+        except (OSError, ValueError, yaml.YAMLError, IndexError):
+            return {}
+    return {}
+
+
+def _remember_meta(entry: catalog.SkillEntry, content: Path) -> None:
+    """足したスキルは、取り込んで初めて説明が分かる。画面の一覧に出すため、SKILL.md の description を覚える。"""
+    meta = _frontmatter(content)
+    description = " ".join(str(meta.get("description") or "").split())[:300]
+    license_name = str(meta.get("license") or "")[:60]
+    state = _read_state()
+    custom = dict(state.get("custom") or {})
+    record = dict(custom.get(entry.id) or {})
+    if not record:
+        return
+    if description:
+        record["summary"] = description
+    if license_name and not record.get("license"):
+        record["license"] = license_name
+    custom[entry.id] = record
+    _write_state({**state, "custom": custom})
+
+
 def _intake(entry: catalog.SkillEntry, by: str) -> dict:
     """隔離の置き場へ取り込み、静的に検査して、結果を record.json に残す（導入はしない）。"""
     qdir = _quarantine_dir(entry)
@@ -242,7 +319,9 @@ def _intake(entry: catalog.SkillEntry, by: str) -> dict:
         _fill_quarantine(entry, content)
         if not has_skill_document(content):
             raise SkillError("取得した中に SKILL.md がありません")
-        report = scan.scan(content, collection=entry.source == "git", name=entry.id)
+        report = scan.scan(content, collection=entry.source in ("git", "folder"), name=entry.id)
+        if entry.custom:
+            _remember_meta(entry, content)
         ordered = sorted(report.findings, key=lambda f: (-scan.ORDER[f.severity], f.file, f.line))
         record = {
             "id": entry.id, "key": qdir.name, "source": entry.source, "repository": entry.repository,
@@ -296,7 +375,7 @@ def _approve(entry: catalog.SkillEntry, *, acknowledge: bool, by: str, via: str,
         raise SkillError("この取り込みは許可済みです。もう一度取り込んでください")
     if scan.tree_hash(content) != record.get("tree_sha256"):
         raise SkillError("隔離している間に中身が変わりました。取り込み直してください")
-    report = scan.scan(content, collection=entry.source == "git", name=entry.id)
+    report = scan.scan(content, collection=entry.source in ("git", "folder"), name=entry.id)
     if report.tree_sha256 != record.get("tree_sha256"):
         raise SkillError("検査した中身と一致しません。取り込み直してください")
     # 静的はいま検査し直した結果、LLM・箱・精密検査は記録した結果（同じハッシュのものだけ）を合わせる
@@ -344,7 +423,20 @@ def _approve(entry: catalog.SkillEntry, *, acknowledge: bool, by: str, via: str,
                 "grants": grants,
                 "approved_by": by, "approved_via": via,
             }
-            _write_state({**state, "installed": installed})
+            # 更新のとき: 前の版は残し、戻せるようにする（許可は引き継がない。上の grants は今回の許可）
+            if previous.get("version") and previous["version"] != entry.version:
+                installed[entry.id]["previous"] = {k: v for k, v in previous.items() if k != "previous"}
+            elif previous.get("previous"):
+                installed[entry.id]["previous"] = previous["previous"]
+            base_ref = catalog.BY_ID[entry.id].ref if entry.id in catalog.BY_ID else ""
+            if entry.custom or (entry.source == "git" and entry.ref != base_ref):
+                installed[entry.id]["user_ref"] = True      # 目録の固定より新しい版を、利用者が許可して入れた
+            custom = dict(state.get("custom") or {})
+            if entry.id in custom:
+                custom[entry.id] = {**custom[entry.id], "ref": entry.ref, "version": entry.version}
+            candidates = {k: v for k, v in (state.get("candidates") or {}).items()
+                          if k != entry.id or v.get("ref") != entry.ref}
+            _write_state({**state, "installed": installed, "custom": custom, "candidates": candidates})
         except Exception:
             if target.exists():
                 target.replace(staging)
@@ -352,6 +444,10 @@ def _approve(entry: catalog.SkillEntry, *, acknowledge: bool, by: str, via: str,
                 backup.replace(target)
             raise
         _cleanup(backup)
+        keep = {entry.version, str((installed[entry.id].get("previous") or {}).get("version") or "")}
+        for old_dir in target.parent.iterdir():       # 戻せる 1 つ前の版だけ残し、古い版は回収する
+            if old_dir.is_dir() and not old_dir.name.startswith(".") and old_dir.name not in keep:
+                _cleanup(old_dir)
     finally:
         _cleanup(staging)
     record.update(status="approved", approved_by=by, approved_at=_now(), approved_via=via)
@@ -389,6 +485,11 @@ def scan_result(skill_id: str, *, files: bool = False) -> dict:
     view["deep_scope"] = {"ok": ok, "reason": reason}
     view["deep_ng"] = (_read_state().get("deep_ng") or {}).get(f"{entry.id}:{record.get('tree_sha256')}")
     view["license"], view["repository"], view["origin"] = entry.license, entry.repository, entry.source
+    installed = (_read_state().get("installed") or {}).get(entry.id) or {}
+    view["update_from"] = ({"version": installed.get("version"), "ref": installed.get("ref")}
+                           if installed.get("version") and installed.get("version") != entry.version else None)
+    view["diff_available"] = bool(view["update_from"] and content.is_dir())
+    view["custom"] = entry.custom
     return view
 
 
@@ -504,7 +605,9 @@ def install(skill_id: str, *, by: str = "") -> dict:
     要確認は目録の固定を許可とみなして進める（画面で所見を読ませる許可は段 2 で付ける。段 1 では導入済みの
     blender-skills の入れ直しを止めないため）。利用者が足す URL・フォルダ（段 3）はこの道を使わず `approve` を通す。
     """
-    entry = _entry(skill_id)
+    entry = _base_entry(skill_id)
+    if entry.custom:
+        raise SkillError("足したスキルは、検査結果の画面で所見を読んで許可してください")
     _intake(entry, by)
     return _approve(entry, acknowledge=True, by=by, via="catalog")
 
@@ -561,19 +664,23 @@ def set_enabled(skill_id: str, enabled: bool) -> dict:
 def remove(skill_id: str) -> dict:
     """消す。実体も記録も残さない。"""
     entry = _entry(skill_id)
+    before = status(entry.id)
     target = _contained(_versions_root() / entry.id)
     state = _read_state()
     installed = dict(state.get("installed") or {})
     installed.pop(entry.id, None)
     state["installed"] = installed
+    state["custom"] = {k: v for k, v in (state.get("custom") or {}).items() if k != entry.id}      # 足したスキルは一覧からも消す
+    state["candidates"] = {k: v for k, v in (state.get("candidates") or {}).items() if k != entry.id}
     _write_state(state)
     if target.exists():
         shutil.rmtree(target)
     quarantine = _contained(skills_root() / "quarantine" / entry.id)
     if quarantine.exists():
         shutil.rmtree(quarantine)
+    if entry.custom:        # 足したスキルは一覧からも消える
+        return {**before, "installed": False, "enabled": False, "effective": False}
     return status(entry.id)
-
 
 def status(skill_id: str) -> dict:
     entry = _entry(skill_id)
@@ -583,7 +690,16 @@ def status(skill_id: str) -> dict:
     present = bool(path and path.is_dir())
     readiness = _readiness(entry, path if present else None)
     check = integrity(entry.id) if present else "missing"
+    candidate = (_read_state().get("candidates") or {}).get(entry.id) or None
+    previous = record.get("previous") or None
     return {
+        "custom": entry.custom,
+        "origin_path": entry.origin_path,
+        "subpaths": list(entry.subpaths),
+        "installed_ref": str(record.get("ref") or ""),
+        "candidate": ({"ref": candidate["ref"], "version": candidate["version"], "checked_at": candidate.get("checked_at", "")}
+                      if candidate else None),
+        "previous": ({"version": previous.get("version"), "ref": previous.get("ref")} if previous else None),
         "id": entry.id,
         "name": entry.name,
         "summary": entry.summary,
@@ -595,7 +711,7 @@ def status(skill_id: str) -> dict:
         "installed_version": installed_version if present else "",
         "installed": present,
         "enabled": present and bool(record.get("enabled")),
-        "update_available": present and installed_version != entry.version,
+        "update_available": present and (bool(candidate) or (not record.get("user_ref") and installed_version != entry.version)),
         "installed_at": str(record.get("installed_at") or ""),
         "execution": readiness,
         "integrity": check,
@@ -616,7 +732,7 @@ def _readiness(entry: catalog.SkillEntry, path: Path | None) -> dict[str, object
 
 
 def list_skills() -> list[dict]:
-    return [status(entry.id) for entry in catalog.ALL]
+    return [status(entry.id) for entry in all_entries()]
 
 
 def enabled_paths() -> list[str]:
@@ -626,7 +742,7 @@ def enabled_paths() -> list[str]:
     OpenCode は黙って無視するので、こちらで落としておく。
     """
     values: list[str] = []
-    for entry in catalog.ALL:
+    for entry in all_entries():
         record = (_read_state().get("installed") or {}).get(entry.id) or {}
         if not record.get("enabled"):
             continue
@@ -641,3 +757,190 @@ def enabled_paths() -> list[str]:
         if path.is_dir() and _readiness(entry, path)["state"] == "ready":
             values.append(str(_contained(path / "runtime") if entry.adapter else path))
     return values
+
+
+# ---------------------------------------------------------------- 出どころを広げる（段 3）
+@_mutating
+def add_custom(*, source: str, repository: str = "", ref: str = "", path: str = "", ref_name: str = "",
+               origin_path: str = "", by: str = "") -> dict:
+    """利用者が足すスキルを一覧へ載せる（取り込み・導入はしない）。GitHub は commit（40 桁）に固定した後の値だけを受ける。
+    いずれも、取り込み → 3 つの検査 → 画面 → 許可（approve）の道を通る。目録の導入ボタンの道（install）は使えない。"""
+    try:
+        if source == "git":
+            fetch.github_slug(repository)
+            if not re.fullmatch(r"[0-9a-f]{40}", ref) or not path.strip("/") or ".." in path.split("/"):
+                raise SkillError("commit（40 桁）とフォルダの道が要ります")
+            clean = path.strip("/")
+            name = sources.display_name(clean)
+            record_ref, version, origin = ref, ref[:12], ""
+            subpaths: tuple[str, ...] = (clean,)
+        elif source == "folder":
+            folder = sources.validate_folder(origin_path, forbidden=skills_root())
+            name, subpaths = folder.name, ()
+            record_ref = version = sources.folder_fingerprint(folder)
+            origin, repository = str(folder), ""
+        else:
+            raise SkillError("出どころは github か folder です")
+        skill_id = sources.skill_slug(name)
+    except (fetch.FetchError, sources.SourceError) as exc:
+        raise SkillError(str(exc)) from exc
+    if skill_id in catalog.BY_ID:
+        base = catalog.BY_ID[skill_id]
+        if source == "git" and base.repository == repository and subpaths == base.subpaths:
+            raise SkillError(f"目録にあります（{base.name}）。一覧の「検査して導入」から入れてください")
+        raise SkillError(f"{skill_id} は目録のスキルの名前です。別の名前のフォルダで取り込んでください")
+    state = _read_state()
+    custom = dict(state.get("custom") or {})
+    existing = custom.get(skill_id)
+    same = existing and existing.get("source") == source and existing.get("repository") == repository \
+        and tuple(existing.get("subpaths") or ()) == subpaths and existing.get("origin_path") == origin
+    if existing and not same:
+        raise SkillError(f"同じ名前（{skill_id}）の別の出どころのスキルがあります。先にそちらを削除してください")
+    if existing and (state.get("installed") or {}).get(skill_id):
+        raise SkillError("導入済みです。「更新を確かめる」から新しい版を取ってください")
+    custom[skill_id] = {
+        **(existing or {}), "id": skill_id, "name": name, "source": source, "repository": repository, "subpaths": list(subpaths),
+        "origin_path": origin, "ref": record_ref, "version": version, "ref_name": ref_name,
+        "summary": (existing or {}).get("summary") or "（取り込むと説明が出ます）", "added_by": by, "added_at": _now(),
+    }
+    _write_state({**state, "custom": custom})
+    return status(skill_id)
+
+
+@_mutating
+def _set_candidate(skill_id: str, ref: str | None) -> dict:
+    base = _base_entry(skill_id)
+    state = _read_state()
+    candidates = dict(state.get("candidates") or {})
+    if ref is None:
+        candidates.pop(skill_id, None)
+    else:
+        candidates[skill_id] = {"ref": ref, "version": ref if base.source == "folder" else _candidate_version(base, ref),
+                                "checked_at": _now()}
+    _write_state({**state, "candidates": candidates})
+    return status(skill_id)
+
+
+def check_update(skill_id: str) -> dict:
+    """導入済みの外のスキルに、新しい版（GitHub の新しい commit・手元のフォルダの変更）があるか確かめる。見つかっても入れ替えない
+    （候補として覚えるだけ。取り込み・差分・再検査・許可は利用者が押して進める）。外へ出るのは GitHub の API の読み取りだけ。"""
+    base = _base_entry(skill_id)
+    installed = (_read_state().get("installed") or {}).get(skill_id)
+    if base.source not in ("git", "folder"):
+        return {"id": skill_id, "state": "not_applicable", "message": "同梱のスキルは ControlDeck の更新で変わります"}
+    if not installed:
+        return {"id": skill_id, "state": "not_installed", "message": "導入していません"}
+    try:
+        if base.source == "folder":
+            latest = sources.folder_fingerprint(sources.validate_folder(base.origin_path, forbidden=skills_root()))
+        else:
+            ref_name = str(((_read_state().get("custom") or {}).get(skill_id) or {}).get("ref_name") or "")
+            latest = sources.latest_commit(base.repository, ref_name)
+    except sources.SourceError as exc:
+        return {"id": skill_id, "state": "error", "message": str(exc)}
+    if latest == installed.get("ref"):
+        _set_candidate(skill_id, None)
+        return {"id": skill_id, "state": "current", "message": "最新です"}
+    result = _set_candidate(skill_id, latest)
+    return {"id": skill_id, "state": "update", "message": "新しい版があります", "candidate": result["candidate"]}
+
+
+def check_updates() -> list[dict]:
+    return [check_update(entry.id) for entry in all_entries()
+            if entry.source in ("git", "folder") and (_read_state().get("installed") or {}).get(entry.id)]
+
+
+_DIFF_FILES = 40
+_DIFF_LINES = 120
+_DIFF_TEXT_MAX = 200_000
+
+
+def _ledger(root: Path) -> dict[str, dict]:
+    """全ファイルの {相対パス: 種類・大きさ・ハッシュ}。symlink は先へ降りず、向き先をハッシュの代わりにする。"""
+    out: dict[str, dict] = {}
+    for current, dirs, names in os.walk(root, followlinks=False):
+        dirs.sort()
+        for name in sorted(names):
+            path = Path(current) / name
+            rel = path.relative_to(root).as_posix()
+            if path.is_symlink():
+                out[rel] = {"kind": "symlink", "size": 0, "sha": "link:" + os.readlink(path)}
+                continue
+            digest = hashlib.sha256()
+            with path.open("rb") as handle:
+                head = handle.read(16)
+                digest.update(head)
+                for chunk in iter(lambda: handle.read(1 << 20), b""):
+                    digest.update(chunk)
+            out[rel] = {"kind": scan.static.classify(path, head), "size": path.stat().st_size, "sha": digest.hexdigest()}
+    return out
+
+
+def _read_lines(path: Path) -> list[str]:
+    data = path.read_bytes()[:_DIFF_TEXT_MAX]
+    return data.decode("utf-8", "replace").splitlines()
+
+
+def diff(skill_id: str) -> dict:
+    """導入済みの版と、取り込んだ新しい版（隔離の中身）の差分。足した・消した・変わったファイルと、変わった行（文字のファイル）。"""
+    entry = _entry(skill_id)
+    installed = (_read_state().get("installed") or {}).get(entry.id) or {}
+    version = str(installed.get("version") or "")
+    if not version:
+        raise SkillError("導入済みの版がありません。差分は更新のときに出ます")
+    content = _quarantine_dir(entry) / "content"
+    if not content.is_dir():
+        raise SkillError("新しい版が隔離にありません。先に取り込んでください")
+    old_root = _install_dir(entry.id, version)
+    if entry.adapter:
+        old_root = old_root / "upstream"      # adapter は上流の中身を upstream/ へ置く
+    if not old_root.is_dir():
+        raise SkillError("導入済みの版の実体がありません")
+    before, after = _ledger(old_root), _ledger(content)
+    added = [{"path": p, **{k: after[p][k] for k in ("kind", "size")}} for p in after if p not in before]
+    removed = [{"path": p, **{k: before[p][k] for k in ("kind", "size")}} for p in before if p not in after]
+    changed, shown = [], 0
+    for rel in (p for p in after if p in before and after[p]["sha"] != before[p]["sha"]):
+        item = {"path": rel, "kind": after[rel]["kind"], "size_before": before[rel]["size"], "size_after": after[rel]["size"],
+                "added_lines": 0, "removed_lines": 0, "hunks": None}
+        if after[rel]["kind"] == "text" == before[rel]["kind"]:
+            old_lines, new_lines = _read_lines(old_root / rel), _read_lines(content / rel)
+            rows = [r for r in difflib.unified_diff(old_lines, new_lines, lineterm="", n=1)][2:]
+            item["added_lines"] = sum(1 for r in rows if r.startswith("+"))
+            item["removed_lines"] = sum(1 for r in rows if r.startswith("-"))
+            if shown < _DIFF_FILES:
+                item["hunks"], item["truncated"] = rows[:_DIFF_LINES], len(rows) > _DIFF_LINES
+                shown += 1
+        changed.append(item)
+    for entry_rows in (added,):
+        for item in entry_rows:       # 足した文字のファイルは、先頭の数行を見せる（全部は「中身を読む」で）
+            if item["kind"] == "text" and item["size"] <= _DIFF_TEXT_MAX and shown < _DIFF_FILES:
+                item["head"] = _read_lines(content / item["path"])[:20]
+                shown += 1
+    return {"from": {"version": version, "ref": installed.get("ref")}, "to": {"version": entry.version, "ref": entry.ref},
+            "added": added, "removed": removed, "changed": changed,
+            "unchanged": sum(1 for p in after if p in before and after[p]["sha"] == before[p]["sha"]),
+            "changed_paths": sorted([i["path"] for i in added] + [i["path"] for i in changed])}
+
+
+@_mutating
+def rollback(skill_id: str) -> dict:
+    """前の版へ戻す（更新で置き換えた 1 つ前の版が残っていて、ハッシュが合うときだけ）。戻す前の版が「前の版」になる。"""
+    entry = _entry(skill_id)
+    state = _read_state()
+    installed = dict(state.get("installed") or {})
+    current = dict(installed.get(entry.id) or {})
+    previous = current.get("previous")
+    if not previous or not previous.get("version"):
+        raise SkillError("戻せる前の版がありません")
+    path = _install_dir(entry.id, str(previous["version"]))
+    if not path.is_dir() or scan.tree_hash(path) != previous.get("tree_sha256"):
+        raise SkillError("前の版の実体が無いか、書き換わっているため戻せません")
+    restored = {**previous, "enabled": bool(current.get("enabled", True)), "previous": {k: v for k, v in current.items() if k != "previous"},
+                "rolled_back_at": _now()}
+    installed[entry.id] = restored
+    custom = dict(state.get("custom") or {})
+    if entry.id in custom:
+        custom[entry.id] = {**custom[entry.id], "ref": restored.get("ref"), "version": restored["version"]}
+    _write_state({**state, "installed": installed, "custom": custom})
+    return status(entry.id)
