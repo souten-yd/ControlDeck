@@ -20,6 +20,7 @@ from app.addons.ops_tools import (  # noqa: F401 — *_TOOL は route_map / rout
 )
 from app.audit import service as audit
 from app.database import get_db
+from app.knowledge import noesis_tools
 from app.models import User
 from app.project_lab import service as project_lab
 from app.security.deps import user_permissions
@@ -504,35 +505,65 @@ async def _run_knowledge(arguments: dict[str, Any]) -> dict:
             "sources": [{"label": s["label"], "title": s["title"]} for s in built.sources]}
 
 
-NEWS_KNOWLEDGE_TOOL = "control_deck.news_knowledge"
+NOESIS_SEARCH_TOOL, NOESIS_READ_TOOL, NOESIS_CHANGES_TOOL = noesis_tools.SEARCH_TOOL, noesis_tools.READ_TOOL, noesis_tools.CHANGES_TOOL      # route_map・route_verify が *_TOOL を拾う
+NOESIS_TOOLS = (NOESIS_SEARCH_TOOL, NOESIS_READ_TOOL, NOESIS_CHANGES_TOOL)
 
 
-def _news_knowledge_tool() -> dict[str, Any]:
-    return {
-        "name": NEWS_KNOWLEDGE_TOOL,
-        "description": (
-            "Noesis の Things（技術・製品・組織・人）のカードを引く: 概要・別名・関係（上位・下位・仲間・使う・置き換え）・主張と根拠の記事・変化と矛盾。"
-            "ニュースや技術動向の言葉の言い換え・関連語を知りたいときに使う。公開の区分だけを返す。ハブとつながっていなければ空。"
-        ),
-        "inputSchema": {
-            "type": "object", "additionalProperties": False, "required": ["query"],
-            "properties": {"query": {"type": "string", "minLength": 1, "maxLength": 500, "description": "探す内容。例: llama.cpp の代わりになるもの"}},
+def _noesis_tool_definitions() -> list[dict[str, Any]]:
+    """Noesis（ハブ）の道具 3 本: 見つける → 開く → 変化を見る。中身は knowledge/noesis_tools.py（旧 news_knowledge を吸収）。公開の区分だけ。"""
+    return [
+        {
+            "name": noesis_tools.SEARCH_TOOL,
+            "description": (
+                "Noesis（ニュース・技術動向の蓄積）を探す。最近の出来事・記事・物（製品・組織・技術）を日本語・英語で引く最初の入口。"
+                "短い一覧を返す: 各行は「ref 日付 出どころ | 題 — 要点」。ref は記事 d123・物 t45・出来事 e6。続きは noesis_read に ref を渡して掘る。変化・数値は noesis_changes。"
+                "since は 7d・2w・2026-11-20 の形。誤りのときは is_error と fix（直し方）が返る。公開の区分だけ。"
+            ),
+            "inputSchema": {
+                "type": "object", "additionalProperties": False, "required": ["query"],
+                "properties": {
+                    "query": {"type": "string", "minLength": 1, "maxLength": 500, "description": "探す内容。例: llama.cpp の最近のリリース"},
+                    "kinds": {"type": "array", "items": {"type": "string", "enum": list(noesis_tools.KINDS)}, "description": "article=記事・thing=物・event=出来事。省くと全部"},
+                    "since": {"type": "string", "description": "この日以降。7d・2w・2026-11-20"},
+                    "until": {"type": "string", "description": "この日まで"},
+                    "limit": {"type": "integer", "minimum": 1, "maximum": noesis_tools.LIMIT_MAX, "description": f"件数（既定 {noesis_tools.LIMIT_DEFAULT}）"},
+                },
+            },
         },
-    }
+        {
+            "name": noesis_tools.READ_TOOL,
+            "description": (
+                "noesis_search などが返した ref の中身を読む。記事 d123=要約・URL・物・出来事・主張（detailed で本文の頭）、物 t45=カード（概要・別名・関係・主張）、出来事 e6=要約と記事の一覧。"
+                "ref の形が違うと is_error と正しい例が返る。detail=concise（既定・短い）か detailed（長い）。公開の区分だけ。"
+            ),
+            "inputSchema": {
+                "type": "object", "additionalProperties": False, "required": ["ref"],
+                "properties": {"ref": {"type": "string", "description": "d123・t45・e6 のどれか"},
+                               "detail": {"type": "string", "enum": ["concise", "detailed"], "description": "長さ。既定 concise"}},
+            },
+        },
+        {
+            "name": noesis_tools.CHANGES_TOOL,
+            "description": (
+                "物（製品・組織・技術）の「いつから何が変わったか」を引く: 新しい主張・数値の変化・関係・版・出来事・変化点。since 省略は 7 日前から。"
+                "metric（例 tok/s・stars）か cond（例 hw:R9700,quant:Q4_K_M）を渡すと条件つきの数値の比較も付く（条件違いは平均しない）。物は名前か t45。公開の区分だけ。"
+            ),
+            "inputSchema": {
+                "type": "object", "additionalProperties": False, "required": ["thing"],
+                "properties": {"thing": {"type": "string", "description": "物の名前か ref。例: llama.cpp・t6"},
+                               "since": {"type": "string", "description": "この日以降。7d・2w・2026-11-20（既定 7d）"},
+                               "metric": {"type": "string", "description": "数値の指標。例: tok/s"},
+                               "cond": {"type": "string", "description": "条件。例: hw:R9700,quant:Q4_K_M"}},
+            },
+        },
+    ]
 
 
-async def _run_news_knowledge(arguments: dict[str, Any]) -> dict:
-    """ハブへは読む API だけ（hub_link.call）。区分は公開のみ。件数・大きさの上限は hub_expand.news_cards。"""
+async def _run_noesis_tool(name: str, arguments: dict[str, Any]) -> dict:
+    """ハブへは読む API だけ（hub_link.call）。区分は公開のみ。誤りは is_error＋fix の本文で返す（橋が HTTP エラーを握りつぶすため）。"""
     import asyncio as _asyncio
 
-    from app.knowledge import hub_expand
-
-    query = arguments.get("query")
-    if set(arguments) != {"query"} or not isinstance(query, str) or not query.strip() or len(query) > 500:
-        raise HTTPException(status_code=422, detail="query（1〜500 文字）だけを渡してください")
-    out = await _asyncio.to_thread(hub_expand.news_cards, query.strip())
-    return {"text": out["text"] or "関係する Things は見つかりませんでした（ハブにつながっていないか、公開の記録に無い言葉です）。", "things": out["things"], "sources": out["sources"],
-            "truncated": out.get("truncated", False)}
+    return await _asyncio.to_thread(noesis_tools.run, name, arguments)
 
 
 # ---- Project Lab の実行の道具（P2a）。中身は project_lab の既存の関数を呼ぶだけ ----
@@ -1184,7 +1215,7 @@ async def list_tools(
         tools.append(_diagnostics_tool())
     if "workflows.run" in permissions:
         tools.append(_knowledge_tool())
-        tools.append(_news_knowledge_tool())
+        tools.extend(_noesis_tool_definitions())
     tools.extend(t for t in _lab_tools(permissions) if not (readonly_worker and t["name"] in _WORKER_WRITE_TOOLS))
     tools.extend(_nexarch_tools(claims.get("project_id"), permissions))
     level = ops_level(request, permissions, claims)
@@ -1278,10 +1309,10 @@ async def call_tool(
         if "workflows.run" not in permissions:
             raise HTTPException(status_code=404, detail="knowledge toolが見つかりません")
         return await _run_knowledge(body.arguments)
-    if body.name == NEWS_KNOWLEDGE_TOOL:
+    if body.name in NOESIS_TOOLS:
         if "workflows.run" not in permissions:
-            raise HTTPException(status_code=404, detail="news knowledge toolが見つかりません")
-        return await _run_news_knowledge(body.arguments)
+            raise HTTPException(status_code=404, detail="noesis toolが見つかりません")
+        return await _run_noesis_tool(body.name, body.arguments)
     if body.name == PROJECT_OUTPUT_GRANT_TOOL:
         project_id = claims.get("project_id")
         available = _project_output_tool(project_id, permissions)
