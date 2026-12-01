@@ -96,7 +96,9 @@ def run_suite(cfg: Config, suite: Suite, passthrough: list[str], *, timeout_s: f
     env = {k: v for k, v in os.environ.items() if k not in suite.env_unset}
     env.update({k: expand(v, tokens) for k, v in suite.env_set.items()})
     env.update({name: str(port) for name, port in ports.items()})
-    env.update({"TMPDIR": str(tmp_root), "TESTHARNESS_RUN_ID": run_id, "TESTHARNESS_ACTOR": actor, "CD_TEST_ACTOR": actor})
+    if suite.own_tmpdir:
+        env["TMPDIR"] = str(tmp_root)
+    env.update({"TESTHARNESS_RUN_ID": run_id, "TESTHARNESS_ACTOR": actor, "CD_TEST_ACTOR": actor})
     log = echo or print
     conn = ledger.connect(store)
     scope = f"{policy.scope_prefix}{run_id}"
@@ -268,6 +270,9 @@ def cmd_run(cfg: Config, args: argparse.Namespace, passthrough: list[str]) -> in
         print(_gate_text(conn, gate))
         # 失敗した試験があっても、関門が通る（前から・隔離中）なら 1 を返さない。時間切れ・中断・実行の失敗はそのまま返す。
         failed_only = all(ledger.latest_run(conn, i)["outcome"] in ("passed", "failed") for i in ids) if ids else True
+        if not failed_only:
+            # 結果の無い実行（収集の失敗・時間切れ・中断）は新旧の判定の対象外。最後の行が「合格」と読めないようにする
+            print("判定: 不合格（実行が最後まで終わっていません。時間切れ・中断・実行の失敗は新旧の判定の前に直す）")
         if worst == 1 and failed_only:
             worst = 0 if gate.passed else 1
         elif worst == 0 and not gate.passed:
