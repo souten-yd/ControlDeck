@@ -398,3 +398,32 @@ def test_catalog_readers_accept_docstring_comment_and_sidecar(tmp_path):
     py, ts, side = (catalog.read_catalog(tmp_path / n)[0] for n in ("t.py", "t.spec.ts", "t.test.toml"))
     assert (py.purpose, py.targets, py.basis) == ("何かを守る", ["feature:a", "route:b"], "2026-12-01")
     assert (ts.purpose, ts.targets) == ("画面を守る", ["api:GET /x"]) and side.targets == ["feature:z"]
+
+
+@pytest.mark.parametrize("own", [True, False])
+def test_own_tmpdir_false_keeps_the_callers_tmpdir(tmp_path, own, capsys):
+    """目的: suite の own_tmpdir=false で TMPDIR を実行ごとの長い置き場へ差し替えない（Unix ソケットの経路が 100 字を超える MediaForge の試験のため）。
+    根拠: 2026-12-02 T4。MediaForge の blender session 16 件が、囲いの TMPDIR（/tmp/mftest-…）のせいで「RFB socket root is too long」で落ちた。"""
+    repo = tmp_path / f"repo-{own}"
+    repo.mkdir()
+    (repo / "show.sh").write_text('#!/bin/sh\necho "TMP=$TMPDIR"\nexit 0\n')
+    (repo / "testharness.toml").write_text(
+        f'[harness]\nrepo = "t"\nstore = "{tmp_path / f"store-{own}"}"\nscope_prefix = "thunit-"\ntmp_prefix = "thunit-tmp-"\n\n'
+        f'[suite.s]\ncommand = ["sh", "show.sh"]\nresult = "exit-code"\nown_tmpdir = {str(own).lower()}\n')
+    code = cli.main(["--config", str(repo / "testharness.toml"), "run", "--suite", "s", "--timeout", "2"])
+    out = capsys.readouterr().out
+    assert code == 0, out
+    assert ("TMP=/tmp/thunit-tmp-" in out) is own
+
+
+def test_run_without_results_never_ends_with_a_passing_verdict(tmp_path, capsys):
+    """目的: 結果の無い実行（収集の失敗など）の最後の行が「判定: 合格」にならない。
+    根拠: 2026-12-02 T4。pytest が無い python で流した実行が、終了コード 1 なのに最後の行だけ「判定: 合格」と出た。"""
+    repo = tmp_path / "r"
+    repo.mkdir()
+    (repo / "testharness.toml").write_text(
+        f'[harness]\nrepo = "t"\nstore = "{tmp_path / "store"}"\nscope_prefix = "thunit-"\ntmp_prefix = "thunit-tmp-"\n\n'
+        '[suite.s]\ncommand = ["sh", "-c", "exit 3"]\nresult = "junit:{out}/none.xml"\n')
+    code = cli.main(["--config", str(repo / "testharness.toml"), "run", "--suite", "s", "--timeout", "2"])
+    out = capsys.readouterr().out
+    assert code == 1 and out.strip().splitlines()[-1].startswith("判定: 不合格"), out
