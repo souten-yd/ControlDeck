@@ -3,8 +3,8 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 344 ファイル、3723 テスト（目的の未記入 92 ファイル）
-- E2E: 168 spec、415 テスト
+- backend: 345 ファイル、3738 テスト（目的の未記入 92 ファイル）
+- E2E: 169 spec、417 テスト
 
 ## backend（backend/tests）
 
@@ -4653,6 +4653,26 @@
 - `test_the_process_still_stops_the_way_it_did_before` — 記録を取るために止まらなくなっては、直した意味が無い。
 - `test_shutdown_is_bounded_so_systemd_never_has_to_sigkill` — 停止は上限付きにする。接続が空くのを待ち続けない。
 
+### backend/tests/test_skill_assets.py
+
+目的: スキルが使う部品（Papercraft の three.js）の置き方・更新・渡し方（設計書 docs/design-skill-system.md 3 章・7.3・段 5。route: skills-asset-fetch）。 目的（何を守るか）: - 部品は npm の registry（registry.npmjs.org）の 1 つだけから、外への出口の関所経由で取る。registry の sha512（integrity）と合わない・ 配布先が想定と違う・最初の版の sha256 が目録の固定値と違うときは置かない。置いたファイルは読み取り専用。 - 更新は押したときだけ: 隔離へ取り、差分（版・大きさ・sha256・行）と静的な検査（新しく現れた書き方）を見せる。許可するまで入れ替えない。 要確認は確かめた印が要る。前の版は残り、ハッシュが合えば戻せる。 - 渡すのは本体を書き換えない「見え方」: 雛形の CDN の行が置き場への相対パスに変わり、本体（導入した上流の中身）は無傷。部品を更新・戻すと別の写しができる。 - capture.py が箱で動かないときは、動かないと言う（取得はしない）。 根拠: 利用者の決定 2026-12-02「three.js は版固定で置く。更新ボタンで更新できるように」。外への通信は全部差し替える（本物の取得はしない）。
+
+- `test_pinned_version_is_fetched_once_through_the_gate_and_stored_read_only`
+- `test_pinned_sha256_mismatch_is_refused`
+- `test_registry_integrity_mismatch_and_foreign_tarball_are_refused`
+- `test_unknown_asset_and_bad_version_are_rejected`
+- `test_update_shows_diff_and_installs_only_after_approval_and_can_roll_back`
+- `test_new_risky_pattern_needs_acknowledgement_and_a_failed_check_cannot_be_approved`
+- `test_update_is_noop_when_current_and_never_downgrades`
+- `test_quarantine_tampering_is_caught_and_discard_clears_it`
+- `test_tampering_after_install_is_detected_and_rollback_refuses_a_broken_previous`
+- `test_install_places_three_and_hands_over_a_rewritten_copy_leaving_the_installed_body_untouched`
+- `test_view_changes_when_three_is_updated_or_rolled_back_and_old_views_are_removed`
+- `test_a_template_that_does_not_match_fails_closed_and_a_missing_part_stops_handing_over`
+- `test_capture_is_reported_unavailable_when_a_part_is_missing_and_ready_when_all_exist`
+- `test_capture_probe_failure_is_unknown_not_ready`
+- `test_api_update_approve_rollback_with_audit`
+
 ### backend/tests/test_skill_checks.py
 
 目的: スキルの重い検査: ローカル LLM の読み取り・箱の試し・精密検査・判定の合成（設計書 docs/design-skill-system.md 段 2・2b）。 目的（何を守るか）: - 判定の合成の規則が試作の「3 つを重ねる」と同じであること。**箱の所見は単独で不合格にならない**（要確認止まり）。 LLM が読めなかった塊は要確認に落ちる（合格にしない）。古い（ハッシュの違う）層の結果は使わない。 - 精密検査: 不合格のときだけ・公開の出どころだけ・送る前に守る資料の関所を通す・symlink／実行ファイル／hooks／導入フック／Tag の隠し文は下げない・ NG は確定して押し直しで通せない・記録（押した人・担い手・モデル）と監査が残る。 - LLM は cloud:・auto を断り、載っているモデルだけを使う（載せ替えを起こさない）。 根拠: 設計書 8.2・8.6・12 章（利用者の決定 1・8。2026-12-02）／試作の評価 ~/ControlDeck-評価/2026-12-01-スキルの事前検査の試作.md （箱が害の無い npm を不合格にした誤検知 1 件。Tag の隠し文では LLM の返事が空になった）。 LLM・箱・CLI は試験では全部差し替える（本物の呼び出しはしない）。
@@ -6447,6 +6467,13 @@
 目的: 機能と拡張の「検索と収集」: Web 本文抽出（Trafilatura）の導入ボタン、取得先の設定（特許庁 API を含む）への入口、 分類ごとの「まとめて導入」。導入・まとめて導入は PyPI / npm から取得するので、ここでは押さない（見える・押せることまで）。 根拠: 2026-11-21 利用者「必要なコードやプラグインは、機能と拡張に導入ボタンと更新ボタンを付けて、個別管理・一括導入・更新」 「特許庁などからデータをダウンロードする API の設定はどこ？見当たらない」。 */
 
 - 機能と拡張: 検索と収集（${width}px）
+
+### frontend/e2e/skill-assets.spec.ts
+
+目的: 目的: 設定 →「スキル」の Papercraft の部品行（three.js）の「更新を確かめる」→ 差分 → 許可 → 入れ替え、前の版へ戻す、 台本（capture.py）が箱で動かないときの表示を守る（段 5）。 - 押したときだけ問い合わせる。差分（版・大きさ・変わった行）と検査の判定が出て、許可を押すまで入れ替わらない。 要確認は「確かめました」を付けるまで許可できない。不合格は許可できない。sha256 はエキスパートだけ。 - 確かめ済みの版と違う版には注意が出る。前の版へ戻せる。 - capture.py が使えない担い手では「この担い手では capture.py は使えません」が出る。 - 320px と 1280px・ライトとダークで横にはみ出さない。 根拠: 設計書 docs/design-skill-system.md 7.3・段 5 ／ 利用者の決定 2026-12-02（three.js は版固定・更新ボタンで更新）／ AGENTS.md の UI の決まり。 API は page.route で差し替える（npm へは出ない）。撮影: E2E_SHOT_DIR。
+
+- skill assets: update shows diff, approve swaps, rollback and capture note (${label}, ${scheme})
+- skill assets: a risky update needs acknowledgement and a failed one cannot be approved (${label}, ${scheme})
 
 ### frontend/e2e/skill-scan-report.spec.ts
 

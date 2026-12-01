@@ -6,6 +6,7 @@ import { ExpertHint, useExpert } from "../../components/ExpertSwitch";
 import { useToasts } from "../../stores";
 import { AddSkill } from "./AddSkill";
 import { SkillScanReport, VerdictBadge } from "./SkillScanReport";
+import { AssetInfo, CaptureNote, SkillAssets } from "./SkillAssets";
 
 /** OpenCode に読ませる手順書。「何を作るか」ではなく「作る前に何を決めるか」を持たせる。 */
 interface Skill {
@@ -29,6 +30,7 @@ interface Skill {
   installed_ref?: string;
   candidate?: { ref: string; version: string } | null;
   previous?: { version: string; ref: string } | null;
+  assets?: AssetInfo[];
 }
 interface UpdateResult { id: string; state: string; message: string }
 
@@ -261,6 +263,8 @@ export function RecommendedSkills() {
                 )}
               </div>
             </div>
+            {skill.installed && skill.assets?.map((a) => <SkillAssets key={a.name} skillId={skill.id} asset={a} />)}
+            {skill.installed && skill.id === "papercraft" && <CaptureNote skillId={skill.id} />}
             {report?.id === skill.id && (
               <SkillScanReport skill={skill} autoStart={report.auto} onClose={() => setReport(null)} />
             )}

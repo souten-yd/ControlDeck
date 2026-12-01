@@ -5,11 +5,11 @@
 地図に無いルート（ゲートウェイの呼び出し元・MCP の道具・通知の種類・外部への出口・tmux への送り込み）は `backend/tests/test_route_map.py` が落とす。`./deck.sh route-verify` は、地図がコードの実際（実在・逆向き・守りの裏付け・地図の外の出口）と合っているかも確かめる。
 秘密（鍵の値）は書かない。「どこに保存されるか」だけを書く。
 
-- ルート: 145 本、ノード: 53 個
+- ルート: 146 本、ノード: 53 個
 
 ## 検証の結果（`./deck.sh route-verify`）
 
-- 検査 814 件: 合格 814・既知の不合格 0・新しい不合格 0
+- 検査 823 件: 合格 823・既知の不合格 0・新しい不合格 0
 - 守りなしのルート: `dev-test-run`
 
 | 検査 | 合格 | 既知の不合格 | 新しい不合格 |
@@ -17,11 +17,11 @@
 | `egress_call_internal_only` | 10 | 0 | 0 |
 | `egress_internal_only` | 26 | 0 | 0 |
 | `gateway_caller_exists` | 5 | 0 | 0 |
-| `guard` | 336 | 0 | 0 |
+| `guard` | 339 | 0 | 0 |
 | `llm_call_is_mapped` | 14 | 0 | 0 |
 | `mcp_tool_exists` | 44 | 0 | 0 |
 | `notify_kind_exists` | 23 | 0 | 0 |
-| `owner_exists` | 356 | 0 | 0 |
+| `owner_exists` | 362 | 0 | 0 |
 
 ## 守りの印（guards）
 
@@ -330,7 +330,7 @@ flowchart LR
 | `nx-codex-usage` | 使用率のファイル（usage・Codex の記録） | backend（FastAPI） | file | Codex の sessions の記録（rollout）の最後の rate_limits を読む | `no_secrets` | `backend/app/commander/usage.py` | auth.json など鍵のファイルは読まない |
 | `nx-accounts` | backend（FastAPI） | CLI アカウントのフォルダ（ログインの鍵が入る） | file | CLI アカウントのフォルダを作る・消す・ログイン済みかをファイルの有無だけで判定 | `auth` `audit` `no_secrets` | `backend/app/commander/accounts.py`<br>`backend/app/commander/router.py` | 中身（auth.json・.credentials.json）は読まない・返さない |
 
-### 外部への通信の出口（22 本）
+### 外部への通信の出口（23 本）
 
 ```mermaid
 flowchart LR
@@ -341,9 +341,9 @@ flowchart LR
   github["GitHub"]
   models_mgmt["モデル管理"]
   hf["Hugging Face"]
+  pkg_registry["PyPI・npm"]
   news["ニュース機能"]
   knowledge["ナレッジ・特許・規格"]
-  pkg_registry["PyPI・npm"]
   google_sdk["Google の公式配布（dl.google.com。Android SDK の cmdline-tools と sdkmanager の取得先）"]
   news_hub["Noesis"]
   runtime_provider["内部の LLM の直結（runtime_provider。ゲートウェイの HTTP へ戻らず実インスタンスを叩く）"]
@@ -357,6 +357,7 @@ flowchart LR
   backend -->|"ext-runtime-fetch (egress)"| github
   backend -->|"skills-fetch (egress)"| github
   backend -->|"skills-source-api (egress)"| github
+  backend -->|"skills-asset-fetch (egress)"| pkg_registry
   backend -->|"ext-app-health (egress)"| web
   news -->|"ext-news-sources (egress)"| web
   knowledge -->|"ext-knowledge-sources (egress)"| web
@@ -383,6 +384,7 @@ flowchart LR
 | `ext-runtime-fetch` | backend（FastAPI） | GitHub | egress | ランタイムの導入物（llama.cpp などの GitHub Releases・SHA256SUMS・本体）と、音声認識・reranker・TTS のモデルの取得（Hugging Face・GitHub・PyPI の固定ホスト） | `ssrf_guard` `confidential` | `backend/app/models_mgmt/release_assets.py`<br>`backend/app/workflows/asr.py`<br>`backend/app/workflows/cpu_reranker.py`<br>`backend/app/speech/supertonic.py`<br>`backend/app/web_collector/egress.py` | 出口は egress.pinned_client: guarded transport（検査済みの IP へ接続）に加え、リダイレクトの各段も https と許可ホストの中だけ。以前は素の httpx（follow_redirects=True） |
 | `skills-fetch` | backend（FastAPI） | GitHub | egress | スキルの取り込み（GitHub の commit 固定の tarball。読むだけ。取り込んだものは隔離の置き場へ置き、静的な検査と管理者の許可の後でだけスキルの置き場へ入れる） | `ssrf_guard` `approval` `audit` | `backend/app/skills/fetch.py`<br>`backend/app/skills/registry.py`<br>`backend/app/skills/router.py`<br>`backend/app/skills/sources.py`<br>`backend/app/web_collector/egress.py` | 出口は egress.pinned_get_sync（宛先は github.com → codeload.github.com だけ・https・リダイレクトの各段も検査・上限 80MB）。段 3: 足したスキル（GitHub の URL・ライブラリ）と更新の新しい版もこの取得を通る（commit 固定・SKILL.md のあるフォルダだけ）。以前の registry._clone_git は git を subprocess で直に呼び、この関所を通っていなかった（docs/ISSUES.md）。ref は 40 桁の commit だけ（branch・tag は受けない）。展開は `..`・symlink 経由の書き込み・hardlink を断る。取得を始める操作は管理者（settings.manage）の POST /skills/{id}/intake か目録の導入だけで、監査（skill.intake・skill.approve）に残る |
 | `skills-source-api` | backend（FastAPI） | GitHub | egress | スキルの出どころの調べ（GitHub の API の読み取りだけ: branch・tag を commit に直す・木から SKILL.md のあるフォルダを一覧にする・更新の新しい commit の確認。ライブラリの一覧は 1 日覚える） | `ssrf_guard` `approval` `audit` | `backend/app/skills/fetch.py`<br>`backend/app/skills/sources.py`<br>`backend/app/skills/registry.py`<br>`backend/app/skills/router.py`<br>`backend/app/web_collector/egress.py` | 出口は egress.pinned_get_sync（宛先は api.github.com だけ・https・各段の検査・上限 8MB）。中身は取らない（取るのは skills-fetch の commit 固定の archive だけ）。GitHub の API は認証なしで 1 時間 60 回までなので、一覧は 1 日覚え、更新の確認は利用者が押したときだけ（自動では確かめない）。ライブラリの既定は anthropics/skills と obra/superpowers（足す・消すは管理者）。監査 skill.source_preview・skill.library_read・skill.check_update |
+| `skills-asset-fetch` | backend（FastAPI） | PyPI・npm | egress | スキルが使う部品（Papercraft の three.js）の取得: npm の registry だけ。最初の 1 回（目録が固定した r187）と、設定のスキルの欄の「更新」を押したときだけ | `ssrf_guard` `approval` `audit` | `backend/app/skills/assets.py`<br>`backend/app/skills/views.py`<br>`backend/app/skills/router.py`<br>`backend/app/skills/registry.py`<br>`backend/app/skills/capture_support.py`<br>`backend/app/web_collector/egress.py` | 出口は egress.pinned_get_sync（宛先は registry.npmjs.org だけ・https・各段の検査・メタデータ 2MB・tarball 40MB）。registry の dist.integrity（sha512）と tarball を照らし、使う 3 ファイル（three.module.js・three.core.js・LICENSE）だけを取り出す。最初の版は sha256 も目録の固定値と照らす（合わなければ置かない）。更新は自動では走らない（管理者 settings.manage が押したときだけ）: 隔離へ取る → 差分（版・大きさ・sha256・変わった行）→ 静的な検査（LLM は使わない）→ 許可で入れ替え。前の版は残し、戻せる。置いた部品は読み取り専用で、渡すときは skills/views.py が雛形の CDN の行を置き場への相対パスへ向けた写しを作る（本体は書き換えない・箱の許可リストに cdn は足さない）。capture_support はネットワークなしの箱を起こして playwright・Chrome・ffmpeg の有無を数えるだけ（何も取得しない）。監査 skill.asset_update・skill.asset_approve・skill.asset_rollback |
 | `ext-app-health` | backend（FastAPI） | 公開インターネット（Web・学術・フォーラム） | egress | 管理アプリのヘルスチェック（管理者が設定した http(s) の URL への GET。同じ機械・LAN が普通） | `ssrf_guard` `auth` | `backend/app/applications/health.py`<br>`backend/app/web_collector/egress.py` | 出口は egress.guarded_sync_client（PRIVATE_OK_POLICY）: LAN・ループバックは通すが、クラウドのメタデータ（169.254.x.x）へは出ない。リダイレクトは辿らない |
 | `ext-news-sources` | ニュース機能 | 公開インターネット（Web・学術・フォーラム） | egress | ニュースの取得（RSS・ページ・Google ニュース・画像） | `ssrf_guard` | `backend/app/news/sources.py`<br>`backend/app/news/probe.py`<br>`backend/app/news/gnews.py`<br>`backend/app/news/images.py`<br>`backend/app/news/sourcemgr.py` | 公開情報だけ。出口は guarded_client |
 | `ext-knowledge-sources` | ナレッジ・特許・規格 | 公開インターネット（Web・学術・フォーラム） | egress | 特許・論文の公開データ（EPO・USPTO・特許庁）の取り込み | `ssrf_guard` `no_secrets` | `backend/app/knowledge/sources.py` | キーは暗号化して保存。取り込んだ文書は既定で confidential |
