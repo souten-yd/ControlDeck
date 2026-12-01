@@ -345,3 +345,41 @@ def test_assistant_keeps_host_network_only_for_what_the_relay_cannot_carry(tmp_p
     leader = op._runtime_config("leader-1", "http://127.0.0.1:8765/api/v1/llm/v1", "auto", extra_mcp={"nexarch_team": {"type": "local"}})
     direct = op._runtime_config("direct-1", "http://127.0.0.1:9000/v1", "auto")
     assert str(leader) not in op._BOX_LINKS and str(direct) not in op._BOX_LINKS
+
+
+def test_assistant_pod_network_is_direct_by_default_and_only_the_gate_when_asked():
+    """目的: pod の外向きの指定。既定（切）は今のまま（中継の `-T` だけ・外へは直接）、関所の設定のときだけ外向きの送り元を
+    loopback に縛り（`-o 127.0.0.1`）、関所の 1 ポートを `-T` で足す。
+    根拠: 2026-12-02 実機（podman 4.9.3・pasta）で `-o 127.0.0.1` だと 1.1.1.1・LAN・UDP の DNS へ届かず、-T と -p は生きた（docs/ISSUES.md）。"""
+    assert cli_box.assistant_network(18900) == "pasta:-T,18900"
+    assert cli_box.assistant_network(18900, 18901) == "pasta:-T,18900,-T,18901,-o,127.0.0.1"
+
+
+def test_pod_egress_gate_setting_is_off_by_default_and_puts_the_proxy_into_the_box_env(tmp_path, monkeypatch):
+    """目的: 設定 pod_egress_gate は既定で切。入にしたとき、箱の環境に関所（HTTPS_PROXY）が入り、ControlDeck の中継は直に使う。
+    根拠: 利用者の決定（2026-12-02）。切り替えは利用者の判断なので既定は今のまま。"""
+    from app.integrations.opencode import provider as op
+
+    assert op.DEFAULT_SETTINGS["pod_egress_gate"] is False
+    monkeypatch.setattr(op, "data_dir", lambda: tmp_path / "data")
+    monkeypatch.setattr(op, "_skill_paths", lambda *a, **k: [])
+    monkeypatch.setattr(op, "_model_limits", lambda model: {})
+    monkeypatch.setattr(op, "isolation_mode", lambda: "box")
+    monkeypatch.setattr(op, "is_gateway_url", lambda url: True)
+    monkeypatch.setattr(op, "_api_key_for", lambda url: "sk-no-key")
+    config = op._runtime_config("assistant-gate", "http://127.0.0.1:8765/api/v1/llm/v1", "auto", owner_user_id=7)
+    seen = {}
+
+    def fake_start(link, serve_port=None, **kw):
+        seen["gate"] = kw.get("gate")
+        link.egress_port = 19777 if kw.get("gate") else 0
+        return "cd-asst-x"
+
+    monkeypatch.setattr(cli_box, "start_assistant", fake_start)
+    monkeypatch.setattr(op, "get_settings", lambda: {**op.DEFAULT_SETTINGS, "pod_egress_gate": True})
+    project = tmp_path / "proj"
+    project.mkdir()
+    argv, _env = op._launch("v2", ["/x/opencode", "serve", "--port", "19556"], project, config, interactive=False)
+    assert seen["gate"] is True
+    text = " ".join(argv)
+    assert "HTTPS_PROXY=http://127.0.0.1:19777" in text and "NO_PROXY=127.0.0.1,localhost" in text
