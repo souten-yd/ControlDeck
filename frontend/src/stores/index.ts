@@ -112,7 +112,7 @@ export const useMetrics = create<MetricsState>((set) => ({
   gapEpoch: 0,
   // 2026-11-20 利用者「ブラウザを閉じてまた開くと、閉じていた間のグラフが更新されない」。
   // 画面を閉じている間は受け取らない（電池のため）ので、戻ると手元の点の間が空いたまま詰めて描いていた。
-  // 途切れたら手元の点を捨てて数え直し、閉じていた間はサーバーの履歴（Dashboard が gapEpoch で読み直す）で埋める。
+  // 途切れたら手元の点を捨てて数え直し、閉じていた間はサーバーの履歴（NewHome の useMetricSeries が gapEpoch で読み直す）で埋める。
   push: (s) =>
     set((st) => {
       const previous = st.history[st.history.length - 1];

@@ -5,8 +5,8 @@
 画面・API・ファイル・オプション機能がどの機能にも属さない、2 つの機能が同じパスを持つ、などは `./deck.sh feature-map --check`（dev-check の 1 項目）が落とす。
 関数単位の地図は作らない。同じ内容は画面（ルートマップの「機能」）と `GET /api/v1/feature-map` でも引ける。
 
-- 機能: 34 件、画面: 29 本、API: 810 本、ファイル: 813 件、資料: 92 件、オプション機能: 31 件、ルートマップのルート: 154 本
-- どの機能にも属さない: API 0・画面 0・ファイル 0・オプション機能 0（資料 1・backend の試験 9・E2E 33 は持ち主が決まらないだけで不合格にしない）
+- 機能: 34 件、画面: 29 本、API: 810 本、ファイル: 809 件、資料: 92 件、オプション機能: 31 件、ルートマップのルート: 154 本
+- どの機能にも属さない: API 0・画面 0・ファイル 0・オプション機能 0（資料 1・backend の試験 9・E2E 25 は持ち主が決まらないだけで不合格にしない）
 
 ## 開発
 
@@ -17,7 +17,7 @@
 | Project Lab（`project-lab`） | `/project-lab` | 43 | 14 | 11 | 8 | 1 | 5 |
 | Terminal（`terminal`） | `/terminal` | 22 | 25 | 8 | 11 | 3 | 5 |
 | Nexarch（`nexarch`） | `/commander` | 50 | 37 | 25 | 4 | 3 | 38 |
-| OpenCode（`opencode`） | - | 50 | 23 | 26 | 3 | 6 | 24 |
+| OpenCode（`opencode`） | - | 50 | 22 | 26 | 3 | 6 | 24 |
 | GitHub（`github`） | `/github` | 9 | 4 | 1 | 0 | 0 | 1 |
 
 ## AI
@@ -31,7 +31,7 @@
 | Knowledge（`knowledge`） | `/knowledge`<br>`/knowledge/flow` | 37 | 65 | 27 | 6 | 6 | 12 |
 | Patent（`patents`） | `/patents`<br>`/patents/:id` | 42 | 23 | 6 | 3 | 0 | 4 |
 | Models（`models`） | `/models` | 93 | 70 | 75 | 18 | 10 | 15 |
-| LLM ゲートウェイ（`llm-gateway`） | - | 23 | 11 | 8 | 0 | 5 | 17 |
+| LLM ゲートウェイ（`llm-gateway`） | - | 23 | 10 | 8 | 0 | 5 | 17 |
 | AI リソース仲介（`ai-resources`） | - | 5 | 11 | 18 | 0 | 2 | 1 |
 
 ## 情報
@@ -57,8 +57,8 @@
 | ルートマップ・機能マップ（`route-map`） | `/route-map` | 2 | 11 | 0 | 1 | 3 | 0 |
 | Settings（`settings`） | `/settings`<br>`/settings/:section` | 4 | 14 | 0 | 12 | 0 | 1 |
 | ログイン・権限・監査（`auth-access`） | `/login` | 24 | 33 | 29 | 30 | 1 | 5 |
-| 通知（`alerts`） | - | 21 | 13 | 10 | 0 | 1 | 8 |
-| 画面の骨組み（`shell`） | `/` | 1 | 56 | 0 | 0 | 3 | 0 |
+| 通知（`alerts`） | - | 21 | 12 | 10 | 0 | 1 | 8 |
+| 画面の骨組み（`shell`） | `/` | 1 | 55 | 0 | 0 | 3 | 0 |
 
 ## 基盤
 
@@ -135,7 +135,7 @@
 開発。OpenCode v2（コーディングエージェント）とその周辺（プラグイン・MCP・開発環境）
 
 - API（50 本）: `/opencode/default-model`（2）、`/opencode/devices`（2）、`/opencode/projects`（6）、`/opencode/reports`（4）、`/opencode/roles`（1）、`/opencode/run`（1）、`/opencode/sessions`（3）、`/opencode/settings`（1）、`/opencode/status`（1）、`/opencode/tools`（1）、`/opencode/workflow`（2）、`/opencode/workspaces`（24）、`/opencode/workspaces-media`（2）
-- ファイル（23 件）: `backend/app/integrations/`（2）、`backend/app/integrations/opencode/`（16）、`frontend/src/features/addons/`（1）、`frontend/src/features/opencode/`（4）
+- ファイル（22 件）: `backend/app/integrations/`（2）、`backend/app/integrations/opencode/`（16）、`frontend/src/features/opencode/`（4）
 - 試験（backend 26 件）: `test_addon_agent_mcp.py`、`test_android_sdk.py`、`test_auto_projects.py`、`test_cli_box.py`、`test_commander_consoles.py`、`test_commander_team_t3b.py`、`test_commander_workdir.py`、`test_dev_sandbox.py`、`test_dev_workspace_persist.py`、`test_dev_workspace_targets.py`、`test_dev_workspaces.py`、`test_devices_usb.py`、`test_llama_idle_external_clients.py`、`test_model_choice.py`、`test_opencode_box_git_worktree.py`、`test_opencode_chat_server.py`、`test_opencode_chat_timeline.py`、`test_opencode_dev_tools.py`、`test_opencode_feature.py`、`test_opencode_recovery.py`、`test_opencode_roles.py`、`test_opencode_tui_resume.py`、`test_opencode_workflow.py`、`test_opencode_workspace_persist.py`、`test_skills.py`、`test_workspace_media.py`
 - E2E（3 件）: `opencode-focus.spec.ts`、`opencode-resume.spec.ts`、`opencode-roles.spec.ts`
 - 資料: `docs/HANDOFF-opencode-dev-environment.md`、`docs/PLAN-opencode-dev-environment.md`、`docs/design-device-dev.md`、`docs/design-opencode-feature.md`、`docs/opencode-recovery-20260923.md`、`docs/opencode-revive-nonblocking-20260923.md`
@@ -234,7 +234,7 @@ AI。ローカル LLM の登録・起動・設定（llama・Strata・Radiance・
 AI。LLM の出口の関所（ゲートウェイ・外部モデル・鍵の関所・本文の照合）
 
 - API（23 本）: `/llm/v1`（4）、`/models/cloud`（5）、`/models/cloud-summary`（1）、`/models/cloud-usage`（1）、`/models/embedding-endpoints`（1）、`/models/llm-gateway`（2）、`/models/providers`（9）
-- ファイル（11 件）: `backend/app/models_mgmt/`（8）、`frontend/src/api/`（1）、`frontend/src/features/models/`（2）
+- ファイル（10 件）: `backend/app/models_mgmt/`（8）、`frontend/src/api/`（1）、`frontend/src/features/models/`（1）
 - 試験（backend 8 件）: `test_addon_ai_residency_runtime.py`、`test_addon_runtime_ai.py`、`test_chat_tools.py`、`test_confidential_local_only.py`、`test_generation_provenance.py`、`test_live_stats.py`、`test_mirror_llm_upstream.py`、`test_offline_research.py`
 - 資料: `docs/PLAN-frontier-models.md`、`docs/PLAN-llm-gateway-unification.md`、`docs/design-addon-ai-gateway.md`、`docs/design-generic-ai-media-gateway.md`、`docs/design-llm-route-optimization.md`
 - ルートマップ（17 本）: `llm-gw-opencode`、`llm-gw-api`、`llm-internal-features`、`llm-addon-ai`、`llm-addon-ai-runtime`、`llm-direct-local`、`llm-local-llama`、`llm-local-strata`、`llm-cloud`、`llm-cloud-egress`、`llm-provider-egress`、`mcp-ops`、`skills-watch-gate`、`skills-deep-check`、`notify-model`、`sec-cloud-keys`、`sec-gateway-key`
@@ -407,7 +407,7 @@ AI。GPU・メモリの貸し借り（Resource Broker・スケジューラ）
 管理。通知の種類・ルール・チャンネル・Web Push・ホームの知らせ
 
 - API（21 本）: `/alert-channels`（2）、`/alert-channels/{channel_id}`（2）、`/alert-events`（1）、`/alert-events/dismiss`（1）、`/alert-rules`（2）、`/alert-rules/{rule_id}`（2）、`/home-notices`（1）、`/home-notices/dismiss`（1）、`/notification-settings`（2）、`/push/public-key`（1）、`/push/receipts`（1）、`/push/subscriptions`（4）、`/push/test`（1）
-- ファイル（13 件）: `backend/app/alerts/`（9）、`frontend/src/features/alerts/`（4）
+- ファイル（12 件）: `backend/app/alerts/`（9）、`frontend/src/features/alerts/`（3）
 - 試験（backend 10 件）: `test_alerts.py`、`test_commander_team_watch.py`、`test_egress_unify.py`、`test_home_notice.py`、`test_notify_events.py`、`test_security_small_holes.py`、`test_shutdown_hang.py`、`test_team_notify_kinds.py`、`test_testledger.py`、`test_web_push.py`
 - 資料: `docs/design-notification-kinds.md`
 - ルートマップ（8 本）: `ui-api-monitor`、`skills-watch-ui`、`dev-test-ledger-read`、`notify-assistant`、`notify-alert`、`notify-webpush`、`notify-channels`、`sec-vapid`
@@ -418,7 +418,7 @@ AI。GPU・メモリの貸し借り（Resource Broker・スケジューラ）
 
 - 画面: `/`（`frontend/src/pages/Home.tsx`）
 - API（1 本）: `/home/summary`（1）
-- ファイル（56 件）: `backend/app/home/`（2）、`frontend/src/`（5）、`frontend/src/api/`（3）、`frontend/src/components/`（10）、`frontend/src/constants/`（1）、`frontend/src/features/home/`（16）、`frontend/src/hooks/`（4）、`frontend/src/layouts/`（2）、`frontend/src/lib/`（9）、`frontend/src/pages/`（2）、`frontend/src/styles/`（1）、`frontend/src/types/`（1）
+- ファイル（55 件）: `backend/app/home/`（2）、`frontend/src/`（5）、`frontend/src/api/`（3）、`frontend/src/components/`（10）、`frontend/src/constants/`（1）、`frontend/src/features/home/`（16）、`frontend/src/hooks/`（4）、`frontend/src/layouts/`（2）、`frontend/src/lib/`（9）、`frontend/src/pages/`（1）、`frontend/src/styles/`（1）、`frontend/src/types/`（1）
 - 資料: `docs/design-home-redesign.md`、`docs/mobile-layout.md`、`docs/ui-ux-guidelines.md`
 
 ### 基盤（起動・設定・DB）（`platform-core`）
@@ -445,4 +445,4 @@ AI。GPU・メモリの貸し借り（Resource Broker・スケジューラ）
 
 - 資料（1）: `docs/design-display-power.md`
 - backend の試験（`app.` を import していない）（9）: `test_addon_runtime_job_credentials.py`、`test_apps_api.py`、`test_apps_url.py`、`test_deck_sh_production_guard.py`、`test_dev_skill_planning.py`、`test_inline_code.py`、`test_testharness_catalog.py`、`test_testharness_triage.py`、`test_workflow_try_control.py`
-- E2E（画面を開かず、名前でも決まらない）（33）: `a11y.spec.ts`、`addon-locale.spec.ts`、`client-id.spec.ts`、`dashboard-fans.spec.ts`、`dev-workspace-settings.spec.ts`、`display-settings.spec.ts`、`fan-temperature-margin.spec.ts`、`feature-auto-update.spec.ts`、`feature-boot-restore.spec.ts`、`generated-blazor-gui.spec.ts`、`generated-blazor-navigation.spec.ts`、`generated-blazor-query.spec.ts`、`generated-blazor-state.spec.ts`、`gpu-settings.spec.ts`、`home-compact.spec.ts`、`home-cpu-fan-colors.spec.ts`、`home-marquee-decouple.spec.ts`、`home-marquee-flags.spec.ts`、`home-marquee-flip.spec.ts`、`home-marquee-mobile.spec.ts`、`home-marquee-smooth.spec.ts`、`home-summary-calls.spec.ts`、`motion-reduced.spec.ts`、`navigation-visibility.spec.ts`、`new-home.spec.ts`、`notification-settings.spec.ts`、`persistent-login.spec.ts`、`skill-assets.spec.ts`、`skill-grants.spec.ts`、`skill-scan-report.spec.ts`、`skill-sources.spec.ts`、`update-history.spec.ts`、`ux-swipe-and-metrics-gap.spec.ts`
+- E2E（画面を開かず、名前でも決まらない）（25）: `a11y.spec.ts`、`addon-locale.spec.ts`、`client-id.spec.ts`、`dev-workspace-settings.spec.ts`、`display-settings.spec.ts`、`fan-temperature-margin.spec.ts`、`feature-auto-update.spec.ts`、`feature-boot-restore.spec.ts`、`generated-blazor-gui.spec.ts`、`generated-blazor-navigation.spec.ts`、`generated-blazor-query.spec.ts`、`generated-blazor-state.spec.ts`、`gpu-settings.spec.ts`、`home-marquee-mobile.spec.ts`、`home-summary-calls.spec.ts`、`navigation-visibility.spec.ts`、`new-home.spec.ts`、`notification-settings.spec.ts`、`persistent-login.spec.ts`、`skill-assets.spec.ts`、`skill-grants.spec.ts`、`skill-scan-report.spec.ts`、`skill-sources.spec.ts`、`update-history.spec.ts`、`ux-swipe-and-metrics-gap.spec.ts`

@@ -1,4 +1,4 @@
-/** CPU・RAM のグラフの元: 履歴の種（/system/metrics/history・Dashboard と同じ問い合わせ）＋メトリクスの WebSocket の点。
+/** CPU・RAM のグラフの元: 履歴の種（/system/metrics/history）＋メトリクスの WebSocket の点。
  *  新しい取得は増やさない（種は開いた時に 1 本・途切れた時だけ読み直す）。点が多いときは平均して最大 60 点にする。 */
 import { useEffect, useMemo, useRef, useState } from "react";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";

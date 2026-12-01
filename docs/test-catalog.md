@@ -4,7 +4,7 @@
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
 - backend: 349 ファイル、3789 テスト（目的の未記入 92 ファイル）
-- E2E: 172 spec、421 テスト
+- E2E: 164 spec、403 テスト
 
 ## backend（backend/tests）
 
@@ -5938,12 +5938,6 @@
 - 自動で戻す（全体）: エキスパートのときだけ出て、切った設定を覚える（1280px・ライト/ダーク）
 - 設定: AI の CLI（Nexarch）の分類に 3 つの CLI が出る（320px）
 
-### frontend/e2e/dashboard-fans.spec.ts
-
-目的: 目的: ホームのシステムサマリーで、CPU・GPU のファン回転（rpm）が数値で表示され、 320px（iPhone の最小幅）と PC 幅のどちらでも横にはみ出さないこと。 根拠: ファン回転をサマリーのカードに入れたとき（モバイルで横スクロールが出た）。2026-11-17 のファン制御 v2 で 「FAN 1,500 RPM」の文字表記がアイコン＋「1500 RPM」になっていたのに合わせて書き直した。 ファンの値は実機のセンサー次第（無ければ出さない）なので、出ている分の形式と幅だけを確かめる。
-
-- dashboard shows CPU and GPU fan values without mobile overflow
-
 ### frontend/e2e/dev-workspace-settings.spec.ts
 
 目的: 目的: 設定 → 開発（作業場）に、役割の要約・隔離・ディスクの下限が出て、編集が既存の API（workflow・settings）へ届くこと。 根拠: 開発の設定が OpenCode 画面・AI アシスタントに散らばっていたので 1 か所に集めた（ROADMAP U10）。新しい設定値は持たない。
@@ -6040,58 +6034,18 @@
 
 - GPU settings apply only on request (${width}px)
 
-### frontend/e2e/home-compact.spec.ts
-
-目的: 目的: モバイル（390 / 320px）のホームを詰め、状態のカード群が 1 画面に収まること。 - CPU+RAM・GPU+VRAM がそれぞれ 1 枚（2 本の線）で、横 1 段。履歴の選択の行（履歴・生データ・n 点）は無い。 - 電力の 4 項目（PSU 総出力・今回の起動中・今日・今月）が 1 行。 - LLM カードは見出しの行に「ローカル · 未ロード」。 - 一番上に通知の 1 行（最も重要な 1 件の札・本文・ほか n 件）。色だけでなく札の文字がある。PC（1280px）にも出る。 - どの幅でも横にはみ出さない。撮影: test-results/home-compact-{390,320,1280}.png（ライト）と -dark.png。 根拠: 2026-11-23 利用者「モバイルのホーム画面は 1 画面で今の情報とニュースを表示したい…履歴の 1 行は不要… 最終的な通知の内容を一行で表示して、重要度で題名と色を変えて」。API は模擬する（metrics は実体）。
-
-- home compact (${width}px, ${scheme})
-- home notice scrolls and flips (390px)
-- home notice with a single item does not flip (390px)
-
-### frontend/e2e/home-cpu-fan-colors.spec.ts
-
-目的: 目的: ホームのモバイルのカードで、(1) 利用率と RAM・VRAM の色が違う（computed style・ライト/ダーク）、 (2) RAM・VRAM の容量が補足の行の右端、(3) CPU のカードの補足の行に CPU ファンの回転数が出る（PWM は出さない） （API はモック）、(4) どの幅でも横にはみ出さない。撮影: test-results/home-fan-colors-{390,320,1280}[-dark].png。 根拠: 2026-11-24 利用者「CPU のところに回転数の表示を追加して・RAM の容量はグラフの右下に・利用率と VRAM 使用率の色が同じなので変えて」。
-
-- home cpu fan, colors, capacity (${width}px, ${scheme})
-- home without a readable CPU fan shows nothing for it (390px)
-
-### frontend/e2e/home-marquee-decouple.spec.ts
-
-目的: ホームの 3 秒ごとの更新（メトリクス）があっても、テロップ・通知の一行の部品は描き直されない。API・WebSocket はモック。 目的: モバイル（390x844・CPU 4 倍遅く）で 15 秒の間、①テロップ・通知・ホームの殻の React の描き直しが 0 回 ②テロップの DOM が変わらない ③流れの animation を付け直さない ④いっぽうメトリクスの部品は 3 秒ごとに描き直される（計測が効いている証拠）。 根拠: 2026-11-25 利用者「3 秒ごとぐらいに更新されている。画面の更新は 60fps、データの取得は波形は 3 秒ごと、ニュースは更新のときに」。 数え方: 部品の本体で countRender（window.__renders）、DOM は MutationObserver。結果は test-results/home-marquee-decouple.json。 */
-
-- 3 秒ごとの更新があってもテロップ・通知の部品は描き直されない（モバイル・CPU 4 倍遅く・15 秒）
-
-### frontend/e2e/home-marquee-flags.spec.ts
-
-目的: 切り分け用の目印（?marquee=css・?live=off）の E2E。下は計測の spec と同じモックを使う。 元の説明: ホームのテロップを「実機のモバイルに近い条件」（390x844・DPR 3・タッチ・CPU を遅く）で 15 秒測る。API・WebSocket はモック。 目的: 3 秒ごとのメトリクス更新と重なっても、①テロップの DOM が 1 件も作り直されない（mutation 0・animate の付け直し 0） ②長いコマ（> 33ms）の数と最大が小さい ③transform が流れの途中で巻き戻らない。結果は test-results/home-marquee-mobile-*.json。 根拠: 2026-11-25 利用者「まだ 3 秒ごとっていうのが直ってない気がする」（モバイルでだけカクつく）。 */
-
-- 目印なしは WAAPI のまま。?marquee=css で CSS の animation になり、?live=off で 3 秒ごとの更新が止まり、設定から解除できる
-
-### frontend/e2e/home-marquee-flip.spec.ts
-
-目的: iPhone で「すごい速さでテロップが変わる」不具合の再発防止。ResizeObserver が何度も発火し、Animation の onfinish が早く来る（模擬）条件でも、 1 項目は「流し終わるまでの時間か holdMs の長いほう」より早くめくれない。?marquee=debug の表示も確かめる。 根拠: 2026-11-26 利用者「iPhone でテロップが変わるのがすごい速さ」（?marquee=css・?live=off でも同じ）。 */
-
-- ResizeObserver が繰り返し発火し、onfinish が早く来ても、項目は下限より早くめくれない
-- 収まる項目は読む時間（全角 30 文字で 8 秒）見せ、デバッグの表示はテロップを隠さない
-
 ### frontend/e2e/home-marquee-mobile.spec.ts
 
 目的: ホームのテロップを「実機のモバイルに近い条件」（390x844・DPR 3・タッチ・CPU を遅く）で 15 秒測る。API・WebSocket はモック。 目的: 3 秒ごとのメトリクス更新と重なっても、①テロップの DOM が 1 件も作り直されない（mutation 0・animate の付け直し 0） ②長いコマ（> 33ms）の数と最大が小さい ③transform が流れの途中で巻き戻らない。結果は test-results/home-marquee-mobile-*.json。 根拠: 2026-11-25 利用者「まだ 3 秒ごとっていうのが直ってない気がする」（モバイルでだけカクつく）。 */
 
 - ホームのテロップはモバイル条件（CPU ${rate} 倍遅く${multi ?
 
-### frontend/e2e/home-marquee-smooth.spec.ts
-
-目的: ホームの流れる文字（ニュースのテロップ・通知の 1 行）が、3 秒ごとのメトリクス更新の間も滑らかに流れ続ける。API・WebSocket はモック。 目的: ①10 秒の間 rAF で transform の X を毎フレーム集め、流れている間は巻き戻らない ②3 秒ごとの境目で 50ms 以上の止まりが無い ③1 秒あたりのフレームが 50 以上（headless の目安）。計測の値は test-results/home-marquee-smooth.json に残す。 根拠: 2026-11-24 利用者「ホーム画面が更新が 3 秒ごとになっている気がする。ニュースの右から左に移動する文字は 60fps くらい滑らかに。 ブラウザ側で一度情報を受信したらスムーズに動かせないか」。 */
-
-- ホームの流れる文字（${name}）は 3 秒ごとの更新の間も止まらない
-
 ### frontend/e2e/home-summary-calls.spec.ts
 
 目的: 目的: ホームのデータ源が要約 1 本になり、開いて 1 分の間に呼ばれる API が「要約＋グラフの種＋（WebSocket）」だけになること。 - 開いた時: 旧い個別の取得（capacity・cloud-summary・jobs・home-notices・alert-events・apps・overview・news の items/digests/settings・ cloud・account）を 1 本も呼ばない。 - 開いたあとの 1 分（時計を進めて数える）: 呼ばれるのは /home/summary だけ（待機 15 秒 → 4 回前後）。承認の 30 秒ごとの取り直しは止まる。 - 通知の行を閉じたあとは要約を 1 回だけ取り直す。 根拠: docs/design-home-redesign.md 5.3・5.4（1 分あたり約 42 回 → 4 回）。段 2（2026-12-01）。API は実体（検証用インスタンス）を使い、 数えるだけ。ホームの見た目・testid は他の home-*.spec.ts が確かめる。
 
-- ホーム（${screen ===
-- ホーム（${screen ===
+- ホーム（既定の新しい画面）: 開いて 1 分の間に呼ばれるのは要約だけ（旧い個別の取得を呼ばない）
+- ホーム（新しい画面・エキスパート）: 通知の行を閉じたあと、要約を 1 回だけ取り直す
 
 ### frontend/e2e/ios-keyboard-field.spec.ts
 
@@ -6222,13 +6176,6 @@
 
 - 切り替え待ちの表示 (${width}px ${scheme})
 
-### frontend/e2e/motion-reduced.spec.ts
-
-目的: 端末の「動きを減らす」（iPhone の「視差効果を減らす」）が入っているときの画面の動き。API・WebSocket はモック。 目的・根拠: 2026-11-29 利用者「iPhone だと、ホーム画面のニュースの文字のスムーズな動きや、Nexarch におけるアニメーションが 一切表示されない」。iOS の「視差効果を減らす」で prefers-reduced-motion: reduce になり、index.css が全要素の動きを 0.01ms に縮め、テロップも流さず止めていた（PC は no-preference なので気づけなかった）。 確かめること: ① 端末が reduce なら <html data-motion="reduce">。テロップは流さず省略表示だが、項目の切り替えはフェードで見える（data-reduced）。 ② 設定 → 表示 の「画面の動き」に端末の状態が出て、「いつも動かす」を選ぶと reduce の端末でもテロップが流れる（data-marquee="run"）。 ③ 控えめでも .cd-calm（状態の点の明滅）は動き続け、それ以外（回る・流れる）は止まる。 Chromium の emulateMedia({ reducedMotion: "reduce" }) で iPhone の設定を再現する（WebKit の実機は別に確かめる）。 */
-
-- 動きを減らす端末: 控えめ（流さずフェード）→ 設定で「いつも動かす」にすると流れる
-- 動きを減らさない端末では、これまでどおりテロップが流れる（data-motion=full）
-
 ### frontend/e2e/navigation-layout.spec.ts
 
 目的: **未記入**
@@ -6254,8 +6201,7 @@
 - 新しいホーム: ニュースの見出しは、記事にすでに訳した題があればそれ（原題は title 属性）、無ければ原題
 - 新しいホーム: 縦長の写真（iPhone 390・全体。ニュースが動いているものより上・今月の費用・入口なし）
 - 新しいホーム: 動きを出す設定（いつも動かす）でも 1280×720 でスクロールなし・切れなし
-- 新しいホーム: 何も保存していない端末は新しい画面。設定で切にすると旧い画面（次の版で消える旨の文言）・祝いの切り替えがある
-- 新しいホーム: 切が保存されている端末も、この版から一度だけ入に読み替える（印を付け、あとで切にしたら尊重）
+- 新しいホーム: 旧い画面は無い。保存済みの newHome:false（前の版で切にした端末）も新しい画面で開き、設定に切り替えは無く祝いの切り替えだけある
 - 新しいホーム: 要対応が 0 になると祝い（粒 12 個）。10 秒に 1 回まで・最初の表示では出ない
 - 新しいホーム: ${name}と祝いは出ない
 - 新しいホーム: 画面が隠れたら動きが止まり、戻ると再開する／控えめでは繰り返しの動きが無い
@@ -6294,8 +6240,6 @@
 目的: ニュース: 画像の無い記事のアクセントライン・ホームのカード（テロップ・まとめの概要・表示数）・取得の失敗の件数を出さないこと。API は page.route で差し替える。 根拠: 2026-11-23 利用者「無意味なアイコンを貼ったデカデカとしたエリア…アクセントラインだけにして、表示を小さくする」「取れなかった総数が1件ありますと表示されてますけれども、ニュースのところで表示しないでほしい」 「ニュースのソースの右側にプリセットボタン」「ホームのニュースに、今日（無ければ昨日）のまとめの概要と、記事を何個か。何個かは設定できるように」。 撮影は test-results/news-noimg-*.png・news-home-digest-{today,yesterday,none}-{390,1280}.png・news-presets-{320,1280}.png。 */
 
 - ニュース: 画像の無い記事は大きな箱でなく細いアクセントラインで、取得の失敗の件数は出ない
-- ニュース: ホームのカード（まとめ: ${name}）はテロップ・まとめの概要・記事 5 件
-- ニュース: テロップ（共通の Marquee）は複数の項目をめくり、触れると止まり、動きを減らす設定では省略表示になる
 - ニュース: 設定でホームに出す記事の数を変えると表示が変わる
 
 ### frontend/e2e/news-sources-manage.spec.ts
@@ -6327,8 +6271,6 @@
 - ニュース: 保存済みの「紙面」「コンパクト」は経済紙・テキスト一覧として扱う
 - ニュース: 動きを減らす設定でテロップが止まる
 - ニュース: 新着・チャンネル・絞り込み・👍・隠す・アーカイブ・検索（${width}px）
-- ニュース: ホームのカード（${design}）: まとめ・画像のカード・見出し・見た目
-- ニュース: ホームのカード・見出しは新しいタブで open を記録・まとめが今日の分でなければ出さない・メニュー・設定の入口
 - ニュース: 記事が無いとき「今すぐ取得する」が出る
 - ニュース: 今朝のまとめ・今週のまとめのカードと本文・出典（${width}px）
 - ニュース設定: 更新のタイミング・LLM（無料の印・許可が無い案内）・RAG（${width}px・許可${egress ?
@@ -6827,7 +6769,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 521・試験 4210・目的の未記入 142（ラベル無しの従来の説明 156・対象を書いていない 518）
+- 試験ファイル 513・試験 4192・目的の未記入 142（ラベル無しの従来の説明 154・対象を書いていない 510）
 - 対象が消えた試験（統廃合の候補）: 0 件
 
 
@@ -6874,7 +6816,6 @@
 
 ### 重複の候補（上位 10。候補だけ。消すのは人が決める）
 
-- 1.00 `frontend/e2e/home-marquee-flags.spec.ts` ↔ `frontend/e2e/home-marquee-mobile.spec.ts`（目的が近い 1.00）
 - 0.56 `backend/tests/test_skill_scan.py` ↔ `backend/tests/test_skill_sources.py`（目的が近い 0.51 / 同じ機能（推定）: feature:skills）
 - 0.50 `backend/tests/test_news.py` ↔ `backend/tests/test_news_channels.py`（目的が近い 0.45 / 同じ機能（推定）: feature:news）
 - 0.50 `backend/tests/test_knowledge_links.py` ↔ `backend/tests/test_knowledge_map.py`（目的が近い 0.45 / 同じ機能（推定）: feature:knowledge）
@@ -6884,4 +6825,5 @@
 - 0.46 `backend/tests/test_skill_checks.py` ↔ `backend/tests/test_skill_scan.py`（目的が近い 0.41 / 同じ機能（推定）: feature:self-update, feature:skills）
 - 0.43 `backend/tests/test_project_lab_team_view.py` ↔ `frontend/e2e/project-lab-team.spec.ts`（目的が近い 0.39 / 同じ機能（推定）: feature:project-lab）
 - 0.43 `frontend/e2e/knowledge-essence-cross.spec.ts` ↔ `frontend/e2e/knowledge-essence.spec.ts`（目的が近い 0.38 / 同じ機能（推定）: feature:knowledge）
+- 0.42 `backend/tests/test_skill_delivery.py` ↔ `backend/tests/test_skill_serve.py`（目的が近い 0.38 / 同じ機能（推定）: feature:self-update）
 

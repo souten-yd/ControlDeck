@@ -1,6 +1,6 @@
 # ホーム画面の作り直し（設計）
 
-- 日付: 2026-12-01　状態: **段 1（backend の要約）・段 2（今のホームのデータ源を要約へ）・段 3（新しい見た目を設定の裏で）・段 4（新しいホームを既定に）まで実装済み**。段 5 以降は設計のみ。旧い画面（`Dashboard.tsx`）と設定の「新しいホーム」の切り替えは 1 リリースだけ残し、次の版で消す。この文書と見本（`docs/ui-mock-home/`）と画面写真まで。
+- 日付: 2026-12-01　状態: **段 1（backend の要約）・段 2（今のホームのデータ源を要約へ）・段 3（新しい見た目を設定の裏で）・段 4（新しいホームを既定に）まで実装済み**。段 5 以降は設計のみ。**旧い画面（`Dashboard.tsx`）と設定の「新しいホーム」の切り替えは撤去済み（2026-12-02）**。この文書と見本（`docs/ui-mock-home/`）と画面写真まで。
 - 依頼（2026-12-01 利用者）: 「ControlDeck のホーム画面も刷新してもらいたい。統一感と、みやすさ、一画面で網羅したい。アニメーション豊富、楽しくなる感じで。ただサーバ側の負荷は低減して」
 - 見本: `docs/ui-mock-home/index.html`（静的な HTML/CSS/JS。外部の CDN・フォント・画像を読まない。値は作り物でサーバーへ問い合わせない）。
   ブラウザで直接開く。右下の帯でテーマ・動き・状態・祝いを切り替えられる。URL の目印 `?theme=dark|light` `?expert=1` `?motion=reduce` `?state=busy|ok|idle` `?shot=1`。
@@ -305,7 +305,7 @@
 | 1 | **backend**: `capacity` の中身を関数へ切り出して `list_instances` を 1 回に・`home/summary.py` と `GET /home/summary`・試験・診断・機能マップ | なし（Models が軽くなる） | PR を revert（まだ誰も要約を呼んでいない） |
 | 2 | **今のホームのデータ源を要約へ切り替える**（見た目はそのまま）。`useHomeSummary` を入れ、各部品の個別の取得を外す。ここで負荷の効果を実測して確かめる | なし（更新の間隔だけ変わる） | 端末の目印（例 `?home=legacy`）で旧い取得へ戻せるようにし、1 リリース様子を見てから消す。だめなら revert |
 | 3 | **見た目の決まりと部品**（色の名前・`HomeCard`・`Ring`・数える数字・祝い）と新しい配置を、設定 → 表示「新しいホーム」（既定は切）の裏で入れる。E2E（320・390・1280・1440、ライト/ダーク、エキスパート切/入、控えめ） | 切り替えた人だけ | 設定を切る |
-| 4 | **新しいホームを既定に**。旧い `Dashboard.tsx` の部品・重複していた取得・`GET /home-notices`（閉じる POST は残す）を消し、機能マップと E2E を直す | 全員 | 1 リリースの間は設定で旧い画面へ戻せる。その後に削除の PR |
+| 4 | **新しいホームを既定に**。旧い `Dashboard.tsx` の部品・重複していた取得・`GET /home-notices`（閉じる POST は残す）を消し、機能マップと E2E を直す | 全員 | 1 リリースの間は設定で旧い画面へ戻せた。**旧い画面の撤去は 2026-12-02 に済み**（Dashboard・切り替えの設定・専用部品・専用の E2E を削除。`GET /home-notices` は backend の試験の基準として残した） |
 | 5 | （任意）入口の並びを端末内の利用回数で変える・色の名前をほかの画面へ広げる | 小 | 個別に revert |
 
 **E2E の testid**: `metrics-dual`・`capacity`・`home-notice`・`home-notice-pos`・`home-telop`・`home-digest`・`home-lead`・`home-rows` は名前を保つ（見本の HTML にも同じ名前を付けてある）。意味が変わるもの:
@@ -355,3 +355,11 @@
 - 段 2 の `?home=legacy`・旧い取得の分岐は消した。旧い画面は要約から読む形のまま 1 リリース残す。`GET /home-notices` は旧い画面の互換で残し、閉じる POST は新旧とも使う。
 - ニュースの見出しは `title_ja`（記事にすでに訳した題）があればそれ、無ければ原題。題を訳す処理・取得は足していない（今は題の訳を作る処理が無いので原題）。
 - 1280×720 などの「…」切れは、折り返し・container query・余白の詰めで直した（見本の雰囲気は変えない）。
+
+## 10. 旧い画面の撤去（2026-12-02）
+
+- 消した物: `pages/Dashboard.tsx`（旧ホーム）・`features/alerts/HomeNoticeLine.tsx`・`features/models/LlmHomeCard.tsx`・`features/addons/AgentToolWidget.tsx`・`PendingApprovals`（ホームの承認の一覧。`ApprovalsCenter` は残す）・`NewsHomeCard`（カード本体。`NewsTelop` と まとめの関数は新しいホームが使うので残す）・設定の「新しいホームを使う」・`uxPrefs` の `newHome` / `homeDefaultMigrated`。
+- 保存済みの `newHome:false` は読まない（`uxPrefs` は既知の項目だけ読む）ので、旧い画面を選んだ端末も新しいホームで開く。
+- E2E: 旧い画面だけを見ていた `home-compact`・`home-cpu-fan-colors`・`dashboard-fans`・`home-marquee-smooth/decouple/flags/flip`・`motion-reduced` と、`news` / `news-sources-images` の旧ホームのニュースカードの試験を削除。`home-summary-calls`・`new-home` は新しい画面だけにした。
+- 残した物: `GET /home-notices`（backend の `test_home_summary`・`test_testledger` ほかが「要約の要対応と同じ並び」の基準に使う。画面は呼ばない）、`POST /home-notices/dismiss`（新しいホームが使う）。
+- 失った検証: 共通の `Marquee` の挙動（WAAPI/CSS の切り替え・めくりの下限・3 秒更新との切り離し）と「動きを減らす」の控えめ表示を、ホーム上で見る E2E。新しいホームの `NewsCard` での再実装は別の PR。

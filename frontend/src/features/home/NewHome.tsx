@@ -1,6 +1,6 @@
 /** 新しいホーム（ホームの作り直し 段 3・4・docs/design-home-redesign.md・見本 docs/ui-mock-home/）。
  *  データは useHomeSummary（要約 1 本）とメトリクスの WebSocket・グラフの種だけ。新しい取得は増やさない。
- *  段 4 で既定にした（設定 → 表示「新しいホーム」を切にした端末だけ旧い Dashboard.tsx。1 リリースだけ残し、次の版で消す）。 */
+ *  段 4 で既定にした（旧い Dashboard.tsx と切り替えは消した。保存済みの newHome:false は読まず新しいホームで開く）。 */
 import { useEffect, useMemo, useRef } from "react";
 import { filterAttention, selectRuntimes, useHomeApprovalsSync, useHomeSummary, type HomeSummary } from "../../api/homeSummary";
 import { useUxPrefs } from "../../stores/uxPrefs";

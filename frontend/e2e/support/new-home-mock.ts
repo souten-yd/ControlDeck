@@ -73,17 +73,10 @@ export async function mockNewHome(page: Page, opt: SummaryOptions = {}) {
 export async function presetNewHome(page: Page, o: { expert?: boolean; motion?: "calm" | "full" | "system"; celebrate?: boolean; theme?: "light" | "dark" } = {}) {
   await page.addInitScript((v) => {
     try {
-      localStorage.setItem("cd-ux-prefs-v1", JSON.stringify({ newHome: true, homeDefaultMigrated: true, homeCelebrate: v.celebrate !== false }));
+      localStorage.setItem("cd-ux-prefs-v1", JSON.stringify({ homeCelebrate: v.celebrate !== false }));
       localStorage.setItem("control-deck:commander-expert", v.expert ? "1" : "0");
       if (v.motion && v.motion !== "system") localStorage.setItem("cd-motion", v.motion);
       if (v.theme) localStorage.setItem("cd-theme", v.theme);
     } catch { /* 保存できない環境では既定のまま */ }
   }, o);
-}
-
-/** 旧い画面（設定で新しいホームを切にした端末）を開く前の準備。旧い画面は次の版で消えるので、この関数もそのとき消す。 */
-export async function presetOldHome(page: Page) {
-  await page.addInitScript(() => {
-    try { localStorage.setItem("cd-ux-prefs-v1", JSON.stringify({ newHome: false, homeDefaultMigrated: true })); } catch { /* 既定のまま */ }
-  });
 }
