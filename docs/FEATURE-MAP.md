@@ -5,7 +5,7 @@
 画面・API・ファイル・オプション機能がどの機能にも属さない、2 つの機能が同じパスを持つ、などは `./deck.sh feature-map --check`（dev-check の 1 項目）が落とす。
 関数単位の地図は作らない。同じ内容は画面（ルートマップの「機能」）と `GET /api/v1/feature-map` でも引ける。
 
-- 機能: 34 件、画面: 29 本、API: 778 本、ファイル: 789 件、資料: 90 件、オプション機能: 31 件、ルートマップのルート: 136 本
+- 機能: 34 件、画面: 29 本、API: 778 本、ファイル: 789 件、資料: 91 件、オプション機能: 31 件、ルートマップのルート: 136 本
 - どの機能にも属さない: API 0・画面 0・ファイル 0・オプション機能 0（資料 1・backend の試験 8・E2E 29 は持ち主が決まらないだけで不合格にしない）
 
 ## 開発
@@ -31,7 +31,7 @@
 | Knowledge（`knowledge`） | `/knowledge`<br>`/knowledge/flow` | 37 | 65 | 27 | 6 | 6 | 11 |
 | Patent（`patents`） | `/patents`<br>`/patents/:id` | 42 | 23 | 6 | 3 | 0 | 4 |
 | Models（`models`） | `/models` | 93 | 69 | 72 | 18 | 10 | 14 |
-| LLM ゲートウェイ（`llm-gateway`） | - | 23 | 11 | 8 | 0 | 4 | 14 |
+| LLM ゲートウェイ（`llm-gateway`） | - | 23 | 11 | 8 | 0 | 5 | 14 |
 | AI リソース仲介（`ai-resources`） | - | 5 | 11 | 17 | 0 | 2 | 1 |
 
 ## 情報
@@ -234,7 +234,7 @@ AI。LLM の出口の関所（ゲートウェイ・外部モデル・鍵の関�
 - API（23 本）: `/llm/v1`（4）、`/models/cloud`（5）、`/models/cloud-summary`（1）、`/models/cloud-usage`（1）、`/models/embedding-endpoints`（1）、`/models/llm-gateway`（2）、`/models/providers`（9）
 - ファイル（11 件）: `backend/app/models_mgmt/`（8）、`frontend/src/api/`（1）、`frontend/src/features/models/`（2）
 - 試験（backend 8 件）: `test_addon_ai_residency_runtime.py`、`test_addon_runtime_ai.py`、`test_chat_tools.py`、`test_confidential_local_only.py`、`test_generation_provenance.py`、`test_live_stats.py`、`test_mirror_llm_upstream.py`、`test_offline_research.py`
-- 資料: `docs/PLAN-frontier-models.md`、`docs/PLAN-llm-gateway-unification.md`、`docs/design-addon-ai-gateway.md`、`docs/design-generic-ai-media-gateway.md`
+- 資料: `docs/PLAN-frontier-models.md`、`docs/PLAN-llm-gateway-unification.md`、`docs/design-addon-ai-gateway.md`、`docs/design-generic-ai-media-gateway.md`、`docs/design-llm-route-optimization.md`
 - ルートマップ（14 本）: `llm-gw-opencode`、`llm-gw-api`、`llm-internal-features`、`llm-addon-ai`、`llm-direct-local`、`llm-local-llama`、`llm-local-strata`、`llm-cloud`、`llm-cloud-egress`、`llm-provider-egress`、`mcp-ops`、`notify-model`、`sec-cloud-keys`、`sec-gateway-key`
 
 ### AI リソース仲介（`ai-resources`）
