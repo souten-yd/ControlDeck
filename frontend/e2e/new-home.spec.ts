@@ -87,6 +87,7 @@ for (const [w, h] of SIZES) for (const scheme of ["light", "dark"] as const) for
     await expect(page.getByTestId("home-lead")).toBeVisible();
     await expect(page.getByTestId("home-rows")).toBeVisible();
     await expect(page.getByTestId("home-system").getByTestId("home-month-cost")).toContainText("1,120");   // 今月の電気代は既定で出す（2026-12-01 利用者「月の累計費用を出して」）
+    await expect(page.getByTestId("home-system").getByTestId("home-net-speed")).toContainText("↓");   // 通信の速さは既定で出す（2026-12-01 利用者「ダウンロードスピードとかも出して」）
     await expect(page.getByTestId("home-ai-month-cost")).toHaveCount(expert ? 1 : 0);   // 外部 AI の今月の費用はエキスパートだけ
     await expect(page.getByText("実行中のアプリ")).toHaveCount(0);                    // 実行中アプリの一覧はホームに出さない
     if (w >= 1280) {
