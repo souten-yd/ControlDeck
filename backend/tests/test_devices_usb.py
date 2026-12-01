@@ -162,7 +162,7 @@ def box(tmp_path, monkeypatch, m5paper):
     monkeypatch.setattr(provider, "data_dir", lambda: tmp_path / "data")
     monkeypatch.setattr(provider, "_integration_dir", lambda: tmp_path / "integration")
     (tmp_path / "integration").mkdir()
-    monkeypatch.setattr(provider, "_skill_paths", lambda: [])
+    monkeypatch.setattr(provider, "_skill_paths", lambda *a, **k: [])
     monkeypatch.setattr(provider, "_addon_asset_roots", lambda: [])
     monkeypatch.setattr(sandbox, "_data_dir", lambda: tmp_path / "data")
     monkeypatch.setattr(provider.Path, "home", lambda: tmp_path / "home")

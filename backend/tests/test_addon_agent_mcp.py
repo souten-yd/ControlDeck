@@ -878,7 +878,7 @@ def test_the_session_is_told_how_to_spend_its_context(monkeypatch, tmp_path):
     assert "grep" in body and "batch" in body and "control_deck.tool_contract" in body
 
     monkeypatch.setattr(provider, "data_dir", lambda: tmp_path)
-    monkeypatch.setattr(provider, "_skill_paths", lambda: [])
+    monkeypatch.setattr(provider, "_skill_paths", lambda *a, **k: [])
     monkeypatch.setattr(provider, "_allowed_directories", lambda: {})
     config = provider._config_payload("job-notes", "http://127.0.0.1:1/v1", "model")
     payload = config
@@ -939,7 +939,7 @@ def test_the_session_declares_the_window_so_compaction_can_fire(monkeypatch, tmp
     from app.integrations.opencode import provider
 
     monkeypatch.setattr(provider, "data_dir", lambda: tmp_path)
-    monkeypatch.setattr(provider, "_skill_paths", lambda: [])
+    monkeypatch.setattr(provider, "_skill_paths", lambda *a, **k: [])
     monkeypatch.setattr(provider, "_allowed_directories", lambda: {})
     monkeypatch.setattr(
         provider, "_model_limits",
@@ -1000,7 +1000,7 @@ def test_heavy_addon_tools_move_to_specialist_subagents(monkeypatch, tmp_path):
     from app.integrations.opencode import provider
 
     monkeypatch.setattr(provider, "data_dir", lambda: tmp_path)
-    monkeypatch.setattr(provider, "_skill_paths", lambda: [])
+    monkeypatch.setattr(provider, "_skill_paths", lambda *a, **k: [])
     monkeypatch.setattr(provider, "_allowed_directories", lambda: {})
     monkeypatch.setattr(provider, "_model_limits", lambda model: None)
     config = provider._config_payload("job-agents", "http://127.0.0.1:1/v1", "model")

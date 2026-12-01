@@ -1165,7 +1165,7 @@ def _config_payload(
         payload["agent"].setdefault(agent_name, {}).update(spec)   # build・plan は道具の設定へ model を足す
     if workflow["advisor"]:
         payload["_auto_advisor"] = workflow["advisor"]
-    skill_paths = _skill_paths(skill_ids, run=job_id, context=skill_context)
+    skill_paths = _skill_paths(skill_ids, run=safe_job_id, context=skill_context)
     if skill_paths:
         payload["skills"] = {"paths": skill_paths}
     # 文脈の使い方を書いたものを system prompt へ足す。449 トークン。
