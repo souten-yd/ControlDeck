@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { create } from "zustand";
 import { api } from "../../api/client";
 import { useAuth, useToasts } from "../../stores";
 import { BottomSheet, ConfirmDialog } from "../../components/ui";
@@ -9,6 +10,16 @@ interface SetupResponse {
   provisioning_uri: string;
 }
 
+/**
+ * 有効化の直後に 1 回だけ見せるリカバリーコード。コンポーネントの外に置く。
+ * 管理者が TOTP を必須にしているとき、設定の画面は「有効化が済むまでの専用の見た目」から通常の設定へ切り替わり、
+ * TotpSettings が作り直される。state に持つと、有効化の直後（切り替わる瞬間）にコードが消え、二度と見られない。
+ */
+const useRecoveryCodes = create<{ codes: string[] | null; set: (codes: string[] | null) => void }>((set) => ({
+  codes: null,
+  set: (codes) => set({ codes }),
+}));
+
 export function TotpSettings() {
   const user = useAuth((s) => s.user);
   const setUser = useAuth((s) => s.setUser);
@@ -16,7 +27,8 @@ export function TotpSettings() {
   const [setup, setSetup] = useState<SetupResponse | null>(null);
   const [code, setCode] = useState("");
   const [busy, setBusy] = useState(false);
-  const [recovery, setRecovery] = useState<string[] | null>(null);
+  const recovery = useRecoveryCodes((state) => state.codes);
+  const setRecovery = useRecoveryCodes((state) => state.set);
   const [disabling, setDisabling] = useState(false);
 
   const refreshUser = async () => {

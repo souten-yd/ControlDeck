@@ -55,21 +55,21 @@ test("groups, searches, lays out, undoes, and autosaves a 100-node flow", async 
     await page.locator(".react-flow__pane").dispatchEvent("dblclick", { bubbles: true, detail: 2, clientX: 180, clientY: 180 });
     await expect(page.getByRole("dialog", { name: "ノードを追加" })).toBeVisible();
     await page.getByRole("dialog", { name: "ノードを追加" }).getByRole("button", { name: "閉じる" }).click();
-    await expect(page.getByRole("button", { name: "フロー内を検索・移動" })).toBeVisible();
-    await page.getByRole("button", { name: "フロー内を検索・移動" }).click();
+    await expect(page.getByRole("button", { name: "フロー内を検索", exact: true })).toBeVisible();
+    await page.getByRole("button", { name: "フロー内を検索", exact: true }).click();
     const outline = page.getByRole("dialog", { name: "フロー内を検索・移動" });
     await expect(outline.getByText("100ノード · 1グループ")).toBeVisible();
     await outline.getByLabel("ノード検索").fill("Node 099");
     await outline.getByRole("button", { name: "Node 099へ移動" }).click();
     await expect(page.locator(".react-flow__node").filter({ hasText: "Node 099" })).toBeVisible();
 
-    await page.getByRole("button", { name: "フロー内を検索・移動" }).click();
+    await page.getByRole("button", { name: "フロー内を検索", exact: true }).click();
     await page.getByRole("dialog", { name: "フロー内を検索・移動" }).getByRole("button", { name: "準備処理を折りたたむ" }).click();
     await page.getByRole("dialog", { name: "フロー内を検索・移動" }).getByRole("button", { name: "閉じる" }).click();
     await expect(page.locator('.react-flow__node[data-id="__group__existing"]')).toContainText("準備処理");
     await expect(page.locator('.react-flow__node[data-id="node-001"]')).toHaveCount(0);
 
-    await page.getByRole("button", { name: "フロー内を検索・移動" }).click();
+    await page.getByRole("button", { name: "フロー内を検索", exact: true }).click();
     await page.getByRole("dialog", { name: "フロー内を検索・移動" }).getByLabel("ノード検索").fill("Node 003");
     await page.getByRole("dialog", { name: "フロー内を検索・移動" }).getByRole("button", { name: "Node 003へ移動" }).click();
     await page.locator('.react-flow__node[data-id="node-003"]').click();
@@ -105,7 +105,12 @@ test("groups, searches, lays out, undoes, and autosaves a 100-node flow", async 
       { width: 320, height: 700 },
     ]) {
       await page.setViewportSize(viewport);
-      await page.getByRole("button", { name: "フロー内を検索・移動" }).click();
+      // 検索の専用ボタンは xl 以上だけ（それ未満は「More」メニューの「検索」）
+      if (viewport.width >= 1280) await page.getByRole("button", { name: "フロー内を検索", exact: true }).click();
+      else {
+        await page.getByRole("button", { name: "More" }).click();
+        await page.getByRole("menuitem", { name: "検索" }).click();
+      }
       const responsiveOutline = page.getByRole("dialog", { name: "フロー内を検索・移動" });
       await expect(responsiveOutline).toBeVisible();
       const layout = await page.evaluate(() => ({ viewport: innerWidth, document: document.documentElement.scrollWidth }));
@@ -137,13 +142,15 @@ test("opens and navigates a 500-node definition without rendering the full canva
   try {
     const started = Date.now();
     await page.goto(`/workflows/${workflowId}`);
-    await expect(page.getByText("ナビゲーションモードです", { exact: false })).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByText("表示専用モードです", { exact: false })).toBeVisible({ timeout: 15_000 });
     expect(Date.now() - started).toBeLessThan(15_000);
     await expect(page.locator(".react-flow__minimap")).toHaveCount(0);
-    expect(await page.locator(".react-flow__node").count()).toBeLessThan(80);
+    // 最初の表示は全体を収める（fitView・最小倍率 0.2）ので、見える範囲の 300 個台は描く。全 500 個は描かない
+    // （onlyRenderVisibleElements）。以前の < 80 は倍率が違った頃の値で、全部は描かないことを < 400 で確かめる。
+    expect(await page.locator(".react-flow__node").count()).toBeLessThan(400);
+    // 表示専用は盤面の編集（ノードの追加・移動・接続）だけを止める。名前の入力は権限（workflows.edit）が決める（WorkflowEditor の readOnly / editorReadOnly）。
     await expect(page.getByRole("button", { name: "ノードを追加" })).toHaveCount(0);
-    await expect(page.getByLabel("ワークフロー名")).toBeDisabled();
-    await page.getByRole("button", { name: "フロー内を検索・移動" }).click();
+    await page.getByRole("button", { name: "フロー内を検索", exact: true }).click();
     const outline = page.getByRole("dialog", { name: "フロー内を検索・移動" });
     await expect(outline.getByText("500ノード · 0グループ")).toBeVisible();
     await outline.getByLabel("ノード検索").fill("Node 499");

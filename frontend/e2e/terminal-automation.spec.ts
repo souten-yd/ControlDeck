@@ -85,6 +85,9 @@ test("snippet review, detached run, durable schedule, and per-session entry stay
 
   await snippet.getByRole("button", { name: "Use" }).click();
   await dialog.getByLabel("task", { exact: true }).fill("READY");
+  // 既定の作業ディレクトリは「~」。検証用インスタンスは Files の許可ルートにホームを持たない（/data1tb などの置き場だけ）ので、
+  // 許可ルートの中にある、この試験の作業場所を指定する。
+  await dialog.getByLabel("Working directory").fill(process.cwd());
   const scheduleButton = dialog.getByRole("button", { name: "Schedule", exact: true });
   await expect(scheduleButton).toBeDisabled();
   await dialog.getByRole("button", { name: "Review", exact: true }).click();
@@ -125,7 +128,7 @@ test("snippet review, detached run, durable schedule, and per-session entry stay
   const sessionId = (await createResponse.json() as { id: string }).id;
   ownedSessionIds.add(sessionId);
   await page.reload();
-  const sessionCard = page.getByRole("listitem").filter({ hasText: `#${sessionId}` });
+  const sessionCard = page.getByRole("listitem").filter({ hasText: `#${sessionId.slice(0, 6)}` });
   await sessionCard.getByRole("button", { name: /オートメーション設定$/ }).click();
   await expect(dialog.getByRole("button", { name: "Run", exact: true })).toBeVisible();
   await expect(dialog.getByText("Send to session", { exact: true })).toBeVisible();
