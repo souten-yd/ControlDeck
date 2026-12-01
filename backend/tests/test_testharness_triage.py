@@ -150,6 +150,24 @@ def test_unknown_without_base_result_is_pending_until_base_is_run(repo):
     assert failures(repo)["test_changed"]["classification"] == "new_here" and code == 1
 
 
+def test_gate_reclassifies_unknown_after_base_run(repo):
+    """目的: main を流す前の実行で unknown だった失敗が、`run --base` の後の `tests gate` で新旧に判定し直される
+    （振り分けは実行の直後に 1 度だけで、既存の実行の unknown が「main の結果が無い」のまま残っていた不具合の再現）。"""
+    git(repo, "checkout", "-b", "feature")
+    (repo / "t" / "mode.txt").write_text("bad")
+    git(repo, "commit", "-am", "break")
+    run(repo, "run", "--suite", "unit", "--timeout", "3")
+    assert failures(repo)["test_changed"]["classification"] == "unknown"
+    run(repo, "run", "--base", "--suite", "unit", "--timeout", "3")
+    code, out = run(repo, "gate")
+    rows = failures(repo)
+    assert rows["test_changed"]["classification"] == "new_here" and rows["test_prefail"]["classification"] == "pre_existing"
+    assert "判定できない" not in out and "main の結果が無く" not in out and code == 1
+    conn = conn_of(repo)
+    assert not triage.pending(conn)
+    conn.close()
+
+
 def test_status_json_has_what_controldeck_reads(repo):
     """目的: `status --json` が最新の実行・新しい失敗・揺れの上位・隔離・放置・待ちを ControlDeck が読める形で返す。"""
     run(repo, "run", "--suite", "unit", "--timeout", "3")

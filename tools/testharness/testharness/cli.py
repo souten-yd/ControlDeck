@@ -347,6 +347,9 @@ def cmd_gate(cfg: Config, args: argparse.Namespace) -> int:
     conn = _store_conn(cfg)
     try:
         ids = [r["run_id"] for r in conn.execute("SELECT run_id FROM runs r WHERE COALESCE(kind,'run')='run' AND started=(SELECT MAX(started) FROM runs WHERE suite=r.suite AND COALESCE(kind,'run')='run')")]
+        solved = triage.reclassify_unknown(conn, ids, base_branch=cfg.base_branch, stale_days=cfg.base_stale_days)
+        if solved:
+            print(f"main の結果で {solved} 件の新旧を判定し直しました")
         gate = triage.evaluate(conn, ids)
         print(_gate_text(conn, gate))
         return 0 if gate.passed else 1

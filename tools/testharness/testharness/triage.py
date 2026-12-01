@@ -109,6 +109,35 @@ def classify(conn: sqlite3.Connection, run_id: str, *, base_branch: str, now: fl
     return result
 
 
+def reclassify_unknown(conn: sqlite3.Connection, run_ids: list[str], *, base_branch: str, stale_days: float = BASE_STALE_DAYS,
+                       now: float | None = None) -> int:
+    """振り分けが unknown のまま残る失敗を、今ある main の結果で振り分け直す。解けた件数を返す。
+    振り分けは実行の直後に 1 度だけ行うので、`tests run --base` で main を流した後（新しい main の結果ができた後）は
+    既存の実行の unknown が古いまま残る。`tests gate` と `tests run --base` の終わりがこれを呼んで台帳へ反映する。"""
+    now = time.time() if now is None else now
+    solved = 0
+    for run_id in run_ids:
+        run = conn.execute("SELECT suite, kind FROM runs WHERE run_id=?", (run_id,)).fetchone()
+        if run is None or (run["kind"] or "run") != "run":
+            continue
+        if not conn.execute("SELECT 1 FROM cases WHERE run_id=? AND outcome='failed' AND triage='unknown'", (run_id,)).fetchone():
+            continue
+        before = conn.execute("SELECT COUNT(*) FROM cases WHERE run_id=? AND triage='unknown'", (run_id,)).fetchone()[0]
+        classify(conn, run_id, base_branch=base_branch, now=now, stale_days=stale_days)
+        solved += before - conn.execute("SELECT COUNT(*) FROM cases WHERE run_id=? AND triage='unknown'", (run_id,)).fetchone()[0]
+        # 失敗の台帳の分類も合わせる（件数・最終確認は動かさない）
+        groups: dict[str, str] = {}
+        for c in conn.execute("SELECT case_id, outcome, fingerprint, triage FROM cases WHERE run_id=? AND outcome IN ('failed','flaky')", (run_id,)):
+            key = failure_key(run["suite"], c["fingerprint"] or "", c["case_id"])
+            cls = c["triage"] or ("flaky" if c["outcome"] == "flaky" else "unknown")
+            if _RANK.get(cls, 0) > _RANK.get(groups.get(key, "flaky"), 0) or key not in groups:
+                groups[key] = cls
+        for key, cls in groups.items():
+            conn.execute("UPDATE failures SET classification=? WHERE key=? AND last_run_id=?", (cls, key, run_id))
+    conn.commit()
+    return solved
+
+
 def enqueue_base(conn: sqlite3.Connection, suite: str, reason: str, *, now: float | None = None) -> None:
     """main で流す仕事を「待ち」に積む（同じ suite の未了があれば積まない）。流すのは利用者・Claude（`tests run --base`）。"""
     if conn.execute("SELECT 1 FROM pending WHERE suite=? AND done IS NULL", (suite,)).fetchone():
