@@ -36,6 +36,15 @@ CREATE INDEX IF NOT EXISTS cases_case ON cases(case_id);
 CREATE TABLE IF NOT EXISTS artifacts (
   id INTEGER PRIMARY KEY AUTOINCREMENT, run_id TEXT NOT NULL, case_id TEXT, kind TEXT NOT NULL, path TEXT NOT NULL, size INTEGER DEFAULT 0);
 CREATE INDEX IF NOT EXISTS artifacts_run ON artifacts(run_id);
+CREATE TABLE IF NOT EXISTS failures (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, key TEXT NOT NULL UNIQUE, suite TEXT NOT NULL, fingerprint TEXT, message TEXT,
+  case_ids TEXT, case_count INTEGER DEFAULT 0, classification TEXT, status TEXT NOT NULL DEFAULT 'new',
+  owner TEXT, note TEXT, quarantine_until REAL, quarantine_reason TEXT, fixed_commit TEXT,
+  first_seen REAL, last_seen REAL, moved_at REAL, last_run_id TEXT, branch TEXT, seen_count INTEGER DEFAULT 0,
+  flaky_count INTEGER DEFAULT 0, reopen_count INTEGER DEFAULT 0, last_pass REAL);
+CREATE INDEX IF NOT EXISTS failures_status ON failures(status);
+CREATE TABLE IF NOT EXISTS pending (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, suite TEXT NOT NULL, reason TEXT, requested REAL NOT NULL, done REAL);
 CREATE TABLE IF NOT EXISTS sweeps (
   id INTEGER PRIMARY KEY AUTOINCREMENT, ts REAL NOT NULL, run_id TEXT, kind TEXT, what TEXT, reason TEXT, signal TEXT, pid INTEGER);
 """
@@ -46,7 +55,19 @@ def connect(store: Store) -> sqlite3.Connection:
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA journal_mode=WAL")
     conn.executescript(SCHEMA)
+    _migrate(conn)
     return conn
+
+
+def _migrate(conn: sqlite3.Connection) -> None:
+    """T1 で作った台帳へ T2 の列を足す（無いときだけ）。"""
+    def add(table: str, column: str, ddl: str) -> None:
+        if column not in {row[1] for row in conn.execute(f"PRAGMA table_info({table})")}:
+            conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {ddl}")
+    add("runs", "kind", "TEXT DEFAULT 'run'")        # run=ふつうの実行 / rerun=失敗の流し直し / base=main を流した実行
+    add("runs", "full", "INTEGER DEFAULT 0")         # 絞り込みの無い全部の実行か（main に試験が無いことの判定に使う）
+    add("cases", "triage", "TEXT")                    # flaky | pre_existing | new_here | unknown（失敗した試験の振り分け）
+    conn.commit()
 
 
 # ------------------------------------------------------------------ 記録
@@ -57,9 +78,9 @@ def counts(cases: list[CaseResult]) -> dict[str, int]:
 
 
 def start_run(conn: sqlite3.Connection, run_id: str, suite: str, *, repo: str, commit: str, branch: str, actor: str,
-              command: str, started: float | None = None) -> None:
-    conn.execute("INSERT OR REPLACE INTO runs(run_id,suite,repo,commit_sha,branch,actor,started,outcome,command) VALUES(?,?,?,?,?,?,?,?,?)",
-                 (run_id, suite, repo, commit, branch, actor, started or time.time(), "running", command[:2000]))
+              command: str, started: float | None = None, kind: str = "run", full: bool = False) -> None:
+    conn.execute("INSERT OR REPLACE INTO runs(run_id,suite,repo,commit_sha,branch,actor,started,outcome,command,kind,full) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+                 (run_id, suite, repo, commit, branch, actor, started or time.time(), "running", command[:2000], kind, int(full)))
     conn.commit()
 
 
@@ -185,7 +206,7 @@ def prune_artifacts(conn: sqlite3.Connection, store: Store, *, root: Path | None
 def latest_run(conn: sqlite3.Connection, run_id: str | None = None) -> sqlite3.Row | None:
     if run_id:
         return conn.execute("SELECT * FROM runs WHERE run_id=?", (run_id,)).fetchone()
-    return conn.execute("SELECT * FROM runs ORDER BY started DESC LIMIT 1").fetchone()
+    return conn.execute("SELECT * FROM runs WHERE COALESCE(kind,'run')='run' ORDER BY started DESC LIMIT 1").fetchone()
 
 
 def _fmt_seconds(value: float | None) -> str:
@@ -201,7 +222,7 @@ def verdict_line(run: sqlite3.Row) -> str:
     return f"判定: 不合格（{reason}・失敗 {run['failed']} 件・揺れ {run['flaky']} 件・全 {run['total']} 件）"
 
 
-def report(conn: sqlite3.Connection, run_id: str | None = None) -> str:
+def report(conn: sqlite3.Connection, run_id: str | None = None, *, verdict: bool = True) -> str:
     run = latest_run(conn, run_id)
     if run is None:
         return "実行の記録がありません。`./deck.sh tests run` で流してください。\n判定: 記録なし"
@@ -237,6 +258,7 @@ def report(conn: sqlite3.Connection, run_id: str | None = None) -> str:
         lines.append("")
         lines.append("失敗の成果物:")
         lines.extend(f"  {row['kind']}: {row['path']}" for row in arts)
-    lines.append("")
-    lines.append(verdict_line(run))
+    if verdict:
+        lines.append("")
+        lines.append(verdict_line(run))
     return "\n".join(lines)

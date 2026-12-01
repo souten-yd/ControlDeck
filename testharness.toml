@@ -8,6 +8,8 @@ scope_prefix = "cdtest-"
 tmp_prefix = "cd-test-"
 # 本番・常駐のフォルダ名。この下のプロセスは掃除で絶対に止めない（常駐の systemd の service も別に守られる）
 protect = ["app-strata", "Noesis-linux", "control-deck"]
+base_branch = "main"
+base_links = [".venv", "frontend/node_modules"]
 env_path_keys = ["TMPDIR", "CONTROL_DECK_CONFIG", "TMUX_TMPDIR", "CONTROL_DECK_DB_URL", "CONTROL_DECK_ATTACHMENTS_DIR"]
 
 # 掃除の対象にしてよい試験の形（pytest・Playwright・node --test は道具の既定）

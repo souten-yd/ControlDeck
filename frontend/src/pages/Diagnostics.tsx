@@ -9,6 +9,7 @@ import { IconBranch, IconCopy, IconDownload, IconRestart } from "../components/i
 import { useToasts } from "../stores";
 import { writeClipboard } from "../lib/clipboard";
 import { LoadHistory } from "../features/diagnostics/LoadHistory";
+import { TestLedger } from "../features/diagnostics/TestLedger";
 import { ExpertSwitch } from "../components/ExpertSwitch";
 import { Link } from "react-router-dom";
 
@@ -289,6 +290,8 @@ export default function DiagnosticsPage() {
           </Section>
 
           <LoadHistory />
+
+          <TestLedger />
 
           <Section title="テスト">
             <p className="mb-2 text-xs text-zinc-500">backend のテストを本番のデータに触らずに流します（全部で約 2 分）。空欄なら全部、またはファイル名やテスト名を空白区切りで。</p>
