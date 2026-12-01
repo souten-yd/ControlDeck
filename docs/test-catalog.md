@@ -4,7 +4,7 @@
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
 - backend: 347 ファイル、3765 テスト（目的の未記入 92 ファイル）
-- E2E: 170 spec、418 テスト
+- E2E: 171 spec、419 テスト
 
 ## backend（backend/tests）
 
@@ -6745,6 +6745,12 @@
 - groups, searches, lays out, undoes, and autosaves a 100-node flow
 - opens and navigates a 500-node definition without rendering the full canvas
 - stops autosave and offers recovery when another editor wins
+
+### frontend/e2e/workflow-llm-skills.spec.ts
+
+目的: 目的: Workflow の LLM ノードの設定「スキル」で、許可の範囲に Workflow があるスキルだけが選べ、選んだ id が設定に入ることを守る。 - 範囲に Workflow が無い・無効のスキルは出ない。選ぶと config.skills に id の配列が入る（保存は PUT /workflows/{id}）。 - 320px と 1280px・ライトとダークで横にはみ出さない。 根拠: 設計書 docs/design-skill-system.md 6.3（Workflow の LLM ノードは選んだスキルの本文だけを差し込む）・段 6。 スキルの一覧 API は page.route で差し替える。撮影: E2E_SHOT_DIR。
+
+- workflow llm node: pick skills (${label}, ${scheme})
 
 ### frontend/e2e/workflow-preview.spec.ts
 
