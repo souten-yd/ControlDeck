@@ -145,6 +145,7 @@ NODES: tuple[Node, ...] = (
     Node("sandbox_relay", "箱の中継（sandbox_gateway）"),
     Node("cli_box", "CLI の箱（Nexarch の Claude・Codex。ネットワークなし）"),
     Node("egress_proxy", "外向きの許可リスト proxy（egress_proxy。CLI の種類ごと）"),
+    Node("test_harness", "テスト管理ハーネス（tools/testharness。囲い・掃除・台帳。./deck.sh tests）"),
     Node("terminal", "Terminal（tmux・PTY）"),
     Node("console", "Nexarch のコンソール（Claude・Codex・OpenCode の CLI）"),
     Node("workdir", "作業フォルダ（Nexarch の担当の作業場所。/data1tb・/data2tb の中）"),
@@ -383,6 +384,11 @@ ROUTES: tuple[Route, ...] = (
           ("audit", "no_secrets", "loopback"), _o("maintenance/egress_proxy.py", "maintenance/cli_box.py"), "nexarch",
           "443 だけ・IP 直指定と平文 HTTP は断る・名前の解決結果がすべて公開アドレスのときだけ通す（許可した名前が LAN を指しても断る）・TLS の中身は見ない。断った宛先は egress/denied.jsonl（0600）に残る。"
           "計測・エラー送信の宛先は許可しない（箱の環境で出させない）"),
+    Route("dev-test-run", "test_harness", "host_systemd", "subprocess",
+          "試験（backend の pytest・画面の E2E）を systemd の scope（cdtest-<run_id>）で囲んで流し、終わりに scope の中を全部止める。残り物（親を失った試験のプロセス・消えた一時の置き場）の掃除。結果は台帳（SQLite）へ",
+          (), ("tools/testharness/testharness/cordon.py", "tools/testharness/testharness/sweep.py", "testharness.toml"), "sandbox",
+          "掃除は本番・常駐（systemd の service・app-strata・Noesis-linux）を止めない（sweep.classify の 1 か所で判定）。subprocess は配列引数（shell=True なし）。"
+          "外へは出ない（標準ライブラリだけ・pip しない）。2026-12-01 pytest が 22.7 時間止まったまま・egress_proxy が 12 本残った件から"),
     Route("box-relay-cli", "cli_box", "mcp", "relay",
           "箱の Claude・Codex が ControlDeck の道具・チームリーダーの口を呼ぶ道（実行ごとの中継を Unix ソケットで）。本物の token は箱の外の中継だけが持つ。ops の道具は作業場に ops を付けたときだけ（既存の仕組み）",
           ("auth", "approval", "no_secrets", "loopback"), _o("maintenance/sandbox_gateway.py", "maintenance/cli_box.py", "commander/team_runner.py"), "nexarch",

@@ -15,6 +15,11 @@ iptables は rootless では触れない。だから「箱にネットワーク�
 - 同時接続の上限・ヘッダーの大きさと時間の上限がある。
 
 起動: python -m app.maintenance.egress_proxy --profile claude --uds /path/claude.sock --log /path/denied.jsonl
+
+終わり方（2026-12-01 に試験の後に 12 本残った件の直し・docs/ISSUES.md）:
+- SIGTERM・SIGINT・SIGHUP を自分で受け、サーバーを閉じてソケットを消して終わる。親から引き継いだ「SIGTERM を無視」も起動時に直す。
+  接続が詰まって閉じられなくても 3 秒で `os._exit` する（止める合図で必ず終わる）。
+- 常駐（親が systemd）でないときは、親の pid を 1 秒ごとに見て、親が替わったら（親が死んだら）自分も終わる。
 """
 from __future__ import annotations
 
@@ -28,6 +33,8 @@ import re
 import socket
 import time
 from pathlib import Path
+
+from app.maintenance import procguard
 
 logger = logging.getLogger("control_deck.egress_proxy")
 
@@ -245,6 +252,30 @@ async def _start(handler, *, uds: Path | None, host: str, port: int) -> asyncio.
     return await asyncio.start_server(handler, host, port, limit=HEADER_LIMIT * 2)
 
 
+STOP_GRACE = 3.0           # 止める合図の後、接続が詰まっていても終わるまでの上限（秒）
+PARENT_POLL = 1.0          # 親の pid を見張る間隔（秒）
+
+
+async def run_until_stopped(server: asyncio.AbstractServer, stop: asyncio.Event, *, uds: Path | None,
+                            watch_parent: int | None) -> None:
+    """stop が立つか、watch_parent の親が替わるまでサーバーを動かし、閉じて終わる。"""
+    async def watch() -> None:
+        while not procguard.parent_changed(watch_parent):      # type: ignore[arg-type]
+            await asyncio.sleep(PARENT_POLL)
+        logger.info("親が居なくなったので終わります")
+        stop.set()
+
+    watcher = asyncio.ensure_future(watch()) if watch_parent is not None else None
+    try:
+        await stop.wait()
+    finally:
+        if watcher is not None:
+            watcher.cancel()
+        server.close()
+        if uds is not None:
+            uds.unlink(missing_ok=True)
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="egress_proxy")
     parser.add_argument("--profile", required=True, choices=sorted(PROFILES))
@@ -252,11 +283,20 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--log", default="")
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
+    procguard.restore_default_signals()
+    parent = os.getppid()
+    watch_parent = None if procguard.parent_is_manager(parent) else parent
 
     async def run() -> None:
-        server = await serve(args.profile, uds=Path(args.uds), log=Path(args.log) if args.log else None)
-        async with server:
-            await server.serve_forever()
+        uds = Path(args.uds)
+        server = await serve(args.profile, uds=uds, log=Path(args.log) if args.log else None)
+        stop = asyncio.Event()
+        loop = asyncio.get_running_loop()
+
+        for sig in procguard.STOP_SIGNALS:
+            loop.add_signal_handler(sig, stop.set)
+        await run_until_stopped(server, stop, uds=uds, watch_parent=watch_parent)
+        loop.call_later(STOP_GRACE, os._exit, 0)         # 詰まった接続の取り消しを待ち続けず、必ず終わる
 
     asyncio.run(run())
     return 0
