@@ -23,6 +23,7 @@ class _Request:
     events: int = 0          # streamed deltas: ~tokens while a request is running
     timings: dict | None = None  # the engine's own, when its stream carries them
     local: bool = True           # a local engine (counts as "an LLM is working" for electricity)
+    trace: tuple | None = None   # (caller, kind, model, wait_ms, swapped): 使用の記録（llm_trace）。None なら記録しない
 
 
 @dataclass
@@ -53,10 +54,18 @@ def busy_now() -> bool:
         return any(r.local for rows in _active.values() for r in rows)
 
 
-def begin(port: int, *, local: bool = True) -> _Request:
+def begin(port: int, *, local: bool = True, caller: str = "", kind: str = "", model: str = "",
+          wait_ms: float = 0.0, swapped: bool = False) -> _Request:
     """`local=False` for a request that leaves the PC (an external model through the gateway):
-    it is timed like the others but never counted as a local LLM working."""
+    it is timed like the others but never counted as a local LLM working.
+
+    `kind` を渡すと、終わったときに llm_trace へ「呼び出し元・モデル・トークン・時間・載せ替え」を 1 件足す
+    （メモリの集計表だけ。書き込みは負荷の記録が 1 分ごとにまとめる）。`caller` が空なら呼び出しの階層から決める。"""
     request = _Request(port=int(port), local=bool(local))
+    if kind and local:
+        from app.models_mgmt import llm_trace
+
+        request.trace = (caller or llm_trace.infer_caller(), kind, model, float(wait_ms), bool(swapped))
     with _lock:
         _active.setdefault(request.port, []).append(request)
     return request
@@ -100,6 +109,12 @@ def end(request: _Request, usage: dict | None = None, timings: dict | None = Non
             if completion > 1:
                 last.decode_tps = (completion - 1) / gen_time
         last.prompt_tokens, last.completion_tokens, last.at = prompt, completion, now
+    if request.trace is not None:
+        from app.models_mgmt import llm_trace
+
+        caller, kind, model, wait_ms, swapped = request.trace
+        llm_trace.record_call(caller, kind, model or str(request.port), prompt_tokens=prompt, completion_tokens=completion,
+                              duration_ms=(now - request.started) * 1000, wait_ms=wait_ms, swapped=swapped)
 
 
 def activity() -> tuple[int, float]:

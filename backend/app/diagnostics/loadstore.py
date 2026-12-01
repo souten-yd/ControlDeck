@@ -15,6 +15,7 @@ from pathlib import Path
 
 from app.config import data_dir
 
+_ZERO_FILL = ("svc.", "llm.use.", "llm.idle.")
 MINUTE = 60
 HOUR = 3600
 _SCHEMA = """
@@ -92,7 +93,8 @@ def unpack(blob: bytes) -> dict:
 # ---- 集計 ---------------------------------------------------------------
 def merge(rows: list[tuple[float, dict]]) -> dict[str, list[float]]:
     """(重み, {指標: [平均, 最大]}) を 1 つにする。平均は重みつき、最大は最大。
-    svc.（サービスごとの内訳）は上位の分しか行に無いので、無かった行は 0 として平均する。"""
+    svc.（サービスごとの内訳）は上位の分しか行に無いので、無かった行は 0 として平均する。
+    llm.use. / llm.idle.（1 分ごとの回数・合計）も、無かった行は 0 として平均する（平均 × 行数 = 合計に戻せる）。"""
     total = sum(w for w, _ in rows) or 1.0
     sums: dict[str, list[float]] = {}
     for weight, data in rows:
@@ -106,7 +108,7 @@ def merge(rows: list[tuple[float, dict]]) -> dict[str, list[float]]:
                 cur[2] = max(cur[2], peak)
     out: dict[str, list[float]] = {}
     for name, (acc, weight, peak) in sums.items():
-        denom = total if name.startswith("svc.") else weight
+        denom = total if name.startswith(_ZERO_FILL) else weight
         out[name] = [round(acc / denom, 3), round(peak, 3)]
     return out
 
@@ -249,7 +251,7 @@ def summary(hours: float, now: float | None = None) -> dict:
             names.setdefault(name, []).append(pair)
     metrics: dict[str, dict] = {}
     for name, pairs in names.items():
-        if name.startswith("svc."):
+        if name.startswith(("svc.", "llm.")):
             continue
         avgs = [p[0] for p in pairs]
         metrics[name] = {"avg": round(sum(avgs) / len(avgs), 2), "p95": round(_pct(avgs, 0.95), 2),

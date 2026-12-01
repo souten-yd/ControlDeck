@@ -50,6 +50,7 @@ AI へは MCP の道具 `control_deck.diagnostics` と「AI 用レポートを�
 
 - API（管理者だけ）: `GET /diagnostics/load?hours=&prefix=`（折れ線用。点は最大約 300 に畳む）、`/load/summary`（平均・p95・最大・詰まりの多い時間帯・組の上位）、`/load/export?hours=&format=csv|json&step=minute|hour`（監査 `diagnostics.load_export`）。
 - 画面: 診断の「負荷の記録」（1 時間・24 時間・7 日・30 日）。普段は要約 4 つと CPU・PSI のグラフ・組の上位 3 つ。メモリ・ディスク・GPU のグラフ、サービスごとの内訳、出来事の一覧、書き出し、計測自体の負荷はエキスパートで開く。出来事は縦線。
+- LLM の使われ方（2026-12-01・`models_mgmt/llm_trace.py`）: 呼び出し元ごとの回数・トークン・時間・待ち・載せ替え、ゲートウェイの鎖の段ごとの時間（p50・p95）と 1 要求の中の `list_instances` の回数、アイドル解放の影（伸ばすべきだったか・解放の後の読み直し）を負荷の記録の `llm.*` に 1 分ごとのまとめで残す。読み出しは `GET /diagnostics/llm-usage?hours=` と診断レポートの「LLM の使われ方」。`llm.` は既定のグラフには出さない（`/diagnostics/load?prefix=llm.`）。
 - レポート: 直近 24 時間の要約（各項目の平均・p95・最大、詰まりの多い時間帯、負荷の上位の組・サービス、計測自体）が「負荷の記録」の節に入る。MCP の `control_deck.diagnostics` は同じレポートを返すのでそのまま読める。
 - 見方: PSI の `some` は「待たされたタスクがある時間の割合」、`full` は「全タスクが止まった割合」。メモリの `full` が上がる・`io_some` が長く高い・swap out が続くときは詰まっている。CPU 使用率が低いのに遅いときは PSI と iowait を見る。
 - 計測の負荷（2026-11-29 実測）: 計測自身の CPU 0.13〜0.16%、書き込み 8〜16KB/分。詳細は `implementation-status.md`。`self.cpu_pct` / `self.write_kb` で常時見える。

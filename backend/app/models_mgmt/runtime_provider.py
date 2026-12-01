@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 import json
 import ipaddress
+import time
 import uuid
 from abc import ABC, abstractmethod
 from collections.abc import AsyncIterator
@@ -25,6 +26,12 @@ def _timing_target(base_url: str) -> tuple[int, bool]:
     host = (parts.hostname or "").lower()
     local = host in ("127.0.0.1", "localhost", "::1") and not is_gateway_url(base)
     return parts.port or 0, local
+
+def _trace_args(request: "RuntimeChatRequest") -> dict[str, Any]:
+    """live_stats.begin へ渡す使用の記録の引数。準備（起動・載せ替え）が 3 秒以上かかったら載せ替えを伴ったとみなす。"""
+    return {"kind": "direct", "model": request.model, "wait_ms": request.prepared_ms,
+            "swapped": request.prepared_ms >= 3000.0}
+
 
 class RuntimeProviderError(RuntimeError):
     """provider固有情報や秘密値を含めない生成エラー。"""
@@ -63,6 +70,8 @@ class RuntimeChatRequest:
     client: str = "internal"
     # モデル自身が呼ぶ道具（OpenAI 互換の tools）。渡したときだけ送る。呼ばれたら "tool_call" の chunk で返す
     tools: list[dict[str, Any]] | None = None
+    # 記録用（llm_trace）。_prepare（起動・載せ替えの待ち）にかかった ms。provider が入れる。呼び出し側は触らない
+    prepared_ms: float = 0.0
 
 
 @dataclass(slots=True)
@@ -158,18 +167,40 @@ def check_destination(request: RuntimeChatRequest) -> None:
 
 async def post_json(
     request: RuntimeChatRequest, path: str, payload: dict[str, Any], *,
-    timeout: float | None = None, base: str | None = None, normalize: bool = False,
+    timeout: float | None = None, base: str | None = None, normalize: bool = False, record: bool = True,
 ) -> httpx.Response:
     """OpenAI 互換の endpoint へ JSON を POST する LLM の出口（chat/completions・embeddings・rerank 共通）。
 
     呼び出し元の名乗り（client）・機密の印・Authorization・loopback 限定・秘密のスコープの検査を 1 か所で付ける。
-    応答の解釈と HTTP エラーの扱いは呼び出し側に任せる（ノードごとに文言・再送の規則が違うため）。"""
+    応答の解釈と HTTP エラーの扱いは呼び出し側に任せる（ノードごとに文言・再送の規則が違うため）。
+
+    record: ローカルのランタイムへの直結を使用の記録（llm_trace）へ 1 件足す。provider の complete は live_stats で
+    記録するので False で呼ぶ（二重に数えない）。ゲートウェイ宛はゲートウェイ側で記録するので足さない。"""
     check_destination(request)
     root = base if base is not None else request.base_url
     root = normalize_openai_base(root) if normalize else root.rstrip("/")
+    started = time.monotonic()
     async with httpx.AsyncClient(timeout=timeout if timeout is not None else request.timeout_seconds,
                                  trust_env=not request.local_only, follow_redirects=False) as client:
-        return await client.post(root + path, json=payload, headers=_request_headers(request))
+        response = await client.post(root + path, json=payload, headers=_request_headers(request))
+    if record:
+        try:
+            _record_direct(request, root, path, response, started)
+        except Exception:  # noqa: BLE001 - 記録の不調で LLM の応答を失わない
+            pass
+    return response
+
+
+def _record_direct(request: RuntimeChatRequest, root: str, path: str, response: httpx.Response, started: float) -> None:
+    from app.models_mgmt import llm_trace
+    from app.models_mgmt.gateway import is_gateway_url
+
+    if _is_external_destination(request) or is_gateway_url(root):
+        return
+    kind = "embed" if "embed" in path else "rerank" if "rerank" in path else "direct"
+    prompt, completion = (0, 0) if kind == "embed" and len(response.content) > 65536 else llm_trace.tokens_from_body(response.content)
+    llm_trace.record_call(llm_trace.infer_caller(), kind, request.model or "unknown", prompt_tokens=prompt,
+                          completion_tokens=completion, duration_ms=(time.monotonic() - started) * 1000)
 
 
 class LlmRuntimeProvider(ABC):
@@ -189,8 +220,13 @@ class LlmRuntimeProvider(ABC):
         return len(self._active)
 
     async def complete(self, request: RuntimeChatRequest) -> str:
-        await self._prepare(request)
+        await self._timed_prepare(request)
         return await self._complete_impl(request)
+
+    async def _timed_prepare(self, request: RuntimeChatRequest) -> None:
+        started = time.monotonic()
+        await self._prepare(request)
+        request.prepared_ms = (time.monotonic() - started) * 1000
 
     async def stream_chat(
         self, request: RuntimeChatRequest, *, request_id: str | None = None,
@@ -201,7 +237,7 @@ class LlmRuntimeProvider(ABC):
         cancel_event = asyncio.Event()
         self._active[identifier] = cancel_event
         try:
-            await self._prepare(request)
+            await self._timed_prepare(request)
             async for chunk in self._stream_impl(request, cancel_event):
                 if cancel_event.is_set():
                     raise GenerationCancelled("生成をキャンセルしました")
@@ -318,12 +354,12 @@ class OpenAICompatibleRuntimeProvider(LlmRuntimeProvider):
         return "context size has been exceeded" in message.lower()
 
     async def _post(self, request: RuntimeChatRequest, payload: dict[str, Any]) -> httpx.Response:
-        return await post_json(request, "/chat/completions", payload, normalize=True)
+        return await post_json(request, "/chat/completions", payload, normalize=True, record=False)
 
     async def _complete_impl(self, request: RuntimeChatRequest) -> str:
         from app.models_mgmt import live_stats
         port, local = _timing_target(request.base_url)
-        timing = live_stats.begin(port, local=local)
+        timing = live_stats.begin(port, local=local, **_trace_args(request))
         body: dict = {}
         try:
             text, body = await self._complete_body(request)
@@ -371,7 +407,7 @@ class OpenAICompatibleRuntimeProvider(LlmRuntimeProvider):
         payload["stream_options"] = {"include_usage": True}
         from app.models_mgmt import live_stats
         port, local = _timing_target(request.base_url)
-        timing = live_stats.begin(port, local=local)
+        timing = live_stats.begin(port, local=local, **_trace_args(request))
         final_usage = None
         try:
             async for chunk in self._stream_lines(request, payload, cancel_event):

@@ -124,6 +124,9 @@ NODES: tuple[Node, ...] = (
     Node("gateway", "LLM ゲートウェイ（/api/v1/llm/v1）"),
     Node("ai_gateway", "Add-on 用 AI ゲートウェイ（ローカル専用）"),
     Node("runtime_provider", "内部の LLM の直結（runtime_provider。ゲートウェイの HTTP へ戻らず実インスタンスを叩く）"),
+    Node("local_runtimes", "ローカルの LLM ランタイム全部（llama.cpp・Strata・Maya・Radiance・Sly-Radiance・Ollama。内部の直結の宛先）"),
+    Node("cpu_llm", "CPU の LLM（ニュースの下ごしらえ用。本体の子プロセスの llama-server・一時のポート・127.0.0.1 だけ）"),
+    Node("load_store", "負荷の記録（data/diagnostics/load.sqlite3。1 分ごとのまとめ書き）"),
     Node("llama", "llama.cpp"),
     Node("strata", "Strata"),
     Node("maya", "Maya"),
@@ -208,18 +211,22 @@ ROUTES: tuple[Route, ...] = (
     Route("llm-gw-assistant", "assistant", "runtime_provider", "gateway", "AI アシスタントの LLM 要求（会話・要約・圧縮・RAG）",
           ("approval", "audit", "confidential"),
           _o("workflows/chat_router.py", "workflows/chat_persist.py", "workflows/chat_compaction.py", "workflows/rag.py"),
-          "llm", "秘密の会話は機密の印を付けて、ゲートウェイが cloud: を 403 で断る", callers=("assistant",)),
+          "llm", "ローカルのモデルへの要求はゲートウェイの HTTP を通らず、内部の直結（llm-direct-local）で実インスタンスへ行く。ゲートウェイを通るのは cloud: を選んだときだけ。"
+          "秘密の会話は機密の印を付けて、ゲートウェイが cloud: を 403 で断る", callers=("assistant",)),
     Route("llm-gw-workflows", "workflows", "runtime_provider", "gateway", "Workflow の LLM ノード（AI 補助・judge）",
           ("approval", "audit"), _o("workflows/nodes.py"), "llm",
+          "ローカルのモデルへの要求はゲートウェイの HTTP を通らず内部の直結（llm-direct-local）。ゲートウェイを通るのは cloud: のときだけ。"
           "LLM・AI 補助・エージェントの要求は runtime_provider.post_json（LLM の関所）を通り、caller=workflows を名乗る。"
           "守るデータを読んだ実行は機密・ローカル専用の印を付け、loopback 以外・cloud: は出口が断つ",
           callers=("workflows",)),
     Route("llm-gw-news", "news", "runtime_provider", "gateway", "ニュースの要約・一言・分類（公開情報だけ）", ("approval", "audit"),
-          _o("news/llm.py", "news/hub_jobs.py"), "llm", "ハブから借りた仕事（要約・抽出）も同じ道。送るのは記事の題・抜粋・出どころだけ",
+          _o("news/llm.py", "news/hub_jobs.py"), "llm", "ローカルのモデルへの要求は内部の直結（llm-direct-local）。ゲートウェイを通るのは cloud: のときだけ。"
+          "ハブから借りた仕事（要約・抽出）も同じ道。送るのは記事の題・抜粋・出どころだけ。CPU の下ごしらえは llm-news-cpu",
           callers=("news",)),
     Route("llm-gw-api", "user", "gateway", "gateway", "ゲートウェイを直接使う外部クライアント（識別ヘッダ無し・未知の値は api 扱い）",
           ("auth", "approval", "audit", "confidential"), _o("models_mgmt/gateway.py", "models_mgmt/cloud.py"), "llm",
-          "鍵は設定の API キー。同じ機械（loopback）＋ x-requested-with: ControlDeck は鍵なしで通る。GET /v1/status は前景の利用の有無（数と時刻だけ・本文は流れない。X-LLM-Priority: background は数えない）", callers=("api",)),
+          "鍵は設定の API キー。同じ機械（loopback）＋ x-requested-with: ControlDeck は鍵なしで通る。GET /v1/status は前景の利用の有無（数と時刻だけ・本文は流れない。X-LLM-Priority: background は数えない）。"
+          "使用の記録（llm-trace-record）の呼び出し元は識別ヘッダの値そのまま。外部送信の許可の単位（CALLERS）とは別", callers=("api",)),
     Route("llm-internal-features", "knowledge", "runtime_provider", "gateway", "特許・ナレッジ・要約・Add-on の内部の LLM 呼び出し（runtime_provider 経由）",
           ("confidential", "local_only", "audit"),
           _o("models_mgmt/runtime_provider.py", "patents/judge.py", "patents/service.py", "patents/survey.py", "knowledge/analysis.py",
@@ -227,12 +234,20 @@ ROUTES: tuple[Route, ...] = (
           "llm", "発明の内容は confidential の印を付け、ローカル以外へ出ない"),
     Route("llm-visual-review", "backend", "gateway", "gateway", "画面の撮影の PNG を画像を読めるローカル LLM に見せる（関門）",
           ("confidential", "local_only"), _o("maintenance/visual_review.py"), "llm",
-          "識別ヘッダは visual-review（CALLERS に無いので api 扱い）。機密の印で外部を断つ"),
+          "識別ヘッダは visual-review。外部送信の許可は CALLERS に無いので api 扱いだが、使用の記録（llm-trace-record）には visual-review の名で残る。機密の印で外部を断つ"),
     Route("llm-addon-ai", "addons", "ai_gateway", "api", "Add-on からの AI 利用（ローカル専用・Add-on のトークン）",
-          ("auth", "local_only", "loopback"), _o("models_mgmt/ai_gateway.py", "addon_runtime/ai.py"), "llm"),
-    Route("llm-direct-local", "runtime_provider", "llama", "gateway",
+          ("auth", "local_only", "loopback"),
+          _o("models_mgmt/ai_gateway.py", "addon_runtime/ai.py", "addon_runtime/retrieval_ai.py", "addon_runtime/ai_residency.py"), "llm",
+          "生成は ai.py（runtime_provider へ。下の llm-addon-ai-runtime）。埋め込み・rerank は retrieval_ai.py が llama.cpp の補助へ loopback で直接。"
+          "常駐の保持は ai_residency.py（residency hold）。GPU の借り受けは gateway._acquire_gateway_lease を借りる（調停役の載せ替えの順番には並ばない）"),
+    Route("llm-addon-ai-runtime", "ai_gateway", "runtime_provider", "gateway",
+          "Add-on の生成（capability text.generate・vision.analyze）を、選択中のローカルのランタイムへ内部の直結で渡す",
+          ("local_only", "loopback"), _o("models_mgmt/ai_gateway.py", "addon_runtime/ai.py"), "llm",
+          "resolve_ai_target → provider_for_base_url。宛先は llm-direct-local のローカルのランタイム全部。外部のモデルは選べない（require_local_target）"),
+    Route("llm-direct-local", "runtime_provider", "local_runtimes", "gateway",
           "内部の LLM 要求（アシスタント・ワークフロー・ニュース・特許・ナレッジ）のローカルの実インスタンスへの直結（ゲートウェイの HTTP は通らない）",
-          ("loopback", "audit"), _o("models_mgmt/runtime_provider.py", "models_mgmt/llm_adapters.py"), "llm",
+          ("loopback", "audit"), _o("models_mgmt/runtime_provider.py", "models_mgmt/llm_adapters.py", "workflows/rag_graph.py"), "llm",
+          "宛先は llama.cpp・Strata・Maya・Radiance・Sly・Ollama の全部（local_runtimes）。fan_tune（ファンの調律の負荷）は LLM の利用ではなく負荷の発生が目的で、この道の外（route_verify の LLM_CALL_ALLOWED）。"
           "実エンドポイントの形・GPU の抱え量（28GiB）・出力の縮めは Adapter の登録表（llm_adapters、段 2）が持つ。"
           "gateway.resolve_internal_target が同じ解決規則で実ポートへ解く。Strata・Maya・Radiance・Sly・Ollama へも同じ形。"
           "GPU の借り受け・載せ替えの調停は、ゲートウェイ経由（OpenCode・外部・箱）のほうが厚い（統合の計画 docs/PLAN-llm-gateway-unification.md 段 5）"),
@@ -259,6 +274,16 @@ ROUTES: tuple[Route, ...] = (
           ("confidential", "local_only", "approval"), _o("models_mgmt/runtime_provider.py"), "llm",
           "送る前に check_destination: 機密・ローカル専用は cloud: と loopback 以外を断ち、外へ出うる宛先は秘密の会話のスコープで止める。"
           "Workflow・RAG・Knowledge・アシスタントの LLM 呼び出しはすべてここを通る"),
+    Route("llm-news-cpu", "news", "cpu_llm", "subprocess",
+          "ニュースの下ごしらえ（要約・分類の前処理）を、本体の子プロセスの CPU 専用 llama-server（一時のポート）へ直接渡す",
+          ("loopback",), _o("news/cpu_llm.py"), "llm",
+          "GPU を使わないので載せ替えの調停・GPU の借り受けは通らない（取り合いが起きない）。宛先は 127.0.0.1 の空きポートだけ・外へ出る道が無い。"
+          "使用は llm-trace-record の kind=cpu_llm に残る"),
+    Route("llm-trace-record", "runtime_provider", "load_store", "file",
+          "LLM の使われ方の記録（呼び出し元・種類・モデルごとの回数・トークン・時間・載せ替え）・ゲートウェイの鎖の段ごとの時間・アイドル解放の影を、1 分ごとのまとめで残す",
+          ("audit",), _o("models_mgmt/llm_trace.py", "models_mgmt/live_stats.py", "diagnostics/load.py", "diagnostics/loadstore.py"), "llm",
+          "段 1（docs/design-llm-route-optimization.md）。記録するだけで振る舞いは変えない・要求ごとには書かない（メモリの集計を load.py が 1 分ごとに取る）。"
+          "本文・鍵は残さない。種類は gateway・direct・embed・rerank・addon・cpu_llm。読み出しは ui-api-monitor（管理者の /diagnostics/llm-usage と診断レポート）"),
     # ------------------------------------------------------------ assistant
     Route("asst-opencode-serve", "assistant", "opencode", "api",
           "AI アシスタントの OpenCode 会話（opencode serve の API。本文・道具の実行・許可の問い合わせ・中断）と、会話のモデルのセッションへの指定",
