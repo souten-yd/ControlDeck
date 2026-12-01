@@ -15,11 +15,12 @@ def managed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.setattr(registry, "data_dir", lambda: tmp_path)
     monkeypatch.setattr(execution, "check", lambda entry: {"state": "ready", "message": "test"})
     def clone(entry: catalog.SkillEntry, target: Path) -> None:
+        # 取得（fetch.download）は外へ出るので差し替える。隔離の置き場の中身（content）と同じ並びを作る。
         director = target / "skills/blender-director"
         director.mkdir(parents=True)
         (director / "SKILL.md").write_text("upstream execute_blender_code")
         (target / "UPSTREAM-LICENSE").write_text("MIT fixture")
-    monkeypatch.setattr(registry, "_clone_git", clone)
+    monkeypatch.setattr(registry, "_fill_quarantine", clone)
     return tmp_path
 
 
