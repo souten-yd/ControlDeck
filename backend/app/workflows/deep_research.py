@@ -6,9 +6,11 @@ import json
 import re
 from collections.abc import Awaitable, Callable
 from typing import Any
-from urllib.parse import urlsplit, urlunsplit
+from urllib.parse import urlsplit
 
 from pydantic import BaseModel, Field
+
+from app.workflows.source_url import canonical_url
 
 Complete = Callable[..., Awaitable[str]]
 Search = Callable[[str, int], Awaitable[list[dict]]]
@@ -107,23 +109,11 @@ async def _make_plan(query: str, complete: Complete) -> DeepPlan:
         return _fallback_plan(query)
 
 
-def _canonical_url(url: str) -> str:
-    if not url.strip():
-        return ""
-    try:
-        parts = urlsplit(url.strip())
-        if not parts.scheme and not parts.netloc:
-            return url.strip()
-        return urlunsplit((parts.scheme.lower(), parts.netloc.lower(), parts.path.rstrip("/") or "/", parts.query, ""))
-    except ValueError:
-        return url.strip()
-
-
 def _source_key(source: dict) -> str:
     provider = str(source.get("source") or "").casefold()
     if provider.startswith("github"):
         return f"github:{str(source.get('title') or '').strip().casefold()}"
-    url = _canonical_url(str(source.get("url") or ""))
+    url = canonical_url(str(source.get("url") or ""))
     return url or re.sub(r"\W+", "", str(source.get("title") or "").casefold())[:200]
 
 

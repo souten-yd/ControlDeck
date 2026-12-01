@@ -8,13 +8,13 @@ from __future__ import annotations
 import hashlib
 import json
 import re
-from urllib.parse import urlsplit, urlunsplit
 
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.models import ChatReference
+from app.workflows.source_url import canonical_url
 
 # 英単語（RAG等）との衝突を避けるため、英字だけを含むIDは [] または @ を必須にする。
 # 数字始まりのID（R1/R10）は裸でも受け付ける。
@@ -37,23 +37,11 @@ def _base36(value: int) -> str:
     return result
 
 
-def _canonical_url(url: str) -> str:
-    value = url.strip()
-    if not value:
-        return ""
-    try:
-        parts = urlsplit(value)
-        path = parts.path.rstrip("/") or "/"
-        return urlunsplit((parts.scheme.lower(), parts.netloc.lower(), path, parts.query, ""))
-    except ValueError:
-        return value
-
-
 def _canonical_key(source: dict) -> str:
     explicit = str(source.get("canonical_id") or "").strip().casefold()
     if explicit:
         return hashlib.sha256(explicit.encode("utf-8")).hexdigest()
-    url = _canonical_url(str(source.get("url") or ""))
+    url = canonical_url(str(source.get("url") or ""))
     identity = url or "\n".join((
         str(source.get("title") or "").strip().casefold(),
         str(source.get("source") or source.get("provider") or "").strip().casefold(),
