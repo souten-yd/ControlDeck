@@ -1,3 +1,7 @@
+"""目的: Add-on の manifest 契約（v1 互換・v2・未知の項目・危険な URL）と ext-lint の検査が一貫していること。
+評価: v1 の契約は互換のまま振り分けられる。v2 の契約範囲を守り、未知の実行契約・危険な URL を拒否する。表示だけの未知の項目は警告つきで無視。ext-lint は v2 を受け付け、不正・危険な manifest を拒否する。
+対象: feature:addons, file:backend/app/addons/schema.py
+"""
 from __future__ import annotations
 
 import json

@@ -1,3 +1,7 @@
+"""目的: TOTP の必須の方針（管理者のみ・全員）が、役割ごとに効き、全員の場合は登録まで REST と WebSocket を止めること。
+評価: 管理者と従来の方針は役割の範囲で効く。全員の方針は登録が済むまで REST・WebSocket を止める。
+対象: feature:auth-access, file:backend/app/auth/policy.py
+"""
 from __future__ import annotations
 
 import pyotp

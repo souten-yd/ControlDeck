@@ -1,3 +1,7 @@
+"""目的: Project Lab（プロジェクトの探索・実行・プレビュー・削除）が、権限・隔離・token で守られること。
+評価: 探索と成果物は範囲に閉じ、API は認証・権限を守り operator と admin の差を守る。manifest は shell 文字列・秘密のリテラル・脱出を拒否。実行は systemd argv で成果物を追跡し秘密を伏せる。プレビューは project 単位の token で cookie なしに相対資産を配信し、改竄を拒む。削除は実行中・公開中は拒否し、管理者だけが CodeDEV 内のフォルダを消せる。
+対象: feature:project-lab, feature:auth-access, file:backend/app/project_lab
+"""
 from __future__ import annotations
 
 import json

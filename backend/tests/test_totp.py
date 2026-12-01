@@ -1,3 +1,7 @@
+"""目的: TOTP（二要素）の登録から無効化までの流れが動き、秘密が暗号化されること。
+評価: 登録・確認・ログイン・無効化の一連が通る。TOTP の秘密は暗号化して保存される。
+対象: feature:auth-access, file:backend/app/auth
+"""
 import pyotp
 
 from tests.conftest import CSRF_HEADERS

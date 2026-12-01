@@ -1,3 +1,7 @@
+"""目的: Add-on が使うホスト AI（生成・視覚・思考・明示の解放・local-only・来歴）が、他の利用者を横取りせず、provider やモデルを露出しないこと。
+評価: 宣言と manifest が正しい。生成はホストが選んだ対象で動き識別子を漏らさない。解放は認証が要り、他の利用者・管理外 runtime・埋め込みには触れず、配信中や operator の拒否では降ろさない。local-only は厳密な真偽で、未検証の runtime には送らない。来歴は opt-in で検証済みの連続性が要る。
+対象: feature:addons, feature:llm-gateway, feature:models, file:backend/app/addon_runtime
+"""
 from __future__ import annotations
 
 import asyncio

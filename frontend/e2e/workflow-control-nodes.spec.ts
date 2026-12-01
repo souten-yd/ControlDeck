@@ -1,3 +1,10 @@
+/**
+ * 目的: ワークフローの制御ノード（分岐の合流・型つきの人の承認・永続の遅延・try・システムトリガー）が、モバイ
+ *       ル幅で編集・実行できる。
+ * 評価: 分岐を合流し、人の承認を 画面で承認して成功する。遅延・try の分岐・システムトリガーを 320px 
+ *       で編集できる。
+ * 対象: feature:workflows
+ */
 import { expect, test } from "@playwright/test";
 
 const username = process.env.CONTROL_DECK_E2E_USER;

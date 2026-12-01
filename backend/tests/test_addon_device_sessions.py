@@ -1,3 +1,7 @@
+"""目的: Add-on が端末（device）をつなぐ relay の組み合わせ（ペアリング・端末トークン）が、明示の許可と 1 回限りの符号で守られること。
+評価: devices relay の許可が無ければペアリングできない。ペアリング符号は 1 回限りで、端末トークンで再接続できる。違う relay では符号を消費しない。relay の許可を取り消すと有効な端末セッションが閉じる。
+対象: feature:addons, file:backend/app/addon_runtime
+"""
 from __future__ import annotations
 
 import asyncio

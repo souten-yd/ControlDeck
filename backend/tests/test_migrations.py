@@ -1,3 +1,7 @@
+"""目的: DB のマイグレーションが、新規・旧版・PostgreSQL のいずれでも安全に最新へ上がり、ずれを隠さないこと。
+評価: 新規は backup なしで head へ。旧データベースは 1 度だけ検証つきで backup・採用。版つきの更新は検証つきの事前 backup。ずれた stamp は失敗。空でない未版の PostgreSQL は自動で stamp しない。PostgreSQL は advisory lock・オフライン描画。個別のマイグレーション（outbox・時間集計・Job の待ち列）の制約と既存行の保持。
+対象: feature:self-update, file:backend/app/database/migrations.py
+"""
 from __future__ import annotations
 
 import hashlib

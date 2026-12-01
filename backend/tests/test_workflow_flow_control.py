@@ -1,3 +1,7 @@
+"""目的: ワークフローの制御ノード（無効化・エラー経路・return）が、型づけされ決定的に動くこと。
+評価: 無効なノードは経路を失わず飛ばす。制御の executor は型づけられ決定的。return は公開の runner 契約に沿う。型つきエラーは 1 度だけ経路づけられ、return は葉だけ。
+対象: feature:workflows, file:backend/app/workflows/engine.py
+"""
 from __future__ import annotations
 
 import asyncio

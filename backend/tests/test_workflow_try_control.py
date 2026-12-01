@@ -1,3 +1,7 @@
+"""目的: try 制御ノードが、公開されたサブフローの成功と型つきエラーを経路づけること。
+評価: 公開されたサブフローの成功と型つきエラーが、それぞれの経路へ流れる。
+対象: feature:workflows, file:backend/app/workflows
+"""
 from __future__ import annotations
 
 import time

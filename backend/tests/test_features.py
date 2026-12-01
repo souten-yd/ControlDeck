@@ -1,3 +1,7 @@
+"""目的: 機能の一覧が毎回の要求で探られず、少しの間覚えられること。
+評価: status の一覧は短時間キャッシュされ、同じ要求のたびに systemctl を起動しない（/api/v1/meta の遅れの防止）。
+対象: feature:features-registry, file:backend/app/features
+"""
 
 
 def test_the_feature_list_is_not_probed_on_every_request(monkeypatch):

@@ -1,3 +1,7 @@
+"""目的: RAG（取り込み・検索・再ランク）と DB ノードが、実装の約束（CPU/GPU の使い分け・時間の上限・安全な SQL）を守ること。
+評価: RAG の build→query、チャンク分け、コレクション名の脱出拒否。再ランクは選択に従い、CPU を優先し、上限で切って検索順に戻る。GPU の reranker は embedding より先に起こし VRAM を確認し、LLM のロード前に helper を解放。会話の資料は小さければ全文を渡す。DB ノードは DML だけで sqlite のパスは根の中。
+対象: feature:workflows, feature:knowledge, file:backend/app/workflows/nodes.py
+"""
 import asyncio
 
 import numpy as np

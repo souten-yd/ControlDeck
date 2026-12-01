@@ -1,3 +1,9 @@
+/**
+ * 目的: 永続キューのノードが、公開した実行をまたいで残り、モバイルで使える。
+ * 評価: キューの操作（dequeue など）とキュー名を設定でき、公開ランナーの実行後も保たれ、実行時エラーが無
+ *       い。
+ * 対象: feature:workflows
+ */
 import { expect, test } from "@playwright/test";
 
 const username = process.env.CONTROL_DECK_E2E_USER;

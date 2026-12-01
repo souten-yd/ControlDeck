@@ -1,3 +1,10 @@
+/**
+ * 目的: ターミナル v2 の実験（?terminalLab=v2）が、そのタブだけで有効で、通常の入出力・切替が
+ *       動く。
+ * 評価: v2-lab のエンジンはそのタブだけ。Live 表示が出てセッションを切り替えられ、入力した印が表示に
+ *       出る。
+ * 対象: feature:terminal, route:ui-terminal-ws
+ */
 import { expect, test } from "@playwright/test";
 import { createHash } from "node:crypto";
 import { useDomRenderer } from "./support/terminalRenderer";

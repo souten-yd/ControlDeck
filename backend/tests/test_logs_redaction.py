@@ -1,3 +1,7 @@
+"""目的: ログの閲覧（API・ダウンロード・WebSocket・journal・カスタム）が、秘密を伏せ、範囲に閉じること。
+評価: API・ダウンロード・WebSocket で秘密が伏せられる。journal は固定 argv で登録された unit だけ読め、削除できない。カスタムのログは範囲に閉じ、伏せ・ストリーム・削除ができる。分割・巨大な行でも伏せる。
+対象: feature:logs, file:backend/app/logs
+"""
 from __future__ import annotations
 
 from tests.conftest import CSRF_HEADERS

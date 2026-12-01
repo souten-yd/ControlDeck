@@ -1,3 +1,7 @@
+"""目的: GPU の検出が、sysfs と CLI のどちらかが欠けても正しい GPU を選ぶこと。
+評価: sysfs が完全なら CLI なしで優先し、不完全なら CLI へ戻る。VRAM が最大の GPU を選ぶ。
+対象: feature:system, file:backend/app/monitoring
+"""
 from __future__ import annotations
 
 from pathlib import Path

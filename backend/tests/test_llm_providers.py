@@ -1,3 +1,7 @@
+"""目的: LLM の provider の共通 API とライフサイクル（ロード・切替・同時ロード上限）が、管理下の接続先を隠して矛盾なく動くこと。
+評価: 共通の経路と正規化（llama・Ollama）、管理下は URL を隠す、gateway が llama の既定の接続先、外部 provider は変更を拒否、同時ロードは上限を超えず失敗した枠を返す、別モデルの起動と切替が互いを取り消す。
+対象: feature:models, file:backend/app/models_mgmt/providers.py
+"""
 import asyncio
 import pytest
 import json

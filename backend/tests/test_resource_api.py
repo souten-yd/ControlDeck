@@ -1,3 +1,7 @@
+"""目的: 資源 API（submit・wait・cancel・release）が、認証・RBAC・CSRF を要し、不明・終了済みの lease で fail-closed なこと。
+評価: 認証・RBAC・CSRF を要する。submit→wait→cancel→release が監査つきで動く。不明・終了済みの lease は fail-closed。
+対象: feature:ai-resources, file:backend/app/resources
+"""
 from __future__ import annotations
 
 import json

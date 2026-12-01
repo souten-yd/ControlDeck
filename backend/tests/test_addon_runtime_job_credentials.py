@@ -1,3 +1,7 @@
+"""目的: Add-on の Job の資格情報の更新で、実行中だけ同じ範囲の短命な資格情報を回し、終了した Job では失敗すること。
+評価: 実行中の Job の更新で同じ範囲・短命の資格情報が回る。終了した Job の更新は fail-closed。
+対象: feature:addons, file:backend/app/addon_runtime
+"""
 from __future__ import annotations
 
 from tests.test_addon_runtime_resources_jobs import (

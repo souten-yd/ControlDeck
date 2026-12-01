@@ -1,3 +1,9 @@
+/**
+ * 目的: サンプルブックで、動く差別化サンプルをプレビューでき、全ノードの説明が揃っている。
+ * 評価: サンプルのインストール前プレビュー（4 ノード）が出て、型つき入力が見える。ノードのカタログは各ノードに
+ *        recipes と代表的なエラーを持つ。
+ * 対象: feature:workflows, api:GET /api/v1/workflows/node-catalog
+ */
 import { expect, test, type Page } from "@playwright/test";
 
 const username = process.env.CONTROL_DECK_E2E_USER;

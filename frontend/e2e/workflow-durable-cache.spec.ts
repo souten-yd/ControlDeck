@@ -1,3 +1,9 @@
+/**
+ * 目的: 永続キャッシュのノードが、公開した実行で共有され、モバイルで設定できる。
+ * 評価: キャッシュの操作・namespace・key の欄に設定が入り、公開ランナーの実行で値が共有され、実行時
+ *       エラーが無い。
+ * 対象: feature:workflows
+ */
 import { expect, test } from "@playwright/test";
 
 const username = process.env.CONTROL_DECK_E2E_USER;

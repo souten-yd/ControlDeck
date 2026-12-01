@@ -1,3 +1,8 @@
+/**
+ * 目的: パスワードを変更すると現在のセッションが失効して再ログインを求められ、画面は幅に収まる。
+ * 評価: 変更のダイアログが出て、変更後にログイン画面へ戻る。はみ出さず、ブラウザのエラーが無い。
+ * 対象: feature:auth-access
+ */
 import { expect, test, type Page } from "@playwright/test";
 
 const username = process.env.CONTROL_DECK_E2E_USER;

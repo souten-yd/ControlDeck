@@ -1,3 +1,7 @@
+"""目的: WebSocket の relay が、片側が終わったときに兄弟の task をすべて待ってから返ること。
+評価: relay が戻る時点で、すべての兄弟 task が結合済み（取り残しが無い）。
+対象: feature:platform-core, file:backend/app/websocket_tasks.py
+"""
 from __future__ import annotations
 
 import asyncio

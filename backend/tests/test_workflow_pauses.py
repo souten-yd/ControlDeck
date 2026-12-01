@@ -1,3 +1,7 @@
+"""目的: ワークフローの一時停止（承認・入力フォーム・遅延）が DB に永続化され、タスクが失われても再開・取消できること。
+評価: 承認は DB に裏付けられ型つきの応答で再開する。人の入力フォームは永続でスキーマ検証された応答を出す。遅延はタスクを失っても再実行せず再開する。待ちの実行はメモリ上のタスク無しで取消できる。
+対象: feature:workflows, file:backend/app/workflows
+"""
 from __future__ import annotations
 
 import asyncio

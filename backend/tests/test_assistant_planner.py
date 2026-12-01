@@ -1,3 +1,7 @@
+"""目的: アシスタントの依頼の振り分け（チャットか調べものか・深さ）が、ルールと LLM の計画で正しく決まり、画面とサーバーで一致すること。
+評価: ルールで決まる依頼は LLM に回さず正しく決まり深さも付く。Web と論文は 1 つの計画に結合する。LLM の計画は構造化 JSON から検証され、不正ならチャットに戻る。調べものは重複 URL を 1 つにまとめる。画面とサーバーが同じ語の表を読む。
+対象: feature:assistant, file:backend/app/workflows/assistant_planner.py
+"""
 import asyncio
 
 from tests.conftest import CSRF_HEADERS

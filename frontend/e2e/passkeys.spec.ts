@@ -1,3 +1,8 @@
+/**
+ * 目的: パスワードだけの記憶したアカウントとパスキーの追加・削除の流れが、設定の画面で動く。
+ * 評価: アカウント設定にパスキーが追加・一覧され、削除できる。ログアウト・再ログインが働き、横にはみ出さない。
+ * 対象: feature:auth-access, api:POST /api/v1/auth/logout
+ */
 import { expect, test } from "@playwright/test";
 
 for (const width of [1280, 320]) {

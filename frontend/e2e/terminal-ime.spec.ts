@@ -1,3 +1,12 @@
+/**
+ * 目的: ターミナルのモバイルでの入力（IME・貼り付け・補助キー）と画面の寸法・スクロールが、キーボードや再接続
+ *       でも崩れない。
+ * 評価: HTTP（crypto.randomUUID 無し）でも開く。初回の接続は 1 つの安定した枠を出す。閉
+ *       じるボタンは 44px。貼り付け・上スワイプでコピー・補助キーでキーボードを開かない。tmux の履歴を
+ *       指でなぞれる。リサイズ後も入力行が見える。打鍵の反映と削除が詰まらない。大きな履歴の再接続で途中のスクロ
+ *       ールを見せない。履歴バーで移動できる。
+ * 対象: feature:terminal, route:ui-terminal-ws
+ */
 import { useDomRenderer } from "./support/terminalRenderer";
 import { createHash } from "node:crypto";
 import { expect, test, type Page } from "@playwright/test";

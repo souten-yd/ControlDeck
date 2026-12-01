@@ -1,3 +1,10 @@
+/**
+ * 目的: 大きなフロー（100・500 ノード）の編集が、グループ化・検索・整列・取り消し・自動保存・競合の回復が
+ *       でき、重くならない。
+ * 評価: 100 ノードをグループ化・検索・整列・取り消し・自動保存できる。500 ノードは全部を描かず移動できる
+ *       。別の編集者が先に保存したら自動保存を止めて回復を示す。
+ * 対象: feature:workflows
+ */
 import { expect, test, type Page } from "@playwright/test";
 
 const username = process.env.CONTROL_DECK_E2E_USER;

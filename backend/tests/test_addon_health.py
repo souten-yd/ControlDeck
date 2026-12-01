@@ -1,3 +1,7 @@
+"""目的: Add-on の健康確認が、失敗の閾値・復帰・リダイレクト・過大な応答・未承認の origin を扱い間違えないこと。
+評価: 失敗が閾値を超えると利用不可になり、復帰する。degraded は健全 2 回で解ける。無効な Add-on は確認しない。リダイレクト・過大な応答・未承認の origin は失敗にする。
+対象: feature:addons, file:backend/app/addons
+"""
 from __future__ import annotations
 
 import asyncio

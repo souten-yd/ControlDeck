@@ -1,3 +1,9 @@
+/**
+ * 目的: OpenCode 画面で、閉じた（TUI を終えた）セッションが一覧に残り、続きから開ける。
+ * 評価: 「閉じたセッション」の一覧に終了済みの行が出て 44px 以上で押せる。押すと resume=last 
+ *       つきで開く要求が飛ぶ。幅に収まる（API は差し替える）。
+ * 対象: feature:opencode
+ */
 import { expect, test } from "@playwright/test";
 
 const username = process.env.CONTROL_DECK_E2E_USER;

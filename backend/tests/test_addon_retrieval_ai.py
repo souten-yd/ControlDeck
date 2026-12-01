@@ -1,3 +1,7 @@
+"""目的: Add-on から使う検索用 AI（埋め込みなど）の入口が、認証・上限・identity を漏らさないことと、使用中の貸し借りを守ること。
+評価: 認証と上限を守り、識別情報を漏らさない。切断で作業を取り消し、lease は成功・失敗・取消のいずれでも解放される。resolver は local の役割と不透明な revision を要る。HTTP は proxy・リダイレクトを使わず応答を検証する。
+対象: feature:addons, feature:models, file:backend/app/addon_runtime
+"""
 from __future__ import annotations
 
 import asyncio

@@ -1,3 +1,7 @@
+"""目的: 資源 broker の待ち列が、provider の drain が終わる前に所有者つきの受領を返しても、許可を待つ動作と判定を失わないこと。
+評価: drain の終了前に所有者つきの受領を返す。受領が速くても acquire は許可まで待つ。fail-fast は provider の drain の判定を保つ。
+対象: feature:ai-resources, file:backend/app/resources/broker.py
+"""
 from __future__ import annotations
 
 import asyncio

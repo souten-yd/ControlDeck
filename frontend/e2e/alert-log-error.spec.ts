@@ -1,3 +1,10 @@
+/**
+ * 目的: アプリのログの ERROR を条件とするアラートのルールを、画面から作成・保存できる。
+ * 評価: 監視条件に app_log_error・対象アプリが入り、しきい値・継続時間は出ない。保存したルールが 
+ *       API に残る（モバイル・デスクトップ幅）。ログから事象が作られる部分は backend の test_
+ *       alerts が持つ。
+ * 対象: feature:alerts, api:POST /api/v1/alert-rules
+ */
 import { expect, test, type Page } from "@playwright/test";
 
 const username = process.env.CONTROL_DECK_E2E_USER;

@@ -1,3 +1,10 @@
+/**
+ * 目的: アシスタントのモバイル表示（スタンドアロン iPhone の入力欄・上の行・会話参照）が画面に収まり、操
+ *       作できる。
+ * 評価: スタンドアロンの寸法で入力欄が下に付く。上の行に専用の閉じるは無く、☰ から移動し会話の切替・削除は履歴
+ *       へ。会話の参照が簡潔に出て、1 件をプロンプトへ挿入できる。
+ * 対象: feature:assistant, api:GET /api/v1/chat/conversations
+ */
 import { expect, test } from "@playwright/test";
 
 const username = process.env.CONTROL_DECK_E2E_USER;

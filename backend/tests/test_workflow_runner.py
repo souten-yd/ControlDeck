@@ -1,3 +1,7 @@
+"""目的: ワークフローの runner（実行専用の入口）が、公開された契約と不変の版だけを実行し、定義を見せないこと。
+評価: run-only の operator は定義へ触れずに実行できる。公開された契約だけを出し、不変の版を走らせる。未公開は拒否。型つきの承認を出して解決できる。
+対象: feature:workflows, feature:auth-access, file:backend/app/workflows
+"""
 import json
 import time
 

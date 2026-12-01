@@ -1,3 +1,9 @@
+/**
+ * 目的: 通常の API と metrics の WebSocket が、レート制限で止められない。
+ * 評価: ホームの表示と metrics の WebSocket が利用でき、制限の応答（429）もブラウザのエラ
+ *       ーも無く、幅に収まる。
+ * 対象: feature:auth-access, route:ui-api-monitor
+ */
 import { expect, test, type Page } from "@playwright/test";
 
 const username = process.env.CONTROL_DECK_E2E_USER;

@@ -3,14 +3,14 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 349 ファイル、3789 テスト（目的の未記入 92 ファイル）
+- backend: 349 ファイル、3789 テスト（目的の未記入 7 ファイル）
 - E2E: 172 spec、421 テスト
 
 ## backend（backend/tests）
 
 ### backend/tests/test_access_management.py
 
-目的: **未記入**
+目的: 目的: 利用者・役割（preset・カスタム）の管理で、自分自身の権限変更や権限の引き上げができないようにし、変更が監査に残ること。 評価: 自己変更・preset 経由の権限昇格が断られる。利用者・役割の作成から削除までで該当セッションが失効し、監査が残る。viewer は利用者を管理できない。 対象: feature:auth-access, file:backend/app/security
 
 - `test_user_and_custom_role_lifecycle_revokes_sessions_and_audits`
 - `test_management_prevents_self_change_presets_and_privilege_escalation`
@@ -58,7 +58,7 @@
 
 ### backend/tests/test_addon_api.py
 
-目的: **未記入**
+目的: 目的: Add-on の API（導入・有効化・無効化・実効一覧・SSE）が、認証・CSRF を要し、公開の meta へ漏らさないこと。 評価: 導入→有効化→実効一覧の ETag→無効化と監査が通る。不正な manifest は fail-closed。CSRF なし・未認証は拒否。実効一覧の SSE は切断後すぐ終わり、共有スレッドを占有しない。 対象: feature:addons, file:backend/app/addons/router.py
 
 - `test_addon_api_requires_auth_and_does_not_leak_from_public_meta`
 - `test_addon_api_install_enable_effective_etag_disable_and_audit`
@@ -69,7 +69,7 @@
 
 ### backend/tests/test_addon_bridge.py
 
-目的: **未記入**
+目的: 目的: Add-on の画面（sandbox の frame）からホストの機能を呼ぶ bridge が、権限・nonce・CSRF・レート制限を守ること。 評価: capability・利用者の権限・無効状態を検査する。未知のメソッド・不正な nonce・外部ルートは拒否。握手は nonce に結び付く。本文を残さず監査し、レートを制限する。 対象: feature:addons, file:backend/app/addons
 
 - `test_bridge_handshake_binds_nonce_and_authorizes_granted_method`
 - `test_bridge_filters_and_enforces_user_permissions_for_pickers_and_jobs`
@@ -80,7 +80,7 @@
 
 ### backend/tests/test_addon_contract.py
 
-目的: **未記入**
+目的: 目的: Add-on の manifest 契約（v1 互換・v2・未知の項目・危険な URL）と ext-lint の検査が一貫していること。 評価: v1 の契約は互換のまま振り分けられる。v2 の契約範囲を守り、未知の実行契約・危険な URL を拒否する。表示だけの未知の項目は警告つきで無視。ext-lint は v2 を受け付け、不正・危険な manifest を拒否する。 対象: feature:addons, file:backend/app/addons/schema.py
 
 - `test_dispatch_keeps_v1_contract_compatible`
 - `test_v2_manifest_dispatch_and_contract_range`
@@ -91,7 +91,7 @@
 
 ### backend/tests/test_addon_device_sessions.py
 
-目的: **未記入**
+目的: 目的: Add-on が端末（device）をつなぐ relay の組み合わせ（ペアリング・端末トークン）が、明示の許可と 1 回限りの符号で守られること。 評価: devices relay の許可が無ければペアリングできない。ペアリング符号は 1 回限りで、端末トークンで再接続できる。違う relay では符号を消費しない。relay の許可を取り消すと有効な端末セッションが閉じる。 対象: feature:addons, file:backend/app/addon_runtime
 
 - `test_manifest_accepts_scoped_device_relay_contract`
 - `test_pairing_requires_explicit_devices_relay_grant`
@@ -101,7 +101,7 @@
 
 ### backend/tests/test_addon_execution.py
 
-目的: **未記入**
+目的: 目的: Add-on が宣言した実行（コマンド・文脈アクション・agent ツール・ワークフローのノード・LLM から呼ぶ遠隔ツール）が、宣言どおり動き、自分の範囲に閉じること。LLM のスロット保存（slot save）の判断も含む。 評価: 宣言された実行が検出・呼び出しされ、権限・可用性・不正なスキーマ・リダイレクト・過大な応答は拒否される。画面遷移は自分の Add-on の経路に限る。agent ツールは不透明な grant だけを委任し、進んでいれば総時間で切らず、無言なら切る。llama の slot は空きや RAM 逼迫・対象外の条件で預けない。 対象: feature:addons, feature:models, file:backend/app/addons
 
 - `test_remote_execution_validates_schemas_tokens_sizes_and_disable_race`
 - `test_remote_execution_rejects_redirect_invalid_schema_and_oversize`
@@ -129,7 +129,7 @@
 
 ### backend/tests/test_addon_failure_context.py
 
-目的: **未記入**
+目的: 目的: Add-on の実行の失敗が、ホストの識別子と上流の参照を保ち、安全なエラーコードだけを返すこと。 評価: MCP の失敗 Job が両方の識別子と安全なコードを保つ。stdio のエラーは長い説明でも参照を保つ。不透明でない・無制限な参照は拒否。待ちの時間切れでも上流の ID を捏造しない。 対象: feature:addons, file:backend/app/addons/agent_mcp.py
 
 - `test_upstream_failure_rejects_unbounded_or_nonopaque_references`
 - `test_mcp_failed_job_preserves_both_identifiers_and_safe_error_code`
@@ -153,7 +153,7 @@
 
 ### backend/tests/test_addon_health.py
 
-目的: **未記入**
+目的: 目的: Add-on の健康確認が、失敗の閾値・復帰・リダイレクト・過大な応答・未承認の origin を扱い間違えないこと。 評価: 失敗が閾値を超えると利用不可になり、復帰する。degraded は健全 2 回で解ける。無効な Add-on は確認しない。リダイレクト・過大な応答・未承認の origin は失敗にする。 対象: feature:addons, file:backend/app/addons
 
 - `test_health_failure_threshold_and_unavailable_recovery`
 - `test_degraded_requires_two_healthy_checks_to_clear`
@@ -172,7 +172,7 @@
 
 ### backend/tests/test_addon_proxy.py
 
-目的: **未記入**
+目的: 目的: Add-on の frame を配信する proxy が、認証・資格情報の遮断・範囲応答・ストリーム・上限・WebSocket を守ること。 評価: frame cookie と不透明 subresource の認証、host の資格情報の除去と scoped token の付与、SSE・音声・Range 応答の流し読み、要求数・時間・応答サイズの上限、無効な Add-on の WebSocket の拒否、sandbox の CSP が保たれる。 対象: feature:addons, file:backend/app/addons
 
 - `test_addon_frame_strips_host_credentials_injects_scoped_token_and_drops_set_cookie`
 - `test_addon_frame_cookie_authenticates_opaque_subresources`
@@ -194,7 +194,7 @@
 
 ### backend/tests/test_addon_registry.py
 
-目的: **未記入**
+目的: 目的: Add-on の登録簿（導入・有効化・健康・無効化・実効一覧）が、権限や互換性に応じて正しい範囲だけを出すこと。 評価: 新しく要る capability があっても Add-on 全体を隠さない。無効化の保留は完了まで有効。ETag・revision は決定的に変わる。非互換の manifest は見えても有効にならない。未知の grant・symlink は拒否。setup が要る間は実行の寄与を隠す。 対象: feature:addons, file:backend/app/addons
 
 - `test_registry_install_enable_health_and_uninstall_are_confined`
 - `test_registry_rejects_unknown_grants_and_symlinked_directory`
@@ -207,7 +207,7 @@
 
 ### backend/tests/test_addon_relay_tasks.py
 
-目的: **未記入**
+目的: 目的: WebSocket の relay が、片側が終わったときに兄弟の task をすべて待ってから返ること。 評価: relay が戻る時点で、すべての兄弟 task が結合済み（取り残しが無い）。 対象: feature:platform-core, file:backend/app/websocket_tasks.py
 
 - `test_relay_joins_every_sibling_before_returning`
 
@@ -225,7 +225,7 @@
 
 ### backend/tests/test_addon_retrieval_ai.py
 
-目的: **未記入**
+目的: 目的: Add-on から使う検索用 AI（埋め込みなど）の入口が、認証・上限・identity を漏らさないことと、使用中の貸し借りを守ること。 評価: 認証と上限を守り、識別情報を漏らさない。切断で作業を取り消し、lease は成功・失敗・取消のいずれでも解放される。resolver は local の役割と不透明な revision を要る。HTTP は proxy・リダイレクトを使わず応答を検証する。 対象: feature:addons, feature:models, file:backend/app/addon_runtime
 
 - `test_request_and_response_bounds`
 - `test_resolver_requires_local_role_and_opaque_revision`
@@ -236,7 +236,7 @@
 
 ### backend/tests/test_addon_runtime_ai.py
 
-目的: **未記入**
+目的: 目的: Add-on が使うホスト AI（生成・視覚・思考・明示の解放・local-only・来歴）が、他の利用者を横取りせず、provider やモデルを露出しないこと。 評価: 宣言と manifest が正しい。生成はホストが選んだ対象で動き識別子を漏らさない。解放は認証が要り、他の利用者・管理外 runtime・埋め込みには触れず、配信中や operator の拒否では降ろさない。local-only は厳密な真偽で、未検証の runtime には送らない。来歴は opt-in で検証済みの連続性が要る。 対象: feature:addons, feature:llm-gateway, feature:models, file:backend/app/addon_runtime
 
 - `test_addon_ai_capability_is_manifest_valid`
 - `test_addon_ai_complete_uses_host_selected_target_without_leaking_identity`
@@ -264,7 +264,7 @@
 
 ### backend/tests/test_addon_runtime_auth.py
 
-目的: **未記入**
+目的: 目的: Add-on の runtime が受ける service token の検証（introspection）で、許可・無効・委任の主体を正しく扱うこと。 評価: scoped token で session・CSRF なしに確認できる。無効化中は fail-closed。安定した主体が投影され、失敗の理由は漏らさない。path・header・grant の束縛と、委任の主体の分離を守る。不正な委任は拒否。 対象: feature:addons, file:backend/app/addon_runtime/auth.py
 
 - `test_introspection_accepts_scoped_service_token_without_session_or_csrf`
 - `test_introspection_projects_stable_actor_subject_for_cross_call_ownership`
@@ -276,7 +276,7 @@
 
 ### backend/tests/test_addon_runtime_files.py
 
-目的: **未記入**
+目的: 目的: Add-on の runtime が読む grant の中身と書く出力が、ホストのパスを漏らさず範囲に閉じること。 評価: 委任された grant だけ読める。メタデータ・内容にホストのパスを出さない。inode のすり替え・symlink の脱出を拒否。出力は Job と export grant に限り、パス・ファイル名・サイズの不一致を拒否する。 対象: feature:addons, file:backend/app/addon_runtime/grants.py
 
 - `test_read_grant_metadata_and_content_never_expose_host_path`
 - `test_context_actor_can_read_only_delegated_grant`
@@ -287,7 +287,7 @@
 
 ### backend/tests/test_addon_runtime_gateway.py
 
-目的: **未記入**
+目的: 目的: Add-on の gateway 文書が、許可された host の機能だけを広告すること。 評価: grant が無ければ host AI を広告しない。許可された capability だけ投影する。device session は grant と宣言した relay の両方が要る。 対象: feature:addons, file:backend/app/addon_runtime/gateway.py
 
 - `test_gateway_document_projects_only_granted_host_capabilities`
 - `test_gateway_document_does_not_advertise_host_ai_without_grant`
@@ -295,14 +295,14 @@
 
 ### backend/tests/test_addon_runtime_job_credentials.py
 
-目的: **未記入**
+目的: 目的: Add-on の Job の資格情報の更新で、実行中だけ同じ範囲の短命な資格情報を回し、終了した Job では失敗すること。 評価: 実行中の Job の更新で同じ範囲・短命の資格情報が回る。終了した Job の更新は fail-closed。 対象: feature:addons, file:backend/app/addon_runtime
 
 - `test_active_host_job_refresh_rotates_same_scoped_short_lived_credential`
 - `test_job_refresh_fails_closed_for_terminal_job`
 
 ### backend/tests/test_addon_runtime_resources_jobs.py
 
-目的: **未記入**
+目的: 目的: Add-on が使う資源 lease と Job の API が、所有者・範囲・上限を守り、冪等であること。 評価: 所有者の強制・host Job の束縛・優先度、lease の更新・確認・無効化後の失敗、Job の更新が段階順・単調・レート制限を守ること、終了の整合の冪等、host_bytes（RAM 併載）の受け渡し、利用者ごとの同時上限が保たれる。 対象: feature:addons, feature:features-registry, file:backend/app/addon_runtime/resources.py
 
 - `test_terminal_reconcile_from_new_call_is_idempotent_and_preserves_conflict`
 - `test_terminal_reconcile_is_bounded_and_authorized`
@@ -341,7 +341,7 @@
 
 ### backend/tests/test_alerts.py
 
-目的: **未記入**
+目的: 目的: アラート（ルール・評価・通知チャネル）が、発火・解決・暗号化・失敗の扱いを正しく行うこと。 評価: ルールは発火して解決する。アプリ停止ルールは対象を要る。ログのエラー規則は新しい行だけを数え再起動後も続く。チャネルの CRUD は秘密を伏せ、メールは暗号化・STARTTLS・検証される。外部送信の失敗は報告され、ログに宛先の秘密を出さない。viewer は読むだけ。 対象: feature:alerts, file:backend/app/alerts
 
 - `test_channel_crud_and_masking`
 - `test_email_channel_is_encrypted_masked_and_validated`
@@ -360,7 +360,7 @@
 
 ### backend/tests/test_amd_gpu_profiles.py
 
-目的: **未記入**
+目的: 目的: AMD GPU の電力・クロックのプロファイルを、固定の helper と GPU の属性だけに書いて適用すること。 評価: 固定 argv の helper で適用する。preset は auto に戻し、custom は明示のクロックを保つ。特権 helper は検証して GPU の属性だけに書く。quiet は mclk をちょうど 1 段下げる。 対象: feature:models, file:backend/app/models_mgmt
 
 - `test_quiet_lowers_mclk_by_exactly_one_level`
 - `test_presets_restore_auto_and_custom_keeps_explicit_clocks`
@@ -394,7 +394,7 @@
 
 ### backend/tests/test_api_rate_limit.py
 
-目的: **未記入**
+目的: 目的: HTTP API・ダウンロード・WebSocket の握手のレート制限が、直接の peer を基準に働くこと。 評価: 直接の peer で制限される。スライディングウィンドウで再試行時間が出て、鍵の数が有界。WebSocket の握手は制限超過で 4429 で閉じる。 対象: feature:auth-access, file:backend/app/security/rate_limit.py
 
 - `test_sliding_window_limit_retry_and_key_bound`
 - `test_http_api_and_download_limits_use_direct_peer`
@@ -402,7 +402,7 @@
 
 ### backend/tests/test_app_gpu_usage.py
 
-目的: **未記入**
+目的: 目的: アプリごとの GPU 使用量（DRM の fdinfo）を、プロセスツリー全体で重複なく数えること。 評価: DRM fdinfo は常駐 VRAM とエンジン時間を優先して読む。継承された DRM クライアントを 1 度だけ数える。差分は有界。DRM を持たないアプリは 0。 対象: feature:apps, file:backend/app/applications
 
 - `test_parse_drm_fdinfo_prefers_resident_vram_and_engine_time`
 - `test_collect_drm_usage_uses_bounded_deltas_and_process_tree`
@@ -411,7 +411,7 @@
 
 ### backend/tests/test_app_health.py
 
-目的: **未記入**
+目的: 目的: アプリの健康確認（TCP・HTTP・ファイル・許可されたコマンド）が、安全な範囲で動き、失敗をアプリの状態へ反映すること。ファン名の判定も含む。 評価: TCP/HTTP/ファイルの確認が動き、ファイルは許可された根に限る。コマンドは登録された ID だけで固定 unit・出力を隠し、argv を出さない。失敗は degraded にする。CPU ファンの判定は PSU・GPU のファンを取り違えず、ラベル→選んだ番号の順に使う。 対象: feature:apps, file:backend/app/applications/health.py
 
 - `test_tcp_and_http_health_checks`
 - `test_file_health_check_enforces_allowed_root`
@@ -452,7 +452,7 @@
 
 ### backend/tests/test_apps_url.py
 
-目的: **未記入**
+目的: 目的: アプリの URL ショートカットの作成とアイコンのアップロードが、検証され、パスを漏らさないこと。 評価: URL ショートカットは作れ、不正な URL は拒否される。アイコンのアップロードは無害化され、保存パスを漏らさない。 対象: feature:apps, api:POST /api/v1/apps
 
 - `test_url_shortcut_create`
 - `test_url_shortcut_rejects_bad_url`
@@ -495,7 +495,7 @@
 
 ### backend/tests/test_assistant_planner.py
 
-目的: **未記入**
+目的: 目的: アシスタントの依頼の振り分け（チャットか調べものか・深さ）が、ルールと LLM の計画で正しく決まり、画面とサーバーで一致すること。 評価: ルールで決まる依頼は LLM に回さず正しく決まり深さも付く。Web と論文は 1 つの計画に結合する。LLM の計画は構造化 JSON から検証され、不正ならチャットに戻る。調べものは重複 URL を 1 つにまとめる。画面とサーバーが同じ語の表を読む。 対象: feature:assistant, file:backend/app/workflows/assistant_planner.py
 
 - `test_rule_plan_combines_web_and_academic`
 - `test_llm_plan_uses_structured_json`
@@ -517,7 +517,7 @@
 
 ### backend/tests/test_auth.py
 
-目的: **未記入**
+目的: 目的: ログイン・ログアウトと未認証の拒否の基本の流れ（CSRF・レート制限・監査・viewer の権限）が壊れていないこと。 評価: ログインは CSRF ヘッダーを要し、成功で me が返り、誤りは拒否・ブルートフォースは制限、ログインは監査に残る。ログアウトで無効、未認証は拒否、viewer はアプリを編集できない。 対象: feature:auth-access, api:POST /api/v1/auth/login
 
 - `test_login_requires_csrf_header`
 - `test_login_wrong_password`
@@ -562,7 +562,7 @@
 
 ### backend/tests/test_bootstrap_retired_app.py
 
-目的: **未記入**
+目的: 目的: 廃止した修復用アプリの種データと unit を、起動時に確実に取り除くこと。 評価: 廃止された repair アプリの行と unit が消える。 対象: feature:apps, file:backend/app/bootstrap.py
 
 - `test_remove_retired_repair_app_deletes_seed_and_unit`
 
@@ -579,7 +579,7 @@
 
 ### backend/tests/test_chat_asr.py
 
-目的: **未記入**
+目的: 目的: チャットの音声入力（ASR）が、エンジンの選択・言語の振り分け・無音の拒否・反復の整理を正しく行うこと。 評価: 選んだエンジンを先に試し、未導入なら入っているものに回す。既定は Haas で、失敗しても whisper で止めない。英語選択は日本語エンジンへ回さない。日英は区切りごとの言語で振り分ける。VAD で声が無い区切りは文字にせず控えにも回さない。反復は畳む。非音声は拒否。導入 Job は動作中は再利用される。 対象: feature:speech, feature:workflows, file:backend/app/workflows/asr.py
 
 - `test_asr_status_reports_reusable_runtime`
 - `test_asr_install_job_is_reused_while_running`
@@ -693,7 +693,7 @@
 
 ### backend/tests/test_chatflow.py
 
-目的: **未記入**
+目的: 目的: チャットのワークフロー（trigger → 表示信号）の基本の流れが動くこと。 評価: チャット入力が trigger から表示ノードへ流れ、チャットのフローが端から端まで通る。 対象: feature:workflows, file:backend/app/workflows/engine.py
 
 - `test_trigger_injects_chat_input`
 - `test_signal_display_node`
@@ -1316,7 +1316,7 @@
 
 ### backend/tests/test_credential_security.py
 
-目的: **未記入**
+目的: 目的: パスワード変更と TOTP の検証・無効化が、再認証・セッション失効・監査・共通のレート制限を守ること。 評価: パスワード変更は再認証を要し、既存セッションを失効させ監査に残る。TOTP の検証と無効化は利用者共通の上限を共有する。 対象: feature:auth-access, file:backend/app/security
 
 - `test_password_change_reauthenticates_revokes_sessions_and_audits`
 - `test_totp_verify_and_disable_have_shared_user_endpoint_limits`
@@ -1332,7 +1332,7 @@
 
 ### backend/tests/test_database_runtime.py
 
-目的: **未記入**
+目的: 目的: データベースの実行時設定とバックアップ・復元が、安全な形式だけを受け付け、秘密を漏らさないこと。 評価: URL は sqlite と psycopg だけで秘密を出さない。環境ファイルは所有者・0600・通常ファイルで余計な代入を拒否。pg_dump/pg_restore は固定 argv でパスワードを引数に載せず、失敗時の途中出力を消し、symlink を拒否。バックアップ書庫は脱出・リンクを拒否する。 対象: feature:self-update, file:backend/app/database
 
 - `test_database_url_accepts_only_sqlite_and_psycopg_without_exposing_password`
 - `test_database_environment_file_requires_owned_0600_regular_file`
@@ -1652,7 +1652,7 @@
 
 ### backend/tests/test_disk_monitoring.py
 
-目的: **未記入**
+目的: 目的: ディスクの監視（速度・温度・SMART）が、固定の方法で安全に読まれ、範囲外の値を採らないこと。 評価: ディスク API は拡張した計測を返す。速度・温度・SMART のスナップショットが出る。smartctl は固定 argv の JSON を解析。sysfs の温度は composite を優先し範囲外を拒否。ブロックデバイス以外のパスは拒否。 対象: feature:system, file:backend/app/monitoring/disks.py
 
 - `test_disk_telemetry_snapshot_rates_temperature_and_smart`
 - `test_sysfs_temperature_prefers_composite_and_rejects_out_of_range`
@@ -1791,7 +1791,7 @@
 
 ### backend/tests/test_fake_addon_harness.py
 
-目的: **未記入**
+目的: 目的: 試験用の偽 Add-on（manifest・健康状態・GPU Job）が正しく動き、Add-on の試験の土台として使えること。 評価: 偽 Add-on の manifest は有効で、健康状態と部分的な可用性を再現し、偽の GPU Job は完了・取消できる。 対象: feature:addons
 
 - `test_fake_addon_manifest_is_valid`
 - `test_fake_addon_health_states_and_partial_availability`
@@ -1910,7 +1910,7 @@
 
 ### backend/tests/test_feature_boot_restore.py
 
-目的: **未記入**
+目的: 目的: 起動時に、有効だった機能のサービスを 1 度だけ復元し、データを変えず、失敗を他へ波及させないこと。 評価: 有効な導入を 1 度だけ復元しデータは変えない。Add-on の opt-out は古い flag より優先。停止中を直し既存の grant を保つ。無効な entrypoint は起動しない。未導入は再導入しない。1 つの失敗で他を止めず、失敗を修復と偽らない。 対象: feature:features-registry, file:backend/app/features
 
 - `test_boot_restores_enabled_installation_once_without_changing_data`
 - `test_boot_respects_addon_opt_out_even_with_stale_feature_flag`
@@ -1960,13 +1960,13 @@
 
 ### backend/tests/test_features.py
 
-目的: **未記入**
+目的: 目的: 機能の一覧が毎回の要求で探られず、少しの間覚えられること。 評価: status の一覧は短時間キャッシュされ、同じ要求のたびに systemctl を起動しない（/api/v1/meta の遅れの防止）。 対象: feature:features-registry, file:backend/app/features
 
 - `test_the_feature_list_is_not_probed_on_every_request` — 一覧は少しの間だけ覚えておく。
 
 ### backend/tests/test_files_api.py
 
-目的: **未記入**
+目的: 目的: ファイル API（一覧・アップロード・書庫・プレビュー・root の閉じ込め）が、範囲外・危険な書庫を拒否して正しく動くこと。 評価: root の外・symlink・root 自身の削除を拒否。アップロード・ダウンロード・再開つき転送が往復する。書庫の作成・展開は traversal・リンク・爆弾を拒否し部分展開を残さない。単一ルートの扱い（strip_root）。メディアは Range 対応で危険な inline を拒否。導入済み Add-on の生成物置き場は assets だけ開く。 対象: feature:files, feature:addons, file:backend/app/files
 
 - `test_roots`
 - `test_mkdir_upload_download_roundtrip`
@@ -2065,7 +2065,7 @@
 
 ### backend/tests/test_generation_provenance.py
 
-目的: **未記入**
+目的: 目的: 生成の来歴（どのモデルの誰が出したか）の証明が、選んだ対象と実際に動く処理の一致を条件にすること。 評価: 動いているプロセスが選んだインスタンスと一致する。開始後に変えられたファイルや選択後に差し替わった設定は証明しない。projector・draft も同一性に含み、公開の同一性に別名・パス・pid を含めない。 対象: feature:llm-gateway, feature:models, file:backend/app/models_mgmt/ai_gateway.py
 
 - `test_public_identity_contains_no_alias_path_or_pid`
 - `test_files_or_config_swapped_between_selection_and_inference_rejected`
@@ -2096,7 +2096,7 @@
 
 ### backend/tests/test_gpu_monitoring.py
 
-目的: **未記入**
+目的: 目的: GPU の検出が、sysfs と CLI のどちらかが欠けても正しい GPU を選ぶこと。 評価: sysfs が完全なら CLI なしで優先し、不完全なら CLI へ戻る。VRAM が最大の GPU を選ぶ。 対象: feature:system, file:backend/app/monitoring
 
 - `test_sysfs_provider_selects_gpu_with_largest_vram`
 - `test_detect_provider_prefers_complete_sysfs_without_cli`
@@ -2321,7 +2321,7 @@
 
 ### backend/tests/test_jobs_stream_cleanup.py
 
-目的: **未記入**
+目的: 目的: Job の更新ストリームが取り消されたとき、更新待ちと切断待ちを後始末すること。 評価: 取消されたストリームが更新待ちと切断待ちを結合し、取り残しが無い。 対象: feature:features-registry, file:backend/app/jobs
 
 - `test_cancelled_stream_joins_update_and_disconnect_waiters`
 
@@ -2617,13 +2617,13 @@
 
 ### backend/tests/test_llama_reload_cost.py
 
-目的: **未記入**
+目的: 目的: llama を正常に止めた後の次の起動を「温かい」ものとして記録し、載せ替えのコスト見積もりを正すこと。 評価: 正常な停止の後、次のロードが warm と記録される。 対象: feature:ai-resources, feature:models, file:backend/app/models_mgmt/resource_provider.py
 
 - `test_successful_llama_stop_marks_the_next_load_warm`
 
 ### backend/tests/test_llama_resource_provider.py
 
-目的: **未記入**
+目的: 目的: llama の資源の申告（VRAM の予約）と helper の保持・解放が、実態に合い、使用中のものを落とさないこと。 評価: cold load は予約するが常駐モデルは予約しない。大きな視覚の要求は mmproj を含め観測した空きに収まる。ディスクから流す MoE は GGUF 全体を予約しない。gateway の lease は取得・更新・解放し、待機中の切断で broker の要求を取り消す。helper は既定で保持し依頼時だけ解放。operator の拒否や接続中は役割を広げても降ろさない。自分の接続は固定の理由にしない。 対象: feature:ai-resources, feature:models, file:backend/app/models_mgmt/resource_provider.py
 
 - `test_llama_resource_request_reserves_cold_load_but_not_resident_model`
 - `test_llama_large_vision_request_includes_mmproj_and_fits_observed_free_vram`
@@ -2637,7 +2637,7 @@
 
 ### backend/tests/test_llama_runtime.py
 
-目的: **未記入**
+目的: 目的: llama.cpp ランタイム管理（設定・インスタンス・起動引数・同一ポート・自動起動）の論理が、利用者の設定を正しく反映すること（DL・GPU 不要の部分）。 評価: 設定の保存と往復、不正な引数・値の拒否、draft・cache 型・視覚の最小トークンなどの引数が必要なときだけ渡る、同一ポートの共有で代表が 1 件に決まる、自動起動は最優先の 1 件だけ、削除は共有ファイルを守る、保存が稼働中のユニットへ反映される。 対象: feature:models, file:backend/app/models_mgmt
 
 - `test_backend_asset_matching`
 - `test_prompt_cache_size_is_passed_when_set` — 一度やった prefill を捨てずに済ませる量を渡せるようにする。
@@ -2763,7 +2763,7 @@
 
 ### backend/tests/test_llm_providers.py
 
-目的: **未記入**
+目的: 目的: LLM の provider の共通 API とライフサイクル（ロード・切替・同時ロード上限）が、管理下の接続先を隠して矛盾なく動くこと。 評価: 共通の経路と正規化（llama・Ollama）、管理下は URL を隠す、gateway が llama の既定の接続先、外部 provider は変更を拒否、同時ロードは上限を超えず失敗した枠を返す、別モデルの起動と切替が互いを取り消す。 対象: feature:models, file:backend/app/models_mgmt/providers.py
 
 - `test_provider_catalog_normalizes_available_and_managed_unavailable`
 - `test_detected_provider_ids_include_endpoint_but_managed_ids_are_stable`
@@ -2853,7 +2853,7 @@
 
 ### backend/tests/test_logs_redaction.py
 
-目的: **未記入**
+目的: 目的: ログの閲覧（API・ダウンロード・WebSocket・journal・カスタム）が、秘密を伏せ、範囲に閉じること。 評価: API・ダウンロード・WebSocket で秘密が伏せられる。journal は固定 argv で登録された unit だけ読め、削除できない。カスタムのログは範囲に閉じ、伏せ・ストリーム・削除ができる。分割・巨大な行でも伏せる。 対象: feature:logs, file:backend/app/logs
 
 - `test_log_api_download_and_websocket_redact_secrets`
 - `test_redacted_line_buffer_handles_split_and_oversized_lines`
@@ -2863,7 +2863,7 @@
 
 ### backend/tests/test_maintenance.py
 
-目的: **未記入**
+目的: 目的: 定期保守（ヘルス・ログのローテーション・セッションと監査の掃除・sd_notify）が動き、自己状態の API が返ること。 評価: 全保守が成功する。ヘルスチェック、copytruncate のローテーション、期限切れのセッション・監査の削除、ソケット無しの sd_notify、自己状態 API。 対象: feature:self-update, file:backend/app/maintenance
 
 - `test_log_rotation_copytruncate`
 - `test_session_and_audit_purge`
@@ -2966,7 +2966,7 @@
 
 ### backend/tests/test_metrics_history.py
 
-目的: **未記入**
+目的: 目的: メトリクスの履歴（分・時の集計）を、期間に応じた粒度で返し、再計算が冪等なこと。 評価: 1 日分は生の粒度、期間に応じて分・時の粒度を選ぶ。時間集計の再計算を繰り返しても同じ結果。 対象: feature:system, file:backend/app/monitoring
 
 - `test_hourly_metrics_are_recomputed_idempotently`
 - `test_metrics_history_selects_minute_and_hour_resolution`
@@ -2982,7 +2982,7 @@
 
 ### backend/tests/test_migrations.py
 
-目的: **未記入**
+目的: 目的: DB のマイグレーションが、新規・旧版・PostgreSQL のいずれでも安全に最新へ上がり、ずれを隠さないこと。 評価: 新規は backup なしで head へ。旧データベースは 1 度だけ検証つきで backup・採用。版つきの更新は検証つきの事前 backup。ずれた stamp は失敗。空でない未版の PostgreSQL は自動で stamp しない。PostgreSQL は advisory lock・オフライン描画。個別のマイグレーション（outbox・時間集計・Job の待ち列）の制約と既存行の保持。 対象: feature:self-update, file:backend/app/database/migrations.py
 
 - `test_new_database_upgrades_to_head_without_legacy_backup`
 - `test_legacy_database_is_backed_up_verified_and_adopted_once`
@@ -3646,7 +3646,7 @@
 
 ### backend/tests/test_opencode_feature.py
 
-目的: **未記入**
+目的: 目的: OpenCode 機能（v2 の導入・更新・設定・権限）が、有効化の条件と実行時設定を守ること。 評価: 既定は無効で、無効なら router もノードも無い。管理の導入は専用 prefix で自動では有効にしない。更新は最新を入れ前の版を返し、外部のみの導入は拒否。v1 と OMo は無い。実行時設定は窓の宣言・画像送信・生成物の置き場・compaction・Strata の ctx 制限を反映し、project の symlink 脱出を拒否する。 対象: feature:opencode, feature:features-registry, file:backend/app/integrations/opencode
 
 - `test_feature_default_is_disabled_and_external_uninstall_is_preserved`
 - `test_managed_install_uses_private_prefix_and_does_not_enable`
@@ -3831,7 +3831,7 @@
 
 ### backend/tests/test_passkeys.py
 
-目的: **未記入**
+目的: 目的: パスキー（WebAuthn）の登録と認証が、署名・origin・再利用・利用者の分離を守ること。 評価: 本物の署名でのログインは 1 度きり。不正な証明を拒否。登録は password・UV・session の再利用を拒む。TOTP の登録は回避できない。他の利用者の鍵は一覧・削除できない。origin・CSRF・数の上限・削除。 対象: feature:auth-access, file:backend/app/auth
 
 - `test_real_signature_login_single_use`
 - `test_invalid_proof`
@@ -3912,7 +3912,7 @@
 
 ### backend/tests/test_paths.py
 
-目的: **未記入**
+目的: 目的: パスの安全検査が、許可の範囲内だけを通し、脱出と秘密の露出を拒むこと。 評価: 範囲内は許可。traversal・symlink の脱出・接頭辞だけ同じ兄弟は拒否。秘密はマスクされる。 対象: feature:auth-access, file:backend/app/security/paths.py
 
 - `test_inside_allowed`
 - `test_traversal_rejected`
@@ -3949,7 +3949,7 @@
 
 ### backend/tests/test_plugin_sdk.py
 
-目的: **未記入**
+目的: 目的: プラグインの SDK（manifest・登録簿・API）が、安全な通常ファイルだけを受け付け、管理者に限ること。 評価: manifest は利用者所有の通常ファイルに限り、未知の項目・権限・危険な URL を拒否。登録簿は symlink の plugin を無視し、導入・有効化・削除が管理領域内に閉じる。API は管理者と CSRF を要し監査に残る。 対象: feature:addons, file:backend/app/plugins
 
 - `test_manifest_rejects_unknown_fields_permissions_and_unsafe_urls`
 - `test_registry_install_enable_and_uninstall_are_confined`
@@ -3961,7 +3961,7 @@
 
 ### backend/tests/test_power_schedule.py
 
-目的: **未記入**
+目的: 目的: 電源の操作（即時・予約・再読み込み）が、固定の方法で動き、再認証と安全確認を要すること。 評価: 即時の電源操作は固定 argv。予約は永続化され、取り逃した動作を再実行しない。TOTP の再認証で不正な符号を拒否。安全確認は件数だけ返しセッションの詳細を出さない。worker は失敗を記録。platform の再読み込みは利用者 unit に予約される。 対象: feature:hardware-tuning, file:backend/app/power
 
 - `test_durable_power_timer_units_do_not_run_missed_action`
 - `test_power_schedule_api_uses_persistent_backend`
@@ -3974,7 +3974,7 @@
 
 ### backend/tests/test_project_lab.py
 
-目的: **未記入**
+目的: 目的: Project Lab（プロジェクトの探索・実行・プレビュー・削除）が、権限・隔離・token で守られること。 評価: 探索と成果物は範囲に閉じ、API は認証・権限を守り operator と admin の差を守る。manifest は shell 文字列・秘密のリテラル・脱出を拒否。実行は systemd argv で成果物を追跡し秘密を伏せる。プレビューは project 単位の token で cookie なしに相対資産を配信し、改竄を拒む。削除は実行中・公開中は拒否し、管理者だけが CodeDEV 内のフォルダを消せる。 対象: feature:project-lab, feature:auth-access, file:backend/app/project_lab
 
 - `test_manifest_rejects_shell_string_secret_literal_and_escape`
 - `test_project_discovery_manifest_artifacts_and_containment`
@@ -4156,7 +4156,7 @@
 
 ### backend/tests/test_rag_db_nodes.py
 
-目的: **未記入**
+目的: 目的: RAG（取り込み・検索・再ランク）と DB ノードが、実装の約束（CPU/GPU の使い分け・時間の上限・安全な SQL）を守ること。 評価: RAG の build→query、チャンク分け、コレクション名の脱出拒否。再ランクは選択に従い、CPU を優先し、上限で切って検索順に戻る。GPU の reranker は embedding より先に起こし VRAM を確認し、LLM のロード前に helper を解放。会話の資料は小さければ全文を渡す。DB ノードは DML だけで sqlite のパスは根の中。 対象: feature:workflows, feature:knowledge, file:backend/app/workflows/nodes.py
 
 - `test_chunkers`
 - `test_rag_build_and_query` — 埋め込みをモックして build → query のコサイン検索を確認する。
@@ -4183,7 +4183,7 @@
 
 ### backend/tests/test_ratelimit.py
 
-目的: **未記入**
+目的: 目的: 失敗した試行のレート制限が、記録する鍵の数に上限を持つこと。 評価: 失敗回数の limiter の鍵の数が有界。 対象: feature:auth-access, file:backend/app/security
 
 - `test_failed_attempt_limiter_bounds_key_count`
 
@@ -4203,7 +4203,7 @@
 
 ### backend/tests/test_release_bundle_feature.py
 
-目的: **未記入**
+目的: 目的: リリース bundle（署名つきの機能配布）の導入・切替・ロールバックが、署名・版・信頼できる host を守ること。 評価: 署名は版も対象で、古い版を新しい版として出せない。別鍵・別機能・改竄した manifest は拒否。catalog の URL は信頼できる host に限る。並置して導入し原子的に切り替える。provision は smoke の前に管理環境で動き、失敗や新しい健康の失敗は現行へ戻す。lifecycle の環境に host の秘密を引き継がず、Add-on の登録簿を有効・無効に連動させる。 対象: feature:features-registry, file:backend/app/features
 
 - `test_release_bundle_installs_side_by_side_and_switches_atomically`
 - `test_failed_new_health_rolls_back_current_and_addon`
@@ -4227,7 +4227,7 @@
 
 ### backend/tests/test_release_bundle_publisher_hardening.py
 
-目的: **未記入**
+目的: 目的: リリース bundle の署名つき manifest と取得物の検証が、厳密であること（identity・digest・size・版の順序）。 評価: manifest は identity・digest・size を結び、余計な項目・不正な署名・別の公開鍵・正規 JSON でないものを拒否。大きな取得の前に署名を認証し、size を digest より先に確認し、改竄を拒む。降格は順序のある版で判定し、順序づけできない版は fail-closed、prerelease は stable を置き換えない。 対象: feature:features-registry, file:backend/app/features
 
 - `test_signed_manifest_binds_exact_identity_digest_and_size`
 - `test_signed_manifest_rejects_identity_mismatch`
@@ -4254,7 +4254,7 @@
 
 ### backend/tests/test_remote_desktop.py
 
-目的: **未記入**
+目的: 目的: リモートデスクトップ（guacd 経由）の接続の管理とプロトコルの処理が、正しく安全に動くこと。 評価: 接続の CRUD で password が暗号化される。権限が要る。guacd の命令の encode・部分/複数の parse・パラメーター構築・模擬 guacd との握手。TCP の開閉の判定。 対象: feature:remote, file:backend/app/remote_desktop
 
 - `test_encode_instruction`
 - `test_instruction_parser_partial_and_multiple`
@@ -4328,7 +4328,7 @@
 
 ### backend/tests/test_resource_api.py
 
-目的: **未記入**
+目的: 目的: 資源 API（submit・wait・cancel・release）が、認証・RBAC・CSRF を要し、不明・終了済みの lease で fail-closed なこと。 評価: 認証・RBAC・CSRF を要する。submit→wait→cancel→release が監査つきで動く。不明・終了済みの lease は fail-closed。 対象: feature:ai-resources, file:backend/app/resources
 
 - `test_resource_api_requires_auth_rbac_and_csrf`
 - `test_resource_api_submit_wait_cancel_release_and_audit_without_requirement_payload`
@@ -4336,7 +4336,7 @@
 
 ### backend/tests/test_resource_broker.py
 
-目的: **未記入**
+目的: 目的: 資源 broker（lease の調停）が、待ち・解放・期限・複数デバイス・OOM の扱いで資源を取り違えないこと。 評価: 排他は解放後に許可され、shared-safe は共存。待っている要求は時計で打ち切らず、所有者の取消・max_wait で全状態を回収。固定デバイスを守り、複数デバイスの lease は独立。lease の TTL 失効で待ちを起こし、更新で延びる。OOM は冷却と予約の下限を上げる。解放要求は保持者に印を付けるだけで取り上げない。不可能な容量は即拒否。 対象: feature:ai-resources, file:backend/app/resources/broker.py
 
 - `test_exclusive_waiter_is_granted_after_release_without_occupying_a_lease`
 - `test_waiting_cancel_is_immediate_and_never_granted`
@@ -4354,7 +4354,7 @@
 
 ### backend/tests/test_resource_devices.py
 
-目的: **未記入**
+目的: 目的: 資源のデバイス集合（観測・申告）が、重複・二重計上なく、構造化された理由を返すこと。 評価: 重複・未知の更新を拒否。偽のデバイス 2 つを二重計上しない。最新が無いとき選択した provider を再利用。provider の probe は UI 文言でなく構造化された理由を返す。provider 登録簿は予約を明示。 対象: feature:ai-resources, feature:system, file:backend/app/resources/devices.py
 
 - `test_fake_device_collection_tracks_two_devices_without_double_counting_observed_usage`
 - `test_device_collection_rejects_duplicates_and_unknown_updates`
@@ -4405,7 +4405,7 @@
 
 ### backend/tests/test_resource_load_profile_persistence.py
 
-目的: **未記入**
+目的: 目的: 資源のロード実績の profile が永続化され、壊れても起動を止めないこと。 評価: 再構築後も実績が残り、期間・長さの上限と clear が効く。破損・未来の版のファイルは無視して起動を妨げない。置換の失敗は前の profile を守る。ロードの由来の分類は範囲・窓・1 回限りに従う。 対象: feature:ai-resources, file:backend/app/resources/telemetry.py
 
 - `test_load_origin_classification_is_scoped_windowed_and_one_shot`
 - `test_profiles_survive_reconstruction_and_respect_age_maxlen_and_clear`
@@ -4414,7 +4414,7 @@
 
 ### backend/tests/test_resource_queue_receipt.py
 
-目的: **未記入**
+目的: 目的: 資源 broker の待ち列が、provider の drain が終わる前に所有者つきの受領を返しても、許可を待つ動作と判定を失わないこと。 評価: drain の終了前に所有者つきの受領を返す。受領が速くても acquire は許可まで待つ。fail-fast は provider の drain の判定を保つ。 対象: feature:ai-resources, file:backend/app/resources/broker.py
 
 - `test_queue_returns_owned_receipt_before_provider_drain_finishes`
 - `test_fail_fast_preserves_provider_drain_verdict`
@@ -4422,7 +4422,7 @@
 
 ### backend/tests/test_resource_scheduler.py
 
-目的: **未記入**
+目的: 目的: 資源の調停の順序（クラス・年齢・常駐の加点・公平性）の不変条件が壊れないこと。 評価: 要求は確信度が無ければ・デバイスが曖昧なら拒否。対話は同条件で背景より先。常駐の加点はクラスと年齢の保証を破れない。同点は FIFO。飢えた背景は先頭で評価される。既に許可を持つ所有者は公平性で減点。 対象: feature:ai-resources, file:backend/app/resources/scheduler.py
 
 - `test_resource_request_requires_confidence_and_rejects_ambiguous_devices`
 - `test_scheduler_invariant_interactive_precedes_background_under_equal_conditions`
@@ -4433,7 +4433,7 @@
 
 ### backend/tests/test_resource_telemetry.py
 
-目的: **未記入**
+目的: 目的: 資源のロード実績（telemetry）が、観測した値だけから有界に作られ、OOM 実績で下限を下げないこと。 評価: 最初のトークンは最新の保留中のロード標本だけを完了させる。見積もり形・不正な値の profile は拒否。有界な観測から nearest-rank の p90 を出す。OOM は件数を数え要件の下限を下げない。reset で消える。 対象: feature:ai-resources, file:backend/app/resources/telemetry.py
 
 - `test_load_profiles_use_bounded_observed_samples_and_nearest_rank_p90`
 - `test_load_profiles_reject_estimate_shaped_or_invalid_values`
@@ -4521,7 +4521,7 @@
 
 ### backend/tests/test_runtime_provider.py
 
-目的: **未記入**
+目的: 目的: LLM の runtime provider（OpenAI 互換・Ollama・llama.cpp）の呼び出しが、ストリーム・構造化出力・取消・秘匿の約束を守ること。 評価: OpenAI のストリームは本文・思考・usage を正規化。構造化出力は方言のフォールバックを使い、サーバーの失敗は再試行しない。Ollama は native 形式・深い ctx の窓を使う。llama.cpp は Vulkan と ROCm で同じ選択。local-only の通信は proxy を使わず、リダイレクトを追わない。取消で active の登録を片付ける。 対象: feature:models, file:backend/app/models_mgmt
 
 - `test_openai_stream_normalizes_content_thinking_and_usage`
 - `test_ollama_native_stream_normalizes_json_lines`
@@ -4747,7 +4747,7 @@
 
 ### backend/tests/test_skill_execution.py
 
-目的: **未記入**
+目的: 目的: スキルの実行（adapter・公開契約・修復）が、上流を保ち、範囲外を露出しないこと。 評価: adapter は director だけを出し上流を保つ。公開契約を確認する。実行が無ければ露出しない。古い未適応の導入は更新を要する。修復の失敗はファイル・状態・無効の選択を保つ。管理は symlink 脱出を拒否。非同期 provider の中で同期的に設定を呼ばない。 対象: feature:skills, file:backend/app/skills
 
 - `test_adapter_exposes_only_director_and_preserves_upstream`
 - `test_failed_repair_keeps_files_state_and_disabled_choice`
@@ -5021,7 +5021,7 @@
 
 ### backend/tests/test_system_services.py
 
-目的: **未記入**
+目的: 目的: システムサービス（systemd の unit）の操作が、カタログの ID と固定の helper の境界を越えないこと。 評価: カタログは symlink・不正な定義を拒否。API はカタログ ID を使い、許されない操作は helper の前で拒否。特権 helper は固定の systemctl とカタログの unit だけ実行する。 対象: feature:apps, file:backend/app/applications
 
 - `test_installed_catalog_rejects_symlink_and_invalid_definition`
 - `test_system_service_api_uses_catalog_id_and_helper_boundary`
@@ -5193,14 +5193,14 @@
 
 ### backend/tests/test_totp.py
 
-目的: **未記入**
+目的: 目的: TOTP（二要素）の登録から無効化までの流れが動き、秘密が暗号化されること。 評価: 登録・確認・ログイン・無効化の一連が通る。TOTP の秘密は暗号化して保存される。 対象: feature:auth-access, file:backend/app/auth
 
 - `test_totp_full_lifecycle`
 - `test_totp_secret_is_encrypted`
 
 ### backend/tests/test_totp_policy.py
 
-目的: **未記入**
+目的: 目的: TOTP の必須の方針（管理者のみ・全員）が、役割ごとに効き、全員の場合は登録まで REST と WebSocket を止めること。 評価: 管理者と従来の方針は役割の範囲で効く。全員の方針は登録が済むまで REST・WebSocket を止める。 対象: feature:auth-access, file:backend/app/auth/policy.py
 
 - `test_all_users_policy_blocks_rest_and_websocket_until_enrollment`
 - `test_administrator_and_legacy_policies_are_role_scoped`
@@ -5340,7 +5340,7 @@
 
 ### backend/tests/test_workflow_artifacts.py
 
-目的: **未記入**
+目的: 目的: ワークフローの大きな出力を成果物として退避し、取得・削除でき、脱出・改竄を拒むこと。 評価: 大きな出力は退避・ダウンロード・削除される。パスの脱出・symlink・チェックサム不一致を拒否。出力の硬い上限を守る。 対象: feature:workflows, file:backend/app/workflows
 
 - `test_large_output_is_offloaded_downloaded_and_deleted`
 - `test_artifact_path_rejects_escape_symlink_and_checksum_mismatch`
@@ -5348,7 +5348,7 @@
 
 ### backend/tests/test_workflow_cache.py
 
-目的: **未記入**
+目的: 目的: ワークフローの永続キャッシュが、期限・範囲・同時書き込み・秘密の扱いで壊れないこと。 評価: set・get・上書き・期限切れ・範囲・ワークフロー削除での片付けが動く。削除・サイズ・秘密の安全・有界の検証。同時 set でも有効な 1 件が残る。 対象: feature:workflows, file:backend/app/workflows
 
 - `test_durable_cache_set_get_overwrite_expire_scope_and_workflow_cleanup`
 - `test_cache_delete_size_secret_safety_and_bounded_validation`
@@ -5367,7 +5367,7 @@
 
 ### backend/tests/test_workflow_events.py
 
-目的: **未記入**
+目的: 目的: ワークフローの実行イベントと業務イベントが、順序・再生・秘匿・再試行を守ること。 評価: 実行イベントは順序つきで再生でき秘密を伏せ、認証を要する。業務イベントは公開された契約で配送し payload を伏せ、危険な名前・payload を拒否。再試行は有界で安全なエラーを残し、再起動後も続く。 対象: feature:workflows, file:backend/app/workflows
 
 - `test_execution_events_are_ordered_replayable_and_redacted`
 - `test_execution_event_endpoints_require_authentication`
@@ -5377,7 +5377,7 @@
 
 ### backend/tests/test_workflow_flow_control.py
 
-目的: **未記入**
+目的: 目的: ワークフローの制御ノード（無効化・エラー経路・return）が、型づけされ決定的に動くこと。 評価: 無効なノードは経路を失わず飛ばす。制御の executor は型づけられ決定的。return は公開の runner 契約に沿う。型つきエラーは 1 度だけ経路づけられ、return は葉だけ。 対象: feature:workflows, file:backend/app/workflows/engine.py
 
 - `test_disabled_node_is_skipped_without_losing_graph_route`
 - `test_flow_control_executors_are_typed_and_deterministic`
@@ -5386,7 +5386,7 @@
 
 ### backend/tests/test_workflow_intelligence.py
 
-目的: **未記入**
+目的: 目的: ワークフローの AI 支援（診断・経路選択・編集の提案）が、最小の文脈と版つきの安全な適用に限ること。 評価: AI 診断は伏せた最小の文脈だけを送る。AI の経路の出力は LLM ノードへ差し込める。実行時の経路は live の状態で採点し N/A を許す。提案はプレビュー・適用・競合・自動試験・監査を通る。操作の patch は版つき・安全・原子的。 対象: feature:workflows, feature:models, file:backend/app/workflows/intelligence.py
 
 - `test_operation_patch_is_versioned_safe_and_atomic`
 - `test_runtime_route_scores_live_state_and_tolerates_na`
@@ -5396,7 +5396,7 @@
 
 ### backend/tests/test_workflow_llm_autoload.py
 
-目的: **未記入**
+目的: 目的: 停止中の管理下の runtime（Strata・Maya・Radiance・Ollama）を、ワークフローの LLM・AI 補助ノードが起動してから呼び、外部の endpoint には手を出さないこと。 評価: AI ユーティリティ・LLM ノードは止まった runtime を起動してから呼ぶ（Strata は local LLM 経由）。管理下の Ollama はロードしてから生成する。起動失敗は起動エラーとして出す。外部 endpoint は起動もロードもしない。 対象: feature:models, feature:workflows, file:backend/app/workflows/nodes.py 根拠: 以前の ensure_chat_model_ready は llama.cpp 専用で、Strata などの管理ポートは「管理外」として素通しされ、停止中なら接続失敗だった（段 1・R4）。
 
 - `test_managed_ollama_model_is_loaded_before_generation`
 - `test_external_endpoint_is_not_started_or_loaded`
@@ -5407,7 +5407,7 @@
 
 ### backend/tests/test_workflow_node_catalog.py
 
-目的: **未記入**
+目的: 目的: ワークフローの決定的なノード（データ変換・テンプレート・集計・ファイル glob・並列ループ）が正しく、安全でない入力を拒むこと。 評価: AI ユーティリティの操作を正規化。JSON スキーマ・CSV の変換、テンプレート・フィルタ・集計が決定的。安全でない入力は拒否。file glob は symlink の脱出を除く。並列ループは反復の文脈を分離。進捗は他の task の状態と混ざらない。 対象: feature:workflows, file:backend/app/workflows/nodes.py
 
 - `test_parallel_loop_isolates_iteration_context`
 - `test_node_progress_is_recorded_without_cross_task_state`
@@ -5419,7 +5419,7 @@
 
 ### backend/tests/test_workflow_nodes_v2.py
 
-目的: **未記入**
+目的: 目的: ワークフローのノード v2（ファイル・git・ループ・変数・scrape・ssh・WOL・python）が、安全な範囲で動くこと。 評価: ファイルの読み書きは根の外を拒否。git は許可した subcommand だけ。ループは件数・foreach・done の分岐が動く。python 実行は既定で無効。scrape は共通の取得（fetch.collect）を使ってセレクタを抜き出す。ssh の host・WOL の packet を検証。API は v2 ノードを受け付ける。 対象: feature:workflows, file:backend/app/workflows/nodes.py
 
 - `test_string_ops`
 - `test_variable_and_template_chain`
@@ -5437,7 +5437,7 @@
 
 ### backend/tests/test_workflow_pauses.py
 
-目的: **未記入**
+目的: 目的: ワークフローの一時停止（承認・入力フォーム・遅延）が DB に永続化され、タスクが失われても再開・取消できること。 評価: 承認は DB に裏付けられ型つきの応答で再開する。人の入力フォームは永続でスキーマ検証された応答を出す。遅延はタスクを失っても再実行せず再開する。待ちの実行はメモリ上のタスク無しで取消できる。 対象: feature:workflows, file:backend/app/workflows
 
 - `test_approval_pause_is_db_backed_and_resumes_with_typed_response`
 - `test_human_form_is_durable_and_exposes_schema_validated_response`
@@ -5446,14 +5446,14 @@
 
 ### backend/tests/test_workflow_queue.py
 
-目的: **未記入**
+目的: 目的: ワークフローの永続キューが、FIFO・ワークフロー単位・秘匿・同時の取り出しで壊れないこと。 評価: キューは FIFO でワークフロー単位、ワークフロー削除で消える。秘密を伏せ、同時の取り出しで重複しない。 対象: feature:workflows, file:backend/app/workflows
 
 - `test_durable_queue_is_fifo_workflow_scoped_and_deleted_with_workflow`
 - `test_queue_redacts_secrets_and_concurrent_dequeue_never_duplicates`
 
 ### backend/tests/test_workflow_resilience.py
 
-目的: **未記入**
+目的: 目的: ワークフローの耐障害ノード（batch・サーキットブレーカー・レート制限）が、有界・原子的・秘匿で動くこと。 評価: batch は順序を保ち範囲を検証する。ブレーカーは遷移し half-open は 1 つだけ試す。実行で許可・遮断が経路づけられる。レート制限は原子的・永続・秘匿で、制限超過は再試行せず拒否する。 対象: feature:workflows, file:backend/app/workflows/nodes.py
 
 - `test_batch_node_preserves_order_and_validates_bounds`
 - `test_rate_limit_is_atomic_durable_and_secret_safe`
@@ -5463,7 +5463,7 @@
 
 ### backend/tests/test_workflow_runner.py
 
-目的: **未記入**
+目的: 目的: ワークフローの runner（実行専用の入口）が、公開された契約と不変の版だけを実行し、定義を見せないこと。 評価: run-only の operator は定義へ触れずに実行できる。公開された契約だけを出し、不変の版を走らせる。未公開は拒否。型つきの承認を出して解決できる。 対象: feature:workflows, feature:auth-access, file:backend/app/workflows
 
 - `test_runner_exposes_only_published_contract_and_runs_immutable_version`
 - `test_runner_rejects_unpublished_workflow`
@@ -5472,7 +5472,7 @@
 
 ### backend/tests/test_workflow_state.py
 
-目的: **未記入**
+目的: 目的: ワークフローの永続状態が、型・版・範囲・同時更新・秘匿を守ること。 評価: 状態は型つき・版つき・範囲つきでワークフロー削除で消える。同時の加算は原子的で期待版を指定できる。衝突・型・lock・削除と再作成・秘匿を扱う。 対象: feature:workflows, file:backend/app/workflows
 
 - `test_durable_state_is_typed_versioned_scoped_and_deleted_with_workflow`
 - `test_state_conflict_type_lock_delete_recreate_and_secret_safety`
@@ -5480,7 +5480,7 @@
 
 ### backend/tests/test_workflow_subflow_map.py
 
-目的: **未記入**
+目的: 目的: サブフローの map（子の一括実行）が、公開された子だけを版固定・有界・順序つきで実行し、秘匿・停止方針を守ること。 評価: 実際に公開された子を集め、監査する。版を固定し、有界・順序つき・秘匿。停止方針は失敗の batch の後に止める。循環は事前に防ぐ。 対象: feature:workflows, file:backend/app/workflows/contracts.py
 
 - `test_subflow_map_is_bounded_version_pinned_ordered_and_secret_safe`
 - `test_subflow_map_stop_policy_stops_after_failed_batch_and_cycle_is_preflight`
@@ -5488,7 +5488,7 @@
 
 ### backend/tests/test_workflow_try_control.py
 
-目的: **未記入**
+目的: 目的: try 制御ノードが、公開されたサブフローの成功と型つきエラーを経路づけること。 評価: 公開されたサブフローの成功と型つきエラーが、それぞれの経路へ流れる。 対象: feature:workflows, file:backend/app/workflows
 
 - `test_control_try_routes_published_subflow_success_and_typed_error`
 
@@ -5552,7 +5552,7 @@
 
 ### frontend/e2e/access-management.spec.ts
 
-目的: **未記入**
+目的: 目的: 設定の「ユーザーとロール」で、カスタム役割の作成と利用者の管理が画面から行え、モバイルでもデスクトップで も崩れない。 評価: 役割を作り、利用者を作成・更新して一覧に反映される。横にはみ出さない（モバイル・デスクトップ幅）。 対象: feature:auth-access, file:frontend/e2e/access-management.spec.ts
 
 - creates a custom role and manages a user at mobile and desktop widths
 
@@ -5564,55 +5564,55 @@
 
 ### frontend/e2e/addon-update.spec.ts
 
-目的: **未記入**
+目的: 目的: 設定の機能タブから、導入済みの OpenCode Add-on を更新できる。 評価: 「更新」ボタンが出て、押すと更新中の表示のあと完了（更新しました／すでに最新）が出て版数が表示される。レ イアウトが画面幅に収まる。 対象: feature:addons, feature:features-registry
 
 - updates the installed OpenCode addon from the settings tab
 
 ### frontend/e2e/addon-v2-embedded.spec.ts
 
-目的: **未記入**
+目的: 目的: 埋め込んだ Add-on v2 の画面が、ホストの権限とライフサイクル（有効化・無効化・無音・詳細へ遷移 ）を保って動く。 評価: Host Bridge が ready になり、WebSocket・locale・safe-area が 渡る。作業場所の選択や詳細ページへの遷移が働き、無効化すると画面が失われる。 対象: feature:addons, api:POST /api/v1/addons
 
 - embedded Add-on Bridge preserves host authority and lifecycle UX
 
 ### frontend/e2e/addon-v2-execution.spec.ts
 
-目的: **未記入**
+目的: 目的: Add-on v2 が寄与する実行（ワークフローのノード・agent ツール・文脈アクション）が、遠隔実 行として画面と API から動く。 評価: 実行の寄与が検出され、ワークフローを作って dry run が通り、agent ツールは Job を返し 、スコープつきの文脈アクションが呼べる。 対象: feature:addons, feature:workflows, feature:project-lab, api:GET /api/v1/addons/execution-contributions
 
 - executes remote Workflow, Agent, and scoped Context contributions
 
 ### frontend/e2e/addon-v2-ui.spec.ts
 
-目的: **未記入**
+目的: 目的: Add-on v2 の寄与（画面・クイック操作・状態）が、ホストの再読み込み無しに設定やドロワーへ現れる 。 評価: 設定の機能に Add-on の行と許可の確認が出る。ドロワーに画面、アカウントと操作にクイック操作が出る 。無効化・状態の変化が再読み込み無しで反映される。 対象: feature:addons, feature:settings
 
 - renders v2 contributions and state without a host reload
 
 ### frontend/e2e/alert-log-error.spec.ts
 
-目的: **未記入**
+目的: 目的: アプリのログの ERROR を条件とするアラートのルールを、画面から作成・保存できる。 評価: 監視条件に app_log_error・対象アプリが入り、しきい値・継続時間は出ない。保存したルールが API に残る（モバイル・デスクトップ幅）。ログから事象が作られる部分は backend の test_ alerts が持つ。 対象: feature:alerts, api:POST /api/v1/alert-rules
 
 - creates a durable application log ERROR alert at mobile and desktop widths
 
 ### frontend/e2e/api-rate-limit.spec.ts
 
-目的: **未記入**
+目的: 目的: 通常の API と metrics の WebSocket が、レート制限で止められない。 評価: ホームの表示と metrics の WebSocket が利用でき、制限の応答（429）もブラウザのエラ ーも無く、幅に収まる。 対象: feature:auth-access, route:ui-api-monitor
 
 - normal API and metrics WebSocket remain available at mobile and desktop widths
 
 ### frontend/e2e/app-health-command.spec.ts
 
-目的: **未記入**
+目的: 目的: アプリ追加の健康確認で、カタログにあるコマンドだけが選べ、任意の argv を受け付けない。 評価: 許可コマンドの選択肢は固定の名前だけで、argv やコマンドの自由入力欄が無い。固定 argv を sy stemd user unit で実行する旨が出て、はみ出さない。 対象: feature:apps, api:GET /api/v1/apps/health-commands
 
 - shows only catalogued health commands without accepting argv
 
 ### frontend/e2e/app-long-running-layout.spec.ts
 
-目的: **未記入**
+目的: 目的: 長く稼働するアプリのカードが、ダークでも状態や操作と重ならず読める。 評価: 稼働日数の表示（114日 7時間など）・状態は 1 つだけ表示され、操作と重ならない。アプリの runt ime に GPU 使用率・VRAM が含まれる。 対象: feature:apps, api:GET /api/v1/apps
 
 - long-running app remains readable without status or action overlap in dark mode
 
 ### frontend/e2e/app-system-service.spec.ts
 
-目的: **未記入**
+目的: 目的: アプリ追加で、system スコープのサービスは導入済みのカタログからしか選べない。 評価: 選択肢はカタログのサービスで、自由入力の欄が無い。root 所有の allowlist の説明が出て、は み出さない。 対象: feature:apps, api:GET /api/v1/apps/system-services
 
 - system scope service can only be selected from the installed catalog
 
@@ -5624,7 +5624,7 @@
 
 ### frontend/e2e/assistant-claude-layout.spec.ts
 
-目的: **未記入**
+目的: 目的: アシスタントの画面（履歴・モード・OpenCode への引き継ぎ・思考の表示・失敗の再試行）が Clau de アプリ風の構成で、幅ごとに崩れず動く。 評価: 履歴の一覧は日付でまとまり、検索・開く・名前変更・削除・新規ができる。モードの札のメニュー。OpenCo de への引き継ぎは明示した時だけで、auto は自分で選ばない。画像は見える方の会話へ送る。思考の表示 は開閉でき、失敗・取消は状態・エラー・再試行を示す。 対象: feature:assistant, api:POST /api/v1/diagnostics/client
 
 - history list: groups, search, open, rename, delete, new chat (${width}px)
 - mode chip menu in the composer (${width}px)
@@ -5646,7 +5646,7 @@
 
 ### frontend/e2e/assistant-code-copy.spec.ts
 
-目的: 会話のコードブロックの右上のコピーボタンが、コード全体（``` の行を除く）をクリップボードへ写し、「コピーしました」を出すこと。押せる範囲が 44px 程度で、横スクロールしても動かず、コードに重ならないこと。 根拠: 2026-11-21 利用者「コードブロックの右上ぐらいにコピーボタンを付けて、押すと全体がコピーできるように」。
+目的: 目的: 回答のコードブロックのコピー用ボタンが、コード全体をコピーし、押しやすく動かない。 評価: 押せる範囲は 44px 以上で画面からはみ出さずコードに重ならない。横長のコードを動かしてもボタンは動か ない。 対象: feature:assistant
 
 - code block copy button copies the whole code (${width}px)
 
@@ -5711,7 +5711,7 @@
 
 ### frontend/e2e/assistant-message-actions.spec.ts
 
-目的: **未記入**
+目的: 目的: アシスタントのメッセージメニュー（分岐・削除・編集）と添付の進捗が使え、最後のメッセージのメニューが入力 欄に隠れない。 評価: 分岐で新しい会話に移る。自分の発言を消すと回答も消える（確認つき）。編集はその場で開き取消で戻る。添付に 進捗が出る。最後の発言のメニューは入力欄の上に出て押せる。 対象: feature:assistant
 
 - message menu forks, deletes and edits (${width}px)
 - attachment chip shows upload progress
@@ -5719,7 +5719,7 @@
 
 ### frontend/e2e/assistant-mobile.spec.ts
 
-目的: **未記入**
+目的: 目的: アシスタントのモバイル表示（スタンドアロン iPhone の入力欄・上の行・会話参照）が画面に収まり、操 作できる。 評価: スタンドアロンの寸法で入力欄が下に付く。上の行に専用の閉じるは無く、☰ から移動し会話の切替・削除は履歴 へ。会話の参照が簡潔に出て、1 件をプロンプトへ挿入できる。 対象: feature:assistant, api:GET /api/v1/chat/conversations
 
 - assistant input stays flush in standalone iPhone viewports
 - shows compact conversation references and inserts one into the prompt
@@ -5877,7 +5877,7 @@
 
 ### frontend/e2e/blank-screen.spec.ts
 
-目的: **未記入**
+目的: 目的: 画面が白くならない。設定の繰り返し読み込み・描画中の例外・機能の停止で、案内かリダイレクトが出る。 評価: 設定を繰り返し読み込んでも描画が空にならず、エラーが無い。描画中に投げる画面は「この画面を表示できません でした」を出して他の画面へ移れる。機能が止まったらルーターを組み直さず転送する。 対象: feature:shell, feature:settings
 
 - settings loads repeatedly without blanking
 - a throwing page shows a message instead of a blank screen
@@ -5898,7 +5898,7 @@
 
 ### frontend/e2e/client-id.spec.ts
 
-目的: **未記入**
+目的: 目的: クライアント ID の生成が、randomUUID・getRandomValues・crypto 無しの いずれでも契約の形で一意に出る。 評価: randomUUID があればそれを使い、無ければ getRandomValues、crypto が無く ても backend の形式に合う。crypto 無しで 1000 個が一意。 対象: feature:shell, file:frontend/src/lib/clientId.ts
 
 - uses randomUUID when available
 - uses getRandomValues when randomUUID is unavailable
@@ -5985,13 +5985,13 @@
 
 ### frontend/e2e/feature-boot-restore.spec.ts
 
-目的: **未記入**
+目的: 目的: 再起動後に、有効だった Add-on（機能）の設定とライブラリの画面が復元して使える。 評価: 設定の行に「詳細と操作」と無効化が出て、埋め込みの bridge が ready になる。ライブラリが読 め、はみ出さず、エラーが無い。 対象: feature:features-registry, feature:addons
 
 - restored ${feature.id} settings and library (${width}px)
 
 ### frontend/e2e/file-archive-preview.spec.ts
 
-目的: **未記入**
+目的: 目的: Files 画面で書庫の作成と、PDF・音声・動画のプレビューが、幅ごとの画面で安全に動く。 評価: zip・tar.gz の書庫を作る操作が API に届く。PDF はダイアログで表示され位置が収まる。音 声・動画のプレビューが開く。 対象: feature:files, api:POST /api/v1/files/archive
 
 - archives safely and previews PDF/audio/video in responsive surfaces
 
@@ -6012,25 +6012,25 @@
 
 ### frontend/e2e/generated-blazor-gui.spec.ts
 
-目的: **未記入**
+目的: 目的: 生成した Blazor の Entity 画面（サインイン・一覧・作成・更新）が、モバイルとデスクトップ で描画され、セッションを守る。 評価: サインインの見出し、一覧の見出しと行の表示、更新の反映。セッションの cookie は JS から読めず 、CSRF なしは 401。 対象: feature:app-studio, feature:project-lab
 
 - renders generated Blazor Entity UI at mobile and desktop widths
 
 ### frontend/e2e/generated-blazor-navigation.spec.ts
 
-目的: **未記入**
+目的: 目的: 生成した Blazor の固定の成功・失敗ページへの遷移が、320px で動く。 評価: 成功は /done、失敗は /errors へ遷移し見出しが出る。横にはみ出さない。 対象: feature:app-studio
 
 - uses generated fixed success and error page navigation at 320px
 
 ### frontend/e2e/generated-blazor-query.spec.ts
 
-目的: **未記入**
+目的: 目的: 生成した Blazor の型付きの Entity・API クエリが、安全な絞り込みとページングで動く。 評価: 取得失敗は一般的な文言で内部の詳細を出さない。表の busy 状態、件数表示、API の結果の行が出る。 対象: feature:app-studio
 
 - runs typed entity and API queries with safe filtering and pagination
 
 ### frontend/e2e/generated-blazor-state.spec.ts
 
-目的: **未記入**
+目的: 目的: 生成した Blazor の型付きのクライアント状態が、メモリ上で保たれ、安全な消費側へ反映される。 評価: 共有の入力が複数の表示へ反映される。HTML は文字として表示され要素にならない（XSS を防ぐ）。成功 ・失敗の表示が出る。 対象: feature:app-studio
 
 - keeps generated typed client state in memory and updates safe consumers
 
@@ -6138,7 +6138,7 @@
 
 ### frontend/e2e/log-redaction.spec.ts
 
-目的: **未記入**
+目的: 目的: アプリのログの画面とダウンロードに、秘密が表示されない（モバイル・デスクトップ）。 評価: ログの画面とダウンロードで秘密が *** に伏せられ、普通の行は見える。journal のログも同様。 対象: feature:logs, api:GET /api/v1/apps/{app_id}/logs
 
 - never renders application log secrets at mobile or desktop widths
 
@@ -6165,7 +6165,7 @@
 
 ### frontend/e2e/mobile-viewport.spec.ts
 
-目的: **未記入**
+目的: 目的: 再読み込みと入力欄のフォーカスで、モバイル幅の表示が崩れない。 評価: 入力の文字の大きさは 16px 以上で、文書・body・root が幅からはみ出さない。 対象: feature:shell
 
 - reload and text focus keep the ${viewport.width}px viewport contained
 
@@ -6358,7 +6358,7 @@
 
 ### frontend/e2e/opencode-resume.spec.ts
 
-目的: **未記入**
+目的: 目的: OpenCode 画面で、閉じた（TUI を終えた）セッションが一覧に残り、続きから開ける。 評価: 「閉じたセッション」の一覧に終了済みの行が出て 44px 以上で押せる。押すと resume=last つきで開く要求が飛ぶ。幅に収まる（API は差し替える）。 対象: feature:opencode
 
 - closed OpenCode session can be resumed (${width}px)
 
@@ -6370,19 +6370,19 @@
 
 ### frontend/e2e/opencode-scroll.spec.ts
 
-目的: **未記入**
+目的: 目的: 端末の OpenCode で、指のスクロールがアプリへ届き、表示が動く。 評価: 指で払った操作がアプリへ送られ、表示が動く（動かなければ失敗）。 対象: feature:terminal, feature:opencode, route:ui-terminal-ws
 
 - scrolling: ${label}
 
 ### frontend/e2e/passkeys.spec.ts
 
-目的: **未記入**
+目的: 目的: パスワードだけの記憶したアカウントとパスキーの追加・削除の流れが、設定の画面で動く。 評価: アカウント設定にパスキーが追加・一覧され、削除できる。ログアウト・再ログインが働き、横にはみ出さない。 対象: feature:auth-access, api:POST /api/v1/auth/logout
 
 - password-only remembered account and passkey lifecycle ${width}
 
 ### frontend/e2e/password-settings.spec.ts
 
-目的: **未記入**
+目的: 目的: パスワードを変更すると現在のセッションが失効して再ログインを求められ、画面は幅に収まる。 評価: 変更のダイアログが出て、変更後にログイン画面へ戻る。はみ出さず、ブラウザのエラーが無い。 対象: feature:auth-access
 
 - changes password and revokes the current session without viewport overflow
 
@@ -6407,7 +6407,7 @@
 
 ### frontend/e2e/persistent-login.spec.ts
 
-目的: **未記入**
+目的: 目的: ログインを保つ（persistent）設定の cookie が、ブラウザの復元後も有効で、期限と属性が正 しい。 評価: 復元した文脈でログイン画面にならず auth/me が通る。cookie は HttpOnly・Same Site=Lax で期限が約 30 日。 対象: feature:auth-access, api:GET /api/v1/auth/me
 
 - persistent login survives restored browser context (${width}px)
 
@@ -6425,7 +6425,7 @@
 
 ### frontend/e2e/project-lab-web.spec.ts
 
-目的: **未記入**
+目的: 目的: Project Lab の Web プロジェクトを、隔離した profile で起動・プレビュー・停止で きる。 評価: プロジェクトの見出しと実行ボタンが出て、起動するとプレビューの frame が表示される。停止でき、レイ アウトが収まる。 対象: feature:project-lab
 
 - starts, previews, and stops an isolated Project Lab Web profile
 
@@ -6439,7 +6439,7 @@
 
 ### frontend/e2e/project-lab.spec.ts
 
-目的: **未記入**
+目的: 目的: Project Lab で、成果物のあるプロジェクトの成果物をプレビューし、ソースファイルを実行でき、ペ ージがスクロールで崩れない。 評価: HTML の成果物は sandbox の iframe で script が動いた状態で表示される。ファ イルのシートは検索・形式の絞り込み（実在する拡張子だけ）ができ、選択でプレビューが切り替わる。プロジェク トが無い環境では飛ばす。 対象: feature:project-lab
 
 - previews artifacts and runs a source file without page scrolling
 
@@ -6451,7 +6451,7 @@
 
 ### frontend/e2e/release-bundle-settings.spec.ts
 
-目的: **未記入**
+目的: 目的: 導入済みのリリース bundle を設定の機能タブで管理でき、その Add-on から生成できる。 評価: 機能の行に無効化が出て PREVIEW の印が無い。Media の画面へのリンクで /x/media-f orge/workspace に移り、埋め込みの bridge が ready になる。 対象: feature:features-registry, feature:addons
 
 - manages an installed release bundle and generates through its Add-on
 
@@ -6605,25 +6605,25 @@
 
 ### frontend/e2e/terminal-attachment.spec.ts
 
-目的: **未記入**
+目的: 目的: ターミナルの画像ボタンが、→ と ^C の間に並び、保存先のパスを挿入する。 評価: 画像ボタンが指定の位置にあり、隠し input は画像だけを受け、選ぶと保存されたパスが挿入される（自分 で作ったセッションで試し、最後に片付ける）。 対象: feature:terminal, route:ui-terminal-ws
 
 - the image button sits between → and ^C and inserts the stored path
 
 ### frontend/e2e/terminal-automation.spec.ts
 
-目的: **未記入**
+目的: 目的: ターミナルの自動化（スニペットのレビュー・切り離し実行・永続スケジュール・セッションごとの入口）が使える 。 評価: スニペットの作成・レビュー・切り離した実行・スケジュールの永続が API に残り、モバイル幅でも収まる。 編集欄とヘルプはライト・ダークで文字と背景が区別できる。 対象: feature:terminal, api:GET /api/v1/terminal-automation/snippets
 
 - snippet review, detached run, durable schedule, and per-session entry stay usable
 
 ### frontend/e2e/terminal-copy.spec.ts
 
-目的: **未記入**
+目的: 目的: ターミナルの文字を選んでコピーできる（PC のダブルクリック＋Ctrl+C・携帯の選択コピー）。 評価: 選択中は ^C を送らずコピーされる。「選択・コピー」で全画面の選択画面が開き、選んだ部分が写せて、はみ 出さず閉じられる（各幅）。 対象: feature:terminal, route:ui-terminal-ws
 
 - terminal text can be selected and copied (${width}px)
 
 ### frontend/e2e/terminal-ime.spec.ts
 
-目的: **未記入**
+目的: 目的: ターミナルのモバイルでの入力（IME・貼り付け・補助キー）と画面の寸法・スクロールが、キーボードや再接続 でも崩れない。 評価: HTTP（crypto.randomUUID 無し）でも開く。初回の接続は 1 つの安定した枠を出す。閉 じるボタンは 44px。貼り付け・上スワイプでコピー・補助キーでキーボードを開かない。tmux の履歴を 指でなぞれる。リサイズ後も入力行が見える。打鍵の反映と削除が詰まらない。大きな履歴の再接続で途中のスクロ ールを見せない。履歴バーで移動できる。 対象: feature:terminal, route:ui-terminal-ws
 
 - mounts over HTTP when crypto.randomUUID is unavailable
 - initial terminal connection reveals one stable frame without viewport racing
@@ -6654,7 +6654,7 @@
 
 ### frontend/e2e/terminal-input.spec.ts
 
-目的: **未記入**
+目的: 目的: ターミナルの入力の送信（大きな貼り付け・再接続・貼り付けの規則）が、欠落や重複なく動く。 評価: 300KB の UTF-8 の貼り付けを制限なしで保ち ACK を返す。再接続で未 ACK の同じ連番を 再送し、古い ACK を無視する。貼り付けは xterm の改行と bracketed paste の意 味に合わせる。 対象: feature:terminal, route:ui-terminal-ws, file:frontend/src/features/terminal
 
 - keeps and ACKs a 300KB UTF-8 paste without queue limits
 - reconnect resends the same unACKed sequence and ignores stale ACK
@@ -6662,19 +6662,19 @@
 
 ### frontend/e2e/terminal-scrollback.spec.ts
 
-目的: **未記入**
+目的: 目的: 通常のターミナルが、再読み込み後も長い履歴（scrollback）を保ち、最古の行まで届く。 評価: 新しいページが tmux の capture-pane から履歴を取得し、スクロールバーのドラッグで最古 の行まで届く（各幅）。 対象: feature:terminal, route:ui-terminal-ws
 
 - normal terminal retains long scrollback after reload (${width}px)
 
 ### frontend/e2e/terminal-session-overview.spec.ts
 
-目的: **未記入**
+目的: 目的: ターミナルのセッション一覧の各カードが、前面のプログラム・ディレクトリ・生きた状態を示し、幅に収まる。 評価: カードにディレクトリ（~）・オートメーション設定・セッション削除（確認ダイアログ）が出て、余計なメニュー が無い。 対象: feature:terminal, route:ui-terminal-ws
 
 - Terminal overview identifies the foreground program, directory, and live state
 
 ### frontend/e2e/terminal-v2-lab.spec.ts
 
-目的: **未記入**
+目的: 目的: ターミナル v2 の実験（?terminalLab=v2）が、そのタブだけで有効で、通常の入出力・切替が 動く。 評価: v2-lab のエンジンはそのタブだけ。Live 表示が出てセッションを切り替えられ、入力した印が表示に 出る。 対象: feature:terminal, route:ui-terminal-ws
 
 - uses V2 only for this tab
 
@@ -6706,7 +6706,7 @@
 
 ### frontend/e2e/vram-margin.spec.ts
 
-目的: **未記入**
+目的: 目的: Models の共通の VRAM マージンが、エキスパートの画面から保存され、再読み込みしても残る。 評価: runtime-policy に 3.25 GiB が保存され、画面の欄にも 3.25 が残る。エラーが 無い（各幅）。 対象: feature:models, api:PUT /api/v1/models/runtime-policy
 
 - common VRAM margin persists at ${width}px
 
@@ -6719,69 +6719,69 @@
 
 ### frontend/e2e/workflow-business-event.spec.ts
 
-目的: **未記入**
+目的: 目的: 業務イベントを永続的に発行し、受け取る側が型つきの payload を受けられる（エディタの設定を含む） 。 評価: トリガーにイベント名の欄（ルールの絞りは無い）、発行側にイベント名と payload の欄がある。公開し たフローの実行で受け手の文脈に payload の値が届く（デスクトップ・320px）。 対象: feature:workflows, route:ui-api-workflows
 
 - publishes a durable workflow event and receives its typed payload at desktop and 320px
 
 ### frontend/e2e/workflow-control-nodes.spec.ts
 
-目的: **未記入**
+目的: 目的: ワークフローの制御ノード（分岐の合流・型つきの人の承認・永続の遅延・try・システムトリガー）が、モバイ ル幅で編集・実行できる。 評価: 分岐を合流し、人の承認を 画面で承認して成功する。遅延・try の分岐・システムトリガーを 320px で編集できる。 対象: feature:workflows
 
 - merges branches and resumes a typed human approval at mobile width
 - edits durable delay, try branches, and a system trigger at 320px
 
 ### frontend/e2e/workflow-data-nodes.spec.ts
 
-目的: **未記入**
+目的: 目的: 決定的なデータノード（テンプレート整形・配列フィルター・集計）が実行でき、モバイルのライブラリに出る。 評価: テストの実行が通り、ライブラリに 3 つのノードが出て、横にはみ出さない。 対象: feature:workflows, api:POST /api/v1/workflows/{workflow_id}/nodes/{node_id}/test
 
 - deterministic data nodes execute and appear in the mobile library
 
 ### frontend/e2e/workflow-durable-cache.spec.ts
 
-目的: **未記入**
+目的: 目的: 永続キャッシュのノードが、公開した実行で共有され、モバイルで設定できる。 評価: キャッシュの操作・namespace・key の欄に設定が入り、公開ランナーの実行で値が共有され、実行時 エラーが無い。 対象: feature:workflows
 
 - durable cache is shared by published runs and configurable on mobile
 
 ### frontend/e2e/workflow-durable-pause.spec.ts
 
-目的: **未記入**
+目的: 目的: 公開ランナーで、永続の承認の編集と再開・型つきの人の入力フォームの送信ができる。 評価: 「入力が必要です」の表示、必須が揃うまで送信不可、揃うと可。承認は編集して再開でき、結果が表示される。 対象: feature:workflows
 
 - public runner edits and resumes a durable approval on mobile
 - public runner submits a durable typed human form
 
 ### frontend/e2e/workflow-durable-queue.spec.ts
 
-目的: **未記入**
+目的: 目的: 永続キューのノードが、公開した実行をまたいで残り、モバイルで使える。 評価: キューの操作（dequeue など）とキュー名を設定でき、公開ランナーの実行後も保たれ、実行時エラーが無 い。 対象: feature:workflows
 
 - durable queue survives published runs and remains usable on mobile
 
 ### frontend/e2e/workflow-durable-state.spec.ts
 
-目的: **未記入**
+目的: 目的: 永続の型つき状態のノードが、公開した実行で共有され、モバイルで設定できる。 評価: 状態の操作（increment）・namespace・key・差分の欄に設定が入り、公開した実行で状態が 共有される。 対象: feature:workflows
 
 - durable typed state is shared by published runs and configurable on mobile
 
 ### frontend/e2e/workflow-event-stream.spec.ts
 
-目的: **未記入**
+目的: 目的: 実行デバッガが永続のイベントの流れを追い、モバイルとデスクトップで収まる。 評価: 実行の成功が表示され、パネルが画面幅に収まる。実行時エラーが無い。 対象: feature:workflows, api:GET /api/v1/workflow-executions/{execution_id}
 
 - Execution Debugger follows the durable event stream at mobile and desktop widths
 
 ### frontend/e2e/workflow-guided-config.spec.ts
 
-目的: **未記入**
+目的: 目的: ノードの設定で推奨値を使え、上流の型つき変数をカーソル位置へ挿入できる（モバイル）。 評価: 「推奨:」が表示され、変数の挿入がカーソルの位置に入る。設定の面とボタンは配色が背景と区別できる。 対象: feature:workflows
 
 - uses recommended settings and inserts a typed upstream variable at the cursor on mobile
 
 ### frontend/e2e/workflow-intelligence.spec.ts
 
-目的: **未記入**
+目的: 目的: ワークフローの AI 支援で、診断・プレビュー・選択した修正案の適用ができる（320px・1280px） 。 評価: 修正案に操作差分の確認が出て、選んだ案を適用すると「適用しました」が出て Baseline テストが準備 される。モバイルで収まる。 対象: feature:workflows, route:ui-api-workflows
 
 - diagnoses, previews and selectively applies a workflow patch at 320 and 1280px
 
 ### frontend/e2e/workflow-large-flow.spec.ts
 
-目的: **未記入**
+目的: 目的: 大きなフロー（100・500 ノード）の編集が、グループ化・検索・整列・取り消し・自動保存・競合の回復が でき、重くならない。 評価: 100 ノードをグループ化・検索・整列・取り消し・自動保存できる。500 ノードは全部を描かず移動できる 。別の編集者が先に保存したら自動保存を止めて回復を示す。 対象: feature:workflows
 
 - groups, searches, lays out, undoes, and autosaves a 100-node flow
 - opens and navigates a 500-node definition without rendering the full canvas
@@ -6795,39 +6795,39 @@
 
 ### frontend/e2e/workflow-preview.spec.ts
 
-目的: **未記入**
+目的: 目的: 実行の入口（実行シート）で、公開できない理由を具体的に示し、トリガーの入力・安全なプレビュー・結果・過去 の入力を 320px でも使える。 評価: 公開できない理由（最終出力ノードが無いなど）を 409 の一般文でなく表示し、実行は押せない。入力の統合 、固定データ・部分実行・結果の確認が使え、はみ出さない。 対象: feature:workflows, route:ui-api-workflows
 
 - shows the exact publish blocker instead of a generic 409
 - integrates trigger input, safe preview, test result, and past input at 320px
 
 ### frontend/e2e/workflow-resilience.spec.ts
 
-目的: **未記入**
+目的: 目的: 耐障害ノード（batch・永続のレート制限・サーキットブレーカー）が、デスクトップと 320px で設定 ・実行できる。 評価: レート制限の scope・モード、ブレーカーの操作の設定が入り、実行可否の確認のノードが描かれ、実行の結 果が経路づけられる。 対象: feature:workflows
 
 - batches input and enforces durable rate and circuit control at desktop and 320px
 
 ### frontend/e2e/workflow-runner.spec.ts
 
-目的: **未記入**
+目的: 目的: 公開ワークフローを、キャンバスや内部ノードを見せずに実行・承認できる（モバイルとデスクトップ）。 評価: 公開ランナーの見出しが出て、実行できる。キャンバス（react-flow）・内部のトリガー・出力ノードの 名は出ない。モバイルの公開アプリから承認できる。 対象: feature:workflows
 
 - runs a published workflow without exposing its canvas at mobile and desktop widths
 - approves a published workflow from the mobile public app
 
 ### frontend/e2e/workflow-samplebook-phase6.spec.ts
 
-目的: **未記入**
+目的: 目的: サンプルブックで、動く差別化サンプルをプレビューでき、全ノードの説明が揃っている。 評価: サンプルのインストール前プレビュー（4 ノード）が出て、型つき入力が見える。ノードのカタログは各ノードに recipes と代表的なエラーを持つ。 対象: feature:workflows, api:GET /api/v1/workflows/node-catalog
 
 - previews a runnable differentiator sample and exposes complete node docs
 
 ### frontend/e2e/workflow-subflow-map.spec.ts
 
-目的: **未記入**
+目的: 目的: サブフローの map で、型つきの項目を、版を固定した公開サブフローへ流して実行できる（デスクトップ・3 20px）。 評価: map の並列数・失敗の方針（collect）・メッセージのテンプレートを設定でき、実行すると「Map結 果」に項目ごとの結果が順序つきで出る。 対象: feature:workflows
 
 - maps typed items through one pinned published subflow at desktop and 320px
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 521・試験 4210・目的の未記入 142（ラベル無しの従来の説明 156・対象を書いていない 518）
+- 試験ファイル 521・試験 4210・目的の未記入 0（ラベル無しの従来の説明 156・対象を書いていない 376）
 - 対象が消えた試験（統廃合の候補）: 0 件
 
 
@@ -6835,53 +6835,53 @@
 
 | 機能 | 宣言 | 推定 |
 |---|---|---|
-| `addons` | 0 | 30 |
-| `ai-resources` | 0 | 18 |
-| `alerts` | 0 | 10 |
-| `app-studio` | 0 | 1 |
-| `apps` | 0 | 12 |
-| `assistant` | 0 | 45 |
-| `auth-access` | 0 | 59 |
+| `addons` | 25 | 12 |
+| `ai-resources` | 9 | 9 |
+| `alerts` | 2 | 9 |
+| `app-studio` | 4 | 1 |
+| `apps` | 8 | 5 |
+| `assistant` | 5 | 40 |
+| `auth-access` | 16 | 44 |
 | `diagnostics` | 2 | 12 |
-| `features-registry` | 0 | 23 |
-| `files` | 0 | 7 |
+| `features-registry` | 10 | 16 |
+| `files` | 2 | 5 |
 | `github` | 0 | 1 |
-| `hardware-tuning` | 0 | 7 |
-| `knowledge` | 0 | 33 |
-| `llm-gateway` | 0 | 8 |
-| `logs` | 0 | 2 |
+| `hardware-tuning` | 1 | 6 |
+| `knowledge` | 1 | 33 |
+| `llm-gateway` | 2 | 6 |
+| `logs` | 2 | 0 |
 | `memory` | 0 | 0 |
-| `models` | 0 | 93 |
+| `models` | 13 | 81 |
 | `news` | 0 | 23 |
 | `nexarch` | 0 | 29 |
-| `opencode` | 0 | 29 |
+| `opencode` | 3 | 27 |
 | `patents` | 0 | 9 |
-| `platform-core` | 0 | 2 |
-| `project-lab` | 0 | 19 |
-| `remote` | 0 | 4 |
+| `platform-core` | 1 | 1 |
+| `project-lab` | 5 | 15 |
+| `remote` | 1 | 3 |
 | `route-map` | 0 | 1 |
-| `self-update` | 1 | 89 |
-| `settings` | 0 | 12 |
-| `shell` | 0 | 0 |
-| `skills` | 0 | 7 |
-| `speech` | 0 | 3 |
-| `system` | 0 | 15 |
-| `terminal` | 0 | 19 |
+| `self-update` | 4 | 86 |
+| `settings` | 2 | 10 |
+| `shell` | 3 | 0 |
+| `skills` | 1 | 6 |
+| `speech` | 1 | 2 |
+| `system` | 4 | 11 |
+| `terminal` | 9 | 10 |
 | `web-egress` | 0 | 8 |
-| `workflows` | 0 | 65 |
+| `workflows` | 35 | 33 |
 
-試験の無い機能: `memory`、`shell`
+試験の無い機能: `memory`
 
 ### 重複の候補（上位 10。候補だけ。消すのは人が決める）
 
 - 1.00 `frontend/e2e/home-marquee-flags.spec.ts` ↔ `frontend/e2e/home-marquee-mobile.spec.ts`（目的が近い 1.00）
+- 0.82 `frontend/e2e/workflow-durable-cache.spec.ts` ↔ `frontend/e2e/workflow-durable-state.spec.ts`（目的が近い 0.67 / 同じ対象: feature:workflows）
 - 0.56 `backend/tests/test_skill_scan.py` ↔ `backend/tests/test_skill_sources.py`（目的が近い 0.51 / 同じ機能（推定）: feature:skills）
+- 0.53 `backend/tests/test_opencode_tui_resume.py` ↔ `frontend/e2e/opencode-resume.spec.ts`（目的が近い 0.48 / 同じ機能（推定）: feature:opencode）
 - 0.50 `backend/tests/test_news.py` ↔ `backend/tests/test_news_channels.py`（目的が近い 0.45 / 同じ機能（推定）: feature:news）
+- 0.50 `frontend/e2e/workflow-durable-cache.spec.ts` ↔ `frontend/e2e/workflow-durable-queue.spec.ts`（目的が近い 0.35 / 同じ対象: feature:workflows）
 - 0.50 `backend/tests/test_knowledge_links.py` ↔ `backend/tests/test_knowledge_map.py`（目的が近い 0.45 / 同じ機能（推定）: feature:knowledge）
 - 0.47 `frontend/e2e/knowledge-essence-cross.spec.ts` ↔ `frontend/e2e/knowledge-map.spec.ts`（目的が近い 0.42 / 同じ機能（推定）: feature:knowledge）
 - 0.47 `frontend/e2e/knowledge-essence.spec.ts` ↔ `frontend/e2e/knowledge-map.spec.ts`（目的が近い 0.41 / 同じ機能（推定）: feature:knowledge）
-- 0.46 `backend/tests/test_noesis_migrate.py` ↔ `backend/tests/test_noesis_replica.py`（目的が近い 0.41 / 同じ機能（推定）: feature:knowledge, feature:news）
-- 0.46 `backend/tests/test_skill_checks.py` ↔ `backend/tests/test_skill_scan.py`（目的が近い 0.41 / 同じ機能（推定）: feature:self-update, feature:skills）
-- 0.43 `backend/tests/test_project_lab_team_view.py` ↔ `frontend/e2e/project-lab-team.spec.ts`（目的が近い 0.39 / 同じ機能（推定）: feature:project-lab）
-- 0.43 `frontend/e2e/knowledge-essence-cross.spec.ts` ↔ `frontend/e2e/knowledge-essence.spec.ts`（目的が近い 0.38 / 同じ機能（推定）: feature:knowledge）
+- 0.46 `backend/tests/test_workflow_resilience.py` ↔ `frontend/e2e/workflow-resilience.spec.ts`（目的が近い 0.31 / 同じ対象: feature:workflows）
 

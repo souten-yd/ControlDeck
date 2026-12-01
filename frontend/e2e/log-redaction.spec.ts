@@ -1,3 +1,8 @@
+/**
+ * 目的: アプリのログの画面とダウンロードに、秘密が表示されない（モバイル・デスクトップ）。
+ * 評価: ログの画面とダウンロードで秘密が *** に伏せられ、普通の行は見える。journal のログも同様。
+ * 対象: feature:logs, api:GET /api/v1/apps/{app_id}/logs
+ */
 import { expect, test, type Page } from "@playwright/test";
 import { mkdir, unlink, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";

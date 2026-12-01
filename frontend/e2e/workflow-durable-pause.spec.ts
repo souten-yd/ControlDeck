@@ -1,3 +1,8 @@
+/**
+ * 目的: 公開ランナーで、永続の承認の編集と再開・型つきの人の入力フォームの送信ができる。
+ * 評価: 「入力が必要です」の表示、必須が揃うまで送信不可、揃うと可。承認は編集して再開でき、結果が表示される。
+ * 対象: feature:workflows
+ */
 import { expect, test } from "@playwright/test";
 
 const username = process.env.CONTROL_DECK_E2E_USER;

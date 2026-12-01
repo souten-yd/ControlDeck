@@ -1,3 +1,10 @@
+/**
+ * 目的: Add-on v2 が寄与する実行（ワークフローのノード・agent ツール・文脈アクション）が、遠隔実
+ *       行として画面と API から動く。
+ * 評価: 実行の寄与が検出され、ワークフローを作って dry run が通り、agent ツールは Job を返し
+ *       、スコープつきの文脈アクションが呼べる。
+ * 対象: feature:addons, feature:workflows, feature:project-lab, api:GET /api/v1/addons/execution-contributions
+ */
 import { expect, test, type Page } from "@playwright/test";
 import { ensureProjectLabProject } from "./support/dataDir";
 import { fakeAddonManifest, fakeAddonRunning } from "./support/fakeAddon";

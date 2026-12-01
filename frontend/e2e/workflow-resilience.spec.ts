@@ -1,3 +1,10 @@
+/**
+ * 目的: 耐障害ノード（batch・永続のレート制限・サーキットブレーカー）が、デスクトップと 320px で設定
+ *       ・実行できる。
+ * 評価: レート制限の scope・モード、ブレーカーの操作の設定が入り、実行可否の確認のノードが描かれ、実行の結
+ *       果が経路づけられる。
+ * 対象: feature:workflows
+ */
 import { expect, test } from "@playwright/test";
 
 const username = process.env.CONTROL_DECK_E2E_USER;

@@ -1,3 +1,7 @@
+"""目的: データベースの実行時設定とバックアップ・復元が、安全な形式だけを受け付け、秘密を漏らさないこと。
+評価: URL は sqlite と psycopg だけで秘密を出さない。環境ファイルは所有者・0600・通常ファイルで余計な代入を拒否。pg_dump/pg_restore は固定 argv でパスワードを引数に載せず、失敗時の途中出力を消し、symlink を拒否。バックアップ書庫は脱出・リンクを拒否する。
+対象: feature:self-update, file:backend/app/database
+"""
 from __future__ import annotations
 
 import io

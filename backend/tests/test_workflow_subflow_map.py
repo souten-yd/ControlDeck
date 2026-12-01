@@ -1,3 +1,7 @@
+"""目的: サブフローの map（子の一括実行）が、公開された子だけを版固定・有界・順序つきで実行し、秘匿・停止方針を守ること。
+評価: 実際に公開された子を集め、監査する。版を固定し、有界・順序つき・秘匿。停止方針は失敗の batch の後に止める。循環は事前に防ぐ。
+対象: feature:workflows, file:backend/app/workflows/contracts.py
+"""
 from __future__ import annotations
 
 import asyncio

@@ -1,3 +1,9 @@
+/**
+ * 目的: 長く稼働するアプリのカードが、ダークでも状態や操作と重ならず読める。
+ * 評価: 稼働日数の表示（114日 7時間など）・状態は 1 つだけ表示され、操作と重ならない。アプリの runt
+ *       ime に GPU 使用率・VRAM が含まれる。
+ * 対象: feature:apps, api:GET /api/v1/apps
+ */
 import { expect, test, type Page } from "@playwright/test";
 
 const username = process.env.CONTROL_DECK_E2E_USER;

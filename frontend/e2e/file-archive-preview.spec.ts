@@ -1,3 +1,9 @@
+/**
+ * 目的: Files 画面で書庫の作成と、PDF・音声・動画のプレビューが、幅ごとの画面で安全に動く。
+ * 評価: zip・tar.gz の書庫を作る操作が API に届く。PDF はダイアログで表示され位置が収まる。音
+ *       声・動画のプレビューが開く。
+ * 対象: feature:files, api:POST /api/v1/files/archive
+ */
 import { expect, test, type Page, type Request } from "@playwright/test";
 
 const username = process.env.CONTROL_DECK_E2E_USER;

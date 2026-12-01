@@ -1,3 +1,10 @@
+/**
+ * 目的: ターミナルの自動化（スニペットのレビュー・切り離し実行・永続スケジュール・セッションごとの入口）が使える
+ *       。
+ * 評価: スニペットの作成・レビュー・切り離した実行・スケジュールの永続が API に残り、モバイル幅でも収まる。
+ *       編集欄とヘルプはライト・ダークで文字と背景が区別できる。
+ * 対象: feature:terminal, api:GET /api/v1/terminal-automation/snippets
+ */
 import { expect, test, type Page } from "@playwright/test";
 
 const username = process.env.CONTROL_DECK_E2E_USER;

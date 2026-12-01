@@ -1,3 +1,9 @@
+/**
+ * 目的: アプリ追加で、system スコープのサービスは導入済みのカタログからしか選べない。
+ * 評価: 選択肢はカタログのサービスで、自由入力の欄が無い。root 所有の allowlist の説明が出て、は
+ *       み出さない。
+ * 対象: feature:apps, api:GET /api/v1/apps/system-services
+ */
 import { expect, test, type Page } from "@playwright/test";
 
 const username = process.env.CONTROL_DECK_E2E_USER;

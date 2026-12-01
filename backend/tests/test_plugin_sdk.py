@@ -1,3 +1,7 @@
+"""目的: プラグインの SDK（manifest・登録簿・API）が、安全な通常ファイルだけを受け付け、管理者に限ること。
+評価: manifest は利用者所有の通常ファイルに限り、未知の項目・権限・危険な URL を拒否。登録簿は symlink の plugin を無視し、導入・有効化・削除が管理領域内に閉じる。API は管理者と CSRF を要し監査に残る。
+対象: feature:addons, file:backend/app/plugins
+"""
 import json
 from pathlib import Path
 

@@ -1,3 +1,7 @@
+"""目的: ワークフローの大きな出力を成果物として退避し、取得・削除でき、脱出・改竄を拒むこと。
+評価: 大きな出力は退避・ダウンロード・削除される。パスの脱出・symlink・チェックサム不一致を拒否。出力の硬い上限を守る。
+対象: feature:workflows, file:backend/app/workflows
+"""
 from __future__ import annotations
 
 import hashlib

@@ -1,3 +1,7 @@
+"""目的: ワークフローの実行イベントと業務イベントが、順序・再生・秘匿・再試行を守ること。
+評価: 実行イベントは順序つきで再生でき秘密を伏せ、認証を要する。業務イベントは公開された契約で配送し payload を伏せ、危険な名前・payload を拒否。再試行は有界で安全なエラーを残し、再起動後も続く。
+対象: feature:workflows, file:backend/app/workflows
+"""
 import asyncio
 from datetime import timedelta
 import json

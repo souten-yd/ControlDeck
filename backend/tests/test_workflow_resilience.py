@@ -1,3 +1,7 @@
+"""目的: ワークフローの耐障害ノード（batch・サーキットブレーカー・レート制限）が、有界・原子的・秘匿で動くこと。
+評価: batch は順序を保ち範囲を検証する。ブレーカーは遷移し half-open は 1 つだけ試す。実行で許可・遮断が経路づけられる。レート制限は原子的・永続・秘匿で、制限超過は再試行せず拒否する。
+対象: feature:workflows, file:backend/app/workflows/nodes.py
+"""
 from __future__ import annotations
 
 import asyncio

@@ -1,3 +1,7 @@
+"""目的: 資源 broker（lease の調停）が、待ち・解放・期限・複数デバイス・OOM の扱いで資源を取り違えないこと。
+評価: 排他は解放後に許可され、shared-safe は共存。待っている要求は時計で打ち切らず、所有者の取消・max_wait で全状態を回収。固定デバイスを守り、複数デバイスの lease は独立。lease の TTL 失効で待ちを起こし、更新で延びる。OOM は冷却と予約の下限を上げる。解放要求は保持者に印を付けるだけで取り上げない。不可能な容量は即拒否。
+対象: feature:ai-resources, file:backend/app/resources/broker.py
+"""
 from __future__ import annotations
 
 import asyncio

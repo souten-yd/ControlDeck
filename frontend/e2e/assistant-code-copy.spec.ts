@@ -1,3 +1,9 @@
+/**
+ * 目的: 回答のコードブロックのコピー用ボタンが、コード全体をコピーし、押しやすく動かない。
+ * 評価: 押せる範囲は 44px 以上で画面からはみ出さずコードに重ならない。横長のコードを動かしてもボタンは動か
+ *       ない。
+ * 対象: feature:assistant
+ */
 import { expect, test } from "@playwright/test";
 
 const username = process.env.CONTROL_DECK_E2E_USER;

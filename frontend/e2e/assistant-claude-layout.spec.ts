@@ -1,3 +1,11 @@
+/**
+ * 目的: アシスタントの画面（履歴・モード・OpenCode への引き継ぎ・思考の表示・失敗の再試行）が Clau
+ *       de アプリ風の構成で、幅ごとに崩れず動く。
+ * 評価: 履歴の一覧は日付でまとまり、検索・開く・名前変更・削除・新規ができる。モードの札のメニュー。OpenCo
+ *       de への引き継ぎは明示した時だけで、auto は自分で選ばない。画像は見える方の会話へ送る。思考の表示
+ *       は開閉でき、失敗・取消は状態・エラー・再試行を示す。
+ * 対象: feature:assistant, api:POST /api/v1/diagnostics/client
+ */
 import { expect, test, type Page } from "@playwright/test";
 
 const username = process.env.CONTROL_DECK_E2E_USER;

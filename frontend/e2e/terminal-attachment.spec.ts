@@ -1,3 +1,9 @@
+/**
+ * 目的: ターミナルの画像ボタンが、→ と ^C の間に並び、保存先のパスを挿入する。
+ * 評価: 画像ボタンが指定の位置にあり、隠し input は画像だけを受け、選ぶと保存されたパスが挿入される（自分
+ *       で作ったセッションで試し、最後に片付ける）。
+ * 対象: feature:terminal, route:ui-terminal-ws
+ */
 import { expect, test } from "@playwright/test";
 import { establishSession, hasSession } from "./support/session";
 

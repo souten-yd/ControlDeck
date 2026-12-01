@@ -1,3 +1,10 @@
+/**
+ * 目的: 埋め込んだ Add-on v2 の画面が、ホストの権限とライフサイクル（有効化・無効化・無音・詳細へ遷移
+ *       ）を保って動く。
+ * 評価: Host Bridge が ready になり、WebSocket・locale・safe-area が
+ *       渡る。作業場所の選択や詳細ページへの遷移が働き、無効化すると画面が失われる。
+ * 対象: feature:addons, api:POST /api/v1/addons
+ */
 import { expect, test, type Page } from "@playwright/test";
 import { resolve } from "node:path";
 import { ensureProjectLabProject } from "./support/dataDir";

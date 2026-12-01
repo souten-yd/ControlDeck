@@ -1,3 +1,7 @@
+"""目的: Add-on の frame を配信する proxy が、認証・資格情報の遮断・範囲応答・ストリーム・上限・WebSocket を守ること。
+評価: frame cookie と不透明 subresource の認証、host の資格情報の除去と scoped token の付与、SSE・音声・Range 応答の流し読み、要求数・時間・応答サイズの上限、無効な Add-on の WebSocket の拒否、sandbox の CSP が保たれる。
+対象: feature:addons, file:backend/app/addons
+"""
 from __future__ import annotations
 
 import asyncio

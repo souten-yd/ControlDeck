@@ -1,3 +1,7 @@
+"""目的: スキルの実行（adapter・公開契約・修復）が、上流を保ち、範囲外を露出しないこと。
+評価: adapter は director だけを出し上流を保つ。公開契約を確認する。実行が無ければ露出しない。古い未適応の導入は更新を要する。修復の失敗はファイル・状態・無効の選択を保つ。管理は symlink 脱出を拒否。非同期 provider の中で同期的に設定を呼ばない。
+対象: feature:skills, file:backend/app/skills
+"""
 from __future__ import annotations
 
 import ast

@@ -1,3 +1,7 @@
+"""目的: llama の資源の申告（VRAM の予約）と helper の保持・解放が、実態に合い、使用中のものを落とさないこと。
+評価: cold load は予約するが常駐モデルは予約しない。大きな視覚の要求は mmproj を含め観測した空きに収まる。ディスクから流す MoE は GGUF 全体を予約しない。gateway の lease は取得・更新・解放し、待機中の切断で broker の要求を取り消す。helper は既定で保持し依頼時だけ解放。operator の拒否や接続中は役割を広げても降ろさない。自分の接続は固定の理由にしない。
+対象: feature:ai-resources, feature:models, file:backend/app/models_mgmt/resource_provider.py
+"""
 from __future__ import annotations
 
 import asyncio

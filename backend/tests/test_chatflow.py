@@ -1,3 +1,7 @@
+"""目的: チャットのワークフロー（trigger → 表示信号）の基本の流れが動くこと。
+評価: チャット入力が trigger から表示ノードへ流れ、チャットのフローが端から端まで通る。
+対象: feature:workflows, file:backend/app/workflows/engine.py
+"""
 import asyncio
 
 

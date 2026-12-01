@@ -1,3 +1,10 @@
+/**
+ * 目的: 実行の入口（実行シート）で、公開できない理由を具体的に示し、トリガーの入力・安全なプレビュー・結果・過去
+ *       の入力を 320px でも使える。
+ * 評価: 公開できない理由（最終出力ノードが無いなど）を 409 の一般文でなく表示し、実行は押せない。入力の統合
+ *       、固定データ・部分実行・結果の確認が使え、はみ出さない。
+ * 対象: feature:workflows, route:ui-api-workflows
+ */
 import { expect, test } from "@playwright/test";
 
 const username = process.env.CONTROL_DECK_E2E_USER;

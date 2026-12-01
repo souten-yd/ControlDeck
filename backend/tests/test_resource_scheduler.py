@@ -1,3 +1,7 @@
+"""目的: 資源の調停の順序（クラス・年齢・常駐の加点・公平性）の不変条件が壊れないこと。
+評価: 要求は確信度が無ければ・デバイスが曖昧なら拒否。対話は同条件で背景より先。常駐の加点はクラスと年齢の保証を破れない。同点は FIFO。飢えた背景は先頭で評価される。既に許可を持つ所有者は公平性で減点。
+対象: feature:ai-resources, file:backend/app/resources/scheduler.py
+"""
 from __future__ import annotations
 
 import pytest

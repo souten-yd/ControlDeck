@@ -1,3 +1,10 @@
+/**
+ * 目的: アシスタントのメッセージメニュー（分岐・削除・編集）と添付の進捗が使え、最後のメッセージのメニューが入力
+ *       欄に隠れない。
+ * 評価: 分岐で新しい会話に移る。自分の発言を消すと回答も消える（確認つき）。編集はその場で開き取消で戻る。添付に
+ *       進捗が出る。最後の発言のメニューは入力欄の上に出て押せる。
+ * 対象: feature:assistant
+ */
 import { expect, test, type Page } from "@playwright/test";
 
 const username = process.env.CONTROL_DECK_E2E_USER;

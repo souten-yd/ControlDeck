@@ -1,3 +1,9 @@
+/**
+ * 目的: 永続の型つき状態のノードが、公開した実行で共有され、モバイルで設定できる。
+ * 評価: 状態の操作（increment）・namespace・key・差分の欄に設定が入り、公開した実行で状態が
+ *       共有される。
+ * 対象: feature:workflows
+ */
 import { expect, test } from "@playwright/test";
 
 const username = process.env.CONTROL_DECK_E2E_USER;

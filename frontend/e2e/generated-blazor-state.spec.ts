@@ -1,3 +1,9 @@
+/**
+ * 目的: 生成した Blazor の型付きのクライアント状態が、メモリ上で保たれ、安全な消費側へ反映される。
+ * 評価: 共有の入力が複数の表示へ反映される。HTML は文字として表示され要素にならない（XSS を防ぐ）。成功
+ *       ・失敗の表示が出る。
+ * 対象: feature:app-studio
+ */
 import { expect, test } from "@playwright/test";
 
 test("keeps generated typed client state in memory and updates safe consumers", async ({ page }) => {

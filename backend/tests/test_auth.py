@@ -1,3 +1,7 @@
+"""目的: ログイン・ログアウトと未認証の拒否の基本の流れ（CSRF・レート制限・監査・viewer の権限）が壊れていないこと。
+評価: ログインは CSRF ヘッダーを要し、成功で me が返り、誤りは拒否・ブルートフォースは制限、ログインは監査に残る。ログアウトで無効、未認証は拒否、viewer はアプリを編集できない。
+対象: feature:auth-access, api:POST /api/v1/auth/login
+"""
 import json
 
 from tests.conftest import CSRF_HEADERS

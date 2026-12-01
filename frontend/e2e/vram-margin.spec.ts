@@ -1,3 +1,9 @@
+/**
+ * 目的: Models の共通の VRAM マージンが、エキスパートの画面から保存され、再読み込みしても残る。
+ * 評価: runtime-policy に 3.25 GiB が保存され、画面の欄にも 3.25 が残る。エラーが
+ *       無い（各幅）。
+ * 対象: feature:models, api:PUT /api/v1/models/runtime-policy
+ */
 import { expect, test } from "@playwright/test";
 import { establishSession } from "./support/session";
 import { presetExpert } from "./support/expert";

@@ -1,3 +1,10 @@
+/**
+ * 目的: ターミナルの入力の送信（大きな貼り付け・再接続・貼り付けの規則）が、欠落や重複なく動く。
+ * 評価: 300KB の UTF-8 の貼り付けを制限なしで保ち ACK を返す。再接続で未 ACK の同じ連番を
+ *       再送し、古い ACK を無視する。貼り付けは xterm の改行と bracketed paste の意
+ *       味に合わせる。
+ * 対象: feature:terminal, route:ui-terminal-ws, file:frontend/src/features/terminal
+ */
 import { expect, test } from "@playwright/test";
 import {
   prepareTerminalPaste,

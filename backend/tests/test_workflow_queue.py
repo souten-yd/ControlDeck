@@ -1,3 +1,7 @@
+"""目的: ワークフローの永続キューが、FIFO・ワークフロー単位・秘匿・同時の取り出しで壊れないこと。
+評価: キューは FIFO でワークフロー単位、ワークフロー削除で消える。秘密を伏せ、同時の取り出しで重複しない。
+対象: feature:workflows, file:backend/app/workflows
+"""
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor

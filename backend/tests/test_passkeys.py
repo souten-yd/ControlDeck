@@ -1,3 +1,7 @@
+"""目的: パスキー（WebAuthn）の登録と認証が、署名・origin・再利用・利用者の分離を守ること。
+評価: 本物の署名でのログインは 1 度きり。不正な証明を拒否。登録は password・UV・session の再利用を拒む。TOTP の登録は回避できない。他の利用者の鍵は一覧・削除できない。origin・CSRF・数の上限・削除。
+対象: feature:auth-access, file:backend/app/auth
+"""
 import hashlib
 import json
 import secrets

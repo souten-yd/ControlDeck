@@ -1,3 +1,8 @@
+"""目的: 停止中の管理下の runtime（Strata・Maya・Radiance・Ollama）を、ワークフローの LLM・AI 補助ノードが起動してから呼び、外部の endpoint には手を出さないこと。
+評価: AI ユーティリティ・LLM ノードは止まった runtime を起動してから呼ぶ（Strata は local LLM 経由）。管理下の Ollama はロードしてから生成する。起動失敗は起動エラーとして出す。外部 endpoint は起動もロードもしない。
+対象: feature:models, feature:workflows, file:backend/app/workflows/nodes.py
+根拠: 以前の ensure_chat_model_ready は llama.cpp 専用で、Strata などの管理ポートは「管理外」として素通しされ、停止中なら接続失敗だった（段 1・R4）。
+"""
 import asyncio
 
 import pytest
@@ -61,7 +66,7 @@ def test_llm_node_reports_managed_runtime_start_failure(monkeypatch):
         asyncio.run(nodes.node_llm({"model": "local", "prompt": "hello"}, {}))
 
 
-# 目的: 停止中の Strata・Maya・Radiance を、ワークフローの LLM・AI 補助ノードが起動して答えられること。
+# （上のファイルの目的を参照）停止中の Strata・Maya・Radiance を、ワークフローの LLM・AI 補助ノードが起動して答えられること。
 # 根拠: 以前の ensure_chat_model_ready は llama.ensure_ready_by_base_url（llama.cpp 専用）しか呼ばず、
 #       Strata などの管理ポートは「管理外」として素通しされ、停止中なら接続失敗だった（段 1・R4）。
 def test_stopped_strata_is_started_through_local_llm(monkeypatch):

@@ -1,3 +1,8 @@
+/**
+ * 目的: 端末の OpenCode で、指のスクロールがアプリへ届き、表示が動く。
+ * 評価: 指で払った操作がアプリへ送られ、表示が動く（動かなければ失敗）。
+ * 対象: feature:terminal, feature:opencode, route:ui-terminal-ws
+ */
 import { expect, test } from "@playwright/test";
 import { establishSession, hasSession } from "./support/session";
 
