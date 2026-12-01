@@ -6,7 +6,7 @@ import { DEFAULT_PREFS, LEGACY_DESIGNS, useNewsChannels, useNewsPrefs, useSaveCh
 import { useAuth, useToasts } from "../../stores";
 import { NewsSourcesSettings } from "./NewsSourcesSettings";
 import { NewsRuntimeCards } from "./NewsRuntimeSettings";
-import { NewsHubCard } from "./NewsHubSettings";
+import { NoesisLinkCard } from "./NoesisLinkSettings";
 import { NoesisReplicaCard } from "./NoesisReplicaCard";
 import { Card, DirtyContext, DirtyReporter, field, ghost, primary } from "./settingsUi";
 
@@ -272,7 +272,7 @@ export function NewsSettings() {
       {tab === "basic" && <><ChannelsCard /><NewsRuntimeCards part="update" /></>}
       {tab === "sources" && <NewsSourcesSettings />}
       {tab === "llm" && <NewsRuntimeCards part="llm" />}
-      {tab === "hub" && <><NewsHubCard /><NoesisReplicaCard /></>}
+      {tab === "hub" && <><NoesisLinkCard /><NoesisReplicaCard /></>}
       {tab === "image" && <NewsRuntimeCards part="imagegen" />}
       {tab === "display" && <PrefsCards />}
       {tab === "store" && <><NewsRuntimeCards part="rag" /><ArchiveCard /></>}

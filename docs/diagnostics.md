@@ -40,7 +40,7 @@ AI へは MCP の道具 `control_deck.diagnostics` と「AI 用レポートを�
 | `disk.total.*` / `net.rx_bps` / `net.tx_bps` | collector の合計 | 2 秒 | 同上 |
 | `disk.mount.<名前>.free_gb` / `used_pct` | `/`・`/data1tb`・`/data2tb`・`/data`（同じデバイスは 1 度だけ） | 30 秒 | 同上 |
 | `gpu.util` / `vram_used_gb` / `vram_pct` / `temp_c` / `hotspot_c` / `power_w` / `clock_mhz` | 既存の GPU provider の値（取れるものだけ） | 2 秒 | 同上 |
-| `grp.<組>.cpu/rss_gb/rd_bps/wr_bps` | 組（controldeck・llm・opencode・newshub・browser・addon・other）ごと。CPU は 1 コア = 100%。/proc/<pid>/stat・io・cgroup だけ（コマンドラインは読まない） | 10 秒 | 同上 |
+| `grp.<組>.cpu/rss_gb/rd_bps/wr_bps` | 組（controldeck・llm・opencode・noesis・browser・addon・other）ごと。CPU は 1 コア = 100%。/proc/<pid>/stat・io・cgroup だけ（コマンドラインは読まない） | 10 秒 | 同上 |
 | `svc.<サービス>.cpu/rss_gb/rd_bps/wr_bps` | systemd の unit（無ければプロセス名）ごと。1 分ごとに CPU 上位 8・RSS 上位 8 だけ残す（1 時間の行では、載っていない分は 0 として平均） | 10 秒 | 同上 |
 | `app.loop_lag_ms` / `app.loop_stalls` / `app.slow_requests` | event loop の遅れ・1 秒以上の詰まりの回数・2 秒以上の遅い要求の数（1 分あたり） | 2 秒 / 1 分 | 同上 |
 | `app.llm_busy` / `app.llm_tps` | ゲートウェイの LLM の同時要求数・生成中の合計 tok/s（`live_stats.activity()`。生成中だけ平均する） | 2 秒 | 同上 |

@@ -28,7 +28,7 @@
 | 1b | 作業場から実機（USB・Wi-Fi）の開発 | 第 1 段 USB のシリアル・adb の許可（実装済み）→ 第 2 段 承認・ツールチェーン → 第 3 段 Wi-Fi → 第 4 段 Pi のガジェット・SWD | 第 1 段完了（実機の確認は未）。M5Paper・Android・iOS への書き込みは 11-27 に実装。第 2 段から | `design-device-dev.md` |
 | 2 | 検索基盤（Web 収集） | W1 → W2 ブラウザ（JS が要るページ・中継）・公開データ API → W3 巡回 → W4 表の取り込み | W1（v0.108）・W2（#636）・公開データ API（#656）は済み。**W3 巡回は未**（Codex の下書き `feat/web-collector-w3a-discovery-queue`・`w3b-guarded-http` が未取り込み）。W4 も下書き（`w4a-structured-tables`）のみ | `HANDOFF-web-collector.md`、`PLAN-web-collector.md` |
 | 3 | 特許の調査（Patent P1） | テーマ→検索語→承認→取得→関連順→全文判定→保存 | 未着手。W2 は済み、ナレッジの検索入口が前提 | 同上 |
-| 4 | 統合ナレッジ（PatentBuddy の未反映の内容を作り直す） | K1 知識エッセンス → K2 横断検索・比較 → K3 知識マップ・仮説 → K4 Idea Canvas → K5 3 段の画面 → K6（R3-6 の残り）。R2-3 書誌グラフ・R2-5 PDF の座標 | R3-0〜3 完了。K1 から（`HANDOFF-knowledge-platform.md`）。QnapNewsHub との統合（案 C）は下の節 | `HANDOFF-knowledge-platform.md`、`PLAN-knowledge-platform.md` |
+| 4 | 統合ナレッジ（PatentBuddy の未反映の内容を作り直す） | K1 知識エッセンス → K2 横断検索・比較 → K3 知識マップ・仮説 → K4 Idea Canvas → K5 3 段の画面 → K6（R3-6 の残り）。R2-3 書誌グラフ・R2-5 PDF の座標 | R3-0〜3 完了。K1 から（`HANDOFF-knowledge-platform.md`）。Noesis との統合（案 C）は下の節 | `HANDOFF-knowledge-platform.md`、`PLAN-knowledge-platform.md` |
 | 5 | フロンティアモデル | F4 役割と接続（AI アシスタントのゲートウェイ経由化・プロジェクトの「機密」）→ F3 エージェント CLI → F5 開発チーム | F1・F2・F2+ 完了。F3・F5 は AI Commander（9）と Nexarch のチーム（0）で実質的に実現。Claude・Codex は定額のログインだけ（#702）。F4 は未 | `PLAN-frontier-models.md` |
 | 6 | モデル管理の残り | 既知の不具合 4 件（`HANDOVER-model-management-v2.md` の「既知のバグ」）、A の画面、D-5 の画面 | 文書は 2026-08 で止まっている。直す前に今のコードで再確認 | `HANDOVER-model-management-v2.md` |
 | 7 | Terminal V2 | 4c-5 実機の iPhone・PWA → 4c-6 既定化 | 利用者の実機が要る | `implementation-plan.md` |
@@ -102,9 +102,9 @@
 - `PLAN-knowledge-platform.md` §8 の「K-PR5・7 未着手」は古い（R3-2 完了、`HANDOFF-knowledge-platform.md`）。
 - `HANDOVER-model-management-v2.md` は 2026-08 で止まっている。OMO・v1 の記述は過去の経緯。
 
-## 統合ナレッジ基盤（2026-11-25 利用者。QnapNewsHub の完成の後）
+## 統合ナレッジ基盤（2026-11-25 利用者。Noesis の完成の後）
 
-ニュース・Web 調査・Deep Research・論文・GitHub・HF・特許・規格・メモを共通の知識として持ち、多方向・多階層のグラフ検索（MPKR）で引く。**計画と採否は `docs/PLAN-integrated-knowledge.md`**。順番: QnapNewsHub をニュースの v1.0 まで完成（その残りの v0.5・v0.6 は統合の土台として汎用に作る）→ I0（評価の問いと基準値）→ I1〜I10。2026-11-25 に案 C を決定: QNAP リサーチハブを全分野（機密を含む）の正本にし、ControlDeck は複製を持って分析する。
+ニュース・Web 調査・Deep Research・論文・GitHub・HF・特許・規格・メモを共通の知識として持ち、多方向・多階層のグラフ検索（MPKR）で引く。**計画と採否は `docs/PLAN-integrated-knowledge.md`**。順番: Noesis をニュースの v1.0 まで完成（その残りの v0.5・v0.6 は統合の土台として汎用に作る）→ I0（評価の問いと基準値）→ I1〜I10。2026-11-25 に案 C を決定: QNAP リサーチハブを全分野（機密を含む）の正本にし、ControlDeck は複製を持って分析する。
 
 ## ニュースの専門ページ（2026-11-23）
 

@@ -121,18 +121,18 @@ export interface NewsRuntimeSettings {
   rag: { enabled: boolean; fulltext: boolean; on_prune: "keep" | "delete" };
   imagegen: { enabled: boolean; tier: ImagegenTierId; threads: number; max_per_run: number };
   /** Noesis とつなぐ（backend/app/news/settings.py の hub）。ハブ側の設定とは別。 */
-  hub?: NewsHubSettings;
+  hub?: NoesisLinkSettings;
 }
-export type NewsHubSource = "local" | "hub" | "auto";
-export interface NewsHubSettings {
-  source: NewsHubSource; sync_minutes: number; kinds: string[]; channels: string[]; categories: string[];
+export type NoesisLinkSource = "local" | "hub" | "auto";
+export interface NoesisLinkSettings {
+  source: NoesisLinkSource; sync_minutes: number; kinds: string[]; channels: string[]; categories: string[];
   features: { imagegen: boolean; reader: boolean; rag: boolean; expand_patent: boolean; expand_web: boolean; expand_rag: boolean; shadow_read: boolean };
   jobs: { enabled: boolean; kinds: string[]; max_per_run: number; interval_minutes: number };
 }
 /** ハブとのつなぎと診断（GET /news/hub。トークン・鍵は含まない）。 */
-export interface NewsHubStatus {
+export interface NoesisLinkStatus {
   linked: boolean; verified: boolean; url: string; name: string; my_fingerprint: string; hub_fingerprint: string; paired_at: string; verified_at: string;
-  cursor: number; latest: number; source: NewsHubSource; effective_source: "local" | "hub"; openrouter_key: boolean; imagegen_ready: boolean;
+  cursor: number; latest: number; source: NoesisLinkSource; effective_source: "local" | "hub"; openrouter_key: boolean; imagegen_ready: boolean;
   sync: { last_at: string; last_ok_at: string; last_error: string; failures: number; reachable: boolean | null; counts: Record<string, number>; total: Record<string, number> };
   jobs: { last_at: string; last_error: string; done: number; failed: number; rejected: number; recent: { at: string; kind: string; status: string; error: string }[] };
   secret: { sent_at: string; error: string };
@@ -398,21 +398,21 @@ export function useManageMutations() {
 
 // ---- Noesis とつなぐ ----
 const hubKey = [...key, "hub"];
-export const useNewsHub = () => useQuery({ queryKey: hubKey, queryFn: () => api<NewsHubStatus>("/news/hub"), staleTime: 5_000 });
+export const useNoesisLink = () => useQuery({ queryKey: hubKey, queryFn: () => api<NoesisLinkStatus>("/news/hub"), staleTime: 5_000 });
 
-function useHubAction<T = NewsHubStatus, V = void>(fn: (v: V) => Promise<T>) {
+function useHubAction<T = NoesisLinkStatus, V = void>(fn: (v: V) => Promise<T>) {
   const qc = useQueryClient();
   return useMutation({ mutationFn: fn, onSettled: () => { qc.invalidateQueries({ queryKey: hubKey }); qc.invalidateQueries({ queryKey: [...key, "settings"] }); } });
 }
-export const usePairHub = () => useHubAction((v: { url: string; code: string; name: string }) => api<NewsHubStatus>("/news/hub/pair", { method: "POST", json: v }));
+export const usePairHub = () => useHubAction((v: { url: string; code: string; name: string }) => api<NoesisLinkStatus>("/news/hub/pair", { method: "POST", json: v }));
 /** LAN でハブを探した結果（見つけた分と、試した場所）。URL は候補にするだけ。つなぐには番号と指紋の見比べが要る。 */
 export interface HubFound { name: string; version: string; url: string; fingerprint: string; from: string }
 export const useDiscoverHub = () => useMutation({ mutationFn: () => api<{ found: HubFound[]; tried: string[] }>("/news/hub/discover", { method: "POST" }) });
-export const useConfirmHub = () => useHubAction((match: boolean) => api<NewsHubStatus>("/news/hub/confirm", { method: "POST", json: { match } }));
-export const useDisconnectHub = () => useHubAction(() => api<NewsHubStatus>("/news/hub", { method: "DELETE" }));
-export const useSendHubSecret = () => useHubAction(() => api<NewsHubStatus>("/news/hub/secret", { method: "POST" }));
-export const useHubSyncNow = () => useHubAction((reset: boolean) => api<{ result: { ok: boolean; error?: string; skipped?: string; counts?: Record<string, number> }; status: NewsHubStatus }>("/news/hub/sync", { method: "POST", json: { reset } }));
-export const useHubJobsNow = () => useHubAction(() => api<{ result: { claimed: number; done?: number; failed?: number; rejected?: number; error?: string; skipped?: string }; status: NewsHubStatus }>("/news/hub/jobs/run", { method: "POST" }));
+export const useConfirmHub = () => useHubAction((match: boolean) => api<NoesisLinkStatus>("/news/hub/confirm", { method: "POST", json: { match } }));
+export const useDisconnectHub = () => useHubAction(() => api<NoesisLinkStatus>("/news/hub", { method: "DELETE" }));
+export const useSendHubSecret = () => useHubAction(() => api<NoesisLinkStatus>("/news/hub/secret", { method: "POST" }));
+export const useHubSyncNow = () => useHubAction((reset: boolean) => api<{ result: { ok: boolean; error?: string; skipped?: string; counts?: Record<string, number> }; status: NoesisLinkStatus }>("/news/hub/sync", { method: "POST", json: { reset } }));
+export const useHubJobsNow = () => useHubAction(() => api<{ result: { claimed: number; done?: number; failed?: number; rejected?: number; error?: string; skipped?: string }; status: NoesisLinkStatus }>("/news/hub/jobs/run", { method: "POST" }));
 
 // ---- PC の写し（Noesis の知識の複製。backend/app/knowledge/noesis_replica.py。既定は切） ----
 export interface ReplicaConfig { enabled: boolean; shards: string[]; max_gb: number; evict_days: number; sync_minutes: number }

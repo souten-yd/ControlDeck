@@ -2,7 +2,7 @@ import { expect, test } from "@playwright/test";
 import { establishSession, hasSession } from "./support/session";
 
 /** 設定 → ニュースの「Noesis とつなぐ」: 出どころ・つなぐ（指紋の見比べ）・鍵を渡す・診断・つなぎを切る。API は page.route で模擬する（ハブへは通信しない）。
- *  根拠: 2026-11-25 利用者「ControlDeck に QNAP ニュースハブとつなぐ機能」。指紋を利用者が見比べるまで使い始めない／トークン・鍵を画面に出さない／320 で崩れない。 */
+ *  根拠: 2026-11-25 利用者「ControlDeck に Noesisとつなぐ機能」。指紋を利用者が見比べるまで使い始めない／トークン・鍵を画面に出さない／320 で崩れない。 */
 const hubSettings = {
   source: "local", sync_minutes: 5, kinds: ["items", "entities", "events"], channels: [], categories: [],
   features: { imagegen: false, reader: true, rag: true, expand_patent: false, expand_web: false, expand_rag: true }, jobs: { enabled: false, kinds: ["summarize_hq", "extract_retry", "image"], max_per_run: 5, interval_minutes: 15 },

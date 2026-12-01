@@ -72,7 +72,8 @@ def test_classify_groups_by_unit_and_name():
     assert classify("", "maya-s") == "llm"
     assert classify("control-deck-opencode-1.service", "node") == "opencode"
     assert classify("control-deck-web.service", "opencode") == "opencode"   # 本体の子でも名前で opencode
-    assert classify("cdapp-newshub.service", "python") == "newshub"
+    assert classify("cdapp-newshub.service", "python") == "noesis"
+    assert classify("noesis.service", "python -m noesis.cli run") == "noesis"
     assert classify("app-gnome-chrome-1.scope", "chrome") == "browser"
     assert classify("cdapp-feature-media-forge.service", "python") == "addon"
     assert classify("gnome-shell.service", "gnome-shell") == "other"

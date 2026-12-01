@@ -174,9 +174,9 @@ def mount_free(paths: list[str]) -> dict[str, dict[str, float]]:
 
 
 # ---- プロセスの組分け ----------------------------------------------------
-GROUPS = ("controldeck", "llm", "opencode", "newshub", "browser", "addon", "other")
+GROUPS = ("controldeck", "llm", "opencode", "noesis", "browser", "addon", "other")
 GROUP_LABELS = {"controldeck": "ControlDeck 本体", "llm": "LLM ランタイム", "opencode": "OpenCode",
-                "newshub": "Noesis", "browser": "ブラウザ", "addon": "Add-on", "other": "その他"}
+                "noesis": "Noesis", "browser": "ブラウザ", "addon": "Add-on", "other": "その他"}
 _BROWSER = re.compile(r"chrom|firefox|brave|msedge|headless_shell|playwright|webkit", re.I)
 _LLM = re.compile(r"strata|llama|maya|radiance|vllm|ollama", re.I)
 
@@ -188,8 +188,8 @@ def classify(unit: str, name: str) -> str:
         return "llm"
     if re.search(r"opencode", both, re.I):
         return "opencode"
-    if re.search(r"newshub|news-hub", both, re.I):
-        return "newshub"
+    if re.search(r"noesis|newshub|news-hub", both, re.I):      # newshub は改名（2026-12-01）前のプロセス名
+        return "noesis"
     if _BROWSER.search(both):
         return "browser"
     if unit.startswith("cdapp-"):

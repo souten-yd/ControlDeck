@@ -855,7 +855,7 @@ def test_digest_shows_headlines_while_the_llm_is_working(monkeypatch):
 def test_prep_topics_are_not_split_into_letters(monkeypatch, prep_counter):
     """目的: LLM の返した話題の語が 1 文字ずつに分かれて保存されないこと。
     根拠: 2026-11-25、extract_topics(*語) と語を引数に展開していて、3 つ目の語（例 "tasks"）が "t" "a" "s" "k" に分かれていた
-    （同じ不具合の QnapNewsHub でホットトピックの上位 10 が「n・s・e・t・r…」になった）。"""
+    （同じ不具合の Noesis でホットトピックの上位 10 が「n・s・e・t・r…」になった）。"""
     ids, rows = _rows(1, "split")
 
     async def fake(model, messages, **kw):

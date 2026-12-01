@@ -1,7 +1,7 @@
 """Noesis を LAN で自動で見つける（設定 →「探す」ボタン）。
 
 2026-11-25 利用者「公開されている場合自動でアドレスを検知できないか？」（ハブの URL にポートを付けずに入れて「ハブにつながりません（ConnectError）」になった）。
-相手の仕様は QnapNewsHub の docs/DESIGN.md 3.5（UDP の発見の応答）。
+相手の仕様は Noesis の docs/DESIGN.md 3.5（UDP の発見の応答）。
 
 - ① この PC の `http://127.0.0.1:8790/api/v1/health` を試す。② UDP の発見の問い `{"q":"qnapnewshub-discover","v":1}` を、各インターフェースのブロードキャストのアドレスと
   255.255.255.255 の UDP 8790 へ 1 回ずつ送り、1.5 秒のあいだ答えを集める。③ 見つかったハブを（名前・版・URL・指紋で）返す。
@@ -28,7 +28,7 @@ logger = logging.getLogger("control_deck.news.hub_discovery")
 
 DISCOVERY_PORT = 8790
 HUB_PORT = 8790          # Noesis の待ち受けのポート（2026-12-01 利用者の決定で 8790 に固定。8787・8790 は QNAP の別のアプリが使っていた。古い 8787 は探さない）
-MAGIC_Q = "qnapnewshub-discover"
+MAGIC_Q = "qnapnewshub-discover"      # 通信の約束。Noesis と一致させるため改名しない（2026-12-01）
 MAGIC_A = "qnapnewshub-here"
 PROTOCOL = 1
 WAIT_SECONDS = 1.5

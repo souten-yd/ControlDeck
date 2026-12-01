@@ -1,14 +1,14 @@
 import { useEffect, useState } from "react";
 import { Toggle } from "../models/formControls";
 import {
-  useConfirmHub, useDisconnectHub, useDiscoverHub, useHubJobsNow, useHubSyncNow, useNewsChannels, useNewsHub, useNewsSettings, usePairHub, useSaveNewsSettings, useSendHubSecret,
-  type HubFound, type NewsHubSettings, type NewsHubSource,
+  useConfirmHub, useDisconnectHub, useDiscoverHub, useHubJobsNow, useHubSyncNow, useNewsChannels, useNoesisLink, useNewsSettings, usePairHub, useSaveNewsSettings, useSendHubSecret,
+  type HubFound, type NoesisLinkSettings, type NoesisLinkSource,
 } from "../../api/news";
 import { useAuth, useToasts } from "../../stores";
 import { Card, DirtyReporter, Fold, field, ghost, primary } from "./settingsUi";
 
 const label = "block text-xs text-zinc-500";
-const SOURCES: { id: NewsHubSource; name: string; note: string }[] = [
+const SOURCES: { id: NoesisLinkSource; name: string; note: string }[] = [
   { id: "local", name: "ローカル", note: "いままでどおり、この PC が自分で集めます（既定）" },
   { id: "hub", name: "ハブ", note: "ハブから受け取ります（自分では集めません）" },
   { id: "auto", name: "自動", note: "ハブが答えるあいだはハブ。続けて 2 回答えなければ自分で集め、答えたらハブへ戻ります" },
@@ -27,10 +27,10 @@ function when(value: string): string {
 }
 
 /** 設定 → ニュース →「Noesis とつなぐ」。出どころ・つなぐ（指紋の見比べ）・鍵を渡す・受け取る範囲・機能の入切・仕事を借りる・診断。 */
-export function NewsHubCard() {
+export function NoesisLinkCard() {
   const settings = useNewsSettings();
   const channels = useNewsChannels();
-  const hub = useNewsHub();
+  const hub = useNoesisLink();
   const save = useSaveNewsSettings();
   const pair = usePairHub();
   const confirm = useConfirmHub();
@@ -42,7 +42,7 @@ export function NewsHubCard() {
   const jobsNow = useHubJobsNow();
   const toast = useToasts((s) => s.show);
   const canEdit = useAuth((s) => s.can)("settings.manage");
-  const [draft, setDraft] = useState<NewsHubSettings | null>(null);
+  const [draft, setDraft] = useState<NoesisLinkSettings | null>(null);
   const [url, setUrl] = useState("");
   const [code, setCode] = useState("");
   const [confirmingCut, setConfirmingCut] = useState(false);
@@ -51,7 +51,7 @@ export function NewsHubCard() {
   const st = hub.data;
   const dis = !canEdit;
   const dirty = JSON.stringify(draft) !== JSON.stringify(settings.data.settings.hub);
-  const set = (patch: Partial<NewsHubSettings>) => setDraft({ ...draft, ...patch });
+  const set = (patch: Partial<NoesisLinkSettings>) => setDraft({ ...draft, ...patch });
   const fail = (e: unknown) => toast(e instanceof Error ? e.message : "できませんでした", "error");
   const commit = () => save.mutate({ ...settings.data!.settings, hub: draft }, { onSuccess: () => toast("保存しました", "success"), onError: fail });
   const effective = st.effective_source === "hub" ? "ハブから受け取っています" : "この PC が自分で集めています";
