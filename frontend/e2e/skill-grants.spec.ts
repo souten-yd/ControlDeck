@@ -34,7 +34,7 @@ for (const [label, width, height] of [["pc-1280", 1280, 900], ["mobile-320", 320
       await expect(page.locator('[data-skill-id="fresh"] [data-skill-grants-open]')).toHaveCount(0);
       await row.locator("[data-skill-grants-open]").click();
       const panel = row.locator("[data-skill-grants-panel]");
-      await expect(panel.getByLabel("OpenCode")).toBeChecked();
+      await expect(panel.getByLabel("OpenCode", { exact: true })).toBeChecked();
       await panel.getByLabel("箱の CLI（Claude・Codex）").uncheck();
       await panel.getByLabel("AI アシスタント").check();
       await panel.getByLabel("MCP（箱の外の CLI）").check();
