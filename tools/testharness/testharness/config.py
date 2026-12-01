@@ -36,6 +36,13 @@ mode = "ids"                     # ids は pytest の形（a.b.c::name）を a/b
 [suite.backend.sweep]
 match = ["extra-regex"]          # この suite の掃除の対象にしてよい形の追加
 ```
+[catalog]                        # 試験の目録（T3）。試験の説明（目的・評価・対象）の読み先と、対象の照合の元
+tests = ["backend/tests/test_*.py", "frontend/e2e/*.spec.ts"]   # 試験ファイルの glob（設定のフォルダから）。*.test.toml が横にあれば先に読む
+exclude = ["backend/tests/conftest.py"]
+ids_command = ["{python}", "-m", "app.maintenance.test_ids"]    # 省略可。標準出力の JSON: {"ids": {"feature": [...], "route": [...]}, "inferred": {"feature:id": ["試験のパス"]}}
+ids_cwd = "backend"
+ids_unset = ["CONTROL_DECK_CONFIG"]
+similar = 0.5                    # 重複の候補にする目的の文の近さ（文字の 2 つ組の Jaccard。0〜1）
 command の中で置き換わる語: {python}（ハーネスを動かしている python）・{root}（設定のフォルダ）・{out}（実行ごとの出力の置き場）・{tmp}（実行ごとの一時の置き場）・{run_id}・{case_timeout}。
 """
 from __future__ import annotations
@@ -84,6 +91,16 @@ class Suite:
 
 
 @dataclass(frozen=True)
+class CatalogConfig:
+    tests: tuple[str, ...] = ()
+    exclude: tuple[str, ...] = ()
+    ids_command: tuple[str, ...] = ()
+    ids_cwd: str = "."
+    ids_unset: tuple[str, ...] = ()
+    similar: float = 0.5
+
+
+@dataclass(frozen=True)
 class Config:
     root: Path
     repo: str
@@ -95,6 +112,7 @@ class Config:
     base_branch: str = "main"
     base_stale_days: float = 3.0
     base_links: tuple[str, ...] = ()
+    catalog: CatalogConfig = CatalogConfig()
 
 
 def find_config(start: Path | None = None) -> Path:
@@ -119,6 +137,12 @@ def _strs(value, what: str) -> tuple[str, ...]:
     if not isinstance(value, list) or not all(isinstance(x, str) for x in value):
         raise ConfigError(f"{what} は文字列の配列にしてください")
     return tuple(value)
+
+
+def _catalog(raw: dict) -> CatalogConfig:
+    return CatalogConfig(tests=_strs(raw.get("tests", []), "catalog.tests"), exclude=_strs(raw.get("exclude", []), "catalog.exclude"),
+                         ids_command=_strs(raw.get("ids_command", []), "catalog.ids_command"), ids_cwd=str(raw.get("ids_cwd", ".")),
+                         ids_unset=_strs(raw.get("ids_unset", []), "catalog.ids_unset"), similar=float(raw.get("similar", 0.5)))
 
 
 def load(path: Path | None = None) -> Config:
@@ -150,4 +174,4 @@ def load(path: Path | None = None) -> Config:
         raise ConfigError(f"{path} に [suite.<名前>] がありません")
     return Config(root, repo, store, float(h.get("timeout", 60)), int(h.get("case_timeout", 300)), policy, suites,
                   base_branch=str(h.get("base_branch", "main")), base_stale_days=float(h.get("base_stale_days", 3)),
-                  base_links=_strs(h.get("base_links", []), "base_links"))
+                  base_links=_strs(h.get("base_links", []), "base_links"), catalog=_catalog(data.get("catalog", {})))

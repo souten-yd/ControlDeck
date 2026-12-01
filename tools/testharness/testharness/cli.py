@@ -23,7 +23,7 @@ import tempfile
 import time
 from pathlib import Path
 
-from testharness import config as cfgmod, cordon, ledger, procs, readers, sweep as sweeper, triage
+from testharness import catalogtool, config as cfgmod, cordon, ledger, procs, readers, sweep as sweeper, triage
 from testharness.config import Config, Suite
 from testharness.store import Store
 
@@ -379,6 +379,78 @@ def cmd_report(cfg: Config, args: argparse.Namespace) -> int:
     return 0
 
 
+def _catalog_load(cfg: Config):
+    if not cfg.catalog.tests:
+        print("設定の誤り: testharness.toml に [catalog] tests がありません", file=sys.stderr)
+        return None, None
+    files = catalogtool.collect(cfg)
+    return files, catalogtool.load_ids(cfg, files)
+
+
+def cmd_catalog(cfg: Config, args: argparse.Namespace) -> int:
+    """目録（catalog・unfilled・orphans・dupes・coverage）。集計は catalogtool.py。"""
+    files, ids = _catalog_load(cfg)
+    if files is None:
+        return 2
+    cmd = args.command
+    if cmd == "catalog":
+        rows = files
+        if args.unfilled:
+            rows = [f for f in rows if not f.purpose]
+        if args.informal:
+            rows = [f for f in rows if f.implicit]
+        if args.target:
+            rows = [f for f in rows if any(args.target in t for t in (*f.targets, *f.inferred))]
+        if args.filter:
+            rows = [f for f in rows if args.filter in f.path or args.filter in f.purpose or args.filter in f.evaluation]
+        if args.json:
+            print(json.dumps({"summary": catalogtool.summary(files, ids, cfg.root), "files": [dataclasses.asdict(f) for f in rows]}, ensure_ascii=False))
+            return 0
+        s = catalogtool.summary(files, ids, cfg.root)
+        print(f"試験ファイル {s['files']}・試験 {s['tests']}・目的の未記入 {s['unfilled']}（形式外 {s['informal']}・対象なし {s['no_targets']}・対象が消えた {s['orphans']}）")
+        for f in rows:
+            mark = "未記入" if not f.purpose else ("形式外" if f.implicit else "記入済")
+            print(f"[{mark}] {f.path}（{len(f.tests)} 件）" + (f" 対象: {', '.join(f.targets)}" if f.targets else ""))
+            if f.purpose and args.long:
+                print(f"    目的: {f.purpose}")
+                if f.evaluation:
+                    print(f"    評価: {f.evaluation}")
+        return 0
+    if cmd == "orphans":
+        bad = catalogtool.orphans(cfg.root, files, ids)
+        n_un = catalogtool.unchecked(files, ids)
+        if args.json:
+            print(json.dumps([{"path": p, "target": t, "reason": r} for p, t, r in bad], ensure_ascii=False))
+            return 0
+        print(f"対象が消えた試験: {len(bad)} 件（統廃合の候補。照合できなかった対象 {n_un} 件）")
+        for path, target, reason in bad:
+            print(f"  {path}: {target}（{reason}）")
+        return 1 if bad and args.strict else 0
+    if cmd == "dupes":
+        rows = catalogtool.dupes(files, cfg.catalog.similar)
+        if args.json:
+            print(json.dumps(rows[:args.top], ensure_ascii=False))
+            return 0
+        print(f"重複の候補: {len(rows)} 組（上位 {min(args.top, len(rows))}。候補だけ。消すのは人が決める）")
+        for r in rows[:args.top]:
+            print(f"  {r['score']:.2f} {r['a']}  <->  {r['b']}（{' / '.join(r['reasons'])}）")
+        return 0
+    rows = catalogtool.coverage(files, ids)
+    if not ids.get("feature"):
+        print("機能の一覧が無い（[catalog] ids_command が feature を出していない）", file=sys.stderr)
+        return 2
+    none = [r for r in rows if not r["declared"] and not r["inferred"]]
+    if args.json:
+        print(json.dumps(rows, ensure_ascii=False))
+        return 0
+    print(f"機能 {len(rows)} 件・試験の無い機能 {len(none)} 件（対象に書いた=宣言・コードからの推定=推定）")
+    for r in rows:
+        if args.missing and (r["declared"] or r["inferred"]):
+            continue
+        print(f"  {r['id']}: 宣言 {len(r['declared'])}・推定 {len(r['inferred'])}")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
     common = argparse.ArgumentParser(add_help=False)
@@ -411,6 +483,22 @@ def main(argv: list[str] | None = None) -> int:
     rep = sub.add_parser("report", parents=[common], help="最新の実行の報告")
     rep.add_argument("--run", default=None, help="run_id（既定は最新）")
     sub.add_parser("suites", parents=[common], help="suite の一覧")
+    ct = sub.add_parser("catalog", parents=[common], help="試験の目録（目的・評価・対象）の一覧・絞り込み")
+    ct.add_argument("--filter", default="", help="パス・目的・評価に含む語")
+    ct.add_argument("--target", default="", help="対象（宣言・推定）に含む語。例: feature:diagnostics")
+    ct.add_argument("--unfilled", action="store_true", help="目的の未記入だけ")
+    ct.add_argument("--informal", action="store_true", help="目的が形式外（ラベル無し）のものだけ")
+    ct.add_argument("--long", action="store_true", help="目的・評価も出す")
+    ct.add_argument("--json", action="store_true")
+    orp = sub.add_parser("orphans", parents=[common], help="対象が消えた試験（統廃合の候補）")
+    orp.add_argument("--json", action="store_true")
+    orp.add_argument("--strict", action="store_true", help="1 件でもあれば終了コード 1")
+    dp = sub.add_parser("dupes", parents=[common], help="重複の候補（候補だけ）")
+    dp.add_argument("--top", type=int, default=20)
+    dp.add_argument("--json", action="store_true")
+    cv = sub.add_parser("coverage", parents=[common], help="機能ごとの試験の数・試験の無い機能")
+    cv.add_argument("--missing", action="store_true", help="試験の無い機能だけ")
+    cv.add_argument("--json", action="store_true")
     passthrough: list[str] = []
     if "--" in argv:
         index = argv.index("--")
@@ -434,6 +522,8 @@ def main(argv: list[str] | None = None) -> int:
         return cmd_status(cfg, args)
     if args.command == "gate":
         return cmd_gate(cfg, args)
+    if args.command in ("catalog", "orphans", "dupes", "coverage"):
+        return cmd_catalog(cfg, args)
     if args.command == "suites":
         for suite in cfg.suites.values():
             print(f"{suite.name}: {' '.join(suite.command)}  (cwd={suite.cwd}, result={suite.result})")

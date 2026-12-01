@@ -73,7 +73,7 @@
 |---|---|
 | T1 | 実行の囲い（scope・時間の上限・ポート・残り物の掃除）＋結果の台帳（JUnit の取り込み）＋`tests run/report`。ControlDeck の pytest と E2E |
 | T2 | 失敗の振り分け（流し直し・main と比べる・指紋）＋失敗の台帳＋要対応＋関門の判定 |
-| T3 | 目録の形（目的・評価・対象）・対象の照合・機能との対応表・重複の候補・未記入の解消 |
+| T3（済み） | 目録の形（目的・評価・対象）・対象の照合・機能との対応表・重複の候補・未記入の解消 |
 | T4 | Noesis・MediaForge・SonicForge を同じ入口に（`testharness.toml`）。画面 |
 | — | 直す: egress_proxy が試験の後に残る・止める合図を無視する／MediaForge の IPC の試験の子が残る（T1 の囲いで残らなくなるが、元も直す） |
 
@@ -90,7 +90,7 @@
 - **リポジトリごとの設定 `testharness.toml`**: 試験の種類（`[suite.<名前>]`）を宣言するだけ。キー: `command`（配列。`{python}` `{root}` `{out}` `{tmp}` `{run_id}` `{case_timeout}` が置き換わる）・`cwd`・`env`（`unset = […]` で外す・ほかのキーは追加）・`result`（`junit:<glob>`・`tap[:<glob>]`・`exit-code`）・`timeout`（分）・`ports`（空いた番号を入れる環境変数の名前）・`artifacts`（失敗のとき集める glob）・`strip_prefix`・`dump_on_timeout`・`rerun`（`mode = ids|grep|whole`。T2 で使う）・`sweep.match`（掃除の対象にしてよい形の追加）。全体は `[harness]`（`repo`・`store`・`timeout`・`case_timeout`・`scope_prefix`・`tmp_prefix`・`protect`・`env_path_keys`）と `[[sweep.shape]]`。書式の正は `tools/testharness/testharness/config.py` の冒頭。ControlDeck の backend（pytest）・e2e（Playwright）は `testharness.toml` の 2 つの suite で、コードに埋め込まない。
 - **結果の読み手は差し替えられる**（`readers.py`）: JUnit XML・TAP・終了コードの 3 つ。JUnit なら pytest・Playwright・jest（jest-junit）・vitest・go（go-junit-report）・cargo-nextest がそのまま読める。新しい形式は `register_reader(名前, 関数)` を 1 つ足すだけ。
 - **台帳の置き場は設定**: `[harness] store`、既定は `~/.local/share/testharness/<リポジトリ名>/`（ControlDeck の data_dir に固定しない）。
-- **目録（目的・評価・対象）の読み手の口**（`catalog.py`。T3 で使う準備）: Python の docstring・JS/TS のコメント・横の `*.test.toml` を `CatalogEntry` へ。`register_catalog_reader(拡張子, 関数)` で足せる。
+- **目録（目的・評価・対象）の読み手の口**（`catalog.py`。T3 で使用中）: Python の docstring・JS/TS のコメント・横の `*.test.toml` を `CatalogEntry` へ。`register_catalog_reader(拡張子, 関数)` で足せる。
 - **確かめ方**: ControlDeck 以外の見本（pytest だけ・Node の `node --test`（TAP）・終了コードだけのシェル）を、一時の置き場の小さなリポジトリに toml だけで流す試験（`backend/tests/test_testharness.py`）。
 
 ## 6. T1 の実装の状況（2026-12-01）
@@ -131,3 +131,15 @@ T1 でやっていないこと: 失敗の振り分け（流し直し・main と�
 - 検証用インスタンス（`./deck.sh e2e`）は `testharness_store` を作業場所へ向け、spec 名に `test-ledger` を含めて流すときだけ見本の台帳（`devdata.seed_test_ledger`）を入れる（ほかの spec のホームの要対応を増やさないため）。
 
 **やっていないこと・限界**: Claude のセッションの始まりに「直していない失敗 N 件」を出す仕組み（T3 以降）。`tests run --base` の E2E は worktree に node_modules が要る（`base_links` で借りる）ため実機で未確認。流し直しは backend が pytest の node id（ファイルが見つからない id はそのまま渡す）。目録（T3）・Noesis・MediaForge・SonicForge の toml・専用画面（T4）は未着手。
+
+## 8. T3 の実装の状況（2026-12-02）
+
+実装済み（`feat/test-harness-t3`）。道具は汎用のまま（標準ライブラリだけ）。リポジトリ固有のことは `testharness.toml` の `[catalog]` だけ。
+
+- **目録の形**: 試験ファイル 1 つが 1 行。ファイル先頭の docstring（Python）・先頭のコメント（JS/TS）・横の `<名前>.test.toml`（`purpose`・`evaluation`・`targets`・`basis`）から `目的:`・`評価:`・`対象:`・`根拠:` を読む（`catalog.py`。ラベルの次の行から空行・次のラベルまでは同じ項目の続き。横の toml が先）。ラベルの無い従来の説明（先頭の段落）は「形式外」の目的として数え、何も無いものが「未記入」。関数の docstring にあるラベルも足す。対象は `feature:<id>`・`route:<id>`・`api:<METHOD /path>`・`file:<パス>`（パスだけでも可）。
+- **照合の元**: `[catalog] ids_command` が JSON（`{"ids": {kind: [...]}, "inferred": {"feature:<id>": [試験のパス]}}`）を出す。ControlDeck は `backend/app/maintenance/test_ids.py`（feature_map・route_map・FastAPI の経路。推定は feature_map がコードから作る機能ごとの試験）。一覧の無い kind は照合しない（「照合できなかった対象」として数える）。他のリポジトリは `tests` の glob だけでも目録・未記入・重複が使え、`ids_command` を足すと照合・対応表が使える。
+- **コマンド**（`./deck.sh tests …`・`python -m testharness …`）: `catalog [--filter 語] [--target feature:x] [--unfilled] [--informal] [--long] [--json]`・`orphans [--strict]`（対象が消えた試験＝統廃合の候補）・`dupes [--top N]`（重複の候補。同じ宣言の対象なら目的の文の近さのしきい値を 0.6 倍、推定の機能が同じなら 0.7 倍に緩め、評価の文が近いときも候補。文字の 2 つ組の Jaccard。候補だけで消すのは人）・`coverage [--missing]`（機能ごとの宣言・推定の試験の数・試験の無い機能）。
+- **既存の目録との統合**: `./deck.sh test-catalog`（`docs/test-catalog.md`。手書きの説明の引き継ぎ・dev-check の検査はそのまま）の末尾に「集計」の節（未記入・対象の消えた試験・機能ごとの試験・重複の上位 10）を、同じ読み手の集計で載せる。別の仕組みは作らない。
+- **新しい試験の関門**: dev-check の「新しいテスト」は従来から目的・根拠が無いと不合格。T3 で、評価・対象が無いと**警告**（合格のまま）を足した。既存の未記入は `test_test_catalog.py` の一覧で減らす一方。
+- **診断**: `GET /diagnostics/test-catalog`（目的の未記入・対象の消えた試験などの数。10 分使い回し）を診断の「試験」欄のエキスパートに 1 行で出す。要対応（ホーム）には出さない。
+- **やっていないこと**: 既存の試験への対象の一括記入（未記入・対象なしは段で減らす）・Noesis・MediaForge・SonicForge の toml（T4）・目録の専用画面（T4）・重複の候補の自動統合。

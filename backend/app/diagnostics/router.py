@@ -13,7 +13,7 @@ from pydantic import BaseModel, Field
 
 from app.audit import service as audit
 from app.database import get_db
-from app.diagnostics import loadstore, report, selftest, store, testledger
+from app.diagnostics import loadstore, report, selftest, store, testcatalog, testledger
 from app.jobs import service as jobs
 from app.models import User
 from app.security.deps import require_permission
@@ -34,6 +34,13 @@ async def test_ledger(user: User = Depends(ADMIN)):
     """診断の「試験」欄: テスト管理ハーネスの台帳（最新の実行・新しい失敗・揺れ・隔離・放置）。読むだけ。"""
     del user
     return await asyncio.to_thread(testledger.summary)
+
+
+@router.get("/test-catalog")
+async def test_catalog(user: User = Depends(ADMIN)):
+    """試験の目録の数（目的の未記入・対象の消えた試験）。診断の欄だけ（要対応には出さない）。"""
+    del user
+    return await asyncio.to_thread(testcatalog.summary)
 
 
 @router.get("/test-ledger/artifacts/{artifact_id}")
