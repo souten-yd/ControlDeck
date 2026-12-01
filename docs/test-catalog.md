@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 334 ファイル、3547 テスト（目的の未記入 92 ファイル）
+- backend: 336 ファイル、3565 テスト（目的の未記入 92 ファイル）
 - E2E: 170 spec、415 テスト
 
 ## backend（backend/tests）
@@ -1674,6 +1674,13 @@
 - `test_api_requires_permission_and_audits`
 - `test_privileged_helper_only_starts_or_stops_one_allowlisted_manager`
 - `test_sudoers_template_allows_only_display_on_and_off`
+
+### backend/tests/test_egress_proxy_lifecycle.py
+
+目的: egress_proxy の終わり方を守る: SIGTERM（無視を引き継いでいても）で止まり、親が死んだら止まる。 目的: 試験の補助として起こした proxy が、止める合図・親の死で確実に終わる（残らない）。 根拠: 2026-12-01 試験の後に egress_proxy が 12 本残り、SIGTERM でも止まらなかった（docs/ISSUES.md）。 SIGTERM を無視する設定は exec をまたいで引き継がれるので、起動時に既定へ戻す。
+
+- `test_sigterm_stops_proxy_even_when_the_parent_ignored_sigterm`
+- `test_proxy_stops_when_its_parent_is_killed`
 
 ### backend/tests/test_egress_unify.py
 
@@ -4874,6 +4881,27 @@
 - `test_parse_reads_purpose_and_descriptions_by_name`
 - `test_merge_fills_only_what_the_code_leaves_empty`
 - `test_render_with_existing_text_keeps_every_description_in_the_real_catalog` — 実物の目録で、作り直しても「 — 」の付いた行が 1 つも減らない（docstring の無いものは引き継ぐ）。
+
+### backend/tests/test_testharness.py
+
+目的: テスト管理ハーネス（tools/testharness。段 T1）の囲い・掃除・台帳・結果の読み手・汎用の設定を守る。 目的: ① 試験の実行の後に子・孫（止める合図を無視するもの・setsid したもの）が 0 本になる ② 全体の上限で止まり記録が残る ③ 同時に取ったポートが重ならない ④ 掃除は孤児の試験だけを止め、本番・常駐の形のプロセスは止めない ⑤ JUnit・TAP・終了コードを読み、 同じ誤りを指紋でまとめる ⑥ 失敗の成果物は 30 日・2GB の上限で古い順に消える ⑦ ControlDeck 以外（pytest だけ・Node の TAP・シェル）が toml だけで流れる。 根拠: 2026-12-01 pytest が 22.7 時間止まったまま・egress_proxy 12 本と MediaForge の試験の子 10 本が 2 日残り・E2E のポートが取り合いになった （docs/design-test-harness.md 0 章）。利用者の方針「汎用的に使えるように。いろんなテストを再設計なしで」（2026-12-01）。
+
+- `test_cordon_leaves_no_child_after_a_run` — 目的: 主が終わった後に残る子・孫・合図を無視する子を、囲いが全部止める（scope なら setsid した子も）。
+- `test_cordon_timeout_stops_and_keeps_the_tail_and_faulthandler_dump` — 目的: 全体の上限で止まり、最後の出力と faulthandler のスタックが tail に残る。
+- `test_cordon_ctrl_c_signal_stops_everything` — 目的: ハーネスが SIGTERM を受けても（Ctrl-C と同じ経路）、子を残さず interrupted で終わる。
+- `test_ports_allocated_at_the_same_time_never_collide` — 目的: 2 つの実行が同時に取ったポートが重ならない（E2E の「使用中です」をなくす）。
+- `test_sweep_stops_orphans_with_deleted_workdir_or_missing_tmp_root` — 目的: 作業場所が消えた・一時の置き場が消えた孤児の試験は止めてよいと判定する。
+- `test_sweep_never_stops_production_or_resident_shapes` — 目的: 本番・常駐の形（app-strata の ControlDeck・noesis.service・cdapp-*・cd-cli-egress-*）は、孤児の証拠があっても止めない。
+- `test_sweep_keeps_live_run_alive_parent_and_non_test_shapes` — 目的: 動いている実行の囲い・親が生きているもの・試験の形でないものは、消えた作業場所でも止めない。
+- `test_sweep_kills_real_orphan_whose_workdir_vanished_and_keeps_the_one_with_a_workdir` — 目的: 実際の孤児（作業場所を消した）を止め、作業場所が残る同じ形は止めない。記録（台帳）に残る。
+- `test_sweep_stops_a_stale_scope_but_not_a_live_runs_scope` — 目的: ハーネスが死んだ実行の scope は止め、動いている実行（印あり）の scope は止めない。
+- `test_stale_tmp_dirs_only_old_unreferenced_own_directories` — 目的: 古く・参照するプロセスが無く・動いている実行のものでない一時の置き場だけを消す。
+- `test_junit_reader_handles_pytest_and_playwright_shapes_and_fingerprints_group` — 目的: JUnit（pytest・Playwright）を同じ形で読み、数字・番地だけ違う誤りは同じ指紋になる。
+- `test_tap_and_exit_code_readers` — 目的: TAP（node --test）と終了コードだけの試験を読める。新しい読み手は register_reader で足せる。
+- `test_artifacts_are_kept_for_failures_only_and_pruned_by_age_and_size` — 目的: 成果物は失敗のときだけ残し、30 日・合計の上限で古い順に消す。
+- `test_other_repos_run_with_only_a_toml` — 目的: ControlDeck 以外（pytest だけ・Node の TAP・終了コードだけのシェル）が、コードを足さず toml だけで流れて台帳へ入る。
+- `test_config_errors_and_rerun_builders` — 目的: 設定の誤りは分かる文で止まり、失敗の流し直し（T2 の準備）の組み立てが mode ごとに働く。
+- `test_catalog_readers_accept_docstring_comment_and_sidecar` — 目的: 試験の目録（目的・評価・対象）を docstring・JS のコメント・横の *.test.toml のどれからも読める（T3 の準備）。
 
 ### backend/tests/test_totp.py
 
