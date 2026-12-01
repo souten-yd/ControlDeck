@@ -315,6 +315,15 @@ ControlDeck で使うときの手当て（段 5）:
 > - **Papercraft** は目録（`catalog.EXTERNAL`）に commit 固定で載せた（導入は利用者が画面で押す）。three.js の管理領域への置き方は段 5。
 > - 設計との違い: ① API は `/skills/intake/{id}` ではなく既存の `/skills/{id}/…` を広げた（足したスキルも id を持つため）。足す API は `POST /skills/custom`、調べる API は `POST /skills/sources/github|folder`・`GET /skills/libraries[/{owner}/{repo}]`。② 「部品（three.js）の更新」は段 5。
 
+> **段 4 の実装（2026-12-02）**: `skills/delivery.py`（渡し分け）・`cli_box.Run(skills=…)`・`team_roles`（役割の `skills`）・`provider._skill_paths(only)`・画面 `SkillGrants.tsx`（導入後に範囲を編集）と Nexarch の役割の「使うスキル」（エキスパート）。API は `POST /skills/{id}/grants`（監査 `skill.grants`）。
+> - **置き場**: 箱の Claude は実行ごとの `CLAUDE_CONFIG_DIR/skills/<名前>/`、箱の Codex は実行ごとの HOME の `.agents/skills/<名前>/`（公式の文書どおり）。HOME へ写してから、そのフォルダを**読み取り専用でつなぐ**（HOME 自体は書ける・実機の podman で、書き込みが断られることを確かめた）。利用者の `~/.claude`・`~/.agents` へは書かない。OpenCode は既存の `skills.paths` に、範囲に `opencode` があるものだけ。
+> - **台本を渡さない許可**: `scripts/`・`bin/`・実行ビット・`#!` で始まるファイル・台本の拡張子（.py .sh .bash .ps1 .rb など）を除いた写しを `<data>/skills/delivered/<id>/<ハッシュ>/` に作り（写した直後に導入時のハッシュを照らす・写しのハッシュも持ち、使うたびに照らし直す）、OpenCode はそれを見せ、箱の CLI は HOME へ写す。ブラウザ用の `.js` は残す（Papercraft の部品）。
+> - **ハッシュ**: 渡す直前に導入時のハッシュと照らし、合わなければ渡さず自動で無効（段 1 の仕組み）。箱へ写した後にも照らす。
+> - **箱の Claude の守り**: frontmatter は仕様の項目だけ（hooks・allowed-tools を落とす）・`disableSkillShellExecution`・`Skill` の道具を許す。記録の無い旧い導入は範囲「OpenCode・箱の CLI・AI アシスタント／台本あり」とみなす（これまでの渡し方を変えない）。
+> - **Nexarch**: 役割ごとに `skills`（null = 範囲に入っている全部・リスト = その id だけ）。チームリーダーの箱の Claude・Codex にはスキルを渡さない（読むだけの係）。OpenCode の担い手は役割の選択に従う。
+> - **監査 `skill.use`**: 渡すたびに 1 件ずつ（担い手・実行 ID・スキル・台本の有無・ハッシュ・チーム／タスク）。
+> - 実機（Claude Code・Codex を箱で 1 回ずつ）の結果は PR に記す。
+
 ## 12. 利用者の決定（2026-12-02）
 
 設計の時点で尋ねた 8 点への、利用者の決定。
@@ -348,4 +357,4 @@ ControlDeck で使うときの手当て（段 5）:
 
 報告: [Snyk ToxicSkills](https://snyk.io/blog/toxicskills-malicious-ai-agent-skills-clawhub/)・[同じ調査の技術報告（arXiv 2605.28588）](https://arxiv.org/html/2605.28588)・[Embrace The Red「Scary Agent Skills」](https://embracethered.com/blog/posts/2026/scary-agent-skills)・[CSA「Agent Context Poisoning: SKILL.md」](https://labs.cloudsecurityalliance.org/research/csa-research-note-skill-md-agent-context-poisoning-20260506)。CSA の SkillCloak（検査のすり抜け）の文書は PDF を読み取れず、内容は確かめていない。
 
-確かめていないこと: Codex・Claude Code の導入している版が上の置き場を読むか（段 4 で実機）／Grok の CLI のスキルの置き場（文書を見つけていない）／Gemini CLI の後継（Antigravity CLI）の置き場。
+確かめていないこと: Codex の導入している版が上の置き場のスキルを読むか（段 4 の実機は Claude Code だけ目録に出ることを確認。Codex は出力の確認を取り損ねた）／Grok の CLI のスキルの置き場（文書を見つけていない）／Gemini CLI の後継（Antigravity CLI）の置き場。

@@ -115,7 +115,8 @@ def _base_env(exe: str = "") -> dict[str, str]:
 
 
 def _opencode_launch(model: str, cwd: Path, text: str, *, readonly: bool = False, extra_mcp: dict | None = None,
-                     owner_user_id: int = 0, job_id: str = ""):
+                     owner_user_id: int = 0, job_id: str = "", skill_ids: set[str] | None | bool = False,
+                     use_context: dict | None = None):
     """OpenCode（v2）の argv・環境・後片付け。OpenCode 画面と同じ設定（provider）で作る。
 
     readonly は読み取りの agent（plan）で動かす。extra_mcp は設定の mcp へ足すサーバー（チームリーダーの nexarch_team）。
@@ -142,7 +143,8 @@ def _opencode_launch(model: str, cwd: Path, text: str, *, readonly: bool = False
         config = provider._runtime_config(  # noqa: SLF001 - 設定フォルダの作り方を OpenCode 画面と同じにする
             job_id or f"team-{secrets.token_hex(4)}", endpoint, config_model,
             owner_user_id=owner_user_id or None, project_id=provider._managed_project_id(cwd), runtime=runtime,
-            extra_mcp=extra_mcp)  # noqa: SLF001
+            extra_mcp=extra_mcp, skill_ids=skill_ids if isinstance(skill_ids, set) else None,
+            skill_context=use_context)  # noqa: SLF001
     except provider.CodeAgentError as exc:
         raise LaunchError(str(exc)) from exc
     try:  # ローカルのモデルは呼ばれたらロードする（run_chat と同じ）
@@ -261,7 +263,9 @@ def leader_mcp_server(mcp: dict, *, claude: bool = False) -> dict:
 
 def build_launch(member: dict, text: str, cwd: Path, last_file: Path, *,
                  mcp: dict | None = None,
-                 readonly: bool = False, tools_mcp: dict | None = None) -> tuple[list[str], dict[str, str], object]:
+                 readonly: bool = False, tools_mcp: dict | None = None,
+                 skills: set[str] | None | bool = False, use_context: dict | None = None,
+                 ) -> tuple[list[str], dict[str, str], object]:
     """(argv, env, cleanup)。CLI ごとの引数の組み立て。実行ファイルは accounts.executable_path。
 
     model・effort があれば渡す（claude `--model` `--effort`・codex `-m` `-c model_reasoning_effort=`・opencode `--model …#variant`）。
@@ -269,6 +273,7 @@ def build_launch(member: dict, text: str, cwd: Path, last_file: Path, *,
     tools_mcp があれば担い手の ControlDeck の MCP（`{"owner", "team", "task", "readonly"}`。作成した利用者の権限で
     短命 token を発行。OpenCode は provider の設定へ、claude・codex は橋渡しへ）。
     readonly は explore・review の担い手（書かない: claude は plan＋読む道具だけ・codex は read-only・opencode は plan の agent）。
+    skills は許可したスキルを渡すか（False = 渡さない（チームリーダー）・None = 範囲に入っている全部・集合 = 役割で選んだ id だけ）。
     token は argv に出さない（claude は 0600 の設定ファイル・codex と opencode は環境変数／0600 の設定）。
     """
     cli_id = str(member.get("cli") or "")
@@ -286,6 +291,7 @@ def build_launch(member: dict, text: str, cwd: Path, last_file: Path, *,
         argv, extra_env, cleanup = _opencode_launch(model or str(connection["model"]), cwd, text, readonly=readonly or bool(mcp),
                                                     extra_mcp=extra_mcp,
                                                     owner_user_id=int(tools_mcp["owner"]) if tools_mcp else 0,
+                                                    skill_ids=skills, use_context=use_context,
                                                     job_id=(f"team-{tools_mcp['team']}-{tools_mcp['task']}"
                                                             + ("-ro" if tools_mcp["readonly"] else "")) if tools_mcp else "")
         if effort and "--model" in argv:  # variant（モデルが持つときだけ効く）
@@ -306,7 +312,8 @@ def build_launch(member: dict, text: str, cwd: Path, last_file: Path, *,
     from app.maintenance import cli_box
 
     try:
-        run = cli_box.Run(cli_id, cwd, readonly=readonly or bool(mcp), account_env=account_env or None)
+        run = cli_box.Run(cli_id, cwd, readonly=readonly or bool(mcp), account_env=account_env or None,
+                          skills=skills, skill_context=use_context)
     except (cli_box.BoxError, OSError) as exc:
         raise LaunchError(f"箱を作れません: {exc}") from exc
     try:
@@ -356,12 +363,13 @@ def _build_boxed(run, cli_id: str, exe: str, member: dict, text: str, cwd: Path,
         else:
             if box_worker:
                 argv += ["--mcp-config", str(write_mcp(WORKER_MCP_NAME, box_worker)), "--strict-mcp-config"]
+            skill_tool = ",Skill" if run.skills is not False else ""     # 渡したスキルを呼べるように
             if readonly:
                 argv += ["--permission-mode", "plan",
-                         "--allowedTools", READONLY_TOOLS + (f",{WORKER_MCP_TOOLS}" if box_worker else "")]
+                         "--allowedTools", READONLY_TOOLS + skill_tool + (f",{WORKER_MCP_TOOLS}" if box_worker else "")]
             else:
                 argv += ["--permission-mode", "acceptEdits",
-                         "--allowedTools", CLAUDE_TOOLS + (f",{WORKER_MCP_TOOLS}" if box_worker else "")]
+                         "--allowedTools", CLAUDE_TOOLS + skill_tool + (f",{WORKER_MCP_TOOLS}" if box_worker else "")]
         if model:
             argv += ["--model", model]
         if effort:
@@ -754,7 +762,8 @@ def _stalled_now(idle: IdleWatch, key: tuple[str, int]) -> bool:
 
 def _execute(key: tuple[str, int], member: dict, text: str, cwd: Path,
              *, mcp: dict | None = None, readonly: bool = False, timeout: float = RUN_TIMEOUT,
-             tools_mcp: dict | None = None, idle_timeout: float | None = None) -> dict:
+             tools_mcp: dict | None = None, idle_timeout: float | None = None,
+             skills: set[str] | None | bool = False, use_context: dict | None = None) -> dict:
     """CLI を 1 回走らせて結果の dict を返す（同期）。出力も CPU も動かないまま idle_timeout 秒（既定 IDLE_TIMEOUT）
     たつと固まったとみなして止め、結果に stalled: True を付ける。本文・出力は返さずログにも出さない。"""
     cli_id = str(member.get("cli") or "")
@@ -764,7 +773,7 @@ def _execute(key: tuple[str, int], member: dict, text: str, cwd: Path,
         os.chmod(tmp, 0o700)
         out_path, err_path, last_path = tmp / "stdout", tmp / "stderr", tmp / "last"
         argv, env, cleanup = build_launch(member, text, cwd, last_path, mcp=mcp,
-                                         readonly=readonly, tools_mcp=tools_mcp)
+                                         readonly=readonly, tools_mcp=tools_mcp, skills=skills, use_context=use_context)
         out_fd = os.open(out_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
         err_fd = os.open(err_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
         try:
@@ -890,11 +899,12 @@ def _notify(events: list[dict]) -> None:
 
 
 def _worker(team_id: str, task_id: int, run_id: str, member: dict, text: str, cwd: Path,
-            readonly: bool = False, tools_mcp: dict | None = None) -> None:
+            readonly: bool = False, tools_mcp: dict | None = None, skills: set[str] | None | bool = None) -> None:
     key = (team_id, task_id)
     try:
         try:
-            result = _execute(key, member, text, cwd, readonly=readonly, tools_mcp=tools_mcp)
+            result = _execute(key, member, text, cwd, readonly=readonly, tools_mcp=tools_mcp, skills=skills,
+                              use_context={"team": team_id, "task": task_id, "run_id": run_id, "member": teams.member_key(member)})
         except LaunchError as exc:
             result = {"launch_error": str(exc)[:300]}
         except Exception:  # noqa: BLE001 - スレッドの失敗で落とさない
@@ -1194,7 +1204,9 @@ def start_run(team_id: str, task_id: int, by: str, extra: str = "", *, retry: bo
                      + ("・引き継ぎつき" if note and not retry else ""), by)
         teams._save(all_teams)
         view = teams._task_view(team, task)
-    _spawn(_worker, team_id, task_id, run_id, dict(member), text, cwd, readonly, worker_tools)
+    from app.commander import team_roles as _roles
+
+    _spawn(_worker, team_id, task_id, run_id, dict(member), text, cwd, readonly, worker_tools, _roles.role_skills(role))
     return view
 
 

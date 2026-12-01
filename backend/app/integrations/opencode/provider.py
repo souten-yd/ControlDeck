@@ -778,16 +778,20 @@ def _allowed_directories() -> dict[str, str]:
 logger = logging.getLogger("control_deck.opencode")
 
 
-def _skill_paths() -> list[str]:
-    """有効なスキルの置き場。取れなければ何も渡さない。
+def _skill_paths(only: set[str] | None = None, *, run: str = "", context: dict | None = None) -> list[str]:
+    """OpenCode へ渡すスキルの置き場（許可の範囲に opencode があるものだけ。台本を渡さない許可は台本を除いた写し）。
+    取れなければ何も渡さない。only は役割ごとの選択（Nexarch）。run を渡すと監査 `skill.use` に残す。
 
     スキルは補助であって、これが読めないことで OpenCode が起動しないのは
     本末転倒である。
     """
     try:
-        from app.skills import registry as skills
+        from app.skills import delivery
 
-        return skills.enabled_paths()
+        given = delivery.resolve("opencode", only)
+        if run:
+            delivery.record_use("opencode", run, given, context=context)
+        return [str(item.path) for item in given]
     except Exception:  # noqa: BLE001 - スキルの都合で session を止めない
         logger.exception("有効なskillの一覧を取得できませんでした")
         return []
@@ -967,6 +971,8 @@ def _runtime_config(
     runtime: str = "v2",
     chat_server: bool = False,
     extra_mcp: dict | None = None,
+    skill_ids: set[str] | None = None,
+    skill_context: dict | None = None,
 ) -> Path:
     """OpenCode v2 のセッション設定を書き、XDG_CONFIG_HOME にするディレクトリを返す。
 
@@ -986,7 +992,8 @@ def _runtime_config(
 
         link = cli_box.new_assistant_link(_config_dir_for(safe_job_id))
     payload = _config_payload(safe_job_id, base_url, model, owner_user_id=owner_user_id, project_id=project_id,
-                              with_local_models=chat_server, box_link=link)
+                              with_local_models=chat_server, box_link=link,
+                              skill_ids=skill_ids, skill_context=skill_context)
     if chat_server:
         payload["_chat_server"] = True
     if extra_mcp:
@@ -1033,6 +1040,8 @@ def _config_payload(
     local_only: bool = False,
     with_local_models: bool = False,
     box_link=None,
+    skill_ids: set[str] | None = None,
+    skill_context: dict | None = None,
 ) -> dict:
     """設定の中身（書き込み前）。形は旧来の OpenCode 形式で、_v2_payload が v2 へ読み替える。
 
@@ -1156,7 +1165,7 @@ def _config_payload(
         payload["agent"].setdefault(agent_name, {}).update(spec)   # build・plan は道具の設定へ model を足す
     if workflow["advisor"]:
         payload["_auto_advisor"] = workflow["advisor"]
-    skill_paths = _skill_paths()
+    skill_paths = _skill_paths(skill_ids, run=safe_job_id, context=skill_context)
     if skill_paths:
         payload["skills"] = {"paths": skill_paths}
     # 文脈の使い方を書いたものを system prompt へ足す。449 トークン。

@@ -183,6 +183,8 @@ export interface TeamRoleDef {
   note: string;
   primary: Endpoint | null;
   secondary: Endpoint[];
+  /** 使わせるスキルの id（null = 許可の範囲に入っている有効なスキル全部）。 */
+  skills?: string[] | null;
   last_index?: number;
   chain?: { key: string; label: string; recovers_at: number | null }[];
   /** 今使える最初の endpoint の位置（0 = プライマリ）。全部回復待ちなら null。 */

@@ -692,6 +692,9 @@ def remove(skill_id: str) -> dict:
     quarantine = _contained(skills_root() / "quarantine" / entry.id)
     if quarantine.exists():
         shutil.rmtree(quarantine)
+    delivered = _contained(skills_root() / "delivered" / entry.id)
+    if delivered.exists():
+        shutil.rmtree(delivered)
     if entry.overlay:
         views.remove(entry.id)
     if entry.custom:        # 足したスキルは一覧からも消える
@@ -757,34 +760,36 @@ def list_skills() -> list[dict]:
     return [status(entry.id) for entry in all_entries()]
 
 
-def enabled_paths() -> list[str]:
-    """OpenCode の `skills.paths` へ並べる置き場。
+def enabled_paths(agent: str = "opencode", only: set[str] | None = None) -> list[str]:
+    """担い手へ渡すスキルの置き場（OpenCode の `skills.paths` など）。
 
-    実体があって、かつ有効なものだけ。記録だけ残って中身が無いものを渡すと、
-    OpenCode は黙って無視するので、こちらで落としておく。
-    """
-    values: list[str] = []
-    for entry in all_entries():
-        record = (_read_state().get("installed") or {}).get(entry.id) or {}
-        if not record.get("enabled"):
-            continue
-        version = str(record.get("version") or "")
-        if not version:
-            continue
-        path = _install_dir(entry.id, version)
-        if path.is_dir() and integrity(entry.id) == "mismatch":
-            # 置いた後に書き換わった。OpenCode へ渡さず、無効にして残す（調べられるようにファイルは消さない）。
-            _auto_disable(entry.id, "integrity")
-            continue
-        if path.is_dir() and _readiness(entry, path)["state"] == "ready":
-            if entry.overlay == "papercraft-offline":
-                try:       # 本体は上流のまま。渡すのは、雛形の three.js の読み込み先を置き場へ向けた写し（skills/views.py）
-                    values.append(str(views.ensure(entry.id, path, str(record.get("tree_sha256") or ""), "papercraft", "three")))
-                except (views.ViewError, OSError):
-                    logger.exception("skillの渡す写しを作れませんでした: %s", entry.id)
-                continue
-            values.append(str(_contained(path / "runtime") if entry.adapter else path))
-    return values
+    有効・実体あり・ハッシュが合う・許可の範囲にその担い手がある、ものだけ。台本を渡さない許可のスキルは
+    台本を除いた写しの置き場になる（skills/delivery.py）。"""
+    from app.skills import delivery
+
+    return delivery.paths(agent, only)
+
+
+@_mutating
+def set_grants(skill_id: str, *, scope: list[str] | None = None, scripts: bool | None = None) -> dict:
+    """導入済みスキルの許可の範囲（担い手・台本も渡すか）を変える。検査はやり直さない（範囲を狭める・広げるだけ）。
+    台本を渡す許可は、検査の判定が不合格のものには付けられない。"""
+    entry = _entry(skill_id)
+    state = _read_state()
+    installed = dict(state.get("installed") or {})
+    if entry.id not in installed:
+        raise SkillError("導入されていないskillです")
+    record = dict(installed[entry.id])
+    current = dict(record.get("grants") or {"scope": list(DEFAULT_SCOPE), "scripts": True})
+    chosen = list(current.get("scope") or []) if scope is None else list(dict.fromkeys(scope))
+    if any(item not in SCOPES for item in chosen):
+        raise SkillError(f"担い手は {' / '.join(SCOPES)} から選んでください")
+    if scripts and (record.get("scan") or {}).get("verdict") == "不合格":
+        raise SkillError("不合格の検査結果のスキルには台本を渡せません")
+    record["grants"] = {"scope": chosen, "scripts": bool(current.get("scripts")) if scripts is None else bool(scripts)}
+    installed[entry.id] = record
+    _write_state({**state, "installed": installed})
+    return status(entry.id)
 
 
 # ---------------------------------------------------------------- 出どころを広げる（段 3）

@@ -3,8 +3,8 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 345 ファイル、3738 テスト（目的の未記入 92 ファイル）
-- E2E: 169 spec、417 テスト
+- backend: 346 ファイル、3756 テスト（目的の未記入 92 ファイル）
+- E2E: 170 spec、418 テスト
 
 ## backend（backend/tests）
 
@@ -4722,6 +4722,29 @@
 - `test_api_starts_a_job_once_and_audits_the_press`
 - `test_api_new_endpoints_are_administrator_only`
 
+### backend/tests/test_skill_delivery.py
+
+目的: 許可したスキルを担い手へ渡す（段 4）。 目的と根拠: 設計書 docs/design-skill-system.md 6.3・12 章 2（要確認の既定は指示文と資料だけ・台本は渡さない）。 - 許可の範囲（担い手）に無い担い手へは渡さない。台本を渡さない許可は、scripts/・実行できるファイルを除いた写しを渡す。 - 渡す直前にハッシュを照らし、合わなければ渡さず無効にする。 - 箱の Claude は設定フォルダの skills/、Codex は HOME の .agents/skills/ へ、実行ごとに写して読み取り専用でつなぐ（利用者の ~/.claude には触れない）。 - 渡したことは監査 skill.use に残る。Nexarch は役割ごとにスキルを選べる。
+
+- `test_agent_outside_the_scope_gets_nothing`
+- `test_without_script_grant_scripts_and_executables_are_left_out`
+- `test_with_script_grant_the_installed_folder_is_given_as_is`
+- `test_changed_content_is_not_given_and_the_skill_is_disabled`
+- `test_a_tampered_script_free_copy_is_rebuilt`
+- `test_stage_writes_a_clean_skill_folder_without_extensions`
+- `test_sanitize_frontmatter_keeps_spec_keys_only`
+- `test_set_grants_changes_the_scope_and_refuses_scripts_for_failed`
+- `test_records_before_grants_existed_keep_being_given_to_opencode`
+- `test_remove_drops_the_script_free_copy`
+- `test_box_places_skills_where_each_cli_reads_them`
+- `test_box_gives_no_skills_unless_asked_and_honours_the_role_choice`
+- `test_use_is_audited_with_agent_run_and_skill`
+- `test_record_use_writes_one_audit_row_per_skill`
+- `test_roles_keep_a_skill_choice_and_reject_bad_ids`
+- `test_opencode_paths_honour_the_role_choice`
+- `test_real_box_sees_the_skill_read_only` — 実機: 実行ごとの HOME の skills/<名前> は箱の中で読めて、書き換えられない（HOME 自体は書ける）。
+- `test_papercraft_view_is_what_gets_handed_over_and_scripts_are_left_out_of_it` — Papercraft は three.js を向けた写し（views）を渡す。台本を渡さない許可なら、その写しから台本を除く（本体は無傷）。
+
 ### backend/tests/test_skill_execution.py
 
 目的: **未記入**
@@ -6474,6 +6497,12 @@
 
 - skill assets: update shows diff, approve swaps, rollback and capture note (${label}, ${scheme})
 - skill assets: a risky update needs acknowledgement and a failed one cannot be approved (${label}, ${scheme})
+
+### frontend/e2e/skill-grants.spec.ts
+
+目的: 目的: 設定 →「スキル」の「渡す範囲」（許可した担い手・台本も渡すか）を、導入したあとでも編集できることを守る。 - 一覧の行に「渡す先」の要約が出る。「渡す範囲」を開くと担い手のチェックと「台本も渡す」が出て、保存で POST /skills/{id}/grants へ送る。 - 不合格の検査結果のスキルは「台本も渡す」を選べない。未導入には出さない。 - 320px と 1280px・ライトとダークで横にはみ出さない。 根拠: 設計書 docs/design-skill-system.md 6.3・7.2・12 章 2（要確認の既定は指示文と資料だけ）・段 4。API は page.route で差し替える。撮影: E2E_SHOT_DIR。
+
+- skill grants: edit scope and scripts (${label}, ${scheme})
 
 ### frontend/e2e/skill-scan-report.spec.ts
 

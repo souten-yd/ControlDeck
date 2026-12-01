@@ -305,7 +305,7 @@ def test_assistant_box_config_holds_no_gateway_key_and_launches_in_a_pod(tmp_pat
     from app.integrations.opencode import provider as op
 
     monkeypatch.setattr(op, "data_dir", lambda: tmp_path / "data")
-    monkeypatch.setattr(op, "_skill_paths", lambda: [])
+    monkeypatch.setattr(op, "_skill_paths", lambda *a, **k: [])
     monkeypatch.setattr(op, "_model_limits", lambda model: {})
     monkeypatch.setattr(op, "isolation_mode", lambda: "box")
     monkeypatch.setattr(op, "is_gateway_url", lambda url: True)
@@ -338,7 +338,7 @@ def test_assistant_keeps_host_network_only_for_what_the_relay_cannot_carry(tmp_p
     from app.integrations.opencode import provider as op
 
     monkeypatch.setattr(op, "data_dir", lambda: tmp_path / "data")
-    monkeypatch.setattr(op, "_skill_paths", lambda: [])
+    monkeypatch.setattr(op, "_skill_paths", lambda *a, **k: [])
     monkeypatch.setattr(op, "_model_limits", lambda model: {})
     monkeypatch.setattr(op, "isolation_mode", lambda: "box")
     monkeypatch.setattr(op, "is_gateway_url", lambda url: url.startswith("http://127.0.0.1:8765"))

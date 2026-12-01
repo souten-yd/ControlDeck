@@ -17,6 +17,7 @@
 from __future__ import annotations
 
 import logging
+import re
 import secrets
 import time
 
@@ -129,10 +130,15 @@ def clean_roles(value: object, *, previous: list[dict] | None = None) -> list[di
                 or any(r["id"] == rid for r in out):
             rid = "r" + secrets.token_hex(3)
         last = item.get("last_index")
+        skills = item.get("skills")        # None = 範囲に入っている有効なスキルの全部。リスト = その id だけ（空なら渡さない）
+        if skills is not None and (not isinstance(skills, list) or len(skills) > 64
+                                   or any(not isinstance(i, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}", i) for i in skills)):
+            raise teams.TeamError("役割のスキルは id のリストにしてください")
         out.append({
             "id": rid, "name": name, "count": count, "note": teams.clean_text(item.get("note") or "", "役割の説明", ROLE_NOTE_MAX),
             "primary": clean_endpoint_or_none(item.get("primary"), "プライマリ"),
             "secondary": [clean_endpoint(s, "セカンダリ") for s in secondary],
+            "skills": None if skills is None else list(dict.fromkeys(skills)),
             "last_index": last if isinstance(last, int) and not isinstance(last, bool) and 0 <= last <= SECONDARY_MAX else 0,
         })
     return out
@@ -186,6 +192,12 @@ def new_team_leader() -> dict | None:
     from app.commander import settings as commander_settings
 
     return commander_settings.default_leader()
+
+
+def role_skills(role: dict | None) -> set[str] | None:
+    """役割で選んだスキルの id（None = 選ばない＝許可の範囲に入っている全部）。"""
+    chosen = (role or {}).get("skills")
+    return None if chosen is None else set(chosen)
 
 
 def find_role(team: dict, role_id: object) -> dict | None:

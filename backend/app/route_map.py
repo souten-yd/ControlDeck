@@ -148,6 +148,7 @@ NODES: tuple[Node, ...] = (
     Node("sandbox_relay", "箱の中継（sandbox_gateway）"),
     Node("cli_box", "CLI の箱（Nexarch の Claude・Codex。ネットワークなし）"),
     Node("skill_quarantine", "スキルの隔離の置き場（data/skills/quarantine。許可までスキルの置き場へ入れない）"),
+    Node("skill_store", "導入したスキルの置き場（data/skills/versions と、台本を除いた写し delivered）"),
     Node("skill_box", "スキルの試しの箱（検査用の使い捨て。ネットワークなし・おとりの秘密だけ・読み取り専用のスキル）"),
     Node("egress_proxy", "外向きの許可リスト proxy（egress_proxy。CLI の種類ごと）"),
     Node("test_harness", "テスト管理ハーネス（tools/testharness。囲い・掃除・台帳。./deck.sh tests）"),
@@ -595,6 +596,15 @@ ROUTES: tuple[Route, ...] = (
           ("path_check", "loopback", "audit"), _o("skills/scan/box.py", "skills/checks.py", "maintenance/sandbox.py"), "sandbox",
           "箱は --network none・cap-drop all・no-new-privileges・プロセス 128・メモリ 1GB・1 本 20 秒。スキルは読み取り専用、HOME は使い捨てでおとりだけ。"
           "箱の所見は単独では要確認止まり（scan/combine.py）。監査 skill.scan_box"),
+    Route("skills-deliver-box", "skill_store", "cli_box", "file",
+          "許可したスキルを、箱の Claude（設定フォルダの skills/）・Codex（HOME の .agents/skills/）へ渡す。実行ごとの HOME へ写し、読み取り専用でつなぐ（段 4。Nexarch は役割ごとに選べる）",
+          ("path_check", "audit"), _o("skills/delivery.py", "maintenance/cli_box.py", "commander/team_runner.py", "commander/team_roles.py"), "nexarch",
+          "許可の範囲（grants.scope）に cli_box がある・有効・導入時のハッシュと一致するものだけ（合わなければ渡さず自動で無効）。台本を渡さない許可（要確認の既定）は scripts/・実行ビット・#! の先頭・台本の拡張子を除く。"
+          "frontmatter は仕様の項目だけ（hooks・allowed-tools を落とす）・Claude は disableSkillShellExecution。利用者の ~/.claude・~/.agents へは書かない。監査 skill.use（担い手・実行・スキル）"),
+    Route("skills-deliver-opencode", "skill_store", "sandbox_box", "file",
+          "許可したスキルを OpenCode の skills.paths へ渡す（範囲に opencode があるものだけ。台本を渡さない許可は台本を除いた写し）。箱へは読み取り専用で見せる",
+          ("path_check", "audit"), _o("skills/delivery.py", "integrations/opencode/provider.py"), "sandbox",
+          "渡す直前にハッシュを照らし、合わなければ渡さず自動で無効。Nexarch の役割で選んだスキルだけに絞れる。監査 skill.use"),
     Route("skills-deep-check", "backend", "cli_box", "subprocess",
           "精密検査（不合格のスキルを、定額の Claude か Codex に箱の中で全部読ませて改めて判定。結果の画面の「精密検査」を利用者が押したときだけ。公開の出どころのスキルだけ）",
           ("approval", "audit", "confidential", "content_fingerprint", "path_check"),

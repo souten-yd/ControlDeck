@@ -11,6 +11,7 @@ import {
   chooseHandoff, createAutoTeam, emptyEndpoint, fetchAccounts, fetchCommanderSettings, fetchModelChoices, fetchModels, putTeamDefaults, setTeamRoles,
   setTeamLeader, MODEL_GROUP_LABEL, MODEL_GROUP_ORDER, type Endpoint, type ModelChoice, type Team, type TeamRoleDef, type TeamTask,
 } from "../../api/commander";
+import { api } from "../../api/client";
 import { FilePicker } from "../../components/FilePicker";
 import { BottomSheet, primaryButtonClass, secondaryButtonClass } from "../../components/ui";
 import { useToasts } from "../../stores";
@@ -224,6 +225,34 @@ export function RolesPanel({ team, expert, onEdit }: { team: Team; expert: boole
   );
 }
 
+interface SkillItem { id: string; name: string; enabled: boolean; installed: boolean; grants?: { scope?: string[] } }
+
+/** 役割ごとに使わせるスキル（箱の Claude・Codex・OpenCode へ渡る）。既定は「許可の範囲に入っている有効なスキル全部」。
+ * 目録が長いと文脈を食うので、役割で絞れる。スキルの一覧を読めない（権限が無い）ときは何も出さない。 */
+function RoleSkills({ value, onChange, index }: { value: string[] | null; onChange: (skills: string[] | null) => void; index: number }) {
+  const list = useQuery({ queryKey: ["skills"], queryFn: () => api<{ items: SkillItem[] }>("/skills"), retry: false });
+  const items = (list.data?.items ?? []).filter((s) => s.installed && s.enabled);
+  if (list.isError || items.length === 0) return null;
+  const toggle = (id: string) => {
+    const base = value ?? items.map((s) => s.id);
+    onChange(base.includes(id) ? base.filter((x) => x !== id) : [...base, id]);
+  };
+  return (
+    <fieldset data-role-skills className="mt-3 min-w-0">
+      <legend className="text-xs font-medium text-zinc-600 dark:text-zinc-300">使うスキル</legend>
+      <label className="flex min-h-9 items-center gap-2 text-xs">
+        <input type="checkbox" checked={value === null} onChange={(e) => onChange(e.target.checked ? null : items.map((s) => s.id))} />
+        許可の範囲に入っている有効なスキル全部
+      </label>
+      {value !== null && items.map((s) => (
+        <label key={s.id} className="flex min-h-9 items-center gap-2 break-all text-xs" htmlFor={`role-skill-${index}-${s.id}`}>
+          <input id={`role-skill-${index}-${s.id}`} type="checkbox" checked={value.includes(s.id)} onChange={() => toggle(s.id)} />{s.name}
+        </label>
+      ))}
+    </fieldset>
+  );
+}
+
 /** 役割の編集（チームの役割・既定の役割で共通）。名前・数・説明・プライマリ・セカンダリ。 */
 export function RolesEditor({ roles, onChange, expert }: { roles: TeamRoleDef[]; onChange: (roles: TeamRoleDef[]) => void; expert: boolean }) {
   const [picking, setPicking] = useState<{ index: number; slot: "primary" | "secondary" } | null>(null);
@@ -248,6 +277,7 @@ export function RolesEditor({ roles, onChange, expert }: { roles: TeamRoleDef[];
           </select>
           <label className={fieldLabel} htmlFor={`role-note-${i}`}>説明（チームリーダーに渡します）</label>
           <input id={`role-note-${i}`} value={r.note} maxLength={200} onChange={(e) => patch(i, { note: e.target.value })} className={inputClass} />
+          {expert && <RoleSkills value={r.skills ?? null} onChange={(skills) => patch(i, { skills })} index={i} />}
           <p className={`${fieldLabel} mt-3`}>プライマリ</p>
           <p className="flex min-w-0 items-center gap-2 text-sm">
             <span className="min-w-0 flex-1 break-words">{endpointText(r.primary)}</span>
@@ -297,7 +327,7 @@ export function RolesEditor({ roles, onChange, expert }: { roles: TeamRoleDef[];
 
 export function RolesSheet({ team, expert, onClose, onSaved }: { team: Team; expert: boolean; onClose: () => void; onSaved: () => void }) {
   const show = useToasts((s) => s.show);
-  const [roles, setRoles] = useState<TeamRoleDef[]>(() => (team.roles ?? []).map((r) => ({ id: r.id, name: r.name, count: r.count, note: r.note, primary: r.primary, secondary: r.secondary ?? [] })));
+  const [roles, setRoles] = useState<TeamRoleDef[]>(() => (team.roles ?? []).map((r) => ({ id: r.id, name: r.name, count: r.count, note: r.note, primary: r.primary, secondary: r.secondary ?? [], skills: r.skills ?? null })));
   const [busy, setBusy] = useState(false);
   const save = async () => {
     setBusy(true);
