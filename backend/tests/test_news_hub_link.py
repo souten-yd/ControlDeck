@@ -408,3 +408,32 @@ def test_mismatched_fingerprint_discards_the_pairing(hub, admin_client):
     assert r.status_code == 200 and hub_link.linked()
     no = admin_client.post("/api/v1/news/hub/confirm", json={"match": False}, headers=H).json()
     assert no["linked"] is False and not hub_link.ready() and '"token_enc": ""' in hub_link._path().read_text(encoding="utf-8")  # noqa: SLF001
+
+
+def test_send_openrouter_key_goes_to_every_verified_link(monkeypatch):
+    """つなぎ先が 2 台（推論 PC と QNAP）のとき、鍵は確かめた全部へ渡る。1 台目にだけ渡って QNAP に届かなかった（2026-12-01）の再発防止。"""
+    from app.models_mgmt import cloud
+
+    links = [
+        {"id": "n-pc", "url": "http://pc:8790", "verified": True, "hub_public_key": base64.b64encode(b"\x01" * 32).decode()},
+        {"id": "n-qnap", "url": "http://qnap:8790", "verified": True, "hub_public_key": base64.b64encode(b"\x02" * 32).decode()},
+        {"id": "n-new", "url": "http://new:8790", "verified": False, "hub_public_key": ""},
+    ]
+    called, updated = [], []
+    monkeypatch.setattr(hub_link, "_load_all", lambda: links)
+    monkeypatch.setattr(hub_link, "ready", lambda s=None: bool(s and s["verified"]))
+    monkeypatch.setattr(hub_link, "seal", lambda pub, name, value: "sealed")
+    monkeypatch.setattr(hub_link, "update", lambda fn, link_id=None: updated.append(link_id))
+    monkeypatch.setattr(cloud, "api_key", lambda name: FAKE_KEY)
+
+    def fake_call(method, path, *, link_id=None, json_body=None, **_kw):
+        called.append(link_id)
+        if link_id == "n-qnap" and len(called) > 2:
+            raise hub_link.HubError("届かない", 0)
+        return {}
+
+    monkeypatch.setattr(hub_link, "call", fake_call)
+    out = hub_link.send_openrouter_key()
+    assert called == ["n-pc", "n-qnap"] and out == {"ok": True, "sent": ["n-pc", "n-qnap"], "failed": []}   # 確かめていない 3 台目には渡さない
+    out = hub_link.send_openrouter_key()                                                                     # 2 回目は QNAP が届かない → 片方だけ渡り、失敗を返す
+    assert out["sent"] == ["n-pc"] and out["failed"] == [{"url": "http://qnap:8790", "error": "届かない"}]

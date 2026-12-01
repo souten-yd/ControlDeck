@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 340 ファイル、3598 テスト（目的の未記入 92 ファイル）
+- backend: 340 ファイル、3599 テスト（目的の未記入 92 ファイル）
 - E2E: 166 spec、411 テスト
 
 ## backend（backend/tests）
@@ -3249,6 +3249,7 @@
 - `test_hub_endpoints_need_settings_manage`
 - `test_round_trip_with_real_hub_pair_secret_sync_jobs_image`
 - `test_mismatched_fingerprint_discards_the_pairing`
+- `test_send_openrouter_key_goes_to_every_verified_link` — つなぎ先が 2 台（推論 PC と QNAP）のとき、鍵は確かめた全部へ渡る。1 台目にだけ渡って QNAP に届かなかった（2026-12-01）の再発防止。
 
 ### backend/tests/test_news_imagegen.py
 

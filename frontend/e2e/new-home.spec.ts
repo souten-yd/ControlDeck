@@ -118,7 +118,7 @@ test("新しいホーム: 要対応が無い時の写真（1440 ライト・iPho
   test.skip(!hasSession() || !SHOTS, "E2E credentials / SHOTS_DIR required");
   await establishSession(page, context);
   await open(page, 1440, 900, "light", { motion: "calm" }, { attention: [] });
-  await expect(page.getByTestId("home-attention-empty")).toBeVisible();
+  await expect(page.getByTestId("home-attention")).toBeHidden();      // 要対応が無ければ PC でも場所を取らない（2026-12-01）
   await page.screenshot({ path: `${SHOTS}/pc-1440-light-ok.png` });
   await page.setViewportSize({ width: 390, height: 844 });
   await page.emulateMedia({ colorScheme: "dark" });
@@ -223,7 +223,7 @@ test("新しいホーム: 要対応が 0 になると祝い（粒 12 個）。10
   await expect(page.getByTestId("home-status-head")).toHaveText("順調", { timeout: 10_000 });
   await expect(page.getByTestId("home-burst")).toHaveAttribute("data-count", "12");
   expect(await page.getByTestId("home-burst").locator("i").count()).toBe(12);
-  await expect(page.getByTestId("home-attention-empty")).toBeVisible();
+  await expect(page.getByTestId("home-attention")).toBeHidden();
   // 10 秒以内にもう一度 > 0 → 0 でも出ない
   await page.waitForTimeout(1300);
   mock.set({ attention: attentionItems });

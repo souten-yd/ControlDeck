@@ -42,18 +42,18 @@
 /* ---- 置き方（1 列 → 2 列 → PC の 12 列） ---- */
 .hm-home { display: grid; gap: var(--gap); grid-template-columns: minmax(0, 1fr); padding: 8px 10px 16px; width: 100%; max-width: 1760px; margin: 0 auto; --pad: 11px; --gap: 8px; }
 .hm-hero { order: 0; } .hm-att { order: 1; } .hm-gpu { order: 2; } .hm-sys { order: 3; } .hm-news { order: 4; } .hm-act { order: 5; }   /* iPhone: 状態 → 要対応 → GPU → システム → ニュース → 動いているもの */
-.hm-home[data-state="ok"] .hm-att, .hm-home[data-state="idle"] .hm-att { display: none; }   /* 要対応が無ければ場所を取らない（1 列・2 列） */
+.hm-home[data-state="ok"] .hm-att, .hm-home[data-state="idle"] .hm-att { display: none; }   /* 要対応が無ければ場所を取らない（全部の幅。順調は状態の帯が伝える。2026-12-01 利用者「無駄なエリアが発生している」） */
 @container hm (min-width: 640px) {
   .hm-home { grid-template-columns: repeat(2, minmax(0, 1fr)); padding: 16px; --pad: 14px; --gap: 12px; }
   .hm-hero { grid-column: 1 / -1; }
   .hm-hero, .hm-att, .hm-gpu, .hm-sys, .hm-act, .hm-news { order: 0; }
-  .hm-home[data-state="ok"] .hm-att, .hm-home[data-state="idle"] .hm-att { display: flex; }
 }
 @media (min-height: 680px) {
   @container hm (min-width: 940px) {
     .hm-home { height: 100%; grid-template-columns: repeat(12, minmax(0, 1fr)); grid-template-rows: auto minmax(0, 1fr) minmax(0, 1fr); }
     .hm-gpu { grid-column: span 5; } .hm-sys { grid-column: span 4; } .hm-att { grid-column: span 3; }
-    .hm-news { grid-column: span 7; } .hm-act { grid-column: span 5; }   /* 入口のカードは無くした（2026-12-01）。ニュースを動いているものより先（左）に */
+    .hm-news { grid-column: span 7; } .hm-act { grid-column: span 5; }
+    .hm-home:is([data-state="ok"], [data-state="idle"]) .hm-gpu { grid-column: span 7; } .hm-home:is([data-state="ok"], [data-state="idle"]) .hm-sys { grid-column: span 5; }   /* 要対応を隠した分を GPU とシステムへ */   /* 入口のカードは無くした（2026-12-01）。ニュースを動いているものより先（左）に */
   }
 }
 @container hm (max-width: 1099px) { .hm-opt-w { display: none !important; } }

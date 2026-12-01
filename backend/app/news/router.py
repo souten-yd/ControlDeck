@@ -660,10 +660,10 @@ async def replica_sync(body: ReplicaSyncBody, user: User = HUB_MANAGE):
 
 
 @router.post("/hub/secret")
-def hub_send_secret(request: Request, user: User = HUB_MANAGE, db=Depends(get_db)):
+def hub_send_secret(request: Request, link_id: str | None = None, user: User = HUB_MANAGE, db=Depends(get_db)):
     """利用者が押したときだけ、OpenRouter の鍵をハブの公開鍵で封じて渡す（値は画面・ログ・応答・監査に出さない）。"""
     try:
-        hub_link.send_openrouter_key()
+        hub_link.send_openrouter_key(link_id)
     except hub_link.HubError as exc:
         audit.record(db, "news.hub_secret", user=user, request=request, resource_type="news_hub", result="failure", metadata={"name": hub_link.SECRET_NAME})
         raise _hub_error(exc) from exc
