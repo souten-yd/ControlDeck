@@ -35,16 +35,17 @@ test("shows the exact publish blocker instead of a generic 409", async ({ page }
   });
   try {
     await page.goto(`/workflows/${workflowId}`);
+    // 「公開して実行」を選ぶと、公開できない理由が先に出て、実行は押せない（publish-check。定義を送らず保存済みの下書きを見る）。
+    await page.getByRole("button", { name: "実行", exact: true }).click();
+    const sheet = page.getByRole("dialog", { name: "実行" });
+    await sheet.getByRole("button", { name: "公開して実行" }).click();
+    await expect(sheet.getByText("公開できない問題があります")).toBeVisible();
+    await expect(sheet.getByText(/output\.render（推奨）/)).toBeVisible();
+    await expect(sheet.getByRole("button", { name: "実行する" })).toBeDisabled();
+    await sheet.getByRole("button", { name: "閉じる" }).click();
+    // 「公開する」は 409 の一般文でなく、止まる理由をそのまま通知する。
     await page.getByRole("button", { name: "More" }).click();
-    await page.getByRole("menuitem", { name: "Preflight Check" }).click();
-    const preview = page.getByRole("complementary", { name: "確認・テスト" });
-    await preview.getByRole("button", { name: "実行せず確認" }).click();
-    await expect(preview.getByText("構造上は実行可能です")).toBeVisible();
-    await expect(preview.getByText("このままでは公開できません")).toBeVisible();
-    await expect(preview.getByText(/output\.render（推奨）/)).toBeVisible();
-    await preview.getByRole("button", { name: "プレビューを閉じる" }).click();
-    await page.getByRole("button", { name: "More" }).click();
-    await page.getByRole("menuitem", { name: "Publish Only" }).click();
+    await page.getByRole("menuitem", { name: "公開する" }).click();
     await expect(page.getByText(/公開できません: 正式な最終出力ノードがありません/)).toBeVisible();
   } finally {
     await page.evaluate(async (id) => {
@@ -102,13 +103,9 @@ test("integrates trigger input, safe preview, test result, and past input at 320
 
   try {
     await page.goto(`/workflows/${workflowId}`);
-    const testButton = page.getByRole("button", { name: "Test workflow draft without publishing" });
-    const runButton = page.getByRole("button", { name: "Run workflow in editor; publish the saved draft when needed" });
-    await expect(testButton).toBeVisible();
+    // 実行は 1 つの入口（「実行」→ 実行シート）。トリガーの入力を入れ、「公開して実行」で公開してから走らせる。
+    const runButton = page.getByRole("button", { name: "実行", exact: true });
     await expect(runButton).toBeVisible();
-    expect(await testButton.evaluate((test, run) => Boolean(test.compareDocumentPosition(run as Node) & Node.DOCUMENT_POSITION_FOLLOWING), await runButton.elementHandle())).toBe(true);
-    await expect(testButton).toHaveAttribute("title", /公開版は変更しません/);
-    await expect(runButton).toHaveAttribute("title", /公開してから実行/);
     const toolbarLayout = await page.evaluate(() => ({
       viewport: window.innerWidth,
       document: document.documentElement.scrollWidth,
@@ -117,75 +114,18 @@ test("integrates trigger input, safe preview, test result, and past input at 320
     expect(toolbarLayout.document).toBeLessThanOrEqual(toolbarLayout.viewport);
     expect(toolbarLayout.body).toBeLessThanOrEqual(toolbarLayout.viewport);
 
-    await testButton.click();
-    const preview = page.getByRole("complementary", { name: "確認・テスト" });
-    await expect(preview).toBeVisible();
-    await expect(preview.getByRole("radio", { name: /下書きをテスト/ })).toBeChecked();
-    await preview.getByLabel("質問 *").fill("ControlDeck preview");
-    await preview.getByRole("radio", { name: /実行前チェック/ }).click();
-    await preview.getByRole("button", { name: "実行せず確認" }).click();
-    await expect(preview.getByText("構造上は実行可能です")).toBeVisible();
-    await expect(preview.getByText("公開できます")).toBeVisible();
-    await expect(preview.getByText("answer", { exact: true })).toBeVisible();
-
-    await preview.getByRole("radio", { name: /下書きをテスト/ }).click();
-    await preview.getByRole("button", { name: "確認してdraftをテスト", exact: true }).click();
-    await expect(preview.getByText("公開できます")).toBeVisible();
-    await expect(preview.getByText("テストに成功しました")).toBeVisible({ timeout: 10_000 });
-    await expect(preview.getByText("回答: ControlDeck preview", { exact: true })).toBeVisible();
-
-    await preview.getByRole("button", { name: "現在値を保存" }).click();
-    await preview.getByLabel("テストケース名").fill("E2E 回帰ケース");
-    await expect(preview.getByLabel("期待出力 JSON")).toContainText("ControlDeck preview");
-    await preview.getByRole("button", { name: "保存", exact: true }).click();
-    const regressionCase = preview.locator("article").filter({ hasText: "E2E 回帰ケース" });
-    await expect(regressionCase).toBeVisible();
-    await preview.getByRole("button", { name: "全1件を一括実行" }).click();
-    await expect(regressionCase.getByText("成功", { exact: true })).toBeVisible({ timeout: 10_000 });
-    await expect(regressionCase.getByText(/assertion 1\/1/)).toBeVisible();
-    await regressionCase.getByRole("button", { name: "入力を読込" }).click();
-    await expect(preview.getByLabel("質問 *")).toHaveValue("ControlDeck preview");
-
-    const mobileLayout = await page.evaluate(() => ({
-      viewport: window.innerWidth,
-      document: document.documentElement.scrollWidth,
-      body: document.body.scrollWidth,
-      previewRight: document.querySelector<HTMLElement>('[aria-label="確認・テスト"]')?.getBoundingClientRect().right,
-    }));
-    expect(mobileLayout.document).toBeLessThanOrEqual(mobileLayout.viewport);
-    expect(mobileLayout.body).toBeLessThanOrEqual(mobileLayout.viewport);
-    expect(mobileLayout.previewRight).toBeLessThanOrEqual(mobileLayout.viewport);
-
-    await preview.getByLabel("過去実行の入力を読み込む").selectOption({ index: 1 });
-    await expect(preview.getByLabel("質問 *")).toHaveValue("ControlDeck preview");
-
-    for (const viewport of [
-      { width: 390, height: 844 },
-      { width: 768, height: 1024 },
-      { width: 1280, height: 800 },
-    ]) {
-      await page.setViewportSize(viewport);
-      const layout = await page.evaluate(() => ({
-        viewport: window.innerWidth,
-        document: document.documentElement.scrollWidth,
-        body: document.body.scrollWidth,
-        previewRight: document.querySelector<HTMLElement>('[aria-label="確認・テスト"]')?.getBoundingClientRect().right,
-      }));
-      expect(layout.document).toBeLessThanOrEqual(layout.viewport);
-      expect(layout.body).toBeLessThanOrEqual(layout.viewport);
-      expect(layout.previewRight).toBeLessThanOrEqual(layout.viewport);
-    }
-
-    await page.setViewportSize({ width: 390, height: 844 });
-    await preview.getByRole("button", { name: "プレビューを閉じる" }).click();
-
-    await page.setViewportSize({ width: 320, height: 700 });
-    await page.getByRole("button", { name: "Run workflow in editor; publish the saved draft when needed" }).click();
-    const runInputs = page.getByRole("dialog", { name: "実行時の入力" });
-    await runInputs.getByLabel("質問 *").fill("ControlDeck editor run");
-    await runInputs.getByRole("button", { name: "実行", exact: true }).click();
-    await expect(page).toHaveURL(new RegExp(`/workflows/${workflowId}$`));
-    await expect(page.getByLabel("実行デバッグパネル")).toBeVisible();
+    await runButton.click();
+    const runSheet = page.getByRole("dialog", { name: "実行" });
+    await expect(runSheet.getByRole("button", { name: /質問 を入力してください/ })).toBeDisabled(); // 必須の入力が空の間は開始できない
+    await runSheet.getByLabel("質問 *").fill("ControlDeck editor run");
+    await runSheet.getByRole("button", { name: "公開して実行" }).click();
+    await runSheet.getByRole("button", { name: "実行する" }).click();
+    const result = page.getByRole("dialog", { name: "実行結果" });
+    await expect(result).toBeVisible();
+    await expect(result.getByText("回答: ControlDeck editor run").first()).toBeVisible({ timeout: 15_000 });
+    const resultLayout = await page.evaluate(() => ({ viewport: window.innerWidth, document: document.documentElement.scrollWidth }));
+    expect(resultLayout.document).toBeLessThanOrEqual(resultLayout.viewport);
+    await result.getByRole("button", { name: "閉じる" }).click();
     await expect.poll(async () => page.evaluate(async (id) => {
       const response = await fetch(`/api/v1/workflow-executions?workflow_id=${id}`, { credentials: "same-origin" });
       const executions = await response.json() as Array<{ status: string }>;
@@ -198,7 +138,7 @@ test("integrates trigger input, safe preview, test result, and past input at 320
     }, workflowId)).toBe(true);
     await page.goto(`/workflows/${workflowId}`);
     await page.getByRole("button", { name: "More" }).click();
-    await page.getByRole("menuitem", { name: "Execution History" }).click();
+    await page.getByRole("menuitem", { name: "実行履歴" }).click();
     const history = page.getByRole("dialog", { name: "実行履歴" });
     await expect(history).toBeVisible();
     await history.getByRole("button").filter({ hasText: "SUCCEEDED" }).first().click();

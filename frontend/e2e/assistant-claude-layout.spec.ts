@@ -597,10 +597,21 @@ for (const viewport of [{ width: 390, height: 844 }, { width: 320, height: 700 }
       Object.defineProperty(navigator, "standalone", { configurable: true, value: true });
     });
     // Chromium は Safe Area を持たないので、CSS 変数の境界から iPhone の値を入れる。
-    const applySafeArea = () => page.evaluate(([top, bottom]) => {
-      document.documentElement.style.setProperty("--cd-safe-area-top", `${top}px`);
-      document.documentElement.style.setProperty("--cd-safe-area-bottom", `${bottom}px`);
-    }, [SAFE_TOP, SAFE_BOTTOM]);
+    // 画面側は起動の 300ms・1 秒・2.5 秒後にも Safe Area の下を合わせ直し（src/main.tsx syncStandaloneHeight）、
+    // 短くなっていなければインラインの値を外す。インラインだけだと遅い機械で外されて余白が 0 になるので、
+    // 値を styleSheet でも持つ（インラインを外されても残る）。
+    const applySafeArea = async () => {
+      await page.evaluate(([top, bottom]) => {
+        document.documentElement.style.setProperty("--cd-safe-area-top", `${top}px`);
+        document.documentElement.style.setProperty("--cd-safe-area-bottom", `${bottom}px`);
+        if (!document.getElementById("e2e-safe-area")) {
+          const style = document.createElement("style");
+          style.id = "e2e-safe-area";
+          style.textContent = `html:root { --cd-safe-area-top: ${top}px; --cd-safe-area-bottom: ${bottom}px; }`;
+          document.head.appendChild(style);
+        }
+      }, [SAFE_TOP, SAFE_BOTTOM]);
+    };
     await page.setViewportSize(viewport);
     await login(page);
     await mockChat(page);
@@ -773,8 +784,11 @@ test("standalone iPhone: shell fits the shortened web view and drops the bottom 
   expect(state).toEqual({ root: "894px", shrunk: "62" });
   // 下の Safe Area は 0（入力欄の下に余白を足さない）
   expect(await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue("--cd-safe-area-bottom").trim())).toBe("0px");
-  await expect.poll(() => sent.find((r) => r.page === "viewport")?.marks.root_h, { timeout: 8000 }).toBe(894);
-  const viewport = sent.find((r) => r.page === "viewport")!.marks;
+  // 診断は 2.5 秒後に送られるので、ログイン直後の画面（入力欄がまだ無い・composer_bottom が -1）の計測が先に届くことがある。
+  // 入力欄のある画面（/assistant）の計測だけを見る。
+  const assistantMarks = () => sent.find((r) => r.page === "viewport" && r.marks.composer_bottom > 0)?.marks;
+  await expect.poll(() => assistantMarks()?.root_h, { timeout: 8000 }).toBe(894);
+  const viewport = assistantMarks()!;
   expect(viewport).toMatchObject({ screen_h: 956, inner_h: 894, shrunk: 62 });
   // 入力欄は描ける範囲（報告された高さ）の中に収まる
   expect(viewport.composer_bottom).toBeGreaterThan(0);

@@ -3,8 +3,8 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 337 ファイル、3577 テスト（目的の未記入 92 ファイル）
-- E2E: 170 spec、415 テスト
+- backend: 337 ファイル、3579 テスト（目的の未記入 92 ファイル）
+- E2E: 165 spec、409 テスト
 
 ## backend（backend/tests）
 
@@ -4838,6 +4838,7 @@
 - `test_schedule_rejects_blind_interactive_session_injection`
 - `test_schedule_unit_contains_only_worker_reference_and_absolute_utc_time`
 - `test_worker_python_keeps_virtualenv_entrypoint_symlink`
+- `test_detached_run_unit_is_pointed_at_the_servers_own_config` — 目的: 一時 unit の worker が、起こした server と同じ設定（data・DB）を開くこと。
 
 ### backend/tests/test_terminal_run.py
 
@@ -5238,6 +5239,7 @@
 - `test_workflow_groups_round_trip_and_reject_invalid_membership`
 - `test_validate_publish_run_publishes_only_changed_draft_and_returns_diagnostics`
 - `test_publish_check_explains_missing_output`
+- `test_publish_check_without_definition_checks_the_saved_draft` — 目的: 定義を送らない publish-check が、保存済みの下書きを検査して理由を返すこと。
 - `test_output_render_typed_contract_and_sensitive_redaction`
 - `test_viewer_cannot_run_workflows`
 - `test_schedule_judgement`
@@ -5343,37 +5345,6 @@
 目的: **未記入**
 
 - system scope service can only be selected from the installed catalog
-
-### frontend/e2e/application-builder-auto-app.spec.ts
-
-目的: **未記入**
-
-- auto-composes a runnable Workflow app before AI or manual refinement
-
-### frontend/e2e/application-builder-build.spec.ts
-
-目的: **未記入**
-
-- App Studio builds and tests generated source in an isolated systemd user unit
-
-### frontend/e2e/application-builder-phase-a.spec.ts
-
-目的: **未記入**
-
-- creates and validates a Phase A project from Workflow without fake build UI
-
-### frontend/e2e/application-builder-workspace.spec.ts
-
-目的: **未記入**
-
-- App Builder uses a focused responsive workspace without losing draft edits
-- E7 source preview keeps Secret names opaque and blocks unauthenticated side effects
-
-### frontend/e2e/application-project-delete.spec.ts
-
-目的: **未記入**
-
-- App Studio deletes a project through the secondary menu with confirmation
 
 ### frontend/e2e/assistant-chat-list-workspace-badge.spec.ts
 
@@ -6404,7 +6375,7 @@
 
 ### frontend/e2e/totp-policy.spec.ts
 
-目的: **未記入**
+目的: 「二要素認証を必須にする」方針は設定ファイル（security.totp_requirement）だけで決まる。共通の検証用インスタンスは 既定（任意）で動くので、この spec は方針を有効にした使い捨てのインスタンスを自分で起こす（support/isolatedServer.ts）。
 
 - required TOTP policy confines navigation until enrollment
 
