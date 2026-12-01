@@ -13,7 +13,7 @@ from app.audit import service as audit
 from app.database import get_db
 from app.models import User
 from app.security.deps import require_permission
-from app.skills import checks, registry, sources
+from app.skills import assets, capture_support, checks, registry, sources
 
 router = APIRouter(prefix="/skills", tags=["skills"])
 
@@ -52,6 +52,11 @@ class CustomBody(BaseModel):
 
 class LibraryBody(BaseModel):
     repository: str = Field(min_length=3, max_length=200)
+
+
+class AssetApproveBody(BaseModel):
+    version: str = Field(pattern=r"^\d{1,4}\.\d{1,5}\.\d{1,5}$")
+    acknowledge: bool = False
 
 
 def _fail(exc: Exception) -> HTTPException:
@@ -304,6 +309,85 @@ def approve(
                  metadata={"acknowledged": body.acknowledge, "tree_sha256": result.get("tree_sha256"),
                            "grants": result.get("grants")})
     return result
+
+
+# ---- スキルが使う部品（three.js）: 更新は押したときだけ。取り込み → 差分・検査 → 許可 → 入れ替え → 戻す（route: skills-asset-fetch）
+def _asset_of(skill_id: str, name: str) -> None:
+    try:
+        entry = registry.catalog_entry(skill_id)
+    except registry.SkillError as exc:
+        raise _fail(exc) from exc
+    if name not in entry.assets:
+        raise HTTPException(status_code=404, detail="このスキルにその部品はありません")
+
+
+@router.get("/{skill_id}/assets/{name}")
+def asset_status(skill_id: str, name: str, user: User = Depends(require_permission("settings.manage"))):
+    _asset_of(skill_id, name)
+    try:
+        return {**assets.status(name), "report": assets.candidate(name)}
+    except assets.AssetError as exc:
+        raise _fail(exc) from exc
+
+
+@router.post("/{skill_id}/assets/{name}/update")
+async def asset_update(skill_id: str, name: str, request: Request, db: Session = Depends(get_db),
+                       user: User = Depends(require_permission("settings.manage"))):
+    """新しい版を隔離へ取り、前の版との差分と静的な検査の結果を返す。入れ替えはしない。"""
+    _asset_of(skill_id, name)
+    try:
+        result = await asyncio.to_thread(assets.update, name)
+    except assets.AssetError as exc:
+        raise _fail(exc) from exc
+    audit.record(db, "skill.asset_update", user=user, resource_type="skill", resource_id=f"{skill_id}:{name}", request=request,
+                 metadata={"state": result["state"], "version": result.get("version"), "verdict": result.get("verdict")})
+    return result
+
+
+@router.post("/{skill_id}/assets/{name}/approve")
+def asset_approve(skill_id: str, name: str, body: AssetApproveBody, request: Request, db: Session = Depends(get_db),
+                  user: User = Depends(require_permission("settings.manage"))):
+    _asset_of(skill_id, name)
+    try:
+        result = assets.approve(name, version=body.version, acknowledge=body.acknowledge, by=user.username)
+    except assets.AssetError as exc:
+        raise _fail(exc) from exc
+    audit.record(db, "skill.asset_approve", user=user, resource_type="skill", resource_id=f"{skill_id}:{name}", request=request,
+                 metadata={"version": result["version"], "acknowledged": body.acknowledge,
+                           "sha256": {f["name"]: f["sha256"] for f in result["files"]}})
+    return result
+
+
+@router.post("/{skill_id}/assets/{name}/discard")
+def asset_discard(skill_id: str, name: str, user: User = Depends(require_permission("settings.manage"))):
+    _asset_of(skill_id, name)
+    try:
+        return assets.discard(name)
+    except assets.AssetError as exc:
+        raise _fail(exc) from exc
+
+
+@router.post("/{skill_id}/assets/{name}/rollback")
+def asset_rollback(skill_id: str, name: str, request: Request, db: Session = Depends(get_db),
+                   user: User = Depends(require_permission("settings.manage"))):
+    _asset_of(skill_id, name)
+    try:
+        result = assets.rollback(name)
+    except assets.AssetError as exc:
+        raise _fail(exc) from exc
+    audit.record(db, "skill.asset_rollback", user=user, resource_type="skill", resource_id=f"{skill_id}:{name}", request=request,
+                 metadata={"version": result["version"]})
+    return result
+
+
+@router.get("/{skill_id}/capture")
+async def capture(skill_id: str, refresh: bool = False, user: User = Depends(require_permission("settings.manage"))):
+    """台本（capture.py）が箱の中で動くか。無ければ「この担い手では使えない」を返す（調べるだけ。何も取得しない）。"""
+    try:
+        registry.catalog_entry(skill_id)
+    except registry.SkillError as exc:
+        raise _fail(exc) from exc
+    return await asyncio.to_thread(capture_support.probe, refresh=refresh)
 
 
 @router.post("/{skill_id}")

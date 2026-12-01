@@ -1,5 +1,13 @@
 # 実装状況
 
+## 2026-12-02 スキルの仕組み 段 5（Papercraft を動かす: three.js の版固定・更新ボタン・capture.py の前提）
+
+- 設計は `docs/design-skill-system.md`（11 章の段 5・「段 5 の実装」の注記）。**three.js r187 を管理領域へ版固定で置く**（`skills/assets.py`。取得元は npm の registry 1 つ・registry の sha512 と最初の版の sha256 を照合・読み取り専用・前の 1 版を残して戻せる）。**渡し方**は本体を書き換えず、渡すときに作る写し（`skills/views.py`。雛形の import map の CDN の行を同梱の `assets/vendor/three/` へ・SKILL.md の先頭に案内）。箱の許可リストに cdn は足さない。
+- **更新ボタン**（Settings →「スキル」→ Papercraft の「部品: three.js」→「更新を確かめる」。`SkillAssets.tsx`）: 隔離へ取る → 差分（版・大きさ・sha256・変わった行）と静的な検査（LLM なし）→ 許可（要確認は印が要る・不合格は不可）→ 入れ替え。自動更新なし・前の版へ戻せる。API は `GET|POST /skills/{id}/assets/{name}[/update|/approve|/discard|/rollback]`・監査 `skill.asset_update|asset_approve|asset_rollback`。ルート `skills-asset-fetch`。
+- **capture.py**: 箱（ネットワークなし）を実際に起こして調べたところ、Python の playwright が無く使えない（Chrome・ffmpeg・Pillow は在る）。画面に「この担い手（箱）では capture.py は使えません」と出す（`skills/capture_support.py`・`GET /skills/{id}/capture`）。何も取得しない。
+- 未実施: 箱の OpenCode に「紙細工の場面を作って」と頼む通しの実機（段 4 の渡し分けと本番の導入後に）。three.js の更新の本物の取得は 1 回だけ（r187 の固定の確認）で、新しい版を取る操作は差し替えの試験のみ。
+- 試験: `backend/tests/test_skill_assets.py`・`frontend/e2e/skill-assets.spec.ts`。
+
 ## 2026-12-02 スキルの仕組み 段 2・2b（LLM の読み取り・箱の試し・結果の画面・精密検査）
 
 - 設計は `docs/design-skill-system.md`（11 章の段 2・2b・8.6。実装の注記は 12 章の前）。**ローカル LLM の読み取り**（`skills/scan/llm.py`・いま載っているモデルだけ・`cloud:` を断る・返事上限 4000・読めない塊は要確認）・**箱の試し**（`scan/box.py`・`--network none`・おとりの秘密・strace）・**合成**（`scan/combine.py`・箱は単独では要確認止まり）・**精密検査**（`deep_check.py`・`checks.py`。不合格のときだけ・公開の出どころだけ・送る前に content_guard・下げない種類・NG 確定・記録と監査 `skill.deep_check`）。
