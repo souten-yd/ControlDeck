@@ -1,5 +1,6 @@
 /** ③ システム: CPU・RAM の数字とグラフ・温度・ファン・消費電力・今日の電気代・今月の電気代（2026-12-01 利用者「月の累計費用を出して」で既定に戻した）。
- *  エキスパートで外部 AI の今月の費用・通信量・PSU の VRM/ケース温度・単価と効率。 */
+ *  通信の速さ（↓↑、2026-12-01 利用者「ダウンロードスピードとかも出して」で普段の表示へ）。
+ *  エキスパートで外部 AI の今月の費用・PSU の VRM/ケース温度・単価と効率。 */
 import { selectCloud, useHomeSummary } from "../../api/homeSummary";
 import { useMetrics } from "../../stores";
 import { useExpert } from "../../components/ExpertSwitch";
@@ -46,11 +47,11 @@ export function SystemCard() {
         <div><span className="k">{psu ? "消費電力" : "推定電力"}</span><b className="num">{watts == null ? "—" : <><Count value={Math.round(watts)} /> <small>W</small></>}</b></div>
         <div><span className="k">今日</span><b className="num">{p?.today_cost_yen == null ? "—" : <>約 <Count value={Math.round(p.today_cost_yen)} /> <small>円</small></>}</b></div>
         <div data-testid="home-month-cost"><span className="k">今月</span><b className="num">{p?.month_cost_yen == null ? "—" : <>約 {Math.round(p.month_cost_yen).toLocaleString()} <small>円</small></>}</b></div>
+        {m && <div data-testid="home-net-speed"><span className="k">通信</span><b className="num hm-net">↓ {formatBps(m.io.net_rx_bps)} <small>↑ {formatBps(m.io.net_tx_bps)}</small></b></div>}
         {expert && ai && ai.calls > 0 && <div data-testid="home-ai-month-cost"><span className="k">AI の費用 今月</span><b className="num">${ai.cost_usd.toFixed(ai.cost_usd < 10 ? 2 : 1)}</b></div>}
       </div>
       {expert && p && m && (
         <p className="hm-foot num">
-          <span>↓ {formatBps(m.io.net_rx_bps)} ↑ {formatBps(m.io.net_tx_bps)}</span>
           {psu && p.vrm_temperature_c != null && <span>VRM {p.vrm_temperature_c}° ケース {p.case_temperature_c ?? "—"}°</span>}
           <span>¥{p.price_per_kwh_yen}/kWh · η{Math.round(p.psu_efficiency * 100)}%</span>
         </p>
