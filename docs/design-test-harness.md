@@ -74,7 +74,7 @@
 | T1 | 実行の囲い（scope・時間の上限・ポート・残り物の掃除）＋結果の台帳（JUnit の取り込み）＋`tests run/report`。ControlDeck の pytest と E2E |
 | T2 | 失敗の振り分け（流し直し・main と比べる・指紋）＋失敗の台帳＋要対応＋関門の判定 |
 | T3（済み） | 目録の形（目的・評価・対象）・対象の照合・機能との対応表・重複の候補・未記入の解消 |
-| T4 | Noesis・MediaForge・SonicForge を同じ入口に（`testharness.toml`）。画面 |
+| T4（済み） | Noesis・MediaForge・SonicForge を同じ入口に（`testharness.toml`。§9）。画面は診断の「試験（台帳）」欄のまま |
 | — | 直す: egress_proxy が試験の後に残る・止める合図を無視する／MediaForge の IPC の試験の子が残る（T1 の囲いで残らなくなるが、元も直す） |
 
 ## 4. 確かめ方
@@ -143,3 +143,18 @@ T1 でやっていないこと: 失敗の振り分け（流し直し・main と�
 - **新しい試験の関門**: dev-check の「新しいテスト」は従来から目的・根拠が無いと不合格。T3 で、評価・対象が無いと**警告**（合格のまま）を足した。既存の未記入は `test_test_catalog.py` の一覧で減らす一方。
 - **診断**: `GET /diagnostics/test-catalog`（目的の未記入・対象の消えた試験などの数。10 分使い回し）を診断の「試験」欄のエキスパートに 1 行で出す。要対応（ホーム）には出さない。
 - **やっていないこと**: 既存の試験への対象の一括記入（未記入・対象なしは段で減らす）・Noesis・MediaForge・SonicForge の toml（T4）・目録の専用画面（T4）・重複の候補の自動統合。
+
+## 9. T4 の実装の状況（2026-12-02）
+
+実装済み（`feat/test-harness-t4`・各リポジトリは `feat/testharness-toml`）。**道具の本体は ControlDeck の `tools/testharness/` のまま**。各リポジトリは `testharness.toml` と薄い呼び出し口だけを持つ（コードは写さない）。
+
+| リポジトリ | 呼び出し口 | suite | 備考 |
+|---|---|---|---|
+| Noesis | `./hub.sh tests …` | backend（pytest・JUnit）・e2e（`hub.sh e2e` ＋ Playwright の junit） | e2e は `NOESIS_E2E_NO_INSTALL=1` で `npm ci` をせず、`frontend/node_modules` の `cp -a` の写しを使う（常駐の node_modules を空にしない）。ポートは `NOESIS_E2E_PORT` へ自動 |
+| MediaForge | `./mf.sh tests …` | backend（pytest）・node（`node --test` の TAP） | GPU を使う試験は無い。時間待ちの 3 件は台帳で `quarantine`（期限つき・理由つき） |
+| SonicForge | `./sf.sh tests …` | backend（pytest） | GPU を使う試験は無い |
+
+- 道具の場所は環境変数 `TESTHARNESS_TOOL`（既定: 常駐の ControlDeck の `tools/testharness`）。python は各リポジトリの `.venv`（ControlDeck の `deck.sh tests` と同じく venv を作らない・PyPI へ取りに行かない）。
+- 台帳は `~/.local/share/testharness/<リポジトリ名>/`（Noesis・MediaForge・SonicForge・ControlDeck で別）。
+- **本体の直し**: 結果が無い実行（収集の失敗・時間切れ・中断）で、最後の行が `判定: 合格` と出ていた（終了コードは 1）。結果の無い実行では `判定: 不合格（実行が最後まで終わっていません…）` を出す。
+- 診断の「試験（台帳）」欄は `testharness_store` を 1 つだけ読む（既定 ControlDeck の台帳）。ほかのリポジトリの台帳は、その置き場を `testharness_store` に指定すれば同じ欄で読める（複数を同時に並べる画面は未実装）。

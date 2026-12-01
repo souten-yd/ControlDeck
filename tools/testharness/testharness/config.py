@@ -27,6 +27,7 @@ timeout = 60                     # この suite の上限（分。省略は [har
 ports = ["MY_PORT"]              # 空いた番号を取って、この名前の環境変数で渡す
 artifacts = ["test-results/**/*.zip"]   # 失敗のときに集めるファイル（cwd からの glob）
 strip_prefix = ["backend/"]      # 試験の引数の先頭がこれなら外す（cwd を変えるので）
+own_tmpdir = true                # false: TMPDIR を実行ごとの置き場へ差し替えない（Unix ソケットの経路が 100 字を超える試験など。{tmp} は使える）
 dump_on_timeout = true           # 上限で止める前に SIGABRT を送る（faulthandler が全スレッドのスタックを出す）
 [suite.backend.env]
 unset = ["CONTROL_DECK_CONFIG"]  # 外す変数。それ以外のキーは「追加する変数」
@@ -86,6 +87,7 @@ class Suite:
     artifacts: tuple[str, ...] = ()
     strip_prefix: tuple[str, ...] = ()
     dump_on_timeout: bool = False
+    own_tmpdir: bool = True
     rerun: dict = field(default_factory=dict)
     sweep_match: tuple[str, ...] = ()
 
@@ -168,7 +170,7 @@ def load(path: Path | None = None) -> Config:
             name=name, command=_strs(raw["command"], f"suite.{name}.command"), cwd=raw.get("cwd", "."), env_set={k: str(v) for k, v in env.items()},
             env_unset=unset, result=raw.get("result", "exit-code"), timeout=raw.get("timeout"), ports=_strs(raw.get("ports", []), "ports"),
             artifacts=_strs(raw.get("artifacts", []), "artifacts"), strip_prefix=_strs(raw.get("strip_prefix", []), "strip_prefix"),
-            dump_on_timeout=bool(raw.get("dump_on_timeout", False)), rerun=dict(raw.get("rerun", {})),
+            dump_on_timeout=bool(raw.get("dump_on_timeout", False)), own_tmpdir=bool(raw.get("own_tmpdir", True)), rerun=dict(raw.get("rerun", {})),
             sweep_match=_strs(raw.get("sweep", {}).get("match", []), "sweep.match"))
     if not suites:
         raise ConfigError(f"{path} に [suite.<名前>] がありません")
