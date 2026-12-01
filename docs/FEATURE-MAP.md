@@ -5,7 +5,7 @@
 画面・API・ファイル・オプション機能がどの機能にも属さない、2 つの機能が同じパスを持つ、などは `./deck.sh feature-map --check`（dev-check の 1 項目）が落とす。
 関数単位の地図は作らない。同じ内容は画面（ルートマップの「機能」）と `GET /api/v1/feature-map` でも引ける。
 
-- 機能: 34 件、画面: 29 本、API: 774 本、ファイル: 761 件、資料: 88 件、オプション機能: 31 件、ルートマップのルート: 134 本
+- 機能: 34 件、画面: 29 本、API: 774 本、ファイル: 761 件、資料: 89 件、オプション機能: 31 件、ルートマップのルート: 134 本
 - どの機能にも属さない: API 0・画面 0・ファイル 0・オプション機能 0（資料 1・backend の試験 7・E2E 27 は持ち主が決まらないだけで不合格にしない）
 
 ## 開発
@@ -58,7 +58,7 @@
 | Settings（`settings`） | `/settings`<br>`/settings/:section` | 4 | 13 | 0 | 12 | 0 | 1 |
 | ログイン・権限・監査（`auth-access`） | `/login` | 24 | 33 | 28 | 30 | 1 | 5 |
 | 通知（`alerts`） | - | 21 | 13 | 9 | 0 | 1 | 6 |
-| 画面の骨組み（`shell`） | `/` | 0 | 36 | 0 | 0 | 2 | 0 |
+| 画面の骨組み（`shell`） | `/` | 0 | 36 | 0 | 0 | 3 | 0 |
 
 ## 基盤
 
@@ -417,7 +417,7 @@ AI。GPU・メモリの貸し借り（Resource Broker・スケジューラ）
 
 - 画面: `/`（`frontend/src/pages/Dashboard.tsx`）
 - ファイル（36 件）: `frontend/src/`（5）、`frontend/src/api/`（2）、`frontend/src/components/`（10）、`frontend/src/constants/`（1）、`frontend/src/hooks/`（4）、`frontend/src/layouts/`（2）、`frontend/src/lib/`（9）、`frontend/src/pages/`（1）、`frontend/src/styles/`（1）、`frontend/src/types/`（1）
-- 資料: `docs/mobile-layout.md`、`docs/ui-ux-guidelines.md`
+- 資料: `docs/design-home-redesign.md`、`docs/mobile-layout.md`、`docs/ui-ux-guidelines.md`
 
 ### 基盤（起動・設定・DB）（`platform-core`）
 
