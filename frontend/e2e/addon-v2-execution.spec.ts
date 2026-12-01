@@ -1,9 +1,8 @@
 import { expect, test, type Page } from "@playwright/test";
-import { readFile } from "node:fs/promises";
+import { fakeAddonManifest, fakeAddonRunning } from "./support/fakeAddon";
 
 const username = process.env.CONTROL_DECK_E2E_USER;
 const password = process.env.CONTROL_DECK_E2E_PASSWORD;
-const manifestPath = new URL("../../tools/fake-addon/control-deck-addon.json", import.meta.url);
 
 async function login(page: Page) {
   await page.goto("/login");
@@ -36,13 +35,12 @@ test.afterEach(async ({ page }) => {
 test("executes remote Workflow, Agent, and scoped Context contributions", async ({ page, request }) => {
   test.setTimeout(120_000);
   test.skip(!username || !password, "CONTROL_DECK_E2E_USER/PASSWORD are required");
-  const fakeHealth = await request.get("http://127.0.0.1:9130/health").catch(() => null);
-  test.skip(!fakeHealth?.ok(), "the fake add-on service must be running on port 9130");
+  test.skip(!(await fakeAddonRunning(request)), "the fake add-on service must be running (CONTROL_DECK_E2E_FAKE_ADDON_URL, default port 9130)");
 
   const browserErrors: string[] = [];
   page.on("pageerror", (error) => browserErrors.push(error.message));
   page.on("console", (message) => message.type() === "error" && browserErrors.push(message.text()));
-  const manifest = JSON.parse(await readFile(manifestPath, "utf8")) as { host_capabilities: string[] };
+  const manifest = await fakeAddonManifest<{ host_capabilities: string[] }>();
   await login(page);
   await api(page, "/addons/fake-addon", "DELETE");
   expect((await api(page, "/addons", "POST", manifest)).status).toBe(201);

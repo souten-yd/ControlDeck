@@ -9,15 +9,16 @@
 
 ---
 
-## [未対応] main でも落ちる E2E が 5 件ある（根本）（2026-12-01）
-- **経緯**: ホームの作り直し 段 2（#819）のレビューで、全体の E2E の失敗を main（`origin/main`・v0.238 の後）と比べて分かった。同じ検証用インスタンス（`./deck.sh e2e`）で、main でも枝でも同じに落ちる。
-- **状況**: 次の 5 件が毎回落ちる（単独で流しても落ちる）。ホームの変更とは無関係。全体の E2E を関門にできず、新しい不具合を見落とす恐れがある。
-  - `addon-v2-ui.spec.ts`「renders v2 con… state without a host reload」
-  - `blank-screen.spec.ts`「a feature turning off redirects instead of rebuilding the router」
-  - `persistent-login.spec.ts`「persistent login survives restored browser context」（1280px・320px の 2 件）
-  - `workflow-runner.spec.ts`「approves a published workflow from the mobile public app」
-- **対処**: 未。1 件ずつ、落ち始めた PR を `git bisect` で探し、試験の古さか本当の不具合かを分けて直す。直すまでは、関門の E2E ではこの 5 件を「既知」として扱い、増えた失敗だけを見る。
-- **担当**: Claude。
+## [対応済み・一部残り] main でも落ちる E2E が 5 件ある（根本）（2026-12-01）
+- **経緯**: ホームの作り直し 段 2（#819）のレビューで、全体の E2E の失敗を main（v0.238 の後）と比べて分かった。ホームの変更とは無関係。
+- **原因（5 件とも試験の古さ。画面・backend の不具合ではなかった）**:
+  - `persistent-login`（2 件）: セッションの期限を 365 日から 30 日（`session_timeout_minutes` 既定）へ意図して変えた（#793 安全の直し）のに、試験が 364〜366 日を期待していた。29〜31 日へ直した。
+  - `blank-screen`: OpenCode は v2 だけで `/opencode` は `/opencode-v2` への転送になった（664e05d3）。試験は旧 feature `opencode` を切って `/opencode` を直接開いていた。切る feature を `opencode-v2` に、検証用インスタンスでは v2 が未導入でサーバーが直接の読み込みを 404 にするので、"/" を読んでから画面の中で移る形にし、転送が起きたこと（replaceState）も確かめる。
+  - `workflow-runner`: 承認の表示が「担当」から「承認者」へ変わった（フォームだけ「担当」）。試験の文言を直した。
+  - `addon-v2-ui`: 原因が 2 つ。① Add-on の項目名は英語を優先する決まり（5c9f75f2）なのに、試験が日本語の「テスト拡張」を探していた。② command palette は宣言された endpoint を実行し、route が無ければ通知だけを出す（同コミット）のに、試験は旧仕様の遷移を期待していた。さらに **偽の Add-on サービスの 9130 は、いまは本番の MediaForge（mediaforge-core）が使っている**ため、試験は偽サービスではなく MediaForge へ繋がり 502 になっていた（`/health` が通るだけで「起動している」と判定していた）。
+- **直し**: `./deck.sh e2e` が偽サービス（`tools/fake-addon`・`FAKE_ADDON_PORT`）を空きポートで起こして終了時に落とし、`CONTROL_DECK_E2E_FAKE_ADDON_URL` で渡す。`e2e/support/fakeAddon.ts` が宛先・manifest の base_url の差し替え・偽サービスの形の確認を持つ。
+- **残り**: 偽サービスがまともに動くようになって、同じ偽サービスを使う `addon-v2-embedded.spec.ts`（「未保存」の表示）と `addon-v2-execution.spec.ts`（「拡張機能のコンテキストアクション」のボタン）が別の理由で落ちると分かった（以前は MediaForge へ繋がっていた）。試験か画面の古さか未調査。
+- **担当**: Claude（fix/e2e-known-five）。
 
 ## [対応済み・一部残り] Nexarch・AI アシスタントの CLI が箱の外・host network で動いていた（監査 2・根本・急ぎ）（2026-11-30）
 - **経緯**: 2026-11-29 の全体の監査（指摘 2）と利用者の決定（Claude・Codex・OpenCode を箱で。外への通信は許可した宛先だけ・守る資料と秘密は見せない）。

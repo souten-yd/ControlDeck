@@ -41,13 +41,28 @@ test("a feature turning off redirects instead of rebuilding the router", async (
     const response = await route.fetch();
     const body = await response.json();
     if (Array.isArray(body.enabled_features)) {
-      body.enabled_features = body.enabled_features.filter((item: string) => item !== "opencode");
+      body.enabled_features = body.enabled_features.filter((item: string) => item !== "opencode-v2");
     }
     await route.fulfill({ response, body: JSON.stringify(body) });
   });
 
-  await page.goto("/opencode", { waitUntil: "domcontentloaded" });
+  // OpenCode は v2 だけ（/opencode は /opencode-v2 への転送）なので、切るのは opencode-v2。
+  // 検証用インスタンスでは OpenCode v2 が未導入で、サーバーが /opencode-v2 の直接の読み込みを 404 にする
+  // （main.py の系列ごとの gate）。見たいのは画面側の遷移なので、"/" を読んでから画面の中で移る。
+  await page.goto("/", { waitUntil: "domcontentloaded" });
   await page.waitForTimeout(1500);
+  // 転送が本当に起きたこと（router が replaceState で "/" へ戻した）を記録して確かめる。移れていないだけで通さない。
+  await page.evaluate(() => {
+    const replaced: string[] = [];
+    (window as unknown as { __replaced: string[] }).__replaced = replaced;
+    const original = history.replaceState.bind(history);
+    history.replaceState = (data, unused, url) => { replaced.push(String(url)); original(data, unused, url); };
+    history.pushState({}, "", "/opencode-v2");
+    dispatchEvent(new PopStateEvent("popstate"));
+  });
+  await page.waitForTimeout(1500);
+  const replaced = await page.evaluate(() => (window as unknown as { __replaced: string[] }).__replaced);
+  expect(replaced.some((url) => new URL(url, "http://x").pathname === "/")).toBe(true);
   expect(new URL(page.url()).pathname).toBe("/");
   const length = await page.evaluate(() => document.getElementById("root")!.innerHTML.length);
   expect(length).toBeGreaterThan(500);
