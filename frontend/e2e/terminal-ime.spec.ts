@@ -1,3 +1,4 @@
+import { useDomRenderer } from "./support/terminalRenderer";
 import { createHash } from "node:crypto";
 import { expect, test, type Page } from "@playwright/test";
 
@@ -15,7 +16,7 @@ const connectOwnedSession = async (page: Page, sessionId: string): Promise<void>
   if (!ownedSessions.get(page)?.has(sessionId)) {
     throw new Error(`Refusing to connect an unowned terminal session: ${sessionId}`);
   }
-  const row = page.locator("li").filter({ hasText: `#${sessionId}` });
+  const row = page.locator("li").filter({ hasText: `#${sessionId.slice(0, 6)}` });
   await expect(row).toHaveCount(1);
   await row.getByRole("button", { name: "Connect", exact: true }).click();
 };
@@ -138,6 +139,7 @@ async function openTerminal(page: Page): Promise<void> {
   await page.addInitScript(() => {
     localStorage.setItem("control-deck:terminal-geometry-debug", "1");
   });
+  await useDomRenderer(page);
   await page.goto("/terminal");
   await expect(page.getByLabel("ユーザー名")).toBeVisible();
   await page.getByLabel("ユーザー名").fill(username!);
@@ -779,8 +781,11 @@ test.describe("terminal mobile IME and geometry", () => {
     expect(after.history.resumeReady).toBe(before.resumeReady + 1);
     expect(after.history.historyReset).toBe(before.historyReset);
     expect(after.history.replayBytes).toBe(before.replayBytes);
-    expect(after.bufferText.match(/RESUME-BEFORE/g)?.length).toBe(1);
-    expect(after.bufferText.match(/RESUME-DURING/g)?.length).toBe(1);
+    // 出力の行（行がその言葉で終わるもの）を数える。打ったコマンドの行にも同じ言葉があり、長いプロンプト（user@host）だと
+    // コマンドの行が折り返して本文の数え方が揺れる。出力の行はその言葉で終わる（待ちの出力はプロンプトの後ろに続く）。
+    const outputRows = after.bufferText.split("\n").map((row) => row.trimEnd());
+    expect(outputRows.filter((row) => row.endsWith("RESUME-BEFORE"))).toHaveLength(1);
+    expect(outputRows.filter((row) => row.endsWith("RESUME-DURING"))).toHaveLength(1);
   });
 
   test("journal range miss falls back to one bounded reset", async ({ page }) => {
@@ -801,7 +806,7 @@ test.describe("terminal mobile IME and geometry", () => {
   test("full page reload creates a new client and performs initial replay", async ({ page }) => {
     const sessionId = await page.locator("[data-terminal-header] select").inputValue();
     await page.reload();
-    const sessionRow = page.locator("li").filter({ hasText: `#${sessionId}` });
+    const sessionRow = page.locator("li").filter({ hasText: `#${sessionId.slice(0, 6)}` });
     await expect(sessionRow).toBeVisible();
     await sessionRow.getByRole("button", { name: "Connect", exact: true }).click();
     await expect(page.locator("[data-terminal-root]")).toBeVisible();
@@ -926,7 +931,7 @@ test.describe("terminal mobile IME and geometry", () => {
     const secondSession = await created.json() as { id: string };
     rememberOwnedSession(page, secondSession.id);
     await page.reload();
-    const secondRow = page.locator("li").filter({ hasText: `#${secondSession.id}` });
+    const secondRow = page.locator("li").filter({ hasText: `#${secondSession.id.slice(0, 6)}` });
     await secondRow.getByRole("button", { name: "Connect", exact: true }).click();
     await expect.poll(() => page.evaluate(() => window.__controlDeckTerminalTest?.connectionState().state)).toBe("LIVE");
     const secondBuffer = await page.evaluate(() =>
@@ -1140,7 +1145,7 @@ test.describe("terminal mobile IME and geometry", () => {
     expect(layout.bodyBottom).toBeLessThanOrEqual(layout.helperTop + 1);
     expect(layout.hostBottom).toBeLessThanOrEqual(layout.helperTop + 1);
     expect(layout.screenBottom).toBeLessThanOrEqual(layout.helperTop + 2);
-    expect(layout.helperHeight).toBe(40);
+    expect(layout.helperHeight).toBe(48); // h-12（補助キーの高さ。2026-07-21 d359131a で 40 から広げた）
     expect(layout.textareaCount).toBe(1);
     expect(Math.max(...layout.rowHeights) - Math.min(...layout.rowHeights)).toBeLessThanOrEqual(0.01);
     expect(Math.max(...layout.rowGaps) - Math.min(...layout.rowGaps)).toBeLessThanOrEqual(0.01);
@@ -1260,10 +1265,12 @@ test("desktop copy and remount keep one terminal instance", async ({ browser }) 
     await textarea.press("Enter");
     await expect(page.locator(".xterm-rows")).toContainText("DESKTOP_DONE");
 
-    await page.getByRole("button", { name: "コピー" }).first().click();
-    await expect(page.getByRole("heading", { name: "コピー" })).toBeVisible();
-    await expect(page.locator("textarea[readonly]")).toContainText("DESKTOP_DONE");
-    await page.getByRole("button", { name: "閉じる", exact: true }).click();
+    // コピーは「文字を選んでコピー」の全画面（c9ebac3b, 2026-11-17）。中身は pre に出る。
+    await page.getByRole("button", { name: "文字を選んでコピー" }).first().click();
+    const copyDialog = page.getByRole("dialog", { name: "文字を選んでコピー" });
+    await expect(copyDialog).toBeVisible();
+    await expect(copyDialog.locator("pre")).toContainText("DESKTOP_DONE");
+    await copyDialog.getByRole("button", { name: "閉じる", exact: true }).click();
 
     await page.getByRole("button", { name: "ターミナルを閉じる" }).click();
     await expect(page.locator(".xterm-helper-textarea")).toHaveCount(0);

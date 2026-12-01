@@ -406,6 +406,7 @@ function DebugFlagsSettings() {
 function HomeLookSettings() {
   const newHome = useUxPrefs((s) => s.newHome);
   const celebrate = useUxPrefs((s) => s.homeCelebrate);
+  const testFailures = useUxPrefs((s) => s.homeTestFailures);
   const set = useUxPrefs((s) => s.set);
   return (
     <SettingsCard testId="home-look-settings" title="新しいホーム" description="1 画面で状態・要対応・GPU とモデル・ニュースを見渡せる新しいホームです。切にすると今までのホームに戻せますが、次の版で旧い画面はなくなります（この端末に保存します）。">
@@ -413,6 +414,8 @@ function HomeLookSettings() {
         <SwitchRow label="新しいホームを使う" hint="既定は入です。次の版で旧い画面はなくなります。" checked={newHome} onChange={(v) => set({ newHome: v })} ariaLabel="新しいホーム" data-testid="new-home-switch" />
         <SwitchRow label="ホームの祝い" hint="要対応が 0 になったとき、ジョブが終わったときに、小さな粒がはじけます（10 秒に 1 回まで。「控えめ」の動きでは出ません）。"
           checked={celebrate} onChange={(v) => set({ homeCelebrate: v })} ariaLabel="ホームの祝い" data-testid="home-celebrate-switch" />
+        <SwitchRow label="試験の失敗をホームに出す" hint="この変更で新しく落ちた試験・期限切れの隔離・3 日動かない失敗を、ホームの「要対応」に出します（既定は入。切っても診断の「試験」欄では見られます）。"
+          checked={testFailures} onChange={(v) => set({ homeTestFailures: v })} ariaLabel="試験の失敗をホームに出す" data-testid="home-test-failures-switch" />
       </SettingRows>
     </SettingsCard>
   );

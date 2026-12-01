@@ -17,7 +17,7 @@
 #   ./deck.sh disable-desktop     リモートデスクトップを無効化
 #   ./deck.sh test         バックエンドテスト実行
 #   ./deck.sh e2e [spec]   本番とは別の検証用インスタンスを起こして画面の E2E を実行
-#   ./deck.sh tests run [--suite backend|e2e|all] [--timeout 分] [-- 試験の引数]  囲い（scope）・上限・ポート・掃除つきで流して台帳へ記録（sweep|report|suites もある）
+#   ./deck.sh tests run [--suite backend|e2e|all] [--timeout 分] [-- 試験の引数]  囲い（scope）・上限・ポート・掃除つきで流して台帳へ記録（sweep|report|suites|failures|triage|quarantine|fixed|status|gate もある。`--base` は main を流す）
 #   ./deck.sh test-catalog テストの目録 docs/test-catalog.md を作り直す（手書きの説明は残る。venv は作らない）
 #   ./deck.sh route-map   情報の伝達ルートの地図 docs/ROUTE-MAP.md を backend/app/route_map.py から作り直す（手で編集しない）
 #   ./deck.sh feature-map  機能の地図 docs/FEATURE-MAP.md を backend/app/feature_map.py とコードから作り直す（手で編集しない。--check でずれの検査）
@@ -680,8 +680,12 @@ server:
   host: 127.0.0.1
   port: $port
 data_dir: $work/data
+testharness_store: $work/testharness-store
 codedev_dir: $work/CodeDEV
 git_apps_dir: $work/apps
+# 検証用インスタンスは機械の tmux を本番と共有し、本番のセッションも上限に数えられる。端末の spec が新しく作れるよう広げる（2026-12-01）
+terminal:
+  max_sessions: 100
 YAML
   local password; password="$("$VENV/bin/python" -c 'import secrets; print(secrets.token_urlsafe(18))')"
   cleanup_e2e() {
@@ -695,7 +699,9 @@ YAML
   # 届かず、server が残ってポートを持ったままになる。
   (
     cd "$REPO_ROOT/backend"
-    exec env -u CONTROL_DECK_DB_URL CONTROL_DECK_CONFIG="$work/config.yaml" CONTROL_DECK_ISOLATED=1 \
+    # 試験の台帳の見本は、test-ledger の spec を流すときだけ入れる（ほかの spec のホームの「要対応」を増やさない）
+    seed_ledger=0; case "$*" in *test-ledger*) seed_ledger=1 ;; esac
+    exec env -u CONTROL_DECK_DB_URL CONTROL_DECK_CONFIG="$work/config.yaml" CONTROL_DECK_ISOLATED=1 CONTROL_DECK_SEED_TEST_LEDGER="$seed_ledger" \
       "$VENV/bin/python" -m app.server >"$work/server.log" 2>&1
   ) &
   E2E_PID=$!

@@ -1,7 +1,17 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 
 const username = process.env.CONTROL_DECK_E2E_USER;
 const password = process.env.CONTROL_DECK_E2E_PASSWORD;
+
+// サンプルブックの入口: 480px 以上は専用ボタン、それより狭いと「Workflow menu」の「サンプルブック」（Workflows.tsx の narrow）。
+async function openSampleBook(page: Page) {
+  // 画面の幅で決める（読み込み直後の isVisible は描画前で偽になる）。narrow は max-width: 479px。
+  if ((page.viewportSize()?.width ?? 0) >= 480) await page.getByTitle("サンプルワークフロー集とノードリファレンス").click();
+  else {
+    await page.getByRole("button", { name: "Workflow menu" }).click();
+    await page.getByRole("menuitem", { name: /サンプルブック/ }).click();
+  }
+}
 
 test("previews a runnable differentiator sample and exposes complete node docs", async ({ page }) => {
   test.setTimeout(60_000);
@@ -27,13 +37,14 @@ test("previews a runnable differentiator sample and exposes complete node docs",
     return { samples: await samplesResponse.json(), nodes: await nodesResponse.json() };
   });
   expect(contracts.samples.length).toBeGreaterThanOrEqual(19);
-  expect(contracts.nodes.length).toBeGreaterThanOrEqual(62);
+  // 62 番目の code.agent は OpenCode の機能が有効なときだけ登録される（nodes.py）。入れていない検証用インスタンスでは 61。
+  expect(contracts.nodes.length).toBeGreaterThanOrEqual(61);
   for (const node of contracts.nodes) {
     expect(node.documentation.recipes.length).toBeGreaterThanOrEqual(2);
     expect(node.documentation.representative_errors.length).toBeGreaterThan(0);
   }
 
-  await page.getByTitle("サンプルワークフロー集とノードリファレンス").click();
+  await openSampleBook(page);
   const book = page.getByRole("dialog", { name: "サンプルブック" });
   await expect(book).toBeVisible();
   await book.getByRole("button", { name: "Workflow IDE" }).evaluate((button: HTMLButtonElement) => button.click());
@@ -77,7 +88,7 @@ test("previews a runnable differentiator sample and exposes complete node docs",
 
     await page.setViewportSize({ width: 1280, height: 800 });
     await page.goto("/workflows");
-    await page.getByTitle("サンプルワークフロー集とノードリファレンス").click();
+    await openSampleBook(page);
     const desktopBook = page.getByRole("dialog", { name: "サンプルブック" });
     await desktopBook.getByRole("button", { name: "ノードリファレンス" }).click();
     await desktopBook.getByRole("button", { name: /配列バッチ化/ }).click();

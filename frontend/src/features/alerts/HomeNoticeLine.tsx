@@ -9,7 +9,7 @@ import { Link } from "react-router-dom";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { api } from "../../api/client";
 import { countRender } from "../../lib/debugFlags";
-import { refreshHomeSummary, selectAttention, useHomeSummary } from "../../api/homeSummary";
+import { refreshHomeSummary, useAttentionSelect, useHomeSummary } from "../../api/homeSummary";
 import { Marquee } from "../../components/Marquee";
 
 export type NoticeLevel = "error" | "warning" | "attention" | "info";
@@ -51,7 +51,7 @@ function HomeNoticeLineBase() {
   useEffect(() => countRender("HomeNoticeLine"));
   const qc = useQueryClient();
   // データ源は要約の attention 区画
-  const summary = useHomeSummary(selectAttention);
+  const summary = useHomeSummary(useAttentionSelect());
   const data = summary.data;
   const dismiss = useMutation({
     mutationFn: (key: string) => api("/home-notices/dismiss", { method: "POST", json: { key } }),

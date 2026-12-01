@@ -1,8 +1,9 @@
 /** 新しいホーム（ホームの作り直し 段 3・4・docs/design-home-redesign.md・見本 docs/ui-mock-home/）。
  *  データは useHomeSummary（要約 1 本）とメトリクスの WebSocket・グラフの種だけ。新しい取得は増やさない。
  *  段 4 で既定にした（設定 → 表示「新しいホーム」を切にした端末だけ旧い Dashboard.tsx。1 リリースだけ残し、次の版で消す）。 */
-import { useEffect, useRef } from "react";
-import { selectAttention, selectRuntimes, useHomeApprovalsSync, useHomeSummary } from "../../api/homeSummary";
+import { useEffect, useMemo, useRef } from "react";
+import { filterAttention, selectRuntimes, useHomeApprovalsSync, useHomeSummary, type HomeSummary } from "../../api/homeSummary";
+import { useUxPrefs } from "../../stores/uxPrefs";
 import { ExpertSwitch } from "../../components/ExpertSwitch";
 import { PageHeader } from "../../components/PageHeader";
 import { countRender } from "../../lib/debugFlags";
@@ -16,9 +17,9 @@ import { SystemCard } from "./SystemCard";
 import { usePauseWhenHidden } from "./useHomeLive";
 import "./home.css";
 
-const selectState = (s: Parameters<typeof selectAttention>[0]) => {
+const selectStateFor = (showTests: boolean) => (s: HomeSummary) => {
   if (!s.sections.attention && !s.sections.runtimes) return "loading";
-  if ((selectAttention(s)?.total ?? 0) > 0) return "attention";
+  if ((filterAttention(s.sections.attention, showTests)?.total ?? 0) > 0) return "attention";
   return (selectRuntimes(s)?.endpoints ?? []).some((e) => e.busy > 0) ? "ok" : "idle";
 };
 
@@ -32,7 +33,8 @@ export default function NewHomePage() {
   useHomeApprovalsSync();           // 殻の承認の 30 秒ごとの取り直しを、ホームを開いている間は要約の値で代える
   const root = useRef<HTMLDivElement>(null);
   usePauseWhenHidden(root);         // 画面が隠れたら CSS の動きを全部止める（数字の rAF は Count が止める・取得は要約が止める）
-  const state = useHomeSummary(selectState).data ?? "loading";
+  const showTests = useUxPrefs((s) => s.homeTestFailures);
+  const state = useHomeSummary(useMemo(() => selectStateFor(showTests), [showTests])).data ?? "loading";
   return (
     <div className="hm" ref={root} data-testid="new-home">
       <PageHeader title="Home" className="mb-0" actions={<><LiveState /><ExpertSwitch /></>} />

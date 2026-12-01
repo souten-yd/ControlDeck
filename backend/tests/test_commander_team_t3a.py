@@ -45,6 +45,15 @@ with open(REC, "a") as f:
     f.write(json.dumps({"kind": KIND, "argv": args, "cwd": os.getcwd(), "env": {
         k: os.environ.get(k) for k in ("CLAUDE_CONFIG_DIR", "CODEX_HOME", "SECRET_FROM_PARENT")}}) + "\n")
 REPORT = "完了報告: 画面を作った\n変更ファイル: src/a.py\n試験: pytest 12 件合格\n確認: pytest -q → 12 passed\n残り: なし"
+
+def _reset_in_two_hours() -> str:
+    """上限の文言の「resets 10:20pm」を、いまから 2 時間後の東京の時刻で作る（固定の時刻だと 22:20 を過ぎると過去になり落ちた。2026-12-01）。"""
+    from datetime import datetime, timedelta
+    from zoneinfo import ZoneInfo
+
+    at = datetime.now(ZoneInfo("Asia/Tokyo")) + timedelta(hours=2)
+    return at.strftime("%I:%M%p").lstrip("0").lower()
+
 def out(o):
     print(json.dumps(o, ensure_ascii=False), flush=True)
 text = "終わりました" if MODE == "noreport" else REPORT
@@ -58,7 +67,7 @@ if KIND == "claude":
     if MODE == "fail":
         sys.stderr.write("boom-stderr\n"); sys.exit(1)
     if MODE in ("limit", "limit_unknown"):
-        msg = "5-hour limit reached ∙ resets 10:20pm (Asia/Tokyo)" if MODE == "limit" else "Claude AI usage limit reached"
+        msg = f"5-hour limit reached ∙ resets {_reset_in_two_hours()} (Asia/Tokyo)" if MODE == "limit" else "Claude AI usage limit reached"
         out({"type": "result", "subtype": "error", "is_error": True, "result": msg}); sys.exit(1)
     out({"type": "result", "subtype": "success", "is_error": False, "result": text, "total_cost_usd": 0.25,
          "usage": {"input_tokens": 100, "output_tokens": 50}})

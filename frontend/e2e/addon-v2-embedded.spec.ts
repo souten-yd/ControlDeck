@@ -1,4 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
+import { resolve } from "node:path";
+import { ensureProjectLabProject } from "./support/dataDir";
 import { fakeAddonManifest, fakeAddonRunning } from "./support/fakeAddon";
 
 const username = process.env.CONTROL_DECK_E2E_USER;
@@ -85,21 +87,30 @@ test("embedded Add-on Bridge preserves host authority and lifecycle UX", async (
   await embedded.getByRole("button", { name: "Show notification" }).click();
   await expect(page.getByText("Fake Add-on: Bridge notification")).toBeVisible();
   await embedded.getByRole("button", { name: "Toggle unsaved" }).click();
-  await expect(page.getByText("未保存", { exact: true })).toBeVisible();
+  await expect(page.getByText("処理中", { exact: true })).toBeVisible();
   await embedded.getByRole("button", { name: "Toggle unsaved" }).click();
-  await expect(page.getByText("未保存", { exact: true })).toHaveCount(0);
+  await expect(page.getByText("処理中", { exact: true })).toHaveCount(0);
 
   await embedded.getByRole("button", { name: "Pick file" }).click();
   const fileDialog = page.getByText("Fake Add-onへ渡すファイル").locator("xpath=ancestor::div[contains(@class,'fixed')]");
-  await fileDialog.getByRole("button", { name: "/data1tb/ControlDeck/app", exact: true }).click();
+  // 選べる根は設定による（本番は許可ルートに作業場所そのもの、検証用インスタンスは /data1tb などのマウント根だけ）。
+  // この作業場所（リポジトリ直下の AGENTS.md）まで、見えている根から 1 段ずつ降りる。
+  const repoRoot = resolve(process.cwd(), "..");
+  const exactRoot = fileDialog.getByRole("button", { name: repoRoot, exact: true });
+  if (await exactRoot.isVisible().catch(() => false)) {
+    await exactRoot.click();
+  } else {
+    const mount = ["/data1tb", "/data2tb"].find((root) => repoRoot.startsWith(`${root}/`))!;
+    await fileDialog.getByRole("button", { name: mount, exact: true }).click();
+    for (const segment of repoRoot.slice(mount.length + 1).split("/")) {
+      await fileDialog.getByRole("button", { name: new RegExp(`^${segment.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(\\s|$)`) }).click();
+    }
+  }
   await fileDialog.getByRole("button", { name: "AGENTS.md", exact: true }).click();
   await expect(embedded.locator("#picker-state")).toContainText("File grant:");
   await expect(embedded.locator("#picker-state")).not.toContainText("/data1tb/");
 
-  const projects = await page.evaluate(async () => {
-    const response = await fetch("/api/v1/project-lab/projects", { credentials: "same-origin" });
-    return await response.json() as Array<{ id: string; name: string }>;
-  });
+  const projects = await ensureProjectLabProject(page.request);
   expect(projects.length).toBeGreaterThan(0);
   await embedded.getByRole("button", { name: "Pick project" }).click();
   const projectDialog = page.getByRole("dialog", { name: "Fake Add-onへ渡すプロジェクト" });

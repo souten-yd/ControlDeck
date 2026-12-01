@@ -39,6 +39,14 @@ test("long-running app remains readable without status or action overlap in dark
   });
 
   await login(page);
+  // 検証用インスタンスは空なので、見る対象のアプリは試験の中で作る（本番の既存アプリに頼らない）。
+  const created = await page.request.post("/api/v1/apps", {
+    headers: { "X-Requested-With": "ControlDeck" },
+    data: { name: "FrameDeck", application_type: "url_shortcut", url: "https://example.test" },
+  });
+  expect(created.status()).toBe(201);
+  const appId = (await created.json() as { id: number }).id;
+  try {
   for (const viewport of [{ width: 1280, height: 800 }, { width: 320, height: 720 }]) {
     await page.setViewportSize(viewport);
     await page.goto("/apps");
@@ -87,5 +95,8 @@ test("long-running app remains readable without status or action overlap in dark
     expect(geometry.runtimeRight).toBeLessThanOrEqual(geometry.actionsLeft);
     expect(geometry.right).toBeLessThanOrEqual(viewport.width + 0.5);
     expect(geometry.height).toBeLessThanOrEqual(150);
+  }
+  } finally {
+    await page.request.delete(`/api/v1/apps/${appId}`, { headers: { "X-Requested-With": "ControlDeck" } });
   }
 });

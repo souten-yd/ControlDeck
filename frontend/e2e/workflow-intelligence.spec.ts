@@ -52,7 +52,7 @@ test("diagnoses, previews and selectively applies a workflow patch at 320 and 12
   try {
     await page.goto(`/workflows/${workflowId}`);
     await page.getByRole("button", { name: "More" }).click();
-    await page.getByRole("menuitem", { name: "Project Intelligence" }).click();
+    await page.getByRole("menuitem", { name: "診断レポート" }).click();
     const panel = page.getByRole("dialog", { name: "Project Intelligence" });
     await expect(panel).toBeVisible();
     await expect(panel.getByText("失敗を診断")).toBeVisible();
@@ -76,7 +76,8 @@ test("diagnoses, previews and selectively applies a workflow patch at 320 and 12
     await page.locator(".react-flow__node").filter({ hasText: "Runtime自動選択" }).click();
     await expect(page.locator("#node-config-route-strategy")).toHaveValue("balanced");
     await page.getByRole("dialog", { name: "AI Runtime Route" }).getByRole("button", { name: "閉じる" }).click();
-    await page.getByRole("button", { name: "Intelligence" }).click();
+    await page.getByRole("button", { name: "More" }).click();
+    await page.getByRole("menuitem", { name: "診断レポート" }).click();
     const desktopPanel = page.getByRole("dialog", { name: "Project Intelligence" });
     await expect(desktopPanel.getByLabel("診断endpoint").locator("option")).not.toHaveCount(1);
     const desktopLayout = await page.evaluate(() => ({ viewport: innerWidth, document: document.documentElement.scrollWidth }));

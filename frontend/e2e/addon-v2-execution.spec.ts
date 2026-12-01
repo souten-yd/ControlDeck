@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { ensureProjectLabProject } from "./support/dataDir";
 import { fakeAddonManifest, fakeAddonRunning } from "./support/fakeAddon";
 
 const username = process.env.CONTROL_DECK_E2E_USER;
@@ -121,6 +122,7 @@ test("executes remote Workflow, Agent, and scoped Context contributions", async 
     await library.getByRole("button", { name: "閉じる" }).click();
 
     await page.setViewportSize({ width: 1280, height: 800 });
+    await ensureProjectLabProject(page.request);
     await page.goto("/project-lab");
     const contextMenu = page.getByRole("button", { name: "拡張機能のコンテキストアクション" });
     await expect(contextMenu).toBeVisible();

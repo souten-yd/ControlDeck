@@ -108,3 +108,26 @@
 実測で分かったこと: この開発環境（Claude の Bash）は SIGHUP・SIGINT・SIGTERM を**ブロックしたまま**子を起こす（`/proc/self/status` の SigBlk）。ブロックは exec をまたいで子へ引き継がれるので、ここから起こした試験の補助は SIGTERM を受けられず、親の pytest が止まっても残っていた。これが「SIGTERM で止まらない」の根本。囲いは子の起動直後に既定へ戻す。
 
 T1 でやっていないこと: 失敗の振り分け（流し直し・main との比較。`rerun` は設定の形と組み立てだけ）・失敗の台帳（T2）・目録の照合（T3）・Noesis・MediaForge・SonicForge の `testharness.toml`・画面（T4）。MediaForge の試験の子の元の不具合は別のリポジトリ（報告の「MediaForge で直すこと」）。
+
+## 7. T2 の実装の状況（2026-12-01）
+
+実装済み（`feat/test-harness-t2`）。道具（`tools/testharness/testharness/triage.py`・`cli.py`・`ledger.py`）は汎用のまま（標準ライブラリだけ・ControlDeck の `app` を import しない）。
+
+**振り分けの規則**（`tests run` の終わりに自動。失敗した試験ごと）:
+1. **流し直し 1 回**: 失敗した試験だけを suite の `rerun` で 1 回流す（`ids`＝pytest の node id へ直して引数・`grep`＝`--grep`・無指定＝丸ごと）。通れば `flaky`（揺れ）。流し直しの実行は台帳に `kind=rerun` で残り、最新の実行には数えない。
+2. **main と比べる**（`[harness] base_branch`・既定 main）: 同じ試験の main の最新の結果（台帳。`kind=run|base` の main の実行）。落ちる→`pre_existing`（前から）／通る・main の全部の実行に無い（足された試験）→`new_here`（この変更で新しく落ちた）／無い・古い（`base_stale_days`＝3 日）・絞り込みの実行にしか無い→`unknown`。現在のブランチが main のときの失敗は `pre_existing`。
+3. `unknown` の suite は **main で流す仕事を `pending` へ積む**（自動では流さない）。`tests run --base [--suite 名]` が `origin/<base>`（無ければ `<base>`）を一時の git worktree へ取り出して流し、結果を `kind=base`・branch=main で台帳へ残す（振り分けはしない。`base_links` の置き場は symlink で借り、終わりに symlink を先に外してから worktree を消す＝借りた置き場の中身を消さない）。流した後は `tests gate` で判定し直す。
+4. 指紋（`suite:指紋`。誤りの文が無ければ試験 id から）ごとに失敗の台帳 1 行（20 件が同じ誤りなら 1 行）。
+
+**失敗の台帳**（同じ SQLite の表 `failures`）: 状態 `new`→`triaged`（担当・メモ）→`quarantined`（期限つき・既定 7 日・理由必須・0 日以下は断る）→`fixed`（直した commit）。fixed の指紋がまた落ちたら `new` へ開き直す（`reopen_count`）。CLI: `tests failures [--open]`・`tests triage <id> --owner … --note …`・`tests quarantine <id> --days N --reason …`・`tests fixed <id> --commit …`。
+
+**関門の判定**（`tests run` の最後の行と終了コード。`tests gate` で判定し直し）: 「この変更で新しく落ちた 0・判定できない（main の結果なし）0・揺れの新顔（未 triage の揺れ）0・期限切れの隔離 0」なら `判定: 合格`（終了 0）。前からの失敗・期限内の隔離・triage 済みの揺れは通す（失敗した試験があっても 0）。それ以外は `判定: 不合格（理由）`（終了 1）。時間切れ 124・中断 130・実行の失敗（収集の失敗など）は従来どおり。**main の結果が無いと判定できず不合格にする**（新旧を推測で通さない）→ 報告に出る `tests run --base` を流す。
+
+**要約**: `tests status [--json]`（最新の実行・新しい失敗・揺れの上位・期限の近い／切れた隔離・3 日動かない失敗・main の待ち）。
+
+**ControlDeck**:
+- 診断の「試験（台帳）」欄（`GET /diagnostics/test-ledger`・管理者）。台帳の置き場は設定 `testharness_store`（既定 `~/.local/share/testharness/ControlDeck/`。ControlDeck の data_dir ではない）を **読み取り専用**で開く（`diagnostics/testledger.py`。道具の `triage.status` を使い、台帳の更新時刻が変わるか 15 秒で作り直す）。失敗を押すとログ・trace・画面写真のパス。ログの本文は `GET /diagnostics/test-ledger/artifacts/<id>` が、台帳に載り成果物の置き場の下にあるファイルだけ返す（外は 403）。要対応（新しい失敗・期限切れ・放置）は既定で出し、揺れの上位・期限の近い隔離・main の待ちはエキスパート。
+- ホームの要対応（`tests:` の行）: 「この変更で新しく落ちた」（エラー）・「期限切れの隔離」（警告）・「3 日動かない失敗」（注意）を、診断と同じ台帳から `home_notice._collect` が足す（settings.manage の持ち主だけ・要約の attention 区画のキャッシュに乗る）。**出す・出さないは端末ごとの設定**（設定 → 表示と操作 → 新しいホーム「試験の失敗をホームに出す」・既定は入）で、画面が `tests:` の行と件数を外す。
+- 検証用インスタンス（`./deck.sh e2e`）は `testharness_store` を作業場所へ向け、spec 名に `test-ledger` を含めて流すときだけ見本の台帳（`devdata.seed_test_ledger`）を入れる（ほかの spec のホームの要対応を増やさないため）。
+
+**やっていないこと・限界**: Claude のセッションの始まりに「直していない失敗 N 件」を出す仕組み（T3 以降）。`tests run --base` の E2E は worktree に node_modules が要る（`base_links` で借りる）ため実機で未確認。流し直しは backend が pytest の node id（ファイルが見つからない id はそのまま渡す）。目録（T3）・Noesis・MediaForge・SonicForge の toml・専用画面（T4）は未着手。
