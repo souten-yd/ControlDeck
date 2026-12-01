@@ -1,10 +1,10 @@
-# 統合ナレッジ基盤の計画（ControlDeck × QnapNewsHub）
+# 統合ナレッジ基盤の計画（ControlDeck × Noesis）
 
-2026-11-25 作成。利用者の構想「QnapNewsHub × ControlDeck 統合ナレッジ基盤」（ニュース・Web 調査・Deep Research・論文・GitHub・Hugging Face・特許・規格・メモ・生成物を共通の知識として持ち、多方向・多階層のグラフ検索〔MPKR〕を主にする）をもとに、**既存の実装を棚卸しした上で**採用・不採用を決めた計画。実装は **QnapNewsHub の完成（ニュースの計画の v1.0）の後**に始める（利用者の決定）。ただし土台が同じ部分は QnapNewsHub の残りの段で汎用に作る（下の 4 章）。
+2026-11-25 作成。利用者の構想「Noesis × ControlDeck 統合ナレッジ基盤」（ニュース・Web 調査・Deep Research・論文・GitHub・Hugging Face・特許・規格・メモ・生成物を共通の知識として持ち、多方向・多階層のグラフ検索〔MPKR〕を主にする）をもとに、**既存の実装を棚卸しした上で**採用・不採用を決めた計画。実装は **Noesis の完成（ニュースの計画の v1.0）の後**に始める（利用者の決定）。ただし土台が同じ部分は Noesis の残りの段で汎用に作る（下の 4 章）。
 
 収集の拡張（API・論文・政府統計・暗号資産・知識グラフ誘導の収集・保存の段 L0〜L4）の採否は 8 章。
 
-関連: `docs/PLAN-knowledge-platform.md`・`docs/HANDOFF-knowledge-platform.md`（ControlDeck の知識基盤）、QnapNewsHub の `docs/ARCHITECTURE.md`・`docs/HANDOFF.md`。
+関連: `docs/PLAN-knowledge-platform.md`・`docs/HANDOFF-knowledge-platform.md`（ControlDeck の知識基盤）、Noesis の `docs/ARCHITECTURE.md`・`docs/HANDOFF.md`。
 
 ## 1. 棚卸し（origin/main・2026-11-25）
 | 既にあるもの | 中身 | 使い方 |
@@ -16,12 +16,12 @@
 | エッセンス `knowledge/essence.py` | 8 種の要素をローカルモデルで、原文と一字一句照合、model_inference・unreviewed で保存 | 「AI 推論と原文の区別」の手本。論文・ニュースにも広げる |
 | 取り込み `ingest.py`・`pdf_ingest.py`・`sources.py` | PDF・図表の VLM 記述・OpenAlex（論文の書誌）・EPO・USPTO・RSS・GDELT | 論文の構造化はここを伸ばす |
 | 機密 `standards_license.py`・search_all | 規格の利用判定（fail-closed）、クラウドへ会話外の confidential を出さない | **全部の派生データに引き継ぐ** |
-| QnapNewsHub | 記事・物（entities）・facts（claims）・イベント・集計・取り出しの版・Write Coordinator・お休み・署名つき更新 | 公開情報の正本の候補 |
+| Noesis | 記事・物（entities）・facts（claims）・イベント・集計・取り出しの版・Write Coordinator・お休み・署名つき更新 | 公開情報の正本の候補 |
 | **無いもの** | Deep Research・GitHub 調査・Web 調査の**結果の保存**（返すだけ。会話の出典に残るだけ）、arXiv の取り込み、GitHub・Hugging Face の構造化、3 ホップ以上の探索、検索の比較評価 | この計画で作る |
 
 ## 1.5 決定: 案 C「QNAP リサーチハブを正本にし、ControlDeck に複製を持つ」（2026-11-25 利用者）
 比べた案（A 今の計画・B 全部を QNAP で毎回問い合わせ・C QNAP を正本＋PC に複製・D QNAP をやめる）から、利用者が **C** を選んだ。
-- **QNAP リサーチハブ**: QnapNewsHub を広げ、全分野（ニュース・論文・調査の記録・GitHub・HF・一般の知識・特許・規格・メモ・生成物）の**正本**・収集・保存・軽い検索（全文・物・辺のまとめ取り・局所 PageRank）を持つ。PC の電源が切れていても集める・読む。NAS の RAID が正本の守り。
+- **QNAP リサーチハブ**: Noesis を広げ、全分野（ニュース・論文・調査の記録・GitHub・HF・一般の知識・特許・規格・メモ・生成物）の**正本**・収集・保存・軽い検索（全文・物・辺のまとめ取り・局所 PageRank）を持つ。PC の電源が切れていても集める・読む。NAS の RAID が正本の守り。
 - **ControlDeck**: 正本の**複製**（キャッシュ）を持ち、埋め込み・reranker・MPKR・LLM を PC の中で速く回す。書き込みはリサーチハブへ送り、差分の同期（`/changes`・保存済みだけ・冪等）で揃える。複製は消えても作り直せる。
 - 昔の ResearchDataHub（qnaplibrary）のコードは復活させない（中身は ControlDeck へ移植済み）。**名前と役割だけ**を復活させる。
 - 改名: 画面の名前とリポジトリの名前を「QNAP リサーチハブ（QnapResearchHub）」へ。中の識別子（Python のパッケージ名・QPKG の名前・データの置き場）は**変えない**（更新・App Center での入れ替え・データの引き継ぎを壊さないため）。改名は統合の段の始め（I1 の前）に、更新の機能が古い名前の Release も読めることを確かめてから。
@@ -30,7 +30,7 @@
 **実装メモ（2026-11-25）**: ControlDeck 側の最初の接続（News の差分の同期・仕事の貸し出し・つなぐ・鍵の受け渡し）は `feat/news-hub-link` で実装済み。詳細は `docs/implementation-status.md` の同日の項。
 
 ## 1.6 決定: リサーチハブを「Noesis」とし、全データベースを移す（2026-11-29 利用者）
-利用者「データベースはサーバ側に置きたい。ニュースハブの名前を変え、推論 PC にある特許や RAG などのデータベースを全て移行したい。同期・双方向の保持も想定して最も良い保管方法を。大量のデータを扱うのでサーバ側の処理は軽量に。ただしサーバ単体でニュースハブのように調査・分析を自在に。未公開の特許アイデアと規格だけはローカル LLM 向けだけに制限し、流出を確実に防ぐ。検索は数十秒かかってもよい。未公開アイデアと規格以外は OpenRouter・OpenCode Go などの外部 LLM を許す」。
+利用者「データベースはサーバ側に置きたい。Noesisの名前を変え、推論 PC にある特許や RAG などのデータベースを全て移行したい。同期・双方向の保持も想定して最も良い保管方法を。大量のデータを扱うのでサーバ側の処理は軽量に。ただしサーバ単体でNoesisのように調査・分析を自在に。未公開の特許アイデアと規格だけはローカル LLM 向けだけに制限し、流出を確実に防ぐ。検索は数十秒かかってもよい。未公開アイデアと規格以外は OpenRouter・OpenCode Go などの外部 LLM を許す」。
 
 **決めたこと**
 - **名前**: Noesis（ノエシス。「知る働き」）。画面とリポジトリの名前だけを変え、中の識別子（Python のパッケージ・QPKG・データの置き場）は 1.5 のとおり変えない。
@@ -68,7 +68,7 @@
 ## 2. 採用・不採用
 | 構想の項目 | 判断 | 理由・形 |
 |---|---|---|
-| 共通の知識の形（Source・Document・Chunk・Entity・Claim・Knowledge・Relationship・Evidence・Metric・Research・Hypothesis・Artifact） | **採用（既存に寄せる）** | 新しい総合 DB を作らない。ControlDeck の store（Document・Chunk・Vector・Identifier・Essence）と QnapNewsHub（Entity・Claim・Event）に、**Evidence（根拠の位置）・Relationship（型・方向・根拠つき）・Research・Hypothesis** を足す。由来は W3C PROV の最小（生成した活動・モデル・版・原文の位置） |
+| 共通の知識の形（Source・Document・Chunk・Entity・Claim・Knowledge・Relationship・Evidence・Metric・Research・Hypothesis・Artifact） | **採用（既存に寄せる）** | 新しい総合 DB を作らない。ControlDeck の store（Document・Chunk・Vector・Identifier・Essence）と Noesis（Entity・Claim・Event）に、**Evidence（根拠の位置）・Relationship（型・方向・根拠つき）・Research・Hypothesis** を足す。由来は W3C PROV の最小（生成した活動・モデル・版・原文の位置） |
 | Knowledge と Evidence の分離・根拠の複数登録 | **採用** | essence の原文照合の考えを全部に。根拠の無い関係は確定しない |
 | 公開情報の正本を QNAP に | **採用** | ニュース・論文・GitHub・HF・公開の Web 調査の記録。ControlDeck はキャッシュ |
 | 機密情報（特許の自分のアイデア・機密の会話・購入した規格）も QNAP を正本に | **採用（2026-11-25 利用者「機密情報を QNAP に置くこと自体は問題ない」。案 C）** | 置くこと自体は可。ただし QNAP 側の LLM（OpenRouter）の対象から機密を仕組みで外す・区分ごとのアクセスを強制・規格の本文は `standards_license` の置き場の判定（個人の複製として許されるものだけ。許されないものは書誌だけ）・LAN と Tailscale だけ |
@@ -86,11 +86,11 @@
 | Topic Landscape（埋め込みの地図） | **後回し** | 埋め込みが QNAP に揃ってから（I8） |
 | 500 万件・数千万の辺 | **設計は採用・試験は段階** | 分野ごとの DB に分ける・隣接リストのキャッシュ・段ごとのまとめ取り。試験は 100 万 → 500 万 |
 | 既存データの移行 | **採用** | dry-run・バックアップ・冪等・件数と hash の照合・元を消さない。原文の無いものは「原文なし」と明示（根拠を作らない） |
-| 画面を Vue に | **不採用** | QnapNewsHub は React で作ってある（ControlDeck の画面を使い回すため） |
+| 画面を Vue に | **不採用** | Noesis は React で作ってある（ControlDeck の画面を使い回すため） |
 | ControlDeck の UI・権限・実行能力の変更 | **不採用** | 既存を壊さない。設定で「ローカル・QNAP・併用」を選ぶだけ |
 
 ## 3. 役割
-| 機能 | QNAP（QnapNewsHub） | ControlDeck |
+| 機能 | QNAP（Noesis） | ControlDeck |
 |---|---|---|
 | 収集（RSS・GitHub・arXiv・HF） | 主 | 止まっているときだけ |
 | 全分野の正本（文書・物・主張・根拠・関係・調査の記録・生成物） | 正本 | キャッシュ |
@@ -98,12 +98,12 @@
 | 全文・物・種の検索、辺のまとめ取り、局所 PageRank、集計 | 主 | 要求 |
 | 埋め込み・reranker・LLM の分析・MPKR の計画と融合・回答 | なし | 主 |
 
-## 4. QnapNewsHub の残りの段の組み替え（ニュースの完成までに汎用に作る）
+## 4. Noesis の残りの段の組み替え（ニュースの完成までに汎用に作る）
 ニュース専用に作ると、統合で作り直しになるため:
 - **v0.5（知識グラフ）**: 物・主張に加えて **Document（種類: news・paper・repo・model・research・note）・Evidence・Relationship（型・方向・根拠・確かさ）** を汎用に。ニュース以外の種類は表と API だけ用意（取り込みは統合の段）。
 - **v0.6（検索の統合）**: ControlDeck が使う**検索の道具の API**（種の検索〔全文・物〕・`POST /graph/neighbors`〔段ごとにまとめて・辺の型で絞る・上限〕・局所 PageRank）と、調査の記録の保存（`/research`）。MPKR 本体は ControlDeck 側（I4）。
 
-## 5. 統合の段（QnapNewsHub の完成の後）
+## 5. 統合の段（Noesis の完成の後）
 | 段 | 中身 | 確かめ方 |
 |---|---|---|
 | I0 | 評価の問いの集め（日本語の技術調査・複数文献・変化・矛盾。50 問から）と採点の道具。既存の hybrid・GraphRAG の基準値 | 基準値の表 |
@@ -113,9 +113,9 @@
 | I4 | MPKR（種 → 系統の計画〔ルール／LLM〕→ 段ごとの展開〔Beam・局所 PPR・ハブの抑制〕→ ブリッジ → MMR → reranker → 経路と根拠と鮮度つきの結果）。3・5・8 系統 | I0 で全文・ベクトル・hybrid・既存 GraphRAG と比較（精度・網羅・引用の正確さ・時間・トークン・RAM・I/O）。良ければ既定に |
 | I5 | 論文（arXiv・OpenAlex）の構造化と GitHub・HF の監視の構造化を QNAP へ。論文の手法と実装を結ぶ | 取り込みの試験・実データの評価 |
 | I6 | 既存データの移行（公開 → 一般・特許 → 規格の順に ControlDeck の store → リサーチハブ。dry-run・照合・元は消さない） | 件数・hash・検索結果の比較 |
-| I7 | 画面: Knowledge Map・Technology Evolution・Knowledge Matrix・Research Explorer（QnapNewsHub に） | E2E |
+| I7 | 画面: Knowledge Map・Technology Evolution・Knowledge Matrix・Research Explorer（Noesis に） | E2E |
 | I8 | 埋め込みを QNAP に（INT8）・Topic Landscape・意味の検索 | 速さと容量の実測 |
-| I9 | 仮説（未検証の組み合わせ）・条件つきの数値の比較（QnapNewsHub v0.7 と合わせる） | 実データ |
+| I9 | 仮説（未検証の組み合わせ）・条件つきの数値の比較（Noesis v0.7 と合わせる） | 実データ |
 | I10 | 500 万件・切断・再起動・重複・機密の漏れ・移行と復元の試験 → Release | 受け入れの表 |
 
 ## 6. 評価の決まり
@@ -175,10 +175,10 @@
 - Hot（最近・よく使う: メモリ＋SQLite）・Warm（検索の対象: SQLite＋索引）・Cold（未分析・古い: 年ごとの zstd の SQLite の区画、索引は書誌だけ）。Parquet／DuckDB は測ってから（QPKG の依存〔glibc 2.17〕の確認も要る）。
 - 1 日 L0 10 万件は**目標**。QNAP（J3455・HDD）では最初は L0 1〜2 万件／日から測って上げる。書き込みは Write Coordinator のまとめ書きのまま（L0 は特に小さく・まとめて）。
 
-### 8.5 段（QnapNewsHub の計画と統合の段に入れる）
+### 8.5 段（Noesis の計画と統合の段に入れる）
 | どこ | 中身 |
 |---|---|
-| QnapNewsHub v0.7（今の「数値・比較・高度な分析」を広げる） | connector の枠組みと画面（予算・利用条件）・L0〜L4 と昇格・GitHub（発見を含む）・HF（派生版）・arXiv・OpenAlex・Crossref・Semantic Scholar（引用 1〜2 段）・HN Algolia・Sitemap・Change Detection・Metric の時系列 |
-| QnapNewsHub v0.8（今の「生成物と外部の互換」に足す） | e-Stat・日銀・国会会議録・e-Gov・EDINET・DefiLlama・CoinGecko・GDELT（語の検索）・Wikidata の結び付け・PyPI／npm・OSV／NVD |
+| Noesis v0.7（今の「数値・比較・高度な分析」を広げる） | connector の枠組みと画面（予算・利用条件）・L0〜L4 と昇格・GitHub（発見を含む）・HF（派生版）・arXiv・OpenAlex・Crossref・Semantic Scholar（引用 1〜2 段）・HN Algolia・Sitemap・Change Detection・Metric の時系列 |
+| Noesis v0.8（今の「生成物と外部の互換」に足す） | e-Stat・日銀・国会会議録・e-Gov・EDINET・DefiLlama・CoinGecko・GDELT（語の検索）・Wikidata の結び付け・PyPI／npm・OSV／NVD |
 | 統合 I5 の後 | Graph-Guided Discovery・Playwright（ControlDeck の仕事）・Common Crawl の索引・オンチェーン |
 | どの段でも | connector ごとに利用条件を確かめて記録（実装の前）・実際の取得の件数と QNAP の負荷を測る |

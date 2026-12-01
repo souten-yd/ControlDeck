@@ -1,6 +1,6 @@
 """Noesis の差分の同期（`GET /changes?cursor=`）と、データの出どころの切り替え。
 
-2026-11-25 利用者「ControlDeck に QNAP ニュースハブとつなぐ機能」。相手の仕様は QnapNewsHub の docs/DESIGN.md 3.3 章・changes.py。
+2026-11-25 利用者「ControlDeck に Noesisとつなぐ機能」。相手の仕様は Noesis の docs/DESIGN.md 3.3 章・changes.py。
 
 - **差分**: 保存した cursor の続きから 500 件ずつ（has_more の間、1 回に最大 MAX_PAGES ページ）読み、記事・物・イベントをニュースの DB（news.sqlite3）へ入れる。
   1 ページを入れて**コミットしてから** cursor を保存する（途中で止まっても、同じ分をもう一度入れるだけ。入れ方は冪等＝同じハブの id・同じ url は 1 行）。
@@ -29,7 +29,7 @@ from sqlalchemy import delete, select
 
 from app.news import channels, hub_link, imagegen, settings, sources
 from app.news import db as news_db
-from app.news.db import NewsAction, NewsHubEntity, NewsHubEvent, NewsItem
+from app.news.db import NewsAction, NoesisEntity, NoesisEvent, NewsItem
 
 logger = logging.getLogger("control_deck.news.hub_sync")
 
@@ -163,18 +163,18 @@ def apply_changes(rows: list[dict], *, on_prune: str = "keep") -> dict:
             data = change.get("data")
             if change.get("kind") == "entities":
                 if change.get("op") == "delete":
-                    db.execute(delete(NewsHubEntity).where(NewsHubEntity.hub_id == change["id"]))
+                    db.execute(delete(NoesisEntity).where(NoesisEntity.hub_id == change["id"]))
                     counts["removed"] += 1
                 elif isinstance(data, dict):
-                    db.merge(NewsHubEntity(hub_id=change["id"], key=_s(data.get("key"), 200), name=_s(data.get("name"), 200), type=_s(data.get("type"), 24) or "other",
+                    db.merge(NoesisEntity(hub_id=change["id"], key=_s(data.get("key"), 200), name=_s(data.get("name"), 200), type=_s(data.get("type"), 24) or "other",
                                            first_seen=_s(data.get("first_seen"), 24), last_seen=_s(data.get("last_seen"), 24), article_count=int(data.get("article_count") or 0)))
                     counts["entities"] += 1
             elif change.get("kind") == "events":
                 if change.get("op") == "delete":
-                    db.execute(delete(NewsHubEvent).where(NewsHubEvent.hub_id == change["id"]))
+                    db.execute(delete(NoesisEvent).where(NoesisEvent.hub_id == change["id"]))
                     counts["removed"] += 1
                 elif isinstance(data, dict):
-                    db.merge(NewsHubEvent(hub_id=change["id"], rep_id=data.get("rep_id") if isinstance(data.get("rep_id"), int) else None, title=_s(data.get("title"), 400),
+                    db.merge(NoesisEvent(hub_id=change["id"], rep_id=data.get("rep_id") if isinstance(data.get("rep_id"), int) else None, title=_s(data.get("title"), 400),
                                           n_articles=int(data.get("n_articles") or 0), n_sources=int(data.get("n_sources") or 0), has_primary=bool(data.get("has_primary")),
                                           first_at=_s(data.get("first_at"), 24), last_at=_s(data.get("last_at"), 24), summary=_s(data.get("summary"), 4000),
                                           summary_model=_s(data.get("summary_model"), 200), entities=json.dumps(data.get("entities") if isinstance(data.get("entities"), list) else [], ensure_ascii=False),

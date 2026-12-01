@@ -45,7 +45,7 @@
 | `ops_addons` | Add-on の稼働・版・健康。**実装済み（第 2 段）** | なし | 読む | エラーは redact・実行ファイルのパスは返さない | — | 2 |
 | `ops_runtimes` | モデルのランタイムの状態（稼働・載っているモデル・VRAM）。**実装済み（第 2 段）** | なし | 読む | モデルのディレクトリは返さない | — | 2 |
 | `ops_display`（案・未実装） | 画面表示（gdm）の入・切の状態と、表示まわりの RAM・VRAM の使用。読むだけ（入・切の操作は設定の画面だけ。道具には出さない: 切ると画面のアプリが閉じるため利用者の判断にする）。実装は `display_power/service.py` の `status()` を呼ぶだけ | なし | 読む | なし | 模擬の /proc・sysfs | 2 |
-| `ops_qnap`（案・未実装） | QNAP の QnapAssistant の状態・負荷・更新。見る: `status`（版・前の版・同期の状態）・`load`（直近 N 時間の要約: CPU・メモリ・ディスクの読み書き・待ち・llama の tok/s）・`data`（設定・モデル・処理の履歴の写し）。操作: `update_check`・`update`（`confirmed_by_user` が要る）。実体は Noesis（QnapNewsHub-linux）の `/api/v1/qnap`（管理者）を呼ぶだけで、QNAP の token は ControlDeck に持たない。LAN だけ・QNAP 側のスイッチが無効なら断る。取得先と SHA-256 の検証は QNAP 側（固定の Release） | action・hours・version | 見る＝読む／update＝戻しにくい（前の版へは version 指定で） | 更新の前の版は QNAP が記録 | 検証に失敗すれば何も入れない | 模擬の QnapAssistant | 案 |
+| `ops_qnap`（案・未実装） | QNAP の QnapAssistant の状態・負荷・更新。見る: `status`（版・前の版・同期の状態）・`load`（直近 N 時間の要約: CPU・メモリ・ディスクの読み書き・待ち・llama の tok/s）・`data`（設定・モデル・処理の履歴の写し）。操作: `update_check`・`update`（`confirmed_by_user` が要る）。実体は Noesis（Noesis-linux）の `/api/v1/qnap`（管理者）を呼ぶだけで、QNAP の token は ControlDeck に持たない。LAN だけ・QNAP 側のスイッチが無効なら断る。取得先と SHA-256 の検証は QNAP 側（固定の Release） | action・hours・version | 見る＝読む／update＝戻しにくい（前の版へは version 指定で） | 更新の前の版は QNAP が記録 | 検証に失敗すれば何も入れない | 模擬の QnapAssistant | 案 |
 
 ## 2. 操作（記録・前にバックアップ・失敗なら戻す）
 
@@ -62,7 +62,7 @@
 | `ops_config_set` | 設定を変える（設定の API の検証を通す。秘密の設定は断る） | key・value・reason | 戻せる（旧値を監査に） | 設定ファイルの写し | 検証で断る | 検証・秘密 | 2 |
 | `ops_addon_update`（実装済み・第 2 段）/ `ops_addon_rollback`（未実装） | Add-on の更新（画面と同じ `features/router.start_update_job`。署名の検証・失敗なら自動で元の版へ）。**前の版へ戻す既存の関所は無い**（`release_bundle` は失敗時の自動復元だけで、`_refuse_downgrade` が戻しを断る）ので道具にしない。要る場合は先に関所を設計する（第 3 段） | addon_id・reason・dry_run・confirmed_by_user | 戻せる | 必ず | 自動で戻す | 確認なし・未知の id | 2 |
 | `ops_runtime_start` / `ops_runtime_stop`（状態は `ops_runtimes`） | モデルのランタイムの起動・停止。**実装済み（第 2 段）**。`models_mgmt/local_llm`（`ensure_ready` = GPU 貸出中は待つ・大型の載せ替えの調停 / `stop_instance`）を呼ぶだけ。停止は dry_run と `confirmed_by_user` が要る | alias・reason・dry_run・confirmed_by_user | 戻せる | 不要 | — | 調停を通す・確認なし | 2 |
-| `ops_noesis_deploy` | Noesis の導入（常駐 `QnapNewsHub-linux`: `git checkout --detach origin/main` → `npx vite build` → `systemctl --user restart qnapnewshub`）・再起動・ログ。npm の取得は egress の許可が要る | ref・reason | 戻せる（前の HEAD を記録） | 前の HEAD の記録 | 前の HEAD へ戻す | 模擬 | 2 |
+| `ops_noesis_deploy` | Noesis の導入（常駐 `Noesis-linux`: `git checkout --detach origin/main` → `npx vite build` → `systemctl --user restart noesis`）・再起動・ログ。npm の取得は egress の許可が要る | ref・reason | 戻せる（前の HEAD を記録） | 前の HEAD の記録 | 前の HEAD へ戻す | 模擬 | 2 |
 | `ops_job_cancel` | ジョブを止める。**実装済み（第 2 段）**。画面の取り消しと同じ関所 `jobs/router.cancel_visible_job`（持ち主に見えるジョブだけ）。dry_run と `confirmed_by_user` が要る | job_id・reason・dry_run・confirmed_by_user | 戻せる | 不要 | — | 見えないジョブ・確認なし | 2 |
 
 ## 3. 開発の支援（箱の中に無いもの）

@@ -1,10 +1,10 @@
 """目的: ControlDeck の設定「ハブを探す」（app/news/hub_discovery.py）と、ハブの URL のポート補いの試験。
 根拠: 2026-11-25 利用者「公開されている場合自動でアドレスを検知できないか？」（URL にポートを付けず「ハブにつながりません（ConnectError）」になった）・
-QnapNewsHub の docs/DESIGN.md 3.5。守ること:
+Noesis の docs/DESIGN.md 3.5。守ること:
 - URL にポートが無ければ 8790 を補う（http・https とも）。明示があればそのまま。つながらないときの知らせに試したアドレスを出す。
 - 発見の答えは、送り元の IP と同じホストの URL だけ採る（なりすまし・SSRF の誘導を防ぐ）。形（魔法の文字列・版・型・長さ・指紋の形・大きさ）が違う答えは捨てる。
 - 発見は情報を受け取るだけ（つなぐ状態・トークンに触れない）。管理権限が要る。
-- 本物のハブ（QnapNewsHub に discovery.py がある版の venv。無ければ skip）を一時に起こし、UDP で見つける往復を通す。外へは通信しない（127.0.0.x だけ）。
+- 本物のハブ（Noesis に discovery.py がある版の venv。無ければ skip）を一時に起こし、UDP で見つける往復を通す。外へは通信しない（127.0.0.x だけ）。
 """
 from __future__ import annotations
 
@@ -22,7 +22,7 @@ import pytest
 from app.news import hub_discovery, hub_link
 from tests.test_news import clean_news, login  # noqa: F401
 
-HUB_REPO = Path(os.environ.get("NEWSHUB_REPO", "/data1tb/ControlDeck/QnapNewsHub"))
+HUB_REPO = Path(os.environ.get("NOESIS_REPO", "/data1tb/ControlDeck/Noesis"))
 HUB_PY = HUB_REPO / ".venv" / "bin" / "python"
 H = {"X-Requested-With": "ControlDeck"}
 FP = "1a2b-3c4d-5e6f-7a8b-9c0d"
@@ -129,17 +129,17 @@ def test_discover_needs_permission(client, monkeypatch):
 
 def test_find_a_real_hub_over_udp(tmp_path, monkeypatch):
     """本物のハブ（発見の応答つきの版）を 127.0.0.2 で起こし、UDP の問いで見つけて、health が答えることまで確かめる。"""
-    if not HUB_PY.is_file() or not (HUB_REPO / "backend" / "qnapnewshub" / "discovery.py").is_file():
-        pytest.skip("発見の応答つきのハブ（NEWSHUB_REPO の venv）が無い環境では飛ばす")
+    if not HUB_PY.is_file() or not (HUB_REPO / "backend" / "noesis" / "discovery.py").is_file():
+        pytest.skip("発見の応答つきのハブ（NOESIS_REPO の venv）が無い環境では飛ばす")
     with socket.socket() as s:
         s.bind(("127.0.0.2", 0))
         http_port = s.getsockname()[1]
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
         s.bind(("127.0.0.2", 0))
         udp_port = s.getsockname()[1]
-    env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": str(tmp_path), "NEWSHUB_DATA": str(tmp_path / "hubdata"), "NEWSHUB_AUTO": "0",
-           "NEWSHUB_HOST": "127.0.0.2", "NEWSHUB_PORT": str(http_port), "NEWSHUB_DISCOVERY_PORT": str(udp_port)}
-    proc = subprocess.Popen([str(HUB_PY), "-m", "qnapnewshub.cli", "run"], env=env, cwd=HUB_REPO / "backend", stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": str(tmp_path), "NOESIS_DATA": str(tmp_path / "hubdata"), "NOESIS_AUTO": "0",
+           "NOESIS_HOST": "127.0.0.2", "NOESIS_PORT": str(http_port), "NOESIS_DISCOVERY_PORT": str(udp_port)}
+    proc = subprocess.Popen([str(HUB_PY), "-m", "noesis.cli", "run"], env=env, cwd=HUB_REPO / "backend", stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     try:
         for _ in range(100):
             try:

@@ -386,7 +386,7 @@ AI。GPU・メモリの貸し借り（Resource Broker・スケジューラ）
 - 画面: `/settings`（`frontend/src/pages/Settings.tsx`）、`/settings/:section`（`frontend/src/pages/Settings.tsx`）
 - API（4 本）: `/settings/keys`（4）
 - ファイル（13 件）: `backend/app/`（1）、`frontend/src/features/settings/`（7）、`frontend/src/pages/`（1）、`frontend/src/stores/`（4）
-- E2E（12 件）: `addon-v2-ui.spec.ts`、`blank-screen.spec.ts`、`models-settings-ux.spec.ts`、`navigation-layout.spec.ts`、`settings-keys-research.spec.ts`、`settings-keys.spec.ts`、`settings-news-cpu-llm.spec.ts`、`settings-news-hub.spec.ts`、`settings-news-imagegen-tiers.spec.ts`、`settings-noesis-replica.spec.ts`、`settings-playwright-browsers.spec.ts`、`settings-search-tools.spec.ts`
+- E2E（12 件）: `addon-v2-ui.spec.ts`、`blank-screen.spec.ts`、`models-settings-ux.spec.ts`、`navigation-layout.spec.ts`、`settings-keys-research.spec.ts`、`settings-keys.spec.ts`、`settings-news-cpu-llm.spec.ts`、`settings-news-imagegen-tiers.spec.ts`、`settings-noesis-link.spec.ts`、`settings-noesis-replica.spec.ts`、`settings-playwright-browsers.spec.ts`、`settings-search-tools.spec.ts`
 - ルートマップ（1 本）: `ui-api-keys`
 
 ### ログイン・権限・監査（`auth-access`）

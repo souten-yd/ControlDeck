@@ -2201,7 +2201,7 @@
 
 ### backend/tests/test_hub_expand.py
 
-目的: 目的: ハブの関係・概要で検索の語を広げる部品（app/knowledge/hub_expand.py）と、その使う場所（RAG・特許・Web 調査）・MCP の道具（control_deck.news_knowledge）の試験。 ハブの応答はモック（hub_link.call を差し替える。ハブ・インターネットへは通信しない）。 根拠: 2026-11-27 利用者「（ニュースハブの）関係と概要あたりは参考にすることで、検索ワードを広げるとかそういうのに利用できないか。例えば特許とかにも」。 AGENTS.md「機能を取り込む条件」に従い、効果と時間は hub_expand_eval で測り（docs/implementation-status.md）、効いた所（RAG）だけ既定オン。 守ること: - 重みは 別名 ＞ 上位・下位・置き換え ＞ 仲間・使う ＞ 概要の語。既定は 0.45 未満を足さない（測定で外れを足したため）。理由と元の Thing を付ける。 - 問いと同じ語・短すぎる語・版や hash・一般語（ハブで記事の多すぎる物・一般語の一覧）は外す。purpose=patent は製品名・社名より技術の言葉を重く。 - つながっていない・時間切れ・エラー・403（秘密の区分を許されていない）は空の結果。結果は覚える（失敗は短く）。 - 秘密の区分: 特許は常に confidential=true で問う。通常は今の会話のスコープに従う。MCP の道具は公開だけ（false）。 - 使う場所ごとに設定で入り切り（RAG の既定はオン、Web・特許はオフ）。つながっていなければオンでも呼ばない。広げても元の結果が消えない（融合）。 - MCP の道具の形・件数と大きさの上限。ハブへ呼ぶのは hub_link.call だけ（外部へ送らない）。
+目的: 目的: ハブの関係・概要で検索の語を広げる部品（app/knowledge/hub_expand.py）と、その使う場所（RAG・特許・Web 調査）・MCP の道具（control_deck.news_knowledge）の試験。 ハブの応答はモック（hub_link.call を差し替える。ハブ・インターネットへは通信しない）。 根拠: 2026-11-27 利用者「（Noesisの）関係と概要あたりは参考にすることで、検索ワードを広げるとかそういうのに利用できないか。例えば特許とかにも」。 AGENTS.md「機能を取り込む条件」に従い、効果と時間は hub_expand_eval で測り（docs/implementation-status.md）、効いた所（RAG）だけ既定オン。 守ること: - 重みは 別名 ＞ 上位・下位・置き換え ＞ 仲間・使う ＞ 概要の語。既定は 0.45 未満を足さない（測定で外れを足したため）。理由と元の Thing を付ける。 - 問いと同じ語・短すぎる語・版や hash・一般語（ハブで記事の多すぎる物・一般語の一覧）は外す。purpose=patent は製品名・社名より技術の言葉を重く。 - つながっていない・時間切れ・エラー・403（秘密の区分を許されていない）は空の結果。結果は覚える（失敗は短く）。 - 秘密の区分: 特許は常に confidential=true で問う。通常は今の会話のスコープに従う。MCP の道具は公開だけ（false）。 - 使う場所ごとに設定で入り切り（RAG の既定はオン、Web・特許はオフ）。つながっていなければオンでも呼ばない。広げても元の結果が消えない（融合）。 - MCP の道具の形・件数と大きさの上限。ハブへ呼ぶのは hub_link.call だけ（外部へ送らない）。
 
 - `test_weights_reasons_and_exclusions`
 - `test_canonical_name_is_added_when_the_query_used_an_alias`
@@ -3198,7 +3198,7 @@
 
 ### backend/tests/test_news_hub_discovery.py
 
-目的: 目的: ControlDeck の設定「ハブを探す」（app/news/hub_discovery.py）と、ハブの URL のポート補いの試験。 根拠: 2026-11-25 利用者「公開されている場合自動でアドレスを検知できないか？」（URL にポートを付けず「ハブにつながりません（ConnectError）」になった）・ QnapNewsHub の docs/DESIGN.md 3.5。守ること: - URL にポートが無ければ 8790 を補う（http・https とも）。明示があればそのまま。つながらないときの知らせに試したアドレスを出す。 - 発見の答えは、送り元の IP と同じホストの URL だけ採る（なりすまし・SSRF の誘導を防ぐ）。形（魔法の文字列・版・型・長さ・指紋の形・大きさ）が違う答えは捨てる。 - 発見は情報を受け取るだけ（つなぐ状態・トークンに触れない）。管理権限が要る。 - 本物のハブ（QnapNewsHub に discovery.py がある版の venv。無ければ skip）を一時に起こし、UDP で見つける往復を通す。外へは通信しない（127.0.0.x だけ）。
+目的: 目的: ControlDeck の設定「ハブを探す」（app/news/hub_discovery.py）と、ハブの URL のポート補いの試験。 根拠: 2026-11-25 利用者「公開されている場合自動でアドレスを検知できないか？」（URL にポートを付けず「ハブにつながりません（ConnectError）」になった）・ Noesis の docs/DESIGN.md 3.5。守ること: - URL にポートが無ければ 8790 を補う（http・https とも）。明示があればそのまま。つながらないときの知らせに試したアドレスを出す。 - 発見の答えは、送り元の IP と同じホストの URL だけ採る（なりすまし・SSRF の誘導を防ぐ）。形（魔法の文字列・版・型・長さ・指紋の形・大きさ）が違う答えは捨てる。 - 発見は情報を受け取るだけ（つなぐ状態・トークンに触れない）。管理権限が要る。 - 本物のハブ（Noesis に discovery.py がある版の venv。無ければ skip）を一時に起こし、UDP で見つける往復を通す。外へは通信しない（127.0.0.x だけ）。
 
 - `test_default_port_is_added_only_when_missing`
 - `test_bad_urls_are_still_refused`
@@ -3214,7 +3214,7 @@
 
 ### backend/tests/test_news_hub_link.py
 
-目的: 目的: ControlDeck の「Noesis とつなぐ」（app/news/hub_link.py・hub_sync.py・hub_jobs.py と News 設定の hub 節）の試験。 **ハブの本物のコード（QnapNewsHub の uvicorn を一時の置き場で起こす）と往復**させ、つなぐ → 指紋 → 鍵を渡す → 差分 → 仕事を借りて返す → 画像を送る を通す。 ハブのリポジトリ（既定 /data1tb/ControlDeck/QnapNewsHub。環境変数 NEWSHUB_REPO で変える）の venv が無い環境では、往復の試験だけ skip する（それ以外はハブ無しで動く）。 外へは通信せず（127.0.0.1 だけ）、LLM と画像生成のモデルは模擬（ローカル LLM を呼ばない）。 根拠: 2026-11-25 利用者「ControlDeck に QNAP ニュースハブとつなぐ機能（v0.3 の ControlDeck 側）」（docs/PLAN-integrated-knowledge.md 1.5 章・案 C、QnapNewsHub の docs/DESIGN.md 3 章）。 守ること: - 封じ方（ECIES: X25519＋HKDF-SHA256＋AES-GCM・追加データに名前）がハブの link.py と同じで、**ハブが開けた鍵が送った鍵と一致する**（ハブの本物のコードで確かめる）。 - 指紋はハブの公開鍵から自分で計算し、ハブの画面の指紋と同じ。利用者が「同じ」と確かめるまで、同期・仕事・鍵の受け渡しをしない。 - トークン・秘密鍵・OpenRouter の鍵は、保存ファイル（暗号化）・画面の応答・ログに平文で出ない。 - 差分は冪等（二重に入れない）・cursor は 1 ページごとに保存・reset や範囲の変更で取り直す・delete と archive で消す（star は残す）。 - 出どころ: 既定は local（今の動きを変えない）・auto はハブが 2 回答えなければ local へ、答えたらハブへ・hub のあいだは自分で集めない。 - 借りた仕事は種類ごとに既存の処理で返し、画像は送ってから結果を返す。ハブが取り消されたら認証エラーを画面に出す。
+目的: 目的: ControlDeck の「Noesis とつなぐ」（app/news/hub_link.py・hub_sync.py・hub_jobs.py と News 設定の hub 節）の試験。 **ハブの本物のコード（Noesis の uvicorn を一時の置き場で起こす）と往復**させ、つなぐ → 指紋 → 鍵を渡す → 差分 → 仕事を借りて返す → 画像を送る を通す。 ハブのリポジトリ（既定 /data1tb/ControlDeck/Noesis。環境変数 NOESIS_REPO で変える）の venv が無い環境では、往復の試験だけ skip する（それ以外はハブ無しで動く）。 外へは通信せず（127.0.0.1 だけ）、LLM と画像生成のモデルは模擬（ローカル LLM を呼ばない）。 根拠: 2026-11-25 利用者「ControlDeck に Noesisとつなぐ機能（v0.3 の ControlDeck 側）」（docs/PLAN-integrated-knowledge.md 1.5 章・案 C、Noesis の docs/DESIGN.md 3 章）。 守ること: - 封じ方（ECIES: X25519＋HKDF-SHA256＋AES-GCM・追加データに名前）がハブの link.py と同じで、**ハブが開けた鍵が送った鍵と一致する**（ハブの本物のコードで確かめる）。 - 指紋はハブの公開鍵から自分で計算し、ハブの画面の指紋と同じ。利用者が「同じ」と確かめるまで、同期・仕事・鍵の受け渡しをしない。 - トークン・秘密鍵・OpenRouter の鍵は、保存ファイル（暗号化）・画面の応答・ログに平文で出ない。 - 差分は冪等（二重に入れない）・cursor は 1 ページごとに保存・reset や範囲の変更で取り直す・delete と archive で消す（star は残す）。 - 出どころ: 既定は local（今の動きを変えない）・auto はハブが 2 回答えなければ local へ、答えたらハブへ・hub のあいだは自分で集めない。 - 借りた仕事は種類ごとに既存の処理で返し、画像は送ってから結果を返す。ハブが取り消されたら認証エラーを画面に出す。
 
 - `test_defaults_keep_todays_behavior_and_settings_are_validated`
 - `test_fingerprint_matches_hub_formula_and_url_is_checked`
@@ -6199,19 +6199,19 @@
 - ニュースの下ごしらえ: 既定は CPU の Gemma（${width}px）
 - 機能と拡張: ニュースの下ごしらえ（CPU の LLM）の導入（${width}px）
 
-### frontend/e2e/settings-news-hub.spec.ts
-
-目的: 設定 → ニュースの「Noesis とつなぐ」: 出どころ・つなぐ（指紋の見比べ）・鍵を渡す・診断・つなぎを切る。API は page.route で模擬する（ハブへは通信しない）。 根拠: 2026-11-25 利用者「ControlDeck に QNAP ニュースハブとつなぐ機能」。指紋を利用者が見比べるまで使い始めない／トークン・鍵を画面に出さない／320 で崩れない。 */
-
-- Noesis: つなぐ → 指紋の確認 → 診断（${width}px）
-- Noesis: 同期の失敗が診断に出る・違う指紋は破棄できる
-
 ### frontend/e2e/settings-news-imagegen-tiers.spec.ts
 
 目的: 設定 → ニュースの「モデルの精度」（小・中・大）と、機能と拡張の段ごとの導入ボタン。API は page.route で模擬する（モデルは取得しない）。 根拠: 2026-11-23 利用者「もうちょい精度の高いモデル使えないか？…このモデルを残しておいて、小中大みたいな感じで、選べるようにしてほしい、設定で」。 */
 
 - ニュースの画像生成: 精度の選択（${width}px）
 - ニュースの画像生成: 機能と拡張で段ごとに導入（${width}px）
+
+### frontend/e2e/settings-noesis-link.spec.ts
+
+目的: 設定 → ニュースの「Noesis とつなぐ」: 出どころ・つなぐ（指紋の見比べ）・鍵を渡す・診断・つなぎを切る。API は page.route で模擬する（ハブへは通信しない）。 根拠: 2026-11-25 利用者「ControlDeck に Noesisとつなぐ機能」。指紋を利用者が見比べるまで使い始めない／トークン・鍵を画面に出さない／320 で崩れない。 */
+
+- Noesis: つなぐ → 指紋の確認 → 診断（${width}px）
+- Noesis: 同期の失敗が診断に出る・違う指紋は破棄できる
 
 ### frontend/e2e/settings-noesis-replica.spec.ts
 

@@ -1,7 +1,7 @@
 """Noesis の仕事を借りる係（`POST /jobs/claim` → 種類ごとの処理 → `POST /jobs/complete`）。
 
-2026-11-25 利用者「ControlDeck に QNAP ニュースハブとつなぐ機能」。ハブは「分析の仕事」を列に積み、つないだ ControlDeck が借りて（lease）返す
-（QnapNewsHub の jobs.py）。ハブの NAS には重い LLM・画像生成が無いので、ControlDeck の既存の処理を貸す。
+2026-11-25 利用者「ControlDeck に Noesisとつなぐ機能」。ハブは「分析の仕事」を列に積み、つないだ ControlDeck が借りて（lease）返す
+（Noesis の jobs.py）。ハブの NAS には重い LLM・画像生成が無いので、ControlDeck の既存の処理を貸す。
 
 - 借りる種類（設定 hub.jobs.kinds。embed・event_merge は受けない）:
   - summarize_hq（重要なイベントの高品質の要約）: ニュースの LLM の設定の「まとめのモデル」（llm.digest_model）で 1 件ずつ、既存の llm.complete（許可・上限・混み合いのやり直しは既存のまま）。

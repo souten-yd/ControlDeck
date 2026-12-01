@@ -1,6 +1,6 @@
 """Noesis とつなぐ（ペアリング・鍵の封じた受け渡し・状態の保存・ハブへの呼び出し）。
 
-2026-11-25 利用者「ControlDeck に QNAP ニュースハブとつなぐ機能」（docs/PLAN-integrated-knowledge.md 1.5 章・案 C。相手の仕様は QnapNewsHub の docs/DESIGN.md 3 章）。
+2026-11-25 利用者「ControlDeck に Noesisとつなぐ機能」（docs/PLAN-integrated-knowledge.md 1.5 章・案 C。相手の仕様は Noesis の docs/DESIGN.md 3 章）。
 
 - **つなぐ**: 利用者がハブの画面に出した 6 桁の番号と、ハブの URL を入れる → ControlDeck が X25519 の鍵対を作り、公開鍵を `POST /link/pair` で送る →
   ハブが scope=link のトークンとハブの公開鍵を返す。**両方の指紋**（公開鍵の SHA-256 の先頭 80 ビットを 4 文字ごと）を画面に出し、利用者がハブの画面の指紋と見比べて
@@ -35,7 +35,7 @@ from app.web_collector import egress
 
 logger = logging.getLogger("control_deck.news.hub")
 
-INFO = b"qnapnewshub-link-v1"
+INFO = b"qnapnewshub-link-v1"      # 通信の約束。Noesis の link.seal と一致させるため改名しない（2026-12-01）
 API = "/api/v1"
 DEFAULT_PORT = 8790      # ハブの既定のポート（URL に無いとき補う）
 CONNECT_TIMEOUT, READ_TIMEOUT = 5.0, 30.0

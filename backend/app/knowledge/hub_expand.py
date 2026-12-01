@@ -1,6 +1,6 @@
 """ハブ（Noesis）の関係・概要で、検索の語を広げる。
 
-2026-11-27 利用者「（ニュースハブの）関係と概要あたりは参考にすることで、検索ワードを広げるとかそういうのに利用できないか。例えば特許とかにも」。
+2026-11-27 利用者「（Noesisの）関係と概要あたりは参考にすることで、検索ワードを広げるとかそういうのに利用できないか。例えば特許とかにも」。
 流れ: 問い → ハブの `/retrieve/seeds`（名前・別名で当たった Things だけ）→ `/things/context`（別名・概要）と `/graph/neighbors`（深さ 1・型つきの周り）→ 語と重み・理由。
 **使う場所（特許・Web 調査・RAG）は設定 `news.hub.features.expand_*` で入り切り**（既定は docs/implementation-status.md の測定の結果）。
 
@@ -34,7 +34,7 @@ NEIGHBOR_LIMIT = 40
 MIN_WEIGHT = 0.45                                           # 既定の足切り。測定（hub_expand_eval）: 別名・正式名・確かな上位下位置換（0.45 以上）は効き、仲間・使う・概要の語（0.45 未満）は足すと外れる（特に Web の対照で悪化）
 GENERIC_ARTICLE_COUNT = 150                                 # ハブでこれ以上の記事に出る物の名前は一般語として外す（どの検索にも当たってしまう）
 MIN_ASCII, MIN_CJK = 3, 2
-HEADERS = {"X-Requested-With": "NewsHub"}
+HEADERS = {"X-Requested-With": "Noesis"}
 _GROUP_WEIGHT = {"alias": 1.0, "name": 0.9, "upper": 0.7, "lower": 0.7, "replaces": 0.7, "replaced_by": 0.7, "peers": 0.5, "uses": 0.5, "used_by": 0.5,
                  "maker": 0.3, "definition": 0.3}
 _PATENT_TYPE = {"tech": 1.3, "policy": 1.0, "other": 0.8, "software": 0.6, "model": 0.5, "game": 0.4, "product": 0.4, "org": 0.3, "person": 0.2, "place": 0.2}
