@@ -284,6 +284,11 @@ import json; print(json.dumps(out))
     finally:
         cleanup()
         proxy.terminate()
+        try:
+            proxy.wait(timeout=10)       # 止めた後を回収する（残すと試験の後に proxy が残る。2026-12-01）
+        except subprocess.TimeoutExpired:
+            proxy.kill()
+            proxy.wait(timeout=5)
     assert result["direct_internet"] == "closed" and result["direct_lan_gateway"] == "closed" and result["host_loopback_gateway"] == "closed"
     assert "200" in result["proxy_allowed"] and "403" in result["proxy_example"]
     assert result["env_keys"] == [] , result["env_keys"]

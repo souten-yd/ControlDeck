@@ -1,0 +1,57 @@
+# テスト管理ハーネスの設定（ControlDeck）。道具は tools/testharness/（標準ライブラリだけ）。流し方: ./deck.sh tests run --suite backend
+# 書式の説明は tools/testharness/testharness/config.py の冒頭。設計は docs/design-test-harness.md。
+[harness]
+repo = "ControlDeck"
+timeout = 60
+case_timeout = 300
+scope_prefix = "cdtest-"
+tmp_prefix = "cd-test-"
+# 本番・常駐のフォルダ名。この下のプロセスは掃除で絶対に止めない（常駐の systemd の service も別に守られる）
+protect = ["app-strata", "Noesis-linux", "control-deck"]
+env_path_keys = ["TMPDIR", "CONTROL_DECK_CONFIG", "TMUX_TMPDIR", "CONTROL_DECK_DB_URL", "CONTROL_DECK_ATTACHMENTS_DIR"]
+
+# 掃除の対象にしてよい試験の形（pytest・Playwright・node --test は道具の既定）
+[[sweep.shape]]
+name = "egress_proxy"
+match = "app\\.maintenance\\.egress_proxy"
+tmp_arg = "--uds"
+
+[[sweep.shape]]
+name = "検証用 ControlDeck"
+match = "-m\\s+app\\.server\\b"
+
+[[sweep.shape]]
+name = "Noesis"
+match = "\\b(?:noesis|qnapnewshub)\\.cli\\s+run\\b"
+
+[[sweep.shape]]
+name = "MediaForge/SonicForge の試験"
+match = "(?i)(?:mediaforge|sonicforge)"
+
+[[sweep.shape]]
+name = "偽 Add-on"
+match = "fake-addon"
+
+[suite.backend]
+command = ["{python}", "-m", "pytest", "-q", "-o", "faulthandler_timeout={case_timeout}", "--junitxml={out}/junit.xml"]
+cwd = "backend"
+result = "junit:{out}/junit.xml"
+strip_prefix = ["backend/"]
+dump_on_timeout = true
+[suite.backend.env]
+unset = ["CONTROL_DECK_CONFIG", "CONTROL_DECK_DB_URL"]
+[suite.backend.rerun]
+mode = "ids"
+
+[suite.e2e]
+command = ["./deck.sh", "e2e", "--reporter=list,junit"]
+cwd = "."
+result = "junit:{out}/e2e.xml"
+ports = ["CONTROL_DECK_E2E_PORT"]
+artifacts = ["frontend/test-results/**/*.zip", "frontend/test-results/**/*.png"]
+[suite.e2e.env]
+unset = ["CONTROL_DECK_CONFIG", "CONTROL_DECK_DB_URL"]
+PLAYWRIGHT_JUNIT_OUTPUT_FILE = "{out}/e2e.xml"
+[suite.e2e.rerun]
+mode = "grep"
+arg = "--grep"

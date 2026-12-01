@@ -5,12 +5,12 @@
 地図に無いルート（ゲートウェイの呼び出し元・MCP の道具・通知の種類・外部への出口・tmux への送り込み）は `backend/tests/test_route_map.py` が落とす。`./deck.sh route-verify` は、地図がコードの実際（実在・逆向き・守りの裏付け・地図の外の出口）と合っているかも確かめる。
 秘密（鍵の値）は書かない。「どこに保存されるか」だけを書く。
 
-- ルート: 134 本、ノード: 47 個
+- ルート: 135 本、ノード: 48 個
 
 ## 検証の結果（`./deck.sh route-verify`）
 
-- 検査 729 件: 合格 729・既知の不合格 0・新しい不合格 0
-- 守りなしのルート: なし
+- 検査 732 件: 合格 732・既知の不合格 0・新しい不合格 0
+- 守りなしのルート: `dev-test-run`
 
 | 検査 | 合格 | 既知の不合格 | 新しい不合格 |
 |---|---|---|---|
@@ -20,7 +20,7 @@
 | `guard` | 310 | 0 | 0 |
 | `mcp_tool_exists` | 42 | 0 | 0 |
 | `notify_kind_exists` | 23 | 0 | 0 |
-| `owner_exists` | 314 | 0 | 0 |
+| `owner_exists` | 317 | 0 | 0 |
 
 ## 守りの印（guards）
 
@@ -423,18 +423,20 @@ flowchart LR
 | `notify-webpush` | 通知の入口（notify_event） | Web Push（Apple・Google の push service） | egress | Web Push（RFC 8291 暗号化・VAPID）。利用者ごとの設定・お休みモードを通ってから | `approval` `ssrf_guard` `no_secrets` | `backend/app/alerts/events.py`<br>`backend/app/alerts/webpush.py` | 送り先は既知の push service だけ。通知の文は Apple・Google の中継を通るので短く、秘密を載せない |
 | `notify-channels` | backend（FastAPI） | Discord・Slack・メール | egress | 通知チャンネル（Discord・Slack・メール）への送信 | `approval` `no_secrets` `ssrf_guard` | `backend/app/alerts/notify.py`<br>`backend/app/alerts/router.py` | 送り先の URL・認証は暗号化して保存（保存は alerts/router.py）。Webhook の出口は egress.guarded_client: 内部のアドレス（ループバック・LAN・メタデータ）へは出ず、LAN の機器へ送るときだけ管理者が設定 egress.lan_allowed_hosts に書く。リダイレクトは辿らない。秘密の会話のスコープでは止まる |
 
-### 箱（開発用の作業場）とホストの中継（9 本）
+### 箱（開発用の作業場）とホストの中継（10 本）
 
 ```mermaid
 flowchart LR
   frontend["画面（frontend / React）"]
   backend["backend（FastAPI）"]
-  sandbox_box["箱の OpenCode（sandbox）"]
+  test_harness["テスト管理ハーネス（tools/testharness。囲い・掃除・台帳。./deck.sh tests）"]
   host_systemd["systemd・Podman・ホストの CLI"]
+  sandbox_box["箱の OpenCode（sandbox）"]
   sandbox_relay["箱の中継（sandbox_gateway）"]
   mcp["ControlDeck の MCP サーバー"]
   host_usb["ホストの USB 機器（/sys と /dev）と usbmuxd のソケット"]
   frontend -->|"sbx-ops-level (api)"| backend
+  test_harness -->|"dev-test-run (subprocess)"| host_systemd
   sandbox_box -->|"sbx-android-sdk (file)"| backend
   frontend -->|"sbx-host-adb-stop (subprocess)"| host_systemd
   sandbox_box -->|"sbx-relay-llm (relay)"| sandbox_relay
@@ -448,6 +450,7 @@ flowchart LR
 | id | from | to | channel | 流れるもの | guards | owner | 備考 |
 |---|---|---|---|---|---|---|---|
 | `sbx-ops-level` | 画面（frontend / React） | backend（FastAPI） | api | 作業場の本番の道具の段階（付けない・読むだけ・読む + 操作）を管理者が切り替える | `auth` `audit` `approval` | `backend/app/integrations/opencode/router.py`<br>`backend/app/maintenance/workspaces.py`<br>`backend/app/maintenance/sandbox.py` | settings.manage だけ（監査 opencode.workspace.ops）。箱の中の AI は呼べない。変えると古い設定の中継を止め、次の利用で今の段階で起こし直す |
+| `dev-test-run` | テスト管理ハーネス（tools/testharness。囲い・掃除・台帳。./deck.sh tests） | systemd・Podman・ホストの CLI | subprocess | 試験（backend の pytest・画面の E2E）を systemd の scope（cdtest-<run_id>）で囲んで流し、終わりに scope の中を全部止める。残り物（親を失った試験のプロセス・消えた一時の置き場）の掃除。結果は台帳（SQLite）へ | **なし** | `tools/testharness/testharness/cordon.py`<br>`tools/testharness/testharness/sweep.py`<br>`testharness.toml` | 掃除は本番・常駐（systemd の service・app-strata・Noesis-linux）を止めない（sweep.classify の 1 か所で判定）。subprocess は配列引数（shell=True なし）。外へは出ない（標準ライブラリだけ・pip しない）。2026-12-01 pytest が 22.7 時間止まったまま・egress_proxy が 12 本残った件から |
 | `sbx-android-sdk` | 箱の OpenCode（sandbox） | backend（FastAPI） | file | 入っている Android SDK（data/tools/android-sdk）を箱へ読み取り専用で bind し、ANDROID_HOME・ANDROID_SDK_ROOT・PATH を渡す（入っていなければ何も足さない） | `path_check` | `backend/app/features/android_sdk.py`<br>`backend/app/maintenance/sandbox.py`<br>`backend/app/integrations/opencode/provider.py`<br>`backend/app/integrations/opencode/usb.py` | 箱からは書き換えられない（読み取り専用）。Gradle のキャッシュは箱の HOME。作業場の箱は通信が中継だけなので依存の取得は通らない |
 | `sbx-host-adb-stop` | 画面（frontend / React） | systemd・Podman・ホストの CLI | subprocess | ホストの adb サーバーを止める（adb kill-server。利用者の権限・shell なし。機器のシートの「ホストの adb を止める」） | `auth` `audit` `approval` | `backend/app/maintenance/devices.py`<br>`backend/app/integrations/opencode/router.py` | 管理者だけ（settings.manage・監査 opencode.host_adb_stop）。止めるのは adb のサーバーだけで、機器・ほかのプロセスには触れない |
 | `sbx-relay-llm` | 箱の OpenCode（sandbox） | 箱の中継（sandbox_gateway） | relay | 箱の OpenCode が本番のゲートウェイへ届く唯一の道（models・chat・load の 3 つだけ。受けた頭は上流へ渡さない） | `loopback` `approval` `confidential` | `backend/app/maintenance/sandbox_gateway.py` | 起動の引数で機能を許す（--allow-llm・--allow-load）。許さない機能のパスは 403。cloud: は --allow-cloud のときだけ |
@@ -605,6 +608,7 @@ flowchart LR
 | `sandbox_relay` | 箱の中継（sandbox_gateway） |
 | `cli_box` | CLI の箱（Nexarch の Claude・Codex。ネットワークなし） |
 | `egress_proxy` | 外向きの許可リスト proxy（egress_proxy。CLI の種類ごと） |
+| `test_harness` | テスト管理ハーネス（tools/testharness。囲い・掃除・台帳。./deck.sh tests） |
 | `terminal` | Terminal（tmux・PTY） |
 | `console` | Nexarch のコンソール（Claude・Codex・OpenCode の CLI） |
 | `workdir` | 作業フォルダ（Nexarch の担当の作業場所。/data1tb・/data2tb の中） |
