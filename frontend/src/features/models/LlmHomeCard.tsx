@@ -6,13 +6,9 @@
  * ローカル側は workflows.run の利用者に常に出す（アンロード中は最後に動いていたモデルの値を薄く）。
  * 外部側は settings.manage の利用者だけ。 */
 import { Link } from "react-router-dom";
-import { useQuery } from "@tanstack/react-query";
-import { homeLegacy, liveInterval } from "../../lib/debugFlags";
 import { selectCloud, selectRuntimes, useHomeSummary } from "../../api/homeSummary";
-import { getLlamaCapacity, type EndpointCapacity, type FailedInstance, type LastLocal, type LlmPower } from "../../api/models";
-import {
-  CLOUD_QUERY_KEY, getCloudAccount, getCloudState, getCloudSummary, type CloudAccount, type CloudSummary,
-} from "../../api/cloudModels";
+import { type EndpointCapacity, type FailedInstance, type LastLocal, type LlmPower } from "../../api/models";
+import type { CloudAccount, CloudSummary } from "../../api/cloudModels";
 import { useAuth } from "../../stores";
 
 function usd(v: number | null | undefined): string {
@@ -208,39 +204,17 @@ export function LlmHomeCard() {
   const canCloud = can("settings.manage");
   // ローカル側の API は workflows.run が要る。無い利用者には取りに行かない（403 を出し続けない）。
   const canLocal = can("workflows.run");
-  // データ源は要約の runtimes・cloud 区画（?home=legacy の端末だけ旧い個別の取得。1 リリース後に消す）
-  const legacy = homeLegacy();
+  // データ源は要約の runtimes・cloud 区画
   const runtimesSummary = useHomeSummary(selectRuntimes);
   const cloudSummary = useHomeSummary(selectCloud);
-  // Models 画面の CapacityWidget と同じキーなので、取得は 1 回で済む。
-  const { data: legacyCapacity } = useQuery({
-    queryKey: ["llama-capacity"], queryFn: getLlamaCapacity, enabled: legacy && canLocal,
-    refetchInterval: (q) => liveInterval(q.state.data?.endpoints.length ? 3000 : 20000),
-  });
-  const { data: cloudState } = useQuery({
-    queryKey: CLOUD_QUERY_KEY, queryFn: getCloudState, enabled: legacy && canCloud, staleTime: 60_000,
-  });
-  const openrouter = cloudState?.providers.find((p) => p.id === "openrouter");
-  const legacyHasCloud = canCloud && !!openrouter?.configured && !!openrouter.enabled;
-  const legacySummary = useQuery({
-    queryKey: ["cloud-summary"], queryFn: getCloudSummary, enabled: legacy && legacyHasCloud,
-    // 実行中だけ短い間隔で追う。
-    refetchInterval: (q) => liveInterval(q.state.data?.running.length ? 3000 : 15000),
-  });
-  // 残高は OpenRouter へ問い合わせるので、頻繁には取りに行かない。
-  const legacyAccount = useQuery({
-    queryKey: ["cloud-account", "openrouter"], queryFn: () => getCloudAccount("openrouter"), enabled: legacy && legacyHasCloud,
-    staleTime: 60_000, refetchInterval: 300_000, retry: false,
-  });
 
   // 要約の cloud 区画は設定の有無を持たない。残高が取れた、または呼び出しの記録がある（実行中・今日・今月・直前）ときに OpenRouter の列を出す
   const cs = cloudSummary.data;
-  const hasCloud = legacy ? legacyHasCloud
-    : canCloud && !!cs && (!!cs.account?.supported || (cs.running?.length ?? 0) > 0 || (cs.today?.calls ?? 0) > 0 || (cs.month?.calls ?? 0) > 0 || !!cs.last);
-  const capacity = legacy ? legacyCapacity : (canLocal ? runtimesSummary.data : undefined);
-  const summary = { data: legacy ? legacySummary.data : cs };
-  const accountData: CloudAccount | undefined = legacy ? legacyAccount.data : (cs?.account ?? undefined);
-  const balanceError = legacy ? legacyAccount.isError : !!cs && !cs.account?.supported;
+  const hasCloud = canCloud && !!cs && (!!cs.account?.supported || (cs.running?.length ?? 0) > 0 || (cs.today?.calls ?? 0) > 0 || (cs.month?.calls ?? 0) > 0 || !!cs.last);
+  const capacity = canLocal ? runtimesSummary.data : undefined;
+  const summary = { data: cs };
+  const accountData: CloudAccount | undefined = cs?.account ?? undefined;
+  const balanceError = !!cs && !cs.account?.supported;
 
   const endpoints = capacity?.endpoints ?? [];
   const failed = capacity?.failed ?? [];

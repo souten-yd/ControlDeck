@@ -1,11 +1,10 @@
-// 目的: 新しいホーム（設定 → 表示「新しいホーム」・ホームの作り直し 段 3）が、見本どおりに 1 画面へ収まり、動きの決まりを守ること。
+// 目的: 新しいホーム（ホームの作り直し 段 3 で作り、段 4 で既定にした）が、見本どおりに 1 画面へ収まり、動きの決まりを守ること。
 //   - 320・390・1280×720・1440×900 × ライト・ダーク × エキスパート切・入 × 動き「控えめ」: 横にはみ出さない・PC はスクロールなし・
 //     カードの中の切れが無い・主要な testid（home-status・home-notice・home-notice-pos・metrics-dual・capacity・home-telop・home-digest・home-lead・home-rows）が見える。
-//   - 既定は切（旧いホーム）。入にすると新しいホーム。エキスパートで足す項目（今月の電気代など）が出る・切では隠れる。
+//   - 既定は新しい画面。切にすると旧い画面（1 リリースだけ）・切が保存されている端末は一度だけ入に読み替える。文字が「…」で切れていない。ニュースの訳した題。エキスパートで足す項目（今月の電気代など）が出る・切では隠れる。
 //   - 祝い: 要対応が 0 になった時に粒 12 個。10 秒に 1 回まで・最初の表示・設定を切った時・控えめでは出ない。
 //   - 画面が隠れたら動く CSS アニメーションがゼロになる（data-paused）。控えめでは繰り返しの動きが無い。
-//   - 開いて 1 分の間に呼ぶ API は要約＋グラフの種だけ（旧い個別の取得を呼ばない）。
-// 根拠: docs/design-home-redesign.md 2・3・4・5.3・6・7 章（利用者の決定 2026-12-01）。API は要約とメトリクスを模擬（実体は home-summary-calls.spec.ts）。
+// 根拠: docs/design-home-redesign.md 2・3・4・5.3・6・7 章（利用者の決定 2026-12-01）。API は要約とメトリクスを模擬（実体と開いて 1 分の間の呼び出しは home-summary-calls.spec.ts（新旧どちらの画面も））。
 //   画面写真: SHOTS_DIR を指定すると、見本 docs/ui-mock-home/shots と同じ組をそこへ撮る（コミットしない）。
 import { expect, test, type Page } from "@playwright/test";
 import { establishSession, hasSession } from "./support/session";
@@ -44,6 +43,29 @@ const clipped = (page: Page) => page.evaluate(() => {
 const truncatedNumbers = (page: Page) => page.evaluate(() =>
   [...document.querySelectorAll<HTMLElement>(".hm .num")].filter((el) => el.scrollWidth > el.clientWidth + 1 && getComputedStyle(el).overflow !== "visible").map((el) => el.textContent?.slice(0, 20)));
 
+/** 文字が切れていない（『…』・折り返しで隠れた行が無い）: ホームの中で overflow が隠す要素の中身が、入れ物より大きくない。
+ *  テロップ（流れる文字）・粒（祝い）・読み上げ用の文字は除く。 */
+const ellipsed = (page: Page) => page.evaluate(() => [...document.querySelectorAll<HTMLElement>(".hm *")].filter((el) => {
+  if (!el.textContent?.trim() || el.closest(".nw-ticker, .hm-burst, .sr-only") || el.classList.contains("sr-only")) return false;
+  const cs = getComputedStyle(el);
+  return (cs.overflowX !== "visible" && el.scrollWidth > el.clientWidth + 1) || (cs.overflowY !== "visible" && el.scrollHeight > el.clientHeight + 1);
+}).slice(0, 6).map((el) => `${el.tagName}.${String(el.className).slice(0, 24)}「${el.textContent!.slice(0, 20)}」${el.scrollWidth}x${el.scrollHeight}>${el.clientWidth}x${el.clientHeight}`));
+
+/** 要対応の行で、題・説明の文字がボタンの下にもぐっていない（ボタンと文字の矩形が重ならない）。 */
+const underButtons = (page: Page) => page.evaluate(() => {
+  const out: string[] = [];
+  for (const row of document.querySelectorAll<HTMLElement>(".hm-att-row")) {
+    const btns = [...row.querySelectorAll<HTMLElement>(".hm-act-btn, .hm-x-btn")].map((b) => b.getBoundingClientRect());
+    for (const t of row.querySelectorAll<HTMLElement>(".hm-att-t > *, .hm-lv")) {
+      const range = document.createRange(); range.selectNodeContents(t);
+      for (const r of range.getClientRects()) for (const b of btns) {
+        if (r.width > 0 && r.left < b.right - 1 && r.right > b.left + 1 && r.top < b.bottom - 1 && r.bottom > b.top + 1) out.push(`${t.textContent?.slice(0, 16)} がボタンに重なる`);
+      }
+    }
+  }
+  return out.slice(0, 4);
+});
+
 /** 窓へ戻った時の取り直し（TanStack Query は visibilitychange を見る。要約が 2 秒より古ければ取り直す）。 */
 const refocus = async (page: Page) => { await page.waitForTimeout(2200); await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange"))); };
 const SIZES = [[320, 700], [390, 844], [1280, 720], [1440, 900]] as const;
@@ -53,7 +75,9 @@ for (const [w, h] of SIZES) for (const scheme of ["light", "dark"] as const) for
     await establishSession(page, context);
     await open(page, w, h, scheme, { expert, motion: "calm" });
     expect(await noOverflow(page)).toBe(true);
-    for (const id of ["home-status", "home-gpu", "home-system", "home-attention", "home-activity", "home-news", "home-launch"]) await expect(page.getByTestId(id)).toBeVisible();
+    for (const id of ["home-status", "home-gpu", "home-system", "home-attention", "home-activity", "home-news"]) await expect(page.getByTestId(id)).toBeVisible();
+    await expect(page.getByTestId("home-launch")).toHaveCount(0);                      // 入口のカードは無い（2026-12-01 利用者「入口はいらない」）
+    await expect(page.getByTestId("home-activity").getByTestId("home-addons")).toContainText("MediaForge");   // Add-on の点は「動いているもの」の下の行へ移した
     await expect(page.getByTestId("home-notice")).toBeVisible();
     await expect(page.getByTestId("home-notice-pos")).toHaveText("2");
     await expect(page.getByTestId("metrics-dual")).toBeVisible();
@@ -62,7 +86,8 @@ for (const [w, h] of SIZES) for (const scheme of ["light", "dark"] as const) for
     await expect(page.getByTestId("home-digest")).toBeVisible();
     await expect(page.getByTestId("home-lead")).toBeVisible();
     await expect(page.getByTestId("home-rows")).toBeVisible();
-    await expect(page.getByTestId("home-month-cost")).toHaveCount(expert ? 1 : 0);   // 今月の電気代はエキスパートだけ
+    await expect(page.getByTestId("home-system").getByTestId("home-month-cost")).toContainText("1,120");   // 今月の電気代は既定で出す（2026-12-01 利用者「月の累計費用を出して」）
+    await expect(page.getByTestId("home-ai-month-cost")).toHaveCount(expert ? 1 : 0);   // 外部 AI の今月の費用はエキスパートだけ
     await expect(page.getByText("実行中のアプリ")).toHaveCount(0);                    // 実行中アプリの一覧はホームに出さない
     if (w >= 1280) {
       const s = await page.getByTestId("home-grid").evaluate((el) => { const m = el.closest("[data-shell-main]")!; return [m.scrollHeight, m.clientHeight]; });
@@ -71,9 +96,11 @@ for (const [w, h] of SIZES) for (const scheme of ["light", "dark"] as const) for
     }
     expect(await clipped(page)).toEqual([]);
     expect(await truncatedNumbers(page)).toEqual([]);
+    expect(await ellipsed(page), "文字が『…』で切れていない（入口・要対応の題・まとめ・見出し）").toEqual([]);
+    expect(await underButtons(page), "要対応の文字がボタンの下にもぐっていない").toEqual([]);
     if (w === 390) {
-      // 最初の 1 画面: 状態 → 要対応 → GPU → システムの順
-      const tops = await Promise.all(["home-status", "home-attention", "home-gpu", "home-system"].map((id) => page.getByTestId(id).evaluate((el) => el.getBoundingClientRect().top)));
+      // 縦の順: 状態 → 要対応 → GPU → システム → ニュース → 動いているもの
+      const tops = await Promise.all(["home-status", "home-attention", "home-gpu", "home-system", "home-news", "home-activity"].map((id) => page.getByTestId(id).evaluate((el) => el.getBoundingClientRect().top)));
       expect([...tops].sort((a, b) => a - b)).toEqual(tops);
       expect(await page.getByTestId("home-gpu").evaluate((el) => el.getBoundingClientRect().bottom)).toBeLessThan(h);
     }
@@ -102,6 +129,29 @@ test("新しいホーム: 要対応が無い時の写真（1440 ライト・iPho
   await page.screenshot({ path: `${SHOTS}/iphone-390-dark-ok.png` });
 });
 
+test("新しいホーム: ニュースの見出しは、記事にすでに訳した題があればそれ（原題は title 属性）、無ければ原題", async ({ page, context }) => {
+  test.skip(!hasSession(), "E2E credentials required");
+  await establishSession(page, context);
+  await open(page, 1440, 900, "light", { motion: "calm" });
+  const rows = page.getByTestId("home-rows");
+  const translated = rows.getByText("オープンソースの推論エンジンが大型更新");
+  await expect(translated).toBeVisible();                                                                 // 訳した題を出す
+  await expect(translated).toHaveAttribute("title", "Open-source inference engine ships a major update with new scheduler");   // 原題は残す
+  await expect(page.getByText("Open-source inference engine ships")).toHaveCount(0);                    // 本文には原題を出さない
+  await expect(page.getByTestId("home-lead").getByText("ローカル LLM の量子化、新しい手法で長文の精度が改善")).toBeVisible();   // 訳が無ければ原題のまま
+  expect(await page.getByTestId("home-lead").locator("[title]").count()).toBe(0);
+});
+
+test("新しいホーム: 縦長の写真（iPhone 390・全体。ニュースが動いているものより上・今月の費用・入口なし）", async ({ page, context }) => {
+  test.skip(!hasSession() || !SHOTS, "E2E credentials / SHOTS_DIR required");
+  await establishSession(page, context);
+  // 縦長の窓（殻の中のスクロールを写すため、高さを足して 1 枚に全部入れる）
+  await open(page, 390, 2300, "light", { motion: "calm" });
+  await page.screenshot({ path: `${SHOTS}/iphone-390-light-full.png` });
+  await open(page, 390, 2300, "dark", { motion: "calm", expert: true });
+  await page.screenshot({ path: `${SHOTS}/iphone-390-dark-expert-full.png` });
+});
+
 test("新しいホーム: 動きを出す設定（いつも動かす）でも 1280×720 でスクロールなし・切れなし", async ({ page, context }) => {
   test.skip(!hasSession(), "E2E credentials required");
   await establishSession(page, context);
@@ -114,22 +164,48 @@ test("新しいホーム: 動きを出す設定（いつも動かす）でも 12
   expect(t[0]).toBeLessThanOrEqual(t[1]);
 });
 
-test("新しいホーム: 既定は切（旧いホーム）。設定で入にすると新しいホーム・祝いの切り替えがある", async ({ page, context }) => {
+test("新しいホーム: 何も保存していない端末は新しい画面。設定で切にすると旧い画面（次の版で消える旨の文言）・祝いの切り替えがある", async ({ page, context }) => {
   test.skip(!hasSession(), "E2E credentials required");
   await page.setViewportSize({ width: 1280, height: 900 });
   await establishSession(page, context);
   await mockNewHome(page);
   await page.goto("/");
-  await expect(page.getByRole("region", { name: "システムサマリー" })).toBeVisible();
-  await expect(page.getByTestId("new-home")).toHaveCount(0);
+  await expect(page.getByTestId("new-home")).toBeVisible();                       // 既定は新しい画面
+  await expect(page.getByRole("region", { name: "システムサマリー" })).toHaveCount(0);
   await page.goto("/settings/appearance");
   const sw = page.getByTestId("new-home-switch");
-  await expect(sw).not.toBeChecked();
+  await expect(sw).toBeChecked();
+  await expect(page.getByTestId("home-look-settings")).toContainText("次の版で旧い画面はなくなります");
   await expect(page.getByTestId("home-celebrate-switch")).toBeChecked();      // 祝いは既定で入
-  await sw.check();
+  await sw.uncheck();
+  await page.goto("/");
+  await expect(page.getByRole("region", { name: "システムサマリー" })).toBeVisible();   // 切にすると旧い画面（要約から読む）
+  await expect(page.getByTestId("new-home")).toHaveCount(0);
+  await page.reload();                                                           // 切は読み替えられず尊重される
+  await expect(page.getByRole("region", { name: "システムサマリー" })).toBeVisible();
+  expect(await page.evaluate(() => JSON.parse(localStorage.getItem("cd-ux-prefs-v1")!))).toMatchObject({ newHome: false, homeDefaultMigrated: true });
+});
+
+test("新しいホーム: 切が保存されている端末も、この版から一度だけ入に読み替える（印を付け、あとで切にしたら尊重）", async ({ page, context }) => {
+  test.skip(!hasSession(), "E2E credentials required");
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await establishSession(page, context);
+  await mockNewHome(page);
+  // 前の版: 操作性の設定を触ると newHome:false が一緒に保存されていた（印は無い）。
+  // addInitScript は再読み込みのたびに走るので、初回だけ書く
+  await page.addInitScript(() => {
+    try { if (!sessionStorage.getItem("seeded")) { sessionStorage.setItem("seeded", "1"); localStorage.setItem("cd-ux-prefs-v1", JSON.stringify({ swipeNav: false, newHome: false })); } } catch { /* 無し */ }
+  });
   await page.goto("/");
   await expect(page.getByTestId("new-home")).toBeVisible();
-  expect(await page.evaluate(() => JSON.parse(localStorage.getItem("cd-ux-prefs-v1")!).newHome)).toBe(true);
+  const saved = await page.evaluate(() => JSON.parse(localStorage.getItem("cd-ux-prefs-v1")!));
+  expect(saved).toMatchObject({ newHome: true, homeDefaultMigrated: true, swipeNav: false });   // ほかの設定は保つ
+  await page.goto("/settings/appearance");
+  await page.getByTestId("new-home-switch").uncheck();
+  await page.goto("/");
+  await expect(page.getByRole("region", { name: "システムサマリー" })).toBeVisible();
+  await page.reload();
+  await expect(page.getByRole("region", { name: "システムサマリー" })).toBeVisible();   // 2 回目以降は読み替えない
 });
 
 test("新しいホーム: 要対応が 0 になると祝い（粒 12 個）。10 秒に 1 回まで・最初の表示では出ない", async ({ page, context }) => {
@@ -210,11 +286,11 @@ test("新しいホーム: 見えていないカード（iPhone の画面の外�
   test.skip(!hasSession(), "E2E credentials required");
   await establishSession(page, context);
   await open(page, 390, 844, "light", { motion: "full" });
-  await expect(page.getByTestId("home-news")).toHaveAttribute("data-inview", "0");
+  await expect(page.getByTestId("home-activity")).toHaveAttribute("data-inview", "0");
   await expect(page.getByTestId("home-gpu")).toHaveAttribute("data-inview", "1");
-  expect(await page.getByTestId("home-news").evaluate((el) => el.getAnimations({ subtree: true }).filter((a) => a.playState === "running" && a.effect?.getTiming().iterations === Infinity).length)).toBe(0);
-  await page.getByTestId("home-news").scrollIntoViewIfNeeded();
-  await expect(page.getByTestId("home-news")).toHaveAttribute("data-inview", "1");
+  expect(await page.getByTestId("home-activity").evaluate((el) => el.getAnimations({ subtree: true }).filter((a) => a.playState === "running" && a.effect?.getTiming().iterations === Infinity).length)).toBe(0);
+  await page.getByTestId("home-activity").scrollIntoViewIfNeeded();
+  await expect(page.getByTestId("home-activity")).toHaveAttribute("data-inview", "1");
 });
 
 test("新しいホーム: 要対応が溢れたら「ほか n 件」・エキスパートで閉じるボタン", async ({ page, context }) => {
@@ -226,32 +302,6 @@ test("新しいホーム: 要対応が溢れたら「ほか n 件」・エキス
   await expect(page.getByTestId("home-attention-more")).toContainText("ほか");
   expect(await clipped(page)).toEqual([]);
   await expect(page.getByRole("button", { name: /を閉じる/ }).first()).toBeVisible();
-});
-
-test("新しいホーム: 開いて 1 分の間に呼ぶ API は要約＋グラフの種だけ（旧い個別の取得を呼ばない）", async ({ page, context }) => {
-  test.skip(!hasSession(), "E2E credentials required");
-  test.setTimeout(60_000);
-  await page.setViewportSize({ width: 1280, height: 900 });
-  await establishSession(page, context);
-  await presetNewHome(page, { motion: "calm" });
-  await page.clock.install();
-  const calls: string[] = [];
-  page.on("request", (req) => { const u = new URL(req.url()); if (u.pathname.startsWith("/api/v1/")) calls.push(`${req.method()} ${u.pathname.slice(7)}${u.search}`); });
-  await page.goto("/");
-  await expect(page.getByTestId("home-status")).toBeVisible();
-  await expect.poll(() => calls.filter((c) => c === "GET /home/summary").length).toBeGreaterThan(0);
-  await page.waitForTimeout(800);
-  const opened = [...calls];
-  calls.length = 0;
-  for (let i = 0; i < 12; i++) { await page.clock.runFor(5_000); await page.waitForTimeout(120); }
-  const summary = calls.filter((c) => c === "GET /home/summary");
-  expect(summary.length, calls.join(" | ")).toBeGreaterThanOrEqual(3);
-  expect(summary.length).toBeLessThanOrEqual(5);
-  const others = calls.filter((c) => c !== "GET /home/summary" && c !== "POST /diagnostics/client" && c !== "GET /system/approvals");
-  expect(others, others.join(" | ")).toEqual([]);
-  const legacy = [/\/models\/llama\/capacity/, /\/models\/cloud-summary/, /\/jobs\?/, /\/home-notices$/, /\/alert-events/, /\/apps$/, /\/system\/overview/, /\/news\/items/, /\/news\/digests/, /\/news\/settings/, /\/news\/prefs/, /\/news\/channels/];
-  for (const re of legacy) expect(opened.concat(calls).filter((c) => re.test(c)), `旧い取得 ${re}`).toEqual([]);
-  expect(opened.filter((c) => c.includes("/system/metrics/history")).length).toBeLessThanOrEqual(1);
 });
 
 test("新しいホーム: 動きが控えめなら繰り返しの動きが無い（テロップ・小さな明滅を除く）", async ({ page, context }) => {

@@ -25,7 +25,8 @@ export function useFitCount(ref: RefObject<HTMLElement | null>, rowPx: number, g
       const fixed = grid ? getComputedStyle(grid).gridTemplateColumns.split(" ").length === 12 : false;
       if (!fixed) { setN(max); return; }
       const h = el.clientHeight - reservePx;
-      setN(Math.max(1, Math.min(max, Math.floor((h + gapPx) / (rowPx + gapPx)))));
+      const row = (el.firstElementChild as HTMLElement | null)?.offsetHeight || rowPx;   // 先頭の行の実際の高さ（折り返し・狭い配置で変わる）。無ければ見積り
+      setN(Math.max(1, Math.min(max, Math.floor((h + gapPx) / (row + gapPx)))));
     };
     measure();
     const ro = new ResizeObserver(measure);

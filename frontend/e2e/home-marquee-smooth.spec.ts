@@ -6,6 +6,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { writeFileSync } from "node:fs";
 import { establishSession, hasSession } from "./support/session";
+import { presetOldHome } from "./support/new-home-mock";
 import { mockNews, at } from "./support/news-mock";
 
 const GB = 1024 ** 3;
@@ -86,6 +87,7 @@ for (const [name, selector, throttle] of [
     });
     await mock(page);
     if (throttle > 1) await (await context.newCDPSession(page)).send("Emulation.setCPUThrottlingRate", { rate: throttle });
+    await presetOldHome(page);   // この spec は旧い画面（設定で新しいホームを切にした端末）を見る。旧い画面と一緒に消える／新しい画面へ移す
     await page.goto("/");
     await expect(page.locator(selector)).toBeVisible();
     await expect(page.locator(selector).locator("xpath=..")).toHaveAttribute("data-marquee", "run");

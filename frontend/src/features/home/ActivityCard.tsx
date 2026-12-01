@@ -1,18 +1,21 @@
 /** ⑤ 動いているもの: Add-on の道具のジョブ（光の流れる棒）・クラウドの呼び出し（生成中は 4 本の棒）・順番待ち（3 つの点）・
  *  直前に終わったもの 1 件・稼働中アプリの札（失敗は赤枠）。進み率が API に無いジョブは、経過時間と光の棒で出す。 */
 import { useMemo, useRef } from "react";
-import { selectApps, selectCloud, selectJobs, useHomeSummary } from "../../api/homeSummary";
+import { selectApps, selectCloud, selectJobs, useHomeSummary, type HomeSummary } from "../../api/homeSummary";
 import { splitAgentToolKind, type AgentToolJob } from "../../api/addonTools";
 import { useExpert } from "../../components/ExpertSwitch";
 import { formatUptime } from "../../lib/format";
 import { Count } from "./Count";
 import { HomeIcon, type HomeIconName } from "./icons";
-import { Dots, Eq, HomeCard } from "./parts";
+import { Dots, Eq, HomeCard, StatusDot, type DotTone } from "./parts";
 import { useFitCount } from "./useHomeLive";
 
 type Job = AgentToolJob & { progress?: { completed?: number | null; total?: number | null } };
 const iconOf = (kind: string): HomeIconName => (/image|picture|3d|trellis|画像/i.test(kind) ? "image" : /music|audio|sonic|sound|voice/i.test(kind) ? "music" : "bolt");
 const ago = (t: number) => { const s = Math.max(0, Date.now() / 1000 - t); return s < 60 ? "たった今" : s < 3600 ? `${Math.round(s / 60)} 分前` : `${Math.floor(s / 3600)} 時間前`; };
+
+const selectAddons = (s: HomeSummary) => s.sections.addons;
+const addonTone = (state: string): DotTone => (state === "healthy" ? "ok" : state === "enabling" || state === "setup_required" || state === "degraded" || state === "installed_disabled" ? "wait" : "err");
 
 interface Row { key: string; kind: "run" | "wait" | "done" | "fail"; icon: HomeIconName; title: string; sub: string; pct?: number | null; eq?: boolean; hide?: boolean }
 
@@ -21,6 +24,7 @@ export function ActivityCard() {
   const jobs = useHomeSummary(selectJobs).data;
   const cloud = useHomeSummary(selectCloud).data;
   const apps = useHomeSummary(selectApps).data;
+  const addons = useHomeSummary(selectAddons).data;
   const list = useRef<HTMLUListElement>(null);
   const rows = useMemo<Row[]>(() => {
     const out: Row[] = [];
@@ -71,6 +75,12 @@ export function ActivityCard() {
         {chips.length > 5 && <span className="hm-app-more num">+{chips.length - 5}</span>}
         {chips.length === 0 && <span className="hm-empty">なし</span>}
       </div>
+      {addons && addons.items.length > 0 && (
+        <div className="hm-addons" data-testid="home-addons">
+          <span className="k">Add-on</span>
+          {addons.items.map((a) => <span key={a.id} className="hm-ad" title={`${a.name}: ${a.state}`}><StatusDot tone={addonTone(a.state)} />{a.name}</span>)}
+        </div>
+      )}
     </HomeCard>
   );
 }

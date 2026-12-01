@@ -5,6 +5,7 @@
  *  根拠: 2026-11-25 利用者「まだ 3 秒ごとっていうのが直ってない気がする」（モバイルでだけカクつく）。 */
 import { expect, test, type Page } from "@playwright/test";
 import { establishSession, hasSession } from "./support/session";
+import { presetOldHome } from "./support/new-home-mock";
 import { mockNews, at } from "./support/news-mock";
 
 const GB = 1024 ** 3;
@@ -48,6 +49,7 @@ test("目印なしは WAAPI のまま。?marquee=css で CSS の animation に�
   await page.setViewportSize({ width: 390, height: 844 });
   await establishSession(page, context);
   await mock(page);
+  await presetOldHome(page);   // この spec は旧い画面（設定で新しいホームを切にした端末）を見る。旧い画面と一緒に消える／新しい画面へ移す
   await page.goto("/");
   await expect(page.locator("[data-testid=home-telop] [data-marquee]")).toHaveAttribute("data-marquee", "run");
   expect(await kind(page)).toBe("Animation");                       // 既定は WAAPI
@@ -67,6 +69,7 @@ test("目印なしは WAAPI のまま。?marquee=css で CSS の animation に�
   await expect(page.getByTestId("debug-flags")).toContainText("?marquee=css");
   await expect(page.getByTestId("debug-flags")).toContainText("?live=off");
   await page.getByRole("button", { name: /解除する/ }).click();
+  await presetOldHome(page);   // この spec は旧い画面（設定で新しいホームを切にした端末）を見る。旧い画面と一緒に消える／新しい画面へ移す
   await page.goto("/");
   await expect(page.locator("[data-testid=home-telop] [data-marquee]")).toHaveAttribute("data-marquee", "run");
   expect(await kind(page)).toBe("Animation");                       // 解除で元に戻る

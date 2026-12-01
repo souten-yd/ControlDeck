@@ -6,9 +6,9 @@
  * 色だけに頼らない: 札の文字（エラー・警告・注意・情報）と形の違うアイコンを必ず付ける。何も無ければ行ごと出さない。 */
 import { memo, useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { api } from "../../api/client";
-import { countRender, homeLegacy, liveInterval } from "../../lib/debugFlags";
+import { countRender } from "../../lib/debugFlags";
 import { refreshHomeSummary, selectAttention, useHomeSummary } from "../../api/homeSummary";
 import { Marquee } from "../../components/Marquee";
 
@@ -50,20 +50,12 @@ function LevelIcon({ level }: { level: NoticeLevel }) {
 function HomeNoticeLineBase() {
   useEffect(() => countRender("HomeNoticeLine"));
   const qc = useQueryClient();
-  // データ源は要約の attention 区画（?home=legacy の端末だけ旧い /home-notices。1 リリース後に消す）
-  const legacy = homeLegacy();
-  const legacyQuery = useQuery({
-    queryKey: ["home-notices"],
-    queryFn: () => api<{ items: HomeNotice[]; total: number }>("/home-notices"),
-    enabled: legacy,
-    refetchInterval: () => liveInterval(15_000),
-    refetchOnWindowFocus: true,
-  });
+  // データ源は要約の attention 区画
   const summary = useHomeSummary(selectAttention);
-  const data = legacy ? legacyQuery.data : summary.data;
+  const data = summary.data;
   const dismiss = useMutation({
     mutationFn: (key: string) => api("/home-notices/dismiss", { method: "POST", json: { key } }),
-    onSuccess: () => (legacy ? qc.invalidateQueries({ queryKey: ["home-notices"] }) : refreshHomeSummary(qc)),
+    onSuccess: () => refreshHomeSummary(qc),
   });
   const [key, setKey] = useState<string>();
   const list = useMemo(() => data?.items ?? [], [data]);

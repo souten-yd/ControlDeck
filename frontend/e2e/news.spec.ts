@@ -1,5 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { establishSession, hasSession } from "./support/session";
+import { presetOldHome } from "./support/new-home-mock";
 
 /** ニュースの専門ページ（/news）: 放送局のデザイン・チャンネル・設定。API は page.route で差し替える（外へ通信せず、本物の記事にも依存しない）。
  *  画像はテストの中で作る SVG の data URI（外部の画像の URL は使わない）。
@@ -372,6 +373,7 @@ for (const design of HOME_DESIGNS) {
     await page.setViewportSize({ width: 1280, height: 900 });
     await mockNews(page, { design });
     await establishSession(page, context);
+    await presetOldHome(page);   // この spec は旧い画面（設定で新しいホームを切にした端末）を見る。旧い画面と一緒に消える／新しい画面へ移す
     await page.goto("/");
     const home = page.getByRole("region", { name: "ニュース" });
     await expect(home).toHaveAttribute("data-design", design);
@@ -410,6 +412,7 @@ test("ニュース: ホームのカード・見出しは新しいタブで open 
   await mockNews(page);
   await page.route(/\/api\/v1\/news\/digests$/, (route) => route.fulfill({ json: { latest: { daily: { id: 9, period: "daily", label: "今朝のまとめ", day: "2020-01-01", body: "- 古いまとめ。", model: "m", created_at: at(1), error: "", fallback: false, item_ids: [], sources: [] }, weekly: null }, digests: [] } }));
   await establishSession(page, context);
+  await presetOldHome(page);   // この spec は旧い画面（設定で新しいホームを切にした端末）を見る。旧い画面と一緒に消える／新しい画面へ移す
   await page.goto("/");
   const home = page.getByRole("region", { name: "ニュース" });
   const link = home.getByRole("link", { name: /Qwen の新しいモデル/ });

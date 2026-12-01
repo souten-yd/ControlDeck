@@ -1,5 +1,13 @@
 # 実装状況
 
+## 2026-12-01 ホームの作り直し 段 4（新しいホームを既定に）
+
+- 既定を入にした。`stores/uxPrefs.ts` の `newHome` の既定は入。切が保存されている端末（ほかの操作性の設定を触ると `newHome:false` も一緒に保存されていた）も、この版から一度だけ入へ読み替える（`homeDefaultMigrated` の印を保存。あとで利用者が切にしたら尊重）。設定 → 表示の「新しいホーム」は 1 リリースだけ残し、文言に「次の版で旧い画面はなくなります」。切にすると旧い `Dashboard.tsx`（これも要約から読む）。
+- 1280×720 の「…」切れを直した（要対応の題・説明、入口の名前、まとめの行、ニュースの見出し、アプリの札）。要対応のカードが狭いときは container query（`att`）でボタンを札の行へ上げて題・説明に全幅、`useFitCount` は先頭の行の実際の高さで数える。入口は 11px・余白を詰め、折り返しを許す。まとめ・見出しは 2 行まで。E2E は 1280×720・1440×900・390・320 で要素の scrollWidth／scrollHeight を見て切れ 0 を確かめる。
+- 追加（利用者 2026-12-01）: 入口のカードを無くし（Add-on の点は「動いているもの」の下の行へ）、ニュースを動いているものの上へ、システムのカードに今月の電気代を既定で出す（エキスパートで外部 AI の今月の費用）。PC は 3 段め ニュース 7 列＋動いているもの 5 列。`LaunchCard.tsx` は削除。
+- ニュースの見出しは、記事にすでに訳した題（`title_ja`）があればそれを出し、原題は title 属性に残す。**題を訳す処理は今も無い**（`news/prep.py` は題を訳さない）ので、データ上は `title_ja` が入る道がまだ無く、今は原題のまま。backend は変えていない。
+- 段 2 の `?home=legacy`（`cd.debug.home`・`homeLegacy()`）と、旧い取得の分岐（`/apps`・`/system/overview`・`/alert-events`・`/home-notices`・`/jobs`・`/models/llama/capacity`・cloud の取得・`/news/items|digests|settings`）をコードごと消した。`GET /home-notices`・`POST /home-notices/dismiss` は残す（閉じる POST・旧い画面）。
+
 ## 2026-12-01 ホームの作り直し 段 3（見た目の決まりと部品・新しい配置を設定の裏で）
 
 - 設定 → 表示と操作に「新しいホーム」（既定は切）と「ホームの祝い」（既定は入）を足した。端末ごとに `cd-ux-prefs-v1`（localStorage・`stores/uxPrefs.ts`）へ保存（テーマ・画面の動きと同じ）。切なら今までの `Dashboard.tsx`（`pages/Home.tsx` が分ける）。

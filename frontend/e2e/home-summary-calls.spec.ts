@@ -2,12 +2,12 @@
 //   - 開いた時: 旧い個別の取得（capacity・cloud-summary・jobs・home-notices・alert-events・apps・overview・news の items/digests/settings・
 //     cloud・account）を 1 本も呼ばない。
 //   - 開いたあとの 1 分（時計を進めて数える）: 呼ばれるのは /home/summary だけ（待機 15 秒 → 4 回前後）。承認の 30 秒ごとの取り直しは止まる。
-//   - ?home=legacy の端末（localStorage に覚える）: 旧い個別の取得へ戻り、/home/summary は呼ばない。
 //   - 通知の行を閉じたあとは要約を 1 回だけ取り直す。
 // 根拠: docs/design-home-redesign.md 5.3・5.4（1 分あたり約 42 回 → 4 回）。段 2（2026-12-01）。API は実体（検証用インスタンス）を使い、
 //   数えるだけ。ホームの見た目・testid は他の home-*.spec.ts が確かめる。
 import { expect, test, type Page } from "@playwright/test";
 import { establishSession, hasSession } from "./support/session";
+import { presetNewHome, presetOldHome } from "./support/new-home-mock";
 
 const LEGACY = [
   /\/models\/llama\/capacity/, /\/models\/cloud-summary/, /\/models\/cloud$/, /\/models\/cloud\/openrouter\/account/,
@@ -32,15 +32,17 @@ async function minute(page: Page) {
   }
 }
 
-test("ホーム: 開いて 1 分の間に呼ばれるのは要約だけ（旧い個別の取得を呼ばない）", async ({ page, context }) => {
+for (const screen of ["new", "old"] as const) test(`ホーム（${screen === "new" ? "既定の新しい画面" : "設定で切にした旧い画面"}）: 開いて 1 分の間に呼ばれるのは要約だけ（旧い個別の取得を呼ばない）`, async ({ page, context }) => {
   test.skip(!hasSession(), "E2E credentials required");
   test.setTimeout(60_000);
   await page.setViewportSize({ width: 1280, height: 900 });
   await establishSession(page, context);
+  if (screen === "old") await presetOldHome(page);   // 何も保存していない端末は新しい画面
+  await page.goto("about:blank");                     // ログインで開いたページの残りの通信を、数えに混ぜない
   await page.clock.install();
   const calls = record(page);
   await page.goto("/");
-  await expect(page.getByRole("region", { name: "システムサマリー" })).toBeVisible();
+  await expect(screen === "old" ? page.getByRole("region", { name: "システムサマリー" }) : page.getByTestId("home-status")).toBeVisible();
   await expect.poll(() => calls.filter((c) => c === "GET /home/summary").length).toBeGreaterThan(0);
   await page.waitForTimeout(800);
   const opened = [...calls];
@@ -59,33 +61,15 @@ test("ホーム: 開いて 1 分の間に呼ばれるのは要約だけ（旧い
     expect(opened.concat(calls).filter((c) => re.test(c)), `旧い取得 ${re}`).toEqual([]);
   }
   // 開いた時のグラフの種は 1 本だけ
-  expect(opened.filter((c) => c.includes("/system/metrics/history")).length).toBeLessThanOrEqual(1);
+  expect(opened.filter((c) => c.includes("/system/metrics/history")).length, opened.join(" | ")).toBeLessThanOrEqual(1);
 });
 
-test("ホーム: ?home=legacy の端末は旧い個別の取得へ戻り、要約を呼ばない（その端末に覚える）", async ({ page, context }) => {
-  test.skip(!hasSession(), "E2E credentials required");
-  test.setTimeout(60_000);
-  await page.setViewportSize({ width: 1280, height: 900 });
-  await establishSession(page, context);
-  await page.clock.install();
-  const calls = record(page);
-  await page.goto("/?home=legacy");
-  await expect(page.getByRole("region", { name: "システムサマリー" })).toBeVisible();
-  await expect.poll(() => calls.some((c) => /home-notices/.test(c))).toBe(true);
-  await expect.poll(() => calls.some((c) => /apps$/.test(c))).toBe(true);
-  await minute(page);
-  expect(calls.filter((c) => c.includes("home/summary"))).toEqual([]);
-  expect(calls.filter((c) => /home-notices/.test(c)).length).toBeGreaterThanOrEqual(3);
-  // 目印は端末に残り、URL から消えても旧い取得のまま。?home=summary で戻る
-  expect(await page.evaluate(() => localStorage.getItem("cd.debug.home"))).toBe("legacy");
-  await page.goto("/?home=summary");
-  await expect.poll(() => page.evaluate(() => localStorage.getItem("cd.debug.home"))).toBeNull();
-});
-
-test("ホーム: 通知の行を閉じたあと、要約を 1 回だけ取り直す", async ({ page, context }) => {
+for (const screen of ["new", "old"] as const) test(`ホーム（${screen === "new" ? "新しい画面（エキスパート）" : "旧い画面"}）: 通知の行を閉じたあと、要約を 1 回だけ取り直す`, async ({ page, context }) => {
   test.skip(!hasSession(), "E2E credentials required");
   await page.setViewportSize({ width: 390, height: 844 });
   await establishSession(page, context);
+  if (screen === "old") await presetOldHome(page);
+  else await presetNewHome(page, { expert: true, motion: "calm" });   // 閉じるボタンはエキスパートだけ
   const item = { key: "info:1", level: "info", title: "お知らせ", message: "", to: "/settings", at: 1 };
   let dismissed = false;
   let summaryCalls = 0;
