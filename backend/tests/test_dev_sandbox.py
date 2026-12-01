@@ -417,6 +417,20 @@ def _fake_opencode(monkeypatch, outputs):
     return calls
 
 
+def _patch_opencode_popen(monkeypatch, proc_class):
+    """OpenCode の実行（argv に --format がある）だけを偽の Proc へ差し替える。
+    sandbox.subprocess は全体の subprocess と同じ物なので、全部を差し替えると、全体の実行で別の試験が残した
+    スレッドの Popen まで偽物に吸われ、呼び出しの数が増えたり他方が壊れたりする（2026-12 フレーキーの原因）。"""
+    real = sandbox.subprocess.Popen
+
+    def factory(argv, *args, **kw):
+        if isinstance(argv, (list, tuple)) and "--format" in argv:
+            return proc_class(argv, **kw)
+        return real(argv, *args, **kw)
+
+    monkeypatch.setattr(sandbox.subprocess, "Popen", factory)
+
+
 def _model_of(argv):
     return argv[argv.index("--model") + 1]
 
@@ -486,7 +500,7 @@ def test_run_nudges_the_same_session_when_a_subagent_wait_stalls(zen_box, monkey
         def wait(self, timeout=None):
             return 0
 
-    monkeypatch.setattr(sandbox.subprocess, "Popen", Proc)
+    _patch_opencode_popen(monkeypatch, Proc)
     monkeypatch.setattr(sandbox, "STALL_SECONDS", 0.2)
     code = sandbox.run_with_chain(zen_box, "do it", CHAIN)
     assert code == 0
@@ -527,7 +541,7 @@ def test_run_keeps_waiting_while_the_subagent_is_still_progressing(zen_box, monk
             release.set()                       # 子が結果を返した
         return _time.time()                     # 子はいま更新された
 
-    monkeypatch.setattr(sandbox.subprocess, "Popen", Proc)
+    _patch_opencode_popen(monkeypatch, Proc)
     monkeypatch.setattr(sandbox, "STALL_SECONDS", 0.1)
     monkeypatch.setattr(sandbox, "child_activity", activity)
     assert sandbox.run_with_chain(zen_box, "x", CHAIN) == 0
@@ -564,7 +578,7 @@ def test_run_does_not_treat_slow_normal_output_as_a_stall(zen_box, monkeypatch):
         def wait(self, timeout=None):
             return 0
 
-    monkeypatch.setattr(sandbox.subprocess, "Popen", Proc)
+    _patch_opencode_popen(monkeypatch, Proc)
     monkeypatch.setattr(sandbox, "STALL_SECONDS", 0.1)
     assert sandbox.run_with_chain(zen_box, "x", CHAIN) == 0
 
