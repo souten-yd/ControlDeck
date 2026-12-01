@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 333 ファイル、3533 テスト（目的の未記入 92 ファイル）
+- backend: 333 ファイル、3534 テスト（目的の未記入 92 ファイル）
 - E2E: 169 spec、401 テスト
 
 ## backend（backend/tests）
@@ -2197,6 +2197,7 @@
 - `test_attention_rows_are_limited_by_source_permission`
 - `test_stats_and_load_metrics_and_diagnose`
 - `test_diagnose_flags_slow_section_and_broken_reuse`
+- `test_apps_section_keeps_degraded_from_health_check` — 目的: 要約のアプリの区画でも、健康確認で不調（DEGRADED）のアプリを RUNNING と見せない。
 
 ### backend/tests/test_hub_expand.py
 
