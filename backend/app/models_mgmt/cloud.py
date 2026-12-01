@@ -70,6 +70,7 @@ class CloudError(RuntimeError):
         self.status = status
 
 
+
 def _path() -> Path:
     return data_dir() / "cloud-providers.json"
 
@@ -491,6 +492,7 @@ async def remote_models_report(provider_id: str, refresh: bool = False) -> dict:
     """
     import httpx
     from app.security.offline import ExternalResearchBlocked, ensure_external_allowed
+    from app.web_collector import egress as egress_gate   # 出口: 公開と管理者が許した LAN だけ・検査済みの IP（メタデータ・内部へは出ない）
 
     from app.security.crypto import decrypt_text
 
@@ -507,7 +509,7 @@ async def remote_models_report(provider_id: str, refresh: bool = False) -> dict:
         raise CloudError(str(exc), 403) from exc
     _audit_log.info("audit action=cloud.models.list provider=%s result=sent", provider_id)
     try:
-        async with httpx.AsyncClient(timeout=20, follow_redirects=False) as client:
+        async with httpx.AsyncClient(transport=egress_gate.guarded_transport(egress_gate.configured_lan_policy()), trust_env=False, timeout=20, follow_redirects=False) as client:
             response = await client.get(f"{base}/models",
                                         headers={"Authorization": f"Bearer {decrypt_text(entry['key'])}"})
     except httpx.HTTPError as exc:
@@ -561,13 +563,14 @@ async def _excluded_by_account(keyed_ids: set[str]) -> dict | None:
     """
     import httpx
     from app.security.offline import ExternalResearchBlocked, ensure_external_allowed
+    from app.web_collector import egress as egress_gate   # 出口: 公開と管理者が許した LAN だけ・検査済みの IP（メタデータ・内部へは出ない）
 
     try:
         ensure_external_allowed("OpenRouter の公開モデル一覧の取得")
     except ExternalResearchBlocked:
         return None
     try:
-        async with httpx.AsyncClient(timeout=20, follow_redirects=False) as client:
+        async with httpx.AsyncClient(transport=egress_gate.guarded_transport(egress_gate.configured_lan_policy()), trust_env=False, timeout=20, follow_redirects=False) as client:
             response = await client.get("https://openrouter.ai/api/v1/models")
         if response.status_code >= 400:
             return None
@@ -680,6 +683,7 @@ async def _zdr_models() -> set[str]:
     """OpenRouter の、保存しない（Zero Data Retention）経路があるモデル。公開の一覧で、キーは送らない。1 時間持つ。"""
     import httpx
     from app.security.offline import ExternalResearchBlocked, ensure_external_allowed
+    from app.web_collector import egress as egress_gate   # 出口: 公開と管理者が許した LAN だけ・検査済みの IP（メタデータ・内部へは出ない）
 
     global _zdr_cache
     if time.time() - _zdr_cache[0] < 3600 and _zdr_cache[1]:
@@ -689,7 +693,7 @@ async def _zdr_models() -> set[str]:
     except ExternalResearchBlocked:
         return _zdr_cache[1]
     try:
-        async with httpx.AsyncClient(timeout=20, follow_redirects=False) as client:
+        async with httpx.AsyncClient(transport=egress_gate.guarded_transport(egress_gate.configured_lan_policy()), trust_env=False, timeout=20, follow_redirects=False) as client:
             response = await client.get("https://openrouter.ai/api/v1/endpoints/zdr")
         models = {str(item.get("model_id") or "") for item in (response.json().get("data") or [])}
         models.discard("")
@@ -703,8 +707,8 @@ async def account(provider_id: str) -> dict:
     """残高と使用額（OpenRouter の /key）。他のプロバイダは API で残高を返さない。"""
     import httpx
     from app.security.offline import ExternalResearchBlocked, ensure_external_allowed
+    from app.web_collector import egress as egress_gate   # 出口: 公開と管理者が許した LAN だけ・検査済みの IP（メタデータ・内部へは出ない）
 
-    from app.http_tls import shared_ssl_context
     from app.security.crypto import decrypt_text
 
     _provider(provider_id)
@@ -720,7 +724,7 @@ async def account(provider_id: str) -> dict:
     except ExternalResearchBlocked as exc:
         raise CloudError(str(exc), 403) from exc
     try:
-        async with httpx.AsyncClient(timeout=20, follow_redirects=False, verify=shared_ssl_context()) as client:
+        async with httpx.AsyncClient(transport=egress_gate.guarded_transport(egress_gate.configured_lan_policy()), trust_env=False, timeout=20, follow_redirects=False) as client:
             response = await client.get("https://openrouter.ai/api/v1/key", headers=headers)
             # アカウント全体の入金額と使用額（残高）。/key はこのキーの上限と使用額だけ。
             try:

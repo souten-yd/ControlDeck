@@ -637,7 +637,7 @@ def _unwrap_ddg(href: str) -> str:
 async def engine_search(engine: str, query: str, limit: int, *, searxng_url: str = "", categories: str = "",
                         time_range: str = "", pageno: int = 1) -> list[dict]:
     """検索エンジン 1 回分: [{"title","url","snippet"}]。Web 検索ノード（web.search）と調査の道具の共通の実体。
-    engine: searxng（自前/公開インスタンス, JSON API。ローカルのため通常の httpx）/ それ以外は duckduckgo（キー不要 HTML。固定ホスト・guarded_client）。
+    engine: searxng（自前/公開インスタンス, JSON API。guarded transport。同じ機械のものだけループバックを許す）/ それ以外は duckduckgo（キー不要 HTML。固定ホスト・guarded_client）。
     オフライン調査（アシスタントの調査の中だけ）では SearXNG の起動も検索も止める。"""
     ensure_external_allowed("Web 検索")
     import httpx
@@ -656,8 +656,12 @@ async def engine_search(engine: str, query: str, limit: int, *, searxng_url: str
             params["time_range"] = time_range
         if pageno > 1:
             params["pageno"] = pageno
+        # 宛先の検査: 同じ機械の SearXNG（自動で見つけた既定・loopback の URL）は LAN・ループバックを許す方針、
+        # それ以外の URL（公開インスタンス・ノードの設定）は公開のアドレスと管理者が許した LAN だけ。メタデータは常に断る
+        policy = egress.PRIVATE_OK_POLICY if searxng._is_local(base) else egress.configured_lan_policy()
         try:
-            async with httpx.AsyncClient(timeout=30, follow_redirects=True, headers={"User-Agent": "ControlDeck/1.0"}) as client:
+            async with httpx.AsyncClient(transport=egress.guarded_transport(policy), trust_env=False, timeout=30,
+                                         follow_redirects=True, headers={"User-Agent": "ControlDeck/1.0"}) as client:
                 r = await client.get(base + "/search", params=params)
         except httpx.HTTPError as e:
             raise SearchEngineError(f"SearXNG 取得失敗: {e}")

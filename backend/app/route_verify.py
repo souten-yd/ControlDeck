@@ -54,7 +54,10 @@ NETWORK_CALLS = {"httpx.Client", "httpx.AsyncClient", "urllib.request.urlopen", 
                  "requests.Session", "aiohttp.ClientSession"}
 # check_destination: LLM の出口の関所（runtime_provider。機密・ローカル専用の検査のあと ensure_external_allowed を呼ぶ）
 GUARD_CALLS = {"guarded_client", "guarded_transport", "guarded_sync_client", "pinned_client", "pinned_get_sync",
-               "pinned_stream_sync", "ensure_external_allowed", "check_destination"}
+               "pinned_stream_sync", "check_destination"}
+# ensure_external_allowed は「秘密の会話・オフラインでは外へ出さない」関所で、宛先（内部アドレス・リダイレクト）は検査しない。
+# 2026-12-01 まではこれだけで出口の検査を通ったことにしていたので、素の httpx で任意の宛先へ出る呼び出しを見逃していた。
+# いまは宛先の検査（guarded_* / pinned_* / LLM の関所 check_destination）を通る呼び出しだけを「検査済み」とする
 # 出口の検査を実装する側（定義そのもの）は対象外
 EGRESS_IMPLEMENTERS = {"backend/app/security/offline.py"}
 
@@ -378,7 +381,7 @@ def check_egress(routes, root: Path, *, allowed=None, guard_calls=GUARD_CALLS, a
                                        f"許可: {allowed_calls[f'{path}::{func}']}", f"{path}:{call_line}"))
                     continue
                 out.append(Finding(f"{path}::{func}", "egress_call_unguarded", False,
-                                   f"{name} が出口の検査（guarded_client / ensure_external_allowed）を通らない関数 {func} の中にある",
+                                   f"{name} が宛先の検査（guarded_* / pinned_* / check_destination）を通らない関数 {func} の中にある",
                                    f"{path}:{call_line}"))
             continue
         if False:

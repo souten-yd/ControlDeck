@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 330 ファイル、3512 テスト（目的の未記入 92 ファイル）
+- backend: 330 ファイル、3513 テスト（目的の未記入 92 ファイル）
 - E2E: 168 spec、398 テスト
 
 ## backend（backend/tests）
@@ -4357,6 +4357,7 @@
 - `test_route_map_api_requires_admin_and_matches_the_data`
 - `test_lock_routes_show_where_the_lock_stops_and_where_it_goes_local` — 目的: 「鍵が効く所」の役割が地図のデータから正しく導かれること。クラウドへ出る道は stop（断る所）、
 - `test_lock_gates_cover_the_lock_guards_and_exist_in_code`
+- `test_ensure_external_allowed_alone_does_not_count_as_destination_check` — 目的: 素の httpx の呼び出しは、宛先の検査（guarded_* / pinned_* / check_destination）を同じ関数で通るときだけ「検査済み」。
 
 ### backend/tests/test_runtime_catalog.py
 

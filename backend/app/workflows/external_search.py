@@ -25,7 +25,11 @@ def _client(**kwargs) -> httpx.AsyncClient:
     from app.security.offline import ensure_external_allowed
 
     ensure_external_allowed("学術・特許・市場の検索")
-    return httpx.AsyncClient(**kwargs)
+    from app.web_collector import egress
+
+    # 宛先の検査は egress の guarded transport（接続ごとに名前解決→公開のアドレスだけ・検査済みの IP へ接続）。
+    # リダイレクトを追う呼び出し（arxiv）も、各段の接続が同じ検査を通る
+    return httpx.AsyncClient(transport=egress.guarded_transport(egress.DEFAULT_POLICY), trust_env=False, **kwargs)
 
 
 async def arxiv(query: str, limit: int) -> list[dict]:

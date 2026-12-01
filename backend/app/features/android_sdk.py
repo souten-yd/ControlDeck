@@ -131,10 +131,13 @@ def _fetch(url: str, destination: Path, max_bytes: int) -> None:
     if parts.scheme != "https" or parts.hostname not in CATALOG["cmdline_tools"]["hosts"]:
         raise AndroidSdkError("取得先が目録の外です")
     ensure_external_allowed("Android SDK の取得")
-    request = urllib.request.Request(url, headers={"User-Agent": "ControlDeck"})
+    from app.web_collector import egress
+
     total = 0
-    with urllib.request.urlopen(request, timeout=60) as response, destination.open("xb") as stream:  # noqa: S310 - https と host を固定
-        while chunk := response.read(1024 * 1024):
+    # 出口は egress の固定ホストの取得（リダイレクトの各段も https・目録のホストだけ・検査済みの IP へ接続）
+    with egress.pinned_stream_sync(url, hosts=CATALOG["cmdline_tools"]["hosts"], headers={"User-Agent": "ControlDeck"},
+                                   timeout=60) as response, destination.open("xb") as stream:
+        for chunk in response.iter_bytes(1024 * 1024):
             total += len(chunk)
             if total > max_bytes:
                 raise AndroidSdkError("取得したファイルが大きすぎます")
