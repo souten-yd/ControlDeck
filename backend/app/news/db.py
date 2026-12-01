@@ -67,7 +67,7 @@ class NewsItem(Base):
     hub_image: Mapped[str] = mapped_column(String(300), default="", server_default="")
 
 
-class NewsHubEntity(Base):
+class NoesisEntity(Base):
     """ハブの「物」（モデル・組織・製品など）の複製。ハブが正本で、ここは読むだけ（差分の同期で置き換わる）。"""
 
     __tablename__ = "news_hub_entities"
@@ -81,7 +81,7 @@ class NewsHubEntity(Base):
     article_count: Mapped[int] = mapped_column(Integer, default=0)
 
 
-class NewsHubEvent(Base):
+class NoesisEvent(Base):
     """ハブの「イベント」（同じ出来事を報じた記事のまとまり）の複製。article_ids はハブ側の記事の id（JSON 配列）。"""
 
     __tablename__ = "news_hub_events"
@@ -246,7 +246,7 @@ def strip_split_runs(words: list) -> list:
 def _repair_split_topics(conn) -> int:
     """話題の語に割れて紛れ込んだ 1 文字の連なりを外す（何度流しても同じ）。直した記事の数。
     2026-11-25: 下ごしらえと一言要約が extract_topics(*語) と LLM の語を引数に展開していて、3 つ目の語が 1 文字ずつに分かれて
-    保存されていた（同じ不具合の QnapNewsHub ではホットトピックの上位が「n・s・e・t」になった）。直したのは prep.py・gist.py。"""
+    保存されていた（同じ不具合の Noesis ではホットトピックの上位が「n・s・e・t」になった）。直したのは prep.py・gist.py。"""
     import json
 
     cols = {row[1] for row in conn.exec_driver_sql("PRAGMA table_info(news_items)").fetchall()}

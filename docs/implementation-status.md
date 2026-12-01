@@ -660,7 +660,7 @@
 - 画面（TeamView）: ヘッドレスのメンバーを足す・メンバーのカード・実行中（ヘッドレス）の印と最後の行・経過・使用量・止める・出力の最後（折りたたみ）・担い手の履歴（runs）・「…」メニューに「上限で止まったら: 別の担い手へ引き継ぐ／回復を待つ」「候補の順番」「同時並列の設定」・板の上に「同時に動いている数／上限・待ち」と作業場所（Project Lab で開く）。
 - 試験: `backend/tests/test_commander_team_t3a.py`（偽の CLI の実行ファイルで、引数・報告・使用量・上限・止める・再挑戦・wait／handoff・候補の順・runs・並列の 4 つの決まり・配り手・作業場所）、E2E `commander-team.spec.ts`（320px・1280px）。地図（route_map）に 4 ルートを足した。
 ## 2026-11-27 ハブの関係・概要で検索の語を広げる（RAG は既定オン・Web 調査と特許はオフ）
-- 利用者「（ニュースハブの）関係と概要あたりは参考にすることで、検索ワードを広げるとかそういうのに利用できないか。例えば特許とかにも」。AGENTS.md「機能を取り込む条件」に従い、測ってから既定にした。
+- 利用者「（Noesisの）関係と概要あたりは参考にすることで、検索ワードを広げるとかそういうのに利用できないか。例えば特許とかにも」。AGENTS.md「機能を取り込む条件」に従い、測ってから既定にした。
 - 部品 `backend/app/knowledge/hub_expand.py`: `expand(query, purpose=patent|web|rag)` がハブの `/retrieve/seeds`（名前・別名で当たった物だけ）→ `/things/context`（別名・概要）と `/graph/neighbors`（深さ 1）から語を集め、重み（別名 1.0 ＞ 上位・下位・置き換え 0.7 ＞ 仲間・使う 0.5 ＞ 概要 0.3、×確かさ×種の順位）と理由つきで返す。問いと同じ語・短い語・版・hash・ハブで記事が 150 件以上の物（一般語）は外す。特許は技術の言葉を重く、製品名・社名を軽く。つながっていない・時間切れ・エラー・403 は空（元の語だけで続く）、結果は 10 分（失敗は 30 秒）覚える。外へは `hub_link.call`（LAN）だけ。特許は常に秘密の区分として問い、ハブのつなぎが許さなければ空。`hub_link.call` に呼び出しごとの `timeout` を足した。
 - 使う場所（`news.hub.features.expand_rag|expand_web|expand_patent`。ハブがつながっているときだけ働く）: RAG＝`workflows/rag.search` が広げた語の OR の問いでも引いて RRF（重み 0.5）で融合し `expanded_terms` を返す／特許＝`patents/service.search` が同様に融合し、`POST /patents/search` が `expanded`（理由つき）を返して画面に外せる語として出す（`exclude_terms`）／Web＝`research_tools.run_search_tool` が `元の問い＋広げた語` の追加の検索を最大 2 本。設定画面（ニュースのハブ）に 3 つの入り切り。
 - AI アシスタントの道具 `control_deck.news_knowledge`（`agent_mcp.py`）: 問い → ハブの Things のカード（概要・別名・関係・主張・変化と矛盾）と根拠の記事。公開の区分だけ・3 カード・5 記事・12,000 文字まで。地図 `route_map.py` に `ext-hub-expand`・`mcp-news-knowledge` を追加。
@@ -930,41 +930,41 @@
 
 ## 2026-11-25 設定 → ニュースを節ごとのタブに分けて縦を短くした（見た目と並びだけ）
 
-利用者「設定が複雑化して、めちゃ縦に長い」（スマホの撮影: 設定 → ニュース → ニュースハブ）。機能・保存の API・保存の中身は変えていない。
+利用者「設定が複雑化して、めちゃ縦に長い」（スマホの撮影: 設定 → ニュース → Noesis）。機能・保存の API・保存の中身は変えていない。
 
 - **入口を分ける**: 設定 → ニュースを、横にすべる札（PC は折り返し。設定のカテゴリ札と同じ見た目）で「基本（チャンネル・更新のタイミング）・取得先・LLM・Noesis・画像・表示（デザイン・好み）・蓄積（RAG・アーカイブ）」に分け、一度に出すのは 1 つ。今のタブは URL の `?tab=`（「基本」は付けない。機能と拡張の `?tab=` と同じ作法）。`NewsSettings.tsx`・`NewsRuntimeCards` は `part` で 1 枚だけ出す。
 - **詳しい設定は畳む**: Noesisの「受け取る範囲・機能の入切・仕事を借りる」と「診断」を `Fold`（`settingsUi.tsx`。`<details>`・既定は閉じる・開閉は localStorage `controldeck.fold.*` に端末ごとに覚える）に入れた。同期の失敗は畳んだ外に出し続ける。
 - **説明を短く**: `Card` の説明は先頭の 1 文だけ出し、残りは「？」を押したときだけ出す（全カード共通）。
 - **縦の長さ（設定 → ニュース → Noesisのカード。つないで確認済み・仕事を借りる入・実画面の撮影で計測）**: 390px 2149 → 785px、320px 2571 → 867px、1280px 1482 → 575px（前はこのカードの上にチャンネル・ソース・更新・LLM・画像・RAG のカードが続いていたため、ニュース全体はさらに長かった）。ライト・ダークとも同じ高さ。
 - **未保存の保護**: 未保存の変更があるタブから移るときは、画面の中の確認（`ConfirmDialog`:「保存せずに移る」／キャンセル＝戻って保存）を出し、そのタブの札に点（`tab-dirty`）を付ける。カードが `DirtyReporter` で未保存を知らせ、`NewsSettings` が束ねる。E2E「未保存で別のタブへ移ると確認が出て、戻ると入力が残っている」を追加。
-- **試験**: 新しい作りに合わせ、E2E の入口を `?tab=` かタブ操作に直した（`news.spec.ts`・`settings-news-hub.spec.ts`・`settings-news-cpu-llm.spec.ts`・`settings-news-imagegen-tiers.spec.ts`・`news-prep.spec.ts`・`news-sources-manage.spec.ts`・`news-sources-images.spec.ts`）。確かめる内容は同じ。
+- **試験**: 新しい作りに合わせ、E2E の入口を `?tab=` かタブ操作に直した（`news.spec.ts`・`settings-noesis-link.spec.ts`・`settings-news-cpu-llm.spec.ts`・`settings-news-imagegen-tiers.spec.ts`・`news-prep.spec.ts`・`news-sources-manage.spec.ts`・`news-sources-images.spec.ts`）。確かめる内容は同じ。
 
 ## 2026-11-25 ニュースの話題の語が 1 文字ずつに分かれて保存されていた（直し）
 
-- 原因: `backend/app/news/prep.py`・`gist.py` が `extract_topics(*語)` と LLM の語を（題・概要・追加の語の）引数に展開し、3 つ目の語が 1 文字ずつに分かれていた。同じコードを移した QnapNewsHub で、ホットトピックの上位 10 が「n・s・e・t・r…」になって見つかった（利用者のスクリーンショット）。
+- 原因: `backend/app/news/prep.py`・`gist.py` が `extract_topics(*語)` と LLM の語を（題・概要・追加の語の）引数に展開し、3 つ目の語が 1 文字ずつに分かれていた。同じコードを移した Noesis で、ホットトピックの上位 10 が「n・s・e・t・r…」になって見つかった（利用者のスクリーンショット）。
 - 直し: `extract_topics(" ".join(語))`。保存済みの崩れは、ニュースの DB を開くときに 1 文字の語を外す（`db._repair_split_topics`・何度流しても同じ）。
 - 試験: `test_prep_topics_are_not_split_into_letters`・`test_split_topics_already_saved_are_repaired_on_open`。
 ## 2026-11-25 Noesisを LAN で自動で見つける「探す」ボタン
 
 利用者がハブの URL に `http://192.168.x.x`（ポートなし・別の機械）を入れて「ハブにつながりません（ConnectError）」になった。「公開されている場合自動でアドレスを検知できないか？」
-- **探す**（設定 → ニュース → ハブとつなぐ。`backend/app/news/hub_discovery.py`・`POST /news/hub/discover`・`NewsHubSettings.tsx`）: ① `http://127.0.0.1:8788/api/v1/health` を試す（無ければ古い版の既定 8787 も） ② UDP の発見の問い `{"q":"qnapnewshub-discover","v":1}` を各インターフェースのブロードキャスト（と 255.255.255.255）の UDP 8788 へ 1 回送り、1.5 秒の答えを集める ③ 見つけたハブを名前・版・URL・指紋で一覧し、選ぶと URL が入る。
+- **探す**（設定 → ニュース → ハブとつなぐ。`backend/app/news/hub_discovery.py`・`POST /news/hub/discover`・`NoesisLinkSettings.tsx`）: ① `http://127.0.0.1:8788/api/v1/health` を試す（無ければ古い版の既定 8787 も） ② UDP の発見の問い `{"q":"qnapnewshub-discover","v":1}` を各インターフェースのブロードキャスト（と 255.255.255.255）の UDP 8788 へ 1 回送り、1.5 秒の答えを集める ③ 見つけたハブを名前・版・URL・指紋で一覧し、選ぶと URL が入る。
 - **答えを信じすぎない**: 答えの URL は、その答えが来た送り元の IP と同じホストのものだけ採る（なりすまし・SSRF の誘導を防ぐ）。形（魔法の文字列・版・型・長さ・指紋の形・2 KiB 以内）が違う答えは捨てる。32 件まで。
 - **発見は情報だけ**: つなぐのは従来どおり番号（6 桁）と指紋の見比べ。発見はトークン・鍵・状態に触れない（`hub.json` は書かない）。
 - **ポートの補い**: `hub_link.normalize_url` は、URL にポートが無ければ 8790 を補う（2026-12-01 に 8788 → 8790）（http・https とも。明示はそのまま。IPv6 も）。つながらないときの知らせに「試したアドレス」と探すボタンの案内を出す。
-- ハブ側（QnapNewsHub の feat/lan-discovery。`discovery.py`）: LAN に出しているときだけ UDP 8788 で答える（秘密なし・1 秒あたりの上限つき）。設定で切・ポート変更、「つなぐ」の画面に LAN の URL を表示。
-- **確かめたこと**: `backend/tests/test_news_hub_discovery.py`（ポートの補い・答えの検査〔送り元と URL の一致・形〕・UDP の往復・権限・本物のハブを 127.0.0.2 で起こして UDP で見つける往復〔発見つきのハブの venv が無ければ skip〕）。E2E `settings-news-hub.spec.ts`（探す → 一覧 → 選ぶと URL・見つからないとき試した場所・320・1280）。
+- ハブ側（Noesis の feat/lan-discovery。`discovery.py`）: LAN に出しているときだけ UDP 8788 で答える（秘密なし・1 秒あたりの上限つき）。設定で切・ポート変更、「つなぐ」の画面に LAN の URL を表示。
+- **確かめたこと**: `backend/tests/test_news_hub_discovery.py`（ポートの補い・答えの検査〔送り元と URL の一致・形〕・UDP の往復・権限・本物のハブを 127.0.0.2 で起こして UDP で見つける往復〔発見つきのハブの venv が無ければ skip〕）。E2E `settings-noesis-link.spec.ts`（探す → 一覧 → 選ぶと URL・見つからないとき試した場所・320・1280）。
 - **確かめていないこと**: 本物の LAN（複数のインターフェース・VLAN・QNAP の実機）でのブロードキャストの到達・QTS のファイアウォール・ハブ側の発見の応答が入った Release（ハブの main に載るまで、本番のハブは答えない。そのときは URL を手で入れる）。
 
 ## 2026-11-25 News を Noesisとつなぐ（v0.3 の ControlDeck 側・案 C の最初の接続）
 
-- 設定 → ニュースに「Noesisとつなぐ」を追加（`backend/app/news/hub_link.py`・`hub_sync.py`・`hub_jobs.py`、画面 `NewsHubSettings.tsx`）。相手の仕様はハブの `docs/DESIGN.md` 3 章。
+- 設定 → ニュースに「Noesisとつなぐ」を追加（`backend/app/news/hub_link.py`・`hub_sync.py`・`hub_jobs.py`、画面 `NoesisLinkSettings.tsx`）。相手の仕様はハブの `docs/DESIGN.md` 3 章。
 - **データの出どころ**（設定 `hub.source`）: ローカル（既定・今の動き）／ハブ／自動（ハブが続けて 2 回答えなければ自分で集め、答えたらハブへ戻る）。つないでいない・指紋を確かめていないときは常にローカル。ハブのあいだは自分では集めず、「取り直す」はハブの同期になる。受け取る範囲（種類・チャンネル・分類・間隔）と機能の入・切（画像生成・リーダー・RAG）は `hub` 設定（ハブ側の設定とは別）。
 - **つなぐ**: URL＋6 桁で `POST /link/pair`。X25519 の鍵対を作り、トークンと秘密鍵は既存の Fernet で暗号化して `data/news/hub.json`（0600）。**両方の指紋を出し、利用者が「同じ」を押すまで同期・仕事・鍵の受け渡しをしない**（ハブの指紋は返された公開鍵から自分で計算）。「違う」で破棄。切る＝トークン・鍵・cursor を捨てる（取り込んだ記事は残す）。監査に pair・confirm・disconnect・secret。
 - **鍵を渡す**: 押したときだけ。ハブの `link.seal` と同じ ECIES（X25519＋HKDF-SHA256＋AES-GCM・追加データに名前）。値は画面・ログ・応答・監査に出ない。
 - **差分**: `GET /changes` を既定 5 分ごと。記事・物（`news_hub_entities`）・イベント（`news_hub_events`）を news.sqlite3 へ。記事は `hub_id` 列で冪等（同じ url の自分の記事にはハブの id を付ける）。1 ページごとにコミットしてから cursor 保存・reset／範囲変更で 0 から取り直す・delete／archive は行を消す（star は残す）。ハブの AI 画像は sha256 を確かめて `data/news/images/hub/` へ写す。
 - **仕事を借りる**: `/jobs/claim` → summarize_hq（まとめのモデル）・extract_retry（一言要約のモデル）は既存の `llm.complete`、image は既存の `imagegen.render_files`（CPU）→ `PUT /artifacts/items/{id}/image` → `/jobs/complete`。1 回の件数・間隔・同時 1 本・入切は設定（既定は切）。ローカルのモデルを選んでいると GPU を使う（画面に明記）。取得しない時間帯は借りない。
 - **診断**: 設定画面の中に、つないだ状態・ハブの応答・最後の同期・cursor／最新・入れた数・借りた仕事の成否と最近の仕事・エラーを出す。
-- **確かめたこと**: `backend/tests/test_news_hub_link.py`（11 件）。ハブの本物の uvicorn（QnapNewsHub の venv・一時の置き場・127.0.0.1）と往復し、つなぐ → 指紋一致 → 鍵（ハブの本物のコードで開けて一致）→ 差分（冪等・reset）→ 仕事 3 種（LLM・画像モデルは模擬）→ 画像 → 取り消されたら認証エラー、までを通した。ハブの venv が無い環境では往復だけ skip。E2E `settings-news-hub.spec.ts`（320・1280）。
+- **確かめたこと**: `backend/tests/test_news_hub_link.py`（11 件）。ハブの本物の uvicorn（Noesis の venv・一時の置き場・127.0.0.1）と往復し、つなぐ → 指紋一致 → 鍵（ハブの本物のコードで開けて一致）→ 差分（冪等・reset）→ 仕事 3 種（LLM・画像モデルは模擬）→ 画像 → 取り消されたら認証エラー、までを通した。ハブの venv が無い環境では往復だけ skip。E2E `settings-noesis-link.spec.ts`（320・1280）。
 - **確かめていないこと**: 本物の LLM・画像モデルでの借りた仕事（ローカル LLM は呼んでいない）・評価用のハブ（8787）や NAS 実機との通信・LAN を越えた経路（TLS）・長時間の運転。ハブ画像の写しは記事を消しても残る（sha256 名で共有のため）。物・イベントは保存するだけで、画面にはまだ出さない。
 
 ## 2026-11-24 Models の追加ディスク /data2tb

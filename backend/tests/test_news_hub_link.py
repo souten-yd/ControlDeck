@@ -1,9 +1,9 @@
 """目的: ControlDeck の「Noesis とつなぐ」（app/news/hub_link.py・hub_sync.py・hub_jobs.py と News 設定の hub 節）の試験。
-**ハブの本物のコード（QnapNewsHub の uvicorn を一時の置き場で起こす）と往復**させ、つなぐ → 指紋 → 鍵を渡す → 差分 → 仕事を借りて返す → 画像を送る を通す。
-ハブのリポジトリ（既定 /data1tb/ControlDeck/QnapNewsHub。環境変数 NEWSHUB_REPO で変える）の venv が無い環境では、往復の試験だけ skip する（それ以外はハブ無しで動く）。
+**ハブの本物のコード（Noesis の uvicorn を一時の置き場で起こす）と往復**させ、つなぐ → 指紋 → 鍵を渡す → 差分 → 仕事を借りて返す → 画像を送る を通す。
+ハブのリポジトリ（既定 /data1tb/ControlDeck/Noesis。環境変数 NOESIS_REPO で変える）の venv が無い環境では、往復の試験だけ skip する（それ以外はハブ無しで動く）。
 外へは通信せず（127.0.0.1 だけ）、LLM と画像生成のモデルは模擬（ローカル LLM を呼ばない）。
 
-根拠: 2026-11-25 利用者「ControlDeck に QNAP ニュースハブとつなぐ機能（v0.3 の ControlDeck 側）」（docs/PLAN-integrated-knowledge.md 1.5 章・案 C、QnapNewsHub の docs/DESIGN.md 3 章）。
+根拠: 2026-11-25 利用者「ControlDeck に Noesisとつなぐ機能（v0.3 の ControlDeck 側）」（docs/PLAN-integrated-knowledge.md 1.5 章・案 C、Noesis の docs/DESIGN.md 3 章）。
 守ること:
 - 封じ方（ECIES: X25519＋HKDF-SHA256＋AES-GCM・追加データに名前）がハブの link.py と同じで、**ハブが開けた鍵が送った鍵と一致する**（ハブの本物のコードで確かめる）。
 - 指紋はハブの公開鍵から自分で計算し、ハブの画面の指紋と同じ。利用者が「同じ」と確かめるまで、同期・仕事・鍵の受け渡しをしない。
@@ -32,10 +32,10 @@ from sqlalchemy import delete, select
 from app.models_mgmt import cloud
 from app.news import hub_jobs, hub_link, hub_sync, imagegen, llm, service, settings
 from app.news import db as news_db
-from app.news.db import NewsAction, NewsHubEntity, NewsHubEvent, NewsItem
+from app.news.db import NewsAction, NoesisEntity, NoesisEvent, NewsItem
 from tests.test_news import clean_news, login  # noqa: F401  (clean_news は autouse の fixture を共有する)
 
-HUB_REPO = Path(os.environ.get("NEWSHUB_REPO", "/data1tb/ControlDeck/QnapNewsHub"))
+HUB_REPO = Path(os.environ.get("NOESIS_REPO", "/data1tb/ControlDeck/Noesis"))
 HUB_PY = HUB_REPO / ".venv" / "bin" / "python"
 H = {"X-Requested-With": "ControlDeck"}
 ADMIN_PW = "-".join(["hub", "test", "password", "1234"])       # 見本の値は実行時に組み立てる（AGENTS.md 4）
@@ -44,9 +44,9 @@ NOW = datetime(2026, 11, 25, 9, 0, tzinfo=timezone.utc)
 
 SEED = """
 from datetime import datetime, timedelta, timezone
-from qnapnewshub import auth, writer
-from qnapnewshub import db as news_db
-from qnapnewshub.db import Entity, Event, EventArticle, NewsItem
+from noesis import auth, writer
+from noesis import db as news_db
+from noesis.db import Entity, Event, EventArticle, NewsItem
 import os
 auth.create_admin("admin", os.environ["HUB_TEST_PW"])
 now = datetime.now(timezone.utc)
@@ -63,7 +63,7 @@ writer.forget_all()
 """
 READ_SECRET = """
 import hashlib, os, sys
-from qnapnewshub import secretbox
+from noesis import secretbox
 got = secretbox.get_secret("openrouter_key") or ""
 sys.exit(0 if hashlib.sha256(got.encode()).hexdigest() == os.environ["EXPECT_SHA"] else 3)
 """
@@ -85,10 +85,10 @@ class Hub:
             s.bind(("127.0.0.1", 0))
             self.port = s.getsockname()[1]
         self.url = f"http://127.0.0.1:{self.port}"
-        self.env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": str(tmp), "NEWSHUB_DATA": str(self.data), "NEWSHUB_AUTO": "0",
-                    "NEWSHUB_HOST": "127.0.0.1", "NEWSHUB_PORT": str(self.port), "HUB_TEST_PW": ADMIN_PW}
+        self.env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": str(tmp), "NOESIS_DATA": str(self.data), "NOESIS_AUTO": "0",
+                    "NOESIS_HOST": "127.0.0.1", "NOESIS_PORT": str(self.port), "HUB_TEST_PW": ADMIN_PW}
         subprocess.run([str(HUB_PY), "-c", SEED], env=self.env, cwd=HUB_REPO / "backend", check=True, timeout=120)
-        self.proc = subprocess.Popen([str(HUB_PY), "-m", "qnapnewshub.cli", "run"], env=self.env, cwd=HUB_REPO / "backend", stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        self.proc = subprocess.Popen([str(HUB_PY), "-m", "noesis.cli", "run"], env=self.env, cwd=HUB_REPO / "backend", stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         self.admin = httpx.Client(base_url=f"{self.url}/api/v1", timeout=20)
         for _ in range(100):
             try:
@@ -115,7 +115,7 @@ class Hub:
 @pytest.fixture()
 def hub(tmp_path):
     if not HUB_PY.is_file():
-        pytest.skip("ハブ（QnapNewsHub）の venv が無い環境では往復の試験を飛ばす")
+        pytest.skip("ハブ（Noesis）の venv が無い環境では往復の試験を飛ばす")
     h = Hub(tmp_path)
     yield h
     h.stop()
@@ -130,7 +130,7 @@ def places(tmp_path, monkeypatch):
     monkeypatch.setattr(imagegen, "images_dir", lambda: tmp_path / "images")
     monkeypatch.setattr(imagegen, "models_dir", lambda: tmp_path / "models" / "news-imagegen")
     with news_db.session() as db:
-        for model in (NewsHubEntity, NewsHubEvent):
+        for model in (NoesisEntity, NoesisEvent):
             db.execute(delete(model))
         db.commit()
     hub_sync.reset_timers()
@@ -344,7 +344,7 @@ def test_round_trip_with_real_hub_pair_secret_sync_jobs_image(hub, admin_client,
     again = admin_client.post("/api/v1/news/hub/sync", json={}, headers=H).json()["result"]
     assert again["counts"]["items"] == 0 and len(rows()) == 5
     with news_db.session() as db:
-        assert db.scalar(select(NewsHubEvent.n_sources)) == 3 and db.scalar(select(NewsHubEntity.name)) == "GPT"
+        assert db.scalar(select(NoesisEvent.n_sources)) == 3 and db.scalar(select(NoesisEntity.name)) == "GPT"
     assert admin_client.post("/api/v1/news/hub/sync", json={"reset": True}, headers=H).json()["result"]["counts"]["items"] == 5 and len(rows()) == 5      # 最初から取り直しても二重にならない
     # 6. 仕事を借りて返す: 要約（LLM は模擬）・取り出し（模擬）・画像（作るのは模擬、送るのは本物）
     asked: list[str] = []
@@ -376,7 +376,7 @@ def test_round_trip_with_real_hub_pair_secret_sync_jobs_image(hub, admin_client,
     after = admin_client.post("/api/v1/news/hub/sync", json={}, headers=H).json()
     assert after["result"]["ok"] and after["result"]["images"]["done"] == 1
     with news_db.session() as db:
-        assert "合成の" in (db.scalar(select(NewsHubEvent.summary)) or "")
+        assert "合成の" in (db.scalar(select(NoesisEvent.summary)) or "")
     rep = [r for r in rows() if r.title == "合成の記事 0"][0]
     sha = hashlib.sha256(webp()).hexdigest()
     assert rep.image_url == f"{imagegen.HUB_URL_PREFIX}{sha}.webp"

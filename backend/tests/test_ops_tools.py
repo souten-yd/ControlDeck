@@ -158,12 +158,12 @@ def test_logs_refuse_units_outside_managed_set(ops, monkeypatch, unit):
 def test_restart_of_other_unit_runs_systemctl_and_audits(ops, monkeypatch):
     seen = []
     _fake_run(monkeypatch, "LoadState=loaded\nActiveState=active\nSubState=running\nNRestarts=0\nMainPID=1", record=seen)
-    response = ops.call(ops_tools.OPS_RESTART_TOOL, {"unit": "qnapnewshub.service", "reason": "Noesis が止まった"})
+    response = ops.call(ops_tools.OPS_RESTART_TOOL, {"unit": "noesis.service", "reason": "Noesis が止まった"})
     assert response.status_code == 200 and response.json()["restarted"] is True
-    assert ["systemctl", "--user", "restart", "qnapnewshub.service"] in seen
+    assert ["systemctl", "--user", "restart", "noesis.service"] in seen
     rows = _audits()
     assert len(rows) == 1 and rows[0].result == "success"
-    assert json.loads(rows[0].metadata_json or "{}")["unit"] == "qnapnewshub.service"
+    assert json.loads(rows[0].metadata_json or "{}")["unit"] == "noesis.service"
 
 
 def test_restart_web_is_delayed_and_refused_during_an_update(ops, monkeypatch):
@@ -182,8 +182,8 @@ def test_restart_web_is_delayed_and_refused_during_an_update(ops, monkeypatch):
 
 def test_mutating_tools_require_a_reason_and_failures_are_audited(ops, monkeypatch):
     _fake_run(monkeypatch, "LoadState=loaded", returncode=1)
-    assert ops.call(ops_tools.OPS_RESTART_TOOL, {"unit": "qnapnewshub.service"}).status_code == 422
-    assert ops.call(ops_tools.OPS_RESTART_TOOL, {"unit": "qnapnewshub.service", "reason": "試験のため"}).status_code == 502
+    assert ops.call(ops_tools.OPS_RESTART_TOOL, {"unit": "noesis.service"}).status_code == 422
+    assert ops.call(ops_tools.OPS_RESTART_TOOL, {"unit": "noesis.service", "reason": "試験のため"}).status_code == 502
     rows = _audits()
     assert [r.result for r in rows] == ["failure", "failure"], "断りも実行の失敗も、操作の道具は failure で監査に残す"
 
@@ -461,7 +461,7 @@ def test_every_ops_tool_refuses_a_token_that_is_not_the_boxs_own(ops, monkeypatc
     """能力の検査: 箱の名前の頭だけ偽っても、token の持ち主が箱と一致しなければ全ての道具が 404（新しい道具を足しても外れない）。"""
     _fake_run(monkeypatch, "x")
     token = agent_mcp.issue_opencode_token(ops.users["admin"], "assistant-chat-1")
-    response = ops.call(name, {"unit": "qnapnewshub.service", "reason": "試験のため"}, token=token)
+    response = ops.call(name, {"unit": "noesis.service", "reason": "試験のため"}, token=token)
     assert response.status_code == 404
     assert _audits() == []
 
@@ -472,7 +472,7 @@ def test_read_only_box_gets_read_tools_only(ops, monkeypatch):
     assert set(ops_tools.READ_TOOLS) <= listed
     assert not listed & set(ops_tools.MUTATING_TOOLS), "読むだけの箱には操作の道具を出さない"
     for name in ops_tools.MUTATING_TOOLS:
-        response = ops.call(name, {"unit": "qnapnewshub.service", "reason": "試験のため", "confirmed_by_user": True}, box="read-box")
+        response = ops.call(name, {"unit": "noesis.service", "reason": "試験のため", "confirmed_by_user": True}, box="read-box")
         assert response.status_code == 404, name
     assert _audits() == []
     assert ops.call(ops_tools.OPS_GIT_TOOL, box="read-box").status_code == 200
@@ -644,7 +644,7 @@ def test_addons_and_runtimes_are_read_only_views(ops, monkeypatch):
 def test_unit_stop_refuses_web_needs_confirmation_and_dry_run_changes_nothing(ops, monkeypatch):
     seen = []
     _fake_run(monkeypatch, "LoadState=loaded\nActiveState=active\nSubState=running", record=seen)
-    base = {"unit": "qnapnewshub.service", "reason": "試験のため"}
+    base = {"unit": "noesis.service", "reason": "試験のため"}
     assert ops.call(ops_tools.OPS_UNIT_STOP_TOOL, {**base, "unit": "control-deck-web.service"}).status_code == 403, "本体は止めない（道具ごと使えなくなる）"
     assert ops.call(ops_tools.OPS_UNIT_STOP_TOOL, {**base, "unit": "sshd.service"}).status_code == 403
     assert ops.call(ops_tools.OPS_UNIT_START_TOOL, {**base, "unit": "cd-sandbox-x-gateway.service"}).status_code == 403
@@ -653,12 +653,12 @@ def test_unit_stop_refuses_web_needs_confirmation_and_dry_run_changes_nothing(op
     assert dry["dry_run"] is True and dry["stopped"] is False
     assert not any(argv[:3] == ["systemctl", "--user", "stop"] for argv in seen)
     done = ops.call(ops_tools.OPS_UNIT_STOP_TOOL, {**base, "confirmed_by_user": True}).json()
-    assert done["stopped"] is True and ["systemctl", "--user", "stop", "qnapnewshub.service"] in seen
+    assert done["stopped"] is True and ["systemctl", "--user", "stop", "noesis.service"] in seen
     assert ops.call(ops_tools.OPS_UNIT_START_TOOL, {**base, "unit": "cdapp-demo.service"}).json()["started"] is True
     assert ["systemctl", "--user", "start", "cdapp-demo.service"] in seen
     rows = _audits()
     assert [json.loads(r.metadata_json)["tool"] for r in rows if r.result == "success"][-2:] == ["ops_unit_stop", "ops_unit_start"]
-    assert any(json.loads(r.metadata_json).get("unit") == "qnapnewshub.service" for r in rows)
+    assert any(json.loads(r.metadata_json).get("unit") == "noesis.service" for r in rows)
 
 
 def test_job_cancel_calls_the_existing_gate_with_confirmation(ops, monkeypatch):

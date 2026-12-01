@@ -62,7 +62,7 @@ OPS_TOOLS = READ_TOOLS + MUTATING_TOOLS
 ASYNC_TOOLS = (OPS_LOGS_TOOL, OPS_JOBS_TOOL, OPS_ADDON_UPDATE_TOOL, OPS_RUNTIME_START_TOOL, OPS_RUNTIME_STOP_TOOL, OPS_JOB_CANCEL_TOOL)
 
 WEB_UNIT = "control-deck-web.service"
-NOESIS_UNIT = "qnapnewshub.service"
+NOESIS_UNIT = "noesis.service"
 # 再起動してよい unit（固定）と、Add-on の常駐（cdapp-*）。更新・戻しの一時ジョブ・Project の実行・箱の中継は含めない。
 RESTART_UNITS = {WEB_UNIT: "ControlDeck 本体", NOESIS_UNIT: "Noesis"}
 _CDAPP = re.compile(r"^cdapp-[A-Za-z0-9_.-]{1,80}\.service$")
@@ -799,7 +799,7 @@ def tool_definitions() -> list[dict[str, Any]]:
         {"name": OPS_HEALTH_TOOL, "description": "内部の健康確認（ControlDeck の health・meta・画面・Noesis の health。宛先は 127.0.0.1 の固定）。",
          "inputSchema": _schema({})},
         {"name": OPS_LOGS_TOOL, "description": "管理下の unit のログ（journal）。期間・行数・文字・重大度で絞る。鍵・トークンは伏せる。守る資料の中身が見えても写さない。",
-         "inputSchema": _schema({"unit": {"type": "string", "description": "例: control-deck-web.service / qnapnewshub.service / cdapp-*.service"},
+         "inputSchema": _schema({"unit": {"type": "string", "description": "例: control-deck-web.service / noesis.service / cdapp-*.service"},
                                  "minutes": {"type": "integer", "minimum": 1, "maximum": _SECONDS_LIMIT, "description": "何分前から（既定 30）"},
                                  "lines": {"type": "integer", "minimum": 1, "maximum": LOG_MAX_LINES, "description": "最大の行数（既定 200）"},
                                  "contains": {"type": "string", "maxLength": 100, "description": "この文字を含む行だけ（大小無視）"},
