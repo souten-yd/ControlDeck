@@ -17,6 +17,7 @@
 #   ./deck.sh disable-desktop     リモートデスクトップを無効化
 #   ./deck.sh test         バックエンドテスト実行
 #   ./deck.sh e2e [spec]   本番とは別の検証用インスタンスを起こして画面の E2E を実行
+#   ./deck.sh tests run [--suite backend|e2e|all] [--timeout 分] [-- 試験の引数]  囲い（scope）・上限・ポート・掃除つきで流して台帳へ記録（sweep|report|suites もある）
 #   ./deck.sh test-catalog テストの目録 docs/test-catalog.md を作り直す（手書きの説明は残る。venv は作らない）
 #   ./deck.sh route-map   情報の伝達ルートの地図 docs/ROUTE-MAP.md を backend/app/route_map.py から作り直す（手で編集しない）
 #   ./deck.sh feature-map  機能の地図 docs/FEATURE-MAP.md を backend/app/feature_map.py とコードから作り直す（手で編集しない。--check でずれの検査）
@@ -658,9 +659,17 @@ cmd_e2e() {
   if [ ! -f "$REPO_ROOT/frontend/dist/index.html" ] || [ -n "$(find "$REPO_ROOT/frontend/src" "$REPO_ROOT/frontend/index.html" "$REPO_ROOT/frontend/vite.config.ts" -newer "$REPO_ROOT/frontend/dist/index.html" -print -quit 2>/dev/null)" ]; then
     (cd "$REPO_ROOT/frontend" && npm run build) || die "frontend のビルドに失敗しました"
   fi
-  local port="${CONTROL_DECK_E2E_PORT:-18765}"
-  if curl -fsS -o /dev/null "http://127.0.0.1:$port/api/v1/health" 2>/dev/null; then
-    die "ポート $port は使用中です（CONTROL_DECK_E2E_PORT で変えられます）"
+  # ポート: 指定（CONTROL_DECK_E2E_PORT。./deck.sh tests run は空きを割り当てて渡す）があればそれ、無ければ 18765、使用中なら空きを自動で取る
+  local port="${CONTROL_DECK_E2E_PORT:-}"
+  if [ -z "$port" ]; then
+    port="$("$VENV/bin/python" -c 'import socket
+s = socket.socket()
+try:
+    s.bind(("127.0.0.1", 18765)); print(18765)
+except OSError:
+    s2 = socket.socket(); s2.bind(("127.0.0.1", 0)); print(s2.getsockname()[1])')"
+  elif curl -fsS -o /dev/null "http://127.0.0.1:$port/api/v1/health" 2>/dev/null; then
+    die "ポート $port は使用中です（指定した CONTROL_DECK_E2E_PORT を変えるか外してください。外せば空きを自動で選びます）"
   fi
   # trap は関数を抜けた後に走るので local にしない（set -u で未定義になる）。
   E2E_WORK="$(mktemp -d "${TMPDIR:-/tmp}/control-deck-e2e.XXXXXX")"; E2E_PID=""; E2E_FAKE_PID=""
@@ -735,6 +744,16 @@ cmd_approval() {
   check_root; check_python; ensure_venv
   cd "$REPO_ROOT/backend"
   exec "$VENV/bin/python" -m app.maintenance.approvals "$@"
+}
+
+# テスト管理ハーネス（囲い・時間の上限・ポートの自動の割り当て・残り物の掃除・結果の台帳）。道具は tools/testharness/（標準ライブラリだけ・
+# ControlDeck に依存しない）で、流し方は testharness.toml の suite（backend・e2e）。run|sweep|report|suites。docs/design-test-harness.md。
+cmd_tests() {
+  check_root
+  local py
+  py="$(existing_python)" || die "既存の Python 環境（.venv）が見つかりません。CONTROL_DECK_SOURCE_VENV に元のリポジトリの .venv を指定してください（この命令は venv を作らず PyPI へも取りに行きません）"
+  cd "$REPO_ROOT"
+  PYTHONPATH="$REPO_ROOT/tools/testharness${PYTHONPATH:+:$PYTHONPATH}" exec "$py" -m testharness --config "$REPO_ROOT/testharness.toml" "$@"
 }
 
 cmd_test_catalog() {
@@ -1029,6 +1048,7 @@ case "${1:-start}" in
   test)    shift; cmd_test "$@" ;;
   e2e)     shift; cmd_e2e "$@" ;;
   sandbox) shift; cmd_sandbox "$@" ;;
+  tests)   shift; cmd_tests "$@" ;;
   test-catalog) shift; cmd_test_catalog "$@" ;;
   route-map) shift; cmd_route_map "$@" ;;
   feature-map) shift; cmd_feature_map "$@" ;;

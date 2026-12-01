@@ -96,6 +96,7 @@ scripts/ 配下は deck.sh への互換ラッパーのみ。新しい運用操�
    `docs/test-catalog.md` を作り直して同じ観点のテストを探し、**あればそれを直す・広げる**
    （同じ項目を確かめる別のテストを足さない）。重複を見つけたら目録を元に統廃合する。
    目的の書かれていない既存ファイルは `backend/tests/test_test_catalog.py` の一覧にだけ残し、減らす一方にする。
+5. **試験は `./deck.sh tests run` で流す（囲い・台帳。2026-12-01）**。止まった試験・残った子・ポートの取り合いを防ぎ、結果を台帳（`./deck.sh tests report`）へ残す。`--suite backend|e2e|all`。道具は `tools/testharness/`（ControlDeck に依存しない汎用。設定は `testharness.toml`。設計 `docs/design-test-harness.md`）。
 
 ## 再発明しない・不具合は外の事例で直す・ControlDeck の担い手のコードは必ず評価（必須・2026-11-29 利用者）
 

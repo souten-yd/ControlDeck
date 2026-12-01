@@ -9,6 +9,14 @@
 
 ---
 
+## [対応済み・一部残り] 試験の補助（egress_proxy）が試験の後に残り、SIGTERM でも止まらない（根本）（2026-12-01）
+- **経緯**: 2026-12-01 の整理で、pytest が 22.7 時間止まったまま・`app.maintenance.egress_proxy` 12 本・MediaForge の試験の子 10 本・待ちの loop が 2 日残っていた。止める合図を無視するものもあった。
+- **根本**: ① `egress_proxy` は親が死んでも見張る仕組みが無かった。② 開発環境（Claude の Bash）は SIGHUP・SIGINT・SIGTERM を**ブロックしたまま**子を起こす（`/proc/self/status` の SigBlk が 0x4003）。シグナルのブロック・無視は exec をまたいで引き継がれるので、子は SIGTERM を受けられない。③ conftest の `/tmp/cd-test-*` が消されず 172 個たまっていた。
+- **直し**: `app/maintenance/procguard.py`（起動時に止める合図のブロック・無視を解く）・`egress_proxy` が SIGTERM・SIGINT・SIGHUP で閉じて終わる（詰まっても 3 秒で `os._exit`）・親が systemd でないときは親の pid を 1 秒ごとに見て終わる。試験の後始末（`test_cli_box` の `proxy.terminate()` の後に wait）。試験 `test_egress_proxy_lifecycle.py`。全体の防ぎ: `./deck.sh tests run`（`tools/testharness`。scope で囲み、終わりに全部止め、残り物を掃除）・conftest が全部通ったら一時の置き場を消す。
+- **診断**: `./deck.sh tests report` の「残り物の掃除で止めたもの」に「実行の後に残っていた（囲いが止めた）」が出れば、同じことが起きたと分かる。
+- **残り**: MediaForge の試験の子は別のリポジトリ（ControlDeckMediaForge）で直す（子を起こす fixture の後始末・親が死んだら止まる）。囲いは scope の中の子を止めるので、MediaForge を `testharness.toml` で流せば残らない（段 T4）。
+- **担当**: Claude（feat/test-harness-t1）。
+
 ## [未対応] main でも落ちる E2E（端末・ワークフロー・アプリの組み立て・ログ）（根本）（2026-12-01）
 - **経緯**: ホームの作り直し 段 4（#824）の全体の E2E で 45 件落ちた。そのうち 6 つの spec（alert-log-error・application-builder-build・log-redaction・terminal-ime・workflow-control-nodes・workflow-data-nodes）を **origin/main でも流し、同じ 23 件が落ちる**（7 件合格）ことを確かめた（段 4 の変更とは無関係）。
 - **状況**: ほかに workflow-*・application-builder-*・addon-*・app-long-running-layout・terminal-automation・terminal-v2-lab・totp-policy・assistant-claude-layout・assistant-team-conversation も落ちる（main での再現は totp-policy・assistant-claude-layout の 390px のみ確認）。マシンの負荷（同時に別の試験が走っていた・load 3.2〜3.6）が効いている可能性もあるが、未切り分け。
