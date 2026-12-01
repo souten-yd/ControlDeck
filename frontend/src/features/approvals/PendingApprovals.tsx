@@ -160,15 +160,3 @@ export function ApprovalsCenter() {
     </>
   );
 }
-
-/** ホーム画面の一覧（ポップアップを閉じた後もここから処理できる）。 */
-export function PendingApprovals() {
-  const { canManage, items } = useApprovals();
-  if (!canManage || items.length === 0) return null;
-  return (
-    <section aria-label="承認待ち" className="space-y-2 rounded-2xl border border-amber-300 bg-amber-50 p-3 dark:border-amber-700/60 dark:bg-amber-950/30 md:p-4">
-      <h2 className="text-sm font-semibold text-amber-900 dark:text-amber-200">承認待ち（{items.length}）</h2>
-      <ApprovalCards items={items} />
-    </section>
-  );
-}

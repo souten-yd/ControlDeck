@@ -1,6 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
 import { establishSession, hasSession } from "./support/session";
-import { presetOldHome } from "./support/new-home-mock";
 import { bridgeHomeSummary } from "./support/home-summary-bridge";
 
 /** ニュース: 画像の無い記事のアクセントライン・ホームのカード（テロップ・まとめの概要・表示数）・取得の失敗の件数を出さないこと。API は page.route で差し替える。
@@ -72,67 +71,11 @@ test("ニュース: 画像の無い記事は大きな箱でなく細いアクセ
   }
 });
 
-for (const [name, offset] of [["today", 0], ["yesterday", -1], ["none", null]] as const) {
-  test(`ニュース: ホームのカード（まとめ: ${name}）はテロップ・まとめの概要・記事 5 件`, async ({ page, context }) => {
-    test.skip(!hasSession(), "ログイン情報がありません");
-    for (const width of [1280, 390, 320]) {
-      await page.setViewportSize({ width, height: 900 });
-      await mock(page, { digestDay: offset });
-      if (width === 1280) await establishSession(page, context);
-      await presetOldHome(page);   // この spec は旧い画面（設定で新しいホームを切にした端末）を見る。旧い画面と一緒に消える／新しい画面へ移す
-      await page.goto("/");
-      const card = page.getByRole("region", { name: "ニュース" });
-      await expect(card.getByTestId("home-telop")).toBeVisible();
-      const digestBox = card.getByTestId("home-digest");
-      if (offset === null) {
-        await expect(digestBox).toHaveCount(0);
-        await expect(card.getByTestId("home-telop")).toContainText("記事 1");        // まとめが無ければ新しい見出し
-      } else {
-        await expect(digestBox).toContainText("Qwen の新モデルが公開された。");
-        await expect(digestBox).not.toContainText("[1]");
-        await expect(digestBox).toContainText(offset === 0 ? "今朝のまとめ" : "昨日のまとめ");
-      }
-      await expect(card.getByTestId("home-lead")).toHaveCount(1);
-      await expect(card.getByTestId("home-rows").locator("li")).toHaveCount(4);          // 全体で 5 件（1 位 + 4 行）
-      expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
-      await page.screenshot({ path: `test-results/news-home-digest-${name}-${width}.png`, fullPage: true });
-      await page.unrouteAll({ behavior: "ignoreErrors" });
-    }
-  });
-}
-
-test("ニュース: テロップ（共通の Marquee）は複数の項目をめくり、触れると止まり、動きを減らす設定では省略表示になる", async ({ page, context }) => {
-  test.skip(!hasSession(), "ログイン情報がありません");
-  await page.setViewportSize({ width: 1280, height: 900 });
-  await mock(page, { digestDay: 0 });
-  await establishSession(page, context);
-  await presetOldHome(page);   // この spec は旧い画面（設定で新しいホームを切にした端末）を見る。旧い画面と一緒に消える／新しい画面へ移す
-  await page.goto("/");
-  const card = page.getByRole("region", { name: "ニュース" });
-  const marquee = card.getByTestId("home-telop").getByTestId("marquee");
-  await expect(marquee).toHaveAttribute("data-count", "3");              // 「今日の 3 行」を 1 項目ずつ
-  await expect(marquee.locator("[data-marquee]")).toBeVisible();
-  const state = () => marquee.locator("[data-inner]").first().evaluate((el) => el.getAnimations().map((a) => a.playState)[0] ?? "none");
-  await marquee.hover();
-  await expect.poll(state).toBe("paused");
-  await page.mouse.move(0, 0);
-  await expect.poll(state).not.toBe("paused");
-  await page.emulateMedia({ reducedMotion: "reduce" });
-  await page.reload();
-  const slide = card.getByTestId("home-telop").locator("[data-marquee]");
-  await expect(slide).toBeVisible();
-  expect(await slide.evaluate((el) => getComputedStyle(el).textOverflow)).toBe("ellipsis");
-});
-
 test("ニュース: 設定でホームに出す記事の数を変えると表示が変わる", async ({ page, context }) => {
   test.skip(!hasSession(), "ログイン情報がありません");
   await page.setViewportSize({ width: 1280, height: 900 });
   const { saved } = await mock(page, { digestDay: 0, homeItems: 3 });
   await establishSession(page, context);
-  await presetOldHome(page);   // この spec は旧い画面（設定で新しいホームを切にした端末）を見る。旧い画面と一緒に消える／新しい画面へ移す
-  await page.goto("/");
-  const card = page.getByRole("region", { name: "ニュース" });
-  await expect(card.getByTestId("home-rows").locator("li")).toHaveCount(2);              // 3 件 = 1 位 + 2 行
   await page.goto("/settings/news?tab=display");
   const input = page.getByLabel("ホームに出す記事の数");
   await input.fill("7");

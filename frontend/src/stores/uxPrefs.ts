@@ -11,18 +11,13 @@ export interface UxPrefs {
   keepAwake: boolean;
   /** 画面上部の題名を押すと、いま見ている一覧・本文の先頭へ戻る */
   tapTitleToTop: boolean;
-  /** 新しいホーム（ホームの作り直し 段 4 で既定を入にした。切にすると旧い画面。旧い画面は次の版で消える） */
-  newHome: boolean;
-  /** 段 4 の「既定を入に」を、この端末へ一度だけ当てた印。無い端末（切が保存されている人を含む）は読み込み時に newHome を入にして印を付け、
-   *  そのあとで利用者が切にしたら尊重する。 */
-  homeDefaultMigrated: boolean;
   /** 新しいホームの小さな祝い（要対応が 0 になった時・ジョブが終わった時。既定は入） */
   homeCelebrate: boolean;
   /** 試験の失敗（この変更で新しく落ちた・期限切れの隔離・3 日動かない失敗）をホームの要対応に出す（既定は入） */
   homeTestFailures: boolean;
 }
 
-export const DEFAULT_UX_PREFS: UxPrefs = { swipeNav: true, keepAwake: true, tapTitleToTop: true, newHome: true, homeDefaultMigrated: true, homeCelebrate: true, homeTestFailures: true };
+export const DEFAULT_UX_PREFS: UxPrefs = { swipeNav: true, keepAwake: true, tapTitleToTop: true, homeCelebrate: true, homeTestFailures: true };
 const STORAGE_KEY = "cd-ux-prefs-v1";
 
 function load(): UxPrefs {
@@ -31,12 +26,6 @@ function load(): UxPrefs {
     const value = { ...DEFAULT_UX_PREFS };
     for (const key of Object.keys(DEFAULT_UX_PREFS) as (keyof UxPrefs)[]) {
       if (typeof raw?.[key] === "boolean") value[key] = raw[key];
-    }
-    if (raw?.homeDefaultMigrated !== true) {
-      // 段 4: 切が保存されている端末も、この版から一度だけ入に読み替える（印を付けて覚える。あとで切にしたら尊重）
-      value.newHome = true;
-      value.homeDefaultMigrated = true;
-      try { localStorage.setItem(STORAGE_KEY, JSON.stringify(value)); } catch { /* この場では効く */ }
     }
     return value;
   } catch {

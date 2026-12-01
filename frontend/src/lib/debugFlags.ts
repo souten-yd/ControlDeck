@@ -1,7 +1,7 @@
 /** 実機（iOS Safari の PWA など）でテロップのカクつきの原因を切り分けるための、URL の目印。既定の動きは変えない。
  *  ?marquee=css  テロップを WAAPI ではなく CSS の @keyframes（transform だけ）で動かす
  *  ?marquee=debug  テロップの下に、項目ごとの dist・total・始まり/終わり・作り直しの回数・onfinish の回数を小さく出す（実機の画面の写しで原因を見る）
- *  ?live=off     ホームの定期の取り直し（LlmHomeCard・アプリ・通知ほか）とメトリクスの描き直しを止める
+ *  ?live=off     ホームの定期の取り直し（アプリ・通知ほか）とメトリクスの描き直しを止める
  *  目印は端末（localStorage）に覚える。?marquee=default / ?live=on か、設定 → 表示 のボタンで解除。 */
 const KEYS = { marquee: "cd.debug.marquee", live: "cd.debug.live" } as const;
 type Flag = keyof typeof KEYS;

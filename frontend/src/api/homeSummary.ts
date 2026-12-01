@@ -16,7 +16,9 @@ import type { AgentToolJob } from "./addonTools";
 import type { CloudAccount, CloudSummary } from "./cloudModels";
 import type { EndpointCapacity, FailedInstance, LastLocal, LlmPower } from "./models";
 import type { Digest, NewsItem } from "./news";
-import type { HomeNotice } from "../features/alerts/HomeNoticeLine";
+
+export type NoticeLevel = "error" | "warning" | "attention" | "info";
+export interface HomeNotice { key: string; level: NoticeLevel; title: string; message: string; to: string; at: number }
 
 export interface HomeApp {
   id: number; name: string; application_type: string; status: string; web_port: number | null; url: string | null;
@@ -57,7 +59,6 @@ export function refreshHomeSummary(qc: QueryClient) {
 }
 
 // 部品ごとの区画の取り出し（関数の参照を固定して、select の結果を毎回作り直さない）
-export const selectAttention = (s: HomeSummary) => s.sections.attention;
 /** 試験の失敗の行（key が `tests:`）をホームに出さない設定（設定 → 表示と操作）のとき外した要対応。件数も合わせる。 */
 export function filterAttention(a: HomeSections["attention"], showTests: boolean): HomeSections["attention"] {
   if (!a || showTests) return a;

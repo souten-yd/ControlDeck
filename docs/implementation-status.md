@@ -39,6 +39,12 @@
 - 画面: 設定 → ニュース →「Noesis とつなぐ」に つなぎ先の一覧（正本／写し・Linux／QNAP・届くか・遅れ・応答時間・書く先・読む既定）、「2 台目の Noesis を足す」（探すの結果から選べる）、「この 1 台を切る」、「役割を読み直す」。1 台のときの見た目は変えない。
 - **未解決（Noesis 側）**: ControlDeck のつなぎの鍵（scope=link）は `/replication/status` を 403 で断られる（peer 用の鍵だけ）。いまは役割が読めず「単独」の扱い（従来どおり 1 台の正本）。2 台の使い分けを働かせるには、Noesis が scope=link にも status（読むだけ・中身なし）を許す必要がある。
 
+## 2026-12-02 旧いホーム画面の撤去
+
+- `pages/Dashboard.tsx` と、その専用部品（`HomeNoticeLine`・`LlmHomeCard`・`AgentToolWidget`・ホームの `PendingApprovals`・`NewsHomeCard` のカード本体）、設定の「新しいホームを使う」、`uxPrefs` の `newHome`・`homeDefaultMigrated` を削除。保存済みの `newHome:false` は読まず、新しいホームで開く。
+- E2E は旧い画面だけの 8 spec（`home-compact`・`home-cpu-fan-colors`・`dashboard-fans`・`home-marquee-*` 4 本・`motion-reduced`）を削除し、`news`・`news-sources-images`・`home-summary-calls`・`new-home` から旧い画面の試験を外した。`GET /home-notices` は backend の試験の基準として残した。詳細は docs/design-home-redesign.md 10 章。
+- 以降の節にある旧ホーム（`Dashboard.tsx`・`HomeNoticeLine` など）と上記 spec の記述は、当時の記録として残す。
+
 ## 2026-12-01 ホームの作り直し 段 4（新しいホームを既定に）
 
 - 既定を入にした。`stores/uxPrefs.ts` の `newHome` の既定は入。切が保存されている端末（ほかの操作性の設定を触ると `newHome:false` も一緒に保存されていた）も、この版から一度だけ入へ読み替える（`homeDefaultMigrated` の印を保存。あとで利用者が切にしたら尊重）。設定 → 表示の「新しいホーム」は 1 リリースだけ残し、文言に「次の版で旧い画面はなくなります」。切にすると旧い `Dashboard.tsx`（これも要約から読む）。

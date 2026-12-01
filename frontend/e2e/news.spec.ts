@@ -1,6 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
 import { establishSession, hasSession } from "./support/session";
-import { presetOldHome } from "./support/new-home-mock";
 
 /** ニュースの専門ページ（/news）: 放送局のデザイン・チャンネル・設定。API は page.route で差し替える（外へ通信せず、本物の記事にも依存しない）。
  *  画像はテストの中で作る SVG の data URI（外部の画像の URL は使わない）。
@@ -365,71 +364,6 @@ for (const width of [1280, 320]) {
     expect(await noOverflow(page)).toBe(true);
   });
 }
-
-const HOME_DESIGNS = ["broadcast", "magazine", "newspaper", "finance", "text"] as const;
-for (const design of HOME_DESIGNS) {
-  test(`ニュース: ホームのカード（${design}）: まとめ・画像のカード・見出し・見た目`, async ({ page, context }) => {
-    test.skip(!hasSession(), "ログイン情報がありません");
-    await page.setViewportSize({ width: 1280, height: 900 });
-    await mockNews(page, { design });
-    await establishSession(page, context);
-    await presetOldHome(page);   // この spec は旧い画面（設定で新しいホームを切にした端末）を見る。旧い画面と一緒に消える／新しい画面へ移す
-    await page.goto("/");
-    const home = page.getByRole("region", { name: "ニュース" });
-    await expect(home).toHaveAttribute("data-design", design);
-    await expect(home.getByRole("link", { name: /Qwen の新しいモデル/ })).toBeVisible();
-    // 先頭に今朝のまとめ（「## 今日の 3 行」を優先して、3 行を「・」でつなぐ。出典の [1] は消す）。押すと /news
-    const digest = home.getByTestId("home-digest");
-    await expect(digest).toContainText("Qwen の新モデルが出た。 ・ llama.cpp が速くなった。 ・ ローカル LLM の更新が続く。");
-    await expect(digest).not.toContainText("[1]");
-    // 表示のデザインの色（根の背景）がニュースのページと同じ変数から来ている
-    const bgColor = await home.evaluate((el) => getComputedStyle(el).backgroundColor);
-    expect(bgColor).not.toBe("rgba(0, 0, 0, 0)");
-    if (design === "text") {
-      // 画像なし・番号つき
-      await expect(home.locator("img")).toHaveCount(0);
-      await expect(home.locator(".nwx-rank").first()).toHaveText("1.");
-      await expect(home.locator(".nwx-row")).toHaveCount(5);
-    } else {
-      await expect(home.getByTestId("home-lead").locator("img")).toBeVisible();   // おすすめの 1 位は画像つき
-      await expect(home.getByTestId("home-rows").locator("li")).toHaveCount(4);
-      await expect(home.getByTestId("home-rows").locator(".nwh-dot").first()).toBeVisible();
-      await expect(home.getByTestId("home-lead")).toContainText(/CH 0\d/);             // チャンネルの札
-    }
-    expect(await noOverflow(page)).toBe(true);
-    await shot(page, `test-results/news-home-card-${design}-1280.png`);
-    await page.setViewportSize({ width: 390, height: 844 });
-    expect(await noOverflow(page)).toBe(true);
-    await shot(page, `test-results/news-home-card-${design}-390.png`);
-    await page.setViewportSize({ width: 320, height: 700 });
-    expect(await noOverflow(page)).toBe(true);
-  });
-}
-
-test("ニュース: ホームのカード・見出しは新しいタブで open を記録・まとめが今日の分でなければ出さない・メニュー・設定の入口", async ({ page, context }) => {
-  test.skip(!hasSession(), "ログイン情報がありません");
-  await page.setViewportSize({ width: 1280, height: 900 });
-  await mockNews(page);
-  await page.route(/\/api\/v1\/news\/digests$/, (route) => route.fulfill({ json: { latest: { daily: { id: 9, period: "daily", label: "今朝のまとめ", day: "2020-01-01", body: "- 古いまとめ。", model: "m", created_at: at(1), error: "", fallback: false, item_ids: [], sources: [] }, weekly: null }, digests: [] } }));
-  await establishSession(page, context);
-  await presetOldHome(page);   // この spec は旧い画面（設定で新しいホームを切にした端末）を見る。旧い画面と一緒に消える／新しい画面へ移す
-  await page.goto("/");
-  const home = page.getByRole("region", { name: "ニュース" });
-  const link = home.getByRole("link", { name: /Qwen の新しいモデル/ });
-  await expect(link).toBeVisible();
-  await expect(link).toHaveAttribute("href", "/news/read/1");      // リーダーで読む（外へ飛ばない）
-  await expect(home.getByRole("link", { name: /llama.cpp b9042/ })).toHaveAttribute("target", "_blank");      // release は今まで通り外へ
-  await expect(home.getByTestId("home-digest")).toHaveCount(0);
-  await page.locator("[data-shell-sidebar]").getByRole("link", { name: "News", exact: true }).click();
-  await expect(page).toHaveURL(/\/news$/);
-  // ニュースのページの上から設定を開ける
-  await page.getByRole("link", { name: "設定", exact: true }).click();
-  await expect(page).toHaveURL(/\/settings\/news$/);
-  // 設定 → 表示からニュースのソースは移った
-  await page.goto("/settings/appearance");
-  await expect(page.getByRole("checkbox", { name: "News" })).toBeChecked();
-  await expect(page.getByRole("heading", { name: "ニュースのソース" })).toHaveCount(0);
-});
 
 test("ニュース: 記事が無いとき「今すぐ取得する」が出る", async ({ page, context }) => {
   test.skip(!hasSession(), "ログイン情報がありません");
