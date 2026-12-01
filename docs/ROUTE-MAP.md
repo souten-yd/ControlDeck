@@ -5,11 +5,11 @@
 地図に無いルート（ゲートウェイの呼び出し元・MCP の道具・通知の種類・外部への出口・tmux への送り込み）は `backend/tests/test_route_map.py` が落とす。`./deck.sh route-verify` は、地図がコードの実際（実在・逆向き・守りの裏付け・地図の外の出口）と合っているかも確かめる。
 秘密（鍵の値）は書かない。「どこに保存されるか」だけを書く。
 
-- ルート: 139 本、ノード: 51 個
+- ルート: 140 本、ノード: 51 個
 
 ## 検証の結果（`./deck.sh route-verify`）
 
-- 検査 768 件: 合格 768・既知の不合格 0・新しい不合格 0
+- 検査 775 件: 合格 775・既知の不合格 0・新しい不合格 0
 - 守りなしのルート: `dev-test-run`
 
 | 検査 | 合格 | 既知の不合格 | 新しい不合格 |
@@ -17,11 +17,11 @@
 | `egress_call_internal_only` | 10 | 0 | 0 |
 | `egress_internal_only` | 25 | 0 | 0 |
 | `gateway_caller_exists` | 5 | 0 | 0 |
-| `guard` | 316 | 0 | 0 |
+| `guard` | 319 | 0 | 0 |
 | `llm_call_is_mapped` | 13 | 0 | 0 |
 | `mcp_tool_exists` | 44 | 0 | 0 |
 | `notify_kind_exists` | 23 | 0 | 0 |
-| `owner_exists` | 332 | 0 | 0 |
+| `owner_exists` | 336 | 0 | 0 |
 
 ## 守りの印（guards）
 
@@ -328,7 +328,7 @@ flowchart LR
 | `nx-codex-usage` | 使用率のファイル（usage・Codex の記録） | backend（FastAPI） | file | Codex の sessions の記録（rollout）の最後の rate_limits を読む | `no_secrets` | `backend/app/commander/usage.py` | auth.json など鍵のファイルは読まない |
 | `nx-accounts` | backend（FastAPI） | CLI アカウントのフォルダ（ログインの鍵が入る） | file | CLI アカウントのフォルダを作る・消す・ログイン済みかをファイルの有無だけで判定 | `auth` `audit` `no_secrets` | `backend/app/commander/accounts.py`<br>`backend/app/commander/router.py` | 中身（auth.json・.credentials.json）は読まない・返さない |
 
-### 外部への通信の出口（20 本）
+### 外部への通信の出口（21 本）
 
 ```mermaid
 flowchart LR
@@ -353,6 +353,7 @@ flowchart LR
   models_mgmt -->|"ext-hf-catalog-details (egress)"| hf
   backend -->|"ext-hf-download (egress)"| hf
   backend -->|"ext-runtime-fetch (egress)"| github
+  backend -->|"skills-fetch (egress)"| github
   backend -->|"ext-app-health (egress)"| web
   news -->|"ext-news-sources (egress)"| web
   knowledge -->|"ext-knowledge-sources (egress)"| web
@@ -377,6 +378,7 @@ flowchart LR
 | `ext-hf-catalog-details` | モデル管理 | Hugging Face | egress | Models の目録のカードを開いたときに、量子化ごとのファイルの大きさを読む（24 時間覚える） | `confidential` `ssrf_guard` | `backend/app/models_mgmt/catalog_details.py`<br>`backend/app/models_mgmt/hf.py` | 出口は hf（guarded transport）。秘密の会話・オフライン調査では止まる |
 | `ext-hf-download` | backend（FastAPI） | Hugging Face | egress | モデルの取得（目録・検索からの HuggingFace の metadata 問い合わせと resolve の本体。llama.cpp・Radiance・Sly-Radiance・Strata・Maya の全 5 ランタイムが共通の取得 Job を使い、停止・再開・取り消しも同じ道） | `auth` `audit` `path_check` `ssrf_guard` `confidential` | `backend/app/models_mgmt/hf.py`<br>`backend/app/models_mgmt/maya_s.py`<br>`backend/app/models_mgmt/strata.py`<br>`backend/app/models_mgmt/radiance.py`<br>`backend/app/models_mgmt/sly_radiance.py` | Maya の取得（maya_s._fetch_files）も 2026-11-29 から hf の CLI をやめ、同じ hf._download_file（Range で続きから）を使う。出口は guarded transport（web_collector/egress）: 名前解決→全アドレス検査→検査済み IP へ接続。redirect は自動で追わず各段を https か確認してから追う。metadata の問い合わせ・取得・再開の前に ensure_external_allowed（秘密の会話・オフライン調査では止まる）。量子化のサブフォルダは tree API で全片を列挙し、選んだ量子化だけを取得する。各ランタイムの最新版の確認（maya_s・strata・radiance・sly_radiance）は egress.pinned_get_sync（GitHub API・Docker Hub の固定ホスト・各段のリダイレクトを検査） |
 | `ext-runtime-fetch` | backend（FastAPI） | GitHub | egress | ランタイムの導入物（llama.cpp などの GitHub Releases・SHA256SUMS・本体）と、音声認識・reranker・TTS のモデルの取得（Hugging Face・GitHub・PyPI の固定ホスト） | `ssrf_guard` `confidential` | `backend/app/models_mgmt/release_assets.py`<br>`backend/app/workflows/asr.py`<br>`backend/app/workflows/cpu_reranker.py`<br>`backend/app/speech/supertonic.py`<br>`backend/app/web_collector/egress.py` | 出口は egress.pinned_client: guarded transport（検査済みの IP へ接続）に加え、リダイレクトの各段も https と許可ホストの中だけ。以前は素の httpx（follow_redirects=True） |
+| `skills-fetch` | backend（FastAPI） | GitHub | egress | スキルの取り込み（GitHub の commit 固定の tarball。読むだけ。取り込んだものは隔離の置き場へ置き、静的な検査と管理者の許可の後でだけスキルの置き場へ入れる） | `ssrf_guard` `approval` `audit` | `backend/app/skills/fetch.py`<br>`backend/app/skills/registry.py`<br>`backend/app/skills/router.py`<br>`backend/app/web_collector/egress.py` | 出口は egress.pinned_get_sync（宛先は github.com → codeload.github.com だけ・https・リダイレクトの各段も検査・上限 80MB）。以前の registry._clone_git は git を subprocess で直に呼び、この関所を通っていなかった（docs/ISSUES.md）。ref は 40 桁の commit だけ（branch・tag は受けない）。展開は `..`・symlink 経由の書き込み・hardlink を断る。取得を始める操作は管理者（settings.manage）の POST /skills/{id}/intake か目録の導入だけで、監査（skill.intake・skill.approve）に残る |
 | `ext-app-health` | backend（FastAPI） | 公開インターネット（Web・学術・フォーラム） | egress | 管理アプリのヘルスチェック（管理者が設定した http(s) の URL への GET。同じ機械・LAN が普通） | `ssrf_guard` `auth` | `backend/app/applications/health.py`<br>`backend/app/web_collector/egress.py` | 出口は egress.guarded_sync_client（PRIVATE_OK_POLICY）: LAN・ループバックは通すが、クラウドのメタデータ（169.254.x.x）へは出ない。リダイレクトは辿らない |
 | `ext-news-sources` | ニュース機能 | 公開インターネット（Web・学術・フォーラム） | egress | ニュースの取得（RSS・ページ・Google ニュース・画像） | `ssrf_guard` | `backend/app/news/sources.py`<br>`backend/app/news/probe.py`<br>`backend/app/news/gnews.py`<br>`backend/app/news/images.py`<br>`backend/app/news/sourcemgr.py` | 公開情報だけ。出口は guarded_client |
 | `ext-knowledge-sources` | ナレッジ・特許・規格 | 公開インターネット（Web・学術・フォーラム） | egress | 特許・論文の公開データ（EPO・USPTO・特許庁）の取り込み | `ssrf_guard` `no_secrets` | `backend/app/knowledge/sources.py` | キーは暗号化して保存。取り込んだ文書は既定で confidential |

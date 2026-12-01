@@ -348,8 +348,10 @@
 - **試験**: `backend/tests/test_commander_team_check_errors.py`。
 - **担当**: Claude
 
-## [未対応] 外部スキルの取得が外への出口の関所とルートマップを通っていない・取り込む前の検査が無い（根本）
+## [対応中] 外部スキルの取得が外への出口の関所とルートマップを通っていない・取り込む前の検査が無い（根本）
 - **経緯**: 2026-12-01、スキルの仕組みの設計（`docs/design-skill-system.md`）の棚卸しで分かった。`backend/app/skills/registry.py` の `_clone_git` は `git fetch` を subprocess で直に呼び、`web_collector/egress`（`pinned_client`）を通らない。ルートマップにスキルの取得・担い手への渡しのルートが無い。取り込みの検査は「symlink が無い・SKILL.md がある・commit が一致」だけで、置いた後の書き換えも分からない（中身のハッシュを覚えていない）。
 - **状況**: いま外から取るのは目録に固定した 1 本（blender-skills・commit 固定）だけで、利用者が URL を足す口は無いので、直ちに害は無い。利用者が自由にスキルを足せるようにする前に直す必要がある。
 - **対処**: 設計書の段 1（取得を `pinned_client` へ・隔離の置き場・静的な検査・ハッシュの記録・ルートを地図へ）。検査の試作と比較は `tools/skill-scan-proto/`・`~/ControlDeck-評価/2026-12-01-スキルの事前検査の試作.md`。
-- **担当**: Claude（設計の承認の後に実装）
+- **段 1 の対応（2026-12-02）**: `_clone_git`（git の subprocess）をやめ、`skills/fetch.py` が GitHub の commit 固定の tarball を `egress.pinned_get_sync`（宛先は github.com → codeload.github.com だけ・リダイレクトの各段を検査・上限 80MB）で取る。ルート `skills-fetch` を地図へ載せた（`./deck.sh route-verify` 合格）。取り込んだものは隔離の置き場（`<data>/skills/quarantine/`）へ置き、静的な検査（`skills/scan/`）の後で管理者が許可するまでスキルの置き場へ入れない。導入後は中身のハッシュ（全ファイルのパス＋SHA-256）を記録し、`enabled_paths` が渡す前に照らして、合わなければ自動で無効にする。試験は `backend/tests/test_skill_scan.py`。
+- **残り**: ローカル LLM の読み取り・箱での試し（段 2）、書庫の中の検査（段 2）、利用者が足す URL・フォルダ（段 3）、導入済みの再検査（段 7）。このPR より前に入れたものはハッシュの記録が無く「記録なし」と出る（無効にはしない。入れ直すと記録される）。
+- **担当**: Claude
