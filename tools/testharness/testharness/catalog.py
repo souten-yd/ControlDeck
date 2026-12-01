@@ -61,11 +61,27 @@ def read_python(path: Path) -> list[CatalogEntry]:
     return out
 
 
+
+def _leading_line_comments(text: str) -> list[str]:
+    """ファイル先頭の `//` の行のかたまりだけ（空行・shebang は飛ばす）。ファイル中の全部の `//` を読むと、
+    試験の中のコメントが最後のラベルの続きとしてつながり、対象の照合が誤った（2026-12-02）。"""
+    out: list[str] = []
+    for line in text.splitlines():
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#!"):
+            if out:
+                break
+            continue
+        if not stripped.startswith("//"):
+            break
+        out.append(line)
+    return out
+
 def read_js(path: Path) -> list[CatalogEntry]:
     text = path.read_text(encoding="utf-8")
     blocks = re.findall(r"/\*\*?(.*?)\*/", text, flags=re.S)
     entries = [_from_text(str(path), "", block) for block in blocks]
-    entries.append(_from_text(str(path), "", "\n".join(line for line in text.splitlines() if line.lstrip().startswith("//"))))
+    entries.append(_from_text(str(path), "", "\n".join(_leading_line_comments(text))))
     return [e for e in entries if e]
 
 
