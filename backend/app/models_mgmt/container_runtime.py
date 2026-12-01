@@ -199,6 +199,8 @@ def start_unit(unit: str, log: Path, argv: list[str], label: str) -> tuple[bool,
     log.parent.mkdir(parents=True, exist_ok=True)
     runner = ["systemd-run", "--user", "--quiet", "--collect", "--unit=" + unit,
               "--property=UMask=0077", "--property=TimeoutStopSec=60",
+              # SIGTERM で止めたときの `podman run` の終了値（143）は正常。journal の上でも failed と数えない。
+              "--property=SuccessExitStatus=143",
               "--property=StandardOutput=append:" + str(log),
               "--property=StandardError=append:" + str(log)]
     try:
@@ -256,9 +258,15 @@ async def wait_ready(alias: str, health: Callable, running: Callable[[str], bool
 
 async def ensure_ready(runtime: str, alias: str, *, config: Callable[[str], dict | None],
                        health: Callable, running: Callable[[str], bool], start: Callable,
-                       timeout_seconds: int = 900, start_allowed: bool | None = None) -> bool:
-    """Ready for a request; starts a registered model when "要求時に自動起動" is on."""
-    from app.models_mgmt import large_model_lifecycle
+                       timeout_seconds: int = 900, start_allowed: bool | None = None,
+                       log_path: Callable[[str], Path] | None = None,
+                       stop: Callable[[str], tuple[bool, str]] | None = None) -> bool:
+    """Ready for a request; starts a registered model when "要求時に自動起動" is on.
+
+    起動の前に空き VRAM を見る（足りなければ空ける・待つ。足りないまま起動しない）。起動したのに VRAM 不足
+    （OOM）で落ちたら、1 回だけ空けてやり直し、だめなら理由を残す（vram_gate）。
+    """
+    from app.models_mgmt import large_model_lifecycle, vram_gate
 
     if (await health(alias))["ok"]:
         large_model_lifecycle.mark_used(runtime, alias)
@@ -274,13 +282,45 @@ async def ensure_ready(runtime: str, alias: str, *, config: Callable[[str], dict
             await large_model_lifecycle.release_for(runtime)
         except RuntimeError:
             return False
+        room = await vram_gate.wait_for_room(runtime, alias, cfg)
+        if not room.ok:
+            vram_gate.record_problem(alias, room.detail)
+            return False
+        offset = await asyncio.to_thread(vram_gate.log_size, log_path(alias)) if log_path else 0
         ok, _reason = await asyncio.to_thread(start, alias)
         if not ok:
             return False
-    if not await wait_ready(alias, health, running, timeout_seconds=timeout_seconds):
+        if not await wait_ready(alias, health, running, timeout_seconds=timeout_seconds):
+            if not await _retry_after_oom(runtime, alias, cfg, offset, health, running, start,
+                                          timeout_seconds, log_path, stop):
+                return False
+    elif not await wait_ready(alias, health, running, timeout_seconds=timeout_seconds):
         return False
+    vram_gate.clear_problem(alias)
     large_model_lifecycle.mark_used(runtime, alias)
     return True
+
+
+async def _retry_after_oom(runtime, alias, cfg, offset, health, running, start, timeout_seconds,
+                           log_path, stop) -> bool:
+    """起動が VRAM 不足で落ちたときだけ、1 回空けてやり直す。それ以外の失敗は触らない。"""
+    from app.models_mgmt import vram_gate
+
+    if log_path is None or stop is None or not await asyncio.to_thread(vram_gate.failed_with_oom, log_path(alias), offset):
+        return False
+    await asyncio.to_thread(stop, alias)
+    room = await vram_gate.wait_for_room(runtime, alias, cfg)
+    if not room.ok:
+        vram_gate.record_problem(alias, f"起動が VRAM 不足で落ちました。{room.detail}")
+        return False
+    offset = await asyncio.to_thread(vram_gate.log_size, log_path(alias))
+    ok, _reason = await asyncio.to_thread(start, alias)
+    if ok and await wait_ready(alias, health, running, timeout_seconds=timeout_seconds):
+        return True
+    names = await asyncio.to_thread(vram_gate.holders)
+    vram_gate.record_problem(alias, "やり直しても VRAM 不足で起動できませんでした。GPU を持っているもの: "
+                                    + ("・".join(names) or "管理外のプロセス（Add-on など）"))
+    return False
 
 
 def residency_key(runtime: str, instance: dict) -> str:

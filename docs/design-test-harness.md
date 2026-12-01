@@ -81,3 +81,30 @@
 - 残り物: わざと止まる試験・合図を無視する子を作り、囲いの後に 0 本であること。
 - 振り分け: main で落ちる試験・揺れる試験・この変更で落ちる試験の 3 つを作り、正しく分かれること。
 - 関門: 新しい失敗 1 件で不合格・前からの失敗（期限内）だけなら合格・期限切れの隔離で不合格。
+
+## 5. 汎用の作り（2026-12-01 利用者「汎用的に使えるようにして。いろんなテストを再設計なしでできるようにして」）
+
+道具は ControlDeck に依存しない。
+
+- **置き場**: `tools/testharness/`（Python の標準ライブラリだけ・ControlDeck の `app` を import しない・pip しない）。CLI は `python -m testharness …`（`PYTHONPATH=<道具の置き場>`）か `python <道具の置き場> …`。`./deck.sh tests …` は ControlDeck の `testharness.toml` を渡して呼ぶ薄い包み。Noesis・MediaForge・SonicForge・新しいプロジェクトは、コードを写さず `python /path/to/ControlDeck/tools/testharness run --config ./testharness.toml` で同じ道具を呼ぶ。
+- **リポジトリごとの設定 `testharness.toml`**: 試験の種類（`[suite.<名前>]`）を宣言するだけ。キー: `command`（配列。`{python}` `{root}` `{out}` `{tmp}` `{run_id}` `{case_timeout}` が置き換わる）・`cwd`・`env`（`unset = […]` で外す・ほかのキーは追加）・`result`（`junit:<glob>`・`tap[:<glob>]`・`exit-code`）・`timeout`（分）・`ports`（空いた番号を入れる環境変数の名前）・`artifacts`（失敗のとき集める glob）・`strip_prefix`・`dump_on_timeout`・`rerun`（`mode = ids|grep|whole`。T2 で使う）・`sweep.match`（掃除の対象にしてよい形の追加）。全体は `[harness]`（`repo`・`store`・`timeout`・`case_timeout`・`scope_prefix`・`tmp_prefix`・`protect`・`env_path_keys`）と `[[sweep.shape]]`。書式の正は `tools/testharness/testharness/config.py` の冒頭。ControlDeck の backend（pytest）・e2e（Playwright）は `testharness.toml` の 2 つの suite で、コードに埋め込まない。
+- **結果の読み手は差し替えられる**（`readers.py`）: JUnit XML・TAP・終了コードの 3 つ。JUnit なら pytest・Playwright・jest（jest-junit）・vitest・go（go-junit-report）・cargo-nextest がそのまま読める。新しい形式は `register_reader(名前, 関数)` を 1 つ足すだけ。
+- **台帳の置き場は設定**: `[harness] store`、既定は `~/.local/share/testharness/<リポジトリ名>/`（ControlDeck の data_dir に固定しない）。
+- **目録（目的・評価・対象）の読み手の口**（`catalog.py`。T3 で使う準備）: Python の docstring・JS/TS のコメント・横の `*.test.toml` を `CatalogEntry` へ。`register_catalog_reader(拡張子, 関数)` で足せる。
+- **確かめ方**: ControlDeck 以外の見本（pytest だけ・Node の `node --test`（TAP）・終了コードだけのシェル）を、一時の置き場の小さなリポジトリに toml だけで流す試験（`backend/tests/test_testharness.py`）。
+
+## 6. T1 の実装の状況（2026-12-01）
+
+実装済み（`feat/test-harness-t1`）:
+
+- `./deck.sh tests run [--suite backend|e2e|all] [--timeout 分] [--case-timeout 秒] [-- 試験の引数]`・`sweep [--dry-run]`・`report [--run id]`・`suites`。
+- **囲い**: `systemd-run --user --scope --collect --unit=cdtest-<run_id>` で起こし、どの終わり方でも最後に scope の中を SIGTERM → 10 秒 → SIGKILL で全部止める（`cordon.py`）。使えない環境（`TESTHARNESS_CORDON=pgroup` でも強制）は setsid のプロセスグループ＋killpg。ハーネスの SIGTERM・SIGINT・SIGHUP は「中断」として扱い、囲いを止めてから終わる。主のプロセスには `PR_SET_PDEATHSIG`（ハーネスが SIGKILL されても道連れ）。ハーネス自身が SIGKILL されて scope が残る場合は、次の実行の前の掃除が止める（実行中の印 `live/` の持ち主が死んだ scope）。
+- **時間の上限**: 全体（既定 60 分）。pytest には `-o faulthandler_timeout=<秒>`（既定 300）。全体の上限では、止める前に SIGABRT を送って faulthandler に全スレッドのスタックを出させ（core は作らない）、最後の出力 200 行を成果物へ残す。pytest-timeout など新しい依存は入れていない。
+- **ポート**: `ports = ["CONTROL_DECK_E2E_PORT"]` で空き番号を取り、予約の印（O_EXCL）で同時の実行と重ならない。`./deck.sh e2e` を単独で流すときも、18765 が使用中なら空きを自動で選ぶ。
+- **掃除**（実行の前と `tests sweep`）: 判定は `sweep.classify()` の 1 か所。止めてよいのは「守りに当たらず（systemd の `.service`・`protect` のフォルダの下・動いている実行・ハーネス自身でない）・試験の形で・親が systemd に替わっていて・孤児の証拠（作業場所が消えた／`/tmp/<tmp_prefix>*` の置き場が消えた／試験用ソケットが /tmp の下）がある」ものだけ。前の実行の scope と、古い `/tmp/cd-test-*`（参照するプロセスが無く 6 時間以上前）も消す。止めたものは台帳の sweeps と `tests report` に出る。
+- **台帳**（SQLite）: runs・cases（id・結果・時間・誤りの要約・指紋）・artifacts・sweeps。失敗のときだけ最後の 200 行・結果の XML・Playwright の trace/画面写真（JUnit の ATTACHMENT と `artifacts` の glob）を `<store>/artifacts/<run_id>/` へ写し、30 日・合計 2GB で古い順に消す。誰が＝環境変数 `CD_TEST_ACTOR`（`TESTHARNESS_ACTOR` でも可）。
+- **元の不具合**: `egress_proxy` は SIGTERM・SIGINT・SIGHUP で確実に終わり（起動時に親から引き継いだ「無視」「ブロック」を解く）、親が systemd でないときは親の pid を 1 秒ごとに見て、親が死んだら終わる。試験の `proxy.terminate()` の後に wait を足した。conftest は全部通ったら一時の置き場を消す。
+
+実測で分かったこと: この開発環境（Claude の Bash）は SIGHUP・SIGINT・SIGTERM を**ブロックしたまま**子を起こす（`/proc/self/status` の SigBlk）。ブロックは exec をまたいで子へ引き継がれるので、ここから起こした試験の補助は SIGTERM を受けられず、親の pytest が止まっても残っていた。これが「SIGTERM で止まらない」の根本。囲いは子の起動直後に既定へ戻す。
+
+T1 でやっていないこと: 失敗の振り分け（流し直し・main との比較。`rerun` は設定の形と組み立てだけ）・失敗の台帳（T2）・目録の照合（T3）・Noesis・MediaForge・SonicForge の `testharness.toml`・画面（T4）。MediaForge の試験の子の元の不具合は別のリポジトリ（報告の「MediaForge で直すこと」）。

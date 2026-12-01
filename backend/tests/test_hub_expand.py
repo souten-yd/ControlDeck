@@ -1,4 +1,4 @@
-"""目的: ハブの関係・概要で検索の語を広げる部品（app/knowledge/hub_expand.py）と、その使う場所（RAG・特許・Web 調査）・MCP の道具（control_deck.news_knowledge）の試験。
+"""目的: ハブの関係・概要で検索の語を広げる部品（app/knowledge/hub_expand.py）と、その使う場所（RAG・特許・Web 調査）の試験（MCP の道具は noesis_tools へ吸収した＝tests/test_noesis_tools.py）。
 ハブの応答はモック（hub_link.call を差し替える。ハブ・インターネットへは通信しない）。
 
 根拠: 2026-11-27 利用者「（Noesisの）関係と概要あたりは参考にすることで、検索ワードを広げるとかそういうのに利用できないか。例えば特許とかにも」。
@@ -7,9 +7,9 @@ AGENTS.md「機能を取り込む条件」に従い、効果と時間は hub_exp
 - 重みは 別名 ＞ 上位・下位・置き換え ＞ 仲間・使う ＞ 概要の語。既定は 0.45 未満を足さない（測定で外れを足したため）。理由と元の Thing を付ける。
 - 問いと同じ語・短すぎる語・版や hash・一般語（ハブで記事の多すぎる物・一般語の一覧）は外す。purpose=patent は製品名・社名より技術の言葉を重く。
 - つながっていない・時間切れ・エラー・403（秘密の区分を許されていない）は空の結果。結果は覚える（失敗は短く）。
-- 秘密の区分: 特許は常に confidential=true で問う。通常は今の会話のスコープに従う。MCP の道具は公開だけ（false）。
+- 秘密の区分: 特許は常に confidential=true で問う。通常は今の会話のスコープに従う。
 - 使う場所ごとに設定で入り切り（RAG の既定はオン、Web・特許はオフ）。つながっていなければオンでも呼ばない。広げても元の結果が消えない（融合）。
-- MCP の道具の形・件数と大きさの上限。ハブへ呼ぶのは hub_link.call だけ（外部へ送らない）。
+- ハブへ呼ぶのは hub_link.call だけ（外部へ送らない）。
 """
 from __future__ import annotations
 
@@ -287,39 +287,6 @@ def test_web_search_adds_up_to_two_queries_when_on(monkeypatch):
 
 
 # ---- MCP の道具 ----
-
-def test_news_knowledge_tool_shape_limits_and_public_only(monkeypatch):
-    from app.addons import agent_mcp
-
-    card = {"id": 6, "name": "llama.cpp", "type": "software", "status": "experimental", "definition": "LLM推論を実行するソフトウェア" + "あ" * 400, "aliases": ["LLaMA.cpp"],
-            "relations": {"upper": [{"id": 10, "name": "ggml"}], "uses": [{"id": 12, "name": "CUDA"}]},
-            "facts": [{"text": "b12801 が公開された", "src_label": ["GitHub 2026-11-27 d4267"]}], "change_points": ["v1.0 に"], "opposing": ["遅い"], "open_questions": []}
-    seeds = [LLAMA, {"kind": "document", "id": 1, "title": "llama.cpp が 1.0 に", "source": "窓の杜", "published_at": "2026-11-16T08:00:00Z"}]
-    hub = Hub(seeds=seeds, context={"items": [card]})
-    monkeypatch.setattr(hub_link, "call", hub)
-    tool = agent_mcp._news_knowledge_tool()
-    assert tool["name"] == agent_mcp.NEWS_KNOWLEDGE_TOOL == "control_deck.news_knowledge" and tool["inputSchema"]["required"] == ["query"]
-    out = asyncio.run(agent_mcp._run_news_knowledge({"query": "llama.cpp の代わり"}))
-    assert "llama.cpp (#6)" in out["text"] and "別名: LLaMA.cpp" in out["text"] and "上位: ggml" in out["text"] and "反対の見方: 遅い" in out["text"] and "根拠の記事" in out["text"]
-    assert len(out["text"]) < 1200 and out["sources"][0]["source"] == "窓の杜"      # 概要は 300 文字まで
-    assert all(c[1].get("confidential") is False for c in hub.calls)      # MCP の相手は cloud とみなす＝公開だけ
-    with pytest.raises(Exception):
-        asyncio.run(agent_mcp._run_news_knowledge({"query": "x", "extra": 1}))
-    with pytest.raises(Exception):
-        asyncio.run(agent_mcp._run_news_knowledge({"query": "x" * 501}))
-
-
-def test_news_cards_cap_size_and_are_empty_when_not_linked(monkeypatch):
-    big = {"id": 6, "name": "n", "type": "t", "status": "s", "definition": "d", "facts": [{"text": "x" * 100}] * 4, "aliases": ["a" * 50] * 6}
-    monkeypatch.setattr(hub_link, "call", Hub(context={"items": [big] * 3}, seeds=[{**LLAMA, "id": 6}, {**LLAMA, "id": 7}, {**LLAMA, "id": 8}, {**LLAMA, "id": 9}]))
-    out = hub_expand.news_cards("n", max_chars=500)
-    assert len(out["text"]) <= 500 and out["truncated"] is True and len(out["things"]) <= hub_expand.CARD_THINGS_MAX
-    monkeypatch.setattr(hub_link, "ready", lambda state=None: False)
-    assert hub_expand.news_cards("n")["reason"] == "not_linked"
-    monkeypatch.setattr(hub_link, "ready", lambda state=None: True)
-    monkeypatch.setattr(hub_link, "call", Hub(error=hub_link.HubError("down", 0)))
-    assert hub_expand.news_cards("n")["reason"] == "error"
-
 
 def test_hub_link_call_accepts_a_short_timeout(monkeypatch):
     """検索の補助は待てないので、呼び出しごとに短い timeout を渡せる（既定の 30 秒を変えない）。"""

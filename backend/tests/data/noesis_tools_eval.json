@@ -1,0 +1,498 @@
+{
+ "version": 1,
+ "snapshot": "2026-12-01",
+ "note": "Noesis の公開の記事・物・出来事だけから作った。守る資料（特許・規格・案件・見張り・好み・調査の記録）は入れない。evidence のどれか 1 つが道具の結果に出れば「届いた」。title=題の一部・thing=物の名前・url=URL の一部・text=結果の文の一部。thing は noesis_changes に渡す語・metric は数値の指標（LLM が付ける想定の固定値）。",
+ "questions": [
+  {
+   "id": "q01",
+   "category": "recent",
+   "lang": "ja",
+   "question": "NVIDIA の CEO にジェンスン・フアンが復帰したのはいつ？",
+   "evidence": [
+    {
+     "type": "title",
+     "value": "Jensen Huang reinstated"
+    },
+    {
+     "type": "title",
+     "value": "ジェンスン・フアンがCEOに復帰"
+    },
+    {
+     "type": "url",
+     "value": "arstechnica.com/ai/2026/11/jensen-huang-reinstated"
+    }
+   ]
+  },
+  {
+   "id": "q02",
+   "category": "recent",
+   "lang": "ja",
+   "question": "ロックスターの労働組合の承認投票はどうなった？",
+   "evidence": [
+    {
+     "type": "title",
+     "value": "労組承認投票"
+    },
+    {
+     "type": "title",
+     "value": "Rockstar Union Vote"
+    },
+    {
+     "type": "url",
+     "value": "techpowerup.com/355256"
+    }
+   ]
+  },
+  {
+   "id": "q03",
+   "category": "recent",
+   "lang": "ja",
+   "question": "AndroidスマホがWindows PCのサブ画面になる新機能は？",
+   "evidence": [
+    {
+     "type": "title",
+     "value": "サブ画面"
+    },
+    {
+     "type": "url",
+     "value": "smhn.info/202611-microsoft-link-to-windows"
+    }
+   ]
+  },
+  {
+   "id": "q04",
+   "category": "recent",
+   "lang": "ja",
+   "question": "Steam のブラックフライデーセールで何が割引になっている？",
+   "evidence": [
+    {
+     "type": "title",
+     "value": "Steamのブラックフライデーセール"
+    },
+    {
+     "type": "title",
+     "value": "Steamで各社がブラックフライデー"
+    }
+   ]
+  },
+  {
+   "id": "q05",
+   "category": "recent",
+   "lang": "ja",
+   "question": "Samsung の One UI 9.5 でバッテリーの劣化はどう改善される？",
+   "evidence": [
+    {
+     "type": "title",
+     "value": "One UI 9.5 will fix"
+    },
+    {
+     "type": "url",
+     "value": "androidauthority.com/samsung-one-ui-9-5-battery-health-fix"
+    }
+   ]
+  },
+  {
+   "id": "q06",
+   "category": "recent",
+   "lang": "ja",
+   "question": "Hollow Knight: Silksong の無料拡張はいつ配信される？",
+   "evidence": [
+    {
+     "type": "title",
+     "value": "Sea of Sorrow"
+    },
+    {
+     "type": "url",
+     "value": "gematsu.com/2026/11/hollow-knight-silksong-free-expansion"
+    }
+   ]
+  },
+  {
+   "id": "q07",
+   "category": "recent",
+   "lang": "en",
+   "question": "What did Microsoft do after its historic outage?",
+   "evidence": [
+    {
+     "type": "title",
+     "value": "Code Red"
+    },
+    {
+     "type": "url",
+     "value": "reuters.com/business/microsoft-declares-code-red"
+    }
+   ]
+  },
+  {
+   "id": "q08",
+   "category": "recent",
+   "lang": "en",
+   "question": "What did Anthropic report about NIST post-quantum cryptography?",
+   "evidence": [
+    {
+     "type": "title",
+     "value": "Quantum Vulnerability in NIST"
+    },
+    {
+     "type": "title",
+     "value": "NIST post-quan"
+    },
+    {
+     "type": "url",
+     "value": "dev.to/vpodk/anthropic-reports-theoretical-quantum"
+    }
+   ]
+  },
+  {
+   "id": "q09",
+   "category": "recent",
+   "lang": "en",
+   "question": "What is changing in Linux 7.5 for Intel Xeon peer-to-peer DMA?",
+   "evidence": [
+    {
+     "type": "title",
+     "value": "P2PDMA"
+    },
+    {
+     "type": "url",
+     "value": "phoronix.com/news/Linux-7.5-Intel-Xeon-P2PDMA"
+    }
+   ]
+  },
+  {
+   "id": "q10",
+   "category": "recent",
+   "lang": "en",
+   "question": "What is new in O3DE 26.10?",
+   "evidence": [
+    {
+     "type": "title",
+     "value": "O3DE 26.10"
+    },
+    {
+     "type": "url",
+     "value": "gamefromscratch.com/o3de-26-10-released"
+    }
+   ]
+  },
+  {
+   "id": "q11",
+   "category": "recent",
+   "lang": "en",
+   "question": "Which Codex alpha releases came out in the last few days?",
+   "evidence": [
+    {
+     "type": "title",
+     "value": "codex 0.174.0-alpha"
+    },
+    {
+     "type": "url",
+     "value": "github.com/openai/codex/releases/tag/rust-v0.174.0-alpha"
+    }
+   ]
+  },
+  {
+   "id": "q12",
+   "category": "relation",
+   "lang": "ja",
+   "question": "llama.cpp が使っているものと、使っているプロダクトは？",
+   "evidence": [
+    {
+     "type": "thing",
+     "value": "CUDA"
+    },
+    {
+     "type": "thing",
+     "value": "Vulkan"
+    },
+    {
+     "type": "thing",
+     "value": "Soma-1X Lite"
+    }
+   ],
+   "thing": "llama.cpp"
+  },
+  {
+   "id": "q13",
+   "category": "relation",
+   "lang": "ja",
+   "question": "Claude Code と並べて比べられるツールは何？",
+   "evidence": [
+    {
+     "type": "thing",
+     "value": "Codex"
+    },
+    {
+     "type": "thing",
+     "value": "MCP"
+    }
+   ],
+   "thing": "Claude Code"
+  },
+  {
+   "id": "q14",
+   "category": "relation",
+   "lang": "ja",
+   "question": "Anthropic と競合する会社・サービスは？",
+   "evidence": [
+    {
+     "type": "thing",
+     "value": "OpenAI"
+    },
+    {
+     "type": "thing",
+     "value": "ChatGPT"
+    }
+   ],
+   "thing": "Anthropic"
+  },
+  {
+   "id": "q15",
+   "category": "relation",
+   "lang": "en",
+   "question": "How are Anthropic and NIST related?",
+   "evidence": [
+    {
+     "type": "title",
+     "value": "Quantum Vulnerability in NIST"
+    },
+    {
+     "type": "title",
+     "value": "NIST post-quan"
+    }
+   ],
+   "thing": "NIST"
+  },
+  {
+   "id": "q16",
+   "category": "relation",
+   "lang": "ja",
+   "question": "Inkling 2 Mini はどのモデルやツールと関係している？",
+   "evidence": [
+    {
+     "type": "title",
+     "value": "Inkling 2 Mini"
+    }
+   ],
+   "thing": "Inkling 2 Mini"
+  },
+  {
+   "id": "q17",
+   "category": "numeric",
+   "lang": "ja",
+   "question": "llama.cpp の GitHub のスター数は今いくつで、増えている？",
+   "evidence": [
+    {
+     "type": "text",
+     "value": "stars"
+    },
+    {
+     "type": "text",
+     "value": "136783"
+    }
+   ],
+   "thing": "llama.cpp",
+   "metric": "stars"
+  },
+  {
+   "id": "q18",
+   "category": "numeric",
+   "lang": "ja",
+   "question": "AirPods Pro 3 の過去最安値はいくら？",
+   "evidence": [
+    {
+     "type": "title",
+     "value": "AirPods Pro 3 hit new all-time low price"
+    },
+    {
+     "type": "text",
+     "value": "$149"
+    }
+   ],
+   "thing": "AirPods Pro 3"
+  },
+  {
+   "id": "q19",
+   "category": "numeric",
+   "lang": "en",
+   "question": "How many PlayStation 5 owners played GTA 6 in the first four days?",
+   "evidence": [
+    {
+     "type": "title",
+     "value": "39 Million Swarm PS5"
+    },
+    {
+     "type": "title",
+     "value": "PlayStation史上最大のローンチ"
+    }
+   ]
+  },
+  {
+   "id": "q20",
+   "category": "numeric",
+   "lang": "en",
+   "question": "How much did a gamer get selling an RTX 5090 before switching to Radeon?",
+   "evidence": [
+    {
+     "type": "title",
+     "value": "RTX 5090"
+    },
+    {
+     "type": "url",
+     "value": "news.google.com/rss/articles/CBMizAFBVV95cUxNenNqMkhrcGpDRkZQV"
+    }
+   ]
+  },
+  {
+   "id": "q21",
+   "category": "numeric",
+   "lang": "ja",
+   "question": "Inkling 2 Mini のベンチマーク結果は他のモデルと比べてどう？",
+   "evidence": [
+    {
+     "type": "title",
+     "value": "Inkling 2 Mini Benchmarks"
+    },
+    {
+     "type": "title",
+     "value": "Inkling 2 Mini vs Inkling 2 Small"
+    }
+   ],
+   "thing": "Inkling 2 Mini",
+   "metric": "benchmark"
+  },
+  {
+   "id": "q22",
+   "category": "change",
+   "lang": "ja",
+   "question": "llama.cpp はこの 1 週間でどう変わった？",
+   "evidence": [
+    {
+     "type": "text",
+     "value": "b128"
+    }
+   ],
+   "thing": "llama.cpp"
+  },
+  {
+   "id": "q23",
+   "category": "change",
+   "lang": "en",
+   "question": "What changed with Codex in the last week?",
+   "evidence": [
+    {
+     "type": "text",
+     "value": "0.174.0-alpha"
+    }
+   ],
+   "thing": "Codex"
+  },
+  {
+   "id": "q24",
+   "category": "change",
+   "lang": "ja",
+   "question": "NVIDIA のこの 1 週間の動きを教えて。",
+   "evidence": [
+    {
+     "type": "text",
+     "value": "イスラエル"
+    }
+   ],
+   "thing": "Nvidia"
+  },
+  {
+   "id": "q25",
+   "category": "change",
+   "lang": "ja",
+   "question": "GTA6 の話題はこの 1 週間でどう動いた？",
+   "evidence": [
+    {
+     "type": "text",
+     "value": "タイトルアップデート"
+    }
+   ],
+   "thing": "GTA6"
+  },
+  {
+   "id": "q26",
+   "category": "change",
+   "lang": "ja",
+   "question": "Claude Code の最近のバージョンの変化は？",
+   "evidence": [
+    {
+     "type": "text",
+     "value": "v2.1.329"
+    },
+    {
+     "type": "text",
+     "value": "2.1.332"
+    }
+   ],
+   "thing": "Claude Code"
+  },
+  {
+   "id": "q27",
+   "category": "event",
+   "lang": "ja",
+   "question": "Hollow Knight: Silksong の最初の拡張に関する記事をまとめて。",
+   "evidence": [
+    {
+     "type": "title",
+     "value": "Hollow Knight: Silksong’s First Expansion"
+    },
+    {
+     "type": "title",
+     "value": "Sea of Sorrow"
+    }
+   ]
+  },
+  {
+   "id": "q28",
+   "category": "event",
+   "lang": "en",
+   "question": "GTA 6 records on PlayStation: what happened in the first days?",
+   "evidence": [
+    {
+     "type": "title",
+     "value": "GTA 6 Crushes Multiple PlayStation Records"
+    },
+    {
+     "type": "title",
+     "value": "PlayStation史上最大のローンチ"
+    }
+   ]
+  },
+  {
+   "id": "q29",
+   "category": "event",
+   "lang": "ja",
+   "question": "Microsoft が大規模障害のあとにしたことの出来事を、複数の出どころで知りたい。",
+   "evidence": [
+    {
+     "type": "title",
+     "value": "Microsoft declares 'Code Red'"
+    },
+    {
+     "type": "title",
+     "value": "Code Red"
+    }
+   ]
+  },
+  {
+   "id": "q30",
+   "category": "event",
+   "lang": "en",
+   "question": "Ubuntu 26.10 on Intel Panther Lake: performance gains?",
+   "evidence": [
+    {
+     "type": "title",
+     "value": "Ubuntu 26.10 Provides Some Performance Gains"
+    },
+    {
+     "type": "url",
+     "value": "phoronix.com/review/ubuntu-2610-dell-xps-14"
+    }
+   ]
+  }
+ ]
+}

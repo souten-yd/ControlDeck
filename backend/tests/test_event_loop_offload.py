@@ -258,3 +258,22 @@ def test_resource_snapshot_reads_provider_reservations_off_loop():
     snapshot, ticks = asyncio.run(_ticks_while(broker.snapshot(), seconds=0.3))
     assert "devices" in snapshot
     assert ticks >= 10
+
+
+def test_vram_gate_reads_the_card_off_the_loop(monkeypatch):
+    """起動前の空きの確認（sysfs・ファイルの大きさ）が event loop を塞がない。"""
+    from app.models_mgmt import container_runtime as cr, large_model_lifecycle, vram_gate
+
+    monkeypatch.setattr(vram_gate, "card_bytes", _slow(0.2, (1, 100)))
+    monkeypatch.setattr(vram_gate, "required_bytes", _slow(0.2, 50))
+    monkeypatch.setattr(vram_gate, "POLL_SECONDS", 0.01)
+    monkeypatch.setattr(vram_gate, "WAIT_SECONDS", 0.05)
+    monkeypatch.setattr(vram_gate, "holders", _slow(0.2, []))
+
+    async def nothing(*a, **k):
+        return []
+
+    monkeypatch.setattr(large_model_lifecycle, "release_gpu_helpers", nothing)
+    monkeypatch.setattr(large_model_lifecycle, "release_for", nothing)
+    room, ticks = asyncio.run(_ticks_while(vram_gate.wait_for_room("radiance", "q", {}), seconds=0))
+    assert room.ok is False and ticks >= 10
