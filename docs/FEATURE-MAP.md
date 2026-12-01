@@ -53,12 +53,12 @@
 | ControlDeck の更新・保守（`self-update`） | - | 10 | 32 | 81 | 0 | 9 | 16 |
 | オプション機能の導入（`features-registry`） | - | 28 | 16 | 24 | 0 | 1 | 7 |
 | Add-on（`addons`） | `/x/:addonId/:viewId/*` | 57 | 38 | 30 | 0 | 8 | 17 |
-| Diagnostics（`diagnostics`） | `/diagnostics` | 8 | 12 | 8 | 2 | 1 | 2 |
+| Diagnostics（`diagnostics`） | `/diagnostics` | 8 | 12 | 7 | 2 | 1 | 2 |
 | ルートマップ・機能マップ（`route-map`） | `/route-map` | 2 | 11 | 0 | 1 | 3 | 0 |
 | Settings（`settings`） | `/settings`<br>`/settings/:section` | 4 | 13 | 0 | 12 | 0 | 1 |
 | ログイン・権限・監査（`auth-access`） | `/login` | 24 | 33 | 28 | 30 | 1 | 5 |
-| 通知（`alerts`） | - | 21 | 13 | 10 | 0 | 1 | 6 |
-| 画面の骨組み（`shell`） | `/` | 1 | 39 | 1 | 0 | 3 | 0 |
+| 通知（`alerts`） | - | 21 | 13 | 9 | 0 | 1 | 6 |
+| 画面の骨組み（`shell`） | `/` | 1 | 39 | 0 | 0 | 3 | 0 |
 
 ## 基盤
 
@@ -364,7 +364,7 @@ AI。GPU・メモリの貸し借り（Resource Broker・スケジューラ）
 - 画面: `/diagnostics`（`frontend/src/pages/Diagnostics.tsx`）
 - API（8 本）: `/diagnostics/client`（1）、`/diagnostics/load`（3）、`/diagnostics/report`（1）、`/diagnostics/selftest`（1）、`/diagnostics/summary`（1）、`/diagnostics/tests`（1）
 - ファイル（12 件）: `backend/app/diagnostics/`（10）、`frontend/src/features/diagnostics/`（1）、`frontend/src/pages/`（1）
-- 試験（backend 8 件）: `test_chat_queue.py`、`test_commander_team_stall_watch.py`、`test_commander_teams.py`、`test_diagnostics.py`、`test_fan_log.py`、`test_home_summary.py`、`test_load_history.py`、`test_shutdown_hang.py`
+- 試験（backend 7 件）: `test_chat_queue.py`、`test_commander_team_stall_watch.py`、`test_commander_teams.py`、`test_diagnostics.py`、`test_fan_log.py`、`test_load_history.py`、`test_shutdown_hang.py`
 - E2E（2 件）: `diagnostics-load.spec.ts`、`diagnostics.spec.ts`
 - 資料: `docs/diagnostics.md`
 - ルートマップ（2 本）: `ui-api-monitor`、`mcp-diagnostics`
@@ -407,7 +407,7 @@ AI。GPU・メモリの貸し借り（Resource Broker・スケジューラ）
 
 - API（21 本）: `/alert-channels`（2）、`/alert-channels/{channel_id}`（2）、`/alert-events`（1）、`/alert-events/dismiss`（1）、`/alert-rules`（2）、`/alert-rules/{rule_id}`（2）、`/home-notices`（1）、`/home-notices/dismiss`（1）、`/notification-settings`（2）、`/push/public-key`（1）、`/push/receipts`（1）、`/push/subscriptions`（4）、`/push/test`（1）
 - ファイル（13 件）: `backend/app/alerts/`（9）、`frontend/src/features/alerts/`（4）
-- 試験（backend 10 件）: `test_alerts.py`、`test_commander_team_watch.py`、`test_egress_unify.py`、`test_home_notice.py`、`test_home_summary.py`、`test_notify_events.py`、`test_security_small_holes.py`、`test_shutdown_hang.py`、`test_team_notify_kinds.py`、`test_web_push.py`
+- 試験（backend 9 件）: `test_alerts.py`、`test_commander_team_watch.py`、`test_egress_unify.py`、`test_home_notice.py`、`test_notify_events.py`、`test_security_small_holes.py`、`test_shutdown_hang.py`、`test_team_notify_kinds.py`、`test_web_push.py`
 - 資料: `docs/design-notification-kinds.md`
 - ルートマップ（6 本）: `ui-api-monitor`、`notify-assistant`、`notify-alert`、`notify-webpush`、`notify-channels`、`sec-vapid`
 
@@ -418,7 +418,6 @@ AI。GPU・メモリの貸し借り（Resource Broker・スケジューラ）
 - 画面: `/`（`frontend/src/pages/Dashboard.tsx`）
 - API（1 本）: `/home/summary`（1）
 - ファイル（39 件）: `backend/app/home/`（2）、`frontend/src/`（5）、`frontend/src/api/`（3）、`frontend/src/components/`（10）、`frontend/src/constants/`（1）、`frontend/src/hooks/`（4）、`frontend/src/layouts/`（2）、`frontend/src/lib/`（9）、`frontend/src/pages/`（1）、`frontend/src/styles/`（1）、`frontend/src/types/`（1）
-- 試験（backend 1 件）: `test_home_summary.py`
 - 資料: `docs/design-home-redesign.md`、`docs/mobile-layout.md`、`docs/ui-ux-guidelines.md`
 
 ### 基盤（起動・設定・DB）（`platform-core`）
