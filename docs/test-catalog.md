@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 330 ファイル、3509 テスト（目的の未記入 92 ファイル）
+- backend: 330 ファイル、3512 テスト（目的の未記入 92 ファイル）
 - E2E: 168 spec、398 テスト
 
 ## backend（backend/tests）
@@ -2016,6 +2016,7 @@
 - `test_flow_app_api_exports_downloads_and_deletes`
 - `test_flow_app_capability_reports_supported_nodes`
 - `test_bundle_sources_stay_in_sync_with_host_nodes` — 同梱するのは本体のnodes.pyそのもの。コピー元が消えたら書き出しは壊れる。
+- `test_portable_llm_goes_through_egress_and_refuses_metadata_and_redirects` — 目的: 配布したフロー App の LLM ノードが、関所（egress.guarded_client）を通って出る。クラウドのメタデータの宛先は送る前に断り、
 
 ### backend/tests/test_frame_proxy_loop_safety.py
 
@@ -4454,6 +4455,7 @@
 - `test_relay_reads_the_token_from_the_environment_not_argv`
 - `test_relay_adopts_the_renewed_mcp_token_and_never_shows_it_to_the_box` — 目的: 上流は期限切れの token を通さないので、中継は上流が返す更新後の token へ乗り換える。箱へは見せない。
 - `test_relay_keepalive_renews_the_token_while_idle` — 目的: 使われないまま 8 時間たっても token が切れないよう、中継が定期的に上流へ問い合わせて更新する。
+- `test_redact_response_headers_drops_token_and_cookies_case_insensitively` — 目的: 上流の応答の頭から、更新後の MCP トークン・Cookie・接続の頭を、大文字小文字に関係なく除く（箱へ渡さない）。
 
 ### backend/tests/test_searxng_helper.py
 
@@ -4864,6 +4866,7 @@
 - `test_review_switches_to_the_next_vision_model_when_the_first_refuses_images`
 - `test_review_skips_with_a_clear_message_when_no_model_reads_images`
 - `test_other_gateway_errors_still_fail_instead_of_switching`
+- `test_require_local_only_model_refuses_cloud_auto_and_empty` — 目的: 撮影を送る直前の最後の検査（local_only）が、cloud:・auto・空のモデルを断り、ローカルの名前は通す。
 
 ### backend/tests/test_visual_review_in_box.py
 

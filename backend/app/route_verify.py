@@ -115,16 +115,8 @@ _PUBLIC = "公開情報の取得で機密は送らない。ただし guarded_cli
 _ISSUE_CALL = "route-verify 課題: この呼び出しを guarded_client へ寄せる（または許可の理由を ALLOWED_CALLS に書く）"
 _ISSUE_EGRESS = "route-verify 課題: 地図の外の出口を guarded_client へ寄せ、egress のルートとして地図に足す"
 KNOWN_GAPS: dict[tuple[str, str], Gap] = {
-    ("backend/app/flow_app/bundle/flowapp/runner.py", "egress_outside_map"):
-        Gap("フロー App のノードの base_url（利用者が設定する任意の URL）への POST。出口の検査なし", _ISSUE_EGRESS, "中"),
     # --- 呼び出しごとの検査（egress の owner でも、出口の検査を通らない呼び出し）
     # --- 守りの主張が裏付けられないもの
-    ("llm-visual-review", "guard:local_only"):
-        Gap("実装は在る（pick_models が external・cloud のモデルを除き、宛先は loopback のゲートウェイ）が、"
-            "require_local_target などの共通の守りを通らない。共通の関数へ寄せるか目印を足す", "route-verify 課題: local_only の共通の関数へ寄せる", "低"),
-    ("sbx-relay-mcp", "guard:no_secrets"):
-        Gap("「トークンを箱へ返さない」はヘッダを捨てる実装（x-control-deck-mcp-token など）で、暗号化・0600 等の目印は無い。否定の主張は静的には証明できない",
-            "route-verify 課題: 返さないことを確かめる試験を足す", "低"),
 }
 
 

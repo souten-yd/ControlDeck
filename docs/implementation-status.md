@@ -1,5 +1,13 @@
 # 実装状況
 
+## 2026-12-01 ルートマップの是正（既知の不合格 3 件・守りなし 3 本）
+
+- **フロー App の LLM ノード**（`flow_app/bundle/flowapp/runner.py`）: 利用者が設定した任意の URL へ素の `httpx.AsyncClient` で POST していた（危険度 中）。`egress.guarded_client(PRIVATE_OK_POLICY)` を通し、手元・LAN の推論サーバーは通す・クラウドのメタデータとリダイレクトは断る。地図に `ext-flowapp-llm` を足した。
+- **画面の見た目の評価**（`llm-visual-review`）: 送る直前の検査 `require_local_only_model`（cloud:・auto・空を断る）を足した。選ぶ側（pick_models）・ゲートウェイの機密の印に続く三重目。
+- **箱の MCP の中継**（`sbx-relay-mcp`）: 上流の応答の頭から MCP トークン・Cookie を除く処理を `redact_response_headers` に分け、大文字小文字に関係なく除く試験を足した。
+- **通知 3 本**（media・news・alert）: どれも通知の入口 `notify_event` の利用者ごとの種類の入り切り・お休みモードを通るので、守りを `approval` と書いた。中身は決まった語（media）・まとめの最初の 1 行（news）・警報の名前（alert）で秘密は載らない。
+- 結果: route-verify 検査 729 件・既知の不合格 0・守りなしのルート 0。
+
 ## 2026-12-01 Noesis のポートを 8790 に固定
 
 - 利用者の決定: Noesis の待ち受けは 8790 に固定、8787 は使わない（その QNAP では別のアプリ〔node〕が 8787・8788 を使っていて、Noesis が起動しなかった）。

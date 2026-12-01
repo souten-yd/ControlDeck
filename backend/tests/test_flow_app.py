@@ -196,3 +196,44 @@ def test_bundle_sources_stay_in_sync_with_host_nodes():
     assert (packager.BUNDLE_DIR / "__main__.py").is_file()
     assert (packager.BUNDLE_DIR / "flowapp" / "runner.py").is_file()
     assert (packager.BUNDLE_DIR / "flowapp" / "ui.html").is_file()
+
+
+def test_portable_llm_goes_through_egress_and_refuses_metadata_and_redirects(monkeypatch):
+    """目的: 配布したフロー App の LLM ノードが、関所（egress.guarded_client）を通って出る。クラウドのメタデータの宛先は送る前に断り、
+    リダイレクトは辿らずに失敗にする。手元の推論サーバー（ループバック）へは届く。
+    根拠: route-verify の既知の不合格「地図の外の出口」（runner.py が素の httpx.AsyncClient で任意の URL へ POST）を 2026-12-01 に直した。"""
+    import asyncio
+    import importlib
+
+    import httpx
+
+    from app.web_collector import egress
+    from app.workflows.nodes import NodeError
+
+    runner = importlib.import_module("app.flow_app.bundle.flowapp.runner")
+    for key in ("FLOW_APP_LLM_BASE_URL", "FLOW_APP_LLM_MODEL", "FLOW_APP_LLM_API_KEY"):
+        monkeypatch.delenv(key, raising=False)
+    used: list[object] = []
+    real = egress.guarded_client
+
+    def spy(**kwargs):
+        used.append(kwargs.get("policy"))
+        return real(**kwargs)
+
+    monkeypatch.setattr(egress, "guarded_client", spy)
+
+    def run(base_url: str):
+        return asyncio.run(runner._portable_llm_chat({"base_url": base_url, "model": "m", "prompt": "hi"}, {}))
+
+    with pytest.raises(NodeError) as refused:
+        run("http://169.254.169.254/v1")
+    assert refused.value.code == "LLM_ROUTE_INVALID" and used == [egress.PRIVATE_OK_POLICY]
+
+    # ループバックの模擬の推論サーバー: 1 回目はリダイレクト、2 回目は答える
+    replies = iter([httpx.Response(302, headers={"location": "http://169.254.169.254/"}),
+                    httpx.Response(200, json={"choices": [{"message": {"content": "ok"}}], "usage": {"total_tokens": 3}})])
+    monkeypatch.setattr(egress, "guarded_transport", lambda policy: httpx.MockTransport(lambda request: next(replies)))
+    with pytest.raises(NodeError) as redirected:
+        run("http://127.0.0.1:9/v1")
+    assert redirected.value.code == "LLM_ROUTE_INVALID"
+    assert run("http://127.0.0.1:9/v1")["content"] == "ok"

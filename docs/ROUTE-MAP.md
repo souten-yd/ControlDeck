@@ -5,29 +5,22 @@
 地図に無いルート（ゲートウェイの呼び出し元・MCP の道具・通知の種類・外部への出口・tmux への送り込み）は `backend/tests/test_route_map.py` が落とす。`./deck.sh route-verify` は、地図がコードの実際（実在・逆向き・守りの裏付け・地図の外の出口）と合っているかも確かめる。
 秘密（鍵の値）は書かない。「どこに保存されるか」だけを書く。
 
-- ルート: 133 本、ノード: 47 個
+- ルート: 134 本、ノード: 47 個
 
 ## 検証の結果（`./deck.sh route-verify`）
 
-- 検査 725 件: 合格 722・既知の不合格 3・新しい不合格 0
-- 守りなしのルート: `notify-media`, `notify-news`, `notify-alert`
+- 検査 729 件: 合格 729・既知の不合格 0・新しい不合格 0
+- 守りなしのルート: なし
 
 | 検査 | 合格 | 既知の不合格 | 新しい不合格 |
 |---|---|---|---|
 | `egress_call_internal_only` | 10 | 0 | 0 |
 | `egress_internal_only` | 25 | 0 | 0 |
-| `egress_outside_map` | 0 | 1 | 0 |
 | `gateway_caller_exists` | 5 | 0 | 0 |
-| `guard` | 304 | 2 | 0 |
+| `guard` | 310 | 0 | 0 |
 | `mcp_tool_exists` | 42 | 0 | 0 |
 | `notify_kind_exists` | 23 | 0 | 0 |
-| `owner_exists` | 313 | 0 | 0 |
-
-既知の不合格（`route_verify.KNOWN_GAPS`。直ったら消す）:
-
-- `backend/app/flow_app/bundle/flowapp/runner.py` egress_outside_map（危険度 中）: フロー App のノードの base_url（利用者が設定する任意の URL）への POST。出口の検査なし
-- `llm-visual-review` guard:local_only（危険度 低）: 実装は在る（pick_models が external・cloud のモデルを除き、宛先は loopback のゲートウェイ）が、require_local_target などの共通の守りを通らない。共通の関数へ寄せるか目印を足す
-- `sbx-relay-mcp` guard:no_secrets（危険度 低）: 「トークンを箱へ返さない」はヘッダを捨てる実装（x-control-deck-mcp-token など）で、暗号化・0600 等の目印は無い。否定の主張は静的には証明できない
+| `owner_exists` | 314 | 0 | 0 |
 
 ## 守りの印（guards）
 
@@ -322,11 +315,12 @@ flowchart LR
 | `nx-codex-usage` | 使用率のファイル（usage・Codex の記録） | backend（FastAPI） | file | Codex の sessions の記録（rollout）の最後の rate_limits を読む | `no_secrets` | `backend/app/commander/usage.py` | auth.json など鍵のファイルは読まない |
 | `nx-accounts` | backend（FastAPI） | CLI アカウントのフォルダ（ログインの鍵が入る） | file | CLI アカウントのフォルダを作る・消す・ログイン済みかをファイルの有無だけで判定 | `auth` `audit` `no_secrets` | `backend/app/commander/accounts.py`<br>`backend/app/commander/router.py` | 中身（auth.json・.credentials.json）は読まない・返さない |
 
-### 外部への通信の出口（19 本）
+### 外部への通信の出口（20 本）
 
 ```mermaid
 flowchart LR
   workflows["Workflow エンジン・Project Lab"]
+  openrouter["外部 LLM（OpenRouter ほか）"]
   web["公開インターネット（Web・学術・フォーラム）"]
   backend["backend（FastAPI）"]
   github["GitHub"]
@@ -338,6 +332,7 @@ flowchart LR
   google_sdk["Google の公式配布（dl.google.com。Android SDK の cmdline-tools と sdkmanager の取得先）"]
   news_hub["Noesis"]
   runtime_provider["内部の LLM の直結（runtime_provider。ゲートウェイの HTTP へ戻らず実インスタンスを叩く）"]
+  workflows -->|"ext-flowapp-llm (egress)"| openrouter
   workflows -->|"ext-research-search (egress)"| web
   backend -->|"ext-web-collector (egress)"| web
   workflows -->|"ext-github-research (egress)"| github
@@ -361,6 +356,7 @@ flowchart LR
 
 | id | from | to | channel | 流れるもの | guards | owner | 備考 |
 |---|---|---|---|---|---|---|---|
+| `ext-flowapp-llm` | Workflow エンジン・Project Lab | 外部 LLM（OpenRouter ほか） | egress | 配布したフロー App の LLM ノード（利用者が設定した OpenAI 互換の接続先へ。ControlDeck の外で動く） | `ssrf_guard` | `backend/app/flow_app/bundle/flowapp/runner.py` | 出口は egress.guarded_client（PRIVATE_OK_POLICY）: 手元・LAN の推論サーバーは通し、クラウドのメタデータとリダイレクトは断つ。鍵は配布先の環境変数 FLOW_APP_LLM_API_KEY（ControlDeck の鍵は同梱しない） |
 | `ext-research-search` | Workflow エンジン・Project Lab | 公開インターネット（Web・学術・フォーラム） | egress | Web・学術・特許・市場の検索、ページの取得、フォーラム・Reddit の検索 | `confidential` `ssrf_guard` `approval` | `backend/app/workflows/research_tools.py`<br>`backend/app/workflows/external_search.py`<br>`backend/app/workflows/nodes.py`<br>`backend/app/workflows/research_keys.py` | ensure_external_allowed を通る。秘密の会話・オフライン調査では通信の前に止まる。Workflow の http.request・ダウンロード・webhook ノードも同じ出口（egress.guarded_client）: 内部のアドレス（ループバック・LAN・メタデータ）と、リダイレクトで内部へ向かう先を断つ。LAN の機器を呼ぶときだけ管理者が設定 egress.lan_allowed_hosts に宛先を書く（ノードの設定・LLM は広げられない） |
 | `ext-web-collector` | backend（FastAPI） | 公開インターネット（Web・学術・フォーラム） | egress | Web 収集（取得・ブラウザ・robots・データ API） | `confidential` `ssrf_guard` | `backend/app/web_collector/egress.py`<br>`backend/app/web_collector/browser.py`<br>`backend/app/web_collector/fetch.py`<br>`backend/app/web_collector/data_api.py`<br>`backend/app/web_collector/robots.py` | 出口（guarded_client）が内部アドレスを断つ。接続の直前に ensure_external_allowed |
 | `ext-github-research` | Workflow エンジン・Project Lab | GitHub | egress | GitHub の調査（リポジトリ・Issue の検索） | `confidential` `ssrf_guard` | `backend/app/workflows/github_research.py` |  |
@@ -418,11 +414,11 @@ flowchart LR
 | `notify-commander` | backend（FastAPI） | 通知の入口（notify_event） | notify | ロックしたコンソールが外から消えた・開き直した・復旧の上限で諦めたとき。タイトルだけ | `no_secrets` | `backend/app/commander/locks.py` |  |
 | `notify-workspace` | OpenCode（serve・実行） | 通知の入口（notify_event） | notify | 作業場の関門・取り込み・マージ・ディスクの空き | `audit` | `backend/app/integrations/opencode/router.py`<br>`backend/app/workflows/chat_persist.py` |  |
 | `notify-project` | Workflow エンジン・Project Lab | 通知の入口（notify_event） | notify | Project Lab の実行の終わり（起動した人へ） | `auth` | `backend/app/project_lab/runs.py` |  |
-| `notify-media` | Add-on（外部アプリ） | 通知の入口（notify_event） | notify | 画像・音楽・3D の生成の完了・失敗 | **なし** | `backend/app/addons/execution.py` |  |
-| `notify-news` | ニュース機能 | 通知の入口（notify_event） | notify | 日刊・週刊のまとめ | **なし** | `backend/app/news/digest.py` |  |
+| `notify-media` | Add-on（外部アプリ） | 通知の入口（notify_event） | notify | 画像・音楽・3D の生成の完了・失敗 | `approval` | `backend/app/addons/execution.py` |  |
+| `notify-news` | ニュース機能 | 通知の入口（notify_event） | notify | 日刊・週刊のまとめ | `approval` | `backend/app/news/digest.py` |  |
 | `notify-model` | LLM ゲートウェイ（/api/v1/llm/v1） | 通知の入口（notify_event） | notify | モデルの読み込みの失敗（管理者） | `auth` | `backend/app/models_mgmt/gateway.py` |  |
 | `notify-update` | backend（FastAPI） | 通知の入口（notify_event） | notify | 本番の更新の完了・失敗・承認待ち | `approval` | `backend/app/maintenance/auto_update.py` |  |
-| `notify-alert` | backend（FastAPI） | 通知の入口（notify_event） | notify | アラートルールの発火 | **なし** | `backend/app/alerts/engine.py` |  |
+| `notify-alert` | backend（FastAPI） | 通知の入口（notify_event） | notify | アラートルールの発火 | `approval` | `backend/app/alerts/engine.py` |  |
 | `notify-patent` | ナレッジ・特許・規格 | 通知の入口（notify_event） | notify | 特許の期限（件数だけ。案件名は載せない） | `confidential` | `backend/app/patents/watch.py` |  |
 | `notify-webpush` | 通知の入口（notify_event） | Web Push（Apple・Google の push service） | egress | Web Push（RFC 8291 暗号化・VAPID）。利用者ごとの設定・お休みモードを通ってから | `approval` `ssrf_guard` `no_secrets` | `backend/app/alerts/events.py`<br>`backend/app/alerts/webpush.py` | 送り先は既知の push service だけ。通知の文は Apple・Google の中継を通るので短く、秘密を載せない |
 | `notify-channels` | backend（FastAPI） | Discord・Slack・メール | egress | 通知チャンネル（Discord・Slack・メール）への送信 | `approval` `no_secrets` `ssrf_guard` | `backend/app/alerts/notify.py`<br>`backend/app/alerts/router.py` | 送り先の URL・認証は暗号化して保存（保存は alerts/router.py）。Webhook の出口は egress.guarded_client: 内部のアドレス（ループバック・LAN・メタデータ）へは出ず、LAN の機器へ送るときだけ管理者が設定 egress.lan_allowed_hosts に書く。リダイレクトは辿らない。秘密の会話のスコープでは止まる |

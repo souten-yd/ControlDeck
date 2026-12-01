@@ -351,3 +351,13 @@ def test_relay_keepalive_renews_the_token_while_idle():
 
     run(go())
     assert seen[0] == f"Bearer {TOKEN}" and seen[-1] == f"Bearer {RENEWED}" and len(seen) >= 3
+
+
+def test_redact_response_headers_drops_token_and_cookies_case_insensitively():
+    """目的: 上流の応答の頭から、更新後の MCP トークン・Cookie・接続の頭を、大文字小文字に関係なく除く（箱へ渡さない）。
+    根拠: route-verify の既知の不合格「sbx-relay-mcp の no_secrets が裏付けられない」を 2026-12-01 に直した。"""
+    from app.maintenance import sandbox_gateway as g
+
+    out = g.redact_response_headers({"X-Control-Deck-MCP-Token": "secret", "Set-Cookie": "a=b", "Connection": "close",
+                                     "Content-Length": "9", "Content-Type": "application/json"})
+    assert out == {"Content-Type": "application/json"}

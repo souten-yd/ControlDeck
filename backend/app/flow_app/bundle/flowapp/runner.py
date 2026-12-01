@@ -72,14 +72,22 @@ async def _portable_llm_chat(config: dict, ctx: dict) -> dict:
     if response_format == "json_object":
         payload["response_format"] = {"type": "json_object"}
     timeout = max(5.0, min(float(config.get("node_timeout") or 300), 900.0))
+    from app.web_collector import egress
+
+    # 出口は egress の関所（PRIVATE_OK_POLICY: 配布アプリの LLM は手元・LAN の推論サーバーが普通なのでループバック・LAN は通す。
+    # クラウドのメタデータ〔169.254.169.254 など〕・リダイレクトは通さない。宛先は DNS で引いた検査済みの IP へ固定）
     try:
-        async with httpx.AsyncClient(timeout=timeout) as client:
+        async with egress.guarded_client(timeout=timeout, policy=egress.PRIVATE_OK_POLICY) as client:
             reply = await client.post(
                 f"{base_url}/chat/completions", json=payload,
                 headers={"Authorization": f"Bearer {api_key}"},
             )
+    except egress.EgressRejected as exc:
+        raise NodeError(f"LLM の接続先を断りました: {exc}", code="LLM_ROUTE_INVALID", retryable=False) from exc
     except httpx.HTTPError as exc:
         raise NodeError(f"LLM 接続失敗: {exc}") from exc
+    if 300 <= reply.status_code < 400:
+        raise NodeError(f"LLM の接続先がリダイレクトを返しました（{reply.status_code}。辿りません）", code="LLM_ROUTE_INVALID", retryable=False)
     if reply.status_code >= 400:
         raise NodeError(f"LLM エラー {reply.status_code}: {reply.text[:200]}")
     try:

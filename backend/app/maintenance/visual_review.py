@@ -202,7 +202,15 @@ def list_entries(client) -> list[dict]:
     return entries
 
 
+def require_local_only_model(model: str) -> None:
+    """送る直前の最後の検査（local_only）: cloud:・auto・空のモデルへは撮影を送らない。選ぶ側（pick_models）と、
+    ゲートウェイの機密の印（x-control-deck-confidential）に続く三重目の守り。撮影に未公開の内容が写りうるため。"""
+    if not model or model == "auto" or model.startswith("cloud:"):
+        raise ReviewError(f"ローカルのモデルではないので撮影を送りません: {model or '（空）'}")
+
+
 def ask(client, model: str, names: list[str], images: list[bytes], spec: str) -> str:
+    require_local_only_model(model)
     body = {"model": model, "messages": build_messages(names, images, spec), "temperature": 0.2,
             "max_tokens": 3000, "stream": False}
     response = client.post(f"{_gateway()}/chat/completions", json=body, headers=_headers())
