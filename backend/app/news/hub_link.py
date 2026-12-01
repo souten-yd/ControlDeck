@@ -439,24 +439,37 @@ def disconnect(link_id: str | None = None) -> dict:
 
 # ---- OpenRouter の鍵を渡す ----
 
-def send_openrouter_key() -> dict:
-    """利用者が押したときだけ。ControlDeck の OpenRouter の鍵をハブの公開鍵で封じて送る。値は画面・ログ・応答に出さない。"""
+def send_openrouter_key(link_id: str | None = None) -> dict:
+    """利用者が押したときだけ。ControlDeck の OpenRouter の鍵を、つなぎ先の公開鍵で封じて送る。値は画面・ログ・応答に出さない。
+
+    link_id を渡せばその 1 台へ。渡さなければ**指紋を確かめた全部のつなぎ先へ**（2026-12-01: QNAP の Noesis を 2 台目に足して押したら、
+    鍵が 1 台目（推論 PC）にだけ渡り、QNAP には届いていなかった。鍵は相手ごとの公開鍵で封じるので、同期では写らない）。
+    """
     from app.models_mgmt import cloud
 
-    state = load()
-    if not ready(state):
+    targets = [load(link_id)] if link_id is not None else [s for s in _load_all() if ready(s)]
+    if not targets or not all(ready(s) for s in targets):
         raise HubError("ハブとつながっていないか、指紋の確認が済んでいません", 409)
     value = cloud.api_key("openrouter")
     if not value:
         raise HubError("ControlDeck に OpenRouter の鍵が入っていません（設定 → API キー）", 409)
+    sent: list[str] = []
+    failed: list[dict] = []
     try:
-        box = seal(base64.b64decode(state["hub_public_key"]), SECRET_NAME, value)
-        call("POST", "/link/secret", json_body={"name": SECRET_NAME, "sealed": box})
-    except HubError as exc:
-        update(lambda s: s["secret"].update(error=exc.message))
-        raise
+        for state in targets:
+            lid = state.get("id") or link_id_of(state["url"])
+            try:
+                box = seal(base64.b64decode(state["hub_public_key"]), SECRET_NAME, value)
+                call("POST", "/link/secret", link_id=lid, json_body={"name": SECRET_NAME, "sealed": box})
+            except HubError as exc:
+                update(lambda s, m=exc.message: s["secret"].update(error=m), lid)
+                failed.append({"url": state["url"], "error": exc.message})
+                continue
+            update(lambda s: s["secret"].update(sent_at=now_iso(), error=""), lid)
+            sent.append(lid)
+            logger.info("OpenRouter の鍵を %s へ封じて渡しました（値は記録しません）", state["url"])
     finally:
         value = ""
-    update(lambda s: s["secret"].update(sent_at=now_iso(), error=""))
-    logger.info("OpenRouter の鍵をハブへ封じて渡しました（値は記録しません）")
-    return {"ok": True, "sent_at": load()["secret"]["sent_at"]}
+    if not sent:
+        raise HubError(f"{failed[0]['url']}: {failed[0]['error']}", 502)
+    return {"ok": not failed, "sent": sent, "failed": failed}

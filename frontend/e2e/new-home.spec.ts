@@ -87,6 +87,7 @@ for (const [w, h] of SIZES) for (const scheme of ["light", "dark"] as const) for
     await expect(page.getByTestId("home-lead")).toBeVisible();
     await expect(page.getByTestId("home-rows")).toBeVisible();
     await expect(page.getByTestId("home-system").getByTestId("home-month-cost")).toContainText("1,120");   // 今月の電気代は既定で出す（2026-12-01 利用者「月の累計費用を出して」）
+    await expect(page.getByTestId("home-system").getByTestId("home-net-speed")).toContainText("↓");   // 通信の速さは既定で出す（2026-12-01 利用者「ダウンロードスピードとかも出して」）
     await expect(page.getByTestId("home-ai-month-cost")).toHaveCount(expert ? 1 : 0);   // 外部 AI の今月の費用はエキスパートだけ
     await expect(page.getByText("実行中のアプリ")).toHaveCount(0);                    // 実行中アプリの一覧はホームに出さない
     if (w >= 1280) {
@@ -117,7 +118,7 @@ test("新しいホーム: 要対応が無い時の写真（1440 ライト・iPho
   test.skip(!hasSession() || !SHOTS, "E2E credentials / SHOTS_DIR required");
   await establishSession(page, context);
   await open(page, 1440, 900, "light", { motion: "calm" }, { attention: [] });
-  await expect(page.getByTestId("home-attention-empty")).toBeVisible();
+  await expect(page.getByTestId("home-attention")).toBeHidden();      // 要対応が無ければ PC でも場所を取らない（2026-12-01）
   await page.screenshot({ path: `${SHOTS}/pc-1440-light-ok.png` });
   await page.setViewportSize({ width: 390, height: 844 });
   await page.emulateMedia({ colorScheme: "dark" });
@@ -222,7 +223,7 @@ test("新しいホーム: 要対応が 0 になると祝い（粒 12 個）。10
   await expect(page.getByTestId("home-status-head")).toHaveText("順調", { timeout: 10_000 });
   await expect(page.getByTestId("home-burst")).toHaveAttribute("data-count", "12");
   expect(await page.getByTestId("home-burst").locator("i").count()).toBe(12);
-  await expect(page.getByTestId("home-attention-empty")).toBeVisible();
+  await expect(page.getByTestId("home-attention")).toBeHidden();
   // 10 秒以内にもう一度 > 0 → 0 でも出ない
   await page.waitForTimeout(1300);
   mock.set({ attention: attentionItems });
