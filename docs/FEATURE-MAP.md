@@ -12,8 +12,8 @@
 
 | 機能 | 画面 | API | ファイル | 試験 | E2E | 資料 | ルート |
 |---|---|---|---|---|---|---|---|
-| Workflows（`workflows`） | `/workflows`<br>`/runner`<br>`/workflows/:id` | 60 | 39 | 45 | 19 | 4 | 3 |
-| App Studio（`app-studio`） | `/applications` | 6 | 9 | 1 | 4 | 1 | 2 |
+| Workflows（`workflows`） | `/workflows`<br>`/runner`<br>`/workflows/:id` | 60 | 39 | 45 | 18 | 4 | 3 |
+| App Studio（`app-studio`） | `/applications` | 6 | 9 | 1 | 0 | 1 | 2 |
 | Project Lab（`project-lab`） | `/project-lab` | 43 | 14 | 11 | 8 | 1 | 5 |
 | Terminal（`terminal`） | `/terminal` | 22 | 25 | 8 | 11 | 3 | 5 |
 | Nexarch（`nexarch`） | `/commander` | 50 | 37 | 24 | 4 | 3 | 37 |
@@ -77,7 +77,7 @@
 - API（60 本）: `/hooks/{token}`（1）、`/workflow-artifacts/{artifact_id}`（1）、`/workflow-executions`（1）、`/workflow-executions/{execution_id}`（5）、`/workflow-runner`（1）、`/workflow-runner/executions`（3）、`/workflow-runner/{workflow_id}`（3）、`/workflows`（2）、`/workflows-secrets`（1）、`/workflows-secrets/{name}`（2）、`/workflows/llm-endpoints`（1）、`/workflows/model-choices`（1）、`/workflows/node-catalog`（1）、`/workflows/samples`（2）、`/workflows/scrape`（2）、`/workflows/test-node`（1）、`/workflows/{workflow_id}`（32）
 - ファイル（39 件）: `backend/app/workflows/`（23）、`frontend/src/features/workflows/`（14）、`frontend/src/pages/`（2）
 - 試験（backend 45 件）: `test_archive_import.py`、`test_assistant_auto_model.py`、`test_chat_asr.py`、`test_chat_memory.py`、`test_chat_queue.py`、`test_chat_tools.py`、`test_chatflow.py`、`test_code_research.py`、`test_confidential_local_only.py`、`test_dedupe_parts.py`、`test_engine_v2.py`、`test_hf_search.py`、`test_hub_expand.py`、`test_js_render.py`、`test_knowledge_rebuild.py`、`test_llm_chokepoint.py`、`test_news_channels.py`、`test_offline_research.py`、`test_opencode_dev_tools.py`、`test_parallel_slots.py`、`test_pdf_import.py`、`test_protection.py`、`test_rag_db_nodes.py`、`test_research_forums.py`、`test_research_tools.py`、`test_samplebook_chat.py`、`test_searxng_helper.py`、`test_security_small_holes.py`、`test_source_url.py`、`test_validation.py`、`test_web_collector.py`、`test_workflow_artifacts.py`、`test_workflow_cache.py`、`test_workflow_dry_run.py`、`test_workflow_events.py`、`test_workflow_flow_control.py`、`test_workflow_intelligence.py`、`test_workflow_node_catalog.py`、`test_workflow_nodes_v2.py`、`test_workflow_pauses.py`、`test_workflow_queue.py`、`test_workflow_resilience.py`、`test_workflow_state.py`、`test_workflow_subflow_map.py`、`test_workflows.py`
-- E2E（19 件）: `addon-v2-execution.spec.ts`、`application-builder-phase-a.spec.ts`、`navigation-layout.spec.ts`、`workflow-business-event.spec.ts`、`workflow-control-nodes.spec.ts`、`workflow-data-nodes.spec.ts`、`workflow-durable-cache.spec.ts`、`workflow-durable-pause.spec.ts`、`workflow-durable-queue.spec.ts`、`workflow-durable-state.spec.ts`、`workflow-event-stream.spec.ts`、`workflow-guided-config.spec.ts`、`workflow-intelligence.spec.ts`、`workflow-large-flow.spec.ts`、`workflow-preview.spec.ts`、`workflow-resilience.spec.ts`、`workflow-runner.spec.ts`、`workflow-samplebook-phase6.spec.ts`、`workflow-subflow-map.spec.ts`
+- E2E（18 件）: `addon-v2-execution.spec.ts`、`navigation-layout.spec.ts`、`workflow-business-event.spec.ts`、`workflow-control-nodes.spec.ts`、`workflow-data-nodes.spec.ts`、`workflow-durable-cache.spec.ts`、`workflow-durable-pause.spec.ts`、`workflow-durable-queue.spec.ts`、`workflow-durable-state.spec.ts`、`workflow-event-stream.spec.ts`、`workflow-guided-config.spec.ts`、`workflow-intelligence.spec.ts`、`workflow-large-flow.spec.ts`、`workflow-preview.spec.ts`、`workflow-resilience.spec.ts`、`workflow-runner.spec.ts`、`workflow-samplebook-phase6.spec.ts`、`workflow-subflow-map.spec.ts`
 - 資料: `docs/PLAN-power-jobs-runtime.md`、`docs/design-workflow-dry-run-metadata.md`、`docs/design-workflow-integrated-ide.md`、`docs/design-workflow-node-catalog.md`
 - ルートマップ（3 本）: `ui-api-workflows`、`llm-gw-workflows`、`ext-research-search`
 
@@ -89,7 +89,6 @@
 - API（6 本）: `/flow-apps/capability`（1）、`/flow-apps/{workflow_id}`（5）
 - ファイル（9 件）: `backend/app/flow_app/`（4）、`backend/app/flow_app/bundle/`（1）、`backend/app/flow_app/bundle/flowapp/`（2）、`frontend/src/api/`（1）、`frontend/src/pages/`（1）
 - 試験（backend 1 件）: `test_flow_app.py`
-- E2E（4 件）: `application-builder-auto-app.spec.ts`、`application-builder-build.spec.ts`、`application-builder-workspace.spec.ts`、`application-project-delete.spec.ts`
 - 資料: `docs/design-application-builder.md`
 - ルートマップ（2 本）: `ui-api-workflows`、`ext-flowapp-llm`
 - オプション機能: `pyinstaller`

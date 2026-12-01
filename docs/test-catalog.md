@@ -4,7 +4,7 @@
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
 - backend: 333 ファイル、3536 テスト（目的の未記入 92 ファイル）
-- E2E: 170 spec、415 テスト
+- E2E: 165 spec、409 テスト
 
 ## backend（backend/tests）
 
@@ -5282,37 +5282,6 @@
 目的: **未記入**
 
 - system scope service can only be selected from the installed catalog
-
-### frontend/e2e/application-builder-auto-app.spec.ts
-
-目的: **未記入**
-
-- auto-composes a runnable Workflow app before AI or manual refinement
-
-### frontend/e2e/application-builder-build.spec.ts
-
-目的: **未記入**
-
-- App Studio builds and tests generated source in an isolated systemd user unit
-
-### frontend/e2e/application-builder-phase-a.spec.ts
-
-目的: **未記入**
-
-- creates and validates a Phase A project from Workflow without fake build UI
-
-### frontend/e2e/application-builder-workspace.spec.ts
-
-目的: **未記入**
-
-- App Builder uses a focused responsive workspace without losing draft edits
-- E7 source preview keeps Secret names opaque and blocks unauthenticated side effects
-
-### frontend/e2e/application-project-delete.spec.ts
-
-目的: **未記入**
-
-- App Studio deletes a project through the secondary menu with confirmation
 
 ### frontend/e2e/assistant-chat-list-workspace-badge.spec.ts
 
