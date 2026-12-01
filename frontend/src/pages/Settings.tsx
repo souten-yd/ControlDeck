@@ -1,7 +1,7 @@
 import { Fragment, lazy, Suspense, useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useMeta } from "../api/hooks";
-import { clearDebugFlags, homeLegacy, liveOff, marqueeCss, marqueeDebug } from "../lib/debugFlags";
+import { clearDebugFlags, liveOff, marqueeCss, marqueeDebug } from "../lib/debugFlags";
 import { setMotionChoice, useMotionSetting, type MotionChoice } from "../lib/motion";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import type { ReactNode, SVGProps } from "react";
@@ -390,7 +390,7 @@ function AppearanceAndOperation({ focusOperation }: { focusOperation: boolean })
 /** 実機でテロップのカクつきを切り分ける目印（URL の ?marquee=css / ?live=off）。付いていれば見せて、ここから解除できる。 */
 function DebugFlagsSettings() {
   const [, bump] = useState(0);
-  const on = [marqueeCss() && "テロップを CSS の @keyframes で動かす（?marquee=css）", marqueeDebug() && "テロップの下に動きの計測を出す（?marquee=debug）", liveOff() && "ホームの取り直しとメトリクスの描き直しを止める（?live=off）", homeLegacy() && "ホームのデータ源を旧い取得へ戻す（?home=legacy）"].filter(Boolean) as string[];
+  const on = [marqueeCss() && "テロップを CSS の @keyframes で動かす（?marquee=css）", marqueeDebug() && "テロップの下に動きの計測を出す（?marquee=debug）", liveOff() && "ホームの取り直しとメトリクスの描き直しを止める（?live=off）"].filter(Boolean) as string[];
   return (
     <SettingsCard testId="debug-flags" title="切り分け用の目印" badge={on.length ? undefined : <ExpertBadge />}
       description={on.length ? "いま付いています: " + on.join(" / ") : "付いていません。URL の末尾に ?marquee=css（テロップを CSS で動かす）や ?live=off（ホームの定期の更新を止める）を付けて開くと、この端末に覚えます。"}>
@@ -408,9 +408,9 @@ function HomeLookSettings() {
   const celebrate = useUxPrefs((s) => s.homeCelebrate);
   const set = useUxPrefs((s) => s.set);
   return (
-    <SettingsCard testId="home-look-settings" title="新しいホーム" description="1 画面で状態・要対応・GPU とモデル・ニュースを見渡せる新しいホームです。切っておけば今までのホームのままです（この端末に保存します）。">
+    <SettingsCard testId="home-look-settings" title="新しいホーム" description="1 画面で状態・要対応・GPU とモデル・ニュースを見渡せる新しいホームです。切にすると今までのホームに戻せますが、次の版で旧い画面はなくなります（この端末に保存します）。">
       <SettingRows>
-        <SwitchRow label="新しいホームを使う" hint="既定は切です。" checked={newHome} onChange={(v) => set({ newHome: v })} ariaLabel="新しいホーム" data-testid="new-home-switch" />
+        <SwitchRow label="新しいホームを使う" hint="既定は入です。次の版で旧い画面はなくなります。" checked={newHome} onChange={(v) => set({ newHome: v })} ariaLabel="新しいホーム" data-testid="new-home-switch" />
         <SwitchRow label="ホームの祝い" hint="要対応が 0 になったとき、ジョブが終わったときに、小さな粒がはじけます（10 秒に 1 回まで。「控えめ」の動きでは出ません）。"
           checked={celebrate} onChange={(v) => set({ homeCelebrate: v })} ariaLabel="ホームの祝い" data-testid="home-celebrate-switch" />
       </SettingRows>

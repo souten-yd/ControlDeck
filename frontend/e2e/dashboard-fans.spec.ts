@@ -5,6 +5,7 @@
 //       ファンの値は実機のセンサー次第（無ければ出さない）なので、出ている分の形式と幅だけを確かめる。
 import { expect, test, type Page } from "@playwright/test";
 import { establishSession, hasSession } from "./support/session";
+import { presetOldHome } from "./support/new-home-mock";
 
 const noOverflow = (page: Page) =>
   expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
@@ -13,6 +14,7 @@ test("dashboard shows CPU and GPU fan values without mobile overflow", async ({ 
   test.skip(!hasSession(), "E2E credentials required");
   await page.setViewportSize({ width: 320, height: 700 });
   await establishSession(page, context);
+  await presetOldHome(page);   // この spec は旧い画面（設定で新しいホームを切にした端末）を見る。旧い画面と一緒に消える／新しい画面へ移す
   await page.goto("/");
   const summary = page.getByRole("region", { name: "システムサマリー" });
   await expect(summary.getByText("GPU", { exact: true }).first()).toBeVisible();

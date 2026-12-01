@@ -4,6 +4,7 @@
 // 根拠: 2026-11-24 利用者「CPU のところに回転数の表示を追加して・RAM の容量はグラフの右下に・利用率と VRAM 使用率の色が同じなので変えて」。
 import { expect, test, type Page } from "@playwright/test";
 import { establishSession, hasSession } from "./support/session";
+import { presetOldHome } from "./support/new-home-mock";
 
 const GB = 1024 ** 3;
 const snapshot = (fan: boolean) => ({
@@ -38,6 +39,7 @@ for (const [width, height] of [[390, 844], [320, 700], [1280, 900]] as const) {
       await page.emulateMedia({ colorScheme: scheme });
       await establishSession(page, context);
       await mockStream(page, true);
+      await presetOldHome(page);   // この spec は旧い画面（設定で新しいホームを切にした端末）を見る。旧い画面と一緒に消える／新しい画面へ移す
       await page.goto("/");
       const suffix = `${width}${scheme === "dark" ? "-dark" : ""}`;
       if (width < 768) {
@@ -90,6 +92,7 @@ test("home without a readable CPU fan shows nothing for it (390px)", async ({ pa
   await page.setViewportSize({ width: 390, height: 844 });
   await establishSession(page, context);
   await mockStream(page, false);
+  await presetOldHome(page);   // この spec は旧い画面（設定で新しいホームを切にした端末）を見る。旧い画面と一緒に消える／新しい画面へ移す
   await page.goto("/");
   const cpuTile = page.getByTestId("metrics-dual").locator("> div").nth(0);
   await expect(cpuTile).toContainText("54°C");

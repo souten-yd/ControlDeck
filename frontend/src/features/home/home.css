@@ -41,26 +41,26 @@
 
 /* ---- 置き方（1 列 → 2 列 → PC の 12 列） ---- */
 .hm-home { display: grid; gap: var(--gap); grid-template-columns: minmax(0, 1fr); padding: 8px 10px 16px; width: 100%; max-width: 1760px; margin: 0 auto; --pad: 11px; --gap: 8px; }
-.hm-hero { order: 0; } .hm-att { order: 1; } .hm-gpu { order: 2; } .hm-sys { order: 3; } .hm-act { order: 4; } .hm-news { order: 5; } .hm-go { order: 6; }
+.hm-hero { order: 0; } .hm-att { order: 1; } .hm-gpu { order: 2; } .hm-sys { order: 3; } .hm-news { order: 4; } .hm-act { order: 5; }   /* iPhone: 状態 → 要対応 → GPU → システム → ニュース → 動いているもの */
 .hm-home[data-state="ok"] .hm-att, .hm-home[data-state="idle"] .hm-att { display: none; }   /* 要対応が無ければ場所を取らない（1 列・2 列） */
 @container hm (min-width: 640px) {
   .hm-home { grid-template-columns: repeat(2, minmax(0, 1fr)); padding: 16px; --pad: 14px; --gap: 12px; }
   .hm-hero { grid-column: 1 / -1; }
-  .hm-hero, .hm-att, .hm-gpu, .hm-sys, .hm-act, .hm-news, .hm-go { order: 0; }
+  .hm-hero, .hm-att, .hm-gpu, .hm-sys, .hm-act, .hm-news { order: 0; }
   .hm-home[data-state="ok"] .hm-att, .hm-home[data-state="idle"] .hm-att { display: flex; }
 }
 @media (min-height: 680px) {
   @container hm (min-width: 940px) {
     .hm-home { height: 100%; grid-template-columns: repeat(12, minmax(0, 1fr)); grid-template-rows: auto minmax(0, 1fr) minmax(0, 1fr); }
     .hm-gpu { grid-column: span 5; } .hm-sys { grid-column: span 4; } .hm-att { grid-column: span 3; }
-    .hm-act { grid-column: span 5; } .hm-news { grid-column: span 4; } .hm-go { grid-column: span 3; }
+    .hm-news { grid-column: span 7; } .hm-act { grid-column: span 5; }   /* 入口のカードは無くした（2026-12-01）。ニュースを動いているものより先（左）に */
   }
 }
 @container hm (max-width: 1099px) { .hm-facts li.hm-f-opt2, .hm-opt-w { display: none !important; } }
 @media (min-height: 960px) { @container hm (min-width: 940px) { .hm-home { --pad: 18px; --gap: 14px; } } }
 @media (max-height: 800px) { @container hm (min-width: 940px) {
   .hm-opt-h { display: none !important; } .hm-stats b { font-size: 16px; } .hm-gpu-info { gap: 7px; } .hm-card-h { margin-bottom: 7px; }
-  .hm-home { padding-block: 12px; } .hm-lz { padding: 6px 9px; } .hm-power { margin-top: 8px; padding-top: 8px; } .hm-lead { margin: 8px 0 4px; }
+  .hm-home { padding-block: 12px; } .hm-power { margin-top: 8px; padding-top: 8px; } .hm-lead { margin: 8px 0 4px; }
 } }
 
 /* ① いまの状態 */
@@ -170,14 +170,24 @@
 .hm-att-row.info { --c: var(--cd-accent); --cs: var(--accent-soft); --ci: var(--cd-accent-ink); }
 .hm-lv { grid-column: 1; font-size: 10px; font-weight: 700; color: var(--ci); letter-spacing: .04em; display: inline-flex; align-items: center; gap: 4px; }
 .hm-att-t { grid-column: 1; display: grid; min-width: 0; }
-.hm-att-t b { font-size: 13px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.hm-att-t span { font-size: 11px; color: var(--cd-ink-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hm-att-t b { font-size: 13px; font-weight: 600; overflow-wrap: anywhere; line-height: 1.35; }
+.hm-att-t span { font-size: 11px; color: var(--cd-ink-2); overflow-wrap: anywhere; line-height: 1.35; }
 .hm-act-btns { grid-column: 2; grid-row: 1 / span 3; display: flex; align-items: center; gap: 4px; }
 .hm-act-btn { padding: 6px 12px; min-height: 36px; display: grid; place-items: center; border-radius: 9px; font-size: 12px; font-weight: 600; background: var(--cd-surface); border: 1px solid var(--cd-line); transition: transform var(--t-fast) var(--ease); }
 .hm-act-btn.primary { background: var(--cd-accent); border-color: transparent; color: #fff; } .dark .hm-act-btn.primary { color: #0b1220; }
 .hm-x-btn { width: 36px; height: 36px; display: grid; place-items: center; border-radius: 9px; border: 0; background: transparent; color: var(--cd-ink-3); font-size: 14px; cursor: pointer; }
-.hm-act-btn:active, .hm-lz:active { transform: scale(.96); }
+.hm-act-btn:active { transform: scale(.96); }
 .hm-att-row.leave { opacity: 0; transform: translateX(24px); }
+/* 要対応のカードが狭いとき（PC の 3 列め・タブレット）は、ボタンを札の行へ上げて、題と説明に全幅を使う（『…』で切らない） */
+.hm-att { container: att / inline-size; }
+@container att (max-width: 359px) {
+  .hm-att-row { grid-template-columns: 1fr auto; row-gap: 0; }
+  .hm-lv { grid-row: 1; align-self: center; }
+  .hm-act-btns { grid-row: 1; grid-column: 2; gap: 2px; }
+  .hm-att-t { grid-column: 1 / -1; grid-row: 2; }
+  .hm-att-row .hm-act-btn { min-height: 28px; padding: 3px 10px; }
+  .hm-att-row .hm-x-btn { width: 28px; height: 28px; }
+}
 .hm-att-more { font-size: 11px; color: var(--cd-ink-3); text-align: center; flex: none; padding-top: 4px; }
 .hm-att-empty { flex: 1; display: grid; place-content: center; justify-items: center; gap: 3px; text-align: center; padding: 8px 0; animation: hm-rise 420ms var(--ease) both; }
 .hm-att-empty b { font-size: 13px; } .hm-att-empty span { font-size: 11px; color: var(--cd-ink-3); }
@@ -200,12 +210,12 @@
 .hm-dots { display: inline-flex; gap: 3px; } .hm-dots i { width: 4px; height: 4px; border-radius: 50%; background: var(--cd-warn); animation: hm-blink 1.2s ease-in-out infinite; }
 .hm-dots i:nth-child(2) { animation-delay: .2s; } .hm-dots i:nth-child(3) { animation-delay: .4s; }
 .hm-job.done { opacity: .72; }
-.hm-apps, .hm-addons { display: flex; align-items: center; gap: 6px; flex-wrap: nowrap; overflow: hidden; margin-top: auto; padding-top: 10px; border-top: 1px solid var(--cd-line); flex: none; }
+.hm-apps, .hm-addons { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; overflow: hidden; margin-top: auto; padding-top: 10px; border-top: 1px solid var(--cd-line); flex: none; }
 .hm-app, .hm-ad { display: inline-flex; align-items: center; gap: 5px; padding: 3px 9px 3px 7px; border-radius: 999px; background: var(--cd-surface-2); font-size: 11px; color: var(--cd-ink-2); white-space: nowrap; position: relative; min-width: 0; }
 .hm-app i { width: 6px; height: 6px; border-radius: 50%; background: var(--cd-ok); flex: none; }
 .hm-app.bad { color: var(--cd-err-ink); box-shadow: inset 0 0 0 1px var(--cd-err); } .hm-app.bad i { background: var(--cd-err); }
 .hm-app-more { font-size: 11px; color: var(--cd-ink-3); }
-.hm-addons { flex-wrap: wrap; } .hm-apps .k, .hm-addons .k { white-space: nowrap; }
+.hm-addons { flex-wrap: wrap; } .hm-apps + .hm-addons { margin-top: 0; border-top: 0; padding-top: 6px; } .hm-apps .k, .hm-addons .k { white-space: nowrap; }
 
 /* ⑥ ニュース（文字だけ） */
 .hm-news .nw { background: transparent; padding: 0; min-width: 0; margin: -2px 0 8px; flex: none; }
@@ -213,7 +223,8 @@
 .hm-badge { padding: 1px 7px; border-radius: 999px; font-size: 10px; font-weight: 600; background: var(--accent-soft); color: var(--cd-accent-ink); }
 .hm-digest { display: flex; align-items: center; gap: 8px; padding: 6px 9px; border-radius: var(--r-in); background: var(--cd-surface-2); min-width: 0; flex: none; }
 .hm-tag { font-size: 10px; font-weight: 700; color: var(--cd-accent-ink); white-space: nowrap; }
-.hm-digest-t { font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* まとめは 2 行まで折り返す（1 行では 1280×720 でも『…』で切れていた。全文は aria-label） */
+.hm-digest-t { font-size: 12px; line-height: 1.35; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
 .hm-lead { display: flex; gap: 10px; margin: 10px 0 6px; flex: none; }
 .hm-lead-bar { width: 3px; border-radius: 2px; background: var(--c, var(--cd-accent)); flex: none; }
 .hm-lead h3 { font-size: 14px; font-weight: 650; line-height: 1.35; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
@@ -221,20 +232,8 @@
 .hm-rows { display: grid; flex: 1; min-height: 0; overflow: hidden; align-content: start; }
 .hm-rows li { display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 8px; padding: 5px 0; border-top: 1px solid var(--cd-line); min-width: 0; }
 .hm-cdot { width: 6px; height: 6px; border-radius: 50%; background: var(--c, var(--cd-accent)); }
-.hm-r-t { font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .hm-r-m { font-size: 10px; color: var(--cd-ink-3); white-space: nowrap; }
+.hm-r-t { font-size: 12px; line-height: 1.35; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; } .hm-r-m { font-size: 10px; color: var(--cd-ink-3); white-space: nowrap; }
 
-/* ⑦ 入口 */
-.hm-launch { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; flex: 1; min-height: 0; align-content: start; }
-.hm-lz { display: flex; flex-direction: column; justify-content: center; align-items: center; gap: 4px; padding: 10px 2px 8px; min-height: 56px; border-radius: var(--r-in); background: var(--cd-surface-2); font-size: 10px; font-weight: 500; min-width: 0; position: relative;
-  transition: transform var(--t-fast) var(--ease), background var(--t-fast), color var(--t-fast); }
-.hm-lz svg { font-size: 20px; color: var(--cd-ink-2); transition: transform var(--t-base) var(--spring), color var(--t-fast); }
-.hm-lz span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
-@media (hover: hover) { .hm-lz:hover { transform: translateY(-2px); background: var(--accent-soft); color: var(--cd-accent-ink); } .hm-lz:hover svg { transform: scale(1.14) rotate(-4deg); color: var(--cd-accent-ink); } }
-@container hm (min-width: 640px) {
-  .hm-launch { grid-template-columns: 1fr 1fr; }
-  .hm-lz { flex-direction: row; justify-content: flex-start; gap: 8px; padding: 8px 9px; font-size: 12px; min-height: 0; } .hm-lz svg { font-size: 17px; }
-}
-@container hm (max-width: 359px) { .hm-lz { font-size: 9px; } }
 @container hm (max-width: 639px) { .hm-opt-h, .hm-opt-w { display: none !important; } }
 
 /* ---- 動き（transform と opacity だけ。例外は輪の弧＝値が変わった時に 600ms で 1 回） ---- */
@@ -262,7 +261,6 @@
 :root[data-motion="reduce"] .hm-eq i { transform: scaleY(.7); }
 :root[data-motion="reduce"] .hm-card { animation: hm-fade 200ms ease both; animation-delay: 0ms; }
 :root[data-motion="reduce"] .hm-arc, :root[data-motion="reduce"] .hm-bar i, :root[data-motion="reduce"] .hm-j-bar i { transition-duration: 1ms; }
-:root[data-motion="reduce"] .hm-lz:hover, :root[data-motion="reduce"] .hm-lz:hover svg { transform: none; }
 
 /* ニュースのテロップ（既存の実装）をホームの静かな 1 行に合わせる */
 .hm-news .nw { color: var(--cd-ink-3); font-size: 11px; }

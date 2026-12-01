@@ -5,13 +5,12 @@
  * 間隔は待機 15 秒・`busy`（動いているモデル・ジョブ・呼び出しがある）のとき 5 秒。隠れている間は止まり、`?live=off` に従う。
  * 応答は ETag で、変化が無ければ 304（ブラウザが If-None-Match を自動で付ける）。
  *
- * 戻し方: `?home=legacy`（端末に覚える）で旧い取得（各部品の個別の API）へ戻る。1 リリース様子を見てから、
- * `homeLegacy()` の分岐と旧い取得を消す。要約に無いもの（グラフの種 /system/metrics/history・メトリクスの WebSocket・
+ * 要約に無いもの（グラフの種 /system/metrics/history・メトリクスの WebSocket・
  * 承認の本文 /system/approvals・ニュースの設定/チャンネル/好み）は今までどおり。 */
 import { useEffect, useRef } from "react";
 import { useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { api } from "./client";
-import { homeLegacy, liveInterval } from "../lib/debugFlags";
+import { liveInterval } from "../lib/debugFlags";
 import type { AgentToolJob } from "./addonTools";
 import type { CloudAccount, CloudSummary } from "./cloudModels";
 import type { EndpointCapacity, FailedInstance, LastLocal, LlmPower } from "./models";
@@ -38,12 +37,11 @@ export interface HomeSummary { busy: boolean; sections: HomeSections; errors?: s
 
 export const HOME_SUMMARY_KEY = ["home-summary"] as const;
 
-/** 要約を読み、`select` で自分の区画だけを取り出す。旧い取得（?home=legacy）では取りに行かない。 */
+/** 要約を読み、`select` で自分の区画だけを取り出す。。 */
 export function useHomeSummary<T>(select: (summary: HomeSummary) => T) {
   return useQuery({
     queryKey: HOME_SUMMARY_KEY,
     queryFn: () => api<HomeSummary>("/home/summary"),
-    enabled: !homeLegacy(),
     select,
     staleTime: 2_000,                       // 部品が同時に付いても 1 回で済ませる
     refetchInterval: (q) => liveInterval(q.state.data?.busy ? 5_000 : 15_000),

@@ -3,6 +3,7 @@
  *  根拠: 2026-11-26 利用者「iPhone でテロップが変わるのがすごい速さ」（?marquee=css・?live=off でも同じ）。 */
 import { expect, test, type Page } from "@playwright/test";
 import { establishSession, hasSession } from "./support/session";
+import { presetOldHome } from "./support/new-home-mock";
 import { mockNews, at } from "./support/news-mock";
 
 const GB = 1024 ** 3;
@@ -100,6 +101,7 @@ test("収まる項目は読む時間（全角 30 文字で 8 秒）見せ、デ�
   await establishSession(page, context);
   const line = "あ".repeat(30);   // 2 秒 + 30 × 0.2 秒 = 8 秒
   await mock(page, `## 今日の 3 行\n- ${line}[1]\n- ${"い".repeat(30)}[1]`);
+  await presetOldHome(page);   // テロップの幅が「全角 30 文字がちょうど収まる」前提なので旧い画面（設定で切にした端末）で見る。旧い画面と一緒に消える
   await page.goto("/?marquee=debug");
   const dbg = page.getByTestId("marquee-debug").filter({ hasText: /d=0 iw=\d+ ow=\d+ total=8000/ });
   await expect(dbg).toHaveCount(1);

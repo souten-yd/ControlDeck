@@ -16,6 +16,8 @@ export interface NewsItem {
   snippet?: string; archived?: boolean;
   /** 英語の抜粋を日本語に訳したもの（summary がその訳になり、元の抜粋は summary_original） */
   translated?: boolean; summary_original?: string;
+  /** 記事にすでに訳した題があれば入る（ホームの見出しが先に出す。新しく訳す処理は無い。無ければ title＝原題） */
+  title_ja?: string;
   /** リーダーで本文を取り出せなかった記事（一覧・カードは元の記事への直リンクにする） */
   reader_failed?: boolean;
 }

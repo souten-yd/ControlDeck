@@ -2,7 +2,6 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "../api/client";
-import { useOverview } from "../api/hooks";
 import {
   refreshHomeSummary, selectApps, selectAttention, selectHost, useHomeApprovalsSync, useHomeSummary,
 } from "../api/homeSummary";
@@ -14,7 +13,7 @@ import { PageHeader } from "../components/PageHeader";
 import { AgentToolWidget } from "../features/addons/AgentToolWidget";
 import { PendingApprovals } from "../features/approvals/PendingApprovals";
 import { LlmHomeCard } from "../features/models/LlmHomeCard";
-import { countRender, homeLegacy, liveInterval } from "../lib/debugFlags";
+import { countRender } from "../lib/debugFlags";
 import { useMediaQuery } from "../hooks/useMediaQuery";
 import { NewsHomeCard } from "../features/news/NewsHomeCard";
 import { HomeNoticeLine } from "../features/alerts/HomeNoticeLine";
@@ -33,27 +32,17 @@ interface HistoryResponse {
   samples: HistorySample[];
 }
 
-/** ホームの実行中・失敗アプリの一覧。データ源は要約の apps 区画（?home=legacy の端末だけ旧い /apps。1 リリース後に消す）。
+/** ホームの実行中・失敗アプリの一覧。データ源は要約の apps 区画。
  *  要約は CPU 使用率・稼働秒を持たないので、稼働は started_at から数える（CPU は要約では出さない）。 */
 interface HomeAppRow { id: number; name: string; status: string; uptime_seconds: number | null; cpu_percent: number | null }
 function useHomeApps(): { apps: HomeAppRow[] | undefined; running: number | undefined } {
-  const legacy = homeLegacy();
-  const legacyApps = useQuery({
-    queryKey: ["apps"], queryFn: () => api<ManagedApp[]>("/apps"), enabled: legacy,
-    refetchInterval: () => liveInterval(15_000), refetchIntervalInBackground: false,
-  });
   const summary = useHomeSummary(selectApps);
   return useMemo(() => {
-    if (legacy) {
-      const rows = legacyApps.data?.map((a) => ({ id: a.id, name: a.name, status: a.runtime.status as string,
-        uptime_seconds: a.runtime.uptime_seconds, cpu_percent: a.runtime.cpu_percent }));
-      return { apps: rows, running: rows?.filter((a) => a.status === "RUNNING").length };
-    }
     const now = Date.now();
     const rows = summary.data?.items.map((a) => ({ id: a.id, name: a.name, status: a.status,
       uptime_seconds: a.started_at ? Math.max(0, (now - Date.parse(a.started_at)) / 1000) : null, cpu_percent: null }));
     return { apps: rows, running: summary.data?.running };
-  }, [legacy, legacyApps.data, summary.data]);
+  }, [summary.data]);
 }
 
 /** 3 秒ごとに届くメトリクス（数字・グラフ・電力）を読む部品。ホームの他の部分（テロップ・通知・アプリ）はこの更新で描き直されない。 */
@@ -66,12 +55,10 @@ function HomeMetrics() {
   // 履歴の長さは 設定 → 表示 で決める（Home には選択の行を置かない）
   const [historyMinutes] = useState(readHistoryMinutes);
   const can = useAuth((s) => s.can);
-  // 稼働時間・実行中アプリ数は要約（?home=legacy の端末だけ旧い /system/overview・/apps）。数字・グラフはメトリクスの WebSocket
-  const legacy = homeLegacy();
-  const { data: overview, isLoading: overviewLoading } = useOverview(legacy);
+  // 稼働時間・実行中アプリ数は要約。数字・グラフはメトリクスの WebSocket
   const { running: runningCount } = useHomeApps();
   const host = useHomeSummary(selectHost);
-  const isLoading = legacy ? overviewLoading : host.isLoading;
+  const isLoading = host.isLoading;
   const bootTime = host.data?.boot_time;
   // グラフはサーバー側保持の履歴でシードし、ブラウザを閉じていた間も空白にしない
   // 閉じていた間（受け取りが途切れた間）は、途切れるたびに読み直して埋める（stores の gapEpoch）
@@ -109,18 +96,14 @@ function HomeMetrics() {
     ),
   ];
 
-  const m: MetricsSnapshot | null =
-    latest ??
-    ((legacy && overview?.metrics && "cpu" in overview.metrics
-      ? (overview.metrics as MetricsSnapshot)
-      : null));
+  const m: MetricsSnapshot | null = latest ?? null;
 
   const vramNow =
     m?.gpu?.vram_used_bytes != null && m.gpu.vram_total_bytes
       ? (m.gpu.vram_used_bytes / m.gpu.vram_total_bytes) * 100
       : null;
 
-  const uptime = m?.uptime_seconds ?? (legacy ? overview?.host.uptime_seconds : bootTime ? Date.now() / 1000 - bootTime : undefined);
+  const uptime = m?.uptime_seconds ?? (bootTime ? Date.now() / 1000 - bootTime : undefined);
 
   return (
     <>
@@ -410,24 +393,17 @@ function CostItem({ label, cost, kwh, ok }: { label: string; cost: number | null
 function ActiveAlerts() {
   const qc = useQueryClient();
   const canManage = useAuth((s) => s.can)("settings.manage");
-  // データ源は要約の attention 区画の「alert:」の行（?home=legacy の端末だけ旧い /alert-events。1 リリース後に消す）
-  const legacy = homeLegacy();
-  const legacyAlerts = useQuery({
-    queryKey: ["alert-events", "active"],
-    queryFn: () => api<AlertEvent[]>("/alert-events?active_only=true&limit=10"),
-    enabled: legacy,
-    refetchInterval: () => liveInterval(15_000),
-  });
+  // データ源は要約の attention 区画の「alert:」の行
   const summary = useHomeSummary(selectAttention);
   const summaryAlerts = useMemo(() => summary.data?.items
     .filter((i) => i.key.startsWith("alert:")).slice(0, 10)
     .map((i) => ({ id: Number(i.key.slice(6)), rule_name: i.title, message: i.message, status: "active", triggered_at: "" } as AlertEvent)),
   [summary.data]);
-  const alerts = legacy ? legacyAlerts.data : summaryAlerts;
+  const alerts = summaryAlerts;
   const dismiss = useMutation({
     mutationFn: (eventId?: number) =>
       api(`/alert-events/dismiss${eventId ? `?event_id=${eventId}` : ""}`, { method: "POST" }),
-    onSuccess: () => (legacy ? qc.invalidateQueries({ queryKey: ["alert-events", "active"] }) : refreshHomeSummary(qc)),
+    onSuccess: () => refreshHomeSummary(qc),
   });
   if (!alerts || alerts.length === 0) return null;
   return (

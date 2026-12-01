@@ -8,6 +8,7 @@
 //   最終的な通知の内容を一行で表示して、重要度で題名と色を変えて」。API は模擬する（metrics は実体）。
 import { expect, test, type Page } from "@playwright/test";
 import { establishSession, hasSession } from "./support/session";
+import { presetOldHome } from "./support/new-home-mock";
 import { bridgeHomeSummary } from "./support/home-summary-bridge";
 
 const notices = {
@@ -45,6 +46,7 @@ for (const [width, height] of [[390, 844], [320, 700], [1280, 900]] as const) {
       await page.emulateMedia({ colorScheme: scheme });
       await establishSession(page, context);
       await mock(page);
+      await presetOldHome(page);   // この spec は旧い画面（設定で新しいホームを切にした端末）を見る。旧い画面と一緒に消える／新しい画面へ移す
       await page.goto("/");
       const notice = page.getByTestId("home-notice");
       await expect(notice).toBeVisible();
@@ -96,6 +98,7 @@ test("home notice scrolls and flips (390px)", async ({ page, context }) => {
   const long = "ログを確認してください。".repeat(8);
   const items = [{ ...notices.items[0], message: long }, ...notices.items.slice(1)];
   await page.route("**/api/v1/home-notices", (route) => route.fulfill({ json: { total: 3, items } }));
+  await presetOldHome(page);   // この spec は旧い画面（設定で新しいホームを切にした端末）を見る。旧い画面と一緒に消える／新しい画面へ移す
   await page.goto("/");
   const notice = page.getByTestId("home-notice");
   const badge = notice.getByText("エラー");
@@ -120,6 +123,7 @@ test("home notice with a single item does not flip (390px)", async ({ page, cont
   await establishSession(page, context);
   await mock(page);
   await page.route("**/api/v1/home-notices", (route) => route.fulfill({ json: { total: 1, items: [{ ...notices.items[0], message: "" }] } }));
+  await presetOldHome(page);   // この spec は旧い画面（設定で新しいホームを切にした端末）を見る。旧い画面と一緒に消える／新しい画面へ移す
   await page.goto("/");
   await expect(page.getByTestId("home-notice").locator("[data-marquee]")).toHaveAttribute("data-marquee", "fit");
   await expect(page.getByTestId("home-notice-pos")).toHaveCount(0);

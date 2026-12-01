@@ -6,6 +6,7 @@
 import { expect, test } from "@playwright/test";
 import { writeFileSync } from "node:fs";
 import { establishSession, hasSession } from "./support/session";
+import { presetOldHome } from "./support/new-home-mock";
 import { mockNews, at } from "./support/news-mock";
 
 const GB = 1024 ** 3;
@@ -57,6 +58,7 @@ test("3 秒ごとの更新があってもテロップ・通知の部品は描き
     setInterval(send, 3000);
   });
   await (await context.newCDPSession(page)).send("Emulation.setCPUThrottlingRate", { rate: 4 });
+  await presetOldHome(page);   // この spec は旧い画面（設定で新しいホームを切にした端末）を見る。旧い画面と一緒に消える／新しい画面へ移す
   await page.goto("/");
   await expect(page.locator("[data-testid=home-telop] [data-inner]")).toBeVisible();
   await expect(page.locator("[data-testid=home-notice] [data-inner]")).toBeVisible();

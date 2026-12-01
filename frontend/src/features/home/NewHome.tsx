@@ -1,6 +1,6 @@
-/** 新しいホーム（ホームの作り直し 段 3・docs/design-home-redesign.md・見本 docs/ui-mock-home/）。
+/** 新しいホーム（ホームの作り直し 段 3・4・docs/design-home-redesign.md・見本 docs/ui-mock-home/）。
  *  データは useHomeSummary（要約 1 本）とメトリクスの WebSocket・グラフの種だけ。新しい取得は増やさない。
- *  設定 → 表示「新しいホーム」の裏（既定は切）。旧い Dashboard.tsx は段 4 で消す。 */
+ *  段 4 で既定にした（設定 → 表示「新しいホーム」を切にした端末だけ旧い Dashboard.tsx。1 リリースだけ残し、次の版で消す）。 */
 import { useEffect, useRef } from "react";
 import { selectAttention, selectRuntimes, useHomeApprovalsSync, useHomeSummary } from "../../api/homeSummary";
 import { ExpertSwitch } from "../../components/ExpertSwitch";
@@ -10,7 +10,6 @@ import { useMetrics } from "../../stores";
 import { ActivityCard } from "./ActivityCard";
 import { AttentionCard } from "./AttentionCard";
 import { GpuCard } from "./GpuCard";
-import { LaunchCard } from "./LaunchCard";
 import { NewsCard } from "./NewsCard";
 import { StatusBand } from "./StatusBand";
 import { SystemCard } from "./SystemCard";
@@ -42,9 +41,8 @@ export default function NewHomePage() {
         <GpuCard />
         <SystemCard />
         <AttentionCard />
-        <ActivityCard />
         <NewsCard />
-        <LaunchCard />
+        <ActivityCard />
       </div>
     </div>
   );

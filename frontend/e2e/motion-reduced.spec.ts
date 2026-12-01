@@ -10,6 +10,7 @@
  * Chromium の emulateMedia({ reducedMotion: "reduce" }) で iPhone の設定を再現する（WebKit の実機は別に確かめる）。 */
 import { expect, test, type Page } from "@playwright/test";
 import { establishSession, hasSession } from "./support/session";
+import { presetOldHome } from "./support/new-home-mock";
 import { mockNews } from "./support/news-mock";
 
 
@@ -27,6 +28,7 @@ test("動きを減らす端末: 控えめ（流さずフェード）→ 設定�
   await page.emulateMedia({ reducedMotion: "reduce" });
   await establishSession(page, context);
   await mockHome(page);
+  await presetOldHome(page);   // この spec は旧い画面（設定で新しいホームを切にした端末）を見る。旧い画面と一緒に消える／新しい画面へ移す
   await page.goto("/");
   // ログインの押下で残ったマウスの位置がテロップに重なると「触れている間は止める」が効くので、外へ逃がす
   await page.mouse.move(1, 1);
@@ -81,6 +83,7 @@ test("動きを減らさない端末では、これまでどおりテロップ�
   await page.setViewportSize({ width: 390, height: 844 });
   await establishSession(page, context);
   await mockHome(page);
+  await presetOldHome(page);   // この spec は旧い画面（設定で新しいホームを切にした端末）を見る。旧い画面と一緒に消える／新しい画面へ移す
   await page.goto("/");
   await expect(page.locator("html")).toHaveAttribute("data-motion", "full");
   await expect(page.locator("[data-testid=home-telop] [data-marquee=run]").first()).toBeVisible();

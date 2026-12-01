@@ -1,5 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { establishSession, hasSession } from "./support/session";
+import { presetOldHome } from "./support/new-home-mock";
 import { bridgeHomeSummary } from "./support/home-summary-bridge";
 
 /** ニュース: 画像の無い記事のアクセントライン・ホームのカード（テロップ・まとめの概要・表示数）・取得の失敗の件数を出さないこと。API は page.route で差し替える。
@@ -78,6 +79,7 @@ for (const [name, offset] of [["today", 0], ["yesterday", -1], ["none", null]] a
       await page.setViewportSize({ width, height: 900 });
       await mock(page, { digestDay: offset });
       if (width === 1280) await establishSession(page, context);
+      await presetOldHome(page);   // この spec は旧い画面（設定で新しいホームを切にした端末）を見る。旧い画面と一緒に消える／新しい画面へ移す
       await page.goto("/");
       const card = page.getByRole("region", { name: "ニュース" });
       await expect(card.getByTestId("home-telop")).toBeVisible();
@@ -104,6 +106,7 @@ test("ニュース: テロップ（共通の Marquee）は複数の項目をめ�
   await page.setViewportSize({ width: 1280, height: 900 });
   await mock(page, { digestDay: 0 });
   await establishSession(page, context);
+  await presetOldHome(page);   // この spec は旧い画面（設定で新しいホームを切にした端末）を見る。旧い画面と一緒に消える／新しい画面へ移す
   await page.goto("/");
   const card = page.getByRole("region", { name: "ニュース" });
   const marquee = card.getByTestId("home-telop").getByTestId("marquee");
@@ -126,6 +129,7 @@ test("ニュース: 設定でホームに出す記事の数を変えると表示
   await page.setViewportSize({ width: 1280, height: 900 });
   const { saved } = await mock(page, { digestDay: 0, homeItems: 3 });
   await establishSession(page, context);
+  await presetOldHome(page);   // この spec は旧い画面（設定で新しいホームを切にした端末）を見る。旧い画面と一緒に消える／新しい画面へ移す
   await page.goto("/");
   const card = page.getByRole("region", { name: "ニュース" });
   await expect(card.getByTestId("home-rows").locator("li")).toHaveCount(2);              // 3 件 = 1 位 + 2 行

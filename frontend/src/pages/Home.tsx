@@ -1,5 +1,5 @@
-/** ホームの入口。設定 → 表示「新しいホーム」が入なら新しい画面、切なら今までのホーム（Dashboard）。
- *  段 3 の戻し方は設定を切ること。段 4 で新しい画面を既定にして、Dashboard.tsx を消す（docs/design-home-redesign.md 6 章）。 */
+/** ホームの入口。既定は新しいホーム（ホームの作り直し 段 4）。設定 → 表示「新しいホーム」を切にした端末だけ今までのホーム（Dashboard）。
+ *  設定の切り替えと旧い画面（Dashboard.tsx）は 1 リリースだけ残し、次の版で消す（docs/design-home-redesign.md 6 章）。 */
 import { lazy, Suspense } from "react";
 import DashboardPage from "./Dashboard";
 import { useUxPrefs } from "../stores/uxPrefs";

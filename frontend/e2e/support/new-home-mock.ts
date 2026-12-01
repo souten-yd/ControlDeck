@@ -46,9 +46,10 @@ export function summaryBody(opt: SummaryOptions = {}) {
       news: opt.news === false ? null : {
         digests: { daily: { period: "daily", day: new Date().toLocaleDateString("en-CA"), body: "## 今日の 3 行\n- 推論エンジンの更新が相次ぐ\n- 省電力の話題が 3 件\n", fallback: false }, weekly: null },
         items: [
-          ["ローカル LLM の量子化、新しい手法で長文の精度が改善", "開発者ブログ", 12], ["オープンソースの推論エンジンが大型更新", "Release", 34],
+          ["ローカル LLM の量子化、新しい手法で長文の精度が改善", "開発者ブログ", 12], ["Open-source inference engine ships a major update with new scheduler", "Release", 34],
           ["省電力 GPU の新しいドライバが公開", "Driver", 60], ["特許の公開公報、検索 API の仕様が変更", "Patent", 120],
-        ].map(([title, source, m], i) => ({ id: i + 1, kind: "news", source, source_key: String(source), title, url: `https://example.invalid/${i}`, summary: "", image_url: null, published_at: iso(m as number), topics: [], state: {} })) },
+        ].map(([title, source, m], i) => ({ id: i + 1, kind: "news", source, source_key: String(source), title, url: `https://example.invalid/${i}`, summary: "", image_url: null, published_at: iso(m as number), topics: [], state: {},
+          ...(i === 1 ? { title_ja: "オープンソースの推論エンジンが大型更新" } : {}) })) },
       addons: { revision: 1, items: [{ id: "mediaforge", name: "MediaForge", state: "healthy", pending: 0 }, { id: "sonicforge", name: "SonicForge", state: "degraded", pending: 0 }] },
       host: { boot_time: Math.floor(now / 1000 - 6 * 86400) },
     },
@@ -72,10 +73,17 @@ export async function mockNewHome(page: Page, opt: SummaryOptions = {}) {
 export async function presetNewHome(page: Page, o: { expert?: boolean; motion?: "calm" | "full" | "system"; celebrate?: boolean; theme?: "light" | "dark" } = {}) {
   await page.addInitScript((v) => {
     try {
-      localStorage.setItem("cd-ux-prefs-v1", JSON.stringify({ newHome: true, homeCelebrate: v.celebrate !== false }));
+      localStorage.setItem("cd-ux-prefs-v1", JSON.stringify({ newHome: true, homeDefaultMigrated: true, homeCelebrate: v.celebrate !== false }));
       localStorage.setItem("control-deck:commander-expert", v.expert ? "1" : "0");
       if (v.motion && v.motion !== "system") localStorage.setItem("cd-motion", v.motion);
       if (v.theme) localStorage.setItem("cd-theme", v.theme);
     } catch { /* 保存できない環境では既定のまま */ }
   }, o);
+}
+
+/** 旧い画面（設定で新しいホームを切にした端末）を開く前の準備。旧い画面は次の版で消えるので、この関数もそのとき消す。 */
+export async function presetOldHome(page: Page) {
+  await page.addInitScript(() => {
+    try { localStorage.setItem("cd-ux-prefs-v1", JSON.stringify({ newHome: false, homeDefaultMigrated: true })); } catch { /* 既定のまま */ }
+  });
 }
