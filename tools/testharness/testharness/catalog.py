@@ -29,15 +29,25 @@ class CatalogEntry:
 
 
 def _from_text(path: str, name: str, text: str) -> CatalogEntry | None:
+    """ラベル行（目的:・評価:・対象:・根拠:）を読む。ラベルの次の行から空行・次のラベルまでは同じ項目の続き。"""
     data: dict[str, str] = {}
+    current = ""
     for line in text.splitlines():
         match = _LINE.match(line)
         if match:
-            data[KEYS[match.group(1)]] = match.group(2)
+            current = KEYS[match.group(1)]
+            data[current] = match.group(2)
+            continue
+        bare = re.sub(r"^\s*(?:\*|//|#)?\s*", "", line).strip()
+        if current and bare:
+            data[current] += " " + bare
+        else:
+            current = ""
     if not data:
         return None
     return CatalogEntry(path, name, data.get("purpose", ""), data.get("evaluation", ""),
-                        [t.strip() for t in re.split(r"[,、]", data.get("targets", "")) if t.strip()], data.get("basis", ""))
+                        [t.strip() for t in re.split(r"[,、]\s*(?=(?:feature|route|api|file):|[\w./-]+\.\w+\b)", data.get("targets", "")) if t.strip()],
+                        data.get("basis", ""))
 
 
 def read_python(path: Path) -> list[CatalogEntry]:

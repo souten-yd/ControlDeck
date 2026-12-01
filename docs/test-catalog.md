@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 346 ファイル、3756 テスト（目的の未記入 92 ファイル）
+- backend: 347 ファイル、3764 テスト（目的の未記入 92 ファイル）
 - E2E: 170 spec、418 テスト
 
 ## backend（backend/tests）
@@ -5125,6 +5125,19 @@
 - `test_config_errors_and_rerun_builders` — 目的: 設定の誤りは分かる文で止まり、失敗の流し直し（T2 の準備）の組み立てが mode ごとに働く。
 - `test_catalog_readers_accept_docstring_comment_and_sidecar` — 目的: 試験の目録（目的・評価・対象）を docstring・JS のコメント・横の *.test.toml のどれからも読める（T3 の準備）。
 
+### backend/tests/test_testharness_catalog.py
+
+目的: 試験の目録（tools/testharness の catalog・catalogtool。`./deck.sh tests catalog|dupes|orphans|coverage`）の読み方・照合・重複・未記入。 目的: 試験の「目的・評価・対象」を docstring・JS のコメント・横の *.test.toml から読み、対象の実在の照合・機能ごとの試験の数・重複の候補・ 未記入の一覧が、リポジトリ固有の設定（testharness.toml の [catalog]）だけで出る（ControlDeck 以外の見本でも動く）。 評価: 小さな見本のリポジトリで、(1) ラベルの続きの行まで読める (2) 実在しない feature・file の対象だけが orphans に出る (3) 宣言・推定の対応が数えられ 試験の無い機能が出る (4) 同じ対象で目的が近い組だけが重複の候補になる (5) 目的が無いものが未記入、ラベル無しの先頭の段落は「形式外」で数える (6) ControlDeck の testharness.toml に [catalog] がある。 対象: feature:diagnostics 根拠: 2026-12-01 利用者「テストの目的と評価項目と対象を示して、あとで参照して重複なく統廃合を管理できるようにしたい」（T3）。
+
+- `test_reader_follows_a_label_into_its_continuation_lines`
+- `test_scan_reads_sidecar_first_and_counts_unfilled_and_informal`
+- `test_orphans_report_only_targets_that_no_longer_exist`
+- `test_coverage_counts_declared_and_inferred_and_finds_features_without_tests`
+- `test_dupes_pairs_files_with_the_same_target_and_a_close_purpose_only`
+- `test_cli_commands_run_from_the_toml_alone`
+- `test_controldeck_toml_declares_the_catalog`
+- `test_diagnostics_shows_catalog_counts_only_as_numbers` — 目的: 診断の欄に目録の数（未記入・対象の消えた試験）が出る。要対応（ホーム）には出さない。
+
 ### backend/tests/test_testharness_triage.py
 
 目的: テスト管理ハーネス（tools/testharness。段 T2）の失敗の振り分け・失敗の台帳・関門の判定を守る。 目的: ① 失敗が「揺れ（流し直しで通る）・前から（main でも落ちる）・この変更で新しく落ちた」に正しく分かれる ② 失敗の台帳の状態 （new → triaged → quarantined → fixed）が移り、同じ指紋がまた落ちたら開き直す ③ 関門が「新しく落ちた 0・揺れの新顔 0・期限切れの隔離 0」で 合否を決め、期限内の前からの失敗・隔離中のものは通す ④ main の結果が無いときは判定できず（不合格）待ちに積み、`run --base` で main を流すと判定できる ⑤ `status --json` が ControlDeck の読む形で出る。一時の置き場の小さな git リポジトリで流す（ControlDeck に依存しない汎用の作りを守る）。 評価: 3 つの失敗が正しい分類になる・各状態の移りが台帳に出る・関門の終了コードが 合格 0／不合格 1・fixed の指紋が再び落ちると new へ戻る。 対象: feature:self-update 根拠: 2026-12-01 利用者「テスト管理ハーネス」T2（docs/design-test-harness.md 2.3）。失敗を放置させず、関門を「全部合格」でなく「新しく落ちた 0」にするため。
@@ -6763,4 +6776,64 @@
 目的: **未記入**
 
 - maps typed items through one pinned published subflow at desktop and 320px
+
+## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
+
+- 試験ファイル 517・試験 4182・目的の未記入 142（ラベル無しの従来の説明 154・対象を書いていない 514）
+- 対象が消えた試験（統廃合の候補）: 0 件
+
+
+### 機能ごとの試験（宣言＝対象に書いた・推定＝コードから）
+
+| 機能 | 宣言 | 推定 |
+|---|---|---|
+| `addons` | 0 | 30 |
+| `ai-resources` | 0 | 18 |
+| `alerts` | 0 | 10 |
+| `app-studio` | 0 | 1 |
+| `apps` | 0 | 12 |
+| `assistant` | 0 | 45 |
+| `auth-access` | 0 | 59 |
+| `diagnostics` | 2 | 11 |
+| `features-registry` | 0 | 23 |
+| `files` | 0 | 7 |
+| `github` | 0 | 1 |
+| `hardware-tuning` | 0 | 7 |
+| `knowledge` | 0 | 33 |
+| `llm-gateway` | 0 | 8 |
+| `logs` | 0 | 2 |
+| `memory` | 0 | 0 |
+| `models` | 0 | 93 |
+| `news` | 0 | 23 |
+| `nexarch` | 0 | 29 |
+| `opencode` | 0 | 29 |
+| `patents` | 0 | 9 |
+| `platform-core` | 0 | 2 |
+| `project-lab` | 0 | 19 |
+| `remote` | 0 | 4 |
+| `route-map` | 0 | 1 |
+| `self-update` | 1 | 87 |
+| `settings` | 0 | 12 |
+| `shell` | 0 | 0 |
+| `skills` | 0 | 6 |
+| `speech` | 0 | 3 |
+| `system` | 0 | 15 |
+| `terminal` | 0 | 19 |
+| `web-egress` | 0 | 8 |
+| `workflows` | 0 | 63 |
+
+試験の無い機能: `memory`、`shell`
+
+### 重複の候補（上位 10。候補だけ。消すのは人が決める）
+
+- 1.00 `frontend/e2e/home-marquee-flags.spec.ts` ↔ `frontend/e2e/home-marquee-mobile.spec.ts`（目的が近い 1.00）
+- 0.56 `backend/tests/test_skill_scan.py` ↔ `backend/tests/test_skill_sources.py`（目的が近い 0.51 / 同じ機能（推定）: feature:skills）
+- 0.50 `backend/tests/test_news.py` ↔ `backend/tests/test_news_channels.py`（目的が近い 0.45 / 同じ機能（推定）: feature:news）
+- 0.50 `backend/tests/test_knowledge_links.py` ↔ `backend/tests/test_knowledge_map.py`（目的が近い 0.45 / 同じ機能（推定）: feature:knowledge）
+- 0.47 `frontend/e2e/knowledge-essence-cross.spec.ts` ↔ `frontend/e2e/knowledge-map.spec.ts`（目的が近い 0.42 / 同じ機能（推定）: feature:knowledge）
+- 0.47 `frontend/e2e/knowledge-essence.spec.ts` ↔ `frontend/e2e/knowledge-map.spec.ts`（目的が近い 0.41 / 同じ機能（推定）: feature:knowledge）
+- 0.46 `backend/tests/test_noesis_migrate.py` ↔ `backend/tests/test_noesis_replica.py`（目的が近い 0.41 / 同じ機能（推定）: feature:knowledge, feature:news）
+- 0.46 `backend/tests/test_skill_checks.py` ↔ `backend/tests/test_skill_scan.py`（目的が近い 0.41 / 同じ機能（推定）: feature:self-update, feature:skills）
+- 0.43 `backend/tests/test_project_lab_team_view.py` ↔ `frontend/e2e/project-lab-team.spec.ts`（目的が近い 0.39 / 同じ機能（推定）: feature:project-lab）
+- 0.43 `frontend/e2e/knowledge-essence-cross.spec.ts` ↔ `frontend/e2e/knowledge-essence.spec.ts`（目的が近い 0.38 / 同じ機能（推定）: feature:knowledge）
 

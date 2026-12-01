@@ -6,6 +6,9 @@
 
     ./deck.sh test-catalog            # docs/test-catalog.md を書き直す
 
+目録の「機能との対応・目的の未記入・重複の候補・対象の消えた試験」は、汎用の道具 tools/testharness（`./deck.sh tests catalog|coverage|dupes|orphans`）
+の集計を同じ読み手で載せる（二重にしない。試験の説明の読み方・照合の設定は testharness.toml の `[catalog]`）。
+
 作り直しても、既存の目録にある手書きの説明は消さない。コードの docstring が空のファイル・テストについて、
 既存の目録の「目的:」の行と「 — 説明」を名前で突き合わせて引き継ぐ（docstring があればそちらが正）。
 消えたテストの説明だけが消える。
@@ -18,6 +21,38 @@ import sys
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[3]
+
+
+def harness_sections() -> list[str]:
+    """汎用の試験ハーネス（tools/testharness）の目録の集計を、目録の文書の節にする。道具が使えなければ空。"""
+    try:
+        sys.path.insert(0, str(REPO / "tools" / "testharness"))
+        from testharness import catalogtool, config as cfgmod
+
+        cfg = cfgmod.load(REPO / "testharness.toml")
+        files = catalogtool.collect(cfg)
+        ids = catalogtool.load_ids(cfg, files)
+    except Exception:  # noqa: BLE001 - 集計の節は付録。作れなければ飛ばす
+        return []
+    finally:
+        if sys.path and sys.path[0] == str(REPO / "tools" / "testharness"):
+            sys.path.pop(0)
+    s = catalogtool.summary(files, ids, REPO)
+    out = ["## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）", "",
+           f"- 試験ファイル {s['files']}・試験 {s['tests']}・目的の未記入 {s['unfilled']}（ラベル無しの従来の説明 {s['informal']}・対象を書いていない {s['no_targets']}）",
+           f"- 対象が消えた試験（統廃合の候補）: {s['orphans']} 件", ""]
+    for path, target, reason in catalogtool.orphans(REPO, files, ids):
+        out.append(f"  - `{path}`: `{target}`（{reason}）")
+    rows = catalogtool.coverage(files, ids) if ids.get("feature") else []
+    if rows:
+        out += ["", "### 機能ごとの試験（宣言＝対象に書いた・推定＝コードから）", "", "| 機能 | 宣言 | 推定 |", "|---|---|---|"]
+        out += [f"| `{r['id']}` | {len(r['declared'])} | {len(r['inferred'])} |" for r in rows]
+        none = [r["id"] for r in rows if not r["declared"] and not r["inferred"]]
+        out += ["", "試験の無い機能: " + ("、".join(f"`{i}`" for i in none) if none else "なし")]
+    top = catalogtool.dupes(files, cfg.catalog.similar)[:10]
+    out += ["", "### 重複の候補（上位 10。候補だけ。消すのは人が決める）", ""]
+    out += [f"- {r['score']:.2f} `{r['a']}` ↔ `{r['b']}`（{' / '.join(r['reasons'])}）" for r in top] or ["- なし"]
+    return out + [""]
 
 
 def _backend() -> list[dict]:
@@ -141,6 +176,7 @@ def render(existing_text: str = "") -> str:
         out.append("")
         out += [f"- {title}" for title in row["tests"]]
         out.append("")
+    out += harness_sections()
     return "\n".join(out) + "\n"
 
 
