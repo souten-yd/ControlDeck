@@ -659,6 +659,18 @@ ROUTES: tuple[Route, ...] = (
           _o("features/android_sdk.py", "features/router.py", "features/registry.py"), "external",
           "自動更新・自動取得はしない。https と host（dl.google.com）を固定し、取得の直前に ensure_external_allowed。zip は sha256 を照合し、"
           "パスの逃げ出し・リンクを拒否して展開。sdkmanager は argv（shell=True 禁止）、ライセンスの yes は同意したときだけ"),
+    Route("ext-box-playwright", "backend", "pkg_registry", "egress",
+          "箱の Python の Playwright の取得: 利用者が設定の機能と拡張で「導入」「更新」を押したときだけ。目録で固定した PyPI の wheel 4 つ（playwright・greenlet・pyee・typing-extensions）と、同じ版のヘッドレス Chromium（Playwright の配布元）",
+          ("auth", "audit", "path_check", "ssrf_guard", "confidential"),
+          _o("features/playwright_browsers.py", "features/router.py", "features/registry.py", "web_collector/egress.py"), "external",
+          "出口は egress.pinned_stream_sync（https・files.pythonhosted.org と cdn.playwright.dev（storage.googleapis.com へ転送）だけ、各段を検査、秘密の会話では止まる）。"
+          "版・url・sha256・大きさは目録（playwright_browsers.BOX_CATALOG）に固定し、合わなければ置かない。安全な展開は android_sdk.safe_extract を再利用（逃げ出し・リンクを拒否）。"
+          ".staging へ全部そろえてから入れ替え。`playwright install` は走らせない（他の版のブラウザを消すため）。自動更新・自動取得はしない。更新は版の差分を画面に見せてから"),
+    Route("sbx-box-playwright", "sandbox_box", "backend", "file",
+          "入っていて有効な箱の Python の Playwright（data/tools/box-playwright）を箱へ読み取り専用で bind し、PYTHONPATH を渡す（入っていなければ何も足さない）。ブラウザの置き場は site-packages/sitecustomize.py が Python のプロセスの中だけで向ける",
+          ("path_check",), _o("features/playwright_browsers.py", "maintenance/sandbox.py", "maintenance/cli_box.py", "integrations/opencode/provider.py", "skills/capture_support.py"), "sandbox",
+          "箱からは書き換えられない（読み取り専用）。箱の node の E2E の ms-playwright は変わらない。capture_support は同じ環境で箱を起こして playwright が import でき、ブラウザがあるかだけを数える（何も取得しない）。"
+          "ui-verify（箱の Node の Playwright MCP・ホストの Chrome）とは別の道"),
     Route("sbx-android-sdk", "sandbox_box", "backend", "file",
           "入っている Android SDK（data/tools/android-sdk）を箱へ読み取り専用で bind し、ANDROID_HOME・ANDROID_SDK_ROOT・PATH を渡す（入っていなければ何も足さない）",
           ("path_check",), _o("features/android_sdk.py", "maintenance/sandbox.py", "integrations/opencode/provider.py", "integrations/opencode/usb.py"), "sandbox",

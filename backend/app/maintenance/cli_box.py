@@ -428,6 +428,7 @@ class Run:
             "OPENCODE_DISABLE_MODELS_FETCH": "1", "OPENCODE_DISABLE_AUTOUPDATE": "1",
             "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_TERMINAL_PROMPT": "0",
             "npm_config_offline": "true", "PIP_NO_INDEX": "1",
+            **sandbox._playwright_env(),  # noqa: SLF001 - 箱の Python の Playwright（入っていて有効なときだけ）
             **env,
         }
         if self.cli_id == "claude":

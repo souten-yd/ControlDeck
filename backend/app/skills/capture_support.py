@@ -3,7 +3,8 @@
 capture.py は Python の Playwright・Chrome・ffmpeg（動画は ffmpeg/ffprobe。numpy・Pillow は他の台本）が要る。箱は
 ホストの /usr・/etc・/opt を読み取り専用で見せるだけの空のルートなので（maintenance/sandbox.container_argv）、実際の箱と同じ
 引数でネットワークの無い箱を 1 回起こし、その中から見えるものを数える。無ければ「この担い手では使えない」と画面に出す。
-ブラウザ・playwright・ffmpeg の新しい取得はしない（調べるだけ）。結果は 10 分覚える。
+ブラウザ・playwright・ffmpeg の新しい取得はしない（調べるだけ）。Python の playwright とブラウザは、機能「箱の Python の Playwright」
+（features/playwright_browsers.py の box_*）を入れて有効にすると箱の中に見える（PYTHONPATH で渡る。この調べも同じ環境で動かす）。結果は 10 分覚える。
 """
 from __future__ import annotations
 
@@ -26,12 +27,21 @@ def has(m):
 def exe(n):
     p = shutil.which(n)
     return bool(p and os.access(p, os.X_OK))
+def own_browser():
+    # 機能「箱の Python の Playwright」のブラウザ（playwright が自分で決める置き場）が実在するか。capture.py は channel=chrome が
+    # 失敗したときこれで起動する
+    try:
+        from playwright.sync_api import sync_playwright
+        with sync_playwright() as p:
+            return os.path.exists(p.chromium.executable_path)
+    except Exception:
+        return False
 print(json.dumps({"playwright": has("playwright"), "numpy": has("numpy"), "pillow": has("PIL"),
-                  "chrome": exe("google-chrome") or exe("google-chrome-stable") or exe("chromium"),
+                  "chrome": exe("google-chrome") or exe("google-chrome-stable") or exe("chromium") or (has("playwright") and own_browser()),
                   "ffmpeg": exe("ffmpeg"), "ffprobe": exe("ffprobe")}))
 """
 _NEEDED = {"playwright": "Python の playwright", "chrome": "Chrome", "ffmpeg": "ffmpeg", "ffprobe": "ffprobe"}
-_ALTERNATIVE = "画面の確認は箱の画面確認係（ui-verify のブラウザ）で行ってください。ブラウザなどの新しい取得はしません。"
+_ALTERNATIVE = "箱の Python の Playwright は、設定 → 機能と拡張 → 「箱の Python の Playwright」で導入できます。画面の確認は箱の画面確認係（ui-verify のブラウザ）で行ってください。ブラウザなどの新しい取得はしません。"
 
 
 def _run_box() -> dict:
@@ -39,8 +49,10 @@ def _run_box() -> dict:
     from app.maintenance import sandbox
 
     with tempfile.TemporaryDirectory(prefix="cd-capture-probe-") as tmp:
-        argv = sandbox.container_argv(["python3", "-I", "-c", _PROBE], workdir=Path(tmp), writable=[Path(tmp)],
-                                      env={"PATH": sandbox.tool_path(), "HOME": tmp}, network="none")
+        # -I にしない（PYTHONPATH で渡る箱の Python の Playwright を見るため）。作業場所は空の一時フォルダ
+        argv = sandbox.container_argv(["python3", "-c", _PROBE], workdir=Path(tmp), writable=[Path(tmp)],
+                                      env={"PATH": sandbox.tool_path(), "HOME": tmp, **sandbox._playwright_env()},  # noqa: SLF001
+                                      network="none")
         result = subprocess.run(argv, capture_output=True, text=True, timeout=60, check=False)
     if result.returncode != 0:
         raise RuntimeError((result.stderr or "箱を起こせませんでした")[-300:])
@@ -54,6 +66,12 @@ def evaluate(found: dict) -> dict:
                 "message": f"この担い手（箱）では capture.py は使えません（無いもの: {'、'.join(missing)}）。{_ALTERNATIVE}"}
     return {"state": "ready", "found": found, "missing": [],
             "message": "capture.py に要るもの（playwright・Chrome・ffmpeg）が箱の中にあります。"}
+
+
+def forget() -> None:
+    """機能「箱の Python の Playwright」を入れた・消した・切り替えたあとに、覚えた結果を捨てる。"""
+    with _LOCK:
+        _CACHE.clear()
 
 
 def probe(*, refresh: bool = False) -> dict:

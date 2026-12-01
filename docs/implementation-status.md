@@ -1,5 +1,14 @@
 # 実装状況
 
+## 2026-12-02 箱の Python の Playwright（機能と拡張で導入・更新・削除。capture.py が箱で動く）
+
+- 利用者「Papercraft の capture.py が箱で動かない件、アドオンとして Settings で導入でき、利用できるようにして。画面確認用に入れてなかったっけ？」。答え: 画面確認 ui-verify は **Node の Playwright MCP**（`@playwright/mcp`・ホストの Chrome を `--executable-path` で使う）で、箱の `python3` からは import できない。別に Python 用を入れる必要があった。
+- 既存の機能「Playwright のブラウザ」（`features/playwright_browsers.py`）を広げ、機能 `box-playwright`（Settings → 機能と拡張 →「AI の CLI」）を足した。目録（`BOX_CATALOG`）に **版・url・sha256・大きさを固定**: playwright 1.62.0・greenlet 3.5.5・pyee 13.0.1・typing-extensions 4.16.0（PyPI の wheel）と、ヘッドレス Chromium 151.0.7922.34（revision 1234。Playwright の配布元）。取得は `egress.pinned_stream_sync`（https・固定ホスト・各段を検査）、展開は `android_sdk.safe_extract` を再利用。`playwright install` は走らせない（他の版のブラウザを消す事故の対策）。
+- 置き場は `data/tools/box-playwright`（wheel 約 137MB・ブラウザ約 262MB。取得は約 170MB）。有効なときだけ箱へ読み取り専用でつなぎ、`PYTHONPATH` を渡す（`sandbox._playwright_env`。OpenCode の作業場・サンドボックス・CLI の箱の 3 か所）。`PLAYWRIGHT_BROWSERS_PATH` は渡さず、`site-packages/sitecustomize.py` が Python のプロセスの中だけで専用の browsers を指す（箱の node の E2E が使う ms-playwright とぶつからない）。
+- 画面: 導入・更新（目録と入っている版の差分を見せ、「この版へ更新する」で初めて取得）・無効化・有効化・アンインストール。版と sha256 はエキスパートだけ。自動更新・まとめて導入の対象外。`capture_support` は同じ環境で箱を起こして判定し、入れて有効にすると「使える」になる。
+- 実機（一時の data・ネットワークなしの箱）: `from playwright.sync_api import sync_playwright` が通り、ローカルの HTML の撮影・Papercraft の `capture.py`（雛形の 1 枚）が通った。
+- 試験: `backend/tests/test_box_playwright.py`・`frontend/e2e/settings-box-playwright.spec.ts`。ルート: `ext-box-playwright`・`sbx-box-playwright`。
+
 ## 2026-12-02 スキルの仕組み 段 5（Papercraft を動かす: three.js の版固定・更新ボタン・capture.py の前提）
 
 - 設計は `docs/design-skill-system.md`（11 章の段 5・「段 5 の実装」の注記）。**three.js r187 を管理領域へ版固定で置く**（`skills/assets.py`。取得元は npm の registry 1 つ・registry の sha512 と最初の版の sha256 を照合・読み取り専用・前の 1 版を残して戻せる）。**渡し方**は本体を書き換えず、渡すときに作る写し（`skills/views.py`。雛形の import map の CDN の行を同梱の `assets/vendor/three/` へ・SKILL.md の先頭に案内）。箱の許可リストに cdn は足さない。

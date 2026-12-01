@@ -925,7 +925,7 @@ const FEATURE_CATEGORIES: [string, string, string][] = [
 
 interface AddonState {
   id: string; name: string; summary: string;
-  kind: "npm" | "npm-global" | "pip" | "python-lib" | "managed-script" | "system-browser" | "release-bundle" | "gpu-runtime" | "opencode-plugin" | "opencode-mcp" | "speech-engine" | "playwright-browsers" | "system-packages" | "cpu-llm" | "android-sdk"; route_gated: boolean;
+  kind: "npm" | "npm-global" | "pip" | "python-lib" | "managed-script" | "system-browser" | "release-bundle" | "gpu-runtime" | "opencode-plugin" | "opencode-mcp" | "speech-engine" | "playwright-browsers" | "system-packages" | "cpu-llm" | "android-sdk" | "box-playwright"; route_gated: boolean;
   /** 用途の分類（opencode / runtime / addon / tools）。 */
   category?: string;
   /** 派生（例: Sly-Radiance → radiance）。独立したカードにせず、親のカードの中の切り替えで出す。 */
@@ -943,10 +943,63 @@ interface AddonState {
   install_command?: string; missing_packages?: string[];
   /** Android SDK（コマンドライン）。入っているもの・目録の選択肢・ライセンスの案内。 */
   android_sdk?: AndroidSdkDetail;
+  /** 箱の Python の Playwright。入っている版・目録との版の差分・エキスパート用の版と sha256。 */
+  box_playwright?: BoxPlaywrightDetail;
   /** Playwright のブラウザ。版ごとの置き場と、入っているもの・足りないもの。 */
   components?: PlaywrightComponent[];
   /** ニュースの画像生成: 精度の段（小・中・大）ごとのモデルの導入状況。 */
   model_tiers?: ImagegenTier[];
+}
+
+interface BoxPlaywrightPackage { name: string; version: string; sha256: string; size: number; url?: string }
+interface BoxPlaywrightDetail {
+  installed: boolean; enabled: boolean; root: string; version: string; python_ok: boolean; size_bytes: number;
+  diff: { name: string; from: string; to: string }[]; packages: BoxPlaywrightPackage[]; catalog: BoxPlaywrightPackage[];
+}
+
+/** 箱の Python の Playwright。版の差分を見せてから更新を許可させる。細かい版・sha256 はエキスパートだけ。 */
+function BoxPlaywrightPanel({ detail, busy, updating, onUpdate, onToggle }: {
+  detail: BoxPlaywrightDetail; busy: boolean; updating: boolean; onUpdate: () => void; onToggle: (enable: boolean) => void;
+}) {
+  const expert = useExpert();
+  const mb = (n: number) => `${Math.round(n / 1024 / 1024)}MB`;
+  return (
+    <div data-testid="box-playwright-panel" className="mt-2 space-y-2 rounded-lg bg-zinc-50 p-3 text-xs dark:bg-zinc-800/50">
+      <p data-testid="box-playwright-state" className="text-zinc-600 dark:text-zinc-300">
+        {detail.enabled ? "箱の中の python3 で playwright を使えます（ブラウザはヘッドレスの Chromium）。" : "無効です。箱へは渡していません（ファイルは残してあります）。"}
+        {" "}Playwright {detail.version}
+      </p>
+      {detail.diff.length > 0 && (
+        <div data-testid="box-playwright-diff" className="space-y-1 rounded-lg border border-amber-300 p-2 dark:border-amber-500/40">
+          <p className="font-medium text-amber-800 dark:text-amber-300">新しい版があります。更新すると次の版へそろえます（取得は押したときだけ）。</p>
+          <ul className="space-y-0.5 font-mono text-[11px]">
+            {detail.diff.map((d) => <li key={d.name}>{d.name}: {d.from || "なし"} → {d.to}</li>)}
+          </ul>
+          <button type="button" disabled={busy} onClick={onUpdate}
+            className="min-h-11 rounded-lg bg-accent-600 px-4 text-sm font-medium text-white hover:bg-accent-700 disabled:opacity-40">
+            {updating ? "更新中…" : "この版へ更新する"}
+          </button>
+        </div>
+      )}
+      {detail.enabled && (
+        <button type="button" disabled={busy} onClick={() => onToggle(false)}
+          className="min-h-11 rounded-lg border border-zinc-200 px-3 text-xs font-medium text-zinc-700 hover:bg-zinc-100 disabled:opacity-40 dark:border-zinc-700 dark:text-zinc-300 dark:hover:bg-zinc-800">無効化</button>
+      )}
+      {expert && (
+        <div data-testid="box-playwright-expert" className="space-y-1">
+          <p className="break-all font-mono text-[11px] text-zinc-400">{detail.root}</p>
+          <ul className="space-y-1">
+            {detail.packages.map((p) => (
+              <li key={p.name} className="break-all font-mono text-[11px] text-zinc-500">
+                {p.name} {p.version}（{mb(p.size)}）<span className="block text-zinc-400">sha256 {p.sha256}</span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+      <ExpertHint items={["版と sha256・置き場"]} />
+    </div>
+  );
 }
 
 /** Android SDK の導入欄。ライセンスの同意を画面で見せ、チェックしたときだけ導入を押せる（取得は押したときだけ）。 */
@@ -1535,6 +1588,11 @@ function AddonsSection() {
         {addon.kind === "release-bundle" && addon.requested_enabled ? "起動して復旧" : "有効化"}
       </button>;
     }
+    if (addon.kind === "box-playwright") {
+      // 無効のときだけ前へ出す（更新・無効化はカードの下の欄）
+      return addon.enabled ? null : <button onClick={() => void act(addon, "enable")} disabled={busy}
+        className={`${btn} bg-accent-600 text-white hover:bg-accent-700 disabled:opacity-40`}>有効化</button>;
+    }
     if (addon.managed && releases?.[addon.id]?.update_available) {
       return <button onClick={() => void update(addon)} disabled={busy}
         className={`${btn} bg-accent-600 text-white hover:bg-accent-700 disabled:opacity-40`}>
@@ -1677,6 +1735,10 @@ function AddonsSection() {
                       <AndroidSdkPanel detail={addon.android_sdk} busy={busy || mine(addon)} installing={mine(addon) && jobKind === "install"}
                         onInstall={(body) => void install(addon, body)} />
                     )}
+                    {addon.kind === "box-playwright" && addon.installed && addon.box_playwright && (
+                      <BoxPlaywrightPanel detail={addon.box_playwright} busy={busy || mine(addon)} updating={mine(addon) && jobKind === "update"}
+                        onUpdate={() => void update(addon)} onToggle={(on) => void act(addon, on ? "enable" : "disable")} />
+                    )}
                     {addon.kind === "system-packages" && !addon.installed && addon.install_command && (
                       <p className="mt-2 break-all rounded-lg bg-zinc-100 px-2 py-1.5 font-mono text-[11px] text-zinc-700 dark:bg-zinc-800 dark:text-zinc-300">{addon.install_command}</p>
                     )}
@@ -1720,7 +1782,7 @@ function AddonsSection() {
                                 アンインストールしても保管庫（ソース・重み）は残ります。
                               </p>
                             )}
-                            {addon.managed && !hasUpdate && addon.kind !== "speech-engine" && (
+                            {addon.managed && !hasUpdate && addon.kind !== "speech-engine" && addon.kind !== "box-playwright" && (
                               <button onClick={() => void update(addon)} disabled={busy}
                                 title={addon.kind === "gpu-runtime" ? `${addon.repo ?? "配布元"} の最新リリースへ更新します` : ["pip", "python-lib"].includes(addon.kind) ? "PyPI の最新版へ更新します"
                                   : addon.kind === "managed-script" ? "配布元の最新のソースへ更新します"
