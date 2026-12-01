@@ -5,11 +5,11 @@
 地図に無いルート（ゲートウェイの呼び出し元・MCP の道具・通知の種類・外部への出口・tmux への送り込み）は `backend/tests/test_route_map.py` が落とす。`./deck.sh route-verify` は、地図がコードの実際（実在・逆向き・守りの裏付け・地図の外の出口）と合っているかも確かめる。
 秘密（鍵の値）は書かない。「どこに保存されるか」だけを書く。
 
-- ルート: 151 本、ノード: 54 個
+- ルート: 154 本、ノード: 54 個
 
 ## 検証の結果（`./deck.sh route-verify`）
 
-- 検査 858 件: 合格 858・既知の不合格 0・新しい不合格 0
+- 検査 875 件: 合格 875・既知の不合格 0・新しい不合格 0
 - 守りなしのルート: `dev-test-run`
 
 | 検査 | 合格 | 既知の不合格 | 新しい不合格 |
@@ -17,11 +17,11 @@
 | `egress_call_internal_only` | 10 | 0 | 0 |
 | `egress_internal_only` | 26 | 0 | 0 |
 | `gateway_caller_exists` | 5 | 0 | 0 |
-| `guard` | 356 | 0 | 0 |
+| `guard` | 362 | 0 | 0 |
 | `llm_call_is_mapped` | 14 | 0 | 0 |
 | `mcp_tool_exists` | 47 | 0 | 0 |
 | `notify_kind_exists` | 23 | 0 | 0 |
-| `owner_exists` | 377 | 0 | 0 |
+| `owner_exists` | 388 | 0 | 0 |
 
 ## 守りの印（guards）
 
@@ -317,7 +317,7 @@ flowchart LR
 | `nx-team-run` | backend（FastAPI） | 作業フォルダ（Nexarch の担当の作業場所。/data1tb・/data2tb の中） | subprocess | チームのタスクをヘッドレスの CLI（claude・codex・opencode）で 1 回実行し、JSON の行から進み具合・報告・使用量・上限を板へ（LLM なし） | `audit` `path_check` `no_secrets` | `backend/app/commander/team_runner.py` | shell なし・最小の環境（PATH・HOME・LANG など）＋アカウントの設定フォルダ・出力は一時ファイル（上限 50MB）・2 時間で打ち切り・止められる。本文・出力はログに出さない。監査ログは担当・CLI・終了コード・時間・上限かだけ |
 | `nx-team-zen` | 鍵の保存（暗号化・0600） | OpenCode（serve・実行） | file | AI チームの担い手が OpenCode（Zen・Go）のモデル（opencode-go/glm-5.3 など）のとき、Zen の鍵を OpenCode へ渡し、OpenCode が opencode.ai へ直接つなぐ | `no_secrets` | `backend/app/commander/team_runner.py`<br>`backend/app/integrations/opencode/zen.py` | ゲートウェイを通らない（外部へ直結）。鍵は箱なら 0600 の --env-file（使い終わったら消す）、ホストなら子の環境変数だけ。argv・ログに出さない。コンソール（TUI）では断る（鍵を渡す道が無い）。2026-11-28 本番で GLM をチームに当てようとして欠けが分かった |
 | `nx-team-box` | backend（FastAPI） | CLI の箱（Nexarch の Claude・Codex。ネットワークなし） | subprocess | Nexarch の担い手・チームリーダーの Claude・Codex は、ネットワークの無い podman の箱で動かす（作業場の写しだけ・ログインの写しだけ・依存は読み取り専用・API キーなし）。箱を切る設定は無い（箱の外で使うならターミナルから開く） | `path_check` `no_secrets` `loopback` | `backend/app/maintenance/cli_box.py`<br>`backend/app/maintenance/box_forward.py`<br>`backend/app/commander/team_runner.py` | 箱は --network none。外へは Unix ソケット 1 本（許可リスト proxy）、ControlDeck へは実行ごとの中継のソケットだけ。data 全体・~/.ssh・gh・他の作業場は見えない（cli_box.guard が起動前に検査）。ログインは .credentials.json・auth.json などの定額のログインだけを実行ごとの HOME へ写し、更新されたら元へ書き戻す。読み取りの担い手は作業場を読み取り専用でつなぐ |
-| `box-egress` | CLI の箱（Nexarch の Claude・Codex。ネットワークなし） | 外向きの許可リスト proxy（egress_proxy。CLI の種類ごと） | relay | 箱の CLI の外向きの通信の唯一の道。CONNECT の宛先ホストを CLI の種類ごとの許可リスト（Claude: api.anthropic.com・claude.ai・platform.claude.com・console.anthropic.com、Codex: api.openai.com・chatgpt.com・auth.openai.com、OpenCode: opencode.ai）と照らし、許可外は 403 で断って記録する | `audit` `no_secrets` `loopback` | `backend/app/maintenance/egress_proxy.py`<br>`backend/app/maintenance/cli_box.py` | 443 だけ・IP 直指定と平文 HTTP は断る・名前の解決結果がすべて公開アドレスのときだけ通す（許可した名前が LAN を指しても断る）・TLS の中身は見ない。断った宛先は egress/denied.jsonl（0600）に残る。計測・エラー送信の宛先は許可しない（箱の環境で出させない） |
+| `box-egress` | CLI の箱（Nexarch の Claude・Codex。ネットワークなし） | 外向きの許可リスト proxy（egress_proxy。CLI の種類ごと） | relay | 箱の CLI の外向きの通信の唯一の道。CONNECT の宛先ホストを CLI の種類ごとの許可リスト（Claude: api.anthropic.com・claude.ai・platform.claude.com・console.anthropic.com、Codex: api.openai.com・chatgpt.com・auth.openai.com、OpenCode: opencode.ai）と照らし、許可外は 403 で断って記録する | `audit` `no_secrets` `loopback` | `backend/app/maintenance/egress_proxy.py`<br>`backend/app/maintenance/cli_box.py` | 443 だけ・IP 直指定と平文 HTTP は断る・名前の解決結果がすべて公開アドレスのときだけ通す（許可した名前が LAN を指しても断る）・TLS の中身は見ない。断った宛先は egress/denied.jsonl（0600）に残る。計測・エラー送信の宛先は許可しない（箱の環境で出させない）。スキルごとの許可（grants.egress。設計書 9 章）は、そのスキルを渡した実行専用の proxy にだけ足す（全体の PROFILES は変えない・既定は何も足さない） |
 | `box-relay-cli` | CLI の箱（Nexarch の Claude・Codex。ネットワークなし） | ControlDeck の MCP サーバー | relay | 箱の Claude・Codex が ControlDeck の道具・チームリーダーの口を呼ぶ道（実行ごとの中継を Unix ソケットで）。本物の token は箱の外の中継だけが持つ。ops の道具は作業場に ops を付けたときだけ（既存の仕組み） | `auth` `approval` `no_secrets` `loopback` | `backend/app/maintenance/sandbox_gateway.py`<br>`backend/app/maintenance/cli_box.py`<br>`backend/app/commander/team_runner.py` | 担い手は MCP_ALLOWED_TOOLS だけ、リーダーはリーダーの口だけ（それ以外のパスは 403）。箱から来た Authorization は捨てる |
 | `nx-team-git` | backend（FastAPI） | 作業フォルダ（Nexarch の担当の作業場所。/data1tb・/data2tb の中） | subprocess | 上限で止まった担当の作業フォルダの変更（git status --short・git diff --stat）を引き継ぎの本文のために読む | `path_check` `no_secrets` | `backend/app/commander/team_runner.py`<br>`backend/app/commander/team_dispatch.py` | shell なし・引数は固定・15 秒・読むだけ。git が無い・リポジトリでなければ省く |
 | `nx-team-handoff-inject` | backend（FastAPI） | Nexarch のコンソール（Claude・Codex・OpenCode の CLI） | tmux | 上限で止まったタスクを次の候補（画面のコンソール）へ、引き継ぎの文を付けて送り直す。待ちのタスクを空いた担当へ自動で送る（配り手） | `audit` | `backend/app/commander/team_dispatch.py`<br>`backend/app/commander/teams.py` | 同時に走らせる数・担い手ごとに 1 つ・担当ファイルの重なり・ローカルの同時の数の決まりの範囲だけ |
@@ -456,23 +456,28 @@ flowchart LR
 | `notify-webpush` | 通知の入口（notify_event） | Web Push（Apple・Google の push service） | egress | Web Push（RFC 8291 暗号化・VAPID）。利用者ごとの設定・お休みモードを通ってから | `approval` `ssrf_guard` `no_secrets` | `backend/app/alerts/events.py`<br>`backend/app/alerts/webpush.py` | 送り先は既知の push service だけ。通知の文は Apple・Google の中継を通るので短く、秘密を載せない |
 | `notify-channels` | backend（FastAPI） | Discord・Slack・メール | egress | 通知チャンネル（Discord・Slack・メール）への送信 | `approval` `no_secrets` `ssrf_guard` | `backend/app/alerts/notify.py`<br>`backend/app/alerts/router.py` | 送り先の URL・認証は暗号化して保存（保存は alerts/router.py）。Webhook の出口は egress.guarded_client: 内部のアドレス（ループバック・LAN・メタデータ）へは出ず、LAN の機器へ送るときだけ管理者が設定 egress.lan_allowed_hosts に書く。リダイレクトは辿らない。秘密の会話のスコープでは止まる |
 
-### 箱（開発用の作業場）とホストの中継（14 本）
+### 箱（開発用の作業場）とホストの中継（17 本）
 
 ```mermaid
 flowchart LR
   frontend["画面（frontend / React）"]
   backend["backend（FastAPI）"]
+  egress_proxy["外向きの許可リスト proxy（egress_proxy。CLI の種類ごと）"]
+  skill_store["導入したスキルの置き場（data/skills/versions と、台本を除いた写し delivered）"]
+  gateway["LLM ゲートウェイ（/api/v1/llm/v1）"]
   test_harness["テスト管理ハーネス（tools/testharness。囲い・掃除・台帳。./deck.sh tests）"]
   host_systemd["systemd・Podman・ホストの CLI"]
   skill_quarantine["スキルの隔離の置き場（data/skills/quarantine。許可までスキルの置き場へ入れない）"]
   skill_box["スキルの試しの箱（検査用の使い捨て。ネットワークなし・おとりの秘密だけ・読み取り専用のスキル）"]
-  skill_store["導入したスキルの置き場（data/skills/versions と、台本を除いた写し delivered）"]
   sandbox_box["箱の OpenCode（sandbox）"]
   cli_box["CLI の箱（Nexarch の Claude・Codex。ネットワークなし）"]
   sandbox_relay["箱の中継（sandbox_gateway）"]
   mcp["ControlDeck の MCP サーバー"]
   host_usb["ホストの USB 機器（/sys と /dev）と usbmuxd のソケット"]
   frontend -->|"sbx-ops-level (api)"| backend
+  egress_proxy -->|"skills-watch-egress (file)"| skill_store
+  gateway -->|"skills-watch-gate (file)"| skill_store
+  frontend -->|"skills-watch-ui (api)"| backend
   test_harness -->|"dev-test-run (subprocess)"| host_systemd
   backend -->|"skills-folder-intake (file)"| skill_quarantine
   backend -->|"skills-scan-box (subprocess)"| skill_box
@@ -491,6 +496,9 @@ flowchart LR
 | id | from | to | channel | 流れるもの | guards | owner | 備考 |
 |---|---|---|---|---|---|---|---|
 | `sbx-ops-level` | 画面（frontend / React） | backend（FastAPI） | api | 作業場の本番の道具の段階（付けない・読むだけ・読む + 操作）を管理者が切り替える | `auth` `audit` `approval` | `backend/app/integrations/opencode/router.py`<br>`backend/app/maintenance/workspaces.py`<br>`backend/app/maintenance/sandbox.py` | settings.manage だけ（監査 opencode.workspace.ops）。箱の中の AI は呼べない。変えると古い設定の中継を止め、次の利用で今の段階で起こし直す |
+| `skills-watch-egress` | 外向きの許可リスト proxy（egress_proxy。CLI の種類ごと） | 導入したスキルの置き場（data/skills/versions と、台本を除いた写し delivered） | file | 箱が断った宛先（egress/denied.jsonl）と、その実行に渡していたスキルを結んで記録する（段 7。専用の proxy の実行は run で、共有の proxy は実行の間の時刻で）。診断の「スキル」欄・ホームの要対応へ出す | `audit` `no_secrets` | `backend/app/skills/watch.py`<br>`backend/app/maintenance/cli_box.py`<br>`backend/app/maintenance/egress_proxy.py` | 宛先は host だけ記録（本文は見ない）。同じ種類・同じスキルは 1 行にまとめ、既読にできる。監査 skill.block。実行は止めない（止めるのは無効・全部止めるスイッチ） |
+| `skills-watch-gate` | LLM ゲートウェイ（/api/v1/llm/v1） | 導入したスキルの置き場（data/skills/versions と、台本を除いた写し delivered） | file | 守る資料の関所（content_guard・skill の本文の関所）が断った実行で使われていたスキルに印を付ける（段 7。因果は断定せず「この実行で使われていた」とだけ出す） | `audit` `content_fingerprint` | `backend/app/skills/watch.py`<br>`backend/app/models_mgmt/content_guard.py`<br>`backend/app/skills/serve.py`<br>`backend/app/skills/delivery.py` | 新しい関所は足さない（関所は道の側にある）。ここは断った事実と、動いていた実行のスキルを結ぶだけ。監査 skill.block |
+| `skills-watch-ui` | 画面（frontend / React） | backend（FastAPI） | api | 診断の「スキル」欄・要対応（既読）・導入済みの再検査・外のスキルを全部止めるスイッチ（確認つき）。ハッシュの不一致の自動無効も知らせに出る（段 7） | `auth` `audit` | `backend/app/skills/router.py`<br>`backend/app/skills/watch.py`<br>`backend/app/diagnostics/router.py`<br>`backend/app/alerts/home_notice.py` | 監査 skill.kill_switch・skill.rescan・skill.block。再検査は静的だけ（検査の決まりの版が変わったとき起動時に 1 回・診断のボタン）。外のスキルが不合格になったら自動で無効にする（同梱は知らせるだけ） |
 | `dev-test-run` | テスト管理ハーネス（tools/testharness。囲い・掃除・台帳。./deck.sh tests） | systemd・Podman・ホストの CLI | subprocess | 試験（backend の pytest・画面の E2E）を systemd の scope（cdtest-<run_id>）で囲んで流し、終わりに scope の中を全部止める。残り物（親を失った試験のプロセス・消えた一時の置き場）の掃除。結果は台帳（SQLite）へ | **なし** | `tools/testharness/testharness/cordon.py`<br>`tools/testharness/testharness/sweep.py`<br>`testharness.toml` | 掃除は本番・常駐（systemd の service・app-strata・Noesis-linux）を止めない（sweep.classify の 1 か所で判定）。subprocess は配列引数（shell=True なし）。外へは出ない（標準ライブラリだけ・pip しない）。2026-12-01 pytest が 22.7 時間止まったまま・egress_proxy が 12 本残った件から |
 | `skills-folder-intake` | backend（FastAPI） | スキルの隔離の置き場（data/skills/quarantine。許可までスキルの置き場へ入れない） | file | 手元のフォルダのスキルの取り込み（Files の許可ルートの中のフォルダを、隔離の置き場へ写してから検査する。守る資料として扱い、外へは送らない） | `path_check` `approval` `audit` | `backend/app/skills/sources.py`<br>`backend/app/skills/registry.py`<br>`backend/app/skills/router.py`<br>`backend/app/files/service.py` | files.service.resolve（許可ルート・拒否の場所・symlink の解決）で検証し、直下に SKILL.md・ファイル数と大きさの上限・管理領域は不可。写しは symlink をたどらず（検査が symlink を不合格にする）、確かめた指紋と違えば取り込まない。精密検査（クラウドの CLI）は対象外・LLM はローカルのモデルだけ。監査 skill.add・skill.approve |
 | `skills-scan-box` | backend（FastAPI） | スキルの試しの箱（検査用の使い捨て。ネットワークなし・おとりの秘密だけ・読み取り専用のスキル） | subprocess | 取り込んだスキルの台本を、ネットワークの無い podman の箱で --help と引数なしで 1 回ずつ動かし、strace で通信・おとりの秘密・HOME への書き込みを見る（検査のため。Job） | `path_check` `loopback` `audit` | `backend/app/skills/scan/box.py`<br>`backend/app/skills/checks.py`<br>`backend/app/maintenance/sandbox.py` | 箱は --network none・cap-drop all・no-new-privileges・プロセス 128・メモリ 1GB・1 本 20 秒。スキルは読み取り専用、HOME は使い捨てでおとりだけ。箱の所見は単独では要確認止まり（scan/combine.py）。監査 skill.scan_box |

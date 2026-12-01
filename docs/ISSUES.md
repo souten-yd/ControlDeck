@@ -9,11 +9,18 @@
 
 ---
 
-## [未対応] 複数の Noesis の役割が読めない（つなぎの鍵 scope=link は /replication/status を 403）（根本）（2026-12-01）
+## [未対応・判断待ち] OpenCode の pod へ台本つきで渡したスキルは、外への通信の許可リストが効かない（2026-12-02）
+- **経緯**: スキル段 7（#847）で、箱の Claude・Codex はスキルを渡した実行ごとに専用の proxy（許可した宛先だけ）を通すようにした。OpenCode（AI アシスタント・作業場）の pod は pasta `-T <中継>` の構えで、**インターネットへ直接出られる**（2026-12-02 に同じ設定の使い捨て pod から 1.1.1.1:443 へつながることを確かめた）。これは意図した構え（HANDOFF-opencode-dev-environment の方式の比較: Zen・Go の API へ直接つなぐため。守る資料・秘密は pod に見せない）。
+- **状況**: OpenCode へ**台本つき**で渡したスキルは、許可していない宛先へも出られ、断った宛先の検知も効かない。守る資料・秘密は pod に無いので漏れる物は限られる。要確認のスキルは既定で台本を渡さない（台本なしなら害は小さい）。
+- **対処の案**: ① OpenCode へは、合格のスキルでも台本を渡さない既定にする（利用者が明示したときだけ） ② OpenCode の pod も egress_proxy を通す構えへ（Zen・Go の宛先を許可リストに入れる。会話の遅れと設定の手間を測ってから） ③ このまま（守る資料・秘密が無いので受け入れる）。利用者に選んでもらう。
+- **担当**: Claude（決まったら実装）。
+
+## [対応済み] 複数の Noesis の役割が読めない（つなぎの鍵 scope=link は /replication/status を 403）（根本）（2026-12-01）
 - **経緯**: 複数の Noesis への対応（feat/multi-noesis）の実機の確認で、本番のつなぎの鍵で `/replication/status` を呼ぶと 403（Noesis の `peer_user` は scope=peer だけを通す）。`/health` は版と platform を返すが役割・世代・cluster_id は返さない。
 - **状況**: ControlDeck は役割が読めないつなぎ先を「単独（従来どおり 1 台の正本）」として扱うので、1 台の運用は壊れない。2 台（正本と写し）の使い分け・昇格の追従は、役割が読めるまで働かない。
 - **対処**: 次の手は Noesis 側で、scope=link の鍵にも `GET /replication/status`（読むだけ・中身なし）を許す（または `/health` に role・epoch・cluster_id・latest を足す）。入ったら ControlDeck は変更なしで働く（`news/hub_route.probe`）。
 - **担当**: Claude（Noesis のリポジトリ）。
+- **結果（2026-12-02）**: Noesis 0.2.8（R3・#138）で scope=link にも `GET /replication/status` を許した（読むだけ・役割・世代・cluster_id・latest・platform・version）。
 
 ## [対応済み・一部残り] main でも落ちる E2E（端末・ワークフロー・アプリの組み立て・ログ）（根本）（2026-12-01）
 - **経緯**: ホームの作り直し 段 4（#824）の全体の E2E で 45 件落ちた。そのうち 6 つの spec を origin/main でも流し、同じ 23 件が落ちると分かった。2026-12-01（fix/e2e-main-failures）に、負荷の低いとき（load 1 前後）に対象 39 spec・98 件を 1 回流して顔ぶれを固め（43 件落ち・6 件 skip・49 件合格）、spec ごとに切り分けた。

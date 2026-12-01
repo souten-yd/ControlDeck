@@ -651,6 +651,26 @@ def _auto_disable(skill_id: str, reason: str) -> None:
     installed[skill_id] = record
     _write_state({**state, "installed": installed})
     logger.error("skillの中身が導入時と違うため無効にしました: %s（%s）", skill_id, reason)
+    if reason == "integrity":
+        from app.skills import watch
+
+        try:
+            watch.note_integrity(skill_id)       # 知らせ・監査 skill.block（段 7）
+        except Exception:  # noqa: BLE001
+            logger.exception("自動無効の検知を記録できませんでした")
+
+
+def kill_switch() -> dict:
+    """「外から入れたスキルを全部止める」スイッチ（同梱は止めない）。"""
+    raw = _read_state().get("kill_switch")
+    return {"on": bool(raw.get("on")), "at": str(raw.get("at") or ""), "by": str(raw.get("by") or "")} if isinstance(raw, dict) else {"on": False, "at": "", "by": ""}
+
+
+@_mutating
+def set_kill_switch(on: bool, by: str = "") -> dict:
+    state = _read_state()
+    _write_state({**state, "kill_switch": {"on": bool(on), "at": _now(), "by": by}})
+    return kill_switch()
 
 
 @_mutating
@@ -739,9 +759,16 @@ def status(skill_id: str) -> dict:
         "scan": record.get("scan") or {},
         "approved_by": str(record.get("approved_by") or ""),
         "grants": record.get("grants") or {},
+        "egress_candidates": _candidates(entry.id) if present else [],
         "disabled_reason": str(record.get("disabled_reason") or ""),
         "effective": present and bool(record.get("enabled")) and readiness["state"] == "ready" and check != "mismatch",
     }
+
+
+def _candidates(skill_id: str) -> list[str]:
+    from app.skills import watch
+
+    return watch.candidate_hosts(skill_id)
 
 
 def _readiness(entry: catalog.SkillEntry, path: Path | None) -> dict[str, object]:
@@ -771,7 +798,8 @@ def enabled_paths(agent: str = "opencode", only: set[str] | None = None) -> list
 
 
 @_mutating
-def set_grants(skill_id: str, *, scope: list[str] | None = None, scripts: bool | None = None) -> dict:
+def set_grants(skill_id: str, *, scope: list[str] | None = None, scripts: bool | None = None,
+               egress: list[str] | None = None) -> dict:
     """導入済みスキルの許可の範囲（担い手・台本も渡すか）を変える。検査はやり直さない（範囲を狭める・広げるだけ）。
     台本を渡す許可は、検査の判定が不合格のものには付けられない。"""
     entry = _entry(skill_id)
@@ -787,6 +815,11 @@ def set_grants(skill_id: str, *, scope: list[str] | None = None, scripts: bool |
     if scripts and (record.get("scan") or {}).get("verdict") == "不合格":
         raise SkillError("不合格の検査結果のスキルには台本を渡せません")
     record["grants"] = {"scope": chosen, "scripts": bool(current.get("scripts")) if scripts is None else bool(scripts)}
+    from app.skills import watch
+
+    hosts = list(current.get("egress") or []) if egress is None else watch.clean_hosts(egress)     # 外への通信の許可（既定は何も足さない）
+    if hosts:
+        record["grants"]["egress"] = hosts
     installed[entry.id] = record
     _write_state({**state, "installed": installed})
     return status(entry.id)

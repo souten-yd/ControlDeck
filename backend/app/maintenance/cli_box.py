@@ -89,6 +89,27 @@ def egress_socket(profile: str) -> Path:
     return egress_dir() / profile / f"{egress_version(profile)}.sock"
 
 
+def run_egress_unit(run_id: str) -> str:
+    """スキルごとの許可があった実行だけに起こす専用の proxy の unit 名。"""
+    return f"cd-cli-egress-run-{_place()}-{run_id}"
+
+
+def ensure_run_egress(profile: str, run_id: str, extra: list[str]) -> Path:
+    """この実行専用の許可リスト proxy（CLI の種類ごとの許可 + この実行に渡したスキルが許可された宛先 extra）。
+    全体の PROFILES へは足さない。実行が終わったら cleanup が止める。断った記録には run が付く（スキルへ正確に結ぶため）。"""
+    unit = run_egress_unit(run_id)
+    folder = egress_dir() / f"run-{run_id}"
+    sock = folder / "proxy.sock"
+    folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+    _systemd_run(unit, [sys.executable, "-m", "app.maintenance.egress_proxy", "--profile", profile, "--uds", str(sock),
+                        "--log", str(denied_log()), "--extra", ",".join(extra), "--run", run_id], rw=egress_dir())
+    for _ in range(40):
+        if _connectable(sock):
+            return sock
+        time.sleep(0.25)
+    raise BoxError(f"外向きの proxy が起動しませんでした（journalctl --user -u {unit}）: {_unit_tail(unit)}")
+
+
 def _connectable(path: Path) -> bool:
     probe = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
     probe.settimeout(2)
@@ -167,6 +188,8 @@ def sweep_stale() -> None:
             if alive.returncode != 0 or alive.stdout.strip():
                 continue
             _stop_unit(f"cd-cli-relay-{run.name}")
+            _stop_unit(run_egress_unit(run.name))
+            shutil.rmtree(egress_dir() / f"run-{run.name}", ignore_errors=True)
             shutil.rmtree(run, ignore_errors=True)
         except OSError:
             continue
@@ -288,6 +311,9 @@ class Run:
     # 許可したスキルを渡すか（段 4）。False（既定）= 渡さない・None = 範囲に cli_box がある全部・集合 = その id だけ（Nexarch の役割ごと）
     skills: bool | set[str] | None = False
     skill_context: dict | None = None
+    skill_ids: list[str] = field(default_factory=list)       # この実行に実際に渡したスキル（段 7: 断った宛先・関所の断りを結ぶ）
+    extra_hosts: list[str] = field(default_factory=list)     # そのスキルが許可された外への宛先（この実行の proxy にだけ足す）
+    _finished: bool = False
 
     def __post_init__(self) -> None:
         if self.cli_id not in PROFILE_OF:
@@ -307,6 +333,7 @@ class Run:
         self.config_dir = self.home / (".claude" if self.cli_id == "claude" else ".codex")
         self.source = login_source(self.cli_id, self.account_env) if self.cli_id in LOGIN_FILES else None
         self._relay = False
+        self.started = time.time()
 
     def relay_url(self, api: str) -> str:
         """箱の中の CLI が呼ぶ ControlDeck の口（中継。本物のトークンは箱の外の中継が付ける）。"""
@@ -360,9 +387,10 @@ class Run:
             settings = self.config_dir / "settings.json"
             settings.write_text(json.dumps({"disableSkillShellExecution": True}), encoding="utf-8")
         names = {path.name for path in placed}
-        delivery.record_use(self.cli_id, self.id, [item for item in given
-                                                    if any(n in names for n, _f in delivery.skill_folders(item.path, item.skill_id))],
-                            context=self.skill_context)
+        used = [item for item in given if any(n in names for n, _f in delivery.skill_folders(item.path, item.skill_id))]
+        self.skill_ids = [item.skill_id for item in used]
+        self.extra_hosts = sorted({host for item in used for host in item.egress})
+        delivery.record_use(self.cli_id, self.id, used, context=self.skill_context)
         return placed
 
     def finish(self, command: list[str], *, exe: str, env: dict[str, str] | None = None,
@@ -379,10 +407,10 @@ class Run:
     def _finish(self, command, *, exe, env, writable_files, readonly_extra):
         from app.integrations.opencode import provider
 
-        egress = ensure_egress(self.profile)
+        skill_dirs = self.stage_skills()               # 先に渡すスキルを決める（許可された宛先で、この実行の proxy が変わる）
+        egress = ensure_run_egress(self.profile, self.id, self.extra_hosts) if self.extra_hosts else ensure_egress(self.profile)
         if self.source is not None:
             stage_login(self.cli_id, self.source, self.config_dir, self.account_env)
-        skill_dirs = self.stage_skills()
         forwarder = self.sock_dir / "box_forward.py"
         shutil.copyfile(Path(__file__).with_name("box_forward.py"), forwarder)
         mappings = ["--map", f"{EGRESS_PORT}={egress}"]
@@ -438,6 +466,16 @@ class Run:
             write_back_login(self.cli_id, self.source, self.config_dir)
         if self._relay:
             _stop_unit(self.relay_unit)
+        if self.extra_hosts:
+            _stop_unit(run_egress_unit(self.id))
+            shutil.rmtree(egress_dir() / f"run-{self.id}", ignore_errors=True)
+        if self.skill_ids and not self._finished:
+            from app.skills import watch
+
+            watch.collect_egress(self.skill_ids, run=self.id, profile=self.profile, started=self.started, agent=self.cli_id,
+                                 dedicated=bool(self.extra_hosts))
+            watch.end_run(self.cli_id, self.id)
+        self._finished = True
         shutil.rmtree(self.dir, ignore_errors=True)
         if self.dir.exists():     # 箱が作ったマウントの足場（subuid の持ち主）は、箱の uid の名前空間で消す
             subprocess.run([podman, "unshare", "rm", "-rf", str(self.dir)], capture_output=True, timeout=60, check=False)

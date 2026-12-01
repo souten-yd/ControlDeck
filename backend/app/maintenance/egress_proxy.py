@@ -73,8 +73,21 @@ def parse_target(raw: str) -> tuple[str, int] | None:
     return host, int(port)
 
 
-def decide(profile: str, raw_target: str) -> tuple[bool, str, tuple[str, int] | None]:
-    """（通すか, 理由, (host, port)）。"""
+def parse_extra(raw: str) -> frozenset[str]:
+    """`--extra a.example,b.example`（スキルごとの許可。docs/design-skill-system.md 9 章）。名前だけ・ワイルドカードや IP は受けない。"""
+    hosts: set[str] = set()
+    for item in raw.split(","):
+        item = item.strip().lower().rstrip(".")
+        if not item:
+            continue
+        if parse_target(f"{item}:443") is None:
+            raise ValueError(f"許可できない宛先です: {item[:80]}")
+        hosts.add(item)
+    return frozenset(hosts)
+
+
+def decide(profile: str, raw_target: str, extra: frozenset[str] = frozenset()) -> tuple[bool, str, tuple[str, int] | None]:
+    """（通すか, 理由, (host, port)）。extra はこの実行に渡したスキルが許可された宛先（PROFILES の許可に足して使う）。"""
     allowed = PROFILES.get(profile)
     if allowed is None:
         return False, "unknown-profile", None
@@ -84,7 +97,7 @@ def decide(profile: str, raw_target: str) -> tuple[bool, str, tuple[str, int] | 
     host, port = target
     if port not in ALLOWED_PORTS:
         return False, "port-not-allowed", target
-    if host not in allowed:
+    if host not in allowed and host not in extra:
         return False, "host-not-allowed", target
     return True, "allowed", target
 
@@ -107,8 +120,8 @@ def public_addresses(infos: list) -> list[str]:
 class Recorder:
     """断った宛先の記録（JSON の行・上限を超えたら古い半分を捨てる）。許可は数だけ持つ。"""
 
-    def __init__(self, profile: str, path: Path | None) -> None:
-        self.profile, self.path = profile, path
+    def __init__(self, profile: str, path: Path | None, run: str = "") -> None:
+        self.profile, self.path, self.run = profile, path, run
         self.allowed = 0
         self.denied = 0
 
@@ -120,8 +133,10 @@ class Recorder:
         logger.info("deny profile=%s reason=%s target=%s", self.profile, reason, target[:120])
         if self.path is None:
             return
-        row = json.dumps({"ts": round(time.time(), 1), "profile": self.profile, "reason": reason,
-                          "target": target[:200]}, ensure_ascii=False)
+        data = {"ts": round(time.time(), 1), "profile": self.profile, "reason": reason, "target": target[:200]}
+        if self.run:
+            data["run"] = self.run        # この proxy を専用に起こした実行（スキルごとの許可があるとき）。どのスキルを渡した実行かを結べる
+        row = json.dumps(data, ensure_ascii=False)
         try:
             self.path.parent.mkdir(parents=True, exist_ok=True)
             if self.path.exists() and self.path.stat().st_size > LOG_MAX_BYTES:
@@ -151,7 +166,7 @@ async def _pipe(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> N
             pass
 
 
-def make_handler(profile: str, recorder: Recorder, *, resolver=None):
+def make_handler(profile: str, recorder: Recorder, *, resolver=None, extra: frozenset[str] = frozenset()):
     """接続ごとの処理。resolver は試験で名前の解決を差し替える（getaddrinfo の戻りと同じ形）。"""
     active = {"n": 0}
 
@@ -189,7 +204,7 @@ def make_handler(profile: str, recorder: Recorder, *, resolver=None):
                 recorder.record("deny", "not-connect", line)
                 await deny(writer, "403 Forbidden")
                 return
-            ok, reason, target = decide(profile, parts[1])
+            ok, reason, target = decide(profile, parts[1], extra)
             if not ok or target is None:
                 recorder.record("deny", reason, parts[1])
                 await deny(writer, "403 Forbidden")
@@ -231,9 +246,10 @@ def make_handler(profile: str, recorder: Recorder, *, resolver=None):
 
 
 async def serve(profile: str, *, uds: Path | None = None, host: str = "127.0.0.1", port: int = 0,
-                log: Path | None = None, resolver=None) -> asyncio.AbstractServer:
-    recorder = Recorder(profile, log)
-    handler = make_handler(profile, recorder, resolver=resolver)
+                log: Path | None = None, resolver=None, extra: frozenset[str] = frozenset(),
+                run: str = "") -> asyncio.AbstractServer:
+    recorder = Recorder(profile, log, run)
+    handler = make_handler(profile, recorder, resolver=resolver, extra=extra)
     server = await _start(handler, uds=uds, host=host, port=port)
     server.recorder = recorder  # type: ignore[attr-defined]
     return server
@@ -281,7 +297,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--profile", required=True, choices=sorted(PROFILES))
     parser.add_argument("--uds", required=True)
     parser.add_argument("--log", default="")
+    parser.add_argument("--extra", default="", help="この実行に渡したスキルが許可された宛先（カンマ区切り。実行ごとの proxy だけ）")
+    parser.add_argument("--run", default="", help="この proxy を専用に起こした実行の ID（断った記録に残す）")
     args = parser.parse_args(argv)
+    extra = parse_extra(args.extra)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
     procguard.restore_default_signals()
     parent = os.getppid()
@@ -289,7 +308,7 @@ def main(argv: list[str] | None = None) -> int:
 
     async def run() -> None:
         uds = Path(args.uds)
-        server = await serve(args.profile, uds=uds, log=Path(args.log) if args.log else None)
+        server = await serve(args.profile, uds=uds, log=Path(args.log) if args.log else None, extra=extra, run=args.run)
         stop = asyncio.Event()
         loop = asyncio.get_running_loop()
 

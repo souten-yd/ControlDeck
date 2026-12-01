@@ -135,6 +135,11 @@ async def lifespan(app: FastAPI):
     from app.diagnostics import recorder as diagnostics_recorder
     from app.models_mgmt import content_guard
 
+    if machine_wide:
+        from app.skills import watch as skills_watch
+
+        skills_watch.rescan_in_background()   # 検査の決まりの版が変わっていたら、導入済みのスキルを 1 回だけ静的に再検査する（段 7）
+
     content_guard._rebuild_bg()   # クラウド行きの要求を照らす守るデータの指紋を、起動時に裏で作る（スレッド）
 
     tasks = [
