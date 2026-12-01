@@ -9,6 +9,12 @@
 
 ---
 
+## [未対応] main でも落ちる E2E（端末・ワークフロー・アプリの組み立て・ログ）（根本）（2026-12-01）
+- **経緯**: ホームの作り直し 段 4（#824）の全体の E2E で 45 件落ちた。そのうち 6 つの spec（alert-log-error・application-builder-build・log-redaction・terminal-ime・workflow-control-nodes・workflow-data-nodes）を **origin/main でも流し、同じ 23 件が落ちる**（7 件合格）ことを確かめた（段 4 の変更とは無関係）。
+- **状況**: ほかに workflow-*・application-builder-*・addon-*・app-long-running-layout・terminal-automation・terminal-v2-lab・totp-policy・assistant-claude-layout・assistant-team-conversation も落ちる（main での再現は totp-policy・assistant-claude-layout の 390px のみ確認）。マシンの負荷（同時に別の試験が走っていた・load 3.2〜3.6）が効いている可能性もあるが、未切り分け。
+- **対処**: 未。負荷の低いときに main で全体を 1 回流して顔ぶれを固め、spec ごとに古さか不具合かを分けて直す（#822 と同じ進め方）。
+- **担当**: Claude。
+
 ## [対応済み・一部残り] main でも落ちる E2E が 5 件ある（根本）（2026-12-01）
 - **経緯**: ホームの作り直し 段 2（#819）のレビューで、全体の E2E の失敗を main（v0.238 の後）と比べて分かった。ホームの変更とは無関係。
 - **原因（5 件とも試験の古さ。画面・backend の不具合ではなかった）**:
