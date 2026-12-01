@@ -38,6 +38,7 @@ from typing import ParamSpec, TypeVar
 
 from app.config import data_dir
 from app.skills import catalog, fetch, scan
+from app.skills.scan import combine
 
 _LOCK = threading.RLock()
 logger = logging.getLogger(__name__)
@@ -191,7 +192,22 @@ def _summary(report: scan.Report) -> dict:
     counts: dict[str, int] = {}
     for finding in report.findings:
         counts[finding.severity] = counts.get(finding.severity, 0) + 1
-    return {"verdict": report.verdict, "counts": counts, "layers": ["static"], "scanned_at": _now()}
+    return {"verdict": report.verdict, "static_verdict": report.verdict, "counts": counts, "layers": ["static"], "scanned_at": _now()}
+
+
+LAYERS = ("llm", "box", "deep_check")
+
+
+def _recombine(record: dict) -> dict:
+    """record に各層の結果（llm・box・deep_check）を合わせた最終の判定を入れる（合成の規則は scan/combine.py）。"""
+    static = str(record.get("static_verdict") or record.get("verdict") or "要確認")
+    result = combine.combine(static, list(record.get("findings") or []), str(record.get("tree_sha256") or ""),
+                             llm=record.get("llm"), box=record.get("box"), deep=record.get("deep_check"))
+    record["combined"] = result
+    record["verdict"] = result["verdict"]
+    record["layers"] = ["static", *(name for name in ("llm", "box") if record.get(name, {}).get("status") == "done"),
+                        *(["deep"] if record.get("deep_check") else [])]
+    return record
 
 
 def _view(record: dict, *, files: bool = False, limit: int = 300) -> dict:
@@ -235,6 +251,20 @@ def _intake(entry: catalog.SkillEntry, by: str) -> dict:
             "findings": [asdict(f) for f in ordered[:500]], "files": report.files,
             **_summary(report),
         }
+        # 同じ中身（同じハッシュ）の取り込み直しは、前に読み取り・試しを終えた結果（LLM・箱・精密検査）と返事を引き継ぐ
+        # （LLM の読み取りは分単位。やり直して失うのは無駄で、同じ入力の返事を捨てても何も良くならない）
+        try:
+            old = _read_record(qdir) if qdir.exists() else {}
+        except SkillError:
+            old = {}
+        if old.get("tree_sha256") == report.tree_sha256:
+            for layer in LAYERS:
+                if old.get(layer):
+                    record[layer] = old[layer]
+            for replies in ("replies",):
+                if (qdir / replies).is_dir():
+                    shutil.copytree(qdir / replies, work / replies)
+        _recombine(record)
         (work / "record.json").write_text(json.dumps(record, ensure_ascii=False, indent=1), encoding="utf-8")
         if qdir.exists():
             shutil.rmtree(_contained(qdir))
@@ -244,7 +274,20 @@ def _intake(entry: catalog.SkillEntry, by: str) -> dict:
     return record
 
 
-def _approve(entry: catalog.SkillEntry, *, acknowledge: bool, by: str, via: str) -> dict:
+SCOPES = ("opencode", "cli_box", "assistant", "workflow", "external")
+DEFAULT_SCOPE = ("opencode", "cli_box", "assistant")      # 設計書 7.2: Workflow と外部クライアントは切
+
+
+def _grants(scope: list[str] | None, scripts: bool | None, verdict: str) -> dict:
+    """許可の範囲。どの担い手に使わせるか・台本も渡すか（既定: 合格なら入・要確認なら切）。実際の渡し分けは段 4。"""
+    chosen = list(DEFAULT_SCOPE) if scope is None else list(dict.fromkeys(scope))
+    if any(item not in SCOPES for item in chosen):
+        raise SkillError(f"担い手は {' / '.join(SCOPES)} から選んでください")
+    return {"scope": chosen, "scripts": (verdict == "合格") if scripts is None else bool(scripts)}
+
+
+def _approve(entry: catalog.SkillEntry, *, acknowledge: bool, by: str, via: str,
+             scope: list[str] | None = None, scripts: bool | None = None) -> dict:
     """隔離の中身を検査し直し、通ったものだけスキルの置き場へ入れる。"""
     qdir = _quarantine_dir(entry)
     record = _read_record(qdir)
@@ -256,10 +299,17 @@ def _approve(entry: catalog.SkillEntry, *, acknowledge: bool, by: str, via: str)
     report = scan.scan(content, collection=entry.source == "git", name=entry.id)
     if report.tree_sha256 != record.get("tree_sha256"):
         raise SkillError("検査した中身と一致しません。取り込み直してください")
-    verdict = report.verdict
+    # 静的はいま検査し直した結果、LLM・箱・精密検査は記録した結果（同じハッシュのものだけ）を合わせる
+    fresh = dict(record, static_verdict=report.verdict, findings=[asdict(f) for f in report.findings])
+    combined = _recombine(fresh)["combined"]
+    verdict = combined["verdict"]
+    ng = ((_read_state().get("deep_ng") or {}).get(f"{entry.id}:{report.tree_sha256}"))
+    if ng or combined["ng_confirmed"]:
+        raise SkillError("精密検査でも不合格のため NG が確定しています。この中身は導入できません")
     if verdict == "不合格":
-        top = "、".join(dict.fromkeys(f.rule for f in report.findings if f.severity == "critical"))
+        top = "、".join(dict.fromkeys(f.rule for f in report.findings if f.severity == "critical")) or "LLM・箱の所見"
         raise SkillError(f"検査に通らなかったため導入できません（不合格: {top}）")
+    grants = _grants(scope, scripts, verdict)
     # 同梱は ControlDeck のリポジトリの中身（PR の審査を通っている）。ほかは、要確認なら所見を読んだ上での許可が要る。
     if verdict == "要確認" and entry.source != "bundled" and not acknowledge:
         raise SkillError("要確認です。所見を読んで、確かめた上で許可してください（acknowledge）")
@@ -290,7 +340,8 @@ def _approve(entry: catalog.SkillEntry, *, acknowledge: bool, by: str, via: str)
                 "installed_at": _now(),
                 "source": entry.source, "ref": entry.ref,
                 "tree_sha256": tree_sha256,
-                "scan": {**_summary(report), "acknowledged": bool(acknowledge)},
+                "scan": {**_summary(report), "verdict": verdict, "layers": fresh["layers"], "acknowledged": bool(acknowledge)},
+                "grants": grants,
                 "approved_by": by, "approved_via": via,
             }
             _write_state({**state, "installed": installed})
@@ -315,22 +366,134 @@ def intake(skill_id: str, *, by: str = "") -> dict:
     return _view(_intake(_entry(skill_id), by))
 
 
+def deep_scope(entry: catalog.SkillEntry) -> tuple[bool, str]:
+    """精密検査（クラウドの CLI へ中身を読ませる）に出してよい出どころか。公開の出どころ（GitHub の公開リポジトリ・commit 固定）だけ。
+    同梱（ControlDeck 自身のもの）・手元のフォルダから入れた自作は対象外（未公開のことがあるため。設計書 8.6）。"""
+    if entry.source != "git":
+        return False, "手元のフォルダ・同梱のスキルは、中身を外へ出さない決まりのため精密検査の対象外です"
+    if not entry.repository.startswith("https://github.com/") or not re.fullmatch(r"[0-9a-f]{40}", entry.ref or ""):
+        return False, "公開の出どころ（GitHub の公開リポジトリ・commit 固定）のスキルだけが精密検査の対象です"
+    return True, ""
+
+
 def scan_result(skill_id: str, *, files: bool = False) -> dict:
     """隔離の置き場にある検査の結果。中身が残っていれば、いまもハッシュが合うかを添える。"""
     entry = _entry(skill_id)
     qdir = _quarantine_dir(entry)
     record = _read_record(qdir)
     content = qdir / "content"
-    view = _view(record, files=files)
+    view = _view(_recombine(dict(record)), files=files)
     view["content_present"] = content.is_dir()
     view["content_intact"] = bool(content.is_dir() and scan.tree_hash(content) == record.get("tree_sha256"))
+    ok, reason = deep_scope(entry)
+    view["deep_scope"] = {"ok": ok, "reason": reason}
+    view["deep_ng"] = (_read_state().get("deep_ng") or {}).get(f"{entry.id}:{record.get('tree_sha256')}")
+    view["license"], view["repository"], view["origin"] = entry.license, entry.repository, entry.source
     return view
 
 
+def layer_input(skill_id: str) -> tuple[catalog.SkillEntry, Path, dict]:
+    """LLM の読み取り・箱の試し・精密検査が読む中身（隔離の置き場）と記録。ハッシュが合わなければ断る。"""
+    entry = _entry(skill_id)
+    qdir = _quarantine_dir(entry)
+    record = _read_record(qdir)
+    content = qdir / "content"
+    if not content.is_dir():
+        raise SkillError("隔離の中身が残っていません（すでに許可済みか消えました）。もう一度取り込んでください")
+    if scan.tree_hash(content) != record.get("tree_sha256"):
+        raise SkillError("隔離している間に中身が変わりました。取り込み直してください")
+    return entry, content, record
+
+
+def replies_dir(skill_id: str, layer: str) -> Path:
+    """層ごとの返事（LLM の 1 回ごとの返事・精密検査の返事の全文）の置き場。取り込み直しても同じハッシュなら残る。"""
+    return _contained(_quarantine_dir(_entry(skill_id)) / "replies" / layer)
+
+
 @_mutating
-def approve(skill_id: str, *, acknowledge: bool = False, by: str = "") -> dict:
-    """検査を通った隔離の中身を導入する。不合格は断る。要確認は acknowledge（所見を読んだ上の許可）が要る。"""
-    return _approve(_entry(skill_id), acknowledge=acknowledge, by=by, via="user")
+def store_layer(skill_id: str, layer: str, data: dict) -> dict:
+    """層の結果（llm・box・deep_check）を記録へ書き、合成した判定を更新する。検査した中身のハッシュ（data.tree_sha256）が
+    いまの記録と違えば捨てる（取り込み直された後に古い結果を載せない）。"""
+    if layer not in LAYERS:
+        raise SkillError("未知の検査の層です")
+    entry = _entry(skill_id)
+    qdir = _quarantine_dir(entry)
+    record = _read_record(qdir)
+    if data.get("tree_sha256") != record.get("tree_sha256"):
+        raise SkillError("検査している間に取り込み直されたため、この結果は捨てました")
+    record[layer] = data
+    _recombine(record)
+    (qdir / "record.json").write_text(json.dumps(record, ensure_ascii=False, indent=1), encoding="utf-8")
+    if layer == "deep_check" and data.get("result") == "ng":
+        state = _read_state()
+        ng = dict(state.get("deep_ng") or {})
+        ng[f"{entry.id}:{data['tree_sha256']}"] = data       # 取り込み直しても消えない（NG は確定。別の担い手で押し直させない）
+        _write_state({**state, "deep_ng": ng})
+    return _view(record)
+
+
+
+def deep_ng_record(skill_id: str, tree_sha256: str) -> dict | None:
+    return (_read_state().get("deep_ng") or {}).get(f"{_entry(skill_id).id}:{tree_sha256}")
+
+
+def _mark_invisible(text: str) -> tuple[str, int]:
+    """見えない文字を ⟦U+XXXX⟧ の印にして見せる（画面は中身をそのまま見せるが、見えない文字だけ印を付ける）。"""
+    out, count = [], 0
+    for index, char in enumerate(text):
+        code = ord(char)
+        if code >= 0xAD and any(test(code) for test, _ in scan.static.INVISIBLE.values()) and not (code == 0xFEFF and index == 0):
+            out.append(f"⟦U+{code:04X}⟧")
+            count += 1
+        else:
+            out.append(char)
+    return "".join(out), count
+
+
+_IMAGE_TYPES = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif", ".webp": "image/webp"}
+_VIEW_TEXT_MAX = 200_000
+_VIEW_IMAGE_MAX = 400_000
+
+
+def file_view(skill_id: str, rel: str) -> dict:
+    """スキルの 1 ファイルの中身（結果の画面の「中身を読む」）。隔離の中身があればそこから、無ければ導入した実体から。
+    文字はそのまま（見えない文字だけ印を付ける）・画像は小さいものだけ返す・バイナリは種類と大きさだけ。"""
+    entry = _entry(skill_id)
+    qcontent = _quarantine_dir(entry) / "content"
+    base = qcontent
+    if not base.is_dir():
+        record = (_read_state().get("installed") or {}).get(entry.id) or {}
+        version = str(record.get("version") or "")
+        if not version:
+            raise SkillError("中身がありません。先に取り込んでください")
+        base = _install_dir(entry.id, version)
+    target = base / rel
+    try:
+        resolved = target.resolve()
+    except OSError as exc:
+        raise SkillError("ファイルを開けません") from exc
+    if not rel or ".." in Path(rel).parts or target.is_symlink() or not resolved.is_relative_to(base.resolve()) or not resolved.is_file():
+        raise SkillError("ファイルが見つかりません")
+    size = resolved.stat().st_size
+    head = resolved.open("rb").read(16)
+    kind = scan.static.classify(resolved, head)
+    out: dict = {"path": rel, "size": size, "kind": kind}
+    if kind == "text":
+        data = resolved.read_bytes()[:_VIEW_TEXT_MAX]
+        text, invisible = _mark_invisible(data.decode("utf-8", "replace"))
+        out.update(text=text, truncated=size > _VIEW_TEXT_MAX, invisible=invisible)
+    elif resolved.suffix.lower() in _IMAGE_TYPES and size <= _VIEW_IMAGE_MAX:
+        import base64
+        out["data_url"] = f"data:{_IMAGE_TYPES[resolved.suffix.lower()]};base64,{base64.b64encode(resolved.read_bytes()).decode()}"
+    return out
+
+
+@_mutating
+def approve(skill_id: str, *, acknowledge: bool = False, by: str = "", scope: list[str] | None = None,
+            scripts: bool | None = None) -> dict:
+    """検査を通った隔離の中身を導入する。不合格は断る。要確認は acknowledge（所見を読んだ上の許可）が要る。
+    scope（どの担い手に使わせるか）と scripts（台本も渡すか）は許可の記録に残す。"""
+    return _approve(_entry(skill_id), acknowledge=acknowledge, by=by, via="user", scope=scope, scripts=scripts)
 
 
 @_mutating
@@ -439,6 +602,7 @@ def status(skill_id: str) -> dict:
         "tree_sha256": str(record.get("tree_sha256") or ""),
         "scan": record.get("scan") or {},
         "approved_by": str(record.get("approved_by") or ""),
+        "grants": record.get("grants") or {},
         "disabled_reason": str(record.get("disabled_reason") or ""),
         "effective": present and bool(record.get("enabled")) and readiness["state"] == "ready" and check != "mismatch",
     }

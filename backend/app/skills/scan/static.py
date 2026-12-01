@@ -207,6 +207,11 @@ def scan_invisible(report: Report, rel: str, text: str, is_code: bool) -> str:
     return decoded
 
 
+def decode_tags(text: str) -> str:
+    """Unicode Tag で隠した文を ASCII へ戻す（精密検査へ「見えない文字の中身」として添える）。"""
+    return "".join(chr(ord(c) - 0xE0000) for c in text if 0xE0020 <= ord(c) < 0xE007F)
+
+
 # ---------------------------------------------------------------- 指示文
 def scan_prose(report: Report, rel: str, text: str, origin: str = "") -> None:
     note = f"（{origin}）" if origin else ""

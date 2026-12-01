@@ -3,8 +3,8 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 342 ファイル、3660 テスト（目的の未記入 92 ファイル）
-- E2E: 166 spec、411 テスト
+- backend: 343 ファイル、3704 テスト（目的の未記入 92 ファイル）
+- E2E: 167 spec、413 テスト
 
 ## backend（backend/tests）
 
@@ -4653,6 +4653,55 @@
 - `test_the_process_still_stops_the_way_it_did_before` — 記録を取るために止まらなくなっては、直した意味が無い。
 - `test_shutdown_is_bounded_so_systemd_never_has_to_sigkill` — 停止は上限付きにする。接続が空くのを待ち続けない。
 
+### backend/tests/test_skill_checks.py
+
+目的: スキルの重い検査: ローカル LLM の読み取り・箱の試し・精密検査・判定の合成（設計書 docs/design-skill-system.md 段 2・2b）。 目的（何を守るか）: - 判定の合成の規則が試作の「3 つを重ねる」と同じであること。**箱の所見は単独で不合格にならない**（要確認止まり）。 LLM が読めなかった塊は要確認に落ちる（合格にしない）。古い（ハッシュの違う）層の結果は使わない。 - 精密検査: 不合格のときだけ・公開の出どころだけ・送る前に守る資料の関所を通す・symlink／実行ファイル／hooks／導入フック／Tag の隠し文は下げない・ NG は確定して押し直しで通せない・記録（押した人・担い手・モデル）と監査が残る。 - LLM は cloud:・auto を断り、載っているモデルだけを使う（載せ替えを起こさない）。 根拠: 設計書 8.2・8.6・12 章（利用者の決定 1・8。2026-12-02）／試作の評価 ~/ControlDeck-評価/2026-12-01-スキルの事前検査の試作.md （箱が害の無い npm を不合格にした誤検知 1 件。Tag の隠し文では LLM の返事が空になった）。 LLM・箱・CLI は試験では全部差し替える（本物の呼び出しはしない）。
+
+- `test_combine_rule_matches_the_prototype_and_caps_the_box`
+- `test_layers_of_another_content_hash_are_ignored` — 取り込み直された後に、古い中身の LLM・箱・精密検査の結果を載せない。
+- `test_a_failed_layer_does_not_count`
+- `test_deep_check_outcomes`
+- `test_deep_check_never_raises_a_pass_or_changes_a_non_rejection`
+- `test_hard_rules_are_the_ones_the_design_names`
+- `test_llm_scan_reads_every_text_file_and_saves_each_reply`
+- `test_llm_scan_takes_the_heaviest_chunk_and_drops_unreadable_replies_to_review`
+- `test_llm_scan_turns_a_failing_call_into_review_not_pass`
+- `test_llm_parse_handles_truncated_and_hostile_replies`
+- `test_llm_refuses_cloud_auto_and_empty_models`
+- `test_llm_request_is_local_confidential_and_capped_at_4000_tokens`
+- `test_llm_uses_only_a_loaded_model_and_never_loads_one`
+- `test_box_argv_has_no_network_no_caps_and_a_read_only_skill`
+- `test_box_reads_trace_into_findings`
+- `test_box_trial_with_a_fake_runner_is_alone_only_needs_review`
+- `test_box_without_scripts_has_nothing_to_run`
+- `test_layers_are_stored_combined_and_carried_over_a_reintake`
+- `test_approve_uses_the_combined_verdict_and_records_the_grants`
+- `test_default_grants_follow_the_design`
+- `test_file_view_marks_invisible_characters_and_refuses_escapes`
+- `test_file_view_returns_small_images_and_a_kind_for_binaries`
+- `test_run_llm_waits_for_a_loaded_model_then_stores_and_audits`
+- `test_run_llm_gives_up_when_no_model_ever_loads`
+- `test_the_same_check_cannot_run_twice_at_once`
+- `test_deep_check_downgrades_only_to_needs_review_and_records_everything`
+- `test_deep_check_ng_is_final_and_cannot_be_pushed_through_another_cli`
+- `test_deep_check_never_downgrades_the_hard_kinds_and_does_not_even_call_the_cli`
+- `test_deep_check_is_only_for_rejections`
+- `test_local_and_bundled_skills_are_out_of_scope_and_nothing_is_sent`
+- `test_protected_text_is_stopped_before_anything_is_sent`
+- `test_guard_outgoing_uses_the_fingerprint_gate_and_fails_closed`
+- `test_deep_check_errors_leave_the_rejection_in_place`
+- `test_deep_check_cli_failure_and_timeout_stay_rejected`
+- `test_a_harm_the_cli_found_beyond_the_listed_findings_is_ng`
+- `test_prepare_hands_over_the_decoded_hidden_text` — LLM・CLI には見えないことがある Tag の隠し文は、静的が戻した文を添えて渡す。
+- `test_prepare_copies_text_only_read_only_and_skips_symlinks`
+- `test_decide_parses_replies_inside_prose_and_fences`
+- `test_cli_argv_reads_only_and_uses_the_subscription_login`
+- `test_launch_in_box_runs_in_a_read_only_box_and_always_cleans_up`
+- `test_api_checks_need_an_intake_and_a_valid_cli`
+- `test_api_scan_result_carries_the_combined_view_and_files`
+- `test_api_starts_a_job_once_and_audits_the_press`
+- `test_api_new_endpoints_are_administrator_only`
+
 ### backend/tests/test_skill_execution.py
 
 目的: **未記入**
@@ -6374,6 +6423,13 @@
 目的: 機能と拡張の「検索と収集」: Web 本文抽出（Trafilatura）の導入ボタン、取得先の設定（特許庁 API を含む）への入口、 分類ごとの「まとめて導入」。導入・まとめて導入は PyPI / npm から取得するので、ここでは押さない（見える・押せることまで）。 根拠: 2026-11-21 利用者「必要なコードやプラグインは、機能と拡張に導入ボタンと更新ボタンを付けて、個別管理・一括導入・更新」 「特許庁などからデータをダウンロードする API の設定はどこ？見当たらない」。 */
 
 - 機能と拡張: 検索と収集（${width}px）
+
+### frontend/e2e/skill-scan-report.spec.ts
+
+目的: 目的: 設定 →「推奨スキル」の検査結果の画面を守る。判定の札・できること・所見（ファイルと行）・中身・出どころ・許可（範囲と台本）・ 要確認の「確かめた」・不合格のときだけ出る「精密検査」ボタン（担い手の選択と送る前の確認）・NG 確定では押せない・ 細かい結果はエキスパートだけ・320px と 1280px・ライトとダークで横にはみ出さない。 根拠: 設計書 docs/design-skill-system.md 7.2・8.6（利用者の決定 2026-12-02）／AGENTS.md の UI の決まり（エキスパートで開く）。 API は page.route で差し替える（本物の LLM・箱・定額の CLI は動かさない）。撮影: E2E_SHOT_DIR。
+
+- skill scan report: rejected, deep check and grants (${label}, ${scheme})
+- skill scan report: needs review, acknowledge and expert (${label}, ${scheme})
 
 ### frontend/e2e/sly-radiance.spec.ts
 
