@@ -165,48 +165,20 @@ test("新しいホーム: 動きを出す設定（いつも動かす）でも 12
   expect(t[0]).toBeLessThanOrEqual(t[1]);
 });
 
-test("新しいホーム: 何も保存していない端末は新しい画面。設定で切にすると旧い画面（次の版で消える旨の文言）・祝いの切り替えがある", async ({ page, context }) => {
+test("新しいホーム: 旧い画面は無い。保存済みの newHome:false（前の版で切にした端末）も新しい画面で開き、設定に切り替えは無く祝いの切り替えだけある", async ({ page, context }) => {
   test.skip(!hasSession(), "E2E credentials required");
   await page.setViewportSize({ width: 1280, height: 900 });
   await establishSession(page, context);
   await mockNewHome(page);
-  await page.goto("/");
-  await expect(page.getByTestId("new-home")).toBeVisible();                       // 既定は新しい画面
-  await expect(page.getByRole("region", { name: "システムサマリー" })).toHaveCount(0);
-  await page.goto("/settings/appearance");
-  const sw = page.getByTestId("new-home-switch");
-  await expect(sw).toBeChecked();
-  await expect(page.getByTestId("home-look-settings")).toContainText("次の版で旧い画面はなくなります");
-  await expect(page.getByTestId("home-celebrate-switch")).toBeChecked();      // 祝いは既定で入
-  await sw.uncheck();
-  await page.goto("/");
-  await expect(page.getByRole("region", { name: "システムサマリー" })).toBeVisible();   // 切にすると旧い画面（要約から読む）
-  await expect(page.getByTestId("new-home")).toHaveCount(0);
-  await page.reload();                                                           // 切は読み替えられず尊重される
-  await expect(page.getByRole("region", { name: "システムサマリー" })).toBeVisible();
-  expect(await page.evaluate(() => JSON.parse(localStorage.getItem("cd-ux-prefs-v1")!))).toMatchObject({ newHome: false, homeDefaultMigrated: true });
-});
-
-test("新しいホーム: 切が保存されている端末も、この版から一度だけ入に読み替える（印を付け、あとで切にしたら尊重）", async ({ page, context }) => {
-  test.skip(!hasSession(), "E2E credentials required");
-  await page.setViewportSize({ width: 1280, height: 900 });
-  await establishSession(page, context);
-  await mockNewHome(page);
-  // 前の版: 操作性の設定を触ると newHome:false が一緒に保存されていた（印は無い）。
-  // addInitScript は再読み込みのたびに走るので、初回だけ書く
   await page.addInitScript(() => {
-    try { if (!sessionStorage.getItem("seeded")) { sessionStorage.setItem("seeded", "1"); localStorage.setItem("cd-ux-prefs-v1", JSON.stringify({ swipeNav: false, newHome: false })); } } catch { /* 無し */ }
+    try { localStorage.setItem("cd-ux-prefs-v1", JSON.stringify({ swipeNav: false, newHome: false, homeDefaultMigrated: true })); } catch { /* 無し */ }
   });
   await page.goto("/");
   await expect(page.getByTestId("new-home")).toBeVisible();
-  const saved = await page.evaluate(() => JSON.parse(localStorage.getItem("cd-ux-prefs-v1")!));
-  expect(saved).toMatchObject({ newHome: true, homeDefaultMigrated: true, swipeNav: false });   // ほかの設定は保つ
+  await expect(page.getByRole("region", { name: "システムサマリー" })).toHaveCount(0);
   await page.goto("/settings/appearance");
-  await page.getByTestId("new-home-switch").uncheck();
-  await page.goto("/");
-  await expect(page.getByRole("region", { name: "システムサマリー" })).toBeVisible();
-  await page.reload();
-  await expect(page.getByRole("region", { name: "システムサマリー" })).toBeVisible();   // 2 回目以降は読み替えない
+  await expect(page.getByTestId("new-home-switch")).toHaveCount(0);
+  await expect(page.getByTestId("home-celebrate-switch")).toBeChecked();      // 祝いは既定で入
 });
 
 test("新しいホーム: 要対応が 0 になると祝い（粒 12 個）。10 秒に 1 回まで・最初の表示では出ない", async ({ page, context }) => {

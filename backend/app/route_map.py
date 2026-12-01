@@ -179,7 +179,7 @@ ROUTES: tuple[Route, ...] = (
     Route("ui-browser", "user", "frontend", "api", "画面の操作・表示（PWA・iPhone の殻を含む）", ("auth",),
           _o("main.py"), "ui", "ログインは auth（パスワード・passkey・TOTP）。アカウントは souten だけ"),
     Route("ui-api-core", "frontend", "backend", "api",
-          "画面の操作と表示データ（Dashboard・Apps・Files・Logs・System・設定・認証・アクセス管理）",
+          "画面の操作と表示データ（Home・Apps・Files・Logs・System・設定・認証・アクセス管理）",
           ("auth", "audit", "path_check"),
           _o("main.py", "auth/router.py", "files/router.py", "applications/router.py", "access/router.py"), "ui",
           "機能の束の単位。endpoint を 1 本ずつは並べない。Files は秘密（~/.claude・~/.codex・~/.keys・~/.config/gh・~/.ssh・data の鍵など）を読み書きとも拒否し、本番の起動設定（systemd の unit・shell の rc・autostart）は書き込みを拒否する（実体解決の後で判定。files/service.py）。data は 0700・DB と鍵は 0600（起動時に是正。security/data_perms.py）。セッションは未使用 30 日で失効。未ログインの /meta は最小限"),

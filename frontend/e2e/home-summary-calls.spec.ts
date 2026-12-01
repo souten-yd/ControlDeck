@@ -7,7 +7,7 @@
 //   数えるだけ。ホームの見た目・testid は他の home-*.spec.ts が確かめる。
 import { expect, test, type Page } from "@playwright/test";
 import { establishSession, hasSession } from "./support/session";
-import { presetNewHome, presetOldHome } from "./support/new-home-mock";
+import { presetNewHome } from "./support/new-home-mock";
 
 const LEGACY = [
   /\/models\/llama\/capacity/, /\/models\/cloud-summary/, /\/models\/cloud$/, /\/models\/cloud\/openrouter\/account/,
@@ -32,17 +32,16 @@ async function minute(page: Page) {
   }
 }
 
-for (const screen of ["new", "old"] as const) test(`ホーム（${screen === "new" ? "既定の新しい画面" : "設定で切にした旧い画面"}）: 開いて 1 分の間に呼ばれるのは要約だけ（旧い個別の取得を呼ばない）`, async ({ page, context }) => {
+test(`ホーム（既定の新しい画面）: 開いて 1 分の間に呼ばれるのは要約だけ（旧い個別の取得を呼ばない）`, async ({ page, context }) => {
   test.skip(!hasSession(), "E2E credentials required");
   test.setTimeout(60_000);
   await page.setViewportSize({ width: 1280, height: 900 });
   await establishSession(page, context);
-  if (screen === "old") await presetOldHome(page);   // 何も保存していない端末は新しい画面
   await page.goto("about:blank");                     // ログインで開いたページの残りの通信を、数えに混ぜない
   await page.clock.install();
   const calls = record(page);
   await page.goto("/");
-  await expect(screen === "old" ? page.getByRole("region", { name: "システムサマリー" }) : page.getByTestId("home-status")).toBeVisible();
+  await expect(page.getByTestId("home-status")).toBeVisible();
   await expect.poll(() => calls.filter((c) => c === "GET /home/summary").length).toBeGreaterThan(0);
   await page.waitForTimeout(800);
   const opened = [...calls];
@@ -64,12 +63,11 @@ for (const screen of ["new", "old"] as const) test(`ホーム（${screen === "ne
   expect(opened.filter((c) => c.includes("/system/metrics/history")).length, opened.join(" | ")).toBeLessThanOrEqual(1);
 });
 
-for (const screen of ["new", "old"] as const) test(`ホーム（${screen === "new" ? "新しい画面（エキスパート）" : "旧い画面"}）: 通知の行を閉じたあと、要約を 1 回だけ取り直す`, async ({ page, context }) => {
+test(`ホーム（新しい画面・エキスパート）: 通知の行を閉じたあと、要約を 1 回だけ取り直す`, async ({ page, context }) => {
   test.skip(!hasSession(), "E2E credentials required");
   await page.setViewportSize({ width: 390, height: 844 });
   await establishSession(page, context);
-  if (screen === "old") await presetOldHome(page);
-  else await presetNewHome(page, { expert: true, motion: "calm" });   // 閉じるボタンはエキスパートだけ
+  await presetNewHome(page, { expert: true, motion: "calm" });   // 閉じるボタンはエキスパートだけ
   const item = { key: "info:1", level: "info", title: "お知らせ", message: "", to: "/settings", at: 1 };
   let dismissed = false;
   let summaryCalls = 0;
