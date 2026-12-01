@@ -362,4 +362,4 @@
 - 保存済みの `newHome:false` は読まない（`uxPrefs` は既知の項目だけ読む）ので、旧い画面を選んだ端末も新しいホームで開く。
 - E2E: 旧い画面だけを見ていた `home-compact`・`home-cpu-fan-colors`・`dashboard-fans`・`home-marquee-smooth/decouple/flags/flip`・`motion-reduced` と、`news` / `news-sources-images` の旧ホームのニュースカードの試験を削除。`home-summary-calls`・`new-home` は新しい画面だけにした。
 - 残した物: `GET /home-notices`（backend の `test_home_summary`・`test_testledger` ほかが「要約の要対応と同じ並び」の基準に使う。画面は呼ばない）、`POST /home-notices/dismiss`（新しいホームが使う）。
-- 失った検証: 共通の `Marquee` の挙動（WAAPI/CSS の切り替え・めくりの下限・3 秒更新との切り離し）と「動きを減らす」の控えめ表示を、ホーム上で見る E2E。新しいホームの `NewsCard` での再実装は別の PR。
+- 検証の移し替え: 共通 `Marquee` の確かめ（流れる・更新で最初に戻らない・「動きを減らす」で省略表示・320px で崩れない）は `new-home-marquee.spec.ts` で新しいホームのニュース欄の上のテロップに対して行う。WAAPI/CSS の切り替えの目印（`?marquee=css`）・めくりの下限の細かい試験は旧画面と一緒に消えた。

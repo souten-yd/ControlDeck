@@ -16,7 +16,9 @@ export const snapshot = () => ({
   uptime_seconds: 6 * 86400 + 4 * 3600,
 });
 
-export interface SummaryOptions { attention?: unknown[]; idle?: boolean; news?: boolean }
+const LONG_TELOP = "とても長い 1 本目の見出しで、狭い画面では収まらず右から左へ流れていく必要がある文章です。さらにもう少しだけ長くして確実にはみ出させます。";
+
+export interface SummaryOptions { attention?: unknown[]; idle?: boolean; news?: boolean; longTelop?: boolean }
 
 export const attentionItems = [
   { key: "app:1", level: "error", title: "Noesis が失敗しています", message: "ログを確認してください", to: "/logs?app=1&stream=stderr", at: 3 },
@@ -44,7 +46,7 @@ export function summaryBody(opt: SummaryOptions = {}) {
       cloud: { running: [{ provider: "openrouter", model: "deepseek/flash", caller: "research", caller_label: "調べものの要約", elapsed_s: 5, phase: "generate", tokens: 1204, tokens_per_second: 50, ttft_s: 1 }],
         today: { calls: 1, errors: 0, prompt_tokens: 1, completion_tokens: 1, cost_usd: 0.1 }, month: { calls: 1, errors: 0, prompt_tokens: 1, completion_tokens: 1, cost_usd: 1 }, last: null, account: null },
       news: opt.news === false ? null : {
-        digests: { daily: { period: "daily", day: new Date().toLocaleDateString("en-CA"), body: "## 今日の 3 行\n- 推論エンジンの更新が相次ぐ\n- 省電力の話題が 3 件\n", fallback: false }, weekly: null },
+        digests: { daily: { period: "daily", day: new Date().toLocaleDateString("en-CA"), body: opt.longTelop ? `## 今日の 3 行\n- ${LONG_TELOP}\n- 省電力の話題が 3 件\n` : "## 今日の 3 行\n- 推論エンジンの更新が相次ぐ\n- 省電力の話題が 3 件\n", fallback: false }, weekly: null },
         items: [
           ["ローカル LLM の量子化、新しい手法で長文の精度が改善", "開発者ブログ", 12], ["Open-source inference engine ships a major update with new scheduler", "Release", 34],
           ["省電力 GPU の新しいドライバが公開", "Driver", 60], ["特許の公開公報、検索 API の仕様が変更", "Patent", 120],
