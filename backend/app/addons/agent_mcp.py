@@ -24,6 +24,7 @@ from app.knowledge import noesis_tools
 from app.models import User
 from app.project_lab import service as project_lab
 from app.security.deps import user_permissions
+from app.skills import serve as skill_serve
 
 logger = logging.getLogger(__name__)
 
@@ -503,6 +504,53 @@ async def _run_knowledge(arguments: dict[str, Any]) -> dict:
     built, _ = await context.search_and_build(query.strip(), consumer="cloud", budget_chars=KNOWLEDGE_MAX_CHARS)
     return {"mode": built.mode, "text": built.text or "関係する公開の文書は見つかりませんでした。",
             "sources": [{"label": s["label"], "title": s["title"]} for s in built.sources]}
+
+
+SKILL_LIST_TOOL = "control_deck.skill_list"
+SKILL_LOAD_TOOL = "control_deck.skill_load"
+SKILL_READ_TOOL = "control_deck.skill_read"
+SKILL_TOOLS = (SKILL_LIST_TOOL, SKILL_LOAD_TOOL, SKILL_READ_TOOL)
+
+
+def _skill_tools() -> list[dict[str, Any]]:
+    """箱の外の CLI（Gemini・Grok など）へ、許可の範囲に MCP があるスキルの目録・本文・資料を段階的に出す（台本は出さない）。"""
+    name = {"type": "string", "minLength": 1, "maxLength": 64, "description": "skill_list に出たスキルの名前"}
+    return [
+        {"name": SKILL_LIST_TOOL, "description": skill_serve.DESCRIPTIONS["skill_list"],
+         "inputSchema": {"type": "object", "additionalProperties": False,
+                         "properties": {"query": {"type": "string", "maxLength": 100, "description": "名前・説明の語で絞る（任意）"}}}},
+        {"name": SKILL_LOAD_TOOL, "description": skill_serve.DESCRIPTIONS["skill_load"],
+         "inputSchema": {"type": "object", "additionalProperties": False, "required": ["name"], "properties": {"name": name}}},
+        {"name": SKILL_READ_TOOL, "description": skill_serve.DESCRIPTIONS["skill_read"],
+         "inputSchema": {"type": "object", "additionalProperties": False, "required": ["name", "path"],
+                         "properties": {"name": name, "path": {"type": "string", "maxLength": 300, "description": "資料の相対パス"}}}},
+    ]
+
+
+async def _run_skill_tool(name: str, arguments: dict[str, Any], user: User) -> dict:
+    """相手のモデルは分からないのでクラウドとみなす（手元のフォルダのスキルは出さない・守る資料の関所を通す）。"""
+    import asyncio as _asyncio
+
+    run = f"mcp:{user.username}"
+    try:
+        if name == SKILL_LIST_TOOL:
+            if not set(arguments) <= {"query"} or not isinstance(arguments.get("query", ""), str):
+                raise HTTPException(status_code=422, detail="query（文字）だけを渡してください")
+            text, _ = await _asyncio.to_thread(skill_serve.list_text, "mcp", local=False, query=arguments.get("query", ""))
+            return {"text": text}
+        if name == SKILL_LOAD_TOOL:
+            if set(arguments) != {"name"}:
+                raise HTTPException(status_code=422, detail="name だけを渡してください")
+            text, info = await skill_serve.load_text("mcp", arguments["name"], local=False)
+            await skill_serve.record("mcp", run, info["name"], local=False, tool="load")
+            return {"text": text}
+        if set(arguments) != {"name", "path"}:
+            raise HTTPException(status_code=422, detail="name と path だけを渡してください")
+        text, info = await skill_serve.read_text("mcp", arguments["name"], arguments["path"], local=False)
+        await skill_serve.record("mcp", run, info["name"], local=False, tool="read", context={"path": info["path"]})
+        return {"text": text}
+    except skill_serve.ServeError as exc:
+        raise HTTPException(status_code=422 if exc.code in {"bad_name", "bad_path"} else 404, detail=str(exc)) from exc
 
 
 NOESIS_SEARCH_TOOL, NOESIS_READ_TOOL, NOESIS_CHANGES_TOOL = noesis_tools.SEARCH_TOOL, noesis_tools.READ_TOOL, noesis_tools.CHANGES_TOOL      # route_map・route_verify が *_TOOL を拾う
@@ -1216,6 +1264,8 @@ async def list_tools(
     if "workflows.run" in permissions:
         tools.append(_knowledge_tool())
         tools.extend(_noesis_tool_definitions())
+    if skill_serve.has_any("mcp"):
+        tools.extend(_skill_tools())
     tools.extend(t for t in _lab_tools(permissions) if not (readonly_worker and t["name"] in _WORKER_WRITE_TOOLS))
     tools.extend(_nexarch_tools(claims.get("project_id"), permissions))
     level = ops_level(request, permissions, claims)
@@ -1305,6 +1355,10 @@ async def call_tool(
         return await _asyncio.to_thread(_run_lab_tool, body.name, body.arguments, user, permissions, db, request)
     if body.name == RESEARCH_TOOL:
         return await _run_research(body.arguments, user, claims, db, request)
+    if body.name in SKILL_TOOLS:
+        if not skill_serve.has_any("mcp"):
+            raise HTTPException(status_code=404, detail="skill toolが見つかりません")
+        return await _run_skill_tool(body.name, body.arguments, user)
     if body.name == KNOWLEDGE_TOOL:
         if "workflows.run" not in permissions:
             raise HTTPException(status_code=404, detail="knowledge toolが見つかりません")

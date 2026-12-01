@@ -1993,6 +1993,34 @@ function LlmEndpointDetect({ onPick }: { onPick: (baseUrl: string, model?: strin
   );
 }
 
+interface WorkflowSkill { id: string; name: string; enabled?: boolean; installed?: boolean; grants?: { scope?: string[] } }
+
+/** LLM ノードへ差し込むスキルの選択（許可の範囲に Workflow があり、有効なものだけ。選んだ id の配列を持つ）。 */
+function SkillsField({ inputId, value, disabled, onChange }: { inputId?: string; value: unknown; disabled: boolean; onChange: (v: unknown) => void }) {
+  const { data } = useQuery({ queryKey: ["skills"], queryFn: () => api<{ items: WorkflowSkill[] }>("/skills") });
+  const chosen = Array.isArray(value) ? (value as string[]) : typeof value === "string" && value ? value.split(",").map((v) => v.trim()) : [];
+  const usable = (data?.items ?? []).filter((s) => s.installed && s.enabled && s.grants?.scope?.includes("workflow"));
+  const missing = chosen.filter((id) => !usable.some((s) => s.id === id));
+  const toggle = (id: string) => onChange(chosen.includes(id) ? chosen.filter((c) => c !== id) : [...chosen, id]);
+  if (!usable.length && !missing.length) {
+    return <p id={inputId} data-workflow-skills className="rounded-xl border border-dashed border-zinc-300 px-3 py-2 text-xs text-zinc-500 dark:border-zinc-700">使えるスキルがありません（設定 → スキルの「渡す範囲」で Workflow を選ぶ）</p>;
+  }
+  return (
+    <div id={inputId} data-workflow-skills className="flex flex-col gap-1 rounded-xl border border-zinc-300 px-3 py-1.5 dark:border-zinc-700">
+      {usable.map((s) => (
+        <label key={s.id} className="flex min-h-9 items-center gap-2 text-sm">
+          <input type="checkbox" aria-label={s.name} checked={chosen.includes(s.id)} disabled={disabled} onChange={() => toggle(s.id)} />{s.name}
+        </label>
+      ))}
+      {missing.map((id) => (
+        <label key={id} className="flex min-h-9 items-center gap-2 text-sm text-red-600">
+          <input type="checkbox" checked disabled={disabled} onChange={() => toggle(id)} />{id}（使えません。外すか、許可の範囲を確かめてください）
+        </label>
+      ))}
+    </div>
+  );
+}
+
 function ConfigInput({
   inputId, field, value, disabled, apps, workflows, scrapeUrl, onChange,
 }: {
@@ -2016,6 +2044,9 @@ function ConfigInput({
         {workflows?.map((w) => <option key={w.id} value={w.id}>{w.name}</option>)}
       </select>
     );
+  }
+  if (field.type === "skills") {
+    return <SkillsField inputId={inputId} value={value} disabled={disabled} onChange={onChange} />;
   }
   if (field.type === "extractors") {
     return <ExtractorsField value={(value as ExtractorDef[]) ?? []} url={scrapeUrl ?? ""} disabled={disabled} onChange={onChange} />;

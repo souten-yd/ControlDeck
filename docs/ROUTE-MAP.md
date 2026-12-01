@@ -5,11 +5,11 @@
 地図に無いルート（ゲートウェイの呼び出し元・MCP の道具・通知の種類・外部への出口・tmux への送り込み）は `backend/tests/test_route_map.py` が落とす。`./deck.sh route-verify` は、地図がコードの実際（実在・逆向き・守りの裏付け・地図の外の出口）と合っているかも確かめる。
 秘密（鍵の値）は書かない。「どこに保存されるか」だけを書く。
 
-- ルート: 148 本、ノード: 54 個
+- ルート: 151 本、ノード: 54 個
 
 ## 検証の結果（`./deck.sh route-verify`）
 
-- 検査 833 件: 合格 833・既知の不合格 0・新しい不合格 0
+- 検査 857 件: 合格 857・既知の不合格 0・新しい不合格 0
 - 守りなしのルート: `dev-test-run`
 
 | 検査 | 合格 | 既知の不合格 | 新しい不合格 |
@@ -17,11 +17,11 @@
 | `egress_call_internal_only` | 10 | 0 | 0 |
 | `egress_internal_only` | 26 | 0 | 0 |
 | `gateway_caller_exists` | 5 | 0 | 0 |
-| `guard` | 343 | 0 | 0 |
+| `guard` | 356 | 0 | 0 |
 | `llm_call_is_mapped` | 14 | 0 | 0 |
-| `mcp_tool_exists` | 44 | 0 | 0 |
+| `mcp_tool_exists` | 47 | 0 | 0 |
 | `notify_kind_exists` | 23 | 0 | 0 |
-| `owner_exists` | 368 | 0 | 0 |
+| `owner_exists` | 376 | 0 | 0 |
 
 ## 守りの印（guards）
 
@@ -160,7 +160,7 @@ flowchart LR
 | `llm-trace-record` | 内部の LLM の直結（runtime_provider。ゲートウェイの HTTP へ戻らず実インスタンスを叩く） | 負荷の記録（data/diagnostics/load.sqlite3。1 分ごとのまとめ書き） | file | LLM の使われ方の記録（呼び出し元・種類・モデルごとの回数・トークン・時間・載せ替え）・ゲートウェイの鎖の段ごとの時間・アイドル解放の影を、1 分ごとのまとめで残す | `audit` | `backend/app/models_mgmt/llm_trace.py`<br>`backend/app/models_mgmt/live_stats.py`<br>`backend/app/diagnostics/load.py`<br>`backend/app/diagnostics/loadstore.py` | 段 1（docs/design-llm-route-optimization.md）。記録するだけで振る舞いは変えない・要求ごとには書かない（メモリの集計を load.py が 1 分ごとに取る）。本文・鍵は残さない。種類は gateway・direct・embed・rerank・addon・cpu_llm。読み出しは ui-api-monitor（管理者の /diagnostics/llm-usage と診断レポート） |
 | `skills-scan-llm` | backend（FastAPI） | LLM ゲートウェイ（/api/v1/llm/v1） | gateway | 取り込んだスキルの全部の文字をローカル LLM に読ませて判定する（検査のため。Job。いま載っているモデルだけを使い、載せ替えは起こさない） | `confidential` `local_only` `audit` | `backend/app/skills/scan/llm.py`<br>`backend/app/skills/checks.py` | 識別ヘッダは skills・機密の印つき（ゲートウェイが cloud: を 403 で断る）。送る直前に cloud:・auto・空のモデルを断る（llm.require_local_model）。返事の上限は 4000 トークン・読めない返事は要確認に落とす。返事は判定ごとに隔離の置き場へ保存。監査 skill.scan_llm |
 
-### AI アシスタントと OpenCode（7 本）
+### AI アシスタントと OpenCode（9 本）
 
 ```mermaid
 flowchart LR
@@ -172,6 +172,8 @@ flowchart LR
   mcp_bridge["MCP の橋（stdio）"]
   secret_store["鍵の保存（暗号化・0600）"]
   sandbox_box["箱の OpenCode（sandbox）"]
+  skill_store["導入したスキルの置き場（data/skills/versions と、台本を除いた写し delivered）"]
+  workflows["Workflow エンジン・Project Lab"]
   assistant -->|"asst-opencode-serve (api)"| opencode
   opencode_tui -->|"asst-opencode-tui (tmux)"| terminal
   assistant -->|"asst-run-inline (tmux)"| terminal
@@ -179,6 +181,8 @@ flowchart LR
   opencode -->|"asst-mcp-bridge (mcp)"| mcp_bridge
   opencode -->|"asst-reports (mcp)"| backend
   secret_store -->|"asst-zen-key (file)"| sandbox_box
+  skill_store -->|"skills-serve-assistant (api)"| assistant
+  skill_store -->|"skills-serve-workflow (api)"| workflows
 ```
 
 | id | from | to | channel | 流れるもの | guards | owner | 備考 |
@@ -190,8 +194,10 @@ flowchart LR
 | `asst-mcp-bridge` | OpenCode（serve・実行） | MCP の橋（stdio） | mcp | OpenCode が ControlDeck の道具を呼ぶ（stdio の橋が host の MCP へ中継） | `auth` `loopback` | `backend/app/integrations/opencode/addon_mcp_bridge.py` | 橋は権限を持たず、渡された短命トークンで転送するだけ |
 | `asst-reports` | OpenCode（serve・実行） | backend（FastAPI） | mcp | 作業結果（UI 検証・精密調査・レビュー）を control_deck.report で受け取り画面へ | `auth` `path_check` | `backend/app/integrations/opencode/reports.py` |  |
 | `asst-zen-key` | 鍵の保存（暗号化・0600） | 箱の OpenCode（sandbox） | file | OpenCode Zen（無料モデル）の鍵。箱の OpenCode が opencode.ai へ直接つなぐときだけ環境変数で渡す | `no_secrets` | `backend/app/integrations/opencode/zen.py` | Zen はゲートウェイを通らない（外部へ直結）。値は返さず末尾 4 文字だけ |
+| `skills-serve-assistant` | 導入したスキルの置き場（data/skills/versions と、台本を除いた写し delivered） | AI アシスタント（チャット） | api | AI アシスタントの会話で、モデルが skill_list（目録）・skill_load（本文）・skill_read（資料 1 つ）を呼ぶ（段 6。範囲に assistant があるスキルだけ） | `path_check` `audit` `local_only` `content_fingerprint` | `backend/app/skills/serve.py`<br>`backend/app/skills/delivery.py`<br>`backend/app/workflows/chat_tools.py`<br>`backend/app/workflows/chat_persist.py` | 台本（scripts/・実行ビット・#!・台本の拡張子）は目録の資料にも出さず skill_read でも読ませない。目録は件数＋最大 20 行。手元のフォルダから入れたスキルはクラウドのモデルへ出さない（ローカルのモデルだけ）。クラウドのモデルへ返す本文・資料は content_guard（守る資料の指紋）へ通し、写しがあれば断る（照合できなければ断る）。本文・資料を返したときだけ監査 skill.use（担い手・会話・スキル・どの道具か）。道具を受け付けないモデルには出さない |
+| `skills-serve-workflow` | 導入したスキルの置き場（data/skills/versions と、台本を除いた写し delivered） | Workflow エンジン・Project Lab | api | Workflow の LLM ノード（llm.chat）の設定「スキル」で選んだものの本文だけを system へ差し込む（段 6。範囲に workflow があるスキルだけ。目録・資料・台本は入れない） | `path_check` `audit` `local_only` `content_fingerprint` | `backend/app/skills/serve.py`<br>`backend/app/workflows/nodes.py` | 自動では選ばない（フローは再現できることが大事）。選んだものが使えない・クラウドのモデルへ渡せない・守る資料の写しを含むときは黙って抜かずノードを止める。監査 skill.use |
 
-### ControlDeck の MCP の道具（11 本）
+### ControlDeck の MCP の道具（12 本）
 
 ```mermaid
 flowchart LR
@@ -204,6 +210,7 @@ flowchart LR
   news_hub["Noesis"]
   host_systemd["systemd・Podman・ホストの CLI"]
   addons["Add-on（外部アプリ）"]
+  skill_store["導入したスキルの置き場（data/skills/versions と、台本を除いた写し delivered）"]
   mcp_bridge -->|"mcp-transport (mcp)"| mcp
   mcp -->|"mcp-lab (mcp)"| workflows
   mcp -->|"mcp-report (mcp)"| backend
@@ -215,6 +222,7 @@ flowchart LR
   mcp -->|"mcp-contract (mcp)"| backend
   mcp -->|"mcp-project-grants (mcp)"| addons
   mcp -->|"mcp-addon-tools (mcp)"| addons
+  skill_store -->|"skills-serve-mcp (mcp)"| mcp
 ```
 
 | id | from | to | channel | 流れるもの | guards | owner | 備考 |
@@ -230,6 +238,7 @@ flowchart LR
 | `mcp-contract` | ControlDeck の MCP サーバー | backend（FastAPI） | mcp | 道具の契約（引数の仕様）の取得 | `auth` | `backend/app/addons/agent_mcp.py`<br>`backend/app/addons/contract.py` |  |
 | `mcp-project-grants` | ControlDeck の MCP サーバー | Add-on（外部アプリ） | mcp | Project のファイルを Add-on へ渡す・Add-on の出力を受ける（許可の付与） | `auth` `path_check` `approval` | `backend/app/addons/agent_mcp.py`<br>`backend/app/addons/execution.py` |  |
 | `mcp-addon-tools` | ControlDeck の MCP サーバー | Add-on（外部アプリ） | mcp | Add-on が宣言した道具（動的）。名前は Add-on ごと | `auth` `approval` `audit` | `backend/app/addons/agent_mcp.py`<br>`backend/app/addons/execution.py`<br>`backend/app/addons/registry.py` |  |
+| `skills-serve-mcp` | 導入したスキルの置き場（data/skills/versions と、台本を除いた写し delivered） | ControlDeck の MCP サーバー | mcp | 箱の外の CLI（Gemini・Grok など）へ、MCP の道具 skill_list・skill_load・skill_read で同じ 3 段を出す（段 6。範囲に mcp があるスキルだけ。相手のモデルが分からないのでクラウド扱い） | `auth` `path_check` `audit` `local_only` `content_fingerprint` | `backend/app/skills/serve.py`<br>`backend/app/addons/agent_mcp.py` | 台本は出さない・手元のフォルダのスキルは出さない・本文は守る資料の関所を通す（assistant と同じ skills/serve.py）。監査 skill.use |
 
 ### Nexarch（AI Commander・チーム）（37 本）
 
@@ -586,6 +595,9 @@ flowchart LR
 | `control_deck.nexarch_team_control` | `nx-team-assistant-request` |
 | `control_deck.nexarch_team_task` | `nx-team-assistant-request` |
 | `control_deck.nexarch_team_finish` | `nx-team-assistant-request` |
+| `control_deck.skill_list` | `skills-serve-mcp` |
+| `control_deck.skill_load` | `skills-serve-mcp` |
+| `control_deck.skill_read` | `skills-serve-mcp` |
 
 ### 通知の種類
 

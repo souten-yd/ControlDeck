@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 346 ファイル、3756 テスト（目的の未記入 92 ファイル）
+- backend: 347 ファイル、3765 テスト（目的の未記入 92 ファイル）
 - E2E: 170 spec、418 テスト
 
 ## backend（backend/tests）
@@ -4797,6 +4797,20 @@
 - `test_api_intake_scan_approve_and_audit`
 - `test_api_refuses_a_rejected_skill_even_with_acknowledge`
 - `test_api_is_administrator_only`
+
+### backend/tests/test_skill_serve.py
+
+目的: スキルを道具・差し込みで担い手へ渡す（段 6）。 目的と根拠: 設計書 docs/design-skill-system.md 6.3・11 章 段 6・12 章 5〜6。 - 許可の範囲に無い担い手には、目録にも本文にも資料にも出さない。 - 台本（scripts/・実行ビット・#!）は、台本を渡す許可があっても、目録の資料・skill_read のどちらにも出さない。 - 目録は件数＋最大 MAX_LIST 行。範囲外の相対パス・symlink は読ませない。 - 手元のフォルダから入れたスキルはクラウドのモデルへ出さない（ローカルのモデルだけ）。クラウドへ返す本文は守る資料の関所を通す。 - 本文・資料を返したときだけ監査 skill.use を残す。Workflow は選んだスキルの本文だけを差し込み、使えなければ止める。
+
+- `test_agent_outside_the_scope_gets_nothing`
+- `test_list_is_count_plus_capped_rows`
+- `test_load_gives_clean_body_and_no_script_in_resources`
+- `test_read_gives_a_resource_but_never_scripts_or_outside_paths`
+- `test_folder_skill_is_never_given_to_a_cloud_model`
+- `test_cloud_body_passes_the_protected_material_gate`
+- `test_use_is_audited_only_when_content_is_returned`
+- `test_workflow_injects_only_the_selected_body`
+- `test_node_llm_adds_selected_skill_to_system`
 
 ### backend/tests/test_skill_sources.py
 
