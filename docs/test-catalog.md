@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 334 ファイル、3546 テスト（目的の未記入 92 ファイル）
+- backend: 337 ファイル、3577 テスト（目的の未記入 92 ファイル）
 - E2E: 170 spec、415 テスト
 
 ## backend（backend/tests）
@@ -1675,6 +1675,13 @@
 - `test_privileged_helper_only_starts_or_stops_one_allowlisted_manager`
 - `test_sudoers_template_allows_only_display_on_and_off`
 
+### backend/tests/test_egress_proxy_lifecycle.py
+
+目的: egress_proxy の終わり方を守る: SIGTERM（無視を引き継いでいても）で止まり、親が死んだら止まる。 目的: 試験の補助として起こした proxy が、止める合図・親の死で確実に終わる（残らない）。 根拠: 2026-12-01 試験の後に egress_proxy が 12 本残り、SIGTERM でも止まらなかった（docs/ISSUES.md）。 SIGTERM を無視する設定は exec をまたいで引き継がれるので、起動時に既定へ戻す。
+
+- `test_sigterm_stops_proxy_even_when_the_parent_ignored_sigterm`
+- `test_proxy_stops_when_its_parent_is_killed`
+
 ### backend/tests/test_egress_unify.py
 
 目的: 外への HTTP の出口を egress の 1 か所へ寄せたことの試験（2026-11-29 利用者「ルート・機能・ゲートウェイの統合も最適化して適用して」）。 目的: - Workflow の http.request・ダウンロード・webhook ノードと通知の Webhook が、内部のアドレス（ループバック・プライベート・ リンクローカル＝クラウドのメタデータ）へ届かないこと。リダイレクトで内部へ向かう先も断つこと。 - 秘密の会話のスコープ（守るデータの実行も同じスコープ）では、通信の前に止まること。 - LAN の機器を呼ぶ正当な使い方は、管理者の設定（egress.lan_allowed_hosts）だけが許し、ワークフローの定義では広げられないこと。 設定でもループバック・メタデータ・公開の範囲（0.0.0.0/0）は許せないこと。 - 外部の正当な宛先は通ること。 - 取得先が決まっているもの（GitHub・Hugging Face・Docker Hub）は、https・許可ホストだけ。リダイレクトの各段も検査すること。 外へは出ない（相手はローカルの試験サーバー・MockTransport。名前の解決は差し替え）。 根拠: 2026-11-29 利用者「ルートマップの安全最適化及び処理最適化」。docs/route-consolidation.md §7、`./deck.sh route-verify` の KNOWN_GAPS（高: nodes の http 系 3 ノード・中: 通知の Webhook）。
@@ -2202,7 +2209,7 @@
 
 ### backend/tests/test_hub_expand.py
 
-目的: 目的: ハブの関係・概要で検索の語を広げる部品（app/knowledge/hub_expand.py）と、その使う場所（RAG・特許・Web 調査）・MCP の道具（control_deck.news_knowledge）の試験。 ハブの応答はモック（hub_link.call を差し替える。ハブ・インターネットへは通信しない）。 根拠: 2026-11-27 利用者「（Noesisの）関係と概要あたりは参考にすることで、検索ワードを広げるとかそういうのに利用できないか。例えば特許とかにも」。 AGENTS.md「機能を取り込む条件」に従い、効果と時間は hub_expand_eval で測り（docs/implementation-status.md）、効いた所（RAG）だけ既定オン。 守ること: - 重みは 別名 ＞ 上位・下位・置き換え ＞ 仲間・使う ＞ 概要の語。既定は 0.45 未満を足さない（測定で外れを足したため）。理由と元の Thing を付ける。 - 問いと同じ語・短すぎる語・版や hash・一般語（ハブで記事の多すぎる物・一般語の一覧）は外す。purpose=patent は製品名・社名より技術の言葉を重く。 - つながっていない・時間切れ・エラー・403（秘密の区分を許されていない）は空の結果。結果は覚える（失敗は短く）。 - 秘密の区分: 特許は常に confidential=true で問う。通常は今の会話のスコープに従う。MCP の道具は公開だけ（false）。 - 使う場所ごとに設定で入り切り（RAG の既定はオン、Web・特許はオフ）。つながっていなければオンでも呼ばない。広げても元の結果が消えない（融合）。 - MCP の道具の形・件数と大きさの上限。ハブへ呼ぶのは hub_link.call だけ（外部へ送らない）。
+目的: 目的: ハブの関係・概要で検索の語を広げる部品（app/knowledge/hub_expand.py）と、その使う場所（RAG・特許・Web 調査）の試験（MCP の道具は noesis_tools へ吸収した＝tests/test_noesis_tools.py）。 ハブの応答はモック（hub_link.call を差し替える。ハブ・インターネットへは通信しない）。 根拠: 2026-11-27 利用者「（Noesisの）関係と概要あたりは参考にすることで、検索ワードを広げるとかそういうのに利用できないか。例えば特許とかにも」。 AGENTS.md「機能を取り込む条件」に従い、効果と時間は hub_expand_eval で測り（docs/implementation-status.md）、効いた所（RAG）だけ既定オン。 守ること: - 重みは 別名 ＞ 上位・下位・置き換え ＞ 仲間・使う ＞ 概要の語。既定は 0.45 未満を足さない（測定で外れを足したため）。理由と元の Thing を付ける。 - 問いと同じ語・短すぎる語・版や hash・一般語（ハブで記事の多すぎる物・一般語の一覧）は外す。purpose=patent は製品名・社名より技術の言葉を重く。 - つながっていない・時間切れ・エラー・403（秘密の区分を許されていない）は空の結果。結果は覚える（失敗は短く）。 - 秘密の区分: 特許は常に confidential=true で問う。通常は今の会話のスコープに従う。 - 使う場所ごとに設定で入り切り（RAG の既定はオン、Web・特許はオフ）。つながっていなければオンでも呼ばない。広げても元の結果が消えない（融合）。 - ハブへ呼ぶのは hub_link.call だけ（外部へ送らない）。
 
 - `test_weights_reasons_and_exclusions`
 - `test_canonical_name_is_added_when_the_query_used_an_alias`
@@ -2217,8 +2224,6 @@
 - `test_rag_search_fuses_the_expanded_query_only_when_on`
 - `test_patent_search_widens_only_when_on_and_honours_excluded_terms`
 - `test_web_search_adds_up_to_two_queries_when_on`
-- `test_news_knowledge_tool_shape_limits_and_public_only`
-- `test_news_cards_cap_size_and_are_empty_when_not_linked`
 - `test_hub_link_call_accepts_a_short_timeout` — 検索の補助は待てないので、呼び出しごとに短い timeout を渡せる（既定の 30 秒を変えない）。
 - `test_the_module_sends_nothing_outside_the_hub` — 外へ送るのは hub_link.call だけ（httpx・requests・guarded_client を直に使わない）。
 
@@ -3426,6 +3431,26 @@
 - `test_schedule_is_off_by_default_and_does_not_block_search`
 - `test_ident_lookup_matches_migration_ident` — 検索の結果（general:ID）から引いた識別子が、移行が付けた識別子と同じ（比べる前提）。
 - `test_eval_questions_are_deterministic_and_single_line` — 検索の評価（noesis_shadow_eval）の問いは、同じ種なら同じ。文の問いは 1 行の中から（改行をまたがない）。根拠: 実データで改行をまたぐ問いが Noesis の空白の畳みで当たらず、差が測れなかった（2026-11-30）。
+
+### backend/tests/test_noesis_tools.py
+
+目的: 目的: AI アシスタントが Noesis を使う道具 3 本（noesis_search・noesis_read・noesis_changes。app/knowledge/noesis_tools.py）と、 その物差し（noesis_tools_eval.py・問い 30 件 tests/data/noesis_tools_eval.json）の試験。ハブは偽物（hub_link.call を差し替える。本物・インターネットへは出ない）。 根拠: 2026-12-01 調査（~/ControlDeck-評価/2026-12-01-Noesis活用と足りない機能の調査.md 案 A・H）。旧 news_knowledge は記事の id・URL・本文を返さず続きを掘れなかったので、 見つける・開く・変化を見る の 3 本に吸収した（旧道具は消えている）。守ること: - 3 本とも公開の区分だけ（confidential:false で呼び、行ごとに区分と protection を検査）。見張りの一覧（thing 無しの /watch/changes・/watch）・調査の記録は引かない。 - ref は d（記事）・t（物）・e（出来事）。形が違う・無い・入力の誤りは例外でなく is_error＋fix（直せる文）で返す（橋が HTTP エラーを握りつぶすため）。 - 吸収した旧道具が MCP の一覧・呼び出しに残らない。物差しは LLM 無しで、問いは公開の話題だけ（守る資料を入れない）。
+
+- `test_three_tools_defined_and_old_one_is_gone`
+- `test_search_rows_have_refs_and_are_public_only`
+- `test_search_limits_and_fixable_errors`
+- `test_read_ref_shapes_and_errors`
+- `test_read_article_thing_event`
+- `test_read_article_id_comes_from_search_not_the_d_number`
+- `test_read_not_found_and_non_public_are_fixable_errors`
+- `test_changes_always_names_a_thing_and_never_lists_the_watch`
+- `test_hub_failures_and_not_linked_become_error_results`
+- `test_protected_rows_never_pass`
+- `test_mcp_dispatch_runs_the_tools_and_requires_permission`
+- `test_eval_questions_are_public_and_well_formed`
+- `test_eval_judge_and_aggregate`
+- `test_eval_runs_on_fake_hub_without_listing_the_watch`
+- `test_eval_baseline_is_recorded`
 
 ### backend/tests/test_notify_events.py
 
@@ -4873,6 +4898,27 @@
 - `test_parse_reads_purpose_and_descriptions_by_name`
 - `test_merge_fills_only_what_the_code_leaves_empty`
 - `test_render_with_existing_text_keeps_every_description_in_the_real_catalog` — 実物の目録で、作り直しても「 — 」の付いた行が 1 つも減らない（docstring の無いものは引き継ぐ）。
+
+### backend/tests/test_testharness.py
+
+目的: テスト管理ハーネス（tools/testharness。段 T1）の囲い・掃除・台帳・結果の読み手・汎用の設定を守る。 目的: ① 試験の実行の後に子・孫（止める合図を無視するもの・setsid したもの）が 0 本になる ② 全体の上限で止まり記録が残る ③ 同時に取ったポートが重ならない ④ 掃除は孤児の試験だけを止め、本番・常駐の形のプロセスは止めない ⑤ JUnit・TAP・終了コードを読み、 同じ誤りを指紋でまとめる ⑥ 失敗の成果物は 30 日・2GB の上限で古い順に消える ⑦ ControlDeck 以外（pytest だけ・Node の TAP・シェル）が toml だけで流れる。 根拠: 2026-12-01 pytest が 22.7 時間止まったまま・egress_proxy 12 本と MediaForge の試験の子 10 本が 2 日残り・E2E のポートが取り合いになった （docs/design-test-harness.md 0 章）。利用者の方針「汎用的に使えるように。いろんなテストを再設計なしで」（2026-12-01）。
+
+- `test_cordon_leaves_no_child_after_a_run` — 目的: 主が終わった後に残る子・孫・合図を無視する子を、囲いが全部止める（scope なら setsid した子も）。
+- `test_cordon_timeout_stops_and_keeps_the_tail_and_faulthandler_dump` — 目的: 全体の上限で止まり、最後の出力と faulthandler のスタックが tail に残る。
+- `test_cordon_ctrl_c_signal_stops_everything` — 目的: ハーネスが SIGTERM を受けても（Ctrl-C と同じ経路）、子を残さず interrupted で終わる。
+- `test_ports_allocated_at_the_same_time_never_collide` — 目的: 2 つの実行が同時に取ったポートが重ならない（E2E の「使用中です」をなくす）。
+- `test_sweep_stops_orphans_with_deleted_workdir_or_missing_tmp_root` — 目的: 作業場所が消えた・一時の置き場が消えた孤児の試験は止めてよいと判定する。
+- `test_sweep_never_stops_production_or_resident_shapes` — 目的: 本番・常駐の形（app-strata の ControlDeck・noesis.service・cdapp-*・cd-cli-egress-*）は、孤児の証拠があっても止めない。
+- `test_sweep_keeps_live_run_alive_parent_and_non_test_shapes` — 目的: 動いている実行の囲い・親が生きているもの・試験の形でないものは、消えた作業場所でも止めない。
+- `test_sweep_kills_real_orphan_whose_workdir_vanished_and_keeps_the_one_with_a_workdir` — 目的: 実際の孤児（作業場所を消した）を止め、作業場所が残る同じ形は止めない。記録（台帳）に残る。
+- `test_sweep_stops_a_stale_scope_but_not_a_live_runs_scope` — 目的: ハーネスが死んだ実行の scope は止め、動いている実行（印あり）の scope は止めない。
+- `test_stale_tmp_dirs_only_old_unreferenced_own_directories` — 目的: 古く・参照するプロセスが無く・動いている実行のものでない一時の置き場だけを消す。
+- `test_junit_reader_handles_pytest_and_playwright_shapes_and_fingerprints_group` — 目的: JUnit（pytest・Playwright）を同じ形で読み、数字・番地だけ違う誤りは同じ指紋になる。
+- `test_tap_and_exit_code_readers` — 目的: TAP（node --test）と終了コードだけの試験を読める。新しい読み手は register_reader で足せる。
+- `test_artifacts_are_kept_for_failures_only_and_pruned_by_age_and_size` — 目的: 成果物は失敗のときだけ残し、30 日・合計の上限で古い順に消す。
+- `test_other_repos_run_with_only_a_toml` — 目的: ControlDeck 以外（pytest だけ・Node の TAP・終了コードだけのシェル）が、コードを足さず toml だけで流れて台帳へ入る。
+- `test_config_errors_and_rerun_builders` — 目的: 設定の誤りは分かる文で止まり、失敗の流し直し（T2 の準備）の組み立てが mode ごとに働く。
+- `test_catalog_readers_accept_docstring_comment_and_sidecar` — 目的: 試験の目録（目的・評価・対象）を docstring・JS のコメント・横の *.test.toml のどれからも読める（T3 の準備）。
 
 ### backend/tests/test_totp.py
 
