@@ -12,6 +12,7 @@ from pathlib import Path
 from pydantic import ValidationError
 
 from app.config import data_dir
+from app.jsonfile import write_json
 from app.plugins.schema import PLUGIN_ID_PATTERN, PluginManifest
 
 MAX_MANIFEST_BYTES = 64 * 1024
@@ -43,20 +44,7 @@ def _state_path() -> Path:
 
 
 def _atomic_json(path: Path, value: object, mode: int = 0o600) -> None:
-    temp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
-    try:
-        descriptor = os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, mode)
-        with os.fdopen(descriptor, "w", encoding="utf-8") as stream:
-            json.dump(value, stream, ensure_ascii=False, indent=2)
-            stream.write("\n")
-            stream.flush()
-            os.fsync(stream.fileno())
-        os.replace(temp, path)
-    finally:
-        try:
-            temp.unlink()
-        except FileNotFoundError:
-            pass
+    write_json(path, value, mode=mode)
 
 
 def _read_state() -> dict[str, bool]:
