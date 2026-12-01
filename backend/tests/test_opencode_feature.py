@@ -435,7 +435,7 @@ def test_v2_runtime_config_uses_v2_schema_and_xdg_config_home(monkeypatch, tmp_p
     from app.integrations.opencode import provider as op
 
     monkeypatch.setattr(op, "data_dir", lambda: tmp_path / "data")
-    monkeypatch.setattr(op, "_skill_paths", lambda: [str(tmp_path / "skill")])
+    monkeypatch.setattr(op, "_skill_paths", lambda *a, **k: [str(tmp_path / "skill")])
     monkeypatch.setattr(op, "_model_limits", lambda model: {"context": 100, "output": 20, "input": 80})
     monkeypatch.setattr(op, "_api_key_for", lambda base_url: "cdk-test")
     monkeypatch.setattr(op, "gateway_client_header", lambda: "x-control-deck-client")
@@ -512,7 +512,7 @@ def test_v2_caps_tool_output_against_the_window_and_formats_after_edits(monkeypa
     from app.integrations.opencode import provider as op
 
     monkeypatch.setattr(op, "data_dir", lambda: tmp_path / "data")
-    monkeypatch.setattr(op, "_skill_paths", lambda: [])
+    monkeypatch.setattr(op, "_skill_paths", lambda *a, **k: [])
     monkeypatch.setattr(op, "_api_key_for", lambda base_url: "cdk-test")
     monkeypatch.setattr(op, "gateway_client_header", lambda: "x-control-deck-client")
     monkeypatch.setattr(op, "_allowed_directories", lambda: {})
@@ -547,7 +547,7 @@ def test_v2_tui_settings_survive_across_sessions(monkeypatch, tmp_path):
     from app.integrations.opencode import provider as op
 
     monkeypatch.setattr(op, "data_dir", lambda: tmp_path / "data")
-    monkeypatch.setattr(op, "_skill_paths", lambda: [])
+    monkeypatch.setattr(op, "_skill_paths", lambda *a, **k: [])
     monkeypatch.setattr(op, "_api_key_for", lambda base_url: "cdk-test")
     monkeypatch.setattr(op, "gateway_client_header", lambda: "x-control-deck-client")
     monkeypatch.setattr(op, "_allowed_directories", lambda: {})

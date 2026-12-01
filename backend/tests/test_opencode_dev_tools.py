@@ -404,7 +404,7 @@ def test_opencode_runs_in_a_project_box(monkeypatch, tmp_path):
     monkeypatch.setattr(provider.shutil, "which", lambda name: f"/usr/bin/{name}")
     monkeypatch.setattr(provider, "data_dir", lambda: tmp_path / "data")
     monkeypatch.setattr(provider, "_integration_dir", lambda: tmp_path / "integration")
-    monkeypatch.setattr(provider, "_skill_paths", lambda: [])
+    monkeypatch.setattr(provider, "_skill_paths", lambda *a, **k: [])
     monkeypatch.setattr(provider, "_addon_asset_roots", lambda: [])
     monkeypatch.setattr(sandbox, "_data_dir", lambda: tmp_path / "data")
     monkeypatch.setattr(provider.Path, "home", lambda: tmp_path / "home")

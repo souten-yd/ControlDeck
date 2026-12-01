@@ -190,8 +190,10 @@ def test_record_use_writes_one_audit_row_per_skill(installed, client):
 
     delivery.record_use("claude", "run1", delivery.resolve("cli_box"), context={"team": "t"})
     with SessionLocal() as db:
-        rows = db.query(AuditLog).filter(AuditLog.action == "skill.use").all()
-    assert [(r.resource_id, json.loads(r.metadata_json)["agent"], json.loads(r.metadata_json)["run"]) for r in rows] == [(SKILL_ID, "claude", "run1")]
+        rows = [r for r in db.query(AuditLog).filter(AuditLog.action == "skill.use").all() if json.loads(r.metadata_json).get("run") == "run1"]
+    assert len(rows) == 1 and rows[0].resource_id == SKILL_ID
+    meta = json.loads(rows[0].metadata_json)
+    assert meta["agent"] == "claude" and meta["team"] == "t" and meta["scripts"] is False
     assert audit  # noqa: S101
 
 
