@@ -986,12 +986,15 @@ async def llama_capacity(user: User = Depends(require_permission("workflows.run"
 
     # 表示対象はチャット用モデル（role=llm）だけ。embedding / reranker は
     # RAG の補助で並列駆動の対象ではなく、並べると本来見たい行が埋もれる。
+    # llama.list_instances() はモデルごとに systemctl を起動する。ホームが数秒ごとに呼ぶので、
+    # 1 回だけ、イベントループの外（スレッド）で取り、残りはそれを使い回す（以前は 1 回の呼び出しで 4 回、うち 3 回はループを止めていた）。
+    instances = await asyncio.to_thread(llama.list_instances)
     chat_aliases = {
-        str(i["alias"]) for i in llama.list_instances()
+        str(i["alias"]) for i in instances
         if str(i.get("role", "llm")) == "llm"
     }
     running = [
-        e for e in llama.list_endpoints()
+        e for e in llama.list_endpoints(instances)
         if e.get("running_alias") and str(e["running_alias"]) in chat_aliases
     ]
     capacities = await asyncio.gather(*(
@@ -1002,7 +1005,7 @@ async def llama_capacity(user: User = Depends(require_permission("workflows.run"
     failed = [
         {"alias": str(i["alias"]), "port": int(i.get("port") or 0),
          "error": str(i.get("last_error") or "")}
-        for i in llama.list_instances()
+        for i in instances
         if str(i.get("role", "llm")) == "llm" and i.get("runtime_status") == "FAILED"
     ]
 
@@ -1015,7 +1018,7 @@ async def llama_capacity(user: User = Depends(require_permission("workflows.run"
     # requests it relays to them (live_stats). Same shape, so the widget shows them alike.
     from app.models_mgmt import live_stats, local_llm
     from app.monitoring.electricity import accumulator
-    others = [item for item in await asyncio.to_thread(local_llm.llm_instances)
+    others = [item for item in await asyncio.to_thread(local_llm.llm_instances, without_llama=True)
               if item.get("runtime") != "llama.cpp" and item.get("loaded")]
     contexts = await asyncio.gather(*(_engine_context(item) for item in others)) if others else []
     for item, (ctx_active, ctx_max, own) in zip(others, contexts, strict=True):

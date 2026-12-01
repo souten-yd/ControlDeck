@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 332 ファイル、3520 テスト（目的の未記入 92 ファイル）
+- backend: 332 ファイル、3521 テスト（目的の未記入 92 ファイル）
 - E2E: 168 spec、398 テスト
 
 ## backend（backend/tests）
@@ -2589,6 +2589,7 @@
 - `test_throughput_survives_polling_slower_than_the_window` — 見に来る間隔が窓より広くても速度が出ること。
 - `test_throughput_starts_over_after_a_long_silence` — 間が空きすぎたら測り直す。
 - `test_throughput_is_not_diluted_by_idle_time_in_the_window` — 動いていない間を割り算に入れない。
+- `test_capacity_api_asks_systemctl_once_and_off_the_event_loop` — 目的: ホームが数秒ごとに呼ぶ /llama/capacity で、モデルごとに systemctl を起動する
 
 ### backend/tests/test_llama_reload_cost.py
 
