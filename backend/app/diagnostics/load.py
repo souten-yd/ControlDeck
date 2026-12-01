@@ -186,6 +186,14 @@ class LoadRecorder:
                 current = recorder.counters.get(kind, 0)
                 self.add(attr, current - self._counters[kind])
                 self._counters[kind] = current
+            # ホームの要約の区画ごとの計数（計算の回数・所要時間・使い回した回数。app/home/summary.py）
+            from app.home import summary as home_summary
+
+            counts, millis = home_summary.drain_load_metrics()
+            for name, value in counts.items():
+                self.add(name, value)
+            for name, value in millis:
+                self.add(name, value)
             self.add("self.cpu_pct", self._cpu_used / elapsed * 100)
             acc, self._acc = self._acc, {}
             events = list(self._events)

@@ -44,6 +44,7 @@ AI へは MCP の道具 `control_deck.diagnostics` と「AI 用レポートを�
 | `svc.<サービス>.cpu/rss_gb/rd_bps/wr_bps` | systemd の unit（無ければプロセス名）ごと。1 分ごとに CPU 上位 8・RSS 上位 8 だけ残す（1 時間の行では、載っていない分は 0 として平均） | 10 秒 | 同上 |
 | `app.loop_lag_ms` / `app.loop_stalls` / `app.slow_requests` | event loop の遅れ・1 秒以上の詰まりの回数・2 秒以上の遅い要求の数（1 分あたり） | 2 秒 / 1 分 | 同上 |
 | `app.llm_busy` / `app.llm_tps` | ゲートウェイの LLM の同時要求数・生成中の合計 tok/s（`live_stats.activity()`。生成中だけ平均する） | 2 秒 | 同上 |
+| `home.<区画>.computes` / `.reused` / `.compute_ms` | ホームの要約の区画ごとの、計算した回数・使い回した回数（1 分の合計）・計算 1 回の所要 ms（平均・最大）。区画は runtimes・apps・attention・jobs・cloud・news・addons・host。読まれた区画だけ出る | 要求ごと / 1 分 | 同上 |
 | `self.cpu_pct` / `self.write_kb` | 計測自身の CPU（thread 時間 ÷ 経過、%）と 1 分の書き込み | 1 分 | 同上 |
 | 出来事（`events` 表） | `restart`（本体の起動）・`model_start` / `model_stop`（LLM の unit の出現と消失）・`job`（20 秒以上かかった Job。始まりの時刻） | 起きたとき | 180 日 |
 
@@ -72,6 +73,7 @@ DB の quick_check、ディスク、メモリ、詰まり、失敗した unit、
 | 会話の資料の再ランクが遅い | AI アシスタントの回答前の再ランク（会話の資料）が 3 秒の上限で打ち切られた回数と最長の秒数 | 2026-11-20 本番: GPU が埋まり reranker が CPU で動き、挨拶 1 つで思考の開始まで 23 秒（再ランク 22.6 秒）かかった |
 | 音声合成の失敗・Supertonic 3 の保管庫の欠け | 直近の合成の失敗と、保管庫（`data/archives/supertonic-3`）のソース・重み・wheel がサイズどおり揃っているか | 2026-11-19 上流が開発終了。保管庫が唯一の入手元になるので、欠けたら気づけるようにする |
 | 戻した版の保留が長く続いている | `auto_update.get_hold()`（前の版へ戻したとき、そのときの最新 Release を自動更新から外す印）が 3 日以上残っていたら警告。解く方法（`ops_update` か更新の画面から手動の更新・新しい Release）を出す | 2026-11-30 前の版へ戻した後に自動更新が最新へ上げ直すのを止める保留を足した。解かないと本番が古い版のまま残る |
+| ホームの要約の区画が遅い・使い回しが効いていない | `GET /home/summary` の区画（`app/home/summary.py`）の計算が 1 秒を超えた、または 1 分の計算回数が（鍵の数 × 使い回しの時間から決まる）上限を超えた。メモリの計数だけを見る（計算は足さない）。負荷の記録にも `home.<区画>.computes` / `.reused` / `.compute_ms` が 1 分ごとに残る | 2026-12-01 ホームの作り直し: 端末の数だけ重い読み取り（`list_instances` 4 回・アプリの状態 2 巡）が増え、イベントループも止めていた（#817）。使い回しが壊れても気づけない |
 
 ## 足すとき
 

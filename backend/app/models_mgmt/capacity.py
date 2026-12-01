@@ -1,0 +1,114 @@
+"""稼働中のローカル LLM の利用状況のスナップショット（`/models/llama/capacity` とホームの要約が共有する）。
+
+ホームが数秒ごとに読むので、`llama.list_instances()`（モデルごとに systemctl を起動する）は 1 回だけ、
+イベントループの外（スレッド）で取り、残りはそれを使い回す。以前は 1 回の呼び出しで 4 回、うち 3 回はループを止めていた
+（#817）。同じ機能の道を 2 本にしないため、要約（`app/home/summary.py`）もここを呼ぶ。
+"""
+from __future__ import annotations
+
+import asyncio
+
+
+async def snapshot() -> dict:
+    """稼働中エンドポイントの利用状況をまとめて返す（ダッシュボード表示用）。
+
+    LLM並列（使用中/最大）・待ち行列・KV使用量を1回で取れるようにする。
+    OMo 導入時は設定済みの論理並列も添えて、負荷の見当を付けられるようにする。
+    """
+    from app.models_mgmt import llama
+
+    # 表示対象はチャット用モデル（role=llm）だけ。embedding / reranker は
+    # RAG の補助で並列駆動の対象ではなく、並べると本来見たい行が埋もれる。
+    # llama.list_instances() はモデルごとに systemctl を起動する。ホームが数秒ごとに呼ぶので、
+    # 1 回だけ、イベントループの外（スレッド）で取り、残りはそれを使い回す（以前は 1 回の呼び出しで 4 回、うち 3 回はループを止めていた）。
+    instances = await asyncio.to_thread(llama.list_instances)
+    chat_aliases = {
+        str(i["alias"]) for i in instances
+        if str(i.get("role", "llm")) == "llm"
+    }
+    running = [
+        e for e in llama.list_endpoints(instances)
+        if e.get("running_alias") and str(e["running_alias"]) in chat_aliases
+    ]
+    capacities = await asyncio.gather(*(
+        llama.endpoint_capacity(int(e["port"])) for e in running
+    )) if running else []
+
+    # 起動に失敗しているモデルは「読み込み待ち」と紛らわしいので、理由を添えて別に返す。
+    failed = [
+        {"alias": str(i["alias"]), "port": int(i.get("port") or 0),
+         "error": str(i.get("last_error") or "")}
+        for i in instances
+        if str(i.get("role", "llm")) == "llm" and i.get("runtime_status") == "FAILED"
+    ]
+
+    endpoints = [
+        {"id": e["id"], "label": e["label"], "port": e["port"],
+         "running_alias": e["running_alias"], **capacity}
+        for e, capacity in zip(running, capacities, strict=True)
+    ]
+    # Strata / Maya-S / Radiance report no llama.cpp-style /metrics: ControlDeck times the
+    # requests it relays to them (live_stats). Same shape, so the widget shows them alike.
+    from app.models_mgmt import live_stats, local_llm
+    from app.monitoring.electricity import accumulator
+    others = [item for item in await asyncio.to_thread(local_llm.llm_instances, without_llama=True)
+              if item.get("runtime") != "llama.cpp" and item.get("loaded")]
+    contexts = await asyncio.gather(*(_engine_context(item) for item in others)) if others else []
+    for item, (ctx_active, ctx_max, own) in zip(others, contexts, strict=True):
+        port = int(item.get("port") or 0)
+        stats = live_stats.snapshot(port)
+        # エンジンが自分で測った速さがあればそれを使う（Strata / Maya-S）。無い分は ControlDeck の中継の計測。
+        busy_now = min(max(1, int(item.get("n_parallel") or 1)), stats["busy"])
+        if own["live"] > 0 and busy_now > 0:
+            stats["tokens_per_second"] = own["live"] * max(1, busy_now - stats["prefilling"])
+            stats["tokens_per_second_single"] = own["live"]
+        elif own["decode"] > 0 and busy_now == 0:
+            stats["tokens_per_second"], stats["tokens_per_second_single"] = 0.0, own["decode"]
+        if own["prefill"] > 0:
+            stats["prefill_tokens_per_second"] = own["prefill"]
+        slots = max(1, int(item.get("n_parallel") or 1))
+        ctx = ctx_max or int(item.get("ctx_size") or 0)
+        endpoints.append({
+            "id": f"{item['runtime']}:{item['alias']}", "label": str(item["alias"]), "port": port,
+            "running_alias": str(item["alias"]), "runtime": str(item["runtime"]),
+            "available": True, "slots": slots, "busy": min(slots, stats["busy"]),
+            "ctx_total": ctx, "ctx_used": 0, "ctx_free": ctx, "usable": ctx,
+            "deferred": max(0, stats["busy"] - slots), "accepting": stats["busy"] < slots,
+            "tokens_per_second": stats["tokens_per_second"],
+            "tokens_per_second_single": stats["tokens_per_second_single"],
+            "phase": stats["phase"], "prefill_tokens_per_second": stats["prefill_tokens_per_second"],
+            "prefilling": stats["prefilling"], "prompt_tokens": 0, "prompt_tokens_done": 0,
+            "timed_by_controldeck": True,
+            # 実行中（無ければ直前）の 1 本の「プロンプト + 生成」。KV の使用量ではない。
+            "ctx_active": ctx_active,
+        })
+    # 動いているモデルが無いとき、Home に出す「最後に見えていたローカル LLM」（アンロード中の表示）。
+    from app.models_mgmt import llm_last_seen
+    last_local = await asyncio.to_thread(llm_last_seen.update, endpoints)
+    # LLM が処理していた間の PC 全体の電力と電気代（Home の LLM カード）。
+    return {"endpoints": endpoints, "failed": failed, "power": accumulator.llm_snapshot(),
+            "last_local": last_local}
+
+
+async def _engine_context(item: dict) -> tuple[int | None, int | None, dict]:
+    """(コンテキストに入っているトークン数, 最大, エンジン自身の速さ)。Strata と Maya-S は自分の /metrics を読み、
+    それ以外（Radiance）は ControlDeck が中継した直前の 1 本から数える。"""
+    import httpx
+
+    from app.models_mgmt import live_stats
+
+    port = int(item.get("port") or 0)
+    if item.get("runtime") in ("strata", "maya-s") and port:
+        try:
+            async with httpx.AsyncClient(trust_env=False, timeout=1.5) as client:
+                response = await client.get(f"http://127.0.0.1:{port}/metrics")
+            if response.status_code == 200:
+                data = response.json()
+                engine = data.get("engine") if isinstance(data, dict) and isinstance(data.get("engine"), dict) else {}
+                limit = engine.get("max_context")
+                return (live_stats.context_from_metrics(data),
+                        int(limit) if isinstance(limit, int) and not isinstance(limit, bool) and limit > 0 else None,
+                        live_stats.speeds_from_metrics(data))
+        except (httpx.HTTPError, ValueError):
+            pass
+    return live_stats.last_context(port), None, live_stats.speeds_from_metrics(None)

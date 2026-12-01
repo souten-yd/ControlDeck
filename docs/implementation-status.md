@@ -6907,3 +6907,5 @@ Settings > ファンコントロールにamdgpuのファンカーブを使う多
 - 試験: `test_every_write_goes_through_intake_and_standards_need_license_input`（入口の外の書き込み・判定の検出を含む）。E2E `knowledge`。
 
 - **Noesis の既定ポートを 8788 に（2026-12-01）**: `hub_link.DEFAULT_PORT`・`hub_discovery.HUB_PORT` を 8787 → 8788。この PC の確かめは 8788 を先に、無ければ古い版（0.1.x）の 8787 も試す（`LEGACY_HUB_PORT`。試した場所に両方出る）。保存済みの URL（ポートつき）は変えない。確かめていないこと: 全体の試験（機械が混んで終わらず、news・route-map・test-catalog・feature-map・ops_tools 関連 184 件＋地図 3 本は合格）・実画面。
+
+- **ホームの作り直し 段 1: backend の要約 `GET /api/v1/home/summary`（2026-12-01）**: 区画（runtimes・apps・attention・jobs・cloud・news・addons・host）を既存の関数だけで組み立てる `backend/app/home/summary.py`。区画ごとに短く使い回し（待機 / 動いている時）、同時の要求は計算 1 回（single-flight）、重い読み取りは `asyncio.to_thread`、権限で区画を絞り（キャッシュは共有・jobs と news は利用者ごと・要対応の閉じた印は本人ごとに後で当てる）、ETag と 304。`/models/llama/capacity` の中身は `models_mgmt/capacity.py::snapshot()` へ切り出して共有（`/models/cloud-summary` は `cloud.summary_for_home()`、`GET /jobs` は `jobs.router.listing()`、要対応は `home_notice.finalize()` を共有）。要対応のアプリの状態は `apps` 区画の結果を使う（2 巡目をやめた）。計数は負荷の記録 `home.<区画>.computes/.reused/.compute_ms`、診断の自己診断「ホームの要約」（1 秒超・1 分の計算回数が上限超えで警告）。画面はまだ呼ばない（段 2 で切り替える）。試験: `tests/test_home_summary.py`。

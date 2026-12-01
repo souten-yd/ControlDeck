@@ -22,8 +22,13 @@ async def list_jobs(
     kind: str = "", limit: int = 30,
     user: User = Depends(require_permission("workflows.run")),
 ):
+    return await listing(kind, limit, user.id)
+
+
+async def listing(kind: str, limit: int, user_id: int) -> list[dict]:
+    """`GET /jobs` の中身（ホームの要約の `jobs` 区画と共有する）。"""
     # メモリ（実行中）+ DB（履歴・再起動後も残る）を統合。events は一覧では省く
-    items = await jobs.list_any(kind, max(1, min(limit, 100)), user.id)
+    items = await jobs.list_any(kind, max(1, min(limit, 100)), user_id)
     await opencode_recovery.reconcile(items)
     resumable_ids = await asyncio.to_thread(jobs.resume_record_ids)
     for it in items:
