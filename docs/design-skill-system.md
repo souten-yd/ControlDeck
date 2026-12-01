@@ -299,6 +299,8 @@ ControlDeck で使うときの手当て（段 5）:
 
 > **段 1 の実装（2026-12-02）**: `backend/app/skills/scan/`（静的）・`fetch.py`（取得）・`registry.py`（隔離・ハッシュ・自動無効）・`router.py`（intake・scan・approve）。設計との違いは 2 点: ① 目録（ControlDeck が commit を固定したもの）の導入ボタンは、要確認でも所見の確認なしで進む（導入済みの blender-skills の入れ直しを、画面の許可が出来る段 2 まで止めないため。不合格は断る）。利用者が足す URL・フォルダ（段 3）は `approve` の確認を通す。② 書庫・バイナリの中の検査は段 2（いまは書庫を「要確認」・実行ファイルを「不合格」にするだけ）。
 
+> **段 2・2b の実装（2026-12-02）**: `skills/scan/llm.py`（LLM の読み取り。いま載っているモデルだけ・載っていなければ載るのを待つ・返事の上限 4000・読めない塊は要確認・返事は `replies/llm` に 1 回ごとに保存）・`scan/box.py`（箱の試し。`sandbox.container_argv(network="none")` に cap-drop・pids・メモリを足す）・`scan/combine.py`（合成。**箱は単独では要確認止まり**・ハッシュの違う層は使わない）・`deep_check.py`（精密検査。送る直前に `content_guard` の指紋へ通す・失敗は不合格のまま）・`checks.py`（Job と監査 `skill.scan_llm`・`skill.scan_box`・`skill.deep_check`）・画面 `SkillScanReport.tsx`。設計との違い: ① 許可の範囲（担い手・台本）は**記録するだけ**で、渡し分けは段 4。② 取り込み直しても、同じハッシュなら LLM・箱・精密検査の結果と返事を引き継ぐ。NG は `state.json` の `deep_ng` に持ち、取り込み直しても消えない。③ 精密検査の CLI は Claude が Read・Glob・Grep だけ、Codex は道具を絞れないので箱（読み取り専用・ネットワークは許可リスト）と指示で守る。④ 「いまの合成」の合格・要確認・不合格の判断に使う不合格の下げない種類は `combine.HARD_RULES`（symlink・special・実行ファイル・hooks・導入フック・Tag）。
+
 ## 12. 利用者の決定（2026-12-02）
 
 設計の時点で尋ねた 8 点への、利用者の決定。

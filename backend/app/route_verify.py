@@ -74,6 +74,7 @@ ALLOWED_EGRESS: dict[str, str] = {
     "backend/app/workflows/searxng.py": "宛先は同じ機械の SearXNG の healthz",
     "backend/app/maintenance/sandbox.py": "宛先は 127.0.0.1（箱のゲートウェイ・本体の health）だけ",
     "backend/app/maintenance/sandbox_gateway.py": "箱からの中継。宛先はホストの loopback のゲートウェイ・MCP だけ（外部は中継が断つ）",
+    "backend/app/skills/scan/llm.py": "宛先は本番の LLM ゲートウェイ（loopback）で、cloud:・auto・空のモデルは送る直前に断る（require_local_model）。機密の印つき",
     "backend/app/maintenance/visual_review.py": "宛先は本番の LLM ゲートウェイ（loopback）で、外部・cloud のモデルは選ばない（pick_models）",
     "backend/app/models_mgmt/container_runtime.py": "宛先は 127.0.0.1:ポート（コンテナランタイムの health）",
     "backend/app/models_mgmt/router.py": "宛先は 127.0.0.1:ポート（/metrics）",

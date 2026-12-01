@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "../../api/client";
 import { ConfirmDialog, Skeleton } from "../../components/ui";
 import { useToasts } from "../../stores";
+import { SkillScanReport, VerdictBadge } from "./SkillScanReport";
 
 /** OpenCode に読ませる手順書。「何を作るか」ではなく「作る前に何を決めるか」を持たせる。 */
 interface Skill {
@@ -20,6 +21,7 @@ interface Skill {
   update_available: boolean;
   execution?: { state: string; message: string };
   effective?: boolean;
+  scan?: { verdict?: string };
 }
 
 type Action = "install" | "update" | "enable" | "disable" | "remove";
@@ -31,6 +33,7 @@ export function RecommendedSkills() {
   const qc = useQueryClient();
   const show = useToasts((s) => s.show);
   const [removing, setRemoving] = useState<Skill | null>(null);
+  const [report, setReport] = useState<{ id: string; auto: boolean } | null>(null);
 
   const { data, isLoading } = useQuery({
     queryKey: ["skills"],
@@ -75,7 +78,7 @@ export function RecommendedSkills() {
             className="rounded-xl border border-zinc-200 p-3 dark:border-zinc-800"
           >
             <div className="flex flex-wrap items-start justify-between gap-2">
-              <div className="min-w-0 flex-1">
+              <div className="min-w-[12rem] flex-1">
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="text-sm font-medium">{skill.name}</span>
                   {skill.installed && !skill.enabled && (
@@ -93,6 +96,7 @@ export function RecommendedSkills() {
                       更新あり
                     </span>
                   )}
+                  {skill.installed && skill.scan?.verdict && <VerdictBadge verdict={skill.scan.verdict} />}
                   {skill.source === "git" && (
                     <span className="rounded-full bg-sky-100 px-2 py-0.5 text-[10px] text-sky-700 dark:bg-sky-950/50 dark:text-sky-300">
                       外部
@@ -123,7 +127,17 @@ export function RecommendedSkills() {
               </div>
 
               <div className="flex shrink-0 flex-wrap gap-1.5">
-                {!skill.installed && (
+                {!skill.installed && skill.source !== "bundled" && (
+                  <button
+                    data-skill-inspect
+                    onClick={() => setReport({ id: skill.id, auto: true })}
+                    disabled={busy}
+                    className={`${btn} bg-accent-600 text-white hover:bg-accent-700 disabled:opacity-40`}
+                  >
+                    検査して導入
+                  </button>
+                )}
+                {!skill.installed && skill.source === "bundled" && (
                   <button
                     onClick={() => act.mutate({ id: skill.id, action: "install" })}
                     disabled={busy}
@@ -159,6 +173,13 @@ export function RecommendedSkills() {
                     有効化
                   </button>
                 )}
+                <button
+                  data-skill-report-open
+                  onClick={() => setReport(report?.id === skill.id ? null : { id: skill.id, auto: false })}
+                  className={`${btn} bg-zinc-100 text-zinc-700 hover:bg-zinc-200 dark:bg-zinc-800 dark:text-zinc-200`}
+                >
+                  検査結果
+                </button>
                 {skill.installed && (
                   <button
                     onClick={() => setRemoving(skill)}
@@ -170,6 +191,9 @@ export function RecommendedSkills() {
                 )}
               </div>
             </div>
+            {report?.id === skill.id && (
+              <SkillScanReport skill={skill} autoStart={report.auto} onClose={() => setReport(null)} />
+            )}
           </div>
         ))}
       </div>

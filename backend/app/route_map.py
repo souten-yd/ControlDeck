@@ -147,6 +147,7 @@ NODES: tuple[Node, ...] = (
     Node("sandbox_box", "箱の OpenCode（sandbox）"),
     Node("sandbox_relay", "箱の中継（sandbox_gateway）"),
     Node("cli_box", "CLI の箱（Nexarch の Claude・Codex。ネットワークなし）"),
+    Node("skill_box", "スキルの試しの箱（検査用の使い捨て。ネットワークなし・おとりの秘密だけ・読み取り専用のスキル）"),
     Node("egress_proxy", "外向きの許可リスト proxy（egress_proxy。CLI の種類ごと）"),
     Node("test_harness", "テスト管理ハーネス（tools/testharness。囲い・掃除・台帳。./deck.sh tests）"),
     Node("terminal", "Terminal（tmux・PTY）"),
@@ -559,6 +560,23 @@ ROUTES: tuple[Route, ...] = (
           "以前の registry._clone_git は git を subprocess で直に呼び、この関所を通っていなかった（docs/ISSUES.md）。"
           "ref は 40 桁の commit だけ（branch・tag は受けない）。展開は `..`・symlink 経由の書き込み・hardlink を断る。"
           "取得を始める操作は管理者（settings.manage）の POST /skills/{id}/intake か目録の導入だけで、監査（skill.intake・skill.approve）に残る"),
+    Route("skills-scan-llm", "backend", "gateway", "gateway",
+          "取り込んだスキルの全部の文字をローカル LLM に読ませて判定する（検査のため。Job。いま載っているモデルだけを使い、載せ替えは起こさない）",
+          ("confidential", "local_only", "audit"), _o("skills/scan/llm.py", "skills/checks.py"), "llm",
+          "識別ヘッダは skills・機密の印つき（ゲートウェイが cloud: を 403 で断る）。送る直前に cloud:・auto・空のモデルを断る（llm.require_local_model）。"
+          "返事の上限は 4000 トークン・読めない返事は要確認に落とす。返事は判定ごとに隔離の置き場へ保存。監査 skill.scan_llm"),
+    Route("skills-scan-box", "backend", "skill_box", "subprocess",
+          "取り込んだスキルの台本を、ネットワークの無い podman の箱で --help と引数なしで 1 回ずつ動かし、strace で通信・おとりの秘密・HOME への書き込みを見る（検査のため。Job）",
+          ("path_check", "loopback", "audit"), _o("skills/scan/box.py", "skills/checks.py", "maintenance/sandbox.py"), "sandbox",
+          "箱は --network none・cap-drop all・no-new-privileges・プロセス 128・メモリ 1GB・1 本 20 秒。スキルは読み取り専用、HOME は使い捨てでおとりだけ。"
+          "箱の所見は単独では要確認止まり（scan/combine.py）。監査 skill.scan_box"),
+    Route("skills-deep-check", "backend", "cli_box", "subprocess",
+          "精密検査（不合格のスキルを、定額の Claude か Codex に箱の中で全部読ませて改めて判定。結果の画面の「精密検査」を利用者が押したときだけ。公開の出どころのスキルだけ）",
+          ("approval", "audit", "confidential", "content_fingerprint", "path_check"),
+          _o("skills/deep_check.py", "skills/checks.py", "skills/router.py", "maintenance/cli_box.py", "models_mgmt/content_guard.py"), "sandbox",
+          "渡す直前に本文を content_guard（守る資料の指紋）へ通し、写しがあれば断る（照合できないときも断る）。手元のフォルダ・同梱は対象外。"
+          "CLI は box-egress の許可リストの宛先だけへ出る（API キーなし・定額のログインの写しだけ）。Claude は Read・Glob・Grep だけを許す。"
+          "symlink・実行ファイル・hooks・導入フック・Tag の隠し文による不合格は下げない（CLI も呼ばない）。NG は確定。監査 skill.deep_check"),
     Route("ext-app-health", "backend", "web", "egress",
           "管理アプリのヘルスチェック（管理者が設定した http(s) の URL への GET。同じ機械・LAN が普通）", ("ssrf_guard", "auth"),
           _o("applications/health.py", "web_collector/egress.py"), "external",

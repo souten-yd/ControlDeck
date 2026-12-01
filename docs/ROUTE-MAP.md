@@ -5,23 +5,23 @@
 地図に無いルート（ゲートウェイの呼び出し元・MCP の道具・通知の種類・外部への出口・tmux への送り込み）は `backend/tests/test_route_map.py` が落とす。`./deck.sh route-verify` は、地図がコードの実際（実在・逆向き・守りの裏付け・地図の外の出口）と合っているかも確かめる。
 秘密（鍵の値）は書かない。「どこに保存されるか」だけを書く。
 
-- ルート: 140 本、ノード: 51 個
+- ルート: 143 本、ノード: 52 個
 
 ## 検証の結果（`./deck.sh route-verify`）
 
-- 検査 775 件: 合格 775・既知の不合格 0・新しい不合格 0
+- 検査 798 件: 合格 798・既知の不合格 0・新しい不合格 0
 - 守りなしのルート: `dev-test-run`
 
 | 検査 | 合格 | 既知の不合格 | 新しい不合格 |
 |---|---|---|---|
 | `egress_call_internal_only` | 10 | 0 | 0 |
-| `egress_internal_only` | 25 | 0 | 0 |
+| `egress_internal_only` | 26 | 0 | 0 |
 | `gateway_caller_exists` | 5 | 0 | 0 |
-| `guard` | 319 | 0 | 0 |
-| `llm_call_is_mapped` | 13 | 0 | 0 |
+| `guard` | 330 | 0 | 0 |
+| `llm_call_is_mapped` | 14 | 0 | 0 |
 | `mcp_tool_exists` | 44 | 0 | 0 |
 | `notify_kind_exists` | 23 | 0 | 0 |
-| `owner_exists` | 336 | 0 | 0 |
+| `owner_exists` | 346 | 0 | 0 |
 
 ## 守りの印（guards）
 
@@ -86,7 +86,7 @@ flowchart LR
 | `ui-terminal-ws` | 画面（frontend / React） | Terminal（tmux・PTY） | api | Terminal の入出力（WebSocket・スクロール履歴・添付） | `auth` `audit` | `backend/app/terminals/router.py`<br>`backend/app/terminals/stream.py` |  |
 | `dev-test-ledger-read` | テスト管理ハーネス（tools/testharness。囲い・掃除・台帳。./deck.sh tests） | backend（FastAPI） | file | 試験の台帳（tools/testharness の SQLite。置き場は設定 testharness_store）を読み取り専用で開き、診断の「試験」欄とホームの要対応（tests: の行）に出す。失敗の成果物（ログ・trace・画面写真）の本文は、台帳に載った成果物の置き場の下のログだけ | `auth` `path_check` | `backend/app/diagnostics/testledger.py`<br>`backend/app/diagnostics/router.py`<br>`backend/app/alerts/home_notice.py` | 書き込まない（mode=ro）。診断の API は管理者（settings.manage）だけ・ホームの行も同じ権限。置き場の外のパスは realpath で 403。ホームへ出すかは端末ごとの設定（homeTestFailures）。2026-12-01 T2 |
 
-### LLM（ゲートウェイ・ローカル・外部）（21 本）
+### LLM（ゲートウェイ・ローカル・外部）（22 本）
 
 ```mermaid
 flowchart LR
@@ -132,6 +132,7 @@ flowchart LR
   backend -->|"llm-provider-egress (egress)"| openrouter
   news -->|"llm-news-cpu (subprocess)"| cpu_llm
   runtime_provider -->|"llm-trace-record (file)"| load_store
+  backend -->|"skills-scan-llm (gateway)"| gateway
 ```
 
 | id | from | to | channel | 流れるもの | guards | owner | 備考 |
@@ -157,6 +158,7 @@ flowchart LR
 | `llm-provider-egress` | backend（FastAPI） | 外部 LLM（OpenRouter ほか） | egress | LLM の出口 runtime_provider（chat・embeddings・rerank・Ollama native）。宛先は呼び出し元が決める（loopback のランタイム・ゲートウェイ・外部の OpenAI 互換） | `confidential` `local_only` `approval` | `backend/app/models_mgmt/runtime_provider.py` | 送る前に check_destination: 機密・ローカル専用は cloud: と loopback 以外を断ち、外へ出うる宛先は秘密の会話のスコープで止める。Workflow・RAG・Knowledge・アシスタントの LLM 呼び出しはすべてここを通る |
 | `llm-news-cpu` | ニュース機能 | CPU の LLM（ニュースの下ごしらえ用。本体の子プロセスの llama-server・一時のポート・127.0.0.1 だけ） | subprocess | ニュースの下ごしらえ（要約・分類の前処理）を、本体の子プロセスの CPU 専用 llama-server（一時のポート）へ直接渡す | `loopback` | `backend/app/news/cpu_llm.py` | GPU を使わないので載せ替えの調停・GPU の借り受けは通らない（取り合いが起きない）。宛先は 127.0.0.1 の空きポートだけ・外へ出る道が無い。使用は llm-trace-record の kind=cpu_llm に残る |
 | `llm-trace-record` | 内部の LLM の直結（runtime_provider。ゲートウェイの HTTP へ戻らず実インスタンスを叩く） | 負荷の記録（data/diagnostics/load.sqlite3。1 分ごとのまとめ書き） | file | LLM の使われ方の記録（呼び出し元・種類・モデルごとの回数・トークン・時間・載せ替え）・ゲートウェイの鎖の段ごとの時間・アイドル解放の影を、1 分ごとのまとめで残す | `audit` | `backend/app/models_mgmt/llm_trace.py`<br>`backend/app/models_mgmt/live_stats.py`<br>`backend/app/diagnostics/load.py`<br>`backend/app/diagnostics/loadstore.py` | 段 1（docs/design-llm-route-optimization.md）。記録するだけで振る舞いは変えない・要求ごとには書かない（メモリの集計を load.py が 1 分ごとに取る）。本文・鍵は残さない。種類は gateway・direct・embed・rerank・addon・cpu_llm。読み出しは ui-api-monitor（管理者の /diagnostics/llm-usage と診断レポート） |
+| `skills-scan-llm` | backend（FastAPI） | LLM ゲートウェイ（/api/v1/llm/v1） | gateway | 取り込んだスキルの全部の文字をローカル LLM に読ませて判定する（検査のため。Job。いま載っているモデルだけを使い、載せ替えは起こさない） | `confidential` `local_only` `audit` | `backend/app/skills/scan/llm.py`<br>`backend/app/skills/checks.py` | 識別ヘッダは skills・機密の印つき（ゲートウェイが cloud: を 403 で断る）。送る直前に cloud:・auto・空のモデルを断る（llm.require_local_model）。返事の上限は 4000 トークン・読めない返事は要確認に落とす。返事は判定ごとに隔離の置き場へ保存。監査 skill.scan_llm |
 
 ### AI アシスタントと OpenCode（7 本）
 
@@ -438,7 +440,7 @@ flowchart LR
 | `notify-webpush` | 通知の入口（notify_event） | Web Push（Apple・Google の push service） | egress | Web Push（RFC 8291 暗号化・VAPID）。利用者ごとの設定・お休みモードを通ってから | `approval` `ssrf_guard` `no_secrets` | `backend/app/alerts/events.py`<br>`backend/app/alerts/webpush.py` | 送り先は既知の push service だけ。通知の文は Apple・Google の中継を通るので短く、秘密を載せない |
 | `notify-channels` | backend（FastAPI） | Discord・Slack・メール | egress | 通知チャンネル（Discord・Slack・メール）への送信 | `approval` `no_secrets` `ssrf_guard` | `backend/app/alerts/notify.py`<br>`backend/app/alerts/router.py` | 送り先の URL・認証は暗号化して保存（保存は alerts/router.py）。Webhook の出口は egress.guarded_client: 内部のアドレス（ループバック・LAN・メタデータ）へは出ず、LAN の機器へ送るときだけ管理者が設定 egress.lan_allowed_hosts に書く。リダイレクトは辿らない。秘密の会話のスコープでは止まる |
 
-### 箱（開発用の作業場）とホストの中継（10 本）
+### 箱（開発用の作業場）とホストの中継（12 本）
 
 ```mermaid
 flowchart LR
@@ -446,12 +448,16 @@ flowchart LR
   backend["backend（FastAPI）"]
   test_harness["テスト管理ハーネス（tools/testharness。囲い・掃除・台帳。./deck.sh tests）"]
   host_systemd["systemd・Podman・ホストの CLI"]
+  skill_box["スキルの試しの箱（検査用の使い捨て。ネットワークなし・おとりの秘密だけ・読み取り専用のスキル）"]
+  cli_box["CLI の箱（Nexarch の Claude・Codex。ネットワークなし）"]
   sandbox_box["箱の OpenCode（sandbox）"]
   sandbox_relay["箱の中継（sandbox_gateway）"]
   mcp["ControlDeck の MCP サーバー"]
   host_usb["ホストの USB 機器（/sys と /dev）と usbmuxd のソケット"]
   frontend -->|"sbx-ops-level (api)"| backend
   test_harness -->|"dev-test-run (subprocess)"| host_systemd
+  backend -->|"skills-scan-box (subprocess)"| skill_box
+  backend -->|"skills-deep-check (subprocess)"| cli_box
   sandbox_box -->|"sbx-android-sdk (file)"| backend
   frontend -->|"sbx-host-adb-stop (subprocess)"| host_systemd
   sandbox_box -->|"sbx-relay-llm (relay)"| sandbox_relay
@@ -466,6 +472,8 @@ flowchart LR
 |---|---|---|---|---|---|---|---|
 | `sbx-ops-level` | 画面（frontend / React） | backend（FastAPI） | api | 作業場の本番の道具の段階（付けない・読むだけ・読む + 操作）を管理者が切り替える | `auth` `audit` `approval` | `backend/app/integrations/opencode/router.py`<br>`backend/app/maintenance/workspaces.py`<br>`backend/app/maintenance/sandbox.py` | settings.manage だけ（監査 opencode.workspace.ops）。箱の中の AI は呼べない。変えると古い設定の中継を止め、次の利用で今の段階で起こし直す |
 | `dev-test-run` | テスト管理ハーネス（tools/testharness。囲い・掃除・台帳。./deck.sh tests） | systemd・Podman・ホストの CLI | subprocess | 試験（backend の pytest・画面の E2E）を systemd の scope（cdtest-<run_id>）で囲んで流し、終わりに scope の中を全部止める。残り物（親を失った試験のプロセス・消えた一時の置き場）の掃除。結果は台帳（SQLite）へ | **なし** | `tools/testharness/testharness/cordon.py`<br>`tools/testharness/testharness/sweep.py`<br>`testharness.toml` | 掃除は本番・常駐（systemd の service・app-strata・Noesis-linux）を止めない（sweep.classify の 1 か所で判定）。subprocess は配列引数（shell=True なし）。外へは出ない（標準ライブラリだけ・pip しない）。2026-12-01 pytest が 22.7 時間止まったまま・egress_proxy が 12 本残った件から |
+| `skills-scan-box` | backend（FastAPI） | スキルの試しの箱（検査用の使い捨て。ネットワークなし・おとりの秘密だけ・読み取り専用のスキル） | subprocess | 取り込んだスキルの台本を、ネットワークの無い podman の箱で --help と引数なしで 1 回ずつ動かし、strace で通信・おとりの秘密・HOME への書き込みを見る（検査のため。Job） | `path_check` `loopback` `audit` | `backend/app/skills/scan/box.py`<br>`backend/app/skills/checks.py`<br>`backend/app/maintenance/sandbox.py` | 箱は --network none・cap-drop all・no-new-privileges・プロセス 128・メモリ 1GB・1 本 20 秒。スキルは読み取り専用、HOME は使い捨てでおとりだけ。箱の所見は単独では要確認止まり（scan/combine.py）。監査 skill.scan_box |
+| `skills-deep-check` | backend（FastAPI） | CLI の箱（Nexarch の Claude・Codex。ネットワークなし） | subprocess | 精密検査（不合格のスキルを、定額の Claude か Codex に箱の中で全部読ませて改めて判定。結果の画面の「精密検査」を利用者が押したときだけ。公開の出どころのスキルだけ） | `approval` `audit` `confidential` `content_fingerprint` `path_check` | `backend/app/skills/deep_check.py`<br>`backend/app/skills/checks.py`<br>`backend/app/skills/router.py`<br>`backend/app/maintenance/cli_box.py`<br>`backend/app/models_mgmt/content_guard.py` | 渡す直前に本文を content_guard（守る資料の指紋）へ通し、写しがあれば断る（照合できないときも断る）。手元のフォルダ・同梱は対象外。CLI は box-egress の許可リストの宛先だけへ出る（API キーなし・定額のログインの写しだけ）。Claude は Read・Glob・Grep だけを許す。symlink・実行ファイル・hooks・導入フック・Tag の隠し文による不合格は下げない（CLI も呼ばない）。NG は確定。監査 skill.deep_check |
 | `sbx-android-sdk` | 箱の OpenCode（sandbox） | backend（FastAPI） | file | 入っている Android SDK（data/tools/android-sdk）を箱へ読み取り専用で bind し、ANDROID_HOME・ANDROID_SDK_ROOT・PATH を渡す（入っていなければ何も足さない） | `path_check` | `backend/app/features/android_sdk.py`<br>`backend/app/maintenance/sandbox.py`<br>`backend/app/integrations/opencode/provider.py`<br>`backend/app/integrations/opencode/usb.py` | 箱からは書き換えられない（読み取り専用）。Gradle のキャッシュは箱の HOME。作業場の箱は通信が中継だけなので依存の取得は通らない |
 | `sbx-host-adb-stop` | 画面（frontend / React） | systemd・Podman・ホストの CLI | subprocess | ホストの adb サーバーを止める（adb kill-server。利用者の権限・shell なし。機器のシートの「ホストの adb を止める」） | `auth` `audit` `approval` | `backend/app/maintenance/devices.py`<br>`backend/app/integrations/opencode/router.py` | 管理者だけ（settings.manage・監査 opencode.host_adb_stop）。止めるのは adb のサーバーだけで、機器・ほかのプロセスには触れない |
 | `sbx-relay-llm` | 箱の OpenCode（sandbox） | 箱の中継（sandbox_gateway） | relay | 箱の OpenCode が本番のゲートウェイへ届く唯一の道（models・chat・load の 3 つだけ。受けた頭は上流へ渡さない） | `loopback` `approval` `confidential` | `backend/app/maintenance/sandbox_gateway.py` | 起動の引数で機能を許す（--allow-llm・--allow-load）。許さない機能のパスは 403。cloud: は --allow-cloud のときだけ |
@@ -627,6 +635,7 @@ flowchart LR
 | `sandbox_box` | 箱の OpenCode（sandbox） |
 | `sandbox_relay` | 箱の中継（sandbox_gateway） |
 | `cli_box` | CLI の箱（Nexarch の Claude・Codex。ネットワークなし） |
+| `skill_box` | スキルの試しの箱（検査用の使い捨て。ネットワークなし・おとりの秘密だけ・読み取り専用のスキル） |
 | `egress_proxy` | 外向きの許可リスト proxy（egress_proxy。CLI の種類ごと） |
 | `test_harness` | テスト管理ハーネス（tools/testharness。囲い・掃除・台帳。./deck.sh tests） |
 | `terminal` | Terminal（tmux・PTY） |

@@ -1,5 +1,12 @@
 # 実装状況
 
+## 2026-12-02 スキルの仕組み 段 2・2b（LLM の読み取り・箱の試し・結果の画面・精密検査）
+
+- 設計は `docs/design-skill-system.md`（11 章の段 2・2b・8.6。実装の注記は 12 章の前）。**ローカル LLM の読み取り**（`skills/scan/llm.py`・いま載っているモデルだけ・`cloud:` を断る・返事上限 4000・読めない塊は要確認）・**箱の試し**（`scan/box.py`・`--network none`・おとりの秘密・strace）・**合成**（`scan/combine.py`・箱は単独では要確認止まり）・**精密検査**（`deep_check.py`・`checks.py`。不合格のときだけ・公開の出どころだけ・送る前に content_guard・下げない種類・NG 確定・記録と監査 `skill.deep_check`）。
+- **結果の画面**（Settings →「推奨スキル」→「検査結果」/「検査して導入」。`SkillScanReport.tsx`）: 判定の札・できること・所見（ファイルと行）・中身・出どころ・許可（範囲と台本）・精密検査。細かい結果はエキスパートだけ。API は `POST /skills/{id}/scan/llm|scan/box|deep-check`（Job）・`GET /skills/{id}/file`。ルートは `skills-scan-llm`・`skills-scan-box`・`skills-deep-check`。
+- 未実施・限界: 許可の範囲（担い手・台本）は記録のみ（渡し分けは段 4）。精密検査の本物の実行（定額の CLI）は試験では差し替えのみ。モデルが載っていないときの待ちは Job の枠を 1 つ使う（上限 2 時間）。
+- 試験: `backend/tests/test_skill_checks.py`・`frontend/e2e/skill-scan-report.spec.ts`。
+
 ## 2026-12-02 スキルの仕組み 段 1（検査の土台）
 
 - 設計は `docs/design-skill-system.md`（11 章の段 1）。**静的な検査を本体へ**（`backend/app/skills/scan/`。試作 `tools/skill-scan-proto/scan_static.py` から移し、symlink の先へ降りない・SKILL.md が複数ある集まり（collection）も検査できるようにした。決まりの一覧は `scan/rules.py`）。判定は 合格・要確認・不合格、所見はファイルと行つき。
