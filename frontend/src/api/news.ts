@@ -193,12 +193,12 @@ export const useNewsSources = () =>
 export const useNewsPresets = (enabled = true) =>
   useQuery({ queryKey: [...key, "presets"], queryFn: () => api<NewsPresets>("/news/presets"), staleTime: 3_600_000, enabled });
 
-export const useNewsSettings = () =>
-  useQuery({ queryKey: [...key, "settings"], queryFn: () => api<NewsSettingsResponse>("/news/settings"), staleTime: 15_000 });
+export const useNewsSettings = (enabled = true) =>
+  useQuery({ queryKey: [...key, "settings"], queryFn: () => api<NewsSettingsResponse>("/news/settings"), staleTime: 15_000, enabled });
 export const useLlmOptions = () =>
   useQuery({ queryKey: [...key, "llm-options"], queryFn: () => api<LlmOptions>("/news/llm-options"), staleTime: 15_000 });
-export const useDigests = () =>
-  useQuery({ queryKey: [...key, "digests"], queryFn: () => api<DigestsResponse>("/news/digests"), staleTime: 30_000 });
+export const useDigests = (enabled = true) =>
+  useQuery({ queryKey: [...key, "digests"], queryFn: () => api<DigestsResponse>("/news/digests"), staleTime: 30_000, enabled });
 export const useDigest = (id: number | null) =>
   useQuery({ queryKey: [...key, "digest", id], queryFn: () => api<Digest>(`/news/digests/${id}`), enabled: id !== null, staleTime: 60_000 });
 /** 意味で探す（RAG）。全文検索の /news/items と並べて使う。 */

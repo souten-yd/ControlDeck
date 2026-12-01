@@ -1,7 +1,7 @@
 import { Fragment, lazy, Suspense, useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useMeta } from "../api/hooks";
-import { clearDebugFlags, liveOff, marqueeCss, marqueeDebug } from "../lib/debugFlags";
+import { clearDebugFlags, homeLegacy, liveOff, marqueeCss, marqueeDebug } from "../lib/debugFlags";
 import { setMotionChoice, useMotionSetting, type MotionChoice } from "../lib/motion";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import type { ReactNode, SVGProps } from "react";
@@ -388,7 +388,7 @@ function AppearanceAndOperation({ focusOperation }: { focusOperation: boolean })
 /** 実機でテロップのカクつきを切り分ける目印（URL の ?marquee=css / ?live=off）。付いていれば見せて、ここから解除できる。 */
 function DebugFlagsSettings() {
   const [, bump] = useState(0);
-  const on = [marqueeCss() && "テロップを CSS の @keyframes で動かす（?marquee=css）", marqueeDebug() && "テロップの下に動きの計測を出す（?marquee=debug）", liveOff() && "ホームの取り直しとメトリクスの描き直しを止める（?live=off）"].filter(Boolean) as string[];
+  const on = [marqueeCss() && "テロップを CSS の @keyframes で動かす（?marquee=css）", marqueeDebug() && "テロップの下に動きの計測を出す（?marquee=debug）", liveOff() && "ホームの取り直しとメトリクスの描き直しを止める（?live=off）", homeLegacy() && "ホームのデータ源を旧い取得へ戻す（?home=legacy）"].filter(Boolean) as string[];
   return (
     <SettingsCard testId="debug-flags" title="切り分け用の目印" badge={on.length ? undefined : <ExpertBadge />}
       description={on.length ? "いま付いています: " + on.join(" / ") : "付いていません。URL の末尾に ?marquee=css（テロップを CSS で動かす）や ?live=off（ホームの定期の更新を止める）を付けて開くと、この端末に覚えます。"}>

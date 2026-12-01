@@ -12,7 +12,8 @@
  * 画面の中で言葉が混ざる。
  */
 import { useQuery } from "@tanstack/react-query";
-import { liveInterval } from "../../lib/debugFlags";
+import { homeLegacy, liveInterval } from "../../lib/debugFlags";
+import { selectJobs, useHomeSummary } from "../../api/homeSummary";
 import {
   listAgentToolJobs,
   splitAgentToolKind,
@@ -42,13 +43,18 @@ function activity(job: AgentToolJob): { label: string; addon: string } {
 }
 
 export function AgentToolWidget({ compact = false }: { compact?: boolean }) {
-  const { data } = useQuery({
+  // データ源は要約の jobs 区画（?home=legacy の端末だけ旧い /jobs。1 リリース後に消す）
+  const legacy = homeLegacy();
+  const summary = useHomeSummary(selectJobs);
+  const legacyQuery = useQuery({
     queryKey: ["addon-agent-tool-jobs"],
+    enabled: legacy,
     queryFn: () => listAgentToolJobs(20),
     // 動いている間だけ短くする。止まっていれば無駄に叩かない。
     refetchInterval: (q) =>
       liveInterval((q.state.data ?? []).some((job) => RUNNING.has(job.status)) ? 2000 : 15000),
   });
+  const data = legacy ? legacyQuery.data : summary.data?.items;
 
   const running = (data ?? []).filter((job) => RUNNING.has(job.status));
   // 動いていなければ出さない。空の枠は場所を取るだけになる。

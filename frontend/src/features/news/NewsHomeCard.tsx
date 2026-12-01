@@ -2,10 +2,11 @@ import { memo, useEffect, useMemo, type CSSProperties } from "react";
 import { Link } from "react-router-dom";
 import {
   DEFAULT_PREFS, KIND_STYLE, LEGACY_DESIGNS, relativeTime, useDigests, useNewsAction, useNewsChannels, useNewsItems, useNewsPrefs, useNewsSettings,
-  type Digest, type NewsItem,
+  type Digest, type DigestsResponse, type NewsItem,
 } from "../../api/news";
 import { Marquee } from "../../components/Marquee";
-import { countRender } from "../../lib/debugFlags";
+import { countRender, homeLegacy } from "../../lib/debugFlags";
+import { selectNews, useHomeSummary } from "../../api/homeSummary";
 import { Skeleton } from "../../components/ui";
 import { Media } from "./NewsCard";
 import { ArticleLink } from "./ArticleLink";
@@ -48,6 +49,24 @@ export function digestSummary(digests: (Digest | null | undefined)[], day = toda
   return null;
 }
 
+const QUERY = { view: "recommended", kinds: "", q: "", date: "", topic: "", source: "" } as const;
+
+/** ホームのニュースのデータ源: 要約の news 区画（おすすめの上位 4 件と日刊のまとめ）。?home=legacy の端末だけ旧い
+ *  /news/items・/news/digests・/news/settings（1 リリース後に消す）。チャンネル・好み（表示の設定）は要約に無いので今までどおり。 */
+function useHomeNews(feedMinutes = 0): { items: NewsItem[] | undefined; digests: DigestsResponse | undefined; isLoading: boolean; isError: boolean } {
+  const legacy = homeLegacy();
+  const summary = useHomeSummary(selectNews);
+  const legacyItems = useNewsItems({ ...QUERY }, legacy, feedMinutes);
+  const legacyDigests = useDigests(legacy);
+  const digests = useMemo(
+    () => (summary.data ? { latest: summary.data.digests, digests: [] } as DigestsResponse : undefined), [summary.data]);
+  if (legacy) {
+    return { items: legacyItems.data?.pages[0]?.items, digests: legacyDigests.data, isLoading: legacyItems.isLoading, isError: legacyItems.isError };
+  }
+  // data が null は、権限・不具合でこの区画が作れなかったとき（旧い取得の isError と同じく、カードを出さない）
+  return { items: summary.data?.items, digests, isLoading: summary.isLoading, isError: summary.isError || summary.data === null };
+}
+
 const hostOf = (url: string | null) => { try { return url ? new URL(url).hostname.replace(/^www\./, "") : ""; } catch { return ""; } };
 
 /** テロップだけの部品。自分でニュース・まとめを読み、流す文字が変わったときだけ Marquee へ新しい項目を渡す。
@@ -56,8 +75,7 @@ const hostOf = (url: string | null) => { try { return url ? new URL(url).hostnam
 const NewsTelop = memo(function NewsTelop() {
   useEffect(() => countRender("NewsTelop"));
   // 取り直しの間隔はカード本体が持つ（同じ query を見る）。ここでは取り直しの時計を持たない
-  const items = useNewsItems({ view: "recommended", kinds: "", q: "", date: "", topic: "", source: "" }).data?.pages[0]?.items;
-  const digests = useDigests().data;
+  const { items, digests } = useHomeNews();
   const summary = useMemo(() => digestSummary([digests?.latest.daily, ...(digests?.digests ?? [])]), [digests]);
   // テロップに流す項目の配列（共通の Marquee 部品へつなぐ形）: まとめの各行、無ければ新しい見出しの上位数件
   // 依存は読み直しで毎回新しくなる配列ではなく「文字」（同じ文字なら同じ配列を返し、Marquee の項目を作り直さない）
@@ -75,14 +93,13 @@ const NewsTelop = memo(function NewsTelop() {
 
 /** ホームの小さなニュースのカード: 今朝のまとめ・おすすめの 1 位（画像つき）・残りの見出し。見た目はニュースのページの表示のデザインに合わせる。 */
 function NewsHomeCardBase() {
-  const feedMinutes = useNewsSettings().data?.settings.feed_refresh_minutes ?? 0;      // 設定「ホームのフィードの更新の間隔」
-  const { data, isLoading, isError } = useNewsItems({ view: "recommended", kinds: "", q: "", date: "", topic: "", source: "" }, true, feedMinutes);
+  const feedMinutes = useNewsSettings(homeLegacy()).data?.settings.feed_refresh_minutes ?? 0;      // 設定「ホームのフィードの更新の間隔」（旧い取得だけ。要約は 15 秒の取り直しに含まれる）
+  const { items: fetched, digests, isLoading, isError } = useHomeNews(feedMinutes);
   const prefs = useNewsPrefs().data ?? DEFAULT_PREFS;
   const channels = useNewsChannels().data?.channels ?? [];
-  const digests = useDigests().data;
   const act = useNewsAction();
   const shown = Math.min(10, Math.max(1, prefs.display.home_items ?? 5));       // 設定 → ニュース → 表示「ホームに出す記事の数」
-  const all = (data?.pages[0]?.items ?? []).filter((i) => !i.state.hide);
+  const all = (fetched ?? []).filter((i) => !i.state.hide);
   const items = all.slice(0, shown);
   const design = LEGACY_DESIGNS[prefs.display.design] ?? prefs.display.design;
   const summary = useMemo(() => digestSummary([digests?.latest.daily, ...(digests?.digests ?? [])]), [digests]);

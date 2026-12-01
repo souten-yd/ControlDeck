@@ -296,3 +296,27 @@ def test_diagnose_flags_slow_section_and_broken_reuse():
     assert status == "warn" and "使い回しが効いていない" in detail
     summary.reset()
     assert summary.diagnose() == (True, "要約はまだ使われていません")
+
+
+def test_apps_section_keeps_degraded_from_health_check(admin_client, monkeypatch):
+    """目的: 要約のアプリの区画でも、健康確認で不調（DEGRADED）のアプリを RUNNING と見せない。
+    根拠: 段 2 のレビュー（2026-12-01）。健康確認なしで読んでいたため、今のホームに出ていた DEGRADED が消えた。
+    健康確認は覚えた値（health.cached）を読むだけなので、入れても重くならない。"""
+    from app.applications import service as apps_service
+    from app.schemas.apps import AppRuntime
+
+    with SessionLocal() as db:
+        db.query(ManagedApplication).delete()
+        db.commit()
+    _add_app("不調のアプリ", "slow")
+    monkeypatch.setattr(apps_service, "runtime_info",
+                        lambda app, include_health=True: AppRuntime(status="DEGRADED" if include_health else "RUNNING"))
+    try:
+        summary.reset()
+        apps = admin_client.get(URL).json()["sections"]["apps"]
+        assert [i["status"] for i in apps["items"]] == ["DEGRADED"]
+        assert apps["running"] == 1 and apps["degraded"] == 1
+    finally:
+        with SessionLocal() as db:
+            db.query(ManagedApplication).delete()
+            db.commit()

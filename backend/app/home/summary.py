@@ -272,7 +272,8 @@ def _apps_sync() -> dict:
     with SessionLocal() as db:
         for a in db.execute(select(ManagedApplication).order_by(ManagedApplication.name)).scalars().all():
             try:
-                runtime = apps.runtime_info(a, include_health=False)
+                # 健康確認は覚えた値（health.cached）を読むだけで軽い。入れないと DEGRADED が RUNNING に見える（段 2 のレビュー）
+                runtime = apps.runtime_info(a, include_health=True)
             except Exception:  # noqa: BLE001 - 1 つの取得失敗で全体を止めない
                 continue
             items.append({
@@ -282,7 +283,8 @@ def _apps_sync() -> dict:
                 "icon_path": (f"/api/v1/apps/{a.id}/icon?v={int(a.updated_at.timestamp())}" if a.icon_path else None),
                 "updated_at": home_notice._ts(a.updated_at),   # 要対応の「新しさ」と同じ数え方（naive は UTC）
             })
-    return {"total": len(items), "running": sum(1 for i in items if i["status"] == "RUNNING"),
+    return {"total": len(items), "running": sum(1 for i in items if i["status"] in ("RUNNING", "DEGRADED")),
+            "degraded": sum(1 for i in items if i["status"] == "DEGRADED"),
             "failed": sum(1 for i in items if i["status"] == "FAILED"), "items": items}
 
 

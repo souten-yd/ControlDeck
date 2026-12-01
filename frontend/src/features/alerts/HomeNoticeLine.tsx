@@ -8,7 +8,8 @@ import { memo, useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "../../api/client";
-import { countRender, liveInterval } from "../../lib/debugFlags";
+import { countRender, homeLegacy, liveInterval } from "../../lib/debugFlags";
+import { refreshHomeSummary, selectAttention, useHomeSummary } from "../../api/homeSummary";
 import { Marquee } from "../../components/Marquee";
 
 export type NoticeLevel = "error" | "warning" | "attention" | "info";
@@ -49,15 +50,20 @@ function LevelIcon({ level }: { level: NoticeLevel }) {
 function HomeNoticeLineBase() {
   useEffect(() => countRender("HomeNoticeLine"));
   const qc = useQueryClient();
-  const { data } = useQuery({
+  // データ源は要約の attention 区画（?home=legacy の端末だけ旧い /home-notices。1 リリース後に消す）
+  const legacy = homeLegacy();
+  const legacyQuery = useQuery({
     queryKey: ["home-notices"],
     queryFn: () => api<{ items: HomeNotice[]; total: number }>("/home-notices"),
+    enabled: legacy,
     refetchInterval: () => liveInterval(15_000),
     refetchOnWindowFocus: true,
   });
+  const summary = useHomeSummary(selectAttention);
+  const data = legacy ? legacyQuery.data : summary.data;
   const dismiss = useMutation({
     mutationFn: (key: string) => api("/home-notices/dismiss", { method: "POST", json: { key } }),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ["home-notices"] }),
+    onSuccess: () => (legacy ? qc.invalidateQueries({ queryKey: ["home-notices"] }) : refreshHomeSummary(qc)),
   });
   const [key, setKey] = useState<string>();
   const list = useMemo(() => data?.items ?? [], [data]);

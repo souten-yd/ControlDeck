@@ -8,6 +8,7 @@
 //   最終的な通知の内容を一行で表示して、重要度で題名と色を変えて」。API は模擬する（metrics は実体）。
 import { expect, test, type Page } from "@playwright/test";
 import { establishSession, hasSession } from "./support/session";
+import { bridgeHomeSummary } from "./support/home-summary-bridge";
 
 const notices = {
   total: 3,
@@ -19,6 +20,7 @@ const notices = {
 };
 
 async function mock(page: Page) {
+  await bridgeHomeSummary(page);   // ホームのデータ源は要約。下の個別の模擬から要約を組み立てる（段 2）
   await page.route("**/api/v1/home-notices", (route) => route.fulfill({ json: notices }));
   await page.route("**/api/v1/models/llama/capacity", (route) => route.fulfill({ json: {
     endpoints: [], failed: [], power: { enabled: true, avg_w: 410, yen_per_hour: 17.2, today_yen: 52.3, today_seconds: 5400 },

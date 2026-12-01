@@ -7,10 +7,11 @@
  * 外部側は settings.manage の利用者だけ。 */
 import { Link } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { liveInterval } from "../../lib/debugFlags";
+import { homeLegacy, liveInterval } from "../../lib/debugFlags";
+import { selectCloud, selectRuntimes, useHomeSummary } from "../../api/homeSummary";
 import { getLlamaCapacity, type EndpointCapacity, type FailedInstance, type LastLocal, type LlmPower } from "../../api/models";
 import {
-  CLOUD_QUERY_KEY, getCloudAccount, getCloudState, getCloudSummary, type CloudSummary,
+  CLOUD_QUERY_KEY, getCloudAccount, getCloudState, getCloudSummary, type CloudAccount, type CloudSummary,
 } from "../../api/cloudModels";
 import { useAuth } from "../../stores";
 
@@ -207,26 +208,39 @@ export function LlmHomeCard() {
   const canCloud = can("settings.manage");
   // ローカル側の API は workflows.run が要る。無い利用者には取りに行かない（403 を出し続けない）。
   const canLocal = can("workflows.run");
+  // データ源は要約の runtimes・cloud 区画（?home=legacy の端末だけ旧い個別の取得。1 リリース後に消す）
+  const legacy = homeLegacy();
+  const runtimesSummary = useHomeSummary(selectRuntimes);
+  const cloudSummary = useHomeSummary(selectCloud);
   // Models 画面の CapacityWidget と同じキーなので、取得は 1 回で済む。
-  const { data: capacity } = useQuery({
-    queryKey: ["llama-capacity"], queryFn: getLlamaCapacity, enabled: canLocal,
+  const { data: legacyCapacity } = useQuery({
+    queryKey: ["llama-capacity"], queryFn: getLlamaCapacity, enabled: legacy && canLocal,
     refetchInterval: (q) => liveInterval(q.state.data?.endpoints.length ? 3000 : 20000),
   });
   const { data: cloudState } = useQuery({
-    queryKey: CLOUD_QUERY_KEY, queryFn: getCloudState, enabled: canCloud, staleTime: 60_000,
+    queryKey: CLOUD_QUERY_KEY, queryFn: getCloudState, enabled: legacy && canCloud, staleTime: 60_000,
   });
   const openrouter = cloudState?.providers.find((p) => p.id === "openrouter");
-  const hasCloud = canCloud && !!openrouter?.configured && !!openrouter.enabled;
-  const summary = useQuery({
-    queryKey: ["cloud-summary"], queryFn: getCloudSummary, enabled: hasCloud,
+  const legacyHasCloud = canCloud && !!openrouter?.configured && !!openrouter.enabled;
+  const legacySummary = useQuery({
+    queryKey: ["cloud-summary"], queryFn: getCloudSummary, enabled: legacy && legacyHasCloud,
     // 実行中だけ短い間隔で追う。
     refetchInterval: (q) => liveInterval(q.state.data?.running.length ? 3000 : 15000),
   });
   // 残高は OpenRouter へ問い合わせるので、頻繁には取りに行かない。
-  const account = useQuery({
-    queryKey: ["cloud-account", "openrouter"], queryFn: () => getCloudAccount("openrouter"), enabled: hasCloud,
+  const legacyAccount = useQuery({
+    queryKey: ["cloud-account", "openrouter"], queryFn: () => getCloudAccount("openrouter"), enabled: legacy && legacyHasCloud,
     staleTime: 60_000, refetchInterval: 300_000, retry: false,
   });
+
+  // 要約の cloud 区画は設定の有無を持たない。残高が取れた、または呼び出しの記録がある（実行中・今日・今月・直前）ときに OpenRouter の列を出す
+  const cs = cloudSummary.data;
+  const hasCloud = legacy ? legacyHasCloud
+    : canCloud && !!cs && (!!cs.account?.supported || (cs.running?.length ?? 0) > 0 || (cs.today?.calls ?? 0) > 0 || (cs.month?.calls ?? 0) > 0 || !!cs.last);
+  const capacity = legacy ? legacyCapacity : (canLocal ? runtimesSummary.data : undefined);
+  const summary = { data: legacy ? legacySummary.data : cs };
+  const accountData: CloudAccount | undefined = legacy ? legacyAccount.data : (cs?.account ?? undefined);
+  const balanceError = legacy ? legacyAccount.isError : !!cs && !cs.account?.supported;
 
   const endpoints = capacity?.endpoints ?? [];
   const failed = capacity?.failed ?? [];
@@ -235,7 +249,7 @@ export function LlmHomeCard() {
   if (!hasLocal && !hasCloud) return null;
 
   const both = hasLocal && hasCloud;
-  const acct = account.data?.supported ? account.data : null;
+  const acct = accountData?.supported ? accountData : null;
   return (
     <section aria-label="LLM の利用状況"
       className="rounded-2xl border border-zinc-200 bg-white p-2.5 dark:border-zinc-800 dark:bg-zinc-900 md:p-4">
@@ -244,7 +258,7 @@ export function LlmHomeCard() {
         {hasCloud && (
           <div className={both ? "min-w-0 border-l border-zinc-100 pl-3 dark:border-zinc-800 md:pl-6" : "min-w-0"}>
             <CloudColumn summary={summary.data}
-              balance={acct ? acct.balance : undefined} balanceError={account.isError} />
+              balance={acct ? acct.balance : undefined} balanceError={balanceError} />
           </div>
         )}
       </div>
