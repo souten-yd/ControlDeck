@@ -1,5 +1,13 @@
 # 実装状況
 
+## 2026-12-02 資料を選んで消す（ごみ箱 7 日）
+
+- 利用者「資料について、一般の項目は全て削除して。各資料選択して削除できる機能をつけて」。`backend/app/knowledge/trash.py`（ルートマップ ui-api-knowledge）。
+- API: `DELETE /knowledge/documents/{ref}`・`POST /knowledge/documents/delete`（refs 最大 500）・`POST …/restore`・`GET /knowledge/trash`・`GET /knowledge/documents?refs_only=true`（分類を全部選ぶ用）。権限は knowledge の編集。監査は件数と ref だけ（題名は残さない）。
+- 消した文書は分野ごとの隠しコレクション `__trash_<分野>__`（kind=trash）へ移る（ref・断片・埋め込み・原本・図表は付いてくる）。一覧・検索・番号・AI の文脈・Noesis の同期の候補（次の同期で取り下げ）から外れる。守る資料も同じ。7 日後に毎日の掃除（news_loop → trash.tick）が断片・埋め込み・索引・リンクと、使う文書の無くなった原本・図の blob を本当に消す。
+- 画面: 資料の一覧の「選ぶ」か行の長押し → 「消す（n 件）」→ 確かめの小窓。同じ公報のまとめの行は写しを選べる。「この分類を全部選ぶ」。詳細の「…」→「この資料を消す」。ごみ箱はエキスパートの「ごみ箱」から（戻す）。
+- 試験: `backend/tests/test_knowledge_trash.py`、E2E `frontend/e2e/knowledge-delete.spec.ts`。
+
 ## 2026-12-02 Knowledge の整理（4 タブ → 探す・資料の 2 タブ）と「探す」の作り直し
 
 - 利用者（iPhone の写真）「なんかレイアウトが杜撰。いい感じに見直して」「この状態だと、何も出てこないのがおかしいように見える」「丸がデカすぎ」、続けて「さがす、知識の管理とか規格とか特許とかあるけど機能被ってるのあるんじゃないか。整理して」。

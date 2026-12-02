@@ -17,7 +17,7 @@ from pydantic import BaseModel, Field
 
 from app.audit import service as audit
 from app.database import get_db
-from app.knowledge import docextract, docview, documents, intake, library, standards, store
+from app.knowledge import docextract, docview, documents, intake, library, standards, store, trash
 from app.knowledge import standards_license as sl
 from app.models import User
 from app.security.deps import require_permission
@@ -88,7 +88,8 @@ async def list_documents(
         assignee: str = Query("", max_length=300), publisher: str = Query("", max_length=120),
         year: int | None = Query(None, ge=1700, le=2200), status: str = Query("", max_length=40),
         sort: str = Query("", pattern="^(|newest|relevance)$"), match: str = Query("strict", pattern="^(strict|broad)$"),
-        page: int = Query(1, ge=1), per_page: int = Query(50, ge=1, le=library.MAX_PER_PAGE), user: User = VIEW):
+        page: int = Query(1, ge=1), per_page: int = Query(50, ge=1, le=library.MAX_PER_PAGE),
+        refs_only: bool = Query(False), user: User = VIEW):
     """資料の一覧（分類ごとの閲覧）。大分類・出願人・年・発行元・状態で絞り、検索語は既存の文書検索を通す。
 
     match=strict は入力に合わせて絞る（語を含む文書だけ・全文検索だけで速い）。broad は意味の近い文書も（埋め込みが使えれば）。"""
@@ -99,7 +100,48 @@ async def list_documents(
         vector, model = await context.query_vector(q)
     return await asyncio.to_thread(
         _wrap, library.browse, category=category, section=section, q=q, assignee=assignee, publisher=publisher,
-        year=year, status=status, sort=sort, match=match, page=page, per_page=per_page, query_vector=vector, model=model)
+        year=year, status=status, sort=sort, match=match, page=page, per_page=per_page, query_vector=vector, model=model,
+        refs_only=refs_only)
+
+
+class RefsBody(BaseModel):
+    refs: list[str] = Field(min_length=1, max_length=trash.MAX_REFS)
+
+
+def _audit_refs(db, user, request, action: str, refs: list[str], done: list[str]) -> None:
+    # 題名は残さない。件数と ref だけ
+    audit.record(db, action, user=user, resource_type="knowledge", resource_id=f"{len(done)}件", request=request,
+                 metadata={"count": len(done), "requested": len(refs), "refs": done[:trash.MAX_REFS]})
+
+
+@router.post("/documents/delete")
+async def delete_documents(body: RefsBody, request: Request, user: User = Depends(EDIT), db=Depends(get_db)):
+    """資料を選んで消す（ごみ箱へ。7 日間は戻せる。守る資料も同じ）。"""
+    out = await asyncio.to_thread(_wrap, trash.trash, body.refs)
+    _audit_refs(db, user, request, "knowledge.documents_delete", body.refs, out["trashed"])
+    return {**out, "retention_days": trash.RETENTION_DAYS}
+
+
+@router.post("/documents/restore")
+async def restore_documents(body: RefsBody, request: Request, user: User = Depends(EDIT), db=Depends(get_db)):
+    out = await asyncio.to_thread(_wrap, trash.restore, body.refs)
+    _audit_refs(db, user, request, "knowledge.documents_restore", body.refs, out["restored"])
+    return out
+
+
+@router.get("/trash")
+async def list_trash(user: User = VIEW):
+    """ごみ箱の一覧（資料の中のエキスパートから見る）。"""
+    return {"items": await asyncio.to_thread(trash.list_trash), "retention_days": trash.RETENTION_DAYS}
+
+
+@router.delete("/documents/{ref}")
+async def delete_document(ref: str, request: Request, user: User = Depends(EDIT), db=Depends(get_db)):
+    out = await asyncio.to_thread(_wrap, trash.trash, [ref])
+    if not out["trashed"]:
+        raise HTTPException(status_code=404, detail="文書がありません")
+    _audit_refs(db, user, request, "knowledge.documents_delete", [ref], out["trashed"])
+    return {**out, "retention_days": trash.RETENTION_DAYS}
 
 
 @router.get("/documents/{ref}/copies")
