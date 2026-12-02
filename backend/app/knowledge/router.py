@@ -102,6 +102,12 @@ async def list_documents(
         year=year, status=status, sort=sort, match=match, page=page, per_page=per_page, query_vector=vector, model=model)
 
 
+@router.get("/documents/{ref}/copies")
+async def document_copies(ref: str, user: User = VIEW):
+    """同じ公報の、ほかの文書（公開のページと手元の PDF など）。資料の一覧では 1 件にまとめて見せ、詳細で出どころを並べる。"""
+    return {"copies": await asyncio.to_thread(library.copies, ref)}
+
+
 @router.get("/documents/{ref}")
 def get_document(ref: str, user: User = VIEW):
     doc = _wrap(documents.get_document, ref)

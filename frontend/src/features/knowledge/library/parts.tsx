@@ -1,5 +1,5 @@
-/** 資料の一覧と文書の詳細で共通に使う小さな部品（分類の札・大分類の札・状態の札・検索語の強調・最近見た文書）。 */
-import { useSyncExternalStore, type ReactNode } from "react";
+/** 資料の一覧と文書の詳細で共通に使う小さな部品（分類の札・大分類の札・状態の札・検索語の強調）。 */
+import type { ReactNode } from "react";
 import { STATUS_LABEL, type LibraryCategory } from "../../../api/knowledge";
 
 export const CATEGORIES: ReadonlyArray<readonly [LibraryCategory, string]> = [
@@ -61,34 +61,4 @@ export function Highlight({ text, query }: { text: string; query: string }): Rea
   const pattern = new RegExp(`(${terms.map((t) => t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|")})`, "gi");
   return text.split(pattern).map((part, i) => i % 2 === 1
     ? <mark key={i} className="rounded-sm bg-amber-200/70 px-0.5 text-inherit dark:bg-amber-400/30">{part}</mark> : part);
-}
-
-/* ---- 最近見た文書（この端末に覚える。検索窓を押すと先に出す） ---- */
-export interface RecentDoc { ref: string; title: string; number: string; category: string }
-const RECENT_KEY = "control-deck:knowledge-recent";
-const RECENT_MAX = 8;
-const listeners = new Set<() => void>();
-let memory: RecentDoc[] = [];
-let cachedRaw: string | null = null;
-let cached: RecentDoc[] = [];
-function readRecent(): RecentDoc[] {
-  let raw: string | null;
-  try { raw = localStorage.getItem(RECENT_KEY); } catch { return memory; }
-  if (raw === cachedRaw) return cached;   // 同じ中身なら同じ配列を返す（useSyncExternalStore の決まり）
-  cachedRaw = raw;
-  try {
-    const parsed: unknown = JSON.parse(raw ?? "[]");
-    cached = Array.isArray(parsed) ? parsed.filter((d): d is RecentDoc => Boolean(d) && typeof d.ref === "string" && typeof d.title === "string").slice(0, RECENT_MAX) : [];
-  } catch { cached = []; }
-  return cached;
-}
-export function rememberRecent(doc: RecentDoc) {
-  const next = [doc, ...readRecent().filter((d) => d.ref !== doc.ref)].slice(0, RECENT_MAX);
-  memory = next;
-  try { localStorage.setItem(RECENT_KEY, JSON.stringify(next)); } catch { /* 保存できない端末はこの画面の間だけ */ }
-  listeners.forEach((l) => l());
-}
-const EMPTY: RecentDoc[] = [];
-export function useRecent(): RecentDoc[] {
-  return useSyncExternalStore((l) => { listeners.add(l); return () => { listeners.delete(l); }; }, readRecent, () => EMPTY);
 }

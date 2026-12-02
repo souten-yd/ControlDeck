@@ -1,4 +1,4 @@
-/** 文書の詳細（資料の管理の中で、一覧と入れ替えて全幅で見る）。
+/** 文書の詳細（Knowledge の「資料」の中で、一覧と入れ替えて全幅で見る）。
  *
  *  上から: 番号と題名 → 要約 → 特許なら「課題・解決手段・効果」「独立請求項」「書誌」、規格なら「適用範囲」「書誌」
  *  → 元の PDF のページと軽量な原本の見比べ → 図と表の一覧 → 本文 → 関係する文書。
@@ -12,7 +12,7 @@ import { IconChevronLeft } from "../../../components/icons";
 import { Skeleton } from "../../../components/ui";
 import { DocumentSheet } from "../DocumentSheet";
 import { RebuildView } from "../RebuildView";
-import { CategoryBadge, SectionBadge, StatusBadge, SECTION_NAME, rememberRecent } from "./parts";
+import { CategoryBadge, SectionBadge, StatusBadge, SECTION_NAME } from "./parts";
 
 type Meta = Record<string, unknown>;
 const str = (v: unknown): string => (typeof v === "string" ? v.trim() : "");
@@ -68,10 +68,8 @@ export function LibraryDocument({ docRef, onBack, onOpen }: { docRef: string; on
   const [sheet, setSheet] = useState(false);
   const { data: doc, isLoading, isError } = useQuery({ queryKey: ["knowledge-doc", docRef], queryFn: () => knowledgeApi.document(docRef) });
   const info = doc ? read(doc) : null;
-  useEffect(() => {
-    if (doc && info) rememberRecent({ ref: doc.ref, title: info.titleJa || info.title, number: info.number, category: info.category });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [doc?.ref]);
+  // 同じ公報の、ほかの文書（公開のページと手元の PDF）。一覧では 1 件にまとめているので、ここで出どころを並べる
+  const { data: copies } = useQuery({ queryKey: ["knowledge-doc-copies", docRef], queryFn: () => knowledgeApi.copies(docRef), staleTime: 60_000 });
   useEffect(() => { window.scrollTo({ top: 0 }); document.querySelector("main")?.scrollTo?.({ top: 0 }); }, [docRef]);
   const back = (
     <button type="button" onClick={onBack} className="-ml-2 inline-flex min-h-11 items-center gap-1 rounded-xl px-2 text-sm text-accent-700 hover:bg-accent-600/10 dark:text-accent-300">
@@ -104,6 +102,26 @@ export function LibraryDocument({ docRef, onBack, onOpen }: { docRef: string; on
           <button type="button" className={link} onClick={() => setSheet(true)}>分析・知識マップ</button>
         </div>
       </header>
+
+      {copies?.copies && copies.copies.length > 1 && (
+        <section className={card} data-testid="doc-copies">
+          <h3 className={heading}>同じ公報の文書（出どころ）</h3>
+          <ul className="divide-y divide-zinc-100 dark:divide-zinc-800">
+            {copies.copies.map((c) => (
+              <li key={c.ref}>
+                <button type="button" disabled={c.ref === doc.ref} onClick={() => onOpen(c.ref)} aria-current={c.ref === doc.ref ? "true" : undefined}
+                  className="flex min-h-11 w-full flex-wrap items-center gap-x-2 gap-y-0.5 py-1.5 text-left text-sm enabled:hover:bg-zinc-50 dark:enabled:hover:bg-zinc-800/50">
+                  <span className="num font-mono text-xs text-zinc-700 dark:text-zinc-200">{c.number || "番号なし"}</span>
+                  <span className={`rounded-full px-2 py-0.5 text-[11px] font-medium ${c.protected ? "bg-amber-100 text-amber-800 dark:bg-amber-500/20 dark:text-amber-200" : "bg-emerald-100 text-emerald-800 dark:bg-emerald-500/20 dark:text-emerald-200"}`}>{c.protected ? "守る資料" : "公開"}</span>
+                  <span className="text-xs text-zinc-500">{c.has_original ? "手元の PDF" : "公報のページ"}{expert ? ` · ${c.collection} · ${c.ref}` : ""}</span>
+                  <span className="ml-auto text-xs text-zinc-400">{c.ref === doc.ref ? "表示中" : "開く ›"}</span>
+                </button>
+              </li>
+            ))}
+          </ul>
+          <p className="mt-2 text-[11px] leading-relaxed text-zinc-500">文書は別のままです。守る資料の扱い（ローカルの AI だけ・外へ出さない）は変わりません。</p>
+        </section>
+      )}
 
       <section className={card} data-testid="doc-summary">
         <h3 className={heading}>要約</h3>
@@ -161,7 +179,7 @@ export function LibraryDocument({ docRef, onBack, onOpen }: { docRef: string; on
           </ul>
         </section>
       )}
-      {sheet && <DocumentSheet docRef={doc.ref} onClose={() => setSheet(false)} />}
+      {sheet && <DocumentSheet docRef={doc.ref} onClose={() => setSheet(false)} detailLink={false} />}
     </article>
   );
 }

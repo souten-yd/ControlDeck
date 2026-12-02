@@ -165,6 +165,50 @@ def test_api_validates_and_returns_the_contract_shape(seeded, admin_client):
     assert detail["meta"]["scope"] == "機上のシステムと装置のソフトウェア。"
 
 
+def test_same_publication_is_one_row_but_documents_stay_separate(seeded, admin_client):
+    """同じ公報の 2 つの文書（公開のページと、利用者が入れた PDF）は、一覧で 1 件にまとまる。
+
+    目的: 番号の書き方が違っても（JP2026116114A と J-PlatPat の PDF の名前 JPA2026116114）同じ公報と分かり、一覧・件数・検索の
+      結果が 1 件になること。代表は公開の行で、守る資料の写しは copies と「手元の PDF（守る資料）」の印に出ること。
+      まとめるのは表示だけで、文書は別のまま（ref・区分は変えない）。詳細では両方の出どころが取れること。番号の違う公報は混ぜないこと。
+    根拠: 2026-12-02 利用者（iPhone の写真）「機能被ってるのあるんじゃないか。整理して」（同じ公報が一覧に 2 行）。"""
+    from app.knowledge import library, store
+
+    store.create_collection("my-pdfs", shard="patents", kind="patent", sensitivity="confidential")
+    mine = _add("my-pdfs", "JPA2026116114", "【請求項１】インバータであって…", {"category": "patent", "pub_number": "JPA2026116114", "summary": "手元の PDF の要約。"})
+    conn = store.connect("patents")
+    try:   # 手元の PDF は原本を持つ
+        conn.execute("INSERT INTO document_assets(doc_id, sha256, role, ord) VALUES(?,?,?,?)",
+                     (int(mine.split(":")[1]), "a" * 64, "original", 0))
+        conn.commit()
+    finally:
+        conn.close()
+    assert library._same_key("JP2026116114A") == library._same_key("JPA2026116114") == library._same_key("特開2026-116114") == "jp-a-2026-116114"
+    assert library._same_key("JPB7123456") == library._same_key("JP7123456B2") == "jp-b-7123456"
+    assert library._same_key("JPA2026116115") != library._same_key("JPA2026116114") and library._same_key("メモ") == ""
+
+    out = library.browse()
+    assert out["counts"]["patent"] == 3 and out["total"] == 3          # 4 つの文書が 3 件に
+    row = next(r for r in out["items"] if r["number"] == "特開2026-116114")
+    assert row["ref"] == seeded["legacy"] and row["sensitivity"] == "public"   # 代表は公開の行
+    assert row["local_pdf"] is True and row["local_pdf_protected"] is True
+    assert row["copies"] == [{"ref": mine, "number": "JPA2026116114", "title": "JPA2026116114", "collection": "my-pdfs",
+                              "sensitivity": "confidential", "ai_use": "allowed", "has_original": True, "protected": True}]
+    assert row["summary_line"] == "手元の PDF の要約。" and "same_key" not in row
+    assert all("copies" not in r for r in out["items"] if r is not row)
+    # 検索でも 1 件。写しにだけ当たる言葉でも、まとめた行として出る
+    assert [r["ref"] for r in library.browse(q="JPA2026116114")["items"]] == [seeded["legacy"]]
+    only_copy = library.browse(q="請求項")["items"]
+    assert [r["ref"] for r in only_copy] == [seeded["legacy"]] and only_copy[0]["hit"]["field"] == "本文" and only_copy[0]["local_pdf_protected"] is True
+    # 文書は別のまま: どちらも個別に開け、区分は変わらない
+    assert admin_client.get(f"/api/v1/knowledge/documents/{mine}").json()["sensitivity"] == "confidential"
+    assert admin_client.get(f"/api/v1/knowledge/documents/{seeded['legacy']}").json()["sensitivity"] == "public"
+    # 詳細: 自分を先頭に、両方の出どころ
+    got = admin_client.get(f"/api/v1/knowledge/documents/{mine}/copies").json()["copies"]
+    assert [c["ref"] for c in got] == [mine, seeded["legacy"]] and [c["protected"] for c in got] == [True, False]
+    assert admin_client.get(f"/api/v1/knowledge/documents/{seeded['pagerank']}/copies").json() == {"copies": []}
+
+
 def test_requires_login(client):
     from fastapi.testclient import TestClient
 

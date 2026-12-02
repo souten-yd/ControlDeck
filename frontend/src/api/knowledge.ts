@@ -105,7 +105,13 @@ export interface LayoutSummary {
 /** 資料の一覧（分類ごとの閲覧）。backend/app/knowledge/library.py と対になる。まだ meta に無い項目は空で届く。 */
 export type LibraryCategory = "patent" | "standard" | "paper" | "general";
 export interface LibraryHit { field: string; text: string; page?: number | null; exact?: boolean }
+/** 同じ公報の、別の文書（公開のページと手元の PDF など）。一覧は 1 件にまとめて見せ、詳細で出どころを並べる。 */
+export interface LibraryCopy {
+  ref: string; number: string; title: string; collection: string; sensitivity: string; ai_use: string; has_original: boolean; protected: boolean;
+}
 export interface LibraryItem {
+  /** まとめた行だけ: ほかの文書・手元の PDF（原本）の有無・それが守る資料か */
+  copies?: LibraryCopy[]; local_pdf?: boolean; local_pdf_protected?: boolean;
   ref: string; category: LibraryCategory; collection: string; sensitivity: string; ai_use: string; created: number;
   has_original: boolean; has_summary: boolean; summary_line: string;
   number: string; title: string; title_ja: string; date: string; year: number | null;
@@ -150,6 +156,7 @@ export const knowledgeApi = {
     for (const [key, value] of Object.entries(query)) if (value !== undefined && value !== "") params.set(key, String(value));
     return api<LibraryPage>(`/knowledge/documents?${params}`);
   },
+  copies: (ref: string) => api<{ copies: LibraryCopy[] }>(`/knowledge/documents/${encodeURIComponent(ref)}/copies`),
   figures: (ref: string) => api<{ figures: DocumentFigure[] }>(`/knowledge/documents/${encodeURIComponent(ref)}/figures`),
   tables: (ref: string) => api<{ tables: DocumentTable[] }>(`/knowledge/documents/${encodeURIComponent(ref)}/tables`),
   graphs: (ref: string) => api<{ graphs: DocumentGraph[] }>(`/knowledge/documents/${encodeURIComponent(ref)}/graphs`),
@@ -164,8 +171,8 @@ export const knowledgeApi = {
   rebuild: (describe_figures: boolean) => api<{ job_id: string }>("/knowledge/rebuild", { method: "POST", json: { describe_figures } }),
   tableRefinePlan: () => api<TableRefinePlan>("/knowledge/tables/refine"),
   tableRefine: (force: boolean) => api<{ job_id: string }>("/knowledge/tables/refine", { method: "POST", json: { force } }),
-  find: (query: string, scope: KnowledgeScope) =>
-    api<{ results: FoundDocument[] }>("/knowledge/find", { method: "POST", json: { query, scope, limit: 12 } }),
+  find: (query: string, scope: KnowledgeScope, limit = 12) =>
+    api<{ results: FoundDocument[] }>("/knowledge/find", { method: "POST", json: { query, scope, limit } }),
   document: (ref: string) => api<DocumentDetail>(`/knowledge/documents/${encodeURIComponent(ref)}`),
   addPdf: (collection: string, path: string, title: string) =>
     api<{ job_id: string }>(`/knowledge/collections/${encodeURIComponent(collection)}/pdf-jobs`, { method: "POST", json: { path, title } }),

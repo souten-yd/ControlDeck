@@ -12,8 +12,21 @@ export const FLOW_STAGES: ReadonlyArray<{ id: FlowStage; label: string; hint: st
   { id: "idea", label: "アイデア", hint: "知識を根拠に、自分の言葉で書く", Icon: IconSparkle },
 ];
 
-/** 入口のカード。3 つの段を小さな絵でつないで見せる。 */
-export function FlowEntry({ className = "" }: { className?: string }) {
+/** 入口のカード。3 つの段を小さな絵でつないで見せる。
+ *  compact: 1 行の細い帯（Knowledge の中。検索や一覧が主役の画面で、案内が場所を取りすぎないように）。 */
+export function FlowEntry({ className = "", compact = false }: { className?: string; compact?: boolean }) {
+  if (compact) {
+    return (
+      <Link to={FLOW_PATH} aria-label="資料から知識、アイデアへ進む画面を開く"
+        className={`group flex min-h-11 items-center gap-2 rounded-xl border border-zinc-200 px-3 text-xs text-zinc-600 transition-colors hover:border-zinc-400 dark:border-zinc-800 dark:text-zinc-300 dark:hover:border-zinc-600 ${className}`}>
+        <span aria-hidden className="flex shrink-0 items-center gap-1 text-sm text-accent-700 dark:text-accent-300">
+          {FLOW_STAGES.map(({ id, Icon }) => <Icon key={id} />)}
+        </span>
+        <span className="min-w-0 flex-1 truncate"><span className="font-medium text-zinc-800 dark:text-zinc-100">資料 → 知識 → アイデア</span><span className="hidden min-[380px]:inline">　知識を根拠にアイデアをまとめる</span></span>
+        <IconChevronRight aria-hidden className="shrink-0 text-zinc-400 transition-transform group-hover:translate-x-0.5" />
+      </Link>
+    );
+  }
   return (
     <Link to={FLOW_PATH} aria-label="資料から知識、アイデアへ進む画面を開く"
       className={`group flex min-h-16 items-center gap-3 rounded-2xl border border-accent-600/25 bg-accent-600/5 p-3 transition-colors hover:border-accent-600/50 hover:bg-accent-600/10 ${className}`}>

@@ -1,15 +1,19 @@
-/** 資料の管理: 分類（特許・規格・論文・一般）ごとに、取り込んだ文書を一覧して探す。最初に開くのは特許の一覧。
+/** 資料: 分類（特許・規格・論文・一般）ごとに、取り込んだ文書を一覧して絞り込む。最初に開くのは特許の一覧。
  *
- *  - 上の検索窓は全分類をまたぐ（候補の先出し・最近見た文書・番号の一致はそのまま開く）。打つと下の一覧もすぐ絞られ、
- *    分類のタブに「その言葉が当たる件数」が出る。
+ *  - 上の欄は一覧の絞り込み（打つと下の一覧がすぐ絞られ、分類のタブに「その言葉が当たる件数」が出る）。
+ *    言葉で探す窓（結果の抜粋・知識・ニュース）は「探す」だけ。ここからは「すべての種類から探す」で移る（2026-12-02 の整理）。
+ *  - 規格の登録（ライセンスの判定つき）は、規格の分類の ＋。
+ *  - 同じ公報の文書（公開のページと手元の PDF）は 1 行にまとめて出る（「手元の PDF あり」の印。出どころは詳細で）。
  *  - 特許は大分類（A〜H）・出願人・公開年、規格は発行元・状態で絞る。並べ替えは新しい順と関連順。
  *  - 1 ページ 50 件のページ送り（1 万件でも画面に置く行は 50 行）。細かい情報（置き場所など）はエキスパートの中。 */
 import { useEffect, useRef, useState } from "react";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import { knowledgeApi, type LibraryCategory, type LibraryItem, type LibraryPage } from "../../../api/knowledge";
+import { knowledgeApi, AI_USE_LABEL, type LibraryCategory, type LibraryItem, type LibraryPage } from "../../../api/knowledge";
 import { useExpert } from "../../../components/ExpertSwitch";
+import { IconPlus, IconSearch, IconX } from "../../../components/icons";
 import { Skeleton, SegmentedTabs, secondaryButtonClass } from "../../../components/ui";
-import { LibrarySearchBox } from "./LibrarySearchBox";
+import { useAuth } from "../../../stores";
+import { AddStandardSheet } from "./AddStandardSheet";
 import { CATEGORIES, CATEGORY_LABEL, Highlight, SECTION_NAME, SectionBadge, StatusBadge } from "./parts";
 
 const PER_PAGE = 50;
@@ -29,7 +33,7 @@ const HEAD: Record<LibraryCategory, string[]> = {
 };
 const EMPTY_TEXT: Record<LibraryCategory, string> = {
   patent: "特許公報はまだありません。Patent の「公報」で取得するか、「取り込みと設定」から入れると、ここに並びます。",
-  standard: "規格はまだありません。「規格」タブで登録すると、ここに並びます。",
+  standard: "規格はまだありません。番号と入手のしかたを入れると、本文を保存できるか・AI に使えるかを判定して登録します。",
   paper: "論文はまだありません。「取り込みと設定」から PDF を入れると、ここに並びます。",
   general: "一般の資料はまだありません。「取り込みと設定」から入れると、ここに並びます。",
 };
@@ -40,12 +44,17 @@ function useDebounced<T>(value: T, ms: number): T {
   return out;
 }
 
-export function Library({ category, onCategory, onOpen, onManage }: {
+export function Library({ category, onCategory, onOpen, onManage, onSearchAll }: {
   category: LibraryCategory;
   onCategory: (category: LibraryCategory) => void;
   onOpen: (ref: string) => void;
   onManage: () => void;
+  /** 絞り込みの言葉を持って「探す」へ移る */
+  onSearchAll: (q: string) => void;
 }) {
+  const can = useAuth((s) => s.can);
+  const [adding, setAdding] = useState(false);
+  const addStandard = category === "standard" && can("workflows.edit");
   const [text, setText] = useState("");
   const q = useDebounced(text.trim(), 220);
   const [filters, setFilters] = useState(EMPTY_FILTERS);
@@ -68,7 +77,22 @@ export function Library({ category, onCategory, onOpen, onManage }: {
   const typing = text.trim() !== q || (isFetching && Boolean(q));
   return (
     <div data-testid="library" className="space-y-3">
-      <LibrarySearchBox value={text} onChange={setText} candidates={data && data.q === text.trim() ? data.top : []} loading={typing} onOpen={onOpen} />
+      <div className="flex items-center gap-2">
+        <div className="flex min-h-11 min-w-0 flex-1 items-center gap-2 rounded-xl border border-zinc-300 bg-white px-3 focus-within:border-accent-500 focus-within:ring-2 focus-within:ring-accent-500/20 dark:border-zinc-700 dark:bg-zinc-900">
+          <span aria-hidden className={`shrink-0 text-base text-zinc-400 ${typing ? "animate-pulse" : ""}`}><IconSearch /></span>
+          <input type="search" aria-label="一覧を絞り込む" value={text} onChange={(e) => setText(e.target.value)} enterKeyHint="search" autoComplete="off"
+            placeholder="一覧を絞り込む（言葉・番号・出願人）"
+            className="min-w-0 flex-1 bg-transparent py-2 text-sm outline-none placeholder:text-zinc-400 [&::-webkit-search-cancel-button]:hidden" />
+          {text && (
+            <button type="button" aria-label="絞り込みの言葉を消す" onClick={() => setText("")}
+              className="-mr-2 grid h-9 w-9 shrink-0 place-items-center rounded-full text-zinc-400 hover:bg-zinc-100 hover:text-zinc-700 dark:hover:bg-zinc-800 dark:hover:text-zinc-200"><IconX /></button>
+          )}
+        </div>
+        {addStandard && (
+          <button type="button" aria-label="規格を登録" title="規格を登録" onClick={() => setAdding(true)}
+            className="inline-flex h-11 shrink-0 items-center gap-1 rounded-xl bg-accent-600 px-3 text-sm font-medium text-white hover:bg-accent-700"><IconPlus aria-hidden />登録</button>
+        )}
+      </div>
       <div ref={top} className="scroll-mt-16">
         <SegmentedTabs ariaLabel="分類" value={category} onChange={onCategory}
           tabs={CATEGORIES.map(([id, label]) => [id, data ? `${label} ${data.counts[id].toLocaleString()}` : label] as const)} />
@@ -79,6 +103,7 @@ export function Library({ category, onCategory, onOpen, onManage }: {
           {data ? `${data.total.toLocaleString()} 件${q ? `（「${q}」）` : ""}` : " "}
         </p>
         {filtered && Boolean(data?.items.length) && <button type="button" className="text-accent-700 underline-offset-2 hover:underline dark:text-accent-300" onClick={() => setFilters(EMPTY_FILTERS)}>絞り込みを外す</button>}
+        {q && <button type="button" className="min-h-9 text-accent-700 underline-offset-2 hover:underline dark:text-accent-300" onClick={() => onSearchAll(q)}>すべての種類から探す ›</button>}
         <span className="flex-1" />
         {q && (
           <label className="flex min-h-9 items-center gap-1.5">
@@ -98,7 +123,8 @@ export function Library({ category, onCategory, onOpen, onManage }: {
         <div className="space-y-2">{[0, 1, 2, 3, 4].map((i) => <Skeleton key={i} className="h-16" />)}</div>
       ) : data.items.length === 0 ? (
         <Empty data={data} category={category} q={q} filtered={filtered} broad={broad}
-          onBroad={() => setBroad(true)} onClear={() => setFilters(EMPTY_FILTERS)} onCategory={onCategory} onManage={onManage} />
+          onBroad={() => setBroad(true)} onClear={() => setFilters(EMPTY_FILTERS)} onCategory={onCategory} onManage={onManage}
+          onAddStandard={addStandard ? () => setAdding(true) : undefined} />
       ) : (
         <div className={`overflow-hidden rounded-2xl border border-zinc-200 bg-white shadow-sm transition-opacity dark:border-zinc-800 dark:bg-zinc-900 ${isFetching ? "opacity-70" : ""}`}>
           <div aria-hidden className={`hidden gap-3 border-b border-zinc-200 bg-zinc-50 px-4 py-2 text-[11px] font-medium text-zinc-500 md:grid dark:border-zinc-800 dark:bg-zinc-900/60 ${COLUMNS[category]}`}>
@@ -123,6 +149,7 @@ export function Library({ category, onCategory, onOpen, onManage }: {
           <button type="button" className={secondaryButtonClass} disabled={data.page >= data.pages} onClick={() => go(data.page + 1)}>次へ ›</button>
         </nav>
       )}
+      {adding && <AddStandardSheet onClose={() => setAdding(false)} />}
     </div>
   );
 }
@@ -210,6 +237,14 @@ function Body({ item, q }: { item: LibraryItem; q: string }) {
         <span className="mt-1 block truncate text-xs text-zinc-600 dark:text-zinc-400">{item.summary_line}</span>
       ) : null}
       {item.hit?.exact && <span className="mt-1 block text-xs font-medium text-accent-700 dark:text-accent-300">番号が一致</span>}
+      {Boolean(item.copies?.length) && (
+        <span data-testid="library-copies" className="mt-1 inline-flex items-center gap-1 rounded-md bg-zinc-100 px-1.5 py-0.5 text-[11px] text-zinc-600 dark:bg-zinc-800 dark:text-zinc-300">
+          {item.local_pdf ? `手元の PDF あり${item.local_pdf_protected ? "（守る資料）" : ""}` : `同じ公報の文書 ほか ${item.copies!.length} 件`}
+        </span>
+      )}
+      {item.category === "standard" && item.ai_use && item.ai_use !== "allowed" && (
+        <span className="mt-1 block text-[11px] text-amber-700 dark:text-amber-300">{AI_USE_LABEL[item.ai_use] ?? item.ai_use}</span>
+      )}
     </span>
   );
 }
@@ -258,9 +293,9 @@ function Row({ item, q, expert }: { item: LibraryItem; q: string; expert: boolea
   );
 }
 
-function Empty({ data, category, q, filtered, broad, onBroad, onClear, onCategory, onManage }: {
+function Empty({ data, category, q, filtered, broad, onBroad, onClear, onCategory, onManage, onAddStandard }: {
   data: LibraryPage; category: LibraryCategory; q: string; filtered: boolean; broad: boolean;
-  onBroad: () => void; onClear: () => void; onCategory: (c: LibraryCategory) => void; onManage: () => void;
+  onBroad: () => void; onClear: () => void; onCategory: (c: LibraryCategory) => void; onManage: () => void; onAddStandard?: () => void;
 }) {
   const others = CATEGORIES.filter(([id]) => id !== category && data.counts[id] > 0);
   if (!q && !filtered) {
@@ -268,7 +303,8 @@ function Empty({ data, category, q, filtered, broad, onBroad, onClear, onCategor
       <Notice>
         <span className="grid h-12 w-12 place-items-center rounded-2xl bg-accent-600/10 text-2xl" aria-hidden>📚</span>
         <p className="max-w-md leading-relaxed">{EMPTY_TEXT[category]}</p>
-        {category !== "standard" && <button type="button" className={secondaryButtonClass} onClick={onManage}>取り込みと設定</button>}
+        {category !== "standard" ? <button type="button" className={secondaryButtonClass} onClick={onManage}>取り込みと設定</button>
+          : onAddStandard && <button type="button" className={secondaryButtonClass} onClick={onAddStandard}>規格を登録</button>}
       </Notice>
     );
   }

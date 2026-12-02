@@ -119,6 +119,7 @@ for (const width of [1280, 320]) {
     await stubDocumentApis(page);
     // レビューは追記だけ。押した判断をそのまま一覧へ反映する（最新のレビューがその件の状態）。
     await page.route("**/api/v1/knowledge/essences/**", async (route) => {
+      if (route.request().url().endsWith("/essences/search")) return route.fallback();   // 「探す」は同じ言葉で知識も引く（2026-12-02）。ここで見るのはレビューだけ
       const body = route.request().postDataJSON() as { decision: string; note: string };
       const index = Number(/\/items\/(\d+)\/review$/.exec(new URL(route.request().url()).pathname)![1]);
       const item = FRESH.items[index];
