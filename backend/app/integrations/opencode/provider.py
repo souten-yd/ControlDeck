@@ -1731,7 +1731,9 @@ def _launch(runtime: str, command: list[str], project: Path, config: Path, *,
     if link is not None and link.egress_port:
         proxy = f"http://127.0.0.1:{link.egress_port}"      # 外へは関所だけ（ControlDeck の中継・自分の serve は直に）
         box_env.update({"HTTPS_PROXY": proxy, "HTTP_PROXY": proxy, "https_proxy": proxy, "http_proxy": proxy,
-                        "NO_PROXY": "127.0.0.1,localhost", "no_proxy": "127.0.0.1,localhost"})
+                        "NO_PROXY": "127.0.0.1,localhost", "no_proxy": "127.0.0.1,localhost",
+                        # モデル一覧の取得（models.opencode.ai・models.dev）は許可リスト外で毎回断られ、記録が汚れる（2026-12-02 実機）。同梱の一覧で足りる
+                        "OPENCODE_DISABLE_MODELS_FETCH": "1"})
     argv = sandbox.container_argv(command, workdir=project, writable=writable, readonly=readonly_paths, pod=pod,
                                   overlays=_worktree_dependency_overlays(project),
                                   env=box_env, interactive=interactive, env_file=env_file,

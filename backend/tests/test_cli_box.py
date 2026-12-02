@@ -383,3 +383,4 @@ def test_pod_egress_gate_setting_is_off_by_default_and_puts_the_proxy_into_the_b
     assert seen["gate"] is True
     text = " ".join(argv)
     assert "HTTPS_PROXY=http://127.0.0.1:19777" in text and "NO_PROXY=127.0.0.1,localhost" in text
+    assert "OPENCODE_DISABLE_MODELS_FETCH=1" in text      # 許可リスト外の取得を試みて断られ続けない
