@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 367 ファイル、4016 テスト（目的の未記入 7 ファイル）
+- backend: 367 ファイル、4017 テスト（目的の未記入 7 ファイル）
 - E2E: 174 spec、434 テスト
 
 ## backend（backend/tests）
@@ -4449,6 +4449,7 @@
 - `test_layout_reports_whether_the_eye_button_is_allowed`
 - `test_auto_spec_ignores_colored_text_outside_the_plot_frame` — VLM を使えない文書の曲線の色は軸の枠の内側だけで数える（704F はページ下に青いリンク文字があり、曲線の色と取り違えて 17 枚が取れなかった）。
 - `test_numeric_table_inside_a_graph_frame_is_rescued_without_the_vlm` — 規則が「グラフの罫線」と分類した中の数値の表（704F p.22 の負荷と不平衡の表型）は、文字の座標の格子で取り戻して表も残す。
+- `test_row_count_check_flags_a_table_cut_short` — 行数の照合（利用者 2026-12-02「表の行が途中で切れる」）: 文字層にある数値の行が表に入っていなければ警告と未確認の印・断片にも書く。
 
 ### backend/tests/test_release_assets.py
 
@@ -7167,7 +7168,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 541・試験 4450・目的の未記入 2（ラベル無しの従来の説明 168・対象を書いていない 383）
+- 試験ファイル 541・試験 4451・目的の未記入 2（ラベル無しの従来の説明 168・対象を書いていない 383）
 - 対象が消えた試験（統廃合の候補）: 8 件
 
   - `backend/tests/test_commander_teams.py`: `api:GET /commander/teams`（api の一覧に無い（消えた・改名した））

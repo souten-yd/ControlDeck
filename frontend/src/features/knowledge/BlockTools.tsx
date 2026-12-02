@@ -63,7 +63,7 @@ export function BlockTool({ docRef, blockId, kind, defaultOpen = false, vlmOk = 
       await waitJob(job_id);
       return knowledgeApi.blockVersions(docRef, blockId);
     },
-    onSuccess: (v) => { show("読み直しました。今の読みと並べています"); setCandidate(v.versions[v.versions.length - 1]?.id); refresh(); },
+    onSuccess: (v) => { show(`${kind === "ページ全体" ? "ページ全体" : `${kind} ${blockId}`}を読み直しました。今の読みと並べています`); setCandidate(v.versions[v.versions.length - 1]?.id); refresh(); },
     onError: (e) => show(e instanceof Error ? e.message : String(e), "error"),
   });
   const adopt = useMutation({

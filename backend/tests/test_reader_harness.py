@@ -601,3 +601,28 @@ def test_numeric_table_inside_a_graph_frame_is_rescued_without_the_vlm(tmp_path)
     assert rtables.rescue_inner_tables(path, [page], {1: text}) == 1
     assert block["classification"]["kind"] == "graph_with_table" and not block.get("not_table") and block["orig_unreliable"]
     assert block["vlm"]["rows"][1] == ["0.5", "100"]
+
+
+def test_row_count_check_flags_a_table_cut_short(tmp_path, monkeypatch):
+    """行数の照合（利用者 2026-12-02「表の行が途中で切れる」）: 文字層にある数値の行が表に入っていなければ警告と未確認の印・断片にも書く。"""
+    ops = _text(300, 500, 10, "Load (kVA)") + _text(400, 500, 10, "Unbalance (VA)")
+    data = [("0.5", "100"), ("1.0", "200"), ("4.0", "390"), ("7.0", "500"), ("12.0", "650"), ("20.0", "825"), ("24.0", "900")]
+    for i, (a, b) in enumerate(data):
+        ops += _text(300, 480 - i * 14, 10, a) + _text(400, 480 - i * 14, 10, b)
+    path = _write(tmp_path, ops)
+    cut = [["Load (kVA)", "Unbalance (VA)"]] + [list(r) for r in data[:4]]            # 4 行で切れた読み
+    async def vlm(prompt, png, job=None, *, max_tokens=2048):
+        return json.dumps({"kind": "table", "rows": cut}), "vlm-test"
+
+    monkeypatch.setattr(pdf_ingest, "vlm_ask", vlm)
+    text = " ".join(a + " " + b for a, b in data) + " Load (kVA) Unbalance (VA)"
+    got = asyncio.run(pdf_tables.read_table(path, 1, [290, 330, 480, 470], text))
+    assert "rows_missing" in got[0]["warnings"] and len(got[0]["missing_rows"]) == 3
+    assert "未確認" in pdf_tables.passage(got[0], 1)
+    full = [["Load (kVA)", "Unbalance (VA)"]] + [list(r) for r in data]
+    async def vlm_full_rows(prompt, png, job=None, *, max_tokens=2048):
+        return json.dumps({"kind": "table", "rows": full}), "vlm-test"
+
+    monkeypatch.setattr(pdf_ingest, "vlm_ask", vlm_full_rows)
+    ok = asyncio.run(pdf_tables.read_table(path, 1, [290, 330, 480, 470], text))
+    assert "rows_missing" not in ok[0]["warnings"]

@@ -212,6 +212,8 @@ def passage(vlm: dict, page: int) -> str:
 
     title = (vlm.get("title") or "").strip()
     note = "・見出し行の抜けの疑い" if "header_missing" in vlm.get("warnings", []) else ""
+    if vlm.get("missing_rows"):
+        note += f"・文字層にある数値の行が {len(vlm['missing_rows'])} 行表に入っていない（未確認）"
     if vlm.get("source") == "text_grid":
         return (f"{title}\n" if title else "") + f"（p.{page} の表・文字の座標から格子を組んで読み取り・ページの文字に出ないセルに印{note}）\n" + docextract.table_markdown(rows)
     return (f"{title}\n" if title else "") + f"（p.{page} の表・画像から VLM が読み取り・モデルの推論で未確認の値あり{note}）\n" \
@@ -292,14 +294,23 @@ async def read_table(pdf_path: Path, page: int, bbox: list[float] | None, page_t
     if cls and cls["kind"] in classify.NOT_TABLE:
         return []                                  # 表ではない（流れ図・グラフ・写真・文章）。表として扱わない
     out = []
+    words = None
     for t in parse_tables(answer):
         bad = verify_cells(t["rows"], page_text)
         cells = sum(1 for r in t["rows"] for c in r if c.strip())
         warnings = table_warnings(orig_rows, t["rows"])
+        missing: list[str] = []
+        if bbox is not None:
+            from app.knowledge.reader import dg_words, tables as reader_tables      # 行数の照合（文字層の数値の行が全部入っているか）
+
+            words = words if words is not None else await asyncio.to_thread(dg_words, pdf_path, page)
+            missing = reader_tables.missing_numeric_rows(t["rows"], words, bbox)
+            if missing:
+                warnings = [*warnings, "rows_missing"]
         width = max(len(r) for r in t["rows"])
         rows = [r + [""] * (width - len(r)) for r in t["rows"]]      # 列数を揃える（ずれた行は ragged_rows の警告で残す）
         out.append({**t, "rows": rows, "source": "vlm", "model": model, "page": page, "bbox": bbox, "dpi": VLM_DPI,
-                    "cells": cells, "unconfirmed": bad, "warnings": warnings})
+                    "cells": cells, "unconfirmed": bad, "warnings": warnings, **({"missing_rows": missing} if missing else {})})
     return out
 
 

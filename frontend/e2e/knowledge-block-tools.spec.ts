@@ -123,9 +123,12 @@ test("文書: 👁️（VLM）でページ全体と図表を読み、分類つ�
   expect((await eye.boundingBox())?.height ?? 0).toBeGreaterThanOrEqual(44);
   await eye.click();
   await expect(whole.getByText("読み直し（v1）")).toBeVisible();
+  await expect(page.getByText("ページ全体を読み直しました。今の読みと並べています")).toHaveCount(1);       // 1 回の操作で知らせは 1 回だけ
   expect(state.methods).toContain("vlm_full");                                         // 👁️ は method=vlm_full で呼ぶ
   await tools.getByTestId("block-tool-g1_1").getByRole("button", { name: "グラフを VLM で読む" }).click();
   await expect.poll(() => state.methods.length).toBe(2);
+  await expect(page.getByText(/を読み直しました。今の読みと並べています/)).toHaveCount(2);                 // 2 回の操作で 2 回（それぞれ別の文）
+  await expect(page.getByText("グラフ g1_1を読み直しました。今の読みと並べています")).toHaveCount(1);
   const photo = process.env.BLOCK_PHOTO_DIR;
   if (photo) { fs.mkdirSync(photo, { recursive: true }); await page.screenshot({ path: path.join(photo, "eye-button-390.png") }); }
 });
