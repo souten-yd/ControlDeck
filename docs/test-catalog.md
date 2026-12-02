@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 351 ファイル、3810 テスト（目的の未記入 7 ファイル）
+- backend: 352 ファイル、3824 テスト（目的の未記入 7 ファイル）
 - E2E: 166 spec、409 テスト
 
 ## backend（backend/tests）
@@ -731,6 +731,8 @@
 - `test_real_box_has_no_network_no_data_no_secrets` — 実機: 箱に直接の外向きが無く、許可した宛先だけに届き、data・~/.ssh・環境の鍵が見えない。
 - `test_assistant_box_config_holds_no_gateway_key_and_launches_in_a_pod` — 目的: AI アシスタントの OpenCode の箱が `--network host` でなく pod で動き、設定に鍵・本物の token を置かないこと。
 - `test_assistant_keeps_host_network_only_for_what_the_relay_cannot_carry` — チームリーダー（別の MCP の口）・ゲートウェイ以外の直結のエンドポイントは中継に載らないので、箱の link を作らない（従来どおり）。
+- `test_assistant_pod_network_is_direct_by_default_and_only_the_gate_when_asked` — 目的: pod の外向きの指定。既定（切）は今のまま（中継の `-T` だけ・外へは直接）、関所の設定のときだけ外向きの送り元を
+- `test_pod_egress_gate_setting_is_off_by_default_and_puts_the_proxy_into_the_box_env` — 目的: 設定 pod_egress_gate は既定で切。入にしたとき、箱の環境に関所（HTTPS_PROXY）が入り、ControlDeck の中継は直に使う。
 
 ### backend/tests/test_cli_features.py
 
@@ -1697,6 +1699,7 @@
 
 - `test_sigterm_stops_proxy_even_when_the_parent_ignored_sigterm`
 - `test_proxy_stops_when_its_parent_is_killed`
+- `test_tcp_port_option_also_listens_on_loopback_and_stops_with_the_proxy` — 目的: `--tcp-port` で loopback のポートでも許可リスト proxy が待ち、許可外を断る。止める合図で終わる。
 
 ### backend/tests/test_egress_unify.py
 
@@ -3901,6 +3904,21 @@
 - `test_human_review_and_stale_when_claims_or_document_change`
 - `test_api_refuses_without_local_model_and_for_documents_ai_may_not_read`
 
+### backend/tests/test_patent_pages.py
+
+目的: Google Patents の公報ページの専用の取り出し（web_collector/patent_pages）と、番号・語で取る取得先（knowledge/sources の gpatents）。 目的: - 公報ページ（schema.org の itemprop）から、書誌・要約・請求項（従属の印つき）・明細書（段落）・CPC・引用／被引用・ファミリー・法的事象・図を取り出せること。 機械翻訳の公報（JP など）は原文を本体、翻訳を translation に置くこと。古い公報（請求項なし）や公報ではないページを壊さないこと。 - 整形した本文が、引用・被引用の表で埋まらず（上位だけ・全件は構造化に残す）、請求項と明細書を全文で含むこと。 - URL の形（patents.google.com/patent/<番号>/<言語>）だけを対象にし、検索画面（robots.txt が禁じる）は対象にしないこと。 - data_api の前段として動く（fetch_method=data_api・metadata.patent）。404 は同じ URL を HTML で取り直さない。ロボット確認のページは止める。 - gpatents: 全部が公開番号なら番号で、語が混じれば検索エンジン（site:）で番号を探してから取る。取れない物は理由つきの記録にする。 評価: 固定の見本の HTML だけ（外へは通信しない）。 根拠: ~/ControlDeck-評価/2026-12-02-Webページから取れる特許情報の評価.md（汎用の抽出は US6285999B1 で本文 39.7 万字の大半が引用の表になり、請求項・ファミリー・法的状態を落とした）。 対象: file:backend/app/web_collector/patent_pages.py, file:backend/app/web_collector/data_api.py, file:backend/app/knowledge/sources.py
+
+- `test_parse_extracts_every_field`
+- `test_markdown_keeps_claims_and_description_but_caps_citation_tables`
+- `test_machine_translated_page_keeps_original_as_body`
+- `test_old_patent_without_claims_and_non_patent_page`
+- `test_url_helpers`
+- `test_data_api_fetch_returns_markdown_and_structure`
+- `test_data_api_404_and_robot_check_stop_without_html_retry`
+- `test_data_api_spaces_requests_per_site`
+- `test_gpatents_number_or_words`
+- `test_gpatents_is_registered_without_keys`
+
 ### backend/tests/test_patent_survey.py
 
 目的: 特許の調査（P1）の最初の部分: 調査テーマ → 検索語の案 → 外へ送る語の確認。 目的: - 案件と調査テーマ（空なら請求項 1）から、ローカル専用のモデルで検索語の案（構成要素ごとの ja/en・IPC・ 各取得先の検索式）を JSON で作り、judge と同じ専用 sqlite に保存すること。 - モデルの答えをそのまま信用しないこと: 読めない JSON・形違いは失敗として記録する。語は 1〜80 文字で 前後の空白を取り、重複を除き、1 構成要素につき各 20 個まで。IPC は ^[A-H]\d{2}[A-Z] ?\d{1,4}/\d{1,6}$ に 合うものだけ（合わないものは捨てて、捨てた数を記録）。 - 未公開の内容の検出: 語・検索式が案件の請求項・ヒアリングの記録の文章と 8 文字以上重なっていたら （一部分が写されている場合も）risk を付けること。risk は参考表示で、選択・送信は止めない（2026-11-22 に変更）。 止めるのは 25 文字以上の連続した写し（egress）だけ。確認（approved_public）は要らない。安全な語は最初から選ばれる。 - 権限の無い利用者は API を使えないこと。案件を消したら案も消えること（案件番号は使い回される）。 根拠: docs/PLAN-web-collector.md P1「テーマ/文言 → 検索語の案（ローカル LLM）→ 外へ送る語の確認」、 同 §6「外へ出す検索語・URL は、未公開の発明の内容を含まないことを利用者が確かめたものだけ」。 2026-11-21 の作業指示（trial/instruction.md）。手本は judge.py（start → Job でローカル LLM → 出力を検めて 保存 → 人の確認）と watch.py（approved_public の決まり）で、同じ観点の既存テストは docs/test-catalog.md で 確認した（test_patent_judge.py は判定の引用検査、test_patent_watch.py は取得語の確認。本件は案の作成と 語ごとの risk 検出で、重複しない新しい観点）。
@@ -4764,7 +4782,8 @@
 - `test_stage_writes_a_clean_skill_folder_without_extensions`
 - `test_sanitize_frontmatter_keeps_spec_keys_only`
 - `test_set_grants_changes_the_scope_and_refuses_scripts_for_failed`
-- `test_records_before_grants_existed_keep_being_given_to_opencode`
+- `test_records_before_grants_existed_keep_being_given_but_opencode_gets_no_scripts` — 許可の記録が無い古い導入: 箱の CLI へはこれまでどおり台本つき。OpenCode は外へ直接出られるので台本なしに読み替える。
+- `test_opencode_gets_scripts_only_when_the_user_says_so` — 台本も渡すが入でも、OpenCode には opencode_scripts を明示したときだけ（箱の CLI は台本つきのまま）。
 - `test_remove_drops_the_script_free_copy`
 - `test_box_places_skills_where_each_cli_reads_them`
 - `test_box_gives_no_skills_unless_asked_and_honours_the_role_choice`
@@ -6816,7 +6835,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 517・試験 4219・目的の未記入 2（ラベル無しの従来の説明 157・対象を書いていない 372）
+- 試験ファイル 518・試験 4233・目的の未記入 2（ラベル無しの従来の説明 158・対象を書いていない 372）
 - 対象が消えた試験（統廃合の候補）: 0 件
 
 
@@ -6836,7 +6855,7 @@
 | `files` | 2 | 5 |
 | `github` | 0 | 1 |
 | `hardware-tuning` | 1 | 6 |
-| `knowledge` | 1 | 33 |
+| `knowledge` | 1 | 34 |
 | `llm-gateway` | 2 | 6 |
 | `logs` | 2 | 0 |
 | `memory` | 0 | 0 |
@@ -6856,8 +6875,8 @@
 | `speech` | 1 | 2 |
 | `system` | 4 | 11 |
 | `terminal` | 9 | 10 |
-| `web-egress` | 0 | 8 |
-| `workflows` | 35 | 33 |
+| `web-egress` | 0 | 9 |
+| `workflows` | 35 | 34 |
 
 試験の無い機能: `memory`
 
