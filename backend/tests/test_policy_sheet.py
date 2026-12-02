@@ -16,7 +16,9 @@ import pytest
 
 from app.knowledge import documents, intake, policy_sheet as ps, standards_license as sl, store
 
-NON_STD_KINDS = [k for k in intake.KIND_RULES if k != "standard"]
+# paper・book は昔の intake に無かった種類（読み取りハーネス 2026-12-02）。判定は表の行（c-paper-*・c-book）で、入口との一致は test_reader_harness の
+# test_paper_and_book_intake_defaults_match_the_policy_sheet が見る。
+NON_STD_KINDS = [k for k in intake.KIND_RULES if k not in ("standard", "paper", "book")]
 
 
 def _old(kind, shard, csens, req_sens, req_ai, allow_public, public):

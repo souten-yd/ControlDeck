@@ -255,7 +255,7 @@ def uspto(query: str, limit: int) -> list[dict]:
 # OpenAlex ------------------------------------------------------------------
 def openalex(query: str, limit: int) -> list[dict]:
     url = "https://api.openalex.org/works?" + urllib.parse.urlencode(
-        {"search": query, "per-page": max(1, min(limit, 50)), "select": "id,doi,display_name,publication_date,authorships,abstract_inverted_index,primary_location"})
+        {"search": query, "per-page": max(1, min(limit, 50)), "select": "id,doi,display_name,publication_date,authorships,abstract_inverted_index,primary_location,best_oa_location,open_access"})
     data = json.loads(http_get(url, headers={"Accept": "application/json"}).decode())
     out = []
     for w in data.get("results", []) or []:
@@ -267,8 +267,17 @@ def openalex(query: str, limit: int) -> list[dict]:
         title = w.get("display_name") or doi
         out.append(_record(doi or w.get("id", ""), title, w.get("doi") or w.get("id", ""), "OpenAlex",
                            f"{title}\n{abstract}" + (f"\nDOI: {doi}" if doi else ""), "paper",
-                           {"authors": authors, "publication_date": w.get("publication_date", ""), "source": "openalex"}))
+                           {"authors": authors, "publication_date": w.get("publication_date", ""), "source": "openalex",
+                            **_open_access(w)}))
     return out
+
+
+def _open_access(work: dict) -> dict:
+    """OpenAlex の open access の場所から PDF の URL とライセンス（無ければ空）。取り込みは knowledge/reader/paper_fetch.py。"""
+    loc = work.get("best_oa_location") or {}
+    url = loc.get("pdf_url") or ""
+    return {"pdf_url": url if url.lower().startswith(("http://", "https://")) else "", "oa_license": str(loc.get("license") or ""),
+            "is_oa": bool((work.get("open_access") or {}).get("is_oa"))}
 
 
 # RSS / Atom ----------------------------------------------------------------

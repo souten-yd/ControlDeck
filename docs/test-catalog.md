@@ -3,8 +3,8 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 365 ファイル、3972 テスト（目的の未記入 7 ファイル）
-- E2E: 173 spec、430 テスト
+- backend: 366 ファイル、3993 テスト（目的の未記入 7 ファイル）
+- E2E: 174 spec、431 テスト
 
 ## backend（backend/tests）
 
@@ -4414,6 +4414,32 @@
 
 - `test_failed_attempt_limiter_bounds_key_count`
 
+### backend/tests/test_reader_harness.py
+
+目的: 読み取りハーネス（knowledge/reader/）の試験。目的と根拠（利用者 2026-12-02）: - 「論文や本も取り込めるように。規格や特許と同じ読み取り器具で。共通部分を共通化し、一度の改善で全体に適用」→ 段の記録・profile の表・古い入口が同じ結果。 - 「グラフの点数の分解能を高く・標準偏差 5% 以下」→ 較正＋ベクター／画素の数値化の誤差が軸の幅の 5% 以下（合成の既知の関数）。 - 「図表の取り方は複数手法を用意し、ものごとに精度確認の後に選ぶ」→ 点数で選ぶ・届けば止める・VLM は最後・印の付いた方法は選ばない。 - 「図が崩れていた場合個別に再変換できるように」→ 版の積み・採る・戻す・他の断片を壊さない。 - 守る資料（local_only など）は全段で VLM に渡さない（判定は pdf_tables.vlm_permitted / meta.policy を読むだけ）。
+
+- `test_calibration_and_vector_digitizing_are_within_5_percent`
+- `test_log_axis_is_calibrated_in_log_space_and_raster_tracks_the_color`
+- `test_graph_pages_are_found_by_caption_lines_and_layout_figures`
+- `test_points_are_checked_against_the_text_layer_and_formulas`
+- `test_choose_stops_at_the_first_method_that_reaches_the_bar_and_vlm_is_last`
+- `test_method_stats_reorder_methods_by_subject`
+- `test_ingest_records_stages_and_graph_chunks_and_reread_is_idempotent`
+- `test_protected_documents_never_reach_the_vlm_in_any_stage`
+- `test_block_versions_adopt_revert_flag_do_not_touch_other_chunks`
+- `test_stage_versions_and_rules_stay_in_step`
+- `test_profiles_are_one_table_and_old_entrances_are_thin`
+- `test_paper_profile_extracts_the_fields`
+- `test_paper_title_ignores_the_rotated_arxiv_margin_stamp` — 2026-12-02 実物の arXiv 3 件の評価で、余白に縦に入る「arXiv:… [cs.CL]」が題名として取れた不具合（回転した文字を外す）。
+- `test_paper_policy_is_decided_at_intake_public_only_when_the_license_is_known`
+- `test_paper_and_book_intake_defaults_match_the_policy_sheet` — 扱いの既定は判定シート（knowledge/policy_sheet.py）の行と同じ。入口（register.admit_for → intake）の値がシートとずれたら落ちる
+- `test_epub_is_read_with_the_standard_library_and_split_by_chapter`
+- `test_book_pdf_is_split_by_chapter_from_the_toc`
+- `test_reader_api_requires_permissions_and_reports_counts`
+- `test_hand_edits_survive_a_reread_and_flags_keep_a_method_out` — 読み直し（取り込み直し）で、採った版・崩れているの印・版の履歴が消えない（利用者の手の直しは新しい読みより優先）。
+- `test_flag_alone_makes_the_reread_pick_another_method`
+- `test_edits_without_a_matching_figure_are_kept_in_the_meta_and_reported`
+
 ### backend/tests/test_release_assets.py
 
 目的: GPUランタイム配布物の取得・検証・展開（ネットワーク不要な部分）。
@@ -6324,6 +6350,12 @@
 - iPhone: キーボードで visual viewport が縮むと、設定の入力欄が見える範囲に出る
 - iPhone: キーボードが出ると、シートが見える範囲に収まり入力欄が見える（Nexarch のアカウントの管理）
 
+### frontend/e2e/knowledge-block-tools.spec.ts
+
+目的: 図表 1 つ単位の読み直し（読み取りハーネス）: 軽量な原本の見比べの下の「図表の読み直し」から、 読み直す → 今の読みと並べて表示 → 採る／戻す。「崩れている」の印。 目的（利用者 2026-12-02「図が崩れていた場合個別に再変換できるようにして」「普段は目立たせず・390px でも押せる大きさ」）: - 普段は閉じた「図表の読み直し」だけ（エキスパートでなければ）。開くとこのページの表・グラフが並ぶ。 - 「読み直す」で Job が走り、終わると今の読みと新しい読みが並び、「この読みを採る」で採れる。 - 操作のボタンは 390px でも 44px 以上。横にはみ出さない。 応答は page.route で差し替える（検証用インスタンスには文書が無い）。写真は環境変数 BLOCK_PHOTO_DIR があれば撮る。 */
+
+- 文書: 図表を読み直して、今の読みと並べ、採る（${width}px）
+
 ### frontend/e2e/knowledge-essence-cross.spec.ts
 
 目的: 知識の横断（K2）: Knowledge の「探す」の種類「知識」と、比べる台。 2026-12-02 の整理で「知識の横断」タブは無くなり、検索は「探す」の 1 つの窓、比較は結果の「比べる台」になった （利用者「機能被ってるのあるんじゃないか。整理して」）。古い URL（?tab=cross）は種類「知識」へ移る。 目的: - 検索の欄と種類の絞り込みで、承認済みの知識エッセンスを横断して探せること。 結果のカードには文献の題名（押すと文献の画面が開く）・種類・要約・引用（折りたたみ）・ 承認の日時が出ること。 - 「比較に加える」で別の文献 2〜3 件を選び、「比較する」で種類ごとの表が見えること。 比較は並べて見せるだけ（AI の判断は足さないことが画面にも書いてある）。 - ページ送り（next_cursor があるとき「もっと見る」）で続きが取れること。 - 何も見つからないとき、文献の画面で知識を抽出・承認するよう案内すること。 - 1280 と 320 で横に崩れず（比較の表は横スクロール）、ライト・ダークで撮影すること。 根拠: 2026-11-21 利用者「PatentBuddy の開いている PR は閉じてよい。開発した内容を ControlDeck にルールに従って反映して」（K2 の作り直し。docs/HANDOFF-knowledge-platform.md の K2 の行。backend は cross.py として main 済み）。検証用インスタンスには文献も承認済みの 知識も無いので、API は page.route で差し替えて確かめる（本物の LLM は呼ばない）。 */ ---- 差し替える応答（本物の形: backend/app/knowledge/cross.py の search・compare） ----
@@ -7104,7 +7136,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 538・試験 4402・目的の未記入 2（ラベル無しの従来の説明 165・対象を書いていない 380）
+- 試験ファイル 540・試験 4424・目的の未記入 2（ラベル無しの従来の説明 167・対象を書いていない 382）
 - 対象が消えた試験（統廃合の候補）: 8 件
 
   - `backend/tests/test_commander_teams.py`: `api:GET /commander/teams`（api の一覧に無い（消えた・改名した））
@@ -7132,7 +7164,7 @@
 | `files` | 2 | 5 |
 | `github` | 0 | 1 |
 | `hardware-tuning` | 1 | 6 |
-| `knowledge` | 4 | 43 |
+| `knowledge` | 4 | 45 |
 | `llm-gateway` | 3 | 6 |
 | `logs` | 2 | 0 |
 | `memory` | 0 | 0 |

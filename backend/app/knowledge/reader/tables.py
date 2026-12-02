@@ -1,0 +1,133 @@
+"""表の段の方法（2026-12-02 利用者「図表の取り方は複数手法を用意し、ものごとに精度確認の後に選ぶ」）。
+
+方法（core.register。足すのはここ）: layout（配置の取り出し＝docextract の罫線の表。元の抽出）・text_grid（PDF の文字の座標から
+行・列の格子を組む。罫線がなくても文字の並びで）・vlm（画像→VLM。pdf_tables.read_table）。VLM は他の方法が基準に届かないときだけ走る。
+点数（正解が無くても測れる）: ページの文字層との一致率・列数の揃い・空のセルの割合・pdf_tables.quality_issues（崩れの規則）。
+"""
+from __future__ import annotations
+
+import asyncio
+import re
+from collections import Counter
+from pathlib import Path
+
+from app.knowledge import pdf_tables
+from app.knowledge.reader import core, digitize as dg
+
+MIN_COL_GAP = 7.0         # 列の間とみなす文字の間の幅（点）
+
+
+def score_table(rows: list[list[str]], page_text: str, *, cap_issues: bool = True, cell_lines: int = 0) -> tuple[float, dict]:
+    if not rows or max(len(r) for r in rows) < 2:
+        return 0.0, {"reason": "表になっていない"}
+    cells = [c for r in rows for c in r]
+    filled = [c for c in cells if c.strip()]
+    bad = pdf_tables.verify_cells(rows, page_text)
+    match = 1 - len(bad) / max(len(filled), 1)
+    counts = [sum(1 for c in r if c.strip()) for r in rows]
+    modal = Counter(counts).most_common(1)[0][0]
+    consistency = sum(1 for n in counts if abs(n - modal) <= 1) / len(counts)
+    fill = len(filled) / max(len(cells), 1)
+    issues = pdf_tables.quality_issues(rows, cell_lines)      # 元の抽出は 1 セルに詰まった行数（cell_lines）も見る
+    score = 0.35 * match + 0.3 * consistency + 0.2 * min(1.0, fill / 0.6) + 0.15 * (1 - min(1.0, 0.5 * len(issues)))
+    if issues and cap_issues:
+        score = min(score, 0.6)          # 崩れの規則に当たる表は基準（ACCEPT）に届かせない
+    return score, {"text_match": round(match, 3), "column_consistency": round(consistency, 3), "filled": round(fill, 3), "issues": issues}
+
+
+def agreement(a: list[list[str]], b: list[list[str]]) -> float:
+    """方法どうしのセルの一致（互いに含まれる割合の小さい方）。"""
+    ca = Counter(pdf_tables._norm(c) for r in a for c in r if c.strip())
+    cb = Counter(pdf_tables._norm(c) for r in b for c in r if c.strip())
+    if not ca or not cb:
+        return 0.0
+    shared = sum((ca & cb).values())
+    return min(shared / sum(ca.values()), shared / sum(cb.values()))
+
+
+def text_grid(words: list[dict], bbox: list[float]) -> list[list[str]]:
+    """範囲の中の語を、行（上端のそろい）と列（x の射影の空き）に並べる。"""
+    x0, y0, x1, y1 = bbox
+    ws = [w for w in words if x0 - 2 <= (w["x0"] + w["x1"]) / 2 <= x1 + 2 and y0 - 2 <= (w["top"] + w["bottom"]) / 2 <= y1 + 2]
+    if len(ws) < 4:
+        return []
+    ws.sort(key=lambda w: ((w["top"] + w["bottom"]) / 2, w["x0"]))
+    height = sorted(w["bottom"] - w["top"] for w in ws)[len(ws) // 2]
+    rows: list[list[dict]] = []
+    for w in ws:
+        cy = (w["top"] + w["bottom"]) / 2
+        if rows and abs(cy - sum((q["top"] + q["bottom"]) / 2 for q in rows[-1]) / len(rows[-1])) <= max(height * 0.6, 1.5):
+            rows[-1].append(w)
+        else:
+            rows.append([w])
+    spans = sorted((w["x0"], w["x1"]) for w in ws)
+    cols: list[list[float]] = []
+    for a, b in spans:
+        if cols and a - cols[-1][1] < MIN_COL_GAP:
+            cols[-1][1] = max(cols[-1][1], b)
+        else:
+            cols.append([a, b])
+    out = []
+    for r in rows:
+        cells = [""] * len(cols)
+        for w in sorted(r, key=lambda q: q["x0"]):
+            ci = next((i for i, (a, b) in enumerate(cols) if w["x0"] >= a - 1 and w["x1"] <= b + 1), 0)
+            cells[ci] = (cells[ci] + " " + w["text"]).strip()
+        out.append(cells)
+    return out
+
+
+# ---------------------------------------------------------------- 方法
+
+def _m_layout(ctx: dict):
+    rows = ctx.get("orig_rows")
+    if not rows:
+        return None
+    score, checks = score_table(rows, ctx["text"], cell_lines=ctx.get("cell_lines", 0))
+    return {"result": rows, "score": score, "checks": checks, "reason": "配置の取り出し（元の抽出）"}
+
+
+def _m_text_grid(ctx: dict):
+    if ctx.get("scanned") or not ctx.get("bbox"):
+        return None
+    words = ctx["words"]()
+    rows = text_grid(words, ctx["bbox"])
+    if not rows:
+        return None
+    score, checks = score_table(rows, ctx["text"])
+    return {"result": rows, "score": score, "checks": checks, "reason": "文字の座標から格子を組んだ"}
+
+
+async def _m_vlm(ctx: dict):
+    got = await ctx["read_vlm"]()
+    if not got:
+        return None
+    score, checks = score_table(got[0]["rows"], ctx["text"], cap_issues=False)      # VLM は崩れの規則（抽出の崩れ用）で落とさない
+    return {"result": got, "score": score, "checks": checks, "reason": "画像→VLM"}
+
+
+core.register(core.Method("layout", "table", _m_layout, cost=1))
+core.register(core.Method("text_grid", "table", _m_text_grid, cost=2))
+core.register(core.Method("vlm", "table", _m_vlm, cost=9, needs_vlm=True))
+
+
+def subject_of(block: dict | None, entry: dict) -> str:
+    if entry.get("method") == "ocr":
+        return "table:scan"
+    ruled = bool(block and block.get("cell_lines") is not None and not block.get("ascii"))
+    return "table:ruled" if ruled else "table:unruled"
+
+
+async def select(pdf_path: Path, page: int, bbox: list[float] | None, block: dict, entry: dict, text: str, *, vlm_ok: bool, job=None,
+                 read_vlm, only: str | None = None, flagged: tuple[str, ...] = ()) -> dict:
+    """1 つの表の方法を選ぶ。戻りは core.choose の結果。read_vlm は VLM の読み（pdf_tables.read_table の呼び出し）を返す非同期関数。"""
+    cache: dict = {}
+
+    def words():
+        if "w" not in cache:
+            cache["w"] = dg.page_words(pdf_path, page, ocr=False)[0]
+        return cache["w"]
+
+    ctx = {"orig_rows": block.get("rows") if block else None, "cell_lines": (block or {}).get("cell_lines", 0), "bbox": bbox, "text": text, "scanned": entry.get("method") == "ocr",
+           "words": words, "read_vlm": read_vlm}
+    return await core.choose("table", subject_of(block, entry), ctx, flagged=flagged, only=only, vlm_ok=vlm_ok)
