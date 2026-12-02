@@ -196,8 +196,8 @@ ROUTES: tuple[Route, ...] = (
     Route("ui-api-workflows", "frontend", "workflows", "api", "Workflow・フロー App・Project Lab の編集と実行", ("auth", "audit"),
           _o("workflows/router.py", "flow_app/router.py", "project_lab/router.py"), "ui"),
     Route("ui-api-knowledge", "frontend", "knowledge", "api", "ナレッジ・特許・規格・メモリの検索と管理", ("auth", "confidential"),
-          _o("knowledge/router.py", "knowledge/intake.py", "knowledge/docview.py", "knowledge/docextract.py", "patents/router.py", "memory/router.py"), "ui",
-          "文書ごとに機密区分（confidential 既定）。外部 LLM 向けの横断検索は confidential を返さない。守るデータ（規格・patents の非公開）は会話に結び付けた例外でもクラウドへ返さず、守るコレクションを使う LLM はローカルだけ・書き出しは断る（knowledge/protection.py）。知識の DB への書き込みは knowledge/intake.py の入口 1 本（規格のライセンス判定・区分・AI 利用・守る資料かの方針は intake の中だけで決め、文書の meta.policy に付ける。後の段と protection.py は方針を読むだけ。規格の登録は knowledge/standards.py → intake。会話の添付・ノード・特許文献・ニュース・公開データ・一括・作り直しも種類（kind）を名乗って intake を通る）。PDF の読みは knowledge/pdf_ingest.py の 1 系統（チャット添付・Web 調査も同じ）。文書の構造（文章・表・図・座標）の取り出し・図の WebP 化・軽い部品からの再構成（元のページと並べて見比べる）は knowledge/docextract.py・docview.py（ローカルの CPU だけで外へ出ない・PDF の取り込み intake の後段・ページの画像は保存せず原本から都度描く・表と図の説明は検索の断片になる）"),
+          _o("knowledge/router.py", "knowledge/intake.py", "knowledge/docview.py", "knowledge/docextract.py", "knowledge/patent_meta.py", "patents/router.py", "memory/router.py"), "ui",
+          "文書ごとに機密区分（confidential 既定）。外部 LLM 向けの横断検索は confidential を返さない。守るデータ（規格・patents の非公開）は会話に結び付けた例外でもクラウドへ返さず、守るコレクションを使う LLM はローカルだけ・書き出しは断る（knowledge/protection.py）。知識の DB への書き込みは knowledge/intake.py の入口 1 本（規格のライセンス判定・区分・AI 利用・守る資料かの方針は intake の中だけで決め、文書の meta.policy に付ける。後の段と protection.py は方針を読むだけ。規格の登録は knowledge/standards.py → intake。会話の添付・ノード・特許文献・ニュース・公開データ・一括・作り直しも種類（kind）を名乗って intake を通る）。PDF の読みは knowledge/pdf_ingest.py の 1 系統（チャット添付・Web 調査も同じ）（ページ数では拒まない。塊＝既定 50 ページずつ順に読み、塊ごとに進みを Job に出し、途中結果をディスクへ置いて止まっても済んだ塊から再開する。時間・ページ数は注意を出すだけ）。表の抽出が崩れたもの（1 セルに複数行・列数のばらつき・大半が空・数値の列の崩れ・表の見出しだけ）は knowledge/pdf_tables.py が画像（200dpi）にして VLM（ゲートウェイの vision.analyze・ローカルだけ・pdf_ingest.vlm_ask の 1 口）で読み直し、元の抽出を残したまま block.vlm に別に持つ（セルがページの文字に出なければ未確認の印）。AI 利用が allowed でない文書（守る資料・購入した規格・local_only）の画像は VLM に一切渡さない（pdf_tables.vlm_permitted が intake の方針だけを読む）。文書の構造（文章・表・図・座標）の取り出し・図の WebP 化・軽い部品からの再構成（元のページと並べて見比べる）は knowledge/docextract.py・docview.py（ローカルの CPU だけで外へ出ない・PDF の取り込み intake の後段・ページの画像は保存せず原本から都度描く・表と図の説明は検索の断片になる）。特許の検討項目（会社・氏名・題名・課題・解決手段・効果・請求項の独立／従属・CPC の大分類・要約）は knowledge/patent_meta.py が取り込みの後段で documents.meta へ付ける（公報ページの構造は page・課題などはローカル LLM が llm と出どころを残す・Job knowledge.patent_fields で既存の特許へも後から・冪等）"),
     Route("ui-api-news", "frontend", "news", "api", "ニュースの閲覧・ソース管理・ハブの設定", ("auth",), _o("news/router.py"), "ui"),
     Route("ui-api-monitor", "frontend", "backend", "api", "監視・ファン・GPU・電源・診断・アラート", ("auth", "audit"),
           _o("monitoring/router.py", "power/router.py", "diagnostics/router.py", "alerts/router.py"), "ui"),
@@ -233,8 +233,8 @@ ROUTES: tuple[Route, ...] = (
     Route("llm-internal-features", "knowledge", "runtime_provider", "gateway", "特許・ナレッジ・要約・Add-on の内部の LLM 呼び出し（runtime_provider 経由）",
           ("confidential", "local_only", "audit"),
           _o("models_mgmt/runtime_provider.py", "patents/judge.py", "patents/service.py", "patents/survey.py", "knowledge/analysis.py",
-             "knowledge/essence.py", "knowledge/pdf_ingest.py"),
-          "llm", "発明の内容は confidential の印を付け、ローカル以外へ出ない"),
+             "knowledge/essence.py", "knowledge/pdf_ingest.py", "knowledge/patent_meta.py"),
+          "llm", "発明の内容は confidential の印を付け、ローカル以外へ出ない（特許の検討項目 patent_meta: 課題・解決手段・効果・要約を local_only で 1 件ずつ・並列 1。クラウドへは出ない）"),
     Route("llm-visual-review", "backend", "gateway", "gateway", "画面の撮影の PNG を画像を読めるローカル LLM に見せる（関門）",
           ("confidential", "local_only"), _o("maintenance/visual_review.py"), "llm",
           "識別ヘッダは visual-review。外部送信の許可は CALLERS に無いので api 扱いだが、使用の記録（llm-trace-record）には visual-review の名で残る。機密の印で外部を断つ"),
@@ -322,8 +322,9 @@ ROUTES: tuple[Route, ...] = (
     Route("mcp-research", "mcp", "web", "mcp", "調査（Web・学術・Deep・複合）の実行", ("auth", "confidential", "ssrf_guard"),
           _o("addons/agent_mcp.py", "workflows/deep_research.py"), "mcp",
           "外部へ出る調査。秘密の会話・オフライン指定では出口で止まる", tools=("control_deck.research",)),
-    Route("mcp-knowledge", "mcp", "knowledge", "mcp", "ナレッジの検索", ("auth", "confidential"),
-          _o("addons/agent_mcp.py", "knowledge/store.py"), "mcp", tools=("control_deck.knowledge_search",)),
+    Route("mcp-knowledge", "mcp", "knowledge", "mcp", "ナレッジの検索（つないでいれば Noesis の公開の行も横断で足す）", ("auth", "confidential"),
+          _o("addons/agent_mcp.py", "knowledge/store.py", "knowledge/federated.py"), "mcp",
+          "Noesis へは、結果・範囲に守る資料が無いときだけ問う（knowledge/federated）。返すのは公開・AI 利用可の行だけ", tools=("control_deck.knowledge_search",)),
     Route("mcp-noesis", "mcp", "news_hub", "mcp", "Noesis（ハブ）を探す・読む・変化と食い違いを見る道具 3 本（旧 news_knowledge を吸収）。記事・物・出来事の短い一覧→ref で中身→物の変化・食い違い（出どころ違いで値が違う組。LLM なし・件数＋最大 5 行）と条件つきの数値", ("auth", "confidential"),
           _o("addons/agent_mcp.py", "knowledge/noesis_tools.py"), "mcp",
           "MCP の相手のモデルは分からないので公開の区分だけ（行ごとに区分と protection を検査）。見張りの一覧・好み・調査の記録・金庫の分野は出さない（見張りの変化は notify-noesis-watch のローカルの仕事だけが引く）。ハブへは読む API だけ（LAN）。件数・大きさに上限",
@@ -660,10 +661,13 @@ ROUTES: tuple[Route, ...] = (
     Route("ext-news-sources", "news", "web", "egress", "ニュースの取得（RSS・ページ・Google ニュース・画像）", ("ssrf_guard",),
           _o("news/sources.py", "news/probe.py", "news/gnews.py", "news/images.py", "news/sourcemgr.py"), "external",
           "公開情報だけ。出口は guarded_client"),
-    Route("ext-knowledge-sources", "knowledge", "web", "egress", "特許・論文の公開データ（EPO・USPTO・特許庁）の取り込み", ("ssrf_guard", "no_secrets"),
-          _o("knowledge/sources.py"), "external", "キーは暗号化して保存。取り込んだ文書は既定で confidential。"
+    Route("ext-knowledge-sources", "knowledge", "web", "egress", "特許・論文の公開データ（EPO・USPTO・特許庁）と米国政府の公開規格（FAA・DoD）の取り込み", ("ssrf_guard", "no_secrets"),
+          _o("knowledge/sources.py", "knowledge/public_standards.py", "web_collector/public_standards.py"), "external", "キーは暗号化して保存。取り込んだ文書は既定で confidential。"
           "（2026-12-02: 鍵なしの gpatents を足した。番号は Web 収集の fetch.collect〔robots・関所・専用の取り出し〕へ、語は検索エンジン research_tools.engine_search〔site: の /patent/〕で番号を探してから同じ道へ。"
-          "別の取得の道は作らない。外へ出る語の確認は patents/router の _guard_query が取得の前に 1 回）"),
+          "別の取得の道は作らない。外へ出る語の確認は patents/router の _guard_query が取得の前に 1 回。"
+          "2026-12-02: 米国政府の公開規格 faa（faa.gov の AC・Order）と assist（ASSIST-QuickSearch の配布区分 A）を足した。取得は web_collector/public_standards.py"
+          "〔egress・許可ホスト 2 つ・robots・同じサイトへ 10 秒以上・403/429 は止める〕、登録は knowledge/standards.register（instrument=us_gov_public・standards_license の faa/dod・"
+          "DoD は配布区分 A だけ・輸出管理/CUI の印は登録しない）、抽出と再構成は既存の ingest_pdf、要約・適用範囲はローカルのモデルだけ〔knowledge/public_standards.py〕）"),
     Route("ext-package-updates", "backend", "pkg_registry", "egress", "pip・npm の更新の確認（公開情報を読むだけ）", ("ssrf_guard",),
           _o("features/package_updates.py"), "external"),
     Route("ext-release-update", "backend", "github", "egress",
@@ -700,12 +704,20 @@ ROUTES: tuple[Route, ...] = (
           ("auth", "audit", "path_check"), _o("features/registry.py", "features/cli.py", "features/playwright_browsers.py"), "external"),
     Route("ext-news-hub-link", "backend", "news_hub", "egress", "Noesis とのペアリング・差分の同期・仕事の貸し出し（LAN。リダイレクトを辿らない）",
           ("auth", "no_secrets", "audit", "ssrf_guard"),
-          _o("news/hub_link.py", "news/hub_route.py", "news/hub_sync.py", "news/hub_jobs.py", "news/hub_discovery.py", "knowledge/noesis_replica.py", "knowledge/noesis_migrate.py", "knowledge/noesis_shadow.py", "knowledge/noesis_watch.py"), "external",
+          _o("news/hub_link.py", "news/hub_route.py", "news/hub_sync.py", "news/hub_jobs.py", "news/hub_discovery.py", "knowledge/noesis_replica.py", "knowledge/noesis_migrate.py", "knowledge/noesis_docs_sync.py", "knowledge/federated.py", "knowledge/noesis_shadow.py", "knowledge/noesis_watch.py", "news/noesis_view.py"), "external",
           "（N3: PC の写し knowledge/noesis_replica も、同じ hub_link.call の 1 本で /changes?shard= を読む。新しい通信の道は作らない。既定は切）"
           "（N4: 一般の公開の知識の移行 noesis_migrate は POST /knowledge/documents〔Noesis の入口 intake〕と GET /knowledge/manifest だけを同じ hub_link.call で呼ぶ。本番へは --linked --confirm-production のときだけ。"
           "機密（--sensitivity confidential）は Noesis の金庫の分野 general_vault へ、同じ POST /knowledge/documents〔include_vault・連携の鍵の vault の範囲〕と GET /knowledge/shards・manifest・戻しの DELETE /knowledge/documents だけ。守る資料〔protection.is_protected_doc〕は移さない）"
+          "（2026-12-02 特許・規格の同期と横断検索: noesis_docs_sync は 1 時間ごと〔news.hub.features.docs_sync 既定は切・手動 POST /api/news/hub/docs-sync は Job〕に noesis_migrate の run を --domain patents/standards で呼び、"
+          "公開かつ AI 利用可の公報・米国政府の公開規格だけを Noesis の patents_public・standards_public へ POST /knowledge/documents〔入口 intake・連携の鍵の公開の範囲。金庫へは書かない〕で差分送りする。"
+          "元で消えた・守る資料に変わった文書は、この道具が入れたもの（controldeck:）に限り DELETE /knowledge/documents で取り下げる〔多すぎれば止める〕。"
+          "横断検索 federated は、手元の search_documents の結果と noesis_tools.search〔POST /retrieve/seeds・POST /knowledge/search の公開だけ・読むだけ〕を順位の RRF で合わせる。守る資料が結果・範囲にあれば Noesis へは問わない。設定 news.hub.features.cross_search 既定は入）"
           "（N7 の土台: 影の読み noesis_shadow は検索のあと POST /knowledge/search〔公開の general だけ・読むだけ〕を呼び、結果の一致率・時間を記録するだけ。設定 news.hub.features.shadow_read 既定は切・守る資料の検索では呼ばない）"
           "（段 2 2026-12-02: noesis_watch は 1 日 1 回、見張りの変化 GET /watch/changes と食い違い GET /watch/conflicts を〔thing を省く＝見張りの物ぜんぶ・読むだけ・confidential=false〕引く。見張りの一覧を引くのはここだけ〔MCP の道具は引かない〕。LLM・クラウドへは渡さない）"
+          "（News の画面 2026-12-02: news/noesis_view は News の画面〔今週の流れ・見張りの変化と食い違い・知識の地図・記事と物の板・検索〕のために、読む API だけを同じ hub_route.read で引く"
+          "〔GET /station・/watch・/watch/changes・/watch/conflicts・/things/map/overview・/items/{id}・/entities/{id} と、Noesis が読むだけと決めた POST /things/context・/retrieve/seeds〕。"
+          "どれも confidential=false・非公開の行は落とす・書かない・LLM とクラウドへ渡さない〔画面に出すだけ〕。見張りの一覧を引く /news/noesis/watch は管理の権限〔noesis_watch と同じ扱い〕。"
+          "地図は Noesis の ETag を覚えて If-None-Match で聞き、こちらも gzip と ETag で返す〔点・線は間引かない〕）"
           "（複数の Noesis 2026-12-01: つなぎ先は一覧〔hub.json。1 件のあいだは旧い形のまま〕。通信の道は増やさず、どの宛先へ呼ぶかを news/hub_route が決めるだけ。"
           "書く・仕事を借りる・鍵を渡す・差分の同期は正本〔同じ組の role=primary で世代が最も高い〕へ。読む〔noesis_search・read・changes・hub_expand・影の読み〕は同じ機械の写しを既定に、遅れ・遅さ・届かないときは正本、遅いときだけ両方へ〔ヘッジ・読むだけ〕。"
           "別の組〔cluster_id が違う〕は読むだけで並べる。書かない・仕事を借りない。区分・鍵の守りは経路が増えても同じ: 各つなぎ先の鍵は個別に暗号化し、読む道具は公開の区分だけ）"

@@ -344,3 +344,24 @@ def test_audit_log(admin_client, fake):
         actions = {a for (a,) in db.execute(select(AuditLog.action).where(AuditLog.action.like("commander.team.%")))}
     assert {"commander.team.create", "commander.team.members", "commander.team.task.create",
             "commander.team.task.dispatch"} <= actions
+
+
+def test_team_list_summary_and_etag_304(admin_client, fake):
+    """目的: チーム一覧が ETag で 304 を返すことと、?summary=true が必要な項目だけを返すこと。
+
+    根拠: 2026-12-02「携帯でライブに動かない」。Commander 画面は一覧を 15 秒ごとに取り直し、
+    携帯の初回診断で /commander/teams が約 242KB・約 770ms だった（他の API は約 160ms 以下）。
+    変わっていなければ本文を返さず、要約は引き継ぎの印に要る担当と止まった理由だけにする。
+    対象: api:GET /commander/teams"""
+    tid = _team(admin_client)
+    _task(admin_client, tid)
+    full = admin_client.get(API)
+    etag = full.headers["etag"]
+    assert full.headers["cache-control"] == "no-cache"
+    again = admin_client.get(API, headers={"If-None-Match": etag})
+    assert again.status_code == 304 and again.content == b""
+    summary = admin_client.get(f"{API}?summary=true")
+    row = summary.json()["teams"][0]
+    assert set(row) <= {"id", "name", "created_at", "status", "tasks"}
+    assert set(row["tasks"][0]) <= {"id", "title", "status", "assignee", "assignee_state", "blocked_reason", "report_ready"}
+    assert len(summary.content) < len(full.content)

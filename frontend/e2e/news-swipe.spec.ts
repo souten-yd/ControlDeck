@@ -177,7 +177,7 @@ for (const design of ["broadcast", "newspaper"]) {
       // 表示（下線のタブ）
       await bar.getByRole("tab", { name: "新着" }).click();
       await expect(bar.getByRole("tab", { name: "新着" })).toHaveAttribute("aria-selected", "true");
-      await bar.getByRole("tab", { name: "放送" }).click();
+      await bar.getByRole("tab", { name: "今日" }).click();
       // 検索: 1 段（窓の中に 全文 / 意味）
       if (width < 900) await bar.getByRole("button", { name: "検索を開く" }).click();
       const box = bar.getByRole("searchbox", { name: "アーカイブ全体を検索" });

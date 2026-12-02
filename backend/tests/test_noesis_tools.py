@@ -39,6 +39,8 @@ class Hub:
             if self.item is None:
                 raise hub_link.HubError("Not Found", 404)
             return self.item
+        if path == "/knowledge/search":
+            return {"hits": []}
         if path == "/things/context":
             return self.context or {"items": []}
         if path.startswith("/events/"):
@@ -94,7 +96,8 @@ def test_search_rows_have_refs_and_are_public_only(link):
     assert out["withheld"] == 1 and "d7 " not in out["text"]      # 公開でない行は落として数だけ返す
     body = hub.calls[0][2]["json_body"]
     assert body["confidential"] is False and body["since"].endswith("Z") and "claim" in body["kinds"]
-    assert len(hub.calls) == 1      # 1 回の呼び出し
+    assert len([c for c in hub.calls if c[1] == "/retrieve/seeds"]) == 1      # ニュースの種は 1 回の呼び出し（知識の分野の検索 /knowledge/search は別に 1 回）
+    assert len([c for c in hub.calls if c[1] == "/knowledge/search"]) == 1
 
 
 def test_search_limits_and_fixable_errors(link):
@@ -150,7 +153,7 @@ def test_read_article_id_comes_from_search_not_the_d_number(link):
     assert hub.calls[-1][1] == "/items/77"
     nt._ARTICLE_IDS.clear()      # 再起動後などで対応が無い d は、検索し直す直し方つきで断る（推測で別の記事を読まない）
     out = nt.run(nt.READ_TOOL, {"ref": "d252"})
-    assert out["is_error"] and "noesis_search" in out["fix"] and len(hub.calls) == 3
+    assert out["is_error"] and "noesis_search" in out["fix"] and len([c for c in hub.calls if c[1] != "/knowledge/search"]) == 3
 
 
 def test_read_not_found_and_non_public_are_fixable_errors(link):
@@ -291,3 +294,27 @@ def test_changes_picks_the_exact_named_thing_not_a_short_name_in_the_query(link)
 def test_eval_baseline_is_recorded():
     base = ev.baseline()
     assert base and base["all"]["n"] == 30 and base["all"]["calls_avg"] == 1.0
+
+
+def test_read_article_returns_translation_first_and_pages_the_body(link):
+    """目的: noesis_read は日本語の訳があれば訳文を返し（lang=ja 既定）、原文は lang=orig。長い本文は offset で続きを読める（next_offset）。
+    根拠: 2026-12-02 利用者「取得した記事の詳細や訳文は Noesis の DB に格納され、AI アシスタントでも再利用できるのか」。訳の表が読む道具から出ていなかった。"""
+    item = {"id": 9, "ref": "d252", "url": "https://x.test/a", "title": "Foo released", "title_ja": "Foo が公開された", "source": "HN", "kind": "news", "published_at": "2026-11-24T00:00:00Z",
+            "summary": "English summary", "summary_ja": "日本語の要約", "body": "訳文の一ページ目。" * 5, "body_chars": 400, "body_lang": "ja", "offset": 0, "next_offset": 45, "truncated": True,
+            "lang": "en", "sensitivity": "public"}
+    hub = link(Hub(item=item))
+    nt._remember(252, 9)
+    out = nt.run(nt.READ_TOOL, {"ref": "d252", "detail": "detailed"})
+    assert out["title"] == "Foo が公開された" and "本文（日本語訳・機械翻訳）" in out["text"] and "offset=45" in out["text"] and out["next_offset"] == 45
+    assert hub.calls[-1][2]["params"]["lang"] == "ja" and hub.calls[-1][2]["params"]["offset"] == 0
+    nt.run(nt.READ_TOOL, {"ref": "d252", "lang": "orig", "offset": 45})      # offset を渡すと concise でも本文を読む
+    p = hub.calls[-1][2]["params"]
+    assert p["lang"] == "orig" and p["offset"] == 45 and p["body"] == "true"
+    orig = nt.run(nt.READ_TOOL, {"ref": "d252", "lang": "orig"})
+    assert orig["title"] == "Foo released" and "English summary" in orig["text"]
+    # 訳が無いとき（body_lang=orig）は、原文と分かる言い方で返す
+    hub.item = {**item, "body_lang": "orig", "title_ja": None, "next_offset": None, "truncated": False}
+    plain = nt.run(nt.READ_TOOL, {"ref": "d252", "detail": "detailed"})
+    assert "本文（原文）。日本語の訳はまだありません" in plain["text"]
+    for bad in ({"lang": "fr"}, {"offset": -1}):
+        assert nt.run(nt.READ_TOOL, {"ref": "d252", **bad})["is_error"]

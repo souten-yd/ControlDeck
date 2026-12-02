@@ -15,6 +15,8 @@
 """
 from __future__ import annotations
 
+import json
+
 from app.knowledge import intake, store
 
 PROTECTED_SHARDS = intake.PROTECTED_SHARDS
@@ -72,6 +74,34 @@ def is_protected_doc(doc: dict) -> bool:
         return bool(policy["protected"])
     # patents の分野は、公開と明示された文書だけ守らない（欠けていたら守る側）
     return intake.protected_for(_shard_of(doc), str(doc.get("sensitivity") or ""), str(doc.get("ai_use") or "allowed"))
+
+
+def is_public_us_gov_standard(doc: dict) -> bool:
+    """規格の分野の文書のうち、**米国政府の公開文書**（FAA の AC・Order、DoD 配布区分 A。著作権の対象でなく AI 利用も可と判定されたもの）を、Noesis の公開の分野へ送ってよいか。
+    is_protected_doc は規格の分野を常に守る側に保つ（これは変えない）。この関数は送る道（noesis_migrate の standards）だけが呼ぶ **唯一の例外**で、全部が揃うときだけ真:
+    規格の分野・区分 public・ai_use allowed・方針の protected が偽（方針あり）・入口の判定の道具が us_gov_public・判定の結果が AI 利用可で保存可・DoD は配布区分 A。足りない・壊れているものは偽（守る側）。"""
+    if _shard_of(doc) != "standards" or str(doc.get("sensitivity") or "") != "public" or str(doc.get("ai_use") or "") != "allowed":
+        return False
+    policy = intake.policy_of(doc)
+    if policy is None or policy.get("protected") is not False or policy.get("sensitivity") != "public" or policy.get("ai_use") != "allowed":
+        return False
+    meta = doc.get("meta")
+    if isinstance(meta, str):
+        try:
+            meta = json.loads(meta or "{}")
+        except json.JSONDecodeError:
+            return False
+    if not isinstance(meta, dict):
+        return False
+    given = meta.get("license_input") if isinstance(meta.get("license_input"), dict) else {}
+    decided = meta.get("license") if isinstance(meta.get("license"), dict) else {}
+    if given.get("instrument") != "us_gov_public" or decided.get("instrument") != "us_gov_public":
+        return False
+    if decided.get("ai_use") != "allowed" or decided.get("storage") != "shared_server" or policy.get("store_fulltext") is not True:
+        return False
+    if str(decided.get("publisher") or "") == "dod" and str(given.get("distribution") or "").strip().upper() != "A":
+        return False
+    return str(decided.get("publisher") or "") in ("faa", "dod")
 
 
 def is_protected_collection(name: str) -> bool:

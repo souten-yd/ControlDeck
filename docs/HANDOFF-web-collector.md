@@ -73,6 +73,14 @@ W3 は Codex の #638（発見・SQLite の待ち行列）と #640（巡回の H
   （**語は外へ出る**ので既存の `_guard_query` の確認の後）。1 回 20 件まで。
 - P1（テーマ → 検索語 → 承認 → 取得 → 全文判定）は、この `gpatents` だけで最小の形が組める。未了: MCP の専用道具（`control_deck.patent_get`）、画面の取得先の説明、ハイブリッド検索での評価。
 
+## 2e. 米国政府の公開規格（FAA・DoD）を取り込む（2026-12-02、ブランチ feat/public-standards-faa-mil）
+
+- 評価: `~/ControlDeck-評価/2026-12-02-FAA・MILの公開規格の取り込み.md`。取得先は `faa`（faa.gov の Advisory Circular・Order）と `assist`（ASSIST-QuickSearch・**配布区分 A だけ**）。`knowledge/sources.py` に足し、`/patents/sources/{source}/fetch` の同じ道（語は `_guard_query`）で取る。
+- 取得: `web_collector/public_standards.py`（egress・許可ホスト 2 つ・robots（faa.gov）・同じサイトへ 10 秒以上・403/429 は止める）。FAA は一覧（`document.list?q=`）→詳細→`documentLibrary` の PDF。ASSIST は `qsSearch` の POST →`qsDocDetails`（改訂履歴の Dist Stmt）→`ImageRedirector`→`WMX`→`/Transient/*.pdf`。最新の版が A でなければ取らない。
+- 登録: `standards.register(instrument="us_gov_public", distribution=…)`。判定は `standards_license` の `faa`・`dod`（AI 利用可・DoD は配布区分 A 以外を断る）。入口（intake）が公開（守る資料にしない）にする。輸出管理・CUI・B〜F の印が最初の 3 ページにあれば登録しない。抽出・再構成は既存の `ingest_pdf`（docextract・docview）。
+- 要約・scope・title_ja は `knowledge/public_standards.summarize_document`（ローカルの既定。doc-schema の規格の meta: publisher・doc_number・title・revision・issue_date・status・distribution・scope・summary）。
+- 限界: pdf_ingest の MAX_PAGES=400 を超える文書（MIL-STD-810H は 1107 ページ）は取り込まない。TSO・drs.faa.gov（SPA）は未対応。ASSIST の語の探索は 1 件ずつ詳細を引くので遅い（1 件 60 秒前後）。
+
 ## 3. まず読むコード
 
 - 現状の取得: `backend/app/workflows/chat_router.py::_page_text`（Deep Research）、`workflows/nodes.py::node_scrape`・`node_browser`、`knowledge/sources.py`（特許・論文の公開データ。SSRF の検査はここにもある）

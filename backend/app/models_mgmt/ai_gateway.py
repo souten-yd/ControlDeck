@@ -230,6 +230,9 @@ async def capability_available(capability: AICapability) -> bool:
     return True
 
 
+_OWN_ENGINE_RUNTIMES = frozenset({"radiance", "strata", "maya-s"})
+
+
 def require_local_target(target: AITarget) -> None:
     """Verify Host-managed local inference, not merely a localhost HTTP URL."""
     from app.models_mgmt import llama
@@ -254,6 +257,13 @@ def require_local_target(target: AITarget) -> None:
     if not instance or instance.get("role", "llm") != "llm":
         raise AITargetUnavailable("local-only model is not Host managed")
     model = Path(str(instance.get("model_path") or "")).resolve()
+    if str(instance.get("runtime") or "") in _OWN_ENGINE_RUNTIMES:
+        # Host が自分で起動する推論エンジン（Radiance の .rad・Strata/Maya のフォルダ）。.gguf ではないが、ここまでの確認
+        # （ゲートウェイ管理・loopback・Host の登録）に加え、手元にモデルが実在することを見る（2026-12-02。
+        # これが無く、Radiance の実行中は図表・表の VLM がずっと使えなかった）。
+        if not model.exists():
+            raise AITargetUnavailable("local-only model file is unavailable")
+        return
     if model.suffix.lower() != ".gguf" or not model.is_file():
         raise AITargetUnavailable("local-only model file is unavailable")
 

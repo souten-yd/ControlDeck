@@ -4,6 +4,8 @@ import { NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
 import { api, ApiError } from "../api/client";
 import { useMeta } from "../api/hooks";
 import { useAuth, useMetrics, useToasts } from "../stores";
+import { useLiveStats } from "../lib/liveStats";
+import { LiveOffBanner } from "../components/LiveOffBanner";
 import { useMetricsStream } from "../hooks/useMetricsStream";
 import { useNavSwipe } from "../hooks/useNavSwipe";
 import { useKeyboardViewportFit } from "../hooks/useKeyboardViewportFit";
@@ -46,7 +48,10 @@ export default function AppLayout() {
   useKeyboardViewportFit();
   const user = useAuth((s) => s.user);
   const can = useAuth((s) => s.can);
-  const streamStatus = useMetrics((s) => s.status);
+  const metricsStatus = useMetrics((s) => s.status);
+  const jobsStatus = useLiveStats((s) => s.jobsStatus);
+  // Models の jobs/stream が切れているときも「再接続中」を出す（metrics が生きていても進捗は止まる）
+  const streamStatus = metricsStatus !== "live" ? metricsStatus : jobsStatus === "reconnecting" ? "reconnecting" : "live";
   const { data: meta } = useMeta();
   const { data: effectiveAddons } = useEffectiveAddons(true);
   const addonById = new Map((effectiveAddons?.addons ?? []).map((addon) => [addon.id, addon]));
@@ -309,6 +314,8 @@ export default function AppLayout() {
             </div>
           </header>
         )}
+
+        <LiveOffBanner />
 
         {/* overflow-x-hidden: リロード直後等に幅超過要素があってもページ全体を横に広げない */}
         {/* 下端の Safe Area（ホームバー）に中身が潜らないよう余白を取る。AI アシスタントは

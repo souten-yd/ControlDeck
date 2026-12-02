@@ -1,5 +1,36 @@
 # 実装状況
 
+## 2026-12-02 News の作り直し（Noesis の窓・知識の地図）
+
+- 利用者「ControlDeck の NEWS 画面も Noesis と協調できるように大改修して。ただし、地図とかも見たい」。設計は `docs/design-news-channel.md`「2026-12-02 Noesis の窓」。
+- 画面（`/news`）: 殻（題・Noesis の札・タブ・検索）を新しいホームと同じ色の名前（`--cd-*`）で作り直した。タブは **今日・新着・変化・地図・アーカイブ**（つないでいないときは 変化・地図を出さない）。
+  今日＝変化と食い違いの 1 行 → 今日の要点（ダイジェスト）→ 分野ごとの今週の流れ（Noesis のニュースステーション）→ 放送局（今までのデザインはそのまま）。変化＝見張りの物の変化と食い違い（どちらが正しいかは言わない）。
+  地図＝Noesis の知識の地図（点・線は Noesis の応答のまま＝間引かない・見え方は 銀河・星座・恒星系・天の川）。記事と物は板で開き（訳・原文・関係する物・最近の記事）、同じものを Noesis の画面で開ける。URL は `/news?tab=changes|map&thing=<id>`。
+  検索は 全文（手元）・意味（RAG）・Noesis（道具 noesis_search と同じ道）で、結果に出どころの札（ControlDeck／Noesis・どのつなぎ先か）。
+- 地図の描画は Canvas 2D（`frontend/src/features/news/noesis/MapCanvas.tsx`）。sigma・graphology は足していない（新しい依存を入れない・外から取得しない）。位置・半径・色・光・線の式は Noesis の `mapLayout.ts` の写しと同じ値。
+  重さ: Noesis の ETag を覚えて If-None-Match で聞き（変わらなければ本文なし）、ControlDeck も gzip を 1 回だけ作って ETag つきで返す（ブラウザへ 304）。点 10,000・線 9,717 の模擬で 1 コマの計算 1〜8 ms（E2E が記録）。
+- API: `backend/app/news/noesis_view.py` と `/api/v1/news/noesis/{status,today,watch,map,items/{id},things/{id},search}`。読むだけ・`confidential=false`・非公開の行は落とす。見張りの一覧を引く `watch` は管理の権限。
+  読めないときは例外でなく `ok=false` と理由（画面は手元の記事で動き続ける）。状態の札は `hub_route.snapshot` から（未接続・届かない・写しが遅れている・遅い）。記事の一覧の行に `hub_id` を足した（カードの「関係」）。
+- 見張りの知らせ（noesis_watch）の行き先を `/news?tab=changes` にした。ルート: `ext-news-hub-link` の owner と注記に追記。
+- 試験: `backend/tests/test_news_noesis_view.py`（15 件）・`frontend/e2e/news-noesis.spec.ts`（13 件: PC 幅・390px・320px × 今日／変化／地図／つながっていない、＋検索）。写真は `~/ControlDeck-評価/2026-12-02-Newsの改修-写真/`。
+- 残り: T4（知識と Noesis の横断検索）ができたら、検索の「Noesis」を横断の結果に差し替える（出どころの札の形は同じ）。地図のローカル表示（点の周りを深さで開く）・力の調整は Noesis の画面で（「Noesis の地図で」から開く）。本番の Noesis での実測は未（模擬だけ）。
+## 2026-12-02 PDF は何ページでも全部読む・読めない表は画像から VLM で読む
+
+- 利用者「MIL-STD-810H（1,107 ページ）が上限 400 を超えて取り込めない。何がきても全ページ読めるように。表が読めなければ画像にして VLM で値を取れないか」。
+- 全ページ: `pdf_ingest.extract` はページ数で拒まない。塊（既定 50 ページ、`CONTROL_DECK_PDF_CHUNK_PAGES`）ごとに pdftotext・OCR・埋め込み画像を処理し、構造の取り出し（docextract）も塊ごと（図は塊ごとに blob へ置いてメモリに溜めない）。塊ごとに Job へ進みを出し、途中結果を `data/tmp/pdf-ingest/<sha>/` に置いて、止まっても済んだ塊から再開する（取り込みが済むと消す。DB への書き込みは最後に 1 回でアトミック・同じ PDF は冪等）。時間・ページ数は止めず注意だけ（`CONTROL_DECK_PDF_WARN_PAGES`・`_WARN_SECONDS`）。
+- 読めない表: `knowledge/pdf_tables.py`。判定は merged_cells・ragged・sparse・numeric_split・caption_no_table。読めない表は表の範囲（無ければページ全体）を 200dpi の画像にしてローカル VLM に JSON で返させ、`block.vlm` に別に保存（元の抽出も残す）。各セルがページの文字に出なければ「未確認」の印（検索の断片にも付く）。文書あたり既定 150 表まで（`CONTROL_DECK_PDF_VLM_MAX_TABLES`）、切るのは `CONTROL_DECK_PDF_VLM_TABLES=0`。
+- 守り: AI 利用が allowed でない文書（守る資料・購入した規格・local_only・prohibited）は VLM に渡さない（`pdf_tables.vlm_permitted`）。クラウドの VLM は実装していない（ローカルだけ）。
+- 直した不具合: `require_local_target` が .gguf だけを通していたため、Radiance・Strata・Maya の実行中は図表の VLM（`describe_page`）がずっと使えなかった。Host 管理のエンジンはモデルの実在で確かめる形にした。
+- 未対応: 既存文書の後付け構造の作り直し（`docview.build`）は塊にしていない。VLM の表は再構成の画面にまだ出していない（検索の断片と API の block.vlm だけ）。
+- 試験: `backend/tests/test_pdf_all_pages.py`。評価: `~/ControlDeck-評価/2026-12-02-全ページ読みとVLMの表.md`。
+## 2026-12-02 Knowledge の「資料の管理」の改修（分類ごとの文書の一覧・検索・詳細・見比べ）
+
+- 利用者「Knowledge の資料の管理を大改修して、分類ごとにデータ閲覧ができるようにして。初めには特許公報の一覧。検索をかけると絞れるように。特許でも大分類を選択できるように。既存文書の検索をやりやすく」「左が元の PDF・右が組み直したものを観覧できないか」「特許・規格とも要約を」。
+- API: `GET /api/v1/knowledge/documents`（`backend/app/knowledge/library.py`）。category（patent/standard/paper/general/all）・section（A〜H）・assignee・year・publisher・status・q・match（strict=語を含む文書だけ／broad=意味も）・sort（newest/relevance）・page・per_page。返すのは items・total・pages・counts（分類ごと）・facets（大分類・出願人・年・発行元・状態の件数）・top（全分類の候補）。検索は `documents.search_documents`・`find_by_identifier` を通し、足したのは一覧の項目（番号・題名・出願人・発行元・要約）の部分一致だけ。meta の約束の形（2026-12-02）が無い文書は `meta.biblio`・`meta.standard`・識別子で補う。会話とニュースは出さない。1 万件で 0.24 秒（meta は json_extract で要る項目だけ読む）。
+- 画面: 「資料の管理」＝ `features/knowledge/library/`（Library・LibrarySearchBox・LibraryDocument）。最初は特許の一覧。全分類の検索窓（候補・最近見た文書・番号の一致は Enter で開く）、分類のタブ（件数）、大分類の札・出願人・公開年（規格は発行元・状態）、50 件ごとのページ送り。詳細は要約・課題／解決手段／効果・独立請求項・書誌（規格は適用範囲・版・状態）・見比べ（`RebuildView` に拡大 100〜250% と全画面を追加）・図と表・本文・関係する文書。出どころ・座標・置き場所はエキスパート。開いている場所は URL（`?tab=collections&cat=&doc=`）。今までのコレクションの一覧・取り込み・巡回・作り直しは「取り込みと設定」の中へ。
+- 試験: `backend/tests/test_knowledge_library.py`・`frontend/e2e/knowledge-library.spec.ts`（1280/320・ライト/ダーク・エキスパート切/入）。写真: `~/ControlDeck-評価/2026-12-02-資料の管理の改修-写真/`。ルート: 新しい伝達ルートなし（閲覧の API。`ui-api-knowledge` の中）。
+- 残り: 特許・規格の meta（要約・課題など）は作る側（T3・T2）のデータ待ち。入ったら実データで一覧と詳細を確かめる（`_from` の形・`source` の形・FAA/MIL の番号の識別子）。
+
 ## 2026-12-02 Web 収集 W3（サイトの巡回）
 - 下書き #638/#640 相当を取り込み直し、巡回を Job・API・Knowledge の画面へ結んだ（詳細は HANDOFF-web-collector「W3 の仕上げ」）。試験 backend/tests/test_web_crawl.py・E2E web-crawl.spec.ts。ナレッジへの自動登録はしない。
 

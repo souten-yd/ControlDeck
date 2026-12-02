@@ -244,6 +244,8 @@ def present(item: NewsItem, state: dict, score: float | None = None) -> dict:
            "image_url": safe_url(item.image_url) or (item.image_url if imagegen.is_generated_url(item.image_url) else None),
            "image_ai": imagegen.is_generated_url(item.image_url), "published_at": iso(item.published_at),
            "topics": topics_of(item), "state": state}
+    if item.hub_id:          # Noesis から同期した記事（News の画面が「関係する物」を Noesis から引く・Noesis の画面で開く）
+        row["hub_id"] = item.hub_id
     if item.summary_ja:      # 訳した概要を summary に出し、元の抜粋は開いたとき見られるよう別に持つ
         row["translated"], row["summary_original"] = True, item.summary
     if score is not None:

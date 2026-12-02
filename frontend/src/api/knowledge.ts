@@ -101,6 +101,31 @@ export interface LayoutSummary {
   engine: string; page_count: number;
   pages: { n: number; w: number; h: number; method: string; tables: number; figures: number }[];
 }
+/** 資料の一覧（分類ごとの閲覧）。backend/app/knowledge/library.py と対になる。まだ meta に無い項目は空で届く。 */
+export type LibraryCategory = "patent" | "standard" | "paper" | "general";
+export interface LibraryHit { field: string; text: string; page?: number | null; exact?: boolean }
+export interface LibraryItem {
+  ref: string; category: LibraryCategory; collection: string; sensitivity: string; ai_use: string; created: number;
+  has_original: boolean; has_summary: boolean; summary_line: string;
+  number: string; title: string; title_ja: string; date: string; year: number | null;
+  assignees?: string[]; inventors?: string[]; section?: string; sections?: string[]; cpc?: string[]; country?: string; legal_status?: string;
+  publisher?: string; revision?: string; status?: string; source?: string;
+  hit?: LibraryHit;
+}
+export interface LibraryFacet { name: string; count: number }
+export interface LibraryPage {
+  items: LibraryItem[]; total: number; page: number; per_page: number; pages: number;
+  category: LibraryCategory | "all"; sort: "newest" | "relevance"; match: "strict" | "broad"; q: string;
+  counts: Record<LibraryCategory, number>;
+  facets: { sections: Record<string, number>; assignees: LibraryFacet[]; years: LibraryFacet[]; publishers: LibraryFacet[]; statuses: LibraryFacet[] };
+  sections: Record<string, string>; top: LibraryItem[];
+}
+export interface LibraryQuery {
+  category: LibraryCategory | "all"; q?: string; section?: string; assignee?: string; publisher?: string; year?: string;
+  status?: string; sort?: string; match?: string; page?: number; per_page?: number;
+}
+export interface DocumentFigure { id: string; page: number; kind: string; caption: string; axis_text: string; bbox: number[]; url: string | null }
+export interface DocumentTable { id: string; page: number; bbox: number[]; rows: unknown[][] }
 export interface RebuiltPage { page: number; mode: "layout" | "flow"; html: string; css: string }
 export const knowledgeApi = {
   layout: (ref: string) => api<{ layout: LayoutSummary | null }>(`/knowledge/documents/${encodeURIComponent(ref)}/layout`),
@@ -108,6 +133,14 @@ export const knowledgeApi = {
   rebuiltPage: (ref: string, page: number, mode: "layout" | "flow") =>
     api<RebuiltPage>(`/knowledge/documents/${encodeURIComponent(ref)}/pages/${page}/rebuilt?mode=${mode}`),
   originalPageUrl: (ref: string, page: number) => `/api/v1/knowledge/documents/${encodeURIComponent(ref)}/pages/${page}/original.webp`,
+  library: (query: LibraryQuery) => {
+    const params = new URLSearchParams();
+    for (const [key, value] of Object.entries(query)) if (value !== undefined && value !== "") params.set(key, String(value));
+    return api<LibraryPage>(`/knowledge/documents?${params}`);
+  },
+  figures: (ref: string) => api<{ figures: DocumentFigure[] }>(`/knowledge/documents/${encodeURIComponent(ref)}/figures`),
+  tables: (ref: string) => api<{ tables: DocumentTable[] }>(`/knowledge/documents/${encodeURIComponent(ref)}/tables`),
+  tableCsvUrl: (ref: string, id: string) => `/api/v1/knowledge/documents/${encodeURIComponent(ref)}/tables/${encodeURIComponent(id)}?format=csv`,
   rebuildPlan: () => api<RebuildPlan>("/knowledge/rebuild"),
   rebuild: (describe_figures: boolean) => api<{ job_id: string }>("/knowledge/rebuild", { method: "POST", json: { describe_figures } }),
   find: (query: string, scope: KnowledgeScope) =>
@@ -158,6 +191,6 @@ export const AI_USE_LABEL: Record<string, string> = {
 export const STORAGE_LABEL: Record<string, string> = {
   shared_server: "本文を保存", personal_copy: "番号と題名だけ（本文は手元の 1 部で読む）", metadata_only: "番号と題名だけ",
 };
-export const STATUS_LABEL: Record<string, string> = { current: "現行", superseded: "旧版", withdrawn: "廃止", unknown: "状態不明" };
+export const STATUS_LABEL: Record<string, string> = { current: "現行", superseded: "旧版", withdrawn: "廃止", cancelled: "廃止", unknown: "状態不明" };
 /** エッセンスのレビューの判断（backend/app/knowledge/essence.py の DECISIONS）。 */
 export const ESSENCE_DECISION_LABEL: Record<string, string> = { approved: "承認", rejected: "却下", returned: "差し戻し" };

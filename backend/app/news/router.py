@@ -16,7 +16,7 @@ from app.audit import service as audit
 from app.database import get_db
 from app.models import User
 from app.news import channels as channels_mod
-from app.news import hub_discovery, hub_jobs, hub_link, hub_route, hub_sync
+from app.news import hub_discovery, hub_jobs, hub_link, hub_route, hub_sync, noesis_view
 from app.news import feedgen, fetchlog, probe, sourcemgr, cpu_llm, digest, home, imagegen, llm, prefs, prep, presets, profile, rag, reader, service, sources, store
 from app.news import settings as news_settings
 from app.news.db import NewsItem
@@ -667,6 +667,38 @@ async def replica_sync(body: ReplicaSyncBody, user: User = HUB_MANAGE):
     return {"result": result, "status": noesis_replica.status()}
 
 
+class DocsSyncBody(BaseModel):
+    dry_run: bool = False
+    domains: list[str] = Field(default_factory=lambda: ["patents", "standards"], max_length=2)
+
+
+@router.get("/hub/docs-sync")
+def docs_sync_status(user: User = HUB_MANAGE):
+    from app.knowledge import noesis_docs_sync
+
+    return noesis_docs_sync.status()
+
+
+@router.post("/hub/docs-sync")
+async def docs_sync_run(body: DocsSyncBody, request: Request, user: User = HUB_MANAGE, db=Depends(get_db)):
+    """公開の特許・規格を Noesis の知識の分野へ送る（Job。dry_run=true は書かない計画だけ）。差分だけ・冪等。"""
+    from app.jobs import service as jobs
+    from app.knowledge import noesis_docs_sync
+
+    bad = [d for d in body.domains if d not in noesis_docs_sync.DOMAINS]
+    if bad or not body.domains:
+        raise HTTPException(status_code=422, detail=f"domains は {list(noesis_docs_sync.DOMAINS)} から選びます")
+    if not hub_link.ready():
+        raise HTTPException(status_code=409, detail="Noesis とつないで指紋の確認を済ませてください")
+
+    async def run(job):
+        return await noesis_docs_sync.run_job(job, dry_run=body.dry_run, domains=body.domains)
+
+    job = jobs.create("news.docs_sync", "公開の特許・規格を Noesis へ" + ("（計画だけ）" if body.dry_run else ""), run, owner_user_id=user.id)
+    audit.record(db, "news.hub_docs_sync", user=user, request=request, resource_type="news_hub", metadata={"dry_run": body.dry_run, "domains": body.domains})
+    return {"job_id": job.id}
+
+
 @router.post("/hub/secret")
 def hub_send_secret(request: Request, link_id: str | None = None, user: User = HUB_MANAGE, db=Depends(get_db)):
     """利用者が押したときだけ、OpenRouter の鍵をハブの公開鍵で封じて渡す（値は画面・ログ・応答・監査に出さない）。"""
@@ -691,3 +723,51 @@ async def hub_jobs_now(user: User = HUB_MANAGE):
     """いま仕事を借りて処理する（設定の「借りる種類」・件数のとおり）。"""
     result = await hub_jobs.run_once()
     return {"result": result, "status": await asyncio.to_thread(_hub_status)}
+
+
+# ---- Noesis の窓（News の画面が Noesis の中身を読む。読むだけ・公開の区分だけ。app/news/noesis_view.py） ----
+
+@router.get("/noesis/status")
+def noesis_status(user: User = Depends(get_current_user)):
+    """News の見出しの札: Noesis とつながっているか・どこから読んでいるか・写しの遅れ（通信しない。トークン・鍵は含まない）。"""
+    return noesis_view.status()
+
+
+@router.get("/noesis/today")
+def noesis_today(user: User = Depends(get_current_user)):
+    """分野ごとの「今週の流れ」とトップのカード（Noesis のニュースステーション）。読めないときは ok=false と理由。"""
+    return noesis_view.guard(noesis_view.today)
+
+
+@router.get("/noesis/watch")
+def noesis_watch_view(user: User = HUB_MANAGE):
+    """見張りの物の変化と食い違い（見張りの一覧を引くので管理の権限。通知には名前を載せないので、中身はここで読む）。"""
+    return noesis_view.guard(noesis_view.watch)
+
+
+@router.get("/noesis/items/{article_id}")
+def noesis_item(article_id: int, user: User = Depends(get_current_user)):
+    """Noesis の記事 1 件（訳・原文・要点・関係する物・出来事）。"""
+    return noesis_view.guard(noesis_view.item, article_id)
+
+
+@router.get("/noesis/things/{entity_id}")
+def noesis_thing(entity_id: int, user: User = Depends(get_current_user)):
+    """Noesis の物 1 件（定義・関係・主張・数値・最近の記事）。"""
+    return noesis_view.guard(noesis_view.thing, entity_id)
+
+
+@router.get("/noesis/search")
+def noesis_search_view(q: str = Query(min_length=1, max_length=200), limit: int = Query(24, ge=1, le=40), user: User = Depends(get_current_user)):
+    """Noesis を探す（道具 noesis_search と同じ道）。行ごとに出どころ（どの Noesis か）と種類の札。"""
+    return noesis_view.guard(noesis_view.search, q, limit)
+
+
+@router.get("/noesis/map")
+def noesis_map(request: Request, user: User = Depends(get_current_user)):
+    """Noesis の知識の地図（点・線は Noesis の応答のまま＝間引かない）。gzip と ETag（同じなら 304）で軽く返す。"""
+    try:
+        code, body, headers = noesis_view.map_overview(request.headers.get("if-none-match", ""), "gzip" in request.headers.get("accept-encoding", "").lower())
+    except noesis_view.Unavailable as exc:
+        return {"ok": False, "reason": exc.reason, "message": exc.message}
+    return Response(content=body, status_code=code, media_type="application/json", headers=headers)

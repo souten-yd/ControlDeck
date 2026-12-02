@@ -78,9 +78,9 @@ export function buildHome(items: Item[], channels: Channel[]) {
   };
 }
 
-export async function mockNews(page: Page, opts: { empty?: boolean; egress?: boolean; design?: string } = {}) {
+export async function mockNews(page: Page, opts: { empty?: boolean; egress?: boolean; design?: string; hubIds?: boolean } = {}) {
   await bridgeHomeSummary(page);     // ホームのデータ源は要約。下の個別の模擬（/news/items・/news/digests）から要約を組み立てる
-  const items = opts.empty ? [] : ITEMS.map((i) => ({ ...i, state: { ...i.state } }));
+  const items = opts.empty ? [] : ITEMS.map((i) => ({ ...i, state: { ...i.state }, ...(opts.hubIds && i.id <= 4 ? { hub_id: 100 + i.id } : {}) }));
   const channels: Channel[] = CHANNELS.map((c) => ({ ...c }));
   const prefs = DEFAULT_PREFS();
   if (opts.design) prefs.display.design = opts.design;      // 保存済みの値（旧い名前を含む）を再現する

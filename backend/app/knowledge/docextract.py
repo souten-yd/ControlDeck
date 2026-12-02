@@ -376,8 +376,13 @@ def _classify_figure(caption: str, labels: list[str], drawing_sheet: bool) -> st
 # ---------------------------------------------------------------- 本体
 
 def extract(path: Path, *, max_pages: int | None = None, ocr: bool = True,
-            progress: Callable[[int, int], None] | None = None) -> Result:
-    """PDF から文章・表・図を取り出し、レイアウトと WebP の図を返す（engine=light）。"""
+            progress: Callable[[int, int], None] | None = None, first: int = 1, last: int | None = None,
+            table_base: int = 0, finalize: bool = True) -> Result:
+    """PDF から文章・表・図を取り出し、レイアウトと WebP の図を返す（engine=light）。
+
+    first・last（1 始まり・両端を含む）で塊だけを読む（大きな PDF を塊ごとに処理するため。メモリは塊の分）。
+    塊のときは finalize=False で見出し・ヘッダーの判定を保留し、全塊をつないでから finalize_layout を呼ぶ。
+    table_base: 表の id の通し番号の開始（塊をまたいで id が重ならないように）。"""
     pdfplumber, pdfium, _ = _deps()
     path = Path(path)
     pdf = pdfplumber.open(str(path))
@@ -385,10 +390,12 @@ def extract(path: Path, *, max_pages: int | None = None, ocr: bool = True,
     try:
         total = len(pdf.pages)
         count = min(total, max_pages) if max_pages else total
+        if last:
+            count = min(count, last)
         pages: list[dict] = []
         figures: dict[str, bytes] = {}
-        table_n = 0
-        for i in range(count):
+        table_n = table_base
+        for i in range(max(first, 1) - 1, count):
             page = pdf.pages[i]
             page_w, page_h = float(page.width), float(page.height)
             entry = {"n": i + 1, "w": round(page_w, 1), "h": round(page_h, 1), "method": "text", "blocks": []}
@@ -414,14 +421,16 @@ def extract(path: Path, *, max_pages: int | None = None, ocr: bool = True,
                     fig_boxes = [[0.0, 0.0, page_w, page_h]]
             else:
                 for t in page.find_tables():
-                    rows = [[(c or "").replace("\n", " ").strip() for c in r] for r in t.extract()]
+                    raw = t.extract()
+                    nl = max((len((c or "").strip().split("\n")) - 1 for r in raw for c in r), default=0)
+                    rows = [[(c or "").replace("\n", " ").strip() for c in r] for r in raw]
                     rows = [r for r in rows if any(r)]
                     if len(rows) >= 2 and max(len(r) for r in rows) >= 2:
                         table_n += 1
                         b = [round(v, 1) for v in t.bbox]
                         tables.append(b)
                         entry["blocks"].append({"t": "table", "bbox": b, "id": f"t{table_n}", "rows": rows,
-                                                "size": 0})
+                                                "size": 0, "cell_lines": nl})
                 fig_boxes = _figure_regions(page, tables, page_w, page_h)
             # 表・図の中の単語は本文から外す
             def tick(w):          # 図のすぐ外の目盛りの数字（軸の値）も図のラベルとして扱う
@@ -515,8 +524,12 @@ def extract(path: Path, *, max_pages: int | None = None, ocr: bool = True,
             entry["blocks"].extend(b for b in text_blocks)
             entry["_order"] = [id(b) for b in entry["blocks"]]
             pages.append(entry)
+            page.flush_cache()
             if progress:
                 progress(i + 1, count)
+        if not finalize:
+            return Result(layout={"version": VERSION, "engine": "light", "page_count": total, "pages": pages},
+                          figures=figures, stats={"tables": table_n - table_base})
         _headings(pages)
         _mark_furniture(pages)
         for entry in pages:
@@ -527,6 +540,16 @@ def extract(path: Path, *, max_pages: int | None = None, ocr: bool = True,
     finally:
         pdf.close()
         rpdf.close()
+
+
+def finalize_layout(pages: list[dict], total: int) -> dict:
+    """塊ごとに取り出したページをつないだあとの仕上げ（見出し・ヘッダーは文書全体で判定する）。"""
+    _headings(pages)
+    _mark_furniture(pages)
+    for entry in pages:
+        entry.pop("_order", None)
+        entry["blocks"] = _reading_order(entry)
+    return {"version": VERSION, "engine": "light", "page_count": total, "pages": pages}
 
 
 def _reading_order(entry: dict) -> list[dict]:
@@ -642,7 +665,15 @@ def search_passages(layout: dict) -> list[dict]:
                 above = [t for t in texts if t["bbox"][3] <= b["bbox"][1] + 4 and re.match(r"^\s*(Table|表|TABLE)", t["text"])]
                 title = max(above, key=lambda t: t["bbox"][3])["text"][:200] if above else ""
                 text = (f"{title}\n" if title else "") + f"（p.{p['n']} の表）\n" + table_markdown(b["rows"])
-                out.append({"text": text, "locator": {"page": p["n"], "kind": "table", "id": b["id"], "bbox": b["bbox"]}})
+                if b.get("rows") and not b.get("vlm_only"):
+                    out.append({"text": text, "locator": {"page": p["n"], "kind": "table", "id": b["id"], "bbox": b["bbox"]}})
+                v = b.get("vlm")
+                if v and v.get("rows"):       # 画像を VLM で読んだ表（モデルの読み取り・未確認の値に印）
+                    from app.knowledge import pdf_tables
+
+                    out.append({"text": (f"{title}\n" if title else "") + pdf_tables.passage(v, p["n"]),
+                                "locator": {"page": p["n"], "kind": "table", "id": b["id"], "bbox": b["bbox"],
+                                            "source": "vlm", "basis": "model_inference"}})
             elif b["t"] == "figure" and (b.get("caption") or b.get("axis_text")):
                 text = f"（p.{p['n']} の{_KIND_JA.get(b['kind'], '図')}）{b.get('caption', '')}"
                 if b.get("axis_text"):

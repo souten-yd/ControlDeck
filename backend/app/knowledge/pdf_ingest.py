@@ -14,8 +14,11 @@ from __future__ import annotations
 import asyncio
 import base64
 import hashlib
+import json
 import logging
+import os
 import re
+import time
 import shutil
 import tempfile
 from dataclasses import dataclass, field
@@ -26,7 +29,12 @@ from app.config import data_dir
 logger = logging.getLogger("control_deck.knowledge.pdf")
 
 MAX_PDF_BYTES = 100 * 1024 * 1024
-MAX_PAGES = 400
+# ページ数では拒まない（2026-12-02。MIL-STD-810H は 1,107 ページ）。塊（CHUNK_PAGES）ごとに順に処理し、
+# メモリは塊の分だけ。時間・ディスクの安全の網は拒否でなく注意（WARN_*）。値は環境変数で変えられる。
+CHUNK_PAGES = int(os.environ.get("CONTROL_DECK_PDF_CHUNK_PAGES", "50"))
+WARN_PAGES = int(os.environ.get("CONTROL_DECK_PDF_WARN_PAGES", "5000"))
+WARN_SECONDS = int(os.environ.get("CONTROL_DECK_PDF_WARN_SECONDS", str(6 * 3600)))
+MAX_PAGES = WARN_PAGES          # 後方互換の別名（超えても止めない）
 OCR_MIN_CHARS = 40
 MAX_FIGURE_PAGES = 12
 MAX_EMBEDDED_IMAGES = 60
@@ -54,6 +62,8 @@ class Extracted:
     pages: list[Page]
     images: list[dict] = field(default_factory=list)          # {page, png}
     figure_pages: list[int] = field(default_factory=list)
+    notices: list[str] = field(default_factory=list)       # 止めずに出す注意（ページ数・時間が大きいなど）
+    chunks: int = 0
 
     @property
     def text(self) -> str:
@@ -81,8 +91,15 @@ def _require(tool: str) -> str:
     return path
 
 
+def chunk_ranges(total: int, size: int | None = None) -> list[tuple[int, int]]:
+    """1 始まり・両端を含むページ範囲の塊（例 1,107 ページ・50 → 23 塊）。"""
+    size = max(1, size or CHUNK_PAGES)
+    return [(a, min(a + size - 1, total)) for a in range(1, total + 1, size)]
+
+
 async def extract(path: Path, *, ocr: bool = True, max_pages: int | None = None, ocr_limit: int | None = None,
-                  images: bool = True) -> Extracted:
+                  images: bool = True, chunk_pages: int | None = None, on_chunk=None,
+                  checkpoint_dir: Path | None = None) -> Extracted:
     """PDF から文字を取り出す（PDF の読みはここだけ。知識の取り込み・チャットの添付・Web 調査が共通で使う）。
 
     max_pages: 先頭の何ページまで読むか（超えても失敗にせず打ち切る。チャット・Web 用）。ocr_limit: OCR をかける最大ページ数。
@@ -100,23 +117,53 @@ async def extract(path: Path, *, ocr: bool = True, max_pages: int | None = None,
     page_count = int(match.group(1)) if match else 0
     if page_count <= 0:
         raise PdfError("ページがありません")
-    if max_pages is None and page_count > MAX_PAGES:
-        raise PdfError(f"ページが多すぎます（{MAX_PAGES} ページまで）")
+    notices: list[str] = []
+    if max_pages is None and page_count > WARN_PAGES:
+        notices.append(f"{page_count} ページあります（注意の目安 {WARN_PAGES} ページ）。時間・ディスクを使います")
     if max_pages is not None:
         page_count = min(page_count, max_pages)
-    code, out, _ = await _run(_require("pdftotext"), "-layout", "-enc", "UTF-8", "-l", str(page_count), str(path), "-",
-                              timeout=300)
-    texts = out.decode("utf-8", "replace").split("\f") if code == 0 else []
-    pages = [Page(i + 1, texts[i] if i < len(texts) else "") for i in range(page_count)]
     image_pages = await _image_pages(path) if images else set()
-    for page in pages:
-        page.has_images = page.number in image_pages
     tmp_root = data_dir() / "tmp" / "pdf"
     tmp_root.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(dir=tmp_root) as tmp:
-        work = Path(tmp)
-        if ocr and shutil.which("tesseract"):
-            for page in pages[:ocr_limit]:
+    pages: list[Page] = []
+    embedded: list[dict] = []
+    started = time.monotonic()
+    ranges = chunk_ranges(page_count, chunk_pages)
+    sha = hashlib.sha256(data).hexdigest()
+    del data
+    for first, last in ranges:
+        cached = _load_chunk(checkpoint_dir, first, last)
+        if cached is not None:
+            chunk = [Page(n, t, m) for n, t, m in cached]
+        else:
+            chunk = await _extract_chunk(path, first, last, ocr=ocr, ocr_limit=ocr_limit, tmp_root=tmp_root)
+            _save_chunk(checkpoint_dir, first, last, chunk)
+        for page in chunk:
+            page.has_images = page.number in image_pages
+        pages.extend(chunk)
+        if images and len(embedded) < MAX_EMBEDDED_IMAGES:
+            with tempfile.TemporaryDirectory(dir=tmp_root) as tmp:
+                embedded += (await _embedded_images(path, Path(tmp), first, last))[: MAX_EMBEDDED_IMAGES - len(embedded)]
+        if time.monotonic() - started > WARN_SECONDS and not any("時間" in n for n in notices):
+            notices.append(f"読み取りに {WARN_SECONDS // 3600} 時間以上かかっています（止めずに続けます）")
+        if on_chunk:
+            on_chunk(last, page_count)
+    figure_pages = [p.number for p in pages if p.has_images or _FIGURE_HINT.search(p.text)][:MAX_FIGURE_PAGES]
+    return Extracted(sha, page_count, pages, embedded, figure_pages, notices, len(ranges))
+
+
+async def _extract_chunk(path: Path, first: int, last: int, *, ocr: bool, ocr_limit: int | None,
+                         tmp_root: Path) -> list[Page]:
+    code, out, _ = await _run(_require("pdftotext"), "-layout", "-enc", "UTF-8", "-f", str(first), "-l", str(last),
+                              str(path), "-", timeout=300)
+    texts = out.decode("utf-8", "replace").split("\f") if code == 0 else []
+    chunk = [Page(n, texts[n - first] if n - first < len(texts) else "") for n in range(first, last + 1)]
+    if ocr and shutil.which("tesseract"):
+        with tempfile.TemporaryDirectory(dir=tmp_root) as tmp:
+            work = Path(tmp)
+            for page in chunk:
+                if ocr_limit is not None and page.number > ocr_limit:
+                    break
                 if len(re.sub(r"\s", "", page.text)) >= OCR_MIN_CHARS:
                     continue
                 png = await render_page(path, page.number, dpi=200, work=work)
@@ -128,9 +175,32 @@ async def extract(path: Path, *, ocr: bool = True, max_pages: int | None = None,
                 if code == 0 and out.strip():
                     page.text = out.decode("utf-8", "replace")
                     page.method = "ocr"
-        embedded = await _embedded_images(path, work) if images else []
-    figure_pages = [p.number for p in pages if p.has_images or _FIGURE_HINT.search(p.text)][:MAX_FIGURE_PAGES]
-    return Extracted(hashlib.sha256(data).hexdigest(), page_count, pages, embedded, figure_pages)
+    return chunk
+
+
+def _chunk_file(directory: Path | None, first: int, last: int) -> Path | None:
+    return directory / f"text-{first:06d}-{last:06d}.json" if directory else None
+
+
+def _load_chunk(directory: Path | None, first: int, last: int):
+    file = _chunk_file(directory, first, last)
+    if file is None or not file.exists():
+        return None
+    try:
+        rows = json.loads(file.read_text("utf-8"))
+        return rows if len(rows) == last - first + 1 else None
+    except (OSError, ValueError):
+        return None
+
+
+def _save_chunk(directory: Path | None, first: int, last: int, chunk: list[Page]) -> None:
+    file = _chunk_file(directory, first, last)
+    if file is None:
+        return
+    directory.mkdir(parents=True, exist_ok=True)
+    tmp = file.with_suffix(".tmp")
+    tmp.write_text(json.dumps([[p.number, p.text, p.method] for p in chunk], ensure_ascii=False), "utf-8")
+    tmp.replace(file)
 
 
 async def extract_text(data: bytes, *, max_pages: int, ocr: bool = True, ocr_limit: int | None = None) -> tuple[str, int]:
@@ -160,12 +230,13 @@ async def _image_pages(path: Path) -> set[int]:
     return pages
 
 
-async def _embedded_images(path: Path, work: Path) -> list[dict]:
+async def _embedded_images(path: Path, work: Path, first: int = 1, last: int | None = None) -> list[dict]:
     if not shutil.which("pdfimages"):
         return []
     outdir = work / "img"
     outdir.mkdir()
-    code, _, _ = await _run("pdfimages", "-png", "-p", str(path), str(outdir / "i"), timeout=180)
+    span = ["-f", str(first)] + (["-l", str(last)] if last else [])
+    code, _, _ = await _run("pdfimages", *span, "-png", "-p", str(path), str(outdir / "i"), timeout=180)
     if code != 0:
         return []
     found = []
@@ -210,30 +281,36 @@ FIGURE_PROMPT = (
     "読めない・確信がないものは推測と書き、無い値を作らないこと。図表が無ければ「図表なし」とだけ書く。")
 
 
-async def describe_page(png: bytes, job=None) -> str | None:
-    """ローカル専用の VLM でページの図表を書き起こす。使えなければ None。"""
+async def vlm_ask(prompt: str, png: bytes, job=None, *, max_tokens: int = 2048) -> tuple[str | None, str]:
+    """ローカル専用の VLM（ゲートウェイの vision.analyze）に画像 1 枚と指示を渡す。(答え, モデル名)。使えなければ (None, "")。
+    呼ぶ側が AI 利用の方針（allowed か）を確かめてから呼ぶこと。ここでは文書の方針を知らない。"""
     from app.addon_runtime.ai import _complete_with_host_admission
     from app.models_mgmt.ai_gateway import AITargetUnavailable, require_local_target, resolve_ai_target
     from app.models_mgmt.runtime_provider import RuntimeChatRequest
     from app.patents.service import _JobRequest
 
     if len(png) > MAX_IMAGE_BYTES:
-        return None
+        return None, ""
     try:
         target = await resolve_ai_target("vision.analyze")
         await asyncio.to_thread(require_local_target, target)
     except (AITargetUnavailable, OSError):
-        return None
+        return None, ""
     url = "data:image/png;base64," + base64.b64encode(png).decode("ascii")
     request = RuntimeChatRequest(
-        base_url=target.base_url, model=target.model, temperature=0.1, max_tokens=2048, thinking=False,
+        base_url=target.base_url, model=target.model, temperature=0.1, max_tokens=max_tokens, thinking=False,
         disable_thinking=True, timeout_seconds=300, local_only=True,
-        messages=[{"role": "user", "content": [{"type": "text", "text": FIGURE_PROMPT},
+        messages=[{"role": "user", "content": [{"type": "text", "text": prompt},
                                                 {"type": "image_url", "image_url": {"url": url}}]}])
     try:
         answer, _ = await _complete_with_host_admission(target, request, _JobRequest(job))
-    except Exception as exc:  # noqa: BLE001 - 図の説明は補助。失敗しても取り込みは続ける
-        logger.warning("図表の説明に失敗しました: %s", exc)
-        return None
-    answer = (answer or "").strip()
+    except Exception as exc:  # noqa: BLE001 - VLM は補助。失敗しても取り込みは続ける
+        logger.warning("VLM の呼び出しに失敗しました: %s", exc)
+        return None, ""
+    return (answer or "").strip() or None, str(target.model)
+
+
+async def describe_page(png: bytes, job=None) -> str | None:
+    """ローカル専用の VLM でページの図表を書き起こす。使えなければ None。"""
+    answer, _ = await vlm_ask(FIGURE_PROMPT, png, job)
     return None if not answer or answer.startswith("図表なし") else answer

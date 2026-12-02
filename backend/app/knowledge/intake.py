@@ -142,7 +142,8 @@ def license_from_meta(meta: dict) -> LicenseInput | None:
         return None
     return sl.LicenseRecord(designation=std.get("designation", ""), instrument=inp.get("instrument", "unknown"),
                             permission_ref=inp.get("permission_ref", ""), reviewer=inp.get("reviewer", ""),
-                            reviewed_on=inp.get("reviewed_on", ""), storage=inp.get("storage"), ai_use=inp.get("ai_use"))
+                            reviewed_on=inp.get("reviewed_on", ""), storage=inp.get("storage"), ai_use=inp.get("ai_use"),
+                            distribution=inp.get("distribution", ""))
 
 
 def _decide_sensitivity(ref: store.CollectionRef, kind: str, requested: str | None, allow_public: bool) -> tuple[str, bool]:
@@ -176,6 +177,7 @@ def admit(collection: str, license_input: LicenseInput | None = None, *, kind: s
     meta: dict = {}
     decision: dict | None = None
     store_fulltext = True
+    us_public = False
     if ref.shard == STANDARDS_SHARD:
         if license_input is None:
             raise store.KnowledgeError(STANDARDS_ENTRY_MESSAGE)
@@ -186,14 +188,18 @@ def admit(collection: str, license_input: LicenseInput | None = None, *, kind: s
         meta = {"license": decision,
                 "license_input": {"instrument": license_input.instrument, "permission_ref": license_input.permission_ref,
                                   "reviewer": license_input.reviewer, "reviewed_on": license_input.reviewed_on,
-                                  "storage": license_input.storage, "ai_use": license_input.ai_use}}
+                                  "storage": license_input.storage, "ai_use": license_input.ai_use,
+                                  "distribution": license_input.distribution}}
         kind = "standard"
+        # 米国政府の公開文書（FAA・DoD 配布区分 A）は著作権の対象でなく AI 利用も可（判定表）。守る資料にしない
+        if decided.instrument == "us_gov_public" and decided.ai_use == "allowed" and store_fulltext:
+            public = us_public = True
     if public:
         sensitivity, allow_public = "public", True
     level, kept = _decide_sensitivity(ref, kind, sensitivity, allow_public)
     ai_use = ai_use or "allowed"
     policy = {"v": POLICY_VERSION, "kind": kind, "shard": ref.shard, "sensitivity": level, "ai_use": ai_use,
-              "protected": protected_for(ref.shard, level, ai_use), "store_fulltext": store_fulltext,
+              "protected": protected_for(ref.shard, level, ai_use) and not us_public, "store_fulltext": store_fulltext,
               "sensitivity_kept": kept, "decided_by": "intake"}
     return Admission(collection=collection, shard=ref.shard, store_fulltext=store_fulltext, ai_use=ai_use,
                      meta={**meta, "policy": policy}, decision=decision, kind=kind, sensitivity=level, policy=policy)

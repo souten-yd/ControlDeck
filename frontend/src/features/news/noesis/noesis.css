@@ -1,0 +1,195 @@
+/* News の殻と「Noesis の窓」の見た目（2026-12-02）。新しいホーム（features/home/home.css）と同じ色の名前（--cd-*）・同じカード・同じ動きの決まりを使う。
+   放送局（.nw・styles/news.css）は殻の中の 1 つの区画として残る。置き方は入れ物の幅で決める（殻のサイドバーが幅を取るため）。
+   動きは transform と opacity だけ・短く 1 回。prefers-reduced-motion と表示の設定「動きを減らす」（.cd-calm 相当）で止まる。 */
+.nn {
+  container: nn / inline-size; width: 100%; max-width: 1280px; margin: 0 auto; padding: 8px 10px 20px; color: var(--cd-ink); font-size: 13px; line-height: 1.5; -webkit-font-smoothing: antialiased;
+  --accent-soft: color-mix(in srgb, var(--cd-accent) 14%, transparent); --warn-soft: color-mix(in srgb, var(--cd-warn) 14%, transparent);
+  --ok-soft: color-mix(in srgb, var(--cd-ok) 13%, transparent); --err-soft: color-mix(in srgb, var(--cd-err) 12%, transparent);
+  --r-card: 16px; --r-in: 10px; --ease: cubic-bezier(.2, .8, .2, 1);
+}
+@container nn (min-width: 640px) { .nn-pad { padding: 0; } }
+.nn :where(h1, h2, h3, p, ul, ol) { margin: 0; padding: 0; list-style: none; }
+.nn :where(button) { font: inherit; color: inherit; cursor: pointer; }
+.nn :where(a) { color: inherit; text-decoration: none; }
+.nn :where(button, a, input):focus-visible { outline: 2px solid var(--cd-accent); outline-offset: 2px; }
+.nn .num { font-variant-numeric: tabular-nums; }
+
+/* ---- 見出しの帯: 題と Noesis の札・道具・タブ・検索 ---- */
+.nn-bar { display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "title tools" "tabs tabs" "search search"; align-items: center; gap: 4px 8px; margin-bottom: 10px; }
+.nn-title { grid-area: title; display: flex; align-items: center; gap: 10px; min-width: 0; }
+.nn-title h1 { font-size: 20px; font-weight: 700; letter-spacing: -.01em; }
+.nn-tools { grid-area: tools; display: flex; gap: 2px; }
+.nn-icon { width: 40px; height: 40px; display: grid; place-items: center; border-radius: 12px; border: 0; background: transparent; color: var(--cd-ink-2); transition: background 140ms var(--ease), color 140ms; }
+.nn-icon:hover { background: var(--cd-surface-2); color: var(--cd-ink); }
+.nn-icon:disabled { opacity: .5; }
+.nn-spin { animation: nn-spin .9s linear infinite; }
+.nn-tabs { grid-area: tabs; display: flex; gap: 2px; min-width: 0; overflow-x: auto; scrollbar-width: none; padding: 3px; border-radius: 12px; background: var(--cd-surface-2); }
+.nn-tabs::-webkit-scrollbar { display: none; }
+.nn-tabs button { flex: 1 0 auto; min-height: 34px; padding: 0 12px; border: 0; border-radius: 9px; background: transparent; font-size: 13px; font-weight: 600; color: var(--cd-ink-2); white-space: nowrap; display: inline-flex; align-items: center; justify-content: center; gap: 5px;
+  transition: background 180ms var(--ease), color 180ms, box-shadow 180ms; }
+.nn-tabs button[aria-selected="true"] { background: var(--cd-surface); color: var(--cd-ink); box-shadow: 0 1px 2px rgba(0, 0, 0, .12); }
+.nn-pip { min-width: 16px; height: 16px; padding: 0 4px; border-radius: 8px; background: var(--cd-warn); color: #1c1300; font-size: 10px; font-weight: 700; line-height: 16px; text-align: center; }
+.nn-search { grid-area: search; display: none; align-items: center; gap: 6px; height: 40px; padding: 0 6px 0 12px; border: 1px solid var(--cd-line); border-radius: 12px; background: var(--cd-surface); margin-top: 2px; }
+.nn-search:focus-within { border-color: var(--cd-accent); }
+.nn-search input { flex: 1 1 0; min-width: 0; height: 100%; border: 0; background: transparent; color: inherit; font-size: 16px; outline: none !important; }
+.nn-seg { display: inline-flex; flex: none; padding: 2px; border-radius: 9px; background: var(--cd-surface-2); }
+.nn-seg button { min-height: 28px; padding: 0 9px; border: 0; border-radius: 7px; background: transparent; font-size: 12px; font-weight: 600; color: var(--cd-ink-2); white-space: nowrap; }
+.nn-seg button[aria-pressed="true"] { background: var(--cd-surface); color: var(--cd-ink); box-shadow: 0 1px 2px rgba(0, 0, 0, .12); }
+.nn-x { flex: none; width: 30px; height: 30px; border-radius: 50%; border: 0; background: transparent; color: var(--cd-ink-3); font-size: 18px; line-height: 1; }
+.nn-bar[data-search="open"] .nn-search { display: flex; }
+@container nn (min-width: 860px) {
+  .nn-bar { grid-template-columns: auto minmax(0, 1fr) minmax(220px, 360px) auto; grid-template-areas: "title tabs search tools"; gap: 0 14px; margin-bottom: 14px; }
+  .nn-tabs { justify-self: start; } .nn-tabs button { flex: 0 0 auto; }
+  .nn-search { display: flex !important; margin: 0; } .nn-search input { font-size: 13px; }
+  .nn-searchbtn, .nn-x { display: none !important; }
+}
+@container nn (min-width: 640px) { .nn { padding: 16px; } }
+
+/* ---- Noesis の札（つながりの状態） ---- */
+.nn-chip { display: inline-flex; align-items: center; gap: 6px; min-height: 28px; max-width: 100%; padding: 0 10px 0 8px; border-radius: 999px; border: 1px solid var(--cd-line); background: var(--cd-surface); font-size: 11.5px; font-weight: 600; color: var(--cd-ink-2); white-space: nowrap; overflow: hidden; }
+.nn-chip span:last-child { overflow: hidden; text-overflow: ellipsis; }
+.nn-chip i { width: 8px; height: 8px; border-radius: 50%; background: var(--cd-idle); flex: none; }
+.nn-chip[data-state="ok"] i { background: var(--cd-ok); } .nn-chip[data-state="lagging"] i, .nn-chip[data-state="slow"] i, .nn-chip[data-state="unverified"] i { background: var(--cd-warn); }
+.nn-chip[data-state="down"] i { background: var(--cd-err); }
+.nn-chip[data-state="down"], .nn-chip[data-state="lagging"], .nn-chip[data-state="slow"] { border-color: color-mix(in srgb, var(--cd-warn) 55%, var(--cd-line)); color: var(--cd-ink); }
+.nn-band { display: flex; align-items: center; gap: 10px; padding: 9px 12px; margin-bottom: 10px; border-radius: var(--r-in); background: var(--warn-soft); border: 1px solid color-mix(in srgb, var(--cd-warn) 35%, transparent); font-size: 12px; animation: nn-rise 320ms var(--ease) both; }
+.nn-band[data-state="off"] { background: var(--cd-surface); border-color: var(--cd-line); color: var(--cd-ink-2); }
+.nn-band b { font-weight: 600; } .nn-band p { flex: 1 1 0; min-width: 0; }
+.nn-link { flex: none; color: var(--cd-accent-ink); font-weight: 600; font-size: 12px; min-height: 28px; display: inline-flex; align-items: center; background: none; border: 0; padding: 0; }
+.nn-rows { display: grid; gap: 8px; }
+.nn-row { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 2px 10px; align-items: center; padding: 10px 12px; border-radius: var(--r-in); background: var(--cd-surface-2); font-size: 13px; }
+.nn-row small { grid-column: 2 / -1; color: var(--cd-ink-3); font-size: 11.5px; }
+
+/* ---- カード（ホームと同じ 1 種類） ---- */
+.nn-card { background: var(--cd-surface); border: 1px solid var(--cd-line); border-radius: var(--r-card); padding: 14px; box-shadow: var(--cd-shadow); min-width: 0; animation: nn-rise 420ms var(--ease) both; animation-delay: calc(var(--i, 0) * 40ms); }
+.nn-h { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; min-height: 22px; }
+.nn-h h2 { font-size: 12px; font-weight: 600; color: var(--cd-ink-2); letter-spacing: .02em; }
+.nn-h .nn-link { margin-left: auto; }
+.nn-sec { margin-bottom: 14px; }
+.nn-tag { display: inline-flex; align-items: center; height: 20px; padding: 0 7px; border-radius: 6px; font-size: 10.5px; font-weight: 700; background: var(--cd-surface-2); color: var(--cd-ink-2); white-space: nowrap; flex: none; }
+.nn-tag.warn { background: var(--warn-soft); color: var(--cd-warn-ink); } .nn-tag.acc { background: var(--accent-soft); color: var(--cd-accent-ink); } .nn-tag.ok { background: var(--ok-soft); color: var(--cd-ok-ink); }
+.nn-muted { color: var(--cd-ink-3); font-size: 12px; }
+.nn-empty { padding: 28px 12px; text-align: center; color: var(--cd-ink-3); font-size: 13px; }
+.nn-skel { border-radius: var(--r-card); min-height: 120px; background: linear-gradient(100deg, var(--cd-surface-2) 40%, color-mix(in srgb, var(--cd-surface-2) 60%, var(--cd-surface)) 50%, var(--cd-surface-2) 60%); background-size: 200% 100%; animation: nn-shimmer 1.4s linear infinite; }
+
+/* 変化と食い違いの 1 行（今日の先頭）: 押すと「変化」へ */
+.nn-pulse { display: flex; align-items: center; gap: 10px; width: 100%; text-align: left; padding: 11px 14px; border-radius: var(--r-card); border: 1px solid var(--cd-line); background: linear-gradient(90deg, var(--accent-soft), transparent 60%), var(--cd-surface); box-shadow: var(--cd-shadow); margin-bottom: 12px; animation: nn-rise 360ms var(--ease) both; }
+.nn-pulse[data-warn="true"] { background: linear-gradient(90deg, var(--warn-soft), transparent 60%), var(--cd-surface); }
+.nn-pulse strong { font-size: 13px; font-weight: 600; flex: none; }
+.nn-pulse .nn-things { flex: 1 1 0; min-width: 0; display: flex; gap: 6px; overflow: hidden; mask-image: linear-gradient(90deg, #000 80%, transparent); }
+.nn-pulse svg { flex: none; color: var(--cd-ink-3); }
+.nn-thing { display: inline-flex; align-items: center; gap: 5px; min-height: 26px; max-width: 100%; padding: 0 9px; border-radius: 999px; border: 1px solid var(--cd-line); background: var(--cd-surface); font-size: 12px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex: none; }
+.nn-thing::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--c, var(--cd-idle)); flex: none; }
+button.nn-thing:hover { border-color: var(--cd-accent); }
+.nn-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+
+/* 今週の流れ: 携帯は横に 1 枚ずつ（指で送る）、広い入れ物は格子 */
+.nn-fields { display: flex; gap: 10px; overflow-x: auto; scroll-snap-type: x mandatory; scrollbar-width: none; margin: 0 -10px; padding: 0 10px 4px; scroll-padding: 0 10px; }
+.nn-fields::-webkit-scrollbar { display: none; }
+.nn-field { flex: 0 0 min(86%, 340px); scroll-snap-align: start; display: flex; flex-direction: column; gap: 8px; border-top: 3px solid var(--c, var(--cd-accent)); }
+.nn-field h3 { font-size: 14px; font-weight: 700; display: flex; align-items: center; gap: 8px; }
+.nn-flow { font-size: 12.5px; color: var(--cd-ink-2); display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }
+.nn-field[data-open="true"] .nn-flow { -webkit-line-clamp: unset; }
+.nn-heads { display: grid; gap: 2px; margin-top: 2px; }
+.nn-head { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0 8px; align-items: baseline; width: 100%; text-align: left; padding: 7px 8px; margin: 0 -8px; border: 0; border-radius: 8px; background: transparent; font-size: 13px; font-weight: 600; line-height: 1.4; transition: background 140ms; }
+.nn-head:hover { background: var(--cd-surface-2); }
+.nn-head small { color: var(--cd-ink-3); font-size: 11px; font-weight: 500; white-space: nowrap; }
+/* 広い入れ物: 格子。最初は 3 分野だけ（放送局が下へ押し出されない）。残りは「ほかの分野」で開く。携帯は横に送るので全部 */
+.nn-more { display: none; margin-top: 8px; }
+@container nn (min-width: 760px) {
+  .nn-fields { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); overflow: visible; margin: 0; padding: 0; } .nn-field { flex: none; }
+  .nn-fields[data-all="false"] .nn-field:nth-child(n + 4) { display: none; }
+  .nn-more { display: inline-flex; }
+}
+
+/* ---- 変化と食い違い ---- */
+.nn-stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin-bottom: 12px; }
+.nn-stat { padding: 10px 12px; border-radius: var(--r-in); background: var(--cd-surface); border: 1px solid var(--cd-line); }
+.nn-stat b { display: block; font-size: 20px; font-weight: 700; line-height: 1.2; font-variant-numeric: tabular-nums; } .nn-stat span { font-size: 11px; color: var(--cd-ink-3); }
+.nn-stat[data-warn="true"] { border-color: color-mix(in srgb, var(--cd-warn) 50%, var(--cd-line)); background: var(--warn-soft); }
+.nn-watch { display: grid; gap: 10px; }
+@container nn (min-width: 860px) { .nn-watch { grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; } }
+.nn-wt { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; min-width: 0; }
+.nn-wt h3 { font-size: 15px; font-weight: 700; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.nn-wt .nn-link { margin-left: auto; }
+.nn-conf { padding: 9px 11px; border-radius: var(--r-in); background: var(--warn-soft); border: 1px solid color-mix(in srgb, var(--cd-warn) 30%, transparent); margin-bottom: 8px; }
+.nn-conf h4 { margin: 0 0 6px; font-size: 12px; font-weight: 700; display: flex; align-items: center; gap: 6px; }
+.nn-vs { display: grid; gap: 4px; }
+.nn-vs li { display: grid; grid-template-columns: minmax(64px, auto) minmax(0, 1fr); gap: 0 10px; align-items: baseline; font-size: 12px; }
+.nn-vs b { font-size: 14px; font-weight: 700; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; } .nn-vs span { color: var(--cd-ink-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.nn-lines { display: grid; gap: 6px; }
+.nn-lines li { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 0 8px; align-items: baseline; font-size: 12.5px; }
+.nn-lines time { color: var(--cd-ink-3); font-size: 11px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.nn-quiet summary { cursor: pointer; font-size: 12px; color: var(--cd-ink-2); padding: 8px 2px; }
+
+/* ---- 検索の結果（出どころの札） ---- */
+.nn-results { display: grid; gap: 8px; }
+.nn-res { display: grid; gap: 4px; width: 100%; text-align: left; padding: 12px 14px; border-radius: var(--r-card); border: 1px solid var(--cd-line); background: var(--cd-surface); transition: border-color 140ms, transform 140ms var(--ease); animation: nn-rise 320ms var(--ease) both; animation-delay: calc(min(var(--i, 0), 8) * 30ms); }
+.nn-res:hover { border-color: var(--cd-accent); }
+.nn-res:active { transform: scale(.995); }
+.nn-res-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 11px; color: var(--cd-ink-3); }
+.nn-res h3 { font-size: 14px; font-weight: 600; line-height: 1.4; overflow-wrap: anywhere; }
+.nn-res p { font-size: 12.5px; color: var(--cd-ink-2); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.nn-origin { display: inline-flex; align-items: center; gap: 4px; height: 20px; padding: 0 7px; border-radius: 6px; font-size: 10.5px; font-weight: 700; border: 1px solid var(--cd-line); color: var(--cd-ink-2); white-space: nowrap; }
+.nn-origin::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--cd-accent); }
+.nn-origin[data-from="local"]::before { background: var(--cd-ok); }
+
+/* ---- 地図 ---- */
+.nn-map { position: relative; border-radius: var(--r-card); overflow: hidden; border: 1px solid var(--cd-line); background: #f3f4f8; height: max(380px, calc(var(--cd-app-height, 100dvh) - 196px)); animation: nn-rise 360ms var(--ease) both; }
+:root.dark .nn-map, .dark .nn-map { background: #0b0b1e; }
+@container nn (min-width: 860px) { .nn-map { height: max(460px, calc(var(--cd-app-height, 100dvh) - 150px)); } }
+.nn-map-stage { position: absolute; inset: 0; touch-action: none; cursor: grab; user-select: none; -webkit-user-select: none; }
+.nn-map-stage canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+.nn-map-top { position: absolute; left: 8px; right: 8px; top: 8px; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; pointer-events: none; z-index: 2; }
+.nn-map-top > * { pointer-events: auto; }
+.nn-glass { background: color-mix(in srgb, var(--cd-surface) 82%, transparent); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); border: 1px solid var(--cd-line); box-shadow: 0 4px 16px -8px rgba(0, 0, 0, .35); }
+.nn-map-top .nn-seg { border-radius: 11px; padding: 3px; } .nn-map-top .nn-seg button { min-height: 30px; }
+.nn-map-find { display: flex; align-items: center; gap: 6px; height: 36px; padding: 0 10px; border-radius: 11px; flex: 1 1 130px; max-width: 260px; min-width: 0; color: var(--cd-ink-3); }
+.nn-map-find input { flex: 1 1 0; min-width: 0; border: 0; background: transparent; color: var(--cd-ink); font-size: 16px; outline: none !important; }
+@container nn (min-width: 860px) { .nn-map-find input { font-size: 13px; } }
+.nn-map-zoom { position: absolute; right: 8px; bottom: 8px; display: grid; gap: 4px; z-index: 2; }
+.nn-map-zoom button { width: 40px; height: 40px; display: grid; place-items: center; border-radius: 12px; border: 1px solid var(--cd-line); background: color-mix(in srgb, var(--cd-surface) 86%, transparent); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); font-size: 18px; color: var(--cd-ink); }
+.nn-map-note { position: absolute; left: 10px; bottom: 10px; z-index: 1; font-size: 11px; color: var(--cd-ink-3); pointer-events: none; max-width: calc(100% - 70px); }
+.nn-map-pick { position: absolute; left: 8px; right: 56px; bottom: 8px; z-index: 3; padding: 11px 12px; border-radius: 14px; display: grid; gap: 8px; animation: nn-up 260ms var(--ease) both; max-width: 420px; }
+.nn-map-pick h3 { font-size: 15px; font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.nn-map-pick .nn-acts { display: flex; flex-wrap: wrap; gap: 6px; }
+.nn-btn { display: inline-flex; align-items: center; justify-content: center; gap: 5px; min-height: 36px; padding: 0 13px; border-radius: 10px; border: 1px solid var(--cd-line); background: var(--cd-surface); font-size: 12.5px; font-weight: 600; white-space: nowrap; }
+.nn-btn.pri { background: var(--cd-accent); border-color: transparent; color: #fff; }
+.nn-btn:hover { border-color: var(--cd-accent); }
+.nn-map-state { position: absolute; inset: 0; display: grid; place-items: center; text-align: center; padding: 24px; color: var(--cd-ink-2); font-size: 13px; z-index: 1; }
+
+/* ---- 記事・物の板 ---- */
+.nn-sheet { display: grid; gap: 14px; padding-bottom: 8px; font-size: 14px; line-height: 1.65; color: var(--cd-ink); }
+.nn-sheet :where(h3, h4, p, ul) { margin: 0; padding: 0; list-style: none; }
+.nn-sheet h3 { font-size: 18px; font-weight: 700; line-height: 1.4; overflow-wrap: anywhere; }
+.nn-sheet h4 { font-size: 11.5px; font-weight: 600; color: var(--cd-ink-3); letter-spacing: .03em; margin-bottom: 6px; }
+.nn-sheet .nn-orig { font-size: 12.5px; color: var(--cd-ink-3); overflow-wrap: anywhere; }
+.nn-sheet .nn-body { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 14px; }
+.nn-sheet .nn-gist { padding: 11px 13px; border-radius: 12px; background: var(--accent-soft, color-mix(in srgb, var(--cd-accent) 14%, transparent)); font-size: 14px; }
+.nn-sheet .nn-acts { display: flex; flex-wrap: wrap; gap: 8px; }
+.nn-sheet .nn-seg { justify-self: start; }
+.nn-sheet .nn-tl { display: grid; gap: 2px; }
+.nn-sheet .nn-tl button { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0 10px; width: 100%; text-align: left; padding: 8px; margin: 0 -8px; border: 0; border-radius: 8px; background: transparent; font-size: 13.5px; font-weight: 500; color: inherit; cursor: pointer; }
+.nn-sheet .nn-tl button:hover { background: var(--cd-surface-2); }
+.nn-sheet .nn-tl small { color: var(--cd-ink-3); font-size: 11px; white-space: nowrap; }
+.nn-sheet .nn-list { display: grid; gap: 6px; font-size: 13.5px; } .nn-sheet .nn-list li { padding-left: 12px; position: relative; } .nn-sheet .nn-list li::before { content: ""; position: absolute; left: 0; top: .7em; width: 4px; height: 4px; border-radius: 50%; background: var(--cd-ink-3); }
+.nn-sheet button.nn-thing, .nn-sheet .nn-btn, .nn-sheet .nn-seg button { font: inherit; font-size: 12.5px; color: inherit; cursor: pointer; }
+.nn-sheet .nn-seg button { font-size: 12px; font-weight: 600; color: var(--cd-ink-2); } .nn-sheet .nn-seg button[aria-pressed="true"] { color: var(--cd-ink); }
+
+/* 放送局の区画（今日の下）と、新着の一覧に入ってきた記事の動き */
+.nn-legacy { margin-top: 4px; }
+.nn .nw-card.nn-enter { animation: nn-enter 520ms var(--ease) both; }
+.nn .nw-noesis { border: 1px solid var(--nw-line); background: transparent; border-radius: 999px; min-height: 30px; padding: 0 10px; font-size: .72rem; font-weight: 700; display: inline-flex; align-items: center; gap: 5px; }
+.nn .nw-noesis::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--nw-accent); }
+
+@keyframes nn-rise { from { opacity: 0; transform: translateY(8px); } }
+@keyframes nn-up { from { opacity: 0; transform: translateY(14px); } }
+@keyframes nn-enter { from { opacity: 0; transform: translateY(-10px) scale(.985); } }
+@keyframes nn-spin { to { transform: rotate(360deg); } }
+@keyframes nn-shimmer { to { background-position: -200% 0; } }
+@media (prefers-reduced-motion: reduce) { .nn *, .nn-sheet * { animation: none !important; transition: none !important; } }
+:root[data-motion="reduce"] .nn *, .cd-calm .nn * { animation: none !important; }
+/* 今日の要点（ダイジェスト）は放送局と同じ見た目の小さな区画として、Noesis の今週の流れより前に置く。中身が無いときは場所を取らない */
+.nn .nn-digest { margin: 0 0 12px; }
+.nn .nn-digest:empty { display: none; }
+.nn .nn-digest .nw-digests { margin-bottom: 0; }
