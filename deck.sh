@@ -20,6 +20,7 @@
 #   ./deck.sh tests run [--suite backend|e2e|all] [--timeout 分] [-- 試験の引数]  囲い（scope）・上限・ポート・掃除つきで流して台帳へ記録（sweep|report|suites|failures|triage|quarantine|fixed|status|gate もある。`--base` は main を流す）
 #   ./deck.sh test-catalog テストの目録 docs/test-catalog.md を作り直す（手書きの説明は残る。venv は作らない）
 #   ./deck.sh tests catalog|dupes|orphans|coverage 試験の目録（目的・評価・対象）の一覧・重複の候補・対象の消えた試験・機能との対応
+#   ./deck.sh bench search [--entry …] [--type …] [--save 名前] [--compare 名前] [--gold FILE] [--list]  検索の評価の物差し。全部の検索の入口を同じ問い・同じ指標で測る（本番の実データを読むだけ・書かない。結果は ~/ControlDeck-評価/bench/）
 #   ./deck.sh route-map   情報の伝達ルートの地図 docs/ROUTE-MAP.md を backend/app/route_map.py から作り直す（手で編集しない）
 #   ./deck.sh feature-map  機能の地図 docs/FEATURE-MAP.md を backend/app/feature_map.py とコードから作り直す（手で編集しない。--check でずれの検査）
 #   ./deck.sh route-verify  ルートマップの妥当性検証（地図がコードの実際と合っているか。既知の不合格は route_verify.KNOWN_GAPS。新しい不合格で終了コード 1）
@@ -768,6 +769,20 @@ cmd_test_catalog() {
   run_dev_tool app.maintenance.test_catalog "$@"
 }
 
+# 検索の評価の物差し（backend/tests/bench/search_bench.py）。本番の実データを読むだけで測る。
+# 設定は CONTROL_DECK_CONFIG（本番を向けた設定）、python は BENCH_PYTHON（既定はこの clone の venv）。結果の置き場は BENCH_OUT。
+cmd_bench() {
+  check_root
+  local what="${1:-}"; [[ -n "$what" ]] && shift
+  case "$what" in
+    search)
+      local py="${BENCH_PYTHON:-$VENV/bin/python}"
+      [[ -x "$py" ]] || die "python が見つかりません（BENCH_PYTHON か .venv）"
+      PYTHONPATH="$REPO_ROOT/backend${PYTHONPATH:+:$PYTHONPATH}" exec "$py" "$REPO_ROOT/backend/tests/bench/search_bench.py" "$@" ;;
+    *) die "使い方: ./deck.sh bench search [--entry …] [--type …] [--save 名前] [--compare 名前] [--gold FILE] [--list]" ;;
+  esac
+}
+
 cmd_route_map() {
   check_root
   run_dev_tool app.route_map "$@"
@@ -1057,6 +1072,7 @@ case "${1:-start}" in
   sandbox) shift; cmd_sandbox "$@" ;;
   tests)   shift; cmd_tests "$@" ;;
   test-catalog) shift; cmd_test_catalog "$@" ;;
+  bench) shift; cmd_bench "$@" ;;
   route-map) shift; cmd_route_map "$@" ;;
   feature-map) shift; cmd_feature_map "$@" ;;
   route-verify) shift; cmd_route_verify "$@" ;;
