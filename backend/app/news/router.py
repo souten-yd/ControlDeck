@@ -16,7 +16,7 @@ from app.audit import service as audit
 from app.database import get_db
 from app.models import User
 from app.news import channels as channels_mod
-from app.news import hub_discovery, hub_jobs, hub_link, hub_route, hub_sync
+from app.news import hub_discovery, hub_jobs, hub_link, hub_route, hub_sync, noesis_view
 from app.news import feedgen, fetchlog, probe, sourcemgr, cpu_llm, digest, home, imagegen, llm, prefs, prep, presets, profile, rag, reader, service, sources, store
 from app.news import settings as news_settings
 from app.news.db import NewsItem
@@ -691,3 +691,51 @@ async def hub_jobs_now(user: User = HUB_MANAGE):
     """いま仕事を借りて処理する（設定の「借りる種類」・件数のとおり）。"""
     result = await hub_jobs.run_once()
     return {"result": result, "status": await asyncio.to_thread(_hub_status)}
+
+
+# ---- Noesis の窓（News の画面が Noesis の中身を読む。読むだけ・公開の区分だけ。app/news/noesis_view.py） ----
+
+@router.get("/noesis/status")
+def noesis_status(user: User = Depends(get_current_user)):
+    """News の見出しの札: Noesis とつながっているか・どこから読んでいるか・写しの遅れ（通信しない。トークン・鍵は含まない）。"""
+    return noesis_view.status()
+
+
+@router.get("/noesis/today")
+def noesis_today(user: User = Depends(get_current_user)):
+    """分野ごとの「今週の流れ」とトップのカード（Noesis のニュースステーション）。読めないときは ok=false と理由。"""
+    return noesis_view.guard(noesis_view.today)
+
+
+@router.get("/noesis/watch")
+def noesis_watch_view(user: User = HUB_MANAGE):
+    """見張りの物の変化と食い違い（見張りの一覧を引くので管理の権限。通知には名前を載せないので、中身はここで読む）。"""
+    return noesis_view.guard(noesis_view.watch)
+
+
+@router.get("/noesis/items/{article_id}")
+def noesis_item(article_id: int, user: User = Depends(get_current_user)):
+    """Noesis の記事 1 件（訳・原文・要点・関係する物・出来事）。"""
+    return noesis_view.guard(noesis_view.item, article_id)
+
+
+@router.get("/noesis/things/{entity_id}")
+def noesis_thing(entity_id: int, user: User = Depends(get_current_user)):
+    """Noesis の物 1 件（定義・関係・主張・数値・最近の記事）。"""
+    return noesis_view.guard(noesis_view.thing, entity_id)
+
+
+@router.get("/noesis/search")
+def noesis_search_view(q: str = Query(min_length=1, max_length=200), limit: int = Query(24, ge=1, le=40), user: User = Depends(get_current_user)):
+    """Noesis を探す（道具 noesis_search と同じ道）。行ごとに出どころ（どの Noesis か）と種類の札。"""
+    return noesis_view.guard(noesis_view.search, q, limit)
+
+
+@router.get("/noesis/map")
+def noesis_map(request: Request, user: User = Depends(get_current_user)):
+    """Noesis の知識の地図（点・線は Noesis の応答のまま＝間引かない）。gzip と ETag（同じなら 304）で軽く返す。"""
+    try:
+        code, body, headers = noesis_view.map_overview(request.headers.get("if-none-match", ""), "gzip" in request.headers.get("accept-encoding", "").lower())
+    except noesis_view.Unavailable as exc:
+        return {"ok": False, "reason": exc.reason, "message": exc.message}
+    return Response(content=body, status_code=code, media_type="application/json", headers=headers)
