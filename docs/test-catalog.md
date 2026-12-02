@@ -3,8 +3,8 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 368 ファイル、4022 テスト（目的の未記入 7 ファイル）
-- E2E: 175 spec、435 テスト
+- backend: 369 ファイル、4034 テスト（目的の未記入 7 ファイル）
+- E2E: 176 spec、436 テスト
 
 ## backend（backend/tests）
 
@@ -4552,6 +4552,23 @@
 - `test_helper_accepts_enable_disable_and_rejects_unknown` — 補助が enable/disable を受け付け、一覧に無い id・不正な action を断る（subprocess はモック）。
 - `test_isolated_instance_never_touches_the_machine_service` — 検証用インスタンスは機械の xrdp を操作しない。
 
+### backend/tests/test_research_evidence.py
+
+目的: 調査の結果を根拠の資料ごと知識の DB へ入れる（knowledge/research.py）の試験。 目的: (1) 調査と根拠は intake を通り、判定シートの行（c-research-bound・c-conversation）が扱いを決める。 (2) 守る資料・守る会話に結び付いた調査と、その根拠の Web ページは機密・手元の LLM だけで外へ出ない（MCP も返さない）。 (3) 同じ Web ページを何度調べても重ねて作らない・知識の中の文書は新しく作らず ref で結ぶ。 (4) 答えの文の印（[R1]）から根拠の本文のどこに拠るかが meta に残る。(5) 逆引き（この資料を根拠にした調査）・MCP の道具・設定・会話の終わりの自動保存。 評価: 隔離した data に直接入れ、関数と API の結果を確かめる（外への取得はしない）。 対象: feature:knowledge, file:backend/app/knowledge/research.py 根拠: 2026-12-02 利用者「AI アシスタントなどでも調査した結果は、その根拠となる資料含めてデータベースに格納し、根拠資料として参照できるようにすること」。
+
+- `test_save_goes_through_intake_and_links_claims_to_evidence`
+- `test_same_page_is_not_created_twice_and_same_question_replaces`
+- `test_existing_knowledge_document_is_linked_by_ref_not_copied`
+- `test_protected_context_stays_local_and_is_not_returned_to_cloud`
+- `test_policy_sheet_rows_decide_research_and_web_source`
+- `test_evidence_validation`
+- `test_library_lists_research_with_counts`
+- `test_mcp_tools_save_and_get`
+- `test_from_chat_auto_save_and_setting`
+- `test_api_endpoints`
+- `test_claim_verdict_container_and_save`
+- `test_cross_search_finds_research_by_its_after_write_index` — 串刺し検索（unified_search）: 調査は intake.write の after_write で索引に入り、種類 research の行として出る。
+
 ### backend/tests/test_research_forums.py
 
 目的: 調査の道具の新しい入口（Reddit の OAuth・Discourse 系のフォーラム・Stack Exchange）と、設定 → API キーの「調査」群のテスト （HTTP はすべてモック。外へは通信しない）。 目的と根拠: 2026-11-23 利用者「Reddit の API を登録するところを作って、入っていたらそれを使って検索できるように。XDA や他の技術的に有望な フォーラムも検索したい」。2026-11-22 の実測で Reddit の未認証の JSON・RSS は拒否された。守ること: キーがあれば OAuth を先に使いトークンを 使い回す・キーが無い／失敗なら今の経路へ・403 は「承認が要る可能性」と平易に言う・キーの値を応答・例外・ログ・監査に出さない・ ドメインは形だけ許す（localhost・IP は断る）・秘密の会話は外へ出ない・Stack Exchange は site 名に直してキーを付ける。
@@ -6444,6 +6461,12 @@
 - 文書: 構造が未取得なら、編集権限で『取り出して見比べる』の入口が出て、押すと見比べが現れる
 - 評価用: 本物の特許・規格の応答で見比べの画面を撮る
 
+### frontend/e2e/knowledge-research.spec.ts
+
+目的: 調査と根拠（Knowledge › 資料 › 調査）: 調査を入れる → 一覧に出る → 詳細で答え・主張ごとの根拠・根拠の資料 → 根拠の資料から「この資料を根拠にした調査」。 目的（利用者 2026-12-02「AI アシスタントなどでも調査した結果は、その根拠となる資料含めてデータベースに格納し、根拠資料として参照できるように」）: - 入れ方は本物の API（POST /knowledge/research。AI アシスタントの会話の終わり・MCP の research_save も同じ関数）。差し替えなし。 - 一覧の「調査」に問い・根拠の件数が出る。詳細は答え・主張と根拠（本文のどこに拠るか）・根拠の資料の一覧。 - 根拠の資料（Web ページの文書）を開くと、逆引きで調査へ戻れる。PC 幅と 390px で横にはみ出さない。 写真は環境変数 RESEARCH_PHOTO_DIR があれば撮る。 対象: feature:knowledge, file:frontend/src/features/knowledge/library/ResearchView.tsx */
+
+- 調査: 入れる → 一覧 → 答えと根拠 → 根拠から逆引き（${width}px）
+
 ### frontend/e2e/knowledge-search.spec.ts
 
 目的: Knowledge › 探す: 何も探していないときの入口・探している間・結果・0 件・エラーの見せ方。タブは「探す」と「資料」の 2 つ。 2026-12-02 の整理（利用者「さがす、知識の管理とか規格とか特許とかあるけど機能被ってるのあるんじゃないか。整理して」）: 4 タブ（探す・知識の横断・資料の管理・規格）→ 2 タブ。言葉で探す窓は「探す」だけで、知識（旧「知識の横断」）も同じ窓の種類の 1 つ。 規格の登録は「資料 → 規格」の ＋。古い URL（?tab=cross・?tab=standards・?tab=collections）は新しい場所へ移る。 同じ公報の 2 つの文書（公開のページと手元の PDF）は「資料」の一覧で 1 行（本物の API の確かめは backend の test_knowledge_library.py）。 知識の比べる台は knowledge-essence-cross.spec.ts、規格の登録は knowledge.spec.ts が本物の API で見ている。 目的: 何も探していないときに「何も無い画面」にならず、入口（例の問い・分野ごとの件数・新しく入った資料・最近の検索）が 出ること。例の問いを押すとその言葉で探すこと（番号は手元に実在する番号へ差し替わる）。種類のタブに当たった件数が出て、 結果に種類ごとの要点（特許: 番号・出願人・要約／規格: 発行元・番号・版・状態／ニュース）と、当たった所の抜粋の強調が出ること。 探している間・0 件・エラーがそれぞれ別の表示になること。検索のボタンが窓の中に収まり、周りと同じ高さであること （大きな丸いボタンにしない）。390・320・1280px、ライトとダークで横にはみ出さないこと。 評価: 資料の一覧（GET /knowledge/documents）と検索（POST /knowledge/find）の応答を約束の形で差し替えて画面を確かめる。 本物の検索を通す道は knowledge.spec.ts（規格を登録して番号で探す）が見ている。 評価用: KSEARCH_PHOTO_DIR を渡したとき、各状態の写真をそこへ撮る。 対象: feature:knowledge, api:POST /api/v1/knowledge/find, api:GET /api/v1/knowledge/documents, file:frontend/src/features/knowledge/search/SearchHome.tsx, file:frontend/src/api/searchApi.ts 根拠: 2026-12-02 利用者（iPhone の写真）「なんかレイアウトが杜撰。いい感じに見直して」「この状態だと、何も出てこないのが おかしいように見える」「丸がデカすぎ」。 */
@@ -7184,7 +7207,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 543・試験 4457・目的の未記入 2（ラベル無しの従来の説明 167・対象を書いていない 383）
+- 試験ファイル 545・試験 4470・目的の未記入 2（ラベル無しの従来の説明 168・対象を書いていない 383）
 - 対象が消えた試験（統廃合の候補）: 8 件
 
   - `backend/tests/test_commander_teams.py`: `api:GET /commander/teams`（api の一覧に無い（消えた・改名した））
@@ -7212,7 +7235,7 @@
 | `files` | 2 | 5 |
 | `github` | 0 | 1 |
 | `hardware-tuning` | 1 | 6 |
-| `knowledge` | 6 | 46 |
+| `knowledge` | 8 | 46 |
 | `llm-gateway` | 3 | 6 |
 | `logs` | 2 | 0 |
 | `memory` | 0 | 0 |
