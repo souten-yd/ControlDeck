@@ -12,6 +12,7 @@ from typing import Annotated, Any, Literal
 from urllib.parse import urlsplit
 
 import httpx
+from app.http_tls import shared_ssl_context
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -129,7 +130,7 @@ async def fetch_result(target: dict[str, str], body: RetrievalRequest) -> dict[s
         path = "/rerank"
         payload = {"model": target["alias"], "query": body.query, "documents": body.inputs, "top_n": len(body.inputs)}
     started = time.monotonic()
-    async with httpx.AsyncClient(timeout=120, trust_env=False, follow_redirects=False) as client:
+    async with httpx.AsyncClient(verify=shared_ssl_context(), timeout=120, trust_env=False, follow_redirects=False) as client:
         async with client.stream("POST", target["base"] + path, json=payload) as response:
             response.raise_for_status()
             content = bytearray()

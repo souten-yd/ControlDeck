@@ -228,13 +228,14 @@ def review(paths: list[Path], spec: str = "", *, client=None, max_images: int = 
            allow_load: bool = True) -> ReviewResult:
     """画像を見させる。モデルが無ければ未実施。答えが読めなければ ReviewError。"""
     import httpx
+    from app.http_tls import shared_ssl_context
 
     if (client is None and os.environ.get("CONTROL_DECK_SANDBOX") and not os.environ.get(GATEWAY_ENV)
             and not os.environ.get("OPENAI_BASE_URL")):
         # ローカル LLM を借りない作業場: 画像を読めるモデルへ届く口が無い（不合格にはしない）
         return ReviewResult("skipped", NO_RELAY_MESSAGE)
     owned = client is None
-    client = client or httpx.Client(timeout=TIMEOUT_SECONDS)
+    client = client or httpx.Client(verify=shared_ssl_context(), timeout=TIMEOUT_SECONDS)
     try:
         try:
             models = pick_models(list_entries(client), allow_load=allow_load)

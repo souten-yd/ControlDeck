@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 352 ファイル、3824 テスト（目的の未記入 7 ファイル）
+- backend: 353 ファイル、3830 テスト（目的の未記入 7 ファイル）
 - E2E: 166 spec、409 テスト
 
 ## backend（backend/tests）
@@ -3977,6 +3977,17 @@
 - `test_pages_are_placed_in_the_project_once`
 - `test_links_in_the_project_are_not_followed` — プロジェクトはモデルが書ける。リンクを置かれても箱の外へ書かない。
 
+### backend/tests/test_perf_diag_fixes.py
+
+目的: 目的: 本番の診断（2026-12-02 v0.257）で見つかった遅さ・詰まりの直しが効いていること。 評価: ① 診断の概要が journalctl（直列 20 秒）を待たない ② Home の cloud の節が外への問い合わせを待たない ③ Add-on の読みが SSL の文脈を作り直さない ④ optimize_db が書き込みと重なっても失敗にしない ⑤ 「載せ替え」に順番待ちを混ぜない。 対象: feature:diagnostics, feature:llm-gateway, file:backend/app/resources/addon_provider.py
+
+- `test_journal_summary_does_not_block_and_serves_stale`
+- `test_home_cloud_does_not_wait_for_model_list`
+- `test_addon_provider_reuses_ssl_context`
+- `test_no_unshared_ssl_client_left_in_backend`
+- `test_optimize_db_retries_then_skips_instead_of_failing`
+- `test_swapped_does_not_count_queue_wait`
+
 ### backend/tests/test_playwright_browsers_feature.py
 
 目的: 機能と拡張: Playwright のブラウザ（3 つの版・別々の置き場）と、OS のパッケージ（apt）の案内の項目。 目的: - E2E（frontend）・本体の Python・Playwright MCP が別々の置き場を使い、箱から見えること（同じ置き場だと、版の違う `playwright install` が互いのブラウザを消す。2026-11-23 に MCP で `install ffmpeg` したら E2E の chromium-1228 などが消えた）。 - 状態は置き場の中身と、その版が求める revision（browsers.json）の比較で決まり、足りないものが分かること。 - 導入は argv（shell なし）で、版ごとに別の PLAYWRIGHT_BROWSERS_PATH で走り、MCP が未導入なら飛ばすこと。実際には走らせない（run はモック）。 - apt のパッケージは sudo が要るのでボタンでは入れず、足りないものだけのコマンドをコピーさせること。エラーの文が項目を案内すること。 根拠: 2026-11-23 利用者「設定の機能の追加のところに導入ボタンを」「追加で入れないといけないものについては機能と拡張に導入ボタンを付けること」。
@@ -6835,7 +6846,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 518・試験 4233・目的の未記入 2（ラベル無しの従来の説明 158・対象を書いていない 372）
+- 試験ファイル 519・試験 4239・目的の未記入 2（ラベル無しの従来の説明 158・対象を書いていない 372）
 - 対象が消えた試験（統廃合の候補）: 0 件
 
 
@@ -6844,22 +6855,22 @@
 | 機能 | 宣言 | 推定 |
 |---|---|---|
 | `addons` | 25 | 12 |
-| `ai-resources` | 9 | 10 |
+| `ai-resources` | 9 | 11 |
 | `alerts` | 2 | 9 |
 | `app-studio` | 4 | 1 |
 | `apps` | 8 | 5 |
 | `assistant` | 5 | 40 |
 | `auth-access` | 16 | 44 |
-| `diagnostics` | 2 | 12 |
+| `diagnostics` | 3 | 12 |
 | `features-registry` | 10 | 17 |
 | `files` | 2 | 5 |
 | `github` | 0 | 1 |
 | `hardware-tuning` | 1 | 6 |
 | `knowledge` | 1 | 34 |
-| `llm-gateway` | 2 | 6 |
+| `llm-gateway` | 3 | 6 |
 | `logs` | 2 | 0 |
 | `memory` | 0 | 0 |
-| `models` | 13 | 81 |
+| `models` | 13 | 82 |
 | `news` | 0 | 23 |
 | `nexarch` | 0 | 29 |
 | `opencode` | 3 | 28 |
@@ -6868,7 +6879,7 @@
 | `project-lab` | 5 | 15 |
 | `remote` | 1 | 3 |
 | `route-map` | 0 | 1 |
-| `self-update` | 4 | 87 |
+| `self-update` | 4 | 88 |
 | `settings` | 2 | 11 |
 | `shell` | 3 | 0 |
 | `skills` | 1 | 7 |

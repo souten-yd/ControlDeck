@@ -10,6 +10,7 @@ from typing import Any
 from urllib.parse import unquote, urlsplit
 
 import httpx
+from app.http_tls import shared_ssl_context
 from jsonschema import Draft202012Validator, SchemaError, ValidationError
 
 from app.addon_runtime import grants as runtime_grants
@@ -65,7 +66,7 @@ class AddonExecutionError(RuntimeError):
 
 
 def _client(timeout: float) -> httpx.AsyncClient:
-    return httpx.AsyncClient(timeout=timeout, follow_redirects=False)
+    return httpx.AsyncClient(verify=shared_ssl_context(), timeout=timeout, follow_redirects=False)
 
 
 # Add-on が名乗った失敗の理由。呼び出し側が自分で直せるものだけを通す。

@@ -22,6 +22,7 @@ from pathlib import Path
 from typing import Any
 
 import httpx
+from app.http_tls import shared_ssl_context
 
 from app.config import data_dir
 from app.models_mgmt import strata, strata_catalog
@@ -344,7 +345,7 @@ def _validate_model_path(value: str) -> str:
 
 def _api_ready(port: int) -> bool:
     try:
-        with httpx.Client(timeout=5, trust_env=False) as client:
+        with httpx.Client(verify=shared_ssl_context(), timeout=5, trust_env=False) as client:
             response = client.get(f"http://127.0.0.1:{port}/health")
             response.raise_for_status()
             status = response.json()
@@ -591,7 +592,7 @@ def apply_thinking(alias: str) -> bool:
     if not cfg or cfg.get("family") in NO_THINKING_FAMILIES:
         return False
     try:
-        with httpx.Client(timeout=10, trust_env=False) as client:
+        with httpx.Client(verify=shared_ssl_context(), timeout=10, trust_env=False) as client:
             res = client.post(f"http://127.0.0.1:{cfg['port']}/settings",
                               json={"defaults": thinking_defaults(cfg)})
             return res.status_code == 200
@@ -664,7 +665,7 @@ async def health(alias: str) -> dict:
     try:
         if not (await asyncio.to_thread(get_instance, alias))["loaded"]:
             return {"ok": False, "status_code": None}
-        async with httpx.AsyncClient(timeout=3, trust_env=False) as client:
+        async with httpx.AsyncClient(verify=shared_ssl_context(), timeout=3, trust_env=False) as client:
             res = await client.get(f"http://127.0.0.1:{cfg['port']}/health")
             if res.status_code != 200:
                 return {"ok": False, "status_code": res.status_code}

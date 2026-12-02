@@ -24,6 +24,7 @@ from contextlib import suppress
 from pathlib import Path
 
 import httpx
+from app.http_tls import shared_ssl_context
 
 from app.config import data_dir
 from app.models_mgmt import release_assets
@@ -1280,7 +1281,7 @@ def save_prompt_state(alias: str) -> int:
     saved: list[dict] = []
     total = 0
     try:
-        with httpx.Client(timeout=30) as client:
+        with httpx.Client(verify=shared_ssl_context(), timeout=30) as client:
             slots = client.get(f"{base}/slots").json()
             if not isinstance(slots, list):
                 return 0
@@ -1348,7 +1349,7 @@ async def restore_prompt_state(alias: str) -> int:
     base = f"http://127.0.0.1:{inst.get('port', 8080)}"
     restored = 0
     try:
-        async with httpx.AsyncClient(timeout=120) as client:
+        async with httpx.AsyncClient(verify=shared_ssl_context(), timeout=120) as client:
             for entry in meta.get("slots", []):
                 answer = await client.post(
                     f"{base}/slots/{int(entry['slot'])}?action=restore",
@@ -1721,7 +1722,7 @@ async def health(alias: str | None = None) -> dict:
         return {"ok": False, "status_code": None}
     url = f"http://127.0.0.1:{inst.get('port', 8080)}/health"
     try:
-        async with httpx.AsyncClient(timeout=3) as client:
+        async with httpx.AsyncClient(verify=shared_ssl_context(), timeout=3) as client:
             r = await client.get(url)
         return {"ok": r.status_code == 200, "status_code": r.status_code}
     except httpx.HTTPError:
@@ -2268,7 +2269,7 @@ async def endpoint_capacity(port: int) -> dict:
     }
     base = f"http://127.0.0.1:{int(port)}"
     try:
-        async with httpx.AsyncClient(timeout=3) as client:
+        async with httpx.AsyncClient(verify=shared_ssl_context(), timeout=3) as client:
             slots_response = await client.get(f"{base}/slots")
             slots = slots_response.json()
             if not isinstance(slots, list) or not slots:

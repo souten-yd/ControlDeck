@@ -383,7 +383,7 @@ async def show(model: str) -> dict:
 
 
 async def delete(model: str) -> None:
-    async with httpx.AsyncClient(timeout=30) as client:
+    async with httpx.AsyncClient(verify=shared_ssl_context(), timeout=30) as client:
         r = await client.request("DELETE", base_url() + "/api/delete", json={"model": model})
     if r.status_code >= 400:
         raise OllamaError(f"削除に失敗しました ({r.status_code}): {r.text[:200]}")
@@ -414,7 +414,7 @@ async def unload(model: str) -> dict:
 
 async def pull_stream(model: str) -> AsyncIterator[dict]:
     """モデル取得の進捗を逐次 yield する。HuggingFace は hf.co/... 形式で pull 可能。"""
-    async with httpx.AsyncClient(timeout=None) as client:
+    async with httpx.AsyncClient(verify=shared_ssl_context(), timeout=None) as client:
         async with client.stream("POST", base_url() + "/api/pull", json={"model": model, "stream": True}) as r:
             if r.status_code >= 400:
                 text = await r.aread()
@@ -526,7 +526,7 @@ async def register_gguf_stream(name: str, path: str) -> AsyncIterator[dict]:
             yield {"status": "検証中（SHA-256 計算）", "completed": done, "total": total}
     digest = f"sha256:{h.hexdigest()}"
 
-    async with httpx.AsyncClient(timeout=None) as client:
+    async with httpx.AsyncClient(verify=shared_ssl_context(), timeout=None) as client:
         # 2. blob が未登録なら転送
         head = await client.head(f"{base_url()}/api/blobs/{digest}")
         if head.status_code != 200:

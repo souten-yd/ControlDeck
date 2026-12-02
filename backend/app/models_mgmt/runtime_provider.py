@@ -13,6 +13,7 @@ from typing import Any, Literal
 from urllib.parse import urlsplit
 
 import httpx
+from app.http_tls import shared_ssl_context
 
 
 
@@ -423,7 +424,7 @@ class OpenAICompatibleRuntimeProvider(LlmRuntimeProvider):
         self, request: RuntimeChatRequest, payload: dict[str, Any], cancel_event: asyncio.Event,
     ) -> AsyncIterator[RuntimeChunk]:
         check_destination(request)
-        async with httpx.AsyncClient(timeout=None, trust_env=not request.local_only, follow_redirects=False) as client:
+        async with httpx.AsyncClient(verify=shared_ssl_context(), timeout=None, trust_env=not request.local_only, follow_redirects=False) as client:
             async with client.stream(
                 "POST", normalize_openai_base(request.base_url) + "/chat/completions",
                 json=payload,
@@ -613,7 +614,7 @@ class OllamaRuntimeProvider(OpenAICompatibleRuntimeProvider):
         response: httpx.Response | None = None
         check_destination(request)
         for candidate in response_format_candidates(request.response_format):
-            async with httpx.AsyncClient(timeout=request.timeout_seconds, trust_env=not request.local_only, follow_redirects=False) as client:
+            async with httpx.AsyncClient(verify=shared_ssl_context(), timeout=request.timeout_seconds, trust_env=not request.local_only, follow_redirects=False) as client:
                 response = await client.post(
                     self._native_base(request.base_url) + "/api/chat",
                     json=self._native_payload(request, stream=False, response_format=candidate),
@@ -637,7 +638,7 @@ class OllamaRuntimeProvider(OpenAICompatibleRuntimeProvider):
                 yield chunk
             return
         check_destination(request)
-        async with httpx.AsyncClient(timeout=None, trust_env=not request.local_only, follow_redirects=False) as client:
+        async with httpx.AsyncClient(verify=shared_ssl_context(), timeout=None, trust_env=not request.local_only, follow_redirects=False) as client:
             async with client.stream(
                 "POST", self._native_base(request.base_url) + "/api/chat",
                 json=self._native_payload(request, stream=True, response_format=request.response_format),

@@ -637,9 +637,10 @@ async def health(alias: str = _ALIAS) -> dict:
     if record is None or not await asyncio.to_thread(_running, alias):
         return {"ok": False, "status_code": None}
     import httpx
+    from app.http_tls import shared_ssl_context
     port = int(record["port"])
     try:
-        async with httpx.AsyncClient(trust_env=False, timeout=5) as client:
+        async with httpx.AsyncClient(verify=shared_ssl_context(), trust_env=False, timeout=5) as client:
             response = await client.get(f"http://127.0.0.1:{port}/health")
             if response.status_code != 200:
                 return {"ok": False, "status_code": response.status_code}
@@ -675,8 +676,9 @@ async def prompt_room(messages: list, *, port: int = _PORT) -> tuple[int, int] |
     Maya never truncates: prompt + max_tokens over its context is rejected with 400.
     """
     import httpx
+    from app.http_tls import shared_ssl_context
     try:
-        async with httpx.AsyncClient(trust_env=False, timeout=30) as client:
+        async with httpx.AsyncClient(verify=shared_ssl_context(), trust_env=False, timeout=30) as client:
             response = await client.post(f"http://127.0.0.1:{port}/api/tokens",
                                          json={"messages": messages})
         if response.status_code != 200:

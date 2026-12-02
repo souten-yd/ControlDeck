@@ -27,6 +27,7 @@ from datetime import datetime, timezone
 from urllib.parse import urlparse
 
 import httpx
+from app.http_tls import shared_ssl_context
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.hazmat.primitives.asymmetric.utils import decode_dss_signature
@@ -246,7 +247,7 @@ def send_to(*, title: str, body: str, url: str = "/", tag: str | None = None,
         if not targets:
             return result
         own_client = client is None
-        client = client or httpx.Client(timeout=15, follow_redirects=False, trust_env=False)
+        client = client or httpx.Client(verify=shared_ssl_context(), timeout=15, follow_redirects=False, trust_env=False)
         try:
             for target in targets:
                 receipt = _issue_receipt(target.subscription_id)

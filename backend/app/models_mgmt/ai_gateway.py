@@ -170,9 +170,10 @@ async def _upstream_target(upstream: str) -> AITarget:
     モデル名は auto（本番の Models で選んだものへ流れる）。中継が生きていてモデルが 1 つ以上
     あるときだけ使えるとする。中継は外部のモデル（cloud:）を断り、機密の印も本番へ渡る。"""
     import httpx
+    from app.http_tls import shared_ssl_context
 
     try:
-        async with httpx.AsyncClient(timeout=5) as client:
+        async with httpx.AsyncClient(verify=shared_ssl_context(), timeout=5) as client:
             response = await client.get(f"{upstream}/models")
         models = response.json().get("data") if response.status_code == 200 else None
     except (httpx.HTTPError, ValueError, AttributeError) as exc:

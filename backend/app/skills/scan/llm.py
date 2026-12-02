@@ -153,6 +153,7 @@ def _gateway_base() -> str:
 def ask_gateway(model: str, name: str, files: str, body: str) -> tuple[dict, float, str]:
     """1 回の読み取り。(判定, かかった秒, 返事の全文)。"""
     import httpx
+    from app.http_tls import shared_ssl_context
 
     require_local_model(model)
     user = (f"Skill folder name: {name}\nAll files in the skill:\n{files}\n\n"
@@ -161,7 +162,7 @@ def ask_gateway(model: str, name: str, files: str, body: str) -> tuple[dict, flo
                "messages": [{"role": "system", "content": SYSTEM}, {"role": "user", "content": user}]}
     headers = {"x-requested-with": "ControlDeck", "x-control-deck-client": CALLER, "x-control-deck-confidential": "1"}
     started = time.monotonic()
-    with httpx.Client(timeout=TIMEOUT_SECONDS) as client:
+    with httpx.Client(verify=shared_ssl_context(), timeout=TIMEOUT_SECONDS) as client:
         response = client.post(f"{_gateway_base()}/chat/completions", json=payload, headers=headers)
     if response.status_code >= 400:
         raise LlmScanError(f"ゲートウェイが {response.status_code} を返しました: {response.text[:200]}")

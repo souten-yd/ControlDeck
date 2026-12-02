@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 
 import httpx
+from app.http_tls import shared_ssl_context
 
 from app.addons import registry as addons
 from app.addons.health import approved_health_url
@@ -22,7 +23,7 @@ def check(entry: SkillEntry) -> dict[str, object]:
         if not set(requirement.tool_ids) <= declared:
             return {"state": "unavailable", "message": "必要なAgent toolが不足しています。Add-onを更新してください。"}
         url = approved_health_url(current["runtime"]["base_url"], requirement.capability_path)
-        with httpx.Client(timeout=3.0, follow_redirects=False) as client:
+        with httpx.Client(verify=shared_ssl_context(), timeout=3.0, follow_redirects=False) as client:
             with client.stream("GET", url, headers={"Accept": "application/json"}) as response:
                 response.raise_for_status()
                 content = bytearray()

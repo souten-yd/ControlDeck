@@ -125,6 +125,7 @@ def remove_model() -> None:
 def download_model(progress=None) -> Path:
     """固定した版のモデルを Hugging Face から取得する（続きから・大きさと sha256 を確かめてから置く）。取得済みなら何もしない。"""
     import httpx
+    from app.http_tls import shared_ssl_context
 
     if model_ready():
         return model_path()
@@ -245,6 +246,7 @@ class CpuLlmServer:
 
     def _wait_ready(self) -> None:
         import httpx
+        from app.http_tls import shared_ssl_context
 
         deadline = time.monotonic() + START_TIMEOUT
         url = f"http://127.0.0.1:{self.port}/health"
@@ -292,6 +294,7 @@ class CpuLlmServer:
                        think: bool | None = None) -> str:
         """1 回の生成。schema があれば llama-server の response_format: json_schema で出力の形を強制する（壊れた JSON が出ない）。"""
         import httpx
+        from app.http_tls import shared_ssl_context
 
         if self.proc is None or self.proc.poll() is not None:
             raise CpuLlmUnavailable("llama-server が止まっています")
@@ -302,7 +305,7 @@ class CpuLlmServer:
             body["response_format"] = {"type": "json_schema", "json_schema": {"name": "prep", "strict": True, "schema": schema}}
         started = time.monotonic()
         try:
-            async with httpx.AsyncClient(timeout=CALL_TIMEOUT, trust_env=False) as client:
+            async with httpx.AsyncClient(verify=shared_ssl_context(), timeout=CALL_TIMEOUT, trust_env=False) as client:
                 response = await client.post(f"http://127.0.0.1:{self.port}/v1/chat/completions", json=body)
             _record_use(response, started)
             if response.status_code != 200:

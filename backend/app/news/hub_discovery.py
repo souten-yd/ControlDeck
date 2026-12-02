@@ -23,6 +23,7 @@ import time
 from urllib.parse import urlsplit
 
 import httpx
+from app.http_tls import shared_ssl_context
 
 logger = logging.getLogger("control_deck.news.hub_discovery")
 
@@ -97,7 +98,7 @@ def parse_reply(data: bytes, source_ip: str) -> dict | None:
 
 def _probe_url(base: str) -> dict | None:
     try:
-        with httpx.Client(timeout=1.0, follow_redirects=False, trust_env=False) as client:
+        with httpx.Client(verify=shared_ssl_context(), timeout=1.0, follow_redirects=False, trust_env=False) as client:
             reply = client.get(f"{base}/api/v1/health")
         body = reply.json()
     except (httpx.HTTPError, ValueError):

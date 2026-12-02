@@ -21,6 +21,7 @@ import threading
 from pathlib import Path
 
 import httpx
+from app.http_tls import shared_ssl_context
 
 from app.config import data_dir
 from app.models_mgmt import container_runtime as cr
@@ -528,7 +529,7 @@ async def prompt_room(alias: str, messages: list) -> tuple[int, int] | None:
     if not cfg:
         return None
     try:
-        async with httpx.AsyncClient(timeout=10, trust_env=False) as client:
+        async with httpx.AsyncClient(verify=shared_ssl_context(), timeout=10, trust_env=False) as client:
             res = await client.post(f"http://127.0.0.1:{cfg['port']}/tokenize",
                                     json={"model": alias, "messages": messages})
             if res.status_code != 200:

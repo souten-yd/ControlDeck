@@ -6,6 +6,7 @@ from collections.abc import AsyncIterator
 from urllib.parse import urlsplit, urlunsplit
 
 import httpx
+from app.http_tls import shared_ssl_context
 import websockets
 from fastapi import APIRouter, Depends, HTTPException, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import Response, StreamingResponse
@@ -77,7 +78,7 @@ def _sandbox_csp(policy: str, origin: str) -> str:
 
 
 def _new_http_client() -> httpx.AsyncClient:
-    return httpx.AsyncClient(timeout=httpx.Timeout(10, read=60), follow_redirects=False)
+    return httpx.AsyncClient(verify=shared_ssl_context(), timeout=httpx.Timeout(10, read=60), follow_redirects=False)
 
 
 def _upstream_headers(request: Request, addon_id: str, user_id: int) -> dict[str, str]:

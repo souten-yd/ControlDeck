@@ -62,6 +62,7 @@ async def _context_max(base_url: str, model: str) -> int | None:
     """生成統計表示用の最大コンテキスト。llama.cppは/slotsのn_ctx（parallel分割後の実値）、
     Ollamaはモデル個別num_ctx → モデル上限の順で解決する。外部endpointはNone。"""
     import httpx
+    from app.http_tls import shared_ssl_context
 
     from app.models_mgmt import llama, ollama
 
@@ -81,7 +82,7 @@ async def _context_max(base_url: str, model: str) -> int | None:
 
         port = urlsplit(base_url).port
         if port in llama.endpoint_ports():
-            async with httpx.AsyncClient(timeout=2) as client:
+            async with httpx.AsyncClient(verify=shared_ssl_context(), timeout=2) as client:
                 response = await client.get(f"http://127.0.0.1:{port}/slots")
             slots = response.json()
             if isinstance(slots, list) and slots:
@@ -94,6 +95,7 @@ async def _context_max(base_url: str, model: str) -> int | None:
 async def _prompt_tokens_probe(base_url: str) -> int | None:
     """llama.cppの処理中slotから実測プロンプトトークン数を得る（他runtimeはNone）。"""
     import httpx
+    from app.http_tls import shared_ssl_context
 
     from app.models_mgmt import llama
 
@@ -103,7 +105,7 @@ async def _prompt_tokens_probe(base_url: str) -> int | None:
         port = urlsplit(base_url).port
         if port not in llama.endpoint_ports():
             return None
-        async with httpx.AsyncClient(timeout=2) as client:
+        async with httpx.AsyncClient(verify=shared_ssl_context(), timeout=2) as client:
             response = await client.get(f"http://127.0.0.1:{port}/slots")
         for slot in response.json():
             if slot.get("is_processing"):

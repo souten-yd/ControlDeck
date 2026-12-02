@@ -36,6 +36,7 @@ from pathlib import Path
 from typing import Any
 
 import httpx
+from app.http_tls import shared_ssl_context
 
 logger = logging.getLogger("control_deck.opencode.chat_server")
 
@@ -243,7 +244,7 @@ def get_mode(server: Server) -> str:
 
 async def _healthy(server: Server) -> bool:
     try:
-        async with httpx.AsyncClient(timeout=3, trust_env=False) as client:
+        async with httpx.AsyncClient(verify=shared_ssl_context(), timeout=3, trust_env=False) as client:
             response = await client.get(f"{server.base}/api/info", headers=server.headers())
         return response.status_code == 200
     except httpx.HTTPError:
@@ -536,7 +537,7 @@ async def resolve_project(project_name: str = "", project_path: str = "") -> Pat
 
 async def _call(server: Server, method: str, path: str, body: dict | None = None) -> Any:
     try:
-        async with httpx.AsyncClient(timeout=30, trust_env=False) as client:
+        async with httpx.AsyncClient(verify=shared_ssl_context(), timeout=30, trust_env=False) as client:
             response = await client.request(method, f"{server.base}{path}", headers=server.headers(),
                                              json=body)
     except httpx.HTTPError as exc:
@@ -580,7 +581,7 @@ async def reply_permission(server: Server, session_id: str, request_id: str, dec
 async def events(server: Server) -> AsyncIterator[dict]:
     """/api/event（SSE）のイベントを 1 件ずつ返す。"""
     timeout = httpx.Timeout(connect=10, read=None, write=10, pool=10)
-    async with httpx.AsyncClient(timeout=timeout, trust_env=False) as client:
+    async with httpx.AsyncClient(verify=shared_ssl_context(), timeout=timeout, trust_env=False) as client:
         async with client.stream("GET", f"{server.base}/api/event",
                                  headers={**server.headers(), "Accept": "text/event-stream"}) as response:
             if response.status_code != 200:

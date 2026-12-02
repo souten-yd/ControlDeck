@@ -29,6 +29,7 @@ from weakref import WeakValueDictionary
 from typing import Any, AsyncIterator
 
 import httpx
+from app.http_tls import shared_ssl_context
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 from starlette.background import BackgroundTask
@@ -159,7 +160,7 @@ def _upstream_headers(request: Request) -> dict[str, str]:
 
 async def _relay_to_upstream(request: Request, upstream: str, method: str, path: str, body: bytes = b""):
     """ミラーのゲートウェイ → 上流のゲートウェイ（中継）。ストリームもそのまま流す。"""
-    client = httpx.AsyncClient(timeout=httpx.Timeout(20, read=900), follow_redirects=False)
+    client = httpx.AsyncClient(verify=shared_ssl_context(), timeout=httpx.Timeout(20, read=900), follow_redirects=False)
     try:
         response = await client.send(
             client.build_request(method, f"{upstream}{path}", headers=_upstream_headers(request), content=body),
@@ -738,7 +739,7 @@ async def _cloud_chat(request: Request, payload: dict):
     timer = cloud.begin_call(target, caller)
     if body.get("stream"):
         body.setdefault("stream_options", {"include_usage": True})
-        client = httpx.AsyncClient(timeout=httpx.Timeout(600, connect=20), follow_redirects=False)
+        client = httpx.AsyncClient(verify=shared_ssl_context(), timeout=httpx.Timeout(600, connect=20), follow_redirects=False)
         try:
             upstream = await client.send(client.build_request("POST", url, json=body, headers=headers), stream=True)
         except (Exception, asyncio.CancelledError) as exc:
@@ -779,7 +780,7 @@ async def _cloud_chat(request: Request, payload: dict):
 
         return StreamingResponse(relay(), media_type="text/event-stream", background=BackgroundTask(finish))
     try:
-        async with httpx.AsyncClient(timeout=httpx.Timeout(600, connect=20), follow_redirects=False) as client:
+        async with httpx.AsyncClient(verify=shared_ssl_context(), timeout=httpx.Timeout(600, connect=20), follow_redirects=False) as client:
             response = await client.post(url, json=body, headers=headers)
     except httpx.HTTPError as exc:
         await asyncio.to_thread(cloud.record_usage, target, caller, None, status_code=502, timer=timer)
@@ -935,7 +936,9 @@ async def _gateway_chat(request: Request):
     # 待たされる（503 にはしない）。以降の _model_startup・lease・ensure_ready は載ったモデルへの通常の経路。
     with llm_trace.stage("swap"):
         ticket = await swap_scheduler.acquire(alias, request=request)
-    swapped = (not instance.get("loaded")) or ticket.waited > 1.0
+    # 載せ替え = 要求の時点でそのモデルが載っていなかったとき「だけ」。順番待ち（ticket.waited）は wait_ms に
+    # 入るので、載せ替えとは数えない（並列で待たされただけのものを載せ替えと数えていた誤りを直した）。
+    swapped = not instance.get("loaded")
     try:
         async with _model_startup(alias, request):
             adapter, lease_id, renew = await _acquire_gateway_lease(alias, request)
@@ -1033,7 +1036,7 @@ async def _gateway_chat(request: Request):
         # 空ストリームとして返すと、OpenAI互換クライアントは「中身の無い応答」
         # として扱い、原因が見えないまま同じ要求を再送し続ける（実際に
         # llama.cpp の grammar エラーが無限リトライになった）。
-        client = httpx.AsyncClient(timeout=None)
+        client = httpx.AsyncClient(verify=shared_ssl_context(), timeout=None)
         try:
             with llm_trace.stage("forward"):
                 try:
@@ -1117,7 +1120,7 @@ async def _gateway_chat(request: Request):
         upstream = None      # 上の upstream（中継先の URL）と名前が重なるので、転送の応答が無いときは None にする
         try:
             with llm_trace.stage("forward"):
-                async with httpx.AsyncClient(timeout=None) as client:
+                async with httpx.AsyncClient(verify=shared_ssl_context(), timeout=None) as client:
                     try:
                         upstream = await client.post(target, json=payload)
                     except httpx.ConnectError:

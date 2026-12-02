@@ -38,6 +38,7 @@ def _port_conflict(error: type[RuntimeError], message: str) -> RuntimeError:
 from typing import Callable
 
 import httpx
+from app.http_tls import shared_ssl_context
 
 # Runtimes whose models are containers holding the whole card (one at a time, like Strata / Maya).
 CONTAINER_RUNTIMES = ("radiance", "sly-radiance")
@@ -234,7 +235,7 @@ def stop_unit(unit: str, container: str, label: str) -> tuple[bool, str]:
 
 async def http_health(port: int) -> dict:
     try:
-        async with httpx.AsyncClient(timeout=3, trust_env=False) as client:
+        async with httpx.AsyncClient(verify=shared_ssl_context(), timeout=3, trust_env=False) as client:
             res = await client.get(f"http://127.0.0.1:{port}/v1/models")
             if res.status_code != 200:
                 return {"ok": False, "status_code": res.status_code}

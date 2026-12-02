@@ -94,13 +94,14 @@ async def _engine_context(item: dict) -> tuple[int | None, int | None, dict]:
     """(コンテキストに入っているトークン数, 最大, エンジン自身の速さ)。Strata と Maya-S は自分の /metrics を読み、
     それ以外（Radiance）は ControlDeck が中継した直前の 1 本から数える。"""
     import httpx
+    from app.http_tls import shared_ssl_context
 
     from app.models_mgmt import live_stats
 
     port = int(item.get("port") or 0)
     if item.get("runtime") in ("strata", "maya-s") and port:
         try:
-            async with httpx.AsyncClient(trust_env=False, timeout=1.5) as client:
+            async with httpx.AsyncClient(verify=shared_ssl_context(), trust_env=False, timeout=1.5) as client:
                 response = await client.get(f"http://127.0.0.1:{port}/metrics")
             if response.status_code == 200:
                 data = response.json()
