@@ -14,6 +14,7 @@ import { IconPlus, IconSearch, IconX } from "../../../components/icons";
 import { Skeleton, SegmentedTabs, secondaryButtonClass } from "../../../components/ui";
 import { useAuth } from "../../../stores";
 import { AddStandardSheet } from "./AddStandardSheet";
+import { AutoSaveToggle } from "./ResearchView";
 import { CATEGORIES, CATEGORY_LABEL, Highlight, SECTION_NAME, SectionBadge, StatusBadge } from "./parts";
 
 const PER_PAGE = 50;
@@ -24,18 +25,21 @@ const COLUMNS: Record<LibraryCategory, string> = {
   standard: "md:grid-cols-[11rem_minmax(0,1fr)_5rem_5.5rem]",
   paper: "md:grid-cols-[minmax(0,1fr)_10rem_6rem]",
   general: "md:grid-cols-[minmax(0,1fr)_10rem_6rem]",
+  research: "md:grid-cols-[minmax(0,1fr)_9rem_6rem]",
 };
 const HEAD: Record<LibraryCategory, string[]> = {
   patent: ["公報番号", "題名・要約", "出願人", "公開日"],
   standard: ["発行元・番号", "題名・要約", "版", "状態"],
   paper: ["題名・要約", "置き場所", "取り込み"],
   general: ["題名・要約", "置き場所", "取り込み"],
+  research: ["問い・答え", "根拠・主張", "調べた日"],
 };
 const EMPTY_TEXT: Record<LibraryCategory, string> = {
   patent: "特許公報はまだありません。Patent の「公報」で取得するか、「取り込みと設定」から入れると、ここに並びます。",
   standard: "規格はまだありません。番号と入手のしかたを入れると、本文を保存できるか・AI に使えるかを判定して登録します。",
   paper: "論文はまだありません。「取り込みと設定」から PDF を入れると、ここに並びます。",
   general: "一般の資料はまだありません。「取り込みと設定」から入れると、ここに並びます。",
+  research: "調査はまだありません。AI アシスタントで Web 調査などをすると、答えと根拠の資料がここに入ります。",
 };
 
 function useDebounced<T>(value: T, ms: number): T {
@@ -97,6 +101,7 @@ export function Library({ category, onCategory, onOpen, onManage, onSearchAll }:
         <SegmentedTabs ariaLabel="分類" value={category} onChange={onCategory}
           tabs={CATEGORIES.map(([id, label]) => [id, data ? `${label} ${data.counts[id].toLocaleString()}` : label] as const)} />
       </div>
+      {category === "research" && <AutoSaveToggle canEdit={can("workflows.edit")} />}
       {data && <Filters data={data} category={category} filters={filters} set={set} />}
       <div className="flex min-h-9 flex-wrap items-center gap-x-3 gap-y-1 text-xs text-zinc-500">
         <p className="num" aria-live="polite" data-testid="library-total">
@@ -280,6 +285,15 @@ function Row({ item, q, expert }: { item: LibraryItem; q: string; expert: boolea
         <Body item={item} q={q} />
         <span className="num hidden text-xs text-zinc-600 md:block dark:text-zinc-400">{item.revision || dash}</span>
         <span className="hidden md:block"><StatusBadge status={item.status} /></span>
+      </>
+    );
+  }
+  if (item.category === "research") {
+    return (
+      <>
+        <Body item={item} q={q} />
+        <span className="num min-w-0 truncate text-xs text-zinc-500">根拠 {item.evidence_count ?? 0} 件 · 主張 {item.claims_count ?? 0}</span>
+        <span className="num text-xs text-zinc-500">{item.date}</span>
       </>
     );
   }

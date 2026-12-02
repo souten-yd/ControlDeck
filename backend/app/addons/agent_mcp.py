@@ -21,6 +21,7 @@ from app.addons.ops_tools import (  # noqa: F401 — *_TOOL は route_map / rout
 from app.audit import service as audit
 from app.database import get_db
 from app.knowledge import noesis_tools, patent_tools
+from app.knowledge import research as research_store
 from app.models import User
 from app.project_lab import service as project_lab
 from app.security.deps import user_permissions
@@ -520,6 +521,8 @@ async def _run_knowledge(arguments: dict[str, Any]) -> dict:
 
 PATENT_GET_TOOL, PATENT_SEARCH_TOOL = patent_tools.MCP_GET, patent_tools.MCP_SEARCH      # 名前の本体は knowledge/patent_tools
 PATENT_TOOLS = (PATENT_GET_TOOL, PATENT_SEARCH_TOOL)
+RESEARCH_SAVE_TOOL, RESEARCH_GET_TOOL = research_store.MCP_SAVE, research_store.MCP_GET   # 調査と根拠（knowledge/research.py）
+RESEARCH_STORE_TOOLS = research_store.MCP_TOOLS
 
 
 async def _run_patent_tool(name: str, arguments: dict[str, Any], user: User, db: Session, request: Request) -> dict:
@@ -1305,6 +1308,7 @@ async def list_tools(
         tools.append(_knowledge_tool())
         tools.extend(_noesis_tool_definitions())
         tools.extend(patent_tools.mcp_tool_definitions())
+        tools.extend(research_store.mcp_tool_definitions())
     if skill_serve.has_any("mcp"):
         tools.extend(_skill_tools())
     tools.extend(t for t in _lab_tools(permissions) if not (readonly_worker and t["name"] in _WORKER_WRITE_TOOLS))
@@ -1408,6 +1412,12 @@ async def call_tool(
         if "workflows.run" not in permissions:
             raise HTTPException(status_code=404, detail="patent toolが見つかりません")
         return await _run_patent_tool(body.name, body.arguments, user, db, request)
+    if body.name in RESEARCH_STORE_TOOLS:
+        if "workflows.run" not in permissions:
+            raise HTTPException(status_code=404, detail="research toolが見つかりません")
+        import asyncio as _asyncio
+
+        return await _asyncio.to_thread(research_store.run_mcp, body.name, body.arguments)
     if body.name in NOESIS_TOOLS:
         if "workflows.run" not in permissions:
             raise HTTPException(status_code=404, detail="noesis toolが見つかりません")

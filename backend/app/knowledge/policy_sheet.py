@@ -33,7 +33,7 @@ LOCAL_ONLY_AI_USE = ("local_only", "prohibited")
 #  既存: document bulk workflow patent_literature rebuild standard news public_source conversation web_research generated
 #  新（2026-12-02）: patent standard paper book general attachment web news idea case
 KINDS = ("document", "bulk", "workflow", "patent_literature", "rebuild", "standard", "news", "public_source", "conversation",
-         "web_research", "generated", "patent", "paper", "book", "general", "attachment", "web", "idea", "case")
+         "web_research", "generated", "patent", "paper", "book", "general", "attachment", "web", "idea", "case", "research", "web_source")
 
 
 @dataclass(frozen=True)
@@ -96,6 +96,7 @@ B_1202 = "2026-12-02 利用者「基本全部の資料は適切に管理する�
 B_US_GOV = "2026-12-02 米国政府の公開文書（17 U.S.C. 105・FAA / DoD 配布区分 A）。standards_license の判定表"
 B_NOESIS = "2026-12-02 利用者「Noesis への同期と検索、横断検索もお願いします」"
 B_NEW_KINDS = "2026-12-02 利用者（本・論文・案件・アイデアの扱い）"
+B_RESEARCH = "2026-12-02 利用者「AI アシスタントなどでも調査した結果は、その根拠となる資料含めてデータベースに格納し、根拠資料として参照できるようにすること」"
 
 Row = tuple[str, dict, dict, str, str]
 
@@ -104,8 +105,12 @@ CLASSIFY: tuple[Row, ...] = (
     ("c-std-license", {"shard": "standards"},
      {"ai_use": "$license_ai", "store_fulltext": "$license_store"},
      "規格の分野: 本文の保存と AI 利用はライセンスの判定表（standards_license）の結果。呼び出し元の指定は効かない", B_INTAKE),
-    ("c-conversation", {"kind": ("conversation", "attachment")}, {"sensitivity": "$confidential_kept"},
-     "会話の添付・資料は常に機密（公開の宣言があっても下げない）", B_1202),
+    ("c-research-bound", {"kind": ("research", "web_source"), "bound_to": {"not": ""}},
+     {"sensitivity": "confidential", "ai_use": "local_only"},
+     "守る資料・守る会話に結び付いた調査と、その根拠の Web ページは機密で手元の LLM だけ（クラウド・Noesis・書き出しへ出さない）", B_RESEARCH),
+    ("c-conversation", {"kind": ("conversation", "attachment", "research")}, {"sensitivity": "$confidential_kept"},
+     "会話の添付・資料と、調査（会話の答えの記録）は常に機密（公開の宣言があっても下げない）。根拠の Web ページ（web_source）は下の c-declared-public／c-inherit で、"
+     "守る側に結び付かない公開のページだけ呼び出し元の公開の宣言で公開になる", B_1202),
     ("c-news", {"kind": ("news", "public_source")}, {"sensitivity": "public"},
      "ニュース・公式 API やフィードから取った公開データは公開", B_1129),
     ("c-idea-case", {"kind": ("idea", "case")}, {"sensitivity": "confidential", "ai_use": "local_only"},
@@ -150,6 +155,11 @@ USE: tuple[Row, ...] = (
     ("u-us-gov-open", {"us_gov_open": True},
      {"embed": True, "local_llm": True, "local_vlm": True, "noesis_sync": "public", "noesis_query": True},
      "米国政府の公開規格は手元の LLM／VLM・Noesis の公開の分野へ可", B_US_GOV),
+    ("u-research-never-out", {"kind": ("research", "web_source"), "bound_to": {"not": ""}},
+     {"noesis_sync": "no", "noesis_query": False, "export": False, "cloud_llm": "no"},
+     "守る側に結び付いた調査・根拠は Noesis・書き出し・クラウドへ出さない", B_RESEARCH),
+    ("u-research-no-noesis", {"kind": "research"},
+     {"noesis_sync": "no"}, "調査（会話の答えの記録）は Noesis の分野へ送らない（根拠の公開のページは別に扱える）", B_RESEARCH),
     ("u-protected", {"protected": True},
      {"local_vlm": False, "cloud_llm": "no", "noesis_sync": "no", "noesis_query": False}, "守る資料は手元の LLM だけ。クラウド・Noesis へ出さない", B_1129),
     ("u-protected-allowed", {"ai_use": "allowed", "protected": True},

@@ -339,6 +339,12 @@ ROUTES: tuple[Route, ...] = (
           "語で探すのは利用者の承認（approved=true）が要り、承認なしは送らず承認を求める文を返す。承認があっても patents/egress.check（案件の未公開の文章の写し）を通す。"
           "秘密の会話（守る資料に触れた会話）では語も番号も外へ出さない。MCP の相手は cloud とみなし守る資料を返さない。監査 patent.search_tool は語でなく長さと承認の有無だけ。件数＋最大 5 行",
           tools=("control_deck.patent_get", "control_deck.patent_search")),
+    Route("mcp-research-store", "mcp", "knowledge", "mcp",
+          "調査と根拠の保存・参照の道具 2 本（research_save: 問い・答え・根拠の資料を調査として知識へ入れる、research_get: 調査と根拠を読む）。AI アシスタントの答えも会話の終わりに同じ入口で自動で入る（設定 auto_save・既定は入）",
+          ("auth", "confidential"), _o("addons/agent_mcp.py", "knowledge/research.py", "knowledge/intake.py", "workflows/chat_persist.py"), "mcp",
+          "入口は intake の 1 本（種類 research・web_source・判定シートの c-research-bound）。守る資料・守る会話に結び付いた調査と根拠の Web ページは機密・手元の LLM だけ（ai_use=local_only）で、research_get は返さない。"
+          "根拠の Web ページは URL の指紋で 1 件にまとまり、知識の中に既にある文書は新しく作らず ref で結ぶ。外への取得はしない（調べた結果を入れるだけ）",
+          tools=("control_deck.research_save", "control_deck.research_get")),
     Route("mcp-diagnostics", "mcp", "backend", "mcp", "診断の情報（ログの要約など）", ("auth", "no_secrets"),
           _o("addons/agent_mcp.py", "diagnostics/report.py"), "mcp", tools=("control_deck.diagnostics",)),
     Route("mcp-ops", "mcp", "host_systemd", "mcp",

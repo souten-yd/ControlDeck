@@ -103,12 +103,26 @@ export interface LayoutSummary {
   pages: { n: number; w: number; h: number; method: string; tables: number; figures: number }[];
 }
 /** 資料の一覧（分類ごとの閲覧）。backend/app/knowledge/library.py と対になる。まだ meta に無い項目は空で届く。 */
-export type LibraryCategory = "patent" | "standard" | "paper" | "general";
+export type LibraryCategory = "patent" | "standard" | "paper" | "general" | "research";
 export interface LibraryHit { field: string; text: string; page?: number | null; exact?: boolean }
 /** 同じ公報の、別の文書（公開のページと手元の PDF など）。一覧は 1 件にまとめて見せ、詳細で出どころを並べる。 */
 export interface LibraryCopy {
   ref: string; number: string; title: string; collection: string; sensitivity: string; ai_use: string; has_original: boolean; protected: boolean;
 }
+/** 調査と根拠（backend/app/knowledge/research.py）。claims は答えの文ごとの根拠への結び付き。 */
+export interface ResearchEvidence {
+  id: string; type: "web" | "doc" | "noesis" | "patent" | "standard"; label: string; title: string; url: string; fetched_at: string;
+  excerpt: string; doc_ref: string; noesis_ref: string; number: string; available?: boolean; protected?: boolean;
+}
+export type ClaimVerdictLabel = "supported" | "partially_supported" | "contradicted" | "derived" | "inferred" | "not_found" | "unverifiable";
+/** 主張ごとの判定の入れ物（label が null＝未判定）。scores は支持度・出典の信頼性・技術的正確性・適用可能性を別々に持つ（0〜1）。 */
+export interface ClaimVerdict { label: ClaimVerdictLabel | null; scores: Partial<Record<"support" | "source_reliability" | "technical_accuracy" | "applicability", number>>; note: string; by: string; at: string }
+export interface ResearchClaim { text: string; evidence: { id: string; quote: string; at: number }[]; verdict?: ClaimVerdict }
+export interface ResearchDetail {
+  ref: string; question: string; answer: string; points: string[]; created_by: string; created: string; conversation: string;
+  bound: boolean; claims: ResearchClaim[]; evidence: ResearchEvidence[]; sensitivity: string; ai_use: string;
+}
+export interface CitedResearch { ref: string; question: string; created: number; claims: number; protected: boolean }
 export interface LibraryItem {
   /** まとめた行だけ: ほかの文書・手元の PDF（原本）の有無・それが守る資料か */
   copies?: LibraryCopy[]; local_pdf?: boolean; local_pdf_protected?: boolean;
@@ -117,6 +131,7 @@ export interface LibraryItem {
   number: string; title: string; title_ja: string; date: string; year: number | null;
   assignees?: string[]; inventors?: string[]; section?: string; sections?: string[]; cpc?: string[]; country?: string; legal_status?: string;
   publisher?: string; revision?: string; status?: string; source?: string;
+  created_by?: string; evidence_count?: number; claims_count?: number;
   hit?: LibraryHit;
 }
 export interface LibraryFacet { name: string; count: number }
@@ -156,6 +171,10 @@ export const knowledgeApi = {
     for (const [key, value] of Object.entries(query)) if (value !== undefined && value !== "") params.set(key, String(value));
     return api<LibraryPage>(`/knowledge/documents?${params}`);
   },
+  research: (ref: string) => api<ResearchDetail>(`/knowledge/research/${encodeURIComponent(ref)}`),
+  citedBy: (ref: string) => api<{ research: CitedResearch[] }>(`/knowledge/documents/${encodeURIComponent(ref)}/cited-by`),
+  researchSettings: () => api<{ auto_save: boolean }>("/knowledge/research/settings"),
+  setResearchSettings: (auto_save: boolean) => api<{ auto_save: boolean }>("/knowledge/research/settings", { method: "PUT", json: { auto_save } }),
   copies: (ref: string) => api<{ copies: LibraryCopy[] }>(`/knowledge/documents/${encodeURIComponent(ref)}/copies`),
   figures: (ref: string) => api<{ figures: DocumentFigure[] }>(`/knowledge/documents/${encodeURIComponent(ref)}/figures`),
   tables: (ref: string) => api<{ tables: DocumentTable[] }>(`/knowledge/documents/${encodeURIComponent(ref)}/tables`),
