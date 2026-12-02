@@ -46,7 +46,7 @@
 
 - 設計は `docs/design-llm-route-optimization.md`。**段 0**: ルートマップの食い違い 6 件を直した（`rag_graph.py`・`retrieval_ai.py`・`ai_residency.py` を owner に・Add-on 用 AI ゲートウェイからランタイムへの辺 `llm-addon-ai-runtime`・内部の直結の宛先を `local_runtimes` に集約・CPU の LLM の道 `llm-news-cpu`・`llm-gw-*` の備考を実態へ・fan_tune は LLM の利用でない）。`route_verify` に **`llm_call_is_mapped`**（runtime_provider の呼び出し口を使う・LLM の経路の文字列を持つファイルは、地図の llm ルートの owner か理由つきの `LLM_CALL_ALLOWED` でなければ不合格）を足した。
 - **段 1**: `models_mgmt/llm_trace.py`。① 呼び出し元・種類（gateway・direct・embed・rerank・addon・cpu_llm）・モデルごとの回数・トークン・時間・待ち・載せ替えを、メモリの集計表から 1 分ごとに負荷の記録（`llm.use.*`）へ。要求ごとには書かない。呼び出し元はゲートウェイでは識別ヘッダ、内部の直結では呼び出しの階層から決める。② ゲートウェイの 1 要求の段ごとの時間（auth・parse・resolve・swap・prepare_switch・lease・startup_lock・ready・admit・forward・first_token・pre_total）と 1 要求の中の `list_instances` の回数・時間（`llm.stage.*`・`llm.list_instances.*`。1 分の p50・p95）。③ アイドル解放（30 分）の「伸ばすべきだったか」の判断を記録だけ（`llm.idle.*`・出来事 `llm_idle_release`・`data/runtimes/idle-release-shadow.json`。解放は今のまま）。診断に `GET /diagnostics/llm-usage` と、診断レポートの「LLM の使われ方」。
-- 未実施: P1（一覧の使い回し）・P2 の実際の伸ばし・P4。段 1 の数が溜まってから判断する。Ollama の native 経路の使用は記録していない。
+- 2026-12-02: **P1（一覧の使い回し）を実装**（設定 `gateway_reuse_instances`・既定は切。`design-llm-route-optimization.md` の段 2 の注記）。未実施: P2 の実際の伸ばし・P4。段 1 の数が溜まってから判断する。Ollama の native 経路の使用は記録していない。
 
 ## 2026-12-01 複数の Noesis（正本・写し・別の組）へ同時につなぐ
 

@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 351 ファイル、3815 テスト（目的の未記入 7 ファイル）
+- backend: 352 ファイル、3824 テスト（目的の未記入 7 ファイル）
 - E2E: 166 spec、409 テスト
 
 ## backend（backend/tests）
@@ -2066,6 +2066,20 @@
 - `test_overlapping_cold_calls_remeasure_after_shared_start`
 - `test_interrupted_startup_waiter_does_not_hold_the_model_lock`
 - `test_failed_model_start_releases_lease_and_allows_the_next_call`
+
+### backend/tests/test_gateway_reuse_instances.py
+
+目的: P1: ゲートウェイの要求の中でインスタンスの一覧を使い回す（設定 gateway_reuse_instances・既定は切）。 目的: ① 切のときは今まで通り毎回引く ② 入のとき 1 秒だけ同じ引数の一覧を使い回し、呼び出し側が書き換えても元は壊れない ③ 起動・停止・載せ替え・アイドル解放で捨てる ④ 古い一覧で接続に失敗したら、一覧を捨てて起動を確かめ 1 回だけやり直す（切なら今まで通り失敗） ⑤ 1 要求の list_n が減る。 根拠: docs/design-llm-route-optimization.md の P1（上乗せの主因は list_instances の引き直し 5〜7 回）と、その危険（古い見取り図で 「載っている」と誤ると接続失敗）。
+
+- `test_flag_off_lists_every_time`
+- `test_flag_on_reuses_within_ttl_and_expires`
+- `test_reused_list_is_a_copy`
+- `test_state_changes_drop_the_reused_list`
+- `test_ensure_ready_that_starts_a_model_drops_the_reused_list`
+- `test_connect_failure_is_retried_once_after_dropping_the_list`
+- `test_connect_failure_twice_is_not_retried_again`
+- `test_connect_failure_with_flag_off_fails_as_before`
+- `test_one_request_lists_fewer_times_with_the_flag_on`
 
 ### backend/tests/test_gateway_status.py
 
@@ -6821,7 +6835,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 517・試験 4224・目的の未記入 2（ラベル無しの従来の説明 158・対象を書いていない 371）
+- 試験ファイル 518・試験 4233・目的の未記入 2（ラベル無しの従来の説明 158・対象を書いていない 372）
 - 対象が消えた試験（統廃合の候補）: 0 件
 
 
@@ -6830,7 +6844,7 @@
 | 機能 | 宣言 | 推定 |
 |---|---|---|
 | `addons` | 25 | 12 |
-| `ai-resources` | 9 | 9 |
+| `ai-resources` | 9 | 10 |
 | `alerts` | 2 | 9 |
 | `app-studio` | 4 | 1 |
 | `apps` | 8 | 5 |
