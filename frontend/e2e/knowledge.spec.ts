@@ -35,6 +35,8 @@ for (const width of [1280, 320]) {
 
     // 規格の入口は「規格」タブ 1 つ: 「資料の管理」には規格の資料集を出さない・横断の検索の規格の結果は「規格」タブの詳細へ行く
     await page.getByRole("button", { name: "資料の管理" }).click();
+    await page.getByRole("button", { name: "取り込みと設定" }).click();   // コレクションの一覧は「取り込みと設定」の中（2026-12-02 資料の管理の改修）
+    await expect(page.getByRole("button", { name: "コレクション作成" })).toBeVisible();
     await expect(page.getByRole("button", { name: "standards", exact: true })).toHaveCount(0);
     await page.getByRole("button", { name: "探す", exact: true }).first().click();
     await page.getByPlaceholder(/言葉・公報番号・規格番号で探す/).fill(number.split(":")[0]);
@@ -52,6 +54,7 @@ test("Knowledge: 審査基準のコレクションを作る（詳細設定は既
   await establishSession(page, context);
   await page.goto("/knowledge");
   await page.getByRole("button", { name: "資料の管理" }).click();
+  await page.getByRole("button", { name: "取り込みと設定" }).click();
   await page.getByRole("button", { name: "コレクション作成" }).click();
   const sheet = page.getByRole("dialog");
   await sheet.getByPlaceholder("my-docs").fill("guidelines-e2e");

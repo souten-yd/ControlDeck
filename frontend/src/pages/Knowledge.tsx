@@ -1,5 +1,7 @@
-/** Knowledge（RAG）管理ページ。コレクション/ドキュメントの登録・削除・検索テスト・設定。 */
+/** Knowledge のページ。探す・知識の横断・資料の管理（分類ごとの文書の一覧と詳細。コレクションの登録・取り込み・設定は
+ *  その中の「取り込みと設定」）・規格。 */
 import { useEffect, useState } from "react";
+import { useSearchParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "../api/client";
 import { useAuth, useToasts } from "../stores";
@@ -15,6 +17,14 @@ import { KnowledgeSearch } from "../features/knowledge/KnowledgeSearch";
 import { StandardsPanel } from "../features/knowledge/StandardsPanel";
 import { CrawlPanel } from "../features/knowledge/CrawlPanel";
 import { RebuildSheet } from "../features/knowledge/RebuildSheet";
+import { Library } from "../features/knowledge/library/Library";
+import { LibraryDocument } from "../features/knowledge/library/LibraryDocument";
+import { ExpertSwitch } from "../components/ExpertSwitch";
+import type { LibraryCategory } from "../api/knowledge";
+
+type Tab = "find" | "cross" | "collections" | "standards";
+const TABS: readonly Tab[] = ["find", "cross", "collections", "standards"];
+const LIBRARY_CATEGORIES: readonly LibraryCategory[] = ["patent", "standard", "paper", "general"];
 
 interface Collection {
   collection: string;
@@ -55,7 +65,18 @@ export default function KnowledgePage() {
   const [creating, setCreating] = useState(false);
   const [openName, setOpenName] = useState<string | null>(null);
   const [deleting, setDeleting] = useState<string | null>(null);
-  const [tab, setTab] = useState<"find" | "cross" | "collections" | "standards">("find");
+  // 開いている場所（タブ・分類・文書）は URL に持つ（戻るボタンで一覧へ戻れる・番号から直接開ける）
+  const [params, setParams] = useSearchParams();
+  const tab: Tab = TABS.includes(params.get("tab") as Tab) ? params.get("tab") as Tab : "find";
+  const category: LibraryCategory = LIBRARY_CATEGORIES.includes(params.get("cat") as LibraryCategory) ? params.get("cat") as LibraryCategory : "patent";
+  const docRef = tab === "collections" ? params.get("doc") : null;
+  const manage = tab === "collections" && params.get("view") === "manage";
+  const patch = (next: Record<string, string | null>, replace = false) => setParams((prev) => {
+    const out = new URLSearchParams(prev);
+    for (const [key, value] of Object.entries(next)) { if (value) out.set(key, value); else out.delete(key); }
+    return out;
+  }, { replace });
+  const setTab = (next: Tab) => patch({ tab: next === "find" ? null : next, doc: null, view: null }, true);
   const [rebuilding, setRebuilding] = useState(false);
   const [standardRef, setStandardRef] = useState<string | null>(null);
 
@@ -75,22 +96,35 @@ export default function KnowledgePage() {
   });
 
   return (
-    <div className="mx-auto max-w-3xl p-4 md:p-6">
-      <PageHeader title="Knowledge" description="資料・特許・規格をまとめて探し、AI アシスタントや Patent から使えるようにします。" actions={tab === "collections" && can("workflows.edit") && (
+    <div className={`mx-auto p-4 md:p-6 ${tab === "collections" && !manage ? "max-w-6xl" : "max-w-3xl"}`}>
+      <PageHeader title="Knowledge" description="資料・特許・規格をまとめて探し、AI アシスタントや Patent から使えるようにします。" actions={manage && can("workflows.edit") && (
           <IconButton variant="primary" label="コレクション作成" onClick={() => setCreating(true)}><IconPlus /></IconButton>
         )} />
-      <SegmentedTabs className="mb-4" value={tab} onChange={setTab}
-        tabs={[["find", "探す"], ["cross", "知識の横断", "知識横断"], ["collections", "資料の管理", "資料管理"], ["standards", "規格"]] as const} />
-      {tab === "collections" && can("settings.manage") && (
-        <div className="-mt-1 mb-3 flex justify-end">
-          <button className="min-h-11 rounded-xl px-3 text-sm text-accent-700 hover:bg-accent-600/10 dark:text-accent-300" onClick={() => setRebuilding(true)}>作り直し</button>
+      {!docRef && (
+        <SegmentedTabs className="mx-auto mb-4 max-w-3xl" value={tab} onChange={setTab}
+          tabs={[["find", "探す"], ["cross", "知識の横断", "知識横断"], ["collections", "資料の管理", "資料管理"], ["standards", "規格"]] as const} />
+      )}
+      {tab === "collections" && !docRef && (
+        <div className="-mt-1 mb-2 flex flex-wrap items-center justify-end gap-x-1">
+          {manage && can("settings.manage") && (
+            <button className="min-h-11 rounded-xl px-3 text-sm text-accent-700 hover:bg-accent-600/10 dark:text-accent-300" onClick={() => setRebuilding(true)}>作り直し</button>
+          )}
+          {!manage && <ExpertSwitch className="mr-auto" />}
+          <button className="min-h-11 rounded-xl px-3 text-sm text-accent-700 hover:bg-accent-600/10 dark:text-accent-300" onClick={() => patch({ view: manage ? null : "manage" })}>
+            {manage ? "‹ 文書の一覧へ" : "取り込みと設定"}
+          </button>
         </div>
       )}
 
       {(tab === "find" || tab === "cross") && <FlowEntry className="mb-3" />}
       {tab === "cross" ? <EssenceCross /> : tab === "find" ? (
         <KnowledgeSearch onOpenStandard={(ref) => { setStandardRef(ref); setTab("standards"); }} />
-      ) : tab === "standards" ? <StandardsPanel initialOpen={standardRef} onOpened={() => setStandardRef(null)} /> : isLoading ? (
+      ) : tab === "standards" ? <StandardsPanel initialOpen={standardRef} onOpened={() => setStandardRef(null)} /> : docRef ? (
+        <LibraryDocument key={docRef} docRef={docRef} onBack={() => patch({ doc: null })} onOpen={(ref) => patch({ doc: ref })} />
+      ) : !manage ? (
+        <Library category={category} onCategory={(c) => patch({ cat: c === "patent" ? null : c }, true)}
+          onOpen={(ref) => patch({ doc: ref })} onManage={() => patch({ view: "manage" })} />
+      ) : isLoading ? (
         <Skeleton className="h-24" />
       ) : managed.length === 0 ? (
         <EmptyState>コレクションがありません。作成して文書を取り込みましょう。</EmptyState>
@@ -117,7 +151,7 @@ export default function KnowledgePage() {
         </ul>
       )}
 
-      {tab === "collections" && <CrawlPanel />}
+      {manage && <CrawlPanel />}
       {rebuilding && <RebuildSheet onClose={() => setRebuilding(false)} />}
       {creating && <CreateSheet onClose={() => setCreating(false)} onDone={() => qc.invalidateQueries({ queryKey: ["knowledge"] })} />}
       {openName && <CollectionSheet name={openName} onClose={() => setOpenName(null)} />}

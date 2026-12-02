@@ -14,6 +14,13 @@
 - 見張りの知らせ（noesis_watch）の行き先を `/news?tab=changes` にした。ルート: `ext-news-hub-link` の owner と注記に追記。
 - 試験: `backend/tests/test_news_noesis_view.py`（15 件）・`frontend/e2e/news-noesis.spec.ts`（13 件: PC 幅・390px・320px × 今日／変化／地図／つながっていない、＋検索）。写真は `~/ControlDeck-評価/2026-12-02-Newsの改修-写真/`。
 - 残り: T4（知識と Noesis の横断検索）ができたら、検索の「Noesis」を横断の結果に差し替える（出どころの札の形は同じ）。地図のローカル表示（点の周りを深さで開く）・力の調整は Noesis の画面で（「Noesis の地図で」から開く）。本番の Noesis での実測は未（模擬だけ）。
+## 2026-12-02 Knowledge の「資料の管理」の改修（分類ごとの文書の一覧・検索・詳細・見比べ）
+
+- 利用者「Knowledge の資料の管理を大改修して、分類ごとにデータ閲覧ができるようにして。初めには特許公報の一覧。検索をかけると絞れるように。特許でも大分類を選択できるように。既存文書の検索をやりやすく」「左が元の PDF・右が組み直したものを観覧できないか」「特許・規格とも要約を」。
+- API: `GET /api/v1/knowledge/documents`（`backend/app/knowledge/library.py`）。category（patent/standard/paper/general/all）・section（A〜H）・assignee・year・publisher・status・q・match（strict=語を含む文書だけ／broad=意味も）・sort（newest/relevance）・page・per_page。返すのは items・total・pages・counts（分類ごと）・facets（大分類・出願人・年・発行元・状態の件数）・top（全分類の候補）。検索は `documents.search_documents`・`find_by_identifier` を通し、足したのは一覧の項目（番号・題名・出願人・発行元・要約）の部分一致だけ。meta の約束の形（2026-12-02）が無い文書は `meta.biblio`・`meta.standard`・識別子で補う。会話とニュースは出さない。1 万件で 0.24 秒（meta は json_extract で要る項目だけ読む）。
+- 画面: 「資料の管理」＝ `features/knowledge/library/`（Library・LibrarySearchBox・LibraryDocument）。最初は特許の一覧。全分類の検索窓（候補・最近見た文書・番号の一致は Enter で開く）、分類のタブ（件数）、大分類の札・出願人・公開年（規格は発行元・状態）、50 件ごとのページ送り。詳細は要約・課題／解決手段／効果・独立請求項・書誌（規格は適用範囲・版・状態）・見比べ（`RebuildView` に拡大 100〜250% と全画面を追加）・図と表・本文・関係する文書。出どころ・座標・置き場所はエキスパート。開いている場所は URL（`?tab=collections&cat=&doc=`）。今までのコレクションの一覧・取り込み・巡回・作り直しは「取り込みと設定」の中へ。
+- 試験: `backend/tests/test_knowledge_library.py`・`frontend/e2e/knowledge-library.spec.ts`（1280/320・ライト/ダーク・エキスパート切/入）。写真: `~/ControlDeck-評価/2026-12-02-資料の管理の改修-写真/`。ルート: 新しい伝達ルートなし（閲覧の API。`ui-api-knowledge` の中）。
+- 残り: 特許・規格の meta（要約・課題など）は作る側（T3・T2）のデータ待ち。入ったら実データで一覧と詳細を確かめる（`_from` の形・`source` の形・FAA/MIL の番号の識別子）。
 
 ## 2026-12-02 Web 収集 W3（サイトの巡回）
 - 下書き #638/#640 相当を取り込み直し、巡回を Job・API・Knowledge の画面へ結んだ（詳細は HANDOFF-web-collector「W3 の仕上げ」）。試験 backend/tests/test_web_crawl.py・E2E web-crawl.spec.ts。ナレッジへの自動登録はしない。

@@ -667,6 +667,38 @@ async def replica_sync(body: ReplicaSyncBody, user: User = HUB_MANAGE):
     return {"result": result, "status": noesis_replica.status()}
 
 
+class DocsSyncBody(BaseModel):
+    dry_run: bool = False
+    domains: list[str] = Field(default_factory=lambda: ["patents", "standards"], max_length=2)
+
+
+@router.get("/hub/docs-sync")
+def docs_sync_status(user: User = HUB_MANAGE):
+    from app.knowledge import noesis_docs_sync
+
+    return noesis_docs_sync.status()
+
+
+@router.post("/hub/docs-sync")
+async def docs_sync_run(body: DocsSyncBody, request: Request, user: User = HUB_MANAGE, db=Depends(get_db)):
+    """公開の特許・規格を Noesis の知識の分野へ送る（Job。dry_run=true は書かない計画だけ）。差分だけ・冪等。"""
+    from app.jobs import service as jobs
+    from app.knowledge import noesis_docs_sync
+
+    bad = [d for d in body.domains if d not in noesis_docs_sync.DOMAINS]
+    if bad or not body.domains:
+        raise HTTPException(status_code=422, detail=f"domains は {list(noesis_docs_sync.DOMAINS)} から選びます")
+    if not hub_link.ready():
+        raise HTTPException(status_code=409, detail="Noesis とつないで指紋の確認を済ませてください")
+
+    async def run(job):
+        return await noesis_docs_sync.run_job(job, dry_run=body.dry_run, domains=body.domains)
+
+    job = jobs.create("news.docs_sync", "公開の特許・規格を Noesis へ" + ("（計画だけ）" if body.dry_run else ""), run, owner_user_id=user.id)
+    audit.record(db, "news.hub_docs_sync", user=user, request=request, resource_type="news_hub", metadata={"dry_run": body.dry_run, "domains": body.domains})
+    return {"job_id": job.id}
+
+
 @router.post("/hub/secret")
 def hub_send_secret(request: Request, link_id: str | None = None, user: User = HUB_MANAGE, db=Depends(get_db)):
     """利用者が押したときだけ、OpenRouter の鍵をハブの公開鍵で封じて渡す（値は画面・ログ・応答・監査に出さない）。"""

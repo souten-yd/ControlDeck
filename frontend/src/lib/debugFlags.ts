@@ -27,6 +27,8 @@ export const marqueeDebug = (): boolean => read(KEYS.marquee) === "debug";
 export const liveOff = (): boolean => read(KEYS.live) === "off";
 /** refetchInterval に使う。live=off なら止める（false）。 */
 export const liveInterval = <T,>(ms: T): T | false => (liveOff() ? false : ms);
+/** live=off だけを解除する（上の行の印から。テロップ側の目印は触らない）。 */
+export function clearLiveOff(): void { write(KEYS.live, null); }
 export function clearDebugFlags(): void { for (const f of Object.keys(KEYS) as Flag[]) write(KEYS[f], null); }
 
 /** 描き直しの回数を数える（E2E・実機の計測用）。window.__renders[名前] に足すだけで、見た目・動きは変えない。

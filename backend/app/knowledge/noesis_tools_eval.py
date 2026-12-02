@@ -199,6 +199,8 @@ class FakeNoesis:
             if e is None:
                 raise noesis_tools.hub_link.HubError("そのイベントは見つかりません", 404)
             return {**e, "summary": "", "entities": [], "articles": [], "origins": []}
+        if path == "/knowledge/search":
+            return {"hits": []}
         if path == "/watch/changes":
             assert kw["params"]["thing"], "見張りの一覧を引いてはいけない"
             return SimpleNamespace(text=self.changes_text.get(int(kw["params"]["thing"]), "変化なし"))

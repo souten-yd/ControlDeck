@@ -496,7 +496,7 @@ async def fetch_source(source: str, body: FetchBody, request: Request, user: Use
         job.set_progress("取得しています", 0, 2)
         records = await asyncio.to_thread(sources.fetch, source, body.query, body.limit)
         job.set_progress("取り込んでいます", 1, 2)
-        return await sources.ingest(records)
+        return await sources.ingest(records, job)
 
     job = jobs.create("patents.fetch", f"公開データの取得: {sources.SOURCES[source]['label']}", run, owner_user_id=user.id)
     audit.record(db, "patents.source_fetch", user=user, resource_type="source", resource_id=source, request=request,
