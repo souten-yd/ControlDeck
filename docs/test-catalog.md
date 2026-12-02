@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 366 ファイル、3993 テスト（目的の未記入 7 ファイル）
+- backend: 366 ファイル、3994 テスト（目的の未記入 7 ファイル）
 - E2E: 174 spec、431 テスト
 
 ## backend（backend/tests）
@@ -4439,6 +4439,7 @@
 - `test_hand_edits_survive_a_reread_and_flags_keep_a_method_out` — 読み直し（取り込み直し）で、採った版・崩れているの印・版の履歴が消えない（利用者の手の直しは新しい読みより優先）。
 - `test_flag_alone_makes_the_reread_pick_another_method`
 - `test_edits_without_a_matching_figure_are_kept_in_the_meta_and_reported`
+- `test_lines_riding_the_axis_frame_and_gridlines_are_not_lost` — 線が軸の枠・グリッドに重なる区間を取りこぼさない（利用者 2026-12-02「図 14 の不足電圧の 0 V の部分が抜けていた」）。
 
 ### backend/tests/test_release_assets.py
 
@@ -7136,7 +7137,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 540・試験 4424・目的の未記入 2（ラベル無しの従来の説明 167・対象を書いていない 382）
+- 試験ファイル 540・試験 4425・目的の未記入 2（ラベル無しの従来の説明 167・対象を書いていない 382）
 - 対象が消えた試験（統廃合の候補）: 8 件
 
   - `backend/tests/test_commander_teams.py`: `api:GET /commander/teams`（api の一覧に無い（消えた・改名した））
