@@ -3,8 +3,8 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 368 ファイル、4022 テスト（目的の未記入 7 ファイル）
-- E2E: 175 spec、435 テスト
+- backend: 369 ファイル、4039 テスト（目的の未記入 7 ファイル）
+- E2E: 176 spec、436 テスト
 
 ## backend（backend/tests）
 
@@ -2286,6 +2286,28 @@
 - `test_egress_check_still_applies_on_a_reused_client` — メタデータの宛先は、使い回しのクライアントでも毎回断る（接続のたびの検査）。
 - `test_client_survives_errors_and_timeout_is_per_request`
 - `test_concurrent_calls_share_the_client`
+
+### backend/tests/test_inference_nodes.py
+
+目的: 推論ノード（登録した別の機械）への振り分け・健康確認・守る資料の判定・鍵を出さないこと・監査。 目的: ゲートウェイを推論 PC 1 台前提から「登録した複数のノード」へ振れる形にしても、 (1) モデルが載っている・健康・読み込み済み・空き枠・遅延の順で選び、失敗はストリーム開始前だけ次へ回し、開始後は再送しないこと (2) busy（ゲーム中）の応答・中断を受けたら 30 秒を待たず即座に外し、復帰は健康確認だけが戻すこと (3) 守る資料は、鍵あり・暗号化した通信・利用者が明示した手元のノードだけに行き、external は不可・全部落ちたらクラウドへ逃がさず失敗すること (4) 鍵を返さない・ログに出さない・変更が監査に残ること 根拠: 2026-12-03 利用者の決定（Mac mini＋ゲーム用 PC を足した実質 2 台の API サーバ。守る資料は自分の機械なら可）と、 設計案 ~/ControlDeck-評価/2026-12-03-複数の機械の構成の設計案.md の段 1〜2。 対象: feature:ai-gateway, api:POST /api/v1/inference-nodes, file:backend/app/models_mgmt/nodes.py, file:backend/app/models_mgmt/node_router.py 評価: 模擬の OpenAI 互換サーバ（別ポート）を立て、実際の httpx 経由で中継する。
+
+- `test_probe_reads_models_and_key_is_encrypted_and_hidden`
+- `test_dispatch_relays_non_stream_and_stream`
+- `test_order_prefers_loaded_then_free_then_latency`
+- `test_sticky_and_intent_and_chat_main`
+- `test_failure_before_stream_goes_to_next_and_cooldown`
+- `test_all_down_fails_without_fallback`
+- `test_busy_response_removes_node_immediately_and_probe_restores`
+- `test_health_probe_reads_busy_and_slow_game_pc`
+- `test_unreachable_on_demand_node_is_removed_at_once`
+- `test_abort_before_first_chunk_is_retried_and_after_is_not`
+- `test_hand_trust_conditions`
+- `test_promotion_needs_explicit_ack_and_changes_reset_it`
+- `test_protected_work_only_goes_to_hand_nodes_and_never_falls_back`
+- `test_hand_judgement_for_destinations`
+- `test_capacity_shape`
+- `test_api_register_audit_and_no_key_leak`
+- `test_gateway_end_to_end_routes_to_node`
 
 ### backend/tests/test_ingest_stage1.py
 
@@ -6838,6 +6860,12 @@
 - 機能と拡張: 版の差分を見せてから更新する。版と sha256 はエキスパートだけ
 - 機能と拡張: 入っているものは無効化できる
 
+### frontend/e2e/settings-inference-nodes.spec.ts
+
+目的: Settings →「推論の機械」: 別の機械（Mac mini・ゲーム用 PC）の登録。普段は一覧と状態だけ、宛先・区分・枠はエキスパート。鍵は画面に出さない。 根拠: 2026-12-03 利用者「Mac mini とゲーム用 PC を足して実質 2 台の API サーバにする」。応答の無い宛先（この機械の空きポート）で登録し、外れた状態の表示・削除までを見る。 */
+
+- Settings: 推論の機械（${width}px・エキスパートの切と入）
+
 ### frontend/e2e/settings-keys-research.spec.ts
 
 目的: Settings →「API キー」の「調査（フォーラム・検索）」群: Reddit のキーを保存し、「つながりを確かめる」の結果が 1 行で出る。 根拠: 2026-11-23 利用者「Reddit の API を登録するところを作って、入っていたらそれを使って検索できるように。API の登録のところにまとめて」。 守ること: 群が出る・値は画面に出ない・Reddit に断られたときは「承認」と平易に言う・320px で横にはみ出さない。 API は page.route でモックする（Reddit へは繋がない・本番のキーも変えない）。 */
@@ -7184,10 +7212,11 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 543・試験 4457・目的の未記入 2（ラベル無しの従来の説明 167・対象を書いていない 383）
-- 対象が消えた試験（統廃合の候補）: 8 件
+- 試験ファイル 545・試験 4475・目的の未記入 2（ラベル無しの従来の説明 168・対象を書いていない 384）
+- 対象が消えた試験（統廃合の候補）: 9 件
 
   - `backend/tests/test_commander_teams.py`: `api:GET /commander/teams`（api の一覧に無い（消えた・改名した））
+  - `backend/tests/test_inference_nodes.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
   - `backend/tests/test_news_noesis_view.py`: `api:GET /news/noesis/status`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_news_noesis_view.py`: `api:GET /news/noesis/today`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_news_noesis_view.py`: `api:GET /news/noesis/watch`（api の一覧に無い（消えた・改名した））
@@ -7216,7 +7245,7 @@
 | `llm-gateway` | 3 | 6 |
 | `logs` | 2 | 0 |
 | `memory` | 0 | 0 |
-| `models` | 13 | 81 |
+| `models` | 13 | 82 |
 | `news` | 1 | 26 |
 | `nexarch` | 0 | 29 |
 | `opencode` | 3 | 28 |
@@ -7226,7 +7255,7 @@
 | `remote` | 1 | 3 |
 | `route-map` | 0 | 1 |
 | `self-update` | 4 | 88 |
-| `settings` | 2 | 12 |
+| `settings` | 2 | 13 |
 | `shell` | 3 | 0 |
 | `skills` | 1 | 7 |
 | `speech` | 1 | 2 |

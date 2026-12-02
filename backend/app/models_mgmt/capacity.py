@@ -86,8 +86,19 @@ async def snapshot() -> dict:
     from app.models_mgmt import llm_last_seen
     last_local = await asyncio.to_thread(llm_last_seen.update, endpoints)
     # LLM が処理していた間の PC 全体の電力と電気代（Home の LLM カード）。
+    # 登録した推論ノード（別の機械）の空き枠。同じ形 {node_id・trust・kind・models・slots_total・slots_busy・latency_ms・healthy}。
+    # 登録が無ければ空（今までの 1 台の応答は変わらない）。この機械の行は今の endpoints から作る。
+    from app.models_mgmt import nodes
+
+    remote = await asyncio.to_thread(nodes.capacity_remote)
+    node_rows: list[dict] = []
+    if remote:
+        node_rows = [nodes.local_capacity_row({
+            "models": [str(e["running_alias"]) for e in endpoints],
+            "slots_total": sum(int(e.get("slots") or 1) for e in endpoints) or 1,
+            "slots_busy": sum(int(e.get("busy") or 0) for e in endpoints)}), *remote]
     return {"endpoints": endpoints, "failed": failed, "power": accumulator.llm_snapshot(),
-            "last_local": last_local}
+            "last_local": last_local, "nodes": node_rows}
 
 
 async def _engine_context(item: dict) -> tuple[int | None, int | None, dict]:

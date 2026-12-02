@@ -1,0 +1,140 @@
+/** Settings →「推論の機械」: ゲートウェイが振り分け先にできる別の機械（Mac mini・ゲーム用 PC など）の登録（2026-12-03）。
+ *  普段は一覧と状態だけ。宛先・信頼の詳細・枠・遅延・直近の振り分けはエキスパートで開く。鍵は暗号化して保存し、画面には出さない。 */
+import { useState } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { ConfirmDialog, Skeleton } from "../../components/ui";
+import { ExpertHint, useExpert } from "../../components/ExpertSwitch";
+import { useToasts } from "../../stores";
+import {
+  type InferenceNode, type NodeCreateBody, type NodeStatus, createNode, deleteNode, fetchNodes, nodesKey, patchNode, probeNode, setChatMain,
+} from "../../api/inferenceNodes";
+import { ExpertBadge, SettingRow, SettingRows, SettingsCard, SwitchRow, settingsHintClass, settingsInputClass, settingsSelectClass } from "./primitives";
+
+const STATUS: Record<NodeStatus, { label: string; tone: string }> = {
+  up: { label: "使える", tone: "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300" },
+  busy: { label: "使用中（外れています）", tone: "bg-amber-500/15 text-amber-700 dark:text-amber-300" },
+  down: { label: "応答なし（外れています）", tone: "bg-red-500/15 text-red-700 dark:text-red-300" },
+  cooldown: { label: "一時的に外れています", tone: "bg-amber-500/15 text-amber-700 dark:text-amber-300" },
+  unknown: { label: "未確認", tone: "bg-zinc-100 text-zinc-600 dark:bg-zinc-800 dark:text-zinc-300" },
+  disabled: { label: "無効", tone: "bg-zinc-100 text-zinc-600 dark:bg-zinc-800 dark:text-zinc-300" },
+};
+const TRUST: Record<string, string> = { local: "この機械", home_lan: "手元（自分の機械）", external: "外部扱い" };
+const btn = "min-h-10 whitespace-nowrap rounded-xl px-3.5 text-xs font-medium disabled:opacity-40";
+const BLANK: NodeCreateBody = { name: "", base_url: "", api_key: "", kind: "linux", trust: "external", trust_ack: false, on_demand: false, slots: 0 };
+
+export function InferenceNodesSettings() {
+  const qc = useQueryClient();
+  const show = useToasts((s) => s.show);
+  const expert = useExpert();
+  const { data, isError } = useQuery({ queryKey: nodesKey, queryFn: fetchNodes, refetchInterval: 15000 });
+  const [adding, setAdding] = useState(false);
+  const [form, setForm] = useState<NodeCreateBody>(BLANK);
+  const refresh = () => qc.invalidateQueries({ queryKey: nodesKey });
+  const fail = (e: unknown) => show(e instanceof Error ? e.message : "操作できませんでした", "error");
+  const create = useMutation({
+    mutationFn: () => createNode({ ...form, trust: form.trust_ack ? "home_lan" : "external" }),
+    onSuccess: (n) => { refresh(); setAdding(false); setForm(BLANK); show(`${n.name} を登録しました`); },
+    onError: fail,
+  });
+  const main = useMutation({ mutationFn: (id: string) => setChatMain(id), onSuccess: refresh, onError: fail });
+  if (isError) return <p className="text-sm text-zinc-500">推論の機械の一覧を読み込めませんでした。</p>;
+  if (!data) return <Skeleton className="h-48 rounded-2xl" />;
+  const all = [data.local, ...data.nodes];
+  const set = (patch: Partial<NodeCreateBody>) => setForm((f) => ({ ...f, ...patch }));
+  return (
+    <div className="space-y-4" data-testid="inference-nodes">
+      <SettingsCard title="推論の機械" description="この機械のほかに、AI ゲートウェイが仕事を振り分けられる機械（Mac mini・ゲーム用 PC など）を登録します。鍵はこの PC に暗号化して保存し、画面には出しません。"
+        action={<button type="button" className={`${btn} bg-accent-600 text-white`} onClick={() => setAdding((v) => !v)}>{adding ? "閉じる" : "機械を追加"}</button>}>
+        <ul className="space-y-2">
+          {all.map((n) => <NodeRow key={n.id} node={n} expert={expert} onChanged={refresh} />)}
+        </ul>
+        {data.nodes.length === 0 && <p className={`mt-3 ${settingsHintClass}`}>まだ別の機械は登録されていません。今は、この機械のモデルだけを使っています。</p>}
+      </SettingsCard>
+      {adding && (
+        <SettingsCard title="機械を追加" testId="inference-node-form">
+          <SettingRows>
+            <SettingRow label="名前" htmlFor="node-name"><input id="node-name" className={settingsInputClass} value={form.name} onChange={(e) => set({ name: e.target.value })} placeholder="Mac mini" /></SettingRow>
+            <SettingRow label="宛先（OpenAI 互換）" htmlFor="node-url" hint="https://… か Tailscale の住所。設定 egress.lan_allowed_hosts に書いた LAN の宛先だけ受けます">
+              <input id="node-url" className={settingsInputClass} value={form.base_url} onChange={(e) => set({ base_url: e.target.value })} placeholder="https://mac-mini.tailnet:8080/v1" />
+            </SettingRow>
+            <SettingRow label="鍵（Bearer）" htmlFor="node-key"><input id="node-key" type="password" autoComplete="off" className={settingsInputClass} value={form.api_key} onChange={(e) => set({ api_key: e.target.value })} /></SettingRow>
+            <SettingRow label="種類" htmlFor="node-kind">
+              <select id="node-kind" className={settingsSelectClass} value={form.kind} onChange={(e) => set({ kind: e.target.value as "linux" | "mac" })}>
+                <option value="linux">Linux</option><option value="mac">Mac</option>
+              </select>
+            </SettingRow>
+            <SwitchRow label="使えるときだけ使う（ゲーム用 PC など）" hint="応答が無い・使用中・遅すぎるときは、すぐ外します" checked={form.on_demand} onChange={(v) => set({ on_demand: v })} ariaLabel="使えるときだけ" />
+            <SwitchRow label="自分の機械として使う（守る資料も扱う）" checked={form.trust_ack} onChange={(v) => set({ trust_ack: v })} ariaLabel="自分の機械"
+              hint="家の LAN にある自分の機械だけ。鍵と暗号化した通信が無いときは、チェックしても外部扱いのままです" />
+          </SettingRows>
+          <button type="button" className={`${btn} mt-3 bg-accent-600 text-white`} disabled={!form.name.trim() || !form.base_url.trim() || create.isPending} onClick={() => create.mutate()}>登録して確かめる</button>
+        </SettingsCard>
+      )}
+      <SettingsCard title="チャットの主の機械" description="会話はここを優先します。重い一括の仕事（調査・取り出し）は空いている機械へ振り、主の機械の最後の 1 枠は会話に残します。">
+        <select aria-label="チャットの主の機械" className={settingsSelectClass} value={data.settings.chat_main_node} onChange={(e) => main.mutate(e.target.value)}>
+          <option value="">指定しない（この機械）</option>
+          {data.nodes.map((n) => <option key={n.id} value={n.id}>{n.name}</option>)}
+        </select>
+      </SettingsCard>
+      {expert && data.decisions.length > 0 && (
+        <SettingsCard title="直近の振り分け" badge={<ExpertBadge />}>
+          <ul className="space-y-0.5 font-mono text-[11px] text-zinc-500">
+            {data.decisions.slice(-10).reverse().map((d, i) => (
+              <li key={i}>{d.at} {d.model} → {d.chosen ?? `（${d.skipped} は使えず次へ）`}{d.confidential ? " ・守る資料" : ""}</li>
+            ))}
+          </ul>
+        </SettingsCard>
+      )}
+      <ExpertHint items={["宛先・信頼の詳細・枠・遅延・直近の振り分け"]} />
+    </div>
+  );
+}
+
+function NodeRow({ node, expert, onChanged }: { node: InferenceNode; expert: boolean; onChanged: () => void }) {
+  const show = useToasts((s) => s.show);
+  const [removing, setRemoving] = useState(false);
+  const isLocal = node.id === "local";
+  const status = STATUS[node.status];
+  const fail = (e: unknown) => show(e instanceof Error ? e.message : "操作できませんでした", "error");
+  const probe = useMutation({ mutationFn: () => probeNode(node.id), onSuccess: onChanged, onError: fail });
+  const remove = useMutation({ mutationFn: () => deleteNode(node.id), onSuccess: () => { setRemoving(false); onChanged(); show(`${node.name} を削除しました`); }, onError: fail });
+  const trust = useMutation({
+    mutationFn: (ack: boolean) => patchNode(node.id, { trust: ack ? "home_lan" : "external", trust_ack: ack }),
+    onSuccess: onChanged, onError: fail,
+  });
+  const enable = useMutation({ mutationFn: () => patchNode(node.id, { enabled: !node.enabled }), onSuccess: onChanged, onError: fail });
+  return (
+    <li className="rounded-xl border border-zinc-200 p-3 dark:border-zinc-700" data-testid={`node-${node.id}`}>
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+        <p className="min-w-0 flex-1 text-sm font-semibold">
+          {node.name}
+          <span className={`ml-2 rounded-full px-2 py-0.5 text-[11px] font-normal ${status.tone}`}>{status.label}</span>
+          {node.busy_reason && node.status === "busy" && <span className="ml-2 text-[11px] font-normal text-zinc-500">（{node.busy_reason === "gaming" ? "ゲーム中" : node.busy_reason}）</span>}
+        </p>
+        {!isLocal && (
+          <div className="flex flex-wrap gap-2">
+            <button type="button" className={`${btn} bg-zinc-100 dark:bg-zinc-800`} onClick={() => probe.mutate()} disabled={probe.isPending}>今すぐ確認</button>
+            {expert && <button type="button" className={`${btn} bg-zinc-100 dark:bg-zinc-800`} onClick={() => enable.mutate()}>{node.enabled ? "無効にする" : "有効にする"}</button>}
+            <button type="button" className={`${btn} bg-zinc-100 text-red-600 dark:bg-zinc-800`} onClick={() => setRemoving(true)}>削除</button>
+          </div>
+        )}
+      </div>
+      <p className="mt-1 text-xs text-zinc-500">
+        {isLocal ? "この機械のモデル" : node.kind === "mac" ? "Mac" : "Linux"}・モデル {node.models.length} 個・枠 {node.slots_busy}/{node.slots_total}
+        {node.effective_trust === "external" && !isLocal && <span className="ml-1 text-amber-700 dark:text-amber-300">・守る資料には使いません</span>}
+      </p>
+      {node.last_error && node.status !== "up" && <p className="mt-1 text-xs text-red-600">{node.last_error}</p>}
+      {expert && !isLocal && (
+        <div className="mt-2 space-y-1 border-t border-zinc-100 pt-2 text-xs text-zinc-500 dark:border-zinc-800">
+          <p className="break-all font-mono">{node.base_url}</p>
+          <p>区分: {TRUST[node.effective_trust]}{node.trust_reason ? `（${node.trust_reason}）` : ""}・鍵 {node.has_key ? "あり" : "なし"}・通信 {node.secure_transport ? "暗号化" : "平文"}
+            ・遅延 {node.latency_ms ?? "-"} ms{node.on_demand ? "・使えるときだけ" : ""}</p>
+          {node.loaded && <p>読み込み済み: {node.loaded.join(", ") || "なし"}{node.switching ? "（切り替え中）" : ""}</p>}
+          <SwitchRow label="自分の機械として使う（守る資料も扱う）" checked={node.trust === "home_lan"} onChange={(v) => trust.mutate(v)} ariaLabel={`${node.name} を自分の機械にする`}
+            hint="宛先か鍵を変えると取り消されます" />
+        </div>
+      )}
+      {removing && <ConfirmDialog title={`${node.name} を削除しますか`} message="登録だけを消します。機械そのものには何もしません。" confirmLabel="削除" busy={remove.isPending} onConfirm={() => remove.mutate()} onClose={() => setRemoving(false)} />}
+    </li>
+  );
+}

@@ -252,6 +252,13 @@ def require_local_target(target: AITarget) -> None:
         raise AITargetUnavailable("local-only endpoint is invalid") from exc
     from app.models_mgmt import local_llm
     instances = local_llm.list_instances()
+    from app.models_mgmt import gateway, nodes
+
+    if (gateway.is_gateway_url(target.base_url) and not any(i.get("alias") == target.model for i in instances)
+            and nodes.hand_serves(target.model)):
+        # 手元のノード（鍵あり・暗号化した通信・利用者が手元と明示した自分の機械）だけが持つモデル。
+        # 同じ名前が手元でないノードにもあれば通さない。実際の送り先は、ゲートウェイが機密の印で手元のノードだけに絞る
+        return
     instance = next((item for item in instances if item.get("alias") == target.model
                      and item.get("base_url") == target.base_url), None)
     if not instance or instance.get("role", "llm") != "llm":
