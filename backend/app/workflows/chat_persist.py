@@ -2014,7 +2014,7 @@ async def _run_chat_job_impl(job: jobs.Job, assistant_id: str, conv_id: str,
         while True:
             tool_defs = ([chat_tools.TOOL_SEARCH_MATERIALS] if material_tool is not None else []) + (
                 [chat_tools.TOOL_SEARCH_KNOWLEDGE] if knowledge_tool is not None else []) + (
-                [chat_tools.TOOL_WEB_SEARCH, chat_tools.TOOL_READ_PAGE, chat_tools.TOOL_HF_MODELS] if web_tool and not _offline.external_research_blocked() else []) + (
+                [chat_tools.TOOL_WEB_SEARCH, chat_tools.TOOL_READ_PAGE, chat_tools.TOOL_HF_MODELS, *chat_tools.TOOLS_PATENT] if web_tool and not _offline.external_research_blocked() else []) + (
                 [chat_tools.TOOL_HAND_OFF_OPENCODE] if code_target is not None and web_tool else []) + (
                 chat_tools.TOOLS_SKILL if skill_tool is not None else [])
             with_tools = bool(tool_defs) and rounds < chat_tools.MAX_ROUNDS
@@ -2086,6 +2086,13 @@ async def _run_chat_job_impl(job: jobs.Job, assistant_id: str, conv_id: str,
 
                     result, record = await chat_tools.run_hf_models(
                         call, max_chars=context_budget.for_model(base_url, model).rag_chars)
+                elif call["name"] in chat_tools.PATENT_TOOL_NAMES and web_tool and not _offline.external_research_blocked():
+                    job.log("stats", phase="retrieve", detail="特許を調べています", tok_per_sec=0,
+                            gen_tokens=0, prompt_tokens=None, context_max=None)
+                    from app.knowledge import context as kcontext_p
+
+                    result, record = await chat_tools.run_patent(
+                        call, consumer="local" if await asyncio.to_thread(kcontext_p.is_local_model, base_url, model) else "cloud")
                 elif call["name"] == chat_tools.SEARCH_KNOWLEDGE and knowledge_tool is not None:
                     job.log("stats", phase="retrieve", detail=f"ナレッジを探しています: {query}", tok_per_sec=0,
                             gen_tokens=0, prompt_tokens=None, context_max=None)

@@ -5,14 +5,14 @@
 画面・API・ファイル・オプション機能がどの機能にも属さない、2 つの機能が同じパスを持つ、などは `./deck.sh feature-map --check`（dev-check の 1 項目）が落とす。
 関数単位の地図は作らない。同じ内容は画面（ルートマップの「機能」）と `GET /api/v1/feature-map` でも引ける。
 
-- 機能: 34 件、画面: 29 本、API: 825 本、ファイル: 821 件、資料: 92 件、オプション機能: 32 件、ルートマップのルート: 157 本
+- 機能: 34 件、画面: 29 本、API: 825 本、ファイル: 822 件、資料: 92 件、オプション機能: 32 件、ルートマップのルート: 158 本
 - どの機能にも属さない: API 0・画面 0・ファイル 0・オプション機能 0（資料 1・backend の試験 9・E2E 26 は持ち主が決まらないだけで不合格にしない）
 
 ## 開発
 
 | 機能 | 画面 | API | ファイル | 試験 | E2E | 資料 | ルート |
 |---|---|---|---|---|---|---|---|
-| Workflows（`workflows`） | `/workflows`<br>`/runner`<br>`/workflows/:id` | 60 | 39 | 47 | 19 | 4 | 4 |
+| Workflows（`workflows`） | `/workflows`<br>`/runner`<br>`/workflows/:id` | 60 | 39 | 48 | 19 | 4 | 4 |
 | App Studio（`app-studio`） | `/applications` | 6 | 9 | 1 | 0 | 1 | 2 |
 | Project Lab（`project-lab`） | `/project-lab` | 43 | 14 | 11 | 8 | 1 | 5 |
 | Terminal（`terminal`） | `/terminal` | 22 | 25 | 8 | 11 | 3 | 5 |
@@ -24,12 +24,12 @@
 
 | 機能 | 画面 | API | ファイル | 試験 | E2E | 資料 | ルート |
 |---|---|---|---|---|---|---|---|
-| AI Assistant（`assistant`） | `/assistant` | 29 | 57 | 12 | 33 | 7 | 13 |
+| AI Assistant（`assistant`） | `/assistant` | 29 | 57 | 12 | 33 | 7 | 14 |
 | 音声（入力・読み上げ）（`speech`） | - | 8 | 13 | 3 | 0 | 3 | 2 |
 | 会話の記憶（`memory`） | - | 10 | 6 | 0 | 0 | 0 | 1 |
 | Skills（`skills`） | - | 31 | 25 | 8 | 0 | 1 | 16 |
-| Knowledge（`knowledge`） | `/knowledge`<br>`/knowledge/flow` | 44 | 69 | 29 | 8 | 6 | 13 |
-| Patent（`patents`） | `/patents`<br>`/patents/:id` | 42 | 23 | 6 | 3 | 0 | 4 |
+| Knowledge（`knowledge`） | `/knowledge`<br>`/knowledge/flow` | 44 | 70 | 30 | 8 | 6 | 14 |
+| Patent（`patents`） | `/patents`<br>`/patents/:id` | 42 | 23 | 7 | 3 | 0 | 4 |
 | Models（`models`） | `/models` | 93 | 70 | 76 | 18 | 10 | 15 |
 | LLM ゲートウェイ（`llm-gateway`） | - | 23 | 10 | 8 | 0 | 5 | 17 |
 | AI リソース仲介（`ai-resources`） | - | 5 | 11 | 20 | 0 | 2 | 1 |
@@ -52,11 +52,11 @@
 | ファン・GPU 調整・電源（`hardware-tuning`） | - | 17 | 20 | 7 | 0 | 1 | 1 |
 | ControlDeck の更新・保守（`self-update`） | - | 10 | 34 | 91 | 0 | 10 | 21 |
 | オプション機能の導入（`features-registry`） | - | 28 | 16 | 24 | 0 | 1 | 9 |
-| Add-on（`addons`） | `/x/:addonId/:viewId/*` | 57 | 38 | 30 | 0 | 8 | 19 |
+| Add-on（`addons`） | `/x/:addonId/:viewId/*` | 57 | 38 | 31 | 0 | 8 | 20 |
 | Diagnostics（`diagnostics`） | `/diagnostics` | 13 | 16 | 10 | 4 | 1 | 5 |
 | ルートマップ・機能マップ（`route-map`） | `/route-map` | 2 | 11 | 0 | 1 | 3 | 0 |
 | Settings（`settings`） | `/settings`<br>`/settings/:section` | 4 | 14 | 0 | 13 | 0 | 1 |
-| ログイン・権限・監査（`auth-access`） | `/login` | 24 | 33 | 30 | 30 | 1 | 5 |
+| ログイン・権限・監査（`auth-access`） | `/login` | 24 | 33 | 31 | 30 | 1 | 5 |
 | 通知（`alerts`） | - | 21 | 12 | 11 | 0 | 1 | 8 |
 | 画面の骨組み（`shell`） | `/` | 1 | 55 | 0 | 0 | 3 | 0 |
 
@@ -76,7 +76,7 @@
 - 画面: `/workflows`（`frontend/src/pages/Workflows.tsx`）、`/runner`（`frontend/src/pages/WorkflowRunner.tsx`）、`/workflows/:id`（`frontend/src/pages/Workflows.tsx`）
 - API（60 本）: `/hooks/{token}`（1）、`/workflow-artifacts/{artifact_id}`（1）、`/workflow-executions`（1）、`/workflow-executions/{execution_id}`（5）、`/workflow-runner`（1）、`/workflow-runner/executions`（3）、`/workflow-runner/{workflow_id}`（3）、`/workflows`（2）、`/workflows-secrets`（1）、`/workflows-secrets/{name}`（2）、`/workflows/llm-endpoints`（1）、`/workflows/model-choices`（1）、`/workflows/node-catalog`（1）、`/workflows/samples`（2）、`/workflows/scrape`（2）、`/workflows/test-node`（1）、`/workflows/{workflow_id}`（32）
 - ファイル（39 件）: `backend/app/workflows/`（23）、`frontend/src/features/workflows/`（14）、`frontend/src/pages/`（2）
-- 試験（backend 47 件）: `test_archive_import.py`、`test_assistant_auto_model.py`、`test_chat_asr.py`、`test_chat_memory.py`、`test_chat_queue.py`、`test_chat_tools.py`、`test_chatflow.py`、`test_code_research.py`、`test_confidential_local_only.py`、`test_dedupe_parts.py`、`test_engine_v2.py`、`test_hf_search.py`、`test_hub_expand.py`、`test_js_render.py`、`test_knowledge_rebuild.py`、`test_llm_chokepoint.py`、`test_news_channels.py`、`test_offline_research.py`、`test_opencode_dev_tools.py`、`test_parallel_slots.py`、`test_patent_pages.py`、`test_pdf_import.py`、`test_protection.py`、`test_rag_db_nodes.py`、`test_research_forums.py`、`test_research_tools.py`、`test_samplebook_chat.py`、`test_searxng_helper.py`、`test_security_small_holes.py`、`test_skill_serve.py`、`test_source_url.py`、`test_validation.py`、`test_web_collector.py`、`test_workflow_artifacts.py`、`test_workflow_cache.py`、`test_workflow_dry_run.py`、`test_workflow_events.py`、`test_workflow_flow_control.py`、`test_workflow_intelligence.py`、`test_workflow_node_catalog.py`、`test_workflow_nodes_v2.py`、`test_workflow_pauses.py`、`test_workflow_queue.py`、`test_workflow_resilience.py`、`test_workflow_state.py`、`test_workflow_subflow_map.py`、`test_workflows.py`
+- 試験（backend 48 件）: `test_archive_import.py`、`test_assistant_auto_model.py`、`test_chat_asr.py`、`test_chat_memory.py`、`test_chat_queue.py`、`test_chat_tools.py`、`test_chatflow.py`、`test_code_research.py`、`test_confidential_local_only.py`、`test_dedupe_parts.py`、`test_engine_v2.py`、`test_hf_search.py`、`test_hub_expand.py`、`test_js_render.py`、`test_knowledge_rebuild.py`、`test_llm_chokepoint.py`、`test_news_channels.py`、`test_offline_research.py`、`test_opencode_dev_tools.py`、`test_parallel_slots.py`、`test_patent_pages.py`、`test_patent_tools.py`、`test_pdf_import.py`、`test_protection.py`、`test_rag_db_nodes.py`、`test_research_forums.py`、`test_research_tools.py`、`test_samplebook_chat.py`、`test_searxng_helper.py`、`test_security_small_holes.py`、`test_skill_serve.py`、`test_source_url.py`、`test_validation.py`、`test_web_collector.py`、`test_workflow_artifacts.py`、`test_workflow_cache.py`、`test_workflow_dry_run.py`、`test_workflow_events.py`、`test_workflow_flow_control.py`、`test_workflow_intelligence.py`、`test_workflow_node_catalog.py`、`test_workflow_nodes_v2.py`、`test_workflow_pauses.py`、`test_workflow_queue.py`、`test_workflow_resilience.py`、`test_workflow_state.py`、`test_workflow_subflow_map.py`、`test_workflows.py`
 - E2E（19 件）: `addon-v2-execution.spec.ts`、`navigation-layout.spec.ts`、`workflow-business-event.spec.ts`、`workflow-control-nodes.spec.ts`、`workflow-data-nodes.spec.ts`、`workflow-durable-cache.spec.ts`、`workflow-durable-pause.spec.ts`、`workflow-durable-queue.spec.ts`、`workflow-durable-state.spec.ts`、`workflow-event-stream.spec.ts`、`workflow-guided-config.spec.ts`、`workflow-intelligence.spec.ts`、`workflow-large-flow.spec.ts`、`workflow-llm-skills.spec.ts`、`workflow-preview.spec.ts`、`workflow-resilience.spec.ts`、`workflow-runner.spec.ts`、`workflow-samplebook-phase6.spec.ts`、`workflow-subflow-map.spec.ts`
 - 資料: `docs/PLAN-power-jobs-runtime.md`、`docs/design-workflow-dry-run-metadata.md`、`docs/design-workflow-integrated-ide.md`、`docs/design-workflow-node-catalog.md`
 - ルートマップ（4 本）: `ui-api-workflows`、`llm-gw-workflows`、`ext-research-search`、`skills-serve-workflow`
@@ -162,7 +162,7 @@ AI。AI との会話・調査（Deep Research）・コードモード・会話�
 - 試験（backend 12 件）: `test_archive_import.py`、`test_assistant_planner.py`、`test_auto_projects.py`、`test_chat_memory.py`、`test_chat_persist.py`、`test_chat_queue.py`、`test_chat_references.py`、`test_code_research.py`、`test_context_budget.py`、`test_deep_research.py`、`test_searxng_helper.py`、`test_source_url.py`
 - E2E（33 件）: `assistant-chat-list-workspace-badge.spec.ts`、`assistant-claude-layout.spec.ts`、`assistant-code-copy.spec.ts`、`assistant-code-run.spec.ts`、`assistant-dev-targets.spec.ts`、`assistant-dev-workspace-diff-merge.spec.ts`、`assistant-dev-workspace-result.spec.ts`、`assistant-dev-workspace.spec.ts`、`assistant-diff-ask-review.spec.ts`、`assistant-live-status.spec.ts`、`assistant-lock-sheet.spec.ts`、`assistant-message-actions.spec.ts`、`assistant-mobile.spec.ts`、`assistant-model-picker.spec.ts`、`assistant-model-wait-phase.spec.ts`、`assistant-offline-research.spec.ts`、`assistant-opencode-progress.spec.ts`、`assistant-plan.spec.ts`、`assistant-plus-menu.spec.ts`、`assistant-question-buttons-model-pill.spec.ts`、`assistant-queue-voice.spec.ts`、`assistant-restore-checkpoint.spec.ts`、`assistant-run-inline.spec.ts`、`assistant-secret-lock-topbar.spec.ts`、`assistant-team-conversation.spec.ts`、`assistant-usb-devices.spec.ts`、`assistant-voice-modes.spec.ts`、`assistant-workspace-header-and-plan-card.spec.ts`、`assistant-workspace-media.spec.ts`、`assistant-workspace-resume.spec.ts`、`chat-memory.spec.ts`、`project-lab-workspaces.spec.ts`、`settings-android-sdk.spec.ts`
 - 資料: `docs/design-ai-chat-auto-mode-asr.md`、`docs/design-ai-chat-reference-registry.md`、`docs/design-chat-memory.md`、`docs/design-context-budget.md`、`docs/design-deep-research-engine.md`、`docs/design-model-runtime-assistant.md`、`docs/design-parallel-roles.md`
-- ルートマップ（13 本）: `ui-api-chat`、`llm-gw-assistant`、`asst-opencode-serve`、`mcp-research`、`nx-team-leader-research-web`、`ws-auto-project`、`ext-research-search`、`ext-github-research`、`skills-serve-assistant`、`ext-hub-expand`、`notify-assistant`、`notify-workspace`、`sec-research-keys`
+- ルートマップ（14 本）: `ui-api-chat`、`llm-gw-assistant`、`asst-opencode-serve`、`mcp-research`、`mcp-patent`、`nx-team-leader-research-web`、`ws-auto-project`、`ext-research-search`、`ext-github-research`、`skills-serve-assistant`、`ext-hub-expand`、`notify-assistant`、`notify-workspace`、`sec-research-keys`
 
 ### 音声（入力・読み上げ）（`speech`）
 
@@ -199,11 +199,11 @@ AI。知識の保管庫（検索・本文・関連・規格・守るデータ）
 
 - 画面: `/knowledge`（`frontend/src/pages/Knowledge.tsx`）、`/knowledge/flow`（`frontend/src/pages/KnowledgeFlow.tsx`）
 - API（44 本）: `/knowledge/assets`（1）、`/knowledge/collections`（15）、`/knowledge/defaults`（1）、`/knowledge/documents`（15）、`/knowledge/essences`（4）、`/knowledge/find`（1）、`/knowledge/links`（1）、`/knowledge/rebuild`（2）、`/knowledge/standards`（4）
-- ファイル（69 件）: `backend/app/devdata/`（4）、`backend/app/knowledge/`（38）、`backend/app/workflows/`（9）、`frontend/src/api/`（1）、`frontend/src/features/knowledge/`（15）、`frontend/src/pages/`（2）
-- 試験（backend 29 件）: `test_devdata.py`、`test_docextract.py`、`test_explicit_knowledge_query.py`、`test_hub_expand.py`、`test_ingest_stage1.py`、`test_ingest_stage2.py`、`test_knowledge_bulk.py`、`test_knowledge_documents.py`、`test_knowledge_essence.py`、`test_knowledge_essence_cross.py`、`test_knowledge_links.py`、`test_knowledge_map.py`、`test_knowledge_r3.py`、`test_knowledge_rebuild.py`、`test_knowledge_storage.py`、`test_knowledge_store.py`、`test_llm_chokepoint.py`、`test_multi_noesis.py`、`test_noesis_migrate.py`、`test_noesis_replica.py`、`test_noesis_shadow.py`、`test_noesis_tools.py`、`test_patent_analytics.py`、`test_patent_pages.py`、`test_patent_watch.py`、`test_protection.py`、`test_settings_keys.py`、`test_standards_license.py`、`test_testledger.py`
+- ファイル（70 件）: `backend/app/devdata/`（4）、`backend/app/knowledge/`（39）、`backend/app/workflows/`（9）、`frontend/src/api/`（1）、`frontend/src/features/knowledge/`（15）、`frontend/src/pages/`（2）
+- 試験（backend 30 件）: `test_devdata.py`、`test_docextract.py`、`test_explicit_knowledge_query.py`、`test_hub_expand.py`、`test_ingest_stage1.py`、`test_ingest_stage2.py`、`test_knowledge_bulk.py`、`test_knowledge_documents.py`、`test_knowledge_essence.py`、`test_knowledge_essence_cross.py`、`test_knowledge_links.py`、`test_knowledge_map.py`、`test_knowledge_r3.py`、`test_knowledge_rebuild.py`、`test_knowledge_storage.py`、`test_knowledge_store.py`、`test_llm_chokepoint.py`、`test_multi_noesis.py`、`test_noesis_migrate.py`、`test_noesis_replica.py`、`test_noesis_shadow.py`、`test_noesis_tools.py`、`test_patent_analytics.py`、`test_patent_pages.py`、`test_patent_tools.py`、`test_patent_watch.py`、`test_protection.py`、`test_settings_keys.py`、`test_standards_license.py`、`test_testledger.py`
 - E2E（8 件）: `button-sweep.spec.ts`、`knowledge-essence-cross.spec.ts`、`knowledge-essence.spec.ts`、`knowledge-map.spec.ts`、`knowledge-rebuild.spec.ts`、`knowledge.spec.ts`、`patents-ux.spec.ts`、`web-crawl.spec.ts`
 - 資料: `docs/HANDOFF-knowledge-platform.md`、`docs/PLAN-knowledge-platform.md`、`docs/design-rag-multimodel-attachments.md`、`docs/reranker-evaluation.md`、`docs/research-patent-standards-rag.md`、`docs/standards-license-policy.md`
-- ルートマップ（13 本）: `ui-api-knowledge`、`llm-gw-assistant`、`llm-internal-features`、`llm-direct-local`、`mcp-knowledge`、`mcp-noesis`、`nx-team-leader-research-knowledge`、`ext-runtime-fetch`、`ext-knowledge-sources`、`ext-news-hub-link`、`ext-hub-expand`、`notify-noesis-watch`、`sec-research-keys`
+- ルートマップ（14 本）: `ui-api-knowledge`、`llm-gw-assistant`、`llm-internal-features`、`llm-direct-local`、`mcp-knowledge`、`mcp-noesis`、`mcp-patent`、`nx-team-leader-research-knowledge`、`ext-runtime-fetch`、`ext-knowledge-sources`、`ext-news-hub-link`、`ext-hub-expand`、`notify-noesis-watch`、`sec-research-keys`
 
 ### Patent（`patents`）
 
@@ -212,7 +212,7 @@ AI。特許の案件・検索・分析・先行文献
 - 画面: `/patents`（`frontend/src/pages/Patents.tsx`）、`/patents/:id`（`frontend/src/pages/PatentCase.tsx`）
 - API（42 本）: `/patents/analytics`（3）、`/patents/cases`（31）、`/patents/documents`（1）、`/patents/literature`（2）、`/patents/meta`（1）、`/patents/search`（1）、`/patents/sources`（3）
 - ファイル（23 件）: `backend/app/patents/`（10）、`frontend/src/api/`（1）、`frontend/src/features/patents/`（10）、`frontend/src/pages/`（2）
-- 試験（backend 6 件）: `test_patent_analytics.py`、`test_patent_egress.py`、`test_patent_judge.py`、`test_patent_survey.py`、`test_patent_watch.py`、`test_patents.py`
+- 試験（backend 7 件）: `test_patent_analytics.py`、`test_patent_egress.py`、`test_patent_judge.py`、`test_patent_survey.py`、`test_patent_tools.py`、`test_patent_watch.py`、`test_patents.py`
 - E2E（3 件）: `button-sweep.spec.ts`、`patents-ux.spec.ts`、`patents.spec.ts`
 - ルートマップ（4 本）: `ui-api-knowledge`、`llm-internal-features`、`ext-hub-expand`、`notify-patent`
 
@@ -353,9 +353,9 @@ AI。GPU・メモリの貸し借り（Resource Broker・スケジューラ）
 - 画面: `/x/:addonId/:viewId/*`（`frontend/src/pages/AddonHost.tsx`）
 - API（57 本）: `/addon-frame/{addon_id}`（6）、`/addon-runtime/token`（1）、`/addon-runtime/{addon_id}`（28）、`/addons`（2）、`/addons/agent-mcp`（2）、`/addons/effective`（2）、`/addons/execution-contributions`（1）、`/addons/{addon_id}`（12）、`/plugins`（2）、`/plugins/{plugin_id}`（1）
 - ファイル（38 件）: `backend/app/addon_runtime/`（14）、`backend/app/addons/`（13）、`backend/app/plugins/`（5）、`frontend/src/api/`（2）、`frontend/src/features/addons/`（3）、`frontend/src/pages/`（1）
-- 試験（backend 30 件）: `test_addon_agent_mcp.py`、`test_addon_ai_residency_runtime.py`、`test_addon_api.py`、`test_addon_bridge.py`、`test_addon_contract.py`、`test_addon_device_sessions.py`、`test_addon_execution.py`、`test_addon_failure_context.py`、`test_addon_health.py`、`test_addon_navigation_icon.py`、`test_addon_proxy.py`、`test_addon_registry.py`、`test_addon_retrieval_ai.py`、`test_addon_runtime_ai.py`、`test_addon_runtime_auth.py`、`test_addon_runtime_files.py`、`test_addon_runtime_gateway.py`、`test_addon_runtime_resources_jobs.py`、`test_agent_tool_activity_label.py`、`test_agent_tool_jobs_listing.py`、`test_commander_team_t3a.py`、`test_commander_team_t3c.py`、`test_event_loop_offload.py`、`test_fake_addon_harness.py`、`test_files_api.py`、`test_frame_proxy_loop_safety.py`、`test_lab_mcp_tools.py`、`test_localhost_access.py`、`test_opencode_dev_tools.py`、`test_plugin_sdk.py`
+- 試験（backend 31 件）: `test_addon_agent_mcp.py`、`test_addon_ai_residency_runtime.py`、`test_addon_api.py`、`test_addon_bridge.py`、`test_addon_contract.py`、`test_addon_device_sessions.py`、`test_addon_execution.py`、`test_addon_failure_context.py`、`test_addon_health.py`、`test_addon_navigation_icon.py`、`test_addon_proxy.py`、`test_addon_registry.py`、`test_addon_retrieval_ai.py`、`test_addon_runtime_ai.py`、`test_addon_runtime_auth.py`、`test_addon_runtime_files.py`、`test_addon_runtime_gateway.py`、`test_addon_runtime_resources_jobs.py`、`test_agent_tool_activity_label.py`、`test_agent_tool_jobs_listing.py`、`test_commander_team_t3a.py`、`test_commander_team_t3c.py`、`test_event_loop_offload.py`、`test_fake_addon_harness.py`、`test_files_api.py`、`test_frame_proxy_loop_safety.py`、`test_lab_mcp_tools.py`、`test_localhost_access.py`、`test_opencode_dev_tools.py`、`test_patent_tools.py`、`test_plugin_sdk.py`
 - 資料: `docs/PLAN-agent-production-tools.md`、`docs/addon-agent-tool-writing.md`、`docs/addon-failure-job-context-20260923.md`、`docs/addon-local-only-ai.md`、`docs/addon-local-retrieval-ai.md`、`docs/addon-ux-guidelines.md`、`docs/design-addon-platform-v2.md`、`docs/plugin-sdk.md`
-- ルートマップ（19 本）: `ui-api-features`、`llm-addon-ai`、`llm-addon-ai-runtime`、`mcp-transport`、`mcp-lab`、`mcp-report`、`mcp-research`、`mcp-knowledge`、`mcp-noesis`、`mcp-diagnostics`、`mcp-ops`、`mcp-contract`、`mcp-project-grants`、`mcp-addon-tools`、`nx-team-worker-mcp`、`nx-team-assistant-request`、`skills-serve-mcp`、`notify-media`、`sec-mcp-token`
+- ルートマップ（20 本）: `ui-api-features`、`llm-addon-ai`、`llm-addon-ai-runtime`、`mcp-transport`、`mcp-lab`、`mcp-report`、`mcp-research`、`mcp-knowledge`、`mcp-noesis`、`mcp-patent`、`mcp-diagnostics`、`mcp-ops`、`mcp-contract`、`mcp-project-grants`、`mcp-addon-tools`、`nx-team-worker-mcp`、`nx-team-assistant-request`、`skills-serve-mcp`、`notify-media`、`sec-mcp-token`
 - オプション機能: `media-forge`、`sonic-forge`
 
 ### Diagnostics（`diagnostics`）
@@ -397,7 +397,7 @@ AI。GPU・メモリの貸し借り（Resource Broker・スケジューラ）
 - 画面: `/login`（`frontend/src/pages/Login.tsx`）
 - API（24 本）: `/audit`（1）、`/auth/login`（3）、`/auth/logout`（1）、`/auth/me`（1）、`/auth/passkeys`（4）、`/auth/password`（1）、`/auth/sessions`（2）、`/auth/totp`（3）、`/roles`（2）、`/roles/permissions`（1）、`/roles/{role_id}`（2）、`/users`（2）、`/users/{user_id}`（1）
 - ファイル（33 件）: `backend/app/access/`（2）、`backend/app/audit/`（3）、`backend/app/auth/`（5）、`backend/app/schemas/`（3）、`backend/app/security/`（14）、`frontend/src/api/`（1）、`frontend/src/features/auth/`（4）、`frontend/src/pages/`（1）
-- 試験（backend 30 件）: `test_access_management.py`、`test_api_rate_limit.py`、`test_audit_aggregation.py`、`test_auth.py`、`test_compression.py`、`test_credential_security.py`、`test_data_perms.py`、`test_dev_workspace_targets.py`、`test_files_api.py`、`test_frame_proxy_loop_safety.py`、`test_hf_search.py`、`test_jsonfile.py`、`test_keystore.py`、`test_llm_chokepoint.py`、`test_multi_noesis.py`、`test_offline_research.py`、`test_passkeys.py`、`test_paths.py`、`test_project_lab.py`、`test_ratelimit.py`、`test_research_forums.py`、`test_route_map.py`、`test_session_lifetime.py`、`test_terminal_run.py`、`test_totp.py`、`test_totp_policy.py`、`test_web_browser.py`、`test_web_crawl.py`、`test_web_push.py`、`test_workflow_runner.py`
+- 試験（backend 31 件）: `test_access_management.py`、`test_api_rate_limit.py`、`test_audit_aggregation.py`、`test_auth.py`、`test_compression.py`、`test_credential_security.py`、`test_data_perms.py`、`test_dev_workspace_targets.py`、`test_files_api.py`、`test_frame_proxy_loop_safety.py`、`test_hf_search.py`、`test_jsonfile.py`、`test_keystore.py`、`test_llm_chokepoint.py`、`test_multi_noesis.py`、`test_offline_research.py`、`test_passkeys.py`、`test_patent_tools.py`、`test_paths.py`、`test_project_lab.py`、`test_ratelimit.py`、`test_research_forums.py`、`test_route_map.py`、`test_session_lifetime.py`、`test_terminal_run.py`、`test_totp.py`、`test_totp_policy.py`、`test_web_browser.py`、`test_web_crawl.py`、`test_web_push.py`、`test_workflow_runner.py`
 - E2E（30 件）: `access-management.spec.ts`、`addon-update.spec.ts`、`addon-v2-embedded.spec.ts`、`addon-v2-execution.spec.ts`、`addon-v2-ui.spec.ts`、`alert-log-error.spec.ts`、`api-rate-limit.spec.ts`、`app-health-command.spec.ts`、`app-long-running-layout.spec.ts`、`app-system-service.spec.ts`、`file-archive-preview.spec.ts`、`log-redaction.spec.ts`、`mobile-viewport.spec.ts`、`model-provider-common.spec.ts`、`models-swap-queue.spec.ts`、`passkeys.spec.ts`、`password-settings.spec.ts`、`project-lab.spec.ts`、`release-bundle-settings.spec.ts`、`remote-desktop-toggle.spec.ts`、`resource-load-profile-ui.spec.ts`、`totp-policy.spec.ts`、`workflow-business-event.spec.ts`、`workflow-data-nodes.spec.ts`、`workflow-durable-cache.spec.ts`、`workflow-durable-pause.spec.ts`、`workflow-durable-queue.spec.ts`、`workflow-durable-state.spec.ts`、`workflow-resilience.spec.ts`、`workflow-subflow-map.spec.ts`
 - 資料: `docs/security-model.md`
 - ルートマップ（5 本）: `ui-api-core`、`sec-cloud-keys`、`sec-research-keys`、`sec-gateway-key`、`sec-sessions`

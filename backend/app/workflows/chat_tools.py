@@ -17,6 +17,7 @@ import json
 import logging
 import re
 
+from app.knowledge import patent_tools
 from app.skills import serve as skill_serve
 from app.workflows import research_tools
 
@@ -122,6 +123,18 @@ TOOL_HF_MODELS = {
         },
     },
 }
+
+# 特許の道具（番号で取る・語で探す）。中身は knowledge/patent_tools.py。語で探すのは利用者の承認つき・秘密の会話では出ない
+PATENT_TOOL_NAMES = ("patent_get", "patent_search")
+TOOLS_PATENT = patent_tools.chat_tool_definitions()
+
+
+async def run_patent(call: dict, *, consumer: str) -> tuple[str, dict]:
+    args = arguments_of(call)
+    if call.get("name") == patent_tools.SEARCH_NAME:
+        return await patent_tools.search(str(args.get("query") or ""), approved=args.get("approved") is True, consumer=consumer)
+    return await patent_tools.get(str(args.get("number") or ""), consumer=consumer)
+
 
 HAND_OFF_OPENCODE = "hand_off_to_opencode"
 TOOL_HAND_OFF_OPENCODE = {
