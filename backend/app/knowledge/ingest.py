@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import asyncio
 import bisect
+import hashlib
+import os
 import io
 import json
 import logging
@@ -18,7 +20,7 @@ from pathlib import Path
 
 from app.config import data_dir
 
-from app.knowledge import docextract, docview, intake, pdf_ingest, stages, store
+from app.knowledge import docextract, docview, intake, pdf_ingest, pdf_tables, stages, store
 
 logger = logging.getLogger("control_deck.knowledge.ingest")
 
@@ -116,7 +118,7 @@ async def ingest_pdf(collection: str, path: Path, *, title: str = "", sensitivit
                      license_input=None, admission: intake.Admission | None = None, meta: dict | None = None,
                      kind: str = "document", allow_public: bool = False,
                      ext_id: str | None = None, identifiers: list | None = None, job=None, force: bool = False,
-                     layout: bool = True) -> dict:
+                     layout: bool = True, vlm_tables: bool | None = None) -> dict:
     # 書き込みの判定は入口（intake）だけ。本文の保存・AI 利用はその結果に従う
     admission = admission or await asyncio.to_thread(
         lambda: intake.admit(collection, license_input, kind=kind, sensitivity=sensitivity, ai_use=ai_use,
@@ -124,7 +126,13 @@ async def ingest_pdf(collection: str, path: Path, *, title: str = "", sensitivit
     store_fulltext = admission.store_fulltext
     _progress(job, "PDF を読んでいます", 0, 5)
     data = await asyncio.to_thread(Path(path).read_bytes)
-    extracted = await pdf_ingest.extract(Path(path))
+    sha = hashlib.sha256(data).hexdigest()
+    ckpt = data_dir() / "tmp" / "pdf-ingest" / sha[:24]       # 塊ごとの途中結果（再開用。取り込みが済んだら消す）
+    extracted = await pdf_ingest.extract(
+        Path(path), checkpoint_dir=ckpt,
+        on_chunk=lambda done, total: _progress(job, f"PDF を読んでいます（{done}/{total} ページ）", 0, 5))
+    for notice in extracted.notices:
+        logger.warning("%s: %s", Path(path).name, notice)
     ref = await asyncio.to_thread(store.require_collection, collection)
     figures: list[tuple[int, bytes]] = []
     described: dict[int, str] = {}
@@ -140,10 +148,13 @@ async def ingest_pdf(collection: str, path: Path, *, title: str = "", sensitivit
                 text = await pdf_ingest.describe_page(png, job)
                 if text:
                     described[page] = text
-    layout_result = None
+    layout_result, figure_shas = None, {}
+    if vlm_tables is None:
+        vlm_tables = os.environ.get("CONTROL_DECK_PDF_VLM_TABLES", "1") != "0"
+    use_vlm = bool(vlm_tables and pdf_tables.vlm_permitted(admission))
     if store_fulltext and layout:
         _progress(job, "文章・表・図の位置を取り出しています", 2, 5)
-        layout_result = await _extract_layout(Path(path))
+        layout_result, figure_shas = await _extract_layout(Path(path), ref.shard, extracted, ckpt, use_vlm, job)
     body = extracted.text if store_fulltext else ""
     if not title and body:
         # 公報なら「番号 発明の名称」を題名にする（ファイル名より分かりやすい）
@@ -176,33 +187,94 @@ async def ingest_pdf(collection: str, path: Path, *, title: str = "", sensitivit
     info = {"page_count": extracted.page_count, "ocr_pages": [p.number for p in extracted.pages if p.method == "ocr"],
             "figure_pages": [p for p, _ in figures], "figures_described": sorted(described),
             "embedded": embedded, "source_sha256": extracted.sha256, "fulltext_stored": store_fulltext,
-            "layout": layout_result.stats if layout_result is not None else None}
+            "layout": layout_result.stats if layout_result is not None else None,
+            "chunks": extracted.chunks, "notices": extracted.notices}
     result = await asyncio.to_thread(
         intake.write, admission, chunks, source=Path(path).name, title=title or Path(path).stem,
         ext_id=ext_id or f"pdf:{extracted.sha256}", sha256=extracted.sha256, body=body or None,
         meta={**meta, "pdf": info}, model=model, identifiers=identifiers, force=force,
         stages=stages.describe("pdf", "clause" if clauses else "paragraph", **_split_params(clauses)))
     if result.get("unchanged"):
+        shutil.rmtree(ckpt, ignore_errors=True)
         _progress(job, "同じ PDF が登録済みです", 5, 5)
         return {**result, "pdf": info}
     if store_fulltext:
         await asyncio.to_thread(_save_assets, ref.shard, result["doc_id"], data, extracted, figures, described)
         if layout_result is not None:
-            await asyncio.to_thread(docview.save_layout, ref.shard, result["doc_id"], layout_result)
+            await asyncio.to_thread(docview.save_layout, ref.shard, result["doc_id"], layout_result, figure_shas)
+    shutil.rmtree(ckpt, ignore_errors=True)
     _progress(job, "完了", 5, 5)
     return {**result, "pdf": info}
 
 
-async def _extract_layout(path: Path):
-    """文章・表・図の構造の取り出し。部品が無い・失敗したときは従来の取り込みだけで続ける（落とさない）。"""
+def _chunk_json(directory: Path, name: str, payload: dict | None = None):
+    file = directory / name
+    if payload is None:
+        try:
+            return json.loads(file.read_text("utf-8")) if file.exists() else None
+        except (OSError, ValueError):
+            return None
+    directory.mkdir(parents=True, exist_ok=True)
+    tmp = file.with_suffix(".tmp")
+    tmp.write_text(json.dumps(payload, ensure_ascii=False), "utf-8")
+    tmp.replace(file)
+    return None
+
+
+async def _extract_layout(path: Path, shard: str, extracted, ckpt: Path, use_vlm: bool, job=None):
+    """文章・表・図の構造の取り出し。塊（pdf_ingest.CHUNK_PAGES ページ）ごとに取り出し、図は塊ごとに blob へ置いて
+    メモリに溜めない。塊ごとの結果は ckpt に書き、止まっても済んだ塊から再開できる。
+    use_vlm: 読めない表を画像→VLM で読み直す（AI 利用が allowed の文書だけ。呼ぶ側が判定済み）。
+    部品が無い・失敗したときは従来の取り込みだけで続ける（落とさない）。戻り値は (Result | None, 図 id -> blob sha256)。"""
     if not docextract.available():
         logger.warning("pypdfium2・pdfplumber・Pillow が無いため、表・図の構造の取り出しを飛ばします")
-        return None
+        return None, {}
+    texts = {p.number: p.text for p in extracted.pages}
+    ranges = pdf_ingest.chunk_ranges(extracted.page_count)
+    pages: list[dict] = []
+    shas: dict[str, str] = {}
+    fig_bytes, tables = 0, 0
+    vlm = {"tables": 0, "pages": [], "cells": 0, "unconfirmed": 0, "model": "", "skipped": 0, "unavailable": False}
+    budget = int(os.environ.get("CONTROL_DECK_PDF_VLM_MAX_TABLES", "150"))
     try:
-        return await asyncio.to_thread(docextract.extract, path, max_pages=pdf_ingest.MAX_PAGES)
+        for index, (first, last) in enumerate(ranges, 1):
+            _progress(job, f"表・図を取り出しています（塊 {index}/{len(ranges)}・p.{first}-{last}）", 2, 5)
+            saved = await asyncio.to_thread(_chunk_json, ckpt, f"layout-{first:06d}-{last:06d}.json")
+            if saved is None:
+                result = await asyncio.to_thread(docextract.extract, path, first=first, last=last,
+                                                 table_base=tables, finalize=False)
+                chunk_shas, chunk_bytes = {}, 0
+                for fid, data in result.figures.items():
+                    chunk_shas[fid] = await asyncio.to_thread(store.put_blob, shard, data, "image/webp", role="figure")
+                    chunk_bytes += len(data)
+                stat = {"tables": 0, "pages": [], "cells": 0, "unconfirmed": 0, "model": "", "skipped": 0,
+                        "unavailable": False}
+                if use_vlm and budget - vlm["tables"] > 0:
+                    stat = await pdf_tables.refine_pages(path, result.layout["pages"], texts,
+                                                         budget=budget - vlm["tables"], job=job)
+                saved = {"pages": result.layout["pages"], "shas": chunk_shas, "bytes": chunk_bytes,
+                         "tables": result.stats["tables"], "vlm": stat}
+                await asyncio.to_thread(_chunk_json, ckpt, f"layout-{first:06d}-{last:06d}.json", saved)
+            pages += saved["pages"]
+            shas.update(saved["shas"])
+            fig_bytes += saved["bytes"]
+            tables += saved["tables"]
+            for k in ("tables", "cells", "unconfirmed", "skipped"):
+                vlm[k] += saved["vlm"].get(k, 0)
+            vlm["pages"] += saved["vlm"].get("pages", [])
+            vlm["model"] = saved["vlm"].get("model") or vlm["model"]
+            vlm["unavailable"] = vlm["unavailable"] or saved["vlm"].get("unavailable", False)
+        layout_doc = docextract.finalize_layout(pages, extracted.page_count)
     except Exception as exc:  # noqa: BLE001 - 構造が取れなくても文章の取り込みは成功させる
         logger.warning("構造の取り出しに失敗しました（文章だけで登録します）: %s", exc)
-        return None
+        return None, {}
+    stats = docextract._stats(layout_doc, {})
+    stats["figure_bytes"] = fig_bytes
+    if use_vlm:
+        stats["vlm_tables"] = vlm
+        if vlm["skipped"]:
+            logger.warning("VLM で読み直す表が上限（%d）を超えたため %d 件は元の抽出のままです", budget, vlm["skipped"])
+    return docextract.Result(layout=layout_doc, figures={}, stats=stats), shas
 
 
 async def _patent_biblio(path: Path, body: str) -> dict:

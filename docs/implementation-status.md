@@ -14,6 +14,15 @@
 - 見張りの知らせ（noesis_watch）の行き先を `/news?tab=changes` にした。ルート: `ext-news-hub-link` の owner と注記に追記。
 - 試験: `backend/tests/test_news_noesis_view.py`（15 件）・`frontend/e2e/news-noesis.spec.ts`（13 件: PC 幅・390px・320px × 今日／変化／地図／つながっていない、＋検索）。写真は `~/ControlDeck-評価/2026-12-02-Newsの改修-写真/`。
 - 残り: T4（知識と Noesis の横断検索）ができたら、検索の「Noesis」を横断の結果に差し替える（出どころの札の形は同じ）。地図のローカル表示（点の周りを深さで開く）・力の調整は Noesis の画面で（「Noesis の地図で」から開く）。本番の Noesis での実測は未（模擬だけ）。
+## 2026-12-02 PDF は何ページでも全部読む・読めない表は画像から VLM で読む
+
+- 利用者「MIL-STD-810H（1,107 ページ）が上限 400 を超えて取り込めない。何がきても全ページ読めるように。表が読めなければ画像にして VLM で値を取れないか」。
+- 全ページ: `pdf_ingest.extract` はページ数で拒まない。塊（既定 50 ページ、`CONTROL_DECK_PDF_CHUNK_PAGES`）ごとに pdftotext・OCR・埋め込み画像を処理し、構造の取り出し（docextract）も塊ごと（図は塊ごとに blob へ置いてメモリに溜めない）。塊ごとに Job へ進みを出し、途中結果を `data/tmp/pdf-ingest/<sha>/` に置いて、止まっても済んだ塊から再開する（取り込みが済むと消す。DB への書き込みは最後に 1 回でアトミック・同じ PDF は冪等）。時間・ページ数は止めず注意だけ（`CONTROL_DECK_PDF_WARN_PAGES`・`_WARN_SECONDS`）。
+- 読めない表: `knowledge/pdf_tables.py`。判定は merged_cells・ragged・sparse・numeric_split・caption_no_table。読めない表は表の範囲（無ければページ全体）を 200dpi の画像にしてローカル VLM に JSON で返させ、`block.vlm` に別に保存（元の抽出も残す）。各セルがページの文字に出なければ「未確認」の印（検索の断片にも付く）。文書あたり既定 150 表まで（`CONTROL_DECK_PDF_VLM_MAX_TABLES`）、切るのは `CONTROL_DECK_PDF_VLM_TABLES=0`。
+- 守り: AI 利用が allowed でない文書（守る資料・購入した規格・local_only・prohibited）は VLM に渡さない（`pdf_tables.vlm_permitted`）。クラウドの VLM は実装していない（ローカルだけ）。
+- 直した不具合: `require_local_target` が .gguf だけを通していたため、Radiance・Strata・Maya の実行中は図表の VLM（`describe_page`）がずっと使えなかった。Host 管理のエンジンはモデルの実在で確かめる形にした。
+- 未対応: 既存文書の後付け構造の作り直し（`docview.build`）は塊にしていない。VLM の表は再構成の画面にまだ出していない（検索の断片と API の block.vlm だけ）。
+- 試験: `backend/tests/test_pdf_all_pages.py`。評価: `~/ControlDeck-評価/2026-12-02-全ページ読みとVLMの表.md`。
 ## 2026-12-02 Knowledge の「資料の管理」の改修（分類ごとの文書の一覧・検索・詳細・見比べ）
 
 - 利用者「Knowledge の資料の管理を大改修して、分類ごとにデータ閲覧ができるようにして。初めには特許公報の一覧。検索をかけると絞れるように。特許でも大分類を選択できるように。既存文書の検索をやりやすく」「左が元の PDF・右が組み直したものを観覧できないか」「特許・規格とも要約を」。

@@ -29,9 +29,11 @@ def ensure_collection() -> store.CollectionRef:
 
 
 def _license_input(designation: str, instrument: str, *, permission_ref: str = "", reviewer: str = "",
-                   reviewed_on: str = "", storage: str | None = None, ai_use: str | None = None) -> intake.LicenseInput:
+                   reviewed_on: str = "", storage: str | None = None, ai_use: str | None = None,
+                   distribution: str = "") -> intake.LicenseInput:
     return intake.LicenseInput(designation=designation, instrument=instrument, permission_ref=permission_ref,
-                               reviewer=reviewer, reviewed_on=reviewed_on, storage=storage, ai_use=ai_use)
+                               reviewer=reviewer, reviewed_on=reviewed_on, storage=storage, ai_use=ai_use,
+                               distribution=distribution)
 
 
 def decide(designation: str, instrument: str, **kwargs):
@@ -50,22 +52,24 @@ def _own(designation: str, edition: str) -> list[biblio.Identifier]:
 async def register(*, designation: str, title: str, edition: str = "", status: str = "current", instrument: str,
                    text: str = "", pdf_path: str = "", permission_ref: str = "", reviewer: str = "",
                    reviewed_on: str = "", granted_storage: str | None = None, granted_ai_use: str | None = None,
-                   note: str = "", job=None) -> dict:
+                   note: str = "", job=None, distribution: str = "", extra_meta: dict | None = None,
+                   describe_figures: bool = True) -> dict:
     if status not in STATUSES:
         raise store.KnowledgeError("不正な状態です")
     own = _own(designation, edition)
     await asyncio.to_thread(ensure_collection)
     admission = await asyncio.to_thread(intake.admit, COLLECTION, _license_input(
         designation, instrument, permission_ref=permission_ref, reviewer=reviewer, reviewed_on=reviewed_on,
-        storage=granted_storage, ai_use=granted_ai_use))
+        storage=granted_storage, ai_use=granted_ai_use, distribution=distribution))
     store_fulltext = admission.store_fulltext
     meta = {"standard": {"designation": designation, "title": title, "edition": own[0].edition, "status": status,
-                         "note": note[:2000]}}
+                         "note": note[:2000]}, **(extra_meta or {})}
     ext_id = f"std:{own[0].value}:{own[0].edition or '-'}"
     label = f"{designation} {title}".strip()
     if pdf_path and store_fulltext:
         result = await ingest.ingest_pdf(COLLECTION, Path(pdf_path), title=label, clauses=True, admission=admission,
-                                         meta=meta, ext_id=ext_id, identifiers=own, job=job)
+                                         meta=meta, ext_id=ext_id, identifiers=own, job=job,
+                                         describe_figures=describe_figures)
     else:
         result = await ingest.ingest_text(COLLECTION, text, title=label, source=designation, clauses=True,
                                           admission=admission, metadata_only=not text.strip(), meta=meta,

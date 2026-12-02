@@ -197,7 +197,7 @@ ROUTES: tuple[Route, ...] = (
           _o("workflows/router.py", "flow_app/router.py", "project_lab/router.py"), "ui"),
     Route("ui-api-knowledge", "frontend", "knowledge", "api", "ナレッジ・特許・規格・メモリの検索と管理", ("auth", "confidential"),
           _o("knowledge/router.py", "knowledge/intake.py", "knowledge/docview.py", "knowledge/docextract.py", "knowledge/patent_meta.py", "patents/router.py", "memory/router.py"), "ui",
-          "文書ごとに機密区分（confidential 既定）。外部 LLM 向けの横断検索は confidential を返さない。守るデータ（規格・patents の非公開）は会話に結び付けた例外でもクラウドへ返さず、守るコレクションを使う LLM はローカルだけ・書き出しは断る（knowledge/protection.py）。知識の DB への書き込みは knowledge/intake.py の入口 1 本（規格のライセンス判定・区分・AI 利用・守る資料かの方針は intake の中だけで決め、文書の meta.policy に付ける。後の段と protection.py は方針を読むだけ。規格の登録は knowledge/standards.py → intake。会話の添付・ノード・特許文献・ニュース・公開データ・一括・作り直しも種類（kind）を名乗って intake を通る）。PDF の読みは knowledge/pdf_ingest.py の 1 系統（チャット添付・Web 調査も同じ）。文書の構造（文章・表・図・座標）の取り出し・図の WebP 化・軽い部品からの再構成（元のページと並べて見比べる）は knowledge/docextract.py・docview.py（ローカルの CPU だけで外へ出ない・PDF の取り込み intake の後段・ページの画像は保存せず原本から都度描く・表と図の説明は検索の断片になる）。特許の検討項目（会社・氏名・題名・課題・解決手段・効果・請求項の独立／従属・CPC の大分類・要約）は knowledge/patent_meta.py が取り込みの後段で documents.meta へ付ける（公報ページの構造は page・課題などはローカル LLM が llm と出どころを残す・Job knowledge.patent_fields で既存の特許へも後から・冪等）"),
+          "文書ごとに機密区分（confidential 既定）。外部 LLM 向けの横断検索は confidential を返さない。守るデータ（規格・patents の非公開）は会話に結び付けた例外でもクラウドへ返さず、守るコレクションを使う LLM はローカルだけ・書き出しは断る（knowledge/protection.py）。知識の DB への書き込みは knowledge/intake.py の入口 1 本（規格のライセンス判定・区分・AI 利用・守る資料かの方針は intake の中だけで決め、文書の meta.policy に付ける。後の段と protection.py は方針を読むだけ。規格の登録は knowledge/standards.py → intake。会話の添付・ノード・特許文献・ニュース・公開データ・一括・作り直しも種類（kind）を名乗って intake を通る）。PDF の読みは knowledge/pdf_ingest.py の 1 系統（チャット添付・Web 調査も同じ）（ページ数では拒まない。塊＝既定 50 ページずつ順に読み、塊ごとに進みを Job に出し、途中結果をディスクへ置いて止まっても済んだ塊から再開する。時間・ページ数は注意を出すだけ）。表の抽出が崩れたもの（1 セルに複数行・列数のばらつき・大半が空・数値の列の崩れ・表の見出しだけ）は knowledge/pdf_tables.py が画像（200dpi）にして VLM（ゲートウェイの vision.analyze・ローカルだけ・pdf_ingest.vlm_ask の 1 口）で読み直し、元の抽出を残したまま block.vlm に別に持つ（セルがページの文字に出なければ未確認の印）。AI 利用が allowed でない文書（守る資料・購入した規格・local_only）の画像は VLM に一切渡さない（pdf_tables.vlm_permitted が intake の方針だけを読む）。文書の構造（文章・表・図・座標）の取り出し・図の WebP 化・軽い部品からの再構成（元のページと並べて見比べる）は knowledge/docextract.py・docview.py（ローカルの CPU だけで外へ出ない・PDF の取り込み intake の後段・ページの画像は保存せず原本から都度描く・表と図の説明は検索の断片になる）。特許の検討項目（会社・氏名・題名・課題・解決手段・効果・請求項の独立／従属・CPC の大分類・要約）は knowledge/patent_meta.py が取り込みの後段で documents.meta へ付ける（公報ページの構造は page・課題などはローカル LLM が llm と出どころを残す・Job knowledge.patent_fields で既存の特許へも後から・冪等）"),
     Route("ui-api-news", "frontend", "news", "api", "ニュースの閲覧・ソース管理・ハブの設定", ("auth",), _o("news/router.py"), "ui"),
     Route("ui-api-monitor", "frontend", "backend", "api", "監視・ファン・GPU・電源・診断・アラート", ("auth", "audit"),
           _o("monitoring/router.py", "power/router.py", "diagnostics/router.py", "alerts/router.py"), "ui"),
@@ -661,10 +661,13 @@ ROUTES: tuple[Route, ...] = (
     Route("ext-news-sources", "news", "web", "egress", "ニュースの取得（RSS・ページ・Google ニュース・画像）", ("ssrf_guard",),
           _o("news/sources.py", "news/probe.py", "news/gnews.py", "news/images.py", "news/sourcemgr.py"), "external",
           "公開情報だけ。出口は guarded_client"),
-    Route("ext-knowledge-sources", "knowledge", "web", "egress", "特許・論文の公開データ（EPO・USPTO・特許庁）の取り込み", ("ssrf_guard", "no_secrets"),
-          _o("knowledge/sources.py"), "external", "キーは暗号化して保存。取り込んだ文書は既定で confidential。"
+    Route("ext-knowledge-sources", "knowledge", "web", "egress", "特許・論文の公開データ（EPO・USPTO・特許庁）と米国政府の公開規格（FAA・DoD）の取り込み", ("ssrf_guard", "no_secrets"),
+          _o("knowledge/sources.py", "knowledge/public_standards.py", "web_collector/public_standards.py"), "external", "キーは暗号化して保存。取り込んだ文書は既定で confidential。"
           "（2026-12-02: 鍵なしの gpatents を足した。番号は Web 収集の fetch.collect〔robots・関所・専用の取り出し〕へ、語は検索エンジン research_tools.engine_search〔site: の /patent/〕で番号を探してから同じ道へ。"
-          "別の取得の道は作らない。外へ出る語の確認は patents/router の _guard_query が取得の前に 1 回）"),
+          "別の取得の道は作らない。外へ出る語の確認は patents/router の _guard_query が取得の前に 1 回。"
+          "2026-12-02: 米国政府の公開規格 faa（faa.gov の AC・Order）と assist（ASSIST-QuickSearch の配布区分 A）を足した。取得は web_collector/public_standards.py"
+          "〔egress・許可ホスト 2 つ・robots・同じサイトへ 10 秒以上・403/429 は止める〕、登録は knowledge/standards.register（instrument=us_gov_public・standards_license の faa/dod・"
+          "DoD は配布区分 A だけ・輸出管理/CUI の印は登録しない）、抽出と再構成は既存の ingest_pdf、要約・適用範囲はローカルのモデルだけ〔knowledge/public_standards.py〕）"),
     Route("ext-package-updates", "backend", "pkg_registry", "egress", "pip・npm の更新の確認（公開情報を読むだけ）", ("ssrf_guard",),
           _o("features/package_updates.py"), "external"),
     Route("ext-release-update", "backend", "github", "egress",

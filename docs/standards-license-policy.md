@@ -91,3 +91,9 @@ python -m app.knowledge.standards_license "ITU-T G.709" open_publication   # 経
 - 判定の結果と理由は監査ログに残す。本文や秘密値は書かない。
 - 判定が下がった（規約改定・期限切れ）場合、既存の埋め込みは使用を止め、削除ジョブの対象にする。本文の保存が許されなくなった場合も同じ。
 - 「アイデアの流出防止」のための機密区分（`app/knowledge/store.py` の sensitivity）とは別の軸である。規格の利用条件で許されても、利用者の未公開アイデアを伴う問い合わせは機密区分の規則でクラウドへ出さない。
+
+## 米国政府の公開文書（FAA・DoD）— 2026-12-02 追加
+
+- 発行団体 `faa`・`dod` を判定表に足した（instrument=`us_gov_public`）。保存可・AI 利用可（`allowed`）。購入品（ISO・IEC・JIS・ASTM など）の判定は変えない。
+- 根拠: 連邦政府の著作物は著作権の対象でない（17 U.S.C. 105）。faa.gov の robots.txt は /search/・/admin/ などだけ禁止し /documentLibrary/ を許す。Web Policies に再利用の制限・AI の条項は無い。ASSIST-QuickSearch は「公開情報であり配布・複製してよい」（qsPrivacy.aspx）、robots.txt は無い。
+- 条件: DoD は配布区分 A（公開）だけ（`LicenseRecord.distribution`。B〜F・不明は fail-closed でメタデータのみ）。輸出管理（ITAR/EAR）・CUI の印があるもの、ログインが要るもの、第三者（RTCA・SAE など）の本文を写したものは扱わない。規約は年 1 回の再確認（REVIEW_MAX_AGE_DAYS）。
