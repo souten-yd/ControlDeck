@@ -125,3 +125,14 @@ def test_export_mark_and_summary_json():
     assert got == {"summary": "要約", "scope": "", "title_ja": "題"}
     with pytest.raises(ValueError):
         kps.parse_summary("no json")
+
+
+def test_register_does_not_refuse_long_documents():
+    """利用者の依頼（2026-12-02）「何がきても全ページ読めるようにして」。MIL-STD-810H（1,107 ページ）が登録の段の
+    古い 400 ページの確認で拒まれていた（pdf_ingest の上限は #871 で外したが、この段に別の確認が残っていた）。"""
+    import inspect
+
+    from app.knowledge import public_standards
+
+    assert not hasattr(public_standards, "MAX_PAGES")
+    assert "取り込みの上限を超えます" not in inspect.getsource(public_standards.register_doc)
