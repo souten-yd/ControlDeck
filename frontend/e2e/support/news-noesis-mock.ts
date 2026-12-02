@@ -51,7 +51,9 @@ export const WATCH = { ok: true, n_things: 5, n_changed: 3, n_conflicts: 2, conf
   { id: 88, name: "Qwen", type: "model", since: "2026-11-25T00:00:00Z", quiet: true, n_conflicts: 0, conflicts: [], lines: [] },
   { id: 150, name: "OpenCode", type: "software", since: "2026-11-25T00:00:00Z", quiet: true, n_conflicts: 0, conflicts: [], lines: [] },
 ] };
-export const ARTICLE = (id: number) => ({ ok: true, item: { id, title: "llama.cpp adds UD-IQ4 quantization, fitting 30B-class models in 32 GB", title_ja: "llama.cpp が新しい量子化 UD-IQ4 に対応、32GB で 30B 級が動く",
+/** 札の記事 id → その札の見出し。記事の板は、開いた記事 id の見出しを出す（札と開く記事が同じ話題かを確かめるため。2026-12-02 見出しと内容がずれた不具合）。 */
+const HEADLINE_OF = new Map(TODAY.fields.flatMap((f) => f.cards.map((c) => [c.article_id, c.headline] as const)));
+export const ARTICLE = (id: number) => ({ ok: true, item: { id, title: id === 101 ? "llama.cpp adds UD-IQ4 quantization, fitting 30B-class models in 32 GB" : `Article ${id}`, title_ja: HEADLINE_OF.get(id) ?? "llama.cpp が新しい量子化 UD-IQ4 に対応、32GB で 30B 級が動く",
   url: "https://example.com/llama-ud-iq4", source: "GitHub ggml-org/llama.cpp", kind: "release", published_at: "2026-12-01T09:00:00Z", lang: "en",
   summary: "The release adds UD-IQ4 quantization and enables ROCm Flash Attention by default.", summary_ja: "新しい量子化 UD-IQ4 に対応し、ROCm の Flash Attention が既定で有効になった。32GB の GPU 1 枚で 30B 級のモデルが収まる。",
   gist: "32GB の GPU 1 枚で 30B 級が動くようになった。ROCm では約 20% 速い。", body: "UD-IQ4 quantization support has landed. ROCm Flash Attention is now enabled by default on RDNA4.\n\nBenchmarks on a single R9700 show 74 tok/s at Q4_K_M.", truncated: true,
