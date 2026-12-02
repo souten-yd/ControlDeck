@@ -1,11 +1,13 @@
-/** 細い線のグラフ。新しい点は「横へ 1 コマ流れて」入る（線の形は変形させず、グループを translateX。500ms）。
+/** 細い線のグラフ。新しい点は「横へ 1 コマ流れて」入る（線の形は変形させず、グループを translateX。次の値が届くまでの時間をかけて linear。flow.ts）。
  *  控えめ・画面が隠れている・見えていないカードでは流さない。 */
 import { useLayoutEffect, useMemo, useRef } from "react";
 import { prefersReducedMotion } from "../../lib/motion";
+import { metricsFlowMs } from "./flow";
 
 export function Spark({ values, tone, flowKey, label }: { values: number[]; tone: "cpu" | "ram"; flowKey: string; label: string }) {
   const g = useRef<SVGGElement>(null);
   const seen = useRef<string | null>(null);
+  const anim = useRef<Animation | null>(null);
   const { line, area, step } = useMemo(() => {
     const n = Math.max(2, values.length);
     const stepX = 100 / (n - 1);
@@ -20,7 +22,12 @@ export function Spark({ values, tone, flowKey, label }: { values: number[]; tone
     seen.current = flowKey;
     if (!el || first || !changed || prefersReducedMotion() || document.hidden || !el.animate) return;
     if (el.closest('[data-inview="0"]')) return;
-    el.animate([{ transform: `translateX(${step}px)` }, { transform: "translateX(0)" }], { duration: 500, easing: "cubic-bezier(.2,.8,.2,1)" });
+    // 前の流れが残っていれば、いま見えている位置から続ける（跳ばない）。速さは 1 コマ ÷ 届く間隔で一定。
+    const ms = metricsFlowMs();
+    const rest = Math.max(0, new DOMMatrixReadOnly(getComputedStyle(el).transform).m41);
+    const from = Math.min(rest + step, step * 2);
+    anim.current?.cancel();
+    anim.current = el.animate([{ transform: `translateX(${from}px)` }, { transform: "translateX(0)" }], { duration: ms * (from / step), easing: "linear" });
   }, [flowKey, step]);
   return (
     <svg className={`hm-spark ${tone}`} viewBox="0 0 100 30" preserveAspectRatio="none" role="img" aria-label={label}>
