@@ -137,7 +137,7 @@ def refresh(rows_view: dict, *, force: bool = False) -> dict:
                     continue
                 src = store.connect(shard)
                 try:
-                    skip = {r["id"] for r in src.execute("SELECT id FROM collections WHERE kind='conversation'")}
+                    skip = {r["id"] for r in src.execute("SELECT id FROM collections WHERE kind IN ('conversation', 'trash')")}
                     for d in src.execute("SELECT id, collection_id, title, meta, updated FROM documents"):
                         if d["collection_id"] in skip:
                             continue

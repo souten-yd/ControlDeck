@@ -449,7 +449,7 @@ def targets() -> list[str]:
         return []
     conn = store.connect(SHARD)
     try:
-        return [_doc_ref(SHARD, int(r[0])) for r in conn.execute("SELECT id FROM documents ORDER BY id")]
+        return [_doc_ref(SHARD, int(r[0])) for r in conn.execute("SELECT d.id FROM documents d JOIN collections c ON c.id=d.collection_id WHERE c.kind<>'trash' ORDER BY d.id")]
     finally:
         conn.close()
 

@@ -36,7 +36,7 @@ _SQL = ("SELECT d.id, d.title, d.source, d.sensitivity, d.ai_use, d.created, c.n
         "(SELECT group_concat(i.scheme || char(31) || CASE WHEN i.raw<>'' THEN i.raw ELSE i.value END, char(30)) "
         " FROM identifiers i WHERE i.doc_id=d.id AND i.own=1) AS idents, "
         "EXISTS(SELECT 1 FROM document_assets a WHERE a.doc_id=d.id AND a.role='original') AS has_original "
-        "FROM documents d JOIN collections c ON c.id=d.collection_id WHERE c.kind<>'conversation'")
+        "FROM documents d JOIN collections c ON c.id=d.collection_id WHERE c.kind NOT IN ('conversation', 'trash')")
 _SENTENCE = re.compile(r"(?<=[。．！？!?])|(?<=\.)\s")
 
 
@@ -291,7 +291,7 @@ def _public(row: dict) -> dict:
 
 def browse(*, category: str = "patent", section: str = "", q: str = "", assignee: str = "", publisher: str = "",
            year: int | None = None, status: str = "", sort: str = "", match: str = "strict", page: int = 1,
-           per_page: int = 50, query_vector=None, model: str = "") -> dict:
+           per_page: int = 50, query_vector=None, model: str = "", refs_only: bool = False) -> dict:
     if category not in CATEGORIES + ("all",):
         raise store.KnowledgeError("category は patent / standard / paper / general / all")
     if match not in MATCHES or (sort and sort not in SORTS):
@@ -324,6 +324,9 @@ def browse(*, category: str = "patent", section: str = "", q: str = "", assignee
               and (not publisher or r.get("publisher") == publisher)
               and (year is None or r.get("year") == year)
               and (not status or r.get("status") == status)]
+    if refs_only:   # 「この分類を全部選ぶ」用: ページに関係なく、絞り込みに当たる全部の文書の ref（同じ公報の写しも含む）
+        return {"refs": [ref for r in picked for ref in [r["ref"], *[c["ref"] for c in r.get("copies", ())]]],
+                "rows": len(picked), "category": category}
     sort = sort or ("relevance" if q else "newest")
     if sort == "newest" or not q:
         picked = sorted(picked, key=_sort_key, reverse=True)
