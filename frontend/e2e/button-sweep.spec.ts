@@ -51,8 +51,8 @@ test("Patent と Knowledge のボタンの動作（1280px）", async ({ page, co
 
   // ---- Knowledge: 資料を用意（コレクション作成 → テキスト取り込み）----
   await page.goto("/knowledge");
-  await check("Knowledge / 資料の管理", "コレクション作成 → 作成", async () => {
-    await page.getByRole("button", { name: "資料の管理", exact: true }).first().click();
+  await check("Knowledge / 資料", "コレクション作成 → 作成", async () => {
+    await page.getByRole("button", { name: "資料", exact: true }).first().click();
     if (await page.getByRole("button", { name: "取り込みと設定" }).count()) await page.getByRole("button", { name: "取り込みと設定" }).click();
     await page.getByRole("button", { name: /コレクション作成|作成/ }).first().click();
     const sheet = page.getByRole("dialog");
@@ -60,7 +60,7 @@ test("Patent と Knowledge のボタンの動作（1280px）", async ({ page, co
     await sheet.getByRole("button", { name: /^作成/ }).last().click();
     await expect(page.getByText("sweep-docs").first()).toBeVisible({ timeout: 10_000 });
   });
-  await check("Knowledge / 資料の管理", "コレクションを開く → テキストを取り込む", async () => {
+  await check("Knowledge / 資料", "コレクションを開く → テキストを取り込む", async () => {
     await page.getByRole("button", { name: /sweep-docs/ }).first().click();
     const sheet = page.getByRole("dialog");
     await sheet.getByRole("button", { name: "取り込み", exact: true }).click();
@@ -92,8 +92,8 @@ test("Patent と Knowledge のボタンの動作（1280px）", async ({ page, co
     await page.keyboard.press("Escape");
     return note;
   });
-  await check("Knowledge / 資料の管理", "作り直し（計画を見る → 作り直す）", async () => {
-    await page.getByRole("button", { name: "資料の管理", exact: true }).first().click();
+  await check("Knowledge / 資料", "作り直し（計画を見る → 作り直す）", async () => {
+    await page.getByRole("button", { name: "資料", exact: true }).first().click();
     if (await page.getByRole("button", { name: "取り込みと設定" }).count()) await page.getByRole("button", { name: "取り込みと設定" }).click();
     await page.getByRole("button", { name: "作り直し", exact: true }).click();
     const sheet = page.getByRole("dialog");
@@ -280,9 +280,9 @@ test("Patent と Knowledge のボタンの動作（1280px）", async ({ page, co
     await page.getByRole("alertdialog").getByRole("button", { name: "削除する" }).click();
     await expect(page).toHaveURL(/\/patents$/);
   });
-  await check("Knowledge / 資料の管理", "コレクションを削除", async () => {
+  await check("Knowledge / 資料", "コレクションを削除", async () => {
     await page.goto("/knowledge");
-    await page.getByRole("button", { name: "資料の管理", exact: true }).first().click();
+    await page.getByRole("button", { name: "資料", exact: true }).first().click();
     if (await page.getByRole("button", { name: "取り込みと設定" }).count()) await page.getByRole("button", { name: "取り込みと設定" }).click();
     await page.locator("li", { hasText: "sweep-docs" }).getByRole("button", { name: "削除" }).click();
     await page.getByRole("alertdialog").getByRole("button", { name: "削除する" }).click();

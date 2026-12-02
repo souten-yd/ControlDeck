@@ -1,7 +1,7 @@
 import { expect, test } from "@playwright/test";
 import { establishSession, hasSession } from "./support/session";
 
-/** Web 収集 W3（サイトの巡回）: Knowledge › 資料の管理 の「サイトを巡回して集める」。
+/** Web 収集 W3（サイトの巡回）: Knowledge › 資料 の「サイトを巡回して集める」。
  *
  *  目的:
  *  - 既定（エキスパート切）は URL と「始める」、一覧の状態・件数・止める/再開/取り消しだけ。上限の数値・要求数は出さない。
@@ -44,7 +44,7 @@ for (const [width, scheme] of [[1280, "light"], [320, "dark"]] as const) {
     await page.route("**/api/v1/web-collector/crawls/*/stop", async (route) => { stops.push(route.request().url()); await route.fulfill({ json: { ok: true, status: "interrupted" } }); });
 
     await page.goto("/knowledge");
-    await page.getByRole("button", { name: "資料の管理" }).click();
+    await page.getByRole("button", { name: "資料", exact: true }).click();
     await page.getByRole("button", { name: "取り込みと設定" }).click();
     await page.getByText("サイトを巡回して集める").click();
 
@@ -73,7 +73,7 @@ for (const [width, scheme] of [[1280, "light"], [320, "dark"]] as const) {
     // エキスパート: 上限の入力と使った量
     await page.evaluate(() => localStorage.setItem("control-deck:commander-expert", "1"));
     await page.reload();
-    await page.getByRole("button", { name: "資料の管理" }).click();
+    await page.getByRole("button", { name: "資料", exact: true }).click();
     await page.getByRole("button", { name: "取り込みと設定" }).click();
     await expect(page.getByTestId("crawl-limits")).toBeVisible();
     await expect(page.getByTestId("crawl-usage").first()).toContainText("要求 12 回");

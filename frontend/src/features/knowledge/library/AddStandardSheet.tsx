@@ -1,16 +1,12 @@
-/** 規格の入口（Knowledge › 規格。一覧・登録・探す・本文と判定はここだけ）。登録する前に、本文を保存できるか・AI に使えるかを利用条件から判定して見せる。
- *  判定の理由（規約の条項）は「理由」に隠し、必要なときだけ開く。 */
+/** 規格の登録（資料 › 規格 の ＋）。登録する前に、本文を保存できるか・AI に使えるかを利用条件から判定して見せる
+ *  （判定は backend/app/knowledge/standards_license.py。ここは呼ぶだけ）。判定の理由（規約の条項）は「理由」に隠し、必要なときだけ開く。
+ *  2026-12-02: 「規格」タブをやめ、一覧と詳細は「資料」の規格の分類へまとめた。登録の流れと判定の呼び出しはそのまま。 */
 import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import {
-  knowledgeApi, AI_USE_LABEL, STATUS_LABEL, STORAGE_LABEL, type StandardInput,
-} from "../../api/knowledge";
-import { BottomSheet, EmptyState, IconButton, Skeleton, primaryButtonClass, secondaryButtonClass } from "../../components/ui";
-import { FilePicker } from "../../components/FilePicker";
-import { IconPlus } from "../../components/icons";
-import { useAuth, useToasts } from "../../stores";
-import { DocumentSheet } from "./DocumentSheet";
-import { KnowledgeSearch } from "./KnowledgeSearch";
+import { knowledgeApi, AI_USE_LABEL, STORAGE_LABEL, type StandardInput } from "../../../api/knowledge";
+import { BottomSheet, Skeleton, primaryButtonClass, secondaryButtonClass } from "../../../components/ui";
+import { FilePicker } from "../../../components/FilePicker";
+import { useToasts } from "../../../stores";
 
 const input = "w-full rounded-xl border border-zinc-300 bg-white px-3 py-2 text-sm dark:border-zinc-700 dark:bg-zinc-900";
 const INSTRUMENT_LABEL: Record<string, string> = {
@@ -23,55 +19,15 @@ const INSTRUMENT_LABEL: Record<string, string> = {
   user_authored: "自分で書いたメモ（本文の転記なし）",
 };
 
-export function StandardsPanel({ initialOpen = null, onOpened }: { initialOpen?: string | null; onOpened?: () => void }) {
-  const can = useAuth((s) => s.can);
-  const [adding, setAdding] = useState(false);
-  const [open, setOpen] = useState<string | null>(null);
-  const { data, isLoading } = useQuery({ queryKey: ["standards"], queryFn: knowledgeApi.standards });
-  useEffect(() => { if (initialOpen) { setOpen(initialOpen); onOpened?.(); } }, [initialOpen]); // eslint-disable-line react-hooks/exhaustive-deps
-  const rows = data?.standards ?? [];
-  return (
-    <div className="space-y-4">
-      {/* 検索は共通の検索（Knowledge の「探す」と同じ）。範囲を規格に固定する */}
-      <div className="flex items-start gap-2">
-        <div className="min-w-0 flex-1"><KnowledgeSearch initialScope="standards" lockScope /></div>
-        {can("workflows.edit") && <IconButton label="規格を登録" onClick={() => setAdding(true)}><IconPlus /></IconButton>}
-      </div>
-      {isLoading ? <Skeleton className="h-20" /> : rows.length === 0 ? (
-        <EmptyState actions={can("workflows.edit") && <button className={primaryButtonClass} onClick={() => setAdding(true)}>規格を登録</button>}>
-          規格がありません。番号と入手のしかたを入れると、本文を保存できるか・AI に使えるかを判定して登録します。
-        </EmptyState>
-      ) : (
-        <ul className="space-y-2">
-          {rows.map((s) => (
-            <li key={s.ref}>
-              <button onClick={() => setOpen(s.ref)} className="flex w-full items-center gap-3 rounded-2xl border border-zinc-200 bg-white p-3 text-left shadow-sm dark:border-zinc-800 dark:bg-zinc-900">
-                <span className="min-w-0 flex-1">
-                  <span className="block truncate text-sm font-semibold">{s.designation}{s.edition && !s.designation.includes(s.edition) ? `:${s.edition}` : ""}</span>
-                  <span className="block truncate text-xs text-zinc-500">{s.title}</span>
-                </span>
-                <span className="shrink-0 text-right text-[11px] text-zinc-500">
-                  <span className={`block ${s.status === "superseded" ? "text-amber-700 dark:text-amber-300" : ""}`}>{STATUS_LABEL[s.status] ?? s.status}</span>
-                  <span className="block">{AI_USE_LABEL[s.ai_use] ?? s.ai_use}</span>
-                </span>
-              </button>
-            </li>
-          ))}
-        </ul>
-      )}
-      {adding && data && <AddStandardSheet instruments={Object.keys(data.instruments)} onClose={() => setAdding(false)} />}
-      {open && <DocumentSheet docRef={open} onClose={() => setOpen(null)} />}
-    </div>
-  );
-}
-
 const EMPTY: StandardInput = {
   designation: "", title: "", edition: "", instrument: "purchase", text: "", pdf_path: "", permission_ref: "",
   reviewer: "", reviewed_on: "", granted_storage: null, granted_ai_use: null,
 };
 
-function AddStandardSheet({ instruments, onClose }: { instruments: string[]; onClose: () => void }) {
+export function AddStandardSheet({ onClose }: { onClose: () => void }) {
   const qc = useQueryClient();
+  const { data: standards } = useQuery({ queryKey: ["standards"], queryFn: knowledgeApi.standards, staleTime: 60_000 });
+  const instruments = standards ? Object.keys(standards.instruments) : null;
   const show = useToasts((s) => s.show);
   const [form, setForm] = useState<StandardInput>(EMPTY);
   const [picking, setPicking] = useState(false);
@@ -87,7 +43,13 @@ function AddStandardSheet({ instruments, onClose }: { instruments: string[]; onC
   const canStore = decision.data?.storage === "shared_server";
   const add = useMutation({
     mutationFn: () => knowledgeApi.addStandard(form),
-    onSuccess: () => { show("登録を始めました"); setTimeout(() => qc.invalidateQueries({ queryKey: ["standards"] }), 1500); onClose(); },
+    onSuccess: () => {
+      show("登録を始めました");
+      // 登録は Job。少し待ってから一覧と件数を読み直す（長い PDF はもっとかかるので、もう一度だけ読み直す）
+      const refresh = () => { for (const key of ["standards", "knowledge-library", "knowledge-search-overview"]) qc.invalidateQueries({ queryKey: [key] }); };
+      setTimeout(refresh, 1500); setTimeout(refresh, 6000);
+      onClose();
+    },
     onError: (e) => show(e instanceof Error ? e.message : String(e), "error"),
   });
   return (
@@ -96,9 +58,9 @@ function AddStandardSheet({ instruments, onClose }: { instruments: string[]; onC
         <input className={input} placeholder="規格番号（例: JIS C 61000-4-2:2012）" value={form.designation} onChange={(e) => set({ designation: e.target.value })} required />
         <input className={input} placeholder="題名" value={form.title} onChange={(e) => set({ title: e.target.value })} />
         <label className="block text-xs text-zinc-500">どうやって手に入れましたか
-          <select className={`${input} mt-1`} value={form.instrument} onChange={(e) => set({ instrument: e.target.value })}>
+          {!instruments ? <Skeleton className="mt-1 h-10" /> : <select className={`${input} mt-1`} value={form.instrument} onChange={(e) => set({ instrument: e.target.value })}>
             {instruments.map((k) => <option key={k} value={k}>{INSTRUMENT_LABEL[k] ?? k}</option>)}
-          </select>
+          </select>}
         </label>
         {contract && (
           <div className="grid gap-2 rounded-xl bg-zinc-50 p-3 dark:bg-zinc-800/50 sm:grid-cols-2">

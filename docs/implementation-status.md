@@ -1,5 +1,26 @@
 # 実装状況
 
+## 2026-12-02 Knowledge の整理（4 タブ → 探す・資料の 2 タブ）と「探す」の作り直し
+
+- 利用者（iPhone の写真）「なんかレイアウトが杜撰。いい感じに見直して」「この状態だと、何も出てこないのがおかしいように見える」「丸がデカすぎ」、続けて「さがす、知識の管理とか規格とか特許とかあるけど機能被ってるのあるんじゃないか。整理して」。
+- タブ: 探す・知識の横断・資料の管理・規格 → **探す・資料**。上の説明文はやめた。古い URL は移す（`?tab=cross` → 探すの種類「知識」、`?tab=standards` → 資料の規格、`?tab=collections` は資料のまま）。
+- 探す（`frontend/src/features/knowledge/search/SearchHome.tsx`）: 言葉で探す窓は Knowledge の中でここだけ。種類は すべて・特許・規格・論文・一般・知識・ニュース（件数つき）。
+  何も探していないときは入口（最近の検索＝端末に保存・例の問い＝番号は手元に実在する番号へ差し替え・分類ごとの件数＝押すと「資料」のその分類・新しく入った資料）。
+  探している間・結果・0 件（ほかの種類の件数へ移るボタン）・エラー（理由と「もう一度」）は別々の表示。結果は種類ごとの要点（特許: 番号・出願人・公開日／規格: 発行元・番号・版・状態／論文・一般: 置き場所）と、当たった所の抜粋（強調）。
+  知識（旧「知識の横断」の検索）は同じ窓の種類の 1 つ。カードを「比べる台」にのせ（別の文献 2〜3 件）、種類ごとの表で比べる（`EssenceCompare.tsx`。表は旧 EssenceCross のまま）。
+  検索のボタンは窓の中（高さ 36px）。「資料 → 知識 → アイデア」の案内は入口の下の 1 行の帯（`FlowEntry` の compact）。探した言葉と種類は URL（q・kind・ek）。
+- 検索の呼び出しは `frontend/src/api/searchApi.ts` の 1 か所。いまは `POST /knowledge/find`＋`GET /knowledge/documents`（項目の重ね）＋`POST /knowledge/essences/search`。
+  **串刺し検索（`GET /api/v1/search`・feat/unified-search）ができたら、このファイルの search() だけを書き換える**（SearchHit は向こうの 1 件をほぼそのまま写せる形）。
+  いまの API が返さない項目（特許の課題・規格の適用範囲・ニュースの媒体と日付と訳）は出していない（空欄を作らない）。要点の見出しは今は「要約」。
+- 資料（旧「資料の管理」。`features/knowledge/library/`）: 自前の検索窓（候補の先出し・最近見た文書）をやめ、一覧の絞り込みの欄だけにした（「すべての種類から探す ›」で言葉を持って探すへ）。
+  規格の登録（ライセンスの判定つき）は規格の分類の ＋（`library/AddStandardSheet.tsx`。登録の流れと判定の呼び出しは旧「規格」タブのまま）。規格の行に「AI には使わない」などの印。
+- 同じ公報の 2 行（公開のページ JP2026116114A と、利用者が入れた PDF JPA2026116114）: 一覧では 1 件にまとめ、「手元の PDF あり（守る資料）」の印。詳細に「同じ公報の文書（出どころ）」。
+  まとめるのは表示だけ（`library.merge_same`。文書・区分・AI での扱いは変えない）。同じ公報の判定は番号の正規化（biblio の識別子の値＋J-PlatPat のファイル名の形 JPA…/JPB…）。`GET /knowledge/documents/{ref}/copies` を足した。
+- Patent の画面は別のまま。文書のシート（DocumentSheet）に「資料の詳細」のリンクを足し、Patent・探すから開いた文書を「資料」の詳細へ送れる。
+- 消したもの: `KnowledgeSearch.tsx`・`StandardsPanel.tsx`（登録のシートだけ library へ移した）・`EssenceCross.tsx`（カードと表は EssenceCompare へ）・`LibrarySearchBox.tsx`。
+- 試験: `frontend/e2e/knowledge-search.spec.ts`（新規）・`knowledge.spec.ts`・`knowledge-essence-cross.spec.ts`・`knowledge-library.spec.ts`・`button-sweep`・`web-crawl`（タブの前提を直した）、`backend/tests/test_knowledge_library.py`（同じ公報のまとめ）。
+- 残り: 串刺し検索への差し替え（上記）。「本」の種類は分類がまだ無いので出していない。Patent の公報の一覧から直接「資料」の詳細を開く形にはしていない（シート経由）。
+
 ## 2026-12-02 News の作り直し（Noesis の窓・知識の地図）
 
 - 利用者「ControlDeck の NEWS 画面も Noesis と協調できるように大改修して。ただし、地図とかも見たい」。設計は `docs/design-news-channel.md`「2026-12-02 Noesis の窓」。
