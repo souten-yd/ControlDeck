@@ -1,7 +1,7 @@
 /** News の中の知識の地図。Noesis の地図 API（GET /things/map/overview → /news/noesis/map）の点・線を**そのまま全部**、Noesis の画面と同じ見た目で描く。
  *
  *  - **点の数・位置・大きさ・色は Noesis と同じ**: 位置は Noesis が夜に計算して保存した座標（銀河＝x・y／恒星系＝mx・my／天の川＝銀河の座標を帯へ写す）、
- *    半径は radiusOf（2〜9・上位 5% で頭打ち）、色はまとまりごとの Nebula のパレット（星座は種類ごと）、背景・線・光・名前の色も同じ値（mapLayout.ts と下の themeOf）。
+ *    半径は関係の数の段（degreeTiers・上位 20 は約 5 倍で強い光・名前を常に出す／残りは 20 段階の半径と明るさ。夜の座標が無い点は空きへ置く）、色はまとまりごとの Nebula のパレット（星座は種類ごと）、背景・線・光・名前の色も同じ値（mapLayout.ts と下の themeOf）。
  *    丸の画面上の大きさも同じ式（重ならない倍率 m・拡大では √ でゆっくり大きく）。
  *  - **描画は Canvas 2D**（Noesis は sigma.js＝WebGL）。ControlDeck に新しい依存を足さず（外から取得しない・束が増えない）、同じ式で描き直した。
  *    点 1 万は色ごとに 1 本の path にまとめて塗る。線は世界の座標の Path2D を覚え、カメラが動くときは変換だけ変える（Noesis の 12/02 の軽量化と同じ考え）。
@@ -9,7 +9,7 @@
  *  - 操作: 1 本指で動かす・2 本指（ホイール）で拡大・点を押すと選ぶ（つながる点と線を明るく、線は関係の型の色）。 */
 import { useEffect, useMemo, useRef, useState } from "react";
 import { REL_COLOR, THING_COLOR, THING_COLOR_DARK, type MapEdge, type MapNode, type MapOverview } from "../../../api/newsNoesis";
-import { CLUSTER_DARK, CLUSTER_LIGHT, NO_CLUSTER, fallbackImportance, layoutMilkyway, layoutOverview, placeNear, radiusOf, scatterOutside, sizeCap, type Pos } from "./mapLayout";
+import { CLUSTER_DARK, CLUSTER_LIGHT, NO_CLUSTER, fallbackImportance, layoutMilkyway, layoutOverview, placeNear, radiusOf, scatterOutside, separateCircles, countOverlaps, makeFreeSpace, sizeCap, degreeTiers, tierDim, tierRadius, RADIUS_MAX, TOP_GLOW, type Pos } from "./mapLayout";
 
 export type MapPreset = "銀河" | "星座" | "恒星系" | "天の川";
 interface Cfg { nodeScale: number; edgeAlpha: number; labels: number; color: "cluster" | "kind"; glow: boolean; layout: "galaxy" | "meteor" | "milkyway" }
@@ -28,11 +28,14 @@ const mix = (fg: string, a: number, bg: string) => {
   const f = [1, 3, 5].map((i) => parseInt(fg.slice(i, i + 2), 16)), b = [1, 3, 5].map((i) => parseInt(bg.slice(i, i + 2), 16));
   return `#${f.map((v, i) => Math.round(b[i] + (v - b[i]) * a).toString(16).padStart(2, "0")).join("")}`;
 };
+const tierCache = new Map<string, string>();
+/** 段の明るさ（20 段階）。色×段×背景ごとに 1 度だけ混ぜる。 */
+const tierColor = (hex: string, tier: number, bg: string) => { const key = `${hex}|${tier}|${bg}`; let v = tierCache.get(key); if (!v) { v = mix(hex, tierDim(tier, -1), bg); tierCache.set(key, v); } return v; };
 const rgba = (hex: string, a: number) => { const v = parseInt(hex.slice(1), 16); return `rgba(${(v >> 16) & 255},${(v >> 8) & 255},${v & 255},${a})`; };
 
 export interface MapPick { id: number; name: string; type: string; article_count: number; degree: number; neighbors: { id: number; name: string; rel: string }[] }
 interface World {
-  n: number; shown: number; ids: Int32Array; x: Float32Array; y: Float32Array; r: Float32Array; imp: Float32Array; core: Float32Array; iso: Uint8Array; cc: Int32Array; nodes: MapNode[];
+  n: number; shown: number; ids: Int32Array; x: Float32Array; y: Float32Array; r: Float32Array; imp: Float32Array; tier: Int8Array; top: Int16Array; topIdx: Int32Array; core: Float32Array; iso: Uint8Array; cc: Int32Array; nodes: MapNode[];
   index: Map<number, number>; es: Int32Array; et: Int32Array; edges: MapEdge[]; adj: Map<number, number[]>; byImp: Int32Array; forced: Set<number>; glow: Int32Array; link: number;
   bbox: { x0: number; y0: number; x1: number; y1: number }; rank: Map<number, number>;
 }
@@ -48,7 +51,10 @@ function buildWorld(o: MapOverview, cfg: Cfg): World {
   let reach = 200;
   if (saved.length > 0) {
     for (const n of saved) all.set(n.id, { x: X(n)!, y: Y(n)! });
-    for (const n of ns) if (!all.has(n.id)) all.set(n.id, placeNear(n.id, adjN.get(n.id) ?? [], all));
+    const tt0 = degreeTiers(ns.map((n) => n.degree), ns.map((n) => n.id)), rOf = (i: number) => (tt0.top[i] >= 0 ? RADIUS_MAX : tierRadius(tt0.tier[i], -1));
+    const place = makeFreeSpace(ns.flatMap((n, i) => (all.has(n.id) ? [{ ...all.get(n.id)!, r: rOf(i) }] : [])));
+    ns.map((_n, i) => i).filter((i) => !all.has(ns[i].id)).sort((a, b) => ns[b].degree - ns[a].degree || ns[a].id - ns[b].id)
+      .forEach((i) => { const n = ns[i]; all.set(n.id, place(placeNear(n.id, adjN.get(n.id) ?? [], all), rOf(i))); });      // 夜のあとに増えた点は、つながる点の近くの空いた場所へ（Noesis と同じ）
     for (const p of all.values()) reach = Math.max(reach, Math.hypot(p.x, p.y));
   } else {
     const lay = layoutOverview(ns.map((n) => ({ id: n.id, community: n.community, degree: n.degree })));
@@ -70,7 +76,7 @@ function buildWorld(o: MapOverview, cfg: Cfg): World {
   }
   for (const [id, p] of scatterOutside(iso.map((n) => n.id), reach)) all.set(id, p);
   const nodes = [...ns, ...iso], n = nodes.length, shown = ns.length;
-  const w: World = { n, shown, ids: new Int32Array(n), x: new Float32Array(n), y: new Float32Array(n), r: new Float32Array(n), imp: new Float32Array(n), core: new Float32Array(n), iso: new Uint8Array(n), cc: new Int32Array(n),
+  const w: World = { n, shown, ids: new Int32Array(n), x: new Float32Array(n), y: new Float32Array(n), r: new Float32Array(n), imp: new Float32Array(n), tier: new Int8Array(n), top: new Int16Array(n).fill(-1), topIdx: new Int32Array(0), core: new Float32Array(n), iso: new Uint8Array(n), cc: new Int32Array(n),
     nodes, index: new Map(), es: new Int32Array(0), et: new Int32Array(0), edges: [], adj: new Map(), byImp: new Int32Array(0), forced: new Set(), glow: new Int32Array(0), link, bbox: { x0: -100, y0: -100, x1: 100, y1: 100 },
     rank: new Map([...(o.communities ?? [])].sort((a, b) => b.size - a.size).map((c, i) => [c.id, i])) };
   nodes.forEach((nd, i) => {
@@ -78,6 +84,20 @@ function buildWorld(o: MapOverview, cfg: Cfg): World {
     w.ids[i] = nd.id; w.x[i] = p.x; w.y[i] = p.y; w.imp[i] = imp; w.r[i] = radiusOf(imp, cap); w.core[i] = coreOf.get(nd.id) ?? 1; w.iso[i] = isIso ? 1 : 0; w.cc[i] = nd.community || 0;
     w.index.set(nd.id, i);
   });
+  // 関係の数の段と主役（上位 20）: 半径は段の式（Noesis と同じ）。孤立した点は段なし（重要度 0 の半径）
+  const tt = degreeTiers(ns.map((n) => n.degree), ns.map((n) => n.id));
+  for (let i = 0; i < shown; i += 1) { w.tier[i] = tt.tier[i]; w.top[i] = tt.top[i]; w.r[i] = tierRadius(tt.tier[i], tt.top[i]); }
+  w.topIdx = Int32Array.from(Array.from({ length: shown }, (_, i) => i).filter((i) => w.top[i] >= 0).sort((a, b) => w.top[a] - w.top[b]));
+  {      // 丸が重ならないことの保証（Noesis の separateGraph と同じ）。夜の座標が無い点（つながる点の近くへ置いた点）が原点や互いに重なって輪に詰まるのを離す。主役はふつうの半径で全体を整え、主役どうしだけ下で離す
+    const discs = Array.from({ length: shown }, (_, i) => ({ x: w.x[i], y: w.y[i], r: w.top[i] >= 0 ? RADIUS_MAX : w.r[i] }));
+    if (countOverlaps(discs, 0) > 0) separateCircles(discs);      // 夜の配置は保証済み・足した点は空きへ置いたので、残りがあるときだけ
+    for (let i = 0; i < shown; i += 1) { w.x[i] = discs[i].x; w.y[i] = discs[i].y; }
+    if (w.topIdx.length > 1) {
+      const big = Array.from(w.topIdx, (i) => ({ x: w.x[i], y: w.y[i], r: w.r[i] * 0.5 }));
+      separateCircles(big, 0, 40, 0);
+      w.topIdx.forEach((i, j) => { w.x[i] = big[j].x; w.y[i] = big[j].y; });
+    }
+  }
   const edges = o.edges.filter((e) => w.index.has(e.source) && w.index.has(e.target));
   w.edges = edges; w.es = new Int32Array(edges.length); w.et = new Int32Array(edges.length);
   edges.forEach((e, k) => {
@@ -96,7 +116,7 @@ function buildWorld(o: MapOverview, cfg: Cfg): World {
   }
   const order = Array.from({ length: shown }, (_, i) => i).sort((a, b) => w.imp[b] - w.imp[a] || w.ids[a] - w.ids[b]);
   w.byImp = Int32Array.from(order);
-  w.forced = new Set(order.slice(0, Math.round(BIG_LABELS * cfg.labels)));
+  w.forced = new Set([...order.slice(0, Math.round(BIG_LABELS * cfg.labels)), ...w.topIdx]);      // 主役（関係の数の上位 20）の名前はいつも出す
   if (cfg.layout === "milkyway") {
     const g = order.map((i) => [i, w.imp[i] * (0.3 + 0.7 * w.core[i])] as [number, number]).sort((a, b) => b[1] - a[1] || w.ids[a[0]] - w.ids[b[0]]);
     w.glow = Int32Array.from(g.slice(0, Math.min(220, Math.ceil(shown * 0.05))).filter(([, v]) => v > 0).map(([i]) => i));
@@ -212,6 +232,28 @@ export default function MapCanvas({ data, preset, showIsolated = false, query = 
       }
       ctx.globalCompositeOperation = "source-over";
     }
+    // 主役の強い光（プリセットの「光らせる」に関わらず）
+    ctx.globalCompositeOperation = d ? "lighter" : "source-over";
+    for (let g = 0; g < w.topIdx.length; g += 1) {
+      const i = w.topIdx[g];
+      if (focus !== null && !near.has(i)) continue;
+      const px = w.x[i] * k + ox, py = w.y[i] * k + oy, r = w.r[i] * grow * TOP_GLOW.radius + 8;
+      if (px < -r || py < -r || px > vw + r || py > vh + r) continue;
+      const col = colorOf(i), gr = ctx.createRadialGradient(px, py, 0, px, py, r), al = d ? TOP_GLOW.alpha : TOP_GLOW.alphaLight;
+      gr.addColorStop(0, rgba(col, al)); gr.addColorStop(0.3, rgba(col, al * 0.45)); gr.addColorStop(1, rgba(col, 0));
+      ctx.fillStyle = gr;
+      ctx.fillRect(px - r, py - r, 2 * r, 2 * r);
+    }
+    ctx.globalCompositeOperation = "source-over";
+    // 主役の丸は、ほかの点の後ろ（大きな丸が他を覆わない）。選んだ・一致した点は下の top で前に出す
+    for (let g = 0; g < w.topIdx.length; g += 1) {
+      const i = w.topIdx[g];
+      if ((focus !== null && !near.has(i)) || (hit && focus === null && !hit.has(i)) || i === focus || (hit && hit.has(i))) continue;
+      const px = w.x[i] * k + ox, py = w.y[i] * k + oy, r = w.r[i] * grow;
+      if (px < -r || py < -r || px > vw + r || py > vh + r) continue;
+      ctx.fillStyle = colorOf(i);
+      ctx.beginPath(); ctx.arc(px, py, r, 0, 6.2832); ctx.fill();
+    }
     // 点: 色ごとに 1 本の path にまとめて塗る
     const buckets = new Map<string, Path2D>(), top: number[] = [];
     let drawn = 0;
@@ -225,7 +267,8 @@ export default function MapCanvas({ data, preset, showIsolated = false, query = 
       let col: string;
       if ((focus !== null && !near.has(i)) || (hit && focus === null && !hit.has(i))) col = th.dimNode;
       else if (i === focus || (hit && hit.has(i))) { top.push(i); continue; }
-      else { col = colorOf(i); if (milky && w.core[i] < 1) col = mix(col, Math.round((0.42 + 0.58 * w.core[i]) * 8) / 8, th.bg); }
+      else if (w.top[i] >= 0) continue;      // 主役は上で描いた
+      else { col = colorOf(i); if (milky && w.core[i] < 1) col = mix(col, Math.round((0.42 + 0.58 * w.core[i]) * 8) / 8, th.bg); if (!w.iso[i]) col = tierColor(col, w.tier[i], th.bg); }
       let p = buckets.get(col);
       if (!p) { p = new Path2D(); buckets.set(col, p); }
       if (r < 1.2) { r = Math.max(0.6, r); p.rect(px - r, py - r, 2 * r, 2 * r); } else { p.moveTo(px + r, py); p.arc(px, py, r, 0, 6.2832); }
