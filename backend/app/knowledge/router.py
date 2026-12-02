@@ -42,6 +42,7 @@ class FindBody(BaseModel):
     limit: int = Field(default=10, ge=1, le=30)
     include_conversations: bool = False
     include_superseded: bool = False   # 規格の旧版（現行の要求として使わない）。既定は除く
+    include_noesis: bool = True        # Noesis（つないでいれば）の公開の行も 1 回の問いで合わせる（knowledge/federated。守る資料が結果にあるときは問わない）
 
 
 @router.post("/find")
@@ -66,11 +67,18 @@ async def find(body: FindBody, user: User = VIEW):
         mode="hybrid" if vector is not None else "fulltext", limit=body.limit)
     if not body.include_superseded:
         ranked = await asyncio.to_thread(standards.drop_superseded, ranked)
-    return {"results": [{
+    out = {"results": [{
         "ref": d["ref"], "title": d["title"], "collection": d["collection"], "relation": d["relation"],
         "via": d.get("via", ""), "sensitivity": d["sensitivity"],
         "passages": [{"text": documents.snippet(h["text"], body.query), "locator": h["locator"]} for h in d["hits"][:3]],
     } for d in ranked]}
+    if body.include_noesis:      # 横断: 手元の結果は上のまま。合わせた順位（出どころの札つき）は merged に別に足す
+        from app.knowledge import federated
+
+        cross = await asyncio.to_thread(federated.search, body.query, ranked, names=collections, limit=body.limit)
+        out["merged"] = cross["rows"]
+        out["noesis"] = cross["noesis"]
+    return out
 
 
 @router.get("/documents/{ref}")
