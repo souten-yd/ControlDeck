@@ -23,8 +23,9 @@ from app.news import hub_link
 class Hub:
     """hub_link.call の偽物。呼ばれた (method, path, kwargs) を記録する。"""
 
-    def __init__(self, seeds=None, item=None, context=None, event=None, changes="# X (#6): 変化なし", numbers="# X\n- stars: 1", error=None):
+    def __init__(self, seeds=None, item=None, context=None, event=None, changes="# X (#6): 変化なし", numbers="# X\n- stars: 1", error=None, conflicts=None):
         self.calls, self.error = [], error
+        self.conflicts = conflicts if conflicts is not None else {"items": []}      # /watch/conflicts の json。HubError を入れるとそれを投げる（古いハブ）
         self.seeds, self.item, self.context, self.event = seeds or [], item, context, event
         self.changes, self.numbers = changes, numbers
 
@@ -46,6 +47,10 @@ class Hub:
             return self.event
         if path == "/watch/changes":
             return type("R", (), {"text": self.changes})()
+        if path == "/watch/conflicts":
+            if isinstance(self.conflicts, Exception):
+                raise self.conflicts
+            return self.conflicts
         if path == "/metrics/compare":
             return type("R", (), {"text": self.numbers})()
         raise AssertionError(path)
@@ -175,6 +180,33 @@ def test_changes_always_names_a_thing_and_never_lists_the_watch(link):
     assert miss["is_error"] and "noesis_search" in miss["fix"]
 
 
+def _group(metric, values, last_at="2026-12-01"):
+    return {"kind": "price", "metric": metric, "n": len(values), "last_at": last_at,
+            "entries": [{"value": v, "at": last_at, "title": f"{src} の報道", "doc": 10 + i, "url": f"https://x.test/{i}", "text": ""} for i, (v, src) in enumerate(values)]}
+
+
+def test_changes_returns_conflicts_as_count_plus_at_most_5_lines(link):
+    """目的: 食い違い（同じ物・同じ指標で出どころの違う文書が別の値）を、件数＋最大 5 行で返す。変化と同じ道具（view で絞る）。どちらが正しいかは言わない。
+    古いハブ（API 無し）でも変化は返し、理由だけ添える。守る資料の道（見張りの一覧）は引かない。"""
+    groups = [_group(f"指標{i}", [("100", "A"), ("120", "B")], last_at=f"2026-11-{10 + i}") for i in range(7)]
+    hub = link(Hub(seeds=[ENT], changes="# Microsoft (#164): 変化", conflicts={"items": [{"thing": {"id": 164, "name": "Microsoft"}, "n_groups": 7, "groups": groups}]}))
+    out = nt.run(nt.CHANGES_TOOL, {"thing": "Microsoft"})
+    lines = out["conflicts"].splitlines()
+    assert out["conflicts_count"] == 7 and len(lines) == 5 and "ほか 2 組" in out["conflicts_note"] and "変化" in out["text"]
+    assert lines[0].startswith("指標6") and "100" in lines[0] and "120" in lines[0] and "⇔" in lines[0] and "正しい" not in out["conflicts"]      # 新しい組が先
+    call = [c for c in hub.calls if c[1] == "/watch/conflicts"][0]
+    assert call[2]["params"]["thing"] == "164" and call[2]["params"]["confidential"] == "false" and not [c for c in hub.calls if c[1] == "/watch"]
+    only = nt.run(nt.CHANGES_TOOL, {"thing": "Microsoft", "view": "conflicts"})
+    assert "text" not in only and only["conflicts_count"] == 7
+    assert "conflicts" not in nt.run(nt.CHANGES_TOOL, {"thing": "Microsoft", "view": "changes"})
+    assert nt.run(nt.CHANGES_TOOL, {"thing": "Microsoft", "view": "x"})["is_error"]
+    link(Hub(seeds=[ENT], conflicts={"items": []}))
+    assert nt.run(nt.CHANGES_TOOL, {"thing": "Microsoft"})["conflicts"] == "食い違いはありません。"
+    link(Hub(seeds=[ENT], changes="# M: 変化", conflicts=hub_link.HubError("Not Found", 404)))
+    old = nt.run(nt.CHANGES_TOOL, {"thing": "Microsoft"})
+    assert "変化" in old["text"] and old["conflicts_count"] == 0 and "更新が要ります" in old["conflicts_note"] and not old.get("is_error")
+
+
 def test_hub_failures_and_not_linked_become_error_results(link, monkeypatch):
     link(Hub(error=hub_link.HubError("ハブが時間内に答えませんでした", 0)))
     out = nt.run(nt.SEARCH_TOOL, {"query": "x"})
@@ -223,7 +255,37 @@ def test_eval_runs_on_fake_hub_without_listing_the_watch(monkeypatch):
     result = ev.evaluate_new(ev.hub_call)
     assert result["all"]["n"] == 30 and result["all"]["errors"] == 0 and result["all"]["reach_rate"] > 0.5
     assert 1.0 < result["all"]["calls_avg"] <= 4.0
-    assert {p for _, p in fake.calls if p.startswith("/watch")} == {"/watch/changes"}
+    assert {p for _, p in fake.calls if p.startswith("/watch")} == {"/watch/changes", "/watch/conflicts"}      # 見張りの一覧（/watch）は引かない
+
+
+def test_eval_s2_questions_conflict_needs_both_values_and_fake_hub_runs(monkeypatch):
+    """目的: 段 2 の問い 10 件（食い違い 5・変化 5）。食い違いは「両方の値が結果に出る」ときだけ届き（片方では届かない）。偽のハブで段 1（view=changes）は食い違いに届かず、段 2（view=all）は届く。
+    根拠: 調査 2026-12-01 の段 2（LLM 呼び出し 0 の物差し）・AGENTS.md（効果を測って採る）。"""
+    qs = ev.load_questions(ev.S2_PATH)
+    assert len(qs) == 10 and {q["category"] for q in qs} == {"conflict", "watch"} and all(q["require_all"] and len(q["evidence"]) == 2 for q in qs if q["category"] == "conflict")
+    blob = json.dumps(qs, ensure_ascii=False)
+    for word in ("特許", "規格", "patent", "案件", "見張りの一覧"):
+        assert word not in blob, word
+    q = qs[0]
+    assert ev.reached(q, ["text:a"]) is False and ev.reached(q, ["text:a", "text:b"]) is True and ev.reached({"evidence": [1, 2]}, ["x"]) is True
+    fake = ev.FakeNoesis(qs)
+    monkeypatch.setattr(hub_link, "call", fake)
+    monkeypatch.setattr(hub_link, "ready", lambda state=None: True)
+    before = ev.evaluate_new(ev.hub_call, qs, "changes")["by_category"]
+    after = ev.evaluate_new(ev.hub_call, qs, "all")["by_category"]
+    assert before["conflict"]["reached"] == 0 and after["conflict"]["reached"] == 5      # 食い違いは段 2 で初めて届く
+    assert before["watch"]["reached"] == after["watch"]["reached"]      # 変化の問いは悪くならない
+
+
+def test_changes_picks_the_exact_named_thing_not_a_short_name_in_the_query(link):
+    """目的: 物の名前で引くとき、名前が一致する物を先に選ぶ。「Pixel Watch 5」を問うと問いの中の短い名前「Pixel」が先に当たり、別の物の変化・食い違いを返していた（2026-12-02 実測）。"""
+    short = {**ENT, "id": 1, "name": "Pixel", "score": 0.99}
+    exact = {**ENT, "id": 2, "name": "Pixel Watch 5", "score": 0.5}
+    hub = link(Hub(seeds=[short, exact]))
+    assert nt.run(nt.CHANGES_TOOL, {"thing": "pixel watch 5"})["thing"] == "t2"
+    link(Hub(seeds=[short, {**exact, "match": {"via": "in_query", "terms": ["Pixel Watch"]}}]))
+    assert nt.run(nt.CHANGES_TOOL, {"thing": "Pixel Watch 5 の値引き"})["thing"] == "t2"      # 完全一致が無ければ名前の長い（具体的な）方
+    assert hub
 
 
 def test_eval_baseline_is_recorded():

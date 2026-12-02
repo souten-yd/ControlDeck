@@ -593,13 +593,15 @@ def _noesis_tool_definitions() -> list[dict[str, Any]]:
         {
             "name": noesis_tools.CHANGES_TOOL,
             "description": (
-                "物（製品・組織・技術）の「いつから何が変わったか」を引く: 新しい主張・数値の変化・関係・版・出来事・変化点。since 省略は 7 日前から。"
+                "物（製品・組織・技術）の「いつから何が変わったか」と「出どころによって言うことが食い違っていないか」を引く: 新しい主張・数値の変化・関係・版・出来事・変化点、"
+                "および食い違い（同じ指標で近い時期に別の文書が別の値を述べた組。件数＋最大 5 行。どちらが正しいかは言わない）。since 省略は変化が 7 日前から・食い違いは全期間。"
                 "metric（例 tok/s・stars）か cond（例 hw:R9700,quant:Q4_K_M）を渡すと条件つきの数値の比較も付く（条件違いは平均しない）。物は名前か t45。公開の区分だけ。"
             ),
             "inputSchema": {
                 "type": "object", "additionalProperties": False, "required": ["thing"],
                 "properties": {"thing": {"type": "string", "description": "物の名前か ref。例: llama.cpp・t6"},
                                "since": {"type": "string", "description": "この日以降。7d・2w・2026-11-20（既定 7d）"},
+                               "view": {"type": "string", "enum": list(noesis_tools.VIEWS), "description": "all=変化と食い違い（既定）・changes=変化だけ・conflicts=食い違いだけ"},
                                "metric": {"type": "string", "description": "数値の指標。例: tok/s"},
                                "cond": {"type": "string", "description": "条件。例: hw:R9700,quant:Q4_K_M"}},
             },

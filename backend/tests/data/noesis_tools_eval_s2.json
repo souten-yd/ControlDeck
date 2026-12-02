@@ -1,0 +1,207 @@
+{
+ "version": 1,
+ "snapshot": "2026-12-02",
+ "note": "段 2（食い違い・変化）の問い 10 件。Noesis の公開の物だけから作った（評価用の写し・本番の DB の複写に新しい Noesis のコードを当てて読んだ）。守る資料は入れない。conflict は require_all（両方の値が結果に出ること）・watch は 1 つ出れば届き。conflict 欄は偽のハブ（FakeNoesis）が食い違いの API の答えを作るための元。",
+ "questions": [
+  {
+   "id": "s2c1",
+   "category": "conflict",
+   "lang": "ja",
+   "question": "Galaxy Z Fold8 の割引額は、出どころによって言うことが食い違っていますか。",
+   "thing": "Galaxy Z Fold8",
+   "since": "30d",
+   "require_all": true,
+   "conflict": {
+    "metric": "費用（USD）",
+    "values": [
+     "450 USD",
+     "900 USD"
+    ]
+   },
+   "evidence": [
+    {
+     "type": "text",
+     "value": "450 USD"
+    },
+    {
+     "type": "text",
+     "value": "900 USD"
+    }
+   ]
+  },
+  {
+   "id": "s2c2",
+   "category": "conflict",
+   "lang": "ja",
+   "question": "Pixel Watch 5 の値引き額は記事ごとに違いますか。",
+   "thing": "Pixel Watch 5",
+   "since": "30d",
+   "require_all": true,
+   "conflict": {
+    "metric": "費用（USD）",
+    "values": [
+     "$115",
+     "$200"
+    ]
+   },
+   "evidence": [
+    {
+     "type": "text",
+     "value": "$115"
+    },
+    {
+     "type": "text",
+     "value": "$200"
+    }
+   ]
+  },
+  {
+   "id": "s2c3",
+   "category": "conflict",
+   "lang": "ja",
+   "question": "M5 MacBook Air の割引額に食い違いはありますか。",
+   "thing": "M5 MacBook Air",
+   "since": "30d",
+   "require_all": true,
+   "conflict": {
+    "metric": "費用（USD）",
+    "values": [
+     "400 USD",
+     "300 USD"
+    ]
+   },
+   "evidence": [
+    {
+     "type": "text",
+     "value": "400 USD"
+    },
+    {
+     "type": "text",
+     "value": "300 USD"
+    }
+   ]
+  },
+  {
+   "id": "s2c4",
+   "category": "conflict",
+   "lang": "ja",
+   "question": "Kirby And The World Beyond の価格は出どころで食い違っていませんか。",
+   "thing": "Kirby And The World Beyond",
+   "since": "30d",
+   "require_all": true,
+   "conflict": {
+    "metric": "費用（USD）",
+    "values": [
+     "69.99",
+     "$79.99"
+    ]
+   },
+   "evidence": [
+    {
+     "type": "text",
+     "value": "69.99"
+    },
+    {
+     "type": "text",
+     "value": "$79.99"
+    }
+   ]
+  },
+  {
+   "id": "s2c5",
+   "category": "conflict",
+   "lang": "ja",
+   "question": "iPhone Duo の割引額は記事によって違いますか。",
+   "thing": "iPhone Duo",
+   "since": "30d",
+   "require_all": true,
+   "conflict": {
+    "metric": "費用（USD）",
+    "values": [
+     "1200 USD",
+     "830 USD"
+    ]
+   },
+   "evidence": [
+    {
+     "type": "text",
+     "value": "1200 USD"
+    },
+    {
+     "type": "text",
+     "value": "830 USD"
+    }
+   ]
+  },
+  {
+   "id": "s2w1",
+   "category": "watch",
+   "lang": "ja",
+   "question": "llama.cpp はこの 3 日で何が変わりましたか。",
+   "thing": "llama.cpp",
+   "since": "3d",
+   "evidence": [
+    {
+     "type": "text",
+     "value": "b12909"
+    }
+   ]
+  },
+  {
+   "id": "s2w2",
+   "category": "watch",
+   "lang": "ja",
+   "question": "Strata は最近どんな動きがありましたか。",
+   "thing": "Strata",
+   "since": "3d",
+   "evidence": [
+    {
+     "type": "text",
+     "value": "Qwen3.8-Flash-Next"
+    }
+   ]
+  },
+  {
+   "id": "s2w3",
+   "category": "watch",
+   "lang": "ja",
+   "question": "Gemini 4 Neon の最近の変化（価格・数値）を教えてください。",
+   "thing": "Gemini 4 Neon",
+   "since": "3d",
+   "evidence": [
+    {
+     "type": "text",
+     "value": "Claude Opus 5.5より25%安い"
+    }
+   ]
+  },
+  {
+   "id": "s2w4",
+   "category": "watch",
+   "lang": "ja",
+   "question": "Qwen の言及が最近増えているのは本当ですか。",
+   "thing": "Qwen",
+   "since": "3d",
+   "evidence": [
+    {
+     "type": "text",
+     "value": "言及が急に増えた"
+    }
+   ]
+  },
+  {
+   "id": "s2w5",
+   "category": "watch",
+   "lang": "ja",
+   "question": "Strata に関する新しい出来事はありますか。",
+   "thing": "Strata",
+   "since": "3d",
+   "evidence": [
+    {
+     "type": "text",
+     "value": "Mac mini"
+    }
+   ]
+  }
+ ]
+}

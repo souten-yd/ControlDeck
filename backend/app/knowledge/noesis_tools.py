@@ -6,7 +6,8 @@
 
 - `noesis_search`: 問い（・種類・期間・件数）→ 短い一覧。各行に ref（記事 d<id>・物 t<id>・出来事 e<id>）・日付・出どころ・題・1 行の要点。ハブの `/retrieve/seeds`（1 回）。
 - `noesis_read`: ref → 中身。記事はハブの `GET /items/{id}`、物は `/things/context`、出来事は `/events/{id}`。`detail=concise|detailed` で長さを変える。
-- `noesis_changes`: 物か語 → 変化・食い違い（`/watch/changes`）。`metric`・`cond` を渡すと条件つきの数値（`/metrics/compare`。条件違いは平均しない）も。
+- `noesis_changes`: 物か語 → 変化（`/watch/changes`）と食い違い（`/watch/conflicts`。段 2・2026-12-02）。`view=changes|conflicts|all`（既定 all）。`metric`・`cond` を渡すと条件つきの数値（`/metrics/compare`。条件違いは平均しない）も。
+  食い違い = 同じ物・同じ指標で近い時期に別の出どころの文書が別の値を述べたもの（Noesis の規則 kg.history・LLM なし）。件数＋最大 5 行で返し、どちらが正しいかは言わない。
 
 守る資料（AGENTS.md「守るデータ」・案 H）: MCP の相手のモデルは分からない（cloud とみなす）ので、3 本とも **公開の区分だけ**（`confidential: false`）。
 見張り（`/watch` の一覧）・好み・調査の記録（`/research`）・金庫の分野は **出さない**（次の段で「ローカル LLM のときだけ」を作る）。`noesis_changes` は必ず物を指定して呼び、
@@ -41,6 +42,9 @@ READ_CHARS = {"concise": 2_500, "detailed": 8_000}
 BODY_CHARS = {"concise": 0, "detailed": 4_000}
 CHANGES_CHARS_MAX = 4_000
 NUMBERS_CHARS_MAX = 1_500
+CONFLICT_LINES = 5          # 食い違いの行の上限（組ごとに 1 行）
+CONFLICT_LINE_CHARS = 220
+VIEWS = ("all", "changes", "conflicts")
 CALL_TIMEOUT = 8.0
 _CARD_REL_LABEL = {"upper": "上位", "lower": "下位", "peers": "仲間", "uses": "使う", "used_by": "使われる", "replaces": "置き換える", "replaced_by": "置き換えられる",
                    "contradicts": "矛盾", "other": "その他"}
@@ -375,23 +379,68 @@ def _resolve_thing(spec: str, source: str = "") -> tuple[int, str]:
     if not ents:
         raise ToolInputError(f"「{text}」という物は見つかりません", "noesis_search（kinds=[\"thing\"]）で名前を確かめてから、t<数字> で渡してください")
     named = [i for i in ents if (i.get("match") or {}).get("via") in _SEED_NAME_VIAS]
-    best = (named or ents)[0]
+    # 名前そのものが一致する物を先に（「Pixel Watch 5」を問うと、問いの中に出る短い名前「Pixel」が先に当たっていた＝別の物の変化・食い違いを返してしまう。2026-12-02 実測）。
+    # 無ければ名前の長い方（より具体的な物）を先に。
+    exact = [i for i in ents if _fold_name(i.get("name")) == _fold_name(text)]
+    pool = exact or sorted(named, key=lambda i: -len(str(i.get("name") or ""))) or ents
+    best = pool[0]
     return int(best["id"]), str(best.get("name") or text)
 
 
-def changes(thing: str, *, since: str = "", metric: str = "", cond: str = "") -> dict:
+def conflict_lines(reply: dict) -> tuple[int, list[str]]:
+    """ハブの /watch/conflicts（json）→ (組の数, 最大 CONFLICT_LINES 行)。1 行 = 1 組「指標: 値（日付・題）⇔ 値（日付・題）」。新しい組が先。どちらが正しいかは書かない。"""
+    groups = [g for it in (reply.get("items") or []) for g in it.get("groups") or []]
+    total = sum(int(it.get("n_groups") or len(it.get("groups") or [])) for it in (reply.get("items") or []))
+    groups.sort(key=lambda g: str(g.get("last_at") or ""), reverse=True)
+    lines = []
+    for g in groups[:CONFLICT_LINES]:
+        vals = " ⇔ ".join(f"{_clip(e.get('value'), 30)}（{_day(e.get('at'))}・{_clip(e.get('title'), 50)}）" for e in (g.get("entries") or [])[:3])
+        lines.append(_clip(f"{g.get('metric') or g.get('kind') or '値'}: {vals}", CONFLICT_LINE_CHARS))
+    return max(total, len(groups)), lines
+
+
+def _conflicts(entity_id: int, lo: datetime | None, source: str) -> dict:
+    """物の食い違い（件数＋最大 5 行）。古いハブ（API が無い）・読めないときは変化の結果を壊さず、理由だけ返す。"""
+    params = {"thing": str(entity_id), "format": "json", "confidential": "false"}
+    if lo:
+        params["since"] = _iso(lo)
+    try:
+        reply = _hub("GET", "/watch/conflicts", source=source or None, params=params)
+    except hub_link.HubError as exc:
+        if exc.status in (404, 405):
+            return {"conflicts_count": 0, "conflicts": "", "conflicts_note": "ハブがまだ食い違いの API（/watch/conflicts）を持っていません（Noesis の更新が要ります）"}
+        raise
+    count, lines = conflict_lines(reply if isinstance(reply, dict) else {})
+    out = {"conflicts_count": count, "conflicts": "\n".join(lines) if lines else "食い違いはありません。"}
+    if count > len(lines):
+        out["conflicts_note"] = f"ほか {count - len(lines)} 組（since を絞ると減ります）"
+    return out
+
+
+def _fold_name(value: object) -> str:
+    import unicodedata
+
+    return " ".join(unicodedata.normalize("NFKC", str(value or "")).casefold().split())
+
+
+def changes(thing: str, *, since: str = "", metric: str = "", cond: str = "", view: str = "all") -> dict:
     started = time.monotonic()
+    if view not in VIEWS:
+        raise ToolInputError(f"view が違います: {view!r}", f"view は {list(VIEWS)} のどれか。all=変化と食い違い（既定）・changes=変化だけ・conflicts=食い違いだけ")
     lo = parse_when(since, "since")
     source, thing = split_source(thing)
     entity_id, name = _resolve_thing(thing, source)
     # 必ず物を指定して引く（thing を省くと見張りの一覧になる＝何を追っているかが出てしまうので、この道具は省かない）
-    params = {"thing": str(entity_id), "format": "text", "confidential": "false"}
-    if lo:
-        params["since"] = _iso(lo)
-    reply = _hub("GET", "/watch/changes", source=source or None, params=params, raw=True)
-    text = reply.text if hasattr(reply, "text") else str(reply)
-    body = text[:CHANGES_CHARS_MAX]
-    out = {"thing": f"t{entity_id}", "name": name, "text": body, "truncated": len(text) > CHANGES_CHARS_MAX}
+    out = {"thing": f"t{entity_id}", "name": name}
+    if view != "conflicts":
+        params = {"thing": str(entity_id), "format": "text", "confidential": "false"}
+        if lo:
+            params["since"] = _iso(lo)
+        reply = _hub("GET", "/watch/changes", source=source or None, params=params, raw=True)
+        text = reply.text if hasattr(reply, "text") else str(reply)
+        out.update(text=text[:CHANGES_CHARS_MAX], truncated=len(text) > CHANGES_CHARS_MAX)
+    if view != "changes":
+        out.update(_conflicts(entity_id, lo, source))
     if metric.strip() or cond.strip():
         cparams = {"thing": str(entity_id), "format": "text", "confidential": "false"}
         if metric.strip():
@@ -411,7 +460,7 @@ def changes(thing: str, *, since: str = "", metric: str = "", cond: str = "") ->
 
 def run(tool: str, arguments: dict) -> dict:
     """3 本の道具の実行（同期）。入力・ハブの誤りは `{"is_error": true, "error", "fix"}` で返す（例外にしない）。"""
-    allowed = {SEARCH_TOOL: {"query", "kinds", "since", "until", "limit"}, READ_TOOL: {"ref", "detail"}, CHANGES_TOOL: {"thing", "since", "metric", "cond"}}
+    allowed = {SEARCH_TOOL: {"query", "kinds", "since", "until", "limit"}, READ_TOOL: {"ref", "detail"}, CHANGES_TOOL: {"thing", "since", "metric", "cond", "view"}}
     if tool not in allowed:
         return error_result(f"未知の道具: {tool}", f"使える道具は {list(TOOLS)}")
     unknown = sorted(set(arguments) - allowed[tool])
@@ -433,7 +482,7 @@ def run(tool: str, arguments: dict) -> dict:
             return read(arguments["ref"], detail=arguments.get("detail", "concise"))
         if "thing" not in arguments:
             raise ToolInputError("thing がありません", "物の ref（t6）か名前（llama.cpp）を渡してください")
-        return changes(arguments["thing"], since=arguments.get("since", ""), metric=str(arguments.get("metric") or ""), cond=str(arguments.get("cond") or ""))
+        return changes(arguments["thing"], since=arguments.get("since", ""), metric=str(arguments.get("metric") or ""), cond=str(arguments.get("cond") or ""), view=str(arguments.get("view") or "all"))
     except ToolInputError as exc:
         return error_result(exc.error, exc.fix)
     except (TypeError, ValueError):
