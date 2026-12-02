@@ -42,6 +42,7 @@ class FindBody(BaseModel):
     limit: int = Field(default=10, ge=1, le=30)
     include_conversations: bool = False
     include_superseded: bool = False   # 規格の旧版（現行の要求として使わない）。既定は除く
+    include_noesis: bool = True        # Noesis（つないでいれば）の公開の行も 1 回の問いで合わせる（knowledge/federated。守る資料が結果にあるときは問わない）
 
 
 @router.post("/find")
@@ -66,11 +67,18 @@ async def find(body: FindBody, user: User = VIEW):
         mode="hybrid" if vector is not None else "fulltext", limit=body.limit)
     if not body.include_superseded:
         ranked = await asyncio.to_thread(standards.drop_superseded, ranked)
-    return {"results": [{
+    out = {"results": [{
         "ref": d["ref"], "title": d["title"], "collection": d["collection"], "relation": d["relation"],
         "via": d.get("via", ""), "sensitivity": d["sensitivity"],
         "passages": [{"text": documents.snippet(h["text"], body.query), "locator": h["locator"]} for h in d["hits"][:3]],
     } for d in ranked]}
+    if body.include_noesis:      # 横断: 手元の結果は上のまま。合わせた順位（出どころの札つき）は merged に別に足す
+        from app.knowledge import federated
+
+        cross = await asyncio.to_thread(federated.search, body.query, ranked, names=collections, limit=body.limit)
+        out["merged"] = cross["rows"]
+        out["noesis"] = cross["noesis"]
+    return out
 
 
 @router.get("/documents")
@@ -632,6 +640,37 @@ def remove_standard(ref: str, request: Request, user: User = Depends(EDIT), db=D
     _wrap(standards.remove, ref)
     audit.record(db, "knowledge.remove_standard", user=user, resource_type="standard", resource_id=ref, request=request)
     return {"ok": True}
+
+
+# ---- 特許の検討項目（会社・氏名・題名・課題・解決手段・効果・請求項・要約）を後から付ける ----
+
+class PatentFieldsBody(BaseModel):
+    refs: list[str] | None = None
+    force: bool = False
+    cloud_model: str = ""       # 公開済みの公報だけクラウドの道で（例: deepseek/deepseek-v4.1-flash-1017）。空ならローカルだけ
+
+
+@router.get("/patent-fields")
+def patent_fields_plan(user: User = VIEW):
+    """特許の分野の文書のうち、項目がまだ無い・LLM の項目が未了・済みの件数（書き込まない）。"""
+    from app.knowledge import patent_meta
+
+    return _wrap(patent_meta.plan)
+
+
+@router.post("/patent-fields", status_code=201)
+async def patent_fields_apply(body: PatentFieldsBody, request: Request, user: User = Depends(EDIT), db=Depends(get_db)):
+    """既に取り込まれている特許へ項目を付ける Job。冪等（済みは飛ばす・force で作り直し）。LLM はローカル専用・1 件ずつ。"""
+    from app.jobs import service as jobs
+    from app.knowledge import patent_meta
+
+    for ref in body.refs or []:
+        await asyncio.to_thread(_wrap, documents.get_document, ref)
+    job = jobs.create("knowledge.patent_fields", "特許の検討項目の取り出し",
+                      lambda j: patent_meta.run_job(j, body.refs, body.force, body.cloud_model), owner_user_id=user.id)
+    audit.record(db, "knowledge.patent_fields", user=user, resource_type="knowledge", resource_id="patents", request=request,
+                 metadata={"job_id": job.id, "refs": len(body.refs or []), "force": body.force})
+    return {"job_id": job.id}
 
 
 # ---- 作り直し（AI の回答の区別・埋め込み・PDF の取り込み直し） ----

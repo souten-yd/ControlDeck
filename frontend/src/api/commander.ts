@@ -531,6 +531,10 @@ const taskUrl = (id: string, task: number) => `${teamUrl(id)}/tasks/${task}`;
 export async function fetchTeams(): Promise<Team[]> {
   return (await api<{ teams: Team[] }>("/commander/teams")).teams;
 }
+/** 一覧の要約（id・名前・各タスクの担当と止まった理由だけ）。携帯の定期の取り直し用で、全文は 240KB を超える。 */
+export async function fetchTeamsSummary(): Promise<Team[]> {
+  return (await api<{ teams: Team[] }>("/commander/teams?summary=true")).teams;
+}
 export async function createTeam(name: string): Promise<Team> {
   return api<Team>("/commander/teams", { method: "POST", json: { name } });
 }

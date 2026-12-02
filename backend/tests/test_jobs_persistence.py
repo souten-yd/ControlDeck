@@ -1470,3 +1470,17 @@ def test_resume_records_lists_params_of_the_kind(tmp_path, monkeypatch):
     (tmp_path / ".tmp.json").write_text("{")
     got = service.resume_records("model.hf_download")
     assert got == [{"repo": "o/r", "library_id": None, "_job_id": "a1"}]
+
+
+def test_jobs_stream_sends_heartbeat_when_idle(admin_client, monkeypatch):
+    """目的: 変化が無くても jobs/stream が心拍を送り、画面が無音の接続を見分けられること。
+
+    根拠: 2026-12-02「携帯でライブに動かない」。黙ったままだと、iOS や Tailscale 経由の途中が
+    接続を落としても画面は気づけない（以前は 25 秒無音）。画面の見張りは 16 秒の無音で張り直す。
+    対象: file:backend/app/jobs/router.py"""
+    from app.jobs import router as jobs_router
+
+    monkeypatch.setattr(jobs_router, "STREAM_HEARTBEAT_SECONDS", 0.6)
+    with admin_client.websocket_connect("/api/v1/jobs/stream?kind=test.heartbeat") as websocket:
+        assert websocket.receive_json()["type"] == "snapshot"
+        assert websocket.receive_json()["type"] == "heartbeat"

@@ -32,9 +32,10 @@ SEARCH_TOOL, READ_TOOL, CHANGES_TOOL = "control_deck.noesis_search", "control_de
 TOOLS = (SEARCH_TOOL, READ_TOOL, CHANGES_TOOL)
 
 HEADERS = {"X-Requested-With": "Noesis"}
-KINDS = ("article", "thing", "event")
-_SEED_KIND = {"article": "document", "thing": "entity", "event": "event"}
+KINDS = ("article", "thing", "event", "doc")      # doc = 知識の分野の文書（公開の特許・規格・一般。2026-12-02。ref は k:<分野>/<id>）
+_SEED_KIND = {"article": "document", "thing": "entity", "event": "event"}      # doc は /retrieve/seeds ではなく POST /knowledge/search
 REF_RE = re.compile(r"^([dtea])(\d{1,9})$")
+DOC_REF_RE = re.compile(r"^k:([a-z][a-z0-9_]{1,30})/(\d{1,9})$")
 _REF_PREFIX = {"article": "d", "thing": "t", "event": "e"}
 LIMIT_DEFAULT, LIMIT_MAX = 8, 20
 SEARCH_CHARS_MAX = 3_000
@@ -208,12 +209,47 @@ def _search_rows(items: list[dict], kinds: tuple[str, ...], limit: int, source: 
     return picked[:limit], withheld
 
 
+_RUN = re.compile(r"[一-龥々]{2,}|[ァ-ヴー]{2,}|[A-Za-z0-9][A-Za-z0-9.\-]*")
+_TERM_KEEP = 8
+_TERMS_MAX = 8
+
+
+def doc_terms(query: str) -> str:
+    """知識の分野の検索へ渡す語。Noesis は問いを空白で区切って語ごとに引く（日本語の 1 文は 1 語＝文ごと隣り合う必要があり当たらない）ので、
+    空白の無い長い日本語は、漢字・カタカナ・英数字の連なりに分けて渡す（短い語はそのまま）。助詞などの平仮名は落ちる。"""
+    out: list[str] = []
+    for tok in " ".join(str(query or "").split()).split(" "):
+        for t in ([tok] if len(tok) <= _TERM_KEEP else _RUN.findall(tok)):
+            if t and t not in out:
+                out.append(t)
+    return " ".join(out[:_TERMS_MAX]) or str(query or "")[:200]
+
+
+def doc_rows(query: str, limit: int, *, deep: bool = True) -> tuple[list[dict], int]:
+    """知識の分野（公開の特許・規格・一般・論文…）の文書を探す（Noesis の POST /knowledge/search。公開の範囲だけ）。(行, 落とした数)。
+    行は ref=k:<分野>/<id>・ident（識別子。ControlDeck の移行は controldeck:…）・分野・点数（順位から。この検索は点数を返さない）。"""
+    reply = _hub("POST", "/knowledge/search", json_body={"q": doc_terms(query)[:200], "deep": deep, "limit": max(1, min(int(limit), 50))})
+    rows, withheld = [], 0
+    for i, hit in enumerate(reply.get("hits") or []):
+        d = hit.get("doc") if isinstance(hit, dict) else None
+        if not isinstance(d, dict) or not d.get("id") or not hit.get("shard"):
+            continue
+        if not public_row(d) or str(d.get("ai_use") or "allowed") != "allowed":
+            withheld += 1
+            continue
+        snippet = _clip(hit.get("snippet") or d.get("abstract") or "", 110)
+        rows.append({"ref": f"k:{hit['shard']}/{int(d['id'])}", "kind": "doc", "date": _day(d.get("published_at")), "source": str(hit["shard"]), "title": _clip(d.get("title"), 140),
+                     "point": snippet if snippet and not _clip(d.get("title"), 140).startswith(snippet[:30]) else "", "score": round(1.0 / (1 + i), 4), "ident": str(d.get("ident") or ""),
+                     "shard": str(hit["shard"]), "doc_kind": str(d.get("kind") or "")})
+    return rows, withheld
+
+
 def _search_line(row: dict) -> str:
     head = " ".join(x for x in (row["ref"], row["date"], row["source"]) if x)
     return f"{head} | {row['title']}" + (f" — {row['point']}" if row["point"] else "")
 
 
-def search(query: str, *, kinds: list[str] | None = None, since: str = "", until: str = "", limit: int = LIMIT_DEFAULT) -> dict:
+def search(query: str, *, kinds: list[str] | None = None, since: str = "", until: str = "", limit: int = LIMIT_DEFAULT, raw: bool = False) -> dict:
     started = time.monotonic()
     query = " ".join(str(query or "").split())
     if not query or len(query) > 500:
@@ -224,30 +260,43 @@ def search(query: str, *, kinds: list[str] | None = None, since: str = "", until
         raise ToolInputError(f"kinds に未知の種類があります: {bad}", f"kinds は {list(KINDS)} から選びます（article=記事・thing=物・event=出来事）。省くと全部")
     limit = max(1, min(int(limit), LIMIT_MAX))
     lo, hi = parse_when(since, "since"), parse_when(until, "until")
-    want = [_SEED_KIND[k] for k in chosen] + (["claim"] if "article" in chosen else [])
+    want = [_SEED_KIND[k] for k in chosen if k in _SEED_KIND] + (["claim"] if "article" in chosen else [])
     body: dict = {"q": query, "kinds": want, "limit": limit, "confidential": False, "budget_ms": 3000}
     if lo:
         body["since"] = _iso(lo)
     if hi:
         body["until"] = _iso(hi)
-    reply = _hub("POST", "/retrieve/seeds", json_body=body)
-    rows, withheld = _search_rows(reply.get("items", []), chosen, limit)
-    for link, other, failure in hub_route.read_other_groups("POST", "/retrieve/seeds", json_body=body, headers=HEADERS, timeout=CALL_TIMEOUT):
-        if failure is not None or not isinstance(other, dict):      # 別の情報源が答えなくても、正本の組の結果は返す
-            continue
-        extra_rows, extra_withheld = _search_rows(other.get("items", []), chosen, limit, link["id"])
-        rows += extra_rows
-        withheld += extra_withheld
+    rows, withheld, reply = [], 0, {}
+    if want:      # 記事・物・出来事（ニュースの知識）。doc だけを求めたときは引かない
+        reply = _hub("POST", "/retrieve/seeds", json_body=body)
+        rows, withheld = _search_rows(reply.get("items", []), chosen, limit)
+        for link, other, failure in hub_route.read_other_groups("POST", "/retrieve/seeds", json_body=body, headers=HEADERS, timeout=CALL_TIMEOUT):
+            if failure is not None or not isinstance(other, dict):      # 別の情報源が答えなくても、正本の組の結果は返す
+                continue
+            extra_rows, extra_withheld = _search_rows(other.get("items", []), chosen, limit, link["id"])
+            rows += extra_rows
+            withheld += extra_withheld
+    if "doc" in chosen:
+        try:
+            drows, dwith = doc_rows(query, math.ceil(limit / max(1, len(chosen))) + 1)
+            rows += drows[:max(2, math.ceil(limit / max(1, len(chosen))))]
+            withheld += dwith
+        except hub_link.HubError as exc:      # 知識の分野が答えなくても（古い Noesis など）、ニュースの結果は返す
+            if not want:
+                raise
+            logger.info("Noesis の知識の分野の検索に失敗しました: %s", exc.message)
     if len(rows) > limit:
         rows = sorted(rows, key=lambda r: -r["score"])[:limit]
     text = "\n".join(_search_line(r) for r in rows)
     truncated = len(text) > SEARCH_CHARS_MAX
     out = {"count": len(rows), "text": text[:SEARCH_CHARS_MAX] if rows else "", "truncated": bool(truncated or reply.get("truncated"))}
+    if raw:      # 横断検索（knowledge/federated）が行を使う。道具の応答には載せない
+        out["rows"] = [{k: r[k] for k in ("ref", "kind", "title", "point", "score", "source", "date", "ident") if k in r} for r in rows]
     if not rows:
         out["text"] = "見つかりませんでした。"
         out["fix"] = "語を減らす・別の言い方（英語と日本語の両方）にする・期間（since）を広げる・kinds を省く、のどれかで再検索してください"
     else:
-        out["next"] = "行頭の ref を noesis_read に渡すと中身（記事は本文の頭・物はカード・出来事は記事の一覧）を読めます。変化は noesis_changes"
+        out["next"] = "行頭の ref を noesis_read に渡すと中身（記事は本文の頭・物はカード・出来事は記事の一覧・k: は特許・規格などの文書の要約と項目）を読めます。変化は noesis_changes"
     if withheld:
         out["withheld"] = withheld
     out["elapsed_ms"] = round((time.monotonic() - started) * 1000, 1)
@@ -273,13 +322,13 @@ def card_text(card: dict, *, relations: int, facts: int) -> str:
     return "\n".join(lines)
 
 
-def _article_text(item: dict, detail: str) -> str:
+def _article_text(item: dict, detail: str, lang: str = "ja") -> str:
     concise = detail == "concise"
-    title = item.get("title_ja") or item.get("title") or ""
+    title = (item.get("title") or "") if lang == "orig" else (item.get("title_ja") or item.get("title") or "")
     lines = [f"# {_clip(title, 200)} ({item.get('ref') or 'd' + str(item.get('id'))})",
              " ・ ".join(x for x in (str(item.get("source") or ""), _day(item.get("published_at")), str(item.get("kind") or ""), str(item.get("lang") or "")) if x),
              f"URL: {item.get('url', '')}"]
-    summary = item.get("summary_ja") or item.get("summary") or ""
+    summary = (item.get("summary") or item.get("summary_ja") or "") if lang == "orig" else (item.get("summary_ja") or item.get("summary") or "")
     if summary:
         lines.append("要約: " + _clip(summary, 500 if concise else 1200))
     if item.get("gist") and not concise:
@@ -295,8 +344,15 @@ def _article_text(item: dict, detail: str) -> str:
         lines.append("主張:\n" + "\n".join(f"- {_clip(c['text'], 140)}" + (f"（{_day(c.get('stated_at'))}）" if c.get("stated_at") else "") for c in claims))
     if item.get("dup_of"):
         lines.append(f"同じ内容の記事: d{item['dup_of']}")
-    if item.get("body") and not concise:
-        lines.append("本文:\n" + str(item["body"]) + ("\n…（途中まで。続きは URL）" if item.get("truncated") else ""))
+    if item.get("body") and (not concise or item.get("offset")):
+        got = item.get("body_lang") or "orig"
+        label = "本文（日本語訳・機械翻訳）" if got == "ja" else "本文（原文）" + ("。日本語の訳はまだありません" if lang == "ja" and (item.get("lang") or "") not in ("ja", "") else "")
+        start = int(item.get("offset") or 0)
+        lines.append(f"{label} {start}〜{start + len(str(item['body']))} / {item.get('body_chars')} 文字:\n" + str(item["body"]))
+        if item.get("next_offset"):
+            lines.append(f"…続きは noesis_read に ref={item.get('ref')}・lang={lang}・offset={item['next_offset']} を渡す")
+        elif item.get("truncated"):
+            lines.append("…（途中まで。続きは URL）")
     return "\n".join(lines)
 
 
@@ -320,11 +376,19 @@ def _event_text(ev: dict, detail: str) -> str:
     return "\n".join(lines)
 
 
-def read(ref: str, *, detail: str = "concise") -> dict:
+def read(ref: str, *, detail: str = "concise", lang: str = "ja", offset: int = 0) -> dict:
     started = time.monotonic()
     if detail not in READ_CHARS:
         raise ToolInputError(f"detail が違います: {detail!r}", "detail は concise（短い・既定）か detailed（長い）です")
+    if lang not in ("ja", "orig"):
+        raise ToolInputError(f"lang が違います: {lang!r}", "lang は ja（日本語。訳があれば訳文・既定）か orig（原文）です")
+    offset = int(offset or 0)
+    if offset < 0 or offset > 5_000_000:
+        raise ToolInputError(f"offset が範囲外です: {offset}", "offset は 0 以上。前回の応答の next_offset を渡してください")
     source, ref = split_source(ref)
+    dm = DOC_REF_RE.fullmatch(str(ref).strip().lower())
+    if dm:
+        return _read_doc(dm.group(1), int(dm.group(2)), detail, started)
     kind, number = parse_ref(ref)
     limit = READ_CHARS[detail]
     shown_ref = (f"{source}:" if source else "") + f"{kind}{number}"
@@ -333,15 +397,18 @@ def read(ref: str, *, detail: str = "concise") -> dict:
         if article_id is None:
             return error_result(f"d{number} の記事 id が分かりません（d の番号は、検索の結果から読む必要があります）", "もう一度 noesis_search で探し、その結果の行頭の ref（d…）をそのまま noesis_read に渡してください")
         try:
-            item = _hub("GET", f"/items/{article_id}", source=source or None, params={"body": "true" if detail == "detailed" else "false", "max_chars": BODY_CHARS[detail] or 1, "confidential": "false"})
+            with_body = detail == "detailed" or offset > 0      # offset を渡したら本文のページ送り（concise でも本文を返す）
+            item = _hub("GET", f"/items/{article_id}", source=source or None, params={"body": "true" if with_body else "false", "max_chars": BODY_CHARS["detailed"] if with_body else 1,
+                                                                                      "lang": lang, "offset": offset, "confidential": "false"})
         except hub_link.HubError as exc:
             if exc.status == 404:
                 return error_result(f"{kind}{number} が見つかりません（公開でない記事も 404 になります）", "ref は noesis_search が返した d<数字> を使ってください。ハブが古く記事 1 件の API（GET /items/{記事 id}）がまだ無いこともあります")
             raise
         if not public_row(item):
             return error_result(f"d{number} は公開の記事ではないので、ここでは読めません", "ほかの記事を noesis_search で探してください")
-        text = _article_text(item, detail)
-        extra = {"url": item.get("url", ""), "title": item.get("title_ja") or item.get("title") or ""}
+        text = _article_text(item, detail, lang)
+        extra = {"url": item.get("url", ""), "title": (item.get("title") if lang == "orig" else item.get("title_ja") or item.get("title")) or "", "lang": lang,
+                 "body_lang": item.get("body_lang") or "orig", "next_offset": item.get("next_offset")}
         shown_ref = str(item.get("ref") or shown_ref)
     elif kind == "t":
         per = {"concise": (5, 3), "detailed": (12, 8)}[detail]
@@ -360,6 +427,38 @@ def read(ref: str, *, detail: str = "concise") -> dict:
     truncated = len(text) > limit
     return {"ref": shown_ref, "detail": detail, **extra, "text": text[:limit], "truncated": truncated, "elapsed_ms": round((time.monotonic() - started) * 1000, 1),
             **({"next": "続きは detail=detailed（長い版）。変化は noesis_changes に物の ref を渡す"} if detail == "concise" else {})}
+
+
+_DOC_LABELS = (("pub_number", "公報番号"), ("doc_number", "規格番号"), ("publisher", "発行"), ("revision", "改訂"), ("assignees", "出願人"), ("inventors", "発明者"), ("pub_date", "公開日"),
+               ("issue_date", "発行日"), ("section", "大分類"), ("cpc", "CPC"), ("summary", "要約"), ("problem", "課題"), ("solution", "解決手段"), ("effects", "効果"), ("scope", "適用範囲"))
+
+
+def _read_doc(shard: str, number: int, detail: str, started: float) -> dict:
+    """知識の分野の文書 1 件（公開のものだけ）。題・識別子・要約と共通の項目（meta.controldeck.doc）。detailed は本文の頭も。"""
+    try:
+        reply = _hub("GET", f"/knowledge/documents/{shard}/{number}", params={"body": "true" if detail == "detailed" else "false"})
+    except hub_link.HubError as exc:
+        if exc.status in (403, 404):
+            return error_result(f"k:{shard}/{number} が見つかりません（公開でない文書は読めません）", "ref は noesis_search が返した k:<分野>/<数字> を使ってください")
+        raise
+    d = reply.get("doc") if isinstance(reply.get("doc"), dict) else reply
+    if not public_row(d) or str(d.get("ai_use") or "allowed") != "allowed":
+        return error_result(f"k:{shard}/{number} は公開で AI に使ってよい文書ではないので、ここでは読めません", "ほかの文書を noesis_search で探してください")
+    fields = ((d.get("meta") or {}).get("controldeck") or {}).get("doc") or {}
+    lines = [f"# {d.get('title', '')}（{d.get('ident', '')}）"]
+    for key, label in _DOC_LABELS:
+        v = fields.get(key)
+        if v:
+            lines.append(f"{label}: {'・'.join(map(str, v[:6])) if isinstance(v, list) else v}")
+    if not fields.get("summary") and d.get("abstract"):
+        lines.append(f"要旨: {d['abstract']}")
+    text = "\n".join(lines)
+    body = str(d.get("body") or "")
+    if detail == "detailed" and body:
+        text += "\n\n" + body[:BODY_CHARS["detailed"]]
+    limit = READ_CHARS[detail]
+    return {"ref": f"k:{shard}/{number}", "detail": detail, "title": d.get("title", ""), "url": d.get("url", ""), "text": text[:limit], "truncated": len(text) > limit,
+            "elapsed_ms": round((time.monotonic() - started) * 1000, 1)}
 
 
 # ---- noesis_changes ----
@@ -460,7 +559,7 @@ def changes(thing: str, *, since: str = "", metric: str = "", cond: str = "", vi
 
 def run(tool: str, arguments: dict) -> dict:
     """3 本の道具の実行（同期）。入力・ハブの誤りは `{"is_error": true, "error", "fix"}` で返す（例外にしない）。"""
-    allowed = {SEARCH_TOOL: {"query", "kinds", "since", "until", "limit"}, READ_TOOL: {"ref", "detail"}, CHANGES_TOOL: {"thing", "since", "metric", "cond", "view"}}
+    allowed = {SEARCH_TOOL: {"query", "kinds", "since", "until", "limit"}, READ_TOOL: {"ref", "detail", "lang", "offset"}, CHANGES_TOOL: {"thing", "since", "metric", "cond", "view"}}
     if tool not in allowed:
         return error_result(f"未知の道具: {tool}", f"使える道具は {list(TOOLS)}")
     unknown = sorted(set(arguments) - allowed[tool])
@@ -479,7 +578,7 @@ def run(tool: str, arguments: dict) -> dict:
         if tool == READ_TOOL:
             if "ref" not in arguments:
                 raise ToolInputError("ref がありません", "noesis_search が返した ref（d123・t45・e6）を渡してください")
-            return read(arguments["ref"], detail=arguments.get("detail", "concise"))
+            return read(arguments["ref"], detail=arguments.get("detail", "concise"), lang=str(arguments.get("lang") or "ja"), offset=arguments.get("offset") or 0)
         if "thing" not in arguments:
             raise ToolInputError("thing がありません", "物の ref（t6）か名前（llama.cpp）を渡してください")
         return changes(arguments["thing"], since=arguments.get("since", ""), metric=str(arguments.get("metric") or ""), cond=str(arguments.get("cond") or ""), view=str(arguments.get("view") or "all"))
