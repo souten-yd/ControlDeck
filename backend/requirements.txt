@@ -25,3 +25,12 @@ qrcode
 pypdf>=5.0
 
 webauthn>=2.8,<3
+
+# 文書の構造の取り出し・軽量化・再構成（knowledge/docextract.py。2026-12-02。無くても取り込みは文章だけで動く）
+pypdfium2==5.15.2     # BSD-3-Clause / Apache-2.0（PDFium）: ページの描画
+pdfplumber==0.11.11   # MIT（pdfminer.six 20260107・MIT）: 文字・罫線・埋め込み画像の座標、表
+Pillow==13.0.0        # MIT-CMU（HPND）: WebP への変換
+# wheel の sha256（cp312 manylinux x86_64。入れ直すときの照合用）
+#  pypdfium2 5.15.2  dc31aea5b0fb9fefc9b537a65f4113980b2c40798445736a7e6565bc85161e37
+#  pdfplumber 0.11.11 81fd7c493ac69a0645a68da49320e4e2cace05d99824439accc7b5b3d955f3bc
+#  Pillow 13.0.0     42d63be3af4f9b951b199b0a9d23365d37ab14687e6d77b74940432c8515c4ca

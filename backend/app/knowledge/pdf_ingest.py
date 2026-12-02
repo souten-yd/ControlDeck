@@ -6,8 +6,8 @@
   書かせる。モデルの推論・未確認として、同じ文書の断片（locator.kind=figure）と注釈に保存する。VLM が使えなければ飛ばす。
 - 断片はページ（規格は条項）を locator に持つ。全文は bodies に入れる（全文を入れる回答に使う）。
 
-外部コマンドは配列引数で呼び、時間・大きさに上限を設ける（AGENTS.md 絶対ルール 2）。WebP・レイアウト解析（Docling）は
-導入の了承待ち（Pillow・Docling は外部からの取得になる）。
+外部コマンドは配列引数で呼び、時間・大きさに上限を設ける（AGENTS.md 絶対ルール 2）。図・ページの WebP 化と、文章・表・図の座標つきの構造の取り出し・再構成は knowledge/docextract.py・docview.py
+（2026-12-02。pypdfium2・pdfplumber・Pillow。Docling は比較のみ）。
 """
 from __future__ import annotations
 

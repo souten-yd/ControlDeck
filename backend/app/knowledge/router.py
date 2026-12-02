@@ -12,12 +12,12 @@ from pathlib import Path
 from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
-from fastapi.responses import FileResponse, StreamingResponse
+from fastapi.responses import FileResponse, Response, StreamingResponse
 from pydantic import BaseModel, Field
 
 from app.audit import service as audit
 from app.database import get_db
-from app.knowledge import documents, intake, standards, store
+from app.knowledge import docextract, docview, documents, intake, standards, store
 from app.knowledge import standards_license as sl
 from app.models import User
 from app.security.deps import require_permission
@@ -101,6 +101,64 @@ def get_asset(sha256: str, user: User = VIEW):
         raise HTTPException(status_code=415, detail="表示できない形式です")
     return FileResponse(path, media_type=mime, headers={"Cache-Control": "private, max-age=86400",
                                                         "X-Content-Type-Options": "nosniff"})
+
+
+@router.get("/documents/{ref}/layout")
+def get_layout(ref: str, user: User = VIEW):
+    """文書の構造（ページ・表・図の数）。取り出していなければ null。"""
+    return {"layout": _wrap(docview.summary, ref)}
+
+
+@router.post("/documents/{ref}/layout", status_code=201)
+async def build_layout(ref: str, request: Request, user: User = Depends(EDIT), db=Depends(get_db)):
+    """保存済みの原本から文章・表・図を取り出し直す（既存の文書への後付け）。ローカルの CPU だけを使う。"""
+    if not docextract.available():
+        raise HTTPException(status_code=503, detail="pypdfium2・pdfplumber・Pillow が入っていません")
+    info = await asyncio.to_thread(lambda: _wrap(docview.build, ref))
+    audit.record(db, "knowledge.layout", user=user, resource_type="knowledge", resource_id=ref, request=request,
+                 metadata={"figures": info.get("figures"), "pages": info.get("pages")})
+    return info
+
+
+@router.get("/documents/{ref}/pages/{page}/rebuilt")
+def rebuilt_page(ref: str, page: int, mode: str = "layout", user: User = VIEW):
+    """軽い部品から組み直した 1 ページ分の HTML（mode=layout は元の位置どおり、flow は読む順）。"""
+    if mode not in ("layout", "flow"):
+        raise HTTPException(status_code=422, detail="mode は layout か flow")
+    try:
+        return {"page": page, "mode": mode, "html": _wrap(docview.page_html, ref, page, mode), "css": docextract.PAGE_CSS}
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@router.get("/documents/{ref}/pages/{page}/original.webp")
+def original_page(ref: str, page: int, user: User = VIEW):
+    """見比べ用の、元の PDF のページ（保存せず都度描いた WebP）。"""
+    try:
+        data = _wrap(docview.original_page_webp, ref, page)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    return Response(content=data, media_type="image/webp", headers={"Cache-Control": "private, max-age=3600"})
+
+
+@router.get("/documents/{ref}/tables")
+def list_tables(ref: str, user: User = VIEW):
+    return {"tables": _wrap(docview.tables, ref)}
+
+
+@router.get("/documents/{ref}/tables/{table_id}")
+def get_table(ref: str, table_id: str, format: str = "json", user: User = VIEW):
+    table = next((t for t in _wrap(docview.tables, ref) if t["id"] == table_id), None)
+    if table is None:
+        raise HTTPException(status_code=404, detail="表がありません")
+    if format == "csv":
+        return Response(content=docextract.table_csv(table["rows"]), media_type="text/csv; charset=utf-8")
+    return table
+
+
+@router.get("/documents/{ref}/figures")
+def list_figures(ref: str, user: User = VIEW):
+    return {"figures": _wrap(docview.figures, ref)}
 
 
 class AnalysisBody(BaseModel):

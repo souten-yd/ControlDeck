@@ -1,5 +1,13 @@
 # 実装状況
 
+## 2026-12-02 特許・規格の文書の構造の取り出し・軽量化・再構成（見比べの画面）
+
+- 利用者「特許、規格文書は公開情報から取得し、画像・文章・表・グラフを抽出して軽量化し、軽量な原本として再構成できることを目視で確認したい。取り込んだ情報が関連して取得・再利用できることを確認したい」。
+- `knowledge/docextract.py`・`docview.py` を足し、PDF の取り込み（`ingest_pdf`）の後段で構造（見出し・段落・表の行列・図とグラフ・座標）を取り出して軽い部品（レイアウト JSON・図の WebP）で保存する。原本はそのまま残し、ページの画像は保存せず見比べるとき原本から都度描く。表・図の説明は検索の断片（locator に page・kind・id・bbox）になる。
+- 画面: 文書の詳細に「軽量な原本と元のページの見比べ」（PC 幅は左右、320px は上下。位置どおり／読む順）。API は `/knowledge/documents/{ref}/layout`（GET 概要・POST 作り直し）・`pages/{n}/rebuilt`・`pages/{n}/original.webp`・`tables/{id}`（JSON・CSV）・`figures`。
+- 依存: pypdfium2 5.15.2・pdfplumber 0.11.11・Pillow 13.0.0（`backend/requirements.txt`。無くても取り込みは文章だけで動く）。Docling は比較のみ（別の venv）。
+- 試験: `backend/tests/test_docextract.py`・`frontend/e2e/knowledge-rebuild.spec.ts`。ルート: `ui-api-knowledge` の owner に追記。評価: `~/ControlDeck-評価/2026-12-02-特許・規格の文書の抽出と再構成.md`。
+
 ## 2026-12-02 箱の Python の Playwright（機能と拡張で導入・更新・削除。capture.py が箱で動く）
 
 - 利用者「Papercraft の capture.py が箱で動かない件、アドオンとして Settings で導入でき、利用できるようにして。画面確認用に入れてなかったっけ？」。答え: 画面確認 ui-verify は **Node の Playwright MCP**（`@playwright/mcp`・ホストの Chrome を `--executable-path` で使う）で、箱の `python3` からは import できない。別に Python 用を入れる必要があった。

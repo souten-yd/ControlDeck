@@ -12,6 +12,7 @@
   EP1234567 / EP 1 234 567 A1                                   → patent  "ep-1234567"
   JIS C 61000-4-2:2012                                          → standard "jis c 61000-4-2"（版 2012）
   IEC 61000-4-2:2008 / ISO/IEC 27001:2022 / CISPR 32           → standard "iec 61000-4-2" など
+  RFC 9293（IETF。2026-12-02 追加。特許・規格の本文の「RFC nnnn」の参照を結ぶ）  → standard "rfc 9293"
   10.1109/5.771073                                              → doi     "10.1109/5.771073"
 """
 from __future__ import annotations
@@ -39,7 +40,7 @@ _EP = re.compile(r"\bEP\s*(\d)\s*(\d{3})\s*(\d{3})\s*(?:[AB]\d)?\b", re.I)
 _JP_KIND = {"特開": "jp-a", "特表": "jp-t", "再表": "jp-r", "特願": "jp-app", "実開": "jp-u", "実登": "jp-y"}
 
 _STD = re.compile(
-    r"\b(DEMO-STD|ISO\s*/\s*IEC|IEC\s*/\s*IEEE|ISO|IEC|CISPR|EN|IEEE(?:\s+Std)?|UL|ITU-[TR]\s*[A-Z]\.?|ASTM\s+[A-Z]|JIS\s*[A-Z])"
+    r"\b(DEMO-STD|ISO\s*/\s*IEC|IEC\s*/\s*IEEE|ISO|IEC|CISPR|EN|IEEE(?:\s+Std)?|UL|RFC|ITU-[TR]\s*[A-Z]\.?|ASTM\s+[A-Z]|JIS\s*[A-Z])"
     r"\s*(\d{1,6}(?:[-.]\d{1,4})*)"
     r"(?:\s*[:：]\s*((?:19|20)\d{2}))?", re.I)
 _DOI = re.compile(r"\b(10\.\d{4,9}/[^\s\"<>）)\]]+)", re.I)
@@ -92,7 +93,7 @@ def extract(text: str) -> list[Identifier]:
         prefix = _std_prefix(m.group(1))
         number = m.group(2)
         # 年だけ（「ISO 2015」）や小さすぎる番号は誤検出が多い
-        if re.fullmatch(r"(19|20)\d{2}", number):
+        if re.fullmatch(r"(19|20)\d{2}", number) and prefix != "rfc":   # RFC 2045 のような 2000 番台は年ではない
             continue
         add("standard", f"{prefix} {number}".lower(), m.group(3) or "", m.group(0))
     for m in _DOI.finditer(text):

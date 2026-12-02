@@ -262,7 +262,7 @@ def test_pdf_pages_figures_and_original_are_kept(tmp_path, monkeypatch):
     assert result["pdf"]["figures_described"] == [2]
     doc = documents.get_document(f"general:{result['doc_id']}")
     roles = sorted(a["role"] for a in doc["assets"])
-    assert roles == ["original", "page"]
+    assert roles == ["layout", "original", "page"]
     assert store.blob_path(next(a["sha256"] for a in doc["assets"] if a["role"] == "original")).read_bytes() == path.read_bytes()
     hits = store.search(["docs"], "block diagram", mode="fulltext")
     assert any(h["locator"].get("kind") == "figure" and h["locator"]["page"] == 2 for h in hits)

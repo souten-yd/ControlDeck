@@ -3,8 +3,8 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 350 ファイル、3801 テスト（目的の未記入 7 ファイル）
-- E2E: 166 spec、409 テスト
+- backend: 351 ファイル、3809 テスト（目的の未記入 7 ファイル）
+- E2E: 167 spec、412 テスト
 
 ## backend（backend/tests）
 
@@ -1690,6 +1690,19 @@
 - `test_api_requires_permission_and_audits`
 - `test_privileged_helper_only_starts_or_stops_one_allowlisted_manager`
 - `test_sudoers_template_allows_only_display_on_and_off`
+
+### backend/tests/test_docextract.py
+
+目的: 文書の構造の取り出し・軽量化・再構成（knowledge/docextract.py・docview.py）。 目的（利用者 2026-12-02「特許・規格の公開文書から画像・文章・表・グラフを抽出して軽量化し、軽量な原本として 再構成できることを目視で確認したい。取り込んだ情報が関連して取得・再利用できることを確認したい」）: - 見出し・段落・表（行列）・図（グラフは軸の文字つき）を座標つきで取り出し、図は WebP で軽くすること。 - 軽い部品だけから、ページごとに元の位置へ並べた HTML を組み直せること（文字は必ずエスケープ）。 - 表・図の説明が検索の断片になり、locator（ページ・表の id・座標）つきで引けること。 - 保存した文書から API で、再構成のページ・元のページ・表（JSON/CSV）を取れること。 根拠: docs/HANDOFF-knowledge-platform.md（R2-5 の bbox・WebP・レイアウト解析）。実際の特許・規格での測定は ~/ControlDeck-評価/2026-12-02-特許・規格の文書の抽出と再構成.md。
+
+- `test_extract_heading_paragraph_table_and_graph`
+- `test_search_passages_carry_page_table_id_and_bbox`
+- `test_rebuild_html_escapes_text_and_places_blocks`
+- `test_light_weight_webp_is_smaller_than_png`
+- `test_docling_output_is_converted_to_the_same_layout`
+- `test_ingest_saves_layout_and_search_finds_the_table`
+- `test_layout_api`
+- `test_rfc_references_become_standard_identifiers` — 特許・規格の本文の「RFC nnnn」を規格の識別子にし、文書どうしを結べるようにする（2000 番台は年として捨てない）。
 
 ### backend/tests/test_egress_proxy_lifecycle.py
 
@@ -6093,6 +6106,14 @@
 
 - Knowledge: 知識マップで関係を見て、技術仮説のリンクを結んで承認する（${width}px）
 
+### frontend/e2e/knowledge-rebuild.spec.ts
+
+目的: 軽量な原本の再構成: 文書の画面（DocumentSheet）で、元の PDF のページと、軽い部品から組み直したページを見比べる。 目的（利用者 2026-12-02「特許・規格の文書を軽量化し、軽量な原本として再構成できることを目視で確認したい」）: - 元のページ（WebP）と再構成（位置どおり／読む順）が並び、ページを送ると両方が変わること。 - 表・図・文字が再構成に出ること。PC 幅（1280）は左右、320px は上下で、横にはみ出さないこと。 - 構造をまだ取り出していない文書では、編集権限があれば「取り出して、元と見比べる」の入口だけが出ること。 実データの写真: 環境変数 REBUILD_API_DIR（detail.json・layout.json・page-<n>-<mode>.json）と REBUILD_PHOTO_DIR を 渡したとき、本物の特許・規格の応答で画面を撮る（評価用。渡さなければ飛ばす）。 応答は page.route で差し替える（検証用インスタンスには文書が無い）。 */
+
+- 文書: 元のページと再構成を見比べる（${width}px）
+- 文書: 構造が未取得なら、編集権限で『取り出して見比べる』の入口が出て、押すと見比べが現れる
+- 評価用: 本物の特許・規格の応答で見比べの画面を撮る
+
 ### frontend/e2e/knowledge.spec.ts
 
 目的: Knowledge: 探す・資料・規格のタブ。規格は入手経路から保存・AI 利用の判定を見せ、購入品は番号と題名だけで登録する。 「資料の管理」の「作り直し」は、実行する前に何を何件作り直すかを見せる。 根拠: 2026-11-21 利用者「規格検索の RAG」「利用者が知らなくていい情報は隠し、必要なら開けるように」、同日 R3-2（ナレッジの作り直し）。 */
@@ -6802,7 +6823,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 516・試験 4210・目的の未記入 2（ラベル無しの従来の説明 157・対象を書いていない 371）
+- 試験ファイル 518・試験 4221・目的の未記入 2（ラベル無しの従来の説明 159・対象を書いていない 373）
 - 対象が消えた試験（統廃合の候補）: 0 件
 
 
@@ -6822,7 +6843,7 @@
 | `files` | 2 | 5 |
 | `github` | 0 | 1 |
 | `hardware-tuning` | 1 | 6 |
-| `knowledge` | 1 | 33 |
+| `knowledge` | 1 | 35 |
 | `llm-gateway` | 2 | 6 |
 | `logs` | 2 | 0 |
 | `memory` | 0 | 0 |
