@@ -181,7 +181,7 @@ async def run_watch(job, watch_id: int) -> dict:
         job.set_progress("公開データを取得しています", 0, 3)
         records = await asyncio.to_thread(sources.fetch, row["source"], row["query"], 50)
         job.set_progress("取り込んでいます", 1, 3)
-        result = await sources.ingest(records)
+        result = await sources.ingest(records, job)
         new_refs = {d["ref"]: d["title"] for d in result["documents"] if d["new"]}
         job.set_progress("案件に近い順に並べています", 2, 3)
         case = await asyncio.to_thread(pstore.get_case, int(row["case_id"]))
