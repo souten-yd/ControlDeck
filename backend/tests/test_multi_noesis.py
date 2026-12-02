@@ -22,6 +22,8 @@ class Fake:
 
     def __init__(self, role="primary", epoch=1, cluster="c1", latest=100, delay=0.0, platform="linux", marker="x"):
         self.role, self.epoch, self.cluster, self.latest, self.delay, self.platform, self.marker = role, epoch, cluster, latest, delay, platform, marker
+        self.own_latest: int | None = None      # 写しの手元の記録の番号（正本とは別の数え方）。None なら latest と同じ
+        self.applied = True                     # 写しが applied_seq を返すか（Noesis 0.2.13〜）
         self.calls: list[tuple[str, str]] = []
         self.down = False      # True のあいだは応答せず接続を切る（落ちた）
         outer = self
@@ -50,7 +52,7 @@ class Fake:
                 if path == "/health":
                     return self._reply({"status": "ok", "version": "0.2.7", "platform": outer.platform})
                 if path == "/replication/status":
-                    return self._reply({"role": outer.role, "epoch": outer.epoch, "cluster_id": outer.cluster, "latest": outer.latest})
+                    return self._reply({"role": outer.role, "epoch": outer.epoch, "cluster_id": outer.cluster, "latest": outer.own_latest if outer.own_latest is not None else outer.latest, **({"applied_seq": outer.latest} if outer.role == "replica" and outer.applied else {})})
                 time.sleep(outer.delay)
                 if path == "/retrieve/seeds":
                     return self._reply({"items": [{"kind": "document", "id": 1, "article_id": 11, "title": f"記事 {outer.marker}", "source": "s", "published_at": "2026-12-01T00:00:00Z", "score": 1.0}]})
@@ -241,3 +243,18 @@ def test_diagnose_and_load_metrics(world):
     assert counts.get("noesis.reads", 0) >= 1 and any(n.startswith("noesis.read_ms.") for n, _ in ms)
     ok, text = hub_route.diagnose()
     assert ok is True and "ヘッジ" in text
+
+
+def test_replica_lag_uses_applied_seq_not_its_own_latest(world):
+    """2026-12-02 本番: 写しの latest（手元の記録の番号 1,484,013）と正本の latest（3,547,869）を引き算して、
+    実際には無い 2,063,856 件の遅れを出し、読みを正本へ回していた。遅れは「正本の latest − 写しの applied_seq」で測る。"""
+    prim, repl = world(role="primary", latest=3547869, marker="P"), world(role="replica", latest=3547860, marker="R")
+    repl.own_latest = 1484013
+    install((prim, "QNAP"), (repl, "PC"))
+    rows = {r["role"]: r for r in hub_route.snapshot()["links"]}
+    assert rows["replica"]["lag"] == 9
+    assert hub_route.snapshot()["read_reason"] != "replica_lagging"
+    repl.applied = False                       # 古い Noesis（applied_seq なし）: 遅れは分からない。誤って遅れとはしない
+    hub_route.refresh(force=True)
+    rows = {r["role"]: r for r in hub_route.snapshot()["links"]}
+    assert rows["replica"]["lag"] is None and hub_route.snapshot()["read_reason"] != "replica_lagging"

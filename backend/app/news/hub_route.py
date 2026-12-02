@@ -181,7 +181,8 @@ def probe(link: dict) -> None:
         if isinstance(status, dict):
             role = str(status.get("role") or "")
             fields.update(role=role if role in ("primary", "replica", "none") else "", epoch=_int(status.get("epoch")), cluster_id=str(status.get("cluster_id") or "")[:80],
-                          remote_latest=_int(status.get("latest")))
+                          remote_latest=_int(status.get("latest")),
+                          remote_applied=_int(status["applied_seq"]) if status.get("applied_seq") is not None else None)
     except hub_link.HubError as exc:
         if exc.status not in (401, 403, 404, 405, 422):
             fields.update(reachable_now=False, probe_error=exc.message[:200])
@@ -194,6 +195,16 @@ def _int(value: object) -> int:
     except (TypeError, ValueError):
         return 0
 
+
+
+def replica_lag(primary: dict, replica: dict) -> int | None:
+    """写しの遅れ（正本の番号で何件）。写しの latest は手元の記録の番号で正本とは別の数え方なので使わない。
+    写しの applied_seq（Noesis 0.2.13〜）があるときだけ「正本の latest − 写しの applied_seq」。無ければ分からない（None）。
+    2026-12-02: latest どうしを引き算して、実際には無い 2,063,856 件の遅れを出していた。"""
+    applied = replica.get("remote_applied")
+    if applied is None:
+        return None
+    return max(0, int(primary.get("remote_latest") or 0) - int(applied))
 
 def _write_probe(link_id: str, fields: dict) -> None:
     try:
@@ -259,8 +270,8 @@ def read_order(group: list[dict]) -> tuple[list[dict], str]:
     for s in others:
         if s["role"] != "replica" or s["reachable_now"] is False:
             continue
-        lag = int(primary["remote_latest"] or 0) - int(s["remote_latest"] or 0)
-        if lag > LAG_MAX:
+        lag = replica_lag(primary, s)
+        if lag is not None and lag > LAG_MAX:
             reason = "replica_lagging"
             continue
         st = _stat(s["id"])
@@ -440,7 +451,7 @@ def snapshot() -> dict:
             st = _stat(s["id"]).view()
         lag = None
         if primary is not None and s["id"] != primary["id"] and s["role"] == "replica" and s["id"] in main_ids:
-            lag = int(primary["remote_latest"] or 0) - int(s["remote_latest"] or 0)
+            lag = replica_lag(primary, s)
         rows.append({**hub_link.link_facts(s), "name": s["name"], "url": s["url"], "verified": bool(s["verified"]), "role_label": role_label(s),
                      "machine": {"linux": "Linux", "qnap": "QNAP"}.get(s["platform"].lower(), s["platform"] or ""), "is_primary": primary is not None and s["id"] == primary["id"],
                      "is_local": is_local(s["url"]), "lag": lag, "group": "main" if s["id"] in main_ids else "other", "stat": st})

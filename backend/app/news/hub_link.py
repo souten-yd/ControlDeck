@@ -96,7 +96,7 @@ def _path():
 
 
 def _empty() -> dict:
-    return {"id": "", "role": "", "epoch": 0, "cluster_id": "", "platform": "", "version": "", "remote_latest": 0, "reachable_now": None, "probed_at": "", "probe_error": "",
+    return {"id": "", "role": "", "epoch": 0, "cluster_id": "", "platform": "", "version": "", "remote_latest": 0, "remote_applied": None, "reachable_now": None, "probed_at": "", "probe_error": "",
             "url": "", "name": "", "token_enc": "", "private_enc": "", "public_key": "", "hub_public_key": "", "hub_fingerprint": "", "my_fingerprint": "",
             "paired_at": "", "verified": False, "verified_at": "", "cursor": 0, "latest": 0, "scope": "",
             "sync": {"last_at": "", "last_ok_at": "", "last_error": "", "failures": 0, "reachable": None, "counts": {}, "total": {"items": 0, "entities": 0, "events": 0, "removed": 0}},
