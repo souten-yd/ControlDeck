@@ -8,7 +8,7 @@
 import { lazy, Suspense, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useSearchParams } from "react-router-dom";
-import { closeAllConsoles, closeConsole, commanderErrorText, fetchClis, fetchConsoles, fetchTeams, type CommanderConsole } from "../api/commander";
+import { closeAllConsoles, closeConsole, commanderErrorText, fetchClis, fetchConsoles, fetchTeams, fetchTeamsSummary, type CommanderConsole } from "../api/commander";
 import { useMediaQuery } from "../hooks/useMediaQuery";
 import { ConfirmDialog, EmptyState, IconButton, SegmentedTabs, Skeleton, DropdownMenu, type MenuItem } from "../components/ui";
 import { IconDots, IconListRows, IconPlus, IconTilesPreview } from "../components/icons";
@@ -100,7 +100,10 @@ export default function CommanderPage() {
   });
   const cliName = (id: string) => clis.find((c) => c.id === id)?.name ?? id;
   // 引き継ぎ先が無くて止まったタスクの担当コンソール（そのコンソールのカードに「引き継ぎ先を選ぶ」を出す）
-  const { data: teamList } = useQuery({ queryKey: ["commander-teams"], queryFn: fetchTeams, refetchInterval: 15_000 });
+  const { data: teamList } = useQuery({
+    queryKey: ["commander-teams", "summary"], queryFn: fetchTeamsSummary,
+    refetchInterval: 15_000, refetchIntervalInBackground: false,    // 画面が見えている間だけ取り直す
+  });
   const stuckOf = (sessionId: string) => {
     for (const t of teamList ?? []) {
       const task = t.tasks.find((x) => x.blocked_reason === "no_handoff" && x.assignee === sessionId);
@@ -108,7 +111,9 @@ export default function CommanderPage() {
     }
     return null;
   };
-  const handoffTeam = teamList?.find((t) => t.id === handoffFor?.teamId);
+  // 引き継ぎ先の選択は全文（役割・タスクの項目）が要る。開いたときにだけ取る。
+  const { data: fullTeams } = useQuery({ queryKey: ["commander-teams"], queryFn: fetchTeams, enabled: !!handoffFor });
+  const handoffTeam = fullTeams?.find((t) => t.id === handoffFor?.teamId);
   const handoffTask = handoffTeam?.tasks.find((t) => t.id === handoffFor?.taskId);
 
   const invalidate = () => qc.invalidateQueries({ queryKey: ["commander-consoles"] });

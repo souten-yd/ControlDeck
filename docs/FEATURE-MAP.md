@@ -5,7 +5,7 @@
 画面・API・ファイル・オプション機能がどの機能にも属さない、2 つの機能が同じパスを持つ、などは `./deck.sh feature-map --check`（dev-check の 1 項目）が落とす。
 関数単位の地図は作らない。同じ内容は画面（ルートマップの「機能」）と `GET /api/v1/feature-map` でも引ける。
 
-- 機能: 34 件、画面: 29 本、API: 827 本、ファイル: 823 件、資料: 92 件、オプション機能: 32 件、ルートマップのルート: 158 本
+- 機能: 34 件、画面: 29 本、API: 827 本、ファイル: 825 件、資料: 92 件、オプション機能: 32 件、ルートマップのルート: 158 本
 - どの機能にも属さない: API 0・画面 0・ファイル 0・オプション機能 0（資料 1・backend の試験 9・E2E 26 は持ち主が決まらないだけで不合格にしない）
 
 ## 開発
@@ -55,10 +55,10 @@
 | Add-on（`addons`） | `/x/:addonId/:viewId/*` | 57 | 38 | 31 | 0 | 8 | 20 |
 | Diagnostics（`diagnostics`） | `/diagnostics` | 13 | 16 | 10 | 4 | 1 | 5 |
 | ルートマップ・機能マップ（`route-map`） | `/route-map` | 2 | 11 | 0 | 1 | 3 | 0 |
-| Settings（`settings`） | `/settings`<br>`/settings/:section` | 4 | 14 | 0 | 13 | 0 | 1 |
+| Settings（`settings`） | `/settings`<br>`/settings/:section` | 4 | 14 | 0 | 14 | 0 | 1 |
 | ログイン・権限・監査（`auth-access`） | `/login` | 24 | 33 | 31 | 30 | 1 | 5 |
 | 通知（`alerts`） | - | 21 | 12 | 11 | 0 | 1 | 8 |
-| 画面の骨組み（`shell`） | `/` | 1 | 55 | 0 | 0 | 3 | 0 |
+| 画面の骨組み（`shell`） | `/` | 1 | 57 | 0 | 0 | 3 | 0 |
 
 ## 基盤
 
@@ -387,7 +387,7 @@ AI。GPU・メモリの貸し借り（Resource Broker・スケジューラ）
 - 画面: `/settings`（`frontend/src/pages/Settings.tsx`）、`/settings/:section`（`frontend/src/pages/Settings.tsx`）
 - API（4 本）: `/settings/keys`（4）
 - ファイル（14 件）: `backend/app/`（1）、`frontend/src/features/settings/`（8）、`frontend/src/pages/`（1）、`frontend/src/stores/`（4）
-- E2E（13 件）: `addon-v2-ui.spec.ts`、`blank-screen.spec.ts`、`models-settings-ux.spec.ts`、`navigation-layout.spec.ts`、`settings-box-playwright.spec.ts`、`settings-keys-research.spec.ts`、`settings-keys.spec.ts`、`settings-news-cpu-llm.spec.ts`、`settings-news-imagegen-tiers.spec.ts`、`settings-noesis-link.spec.ts`、`settings-noesis-replica.spec.ts`、`settings-playwright-browsers.spec.ts`、`settings-search-tools.spec.ts`
+- E2E（14 件）: `addon-v2-ui.spec.ts`、`blank-screen.spec.ts`、`live-off-banner.spec.ts`、`models-settings-ux.spec.ts`、`navigation-layout.spec.ts`、`settings-box-playwright.spec.ts`、`settings-keys-research.spec.ts`、`settings-keys.spec.ts`、`settings-news-cpu-llm.spec.ts`、`settings-news-imagegen-tiers.spec.ts`、`settings-noesis-link.spec.ts`、`settings-noesis-replica.spec.ts`、`settings-playwright-browsers.spec.ts`、`settings-search-tools.spec.ts`
 - ルートマップ（1 本）: `ui-api-keys`
 
 ### ログイン・権限・監査（`auth-access`）
@@ -418,7 +418,7 @@ AI。GPU・メモリの貸し借り（Resource Broker・スケジューラ）
 
 - 画面: `/`（`frontend/src/pages/Home.tsx`）
 - API（1 本）: `/home/summary`（1）
-- ファイル（55 件）: `backend/app/home/`（2）、`frontend/src/`（5）、`frontend/src/api/`（3）、`frontend/src/components/`（10）、`frontend/src/constants/`（1）、`frontend/src/features/home/`（16）、`frontend/src/hooks/`（4）、`frontend/src/layouts/`（2）、`frontend/src/lib/`（9）、`frontend/src/pages/`（1）、`frontend/src/styles/`（1）、`frontend/src/types/`（1）
+- ファイル（57 件）: `backend/app/home/`（2）、`frontend/src/`（5）、`frontend/src/api/`（3）、`frontend/src/components/`（11）、`frontend/src/constants/`（1）、`frontend/src/features/home/`（16）、`frontend/src/hooks/`（4）、`frontend/src/layouts/`（2）、`frontend/src/lib/`（10）、`frontend/src/pages/`（1）、`frontend/src/styles/`（1）、`frontend/src/types/`（1）
 - 資料: `docs/design-home-redesign.md`、`docs/mobile-layout.md`、`docs/ui-ux-guidelines.md`
 
 ### 基盤（起動・設定・DB）（`platform-core`）
