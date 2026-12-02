@@ -3,7 +3,7 @@ import type { ReactNode } from "react";
 import { STATUS_LABEL, type LibraryCategory } from "../../../api/knowledge";
 
 export const CATEGORIES: ReadonlyArray<readonly [LibraryCategory, string]> = [
-  ["patent", "特許"], ["standard", "規格"], ["paper", "論文"], ["general", "一般"],
+  ["patent", "特許"], ["standard", "規格"], ["paper", "論文"], ["general", "一般"], ["research", "調査"],
 ];
 export const CATEGORY_LABEL: Record<string, string> = Object.fromEntries(CATEGORIES);
 /** 大分類（CPC/IPC のセクション）の名前。サーバーの一覧（sections）が届く前にも札を描けるように持つ。 */
@@ -25,6 +25,7 @@ const CATEGORY_TONE: Record<string, string> = {
   patent: "bg-accent-600/15 text-accent-700 dark:text-accent-300",
   standard: "bg-sky-100 text-sky-800 dark:bg-sky-500/20 dark:text-sky-200",
   paper: "bg-emerald-100 text-emerald-800 dark:bg-emerald-500/20 dark:text-emerald-200",
+  research: "bg-violet-100 text-violet-800 dark:bg-violet-500/20 dark:text-violet-200",
   general: "bg-zinc-100 text-zinc-700 dark:bg-zinc-800 dark:text-zinc-300",
 };
 

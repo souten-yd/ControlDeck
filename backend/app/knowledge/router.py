@@ -90,7 +90,7 @@ async def find(body: FindBody, user: User = VIEW):
 
 @router.get("/documents")
 async def list_documents(
-        category: str = Query("patent", pattern="^(patent|standard|paper|general|all)$"),
+        category: str = Query("patent", pattern="^(patent|standard|paper|general|research|all)$"),
         section: str = Query("", max_length=1), q: str = Query("", max_length=2000),
         assignee: str = Query("", max_length=300), publisher: str = Query("", max_length=120),
         year: int | None = Query(None, ge=1700, le=2200), status: str = Query("", max_length=40),
@@ -149,6 +149,72 @@ async def delete_document(ref: str, request: Request, user: User = Depends(EDIT)
         raise HTTPException(status_code=404, detail="文書がありません")
     _audit_refs(db, user, request, "knowledge.documents_delete", [ref], out["trashed"])
     return {**out, "retention_days": trash.RETENTION_DAYS}
+
+
+@router.get("/research/settings")
+def research_settings(user: User = VIEW):
+    from app.knowledge import research
+
+    return research.settings()
+
+
+class ResearchSettingsBody(BaseModel):
+    auto_save: bool
+
+
+@router.put("/research/settings")
+def put_research_settings(body: ResearchSettingsBody, user: User = Depends(EDIT)):
+    from app.knowledge import research
+
+    return research.set_settings(body.auto_save)
+
+
+class ResearchBody(BaseModel):
+    question: str = Field(min_length=1, max_length=2000)
+    answer: str = Field(min_length=1, max_length=100_000)
+    evidence: list[dict] = Field(min_length=1, max_length=40)
+    claims: list[dict] | None = None
+    points: list[str] | None = None
+    conversation_id: str = ""
+    confidential: bool = False
+
+
+@router.post("/research", status_code=201)
+async def save_research(body: ResearchBody, user: User = Depends(EDIT)):
+    """調査と根拠を知識へ入れる（画面の「保存」・外の道具用。入口は intake）。"""
+    from app.knowledge import research
+
+    return await asyncio.to_thread(_wrap, lambda: research.save(
+        question=body.question, answer=body.answer, evidence=body.evidence, claims=body.claims, points=body.points,
+        created_by="assistant", conversation_id=body.conversation_id, confidential=body.confidential))
+
+
+class VerdictsBody(BaseModel):
+    verdicts: list[dict] = Field(min_length=1, max_length=200)
+
+
+@router.post("/research/{ref}/verdicts")
+async def set_research_verdicts(ref: str, body: VerdictsBody, user: User = Depends(EDIT)):
+    """主張ごとの判定（Supported など）を書く。判定を付ける段（別の班）がここへ書く。"""
+    from app.knowledge import research
+
+    return await asyncio.to_thread(_wrap, research.set_verdicts, ref, body.verdicts)
+
+
+@router.get("/research/{ref}")
+def get_research(ref: str, user: User = VIEW):
+    """調査と根拠（答え・主張ごとの根拠・根拠の一覧）。"""
+    from app.knowledge import research
+
+    return _wrap(research.get, ref)
+
+
+@router.get("/documents/{ref}/cited-by")
+def document_cited_by(ref: str, user: User = VIEW):
+    """この資料を根拠にした調査（逆引き）。"""
+    from app.knowledge import research
+
+    return {"research": _wrap(research.cited_by, ref)}
 
 
 @router.get("/documents/{ref}/copies")
