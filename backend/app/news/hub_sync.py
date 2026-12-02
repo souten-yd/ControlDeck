@@ -326,6 +326,12 @@ async def tick() -> None:
         await noesis_replica.tick()
     except Exception:  # noqa: BLE001
         logger.exception("Noesis の写しの見張りに失敗しました")
+    try:      # 公開の特許・規格を Noesis の知識の分野へ送る（既定は切。切なら何もしない。knowledge/noesis_docs_sync）
+        from app.knowledge import noesis_docs_sync
+
+        await noesis_docs_sync.tick()
+    except Exception:  # noqa: BLE001
+        logger.exception("Noesis への文書の同期の見張りに失敗しました")
     try:      # 見張りの変化・食い違いを 1 日 1 回まとめて知らせる（LLM なし・ローカルだけ。knowledge/noesis_watch）
         from app.knowledge import noesis_watch
 
