@@ -151,7 +151,7 @@ async def ingest_pdf(collection: str, path: Path, *, title: str = "", sensitivit
     layout_result, figure_shas = None, {}
     if vlm_tables is None:
         vlm_tables = os.environ.get("CONTROL_DECK_PDF_VLM_TABLES", "1") != "0"
-    use_vlm = bool(vlm_tables and pdf_tables.vlm_permitted(admission))
+    use_vlm = bool(vlm_tables and pdf_tables.vlm_permitted(admission, meta))
     if store_fulltext and layout:
         _progress(job, "文章・表・図の位置を取り出しています", 2, 5)
         layout_result, figure_shas = await _extract_layout(Path(path), ref.shard, extracted, ckpt, use_vlm, job)
@@ -234,8 +234,9 @@ async def _extract_layout(path: Path, shard: str, extracted, ckpt: Path, use_vlm
     pages: list[dict] = []
     shas: dict[str, str] = {}
     fig_bytes, tables = 0, 0
-    vlm = {"tables": 0, "pages": [], "cells": 0, "unconfirmed": 0, "model": "", "skipped": 0, "unavailable": False}
-    budget = int(os.environ.get("CONTROL_DECK_PDF_VLM_MAX_TABLES", "150"))
+    vlm = {"asked": 0, "tables": 0, "pages": [], "cells": 0, "unconfirmed": 0, "model": "", "skipped": 0, "unavailable": False,
+           "same": 0, "figure": 0, "scan_pages": 0, "warnings": 0, "rules": pdf_tables.RULES_VERSION}
+    budget = int(os.environ.get("CONTROL_DECK_PDF_VLM_MAX_TABLES", str(pdf_tables.DEFAULT_BUDGET)))
     try:
         for index, (first, last) in enumerate(ranges, 1):
             _progress(job, f"表・図を取り出しています（塊 {index}/{len(ranges)}・p.{first}-{last}）", 2, 5)
@@ -247,11 +248,11 @@ async def _extract_layout(path: Path, shard: str, extracted, ckpt: Path, use_vlm
                 for fid, data in result.figures.items():
                     chunk_shas[fid] = await asyncio.to_thread(store.put_blob, shard, data, "image/webp", role="figure")
                     chunk_bytes += len(data)
-                stat = {"tables": 0, "pages": [], "cells": 0, "unconfirmed": 0, "model": "", "skipped": 0,
+                stat = {"asked": 0, "tables": 0, "pages": [], "cells": 0, "unconfirmed": 0, "model": "", "skipped": 0,
                         "unavailable": False}
-                if use_vlm and budget - vlm["tables"] > 0:
+                if use_vlm and budget - vlm["asked"] > 0:
                     stat = await pdf_tables.refine_pages(path, result.layout["pages"], texts,
-                                                         budget=budget - vlm["tables"], job=job)
+                                                         budget=budget - vlm["asked"], job=job)
                 saved = {"pages": result.layout["pages"], "shas": chunk_shas, "bytes": chunk_bytes,
                          "tables": result.stats["tables"], "vlm": stat}
                 await asyncio.to_thread(_chunk_json, ckpt, f"layout-{first:06d}-{last:06d}.json", saved)
@@ -259,7 +260,7 @@ async def _extract_layout(path: Path, shard: str, extracted, ckpt: Path, use_vlm
             shas.update(saved["shas"])
             fig_bytes += saved["bytes"]
             tables += saved["tables"]
-            for k in ("tables", "cells", "unconfirmed", "skipped"):
+            for k in ("asked", "tables", "cells", "unconfirmed", "skipped", "same", "figure", "scan_pages", "warnings"):
                 vlm[k] += saved["vlm"].get(k, 0)
             vlm["pages"] += saved["vlm"].get("pages", [])
             vlm["model"] = saved["vlm"].get("model") or vlm["model"]

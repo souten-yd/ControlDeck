@@ -1,10 +1,14 @@
 """読めない表の判定と、画像→VLM での読み直し（2026-12-02。PDF の表の抽出は docextract が罫線から行う）。
 
 - 判定（quality_issues）: 罫線の表の抽出が崩れる典型だけを規則で見る。
-  merged_cells（1 セルに複数行・数値が複数まとまる）・ragged（行ごとに中身のある列数がばらつく）・sparse（セルの大半が空）・
+  merged_cells（1 セルに複数行・数値が複数まとまる）・empty_column（見出しのある列が全部空）・ragged（行ごとに中身のある列数がばらつく）・sparse（セルの大半が空）・
   numeric_split（数値の列に文字が混じる・数が割れる）・caption_no_table（「Table N」の見出しがあるのに表が見つからない）。
 - 読み直し（refine_page）: 表の範囲（無ければページ全体）を 200dpi の画像にし、ローカルの VLM に行・列・見出しを JSON で返させる。
   元の抽出（rows）は残し、VLM の結果は block["vlm"]（モデル名・ページ・範囲・行・未確認のセル）に別に持つ。
+- 2026-12-02 の直し（実物の公開規格 11 文書での評価に基づく）: merged_cells は cell_lines >= max(3, 行数×2) と 400 字超だけ
+  （読めている表の誤判定が多かった）。図・グラフの誤検出（figure_like）は読み直さない。caption_no_table は行頭の見出し
+  （直後に題名）だけ。VLM と元の語がほぼ同じなら元を残す（same_as_original）。見出し行の抜け・列数のばらつきは警告（warnings）。
+  スキャンだけのページ（OCR で表も caption も拾えない）はページ全体を VLM に渡して表があれば返す。
 - 値の検証（verify_cells）: VLM の各セルの語・数値が、そのページの文字（PDF のテキスト層。画像のページは OCR）に出るかを照らす。
   出ないセルは「未確認」の印（作り話の疑い）を付けて数える。
 - 守り: 呼ぶ側（ingest）が文書の AI 利用が allowed（守る資料でない）ときだけ呼ぶ（allowed_for）。ここは文書の方針を判定しない。
@@ -15,7 +19,9 @@ from __future__ import annotations
 import io
 import json
 import logging
+import os
 import re
+import unicodedata
 from pathlib import Path
 
 from app.knowledge import pdf_ingest
@@ -25,13 +31,18 @@ logger = logging.getLogger("control_deck.knowledge.pdf_tables")
 VLM_DPI = 200
 MAX_SIDE_PX = 2400
 _NUMTOK = re.compile(r"^[-+±]?\d[\d.,]*%?$")
-_CAPTION = re.compile(r"^\s*(Table|TABLE|表)\s*[0-9０-９A-Z][\w.\-]*", re.M)
+# 表の見出し: 行頭の「Table N」「表 N」の直後に題名が続くもの（本文中の「Table 5 shows…」の言及は除く）
+_CAPTION = re.compile(r"^[ \t]*(?:Table|TABLE|表)[ \t]*[0-9０-９A-Z][\w.\-]*[ \t]*(?:[.:：–—-][ \t]*|[ \t]+)(?=[A-Z0-9（(\u3040-\u9fff])[^\n]{2,160}$", re.M)
+RULES_VERSION = 2          # 規則を変えたら上げる（既存の文書の読み直し Job が、古い版で読んだ文書を対象にする）
+DEFAULT_BUDGET = 300       # 文書あたりの VLM 表の数の既定（実測の対象数は評価書）
+_SUPER = str.maketrans("⁻⁺⁰¹²³⁴⁵⁶⁷⁸⁹₀₁₂₃₄₅₆₇₈₉", "-+01234567890123456789")
+_SUPER_CHARS = set("⁻⁺⁰¹²³⁴⁵⁶⁷⁸⁹")
 _FUSED_NUMS = re.compile(r"\d[\d.,]*(?:\s+[-+]?\d[\d.,]*){3,}")
 UNCONFIRMED = "（未確認）"
 
 TABLE_PROMPT = (
     "これは技術文書（規格・技術資料）の画像です。画像にある表を、行・列・見出しのとおりに JSON だけで返してください。"
-    "説明や前置きは書かないこと。形式: {\"title\": \"表の題名（無ければ空）\", \"header_rows\": 見出しの行数, "
+    "説明や前置きは書かないこと。見出しの行も rows の先頭に必ず入れ、すべての行を同じ列数にする（空のセルも空文字で入れて列を詰めない）。形式: {\"title\": \"表の題名（無ければ空）\", \"header_rows\": 見出しの行数, "
     "\"rows\": [[\"セル\", ...], ...]}。結合セルは同じ値を繰り返さず、左上のセルにだけ書き他は空文字にする。"
     "読めない値は空文字にし、画像に無い数値や語を作らないこと。表が複数あれば {\"tables\": [上の形式, ...]} とする。表が無ければ {\"rows\": []}。")
 
@@ -45,7 +56,9 @@ def quality_issues(rows: list[list[str]], cell_lines: int = 0) -> list[str]:
     issues: list[str] = []
     cells = [c for r in rows for c in r]
     filled = [c for c in cells if c.strip()]
-    if cell_lines >= 3 or any(_FUSED_NUMS.search(c) for c in filled) or any(len(c) > 160 for c in filled):
+    # 1 セルに行が詰まった表（704F p.20 型）。読めている表でも 4〜6 行のセルはあるので、行数に対して多いときだけ
+    if (cell_lines >= max(3, len(rows) * 2) or any(_FUSED_NUMS.search(c) for c in filled)
+            or any(len(c) > 400 for c in filled)):
         issues.append("merged_cells")
     counts = sorted(sum(1 for c in r if c.strip()) for r in rows)
     median = counts[len(counts) // 2]
@@ -53,7 +66,14 @@ def quality_issues(rows: list[list[str]], cell_lines: int = 0) -> list[str]:
         issues.append("ragged")
     if cells and len(filled) / len(cells) < 0.35 and len(rows) >= 3:
         issues.append("sparse")
-    for col in range(max(len(r) for r in rows)):
+    # 見出しのある列が本文で全部空（セルの中が画像・ラベル見本で、文字が取れていない。130N p.62 型）
+    width = max(len(r) for r in rows)
+    if len(rows) >= 4:
+        for col in range(1, width):
+            if rows[0][col:col + 1] and rows[0][col].strip() and all(not (r[col].strip() if col < len(r) else "") for r in rows[1:]):
+                issues.append("empty_column")
+                break
+    for col in range(width):
         column = [r[col].strip() for r in rows[1:] if col < len(r) and r[col].strip()]
         nums = [c for c in column if _NUMTOK.match(c)]
         if len(column) >= 4 and len(nums) / len(column) >= 0.5 and len(nums) < len(column):
@@ -64,15 +84,67 @@ def quality_issues(rows: list[list[str]], cell_lines: int = 0) -> list[str]:
     return issues
 
 
+def figure_like(rows: list[list[str]]) -> bool:
+    """表でなく図・グラフ・流れ図の箱を罫線から拾ったもの（読み直さない）。中身のあるセルが 4 つ以下か、
+    軸の目盛りの文字（1〜2 字の断片が大半のセル）を含む。"""
+    filled = [c.strip() for r in rows for c in r if c.strip()]
+    if len(filled) <= 4:
+        return True
+    for c in filled:
+        tokens = c.split()
+        if len(tokens) >= 6 and sum(1 for t in tokens if len(t) <= 2) / len(tokens) >= 0.6:
+            return True
+    return False
+
+
 def caption_without_table(page_text: str, blocks: list[dict]) -> bool:
-    """「Table N」「表 N」の見出しがあるのに、そのページで表が 1 つも見つかっていない。"""
+    """行頭の「Table N」「表 N」の見出し（直後に題名）があるのに、そのページで表が 1 つも見つかっていない。"""
     return bool(_CAPTION.search(page_text)) and not any(b["t"] == "table" for b in blocks)
 
 
 # ---------------------------------------------------------------- 値の検証
 
 def _norm(s: str) -> str:
+    """照合用に揃える。上付き・下付き（10⁻⁹）・全角・µ/μ は NFKC と置換で通常の文字へ（PDF の文字層は 10-9 と持つ）。"""
+    s = unicodedata.normalize("NFKC", s.translate(_SUPER))
     return re.sub(r"[\s　]+", "", s).lower().replace("−", "-").replace("–", "-").replace("，", ",")
+
+
+def _words(text: str) -> list[str]:
+    return [w for w in (re.sub(r"[^\w.\-+]", "", _norm(t)) for t in re.split(r"\s+", text)) if len(w) >= 2]
+
+
+def same_as_original(orig: list[list[str]], vlm: list[list[str]]) -> bool:
+    """VLM の表が元の抽出とセルごとにほぼ同じ（セルの文字が互いに 9 割以上一致）で、VLM にだけ上付きなど元が落とした記号が無いとき True。
+    その場合は元を残し、VLM の結果は付けない（二重に載せない）。語の集合でなくセル単位で比べる（704F p.20 型は語が全部元にあるが、
+    1 セルに行がまとまっていて別物）。"""
+    if not orig:
+        return False
+    if any(ch in _SUPER_CHARS for r in vlm for c in r for ch in c) and not any(ch in _SUPER_CHARS for r in orig for c in r for ch in c):
+        return False
+    from collections import Counter
+
+    a = Counter(_norm(c) for r in orig for c in r if c.strip())
+    b = Counter(_norm(c) for r in vlm for c in r if c.strip())
+    na, nb = sum(a.values()), sum(b.values())
+    if not na or not nb:
+        return False
+    shared = sum((a & b).values())
+    return shared / na >= 0.9 and shared / nb >= 0.9
+
+
+def table_warnings(orig: list[list[str]] | None, vlm: list[list[str]]) -> list[str]:
+    """VLM の表の疑わしい点（画面・検索の断片で印にする）。header_missing: 元の見出し行の語の半分以上が VLM に無い
+    （見出し行の抜け。未確認では見つからない）。ragged_rows: 行ごとに列数が違う（空の列を詰めた疑い）。"""
+    out: list[str] = []
+    if orig:
+        head = [w for c in orig[0] for w in _words(c) if len(w) >= 3 and re.search(r"[a-z]", w)]
+        have = {w for r in vlm for c in r for w in _words(c)}
+        if len(head) >= 3 and sum(1 for w in head if w not in have) / len(head) >= 0.5:
+            out.append("header_missing")
+    if len({len(r) for r in vlm}) > 1:
+        out.append("ragged_rows")
+    return out
 
 
 def verify_cells(rows: list[list[str]], page_text: str) -> list[list[int]]:
@@ -95,17 +167,38 @@ def verify_cells(rows: list[list[str]], page_text: str) -> list[list[int]]:
     return bad
 
 
-def vlm_permitted(admission) -> bool:
+def vlm_permitted(admission, meta: dict | None = None) -> bool:
     """この文書の画像を VLM へ渡してよいか。AI 利用が allowed で守る資料でないときだけ（購入した規格・案件・未公開の特許・
-    local_only は、ローカルでも渡さない）。判定は documents.allowed_for と入口（intake）の方針の値だけを読む。"""
-    from app.knowledge import documents
-
+    local_only は、ローカルでも渡さない）。判定は documents.allowed_for と入口（intake）の方針の値だけを読む。
+    例外は protection.is_public_us_gov_standard（米国政府の公開文書の規格＝FAA の AC・DoD 配布区分 A。入口が許可と判定済み）だけ。
+    meta は取り込みの呼び出し元の meta（license_input を含む。入口の meta には判定結果しか無いので、この例外の確認に使う）。"""
     policy = admission.policy or {}
     if not admission.store_fulltext or policy.get("protected", True) or admission.ai_use != "allowed":
         return False
     doc = {"ai_use": admission.ai_use, "sensitivity": admission.sensitivity, "collection": admission.collection,
-           "shard": admission.shard, "policy": policy}
-    return documents.allowed_for(doc, "cloud", bound=[admission.collection])
+           "shard": admission.shard, "policy": policy, "meta": {**(meta or {}), **(admission.meta or {})}}
+    return _doc_permitted(doc)
+
+
+def vlm_permitted_doc(doc: dict) -> bool:
+    """登録済みの文書（documents.get_document の戻り）の画像を VLM へ渡してよいか。vlm_permitted と同じ規則。
+    方針（meta.policy）の無い古い文書は読み替えず断る（安全側）。"""
+    policy = (doc.get("meta") or {}).get("policy")
+    if not isinstance(policy, dict) or policy.get("protected", True) or policy.get("store_fulltext") is not True:
+        return False
+    if doc.get("ai_use") != "allowed":
+        return False
+    shard = str(doc.get("shard") or "")
+    return _doc_permitted({"ai_use": doc["ai_use"], "sensitivity": doc.get("sensitivity"), "collection": doc.get("collection"),
+                           "shard": shard, "policy": policy, "meta": doc.get("meta") or {}})
+
+
+def _doc_permitted(doc: dict) -> bool:
+    from app.knowledge import documents, protection
+
+    if documents.allowed_for(doc, "cloud", bound=[doc.get("collection")]):
+        return True
+    return protection.is_public_us_gov_standard(doc)
 
 
 def passage(vlm: dict, page: int) -> str:
@@ -116,7 +209,8 @@ def passage(vlm: dict, page: int) -> str:
     from app.knowledge import docextract
 
     title = (vlm.get("title") or "").strip()
-    return (f"{title}\n" if title else "") + f"（p.{page} の表・画像から VLM が読み取り・モデルの推論で未確認の値あり）\n" \
+    note = "・見出し行の抜けの疑い" if "header_missing" in vlm.get("warnings", []) else ""
+    return (f"{title}\n" if title else "") + f"（p.{page} の表・画像から VLM が読み取り・モデルの推論で未確認の値あり{note}）\n" \
         + docextract.table_markdown(rows)
 
 
@@ -177,50 +271,83 @@ def parse_tables(answer: str) -> list[dict]:
     return out
 
 
-async def read_table(pdf_path: Path, page: int, bbox: list[float] | None, page_text: str, job=None) -> list[dict]:
-    """範囲を画像にして VLM で読み、検証した表（複数のことがある）を返す。VLM が使えない・読めなければ []。"""
+async def read_table(pdf_path: Path, page: int, bbox: list[float] | None, page_text: str, job=None,
+                     orig_rows: list[list[str]] | None = None) -> list[dict] | None:
+    """範囲を画像にして VLM で読み、検証した表（複数のことがある）を返す。VLM が答えたが表が無ければ []、VLM が使えなければ None。"""
     import asyncio
 
     png = await asyncio.to_thread(render_region, pdf_path, page, bbox)
     answer, model = await pdf_ingest.vlm_ask(TABLE_PROMPT, png, job, max_tokens=4096)
     if not answer:
-        return []
+        return None
     out = []
     for t in parse_tables(answer):
         bad = verify_cells(t["rows"], page_text)
         cells = sum(1 for r in t["rows"] for c in r if c.strip())
-        out.append({**t, "source": "vlm", "model": model, "page": page, "bbox": bbox, "dpi": VLM_DPI,
-                    "cells": cells, "unconfirmed": bad})
+        warnings = table_warnings(orig_rows, t["rows"])
+        width = max(len(r) for r in t["rows"])
+        rows = [r + [""] * (width - len(r)) for r in t["rows"]]      # 列数を揃える（ずれた行は ragged_rows の警告で残す）
+        out.append({**t, "rows": rows, "source": "vlm", "model": model, "page": page, "bbox": bbox, "dpi": VLM_DPI,
+                    "cells": cells, "unconfirmed": bad, "warnings": warnings})
     return out
+
+
+def _targets(entry: dict, text: str) -> tuple[list[tuple[dict | None, list[float] | None]], dict]:
+    """1 ページの読み直し対象（(塊, 範囲)。範囲 None はページ全体）と、除いた数 {"figure": 図の誤検出}。"""
+    out: list[tuple[dict | None, list[float] | None]] = []
+    skipped = {"figure": 0}
+    for b in entry["blocks"]:
+        if b["t"] != "table" or b.get("vlm_only"):
+            continue
+        issues = quality_issues(b["rows"], b.get("cell_lines", 0))
+        if not issues:
+            continue
+        if figure_like(b["rows"]):
+            skipped["figure"] += 1
+            continue
+        b["issues"] = issues
+        out.append((b, b["bbox"]))
+    has_table = any(b["t"] == "table" for b in entry["blocks"])
+    if not out and caption_without_table(text, entry["blocks"]):
+        out.append((None, None))
+    elif not out and not has_table and entry.get("method") == "ocr" and not skipped["figure"]:
+        out.append((None, None))         # スキャンだけのページ（表も見出しも拾えない）はページ全体を VLM に渡す。表が無ければ何もしない
+    return out, skipped
 
 
 async def refine_pages(pdf_path: Path, pages: list[dict], texts: dict[int, str], *, budget: int, job=None) -> dict:
     """塊のレイアウトのページ（docextract.extract の pages）を見て、読めない表を VLM で読み直し、block["vlm"] に足す。
-    budget: 残りの VLM 表の数。戻り値は集計 {"tables", "pages", "cells", "unconfirmed", "model", "skipped"}。"""
-    stat = {"tables": 0, "pages": [], "cells": 0, "unconfirmed": 0, "model": "", "skipped": 0, "unavailable": False}
+    budget: 残りの VLM への問い合わせの数。戻り値は集計 {"asked", "tables", "pages", "cells", "unconfirmed", "model", "skipped", "same", "figure",
+    "scan_pages", "warnings", "rules"}。"""
+    stat = {"tables": 0, "pages": [], "cells": 0, "unconfirmed": 0, "model": "", "skipped": 0, "unavailable": False,
+            "asked": 0, "same": 0, "figure": 0, "scan_pages": 0, "warnings": 0, "rules": RULES_VERSION}
     for entry in pages:
         n = entry["n"]
         text = texts.get(n, "")
-        targets: list[tuple[dict | None, list[float] | None]] = []
-        for b in entry["blocks"]:
-            if b["t"] == "table" and quality_issues(b["rows"], b.get("cell_lines", 0)):
-                b["issues"] = quality_issues(b["rows"], b.get("cell_lines", 0))
-                targets.append((b, b["bbox"]))
-        if not targets and caption_without_table(text, entry["blocks"]):
-            targets.append((None, None))
+        targets, skipped = _targets(entry, text)
+        stat["figure"] += skipped["figure"]
         for block, bbox in targets:
-            if stat["tables"] >= budget:
+            if stat["asked"] >= budget:
                 stat["skipped"] += 1
                 continue
-            got = await read_table(pdf_path, n, bbox, text, job)
-            if not got:
+            got = await read_table(pdf_path, n, bbox, text, job, orig_rows=block["rows"] if block is not None else None)
+            if got is None:
                 stat["unavailable"] = True
                 continue
+            stat["asked"] += 1
+            if not got:
+                continue                      # VLM は答えたが表が無かった（見出しの言及・図のページ）。何もしない
             stat["tables"] += 1
+            if block is None and entry.get("method") == "ocr":
+                stat["scan_pages"] += 1
+            if block is not None and len(got) == 1 and same_as_original(block["rows"], got[0]["rows"]):
+                stat["same"] += 1             # 元の抽出で足りている。元を残す
+                continue
             stat["pages"].append(n)
             for t in got:
                 stat["cells"] += t["cells"]
                 stat["unconfirmed"] += len(t["unconfirmed"])
+                stat["warnings"] += len(t.get("warnings", []))
                 stat["model"] = t["model"]
             if block is not None:
                 block["vlm"] = got[0]

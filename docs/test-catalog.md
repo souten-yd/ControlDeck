@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 364 ファイル、3952 テスト（目的の未記入 7 ファイル）
+- backend: 364 ファイル、3962 テスト（目的の未記入 7 ファイル）
 - E2E: 171 spec、425 テスト
 
 ## backend（backend/tests）
@@ -4096,6 +4096,16 @@
 - `test_documents_that_are_not_ai_allowed_never_reach_the_vlm`
 - `test_vlm_permission_follows_the_intake_policy`
 - `test_chunked_layout_keeps_ids_unique_and_every_page`
+- `test_figures_and_graphs_are_not_read_as_tables`
+- `test_caption_needs_a_title_at_line_start_and_not_a_prose_mention`
+- `test_verify_cells_treats_superscripts_and_micro_sign_as_plain_characters`
+- `test_vlm_table_same_as_the_original_keeps_the_original`
+- `test_header_row_missing_and_ragged_rows_are_warned`
+- `test_a_scan_only_page_is_sent_whole_and_nothing_is_added_when_it_has_no_table`
+- `test_default_budget_covers_the_real_810h_workload`
+- `test_only_public_us_gov_standards_are_the_exception_for_registered_documents`
+- `test_refine_job_is_idempotent_and_never_sends_blocked_documents`
+- `test_table_refine_api_needs_settings_manage_and_reports_counts`
 
 ### backend/tests/test_pdf_import.py
 
@@ -7064,7 +7074,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 535・試験 4377・目的の未記入 2（ラベル無しの従来の説明 165・対象を書いていない 378）
+- 試験ファイル 535・試験 4387・目的の未記入 2（ラベル無しの従来の説明 165・対象を書いていない 378）
 - 対象が消えた試験（統廃合の候補）: 8 件
 
   - `backend/tests/test_commander_teams.py`: `api:GET /commander/teams`（api の一覧に無い（消えた・改名した））

@@ -673,6 +673,38 @@ async def patent_fields_apply(body: PatentFieldsBody, request: Request, user: Us
     return {"job_id": job.id}
 
 
+# ---- 既存の PDF の読めない表を VLM で読み直す（画像→VLM・サーバーの中の Job なので GPU の割り当てが通る） ----
+
+class TableRefineBody(BaseModel):
+    refs: list[str] | None = None      # 省略で VLM へ渡してよい PDF 文書の全部
+    force: bool = False                # 今の規則で読み直し済みでもやり直す
+
+
+@router.get("/tables/refine")
+def table_refine_plan(force: bool = False, user: User = Depends(require_permission("settings.manage"))):
+    """読み直す文書の件数（todo）・済み（done）・VLM へ渡せない（blocked）・PDF でない（not_pdf）。書き込まない。"""
+    from app.knowledge import table_refine
+
+    return table_refine.plan(force)
+
+
+@router.post("/tables/refine", status_code=201)
+async def table_refine_apply(body: TableRefineBody, request: Request,
+                             user: User = Depends(require_permission("settings.manage")), db=Depends(get_db)):
+    """既に取り込まれている PDF の読めない表を、今の規則で画像→VLM に読み直す Job。冪等（済みは飛ばす）。
+    守る資料・購入した規格・local_only の文書は VLM に渡さない（pdf_tables.vlm_permitted_doc）。"""
+    from app.jobs import service as jobs
+    from app.knowledge import table_refine
+
+    for ref in body.refs or []:
+        await asyncio.to_thread(_wrap, documents.get_document, ref)
+    job = jobs.create("knowledge.table_refine", "PDF の表の読み直し",
+                      lambda j: table_refine.run_job(j, body.refs, body.force), owner_user_id=user.id)
+    audit.record(db, "knowledge.table_refine", user=user, resource_type="knowledge", resource_id="tables", request=request,
+                 metadata={"job_id": job.id, "refs": len(body.refs or []), "force": body.force})
+    return {"job_id": job.id}
+
+
 # ---- 作り直し（AI の回答の区別・埋め込み・PDF の取り込み直し） ----
 
 @router.get("/rebuild")

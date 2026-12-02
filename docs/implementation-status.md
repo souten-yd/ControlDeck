@@ -18,7 +18,7 @@
 
 - 利用者「MIL-STD-810H（1,107 ページ）が上限 400 を超えて取り込めない。何がきても全ページ読めるように。表が読めなければ画像にして VLM で値を取れないか」。
 - 全ページ: `pdf_ingest.extract` はページ数で拒まない。塊（既定 50 ページ、`CONTROL_DECK_PDF_CHUNK_PAGES`）ごとに pdftotext・OCR・埋め込み画像を処理し、構造の取り出し（docextract）も塊ごと（図は塊ごとに blob へ置いてメモリに溜めない）。塊ごとに Job へ進みを出し、途中結果を `data/tmp/pdf-ingest/<sha>/` に置いて、止まっても済んだ塊から再開する（取り込みが済むと消す。DB への書き込みは最後に 1 回でアトミック・同じ PDF は冪等）。時間・ページ数は止めず注意だけ（`CONTROL_DECK_PDF_WARN_PAGES`・`_WARN_SECONDS`）。
-- 読めない表: `knowledge/pdf_tables.py`。判定は merged_cells・ragged・sparse・numeric_split・caption_no_table。読めない表は表の範囲（無ければページ全体）を 200dpi の画像にしてローカル VLM に JSON で返させ、`block.vlm` に別に保存（元の抽出も残す）。各セルがページの文字に出なければ「未確認」の印（検索の断片にも付く）。文書あたり既定 150 表まで（`CONTROL_DECK_PDF_VLM_MAX_TABLES`）、切るのは `CONTROL_DECK_PDF_VLM_TABLES=0`。
+- 読めない表: `knowledge/pdf_tables.py`。判定は merged_cells・ragged・sparse・numeric_split・caption_no_table。読めない表は表の範囲（無ければページ全体）を 200dpi の画像にしてローカル VLM に JSON で返させ、`block.vlm` に別に保存（元の抽出も残す）。各セルがページの文字に出なければ「未確認」の印（検索の断片にも付く）。文書あたり既定 300 問い合わせまで（`CONTROL_DECK_PDF_VLM_MAX_TABLES`。実物の MIL-STD-810H（1,107 ページ）が新しい規則で 176 対象・全 11 文書の最大。旧規則では 236 で、旧既定 150 を超えていた）、切るのは `CONTROL_DECK_PDF_VLM_TABLES=0`。規則は 2026-12-02 に実物の公開規格での評価で直した（merged_cells は行数に対する割合・図の誤検出と行頭でない見出しを除く・見出し行の抜けと列数のばらつきは警告・スキャンだけのページはページ全体を VLM に渡す・元と同じなら元を残す）。既に取り込んだ PDF は資料の「作り直し」の「表を読み直す」（Job `knowledge.table_refine`・冪等）で読み直す。
 - 守り: AI 利用が allowed でない文書（守る資料・購入した規格・local_only・prohibited）は VLM に渡さない（`pdf_tables.vlm_permitted`）。クラウドの VLM は実装していない（ローカルだけ）。
 - 直した不具合: `require_local_target` が .gguf だけを通していたため、Radiance・Strata・Maya の実行中は図表の VLM（`describe_page`）がずっと使えなかった。Host 管理のエンジンはモデルの実在で確かめる形にした。
 - 未対応: 既存文書の後付け構造の作り直し（`docview.build`）は塊にしていない。VLM の表は再構成の画面にまだ出していない（検索の断片と API の block.vlm だけ）。
