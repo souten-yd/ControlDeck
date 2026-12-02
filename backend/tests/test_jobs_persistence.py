@@ -361,7 +361,14 @@ def test_resource_job_oom_is_normalized_profiled_and_not_retried(monkeypatch):
         )
         while job.status in ("queued", "running"):
             await asyncio.sleep(0.01)
-        return job, calls, await broker.snapshot()
+        # status は失敗になった直後に変わり、lease の解放はその後の finally（_cancel_resource_state）で行われる。
+        # 状態を見た瞬間に released とは限らない（揺れの原因）。解放されるまで待つ。
+        deadline = time.monotonic() + 5
+        snapshot = await broker.snapshot()
+        while snapshot["leases"][0]["state"] != "released" and time.monotonic() < deadline:
+            await asyncio.sleep(0.01)
+            snapshot = await broker.snapshot()
+        return job, calls, snapshot
 
     job, calls, snapshot = _run(scenario())
     assert job.status == "failed" and job.error == "resource_oom"
@@ -620,6 +627,11 @@ def test_finished_resumable_job_forgets_record(client, monkeypatch, tmp_path, ou
         while job.status in ("queued", "running"):
             await asyncio.sleep(0.01)
         assert job.status == outcome
+        # status は終端になった直後に変わり、再開用の記録の削除は続く _db_write（別スレッド）で行われる。
+        # 状態を見た瞬間に消えていることは約束ではない（揺れの原因・台帳 #25）。消えるまで待つ。
+        deadline = time.monotonic() + 5
+        while path.exists() and time.monotonic() < deadline:
+            await asyncio.sleep(0.01)
         assert not path.exists()
 
     _run(scenario())
@@ -1194,9 +1206,16 @@ def test_hf_download_endpoint_creates_resumable_job_without_secret(admin_client,
 
     root = _use_tmp_resume_dir(monkeypatch, tmp_path)
     calls = {}
+    import threading
+
+    doc_read = threading.Event()      # 記録を読み終えるまで取得を終わらせない（先に終わると記録が消えて読めず揺れた）
 
     async def fake_download(job, repo, files, **kwargs):
         calls.update({"repo": repo, "files": files, **kwargs})
+        for _ in range(1000):
+            if doc_read.is_set():
+                break
+            await asyncio.sleep(0.01)
         return {"ok": True}
 
     monkeypatch.setattr(hf, "download", fake_download)
@@ -1207,12 +1226,20 @@ def test_hf_download_endpoint_creates_resumable_job_without_secret(admin_client,
     )
     assert response.status_code == 201, response.text
     job_id = response.json()["job_id"]
-    doc = json.loads((root / f"{job_id}.json").read_text(encoding="utf-8"))
+    try:
+        doc = json.loads((root / f"{job_id}.json").read_text(encoding="utf-8"))
+    finally:
+        doc_read.set()
     assert doc["params"] == {
         "repo": "org/model-GGUF", "files": ["m-Q4.gguf"], "revision": "main",
         "library_id": "", "expected_bytes": 0, "register": None,
     }
     assert "token" not in json.dumps(doc)
+    import time as _time
+
+    deadline = _time.monotonic() + 5
+    while "repo" not in calls and _time.monotonic() < deadline:
+        _time.sleep(0.01)
     assert calls["repo"] == "org/model-GGUF"
 
     async def wait_file_gone():

@@ -28,6 +28,12 @@ def _fresh(monkeypatch, tmp_path):
     # 負荷の記録の置き場は試験ごとに別にする（全体の実行では、前の試験が同じ置き場へ書いた LLM の記録が混ざって揺れた。2026-12-02）
     loadstore.close()
     monkeypatch.setattr(loadstore, "path", lambda: tmp_path / "load.sqlite3")
+    # session の `client`（lifespan）の collector が、常駐の recorder.flush で llm_trace の集計を 1 分ごとに
+    # 抜き取り、同じ置き場へ書く。試験の最中に走ると件数が減ったり別の分に混ざったりして揺れた（台帳 #7・#8）。
+    # 試験は自分で作った LoadRecorder を flush するので、常駐の flush だけを空にする。
+    from app.diagnostics import load as load_history
+
+    monkeypatch.setattr(load_history.recorder, "flush", lambda *args, **kwargs: 0)
     llm_trace.reset()
     llm_trace.enabled = True
     yield
