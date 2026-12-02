@@ -123,7 +123,7 @@ export default function NewsPage() {
     <div className="nn" data-testid="news-shell" data-noesis={noesis.data?.state ?? "loading"}>
         <header className="nn-bar" data-search={searchOpen || draft ? "open" : "closed"} data-testid="news-bar">
           <div className="nn-title">
-            <h1>News</h1>
+            <h1 className="sr-only">News</h1>
             <NoesisChip status={noesis.data} />
           </div>
           <div className="nn-tools">
