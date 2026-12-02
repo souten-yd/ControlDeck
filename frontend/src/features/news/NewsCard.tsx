@@ -4,6 +4,7 @@ import { KIND_STYLE, relativeTime, useNewsAction, type NewsAction, type NewsItem
 import { useToasts } from "../../stores";
 import { chNo } from "./newsTheme";
 import { ArticleLink } from "./ArticleLink";
+import { useNoesisOpen } from "./noesis/Sheets";
 
 export interface CardChannel { id: string; name: string; color: string; number: number }
 
@@ -23,9 +24,12 @@ export function Media({ item, color, className = "card-media", children }: { ite
 
 
 /** 放送局のカード。label は NOW・TODAY・THIS WEEK など（札）。read は既読を薄くするとき。 */
-export function NewsCard({ item, channel, label, hideRemoves = false, dimRead = false, onTopic }: {
+export function NewsCard({ item, channel, label, hideRemoves = false, dimRead = false, onTopic, fresh = false }: {
   item: NewsItem; channel?: CardChannel | null; label?: string; hideRemoves?: boolean; dimRead?: boolean; onTopic?: (topic: string) => void;
+  /** いま入ってきた記事（一覧に上からそっと入る動きを 1 回だけ） */
+  fresh?: boolean;
 }) {
+  const noesis = useNoesisOpen();
   const act = useNewsAction();
   const toast = useToasts((s) => s.show);
   const style = KIND_STYLE[item.kind] ?? KIND_STYLE.news;
@@ -39,7 +43,7 @@ export function NewsCard({ item, channel, label, hideRemoves = false, dimRead = 
   const open = () => send("open");
   const archived = item.archived === true;      // RAG にだけ残る記事: 操作の相手（id）が無い
   return (
-    <article data-news-card className={`nw-card${dimRead && item.state.open ? " read" : ""}`} style={color ? ({ "--ch": color } as CSSProperties) : undefined}>
+    <article data-news-card className={`nw-card${dimRead && item.state.open ? " read" : ""}${fresh ? " nn-enter" : ""}`} style={color ? ({ "--ch": color } as CSSProperties) : undefined}>
       <Media item={item} color={color}>{label && <span className="nw-badge">{label}</span>}</Media>
       <div className="card-body">
         <p className="card-meta">
@@ -60,6 +64,7 @@ export function NewsCard({ item, channel, label, hideRemoves = false, dimRead = 
         )}
         <div className="card-foot">
           {item.url ? <ArticleLink item={item} onOpen={open} className="card-read" label="読む →">読む →</ArticleLink> : <span />}
+          {noesis && item.hub_id && <button type="button" className="nw-noesis" data-testid="card-noesis" onClick={() => noesis.article(item.hub_id!)} title="Noesis の訳・関係する物を見る">関係</button>}
           {!archived && <div className="card-acts" role="group" aria-label="操作">
             <button type="button" aria-pressed={item.state.like} onClick={() => toggle("like")} title="もっと見たい">👍<span className="sr-only"> もっと</span></button>
             <button type="button" aria-pressed={item.state.dislike} onClick={() => toggle("dislike")} title="興味なし">👎<span className="sr-only"> 興味なし</span></button>

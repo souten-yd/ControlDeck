@@ -20,6 +20,8 @@ export interface NewsItem {
   title_ja?: string;
   /** リーダーで本文を取り出せなかった記事（一覧・カードは元の記事への直リンクにする） */
   reader_failed?: boolean;
+  /** Noesis から同期した記事の、Noesis 側の id（「関係する物」を Noesis から引く・Noesis の画面で開く） */
+  hub_id?: number;
 }
 export interface NewsPage { items: NewsItem[]; next: string | null }
 export interface NewsQuery { view: NewsView; kinds: string; q: string; date: string; topic: string; source: string; channel?: string }
