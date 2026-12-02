@@ -15,6 +15,7 @@ import json
 import re
 from typing import Iterable
 
+from app.knowledge import biblio as biblio_ids
 from app.knowledge import documents, store, textproc
 
 CATEGORIES = ("patent", "standard", "paper", "general")
@@ -118,7 +119,83 @@ def _row(shard: str, r) -> dict:
         row.update(number=by_scheme.get("doi", ""), title=stored, title_ja="", source=_text(r["source"]),
                    date=_text(m.get("pub_date")))
     row["year"] = int(row["date"][:4]) if re.match(r"\d{4}", row["date"]) else None
+    row["same_key"] = _same_key(row["number"], by_scheme.get("patent", "")) if category == "patent" else ""
     return row
+
+
+# J-PlatPat の PDF のファイル名の形（JPA2026116114・JPB7123456）。biblio.extract は「JP…A」の形だけを読む
+_JP_FILE = re.compile(r"^JP([AB])(\d{4})?(\d{6,7})$")
+
+
+def _same_key(*numbers: str) -> str:
+    """同じ公報を 1 件にまとめるための鍵（番号の正規化。biblio の識別子の値と同じ形）。取れなければ空（まとめない）。"""
+    for number in numbers:
+        if not number:
+            continue
+        found = next((i.value for i in biblio_ids.extract(number) if i.scheme == "patent"), "")
+        if found:
+            return found
+        m = _JP_FILE.match(re.sub(r"[\s\-‐－/]", "", number.upper()))
+        if m and m.group(1) == "A" and m.group(2) and len(m.group(3)) == 6:
+            return f"jp-a-{m.group(2)}-{m.group(3)}"
+        if m and m.group(1) == "B" and not m.group(2) and len(m.group(3)) == 7:
+            return f"jp-b-{m.group(3)}"
+    return ""
+
+
+def _copy(row: dict) -> dict:
+    return {"ref": row["ref"], "number": row.get("number") or "", "title": row.get("title_ja") or row.get("title") or "",
+            "collection": row["collection"], "sensitivity": row["sensitivity"], "ai_use": row["ai_use"],
+            "has_original": row["has_original"], "protected": row["sensitivity"] != "public"}
+
+
+def merge_same(rows: list[dict], universe: list[dict] | None = None) -> list[dict]:
+    """同じ公報（same_key が同じ）の行を、表示のために 1 件へまとめる。文書は別のまま（ref・区分・AI での扱いは変えない）。
+
+    代表は公開の行（書誌のある公報のページ）、無ければ先に出た行。残りは copies（ref・区分・原本の有無）に入れ、
+    手元の PDF（原本）を持つ写しがあれば local_pdf、その写しが守る資料なら local_pdf_protected を立てる。並びは先に出た位置。
+    universe（全部の行）を渡すと、検索で写しの片方にだけ当たったときも、同じ代表の行にまとめて出す。"""
+    groups: dict[str, list[dict]] = {}
+    for row in universe if universe is not None else rows:
+        if row.get("same_key"):
+            groups.setdefault(row["same_key"], []).append(row)
+    if not any(len(g) > 1 for g in groups.values()):
+        return rows
+    out: list[dict] = []
+    done: set[str] = set()
+    for row in rows:
+        key = row.get("same_key") or ""
+        group = groups.get(key, [])
+        if len(group) < 2:
+            out.append(row)
+            continue
+        if key in done:
+            continue
+        done.add(key)
+        head = next((r for r in group if r["sensitivity"] == "public"), group[0])
+        others = [r for r in group if r is not head]
+        with_pdf = [r for r in others if r["has_original"]]
+        merged = {**head, "copies": [_copy(r) for r in others], "local_pdf": bool(with_pdf),
+                  "local_pdf_protected": any(r["sensitivity"] != "public" for r in with_pdf)}
+        hit = next((r["hit"] for r in rows if r.get("same_key") == key and r.get("hit")), None)   # 当たった所は、当たった方の文書のもの
+        if hit:
+            merged["hit"] = hit
+        if not merged.get("summary"):   # 要約は持っている方のものを見せる
+            donor = next((r for r in others if r.get("summary")), None)
+            if donor:
+                merged.update(summary=donor["summary"], summary_line=donor["summary_line"], has_summary=True)
+        out.append(merged)
+    return out
+
+
+def copies(ref: str) -> list[dict]:
+    """同じ公報の、ほかの文書（詳細で出どころを並べて見せる）。自分を先頭にして返す。1 件だけなら空。"""
+    rows = load_rows()
+    me = next((r for r in rows if r["ref"] == ref), None)
+    if not me or not me.get("same_key"):
+        return []
+    group = [r for r in rows if r.get("same_key") == me["same_key"]]
+    return [_copy(r) for r in [me] + [r for r in group if r is not me]] if len(group) > 1 else []
 
 
 def load_rows() -> list[dict]:
@@ -209,7 +286,7 @@ def _count(values: Iterable[str]) -> list[dict]:
 
 
 def _public(row: dict) -> dict:
-    return {k: v for k, v in row.items() if k != "summary"}
+    return {k: v for k, v in row.items() if k not in ("summary", "same_key")}
 
 
 def browse(*, category: str = "patent", section: str = "", q: str = "", assignee: str = "", publisher: str = "",
@@ -227,6 +304,7 @@ def browse(*, category: str = "patent", section: str = "", q: str = "", assignee
         found = _search(q, {r["ref"]: r for r in all_rows}, names, match, query_vector, model)
     else:
         found = all_rows
+    found = merge_same(found, all_rows)   # 同じ公報は 1 件に（件数・絞り込み・ページ送りもまとめた後の数）
     counts = {c: 0 for c in CATEGORIES}
     for row in found:
         counts[row["category"]] += 1

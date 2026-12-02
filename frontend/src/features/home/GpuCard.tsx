@@ -47,12 +47,12 @@ export function GpuCard() {
         <div className="hm-gpu-info">
           <div className="hm-model">
             <StatusDot tone={busy ? "busy" : live ? "ok" : failed ? "err" : "idle"} />
-            <div className="hm-model-n"><b title={name}>{name}</b><span title={meta}>{meta}</span></div>
+            <div className="hm-model-n"><b title={name}>{name}</b><span title={live ? `${meta} · ポート ${live.port}` : meta}>{meta}</span></div>
             <span className={`hm-chip ${busy ? "busy" : failed && !live ? "err" : ""}`} data-testid="home-model-state">{busy && <Eq />}<span>{chip}</span></span>
           </div>
           <div className="hm-stats">
-            <div><span className="k">速さ</span><b className="num">{live ? <Count value={decode} dec={1} /> : "—"} <small>tok/s</small></b></div>
-            <div><span className="k">並列</span><b className="num">{live ? <><Count value={live.busy} /><small> / {live.slots}</small></> : "—"}</b></div>
+            <div><span className="k">速さ</span><b className="num">{live ? <Count value={decode} dec={1} own /> : "—"} <small>tok/s</small></b></div>
+            <div><span className="k">並列</span><b className="num">{live ? <><Count value={live.busy} own /><small> / {live.slots}</small></> : "—"}</b></div>
             <div><span className="k">VRAM</span><b className="num">{gpu?.vram_used_bytes != null ? <><Count value={gpu.vram_used_bytes / GB} dec={1} /><small> / {Math.round((gpu.vram_total_bytes ?? 0) / GB)} GB</small></> : "N/A"}</b></div>
           </div>
           {total > 0 && used != null && <Meter label="コンテキスト" ratio={used / total} text={`${Math.round(used / 1024)}k`} testId="home-ctx" />}
@@ -65,8 +65,7 @@ export function GpuCard() {
             {expert && live && (
               <span className="hm-foot-row hm-foot-x" data-testid="home-gpu-foot-expert">
                 {live.prefill_tokens_per_second > 0 && <span>前処理 {Math.round(live.prefill_tokens_per_second).toLocaleString()} tok/s</span>}
-                {rt?.power?.enabled && rt.power.today_yen != null && <span>LLM 今日 約 {rt.power.today_yen.toFixed(0)} 円</span>}
-                <span>:{live.port}</span>
+                {rt?.power?.enabled && rt.power.today_yen != null && <span title="LLM が処理していた間の電力量から出した、今日の電気代">LLM の電気代 今日 約 {rt.power.today_yen.toFixed(0)} 円</span>}
               </span>
             )}
             {expert && failed && <span className="hm-foot-row hm-gpu-err" title={failed.error}>{failed.alias}: {failed.error}</span>}

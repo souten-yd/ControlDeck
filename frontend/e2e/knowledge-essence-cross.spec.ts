@@ -1,7 +1,9 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { establishSession, hasSession } from "./support/session";
 
-/** 知識の横断（K2）: Knowledge の「知識の横断」タブ。
+/** 知識の横断（K2）: Knowledge の「探す」の種類「知識」と、比べる台。
+ *  2026-12-02 の整理で「知識の横断」タブは無くなり、検索は「探す」の 1 つの窓、比較は結果の「比べる台」になった
+ *  （利用者「機能被ってるのあるんじゃないか。整理して」）。古い URL（?tab=cross）は種類「知識」へ移る。
  *
  *  目的:
  *  - 検索の欄と種類の絞り込みで、承認済みの知識エッセンスを横断して探せること。
@@ -99,8 +101,10 @@ async function stubCrossApis(page: Page, opts: { firstPage?: boolean; searchKind
 }
 
 async function openCrossTab(page: Page) {
-  await page.goto("/knowledge");
-  await page.getByRole("button", { name: "知識の横断" }).click();
+  await page.goto("/knowledge?tab=cross");   // 古いタブの URL は「探す」の種類「知識」へ移る
+  await expect(page).toHaveURL(/\/knowledge\?kind=essence$/);
+  await expect(page.getByRole("group", { name: "種類" }).getByRole("button", { name: /^知識/ })).toHaveAttribute("aria-pressed", "true");
+  await expect(page.getByRole("button", { name: "知識の横断" })).toHaveCount(0);
 }
 
 async function noHorizontalOverflow(page: Page) {
@@ -122,7 +126,7 @@ for (const width of [1280, 320]) {
 
     await openCrossTab(page);
     // 検索 → 結果のカード（文献の題名・種類・要約・承認の日時・引用の折りたたみ）
-    await page.getByPlaceholder(/言葉で知識を探す/).fill("温度 上昇");
+    await page.getByPlaceholder(/言葉・公報番号・規格番号で探す/).fill("温度 上昇");
     await page.getByRole("button", { name: "探す", exact: true }).last().click();
     await expect(page.getByText("温度の上がり方でファンの速さを変える")).toBeVisible();
     await expect(page.getByText("下がるときは穏やかに遅くなる")).toBeVisible();
@@ -133,25 +137,25 @@ for (const width of [1280, 320]) {
     await expect(coolCard.getByText("温度が急上昇したらファンを速く回し")).toBeVisible();
 
     // 種類の絞り込み: 原理だけにすると 1 件になる
-    await page.getByLabel("種類の絞り込み").selectOption("principle");
+    await page.getByLabel("知識の種類").selectOption("principle");
     await page.getByRole("button", { name: "探す", exact: true }).last().click();
     await expect(page.getByText("下がるときは穏やかに遅くなる")).toHaveCount(0);
     await expect(page.getByText("温度の上がり方でファンの速さを変える")).toBeVisible();
 
     // 絞り込みを戻して、比較に加える（別の文献 2 件）
-    await page.getByLabel("種類の絞り込み").selectOption("");
+    await page.getByLabel("知識の種類").selectOption("");
     await page.getByRole("button", { name: "探す", exact: true }).last().click();
     const vibCard = page.locator("li", { hasText: "回転体の振動が問題になる" });
-    await coolCard.getByRole("button", { name: "比較に加える" }).click();
-    await expect(coolCard.getByRole("button", { name: /比較に加えてある/ })).toBeVisible();
-    await vibCard.getByRole("button", { name: "比較に加える" }).click();
-    await expect(page.getByText(/比較に加えた文献 2\/3/)).toBeVisible();
+    await coolCard.getByRole("button", { name: "比べる台にのせる" }).click();
+    await expect(coolCard.getByRole("button", { name: /比べる台にのせてある/ })).toBeVisible();
+    await vibCard.getByRole("button", { name: "比べる台にのせる" }).click();
+    await expect(page.getByTestId("compare-tray")).toContainText("比べる台 2/3");
 
     // 比較する → 種類ごとの表（承認済みを並べるだけであることが書いてある）
-    await page.getByRole("button", { name: "比較する（別の文献 2〜3 件）" }).click();
+    await page.getByTestId("compare-tray").getByRole("button", { name: "比べる", exact: true }).click();
     const table = page.locator("table");
     await expect(table).toBeVisible();
-    await expect(page.getByText("比較は承認済みの知識を並べて見せるだけです", { exact: false })).toBeVisible();
+    await expect(page.getByText("承認済みの知識を並べて見せるだけです", { exact: false })).toBeVisible();
     await expect(table.getByText("課題", { exact: true })).toBeVisible();
     await expect(table.getByText("原理", { exact: true })).toBeVisible();
     await expect(table.getByText("回転体の振動が問題になる")).toBeVisible();
@@ -179,10 +183,9 @@ for (const width of [1280, 320]) {
     await stubCrossApis(page, { empty: true });
 
     await openCrossTab(page);
-    await page.getByPlaceholder(/言葉で知識を探す/).fill("見つからない語");
+    await page.getByPlaceholder(/言葉・公報番号・規格番号で探す/).fill("見つからない語");
     await page.getByRole("button", { name: "探す", exact: true }).last().click();
-    await expect(page.getByText("文献の画面で知識を抽出し、承認すると、ここで横断して探せます", { exact: false }))
-      .toBeVisible();
+    await expect(page.getByTestId("search-empty")).toContainText("知識は、文書の画面で抜き出して承認したものだけが出ます");
     await expect(page.getByRole("button", { name: "もっと見る" })).toHaveCount(0);
     await shootCross(page, `test-results/knowledge-essence-cross-empty-${width}.png`);
     await noHorizontalOverflow(page);
@@ -196,7 +199,7 @@ test("Knowledge: 検索の結果が1画面に収まらないとき「もっと�
   const state = await stubCrossApis(page, { firstPage: true });
 
   await openCrossTab(page);
-  await page.getByPlaceholder(/言葉で知識を探す/).fill("装置");
+  await page.getByPlaceholder(/言葉・公報番号・規格番号で探す/).fill("装置");
   await page.getByRole("button", { name: "探す", exact: true }).last().click();
   // 1 画面目: 2 件。続きがあるので「もっと見る」が出る
   await expect(page.getByText("温度の上がり方でファンの速さを変える")).toBeVisible();

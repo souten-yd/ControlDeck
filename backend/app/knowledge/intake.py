@@ -56,7 +56,13 @@ KIND_RULES: dict[str, str] = {
     # 既定は機密＝守る側。生成物は入力のうち最も厳しい区分を継承する規則を、保存の道を作るときに足す）
     "web_research": "inherit",
     "generated": "inherit",
+    # 読み取りハーネスの種類（knowledge/reader/profiles.py）。論文はライセンスが分かれば公開（呼び出し側が public を渡す）・分からなければ
+    # ai_use=local_only（reader/register.py が入口へ渡す 1 か所）。本は購入した資料の想定で常に機密・既定は手元の LLM だけ（KIND_AI_USE_DEFAULT）
+    "paper": "inherit",
+    "book": "confidential",
 }
+# 種類ごとの AI 利用の既定（呼び出し元が指定しなかったとき）。無い種類は allowed。
+KIND_AI_USE_DEFAULT: dict[str, str] = {"book": "local_only"}
 
 
 @dataclass(frozen=True)
@@ -197,7 +203,7 @@ def admit(collection: str, license_input: LicenseInput | None = None, *, kind: s
     if public:
         sensitivity, allow_public = "public", True
     level, kept = _decide_sensitivity(ref, kind, sensitivity, allow_public)
-    ai_use = ai_use or "allowed"
+    ai_use = ai_use or KIND_AI_USE_DEFAULT.get(kind, "allowed")
     policy = {"v": POLICY_VERSION, "kind": kind, "shard": ref.shard, "sensitivity": level, "ai_use": ai_use,
               "protected": protected_for(ref.shard, level, ai_use) and not us_public, "store_fulltext": store_fulltext,
               "sensitivity_kept": kept, "decided_by": "intake"}

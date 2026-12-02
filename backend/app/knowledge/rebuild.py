@@ -235,7 +235,7 @@ def main(argv: list[str]) -> int:
         # CLI はサーバーの外で動くので、GPU の順番待ち（broker）を通れない。画像モデルは使わない
         result = asyncio.run(apply(describe_figures=False, changed_only=args.changed_only))
         if not args.no_vlm and not args.changed_only and plan()["describe_figures"]:
-            result["note"] = "図表の読み取りは画面の Knowledge →「資料の管理」→「作り直し」から（GPU の順番待ちはサーバーの中にあるため）"
+            result["note"] = "図表の読み取りは画面の Knowledge →「資料」→「取り込みと設定」→「作り直し」から（GPU の順番待ちはサーバーの中にあるため）"
     else:
         todo = plan_changed() if args.changed_only else plan()
         result = {k: {"count": len(v), "examples": v[:5]} for k, v in todo.items()}

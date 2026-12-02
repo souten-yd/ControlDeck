@@ -736,9 +736,9 @@ def judge_noesis(guard_docs: list[dict], names) -> bool:
 
 def judge_protected(doc: dict) -> bool:
     """守る資料か（画面の印のため。結果から外すかどうかには使わない）。"""
-    from app.knowledge import protection
+    from app.knowledge import policy_sheet
 
-    return protection.is_protected_doc(doc)
+    return bool(policy_sheet.read(doc)["protected"])
 
 
 def _doc_view(ref: str) -> dict:

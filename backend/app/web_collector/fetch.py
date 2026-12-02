@@ -245,6 +245,40 @@ async def collect(url: str, *, mode: str = "article", timeout: float = TIMEOUT_S
     return page
 
 
+async def fetch_pdf(url: str, *, max_bytes: int = 100 * 1024 * 1024, timeout: float = 60, policy: egress.Policy | None = None) -> bytes:
+    """公開の PDF を 1 つ取得してバイト列で返す（論文の取り込み用。robots・関所・リダイレクトの検査は collect と同じ。
+    robots が拒む・403/429・PDF でない・大きすぎるときは例外。ここでは本文を取り出さず、取り込みは知識の入口へ渡す）。"""
+    from app.web_collector import robots
+
+    policy = policy or egress.DEFAULT_POLICY
+    if urlsplit(url).scheme not in ("http", "https"):
+        raise ValueError("http(s) の公開 URL だけを取得します")
+    ok, reason = await robots.check(url, policy=policy)
+    if not ok:
+        raise PermissionError(f"robots.txt が拒否しています: {reason}")
+    current = url
+    async with egress.guarded_client(timeout=timeout, policy=policy, headers={"User-Agent": UA, "Accept": "application/pdf,*/*;q=0.5"}) as client:
+        for _hop in range(MAX_REDIRECTS + 1):
+            async with client.stream("GET", current) as response:
+                nxt = egress.redirect_target(current, response)
+                if nxt is not None:
+                    current = nxt
+                    continue
+                if response.status_code >= 400:
+                    raise RuntimeError(f"HTTP {response.status_code}")
+                chunks, size = [], 0
+                async for chunk in response.aiter_bytes():
+                    size += len(chunk)
+                    if size > max_bytes:
+                        raise RuntimeError("大きすぎます")
+                    chunks.append(chunk)
+                data = b"".join(chunks)
+                if not data.startswith(b"%PDF"):
+                    raise RuntimeError("PDF ではありません")
+                return data
+    raise RuntimeError("リダイレクトが多すぎます")
+
+
 async def _maybe_render(page: dict, html: str, mode: str, policy: egress.Policy, timeout: float, limit_chars: int) -> dict:
     """静的な取得で足りないときの段階: 初期 JSON → ブラウザ。止める条件（robots 拒否・403/429・CAPTCHA・ログイン）は回避せず、
     その状態を返す。ブラウザを起動できないなど環境の問題は、静的な結果に警告を足して返す（失敗にしない）。"""

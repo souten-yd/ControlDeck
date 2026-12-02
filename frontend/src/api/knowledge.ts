@@ -105,7 +105,13 @@ export interface LayoutSummary {
 /** 資料の一覧（分類ごとの閲覧）。backend/app/knowledge/library.py と対になる。まだ meta に無い項目は空で届く。 */
 export type LibraryCategory = "patent" | "standard" | "paper" | "general";
 export interface LibraryHit { field: string; text: string; page?: number | null; exact?: boolean }
+/** 同じ公報の、別の文書（公開のページと手元の PDF など）。一覧は 1 件にまとめて見せ、詳細で出どころを並べる。 */
+export interface LibraryCopy {
+  ref: string; number: string; title: string; collection: string; sensitivity: string; ai_use: string; has_original: boolean; protected: boolean;
+}
 export interface LibraryItem {
+  /** まとめた行だけ: ほかの文書・手元の PDF（原本）の有無・それが守る資料か */
+  copies?: LibraryCopy[]; local_pdf?: boolean; local_pdf_protected?: boolean;
   ref: string; category: LibraryCategory; collection: string; sensitivity: string; ai_use: string; created: number;
   has_original: boolean; has_summary: boolean; summary_line: string;
   number: string; title: string; title_ja: string; date: string; year: number | null;
@@ -126,8 +132,19 @@ export interface LibraryQuery {
   status?: string; sort?: string; match?: string; page?: number; per_page?: number;
 }
 export interface DocumentFigure { id: string; page: number; kind: string; caption: string; axis_text: string; bbox: number[]; url: string | null }
-export interface DocumentTable { id: string; page: number; bbox: number[]; rows: unknown[][] }
+export interface DocumentTable { id: string; page: number; bbox: number[]; rows: unknown[][]; methods?: BlockSummary["methods"] }
+/** 図表 1 つ単位の読み直し（読み取りハーネス。backend/app/knowledge/reader/blocks.py）。 */
+export interface BlockVersion { id: string; method: string; at: number; score: number | null; reason?: string; scores?: Record<string, number | null> }
+export interface BlockSummary {
+  block_id: string; kind: "table" | "graph"; current: string | null; flagged: string[];
+  methods: { chosen?: string | null; reason?: string; score?: number; confirmed?: boolean; methods?: Record<string, { score: number | null; seconds: number; reason: string }> };
+  versions: BlockVersion[];
+}
+export interface BlockShape { rows?: unknown[][]; curves?: { name: string; markdown: string }[]; title?: string; method?: string; score?: number; unconfirmed?: number | boolean }
+export interface BlockPreview extends BlockSummary { page: number; shown: BlockShape | null; original_rows: unknown[][] | null; candidate: BlockShape | null }
+export interface DocumentGraph { id: string; page: number; title: string; method: string; score: number; unconfirmed: boolean; warnings: string[]; curves: { name: string; points: number; markdown: string }[] }
 export interface RebuiltPage { page: number; mode: "layout" | "flow"; html: string; css: string }
+const blockBase = (ref: string, id: string) => `/knowledge/documents/${encodeURIComponent(ref)}/blocks/${encodeURIComponent(id)}`;
 export const knowledgeApi = {
   layout: (ref: string) => api<{ layout: LayoutSummary | null }>(`/knowledge/documents/${encodeURIComponent(ref)}/layout`),
   buildLayout: (ref: string) => api<Record<string, unknown>>(`/knowledge/documents/${encodeURIComponent(ref)}/layout`, { method: "POST" }),
@@ -139,15 +156,23 @@ export const knowledgeApi = {
     for (const [key, value] of Object.entries(query)) if (value !== undefined && value !== "") params.set(key, String(value));
     return api<LibraryPage>(`/knowledge/documents?${params}`);
   },
+  copies: (ref: string) => api<{ copies: LibraryCopy[] }>(`/knowledge/documents/${encodeURIComponent(ref)}/copies`),
   figures: (ref: string) => api<{ figures: DocumentFigure[] }>(`/knowledge/documents/${encodeURIComponent(ref)}/figures`),
   tables: (ref: string) => api<{ tables: DocumentTable[] }>(`/knowledge/documents/${encodeURIComponent(ref)}/tables`),
+  graphs: (ref: string) => api<{ graphs: DocumentGraph[] }>(`/knowledge/documents/${encodeURIComponent(ref)}/graphs`),
+  blockVersions: (ref: string, id: string) => api<BlockSummary>(`${blockBase(ref, id)}/versions`),
+  blockPreview: (ref: string, id: string, version?: string) => api<BlockPreview>(`${blockBase(ref, id)}/preview${version ? `?version=${encodeURIComponent(version)}` : ""}`),
+  blockReextract: (ref: string, id: string, method = "auto") => api<{ job_id: string }>(`${blockBase(ref, id)}/reextract`, { method: "POST", json: { method } }),
+  blockAdopt: (ref: string, id: string, version: string) => api<BlockSummary>(`${blockBase(ref, id)}/adopt`, { method: "POST", json: { version } }),
+  blockRevert: (ref: string, id: string) => api<BlockSummary>(`${blockBase(ref, id)}/revert`, { method: "POST" }),
+  blockFlag: (ref: string, id: string, method: string) => api<BlockSummary>(`${blockBase(ref, id)}/flag`, { method: "POST", json: { method } }),
   tableCsvUrl: (ref: string, id: string) => `/api/v1/knowledge/documents/${encodeURIComponent(ref)}/tables/${encodeURIComponent(id)}?format=csv`,
   rebuildPlan: () => api<RebuildPlan>("/knowledge/rebuild"),
   rebuild: (describe_figures: boolean) => api<{ job_id: string }>("/knowledge/rebuild", { method: "POST", json: { describe_figures } }),
   tableRefinePlan: () => api<TableRefinePlan>("/knowledge/tables/refine"),
   tableRefine: (force: boolean) => api<{ job_id: string }>("/knowledge/tables/refine", { method: "POST", json: { force } }),
-  find: (query: string, scope: KnowledgeScope) =>
-    api<{ results: FoundDocument[] }>("/knowledge/find", { method: "POST", json: { query, scope, limit: 12 } }),
+  find: (query: string, scope: KnowledgeScope, limit = 12) =>
+    api<{ results: FoundDocument[] }>("/knowledge/find", { method: "POST", json: { query, scope, limit } }),
   document: (ref: string) => api<DocumentDetail>(`/knowledge/documents/${encodeURIComponent(ref)}`),
   addPdf: (collection: string, path: string, title: string) =>
     api<{ job_id: string }>(`/knowledge/collections/${encodeURIComponent(collection)}/pdf-jobs`, { method: "POST", json: { path, title } }),

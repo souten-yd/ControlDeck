@@ -59,13 +59,14 @@ export function summaryBody(opt: SummaryOptions = {}) {
 }
 
 /** 要約とメトリクスを模擬する。返す関数で要約の中身を差し替えられる。 */
-export async function mockNewHome(page: Page, opt: SummaryOptions = {}) {
+export async function mockNewHome(page: Page, opt: SummaryOptions = {}, metrics: { everyMs?: number; make?: (i: number) => ReturnType<typeof snapshot> } = {}) {
   let current = opt;
   await page.route(/\/api\/v1\/home\/summary$/, (route) => route.fulfill({ json: summaryBody(current) }));
   await page.routeWebSocket(/\/system\/metrics\/stream/, (ws) => {
-    const send = () => { try { ws.send(JSON.stringify(snapshot())); } catch { /* 閉じた後 */ } };
+    let i = 0;
+    const send = () => { try { ws.send(JSON.stringify(metrics.make ? metrics.make(i++) : snapshot())); } catch { /* 閉じた後 */ } };
     send();
-    const t = setInterval(send, 700);
+    const t = setInterval(send, metrics.everyMs ?? 700);
     ws.onClose(() => clearInterval(t));
   });
   return { set: (next: SummaryOptions) => { current = next; } };
