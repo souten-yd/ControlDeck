@@ -253,6 +253,7 @@ def test_crawl_respects_max_pages(site):
 
 
 def test_crawl_stop_via_job_flag_keeps_state_and_resume_continues(site, monkeypatch):
+    monkeypatch.setattr(crawl_run.jobs, "is_shutting_down", lambda: False)
     """停止（Job の停止・再起動）は途中のまま残し、再開は取得済みを取り直さずに続きから進む。"""
     root, _ = site
     q = _start(root, max_depth=2, interval=1)
@@ -297,6 +298,7 @@ def test_crawl_stop_via_job_flag_keeps_state_and_resume_continues(site, monkeypa
 
 
 def test_crawl_cancel_via_job_marks_queue_cancelled(site, monkeypatch):
+    monkeypatch.setattr(crawl_run.jobs, "is_shutting_down", lambda: False)      # 別の試験が残したサーバー停止の印で「停止」扱いにならないように（全体の実行で揺れた）
     root, _ = site
     q = _start(root, interval=1)
 
