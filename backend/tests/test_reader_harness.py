@@ -418,3 +418,38 @@ def test_edits_without_a_matching_figure_are_kept_in_the_meta_and_reported(tmp_p
     from app.knowledge import documents
 
     assert documents.get_document(ref)["meta"]["reader"]["orphan_edits"][0]["id"] == "g9_1"
+
+
+def _axis_overlap_page(thick: float = 2.5) -> str:
+    """黒の細いグリッドの上で、(1) 枠の下辺（0 の軸）の上を走って x=4 で立ち上がる黒い線、(2) グリッド線（y=60）の上を走る黒い線。
+    704F 図 14 の不足電圧の 0 V の区間（枠に重なって読み取りから抜けた）型。2 本は交差しない。"""
+    ops = _text(100, 250, 11, "FIGURE 4. Axis overlap.") + "0 g 0 G 0.5 w\n"
+    for i in range(6):
+        ops += f"{100 + i * 60} 300 m {100 + i * 60} 500 l S\\n".replace("\\n", "\n")
+    for j in range(6):
+        ops += f"100 {300 + j * 40} m 400 {300 + j * 40} l S\n"
+    ops += "1 w\n100 300 300 200 re S\n"
+    for i, label in enumerate(["0", "2", "4", "6", "8", "10"]):
+        ops += _text(100 + i * 60 - 2.8 * len(label), 285, 10, label)
+    for j in range(6):
+        ops += _text(92 - 5.6 * len(str(j * 20)), 297 + j * 40, 10, str(j * 20))
+    ops += f"0 G {thick} w\n100 300 m 220 300 l 220 460 l 400 460 l S\n"            # 軸の上 → x=4 で立ち上がる（y 80）
+    ops += f"280 420 m 400 420 l S\n"                                               # グリッド線（y=60）の上の平らな線（x 6〜10）
+    return ops
+
+
+@pytest.mark.parametrize("method", ["vector", "raster"])
+def test_lines_riding_the_axis_frame_and_gridlines_are_not_lost(tmp_path, method):
+    """線が軸の枠・グリッドに重なる区間を取りこぼさない（利用者 2026-12-02「図 14 の不足電圧の 0 V の部分が抜けていた」）。
+    ベクターは描画命令の線のパスを枠・グリッドと分けて取る。画素は枠に重なる区間を、両端が枠の上で連続しているときに補い「未確認」の印を付ける。"""
+    path = _write(tmp_path, _axis_overlap_page())
+    spec = {"title": "", "x_axis": {"name": "", "unit": "", "scale": "linear"}, "y_axis": {"name": "", "unit": "", "scale": "linear"},
+            "curves": [{"name": "step", "color": "black", "style": ""}, {"name": "flat", "color": "black", "style": ""}], "notes": ""}
+    got = asyncio.run(rg.read_page(path, {"page": 1, "label": "図4", "caption": "", "bbox": None}, "", vlm_ok=False, only=method, spec=spec))
+    assert got is not None and got["method"] == method
+    step = np.array(got["curves"][0]["points"])
+    flat = np.array(got["curves"][1]["points"])
+    assert step[:, 0].min() < 0.2 and abs(step[step[:, 0] < 3, 1]).max() < 2            # 0〜3 の軸の上の区間（y=0）が取れている
+    assert abs(step[:, 1].max() - 80) < 3 and flat[:, 0].min() < 6.3 and abs(flat[:, 1] - 60).max() < 3
+    if method == "raster":
+        assert got["curves"][0]["status"].count("g") > 0                                 # 補った区間は未確認の印

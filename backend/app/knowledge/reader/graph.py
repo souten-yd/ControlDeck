@@ -214,7 +214,17 @@ def _m_vector(ctx: dict):
     found = {i: c for i, c in found.items() if _spread(c, ctx["cal"]) >= 0.25 * width}
     if not found:
         return None
-    return _scored(ctx, found, "ベクターの描画命令から直接")
+    # 照合: 画素で見た曲線の x の広がりより、パスから取れた広がりが大きく足りなければ、パスが途切れている（一部の線しか取れていない）ので使わない
+    try:
+        pix = dg.raster_curves(ctx["img"], ctx["cal"], _ctx_curves(ctx), samples=ctx["samples"])
+    except Exception:  # noqa: BLE001 - 照合は補助
+        pix = {}
+    for i, c in found.items():
+        if i in pix and _spread(pix[i], ctx["cal"]) - _spread(c, ctx["cal"]) > 0.15 * width:
+            return None
+    if len(found) < len(pix):
+        return None
+    return _scored(ctx, found, "ベクターの描画命令から直接（画素の追跡と広がりを照合）")
 
 
 def _m_raster(ctx: dict):

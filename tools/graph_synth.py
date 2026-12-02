@@ -82,6 +82,38 @@ def main(out: Path, n: int = 24):
         plt.close(fig)
         index.append({"name": name, "xlog": xlog, "ylog": ylog, "ncurve": ncurve, "grid": grid, "raster_curves": raster_curves,
                       "x_range": [x0, x1], "y_range": [y0, y1], "curves": truth})
+    # 軸の枠に重なって走る線・グリッドに重なる線（704F 図 14 の不足電圧の 0 V の区間型）。黒い曲線＋黒いグリッド。
+    for j in range(8):
+        i = n + j
+        xlog, ylog = [(False, False), (True, False), (False, True), (True, True)][j % 4]
+        raster_curves = j >= 4
+        (x0, x1, y0, y1), _ = funcs(rng, xlog, ylog)
+        fig, ax = plt.subplots(figsize=(6.5, 4.2), dpi=200)
+        xs = np.logspace(0, 3, 4000) if xlog else np.linspace(x0, x1, 4000)
+        cut = 10 ** 1.5 if xlog else 0.35 * (x1 - x0)
+        high = 10 ** 2.2 if ylog else 0.85 * (y1 - y0)
+        mid = 10 ** 1.0 if ylog else 0.6 * (y1 - y0)       # グリッド線の上
+        lo = np.where(xs < cut, y0, high)                         # 枠の下辺（軸）の上を走り、cut で立ち上がる
+        flat = np.where(xs > cut * 1.3, mid, np.nan)          # 立ち上がりと交差しない（同色の交差は分けられない）。グリッドの上を走る
+        for ys, name in ((lo, "軸の上の段差"), (flat, "グリッドの上の線")):
+            ax.plot(xs, ys, color="#000000", linewidth=1.8, rasterized=raster_curves)
+        ax.set_xscale("log" if xlog else "linear")
+        ax.set_yscale("log" if ylog else "linear")
+        from matplotlib.ticker import ScalarFormatter
+        for axis in (ax.xaxis, ax.yaxis):
+            axis.set_major_formatter(ScalarFormatter())        # 軸の種類を決めた後に付ける（先だと対数軸で上書きされ 10^3 の数式になる）
+        ax.set_xlim(x0, x1)
+        ax.set_ylim(y0, y1)
+        ax.grid(True, which="major", color="#000000", linewidth=0.6)
+        ax.set_xlabel("Time (s)")
+        ax.set_ylabel("Level (V)")
+        name = f"ax{j + 1:02d}"
+        fig.savefig(out / f"{name}.pdf", dpi=200)
+        plt.close(fig)
+        index.append({"name": name, "xlog": xlog, "ylog": ylog, "ncurve": 2, "grid": True, "raster_curves": raster_curves, "overlap": True,
+                      "x_range": [x0, x1], "y_range": [y0, y1],
+                      "curves": [{"name": "軸の上の段差", "color": "black", "x": xs.tolist(), "y": lo.tolist(), "kind": "step"},
+                                 {"name": "グリッドの上の線", "color": "black", "x": xs[xs > cut * 1.3].tolist(), "y": flat[xs > cut * 1.3].tolist(), "kind": "line"}]})
     (out / "index.json").write_text(json.dumps(index))
     print(len(index), "graphs ->", out)
 
