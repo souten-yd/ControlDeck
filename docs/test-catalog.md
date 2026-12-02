@@ -3,8 +3,8 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 366 ファイル、3992 テスト（目的の未記入 7 ファイル）
-- E2E: 173 spec、428 テスト
+- backend: 366 ファイル、3993 テスト（目的の未記入 7 ファイル）
+- E2E: 174 spec、431 テスト
 
 ## backend（backend/tests）
 
@@ -2509,6 +2509,7 @@
 - `test_filters_facets_and_paging`
 - `test_search_goes_through_document_search_and_narrows`
 - `test_api_validates_and_returns_the_contract_shape`
+- `test_same_publication_is_one_row_but_documents_stay_separate` — 同じ公報の 2 つの文書（公開のページと、利用者が入れた PDF）は、一覧で 1 件にまとまる。
 - `test_requires_login`
 - `test_ten_thousand_documents_list_fast`
 
@@ -6357,7 +6358,7 @@
 
 ### frontend/e2e/knowledge-essence-cross.spec.ts
 
-目的: 知識の横断（K2）: Knowledge の「知識の横断」タブ。 目的: - 検索の欄と種類の絞り込みで、承認済みの知識エッセンスを横断して探せること。 結果のカードには文献の題名（押すと文献の画面が開く）・種類・要約・引用（折りたたみ）・ 承認の日時が出ること。 - 「比較に加える」で別の文献 2〜3 件を選び、「比較する」で種類ごとの表が見えること。 比較は並べて見せるだけ（AI の判断は足さないことが画面にも書いてある）。 - ページ送り（next_cursor があるとき「もっと見る」）で続きが取れること。 - 何も見つからないとき、文献の画面で知識を抽出・承認するよう案内すること。 - 1280 と 320 で横に崩れず（比較の表は横スクロール）、ライト・ダークで撮影すること。 根拠: 2026-11-21 利用者「PatentBuddy の開いている PR は閉じてよい。開発した内容を ControlDeck にルールに従って反映して」（K2 の作り直し。docs/HANDOFF-knowledge-platform.md の K2 の行。backend は cross.py として main 済み）。検証用インスタンスには文献も承認済みの 知識も無いので、API は page.route で差し替えて確かめる（本物の LLM は呼ばない）。 */ ---- 差し替える応答（本物の形: backend/app/knowledge/cross.py の search・compare） ----
+目的: 知識の横断（K2）: Knowledge の「探す」の種類「知識」と、比べる台。 2026-12-02 の整理で「知識の横断」タブは無くなり、検索は「探す」の 1 つの窓、比較は結果の「比べる台」になった （利用者「機能被ってるのあるんじゃないか。整理して」）。古い URL（?tab=cross）は種類「知識」へ移る。 目的: - 検索の欄と種類の絞り込みで、承認済みの知識エッセンスを横断して探せること。 結果のカードには文献の題名（押すと文献の画面が開く）・種類・要約・引用（折りたたみ）・ 承認の日時が出ること。 - 「比較に加える」で別の文献 2〜3 件を選び、「比較する」で種類ごとの表が見えること。 比較は並べて見せるだけ（AI の判断は足さないことが画面にも書いてある）。 - ページ送り（next_cursor があるとき「もっと見る」）で続きが取れること。 - 何も見つからないとき、文献の画面で知識を抽出・承認するよう案内すること。 - 1280 と 320 で横に崩れず（比較の表は横スクロール）、ライト・ダークで撮影すること。 根拠: 2026-11-21 利用者「PatentBuddy の開いている PR は閉じてよい。開発した内容を ControlDeck にルールに従って反映して」（K2 の作り直し。docs/HANDOFF-knowledge-platform.md の K2 の行。backend は cross.py として main 済み）。検証用インスタンスには文献も承認済みの 知識も無いので、API は page.route で差し替えて確かめる（本物の LLM は呼ばない）。 */ ---- 差し替える応答（本物の形: backend/app/knowledge/cross.py の search・compare） ----
 
 - Knowledge: 知識の横断で探して種類ごとに比較する（${width}px）
 - Knowledge: 知識の横断で何も見つからないときは案内する（${width}px）
@@ -6373,7 +6374,7 @@
 
 ### frontend/e2e/knowledge-library.spec.ts
 
-目的: Knowledge › 資料の管理: 分類ごとの文書の一覧・絞り込み・検索・文書の詳細（要約・書誌のカード・見比べ・図と表）。 目的: 最初に特許の一覧が出て、大分類（A〜H）・出願人・検索語で絞れること。規格は発行元で絞れること。検索窓は全分類を またぎ、候補に分類の札と当たった所が出て、番号の一致は Enter でそのまま開くこと。詳細は要約と「課題・解決手段・効果・ 独立請求項・書誌」（規格は適用範囲・版・状態）をカードで見せ、データの無い項目は出さず、元の PDF のページと軽量な原本を 並べて（320px は上下）拡大でき、図と表の一覧が出ること。座標・出どころなどの細かい情報はエキスパートのときだけ出ること。 PC 幅と 320px・ライトとダークで横にはみ出さないこと。データが無いときの見せ方が崩れないこと。 評価: 一覧と詳細の応答を meta の約束の形（2026-12-02）で差し替えて画面を確かめる（差し替えは API と同じ絞り込みをする）。 最後に、差し替えなしで検証用インスタンスの見本データ（架空の公報）が本物の API から一覧に出ることを確かめる。 評価用: LIBRARY_PHOTO_DIR（と LIBRARY_SEED に取り込みの script）を渡したとき、本物の API で画面を撮る。 対象: feature:knowledge, api:GET /api/v1/knowledge/documents, file:frontend/src/features/knowledge/library/Library.tsx 根拠: 2026-12-02 利用者「Knowledge の資料の管理を大改修して、分類ごとにデータ閲覧ができるようにして。初めには、特許公報の 取得データ加工後の一覧を出して。検索をかけると絞れるように。特許でも大分類を選択できるように。既存文書の検索をやりやすく」 「左が元の PDF・右が軽くして組み直したものを観覧できないか」「両者（特許・規格）とも要約をつけてほしい」。 */
+目的: Knowledge › 資料（旧「資料の管理」）: 分類ごとの文書の一覧・絞り込み・文書の詳細（要約・書誌のカード・見比べ・図と表）。 目的: 最初に特許の一覧が出て、大分類（A〜H）・出願人・絞り込みの言葉で絞れること。規格は発行元で絞れること。絞り込みの欄は 一覧を絞るだけで（候補の先出しは無い。言葉で探す窓は「探す」だけ。2026-12-02 の整理）、言葉を持って「探す」へ移れること。 同じ公報の文書（公開のページと手元の PDF）は 1 行にまとまり、詳細で両方の出どころが見えること。詳細は要約と「課題・解決手段・効果・ 独立請求項・書誌」（規格は適用範囲・版・状態）をカードで見せ、データの無い項目は出さず、元の PDF のページと軽量な原本を 並べて（320px は上下）拡大でき、図と表の一覧が出ること。座標・出どころなどの細かい情報はエキスパートのときだけ出ること。 PC 幅と 320px・ライトとダークで横にはみ出さないこと。データが無いときの見せ方が崩れないこと。 評価: 一覧と詳細の応答を meta の約束の形（2026-12-02）で差し替えて画面を確かめる（差し替えは API と同じ絞り込みをする）。 最後に、差し替えなしで検証用インスタンスの見本データ（架空の公報）が本物の API から一覧に出ることを確かめる。 評価用: LIBRARY_PHOTO_DIR（と LIBRARY_SEED に取り込みの script）を渡したとき、本物の API で画面を撮る。 対象: feature:knowledge, api:GET /api/v1/knowledge/documents, file:frontend/src/features/knowledge/library/Library.tsx 根拠: 2026-12-02 利用者「Knowledge の資料の管理を大改修して、分類ごとにデータ閲覧ができるようにして。初めには、特許公報の 取得データ加工後の一覧を出して。検索をかけると絞れるように。特許でも大分類を選択できるように。既存文書の検索をやりやすく」 「左が元の PDF・右が軽くして組み直したものを観覧できないか」「両者（特許・規格）とも要約をつけてほしい」。 */
 
 - 資料の管理: 特許の一覧を大分類と検索語で絞り、番号で直接開く（${width}px・${scheme}）
 - 資料の管理: 規格の一覧を発行元で絞る（${width}px）
@@ -6396,11 +6397,19 @@
 - 文書: 構造が未取得なら、編集権限で『取り出して見比べる』の入口が出て、押すと見比べが現れる
 - 評価用: 本物の特許・規格の応答で見比べの画面を撮る
 
+### frontend/e2e/knowledge-search.spec.ts
+
+目的: Knowledge › 探す: 何も探していないときの入口・探している間・結果・0 件・エラーの見せ方。タブは「探す」と「資料」の 2 つ。 2026-12-02 の整理（利用者「さがす、知識の管理とか規格とか特許とかあるけど機能被ってるのあるんじゃないか。整理して」）: 4 タブ（探す・知識の横断・資料の管理・規格）→ 2 タブ。言葉で探す窓は「探す」だけで、知識（旧「知識の横断」）も同じ窓の種類の 1 つ。 規格の登録は「資料 → 規格」の ＋。古い URL（?tab=cross・?tab=standards・?tab=collections）は新しい場所へ移る。 同じ公報の 2 つの文書（公開のページと手元の PDF）は「資料」の一覧で 1 行（本物の API の確かめは backend の test_knowledge_library.py）。 知識の比べる台は knowledge-essence-cross.spec.ts、規格の登録は knowledge.spec.ts が本物の API で見ている。 目的: 何も探していないときに「何も無い画面」にならず、入口（例の問い・分野ごとの件数・新しく入った資料・最近の検索）が 出ること。例の問いを押すとその言葉で探すこと（番号は手元に実在する番号へ差し替わる）。種類のタブに当たった件数が出て、 結果に種類ごとの要点（特許: 番号・出願人・要約／規格: 発行元・番号・版・状態／ニュース）と、当たった所の抜粋の強調が出ること。 探している間・0 件・エラーがそれぞれ別の表示になること。検索のボタンが窓の中に収まり、周りと同じ高さであること （大きな丸いボタンにしない）。390・320・1280px、ライトとダークで横にはみ出さないこと。 評価: 資料の一覧（GET /knowledge/documents）と検索（POST /knowledge/find）の応答を約束の形で差し替えて画面を確かめる。 本物の検索を通す道は knowledge.spec.ts（規格を登録して番号で探す）が見ている。 評価用: KSEARCH_PHOTO_DIR を渡したとき、各状態の写真をそこへ撮る。 対象: feature:knowledge, api:POST /api/v1/knowledge/find, api:GET /api/v1/knowledge/documents, file:frontend/src/features/knowledge/search/SearchHome.tsx, file:frontend/src/api/searchApi.ts 根拠: 2026-12-02 利用者（iPhone の写真）「なんかレイアウトが杜撰。いい感じに見直して」「この状態だと、何も出てこないのが おかしいように見える」「丸がデカすぎ」。 */
+
+- Knowledge の探す: 入口 → 例の問いで探す → 種類ごとの結果（${width}px・${scheme}）
+- Knowledge の探す: 探している間・0 件・エラー・資料の無い端末・エキスパート
+- Knowledge の 2 タブ: 知識も同じ窓・古い URL の移り先・資料の一覧（${width}px・${scheme}）
+
 ### frontend/e2e/knowledge.spec.ts
 
-目的: Knowledge: 探す・資料・規格のタブ。規格は入手経路から保存・AI 利用の判定を見せ、購入品は番号と題名だけで登録する。 「資料の管理」の「作り直し」は、実行する前に何を何件作り直すかを見せる。 根拠: 2026-11-21 利用者「規格検索の RAG」「利用者が知らなくていい情報は隠し、必要なら開けるように」、同日 R3-2（ナレッジの作り直し）。 */
+目的: Knowledge: タブは「探す」と「資料」の 2 つ。規格は「資料」の規格の分類の ＋ から登録し、入手経路から保存・AI 利用の判定を見せ、 購入品は番号と題名だけで登録する。「資料」の「取り込みと設定」の「作り直し」は、実行する前に何を何件作り直すかを見せる。 根拠: 2026-11-21 利用者「規格検索の RAG」「利用者が知らなくていい情報は隠し、必要なら開けるように」、同日 R3-2（ナレッジの作り直し）。 2026-12-02 利用者「さがす、知識の管理とか規格とか特許とかあるけど機能被ってるのあるんじゃないか。整理して」（4 タブ → 2 タブ・「規格」タブは資料へ）。 */
 
-- Knowledge: 規格を登録して番号で探す（${width}px）
+- Knowledge: 規格を資料の ＋ から登録して、一覧と「探す」で見つける（${width}px）
 - Knowledge: 審査基準のコレクションを作る（詳細設定は既定で隠す）
 
 ### frontend/e2e/live-off-banner.spec.ts
@@ -7006,7 +7015,7 @@
 
 ### frontend/e2e/web-crawl.spec.ts
 
-目的: Web 収集 W3（サイトの巡回）: Knowledge › 資料の管理 の「サイトを巡回して集める」。 目的: - 既定（エキスパート切）は URL と「始める」、一覧の状態・件数・止める/再開/取り消しだけ。上限の数値・要求数は出さない。 - 巡回を始めると POST /web-collector/crawls が呼ばれ、動いている巡回には「止める」、止まった（サイトに止められた）巡回には理由と「再開」が出る。 - エキスパートを入れると上限（ページ数・深さ・間隔）の入力と、使った要求数・容量・時間が出る。 - 320px・1280px で横に崩れない。ライト・ダークで撮る。 根拠: docs/PLAN-web-collector.md W3、AGENTS.md の UI ルール（不要な表示は隠しエキスパートで開く）。 通信を伴うので API は page.route で差し替える（検証用インスタンスから外のサイトへは出ない）。 */
+目的: Web 収集 W3（サイトの巡回）: Knowledge › 資料 の「サイトを巡回して集める」。 目的: - 既定（エキスパート切）は URL と「始める」、一覧の状態・件数・止める/再開/取り消しだけ。上限の数値・要求数は出さない。 - 巡回を始めると POST /web-collector/crawls が呼ばれ、動いている巡回には「止める」、止まった（サイトに止められた）巡回には理由と「再開」が出る。 - エキスパートを入れると上限（ページ数・深さ・間隔）の入力と、使った要求数・容量・時間が出る。 - 320px・1280px で横に崩れない。ライト・ダークで撮る。 根拠: docs/PLAN-web-collector.md W3、AGENTS.md の UI ルール（不要な表示は隠しエキスパートで開く）。 通信を伴うので API は page.route で差し替える（検証用インスタンスから外のサイトへは出ない）。 */
 
 - 巡回: 始める・止める・再開、既定とエキスパート（${width}px ${scheme}）
 
@@ -7127,7 +7136,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 539・試験 4420・目的の未記入 2（ラベル無しの従来の説明 167・対象を書いていない 382）
+- 試験ファイル 540・試験 4424・目的の未記入 2（ラベル無しの従来の説明 167・対象を書いていない 382）
 - 対象が消えた試験（統廃合の候補）: 8 件
 
   - `backend/tests/test_commander_teams.py`: `api:GET /commander/teams`（api の一覧に無い（消えた・改名した））
@@ -7155,7 +7164,7 @@
 | `files` | 2 | 5 |
 | `github` | 0 | 1 |
 | `hardware-tuning` | 1 | 6 |
-| `knowledge` | 3 | 45 |
+| `knowledge` | 4 | 45 |
 | `llm-gateway` | 3 | 6 |
 | `logs` | 2 | 0 |
 | `memory` | 0 | 0 |
@@ -7189,7 +7198,7 @@
 - 0.50 `backend/tests/test_news.py` ↔ `backend/tests/test_news_channels.py`（目的が近い 0.45 / 同じ機能（推定）: feature:news）
 - 0.50 `frontend/e2e/workflow-durable-cache.spec.ts` ↔ `frontend/e2e/workflow-durable-queue.spec.ts`（目的が近い 0.35 / 同じ対象: feature:workflows）
 - 0.50 `backend/tests/test_knowledge_links.py` ↔ `backend/tests/test_knowledge_map.py`（目的が近い 0.45 / 同じ機能（推定）: feature:knowledge）
-- 0.47 `frontend/e2e/knowledge-essence-cross.spec.ts` ↔ `frontend/e2e/knowledge-map.spec.ts`（目的が近い 0.42 / 同じ機能（推定）: feature:knowledge）
 - 0.47 `frontend/e2e/knowledge-essence.spec.ts` ↔ `frontend/e2e/knowledge-map.spec.ts`（目的が近い 0.41 / 同じ機能（推定）: feature:knowledge）
 - 0.46 `backend/tests/test_workflow_resilience.py` ↔ `frontend/e2e/workflow-resilience.spec.ts`（目的が近い 0.31 / 同じ対象: feature:workflows）
+- 0.46 `frontend/e2e/workflow-durable-queue.spec.ts` ↔ `frontend/e2e/workflow-durable-state.spec.ts`（目的が近い 0.31 / 同じ対象: feature:workflows）
 
