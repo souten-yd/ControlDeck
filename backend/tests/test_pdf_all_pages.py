@@ -332,7 +332,8 @@ def test_refine_job_is_idempotent_and_never_sends_blocked_documents(tmp_path, mo
     asked = []
 
     async def vlm(prompt, png, job=None, *, max_tokens=2048):
-        asked.append(1)
+        if prompt == pdf_tables.TABLE_PROMPT:          # 表の読み直しだけを数える（読み直しの Job は図の説明も付ける・2026-12-02）
+            asked.append(1)
         rows = [["Parameter", "Limit"], ["V 28.0", "1"], ["Ripple", "2.0 V"]]
         return json.dumps({"title": "Table 5", "rows": rows}), "vlm-test"
 

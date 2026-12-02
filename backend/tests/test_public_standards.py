@@ -136,3 +136,14 @@ def test_register_does_not_refuse_long_documents():
 
     assert not hasattr(public_standards, "MAX_PAGES")
     assert "取り込みの上限を超えます" not in inspect.getsource(public_standards.register_doc)
+
+
+def test_public_standards_describe_figures_with_local_vlm():
+    """利用者（2026-12-02）「公開規格は VLM 有効にして」。登録の段と表の読み直しの Job で図の説明（手元の VLM）を切らない。
+    VLM に渡すかの最後の判定は従来どおり（登録は ingest の embed_allowed、読み直しは vlm_permitted_doc で blocked を飛ばす）。"""
+    import inspect
+
+    from app.knowledge import public_standards, table_refine
+
+    assert "describe_figures=True" in inspect.getsource(public_standards.register_doc)
+    assert "_reingest(ref, True" in inspect.getsource(table_refine.run_job)
