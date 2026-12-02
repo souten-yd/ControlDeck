@@ -29,6 +29,10 @@ commander:
     encoding="utf-8",
 )
 os.environ["CONTROL_DECK_CONFIG"] = str(_config)
+# 全体の試験は session の TestClient（lifespan）を 1 本持ち続ける。機械全体に効く常駐（maintenance_loop は起動の 300 秒後に
+# 特許の期限の通知 tick・DB の掃除・一時置き場の掃除を走らせる、ほか fan・自動更新・モデルの自動起動）は、
+# 試験の途中で共有の状態を書き換え、全体の中だけ揺れる原因になる（台帳 #40・#4 ほか）。試験では起こさない。
+os.environ.setdefault("CONTROL_DECK_NO_MACHINE_TASKS", "1")
 os.environ["CONTROL_DECK_NEWS_AUTO"] = "0"  # ニュースの定期取得は外へ通信するので試験では動かさない
 os.environ["CONTROL_DECK_DB_URL"] = f"sqlite:///{_tmp}/test.db"
 # 2026-11-28: 全 backend の生 tmux 呼出しを明示的な -L へ通す。
