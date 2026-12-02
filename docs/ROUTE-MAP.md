@@ -9,7 +9,7 @@
 
 ## 検証の結果（`./deck.sh route-verify`）
 
-- 検査 898 件: 合格 898・既知の不合格 0・新しい不合格 0
+- 検査 902 件: 合格 902・既知の不合格 0・新しい不合格 0
 - 守りなしのルート: `dev-test-run`
 
 | 検査 | 合格 | 既知の不合格 | 新しい不合格 |
@@ -21,7 +21,7 @@
 | `llm_call_is_mapped` | 14 | 0 | 0 |
 | `mcp_tool_exists` | 47 | 0 | 0 |
 | `notify_kind_exists` | 24 | 0 | 0 |
-| `owner_exists` | 402 | 0 | 0 |
+| `owner_exists` | 406 | 0 | 0 |
 
 ## 守りの印（guards）
 
@@ -389,7 +389,7 @@ flowchart LR
 |---|---|---|---|---|---|---|---|
 | `ext-flowapp-llm` | Workflow エンジン・Project Lab | 外部 LLM（OpenRouter ほか） | egress | 配布したフロー App の LLM ノード（利用者が設定した OpenAI 互換の接続先へ。ControlDeck の外で動く） | `ssrf_guard` | `backend/app/flow_app/bundle/flowapp/runner.py` | 出口は egress.guarded_client（PRIVATE_OK_POLICY）: 手元・LAN の推論サーバーは通し、クラウドのメタデータとリダイレクトは断つ。鍵は配布先の環境変数 FLOW_APP_LLM_API_KEY（ControlDeck の鍵は同梱しない） |
 | `ext-research-search` | Workflow エンジン・Project Lab | 公開インターネット（Web・学術・フォーラム） | egress | Web・学術・特許・市場の検索、ページの取得、フォーラム・Reddit の検索 | `confidential` `ssrf_guard` `approval` | `backend/app/workflows/research_tools.py`<br>`backend/app/workflows/external_search.py`<br>`backend/app/workflows/nodes.py`<br>`backend/app/workflows/research_keys.py` | ensure_external_allowed を通る。秘密の会話・オフライン調査では通信の前に止まる。Workflow の http.request・ダウンロード・webhook ノードも同じ出口（egress.guarded_client）: 内部のアドレス（ループバック・LAN・メタデータ）と、リダイレクトで内部へ向かう先を断つ。LAN の機器を呼ぶときだけ管理者が設定 egress.lan_allowed_hosts に宛先を書く（ノードの設定・LLM は広げられない） |
-| `ext-web-collector` | backend（FastAPI） | 公開インターネット（Web・学術・フォーラム） | egress | Web 収集（取得・ブラウザ・robots・データ API） | `confidential` `ssrf_guard` | `backend/app/web_collector/egress.py`<br>`backend/app/web_collector/browser.py`<br>`backend/app/web_collector/fetch.py`<br>`backend/app/web_collector/data_api.py`<br>`backend/app/web_collector/robots.py`<br>`backend/app/web_collector/patent_pages.py` | 出口（guarded_client）が内部アドレスを断つ。接続の直前に ensure_external_allowed。（2026-12-02: Google Patents の /patent/ ページは data_api の kind=google_patent として robots.txt を確かめ、同じサイトへ 10 秒以上あけて取り、専用の取り出し patent_pages で書誌・請求項・明細書・引用・ファミリー・法的事象にする。検索画面・内部の検索 API は robots.txt が禁じるので取らない。J-PlatPat・Espacenet・PATENTSCOPE・FreePatentsOnline は規約か 403 で自動取得を断るので取らない） |
+| `ext-web-collector` | backend（FastAPI） | 公開インターネット（Web・学術・フォーラム） | egress | Web 収集（取得・ブラウザ・robots・データ API） | `confidential` `ssrf_guard` | `backend/app/web_collector/egress.py`<br>`backend/app/web_collector/browser.py`<br>`backend/app/web_collector/fetch.py`<br>`backend/app/web_collector/data_api.py`<br>`backend/app/web_collector/robots.py`<br>`backend/app/web_collector/patent_pages.py`<br>`backend/app/web_collector/crawl.py`<br>`backend/app/web_collector/crawl_http.py`<br>`backend/app/web_collector/crawl_run.py`<br>`backend/app/web_collector/router.py` | 出口（guarded_client）が内部アドレスを断つ。接続の直前に ensure_external_allowed。（2026-12-02 W3 サイトの巡回: 通信は crawl_http だけ・egress の guarded_client を通る。始める入口は /api/v1/web-collector/crawls（workflows.edit・監査）で、同じ origin だけ（リダイレクトも・外へのリンクは候補にも入れない）・robots.txt（Protego、無ければ既存の解析）と Crawl-delay を守り・ドメインごとに間隔（既定 2 秒以上）をあけ・200 ページ・深さ 3・400 要求・250 MiB・1 時間の上限（再開をまたいで SQLite に累計）。429・503・Retry-After・CAPTCHA は回避せず止めて再開の時刻を残し、停止・再開・取り消しは Job 基盤（jobs.stop / resume_stopped / cancel_visible_job）と同じ道。取れた本文は crawl_pages に置くだけで、ナレッジへは自動で入れない）（2026-12-02: Google Patents の /patent/ ページは data_api の kind=google_patent として robots.txt を確かめ、同じサイトへ 10 秒以上あけて取り、専用の取り出し patent_pages で書誌・請求項・明細書・引用・ファミリー・法的事象にする。検索画面・内部の検索 API は robots.txt が禁じるので取らない。J-PlatPat・Espacenet・PATENTSCOPE・FreePatentsOnline は規約か 403 で自動取得を断るので取らない） |
 | `ext-github-research` | Workflow エンジン・Project Lab | GitHub | egress | GitHub の調査（リポジトリ・Issue の検索） | `confidential` `ssrf_guard` | `backend/app/workflows/github_research.py` |  |
 | `ext-hf-search` | モデル管理 | Hugging Face | egress | Hugging Face のモデル検索（Ollama 画面の検索も hf.search_models へ寄せた） | `confidential` `ssrf_guard` | `backend/app/models_mgmt/hf_search.py`<br>`backend/app/models_mgmt/hf.py`<br>`backend/app/models_mgmt/ollama.py` | 出口は hf._client(follow=True) = egress.pinned_client（HF のホストの中だけ・次のページの URL もリダイレクトも。トークンを別のホストへ送らない）。以前は素の httpx（follow_redirects=True） |
 | `ext-hf-catalog-details` | モデル管理 | Hugging Face | egress | Models の目録のカードを開いたときに、量子化ごとのファイルの大きさを読む（24 時間覚える） | `confidential` `ssrf_guard` | `backend/app/models_mgmt/catalog_details.py`<br>`backend/app/models_mgmt/hf.py` | 出口は hf（guarded transport）。秘密の会話・オフライン調査では止まる |

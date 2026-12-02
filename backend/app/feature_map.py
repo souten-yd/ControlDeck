@@ -189,8 +189,9 @@ FEATURES: tuple[Feature, ...] = (
        code=[_B + "main.py", _B + "server.py", _B + "bootstrap.py", _B + "cli.py", _B + "config.py", _B + "http_tls.py", _B + "jsonfile.py", _B + "websocket_tasks.py", _B + "__init__.py",
              _B + "models/**", _B + "schemas/__init__.py", _B + "schemas/terminal_automation.py", _B + "schemas/commander.py", _B + "schemas/project_lab.py"],
        docs=["architecture.md", "implementation-plan.md", "PLAN-integrated-knowledge.md", "HANDOFF-ai-commander.md", "research-model-catalog-*.md", "research-models-*.md"]),
-    _f("web-egress", "外への取得（Web 収集）", "core", "外への HTTP の関所（egress・SSRF の守り）と Web の取得・抽出",
-       code=[_B + "web_collector/**"], docs=["PLAN-web-collector.md", "HANDOFF-web-collector.md", "research-web-collector.md"],
+    _f("web-egress", "外への取得（Web 収集）", "core", "外への HTTP の関所（egress・SSRF の守り）と Web の取得・抽出・サイトの巡回",
+       api=["/web-collector"],
+       code=[_B + "web_collector/**", _F + "api/webCollector.ts", _F + "features/knowledge/CrawlPanel.tsx"], docs=["PLAN-web-collector.md", "HANDOFF-web-collector.md", "research-web-collector.md"],
        addons=["web-*", "searxng", "playwright-browsers", "system-ocr"]),
 )
 

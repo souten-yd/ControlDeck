@@ -10,12 +10,20 @@
 | 調査・計画・引き継ぎ資料 | ☑ | W1 の PR に同梱 |
 | W1 共通の取得・抽出・SSRF・機能と拡張・JPO | ☑ v0.108 で本番に適用・評価済み | #504 |
 | W2 ブラウザ（中継プロキシ） | ☑ 実装・試験済み（2026-11-26、ブランチ feat/web-collector-w2。マージ・本番評価は司令塔のレビュー後） | — |
-| W3 巡回 | ☐ | — |
+| W3 巡回（キュー・sitemap・RSS・robots・間隔・停止と再開・上限・API・Knowledge の画面） | ☑ 実装・試験済み（2026-12-02、ブランチ feat/web-collector-w3。マージ・本番評価は司令塔のレビュー後。ナレッジへの明示の登録は未） | — |
 | P1 Patent の調査 | ☐ | — |
 | AI アシスタントのサイト指定の調査・依頼の理解・日付の確認（`research_tools.py`・`research_intent.py`・`research_time.py`） | ☑ 2026-11-22（実機評価済み・Reddit は取得制限あり） | — |
 
 ## 1b. Codex の PR の扱い（2026-11-26）
 W3 は Codex の #638（発見・SQLite の待ち行列）と #640（巡回の HTTP 境界）を土台に仕上げる（Jobs・画面・ナレッジへの明示の登録が残り）。表の行と列（#639・#646）は、使う所（測定の取り込みなど）ができたら入れる。採否の理由は implementation-status の 2026-11-26。
+
+## W3 の仕上げ（2026-12-02）
+
+- 下書き（W3a=`crawl.py`、W3b=`crawl_http.py`・`crawl_robots_worker.py`）を今の main に合わせて取り込み直した。ポート許可を Policy.ports に連動（試験の模擬サーバー用）、job ごとの上限・使用量・状態を DB に持たせ、sitemap の子は同じ深さ、Sitemap 行・RSS 自動発見・Atom を足した。
+- `crawl_http.py`: robots の解析は専用 venv の Protego、未導入なら既存の `robots.allowed`＋Crawl-delay の読み取り（下書きは全拒否だった）。429/503/Retry-After/CAPTCHA は crawl 全体を止めて再開してよい時刻を保存、401/403 は 3 回続けたら止める。間隔は interval（既定 2 秒以上・Crawl-delay が長ければそれ・30 秒超は巡回しない）。要求数・容量・経過時間は再開をまたいで累計。
+- `crawl_run.py`: Job 基盤（kind `web.crawl`、再起動後の自動再開に対応）。再開の記録は crawl_id だけで、状態は SQLite（`data/web_collector/crawl.sqlite3`）。停止は途中のまま残し、再開で走っていた行を待ちへ戻す。取り消しはキューを終える。
+- API `/api/v1/web-collector/crawls`（始める・一覧・詳細・pages・stop・resume・cancel。始める/止めるは workflows.edit・監査）。画面は Knowledge › 資料の管理の「サイトを巡回して集める」（既定は閉じる・上限と使用量はエキスパート）。
+- 未了: 取れた本文のナレッジへの明示の登録、ブラウザ（W2）への切り替え、ドメインをまたぐ同時数。
 
 ## 2. W1 で作ったもの
 

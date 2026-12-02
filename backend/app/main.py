@@ -364,6 +364,7 @@ from app.display_power.router import router as display_power_router  # noqa: E40
 from app.gitrepos.router import router as gitrepos_router  # noqa: E402
 from app.workflows.knowledge_router import router as knowledge_router  # noqa: E402
 from app.patents.router import router as patents_router  # noqa: E402
+from app.web_collector.router import router as web_collector_router  # noqa: E402
 from app.knowledge.router import router as knowledge_v2_router  # noqa: E402
 from app.settings_keys import router as settings_keys_router  # noqa: E402
 from app.memory.router import router as memory_router  # noqa: E402
@@ -431,6 +432,7 @@ app.include_router(gitrepos_router, prefix=API)
 app.include_router(llm_gateway_router, prefix=API)
 app.include_router(knowledge_router, prefix=API)
 app.include_router(patents_router, prefix=API)
+app.include_router(web_collector_router, prefix=API)
 app.include_router(knowledge_v2_router, prefix=API)
 app.include_router(settings_keys_router, prefix=API)
 app.include_router(memory_router, prefix=API)
