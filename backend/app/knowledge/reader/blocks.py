@@ -247,3 +247,88 @@ def preview(ref: str, block_id: str, version_id: str | None = None) -> dict:
     return {"block_id": block_id, "kind": _kind(block), "page": _find(layout, block_id)[0]["n"], "shown": shape(current),
             "original_rows": block.get("rows") if block["t"] == "table" else None, "candidate": shape(ver["result"]) if ver else None,
             **summary(block)}
+
+
+# ---------------------------------------------------------------- 読み直し（取り込み直し）をまたぐ手の直しの引き継ぎ
+
+def _iou(a: list[float] | None, b: list[float] | None) -> float:
+    if not a or not b:
+        return 0.0
+    w = min(a[2], b[2]) - max(a[0], b[0])
+    h = min(a[3], b[3]) - max(a[1], b[1])
+    if w <= 0 or h <= 0:
+        return 0.0
+    inter = w * h
+    return inter / ((a[2] - a[0]) * (a[3] - a[1]) + (b[2] - b[0]) * (b[3] - b[1]) - inter)
+
+
+def collect_edits(ref: str) -> list[dict]:
+    """読み直しの前に、手の直し（版の履歴・採った版・崩れているの印）が付いた図表を退避する。無ければ空。"""
+    got = docview.load_layout(ref)
+    if got is None:
+        return []
+    out = []
+    for p in got[0]["pages"]:
+        for b in p["blocks"]:
+            if b["t"] in ("table", "graph") and (len(b.get("versions") or []) > 1 or b.get("flagged_methods")):
+                out.append({"page": p["n"], "kind": _kind(b), "label": b.get("item_label") or "", "bbox": b.get("bbox"), "id": b["id"],
+                            "versions": b.get("versions") or [], "current": b.get("current"), "flagged": list(b.get("flagged_methods") or [])})
+    return out
+
+
+def _match(layout: dict, e: dict, taken: set[str]) -> tuple[dict, dict] | None:
+    """同じ図表: 図の番号（FIGURE N）が同じ → 無ければ同じページで配置の重なりが最も大きい（0.3 以上）。"""
+    cands = [(p, b) for p in layout["pages"] if p["n"] == e["page"] for b in p["blocks"] if _kind(b) == e["kind"] and b["t"] in ("table", "graph") and b["id"] not in taken]
+    if e["label"]:
+        for p, b in cands:
+            if b.get("item_label") == e["label"]:
+                return p, b
+    best = max(cands, key=lambda pb: _iou(pb[1].get("bbox"), e["bbox"]), default=None)
+    return best if best and _iou(best[1].get("bbox"), e["bbox"]) >= 0.3 else None
+
+
+async def restore_edits(ref: str, saved: list[dict]) -> dict:
+    """読み直した文書（ref）へ手の直しを引き継ぐ。採った版は新しい読みより優先。新しい読みは版として履歴に足す。
+    印の付いた方法で読まれていたら、別の方法で読み直して置き換える。対応が取れない図表は meta.reader.orphan_edits に残して知らせる。"""
+    if not saved:
+        return {"restored": 0, "unmatched": []}
+    layout, _ = await asyncio.to_thread(_need, ref)
+    taken: set[str] = set()
+    unmatched, plan = [], []
+    for e in saved:
+        hit = _match(layout, e, taken)
+        if hit is None:
+            unmatched.append({k: e[k] for k in ("page", "kind", "label", "id", "current", "flagged")} | {"versions": len(e["versions"])})
+            continue
+        page, block = hit
+        taken.add(block["id"])
+        fresh = block.get(SLOT[_kind(block)])
+        versions = list(e["versions"])
+        fresh_id = f"v{len(versions)}"
+        versions.append({"id": fresh_id, "method": (fresh or {}).get("method") or (fresh or {}).get("source") or "reread", "at": int(time.time()),
+                         "score": (fresh or {}).get("score"), "result": fresh, "reason": "読み直しの新しい読み"})
+        adopted = e["current"] if e["current"] not in (None, "v0") else None
+        block["versions"] = versions
+        block["flagged_methods"] = e["flagged"]
+        block["current"] = block.get("current")
+        plan.append((block["id"], adopted or fresh_id, fresh_id, adopted is None))
+    await asyncio.to_thread(_write, ref, layout)
+    redo = []
+    for bid, target, fresh_id, is_fresh in plan:
+        await asyncio.to_thread(adopt, ref, bid, target)
+        got = await asyncio.to_thread(list_versions, ref, bid)
+        live = next((v for v in got["versions"] if v["id"] == got["current"]), {})
+        if is_fresh and live.get("method") in got["flagged"]:
+            redo.append(bid)
+    for bid in redo:                           # 印の付いた方法の読みが生きている図表は、別の方法で読み直して採る
+        try:
+            out = await reextract(ref, bid, "auto")
+            await asyncio.to_thread(adopt, ref, bid, out["new_version"])
+        except BlockError:
+            unmatched.append({"page": 0, "kind": "", "label": "", "id": bid, "current": None, "flagged": [], "note": "印の付いた方法しか使えない"})
+    if unmatched:
+        from app.knowledge import documents, store
+
+        shard, doc_id = documents.parse_ref(ref)
+        await asyncio.to_thread(store.update_meta, shard, doc_id, lambda m: m.setdefault("reader", {"stages": {}}).__setitem__("orphan_edits", unmatched) or m)
+    return {"restored": len(plan), "unmatched": unmatched}

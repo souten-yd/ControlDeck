@@ -12,7 +12,7 @@ import logging
 import time
 
 from app.knowledge import documents, pdf_tables, store
-from app.knowledge.reader import core
+from app.knowledge.reader import blocks, core
 
 logger = logging.getLogger("control_deck.knowledge.reader.refresh")
 DEFAULT_STAGES = ("tables", "graphs")
@@ -87,7 +87,7 @@ async def run_job(job, refs: list[str] | None = None, force: bool = False, stage
     started = time.monotonic()
     found = await asyncio.to_thread(targets, stages, force, include_local)
     wanted = found["todo"] if not refs else list(refs)
-    counts = {"done": 0, "skipped": 0, "blocked": 0, "no_original": 0, "failed": 0, "vlm_unavailable": 0, "not_applied": 0}
+    counts = {"done": 0, "skipped": 0, "blocked": 0, "no_original": 0, "failed": 0, "vlm_unavailable": 0, "not_applied": 0, "edits_restored": 0, "edits_unmatched": 0}
     errors: list[dict] = []
     total = len(wanted)
     for i, ref in enumerate(wanted):
@@ -104,7 +104,11 @@ async def run_job(job, refs: list[str] | None = None, force: bool = False, stage
             if not await asyncio.to_thread(_has_original, ref):
                 counts["no_original"] += 1
                 continue
+            saved = await asyncio.to_thread(blocks.collect_edits, ref)     # 手の直し（採った版・印・履歴）を退避して、読み直し後へ引き継ぐ
             new_ref = await rebuild._reingest(ref, True, force=True)     # VLM を渡せるかは入口の方針が決める
+            kept = await blocks.restore_edits(new_ref, saved)
+            counts["edits_restored"] += kept["restored"]
+            counts["edits_unmatched"] += len(kept["unmatched"])
             doc = await asyncio.to_thread(documents.get_document, new_ref)
             vlm = ((doc["meta"].get("pdf") or {}).get("layout") or {}).get("vlm_tables") or {}
             if not vlm:

@@ -366,3 +366,55 @@ def test_reader_api_requires_permissions_and_reports_counts(admin_client):
     r = admin_client.get("/api/v1/knowledge/reader/refresh")
     assert r.status_code == 200 and set(r.json()) >= {"todo", "done", "blocked", "not_pdf", "stages"}
     assert admin_client.get("/api/v1/knowledge/documents/general:1/blocks/g1_1/versions").status_code in (404, 422)
+
+
+def test_hand_edits_survive_a_reread_and_flags_keep_a_method_out(tmp_path, no_embed):
+    """読み直し（取り込み直し）で、採った版・崩れているの印・版の履歴が消えない（利用者の手の直しは新しい読みより優先）。"""
+    result = _ingest_graph(tmp_path)
+    ref = f"general:{result['doc_id']}"
+    bid = docview.graphs(ref)[0]["id"]
+    asyncio.run(blocks.reextract(ref, bid, "raster"))
+    blocks.adopt(ref, bid, "v1")
+    blocks.flag(ref, bid, "vector")
+    core.STAGE_VERSIONS["graphs"] += 1
+    try:
+        out = asyncio.run(refresh.run_job(_Job(), stages=("graphs",)))
+        assert out["done"] == 1 and out["edits_restored"] == 1 and out["edits_unmatched"] == 0
+    finally:
+        core.STAGE_VERSIONS["graphs"] -= 1
+    conn = store.connect("general")
+    new_id = conn.execute("SELECT MAX(id) FROM documents").fetchone()[0]
+    conn.close()
+    new_ref = f"general:{new_id}"
+    got = blocks.list_versions(new_ref, docview.graphs(new_ref)[0]["id"])
+    assert got["flagged"] == ["vector"] and len(got["versions"]) >= 3           # 履歴が残り、新しい読みが版として足される
+    live = next(v for v in got["versions"] if v["id"] == got["current"])
+    assert live["id"] == "v1" and docview.graphs(new_ref)[0]["method"] == "raster"   # 採った版が新しい読みより優先
+
+
+def test_flag_alone_makes_the_reread_pick_another_method(tmp_path, no_embed):
+    result = _ingest_graph(tmp_path)
+    ref = f"general:{result['doc_id']}"
+    bid = docview.graphs(ref)[0]["id"]
+    assert docview.graphs(ref)[0]["method"] == "vector"
+    blocks.flag(ref, bid, "vector")
+    core.STAGE_VERSIONS["graphs"] += 1
+    try:
+        asyncio.run(refresh.run_job(_Job(), stages=("graphs",)))
+    finally:
+        core.STAGE_VERSIONS["graphs"] -= 1
+    conn = store.connect("general")
+    new_ref = f"general:{conn.execute('SELECT MAX(id) FROM documents').fetchone()[0]}"
+    conn.close()
+    assert docview.graphs(new_ref)[0]["method"] != "vector"                    # 印の付いた方法は選ばない
+
+
+def test_edits_without_a_matching_figure_are_kept_in_the_meta_and_reported(tmp_path, no_embed):
+    result = _ingest_graph(tmp_path)
+    ref = f"general:{result['doc_id']}"
+    saved = [{"page": 9, "kind": "graph", "label": "図99", "bbox": [0, 0, 1, 1], "id": "g9_1", "versions": [{"id": "v0"}, {"id": "v1"}], "current": "v1", "flagged": ["raster"]}]
+    out = asyncio.run(blocks.restore_edits(ref, saved))
+    assert out["restored"] == 0 and out["unmatched"][0]["label"] == "図99"
+    from app.knowledge import documents
+
+    assert documents.get_document(ref)["meta"]["reader"]["orphan_edits"][0]["id"] == "g9_1"
