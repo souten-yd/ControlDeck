@@ -108,7 +108,7 @@ export default function NewsPage() {
       : `取り直しました（新着 ${r.new ?? 0} 件）`, r.started ? "success" : "info"),
     onError: () => toast("取り直せませんでした", "error"),
   });
-  const title = searching ? `「${q.trim()}」の${useRag ? "意味での検索結果" : noesisSearch ? "Noesis での検索結果" : "検索結果"}` : topic ? `話題「${topic}」` : date ? `${date} の記事` : starred ? "保存した記事" : "";
+  const title = searching ? `「${q.trim()}」の${useRag ? "意味での検索結果" : noesisSearch ? " Noesis での検索結果" : "検索結果"}` : topic ? `話題「${topic}」` : date ? `${date} の記事` : starred ? "保存した記事" : "";
   const root = newsRootProps(prefs.display, paused);
   const design = (LEGACY_DESIGNS[prefs.display.design] ?? prefs.display.design) as NewsDesign;
   // 新着・アーカイブの記事の一覧: 左右に指でずらすと前後のチャンネル（全チャンネル → CH 01 → …）
@@ -166,7 +166,13 @@ export default function NewsPage() {
           </section>
         ) : panel ? (tab === "changes" ? <ChangesPanel status={noesis.data} /> : <MapPanel status={noesis.data} focusId={focusThing} />) : (
         <>
-        {showHome && <TodayPanel status={noesis.data} onChanges={() => setTab("changes")} />}
+        {showHome && <TodayPanel part="pulse" status={noesis.data} onChanges={() => setTab("changes")} />}
+        {showHome && (
+          <div {...root} className={`${root.className} nn-legacy nn-digest`} data-testid="news-digest-root">
+            <DigestCards onTopic={pickTopic} channels={chList} onChannel={pickChannel} />
+          </div>
+        )}
+        {showHome && <TodayPanel part="week" status={noesis.data} onChanges={() => setTab("changes")} />}
       <div {...root} className={`${root.className} nn-legacy`} data-testid="news-root" data-news-root>
         {notes.length > 0 && (
           <details className="nw-note">
@@ -176,7 +182,6 @@ export default function NewsPage() {
             </ul>
           </details>
         )}
-        {showHome && <DigestCards onTopic={pickTopic} channels={chList} onChannel={pickChannel} />}
         {showHome ? (
           home.isLoading ? <div className="nw-skel" aria-busy="true" aria-label="読み込み中" style={{ minHeight: 320 }} /> : home.isError || !home.data ? (
             <p role="alert" className="nw-note">放送を読み込めませんでした。</p>

@@ -129,8 +129,8 @@ FEATURES: tuple[Feature, ...] = (
     _f("ai-resources", "AI リソース仲介", "ai", "GPU・メモリの貸し借り（Resource Broker・スケジューラ）", api=["/resources"],
        code=[_B + "resources/**"], docs=["design-ai-resource-broker.md", "models-vram-margin.md"]),
     # ---------------------------------------------------------------- 情報
-    _f("news", "News", "info", "ニュースの収集・要約・読み上げ・ハブ連携", api=["/news"],
-       code=[_B + "news/**", _F + "pages/News.tsx", _F + "pages/NewsReader.tsx", _F + "pages/NewsSources.tsx", _F + "features/news/**", _F + "api/news.ts",
+    _f("news", "News", "info", "ニュースの収集・要約・読み上げ・ハブ連携・Noesis の窓（変化と食い違い・知識の地図）", api=["/news"],
+       code=[_B + "news/**", _F + "pages/News.tsx", _F + "pages/NewsReader.tsx", _F + "pages/NewsSources.tsx", _F + "features/news/**", _F + "api/news.ts", _F + "api/newsNoesis.ts",
              _F + "styles/news.css"],
        docs=["design-news-channel.md"], addons=["news-*"]),
     # ---------------------------------------------------------------- 管理

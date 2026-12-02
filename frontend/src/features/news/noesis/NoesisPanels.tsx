@@ -87,15 +87,17 @@ function FieldCard({ field, index }: { field: TodayField; index: number }) {
   );
 }
 
-export function TodayPanel({ status, onChanges }: { status?: NoesisStatus; onChanges: () => void }) {
+/** part: pulse＝変化と食い違いの 1 行（今日の先頭）・week＝分野ごとの今週の流れ（今日の要点の次）。 */
+export function TodayPanel({ part, status, onChanges }: { part: "pulse" | "week"; status?: NoesisStatus; onChanges: () => void }) {
   const on = noesisUsable(status);
   const today = useNoesisToday(on);
   const watch = useNoesisWatch(on);
   if (!on) return null;
+  const [all, setAll] = useState(false);
   const w = watch.data?.ok ? watch.data : null;
   const moved = w ? w.things.filter((t) => !t.quiet || t.n_conflicts > 0) : [];
-  return (
-    <div data-testid="noesis-today">
+  if (part === "pulse") return (
+    <>
       {w && w.n_things > 0 && (
         <button type="button" className="nn-pulse" data-warn={w.n_conflicts > 0} data-testid="noesis-pulse" onClick={onChanges}>
           <strong>{moved.length === 0 ? `見張り ${w.n_things} 件は変化なし` : [w.n_changed ? `変化 ${w.n_changed} 件` : "", w.n_conflicts ? `食い違い ${w.n_conflicts} 組` : ""].filter(Boolean).join("・")}</strong>
@@ -103,6 +105,10 @@ export function TodayPanel({ status, onChanges }: { status?: NoesisStatus; onCha
           <Chev />
         </button>
       )}
+    </>
+  );
+  return (
+    <div data-testid="noesis-today">
       {today.isLoading ? <div className="nn-skel nn-sec" aria-busy="true" aria-label="読み込み中" /> : today.data?.ok && today.data.fields.length > 0 ? (
         <section className="nn-sec" aria-labelledby="nn-week">
           <div className="nn-h">
@@ -110,7 +116,8 @@ export function TodayPanel({ status, onChanges }: { status?: NoesisStatus; onCha
             <span className="nn-origin">Noesis</span>
             <a className="nn-link" href={noesisUrl(status!.open_url, "home")} target="_blank" rel="noopener noreferrer">Noesis で見る</a>
           </div>
-          <div className="nn-fields" data-testid="noesis-fields">{today.data.fields.map((f, i) => <FieldCard key={f.id} field={f} index={i} />)}</div>
+          <div className="nn-fields" data-all={all} data-testid="noesis-fields">{today.data.fields.map((f, i) => <FieldCard key={f.id} field={f} index={i} />)}</div>
+          {today.data.fields.length > 3 && <button type="button" className="nn-link nn-more" aria-expanded={all} onClick={() => setAll((v) => !v)}>{all ? "分野をたたむ" : `ほかの分野 ${today.data.fields.length - 3} 件`}</button>}
         </section>
       ) : today.data && !today.data.ok && status?.state === "ok" ? <p className="nn-muted nn-sec" role="status">{failText(today.data.reason, today.data.message)}</p> : null}
     </div>

@@ -18,12 +18,12 @@ mkdirSync(SHOTS, { recursive: true });
 const SIZES = [[1280, 900], [390, 844], [320, 700]] as const;
 const noOverflow = (page: Page) => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth);
 const scheme = async (page: Page, s: "light" | "dark") => { await page.emulateMedia({ colorScheme: s }); await page.evaluate((v) => document.documentElement.classList.toggle("dark", v === "dark"), s); };
-const shot = (page: Page, name: string) => page.screenshot({ path: `${SHOTS}/${name}.png` });
-async function open(page: Page, context: Parameters<typeof establishSession>[1], width: number, height: number, mode: Parameters<typeof mockNoesis>[1] = "ok", path = "/news", opts: Parameters<typeof mockNoesis>[2] = {}) {
+const shot = async (page: Page, name: string) => { await page.waitForTimeout(500); await page.screenshot({ path: `${SHOTS}/${name}.png` }); };      // 入ってくる動きが済んでから撮る
+async function open(page: Page, context: Parameters<typeof establishSession>[1], width: number, height: number, mode: Parameters<typeof mockNoesis>[1] = "ok", path = "/news", opts: Parameters<typeof mockNoesis>[2] & { again?: boolean } = {}) {
   await page.setViewportSize({ width, height });
   await mockNews(page, { hubIds: true });
   const noesis = await mockNoesis(page, mode, opts);
-  await establishSession(page, context);
+  if (!opts.again) await establishSession(page, context);
   await page.goto(path);
   await expect(page.getByTestId("news-shell")).toHaveAttribute("data-noesis", mode);
   return noesis;
@@ -39,6 +39,12 @@ for (const [width, height] of SIZES) {
     await expect(page.getByRole("tab", { name: /変化/ }).getByLabel("食い違い 2 組")).toBeVisible();      // 要対応の印は常に出す
     await expect(page.getByTestId("noesis-pulse")).toContainText("変化 3 件・食い違い 2 組");
     await expect(page.getByTestId("noesis-field")).toHaveCount(4);
+    if (width >= 1000) {      // 広い画面は最初 3 分野（放送局を下へ押し出さない）。残りは開く
+      await expect(page.getByTestId("noesis-field").nth(3)).toBeHidden();
+      await page.getByRole("button", { name: "ほかの分野 1 件" }).click();
+      await expect(page.getByTestId("noesis-field").nth(3)).toBeVisible();
+      await page.getByRole("button", { name: "分野をたたむ" }).click();
+    }
     await expect(page.getByTestId("noesis-band")).toHaveCount(0);      // 順調なときは帯を出さない
     await expect(page.getByTestId("news-root")).toBeVisible();        // 放送局は今日の下に続く
     expect(await noOverflow(page)).toBe(true);
@@ -67,7 +73,8 @@ for (const [width, height] of SIZES) {
     await page.getByTestId("thing-to-map").click();
     await expect(page).toHaveURL(/tab=map&thing=72/);
     await expect(page.getByTestId("noesis-map")).toHaveAttribute("data-ready", "true", { timeout: 15_000 });
-    await expect(page.getByTestId("map-pick")).toContainText("llama.cpp");
+    await expect(page.getByTestId("map-pick")).toContainText("物 72");      // 物の板の「地図で見る」は、その物（id 72）を地図で選んで寄る
+    await shot(page, `地図-物から-${width}-light`);
     expect(await noOverflow(page)).toBe(true);
   });
 
@@ -150,7 +157,7 @@ for (const [width, height] of SIZES) {
     await shot(page, `未接続-${width}-dark`);
     // 届かない: 帯で知らせ、手元の記事は出る。変化・地図は理由を出す
     await page.unrouteAll({ behavior: "ignoreErrors" });
-    await open(page, context, width, height, "down");
+    await open(page, context, width, height, "down", "/news", { again: true });
     await expect(page.getByTestId("noesis-band")).toContainText("Noesis に届きません");
     await expect(page.getByTestId("onair-title")).toBeVisible();
     await shot(page, `届かない-今日-${width}-dark`);
@@ -166,7 +173,7 @@ for (const [width, height] of SIZES) {
     await page.getByRole("dialog").getByRole("button", { name: "閉じる" }).click();
     // 写しが遅れている: 正本から読んでいることを 1 行で。中身は出る
     await page.unrouteAll({ behavior: "ignoreErrors" });
-    await open(page, context, width, height, "lagging");
+    await open(page, context, width, height, "lagging", "/news", { again: true });
     await expect(page.getByTestId("noesis-band")).toContainText("21,480 件遅れている");
     await expect(page.getByTestId("noesis-field")).toHaveCount(4);
     await expect(page.getByTestId("noesis-chip")).toContainText("写しが遅れています");
@@ -206,7 +213,7 @@ test("News（Noesis の窓）: 検索は出どころの札を出す・記事の�
   await expect(page.getByRole("dialog", { name: "記事" }).getByTestId("noesis-article-things")).toBeVisible();
   // 古い Noesis（食い違いの API が無い）: 変化は出し、断り書きを添える
   await page.unrouteAll({ behavior: "ignoreErrors" });
-  await open(page, context, 390, 844, "ok", "/news?tab=changes", { conflictsSupported: false });
+  await open(page, context, 390, 844, "ok", "/news?tab=changes", { conflictsSupported: false, again: true });
   await expect(page.getByTestId("conflicts-unsupported")).toBeVisible();
   await expect(page.getByTestId("noesis-watch-thing")).toHaveCount(3);
 });

@@ -94,7 +94,13 @@ button.nn-thing:hover { border-color: var(--cd-accent); }
 .nn-head { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0 8px; align-items: baseline; width: 100%; text-align: left; padding: 7px 8px; margin: 0 -8px; border: 0; border-radius: 8px; background: transparent; font-size: 13px; font-weight: 600; line-height: 1.4; transition: background 140ms; }
 .nn-head:hover { background: var(--cd-surface-2); }
 .nn-head small { color: var(--cd-ink-3); font-size: 11px; font-weight: 500; white-space: nowrap; }
-@container nn (min-width: 760px) { .nn-fields { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); overflow: visible; margin: 0; padding: 0; } .nn-field { flex: none; } }
+/* 広い入れ物: 格子。最初は 3 分野だけ（放送局が下へ押し出されない）。残りは「ほかの分野」で開く。携帯は横に送るので全部 */
+.nn-more { display: none; margin-top: 8px; }
+@container nn (min-width: 760px) {
+  .nn-fields { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); overflow: visible; margin: 0; padding: 0; } .nn-field { flex: none; }
+  .nn-fields[data-all="false"] .nn-field:nth-child(n + 4) { display: none; }
+  .nn-more { display: inline-flex; }
+}
 
 /* ---- 変化と食い違い ---- */
 .nn-stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin-bottom: 12px; }
@@ -183,3 +189,7 @@ button.nn-thing:hover { border-color: var(--cd-accent); }
 @keyframes nn-shimmer { to { background-position: -200% 0; } }
 @media (prefers-reduced-motion: reduce) { .nn *, .nn-sheet * { animation: none !important; transition: none !important; } }
 :root[data-motion="reduce"] .nn *, .cd-calm .nn * { animation: none !important; }
+/* 今日の要点（ダイジェスト）は放送局と同じ見た目の小さな区画として、Noesis の今週の流れより前に置く。中身が無いときは場所を取らない */
+.nn .nn-digest { margin: 0 0 12px; }
+.nn .nn-digest:empty { display: none; }
+.nn .nn-digest .nw-digests { margin-bottom: 0; }

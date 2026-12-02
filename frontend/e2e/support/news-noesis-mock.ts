@@ -78,7 +78,7 @@ export function buildMap(nNodes = 10000, nEdges = 9717, nIso = 500, nComm = 60) 
   const rnd = () => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 4294967296; };
   const G = 2.399963229728653, sizes: number[] = [];
   let left = nNodes;
-  for (let c = 0; c < nComm; c += 1) { const s = c === nComm - 1 ? left : Math.max(20, Math.round(left * 0.085)); sizes.push(s); left -= s; }
+  for (let c = 0; c < nComm; c += 1) { const rest = nComm - 1 - c, s = rest === 0 ? left : Math.min(left - 20 * rest, Math.max(20, Math.round(left * 0.085))); sizes.push(s); left -= s; }
   const centers: { x: number; y: number; r: number }[] = [];
   sizes.forEach((s) => {
     const r = 23 * Math.sqrt(s) + 20;
