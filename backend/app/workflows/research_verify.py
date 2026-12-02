@@ -5,7 +5,7 @@
   ③ 複合主張の原子化 → 主張ごとの根拠の判定（7 値）と、別々に持つ 4 つの値（支持度・出典の信頼性・技術的正確性・適用可能性）
   ④ 数値の検証（決定論。research_numbers）
   ⑤ 矛盾と不足の検出 → 予約した検索の予算での追加検索
-  ⑥ 確認済みの事実と推論を分けて書く（Contradicted は直すか削る）
+  ⑥ 確認済みの事実と推論を分けて書く（contradicted は直すか削る）
   ⑧ 最終の品質の関門（重大な誤りがあれば確定せず「要確認」で返す）
 判定の形（7 値・4 つの別の値）は feat/research-evidence の調査の保存と同じにする。LLM は注入された complete（手元のモデル）だけ。
 """
@@ -24,10 +24,10 @@ from app.workflows.claim_check import _terms
 Complete = Callable[..., Awaitable[str]]
 Embed = Callable[[list[str]], Awaitable[list[list[float]]]]
 
-VERDICTS = ("Supported", "Partially Supported", "Contradicted", "Derived", "Inferred", "Not Found", "Unverifiable")
-CONFIRMED = ("Supported", "Derived")
+VERDICTS = ("supported", "partially_supported", "contradicted", "derived", "inferred", "not_found", "unverifiable")
+CONFIRMED = ("supported", "derived")
 FACETS = ("support", "source_reliability", "technical_accuracy", "applicability")  # 一つの一致率にまとめない
-_SUPPORT_SCORE = {"Supported": 1.0, "Derived": 1.0, "Partially Supported": 0.5, "Inferred": 0.4}
+_SUPPORT_SCORE = {"supported": 1.0, "derived": 1.0, "partially_supported": 0.5, "inferred": 0.4}
 
 # ---- 検索の予算（評価の勧め: 全体 5・定量 7・原著と規格 4・不足の補完 5・矛盾と反証 3 = 24）----------------------
 BUDGET_WEIGHTS = {"overview": 5, "quantitative": 7, "origin": 4, "gap_fill": 5, "contradiction": 3}
@@ -121,7 +121,7 @@ FACT_SCHEMA = {"type": "object", "additionalProperties": False, "required": ["fa
                    "conditions": {"type": "object", "additionalProperties": {"type": "string"}},
                    "quote": {"type": "string", "maxLength": 400}}}}}}
 JUDGE_SCHEMA = {"type": "object", "additionalProperties": False, "required": ["verdict", "quote", "missing_conditions", "reason"],
-                "properties": {"verdict": {"type": "string", "enum": ["Supported", "Partially Supported", "Contradicted", "Inferred", "Not Found"]},
+                "properties": {"verdict": {"type": "string", "enum": ["supported", "partially_supported", "contradicted", "inferred", "not_found"]},
                                "quote": {"type": "string", "maxLength": 500},
                                "missing_conditions": {"type": "array", "items": {"type": "string"}, "maxItems": 6},
                                "reason": {"type": "string", "maxLength": 300}}}
@@ -257,7 +257,8 @@ def _cos(a: list[float], b: list[float]) -> float:
     return sum(x * y for x, y in zip(a, b)) / (na * nb) if na and nb else 0.0
 
 
-async def candidate_passages(claim: str, source_text: str, embed: Embed | None = None, k: int = 3, max_chars: int = 2400) -> list[str]:
+async def candidate_passages(claim: str, source_text: str, embed: Embed | None = None, k: int = 3, max_chars: int = 2400,
+                             window: int = 1, head: int = 0) -> list[str]:
     """主張の語・数値で本文を広めに切り出す（前後 1 文を含む）。日英で語が重ならないときは埋め込みの近さ、それも無ければ冒頭。"""
     sents = rn.split_sentences(source_text) or [source_text]
     own = _terms(claim)
@@ -280,18 +281,20 @@ async def candidate_passages(claim: str, source_text: str, embed: Embed | None =
     for i in order[:k]:
         if scores[i] <= 0:
             break
-        for j in (i - 1, i, i + 1):
+        for j in range(i - window, i + window + 1):
             if 0 <= j < len(sents) and j not in picked:
                 picked.append(j)
     if not picked:
         return [source_text[:max_chars]]
     text = " ".join(sents[j] for j in sorted(picked))
+    if head and sorted(picked)[0] > 0:  # 要旨・冒頭は常に付ける（結論が冒頭にある論文が多い）
+        text = source_text[:head] + " … " + text
     return [text[:max_chars]]
 
 
 # ---- ④ 数値・式の決定論の判定 ------------------------------------------------------------------------------
 def derive_check(text: str) -> dict | None:
-    """式で導ける主張なら Derived の根拠を返す（銅の吸収損失・反射損失→反射率）。合わなければ None。"""
+    """式で導ける主張なら derived の根拠を返す（銅の吸収損失・反射損失→反射率）。合わなければ None。"""
     qs = rn.extract_quantities(text)
     if rn._CU.search(text) and rn._ABSORPTION.search(text):
         lengths = [q for q in qs if q.dimension == "length"]
@@ -327,9 +330,12 @@ def _missing_condition(text: str) -> list[str]:
 # ---- ③ 主張ごとの判定 ------------------------------------------------------------------------------------
 JUDGE_SYSTEM = (
     "あなたは厳格な根拠検証器（NLI）です。主張が引用先の本文から含意されるかだけを判定する。日本語と英語は意味で照合する。"
-    "Supported=本文に主張の内容（数値・条件）が明記。Partially Supported=一部だけ・条件や数値が違う/欠ける。"
-    "Contradicted=本文が主張と食い違う。Inferred=本文から推論はできるが明記は無い。Not Found=本文に無い。"
-    "quote は本文からの一字一句の引用（無ければ空）。言い換えでも意味が同じなら Supported。"
+    "supported=本文に主張の内容（数値・条件）が明記。partially_supported=一部だけ・条件や数値が違う/欠ける。"
+    "contradicted=本文が主張と食い違う。inferred=本文から推論はできるが明記は無い。not_found=本文に無い。"
+    "quote は本文からの一字一句の引用（無ければ空）。判定の原則: 言い換え・要約・日英の言い換え・単位や桁の表記の違い（丸め・µm と μm など）は、"
+    "意味と数値が本文と合えば supported。例: 「層の間で波が散乱する」と本文の \"waves are scattered between the layers\" は supported。"
+    "数値や条件が本文と食い違う（本文 30 dB・主張 50 dB など）なら contradicted。主張の一部だけ本文にあり残りが無いなら partially_supported。本文のどこにも無ければ not_found。"
+    "本文に無いことを推測で supported にしない。"
 )
 
 
@@ -339,18 +345,52 @@ def _heuristic(claim: dict, passages: str, full: str) -> tuple[str, str]:
     overlap = len(own & _terms(passages)) / max(1, len(own)) if own else 0.0
     matched = [rn.values_match(q, full) for q in qs]
     if qs and all(matched) and overlap >= 0.1:
-        return "Supported", "数値が一致（LLM なしの判定）"
+        return "supported", "数値が一致（LLM なしの判定）"
     if qs and any(matched):
-        return "Partially Supported", "一部の数値だけ一致（LLM なしの判定）"
+        return "partially_supported", "一部の数値だけ一致（LLM なしの判定）"
     if not qs and overlap >= 0.3:
-        return "Partially Supported", "語の重なりのみ（LLM なしの判定）"
-    return "Not Found", "引用先に該当が見当たらない（LLM なしの判定）"
+        return "partially_supported", "語の重なりのみ（LLM なしの判定）"
+    return "not_found", "引用先に該当が見当たらない（LLM なしの判定）"
+
+
+_CJK_ANY = re.compile(r"[぀-ヿ㐀-鿿]")
+
+
+async def _to_english(text: str, complete: Complete | None, gate: asyncio.Semaphore) -> str:
+    """日本語の主張を英語へ（数値・単位・固有名詞はそのまま）。英語や LLM なしは空。"""
+    if complete is None or not _CJK_ANY.search(text):
+        return ""
+    try:
+        async with gate:
+            out = await complete([{"role": "system", "content": "You are a precise technical translator."}, {"role": "user", "content":
+                "Translate into English. Keep every number, unit, symbol and proper noun exactly. Output only the translation.\n\n" + text}],
+                max_tokens=300)
+        return out.strip()[:600]
+    except Exception:
+        return ""
+
+
+async def _nli(claim: dict, english: str, passages: str, full: str, complete: Complete | None, gate: asyncio.Semaphore):
+    text = claim["text"]
+    if complete is None:
+        v, r = _heuristic(claim, passages, full)
+        return v, "", r, []
+    try:
+        async with gate:
+            data = await _ask(complete, JUDGE_SYSTEM,
+                              f"主張:\n{text}\n" + (f"（英訳: {english}）\n" if english else "") +
+                              f"\n引用先の本文（抜粋）:\n{passages}\n\n指定 JSON だけを返す。", "claim_judge", JUDGE_SCHEMA, 700)
+        v = data.get("verdict") if data.get("verdict") in ("supported", "partially_supported", "contradicted", "inferred", "not_found") else "not_found"
+        return v, str(data.get("quote", "")), str(data.get("reason", "")), list(data.get("missing_conditions") or [])
+    except Exception:
+        v, r = _heuristic(claim, passages, full)
+        return v, "", r, []
 
 
 async def judge_claim(claim: dict, sources: list[dict], complete: Complete | None, gate: asyncio.Semaphore,
                       embed: Embed | None = None, search_all: bool = False) -> dict:
     text = claim["text"]
-    res: dict[str, Any] = {"id": claim["id"], "text": text, "cited": claim["cited"], "verdict": "Not Found", "quote": "", "quote_ok": True,
+    res: dict[str, Any] = {"id": claim["id"], "text": text, "cited": claim["cited"], "verdict": "not_found", "quote": "", "quote_ok": True,
                            "reasons": [], "findings": [], "flags": [], "ref": None}
     valid = [n for n in claim["cited"] if 1 <= n <= len(sources)]
     bad = [n for n in claim["cited"] if not 1 <= n <= len(sources)]
@@ -369,12 +409,12 @@ async def judge_claim(claim: dict, sources: list[dict], complete: Complete | Non
         res["facets"]["applicability"] = "conditions_missing"
         res["missing_conditions"] = missing
     if any(f.severity == "major" for f in findings):
-        res["verdict"] = "Contradicted"
+        res["verdict"] = "contradicted"
         res["facets"]["technical_accuracy"] = "error"
         res["reasons"] += [f.message for f in findings if f.severity == "major"]
         return res
     if derived:
-        res["verdict"] = "Derived"
+        res["verdict"] = "derived"
         res["facets"].update(support=1.0, technical_accuracy="ok")
         res["derivation"] = derived
         return res
@@ -382,42 +422,41 @@ async def judge_claim(claim: dict, sources: list[dict], complete: Complete | Non
         res["facets"]["technical_accuracy"] = "ok" if not findings else "unchecked"
     pool = valid if valid else ([] if not search_all else list(range(1, len(sources) + 1)))
     if not pool:
-        res["verdict"] = "Not Found"
+        res["verdict"] = "not_found"
         res["reasons"].append("引用先が無い" if not claim["cited"] else "有効な引用先が無い")
         return res
     texts = {n: str(sources[n - 1].get("snippet") or "") for n in pool}
     usable = {n: t for n, t in texts.items() if len(t) >= 80}
     if not usable:
-        res["verdict"] = "Unverifiable"
+        res["verdict"] = "unverifiable"
         res["reasons"].append("引用先の本文が取得できていない（要旨だけ）")
         return res
     best_no = None
-    best: dict[str, Any] = {"verdict": "Not Found", "quote": "", "reason": ""}
-    rank = {"Supported": 5, "Partially Supported": 4, "Contradicted": 3, "Inferred": 2, "Not Found": 1}
+    best: dict[str, Any] = {"verdict": "not_found", "quote": "", "reason": ""}
+    rank = {"supported": 5, "partially_supported": 4, "contradicted": 3, "inferred": 2, "not_found": 1}
+    english = await _to_english(text, complete, gate)  # 日英の意味の照合: 主張を英語にして語の一致でも切り出す
     for n, t in usable.items():
-        passages = (await candidate_passages(text, t, embed))[0]
-        verdict, quote, reason, miss = "Not Found", "", "", []
-        if complete is not None:
-            try:
-                async with gate:
-                    data = await _ask(complete, JUDGE_SYSTEM,
-                                      f"主張:\n{text}\n\n引用先の本文（抜粋）:\n{passages}\n\n指定 JSON だけを返す。", "claim_judge", JUDGE_SCHEMA, 600)
-                verdict = data.get("verdict") if data.get("verdict") in rank else "Not Found"
-                quote, reason, miss = str(data.get("quote", "")), str(data.get("reason", "")), list(data.get("missing_conditions") or [])
-            except Exception:
-                verdict, reason = _heuristic(claim, passages, t)
-        else:
-            verdict, reason = _heuristic(claim, passages, t)
+        retrieval = f"{text} {english}"
+        short = t if len(t) <= 3500 else (await candidate_passages(retrieval, t, embed))[0]
+        verdict, quote, reason, miss = await _nli(claim, english, short, t, complete, gate)
+        if verdict in ("not_found", "partially_supported", "inferred") and complete is not None:
+            # 食い違い・弱い判定は、広い切り出し（段落単位・前後 2 文・冒頭の要旨つき）で再判定して強い方を採る
+            wide = t if len(t) <= 9000 else (await candidate_passages(retrieval, t, embed, k=6, max_chars=8000, window=2, head=1500))[0]
+            if wide != short:
+                v2, q2, r2, m2 = await _nli(claim, english, wide, t, complete, gate)
+                if rank[v2] > rank[verdict] or (v2 == "contradicted" and verdict == "not_found"):
+                    verdict, quote, reason, miss = v2, q2, r2 + "（広い切り出しで再判定）", m2
         if quote and not quote_in(quote, t):
             res["flags"].append("fabricated_quote")  # 引用が本文に無い = 架空の引用
             quote = ""
-            if verdict in ("Supported", "Contradicted"):
-                verdict = "Partially Supported" if verdict == "Supported" else "Not Found"
+            if verdict in ("supported", "contradicted"):
+                verdict = "partially_supported" if verdict == "supported" else "not_found"
                 reason += "（引用が本文に無いため格下げ）"
-        if verdict == "Supported":  # 数値は単位を揃えて値の一致を確かめる
-            qs = rn.extract_quantities(text)
-            if qs and not all(rn.values_match(q, t) for q in qs if q.dimension not in ("percent",)):
-                verdict, reason = "Partially Supported", reason + "（主張の数値が本文の値と一致しない）"
+        if verdict == "supported":  # 数値は単位を揃えて値の一致を確かめる（丸め・表記の違いは許す）
+            qs = [q for q in rn.extract_quantities(text) if q.dimension not in ("percent",)]
+            flat = t.replace(",", "")
+            if qs and not all(rn.values_match(q, t, 0.03) or f"{q.value:g}" in flat for q in qs):
+                verdict, reason = "partially_supported", reason + "（主張の数値が本文の値と一致しない）"
         if rank[verdict] > rank[best["verdict"]]:
             best, best_no = {"verdict": verdict, "quote": quote, "reason": reason, "miss": miss}, n
     res.update(verdict=best["verdict"], quote=best["quote"], ref=best_no)
@@ -426,7 +465,7 @@ async def judge_claim(claim: dict, sources: list[dict], complete: Complete | Non
         res["missing_conditions"] = sorted(set(res.get("missing_conditions", []) + best["miss"]))
         res["facets"]["applicability"] = "conditions_missing"
     res["facets"]["support"] = _SUPPORT_SCORE.get(best["verdict"], 0.0)
-    if best["verdict"] == "Contradicted":
+    if best["verdict"] == "contradicted":
         res["facets"]["technical_accuracy"] = "error"
     return res
 
@@ -438,7 +477,7 @@ def quality_gate(claims: list[dict], inconsistencies: list[dict], report_finding
     for item in inconsistencies:
         blockers.append({"kind": "numeric_conflict", "detail": f"同じ比が {item['values']} 倍と書かれている"})
     for c in claims:
-        if c["verdict"] == "Contradicted":
+        if c["verdict"] == "contradicted":
             blockers.append({"kind": "contradicted", "id": c["id"], "detail": c["text"][:120]})
         if "fabricated_quote" in c["flags"] or "invalid_citation" in c["flags"]:
             blockers.append({"kind": "fabricated_citation", "id": c["id"], "detail": c["text"][:120]})
@@ -451,9 +490,9 @@ def quality_gate(claims: list[dict], inconsistencies: list[dict], report_finding
         if key not in seen:
             seen.add(key)
             uniq.append(b)
-    gaps = [c for c in claims if c["verdict"] in ("Not Found", "Unverifiable") or c["facets"]["applicability"] == "conditions_missing"]
+    gaps = [c for c in claims if c["verdict"] in ("not_found", "unverifiable") or c["facets"]["applicability"] == "conditions_missing"]
     return {"status": "needs_review" if uniq else "passed", "blockers": uniq[:30],
-            "warnings": [{"kind": c["verdict"] if c["verdict"] != "Supported" else "conditions_missing", "id": c["id"], "detail": c["text"][:120]} for c in gaps[:30]]}
+            "warnings": [{"kind": c["verdict"] if c["verdict"] != "supported" else "conditions_missing", "id": c["id"], "detail": c["text"][:120]} for c in gaps[:30]]}
 
 
 def verdict_counts(claims: list[dict]) -> dict:
@@ -491,9 +530,9 @@ async def verify_report(
     # ⑤ 不足・矛盾・条件の欠けを、予約した予算で追加検索
     new_sources: list[dict] = []
     if search is not None and ledger is not None:
-        todo = [(c, "contradiction") for c in claims if c["verdict"] == "Contradicted" and "numeric" not in c.get("flags", [])
+        todo = [(c, "contradiction") for c in claims if c["verdict"] == "contradicted" and "numeric" not in c.get("flags", [])
                 and not c["findings"]]
-        todo += [(c, "gap_fill") for c in claims if c["verdict"] == "Not Found" or c["facets"]["applicability"] == "conditions_missing"]
+        todo += [(c, "gap_fill") for c in claims if c["verdict"] == "not_found" or c["facets"]["applicability"] == "conditions_missing"]
         searched: dict[str, list[dict]] = {}
         for claim, stage in todo:
             if not ledger.take(stage):
@@ -524,7 +563,7 @@ async def verify_report(
             for old in redo:
                 again = await judge_claim({"id": old["id"], "text": old["text"], "cited": list(range(first_new, len(sources) + 1))},
                                           sources, complete, gate, embed)
-                if again["verdict"] not in ("Not Found", "Unverifiable"):
+                if again["verdict"] not in ("not_found", "unverifiable"):
                     again["via_followup"] = True
                     claims[claims.index(old)] = again
     return await _finalize(report, claims, facts, sources, new_sources, complete, ledger)
@@ -532,7 +571,7 @@ async def verify_report(
 
 async def _finalize(report: str, claims: list[dict], facts: list[dict], sources: list[dict], new_sources: list[dict],
                     complete: Complete | None, ledger: BudgetLedger | None) -> dict:
-    bad = [c for c in claims if c["verdict"] == "Contradicted"]
+    bad = [c for c in claims if c["verdict"] == "contradicted"]
     revised = False
     out = report
     if bad:
@@ -556,21 +595,21 @@ async def _finalize(report: str, claims: list[dict], facts: list[dict], sources:
     report_findings = [f.as_dict() for s in rn.split_sentences(out) for f in rn.check_sentence(s) if f.severity == "major"]
     inconsistencies = rn.find_inconsistencies(rn.split_sentences(out))
     plain = _CITE.sub("", out)
-    remaining = [c for c in claims if c["verdict"] == "Contradicted" and c["text"][:20] in plain]
+    remaining = [c for c in claims if c["verdict"] == "contradicted" and c["text"][:20] in plain]
     # 書き分け: 推論は推論と明示し、計算で導いたものは根拠を添える
     for c in claims:
-        if c["verdict"] == "Inferred" and c["text"] in out:
+        if c["verdict"] == "inferred" and c["text"] in out:
             out = out.replace(c["text"], c["text"] + "（推論）", 1)
-        if c["verdict"] == "Derived" and c["text"] in out and c.get("derivation"):
+        if c["verdict"] == "derived" and c["text"] in out and c.get("derivation"):
             d = c["derivation"]
             out = out.replace(c["text"], c["text"] + f"（計算: {d['formula']} = {d['value']} {d['unit']}）", 1)
     gate = quality_gate(remaining, inconsistencies, report_findings)
     counts = verdict_counts(claims)
     block = ["", "## 検証の結果", "",
-             f"主張 {len(claims)} 件を引用先の本文と照合した結果です。確認済みの事実（Supported・Derived）{counts['Supported'] + counts['Derived']} 件・"
-             f"一部だけ支持 {counts['Partially Supported']} 件・推論 {counts['Inferred']} 件・根拠が見当たらない {counts['Not Found']} 件・"
-             f"本文未取得 {counts['Unverifiable']} 件・誤りと判定 {counts['Contradicted']} 件。", ""]
-    inferred = [c for c in claims if c["verdict"] == "Inferred"][:8]
+             f"主張 {len(claims)} 件を引用先の本文と照合した結果です。確認済みの事実（supported・derived）{counts['supported'] + counts['derived']} 件・"
+             f"一部だけ支持 {counts['partially_supported']} 件・推論 {counts['inferred']} 件・根拠が見当たらない {counts['not_found']} 件・"
+             f"本文未取得 {counts['unverifiable']} 件・誤りと判定 {counts['contradicted']} 件。", ""]
+    inferred = [c for c in claims if c["verdict"] == "inferred"][:8]
     if inferred:
         block += ["推論として書いたもの（資料に明記が無い）:"] + [f"- {c['text']}" for c in inferred] + [""]
     if gate["status"] == "needs_review":
@@ -582,3 +621,54 @@ async def _finalize(report: str, claims: list[dict], facts: list[dict], sources:
     return {"report": out, "claims": claims, "facts": facts, "gate": gate, "counts": counts, "sources": sources,
             "new_sources": new_sources, "revised": revised, "budget": ledger.snapshot() if ledger else None,
             "internal_conflicts": inconsistencies}
+
+
+# ---- 調査の保存（knowledge/research.py・#891）への書き出し ---------------------------------------------------
+# #891 の claims[].verdict は {label（7 値の小文字）, scores（4 軸の 0〜1）, note, by, at}。set_verdicts(ref, [{claim, label, scores, note, by}])。
+_WORST_FIRST = ("contradicted", "not_found", "unverifiable", "partially_supported", "inferred", "derived", "supported")
+VERDICT_BY = "deep_research_verify"
+
+
+def evidence_verdict(claims: list[dict]) -> dict:
+    """検証した主張（原子）を 1 つの保存用の判定へ。複数の原子なら一番悪い判定を採り、scores は最小値（甘く見ない）。"""
+    label = min((c["verdict"] for c in claims), key=_WORST_FIRST.index)
+    axes: dict[str, list[float]] = {"support": [], "source_reliability": [], "technical_accuracy": [], "applicability": []}
+    for c in claims:
+        f = c["facets"]
+        axes["support"].append(float(f.get("support", 0.0)))
+        axes["source_reliability"].append(float(f.get("source_reliability", 0.0)))
+        if f.get("technical_accuracy") in ("ok", "error"):
+            axes["technical_accuracy"].append(1.0 if f["technical_accuracy"] == "ok" else 0.0)
+        axes["applicability"].append({"ok": 1.0, "conditions_missing": 0.5}.get(f.get("applicability"), 1.0))
+    notes = [r for c in claims for r in c.get("reasons", []) if r][:3]
+    return {"label": label, "scores": {k: min(v) for k, v in axes.items() if v}, "note": "；".join(notes)[:900], "by": VERDICT_BY}
+
+
+def verdicts_for_saved(saved_claims: list[dict], claims: list[dict]) -> list[dict]:
+    """保存された主張（research.claims・文ごと）へ、検証の原子を文の語で結び付けて判定を作る。結び付かない主張は書かない。"""
+    out = []
+    for i, saved in enumerate(saved_claims):
+        whole = _norm(_CITE.sub("", str(saved.get("text", ""))))
+        terms = _terms(str(saved.get("text", "")))
+        hit = []
+        for c in claims:
+            own = _norm(c["text"])
+            if own and own in whole:
+                hit.append(c)
+            elif terms and len(_terms(c["text"]) & terms) / max(1, len(_terms(c["text"]))) >= 0.7:
+                hit.append(c)
+        if hit:
+            out.append({"claim": i, **evidence_verdict(hit)})
+    return out
+
+
+def write_verdicts(ref: str, claims: list[dict]) -> dict:
+    """検証の結果を、保存した調査（ref）の主張へ書く。research.set_verdicts を呼ぶだけ（保存の形・検査は research.py が持つ）。"""
+    from app.knowledge import research
+
+    saved = (research.get(ref).get("claims")) or []
+    verdicts = verdicts_for_saved(saved, claims)
+    if not verdicts:
+        return {"ref": ref, "written": 0}
+    result = research.set_verdicts(ref, verdicts)
+    return {**result, "written": len(verdicts)}

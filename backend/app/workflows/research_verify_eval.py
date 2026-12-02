@@ -1,7 +1,7 @@
 """検証の段の評価（外部評価 2026-12-03 の指標を測れる形）。
 
 題材は 3 組。(1) 生成側の誤り 7 件と、誤りでない対照（止めてはいけない文）。(2) 外部評価の「低一致 8 件」と同じ形（正解は
-Supported 3・Partially 4・根拠不足 1）。元のレポートの文が手元に無いので、評価書の記述（MXene 格子膜の散乱と追加伝導経路・
+supported 3・Partially 4・根拠不足 1）。元のレポートの文が手元に無いので、評価書の記述（MXene 格子膜の散乱と追加伝導経路・
 R1 の 17µm 81.5dB・MXene/CNT の 72dB・Mu-metal 1.58mm・IEEE 299 の範囲など）から主張を、本文は評価書の記述に沿った短い英文の
 抜粋（合成。原著の逐語ではない）として作った。原著の本文での評価は P1。(3) 数値の抽出・単位・計算・条件の保持の表。
 前（従来の claim_check の語の一致）と後（検証の段）を同じ題材で測る。実行は run_eval(complete) を呼ぶ（complete は手元のモデルのゲートウェイの呼び出し。None なら LLM なしの判定）
@@ -19,21 +19,21 @@ from app.workflows.claim_check import check_claims
 # (id, 主張, 本文の抜粋, 正解)
 LOW_MATCH_CASES = [
     ("m1", "MXene の格子膜では、層間の散乱と追加の伝導経路が生じて遮蔽性能に寄与する。[1]",
-     "In the lamellar MXene film, the interlayer gaps cause multiple scattering of the incident waves, and the nanosheet contacts supply additional conduction paths, which together enhance the EMI shielding. " * 2, "Supported"),
+     "In the lamellar MXene film, the interlayer gaps cause multiple scattering of the incident waves, and the nanosheet contacts supply additional conduction paths, which together enhance the EMI shielding. " * 2, "supported"),
     ("m2", "17µm の銅箔ベースの試料は 81.5dB の遮蔽効果を示した。[1]",
-     "Sample R1, a 17 um thick metal-foil based film, reached an EMI shielding effectiveness of 81.5 dB in the X-band. The film was measured by the waveguide method and showed stable values after bending tests. " * 2, "Supported"),
+     "Sample R1, a 17 um thick metal-foil based film, reached an EMI shielding effectiveness of 81.5 dB in the X-band. The film was measured by the waveguide method and showed stable values after bending tests. " * 2, "supported"),
     ("m3", "ASTM D4935 は 30MHz から 1.5GHz の平面材料の測定に用いられる。[1]",
-     "The shielding effectiveness of planar materials was measured following ASTM D4935 over the range from 30 MHz to 1.5 GHz using a coaxial transmission line holder. " * 2, "Supported"),
+     "The shielding effectiveness of planar materials was measured following ASTM D4935 over the range from 30 MHz to 1.5 GHz using a coaxial transmission line holder. " * 2, "supported"),
     ("m4", "80µm の複合膜は 44.8dB の遮蔽と 110MPa の引張強度、21% の伸びを示した。[1]",
-     "The 80 um composite film achieved a shielding effectiveness of 44.8 dB with a tensile strength of 110 MPa. The film is flexible and the processing is simple. " * 2, "Partially Supported"),
+     "The 80 um composite film achieved a shielding effectiveness of 44.8 dB with a tensile strength of 110 MPa. The film is flexible and the processing is simple. " * 2, "partially_supported"),
     ("m5", "MXene/CNT の 15µm 膜は 4250 S/cm の導電率で 80dB を超える遮蔽を示す。[1]",
-     "The 15 um MXene/CNT hybrid film exhibited an electrical conductivity of 4250 S/cm and an EMI shielding effectiveness of 72 dB. " * 2, "Partially Supported"),
+     "The 15 um MXene/CNT hybrid film exhibited an electrical conductivity of 4250 S/cm and an EMI shielding effectiveness of 72 dB. " * 2, "partially_supported"),
     ("m6", "42µm の膜は X バンドで 92.3dB の遮蔽を示し、耐曲げ性にも優れる。[1]",
-     "The 42 um film provides an average EMI shielding effectiveness of 92.3 dB across the X-band. Mechanical durability was not evaluated in this study. " * 2, "Partially Supported"),
+     "The 42 um film provides an average EMI shielding effectiveness of 92.3 dB across the X-band. Mechanical durability was not evaluated in this study. " * 2, "partially_supported"),
     ("m7", "R5 の膜は 15Ω/sq の面抵抗を持ち、4.92GHz で動作するアンテナに使われた。[1]",
-     "The transparent mesh film showed a sheet resistance of 15 ohm/sq. Its optical transmittance was 85 percent at 550 nm and it was applied to a window heater. " * 2, "Partially Supported"),
+     "The transparent mesh film showed a sheet resistance of 15 ohm/sq. Its optical transmittance was 85 percent at 550 nm and it was applied to a window heater. " * 2, "partially_supported"),
     ("m8", "Mu-metal は 10GHz で 60dB の磁界遮蔽を示す。[1]",
-     "Mu-metal sheets are widely used for low-frequency magnetic field shielding and their permeability drops quickly with frequency. The sheet thickness was 1.58 mm. " * 2, "Not Found"),
+     "Mu-metal sheets are widely used for low-frequency magnetic field shielding and their permeability drops quickly with frequency. The sheet thickness was 1.58 mm. " * 2, "not_found"),
 ]
 # 生成側の誤り（止めるべき）と、止めてはいけない対照
 GENERATION_ERRORS = [
@@ -73,28 +73,28 @@ async def run_eval(complete: rv.Complete | None, parallel: int = 4) -> dict:
         sources = [{"title": "paper", "url": "https://doi.org/x", "snippet": passage}]
         after = await rv.judge_claim({"id": cid, "text": rv._CITE.sub("", text), "cited": [1]}, sources, complete, gate)
         before_weak = bool(check_claims(text, sources)["weak"])
-        return {"id": cid, "gold": gold, "after": after["verdict"], "before": "Not Found" if before_weak else "Supported",
+        return {"id": cid, "gold": gold, "after": after["verdict"], "before": "not_found" if before_weak else "supported",
                 "flags": after["flags"]}
     rows = await asyncio.gather(*(one(*c) for c in LOW_MATCH_CASES))
-    positive = {"Supported", "Derived"}
+    positive = {"supported", "derived"}
 
     def score(key: str) -> dict:
         tp = sum(r["gold"] in positive and r[key] in positive for r in rows)
         fp = sum(r["gold"] not in positive and r[key] in positive for r in rows)
         fn = sum(r["gold"] in positive and r[key] not in positive for r in rows)
-        insuff = [r for r in rows if r["gold"] == "Not Found"]
-        non_full = [r for r in rows if r["gold"] != "Supported"]
+        insuff = [r for r in rows if r["gold"] == "not_found"]
+        non_full = [r for r in rows if r["gold"] != "supported"]
         return {**_prf(tp, fp, fn),
                 "exact": round(sum(r[key] == r["gold"] for r in rows) / len(rows), 3),
-                "insufficient_detected": round(sum(r[key] in ("Not Found", "Unverifiable") for r in insuff) / max(1, len(insuff)), 3),
-                "not_fully_supported_detected": round(sum(r[key] != "Supported" for r in non_full) / max(1, len(non_full)), 3)}
+                "insufficient_detected": round(sum(r[key] in ("not_found", "unverifiable") for r in insuff) / max(1, len(insuff)), 3),
+                "not_fully_supported_detected": round(sum(r[key] != "supported" for r in non_full) / max(1, len(non_full)), 3)}
     # (1) 生成側の誤り: 止めるか（前は止める仕組みが無い = 0 件）
     gen = []
 
     async def gone(cid, text, should_stop):
         res = await rv.judge_claim({"id": cid, "text": rv._CITE.sub("", text), "cited": [1]},
                                    [{"title": "t", "url": "https://doi.org/y", "snippet": SOURCE_FOR_GENERIC}], complete, gate)
-        return {"id": cid, "should_stop": should_stop, "stopped": res["verdict"] == "Contradicted", "verdict": res["verdict"]}
+        return {"id": cid, "should_stop": should_stop, "stopped": res["verdict"] == "contradicted", "verdict": res["verdict"]}
     gen = await asyncio.gather(*(gone(*g) for g in GENERATION_ERRORS))
     stopped = sum(g["should_stop"] and g["stopped"] for g in gen)
     should = sum(g["should_stop"] for g in gen)
@@ -123,3 +123,27 @@ async def run_eval(complete: rv.Complete | None, parallel: int = 4) -> dict:
         "condition_retention": round(cond_ok / cond_all, 3), "fabricated_citations": fabricated,
         "critical_contradictions_unflagged": should - stopped,
     }
+
+
+async def run_cases(cases: list[dict], complete: rv.Complete | None, parallel: int = 4) -> dict:
+    """実本文の題材で前後を測る。cases = [{id, claim, source_text, gold, url}]。本文は評価側の置き場から渡す（リポジトリには入れない）。
+    前=従来の claim_check（弱い=支持なし）、後=検証の段。支持あり=supported・derived。"""
+    gate = asyncio.Semaphore(parallel)
+    positive = {"supported", "derived"}
+
+    async def one(c: dict) -> dict:
+        sources = [{"title": c.get("title", "paper"), "url": c.get("url", "https://doi.org/x"), "snippet": c["source_text"]}]
+        after = await rv.judge_claim({"id": c["id"], "text": c["claim"], "cited": [1]}, sources, complete, gate)
+        weak = bool(check_claims(c["claim"] + " [1]", sources)["weak"])
+        return {"id": c["id"], "gold": c["gold"], "before": "not_found" if weak else "supported", "after": after["verdict"], "flags": after["flags"]}
+    rows = list(await asyncio.gather(*(one(c) for c in cases)))
+
+    def score(key: str) -> dict:
+        tp = sum(r["gold"] in positive and r[key] in positive for r in rows)
+        fp = sum(r["gold"] not in positive and r[key] in positive for r in rows)
+        fn = sum(r["gold"] in positive and r[key] not in positive for r in rows)
+        bad = [r for r in rows if r["gold"] in ("contradicted", "not_found", "partially_supported")]
+        return {**_prf(tp, fp, fn), "exact": round(sum(r[key] == r["gold"] for r in rows) / len(rows), 3),
+                "not_supported_detected": round(sum(r[key] not in positive for r in bad) / max(1, len(bad)), 3),
+                "fabricated": sum("fabricated_quote" in r["flags"] for r in rows)}
+    return {"cases": rows, "before": score("before"), "after": score("after")}

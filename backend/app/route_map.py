@@ -325,7 +325,7 @@ ROUTES: tuple[Route, ...] = (
     Route("mcp-research", "mcp", "web", "mcp", "調査（Web・学術・Deep・複合）の実行", ("auth", "confidential", "ssrf_guard"),
           _o("addons/agent_mcp.py", "workflows/deep_research.py", "workflows/research_verify.py", "workflows/research_numbers.py"), "mcp",
           "外部へ出る調査。秘密の会話・オフライン指定では出口で止まる。Deep の章の執筆は models_mgmt/parallel_slots.free_slots の本数（モデルの空き枠。予備の既定 0）で同時に流す。"
-          "レポートの後ろに検証の段（workflows/research_verify.py・research_numbers.py）: 主張を 1 事実ずつに分け、引用先の本文と照合して 7 値（Supported・Partially Supported・Contradicted・Derived・Inferred・Not Found・Unverifiable）と別の 4 値（支持度・出典の信頼性・技術的正確性・適用可能性）で判定、"
+          "レポートの後ろに検証の段（workflows/research_verify.py・research_numbers.py）: 主張を 1 事実ずつに分け、引用先の本文と照合して 7 値（supported・partially_supported・contradicted・derived・inferred・not_found・unverifiable）と別の 4 値（支持度・出典の信頼性・技術的正確性・適用可能性）で判定、"
           "数値は単位を揃えて決定論で再計算（比・dB・表皮深さ）。LLM は呼び出し元が渡した手元のモデルだけ（新しい出口なし）。検索の予算は段ごとに予約（全体 5・定量 7・原著 4・不足の補完 5・矛盾と反証 3）、重大な誤りが残れば「要確認」で確定しない", tools=("control_deck.research",)),
     Route("mcp-knowledge", "mcp", "knowledge", "mcp", "ナレッジの検索（つないでいれば Noesis の公開の行も横断で足す）", ("auth", "confidential"),
           _o("addons/agent_mcp.py", "knowledge/store.py", "knowledge/federated.py"), "mcp",

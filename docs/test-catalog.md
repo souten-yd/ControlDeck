@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 367 ファイル、4003 テスト（目的の未記入 7 ファイル）
+- backend: 367 ファイル、4004 テスト（目的の未記入 7 ファイル）
 - E2E: 174 spec、431 テスト
 
 ## backend（backend/tests）
@@ -4584,7 +4584,7 @@
 
 ### backend/tests/test_research_verify.py
 
-目的: DeepResearch の検証の段（数値・物理式の決定論の検査、主張の判定、予算の予約、品質の関門）。 目的: 外部評価（2026-12-03）で見つかった生成側の数値の誤り（比の 1000 倍・反射損失と反射率の混同・銅箔の吸収損失の過小評価・ dB の割合）を止めること、正しい言い換えを落とさないこと、架空の引用を通さないこと、検索の予算を段ごとに予約すること。 評価: 誤りは Contradicted で関門が「要確認」を返し、正しい主張（式で導ける・原文に明記）は止めない。 対象: file:backend/app/workflows/research_verify.py, file:backend/app/workflows/research_numbers.py, route:mcp-research 根拠: 2026-12-03 利用者の DeepResearch 外部評価（EMI 遮蔽材料・411 主張。15Ω/sq 対 0.97mΩ/sq を約 15 倍・17µm 銅箔 1GHz を 3〜5dB と誤記）。
+目的: DeepResearch の検証の段（数値・物理式の決定論の検査、主張の判定、予算の予約、品質の関門）。 目的: 外部評価（2026-12-03）で見つかった生成側の数値の誤り（比の 1000 倍・反射損失と反射率の混同・銅箔の吸収損失の過小評価・ dB の割合）を止めること、正しい言い換えを落とさないこと、架空の引用を通さないこと、検索の予算を段ごとに予約すること。 評価: 誤りは contradicted で関門が「要確認」を返し、正しい主張（式で導ける・原文に明記）は止めない。 対象: file:backend/app/workflows/research_verify.py, file:backend/app/workflows/research_numbers.py, route:mcp-research 根拠: 2026-12-03 利用者の DeepResearch 外部評価（EMI 遮蔽材料・411 主張。15Ω/sq 対 0.97mΩ/sq を約 15 倍・17µm 銅箔 1GHz を 3〜5dB と誤記）。
 
 - `test_numeric_checks_catch_the_evaluated_errors`
 - `test_budget_is_reserved_per_stage_and_collection_cannot_spend_verification`
@@ -4593,6 +4593,7 @@
 - `test_numeric_guard_downgrades_supported_with_wrong_number`
 - `test_verify_report_blocks_unfixable_error_and_passes_clean_report`
 - `test_followup_search_uses_reserved_budget_only`
+- `test_verdicts_are_written_in_the_saved_research_shape` — #891 の形（label は小文字 7 値・scores は 4 軸の 0〜1・by）で research.set_verdicts へ渡す。
 
 ### backend/tests/test_resource_api.py
 
@@ -7151,7 +7152,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 541・試験 4434・目的の未記入 2（ラベル無しの従来の説明 166・対象を書いていない 382）
+- 試験ファイル 541・試験 4435・目的の未記入 2（ラベル無しの従来の説明 166・対象を書いていない 382）
 - 対象が消えた試験（統廃合の候補）: 8 件
 
   - `backend/tests/test_commander_teams.py`: `api:GET /commander/teams`（api の一覧に無い（消えた・改名した））
@@ -7179,7 +7180,7 @@
 | `files` | 2 | 5 |
 | `github` | 0 | 1 |
 | `hardware-tuning` | 1 | 6 |
-| `knowledge` | 4 | 45 |
+| `knowledge` | 4 | 46 |
 | `llm-gateway` | 3 | 6 |
 | `logs` | 2 | 0 |
 | `memory` | 0 | 0 |
