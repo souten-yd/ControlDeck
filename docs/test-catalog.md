@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 364 ファイル、3951 テスト（目的の未記入 7 ファイル）
+- backend: 364 ファイル、3952 テスト（目的の未記入 7 ファイル）
 - E2E: 171 spec、425 テスト
 
 ## backend（backend/tests）
@@ -4323,6 +4323,7 @@
 - `test_assist_skips_notices`
 - `test_assist_refuses_non_a`
 - `test_export_mark_and_summary_json`
+- `test_register_does_not_refuse_long_documents` — 利用者の依頼（2026-12-02）「何がきても全ページ読めるようにして」。MIL-STD-810H（1,107 ページ）が登録の段の
 
 ### backend/tests/test_radiance_runtime.py
 
@@ -7063,7 +7064,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 535・試験 4376・目的の未記入 2（ラベル無しの従来の説明 165・対象を書いていない 378）
+- 試験ファイル 535・試験 4377・目的の未記入 2（ラベル無しの従来の説明 165・対象を書いていない 378）
 - 対象が消えた試験（統廃合の候補）: 8 件
 
   - `backend/tests/test_commander_teams.py`: `api:GET /commander/teams`（api の一覧に無い（消えた・改名した））
