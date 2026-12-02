@@ -265,6 +265,12 @@ async def _deep_search_impl(body: SearchBody, progress=None) -> dict:
         api_key = secrets.get("PATENTSVIEW_API_KEY", "") if source_type == "patent" else ""
         return await ext.search(source_type, query, limit, api_key=api_key)
 
+    # 章の執筆など LLM を呼ぶ処理の同時数: モデルの空き枠から（共通の決め方 parallel_slots.free_slots）
+    from app.models_mgmt import parallel_slots
+    from app.workflows import research_keys
+
+    limits = await asyncio.to_thread(research_keys.limits)
+    llm_parallel = parallel_slots.free_slots(body.base_url, body.model, limits["llm_parallel"], limits["llm_reserve"])  # イベントループ上で調停の使用中を読む
     try:
         result = await deep_research.run_deep_research(
             body.query, complete=complete, web_search=web_search, academic_search=academic_search,
@@ -272,7 +278,7 @@ async def _deep_search_impl(body: SearchBody, progress=None) -> dict:
             max_rounds=max_rounds, max_search_calls=max_search_calls,
             max_sources=budget.research_max_sources if budget else 36,
             max_evidence_chars=evidence_chars, max_report_tokens=report_tokens,
-            requested_source_types=requested_sources,
+            requested_source_types=requested_sources, llm_parallel=llm_parallel,
         )
     except RuntimeError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
