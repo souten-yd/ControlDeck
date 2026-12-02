@@ -132,7 +132,7 @@ def test_transport_checks_robots_every_redirect_and_stops_on_429(monkeypatch):
             sleeps.append(s)
             await real(0)
 
-        monkeypatch.setattr(crawl_http.asyncio, "sleep", fake)
+        monkeypatch.setattr(crawl_http, "_sleep", fake)
         t = crawl_http.CrawlTransport("https://site.test/", parser=crawl_http.builtin_parser, interval=2)
         for path, status in (("/redirect", "robots_denied"), ("/outside", "security_rejected"), ("/rate", "blocked"), ("/ok", "blocked")):
             with pytest.raises(crawl_http.StopCrawl) as exc:
@@ -217,7 +217,7 @@ def site(tmp_path, monkeypatch):
         sleeps.append(s)
         await real(0)
 
-    monkeypatch.setattr(crawl_http.asyncio, "sleep", fake)
+    monkeypatch.setattr(crawl_http, "_sleep", fake)
     yield f"http://{SITE}:{port}/", sleeps
     httpd.shutdown()
 
@@ -280,14 +280,14 @@ def test_crawl_stop_via_job_flag_keeps_state_and_resume_continues(site, monkeypa
     async def fast(s, *a):
         await real(0)
 
-    monkeypatch.setattr(crawl_http.asyncio, "sleep", boom)
+    monkeypatch.setattr(crawl_http, "_sleep", boom)
     with pytest.raises(asyncio.CancelledError):
         asyncio.run(crawl_run.run_crawl(FakeJob(), "c1"))
     mid = q.get("c1")
     assert mid["state"] == "active" and mid["job_id"] == "j1" and mid["requests"] >= 2
     assert q.counts("c1").get("queued", 0) + q.counts("c1").get("running", 0) >= 1
     fetched = list(_Site.hits)
-    monkeypatch.setattr(crawl_http.asyncio, "sleep", fast)
+    monkeypatch.setattr(crawl_http, "_sleep", fast)
     result = asyncio.run(crawl_run.run_crawl(FakeJob(), "c1"))
     assert result["state"] == "finished"
     # 取得済みのページは取り直さない（取り直すのは、止まったとき走っていた 1 件だけ）
@@ -312,7 +312,7 @@ def test_crawl_cancel_via_job_marks_queue_cancelled(site, monkeypatch):
 
     async def run():
         n = 0
-        real = crawl_http.asyncio.sleep
+        real = asyncio.sleep
 
         async def boom(s, *a):
             nonlocal n
@@ -320,7 +320,7 @@ def test_crawl_cancel_via_job_marks_queue_cancelled(site, monkeypatch):
             if n == 3:
                 raise asyncio.CancelledError
             await real(0)
-        monkeypatch.setattr(crawl_http.asyncio, "sleep", boom)
+        monkeypatch.setattr(crawl_http, "_sleep", boom)
         with pytest.raises(asyncio.CancelledError):
             await crawl_run.run_crawl(FakeJob(), "c1")
 

@@ -20,6 +20,11 @@ from email.utils import parsedate_to_datetime
 from pathlib import Path
 from typing import Awaitable, Callable
 
+
+async def _sleep(seconds: float) -> None:
+    """巡回の間隔の待ち（試験はここだけを差し替える。asyncio.sleep 全体を差し替えると、ほかの裏の処理の待ちまで数えて揺れた）。"""
+    await asyncio.sleep(seconds)
+
 import httpx
 
 from app.security.offline import ExternalResearchBlocked, ensure_external_allowed
@@ -179,7 +184,7 @@ class CrawlTransport:
         wait = max(0.0, self.last + self.delay - time.monotonic())
         if wait >= self._remaining():
             raise StopCrawl("budget_exhausted")
-        await asyncio.sleep(wait)
+        await _sleep(wait)
         self.requests += 1
         self.last = time.monotonic()
         async with client.stream("GET", url) as r:
