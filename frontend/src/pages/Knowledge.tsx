@@ -13,6 +13,7 @@ import { FlowEntry } from "../features/knowledge/FlowEntry";
 import { JobProgress } from "../features/knowledge/JobProgress";
 import { KnowledgeSearch } from "../features/knowledge/KnowledgeSearch";
 import { StandardsPanel } from "../features/knowledge/StandardsPanel";
+import { CrawlPanel } from "../features/knowledge/CrawlPanel";
 import { RebuildSheet } from "../features/knowledge/RebuildSheet";
 
 interface Collection {
@@ -116,6 +117,7 @@ export default function KnowledgePage() {
         </ul>
       )}
 
+      {tab === "collections" && <CrawlPanel />}
       {rebuilding && <RebuildSheet onClose={() => setRebuilding(false)} />}
       {creating && <CreateSheet onClose={() => setCreating(false)} onDone={() => qc.invalidateQueries({ queryKey: ["knowledge"] })} />}
       {openName && <CollectionSheet name={openName} onClose={() => setOpenName(null)} />}

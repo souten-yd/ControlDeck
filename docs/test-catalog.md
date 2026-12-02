@@ -3,8 +3,8 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 352 ファイル、3824 テスト（目的の未記入 7 ファイル）
-- E2E: 166 spec、409 テスト
+- backend: 353 ファイル、3839 テスト（目的の未記入 7 ファイル）
+- E2E: 167 spec、410 テスト
 
 ## backend（backend/tests）
 
@@ -5356,6 +5356,26 @@
 - `test_bibliographic_meta_tags_are_kept_for_patents_and_papers` — Google Patents・論文のページは出願人・発明者・DOI を本文ではなく meta（DC.* / citation_*）に持つ。拾って本文の先頭に置く。
 - `test_web_documents_are_split_by_headings_without_changing_the_collection` — Web から取り込む文書は見出しで分ける（2026-11-21 本番の評価で検索の当たり 19→23/26）。コレクションの設定は変えない。
 
+### backend/tests/test_web_crawl.py
+
+目的: Web 収集 W3（サイトの巡回: キュー・sitemap・RSS・robots・間隔・停止と再開・上限）。 目的: - 同じ origin の外・認証情報・許されないポート・フラグメントを候補に入れないこと。sitemap/RSS/Atom は DTD・ENTITY を拒むこと。 - キュー（重複・深さ・件数の上限・取り消し）が SQLite に残り、再起動（別のインスタンス）・電源断（running のまま）の後に続きから進むこと。 - robots.txt の禁止・Crawl-delay・間隔（ドメインごと）を守ること。429/Retry-After・CAPTCHA は回避せず止め、再開の時刻を残すこと。 - 上限（ページ数・深さ・要求数・容量・時間）を、再開をまたいで守ること。 - 通信は egress（関所）だけ。秘密の会話では robots.txt の取得の前にも止まること。 根拠: docs/PLAN-web-collector.md §5・§7（W3）、2026-12-02 利用者「Web 収集 W3（巡回: キュー・sitemap・RSS・停止と再開）」。 外のサイトへは出ない（手元の模擬の HTTP サーバーと httpx.MockTransport。名前の解決は差し替え）。
+
+- `test_crawl_discovery_stays_same_origin_and_rejects_dtd`
+- `test_queue_persists_dedups_limits_depth_and_recovers_after_crash`
+- `test_pause_blocked_until_refuses_resume`
+- `test_crawl_delay_and_builtin_robots`
+- `test_transport_checks_robots_every_redirect_and_stops_on_429`
+- `test_transport_never_connects_in_confidential_scope`
+- `test_crawl_runs_sitemap_rss_robots_depth_and_interval`
+- `test_crawl_respects_max_pages`
+- `test_crawl_stop_via_job_flag_keeps_state_and_resume_continues` — 停止（Job の停止・再起動）は途中のまま残し、再開は取得済みを取り直さずに続きから進む。
+- `test_crawl_cancel_via_job_marks_queue_cancelled`
+- `test_crawl_pauses_on_429_and_records_retry_time`
+- `test_crawl_stops_after_repeated_403`
+- `test_crawl_budget_limits_persist_across_resume`
+- `test_crawl_runner_is_single_per_crawl`
+- `test_crawl_api_start_list_pages_cancel` — API は認証・権限つき。始める入口は同一 origin の http(s) だけ。Job は作らず（実行は上の試験）に入口の検査だけを見る。
+
 ### backend/tests/test_web_data_api.py
 
 目的: 公開データ API の直接利用（data_api）。 目的: - URL の形で GitHub（repo・blob・issue・PR）・Wikipedia・OpenAlex（works・authors）・arXiv（abs）だけを判定し、それ以外は対象にしないこと。 - 固定の応答の見本から本文へ変換できること（README・issue のコメントの上位と件数の上限・Wikipedia の見出しと脚注の除去・ OpenAlex の抄録の再構成・arXiv の Atom）。 - 上限（コメント件数・応答の大きさ）、失敗の扱い（403/429 は止めて理由を返し HTML へ戻らない／404 は HTML へ戻る／ 内部アドレスは止める／XML の宣言は読まない）。 - `fetch.collect` が前段で data_api を使い（fetch_method="data_api"）、`data_api=False` や対象外の URL では使わないこと。 根拠: docs/HANDOFF-web-collector.md「W2 で最初にやること」（GitHub README の見出し・OpenAlex の 403・Wikipedia REST）。外へは通信しない。
@@ -6718,6 +6738,12 @@
 
 - common VRAM margin persists at ${width}px
 
+### frontend/e2e/web-crawl.spec.ts
+
+目的: Web 収集 W3（サイトの巡回）: Knowledge › 資料の管理 の「サイトを巡回して集める」。 目的: - 既定（エキスパート切）は URL と「始める」、一覧の状態・件数・止める/再開/取り消しだけ。上限の数値・要求数は出さない。 - 巡回を始めると POST /web-collector/crawls が呼ばれ、動いている巡回には「止める」、止まった（サイトに止められた）巡回には理由と「再開」が出る。 - エキスパートを入れると上限（ページ数・深さ・間隔）の入力と、使った要求数・容量・時間が出る。 - 320px・1280px で横に崩れない。ライト・ダークで撮る。 根拠: docs/PLAN-web-collector.md W3、AGENTS.md の UI ルール（不要な表示は隠しエキスパートで開く）。 通信を伴うので API は page.route で差し替える（検証用インスタンスから外のサイトへは出ない）。 */
+
+- 巡回: 始める・止める・再開、既定とエキスパート（${width}px ${scheme}）
+
 ### frontend/e2e/web-push.spec.ts
 
 目的: 目的: - 設定 → 通知 の「この端末で受け取る」で、ブラウザの購読をサーバーへ登録し、一覧に端末が出る。止めると消える。 - Service Worker が push を受けたら通知を出し、押したら中の url（実行結果など）を開く。 push service は外にあるので、購読は差し替え、push は Chromium の DevTools から直接 Service Worker へ届ける。 - push を受けたら、番号を添えて「受け取った」をサーバーへ返す（2026-11-21「届いていない気がする」）。 根拠: 2026-11-21 利用者の依頼（通知の片方向を塞ぐ）。本番は通知先が 0 件で、何も届いていなかった。
@@ -6835,7 +6861,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 518・試験 4233・目的の未記入 2（ラベル無しの従来の説明 158・対象を書いていない 372）
+- 試験ファイル 520・試験 4249・目的の未記入 2（ラベル無しの従来の説明 160・対象を書いていない 374）
 - 対象が消えた試験（統廃合の候補）: 0 件
 
 
@@ -6849,13 +6875,13 @@
 | `app-studio` | 4 | 1 |
 | `apps` | 8 | 5 |
 | `assistant` | 5 | 40 |
-| `auth-access` | 16 | 44 |
+| `auth-access` | 16 | 45 |
 | `diagnostics` | 2 | 12 |
 | `features-registry` | 10 | 17 |
 | `files` | 2 | 5 |
 | `github` | 0 | 1 |
 | `hardware-tuning` | 1 | 6 |
-| `knowledge` | 1 | 34 |
+| `knowledge` | 1 | 35 |
 | `llm-gateway` | 2 | 6 |
 | `logs` | 2 | 0 |
 | `memory` | 0 | 0 |
@@ -6875,7 +6901,7 @@
 | `speech` | 1 | 2 |
 | `system` | 4 | 11 |
 | `terminal` | 9 | 10 |
-| `web-egress` | 0 | 9 |
+| `web-egress` | 0 | 10 |
 | `workflows` | 35 | 34 |
 
 試験の無い機能: `memory`

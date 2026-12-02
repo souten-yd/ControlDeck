@@ -1,5 +1,8 @@
 # 実装状況
 
+## 2026-12-02 Web 収集 W3（サイトの巡回）
+- 下書き #638/#640 相当を取り込み直し、巡回を Job・API・Knowledge の画面へ結んだ（詳細は HANDOFF-web-collector「W3 の仕上げ」）。試験 backend/tests/test_web_crawl.py・E2E web-crawl.spec.ts。ナレッジへの自動登録はしない。
+
 ## 2026-12-02 Google Patents の公報ページを鍵なしで取る（専用の取り出し・番号／語の取得先 gpatents）
 
 - 利用者「特許については、Web ページから取れるもので有用性を評価したい」「ControlDeck のツールを使って取れないか。取れるようにして」。評価は `~/ControlDeck-評価/2026-12-02-Webページから取れる特許情報の評価.md`。

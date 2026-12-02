@@ -155,7 +155,7 @@ FEATURES: dict[str, dict] = {
         "distribution": "protego",
         "category": "search",
         "route_gated": False,
-        "summary": "サイトの巡回で robots.txt（Google の仕様のワイルドカードを含む）を守る。巡回（準備中）で使う",
+        "summary": "サイトの巡回（Web 収集 W3）で robots.txt（Google の仕様のワイルドカード・Crawl-delay を含む）を守る。未導入でも巡回できるが、解析は簡易になる",
     },
     # ニュースの画像生成（docs/implementation-status.md 2026-11-23）。専用 venv（OpenVINO の CPU 実行だけ。torch・CUDA・ROCm は入れない）と、
     # 精度の段ごとのモデル（小 SDXS 約 1.7GB・中 LCM-Dreamshaper 約 1.0GB・大 SDXL-Lightning 約 4.2GB。data/models/news-imagegen）。
