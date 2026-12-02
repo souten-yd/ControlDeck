@@ -3,8 +3,8 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 367 ファイル、4007 テスト（目的の未記入 7 ファイル）
-- E2E: 174 spec、431 テスト
+- backend: 367 ファイル、4008 テスト（目的の未記入 7 ファイル）
+- E2E: 174 spec、432 テスト
 
 ## backend（backend/tests）
 
@@ -3401,6 +3401,7 @@
 - `test_needs_login`
 - `test_does_not_import_llm_or_cloud_parts`
 - `test_list_rows_carry_hub_id`
+- `test_today_keeps_each_card_together_in_any_order` — 目的: 今週の流れの 1 枚（見出し・件数・札・開く記事）が、並べ替え・壊れた札・欠け・同じ記事 id の重なりがあっても、同じ話題のものだけで 1 組のまま出ること。
 
 ### backend/tests/test_news_prep_gnews_rank.py
 
@@ -6589,6 +6590,7 @@
 - News（Noesis の窓）: 変化と食い違い（${width}px）
 - News（Noesis の窓）: 地図は点・線を間引かず、見え方を切り替えられる（${width}px）
 - News（Noesis の窓）: つないでいない・届かない・写しが遅れている（${width}px）
+- News（Noesis の窓）: 今週の流れの札の見出しを押すと、同じ話題の記事が開く（札・件数もその見出しのもの）
 - News（Noesis の窓）: 検索は出どころの札を出す・記事のカードから関係へ・古い Noesis の断り書き
 
 ### frontend/e2e/news-prep.spec.ts
@@ -7155,7 +7157,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 541・試験 4438・目的の未記入 2（ラベル無しの従来の説明 168・対象を書いていない 383）
+- 試験ファイル 541・試験 4440・目的の未記入 2（ラベル無しの従来の説明 168・対象を書いていない 383）
 - 対象が消えた試験（統廃合の候補）: 8 件
 
   - `backend/tests/test_commander_teams.py`: `api:GET /commander/teams`（api の一覧に無い（消えた・改名した））
