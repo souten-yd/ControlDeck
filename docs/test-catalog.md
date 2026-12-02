@@ -3,8 +3,8 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 359 ファイル、3907 テスト（目的の未記入 7 ファイル）
-- E2E: 169 spec、414 テスト
+- backend: 360 ファイル、3913 テスト（目的の未記入 7 ファイル）
+- E2E: 170 spec、420 テスト
 
 ## backend（backend/tests）
 
@@ -2500,6 +2500,17 @@
 - `test_api_search_and_compare`
 - `test_api_permissions_are_read_only_view`
 - `test_search_keeps_sync_work_off_the_event_loop` — 検索・比較は同期の DB・ファイル I/O を event loop の外（threadpool）で実行すること
+
+### backend/tests/test_knowledge_library.py
+
+目的: 資料の一覧（分類ごとの閲覧）の API: GET /api/v1/knowledge/documents。 目的: 分類（特許・規格・論文・一般）ごとに文書を一覧し、大分類（A〜H）・出願人・年・発行元・状態・検索語で絞れ、 ページ送りと件数（facets）が正しいこと。meta の約束の形（summary・pub_number・assignees・cpc・section・publisher…）が まだ無い文書も、今ある書誌（meta.biblio・meta.standard・識別子）から補って一覧に出ること。 検索語は既存の文書検索（search_documents・find_by_identifier）を通り、番号の一致が先頭に来て「どこに当たったか」が付くこと。 会話の資料とニュースは出さないこと。1 万件でも一覧が速いこと。 評価: 隔離した data に文書を直接入れ、関数（library.browse）と API の応答を確かめる。 対象: feature:knowledge, api:GET /api/v1/knowledge/documents, file:backend/app/knowledge/library.py 根拠: 2026-12-02 利用者「Knowledge の資料の管理を大改修して、分類ごとにデータ閲覧ができるように。初めには特許公報の一覧。 検索をかけると絞れるように。特許でも大分類を選択できるように」「両者（特許・規格）とも要約をつけてほしい」。
+
+- `test_categories_default_patent_and_fallback_from_existing_biblio`
+- `test_filters_facets_and_paging`
+- `test_search_goes_through_document_search_and_narrows`
+- `test_api_validates_and_returns_the_contract_shape`
+- `test_requires_login`
+- `test_ten_thousand_documents_list_fast`
 
 ### backend/tests/test_knowledge_links.py
 
@@ -6238,6 +6249,17 @@
 - Knowledge: 知識の抽出が始められないときは理由を出す（${width}px）
 - Knowledge: 見るだけの利用者に抽出もレビューのボタンが無い（1280px）
 
+### frontend/e2e/knowledge-library.spec.ts
+
+目的: Knowledge › 資料の管理: 分類ごとの文書の一覧・絞り込み・検索・文書の詳細（要約・書誌のカード・見比べ・図と表）。 目的: 最初に特許の一覧が出て、大分類（A〜H）・出願人・検索語で絞れること。規格は発行元で絞れること。検索窓は全分類を またぎ、候補に分類の札と当たった所が出て、番号の一致は Enter でそのまま開くこと。詳細は要約と「課題・解決手段・効果・ 独立請求項・書誌」（規格は適用範囲・版・状態）をカードで見せ、データの無い項目は出さず、元の PDF のページと軽量な原本を 並べて（320px は上下）拡大でき、図と表の一覧が出ること。座標・出どころなどの細かい情報はエキスパートのときだけ出ること。 PC 幅と 320px・ライトとダークで横にはみ出さないこと。データが無いときの見せ方が崩れないこと。 評価: 一覧と詳細の応答を meta の約束の形（2026-12-02）で差し替えて画面を確かめる（差し替えは API と同じ絞り込みをする）。 最後に、差し替えなしで検証用インスタンスの見本データ（架空の公報）が本物の API から一覧に出ることを確かめる。 評価用: LIBRARY_PHOTO_DIR（と LIBRARY_SEED に取り込みの script）を渡したとき、本物の API で画面を撮る。 対象: feature:knowledge, api:GET /api/v1/knowledge/documents, file:frontend/src/features/knowledge/library/Library.tsx 根拠: 2026-12-02 利用者「Knowledge の資料の管理を大改修して、分類ごとにデータ閲覧ができるようにして。初めには、特許公報の 取得データ加工後の一覧を出して。検索をかけると絞れるように。特許でも大分類を選択できるように。既存文書の検索をやりやすく」 「左が元の PDF・右が軽くして組み直したものを観覧できないか」「両者（特許・規格）とも要約をつけてほしい」。 */
+
+- 資料の管理: 特許の一覧を大分類と検索語で絞り、番号で直接開く（${width}px・${scheme}）
+- 資料の管理: 規格の一覧を発行元で絞る（${width}px）
+- 資料の管理: 文書の詳細（要約・カード・見比べ・図と表）エキスパート${expert ?
+- 資料の管理: 規格の詳細と、文書が無いときの見せ方（${width}px）
+- 資料の管理: 本物の API で見本の公報が一覧に出て、検索語で絞れる（差し替えなし）
+- 評価用: 本物の API と取り込んだ題材で、資料の管理の画面を撮る
+
 ### frontend/e2e/knowledge-map.spec.ts
 
 目的: 知識マップ（K3）: 文献の画面（DocumentSheet）の「知識マップ」と「知識のつながり」。 目的: - 知識マップ: 1 つの文献を中心に 1〜2 hop の文献と承認済みの知識を SVG の放射図で見ること。 hop の切り替えで広がりが変わり、上限に達したら打ち切りの印が出ること。 ノード（四角=文献・円=知識）を押すとその文献を開くこと。 - 技術仮説のリンク: 承認済みのエッセンスのカードから「別の文献の知識と結ぶ」で 相手を検索して選び、理由を書いて結ぶこと。作っただけでは未確認で、 「知識のつながり」の一覧に承認・却下の別操作が出ること。 - 1280 と 320 で横に崩れず、ライト・ダークで撮影すること。 根拠: 2026-11-21 利用者「PatentBuddy の開いている PR は閉じてよい。開発した内容は ControlDeck にルールに従って反映して」（K3 の作り直し。docs/HANDOFF-knowledge-platform.md の K3 の行。backend は map.py・links.py）。検証用インスタンスには文献も承認済みの 知識も無いので、API は page.route で差し替えて確かめる（本物の LLM は呼ばない）。 */ ---- 差し替える応答（本物の形: backend/app/knowledge/map.py・links.py・essence.py） ----
@@ -6973,7 +6995,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 528・試験 4321・目的の未記入 2（ラベル無しの従来の説明 163・対象を書いていない 378）
+- 試験ファイル 530・試験 4333・目的の未記入 2（ラベル無しの従来の説明 163・対象を書いていない 378）
 - 対象が消えた試験（統廃合の候補）: 1 件
 
   - `backend/tests/test_commander_teams.py`: `api:GET /commander/teams`（api の一覧に無い（消えた・改名した））
@@ -6994,7 +7016,7 @@
 | `files` | 2 | 5 |
 | `github` | 0 | 1 |
 | `hardware-tuning` | 1 | 6 |
-| `knowledge` | 1 | 40 |
+| `knowledge` | 3 | 40 |
 | `llm-gateway` | 3 | 6 |
 | `logs` | 2 | 0 |
 | `memory` | 0 | 0 |

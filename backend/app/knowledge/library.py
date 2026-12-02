@@ -1,0 +1,257 @@
+"""資料の一覧（分類ごとの閲覧・絞り込み・検索・ページ送り）。`GET /api/v1/knowledge/documents` の中身。
+
+- 形は文書の meta の約束（2026-12-02。共通: summary・category、特許: pub_number・assignees・cpc・section…、
+  規格: publisher・doc_number・revision・status…）。まだ meta に無い項目は、今ある情報（書誌 meta.biblio・
+  規格 meta.standard・識別子）から補い、無ければ空で返す（画面が空の見せ方を持つ）。
+- 検索は作り直さない: 本文は `documents.search_documents`、番号は `documents.find_by_identifier` を通す。
+  ここで足すのは、一覧に出している項目（番号・題名・出願人・発行元・要約）の部分一致だけ。
+- 絞り込み（大分類・出願人・年・発行元・状態）と件数（facets）は、1 回の読みで作った軽い行の上で行う。
+  meta の全体は読まず、要る項目だけを SQLite の json_extract で取り出す（1 万件で 0.1 秒台）。
+- 画面での閲覧（人）だけに使う。LLM へ渡す道ではない（渡す道は context.py・protection.py）。
+"""
+from __future__ import annotations
+
+import json
+import re
+from typing import Iterable
+
+from app.knowledge import documents, store, textproc
+
+CATEGORIES = ("patent", "standard", "paper", "general")
+SHARDS = ("patents", "standards", "general")          # ニュースと会話の資料は「資料の管理」に出さない
+SECTIONS = {"A": "生活必需品", "B": "処理操作・運輸", "C": "化学・冶金", "D": "繊維・紙",
+            "E": "固定構造物", "F": "機械工学・照明・加熱", "G": "物理学", "H": "電気"}
+SORTS = ("newest", "relevance")
+MATCHES = ("strict", "broad")
+MAX_PER_PAGE = 200
+SEARCH_LIMIT = 200          # 検索で文書を集める上限（search_documents の limit）
+TOP_LIMIT = 6               # 候補の先出し（全分類）
+FACET_LIMIT = 60
+_PATHS = ("category", "summary", "pub_number", "pub_date", "country", "title", "title_ja", "assignees", "inventors",
+          "cpc", "ipc", "section", "legal_status", "publisher", "doc_number", "revision", "issue_date", "status",
+          "biblio", "standard")
+_SQL = ("SELECT d.id, d.title, d.source, d.sensitivity, d.ai_use, d.created, c.name AS collection, "
+        "CASE WHEN json_valid(d.meta) THEN json_extract(d.meta, " + ", ".join(f"'$.{p}'" for p in _PATHS) + ") END AS m, "
+        "(SELECT group_concat(i.scheme || char(31) || CASE WHEN i.raw<>'' THEN i.raw ELSE i.value END, char(30)) "
+        " FROM identifiers i WHERE i.doc_id=d.id AND i.own=1) AS idents, "
+        "EXISTS(SELECT 1 FROM document_assets a WHERE a.doc_id=d.id AND a.role='original') AS has_original "
+        "FROM documents d JOIN collections c ON c.id=d.collection_id WHERE c.kind<>'conversation'")
+_SENTENCE = re.compile(r"(?<=[。．！？!?])|(?<=\.)\s")
+
+
+def _text(value) -> str:
+    return value.strip() if isinstance(value, str) else ""
+
+
+def _names(value) -> list[str]:
+    """文字の配列（出願人・発明者）。1 つの文字で入っていても配列にする。"""
+    if isinstance(value, str):
+        value = [value]
+    return [v.strip() for v in value or [] if isinstance(v, str) and v.strip()] if isinstance(value, list) else []
+
+
+def _codes(value) -> list[str]:
+    """分類記号の配列。文字でも {"code": …} の形でも受ける。"""
+    out = []
+    for item in value if isinstance(value, list) else []:
+        code = item.get("code") if isinstance(item, dict) else item
+        if isinstance(code, str) and code.strip():
+            out.append(code.strip())
+    return out
+
+
+def first_sentence(text: str, limit: int = 140) -> str:
+    text = " ".join((text or "").split())
+    head = next((p for p in _SENTENCE.split(text) if p and p.strip()), "").strip()
+    return head if len(head) <= limit else head[:limit - 1] + "…"
+
+
+def _row(shard: str, r) -> dict:
+    try:
+        m = dict(zip(_PATHS, json.loads(r["m"]))) if r["m"] else {}
+    except (json.JSONDecodeError, TypeError):
+        m = {}
+    biblio = m.get("biblio") if isinstance(m.get("biblio"), dict) else {}
+    std = m.get("standard") if isinstance(m.get("standard"), dict) else {}
+    idents = [tuple(part.split("\x1f", 1)) for part in (r["idents"] or "").split("\x1e") if "\x1f" in part]
+    by_scheme = {scheme: raw for scheme, raw in reversed(idents)}
+    category = m.get("category") if m.get("category") in CATEGORIES else ""
+    if not category:
+        if shard == "standards":
+            category = "standard"
+        elif shard == "patents" and ("patent" in by_scheme or biblio or m.get("pub_number")):
+            category = "patent"   # 番号も書誌も無い文書（自分のアイデアのメモなど）は一般へ
+        else:
+            category = "paper" if "doi" in by_scheme else "general"
+    summary = _text(m.get("summary"))
+    row = {"ref": f"{shard}:{r['id']}", "category": category, "collection": r["collection"],
+           "sensitivity": r["sensitivity"], "ai_use": r["ai_use"], "created": r["created"],
+           "has_original": bool(r["has_original"]), "has_summary": bool(summary), "summary_line": first_sentence(summary),
+           "summary": summary}
+    stored = _text(r["title"]) or _text(r["source"])
+    if category == "patent":
+        number = _text(m.get("pub_number")) or by_scheme.get("patent", "")
+        title = _text(m.get("title")) or _text(biblio.get("title")) or stored
+        if number and title.startswith(number):   # 「番号 題名」で保存した題名から番号を外す
+            title = title[len(number):].strip(" 　:：-") or title
+        codes = _codes(m.get("cpc")) + _codes(m.get("ipc")) + _codes(biblio.get("ipc"))
+        sections = [s for s in dict.fromkeys([_text(m.get("section")).upper()[:1]] + [c[:1].upper() for c in codes])
+                    if s in SECTIONS]
+        date = _text(m.get("pub_date")) or _text(biblio.get("publication_date"))
+        row.update(number=number, title=title, title_ja=_text(m.get("title_ja")),
+                   assignees=_names(m.get("assignees")) or _names(biblio.get("applicants")),
+                   inventors=_names(m.get("inventors")) or _names(biblio.get("inventors")),
+                   date=date, section=sections[0] if sections else "", sections=sections,
+                   cpc=list(dict.fromkeys(codes))[:4], country=_text(m.get("country")) or _text(biblio.get("country")),
+                   legal_status=_text(m.get("legal_status")))
+    elif category == "standard":
+        number = _text(m.get("doc_number")) or _text(std.get("designation")) or by_scheme.get("standard", "")
+        title = _text(m.get("title")) or _text(std.get("title")) or stored
+        if number and title.startswith(number):
+            title = title[len(number):].strip(" 　:：-") or title
+        publisher = _text(m.get("publisher")) or (re.match(r"[A-Za-z]{2,}", number) or [""])[0].upper()
+        row.update(number=number, title=title, title_ja=_text(m.get("title_ja")), publisher=publisher,
+                   revision=_text(m.get("revision")) or _text(std.get("edition")),
+                   status=_text(m.get("status")) or _text(std.get("status")) or "unknown",
+                   date=_text(m.get("issue_date")))
+    else:
+        row.update(number=by_scheme.get("doi", ""), title=stored, title_ja="", source=_text(r["source"]),
+                   date=_text(m.get("pub_date")))
+    row["year"] = int(row["date"][:4]) if re.match(r"\d{4}", row["date"]) else None
+    return row
+
+
+def load_rows() -> list[dict]:
+    """資料の管理に出す全部の文書の軽い行（meta の要る項目だけ）。"""
+    out = []
+    for shard in SHARDS:
+        if not store.shard_path(shard).exists():
+            continue
+        conn = store.connect(shard)
+        try:
+            out += [_row(shard, r) for r in conn.execute(_SQL)]
+        finally:
+            conn.close()
+    return out
+
+
+def _sort_key(row: dict):
+    # 日付（公開日・発行日）の新しい順。日付の無い文書は取り込みの新しい順で後ろへ
+    return (row["date"] or "", row["created"] or 0)
+
+
+_FIELDS = (("番号", "number"), ("題名", "title_ja"), ("題名", "title"), ("出願人", "assignees"),
+           ("発明者", "inventors"), ("発行元", "publisher"), ("要約", "summary"))
+
+
+def _field_hit(row: dict, terms: list[str]) -> dict | None:
+    """一覧に出している項目（番号・題名・出願人・発行元・要約）に、検索語が全部入っているか。入っていれば最初に当たった項目。"""
+    values = [(label, " ".join(row.get(key) or []) if isinstance(row.get(key), list) else row.get(key) or "")
+              for label, key in _FIELDS]
+    hay = textproc.normalize(" \n ".join(v for _, v in values))
+    squeezed = hay.replace(" ", "")
+    norm = [textproc.normalize(t) for t in terms]
+    if not norm or not all(t in hay or t.replace(" ", "") in squeezed for t in norm):
+        return None
+    for label, value in values:
+        if value and norm[0] in textproc.normalize(value):
+            return {"field": label, "text": textproc.snippet(value, terms, 120)}
+    return {"field": "番号", "text": row.get("number") or ""}
+
+
+def _search(q: str, rows: dict[str, dict], names: list[str], match: str, query_vector, model: str) -> list[dict]:
+    """検索語に当たった文書を、関連の高い順に返す（hit=どこに当たったか）。本文と番号は既存の検索を通す。"""
+    terms = textproc.query_terms(q)
+    explicit = textproc.has_explicit_syntax(q)
+    # strict: 入力に合わせて「絞る」。語をそのまま含む文書だけ（句として AND）。broad: 意味の近い文書も（ハイブリッド）
+    question = q if match == "broad" or explicit else " ".join('"%s"' % t.replace('"', "") for t in terms)
+    ranked = documents.search_documents(
+        question, names=names, consumer="human", query_vector=query_vector if match == "broad" else None, model=model,
+        mode="hybrid" if match == "broad" and query_vector is not None else "fulltext", limit=SEARCH_LIMIT, expand=False) \
+        if question.strip() and names else []
+    out: list[dict] = []
+    seen: set[str] = set()
+
+    def add(ref: str, hit: dict) -> None:
+        if ref in rows and ref not in seen:
+            seen.add(ref)
+            out.append({**rows[ref], "hit": hit})
+
+    if not explicit:
+        for ref in documents.find_by_identifier(q):   # 番号がぴったり一致（規格番号・公報番号）
+            add(ref, {"field": "番号", "text": rows.get(ref, {}).get("number") or q, "exact": True})
+        wanted = textproc.normalize(q).replace(" ", "")
+        for ref, row in rows.items():                 # 一覧の番号と同じ（識別子に取れていない番号でも飛べるように）
+            if wanted and textproc.normalize(row.get("number") or "").replace(" ", "") == wanted:
+                add(ref, {"field": "番号", "text": row["number"], "exact": True})
+    by_field = {ref: hit for ref, row in rows.items() if (hit := _field_hit(row, terms))} if terms else {}
+    for doc in ranked:
+        if doc["ref"] in by_field and by_field[doc["ref"]]["field"] in ("番号", "題名"):
+            add(doc["ref"], by_field[doc["ref"]])
+        elif doc["hits"]:
+            best = doc["hits"][0]
+            add(doc["ref"], {"field": "本文", "text": documents.snippet(best["text"], q, 120),
+                             "page": best["locator"].get("page")})
+        else:
+            add(doc["ref"], {"field": "番号", "text": rows.get(doc["ref"], {}).get("number") or "",
+                             "exact": doc.get("relation") == "exact"})
+    for ref in sorted(by_field, key=lambda k: _sort_key(rows[k]), reverse=True):
+        add(ref, by_field[ref])
+    return out
+
+
+def _count(values: Iterable[str]) -> list[dict]:
+    counts: dict[str, int] = {}
+    for value in values:
+        if value:
+            counts[value] = counts.get(value, 0) + 1
+    return [{"name": k, "count": v} for k, v in sorted(counts.items(), key=lambda kv: (-kv[1], kv[0]))][:FACET_LIMIT]
+
+
+def _public(row: dict) -> dict:
+    return {k: v for k, v in row.items() if k != "summary"}
+
+
+def browse(*, category: str = "patent", section: str = "", q: str = "", assignee: str = "", publisher: str = "",
+           year: int | None = None, status: str = "", sort: str = "", match: str = "strict", page: int = 1,
+           per_page: int = 50, query_vector=None, model: str = "") -> dict:
+    if category not in CATEGORIES + ("all",):
+        raise store.KnowledgeError("category は patent / standard / paper / general / all")
+    if match not in MATCHES or (sort and sort not in SORTS):
+        raise store.KnowledgeError("sort は newest / relevance、match は strict / broad")
+    q = (q or "").strip()
+    page, per_page = max(1, int(page)), min(max(1, int(per_page)), MAX_PER_PAGE)
+    all_rows = load_rows()
+    if q:
+        names = sorted({r["collection"] for r in all_rows})
+        found = _search(q, {r["ref"]: r for r in all_rows}, names, match, query_vector, model)
+    else:
+        found = all_rows
+    counts = {c: 0 for c in CATEGORIES}
+    for row in found:
+        counts[row["category"]] += 1
+    scoped = [r for r in found if category == "all" or r["category"] == category]
+    facets = {
+        "sections": {s: sum(1 for r in scoped if s in r.get("sections", ())) for s in SECTIONS},
+        "assignees": _count(a for r in scoped for a in r.get("assignees", ())),
+        "years": sorted(_count(str(r["year"]) for r in scoped if r.get("year")), key=lambda f: f["name"], reverse=True),
+        "publishers": _count(r.get("publisher", "") for r in scoped),
+        "statuses": _count(r.get("status", "") for r in scoped),
+    }
+    section = section.strip().upper()
+    low_assignee = assignee.strip().lower()
+    picked = [r for r in scoped
+              if (not section or section in r.get("sections", ()))
+              and (not low_assignee or any(low_assignee == a.lower() for a in r.get("assignees", ())))
+              and (not publisher or r.get("publisher") == publisher)
+              and (year is None or r.get("year") == year)
+              and (not status or r.get("status") == status)]
+    sort = sort or ("relevance" if q else "newest")
+    if sort == "newest" or not q:
+        picked = sorted(picked, key=_sort_key, reverse=True)
+    total = len(picked)
+    start = (page - 1) * per_page
+    return {"items": [_public(r) for r in picked[start:start + per_page]], "total": total, "page": page,
+            "per_page": per_page, "pages": max(1, -(-total // per_page)), "category": category, "sort": sort,
+            "match": match, "q": q, "counts": counts, "facets": facets, "sections": SECTIONS,
+            "top": [_public(r) for r in found[:TOP_LIMIT]] if q else []}
