@@ -140,9 +140,7 @@ def today() -> dict:
         if not isinstance(f, dict):
             continue
         cards = []
-        for c in (f.get("cards") or [])[:4]:
-            if not isinstance(c, dict):
-                continue
+        for c in [c for c in (f.get("cards") or []) if isinstance(c, dict)][:4]:      # 壊れた札は数に入れない
             ids = [int(i) for i in (c.get("article_ids") or []) if isinstance(i, int)]
             cards.append({"key": _s(c.get("key"), 80), "headline": _s(c.get("headline") or c.get("title"), 200), "summary": _s(c.get("summary"), 400), "date": _s(c.get("date"), 10),
                           "last_at": _s(c.get("last_at"), 40), "n_sources": int(c.get("n_sources") or 0), "n_articles": int(c.get("n_articles") or 0), "event_id": c.get("event_id"),
