@@ -43,6 +43,12 @@ _STD = re.compile(
     r"\b(DEMO-STD|ISO\s*/\s*IEC|IEC\s*/\s*IEEE|ISO|IEC|CISPR|EN|IEEE(?:\s+Std)?|UL|RFC|ITU-[TR]\s*[A-Z]\.?|ASTM\s+[A-Z]|JIS\s*[A-Z])"
     r"\s*(\d{1,6}(?:[-.]\d{1,4})*)"
     r"(?:\s*[:：]\s*((?:19|20)\d{2}))?", re.I)
+# 米国政府の公開規格（FAA の AC・Order・TSO、DoD の MIL-*）。末尾の英字は改訂（edition）。例: AC 20-115D → "ac 20-115"・D
+_GOV_STD = re.compile(
+    r"\b(?:(AC)\s*(\d{1,3}(?:\.\d+)?(?:/\d+)?-\d+(?:-\d+)?)([A-Z])?(?![\w.-])"
+    r"|(FAA\s+Order)\s*(\d{3,4}\.\d+)([A-Z])?(?![\w.-])"
+    r"|(TSO)-?(C\d+[a-z]?)()(?![\w.-])"
+    r"|((?:MIL|DOD)-(?:STD|HDBK|PRF|DTL|SPEC|[A-Z]))-(\d+(?:/\d+)?)([A-Z])?(?:\(\w+\))?(?![\w.-]))")
 _DOI = re.compile(r"\b(10\.\d{4,9}/[^\s\"<>）)\]]+)", re.I)
 
 
@@ -96,6 +102,17 @@ def extract(text: str) -> list[Identifier]:
         if re.fullmatch(r"(19|20)\d{2}", number) and prefix != "rfc":   # RFC 2045 のような 2000 番台は年ではない
             continue
         add("standard", f"{prefix} {number}".lower(), m.group(3) or "", m.group(0))
+    for m in _GOV_STD.finditer(text):
+        head = next(g for g in (m.group(1), m.group(4), m.group(7), m.group(10)) if g)
+        base, rev = (m.group(2), m.group(3)) if m.group(1) else (m.group(5), m.group(6)) if m.group(4) else \
+            (m.group(8), "") if m.group(7) else (m.group(11), m.group(12))
+        if m.group(7):
+            value = f"tso-{base}".lower()
+        elif m.group(10):
+            value = f"{head}-{base}".lower()
+        else:
+            value = f"{re.sub(chr(32) + '+', ' ', head)} {base}".lower()
+        add("standard", value, (rev or "").upper(), m.group(0))
     for m in _DOI.finditer(text):
         add("doi", m.group(1).rstrip(".,;").lower(), raw=m.group(0))
     return found

@@ -113,7 +113,10 @@ class SnapshotTest(unittest.TestCase):
 
     def test_no_snapshot_allows_ai_by_default(self):
         # Changing this needs a primary-source review recorded in docs/standards-license-policy.md.
-        self.assertEqual({t.ai_use for t in sl.PUBLISHERS.values()}, {"prohibited"})
+        # 例外は米国政府の公開文書（FAA・DoD）だけ。規約の原文を読んで記録済み（2026-12-02）
+        allowed = {k for k, t in sl.PUBLISHERS.items() if t.ai_use != "prohibited"}
+        self.assertEqual(allowed, {"faa", "dod"})
+        self.assertTrue(all(sl.PUBLISHERS[k].verified_primary for k in allowed))
 
 
 if __name__ == "__main__":

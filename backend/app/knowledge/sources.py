@@ -42,6 +42,12 @@ SOURCES = {
     "gpatents": {"label": "Google Patents の公報ページ（鍵なし・番号か語）", "kind": "patent", "keys": [],
                  "hint": "公開番号（例: US6285999B1 JP2026116114A。空白区切りで複数）。語なら検索エンジンで /patent/ のページを探してから取る（語は外へ出る）",
                  "signup": ""},
+    "faa": {"label": "FAA の公開規格（Advisory Circular・Order。鍵なし・番号か語）", "kind": "standard", "keys": [],
+            "hint": "番号（例: AC 20-115D・AC 25.1309-1B・FAA Order 8110.4C。1 件ずつ）か語（AC の題名・説明。語は FAA のサイトへ出る）。PDF を取り込み、抽出・再構成・要約まで行う",
+            "signup": ""},
+    "assist": {"label": "米国防総省の公開規格（ASSIST-QuickSearch・配布区分 A だけ・鍵なし）", "kind": "standard", "keys": [],
+               "hint": "番号（例: MIL-STD-882E・MIL-HDBK-516C）か語（題名・キーワード。語は ASSIST へ出る）。配布区分 A（公開）以外・輸出管理の印のあるものは取らない",
+               "signup": ""},
     "openalex": {"label": "OpenAlex（論文）", "kind": "paper", "keys": [],
                  "hint": "検索語。例: common mode noise inverter", "signup": "https://openalex.org/"},
     "rss": {"label": "RSS / Atom（公開フィード）", "kind": "news", "keys": [], "hint": "フィードの URL", "signup": ""},
@@ -448,7 +454,65 @@ def gpatents(query: str, limit: int) -> list[dict]:
     return out
 
 
-FETCHERS = {"gpatents": gpatents, "jpo": jpo, "epo": epo, "uspto": uspto, "openalex": openalex, "rss": rss, "gdelt": gdelt}
+MAX_STANDARDS_PER_FETCH = 10      # 1 回の取得の上限（同じサイトへ 10 秒おき・1 件あたり 3〜6 回の通信）
+
+
+def _std_record(doc) -> dict:
+    return {"ext_id": f"std:{doc.designation}"[:200], "title": f"{doc.designation} {doc.title}"[:300], "url": doc.source_url,
+            "source": doc.source, "body": doc.description or doc.title, "kind": "standard", "biblio": {}, "doc": doc}
+
+
+def _std_error(source: str, name: str, message: str) -> dict:
+    return {"ext_id": f"std:{name}"[:200], "title": f"{name}（取得できません）", "url": "", "source": source,
+            "body": message, "kind": "standard", "biblio": {}, "doc": None, "error": message}
+
+
+def _std_fetch(source: str, query: str, limit: int) -> list[dict]:
+    """FAA・ASSIST の公開規格を取る（Web 収集の関所・robots・間隔。1 件ずつ PDF まで）。取れない・区分が違うものは理由つきの記録にする。"""
+    import asyncio
+
+    from app.web_collector import public_standards as ps
+
+    limit = min(limit, MAX_STANDARDS_PER_FETCH)
+
+    async def run() -> list[dict]:
+        out: list[dict] = []
+        async with ps.Session() as session:
+            try:
+                if source == "faa":
+                    rows = await ps.faa_find(session, query, limit)
+                else:
+                    rows = await ps.assist_search(session, query, limit)
+            except ps.PublicStandardError as exc:
+                return [_std_error(source, query, str(exc))]
+            if not rows:
+                return [_std_error(source, query, "見つかりませんでした")]
+            for row in rows:
+                name = row.get("number") or row.get("doc_id") or query
+                try:
+                    if source == "faa":
+                        doc = await ps.faa_document(session, row)
+                    else:
+                        doc = await ps.assist_document(session, row["ident"], want_revision=ps.split_assist_id(query)[1] if query.upper().startswith("MIL-") else "")
+                    out.append(_std_record(doc))
+                except ps.PublicStandardError as exc:
+                    out.append(_std_error(source, str(name), str(exc)))
+                    if exc.stop:
+                        break
+        return out
+
+    return asyncio.run(run())
+
+
+def faa(query: str, limit: int) -> list[dict]:
+    return _std_fetch("faa", query, limit)
+
+
+def assist(query: str, limit: int) -> list[dict]:
+    return _std_fetch("assist", query, limit)
+
+
+FETCHERS = {"faa": faa, "assist": assist, "gpatents": gpatents, "jpo": jpo, "epo": epo, "uspto": uspto, "openalex": openalex, "rss": rss, "gdelt": gdelt}
 
 
 def fetch(source: str, query: str, limit: int = 25) -> list[dict]:
@@ -470,6 +534,18 @@ async def ingest(records: list[dict]) -> dict:
 
     added, unchanged, refs = 0, 0, []
     for rec in records:
+        if rec["kind"] == "standard":
+            from app.knowledge import public_standards
+
+            if rec.get("doc") is None:
+                refs.append({"ref": "", "new": False, "title": rec["title"], "kind": "standard", "error": rec.get("error", "")})
+                continue
+            res = await public_standards.register_doc(rec["doc"])
+            if res.get("ref"):
+                added += 1
+            refs.append({"ref": res.get("ref", ""), "new": bool(res.get("ref")), "title": rec["title"], "kind": "standard",
+                         **{k: v for k, v in res.items() if k in ("skipped", "summary_error", "ingest_s", "summary_s", "pages")}})
+            continue
         name, shard, kind = COLLECTIONS[rec["kind"]]
         if await asyncio.to_thread(store.find_collection, name) is None:
             await asyncio.to_thread(intake.create_collection, name, policy_kind="public_source", shard=shard, kind=kind,

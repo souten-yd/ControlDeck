@@ -48,6 +48,7 @@ INSTRUMENTS = {
     "organisation_contract": "Organisation subscription/licence contract (terms of that contract apply)",
     "written_permission": "Individual written permission from the rights holder",
     "public_law": "Statute, ministerial ordinance, public notice or circular (Copyright Act Art. 13)",
+    "us_gov_public": "US federal government public document (FAA advisory circulars/orders, DoD distribution statement A; 17 U.S.C. 105)",
     "user_authored": "Notes written by the user that do not reproduce the standard's text",
     "unknown": "Channel not recorded",
 }
@@ -135,6 +136,25 @@ PUBLISHERS: Dict[str, PublisherTerms] = {t.key: t for t in (
         "modification. AI use is not addressed in what was read, so AI stays prohibited until a "
         "reviewer records a decision. Common ITU-T | ISO/IEC texts follow ISO/IEC terms."),
     PublisherTerms(
+        "faa", "FAA (Advisory Circulars, Orders)", "shared_server", "allowed",
+        "https://www.faa.gov/web_policies/disclaimer",
+        "faa.gov robots.txt (Allow: documentLibrary, Disallow: /search/ etc.) and Web Policies 2022-03-10",
+        "2026-12-02", True,
+        "Works of the US federal government are not eligible for copyright (17 U.S.C. 105), and the FAA web "
+        "policies carry no reuse restriction or AI clause. robots.txt allows /documentLibrary/ and "
+        "/regulations_policies/ (it disallows /search/ and /admin/ only). Documents that carry an export-control "
+        "mark or reproduce third-party text (e.g. RTCA/SAE) are not taken; third-party standards cited by an AC "
+        "are not covered by this entry."),
+    PublisherTerms(
+        "dod", "US DoD (ASSIST-QuickSearch, distribution statement A)", "shared_server", "allowed",
+        "https://quicksearch.dla.mil/qsPrivacy.aspx",
+        "ASSIST-QuickSearch Privacy and Security Information (Defense Standardization Program Office), read 2026-12-02",
+        "2026-12-02", True,
+        "ASSIST Quick Search is provided as a public service: information presented is considered public "
+        "information and may be distributed or copied (byline requested). No robots.txt (404). Only documents whose "
+        "distribution statement is A (approved for public release) are taken; B-F, CUI, export-control (ITAR/EAR) "
+        "marks and anything behind a login are never retrieved. Enforced by LicenseRecord.distribution."),
+    PublisherTerms(
         "ietf", "IETF (RFC)", "shared_server", "prohibited",
         "https://trustee.ietf.org/",
         "IETF Trust Legal Provisions (not read in this review)",
@@ -147,6 +167,8 @@ PUBLISHERS: Dict[str, PublisherTerms] = {t.key: t for t in (
 _DESIGNATION_RULES: Tuple[Tuple[str, str], ...] = (
     (r"^JIS\s*[A-Z]\b|^JIS[A-Z]\d", "jsa"),
     (r"^ISO\s*/\s*IEC\b", "iso"),            # joint JTC 1 texts: ISO and IEC terms both apply; ISO is checked first
+    (r"^AC\s*\d|^FAA\b|^TSO-?C\d", "faa"),
+    (r"^(MIL|DOD)-", "dod"),
     (r"^IEC\s*/\s*IEEE\b", "iec"),
     (r"^(IEC|CISPR)\b", "iec"),
     (r"^ISO\b", "iso"),
@@ -179,6 +201,7 @@ class LicenseRecord:
     reviewed_on: str = ""
     terms_version: str = ""
     note: str = ""
+    distribution: str = ""      # DoD distribution statement (A = public release). Required for us_gov_public of DoD
 
 
 @dataclass
@@ -266,6 +289,11 @@ def evaluate(record: LicenseRecord, today: Optional[datetime.date] = None) -> De
         storage, ai_use = record.storage, record.ai_use
         reasons.append(f"契約・個別許諾（{record.permission_ref}）に記録された範囲を適用")
     else:
+        if instrument == "us_gov_public":
+            if publisher not in ("faa", "dod"):
+                return closed("us_gov_public は FAA・DoD の公開文書だけに使える（発行団体が合わない）")
+        if publisher == "dod" and (record.distribution or "").strip().upper() != "A":
+            return closed("DoD の文書は配布区分 A（公開）だけを扱う。区分が A でない・不明なためメタデータのみ")
         if terms is None:
             return closed("発行団体が判別できない、または規約が未調査")
         storage, ai_use = terms.storage, terms.ai_use
