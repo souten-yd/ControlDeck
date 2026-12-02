@@ -206,3 +206,76 @@ def test_result_cache_is_dropped_when_data_changes():
     _patent("pub", "US8A", "冷却ファンの制御")
     again = asyncio.run(U.search(p()))
     assert not again.get("cached") and again["total"] == first["total"] + 1
+
+
+def test_find_keeps_one_hop_relations(admin_client):
+    """find は上位の文書から書誌の関係（引用する）を 1 段だけ足す（元の search_documents の 1 hop と同じ）。"""
+    from app.knowledge import documents, store
+
+    store.create_collection("lit", shard="patents", kind="patent", sensitivity="public")
+    a = store.add_document("lit", [store.NewChunk("スイッチング損失を減らす。先行技術: 特許第7123456号")], title="特開2026-116114 インバータ",
+                           body="【書誌事項】特開2026-116114\\n先行技術: 特許第7123456号")
+    b = store.add_document("lit", [store.NewChunk("ゲート駆動回路")], title="特許第7123456号 電力変換装置", body="【書誌事項】特許第7123456号")
+    ra, rb = f"patents:{a['doc_id']}", f"patents:{b['doc_id']}"
+    old = documents.search_documents("スイッチング損失", names=["lit"], consumer="human", mode="fulltext")
+    new = admin_client.post("/api/v1/knowledge/find", json={"query": "スイッチング損失", "scope": "patents", "include_noesis": False}, headers=CSRF_HEADERS).json()
+    assert [(d["ref"], d["relation"]) for d in old] == [(r["ref"], r["relation"]) for r in new["results"]]
+    assert (rb, "cites") in [(r["ref"], r["relation"]) for r in new["results"]] and new["results"][0]["ref"] == ra
+
+
+def test_conversation_notes_are_demoted_and_news_cues_help():
+    from app.knowledge import store
+
+    store.create_collection("chat-abc", shard="general", kind="general", sensitivity="confidential")
+    store.add_document("chat-abc", [store.NewChunk("リリース 新機能 発表 のメモ")], title="参照文献: リリースの質問")
+    store.create_collection("news", shard="news", kind="news", sensitivity="public")
+    store.add_document("news", [store.NewChunk("リリース 新機能 発表")], title="新機能のリリース", url="https://n/1", ext_id="n1")
+    out = _run("リリース 新機能 発表")
+    assert out["items"][0]["type"] == "news"                       # 会話のメモは明示しない限り下がる
+    out = _run("参照文献 リリース 新機能 発表")
+    assert {i["type"] for i in out["items"]} == {"news", "general"}
+
+
+def test_index_is_updated_after_intake_write_not_at_search_time(monkeypatch):
+    import time as _t
+
+    from app.knowledge import intake, search_index as si, store
+
+    monkeypatch.setattr(si, "DEBOUNCE_S", 0.05)
+    store.create_collection("pub", shard="patents", kind="patent", sensitivity="public")
+    intake.write(intake.admit("pub", kind="document", sensitivity="public"), [store.NewChunk("冷却ファンの制御方法")], title="冷却ファン", meta={"category": "patent"})
+    _t.sleep(0.6)
+    assert any("patents:" in r["ref"] for r in si.search("冷却ファン", types=None))
+    calls = []
+    monkeypatch.setattr(si, "refresh", lambda *a, **k: calls.append(1))
+    _run("冷却ファン")                                                 # 検索は印が同じなら更新しない
+    _run("冷却ファン 制御")
+    assert calls == []
+
+
+def test_slow_embedding_returns_words_first_then_remembers(monkeypatch):
+    from app.knowledge import store, unified_search as U
+
+    store.create_collection("pub", shard="patents", kind="patent", sensitivity="public")
+    a = _patent("pub", "US5A", "冷却ファン")
+    monkeypatch.setattr(U, "EMBED_WAIT_S", 0.05)
+
+    async def slow_query_vector(question):
+        import numpy as np
+
+        await asyncio.sleep(1.5)
+        return np.ones(1024, dtype="float32"), "embed-bge-m3"
+
+    from app.knowledge import context
+
+    monkeypatch.setattr(context, "query_vector", slow_query_vector)
+
+    async def go():
+        first = await U.search(U.Params(q="冷却ファン", rerank=False, translate=False, noesis=False), use_cache=True)
+        await asyncio.sleep(1.8)
+        second = await U.search(U.Params(q="冷却ファン", rerank=False, translate=False, noesis=False), use_cache=True)
+        return first, second
+
+    first, second = asyncio.run(go())
+    assert first["items"][0]["local_ref"] == a and any("間に合わなかった" in n for n in first["notes"])
+    assert not any("間に合わなかった" in n for n in second["notes"]) and not second.get("cached")

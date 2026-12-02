@@ -28,6 +28,8 @@ FIELDS = ("number", "title", "abstract", "claims", "problem", "solution", "effec
 _FIELD_NAME = {"title_ja": "title"}
 WEIGHTS = {"number": 5.0, "title": 3.0, "abstract": 2.0, "claims": 2.0, "problem": 1.5, "solution": 1.5, "effects": 1.5, "scope": 1.5, "body": 1.0}
 REFRESH_S = 30.0
+MIN_COVER = 0.5          # 自然な文の問いで、語の重みの半分以上が当たった文書だけ（弱い当たりで種類が混ざらないように）
+MIN_COVER_BODY = 0.75    # 本文だけに当たった文書は 4 分の 3 以上
 FUZZY_MIN = 0.6
 index_path: Path | None = None
 synonyms_path: Path = Path(__file__).with_name("search_synonyms.json")
@@ -77,7 +79,7 @@ def connect() -> sqlite3.Connection:
         " indep INTEGER NOT NULL DEFAULT 0, text TEXT NOT NULL, orig TEXT NOT NULL DEFAULT '');"
         "CREATE INDEX IF NOT EXISTS ix_fx_ref ON fx(ref);"
         "CREATE VIRTUAL TABLE IF NOT EXISTS ff USING fts5(text, content='fx', content_rowid='id', tokenize='trigram');"
-        "CREATE TABLE IF NOT EXISTS nx(id INTEGER PRIMARY KEY, kind TEXT, source TEXT, title TEXT, url TEXT, published TEXT, user_id INTEGER, shown TEXT, text TEXT NOT NULL);"
+        "CREATE TABLE IF NOT EXISTS nx(id INTEGER PRIMARY KEY, kind TEXT, source TEXT, title TEXT, url TEXT, published TEXT, user_id INTEGER, shown TEXT, text TEXT NOT NULL, has_ja INTEGER NOT NULL DEFAULT 0);"
         "CREATE VIRTUAL TABLE IF NOT EXISTS nf USING fts5(text, content='nx', content_rowid='id', tokenize='trigram');"
         "CREATE TABLE IF NOT EXISTS nstamp(k INTEGER PRIMARY KEY CHECK(k=1), maxid INTEGER, n INTEGER, ja INTEGER);")
     return conn
@@ -163,6 +165,55 @@ def refresh(rows_view: dict, *, force: bool = False) -> dict:
     return {"added": added, "removed": removed}
 
 
+# ---- 更新の呼び口（取り込みの後段）----
+# 取り込み（intake.write・ニュースの取り込み）が書いたあとに after_write を呼ぶ。少し待って（まとめて）差分だけ更新する。
+# 検索のときは ensure（軽い印の比べだけ。作ったことがなければ 1 回だけ作る）。重い更新は検索の道に載せない。
+_pending: dict[str, threading.Timer] = {}
+_built = {"docs": "", "news": ""}      # 最後に作った（索引のファイル, 印）
+DEBOUNCE_S = 2.0
+
+
+def after_write(shard: str) -> None:
+    kind = "news" if shard == "news" else "docs"
+    with _lock:
+        if kind in _pending:
+            return
+        timer = threading.Timer(DEBOUNCE_S, _run_pending, args=(kind,))
+        timer.daemon = True
+        _pending[kind] = timer
+        timer.start()
+
+
+def _run_pending(kind: str) -> None:
+    with _lock:
+        _pending.pop(kind, None)
+    try:
+        if kind == "news":
+            from app.news import db as news_db
+
+            refresh_news(news_db.path(), force=True)
+            from app.knowledge import unified_search
+
+            _built["news"] = f"{_path()}|{unified_search._stamp_of('news')}"
+        else:
+            from app.knowledge import unified_search
+
+            refresh(unified_search.rows_by_ref(), force=True)
+            _built["docs"] = f"{_path()}|{unified_search._stamp_of('docs')}"
+    except Exception as exc:  # noqa: BLE001 - 更新に失敗しても取り込みは止めない（次の検索で作り直す）
+        logger.warning("検索の索引の更新に失敗しました（%s）: %s", kind, exc)
+        _built[kind] = ""
+
+
+def ensure(kind: str, stamp: str, build) -> None:
+    """検索のときの確認。索引のファイルと印（分野の DB の更新時刻）が作ったときと同じなら何もしない。違えば差分の更新（取り込みの後段が先に済ませているのが普通）。"""
+    key = f"{_path()}|{stamp}"
+    if _built[kind] == key or kind in _pending:
+        return
+    build()
+    _built[kind] = key
+
+
 def _drop(conn, ref: str) -> None:
     for r in conn.execute("SELECT id, text FROM fx WHERE ref=?", (ref,)).fetchall():
         conn.execute("INSERT INTO ff(ff, rowid, text) VALUES('delete', ?, ?)", (r["id"], r["text"]))
@@ -239,6 +290,14 @@ def parse(q: str, use_synonyms: bool = True) -> dict:
     return out
 
 
+def g_fields(per_group, ref) -> set[str]:
+    out: set[str] = set()
+    for g in per_group:
+        if ref in g:
+            out |= set(g[ref]["fields"])
+    return out
+
+
 def _trigrams(t: str) -> set[str]:
     return {t[i:i + 3] for i in range(len(t) - 2)}
 
@@ -307,7 +366,7 @@ def search(q: str, *, fields: tuple[str, ...] | None = None, claims: str = "all"
         for ref in refs:
             score = sum(idf[i] * g[ref]["w"] for i, g in enumerate(per_group) if ref in g)
             cover = sum(idf[i] for i, g in enumerate(per_group) if ref in g) / total
-            if not spec["explicit"] and cover < 0.34:
+            if not spec["explicit"] and (cover < MIN_COVER or (cover < MIN_COVER_BODY and set(g_fields(per_group, ref)) <= {"body"})):
                 continue
             fl: dict[str, float] = {}
             cl: set[int] = set()
@@ -359,25 +418,37 @@ def refresh_news(news_db_path, *, force: bool = False) -> dict:
         conn = connect()
         try:
             n, ja, maxid = src.execute("SELECT COUNT(*), COALESCE(SUM(summary_ja<>''),0), COALESCE(MAX(id),0) FROM news_items").fetchone()
-            st = conn.execute("SELECT maxid, n, ja FROM nstamp WHERE k=1").fetchone()
+            st = conn.execute("SELECT maxid FROM nstamp WHERE k=1").fetchone()
             added = 0
             rebuild = st is None
-            if st is not None:
-                new_ja = src.execute("SELECT COALESCE(SUM(summary_ja<>''),0), COUNT(*) FROM news_items WHERE id>?", (st["maxid"],)).fetchone()
-                rebuild = st["ja"] + new_ja[0] != ja or st["n"] + new_ja[1] != n
             if rebuild:
                 conn.execute("INSERT INTO nf(nf) VALUES('delete-all')")
                 conn.execute("DELETE FROM nx")
-                last = 0
-            else:
-                last = st["maxid"]
-            for r in src.execute("SELECT id, kind, source, title, url, summary, summary_ja, topics, gist, published_at, user_id FROM news_items WHERE id>? ORDER BY id", (last,)):
+            last = 0 if rebuild else st["maxid"]
+
+            def put(r) -> None:
                 shown = r["summary_ja"] or r["summary"] or ""
                 text = fold(" ".join([r["title"] or "", r["summary"] or "", r["summary_ja"] or "", r["topics"] or "", r["gist"] or ""]))
-                conn.execute("INSERT INTO nx(id, kind, source, title, url, published, user_id, shown, text) VALUES(?,?,?,?,?,?,?,?,?)",
-                             (r["id"], r["kind"], r["source"], r["title"], r["url"], str(r["published_at"] or "")[:19], r["user_id"], shown[:400], text))
+                old = conn.execute("SELECT text FROM nx WHERE id=?", (r["id"],)).fetchone()
+                if old is not None:
+                    conn.execute("INSERT INTO nf(nf, rowid, text) VALUES('delete', ?, ?)", (r["id"], old["text"]))
+                conn.execute("INSERT OR REPLACE INTO nx(id, kind, source, title, url, published, user_id, shown, text, has_ja) VALUES(?,?,?,?,?,?,?,?,?,?)",
+                             (r["id"], r["kind"], r["source"], r["title"], r["url"], str(r["published_at"] or "")[:19], r["user_id"], shown[:400], text,
+                              1 if r["summary_ja"] else 0))
                 conn.execute("INSERT INTO nf(rowid, text) VALUES(?,?)", (r["id"], text))
+
+            cols = "id, kind, source, title, url, summary, summary_ja, topics, gist, published_at, user_id"
+            for r in src.execute(f"SELECT {cols} FROM news_items WHERE id>? ORDER BY id", (last,)):
+                put(r)
                 added += 1
+            if not rebuild:      # 後から訳（summary_ja）が付いた記事だけ作り直す（全部は作り直さない）
+                have = {r[0] for r in conn.execute("SELECT id FROM nx WHERE has_ja=1")}
+                late = [r["id"] for r in src.execute("SELECT id FROM news_items WHERE summary_ja<>'' AND id<=?", (last,)) if r["id"] not in have]
+                for i in range(0, len(late), 400):
+                    part = late[i:i + 400]
+                    for r in src.execute(f"SELECT {cols} FROM news_items WHERE id IN ({','.join('?' * len(part))})", part):
+                        put(r)
+                        added += 1
             conn.execute("INSERT OR REPLACE INTO nstamp(k, maxid, n, ja) VALUES(1,?,?,?)", (maxid, n, ja))
             conn.commit()
         finally:

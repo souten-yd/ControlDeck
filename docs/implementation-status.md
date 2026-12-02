@@ -9,7 +9,8 @@
 - 古い入口の統合: `POST /knowledge/find`・MCP `knowledge_search` は中でこのエンジンを呼ぶ（`GET /knowledge/documents` の一覧は従来どおり別の中身。`POST /patents/search` は Web の特許検索で資料の検索ではないので別）。
 - 守り: 守る資料は手元にだけ。上位か範囲にあれば Noesis へ問わない。判定は `judge_visible`・`judge_noesis`・`judge_protected`（unified_search の 1 か所）が既存の `documents.allowed_for`・`federated.noesis_allowed`・`protection.is_protected_doc` を呼ぶだけ（判定シートへの置き換え口）。訳は手元の LLM だけ。監査 `knowledge.search` は長さだけ。
 - 評価: `~/ControlDeck-評価/2026-12-02-串刺し検索エンジンの評価.md`（問い 55 件・今の各入口との比較）。ハーネスは `backend/tests/unified_search_eval.py`。試験: `backend/tests/test_unified_search.py`。
-- 残り: 画面（段 2）。取り込みの後段からの索引の更新（今は検索のとき 30 秒おきに文書の updated を見て作り直す）。reranker はサーバーの外からは使えないため、サーバーの中での実測は未。
+- 2026-12-02 追補: find の 1 hop の関係（引用する・引用される）を戻した（`Params.related`）。会話由来の資料（collection が chat-）を下げ、問いの語（ニュース・特許・規格）で種類の重みを変えた。意味の検索は 0.35 秒だけ待ち、間に合わなければ語の結果を先に返して埋め込みを覚える。索引の更新は取り込みの後段（`search_index.after_write`）。
+- 残り: 画面（段 2）。reranker はサーバーの外からは使えないため、サーバーの中での実測は未。
 
 ## 2026-12-02 News の作り直し（Noesis の窓・知識の地図）
 

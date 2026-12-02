@@ -180,6 +180,7 @@ async def main(questions_path: str, out_path: str, names: list[str]) -> None:
     search_index.index_path = pathlib.Path(os.environ.get("USEARCH_EVAL_INDEX", "/tmp/usearch-eval-index.sqlite3"))   # 本番の data へ書かない
     questions = json.load(open(questions_path, encoding="utf-8"))
     U.translator = gateway_translate
+    U.EMBED_WAIT_S = float(os.environ.get("USEARCH_EMBED_WAIT", U.EMBED_WAIT_S))      # 正確さの測定では待つ（時間の測定では既定のまま）
     U.cache_path = None
     truth = {q["id"]: resolve_truth(q) for q in questions}
     missing = [i for i, t in truth.items() if not t]

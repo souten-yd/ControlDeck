@@ -42,8 +42,10 @@ RERANK_POOL = 30
 NOESIS_WAIT_S = 0.4            # Noesis の待ちの上限。超えたら手元だけで先に返す（届いた分は覚えて次の同じ問いに足す）
 RESULT_TTL = 60.0
 EMBED_CACHE_MAX = 500
+EMBED_WAIT_S = 0.35             # 意味の検索を待つ上限（問いの開始から）。超えたら語の結果だけで先に返す
 RERANK_BUDGET_S = 0.7           # 並べ直しの待ちの上限（超えたら飛ばす。目標 p95 800ms）
-VECTOR_ONLY_MAX_RANK = 3         # 意味の近さだけ（語・番号・題名の裏づけなし）の候補は、上位 3 位までだけ残す（無関係な種類が混ざるのを防ぐ）
+VECTOR_ONLY_MAX_RANK = 2         # 意味の近さだけ（語・番号・題名の裏づけなし）の候補は、上位 2 位までだけ残し、点を半分にする（無関係な種類が混ざるのを防ぐ）
+VECTOR_ONLY_FACTOR = 0.5
 RERANK_WEIGHT = 1.0
 TRANSLATE_BUDGET_S = 0.8         # 訳がこの時間内に返らなければ使わない（数百 ms）
 TRANSLATE_CACHE_MAX = 2000
@@ -242,7 +244,8 @@ def exact_refs(q: str, rows: dict[str, dict]) -> list[str]:
     if squeezed:
         for ref, row in rows.items():
             n = _norm_number(row.get("number") or "")
-            if len(n) >= 6 and n in squeezed and ref not in out:
+            bare = re.sub(r"[AB]\d?$", "", n) if re.match(r"^[A-Z]{2}\d", n) else n          # 公報番号の種別（A・B1 など）は問いに無くてもよい
+            if (len(n) >= 6 and n in squeezed or len(bare) >= 8 and bare in squeezed) and ref not in out:
                 out.append(ref)
     return out
 
@@ -301,7 +304,7 @@ def news_term_search(q: str, user_id: int | None, *, limit: int = POOL, translat
 
     try:
         if news_db.path().exists():
-            search_index.refresh_news(news_db.path())
+            search_index.ensure("news", _stamp_of("news"), lambda: search_index.refresh_news(news_db.path(), force=True))
             return search_index.news_search(q, user_id, limit=limit)
     except Exception as exc:  # noqa: BLE001 - 索引が使えなければ従来の走査へ
         logger.warning("ニュースの索引が使えません: %s", exc)
@@ -333,6 +336,23 @@ def _news_conn_exists() -> bool:
     from app.news import db as news_db
 
     return news_db.path().exists()
+
+
+def news_hidden(urls: list[str], user_id: int | None) -> set[str]:
+    """ニュースの DB にあるが、この人には見えない（他の人宛ての）記事の URL。"""
+    conn = _news_conn() if urls else None
+    if conn is None:
+        return set()
+    try:
+        out: set[str] = set()
+        for i in range(0, len(urls), 400):
+            part = urls[i:i + 400]
+            for r in conn.execute(f"SELECT url, user_id FROM news_items WHERE url IN ({','.join('?' * len(part))})", part):
+                if r["user_id"] is not None and r["user_id"] != user_id:
+                    out.add(r["url"])
+        return out
+    finally:
+        conn.close()
 
 
 def news_meta(urls: list[str], user_id: int | None) -> dict[str, dict]:
@@ -379,8 +399,8 @@ def shard_lists(shard: str, names: list[str], q: str, q_en: str, vector, model: 
     jobs = []
     if phase in ("all", "text"):
         jobs.append(("fts", q, "fulltext", None))
-        if q_en:
-            jobs.append(("fts_en", q_en, "fulltext", None))
+    if phase in ("all", "en") and q_en:
+        jobs.append(("fts_en", q_en, "fulltext", None))
     if vector is not None and phase in ("all", "vector"):
         jobs.append(("vector", q, "vector", vector))
     for key, question, mode, vec in jobs:
@@ -414,6 +434,7 @@ class Params:
     translate: bool = True
     noesis: bool = True
     fields: tuple[str, ...] = ()           # 欄の指定（title・abstract・claims・problem・solution・effects・body・scope・number）。空は全部
+    related: bool = False                  # 上位の文書から 1 段だけ書誌の関係（引用する・引用される・別の版）を足す（POST /knowledge/find が使う）
     index: bool = True                     # 欄の索引（search_index）を使う（評価の前後比較で切る）
     conversations: bool = False            # 会話の資料も探す（POST /knowledge/find の include_conversations）
     claims: str = "all"                    # claims を引くとき independent（独立請求項だけ）/ all
@@ -465,7 +486,7 @@ def _passes(c: Cand, p: Params) -> bool:
     return True
 
 
-LIST_WEIGHTS = {"idx": 2.0, "idx_en": 1.5, "noesis": 1.5, "title": 1.0, "exact": 1.0}      # 欄の索引・Noesis は精密な順位なので重く（評価で決めた）
+LIST_WEIGHTS = {"idx": 2.0, "idx_en": 1.5, "noesis": 1.5, "title": 1.0, "exact": 1.0, "terms": 1.5}      # 欄の索引・Noesis は精密な順位なので重く（評価で決めた）
 
 
 def _title_signal(cands: dict[str, Cand], q: str) -> None:
@@ -481,6 +502,31 @@ def _title_signal(cands: dict[str, Cand], q: str) -> None:
     hits.sort(key=lambda h: -h[0])
     for rank, (_, c) in enumerate(hits[:POOL], 1):
         c.ranks.setdefault("title", rank)
+
+
+_CUES = {
+    "news": re.compile(r"ニュース|最新|発売|発表|公開|リリース|速報|今日|昨日|今週|先週|今月|\d{4}年|\d+月\d+日|release|launch|announce|news", re.I),
+    "patent": re.compile(r"特許|公報|請求項|出願|発明|クレーム|patent|claim", re.I),
+    "standard": re.compile(r"規格|標準|試験方法|\bAC\s*\d|MIL-|\bJIS\b|\bISO\b|\bIEC\b|FAA|standard", re.I),
+}
+CUE_BOOST = 1.25
+CHAT_PENALTY = 0.35        # 会話由来の資料（collection が chat- で始まる参照文献・Web 回答のメモ）は、明示しない限り下げる
+_CHAT_HINT = re.compile(r"会話|チャット|参照文献|web回答|web検索|ウェブ回答", re.I)
+
+
+def _is_chat(c: Cand) -> bool:
+    return str(c.row.get("collection") or "").startswith("chat-")
+
+
+def _bias(c: Cand, q: str, explicit_general: bool) -> float:
+    """問いの性質で種類ごとの重みを変える（ニュースらしい語・特許らしい語・規格らしい語）。会話由来の資料は下げる。"""
+    f = 1.0
+    cue = _CUES.get(c.type) or (_CUES["news"] if c.type in ("thing", "event") else None)
+    if cue is not None and cue.search(q):
+        f *= CUE_BOOST
+    if _is_chat(c) and not explicit_general and not _CHAT_HINT.search(q):
+        f *= CHAT_PENALTY
+    return f
 
 
 def _rrf(cands: dict[str, Cand], weights: dict[str, float] | None = None) -> None:
@@ -505,7 +551,7 @@ def _news_row(meta: dict) -> dict:
     translated = bool(meta.get("summary_ja"))
     return {"title": meta["title"], "title_ja": "", "date": _day(meta["published_at"]), "media": meta["source"], "url": meta["url"],
             "translated": translated, "news_kind": meta["kind"], "summary": meta.get("summary_ja") or meta.get("summary") or "",
-            "category": "news"}
+            "category": "news", "collection": "news", "sensitivity": "public"}
 
 
 def local_candidates(p: Params, q_en: str, vector, model: str, phase: str = "all") -> tuple[dict[str, Cand], dict]:
@@ -523,13 +569,13 @@ def local_candidates(p: Params, q_en: str, vector, model: str, phase: str = "all
     scope = set(p.collections)
     focus = bool(p.fields) and any(t in want for t in ("patent", "standard", "paper", "general"))
     idx_ok = False
-    if phase != "vector" and any(t in want for t in ("patent", "standard", "paper", "general")) and p.index:
+    if phase in ("all", "text", "en") and any(t in want for t in ("patent", "standard", "paper", "general")) and p.index:
         try:
             t_i = time.monotonic()
-            search_index.refresh(rows)
+            search_index.ensure("docs", _stamp_of("docs"), lambda: search_index.refresh(rows, force=True))
             info["index_refresh_ms"] = round((time.monotonic() - t_i) * 1000, 1)
             for name, query in (("idx", p.q), ("idx_en", q_en if p.translate else "")):
-                if not query:
+                if not query or (phase == "text" and name == "idx_en") or (phase == "en" and name == "idx"):
                     continue
                 for rank, h in enumerate(search_index.search(query, fields=p.fields or None, claims=p.claims, limit=POOL), 1):
                     ref = h["ref"]
@@ -549,7 +595,7 @@ def local_candidates(p: Params, q_en: str, vector, model: str, phase: str = "all
     for shard in shards:
         if focus and idx_ok and shard != "news":
             continue
-        if phase == "vector" and vector is None:
+        if (phase == "vector" and vector is None) or (phase == "en" and (not q_en or shard == "news")):
             continue
         nm = [n for n in names.get(shard, []) if not scope or n in scope]
         # 訳した語は特許・規格・論文・一般だけに足す（評価 2026-12-02: ニュースへ足すと Recall が 0.54→0.44 に下がった）
@@ -568,7 +614,7 @@ def local_candidates(p: Params, q_en: str, vector, model: str, phase: str = "all
                     continue
                 _add(cands, ref, typ, name, rank, rows.get(ref), text)
     info["shards_ms"] = round((time.monotonic() - t_s) * 1000, 1)
-    if phase != "vector" and any(t in want for t in ("patent", "standard", "paper", "general")):
+    if phase in ("all", "text") and any(t in want for t in ("patent", "standard", "paper", "general")):
         rows_view = {r: v for r, v in rows.items() if not scope or v["collection"] in scope}
         if not idx_ok:
             for rank, ref in enumerate(meta_scores(p.q, rows_view), 1):
@@ -580,7 +626,7 @@ def local_candidates(p: Params, q_en: str, vector, model: str, phase: str = "all
             if typ in want:
                 c = _add(cands, ref, typ, "exact", 1, rows.get(ref))
                 c.exact = True
-    if phase != "vector" and "news" in want and (not scope or "news" in scope) and not p.fields:
+    if phase in ("all", "text") and "news" in want and (not scope or "news" in scope) and not p.fields:
         for name, query in (("terms", p.q),):
             if not query:
                 continue
@@ -594,7 +640,8 @@ def local_candidates(p: Params, q_en: str, vector, model: str, phase: str = "all
     # 手元の news は URL で束ねる（断片の検索と語の検索を同じ記事に）
     news_urls = [c.row.get("url") for c in cands.values() if c.type == "news" and c.row.get("url")]
     metas = news_meta(list(dict.fromkeys(news_urls)), p.user_id)
-    ids = news_doc_ids([u for u in metas])
+    ids = news_doc_ids(list(dict.fromkeys(news_urls)))
+    hidden = news_hidden([u for u in dict.fromkeys(news_urls) if u not in metas], p.user_id)
     merged: dict[str, Cand] = {}
     for ref, c in cands.items():
         if c.type != "news":
@@ -603,8 +650,8 @@ def local_candidates(p: Params, q_en: str, vector, model: str, phase: str = "all
         url = c.row.get("url")
         meta = metas.get(url)
         if meta is None:
-            if _news_conn_exists():
-                continue                                   # 見えない記事（他の人宛て・隠す出どころ）は出さない
+            if url in hidden:
+                continue                                   # 見えない記事（他の人宛て）は出さない。ニュースの DB に無い（古くて消えた）記事は出す
             meta = {"title": c.row.get("title", ""), "url": url, "source": c.row.get("media", ""), "published_at": "", "summary": "", "summary_ja": "", "kind": "news"}
         key = f"news:{ids[url]}" if url in ids else f"url:{url}"
         got = merged.get(key)
@@ -834,6 +881,25 @@ _result_cache: dict[tuple, tuple[float, int, dict]] = {}
 _noesis_late: dict[str, tuple[float, list]] = {}
 
 
+def _stamp_of(kind: str) -> str:
+    shards = ("news",) if kind == "news" else ("patents", "standards", "general")
+    out = []
+    for shard in shards:
+        path = store.shard_path(shard)
+        try:
+            out.append(str(path.stat().st_mtime_ns // 1000))
+        except OSError:
+            out.append("0")
+    if kind == "news":
+        from app.news import db as news_db
+
+        try:
+            out.append(str(news_db.path().stat().st_mtime_ns // 1000))
+        except OSError:
+            pass
+    return ",".join(out)
+
+
 def _stamp() -> int:
     """データが変わったか（分野の DB・ニュースの DB の更新時刻）。変われば結果の覚えを無効にする。"""
     total = 0
@@ -849,7 +915,7 @@ def _stamp() -> int:
 
 def _cache_key(p: Params) -> tuple:
     return (p.q, p.types, p.date_from, p.date_to, p.publisher, p.assignee, p.section, p.source, p.sort, p.page, p.per_page, p.collections,
-            p.consumer, p.bound, p.user_id, p.rerank, p.translate, p.noesis, p.fields, p.claims, p.conversations, p.index)
+            p.consumer, p.bound, p.user_id, p.rerank, p.translate, p.noesis, p.fields, p.claims, p.conversations, p.index, p.related)
 
 
 async def search(p: Params, *, vector_fn=None, noesis_fn=None, rerank_fn=None, use_cache: bool = True) -> dict:
@@ -864,7 +930,7 @@ async def search(p: Params, *, vector_fn=None, noesis_fn=None, rerank_fn=None, u
             out["took_ms"] = 0.5
             return out
     out = await _search(p, vector_fn=vector_fn, noesis_fn=noesis_fn, rerank_fn=rerank_fn)
-    if cacheable:
+    if cacheable and not out.get("_degraded"):      # 意味の検索が間に合わなかった結果は覚えない（次の同じ問いで完全な結果を返す）
         if len(_result_cache) > 300:
             _result_cache.clear()
         _result_cache[key] = (time.monotonic(), _stamp(), out)
@@ -894,37 +960,54 @@ async def _search(p: Params, *, vector_fn=None, noesis_fn=None, rerank_fn=None) 
     async def embed():
         from app.knowledge import context
 
-        cached_vec = _embed_cache.get(q) if not vector_fn else None
+        key = _norm_q(q).lower()
+        cached_vec = _embed_cache.get(key) if not vector_fn else None
         if cached_vec is not None:
             return cached_vec
         vec, mod = await (vector_fn or context.query_vector)(q)
         if vec is not None and not vector_fn:
             if len(_embed_cache) >= EMBED_CACHE_MAX:
                 _embed_cache.clear()
-            _embed_cache[q] = (vec, mod)
+            _embed_cache[key] = (vec, mod)
         return vec, mod
 
     embed_task = asyncio.ensure_future(embed()) if want_local else None
     q_en, tstate = ("", "off")
-    if trans_task is not None:
-        q_en, tstate = await trans_task
-        if tstate.startswith("skipped"):
-            notes.append("検索語の英訳は使いませんでした（" + {"skipped:slow": "予算内に返らなかった", "skipped:busy": "別の訳が動いている",
-                                                          "skipped:error": "手元の LLM が使えない"}.get(tstate, tstate) + "）")
-    timing["translate"] = round((time.monotonic() - t0) * 1000, 1)
-
+    degraded = False
     local: dict[str, Cand] = {}
     info: dict = {}
     if want_local:
         t1 = time.monotonic()
-        local, info = await asyncio.to_thread(local_candidates, p, q_en, None, "", "text")
+        text_task = asyncio.ensure_future(asyncio.to_thread(local_candidates, p, "", None, "", "text"))      # 日本語の問いの語の検索は、訳・埋め込みを待たずに始める
+        if trans_task is not None:
+            q_en, tstate = await trans_task
+            if tstate.startswith("skipped"):
+                notes.append("検索語の英訳は使いませんでした（" + {"skipped:slow": "予算内に返らなかった", "skipped:busy": "別の訳が動いている",
+                                                              "skipped:error": "手元の LLM が使えない"}.get(tstate, tstate) + "）")
+        timing["translate"] = round((time.monotonic() - t0) * 1000, 1)
+        local, info = await text_task
+        if q_en:
+            en_cands, _ = await asyncio.to_thread(local_candidates, p, q_en, None, "", "en")
+            for key, c in en_cands.items():
+                got = local.get(key)
+                if got is None:
+                    local[key] = c
+                else:
+                    for n, r in c.ranks.items():
+                        got.ranks.setdefault(n, r)
         timing["text"] = round((time.monotonic() - t1) * 1000, 1)
         t_v = time.monotonic()
-        vector, model = await embed_task
+        left = max(0.0, EMBED_WAIT_S - (time.monotonic() - t0))
+        try:
+            vector, model = await asyncio.wait_for(asyncio.shield(embed_task), timeout=left if not embed_task.done() else None)
+        except asyncio.TimeoutError:      # 間に合わなければ語の結果だけで先に返す。埋め込みは裏で続けて覚える（同じ問いの次は意味も入る）
+            vector, model, degraded = None, "", True
+            embed_task.add_done_callback(lambda t: t.exception() if not t.cancelled() else None)
+            notes.append("意味の検索は間に合わなかったため、語の結果を先に返しました（同じ問いをもう一度出すと意味の結果も入ります）")
         timing["embed_wait"] = round((time.monotonic() - t_v) * 1000, 1)
-        if vector is None:
+        if vector is None and not degraded:
             notes.append("埋め込みが使えないため、語の一致だけで探しました")
-        else:
+        elif vector is not None:
             t_v2 = time.monotonic()
             vec_cands, _ = await asyncio.to_thread(local_candidates, p, q_en, vector, model, "vector")
             for key, c in vec_cands.items():
@@ -993,6 +1076,10 @@ async def _search(p: Params, *, vector_fn=None, noesis_fn=None, rerank_fn=None) 
             pass
     _title_signal(pool_all, q)
     _rrf(pool_all)
+    explicit_general = bool(p.collections) or tuple(p.types) in (("general",), ("paper", "general"))
+    for c in pool_all.values():
+        if not c.exact:
+            c.rrf *= _bias(c, q, explicit_general) * (VECTOR_ONLY_FACTOR if set(c.ranks) == {"vector"} else 1.0)
     # 種類ごとに上位を取る（ニュースが件数で上を占めない）。絞り込みの後に
     by_type: dict[str, list[Cand]] = {}
     for c in pool_all.values():
@@ -1050,13 +1137,32 @@ async def _search(p: Params, *, vector_fn=None, noesis_fn=None, rerank_fn=None) 
             out.append(_present(c, p, q_en, full))
         return out
 
+    def expand() -> list[dict]:
+        """上位 3 件の文書から書誌の関係を 1 段だけ（元の documents.search_documents の 1 hop と同じ。種類の規則の外＝ページの後ろに足す）。"""
+        have = {c.ref for c in pool}
+        out: list[dict] = []
+        rows = rows_by_ref()
+        for c in [c for c in page if c.ref.split(":")[0] in store.SHARDS and c.type != "news" and "local" in c.origin][:3]:
+            for rel in documents.related_documents(c.ref, limit=3):
+                if rel["ref"] in have or not judge_visible(rel, p.consumer, p.bound):
+                    continue
+                have.add(rel["ref"])
+                row = rows.get(rel["ref"]) or {"title": rel["title"], "collection": rel["collection"], "sensitivity": rel["sensitivity"], "ai_use": rel["ai_use"]}
+                cand = Cand(ref=rel["ref"], type=_type_of(rel["ref"], rows), row=row)
+                cand.final = cand.rrf = round(c.final * 0.5, 5)
+                item = _present(cand, p, q_en, {})
+                item.update(relation=rel["relation"], via=rel["via"], **{"from": c.ref})
+                out.append(item)
+        return out[:documents.MAX_RELATED]
+
     items = await asyncio.to_thread(hydrate)
+    related = await asyncio.to_thread(expand) if p.related else []
     total = len(pool)
     return {"items": items, "total": total, "page": p.page, "per_page": p.per_page, "pages": max(1, -(-total // p.per_page)),
             "facets": _facets(pool), "took_ms": round((time.monotonic() - started) * 1000, 1), "notes": notes,
             "query": {"q": q, "q_en": q_en, "translation": tstate, "types": list(p.types), "sort": p.sort, "reranked": reranked,
                       "noesis_used": bool(noesis) or any(c for c in local.values() if "noesis" in c.origin)},
-            "timing_ms": timing, "_cands": pool}
+            "timing_ms": timing, "related": related, "_degraded": degraded, "_cands": pool}
 
 
 def _protected(doc: dict) -> bool:

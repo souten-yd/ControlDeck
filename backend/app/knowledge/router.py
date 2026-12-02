@@ -64,12 +64,14 @@ async def find(body: FindBody, user: User = VIEW):
 
     types = {"all": unified_search.LOCAL_TYPES, "general": ("paper", "general"), "patents": ("patent",), "standards": ("standard",), "news": ("news",)}[body.scope]
     params = unified_search.Params(q=body.query, types=tuple(types), per_page=body.limit, collections=tuple(collections), consumer="human",
-                                   noesis=False, rerank=False, translate=False, conversations=body.include_conversations)
+                                   noesis=False, rerank=False, translate=False, conversations=body.include_conversations, related=True)
     found = await unified_search.search(params)
     items = found["items"]
     ranked = [{"ref": i["local_ref"], "title": i["title"], "collection": i["collection"], "sensitivity": i["sensitivity"], "ai_use": "allowed",
                "relation": "exact" if i["exact"] else "match", "via": "", "hits": [{"text": i["excerpt"], "locator": i["locator"]}]}
               for i in items if i["local_ref"]]
+    ranked += [{"ref": r["local_ref"], "title": r["title"], "collection": r["collection"], "sensitivity": r["sensitivity"], "ai_use": "allowed",
+                "relation": r["relation"], "via": r["via"], "hits": []} for r in found["related"] if r["local_ref"]]      # 書誌の関係を 1 段だけ（従来の 1 hop）
     if not body.include_superseded:
         ranked = await asyncio.to_thread(standards.drop_superseded, ranked)
     out = {"results": [{
