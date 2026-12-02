@@ -324,9 +324,9 @@ ROUTES: tuple[Route, ...] = (
           "外部へ出る調査。秘密の会話・オフライン指定では出口で止まる", tools=("control_deck.research",)),
     Route("mcp-knowledge", "mcp", "knowledge", "mcp", "ナレッジの検索", ("auth", "confidential"),
           _o("addons/agent_mcp.py", "knowledge/store.py"), "mcp", tools=("control_deck.knowledge_search",)),
-    Route("mcp-noesis", "mcp", "news_hub", "mcp", "Noesis（ハブ）を探す・読む・変化を見る道具 3 本（旧 news_knowledge を吸収）。記事・物・出来事の短い一覧→ref で中身→物の変化と条件つきの数値", ("auth", "confidential"),
+    Route("mcp-noesis", "mcp", "news_hub", "mcp", "Noesis（ハブ）を探す・読む・変化と食い違いを見る道具 3 本（旧 news_knowledge を吸収）。記事・物・出来事の短い一覧→ref で中身→物の変化・食い違い（出どころ違いで値が違う組。LLM なし・件数＋最大 5 行）と条件つきの数値", ("auth", "confidential"),
           _o("addons/agent_mcp.py", "knowledge/noesis_tools.py"), "mcp",
-          "MCP の相手のモデルは分からないので公開の区分だけ（行ごとに区分と protection を検査）。見張りの一覧・好み・調査の記録・金庫の分野は出さない（次の段でローカル LLM のときだけ）。ハブへは読む API だけ（LAN）。件数・大きさに上限",
+          "MCP の相手のモデルは分からないので公開の区分だけ（行ごとに区分と protection を検査）。見張りの一覧・好み・調査の記録・金庫の分野は出さない（見張りの変化は notify-noesis-watch のローカルの仕事だけが引く）。ハブへは読む API だけ（LAN）。件数・大きさに上限",
           tools=("control_deck.noesis_search", "control_deck.noesis_read", "control_deck.noesis_changes")),
     Route("mcp-diagnostics", "mcp", "backend", "mcp", "診断の情報（ログの要約など）", ("auth", "no_secrets"),
           _o("addons/agent_mcp.py", "diagnostics/report.py"), "mcp", tools=("control_deck.diagnostics",)),
@@ -688,11 +688,12 @@ ROUTES: tuple[Route, ...] = (
           ("auth", "audit", "path_check"), _o("features/registry.py", "features/cli.py", "features/playwright_browsers.py"), "external"),
     Route("ext-news-hub-link", "backend", "news_hub", "egress", "Noesis とのペアリング・差分の同期・仕事の貸し出し（LAN。リダイレクトを辿らない）",
           ("auth", "no_secrets", "audit", "ssrf_guard"),
-          _o("news/hub_link.py", "news/hub_route.py", "news/hub_sync.py", "news/hub_jobs.py", "news/hub_discovery.py", "knowledge/noesis_replica.py", "knowledge/noesis_migrate.py", "knowledge/noesis_shadow.py"), "external",
+          _o("news/hub_link.py", "news/hub_route.py", "news/hub_sync.py", "news/hub_jobs.py", "news/hub_discovery.py", "knowledge/noesis_replica.py", "knowledge/noesis_migrate.py", "knowledge/noesis_shadow.py", "knowledge/noesis_watch.py"), "external",
           "（N3: PC の写し knowledge/noesis_replica も、同じ hub_link.call の 1 本で /changes?shard= を読む。新しい通信の道は作らない。既定は切）"
           "（N4: 一般の公開の知識の移行 noesis_migrate は POST /knowledge/documents〔Noesis の入口 intake〕と GET /knowledge/manifest だけを同じ hub_link.call で呼ぶ。本番へは --linked --confirm-production のときだけ。"
           "機密（--sensitivity confidential）は Noesis の金庫の分野 general_vault へ、同じ POST /knowledge/documents〔include_vault・連携の鍵の vault の範囲〕と GET /knowledge/shards・manifest・戻しの DELETE /knowledge/documents だけ。守る資料〔protection.is_protected_doc〕は移さない）"
           "（N7 の土台: 影の読み noesis_shadow は検索のあと POST /knowledge/search〔公開の general だけ・読むだけ〕を呼び、結果の一致率・時間を記録するだけ。設定 news.hub.features.shadow_read 既定は切・守る資料の検索では呼ばない）"
+          "（段 2 2026-12-02: noesis_watch は 1 日 1 回、見張りの変化 GET /watch/changes と食い違い GET /watch/conflicts を〔thing を省く＝見張りの物ぜんぶ・読むだけ・confidential=false〕引く。見張りの一覧を引くのはここだけ〔MCP の道具は引かない〕。LLM・クラウドへは渡さない）"
           "（複数の Noesis 2026-12-01: つなぎ先は一覧〔hub.json。1 件のあいだは旧い形のまま〕。通信の道は増やさず、どの宛先へ呼ぶかを news/hub_route が決めるだけ。"
           "書く・仕事を借りる・鍵を渡す・差分の同期は正本〔同じ組の role=primary で世代が最も高い〕へ。読む〔noesis_search・read・changes・hub_expand・影の読み〕は同じ機械の写しを既定に、遅れ・遅さ・届かないときは正本、遅いときだけ両方へ〔ヘッジ・読むだけ〕。"
           "別の組〔cluster_id が違う〕は読むだけで並べる。書かない・仕事を借りない。区分・鍵の守りは経路が増えても同じ: 各つなぎ先の鍵は個別に暗号化し、読む道具は公開の区分だけ）"
@@ -732,6 +733,9 @@ ROUTES: tuple[Route, ...] = (
     Route("notify-update", "backend", "notify_core", "notify", "本番の更新の完了・失敗・承認待ち", ("approval",),
           _o("maintenance/auto_update.py"), "notify", kinds=("update",)),
     Route("notify-alert", "backend", "notify_core", "notify", "アラートルールの発火", ("approval",), _o("alerts/engine.py"), "notify", kinds=("alert",)),
+    Route("notify-noesis-watch", "news_hub", "notify_core", "notify", "Noesis の見張りの新しい変化・食い違い（1 日 1 回・件数だけの 1 行。物の名前を載せない・LLM なし）", ("confidential", "no_secrets"),
+          _o("knowledge/noesis_watch.py"), "notify", "見張りの一覧と好みはローカルだけ（案 H）。通知の文は件数だけ〔Web Push は Apple・Google の中継を通る〕。名前を含む中身は手元の noesis-watch.json〔0600〕と管理権限の GET /api/news/hub/watch だけ。"
+          "同じ項目は 1 度だけ・新しい項目が 0 なら送らない", kinds=("noesis_watch",)),
     Route("notify-patent", "knowledge", "notify_core", "notify", "特許の期限（件数だけ。案件名は載せない）", ("confidential",),
           _o("patents/watch.py"), "notify", kinds=("patent_watch",)),
     Route("notify-webpush", "notify_core", "push_service", "egress", "Web Push（RFC 8291 暗号化・VAPID）。利用者ごとの設定・お休みモードを通ってから",

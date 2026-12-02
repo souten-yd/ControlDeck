@@ -326,6 +326,12 @@ async def tick() -> None:
         await noesis_replica.tick()
     except Exception:  # noqa: BLE001
         logger.exception("Noesis の写しの見張りに失敗しました")
+    try:      # 見張りの変化・食い違いを 1 日 1 回まとめて知らせる（LLM なし・ローカルだけ。knowledge/noesis_watch）
+        from app.knowledge import noesis_watch
+
+        await noesis_watch.tick()
+    except Exception:  # noqa: BLE001
+        logger.exception("Noesis の見張りの知らせに失敗しました")
     if hub["source"] != "local" and now - _last_try["sync"] >= hub["sync_minutes"] * 60:
         _last_try["sync"] = now
         try:
