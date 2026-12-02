@@ -1,7 +1,10 @@
 """外部の公開データの取得（計画 §10、R3-2）。ResearchDataHub の connectors.py と PatentBuddy #40 を統合したもの。
 
 - 取得先は公式 API・フィードだけ: EPO OPS（公報の書誌・要約）、USPTO ODP（米国出願の書誌）、OpenAlex（論文の書誌）、
-  RSS/Atom（任意の公開フィード）、GDELT（世界のニュースの見出し）。J-PlatPat・Google Patents の自動取得はしない（規約）。
+  RSS/Atom（任意の公開フィード）、GDELT（世界のニュースの見出し）。J-PlatPat の自動取得はしない（ロボットによる定期的な収集を禁じる）。
+  Google Patents は **/patent/ の公報ページだけ**（robots.txt が許す。検索画面・内部の検索 API は禁じるので使わない）を Web 収集の取得
+  （`web_collector.fetch.collect`＝関所・robots・専用の取り出し `patent_pages`）で番号から取る。語での探索は同じ検索エンジン経由（`site:`）。
+  2026-12-02 の評価 `~/ControlDeck-評価/2026-12-02-Webページから取れる特許情報の評価.md`。
 - **外へ送る検索語は利用者が「公開してよい語」と確認したものだけ**（統合の決まり 3）。案件の自由記述を自動で送らない。
 - 取得は大きさ・件数・間隔に上限。内部アドレスへの接続とリダイレクトは拒む（SSRF）。環境のプロキシは使わない。
 - 鍵は data_dir/knowledge-sources.json に Fernet で暗号化して置き、画面・ログ・API の応答には出さない。
@@ -36,6 +39,9 @@ SOURCES = {
             "keys": ["jpo_token_url", "jpo_id", "jpo_password"],
             "hint": "出願番号（西暦 4 桁＋通番 6 桁、例: 2020008423）。空白で区切って複数。言葉では探せません",
             "signup": "https://www.jpo.go.jp/system/laws/sesaku/data/api-provision.html"},
+    "gpatents": {"label": "Google Patents の公報ページ（鍵なし・番号か語）", "kind": "patent", "keys": [],
+                 "hint": "公開番号（例: US6285999B1 JP2026116114A。空白区切りで複数）。語なら検索エンジンで /patent/ のページを探してから取る（語は外へ出る）",
+                 "signup": ""},
     "openalex": {"label": "OpenAlex（論文）", "kind": "paper", "keys": [],
                  "hint": "検索語。例: common mode noise inverter", "signup": "https://openalex.org/"},
     "rss": {"label": "RSS / Atom（公開フィード）", "kind": "news", "keys": [], "hint": "フィードの URL", "signup": ""},
@@ -378,7 +384,71 @@ def _first_key(value, names: tuple[str, ...]) -> str:
     return ""
 
 
-FETCHERS = {"jpo": jpo, "epo": epo, "uspto": uspto, "openalex": openalex, "rss": rss, "gdelt": gdelt}
+GPATENT_INTERVAL_NOTE = "同じサイトへは 10 秒以上あける（data_api.PATENT_MIN_INTERVAL_S）"
+_NUMBER_TOKEN = re.compile(r"^[A-Za-z]{2}[A-Za-z0-9/,.\-]{4,22}$")
+
+
+def _patent_numbers(query: str) -> list[str]:
+    """空白・読点で区切った全部が公開番号の形ならその番号。1 つでも語が混じれば空（語の探索へ）。"""
+    from app.web_collector import patent_pages
+
+    tokens = [t for t in re.split(r"[\s,、;；]+", query.strip()) if t]
+    out = []
+    for token in tokens:
+        if not _NUMBER_TOKEN.match(token) or not re.search(r"\d{3}", token):
+            return []
+        try:
+            out.append(patent_pages.url_for(token).split("/patent/")[1].split("/")[0])
+        except ValueError:
+            return []
+    return list(dict.fromkeys(out))
+
+
+def _search_numbers(words: str, limit: int) -> list[str]:
+    """語 → 検索エンジン（SearXNG。site: で /patent/ のページ）→ 公開番号。同じ公報の言語違いは 1 つにする。
+    外へ出る語の確認は、この関数の前（patents/router の `_guard_query`）で済んでいる。"""
+    import asyncio
+
+    from app.web_collector import patent_pages
+    from app.workflows import research_tools
+
+    hits = asyncio.run(research_tools.engine_search("searxng", f"site:patents.google.com/patent {words}", max(10, limit * 2)))
+    numbers: list[str] = []
+    for hit in hits:
+        found = patent_pages.match(hit.get("url", ""))
+        if found and found["number"] not in numbers:
+            numbers.append(found["number"])
+    return numbers[:limit]
+
+
+def gpatents(query: str, limit: int) -> list[dict]:
+    """Google Patents の公報ページを番号で取る（語なら先に番号を探す）。1 件ずつ Web 収集の取得（robots・関所・専用の取り出し）を通る。"""
+    import asyncio
+
+    from app.web_collector import fetch, patent_pages
+
+    limit = min(limit, 20)       # 1 回の取得の上限（同じサイトへ 10 秒おきなので 20 件で 3 分強）
+    numbers = _patent_numbers(query) or _search_numbers(query, limit)
+    out = []
+    for number in numbers[:limit]:
+        url = patent_pages.url_for(number)
+        page = asyncio.run(fetch.collect(url, limit_chars=1_500_000))
+        data = (page.get("metadata") or {}).get("patent")
+        if page["status"] != "success" or not data:
+            out.append(_record(f"gpat:{number}", f"{number}（取得できません: {page['status']}）", url, "Google Patents",
+                               page.get("error", "") or page["status"], "patent", {"office": number[:2], "source": "gpatents"}))
+            continue
+        biblio = {"applicants": data["assignees_original"][:6], "inventors": data["inventors"][:10],
+                  "cpc": [c["code"] for c in data["cpc"] if c["leaf"]][:20], "ipc": [],
+                  "publication_date": data["publication_date"], "filing_date": data["filing_date"],
+                  "priority_date": data["priority_date"], "country": data["country"], "kind": data["kind"],
+                  "claims_count": len(data["claims"]) or None, "title": data["title"], "source": "gpatents",
+                  "legal_status": data["legal_status"], "cited_by_count": len(data["cited_by"]), "family": [r["number"] for r in data["family"][:30]]}
+        out.append(_record(f"gpat:{number}", f"{number} {data['title']}", url, "Google Patents", page["markdown"], "patent", biblio))
+    return out
+
+
+FETCHERS = {"gpatents": gpatents, "jpo": jpo, "epo": epo, "uspto": uspto, "openalex": openalex, "rss": rss, "gdelt": gdelt}
 
 
 def fetch(source: str, query: str, limit: int = 25) -> list[dict]:

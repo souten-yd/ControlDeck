@@ -20,12 +20,13 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
+import threading
 from dataclasses import dataclass, field
 from urllib.parse import quote, unquote, urljoin, urlsplit
 
 import httpx
 
-from app.web_collector import egress
+from app.web_collector import egress, patent_pages
 
 logger = logging.getLogger(__name__)
 
@@ -84,6 +85,7 @@ class Doc:
     kind: str = ""
     language: str = ""
     warnings: list[str] = field(default_factory=list)
+    meta: dict = field(default_factory=dict)      # 構造化した取り出し（特許など）。metadata に載せる
 
 
 # ---- 判定 ----
@@ -104,6 +106,9 @@ def match(url: str) -> tuple[str, dict] | None:
                             or re.fullmatch(r"blob/[^/]+/.+", rest)):
             return None
         return "github", {"owner": owner, "repo": repo, "rest": rest}
+    if host == "patents.google.com":
+        found = patent_pages.match(url)
+        return ("google_patent", found) if found else None
     if host == "openalex.org":
         m = _OPENALEX.match(path)
         if m:
@@ -116,7 +121,7 @@ def match(url: str) -> tuple[str, dict] | None:
 
 def _allowed_host(host: str) -> bool:
     host = host.lower()
-    return host in {"api.github.com", "raw.githubusercontent.com", "api.openalex.org"}
+    return host in {"api.github.com", "raw.githubusercontent.com", "api.openalex.org", patent_pages.HOST}
 
 
 async def http_get(url: str, headers: dict, max_bytes: int, *, policy: egress.Policy = egress.DEFAULT_POLICY,
@@ -303,6 +308,42 @@ async def openalex_document(kind: str, ident: str, get) -> Doc:
 
 
 
+PATENT_MIN_INTERVAL_S = 10.0     # 同じサイトへは 1 分 6 回以下（機械の取得で負荷をかけない）
+_patent_gate = {"lock": threading.Lock(), "last": 0.0}
+PATENT_HTML_MAX = 12 * 1024 * 1024      # US の公報ページは 2 MB 前後・大きい物でも 10 MB 未満
+
+
+async def google_patent_document(url: str, part: dict, get, *, check_robots: bool, policy: egress.Policy, timeout: float) -> Doc:
+    """Google Patents の公報ページ（robots.txt が /patent/ を許している）を HTML で取り、専用の取り出し（patent_pages）で構造化する。
+    robots の拒否・403/429・ロボット確認は止める（回避しない）。ページの形が合わなければ通常の HTML の取得へ戻る。"""
+    if check_robots:
+        from app.web_collector import robots
+
+        ok, reason = await robots.check(url, policy=policy)
+        if not ok:
+            raise DataApiError(f"robots.txt が許していません: {reason}", status="blocked", stop=True)
+    import time
+
+    with _patent_gate["lock"]:      # 順番（枠）だけを取る。待つのはロックの外（別のイベントループからも呼ばれる）
+        slot = max(time.monotonic(), _patent_gate["last"] + PATENT_MIN_INTERVAL_S)
+        _patent_gate["last"] = slot
+    if slot > time.monotonic():
+        await asyncio.sleep(slot - time.monotonic())
+    resp = await get(url, {"Accept": "text/html", "Accept-Language": "en,ja;q=0.5"}, PATENT_HTML_MAX)
+    if resp.status in (404, 410):      # 同じ URL を HTML の取得で取り直さない（回数を増やすだけ）
+        raise DataApiError(f"その公報はありません HTTP {resp.status}", http_status=resp.status, stop=True)
+    resp = _check(resp, "Google Patents")
+    if resp.truncated:
+        raise DataApiError("公報ページが大きすぎます", status="too_large")
+    data = await asyncio.to_thread(patent_pages.parse, resp.text, url)
+    if data is None:
+        raise DataApiError("公報ページの形ではありません（ロボット確認などの別のページ）", status="unsupported", stop=True)
+    warn = [f"取れなかった項目: {', '.join(data['missing'])}"] if data["missing"] else []
+    links = [{"url": f"https://{patent_pages.HOST}/patent/{r['number']}/en", "text": r["number"]} for r in data["family"][:30] if r["number"]]
+    return Doc(f"{data['number']} {data['title']}", await asyncio.to_thread(patent_pages.to_markdown, data), data["publication_date"], links,
+               "google_patent", data["language"], warn, {"patent": data})
+
+
 async def fetch(url: str, *, policy: egress.Policy = egress.DEFAULT_POLICY, timeout: float = 25, limit_chars: int = 2_000_000,
                 get=None) -> dict | None:
     """URL が対象でなければ None。対象なら {"status": "success" | "blocked" | ... | "fallback", ...}。
@@ -311,11 +352,14 @@ async def fetch(url: str, *, policy: egress.Policy = egress.DEFAULT_POLICY, time
     if found is None:
         return None
     kind, part = found
+    check_robots = get is None
     if get is None:
         async def get(u, headers, max_bytes):  # noqa: E306
             return await http_get(u, headers, max_bytes, policy=policy, timeout=timeout)
     try:
-        if kind == "github":
+        if kind == "google_patent":
+            doc = await google_patent_document(url, part, get, check_robots=check_robots, policy=policy, timeout=timeout)
+        elif kind == "github":
             doc = await github_document(part["owner"], part["repo"], part["rest"], get)
         else:
             doc = await openalex_document(kind, part["id"], get)
@@ -329,5 +373,5 @@ async def fetch(url: str, *, policy: egress.Policy = egress.DEFAULT_POLICY, time
     if not text:
         return {"status": "fallback", "error": "API の本文が空です", "kind": kind}
     return {"status": "success", "kind": kind, "title": doc.title, "markdown": text[:limit_chars], "links": doc.links,
-            "language": doc.language, "warnings": doc.warnings, "metadata": {"title": doc.title, "date": doc.date, "api": doc.kind},
+            "language": doc.language, "warnings": doc.warnings, "metadata": {"title": doc.title, "date": doc.date, "api": doc.kind, **doc.meta},
             "extractor": f"data_api:{doc.kind}", "http_status": 200}
