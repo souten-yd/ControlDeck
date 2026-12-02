@@ -76,3 +76,26 @@ def background_parallel(base_url: str, model: str, override: int = 0) -> int:
     if override > 0:
         return max(1, min(override, slots, MAX_HELPERS))
     return helper_slots(slots)
+
+
+def free_slots(base_url: str, model: str, override: int = 0, reserve: int = 0) -> int:
+    """いま配れる本数 = モデルの枠 − 他の要求が使用中の枠 − 予備（既定 0。最低 1）。
+
+    background_parallel（会話に 1 つ残す）と違い、既定では空き枠を全部使う（2026-12-02 利用者「予備の枠は残さなくていい」）。
+    予備は設定 llm_reserve で変えられる。async の中（イベントループ上）で呼ぶ。Deep Research の章の執筆など共通で使う。
+    """
+    item = resolve_instance(base_url, model)
+    if item is None:
+        if override > 0 and not is_local(base_url):
+            return min(MAX_HELPERS, override)
+        return 1 if is_local(base_url) or not base_url else EXTERNAL_DEFAULT
+    slots = min(MAX_HELPERS, slots_of(item))
+    if override > 0:
+        slots = min(slots, override)
+    try:
+        from app.models_mgmt import swap_scheduler
+
+        used = swap_scheduler.get_scheduler()._running.get(str(item.get("alias") or model), 0)  # noqa: SLF001
+    except Exception:  # noqa: BLE001 - 読めなくても調査は止めない
+        used = 0
+    return max(1, slots - int(used) - max(0, int(reserve)))

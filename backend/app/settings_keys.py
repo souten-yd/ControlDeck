@@ -118,6 +118,8 @@ def _research() -> list[dict]:
                     {"name": "max_sources", "label": f"出典の上限（{rk.LIMITS['max_sources'][0]}〜{rk.LIMITS['max_sources'][1]}。今 {rk.limits()['max_sources']}）",
                      "configured": True, "plain": True},
                     {"name": "llm_parallel", "label": f"LLM を同時に使う本数（{rk.LIMITS['llm_parallel'][0]}〜{rk.LIMITS['llm_parallel'][1]}。0 は自動＝モデルの並列数から。今 {rk.limits()['llm_parallel']}）",
+                     "configured": True, "plain": True},
+                    {"name": "llm_reserve", "label": f"Deep Research が他の利用者のために空けておく枠（{rk.LIMITS['llm_reserve'][0]}〜{rk.LIMITS['llm_reserve'][1]}。0 は空きを全部使う。今 {rk.limits()['llm_reserve']}）",
                      "configured": True, "plain": True}],
          "used_by": "AI アシスタントの Web 調査・調査モード", "manage": ""},
     ]
