@@ -6,7 +6,8 @@ import { CTX_PRESETS, CopyText, FileName, LifecycleAlwaysOn, ModelStatusSummary,
 import { Link, useSearchParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, wsUrl } from "../api/client";
-import { discardSocket, looksAlive, retryDelayMs, watchForReturn } from "../lib/liveConnection";
+import { UI_GRACE_MS, discardSocket, looksAlive, looksDead, retryDelayMs, watchForReturn } from "../lib/liveConnection";
+import { liveStats } from "../lib/liveStats";
 import { useAuth, useToasts } from "../stores";
 import { BottomSheet, ConfirmDialog, DropdownMenu, EmptyState, IconButton, SegmentedTabs, Skeleton } from "../components/ui";
 import { FilePicker } from "../components/FilePicker";
@@ -101,11 +102,29 @@ function useModelJobsStream() {
     let ws: WebSocket | null = null;
     let attempt = 0;
     let lastMessageAt = Date.now();
+    let everConnected = false;
+    // 一瞬の途切れは表示に出さない（metrics と同じ作り）。
+    let graceTimer: ReturnType<typeof setTimeout> | undefined;
+    const showDisconnected = () => {
+      if (graceTimer !== undefined) return;
+      graceTimer = setTimeout(() => {
+        graceTimer = undefined;
+        if (!disposed) liveStats.jobsStatus(everConnected ? "reconnecting" : "connecting");
+      }, UI_GRACE_MS);
+    };
+    const showConnected = () => {
+      clearTimeout(graceTimer);
+      graceTimer = undefined;
+      everConnected = true;
+      liveStats.jobsStatus("live");
+    };
+    liveStats.jobsStatus("connecting");
     const connect = () => {
       if (disposed) return;
       ws = new WebSocket(wsUrl("/jobs/stream"));
       ws.onmessage = (event) => {
         lastMessageAt = Date.now();
+        liveStats.jobsMessage();
         const data = JSON.parse(event.data);
         if (data.type === "snapshot") {
           const all = data.jobs as JobInfo[];
@@ -121,8 +140,13 @@ function useModelJobsStream() {
           }
         }
       };
-      ws.onclose = () => { if (!disposed) retry = window.setTimeout(connect, retryDelayMs(attempt++)); };
-      ws.onopen = () => { attempt = 0; lastMessageAt = Date.now(); };
+      ws.onclose = () => {
+        if (disposed) return;
+        liveStats.jobsReconnect();
+        showDisconnected();
+        retry = window.setTimeout(connect, retryDelayMs(attempt++));
+      };
+      ws.onopen = () => { attempt = 0; lastMessageAt = Date.now(); showConnected(); };
     };
     // 携帯で戻ったときに繋ぎ直す。ここには手当てが無く、job の進み具合が
     // 静かに止まったままになっていた。
@@ -136,10 +160,21 @@ function useModelJobsStream() {
       attempt = 0;
       connect();
     };
+    // 黙ったまま切れることがある。server は変化が無くても 5 秒ごとに心拍を送るので、
+    // 長く無音なら経路が死んだと見て繋ぎ直す。
+    const watchdog = window.setInterval(() => {
+      if (disposed || document.hidden) return;
+      if (!ws || ws.readyState !== WebSocket.OPEN || !looksDead(lastMessageAt)) return;
+      lastMessageAt = Date.now();
+      ws.close();           // onclose が再接続を予約する
+    }, 2_000);
     const stopWatching = watchForReturn(revive);
     connect();
     return () => {
       disposed = true;
+      clearInterval(watchdog);
+      clearTimeout(graceTimer);
+      liveStats.jobsStatus("idle");
       window.clearTimeout(retry);
       stopWatching();
       discardSocket(ws);

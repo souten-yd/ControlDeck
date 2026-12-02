@@ -9,6 +9,7 @@ import {
   watchForReturn,
 } from "../lib/liveConnection";
 import { liveOff } from "../lib/debugFlags";
+import { liveStats } from "../lib/liveStats";
 import { useMetrics } from "../stores";
 import type { MetricsSnapshot } from "../types";
 
@@ -58,6 +59,7 @@ export function useMetricsStream(enabled: boolean) {
       };
       ws.onmessage = (event) => {
         lastMessageAt = Date.now();
+        liveStats.metricsMessage();
         try {
           const snapshot = JSON.parse(event.data) as MetricsSnapshot & { stale?: boolean };
           // stale は server の heartbeat。回線を暖めるだけで新しい値ではないので、
@@ -69,6 +71,7 @@ export function useMetricsStream(enabled: boolean) {
         }
       };
       ws.onclose = () => {
+        liveStats.metricsReconnect();
         showDisconnected();
         if (closed || document.hidden) return;
         timer = setTimeout(connect, retryDelayMs(attempt++));

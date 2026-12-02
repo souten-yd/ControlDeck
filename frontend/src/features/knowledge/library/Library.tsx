@@ -1,0 +1,287 @@
+/** 資料の管理: 分類（特許・規格・論文・一般）ごとに、取り込んだ文書を一覧して探す。最初に開くのは特許の一覧。
+ *
+ *  - 上の検索窓は全分類をまたぐ（候補の先出し・最近見た文書・番号の一致はそのまま開く）。打つと下の一覧もすぐ絞られ、
+ *    分類のタブに「その言葉が当たる件数」が出る。
+ *  - 特許は大分類（A〜H）・出願人・公開年、規格は発行元・状態で絞る。並べ替えは新しい順と関連順。
+ *  - 1 ページ 50 件のページ送り（1 万件でも画面に置く行は 50 行）。細かい情報（置き場所など）はエキスパートの中。 */
+import { useEffect, useRef, useState } from "react";
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import { knowledgeApi, type LibraryCategory, type LibraryItem, type LibraryPage } from "../../../api/knowledge";
+import { useExpert } from "../../../components/ExpertSwitch";
+import { Skeleton, SegmentedTabs, secondaryButtonClass } from "../../../components/ui";
+import { LibrarySearchBox } from "./LibrarySearchBox";
+import { CATEGORIES, CATEGORY_LABEL, Highlight, SECTION_NAME, SectionBadge, StatusBadge } from "./parts";
+
+const PER_PAGE = 50;
+const selectClass = "min-h-11 min-w-0 rounded-xl border border-zinc-300 bg-white px-2 text-sm dark:border-zinc-700 dark:bg-zinc-900";
+const EMPTY_FILTERS = { section: "", assignee: "", year: "", publisher: "", status: "" };
+const COLUMNS: Record<LibraryCategory, string> = {
+  patent: "md:grid-cols-[10.5rem_minmax(0,1fr)_11rem_6rem]",
+  standard: "md:grid-cols-[11rem_minmax(0,1fr)_5rem_5.5rem]",
+  paper: "md:grid-cols-[minmax(0,1fr)_10rem_6rem]",
+  general: "md:grid-cols-[minmax(0,1fr)_10rem_6rem]",
+};
+const HEAD: Record<LibraryCategory, string[]> = {
+  patent: ["公報番号", "題名・要約", "出願人", "公開日"],
+  standard: ["発行元・番号", "題名・要約", "版", "状態"],
+  paper: ["題名・要約", "置き場所", "取り込み"],
+  general: ["題名・要約", "置き場所", "取り込み"],
+};
+const EMPTY_TEXT: Record<LibraryCategory, string> = {
+  patent: "特許公報はまだありません。Patent の「公報」で取得するか、「取り込みと設定」から入れると、ここに並びます。",
+  standard: "規格はまだありません。「規格」タブで登録すると、ここに並びます。",
+  paper: "論文はまだありません。「取り込みと設定」から PDF を入れると、ここに並びます。",
+  general: "一般の資料はまだありません。「取り込みと設定」から入れると、ここに並びます。",
+};
+
+function useDebounced<T>(value: T, ms: number): T {
+  const [out, setOut] = useState(value);
+  useEffect(() => { const t = setTimeout(() => setOut(value), ms); return () => clearTimeout(t); }, [value, ms]);
+  return out;
+}
+
+export function Library({ category, onCategory, onOpen, onManage }: {
+  category: LibraryCategory;
+  onCategory: (category: LibraryCategory) => void;
+  onOpen: (ref: string) => void;
+  onManage: () => void;
+}) {
+  const [text, setText] = useState("");
+  const q = useDebounced(text.trim(), 220);
+  const [filters, setFilters] = useState(EMPTY_FILTERS);
+  const [sort, setSort] = useState("");
+  const [broad, setBroad] = useState(false);
+  const [page, setPage] = useState(1);
+  const top = useRef<HTMLDivElement | null>(null);
+  const expert = useExpert();
+  // 言葉・分類・絞り込みが変わったら 1 ページ目へ。分類を変えたら、その分類に無い絞り込みは外す
+  useEffect(() => setPage(1), [q, category, filters, sort, broad]);
+  useEffect(() => setFilters(EMPTY_FILTERS), [category]);
+  useEffect(() => { if (!q) { setBroad(false); setSort(""); } }, [q]);
+  const query = { category, q, ...filters, sort, match: broad ? "broad" : "strict", page, per_page: PER_PAGE };
+  const { data, isFetching, isError, refetch } = useQuery({
+    queryKey: ["knowledge-library", query], queryFn: () => knowledgeApi.library(query), placeholderData: keepPreviousData, staleTime: 15_000,
+  });
+  const filtered = Object.values(filters).some(Boolean);
+  const set = (patch: Partial<typeof EMPTY_FILTERS>) => setFilters((f) => ({ ...f, ...patch }));
+  const go = (n: number) => { setPage(n); top.current?.scrollIntoView({ block: "start" }); };
+  const typing = text.trim() !== q || (isFetching && Boolean(q));
+  return (
+    <div data-testid="library" className="space-y-3">
+      <LibrarySearchBox value={text} onChange={setText} candidates={data && data.q === text.trim() ? data.top : []} loading={typing} onOpen={onOpen} />
+      <div ref={top} className="scroll-mt-16">
+        <SegmentedTabs ariaLabel="分類" value={category} onChange={onCategory}
+          tabs={CATEGORIES.map(([id, label]) => [id, data ? `${label} ${data.counts[id].toLocaleString()}` : label] as const)} />
+      </div>
+      {data && <Filters data={data} category={category} filters={filters} set={set} />}
+      <div className="flex min-h-9 flex-wrap items-center gap-x-3 gap-y-1 text-xs text-zinc-500">
+        <p className="num" aria-live="polite" data-testid="library-total">
+          {data ? `${data.total.toLocaleString()} 件${q ? `（「${q}」）` : ""}` : " "}
+        </p>
+        {filtered && Boolean(data?.items.length) && <button type="button" className="text-accent-700 underline-offset-2 hover:underline dark:text-accent-300" onClick={() => setFilters(EMPTY_FILTERS)}>絞り込みを外す</button>}
+        <span className="flex-1" />
+        {q && (
+          <label className="flex min-h-9 items-center gap-1.5">
+            <input type="checkbox" className="h-4 w-4 accent-accent-600" checked={broad} onChange={(e) => setBroad(e.target.checked)} />意味の近い文書も
+          </label>
+        )}
+        {q && (
+          <select aria-label="並べ替え" className={`${selectClass} !min-h-9 text-xs`} value={sort || data?.sort || "relevance"} onChange={(e) => setSort(e.target.value)}>
+            <option value="relevance">関連順</option>
+            <option value="newest">新しい順</option>
+          </select>
+        )}
+      </div>
+      {isError && !data ? (
+        <Notice>一覧を読めませんでした。<button type="button" className={secondaryButtonClass} onClick={() => refetch()}>もう一度</button></Notice>
+      ) : !data ? (
+        <div className="space-y-2">{[0, 1, 2, 3, 4].map((i) => <Skeleton key={i} className="h-16" />)}</div>
+      ) : data.items.length === 0 ? (
+        <Empty data={data} category={category} q={q} filtered={filtered} broad={broad}
+          onBroad={() => setBroad(true)} onClear={() => setFilters(EMPTY_FILTERS)} onCategory={onCategory} onManage={onManage} />
+      ) : (
+        <div className={`overflow-hidden rounded-2xl border border-zinc-200 bg-white shadow-sm transition-opacity dark:border-zinc-800 dark:bg-zinc-900 ${isFetching ? "opacity-70" : ""}`}>
+          <div aria-hidden className={`hidden gap-3 border-b border-zinc-200 bg-zinc-50 px-4 py-2 text-[11px] font-medium text-zinc-500 md:grid dark:border-zinc-800 dark:bg-zinc-900/60 ${COLUMNS[category]}`}>
+            {HEAD[category].map((h) => <span key={h}>{h}</span>)}
+          </div>
+          <ul data-testid="library-list" className="divide-y divide-zinc-100 dark:divide-zinc-800">
+            {data.items.map((item) => (
+              <li key={item.ref} className="[content-visibility:auto] [contain-intrinsic-size:auto_5rem]">
+                <button type="button" onClick={() => onOpen(item.ref)} aria-label={`${item.number} ${item.title_ja || item.title}`.trim()}
+                  className={`grid w-full grid-cols-1 gap-x-3 gap-y-1 px-4 py-3 text-left hover:bg-zinc-50 focus-visible:bg-zinc-50 md:items-start dark:hover:bg-zinc-800/50 dark:focus-visible:bg-zinc-800/50 ${COLUMNS[category]}`}>
+                  <Row item={item} q={q} expert={expert} />
+                </button>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+      {data && data.pages > 1 && (
+        <nav aria-label="ページ送り" className="flex items-center justify-center gap-2 pt-1 text-sm">
+          <button type="button" className={secondaryButtonClass} disabled={data.page <= 1} onClick={() => go(data.page - 1)}>‹ 前へ</button>
+          <span className="num px-2 text-xs text-zinc-500">{data.page} / {data.pages.toLocaleString()} ページ</span>
+          <button type="button" className={secondaryButtonClass} disabled={data.page >= data.pages} onClick={() => go(data.page + 1)}>次へ ›</button>
+        </nav>
+      )}
+    </div>
+  );
+}
+
+function Notice({ children }: { children: React.ReactNode }) {
+  return <div className="flex flex-col items-center gap-3 rounded-2xl border border-dashed border-zinc-300 px-4 py-10 text-center text-sm text-zinc-500 dark:border-zinc-700">{children}</div>;
+}
+
+function Filters({ data, category, filters, set }: {
+  data: LibraryPage; category: LibraryCategory; filters: typeof EMPTY_FILTERS; set: (patch: Partial<typeof EMPTY_FILTERS>) => void;
+}) {
+  const chip = (on: boolean, muted = false) => `inline-flex min-h-11 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border px-3 text-xs font-medium transition md:min-h-9 ${
+    on ? "border-accent-600 bg-accent-600/10 text-accent-700 dark:text-accent-300" : "border-zinc-200 bg-white text-zinc-600 hover:border-zinc-400 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300"} ${muted && !on ? "opacity-45" : ""}`;
+  const row = "-mx-4 flex gap-1.5 overflow-x-auto overscroll-x-contain px-4 pb-1 [scrollbar-width:none] md:mx-0 md:flex-wrap md:overflow-visible md:px-0 [&::-webkit-scrollbar]:hidden";
+  if (category === "patent") {
+    return (
+      <div className="space-y-2">
+        <div role="group" aria-label="大分類" className={row}>
+          <button type="button" aria-pressed={!filters.section} className={chip(!filters.section)} onClick={() => set({ section: "" })}>すべて</button>
+          {Object.keys(SECTION_NAME).map((s) => {
+            const count = data.facets.sections[s] ?? 0;
+            return (
+              <button key={s} type="button" aria-pressed={filters.section === s} aria-label={`${s} ${SECTION_NAME[s]} ${count} 件`}
+                className={chip(filters.section === s, count === 0)} onClick={() => set({ section: filters.section === s ? "" : s })}>
+                <SectionBadge section={s} />{data.sections[s] ?? SECTION_NAME[s]}<span className="num text-zinc-400">{count.toLocaleString()}</span>
+              </button>
+            );
+          })}
+        </div>
+        {(data.facets.assignees.length > 0 || data.facets.years.length > 0) && (
+          <div className="grid grid-cols-2 gap-2 md:flex">
+            <select aria-label="出願人" className={`${selectClass} md:max-w-64`} value={filters.assignee} onChange={(e) => set({ assignee: e.target.value })}>
+              <option value="">出願人: すべて</option>
+              {data.facets.assignees.map((a) => <option key={a.name} value={a.name}>{a.name}（{a.count}）</option>)}
+            </select>
+            <select aria-label="公開年" className={selectClass} value={filters.year} onChange={(e) => set({ year: e.target.value })}>
+              <option value="">公開年: すべて</option>
+              {data.facets.years.map((y) => <option key={y.name} value={y.name}>{y.name} 年（{y.count}）</option>)}
+            </select>
+          </div>
+        )}
+      </div>
+    );
+  }
+  if (category === "standard" && data.facets.publishers.length > 0) {
+    return (
+      <div className="space-y-2">
+        <div role="group" aria-label="発行元" className={row}>
+          <button type="button" aria-pressed={!filters.publisher} className={chip(!filters.publisher)} onClick={() => set({ publisher: "" })}>すべて</button>
+          {data.facets.publishers.map((p) => (
+            <button key={p.name} type="button" aria-pressed={filters.publisher === p.name} className={chip(filters.publisher === p.name)}
+              onClick={() => set({ publisher: filters.publisher === p.name ? "" : p.name })}>
+              {p.name}<span className="num text-zinc-400">{p.count.toLocaleString()}</span>
+            </button>
+          ))}
+        </div>
+        {data.facets.statuses.length > 1 && (
+          <select aria-label="状態" className={selectClass} value={filters.status} onChange={(e) => set({ status: e.target.value })}>
+            <option value="">状態: すべて</option>
+            {data.facets.statuses.map((s) => <option key={s.name} value={s.name}>{statusName(s.name)}（{s.count}）</option>)}
+          </select>
+        )}
+      </div>
+    );
+  }
+  return null;
+}
+
+function statusName(status: string) {
+  return ({ current: "現行", superseded: "旧版", withdrawn: "廃止", cancelled: "廃止", unknown: "状態不明" } as Record<string, string>)[status] ?? status;
+}
+
+function Body({ item, q }: { item: LibraryItem; q: string }) {
+  const title = item.title_ja || item.title || "（題名なし）";
+  return (
+    <span className="min-w-0">
+      <span className="block text-sm font-semibold leading-snug [overflow-wrap:anywhere]">{q ? <Highlight text={title} query={q} /> : title}</span>
+      {item.title_ja && item.title && item.title !== item.title_ja && <span className="block truncate text-xs text-zinc-500">{item.title}</span>}
+      {item.hit && !item.hit.exact && item.hit.field !== "題名" && item.hit.text ? (
+        <span className="mt-1 block text-xs leading-relaxed text-zinc-600 [overflow-wrap:anywhere] dark:text-zinc-400" data-testid="library-hit">
+          <span className="mr-1.5 rounded bg-zinc-100 px-1 py-px text-[10px] text-zinc-600 dark:bg-zinc-800 dark:text-zinc-300">{item.hit.field}{item.hit.page ? ` p.${item.hit.page}` : ""}</span>
+          <Highlight text={item.hit.text} query={q} />
+        </span>
+      ) : item.summary_line ? (
+        <span className="mt-1 block truncate text-xs text-zinc-600 dark:text-zinc-400">{item.summary_line}</span>
+      ) : null}
+      {item.hit?.exact && <span className="mt-1 block text-xs font-medium text-accent-700 dark:text-accent-300">番号が一致</span>}
+    </span>
+  );
+}
+
+function Row({ item, q, expert }: { item: LibraryItem; q: string; expert: boolean }) {
+  const dash = <span className="text-zinc-300 dark:text-zinc-600">—</span>;
+  if (item.category === "patent") {
+    return (
+      <>
+        <span className="flex min-w-0 items-center gap-2">
+          <SectionBadge section={item.section} />
+          <span className="num min-w-0 truncate font-mono text-xs text-zinc-700 dark:text-zinc-200">{item.number || "番号なし"}</span>
+          <span className="num ml-auto shrink-0 text-xs text-zinc-500 md:hidden">{item.date}</span>
+        </span>
+        <Body item={item} q={q} />
+        <span className="min-w-0 truncate text-xs text-zinc-600 md:whitespace-normal md:[overflow-wrap:anywhere] dark:text-zinc-400">
+          {item.assignees?.length ? <>{item.assignees[0]}{item.assignees.length > 1 && <span className="text-zinc-400"> ほか {item.assignees.length - 1}</span>}</> : <span className="hidden md:inline">{dash}</span>}
+        </span>
+        <span className="num hidden text-xs text-zinc-500 md:block">{item.date || dash}</span>
+      </>
+    );
+  }
+  if (item.category === "standard") {
+    return (
+      <>
+        <span className="flex min-w-0 items-center gap-2">
+          {item.publisher && <span className="shrink-0 rounded-md bg-sky-100 px-1.5 py-0.5 text-[11px] font-bold text-sky-800 dark:bg-sky-500/20 dark:text-sky-200">{item.publisher}</span>}
+          <span className="num min-w-0 truncate font-mono text-xs text-zinc-700 dark:text-zinc-200">{item.number || "番号なし"}</span>
+          <span className="ml-auto flex shrink-0 items-center gap-2 md:hidden">
+            {item.revision && <span className="num text-xs text-zinc-500">版 {item.revision}</span>}<StatusBadge status={item.status} />
+          </span>
+        </span>
+        <Body item={item} q={q} />
+        <span className="num hidden text-xs text-zinc-600 md:block dark:text-zinc-400">{item.revision || dash}</span>
+        <span className="hidden md:block"><StatusBadge status={item.status} /></span>
+      </>
+    );
+  }
+  const added = item.created ? new Date(item.created * 1000).toLocaleDateString("ja-JP") : "";
+  return (
+    <>
+      <Body item={item} q={q} />
+      <span className="min-w-0 truncate text-xs text-zinc-500">{expert ? item.collection : item.source && item.source !== item.title ? item.source : <span className="hidden md:inline">{item.collection}</span>}</span>
+      <span className="num text-xs text-zinc-500">{added}</span>
+    </>
+  );
+}
+
+function Empty({ data, category, q, filtered, broad, onBroad, onClear, onCategory, onManage }: {
+  data: LibraryPage; category: LibraryCategory; q: string; filtered: boolean; broad: boolean;
+  onBroad: () => void; onClear: () => void; onCategory: (c: LibraryCategory) => void; onManage: () => void;
+}) {
+  const others = CATEGORIES.filter(([id]) => id !== category && data.counts[id] > 0);
+  if (!q && !filtered) {
+    return (
+      <Notice>
+        <span className="grid h-12 w-12 place-items-center rounded-2xl bg-accent-600/10 text-2xl" aria-hidden>📚</span>
+        <p className="max-w-md leading-relaxed">{EMPTY_TEXT[category]}</p>
+        {category !== "standard" && <button type="button" className={secondaryButtonClass} onClick={onManage}>取り込みと設定</button>}
+      </Notice>
+    );
+  }
+  return (
+    <Notice>
+      <p>{q ? `「${q}」に当たる${CATEGORY_LABEL[category]}は${filtered ? "、この絞り込みでは" : ""}ありません。` : `この絞り込みに当たる${CATEGORY_LABEL[category]}はありません。`}</p>
+      <div className="flex flex-wrap justify-center gap-2">
+        {filtered && <button type="button" className={secondaryButtonClass} onClick={onClear}>絞り込みを外す</button>}
+        {q && others.map(([id, label]) => (
+          <button key={id} type="button" className={secondaryButtonClass} onClick={() => onCategory(id)}>{label}に {data.counts[id].toLocaleString()} 件</button>
+        ))}
+        {q && !broad && <button type="button" className={secondaryButtonClass} onClick={onBroad}>意味の近い文書も探す</button>}
+      </div>
+    </Notice>
+  );
+}
