@@ -3,8 +3,8 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 368 ファイル、4022 テスト（目的の未記入 7 ファイル）
-- E2E: 175 spec、435 テスト
+- backend: 369 ファイル、4040 テスト（目的の未記入 7 ファイル）
+- E2E: 176 spec、437 テスト
 
 ## backend（backend/tests）
 
@@ -987,6 +987,29 @@
 - `test_leader_loop_restarts_after_stall` — _loop: 固まりの結果なら finish が無い限り _stall_resume を通り、続きから（resume=True）もう一度走る。
 - `test_stall_is_audited_and_shown_in_diagnostics`
 - `test_group_cpu_seconds_counts_descendants`
+
+### backend/tests/test_commander_team_swarm.py
+
+目的: Nexarch の AI チームのスウォーム（担い手の自動の増減・分割・fanout・受け渡し・守り）の試験。 目的: 利用者（2026-12-03）「swarm 機能をつけて。今は推論 PC しか使っていないが、今後は司令塔を分離し、Mac mini M5 とゲーム用の PC を 増強する」の要件を仕組みで守る（既定は切。切なら今までと同じ）。 - 増減: 枠が空けば増え、空かなければ増えない・swarm_max の上限・閉じたチームは外のモデルを起こさない・回復待ちの定額は使わない・ 空いた担い手は畳む。枠はノードごと（models_mgmt/capacity.py の node_slots・free_by_node）。 - 分割: 依存の済んだ子だけを配る・子がそろえば親を統合の仕事として戻す・深さ・数・回数の上限。 - fanout: N 人で解き、試験とレビューで 1 つを採り、残りは理由つきで取り下げる（リーダーの元の run_id は採った仕事へ付け替わる）。 - 受け渡し: 次の役割へ本文を渡す・連なりと往復の上限。 - 守り: 1 日・1 仕事のトークンの上限を超えたら増やさない。再起動（teams.json の読み直し）のあとも続きから。 根拠: docs/PLAN-nexarch-team.md「スウォーム」。CLI は本物を呼ばない（hold で実行を始めた状態のまま止める）。 隔離テストは env -u CONTROL_DECK_CONFIG で流す。
+
+- `test_swarm_is_off_by_default_and_validated`
+- `test_node_slots_shape_and_extra_nodes` — 枠の部品はノードごとの形で返す（今は local だけ・後から Mac を足せる）。
+- `test_off_keeps_role_count_and_on_scales_to_swarm_max`
+- `test_local_endpoint_follows_node_free_slots`
+- `test_cooling_subscription_is_not_used_and_falls_to_next`
+- `test_closed_team_never_spawns_external_models`
+- `test_idle_swarm_members_are_reaped_but_waiting_roles_keep_theirs`
+- `test_budget_stops_adding_but_not_running_one`
+- `test_split_dispatches_only_ready_children_then_integrates_parent`
+- `test_split_limits_depth_count_size_and_swarm_off`
+- `test_blocked_child_is_reported_as_wait_reason`
+- `test_fanout_picks_one_by_checks_and_drops_the_rest_with_reason`
+- `test_fanout_uses_review_role_verdict_when_several_pass`
+- `test_fanout_ignored_when_swarm_off_and_capped_by_budget`
+- `test_handoff_passes_text_to_next_role_and_stops_runaway`
+- `test_handoff_chain_length_limit`
+- `test_state_survives_restart_from_teams_json`
+- `test_worker_tools_only_for_swarm_on_team_workers`
 
 ### backend/tests/test_commander_team_t2b.py
 
@@ -6233,6 +6256,13 @@
 - works without crypto and satisfies the backend contract
 - generates 1000 unique identifiers without crypto
 
+### frontend/e2e/commander-swarm.spec.ts
+
+目的: Nexarch のスウォーム（担い手の自動の増減・分割・fanout・受け渡し）の画面の E2E。API はモック。 目的（docs/PLAN-nexarch-team.md「スウォーム」）: エキスパートのチームの操作でスウォームを入にする → 雛形から起きた担い手・ ノードごとの空き枠・分割の親子・fanout の候補と採用・受け渡しの印が出る。普段（エキスパート切）は 1 行だけ。 320px と 1280px で横はみ出しが無いこと。実際の CLI は起こさない。
+
+- スウォーム ${label}px: 入にすると雛形から起きた担い手・親子・fanout・受け渡しが出る
+- スウォーム ${label}px エキスパート切: 普段は 1 行だけ
+
 ### frontend/e2e/commander-team.spec.ts
 
 目的: Nexarch の AI チーム（/commander?view=team）の E2E。API と端末の WebSocket はモック。 目的（docs/PLAN-nexarch-team.md T1）: チームを作る → メンバーに役割を付ける → タスクを作る → 担当へ送る → 報告を取り込む → 合格、の流れと、担当ファイルの重なりの警告・報告ありの印を確かめる。 T2a: 未検証の印・合格の確認ダイアログ・止まった／上限の印・通知の切り替えも確かめる。 T2b: チームの前提（brief）の編集・送る前のリセットの切り替え・確認のコマンドの入力と結果（✓／✗・出力）・ 「自動で直せず」（blocked）の印も確かめる。 T3a: ヘッドレスのメンバーを足す・実行中の表示（最後の行・経過・使用量）と止める・上限の方針（引き継ぐ／待つ）の切り替え・ 候補の順番の並べ替え・同時並列の設定・板の上の「同時に動いている数／上限」・作業場所と履歴（runs）の表示も確かめる。 T3b: 目標からチームを作る（チームリーダーの応答はモック）・役割の欄（自動の振り分け）・担い手の選び手（コンソールとモデルが別・ 考えるレベル）・引き継ぎ先を選ぶ（タスクのカードとコンソールのカード）・チームの既定（チームリーダー・保存先を一度だけ）。 利用者の決まり（2026-11-27）「不要な表示は隠し、必要ならエキスパートで開く」: 切（既定）と入の両方を撮る。 既存の T1〜T3a の流れはエキスパートを入にして通す（beforeEach）。タイトルに「エキスパート切」を含む試験だけ切のまま。 320px と 1280px で撮影し、横はみ出しが無いこと（モバイルは列が縦に並ぶ）を見る。
@@ -7184,7 +7214,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 543・試験 4457・目的の未記入 2（ラベル無しの従来の説明 167・対象を書いていない 383）
+- 試験ファイル 545・試験 4477・目的の未記入 2（ラベル無しの従来の説明 168・対象を書いていない 385）
 - 対象が消えた試験（統廃合の候補）: 8 件
 
   - `backend/tests/test_commander_teams.py`: `api:GET /commander/teams`（api の一覧に無い（消えた・改名した））
@@ -7200,7 +7230,7 @@
 
 | 機能 | 宣言 | 推定 |
 |---|---|---|
-| `addons` | 25 | 13 |
+| `addons` | 25 | 14 |
 | `ai-resources` | 9 | 11 |
 | `alerts` | 2 | 10 |
 | `app-studio` | 4 | 1 |
@@ -7216,9 +7246,9 @@
 | `llm-gateway` | 3 | 6 |
 | `logs` | 2 | 0 |
 | `memory` | 0 | 0 |
-| `models` | 13 | 81 |
+| `models` | 13 | 82 |
 | `news` | 1 | 26 |
-| `nexarch` | 0 | 29 |
+| `nexarch` | 0 | 31 |
 | `opencode` | 3 | 28 |
 | `patents` | 0 | 10 |
 | `platform-core` | 1 | 1 |

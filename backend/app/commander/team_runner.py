@@ -1062,7 +1062,12 @@ def _complete(team_id: str, task_id: int, run_id: str, member: dict, result: dic
                 audit_args = (code, seconds, False, "ok")
                 report = teams.parse_report(str(result.get("final") or "")) or _synth_report(str(result.get("final") or ""))
                 queued = str(task.pop("queued_note", "") or "")
-                if queued:
+                from app.commander import team_swarm
+
+                if team_swarm.park_for_children(team, task, report):
+                    # 仕事を分けた親: 子が済むまで待ち、そろったら統合の仕事として戻す（報告は取り込まない）
+                    followup = lambda: team_dispatch_kick(team_id)  # noqa: E731
+                elif queued:
                     # 走っている間にチームリーダーが足した指示（delegate の note）。報告は残し、その指示でもう一度走らせる
                     task["report"] = report
                     task["status"] = "todo"
@@ -1078,6 +1083,12 @@ def _complete(team_id: str, task_id: int, run_id: str, member: dict, result: dic
         audit_stall(team_id, f"task:{task_id}", max(1, round(float(result.get("idle_seconds") or 0) / 60)), int(task.get("stall_count") or 1))
     _notify(events)
     return followup
+
+
+def team_dispatch_kick(team_id: str) -> None:
+    from app.commander import team_dispatch
+
+    team_dispatch.kick(team_id)
 
 
 def _blocked_event(team: dict, task: dict) -> list[dict]:
