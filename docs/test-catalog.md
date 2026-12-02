@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 364 ファイル、3963 テスト（目的の未記入 7 ファイル）
+- backend: 364 ファイル、3964 テスト（目的の未記入 7 ファイル）
 - E2E: 171 spec、425 テスト
 
 ## backend（backend/tests）
@@ -3219,6 +3219,7 @@
 - `test_pair_adds_second_link_and_disconnect_one`
 - `test_status_unreadable_keeps_legacy_behaviour`
 - `test_diagnose_and_load_metrics`
+- `test_replica_lag_uses_applied_seq_not_its_own_latest` — 2026-12-02 本番: 写しの latest（手元の記録の番号 1,484,013）と正本の latest（3,547,869）を引き算して、
 
 ### backend/tests/test_news.py
 
@@ -7075,7 +7076,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 535・試験 4388・目的の未記入 2（ラベル無しの従来の説明 165・対象を書いていない 378）
+- 試験ファイル 535・試験 4389・目的の未記入 2（ラベル無しの従来の説明 165・対象を書いていない 378）
 - 対象が消えた試験（統廃合の候補）: 8 件
 
   - `backend/tests/test_commander_teams.py`: `api:GET /commander/teams`（api の一覧に無い（消えた・改名した））
