@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 356 ファイル、3863 テスト（目的の未記入 7 ファイル）
+- backend: 357 ファイル、3878 テスト（目的の未記入 7 ファイル）
 - E2E: 168 spec、413 テスト
 
 ## backend（backend/tests）
@@ -3475,6 +3475,25 @@
 - `test_reader_takes_turn_before_prep_and_prep_yields` — リーダーが順番を待っている間は、下ごしらえが次のバッチの前に譲る（CPU の LLM を 2 つ起動しない）。
 - `test_reader_failed_flag_only_for_failed_extraction` — 目的: 本文の取り出しに失敗した記事だけ、一覧・ホームの応答に reader_failed=true が付く（成功・未取得・要約だけ失敗は false）。
 
+### backend/tests/test_noesis_docs_sync.py
+
+目的: 目的: 公開の特許・規格を Noesis の知識の分野へ送る道（noesis_migrate --domain patents/standards・noesis_docs_sync）と、横断検索（knowledge/federated・noesis_tools の doc 種類）の試験。 Noesis は模擬（hub_link.call・hub_route.read を差し替える）。本物の Noesis・本番の DB・外への通信は使わない。 根拠: 2026-12-02 利用者「Noesis への同期と検索、横断検索などもお願いします」。共通の約束は doc-schema-20261202.md（文書の meta の形）。 守ること: - 送るのは公開かつ AI 利用可のものだけ。案件（区分が公開でない）・アイデア・コレクションが公開でないもの・購入した規格・判定が公開でない規格は読まない・送らない。 - 規格の分野は protection.is_protected_doc が常に守る側のまま。米国政府の公開規格（FAA・DoD 配布区分 A）だけが is_public_us_gov_standard の厳しい例外で通る。 - meta（要約・課題・解決手段・適用範囲・請求項など）を Noesis の meta.controldeck.doc と abstract に運ぶ。大きすぎれば削って上限に入れる。冪等・差分だけ・元で消えたものの取り下げ（多すぎれば止める）。 - 横断検索は順位の RRF で合わせ、移した文書の重複を 1 件にし両方の札を付ける。守る資料が結果にあれば Noesis へ問わない。Noesis が落ちても手元の結果を返す。
+
+- `test_standard_exception_is_strict_and_standard_protection_is_unchanged`
+- `test_patents_only_public_unprotected_are_sent_with_schema_meta`
+- `test_patent_meta_is_fitted_to_noesis_limit`
+- `test_standards_only_us_gov_public_go_to_standards_public`
+- `test_domain_guards_and_wrong_target`
+- `test_sync_is_idempotent_and_retracts_only_ours`
+- `test_retract_is_held_when_too_many`
+- `test_run_all_records_state_and_missing_source_is_skipped`
+- `test_merge_rrf_dedupes_moved_documents_and_boosts_agreement`
+- `test_merge_exact_match_stays_first`
+- `test_cross_search_skips_noesis_for_protected_results`
+- `test_cross_search_survives_noesis_failure_and_off`
+- `test_noesis_search_returns_knowledge_documents_and_read` — noesis_search の doc 種類: 知識の分野の公開の文書を k:<分野>/<id> で返し、noesis_read で要約と項目を読める。公開でない・AI 利用不可の行は落とす。
+- `test_doc_terms_split_long_japanese_for_noesis` — Noesis は空白で語に分けて引く。空白の無い長い日本語は、漢字・カタカナ・英数字の連なりに分けて渡す（短い語・番号はそのまま）。
+
 ### backend/tests/test_noesis_migrate.py
 
 目的: 目的: ControlDeck の一般（公開）の知識を Noesis へ移す道具（app/knowledge/noesis_migrate.py・計画 N4）の試験。Noesis は模擬（hub_link.call を差し替える）で、本物の Noesis・本番の DB には触れない。 根拠: 2026-11-30 利用者の依頼（N4: 一般の公開の知識だけを Noesis の公開の分野へ。特許・規格・自分のアイデア・守る資料は読まない・移さない。冪等・再開・dry_run・元は書かない・件数と中身の指紋で照合）。 守ること: - 区分が公開でない・conversation・ai_use が allowed でない・守る資料（ControlDeck の protection の判定）は移さない。公開でない文書は中身を読まない。 - dry_run は書かない。再実行は同じ内容を送らない（目録の指紋で判定）。元の DB は読み取り専用で、変わらない。 - 埋め込みは全チャンクが指定のモデルと同じときだけ持ち込み、違えば作り直しの印。 - 中身の指紋の作りは Noesis（shardstore.doc_fingerprint）と同じ（固定値で縛る。Noesis 側の試験も同じ値）。 - 本番の Noesis（--linked）へは --confirm-production が無いと書かない。 機密版（2026-11-30 利用者の決定: 機密 298 件を Noesis の金庫へ。--sensitivity confidential）: - 機密だけを選ぶ（公開は読まない）。会話の添付も移し、会話の印を meta に残す。守る資料（ai_use が allowed でない・方針が protected）は移さず件数だけ。 - 金庫の分野へだけ書く（向きの取り違え・vault の範囲が無い・分野が無いは書かない）。Noesis が local_only に上げる区分でも冪等・照合が通る。purge は道具が入れた文書だけ消す。 - 金庫の文書が公開の検索・LLM の入口・vault の無い鍵に出ないことは Noesis 側の試験（tests/test_knowledge_shards.py）が縛る。
@@ -3544,6 +3563,7 @@
 - `test_eval_s2_questions_conflict_needs_both_values_and_fake_hub_runs` — 目的: 段 2 の問い 10 件（食い違い 5・変化 5）。食い違いは「両方の値が結果に出る」ときだけ届き（片方では届かない）。偽のハブで段 1（view=changes）は食い違いに届かず、段 2（view=all）は届く。
 - `test_changes_picks_the_exact_named_thing_not_a_short_name_in_the_query` — 目的: 物の名前で引くとき、名前が一致する物を先に選ぶ。「Pixel Watch 5」を問うと問いの中の短い名前「Pixel」が先に当たり、別の物の変化・食い違いを返していた（2026-12-02 実測）。
 - `test_eval_baseline_is_recorded`
+- `test_read_article_returns_translation_first_and_pages_the_body` — 目的: noesis_read は日本語の訳があれば訳文を返し（lang=ja 既定）、原文は lang=orig。長い本文は offset で続きを読める（next_offset）。
 
 ### backend/tests/test_noesis_watch.py
 
@@ -6908,7 +6928,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 524・試験 4276・目的の未記入 2（ラベル無しの従来の説明 162・対象を書いていない 377）
+- 試験ファイル 525・試験 4291・目的の未記入 2（ラベル無しの従来の説明 162・対象を書いていない 378）
 - 対象が消えた試験（統廃合の候補）: 0 件
 
 
@@ -6928,12 +6948,12 @@
 | `files` | 2 | 5 |
 | `github` | 0 | 1 |
 | `hardware-tuning` | 1 | 6 |
-| `knowledge` | 1 | 37 |
+| `knowledge` | 1 | 38 |
 | `llm-gateway` | 3 | 6 |
 | `logs` | 2 | 0 |
 | `memory` | 0 | 0 |
 | `models` | 13 | 82 |
-| `news` | 0 | 24 |
+| `news` | 0 | 25 |
 | `nexarch` | 0 | 29 |
 | `opencode` | 3 | 28 |
 | `patents` | 0 | 9 |

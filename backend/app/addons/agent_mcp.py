@@ -484,7 +484,7 @@ def _knowledge_tool() -> dict[str, Any]:
         "description": (
             "ControlDeck のナレッジ（登録した資料・特許の公報・規格）を横断して探し、関係する文書を [D番号] 付きで返す。"
             "入るときは全文、入らないときは骨格（要約・請求項・適用範囲・引用規格）と該当箇所。公報番号・規格番号でも引ける。"
-            "公開済み・AI に使ってよい文書だけを返す（機密の資料は返らない）。"
+            "公開済み・AI に使ってよい文書だけを返す（機密の資料は返らない）。つないでいれば Noesis（記事・物・出来事・移した特許・規格）の公開の行も noesis に足す（noesis_read で読める）。"
         ),
         "inputSchema": {
             "type": "object", "additionalProperties": False, "required": ["query"],
@@ -501,9 +501,21 @@ async def _run_knowledge(arguments: dict[str, Any]) -> dict:
     query = arguments.get("query")
     if set(arguments) != {"query"} or not isinstance(query, str) or not query.strip() or len(query) > 500:
         raise HTTPException(status_code=422, detail="query（1〜500 文字）だけを渡してください")
-    built, _ = await context.search_and_build(query.strip(), consumer="cloud", budget_chars=KNOWLEDGE_MAX_CHARS)
-    return {"mode": built.mode, "text": built.text or "関係する公開の文書は見つかりませんでした。",
-            "sources": [{"label": s["label"], "title": s["title"]} for s in built.sources]}
+    import asyncio as _asyncio
+
+    from app.knowledge import federated
+
+    built, ranked = await context.search_and_build(query.strip(), consumer="cloud", budget_chars=KNOWLEDGE_MAX_CHARS)
+    out = {"mode": built.mode, "text": built.text or "関係する公開の文書は見つかりませんでした。",
+           "sources": [{"label": s["label"], "title": s["title"]} for s in built.sources]}
+    # 横断: Noesis（記事・物・出来事・移した特許・規格）の公開の行も 1 回の問いで足す。手元の結果と重なるものは除く。続きは noesis_read に noesis_ref を渡す
+    cross = await _asyncio.to_thread(federated.search, query.strip(), ranked, limit=10)
+    others = [{"title": r["title"], "noesis_ref": r["noesis_ref"], "kind": r["kind"], "point": r["point"], "origin": r["origin"]}
+              for r in cross["rows"] if r["noesis_ref"] and "local" not in r["origin"]][:5]
+    if others:
+        out["noesis"] = others
+    out["noesis_status"] = cross["noesis"]["reason"] or "ok"
+    return out
 
 
 SKILL_LIST_TOOL = "control_deck.skill_list"
@@ -564,14 +576,14 @@ def _noesis_tool_definitions() -> list[dict[str, Any]]:
             "name": noesis_tools.SEARCH_TOOL,
             "description": (
                 "Noesis（ニュース・技術動向の蓄積）を探す。最近の出来事・記事・物（製品・組織・技術）を日本語・英語で引く最初の入口。"
-                "短い一覧を返す: 各行は「ref 日付 出どころ | 題 — 要点」。ref は記事 d123・物 t45・出来事 e6。続きは noesis_read に ref を渡して掘る。変化・数値は noesis_changes。"
+                "短い一覧を返す: 各行は「ref 日付 出どころ | 題 — 要点」。ref は記事 d123・物 t45・出来事 e6・文書（公開の特許・規格）k:patents_public/12。続きは noesis_read に ref を渡して掘る。変化・数値は noesis_changes。"
                 "since は 7d・2w・2026-11-20 の形。誤りのときは is_error と fix（直し方）が返る。公開の区分だけ。"
             ),
             "inputSchema": {
                 "type": "object", "additionalProperties": False, "required": ["query"],
                 "properties": {
                     "query": {"type": "string", "minLength": 1, "maxLength": 500, "description": "探す内容。例: llama.cpp の最近のリリース"},
-                    "kinds": {"type": "array", "items": {"type": "string", "enum": list(noesis_tools.KINDS)}, "description": "article=記事・thing=物・event=出来事。省くと全部"},
+                    "kinds": {"type": "array", "items": {"type": "string", "enum": list(noesis_tools.KINDS)}, "description": "article=記事・thing=物・event=出来事・doc=特許・規格などの文書。省くと全部"},
                     "since": {"type": "string", "description": "この日以降。7d・2w・2026-11-20"},
                     "until": {"type": "string", "description": "この日まで"},
                     "limit": {"type": "integer", "minimum": 1, "maximum": noesis_tools.LIMIT_MAX, "description": f"件数（既定 {noesis_tools.LIMIT_DEFAULT}）"},
@@ -582,12 +594,15 @@ def _noesis_tool_definitions() -> list[dict[str, Any]]:
             "name": noesis_tools.READ_TOOL,
             "description": (
                 "noesis_search などが返した ref の中身を読む。記事 d123=要約・URL・物・出来事・主張（detailed で本文の頭）、物 t45=カード（概要・別名・関係・主張）、出来事 e6=要約と記事の一覧。"
+                "記事は日本語の訳があれば訳文を返す（lang=ja が既定・原文は lang=orig）。長い本文は detailed で頭の 4000 字、続きは前回の応答の next_offset を offset に渡して読む。k:分野/id=特許・規格などの文書。"
                 "ref の形が違うと is_error と正しい例が返る。detail=concise（既定・短い）か detailed（長い）。公開の区分だけ。"
             ),
             "inputSchema": {
                 "type": "object", "additionalProperties": False, "required": ["ref"],
                 "properties": {"ref": {"type": "string", "description": "d123・t45・e6 のどれか"},
-                               "detail": {"type": "string", "enum": ["concise", "detailed"], "description": "長さ。既定 concise"}},
+                               "detail": {"type": "string", "enum": ["concise", "detailed"], "description": "長さ。既定 concise"},
+                               "lang": {"type": "string", "enum": ["ja", "orig"], "description": "ja=日本語（訳があれば訳文・既定）／orig=原文"},
+                               "offset": {"type": "integer", "minimum": 0, "description": "本文の続き（前回の next_offset）"}},
             },
         },
         {
