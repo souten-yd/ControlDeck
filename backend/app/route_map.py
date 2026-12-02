@@ -661,10 +661,13 @@ ROUTES: tuple[Route, ...] = (
     Route("ext-news-sources", "news", "web", "egress", "ニュースの取得（RSS・ページ・Google ニュース・画像）", ("ssrf_guard",),
           _o("news/sources.py", "news/probe.py", "news/gnews.py", "news/images.py", "news/sourcemgr.py"), "external",
           "公開情報だけ。出口は guarded_client"),
-    Route("ext-knowledge-sources", "knowledge", "web", "egress", "特許・論文の公開データ（EPO・USPTO・特許庁）の取り込み", ("ssrf_guard", "no_secrets"),
-          _o("knowledge/sources.py"), "external", "キーは暗号化して保存。取り込んだ文書は既定で confidential。"
+    Route("ext-knowledge-sources", "knowledge", "web", "egress", "特許・論文の公開データ（EPO・USPTO・特許庁）と米国政府の公開規格（FAA・DoD）の取り込み", ("ssrf_guard", "no_secrets"),
+          _o("knowledge/sources.py", "knowledge/public_standards.py", "web_collector/public_standards.py"), "external", "キーは暗号化して保存。取り込んだ文書は既定で confidential。"
           "（2026-12-02: 鍵なしの gpatents を足した。番号は Web 収集の fetch.collect〔robots・関所・専用の取り出し〕へ、語は検索エンジン research_tools.engine_search〔site: の /patent/〕で番号を探してから同じ道へ。"
-          "別の取得の道は作らない。外へ出る語の確認は patents/router の _guard_query が取得の前に 1 回）"),
+          "別の取得の道は作らない。外へ出る語の確認は patents/router の _guard_query が取得の前に 1 回。"
+          "2026-12-02: 米国政府の公開規格 faa（faa.gov の AC・Order）と assist（ASSIST-QuickSearch の配布区分 A）を足した。取得は web_collector/public_standards.py"
+          "〔egress・許可ホスト 2 つ・robots・同じサイトへ 10 秒以上・403/429 は止める〕、登録は knowledge/standards.register（instrument=us_gov_public・standards_license の faa/dod・"
+          "DoD は配布区分 A だけ・輸出管理/CUI の印は登録しない）、抽出と再構成は既存の ingest_pdf、要約・適用範囲はローカルのモデルだけ〔knowledge/public_standards.py〕）"),
     Route("ext-package-updates", "backend", "pkg_registry", "egress", "pip・npm の更新の確認（公開情報を読むだけ）", ("ssrf_guard",),
           _o("features/package_updates.py"), "external"),
     Route("ext-release-update", "backend", "github", "egress",

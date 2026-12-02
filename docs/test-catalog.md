@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 361 ファイル、3923 テスト（目的の未記入 7 ファイル）
+- backend: 362 ファイル、3931 テスト（目的の未記入 7 ファイル）
 - E2E: 170 spec、420 テスト
 
 ## backend（backend/tests）
@@ -4295,6 +4295,19 @@
 - `test_workflow_refuses_egress_nodes_after_reading_protected_data` — 守るデータを読んだ実行では、許可の一覧に無いノード（HTTP・Webhook・ダウンロード・スクレイピング・SSH・Python・
 - `test_engine_calls_the_protected_gate_before_every_node` — engine の 1 ノードの実行の入口が、実行の前に refuse_after_protected を呼ぶこと（入口を通らない道を作らない）。
 
+### backend/tests/test_public_standards.py
+
+目的: FAA・DoD（配布区分 A）の公開規格の取り込み（web_collector/public_standards・knowledge/public_standards・standards_license の faa/dod）。 目的: - 番号（AC 20-115D・MIL-STD-810H・FAA Order 8110.4C）を規格の識別子（版つき）として読めること。 - 判定表: FAA・DoD の公開文書は保存可・AI 利用可（instrument=us_gov_public）。DoD は配布区分 A 以外だと断る（メタデータのみ）。購入品（ISO など）は変わらない。 - 入口（intake）は us_gov_public を公開（守る資料にしない）とし、ISO などの規格は従来どおり守る側。 - FAA の一覧・詳細、ASSIST の検索結果・詳細（改訂履歴の配布区分とダウンロードの token）の HTML を読めること。最新の版が A でない文書は取らない。 - 輸出管理・CUI・配布区分 B〜F の印を最初のページで見つけること。要約の JSON を読めること。 評価: 固定の見本の HTML・文字列だけ（外へは通信しない）。 根拠: ~/ControlDeck-評価/2026-12-02-FAA・MILの公開規格の取り込み.md（robots・規約の確認と 10 件の取り込み）。 対象: file:backend/app/web_collector/public_standards.py, file:backend/app/knowledge/public_standards.py, file:backend/app/knowledge/standards_license.py, file:backend/app/knowledge/biblio.py
+
+- `test_gov_designations`
+- `test_license_faa_and_dod`
+- `test_intake_makes_us_public_not_protected`
+- `test_parse_faa`
+- `test_parse_assist`
+- `test_assist_skips_notices`
+- `test_assist_refuses_non_a`
+- `test_export_mark_and_summary_json`
+
 ### backend/tests/test_radiance_runtime.py
 
 目的: Radiance runtime: registration, launch command, lifecycle and routing.
@@ -7010,7 +7023,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 531・試験 4343・目的の未記入 2（ラベル無しの従来の説明 164・対象を書いていない 379）
+- 試験ファイル 532・試験 4351・目的の未記入 2（ラベル無しの従来の説明 165・対象を書いていない 379）
 - 対象が消えた試験（統廃合の候補）: 1 件
 
   - `backend/tests/test_commander_teams.py`: `api:GET /commander/teams`（api の一覧に無い（消えた・改名した））
@@ -7031,7 +7044,7 @@
 | `files` | 2 | 5 |
 | `github` | 0 | 1 |
 | `hardware-tuning` | 1 | 6 |
-| `knowledge` | 3 | 41 |
+| `knowledge` | 3 | 42 |
 | `llm-gateway` | 3 | 6 |
 | `logs` | 2 | 0 |
 | `memory` | 0 | 0 |
@@ -7058,6 +7071,7 @@
 
 ### 重複の候補（上位 10。候補だけ。消すのは人が決める）
 
+- 0.83 `backend/tests/test_patent_pages.py` ↔ `backend/tests/test_public_standards.py`（評価が近い 0.78 / 同じ機能（推定）: feature:knowledge）
 - 0.82 `frontend/e2e/workflow-durable-cache.spec.ts` ↔ `frontend/e2e/workflow-durable-state.spec.ts`（目的が近い 0.67 / 同じ対象: feature:workflows）
 - 0.56 `backend/tests/test_skill_scan.py` ↔ `backend/tests/test_skill_sources.py`（目的が近い 0.51 / 同じ機能（推定）: feature:skills）
 - 0.53 `backend/tests/test_opencode_tui_resume.py` ↔ `frontend/e2e/opencode-resume.spec.ts`（目的が近い 0.48 / 同じ機能（推定）: feature:opencode）
@@ -7067,5 +7081,4 @@
 - 0.47 `frontend/e2e/knowledge-essence-cross.spec.ts` ↔ `frontend/e2e/knowledge-map.spec.ts`（目的が近い 0.42 / 同じ機能（推定）: feature:knowledge）
 - 0.47 `frontend/e2e/knowledge-essence.spec.ts` ↔ `frontend/e2e/knowledge-map.spec.ts`（目的が近い 0.41 / 同じ機能（推定）: feature:knowledge）
 - 0.46 `backend/tests/test_workflow_resilience.py` ↔ `frontend/e2e/workflow-resilience.spec.ts`（目的が近い 0.31 / 同じ対象: feature:workflows）
-- 0.46 `frontend/e2e/workflow-durable-queue.spec.ts` ↔ `frontend/e2e/workflow-durable-state.spec.ts`（目的が近い 0.31 / 同じ対象: feature:workflows）
 
