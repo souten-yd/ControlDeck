@@ -3,8 +3,8 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 358 ファイル、3885 テスト（目的の未記入 7 ファイル）
-- E2E: 168 spec、413 テスト
+- backend: 364 ファイル、3951 テスト（目的の未記入 7 ファイル）
+- E2E: 171 spec、425 テスト
 
 ## backend（backend/tests）
 
@@ -1210,6 +1210,7 @@
 - `test_manual_report_review_and_report_ready`
 - `test_history_is_capped`
 - `test_audit_log`
+- `test_team_list_summary_and_etag_304` — 目的: チーム一覧が ETag で 304 を返すことと、?summary=true が必要な項目だけを返すこと。
 
 ### backend/tests/test_commander_usage.py
 
@@ -2364,6 +2365,7 @@
 - `test_stop_reports_a_failed_pause_mark` — 目的: 停止の印が書けないとき stop() が ValueError（API は 409）で失敗し、
 - `test_models_acquire_keeps_job_creation_on_loop_and_offloads_audit` — 目的: POST /models/acquire-jobs が本物の jobs.create を event loop 上で呼び、
 - `test_resume_records_lists_params_of_the_kind` — 取得の二重起動を弾くため、実行中・停止中の Job の再開の記録を kind ごとに読める。
+- `test_jobs_stream_sends_heartbeat_when_idle` — 目的: 変化が無くても jobs/stream が心拍を送り、画面が無音の接続を見分けられること。
 
 ### backend/tests/test_jobs_stream_cleanup.py
 
@@ -2498,6 +2500,17 @@
 - `test_api_search_and_compare`
 - `test_api_permissions_are_read_only_view`
 - `test_search_keeps_sync_work_off_the_event_loop` — 検索・比較は同期の DB・ファイル I/O を event loop の外（threadpool）で実行すること
+
+### backend/tests/test_knowledge_library.py
+
+目的: 資料の一覧（分類ごとの閲覧）の API: GET /api/v1/knowledge/documents。 目的: 分類（特許・規格・論文・一般）ごとに文書を一覧し、大分類（A〜H）・出願人・年・発行元・状態・検索語で絞れ、 ページ送りと件数（facets）が正しいこと。meta の約束の形（summary・pub_number・assignees・cpc・section・publisher…）が まだ無い文書も、今ある書誌（meta.biblio・meta.standard・識別子）から補って一覧に出ること。 検索語は既存の文書検索（search_documents・find_by_identifier）を通り、番号の一致が先頭に来て「どこに当たったか」が付くこと。 会話の資料とニュースは出さないこと。1 万件でも一覧が速いこと。 評価: 隔離した data に文書を直接入れ、関数（library.browse）と API の応答を確かめる。 対象: feature:knowledge, api:GET /api/v1/knowledge/documents, file:backend/app/knowledge/library.py 根拠: 2026-12-02 利用者「Knowledge の資料の管理を大改修して、分類ごとにデータ閲覧ができるように。初めには特許公報の一覧。 検索をかけると絞れるように。特許でも大分類を選択できるように」「両者（特許・規格）とも要約をつけてほしい」。
+
+- `test_categories_default_patent_and_fallback_from_existing_biblio`
+- `test_filters_facets_and_paging`
+- `test_search_goes_through_document_search_and_narrows`
+- `test_api_validates_and_returns_the_contract_shape`
+- `test_requires_login`
+- `test_ten_thousand_documents_list_fast`
 
 ### backend/tests/test_knowledge_links.py
 
@@ -3371,6 +3384,22 @@
 - `test_refresh_with_channel_ids_fetches_only_those_searches`
 - `test_home_items_pref_range`
 
+### backend/tests/test_news_noesis_view.py
+
+目的: 目的: News の画面を「Noesis の窓」にする読み取り（news/noesis_view と /api/v1/news/noesis/*）の試験。外へ通信しない（hub_route.read を偽物に差し替える）。 ①読むだけ・公開の区分だけ（どの要求も confidential=false・POST は読むだけの 2 つだけ・非公開の行は落とす）②見張り（変化と食い違い）は管理の権限・古い Noesis（食い違いの API が無い）でも変化は返す ③つながっていない・届かないときは例外を投げず ok=false と理由（画面は手元の記事で動き続ける）④地図は点・線を間引かずそのまま・gzip と ETag（同じなら 304）・Noesis へは If-None-Match で聞き、届かないときは手元の写し ⑤状態の札（未接続・届かない・写しが遅れている・遅い）⑥記事の一覧の行に hub_id が付く ⑦LLM・クラウドの部品を読み込まない 評価: 偽物のハブに届いた要求（メソッド・道・引数）と、返した形を見る。 対象: file:backend/app/news/noesis_view.py, api:GET /news/noesis/status, api:GET /news/noesis/today, api:GET /news/noesis/watch, api:GET /news/noesis/map, api:GET /news/noesis/items/{article_id}, api:GET /news/noesis/things/{entity_id}, api:GET /news/noesis/search 根拠: 2026-12-02 利用者「NEWS 画面も Noesis と協調できるように大改修して。地図とかも見たい」・AGENTS.md「守るデータ」（読む道具は公開の区分だけ）・test_noesis_watch（見張りの一覧は管理の権限）。
+
+- `test_reads_only_and_public_scope_only`
+- `test_private_article_is_not_shown_and_bad_url_is_dropped`
+- `test_old_hub_without_conflicts_still_returns_changes`
+- `test_unavailable_returns_reason_instead_of_raising`
+- `test_map_passes_every_node_and_uses_etag_and_gzip`
+- `test_map_serves_kept_copy_when_noesis_is_unreachable`
+- `test_status_tells_off_down_lagging_and_ok`
+- `test_api_guards_watch_with_manage_permission_and_serves_map`
+- `test_needs_login`
+- `test_does_not_import_llm_or_cloud_parts`
+- `test_list_rows_carry_hub_id`
+
 ### backend/tests/test_news_prep_gnews_rank.py
 
 目的: 目的: ニュースの Google ニュースの転送の解き方（手順の単体。中身はモック）と、おすすめの順位（チャンネルに合う記事が上）と、画像生成が下ごしらえの描写を使うことの試験。外へ通信しない。 根拠: 2026-11-24 利用者「Google ニュースの記事はページの画像が 0 件」「ON AIR とホームの 1 位が Bored.com（HN のトップ）でチャンネルに合わない」「日本語の題の記事は決まり文句に落ち、3 件が同じ地球儀の絵になった」。
@@ -3475,6 +3504,25 @@
 - `test_reader_takes_turn_before_prep_and_prep_yields` — リーダーが順番を待っている間は、下ごしらえが次のバッチの前に譲る（CPU の LLM を 2 つ起動しない）。
 - `test_reader_failed_flag_only_for_failed_extraction` — 目的: 本文の取り出しに失敗した記事だけ、一覧・ホームの応答に reader_failed=true が付く（成功・未取得・要約だけ失敗は false）。
 
+### backend/tests/test_noesis_docs_sync.py
+
+目的: 目的: 公開の特許・規格を Noesis の知識の分野へ送る道（noesis_migrate --domain patents/standards・noesis_docs_sync）と、横断検索（knowledge/federated・noesis_tools の doc 種類）の試験。 Noesis は模擬（hub_link.call・hub_route.read を差し替える）。本物の Noesis・本番の DB・外への通信は使わない。 根拠: 2026-12-02 利用者「Noesis への同期と検索、横断検索などもお願いします」。共通の約束は doc-schema-20261202.md（文書の meta の形）。 守ること: - 送るのは公開かつ AI 利用可のものだけ。案件（区分が公開でない）・アイデア・コレクションが公開でないもの・購入した規格・判定が公開でない規格は読まない・送らない。 - 規格の分野は protection.is_protected_doc が常に守る側のまま。米国政府の公開規格（FAA・DoD 配布区分 A）だけが is_public_us_gov_standard の厳しい例外で通る。 - meta（要約・課題・解決手段・適用範囲・請求項など）を Noesis の meta.controldeck.doc と abstract に運ぶ。大きすぎれば削って上限に入れる。冪等・差分だけ・元で消えたものの取り下げ（多すぎれば止める）。 - 横断検索は順位の RRF で合わせ、移した文書の重複を 1 件にし両方の札を付ける。守る資料が結果にあれば Noesis へ問わない。Noesis が落ちても手元の結果を返す。
+
+- `test_standard_exception_is_strict_and_standard_protection_is_unchanged`
+- `test_patents_only_public_unprotected_are_sent_with_schema_meta`
+- `test_patent_meta_is_fitted_to_noesis_limit`
+- `test_standards_only_us_gov_public_go_to_standards_public`
+- `test_domain_guards_and_wrong_target`
+- `test_sync_is_idempotent_and_retracts_only_ours`
+- `test_retract_is_held_when_too_many`
+- `test_run_all_records_state_and_missing_source_is_skipped`
+- `test_merge_rrf_dedupes_moved_documents_and_boosts_agreement`
+- `test_merge_exact_match_stays_first`
+- `test_cross_search_skips_noesis_for_protected_results`
+- `test_cross_search_survives_noesis_failure_and_off`
+- `test_noesis_search_returns_knowledge_documents_and_read` — noesis_search の doc 種類: 知識の分野の公開の文書を k:<分野>/<id> で返し、noesis_read で要約と項目を読める。公開でない・AI 利用不可の行は落とす。
+- `test_doc_terms_split_long_japanese_for_noesis` — Noesis は空白で語に分けて引く。空白の無い長い日本語は、漢字・カタカナ・英数字の連なりに分けて渡す（短い語・番号はそのまま）。
+
 ### backend/tests/test_noesis_migrate.py
 
 目的: 目的: ControlDeck の一般（公開）の知識を Noesis へ移す道具（app/knowledge/noesis_migrate.py・計画 N4）の試験。Noesis は模擬（hub_link.call を差し替える）で、本物の Noesis・本番の DB には触れない。 根拠: 2026-11-30 利用者の依頼（N4: 一般の公開の知識だけを Noesis の公開の分野へ。特許・規格・自分のアイデア・守る資料は読まない・移さない。冪等・再開・dry_run・元は書かない・件数と中身の指紋で照合）。 守ること: - 区分が公開でない・conversation・ai_use が allowed でない・守る資料（ControlDeck の protection の判定）は移さない。公開でない文書は中身を読まない。 - dry_run は書かない。再実行は同じ内容を送らない（目録の指紋で判定）。元の DB は読み取り専用で、変わらない。 - 埋め込みは全チャンクが指定のモデルと同じときだけ持ち込み、違えば作り直しの印。 - 中身の指紋の作りは Noesis（shardstore.doc_fingerprint）と同じ（固定値で縛る。Noesis 側の試験も同じ値）。 - 本番の Noesis（--linked）へは --confirm-production が無いと書かない。 機密版（2026-11-30 利用者の決定: 機密 298 件を Noesis の金庫へ。--sensitivity confidential）: - 機密だけを選ぶ（公開は読まない）。会話の添付も移し、会話の印を meta に残す。守る資料（ai_use が allowed でない・方針が protected）は移さず件数だけ。 - 金庫の分野へだけ書く（向きの取り違え・vault の範囲が無い・分野が無いは書かない）。Noesis が local_only に上げる区分でも冪等・照合が通る。purge は道具が入れた文書だけ消す。 - 金庫の文書が公開の検索・LLM の入口・vault の無い鍵に出ないことは Noesis 側の試験（tests/test_knowledge_shards.py）が縛る。
@@ -3544,6 +3592,7 @@
 - `test_eval_s2_questions_conflict_needs_both_values_and_fake_hub_runs` — 目的: 段 2 の問い 10 件（食い違い 5・変化 5）。食い違いは「両方の値が結果に出る」ときだけ届き（片方では届かない）。偽のハブで段 1（view=changes）は食い違いに届かず、段 2（view=all）は届く。
 - `test_changes_picks_the_exact_named_thing_not_a_short_name_in_the_query` — 目的: 物の名前で引くとき、名前が一致する物を先に選ぶ。「Pixel Watch 5」を問うと問いの中の短い名前「Pixel」が先に当たり、別の物の変化・食い違いを返していた（2026-12-02 実測）。
 - `test_eval_baseline_is_recorded`
+- `test_read_article_returns_translation_first_and_pages_the_body` — 目的: noesis_read は日本語の訳があれば訳文を返し（lang=ja 既定）、原文は lang=orig。長い本文は offset で続きを読める（next_offset）。
 
 ### backend/tests/test_noesis_watch.py
 
@@ -3932,6 +3981,25 @@
 - `test_human_review_and_stale_when_claims_or_document_change`
 - `test_api_refuses_without_local_model_and_for_documents_ai_may_not_read`
 
+### backend/tests/test_patent_meta.py
+
+目的: 特許の検討項目の取り出し（knowledge/patent_meta）: 会社・氏名・題名・課題・解決手段・効果・請求項・CPC の大分類・要約を documents.meta へ付ける。 目的: - 公報ページの構造から取れる項目は page として約束の形（doc-schema 2026-12-02）で付くこと。請求項は独立と従属（depends_on）に分かれ、 「claims 1 to 3」「請求項１」の引用が読めること。大分類 section は CPC の先頭。JP の要約の【課題】【解決手段】は LLM なしで page として取ること。 - 課題・解決手段・効果・要約は LLM（試験では差し替え）で付き、_from が llm になること。page・manual の項目は上書きされないこと。 - 既に取り込まれた文書（gpatents の本文・PDF の本文）にも後から付けられ、冪等（2 回目は LLM を呼ばない）で、force で作り直せること。 - LLM が使えないときはページの項目だけ付いて pending のまま、落ちないこと。AI 利用が禁止の文書は LLM に渡さないこと。 - 詳細の API の応答に meta が含まれること。 評価: 固定の見本と偽の LLM だけ（外へは通信しない）。実モデルでの項目別の埋まり率は ~/ControlDeck-評価/2026-12-02-特許の検討項目の取り出し.md。 根拠: 利用者の依頼（2026-12-02）「会社、氏名、題名、解決したい課題、請求項や解決方法などの特許検討に有用な情報を分類して抽出しているか」「要約をつけてほしい」。 対象: file:backend/app/knowledge/patent_meta.py, file:backend/app/knowledge/store.py, file:backend/app/knowledge/sources.py, file:backend/app/knowledge/router.py
+
+- `test_depends_on_and_claims_split`
+- `test_section_and_jp_abstract`
+- `test_from_page_follows_the_schema`
+- `test_enrich_fills_llm_fields_and_keeps_page_and_manual`
+- `test_parse_llm_tolerates_fences_and_think`
+- `test_merge_never_overwrites_manual`
+- `test_process_is_idempotent_and_force_redoes`
+- `test_without_llm_page_fields_only_then_llm_later`
+- `test_prohibited_documents_never_reach_the_llm`
+- `test_pdf_patent_claims_by_rule`
+- `test_run_job_without_local_model_reports_and_does_not_fail`
+- `test_run_job_with_model_and_detail_api_has_meta`
+- `test_cloud_is_used_only_for_documents_cloud_may_read`
+- `test_cloud_failure_falls_back_to_local`
+
 ### backend/tests/test_patent_pages.py
 
 目的: Google Patents の公報ページの専用の取り出し（web_collector/patent_pages）と、番号・語で取る取得先（knowledge/sources の gpatents）。 目的: - 公報ページ（schema.org の itemprop）から、書誌・要約・請求項（従属の印つき）・明細書（段落）・CPC・引用／被引用・ファミリー・法的事象・図を取り出せること。 機械翻訳の公報（JP など）は原文を本体、翻訳を translation に置くこと。古い公報（請求項なし）や公報ではないページを壊さないこと。 - 整形した本文が、引用・被引用の表で埋まらず（上位だけ・全件は構造化に残す）、請求項と明細書を全文で含むこと。 - URL の形（patents.google.com/patent/<番号>/<言語>）だけを対象にし、検索画面（robots.txt が禁じる）は対象にしないこと。 - data_api の前段として動く（fetch_method=data_api・metadata.patent）。404 は同じ URL を HTML で取り直さない。ロボット確認のページは止める。 - gpatents: 全部が公開番号なら番号で、語が混じれば検索エンジン（site:）で番号を探してから取る。取れない物は理由つきの記録にする。 評価: 固定の見本の HTML だけ（外へは通信しない）。 根拠: ~/ControlDeck-評価/2026-12-02-Webページから取れる特許情報の評価.md（汎用の抽出は US6285999B1 で本文 39.7 万字の大半が引用の表になり、請求項・ファミリー・法的状態を落とした）。 対象: file:backend/app/web_collector/patent_pages.py, file:backend/app/web_collector/data_api.py, file:backend/app/knowledge/sources.py
@@ -4013,6 +4081,21 @@
 - `test_symlink_escape_rejected`
 - `test_prefix_sibling_rejected`
 - `test_secret_masking`
+
+### backend/tests/test_pdf_all_pages.py
+
+目的: PDF は何ページでも全部読む（塊ごと・再開可）と、読めない表の画像→VLM での読み直し（knowledge/pdf_ingest.py・pdf_tables.py）。 目的（利用者 2026-12-02「MIL-STD-810H は 1,107 ページあり、上限の 400 ページを超えるので取り込めません」→「何がきても全ページ読めるように。 表が読めなければ全体を画像とし、VLM にて値を取得することで表にできないか」）: - ページ数で拒まない。塊（既定 50 ページ）ごとに順に処理し、塊ごとに進みを出し、止まっても済んだ塊から再開できる。 - 表の抽出が崩れた（1 セルに複数行・列数がばらつく・大半が空・数値の列が崩れる・見出しだけあって表が無い）ものを規則で見分ける。 - 読めない表は画像にして VLM で読み、元の抽出を残したまま別に保存する。VLM の各セルがページの文字に出なければ未確認の印を付けて数える。 - AI 利用が allowed でない文書（守る資料・local_only・購入した規格）は、ローカルの VLM にも画像を渡さない。 根拠: 評価 ~/ControlDeck-評価/2026-12-02-FAA・MILの公開規格の取り込み.md（704F p.20 は 1 セルに行がまとまる・AC 20-136C p.13 は罫線なしで細く流れる）。
+
+- `test_1200_pages_are_read_in_chunks_without_a_page_limit`
+- `test_a_stopped_run_resumes_from_the_finished_chunks`
+- `test_page_count_over_the_warning_value_only_warns`
+- `test_quality_rules_name_why_a_table_is_unreadable`
+- `test_vlm_cells_not_in_the_page_text_are_marked_unconfirmed`
+- `test_vlm_json_is_parsed_even_with_a_fence_and_a_preface`
+- `test_unreadable_table_is_read_by_vlm_and_the_original_is_kept`
+- `test_documents_that_are_not_ai_allowed_never_reach_the_vlm`
+- `test_vlm_permission_follows_the_intake_policy`
+- `test_chunked_layout_keeps_ids_unique_and_every_page`
 
 ### backend/tests/test_pdf_import.py
 
@@ -4227,6 +4310,19 @@
 - `test_public_patent_publications_from_apis_are_not_protected` — 公式 API・フィードから取った公報は公開として保存し、守るデータにしない（外へ出てよい）。
 - `test_workflow_refuses_egress_nodes_after_reading_protected_data` — 守るデータを読んだ実行では、許可の一覧に無いノード（HTTP・Webhook・ダウンロード・スクレイピング・SSH・Python・
 - `test_engine_calls_the_protected_gate_before_every_node` — engine の 1 ノードの実行の入口が、実行の前に refuse_after_protected を呼ぶこと（入口を通らない道を作らない）。
+
+### backend/tests/test_public_standards.py
+
+目的: FAA・DoD（配布区分 A）の公開規格の取り込み（web_collector/public_standards・knowledge/public_standards・standards_license の faa/dod）。 目的: - 番号（AC 20-115D・MIL-STD-810H・FAA Order 8110.4C）を規格の識別子（版つき）として読めること。 - 判定表: FAA・DoD の公開文書は保存可・AI 利用可（instrument=us_gov_public）。DoD は配布区分 A 以外だと断る（メタデータのみ）。購入品（ISO など）は変わらない。 - 入口（intake）は us_gov_public を公開（守る資料にしない）とし、ISO などの規格は従来どおり守る側。 - FAA の一覧・詳細、ASSIST の検索結果・詳細（改訂履歴の配布区分とダウンロードの token）の HTML を読めること。最新の版が A でない文書は取らない。 - 輸出管理・CUI・配布区分 B〜F の印を最初のページで見つけること。要約の JSON を読めること。 評価: 固定の見本の HTML・文字列だけ（外へは通信しない）。 根拠: ~/ControlDeck-評価/2026-12-02-FAA・MILの公開規格の取り込み.md（robots・規約の確認と 10 件の取り込み）。 対象: file:backend/app/web_collector/public_standards.py, file:backend/app/knowledge/public_standards.py, file:backend/app/knowledge/standards_license.py, file:backend/app/knowledge/biblio.py
+
+- `test_gov_designations`
+- `test_license_faa_and_dod`
+- `test_intake_makes_us_public_not_protected`
+- `test_parse_faa`
+- `test_parse_assist`
+- `test_assist_skips_notices`
+- `test_assist_refuses_non_a`
+- `test_export_mark_and_summary_json`
 
 ### backend/tests/test_radiance_runtime.py
 
@@ -6211,6 +6307,17 @@
 - Knowledge: 知識の抽出が始められないときは理由を出す（${width}px）
 - Knowledge: 見るだけの利用者に抽出もレビューのボタンが無い（1280px）
 
+### frontend/e2e/knowledge-library.spec.ts
+
+目的: Knowledge › 資料の管理: 分類ごとの文書の一覧・絞り込み・検索・文書の詳細（要約・書誌のカード・見比べ・図と表）。 目的: 最初に特許の一覧が出て、大分類（A〜H）・出願人・検索語で絞れること。規格は発行元で絞れること。検索窓は全分類を またぎ、候補に分類の札と当たった所が出て、番号の一致は Enter でそのまま開くこと。詳細は要約と「課題・解決手段・効果・ 独立請求項・書誌」（規格は適用範囲・版・状態）をカードで見せ、データの無い項目は出さず、元の PDF のページと軽量な原本を 並べて（320px は上下）拡大でき、図と表の一覧が出ること。座標・出どころなどの細かい情報はエキスパートのときだけ出ること。 PC 幅と 320px・ライトとダークで横にはみ出さないこと。データが無いときの見せ方が崩れないこと。 評価: 一覧と詳細の応答を meta の約束の形（2026-12-02）で差し替えて画面を確かめる（差し替えは API と同じ絞り込みをする）。 最後に、差し替えなしで検証用インスタンスの見本データ（架空の公報）が本物の API から一覧に出ることを確かめる。 評価用: LIBRARY_PHOTO_DIR（と LIBRARY_SEED に取り込みの script）を渡したとき、本物の API で画面を撮る。 対象: feature:knowledge, api:GET /api/v1/knowledge/documents, file:frontend/src/features/knowledge/library/Library.tsx 根拠: 2026-12-02 利用者「Knowledge の資料の管理を大改修して、分類ごとにデータ閲覧ができるようにして。初めには、特許公報の 取得データ加工後の一覧を出して。検索をかけると絞れるように。特許でも大分類を選択できるように。既存文書の検索をやりやすく」 「左が元の PDF・右が軽くして組み直したものを観覧できないか」「両者（特許・規格）とも要約をつけてほしい」。 */
+
+- 資料の管理: 特許の一覧を大分類と検索語で絞り、番号で直接開く（${width}px・${scheme}）
+- 資料の管理: 規格の一覧を発行元で絞る（${width}px）
+- 資料の管理: 文書の詳細（要約・カード・見比べ・図と表）エキスパート${expert ?
+- 資料の管理: 規格の詳細と、文書が無いときの見せ方（${width}px）
+- 資料の管理: 本物の API で見本の公報が一覧に出て、検索語で絞れる（差し替えなし）
+- 評価用: 本物の API と取り込んだ題材で、資料の管理の画面を撮る
+
 ### frontend/e2e/knowledge-map.spec.ts
 
 目的: 知識マップ（K3）: 文献の画面（DocumentSheet）の「知識マップ」と「知識のつながり」。 目的: - 知識マップ: 1 つの文献を中心に 1〜2 hop の文献と承認済みの知識を SVG の放射図で見ること。 hop の切り替えで広がりが変わり、上限に達したら打ち切りの印が出ること。 ノード（四角=文献・円=知識）を押すとその文献を開くこと。 - 技術仮説のリンク: 承認済みのエッセンスのカードから「別の文献の知識と結ぶ」で 相手を検索して選び、理由を書いて結ぶこと。作っただけでは未確認で、 「知識のつながり」の一覧に承認・却下の別操作が出ること。 - 1280 と 320 で横に崩れず、ライト・ダークで撮影すること。 根拠: 2026-11-21 利用者「PatentBuddy の開いている PR は閉じてよい。開発した内容は ControlDeck にルールに従って反映して」（K3 の作り直し。docs/HANDOFF-knowledge-platform.md の K3 の行。backend は map.py・links.py）。検証用インスタンスには文献も承認済みの 知識も無いので、API は page.route で差し替えて確かめる（本物の LLM は呼ばない）。 */ ---- 差し替える応答（本物の形: backend/app/knowledge/map.py・links.py・essence.py） ----
@@ -6231,6 +6338,12 @@
 
 - Knowledge: 規格を登録して番号で探す（${width}px）
 - Knowledge: 審査基準のコレクションを作る（詳細設定は既定で隠す）
+
+### frontend/e2e/live-off-banner.spec.ts
+
+目的: 端末に live=off が残っているとき、画面の上に印が出て、ワンタップで解除できること（320px・390px）。 目的: 「携帯で画面が動かない」の原因が設定の消し忘れ（localStorage の cd.debug.live=off）だった場合に、 利用者が一目で気づいて直せる。残っていなければ印は出ない。 根拠: 2026-12-02 利用者「モバイルではライブに動かず遅い周期でしか更新されない」。 */
+
+- live=off banner shows and clears at ${width}px
 
 ### frontend/e2e/llama-runtime-settings.spec.ts
 
@@ -6375,6 +6488,16 @@
 - ニュース: まとめのバブル（${width}px・${scheme}）
 - ニュース: まとめの話題・見出しをタップすると新着が絞り込まれる（${width}px）
 - ニュース: 動きを減らす設定ではバブルの開閉も開く（短い動き）
+
+### frontend/e2e/news-noesis.spec.ts
+
+目的: 目的: News を「Noesis の窓」として作り直した画面（/news）を確かめる。API は page.route の模擬（本物の Noesis の応答の形・点 10,000 の地図）。外へ通信しない・本番の Noesis に触れない。 守ること: ①今日＝Noesis の札・変化と食い違いの 1 行・分野ごとの今週の流れ・放送局が続く ②記事の板（訳・原文・関係する物）→ 物の板（関係・最近の記事）→ 地図へ・同じものを Noesis で開く道 ③変化＝件数・食い違いの組（どちらが正しいかは言わない）・タブの印・古い Noesis では断り書き ④地図＝点と線の数が Noesis の応答と同じ（間引かない）・見え方 4 つ・点を押すと記事と関係へ・探すと寄る ⑤検索＝行ごとに出どころの札（Noesis・どのつなぎ先か／ControlDeck）⑥つないでいない＝変化・地図のタブを出さず今までどおり／届かない・写しが遅れている＝帯で知らせ、手元の記事は出る ⑦PC 幅・390px・320px で横にあふれない・ライトとダーク。写真は ~/ControlDeck-評価/2026-12-02-Newsの改修-写真/。 評価: 見える文言・testid・地図の入れ物の data-nodes／data-edges（描いた数）・リンクの href。 対象: feature:news, file:frontend/src/pages/News.tsx, file:frontend/src/features/news/noesis/NoesisPanels.tsx, file:frontend/src/features/news/noesis/MapCanvas.tsx, file:frontend/src/features/news/noesis/Sheets.tsx 根拠: 2026-12-02 利用者「ControlDeck の NEWS 画面も Noesis と協調できるように大改修して。ただし、地図とかも見たい」・AGENTS.md「UI ルール」（320px・ダーク／ライト・不要な表示は隠す）。 */
+
+- News（Noesis の窓）: 今日・記事の板・物の板・地図への行き来（${width}px）
+- News（Noesis の窓）: 変化と食い違い（${width}px）
+- News（Noesis の窓）: 地図は点・線を間引かず、見え方を切り替えられる（${width}px）
+- News（Noesis の窓）: つないでいない・届かない・写しが遅れている（${width}px）
+- News（Noesis の窓）: 検索は出どころの札を出す・記事のカードから関係へ・古い Noesis の断り書き
 
 ### frontend/e2e/news-prep.spec.ts
 
@@ -6940,9 +7063,17 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 526・試験 4298・目的の未記入 2（ラベル無しの従来の説明 162・対象を書いていない 377）
-- 対象が消えた試験（統廃合の候補）: 0 件
+- 試験ファイル 535・試験 4376・目的の未記入 2（ラベル無しの従来の説明 165・対象を書いていない 378）
+- 対象が消えた試験（統廃合の候補）: 8 件
 
+  - `backend/tests/test_commander_teams.py`: `api:GET /commander/teams`（api の一覧に無い（消えた・改名した））
+  - `backend/tests/test_news_noesis_view.py`: `api:GET /news/noesis/status`（api の一覧に無い（消えた・改名した））
+  - `backend/tests/test_news_noesis_view.py`: `api:GET /news/noesis/today`（api の一覧に無い（消えた・改名した））
+  - `backend/tests/test_news_noesis_view.py`: `api:GET /news/noesis/watch`（api の一覧に無い（消えた・改名した））
+  - `backend/tests/test_news_noesis_view.py`: `api:GET /news/noesis/map`（api の一覧に無い（消えた・改名した））
+  - `backend/tests/test_news_noesis_view.py`: `api:GET /news/noesis/items/{article_id}`（api の一覧に無い（消えた・改名した））
+  - `backend/tests/test_news_noesis_view.py`: `api:GET /news/noesis/things/{entity_id}`（api の一覧に無い（消えた・改名した））
+  - `backend/tests/test_news_noesis_view.py`: `api:GET /news/noesis/search`（api の一覧に無い（消えた・改名した））
 
 ### 機能ごとの試験（宣言＝対象に書いた・推定＝コードから）
 
@@ -6960,12 +7091,12 @@
 | `files` | 2 | 5 |
 | `github` | 0 | 1 |
 | `hardware-tuning` | 1 | 6 |
-| `knowledge` | 1 | 38 |
+| `knowledge` | 3 | 42 |
 | `llm-gateway` | 3 | 6 |
 | `logs` | 2 | 0 |
 | `memory` | 0 | 0 |
 | `models` | 13 | 82 |
-| `news` | 0 | 24 |
+| `news` | 1 | 26 |
 | `nexarch` | 0 | 29 |
 | `opencode` | 3 | 28 |
 | `patents` | 0 | 10 |
@@ -6974,7 +7105,7 @@
 | `remote` | 1 | 3 |
 | `route-map` | 0 | 1 |
 | `self-update` | 4 | 88 |
-| `settings` | 2 | 11 |
+| `settings` | 2 | 12 |
 | `shell` | 3 | 0 |
 | `skills` | 1 | 7 |
 | `speech` | 1 | 2 |
@@ -6987,6 +7118,7 @@
 
 ### 重複の候補（上位 10。候補だけ。消すのは人が決める）
 
+- 0.83 `backend/tests/test_patent_pages.py` ↔ `backend/tests/test_public_standards.py`（評価が近い 0.78 / 同じ機能（推定）: feature:knowledge）
 - 0.82 `frontend/e2e/workflow-durable-cache.spec.ts` ↔ `frontend/e2e/workflow-durable-state.spec.ts`（目的が近い 0.67 / 同じ対象: feature:workflows）
 - 0.56 `backend/tests/test_skill_scan.py` ↔ `backend/tests/test_skill_sources.py`（目的が近い 0.51 / 同じ機能（推定）: feature:skills）
 - 0.53 `backend/tests/test_opencode_tui_resume.py` ↔ `frontend/e2e/opencode-resume.spec.ts`（目的が近い 0.48 / 同じ機能（推定）: feature:opencode）
@@ -6996,5 +7128,4 @@
 - 0.47 `frontend/e2e/knowledge-essence-cross.spec.ts` ↔ `frontend/e2e/knowledge-map.spec.ts`（目的が近い 0.42 / 同じ機能（推定）: feature:knowledge）
 - 0.47 `frontend/e2e/knowledge-essence.spec.ts` ↔ `frontend/e2e/knowledge-map.spec.ts`（目的が近い 0.41 / 同じ機能（推定）: feature:knowledge）
 - 0.46 `backend/tests/test_workflow_resilience.py` ↔ `frontend/e2e/workflow-resilience.spec.ts`（目的が近い 0.31 / 同じ対象: feature:workflows）
-- 0.46 `frontend/e2e/workflow-durable-queue.spec.ts` ↔ `frontend/e2e/workflow-durable-state.spec.ts`（目的が近い 0.31 / 同じ対象: feature:workflows）
 
