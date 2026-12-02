@@ -3,8 +3,8 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 366 ファイル、3996 テスト（目的の未記入 7 ファイル）
-- E2E: 174 spec、431 テスト
+- backend: 367 ファイル、4010 テスト（目的の未記入 7 ファイル）
+- E2E: 174 spec、432 テスト
 
 ## backend（backend/tests）
 
@@ -3402,6 +3402,7 @@
 - `test_needs_login`
 - `test_does_not_import_llm_or_cloud_parts`
 - `test_list_rows_carry_hub_id`
+- `test_today_keeps_each_card_together_in_any_order` — 目的: 今週の流れの 1 枚（見出し・件数・札・開く記事）が、並べ替え・壊れた札・欠け・同じ記事 id の重なりがあっても、同じ話題のものだけで 1 組のまま出ること。
 
 ### backend/tests/test_news_prep_gnews_rank.py
 
@@ -5477,6 +5478,24 @@
 - `test_all_users_policy_blocks_rest_and_websocket_until_enrollment`
 - `test_administrator_and_legacy_policies_are_role_scoped`
 
+### backend/tests/test_unified_search.py
+
+目的: 資料の串刺し検索エンジン（knowledge/unified_search・search_index・GET /api/v1/search）。 目的（根拠: 2026-12-02 利用者「資料の串刺し検索エンジンを強化」「揺らぎ・請求項・高速化」。評価は ~/ControlDeck-評価/2026-12-02-串刺し検索エンジンの評価.md）: - 番号の完全一致（表記ゆれ）が最上位に来ること。 - 守る資料（非公開の特許・規格・confidential）が手元の上位か範囲にあるとき Noesis へ問わないこと／公開だけなら問うこと。 - 種類の偏り（ニュースが件数で上を占める）を防ぐこと。 - 訳が予算内に返らないときは使わず、返った訳は覚えること。 - 古い入口（POST /knowledge/find）が同じ結果を返すこと。 - 表記ゆれ（長音・半角全角・ひらがな）・打ち間違い・請求項ごとの当たり（番号つき）・"句"・-除外。 - cloud（MCP）では守る資料・機密を返さないこと。
+
+- `test_number_variants_rank_first`
+- `test_folding_and_typos_and_claim_numbers`
+- `test_protected_docs_are_not_sent_to_noesis`
+- `test_cloud_consumer_never_gets_protected_or_confidential`
+- `test_types_are_balanced_against_news`
+- `test_slow_translation_is_skipped_then_remembered`
+- `test_translation_adds_english_terms`
+- `test_old_find_entrance_returns_the_engine_result`
+- `test_result_cache_is_dropped_when_data_changes`
+- `test_find_keeps_one_hop_relations` — find は上位の文書から書誌の関係（引用する）を 1 段だけ足す（元の search_documents の 1 hop と同じ）。
+- `test_conversation_notes_are_demoted_and_news_cues_help`
+- `test_index_is_updated_after_intake_write_not_at_search_time`
+- `test_slow_embedding_returns_words_first_then_remembers`
+
 ### backend/tests/test_validation.py
 
 目的: ワークフロー意味検証・品質スコアのテスト。
@@ -6573,6 +6592,7 @@
 - News（Noesis の窓）: 変化と食い違い（${width}px）
 - News（Noesis の窓）: 地図は点・線を間引かず、見え方を切り替えられる（${width}px）
 - News（Noesis の窓）: つないでいない・届かない・写しが遅れている（${width}px）
+- News（Noesis の窓）: 今週の流れの札の見出しを押すと、同じ話題の記事が開く（札・件数もその見出しのもの）
 - News（Noesis の窓）: 検索は出どころの札を出す・記事のカードから関係へ・古い Noesis の断り書き
 
 ### frontend/e2e/news-prep.spec.ts
@@ -7139,7 +7159,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 540・試験 4427・目的の未記入 2（ラベル無しの従来の説明 166・対象を書いていない 382）
+- 試験ファイル 541・試験 4442・目的の未記入 2（ラベル無しの従来の説明 167・対象を書いていない 383）
 - 対象が消えた試験（統廃合の候補）: 8 件
 
   - `backend/tests/test_commander_teams.py`: `api:GET /commander/teams`（api の一覧に無い（消えた・改名した））
@@ -7167,7 +7187,7 @@
 | `files` | 2 | 5 |
 | `github` | 0 | 1 |
 | `hardware-tuning` | 1 | 6 |
-| `knowledge` | 4 | 45 |
+| `knowledge` | 4 | 46 |
 | `llm-gateway` | 3 | 6 |
 | `logs` | 2 | 0 |
 | `memory` | 0 | 0 |
