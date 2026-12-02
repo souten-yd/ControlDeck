@@ -125,6 +125,8 @@
 .hm-bar i.warn { background: var(--cd-warn); }
 .hm-spin { animation: hm-spin var(--spin, 1.1s) linear infinite; } .hm-spin.slow { animation-duration: 2.6s; }
 .hm-gpu .hm-foot { padding-top: 0; margin-top: 0; }
+.hm-foot-row { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 12px; } .hm-foot-row > span { white-space: nowrap; }
+.hm-gpu .hm-foot-x, .hm-gpu .hm-foot-row.hm-gpu-err { flex-basis: 100%; }
 .hm-gpu-err { font-size: 11px; color: var(--cd-err-ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 @container hm (min-width: 640px) {
   .hm-gpu-body { gap: 18px; } .hm-big { font-size: clamp(26px, 5vh, 46px); } .hm-model-n b { font-size: 15px; } .hm-gpu-info { gap: 10px; } .hm-stats b { font-size: 18px; }

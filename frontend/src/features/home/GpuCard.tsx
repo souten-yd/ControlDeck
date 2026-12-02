@@ -56,14 +56,21 @@ export function GpuCard() {
             <div><span className="k">VRAM</span><b className="num">{gpu?.vram_used_bytes != null ? <><Count value={gpu.vram_used_bytes / GB} dec={1} /><small> / {Math.round((gpu.vram_total_bytes ?? 0) / GB)} GB</small></> : "N/A"}</b></div>
           </div>
           {total > 0 && used != null && <Meter label="コンテキスト" ratio={used / total} text={`${Math.round(used / 1024)}k`} testId="home-ctx" />}
-          <p className="hm-foot num">
-            {gpu?.temperature_c != null && <span><Count value={Math.round(gpu.temperature_c)} />°C</span>}
-            {gpu?.fan_rpm != null && <span className="hm-fan"><HomeIcon name="fan" className="hm-spin" /><Count value={Math.round(gpu.fan_rpm / 10) * 10} /> rpm</span>}
-            {expert && live && live.prefill_tokens_per_second > 0 && <span>前処理 {Math.round(live.prefill_tokens_per_second).toLocaleString()} tok/s</span>}
-            {expert && live && <span>:{live.port}</span>}
-            {expert && rt?.power?.enabled && rt.power.today_yen != null && <span>LLM 今日 約 {rt.power.today_yen.toFixed(0)} 円</span>}
-            {expert && failed && <span className="hm-gpu-err" title={failed.error}>{failed.alias}: {failed.error}</span>}
-          </p>
+          <div className="hm-foot num" data-testid="home-gpu-foot">
+            {/* 狭い幅で項目が中途半端に折り返さないよう、まとまりごとに行を分ける（2026-12-02 iPhone で崩れて見えた） */}
+            <span className="hm-foot-row">
+              {gpu?.temperature_c != null && <span><Count value={Math.round(gpu.temperature_c)} />°C</span>}
+              {gpu?.fan_rpm != null && <span className="hm-fan"><HomeIcon name="fan" className="hm-spin" /><Count value={Math.round(gpu.fan_rpm / 10) * 10} /> rpm</span>}
+            </span>
+            {expert && live && (
+              <span className="hm-foot-row hm-foot-x" data-testid="home-gpu-foot-expert">
+                {live.prefill_tokens_per_second > 0 && <span>前処理 {Math.round(live.prefill_tokens_per_second).toLocaleString()} tok/s</span>}
+                {rt?.power?.enabled && rt.power.today_yen != null && <span>LLM 今日 約 {rt.power.today_yen.toFixed(0)} 円</span>}
+                <span>:{live.port}</span>
+              </span>
+            )}
+            {expert && failed && <span className="hm-foot-row hm-gpu-err" title={failed.error}>{failed.alias}: {failed.error}</span>}
+          </div>
         </div>
       </div>
     </HomeCard>
