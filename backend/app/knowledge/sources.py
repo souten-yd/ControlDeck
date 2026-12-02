@@ -404,21 +404,25 @@ def _patent_numbers(query: str) -> list[str]:
     return list(dict.fromkeys(out))
 
 
-def _search_numbers(words: str, limit: int) -> list[str]:
-    """語 → 検索エンジン（SearXNG。site: で /patent/ のページ）→ 公開番号。同じ公報の言語違いは 1 つにする。
-    外へ出る語の確認は、この関数の前（patents/router の `_guard_query`）で済んでいる。"""
+def search_hits(words: str, limit: int) -> list[dict]:
+    """語 → 検索エンジン（SearXNG。site: で /patent/ のページ）→ [{number, title}]。同じ公報の言語違いは 1 つにする。
+    外へ出る語の確認は、この関数の前（patents/router の `_guard_query`・AI の道具は knowledge/patent_tools）で済んでいる。"""
     import asyncio
 
     from app.web_collector import patent_pages
     from app.workflows import research_tools
 
     hits = asyncio.run(research_tools.engine_search("searxng", f"site:patents.google.com/patent {words}", max(10, limit * 2)))
-    numbers: list[str] = []
+    out: list[dict] = []
     for hit in hits:
         found = patent_pages.match(hit.get("url", ""))
-        if found and found["number"] not in numbers:
-            numbers.append(found["number"])
-    return numbers[:limit]
+        if found and all(found["number"] != o["number"] for o in out):
+            out.append({"number": found["number"], "title": re.sub(r"\s*-\s*Google Patents\s*$", "", str(hit.get("title") or "")).strip()})
+    return out[:limit]
+
+
+def _search_numbers(words: str, limit: int) -> list[str]:
+    return [h["number"] for h in search_hits(words, limit)]
 
 
 def gpatents(query: str, limit: int) -> list[dict]:
