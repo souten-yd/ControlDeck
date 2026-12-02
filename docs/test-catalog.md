@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 357 ファイル、3877 テスト（目的の未記入 7 ファイル）
+- backend: 358 ファイル、3890 テスト（目的の未記入 7 ファイル）
 - E2E: 168 spec、413 テスト
 
 ## backend（backend/tests）
@@ -3980,6 +3980,24 @@
 - `test_viewer_cannot_read_or_approve_surveys`
 - `test_deleting_a_case_removes_surveys_and_reboot_interrupts_running`
 
+### backend/tests/test_patent_tools.py
+
+目的: 目的: AI アシスタント・MCP の特許の道具 2 本（patent_get・patent_search。app/knowledge/patent_tools.py）の試験。取得・検索は差し替え（本物の外へは出ない）。 根拠: 2026-12-02 Google Patents の取得（web_collector/patent_pages・knowledge/sources の gpatents）を AI の道具にした。守ること: - 語で探すのは利用者の承認（approved=true）が要る。承認なしは外へ送らず、承認を求める文を返す。 - 秘密の会話では番号の取得も語の検索も外へ出ない。案件の未公開の文章を写した語は承認があっても止める（patents/egress.check）。 - 番号で取るときは、既にナレッジにあれば取りに行かない。無ければ取得（差し替え）→取り込み→読む。結果は短く（独立請求項は最大 3 件・検索は最大 5 行）。 - MCP は cloud 扱いで守る資料を返さず、一覧にも出る。
+
+- `test_tool_definitions_have_approval_only_on_search`
+- `test_search_requires_approval_and_does_not_hit_network`
+- `test_search_refused_in_confidential_conversation`
+- `test_search_blocks_copied_unpublished_text`
+- `test_search_returns_at_most_five_rows`
+- `test_get_rejects_non_number`
+- `test_get_reads_existing_without_fetch`
+- `test_get_fetches_then_reads_when_missing`
+- `test_get_does_not_fetch_in_confidential_conversation`
+- `test_get_fetch_failure_is_text_not_exception`
+- `test_protected_doc_not_returned_to_cloud`
+- `test_chat_dispatch_passes_approval_flag`
+- `test_mcp_search_without_approval_is_error_and_audited_without_words`
+
 ### backend/tests/test_patent_watch.py
 
 目的: 公開データの取得・特許ウォッチ・期限の通知（統合後の再設計 R3-2）。 目的: - 外へ送る検索語の検査は自動（2026-11-22 に手動の確認から置き換え。詳細は test_patent_egress.py）。確認（approved_public）が無くてもウォッチは動く。 - 取得は https の公開アドレスだけ。内部アドレス・リダイレクトを拒む（SSRF）。鍵は暗号化して保存し、応答に出さない。 - EPO OPS の書誌を統合ストアの書誌の形（meta["biblio"]）にそろえる。 - ウォッチは新しく入った文献だけをヒットにし、2 回目は同じ文献を出さない。ヒットから X/Y/A で先行文献に登録できる。 - 期限の通知はしきい値ごとに 1 回だけで、本文に案件名を書かない（通知は外部のサーバーを通る）。 根拠: ResearchDataHub v0.2 にあった機能（watch.py・notify.py・connectors.py）で、v0.102 の統合で抜けていた。 2026-11-21 利用者「各リポジトリの計画を ControlDeck 側に反映して進める」。docs/PLAN-knowledge-platform.md §10。
@@ -6927,7 +6945,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 525・試験 4290・目的の未記入 2（ラベル無しの従来の説明 163・対象を書いていない 377）
+- 試験ファイル 526・試験 4303・目的の未記入 2（ラベル無しの従来の説明 163・対象を書いていない 378）
 - 対象が消えた試験（統廃合の候補）: 0 件
 
 
@@ -6935,19 +6953,19 @@
 
 | 機能 | 宣言 | 推定 |
 |---|---|---|
-| `addons` | 25 | 12 |
+| `addons` | 25 | 13 |
 | `ai-resources` | 9 | 11 |
 | `alerts` | 2 | 10 |
 | `app-studio` | 4 | 1 |
 | `apps` | 8 | 5 |
 | `assistant` | 5 | 40 |
-| `auth-access` | 16 | 45 |
+| `auth-access` | 16 | 46 |
 | `diagnostics` | 3 | 12 |
 | `features-registry` | 10 | 17 |
 | `files` | 2 | 5 |
 | `github` | 0 | 1 |
 | `hardware-tuning` | 1 | 6 |
-| `knowledge` | 1 | 38 |
+| `knowledge` | 1 | 39 |
 | `llm-gateway` | 3 | 6 |
 | `logs` | 2 | 0 |
 | `memory` | 0 | 0 |
@@ -6955,7 +6973,7 @@
 | `news` | 0 | 24 |
 | `nexarch` | 0 | 29 |
 | `opencode` | 3 | 28 |
-| `patents` | 0 | 9 |
+| `patents` | 0 | 10 |
 | `platform-core` | 1 | 1 |
 | `project-lab` | 5 | 15 |
 | `remote` | 1 | 3 |
@@ -6968,7 +6986,7 @@
 | `system` | 4 | 11 |
 | `terminal` | 9 | 10 |
 | `web-egress` | 0 | 10 |
-| `workflows` | 35 | 34 |
+| `workflows` | 35 | 35 |
 
 試験の無い機能: `memory`
 
