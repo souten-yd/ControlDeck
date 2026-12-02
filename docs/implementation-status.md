@@ -1,5 +1,16 @@
 # 実装状況
 
+## 2026-12-02 資料の串刺し検索エンジン（段 1: 中身の API と評価。画面は段 2）
+
+- 利用者「資料の串刺し検索エンジンを強化してほしい。ニュースや知財、規格などを検索したい」「揺らぎ・概要・請求項・内容の検索、高速化は徹底」。ルートマップは先に `search-unified`・`llm-search-translate` を足した。
+- **1 本の API** `GET /api/v1/search`（`knowledge/search_router.py`）。引数: q・types（news,patent,standard,paper,general,thing,event）・from/to・publisher・assignee・section・source（local|noesis）・sort（relevance|newest）・page・per_page・fields（title,abstract,claims,problem,solution,effects,body,scope,number）・claims（independent|all）・collection。
+  戻り: `items`（type・ref・local_ref・noesis_ref・open{via,ref}・title・title_ja・excerpt＋excerpt_marks・date・origin{local,noesis,acquired_from}・detail〔特許: number・assignees・problem／規格: publisher・number・revision・scope／ニュース: media・translated〕・claims_hit・matched_fields・score{final,rrf,rerank,fts,vector,fts_en,meta,noesis}）・`facets`（types・years・publishers・assignees・sources）・`took_ms`・`timing_ms`（内訳）・`notes`・total・page・pages・query。
+- 中身 `knowledge/unified_search.py`: 番号の完全一致（表記ゆれ）→ 種類ごとに語・意味・欄の索引・訳した語を別々に引いて RRF → Noesis（待ち 0.4 秒まで）→ 上位 30 件を reranker（使えなければ飛ばす）→ 1 ページの 1 種類の上限で偏りを防ぐ。`knowledge/search_index.py`: 欄ごとの FTS5 trigram の別ファイル索引（揺らぎ fold・打ち間違い・同義語辞書・請求項ごと・AND/OR/"句"/-除外）。
+- 古い入口の統合: `POST /knowledge/find`・MCP `knowledge_search` は中でこのエンジンを呼ぶ（`GET /knowledge/documents` の一覧は従来どおり別の中身。`POST /patents/search` は Web の特許検索で資料の検索ではないので別）。
+- 守り: 守る資料は手元にだけ。上位か範囲にあれば Noesis へ問わない。判定は `judge_visible`・`judge_noesis`・`judge_protected`（unified_search の 1 か所）が既存の `documents.allowed_for`・`federated.noesis_allowed`・`protection.is_protected_doc` を呼ぶだけ（判定シートへの置き換え口）。訳は手元の LLM だけ。監査 `knowledge.search` は長さだけ。
+- 評価: `~/ControlDeck-評価/2026-12-02-串刺し検索エンジンの評価.md`（問い 55 件・今の各入口との比較）。ハーネスは `backend/tests/unified_search_eval.py`。試験: `backend/tests/test_unified_search.py`。
+- 2026-12-02 追補: find の 1 hop の関係（引用する・引用される）を戻した（`Params.related`）。会話由来の資料（collection が chat-）を下げ、問いの語（ニュース・特許・規格）で種類の重みを変えた。意味の検索は 0.35 秒だけ待ち、間に合わなければ語の結果を先に返して埋め込みを覚える。索引の更新は取り込みの後段（`search_index.after_write`）。
+- 残り: 画面（段 2）。reranker はサーバーの外からは使えないため、サーバーの中での実測は未。
 ## 2026-12-02 Knowledge の整理（4 タブ → 探す・資料の 2 タブ）と「探す」の作り直し
 
 - 利用者（iPhone の写真）「なんかレイアウトが杜撰。いい感じに見直して」「この状態だと、何も出てこないのがおかしいように見える」「丸がデカすぎ」、続けて「さがす、知識の管理とか規格とか特許とかあるけど機能被ってるのあるんじゃないか。整理して」。
