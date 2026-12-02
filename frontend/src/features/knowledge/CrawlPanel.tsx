@@ -1,4 +1,4 @@
-/** Knowledge › 資料の管理 の下の「サイトを巡回して集める」（Web 収集 W3）。既定は閉じる。
+/** Knowledge › 資料 ›「取り込みと設定」の「サイトを巡回して集める」（Web 収集 W3）。既定は閉じる。
  *  毎回使う操作（URL・始める・止める・再開）と、要対応の印（サイトに止められた・上限）だけを出し、上限の数値・要求数・ページの一覧はエキスパートの中。 */
 import { useState } from "react";
 import { useExpert } from "../../components/ExpertSwitch";

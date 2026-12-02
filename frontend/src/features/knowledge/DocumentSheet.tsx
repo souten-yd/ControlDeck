@@ -1,5 +1,6 @@
 /** 文書を 1 つ開く。本文・図（タップで拡大）・関係する文書。内部の情報（参照番号・分野・機密区分）は「詳細」に隠す。 */
 import { lazy, Suspense, useState } from "react";
+import { Link } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { knowledgeApi, AI_USE_LABEL, RELATION_LABEL, type DocumentAsset } from "../../api/knowledge";
 import { BottomSheet, IconButton, Skeleton, secondaryButtonClass } from "../../components/ui";
@@ -15,7 +16,11 @@ import { RebuildView } from "./RebuildView";
 const MarkdownMessage = lazy(() => import("../workflows/MarkdownMessage"));
 const PREVIEW_CHARS = 4000;
 
-export function DocumentSheet({ docRef, onClose }: { docRef: string; onClose: () => void }) {
+export function DocumentSheet({ docRef, onClose, detailLink = true }: {
+  docRef: string; onClose: () => void;
+  /** 「資料の詳細」（Knowledge › 資料 の全幅の詳細）へのリンクを出す。詳細の中から開いたときは出さない */
+  detailLink?: boolean;
+}) {
   const [ref, setRef] = useState(docRef);
   const [full, setFull] = useState(false);
   const [details, setDetails] = useState(false);
@@ -37,12 +42,15 @@ export function DocumentSheet({ docRef, onClose }: { docRef: string; onClose: ()
   const figureNotes = (doc?.annotations ?? []).filter((a) => a.kind.startsWith("figure_description"));
   const analyses = (doc?.annotations ?? []).filter((a) => !a.kind.startsWith("figure_description"));
   const open = (next: string) => { setRef(next); setFull(false); setDetails(false); };
+  // 「資料」に並ぶ文書（特許・規格・一般の分野。ニュースと会話の資料は並ばない）だけ、詳細へ行ける
+  const inLibrary = detailLink && ["patents", "standards", "general"].includes(ref.split(":")[0]) && doc?.collection_kind !== "conversation";
   return (
     <BottomSheet title={doc?.title ?? "文書"} onClose={onClose} wide stable>
       {isLoading || !doc ? <Skeleton className="h-40" /> : (
         <div className="space-y-5">
-          {(original || doc.url) && (
+          {(original || doc.url || inLibrary) && (
             <div className="flex flex-wrap gap-2 text-sm">
+              {inLibrary && <Link className="rounded-lg px-2 py-1 text-accent-700 hover:bg-accent-600/10 dark:text-accent-300" to={`/knowledge?tab=collections&doc=${encodeURIComponent(doc.ref)}`} onClick={onClose}>資料の詳細</Link>}
               {original && <a className="rounded-lg px-2 py-1 text-accent-700 hover:bg-accent-600/10 dark:text-accent-300" href={original.url} target="_blank" rel="noreferrer">原本の PDF を開く</a>}
               {doc.url && <a className="rounded-lg px-2 py-1 text-accent-700 hover:bg-accent-600/10 dark:text-accent-300" href={doc.url} target="_blank" rel="noreferrer">元のページ</a>}
             </div>

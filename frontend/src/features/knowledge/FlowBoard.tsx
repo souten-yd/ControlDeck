@@ -115,7 +115,7 @@ export function FlowBoard() {
                   ) : found.isLoading ? <Skeleton className="h-32" /> : found.isError ? (
                     <EmptyState actions={<button className={secondaryButtonClass} onClick={() => void found.refetch()}>もう一度探す</button>}>資料を探せませんでした。</EmptyState>
                   ) : docs.length === 0 ? (
-                    <EmptyState>見つかりませんでした。言葉を変えるか、Patent の「公報」・Knowledge の「資料の管理」で取り込んでください。</EmptyState>
+                    <EmptyState>見つかりませんでした。言葉を変えるか、Patent の「公報」・Knowledge の「資料」で取り込んでください。</EmptyState>
                   ) : (
                     <>
                       <ul className="space-y-2">

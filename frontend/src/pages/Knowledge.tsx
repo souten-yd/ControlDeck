@@ -1,5 +1,7 @@
-/** Knowledge のページ。探す・知識の横断・資料の管理（分類ごとの文書の一覧と詳細。コレクションの登録・取り込み・設定は
- *  その中の「取り込みと設定」）・規格。 */
+/** Knowledge のページ。タブは 2 つ（2026-12-02 の整理。利用者「機能被ってるのあるんじゃないか。整理して」）:
+ *  - 探す（features/knowledge/search）: 言葉で探す窓はここだけ。文書・知識・ニュース。何も探していないときは入口。
+ *  - 資料（features/knowledge/library）: 分類ごとの文書の一覧と詳細。規格の登録は規格の分類の ＋、コレクションの登録・取り込み・設定は「取り込みと設定」。
+ *  旧タブの URL は移す: ?tab=cross → 探すの種類「知識」、?tab=standards → 資料の規格。?tab=collections は資料のまま。 */
 import { useEffect, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -10,11 +12,8 @@ import { FilePicker } from "../components/FilePicker";
 import { IconFolder, IconPlus, IconSearch, IconTrash } from "../components/icons";
 import { PageHeader } from "../components/PageHeader";
 import { knowledgeApi } from "../api/knowledge";
-import { EssenceCross } from "../features/knowledge/EssenceCross";
-import { FlowEntry } from "../features/knowledge/FlowEntry";
 import { JobProgress } from "../features/knowledge/JobProgress";
-import { KnowledgeSearch } from "../features/knowledge/KnowledgeSearch";
-import { StandardsPanel } from "../features/knowledge/StandardsPanel";
+import { SearchHome } from "../features/knowledge/search/SearchHome";
 import { CrawlPanel } from "../features/knowledge/CrawlPanel";
 import { RebuildSheet } from "../features/knowledge/RebuildSheet";
 import { Library } from "../features/knowledge/library/Library";
@@ -22,8 +21,7 @@ import { LibraryDocument } from "../features/knowledge/library/LibraryDocument";
 import { ExpertSwitch } from "../components/ExpertSwitch";
 import type { LibraryCategory } from "../api/knowledge";
 
-type Tab = "find" | "cross" | "collections" | "standards";
-const TABS: readonly Tab[] = ["find", "cross", "collections", "standards"];
+type Tab = "find" | "collections";
 const LIBRARY_CATEGORIES: readonly LibraryCategory[] = ["patent", "standard", "paper", "general"];
 
 interface Collection {
@@ -67,8 +65,10 @@ export default function KnowledgePage() {
   const [deleting, setDeleting] = useState<string | null>(null);
   // 開いている場所（タブ・分類・文書）は URL に持つ（戻るボタンで一覧へ戻れる・番号から直接開ける）
   const [params, setParams] = useSearchParams();
-  const tab: Tab = TABS.includes(params.get("tab") as Tab) ? params.get("tab") as Tab : "find";
-  const category: LibraryCategory = LIBRARY_CATEGORIES.includes(params.get("cat") as LibraryCategory) ? params.get("cat") as LibraryCategory : "patent";
+  const rawTab = params.get("tab");
+  const tab: Tab = rawTab === "collections" || rawTab === "standards" ? "collections" : "find";
+  const category: LibraryCategory = rawTab === "standards" ? "standard"
+    : LIBRARY_CATEGORIES.includes(params.get("cat") as LibraryCategory) ? params.get("cat") as LibraryCategory : "patent";
   const docRef = tab === "collections" ? params.get("doc") : null;
   const manage = tab === "collections" && params.get("view") === "manage";
   const patch = (next: Record<string, string | null>, replace = false) => setParams((prev) => {
@@ -78,13 +78,18 @@ export default function KnowledgePage() {
   }, { replace });
   const setTab = (next: Tab) => patch({ tab: next === "find" ? null : next, doc: null, view: null }, true);
   const [rebuilding, setRebuilding] = useState(false);
-  const [standardRef, setStandardRef] = useState<string | null>(null);
+  // 旧タブの URL（ブックマーク・ほかの画面のリンク）を新しい場所へ書き換える
+  useEffect(() => {
+    if (rawTab === "cross") patch({ tab: null, kind: "essence" }, true);
+    else if (rawTab === "standards") patch({ tab: "collections", cat: "standard" }, true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [rawTab]);
 
   const { data: cols, isLoading } = useQuery({
     queryKey: ["knowledge"],
     queryFn: () => api<Collection[]>("/knowledge/collections"),
   });
-  // 規格の資料集は「規格」タブだけで扱う（登録は判定つきの入口 1 本。ここには出さない）
+  // 規格の資料集は「資料」の規格の分類（＋ の登録）だけで扱う（登録は判定つきの入口 1 本。ここには出さない）
   const managed = (cols ?? []).filter((c) => c.shard !== "standards");
   const del = useMutation({
     mutationFn: (name: string) => api(`/knowledge/collections/${name}`, { method: "DELETE" }),
@@ -97,12 +102,12 @@ export default function KnowledgePage() {
 
   return (
     <div className={`mx-auto p-4 md:p-6 ${tab === "collections" && !manage ? "max-w-6xl" : "max-w-3xl"}`}>
-      <PageHeader title="Knowledge" description="資料・特許・規格をまとめて探し、AI アシスタントや Patent から使えるようにします。" actions={manage && can("workflows.edit") && (
+      <PageHeader title="Knowledge" actions={manage && can("workflows.edit") && (
           <IconButton variant="primary" label="コレクション作成" onClick={() => setCreating(true)}><IconPlus /></IconButton>
         )} />
       {!docRef && (
         <SegmentedTabs className="mx-auto mb-4 max-w-3xl" value={tab} onChange={setTab}
-          tabs={[["find", "探す"], ["cross", "知識の横断", "知識横断"], ["collections", "資料の管理", "資料管理"], ["standards", "規格"]] as const} />
+          tabs={[["find", "探す"], ["collections", "資料"]] as const} />
       )}
       {tab === "collections" && !docRef && (
         <div className="-mt-1 mb-2 flex flex-wrap items-center justify-end gap-x-1">
@@ -116,13 +121,13 @@ export default function KnowledgePage() {
         </div>
       )}
 
-      {(tab === "find" || tab === "cross") && <FlowEntry className="mb-3" />}
-      {tab === "cross" ? <EssenceCross /> : tab === "find" ? (
-        <KnowledgeSearch onOpenStandard={(ref) => { setStandardRef(ref); setTab("standards"); }} />
-      ) : tab === "standards" ? <StandardsPanel initialOpen={standardRef} onOpened={() => setStandardRef(null)} /> : docRef ? (
+      {tab === "find" ? (
+        <SearchHome onBrowse={(c) => patch({ tab: "collections", cat: c === "patent" ? null : c, doc: null, view: null })} />
+      ) : docRef ? (
         <LibraryDocument key={docRef} docRef={docRef} onBack={() => patch({ doc: null })} onOpen={(ref) => patch({ doc: ref })} />
       ) : !manage ? (
         <Library category={category} onCategory={(c) => patch({ cat: c === "patent" ? null : c }, true)}
+          onSearchAll={(q) => patch({ tab: null, q, kind: null, cat: null })}
           onOpen={(ref) => patch({ doc: ref })} onManage={() => patch({ view: "manage" })} />
       ) : isLoading ? (
         <Skeleton className="h-24" />

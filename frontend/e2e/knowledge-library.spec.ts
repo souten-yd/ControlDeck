@@ -6,10 +6,11 @@ import { e2eDataDirectory } from "./support/dataDir";
 import { presetExpert } from "./support/expert";
 import { establishSession, hasSession } from "./support/session";
 
-/** Knowledge › 資料の管理: 分類ごとの文書の一覧・絞り込み・検索・文書の詳細（要約・書誌のカード・見比べ・図と表）。
+/** Knowledge › 資料（旧「資料の管理」）: 分類ごとの文書の一覧・絞り込み・文書の詳細（要約・書誌のカード・見比べ・図と表）。
  *
- *  目的: 最初に特許の一覧が出て、大分類（A〜H）・出願人・検索語で絞れること。規格は発行元で絞れること。検索窓は全分類を
- *    またぎ、候補に分類の札と当たった所が出て、番号の一致は Enter でそのまま開くこと。詳細は要約と「課題・解決手段・効果・
+ *  目的: 最初に特許の一覧が出て、大分類（A〜H）・出願人・絞り込みの言葉で絞れること。規格は発行元で絞れること。絞り込みの欄は
+ *    一覧を絞るだけで（候補の先出しは無い。言葉で探す窓は「探す」だけ。2026-12-02 の整理）、言葉を持って「探す」へ移れること。
+ *    同じ公報の文書（公開のページと手元の PDF）は 1 行にまとまり、詳細で両方の出どころが見えること。詳細は要約と「課題・解決手段・効果・
  *    独立請求項・書誌」（規格は適用範囲・版・状態）をカードで見せ、データの無い項目は出さず、元の PDF のページと軽量な原本を
  *    並べて（320px は上下）拡大でき、図と表の一覧が出ること。座標・出どころなどの細かい情報はエキスパートのときだけ出ること。
  *    PC 幅と 320px・ライトとダークで横にはみ出さないこと。データが無いときの見せ方が崩れないこと。
@@ -25,10 +26,13 @@ const ONE_PX_WEBP = Buffer.from("UklGRiIAAABXRUJQVlA4IBYAAAAwAQCdASoBAAEADsD+JaQ
 const SECTIONS = { A: "生活必需品", B: "処理操作・運輸", C: "化学・冶金", D: "繊維・紙", E: "固定構造物", F: "機械工学・照明・加熱", G: "物理学", H: "電気" };
 type Row = Record<string, unknown> & { ref: string; category: string; number: string; title: string; body?: string };
 
+/** 同じ公報の、利用者が入れた PDF（守る資料）。一覧では patents:1 の行にまとまって出る。 */
+const COPY = { ref: "patents:9", number: "JPA2099100001", title: "JPA2099100001", collection: "自分の PDF", sensitivity: "confidential", ai_use: "local_only", has_original: true, protected: true };
 const base = { collection: "見本", sensitivity: "public", ai_use: "allowed", created: 1_800_000_000, has_original: false, title_ja: "" };
 const ROWS: Row[] = [
   { ...base, ref: "patents:1", category: "patent", number: "特開2099-100001", title: "Method for ranking nodes", title_ja: "ノードの順位付け方法", date: "2099-09-04", year: 2099,
     assignees: ["架空検索株式会社", "見本大学"], section: "G", sections: ["G", "H"], cpc: ["G06F16/951"], has_summary: true, has_original: true,
+    copies: [COPY], local_pdf: true, local_pdf_protected: true,
     summary_line: "リンクの構造から文書の重要度を計算する。", body: "importance ranks are assigned to nodes in a linked database" },
   { ...base, ref: "patents:2", category: "patent", number: "特開2099-100038", title: "核酸の配列を増やす方法", date: "2098-07-28", year: 2098,
     assignees: ["架空バイオ株式会社"], section: "C", sections: ["C"], cpc: ["C12Q1/686"], has_summary: true,
@@ -123,6 +127,8 @@ async function stub(page: Page, rows: Row[] = ROWS) {
     const url = new URL(route.request().url());
     const ref = decodeURIComponent(url.pathname.split("/documents/")[1].split("/")[0]);
     const rich = ref === "patents:1";
+    if (url.pathname.endsWith("/copies")) return route.fulfill({ json: { copies: rich ? [
+      { ref: "patents:1", number: "特開2099-100001", title: "ノードの順位付け方法", collection: "見本", sensitivity: "public", ai_use: "allowed", has_original: true, protected: false }, COPY] : [] } });
     if (url.pathname.endsWith("/original.webp")) return route.fulfill({ body: ONE_PX_WEBP, contentType: "image/webp" });
     if (url.pathname.endsWith("/rebuilt")) return route.fulfill({ json: { page: 1, mode: url.searchParams.get("mode") ?? "layout", css: CSS, html: PAGE_HTML } });
     if (url.pathname.endsWith("/layout")) return route.fulfill({ json: { layout: rich ? { engine: "light", page_count: 3,
@@ -149,7 +155,7 @@ for (const width of [1280, 320]) {
       await establishSession(page, context);
       const calls = await stub(page);
       await page.goto("/knowledge");
-      await page.getByRole("button", { name: "資料の管理" }).click();
+      await page.getByRole("button", { name: "資料", exact: true }).click();
       const library = page.getByTestId("library");
       // 最初に開くのは特許の一覧（分類のタブに件数）
       await expect(library.getByRole("button", { name: /^特許 4$/ })).toHaveAttribute("aria-pressed", "true");
@@ -161,6 +167,9 @@ for (const width of [1280, 320]) {
       await expect(first).toContainText("架空検索株式会社");
       await expect(first).toContainText("リンクの構造から文書の重要度を計算する。");   // 要約の 1 行目
       await expect(first.getByLabel("大分類 G 物理学")).toBeVisible();
+      // 同じ公報の 2 つの文書（公開のページと手元の PDF）は 1 行。手元の PDF（守る資料）の印が出る
+      await expect(first.getByTestId("library-copies")).toHaveText("手元の PDF あり（守る資料）");
+      await expect(list.getByText("JPA2099100001")).toHaveCount(0);
       await expect(list.getByText("書誌のまだ無い公報")).toBeVisible();                   // 項目が無くても崩れない
       await noHorizontalOverflow(page);
       await page.screenshot({ path: shot(`patents-${width}-${scheme}`), fullPage: true });
@@ -175,32 +184,33 @@ for (const width of [1280, 320]) {
       await library.getByRole("button", { name: "絞り込みを外す" }).click();
       await expect(list.getByRole("button")).toHaveCount(4);
 
-      // 打つとすぐ絞る。本文に当たった所の抜き出しと、全分類の候補（分類の札）が出る
-      const box = library.getByRole("combobox", { name: "文書を探す" });
+      // 絞り込みの欄に打つとすぐ絞る。この分類に無ければ、当たった分類へ移れる（候補の先出しは無い。言葉で探す窓は「探す」だけ）
+      const box = library.getByRole("searchbox", { name: "一覧を絞り込む" });
+      await expect(library.getByTestId("library-suggest")).toHaveCount(0);
       await box.fill("振動");
       await expect(library.getByTestId("library-total")).toContainText("0 件");
-      const suggest = library.getByTestId("library-suggest");
-      await expect(suggest.getByRole("option")).toHaveCount(1);
-      await expect(suggest.getByRole("option").first()).toContainText("規格");
-      await expect(suggest.getByRole("option").first()).toContainText("本文 p.3");
-      await page.screenshot({ path: shot(`suggest-${width}-${scheme}`) });
-      await page.keyboard.press("Escape");
-      // この分類に無ければ、当たった分類へ移れる
       await library.getByRole("button", { name: "規格に 1 件" }).click();
       await expect(list.getByRole("button")).toHaveCount(1);
       await expect(list.getByTestId("library-hit")).toContainText("振動と温度の試験");
+      await expect(list.getByTestId("library-hit")).toContainText("本文 p.3");
+      await expect(library.getByRole("button", { name: "規格を登録" })).toBeVisible();   // 規格の分類には登録の ＋
       await noHorizontalOverflow(page);
+      await page.screenshot({ path: shot(`filter-${width}-${scheme}`) });
 
-      // 番号がぴったり一致したら Enter でそのまま開く
+      // 番号で絞ると 1 件（番号が一致）。押すと詳細が開く
       await box.fill("特開2099-100038");
-      await expect(suggest.getByText("番号が一致 · Enter で開く")).toBeVisible();
-      await box.press("Enter");
+      await library.getByRole("group", { name: "分類" }).getByRole("button", { name: /^特許/ }).click();
+      await expect(list.getByRole("button")).toHaveCount(1);
+      await expect(list.getByText("番号が一致")).toBeVisible();
+      await list.getByRole("button").first().click();
       await expect(page.getByTestId("library-document").getByRole("heading", { name: "核酸の配列を増やす方法" })).toBeVisible();
       await expect(page).toHaveURL(/doc=patents%3A2/);
-      // 一覧へ戻り、検索窓を押すと最近見た文書が出る
+      // 一覧へ戻り、絞り込みの言葉を持って「探す」へ移れる
       await page.getByRole("button", { name: "一覧へ" }).click();
-      await page.getByRole("combobox", { name: "文書を探す" }).click();
-      await expect(page.getByRole("listbox", { name: "最近見た文書" }).getByRole("option")).toContainText(["核酸の配列を増やす方法"]);
+      await page.getByTestId("library").getByRole("searchbox", { name: "一覧を絞り込む" }).fill("振動");
+      await page.getByTestId("library").getByRole("button", { name: "すべての種類から探す ›" }).click();
+      await expect(page.getByRole("search").getByRole("searchbox")).toHaveValue("振動");
+      await expect(page).not.toHaveURL(/tab=collections/);
     });
   }
 
@@ -237,6 +247,12 @@ for (const width of [1280, 320]) {
       const doc = page.getByTestId("library-document");
       await expect(doc.locator("header").getByRole("heading", { name: "ノードの順位付け方法" })).toBeVisible();
       await expect(doc.getByText("Method for ranking nodes")).toBeVisible();              // 元の題名
+      // 一覧で 1 件にまとめた同じ公報の、両方の出どころ（公開のページ・手元の PDF〔守る資料〕）。置き場所と参照はエキスパートだけ
+      const copies = doc.getByTestId("doc-copies");
+      await expect(copies.getByRole("button")).toHaveCount(2);
+      await expect(copies.getByRole("button").first()).toContainText("表示中");
+      await expect(copies.getByRole("button", { name: /JPA2099100001/ })).toContainText("守る資料");
+      await expect(copies.getByText(/自分の PDF · patents:9/)).toHaveCount(expert ? 1 : 0);
       await expect(doc.getByTestId("doc-summary")).toContainText("引用の多い文書から張られたリンクほど重く数える。");
       const pso = doc.getByTestId("doc-pso");
       for (const label of ["課題", "解決手段", "効果"]) await expect(pso.getByRole("heading", { name: label, exact: true })).toBeVisible();
@@ -339,10 +355,10 @@ test("資料の管理: 本物の API で見本の公報が一覧に出て、検�
   await expect(library.getByTestId("library-total")).toHaveText(`${total.toLocaleString()} 件`);
   const number = ((await list.getByRole("button").first().locator(".font-mono").textContent()) ?? "").trim();
   expect(number).not.toBe("");
-  await library.getByRole("combobox", { name: "文書を探す" }).fill(number);
-  await expect(library.getByTestId("library-suggest").getByText("番号が一致 · Enter で開く")).toBeVisible();
+  await library.getByRole("searchbox", { name: "一覧を絞り込む" }).fill(number);
   await expect(library.getByTestId("library-total")).toContainText(/^1 件/);
-  await page.keyboard.press("Enter");
+  await expect(list.getByText("番号が一致")).toBeVisible();
+  await list.getByRole("button").first().click();
   await expect(page.getByTestId("library-document")).toContainText(number);
   await expect(page.getByTestId("doc-summary")).toBeVisible();
 });
@@ -374,12 +390,10 @@ test("評価用: 本物の API と取り込んだ題材で、資料の管理の�
       await page.waitForTimeout(400);
       await snap(`02-大分類Gで絞り込み-${tag}`);
       await library.getByRole("button", { name: "絞り込みを外す" }).click();
-      const box = library.getByRole("combobox", { name: "文書を探す" });
+      const box = library.getByRole("searchbox", { name: "一覧を絞り込む" });
       await box.fill("database");
-      await expect(library.getByTestId("library-suggest").getByRole("option").first()).toBeVisible();
-      await page.waitForTimeout(500);
-      await page.screenshot({ path: path.join(photoDir!, `03-検索の候補-${tag}.png`), clip: { x: 0, y: 0, width, height: 900 } });
-      await page.keyboard.press("Escape");
+      await page.waitForTimeout(800);
+      await page.screenshot({ path: path.join(photoDir!, `03-言葉で絞り込み-${tag}.png`), clip: { x: 0, y: 0, width, height: 900 } });
       await box.blur();
       await page.waitForTimeout(300);
       await snap(`04-検索で絞った一覧-${tag}`);
@@ -422,9 +436,9 @@ test("評価用: 本物の API と取り込んだ題材で、資料の管理の�
   await page.emulateMedia({ colorScheme: "light" });
   await page.goto("/knowledge?tab=collections");
   await page.getByRole("switch", { name: "エキスパート" }).click();
-  await page.getByTestId("library").getByRole("combobox", { name: "文書を探す" }).fill("US6285999B1");
-  await expect(page.getByTestId("library-suggest").getByText("番号が一致 · Enter で開く")).toBeVisible();
-  await page.getByTestId("library").getByRole("combobox", { name: "文書を探す" }).press("Enter");
+  await page.getByTestId("library").getByRole("searchbox", { name: "一覧を絞り込む" }).fill("US6285999B1");
+  await expect(page.getByTestId("library-list").getByText("番号が一致")).toBeVisible();
+  await page.getByTestId("library-list").getByRole("button").first().click();
   await expect(page.getByTestId("library-document").getByTestId("doc-summary")).toBeVisible();
   await page.waitForTimeout(1200);
   await snap("13-特許の詳細-エキスパート入-1280-light");
