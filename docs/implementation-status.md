@@ -1,5 +1,16 @@
 # 実装状況
 
+## 2026-12-02 資料の串刺し検索エンジン（段 1: 中身の API と評価。画面は段 2）
+
+- 利用者「資料の串刺し検索エンジンを強化してほしい。ニュースや知財、規格などを検索したい」「揺らぎ・概要・請求項・内容の検索、高速化は徹底」。ルートマップは先に `search-unified`・`llm-search-translate` を足した。
+- **1 本の API** `GET /api/v1/search`（`knowledge/search_router.py`）。引数: q・types（news,patent,standard,paper,general,thing,event）・from/to・publisher・assignee・section・source（local|noesis）・sort（relevance|newest）・page・per_page・fields（title,abstract,claims,problem,solution,effects,body,scope,number）・claims（independent|all）・collection。
+  戻り: `items`（type・ref・local_ref・noesis_ref・open{via,ref}・title・title_ja・excerpt＋excerpt_marks・date・origin{local,noesis,acquired_from}・detail〔特許: number・assignees・problem／規格: publisher・number・revision・scope／ニュース: media・translated〕・claims_hit・matched_fields・score{final,rrf,rerank,fts,vector,fts_en,meta,noesis}）・`facets`（types・years・publishers・assignees・sources）・`took_ms`・`timing_ms`（内訳）・`notes`・total・page・pages・query。
+- 中身 `knowledge/unified_search.py`: 番号の完全一致（表記ゆれ）→ 種類ごとに語・意味・欄の索引・訳した語を別々に引いて RRF → Noesis（待ち 0.4 秒まで）→ 上位 30 件を reranker（使えなければ飛ばす）→ 1 ページの 1 種類の上限で偏りを防ぐ。`knowledge/search_index.py`: 欄ごとの FTS5 trigram の別ファイル索引（揺らぎ fold・打ち間違い・同義語辞書・請求項ごと・AND/OR/"句"/-除外）。
+- 古い入口の統合: `POST /knowledge/find`・MCP `knowledge_search` は中でこのエンジンを呼ぶ（`GET /knowledge/documents` の一覧は従来どおり別の中身。`POST /patents/search` は Web の特許検索で資料の検索ではないので別）。
+- 守り: 守る資料は手元にだけ。上位か範囲にあれば Noesis へ問わない。判定は `judge_visible`・`judge_noesis`・`judge_protected`（unified_search の 1 か所）が既存の `documents.allowed_for`・`federated.noesis_allowed`・`protection.is_protected_doc` を呼ぶだけ（判定シートへの置き換え口）。訳は手元の LLM だけ。監査 `knowledge.search` は長さだけ。
+- 評価: `~/ControlDeck-評価/2026-12-02-串刺し検索エンジンの評価.md`（問い 55 件・今の各入口との比較）。ハーネスは `backend/tests/unified_search_eval.py`。試験: `backend/tests/test_unified_search.py`。
+- 残り: 画面（段 2）。取り込みの後段からの索引の更新（今は検索のとき 30 秒おきに文書の updated を見て作り直す）。reranker はサーバーの外からは使えないため、サーバーの中での実測は未。
+
 ## 2026-12-02 News の作り直し（Noesis の窓・知識の地図）
 
 - 利用者「ControlDeck の NEWS 画面も Noesis と協調できるように大改修して。ただし、地図とかも見たい」。設計は `docs/design-news-channel.md`「2026-12-02 Noesis の窓」。
