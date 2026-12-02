@@ -107,13 +107,20 @@ def status() -> dict:
     sync = hub_link.load()["sync"]
     down = [r for r in rows if r["reachable"] is False]
     lagging = [r for r in rows if r["lag"] is not None and r["lag"] > hub_route.LAG_MAX]
+    def who(r: dict | None) -> str:
+        """機械の名前（QNAP・Linux）を先に。つないだときの名前は 2 台とも「ControlDeck」のことがあり、区別が付かない（2026-12-02）。"""
+        if r is None:
+            return "—"
+        m = r.get("machine") or ""
+        return f"{m} の Noesis" if m else r["name"]
+
     if rows and len(down) == len(rows) or (len(rows) <= 1 and (sync.get("reachable") is False or int(sync.get("failures") or 0) >= 2)):
         state, label, detail = "down", "Noesis に届きません", "手元に同期した記事を出しています。変化・食い違い・地図は、つながると戻ります"
     elif lagging:
         state, label = "lagging", "写しが遅れています"
-        detail = f"{lagging[0]['name']} が正本より {lagging[0]['lag']:,} 件遅れているので、正本（{primary['name'] if primary else '—'}）を読んでいます"
+        detail = f"写し（{who(lagging[0])}）が正本より {lagging[0]['lag']:,} 件遅れているので、正本（{who(primary)}）を読んでいます"
     elif first is not None and first["slow"]:
-        state, label, detail = "slow", "Noesis が遅いです", f"{first['name']} への読みが続けて遅いです（直近 {first['last_ms']:.0f} ms）。もう一方へも投げています"
+        state, label, detail = "slow", "Noesis が遅いです", f"{who(first)} への読みが続けて遅いです（直近 {first['last_ms']:.0f} ms）。もう一方へも投げています"
     else:
         state, label = "ok", "Noesis"
         detail = f"{first['name']}（{first['role']}）から読んでいます" if first else "つながっています"
