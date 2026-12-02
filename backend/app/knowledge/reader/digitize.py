@@ -308,7 +308,9 @@ def vector_paths(pdf_path: Path, page: int) -> list[dict]:
             raw.FPDFPageObj_GetStrokeColor(h, red, g, bl, a)
             fl, st = ctypes.c_int(), ctypes.c_int()
             raw.FPDFPath_GetDrawMode(h, fl, st)
-            out.append({"pts": [(x_, height - y_) for x_, y_ in pts], "color": (red.value, g.value, bl.value), "stroke": bool(st.value),
+            sw = ctypes.c_float()
+            raw.FPDFPageObj_GetStrokeWidth(h, sw)
+            out.append({"pts": [(x_, height - y_) for x_, y_ in pts], "width": round(float(sw.value), 2), "color": (red.value, g.value, bl.value), "stroke": bool(st.value),
                         "fill": fl.value != 0, "closed": closed, "bbox": [l, height - t, r, height - b]})
     finally:
         pdf.close()
@@ -324,9 +326,14 @@ def vector_curves(paths: list[dict], cal: dict, curves: list[dict], samples: int
     枠（軸に平行な 4〜5 点の閉じた長方形）・目盛り・グリッド（2 点）は除く。点 = パスの頂点（正確）。多ければ x で 200 点へ。"""
     fr = cal["frame"]
     pad = 3
-    inside = [p for p in paths if p["stroke"] and len(p["pts"]) >= 3 and not _is_rect(p)
-              and fr["x0"] - pad <= p["bbox"][0] and p["bbox"][2] <= fr["x1"] + pad
-              and fr["y0"] - pad <= p["bbox"][1] and p["bbox"][3] <= fr["y1"] + pad]
+    # 点が枠の中（境界の ±3pt を含む）にある線のパス。2 点の線も入れる（704F は曲線を 2 点のパスの連なりで描く。軸の枠に重なる 0 V の区間も別のパス）。
+    # 枠・グリッド・目盛りは曲線にならない: 長方形・太さが違う線とはつなげない（chains が太さごとに別に連ねる）・軸に平行で枠の幅の 9 割以上の 1 本線は除く
+    lines = [p for p in paths if p["stroke"] and len(p["pts"]) == 2 and _frame_like(p, fr)]
+    grid_w = min((p["width"] for p in lines), default=0)
+    # 枠の幅いっぱいの 1 本線は、枠・軸の上のものと、最も細い太さ（グリッド）の線は除く。それより太い線（グリッドに重なる平らな曲線）は曲線の候補に残す
+    keep_lines = {id(p) for p in lines if p["width"] > 1.5 * grid_w and not _on_frame(p, fr)}
+    inside = [p for p in paths if p["stroke"] and len(p["pts"]) >= 2 and not _is_rect(p) and (not _frame_like(p, fr) or id(p) in keep_lines)
+              and all(fr["x0"] - pad <= x <= fr["x1"] + pad and fr["y0"] - pad <= y <= fr["y1"] + pad for x, y in p["pts"])]
     out: dict[int, dict] = {}
     used: set[int] = set()
     rgbs = [parse_color(c.get("color")) for c in curves]
@@ -335,12 +342,12 @@ def vector_curves(paths: list[dict], cal: dict, curves: list[dict], samples: int
         if rgb is None and len(curves) > 1:
             continue                  # 色が分からない複数の曲線は、パスを割り当てられない
         pick = [(i, p) for i, p in enumerate(inside) if i not in used and (rgb is None or color_dist(p["color"], rgb) < 90)]
-        chains = _chains([p for _, p in pick])
+        chains = [ch for ch in _chains([p for _, p in pick]) if not _whole_frame(ch, fr)]
         chains = sorted(chains, key=lambda ch: -_extent(ch))[:len(ids)]
         # 同じ色の曲線が複数なら、右端が上（y が小さい）ものから曲線の順に割り当てる（VLM は上から下の順で返す約束）
         chains.sort(key=lambda ch: max((pt for p in ch for pt in p["pts"]), key=lambda pt: pt[0])[1])
         for ci, chain in zip(ids, chains):
-            pts = [pt for p in chain for pt in p["pts"]]
+            pts = _walk(chain)
             data = [[to_value(cal["x"], x), to_value(cal["y"], y)] for x, y in pts]
             out[ci] = {"points": _thin(data, samples, cal), "method": "vector", "n_raw": len(data), "paths": len(chain)}
     return out
@@ -364,12 +371,64 @@ def _chains(paths: list[dict], tol: float = 2.5) -> list[list[dict]]:
     ends = [(p["pts"][0], p["pts"][-1]) for p in paths]
     for i in range(n):
         for j in range(i + 1, n):
+            wa, wb = paths[i].get("width") or 0, paths[j].get("width") or 0
+            if abs(wa - wb) > 0.3 * max(wa, wb):
+                continue              # 太さが大きく違う線（グリッド・枠）とはつなげない（同じ曲線でも継ぎ目で太さが 1〜2 割違うことがある）
             if any(abs(a[0] - b[0]) <= tol and abs(a[1] - b[1]) <= tol for a in ends[i] for b in ends[j]):
                 parent[find(i)] = find(j)
     groups: dict[int, list[dict]] = {}
     for i in range(n):
         groups.setdefault(find(i), []).append(paths[i])
     return list(groups.values())
+
+
+def _frame_like(p: dict, fr: dict) -> bool:
+    """軸に平行で枠の幅（高さ）の 9 割以上ある 1 本の線（グリッド線・枠・軸）。曲線の一部にはしない。"""
+    xs = [x for x, _ in p["pts"]]
+    ys = [y for _, y in p["pts"]]
+    w, h = fr["x1"] - fr["x0"], fr["y1"] - fr["y0"]
+    return (len(p["pts"]) == 2 and ((max(ys) - min(ys) < 1.0 and max(xs) - min(xs) >= 0.9 * w) or (max(xs) - min(xs) < 1.0 and max(ys) - min(ys) >= 0.9 * h)))
+
+
+def _on_frame(p: dict, fr: dict) -> bool:
+    xs = [x for x, _ in p["pts"]]
+    ys = [y for _, y in p["pts"]]
+    return any(abs(v - e) <= 1.5 for v in ys for e in (fr["y0"], fr["y1"])) and max(ys) - min(ys) < 1.0 or \
+        any(abs(v - e) <= 1.5 for v in xs for e in (fr["x0"], fr["x1"])) and max(xs) - min(xs) < 1.0
+
+
+def _whole_frame(chain: list[dict], fr: dict) -> bool:
+    xs = [x for p in chain for x, _ in p["pts"]]
+    ys = [y for p in chain for _, y in p["pts"]]
+    return (max(xs) - min(xs) >= 0.9 * (fr["x1"] - fr["x0"])) and (max(ys) - min(ys) >= 0.9 * (fr["y1"] - fr["y0"])) and len(chain) >= 3
+
+
+def _walk(chain: list[dict]) -> list[tuple[float, float]]:
+    """つながったパスの点を、端から順にたどった並びにする（端が分からなければパスの順）。2 点のパスが多数連なる曲線用。"""
+    if len(chain) == 1:
+        return list(chain[0]["pts"])
+    key = lambda pt: (round(pt[0] / 1.0), round(pt[1] / 1.0))
+    adj: dict = {}
+    for i, p in enumerate(chain):
+        for pt in (p["pts"][0], p["pts"][-1]):
+            adj.setdefault(key(pt), []).append(i)
+    ends = [k for k, v in adj.items() if len(v) == 1]
+    if not ends:
+        return [pt for p in chain for pt in p["pts"]]
+    start = min(ends)
+    seen: set[int] = set()
+    out: list[tuple[float, float]] = []
+    cur = start
+    while True:
+        nxt = next((i for i in adj.get(cur, []) if i not in seen), None)
+        if nxt is None:
+            break
+        seen.add(nxt)
+        pts = chain[nxt]["pts"] if key(chain[nxt]["pts"][0]) == cur else chain[nxt]["pts"][::-1]
+        out += pts if not out else pts[1:]
+        cur = key(pts[-1])
+    out += [pt for i, p in enumerate(chain) if i not in seen for pt in p["pts"]]
+    return out
 
 
 def _is_rect(p: dict) -> bool:
@@ -379,11 +438,22 @@ def _is_rect(p: dict) -> bool:
 
 
 def _thin(data: list[list[float]], samples: int, cal: dict) -> list[list[float]]:
-    """点が多すぎるとき、x の画素間隔で 2 倍の数（samples*2）へ間引く（頂点を保つため端と変化点は残す）。"""
+    """点が多すぎるとき、samples*2 点へ間引く。等間隔の点に加え、曲がり角（段差・折れ点。向きが 12 度以上変わる点）は必ず残す。"""
     if len(data) <= samples * 2:
         return [[float(x), float(y)] for x, y in data]
-    keep = np.unique(np.linspace(0, len(data) - 1, samples * 2).astype(int))
-    return [[float(data[i][0]), float(data[i][1])] for i in keep]
+    arr = np.asarray(data, float)
+    nx = np.log10(np.maximum(arr[:, 0], 1e-300)) if cal["x"]["scale"] == "log" else arr[:, 0]
+    ny = np.log10(np.maximum(arr[:, 1], 1e-300)) if cal["y"]["scale"] == "log" else arr[:, 1]
+    nx = (nx - nx.min()) / ((np.ptp(nx)) or 1.0)
+    ny = (ny - ny.min()) / ((np.ptp(ny)) or 1.0)
+    d = np.diff(np.stack([nx, ny], axis=1), axis=0)
+    ang = np.arctan2(d[:, 1], d[:, 0])
+    turn = np.abs(np.angle(np.exp(1j * np.diff(ang))))
+    corners = np.where(turn > np.radians(12))[0] + 1
+    keep = np.unique(np.concatenate([np.linspace(0, len(arr) - 1, samples * 2).astype(int), corners, [0, len(arr) - 1]]))
+    if len(keep) > samples * 4:               # 角が多すぎる（ぎざぎざの線）ときは等間隔だけ
+        keep = np.unique(np.linspace(0, len(arr) - 1, samples * 2).astype(int))
+    return [[float(arr[i, 0]), float(arr[i, 1])] for i in keep]
 
 
 def parse_color(c) -> tuple[int, int, int] | None:
@@ -431,9 +501,54 @@ def raster_curves(img: np.ndarray, cal: dict, curves: list[dict], *, samples: in
             pts, flags = _trace(part, samples)
             if not pts:
                 continue
+            pts, flags = _bridge_frame(pts, flags, part.shape[1], part.shape[0], samples)
             data = [[to_value(cal["x"], (px + x0 + 0.5) / k), to_value(cal["y"], (py + y0 + 0.5) / k)] for (px, py) in pts]
             out[ci] = {"points": data, "method": "raster", "flags": flags, "gaps": sum(1 for f in flags if f), "pixels": int(part.sum())}
     return dict(sorted(out.items()))
+
+
+def _bridge_frame(pts: list[tuple[float, float]], flags: list[bool], w: int, h: int, samples: int,
+                  edge: int = 9) -> tuple[list[tuple[float, float]], list[bool]]:
+    """軸の枠に重なって走る区間の補い。枠の線と曲線は同じ色で、枠の内側だけを見るので、枠の上を通る区間は画素が取れず抜ける（704F 図 14 の 0 V の線）。
+    曲線の端（先頭・末尾）または途切れの前後が、枠の同じ辺の上（辺から edge 画素以内）で、間が x の 3% 以上空いているとき、その辺の上に直線で補い、
+    補った点は「未確認」（flag）にする。枠の上で連続していると見える場合だけ補う（曲線が別の所から来ていれば補わない）。"""
+    if len(pts) < 2:
+        return pts, flags
+
+    def side(pt):
+        x, y = pt
+        return "t" if y <= edge else "b" if y >= h - 1 - edge else "l" if x <= edge else "r" if x >= w - 1 - edge else ""
+
+    step = max(1.0, w / max(samples - 1, 1))
+    gap = 0.03 * w
+    out: list[tuple[float, float]] = []
+    fl: list[bool] = []
+
+    def fill(a, b):
+        n = max(int((b[0] - a[0]) / step), 1)
+        for j in range(1, n):
+            t = j / n
+            out.append((a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t))
+            fl.append(True)
+
+    first = pts[0]
+    if first[0] > gap and side(first) in ("t", "b"):              # 先頭より左に枠の上の区間がある
+        a = (0.0, first[1])
+        out.append(a)
+        fl.append(True)
+        fill(a, first)
+    for i, (pt, f) in enumerate(zip(pts, flags)):
+        if i and pt[0] - pts[i - 1][0] > gap and side(pt) == side(pts[i - 1]) in ("t", "b"):
+            fill(pts[i - 1], pt)
+        out.append(pt)
+        fl.append(f)
+    last = pts[-1]
+    if (w - 1) - last[0] > gap and side(last) in ("t", "b"):
+        b = (float(w - 1), last[1])
+        fill(last, b)
+        out.append(b)
+        fl.append(True)
+    return out, fl
 
 
 def _open(mask: np.ndarray) -> np.ndarray:
@@ -546,7 +661,14 @@ def _trace(mask: np.ndarray, samples: int) -> tuple[list[tuple[float, float]], l
             run = min(runs, key=lambda r: min(abs(r[0] - prev), abs(r[1] - prev), abs((r[0] + r[1]) / 2 - prev)))
         top, bot = run
         center = (top + bot) / 2
-        if bot - top >= 6 and prev is not None:          # 縦に長い塊＝段差。直前から遠い端 → 近い端の順に両方残す
+        if bot - top >= 6 and prev is None:             # 先頭の列が縦に長い（段差が最初にある）: 端に近い方から順に両端を残す（枠の上から立ち上がる線）
+            near, far = (top, bot) if top < (h - 1 - bot) else (bot, top)
+            pts.append((float(x), float(near)))
+            flags.append(False)
+            pts.append((float(x), float(far)))
+            flags.append(False)
+            prev = far
+        elif bot - top >= 6 and prev is not None:          # 縦に長い塊＝段差。直前から遠い端 → 近い端の順に両方残す
             near, far = (top, bot) if abs(top - prev) < abs(bot - prev) else (bot, top)
             pts.append((float(x), float(near)))
             flags.append(False)
