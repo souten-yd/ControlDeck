@@ -3,8 +3,8 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 368 ファイル、4015 テスト（目的の未記入 7 ファイル）
-- E2E: 175 spec、435 テスト
+- backend: 369 ファイル、4029 テスト（目的の未記入 7 ファイル）
+- E2E: 176 spec、438 テスト
 
 ## backend（backend/tests）
 
@@ -1401,6 +1401,7 @@
 - `test_workflow_deep_node_uses_shared_assistant_engine`
 - `test_claim_check_flags_sentences_their_sources_do_not_support` — 引用先の本文に支えられていない文・出典に無い数値を見つける（2026-11-17: 引用は番号の形式しか見ていなかった）。
 - `test_synthesize_rewrites_weak_claims_once_and_keeps_the_better_report` — 弱い文があれば一度だけ直させ、弱い文が減ったときだけ採る。残りは末尾に並べる。
+- `test_synthesize_writes_sections_in_parallel_and_keeps_order` — 目的: 章の執筆が llm_parallel 本まで同時に走り、結果は入れた順に並び、1 章の失敗で全体が止まらない。
 
 ### backend/tests/test_dev_check.py
 
@@ -2606,6 +2607,23 @@
 - `test_blob_path_rejects_traversal`
 - `test_concurrent_first_use_imports_legacy_once`
 - `test_failed_copy_leaves_no_empty_target`
+
+### backend/tests/test_knowledge_trash.py
+
+目的: 資料を選んで消す（ごみ箱つき）: DELETE /knowledge/documents/{ref}・POST …/documents/delete|restore・GET /knowledge/trash。 目的: 消した文書が、一覧・検索（find・/search・番号）・AI の文脈・Noesis の同期の候補から消えること。7 日間はごみ箱から戻せ、 戻すと元どおり（断片・検索）に見えること。7 日後の掃除で本当に消え（断片・埋め込み・索引・使う文書の無い原本の blob）、 ほかの文書が使う blob は残ること。守る資料も同じに消せること。権限の無い人は消せないこと。監査に件数と ref だけが残り題名は残らないこと。 評価: 隔離した data に文書を直接入れ、trash.py の関数と API の応答を確かめる（時計は now を渡して進める）。 対象: feature:knowledge, api:DELETE /api/v1/knowledge/documents/{ref}, api:POST /api/v1/knowledge/documents/delete, file:backend/app/knowledge/trash.py 根拠: 2026-12-02 利用者「資料について、一般の項目は全て削除して。各資料選択して削除できる機能をつけて」。元に戻せる期間は 7 日。
+
+- `test_trashed_documents_vanish_from_list_search_and_identifier`
+- `test_restore_brings_back_chunks_and_search`
+- `test_restore_recreates_missing_collection_and_reports_ext_id_conflict`
+- `test_sweep_deletes_after_seven_days_only`
+- `test_purge_removes_unshared_blob_and_keeps_shared_one`
+- `test_noesis_candidates_exclude_trashed_so_retract_picks_them_up`
+- `test_protected_documents_delete_the_same_way`
+- `test_reserved_name_cannot_be_created_and_news_shard_is_refused`
+- `test_api_delete_restore_trash_list_and_audit`
+- `test_api_requires_edit_permission`
+- `test_refs_only_lists_every_ref_of_the_category_including_same_publication_copies`
+- `test_trashed_documents_leave_the_unified_search_field_index_and_come_back`
 
 ### backend/tests/test_lab_mcp_tools.py
 
@@ -3953,6 +3971,7 @@
 - `test_limit_setting_accepts_zero_to_eight`
 - `test_page_reads_ignore_slots_and_llm_work_is_capped_by_slots`
 - `test_reads_per_aspect_never_exceed_read_parallel`
+- `test_free_slots_uses_every_slot_by_default_and_reserve_is_optional` — 目的: Deep Research の配る本数は予備を残さず枠を全部使い（2026-12-02 利用者の指示）、設定の予備・上書き・伸びないランタイムは守る。
 
 ### backend/tests/test_passkeys.py
 
@@ -6388,6 +6407,14 @@
 
 - 文書: 図表を読み直して、今の読みと並べ、採る（${width}px）
 
+### frontend/e2e/knowledge-delete.spec.ts
+
+目的: Knowledge › 資料: 資料を選んで消す・ごみ箱から戻す。 目的: 「選ぶ」か長押しで複数選択でき、「消す（n 件）」で確かめの小窓（件数・7 日間は戻せる）が出ること。消すと一覧から外れ、 ごみ箱（エキスパート）に入り、「戻す」で一覧へ戻ること。同じ公報のまとめの行は、消す写しを選べること（既定は全部）。 「この分類を全部選ぶ」で、ページに関係なく全部が選ばれること。詳細の「…」から 1 件を消せること。 390・320・1280px で横にはみ出さないこと。 評価: 一覧・消す・戻す・ごみ箱の API を状態つきの差し替えで確かめる（本物の削除は backend/tests/test_knowledge_trash.py）。 DELETE_PHOTO_DIR を渡すと、各画面の写真をそこへ撮る。 対象: feature:knowledge, api:POST /api/v1/knowledge/documents/delete, file:frontend/src/features/knowledge/library/DeleteDocs.tsx 根拠: 2026-12-02 利用者「資料について、一般の項目は全て削除して。各資料選択して削除できる機能をつけて」。 */
+
+- 資料を選んで消す・ごみ箱から戻す（${width}px）
+- 同じ公報のまとめの行は、消す写しを選べる・この分類を全部選ぶ・詳細の「…」から消す（390px）
+- 長押しで選択に入る（390px）
+
 ### frontend/e2e/knowledge-essence-cross.spec.ts
 
 目的: 知識の横断（K2）: Knowledge の「探す」の種類「知識」と、比べる台。 2026-12-02 の整理で「知識の横断」タブは無くなり、検索は「探す」の 1 つの窓、比較は結果の「比べる台」になった （利用者「機能被ってるのあるんじゃないか。整理して」）。古い URL（?tab=cross）は種類「知識」へ移る。 目的: - 検索の欄と種類の絞り込みで、承認済みの知識エッセンスを横断して探せること。 結果のカードには文献の題名（押すと文献の画面が開く）・種類・要約・引用（折りたたみ）・ 承認の日時が出ること。 - 「比較に加える」で別の文献 2〜3 件を選び、「比較する」で種類ごとの表が見えること。 比較は並べて見せるだけ（AI の判断は足さないことが画面にも書いてある）。 - ページ送り（next_cursor があるとき「もっと見る」）で続きが取れること。 - 何も見つからないとき、文献の画面で知識を抽出・承認するよう案内すること。 - 1280 と 320 で横に崩れず（比較の表は横スクロール）、ライト・ダークで撮影すること。 根拠: 2026-11-21 利用者「PatentBuddy の開いている PR は閉じてよい。開発した内容を ControlDeck にルールに従って反映して」（K2 の作り直し。docs/HANDOFF-knowledge-platform.md の K2 の行。backend は cross.py として main 済み）。検証用インスタンスには文献も承認済みの 知識も無いので、API は page.route で差し替えて確かめる（本物の LLM は呼ばない）。 */ ---- 差し替える応答（本物の形: backend/app/knowledge/cross.py の search・compare） ----
@@ -7177,7 +7204,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 543・試験 4450・目的の未記入 2（ラベル無しの従来の説明 168・対象を書いていない 385）
+- 試験ファイル 545・試験 4467・目的の未記入 2（ラベル無しの従来の説明 167・対象を書いていない 385）
 - 対象が消えた試験（統廃合の候補）: 8 件
 
   - `backend/tests/test_commander_teams.py`: `api:GET /commander/teams`（api の一覧に無い（消えた・改名した））
@@ -7205,11 +7232,11 @@
 | `files` | 2 | 5 |
 | `github` | 0 | 1 |
 | `hardware-tuning` | 1 | 6 |
-| `knowledge` | 4 | 48 |
+| `knowledge` | 6 | 48 |
 | `llm-gateway` | 3 | 6 |
 | `logs` | 2 | 0 |
 | `memory` | 0 | 0 |
-| `models` | 13 | 82 |
+| `models` | 13 | 81 |
 | `news` | 1 | 26 |
 | `nexarch` | 0 | 29 |
 | `opencode` | 3 | 28 |
