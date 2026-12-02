@@ -5,7 +5,7 @@
 評価: 小さな見本のリポジトリで、(1) ラベルの続きの行まで読める (2) 実在しない feature・file の対象だけが orphans に出る (3) 宣言・推定の対応が数えられ
 試験の無い機能が出る (4) 同じ対象で目的が近い組だけが重複の候補になる (5) 目的が無いものが未記入、ラベル無しの先頭の段落は「形式外」で数える
 (6) ControlDeck の testharness.toml に [catalog] がある。
-対象: feature:diagnostics
+対象: feature:diagnostics, file:tools/testharness/**, file:testharness.toml
 根拠: 2026-12-01 利用者「テストの目的と評価項目と対象を示して、あとで参照して重複なく統廃合を管理できるようにしたい」（T3）。
 """
 import json

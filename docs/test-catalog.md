@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 363 ファイル、3942 テスト（目的の未記入 7 ファイル）
+- backend: 364 ファイル、3951 テスト（目的の未記入 7 ファイル）
 - E2E: 171 spec、425 テスト
 
 ## backend（backend/tests）
@@ -5340,7 +5340,7 @@
 
 ### backend/tests/test_testharness.py
 
-目的: テスト管理ハーネス（tools/testharness。段 T1）の囲い・掃除・台帳・結果の読み手・汎用の設定を守る。 目的: ① 試験の実行の後に子・孫（止める合図を無視するもの・setsid したもの）が 0 本になる ② 全体の上限で止まり記録が残る ③ 同時に取ったポートが重ならない ④ 掃除は孤児の試験だけを止め、本番・常駐の形のプロセスは止めない ⑤ JUnit・TAP・終了コードを読み、 同じ誤りを指紋でまとめる ⑥ 失敗の成果物は 30 日・2GB の上限で古い順に消える ⑦ ControlDeck 以外（pytest だけ・Node の TAP・シェル）が toml だけで流れる。 根拠: 2026-12-01 pytest が 22.7 時間止まったまま・egress_proxy 12 本と MediaForge の試験の子 10 本が 2 日残り・E2E のポートが取り合いになった （docs/design-test-harness.md 0 章）。利用者の方針「汎用的に使えるように。いろんなテストを再設計なしで」（2026-12-01）。
+目的: テスト管理ハーネス（tools/testharness。段 T1）の囲い・掃除・台帳・結果の読み手・汎用の設定を守る。 目的: ① 試験の実行の後に子・孫（止める合図を無視するもの・setsid したもの）が 0 本になる ② 全体の上限で止まり記録が残る ③ 同時に取ったポートが重ならない ④ 掃除は孤児の試験だけを止め、本番・常駐の形のプロセスは止めない ⑤ JUnit・TAP・終了コードを読み、 同じ誤りを指紋でまとめる ⑥ 失敗の成果物は 30 日・2GB の上限で古い順に消える ⑦ ControlDeck 以外（pytest だけ・Node の TAP・シェル）が toml だけで流れる。 対象: file:tools/testharness/**, file:testharness.toml 根拠: 2026-12-01 pytest が 22.7 時間止まったまま・egress_proxy 12 本と MediaForge の試験の子 10 本が 2 日残り・E2E のポートが取り合いになった （docs/design-test-harness.md 0 章）。利用者の方針「汎用的に使えるように。いろんなテストを再設計なしで」（2026-12-01）。
 
 - `test_cordon_leaves_no_child_after_a_run` — 目的: 主が終わった後に残る子・孫・合図を無視する子を、囲いが全部止める（scope なら setsid した子も）。
 - `test_cordon_timeout_stops_and_keeps_the_tail_and_faulthandler_dump` — 目的: 全体の上限で止まり、最後の出力と faulthandler のスタックが tail に残る。
@@ -5361,9 +5361,23 @@
 - `test_own_tmpdir_false_keeps_the_callers_tmpdir` — 目的: suite の own_tmpdir=false で TMPDIR を実行ごとの長い置き場へ差し替えない（Unix ソケットの経路が 100 字を超える MediaForge の試験のため）。
 - `test_run_without_results_never_ends_with_a_passing_verdict` — 目的: 結果の無い実行（収集の失敗など）の最後の行が「判定: 合格」にならない。
 
+### backend/tests/test_testharness_affected.py
+
+目的: テスト管理ハーネス（tools/testharness。段 T5）の「変更に関係する試験だけを流す」を守る。 目的: ① import のつながり（直接・間接）・目録の対象・変えた試験そのもので試験が選ばれ、関係の無い試験は選ばれない ② 共通の土台（full_if）・差分を取れない・ どの規則にも当たらない変更は全部へ倒れる ③ ブロックの段（1 次は常に・2 次以降は外への口の変更／落ちた／合格の記録が無い・古いときだけ広げ、無ければ止めて理由を出す）が働く ④ 台帳に選んだ実行（kind=affected）と全部の実行を区別して残し、ブロックごとの合格の記録（指紋・時刻・範囲）が足され、中身が変わると無効になる ⑤ 関門が、選んだ実行だけで main の全部の実行が 24 時間以内に無いときに注意を出す（合否は変えない）。一時の小さな git リポジトリで流す（汎用の作りを守る）。 評価: A を変えると A を読む B の試験も選ばれ C は選ばれない・conftest 相当で全部・外への口が同じで記録が有効なら B は流さない・形が変われば B も流す・記録は指紋が変わると無効・注意の文が出る。 対象: file:tools/testharness/**, file:testharness.toml 根拠: 2026-12-02 利用者「試験って全部やる必要あるか？関連する箇所に絞ってやるハーネス作れないか？」「ブロック単位で…1 次までの試験を実施し、2 次以降は順次広げる」（docs/design-test-harness.md §10）。
+
+- `test_simple_follows_imports_but_not_unrelated`
+- `test_declared_file_target_selects_test_for_data_file`
+- `test_safety_net_full_and_unmapped_and_ignored`
+- `test_staged_stops_when_records_valid_and_interface_same`
+- `test_failure_widens_one_stage_at_a_time`
+- `test_interface_comparison_ignores_bodies_and_sees_shapes`
+- `test_run_affected_records_kind_and_block_passes_then_skips_valid_blocks`
+- `test_gate_notice_when_no_recent_full_run_on_main`
+- `test_nightly_full_run_on_main_is_recorded_as_full_base_run`
+
 ### backend/tests/test_testharness_catalog.py
 
-目的: 試験の目録（tools/testharness の catalog・catalogtool。`./deck.sh tests catalog|dupes|orphans|coverage`）の読み方・照合・重複・未記入。 目的: 試験の「目的・評価・対象」を docstring・JS のコメント・横の *.test.toml から読み、対象の実在の照合・機能ごとの試験の数・重複の候補・ 未記入の一覧が、リポジトリ固有の設定（testharness.toml の [catalog]）だけで出る（ControlDeck 以外の見本でも動く）。 評価: 小さな見本のリポジトリで、(1) ラベルの続きの行まで読める (2) 実在しない feature・file の対象だけが orphans に出る (3) 宣言・推定の対応が数えられ 試験の無い機能が出る (4) 同じ対象で目的が近い組だけが重複の候補になる (5) 目的が無いものが未記入、ラベル無しの先頭の段落は「形式外」で数える (6) ControlDeck の testharness.toml に [catalog] がある。 対象: feature:diagnostics 根拠: 2026-12-01 利用者「テストの目的と評価項目と対象を示して、あとで参照して重複なく統廃合を管理できるようにしたい」（T3）。
+目的: 試験の目録（tools/testharness の catalog・catalogtool。`./deck.sh tests catalog|dupes|orphans|coverage`）の読み方・照合・重複・未記入。 目的: 試験の「目的・評価・対象」を docstring・JS のコメント・横の *.test.toml から読み、対象の実在の照合・機能ごとの試験の数・重複の候補・ 未記入の一覧が、リポジトリ固有の設定（testharness.toml の [catalog]）だけで出る（ControlDeck 以外の見本でも動く）。 評価: 小さな見本のリポジトリで、(1) ラベルの続きの行まで読める (2) 実在しない feature・file の対象だけが orphans に出る (3) 宣言・推定の対応が数えられ 試験の無い機能が出る (4) 同じ対象で目的が近い組だけが重複の候補になる (5) 目的が無いものが未記入、ラベル無しの先頭の段落は「形式外」で数える (6) ControlDeck の testharness.toml に [catalog] がある。 対象: feature:diagnostics, file:tools/testharness/**, file:testharness.toml 根拠: 2026-12-01 利用者「テストの目的と評価項目と対象を示して、あとで参照して重複なく統廃合を管理できるようにしたい」（T3）。
 
 - `test_reader_follows_a_label_into_its_continuation_lines`
 - `test_scan_reads_sidecar_first_and_counts_unfilled_and_informal`
@@ -5377,7 +5391,7 @@
 
 ### backend/tests/test_testharness_triage.py
 
-目的: テスト管理ハーネス（tools/testharness。段 T2）の失敗の振り分け・失敗の台帳・関門の判定を守る。 目的: ① 失敗が「揺れ（流し直しで通る）・前から（main でも落ちる）・この変更で新しく落ちた」に正しく分かれる ② 失敗の台帳の状態 （new → triaged → quarantined → fixed）が移り、同じ指紋がまた落ちたら開き直す ③ 関門が「新しく落ちた 0・揺れの新顔 0・期限切れの隔離 0」で 合否を決め、期限内の前からの失敗・隔離中のものは通す ④ main の結果が無いときは判定できず（不合格）待ちに積み、`run --base` で main を流すと判定できる ⑤ `status --json` が ControlDeck の読む形で出る。一時の置き場の小さな git リポジトリで流す（ControlDeck に依存しない汎用の作りを守る）。 評価: 3 つの失敗が正しい分類になる・各状態の移りが台帳に出る・関門の終了コードが 合格 0／不合格 1・fixed の指紋が再び落ちると new へ戻る。 対象: feature:self-update 根拠: 2026-12-01 利用者「テスト管理ハーネス」T2（docs/design-test-harness.md 2.3）。失敗を放置させず、関門を「全部合格」でなく「新しく落ちた 0」にするため。
+目的: テスト管理ハーネス（tools/testharness。段 T2）の失敗の振り分け・失敗の台帳・関門の判定を守る。 目的: ① 失敗が「揺れ（流し直しで通る）・前から（main でも落ちる）・この変更で新しく落ちた」に正しく分かれる ② 失敗の台帳の状態 （new → triaged → quarantined → fixed）が移り、同じ指紋がまた落ちたら開き直す ③ 関門が「新しく落ちた 0・揺れの新顔 0・期限切れの隔離 0」で 合否を決め、期限内の前からの失敗・隔離中のものは通す ④ main の結果が無いときは判定できず（不合格）待ちに積み、`run --base` で main を流すと判定できる ⑤ `status --json` が ControlDeck の読む形で出る。一時の置き場の小さな git リポジトリで流す（ControlDeck に依存しない汎用の作りを守る）。 評価: 3 つの失敗が正しい分類になる・各状態の移りが台帳に出る・関門の終了コードが 合格 0／不合格 1・fixed の指紋が再び落ちると new へ戻る。 対象: feature:self-update, file:tools/testharness/**, file:testharness.toml 根拠: 2026-12-01 利用者「テスト管理ハーネス」T2（docs/design-test-harness.md 2.3）。失敗を放置させず、関門を「全部合格」でなく「新しく落ちた 0」にするため。
 
 - `test_three_kinds_of_failure_are_told_apart_and_gate_follows` — 目的: 揺れ・前から（main でも落ちる）・この変更で新しく落ちた、の 3 つが分かれ、関門が新しい失敗と揺れの新顔で不合格になる。
 - `test_unknown_without_base_result_is_pending_until_base_is_run` — 目的: main の結果が無いと新旧を判定できず（不合格・待ちに積む）、`run --base` で main を流すと判定できる。流す仕事は自動では流さない。
@@ -7049,7 +7063,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 534・試験 4367・目的の未記入 2（ラベル無しの従来の説明 165・対象を書いていない 379）
+- 試験ファイル 535・試験 4376・目的の未記入 2（ラベル無しの従来の説明 165・対象を書いていない 378）
 - 対象が消えた試験（統廃合の候補）: 8 件
 
   - `backend/tests/test_commander_teams.py`: `api:GET /commander/teams`（api の一覧に無い（消えた・改名した））

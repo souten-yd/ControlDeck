@@ -75,6 +75,7 @@
 | T2 | 失敗の振り分け（流し直し・main と比べる・指紋）＋失敗の台帳＋要対応＋関門の判定 |
 | T3（済み） | 目録の形（目的・評価・対象）・対象の照合・機能との対応表・重複の候補・未記入の解消 |
 | T4（済み） | Noesis・MediaForge・SonicForge を同じ入口に（`testharness.toml`。§9）。画面は診断の「試験（台帳）」欄のまま |
+| T5 | 変更に関係する試験だけを流す（§10。ブロックの段・合格の記録・毎晩の全部） |
 | — | 直す: egress_proxy が試験の後に残る・止める合図を無視する／MediaForge の IPC の試験の子が残る（T1 の囲いで残らなくなるが、元も直す） |
 
 ## 4. 確かめ方
@@ -158,3 +159,55 @@ T1 でやっていないこと: 失敗の振り分け（流し直し・main と�
 - 台帳は `~/.local/share/testharness/<リポジトリ名>/`（Noesis・MediaForge・SonicForge・ControlDeck で別）。
 - **本体の直し**: 結果が無い実行（収集の失敗・時間切れ・中断）で、最後の行が `判定: 合格` と出ていた（終了コードは 1）。結果の無い実行では `判定: 不合格（実行が最後まで終わっていません…）` を出す。
 - 診断の「試験（台帳）」欄は `testharness_store` を 1 つだけ読む（既定 ControlDeck の台帳）。ほかのリポジトリの台帳は、その置き場を `testharness_store` に指定すれば同じ欄で読める（複数を同時に並べる画面は未実装）。
+
+
+## 10. T5: 変更に関係する試験だけを流す（2026-12-02）
+
+利用者「試験って全部やる必要あるか？関連する箇所に絞ってやるハーネス作れないか？」「テスト範囲をブロック単位で明記し、いつ・どの範囲でテストして OK だったかを記録する。変更範囲に該当する 1 次までの試験を実施し、2 次以降は評価範囲に収まっていなければ順次広げる。これで最小になる」。
+道具は汎用（`tools/testharness/testharness/affected.py`・標準ライブラリだけ）。リポジトリ固有のことは `testharness.toml` の `[affected]`・各 suite の `tests`（その suite の試験ファイルの glob）。
+
+### 10.1 使い方
+- `./deck.sh tests affected [--explain|--json] [--base main] [--files a b] [--strategy staged|simple]`: 流さずに選び方だけ。段・ブロック・理由・止めた理由が出る。
+- `./deck.sh tests run --affected [--base main]`: 選んだ試験だけを suite ごとに流す（台帳の kind=`affected`）。**落ちたら (b) で使う側を 1 段ずつ広げて流す**。共通の土台・解析できない変更は全部を流す（kind=`run`）。
+  （`--base` は単独だと従来どおり「main を流して台帳の main の結果を作る」。`--affected` と組むと差分の基準の ref。）
+- `./deck.sh tests run --full --nightly`: **毎晩の全部の実行**。`origin/main` を一時の worktree へ取り出して全部流し、kind=`base`・branch=main・full=1 で台帳へ残す（失敗の振り分け・ブロックの合格の記録・関門もする）。
+  systemd の user timer の案（設置は Opus）:
+  ```
+  # ~/.config/systemd/user/controldeck-tests-nightly.service
+  [Service] Type=oneshot; WorkingDirectory=/data1tb/ControlDeck/runtime-lifecycle; ExecStart=/data1tb/ControlDeck/runtime-lifecycle/deck.sh tests run --full --nightly --timeout 90
+  # controldeck-tests-nightly.timer
+  [Timer] OnCalendar=*-*-* 03:30:00; Persistent=true; RandomizedDelaySec=600   [Install] WantedBy=timers.target
+  ```
+  Release の前にも同じ口（`tests run --full --nightly`）で全部を流して記録を新しくする。**ローカル LLM の静かな時間（利用者の指定）と重なる夜は時刻をずらす**。
+
+### 10.2 選び方（方式は toml の `strategy`。評価の結果、ControlDeck の既定は simple＋推定なし。§10.5）
+- **ブロック**: 機能かモジュールの単位。`[[affected.block]] id/paths` と `map_command` の `blocks`（ControlDeck は feature_map の `FEATURES.code`＝`feature:<id>`）で切る。当たらないコードは `module:<フォルダ>`。試験側のファイル（試験・conftest）は入れない。目録の「対象」の `feature:` はこの単位。
+- **1 次（常に流す）**: 変えたブロックを直接確かめる試験（目録の対象 `feature:`・`route:`・`api:`・`file:`／機能の地図の推定／変えたブロックのファイルを import している試験）・変えた試験ファイルそのもの・`always`。ブロックの外のファイル（データ・試験の補助）は、読む試験を import の逆向きで全部。
+- **2 次以降**: 前の段のブロックを使う側のブロック（import の逆向きを 1 段ずつ）の試験。広げる条件（どれにも当たらなければその段で止め、止めた理由を `--explain` に出す）:
+  - (a) 変更が外への口に及ぶ（Python は ast で公開の関数・クラスの引数・戻り・デコレータ＝API の経路・クラスの属性＝DB の表と設定の項目、JS/TS は `export` の形が前と違う／ファイルを消した／コード以外の形式）→ 使う側を全部。
+  - (b) 1 次で落ちた → 使う側を全部（`run --affected` が実行中に 1 段ずつ、落ちなくなるまで）。
+  - (c) その段のブロックの合格の記録が無い・指紋が違う・古い（`record_max_age_days`、既定 7 日）→ そのブロックだけ。
+- **import のつながり**: Python は ast（`import`・相対 import・`importlib`／`monkeypatch.setattr("a.b.c", …)` のようなモジュール名の文字列も辺）。親パッケージの `__init__`・conftest も読む側とみなす。JS/TS は相対 import と `js_alias`。パスを文字列で持つファイル（ソース・データを開く試験）も「読む」辺。`strategy = "simple"` なら段を作らず、この辺の逆向きの全部（import の和）を選ぶ。
+- **安全の網**: `full_if`（conftest・依存の定義・設定・DB の土台・画面の組み立ての設定）を変えたら全部／差分を取れない・`map_command` の失敗・どの規則にも当たらない変更（`unmapped = "full"`）は全部へ倒す／`ignore`（docs など）は何も選ばない。ハーネス自身（`tools/testharness`）は全部にせず、ハーネスの試験が `対象: file:tools/testharness/**` で選ばれる（toml で `full_if` に足せば全部になる）。
+
+### 10.3 ブロックの合格の記録（台帳 `block_passes`）
+実行（全部でも選んだ実行でも）が終わるたびに、ブロックごとに「いつ（passed_at）・中身の指紋（ブロックの全ファイルの `(パス, sha256)` の合成の sha256）・流した試験の範囲（scope）・どの実行か」を足す。記録するのは、そのブロックを直接確かめる試験（その suite の分）が**全部流れて 1 つも落ちなかった**ときだけ（試験の無いブロックは全部の実行が全部通ったとき。scope は空）。
+中身が前回の合格から変わっていないブロックは (c) に当たらない＝使う側として流さない（1 次は常に流す）。記録は指紋が違えば無効（ブランチをまたいでも中身で判定）。`kind=affected` の実行は「選んだ実行」、`run`／`base` の full=1 は「全部の実行」と台帳で区別する。
+
+### 10.4 関門
+`tests run` の最後に、選んだ実行（kind=affected）が含まれ、main の全部の実行（kind=run/base・full=1・完了）が `full_max_age_hours`（24）以内に無ければ「注意: …」の行を出す（合否は変えない。最後の行は従来どおり `判定: 合格|不合格`）。
+
+### 10.5 評価（採否の根拠）
+`~/ControlDeck-評価/2026-12-02-関係する試験だけを流す評価.md`。台帳の過去の失敗（直近 2 週間＝実際は 12/01 21:24 以降の 1.5 日分）で、その実行の commit の差分から選び方が失敗した試験を選べたか（見逃し）と、選んだ数・時間を比べた。
+評価できた実行は 12 件（失敗した試験 21 件。ほかは未コミットの変更で流した実行で差分が取れない）。結果:
+
+| 方式 | 見逃し | 全部へ倒れた | 選んだ試験（平均） | 時間（全部の実行のみ） |
+|---|---|---|---|---|
+| simple（import の和＋機能の推定） | 0/21 | 4/10 | 76% | 88% |
+| simple・推定なし（既定） | 0/21 | 4/10 | 72% | 87% |
+| staged・記録なし（最大） | 0/21 | 4/10 | 97% | 100% |
+| staged・記録あり（推定あり） | 0/21 | 4/10 | 97% | 100% |
+| staged・記録あり・推定なし | 0/21 | 4/10 | 77% | 88% |
+
+見逃しはどの方式も 0 だが、**この ControlDeck では選んだ割合が高く（約 7〜10 割）、短くなる時間は 1 割余り**。理由: 試験の多くが `app` 全体を通す統合の試験で、conftest・共通のモジュールの変更が頻繁（4/10 が全部へ倒れた）。staged は段 1 の機能の推定・対象の試験が広く、記録が有効でも simple より選ぶ数が減らなかった。
+記録（`block_passes`）は毎晩の全部の実行で厚くなるほど効くので、設置後の台帳でもう一度測る。**見逃しが 2% 以下（0/21。標本が小さい）なので関門に使ってよいが、時間の短縮が小さいので「関門の既定」にする前に毎晩の全部の実行を設置し、1〜2 週間後に再評価する**。

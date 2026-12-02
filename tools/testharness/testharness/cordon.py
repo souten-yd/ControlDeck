@@ -382,7 +382,10 @@ def run_cordoned(argv: list[str], *, run_id: str, scope_prefix: str = "thtest-",
 
 def make_tmp_root(run_id: str, prefix: str) -> Path:
     """この実行の一時の置き場（TMPDIR に渡す。掃除が「置き場が消えた」ことで残り物を見分けるための目印）。"""
-    root = Path(os.environ.get("TESTHARNESS_TMP_BASE") or "/tmp") / f"{prefix}{run_id.replace('-', '').replace('T', '')[-12:]}"
-    root.mkdir(parents=True, exist_ok=True)
+    import tempfile
+    # mkdtemp で一意にする（run_id の一部だけを名前にすると、同じ時刻に流した別の実行や前の日の残りとぶつかって FileExistsError になった。台帳の揺れ #41）
+    base = Path(os.environ.get("TESTHARNESS_TMP_BASE") or "/tmp")
+    base.mkdir(parents=True, exist_ok=True)
+    root = Path(tempfile.mkdtemp(prefix=f"{prefix}{run_id.replace('-', '').replace('T', '')[-8:]}-", dir=str(base)))
     root.chmod(0o700)
     return root

@@ -263,6 +263,7 @@ class Gate:
     flaky_new: list[dict] = field(default_factory=list)         # 揺れの新顔（未 triage）
     expired: list[dict] = field(default_factory=list)           # 期限切れの隔離
     allowed: int = 0                                             # 通した失敗（前から・隔離中・triage 済みの揺れ）
+    notices: list[str] = field(default_factory=list)            # 合否に影響しない注意（選んだ実行だけで main の全部の実行が古い、など）
 
     def reasons(self) -> list[str]:
         out = []
@@ -289,10 +290,34 @@ def _brief(row: sqlite3.Row) -> dict:
             "message": row["message"], "case_ids": ids[:5], "case_count": row["case_count"]}
 
 
-def evaluate(conn: sqlite3.Connection, run_ids: list[str], *, now: float | None = None) -> Gate:
+def last_full_on_base(conn: sqlite3.Connection, base_branch: str) -> sqlite3.Row | None:
+    """main（基準のブランチ）の直近の全部の実行（絞り込みでも流し直しでもなく、最後まで終わったもの）。"""
+    return conn.execute("SELECT * FROM runs WHERE branch=? AND COALESCE(kind,'run') IN ('run','base') AND full=1 AND total>0 "
+                        "AND outcome IN ('passed','failed') ORDER BY started DESC LIMIT 1", (base_branch,)).fetchone()
+
+
+def affected_notice(conn: sqlite3.Connection, run_ids: list[str], *, base_branch: str, max_age_hours: float, now: float) -> str:
+    """選んで流した実行（kind=affected）が含まれ、main の全部の実行が max_age_hours 以内に無ければ注意の文。"""
+    if not any((conn.execute("SELECT kind FROM runs WHERE run_id=?", (r,)).fetchone() or {"kind": ""})["kind"] == "affected" for r in run_ids):
+        return ""
+    last = last_full_on_base(conn, base_branch)
+    if last is None:
+        return f"注意: 選んだ試験だけの実行です。{base_branch} の全部の実行が台帳に無い（`tests run --full --nightly` を毎晩流してください）"
+    age = (now - last["started"]) / 3600
+    if age > max_age_hours:
+        return f"注意: 選んだ試験だけの実行です。{base_branch} の直近の全部の実行は {age:.0f} 時間前（{max_age_hours:.0f} 時間以内に無い）"
+    return ""
+
+
+def evaluate(conn: sqlite3.Connection, run_ids: list[str], *, now: float | None = None, base_branch: str | None = None,
+             max_age_hours: float = 24.0) -> Gate:
     """関門。run_ids の失敗・揺れを台帳と突き合わせ、期限切れの隔離（台帳全体）を数える。"""
     now = time.time() if now is None else now
     gate = Gate(True)
+    if base_branch:
+        note = affected_notice(conn, run_ids, base_branch=base_branch, max_age_hours=max_age_hours, now=now)
+        if note:
+            gate.notices.append(note)
     for run_id in run_ids:
         run = conn.execute("SELECT suite FROM runs WHERE run_id=?", (run_id,)).fetchone()
         if run is None:
