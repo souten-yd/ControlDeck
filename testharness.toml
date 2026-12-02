@@ -39,6 +39,7 @@ command = ["{python}", "-m", "pytest", "-q", "-o", "faulthandler_timeout={case_t
 cwd = "backend"
 result = "junit:{out}/junit.xml"
 strip_prefix = ["backend/"]
+tests = ["backend/tests/test_*.py"]
 dump_on_timeout = true
 [suite.backend.env]
 unset = ["CONTROL_DECK_CONFIG", "CONTROL_DECK_DB_URL"]
@@ -50,6 +51,8 @@ command = ["./deck.sh", "e2e", "--reporter=list,junit"]
 cwd = "."
 result = "junit:{out}/e2e.xml"
 ports = ["CONTROL_DECK_E2E_PORT"]
+tests = ["frontend/e2e/*.spec.ts"]
+strip_prefix = ["frontend/"]
 artifacts = ["frontend/test-results/**/*.zip", "frontend/test-results/**/*.png"]
 [suite.e2e.env]
 unset = ["CONTROL_DECK_CONFIG", "CONTROL_DECK_DB_URL"]
@@ -66,3 +69,29 @@ ids_command = ["{python}", "-m", "app.maintenance.test_ids"]
 ids_cwd = "backend"
 ids_unset = ["CONTROL_DECK_CONFIG", "CONTROL_DECK_DB_URL"]
 similar = 0.5
+
+# 変更に関係する試験だけを流す（T5。`./deck.sh tests run --affected` ・ `tests affected --explain`。設計 docs/design-test-harness.md §10）
+[affected]
+# 既定は simple（import の和）・機能の地図の推定は使わない: 評価（~/ControlDeck-評価/2026-12-02-関係する試験だけを流す評価.md）で、見逃し 0/21 のまま選ぶ数が最小だった。staged は --strategy staged か strategy = "staged"
+strategy = "simple"
+use_inferred = false
+record_max_age_days = 7
+always = ["backend/tests/test_app_health.py", "backend/tests/test_auth.py", "backend/tests/test_migrations.py", "backend/tests/test_route_map.py", "backend/tests/test_feature_map.py"]
+# 変えたら全部（共通の土台: conftest・依存の定義・設定・DB の土台・画面の組み立ての設定・ハーネスの設定）
+full_if = [
+  "backend/tests/conftest.py", "backend/tests/**/conftest.py", "backend/requirements*.txt", "backend/pyproject.toml", "backend/pytest.ini",
+  "backend/app/__init__.py", "backend/app/config.py", "backend/app/database/**", "backend/alembic/**", "backend/alembic.ini",
+  "frontend/package.json", "frontend/package-lock.json", "frontend/playwright.config.ts", "frontend/vite.config.ts", "frontend/tsconfig*.json",
+  "frontend/e2e/support/**",
+]
+ignore = ["docs/**", "**/*.md", "LICENSE", ".gitignore", ".github/**", "frontend/public/**", "examples/**"]
+unmapped = "full"
+map_command = ["{python}", "-m", "app.maintenance.affected_map"]
+map_cwd = "backend"
+map_unset = ["CONTROL_DECK_CONFIG", "CONTROL_DECK_DB_URL"]
+py_roots = ["backend"]
+js_roots = ["frontend"]
+js_alias = { "@/" = "frontend/src/" }
+full_max_age_hours = 24
+# 組み立ての要（ここが import する先は辺にしない。conftest は全部の試験が読む・main は全部の router を読む。import の失敗は always と毎晩が拾う）
+hubs = ["backend/app/main.py", "backend/tests/conftest.py", "backend/tests/**/conftest.py"]

@@ -5,7 +5,7 @@
 合否を決め、期限内の前からの失敗・隔離中のものは通す ④ main の結果が無いときは判定できず（不合格）待ちに積み、`run --base` で main を流すと判定できる
 ⑤ `status --json` が ControlDeck の読む形で出る。一時の置き場の小さな git リポジトリで流す（ControlDeck に依存しない汎用の作りを守る）。
 評価: 3 つの失敗が正しい分類になる・各状態の移りが台帳に出る・関門の終了コードが 合格 0／不合格 1・fixed の指紋が再び落ちると new へ戻る。
-対象: feature:self-update
+対象: feature:self-update, file:tools/testharness/**, file:testharness.toml
 根拠: 2026-12-01 利用者「テスト管理ハーネス」T2（docs/design-test-harness.md 2.3）。失敗を放置させず、関門を「全部合格」でなく「新しく落ちた 0」にするため。
 """
 from __future__ import annotations

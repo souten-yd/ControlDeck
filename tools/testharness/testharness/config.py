@@ -32,6 +32,7 @@ dump_on_timeout = true           # 上限で止める前に SIGABRT を送る（
 [suite.backend.env]
 unset = ["CONTROL_DECK_CONFIG"]  # 外す変数。それ以外のキーは「追加する変数」
 FOO = "bar"
+tests = ["backend/tests/test_*.py"]   # この suite の試験ファイルの glob（`--affected` の振り分け。T5）
 [suite.backend.rerun]            # 失敗の流し直し（T2 で使う）。mode = ids（失敗の id を引数へ）| grep（arg の後ろへ「|」でつなぐ）| whole
 mode = "ids"                     # ids は pytest の形（a.b.c::name）を a/b/c.py::name へ直して渡す
 [suite.backend.sweep]
@@ -44,6 +45,23 @@ ids_command = ["{python}", "-m", "app.maintenance.test_ids"]    # 省略可。�
 ids_cwd = "backend"
 ids_unset = ["CONTROL_DECK_CONFIG"]
 similar = 0.5                    # 重複の候補にする目的の文の近さ（文字の 2 つ組の Jaccard。0〜1）
+[affected]                       # 変更に関係する試験だけを流す（T5。選び方は affected.py の冒頭）
+always = ["backend/tests/test_smoke.py"]   # いつも流す要の試験
+full_if = ["backend/tests/**/conftest.py", "backend/requirements*.txt"]   # 変えたら全部
+ignore = ["docs/**", "**/*.md"]  # 試験に影響しない変更
+unmapped = "full"                # どの規則にも当たらない変更は全部へ倒す（ignore で無視）
+map_command = ["{python}", "-m", "app.maintenance.affected_map"]   # 機能の地図（省略可）
+map_cwd = "backend"
+py_roots = ["backend"]
+js_roots = ["frontend"]
+js_alias = { "@/" = "frontend/src/" }
+full_max_age_hours = 24          # 関門: main の全部の実行がこれより古ければ注意
+strategy = "staged"              # staged: 変えたブロックの試験（1 次）から、使う側へ 1 段ずつ広げる（条件は affected.py）| simple: import の和だけ
+hubs = ["backend/app/main.py", "backend/tests/conftest.py"]   # 組み立ての要。ここが import する先は辺にしない
+record_max_age_days = 7          # ブロックの合格の記録（指紋・時刻）がこれより古ければ「記録が古い」
+[[affected.block]]               # ブロック（機能かモジュールの単位）。map_command の blocks と合わせて使う。当たらないコードは module:<フォルダ>
+id = "feature:diagnostics"
+paths = ["backend/app/diagnostics/**"]
 command の中で置き換わる語: {python}（ハーネスを動かしている python）・{root}（設定のフォルダ）・{out}（実行ごとの出力の置き場）・{tmp}（実行ごとの一時の置き場）・{run_id}・{case_timeout}。
 """
 from __future__ import annotations
@@ -89,6 +107,7 @@ class Suite:
     dump_on_timeout: bool = False
     own_tmpdir: bool = True
     rerun: dict = field(default_factory=dict)
+    tests: tuple[str, ...] = ()          # この suite が流す試験ファイルの glob（`--affected` が選んだ試験を suite へ振り分ける）
     sweep_match: tuple[str, ...] = ()
 
 
@@ -100,6 +119,26 @@ class CatalogConfig:
     ids_cwd: str = "."
     ids_unset: tuple[str, ...] = ()
     similar: float = 0.5
+
+
+@dataclass(frozen=True)
+class AffectedConfig:
+    always: tuple[str, ...] = ()         # いつも流す要の試験（glob。少数）
+    full_if: tuple[str, ...] = ()        # 変えたら全部を流す共通の土台（glob）
+    ignore: tuple[str, ...] = ()         # 試験に影響しない変更（glob。docs など）
+    unmapped: str = "full"               # どの規則にも当たらない変更: full（全部）| ignore
+    map_command: tuple[str, ...] = ()    # 機能の地図（標準入力に変えたファイルの JSON → owners・inferred。affected.py の冒頭）
+    map_cwd: str = "."
+    map_unset: tuple[str, ...] = ()
+    py_roots: tuple[str, ...] = ()       # Python のモジュールの根（import の解決）
+    js_roots: tuple[str, ...] = ()
+    js_alias: dict = field(default_factory=dict)    # {"@/": "frontend/src/"}
+    use_inferred: bool = True            # 機能の地図の推定の試験を足すか
+    full_max_age_hours: float = 24.0     # 関門: main の全部の実行がこれより古ければ注意
+    strategy: str = "staged"             # staged（ブロックの段で広げる）| simple（import の和だけ）
+    blocks: tuple = ()                   # ((id, (glob, …)), …)。map_command の blocks と合わせて使う。どれにも当たらないコードは module:<フォルダ> のブロック
+    record_max_age_days: float = 7.0     # ブロックの合格の記録がこれより古ければ「古い」
+    hubs: tuple[str, ...] = ()           # 組み立ての要（main・conftest）。これらが import する先は「読まれる」辺にしない（全部の試験が間接に読むため。import の失敗は always と毎晩が拾う）
 
 
 @dataclass(frozen=True)
@@ -115,6 +154,7 @@ class Config:
     base_stale_days: float = 3.0
     base_links: tuple[str, ...] = ()
     catalog: CatalogConfig = CatalogConfig()
+    affected: AffectedConfig = AffectedConfig()
 
 
 def find_config(start: Path | None = None) -> Path:
@@ -147,6 +187,21 @@ def _catalog(raw: dict) -> CatalogConfig:
                          ids_unset=_strs(raw.get("ids_unset", []), "catalog.ids_unset"), similar=float(raw.get("similar", 0.5)))
 
 
+def _affected(raw: dict) -> AffectedConfig:
+    mode = str(raw.get("unmapped", "full"))
+    if mode not in ("full", "ignore"):
+        raise ConfigError("affected.unmapped は full か ignore にしてください")
+    return AffectedConfig(
+        always=_strs(raw.get("always", []), "affected.always"), full_if=_strs(raw.get("full_if", []), "affected.full_if"),
+        ignore=_strs(raw.get("ignore", []), "affected.ignore"), unmapped=mode, map_command=_strs(raw.get("map_command", []), "affected.map_command"),
+        map_cwd=str(raw.get("map_cwd", ".")), map_unset=_strs(raw.get("map_unset", []), "affected.map_unset"),
+        py_roots=_strs(raw.get("py_roots", []), "affected.py_roots"), js_roots=_strs(raw.get("js_roots", []), "affected.js_roots"),
+        js_alias={str(k): str(v) for k, v in dict(raw.get("js_alias", {})).items()}, use_inferred=bool(raw.get("use_inferred", True)),
+        full_max_age_hours=float(raw.get("full_max_age_hours", 24)), strategy=str(raw.get("strategy", "staged")),
+        blocks=tuple((str(b["id"]), _strs(b.get("paths", []), "affected.block.paths")) for b in raw.get("block", [])),
+        record_max_age_days=float(raw.get("record_max_age_days", 7)), hubs=_strs(raw.get("hubs", []), "affected.hubs"))
+
+
 def load(path: Path | None = None) -> Config:
     path = (path or find_config()).resolve()
     try:
@@ -170,10 +225,10 @@ def load(path: Path | None = None) -> Config:
             name=name, command=_strs(raw["command"], f"suite.{name}.command"), cwd=raw.get("cwd", "."), env_set={k: str(v) for k, v in env.items()},
             env_unset=unset, result=raw.get("result", "exit-code"), timeout=raw.get("timeout"), ports=_strs(raw.get("ports", []), "ports"),
             artifacts=_strs(raw.get("artifacts", []), "artifacts"), strip_prefix=_strs(raw.get("strip_prefix", []), "strip_prefix"),
-            dump_on_timeout=bool(raw.get("dump_on_timeout", False)), own_tmpdir=bool(raw.get("own_tmpdir", True)), rerun=dict(raw.get("rerun", {})),
+            dump_on_timeout=bool(raw.get("dump_on_timeout", False)), own_tmpdir=bool(raw.get("own_tmpdir", True)), rerun=dict(raw.get("rerun", {})), tests=_strs(raw.get("tests", []), "tests"),
             sweep_match=_strs(raw.get("sweep", {}).get("match", []), "sweep.match"))
     if not suites:
         raise ConfigError(f"{path} に [suite.<名前>] がありません")
     return Config(root, repo, store, float(h.get("timeout", 60)), int(h.get("case_timeout", 300)), policy, suites,
                   base_branch=str(h.get("base_branch", "main")), base_stale_days=float(h.get("base_stale_days", 3)),
-                  base_links=_strs(h.get("base_links", []), "base_links"), catalog=_catalog(data.get("catalog", {})))
+                  base_links=_strs(h.get("base_links", []), "base_links"), catalog=_catalog(data.get("catalog", {})), affected=_affected(data.get("affected", {})))

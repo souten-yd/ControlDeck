@@ -23,7 +23,7 @@ import tempfile
 import time
 from pathlib import Path
 
-from testharness import catalogtool, config as cfgmod, cordon, ledger, procs, readers, sweep as sweeper, triage
+from testharness import affected as affectedtool, catalogtool, config as cfgmod, cordon, ledger, procs, readers, sweep as sweeper, triage
 from testharness.config import Config, Suite
 from testharness.store import Store
 
@@ -218,7 +218,26 @@ def cmd_run(cfg: Config, args: argparse.Namespace, passthrough: list[str]) -> in
     actor = os.environ.get("TESTHARNESS_ACTOR") or os.environ.get("CD_TEST_ACTOR") or "unknown"
     total_min = args.timeout if args.timeout is not None else cfg.timeout
     deadline = time.monotonic() + total_min * 60
-    base = bool(getattr(args, "base", False))
+    nightly = bool(getattr(args, "nightly", False))
+    base = (getattr(args, "base", None) is not None and not getattr(args, "affected", False)) or nightly
+    if nightly and passthrough:
+        print("--nightly は全部の実行です（試験の引数は渡せません）", file=sys.stderr)
+        return 2
+    plan: dict[str, list[str]] | None = None
+    if getattr(args, "affected", False):
+        if base or getattr(args, "full", False):
+            print("--affected は --full・--nightly と一緒に使えません", file=sys.stderr)
+            return 2
+        sel = _select(cfg, args)
+        print(affectedtool.explain(sel))
+        if not sel.full:
+            plan = sel.by_suite
+            if args.suite != "all":
+                plan = {k: v for k, v in plan.items() if k == args.suite}
+            names = [n for n in names if plan.get(n)]
+            if not names:
+                print("選んだ試験が無いので流しません（判定: 合格。ただし何も流していません）")
+                return 0
     run_cfg, holder, links = cfg, None, []
     if base:
         try:
@@ -239,22 +258,26 @@ def cmd_run(cfg: Config, args: argparse.Namespace, passthrough: list[str]) -> in
                 worst = max(worst, 124)
                 break
             case_timeout = args.case_timeout or cfg.case_timeout
-            run_id, outcome = run_suite(run_cfg, suite, passthrough, timeout_s=remaining, case_timeout=case_timeout, actor=actor,
-                                        kind="base" if base else "run", branch=cfg.base_branch if base else None)
+            files = (plan or {}).get(name) if plan is not None else None
+            run_id, outcome = run_suite(run_cfg, suite, [*(files or []), *passthrough], timeout_s=remaining, case_timeout=case_timeout, actor=actor,
+                                        kind="base" if base else "affected" if files else "run", branch=cfg.base_branch if base else None)
             ids.append(run_id)
             if base:
                 if outcome in ("passed", "failed"):
                     conn = ledger.connect(Store(cfg.store))
                     triage.finish_pending(conn, name)
                     conn.close()
-            else:
-                triage_run(cfg, suite, run_id, remaining_s=deadline - time.monotonic(), case_timeout=case_timeout, actor=actor, log=print)
+            if not base or nightly:
+                triage_run(run_cfg, suite, run_id, remaining_s=deadline - time.monotonic(), case_timeout=case_timeout, actor=actor, log=print)
                 conn = ledger.connect(Store(cfg.store))
                 outcome = ledger.latest_run(conn, run_id)["outcome"]       # 流し直しで全部「揺れ」なら失敗ではなくなる
                 conn.close()
             worst = max(worst, {"passed": 0, "failed": 1, "error": 1, "timeout": 124, "interrupted": 130}.get(outcome, 1))
             if outcome == "interrupted":
                 break
+        if plan is not None and sel.strategy == "staged" and worst != 124 and worst != 130:
+            worst = _widen_on_failure(run_cfg, cfg, args, sel, ids, worst, deadline, actor, passthrough)
+        _record_blocks(cfg, run_cfg, ids)
     finally:
         if holder is not None:
             _drop_worktree(cfg, holder, links)
@@ -263,9 +286,9 @@ def cmd_run(cfg: Config, args: argparse.Namespace, passthrough: list[str]) -> in
         for run_id in ids:
             print()
             print(ledger.report(conn, run_id, verdict=base))
-        if base:
+        if base and not nightly:
             return worst
-        gate = triage.evaluate(conn, ids)
+        gate = triage.evaluate(conn, ids, base_branch=cfg.base_branch, max_age_hours=cfg.affected.full_max_age_hours)
         print()
         print(_gate_text(conn, gate))
         # 失敗した試験があっても、関門が通る（前から・隔離中）なら 1 を返さない。時間切れ・中断・実行の失敗はそのまま返す。
@@ -282,6 +305,113 @@ def cmd_run(cfg: Config, args: argparse.Namespace, passthrough: list[str]) -> in
         conn.close()
 
 
+def _validity(cfg: Config):
+    """ブロックの合格の記録が有効か（指紋が同じで期限内）を返す関数。台帳が読めなければ「全部記録なし」。"""
+    try:
+        conn = ledger.connect(Store(cfg.store))
+        passes = ledger.latest_block_passes(conn)
+        conn.close()
+    except Exception:  # noqa: BLE001 - 台帳が読めなくても選べる（安全側＝記録なし）
+        passes = {}
+    now, limit = time.time(), cfg.affected.record_max_age_days * 86400
+
+    def valid(block: str, fingerprint: str) -> bool:
+        return any(r["fingerprint"] == fingerprint and now - r["passed_at"] <= limit for r in passes.get(block, ()))
+    return valid
+
+
+def _record_blocks(cfg: Config, run_cfg: Config, ids: list[str], log=print) -> None:
+    """終わった実行から、ブロックごとの合格（いつ・どの中身で・どの試験の範囲で）を台帳へ足す。"""
+    if not (cfg.affected.py_roots or cfg.affected.js_roots) or not ids:
+        return
+    state = affectedtool.load_state(run_cfg)
+    if state is None:
+        log("[記録] 機能の地図を読めないのでブロックの合格は記録しません")
+        return
+    conn = ledger.connect(Store(cfg.store))
+    try:
+        cases: list[tuple[str, str]] = []
+        full, suites = False, set()
+        for run_id in ids:
+            run = ledger.latest_run(conn, run_id)
+            if run is None or run["outcome"] not in ("passed", "failed"):
+                continue
+            full = full or bool(run["full"])
+            suites.add(run["suite"])
+            cases += [(r["case_id"], r["outcome"]) for r in conn.execute("SELECT case_id, outcome FROM cases WHERE run_id=?", (run_id,))]
+        last = ledger.latest_run(conn, ids[-1])
+        rows = affectedtool.passes_for(state, cases, full=full, suites=suites)
+        meta = {"run_id": ids[-1], "kind": last["kind"] if last else "", "commit": last["commit_sha"] if last else "", "branch": last["branch"] if last else ""}
+        ledger.record_block_passes(conn, [{**r, **meta} for r in rows])
+        log(f"[記録] ブロック {len(rows)}/{len(state['fps'])} 件の合格を記録しました（指紋・時刻・流した試験の範囲）")
+    finally:
+        conn.close()
+
+
+def _select(cfg: Config, args: argparse.Namespace) -> affectedtool.Selection:
+    """`--affected`・`tests affected` 共通。--files があればそれを変えたファイルとして使い、無ければ git の差分。"""
+    explicit = getattr(args, "files", None)
+    base = getattr(args, "base", None)
+    base = base if isinstance(base, str) and base else cfg.base_branch
+    if explicit:
+        changed, mb = sorted(dict.fromkeys(explicit)), ""
+    else:
+        changed, mb = affectedtool.changed_files(cfg.root, base)
+    sel = affectedtool.select(cfg, changed, why_none=mb, mb=mb if changed is not None and not explicit else "", valid=_validity(cfg),
+                              strategy=getattr(args, "strategy", None))
+    sel.base_ref = mb if changed is not None else ""
+    return sel
+
+
+def cmd_affected(cfg: Config, args: argparse.Namespace) -> int:
+    sel = _select(cfg, args)
+    if args.json:
+        print(json.dumps(sel.to_json(), ensure_ascii=False))
+    elif args.explain:
+        print(affectedtool.explain(sel))
+    else:
+        print(f"全部" if sel.full else f"選んだ試験 {len(sel.tests)} / {len(sel.universe)} 件（変更 {len(sel.changed)} 件）")
+        for reason in sel.full_reasons:
+            print(f"  理由: {reason}")
+        for rel in sorted(sel.tests):
+            print(f"  {rel}")
+    return 0
+
+
+def _widen_on_failure(run_cfg: Config, cfg: Config, args, sel, ids: list[str], worst: int, deadline: float, actor: str, passthrough) -> int:
+    """(b) 流した試験が落ちたら、使う側のブロックを 1 段広げて、まだ流していない試験を流す（落ちなくなる・広げる先が無くなるまで）。"""
+    ran = {t for tests in sel.by_suite.values() for t in tests}
+    round_ids = list(ids)
+    for _ in range(20):
+        conn = ledger.connect(Store(cfg.store))
+        failed = any(conn.execute("SELECT 1 FROM cases WHERE run_id=? AND outcome='failed' LIMIT 1", (r,)).fetchone() for r in round_ids)
+        conn.close()
+        if not failed:
+            return worst
+        new = affectedtool.expand_failed(sel, ran)
+        if not new:
+            print("[広げる] 落ちた試験があるが、広げる先のブロックが無い")
+            return worst
+        ran |= set(new)
+        print(f"[広げる] (b) 試験が落ちたので、使う側のブロックの試験 {len(new)} 件を足して流します")
+        universe = affectedtool.test_universe(cfg)
+        grouped: dict[str, list[str]] = {}
+        for rel in new:
+            grouped.setdefault(universe[rel], []).append(rel)
+        round_ids = []
+        for name, files in grouped.items():
+            remaining = deadline - time.monotonic()
+            if remaining <= 5:
+                return max(worst, 124)
+            run_id, outcome = run_suite(run_cfg, cfg.suites[name], [*files, *passthrough], timeout_s=remaining, case_timeout=args.case_timeout or cfg.case_timeout,
+                                        actor=actor, kind="affected")
+            ids.append(run_id)
+            round_ids.append(run_id)
+            triage_run(run_cfg, cfg.suites[name], run_id, remaining_s=deadline - time.monotonic(), case_timeout=args.case_timeout or cfg.case_timeout, actor=actor, log=print)
+            worst = max(worst, 0 if outcome == "passed" else worst)
+    return worst
+
+
 def _gate_text(conn, gate: triage.Gate) -> str:
     lines = ["関門（失敗の振り分け）:"]
     for title, bucket in (("この変更で新しく落ちた", gate.new_failures), ("main の結果が無く判定できない", gate.unknown),
@@ -292,6 +422,7 @@ def _gate_text(conn, gate: triage.Gate) -> str:
     pend = triage.pending(conn)
     for p in pend:
         lines.append(f"  待ち: {p['suite']} は main で流すと新旧を判定できます（{p['reason']}）→ `tests run --base --suite {p['suite']}`")
+    lines.extend(f"  {n}" for n in gate.notices)
     lines.append(gate.line())
     return "\n".join(lines)
 
@@ -351,11 +482,11 @@ def cmd_status(cfg: Config, args: argparse.Namespace) -> int:
 def cmd_gate(cfg: Config, args: argparse.Namespace) -> int:
     conn = _store_conn(cfg)
     try:
-        ids = [r["run_id"] for r in conn.execute("SELECT run_id FROM runs r WHERE COALESCE(kind,'run')='run' AND started=(SELECT MAX(started) FROM runs WHERE suite=r.suite AND COALESCE(kind,'run')='run')")]
+        ids = [r["run_id"] for r in conn.execute("SELECT run_id FROM runs r WHERE COALESCE(kind,'run') IN ('run','affected') AND started=(SELECT MAX(started) FROM runs WHERE suite=r.suite AND COALESCE(kind,'run') IN ('run','affected'))")]
         solved = triage.reclassify_unknown(conn, ids, base_branch=cfg.base_branch, stale_days=cfg.base_stale_days)
         if solved:
             print(f"main の結果で {solved} 件の新旧を判定し直しました")
-        gate = triage.evaluate(conn, ids)
+        gate = triage.evaluate(conn, ids, base_branch=cfg.base_branch, max_age_hours=cfg.affected.full_max_age_hours)
         print(_gate_text(conn, gate))
         return 0 if gate.passed else 1
     finally:
@@ -469,7 +600,19 @@ def main(argv: list[str] | None = None) -> int:
     run.add_argument("--suite", default="all", help="toml の suite 名（既定 all＝全部を順に）")
     run.add_argument("--timeout", type=float, default=None, help="全体の上限（分。既定は toml の timeout）")
     run.add_argument("--case-timeout", type=int, default=None, help="1 件が止まったときのスタック出力までの秒（{case_timeout}）")
-    run.add_argument("--base", action="store_true", help="基準のブランチ（base_branch）を取り出して流し、台帳の「main の結果」を作る（振り分けはしない）")
+    run.add_argument("--base", nargs="?", const="", default=None, metavar="REF",
+                     help="（単独）基準のブランチ（base_branch）を取り出して流し、台帳の「main の結果」を作る（振り分けはしない）／（--affected と）差分の基準の ref")
+    run.add_argument("--affected", action="store_true", help="変更に関係する試験だけを選んで流す（kind=affected。解析できない変更・共通の土台は全部へ倒す）")
+    run.add_argument("--files", nargs="+", default=None, help="--affected: git の差分でなく、このファイルを変えたものとして選ぶ")
+    run.add_argument("--strategy", choices=("staged", "simple"), default=None, help="--affected の方式（既定は toml の strategy）")
+    run.add_argument("--full", action="store_true", help="全部を流す（既定と同じ。--nightly と組む）")
+    run.add_argument("--nightly", action="store_true", help="毎晩の全部の実行: main を取り出して全部流し、台帳へ main の全部の実行を残す（振り分け・関門もする）")
+    af = sub.add_parser("affected", parents=[common], help="変更に関係する試験の選び方（流さない）")
+    af.add_argument("--base", default=None, metavar="REF", help="差分の基準（既定は base_branch）")
+    af.add_argument("--files", nargs="+", default=None, help="git の差分でなく、このファイルを変えたものとして選ぶ")
+    af.add_argument("--strategy", choices=("staged", "simple"), default=None, help="方式（既定は toml の strategy）")
+    af.add_argument("--explain", action="store_true", help="どの試験をなぜ選んだか")
+    af.add_argument("--json", action="store_true")
     fl = sub.add_parser("failures", parents=[common], help="失敗の台帳の一覧")
     fl.add_argument("--open", action="store_true", help="fixed を除く")
     tr = sub.add_parser("triage", parents=[common], help="失敗に担当・メモを付ける（new → triaged）")
@@ -522,6 +665,8 @@ def main(argv: list[str] | None = None) -> int:
         return cmd_run(cfg, args, passthrough)
     if passthrough:
         parser.error(f"知らない引数: {passthrough}")
+    if args.command == "affected":
+        return cmd_affected(cfg, args)
     if args.command == "failures":
         return cmd_failures(cfg, args)
     if args.command in ("triage", "quarantine", "fixed"):

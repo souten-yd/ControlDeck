@@ -45,6 +45,10 @@ CREATE TABLE IF NOT EXISTS failures (
 CREATE INDEX IF NOT EXISTS failures_status ON failures(status);
 CREATE TABLE IF NOT EXISTS pending (
   id INTEGER PRIMARY KEY AUTOINCREMENT, suite TEXT NOT NULL, reason TEXT, requested REAL NOT NULL, done REAL);
+CREATE TABLE IF NOT EXISTS block_passes (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, block TEXT NOT NULL, fingerprint TEXT NOT NULL, passed_at REAL NOT NULL, run_id TEXT,
+  kind TEXT, commit_sha TEXT, branch TEXT, scope TEXT);
+CREATE INDEX IF NOT EXISTS block_passes_block ON block_passes(block, passed_at);
 CREATE TABLE IF NOT EXISTS sweeps (
   id INTEGER PRIMARY KEY AUTOINCREMENT, ts REAL NOT NULL, run_id TEXT, kind TEXT, what TEXT, reason TEXT, signal TEXT, pid INTEGER);
 """
@@ -262,3 +266,23 @@ def report(conn: sqlite3.Connection, run_id: str | None = None, *, verdict: bool
         lines.append("")
         lines.append(verdict_line(run))
     return "\n".join(lines)
+
+
+# ------------------------------------------------------------------ ブロックの合格の記録（T5）
+
+def record_block_passes(conn: sqlite3.Connection, rows: list[dict], *, now: float | None = None) -> None:
+    """rows: {block, fingerprint, run_id, kind, commit, branch, scope(list)}。ブロックごとに「いつ・どの中身で・どの試験の範囲で合格したか」を足す。"""
+    import json as _json
+    now = now or time.time()
+    conn.executemany("INSERT INTO block_passes(block,fingerprint,passed_at,run_id,kind,commit_sha,branch,scope) VALUES(?,?,?,?,?,?,?,?)",
+                     [(r["block"], r["fingerprint"], r.get("passed_at", now), r.get("run_id"), r.get("kind"), r.get("commit"), r.get("branch"),
+                       _json.dumps(r.get("scope", []), ensure_ascii=False)) for r in rows])
+    conn.commit()
+
+
+def latest_block_passes(conn: sqlite3.Connection) -> dict[str, list[sqlite3.Row]]:
+    """ブロック → 合格の記録（新しい順）。"""
+    out: dict[str, list[sqlite3.Row]] = {}
+    for row in conn.execute("SELECT * FROM block_passes ORDER BY passed_at DESC"):
+        out.setdefault(row["block"], []).append(row)
+    return out
