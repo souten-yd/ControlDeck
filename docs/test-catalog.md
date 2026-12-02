@@ -3,8 +3,8 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 357 ファイル、3878 テスト（目的の未記入 7 ファイル）
-- E2E: 168 spec、413 テスト
+- backend: 359 ファイル、3907 テスト（目的の未記入 7 ファイル）
+- E2E: 169 spec、414 テスト
 
 ## backend（backend/tests）
 
@@ -1210,6 +1210,7 @@
 - `test_manual_report_review_and_report_ready`
 - `test_history_is_capped`
 - `test_audit_log`
+- `test_team_list_summary_and_etag_304` — 目的: チーム一覧が ETag で 304 を返すことと、?summary=true が必要な項目だけを返すこと。
 
 ### backend/tests/test_commander_usage.py
 
@@ -2364,6 +2365,7 @@
 - `test_stop_reports_a_failed_pause_mark` — 目的: 停止の印が書けないとき stop() が ValueError（API は 409）で失敗し、
 - `test_models_acquire_keeps_job_creation_on_loop_and_offloads_audit` — 目的: POST /models/acquire-jobs が本物の jobs.create を event loop 上で呼び、
 - `test_resume_records_lists_params_of_the_kind` — 取得の二重起動を弾くため、実行中・停止中の Job の再開の記録を kind ごとに読める。
+- `test_jobs_stream_sends_heartbeat_when_idle` — 目的: 変化が無くても jobs/stream が心拍を送り、画面が無音の接続を見分けられること。
 
 ### backend/tests/test_jobs_stream_cleanup.py
 
@@ -3952,6 +3954,25 @@
 - `test_human_review_and_stale_when_claims_or_document_change`
 - `test_api_refuses_without_local_model_and_for_documents_ai_may_not_read`
 
+### backend/tests/test_patent_meta.py
+
+目的: 特許の検討項目の取り出し（knowledge/patent_meta）: 会社・氏名・題名・課題・解決手段・効果・請求項・CPC の大分類・要約を documents.meta へ付ける。 目的: - 公報ページの構造から取れる項目は page として約束の形（doc-schema 2026-12-02）で付くこと。請求項は独立と従属（depends_on）に分かれ、 「claims 1 to 3」「請求項１」の引用が読めること。大分類 section は CPC の先頭。JP の要約の【課題】【解決手段】は LLM なしで page として取ること。 - 課題・解決手段・効果・要約は LLM（試験では差し替え）で付き、_from が llm になること。page・manual の項目は上書きされないこと。 - 既に取り込まれた文書（gpatents の本文・PDF の本文）にも後から付けられ、冪等（2 回目は LLM を呼ばない）で、force で作り直せること。 - LLM が使えないときはページの項目だけ付いて pending のまま、落ちないこと。AI 利用が禁止の文書は LLM に渡さないこと。 - 詳細の API の応答に meta が含まれること。 評価: 固定の見本と偽の LLM だけ（外へは通信しない）。実モデルでの項目別の埋まり率は ~/ControlDeck-評価/2026-12-02-特許の検討項目の取り出し.md。 根拠: 利用者の依頼（2026-12-02）「会社、氏名、題名、解決したい課題、請求項や解決方法などの特許検討に有用な情報を分類して抽出しているか」「要約をつけてほしい」。 対象: file:backend/app/knowledge/patent_meta.py, file:backend/app/knowledge/store.py, file:backend/app/knowledge/sources.py, file:backend/app/knowledge/router.py
+
+- `test_depends_on_and_claims_split`
+- `test_section_and_jp_abstract`
+- `test_from_page_follows_the_schema`
+- `test_enrich_fills_llm_fields_and_keeps_page_and_manual`
+- `test_parse_llm_tolerates_fences_and_think`
+- `test_merge_never_overwrites_manual`
+- `test_process_is_idempotent_and_force_redoes`
+- `test_without_llm_page_fields_only_then_llm_later`
+- `test_prohibited_documents_never_reach_the_llm`
+- `test_pdf_patent_claims_by_rule`
+- `test_run_job_without_local_model_reports_and_does_not_fail`
+- `test_run_job_with_model_and_detail_api_has_meta`
+- `test_cloud_is_used_only_for_documents_cloud_may_read`
+- `test_cloud_failure_falls_back_to_local`
+
 ### backend/tests/test_patent_pages.py
 
 目的: Google Patents の公報ページの専用の取り出し（web_collector/patent_pages）と、番号・語で取る取得先（knowledge/sources の gpatents）。 目的: - 公報ページ（schema.org の itemprop）から、書誌・要約・請求項（従属の印つき）・明細書（段落）・CPC・引用／被引用・ファミリー・法的事象・図を取り出せること。 機械翻訳の公報（JP など）は原文を本体、翻訳を translation に置くこと。古い公報（請求項なし）や公報ではないページを壊さないこと。 - 整形した本文が、引用・被引用の表で埋まらず（上位だけ・全件は構造化に残す）、請求項と明細書を全文で含むこと。 - URL の形（patents.google.com/patent/<番号>/<言語>）だけを対象にし、検索画面（robots.txt が禁じる）は対象にしないこと。 - data_api の前段として動く（fetch_method=data_api・metadata.patent）。404 は同じ URL を HTML で取り直さない。ロボット確認のページは止める。 - gpatents: 全部が公開番号なら番号で、語が混じれば検索エンジン（site:）で番号を探してから取る。取れない物は理由つきの記録にする。 評価: 固定の見本の HTML だけ（外へは通信しない）。 根拠: ~/ControlDeck-評価/2026-12-02-Webページから取れる特許情報の評価.md（汎用の抽出は US6285999B1 で本文 39.7 万字の大半が引用の表になり、請求項・ファミリー・法的状態を落とした）。 対象: file:backend/app/web_collector/patent_pages.py, file:backend/app/web_collector/data_api.py, file:backend/app/knowledge/sources.py
@@ -3980,6 +4001,24 @@
 - `test_survey_api_approve_flow`
 - `test_viewer_cannot_read_or_approve_surveys`
 - `test_deleting_a_case_removes_surveys_and_reboot_interrupts_running`
+
+### backend/tests/test_patent_tools.py
+
+目的: 目的: AI アシスタント・MCP の特許の道具 2 本（patent_get・patent_search。app/knowledge/patent_tools.py）の試験。取得・検索は差し替え（本物の外へは出ない）。 根拠: 2026-12-02 Google Patents の取得（web_collector/patent_pages・knowledge/sources の gpatents）を AI の道具にした。守ること: - 語で探すのは利用者の承認（approved=true）が要る。承認なしは外へ送らず、承認を求める文を返す。 - 秘密の会話では番号の取得も語の検索も外へ出ない。案件の未公開の文章を写した語は承認があっても止める（patents/egress.check）。 - 番号で取るときは、既にナレッジにあれば取りに行かない。無ければ取得（差し替え）→取り込み→読む。結果は短く（独立請求項は最大 3 件・検索は最大 5 行）。 - MCP は cloud 扱いで守る資料を返さず、一覧にも出る。
+
+- `test_tool_definitions_have_approval_only_on_search`
+- `test_search_requires_approval_and_does_not_hit_network`
+- `test_search_refused_in_confidential_conversation`
+- `test_search_blocks_copied_unpublished_text`
+- `test_search_returns_at_most_five_rows`
+- `test_get_rejects_non_number`
+- `test_get_reads_existing_without_fetch`
+- `test_get_fetches_then_reads_when_missing`
+- `test_get_does_not_fetch_in_confidential_conversation`
+- `test_get_fetch_failure_is_text_not_exception`
+- `test_protected_doc_not_returned_to_cloud`
+- `test_chat_dispatch_passes_approval_flag`
+- `test_mcp_search_without_approval_is_error_and_audited_without_words`
 
 ### backend/tests/test_patent_watch.py
 
@@ -6220,6 +6259,12 @@
 - Knowledge: 規格を登録して番号で探す（${width}px）
 - Knowledge: 審査基準のコレクションを作る（詳細設定は既定で隠す）
 
+### frontend/e2e/live-off-banner.spec.ts
+
+目的: 端末に live=off が残っているとき、画面の上に印が出て、ワンタップで解除できること（320px・390px）。 目的: 「携帯で画面が動かない」の原因が設定の消し忘れ（localStorage の cd.debug.live=off）だった場合に、 利用者が一目で気づいて直せる。残っていなければ印は出ない。 根拠: 2026-12-02 利用者「モバイルではライブに動かず遅い周期でしか更新されない」。 */
+
+- live=off banner shows and clears at ${width}px
+
 ### frontend/e2e/llama-runtime-settings.spec.ts
 
 目的: 目的: llama.cpp の個別設定（共通 RuntimeSettings）で保存すると、読み取り専用の状態項目 （loaded・runtime_status・base_url など）を除いた本文だけが PUT されること。 422 の詳細が画面に出ること。Ollama のロード状態が表示とライフサイクルボタンに反映されること。 根拠: 状態項目を送ると保存 API が extra inputs で 422 になる不具合の回帰確認。 レビュー #25 / 2026-11-28 の要修正: 旧個別パネルの「詳細」見出し・旧ラベルは共通 RuntimeSettings の「エキスパート」（capability の expert 欄）へ置き換わったので追随した。 隔離環境には llama.cpp の登録が無いため、ステータスは page.route で模擬して skip せず実行する。 */
@@ -6928,27 +6973,28 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 525・試験 4291・目的の未記入 2（ラベル無しの従来の説明 162・対象を書いていない 378）
-- 対象が消えた試験（統廃合の候補）: 0 件
+- 試験ファイル 528・試験 4321・目的の未記入 2（ラベル無しの従来の説明 163・対象を書いていない 378）
+- 対象が消えた試験（統廃合の候補）: 1 件
 
+  - `backend/tests/test_commander_teams.py`: `api:GET /commander/teams`（api の一覧に無い（消えた・改名した））
 
 ### 機能ごとの試験（宣言＝対象に書いた・推定＝コードから）
 
 | 機能 | 宣言 | 推定 |
 |---|---|---|
-| `addons` | 25 | 12 |
+| `addons` | 25 | 13 |
 | `ai-resources` | 9 | 11 |
 | `alerts` | 2 | 10 |
 | `app-studio` | 4 | 1 |
 | `apps` | 8 | 5 |
 | `assistant` | 5 | 40 |
-| `auth-access` | 16 | 45 |
+| `auth-access` | 16 | 46 |
 | `diagnostics` | 3 | 12 |
 | `features-registry` | 10 | 17 |
 | `files` | 2 | 5 |
 | `github` | 0 | 1 |
 | `hardware-tuning` | 1 | 6 |
-| `knowledge` | 1 | 38 |
+| `knowledge` | 1 | 40 |
 | `llm-gateway` | 3 | 6 |
 | `logs` | 2 | 0 |
 | `memory` | 0 | 0 |
@@ -6956,20 +7002,20 @@
 | `news` | 0 | 25 |
 | `nexarch` | 0 | 29 |
 | `opencode` | 3 | 28 |
-| `patents` | 0 | 9 |
+| `patents` | 0 | 10 |
 | `platform-core` | 1 | 1 |
 | `project-lab` | 5 | 15 |
 | `remote` | 1 | 3 |
 | `route-map` | 0 | 1 |
 | `self-update` | 4 | 88 |
-| `settings` | 2 | 11 |
+| `settings` | 2 | 12 |
 | `shell` | 3 | 0 |
 | `skills` | 1 | 7 |
 | `speech` | 1 | 2 |
 | `system` | 4 | 11 |
 | `terminal` | 9 | 10 |
 | `web-egress` | 0 | 10 |
-| `workflows` | 35 | 34 |
+| `workflows` | 35 | 35 |
 
 試験の無い機能: `memory`
 
