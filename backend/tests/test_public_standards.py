@@ -143,7 +143,8 @@ def test_public_standards_describe_figures_with_local_vlm():
     VLM に渡すかの最後の判定は従来どおり（登録は ingest の embed_allowed、読み直しは vlm_permitted_doc で blocked を飛ばす）。"""
     import inspect
 
-    from app.knowledge import public_standards, table_refine
+    from app.knowledge import public_standards
+    from app.knowledge.reader import refresh
 
     assert "describe_figures=True" in inspect.getsource(public_standards.register_doc)
-    assert "_reingest(ref, True" in inspect.getsource(table_refine.run_job)
+    assert "_reingest(ref, True" in inspect.getsource(refresh.run_job)

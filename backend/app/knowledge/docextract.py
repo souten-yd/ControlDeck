@@ -555,7 +555,7 @@ def finalize_layout(pages: list[dict], total: int) -> dict:
 def _reading_order(entry: dict) -> list[dict]:
     """段組の順に並んだ本文と、表・図を、上端（左→右）で混ぜた読む順にする。"""
     text = [b for b in entry["blocks"] if b["t"] in ("text", "heading", "furniture")]
-    other = [b for b in entry["blocks"] if b["t"] in ("table", "figure")]
+    other = [b for b in entry["blocks"] if b["t"] in ("table", "figure", "graph")]
     out: list[dict] = []
     other.sort(key=lambda b: (b["bbox"][1], b["bbox"][0]))
     for blk in text:
@@ -673,7 +673,12 @@ def search_passages(layout: dict) -> list[dict]:
 
                     out.append({"text": (f"{title}\n" if title else "") + pdf_tables.passage(v, p["n"]),
                                 "locator": {"page": p["n"], "kind": "table", "id": b["id"], "bbox": b["bbox"],
-                                            "source": "vlm", "basis": "model_inference"}})
+                                            "source": v.get("source", "vlm"),
+                                            **({"basis": "model_inference"} if v.get("source", "vlm") == "vlm" else {})}})
+            elif b["t"] == "graph" and b.get("vlm_graph"):
+                from app.knowledge.reader import graph as reader_graph
+
+                out += reader_graph.passages(b)         # グラフ: 曲線ごとの折れ点の表（点を間引き・未確認の印）
             elif b["t"] == "figure" and (b.get("caption") or b.get("axis_text")):
                 text = f"（p.{p['n']} の{_KIND_JA.get(b['kind'], '図')}）{b.get('caption', '')}"
                 if b.get("axis_text"):
@@ -762,6 +767,14 @@ def _block_flow(b: dict, fig_url) -> str:
     if b["t"] == "table":
         rows = "".join("<tr>" + "".join(f"<td>{_esc(c)}</td>" for c in r) + "</tr>" for r in b["rows"])
         return f'<table data-id="{_esc(b["id"])}">{rows}</table>'
+    if b["t"] == "graph" and b.get("vlm_graph"):
+        from app.knowledge.reader import graph as reader_graph
+
+        g = b["vlm_graph"]
+        return "".join(f'<table data-id="{_esc(b["id"])}" data-curve="{i}"><caption>{_esc(g.get("title", ""))} — {_esc(c["name"])}</caption>'
+                       + "".join("<tr>" + "".join(f"<td>{_esc(x)}</td>" for x in row.strip("|").split("|")) + "</tr>"
+                                 for row in reader_graph.markdown(c, g["x_axis"], g["y_axis"]).splitlines() if not row.startswith("|---"))
+                       + "</table>" for i, c in enumerate(g["curves"]))
     if b["t"] == "figure":
         url = fig_url(b["id"])
         img = f'<img src="{_esc(url)}" alt="{_esc(b.get("caption") or "図")}">' if url else ""

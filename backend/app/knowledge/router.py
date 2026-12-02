@@ -422,13 +422,16 @@ async def pdf_job(name: str, body: PdfJobBody, request: Request, user: User = De
         path = resolve(body.path)
     except FileAccessError as exc:
         raise HTTPException(status_code=403, detail=str(exc)) from exc
-    if path.suffix.lower() != ".pdf":
-        raise HTTPException(status_code=422, detail="PDF を選んでください")
+    if path.suffix.lower() not in (".pdf", ".epub"):
+        raise HTTPException(status_code=422, detail="PDF（本の資料集は EPUB も）を選んでください")
     if not await asyncio.to_thread(rag.collection_exists, name):
         raise HTTPException(status_code=404, detail="コレクションが見つかりません")
 
     async def run(job: jobs.Job) -> dict:
-        return await ingest.ingest_pdf(name, Path(path), title=body.title, describe_figures=body.describe_figures, job=job)
+        from app.knowledge.reader import register
+
+        # 資料集の種類（論文・本）で入口の方針と読み取りの profile が決まる（reader/register.py）。それ以外は従来の PDF の取り込み
+        return await register.ingest_file(name, Path(path), title=body.title, describe_figures=body.describe_figures, job=job)
 
     job = jobs.create("knowledge.pdf", f"PDF の取り込み: {path.name}"[:120], run, owner_user_id=user.id)
     audit.record(db, "knowledge.add_pdf", user=user, resource_type="knowledge", resource_id=name, request=request,
@@ -703,6 +706,126 @@ async def table_refine_apply(body: TableRefineBody, request: Request,
     audit.record(db, "knowledge.table_refine", user=user, resource_type="knowledge", resource_id="tables", request=request,
                  metadata={"job_id": job.id, "refs": len(body.refs or []), "force": body.force})
     return {"job_id": job.id}
+
+
+# ---- 読み取りハーネス: 段の版での読み直し・図表 1 つ単位の読み直し（2026-12-02） ----
+
+class ReaderRefreshBody(BaseModel):
+    refs: list[str] | None = None
+    force: bool = False
+    stages: list[str] | None = None            # 既定は表とグラフ（core.STAGE_VERSIONS の段）
+    include_local: bool = True                 # VLM へ渡せない文書も、VLM を使わない方法で読み直す
+
+
+@router.get("/reader/refresh")
+def reader_refresh_plan(force: bool = False, stages: str = "", user: User = Depends(require_permission("settings.manage"))):
+    """段の版が古い文書の件数（書かない）。stages はカンマ区切り。"""
+    from app.knowledge.reader import refresh
+
+    got = tuple(s for s in stages.split(",") if s) or refresh.DEFAULT_STAGES
+    return _wrap(refresh.plan, got, force)
+
+
+@router.post("/reader/refresh", status_code=201)
+async def reader_refresh_apply(body: ReaderRefreshBody, request: Request,
+                               user: User = Depends(require_permission("settings.manage")), db=Depends(get_db)):
+    """段の版が古い文書だけを原本から読み直す Job（table_refine の一般化）。冪等。扱い（VLM へ渡すか）は入口の方針が決める。"""
+    from app.jobs import service as jobs
+    from app.knowledge.reader import core as reader_core, refresh
+
+    bad = [s for s in (body.stages or []) if s not in reader_core.STAGE_VERSIONS]
+    if bad:
+        raise HTTPException(status_code=422, detail=f"不明な段: {bad}")
+    for ref in body.refs or []:
+        await asyncio.to_thread(_wrap, documents.get_document, ref)
+    job = jobs.create("knowledge.reader_refresh", "文書の読み直し",
+                      lambda j: refresh.run_job(j, body.refs, body.force, body.stages, body.include_local), owner_user_id=user.id)
+    audit.record(db, "knowledge.reader_refresh", user=user, resource_type="knowledge", resource_id="reader", request=request,
+                 metadata={"job_id": job.id, "refs": len(body.refs or []), "force": body.force, "stages": body.stages or list(refresh.DEFAULT_STAGES)})
+    return {"job_id": job.id}
+
+
+class BlockMethodBody(BaseModel):
+    method: str = "auto"                       # auto＝次に点数の高い方法／方法名
+
+
+class BlockVersionBody(BaseModel):
+    version: str
+
+
+def _block(fn, *a, **k):
+    from app.knowledge.reader import blocks
+
+    try:
+        return fn(*a, **k)
+    except blocks.BlockError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except store.KnowledgeError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@router.get("/documents/{ref}/graphs")
+def list_graphs(ref: str, user: User = VIEW):
+    return {"graphs": _wrap(docview.graphs, ref)}
+
+
+@router.get("/documents/{ref}/blocks/{block_id}/versions")
+def block_versions(ref: str, block_id: str, user: User = VIEW):
+    from app.knowledge.reader import blocks
+
+    return _block(blocks.list_versions, ref, block_id)
+
+
+@router.get("/documents/{ref}/blocks/{block_id}/preview")
+def block_preview(ref: str, block_id: str, version: str | None = None, user: User = VIEW):
+    """今の読みと、指定した版を並べるための中身。"""
+    from app.knowledge.reader import blocks
+
+    return _block(blocks.preview, ref, block_id, version)
+
+
+@router.post("/documents/{ref}/blocks/{block_id}/reextract", status_code=201)
+async def block_reextract(ref: str, block_id: str, body: BlockMethodBody, request: Request, user: User = Depends(EDIT), db=Depends(get_db)):
+    """この図表だけを別の方法で読み直す Job（結果は版として積み、採るまで表示は変わらない）。VLM へ渡すかは入口の方針。"""
+    from app.jobs import service as jobs
+    from app.knowledge.reader import blocks
+
+    await asyncio.to_thread(_block, blocks.list_versions, ref, block_id)
+    job = jobs.create("knowledge.block_reextract", f"図表の読み直し: {block_id}", lambda j: blocks.reextract(ref, block_id, body.method, j),
+                      owner_user_id=user.id)
+    audit.record(db, "knowledge.block_reextract", user=user, resource_type="knowledge", resource_id=f"{ref}/{block_id}", request=request,
+                 metadata={"job_id": job.id, "method": body.method})
+    return {"job_id": job.id}
+
+
+@router.post("/documents/{ref}/blocks/{block_id}/adopt")
+async def block_adopt(ref: str, block_id: str, body: BlockVersionBody, request: Request, user: User = Depends(EDIT), db=Depends(get_db)):
+    from app.knowledge.reader import blocks
+
+    out = await asyncio.to_thread(_block, blocks.adopt, ref, block_id, body.version)
+    audit.record(db, "knowledge.block_adopt", user=user, resource_type="knowledge", resource_id=f"{ref}/{block_id}", request=request,
+                 metadata={"version": body.version})
+    return out
+
+
+@router.post("/documents/{ref}/blocks/{block_id}/revert")
+async def block_revert(ref: str, block_id: str, request: Request, user: User = Depends(EDIT), db=Depends(get_db)):
+    from app.knowledge.reader import blocks
+
+    out = await asyncio.to_thread(_block, blocks.revert, ref, block_id)
+    audit.record(db, "knowledge.block_revert", user=user, resource_type="knowledge", resource_id=f"{ref}/{block_id}", request=request, metadata={})
+    return out
+
+
+@router.post("/documents/{ref}/blocks/{block_id}/flag")
+async def block_flag(ref: str, block_id: str, body: BlockMethodBody, request: Request, user: User = Depends(EDIT), db=Depends(get_db)):
+    """この図表で、この方法の結果は崩れている（以後この図表では選ばない・方法の成績に反映）。"""
+    from app.knowledge.reader import blocks
+
+    out = await asyncio.to_thread(_block, blocks.flag, ref, block_id, body.method)
+    audit.record(db, "knowledge.block_flag", user=user, resource_type="knowledge", resource_id=f"{ref}/{block_id}", request=request,
+                 metadata={"method": body.method})
+    return out
 
 
 # ---- 作り直し（AI の回答の区別・埋め込み・PDF の取り込み直し） ----

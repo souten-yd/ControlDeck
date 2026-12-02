@@ -3,8 +3,8 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 364 ファイル、3964 テスト（目的の未記入 7 ファイル）
-- E2E: 171 spec、425 テスト
+- backend: 365 ファイル、3981 テスト（目的の未記入 7 ファイル）
+- E2E: 173 spec、428 テスト
 
 ## backend（backend/tests）
 
@@ -4401,6 +4401,28 @@
 
 - `test_failed_attempt_limiter_bounds_key_count`
 
+### backend/tests/test_reader_harness.py
+
+目的: 読み取りハーネス（knowledge/reader/）の試験。目的と根拠（利用者 2026-12-02）: - 「論文や本も取り込めるように。規格や特許と同じ読み取り器具で。共通部分を共通化し、一度の改善で全体に適用」→ 段の記録・profile の表・古い入口が同じ結果。 - 「グラフの点数の分解能を高く・標準偏差 5% 以下」→ 較正＋ベクター／画素の数値化の誤差が軸の幅の 5% 以下（合成の既知の関数）。 - 「図表の取り方は複数手法を用意し、ものごとに精度確認の後に選ぶ」→ 点数で選ぶ・届けば止める・VLM は最後・印の付いた方法は選ばない。 - 「図が崩れていた場合個別に再変換できるように」→ 版の積み・採る・戻す・他の断片を壊さない。 - 守る資料（local_only など）は全段で VLM に渡さない（判定は pdf_tables.vlm_permitted / meta.policy を読むだけ）。
+
+- `test_calibration_and_vector_digitizing_are_within_5_percent`
+- `test_log_axis_is_calibrated_in_log_space_and_raster_tracks_the_color`
+- `test_graph_pages_are_found_by_caption_lines_and_layout_figures`
+- `test_points_are_checked_against_the_text_layer_and_formulas`
+- `test_choose_stops_at_the_first_method_that_reaches_the_bar_and_vlm_is_last`
+- `test_method_stats_reorder_methods_by_subject`
+- `test_ingest_records_stages_and_graph_chunks_and_reread_is_idempotent`
+- `test_protected_documents_never_reach_the_vlm_in_any_stage`
+- `test_block_versions_adopt_revert_flag_do_not_touch_other_chunks`
+- `test_stage_versions_and_rules_stay_in_step`
+- `test_profiles_are_one_table_and_old_entrances_are_thin`
+- `test_paper_profile_extracts_the_fields`
+- `test_paper_title_ignores_the_rotated_arxiv_margin_stamp` — 2026-12-02 実物の arXiv 3 件の評価で、余白に縦に入る「arXiv:… [cs.CL]」が題名として取れた不具合（回転した文字を外す）。
+- `test_paper_policy_is_decided_at_intake_public_only_when_the_license_is_known`
+- `test_epub_is_read_with_the_standard_library_and_split_by_chapter`
+- `test_book_pdf_is_split_by_chapter_from_the_toc`
+- `test_reader_api_requires_permissions_and_reports_counts`
+
 ### backend/tests/test_release_assets.py
 
 目的: GPUランタイム配布物の取得・検証・展開（ネットワーク不要な部分）。
@@ -6290,6 +6312,13 @@
 
 - ホームのテロップはモバイル条件（CPU ${rate} 倍遅く${multi ?
 
+### frontend/e2e/home-smooth-motion.spec.ts
+
+目的: 目的: ホームの数字・輪の弧・線グラフが、値の届く間隔（約 2 秒）をかけて滑らかに動き、「動く→止まる」を繰り返さないこと。 2 秒ごとに大きく変わる模擬の値を流し、requestAnimationFrame ごとに 3 つの値を読む: - CPU の数字（画面の文字）・GPU の輪の弧（stroke-dashoffset の実測値）・CPU の線グラフ（グループの translateX の実測値）。 - 止まっている時間: 同じ値が 250ms より長く続いた時間の合計 ÷ 全体 が 2 割以下。 - 最大の 1 コマの変化 ÷ 全体の変化の合計 が 1/10 以下（跳ばない）。 動き「控えめ」では数えずにその場へ置き換える（動かない）ことも確かめる。 根拠: 2026-12-02 利用者「画面動いてるけど、1 秒ごとにカクカクって感じ」。原因は 600ms で終わる動きが 2 秒ごとに止まること（flow.ts）。 2 秒ごとに CPU・GPU が 20 と 80 を行き来する（1 回に 60 動く＝動きが止まれば誰にでも分かる）。 */
+
+- ホームの動き: 数字・輪の弧・線グラフが止まらず跳ばない（2 秒ごとの値）
+- ホームの動き: 控えめでは数えず流さず、その場へ置く
+
 ### frontend/e2e/home-summary-calls.spec.ts
 
 目的: 目的: ホームのデータ源が要約 1 本になり、開いて 1 分の間に呼ばれる API が「要約＋グラフの種＋（WebSocket）」だけになること。 - 開いた時: 旧い個別の取得（capacity・cloud-summary・jobs・home-notices・alert-events・apps・overview・news の items/digests/settings・ cloud・account）を 1 本も呼ばない。 - 開いたあとの 1 分（時計を進めて数える）: 呼ばれるのは /home/summary だけ（待機 15 秒 → 4 回前後）。承認の 30 秒ごとの取り直しは止まる。 - 通知の行を閉じたあとは要約を 1 回だけ取り直す。 根拠: docs/design-home-redesign.md 5.3・5.4（1 分あたり約 42 回 → 4 回）。段 2（2026-12-01）。API は実体（検証用インスタンス）を使い、 数えるだけ。ホームの見た目・testid は他の home-*.spec.ts が確かめる。
@@ -6303,6 +6332,12 @@
 
 - iPhone: キーボードで visual viewport が縮むと、設定の入力欄が見える範囲に出る
 - iPhone: キーボードが出ると、シートが見える範囲に収まり入力欄が見える（Nexarch のアカウントの管理）
+
+### frontend/e2e/knowledge-block-tools.spec.ts
+
+目的: 図表 1 つ単位の読み直し（読み取りハーネス）: 軽量な原本の見比べの下の「図表の読み直し」から、 読み直す → 今の読みと並べて表示 → 採る／戻す。「崩れている」の印。 目的（利用者 2026-12-02「図が崩れていた場合個別に再変換できるようにして」「普段は目立たせず・390px でも押せる大きさ」）: - 普段は閉じた「図表の読み直し」だけ（エキスパートでなければ）。開くとこのページの表・グラフが並ぶ。 - 「読み直す」で Job が走り、終わると今の読みと新しい読みが並び、「この読みを採る」で採れる。 - 操作のボタンは 390px でも 44px 以上。横にはみ出さない。 応答は page.route で差し替える（検証用インスタンスには文書が無い）。写真は環境変数 BLOCK_PHOTO_DIR があれば撮る。 */
+
+- 文書: 図表を読み直して、今の読みと並べ、採る（${width}px）
 
 ### frontend/e2e/knowledge-essence-cross.spec.ts
 
@@ -7076,7 +7111,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 535・試験 4389・目的の未記入 2（ラベル無しの従来の説明 165・対象を書いていない 378）
+- 試験ファイル 538・試験 4409・目的の未記入 2（ラベル無しの従来の説明 167・対象を書いていない 381）
 - 対象が消えた試験（統廃合の候補）: 8 件
 
   - `backend/tests/test_commander_teams.py`: `api:GET /commander/teams`（api の一覧に無い（消えた・改名した））
@@ -7104,7 +7139,7 @@
 | `files` | 2 | 5 |
 | `github` | 0 | 1 |
 | `hardware-tuning` | 1 | 6 |
-| `knowledge` | 3 | 42 |
+| `knowledge` | 3 | 44 |
 | `llm-gateway` | 3 | 6 |
 | `logs` | 2 | 0 |
 | `memory` | 0 | 0 |

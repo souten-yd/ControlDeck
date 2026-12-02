@@ -5,8 +5,8 @@
 画面・API・ファイル・オプション機能がどの機能にも属さない、2 つの機能が同じパスを持つ、などは `./deck.sh feature-map --check`（dev-check の 1 項目）が落とす。
 関数単位の地図は作らない。同じ内容は画面（ルートマップの「機能」）と `GET /api/v1/feature-map` でも引ける。
 
-- 機能: 34 件、画面: 29 本、API: 839 本、ファイル: 844 件、資料: 92 件、オプション機能: 32 件、ルートマップのルート: 158 本
-- どの機能にも属さない: API 0・画面 0・ファイル 0・オプション機能 0（資料 1・backend の試験 10・E2E 26 は持ち主が決まらないだけで不合格にしない）
+- 機能: 34 件、画面: 29 本、API: 848 本、ファイル: 859 件、資料: 92 件、オプション機能: 32 件、ルートマップのルート: 158 本
+- どの機能にも属さない: API 0・画面 0・ファイル 0・オプション機能 0（資料 1・backend の試験 10・E2E 27 は持ち主が決まらないだけで不合格にしない）
 
 ## 開発
 
@@ -28,7 +28,7 @@
 | 音声（入力・読み上げ）（`speech`） | - | 8 | 13 | 3 | 0 | 3 | 2 |
 | 会話の記憶（`memory`） | - | 10 | 6 | 0 | 0 | 0 | 1 |
 | Skills（`skills`） | - | 31 | 25 | 8 | 0 | 1 | 16 |
-| Knowledge（`knowledge`） | `/knowledge`<br>`/knowledge/flow` | 49 | 81 | 35 | 9 | 6 | 14 |
+| Knowledge（`knowledge`） | `/knowledge`<br>`/knowledge/flow` | 58 | 95 | 36 | 10 | 6 | 14 |
 | Patent（`patents`） | `/patents`<br>`/patents/:id` | 42 | 23 | 7 | 3 | 0 | 4 |
 | Models（`models`） | `/models` | 93 | 70 | 76 | 18 | 10 | 15 |
 | LLM ゲートウェイ（`llm-gateway`） | - | 23 | 10 | 8 | 0 | 5 | 17 |
@@ -58,7 +58,7 @@
 | Settings（`settings`） | `/settings`<br>`/settings/:section` | 4 | 14 | 0 | 14 | 0 | 1 |
 | ログイン・権限・監査（`auth-access`） | `/login` | 24 | 33 | 31 | 30 | 1 | 5 |
 | 通知（`alerts`） | - | 21 | 12 | 11 | 0 | 1 | 8 |
-| 画面の骨組み（`shell`） | `/` | 1 | 57 | 0 | 0 | 3 | 0 |
+| 画面の骨組み（`shell`） | `/` | 1 | 58 | 0 | 0 | 3 | 0 |
 
 ## 基盤
 
@@ -198,10 +198,10 @@ AI。AI に渡す技能（同梱・登録）
 AI。知識の保管庫（検索・本文・関連・規格・守るデータ）
 
 - 画面: `/knowledge`（`frontend/src/pages/Knowledge.tsx`）、`/knowledge/flow`（`frontend/src/pages/KnowledgeFlow.tsx`）
-- API（49 本）: `/knowledge/assets`（1）、`/knowledge/collections`（15）、`/knowledge/defaults`（1）、`/knowledge/documents`（16）、`/knowledge/essences`（4）、`/knowledge/find`（1）、`/knowledge/links`（1）、`/knowledge/patent-fields`（2）、`/knowledge/rebuild`（2）、`/knowledge/standards`（4）、`/knowledge/tables`（2）
-- ファイル（81 件）: `backend/app/devdata/`（4）、`backend/app/knowledge/`（46）、`backend/app/workflows/`（9）、`frontend/src/api/`（1）、`frontend/src/features/knowledge/`（15）、`frontend/src/features/knowledge/library/`（4）、`frontend/src/pages/`（2）
-- 試験（backend 35 件）: `test_devdata.py`、`test_docextract.py`、`test_explicit_knowledge_query.py`、`test_hub_expand.py`、`test_ingest_stage1.py`、`test_ingest_stage2.py`、`test_knowledge_bulk.py`、`test_knowledge_documents.py`、`test_knowledge_essence.py`、`test_knowledge_essence_cross.py`、`test_knowledge_library.py`、`test_knowledge_links.py`、`test_knowledge_map.py`、`test_knowledge_r3.py`、`test_knowledge_rebuild.py`、`test_knowledge_storage.py`、`test_knowledge_store.py`、`test_llm_chokepoint.py`、`test_multi_noesis.py`、`test_noesis_docs_sync.py`、`test_noesis_migrate.py`、`test_noesis_replica.py`、`test_noesis_shadow.py`、`test_noesis_tools.py`、`test_patent_analytics.py`、`test_patent_meta.py`、`test_patent_pages.py`、`test_patent_tools.py`、`test_patent_watch.py`、`test_pdf_all_pages.py`、`test_protection.py`、`test_public_standards.py`、`test_settings_keys.py`、`test_standards_license.py`、`test_testledger.py`
-- E2E（9 件）: `button-sweep.spec.ts`、`knowledge-essence-cross.spec.ts`、`knowledge-essence.spec.ts`、`knowledge-library.spec.ts`、`knowledge-map.spec.ts`、`knowledge-rebuild.spec.ts`、`knowledge.spec.ts`、`patents-ux.spec.ts`、`web-crawl.spec.ts`
+- API（58 本）: `/knowledge/assets`（1）、`/knowledge/collections`（15）、`/knowledge/defaults`（1）、`/knowledge/documents`（23）、`/knowledge/essences`（4）、`/knowledge/find`（1）、`/knowledge/links`（1）、`/knowledge/patent-fields`（2）、`/knowledge/reader`（2）、`/knowledge/rebuild`（2）、`/knowledge/standards`（4）、`/knowledge/tables`（2）
+- ファイル（95 件）: `backend/app/devdata/`（4）、`backend/app/knowledge/`（46）、`backend/app/knowledge/reader/`（13）、`backend/app/workflows/`（9）、`frontend/src/api/`（1）、`frontend/src/features/knowledge/`（16）、`frontend/src/features/knowledge/library/`（4）、`frontend/src/pages/`（2）
+- 試験（backend 36 件）: `test_devdata.py`、`test_docextract.py`、`test_explicit_knowledge_query.py`、`test_hub_expand.py`、`test_ingest_stage1.py`、`test_ingest_stage2.py`、`test_knowledge_bulk.py`、`test_knowledge_documents.py`、`test_knowledge_essence.py`、`test_knowledge_essence_cross.py`、`test_knowledge_library.py`、`test_knowledge_links.py`、`test_knowledge_map.py`、`test_knowledge_r3.py`、`test_knowledge_rebuild.py`、`test_knowledge_storage.py`、`test_knowledge_store.py`、`test_llm_chokepoint.py`、`test_multi_noesis.py`、`test_noesis_docs_sync.py`、`test_noesis_migrate.py`、`test_noesis_replica.py`、`test_noesis_shadow.py`、`test_noesis_tools.py`、`test_patent_analytics.py`、`test_patent_meta.py`、`test_patent_pages.py`、`test_patent_tools.py`、`test_patent_watch.py`、`test_pdf_all_pages.py`、`test_protection.py`、`test_public_standards.py`、`test_reader_harness.py`、`test_settings_keys.py`、`test_standards_license.py`、`test_testledger.py`
+- E2E（10 件）: `button-sweep.spec.ts`、`knowledge-block-tools.spec.ts`、`knowledge-essence-cross.spec.ts`、`knowledge-essence.spec.ts`、`knowledge-library.spec.ts`、`knowledge-map.spec.ts`、`knowledge-rebuild.spec.ts`、`knowledge.spec.ts`、`patents-ux.spec.ts`、`web-crawl.spec.ts`
 - 資料: `docs/HANDOFF-knowledge-platform.md`、`docs/PLAN-knowledge-platform.md`、`docs/design-rag-multimodel-attachments.md`、`docs/reranker-evaluation.md`、`docs/research-patent-standards-rag.md`、`docs/standards-license-policy.md`
 - ルートマップ（14 本）: `ui-api-knowledge`、`llm-gw-assistant`、`llm-internal-features`、`llm-direct-local`、`mcp-knowledge`、`mcp-noesis`、`mcp-patent`、`nx-team-leader-research-knowledge`、`ext-runtime-fetch`、`ext-knowledge-sources`、`ext-news-hub-link`、`ext-hub-expand`、`notify-noesis-watch`、`sec-research-keys`
 
@@ -418,7 +418,7 @@ AI。GPU・メモリの貸し借り（Resource Broker・スケジューラ）
 
 - 画面: `/`（`frontend/src/pages/Home.tsx`）
 - API（1 本）: `/home/summary`（1）
-- ファイル（57 件）: `backend/app/home/`（2）、`frontend/src/`（5）、`frontend/src/api/`（3）、`frontend/src/components/`（11）、`frontend/src/constants/`（1）、`frontend/src/features/home/`（16）、`frontend/src/hooks/`（4）、`frontend/src/layouts/`（2）、`frontend/src/lib/`（10）、`frontend/src/pages/`（1）、`frontend/src/styles/`（1）、`frontend/src/types/`（1）
+- ファイル（58 件）: `backend/app/home/`（2）、`frontend/src/`（5）、`frontend/src/api/`（3）、`frontend/src/components/`（11）、`frontend/src/constants/`（1）、`frontend/src/features/home/`（17）、`frontend/src/hooks/`（4）、`frontend/src/layouts/`（2）、`frontend/src/lib/`（10）、`frontend/src/pages/`（1）、`frontend/src/styles/`（1）、`frontend/src/types/`（1）
 - 資料: `docs/design-home-redesign.md`、`docs/mobile-layout.md`、`docs/ui-ux-guidelines.md`
 
 ### 基盤（起動・設定・DB）（`platform-core`）
@@ -446,4 +446,4 @@ AI。GPU・メモリの貸し借り（Resource Broker・スケジューラ）
 
 - 資料（1）: `docs/design-display-power.md`
 - backend の試験（`app.` を import していない）（10）: `test_addon_runtime_job_credentials.py`、`test_apps_api.py`、`test_apps_url.py`、`test_deck_sh_production_guard.py`、`test_dev_skill_planning.py`、`test_inline_code.py`、`test_testharness_affected.py`、`test_testharness_catalog.py`、`test_testharness_triage.py`、`test_workflow_try_control.py`
-- E2E（画面を開かず、名前でも決まらない）（26）: `a11y.spec.ts`、`addon-locale.spec.ts`、`client-id.spec.ts`、`dev-workspace-settings.spec.ts`、`display-settings.spec.ts`、`fan-temperature-margin.spec.ts`、`feature-auto-update.spec.ts`、`feature-boot-restore.spec.ts`、`generated-blazor-gui.spec.ts`、`generated-blazor-navigation.spec.ts`、`generated-blazor-query.spec.ts`、`generated-blazor-state.spec.ts`、`gpu-settings.spec.ts`、`home-marquee-mobile.spec.ts`、`home-summary-calls.spec.ts`、`navigation-visibility.spec.ts`、`new-home-marquee.spec.ts`、`new-home.spec.ts`、`notification-settings.spec.ts`、`persistent-login.spec.ts`、`skill-assets.spec.ts`、`skill-grants.spec.ts`、`skill-scan-report.spec.ts`、`skill-sources.spec.ts`、`update-history.spec.ts`、`ux-swipe-and-metrics-gap.spec.ts`
+- E2E（画面を開かず、名前でも決まらない）（27）: `a11y.spec.ts`、`addon-locale.spec.ts`、`client-id.spec.ts`、`dev-workspace-settings.spec.ts`、`display-settings.spec.ts`、`fan-temperature-margin.spec.ts`、`feature-auto-update.spec.ts`、`feature-boot-restore.spec.ts`、`generated-blazor-gui.spec.ts`、`generated-blazor-navigation.spec.ts`、`generated-blazor-query.spec.ts`、`generated-blazor-state.spec.ts`、`gpu-settings.spec.ts`、`home-marquee-mobile.spec.ts`、`home-smooth-motion.spec.ts`、`home-summary-calls.spec.ts`、`navigation-visibility.spec.ts`、`new-home-marquee.spec.ts`、`new-home.spec.ts`、`notification-settings.spec.ts`、`persistent-login.spec.ts`、`skill-assets.spec.ts`、`skill-grants.spec.ts`、`skill-scan-report.spec.ts`、`skill-sources.spec.ts`、`update-history.spec.ts`、`ux-swipe-and-metrics-gap.spec.ts`

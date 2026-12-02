@@ -181,7 +181,7 @@ def test_documents_that_are_not_ai_allowed_never_reach_the_vlm(tmp_path, monkeyp
     monkeypatch.setattr(pdf_ingest, "vlm_ask", boom)
     store.create_collection("docs")
     result = asyncio.run(ingest.ingest_pdf("docs", path, title="Spec", describe_figures=False, ai_use=ai_use))
-    assert "vlm_tables" not in result["pdf"]["layout"]
+    assert result["pdf"]["layout"]["vlm_tables"]["vlm"] is False and result["pdf"]["layout"]["vlm_tables"]["asked"] == 0     # VLM へは渡さない（文字の座標の方法だけ）
 
 
 def test_vlm_permission_follows_the_intake_policy():

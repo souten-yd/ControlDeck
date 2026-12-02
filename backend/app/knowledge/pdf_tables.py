@@ -33,8 +33,8 @@ MAX_SIDE_PX = 2400
 _NUMTOK = re.compile(r"^[-+±]?\d[\d.,]*%?$")
 # 表の見出し: 行頭の「Table N」「表 N」の直後に題名が続くもの（本文中の「Table 5 shows…」の言及は除く）
 _CAPTION = re.compile(r"^[ \t]*(?:Table|TABLE|表)[ \t]*[0-9０-９A-Z][\w.\-]*[ \t]*(?:[.:：–—-][ \t]*|[ \t]+)(?=[A-Z0-9（(\u3040-\u9fff])[^\n]{2,160}$", re.M)
-RULES_VERSION = 2          # 規則を変えたら上げる（既存の文書の読み直し Job が、古い版で読んだ文書を対象にする）
-DEFAULT_BUDGET = 300       # 文書あたりの VLM 表の数の既定（実測の対象数は評価書）
+RULES_VERSION = 3          # 規則を変えたら上げる（既存の文書の読み直し Job が、古い版で読んだ文書を対象にする）
+DEFAULT_BUDGET = 400       # 文書あたりの VLM への問い合わせ（表＋グラフの合算）の既定。実測の対象数は評価書。グラフは 1 ページ 1 問い
 _SUPER = str.maketrans("⁻⁺⁰¹²³⁴⁵⁶⁷⁸⁹₀₁₂₃₄₅₆₇₈₉", "-+01234567890123456789")
 _SUPER_CHARS = set("⁻⁺⁰¹²³⁴⁵⁶⁷⁸⁹")
 _FUSED_NUMS = re.compile(r"\d[\d.,]*(?:\s+[-+]?\d[\d.,]*){3,}")
@@ -210,6 +210,8 @@ def passage(vlm: dict, page: int) -> str:
 
     title = (vlm.get("title") or "").strip()
     note = "・見出し行の抜けの疑い" if "header_missing" in vlm.get("warnings", []) else ""
+    if vlm.get("source") == "text_grid":
+        return (f"{title}\n" if title else "") + f"（p.{page} の表・文字の座標から格子を組んで読み取り・ページの文字に出ないセルに印{note}）\n" + docextract.table_markdown(rows)
     return (f"{title}\n" if title else "") + f"（p.{page} の表・画像から VLM が読み取り・モデルの推論で未確認の値あり{note}）\n" \
         + docextract.table_markdown(rows)
 
@@ -315,26 +317,66 @@ def _targets(entry: dict, text: str) -> tuple[list[tuple[dict | None, list[float
     return out, skipped
 
 
-async def refine_pages(pdf_path: Path, pages: list[dict], texts: dict[int, str], *, budget: int, job=None) -> dict:
-    """塊のレイアウトのページ（docextract.extract の pages）を見て、読めない表を VLM で読み直し、block["vlm"] に足す。
-    budget: 残りの VLM への問い合わせの数。戻り値は集計 {"asked", "tables", "pages", "cells", "unconfirmed", "model", "skipped", "same", "figure",
-    "scan_pages", "warnings", "rules"}。"""
+async def refine_pages(pdf_path: Path, pages: list[dict], texts: dict[int, str], *, budget: int, job=None, vlm_ok: bool = True) -> dict:
+    """塊のレイアウトのページ（docextract.extract の pages）を見て、読めない表を読み直し、block["vlm"] に足す。
+    読み方は reader.tables の方法（layout・text_grid・vlm）から、点数（正解が無くても測れる基準）で選ぶ。VLM は他の方法が基準に届かないときだけ
+    （vlm_ok が False＝画像を渡せない文書は文字の座標の方法だけ）。budget: 残りの VLM への問い合わせの数。
+    戻り値は集計 {"asked", "tables", "pages", "cells", "unconfirmed", "model", "skipped", "same", "figure", "scan_pages", "warnings", "rules", "grid"}。"""
+    from app.knowledge.reader import tables as reader_tables
+
     stat = {"tables": 0, "pages": [], "cells": 0, "unconfirmed": 0, "model": "", "skipped": 0, "unavailable": False,
-            "asked": 0, "same": 0, "figure": 0, "scan_pages": 0, "warnings": 0, "rules": RULES_VERSION}
+            "asked": 0, "same": 0, "figure": 0, "scan_pages": 0, "warnings": 0, "rules": RULES_VERSION, "grid": 0}
     for entry in pages:
         n = entry["n"]
         text = texts.get(n, "")
         targets, skipped = _targets(entry, text)
         stat["figure"] += skipped["figure"]
         for block, bbox in targets:
-            if stat["asked"] >= budget:
-                stat["skipped"] += 1
-                continue
-            got = await read_table(pdf_path, n, bbox, text, job, orig_rows=block["rows"] if block is not None else None)
+            vlm_left = vlm_ok and stat["asked"] < budget
+
+            async def read_vlm(block=block, bbox=bbox, n=n, text=text):
+                got_ = await read_table(pdf_path, n, bbox, text, job, orig_rows=block["rows"] if block is not None else None)
+                if got_ is None:
+                    stat["unavailable"] = True
+                else:
+                    stat["asked"] += 1
+                return got_
+
+            sel = None
+            if block is not None:
+                sel = await reader_tables.select(pdf_path, n, bbox, block, entry, text, vlm_ok=vlm_left, job=job, read_vlm=read_vlm,
+                                                 flagged=tuple(block.get("flagged_methods") or ()))
+                block["methods"] = {"chosen": sel["chosen"], "methods": {k: {kk: vv for kk, vv in v.items() if kk != "checks"} for k, v in sel["methods"].items()},
+                                    "reason": sel["reason"], "score": round(sel["score"], 3), "confirmed": sel["confirmed"]}
+                if sel["chosen"] == "text_grid":
+                    rows = sel["result"]
+                    if same_as_original(block["rows"], rows):
+                        stat["same"] += 1
+                        continue
+                    bad = verify_cells(rows, text)
+                    width = max(len(r) for r in rows)
+                    rows = [r + [""] * (width - len(r)) for r in rows]
+                    block["vlm"] = {"title": "", "header_rows": 1, "rows": rows, "source": "text_grid", "model": "", "page": n, "bbox": bbox,
+                                    "dpi": 0, "cells": sum(1 for r in rows for c in r if c.strip()), "unconfirmed": bad,
+                                    "warnings": table_warnings(block["rows"], rows)}
+                    stat["tables"] += 1
+                    stat["grid"] += 1
+                    stat["pages"].append(n)
+                    stat["cells"] += block["vlm"]["cells"]
+                    stat["unconfirmed"] += len(bad)
+                    continue
+                if sel["chosen"] != "vlm":
+                    if not vlm_left and vlm_ok:
+                        stat["skipped"] += 1
+                    continue
+                got = sel["result"]
+            else:
+                if not vlm_left:
+                    stat["skipped"] += 1
+                    continue
+                got = await read_vlm()
             if got is None:
-                stat["unavailable"] = True
                 continue
-            stat["asked"] += 1
             if not got:
                 continue                      # VLM は答えたが表が無かった（見出しの言及・図のページ）。何もしない
             stat["tables"] += 1

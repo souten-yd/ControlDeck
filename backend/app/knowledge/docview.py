@@ -58,6 +58,40 @@ def save_layout(shard: str, doc_id: int, result: docextract.Result, figure_shas:
             "figure_bytes": result.stats.get("figure_bytes", sum(len(v) for v in result.figures.values()))}
 
 
+def write_layout(ref: str, layout: dict) -> str:
+    """レイアウトだけを書き換える（図の WebP の行は触らない。図表 1 つ単位の読み直し・採用・戻しから）。"""
+    shard, doc_id = documents.parse_ref(ref)
+    body = json.dumps(compact(layout), ensure_ascii=False, separators=(",", ":")).encode()
+    sha = store.put_blob(shard, body, "application/json", role="extraction")
+    conn = store.connect(shard)
+    try:
+        conn.execute("UPDATE document_assets SET sha256=? WHERE doc_id=? AND role=?", (sha, doc_id, LAYOUT_ROLE))
+        conn.commit()
+    finally:
+        conn.close()
+    return sha
+
+
+def graphs(ref: str) -> list[dict]:
+    """グラフ（較正つきで数値化したもの）。曲線ごとの点を間引いた表（Markdown）つき。元の図の画像は figures() の同じページの図。"""
+    from app.knowledge.reader import graph as reader_graph
+
+    got = load_layout(ref)
+    if got is None:
+        return []
+    out = []
+    for p in got[0]["pages"]:
+        for b in p["blocks"]:
+            if b["t"] == "graph" and b.get("vlm_graph"):
+                g = b["vlm_graph"]
+                out.append({"id": b["id"], "page": p["n"], "bbox": b["bbox"], "title": g.get("title"), "method": g.get("method"), "score": g.get("score"),
+                            "unconfirmed": g.get("unconfirmed"), "warnings": g.get("warnings"), "x_axis": g["x_axis"], "y_axis": g["y_axis"],
+                            "methods": g.get("methods"), "reason": g.get("reason"), "calibration": g.get("calibration"),
+                            "curves": [{"name": c["name"], "points": len(c["points"]), "markdown": reader_graph.markdown(c, g["x_axis"], g["y_axis"]),
+                                        "unconfirmed_points": c["status"].count("g")} for c in g["curves"]]})
+    return out
+
+
 def _assets(ref: str) -> list[dict]:
     return documents.get_document(ref)["assets"]
 
@@ -101,7 +135,12 @@ def tables(ref: str) -> list[dict]:
     for p in got[0]["pages"]:
         for b in p["blocks"]:
             if b["t"] == "table":
-                out.append({"id": b["id"], "page": p["n"], "bbox": b["bbox"], "rows": b["rows"]})
+                item = {"id": b["id"], "page": p["n"], "bbox": b["bbox"], "rows": b["rows"]}
+                if b.get("vlm"):
+                    item["alt"] = {"rows": b["vlm"]["rows"], "source": b["vlm"].get("source", "vlm"), "unconfirmed": len(b["vlm"].get("unconfirmed") or [])}
+                if b.get("methods"):
+                    item["methods"] = b["methods"]
+                out.append(item)
     return out
 
 

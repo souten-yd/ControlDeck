@@ -5,6 +5,7 @@ import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { knowledgeApi } from "../../api/knowledge";
 import { Skeleton, secondaryButtonClass } from "../../components/ui";
+import { BlockTools } from "./BlockTools";
 import { useAuth, useToasts } from "../../stores";
 
 const ZOOMS = [1, 1.5, 2, 2.5];
@@ -98,6 +99,7 @@ export function RebuildView({ docRef, hasOriginal, showInfo = true, zoomable = f
           )}
         </div>
       </div>
+      {can("workflows.edit") && <BlockTools docRef={docRef} page={page} expert={showInfo} />}
       {full && (
         <div role="dialog" aria-label="元のページの拡大" className="fixed inset-0 z-[80] overflow-auto bg-black/85 p-3" onClick={() => setFull(false)}>
           <img src={knowledgeApi.originalPageUrl(docRef, page)} alt={`元の PDF の p.${page}（拡大）`} className="mx-auto min-w-full max-w-none rounded bg-white md:min-w-0 md:max-w-5xl" />

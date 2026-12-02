@@ -227,7 +227,7 @@ def create_collection(name: str, *, shard: str = "general", kind: str = "general
     return require_collection(name)
 
 
-COLLECTION_KINDS = ("general", "conversation", "patent", "generic", "standard", "law", "classification", "news")
+COLLECTION_KINDS = ("general", "conversation", "patent", "generic", "standard", "law", "classification", "news", "paper", "book")
 
 
 def set_collection_kind(name: str, kind: str) -> CollectionRef:
