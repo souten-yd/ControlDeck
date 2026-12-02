@@ -3,8 +3,8 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 353 ファイル、3839 テスト（目的の未記入 7 ファイル）
-- E2E: 167 spec、410 テスト
+- backend: 355 ファイル、3857 テスト（目的の未記入 7 ファイル）
+- E2E: 168 spec、413 テスト
 
 ## backend（backend/tests）
 
@@ -1692,6 +1692,19 @@
 - `test_api_requires_permission_and_audits`
 - `test_privileged_helper_only_starts_or_stops_one_allowlisted_manager`
 - `test_sudoers_template_allows_only_display_on_and_off`
+
+### backend/tests/test_docextract.py
+
+目的: 文書の構造の取り出し・軽量化・再構成（knowledge/docextract.py・docview.py）。 目的（利用者 2026-12-02「特許・規格の公開文書から画像・文章・表・グラフを抽出して軽量化し、軽量な原本として 再構成できることを目視で確認したい。取り込んだ情報が関連して取得・再利用できることを確認したい」）: - 見出し・段落・表（行列）・図（グラフは軸の文字つき）を座標つきで取り出し、図は WebP で軽くすること。 - 軽い部品だけから、ページごとに元の位置へ並べた HTML を組み直せること（文字は必ずエスケープ）。 - 表・図の説明が検索の断片になり、locator（ページ・表の id・座標）つきで引けること。 - 保存した文書から API で、再構成のページ・元のページ・表（JSON/CSV）を取れること。 根拠: docs/HANDOFF-knowledge-platform.md（R2-5 の bbox・WebP・レイアウト解析）。実際の特許・規格での測定は ~/ControlDeck-評価/2026-12-02-特許・規格の文書の抽出と再構成.md。
+
+- `test_extract_heading_paragraph_table_and_graph`
+- `test_search_passages_carry_page_table_id_and_bbox`
+- `test_rebuild_html_escapes_text_and_places_blocks`
+- `test_light_weight_webp_is_smaller_than_png`
+- `test_docling_output_is_converted_to_the_same_layout`
+- `test_ingest_saves_layout_and_search_finds_the_table`
+- `test_layout_api`
+- `test_rfc_references_become_standard_identifiers` — 特許・規格の本文の「RFC nnnn」を規格の識別子にし、文書どうしを結べるようにする（2000 番台は年として捨てない）。
 
 ### backend/tests/test_egress_proxy_lifecycle.py
 
@@ -3521,13 +3534,28 @@
 - `test_read_article_id_comes_from_search_not_the_d_number`
 - `test_read_not_found_and_non_public_are_fixable_errors`
 - `test_changes_always_names_a_thing_and_never_lists_the_watch`
+- `test_changes_returns_conflicts_as_count_plus_at_most_5_lines` — 目的: 食い違い（同じ物・同じ指標で出どころの違う文書が別の値）を、件数＋最大 5 行で返す。変化と同じ道具（view で絞る）。どちらが正しいかは言わない。
 - `test_hub_failures_and_not_linked_become_error_results`
 - `test_protected_rows_never_pass`
 - `test_mcp_dispatch_runs_the_tools_and_requires_permission`
 - `test_eval_questions_are_public_and_well_formed`
 - `test_eval_judge_and_aggregate`
 - `test_eval_runs_on_fake_hub_without_listing_the_watch`
+- `test_eval_s2_questions_conflict_needs_both_values_and_fake_hub_runs` — 目的: 段 2 の問い 10 件（食い違い 5・変化 5）。食い違いは「両方の値が結果に出る」ときだけ届き（片方では届かない）。偽のハブで段 1（view=changes）は食い違いに届かず、段 2（view=all）は届く。
+- `test_changes_picks_the_exact_named_thing_not_a_short_name_in_the_query` — 目的: 物の名前で引くとき、名前が一致する物を先に選ぶ。「Pixel Watch 5」を問うと問いの中の短い名前「Pixel」が先に当たり、別の物の変化・食い違いを返していた（2026-12-02 実測）。
 - `test_eval_baseline_is_recorded`
+
+### backend/tests/test_noesis_watch.py
+
+目的: 目的: Noesis の見張りの変化・食い違いを 1 日 1 回、件数だけの 1 行で ControlDeck の通知へ知らせる仕事（knowledge/noesis_watch）の試験。外へ通信しない・LLM は呼ばない。 ①新しい項目だけ数える（同じ項目は 2 度目は 0＝通知しない）②1 日 1 回（同じ日は due でない・07 時前も出ない）③通知の文に物の名前を載せない（名前は手元の状態ファイルだけ） ④見張りの一覧を引くのはここだけ・読む API の GET だけ・confidential=false・非公開の物は落とす ⑤古いハブ（食い違いの API が無い）でも変化は知らせる ⑥状態を読む API は管理権限 根拠: 調査 2026-12-01 案 B・案 H（見張りの一覧と好みはローカルだけ・クラウドへ出さない）・AGENTS.md「守るデータ」。
+
+- `test_notifies_one_line_with_counts_only_and_never_the_names`
+- `test_same_items_are_not_notified_twice_but_new_ones_are`
+- `test_once_a_day_after_7am_and_state_survives`
+- `test_old_hub_without_conflicts_api_still_reports_changes`
+- `test_not_linked_or_empty_watch_does_nothing`
+- `test_module_uses_no_llm_and_no_cloud_path` — 守る資料: 見張りの一覧を扱うこのモジュールは、LLM・ゲートウェイ・外部の送信の部品を import しない（通知の入口 alerts.events と、ハブの読み hub_route だけ）。
+- `test_watch_digest_api_needs_manage_permission`
 
 ### backend/tests/test_notify_events.py
 
@@ -6146,6 +6174,14 @@
 
 - Knowledge: 知識マップで関係を見て、技術仮説のリンクを結んで承認する（${width}px）
 
+### frontend/e2e/knowledge-rebuild.spec.ts
+
+目的: 軽量な原本の再構成: 文書の画面（DocumentSheet）で、元の PDF のページと、軽い部品から組み直したページを見比べる。 目的（利用者 2026-12-02「特許・規格の文書を軽量化し、軽量な原本として再構成できることを目視で確認したい」）: - 元のページ（WebP）と再構成（位置どおり／読む順）が並び、ページを送ると両方が変わること。 - 表・図・文字が再構成に出ること。PC 幅（1280）は左右、320px は上下で、横にはみ出さないこと。 - 構造をまだ取り出していない文書では、編集権限があれば「取り出して、元と見比べる」の入口だけが出ること。 実データの写真: 環境変数 REBUILD_API_DIR（detail.json・layout.json・page-<n>-<mode>.json）と REBUILD_PHOTO_DIR を 渡したとき、本物の特許・規格の応答で画面を撮る（評価用。渡さなければ飛ばす）。 応答は page.route で差し替える（検証用インスタンスには文書が無い）。 */
+
+- 文書: 元のページと再構成を見比べる（${width}px）
+- 文書: 構造が未取得なら、編集権限で『取り出して見比べる』の入口が出て、押すと見比べが現れる
+- 評価用: 本物の特許・規格の応答で見比べの画面を撮る
+
 ### frontend/e2e/knowledge.spec.ts
 
 目的: Knowledge: 探す・資料・規格のタブ。規格は入手経路から保存・AI 利用の判定を見せ、購入品は番号と題名だけで登録する。 「資料の管理」の「作り直し」は、実行する前に何を何件作り直すかを見せる。 根拠: 2026-11-21 利用者「規格検索の RAG」「利用者が知らなくていい情報は隠し、必要なら開けるように」、同日 R3-2（ナレッジの作り直し）。 */
@@ -6861,7 +6897,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 520・試験 4249・目的の未記入 2（ラベル無しの従来の説明 160・対象を書いていない 374）
+- 試験ファイル 523・試験 4270・目的の未記入 2（ラベル無しの従来の説明 162・対象を書いていない 377）
 - 対象が消えた試験（統廃合の候補）: 0 件
 
 
@@ -6871,7 +6907,7 @@
 |---|---|---|
 | `addons` | 25 | 12 |
 | `ai-resources` | 9 | 10 |
-| `alerts` | 2 | 9 |
+| `alerts` | 2 | 10 |
 | `app-studio` | 4 | 1 |
 | `apps` | 8 | 5 |
 | `assistant` | 5 | 40 |
@@ -6881,12 +6917,12 @@
 | `files` | 2 | 5 |
 | `github` | 0 | 1 |
 | `hardware-tuning` | 1 | 6 |
-| `knowledge` | 1 | 35 |
+| `knowledge` | 1 | 37 |
 | `llm-gateway` | 2 | 6 |
 | `logs` | 2 | 0 |
 | `memory` | 0 | 0 |
 | `models` | 13 | 81 |
-| `news` | 0 | 23 |
+| `news` | 0 | 24 |
 | `nexarch` | 0 | 29 |
 | `opencode` | 3 | 28 |
 | `patents` | 0 | 9 |
