@@ -11,13 +11,13 @@ import uuid
 from pathlib import Path
 from urllib.parse import quote
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.responses import FileResponse, Response, StreamingResponse
 from pydantic import BaseModel, Field
 
 from app.audit import service as audit
 from app.database import get_db
-from app.knowledge import docextract, docview, documents, intake, standards, store
+from app.knowledge import docextract, docview, documents, intake, library, standards, store
 from app.knowledge import standards_license as sl
 from app.models import User
 from app.security.deps import require_permission
@@ -71,6 +71,27 @@ async def find(body: FindBody, user: User = VIEW):
         "via": d.get("via", ""), "sensitivity": d["sensitivity"],
         "passages": [{"text": documents.snippet(h["text"], body.query), "locator": h["locator"]} for h in d["hits"][:3]],
     } for d in ranked]}
+
+
+@router.get("/documents")
+async def list_documents(
+        category: str = Query("patent", pattern="^(patent|standard|paper|general|all)$"),
+        section: str = Query("", max_length=1), q: str = Query("", max_length=2000),
+        assignee: str = Query("", max_length=300), publisher: str = Query("", max_length=120),
+        year: int | None = Query(None, ge=1700, le=2200), status: str = Query("", max_length=40),
+        sort: str = Query("", pattern="^(|newest|relevance)$"), match: str = Query("strict", pattern="^(strict|broad)$"),
+        page: int = Query(1, ge=1), per_page: int = Query(50, ge=1, le=library.MAX_PER_PAGE), user: User = VIEW):
+    """資料の一覧（分類ごとの閲覧）。大分類・出願人・年・発行元・状態で絞り、検索語は既存の文書検索を通す。
+
+    match=strict は入力に合わせて絞る（語を含む文書だけ・全文検索だけで速い）。broad は意味の近い文書も（埋め込みが使えれば）。"""
+    vector, model = (None, "")
+    if q.strip() and match == "broad":
+        from app.knowledge import context
+
+        vector, model = await context.query_vector(q)
+    return await asyncio.to_thread(
+        _wrap, library.browse, category=category, section=section, q=q, assignee=assignee, publisher=publisher,
+        year=year, status=status, sort=sort, match=match, page=page, per_page=per_page, query_vector=vector, model=model)
 
 
 @router.get("/documents/{ref}")
