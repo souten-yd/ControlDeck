@@ -274,8 +274,9 @@ class Catalog:
 # ---------------------------------------------------------------- 入口（戻りは上位の items。None は「この問いには当てはまらない」）
 
 class Entry:
-    def __init__(self, name: str, label: str, route: str, types: set[str], fn, *, kinds: set[str] | None = None, skip_kinds: set[str] | None = None):
+    def __init__(self, name: str, label: str, route: str, types: set[str], fn, *, kinds: set[str] | None = None, skip_kinds: set[str] | None = None, pause_s: float = 0.0):
         self.name, self.label, self.route, self.types, self.fn = name, label, route, types, fn
+        self.pause_s = pause_s        # 外の検索エンジンは続けて問うと空を返す（絞られる）。問いの間をあける
         self.kinds, self.skip_kinds = kinds, skip_kinds or set()
 
     def applies(self, q: dict) -> bool:
@@ -374,7 +375,7 @@ async def e_patents_search(q: str, ctx: dict) -> list[dict]:
     return [ctx["catalog"].doc_item(r["doc_ref"], r["title"], r["collection"]) for r in rows]
 
 
-@entry("patent_search_tool", "MCP patent_search（外の検索エンジンで番号を探す）", "mcp-patent", {"patent"}, kinds={"term", "paraphrase", "ja2en", "typo"})
+@entry("patent_search_tool", "MCP patent_search（外の検索エンジンで番号を探す）", "mcp-patent", {"patent"}, kinds={"term", "paraphrase", "ja2en", "typo"}, pause_s=6.0)
 async def e_patent_search_tool(q: str, ctx: dict) -> list[dict]:
     from app.knowledge import patent_tools
 
@@ -475,6 +476,8 @@ async def run_entry(e: Entry, questions: list[dict], ctx: dict, news_conn, limit
         except Exception:        # noqa: BLE001, S110 - ならし運転の失敗は本番の問いの err に出る
             pass
     for q in targets:
+        if e.pause_s:
+            await asyncio.sleep(e.pause_s)
         units = resolve_units(q, news_conn)
         acc: dict = {}
         token = _parts.set(acc)
@@ -839,6 +842,9 @@ def markdown_summary(result: dict, name: str) -> str:
         for n, r in ent.items():
             miss = [p for p in r["per_question"] if p["resolved"] and p["recall10"] == 0]
             lines.append(f"- {n}: {len(miss)} 問 / {r['overall']['n']} — " + "・".join(f"{p['id']}({p['kind']})" for p in miss[:14]))
+    for n, r in ent.items():
+        if r.get("note"):
+            lines.append(f"- 注 {n}: {r['note']}")
     for n, why in result.get("skipped", {}).items():
         lines.append(f"- 飛ばした入口 {n}: {why}")
     deep = result.get("deep")
