@@ -4,7 +4,7 @@
   方針の無い古い文書は対象外。判定はそこだけ）。原本の PDF があるものだけ。
 - 冪等: 今の規則の版（pdf_tables.RULES_VERSION）で読み直し済みで VLM が使えた文書は飛ばす。force で全部やり直す。
   VLM が使えなかった文書は済みにしない（次回また対象）。
-- 読み直しは PDF の取り込み直し（rebuild._reingest・入口 intake を通る）。書き込みの判定は入口の 1 本のまま、図表の説明は省く。
+- 読み直しは PDF の取り込み直し（rebuild._reingest・入口 intake を通る）。書き込みの判定は入口の 1 本のまま、図の説明（手元の VLM）も付ける（2026-12-02 利用者「公開規格は VLM 有効にして」）。
 - サーバーの中（Job）でだけ動かす（GPU の割り当てが通る。別プロセスからの VLM は断られる）。1 件ずつ・並列 1。
 """
 from __future__ import annotations
@@ -87,7 +87,7 @@ async def run_job(job, refs: list[str] | None = None, force: bool = False) -> di
             if not await asyncio.to_thread(_has_original, ref):
                 counts["no_original"] += 1
                 continue
-            new_ref = await rebuild._reingest(ref, False, force=True)
+            new_ref = await rebuild._reingest(ref, True, force=True)     # VLM を許す文書だけがここへ来る（blocked は上で飛ばす）。図の説明も付ける
             doc = await asyncio.to_thread(documents.get_document, new_ref)
             vlm = ((doc["meta"].get("pdf") or {}).get("layout") or {}).get("vlm_tables") or {}
             if not vlm:

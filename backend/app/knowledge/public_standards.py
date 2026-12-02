@@ -70,7 +70,7 @@ async def register_doc(doc, *, job=None, summarize: bool = True, complete=None) 
         result = await standards.register(
             designation=doc.designation, title=doc.title, edition=doc.revision, status=doc.status,
             instrument="us_gov_public", pdf_path=str(path), distribution=doc.distribution, job=job,
-            extra_meta=schema_meta(doc), describe_figures=False,
+            extra_meta=schema_meta(doc), describe_figures=True,        # 公開規格は図の説明も（手元の VLM・2026-12-02 利用者「公開規格は VLM 有効にして」）
             note=f"{doc.publisher} の公開文書（{doc.source_url}）")
         ref = result["doc_ref"]
         t_ingest = time.monotonic() - t0
