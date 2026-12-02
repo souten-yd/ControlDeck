@@ -88,6 +88,9 @@ test("keeps Workflows below the logo with an iPhone standalone safe area", async
   await page.getByLabel("パスワード").fill(password!);
   await page.getByRole("button", { name: "ログイン", exact: true }).click();
   await expect(page.getByLabel("ユーザー名")).toBeHidden();
+  // ログイン後は常に「/」（Home）へ移る。見たい画面へは入り直す（URL が /workflows のままだと思い込まない）。
+  await page.goto("/workflows");
+  await expect(page.locator("main > div").first()).toBeVisible();
 
   await page.evaluate(() => {
     document.documentElement.classList.add("pwa-standalone");
