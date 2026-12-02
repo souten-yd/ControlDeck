@@ -549,6 +549,14 @@ def hub_status(user: User = HUB_MANAGE):
     return _hub_status()
 
 
+@router.get("/hub/watch")
+def hub_watch(user: User = HUB_MANAGE):
+    """Noesis の見張りの最新のまとめ（物の名前・件数。手元の状態ファイルから。通知には名前を載せないので、中身はここで読む）。"""
+    from app.knowledge import noesis_watch
+
+    return noesis_watch.digest_view()
+
+
 @router.post("/hub/pair")
 def hub_pair(body: HubPairBody, request: Request, user: User = HUB_MANAGE, db=Depends(get_db)):
     """ハブの URL と 6 桁の番号でつなぐ。返す指紋（ハブの公開鍵から自分で計算したもの）を、ハブの画面の指紋と見比べて /hub/confirm を押す。"""

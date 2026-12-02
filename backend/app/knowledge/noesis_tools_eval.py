@@ -8,6 +8,10 @@
 手順（旧）: 旧 `news_knowledge`（物のカード＋根拠の記事の題 8 件・1 回）。旧は消したので、基準は旧コードで本物のハブへ流した値を `tests/data/noesis_tools_baseline.json` に固定してある
 （`--legacy <旧 hub_expand.py>` で作り直せる）。
 
+段 2（2026-12-02）: 食い違い・変化の問い 10 件（`tests/data/noesis_tools_eval_s2.json`・category=conflict 5・watch 5）を足した。conflict は「両方の値が結果に出る」（require_all）で届き、
+watch は 1 つ出れば届き。**前**＝段 1 の道具（changes は変化だけ・view=changes）・**後**＝段 2（view=all。食い違いも返す）。`--s2` で 10 件だけ流す。
+問いは本物のハブの写し（読むだけ）から作る。`--live-url <URL> --token-file <path>` は、Noesis の評価用の写し（別ポート・本番ではない）を直に読む（本番の DB・常駐には触れない）。
+
 使い方: `python -m app.knowledge.noesis_tools_eval --fake`（偽物のハブ。試験・手順の確認）／ `--live`（本物のハブ・読むだけ）／ `--legacy <path> --live`（基準を作る）。
 偽物のハブ（FakeNoesis）は、問いの evidence から作った小さな Noesis（API の形は本物と同じ）。本物との結合は別に確かめる。
 """
@@ -24,6 +28,7 @@ from app.knowledge import noesis_tools
 
 DATA = Path(__file__).resolve().parents[2] / "tests" / "data"
 QUESTIONS_PATH = DATA / "noesis_tools_eval.json"
+S2_PATH = DATA / "noesis_tools_eval_s2.json"
 BASELINE_PATH = DATA / "noesis_tools_baseline.json"
 READ_TOP = 2
 
@@ -42,13 +47,18 @@ def judge(question: dict, texts: list[str]) -> list[str]:
     return [f"{e['type']}:{e['value']}" for e in question["evidence"] if _norm(e["value"]) in blob]
 
 
+def reached(question: dict, hit: list[str]) -> bool:
+    """届いたか。require_all の問い（食い違い: 両方の値が出ること）は全部、それ以外は 1 つでも。"""
+    return len(hit) == len(question["evidence"]) if question.get("require_all") else bool(hit)
+
+
 def _visible(result: dict) -> str:
     """判定に使う文（道具が呼び出し元の問いの語をそのまま返す欄 thing・name・ref は除く）。"""
-    return "\n".join(str(result.get(k) or "") for k in ("text", "numbers", "title", "url", "error"))
+    return "\n".join(str(result.get(k) or "") for k in ("text", "numbers", "conflicts", "title", "url", "error"))
 
 
-def run_new(question: dict, call) -> dict:
-    """新しい手順。call(tool, arguments) -> dict。"""
+def run_new(question: dict, call, view: str = "all") -> dict:
+    """新しい手順。call(tool, arguments) -> dict。view=changes は段 1 の道具（変化だけ）、all は段 2（食い違いも）。"""
     results: list[tuple[str, dict]] = []
 
     def go(tool: str, args: dict) -> dict:
@@ -61,7 +71,8 @@ def run_new(question: dict, call) -> dict:
     for ref in refs:
         go(noesis_tools.READ_TOOL, {"ref": ref, "detail": "concise"})
     if question.get("thing"):
-        args = {"thing": question["thing"], **({"metric": question["metric"]} if question.get("metric") else {})}
+        args = {"thing": question["thing"], **({"metric": question["metric"]} if question.get("metric") else {}), **({"since": question["since"]} if question.get("since") else {}),
+                **({"view": view} if view != "all" else {})}
         go(noesis_tools.CHANGES_TOOL, args)
     return _summarize(question, results)
 
@@ -69,7 +80,7 @@ def run_new(question: dict, call) -> dict:
 def _summarize(question: dict, results: list[tuple[str, dict]]) -> dict:
     texts = [_visible(r) for _, r in results]
     hit = judge(question, texts)
-    return {"id": question["id"], "category": question["category"], "reached": bool(hit), "hit": hit, "calls": len(results),
+    return {"id": question["id"], "category": question["category"], "reached": reached(question, hit), "hit": hit, "calls": len(results),
             "chars": sum(len(json.dumps(r, ensure_ascii=False)) for _, r in results), "errors": sum(1 for _, r in results if r.get("is_error"))}
 
 
@@ -90,8 +101,8 @@ def aggregate(rows: list[dict]) -> dict:
     return {"all": part(rows), "by_category": {c: part([r for r in rows if r["category"] == c]) for c in cats}}
 
 
-def evaluate_new(call, questions: list[dict] | None = None) -> dict:
-    rows = [run_new(q, call) for q in (questions or load_questions())]
+def evaluate_new(call, questions: list[dict] | None = None, view: str = "all") -> dict:
+    rows = [run_new(q, call, view) for q in (questions or load_questions())]
     return {"rows": rows, **aggregate(rows)}
 
 
@@ -122,6 +133,7 @@ class FakeNoesis:
         self.things: dict[int, dict] = {}
         self.events: dict[int, dict] = {}
         self.changes_text: dict[int, str] = {}
+        self.conflicts: dict[int, dict] = {}
         for qi, q in enumerate(questions or load_questions(), start=1):
             for ei, e in enumerate(q["evidence"]):
                 key = qi * 10 + ei
@@ -137,6 +149,11 @@ class FakeNoesis:
                 self.things[tid] = {"id": tid, "name": q["thing"], "type": "software", "article_count": 40}
                 extra = " ".join(e["value"] for e in q["evidence"] if e["type"] == "text")
                 self.changes_text[tid] = f"# {q['thing']} (#{tid}): 2026-11-24 以降の変化\n## 新しい主張\n- {extra}"
+                if q.get("conflict"):      # 食い違い（値が違う 2 つの記事）。変化の文には出さず、/watch/conflicts だけが返す
+                    c = q["conflict"]
+                    self.changes_text[tid] = f"# {q['thing']} (#{tid}): 2026-11-24 以降の変化"
+                    self.conflicts[tid] = {"thing": {"id": tid, "name": q["thing"]}, "n_groups": 1, "groups": [{"kind": "price", "metric": c["metric"], "last_at": "2026-11-26", "entries": [
+                        {"value": v, "at": "2026-11-26", "title": f"出どころ {i} の報道"} for i, v in enumerate(c["values"])]}]}
 
     @staticmethod
     def _terms(text: str) -> set[str]:
@@ -185,6 +202,10 @@ class FakeNoesis:
         if path == "/watch/changes":
             assert kw["params"]["thing"], "見張りの一覧を引いてはいけない"
             return SimpleNamespace(text=self.changes_text.get(int(kw["params"]["thing"]), "変化なし"))
+        if path == "/watch/conflicts":
+            assert kw["params"]["thing"], "見張りの一覧を引いてはいけない"
+            item = self.conflicts.get(int(kw["params"]["thing"]))
+            return {"items": [item] if item else []}
         if path == "/metrics/compare":
             return SimpleNamespace(text="# 偽\n- stars / 条件の記載なし: 136783count")
         raise AssertionError(path)
@@ -204,13 +225,28 @@ def main(argv: list[str] | None = None) -> int:
     mode = ap.add_mutually_exclusive_group(required=True)
     mode.add_argument("--fake", action="store_true", help="偽物のハブで手順を流す")
     mode.add_argument("--live", action="store_true", help="本物のハブ（保存したつなぎ・読むだけ）")
+    ap.add_argument("--live-url", help="--live で、保存したつなぎでなく、この URL の Noesis（評価用の写し・本番ではない）を直に読む")
+    ap.add_argument("--token-file", help="--live-url の読み取りトークンを書いたファイル")
+    ap.add_argument("--s2", action="store_true", help="段 2 の問い 10 件（食い違い・変化）だけ流す")
+    ap.add_argument("--view", choices=("all", "changes"), default="all", help="changes=段 1 の道具（変化だけ）・all=段 2（食い違いも）")
     ap.add_argument("--legacy", help="旧 hub_expand.py のパス（news_cards を含む版）。指定すると旧の手順で測る")
     ap.add_argument("--out", help="結果の JSON の保存先")
     args = ap.parse_args(argv)
+    questions = load_questions(S2_PATH) if args.s2 else None
     if args.fake:
         from app.news import hub_link
 
-        hub_link.call = FakeNoesis()      # type: ignore[assignment]
+        hub_link.call = FakeNoesis(questions)      # type: ignore[assignment]
+        hub_link.ready = lambda state=None: True      # type: ignore[assignment]
+    if args.live_url:
+        from functools import partial
+
+        from app.news import hub_link, hub_route
+
+        token = Path(args.token_file).read_text(encoding="utf-8").strip()
+        call = partial(hub_link.call, url=args.live_url.rstrip("/"), token=token)
+        hub_route.read = lambda method, path, source=None, **kw: call(method, path, **kw)      # type: ignore[assignment]
+        hub_route.read_other_groups = lambda *a, **k: []      # type: ignore[assignment]
         hub_link.ready = lambda state=None: True      # type: ignore[assignment]
     if args.legacy:
         import importlib.util
@@ -220,7 +256,7 @@ def main(argv: list[str] | None = None) -> int:
         spec.loader.exec_module(mod)      # type: ignore[union-attr]
         result, title = evaluate_legacy(mod.news_cards), "旧 news_knowledge"
     else:
-        result, title = evaluate_new(hub_call), "新 noesis 3 本"
+        result, title = evaluate_new(hub_call, questions, args.view), "noesis 3 本（" + ("段 2: 変化と食い違い" if args.view == "all" else "段 1: 変化だけ") + "）"
     print(_format(result, title))
     if args.out:
         Path(args.out).write_text(json.dumps(result, ensure_ascii=False, indent=1), encoding="utf-8")
