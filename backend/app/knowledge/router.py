@@ -621,6 +621,37 @@ def remove_standard(ref: str, request: Request, user: User = Depends(EDIT), db=D
     return {"ok": True}
 
 
+# ---- 特許の検討項目（会社・氏名・題名・課題・解決手段・効果・請求項・要約）を後から付ける ----
+
+class PatentFieldsBody(BaseModel):
+    refs: list[str] | None = None
+    force: bool = False
+    cloud_model: str = ""       # 公開済みの公報だけクラウドの道で（例: deepseek/deepseek-v4.1-flash-1017）。空ならローカルだけ
+
+
+@router.get("/patent-fields")
+def patent_fields_plan(user: User = VIEW):
+    """特許の分野の文書のうち、項目がまだ無い・LLM の項目が未了・済みの件数（書き込まない）。"""
+    from app.knowledge import patent_meta
+
+    return _wrap(patent_meta.plan)
+
+
+@router.post("/patent-fields", status_code=201)
+async def patent_fields_apply(body: PatentFieldsBody, request: Request, user: User = Depends(EDIT), db=Depends(get_db)):
+    """既に取り込まれている特許へ項目を付ける Job。冪等（済みは飛ばす・force で作り直し）。LLM はローカル専用・1 件ずつ。"""
+    from app.jobs import service as jobs
+    from app.knowledge import patent_meta
+
+    for ref in body.refs or []:
+        await asyncio.to_thread(_wrap, documents.get_document, ref)
+    job = jobs.create("knowledge.patent_fields", "特許の検討項目の取り出し",
+                      lambda j: patent_meta.run_job(j, body.refs, body.force, body.cloud_model), owner_user_id=user.id)
+    audit.record(db, "knowledge.patent_fields", user=user, resource_type="knowledge", resource_id="patents", request=request,
+                 metadata={"job_id": job.id, "refs": len(body.refs or []), "force": body.force})
+    return {"job_id": job.id}
+
+
 # ---- 作り直し（AI の回答の区別・埋め込み・PDF の取り込み直し） ----
 
 @router.get("/rebuild")

@@ -3,6 +3,9 @@
  * サーバー側の記録では会話の API は 2 秒未満で返っていて、詰まりも無かった。携帯の「遅い」が
  * 通信（Tailscale 経由など）か、API の順番待ちか、描画かを分けるため、画面を開いてからの各段階の
  * 時間と、その間の API の時間（画面から見た往復・待ち・大きさ）を送る。1 画面を開くたびに 1 回。 */
+import { liveOff } from "./debugFlags";
+import { useLiveStats } from "./liveStats";
+
 const SKIP = /\/(diagnostics\/client|jobs\/stream|stream)(\?|$)/;
 
 export function reportClientTiming(page: string, startedAt: number, marks: Record<string, number>): void {
@@ -78,6 +81,36 @@ function measureViewport(): Record<string, number> {
   };
 }
 
+/** ライブ接続の受信件数・再接続の回数・live=off の有無を送る（2026-12-02 携帯でライブに動かない件）。
+ *  「画面は生きているのに受け取れていない」のか「設定で止めている」のかを、実機の記録で見分ける。
+ *  数が増えていく間は 30 秒ごとに 1 件。 */
+let lastLive = "";
+function sendLiveStats(): void {
+  try {
+    const st = useLiveStats.getState();
+    const now = Date.now();
+    const silence = (at: number) => (at ? Math.round((now - at) / 1000) : -1);
+    const marks = {
+      live_off: liveOff() ? 1 : 0,
+      metrics_msgs: st.metricsMessages, metrics_reconnects: st.metricsReconnects, metrics_silence_s: silence(st.metricsLastAt),
+      jobs_msgs: st.jobsMessages, jobs_reconnects: st.jobsReconnects, jobs_silence_s: silence(st.jobsLastAt),
+      since_load_s: Math.round(performance.now() / 1000),
+    };
+    const key = JSON.stringify({ ...marks, since_load_s: 0, metrics_silence_s: 0, jobs_silence_s: 0 });
+    if (key === lastLive) return;
+    lastLive = key;
+    const standalone = (navigator as unknown as { standalone?: boolean }).standalone === true
+      || window.matchMedia("(display-mode: standalone)").matches;
+    void fetch("/api/v1/diagnostics/client", {
+      method: "POST", credentials: "same-origin", keepalive: true,
+      headers: { "Content-Type": "application/json", "X-Requested-With": "ControlDeck" },
+      body: JSON.stringify({ page: "live", marks, api: [], standalone, connection: location.pathname.split("/")[1]?.slice(0, 20) || "home" }),
+    }).catch(() => undefined);
+  } catch {
+    // 計測の失敗で画面を止めない
+  }
+}
+
 export function startViewportDiagnostics(): void {
   const send = () => {
     try {
@@ -107,5 +140,5 @@ export function startViewportDiagnostics(): void {
   // 画面を切り替えたとき（入力欄の位置が変わる）にも送る
   window.addEventListener("popstate", schedule);
   window.setTimeout(send, 2500);
-  window.setInterval(() => { if (document.visibilityState === "visible") send(); }, 30_000);
+  window.setInterval(() => { if (document.visibilityState === "visible") { send(); sendLiveStats(); } }, 30_000);
 }

@@ -20,12 +20,14 @@ endpoint は def で threadpool へ任せる（tmux の subprocess で event loo
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import json
 import logging
 import re
 
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
@@ -615,10 +617,36 @@ def _team_audit(db, user, request, action: str, team_id: str, **meta) -> None:
                  resource_id=team_id, request=request, metadata=meta or None)
 
 
+# 一覧の要約（?summary=true）に残す項目。携帯で 15 秒ごとに取り直す画面（Commander の
+# 引き継ぎの印）は、チームの id・名前・各タスクの担当と止まった理由だけを使う。全文（報告・
+# 実行の記録・検査など）は 240KB 超になり、回線の細い端末では更新が遅れて見える。
+_TEAM_SUMMARY_KEYS = ("id", "name", "created_at", "status")
+_TASK_SUMMARY_KEYS = ("id", "title", "status", "assignee", "assignee_state", "blocked_reason", "report_ready")
+
+
+def _teams_summary(rows: list[dict]) -> list[dict]:
+    return [
+        {**{k: t[k] for k in _TEAM_SUMMARY_KEYS if k in t},
+         "tasks": [{k: x[k] for k in _TASK_SUMMARY_KEYS if k in x} for x in t.get("tasks", [])]}
+        for t in rows
+    ]
+
+
 @router.get("/teams")
-def list_teams(user: User = Depends(require_permission("terminal.use"))):
+async def list_teams(
+    request: Request, summary: bool = False,
+    user: User = Depends(require_permission("terminal.use")),
+):
+    """チーム一覧。ETag を付け、変わっていなければ 304 で本文を返さない（携帯の定期の取り直し用）。"""
     del user
-    return {"teams": teams.list_teams()}
+    rows = await asyncio.to_thread(teams.list_teams)
+    body = {"teams": _teams_summary(rows) if summary else rows}
+    raw = json.dumps(body, ensure_ascii=False, sort_keys=True, default=str).encode()
+    etag = '"' + hashlib.sha1(raw).hexdigest() + '"'
+    headers = {"ETag": etag, "Cache-Control": "no-cache"}
+    if request.headers.get("if-none-match") == etag:
+        return Response(status_code=304, headers=headers)
+    return Response(raw, media_type="application/json", headers=headers)
 
 
 @router.post("/teams", status_code=201)

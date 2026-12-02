@@ -20,7 +20,7 @@ from app.addons.ops_tools import (  # noqa: F401 — *_TOOL は route_map / rout
 )
 from app.audit import service as audit
 from app.database import get_db
-from app.knowledge import noesis_tools
+from app.knowledge import noesis_tools, patent_tools
 from app.models import User
 from app.project_lab import service as project_lab
 from app.security.deps import user_permissions
@@ -516,6 +516,29 @@ async def _run_knowledge(arguments: dict[str, Any]) -> dict:
         out["noesis"] = others
     out["noesis_status"] = cross["noesis"]["reason"] or "ok"
     return out
+
+
+PATENT_GET_TOOL, PATENT_SEARCH_TOOL = patent_tools.MCP_GET, patent_tools.MCP_SEARCH      # 名前の本体は knowledge/patent_tools
+PATENT_TOOLS = (PATENT_GET_TOOL, PATENT_SEARCH_TOOL)
+
+
+async def _run_patent_tool(name: str, arguments: dict[str, Any], user: User, db: Session, request: Request) -> dict:
+    """特許の道具（番号で取る・語で探す）。MCP の相手は cloud とみなす。語で探すのは approved=true（利用者の承認を得た印）が要る。
+    外へ出した検索語は長さと承認の有無だけ監査に残す（語は残さない）。エラーは例外にせず is_error で返す（橋が握りつぶすため）。"""
+    allowed = {"number"} if name == patent_tools.MCP_GET else {"query", "approved"}
+    if not set(arguments) <= allowed or (name == patent_tools.MCP_GET and not isinstance(arguments.get("number"), str)) or (
+            name == patent_tools.MCP_SEARCH and not isinstance(arguments.get("query"), str)):
+        return {"is_error": True, "error": "引数が違います", "fix": f"{sorted(allowed)} だけを渡してください"}
+    if name == patent_tools.MCP_GET:
+        text, record = await patent_tools.get(arguments["number"], consumer="cloud")
+    else:
+        text, record = await patent_tools.search(arguments["query"], approved=arguments.get("approved") is True, consumer="cloud")
+        audit.record(db, "patent.search_tool", user=user, resource_type="patent_search", resource_id="*", request=request,
+                     result="denied" if record.get("error") in ("blocked", "confidential") else "success",
+                     metadata={"query_chars": record.get("query_chars"), "approved": record.get("approved"), "error": record.get("error")})
+    if record.get("error") in ("approval_required", "blocked", "confidential", "bad_number", "empty"):
+        return {"is_error": True, "error": text, "fix": "利用者の承認・語の言い換えなど、文のとおりに直して呼び直す"}
+    return {"text": text, "count": record.get("count", 0)}
 
 
 SKILL_LIST_TOOL = "control_deck.skill_list"
@@ -1281,6 +1304,7 @@ async def list_tools(
     if "workflows.run" in permissions:
         tools.append(_knowledge_tool())
         tools.extend(_noesis_tool_definitions())
+        tools.extend(patent_tools.mcp_tool_definitions())
     if skill_serve.has_any("mcp"):
         tools.extend(_skill_tools())
     tools.extend(t for t in _lab_tools(permissions) if not (readonly_worker and t["name"] in _WORKER_WRITE_TOOLS))
@@ -1380,6 +1404,10 @@ async def call_tool(
         if "workflows.run" not in permissions:
             raise HTTPException(status_code=404, detail="knowledge toolが見つかりません")
         return await _run_knowledge(body.arguments)
+    if body.name in PATENT_TOOLS:
+        if "workflows.run" not in permissions:
+            raise HTTPException(status_code=404, detail="patent toolが見つかりません")
+        return await _run_patent_tool(body.name, body.arguments, user, db, request)
     if body.name in NOESIS_TOOLS:
         if "workflows.run" not in permissions:
             raise HTTPException(status_code=404, detail="noesis toolが見つかりません")
