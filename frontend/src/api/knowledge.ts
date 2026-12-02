@@ -99,7 +99,7 @@ export interface RebuildPlan { retag_ai_answers: number; reembed: number; reinge
 
 /** 文書の構造（軽い部品）: ページごとの表・図の数。取り出していなければ layout は null。 */
 export interface LayoutSummary {
-  engine: string; page_count: number;
+  engine: string; page_count: number; vlm_ok?: boolean;
   pages: { n: number; w: number; h: number; method: string; tables: number; figures: number }[];
 }
 /** 資料の一覧（分類ごとの閲覧）。backend/app/knowledge/library.py と対になる。まだ meta に無い項目は空で届く。 */
@@ -132,16 +132,20 @@ export interface LibraryQuery {
   status?: string; sort?: string; match?: string; page?: number; per_page?: number;
 }
 export interface DocumentFigure { id: string; page: number; kind: string; caption: string; axis_text: string; bbox: number[]; url: string | null }
-export interface DocumentTable { id: string; page: number; bbox: number[]; rows: unknown[][]; methods?: BlockSummary["methods"] }
+export interface DocumentTable { id: string; page: number; bbox: number[]; rows: unknown[][]; methods?: BlockSummary["methods"]; classification?: BlockClassification; not_table?: boolean }
 /** 図表 1 つ単位の読み直し（読み取りハーネス。backend/app/knowledge/reader/blocks.py）。 */
 export interface BlockVersion { id: string; method: string; at: number; score: number | null; reason?: string; scores?: Record<string, number | null> }
 export interface BlockSummary {
-  block_id: string; kind: "table" | "graph"; current: string | null; flagged: string[];
+  block_id: string; kind: "table" | "graph" | "page"; current: string | null; flagged: string[];
   methods: { chosen?: string | null; reason?: string; score?: number; confirmed?: boolean; methods?: Record<string, { score: number | null; seconds: number; reason: string }> };
   versions: BlockVersion[];
 }
-export interface BlockShape { rows?: unknown[][]; curves?: { name: string; markdown: string }[]; title?: string; method?: string; score?: number; unconfirmed?: number | boolean }
-export interface BlockPreview extends BlockSummary { page: number; shown: BlockShape | null; original_rows: unknown[][] | null; candidate: BlockShape | null }
+export interface BlockClassification { kind: string; reason: string; by?: string }
+export interface BlockShape {
+  rows?: unknown[][]; curves?: { name: string; markdown: string }[] | null; title?: string; method?: string; score?: number; unconfirmed?: number | boolean;
+  classification?: BlockClassification; tables?: unknown[][][] | null; description?: string | null;
+}
+export interface BlockPreview extends BlockSummary { classification?: BlockClassification | null; not_table?: boolean; page: number; shown: BlockShape | null; original_rows: unknown[][] | null; candidate: BlockShape | null }
 export interface DocumentGraph { id: string; page: number; title: string; method: string; score: number; unconfirmed: boolean; warnings: string[]; curves: { name: string; points: number; markdown: string }[] }
 export interface RebuiltPage { page: number; mode: "layout" | "flow"; html: string; css: string }
 const blockBase = (ref: string, id: string) => `/knowledge/documents/${encodeURIComponent(ref)}/blocks/${encodeURIComponent(id)}`;

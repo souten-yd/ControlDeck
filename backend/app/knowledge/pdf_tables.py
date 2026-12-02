@@ -42,7 +42,9 @@ UNCONFIRMED = "（未確認）"
 
 TABLE_PROMPT = (
     "これは技術文書（規格・技術資料）の画像です。画像にある表を、行・列・見出しのとおりに JSON だけで返してください。"
-    "説明や前置きは書かないこと。見出しの行も rows の先頭に必ず入れ、すべての行を同じ列数にする（空のセルも空文字で入れて列を詰めない）。形式: {\"title\": \"表の題名（無ければ空）\", \"header_rows\": 見出しの行数, "
+    "説明や前置きは書かないこと。まず画像に何が写っているかを \"kind\"（graph・table・graph_with_table・diagram・photo・text のどれか）と \"reason\"（理由 1 文）で返す。"
+    "罫線で囲んだ箱が並ぶだけの流れ図・構成図、グラフの枠や目盛りの罫線は table ではなく diagram／graph とし、その場合 rows は空にする（表として読まない）。"
+    "グラフの中に表（凡例の表・数値の表）があるときは graph_with_table として、その表だけを rows に入れる。見出しの行も rows の先頭に必ず入れ、すべての行を同じ列数にする（空のセルも空文字で入れて列を詰めない）。形式: {\"kind\": \"table\", \"reason\": \"理由\", \"title\": \"表の題名（無ければ空）\", \"header_rows\": 見出しの行数, "
     "\"rows\": [[\"セル\", ...], ...]}。結合セルは同じ値を繰り返さず、左上のセルにだけ書き他は空文字にする。"
     "読めない値は空文字にし、画像に無い数値や語を作らないこと。表が複数あれば {\"tables\": [上の形式, ...]} とする。表が無ければ {\"rows\": []}。")
 
@@ -274,7 +276,7 @@ def parse_tables(answer: str) -> list[dict]:
 
 
 async def read_table(pdf_path: Path, page: int, bbox: list[float] | None, page_text: str, job=None,
-                     orig_rows: list[list[str]] | None = None) -> list[dict] | None:
+                     orig_rows: list[list[str]] | None = None, note: dict | None = None) -> list[dict] | None:
     """範囲を画像にして VLM で読み、検証した表（複数のことがある）を返す。VLM が答えたが表が無ければ []、VLM が使えなければ None。"""
     import asyncio
 
@@ -282,6 +284,13 @@ async def read_table(pdf_path: Path, page: int, bbox: list[float] | None, page_t
     answer, model = await pdf_ingest.vlm_ask(TABLE_PROMPT, png, job, max_tokens=4096)
     if not answer:
         return None
+    from app.knowledge.reader import classify
+
+    cls = classify.parse_classification(answer)
+    if note is not None and cls:
+        note["classification"] = cls              # 読んだ VLM が付けた分類（block.classification へ）
+    if cls and cls["kind"] in classify.NOT_TABLE:
+        return []                                  # 表ではない（流れ図・グラフ・写真・文章）。表として扱わない
     out = []
     for t in parse_tables(answer):
         bad = verify_cells(t["rows"], page_text)
@@ -299,8 +308,8 @@ def _targets(entry: dict, text: str) -> tuple[list[tuple[dict | None, list[float
     out: list[tuple[dict | None, list[float] | None]] = []
     skipped = {"figure": 0}
     for b in entry["blocks"]:
-        if b["t"] != "table" or b.get("vlm_only"):
-            continue
+        if b["t"] != "table" or b.get("vlm_only") or b.get("not_table"):
+            continue                      # 表でないと分類されたもの（グラフの罫線・流れ図の箱）は表として読み直さない
         issues = quality_issues(b["rows"], b.get("cell_lines", 0))
         if not issues:
             continue
@@ -322,10 +331,11 @@ async def refine_pages(pdf_path: Path, pages: list[dict], texts: dict[int, str],
     読み方は reader.tables の方法（layout・text_grid・vlm）から、点数（正解が無くても測れる基準）で選ぶ。VLM は他の方法が基準に届かないときだけ
     （vlm_ok が False＝画像を渡せない文書は文字の座標の方法だけ）。budget: 残りの VLM への問い合わせの数。
     戻り値は集計 {"asked", "tables", "pages", "cells", "unconfirmed", "model", "skipped", "same", "figure", "scan_pages", "warnings", "rules", "grid"}。"""
-    from app.knowledge.reader import tables as reader_tables
+    from app.knowledge.reader import classify, tables as reader_tables
 
     stat = {"tables": 0, "pages": [], "cells": 0, "unconfirmed": 0, "model": "", "skipped": 0, "unavailable": False,
             "asked": 0, "same": 0, "figure": 0, "scan_pages": 0, "warnings": 0, "rules": RULES_VERSION, "grid": 0}
+    stat["rescued"] = reader_tables.rescue_inner_tables(pdf_path, pages, texts)       # グラフの罫線と見たものの中の数値の表を取り戻す
     for entry in pages:
         n = entry["n"]
         text = texts.get(n, "")
@@ -335,11 +345,15 @@ async def refine_pages(pdf_path: Path, pages: list[dict], texts: dict[int, str],
             vlm_left = vlm_ok and stat["asked"] < budget
 
             async def read_vlm(block=block, bbox=bbox, n=n, text=text):
-                got_ = await read_table(pdf_path, n, bbox, text, job, orig_rows=block["rows"] if block is not None else None)
+                note: dict = {}
+                got_ = await read_table(pdf_path, n, bbox, text, job, orig_rows=block["rows"] if block is not None else None, note=note)
                 if got_ is None:
                     stat["unavailable"] = True
                 else:
                     stat["asked"] += 1
+                    if note.get("classification") and block is not None:
+                        classify.mark(block, note["classification"])        # VLM の分類（表でなければ not_table）
+                        stat["misread"] = stat.get("misread", 0) + int(block.get("not_table", False))
                 return got_
 
             sel = None

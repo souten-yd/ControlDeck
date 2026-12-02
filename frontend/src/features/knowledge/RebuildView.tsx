@@ -99,7 +99,7 @@ export function RebuildView({ docRef, hasOriginal, showInfo = true, zoomable = f
           )}
         </div>
       </div>
-      {can("workflows.edit") && <BlockTools docRef={docRef} page={page} expert={showInfo} />}
+      {can("workflows.edit") && <BlockTools docRef={docRef} page={page} expert={showInfo} vlmOk={Boolean(summary.vlm_ok)} />}
       {full && (
         <div role="dialog" aria-label="元のページの拡大" className="fixed inset-0 z-[80] overflow-auto bg-black/85 p-3" onClick={() => setFull(false)}>
           <img src={knowledgeApi.originalPageUrl(docRef, page)} alt={`元の PDF の p.${page}（拡大）`} className="mx-auto min-w-full max-w-none rounded bg-white md:min-w-0 md:max-w-5xl" />

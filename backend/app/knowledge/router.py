@@ -141,7 +141,13 @@ def get_asset(sha256: str, user: User = VIEW):
 @router.get("/documents/{ref}/layout")
 def get_layout(ref: str, user: User = VIEW):
     """文書の構造（ページ・表・図の数）。取り出していなければ null。"""
-    return {"layout": _wrap(docview.summary, ref)}
+    layout = _wrap(docview.summary, ref)
+    if layout is not None:
+        from app.knowledge import pdf_tables
+
+        # 👁️（VLM で読む）を出してよいか。判定は入口の方針（meta.policy）を読むだけ（pdf_tables.vlm_permitted_doc）
+        layout["vlm_ok"] = pdf_tables.vlm_permitted_doc(_wrap(documents.get_document, ref))
+    return {"layout": layout}
 
 
 @router.post("/documents/{ref}/layout", status_code=201)
