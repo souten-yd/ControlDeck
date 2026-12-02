@@ -11,6 +11,7 @@ import {
 import { ExpertBadge, SettingRow, SettingRows, SettingsCard, SwitchRow, settingsHintClass, settingsInputClass, settingsSelectClass } from "./primitives";
 
 const STATUS: Record<NodeStatus, { label: string; tone: string }> = {
+  asleep: { label: "眠っています（起こせます）", tone: "bg-sky-500/15 text-sky-700 dark:text-sky-300" },
   up: { label: "使える", tone: "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300" },
   busy: { label: "使用中（外れています）", tone: "bg-amber-500/15 text-amber-700 dark:text-amber-300" },
   down: { label: "応答なし（外れています）", tone: "bg-red-500/15 text-red-700 dark:text-red-300" },
@@ -58,6 +59,11 @@ export function InferenceNodesSettings() {
               <input id="node-url" className={settingsInputClass} value={form.base_url} onChange={(e) => set({ base_url: e.target.value })} placeholder="https://mac-mini.tailnet:8080/v1" />
             </SettingRow>
             <SettingRow label="鍵（Bearer）" htmlFor="node-key"><input id="node-key" type="password" autoComplete="off" className={settingsInputClass} value={form.api_key} onChange={(e) => set({ api_key: e.target.value })} /></SettingRow>
+            {expert && (
+              <SettingRow label="証明書のピン（sha256）" htmlFor="node-pin" hint="自己署名の https（ノードの代理）のとき、代理が表示する値。空なら CA の検証。ピンも CA の検証も無い https は手元に数えません">
+                <input id="node-pin" className={settingsInputClass} value={form.tls_fingerprint ?? ""} onChange={(e) => set({ tls_fingerprint: e.target.value })} />
+              </SettingRow>
+            )}
             <SettingRow label="種類" htmlFor="node-kind">
               <select id="node-kind" className={settingsSelectClass} value={form.kind} onChange={(e) => set({ kind: e.target.value as "linux" | "mac" })}>
                 <option value="linux">Linux</option><option value="mac">Mac</option>
@@ -127,7 +133,7 @@ function NodeRow({ node, expert, onChanged }: { node: InferenceNode; expert: boo
       {expert && !isLocal && (
         <div className="mt-2 space-y-1 border-t border-zinc-100 pt-2 text-xs text-zinc-500 dark:border-zinc-800">
           <p className="break-all font-mono">{node.base_url}</p>
-          <p>区分: {TRUST[node.effective_trust]}{node.trust_reason ? `（${node.trust_reason}）` : ""}・鍵 {node.has_key ? "あり" : "なし"}・通信 {node.secure_transport ? "暗号化" : "平文"}
+          <p>区分: {TRUST[node.effective_trust]}{node.trust_reason ? `（${node.trust_reason}）` : ""}・鍵 {node.has_key ? "あり" : "なし"}・通信 {node.secure_transport ? (node.tls_pinned ? "暗号化（ピン留め）" : "暗号化") : "暗号化なし"}
             ・遅延 {node.latency_ms ?? "-"} ms{node.on_demand ? "・使えるときだけ" : ""}</p>
           {node.loaded && <p>読み込み済み: {node.loaded.join(", ") || "なし"}{node.switching ? "（切り替え中）" : ""}</p>}
           <SwitchRow label="自分の機械として使う（守る資料も扱う）" checked={node.trust === "home_lan"} onChange={(v) => trust.mutate(v)} ariaLabel={`${node.name} を自分の機械にする`}

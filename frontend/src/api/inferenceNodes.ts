@@ -1,6 +1,6 @@
 import { api } from "./client";
 
-export type NodeStatus = "up" | "busy" | "down" | "cooldown" | "unknown" | "disabled";
+export type NodeStatus = "asleep" | "up" | "busy" | "down" | "cooldown" | "unknown" | "disabled";
 export type NodeTrust = "local" | "home_lan" | "external";
 
 /** 推論ノード（登録した別の機械）。鍵の値は返ってこない（has_key だけ）。 */
@@ -16,6 +16,9 @@ export interface InferenceNode {
   trust_confirmed_at?: string;
   trust_confirmed_by?: string;
   has_key: boolean;
+  /** 証明書のピン留め（sha256）。自己署名の代理用。空なら CA の検証。 */
+  tls_fingerprint?: string;
+  tls_pinned?: boolean;
   tunnel?: string;
   secure_transport?: boolean;
   models: string[];
@@ -32,6 +35,8 @@ export interface InferenceNode {
   p95_ms?: number | null;
   loaded?: string[] | null;
   switching?: boolean;
+  /** 電源の情報（将来の Wake-on-LAN・サスペンド用。いまは持つだけ）。この機械は can_suspend=false 固定。 */
+  power: { wake: "none" | "wol"; mac_address: string; broadcast: string; wake_timeout_s: number; can_suspend: boolean; idle_suspend_min: number };
 }
 
 export interface InferenceNodesState {
@@ -50,6 +55,7 @@ export interface NodeCreateBody {
   trust_ack: boolean;
   on_demand: boolean;
   slots: number;
+  tls_fingerprint?: string;
 }
 
 export const nodesKey = ["inference-nodes"];

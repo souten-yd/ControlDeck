@@ -108,6 +108,12 @@ def _record(**fields: Any) -> None:
     _decisions.append({"at": time.strftime("%Y-%m-%dT%H:%M:%S"), **fields})
 
 
+async def wake_asleep(model: str, asleep: list[dict]) -> bool:
+    """将来の差し込み口: そのモデルを持つノードが asleep（応答なし・起こせる）しか無いとき、Wake-on-LAN で起こして
+    power.wake_timeout_s まで待ってから振る。起きたら True。いまは何もしない（電源の情報を持つだけ。起こす処理は別の段）。"""
+    return False
+
+
 def decisions() -> list[dict]:
     return list(_decisions)[-20:]
 
@@ -205,7 +211,7 @@ async def _relay(node: dict, payload: dict):
     st = nodes.state(node["id"])
     started = time.monotonic()
     timeout = httpx.Timeout(None if payload.get("stream") else 600, connect=10)
-    client = nodes.http_client(base, timeout=timeout)
+    client = nodes.http_client(node, base, timeout=timeout)
     st.inflight += 1
     handed_over = False
     try:
@@ -213,7 +219,7 @@ async def _relay(node: dict, payload: dict):
             try:
                 response = await client.post(url, json=payload, headers=headers)
             except httpx.HTTPError as exc:
-                nodes.report_failure(node, exc.__class__.__name__)
+                nodes.note_connect_error(node, exc)
                 raise _Retry from exc
             body = _json_or_none(response.content)
             reason = nodes.is_busy_error(response.status_code, body, response.headers)
@@ -230,7 +236,7 @@ async def _relay(node: dict, payload: dict):
         try:
             upstream = await client.send(client.build_request("POST", url, json=payload, headers=headers), stream=True)
         except httpx.HTTPError as exc:
-            nodes.report_failure(node, exc.__class__.__name__)
+            nodes.note_connect_error(node, exc)
             raise _Retry from exc
         if upstream.status_code >= 400:
             content = await upstream.aread()

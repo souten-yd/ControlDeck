@@ -26,7 +26,7 @@ from tests.conftest import CSRF_HEADERS
 class Mock:
     """模擬のノード。振る舞いは属性で切り替える（モデル・busy・中断・落ちる・遅い・読み込み済み）。"""
 
-    def __init__(self, models=("mock-m",), loaded=None):
+    def __init__(self, models=("mock-m",), loaded=None, tls_cert=None):
         self.models = list(models)
         self.loaded = loaded
         self.busy = False
@@ -90,7 +90,15 @@ class Mock:
 
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
         self.port = self.server.server_address[1]
-        self.url = f"http://127.0.0.1:{self.port}"
+        scheme = "http"
+        if tls_cert:
+            import ssl as _ssl
+
+            ctx = _ssl.SSLContext(_ssl.PROTOCOL_TLS_SERVER)
+            ctx.load_cert_chain(tls_cert[0], tls_cert[1])
+            self.server.socket = ctx.wrap_socket(self.server.socket, server_side=True)
+            scheme = "https"
+        self.url = f"{scheme}://127.0.0.1:{self.port}"
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
 
     def close(self):
@@ -296,12 +304,18 @@ def test_hand_trust_conditions(mocks):
     base = {"id": "x", "base_url": "http://192.168.68.5:8080/v1", "trust": "home_lan", "key": "enc",
             "trust_confirmed_at": "2026-12-03T00:00:00"}
     assert nodes.effective_trust(base)[0] == "external"                                    # 平文 HTTP の LAN
-    assert nodes.effective_trust({**base, "base_url": "https://mac.lan:8080/v1"})[0] == "home_lan"
+    https = {**base, "base_url": "https://mac.lan:8080/v1"}
+    assert nodes.effective_trust(https)[0] == "external"                                   # ピンも CA の検証も無い https は暗号化と数えない
+    assert nodes.effective_trust({**https, "tls_fingerprint": "ab" * 32})[0] == "home_lan"   # ピン留めあり
+    nodes.state("x").ca_verified = True                                                    # CA の検証つきの接続が成功した
+    assert nodes.effective_trust(https)[0] == "home_lan"
+    nodes.state("x").ca_verified = False
     assert nodes.effective_trust({**base, "base_url": "http://100.101.102.103:8080/v1"})[0] == "home_lan"   # Tailscale
     assert nodes.effective_trust({**base, "tunnel": "wireguard"})[0] == "home_lan"
-    assert nodes.effective_trust({**base, "base_url": "https://mac.lan/v1", "key": ""})[0] == "external"      # 鍵なし
-    assert nodes.effective_trust({**base, "base_url": "https://mac.lan/v1", "trust_confirmed_at": ""})[0] == "external"
-    assert nodes.effective_trust({**base, "base_url": "https://mac.lan/v1", "trust": "external"})[0] == "external"
+    pinned = {**base, "base_url": "https://mac.lan/v1", "tls_fingerprint": "ab" * 32}
+    assert nodes.effective_trust({**pinned, "key": ""})[0] == "external"      # 鍵なし
+    assert nodes.effective_trust({**pinned, "trust_confirmed_at": ""})[0] == "external"
+    assert nodes.effective_trust({**pinned, "trust": "external"})[0] == "external"
 
 
 def test_promotion_needs_explicit_ack_and_changes_reset_it(mocks):
@@ -418,3 +432,88 @@ def test_gateway_end_to_end_routes_to_node(admin_client, mocks):
         nodes.report_failure(nodes.get("mac"), "down")
     down = admin_client.post("/api/v1/llm/v1/chat/completions", headers=conf, json={"model": "mock-m", "messages": []})
     assert down.status_code == 503
+
+
+def test_power_info_asleep_status_and_wake_hook(mocks):
+    import pytest as _pt
+
+    m = mocks()
+    with _pt.raises(nodes.NodeError):                       # wol には MAC が要る
+        nodes.create(name="x", base_url=m.url, api_key="k", power={"wake": "wol"})
+    node = nodes.create(name="pc", base_url=m.url, api_key="k", on_demand=True,
+                        power={"wake": "wol", "mac_address": "AA-BB-CC-DD-EE-FF", "can_suspend": True})
+    power = nodes.view(node)["power"]
+    assert power["mac_address"] == "aa:bb:cc:dd:ee:ff" and power["wake_timeout_s"] == 180 and power["idle_suspend_min"] == 20
+    assert nodes.local_view()["power"]["can_suspend"] is False          # この機械は眠らせない（固定）
+    m.close()
+    asyncio.run(nodes.probe(nodes.get("pc")))
+    assert nodes.view(nodes.get("pc"))["status"] == "asleep"             # 応答なし＋起こせる
+    assert [n["id"] for n in nodes.asleep_nodes("mock-m")] == ["pc"] or nodes.get("pc")["models"] == []
+    assert asyncio.run(node_router.wake_asleep("mock-m", [node])) is False   # 今は何もしない
+
+
+@pytest.fixture()
+def selfsigned(tmp_path):
+    """自己署名の証明書（ノードの代理が作るものの代わり）。(cert, key, sha256)"""
+    import datetime
+    import hashlib
+
+    from cryptography import x509
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives.asymmetric import ec
+    from cryptography.x509.oid import NameOID
+
+    key = ec.generate_private_key(ec.SECP256R1())
+    name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "node")])
+    now = datetime.datetime.now(datetime.timezone.utc)
+    cert = (x509.CertificateBuilder().subject_name(name).issuer_name(name).public_key(key.public_key())
+            .serial_number(x509.random_serial_number()).not_valid_before(now - datetime.timedelta(days=1))
+            .not_valid_after(now + datetime.timedelta(days=30)).sign(key, hashes.SHA256()))
+    cert_path, key_path = tmp_path / "c.pem", tmp_path / "k.pem"
+    cert_path.write_bytes(cert.public_bytes(serialization.Encoding.PEM))
+    key_path.write_bytes(key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()))
+    return str(cert_path), str(key_path), hashlib.sha256(cert.public_bytes(serialization.Encoding.DER)).hexdigest()
+
+
+def test_tls_pin_match_mismatch_and_unpinned_self_signed(mocks, selfsigned):
+    cert, key, fingerprint = selfsigned
+    m = mocks(tls_cert=(cert, key))
+    # ピン留めが一致 → 通信できて、手元（home_lan）として扱える（コロン・大文字の表記も受ける）
+    node = nodes.create(name="mac", base_url=m.url, api_key="k", trust="home_lan", trust_ack=True,
+                        tls_fingerprint=fingerprint.upper())
+    assert node["tls_fingerprint"] == fingerprint
+    assert asyncio.run(nodes.probe(node))["ok"] and nodes.effective_trust(nodes.get("mac"))[0] == "home_lan"
+    assert json.loads(_run(_plan(), {"model": "mock-m"}).body)["choices"]
+    # 値を変えたら昇格は取り消され、合わないピンでは接続できず「証明書が違う」が状態に残る
+    updated, changed = nodes.update("mac", {"tls_fingerprint": "00" * 32})
+    assert "trust_reset" in changed and nodes.effective_trust(updated)[0] == "external"
+    result = asyncio.run(nodes.probe(nodes.get("mac")))
+    assert not result["ok"] and result["error"] == "証明書が違う" and nodes.state("mac").last_error == "証明書が違う"
+    nodes.update("mac", {"trust": "home_lan", "trust_ack": True})
+    assert nodes.effective_trust(nodes.get("mac"))[0] == "home_lan"       # ピンがあれば（設定上は）暗号化。実際の接続は毎回照合する
+    assert nodes.view(nodes.get("mac"))["status"] in ("down", "cooldown", "unknown")
+    for _ in range(3):
+        nodes.report_failure(nodes.get("mac"), "x")
+    from fastapi import HTTPException
+
+    with pytest.raises(HTTPException):
+        _plan(confidential=True)                                            # 合わないノードへ守る資料は行かない
+
+
+def test_unpinned_self_signed_https_is_not_hand(mocks, selfsigned):
+    cert, key, _ = selfsigned
+    m = mocks(tls_cert=(cert, key))
+    node = nodes.create(name="selfsigned", base_url=m.url, api_key="k", trust="home_lan", trust_ack=True)
+    result = asyncio.run(nodes.probe(node))
+    assert not result["ok"]                                                 # CA で検証できない（検証は切らない）
+    assert nodes.effective_trust(nodes.get("selfsigned"))[0] == "external"
+    assert not nodes.is_hand_url(m.url + "/v1")
+
+
+def test_ca_verified_https_is_hand(mocks):
+    m = mocks()
+    node = nodes.create(name="ca", base_url=m.url.replace("http://", "https://"), api_key="k", trust="home_lan", trust_ack=True)
+    del node
+    assert nodes.effective_trust({**nodes.get("ca"), "base_url": "https://mac.lan/v1"})[0] == "external"
+    nodes.state("ca").ca_verified = True                                    # 健康確認が CA の検証つきで成功した状態
+    assert nodes.effective_trust({**nodes.get("ca"), "base_url": "https://mac.lan/v1"})[0] == "home_lan"

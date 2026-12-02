@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 369 ファイル、4039 テスト（目的の未記入 7 ファイル）
+- backend: 369 ファイル、4043 テスト（目的の未記入 7 ファイル）
 - E2E: 176 spec、436 テスト
 
 ## backend（backend/tests）
@@ -2308,6 +2308,10 @@
 - `test_capacity_shape`
 - `test_api_register_audit_and_no_key_leak`
 - `test_gateway_end_to_end_routes_to_node`
+- `test_power_info_asleep_status_and_wake_hook`
+- `test_tls_pin_match_mismatch_and_unpinned_self_signed`
+- `test_unpinned_self_signed_https_is_not_hand`
+- `test_ca_verified_https_is_hand`
 
 ### backend/tests/test_ingest_stage1.py
 
@@ -7212,7 +7216,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 545・試験 4475・目的の未記入 2（ラベル無しの従来の説明 168・対象を書いていない 384）
+- 試験ファイル 545・試験 4479・目的の未記入 2（ラベル無しの従来の説明 168・対象を書いていない 384）
 - 対象が消えた試験（統廃合の候補）: 9 件
 
   - `backend/tests/test_commander_teams.py`: `api:GET /commander/teams`（api の一覧に無い（消えた・改名した））

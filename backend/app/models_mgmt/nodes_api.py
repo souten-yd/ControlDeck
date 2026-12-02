@@ -33,6 +33,8 @@ class NodeCreate(BaseModel):
     on_demand: bool = False
     tunnel: str = Field(default="", max_length=20)
     id: str = Field(default="", max_length=31)
+    power: dict | None = None
+    tls_fingerprint: str | None = Field(default=None, max_length=120)
 
 
 class NodePatch(BaseModel):
@@ -48,6 +50,8 @@ class NodePatch(BaseModel):
     on_demand: bool | None = None
     tunnel: str | None = Field(default=None, max_length=20)
     enabled: bool | None = None
+    power: dict | None = None
+    tls_fingerprint: str | None = Field(default=None, max_length=120)
 
 
 class NodeSettings(BaseModel):
@@ -79,7 +83,8 @@ async def create(body: NodeCreate, request: Request, db: Session = Depends(get_d
     try:
         node = await asyncio.to_thread(nodes.create, name=body.name, base_url=body.base_url, api_key=body.api_key,
                                        kind=body.kind, trust=body.trust, trust_ack=body.trust_ack, slots=body.slots,
-                                       on_demand=body.on_demand, tunnel=body.tunnel, node_id=body.id, username=user.username)
+                                       on_demand=body.on_demand, tunnel=body.tunnel, node_id=body.id, username=user.username,
+                                       power=body.power, tls_fingerprint=body.tls_fingerprint or "")
     except nodes.NodeError as exc:
         audit.record(db, "inference_node.create", user=user, resource_type="inference_node", result="denied",
                      request=request, metadata={"base_url": body.base_url[:200], "reason": str(exc)})
@@ -104,7 +109,7 @@ async def patch(node_id: str, body: NodePatch, request: Request, db: Session = D
     audit.record(db, "inference_node.trust" if "trust" in changed else "inference_node.update", user=user,
                  resource_type="inference_node", resource_id=node_id, request=request,
                  metadata={"changed": changed, **({"trust": node["trust"]} if "trust" in changed else {})})
-    if {"base_url", "key", "enabled"} & set(changed):
+    if {"base_url", "key", "enabled", "tls_fingerprint"} & set(changed):
         await nodes.probe(node)
     return nodes.view(nodes.get(node_id) or node)
 

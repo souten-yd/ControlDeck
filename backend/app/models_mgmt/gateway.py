@@ -956,8 +956,15 @@ async def _gateway_chat(request: Request):
     from app.models_mgmt import node_router
 
     confidential = is_confidential_request(request)
-    plan = await asyncio.to_thread(node_router.plan_sync, str(payload.get("model") or ""),
-                                   node_router.intent_of(request), confidential)
+    intent = node_router.intent_of(request)
+    try:
+        plan = await asyncio.to_thread(node_router.plan_sync, str(payload.get("model") or ""), intent, confidential)
+    except HTTPException:
+        # 持っているのが asleep（起こせる）ノードだけのときの口。いまは起こさない（wake_asleep は何もしない）
+        asleep = await asyncio.to_thread(node_router.nodes.asleep_nodes, str(payload.get("model") or ""))
+        if not asleep or not await node_router.wake_asleep(str(payload.get("model") or ""), asleep):
+            raise
+        plan = await asyncio.to_thread(node_router.plan_sync, str(payload.get("model") or ""), intent, confidential)
     if plan is not None:
         node_response = await node_router.dispatch(request, payload, plan, confidential=confidential)
         if node_response is not None:
