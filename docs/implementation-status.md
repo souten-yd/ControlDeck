@@ -1,5 +1,13 @@
 # 実装状況
 
+## 2026-12-02 Google Patents の公報ページを鍵なしで取る（専用の取り出し・番号／語の取得先 gpatents）
+
+- 利用者「特許については、Web ページから取れるもので有用性を評価したい」「ControlDeck のツールを使って取れないか。取れるようにして」。評価は `~/ControlDeck-評価/2026-12-02-Webページから取れる特許情報の評価.md`。
+- 規約・robots を確かめ、自動の取得は Google Patents の `/patent/` だけ（他は規約・403 で取らない）。汎用の抽出は被引用の表（US6285999B1 で 39.7 万字の大半）に埋もれ、請求項・ファミリー・法的状態を落とした。
+- 直し: `web_collector/patent_pages.py`（構造化）・`data_api` の `google_patent`（robots 確認・10 秒間隔・404 は取り直さない）・`knowledge/sources.py` の鍵なしの `gpatents`（番号か、語なら検索エンジンの `site:` で番号を探す）。route_map `ext-web-collector`・`ext-knowledge-sources` に反映。
+- 実測（16 件）: 書誌・日付・明細書 16/16、請求項 12/16（残りは 1920 年以前）。公開日・出願日・発明者・出願人は既知の値と全件一致。クレームチャート判定（ローカル LLM）5 件で旧 3/5 → 新 5/5、検索 40 問で 33 → 36・索引 1/8。
+- 試験: `backend/tests/test_patent_pages.py`。
+
 ## 2026-12-02 箱の Python の Playwright（機能と拡張で導入・更新・削除。capture.py が箱で動く）
 
 - 利用者「Papercraft の capture.py が箱で動かない件、アドオンとして Settings で導入でき、利用できるようにして。画面確認用に入れてなかったっけ？」。答え: 画面確認 ui-verify は **Node の Playwright MCP**（`@playwright/mcp`・ホストの Chrome を `--executable-path` で使う）で、箱の `python3` からは import できない。別に Python 用を入れる必要があった。

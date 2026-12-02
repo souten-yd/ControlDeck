@@ -799,7 +799,7 @@ def enabled_paths(agent: str = "opencode", only: set[str] | None = None) -> list
 
 @_mutating
 def set_grants(skill_id: str, *, scope: list[str] | None = None, scripts: bool | None = None,
-               egress: list[str] | None = None) -> dict:
+               egress: list[str] | None = None, opencode_scripts: bool | None = None) -> dict:
     """導入済みスキルの許可の範囲（担い手・台本も渡すか）を変える。検査はやり直さない（範囲を狭める・広げるだけ）。
     台本を渡す許可は、検査の判定が不合格のものには付けられない。"""
     entry = _entry(skill_id)
@@ -815,6 +815,9 @@ def set_grants(skill_id: str, *, scope: list[str] | None = None, scripts: bool |
     if scripts and (record.get("scan") or {}).get("verdict") == "不合格":
         raise SkillError("不合格の検査結果のスキルには台本を渡せません")
     record["grants"] = {"scope": chosen, "scripts": bool(current.get("scripts")) if scripts is None else bool(scripts)}
+    # OpenCode の箱は外へ直接出られるため、台本はこの印があるときだけ渡す（既定は無し＝台本なし）
+    if (current.get("opencode_scripts") if opencode_scripts is None else opencode_scripts):
+        record["grants"]["opencode_scripts"] = True
     from app.skills import watch
 
     hosts = list(current.get("egress") or []) if egress is None else watch.clean_hosts(egress)     # 外への通信の許可（既定は何も足さない）

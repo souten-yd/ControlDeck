@@ -7,13 +7,14 @@ import { useToasts } from "../../stores";
 export const GRANT_SCOPES: [string, string][] = [["opencode", "OpenCode"], ["cli_box", "箱の CLI（Claude・Codex）"],
   ["assistant", "AI アシスタント"], ["mcp", "MCP（箱の外の CLI）"], ["workflow", "Workflow"], ["external", "外部クライアント"]];
 
-export interface Grants { scope?: string[]; scripts?: boolean; egress?: string[] }
+export interface Grants { scope?: string[]; scripts?: boolean; opencode_scripts?: boolean; egress?: string[] }
 
 export function grantsSummary(grants?: Grants): string {
   if (!grants || !grants.scope) return "OpenCode・箱の CLI・AI アシスタント／台本あり";
   const names = grants.scope.map((id) => GRANT_SCOPES.find(([k]) => k === id)?.[1] ?? id);
   const out = grants.egress?.length ? `／外へ出てよい宛先 ${grants.egress.join("・")}` : "";
-  return `${names.length ? names.join("・") : "どこにも渡さない"}／${grants.scripts ? "台本あり" : "指示文と資料だけ"}${out}`;
+  const scriptLabel = !grants.scripts ? "指示文と資料だけ" : grants.scope.includes("opencode") && !grants.opencode_scripts ? "台本あり（OpenCode は台本なし）" : "台本あり";
+  return `${names.length ? names.join("・") : "どこにも渡さない"}／${scriptLabel}${out}`;
 }
 
 export function SkillGrants({ id, grants, failed, candidates = [] }: { id: string; grants?: Grants; failed: boolean; candidates?: string[] }) {
@@ -21,6 +22,7 @@ export function SkillGrants({ id, grants, failed, candidates = [] }: { id: strin
   const show = useToasts((s) => s.show);
   const [scope, setScope] = useState<string[]>(grants?.scope ?? ["opencode", "cli_box", "assistant"]);
   const [scripts, setScripts] = useState<boolean>(grants?.scripts ?? true);
+  const [opencodeScripts, setOpencodeScripts] = useState<boolean>(grants?.opencode_scripts ?? false);
   const [egress, setEgress] = useState<string[]>(grants?.egress ?? []);
   const [egressTouched, setEgressTouched] = useState(false);
   const [manual, setManual] = useState("");
@@ -28,7 +30,7 @@ export function SkillGrants({ id, grants, failed, candidates = [] }: { id: strin
   const addManual = () => { const host = manual.trim().toLowerCase(); if (host && !egress.includes(host)) { setEgressTouched(true); setEgress([...egress, host]); } setManual(""); };
   const hosts = [...new Set([...candidates, ...egress])];
   const save = useMutation({
-    mutationFn: () => api(`/skills/${id}/grants`, { method: "POST", json: { scope, scripts, ...(egressTouched ? { egress } : {}) } }),
+    mutationFn: () => api(`/skills/${id}/grants`, { method: "POST", json: { scope, scripts, opencode_scripts: opencodeScripts, ...(egressTouched ? { egress } : {}) } }),
     onSuccess: () => { void qc.invalidateQueries({ queryKey: ["skills"] }); show("渡す範囲を保存しました（次の実行から効きます）"); },
     onError: (error: Error) => show(error.message, "error"),
   });
@@ -50,6 +52,12 @@ export function SkillGrants({ id, grants, failed, candidates = [] }: { id: strin
         <input type="checkbox" data-grants-scripts checked={scripts} disabled={failed} onChange={(e) => setScripts(e.target.checked)} />
         台本も渡す（切にすると scripts/ と実行できるファイルを除いて渡します）
       </label>
+      {scope.includes("opencode") && (
+        <label className="ml-6 flex min-h-9 items-center gap-2">
+          <input type="checkbox" data-grants-opencode-scripts checked={opencodeScripts && scripts} disabled={failed || !scripts} onChange={(e) => setOpencodeScripts(e.target.checked)} />
+          OpenCode にも台本を渡す（OpenCode の箱は外へ直接出られるため、既定では台本を除きます）
+        </label>
+      )}
       <fieldset data-grants-egress className="mt-1">
         <legend className="text-zinc-500">外への通信（既定は何も許可しない。許可した宛先は、このスキルを渡した実行の箱にだけ足されます）</legend>
         {hosts.length === 0 && <p className="mt-1 text-zinc-500">検査で見つかった宛先はありません</p>}

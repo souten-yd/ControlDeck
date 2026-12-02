@@ -11,6 +11,22 @@ import pytest
 from tests.test_addon_contract import addon_manifest
 
 
+def _silence_background_health_loop(monkeypatch, health) -> None:
+    """全体実行で session の `client`（lifespan）が起こした health_loop が、この試験と同じ module の状態
+    （_failure_counts・_next_checks）を 1 秒ごとに触る。登録の作り直しの合間に走ると、数えた失敗が
+    pop されて 3 回目が degraded のままになる（揺れの原因・台帳 #28）。loop からの poll だけを空に
+    する。試験が自分で呼ぶ poll_once は通す。"""
+    real = health.poll_once
+
+    async def guarded(client=None):
+        task = asyncio.current_task()
+        if task is not None and getattr(task.get_coro(), "__qualname__", "") == "health_loop":
+            return
+        await real(client)
+
+    monkeypatch.setattr(health, "poll_once", guarded)
+
+
 @pytest.fixture()
 def health_registry(monkeypatch, tmp_path):
     from app.addons import health, registry
@@ -19,6 +35,7 @@ def health_registry(monkeypatch, tmp_path):
     monkeypatch.setattr(registry, "data_dir", lambda: tmp_path / "data")
     registry.reset_runtime_state_for_tests()
     health.reset_for_tests()
+    _silence_background_health_loop(monkeypatch, health)
     registry.install(parse_manifest(addon_manifest()))
     registry.set_enabled("fake-addon", True)
     return registry, health
