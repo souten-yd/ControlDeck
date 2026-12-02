@@ -14,6 +14,12 @@ export function RebuildSheet({ onClose }: { onClose: () => void }) {
     onSuccess: () => { show("作り直しを始めました（Jobs で進み具合を見られます）"); onClose(); },
     onError: (e) => show(e instanceof Error ? e.message : String(e), "error"),
   });
+  const refinePlan = useQuery({ queryKey: ["knowledge-table-refine"], queryFn: knowledgeApi.tableRefinePlan, staleTime: 0 });
+  const refine = useMutation({
+    mutationFn: () => knowledgeApi.tableRefine(false),
+    onSuccess: () => { show("表の読み直しを始めました（Jobs で進み具合を見られます）"); onClose(); },
+    onError: (e) => show(e instanceof Error ? e.message : String(e), "error"),
+  });
   const rows: [string, number][] = data ? [
     ["AI の回答を推論として区別", data.retag_ai_answers],
     ["埋め込みを作り直す", data.reembed],
@@ -33,6 +39,13 @@ export function RebuildSheet({ onClose }: { onClose: () => void }) {
               </li>
             ))}
           </ul>
+          {refinePlan.data && (
+            <div className="space-y-2 rounded-xl border border-zinc-200 p-3 text-sm dark:border-zinc-800" data-testid="table-refine">
+              <p>読めない表を画像で読み直す（この PC のモデル）<span className="num ml-2 text-zinc-600 dark:text-zinc-300">{refinePlan.data.todo} 件</span></p>
+              <p className="text-xs text-zinc-500">済み {refinePlan.data.done} 件・守る資料などで読めない {refinePlan.data.blocked} 件。時間がかかります。</p>
+              <button className={`${primaryButtonClass} w-full`} disabled={refine.isPending || refinePlan.data.todo === 0} onClick={() => refine.mutate()}>表を読み直す</button>
+            </div>
+          )}
           {total === 0 ? <p className="text-sm text-zinc-500">作り直すものはありません。</p> : (
             <>
               <label className="flex items-start gap-3 text-sm">

@@ -99,7 +99,8 @@ def test_quality_rules_name_why_a_table_is_unreadable():
     assert pdf_tables.quality_issues(good) == []
     fused = [["Parameter", "Limit"], ["Steady state voltage 28.0 27.0 29.0 30.5 26.0 25.0", "1 2 3 4"], ["x", "y"]]
     assert "merged_cells" in pdf_tables.quality_issues(fused)                  # 704F p.20 型
-    assert "merged_cells" in pdf_tables.quality_issues(good, cell_lines=5)
+    assert "merged_cells" in pdf_tables.quality_issues(good, cell_lines=7)     # 行数 3 に対して 8 行のセル
+    assert "merged_cells" not in pdf_tables.quality_issues(good, cell_lines=5)  # 4〜6 行のセルは読めている表にもある（評価 12/02）
     ragged = [["a", "b", "c", "d"], ["a", "", "", ""], ["a", "b", "c", "d"], ["a", "", "", ""], ["a", "", "", ""]]
     assert "ragged" in pdf_tables.quality_issues(ragged)
     sparse = [["a", "", "", "", ""]] + [["", "", "", "", ""], ["", "x", "", "", ""]] * 2
@@ -217,3 +218,157 @@ def test_chunked_layout_keeps_ids_unique_and_every_page(tmp_path, monkeypatch, n
     assert len(ids) == len(set(ids)) == 2 and [t["page"] for t in docview.tables(ref)] == [3, 6]
     assert docview.summary(ref)["page_count"] == 8
     assert not (data_dir() / "tmp" / "pdf-ingest").exists() or not list((data_dir() / "tmp" / "pdf-ingest").iterdir())
+
+
+# ---- 2026-12-02 規則の直し（実物の公開規格 11 文書・30 表の評価: ~/ControlDeck-評価/2026-12-02-実物の規格の表をVLMで読む評価.md） ----
+
+def test_figures_and_graphs_are_not_read_as_tables():
+    box = [["", "Element 2:", "", "", "", "Element 6: Verify"], ["", "Identify and", "", "", "", ""], ["", "Document Hazards", "", "", "", ""]]
+    assert pdf_tables.figure_like(box)                                          # 882E の流れ図の箱
+    axis = [["80 70 60 )V µB d( 50 le veL 40 30 20 10", "", "x"], ["a", "b", "c"]]
+    assert pdf_tables.figure_like(axis)                                         # 461G のグラフの軸の文字
+    labels = [["", "Preferred", "Optional"], ["UII 1", "", ""], ["UII 2", "", ""], ["Non-UID", "Serialized item", ""]]
+    assert "empty_column" in pdf_tables.quality_issues(labels) and not pdf_tables.figure_like(labels)    # 130N p.62 型（ラベル見本の画像）
+    real = [["Level", "Voltage", "Time"], ["L1", "3.3 V", "10 s"], ["L2", "5.0 V", "20 s"]]
+    assert not pdf_tables.figure_like(real)
+
+
+def test_caption_needs_a_title_at_line_start_and_not_a_prose_mention():
+    assert pdf_tables.caption_without_table("Table 5. Dwell times\nfoo", [])
+    assert pdf_tables.caption_without_table("TABLE III - Limits of x\nfoo", [])
+    assert pdf_tables.caption_without_table("表 2 試験の条件\n", [])
+    assert not pdf_tables.caption_without_table("As Table 5 shows, the limit is 3 V.", [])
+    assert not pdf_tables.caption_without_table("Table 5 shows the dwell times in seconds.", [])   # 本文中の言及（882E・130N で誤判定）
+
+
+def test_verify_cells_treats_superscripts_and_micro_sign_as_plain_characters():
+    page = "Event Probability 2.5 x 10-7 per flight\nLimit 77 dBµA"
+    rows = [["a", "b"], ["2.5 x 10⁻⁷ per flight", "77 dBμA"], ["Limit", "1 x 10⁶"]]
+    assert pdf_tables.verify_cells(rows, page) == [[2, 1]]                      # 10⁶ だけがページに無い（10-7 の上付きは一致）
+
+
+def test_vlm_table_same_as_the_original_keeps_the_original():
+    orig = [["Level", "Voltage"], ["L1", "3.3 V"], ["L2", "5.0 V"]]
+    assert pdf_tables.same_as_original(orig, [["Level", "Voltage"], ["L1", "3.3 V"], ["L2", "5.0 V"]])
+    assert not pdf_tables.same_as_original(orig, [["Level", "Voltage"], ["L1", "3.3 V"], ["L2", "5.0 V"], ["L3", "12.0 V"], ["L4", "9.0 V"]])
+    fused = [["Steady state characteristics", "Limits"], ["Steady state voltage Voltage unbalance", "108.0 to 118.0 Volts 3.0 Volts"]]
+    split = [["Steady state characteristics", "Limits"], ["Steady state voltage", "108.0 to 118.0 Volts"], ["Voltage unbalance", "3.0 Volts"]]
+    assert not pdf_tables.same_as_original(fused, split)                          # 語は全部元にあるが 1 セルに行がまとまっている（704F p.20 型）
+    sup = [["Rate"], ["1 x 10-7"]]
+    assert not pdf_tables.same_as_original(sup, [["Rate"], ["1 x 10⁻⁷"]])        # 元が落とした上付きを VLM が持つ（25.1309 p.65 型）
+
+
+def test_header_row_missing_and_ragged_rows_are_warned():
+    orig = [["MCS No.", "Combined Probability", "Basic Event"], ["1", "1.0", "A001"]]
+    assert "header_missing" in pdf_tables.table_warnings(orig, [["1", "1.0", "A001"], ["2", "2.0", "A002"]])
+    assert "header_missing" not in pdf_tables.table_warnings(orig, [["MCS No.", "Combined Probability", "Basic Event"], ["1", "1.0", "A001"]])
+    assert "ragged_rows" in pdf_tables.table_warnings(None, [["a", "b", "c"], ["1", "2"]])
+    assert pdf_tables.table_warnings(None, [["a", "b"], ["1", "2"]]) == []
+    assert "列数" in pdf_tables.TABLE_PROMPT and "見出しの行も" in pdf_tables.TABLE_PROMPT
+
+
+def test_a_scan_only_page_is_sent_whole_and_nothing_is_added_when_it_has_no_table(tmp_path, monkeypatch):
+    path = tmp_path / "scan.pdf"
+    path.write_bytes(_pdf([_plain(1), _plain(2)]))
+    sizes = []
+
+    async def vlm(prompt, png, job=None, *, max_tokens=2048):
+        sizes.append(len(png))
+        if len(sizes) == 1:
+            return json.dumps({"title": "Table 1", "rows": [["Item", "Value"], ["Speed", "12 kn"]]}), "vlm-test"
+        return json.dumps({"rows": []}), "vlm-test"
+
+    monkeypatch.setattr(pdf_ingest, "vlm_ask", vlm)
+    pages = [{"n": n, "w": 612.0, "h": 792.0, "method": "ocr", "blocks": []} for n in (1, 2)]
+    stat = asyncio.run(pdf_tables.refine_pages(path, pages, {1: "Speed 12 kn", 2: "ocr noise"}, budget=10))
+    assert stat["asked"] == 2 and stat["tables"] == 1 and stat["scan_pages"] == 1 and stat["rules"] == pdf_tables.RULES_VERSION
+    assert pages[0]["blocks"][0]["vlm_only"] and pages[0]["blocks"][0]["vlm"]["rows"][1] == ["Speed", "12 kn"]
+    assert pages[1]["blocks"] == []                                             # 表が無ければ何もしない
+    # 文字のページ（method=text）で表も見出しも無ければ読まない
+    quiet = [{"n": 1, "w": 612.0, "h": 792.0, "method": "text", "blocks": []}]
+    assert asyncio.run(pdf_tables.refine_pages(path, quiet, {1: "plain"}, budget=10))["asked"] == 0
+    # 予算は問い合わせの数で数える（答えが空でも使う）
+    again = [{"n": n, "w": 612.0, "h": 792.0, "method": "ocr", "blocks": []} for n in (1, 2)]
+    sizes.clear()
+    stat = asyncio.run(pdf_tables.refine_pages(path, again, {1: "a", 2: "b"}, budget=1))
+    assert stat["asked"] == 1 and stat["skipped"] == 1
+
+
+def test_default_budget_covers_the_real_810h_workload():
+    assert pdf_tables.DEFAULT_BUDGET >= 300
+    assert ingest.pdf_tables.DEFAULT_BUDGET == pdf_tables.DEFAULT_BUDGET
+
+
+def _gov_standard_doc(**over):
+    meta = {"policy": {"v": 1, "protected": False, "store_fulltext": True, "sensitivity": "public", "ai_use": "allowed"},
+            "license_input": {"instrument": "us_gov_public"},
+            "license": {"instrument": "us_gov_public", "ai_use": "allowed", "storage": "shared_server", "publisher": "faa"}}
+    return {"shard": "standards", "collection": "standards", "ai_use": "allowed", "sensitivity": "public", **over, "meta": {**meta, **over.get("meta", {})}}
+
+
+def test_only_public_us_gov_standards_are_the_exception_for_registered_documents():
+    assert pdf_tables.vlm_permitted_doc(_gov_standard_doc())
+    # 購入した規格（ISO・ASTM など）・local_only・方針なし・守る方針は渡さない
+    assert not pdf_tables.vlm_permitted_doc(_gov_standard_doc(meta={"license_input": {"instrument": "purchased"}, "license": {"instrument": "purchased", "ai_use": "prohibited", "storage": "shared_server", "publisher": "iso"}}))
+    assert not pdf_tables.vlm_permitted_doc(_gov_standard_doc(ai_use="local_only"))
+    assert not pdf_tables.vlm_permitted_doc(_gov_standard_doc(meta={"policy": {"v": 1, "protected": True, "store_fulltext": True}}))
+    no_policy = _gov_standard_doc()
+    no_policy["meta"] = {k: v for k, v in no_policy["meta"].items() if k != "policy"}
+    assert not pdf_tables.vlm_permitted_doc(no_policy)
+    assert not pdf_tables.vlm_permitted_doc({"shard": "patents", "collection": "x", "ai_use": "allowed", "sensitivity": "confidential",
+                                             "meta": {"policy": {"protected": True, "store_fulltext": True}}})
+
+
+class _Job:
+    status = "running"
+
+    def set_progress(self, *a, **k):
+        pass
+
+
+def test_refine_job_is_idempotent_and_never_sends_blocked_documents(tmp_path, monkeypatch, no_embed):
+    from app.knowledge import table_refine
+
+    asked = []
+
+    async def vlm(prompt, png, job=None, *, max_tokens=2048):
+        asked.append(1)
+        rows = [["Parameter", "Limit"], ["V 28.0", "1"], ["Ripple", "2.0 V"]]
+        return json.dumps({"title": "Table 5", "rows": rows}), "vlm-test"
+
+    monkeypatch.setattr(pdf_ingest, "vlm_ask", vlm)
+    store.create_collection("docs")
+    ok = tmp_path / "ok.pdf"
+    ok.write_bytes(_pdf([_fused_page()]))
+    local = tmp_path / "local.pdf"
+    local.write_bytes(_pdf([_fused_page(), _plain(2)]))
+    asyncio.run(ingest.ingest_pdf("docs", ok, title="Ok", describe_figures=False))
+    asyncio.run(ingest.ingest_pdf("docs", local, title="Local", describe_figures=False, ai_use="local_only"))
+    first = len(asked)
+    assert first == 1                                                           # 取り込みで 1 回（local_only は渡さない）
+    plan = table_refine.plan()
+    assert plan["done"] == 1 and plan["blocked"] == 1 and plan["todo"] == 0     # 今の規則で読み済みは飛ばす
+    out = asyncio.run(table_refine.run_job(_Job()))
+    assert out["total"] == 0 and len(asked) == first
+    # 古い規則の版で読んだ文書は対象になり、読み直しで版が付く。local_only は force でも渡さない
+    shard, doc_id = "general", next(int(r.split(":")[1]) for r in table_refine.targets()["done"])
+
+    def old(meta):
+        meta["pdf"]["layout"]["vlm_tables"]["rules"] = 1
+        return meta
+
+    store.update_meta(shard, doc_id, old)
+    assert table_refine.plan()["todo"] == 1
+    out = asyncio.run(table_refine.run_job(_Job()))
+    assert out["done"] == 1 and len(asked) == first + 1
+    assert table_refine.plan()["todo"] == 0
+    out = asyncio.run(table_refine.run_job(_Job(), force=True))
+    assert out["total"] == 1 and len(asked) == first + 2                        # blocked は force でも対象にならない
+    blocked_ref = table_refine.targets(True)["blocked"][0]
+    out = asyncio.run(table_refine.run_job(_Job(), [blocked_ref], force=True))
+    assert out["blocked"] == 1 and len(asked) == first + 2
+
+
+def test_table_refine_api_needs_settings_manage_and_reports_counts(admin_client):
+    r = admin_client.get("/api/v1/knowledge/tables/refine")
+    assert r.status_code == 200 and set(r.json()) >= {"todo", "done", "blocked", "not_pdf", "rules"}
