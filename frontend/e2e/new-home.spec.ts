@@ -89,6 +89,12 @@ for (const [w, h] of SIZES) for (const scheme of ["light", "dark"] as const) for
     await expect(page.getByTestId("home-system").getByTestId("home-month-cost")).toContainText("1,120");   // 今月の電気代は既定で出す（2026-12-01 利用者「月の累計費用を出して」）
     await expect(page.getByTestId("home-system").getByTestId("home-net-speed")).toContainText("↓");   // 通信の速さは既定で出す（2026-12-01 利用者「ダウンロードスピードとかも出して」）
     await expect(page.getByTestId("home-ai-month-cost")).toHaveCount(expert ? 1 : 0);   // 外部 AI の今月の費用はエキスパートだけ
+    if (expert) {   // GPU の補足はまとまりごとの行に分ける（2026-12-02 iPhone で「LLM 今日」だけが次の行へ落ちて崩れて見えた）
+      const foot = page.getByTestId("home-gpu-foot");
+      const rows = await foot.locator(":scope > .hm-foot-row").evaluateAll((els) => els.map((e) => e.getBoundingClientRect().top));
+      expect(rows.length).toBeGreaterThanOrEqual(2);
+      expect(rows[1], "エキスパートの行は温度・回転数の行の下に独立して出る").toBeGreaterThan(rows[0]);
+    }
     await expect(page.getByText("実行中のアプリ")).toHaveCount(0);                    // 実行中アプリの一覧はホームに出さない
     if (w >= 1280) {
       const s = await page.getByTestId("home-grid").evaluate((el) => { const m = el.closest("[data-shell-main]")!; return [m.scrollHeight, m.clientHeight]; });
