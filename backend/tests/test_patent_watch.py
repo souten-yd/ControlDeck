@@ -148,7 +148,7 @@ def test_api_accepts_queries_without_manual_approval(admin_client, monkeypatch):
     r = admin_client.post("/api/v1/patents/sources/openalex/fetch", json={"query": "inverter"}, headers=CSRF_HEADERS)
     assert r.status_code == 201
     listed = admin_client.get("/api/v1/patents/sources").json()["sources"]
-    assert {s["id"] for s in listed} == {"jpo", "epo", "uspto", "openalex", "rss", "gdelt"}
+    assert {s["id"] for s in listed} == {"gpatents", "jpo", "epo", "uspto", "openalex", "rss", "gdelt"}
 
 
 def test_deleting_a_case_removes_its_watches_hits_and_notices(monkeypatch):

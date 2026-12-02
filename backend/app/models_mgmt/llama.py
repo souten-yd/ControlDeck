@@ -2051,6 +2051,9 @@ async def idle_unload_loop() -> None:
                     await asyncio.to_thread(mark_used_by_base_url, f"http://127.0.0.1:{port}/v1")
                     continue
                 await asyncio.to_thread(stop_instance, str(item["alias"]))
+                from app.models_mgmt import local_llm as _local_llm
+
+                _local_llm.invalidate_instances()      # P1: 解放したので、使い回している一覧を捨てる
                 logger.info("idle llama.cpp instance unloaded: %s", item["alias"])
                 # 影（P2）: 伸ばすべきだったかを判断して記録するだけ（解放はこのまま）
                 from app.models_mgmt import llm_trace

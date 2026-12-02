@@ -147,6 +147,9 @@ _snapshot_cache: tuple[float, Snapshot] | None = None
 def invalidate_snapshot() -> None:
     global _snapshot_cache
     _snapshot_cache = None
+    from app.models_mgmt import local_llm
+
+    local_llm.invalidate_instances()      # P1: ゲートウェイの一覧の使い回しも同時に捨てる
 
 
 def default_snapshot() -> Snapshot:

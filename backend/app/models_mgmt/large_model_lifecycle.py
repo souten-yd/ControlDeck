@@ -335,6 +335,9 @@ async def idle_unload_once(now: float | None = None) -> list[str]:
         module = {MAYA: maya_s, STRATA: strata_gateway, **container_modules()}[runtime]
         ok, reason = await asyncio.to_thread(module.stop_instance, alias)
         if ok:
+            from app.models_mgmt import local_llm
+
+            local_llm.invalidate_instances()      # P1: 解放したので、使い回している一覧を捨てる
             stopped.append(f"{runtime}:{alias}")
             logger.info("idle %s model unloaded: %s", runtime, alias)
             # 影（P2）: 使われ方から見て待ちを伸ばすべきだったかを判断して記録するだけ（解放はこのまま）

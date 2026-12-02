@@ -64,6 +64,9 @@ DEFAULT_SETTINGS = {
     # OpenCode をどこで動かすか。box: プロジェクトの箱（podman、書けるのはプロジェクトだけ）、
     # host: これまでどおり利用者と同じ権限で。箱が使えない（podman が無い）ときは host。
     "isolation": "box",
+    # AI アシスタントの OpenCode の pod の外向きを、関所（許可リスト proxy。Zen・Go の宛先だけ）に絞るか。
+    # 既定は切（今は pod が外へ直接出られる）。評価: ~/ControlDeck-評価/2026-12-02-OpenCodeの箱を関所に通す評価.md・docs/ISSUES.md
+    "pod_egress_gate": False,
     # 開発の作業場: data のある所のディスクの空きの下限（GiB）。下回ると新しい作業場を作らない・
     # ターンの終わりの自動保存を飛ばす（会話に「保存できません」が出る）。下限の 2 倍未満は注意。
     "workspace_min_free_gib": 15,
@@ -253,7 +256,7 @@ def save_workflow(patch: dict) -> dict:
     settings = get_settings()
     for key in ("superpowers", "adversarial_review", "ui_verify", "ui_verify_allow_external",
                 "research_tool", "research_external", "context7", "github_cli", "developer_agent",
-                "auto_review", "workspace_media_auto_delete"):
+                "auto_review", "workspace_media_auto_delete", "pod_egress_gate"):
         if key in patch:
             settings[key] = bool(patch[key])
     if "isolation" in patch:
@@ -1722,9 +1725,15 @@ def _launch(runtime: str, command: list[str], project: Path, config: Path, *,
 
         serve_port = int(command[command.index("--port") + 1]) if "serve" in command and "--port" in command else None
         try:
-            pod = cli_box.start_assistant(link, serve_port=serve_port)
+            pod = cli_box.start_assistant(link, serve_port=serve_port, gate=bool(get_settings().get("pod_egress_gate")))
         except cli_box.BoxError as exc:
             raise CodeAgentError(f"箱の中継を起こせません: {exc}") from exc
+    if link is not None and link.egress_port:
+        proxy = f"http://127.0.0.1:{link.egress_port}"      # 外へは関所だけ（ControlDeck の中継・自分の serve は直に）
+        box_env.update({"HTTPS_PROXY": proxy, "HTTP_PROXY": proxy, "https_proxy": proxy, "http_proxy": proxy,
+                        "NO_PROXY": "127.0.0.1,localhost", "no_proxy": "127.0.0.1,localhost",
+                        # モデル一覧の取得（models.opencode.ai・models.dev）は許可リスト外で毎回断られ、記録が汚れる（2026-12-02 実機）。同梱の一覧で足りる
+                        "OPENCODE_DISABLE_MODELS_FETCH": "1"})
     argv = sandbox.container_argv(command, workdir=project, writable=writable, readonly=readonly_paths, pod=pod,
                                   overlays=_worktree_dependency_overlays(project),
                                   env=box_env, interactive=interactive, env_file=env_file,

@@ -466,6 +466,7 @@ class LocalLlmCapacityProvider(ResourceProvider):
             if released and freed:
                 await asyncio.to_thread(self._reobserve)
         finally:
+            local_llm.invalidate_instances()      # P1: 降ろした（かもしれない）ので、使い回している一覧を捨てる
             async with self._condition:
                 self._stopping = False
                 self._draining = False

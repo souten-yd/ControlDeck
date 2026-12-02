@@ -542,8 +542,11 @@ ROUTES: tuple[Route, ...] = (
           "リダイレクトで内部へ向かう先を断つ。LAN の機器を呼ぶときだけ管理者が設定 egress.lan_allowed_hosts に宛先を書く（ノードの設定・LLM は広げられない）"),
     Route("ext-web-collector", "backend", "web", "egress", "Web 収集（取得・ブラウザ・robots・データ API）", ("confidential", "ssrf_guard"),
           _o("web_collector/egress.py", "web_collector/browser.py", "web_collector/fetch.py", "web_collector/data_api.py",
-             "web_collector/robots.py"), "external",
-          "出口（guarded_client）が内部アドレスを断つ。接続の直前に ensure_external_allowed"),
+             "web_collector/robots.py", "web_collector/patent_pages.py"), "external",
+          "出口（guarded_client）が内部アドレスを断つ。接続の直前に ensure_external_allowed。"
+          "（2026-12-02: Google Patents の /patent/ ページは data_api の kind=google_patent として robots.txt を確かめ、同じサイトへ 10 秒以上あけて取り、"
+          "専用の取り出し patent_pages で書誌・請求項・明細書・引用・ファミリー・法的事象にする。検索画面・内部の検索 API は robots.txt が禁じるので取らない。"
+          "J-PlatPat・Espacenet・PATENTSCOPE・FreePatentsOnline は規約か 403 で自動取得を断るので取らない）"),
     Route("ext-github-research", "workflows", "github", "egress", "GitHub の調査（リポジトリ・Issue の検索）", ("confidential", "ssrf_guard"),
           _o("workflows/github_research.py"), "external"),
     Route("ext-hf-search", "models_mgmt", "hf", "egress", "Hugging Face のモデル検索（Ollama 画面の検索も hf.search_models へ寄せた）", ("confidential", "ssrf_guard"),
@@ -646,7 +649,9 @@ ROUTES: tuple[Route, ...] = (
           _o("news/sources.py", "news/probe.py", "news/gnews.py", "news/images.py", "news/sourcemgr.py"), "external",
           "公開情報だけ。出口は guarded_client"),
     Route("ext-knowledge-sources", "knowledge", "web", "egress", "特許・論文の公開データ（EPO・USPTO・特許庁）の取り込み", ("ssrf_guard", "no_secrets"),
-          _o("knowledge/sources.py"), "external", "キーは暗号化して保存。取り込んだ文書は既定で confidential"),
+          _o("knowledge/sources.py"), "external", "キーは暗号化して保存。取り込んだ文書は既定で confidential。"
+          "（2026-12-02: 鍵なしの gpatents を足した。番号は Web 収集の fetch.collect〔robots・関所・専用の取り出し〕へ、語は検索エンジン research_tools.engine_search〔site: の /patent/〕で番号を探してから同じ道へ。"
+          "別の取得の道は作らない。外へ出る語の確認は patents/router の _guard_query が取得の前に 1 回）"),
     Route("ext-package-updates", "backend", "pkg_registry", "egress", "pip・npm の更新の確認（公開情報を読むだけ）", ("ssrf_guard",),
           _o("features/package_updates.py"), "external"),
     Route("ext-release-update", "backend", "github", "egress",

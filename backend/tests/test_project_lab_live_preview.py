@@ -243,6 +243,29 @@ def _append(path, payload):
         handle.write((payload if isinstance(payload, str) else json.dumps(payload)) + "\n")
 
 
+class _append_until_closed:
+    """接続の直後に知らせを足すと、サーバーが「いまの末尾」を取る前に足したものが古い行として読み飛ばされ、
+    receive_text が永久に待つ（台帳の揺れ・全体実行で 5 分止まった）。取り込まれるまで同じ行を足し続ける。"""
+
+    def __init__(self, path, text):
+        self.path, self.text = path, text
+        self._stop = threading.Event()
+        self._thread = threading.Thread(target=self._run, daemon=True)
+
+    def _run(self):
+        while not self._stop.is_set():
+            _append(self.path, self.text)
+            self._stop.wait(0.1)
+
+    def __enter__(self):
+        self._thread.start()
+        return self
+
+    def __exit__(self, *exc):
+        self._stop.set()
+        self._thread.join(2)
+
+
 def _state(phase, **extra):
     return {"ts": "t", "phase": phase, "changed": [], "exit_code": None, "error_tail": "", **extra}
 
@@ -290,8 +313,8 @@ def test_native_or_unwatched_runs_get_no_status(client, lab):
         _append(state, _state("running"))
         with client.websocket_connect(_url(run_id, "__cd/live")) as ws:
             _append(state, _state("building"))
-            _append(notes, "hello")
-            assert json.loads(ws.receive_text()) == {"type": "note", "text": "hello"}   # 最初に届くのは note だけ
+            with _append_until_closed(notes, "hello"):
+                assert json.loads(ws.receive_text()) == {"type": "note", "text": "hello"}   # 最初に届くのは note だけ
             ws.send_text(json.dumps({"kind": "click"}))                         # 記録は native でも使える
             assert _wait(lambda: len(_feedback(lab, run_id)) == 1)
 
@@ -302,5 +325,5 @@ def test_old_notes_are_not_replayed_on_connect(client, lab):
         notes = live_paths.notes_file(lab, run_id)
         _append(notes, "old news")
         with client.websocket_connect(_url(run_id, "__cd/live")) as ws:
-            _append(notes, "fresh")
-            assert json.loads(ws.receive_text())["text"] == "fresh"
+            with _append_until_closed(notes, "fresh"):
+                assert json.loads(ws.receive_text())["text"] == "fresh"

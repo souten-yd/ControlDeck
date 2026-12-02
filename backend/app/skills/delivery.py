@@ -1,5 +1,7 @@
 """許可したスキルを担い手へ渡す（設計書 6.3・段 4）。
 
+- **OpenCode へは、台本も渡すが入でも、スキルごとの `grants.opencode_scripts` を利用者が明示したときだけ台本を渡す**（OpenCode の箱は外へ直接出られ、
+  スキルごとの外への許可・断った宛先の検知が効かないため。既存の記録は台本なしに読み替える。箱の Claude・Codex は `grants.scripts` のとおり）。
 - **誰に渡すか**は、許可のときに決めた範囲（`grants.scope`: opencode・cli_box ほか）。範囲に無い担い手には渡さない。
 - **台本も渡すか**は `grants.scripts`。切のとき（要確認の既定）は、`scripts/`・実行できるファイル（実行ビット・先頭が `#!`・
   台本の拡張子）を除いた写しを渡す。写しは `<data>/skills/delivered/<id>/<ハッシュ>/`（OpenCode はこの置き場を読み取りで見せ、
@@ -117,6 +119,14 @@ def skill_folders(root: Path, skill_id: str) -> list[tuple[str, Path]]:
     return found
 
 
+def wants_scripts(grants: dict, agent: str) -> bool:
+    """この担い手へ台本も渡すか。OpenCode の箱は外へ直接出られる（許可リストの関所を通らない）ので、
+    「台本も渡す」が入でも、利用者が `opencode_scripts` を明示したスキルにだけ渡す（既存の許可の記録は台本なしに読み替える）。"""
+    if not grants.get("scripts", True):
+        return False
+    return bool(grants.get("opencode_scripts")) if agent == "opencode" else True
+
+
 def _grants(record: dict) -> dict:
     grants = record.get("grants")
     return grants if isinstance(grants, dict) and "scope" in grants else LEGACY_GRANTS
@@ -190,14 +200,15 @@ def resolve(agent: str, only: set[str] | None = None) -> list[Delivered]:
         if agent not in grants.get("scope", []):
             continue
         tree = str(record.get("tree_sha256") or "")
+        with_scripts = wants_scripts(grants, agent)
         try:
             if entry.overlay == "papercraft-offline":
                 # 本体は上流のまま。渡すのは、雛形の three.js の読み込み先を置き場へ向けた写し（skills/views.py）。台本の除外もこの写しに効かせる
                 from app.skills import views
 
                 view = views.ensure(entry.id, path, tree, "papercraft", "three")
-                out.append(Delivered(entry.id, view, True, tree, "") if grants.get("scripts", True) else _stripped(entry, record, path, view=view))
-            elif grants.get("scripts", True):
+                out.append(Delivered(entry.id, view, True, tree, "") if with_scripts else _stripped(entry, record, path, view=view))
+            elif with_scripts:
                 root = registry._contained(path / "runtime") if entry.adapter else path     # noqa: SLF001
                 out.append(Delivered(entry.id, root, True, tree, "" if entry.adapter else tree))
             else:

@@ -9,11 +9,16 @@
 
 ---
 
-## [未対応・判断待ち] OpenCode の pod へ台本つきで渡したスキルは、外への通信の許可リストが効かない（2026-12-02）
+## [対応中] OpenCode の pod へ台本つきで渡したスキルは、外への通信の許可リストが効かない（2026-12-02）
 - **経緯**: スキル段 7（#847）で、箱の Claude・Codex はスキルを渡した実行ごとに専用の proxy（許可した宛先だけ）を通すようにした。OpenCode（AI アシスタント・作業場）の pod は pasta `-T <中継>` の構えで、**インターネットへ直接出られる**（2026-12-02 に同じ設定の使い捨て pod から 1.1.1.1:443 へつながることを確かめた）。これは意図した構え（HANDOFF-opencode-dev-environment の方式の比較: Zen・Go の API へ直接つなぐため。守る資料・秘密は pod に見せない）。
 - **状況**: OpenCode へ**台本つき**で渡したスキルは、許可していない宛先へも出られ、断った宛先の検知も効かない。守る資料・秘密は pod に無いので漏れる物は限られる。要確認のスキルは既定で台本を渡さない（台本なしなら害は小さい）。
 - **対処の案**: ① OpenCode へは、合格のスキルでも台本を渡さない既定にする（利用者が明示したときだけ） ② OpenCode の pod も egress_proxy を通す構えへ（Zen・Go の宛先を許可リストに入れる。会話の遅れと設定の手間を測ってから） ③ このまま（守る資料・秘密が無いので受け入れる）。利用者に選んでもらう。
-- **担当**: Claude（決まったら実装）。
+- **対処（2026-12-02・feat/opencode-skill-scripts）**:
+  - ① 済み: OpenCode へは、許可の「台本も渡す」が入でも、スキルごとの `grants.opencode_scripts` を利用者が明示したものにだけ台本を渡す（既定・既存の記録は台本なし。箱の Claude・Codex は今どおり）。画面（Settings → スキルの渡す範囲）に「OpenCode にも台本を渡す」。
+  - ② 実機評価と影の実装: pasta `-T <中継>,-o 127.0.0.1` で pod の外向き（TCP・UDP・LAN）が塞がり、-T と -p は生きる。関所経由の遅れは見えない。AI アシスタントの OpenCode の pod は設定 `pod_egress_gate`（既定は切）で、外向きを関所（egress_proxy の opencode の許可リスト）だけにできる。評価は `~/ControlDeck-評価/2026-12-02-OpenCodeの箱を関所に通す評価.md`。
+  - ③ 本物の OpenCode v2.4.3 と Zen 無料枠の実機確認（2026-12-02・評価の追記）: 関所経由の会話 4 回・直 2 回すべて成功。開始〜応答は直 2.6〜3.5 秒・関所 3.1〜5.4 秒でモデルの揺れの範囲。関所は opencode.ai 以外（models.opencode.ai・models.dev・npm・git・任意サイト・IP 直指定）を断り記録する。直し: gate のとき `OPENCODE_DISABLE_MODELS_FETCH=1`（モデル一覧の取得が毎回 3 回断られていた）。未確認: bun が NO_PROXY で中継へ直に行くか（curl は確認済み・本体につないだ実会話は未）、開発の作業場の pod（未対応）。
+  - 残り（利用者の判断）: 本物の OpenCode と Zen の会話・webfetch を使う作業で止まる物を使い捨ての環境で確かめてから `pod_egress_gate` を入にする。開発の作業場（`sandbox.ensure_pod`）の pod は未対応。
+- **担当**: Claude。
 
 ## [対応済み] 複数の Noesis の役割が読めない（つなぎの鍵 scope=link は /replication/status を 403）（根本）（2026-12-01）
 - **経緯**: 複数の Noesis への対応（feat/multi-noesis）の実機の確認で、本番のつなぎの鍵で `/replication/status` を呼ぶと 403（Noesis の `peer_user` は scope=peer だけを通す）。`/health` は版と platform を返すが役割・世代・cluster_id は返さない。

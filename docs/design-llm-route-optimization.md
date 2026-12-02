@@ -150,6 +150,12 @@
 
 - 段 0・段 1 は実装した（`feat/llm-route-s01`。`docs/implementation-status.md` 参照）。記録の置き場は負荷の記録（`load.sqlite3` の `llm.*` 指標）、読み出しは `GET /diagnostics/llm-usage`。段 2 以降は、段 1 の数（`llm.stage.list_n`・`llm.stage.pre_total`・`llm.idle.*`）を 1 週間見てから判断する。
 
+### 実装の状況（2026-12-02・段 2 = P1）
+
+- 実装した（`feat/llm-route-p1`）。設定 `RuntimePolicy.gateway_reuse_instances`（`model-runtime-policy.json`・**既定は切**）。入のとき `local_llm.list_instances` が同じ引数の結果を 1 秒（調停役の見取り図と同じ）使い回す（呼び出し側が書き換えても元は壊れないよう写しを返す）。**捨てる**: `local_llm.invalidate_instances()` を、起動・停止（`start_instance`・`stop_instance`・`ensure_ready` が起動したとき）・調停役の載せ替え（`swap_scheduler.invalidate_snapshot`）・アイドル解放（llama・大きなランタイム）・Add-on への貸し出し（`release_on_request`）で呼ぶ。**接続の失敗**はゲートウェイの転送（ストリーム・非ストリーム）で 1 回だけ、一覧を捨てて起動を確かめ（`ensure_ready`）てやり直す（切なら今まで通りそのまま失敗）。
+- 測定（`tools/llm-route-eval/measure_p1_reuse.py`・本番へ要求を投げない差し替え環境・一覧 1 回 19 ms）と判定は `~/ControlDeck-評価/2026-12-02-LLM経路P1の測定.md`。段 1 の鎖で、要求ごとに使い回しを捨てた場合の上乗せは 切 39.9 → 入 20.5 ms（list_n 2 → 1）。本番の 134 ms（list_n 5〜7）は差し替え環境では再現できないので、合格条件（中央値 50 ms 以下）の最終判定は本番で入にして `measure_overhead_live.py` と `/diagnostics/llm-usage` の `list_n`・`pre_total` で見る。
+- 副産物の修正: ゲートウェイの非ストリーム転送で、転送先へ接続できないと、変数名の重なり（`upstream`）で本来の `ConnectError` が `AttributeError` に化けていた。
+
 ## 5. ルートマップとの対応（変える経路の id）
 
 | 段 | ルート | 変え方 |

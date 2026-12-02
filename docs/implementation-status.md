@@ -7,6 +7,13 @@
 - 画面: 文書の詳細に「軽量な原本と元のページの見比べ」（PC 幅は左右、320px は上下。位置どおり／読む順）。API は `/knowledge/documents/{ref}/layout`（GET 概要・POST 作り直し）・`pages/{n}/rebuilt`・`pages/{n}/original.webp`・`tables/{id}`（JSON・CSV）・`figures`。
 - 依存: pypdfium2 5.15.2・pdfplumber 0.11.11・Pillow 13.0.0（`backend/requirements.txt`。無くても取り込みは文章だけで動く）。Docling は比較のみ（別の venv）。
 - 試験: `backend/tests/test_docextract.py`・`frontend/e2e/knowledge-rebuild.spec.ts`。ルート: `ui-api-knowledge` の owner に追記。評価: `~/ControlDeck-評価/2026-12-02-特許・規格の文書の抽出と再構成.md`。
+## 2026-12-02 Google Patents の公報ページを鍵なしで取る（専用の取り出し・番号／語の取得先 gpatents）
+
+- 利用者「特許については、Web ページから取れるもので有用性を評価したい」「ControlDeck のツールを使って取れないか。取れるようにして」。評価は `~/ControlDeck-評価/2026-12-02-Webページから取れる特許情報の評価.md`。
+- 規約・robots を確かめ、自動の取得は Google Patents の `/patent/` だけ（他は規約・403 で取らない）。汎用の抽出は被引用の表（US6285999B1 で 39.7 万字の大半）に埋もれ、請求項・ファミリー・法的状態を落とした。
+- 直し: `web_collector/patent_pages.py`（構造化）・`data_api` の `google_patent`（robots 確認・10 秒間隔・404 は取り直さない）・`knowledge/sources.py` の鍵なしの `gpatents`（番号か、語なら検索エンジンの `site:` で番号を探す）。route_map `ext-web-collector`・`ext-knowledge-sources` に反映。
+- 実測（16 件）: 書誌・日付・明細書 16/16、請求項 12/16（残りは 1920 年以前）。公開日・出願日・発明者・出願人は既知の値と全件一致。クレームチャート判定（ローカル LLM）5 件で旧 3/5 → 新 5/5、検索 40 問で 33 → 36・索引 1/8。
+- 試験: `backend/tests/test_patent_pages.py`。
 
 ## 2026-12-02 箱の Python の Playwright（機能と拡張で導入・更新・削除。capture.py が箱で動く）
 
@@ -46,7 +53,7 @@
 
 - 設計は `docs/design-llm-route-optimization.md`。**段 0**: ルートマップの食い違い 6 件を直した（`rag_graph.py`・`retrieval_ai.py`・`ai_residency.py` を owner に・Add-on 用 AI ゲートウェイからランタイムへの辺 `llm-addon-ai-runtime`・内部の直結の宛先を `local_runtimes` に集約・CPU の LLM の道 `llm-news-cpu`・`llm-gw-*` の備考を実態へ・fan_tune は LLM の利用でない）。`route_verify` に **`llm_call_is_mapped`**（runtime_provider の呼び出し口を使う・LLM の経路の文字列を持つファイルは、地図の llm ルートの owner か理由つきの `LLM_CALL_ALLOWED` でなければ不合格）を足した。
 - **段 1**: `models_mgmt/llm_trace.py`。① 呼び出し元・種類（gateway・direct・embed・rerank・addon・cpu_llm）・モデルごとの回数・トークン・時間・待ち・載せ替えを、メモリの集計表から 1 分ごとに負荷の記録（`llm.use.*`）へ。要求ごとには書かない。呼び出し元はゲートウェイでは識別ヘッダ、内部の直結では呼び出しの階層から決める。② ゲートウェイの 1 要求の段ごとの時間（auth・parse・resolve・swap・prepare_switch・lease・startup_lock・ready・admit・forward・first_token・pre_total）と 1 要求の中の `list_instances` の回数・時間（`llm.stage.*`・`llm.list_instances.*`。1 分の p50・p95）。③ アイドル解放（30 分）の「伸ばすべきだったか」の判断を記録だけ（`llm.idle.*`・出来事 `llm_idle_release`・`data/runtimes/idle-release-shadow.json`。解放は今のまま）。診断に `GET /diagnostics/llm-usage` と、診断レポートの「LLM の使われ方」。
-- 未実施: P1（一覧の使い回し）・P2 の実際の伸ばし・P4。段 1 の数が溜まってから判断する。Ollama の native 経路の使用は記録していない。
+- 2026-12-02: **P1（一覧の使い回し）を実装**（設定 `gateway_reuse_instances`・既定は切。`design-llm-route-optimization.md` の段 2 の注記）。未実施: P2 の実際の伸ばし・P4。段 1 の数が溜まってから判断する。Ollama の native 経路の使用は記録していない。
 
 ## 2026-12-01 複数の Noesis（正本・写し・別の組）へ同時につなぐ
 

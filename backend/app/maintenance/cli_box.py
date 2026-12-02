@@ -550,6 +550,7 @@ class AssistantLink:
     name: str
     relay_port: int
     mcp_token: str = ""
+    egress_port: int = 0          # pod を関所（許可リスト proxy）に通す設定のときだけ。pod の中の HTTPS_PROXY の先（-T で届く）
 
     def box_base(self, path: str) -> str:
         return f"http://127.0.0.1:{self.relay_port}{path}"
@@ -559,8 +560,24 @@ def new_assistant_link(config: Path) -> AssistantLink:
     return AssistantLink(name=assistant_name(config), relay_port=_free_port())
 
 
-def start_assistant(link: AssistantLink, *, serve_port: int | None = None, allow_cloud: bool = True) -> str:
-    """中継（systemd の unit）と pod を起こして pod の名前を返す。同じ名前が残っていれば作り直す。"""
+def assistant_egress_unit(name: str) -> str:
+    return f"cd-asst-egress-{name}"
+
+
+def assistant_network(relay_port: int, egress_port: int = 0) -> str:
+    """pod の network の指定。egress_port があれば、外向きを関所の 1 ポートだけに絞る（pasta の `-o 127.0.0.1` で
+    外向きの送り元を loopback に縛ると、1.1.1.1・LAN・UDP の DNS へ届かなくなる。-T と -p は残る。2026-12-02 実機 podman 4.9.3）。"""
+    if not egress_port:
+        return f"pasta:-T,{relay_port}"
+    return f"pasta:-T,{relay_port},-T,{egress_port},-o,127.0.0.1"
+
+
+def start_assistant(link: AssistantLink, *, serve_port: int | None = None, allow_cloud: bool = True,
+                    gate: bool = False) -> str:
+    """中継（systemd の unit）と pod を起こして pod の名前を返す。同じ名前が残っていれば作り直す。
+
+    gate なら、pod の外向きを関所（egress_proxy の opencode の許可リスト）だけに絞る（設定 `pod_egress_gate`・既定は切）。
+    link.egress_port へ関所のポートを入れる（呼び出し側が pod の中の HTTPS_PROXY に使う）。"""
     podman = shutil.which("podman") or "podman"
     sweep_assistants()
     stop_assistant(link.name)
@@ -584,9 +601,23 @@ def start_assistant(link: AssistantLink, *, serve_port: int | None = None, allow
                 time.sleep(0.25)
         else:
             raise BoxError(f"ControlDeck の中継が起動しませんでした: {_unit_tail(assistant_unit(link.name))}")
+        if gate:
+            link.egress_port = _free_port()
+            _systemd_run(assistant_egress_unit(link.name),
+                         [sys.executable, "-m", "app.maintenance.egress_proxy", "--profile", "opencode",
+                          "--uds", str(egress_dir() / f"asst-{link.name}.sock"), "--tcp-port", str(link.egress_port),
+                          "--log", str(denied_log())], rw=egress_dir())
+            for _ in range(40):
+                try:
+                    socket.create_connection(("127.0.0.1", link.egress_port), 0.5).close()
+                    break
+                except OSError:
+                    time.sleep(0.25)
+            else:
+                raise BoxError(f"外向きの関所が起動しませんでした: {_unit_tail(assistant_egress_unit(link.name))}")
         publish = ["-p", f"127.0.0.1:{serve_port}:{serve_port}"] if serve_port else []
         made = subprocess.run([podman, "pod", "create", "--name", assistant_pod(link.name), "--userns=keep-id",
-                               "--network", f"pasta:-T,{link.relay_port}", *publish],
+                               "--network", assistant_network(link.relay_port, link.egress_port), *publish],
                               capture_output=True, text=True, timeout=60, check=False)
         if made.returncode != 0:
             raise BoxError(f"pod を作れませんでした: {made.stderr.strip()[:300]}")
@@ -610,4 +641,6 @@ def stop_assistant(name: str) -> None:
     podman = shutil.which("podman") or "podman"
     subprocess.run([podman, "pod", "rm", "-f", "-t", "2", assistant_pod(name)], capture_output=True, timeout=60, check=False)
     _stop_unit(assistant_unit(name))
+    _stop_unit(assistant_egress_unit(name))
+    (egress_dir() / f"asst-{name}.sock").unlink(missing_ok=True)
     (root() / f".relay-{name}.env").unlink(missing_ok=True)

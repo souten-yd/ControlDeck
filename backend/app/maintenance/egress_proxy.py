@@ -297,6 +297,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--profile", required=True, choices=sorted(PROFILES))
     parser.add_argument("--uds", required=True)
     parser.add_argument("--log", default="")
+    parser.add_argument("--tcp-port", type=int, default=0,
+                        help="loopback（127.0.0.1）のこのポートでも待つ（pod の `-T` で届ける用。OpenCode の pod を関所に通す設定のとき）")
     parser.add_argument("--extra", default="", help="この実行に渡したスキルが許可された宛先（カンマ区切り。実行ごとの proxy だけ）")
     parser.add_argument("--run", default="", help="この proxy を専用に起こした実行の ID（断った記録に残す）")
     args = parser.parse_args(argv)
@@ -309,12 +311,18 @@ def main(argv: list[str] | None = None) -> int:
     async def run() -> None:
         uds = Path(args.uds)
         server = await serve(args.profile, uds=uds, log=Path(args.log) if args.log else None, extra=extra, run=args.run)
+        tcp = (await serve(args.profile, host="127.0.0.1", port=args.tcp_port, log=Path(args.log) if args.log else None,
+                           extra=extra, run=args.run)) if args.tcp_port else None
         stop = asyncio.Event()
         loop = asyncio.get_running_loop()
 
         for sig in procguard.STOP_SIGNALS:
             loop.add_signal_handler(sig, stop.set)
-        await run_until_stopped(server, stop, uds=uds, watch_parent=watch_parent)
+        try:
+            await run_until_stopped(server, stop, uds=uds, watch_parent=watch_parent)
+        finally:
+            if tcp is not None:
+                tcp.close()
         loop.call_later(STOP_GRACE, os._exit, 0)         # 詰まった接続の取り消しを待ち続けず、必ず終わる
 
     asyncio.run(run())

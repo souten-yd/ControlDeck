@@ -896,6 +896,19 @@ async def gateway_chat(request: Request):
     return response
 
 
+async def _retry_after_connect_failure(alias: str) -> bool:
+    """P1: 使い回した一覧が古くて接続に失敗したとき、一覧を捨てて起動の確認をやり直す（1 要求につき 1 回だけ呼ぶ）。
+
+    設定 gateway_reuse_instances が切なら何もしない（今までどおり、接続の失敗はそのまま返す）。"""
+    from app.models_mgmt import local_llm
+
+    if not local_llm._reuse_enabled():
+        return False
+    local_llm.invalidate_instances()
+    logger.warning("転送先へ接続できないため、一覧を引き直して 1 回だけやり直します: model=%s", alias)
+    return bool(await local_llm.ensure_ready(alias, timeout_seconds=420))
+
+
 async def _gateway_chat(request: Request):
     """受け入れ制御を挟んでローカルランタイムへ転送する。stream もそのまま中継する。"""
     upstream = upstream_base()
@@ -1023,9 +1036,16 @@ async def _gateway_chat(request: Request):
         client = httpx.AsyncClient(timeout=None)
         try:
             with llm_trace.stage("forward"):
-                upstream = await client.send(
-                    client.build_request("POST", target, json=payload), stream=True,
-                )
+                try:
+                    upstream = await client.send(
+                        client.build_request("POST", target, json=payload), stream=True,
+                    )
+                except httpx.ConnectError:
+                    if not await _retry_after_connect_failure(alias):
+                        raise
+                    upstream = await client.send(
+                        client.build_request("POST", target, json=payload), stream=True,
+                    )
         except (Exception, asyncio.CancelledError):
             await client.aclose()
             await release_all()
@@ -1094,13 +1114,19 @@ async def _gateway_chat(request: Request):
         timing = live_stats.begin(port, caller=caller, kind="gateway", model=alias,
                                   wait_ms=chain_ms(), swapped=swapped)
         content = None
+        upstream = None      # 上の upstream（中継先の URL）と名前が重なるので、転送の応答が無いときは None にする
         try:
             with llm_trace.stage("forward"):
                 async with httpx.AsyncClient(timeout=None) as client:
-                    upstream = await client.post(target, json=payload)
+                    try:
+                        upstream = await client.post(target, json=payload)
+                    except httpx.ConnectError:
+                        if not await _retry_after_connect_failure(alias):
+                            raise
+                        upstream = await client.post(target, json=payload)
         finally:
             try:
-                body = upstream.json() if "upstream" in locals() and upstream.status_code < 400 else {}
+                body = upstream.json() if upstream is not None and upstream.status_code < 400 else {}
             except ValueError:
                 body = {}
             live_stats.end(timing, body.get("usage") if isinstance(body, dict) else None,

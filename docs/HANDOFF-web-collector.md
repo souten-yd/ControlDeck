@@ -54,6 +54,17 @@ W3 は Codex の #638（発見・SQLite の待ち行列）と #640（巡回の H
 - 公開データ API の直接利用（data_api）: GitHub の README は Trafilatura が見出しを拾えない → `api.github.com/repos/{owner}/{repo}/readme`（raw）を使う。Wikipedia の REST API は実測で本文が減ったので使わない（2026-11-26）。
 - ブラウザの安全策は `research-web-collector.md` §4（中継プロキシ・`--proxy-bypass-list=<-loopback>`・WebRTC・Service Worker の block・使い捨てのプロファイル）。`egress.open_guarded` を中継の接続に使う。
 
+## 2d. 特許の公報ページを鍵なしで取る（2026-12-02、ブランチ eval/patent-web）
+
+- 評価: `~/ControlDeck-評価/2026-12-02-Webページから取れる特許情報の評価.md`。規約・robots を確かめた結果、**自動の取得が許されるのは Google Patents の `/patent/<番号>/<言語>` だけ**
+  （robots.txt が `Allow: /patent/`・検索画面と内部の検索 API は禁止）。J-PlatPat（ロボットの収集を禁止）・Espacenet・FreePatentsOnline（403）・PATENTSCOPE（スクレイピング禁止）は取らない。
+- 道具: `web_collector/patent_pages.py`（HTML → 書誌・要約・請求項・明細書・CPC・引用／被引用・ファミリー・法的事象・図。機械翻訳の公報は原文が本体）。
+  `data_api.match` が `kind=google_patent` を返し、`fetch.collect` の前段で robots 確認 → 同じサイトへ 10 秒以上あけて取得 → 構造化（`metadata.patent`）と整形本文（引用の表は上位 60 件）。
+  404 は同じ URL を取り直さない。ロボット確認・403/429 は止める。IPC は載らない（`missing` に出る）。
+- 取得先 `gpatents`（`knowledge/sources.py`・鍵なし）: 番号なら直接。語が混じれば `research_tools.engine_search`（SearXNG）で `site:patents.google.com/patent <語>` から番号を探す
+  （**語は外へ出る**ので既存の `_guard_query` の確認の後）。1 回 20 件まで。
+- P1（テーマ → 検索語 → 承認 → 取得 → 全文判定）は、この `gpatents` だけで最小の形が組める。未了: MCP の専用道具（`control_deck.patent_get`）、画面の取得先の説明、ハイブリッド検索での評価。
+
 ## 3. まず読むコード
 
 - 現状の取得: `backend/app/workflows/chat_router.py::_page_text`（Deep Research）、`workflows/nodes.py::node_scrape`・`node_browser`、`knowledge/sources.py`（特許・論文の公開データ。SSRF の検査はここにもある）

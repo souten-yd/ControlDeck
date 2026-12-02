@@ -6,6 +6,7 @@ ControlDeck のローカル LLM ゲートウェイを暗黙に置き換えたり
 from __future__ import annotations
 
 import asyncio
+import threading
 import time
 from typing import Any
 
@@ -61,18 +62,50 @@ def _container_instances(runtime: str) -> list[dict]:
     return module.list_instances() if module.installed() else []
 
 
+REUSE_TTL_SECONDS = 1.0     # 調停役の見取り図（swap_scheduler.SNAPSHOT_TTL_SECONDS）と同じ
+_reuse_lock = threading.Lock()
+_reuse_cache: dict[tuple[str, str, bool], tuple[float, list[dict]]] = {}
+
+
+def invalidate_instances() -> None:
+    """使い回している一覧を捨てる。起動・停止・載せ替え・アイドル解放・接続の失敗のたびに呼ぶ。"""
+    with _reuse_lock:
+        _reuse_cache.clear()
+
+
+def _reuse_enabled() -> bool:
+    try:
+        from app.models_mgmt.runtime_policy import get_policy
+
+        return bool(get_policy().gateway_reuse_instances)
+    except Exception:  # noqa: BLE001 - 設定が読めなければ今のまま（毎回引く）
+        return False
+
+
 def list_instances(*, runtime: str = "", role: str = "", without_llama: bool = False) -> list[dict]:
     """全ローカルランタイムのモデル設定を優先度順で返す。
 
     without_llama: llama.cpp の分を除く（llama.cpp はモデルごとに systemctl を起動する。呼び出し側がすでに持っているときに二重に問わない）。
 
     回数と時間を記録する（llm_trace。ゲートウェイの 1 要求の中で何回引き直しているかを数で見るため）。
+    設定 gateway_reuse_instances が入のときだけ、1 秒間は同じ引数の結果を使い回す（P1。list_n は実際に引いた回数だけ数える）。
     """
+    reuse = _reuse_enabled()
+    key = (runtime, role, without_llama)
+    if reuse:
+        with _reuse_lock:
+            hit = _reuse_cache.get(key)
+        if hit and time.monotonic() - hit[0] < REUSE_TTL_SECONDS:
+            return [dict(item) for item in hit[1]]
     started = time.perf_counter()
     try:
-        return _list_instances(runtime=runtime, role=role, without_llama=without_llama)
+        items = _list_instances(runtime=runtime, role=role, without_llama=without_llama)
     finally:
         llm_trace.note_list_instances((time.perf_counter() - started) * 1000)
+    if reuse:
+        with _reuse_lock:
+            _reuse_cache[key] = (time.monotonic(), [dict(item) for item in items])
+    return items
 
 
 def _list_instances(*, runtime: str = "", role: str = "", without_llama: bool = False) -> list[dict]:
@@ -178,7 +211,11 @@ async def ensure_ready(alias: str, *, timeout_seconds: int = 240) -> bool:
 
     # 要求による起動: 利用者の既定の選択（selected_runtime）を変えない（large_model_lifecycle.on_demand_start）
     with large_model_lifecycle.on_demand_start():
-        return await module_for(str(item["runtime"])).ensure_ready(alias, timeout_seconds=timeout_seconds)
+        try:
+            return await module_for(str(item["runtime"])).ensure_ready(alias, timeout_seconds=timeout_seconds)
+        finally:
+            if not item.get("loaded"):
+                invalidate_instances()    # 起動した（かもしれない）ので、載っている印の古い一覧を捨てる
 
 
 async def ensure_ready_by_base_url(base_url: str, *, timeout_seconds: int = 240, model: str = "") -> bool:
@@ -213,6 +250,7 @@ async def ensure_ready_by_base_url(base_url: str, *, timeout_seconds: int = 240,
 
 
 def start_instance(alias: str) -> tuple[bool, str]:
+    invalidate_instances()
     item = find(alias)
     if item is None:
         return False, f"モデル設定が見つかりません: {alias}"
@@ -230,6 +268,7 @@ def cancel_start(alias: str) -> tuple[bool, str]:
 
 
 def stop_instance(alias: str) -> tuple[bool, str]:
+    invalidate_instances()
     item = find(alias)
     if item is None:
         return False, f"モデル設定が見つかりません: {alias}"
