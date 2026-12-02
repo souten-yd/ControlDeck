@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 366 ファイル、3988 テスト（目的の未記入 7 ファイル）
+- backend: 366 ファイル、3989 テスト（目的の未記入 7 ファイル）
 - E2E: 173 spec、428 テスト
 
 ## backend（backend/tests）
@@ -4431,6 +4431,7 @@
 - `test_paper_profile_extracts_the_fields`
 - `test_paper_title_ignores_the_rotated_arxiv_margin_stamp` — 2026-12-02 実物の arXiv 3 件の評価で、余白に縦に入る「arXiv:… [cs.CL]」が題名として取れた不具合（回転した文字を外す）。
 - `test_paper_policy_is_decided_at_intake_public_only_when_the_license_is_known`
+- `test_paper_and_book_intake_defaults_match_the_policy_sheet` — 扱いの既定は判定シート（knowledge/policy_sheet.py）の行と同じ。入口（register.admit_for → intake）の値がシートとずれたら落ちる
 - `test_epub_is_read_with_the_standard_library_and_split_by_chapter`
 - `test_book_pdf_is_split_by_chapter_from_the_toc`
 - `test_reader_api_requires_permissions_and_reports_counts`
@@ -7123,7 +7124,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 539・試験 4416・目的の未記入 2（ラベル無しの従来の説明 167・対象を書いていない 382）
+- 試験ファイル 539・試験 4417・目的の未記入 2（ラベル無しの従来の説明 167・対象を書いていない 382）
 - 対象が消えた試験（統廃合の候補）: 8 件
 
   - `backend/tests/test_commander_teams.py`: `api:GET /commander/teams`（api の一覧に無い（消えた・改名した））

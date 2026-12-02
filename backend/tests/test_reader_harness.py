@@ -311,6 +311,19 @@ def test_paper_policy_is_decided_at_intake_public_only_when_the_license_is_known
     assert doc["meta"]["reader"]["profile"] == "paper" and doc["meta"]["paper"]["category"] == "paper" and doc["ai_use"] == "local_only"
 
 
+def test_paper_and_book_intake_defaults_match_the_policy_sheet():
+    """扱いの既定は判定シート（knowledge/policy_sheet.py）の行と同じ。入口（register.admit_for → intake）の値がシートとずれたら落ちる
+    （シートへ置き換えるときの目印。利用者 2026-12-02「全ての資料がその判定を通る」）。"""
+    from app.knowledge import policy_sheet as ps
+
+    store.create_collection("c1")
+    for kind, hint, open_license in (("paper", "CC BY 4.0", True), ("paper", "", False), ("book", "", False)):
+        adm = register.admit_for("c1", kind, license_hint=hint)
+        d = ps.decide(ps.Facts(kind=kind, shard="general", collection_sensitivity="confidential", open_license=open_license, declared_public=open_license))
+        assert (adm.sensitivity, adm.ai_use, adm.policy["protected"]) == (d.sensitivity, d.ai_use, d.protected), (kind, hint, d.reasons)
+        assert pdf_tables.vlm_permitted(adm) == d.local_vlm
+
+
 def _epub(tmp_path):
     path = tmp_path / "b.epub"
     with zipfile.ZipFile(path, "w") as z:
