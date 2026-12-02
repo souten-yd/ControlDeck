@@ -20,7 +20,6 @@ from app.knowledge import documents, standards, store
 
 logger = logging.getLogger("control_deck.knowledge.public_standards")
 
-MAX_PAGES = 400                     # pdf_ingest.MAX_PAGES と同じ（超える文書は取り込まない）
 EXPORT_MARK = re.compile(
     r"EXPORT[- ]CONTROL|\bITAR\b|International Traffic in Arms|Export Administration Regulations|\bCONTROLLED UNCLASSIFIED\b|\bCUI\b|"
     r"DISTRIBUTION\s+STATEMENT\s+[B-F]\b|DISTRIBUTION\s+(?:STATEMENT\s+)?[B-F]\s*:", re.I)
@@ -67,9 +66,7 @@ async def register_doc(doc, *, job=None, summarize: bool = True, complete=None) 
         mark = await asyncio.to_thread(export_marked, path)
         if mark:
             return {"designation": doc.designation, "skipped": f"輸出管理・配布区分の印があるため登録しません（{mark}）"}
-        pages = await asyncio.to_thread(_page_count, path)
-        if pages > MAX_PAGES:
-            return {"designation": doc.designation, "skipped": f"{pages} ページ（{MAX_PAGES} ページまで）。取り込みの上限を超えます"}
+        pages = await asyncio.to_thread(_page_count, path)      # ページ数では拒まない（pdf_ingest が塊ごとに全部読む・#871）
         result = await standards.register(
             designation=doc.designation, title=doc.title, edition=doc.revision, status=doc.status,
             instrument="us_gov_public", pdf_path=str(path), distribution=doc.distribution, job=job,
