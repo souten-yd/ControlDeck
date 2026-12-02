@@ -40,7 +40,7 @@ def allowed_for(doc: dict, consumer: str, bound: Iterable[str] = ()) -> bool:
     return doc.get("sensitivity") == "public" or doc.get("collection") in set(bound)
 
 
-def get_document(ref: str) -> dict:
+def get_document(ref: str, *, include_trash: bool = False) -> dict:
     shard, doc_id = parse_ref(ref)
     if not store.shard_path(shard).exists():
         raise store.KnowledgeError("文書がありません")
@@ -48,7 +48,7 @@ def get_document(ref: str) -> dict:
     try:
         row = conn.execute("SELECT d.*, c.name AS collection, c.kind AS collection_kind FROM documents d "
                            "JOIN collections c ON c.id=d.collection_id WHERE d.id=?", (doc_id,)).fetchone()
-        if row is None:
+        if row is None or (row["collection_kind"] == "trash" and not include_trash):
             raise store.KnowledgeError("文書がありません")
         idents = [dict(r) for r in conn.execute(
             "SELECT scheme, value, edition, own, raw FROM identifiers WHERE doc_id=? ORDER BY own DESC, id", (doc_id,))]
@@ -193,7 +193,7 @@ def related_documents(ref: str, limit: int = MAX_RELATED) -> list[dict]:
                     rows += conn.execute(
                         f"SELECT DISTINCT i.doc_id, i.value, d.title, d.sensitivity, d.ai_use, c.name AS collection "
                         f"FROM identifiers i JOIN documents d ON d.id=i.doc_id JOIN collections c ON c.id=d.collection_id "
-                        f"WHERE i.own=? AND ({cond}) LIMIT ?", (own_flag, *flat, limit * 4)).fetchall()
+                        f"WHERE i.own=? AND c.kind<>'trash' AND ({cond}) LIMIT ?", (own_flag, *flat, limit * 4)).fetchall()
                 return rows
             for relation, pairs, flag in (("cites", refs, 1), ("cited_by", own, 0), ("version", own, 1)):
                 if not pairs:
@@ -227,7 +227,8 @@ def find_by_identifier(text: str) -> list[str]:
             cond = " OR ".join(["(scheme=? AND value=?)"] * len(pairs))
             flat = [x for pair in pairs for x in pair]
             out += [f"{shard}:{r[0]}" for r in conn.execute(
-                f"SELECT DISTINCT doc_id FROM identifiers WHERE own=1 AND ({cond})", flat)]
+                f"SELECT DISTINCT doc_id FROM identifiers WHERE own=1 AND ({cond}) AND doc_id NOT IN "
+                f"(SELECT d.id FROM documents d JOIN collections c ON c.id=d.collection_id WHERE c.kind='trash')", flat)]
         finally:
             conn.close()
     return out

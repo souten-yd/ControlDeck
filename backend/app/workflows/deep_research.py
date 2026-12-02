@@ -244,7 +244,7 @@ def _merge_continuation(previous: str, continuation: str) -> str:
 async def _synthesize(
     query: str, plan: DeepPlan, sources: list[dict], assessment: DeepAssessment,
     coverage_limits: list[str], complete: Complete, *, max_context_chars: int = 90_000,
-    max_report_tokens: int = 32_768,
+    max_report_tokens: int = 32_768, llm_parallel: int = 1,
 ) -> tuple[str, dict]:
     corpus = _build_corpus(sources, max_chars=max_context_chars)
     system = (
@@ -268,11 +268,13 @@ async def _synthesize(
         ("矛盾と不確実性", "資料間の食い違い、source freshness、未確認事項、推論を区別する"),
         ("結論と次の行動", "優先順位付きの結論、実施案、検証方法を具体化する"),
     ]
-    sections: list[str] = []
     incomplete: list[str] = []
     requested_tokens = 0
     section_budget = max_report_tokens // len(section_specs)
-    for index, (title, instruction) in enumerate(section_specs):
+    gate = asyncio.Semaphore(max(1, int(llm_parallel)))
+
+    async def write_section(title: str, instruction: str) -> tuple[str, bool, int]:
+        # 章どうしは依存しない（どれも根拠一式だけを入力にする）ので、空き枠の数だけ同時に書く。
         # 総予算を6章へ均等配分する。一章だけが使い切って後半章を欠落させない。
         # 128K設定では一章あたり約21Kまで継続できる。
         initial_tokens = min(4096, max(1024, section_budget - min(4096, section_budget // 3)))
@@ -281,31 +283,54 @@ async def _synthesize(
             "他章へ進まず、章を省略・途中終了しないでください。完結した末尾に必ず " + SECTION_COMPLETE + " を付けます。"
         )
         messages = [{"role": "system", "content": system}, {"role": "user", "content": prompt}]
-        text = await complete(messages, max_tokens=initial_tokens)
-        requested_tokens += initial_tokens
-        section_used = initial_tokens
-        complete_marker = SECTION_COMPLETE in text
-        merged = text.replace(SECTION_COMPLETE, "").strip()
-        continuation_count = 0
-        while not complete_marker and continuation_count < 8:
-            available = section_budget - section_used
-            if available < 512:
-                break
-            continuation_tokens = min(4096, available)
-            followup = (
-                "直前の章が出力上限で途切れました。新しい見出しや前置きを付けず、最後の文の続きから同じ章だけを完結させ、"
-                f"末尾に{SECTION_COMPLETE}を付けてください。"
-            )
-            continuation = await complete(
-                messages + [{"role": "assistant", "content": merged}, {"role": "user", "content": followup}],
-                max_tokens=continuation_tokens,
-            )
-            requested_tokens += continuation_tokens
-            section_used += continuation_tokens
-            complete_marker = SECTION_COMPLETE in continuation
-            merged = _merge_continuation(merged, continuation)
-            continuation_count += 1
-        if not complete_marker:
+        requested = initial_tokens
+        async with gate:
+            text = await complete(messages, max_tokens=initial_tokens)
+            section_used = initial_tokens
+            complete_marker = SECTION_COMPLETE in text
+            merged = text.replace(SECTION_COMPLETE, "").strip()
+            continuation_count = 0
+            while not complete_marker and continuation_count < 8:
+                available = section_budget - section_used
+                if available < 512:
+                    break
+                continuation_tokens = min(4096, available)
+                followup = (
+                    "直前の章が出力上限で途切れました。新しい見出しや前置きを付けず、最後の文の続きから同じ章だけを完結させ、"
+                    f"末尾に{SECTION_COMPLETE}を付けてください。"
+                )
+                continuation = await complete(
+                    messages + [{"role": "assistant", "content": merged}, {"role": "user", "content": followup}],
+                    max_tokens=continuation_tokens,
+                )
+                requested += continuation_tokens
+                section_used += continuation_tokens
+                complete_marker = SECTION_COMPLETE in continuation
+                merged = _merge_continuation(merged, continuation)
+                continuation_count += 1
+        return merged, complete_marker, requested
+
+    async def safe_section(title: str, instruction: str) -> tuple[str, bool, int] | None:
+        # 1 章の失敗で全体を止めない: 1 回だけ再試行し、それでも駄目なら None（Job の中止＝CancelledError はそのまま通す）
+        for _ in range(2):
+            try:
+                return await write_section(title, instruction)
+            except Exception:  # noqa: BLE001
+                continue
+        return None
+
+    results = await asyncio.gather(*(safe_section(title, instruction) for title, instruction in section_specs))
+    if all(item is None for item in results):
+        raise RuntimeError("Deep Researchの章をどれも生成できませんでした")
+    sections: list[str] = []
+    for (title, _), item in zip(section_specs, results):   # 入れた順に並べる（完了順にしない）
+        if item is None:
+            sections.append(f"## {title}\n\n（この章は生成に失敗したため省略しました）")
+            incomplete.append(title)
+            continue
+        merged, marker, requested = item
+        requested_tokens += requested
+        if not marker:
             incomplete.append(title)
         sections.append(merged)
     report = "\n\n".join(sections).strip()
@@ -373,8 +398,21 @@ async def run_deep_research(
     max_evidence_chars: int = 90_000, max_report_tokens: int = 32_768,
     requested_source_types: list[str] | None = None,
     initial_sources: list[dict] | None = None,
-    max_sources: int = 36,
+    max_sources: int = 36, llm_parallel: int = 1,
 ) -> dict:
+    # LLM 呼び出しの数と最大同時数を測る（llm_parallel=1 なら従来どおり 1）
+    llm_stats = {"calls": 0, "active": 0, "max_active": 0}
+    raw_complete = complete
+
+    async def complete(*args: Any, **kwargs: Any) -> str:  # type: ignore[no-redef]
+        llm_stats["calls"] += 1
+        llm_stats["active"] += 1
+        llm_stats["max_active"] = max(llm_stats["max_active"], llm_stats["active"])
+        try:
+            return await raw_complete(*args, **kwargs)
+        finally:
+            llm_stats["active"] -= 1
+
     def emit(phase: str, label: str, round_number: int = 0, **details: Any) -> None:
         if progress:
             progress(phase, label, round_number, details)
@@ -526,6 +564,7 @@ async def run_deep_research(
     report, metrics = await _synthesize(
         query, plan, selected, assessment, coverage_limits, complete,
         max_context_chars=max_evidence_chars, max_report_tokens=max_report_tokens,
+        llm_parallel=llm_parallel,
     )
     emit("verify", f"引用coverage {metrics['citation_coverage'] * 100:.0f}% · 出典の支え "
          f"{metrics.get('supported_ratio', 1.0) * 100:.0f}%（弱い主張 {metrics.get('weak_claims', 0)}件）", rounds, metrics=metrics)
@@ -537,5 +576,6 @@ async def run_deep_research(
             "sources_selected": len(selected), "repositories_inspected": len(inspected_repositories),
             "coverage": assessment.model_dump(), "citation_metrics": metrics,
             "coverage_limits": coverage_limits[:30], "plan": plan.model_dump(),
+            "llm": {"calls": llm_stats["calls"], "max_concurrent": llm_stats["max_active"], "parallel": llm_parallel},
         },
     }

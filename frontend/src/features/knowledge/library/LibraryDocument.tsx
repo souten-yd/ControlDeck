@@ -10,6 +10,8 @@ import { knowledgeApi, AI_USE_LABEL, RELATION_LABEL, type DocumentDetail, type D
 import { useExpert } from "../../../components/ExpertSwitch";
 import { IconChevronLeft } from "../../../components/icons";
 import { Skeleton } from "../../../components/ui";
+import { useAuth } from "../../../stores";
+import { DocMenu, detailGroup } from "./DeleteDocs";
 import { DocumentSheet } from "../DocumentSheet";
 import { RebuildView } from "../RebuildView";
 import { CitedBy, ResearchSection } from "./ResearchView";
@@ -66,6 +68,7 @@ function read(doc: DocumentDetail) {
 
 export function LibraryDocument({ docRef, onBack, onOpen }: { docRef: string; onBack: () => void; onOpen: (ref: string) => void }) {
   const expert = useExpert();
+  const canDelete = useAuth((s) => s.can)("workflows.edit");
   const [sheet, setSheet] = useState(false);
   const { data: doc, isLoading, isError } = useQuery({ queryKey: ["knowledge-doc", docRef], queryFn: () => knowledgeApi.document(docRef) });
   const info = doc ? read(doc) : null;
@@ -101,6 +104,7 @@ export function LibraryDocument({ docRef, onBack, onOpen }: { docRef: string; on
           {original && <a className={link} href={original.url} target="_blank" rel="noreferrer">原本の PDF</a>}
           {(doc.url || info.source.url) && <a className={link} href={doc.url || info.source.url} target="_blank" rel="noreferrer">元のページ</a>}
           <button type="button" className={link} onClick={() => setSheet(true)}>分析・知識マップ</button>
+          {canDelete && <DocMenu docRef={docRef} group={detailGroup(docRef, `${info.number} ${info.titleJa || info.title}`.trim(), copies?.copies)} onDeleted={onBack} />}
         </div>
       </header>
 

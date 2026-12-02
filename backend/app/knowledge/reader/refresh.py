@@ -24,7 +24,7 @@ def _rows(shard: str) -> list[dict]:
     conn = store.connect(shard)
     try:
         rows = conn.execute("SELECT d.id, d.ai_use, d.sensitivity, d.meta, c.name AS collection FROM documents d "
-                            "JOIN collections c ON c.id=d.collection_id ORDER BY d.id").fetchall()
+                            "JOIN collections c ON c.id=d.collection_id WHERE c.kind<>'trash' ORDER BY d.id").fetchall()
     finally:
         conn.close()
     return [dict(r) for r in rows]

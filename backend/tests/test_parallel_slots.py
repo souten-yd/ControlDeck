@@ -134,3 +134,15 @@ def test_reads_per_aspect_never_exceed_read_parallel():
     asyncio.run(ri.read_and_judge(results, window=None, today=__import__("datetime").date(2026, 11, 23), focus="f", limit=12,
                                   read=read, ranker=ranker))
     assert peak == ri.READ_PARALLEL
+
+
+def test_free_slots_uses_every_slot_by_default_and_reserve_is_optional(monkeypatch):
+    """目的: Deep Research の配る本数は予備を残さず枠を全部使い（2026-12-02 利用者の指示）、設定の予備・上書き・伸びないランタイムは守る。"""
+    url = "http://127.0.0.1:9001/v1"
+    monkeypatch.setattr(local_llm, "instance_for_port", lambda port: item("radiance", 5))
+    assert ps.free_slots(url, "m") == 5
+    assert ps.free_slots(url, "m", reserve=2) == 3
+    assert ps.free_slots(url, "m", override=2) == 2
+    assert ps.free_slots(url, "m", reserve=9) == 1
+    monkeypatch.setattr(local_llm, "instance_for_port", lambda port: item("strata", 5))
+    assert ps.free_slots(url, "m") == 1
