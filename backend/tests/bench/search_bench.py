@@ -26,6 +26,7 @@ import os
 import re
 import sqlite3
 import statistics
+import tempfile
 import sys
 import time
 import unicodedata
@@ -396,12 +397,29 @@ async def e_patent_get_tool(q: str, ctx: dict) -> list[dict] | None:
     return [{"ref": num, "title": text.splitlines()[0] if text else "", "number": num, "kind": "patent"}] if not record.get("error") else []
 
 
-@entry("unified_search", "GET /api/v1/search（資料の串刺し・#883 が入ってから）", "unified-search", LOCAL_TYPES)
+@entry("unified_search", "GET /api/v1/search（資料の串刺し・#883）", "unified-search", LOCAL_TYPES)
 async def e_unified(q: str, ctx: dict) -> list[dict]:
-    from app.knowledge import unified_search as U           # noqa: N812 - 無ければ ImportError（入口なし）
+    import tempfile
 
-    out = await U.search(U.Params(q=q, per_page=10, consumer="human"), use_cache=False)
-    return [{"ref": i["ref"], "title": i["title"], "title_ja": i.get("title_ja", ""), "number": i["detail"].get("number", ""), "kind": i.get("kind", "?")} for i in out["items"]]
+    from app.knowledge import search_index
+    from app.knowledge import unified_search as U           # noqa: N812
+
+    if not ctx.get("index_redirected"):       # 欄の索引は検索のとき作られる。本番の data へ書かないよう、評価用は /tmp の別ファイル
+        search_index.index_path = Path(os.environ.get("BENCH_SEARCH_INDEX", Path(tempfile.gettempdir()) / "bench-search-index.sqlite3"))
+        ctx["index_redirected"] = True
+
+    # GET /search の中身（search_router.search）と同じ Params。監査の書き込みだけ省く（読むだけの決まり）。欄・請求項の指定は問いのもの
+    question = ctx.get("question") or {}
+    p = U.Params(q=q, per_page=10, consumer="human", fields=tuple(question.get("fields") or ()), claims=question.get("claims", "all"))
+    out = await U.search(p)
+    acc = _parts.get()
+    if acc is not None:
+        for name, value in (out.get("timing_ms") or {}).items():
+            if isinstance(value, (int, float)):
+                acc["u_" + name] = round(float(value), 1)
+    kinds = {"thing": "noesis-thing", "event": "noesis-event", "article": "noesis-article"}
+    return [{"ref": i["ref"], "title": i["title"], "title_ja": i.get("title_ja", ""), "number": i["detail"].get("number", "") if isinstance(i.get("detail"), dict) else "",
+             "kind": kinds.get(i.get("type"), i.get("type", "?"))} for i in out["items"]]
 
 
 def entry_available(name: str) -> str:
@@ -410,7 +428,7 @@ def entry_available(name: str) -> str:
         try:
             import app.knowledge.unified_search  # noqa: F401
         except ImportError:
-            return "このコードには GET /api/v1/search がまだ無い（#883 のマージ後に自動で測れる）"
+            return "このコードには GET /api/v1/search が無い"
     return ""
 
 
@@ -427,6 +445,9 @@ def install_write_guard() -> None:
 
     def connect(*a, **kw):
         conn = real(*a, **kw)
+        target = str(a[0]) if a else str(kw.get("database", ""))
+        if target.startswith(("/tmp/", ":memory:")) or target.startswith(tempfile.gettempdir() + "/"):
+            return conn           # 評価用の一時の索引（/tmp）は書いてよい。本番の data は見張る
 
         def trace(sql: str) -> None:
             if _WRITE_SQL.match(sql):
@@ -484,6 +505,7 @@ async def run_entry(e: Entry, questions: list[dict], ctx: dict, news_conn, limit
         started = time.monotonic()
         err = ""
         try:
+            ctx["question"] = q
             items = await e.fn(q["q"], ctx)
         except Exception as exc:  # noqa: BLE001 - 失敗は 0 点で数える
             items, err = [], f"{type(exc).__name__}: {exc}"[:140]
