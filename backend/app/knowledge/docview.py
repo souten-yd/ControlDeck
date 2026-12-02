@@ -36,9 +36,11 @@ def expand(layout: dict) -> dict:
     return layout
 
 
-def save_layout(shard: str, doc_id: int, result: docextract.Result) -> dict:
-    """レイアウトと図を保存する。前の版があれば置き換える（blob は共有されうるので消さない）。"""
+def save_layout(shard: str, doc_id: int, result: docextract.Result, figure_shas: dict[str, str] | None = None) -> dict:
+    """レイアウトと図を保存する。前の版があれば置き換える（blob は共有されうるので消さない）。
+    figure_shas: 塊ごとに先に blob へ置いた図（id -> sha256。メモリに図を溜めない大きな文書用）。"""
     figs = {fid: store.put_blob(shard, data, "image/webp", role="figure") for fid, data in result.figures.items()}
+    figs.update(figure_shas or {})
     body = json.dumps(compact(result.layout), ensure_ascii=False, separators=(",", ":")).encode()
     sha = store.put_blob(shard, body, "application/json", role="extraction")
     conn = store.connect(shard)
@@ -53,7 +55,7 @@ def save_layout(shard: str, doc_id: int, result: docextract.Result) -> dict:
     finally:
         conn.close()
     return {"layout_sha": sha, "figures": len(figs), "layout_bytes": len(body),
-            "figure_bytes": sum(len(v) for v in result.figures.values())}
+            "figure_bytes": result.stats.get("figure_bytes", sum(len(v) for v in result.figures.values()))}
 
 
 def _assets(ref: str) -> list[dict]:

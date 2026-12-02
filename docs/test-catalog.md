@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 360 ファイル、3913 テスト（目的の未記入 7 ファイル）
+- backend: 361 ファイル、3923 テスト（目的の未記入 7 ファイル）
 - E2E: 170 spec、420 テスト
 
 ## backend（backend/tests）
@@ -4066,6 +4066,21 @@
 - `test_prefix_sibling_rejected`
 - `test_secret_masking`
 
+### backend/tests/test_pdf_all_pages.py
+
+目的: PDF は何ページでも全部読む（塊ごと・再開可）と、読めない表の画像→VLM での読み直し（knowledge/pdf_ingest.py・pdf_tables.py）。 目的（利用者 2026-12-02「MIL-STD-810H は 1,107 ページあり、上限の 400 ページを超えるので取り込めません」→「何がきても全ページ読めるように。 表が読めなければ全体を画像とし、VLM にて値を取得することで表にできないか」）: - ページ数で拒まない。塊（既定 50 ページ）ごとに順に処理し、塊ごとに進みを出し、止まっても済んだ塊から再開できる。 - 表の抽出が崩れた（1 セルに複数行・列数がばらつく・大半が空・数値の列が崩れる・見出しだけあって表が無い）ものを規則で見分ける。 - 読めない表は画像にして VLM で読み、元の抽出を残したまま別に保存する。VLM の各セルがページの文字に出なければ未確認の印を付けて数える。 - AI 利用が allowed でない文書（守る資料・local_only・購入した規格）は、ローカルの VLM にも画像を渡さない。 根拠: 評価 ~/ControlDeck-評価/2026-12-02-FAA・MILの公開規格の取り込み.md（704F p.20 は 1 セルに行がまとまる・AC 20-136C p.13 は罫線なしで細く流れる）。
+
+- `test_1200_pages_are_read_in_chunks_without_a_page_limit`
+- `test_a_stopped_run_resumes_from_the_finished_chunks`
+- `test_page_count_over_the_warning_value_only_warns`
+- `test_quality_rules_name_why_a_table_is_unreadable`
+- `test_vlm_cells_not_in_the_page_text_are_marked_unconfirmed`
+- `test_vlm_json_is_parsed_even_with_a_fence_and_a_preface`
+- `test_unreadable_table_is_read_by_vlm_and_the_original_is_kept`
+- `test_documents_that_are_not_ai_allowed_never_reach_the_vlm`
+- `test_vlm_permission_follows_the_intake_policy`
+- `test_chunked_layout_keeps_ids_unique_and_every_page`
+
 ### backend/tests/test_pdf_import.py
 
 目的: 添付 PDF: 文字の復元・原本とページ画像の保存・OpenCode のプロジェクトへ安全に置くこと。 根拠: 2026-11-18 本番「PDF を添付したが全く読まれていない」。文字が /uni30E6… のまま登録され、原本も無かった。
@@ -6995,7 +7010,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 530・試験 4333・目的の未記入 2（ラベル無しの従来の説明 163・対象を書いていない 378）
+- 試験ファイル 531・試験 4343・目的の未記入 2（ラベル無しの従来の説明 164・対象を書いていない 379）
 - 対象が消えた試験（統廃合の候補）: 1 件
 
   - `backend/tests/test_commander_teams.py`: `api:GET /commander/teams`（api の一覧に無い（消えた・改名した））
@@ -7016,7 +7031,7 @@
 | `files` | 2 | 5 |
 | `github` | 0 | 1 |
 | `hardware-tuning` | 1 | 6 |
-| `knowledge` | 3 | 40 |
+| `knowledge` | 3 | 41 |
 | `llm-gateway` | 3 | 6 |
 | `logs` | 2 | 0 |
 | `memory` | 0 | 0 |
