@@ -389,3 +389,42 @@ def test_synthesize_rewrites_weak_claims_once_and_keeps_the_better_report():
     ))
     assert sum("支えられていない文" in p for p in prompts) == 1
     assert "999W" not in report and metrics["claims_revised"] is True and metrics["weak_claims"] == 0
+
+
+def test_synthesize_writes_sections_in_parallel_and_keeps_order():
+    """目的: 章の執筆が llm_parallel 本まで同時に走り、結果は入れた順に並び、1 章の失敗で全体が止まらない。
+    根拠: 2026-12-02 利用者「DeepResearch が並列で使える LLM を 1 並列でしか使っていない」。"""
+    from app.workflows.deep_research import DeepAssessment, DeepPlan, _synthesize
+
+    plan = DeepPlan(objective="o", sub_questions=["q1", "q2"], search_queries=["q1", "q2"], evaluation_criteria=["c"], source_types=["web"])
+    sources = [{"title": f"s{i}", "url": f"https://x{i}.test", "snippet": "text " * 50, "source": "web", "kind": "page"} for i in range(6)]
+    active = peak = 0
+    failed_once = False
+
+    async def complete(messages, *, max_tokens, response_format=None):
+        nonlocal active, peak, failed_once
+        user = messages[-1]["content"]
+        if "全面改稿" in user or "支えられていない" in user:
+            raise RuntimeError("skip revise")
+        title = user.split("「## ", 1)[1].split("」", 1)[0]
+        if title == "調査範囲と方法" and not failed_once:
+            failed_once = True
+            raise RuntimeError("一度だけ失敗")   # 再試行で通る
+        active += 1
+        peak = max(peak, active)
+        await asyncio.sleep(0.02 if title != "エグゼクティブサマリー" else 0.08)   # 先頭の章を一番遅くして順序を試す
+        active -= 1
+        return f"## {title}\n\n事実を確認した。[1][2][3][4][5][6]\n<!-- CONTROLDECK_SECTION_COMPLETE -->"
+
+    async def go(parallel):
+        nonlocal peak
+        peak = 0
+        report, metrics = await _synthesize("q", plan, sources, DeepAssessment(), [], complete, llm_parallel=parallel)
+        return report, metrics, peak
+
+    r1, m1, p1 = run(go(1))
+    r3, m3, p3 = run(go(3))
+    assert p1 == 1 and p3 == 3
+    assert r1 == r3                                   # 並列でも結果の並びは同じ
+    assert r3.index("## エグゼクティブサマリー") < r3.index("## 調査範囲と方法") < r3.index("## 結論と次の行動")
+    assert m3["completed_sections"] == 6

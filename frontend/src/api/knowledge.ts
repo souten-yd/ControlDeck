@@ -119,6 +119,10 @@ export interface LibraryItem {
   publisher?: string; revision?: string; status?: string; source?: string;
   hit?: LibraryHit;
 }
+export interface TrashItem {
+  ref: string; category: LibraryCategory; number: string; title: string; sensitivity: string; from: string;
+  deleted_at: number; purge_at: number; days_left: number;
+}
 export interface LibraryFacet { name: string; count: number }
 export interface LibraryPage {
   items: LibraryItem[]; total: number; page: number; per_page: number; pages: number;
@@ -160,6 +164,32 @@ export const knowledgeApi = {
     for (const [key, value] of Object.entries(query)) if (value !== undefined && value !== "") params.set(key, String(value));
     return api<LibraryPage>(`/knowledge/documents?${params}`);
   },
+  /** 「この分類を全部選ぶ」: 絞り込みに当たる全部の文書の ref（同じ公報の写しも含む。ページに関係なく） */
+  libraryRefs: (query: LibraryQuery) => {
+    const params = new URLSearchParams({ refs_only: "true" });
+    for (const [key, value] of Object.entries(query)) if (value !== undefined && value !== "" && key !== "page" && key !== "per_page") params.set(key, String(value));
+    return api<{ refs: string[]; rows: number }>(`/knowledge/documents?${params}`);
+  },
+  /** 資料を消す（ごみ箱へ。7 日間は戻せる）。500 件ずつに分けて送る。 */
+  deleteDocuments: async (refs: string[]) => {
+    const trashed: string[] = [];
+    for (let i = 0; i < refs.length; i += 500) {
+      const out = await api<{ trashed: string[] }>("/knowledge/documents/delete", { method: "POST", json: { refs: refs.slice(i, i + 500) } });
+      trashed.push(...out.trashed);
+    }
+    return trashed;
+  },
+  restoreDocuments: async (refs: string[]) => {
+    const restored: string[] = [];
+    const conflicts: string[] = [];
+    for (let i = 0; i < refs.length; i += 500) {
+      const out = await api<{ restored: string[]; conflicts: string[] }>("/knowledge/documents/restore", { method: "POST", json: { refs: refs.slice(i, i + 500) } });
+      restored.push(...out.restored);
+      conflicts.push(...out.conflicts);
+    }
+    return { restored, conflicts };
+  },
+  trash: () => api<{ items: TrashItem[]; retention_days: number }>("/knowledge/trash"),
   copies: (ref: string) => api<{ copies: LibraryCopy[] }>(`/knowledge/documents/${encodeURIComponent(ref)}/copies`),
   figures: (ref: string) => api<{ figures: DocumentFigure[] }>(`/knowledge/documents/${encodeURIComponent(ref)}/figures`),
   tables: (ref: string) => api<{ tables: DocumentTable[] }>(`/knowledge/documents/${encodeURIComponent(ref)}/tables`),

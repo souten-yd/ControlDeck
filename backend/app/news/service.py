@@ -208,6 +208,12 @@ async def news_loop() -> None:
                 await hub_sync.tick()
             except Exception:  # noqa: BLE001
                 logger.exception("Noesis の見張りに失敗しました")
+            try:      # ごみ箱の 7 日を過ぎた資料を本当に消す（24 時間に 1 回。knowledge/trash）
+                from app.knowledge import trash as knowledge_trash
+
+                await knowledge_trash.tick()
+            except Exception:  # noqa: BLE001
+                logger.exception("ごみ箱の掃除に失敗しました")
             try:
                 conf = settings.load()
                 if hub_sync.effective_source(conf) == "hub":      # 出どころがハブのあいだは、自分では集めない（auto は答えなくなったらここを通って集め始める）

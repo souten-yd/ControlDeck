@@ -214,6 +214,8 @@ def create_collection(name: str, *, shard: str = "general", kind: str = "general
         raise KnowledgeError(f"不正な機密区分: {sensitivity}")
     if find_collection(name) is not None:
         raise KnowledgeError(f"コレクションは既に存在します: {name}")
+    if name.startswith("__trash_") and kind != "trash":
+        raise KnowledgeError("この名前は ごみ箱 が使います")
     now = _now()
     conn = connect(shard)
     try:
@@ -290,7 +292,7 @@ def has_shared_collections() -> bool:
             continue
         conn = connect(shard)
         try:
-            if conn.execute("SELECT 1 FROM collections WHERE kind<>'conversation' LIMIT 1").fetchone():
+            if conn.execute("SELECT 1 FROM collections WHERE kind NOT IN ('conversation', 'trash') LIMIT 1").fetchone():
                 return True
         finally:
             conn.close()
@@ -307,7 +309,7 @@ def list_collections() -> list[dict]:
             rows = conn.execute(
                 "SELECT c.*, (SELECT COUNT(*) FROM documents d WHERE d.collection_id=c.id) AS docs, "
                 "(SELECT COUNT(*) FROM chunks k WHERE k.collection_id=c.id) AS chunk_total "
-                "FROM collections c ORDER BY c.name").fetchall()
+                "FROM collections c WHERE c.kind<>'trash' ORDER BY c.name").fetchall()
         finally:
             conn.close()
         for row in rows:

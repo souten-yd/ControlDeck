@@ -5,15 +5,18 @@
  *  - 規格の登録（ライセンスの判定つき）は、規格の分類の ＋。
  *  - 同じ公報の文書（公開のページと手元の PDF）は 1 行にまとめて出る（「手元の PDF あり」の印。出どころは詳細で）。
  *  - 特許は大分類（A〜H）・出願人・公開年、規格は発行元・状態で絞る。並べ替えは新しい順と関連順。
+ *  - 消す（2026-12-02）: 「選ぶ」か行の長押しで選択に入り、「消す（n 件）」→ 確かめの小窓。消した資料は 7 日間ごみ箱（エキスパート）に入り戻せる。
+ *    分類ごとに「この分類を全部選ぶ」（ページに関係なく、いまの絞り込みに当たる全部）。同じ公報のまとめの行は、どの写しを消すかを選べる。
  *  - 1 ページ 50 件のページ送り（1 万件でも画面に置く行は 50 行）。細かい情報（置き場所など）はエキスパートの中。 */
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { knowledgeApi, AI_USE_LABEL, type LibraryCategory, type LibraryItem, type LibraryPage } from "../../../api/knowledge";
 import { useExpert } from "../../../components/ExpertSwitch";
-import { IconPlus, IconSearch, IconX } from "../../../components/icons";
+import { IconPlus, IconSearch, IconTrash, IconX } from "../../../components/icons";
 import { Skeleton, SegmentedTabs, secondaryButtonClass } from "../../../components/ui";
 import { useAuth } from "../../../stores";
 import { AddStandardSheet } from "./AddStandardSheet";
+import { DeleteConfirm, TrashSheet, groupOf } from "./DeleteDocs";
 import { CATEGORIES, CATEGORY_LABEL, Highlight, SECTION_NAME, SectionBadge, StatusBadge } from "./parts";
 
 const PER_PAGE = 50;
@@ -63,9 +66,16 @@ export function Library({ category, onCategory, onOpen, onManage, onSearchAll }:
   const [page, setPage] = useState(1);
   const top = useRef<HTMLDivElement | null>(null);
   const expert = useExpert();
+  const canDelete = can("workflows.edit");
+  const [selecting, setSelecting] = useState(false);
+  const [selected, setSelected] = useState<Set<string>>(new Set());   // 個々の文書の ref（同じ公報の写しも別に持つ）
+  const [confirm, setConfirm] = useState(false);
+  const [trashOpen, setTrashOpen] = useState(false);
+  const [picking, setPicking] = useState(false);
+  const stopSelecting = () => { setSelecting(false); setSelected(new Set()); };
   // 言葉・分類・絞り込みが変わったら 1 ページ目へ。分類を変えたら、その分類に無い絞り込みは外す
   useEffect(() => setPage(1), [q, category, filters, sort, broad]);
-  useEffect(() => setFilters(EMPTY_FILTERS), [category]);
+  useEffect(() => { setFilters(EMPTY_FILTERS); setSelected(new Set()); }, [category]);
   useEffect(() => { if (!q) { setBroad(false); setSort(""); } }, [q]);
   const query = { category, q, ...filters, sort, match: broad ? "broad" : "strict", page, per_page: PER_PAGE };
   const { data, isFetching, isError, refetch } = useQuery({
@@ -74,6 +84,35 @@ export function Library({ category, onCategory, onOpen, onManage, onSearchAll }:
   const filtered = Object.values(filters).some(Boolean);
   const set = (patch: Partial<typeof EMPTY_FILTERS>) => setFilters((f) => ({ ...f, ...patch }));
   const go = (n: number) => { setPage(n); top.current?.scrollIntoView({ block: "start" }); };
+  const rowRefs = (item: LibraryItem) => [item.ref, ...(item.copies ?? []).map((c) => c.ref)];
+  const toggleRow = (item: LibraryItem) => setSelected((cur) => {
+    const next = new Set(cur);
+    const on = next.has(item.ref);
+    for (const r of rowRefs(item)) { if (on) next.delete(r); else next.add(r); }
+    return next;
+  });
+  const visibleRefs = useMemo(() => new Set((data?.items ?? []).flatMap(rowRefs)), [data]);   // eslint-disable-line react-hooks/exhaustive-deps
+  const groups = (data?.items ?? []).filter((i) => selected.has(i.ref)).map((i) => ({ ...groupOf(i), refs: groupOf(i).refs.filter((r) => selected.has(r.ref)) }));
+  const extraRefs = [...selected].filter((r) => !visibleRefs.has(r));
+  const selectAll = async () => {
+    setPicking(true);
+    try { const out = await knowledgeApi.libraryRefs(query); setSelected(new Set(out.refs)); } finally { setPicking(false); }
+  };
+  // 長押しで選択へ入る（指を離すまで 0.5 秒。動いたらやめる）。長押しのあとに続く click は開かない
+  const press = useRef<{ timer: number; x: number; y: number; fired: boolean }>({ timer: 0, x: 0, y: 0, fired: false });
+  const clearPress = () => window.clearTimeout(press.current.timer);
+  const pressProps = (item: LibraryItem) => ({
+    onClick: () => { if (press.current.fired) { press.current.fired = false; return; } if (selecting) toggleRow(item); else onOpen(item.ref); },
+    ...(canDelete ? {
+      onPointerDown: (e: React.PointerEvent) => {
+        press.current.fired = false; press.current.x = e.clientX; press.current.y = e.clientY; clearPress();
+        press.current.timer = window.setTimeout(() => { press.current.fired = true; setSelecting(true); setSelected((cur) => new Set([...cur, ...rowRefs(item)])); }, 500);
+      },
+      onPointerMove: (e: React.PointerEvent) => { if (Math.abs(e.clientX - press.current.x) + Math.abs(e.clientY - press.current.y) > 10) clearPress(); },
+      onPointerUp: clearPress, onPointerCancel: clearPress, onPointerLeave: clearPress,
+      onContextMenu: (e: React.MouseEvent) => e.preventDefault(),
+    } : {}),
+  });
   const typing = text.trim() !== q || (isFetching && Boolean(q));
   return (
     <div data-testid="library" className="space-y-3">
@@ -105,6 +144,12 @@ export function Library({ category, onCategory, onOpen, onManage, onSearchAll }:
         {filtered && Boolean(data?.items.length) && <button type="button" className="text-accent-700 underline-offset-2 hover:underline dark:text-accent-300" onClick={() => setFilters(EMPTY_FILTERS)}>絞り込みを外す</button>}
         {q && <button type="button" className="min-h-9 text-accent-700 underline-offset-2 hover:underline dark:text-accent-300" onClick={() => onSearchAll(q)}>すべての種類から探す ›</button>}
         <span className="flex-1" />
+        {canDelete && !selecting && Boolean(data?.items.length) && (
+          <button type="button" className="min-h-9 text-accent-700 underline-offset-2 hover:underline dark:text-accent-300" onClick={() => setSelecting(true)}>選ぶ</button>
+        )}
+        {canDelete && expert && (
+          <button type="button" className="min-h-9 text-accent-700 underline-offset-2 hover:underline dark:text-accent-300" onClick={() => setTrashOpen(true)}>ごみ箱</button>
+        )}
         {q && (
           <label className="flex min-h-9 items-center gap-1.5">
             <input type="checkbox" className="h-4 w-4 accent-accent-600" checked={broad} onChange={(e) => setBroad(e.target.checked)} />意味の近い文書も
@@ -132,9 +177,15 @@ export function Library({ category, onCategory, onOpen, onManage, onSearchAll }:
           </div>
           <ul data-testid="library-list" className="divide-y divide-zinc-100 dark:divide-zinc-800">
             {data.items.map((item) => (
-              <li key={item.ref} className="[content-visibility:auto] [contain-intrinsic-size:auto_5rem]">
-                <button type="button" onClick={() => onOpen(item.ref)} aria-label={`${item.number} ${item.title_ja || item.title}`.trim()}
-                  className={`grid w-full grid-cols-1 gap-x-3 gap-y-1 px-4 py-3 text-left hover:bg-zinc-50 focus-visible:bg-zinc-50 md:items-start dark:hover:bg-zinc-800/50 dark:focus-visible:bg-zinc-800/50 ${COLUMNS[category]}`}>
+              <li key={item.ref} className="flex items-stretch [content-visibility:auto] [contain-intrinsic-size:auto_5rem]">
+                {selecting && (
+                  <label className="grid w-11 shrink-0 cursor-pointer place-items-center">
+                    <input type="checkbox" className="h-5 w-5 accent-accent-600" checked={selected.has(item.ref)} onChange={() => toggleRow(item)}
+                      aria-label={`選ぶ: ${item.number} ${item.title_ja || item.title}`.trim()} />
+                  </label>
+                )}
+                <button type="button" {...pressProps(item)} aria-label={`${item.number} ${item.title_ja || item.title}`.trim()}
+                  className={`grid min-w-0 flex-1 w-full grid-cols-1 gap-x-3 gap-y-1 px-4 py-3 text-left hover:bg-zinc-50 focus-visible:bg-zinc-50 md:items-start dark:hover:bg-zinc-800/50 dark:focus-visible:bg-zinc-800/50 ${COLUMNS[category]}`}>
                   <Row item={item} q={q} expert={expert} />
                 </button>
               </li>
@@ -149,6 +200,18 @@ export function Library({ category, onCategory, onOpen, onManage, onSearchAll }:
           <button type="button" className={secondaryButtonClass} disabled={data.page >= data.pages} onClick={() => go(data.page + 1)}>次へ ›</button>
         </nav>
       )}
+      {selecting && (
+        <div data-testid="select-bar" className="sticky bottom-3 z-20 flex flex-wrap items-center gap-2 rounded-2xl border border-zinc-200 bg-white/95 p-2 shadow-lg backdrop-blur dark:border-zinc-700 dark:bg-zinc-900/95">
+          <button type="button" disabled={selected.size === 0}
+            className="inline-flex min-h-11 items-center gap-1.5 rounded-xl bg-red-600 px-4 text-sm font-medium text-white hover:bg-red-700 disabled:opacity-40" onClick={() => setConfirm(true)}>
+            <IconTrash aria-hidden />消す（{selected.size.toLocaleString()} 件）</button>
+          <button type="button" className={secondaryButtonClass} disabled={picking} onClick={selectAll}>この分類を全部選ぶ</button>
+          <span className="flex-1" />
+          <button type="button" className={secondaryButtonClass} onClick={stopSelecting}>やめる</button>
+        </div>
+      )}
+      {confirm && <DeleteConfirm groups={groups} extraRefs={extraRefs} onClose={() => setConfirm(false)} onDone={() => { setConfirm(false); stopSelecting(); }} />}
+      {trashOpen && <TrashSheet onClose={() => setTrashOpen(false)} />}
       {adding && <AddStandardSheet onClose={() => setAdding(false)} />}
     </div>
   );
