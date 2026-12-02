@@ -425,6 +425,7 @@ def gpatents(query: str, limit: int) -> list[dict]:
     """Google Patents の公報ページを番号で取る（語なら先に番号を探す）。1 件ずつ Web 収集の取得（robots・関所・専用の取り出し）を通る。"""
     import asyncio
 
+    from app.knowledge import patent_meta
     from app.web_collector import fetch, patent_pages
 
     limit = min(limit, 20)       # 1 回の取得の上限（同じサイトへ 10 秒おきなので 20 件で 3 分強）
@@ -444,7 +445,9 @@ def gpatents(query: str, limit: int) -> list[dict]:
                   "priority_date": data["priority_date"], "country": data["country"], "kind": data["kind"],
                   "claims_count": len(data["claims"]) or None, "title": data["title"], "source": "gpatents",
                   "legal_status": data["legal_status"], "cited_by_count": len(data["cited_by"]), "family": [r["number"] for r in data["family"][:30]]}
-        out.append(_record(f"gpat:{number}", f"{number} {data['title']}", url, "Google Patents", page["markdown"], "patent", biblio))
+        rec = _record(f"gpat:{number}", f"{number} {data['title']}", url, "Google Patents", page["markdown"], "patent", biblio)
+        rec["patent_meta"] = patent_meta.from_page(data)       # 特許の検討項目のうち公報ページの構造から取れるもの（課題などの LLM の項目は取り込みの後段）
+        out.append(rec)
     return out
 
 
@@ -460,7 +463,7 @@ def fetch(source: str, query: str, limit: int = 25) -> list[dict]:
     return FETCHERS[source](query, max(1, min(int(limit), MAX_RESULTS)))
 
 
-async def ingest(records: list[dict]) -> dict:
+async def ingest(records: list[dict], job=None) -> dict:
     """取得した書誌を統合ストアへ。種類ごとのコレクション（公報は特許の分野）。既定は機密。"""
     import asyncio
 
@@ -481,7 +484,7 @@ async def ingest(records: list[dict]) -> dict:
         result = await asyncio.to_thread(
             intake.intake, name, chunks, source=rec["source"], title=rec["title"], url=rec["url"],
             ext_id=rec["ext_id"], sha256=hashlib.sha256(rec["body"].encode()).hexdigest(), body=rec["body"],
-            meta={"biblio": rec["biblio"]}, model=model, kind="public_source",
+            meta={"biblio": rec["biblio"], **(rec.get("patent_meta") or {})}, model=model, kind="public_source",
             stages=stages.describe("text", "paragraph", size=1200))
         # 公式 API・フィードから取った公開の資料は外へ出てよい（利用者の決定 2026-11-29。守るのは自分のアイデアと規格だけ）。
         # 既に機密で作られたコレクションは書き換えない（利用者が同じ所へ入れた文書まで公開にしない＝守る側に倒す）
@@ -491,4 +494,12 @@ async def ingest(records: list[dict]) -> dict:
         else:
             added += 1
         refs.append({"ref": ref, "new": not result.get("unchanged"), "title": rec["title"], "kind": rec["kind"]})
+    # 後段: 特許の検討項目の LLM の部分（課題・解決手段・効果・要約）。ローカルのモデルが使えなければ後から Job で付く
+    pending = [(d["ref"], {}) for d, r in zip(refs, records) if r.get("patent_meta") and d["new"]]
+    if pending:
+        from app.knowledge import patent_meta
+        try:
+            await patent_meta.after_ingest(pending, job)
+        except Exception as exc:  # noqa: BLE001 - 取り込みは成功させる
+            logging.getLogger("control_deck.knowledge.sources").warning("特許の項目の後段に失敗: %s", exc)
     return {"added": added, "unchanged": unchanged, "documents": refs}
