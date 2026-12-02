@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import time
 
 from fastapi import APIRouter, Depends, HTTPException, Request, WebSocket, WebSocketDisconnect
 
@@ -15,6 +16,9 @@ from app.security.deps import authenticate_websocket, require_permission
 from app.websocket_tasks import run_websocket_tasks
 
 router = APIRouter(prefix="/jobs", tags=["jobs"])
+
+# 変化が無くても心拍を送る間隔（画面側の無音の見張り 16 秒より十分短く）
+STREAM_HEARTBEAT_SECONDS = 5.0
 
 
 @router.get("")
@@ -169,6 +173,7 @@ async def stream_jobs(websocket: WebSocket, kind: str = ""):
             item["events"] = []
             seen[item["id"]] = signature(item)
         await websocket.send_text(json.dumps({"type": "snapshot", "jobs": initial}, ensure_ascii=False))
+        last_sent = time.monotonic()
         revision = jobs.stream_revision()
         while True:
             # sendだけのWSはクライアントcloseを検知できず、Uvicorn終了時にhandlerが
@@ -178,7 +183,7 @@ async def stream_jobs(websocket: WebSocket, kind: str = ""):
 
             async def changed() -> None:
                 nonlocal changed_revision
-                changed_revision = await jobs.wait_global(revision, 2 if external else 25)
+                changed_revision = await jobs.wait_global(revision, 2 if external else STREAM_HEARTBEAT_SECONDS)
 
             async def incoming() -> None:
                 nonlocal message
@@ -192,6 +197,15 @@ async def stream_jobs(websocket: WebSocket, kind: str = ""):
                 if changed_revision is None:
                     continue
             assert changed_revision is not None
+            if changed_revision == revision:
+                # 変化なしで待ち時間が切れた。黙ったままだと、携帯の回線の途中（Tailscale や
+                # iOS）が無音の接続を落としても画面側は気づけない。心拍を送り、受け取れて
+                # いることを画面が確かめられるようにする（metrics/stream と同じ考え）。
+                if time.monotonic() - last_sent >= STREAM_HEARTBEAT_SECONDS - 0.5:
+                    await websocket.send_text('{"type":"heartbeat"}')
+                    last_sent = time.monotonic()
+                if not external:
+                    continue        # 外部で動く Job があるときだけ、下の再取得（状態の確認）へ進む
             revision = changed_revision
             # token/event ごとの更新を100ms単位で束ね、DB参照とWSフレームを抑える。
             # 最終状態はrevision比較で欠落せず、UI上の遅延も知覚しにくい範囲に留める。
@@ -207,5 +221,6 @@ async def stream_jobs(websocket: WebSocket, kind: str = ""):
                 seen[item["id"]] = item_revision
                 item["events"] = []
                 await websocket.send_text(json.dumps({"type": "update", "job": item}, ensure_ascii=False))
+                last_sent = time.monotonic()
     except WebSocketDisconnect:
         return

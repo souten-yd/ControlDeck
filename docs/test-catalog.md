@@ -3,8 +3,8 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 356 ファイル、3863 テスト（目的の未記入 7 ファイル）
-- E2E: 168 spec、413 テスト
+- backend: 356 ファイル、3865 テスト（目的の未記入 7 ファイル）
+- E2E: 169 spec、414 テスト
 
 ## backend（backend/tests）
 
@@ -1210,6 +1210,7 @@
 - `test_manual_report_review_and_report_ready`
 - `test_history_is_capped`
 - `test_audit_log`
+- `test_team_list_summary_and_etag_304` — 目的: チーム一覧が ETag で 304 を返すことと、?summary=true が必要な項目だけを返すこと。
 
 ### backend/tests/test_commander_usage.py
 
@@ -2364,6 +2365,7 @@
 - `test_stop_reports_a_failed_pause_mark` — 目的: 停止の印が書けないとき stop() が ValueError（API は 409）で失敗し、
 - `test_models_acquire_keeps_job_creation_on_loop_and_offloads_audit` — 目的: POST /models/acquire-jobs が本物の jobs.create を event loop 上で呼び、
 - `test_resume_records_lists_params_of_the_kind` — 取得の二重起動を弾くため、実行中・停止中の Job の再開の記録を kind ごとに読める。
+- `test_jobs_stream_sends_heartbeat_when_idle` — 目的: 変化が無くても jobs/stream が心拍を送り、画面が無音の接続を見分けられること。
 
 ### backend/tests/test_jobs_stream_cleanup.py
 
@@ -6200,6 +6202,12 @@
 - Knowledge: 規格を登録して番号で探す（${width}px）
 - Knowledge: 審査基準のコレクションを作る（詳細設定は既定で隠す）
 
+### frontend/e2e/live-off-banner.spec.ts
+
+目的: 端末に live=off が残っているとき、画面の上に印が出て、ワンタップで解除できること（320px・390px）。 目的: 「携帯で画面が動かない」の原因が設定の消し忘れ（localStorage の cd.debug.live=off）だった場合に、 利用者が一目で気づいて直せる。残っていなければ印は出ない。 根拠: 2026-12-02 利用者「モバイルではライブに動かず遅い周期でしか更新されない」。 */
+
+- live=off banner shows and clears at ${width}px
+
 ### frontend/e2e/llama-runtime-settings.spec.ts
 
 目的: 目的: llama.cpp の個別設定（共通 RuntimeSettings）で保存すると、読み取り専用の状態項目 （loaded・runtime_status・base_url など）を除いた本文だけが PUT されること。 422 の詳細が画面に出ること。Ollama のロード状態が表示とライフサイクルボタンに反映されること。 根拠: 状態項目を送ると保存 API が extra inputs で 422 になる不具合の回帰確認。 レビュー #25 / 2026-11-28 の要修正: 旧個別パネルの「詳細」見出し・旧ラベルは共通 RuntimeSettings の「エキスパート」（capability の expert 欄）へ置き換わったので追随した。 隔離環境には llama.cpp の登録が無いため、ステータスは page.route で模擬して skip せず実行する。 */
@@ -6908,9 +6916,10 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 524・試験 4276・目的の未記入 2（ラベル無しの従来の説明 162・対象を書いていない 377）
-- 対象が消えた試験（統廃合の候補）: 0 件
+- 試験ファイル 525・試験 4279・目的の未記入 2（ラベル無しの従来の説明 162・対象を書いていない 376）
+- 対象が消えた試験（統廃合の候補）: 1 件
 
+  - `backend/tests/test_commander_teams.py`: `api:GET /commander/teams`（api の一覧に無い（消えた・改名した））
 
 ### 機能ごとの試験（宣言＝対象に書いた・推定＝コードから）
 
@@ -6942,7 +6951,7 @@
 | `remote` | 1 | 3 |
 | `route-map` | 0 | 1 |
 | `self-update` | 4 | 88 |
-| `settings` | 2 | 11 |
+| `settings` | 2 | 12 |
 | `shell` | 3 | 0 |
 | `skills` | 1 | 7 |
 | `speech` | 1 | 2 |
