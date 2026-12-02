@@ -13,7 +13,7 @@ import json
 
 from app.knowledge import store
 
-PARSER_VER = {"pdf": 1, "text": 1}
+PARSER_VER = {"pdf": 2, "text": 1}
 SPLITTER_VER = {"paragraph": 1, "clause": 1, "recursive": 1, "markdown": 1, "parent_child": 1}
 # 段の順。変わった段が最初に当たる段以降を作り直す（方針 → 読み → 分割 → 埋め込み）
 ORDER = ("policy", "parse", "split", "embed")

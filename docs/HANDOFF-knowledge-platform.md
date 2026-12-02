@@ -126,7 +126,7 @@ data_dir 配下: `knowledge/{general,patents,standards}.sqlite3`、`knowledge/gr
 | R2-2 | 文書単位の検索と「全文を入れる」回答（コンテキストの長さに合わせる。入らなければ節単位） | ☑ `documents.py`・`context.py`。Patent の AI 支援・アシスタントの道具が使う |
 | R2-3 | 書誌の関係グラフ（引用・引用規格・ファミリー・分類・版の置き換え）と検索での 1 hop 拡張 | ◐ 番号の関係（引用する・される・別の版）と 1 hop は済み。ファミリー・分類（IPC）は未 |
 | R2-4 | 規格検索: 規格番号・版の索引、条項単位の分割、利用判定の適用、規格の画面 | ☑ Knowledge →「規格の管理」。登録前に判定と理由（既定で隠す）、旧版の自動判定 |
-| R2-5 | PDF の取り込み: ページごとの文章（座標）・埋め込み画像・OCR・ページ画像、図・表・グラフを VLM で記述（未確認の推論） | ◐ ページ単位・OCR・図のページ画像・埋め込み画像・VLM の説明は済み。座標（bbox）・WebP・レイアウト解析は未（Pillow・Docling の了承待ち） |
+| R2-5 | PDF の取り込み: ページごとの文章（座標）・埋め込み画像・OCR・ページ画像、図・表・グラフを VLM で記述（未確認の推論） | ☑ ページ単位・OCR・図のページ画像（WebP）・埋め込み画像・VLM の説明に加え、2026-12-02 に座標つきの構造（見出し・段落・表の行列・図とグラフの軸の文字）の取り出し・図の WebP 化・軽い部品からの再構成（元のページと見比べる画面）を `knowledge/docextract.py`・`docview.py` で足した（pypdfium2・pdfplumber・Pillow。Docling は比較のみで本体に入れない） |
 | R2-6 | AI アシスタントからナレッジ横断の検索（道具）。cloud なら機密を除く | ☑ `chat_tools.search_knowledge`（ローカル判定は local-only 契約と同じ） |
 | R2-7 | 発明の音声ヒアリング（長時間の音声 → 文字 → ローカル AI が本質・構成要件・請求項案・追加質問に分解） | ☑ Patent → ヒアリング（話す）。区切りごとに保存、AI 支援「ヒアリングの分析」 |
 | R2-8 | Patent 画面の UX 見直し（詳細を隠す・ControlDeck と統一）と API の実動作確認 | ☑ 文書の表示（DocumentSheet）・根拠は折りたたみ・内部情報は「詳細」。実 PDF（特開2026-116114）で取り込み・番号一致・骨格を確認 |
@@ -182,6 +182,8 @@ PatentBuddy の Draft PR #10・#23・#24・#29〜#40 は 2026-11-21 に閉じた
 - GitHub: souten-yd/PatentBuddy（Draft PR #10・#23・#24・#29〜#40 は 2026-11-21 に閉じた。ブランチは残す）、souten-yd/ResearchDataHub。Archive は反映の後。
 
 ## 9. 作業記録（新しい順に追記）
+
+- **2026-12-02 文書の構造の取り出し・軽量化・再構成（feat/doc-extract-rebuild）**: `knowledge/docextract.py`（pypdfium2＋pdfplumber＋Pillow。文字の無いページは Tesseract の TSV の座標。表は罫線から行列、図は埋め込み画像・線の固まり・罫線の図〔RFC の +--+〕を切り出して WebP、グラフは軸の文字つき、見出しは文書全体の本文の大きさで判定、ヘッダー・フッターは furniture、2 段組は谷で左右に分ける）・`knowledge/docview.py`（レイアウト JSON と図の WebP を blob に保存〔asset role=layout・layout_figure〕・再構成の HTML〔位置どおり／読む順〕・元のページを原本から都度描く）。`ingest_pdf` が取り込みの一部として実行し、表と図の説明を検索の断片（locator に page・kind・id・bbox）にする。API は `/knowledge/documents/{ref}/layout|pages/{n}/rebuilt|pages/{n}/original.webp|tables|figures`、画面は文書の詳細の「軽量な原本と元のページの見比べ」（`RebuildView.tsx`）。`stages.PARSER_VER["pdf"]` を 2 へ（既存の PDF は `rebuild --changed-only` で作り直し対象に出る）。`biblio` に RFC の識別子を追加。Docling は別の venv で比べた（`docextract.from_docling` が出力を同じ形へ変換する。本体の依存には入れない）。評価と写真は `~/ControlDeck-評価/2026-12-02-特許・規格の文書の抽出と再構成.md`。既知の限界: 罫線の無い表は取れない（Docling が強い）・OCR のページの見出しは大きな行だけ・数式は文字の断片になる・OCR は pdf_ingest と二重に走る。
 
 - **2026-11-30 N3（PC の写し）**: `backend/app/knowledge/noesis_replica.py` を追加（既定は切・分野を選ぶ・`/changes?shard=` で追いつく・上限と LRU・金庫は暗号化＋ローカル LLM だけ）。設定は News の「PC の写し」。読み出しの切り替え（N7）は未着手で、つなぎ口は `readable_shards`・`get_document`・`list_documents`。詳細は `docs/implementation-status.md` の 2026-11-30。
 
