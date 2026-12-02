@@ -182,6 +182,25 @@ for (const [width, height] of SIZES) {
   });
 }
 
+test("News（Noesis の窓）: 今週の流れの札の見出しを押すと、同じ話題の記事が開く（札・件数もその見出しのもの）", async ({ page, context }) => {
+  test.skip(!hasSession(), "ログイン情報がありません");
+  await open(page, context, 390, 844);
+  const field = page.getByTestId("noesis-field").nth(1);      // GPU・ハード: 2 枚。2 枚目を押して 1 枚目の記事が開く、のずれを見つける
+  await expect(field).toContainText("R9700 を 2 枚で並べたときの PCIe の帯域の影響");
+  const second = field.locator(".nn-head").nth(1);
+  await expect(second.locator("small")).toHaveText("level1techs");      // 出どころが 1 社のときは出どころ名
+  await expect(field.locator(".nn-head").first().locator("small")).toHaveText("5 社");
+  await expect(field.locator(".nn-chips").nth(0)).toContainText("ROCm");
+  await expect(field.locator(".nn-chips").nth(1)).toContainText("R9700");
+  await expect(field.locator(".nn-chips").nth(1)).not.toContainText("ROCm");
+  await second.click();
+  const sheet = page.getByRole("dialog", { name: "記事" });
+  await expect(sheet.getByTestId("noesis-article-title")).toHaveText("R9700 を 2 枚で並べたときの PCIe の帯域の影響");
+  await sheet.getByRole("button", { name: "閉じる" }).click();
+  await field.locator(".nn-head").first().click();
+  await expect(page.getByRole("dialog", { name: "記事" }).getByTestId("noesis-article-title")).toHaveText("ROCm 7.2 公開、RDNA4 の Flash Attention が高速化");
+});
+
 test("News（Noesis の窓）: 検索は出どころの札を出す・記事のカードから関係へ・古い Noesis の断り書き", async ({ page, context }) => {
   test.skip(!hasSession(), "ログイン情報がありません");
   await open(page, context, 390, 844);

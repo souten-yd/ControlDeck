@@ -204,3 +204,20 @@ def test_list_rows_carry_hub_id():
     assert store.present(item, {})["hub_id"] == 77
     item.hub_id = None
     assert "hub_id" not in store.present(item, {})
+
+
+def test_today_keeps_each_card_together_in_any_order(hub):
+    """目的: 今週の流れの 1 枚（見出し・件数・札・開く記事）が、並べ替え・壊れた札・欠け・同じ記事 id の重なりがあっても、同じ話題のものだけで 1 組のまま出ること。
+    根拠: 利用者 2026-12-02「見出しと内容が異なるバグ」（原因は Noesis が鎖でつながった巨大なイベントを 1 話題にしていたこと。こちらの変換は組をずらさないことを固定する）。"""
+    def card(key, head, aid, n, thing):
+        return {"key": key, "headline": head, "summary": "", "n_sources": n, "n_articles": n + 1, "event_id": aid, "article_ids": aid if isinstance(aid, list) else [aid],
+                "things": [{"id": thing, "name": f"物{thing}", "type": "tech"}] if thing else []}
+    cards = [card("k3", "三番目", 303, 3, 33), "壊れた札", card("k1", "一番目", [301, 399], 1, 0), {"key": "k9", "headline": "", "title": "題だけ", "article_ids": [], "n_sources": 2},
+             card("k2", "二番目", [301, 302], 2, 22)]
+    hub(**{"/station": {"week": "w", "fields": [{"id": "f", "name": "分野", "flow": "流れ", "cards": cards}]}})
+    got = {c["key"]: c for c in nv.today()["fields"][0]["cards"]}
+    assert list(got) == ["k3", "k1", "k9", "k2"]      # 順序は Noesis のまま・壊れた札だけ落とす
+    assert (got["k3"]["headline"], got["k3"]["n_sources"], got["k3"]["article_id"], [t["id"] for t in got["k3"]["things"]]) == ("三番目", 3, 303, [33])
+    assert (got["k1"]["headline"], got["k1"]["n_sources"], got["k1"]["article_id"], got["k1"]["things"]) == ("一番目", 1, 301, [])
+    assert (got["k9"]["headline"], got["k9"]["article_id"]) == ("題だけ", None)      # 開く記事が無い札は、別の札の記事を借りない
+    assert (got["k2"]["headline"], got["k2"]["article_id"], [t["id"] for t in got["k2"]["things"]]) == ("二番目", 301, [22])      # 同じ記事 id が 2 札に入っても、各札は自分の組のまま
