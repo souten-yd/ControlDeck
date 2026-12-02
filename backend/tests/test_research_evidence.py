@@ -31,6 +31,16 @@ def fresh():
     storage._cache = None
     store._schema_ready.clear()
     yield
+    from app.knowledge import search_index, unified_search as U
+
+    for kind, timer in list(search_index._pending.items()):     # intake.write の after_write が 2 秒後に索引を作り直すのを、ほかの試験へ持ち越さない
+        timer.cancel()
+        search_index._pending.pop(kind, None)
+    search_index._built.update(docs="", news="")
+    search_index._state.update(checked=0.0, path="")
+    U._rows_cache.update(at=0.0, rows={}, stamp=None)
+    U._names_cache.update(at=0.0, names={}, stamp=None)
+    U._result_cache.clear()
     store._schema_ready.clear()
 
 
@@ -200,3 +210,20 @@ def test_claim_verdict_container_and_save():
     assert research.get(again["ref"])["claims"][0]["verdict"]["label"] == "unverifiable"
     with pytest.raises(store.KnowledgeError):
         research.save(question="Q3", answer="a", evidence=[_web()], claims=[{"text": "t", "evidence": [], "verdict": {"label": "x"}}])
+
+
+def test_cross_search_finds_research_by_its_after_write_index():
+    """串刺し検索（unified_search）: 調査は intake.write の after_write で索引に入り、種類 research の行として出る。"""
+    import asyncio
+
+    from app.knowledge import search_index, unified_search as U
+
+    search_index._state.update(checked=0.0, path="")
+    U._rows_cache.update(at=0.0, rows={}, stamp=None)
+    U._names_cache.update(at=0.0, names={}, stamp=None)
+    U._result_cache.clear()
+    done = research.save(question="給電の位置ずれの影響", answer=ANSWER, evidence=[_web()])
+    out = asyncio.run(U.search(U.Params(q="位置ずれ", rerank=False, translate=False, noesis=False), use_cache=False))
+    hit = next((i for i in out["items"] if i.get("local_ref") == done["ref"]), None)
+    assert hit is not None
+    assert hit.get("type") == "research" or hit.get("category") == "research", hit

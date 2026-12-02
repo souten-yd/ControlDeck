@@ -3,8 +3,8 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 367 ファイル、4004 テスト（目的の未記入 7 ファイル）
-- E2E: 174 spec、431 テスト
+- backend: 368 ファイル、4020 テスト（目的の未記入 7 ファイル）
+- E2E: 175 spec、433 テスト
 
 ## backend（backend/tests）
 
@@ -3401,6 +3401,7 @@
 - `test_needs_login`
 - `test_does_not_import_llm_or_cloud_parts`
 - `test_list_rows_carry_hub_id`
+- `test_today_keeps_each_card_together_in_any_order` — 目的: 今週の流れの 1 枚（見出し・件数・札・開く記事）が、並べ替え・壊れた札・欠け・同じ記事 id の重なりがあっても、同じ話題のものだけで 1 組のまま出ること。
 
 ### backend/tests/test_news_prep_gnews_rank.py
 
@@ -4546,6 +4547,8 @@
 - `test_mcp_tools_save_and_get`
 - `test_from_chat_auto_save_and_setting`
 - `test_api_endpoints`
+- `test_claim_verdict_container_and_save`
+- `test_cross_search_finds_research_by_its_after_write_index` — 串刺し検索（unified_search）: 調査は intake.write の after_write で索引に入り、種類 research の行として出る。
 
 ### backend/tests/test_research_forums.py
 
@@ -5490,6 +5493,24 @@
 - `test_all_users_policy_blocks_rest_and_websocket_until_enrollment`
 - `test_administrator_and_legacy_policies_are_role_scoped`
 
+### backend/tests/test_unified_search.py
+
+目的: 資料の串刺し検索エンジン（knowledge/unified_search・search_index・GET /api/v1/search）。 目的（根拠: 2026-12-02 利用者「資料の串刺し検索エンジンを強化」「揺らぎ・請求項・高速化」。評価は ~/ControlDeck-評価/2026-12-02-串刺し検索エンジンの評価.md）: - 番号の完全一致（表記ゆれ）が最上位に来ること。 - 守る資料（非公開の特許・規格・confidential）が手元の上位か範囲にあるとき Noesis へ問わないこと／公開だけなら問うこと。 - 種類の偏り（ニュースが件数で上を占める）を防ぐこと。 - 訳が予算内に返らないときは使わず、返った訳は覚えること。 - 古い入口（POST /knowledge/find）が同じ結果を返すこと。 - 表記ゆれ（長音・半角全角・ひらがな）・打ち間違い・請求項ごとの当たり（番号つき）・"句"・-除外。 - cloud（MCP）では守る資料・機密を返さないこと。
+
+- `test_number_variants_rank_first`
+- `test_folding_and_typos_and_claim_numbers`
+- `test_protected_docs_are_not_sent_to_noesis`
+- `test_cloud_consumer_never_gets_protected_or_confidential`
+- `test_types_are_balanced_against_news`
+- `test_slow_translation_is_skipped_then_remembered`
+- `test_translation_adds_english_terms`
+- `test_old_find_entrance_returns_the_engine_result`
+- `test_result_cache_is_dropped_when_data_changes`
+- `test_find_keeps_one_hop_relations` — find は上位の文書から書誌の関係（引用する）を 1 段だけ足す（元の search_documents の 1 hop と同じ）。
+- `test_conversation_notes_are_demoted_and_news_cues_help`
+- `test_index_is_updated_after_intake_write_not_at_search_time`
+- `test_slow_embedding_returns_words_first_then_remembers`
+
 ### backend/tests/test_validation.py
 
 目的: ワークフロー意味検証・品質スコアのテスト。
@@ -6413,6 +6434,12 @@
 - 文書: 構造が未取得なら、編集権限で『取り出して見比べる』の入口が出て、押すと見比べが現れる
 - 評価用: 本物の特許・規格の応答で見比べの画面を撮る
 
+### frontend/e2e/knowledge-research.spec.ts
+
+目的: 調査と根拠（Knowledge › 資料 › 調査）: 調査を入れる → 一覧に出る → 詳細で答え・主張ごとの根拠・根拠の資料 → 根拠の資料から「この資料を根拠にした調査」。 目的（利用者 2026-12-02「AI アシスタントなどでも調査した結果は、その根拠となる資料含めてデータベースに格納し、根拠資料として参照できるように」）: - 入れ方は本物の API（POST /knowledge/research。AI アシスタントの会話の終わり・MCP の research_save も同じ関数）。差し替えなし。 - 一覧の「調査」に問い・根拠の件数が出る。詳細は答え・主張と根拠（本文のどこに拠るか）・根拠の資料の一覧。 - 根拠の資料（Web ページの文書）を開くと、逆引きで調査へ戻れる。PC 幅と 390px で横にはみ出さない。 写真は環境変数 RESEARCH_PHOTO_DIR があれば撮る。 対象: feature:knowledge, file:frontend/src/features/knowledge/library/ResearchView.tsx */
+
+- 調査: 入れる → 一覧 → 答えと根拠 → 根拠から逆引き（${width}px）
+
 ### frontend/e2e/knowledge-search.spec.ts
 
 目的: Knowledge › 探す: 何も探していないときの入口・探している間・結果・0 件・エラーの見せ方。タブは「探す」と「資料」の 2 つ。 2026-12-02 の整理（利用者「さがす、知識の管理とか規格とか特許とかあるけど機能被ってるのあるんじゃないか。整理して」）: 4 タブ（探す・知識の横断・資料の管理・規格）→ 2 タブ。言葉で探す窓は「探す」だけで、知識（旧「知識の横断」）も同じ窓の種類の 1 つ。 規格の登録は「資料 → 規格」の ＋。古い URL（?tab=cross・?tab=standards・?tab=collections）は新しい場所へ移る。 同じ公報の 2 つの文書（公開のページと手元の PDF）は「資料」の一覧で 1 行（本物の API の確かめは backend の test_knowledge_library.py）。 知識の比べる台は knowledge-essence-cross.spec.ts、規格の登録は knowledge.spec.ts が本物の API で見ている。 目的: 何も探していないときに「何も無い画面」にならず、入口（例の問い・分野ごとの件数・新しく入った資料・最近の検索）が 出ること。例の問いを押すとその言葉で探すこと（番号は手元に実在する番号へ差し替わる）。種類のタブに当たった件数が出て、 結果に種類ごとの要点（特許: 番号・出願人・要約／規格: 発行元・番号・版・状態／ニュース）と、当たった所の抜粋の強調が出ること。 探している間・0 件・エラーがそれぞれ別の表示になること。検索のボタンが窓の中に収まり、周りと同じ高さであること （大きな丸いボタンにしない）。390・320・1280px、ライトとダークで横にはみ出さないこと。 評価: 資料の一覧（GET /knowledge/documents）と検索（POST /knowledge/find）の応答を約束の形で差し替えて画面を確かめる。 本物の検索を通す道は knowledge.spec.ts（規格を登録して番号で探す）が見ている。 評価用: KSEARCH_PHOTO_DIR を渡したとき、各状態の写真をそこへ撮る。 対象: feature:knowledge, api:POST /api/v1/knowledge/find, api:GET /api/v1/knowledge/documents, file:frontend/src/features/knowledge/search/SearchHome.tsx, file:frontend/src/api/searchApi.ts 根拠: 2026-12-02 利用者（iPhone の写真）「なんかレイアウトが杜撰。いい感じに見直して」「この状態だと、何も出てこないのが おかしいように見える」「丸がデカすぎ」。 */
@@ -6586,6 +6613,7 @@
 - News（Noesis の窓）: 変化と食い違い（${width}px）
 - News（Noesis の窓）: 地図は点・線を間引かず、見え方を切り替えられる（${width}px）
 - News（Noesis の窓）: つないでいない・届かない・写しが遅れている（${width}px）
+- News（Noesis の窓）: 今週の流れの札の見出しを押すと、同じ話題の記事が開く（札・件数もその見出しのもの）
 - News（Noesis の窓）: 検索は出どころの札を出す・記事のカードから関係へ・古い Noesis の断り書き
 
 ### frontend/e2e/news-prep.spec.ts
@@ -7152,7 +7180,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 541・試験 4435・目的の未記入 2（ラベル無しの従来の説明 167・対象を書いていない 382）
+- 試験ファイル 543・試験 4453・目的の未記入 2（ラベル無しの従来の説明 169・対象を書いていない 383）
 - 対象が消えた試験（統廃合の候補）: 8 件
 
   - `backend/tests/test_commander_teams.py`: `api:GET /commander/teams`（api の一覧に無い（消えた・改名した））
@@ -7180,7 +7208,7 @@
 | `files` | 2 | 5 |
 | `github` | 0 | 1 |
 | `hardware-tuning` | 1 | 6 |
-| `knowledge` | 5 | 45 |
+| `knowledge` | 6 | 46 |
 | `llm-gateway` | 3 | 6 |
 | `logs` | 2 | 0 |
 | `memory` | 0 | 0 |
