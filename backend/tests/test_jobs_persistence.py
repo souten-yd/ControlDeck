@@ -1206,9 +1206,16 @@ def test_hf_download_endpoint_creates_resumable_job_without_secret(admin_client,
 
     root = _use_tmp_resume_dir(monkeypatch, tmp_path)
     calls = {}
+    import threading
+
+    doc_read = threading.Event()      # 記録を読み終えるまで取得を終わらせない（先に終わると記録が消えて読めず揺れた）
 
     async def fake_download(job, repo, files, **kwargs):
         calls.update({"repo": repo, "files": files, **kwargs})
+        for _ in range(1000):
+            if doc_read.is_set():
+                break
+            await asyncio.sleep(0.01)
         return {"ok": True}
 
     monkeypatch.setattr(hf, "download", fake_download)
@@ -1219,12 +1226,20 @@ def test_hf_download_endpoint_creates_resumable_job_without_secret(admin_client,
     )
     assert response.status_code == 201, response.text
     job_id = response.json()["job_id"]
-    doc = json.loads((root / f"{job_id}.json").read_text(encoding="utf-8"))
+    try:
+        doc = json.loads((root / f"{job_id}.json").read_text(encoding="utf-8"))
+    finally:
+        doc_read.set()
     assert doc["params"] == {
         "repo": "org/model-GGUF", "files": ["m-Q4.gguf"], "revision": "main",
         "library_id": "", "expected_bytes": 0, "register": None,
     }
     assert "token" not in json.dumps(doc)
+    import time as _time
+
+    deadline = _time.monotonic() + 5
+    while "repo" not in calls and _time.monotonic() < deadline:
+        _time.sleep(0.01)
     assert calls["repo"] == "org/model-GGUF"
 
     async def wait_file_gone():
