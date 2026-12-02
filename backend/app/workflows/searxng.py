@@ -20,6 +20,7 @@ import time
 from urllib.parse import urlparse
 
 import httpx
+from app.http_tls import shared_ssl_context
 
 logger = logging.getLogger("control_deck.searxng")
 
@@ -88,7 +89,7 @@ def _is_local(url: str) -> bool:
 
 async def _alive(url: str) -> bool:
     try:
-        async with httpx.AsyncClient(timeout=2) as client:
+        async with httpx.AsyncClient(verify=shared_ssl_context(), timeout=2) as client:
             r = await client.get(url + "/healthz")
         return r.status_code < 500
     except httpx.HTTPError:

@@ -140,6 +140,10 @@ async def lifespan(app: FastAPI):
 
         skills_watch.rescan_in_background()   # 検査の決まりの版が変わっていたら、導入済みのスキルを 1 回だけ静的に再検査する（段 7）
 
+    from app.diagnostics import journal as diagnostics_journal
+
+    diagnostics_journal.warm_in_background()   # 診断の概要の journalctl（3 回で 20 秒）を起動時に裏で読んでおく
+
     content_guard._rebuild_bg()   # クラウド行きの要求を照らす守るデータの指紋を、起動時に裏で作る（スレッド）
 
     tasks = [

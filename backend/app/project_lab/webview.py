@@ -32,6 +32,7 @@ import time
 from pathlib import Path
 
 import httpx
+from app.http_tls import shared_ssl_context
 from fastapi import APIRouter, Depends, HTTPException, Request, WebSocket
 from fastapi.responses import Response, StreamingResponse
 from sqlalchemy.orm import Session
@@ -147,7 +148,7 @@ async def _proxy_http(
     url = f"http://127.0.0.1:{port}/{upstream_path}"
     if request.url.query:
         url += f"?{request.url.query}"
-    client = httpx.AsyncClient(timeout=httpx.Timeout(15, read=120), follow_redirects=False)
+    client = httpx.AsyncClient(verify=shared_ssl_context(), timeout=httpx.Timeout(15, read=120), follow_redirects=False)
 
     async def send(headers: dict[str, str]) -> httpx.Response:
         return await client.send(

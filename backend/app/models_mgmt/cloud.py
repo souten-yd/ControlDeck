@@ -762,17 +762,29 @@ async def account(provider_id: str) -> dict:
             "free_requests_remaining": free.get("remaining") if isinstance(free.get("remaining"), int) else None}
 
 
+_context_tasks: set = set()
+
+
+async def _fetch_context_lengths(provider: str) -> None:
+    try:
+        await list_remote_models(provider)
+    except (CloudError, ValueError):  # 長さが分からないだけ。Home の表示は分母なしで続ける
+        pass
+    except Exception:  # noqa: BLE001 - 裏の取得の不調はどこにも伝えない
+        pass
+
+
 async def summary_for_home() -> dict:
-    """Home の LLM カード用のまとめ（`GET /models/cloud-summary` とホームの要約が共有する）。"""
+    """Home の LLM カード用のまとめ（`GET /models/cloud-summary` とホームの要約が共有する）。
+
+    ctx の分母が分からないときのモデル一覧の取得（外への問い合わせ・1 時間に 1 回）は裏で行い、
+    この応答を待たせない（2026-12-02 の診断: 「計算が遅い: cloud 1.5 秒」の原因）。分母は次回の表示から出る。"""
     import asyncio
 
     data = await asyncio.to_thread(summary)
     last = data.get("last")
-    # ctx の分母（モデルのコンテキスト長）を知らなければ、モデル一覧を 1 時間に 1 回まで取りに行く。
     if last and last.get("context_length") is None and needs_context_lengths(str(last["provider"]), str(last["model"])):
-        try:
-            await list_remote_models(str(last["provider"]))
-        except (CloudError, ValueError):  # 長さが分からないだけ。Home の表示は分母なしで続ける
-            pass
-        last["context_length"] = context_length(str(last["provider"]), str(last["model"]))
+        task = asyncio.create_task(_fetch_context_lengths(str(last["provider"])))
+        _context_tasks.add(task)
+        task.add_done_callback(_context_tasks.discard)
     return data

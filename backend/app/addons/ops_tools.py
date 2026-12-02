@@ -202,10 +202,11 @@ def status(arguments: dict[str, Any]) -> dict:
 
 def _http_get(url: str) -> tuple[int, dict | None, str]:
     import httpx
+    from app.http_tls import shared_ssl_context
 
     started = time.monotonic()
     try:
-        with httpx.Client(timeout=5, trust_env=False, follow_redirects=False) as client:
+        with httpx.Client(verify=shared_ssl_context(), timeout=5, trust_env=False, follow_redirects=False) as client:
             reply = client.get(url)
     except httpx.HTTPError as exc:
         return 0, None, f"接続できません ({type(exc).__name__})"

@@ -267,11 +267,12 @@ def _health_check() -> None:
     """更新後の確認。health だけでは画面やゲートウェイが壊れていても通るので、利用者が
     最初に触る面（画面の配信・meta・ゲートウェイ）まで確かめる。どれかが駄目なら巻き戻す。"""
     import httpx
+    from app.http_tls import shared_ssl_context
     from app.config import get_config
     port = get_config().server.port
     base = f"http://127.0.0.1:{port}"
     deadline = time.monotonic() + 60
-    with httpx.Client(timeout=5, trust_env=False) as client:
+    with httpx.Client(verify=shared_ssl_context(), timeout=5, trust_env=False) as client:
         while time.monotonic() < deadline:
             try:
                 response = client.get(f"{base}/api/v1/health")

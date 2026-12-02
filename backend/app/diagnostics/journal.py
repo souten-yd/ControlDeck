@@ -10,7 +10,9 @@ from __future__ import annotations
 import json
 import re
 import subprocess
+import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 
 WEB_UNIT = "control-deck-web.service"
@@ -156,14 +158,62 @@ def summary(hours: float = 72.0) -> dict:
 
 
 _cache: dict[float, tuple[float, dict]] = {}
+_lock = threading.Lock()
+_refreshing: dict[float, threading.Event] = {}
+WAIT_SECONDS = 3.0   # 初回（記録が無いとき）に画面が待つ上限。journalctl は 3 回で 20 秒かかることがある
 
 
-def cached_summary(hours: float = 72.0, ttl: float = 60.0) -> dict:
-    """画面を開くたびに journalctl を読み直さない（1 分は使い回す）。"""
-    hit = _cache.get(hours)
+def _parallel_summary(hours: float) -> dict:
+    """3 つの journalctl（再起動・OOM・強制終了）は互いに独立なので並べて読む（直列だと合計 20 秒）。"""
+    since = time.time() - hours * 3600
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        oom = pool.submit(oom_kills, since)
+        units = unit_events(since)    # 中で forced_exits も読む
+        kills = oom.result()
+    return {"hours": hours, "restarts": units["restarts"], "unit_failures": units["failures"], "oom_kills": kills}
+
+
+def _refresh(hours: float, done: threading.Event) -> None:
+    try:
+        result = _parallel_summary(hours)
+        with _lock:
+            _cache[hours] = (time.time(), result)
+    except Exception:  # noqa: BLE001 - 診断の読み出しの不調で何も止めない
+        pass
+    finally:
+        with _lock:
+            _refreshing.pop(hours, None)
+        done.set()
+
+
+def _start_refresh(hours: float) -> threading.Event:
+    with _lock:
+        running = _refreshing.get(hours)
+        if running is not None:
+            return running
+        done = _refreshing[hours] = threading.Event()
+    threading.Thread(target=_refresh, args=(hours, done), name="journal-refresh", daemon=True).start()
+    return done
+
+
+def cached_summary(hours: float = 72.0, ttl: float = 60.0, wait: float = WAIT_SECONDS) -> dict:
+    """画面を開くたびに journalctl を読み直さない。古い値があれば（ttl 超えでも）すぐ返し、裏で読み直す。
+    まだ一度も読めていないときは wait 秒だけ待ち、間に合わなければ pending: true の空の結果を返す（裏では読み続ける）。"""
+    with _lock:
+        hit = _cache.get(hours)
     if hit and time.time() - hit[0] < ttl:
         return hit[1]
-    result = summary(hours)
-    _cache.clear()
-    _cache[hours] = (time.time(), result)
-    return result
+    done = _start_refresh(hours)
+    if hit:
+        return hit[1]
+    done.wait(wait)
+    with _lock:
+        hit = _cache.get(hours)
+    if hit:
+        return hit[1]
+    return {"hours": hours, "restarts": [], "unit_failures": [], "oom_kills": [], "pending": True}
+
+
+def warm_in_background(hours: float = 72.0) -> None:
+    """起動時に裏で 1 回読んでおく（診断の概要を初めて開いたときに待たせない）。"""
+    _start_refresh(hours)

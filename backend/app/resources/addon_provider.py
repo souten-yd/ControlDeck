@@ -27,6 +27,7 @@ import logging
 from typing import Any
 
 import httpx
+from app.http_tls import shared_ssl_context
 
 from app.addons import health, registry, tokens
 from app.resources.providers import ProviderReservation, ResourceProvider
@@ -152,7 +153,7 @@ class AddonResidencyProvider(ResourceProvider):
         if url is None:
             return 0
         try:
-            async with httpx.AsyncClient(timeout=RESIDENCY_TIMEOUT_SEC) as client:
+            async with httpx.AsyncClient(verify=shared_ssl_context(), timeout=RESIDENCY_TIMEOUT_SEC) as client:
                 response = await client.get(url, headers=self._headers(addon_id))
             if response.status_code == 404:
                 # この入口を持たない Add-on。何も抱えていないものとして扱う。
@@ -175,7 +176,7 @@ class AddonResidencyProvider(ResourceProvider):
         if url is None:
             return False, "no_endpoint", 0
         try:
-            async with httpx.AsyncClient(timeout=STEP_ASIDE_TIMEOUT_SEC) as client:
+            async with httpx.AsyncClient(verify=shared_ssl_context(), timeout=STEP_ASIDE_TIMEOUT_SEC) as client:
                 response = await client.post(url, headers=self._headers(addon_id))
             if response.status_code == 404:
                 return False, "not_supported", 0

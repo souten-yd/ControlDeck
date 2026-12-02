@@ -115,17 +115,39 @@ def _purge_audit_logs() -> dict:
         db.close()
 
 
+OPTIMIZE_RETRIES = 3
+OPTIMIZE_BUSY_TIMEOUT_MS = 15000
+OPTIMIZE_RETRY_SLEEP_SEC = 5.0
+
+
 def _optimize_db() -> dict:
+    """WAL の checkpoint と PRAGMA optimize。他の書き込みと重なって "database is locked" にならないよう、
+    busy_timeout を長めに取り、それでも塞がっていたら間を置いてやり直す（最後まで塞がれば skipped で次回へ）。"""
+    import time
+
     from sqlalchemy import text
+    from sqlalchemy.exc import OperationalError
 
     from app.database import engine
 
     if not engine.url.drivername.startswith("sqlite"):
         return {"skipped": True}
-    with engine.connect() as conn:
-        conn.execute(text("PRAGMA wal_checkpoint(TRUNCATE)"))
-        conn.execute(text("PRAGMA optimize"))
-    return {"ok": True}
+    last: Exception | None = None
+    for attempt in range(OPTIMIZE_RETRIES):
+        try:
+            with engine.connect() as conn:
+                conn.execute(text(f"PRAGMA busy_timeout={OPTIMIZE_BUSY_TIMEOUT_MS}"))
+                # TRUNCATE は読み手・書き手を待つ。塞がっているときは PASSIVE で足りる分だけ進める
+                conn.execute(text("PRAGMA wal_checkpoint(PASSIVE)" if attempt else "PRAGMA wal_checkpoint(TRUNCATE)"))
+                conn.execute(text("PRAGMA optimize"))
+            return {"ok": True, "attempts": attempt + 1}
+        except OperationalError as exc:
+            if "locked" not in str(exc).lower() and "busy" not in str(exc).lower():
+                raise
+            last = exc
+            time.sleep(OPTIMIZE_RETRY_SLEEP_SEC * (attempt + 1))
+    logger.info("optimize_db: 書き込みと重なったため今回は見送ります（次回に回す）: %s", last)
+    return {"skipped": True, "reason": "database_locked"}
 
 
 def _check_disk() -> dict:

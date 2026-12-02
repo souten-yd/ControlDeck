@@ -10,6 +10,7 @@ referer フォールバック（/appview/{id}/ 由来のリクエストを proxy
 from __future__ import annotations
 
 import httpx
+from app.http_tls import shared_ssl_context
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import StreamingResponse
 
@@ -55,7 +56,7 @@ async def appview_proxy(
     if request.url.query:
         url += f"?{request.url.query}"
     body = await request.body()
-    client = httpx.AsyncClient(timeout=httpx.Timeout(30, read=120), follow_redirects=False)
+    client = httpx.AsyncClient(verify=shared_ssl_context(), timeout=httpx.Timeout(30, read=120), follow_redirects=False)
     try:
         upstream = await client.send(
             client.build_request(request.method, url, headers=_upstream_headers(request), content=body),
