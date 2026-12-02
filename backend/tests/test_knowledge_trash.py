@@ -30,6 +30,12 @@ def fresh():
     storage._cache = None
     store._schema_ready.clear()
     yield
+    from app.knowledge import search_index
+
+    for timer in list(search_index._pending.values()):   # 消した・戻した直後の索引更新の予約を、次の試験へ持ち越さない
+        timer.cancel()
+    search_index._pending.clear()
+    search_index._built.update(docs="", news="")
     store._schema_ready.clear()
 
 
@@ -244,3 +250,21 @@ def test_refs_only_lists_every_ref_of_the_category_including_same_publication_co
     out = admin_client.get(f"{API}/documents", params={"category": "general", "refs_only": "true"}).json()
     assert set(out["refs"]) == {seeded["a"], seeded["b"], seeded["pat"]} and out["rows"] == 3
     assert admin_client.get(f"{API}/documents", params={"category": "standard", "refs_only": "true"}).json()["refs"] == [seeded["std"]]
+
+
+def test_trashed_documents_leave_the_unified_search_field_index_and_come_back(seeded):
+    from app.knowledge import search_index, trash, unified_search
+
+    def indexed() -> set[str]:
+        search_index.refresh(unified_search.rows_by_ref(), force=True)
+        conn = search_index.connect()
+        try:
+            return {r["ref"] for r in conn.execute("SELECT ref FROM docs")}
+        finally:
+            conn.close()
+
+    assert seeded["a"] in indexed()
+    trash.trash([seeded["a"]])
+    assert seeded["a"] not in indexed()
+    trash.restore([seeded["a"]])
+    assert seeded["a"] in indexed()

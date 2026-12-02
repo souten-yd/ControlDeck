@@ -48,8 +48,6 @@ class FindBody(BaseModel):
 @router.post("/find")
 async def find(body: FindBody, user: User = VIEW):
     """文書を単位に探す（画面の横断検索）。番号の完全一致・書誌の関係（1 hop）も出す。"""
-    from app.knowledge import context
-
     def names() -> list[str]:
         out = []
         for c in store.list_collections():
@@ -61,16 +59,25 @@ async def find(body: FindBody, user: User = VIEW):
         return out
 
     collections = await asyncio.to_thread(names)
-    vector, model = await context.query_vector(body.query)
-    ranked = await asyncio.to_thread(
-        documents.search_documents, body.query, names=collections, consumer="human", query_vector=vector, model=model,
-        mode="hybrid" if vector is not None else "fulltext", limit=body.limit)
+    # 中身は串刺し検索のエンジン（knowledge/unified_search）。種類は分野から決め、手元の結果の形（results）と横断の形（merged・noesis）を従来どおり返す
+    from app.knowledge import unified_search
+
+    types = {"all": unified_search.LOCAL_TYPES, "general": ("paper", "general"), "patents": ("patent",), "standards": ("standard",), "news": ("news",)}[body.scope]
+    params = unified_search.Params(q=body.query, types=tuple(types), per_page=body.limit, collections=tuple(collections), consumer="human",
+                                   noesis=False, rerank=False, translate=False, conversations=body.include_conversations, related=True)
+    found = await unified_search.search(params)
+    items = found["items"]
+    ranked = [{"ref": i["local_ref"], "title": i["title"], "collection": i["collection"], "sensitivity": i["sensitivity"], "ai_use": "allowed",
+               "relation": "exact" if i["exact"] else "match", "via": "", "hits": [{"text": i["excerpt"], "locator": i["locator"]}]}
+              for i in items if i["local_ref"]]
+    ranked += [{"ref": r["local_ref"], "title": r["title"], "collection": r["collection"], "sensitivity": r["sensitivity"], "ai_use": "allowed",
+                "relation": r["relation"], "via": r["via"], "hits": []} for r in found["related"] if r["local_ref"]]      # 書誌の関係を 1 段だけ（従来の 1 hop）
     if not body.include_superseded:
         ranked = await asyncio.to_thread(standards.drop_superseded, ranked)
     out = {"results": [{
         "ref": d["ref"], "title": d["title"], "collection": d["collection"], "relation": d["relation"],
         "via": d.get("via", ""), "sensitivity": d["sensitivity"],
-        "passages": [{"text": documents.snippet(h["text"], body.query), "locator": h["locator"]} for h in d["hits"][:3]],
+        "passages": [{"text": h["text"], "locator": h["locator"]} for h in d["hits"][:3]],
     } for d in ranked]}
     if body.include_noesis:      # 横断: 手元の結果は上のまま。合わせた順位（出どころの札つき）は merged に別に足す
         from app.knowledge import federated

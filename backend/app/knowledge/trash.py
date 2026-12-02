@@ -64,6 +64,14 @@ def _meta(raw) -> dict:
     return meta if isinstance(meta, dict) else {}
 
 
+def _reindex(shards) -> None:
+    """串刺し検索の欄の索引（search_index）から、消した・戻した文書を外す・入れ直す（少し待ってまとめて差分だけ）。"""
+    from app.knowledge import search_index
+
+    for shard in shards:
+        search_index.after_write(shard)
+
+
 def trash(refs: list[str], *, now: float | None = None) -> dict:
     """文書をごみ箱へ移す。返り: {trashed: [ref], missing: [ref]}。存在しない・もうごみ箱にある ref は missing。"""
     now = time.time() if now is None else now
@@ -102,6 +110,7 @@ def trash(refs: list[str], *, now: float | None = None) -> dict:
             raise
         finally:
             conn.close()
+    _reindex({r.split(":")[0] for r in trashed})
     return {"trashed": trashed, "missing": missing}
 
 
@@ -156,6 +165,7 @@ def restore(refs: list[str]) -> dict:
             raise
         finally:
             conn.close()
+    _reindex({r.split(":")[0] for r in restored})
     return {"restored": restored, "missing": missing, "conflicts": conflicts}
 
 
@@ -248,6 +258,8 @@ def purge(refs: list[str]) -> int:
                 for sha in shas:
                     if sha and not _blob_users(sha):
                         _drop_blob(sha)
+    if done:
+        _reindex(set(_parse(refs)))
     return done
 
 
