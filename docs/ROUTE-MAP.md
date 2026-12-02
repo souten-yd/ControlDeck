@@ -5,11 +5,11 @@
 地図に無いルート（ゲートウェイの呼び出し元・MCP の道具・通知の種類・外部への出口・tmux への送り込み）は `backend/tests/test_route_map.py` が落とす。`./deck.sh route-verify` は、地図がコードの実際（実在・逆向き・守りの裏付け・地図の外の出口）と合っているかも確かめる。
 秘密（鍵の値）は書かない。「どこに保存されるか」だけを書く。
 
-- ルート: 157 本、ノード: 54 個
+- ルート: 158 本、ノード: 54 個
 
 ## 検証の結果（`./deck.sh route-verify`）
 
-- 検査 902 件: 合格 902・既知の不合格 0・新しい不合格 0
+- 検査 914 件: 合格 914・既知の不合格 0・新しい不合格 0
 - 守りなしのルート: `dev-test-run`
 
 | 検査 | 合格 | 既知の不合格 | 新しい不合格 |
@@ -17,11 +17,11 @@
 | `egress_call_internal_only` | 10 | 0 | 0 |
 | `egress_internal_only` | 26 | 0 | 0 |
 | `gateway_caller_exists` | 5 | 0 | 0 |
-| `guard` | 370 | 0 | 0 |
-| `llm_call_is_mapped` | 14 | 0 | 0 |
-| `mcp_tool_exists` | 47 | 0 | 0 |
+| `guard` | 374 | 0 | 0 |
+| `llm_call_is_mapped` | 15 | 0 | 0 |
+| `mcp_tool_exists` | 49 | 0 | 0 |
 | `notify_kind_exists` | 24 | 0 | 0 |
-| `owner_exists` | 406 | 0 | 0 |
+| `owner_exists` | 411 | 0 | 0 |
 
 ## 守りの印（guards）
 
@@ -78,7 +78,7 @@ flowchart LR
 | `ui-api-features` | 画面（frontend / React） | backend（FastAPI） | api | 機能（オプション）の導入・更新・設定、Add-on の管理 | `auth` `audit` | `backend/app/features/router.py`<br>`backend/app/addons/router.py` |  |
 | `ui-api-chat` | 画面（frontend / React） | AI アシスタント（チャット） | api | チャットの発言・会話・添付・音声入力・ストリーム | `auth` `confidential` | `backend/app/workflows/chat_router.py`<br>`backend/app/workflows/chat_persist.py`<br>`backend/app/workflows/asr.py` | 秘密の会話は confidential_scope で外部（Web 調査・外部モデル）を断つ。規格・自分のアイデア（patents の非公開）を読んだ会話は knowledge/protection.py の判定で自動で秘密（解除不可）にする |
 | `ui-api-workflows` | 画面（frontend / React） | Workflow エンジン・Project Lab | api | Workflow・フロー App・Project Lab の編集と実行 | `auth` `audit` | `backend/app/workflows/router.py`<br>`backend/app/flow_app/router.py`<br>`backend/app/project_lab/router.py` |  |
-| `ui-api-knowledge` | 画面（frontend / React） | ナレッジ・特許・規格 | api | ナレッジ・特許・規格・メモリの検索と管理 | `auth` `confidential` | `backend/app/knowledge/router.py`<br>`backend/app/knowledge/intake.py`<br>`backend/app/knowledge/docview.py`<br>`backend/app/knowledge/docextract.py`<br>`backend/app/patents/router.py`<br>`backend/app/memory/router.py` | 文書ごとに機密区分（confidential 既定）。外部 LLM 向けの横断検索は confidential を返さない。守るデータ（規格・patents の非公開）は会話に結び付けた例外でもクラウドへ返さず、守るコレクションを使う LLM はローカルだけ・書き出しは断る（knowledge/protection.py）。知識の DB への書き込みは knowledge/intake.py の入口 1 本（規格のライセンス判定・区分・AI 利用・守る資料かの方針は intake の中だけで決め、文書の meta.policy に付ける。後の段と protection.py は方針を読むだけ。規格の登録は knowledge/standards.py → intake。会話の添付・ノード・特許文献・ニュース・公開データ・一括・作り直しも種類（kind）を名乗って intake を通る）。PDF の読みは knowledge/pdf_ingest.py の 1 系統（チャット添付・Web 調査も同じ）。文書の構造（文章・表・図・座標）の取り出し・図の WebP 化・軽い部品からの再構成（元のページと並べて見比べる）は knowledge/docextract.py・docview.py（ローカルの CPU だけで外へ出ない・PDF の取り込み intake の後段・ページの画像は保存せず原本から都度描く・表と図の説明は検索の断片になる） |
+| `ui-api-knowledge` | 画面（frontend / React） | ナレッジ・特許・規格 | api | ナレッジ・特許・規格・メモリの検索と管理 | `auth` `confidential` | `backend/app/knowledge/router.py`<br>`backend/app/knowledge/intake.py`<br>`backend/app/knowledge/docview.py`<br>`backend/app/knowledge/docextract.py`<br>`backend/app/knowledge/patent_meta.py`<br>`backend/app/patents/router.py`<br>`backend/app/memory/router.py` | 文書ごとに機密区分（confidential 既定）。外部 LLM 向けの横断検索は confidential を返さない。守るデータ（規格・patents の非公開）は会話に結び付けた例外でもクラウドへ返さず、守るコレクションを使う LLM はローカルだけ・書き出しは断る（knowledge/protection.py）。知識の DB への書き込みは knowledge/intake.py の入口 1 本（規格のライセンス判定・区分・AI 利用・守る資料かの方針は intake の中だけで決め、文書の meta.policy に付ける。後の段と protection.py は方針を読むだけ。規格の登録は knowledge/standards.py → intake。会話の添付・ノード・特許文献・ニュース・公開データ・一括・作り直しも種類（kind）を名乗って intake を通る）。PDF の読みは knowledge/pdf_ingest.py の 1 系統（チャット添付・Web 調査も同じ）。文書の構造（文章・表・図・座標）の取り出し・図の WebP 化・軽い部品からの再構成（元のページと並べて見比べる）は knowledge/docextract.py・docview.py（ローカルの CPU だけで外へ出ない・PDF の取り込み intake の後段・ページの画像は保存せず原本から都度描く・表と図の説明は検索の断片になる）。特許の検討項目（会社・氏名・題名・課題・解決手段・効果・請求項の独立／従属・CPC の大分類・要約）は knowledge/patent_meta.py が取り込みの後段で documents.meta へ付ける（公報ページの構造は page・課題などはローカル LLM が llm と出どころを残す・Job knowledge.patent_fields で既存の特許へも後から・冪等） |
 | `ui-api-news` | 画面（frontend / React） | ニュース機能 | api | ニュースの閲覧・ソース管理・ハブの設定 | `auth` | `backend/app/news/router.py` |  |
 | `ui-api-monitor` | 画面（frontend / React） | backend（FastAPI） | api | 監視・ファン・GPU・電源・診断・アラート | `auth` `audit` | `backend/app/monitoring/router.py`<br>`backend/app/power/router.py`<br>`backend/app/diagnostics/router.py`<br>`backend/app/alerts/router.py` |  |
 | `ui-api-opencode` | 画面（frontend / React） | OpenCode（serve・実行） | api | OpenCode 画面（TUI・会話・作業場・関門・取り込み） | `auth` `audit` `path_check` | `backend/app/integrations/opencode/router.py` |  |
@@ -142,7 +142,7 @@ flowchart LR
 | `llm-gw-workflows` | Workflow エンジン・Project Lab | 内部の LLM の直結（runtime_provider。ゲートウェイの HTTP へ戻らず実インスタンスを叩く） | gateway | Workflow の LLM ノード（AI 補助・judge） | `approval` `audit` | `backend/app/workflows/nodes.py` | ローカルのモデルへの要求はゲートウェイの HTTP を通らず内部の直結（llm-direct-local）。ゲートウェイを通るのは cloud: のときだけ。LLM・AI 補助・エージェントの要求は runtime_provider.post_json（LLM の関所）を通り、caller=workflows を名乗る。守るデータを読んだ実行は機密・ローカル専用の印を付け、loopback 以外・cloud: は出口が断つ |
 | `llm-gw-news` | ニュース機能 | 内部の LLM の直結（runtime_provider。ゲートウェイの HTTP へ戻らず実インスタンスを叩く） | gateway | ニュースの要約・一言・分類（公開情報だけ） | `approval` `audit` | `backend/app/news/llm.py`<br>`backend/app/news/hub_jobs.py` | ローカルのモデルへの要求は内部の直結（llm-direct-local）。ゲートウェイを通るのは cloud: のときだけ。ハブから借りた仕事（要約・抽出）も同じ道。送るのは記事の題・抜粋・出どころだけ。CPU の下ごしらえは llm-news-cpu |
 | `llm-gw-api` | 利用者（ブラウザ・iPhone） | LLM ゲートウェイ（/api/v1/llm/v1） | gateway | ゲートウェイを直接使う外部クライアント（識別ヘッダ無し・未知の値は api 扱い） | `auth` `approval` `audit` `confidential` | `backend/app/models_mgmt/gateway.py`<br>`backend/app/models_mgmt/cloud.py` | 鍵は設定の API キー。同じ機械（loopback）＋ x-requested-with: ControlDeck は鍵なしで通る。GET /v1/status は前景の利用の有無（数と時刻だけ・本文は流れない。X-LLM-Priority: background は数えない）。使用の記録（llm-trace-record）の呼び出し元は識別ヘッダの値そのまま。外部送信の許可の単位（CALLERS）とは別 |
-| `llm-internal-features` | ナレッジ・特許・規格 | 内部の LLM の直結（runtime_provider。ゲートウェイの HTTP へ戻らず実インスタンスを叩く） | gateway | 特許・ナレッジ・要約・Add-on の内部の LLM 呼び出し（runtime_provider 経由） | `confidential` `local_only` `audit` | `backend/app/models_mgmt/runtime_provider.py`<br>`backend/app/patents/judge.py`<br>`backend/app/patents/service.py`<br>`backend/app/patents/survey.py`<br>`backend/app/knowledge/analysis.py`<br>`backend/app/knowledge/essence.py`<br>`backend/app/knowledge/pdf_ingest.py` | 発明の内容は confidential の印を付け、ローカル以外へ出ない |
+| `llm-internal-features` | ナレッジ・特許・規格 | 内部の LLM の直結（runtime_provider。ゲートウェイの HTTP へ戻らず実インスタンスを叩く） | gateway | 特許・ナレッジ・要約・Add-on の内部の LLM 呼び出し（runtime_provider 経由） | `confidential` `local_only` `audit` | `backend/app/models_mgmt/runtime_provider.py`<br>`backend/app/patents/judge.py`<br>`backend/app/patents/service.py`<br>`backend/app/patents/survey.py`<br>`backend/app/knowledge/analysis.py`<br>`backend/app/knowledge/essence.py`<br>`backend/app/knowledge/pdf_ingest.py`<br>`backend/app/knowledge/patent_meta.py` | 発明の内容は confidential の印を付け、ローカル以外へ出ない（特許の検討項目 patent_meta: 課題・解決手段・効果・要約を local_only で 1 件ずつ・並列 1。クラウドへは出ない） |
 | `llm-visual-review` | backend（FastAPI） | LLM ゲートウェイ（/api/v1/llm/v1） | gateway | 画面の撮影の PNG を画像を読めるローカル LLM に見せる（関門） | `confidential` `local_only` | `backend/app/maintenance/visual_review.py` | 識別ヘッダは visual-review。外部送信の許可は CALLERS に無いので api 扱いだが、使用の記録（llm-trace-record）には visual-review の名で残る。機密の印で外部を断つ |
 | `llm-addon-ai` | Add-on（外部アプリ） | Add-on 用 AI ゲートウェイ（ローカル専用） | api | Add-on からの AI 利用（ローカル専用・Add-on のトークン） | `auth` `local_only` `loopback` | `backend/app/models_mgmt/ai_gateway.py`<br>`backend/app/addon_runtime/ai.py`<br>`backend/app/addon_runtime/retrieval_ai.py`<br>`backend/app/addon_runtime/ai_residency.py` | 生成は ai.py（runtime_provider へ。下の llm-addon-ai-runtime）。埋め込み・rerank は retrieval_ai.py が llama.cpp の補助へ loopback で直接。常駐の保持は ai_residency.py（residency hold）。GPU の借り受けは gateway._acquire_gateway_lease を借りる（調停役の載せ替えの順番には並ばない） |
 | `llm-addon-ai-runtime` | Add-on 用 AI ゲートウェイ（ローカル専用） | 内部の LLM の直結（runtime_provider。ゲートウェイの HTTP へ戻らず実インスタンスを叩く） | gateway | Add-on の生成（capability text.generate・vision.analyze）を、選択中のローカルのランタイムへ内部の直結で渡す | `local_only` `loopback` | `backend/app/models_mgmt/ai_gateway.py`<br>`backend/app/addon_runtime/ai.py` | resolve_ai_target → provider_for_base_url。宛先は llm-direct-local のローカルのランタイム全部。外部のモデルは選べない（require_local_target） |
@@ -197,7 +197,7 @@ flowchart LR
 | `skills-serve-assistant` | 導入したスキルの置き場（data/skills/versions と、台本を除いた写し delivered） | AI アシスタント（チャット） | api | AI アシスタントの会話で、モデルが skill_list（目録）・skill_load（本文）・skill_read（資料 1 つ）を呼ぶ（段 6。範囲に assistant があるスキルだけ） | `path_check` `audit` `local_only` `content_fingerprint` | `backend/app/skills/serve.py`<br>`backend/app/skills/delivery.py`<br>`backend/app/workflows/chat_tools.py`<br>`backend/app/workflows/chat_persist.py` | 台本（scripts/・実行ビット・#!・台本の拡張子）は目録の資料にも出さず skill_read でも読ませない。目録は件数＋最大 20 行。手元のフォルダから入れたスキルはクラウドのモデルへ出さない（ローカルのモデルだけ）。クラウドのモデルへ返す本文・資料は content_guard（守る資料の指紋）へ通し、写しがあれば断る（照合できなければ断る）。本文・資料を返したときだけ監査 skill.use（担い手・会話・スキル・どの道具か）。道具を受け付けないモデルには出さない |
 | `skills-serve-workflow` | 導入したスキルの置き場（data/skills/versions と、台本を除いた写し delivered） | Workflow エンジン・Project Lab | api | Workflow の LLM ノード（llm.chat）の設定「スキル」で選んだものの本文だけを system へ差し込む（段 6。範囲に workflow があるスキルだけ。目録・資料・台本は入れない） | `path_check` `audit` `local_only` `content_fingerprint` | `backend/app/skills/serve.py`<br>`backend/app/workflows/nodes.py` | 自動では選ばない（フローは再現できることが大事）。選んだものが使えない・クラウドのモデルへ渡せない・守る資料の写しを含むときは黙って抜かずノードを止める。監査 skill.use |
 
-### ControlDeck の MCP の道具（12 本）
+### ControlDeck の MCP の道具（13 本）
 
 ```mermaid
 flowchart LR
@@ -217,6 +217,7 @@ flowchart LR
   mcp -->|"mcp-research (mcp)"| web
   mcp -->|"mcp-knowledge (mcp)"| knowledge
   mcp -->|"mcp-noesis (mcp)"| news_hub
+  mcp -->|"mcp-patent (mcp)"| backend
   mcp -->|"mcp-diagnostics (mcp)"| backend
   mcp -->|"mcp-ops (mcp)"| host_systemd
   mcp -->|"mcp-contract (mcp)"| backend
@@ -233,6 +234,7 @@ flowchart LR
 | `mcp-research` | ControlDeck の MCP サーバー | 公開インターネット（Web・学術・フォーラム） | mcp | 調査（Web・学術・Deep・複合）の実行 | `auth` `confidential` `ssrf_guard` | `backend/app/addons/agent_mcp.py`<br>`backend/app/workflows/deep_research.py` | 外部へ出る調査。秘密の会話・オフライン指定では出口で止まる |
 | `mcp-knowledge` | ControlDeck の MCP サーバー | ナレッジ・特許・規格 | mcp | ナレッジの検索 | `auth` `confidential` | `backend/app/addons/agent_mcp.py`<br>`backend/app/knowledge/store.py` |  |
 | `mcp-noesis` | ControlDeck の MCP サーバー | Noesis | mcp | Noesis（ハブ）を探す・読む・変化と食い違いを見る道具 3 本（旧 news_knowledge を吸収）。記事・物・出来事の短い一覧→ref で中身→物の変化・食い違い（出どころ違いで値が違う組。LLM なし・件数＋最大 5 行）と条件つきの数値 | `auth` `confidential` | `backend/app/addons/agent_mcp.py`<br>`backend/app/knowledge/noesis_tools.py` | MCP の相手のモデルは分からないので公開の区分だけ（行ごとに区分と protection を検査）。見張りの一覧・好み・調査の記録・金庫の分野は出さない（見張りの変化は notify-noesis-watch のローカルの仕事だけが引く）。ハブへは読む API だけ（LAN）。件数・大きさに上限 |
+| `mcp-patent` | ControlDeck の MCP サーバー | backend（FastAPI） | mcp | 特許の道具 2 本（patent_get: 番号で取る＝無ければ取り込む・書誌/要約/独立請求項/課題/解決手段を短く返す、patent_search: 語で探す＝番号・題名・出願人の最大 5 行）。AI アシスタントのチャットの道具 patent_get・patent_search も同じ中身 | `auth` `approval` `audit` `confidential` | `backend/app/addons/agent_mcp.py`<br>`backend/app/knowledge/patent_tools.py`<br>`backend/app/workflows/chat_tools.py` | 取得は既存の道だけ（knowledge/sources の gpatents → Web 収集 fetch.collect〔robots・関所・専用の取り出し〕。外への出口は ext-knowledge-sources）。語で探すのは利用者の承認（approved=true）が要り、承認なしは送らず承認を求める文を返す。承認があっても patents/egress.check（案件の未公開の文章の写し）を通す。秘密の会話（守る資料に触れた会話）では語も番号も外へ出さない。MCP の相手は cloud とみなし守る資料を返さない。監査 patent.search_tool は語でなく長さと承認の有無だけ。件数＋最大 5 行 |
 | `mcp-diagnostics` | ControlDeck の MCP サーバー | backend（FastAPI） | mcp | 診断の情報（ログの要約など） | `auth` `no_secrets` | `backend/app/addons/agent_mcp.py`<br>`backend/app/diagnostics/report.py` |  |
 | `mcp-ops` | ControlDeck の MCP サーバー | systemd・Podman・ホストの CLI | mcp | 本番の操作の道具（状態・ログ・資源・履歴・git・健康確認・バックアップ・config・ジョブ・Add-on・ランタイムの読み取りと、unit の再起動・停止・起動・本体と Add-on の更新・前の版へ戻す・ランタイムの起動停止・ジョブを止める）。capability `ops`（読む + 操作）か `ops_read`（読むだけ）の箱だけ | `auth` `approval` `audit` `no_secrets` `loopback` `content_fingerprint` | `backend/app/addons/agent_mcp.py`<br>`backend/app/addons/ops_tools.py`<br>`backend/app/maintenance/self_update.py`<br>`backend/app/maintenance/auto_update.py`<br>`backend/app/maintenance/sandbox_gateway.py`<br>`backend/app/models_mgmt/content_guard.py` | 許可は 3 重: 中継が箱の段階（ops=全部・ops_read=読む道具だけ）に応じて通す・agent_mcp が token の持ち主と箱の一致・箱の段階・settings.manage を確かめる（AI チームの担い手は不可）・unit と版を固定の集合に絞る。操作は成否とも監査（ops.tool）。止める系は dry_run と confirmed_by_user が要る。ログ・履歴・ジョブの出力は redact を通し、ログとジョブの題は content_guard の索引で守る資料に当たる行を伏せる（照合できなければ返さない）。薄い操作は既存の関所を呼ぶだけ（unit = systemctl の許可集合・Add-on の更新 = features/router.start_update_job・ランタイム = models_mgmt/local_llm・ジョブ = jobs/router.cancel_visible_job）。戻した版は自動更新の対象から外す（auto_update の保留。新しい Release か手動の更新で解ける）。守る資料の DB・ファイルを読む道具は第 3 段まで作らない |
 | `mcp-contract` | ControlDeck の MCP サーバー | backend（FastAPI） | mcp | 道具の契約（引数の仕様）の取得 | `auth` | `backend/app/addons/agent_mcp.py`<br>`backend/app/addons/contract.py` |  |
@@ -577,6 +579,8 @@ flowchart LR
 | `control_deck.noesis_search` | `mcp-noesis` |
 | `control_deck.noesis_read` | `mcp-noesis` |
 | `control_deck.noesis_changes` | `mcp-noesis` |
+| `control_deck.patent_get` | `mcp-patent` |
+| `control_deck.patent_search` | `mcp-patent` |
 | `control_deck.diagnostics` | `mcp-diagnostics` |
 | `control_deck.ops_status` | `mcp-ops` |
 | `control_deck.ops_health` | `mcp-ops` |

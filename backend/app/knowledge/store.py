@@ -635,6 +635,30 @@ def list_documents(name: str) -> list[dict]:
     return out
 
 
+def update_meta(shard: str, doc_id: int, fn) -> dict:
+    """文書の meta を読み、fn(meta) -> 新しい meta で 1 トランザクションで書き換える（本文・断片・識別子は触らない）。"""
+    conn = connect(shard)
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        row = conn.execute("SELECT meta FROM documents WHERE id=?", (doc_id,)).fetchone()
+        if row is None:
+            conn.rollback()
+            raise KnowledgeError("文書がありません")
+        try:
+            meta = json.loads(row[0] or "{}")
+        except json.JSONDecodeError:
+            meta = {}
+        new = fn(meta)
+        conn.execute("UPDATE documents SET meta=?, updated=? WHERE id=?", (json.dumps(new, ensure_ascii=False), _now(), doc_id))
+        conn.commit()
+        return new
+    except BaseException:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+
+
 def delete_document(name: str, doc_id: int) -> bool:
     ref = require_collection(name)
     conn = connect(ref.shard)
