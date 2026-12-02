@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 353 ファイル、3832 テスト（目的の未記入 7 ファイル）
+- backend: 354 ファイル、3842 テスト（目的の未記入 7 ファイル）
 - E2E: 167 spec、412 テスト
 
 ## backend（backend/tests）
@@ -3534,13 +3534,28 @@
 - `test_read_article_id_comes_from_search_not_the_d_number`
 - `test_read_not_found_and_non_public_are_fixable_errors`
 - `test_changes_always_names_a_thing_and_never_lists_the_watch`
+- `test_changes_returns_conflicts_as_count_plus_at_most_5_lines` — 目的: 食い違い（同じ物・同じ指標で出どころの違う文書が別の値）を、件数＋最大 5 行で返す。変化と同じ道具（view で絞る）。どちらが正しいかは言わない。
 - `test_hub_failures_and_not_linked_become_error_results`
 - `test_protected_rows_never_pass`
 - `test_mcp_dispatch_runs_the_tools_and_requires_permission`
 - `test_eval_questions_are_public_and_well_formed`
 - `test_eval_judge_and_aggregate`
 - `test_eval_runs_on_fake_hub_without_listing_the_watch`
+- `test_eval_s2_questions_conflict_needs_both_values_and_fake_hub_runs` — 目的: 段 2 の問い 10 件（食い違い 5・変化 5）。食い違いは「両方の値が結果に出る」ときだけ届き（片方では届かない）。偽のハブで段 1（view=changes）は食い違いに届かず、段 2（view=all）は届く。
+- `test_changes_picks_the_exact_named_thing_not_a_short_name_in_the_query` — 目的: 物の名前で引くとき、名前が一致する物を先に選ぶ。「Pixel Watch 5」を問うと問いの中の短い名前「Pixel」が先に当たり、別の物の変化・食い違いを返していた（2026-12-02 実測）。
 - `test_eval_baseline_is_recorded`
+
+### backend/tests/test_noesis_watch.py
+
+目的: 目的: Noesis の見張りの変化・食い違いを 1 日 1 回、件数だけの 1 行で ControlDeck の通知へ知らせる仕事（knowledge/noesis_watch）の試験。外へ通信しない・LLM は呼ばない。 ①新しい項目だけ数える（同じ項目は 2 度目は 0＝通知しない）②1 日 1 回（同じ日は due でない・07 時前も出ない）③通知の文に物の名前を載せない（名前は手元の状態ファイルだけ） ④見張りの一覧を引くのはここだけ・読む API の GET だけ・confidential=false・非公開の物は落とす ⑤古いハブ（食い違いの API が無い）でも変化は知らせる ⑥状態を読む API は管理権限 根拠: 調査 2026-12-01 案 B・案 H（見張りの一覧と好みはローカルだけ・クラウドへ出さない）・AGENTS.md「守るデータ」。
+
+- `test_notifies_one_line_with_counts_only_and_never_the_names`
+- `test_same_items_are_not_notified_twice_but_new_ones_are`
+- `test_once_a_day_after_7am_and_state_survives`
+- `test_old_hub_without_conflicts_api_still_reports_changes`
+- `test_not_linked_or_empty_watch_does_nothing`
+- `test_module_uses_no_llm_and_no_cloud_path` — 守る資料: 見張りの一覧を扱うこのモジュールは、LLM・ゲートウェイ・外部の送信の部品を import しない（通知の入口 alerts.events と、ハブの読み hub_route だけ）。
+- `test_watch_digest_api_needs_manage_permission`
 
 ### backend/tests/test_notify_events.py
 
@@ -6856,7 +6871,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 520・試験 4244・目的の未記入 2（ラベル無しの従来の説明 160・対象を書いていない 374）
+- 試験ファイル 521・試験 4254・目的の未記入 2（ラベル無しの従来の説明 160・対象を書いていない 375）
 - 対象が消えた試験（統廃合の候補）: 0 件
 
 
@@ -6866,7 +6881,7 @@
 |---|---|---|
 | `addons` | 25 | 12 |
 | `ai-resources` | 9 | 10 |
-| `alerts` | 2 | 9 |
+| `alerts` | 2 | 10 |
 | `app-studio` | 4 | 1 |
 | `apps` | 8 | 5 |
 | `assistant` | 5 | 40 |
@@ -6881,7 +6896,7 @@
 | `logs` | 2 | 0 |
 | `memory` | 0 | 0 |
 | `models` | 13 | 81 |
-| `news` | 0 | 23 |
+| `news` | 0 | 24 |
 | `nexarch` | 0 | 29 |
 | `opencode` | 3 | 28 |
 | `patents` | 0 | 9 |
