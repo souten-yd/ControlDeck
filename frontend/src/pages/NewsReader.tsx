@@ -4,6 +4,7 @@ import { DEFAULT_PREFS, relativeTime, useNewsPrefs, useReader, useReaderAction, 
 import { newsRootProps } from "../features/news/newsTheme";
 import "../styles/news.css";
 import { prefersReducedMotion } from "../lib/motion";
+import { OriginalLine, TranslateButton, useTranslation } from "../features/news/Translate";
 
 /** ニュースリーダー（/news/read/<記事の id>）。上から 要約 → 元の記事のリンク → 本文（英語なら日本語の訳）。
  *  取り出した本文をすぐ出し、要約と訳ができた段落から順に差し替える（2026-11-24 利用者の要望）。 */
@@ -66,6 +67,7 @@ export default function NewsReaderPage() {
   const retry = useReaderAction(id, "retry");
   const [showSrc, setShowSrc] = useState(false);
   const page = query.data;
+  const tTitle = useTranslation(page?.item?.title ?? "", page?.item?.id, "title");
   // 一番上へ戻るボタン: 左上の「← ニュース」が見えている間は出さない（2026-11-24 利用者の要望）。
   // 画面の外側の入れ物が縦に流れても window が流れても効くよう、見えるかどうかは IntersectionObserver で見る
   const topRef = useRef<HTMLDivElement | null>(null);
@@ -99,7 +101,8 @@ export default function NewsReaderPage() {
       <article className="nr" data-testid="reader" data-status={page.status}>
         <div className="nr-bar" ref={topRef}>{back}</div>
         <p className="nr-meta"><span>{item.source}</span><span>· {relativeTime(item.published_at)}</span></p>
-        <h1 className="nr-title" data-testid="reader-title">{item.title}</h1>
+        <h1 className="nr-title" data-testid="reader-title">{tTitle.tr?.ja ?? item.title}<TranslateButton state={tTitle} /></h1>
+        {tTitle.tr && <OriginalLine text={item.title} tr={tTitle.tr} />}
         {item.image_url && <figure className="nr-hero"><img src={item.image_url} alt="" referrerPolicy="no-referrer" />{generated && <span className="nw-ai-mark">AI 生成のイメージ</span>}</figure>}
 
         <Summary page={page} retry={() => retry.mutate()} />

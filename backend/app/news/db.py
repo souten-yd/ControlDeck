@@ -67,6 +67,17 @@ class NewsItem(Base):
     hub_image: Mapped[str] = mapped_column(String(300), default="", server_default="")
 
 
+class NewsTranslation(Base):
+    """英語の短い文（見出し・まとめの見出し・抜粋）の日本語訳の覚え。文の指紋で引く。出どころ（noesis か手元のモデル名）と日時つき（news/translate.py）。"""
+
+    __tablename__ = "news_translations"
+
+    key: Mapped[str] = mapped_column(String(40), primary_key=True)
+    ja: Mapped[str] = mapped_column(Text, default="")
+    origin: Mapped[str] = mapped_column(String(200), default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
 class NoesisEntity(Base):
     """ハブの「物」（モデル・組織・製品など）の複製。ハブが正本で、ここは読むだけ（差分の同期で置き換わる）。"""
 

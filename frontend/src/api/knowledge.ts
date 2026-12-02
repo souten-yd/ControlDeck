@@ -7,6 +7,9 @@ export interface FoundDocument {
   passages: { text: string; locator: Record<string, unknown> }[];
 }
 export interface DocumentAsset { sha256: string; role: string; ord: number; mime: string; bytes: number; url: string; meta: Record<string, unknown> }
+export interface DocRanges { sections: { label: string; start: number; end: number; kind: string }[]; english: boolean; allowed: boolean; chars: number }
+export interface DocSummary { text: string; model: string; at: string; cached: boolean; start: number; end: number }
+export interface TranslateRow { i?: number; n?: number; src?: string; ja?: string; cached?: boolean; model?: string; at?: string; done?: boolean; chunks?: number; error?: string }
 export interface DocumentDetail {
   ref: string; title: string; collection: string; collection_kind: string; source: string; url: string;
   sensitivity: string; basis: string; ai_use: string; text: string; text_truncated: boolean; chunk_count: number;
@@ -176,6 +179,37 @@ export const knowledgeApi = {
   document: (ref: string) => api<DocumentDetail>(`/knowledge/documents/${encodeURIComponent(ref)}`),
   addPdf: (collection: string, path: string, title: string) =>
     api<{ job_id: string }>(`/knowledge/collections/${encodeURIComponent(collection)}/pdf-jobs`, { method: "POST", json: { path, title } }),
+  ranges: (ref: string) =>
+    api<DocRanges>(`/knowledge/documents/${encodeURIComponent(ref)}/ranges`),
+  summarize: (ref: string, start: number, end: number | null, force = false) =>
+    api<DocSummary>(`/knowledge/documents/${encodeURIComponent(ref)}/summarize`, { method: "POST", json: { start, end, force } }),
+  /** 範囲を手元の LLM で訳す。塊ごとの 1 行 JSON（NDJSON）をできた所から onRow へ渡す（覚えがある塊は即）。 */
+  translate: async (ref: string, start: number, end: number | null, onRow: (row: TranslateRow) => void, signal?: AbortSignal) => {
+    const res = await fetch(`/api/v1/knowledge/documents/${encodeURIComponent(ref)}/translate`, {
+      method: "POST", credentials: "same-origin", signal, headers: { "X-Requested-With": "ControlDeck", "Content-Type": "application/json" },
+      body: JSON.stringify({ start, end }),
+    });
+    if (!res.ok || !res.body) {
+      let detail = `エラー (${res.status})`;
+      try { const b = await res.json(); if (typeof b.detail === "string") detail = b.detail; } catch { /* 本文が JSON でない */ }
+      throw new Error(detail);
+    }
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let buf = "";
+    for (;;) {
+      const { value, done } = await reader.read();
+      buf += decoder.decode(value, { stream: !done });
+      let at: number;
+      while ((at = buf.indexOf("\n")) >= 0) {
+        const line = buf.slice(0, at).trim();
+        buf = buf.slice(at + 1);
+        if (line) onRow(JSON.parse(line) as TranslateRow);
+      }
+      if (done) break;
+    }
+    if (buf.trim()) onRow(JSON.parse(buf) as TranslateRow);
+  },
   analyze: (ref: string, kind: string) =>
     api<{ job_id: string }>(`/knowledge/documents/${encodeURIComponent(ref)}/analyses`, { method: "POST", json: { kind } }),
   reviewAnnotation: (ref: string, id: number, review_status: string) =>
