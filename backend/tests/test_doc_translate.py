@@ -98,7 +98,10 @@ def test_policy_denies_when_sheet_says_no(monkeypatch):
     from app.knowledge import doc_translate
 
     _local(monkeypatch)
-    ref = _doc({**PROTECTED_OK, "local_llm": False}, ai_use="local_only")
+    from app.knowledge import policy_sheet
+
+    # 判定シートの版の印のある決定（v2）だけが「保存済みの決定」として読まれる。印の無い手書きの値は列から読み替えられる
+    ref = _doc({**PROTECTED_OK, "local_llm": False, "sheet": policy_sheet.SHEET_VERSION}, ai_use="local_only")
     with pytest.raises(doc_translate.DocTranslateError, match="利用条件"):
         asyncio.run(_collect(ref))
     ref2 = _doc_prohibited()

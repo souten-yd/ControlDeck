@@ -1,6 +1,6 @@
 """資料の本文・要約・請求項の「訳す」「要約する」（章・ページ・選んだ範囲）。手元の LLM だけで動かす。
 
-- 扱いは判定シート（meta.policy の local_llm・ai_use）を **読むだけ**（knowledge/intake.effective_policy）。守る資料も手元の LLM なら可。
+- 扱いは判定シート（meta.policy の local_llm・ai_use）を **読むだけ**（knowledge/policy_sheet.read）。守る資料も手元の LLM なら可。
   クラウドへは出さない（このモジュールにクラウドの経路は無い。判定が cloud_llm を許していても、ここは手元だけを使う）。
 - 新しい LLM の道は作らない: 既存の分析（knowledge/analysis.py）と同じ ゲートウェイ→ローカルのモデル（require_local_target＋ホストの順番待ち）。
 - 長い範囲は塊（段落の切れ目・約 1500 字）ごとに順に訳し、できた塊から返す（呼び出し側が NDJSON で流す）。
@@ -49,9 +49,10 @@ def is_english(text: str) -> bool:
 
 
 def allowed(doc: dict) -> None:
-    """判定シートを読むだけ。手元の LLM が許されていなければ断る。"""
-    policy = intake.effective_policy(doc)
-    if policy.get("ai_use") == "prohibited" or policy.get("local_llm") is False:
+    """判定シート（policy_sheet.read）の決定を読むだけ。手元の LLM が許されていなければ断る（決定に無ければ断る側）。"""
+    from app.knowledge import policy_sheet
+
+    if not policy_sheet.read(doc).get("local_llm"):
         raise DocTranslateError("この資料は利用条件により AI に入力できません（判定シート: 手元の LLM も不可）")
 
 
