@@ -10,6 +10,7 @@ import { BiblioBlock } from "./BiblioBlock";
 import { EssenceSection } from "./EssenceSection";
 import { KnowledgeMap } from "./KnowledgeMap";
 import { LinkSection } from "./LinkSection";
+import { RebuildView } from "./RebuildView";
 
 const MarkdownMessage = lazy(() => import("../workflows/MarkdownMessage"));
 const PREVIEW_CHARS = 4000;
@@ -31,7 +32,7 @@ export function DocumentSheet({ docRef, onClose }: { docRef: string; onClose: ()
   });
   const review = useMutation({ mutationFn: ({ id, status }: { id: number; status: string }) => knowledgeApi.reviewAnnotation(ref, id, status), onSuccess: refresh });
   const removeNote = useMutation({ mutationFn: (id: number) => knowledgeApi.removeAnnotation(ref, id), onSuccess: refresh });
-  const images = (doc?.assets ?? []).filter((a) => a.mime?.startsWith("image/"));
+  const images = (doc?.assets ?? []).filter((a) => a.mime?.startsWith("image/") && a.role !== "layout_figure");
   const original = doc?.assets.find((a) => a.role === "original");
   const figureNotes = (doc?.annotations ?? []).filter((a) => a.kind.startsWith("figure_description"));
   const analyses = (doc?.annotations ?? []).filter((a) => !a.kind.startsWith("figure_description"));
@@ -47,6 +48,7 @@ export function DocumentSheet({ docRef, onClose }: { docRef: string; onClose: ()
             </div>
           )}
           {Boolean(doc.meta?.biblio) && typeof doc.meta.biblio === "object" && <BiblioBlock key={doc.ref} docRef={doc.ref} biblio={doc.meta.biblio as Biblio} />}
+          <RebuildView key={doc.ref} docRef={doc.ref} hasOriginal={Boolean(original)} />
           {images.length > 0 && (
             <section>
               <h3 className="mb-2 text-xs font-semibold text-zinc-500">図・ページ</h3>

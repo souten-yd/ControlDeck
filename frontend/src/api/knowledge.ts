@@ -96,7 +96,18 @@ export interface StandardInput {
 
 export interface RebuildPlan { retag_ai_answers: number; reembed: number; reingest_pdf: number; describe_figures?: number }
 
+/** 文書の構造（軽い部品）: ページごとの表・図の数。取り出していなければ layout は null。 */
+export interface LayoutSummary {
+  engine: string; page_count: number;
+  pages: { n: number; w: number; h: number; method: string; tables: number; figures: number }[];
+}
+export interface RebuiltPage { page: number; mode: "layout" | "flow"; html: string; css: string }
 export const knowledgeApi = {
+  layout: (ref: string) => api<{ layout: LayoutSummary | null }>(`/knowledge/documents/${encodeURIComponent(ref)}/layout`),
+  buildLayout: (ref: string) => api<Record<string, unknown>>(`/knowledge/documents/${encodeURIComponent(ref)}/layout`, { method: "POST" }),
+  rebuiltPage: (ref: string, page: number, mode: "layout" | "flow") =>
+    api<RebuiltPage>(`/knowledge/documents/${encodeURIComponent(ref)}/pages/${page}/rebuilt?mode=${mode}`),
+  originalPageUrl: (ref: string, page: number) => `/api/v1/knowledge/documents/${encodeURIComponent(ref)}/pages/${page}/original.webp`,
   rebuildPlan: () => api<RebuildPlan>("/knowledge/rebuild"),
   rebuild: (describe_figures: boolean) => api<{ job_id: string }>("/knowledge/rebuild", { method: "POST", json: { describe_figures } }),
   find: (query: string, scope: KnowledgeScope) =>

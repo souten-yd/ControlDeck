@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import bisect
+import io
 import json
 import logging
 import re
@@ -17,7 +18,7 @@ from pathlib import Path
 
 from app.config import data_dir
 
-from app.knowledge import intake, pdf_ingest, stages, store
+from app.knowledge import docextract, docview, intake, pdf_ingest, stages, store
 
 logger = logging.getLogger("control_deck.knowledge.ingest")
 
@@ -114,7 +115,8 @@ async def ingest_pdf(collection: str, path: Path, *, title: str = "", sensitivit
                      ai_use: str | None = None, clauses: bool = False, describe_figures: bool = True,
                      license_input=None, admission: intake.Admission | None = None, meta: dict | None = None,
                      kind: str = "document", allow_public: bool = False,
-                     ext_id: str | None = None, identifiers: list | None = None, job=None, force: bool = False) -> dict:
+                     ext_id: str | None = None, identifiers: list | None = None, job=None, force: bool = False,
+                     layout: bool = True) -> dict:
     # 書き込みの判定は入口（intake）だけ。本文の保存・AI 利用はその結果に従う
     admission = admission or await asyncio.to_thread(
         lambda: intake.admit(collection, license_input, kind=kind, sensitivity=sensitivity, ai_use=ai_use,
@@ -138,6 +140,10 @@ async def ingest_pdf(collection: str, path: Path, *, title: str = "", sensitivit
                 text = await pdf_ingest.describe_page(png, job)
                 if text:
                     described[page] = text
+    layout_result = None
+    if store_fulltext and layout:
+        _progress(job, "文章・表・図の位置を取り出しています", 2, 5)
+        layout_result = await _extract_layout(Path(path))
     body = extracted.text if store_fulltext else ""
     if not title and body:
         # 公報なら「番号 発明の名称」を題名にする（ファイル名より分かりやすい）
@@ -151,6 +157,9 @@ async def ingest_pdf(collection: str, path: Path, *, title: str = "", sensitivit
         for page, text in described.items():
             chunks.append(store.NewChunk(text=f"（p.{page} の図表の説明・モデルの推論で未確認）\n{text}",
                                          locator={"page": page, "kind": "figure", "basis": "model_inference"}))
+        if layout_result is not None:
+            # 表（行列を Markdown で）と図の説明（グラフの軸の文字つき）も検索に出す。locator に表・図の id と座標
+            chunks += [store.NewChunk(text=x["text"], locator=x["locator"]) for x in docextract.search_passages(layout_result.layout)]
     else:
         chunks = [store.NewChunk(text=title or Path(path).name, locator={"kind": "metadata"})]
     meta = dict(meta or {})
@@ -166,7 +175,8 @@ async def ingest_pdf(collection: str, path: Path, *, title: str = "", sensitivit
     _progress(job, "保存しています", 4, 5)
     info = {"page_count": extracted.page_count, "ocr_pages": [p.number for p in extracted.pages if p.method == "ocr"],
             "figure_pages": [p for p, _ in figures], "figures_described": sorted(described),
-            "embedded": embedded, "source_sha256": extracted.sha256, "fulltext_stored": store_fulltext}
+            "embedded": embedded, "source_sha256": extracted.sha256, "fulltext_stored": store_fulltext,
+            "layout": layout_result.stats if layout_result is not None else None}
     result = await asyncio.to_thread(
         intake.write, admission, chunks, source=Path(path).name, title=title or Path(path).stem,
         ext_id=ext_id or f"pdf:{extracted.sha256}", sha256=extracted.sha256, body=body or None,
@@ -177,8 +187,22 @@ async def ingest_pdf(collection: str, path: Path, *, title: str = "", sensitivit
         return {**result, "pdf": info}
     if store_fulltext:
         await asyncio.to_thread(_save_assets, ref.shard, result["doc_id"], data, extracted, figures, described)
+        if layout_result is not None:
+            await asyncio.to_thread(docview.save_layout, ref.shard, result["doc_id"], layout_result)
     _progress(job, "完了", 5, 5)
     return {**result, "pdf": info}
+
+
+async def _extract_layout(path: Path):
+    """文章・表・図の構造の取り出し。部品が無い・失敗したときは従来の取り込みだけで続ける（落とさない）。"""
+    if not docextract.available():
+        logger.warning("pypdfium2・pdfplumber・Pillow が無いため、表・図の構造の取り出しを飛ばします")
+        return None
+    try:
+        return await asyncio.to_thread(docextract.extract, path, max_pages=pdf_ingest.MAX_PAGES)
+    except Exception as exc:  # noqa: BLE001 - 構造が取れなくても文章の取り込みは成功させる
+        logger.warning("構造の取り出しに失敗しました（文章だけで登録します）: %s", exc)
+        return None
 
 
 async def _patent_biblio(path: Path, body: str) -> dict:
@@ -206,12 +230,28 @@ async def _patent_biblio(path: Path, body: str) -> dict:
     return merged
 
 
+def _light_image(png: bytes) -> tuple[bytes, str]:
+    """図・ページの画像は WebP にして保存する（見た目を保ったまま小さく）。変換できなければ元のまま。"""
+    if docextract.available():
+        try:
+            from PIL import Image
+
+            webp = docextract.to_webp(Image.open(io.BytesIO(png)))
+            if len(webp) < len(png):
+                return webp, "image/webp"
+        except Exception as exc:  # noqa: BLE001
+            logger.debug("WebP にできませんでした: %s", exc)
+    return png, "image/png"
+
+
 def _save_assets(shard: str, doc_id: int, data: bytes, extracted, figures, described) -> None:
     assets = [(store.put_blob(shard, data, "application/pdf", role="original"), "original", 0, {})]
     for page, png in figures:
-        assets.append((store.put_blob(shard, png, "image/png", role="page"), "page", page, {"page": page}))
+        blob, mime = _light_image(png)
+        assets.append((store.put_blob(shard, blob, mime, role="page"), "page", page, {"page": page}))
     for i, image in enumerate(extracted.images):
-        assets.append((store.put_blob(shard, image["png"], "image/png", role="figure"), "figure", i,
+        blob, mime = _light_image(image["png"])
+        assets.append((store.put_blob(shard, blob, mime, role="figure"), "figure", i,
                        {"page": image["page"], "source": "pdf_embedded"}))
     conn = store.connect(shard)
     try:
