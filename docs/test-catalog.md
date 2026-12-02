@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 365 ファイル、3981 テスト（目的の未記入 7 ファイル）
+- backend: 366 ファイル、3988 テスト（目的の未記入 7 ファイル）
 - E2E: 173 spec、428 テスト
 
 ## backend（backend/tests）
@@ -4158,6 +4158,18 @@
 - `test_plugin_api_requires_admin_and_audits`
 - `test_plugin_api_rejects_csrf`
 
+### backend/tests/test_policy_sheet.py
+
+目的: 判定シート（knowledge/policy_sheet.py）の試験。 目的: (1) 置き換えの前後で同じ判定になること（今の intake.admit・protected_for・documents.allowed_for・ pdf_tables.vlm_permitted と、シートの決定が全組み合わせで一致）。(2) 守る資料が VLM・クラウド・Noesis・書き出しへ出ないこと。 (3) どの行にも当たらないものは全部不可。(4) 判定を自前で書く所が増えないこと（許す所の目録は ALLOWED_LEGACY。減らす一方）。 根拠: 2026-12-02 利用者「判定は 1 部品の判定シート。全ての資料がその判定を通る」。
+
+- `test_same_decision_as_intake_for_non_standards`
+- `test_same_decision_as_intake_for_standards`
+- `test_protected_never_leaves` — 守る資料は VLM・クラウド・Noesis・書き出しへ出ない（シート経由）。
+- `test_kinds_new_and_default_deny`
+- `test_read_matches_effective_policy_for_legacy_docs`
+- `test_every_row_has_reason_and_basis`
+- `test_no_new_self_made_judgement_outside_the_sheet`
+
 ### backend/tests/test_power_schedule.py
 
 目的: 目的: 電源の操作（即時・予約・再読み込み）が、固定の方法で動き、再認証と安全確認を要すること。 評価: 即時の電源操作は固定 argv。予約は永続化され、取り逃した動作を再実行しない。TOTP の再認証で不正な符号を拒否。安全確認は件数だけ返しセッションの詳細を出さない。worker は失敗を記録。platform の再読み込みは利用者 unit に予約される。 対象: feature:hardware-tuning, file:backend/app/power
@@ -7111,7 +7123,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 538・試験 4409・目的の未記入 2（ラベル無しの従来の説明 167・対象を書いていない 381）
+- 試験ファイル 539・試験 4416・目的の未記入 2（ラベル無しの従来の説明 167・対象を書いていない 382）
 - 対象が消えた試験（統廃合の候補）: 8 件
 
   - `backend/tests/test_commander_teams.py`: `api:GET /commander/teams`（api の一覧に無い（消えた・改名した））
@@ -7139,7 +7151,7 @@
 | `files` | 2 | 5 |
 | `github` | 0 | 1 |
 | `hardware-tuning` | 1 | 6 |
-| `knowledge` | 3 | 44 |
+| `knowledge` | 3 | 45 |
 | `llm-gateway` | 3 | 6 |
 | `logs` | 2 | 0 |
 | `memory` | 0 | 0 |
