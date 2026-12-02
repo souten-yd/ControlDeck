@@ -78,3 +78,33 @@ def test_proxy_stops_when_its_parent_is_killed(tmp_path):
                 os.kill(proxy_pid, signal.SIGKILL)
             except ProcessLookupError:
                 pass
+
+
+def test_tcp_port_option_also_listens_on_loopback_and_stops_with_the_proxy(tmp_path):
+    """目的: `--tcp-port` で loopback のポートでも許可リスト proxy が待ち、許可外を断る。止める合図で終わる。
+    根拠: OpenCode の pod を関所に通す設定（pod の `-T` で届けるには TCP のポートが要る。docs/ISSUES.md 2026-12-02）。"""
+    import socket
+
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        port = probe.getsockname()[1]
+    sock = tmp_path / "e.sock"
+    proc = subprocess.Popen([*CMD[:-1], "opencode", "--uds", str(sock), "--tcp-port", str(port)], cwd=BACKEND)
+    try:
+        wait_socket(sock)
+        for _ in range(50):
+            try:
+                client = socket.create_connection(("127.0.0.1", port), 1)
+                break
+            except OSError:
+                time.sleep(0.1)
+        else:
+            raise AssertionError("TCP のポートが開かない")
+        client.sendall(b"CONNECT example.com:443 HTTP/1.1\r\nHost: example.com:443\r\n\r\n")
+        assert b" 403" in client.recv(100).split(b"\r\n")[0]
+        client.close()
+        proc.send_signal(signal.SIGTERM)
+        assert proc.wait(timeout=8) is not None
+    finally:
+        if proc.poll() is None:
+            proc.kill()

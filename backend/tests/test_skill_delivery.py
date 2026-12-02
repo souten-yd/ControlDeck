@@ -76,6 +76,8 @@ def test_without_script_grant_scripts_and_executables_are_left_out(installed):
 def test_with_script_grant_the_installed_folder_is_given_as_is(tmp_path, monkeypatch):
     monkeypatch.setattr(registry, "data_dir", lambda: tmp_path)
     target = _install(tmp_path, scripts=True)
+    assert registry.enabled_paths("cli_box") == [str(target)]
+    registry.set_grants(SKILL_ID, opencode_scripts=True)                    # OpenCode へは明示したときだけ
     assert registry.enabled_paths("opencode") == [str(target)]
 
 
@@ -122,13 +124,38 @@ def test_set_grants_changes_the_scope_and_refuses_scripts_for_failed(installed, 
         registry.set_grants(SKILL_ID, scripts=True)
 
 
-def test_records_before_grants_existed_keep_being_given_to_opencode(tmp_path, monkeypatch):
+def test_records_before_grants_existed_keep_being_given_but_opencode_gets_no_scripts(tmp_path, monkeypatch):
+    """許可の記録が無い古い導入: 箱の CLI へはこれまでどおり台本つき。OpenCode は外へ直接出られるので台本なしに読み替える。"""
     monkeypatch.setattr(registry, "data_dir", lambda: tmp_path)
     target = _install(tmp_path)
     state = json.loads((tmp_path / "skills" / "state.json").read_text())
     del state["installed"][SKILL_ID]["grants"]
     (tmp_path / "skills" / "state.json").write_text(json.dumps(state))
-    assert registry.enabled_paths("opencode") == [str(target)]
+    (given,) = delivery.resolve("opencode")
+    assert not given.scripts and given.path != target and "scripts" not in {p.name for p in given.path.iterdir()}
+    (box,) = delivery.resolve("cli_box")
+    assert box.scripts and box.path == target
+
+
+def test_opencode_gets_scripts_only_when_the_user_says_so(tmp_path, monkeypatch):
+    """台本も渡すが入でも、OpenCode には opencode_scripts を明示したときだけ（箱の CLI は台本つきのまま）。"""
+    monkeypatch.setattr(registry, "data_dir", lambda: tmp_path)
+    target = _install(tmp_path, scripts=True)
+    (plain,) = delivery.resolve("opencode")
+    assert not plain.scripts and not (plain.path / "scripts").exists()
+    (box,) = delivery.resolve("cli_box")
+    assert box.scripts and box.path == target
+    after = registry.set_grants(SKILL_ID, opencode_scripts=True)
+    assert after["grants"]["opencode_scripts"] is True
+    (full,) = delivery.resolve("opencode")
+    assert full.scripts and full.path == target
+    registry.set_grants(SKILL_ID, scope=["opencode"])                       # 別の項目を変えても印は残る
+    assert delivery.resolve("opencode")[0].scripts
+    registry.set_grants(SKILL_ID, opencode_scripts=False)
+    assert "opencode_scripts" not in registry.status(SKILL_ID)["grants"]
+    assert not delivery.resolve("opencode")[0].scripts
+    registry.set_grants(SKILL_ID, scripts=False, opencode_scripts=True)     # 台本そのものが切なら印があっても渡さない
+    assert not delivery.resolve("opencode")[0].scripts
 
 
 def test_remove_drops_the_script_free_copy(installed, tmp_path):
@@ -260,7 +287,7 @@ def test_papercraft_view_is_what_gets_handed_over_and_scripts_are_left_out_of_it
     archive["skills/papercraft/scripts/capture.py"] = b"print('capture')\n"
     github.archives[entry.ref] = archive
     registry.install("papercraft", by="admin")
-    registry.set_grants("papercraft", scope=["opencode", "cli_box"], scripts=True)
+    registry.set_grants("papercraft", scope=["opencode", "cli_box"], scripts=True, opencode_scripts=True)
     (with_scripts,) = registry.enabled_paths("opencode")
     assert (Path(with_scripts) / "papercraft" / "scripts" / "capture.py").is_file()
     assert "cdn.jsdelivr.net" not in (Path(with_scripts) / "papercraft/assets/templates/popup-3d/index.html").read_text()
