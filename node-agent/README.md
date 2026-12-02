@@ -25,6 +25,15 @@ ControlDeck ゲートウェイ ──(鍵つき・TLS か WireGuard/Tailscale �
 - 未確認（実機で確かめる）: `/running` の返事の形（代理は `{"running":[{"model","state"}]}` と配列の両方を許す）、llama-swap が子の llama-server を同じプロセスグループに置くか（置かなくても unload が先に走る。残りは `/status` の `gpu.vram_used_mb` で見える）。
 - 出典: llama-swap https://github.com/mostlygeek/llama-swap ・ SteamOS の読み取り専用と更新で消える点（steamos-readonly・RAUC）https://github.com/icedream/steamos-permanent-mods ・ https://github.com/ValShaped/rwfus ・ user の systemd と lingering https://wiki.archlinux.org/title/Systemd/User ・ reaper https://github.com/sonic2kk/steamtinkerlaunch/wiki/Steam-Reaper ・ llama.cpp の Vulkan の作り https://github.com/ggml-org/llama.cpp/discussions/10879 ・ amdgpu の sysfs https://docs.kernel.org/6.17/gpu/amdgpu/driver-misc.html 。公式に仕様の無い所（`SteamLaunch AppId=` の形・gpu_busy_percent・distrobox の有無）は実機で確かめる。
 
+## GPU と Mesa（RX 9070 XT・RDNA4・gfx1201・16GB 用）
+- **既定は Vulkan 版の llama.cpp**（SteamOS の Mesa の RADV を使う。ROCm の導入が要らず、OS の領域も触らない）。`kind` は `steamos-vulkan`。
+- **SteamOS の版が要る**: 調べた範囲では SteamOS 3.7.x はカーネル 6.11 で RDNA4 に未対応（3.7 では動かなかった報告）、**3.8.0 以降（カーネル 6.16・Mesa 25.2）で RX 9000 番台が動く**。RDNA4 の RADV は Mesa 25.0 で入り、25.1.x に RADV の不具合があって 25.1.3 以降を勧める報告がある。
+  出典: https://www.pcgameshardware.de/SteamOS-Software-258049/Specials/Die-neueste-Version-auf-dem-Gaming-PC-installieren-1488943/ ・ https://www.pcgameshardware.de/Radeon-RX-9070-XT-Grafikkarte-281023/News/Linux-Support-mit-Mesa-25-1466651/ ・ https://www.pcgameshardware.de/Grafikkarten-Grafikkarte-97980/News/Linux-Update-Mesa-25-1-3-Radeon-RX-9000-1474744/ ・ https://steamcommunity.com/discussions/forum/10/532101539722958901/ ・ https://gamingonlinux.com/2026/05/steamos-3-7-25-and-3-8-5-beta-released-bug-fixes-and-better-dgpu-video-memory-management 。
+  SteamOS の各版の Mesa の版そのものは一次資料で確かめられなかった（実機で `vulkaninfo --summary` の driverInfo が Mesa 25.1.3 以上か確かめる）。
+- 足りないときの対処（どれも OS の領域を書き換えない）: ①SteamOS のベータ／プレビュー（3.8 以降）へ上げる ②distrobox/podman の新しい Arch コンテナの中で Mesa を新しくして llama.cpp をそこで動かす（GPU は /dev/dri を渡す。代理は外のまま、`swap.binary`/`llama.binary` をコンテナ経由の起動スクリプトにする）③flatpak の Mesa（org.freedesktop.Platform.GL）は Flatpak アプリ用で、llama.cpp を flatpak の中に置く場合だけ。いずれも実機で確かめていない。
+- **ROCm は任意**（SteamOS に標準では無い。distrobox の中の ROCm 版 llama.cpp。`kind: steamos-rocm`）。推論 PC（同じ gfx1201 の R9700）で、**ROCm の fp32 の行列の計算が M > 2^19 で黙って壊れる**既知の問題があるので、ROCm を選ぶなら **bf16（または fp16）で計算させる**（fp32 の GEMM を避ける）。Vulkan にはこの問題は無い見込み（未確認）。
+- `install-steamos.sh plan` は GPU（/sys の vendor・device id）を検出して表示し、16GB 向けのモデルの案を出す。
+
 ## 入れ方（ゲーム用 PC で。root では動かさない）
 ```
 ./install-steamos.sh install --host <待ち受けの IP> --port 8791        # 代理・systemd --user の unit・鍵・証明書。鍵は 1 度だけ表示

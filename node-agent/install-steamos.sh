@@ -20,10 +20,27 @@ UNIT="controldeck-node.service"
 
 die() { echo "エラー: $*" >&2; exit 1; }
 
+detect_gpu() {
+  local d v id found=0
+  for d in /sys/class/drm/card[0-9]*/device; do
+    [ -r "$d/vendor" ] || continue
+    v="$(cat "$d/vendor")"; id="$(cat "$d/device" 2>/dev/null || echo ?)"
+    case "$v" in
+      0x1002) echo "GPU: AMD（device $id）$([ "$id" = "0x7550" ] && echo ' = RX 9070 XT 相当（RDNA4・gfx1201）。要 カーネル 6.16+/Mesa 25.2+ = SteamOS 3.8 以降')"; found=1 ;;
+      0x10de) echo "GPU: NVIDIA（device $id）→ kind は linux-cuda"; found=1 ;;
+      0x8086) echo "GPU: Intel（device $id）"; found=1 ;;
+    esac
+  done
+  [ "$found" = 1 ] || echo "GPU: 検出できませんでした（/sys/class/drm）"
+  echo "Vulkan: $(command -v vulkaninfo >/dev/null && vulkaninfo --summary 2>/dev/null | grep -m1 -E 'deviceName|driverInfo' || echo '（vulkaninfo なし。Mesa の版は README の「GPU と Mesa」）')"
+}
+
 cmd_plan() {
+  detect_gpu
+  echo
   cat <<PLAN
 # 取得と作り（利用者の許可を得てから実行する。この台本は取得しない）
-1. llama.cpp（Vulkan）: 公開の GitHub Release の Linux 用ビルドを使うのが SteamOS では一番楽（OS の領域へ入れず、作らない）。
+1. llama.cpp（Vulkan。既定。SteamOS の Mesa の RADV で動く）: 公開の GitHub Release の Linux 用ビルドを使うのが SteamOS では一番楽（OS の領域へ入れず、作らない）。
      https://github.com/ggml-org/llama.cpp/releases から「ubuntu-vulkan-x64」を含む zip を選ぶ（名前は版で変わる。要確認）
      展開して $APP/llama.cpp/build/bin/llama-server（と同じ場所の共有ライブラリ）を置く。
    作る場合（AMD で ROCm・NVIDIA で CUDA は作りが重い。まず Vulkan）: distrobox / podman の Arch コンテナの中で
@@ -34,6 +51,11 @@ cmd_plan() {
 3. モデル（*.gguf）: $APP/models/ の下へ。
    - 推論 PC から LAN で写す: rsync -avP <推論PC>:<モデルのパス>.gguf $APP/models/   （ssh の許可・容量を確認してから）
    - 外から取る: curl -L -o $APP/models/<名前>.gguf <HuggingFace の resolve URL>    （公開モデルのみ。利用者の許可を得て）
+3b. 16GB の VRAM（RX 9070 XT）向けの既定のモデルの案（実測前の目安。載るかは llama-server のログと /status の vram_used_mb で確かめる）:
+   - 14B 級の dense: Q4_K_M（約 9GB）か Q5_K_M（約 10GB）／Q6_K（約 12GB）。文脈 16k・並列 2 が既定（KV 込みで約 12〜14GB）。Q6_K は文脈 8k・並列 1 まで。
+   - 並列の枠は VRAM しだい。--parallel を増やすと文脈は枠で割られる（-c は全体）。KV が大きいモデルは並列 1〜2。
+   - 30B-A3B 級の MoE: Q4 系で約 17〜19GB と 16GB を超える。IQ3〜Q3_K で約 13〜15GB（ぎりぎり・文脈は 4〜8k）。載らなければ extra_args に --n-cpu-moe（エキスパートを CPU へ）。
+   - ゲームと取り合うので、載せるのは 1 つ（既定の排他）。ゲームの VRAM は推論を止めてから使われる。
 4. 取得は ${APP}/ の下だけ。取得したファイルの sha256 を表示するので、公開の値と照らす。
 PLAN
 }
