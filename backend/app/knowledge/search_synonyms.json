@@ -1,0 +1,681 @@
+{
+"note": "2026-12-02 手元の LLM（ゲートウェイ経由）が公開の語だけから一度作った言い換えの辞書。守る資料の文は使っていない。fold したうえで互いに言い換え",
+"groups": [
+[
+"食品添加物",
+"food additive"
+],
+[
+"保存料",
+"preservative"
+],
+[
+"防腐剤",
+"antiseptic",
+"disinfectant"
+],
+[
+"殺菌",
+"sterilization",
+"disinfection"
+],
+[
+"無菌",
+"sterile",
+"aseptic"
+],
+[
+"殺菌処理",
+"pasteurization",
+"pasteurize"
+],
+[
+"加熱殺菌",
+"heat treatment",
+"thermal processing"
+],
+[
+"真空包装",
+"vacuum packaging",
+"vacuum sealing"
+],
+[
+"窒素充填",
+"nitrogen flushing",
+"nitrogen packing"
+],
+[
+"酸素吸収剤",
+"oxygen absorber",
+"oxygen scavenger"
+],
+[
+"脱酸素剤",
+"deoxidizer",
+"oxygen absorber"
+],
+[
+"湿気防止剤",
+"desiccant",
+"drying agent"
+],
+[
+"防湿剤",
+"moisture-proof agent",
+"desiccant"
+],
+[
+"抗菌",
+"antibacterial",
+"antimicrobial"
+],
+[
+"抗ウイルス",
+"antiviral"
+],
+[
+"フォークリフト",
+"forklift",
+"フォークリフトラク"
+],
+[
+"パレット",
+"pallet",
+"パレット台"
+],
+[
+"コンテナ",
+"container",
+"ISOコンテナ"
+],
+[
+"貨物",
+"cargo",
+"freight"
+],
+[
+"輸送",
+"transportation",
+"transport"
+],
+[
+"荷役",
+"cargo handling",
+"荷役作業"
+],
+[
+"倉庫",
+"warehouse",
+"storehouse"
+],
+[
+"在庫",
+"inventory",
+"stock"
+],
+[
+"ピッキング",
+"picking",
+"仕分け"
+],
+[
+"パッキング",
+"packing",
+"梱包"
+],
+[
+"ラベル",
+"label",
+"タグ"
+],
+[
+"バーコード",
+"barcode",
+"バーコード符号"
+],
+[
+"RFID",
+"radio frequency identification",
+"無線周波数識別"
+],
+[
+"GPS",
+"global positioning system",
+"全地球測位システム"
+],
+[
+"トラック",
+"truck",
+"貨物自動車"
+],
+[
+"溶解度",
+"solubility"
+],
+[
+"結晶化",
+"crystallization"
+],
+[
+"酸化",
+"oxidation"
+],
+[
+"還元",
+"reduction"
+],
+[
+"腐食",
+"corrosion"
+],
+[
+"エッチング",
+"etching"
+],
+[
+"めっき",
+"plating"
+],
+[
+"溶接",
+"welding"
+],
+[
+"鋳造",
+"casting"
+],
+[
+"鍛造",
+"forging"
+],
+[
+"熱処理",
+"heat treatment"
+],
+[
+"硬度",
+"hardness"
+],
+[
+"引張強さ",
+"tensile strength"
+],
+[
+"屈曲強さ",
+"bending strength"
+],
+[
+"靭性",
+"toughness"
+],
+[
+"繊維",
+"fiber",
+"textile"
+],
+[
+"紙",
+"paper",
+"pulp"
+],
+[
+"抄紙",
+"papermaking",
+"pulp and paper"
+],
+[
+"パルプ",
+"pulp",
+"木質繊維"
+],
+[
+"織物",
+"woven fabric",
+"織布"
+],
+[
+"編み物",
+"knitted fabric",
+"編み布"
+],
+[
+"不織布",
+"nonwoven fabric",
+"nonwovens"
+],
+[
+"糸",
+"yarn",
+"filament"
+],
+[
+"繊維長",
+"fiber length",
+"staple length"
+],
+[
+"細度",
+"fineness",
+"denier"
+],
+[
+"強度",
+"strength",
+"tensile strength"
+],
+[
+"引張強度",
+"tensile strength",
+"breaking strength"
+],
+[
+"耐水性",
+"water resistance",
+"hydrophobicity"
+],
+[
+"撥水",
+"water repellency",
+"hydrophobic treatment"
+],
+[
+"吸水性",
+"absorbency",
+"wicking"
+],
+[
+"固定構造物",
+"fixed structure"
+],
+[
+"耐震設計",
+"seismic design"
+],
+[
+"風荷重",
+"wind load"
+],
+[
+"地震力",
+"seismic force"
+],
+[
+"基礎",
+"foundation"
+],
+[
+"柱",
+"column"
+],
+[
+"梁",
+"beam"
+],
+[
+"接合部",
+"joint"
+],
+[
+"ボルト",
+"bolt"
+],
+[
+"溶接",
+"welding"
+],
+[
+"鉄骨",
+"steel frame"
+],
+[
+"コンクリート",
+"concrete"
+],
+[
+"鉄筋",
+"rebar"
+],
+[
+"耐風性",
+"wind resistance"
+],
+[
+"耐震性",
+"seismic resistance"
+],
+[
+"放射率",
+"emissivity"
+],
+[
+"熱伝導率",
+"thermal conductivity"
+],
+[
+"光束",
+"luminous flux"
+],
+[
+"輝度",
+"luminance"
+],
+[
+"色温度",
+"correlated color temperature",
+"CCT"
+],
+[
+"演色性",
+"color rendering index",
+"CRI"
+],
+[
+"熱膨張係数",
+"coefficient of thermal expansion",
+"CTE"
+],
+[
+"熱抵抗",
+"thermal resistance"
+],
+[
+"放熱",
+"heat dissipation"
+],
+[
+"熱流束",
+"heat flux"
+],
+[
+"熱容量",
+"heat capacity"
+],
+[
+"対流",
+"convection"
+],
+[
+"放射",
+"radiation"
+],
+[
+"伝導",
+"conduction"
+],
+[
+"熱平衡",
+"thermal equilibrium"
+],
+[
+"量子ビット",
+"qubit"
+],
+[
+"超伝導",
+"superconductivity"
+],
+[
+"電磁誘導",
+"electromagnetic induction"
+],
+[
+"熱力学第二法則",
+"second law of thermodynamics"
+],
+[
+"光干渉",
+"optical interference"
+],
+[
+"磁気共鳴",
+"magnetic resonance"
+],
+[
+"プラズマ",
+"plasma"
+],
+[
+"フォノン",
+"phonon"
+],
+[
+"電子遷移",
+"electron transition"
+],
+[
+"波動関数",
+"wave function"
+],
+[
+"不確定性原理",
+"uncertainty principle"
+],
+[
+"電界",
+"electric field"
+],
+[
+"磁束",
+"magnetic flux"
+],
+[
+"誘電率",
+"dielectric constant"
+],
+[
+"磁化率",
+"magnetic susceptibility"
+],
+[
+"インバータ",
+"inverter",
+"周波数変換器"
+],
+[
+"モーター",
+"motor",
+"電動機"
+],
+[
+"トランス",
+"transformer",
+"変圧器"
+],
+[
+"コンデンサ",
+"capacitor",
+"コンデンサー"
+],
+[
+"インダクタ",
+"inductor",
+"コイル"
+],
+[
+"リレー",
+"relay",
+"電磁開閉器"
+],
+[
+"ヒューズ",
+"fuse",
+"ヒューズ"
+],
+[
+"ブレーカー",
+"breaker",
+"遮断器"
+],
+[
+"接地",
+"grounding",
+"アース"
+],
+[
+"絶縁",
+"insulation",
+"絶縁体"
+],
+[
+"電圧",
+"voltage",
+"電位差"
+],
+[
+"電流",
+"current",
+"電流"
+],
+[
+"抵抗",
+"resistance",
+"抵抗器"
+],
+[
+"周波数",
+"frequency",
+"周波数"
+],
+[
+"電力",
+"power",
+"電気エネルギー"
+],
+[
+"環境試験",
+"environmental testing"
+],
+[
+"電磁両立性",
+"electromagnetic compatibility",
+"EMC"
+],
+[
+"システム安全",
+"system safety"
+],
+[
+"データバス",
+"data bus"
+],
+[
+"電源",
+"power supply"
+],
+[
+"識別表示",
+"identification marking"
+],
+[
+"耐環境性",
+"environmental resistance"
+],
+[
+"干渉",
+"interference"
+],
+[
+"信頼性",
+"reliability"
+],
+[
+"故障",
+"failure"
+],
+[
+"通信",
+"communication"
+],
+[
+"電力",
+"power"
+],
+[
+"ラベル",
+"label"
+],
+[
+"試験",
+"test"
+],
+[
+"規格",
+"standard"
+],
+[
+"人工知能",
+"AI",
+"Artificial Intelligence"
+],
+[
+"並列処理",
+"並列計算",
+"Parallel Processing",
+"Parallel Computing"
+],
+[
+"深層学習",
+"ディープラーニング",
+"Deep Learning"
+],
+[
+"ニューラルネットワーク",
+"神経回路網",
+"Neural Network"
+],
+[
+"グラフィックス処理装置",
+"GPU",
+"Graphics Processing Unit"
+],
+[
+"中央処理装置",
+"CPU",
+"Central Processing Unit"
+],
+[
+"メモリ帯域幅",
+"メモリ帯域",
+"Memory Bandwidth"
+],
+[
+"浮動小数点演算",
+"FP演算",
+"Floating Point Operation"
+],
+[
+"テンソル",
+"多次元配列",
+"Tensor"
+],
+[
+"推論",
+"インフェレンス",
+"Inference"
+],
+[
+"学習",
+"トレーニング",
+"Training"
+],
+[
+"バッチ処理",
+"バッチ",
+"Batch Processing"
+],
+[
+"レイテンシ",
+"遅延",
+"Latency"
+],
+[
+"スループット",
+"処理能力",
+"Throughput"
+],
+[
+"量子化",
+"Quantization"
+]
+]
+}

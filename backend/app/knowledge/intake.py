@@ -248,8 +248,16 @@ def write(admission: Admission, chunks: list[store.NewChunk], *, meta: dict | No
     embedded = any(c.vector is not None for c in chunks)
     record = {**(stages or {}), "policy_ver": int(admission.policy.get("v", POLICY_VERSION)),
               "embed_model": str(kwargs.get("model") or "") if embedded else ""}
-    return store.add_document(admission.collection, chunks, ai_use=admission.ai_use, sensitivity=admission.sensitivity,
-                              meta=merged or None, body=body if admission.store_fulltext else None, stages=record, **kwargs)
+    out = store.add_document(admission.collection, chunks, ai_use=admission.ai_use, sensitivity=admission.sensitivity,
+                             meta=merged or None, body=body if admission.store_fulltext else None, stages=record, **kwargs)
+    try:      # 検索の索引は取り込みの後段で差分を更新する（検索のときに重い処理をしない）
+        from app.knowledge import search_index
+
+        ref = store.find_collection(admission.collection)
+        search_index.after_write(ref.shard if ref else "general")
+    except Exception:  # noqa: BLE001 - 索引の更新の失敗で取り込みを失敗にしない
+        pass
+    return out
 
 
 def intake(collection: str, chunks: list[store.NewChunk], *, license_input: LicenseInput | None = None,

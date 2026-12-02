@@ -483,9 +483,8 @@ def _knowledge_tool() -> dict[str, Any]:
     return {
         "name": KNOWLEDGE_TOOL,
         "description": (
-            "ControlDeck のナレッジ（登録した資料・特許の公報・規格）を横断して探し、関係する文書を [D番号] 付きで返す。"
-            "入るときは全文、入らないときは骨格（要約・請求項・適用範囲・引用規格）と該当箇所。公報番号・規格番号でも引ける。"
-            "公開済み・AI に使ってよい文書だけを返す（機密の資料は返らない）。つないでいれば Noesis（記事・物・出来事・移した特許・規格）の公開の行も noesis に足す（noesis_read で読める）。"
+            "資料の串刺し検索（ニュース・特許・規格・論文・一般＋Noesis の物・出来事）。番号・語・言い換え・日本語で英語の資料も。件数＋最大 5 行（種類・日付・題・番号・ref）と上位の骨格。"
+            "公開・AI 利用可だけ（機密は返らない）。Noesis の ref は noesis_read で読む。"
         ),
         "inputSchema": {
             "type": "object", "additionalProperties": False, "required": ["query"],
@@ -496,26 +495,34 @@ def _knowledge_tool() -> dict[str, Any]:
 
 
 async def _run_knowledge(arguments: dict[str, Any]) -> dict:
-    """MCP の相手のモデルは分からないので cloud とみなす（統合の決まり 3: 機密・AI 利用不可を返さない）。"""
-    from app.knowledge import context
+    """MCP の相手のモデルは分からないので cloud とみなす（統合の決まり 3: 機密・AI 利用不可を返さない）。中身は串刺し検索のエンジン（knowledge/unified_search）。
+    返すのは件数＋最大 5 行と、上位の手元の文書の骨格（[D番号] つき）。続きは noesis_read（Noesis の行）。"""
+    import asyncio
+
+    from app.knowledge import documents, unified_search
 
     query = arguments.get("query")
     if set(arguments) != {"query"} or not isinstance(query, str) or not query.strip() or len(query) > 500:
         raise HTTPException(status_code=422, detail="query（1〜500 文字）だけを渡してください")
-    import asyncio as _asyncio
-
-    from app.knowledge import federated
-
-    built, ranked = await context.search_and_build(query.strip(), consumer="cloud", budget_chars=KNOWLEDGE_MAX_CHARS)
-    out = {"mode": built.mode, "text": built.text or "関係する公開の文書は見つかりませんでした。",
-           "sources": [{"label": s["label"], "title": s["title"]} for s in built.sources]}
-    # 横断: Noesis（記事・物・出来事・移した特許・規格）の公開の行も 1 回の問いで足す。手元の結果と重なるものは除く。続きは noesis_read に noesis_ref を渡す
-    cross = await _asyncio.to_thread(federated.search, query.strip(), ranked, limit=10)
-    others = [{"title": r["title"], "noesis_ref": r["noesis_ref"], "kind": r["kind"], "point": r["point"], "origin": r["origin"]}
-              for r in cross["rows"] if r["noesis_ref"] and "local" not in r["origin"]][:5]
-    if others:
-        out["noesis"] = others
-    out["noesis_status"] = cross["noesis"]["reason"] or "ok"
+    found = await unified_search.search(unified_search.Params(q=query.strip(), consumer="cloud", per_page=8, rerank=True))
+    items = found["items"]
+    lines = []
+    for it in items[:5]:
+        d = it["detail"]
+        extra = " ".join(str(x) for x in (d.get("number"), ", ".join(d.get("assignees") or []) or d.get("publisher") or d.get("media")) if x)
+        lines.append(f"{it['type']} {it['date']} | {it['title'][:90]}{' | ' + extra if extra else ''} | {it['noesis_ref'] or it['local_ref']}")
+    parts, sources = [], []
+    for n, it in enumerate([i for i in items if i["local_ref"] and i["type"] != "news"][:3], 1):
+        try:
+            text = await asyncio.to_thread(documents.document_outline, it["local_ref"], (), 3000)
+        except Exception:  # noqa: BLE001 - 骨格が取れなくても一覧は返す
+            continue
+        parts.append(f"[D{n}] {it['title']}\n{text}")
+        sources.append({"label": f"D{n}", "title": it["title"]})
+    out = {"count": found["total"], "shown": len(lines), "lines": lines, "text": "\n\n".join(parts) or "", "sources": sources,
+           "noesis_status": next((n for n in found["notes"] if "Noesis" in n), "ok")}
+    if not items:
+        out["text"] = "関係する公開の文書は見つかりませんでした。"
     return out
 
 
