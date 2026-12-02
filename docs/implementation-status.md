@@ -1,5 +1,19 @@
 # 実装状況
 
+## 2026-12-02 News の作り直し（Noesis の窓・知識の地図）
+
+- 利用者「ControlDeck の NEWS 画面も Noesis と協調できるように大改修して。ただし、地図とかも見たい」。設計は `docs/design-news-channel.md`「2026-12-02 Noesis の窓」。
+- 画面（`/news`）: 殻（題・Noesis の札・タブ・検索）を新しいホームと同じ色の名前（`--cd-*`）で作り直した。タブは **今日・新着・変化・地図・アーカイブ**（つないでいないときは 変化・地図を出さない）。
+  今日＝変化と食い違いの 1 行 → 今日の要点（ダイジェスト）→ 分野ごとの今週の流れ（Noesis のニュースステーション）→ 放送局（今までのデザインはそのまま）。変化＝見張りの物の変化と食い違い（どちらが正しいかは言わない）。
+  地図＝Noesis の知識の地図（点・線は Noesis の応答のまま＝間引かない・見え方は 銀河・星座・恒星系・天の川）。記事と物は板で開き（訳・原文・関係する物・最近の記事）、同じものを Noesis の画面で開ける。URL は `/news?tab=changes|map&thing=<id>`。
+  検索は 全文（手元）・意味（RAG）・Noesis（道具 noesis_search と同じ道）で、結果に出どころの札（ControlDeck／Noesis・どのつなぎ先か）。
+- 地図の描画は Canvas 2D（`frontend/src/features/news/noesis/MapCanvas.tsx`）。sigma・graphology は足していない（新しい依存を入れない・外から取得しない）。位置・半径・色・光・線の式は Noesis の `mapLayout.ts` の写しと同じ値。
+  重さ: Noesis の ETag を覚えて If-None-Match で聞き（変わらなければ本文なし）、ControlDeck も gzip を 1 回だけ作って ETag つきで返す（ブラウザへ 304）。点 10,000・線 9,717 の模擬で 1 コマの計算 1〜8 ms（E2E が記録）。
+- API: `backend/app/news/noesis_view.py` と `/api/v1/news/noesis/{status,today,watch,map,items/{id},things/{id},search}`。読むだけ・`confidential=false`・非公開の行は落とす。見張りの一覧を引く `watch` は管理の権限。
+  読めないときは例外でなく `ok=false` と理由（画面は手元の記事で動き続ける）。状態の札は `hub_route.snapshot` から（未接続・届かない・写しが遅れている・遅い）。記事の一覧の行に `hub_id` を足した（カードの「関係」）。
+- 見張りの知らせ（noesis_watch）の行き先を `/news?tab=changes` にした。ルート: `ext-news-hub-link` の owner と注記に追記。
+- 試験: `backend/tests/test_news_noesis_view.py`（15 件）・`frontend/e2e/news-noesis.spec.ts`（13 件: PC 幅・390px・320px × 今日／変化／地図／つながっていない、＋検索）。写真は `~/ControlDeck-評価/2026-12-02-Newsの改修-写真/`。
+- 残り: T4（知識と Noesis の横断検索）ができたら、検索の「Noesis」を横断の結果に差し替える（出どころの札の形は同じ）。地図のローカル表示（点の周りを深さで開く）・力の調整は Noesis の画面で（「Noesis の地図で」から開く）。本番の Noesis での実測は未（模擬だけ）。
 ## 2026-12-02 PDF は何ページでも全部読む・読めない表は画像から VLM で読む
 
 - 利用者「MIL-STD-810H（1,107 ページ）が上限 400 を超えて取り込めない。何がきても全ページ読めるように。表が読めなければ画像にして VLM で値を取れないか」。

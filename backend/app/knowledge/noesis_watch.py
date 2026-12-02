@@ -143,7 +143,7 @@ def run_once(now: datetime | None = None, *, notify: bool = True) -> dict:
     if notify and (found["changes"] or found["conflicts"]):
         from app.alerts.events import notify_event
 
-        notify_event(NOTIFY_KIND, title=title_of(found), body=f"見張りの {len(found['things'])} 件に新しい動きがありました（中身は News の画面で）", url="/news",
+        notify_event(NOTIFY_KIND, title=title_of(found), body=f"見張りの {len(found['things'])} 件に新しい動きがありました（中身は News の「変化」で）", url="/news?tab=changes",
                      permission="settings.manage", tag=f"noesis-watch-{today}")      # 物の名前は載せない
         sent = True
     return {"skipped": "", "day": today, "notified": sent, "changes": found["changes"], "conflicts": found["conflicts"], "things": len(found["things"])}

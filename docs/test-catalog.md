@@ -3,8 +3,8 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 362 ファイル、3931 テスト（目的の未記入 7 ファイル）
-- E2E: 170 spec、420 テスト
+- backend: 363 ファイル、3942 テスト（目的の未記入 7 ファイル）
+- E2E: 171 spec、425 テスト
 
 ## backend（backend/tests）
 
@@ -3384,6 +3384,22 @@
 - `test_refresh_with_channel_ids_fetches_only_those_searches`
 - `test_home_items_pref_range`
 
+### backend/tests/test_news_noesis_view.py
+
+目的: 目的: News の画面を「Noesis の窓」にする読み取り（news/noesis_view と /api/v1/news/noesis/*）の試験。外へ通信しない（hub_route.read を偽物に差し替える）。 ①読むだけ・公開の区分だけ（どの要求も confidential=false・POST は読むだけの 2 つだけ・非公開の行は落とす）②見張り（変化と食い違い）は管理の権限・古い Noesis（食い違いの API が無い）でも変化は返す ③つながっていない・届かないときは例外を投げず ok=false と理由（画面は手元の記事で動き続ける）④地図は点・線を間引かずそのまま・gzip と ETag（同じなら 304）・Noesis へは If-None-Match で聞き、届かないときは手元の写し ⑤状態の札（未接続・届かない・写しが遅れている・遅い）⑥記事の一覧の行に hub_id が付く ⑦LLM・クラウドの部品を読み込まない 評価: 偽物のハブに届いた要求（メソッド・道・引数）と、返した形を見る。 対象: file:backend/app/news/noesis_view.py, api:GET /news/noesis/status, api:GET /news/noesis/today, api:GET /news/noesis/watch, api:GET /news/noesis/map, api:GET /news/noesis/items/{article_id}, api:GET /news/noesis/things/{entity_id}, api:GET /news/noesis/search 根拠: 2026-12-02 利用者「NEWS 画面も Noesis と協調できるように大改修して。地図とかも見たい」・AGENTS.md「守るデータ」（読む道具は公開の区分だけ）・test_noesis_watch（見張りの一覧は管理の権限）。
+
+- `test_reads_only_and_public_scope_only`
+- `test_private_article_is_not_shown_and_bad_url_is_dropped`
+- `test_old_hub_without_conflicts_still_returns_changes`
+- `test_unavailable_returns_reason_instead_of_raising`
+- `test_map_passes_every_node_and_uses_etag_and_gzip`
+- `test_map_serves_kept_copy_when_noesis_is_unreachable`
+- `test_status_tells_off_down_lagging_and_ok`
+- `test_api_guards_watch_with_manage_permission_and_serves_map`
+- `test_needs_login`
+- `test_does_not_import_llm_or_cloud_parts`
+- `test_list_rows_carry_hub_id`
+
 ### backend/tests/test_news_prep_gnews_rank.py
 
 目的: 目的: ニュースの Google ニュースの転送の解き方（手順の単体。中身はモック）と、おすすめの順位（チャンネルに合う記事が上）と、画像生成が下ごしらえの描写を使うことの試験。外へ通信しない。 根拠: 2026-11-24 利用者「Google ニュースの記事はページの画像が 0 件」「ON AIR とホームの 1 位が Bored.com（HN のトップ）でチャンネルに合わない」「日本語の題の記事は決まり文句に落ち、3 件が同じ地球儀の絵になった」。
@@ -6459,6 +6475,16 @@
 - ニュース: まとめの話題・見出しをタップすると新着が絞り込まれる（${width}px）
 - ニュース: 動きを減らす設定ではバブルの開閉も開く（短い動き）
 
+### frontend/e2e/news-noesis.spec.ts
+
+目的: 目的: News を「Noesis の窓」として作り直した画面（/news）を確かめる。API は page.route の模擬（本物の Noesis の応答の形・点 10,000 の地図）。外へ通信しない・本番の Noesis に触れない。 守ること: ①今日＝Noesis の札・変化と食い違いの 1 行・分野ごとの今週の流れ・放送局が続く ②記事の板（訳・原文・関係する物）→ 物の板（関係・最近の記事）→ 地図へ・同じものを Noesis で開く道 ③変化＝件数・食い違いの組（どちらが正しいかは言わない）・タブの印・古い Noesis では断り書き ④地図＝点と線の数が Noesis の応答と同じ（間引かない）・見え方 4 つ・点を押すと記事と関係へ・探すと寄る ⑤検索＝行ごとに出どころの札（Noesis・どのつなぎ先か／ControlDeck）⑥つないでいない＝変化・地図のタブを出さず今までどおり／届かない・写しが遅れている＝帯で知らせ、手元の記事は出る ⑦PC 幅・390px・320px で横にあふれない・ライトとダーク。写真は ~/ControlDeck-評価/2026-12-02-Newsの改修-写真/。 評価: 見える文言・testid・地図の入れ物の data-nodes／data-edges（描いた数）・リンクの href。 対象: feature:news, file:frontend/src/pages/News.tsx, file:frontend/src/features/news/noesis/NoesisPanels.tsx, file:frontend/src/features/news/noesis/MapCanvas.tsx, file:frontend/src/features/news/noesis/Sheets.tsx 根拠: 2026-12-02 利用者「ControlDeck の NEWS 画面も Noesis と協調できるように大改修して。ただし、地図とかも見たい」・AGENTS.md「UI ルール」（320px・ダーク／ライト・不要な表示は隠す）。 */
+
+- News（Noesis の窓）: 今日・記事の板・物の板・地図への行き来（${width}px）
+- News（Noesis の窓）: 変化と食い違い（${width}px）
+- News（Noesis の窓）: 地図は点・線を間引かず、見え方を切り替えられる（${width}px）
+- News（Noesis の窓）: つないでいない・届かない・写しが遅れている（${width}px）
+- News（Noesis の窓）: 検索は出どころの札を出す・記事のカードから関係へ・古い Noesis の断り書き
+
 ### frontend/e2e/news-prep.spec.ts
 
 目的: ニュース: 設定に「今日の下ごしらえの呼び出し n 回」と上限が出ること、ON AIR がチャンネルに合う記事であること。API は page.route で模擬する。 根拠: 2026-11-24 利用者「ある程度のまとまりを送って構造的に個別に返してもらう」（無料のモデルの 1 日の上限 50 回に気づけるように）、 本番で ON AIR とホームの 1 位が Bored.com（HN のトップ）でチャンネルに合わなかった。 撮影は test-results/news-prep-settings-{320,1280}.png・news-prep-onair-{320,1280}.png。 */
@@ -7023,10 +7049,17 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 532・試験 4351・目的の未記入 2（ラベル無しの従来の説明 165・対象を書いていない 379）
-- 対象が消えた試験（統廃合の候補）: 1 件
+- 試験ファイル 534・試験 4367・目的の未記入 2（ラベル無しの従来の説明 165・対象を書いていない 379）
+- 対象が消えた試験（統廃合の候補）: 8 件
 
   - `backend/tests/test_commander_teams.py`: `api:GET /commander/teams`（api の一覧に無い（消えた・改名した））
+  - `backend/tests/test_news_noesis_view.py`: `api:GET /news/noesis/status`（api の一覧に無い（消えた・改名した））
+  - `backend/tests/test_news_noesis_view.py`: `api:GET /news/noesis/today`（api の一覧に無い（消えた・改名した））
+  - `backend/tests/test_news_noesis_view.py`: `api:GET /news/noesis/watch`（api の一覧に無い（消えた・改名した））
+  - `backend/tests/test_news_noesis_view.py`: `api:GET /news/noesis/map`（api の一覧に無い（消えた・改名した））
+  - `backend/tests/test_news_noesis_view.py`: `api:GET /news/noesis/items/{article_id}`（api の一覧に無い（消えた・改名した））
+  - `backend/tests/test_news_noesis_view.py`: `api:GET /news/noesis/things/{entity_id}`（api の一覧に無い（消えた・改名した））
+  - `backend/tests/test_news_noesis_view.py`: `api:GET /news/noesis/search`（api の一覧に無い（消えた・改名した））
 
 ### 機能ごとの試験（宣言＝対象に書いた・推定＝コードから）
 
@@ -7049,7 +7082,7 @@
 | `logs` | 2 | 0 |
 | `memory` | 0 | 0 |
 | `models` | 13 | 82 |
-| `news` | 0 | 25 |
+| `news` | 1 | 26 |
 | `nexarch` | 0 | 29 |
 | `opencode` | 3 | 28 |
 | `patents` | 0 | 10 |

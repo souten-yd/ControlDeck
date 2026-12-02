@@ -95,7 +95,7 @@ for (const [width, height] of [[390, 844], [320, 700], [1280, 900]] as const) {
     await shot(page, `news-bubbles-topic-${width}`);
     expect(await noOverflow(page)).toBe(true);
     // 見出し（チャンネル名）→ そのチャンネルで絞り込み
-    await page.getByRole("tab", { name: "放送" }).click();
+    await page.getByRole("tab", { name: "今日" }).click();
     await daily.getByRole("button", { name: "今朝のまとめを開く" }).click();
     await daily.getByTestId("digest-heading-link").click();
     await expect(page.getByRole("button", { name: /CH 01/ }).first()).toHaveAttribute("aria-pressed", "true");
