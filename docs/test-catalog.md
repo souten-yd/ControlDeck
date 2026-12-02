@@ -3,8 +3,8 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 368 ファイル、4019 テスト（目的の未記入 7 ファイル）
-- E2E: 175 spec、434 テスト
+- backend: 368 ファイル、4022 テスト（目的の未記入 7 ファイル）
+- E2E: 175 spec、435 テスト
 
 ## backend（backend/tests）
 
@@ -1401,6 +1401,7 @@
 - `test_workflow_deep_node_uses_shared_assistant_engine`
 - `test_claim_check_flags_sentences_their_sources_do_not_support` — 引用先の本文に支えられていない文・出典に無い数値を見つける（2026-11-17: 引用は番号の形式しか見ていなかった）。
 - `test_synthesize_rewrites_weak_claims_once_and_keeps_the_better_report` — 弱い文があれば一度だけ直させ、弱い文が減ったときだけ採る。残りは末尾に並べる。
+- `test_synthesize_writes_sections_in_parallel_and_keeps_order` — 目的: 章の執筆が llm_parallel 本まで同時に走り、結果は入れた順に並び、1 章の失敗で全体が止まらない。
 
 ### backend/tests/test_dev_check.py
 
@@ -3418,6 +3419,7 @@
 - `test_needs_login`
 - `test_does_not_import_llm_or_cloud_parts`
 - `test_list_rows_carry_hub_id`
+- `test_today_keeps_each_card_together_in_any_order` — 目的: 今週の流れの 1 枚（見出し・件数・札・開く記事）が、並べ替え・壊れた札・欠け・同じ記事 id の重なりがあっても、同じ話題のものだけで 1 組のまま出ること。
 
 ### backend/tests/test_news_prep_gnews_rank.py
 
@@ -3957,6 +3959,7 @@
 - `test_limit_setting_accepts_zero_to_eight`
 - `test_page_reads_ignore_slots_and_llm_work_is_capped_by_slots`
 - `test_reads_per_aspect_never_exceed_read_parallel`
+- `test_free_slots_uses_every_slot_by_default_and_reserve_is_optional` — 目的: Deep Research の配る本数は予備を残さず枠を全部使い（2026-12-02 利用者の指示）、設定の予備・上書き・伸びないランタイムは守る。
 
 ### backend/tests/test_passkeys.py
 
@@ -6614,6 +6617,7 @@
 - News（Noesis の窓）: 変化と食い違い（${width}px）
 - News（Noesis の窓）: 地図は点・線を間引かず、見え方を切り替えられる（${width}px）
 - News（Noesis の窓）: つないでいない・届かない・写しが遅れている（${width}px）
+- News（Noesis の窓）: 今週の流れの札の見出しを押すと、同じ話題の記事が開く（札・件数もその見出しのもの）
 - News（Noesis の窓）: 検索は出どころの札を出す・記事のカードから関係へ・古い Noesis の断り書き
 
 ### frontend/e2e/news-prep.spec.ts
@@ -7180,7 +7184,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 543・試験 4453・目的の未記入 2（ラベル無しの従来の説明 168・対象を書いていない 383）
+- 試験ファイル 543・試験 4457・目的の未記入 2（ラベル無しの従来の説明 167・対象を書いていない 383）
 - 対象が消えた試験（統廃合の候補）: 8 件
 
   - `backend/tests/test_commander_teams.py`: `api:GET /commander/teams`（api の一覧に無い（消えた・改名した））
@@ -7212,7 +7216,7 @@
 | `llm-gateway` | 3 | 6 |
 | `logs` | 2 | 0 |
 | `memory` | 0 | 0 |
-| `models` | 13 | 82 |
+| `models` | 13 | 81 |
 | `news` | 1 | 26 |
 | `nexarch` | 0 | 29 |
 | `opencode` | 3 | 28 |
