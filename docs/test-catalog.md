@@ -3,8 +3,8 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 364 ファイル、3964 テスト（目的の未記入 7 ファイル）
-- E2E: 171 spec、425 テスト
+- backend: 365 ファイル、3971 テスト（目的の未記入 7 ファイル）
+- E2E: 172 spec、427 テスト
 
 ## backend（backend/tests）
 
@@ -4158,6 +4158,18 @@
 - `test_plugin_api_requires_admin_and_audits`
 - `test_plugin_api_rejects_csrf`
 
+### backend/tests/test_policy_sheet.py
+
+目的: 判定シート（knowledge/policy_sheet.py）の試験。 目的: (1) 置き換えの前後で同じ判定になること（今の intake.admit・protected_for・documents.allowed_for・ pdf_tables.vlm_permitted と、シートの決定が全組み合わせで一致）。(2) 守る資料が VLM・クラウド・Noesis・書き出しへ出ないこと。 (3) どの行にも当たらないものは全部不可。(4) 判定を自前で書く所が増えないこと（許す所の目録は ALLOWED_LEGACY。減らす一方）。 根拠: 2026-12-02 利用者「判定は 1 部品の判定シート。全ての資料がその判定を通る」。
+
+- `test_same_decision_as_intake_for_non_standards`
+- `test_same_decision_as_intake_for_standards`
+- `test_protected_never_leaves` — 守る資料は VLM・クラウド・Noesis・書き出しへ出ない（シート経由）。
+- `test_kinds_new_and_default_deny`
+- `test_read_matches_effective_policy_for_legacy_docs`
+- `test_every_row_has_reason_and_basis`
+- `test_no_new_self_made_judgement_outside_the_sheet`
+
 ### backend/tests/test_power_schedule.py
 
 目的: 目的: 電源の操作（即時・予約・再読み込み）が、固定の方法で動き、再認証と安全確認を要すること。 評価: 即時の電源操作は固定 argv。予約は永続化され、取り逃した動作を再実行しない。TOTP の再認証で不正な符号を拒否。安全確認は件数だけ返しセッションの詳細を出さない。worker は失敗を記録。platform の再読み込みは利用者 unit に予約される。 対象: feature:hardware-tuning, file:backend/app/power
@@ -6290,6 +6302,13 @@
 
 - ホームのテロップはモバイル条件（CPU ${rate} 倍遅く${multi ?
 
+### frontend/e2e/home-smooth-motion.spec.ts
+
+目的: 目的: ホームの数字・輪の弧・線グラフが、値の届く間隔（約 2 秒）をかけて滑らかに動き、「動く→止まる」を繰り返さないこと。 2 秒ごとに大きく変わる模擬の値を流し、requestAnimationFrame ごとに 3 つの値を読む: - CPU の数字（画面の文字）・GPU の輪の弧（stroke-dashoffset の実測値）・CPU の線グラフ（グループの translateX の実測値）。 - 止まっている時間: 同じ値が 250ms より長く続いた時間の合計 ÷ 全体 が 2 割以下。 - 最大の 1 コマの変化 ÷ 全体の変化の合計 が 1/10 以下（跳ばない）。 動き「控えめ」では数えずにその場へ置き換える（動かない）ことも確かめる。 根拠: 2026-12-02 利用者「画面動いてるけど、1 秒ごとにカクカクって感じ」。原因は 600ms で終わる動きが 2 秒ごとに止まること（flow.ts）。 2 秒ごとに CPU・GPU が 20 と 80 を行き来する（1 回に 60 動く＝動きが止まれば誰にでも分かる）。 */
+
+- ホームの動き: 数字・輪の弧・線グラフが止まらず跳ばない（2 秒ごとの値）
+- ホームの動き: 控えめでは数えず流さず、その場へ置く
+
 ### frontend/e2e/home-summary-calls.spec.ts
 
 目的: 目的: ホームのデータ源が要約 1 本になり、開いて 1 分の間に呼ばれる API が「要約＋グラフの種＋（WebSocket）」だけになること。 - 開いた時: 旧い個別の取得（capacity・cloud-summary・jobs・home-notices・alert-events・apps・overview・news の items/digests/settings・ cloud・account）を 1 本も呼ばない。 - 開いたあとの 1 分（時計を進めて数える）: 呼ばれるのは /home/summary だけ（待機 15 秒 → 4 回前後）。承認の 30 秒ごとの取り直しは止まる。 - 通知の行を閉じたあとは要約を 1 回だけ取り直す。 根拠: docs/design-home-redesign.md 5.3・5.4（1 分あたり約 42 回 → 4 回）。段 2（2026-12-01）。API は実体（検証用インスタンス）を使い、 数えるだけ。ホームの見た目・testid は他の home-*.spec.ts が確かめる。
@@ -7076,7 +7095,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 535・試験 4389・目的の未記入 2（ラベル無しの従来の説明 165・対象を書いていない 378）
+- 試験ファイル 537・試験 4398・目的の未記入 2（ラベル無しの従来の説明 165・対象を書いていない 380）
 - 対象が消えた試験（統廃合の候補）: 8 件
 
   - `backend/tests/test_commander_teams.py`: `api:GET /commander/teams`（api の一覧に無い（消えた・改名した））
@@ -7104,7 +7123,7 @@
 | `files` | 2 | 5 |
 | `github` | 0 | 1 |
 | `hardware-tuning` | 1 | 6 |
-| `knowledge` | 3 | 42 |
+| `knowledge` | 3 | 43 |
 | `llm-gateway` | 3 | 6 |
 | `logs` | 2 | 0 |
 | `memory` | 0 | 0 |
