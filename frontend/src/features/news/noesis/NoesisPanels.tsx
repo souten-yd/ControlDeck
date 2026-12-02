@@ -92,8 +92,8 @@ export function TodayPanel({ part, status, onChanges }: { part: "pulse" | "week"
   const on = noesisUsable(status);
   const today = useNoesisToday(on);
   const watch = useNoesisWatch(on);
-  if (!on) return null;
   const [all, setAll] = useState(false);
+  if (!on) return null;
   const w = watch.data?.ok ? watch.data : null;
   const moved = w ? w.things.filter((t) => !t.quiet || t.n_conflicts > 0) : [];
   if (part === "pulse") return (

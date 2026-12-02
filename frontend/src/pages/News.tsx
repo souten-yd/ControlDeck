@@ -158,7 +158,7 @@ export default function NewsPage() {
             <button type="button" className="nn-x" aria-label="検索を閉じる" onClick={() => { setSearchOpen(false); setDraft(""); }}>×</button>
           </div>
         </header>
-        <NoesisBand status={noesis.data} showOff={showHome} />
+        <NoesisBand status={noesis.data} showOff={false} />
         {noesisSearch ? (
           <section>
             <div className="nn-h"><h2 style={{ fontSize: 15, color: "var(--cd-ink)" }}>{title}</h2></div>
@@ -246,6 +246,8 @@ export default function NewsPage() {
         )}
         {sources.data?.last.finished && <p className="nw-muted" style={{ fontSize: ".7rem", marginTop: 20 }}>最後に取得: {relativeTime(sources.data.last.finished)}</p>}
       </div>
+        {/* つないでいないときの案内は下に 1 行（上に後から差し込むと、読み込みの後で画面がずれる） */}
+        {showHome && noesis.data?.state === "off" && <div style={{ marginTop: 12 }}><NoesisBand status={noesis.data} showOff /></div>}
         </>
         )}
         {sheets.length > 0 && noesisOpen && (
