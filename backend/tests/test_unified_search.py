@@ -279,3 +279,77 @@ def test_slow_embedding_returns_words_first_then_remembers(monkeypatch):
     first, second = asyncio.run(go())
     assert first["items"][0]["local_ref"] == a and any("間に合わなかった" in n for n in first["notes"])
     assert not any("間に合わなかった" in n for n in second["notes"]) and not second.get("cached")
+
+
+# ---- 段 1 の改善（2026-12-03。評価は ~/ControlDeck-評価/2026-12-03-検索の改善の段1.md）----
+
+def test_classify_query_kinds():
+    """問いの種類: 番号の完全一致があれば id・短い語は short・長い文や語の多い問いは sentence（意味の検索の比と待ちを変える）。"""
+    from app.knowledge import unified_search as U
+
+    assert U.classify_query("US6285999B1", has_exact=True) == "id"
+    assert U.classify_query("電源回路") == "short"
+    assert U.classify_query("スマートフォンの画面ロックを指でなぞって解除する仕組み") == "sentence"
+    assert U.classify_query("lightning protection of aircraft electrical systems") == "sentence"
+    assert U.classify_query('"電源回路" -ノイズ') == "short"
+
+
+def test_rerank_head_keeps_each_types_best(monkeypatch):
+    """並べ直しの対象に、種類ごとの上位が入る（語の当たる種類が 30 件を埋めても、意味だけで当たった別の種類の本命が落ちない）。"""
+    from app.knowledge import unified_search as U
+
+    ordered = [U.Cand(ref=f"news:{i}", type="news") for i in range(40)] + [U.Cand(ref="patents:1", type="patent"), U.Cand(ref="patents:2", type="patent")]
+    monkeypatch.setattr(U, "RERANK_PER_TYPE", 0)
+    assert "patents:1" not in {c.ref for c in U._rerank_head(ordered)}
+    monkeypatch.setattr(U, "RERANK_PER_TYPE", 2)
+    head = U._rerank_head(ordered)
+    assert {"patents:1", "patents:2"} <= {c.ref for c in head} and len(head) == U.RERANK_POOL and len({c.ref for c in head}) == len(head)
+
+
+def test_clean_translation_keeps_english_around_japanese_names():
+    """訳に日本語の固有名詞が混ざっても、英語の語だけ使う（捨てると英語の資料への橋が無くなる）。日本語だけなら使わない。"""
+    from app.knowledge import unified_search as U
+
+    assert U._clean_translation("NVIDIA の Cosmos 3 VLM local deployment") == "NVIDIA Cosmos 3 VLM local deployment"
+    assert U._clean_translation("<think>x</think>\nnode ranking method") == "node ranking method"
+    assert U._clean_translation("日本語だけ") == ""
+
+
+def test_recency_lifts_new_news_only_for_time_cues(monkeypatch):
+    from datetime import date, timedelta
+
+    from app.knowledge import unified_search as U
+
+    monkeypatch.setattr(U, "RECENCY_BOOST", 1.0)
+    new = U.Cand(ref="news:1", type="news", row={"date": date.today().isoformat()})
+    old = U.Cand(ref="news:2", type="news", row={"date": (date.today() - timedelta(days=400)).isoformat()})
+    pat = U.Cand(ref="patents:1", type="patent", row={"date": date.today().isoformat()})
+    now = time.time()
+    assert U._recency(new, "最新のリリース", now) > 1.9 and U._recency(old, "最新のリリース", now) < 1.01
+    assert U._recency(new, "電源回路", now) == 1.0           # 時事の語が無い問いは変えない
+    assert U._recency(pat, "最新のリリース", now) == 1.0     # ニュース・物・出来事だけ
+
+
+def test_weak_lexical_match_waits_longer_for_the_embedding(monkeypatch):
+    """語がほとんど当たらない問い（言い換え）は意味が頼り。意味が少し遅れても待つ（既定の待ちなら語だけで先に返す）。"""
+    import numpy as np
+
+    from app.knowledge import context, store, unified_search as U
+
+    store.create_collection("pub", shard="patents", kind="patent", sensitivity="public")
+    _patent("pub", "US5A", "冷却ファン")
+    monkeypatch.setattr(U, "EMBED_WAIT_S", 0.05)
+
+    async def slowish(question):
+        await asyncio.sleep(0.4)
+        return np.ones(1024, dtype="float32"), "embed-bge-m3"
+
+    monkeypatch.setattr(context, "query_vector", slowish)
+
+    def run():
+        return asyncio.run(U.search(U.Params(q="空気を送って熱を逃がす装置の仕組みについて", rerank=False, translate=False, noesis=False), use_cache=False))
+
+    monkeypatch.setattr(U, "EMBED_WAIT_WEAK_S", None)
+    assert any("間に合わなかった" in n for n in run()["notes"])
+    monkeypatch.setattr(U, "EMBED_WAIT_WEAK_S", 1.5)
+    assert not any("間に合わなかった" in n for n in run()["notes"])
