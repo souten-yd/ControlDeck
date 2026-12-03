@@ -3,8 +3,8 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 373 ファイル、4088 テスト（目的の未記入 7 ファイル）
-- E2E: 178 spec、441 テスト
+- backend: 373 ファイル、4103 テスト（目的の未記入 7 ファイル）
+- E2E: 178 spec、444 テスト
 
 ## backend（backend/tests）
 
@@ -803,6 +803,12 @@
 - `test_delete_account_refuses_symlinked_folder` — アカウントのフォルダがリンクなら削除しない（リンク先＝accounts の外を消さない）。
 - `test_account_labels_including_the_default_account` — アカウントに画面の名前を付けられる。既定のアカウントにも付けられ、消すと外れる。
 - `test_login_name_from_claude_metadata_and_codex_status` — 既定のアカウントの見せ方を、ログインしている名前にする（Claude はメール、Codex はログインの方法）。
+- `test_mask_email_keeps_first_char_and_tld_only` — 伏せる関数: 先頭 1 文字と最上位の区切りだけ残す。メールでないものは空（生の値を返さない）。
+- `test_duplicate_login_detected_by_hash_and_api_has_no_raw_email` — 同じ CLI の別のアカウントが同じアカウントにログインしていたら、両方に印を付け、使用率は先頭にだけ出す。
+- `test_label_refuses_email_and_startup_scrub_removes_recorded_emails` — 名前にメールは付けられない。既に labels.json に入っていたメールは起動の掃除で消える（件数だけ返す）。
+- `test_hiding_default_never_touches_credentials` — 既定のアカウントを一覧から外しても、CLI 自身の設定フォルダ・資格情報は消さない。
+- `test_in_use_counts_consoles_and_team_slots` — 削除の前に知らせるため、そのアカウントを使うコンソールとチームの担い手の件数を返す（名前と件数だけ）。
+- `test_codex_auth_json_is_never_opened` — Codex は鍵・トークンの入った auth.json を開かない。同じアカウントの判定はしない（識別できない）。
 
 ### backend/tests/test_commander_console_lock.py
 
@@ -4515,6 +4521,15 @@
 - `test_flag_alone_makes_the_reread_pick_another_method`
 - `test_edits_without_a_matching_figure_are_kept_in_the_meta_and_reported`
 - `test_lines_riding_the_axis_frame_and_gridlines_are_not_lost` — 線が軸の枠・グリッドに重なる区間を取りこぼさない（利用者 2026-12-02「図 14 の不足電圧の 0 V の部分が抜けていた」）。
+- `test_classification_rules_separate_graph_diagram_and_table_inside_figures` — 表と誤認された罫線（グラフの枠の中・図の中の箱）は表にしない。グラフの中の数値の表は表も残す（利用者 2026-12-02）。
+- `test_table_read_by_vlm_that_is_really_a_diagram_is_not_a_table` — VLM が「表ではなく流れ図」と分類したら、表として保存・検索しない（block.not_table）。分類は block に残る。
+- `test_eye_button_classifies_first_then_reads_by_kind_and_adopt_revert` — 👁️（method=vlm_full）: graph_with_table はグラフと表を別の部品で返す・採ると断片が入れ替わり、戻すと元へ戻る・ページ全体も同じ道。
+- `test_eye_button_never_sends_protected_documents_to_the_vlm`
+- `test_eye_result_survives_a_reread_of_the_document`
+- `test_layout_reports_whether_the_eye_button_is_allowed`
+- `test_auto_spec_ignores_colored_text_outside_the_plot_frame` — VLM を使えない文書の曲線の色は軸の枠の内側だけで数える（704F はページ下に青いリンク文字があり、曲線の色と取り違えて 17 枚が取れなかった）。
+- `test_numeric_table_inside_a_graph_frame_is_rescued_without_the_vlm` — 規則が「グラフの罫線」と分類した中の数値の表（704F p.22 の負荷と不平衡の表型）は、文字の座標の格子で取り戻して表も残す。
+- `test_row_count_check_flags_a_table_cut_short` — 行数の照合（利用者 2026-12-02「表の行が途中で切れる」）: 文字層にある数値の行が表に入っていなければ警告と未確認の印・断片にも書く。
 
 ### backend/tests/test_release_assets.py
 
@@ -6357,6 +6372,7 @@
 - モバイル 320px: 一覧から 1 個ずつ開き、閉じる・削除も確認できる
 - ＋ コンソール: 未導入は選べない・アカウント・フォルダ・個数・表示名を選んで開ける（320px）
 - ＋ コンソール: 「新しい作業場所（自動の名前）」が既定で、名前を入れて開ける（${width}px）
+- アカウントの管理: 同じアカウントの印・伏せたメール・使っている先の知らせ・既定は一覧から外す（${label}px）
 - アカウントの管理: 一覧・作る・消す（確認ダイアログ）（320px）
 - PC 1280px: タイル 2 列で並べ、押すと大きく開く（ライト・ダークの撮影も）
 - ロック: 鍵は押すたび切り替わり、ロック中は閉じられない。一括はロック中を飛ばす（320px）
@@ -6492,6 +6508,8 @@
 目的: 図表 1 つ単位の読み直し（読み取りハーネス）: 軽量な原本の見比べの下の「図表の読み直し」から、 読み直す → 今の読みと並べて表示 → 採る／戻す。「崩れている」の印。 目的（利用者 2026-12-02「図が崩れていた場合個別に再変換できるようにして」「普段は目立たせず・390px でも押せる大きさ」）: - 普段は閉じた「図表の読み直し」だけ（エキスパートでなければ）。開くとこのページの表・グラフが並ぶ。 - 「読み直す」で Job が走り、終わると今の読みと新しい読みが並び、「この読みを採る」で採れる。 - 操作のボタンは 390px でも 44px 以上。横にはみ出さない。 応答は page.route で差し替える（検証用インスタンスには文書が無い）。写真は環境変数 BLOCK_PHOTO_DIR があれば撮る。 */
 
 - 文書: 図表を読み直して、今の読みと並べ、採る（${width}px）
+- 文書: 👁️（VLM）でページ全体と図表を読み、分類つきで今の読みと並べる／VLM に渡せない資料では押せない
+- 文書: VLM に渡せない資料では 👁️ を押せない
 
 ### frontend/e2e/knowledge-delete.spec.ts
 
@@ -7296,7 +7314,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 551・試験 4529・目的の未記入 2（ラベル無しの従来の説明 169・対象を書いていない 389）
+- 試験ファイル 551・試験 4547・目的の未記入 2（ラベル無しの従来の説明 169・対象を書いていない 389）
 - 対象が消えた試験（統廃合の候補）: 8 件
 
   - `backend/tests/test_commander_teams.py`: `api:GET /commander/teams`（api の一覧に無い（消えた・改名した））
@@ -7337,7 +7355,7 @@
 | `project-lab` | 5 | 15 |
 | `remote` | 1 | 3 |
 | `route-map` | 0 | 1 |
-| `self-update` | 4 | 88 |
+| `self-update` | 4 | 87 |
 | `settings` | 2 | 12 |
 | `shell` | 3 | 0 |
 | `skills` | 1 | 7 |
