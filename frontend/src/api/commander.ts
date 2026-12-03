@@ -28,8 +28,14 @@ export interface CommanderAccount {
   /** 既定の見せ方（OpenCode の接続は「モデル名（提供元）」など）。 */
   title?: string;
   usage?: CommanderUsage | null;
-  /** ログインしている名前（Claude はメール、Codex はログインの方法）。 */
+  /** ログインしている名前（Claude は**伏せた**メール、Codex はログインの方法）。生のメールは API が返さない。 */
   login_name?: string;
+  /** 同じ CLI の別のアカウントと同じアカウントにログインしている（ハッシュで比べた結果。両方に付く）。 */
+  duplicate_login?: boolean;
+  /** 同じアカウントの先頭の名前（自分が先頭なら空）。使用率は先頭にだけ出す。 */
+  same_login_as?: string;
+  /** このアカウントを使っているコンソールの数・チームの担い手（メンバー・役割）の数。 */
+  in_use?: { consoles: number; team_slots: number };
   /** Claude: アカウントの設定の statusline（ours=Nexarch が使用率を取る・other=利用者の別のもの・none）。 */
   usage_statusline?: "ours" | "other" | "none";
 }
@@ -71,7 +77,7 @@ export interface CommanderConsole {
   commander_cli: string;
   commander_account: string;
   commander_account_label?: string;
-  /** そのアカウントのログインの名前（Claude はメール）。 */
+  /** そのアカウントのログインの名前（Claude は伏せたメール）。 */
   commander_login_name?: string;
   commander_label?: string;
   /** cwd が CodeDEV の作業場所なら、その表示名（フォルダ名の代わりに出す）。 */
@@ -139,6 +145,15 @@ export async function fetchClis(): Promise<CommanderCli[]> {
 
 export async function fetchAccounts(cli: string): Promise<CommanderAccount[]> {
   return (await api<{ accounts: CommanderAccount[] }>(`/commander/accounts/${encodeURIComponent(cli)}`)).accounts;
+}
+
+export async function fetchAccountsFull(cli: string): Promise<{ accounts: CommanderAccount[]; default_hidden: boolean }> {
+  const body = await api<{ accounts: CommanderAccount[]; default_hidden?: boolean }>(`/commander/accounts/${encodeURIComponent(cli)}`);
+  return { accounts: body.accounts, default_hidden: !!body.default_hidden };
+}
+
+export async function restoreDefaultAccount(cli: string): Promise<void> {
+  await api<void>(`/commander/accounts/${encodeURIComponent(cli)}/default/restore`, { method: "POST" });
 }
 
 export async function createAccount(cli: string, name: string): Promise<CommanderAccount> {

@@ -42,6 +42,9 @@ interface AccountFixture {
     seven_day: { used_percent: number; resets_at: number | null } | null } | null;
   usage_statusline?: "ours" | "other" | "none";
   login_name?: string;
+  duplicate_login?: boolean;
+  same_login_as?: string;
+  in_use?: { consoles: number; team_slots: number };
 }
 
 interface ConsoleFixture {
@@ -536,6 +539,51 @@ test.describe("AI Commander", () => {
         cli: "claude", account: "default", cwd: "", count: 1, label: "調査", new_workspace: { name: "夜の調査" },
       }]);
       expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBe(0);
+    });
+  }
+
+  for (const [label, width, height] of [["390", 390, 800], ["1280", 1280, 800]] as const) {
+    test(`アカウントの管理: 同じアカウントの印・伏せたメール・使っている先の知らせ・既定は一覧から外す（${label}px）`, async ({ page, context }) => {
+      test.skip(!hasSession(), "ログイン情報がありません");
+      await page.setViewportSize({ width, height });
+      await establishSession(page, context);
+      const state = initialState();
+      state.accounts.claude = [
+        { name: "default", default: true, logged_in: true, label: "", login_name: "u•••@e•••.com", duplicate_login: true, same_login_as: "",
+          in_use: { consoles: 0, team_slots: 0 },
+          usage: { five_hour: { used_percent: 100, resets_at: Math.floor(Date.now() / 1000) + 3600 }, seven_day: { used_percent: 40, resets_at: null } },
+          usage_statusline: "none" },
+        { name: "account-2", default: false, logged_in: true, label: "", login_name: "u•••@e•••.com", duplicate_login: true, same_login_as: "default",
+          in_use: { consoles: 2, team_slots: 1 }, usage: null, usage_statusline: "none" },
+      ];
+      await mockCommander(page, state);
+      await page.goto("/commander");
+      await page.getByRole("button", { name: "その他の操作" }).click();
+      await page.getByRole("menuitem", { name: "アカウントの管理" }).click();
+      const sheet = page.getByRole("dialog", { name: "アカウントの管理" });
+      const section = sheet.getByRole("region", { name: "Claude Codeのアカウント" });
+      // 同じアカウントの印と直し方（両方の行）・使用率は 1 つだけ・メールは伏せた表示
+      await expect(section.locator("[data-duplicate-login]")).toHaveCount(2);
+      await expect(section.locator("[data-duplicate-login]").first()).toContainText("同じアカウントにログインしています");
+      await expect(section.locator("[data-duplicate-login]").first()).toContainText("プライベートウィンドウ");
+      await expect(section.locator("[data-commander-usage]")).toHaveCount(1);
+      await expect(section).toContainText("同じアカウントなので、そちらに出ています");
+      await expect(section.getByText("u•••@e•••.com").first()).toBeVisible();
+      expect(await sheet.innerText()).not.toMatch(/[A-Za-z0-9._-]{2,}@[A-Za-z0-9-]{2,}\./);
+      await page.screenshot({ path: `${process.env.HOME}/ControlDeck-評価/2026-12-03-アカウントの管理-写真/accounts-${label}.png` });
+      // 使っているアカウントを消す小窓には、使っている先を知らせる
+      await section.getByRole("button", { name: "アカウント account-2 を削除" }).click();
+      const confirm = page.getByRole("alertdialog", { name: "アカウント「account-2」を削除しますか？" });
+      await expect(confirm).toContainText("開いているコンソール 2 件");
+      await expect(confirm).toContainText("チームの担い手 1 件");
+      await page.screenshot({ path: `${process.env.HOME}/ControlDeck-評価/2026-12-03-アカウントの管理-写真/delete-dialog-${label}.png` });
+      await confirm.getByRole("button", { name: "削除する" }).click();
+      expect(state.accountDeletes).toEqual(["claude/account-2"]);
+      // 既定のアカウントは「一覧から外す」だけ（ログインの情報は消さない）
+      await section.getByRole("button", { name: "既定のアカウントを一覧から外す" }).click();
+      const hideConfirm = page.getByRole("alertdialog", { name: "既定のアカウントを一覧から外しますか？" });
+      await expect(hideConfirm).toContainText("ログインの情報は消しません");
+      await expect(hideConfirm.getByRole("button", { name: "一覧から外す" })).toBeVisible();
     });
   }
 

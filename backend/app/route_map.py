@@ -586,9 +586,10 @@ ROUTES: tuple[Route, ...] = (
           _o("commander/statusline.py", "commander/usage.py"), "nexarch", "ログインの鍵は読まない（statusline の JSON に鍵は入らない）"),
     Route("nx-codex-usage", "usage_files", "backend", "file", "Codex の sessions の記録（rollout）の最後の rate_limits を読む", ("no_secrets",),
           _o("commander/usage.py"), "nexarch", "auth.json など鍵のファイルは読まない"),
-    Route("nx-accounts", "backend", "cli_accounts", "file", "CLI アカウントのフォルダを作る・消す・ログイン済みかをファイルの有無だけで判定",
+    Route("nx-accounts", "backend", "cli_accounts", "file", "CLI アカウントのフォルダを作る・消す（既定は一覧から外すだけ）・ログイン済みをファイルの有無で判定・同じアカウントの重複をハッシュで検出（Claude のみ）",
           ("auth", "audit", "no_secrets"), _o("commander/accounts.py", "commander/router.py"), "nexarch",
-          "中身（auth.json・.credentials.json）は読まない・返さない"),
+          "鍵（.credentials.json・トークン）は読まない・返さない。識別子（Claude の .claude.json の oauthAccount.accountUuid だけ。Codex は auth.json を開かないので判定しない）はハッシュにして比べるだけ。"
+          "メールの生の値は保存・返却しない（画面へは伏せた文字列だけ・起動のとき記録済みの名前から除く）"),
     # ------------------------------------------------------------ external
     Route("ext-flowapp-llm", "workflows", "openrouter", "egress", "配布したフロー App の LLM ノード（利用者が設定した OpenAI 互換の接続先へ。ControlDeck の外で動く）",
           ("ssrf_guard",), _o("flow_app/bundle/flowapp/runner.py"), "external",
@@ -863,7 +864,7 @@ ROUTES: tuple[Route, ...] = (
     Route("sec-mcp-token", "backend", "mcp_bridge", "file", "MCP の短命トークン（利用者に結びつく）を OpenCode の runtime config へ", ("no_secrets", "auth"),
           _o("addons/tokens.py", "integrations/opencode/provider.py"), "secrets"),
     Route("sec-cli-login", "cli_accounts", "console", "file", "Claude・Codex のログインの鍵は CLI が保存・読む。Nexarch（ControlDeck）は読まない", ("no_secrets",),
-          _o("commander/accounts.py"), "secrets", "ログイン済みかはファイルの有無だけで判定"),
+          _o("commander/accounts.py"), "secrets", "ログイン済みかはファイルの有無だけで判定。同じアカウントの比較は Claude の識別子のハッシュだけ（鍵は読まない）"),
 )
 
 NOTE_SOURCES = {
