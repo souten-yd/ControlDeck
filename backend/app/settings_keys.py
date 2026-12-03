@@ -5,6 +5,7 @@ OpenRouter のキーも。今あるキーを全部移動して、消さないよ
 - クラウドの AI（OpenRouter・OpenAI・Anthropic・Gemini・OpenAI 互換）: app/models_mgmt/cloud.py
 - 特許・論文の公開データ（EPO・USPTO・特許庁）: app/knowledge/sources.py
 - 調査（Reddit・Stack Exchange のキーと Discourse のフォーラムの一覧）: app/workflows/research_keys.py（2026-11-23 利用者「Reddit の API を登録するところを API の登録にまとめて」）
+- 外部の GPU（RunPod）: app/models_mgmt/runpod.py（2026-12-04。1 日の上限・自動停止などの設定は Settings →「外部の GPU（RunPod）」）
 Hugging Face のトークンと Workflow のシークレットはここに出さない（2026-11-21 利用者「モデルのダウンロードと Workflow のシークレットは設定不要」）。
 Workflow のシークレットは Workflow の画面で管理する。
 
@@ -127,15 +128,31 @@ def _research() -> list[dict]:
     ]
 
 
+RUNPOD_NOTE = ("公開の重みのモデルを RunPod の GPU で動かすときに使う。RunPod の Settings → API Keys で作る（pods・serverless・billing の権限）。"
+               "守る資料・秘密の仕事は RunPod へ送られない。1 日の上限を決めるまでは使えない")
+
+
+def _gpu() -> list[dict]:
+    from app.models_mgmt import runpod
+
+    cfg = runpod.settings()
+    limit = cfg["daily_limit_usd"]
+    return [{"id": "gpu:runpod", "group": "gpu", "name": "RunPod", "note": RUNPOD_NOTE, "signup": "https://www.runpod.io/console/user/settings",
+             "configured": cfg["key_set"], "hint": f"1 日の上限 {limit:g} ドル" if limit else "1 日の上限が未設定", "testable": True,
+             "fields": [{"name": "api_key", "label": "API キー", "configured": cfg["key_set"]}],
+             "used_by": "推論の機械（外部）・Nexarch の RunPod・AI チーム（閉じたチームを除く）", "manage": "/settings/runpod"}]
+
+
 @router.get("")
 def list_keys(user: User = MANAGE, db=Depends(get_db)):
     groups = [
         {"id": "ai", "label": "クラウドの AI", "description": "OpenRouter など。キーを入れた後、使うかどうかとモデルは Models で選ぶ"},
         {"id": "patent", "label": "特許・論文の公開データ", "description": "EPO・USPTO・特許庁。OpenAlex・RSS・GDELT はキーなしで使える"},
         {"id": "research", "label": "調査（フォーラム・検索）", "description": "AI アシスタントが Reddit・フォーラム・Q&A サイトを調べるときのキー。無くても検索エンジン経由で探せる"},
+        {"id": "gpu", "label": "外部の GPU", "description": "RunPod。1 日の上限・使わない Pod の自動停止は「外部の GPU（RunPod）」の設定で"},
         {"id": "dev", "label": "開発", "description": "開発用サンドボックスの箱の OpenCode が使うキー"},
     ]
-    return {"groups": groups, "keys": [*_cloud(), *_sources(), *_research(), *_dev()]}
+    return {"groups": groups, "keys": [*_cloud(), *_sources(), *_research(), *_gpu(), *_dev()]}
 
 
 class KeyBody(BaseModel):
@@ -184,6 +201,15 @@ def _apply(key_id: str, values: dict[str, str], db) -> None:
             else:
                 rk.set_keys(values)
         except rk.ResearchKeyError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+    elif key_id == "gpu:runpod":
+        from app.models_mgmt import runpod
+
+        if set(values) != {"api_key"}:
+            raise HTTPException(status_code=422, detail="API キーだけを保存できます（上限などは「外部の GPU（RunPod）」の設定で）")
+        try:
+            runpod.update_settings(api_key_value=values["api_key"])
+        except runpod.RunpodError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
     elif key_id == "dev:opencode-zen":
         from app.integrations.opencode import zen
@@ -236,6 +262,10 @@ def delete_key(key_id: str, request: Request, user: User = MANAGE, db=Depends(ge
             rk.set_extra_forums([])
         elif name == "limits":
             rk.reset_limits()
+    elif key_id == "gpu:runpod":
+        from app.models_mgmt import runpod
+
+        runpod.update_settings(clear_key=True)
     elif key_id == "dev:opencode-zen":
         from app.integrations.opencode import zen
 
@@ -255,6 +285,14 @@ async def test_key(key_id: str, user: User = MANAGE):
         ok, message = await research_tools.check_reddit()
     elif key_id == "research:stackexchange":
         ok, message = await research_tools.check_stackexchange()
+    elif key_id == "gpu:runpod":
+        from app.models_mgmt import runpod
+
+        try:
+            r = await runpod.verify()
+            ok, message = True, f"つながりました（残高 {r.get('balance_usd', '-')} ドル）"
+        except runpod.RunpodError as exc:
+            ok, message = False, str(exc)
     else:
         raise HTTPException(status_code=404, detail="確かめられないキーです")
     return {"ok": ok, "message": message}
