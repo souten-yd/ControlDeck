@@ -10,6 +10,7 @@ import { knowledgeApi, AI_USE_LABEL, RELATION_LABEL, type DocumentDetail, type D
 import { useExpert } from "../../../components/ExpertSwitch";
 import { IconChevronLeft } from "../../../components/icons";
 import { Skeleton } from "../../../components/ui";
+import { DocTranslate } from "../DocTranslate";
 import { useAuth } from "../../../stores";
 import { DocMenu, detailGroup } from "./DeleteDocs";
 import { DocumentSheet } from "../DocumentSheet";
@@ -166,6 +167,7 @@ export function LibraryDocument({ docRef, onBack, onOpen }: { docRef: string; on
       <RebuildView key={doc.ref} docRef={doc.ref} hasOriginal={Boolean(original)} showInfo={expert} zoomable className={card} />
       <FiguresAndTables docRef={doc.ref} expert={expert} />
 
+      <DocTranslate doc={doc} />
       {doc.text ? (
         <details className={card}>
           <summary className="flex min-h-11 cursor-pointer items-center text-sm font-medium">本文を読む<span className="num ml-2 text-xs font-normal text-zinc-500">{doc.text.length.toLocaleString()} 文字{doc.text_truncated ? " 以上" : ""}</span></summary>

@@ -6,6 +6,12 @@
 - `backend/app/server_mode/`（`GET/PUT /settings/server-mode`・`POST …/leftovers/cleanup`・監査 server_mode.enable/disable/cleanup）。特権 helper に `server-mode on|off|status` だけを足し、sudoers は完全一致 3 行。入はデスクトップ停止・既定の target を multi-user・デスクトップだけの常駐を停止・使っていないモデルを 10 分で解放・ControlDeck と Noesis の systemd に MALLOC の drop-in。切で全部戻す。再起動後も入のまま。
 - 試験の残りのプロセスの診断（selftest）と画面の「片付ける」（作業場の中・1 時間より古いものだけ・本番の Noesis は対象外）。Home の RAM の札に印。
 - 試験 `backend/tests/test_server_mode.py`、E2E `frontend/e2e/server-mode.spec.ts`。この機械の systemd・デスクトップは切り替えていない（未検証: 実機の入・切。helper の入れ直し後に利用者が画面から）。Add-on の自動停止は呼ばれたら起きる形が無いため入れていない。
+## 2026-12-03 Nexarch のスウォーム（担い手の自動の増減・分割・fanout・受け渡し）
+
+- 利用者「swarm 機能をつけて。今後は司令塔を分離し、Mac mini M5 とゲーム用の PC を増強する」。チームの設定 `swarm`（既定は切）。`backend/app/commander/team_swarm.py`・設計は `docs/PLAN-nexarch-team.md`「スウォーム」。
+- 空き枠の部品は `models_mgmt/capacity.py` の `node_slots`・`free_by_node`（ノードごと。今は推論 PC 1 台。Mac などは `extra` で足す）。
+- 担い手の道具 `control_deck.team_split_task`・`control_deck.team_handoff`（ルートマップ nx-team-swarm-tools）。仕事の `fanout`（1〜4）・`depends_on`。
+- 試験: `backend/tests/test_commander_team_swarm.py`、E2E `frontend/e2e/commander-swarm.spec.ts`。実 CLI・本番のチームでの実測は未。
 
 ## 2026-12-02 資料を選んで消す（ごみ箱 7 日）
 

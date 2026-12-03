@@ -28,8 +28,14 @@ export interface CommanderAccount {
   /** 既定の見せ方（OpenCode の接続は「モデル名（提供元）」など）。 */
   title?: string;
   usage?: CommanderUsage | null;
-  /** ログインしている名前（Claude はメール、Codex はログインの方法）。 */
+  /** ログインしている名前（Claude は**伏せた**メール、Codex はログインの方法）。生のメールは API が返さない。 */
   login_name?: string;
+  /** 同じ CLI の別のアカウントと同じアカウントにログインしている（ハッシュで比べた結果。両方に付く）。 */
+  duplicate_login?: boolean;
+  /** 同じアカウントの先頭の名前（自分が先頭なら空）。使用率は先頭にだけ出す。 */
+  same_login_as?: string;
+  /** このアカウントを使っているコンソールの数・チームの担い手（メンバー・役割）の数。 */
+  in_use?: { consoles: number; team_slots: number };
   /** Claude: アカウントの設定の statusline（ours=Nexarch が使用率を取る・other=利用者の別のもの・none）。 */
   usage_statusline?: "ours" | "other" | "none";
 }
@@ -71,7 +77,7 @@ export interface CommanderConsole {
   commander_cli: string;
   commander_account: string;
   commander_account_label?: string;
-  /** そのアカウントのログインの名前（Claude はメール）。 */
+  /** そのアカウントのログインの名前（Claude は伏せたメール）。 */
   commander_login_name?: string;
   commander_label?: string;
   /** cwd が CodeDEV の作業場所なら、その表示名（フォルダ名の代わりに出す）。 */
@@ -139,6 +145,15 @@ export async function fetchClis(): Promise<CommanderCli[]> {
 
 export async function fetchAccounts(cli: string): Promise<CommanderAccount[]> {
   return (await api<{ accounts: CommanderAccount[] }>(`/commander/accounts/${encodeURIComponent(cli)}`)).accounts;
+}
+
+export async function fetchAccountsFull(cli: string): Promise<{ accounts: CommanderAccount[]; default_hidden: boolean }> {
+  const body = await api<{ accounts: CommanderAccount[]; default_hidden?: boolean }>(`/commander/accounts/${encodeURIComponent(cli)}`);
+  return { accounts: body.accounts, default_hidden: !!body.default_hidden };
+}
+
+export async function restoreDefaultAccount(cli: string): Promise<void> {
+  await api<void>(`/commander/accounts/${encodeURIComponent(cli)}/default/restore`, { method: "POST" });
 }
 
 export async function createAccount(cli: string, name: string): Promise<CommanderAccount> {
@@ -315,6 +330,8 @@ export interface TeamMember {
   /** 箱（ネットワークの無い podman）で動く（Claude・Codex は常に箱。OpenCode は隔離の設定に従う）。 */
   boxed?: boolean;
   role: TeamRole;
+  /** スウォームで（役割の雛形から）自動で増えた担い手。 */
+  swarm?: boolean;
   model?: string;
   effort?: string;
   /** 役割から自動で作った枠（画面では役割の下にまとめる）。 */
@@ -433,6 +450,21 @@ export interface TeamTask {
   tier?: LeaderTier;
   item_id?: string;
   branch?: string;
+  /** スウォーム: 親子・依存・fanout（候補と採用）・受け渡し。 */
+  parent_id?: number;
+  depends_on?: number[];
+  split?: { children: number[]; count: number; integrated?: boolean };
+  integration?: boolean;
+  fanout?: number;
+  fanout_of?: number;
+  fanout_index?: number;
+  fanout_selected?: boolean;
+  fanout_redirect?: number;
+  fanout_state?: { n: number; ids: number[]; requested: number; limited_by?: string;
+    decided?: { winner: number | null; reason: string; dropped?: number[] } };
+  dropped_reason?: string;
+  handoff_from?: number;
+  handed_off_to?: number[];
 }
 
 export type LeaderTier = "explore" | "implement" | "review" | "hard";
@@ -468,6 +500,13 @@ export interface Team {
   inputs?: TeamInput[];
   /** 閉じたチーム（ローカル LLM 以外の担い手・外部のモデル・Web の調査を断る）。既定は切。 */
   local_only?: boolean;
+  /** スウォーム（担い手の自動の増減・仕事の分割・fanout・受け渡し）。既定は切。 */
+  swarm?: boolean;
+  swarm_max?: number;
+  swarm_day_tokens?: number;
+  swarm_task_tokens?: number;
+  swarm_view?: { nodes: { node_id: string; trust: string; kind: string; slots_total: number; slots_busy: number; free: number; healthy: boolean }[];
+    day_tokens: number; spawned: number; reaped: number; active: number; last?: { at: number; text: string } | null } | null;
   /** ControlDeck の起動のとき、再起動で中断されたチームリーダーを自動で再開する（既定は入）。 */
   auto_resume?: boolean;
   /** 送る前に担当の会話をリセットする（既定 true）。 */
@@ -588,6 +627,7 @@ export async function updateTeam(
     max_parallel?: number; local_parallel?: number; auto_run?: boolean;
     autonomy?: "high" | "ask"; web_research?: boolean; git_init?: boolean;
     local_only?: boolean; auto_resume?: boolean;
+    swarm?: boolean; swarm_max?: number; swarm_day_tokens?: number; swarm_task_tokens?: number;
   },
 ): Promise<Team> {
   return api<Team>(teamUrl(id), { method: "PUT", json: fields });

@@ -129,6 +129,7 @@ async function stub(page: Page, rows: Row[] = ROWS) {
     const rich = ref === "patents:1";
     if (url.pathname.endsWith("/copies")) return route.fulfill({ json: { copies: rich ? [
       { ref: "patents:1", number: "特開2099-100001", title: "ノードの順位付け方法", collection: "見本", sensitivity: "public", ai_use: "allowed", has_original: true, protected: false }, COPY] : [] } });
+    if (url.pathname.endsWith("/ranges")) return route.fulfill({ json: { sections: [], english: false, allowed: true, chars: 40 } });   // 訳す・要約するの枠（knowledge-translate.spec で確かめる）
     if (url.pathname.endsWith("/original.webp")) return route.fulfill({ body: ONE_PX_WEBP, contentType: "image/webp" });
     if (url.pathname.endsWith("/rebuilt")) return route.fulfill({ json: { page: 1, mode: url.searchParams.get("mode") ?? "layout", css: CSS, html: PAGE_HTML } });
     if (url.pathname.endsWith("/layout")) return route.fulfill({ json: { layout: rich ? { engine: "light", page_count: 3,

@@ -123,7 +123,11 @@ def _clean_translation(text: str) -> str:
     text = re.sub(r"<think>.*?</think>", "", text or "", flags=re.S)
     line = next((ln.strip() for ln in text.splitlines() if ln.strip()), "")
     line = re.sub(r"^[\"'`「『]+|[\"'`」』]+$", "", line).strip()
-    return line[:200] if line and not JA.search(line) else ""
+    if JA.search(line):      # 日本語の固有名詞が混ざった訳は、日本語の部分を除いて英語の語だけ使う（捨てると英語の資料への橋が無くなる）
+        line = re.sub(r"\s+", " ", JA.sub(" ", line)).strip()
+        if len(re.findall(r"[A-Za-z]{2,}", line)) < 2:
+            return ""
+    return line[:200] if line else ""
 
 
 async def _translate_job(q: str) -> str:
@@ -486,7 +490,7 @@ def _passes(c: Cand, p: Params) -> bool:
     return True
 
 
-LIST_WEIGHTS = {"idx": 2.0, "idx_en": 1.5, "noesis": 1.5, "title": 1.0, "exact": 1.0, "terms": 1.5}      # 欄の索引・Noesis は精密な順位なので重く（評価で決めた）
+LIST_WEIGHTS = {"idx": 2.0, "idx_en": 1.5, "noesis": 1.5, "title": 1.0, "exact": 1.0, "terms": 1.5, "terms_en": 0.7}      # 欄の索引・Noesis は精密な順位なので重く（評価で決めた）
 
 
 def _title_signal(cands: dict[str, Cand], q: str) -> None:
@@ -626,8 +630,9 @@ def local_candidates(p: Params, q_en: str, vector, model: str, phase: str = "all
             if typ in want:
                 c = _add(cands, ref, typ, "exact", 1, rows.get(ref))
                 c.exact = True
-    if phase in ("all", "text") and "news" in want and (not scope or "news" in scope) and not p.fields:
-        for name, query in (("terms", p.q),):
+    if phase in ("all", "text", "en") and "news" in want and (not scope or "news" in scope) and not p.fields:
+        # 訳した英語の語でもニュースの索引（前もって作る trigram の索引）を引く。日本語の問い→英語の記事の橋（評価 2026-12-03: ニュース R@10 0.78→0.86・日→英 0.54→0.69）
+        for name, query in (("terms", p.q if phase != "en" else ""), ("terms_en", q_en if p.translate and phase != "text" else "")):
             if not query:
                 continue
             for rank, m in enumerate(news_term_search(query, p.user_id), 1):
