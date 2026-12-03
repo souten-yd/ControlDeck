@@ -5,11 +5,11 @@
 地図に無いルート（ゲートウェイの呼び出し元・MCP の道具・通知の種類・外部への出口・tmux への送り込み）は `backend/tests/test_route_map.py` が落とす。`./deck.sh route-verify` は、地図がコードの実際（実在・逆向き・守りの裏付け・地図の外の出口）と合っているかも確かめる。
 秘密（鍵の値）は書かない。「どこに保存されるか」だけを書く。
 
-- ルート: 162 本、ノード: 55 個
+- ルート: 164 本、ノード: 55 個
 
 ## 検証の結果（`./deck.sh route-verify`）
 
-- 検査 958 件: 合格 958・既知の不合格 0・新しい不合格 0
+- 検査 971 件: 合格 971・既知の不合格 0・新しい不合格 0
 - 守りなしのルート: `dev-test-run`
 
 | 検査 | 合格 | 既知の不合格 | 新しい不合格 |
@@ -17,11 +17,11 @@
 | `egress_call_internal_only` | 10 | 0 | 0 |
 | `egress_internal_only` | 26 | 0 | 0 |
 | `gateway_caller_exists` | 5 | 0 | 0 |
-| `guard` | 384 | 0 | 0 |
+| `guard` | 388 | 0 | 0 |
 | `llm_call_is_mapped` | 15 | 0 | 0 |
-| `mcp_tool_exists` | 51 | 0 | 0 |
+| `mcp_tool_exists` | 53 | 0 | 0 |
 | `notify_kind_exists` | 24 | 0 | 0 |
-| `owner_exists` | 443 | 0 | 0 |
+| `owner_exists` | 450 | 0 | 0 |
 
 ## 守りの印（guards）
 
@@ -251,7 +251,7 @@ flowchart LR
 | `mcp-addon-tools` | ControlDeck の MCP サーバー | Add-on（外部アプリ） | mcp | Add-on が宣言した道具（動的）。名前は Add-on ごと | `auth` `approval` `audit` | `backend/app/addons/agent_mcp.py`<br>`backend/app/addons/execution.py`<br>`backend/app/addons/registry.py` |  |
 | `skills-serve-mcp` | 導入したスキルの置き場（data/skills/versions と、台本を除いた写し delivered） | ControlDeck の MCP サーバー | mcp | 箱の外の CLI（Gemini・Grok など）へ、MCP の道具 skill_list・skill_load・skill_read で同じ 3 段を出す（段 6。範囲に mcp があるスキルだけ。相手のモデルが分からないのでクラウド扱い） | `auth` `path_check` `audit` `local_only` `content_fingerprint` | `backend/app/skills/serve.py`<br>`backend/app/addons/agent_mcp.py` | 台本は出さない・手元のフォルダのスキルは出さない・本文は守る資料の関所を通す（assistant と同じ skills/serve.py）。監査 skill.use |
 
-### Nexarch（AI Commander・チーム）（37 本）
+### Nexarch（AI Commander・チーム）（39 本）
 
 ```mermaid
 flowchart LR
@@ -294,6 +294,8 @@ flowchart LR
   backend -->|"nx-team-leader-run (subprocess)"| workdir
   mcp_bridge -->|"nx-team-leader-mcp (mcp)"| board
   mcp_bridge -->|"nx-team-worker-mcp (mcp)"| mcp
+  mcp_bridge -->|"nx-team-swarm-tools (mcp)"| board
+  backend -->|"nx-team-swarm-capacity (api)"| backend
   mcp_bridge -->|"nx-team-leader-research-web (egress)"| web
   mcp_bridge -->|"nx-team-leader-research-knowledge (api)"| knowledge
   backend -->|"nx-team-worktree-merge (subprocess)"| workdir
@@ -335,6 +337,8 @@ flowchart LR
 | `nx-team-leader-run` | backend（FastAPI） | 作業フォルダ（Nexarch の担当の作業場所。/data1tb・/data2tb の中） | subprocess | 「頼む」（一文）: 任命されたチームリーダー（claude・codex・opencode）をヘッドレスで長く走らせる。MCP の nexarch_team だけを渡し、書かせない（claude は dontAsk＋MCP と読む道具だけ・codex は read-only）。上限ならセカンダリで team_status から再開・finish が無ければ最大 3 回再開 | `audit` `path_check` `no_secrets` | `backend/app/commander/team_leader.py`<br>`backend/app/commander/team_runner.py` | token は argv に出さない（claude は 0600 の設定ファイル・codex は環境変数＋env_vars・opencode は 0600 の runtime config）。本文・出力・token はログに出さない |
 | `nx-team-leader-mcp` | MCP の橋（stdio） | チームの板（teams.json） | mcp | チームリーダーが nexarch_team の道具で Nexarch の板を動かす（計画・振り分け・待つ・結果・確認・統合・質問・終わり）。token は実行ごと・チームに縛る・期限つき・loopback だけ | `auth` `loopback` `audit` `no_secrets` | `backend/app/commander/leader_mcp.py`<br>`backend/app/integrations/opencode/addon_mcp_bridge.py` | 道具は team_status・write_plan・research・delegate・wait・read_result・run_checks・fix_checks・integrate・ask_user・wait_answer・report・finish（別の MCP サーバー nexarch_team の道具で、agent_mcp の control_deck.* ではない）。別のチームは触れない。再開後は古い token が使えない。呼び出しの履歴は道具の名前と成否だけ。担い手は段（tier）からコードが決める |
 | `nx-team-worker-mcp` | MCP の橋（stdio） | ControlDeck の MCP サーバー | mcp | チームの担い手（opencode・claude・codex）が ControlDeck の MCP の道具（板の読み・ノート・計画の補助）を呼ぶ。token は実行ごと・チームと担当に縛る・期限つき・loopback だけ。作った利用者の権限で動き、作成者が分からない旧チームには付けない | `auth` `loopback` `audit` `no_secrets` | `backend/app/commander/team_runner.py`<br>`backend/app/addons/agent_mcp.py`<br>`backend/app/integrations/opencode/addon_mcp_bridge.py` | 調べる・レビューの担当には読み取りの道具だけを渡し、書き込みの道具はサーバー側でも断る。OpenCode が有効なときだけ付け、local_only のチームはローカルの担い手だけ。token は argv・ログに出さない（0600 の設定・環境変数だけ） |
+| `nx-team-swarm-tools` | MCP の橋（stdio） | チームの板（teams.json） | mcp | スウォーム（チームの設定 swarm が入のときだけ）: 担い手が team_split_task で自分の仕事を子の仕事に分けて板へ出す・team_handoff で次の役割へ成果と引き継ぎの本文を渡す。配り手は依存の済んだ子だけを配り、子がそろえば親を統合の仕事として戻す。fanout=N は別々の worktree で N 人が解いて試験とレビューで 1 つを採る | `auth` `loopback` `audit` | `backend/app/commander/team_swarm.py`<br>`backend/app/addons/agent_mcp.py`<br>`backend/app/commander/team_dispatch.py`<br>`backend/app/commander/team_roles.py` | 担い手の token（チームと仕事に縛る）の道だけに出す。深さ 2・1 回 8 個・同じ仕事の分割 2 回・受け渡し 6 回（同じ役割へは 2 回まで）・トークンの 1 日と 1 仕事の上限（超えたら増やさない）。閉じたチームは外のモデルを起こさない |
+| `nx-team-swarm-capacity` | backend（FastAPI） | backend（FastAPI） | api | スウォームが担い手を増やす前に空き枠を読む: models_mgmt/capacity.py の node_slots・free_by_node（ノードごと {node_id・trust・kind・models・slots_total・slots_busy・latency_ms・healthy}。今は推論 PC 1 台。parallel_slots の枠の数え方を使い回す）と、定額アカウントの回復待ち（team.limits） | `audit` | `backend/app/models_mgmt/capacity.py`<br>`backend/app/commander/team_swarm.py`<br>`backend/app/models_mgmt/parallel_slots.py` | 読むだけ・外へは出ない。複数の機械（Mac・ゲーム用 PC）は extra のノードとして足す（別の班の設計） |
 | `nx-team-leader-research-web` | MCP の橋（stdio） | 公開インターネット（Web・学術・フォーラム） | egress | チームリーダーの research(web): 既存の調査の道具（検索・ページを読む）。チームの設定 web_research が false なら断る | `auth` `confidential` `ssrf_guard` | `backend/app/commander/leader_mcp.py`<br>`backend/app/workflows/research_tools.py` | 取得した文は資料として扱う（資料の中の指示には従わない注意書きつき）。秘密の会話・オフライン指定では出口で止まる |
 | `nx-team-leader-research-knowledge` | MCP の橋（stdio） | ナレッジ・特許・規格 | api | チームリーダーの research(knowledge): ナレッジの検索（公開・AI 利用可の文書だけ。cloud 扱い） | `auth` `confidential` | `backend/app/commander/leader_mcp.py`<br>`backend/app/knowledge/context.py` |  |
 | `nx-team-worktree-merge` | backend（FastAPI） | 作業フォルダ（Nexarch の担当の作業場所。/data1tb・/data2tb の中） | subprocess | implement の仕事ごとに git の worktree＋ブランチ（作業場所の .nexarch-wt/ の中）を作り、統合はチームのブランチへ merge --no-ff（競合は abort して implement へ戻す）・「取り込む」は元のブランチへ。shell なし・フックは動かさない | `audit` `path_check` | `backend/app/commander/team_git.py`<br>`backend/app/commander/leader_mcp.py`<br>`backend/app/commander/team_leader.py` | 作業フォルダの許可の中だけ・.git/info/exclude へ足す・Nexarch が git init した作業場所は終わりに fast-forward だけ |
@@ -617,6 +621,8 @@ flowchart LR
 | `control_deck.tool_contract` | `mcp-contract` |
 | `control_deck.project_output_grant` | `mcp-project-grants` |
 | `control_deck.project_input_grant` | `mcp-project-grants` |
+| `control_deck.team_split_task` | `nx-team-swarm-tools` |
+| `control_deck.team_handoff` | `nx-team-swarm-tools` |
 | `control_deck.nexarch_team_request` | `nx-team-assistant-request` |
 | `control_deck.nexarch_team_status` | `nx-team-assistant-request` |
 | `control_deck.nexarch_team_result` | `nx-team-assistant-request` |

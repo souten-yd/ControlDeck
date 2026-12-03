@@ -500,6 +500,18 @@ ROUTES: tuple[Route, ...] = (
           _o("commander/team_runner.py", "addons/agent_mcp.py", "integrations/opencode/addon_mcp_bridge.py"), "nexarch",
           "調べる・レビューの担当には読み取りの道具だけを渡し、書き込みの道具はサーバー側でも断る。OpenCode が有効なときだけ付け、"
           "local_only のチームはローカルの担い手だけ。token は argv・ログに出さない（0600 の設定・環境変数だけ）"),
+    Route("nx-team-swarm-tools", "mcp_bridge", "board", "mcp",
+          "スウォーム（チームの設定 swarm が入のときだけ）: 担い手が team_split_task で自分の仕事を子の仕事に分けて板へ出す・team_handoff で次の役割へ"
+          "成果と引き継ぎの本文を渡す。配り手は依存の済んだ子だけを配り、子がそろえば親を統合の仕事として戻す。fanout=N は別々の worktree で N 人が解いて試験とレビューで 1 つを採る",
+          ("auth", "loopback", "audit"), _o("commander/team_swarm.py", "addons/agent_mcp.py", "commander/team_dispatch.py", "commander/team_roles.py"), "nexarch",
+          "担い手の token（チームと仕事に縛る）の道だけに出す。深さ 2・1 回 8 個・同じ仕事の分割 2 回・受け渡し 6 回（同じ役割へは 2 回まで）・"
+          "トークンの 1 日と 1 仕事の上限（超えたら増やさない）。閉じたチームは外のモデルを起こさない",
+          tools=("control_deck.team_split_task", "control_deck.team_handoff")),
+    Route("nx-team-swarm-capacity", "backend", "backend", "api",
+          "スウォームが担い手を増やす前に空き枠を読む: models_mgmt/capacity.py の node_slots・free_by_node（ノードごと {node_id・trust・kind・models・"
+          "slots_total・slots_busy・latency_ms・healthy}。今は推論 PC 1 台。parallel_slots の枠の数え方を使い回す）と、定額アカウントの回復待ち（team.limits）",
+          ("audit",), _o("models_mgmt/capacity.py", "commander/team_swarm.py", "models_mgmt/parallel_slots.py"), "nexarch",
+          "読むだけ・外へは出ない。複数の機械（Mac・ゲーム用 PC）は extra のノードとして足す（別の班の設計）"),
     Route("nx-team-leader-research-web", "mcp_bridge", "web", "egress",
           "チームリーダーの research(web): 既存の調査の道具（検索・ページを読む）。チームの設定 web_research が false なら断る",
           ("auth", "confidential", "ssrf_guard"), _o("commander/leader_mcp.py", "workflows/research_tools.py"), "nexarch",

@@ -315,6 +315,8 @@ export interface TeamMember {
   /** 箱（ネットワークの無い podman）で動く（Claude・Codex は常に箱。OpenCode は隔離の設定に従う）。 */
   boxed?: boolean;
   role: TeamRole;
+  /** スウォームで（役割の雛形から）自動で増えた担い手。 */
+  swarm?: boolean;
   model?: string;
   effort?: string;
   /** 役割から自動で作った枠（画面では役割の下にまとめる）。 */
@@ -433,6 +435,21 @@ export interface TeamTask {
   tier?: LeaderTier;
   item_id?: string;
   branch?: string;
+  /** スウォーム: 親子・依存・fanout（候補と採用）・受け渡し。 */
+  parent_id?: number;
+  depends_on?: number[];
+  split?: { children: number[]; count: number; integrated?: boolean };
+  integration?: boolean;
+  fanout?: number;
+  fanout_of?: number;
+  fanout_index?: number;
+  fanout_selected?: boolean;
+  fanout_redirect?: number;
+  fanout_state?: { n: number; ids: number[]; requested: number; limited_by?: string;
+    decided?: { winner: number | null; reason: string; dropped?: number[] } };
+  dropped_reason?: string;
+  handoff_from?: number;
+  handed_off_to?: number[];
 }
 
 export type LeaderTier = "explore" | "implement" | "review" | "hard";
@@ -468,6 +485,13 @@ export interface Team {
   inputs?: TeamInput[];
   /** 閉じたチーム（ローカル LLM 以外の担い手・外部のモデル・Web の調査を断る）。既定は切。 */
   local_only?: boolean;
+  /** スウォーム（担い手の自動の増減・仕事の分割・fanout・受け渡し）。既定は切。 */
+  swarm?: boolean;
+  swarm_max?: number;
+  swarm_day_tokens?: number;
+  swarm_task_tokens?: number;
+  swarm_view?: { nodes: { node_id: string; trust: string; kind: string; slots_total: number; slots_busy: number; free: number; healthy: boolean }[];
+    day_tokens: number; spawned: number; reaped: number; active: number; last?: { at: number; text: string } | null } | null;
   /** ControlDeck の起動のとき、再起動で中断されたチームリーダーを自動で再開する（既定は入）。 */
   auto_resume?: boolean;
   /** 送る前に担当の会話をリセットする（既定 true）。 */
@@ -588,6 +612,7 @@ export async function updateTeam(
     max_parallel?: number; local_parallel?: number; auto_run?: boolean;
     autonomy?: "high" | "ask"; web_research?: boolean; git_init?: boolean;
     local_only?: boolean; auto_resume?: boolean;
+    swarm?: boolean; swarm_max?: number; swarm_day_tokens?: number; swarm_task_tokens?: number;
   },
 ): Promise<Team> {
   return api<Team>(teamUrl(id), { method: "PUT", json: fields });

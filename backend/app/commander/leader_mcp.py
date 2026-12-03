@@ -270,6 +270,10 @@ def _find(team: dict, run_id: object) -> dict:
     task = next((t for t in team.get("tasks", []) if t.get("id") == number and t.get("leader_managed")), None)
     if task is None:
         raise ToolError(f"run_id {run_id} はこのチームのチームリーダーの仕事にありません", 404)
+    seen = 0
+    while task.get("fanout_redirect") and seen < 5:   # fanout で捨てた仕事は、採った仕事へ付け替える
+        task = next((t for t in team.get("tasks", []) if t.get("id") == task["fanout_redirect"]), task)
+        seen += 1
     return task
 
 
@@ -347,6 +351,11 @@ def _brief(team: dict, task: dict) -> dict:
     return {"run_id": str(task["id"]), "title": task["title"], "tier": task.get("tier") or "", "item_id": task.get("item_id") or "",
             "state": task_state(task), "status": task["status"], "assignee": _assignee(team, task),
             "checks": (task.get("checks_result") or {}).get("status") or "", "branch": task.get("branch") or "",
+            **({"parent_id": task["parent_id"]} if task.get("parent_id") else {}),
+            **({"depends_on": task["depends_on"]} if task.get("depends_on") else {}),
+            **({"children": task["split"]["children"]} if isinstance(task.get("split"), dict) else {}),
+            **({"fanout": (task.get("fanout_state") or {}).get("ids")} if task.get("fanout_state") else {}),
+            **({"handoff_from": task["handoff_from"]} if task.get("handoff_from") else {}),
             **({"blocked_reason": task.get("blocked_reason") or "",
                 "blocked_note": BLOCKED_NOTES.get(str(task.get("blocked_reason") or ""), "")}
                if task.get("status") == "blocked" and task.get("blocked_reason") in BLOCKED_NOTES else {})}
@@ -661,7 +670,7 @@ def _leader_member(team: dict, role: dict | None, tier: str) -> dict:
 
 
 def _make_task(team_id: str, *, item: dict | None, title: str, instructions: str, tier: str, files: list[str],
-               checks: list[str]) -> dict:
+               checks: list[str], extra: dict | None = None) -> dict:
     """板に仕事を作る（段→役割→担い手の自動の振り分け）。作った仕事の辞書。"""
     info = ensure_git(team_id)
     team = _read(team_id)
@@ -701,6 +710,7 @@ def _make_task(team_id: str, *, item: dict | None, title: str, instructions: str
             task["cwd"] = cwd
         if branch:
             task["branch"] = branch
+        task.update(extra or {})   # スウォーム: 親子・依存・fanout・受け渡しの欄（配られる前に付ける）
         team.setdefault("tasks", []).append(task)
         teams._event(task, f"作成（チームリーダー・{tier}）", "チームリーダー")  # noqa: SLF001
         if item is not None:
@@ -769,7 +779,7 @@ def _redo(team_id: str, task_id: int, note: str) -> dict:
 
 
 def tool_delegate(team_id: str, args: dict) -> dict:
-    _strict(args, {"item_id", "title", "instructions", "tier", "files", "checks", "wait", "note"})
+    _strict(args, {"item_id", "title", "instructions", "tier", "files", "checks", "wait", "note", "fanout"})
     wait = _bool(args, "wait", False)
     team = _read(team_id)
     if "item_id" in args:
@@ -798,11 +808,12 @@ def tool_delegate(team_id: str, args: dict) -> dict:
                               tier=item["tier"], files=item.get("files", []), checks=item.get("checks", []))
             run_id = str(task["id"])
     else:
-        _strict(args, {"title", "instructions", "tier", "files", "checks", "wait", "note"}, {"title", "instructions", "tier"})
+        _strict(args, {"title", "instructions", "tier", "files", "checks", "wait", "note", "fanout"}, {"title", "instructions", "tier"})
         checks, _dropped = clean_checks(args.get("checks"))
+        fanout = _int(args, "fanout", 1, 4, 1)
         task = _make_task(team_id, item=None, title=" ".join(_str(args, "title", teams.TITLE_MAX).split()),
                           instructions=_str(args, "instructions", INSTR_MAX), tier=_tier(args["tier"]),
-                          files=_files(args.get("files")), checks=checks)
+                          files=_files(args.get("files")), checks=checks, extra={"fanout": fanout} if fanout > 1 else None)
         run_id = str(task["id"])
     team_dispatch.kick(team_id)
     if wait:
@@ -1167,7 +1178,9 @@ def tool_defs() -> list[dict]:
              {"item_id": {"type": "string"}, "title": {"type": "string", "maxLength": 120},
               "instructions": {"type": "string", "maxLength": INSTR_MAX}, "tier": {"type": "string", "enum": list(TIERS)},
               "files": {"type": "array", "items": {"type": "string"}}, "checks": {"type": "array", "items": {"type": "string"}},
-              "wait": {"type": "boolean"}, "note": {"type": "string", "maxLength": INSTR_MAX}}),
+              "wait": {"type": "boolean"}, "note": {"type": "string", "maxLength": INSTR_MAX},
+              "fanout": {"type": "integer", "minimum": 1, "maximum": 4,
+                         "description": "難しい仕事だけ: N 人が別々の worktree で解き、試験とレビューで 1 つを採る（スウォームが入のときだけ。既定 1）"}}),
         tool("wait", "仕事の終わりを待つ（timeout_s の既定は 120 秒・最大 600 秒）。mode=all は全部、any はどれか 1 つが終わるまで。"
              "利用者・Claude から伝言が来たら早めに戻り、new_notes に載せる（指示に従って計画・仕事を直す）。"
              "終わったものは 5 行の報告・確認の合否・変更ファイルと行数・使用量・担い手を返す。時間切れでも全部の状態を返し、timed_out=true にする（止めはしない）。",
