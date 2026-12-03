@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 369 ファイル、4034 テスト（目的の未記入 7 ファイル）
+- backend: 370 ファイル、4046 テスト（目的の未記入 7 ファイル）
 - E2E: 176 spec、436 テスト
 
 ## backend（backend/tests）
@@ -4867,6 +4867,23 @@
 - `test_relay_keepalive_renews_the_token_while_idle` — 目的: 使われないまま 8 時間たっても token が切れないよう、中継が定期的に上流へ問い合わせて更新する。
 - `test_redact_response_headers_drops_token_and_cookies_case_insensitively` — 目的: 上流の応答の頭から、更新後の MCP トークン・Cookie・接続の頭を、大文字小文字に関係なく除く（箱へ渡さない）。
 
+### backend/tests/test_search_bench.py
+
+目的: 検索の評価の物差し（tests/bench/search_bench.py）の部品の試験。物差しが狂うと、後で改善案の採否を誤るので、指標の計算・問いの集まりの形・判定器の採点を固定する。 目的: 指標（Recall・MRR・nDCG・重複率・種類の偏り）と DeepResearch の決定論の検査（数値・倍率・架空の引用）が定義どおりに出ること。 根拠: 2026-12-02 の検索の全面見直しで、入口ごとに同じ問い・同じ指標で測る必要があった。守る資料の文を問いに入れない決まりもここで確かめる。
+
+- `test_score_items_recall_mrr_ndcg_follow_the_definitions`
+- `test_recall_denominator_is_min_of_units_and_k`
+- `test_duplicates_and_kind_stats`
+- `test_news_unit_matches_any_title_alias_once`
+- `test_aggregate_counts_errors_as_zero_and_skips_unresolved`
+- `test_question_file_is_well_formed_and_uses_public_material_only`
+- `test_every_entry_has_questions_and_a_route`
+- `test_numeric_accuracy_and_ratio_check_are_deterministic`
+- `test_fabricated_citations_flags_out_of_range_numbers_and_unknown_urls`
+- `test_judge_scores_precision_recall_on_the_unsupported_side`
+- `test_cited_claims_pair_sentences_with_their_source`
+- `test_gold_seed_covers_every_verdict_label`
+
 ### backend/tests/test_searxng_helper.py
 
 目的: SearXNG 連携ヘルパーのテスト。
@@ -7207,7 +7224,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 545・試験 4470・目的の未記入 2（ラベル無しの従来の説明 168・対象を書いていない 383）
+- 試験ファイル 546・試験 4482・目的の未記入 2（ラベル無しの従来の説明 168・対象を書いていない 384）
 - 対象が消えた試験（統廃合の候補）: 8 件
 
   - `backend/tests/test_commander_teams.py`: `api:GET /commander/teams`（api の一覧に無い（消えた・改名した））
