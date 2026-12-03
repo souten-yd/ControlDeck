@@ -98,6 +98,7 @@ export interface StandardInput {
 }
 
 export interface TableRefinePlan { todo: number; done: number; blocked: number; not_pdf: number; rules: number }
+export interface ReaderRefreshPlan { todo: number; done: number; blocked: number; not_pdf: number; stages: string[]; versions: Record<string, number> }
 export interface RebuildPlan { retag_ai_answers: number; reembed: number; reingest_pdf: number; describe_figures?: number }
 
 /** 文書の構造（軽い部品）: ページごとの表・図の数。取り出していなければ layout は null。 */
@@ -117,10 +118,10 @@ export interface ResearchEvidence {
   id: string; type: "web" | "doc" | "noesis" | "patent" | "standard"; label: string; title: string; url: string; fetched_at: string;
   excerpt: string; doc_ref: string; noesis_ref: string; number: string; available?: boolean; protected?: boolean;
 }
-export type ClaimVerdictLabel = "supported" | "partially_supported" | "contradicted" | "derived" | "inferred" | "not_found" | "unverifiable";
+export type ClaimVerdictLabel = "supported" | "partially_supported" | "contradicted" | "derived" | "inferred" | "not_found" | "unverifiable" | "not_checked";
 /** 主張ごとの判定の入れ物（label が null＝未判定）。scores は支持度・出典の信頼性・技術的正確性・適用可能性を別々に持つ（0〜1）。 */
 export interface ClaimVerdict { label: ClaimVerdictLabel | null; scores: Partial<Record<"support" | "source_reliability" | "technical_accuracy" | "applicability", number>>; note: string; by: string; at: string }
-export interface ResearchClaim { text: string; evidence: { id: string; quote: string; at: number }[]; verdict?: ClaimVerdict }
+export interface ResearchClaim { id?: string; text: string; evidence: { id: string; quote: string; at: number }[]; verdict?: ClaimVerdict }
 export interface ResearchDetail {
   ref: string; question: string; answer: string; points: string[]; created_by: string; created: string; conversation: string;
   bound: boolean; claims: ResearchClaim[]; evidence: ResearchEvidence[]; sensitivity: string; ai_use: string;
@@ -227,6 +228,8 @@ export const knowledgeApi = {
   rebuild: (describe_figures: boolean) => api<{ job_id: string }>("/knowledge/rebuild", { method: "POST", json: { describe_figures } }),
   tableRefinePlan: () => api<TableRefinePlan>("/knowledge/tables/refine"),
   tableRefine: (force: boolean) => api<{ job_id: string }>("/knowledge/tables/refine", { method: "POST", json: { force } }),
+  readerRefreshPlan: () => api<ReaderRefreshPlan>("/knowledge/reader/refresh"),
+  readerRefresh: (force: boolean) => api<{ job_id: string }>("/knowledge/reader/refresh", { method: "POST", json: { force } }),
   find: (query: string, scope: KnowledgeScope, limit = 12) =>
     api<{ results: FoundDocument[] }>("/knowledge/find", { method: "POST", json: { query, scope, limit } }),
   document: (ref: string) => api<DocumentDetail>(`/knowledge/documents/${encodeURIComponent(ref)}`),

@@ -241,7 +241,7 @@ def test_deep_verification_verdicts_land_in_saved_research(monkeypatch):
         {"id": "c1", "text": "位置ずれが 5 mm を超えると効率が下がる", "verdict": "supported", "reasons": [],
          "facets": {"support": 1.0, "source_reliability": 0.9, "technical_accuracy": "unchecked", "applicability": "ok"}}]}}}}
     out = cp._save_deep_research("c1", "給電は？", buf)
-    assert out and out["written"] == 1
+    assert out and out["written"] == len(research.get(out["ref"])["claims"])   # 全部の主張へ判定か not_checked が付く
     got = research.get(out["ref"])
     labels = [c["verdict"]["label"] for c in got["claims"]]
     assert labels[0] == "supported" and got["claims"][0]["verdict"]["by"] == "deep_research_verify"

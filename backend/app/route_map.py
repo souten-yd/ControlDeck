@@ -390,9 +390,9 @@ ROUTES: tuple[Route, ...] = (
           tools=("control_deck.patent_get", "control_deck.patent_search")),
     Route("mcp-research-store", "mcp", "knowledge", "mcp",
           "調査と根拠の保存・参照の道具 2 本（research_save: 問い・答え・根拠の資料を調査として知識へ入れる、research_get: 調査と根拠を読む）。AI アシスタントの答えも会話の終わりに同じ入口で自動で入る（設定 auto_save・既定は入）",
-          ("auth", "confidential"), _o("addons/agent_mcp.py", "knowledge/research.py", "knowledge/intake.py", "workflows/chat_persist.py"), "mcp",
+          ("auth", "confidential"), _o("addons/agent_mcp.py", "knowledge/research.py", "knowledge/intake.py", "workflows/chat_persist.py", "workflows/research_verify.py", "workflows/nodes.py", "diagnostics/selftest.py"), "mcp",
           "入口は intake の 1 本（種類 research・web_source・判定シートの c-research-bound）。守る資料・守る会話に結び付いた調査と根拠の Web ページは機密・手元の LLM だけ（ai_use=local_only）で、research_get は返さない。"
-          "根拠の Web ページは URL の指紋で 1 件にまとまり、知識の中に既にある文書は新しく作らず ref で結ぶ。外への取得はしない（調べた結果を入れるだけ）。Deep の結果も同じ入口（research.from_chat）で入り、検証の段の判定（workflows/research_verify.write_verdicts）は research.set_verdicts だけを通して主張へ書く",
+          "根拠の Web ページは URL の指紋で 1 件にまとまり、知識の中に既にある文書は新しく作らず ref で結ぶ。外への取得はしない（調べた結果を入れるだけ）。Deep の結果・OpenCode の依頼の前の調べ（_research_for_code）・MCP の精密調査（mcp-research）・ワークフローの Deep ノードも同じ入口（research.from_chat）で入る（ローカルの情報源 rag・local_code を使ったときは入れない）。主張には id（文の指紋 research.claim_id）を持たせ、検証の原子の sid（元の文の ID）と ID で結ぶ（文字列の近さは sid の無い古い結果だけ）。判定（workflows/research_verify.write_verdicts）は research.set_verdicts だけを通して書き、全ての主張に判定か not_checked（検証の予算 240 件を超えた・対象にならなかった）を付ける。結び付き（checks: link・原子・根拠の id）も残す。診断は selftest の「調査の保存と紐付け」",
           tools=("control_deck.research_save", "control_deck.research_get")),
     Route("mcp-diagnostics", "mcp", "backend", "mcp", "診断の情報（ログの要約など）", ("auth", "no_secrets"),
           _o("addons/agent_mcp.py", "diagnostics/report.py"), "mcp", tools=("control_deck.diagnostics",)),

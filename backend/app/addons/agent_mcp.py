@@ -1026,8 +1026,14 @@ async def _run_research(arguments: dict[str, Any], user: User, claims: dict[str,
                  metadata={"sources": planned["sources"], "depth": planned["depth"],
                            "external": any(item in research.EXTERNAL_SOURCES for item in planned["sources"])})
     report_text = str(result.get("report") or "")
+    from app.integrations.opencode import research as _research
+    from app.workflows.research_verify import save_deep_result
+
+    saved_research = save_deep_result(str(planned["question"]), result, created_by="mcp",
+                                      local_sources=any(item in _research.LOCAL_SOURCES for item in planned["sources"]))
     return {
         "report_id": record["id"],
+        **({"research_ref": saved_research["ref"]} if saved_research and saved_research.get("ref") else {}),
         "report": report_text[:research.REPORT_INLINE_CHARS],
         "truncated": len(report_text) > research.REPORT_INLINE_CHARS,
         "sources": [{"title": item["title"], "url": item["url"]} for item in report_body.model_dump()["sources"][:40]],
