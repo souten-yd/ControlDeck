@@ -21,6 +21,7 @@
 #   ./deck.sh test-catalog テストの目録 docs/test-catalog.md を作り直す（手書きの説明は残る。venv は作らない）
 #   ./deck.sh tests catalog|dupes|orphans|coverage 試験の目録（目的・評価・対象）の一覧・重複の候補・対象の消えた試験・機能との対応
 #   ./deck.sh bench search [--entry …] [--type …] [--save 名前] [--compare 名前] [--gold FILE] [--list]  検索の評価の物差し。全部の検索の入口を同じ問い・同じ指標で測る（本番の実データを読むだけ・書かない。結果は ~/ControlDeck-評価/bench/）
+#   ./deck.sh node-agent package [--version X] [--release [--notes F] [--dry-run]]  ノードの代理のパッケージ（tar.gz・SHA256SUMS・署名）を dist/node-agent へ作る。--release は別 Release node-agent-v<版> へ添える（署名ありだけ・latest にしない）。node-agent/README.md
 #   ./deck.sh route-map   情報の伝達ルートの地図 docs/ROUTE-MAP.md を backend/app/route_map.py から作り直す（手で編集しない）
 #   ./deck.sh feature-map  機能の地図 docs/FEATURE-MAP.md を backend/app/feature_map.py とコードから作り直す（手で編集しない。--check でずれの検査）
 #   ./deck.sh route-verify  ルートマップの妥当性検証（地図がコードの実際と合っているか。既知の不合格は route_verify.KNOWN_GAPS。新しい不合格で終了コード 1）
@@ -783,6 +784,41 @@ cmd_bench() {
   esac
 }
 
+# ノードの代理（node-agent/）の配布。署名の鍵は NODE_AGENT_SIGNING_KEY（既定 ~/.keys/node-agent-release.pem）。無ければ署名なしで作り、警告する。
+cmd_node_agent() {
+  check_root
+  local sub="${1:-}"; shift || true
+  [ "$sub" = "package" ] || die "使い方: ./deck.sh node-agent package [--version X] [--release [--notes F] [--dry-run]]"
+  local py version="" release=0 dry=0 notes="" out="$REPO_ROOT/dist/node-agent"
+  py="$(existing_python)" || die "既存の Python 環境（.venv）が見つかりません"
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --version) version="${2:-}"; shift 2 ;;
+      --release) release=1; shift ;;
+      --dry-run) dry=1; shift ;;
+      --notes) notes="${2:-}"; [ -f "$notes" ] || die "ノートのファイルがありません: $notes"; shift 2 ;;
+      --out-dir) out="${2:-}"; shift 2 ;;
+      *) die "知らない引数です: $1" ;;
+    esac
+  done
+  local args=(--out-dir "$out")
+  [ -z "$version" ] || args+=(--version "$version")
+  [ "$release" = 0 ] || args+=(--require-signature)
+  "$py" -I "$REPO_ROOT/node-agent/packaging/package.py" "${args[@]}" || die "パッケージを作れませんでした"
+  [ "$release" = 1 ] || return 0
+  [ -z "$(git -C "$REPO_ROOT" status --porcelain)" ] || die "コミットされていない変更があります。コミットしてから Release を作ってください"
+  local ver tar rargs
+  ver="$(sed -n 's/^__version__ = "\([^"]*\)".*/\1/p' "$REPO_ROOT/node-agent/nodeagent.py" | head -n 1)"
+  tar="$out/controldeck-node-agent-$ver.tar.gz"
+  # ControlDeck 本体の「最新の Release」を奪わない（自動更新は releases/latest を見る）ので --latest=false
+  rargs=(release create "node-agent-v$ver" "$tar" "$out/SHA256SUMS" "$tar.manifest.json" "$tar.manifest.sig" "$out/install.sh"
+         -R souten-yd/ControlDeck --latest=false --title "ノードの代理 $ver")
+  if [ -n "$notes" ]; then rargs+=(--notes-file "$notes"); else rargs+=(--notes "ノードの代理（node-agent）$ver"); fi
+  if [ "$dry" = 1 ]; then echo "（dry-run）gh ${rargs[*]}"; return 0; fi
+  command -v gh >/dev/null || die "gh が要ります"
+  exec gh "${rargs[@]}"
+}
+
 cmd_route_map() {
   check_root
   run_dev_tool app.route_map "$@"
@@ -1073,6 +1109,7 @@ case "${1:-start}" in
   tests)   shift; cmd_tests "$@" ;;
   test-catalog) shift; cmd_test_catalog "$@" ;;
   bench) shift; cmd_bench "$@" ;;
+  node-agent) shift; cmd_node_agent "$@" ;;
   route-map) shift; cmd_route_map "$@" ;;
   feature-map) shift; cmd_feature_map "$@" ;;
   route-verify) shift; cmd_route_verify "$@" ;;
