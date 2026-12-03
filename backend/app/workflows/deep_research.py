@@ -249,7 +249,7 @@ async def _synthesize(
     corpus = _build_corpus(sources, max_chars=max_context_chars)
     system = (
         "あなたはDeep Researchアナリストです。与えられた根拠だけを使い、日本語の監査可能な長文レポートを作成します。"
-        "事実主張には必ず[番号]を付け、数値（単位つきの数・％など）と固有の事実はその直後に[番号]を付け、異なる資料を相互確認します。検索結果一覧の紹介で終わらず、因果、構造、比較、"
+        "事実主張には必ず[番号]を付け（出典の印は根拠の見出しにある半角の[1]のような数字だけ。[R1]・[RA]・[A]のように英字を混ぜた印は作らない）、数値（単位つきの数・％など）と固有の事実はその直後に[番号]を付け、異なる資料を相互確認します。検索結果一覧の紹介で終わらず、因果、構造、比較、"
         "矛盾、限界を分析してください。コード対象では関数・変数・データフロー・依存・API境界・テスト・CIを評価し、"
         "既存構成から実現可能な統合機能、接続点、制約、追加実装を具体化します。静的観測と推論を区別し、"
         "根拠のない実装詳細は断定しません。末尾の出典一覧はUIが生成するため不要です。"
@@ -334,7 +334,11 @@ async def _synthesize(
             incomplete.append(title)
         sections.append(merged)
     report = "\n\n".join(sections).strip()
+    from app.workflows.research_verify import sanitize_citations
+
+    report, stray_marks = sanitize_citations(report)   # 生成側で混じる英字の出典の印（[RD] など）を直す（[R12]→[12]・番号の無い印は消す）
     metrics = citation_metrics(report, len(sources))
+    metrics["stray_citation_marks"] = stray_marks
     section_metrics = {
         "section_count": len(sections), "completed_sections": len(sections) - len(incomplete),
         "possibly_truncated_sections": incomplete, "requested_token_budget": requested_tokens,
@@ -399,7 +403,7 @@ async def run_deep_research(
     max_evidence_chars: int = 90_000, max_report_tokens: int = 32_768,
     requested_source_types: list[str] | None = None,
     initial_sources: list[dict] | None = None,
-    max_sources: int = 36, llm_parallel: int = 1, verify: bool = True,
+    max_sources: int = 36, llm_parallel: int = 1, verify: bool = True, verify_time_budget_s: float | None = None,
 ) -> dict:
     # LLM 呼び出しの数と最大同時数を測る（llm_parallel=1 なら従来どおり 1）
     llm_stats = {"calls": 0, "active": 0, "max_active": 0}
@@ -583,10 +587,15 @@ async def run_deep_research(
             return await page_fetch(url, 6000)
 
         emit("verify_claims", "主張を分解して引用先の本文と照合", rounds)
+        if verify_time_budget_s is None:   # 設定（research:limits の verify_minutes）。件数ではなく時間で区切る
+            from app.workflows import research_keys
+
+            verify_time_budget_s = 60.0 * research_keys.limits()["verify_minutes"]
         try:
             outcome = await verify_report(
                 report, selected, complete=complete, ledger=ledger, search=followup_search, fetch=followup_fetch,
                 parallel=max(1, llm_parallel), emit=lambda phase, label, **d: emit(phase, label, rounds, **d),
+                time_budget_s=verify_time_budget_s,
             )
             report, selected = outcome["report"], outcome["sources"]
             search_calls = ledger.total_used
@@ -594,7 +603,9 @@ async def run_deep_research(
                 "status": outcome["gate"]["status"], "blockers": outcome["gate"]["blockers"], "warnings": outcome["gate"]["warnings"],
                 "counts": outcome["counts"], "facts": len(outcome["facts"]), "claims_checked": len(outcome["claims"]),
                 # 全部の主張を残す（先頭 200 件の打ち切りをやめた。sid=元の文の ID・ref=最も支えた出典の番号。保存の主張と ID で結ぶ）
-                "claims": [{k: c.get(k) for k in ("id", "sid", "at", "ref", "text", "cited", "verdict", "facets", "quote", "reasons", "flags", "derivation")}
+                "stats": outcome.get("stats"), "health": outcome.get("health"), "citation_issues": outcome.get("citation_issues"),
+                "claims": [{k: c.get(k) for k in ("id", "sid", "at", "ref", "text", "cited", "verdict", "facets", "quote", "reasons", "flags", "derivation",
+                                                  "by", "dup_of")}
                            for c in outcome["claims"]],
                 "new_sources": len(outcome["new_sources"]), "revised": outcome["revised"], "budget": outcome["budget"],
                 "internal_conflicts": outcome["internal_conflicts"],

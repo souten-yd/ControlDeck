@@ -32,7 +32,8 @@ _UNIT_PATTERN = (
 _NUM = r"[-+]?\d[\d,]*(?:\.\d+)?(?:\s*[eE][-+]?\d+)?"
 QUANTITY = re.compile(rf"(?P<num>{_NUM})\s*(?P<unit>{_UNIT_PATTERN})(?![A-Za-z])")
 RANGE = re.compile(rf"(?P<a>{_NUM})\s*[〜~～–-]\s*(?P<b>{_NUM})\s*(?P<unit>{_UNIT_PATTERN})(?![A-Za-z])")
-_TIMES = re.compile(r"(?:約|およそ|ほぼ)?\s*(?P<n>\d[\d,]*(?:\.\d+)?)\s*(?:倍|times|fold|×)", re.I)
+# 「約 N 倍」。「×」は倍の記号だが、物理量の指数（5.8×10⁷ S/m）や寸法（5×5 mm）の「×」は倍ではないので、後ろに数が続くものは読まない
+_TIMES = re.compile(r"(?:約|およそ|ほぼ)?\s*(?P<n>\d[\d,]*(?:\.\d+)?)\s*(?:倍|times|fold|×(?!\s*[\d１-９]))", re.I)
 _SENT_SPLIT = re.compile(r"(?<=[。！？!?\n])|(?<=\.)\s+(?=[A-Z])")
 
 COPPER_CONDUCTIVITY = 5.8e7  # S/m（焼きなまし銅 IACS）
@@ -131,6 +132,18 @@ def absorption_loss_db(thickness_m: float, freq_hz: float, conductivity_s_per_m:
     """吸収損失 SE_A ≈ 8.686 t / δ（dB）。"""
     return 8.686 * thickness_m / skin_depth_m(freq_hz, conductivity_s_per_m, mu_r)
 
+
+# 金属の電気伝導率 S/m（表皮深さの計算用。磁性の金属〔ニッケル・鉄〕は μr が要るので入れない）
+# 「金属名＋箔・板・シート」の形だけを純金属の層とみなす（Ag-WO₃ ナノファイバー膜・MXene/Cu 複合膜のような複合材は式の対象外）
+_FOIL = r"\s?(?:箔|はく|foil|板|plate|シート|sheet|薄膜|thin[- ]film)"
+METAL_CONDUCTIVITY = (
+    ("銅", re.compile(rf"(?:銅|copper|\bCu\b){_FOIL}", re.I), 5.8e7),
+    ("アルミ", re.compile(rf"(?:アルミニウム|アルミ|aluminium|aluminum|\bAl\b){_FOIL}", re.I), 3.5e7),
+    ("銀", re.compile(rf"(?:銀|silver|\bAg\b){_FOIL}", re.I), 6.3e7),
+    ("金", re.compile(rf"(?:(?<!合)金(?!属)|gold|\bAu\b){_FOIL}", re.I), 4.1e7),
+)
+# 周波数が書いていない「高周波」の主張を判定する代表の周波数の幅（Hz）。主張の前提として理由に書く
+REPRESENTATIVE_FREQ_HZ = (1e8, 1e10)
 
 PHYSICS_FORMULAS = (
     {"id": "skin_depth", "formula": "δ = sqrt(1/(π f μ σ))", "inputs": ["freq", "conductivity", "mu_r"], "output": "length"},
@@ -231,6 +244,49 @@ def check_absorption_underestimate(sentence: str, quantities: list[Quantity] | N
     return out
 
 
+_SHIELD_CTX = re.compile(r"吸収|遮蔽|減衰|シールド|SE\b|absorption|shield|attenuat", re.I)
+_HIGH_FREQ = re.compile(r"高周波|GHz|MHz|RF|マイクロ波|high[- ]frequency", re.I)
+
+
+def check_foil_absorption(sentence: str, quantities: list[Quantity] | None = None) -> list[NumericFinding]:
+    """金属箔・金属の薄膜の「厚み・（周波数）・dB」の主張を、表皮深さの式（SE_A≈8.686 t/δ）で確かめる。
+    周波数が書いてあればその周波数で、無ければ代表の周波数の幅（0.1〜10 GHz）で判定し、理由に前提を書く（幅の外れ方が 3 倍を超えたときだけ）。
+    吸収損失は遮蔽効果の下限（反射が加わるほど総 SE は大きい）なので、書かれた dB が計算より大きく下回れば誤り。"""
+    if not _SHIELD_CTX.search(sentence):
+        return []
+    metals = [(name, sigma) for name, rx, sigma in METAL_CONDUCTIVITY if rx.search(sentence)]
+    if len(metals) != 1:   # 金属が無い・複数（Cu と Al の並べ書き）は判定しない
+        return []
+    qs = quantities if quantities is not None else extract_quantities(sentence)
+    lengths = [q for q in qs if q.dimension == "length" and 1e-8 < q.si < 1e-3]
+    dbs = [q for q in qs if q.dimension == "decibel" and q.value > 0]
+    freqs = [q for q in qs if q.dimension == "frequency"]
+    if not (lengths and dbs) or len(lengths) > 2:
+        return []
+    if freqs and _CU.search(sentence) and _ABSORPTION.search(sentence):
+        return []   # 銅の吸収損失は check_absorption_underestimate が見る
+    if not freqs and not _HIGH_FREQ.search(sentence):
+        return []   # 周波数の手掛かりが全く無い文は前提が置けない
+    name, sigma = metals[0]
+    t = lengths[0].si
+    claimed = max(q.value for q in dbs)
+    if freqs:
+        lo = hi = freqs[0].si
+        premise = f"{freqs[0].text} で判定"
+    else:
+        lo, hi = REPRESENTATIVE_FREQ_HZ
+        premise = "前提: 周波数の記載が無いので代表の 0.1〜10 GHz で判定"
+    se_lo, se_hi = absorption_loss_db(t, lo, sigma), absorption_loss_db(t, hi, sigma)
+    if claimed * 3 >= se_lo:
+        return []
+    return [NumericFinding(
+        "foil_absorption_underestimate", "major",
+        f"{name} {lengths[0].text} の吸収損失は表皮深さから SE_A≈8.686 t/δ ≈ {se_lo:.0f} dB"
+        + (f"（〜{se_hi:.0f} dB）" if hi != lo else "") + f"（{premise}）。文の最大 {claimed:g} dB は低すぎる",
+        {"thickness_m": t, "se_a_db_low": round(se_lo, 1), "se_a_db_high": round(se_hi, 1), "claimed_db": claimed,
+         "freq_hz": [lo, hi], "conductivity": sigma, "assumed_frequency": not freqs})]
+
+
 _PCT_DROP = re.compile(r"(?P<a>\d+(?:\.\d+)?)\s*dB\s*(?:から|→|->|to)\s*(?P<b>\d+(?:\.\d+)?)\s*dB", re.I)
 
 
@@ -253,7 +309,7 @@ def check_sentence(sentence: str) -> list[NumericFinding]:
     """文 1 つの数値の検査（比・反射・吸収・dB）。"""
     qs = extract_quantities(sentence)
     return (check_ratio_claims(sentence, qs) + check_reflection_confusion(sentence, qs)
-            + check_absorption_underestimate(sentence, qs) + check_db_drop(sentence))
+            + check_absorption_underestimate(sentence, qs) + check_foil_absorption(sentence, qs) + check_db_drop(sentence))
 
 
 def split_sentences(text: str) -> list[str]:

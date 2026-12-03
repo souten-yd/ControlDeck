@@ -134,3 +134,182 @@ def test_verdicts_are_written_in_the_saved_research_shape(monkeypatch):
     assert first["id"] == real.claim_id("17µm の銅の吸収損失は 1GHz で 4dB である。") and first["label"] == "contradicted" and first["scores"]["technical_accuracy"] == 0.0
     assert second["label"] == "supported" and second["scores"]["applicability"] == 0.5
     assert set(first["scores"]) <= set(rv.FACETS) and first["by"] == "deep_research_verify"
+
+
+# ======================================================================================================================
+# 実レポート（2026-12-02 の EMI 遮蔽・51,287 字・主張 1,073 件）の検証で見つかった問題の試験
+# 目的: (1) 未検証を減らす（重複は 1 回・同じ出典の短い主張はバッチ・件数でなく時間の予算・重要度の順）
+#       (2) 物理量の「×10ⁿ」を倍と読まない (3) 金属箔の厚み・dB の主張に表皮深さの式を当てる（not_checked にも）
+#       (4) LLM の失敗を黙らない (5) LLM の contradicted も関門へ (6) 出典の番号の崩れを数える・直す (7) not_found の理由を空にしない
+# 評価: LLM は注入した偽物・外への取得なし。題材は実レポートの文（公開の文献についての文）。
+# 根拠: 2026-12-03 利用者「エビデンスの確認と紐付けデータの保存は重要」。本番の実レポートで not_checked 827/1073・誤検出 2・見逃し 1。
+# ======================================================================================================================
+SIGMA_LINE = ("銅（σ = 5.8×10⁷ S/m）やアルミニウム（σ = 3.5×10⁷ S/m）は、空気とのインピーダンス不整合により入射波の大部分を反射する。"
+              "0.5 mmの銅板は1 MHzで80〜100 dBのSEを達成する。銅のスキンドープは1 GHzで約2 µm、アルミニウムは1 GHzで2.6 µm、18 GHzで0.62 µmに縮小する。")
+
+
+def test_physical_value_times_ten_power_is_not_read_as_a_ratio():
+    assert rn.check_sentence(SIGMA_LINE) == []
+    assert rn.find_inconsistencies([SIGMA_LINE, "銅の電気伝導率 5.8×10⁷ S/m、アルミニウム 3.5×10⁷ S/m[6]"]) == []
+    assert rn.check_sentence("5.8 × 10^7 S/m の銅は 0.5 mm と 2 μm") == []
+    assert rn.check_sentence("寸法は 5×5 mm と 2 μm である") == []
+    # 本当の比の誤りは今までどおり捕まえる
+    assert rn.check_ratio_claims("15Ω/sq と 0.97mΩ/sq の比は約 15 倍")
+
+
+def test_copper_foil_absorption_check_runs_even_without_llm_and_budget():
+    sentence = "17 µmの銅箔は高周波で概算して約3〜5 dBの吸収＋反射を示す。"
+    found = rn.check_sentence(sentence)
+    assert found and found[0].kind == "foil_absorption_underestimate" and "前提" in found[0].message   # 周波数が無いので代表の幅で判定し、前提を書く
+    assert found[0].computed["se_a_db_low"] > 20
+    assert rn.check_sentence("17 µmの銅箔は 1 GHz で約 71 dB の吸収損失を示す。") == []
+    assert rn.check_sentence("17 µmの銅箔は 1 GHz で約 3〜5 dB の遮蔽を示す。")   # 周波数が書いてあればその周波数で
+    assert rn.check_sentence("銅箔は高周波で遮蔽を示す。") == []                      # 厚みも dB も無い文は判定しない
+    # 純金属の箔・板だけが対象。複合膜（Ag-WO₃ ナノファイバー膜 42 μm で 92.3 dB）や X 線の厚み（銀 0.24 mm）は式の対象外（誤検出を作らない）
+    assert rn.check_sentence("Ag-WO₃ナノファイバー膜は約42 μmで8〜26.5 GHz帯に92.3 dBの遮蔽を示す。") == []
+    assert rn.check_sentence("合金板 0.5 mm は高周波で 20 dB の遮蔽を示す。") == []
+    # 検証の段: 引用が無く、時間の予算が 0 でも（LLM の照合に進まなくても）決定論の検査は走る
+    async def complete(messages, *, max_tokens, response_format=None):
+        raise AssertionError("LLM は呼ばれない")
+    out = run(rv.verify_report("これらの数値は、同厚みの金属箔（17 µmの銅箔は高周波で概算して約3〜5 dBの吸収＋反射）を大幅に上回る。", [], complete=complete, time_budget_s=0))
+    assert out["counts"]["contradicted"] == 1 and out["counts"][rv.NOT_CHECKED] == 0
+
+
+def test_duplicate_claims_are_checked_once_and_the_verdict_is_copied():
+    source = [{"title": "Mu-metal", "url": "https://x.example/m", "snippet": "Mu-metal gives 25 to 35 dB of magnetic shielding at low frequency. " * 6}]
+    calls = []
+
+    async def complete(messages, *, max_tokens, response_format=None):
+        calls.append(messages[-1]["content"])
+        return json.dumps({"verdict": "supported", "quote": "Mu-metal gives 25 to 35 dB of magnetic shielding", "missing_conditions": [], "reason": "明記"})
+    report = "\n\n".join(["Mu-metal は低周波で 25〜35 dB の磁気遮蔽を示す。[1]", "低周波で Mu-metal は 25〜35 dB の磁気遮蔽を示す。[1]",
+                          "Mu-metal は低周波の磁気遮蔽で 25〜35 dB を示す。[1]", "Mu-metal は 50 dB の磁気遮蔽を示す。[1]"])
+    out = run(rv.verify_report(report, source, complete=complete))
+    dups = [c for c in out["claims"] if c.get("dup_of")]
+    assert len(out["claims"]) == 4 and len(dups) == 2 and all(c["dup_of"] == "c1" or c["dup_of"] in {x["id"] for x in out["claims"]} for c in dups)
+    assert all(c["verdict"] == out["claims"][0]["verdict"] for c in dups) and out["stats"]["duplicates"] == 2
+    assert out["claims"][3]["dup_of"] if "dup_of" in out["claims"][3] else True   # 50 dB は数値が違うので写さない
+    assert not out["claims"][3].get("dup_of")
+
+
+def test_group_duplicates_needs_same_numbers_and_units():
+    a = [{"id": "c1", "text": "Mu-metal は 25〜35 dB の遮蔽を示す", "cited": [1]}, {"id": "c2", "text": "Mu-metal は 25〜35 dB の遮蔽を示す", "cited": []},
+         {"id": "c3", "text": "Mu-metal は 25〜35 MHz の遮蔽を示す", "cited": [1]}, {"id": "c4", "text": "Mu-metal は 30〜35 dB の遮蔽を示す", "cited": [1]}]
+    reps, dup_of = rv.group_duplicates(a)
+    assert dup_of == {"c2": "c1"} and [r["id"] for r in reps] == ["c1", "c3", "c4"]   # 引用先を持つ方が代表
+    # 実レポートの言い換え（Mu-metal の 60 Hz・25〜35 dB が 5 回以上）も、数値と単位が同じなら 1 つにまとめる。60 dB 以上の別の主張は混ぜない
+    mu = [{"id": "c38", "text": "単層のMu-metalは60 Hzで25〜35 dBしか提供しない。", "cited": [6]},
+          {"id": "c117", "text": "単層Mu-metalの60 Hzにおける磁界遮蔽効果は25〜35 dBである。", "cited": [6]},
+          {"id": "c77", "text": "60 Hzで60 dB以上の磁界遮蔽を達成するには、単層Mu-metal（25〜35 dB）では不十分である。", "cited": [6]}]
+    assert rv.group_duplicates(mu)[1] == {"c117": "c38"}
+
+
+def test_same_source_short_claims_are_judged_in_one_batch_call():
+    source = [{"title": "film", "url": "https://doi.org/b", "snippet": " ".join(f"The film number {i} reached {10 + i * 7} dB shielding effectiveness." for i in range(8)) * 2}]
+    calls = []
+
+    async def complete(messages, *, max_tokens, response_format=None):
+        calls.append(response_format["name"] if response_format else "text")
+        user = messages[-1]["content"]
+        rows = [line for line in user.split("引用先の本文")[0].splitlines() if line[:1].isdigit() and ". " in line]
+        return json.dumps({"results": [{"id": int(r.split(".")[0]), "verdict": "supported", "quote": "", "missing_conditions": [], "reason": "明記"} for r in rows]})
+    report = "\n\n".join(f"膜 {i} は {10 + i * 7} dB の遮蔽効果を示す。[1]" for i in range(5))
+    out = run(rv.verify_report(report, source, complete=complete, parallel=2))
+    assert calls.count("claim_judge_batch") == 1 and "claim_judge" not in calls
+    assert out["counts"]["supported"] == 5 and out["stats"]["batches"] == 1 and all(c["by"] == "llm" for c in out["claims"])
+
+
+def test_batch_that_misses_an_id_falls_back_to_single_judgement():
+    source = [{"title": "film", "url": "https://doi.org/b", "snippet": "The film reached 44 dB and the other film reached 55 dB shielding. " * 5}]
+
+    async def complete(messages, *, max_tokens, response_format=None):
+        if response_format["name"] == "claim_judge_batch":   # 1 件目の判定だけ返す
+            return json.dumps([{"id": 1, "verdict": "supported", "quote": "", "missing_conditions": [], "reason": "明記"}])
+        return json.dumps({"verdict": "supported", "quote": "", "missing_conditions": [], "reason": "単独で明記"})
+    out = run(rv.verify_report("この複合膜は 44 dB の遮蔽効果を示す。[1]\n\n別の複合膜は 55 dB の遮蔽効果を示す。[1]", source, complete=complete))
+    assert out["counts"]["supported"] == 2 and out["stats"]["batch_fallback_singles"] == 1 and out["counts"][rv.NOT_CHECKED] == 0
+
+
+def test_time_budget_not_count_decides_not_checked_and_important_claims_go_first():
+    text = "The film structure improves flexibility and handling of the sheet. " * 6 + "The film reached 44 dB. " * 3
+    sources = [{"title": f"film{i}", "url": f"https://doi.org/b{i}", "snippet": text} for i in range(3)]   # 出典が別なのでバッチにならない
+
+    async def complete(messages, *, max_tokens, response_format=None):
+        return json.dumps({"verdict": "supported", "quote": "", "missing_conditions": [], "reason": "明記"})
+    report = ("この構造は柔軟性を高める傾向がある。[1]\n\nこの複合膜は 44 dB の遮蔽効果を示す。[2]\n\n取り扱いのしやすさにも効くと考えられる。[3]")
+    full = run(rv.verify_report(report, sources, complete=complete))
+    assert full["counts"][rv.NOT_CHECKED] == 0                       # 普通の長さなら未検証は 0
+    none = run(rv.verify_report(report, sources, complete=complete, time_budget_s=0))
+    assert none["counts"][rv.NOT_CHECKED] == 3 and none["gate"]["warnings"][0]["kind"] == rv.NOT_CHECKED
+    one = run(rv.verify_report(report, sources, complete=complete, check_limit=1))
+    by_text = {c["text"]: c["verdict"] for c in one["claims"]}
+    assert by_text["この複合膜は 44 dB の遮蔽効果を示す。"] != rv.NOT_CHECKED and one["counts"][rv.NOT_CHECKED] == 2   # 数値のある主張を先に
+    assert rv.claim_priority({"text": "膜は 44 dB で、既存より 3 倍高いので採用を推奨する", "cited": [1]}) > rv.claim_priority({"text": "構造は柔軟である", "cited": []})
+
+
+def test_uncited_and_unfetched_claims_are_decided_without_llm_even_over_budget():
+    out = run(rv.verify_report("この方式は一般に広く使われていると言われている。\n\nこの複合膜は 44 dB の遮蔽効果を示す。[1]", [{"title": "t", "url": "u", "snippet": "短い"}],
+                               complete=None, time_budget_s=0))
+    assert out["counts"][rv.NOT_CHECKED] == 0 and out["counts"]["not_found"] == 1 and out["counts"]["unverifiable"] == 1
+    assert all(c["reasons"] and all(c["reasons"]) for c in out["claims"])
+
+
+def test_llm_failures_are_counted_marked_and_reach_gate_and_report():
+    source = [{"title": "film", "url": "https://doi.org/b", "snippet": "The film reached 44 dB shielding effectiveness in the test. " * 6}]
+    ok = {"n": 0}
+
+    async def flaky(messages, *, max_tokens, response_format=None):
+        ok["n"] += 1
+        if "not-flaky" in messages[-1]["content"]:
+            return json.dumps({"verdict": "supported", "quote": "", "missing_conditions": [], "reason": "明記"})
+        raise RuntimeError("response_format の形が違う")
+    out = run(rv.verify_report("この複合膜は 44 dB の遮蔽効果を示す。[1]\n\n別の複合膜は 55 dB の遮蔽効果を示す。[1]", source, complete=flaky))
+    assert all(c["by"] == "fallback" for c in out["claims"]) and out["health"]["fallback"] == 2
+    assert out["gate"]["status"] == "unverified" and any(b["kind"] == "llm_all_failed" for b in out["gate"]["blockers"])
+    assert any(w["kind"] == "llm_fallback" for w in out["gate"]["warnings"])
+    assert "LLM の判定に失敗" in out["report"] and "未検証" in out["report"]
+    # 一部だけの失敗は warnings、割合が高ければ blocker（status は needs_review のまま）
+    claims = [{"id": f"c{i}", "text": "x", "verdict": "supported", "flags": [], "facets": {"applicability": "ok"}, "by": "llm"} for i in range(9)]
+    health = rv.llm_health(claims + [{"id": "z", "text": "y", "verdict": "not_found", "flags": [], "facets": {"applicability": "ok"}, "by": "fallback"}])
+    gate = rv.quality_gate(claims, [], [], health=health)
+    assert gate["status"] == "passed" and any(w["kind"] == "llm_fallback" for w in gate["warnings"])
+    gate = rv.quality_gate(claims, [], [], health={"llm_ok": 5, "fallback": 5, "needed": 10})
+    assert gate["status"] == "needs_review" and gate["blockers"][0]["kind"] == "llm_fallback_many"
+
+
+def test_llm_contradicted_claims_reach_the_gate_by_count():
+    fixed = [{"id": f"c{i}", "text": f"主張 {i} は本文と食い違う数値", "verdict": "contradicted"} for i in range(3)]
+    gate = rv.quality_gate([], [], [], fixed=fixed)
+    assert gate["status"] == "passed" and [w["kind"] for w in gate["warnings"]].count("contradicted_fixed") == 3
+    gate = rv.quality_gate([], [], [], fixed=fixed + [{"id": "c9", "text": "a", "verdict": "contradicted"}, {"id": "c10", "text": "b", "verdict": "contradicted"}])
+    assert gate["status"] == "needs_review" and gate["blockers"][0]["kind"] == "contradicted_many"
+    # 実際に流す: LLM が 80 dB 超 vs 81.5 dB を contradicted と判定 → 直さず削られても warnings に残る
+    source = [{"title": "film", "url": "https://doi.org/b", "snippet": "The lattice MXene film reached up to 81.5 dB at 17 um. " * 6}]
+
+    async def complete(messages, *, max_tokens, response_format=None):
+        if response_format:
+            return json.dumps({"verdict": "contradicted", "quote": "", "missing_conditions": [], "reason": "本文は 81.5 dB。92 dB は食い違う"})
+        return messages[-1]["content"].split("レポート:\n")[-1]
+    out = run(rv.verify_report("MXene 膜は 92 dB の遮蔽効果を示す。[1]", source, complete=complete))
+    assert any(w["kind"] == "contradicted_fixed" for w in out["gate"]["warnings"]) or out["gate"]["blockers"]
+
+
+def test_broken_citation_marks_are_counted_warned_and_sanitized():
+    report = "[RD]の薄膜は厚み 15 µm である。[RD] 根拠[RA]は別の値を示す。[100] また [0] もある。[2]"
+    issues = rv.citation_issues(report, 36)
+    assert issues["letter"] == 3 and issues["out_of_range"] == 2 and issues["total"] == 5
+    fixed, n = rv.sanitize_citations("値は 10 dB[R12]。根拠[RE]は別。[3]")
+    assert fixed == "値は 10 dB[12]。根拠は別。[3]" and n == 2
+    out = run(rv.verify_report(report, [{"title": "t", "url": "u", "snippet": "x" * 100}] * 3, complete=None))
+    assert any(w["kind"] == "broken_citations" and "5 件" in w["detail"] for w in out["gate"]["warnings"]) and "出典の番号が壊れている" in out["report"]
+
+
+def test_not_found_always_carries_a_reason_naming_the_source():
+    source = [{"title": "Shielding review", "url": "https://doi.org/c", "snippet": "Some unrelated discussion about polymer processing. " * 8}]
+
+    async def complete(messages, *, max_tokens, response_format=None):
+        return json.dumps({"verdict": "not_found", "quote": "", "missing_conditions": [], "reason": ""})   # 理由が空
+    for report in ("この複合膜は 44 dB の遮蔽効果を示す。[1]\n\n別の複合膜は 55 dB の遮蔽効果を示す。[1]", "この複合膜は 44 dB の遮蔽効果を示す。[1]"):
+        out = run(rv.verify_report(report, source, complete=complete))
+        for c in out["claims"]:
+            assert c["verdict"] == "not_found" and any("Shielding review" in r and "見当たらなかった" in r for r in c["reasons"])
