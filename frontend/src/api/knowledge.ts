@@ -98,6 +98,7 @@ export interface StandardInput {
 }
 
 export interface TableRefinePlan { todo: number; done: number; blocked: number; not_pdf: number; rules: number }
+export interface ReaderRefreshPlan { todo: number; done: number; blocked: number; not_pdf: number; stages: string[]; versions: Record<string, number> }
 export interface RebuildPlan { retag_ai_answers: number; reembed: number; reingest_pdf: number; describe_figures?: number }
 
 /** 文書の構造（軽い部品）: ページごとの表・図の数。取り出していなければ layout は null。 */
@@ -227,6 +228,8 @@ export const knowledgeApi = {
   rebuild: (describe_figures: boolean) => api<{ job_id: string }>("/knowledge/rebuild", { method: "POST", json: { describe_figures } }),
   tableRefinePlan: () => api<TableRefinePlan>("/knowledge/tables/refine"),
   tableRefine: (force: boolean) => api<{ job_id: string }>("/knowledge/tables/refine", { method: "POST", json: { force } }),
+  readerRefreshPlan: () => api<ReaderRefreshPlan>("/knowledge/reader/refresh"),
+  readerRefresh: (force: boolean) => api<{ job_id: string }>("/knowledge/reader/refresh", { method: "POST", json: { force } }),
   find: (query: string, scope: KnowledgeScope, limit = 12) =>
     api<{ results: FoundDocument[] }>("/knowledge/find", { method: "POST", json: { query, scope, limit } }),
   document: (ref: string) => api<DocumentDetail>(`/knowledge/documents/${encodeURIComponent(ref)}`),
