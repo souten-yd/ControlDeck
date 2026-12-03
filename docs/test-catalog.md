@@ -3,8 +3,8 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 374 ファイル、4106 テスト（目的の未記入 7 ファイル）
-- E2E: 178 spec、443 テスト
+- backend: 374 ファイル、4112 テスト（目的の未記入 7 ファイル）
+- E2E: 178 spec、444 テスト
 
 ## backend（backend/tests）
 
@@ -803,6 +803,12 @@
 - `test_delete_account_refuses_symlinked_folder` — アカウントのフォルダがリンクなら削除しない（リンク先＝accounts の外を消さない）。
 - `test_account_labels_including_the_default_account` — アカウントに画面の名前を付けられる。既定のアカウントにも付けられ、消すと外れる。
 - `test_login_name_from_claude_metadata_and_codex_status` — 既定のアカウントの見せ方を、ログインしている名前にする（Claude はメール、Codex はログインの方法）。
+- `test_mask_email_keeps_first_char_and_tld_only` — 伏せる関数: 先頭 1 文字と最上位の区切りだけ残す。メールでないものは空（生の値を返さない）。
+- `test_duplicate_login_detected_by_hash_and_api_has_no_raw_email` — 同じ CLI の別のアカウントが同じアカウントにログインしていたら、両方に印を付け、使用率は先頭にだけ出す。
+- `test_label_refuses_email_and_startup_scrub_removes_recorded_emails` — 名前にメールは付けられない。既に labels.json に入っていたメールは起動の掃除で消える（件数だけ返す）。
+- `test_hiding_default_never_touches_credentials` — 既定のアカウントを一覧から外しても、CLI 自身の設定フォルダ・資格情報は消さない。
+- `test_in_use_counts_consoles_and_team_slots` — 削除の前に知らせるため、そのアカウントを使うコンソールとチームの担い手の件数を返す（名前と件数だけ）。
+- `test_codex_auth_json_is_never_opened` — Codex は鍵・トークンの入った auth.json を開かない。同じアカウントの判定はしない（識別できない）。
 
 ### backend/tests/test_commander_console_lock.py
 
@@ -6380,6 +6386,7 @@
 - モバイル 320px: 一覧から 1 個ずつ開き、閉じる・削除も確認できる
 - ＋ コンソール: 未導入は選べない・アカウント・フォルダ・個数・表示名を選んで開ける（320px）
 - ＋ コンソール: 「新しい作業場所（自動の名前）」が既定で、名前を入れて開ける（${width}px）
+- アカウントの管理: 同じアカウントの印・伏せたメール・使っている先の知らせ・既定は一覧から外す（${label}px）
 - アカウントの管理: 一覧・作る・消す（確認ダイアログ）（320px）
 - PC 1280px: タイル 2 列で並べ、押すと大きく開く（ライト・ダークの撮影も）
 - ロック: 鍵は押すたび切り替わり、ロック中は閉じられない。一括はロック中を飛ばす（320px）
@@ -7321,7 +7328,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 552・試験 4549・目的の未記入 2（ラベル無しの従来の説明 169・対象を書いていない 390）
+- 試験ファイル 552・試験 4556・目的の未記入 2（ラベル無しの従来の説明 169・対象を書いていない 390）
 - 対象が消えた試験（統廃合の候補）: 8 件
 
   - `backend/tests/test_commander_teams.py`: `api:GET /commander/teams`（api の一覧に無い（消えた・改名した））
@@ -7362,7 +7369,7 @@
 | `project-lab` | 5 | 15 |
 | `remote` | 1 | 3 |
 | `route-map` | 0 | 1 |
-| `self-update` | 4 | 88 |
+| `self-update` | 4 | 87 |
 | `settings` | 2 | 12 |
 | `shell` | 3 | 0 |
 | `skills` | 1 | 7 |
