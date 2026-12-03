@@ -115,7 +115,8 @@ def is_protected_collection(name: str) -> bool:
         return False
     if ref is None:
         return False
-    return intake.protected_for(ref.shard, ref.sensitivity, "allowed")
+    # 種類の既定が守る側（本＝local_only）の資料集は、文書を読む前の関所（LLM を呼ぶ前の断り）でも守る側として扱う
+    return intake.protected_for(ref.shard, ref.sensitivity, intake.KIND_AI_USE_DEFAULT.get(ref.kind, "allowed"))
 
 
 def protected_collections(names) -> list[str]:

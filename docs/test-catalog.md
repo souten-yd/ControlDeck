@@ -3,8 +3,8 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 381 ファイル、4217 テスト（目的の未記入 7 ファイル）
-- E2E: 182 spec、459 テスト
+- backend: 382 ファイル、4224 テスト（目的の未記入 7 ファイル）
+- E2E: 183 spec、461 テスト
 
 ## backend（backend/tests）
 
@@ -2501,6 +2501,18 @@
 - `test_zen_file_shape_is_unchanged`
 - `test_old_ciphertext_written_before_the_refactor_is_still_readable` — 統合前のコードと同じ形（Fernet・crypto.encrypt_text）で書いた鍵のファイルを読める。
 
+### backend/tests/test_knowledge_books.py
+
+目的: 本（購入した PDF・EPUB）の入口: 資料集 books・取り込みの口・書庫の「本」・守り（knowledge/books.py）。 目的: - 本の資料集（books。分野 general・種類 book・機密）が必要なときに 1 つだけ作られ、同名で種類の違うものがあれば断ること。 - POST /knowledge/books/pdf-jobs が本の資料集を作って既存の読み取り（reader/register.ingest_file）へ渡すこと（新しい読み取りの系統を作らない）。 ログインしていなければ 401/403。PDF・EPUB 以外は 422。 - 取り込んだ本が書庫の「本」に、題名・著者・出版社・年・章の数つきで並び、ほかの分類に混ざらないこと（counts・絞り込み・検索）。 - 本は常に機密・手元の LLM だけ（ai_use=local_only）。クラウド向けの検索（documents.allowed_for・store.search_all）は会話に結び付けても返さず、 手元（local）は返す。LLM を呼ぶ前の関所（protection.is_protected_collection）は本の資料集を守る側として扱い、串刺し検索（unified_search）の 手元の検索には出る。新しい関所は作らず、既存の方針の読み取りだけで効くこと。 評価: 隔離した data に自作の小さな EPUB・PDF を入れる（利用者の本は使わない）。LLM・埋め込みは呼ばない。 対象: feature:knowledge, api:POST /api/v1/knowledge/books/pdf-jobs, file:backend/app/knowledge/books.py 根拠: 2026-12-04 利用者「DRM フリーの買った本の PDF があるが Knowledge のどこに入れたら、規格などとの統一抽出機能を使って図書として保存できるか？ データは調査、検索などのデータとして再利用したい」。
+
+- `test_books_collection_is_created_once_as_confidential_book_kind`
+- `test_a_same_named_collection_of_another_kind_is_refused`
+- `test_book_job_endpoint_ensures_collection_and_uses_the_existing_reader`
+- `test_book_job_endpoint_requires_login`
+- `test_ingested_book_is_listed_under_book_with_its_fields`
+- `test_book_is_local_only_for_search_and_never_returned_to_cloud`
+- `test_unified_search_finds_the_book_locally_as_a_general_document`
+
 ### backend/tests/test_knowledge_bulk.py
 
 目的: ナレッジの一括取り込み（NDJSON/CSV）と書き出し。 目的: - 大量の文献を 1 行 1 文書で取り込めること。壊れた行・登録済みの識別子・同じ本文は止めずに飛ばし、 行番号と理由を残すこと（最大 200 件・超えたら truncated）。取り込みは既存の ingest_text を通し、 ext_id と sha256 を本文から決めること。登録済みの識別子と本文の sha256 は load_existing の SQL 2 本 （識別子の判定はそのうち 1 本）で読み、埋め込みの前で重複を飛ばすこと。 - 予期しない行の失敗もジョブを止めず、内部の詳細を利用者へ出さないこと。CSV のフィールド上限を 読み終えたら元へ戻し、ほかの処理に副作用を残さないこと。 - 書き出しは 200 件ずつ読み（全件をメモリに載せない）、本文は保存した全文・書誌は識別子を返すこと。 - CSV は表計算ソフトで数式が動かないよう無害化し、取り込むと元の文字列・meta へ戻ること（往復で変わらない）。 - API は 413（上限超過）・404（無いコレクション）・422（不正な形式）を返し、Job の最後に一時ファイルを消すこと。 - 行数 20 万行・1 行 400 万文字の上限を守り、超えた行は行番号つきで飛ばすこと。title は必須で、 書き出しでは空の title に本文の先頭行を充てること。進み具合に内訳を入れ、更新は最大 200 回であること。 - published_at は文書の表に列が無いので meta へ入れ、meta に既に値があればそちらを優先すること。 - 往復: NDJSON と CSV のどちらも、識別子・meta・機密区分・ai_use を変えた 3 文書が別コレクションへ同じ値で移ること （公開の文書を公開のまま移すので allow_public=True を明示する）。 - 機密を下げない: 機密のコレクションへの取り込みでは、行の public を機密のまま入れて数え（sensitivity_kept）、 allow_public=True のときだけ公開で入れること。規格の分野のコレクションは取り込み・書き出しとも断ること（API は 422）。 根拠: 2026-11-29 Claude のレビュー（公開の文書はクラウド LLM 向けの横断検索に返る・購入した規格のライセンス）。 - 冪等: 同じファイルを 2 回取り込んでも増えず、識別子だけ同じで本文が違う行も重複として飛ばされること。 - 壊れた行は種類ごとに（JSON でない・title 無し・text 無し・本文が長すぎ・行が長すぎ）行番号と理由を残し、 正常な行は取り込めること。上限（MAX_LINES）超過は import_file も API も 413/BulkError で断つこと。 - CSV の式の無害化は = + - @ タブ CR 始まりと ' 始まりのすべてで先頭に ' が付き、取り込むと元へ戻ること。 - 権限: 取り込みも書き出しも workflows.edit（書き出しは全文の一括の複製。2026-11-29 Claude のレビューで run から上げた）。 run だけの利用者（operator）も、run も edit も無い利用者（viewer）も両方 403 であること。機密区分・ai_use を書かない行は コレクションの既定（ai_use は allowed）を使うこと。取り込み・書き出しは監査（knowledge.bulk_import / knowledge.bulk_export）に残ること。 - CLI: knowledge-import の既定は計画の表示だけで文書を増やさず、--apply で取り込むこと。計画は bulk.import_file(dry_run=True) と同じ判定で数え、壊れた行の例は最初の 5 件に切ること。同じ本文の再投入では 埋め込みを呼ばないこと。knowledge-export は 1 文書ずつファイルへ書き、既存ファイルは --force が無ければ 上書きしないこと（エラーは stderr と終了コード 1）。--help は利用者が打たない subcommand 名を出さず、 自分のコマンド名と COLLECTION PATH を出すこと。書き出しは .part へ書いてから os.replace し、途中失敗で 元のファイルを壊さず .part も残さないこと。既存の .part は利用者のファイルの可能性があるので消さず断ること。 - レビュー指摘の回帰（2026-11-29 タスク #7、タスク #9 で修正）: 書き出しの Content-Disposition を ASCII の filename と RFC 5987 の filename* に分け、監査に機密区分を入れること（日本語名・引用符・改行はヘッダの 組み立て関数を直接呼んで確かめ、API は英数名で確認する）。U+2028 などを本文に含む NDJSON の 1 行が割れないこと。既知の欄名だけの CSV 見出し（text 列なし）はファイルごと断り、API は Job を 作らず 422 にすること。見出しなしの CSV は今までどおり既定の並びで読むこと。24 時間より古い一時ファイルが 次の取り込みの前に消えること。重複の内訳（duplicates_by）が識別子と本文で分かれること。 根拠: docs/PLAN-knowledge-platform.md §10.3 R3-6「一括取り込み（NDJSON/CSV）・書き出し」（ResearchDataHub の 一括取り込みを統合する）。2026-11-29 Nexarch タスク #2（基本・上限・必須項目・進み具合）を、同日タスク #3で 往復・冪等・壊れた行の理由・権限・機密区分・監査まで広げた。同日タスク #7 でレビューの指摘（日本語名の 500・ 行分割・CSV 見出し・監査・残骸・重複の内訳）をこのファイルへ足した。同じ観点の既存の試験は ./deck.sh test-catalog で 確かめ、新規ファイルは作らずこのファイルを広げた（上限の import_file と 413・CSV の無害化・API の監査は 既存の試験を拡張し、重複する試験は足していない）。埋め込みは既存の _no_embed で置き換え、実データは使わない。
@@ -2586,7 +2598,7 @@
 
 ### backend/tests/test_knowledge_library.py
 
-目的: 資料の一覧（分類ごとの閲覧）の API: GET /api/v1/knowledge/documents。 目的: 分類（特許・規格・論文・一般）ごとに文書を一覧し、大分類（A〜H）・出願人・年・発行元・状態・検索語で絞れ、 ページ送りと件数（facets）が正しいこと。meta の約束の形（summary・pub_number・assignees・cpc・section・publisher…）が まだ無い文書も、今ある書誌（meta.biblio・meta.standard・識別子）から補って一覧に出ること。 検索語は既存の文書検索（search_documents・find_by_identifier）を通り、番号の一致が先頭に来て「どこに当たったか」が付くこと。 会話の資料とニュースは出さないこと。1 万件でも一覧が速いこと。 評価: 隔離した data に文書を直接入れ、関数（library.browse）と API の応答を確かめる。 対象: feature:knowledge, api:GET /api/v1/knowledge/documents, file:backend/app/knowledge/library.py 根拠: 2026-12-02 利用者「Knowledge の資料の管理を大改修して、分類ごとにデータ閲覧ができるように。初めには特許公報の一覧。 検索をかけると絞れるように。特許でも大分類を選択できるように」「両者（特許・規格）とも要約をつけてほしい」。
+目的: 資料の一覧（分類ごとの閲覧）の API: GET /api/v1/knowledge/documents。 目的: 分類（特許・規格・論文・本・一般）ごとに文書を一覧し、大分類（A〜H）・出願人・年・発行元・状態・検索語で絞れ、 ページ送りと件数（facets）が正しいこと。meta の約束の形（summary・pub_number・assignees・cpc・section・publisher…）が まだ無い文書も、今ある書誌（meta.biblio・meta.standard・識別子）から補って一覧に出ること。 検索語は既存の文書検索（search_documents・find_by_identifier）を通り、番号の一致が先頭に来て「どこに当たったか」が付くこと。 会話の資料とニュースは出さないこと。1 万件でも一覧が速いこと。 評価: 隔離した data に文書を直接入れ、関数（library.browse）と API の応答を確かめる。 対象: feature:knowledge, api:GET /api/v1/knowledge/documents, file:backend/app/knowledge/library.py 根拠: 2026-12-02 利用者「Knowledge の資料の管理を大改修して、分類ごとにデータ閲覧ができるように。初めには特許公報の一覧。 検索をかけると絞れるように。特許でも大分類を選択できるように」「両者（特許・規格）とも要約をつけてほしい」。
 
 - `test_categories_default_patent_and_fallback_from_existing_biblio`
 - `test_filters_facets_and_paging`
@@ -6687,6 +6699,13 @@
 - 文書: 👁️（VLM）でページ全体と図表を読み、分類つきで今の読みと並べる／VLM に渡せない資料では押せない
 - 文書: VLM に渡せない資料では 👁️ を押せない
 
+### frontend/e2e/knowledge-books.spec.ts
+
+目的: Knowledge › 資料 › 本: 購入した本（PDF・EPUB）の一覧と「本を入れる」入口。 目的: 「本」の分類が出て、題名・著者・出版社・年・章の数が並び、機密・手元の LLM だけで使うことが短く書いてあること。 本が 1 冊も無いとき、空の説明と「本を入れる」が出ること。「本を入れる」は PDF・EPUB のパスを POST /knowledge/books/pdf-jobs へ送り、 PDF・EPUB 以外は送れないこと。320px と PC 幅で横にはみ出さないこと。 評価: 一覧と取り込みの応答を差し替えて画面を確かめる（本物の取り込みは backend/tests/test_knowledge_books.py）。撮影は test-results/knowledge-books-*.png。 対象: feature:knowledge, api:POST /api/v1/knowledge/books/pdf-jobs, file:frontend/src/features/knowledge/library/Library.tsx 根拠: 2026-12-04 利用者「DRM フリーの買った本の pdf があるが Knowledge のどこに入れたら、規格などとの統一抽出機能を使って図書として保存できるか？」。 */
+
+- 本: 一覧に題名・著者・出版社・年・章が並び、機密の注記が出る（${width}px）
+- 本: 空のときは説明と「本を入れる」が出て、PDF・EPUB のパスを送れる（${width}px）
+
 ### frontend/e2e/knowledge-delete.spec.ts
 
 目的: Knowledge › 資料: 資料を選んで消す・ごみ箱から戻す。 目的: 「選ぶ」か長押しで複数選択でき、「消す（n 件）」で確かめの小窓（件数・7 日間は戻せる）が出ること。消すと一覧から外れ、 ごみ箱（エキスパート）に入り、「戻す」で一覧へ戻ること。同じ公報のまとめの行は、消す写しを選べること（既定は全部）。 「この分類を全部選ぶ」で、ページに関係なく全部が選ばれること。詳細の「…」から 1 件を消せること。 390・320・1280px で横にはみ出さないこと。 評価: 一覧・消す・戻す・ごみ箱の API を状態つきの差し替えで確かめる（本物の削除は backend/tests/test_knowledge_trash.py）。 DELETE_PHOTO_DIR を渡すと、各画面の写真をそこへ撮る。 対象: feature:knowledge, api:POST /api/v1/knowledge/documents/delete, file:frontend/src/features/knowledge/library/DeleteDocs.tsx 根拠: 2026-12-02 利用者「資料について、一般の項目は全て削除して。各資料選択して削除できる機能をつけて」。 */
@@ -7503,7 +7522,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 563・試験 4676・目的の未記入 2（ラベル無しの従来の説明 172・対象を書いていない 393）
+- 試験ファイル 565・試験 4685・目的の未記入 2（ラベル無しの従来の説明 173・対象を書いていない 393）
 - 対象が消えた試験（統廃合の候補）: 10 件
 
   - `backend/tests/test_commander_teams.py`: `api:GET /commander/teams`（api の一覧に無い（消えた・改名した））
@@ -7530,10 +7549,10 @@
 | `auth-access` | 16 | 46 |
 | `diagnostics` | 3 | 13 |
 | `features-registry` | 10 | 17 |
-| `files` | 2 | 5 |
+| `files` | 2 | 6 |
 | `github` | 0 | 1 |
 | `hardware-tuning` | 1 | 6 |
-| `knowledge` | 10 | 49 |
+| `knowledge` | 12 | 49 |
 | `llm-gateway` | 3 | 6 |
 | `logs` | 2 | 0 |
 | `memory` | 0 | 0 |

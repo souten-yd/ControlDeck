@@ -59,7 +59,7 @@ function listResponse(url: URL, rows: Row[]) {
       const inTitle = `${r.title} ${r.title_ja}`.toLowerCase().includes(q);
       return { ...r, hit: exact ? { field: "番号", text: r.number, exact: true } : inTitle ? { field: "題名", text: r.title } : { field: "本文", text: `…${r.body ?? r.summary_line}…`, page: 3 } };
     }).sort((a, b) => Number(Boolean((b as Row & { hit?: { exact?: boolean } }).hit?.exact)) - Number(Boolean((a as Row & { hit?: { exact?: boolean } }).hit?.exact)));
-  const counts = { patent: 0, standard: 0, paper: 0, general: 0 } as Record<string, number>;
+  const counts = { patent: 0, standard: 0, paper: 0, book: 0, general: 0, research: 0 } as Record<string, number>;
   for (const r of found) counts[r.category] += 1;
   const category = get("category") || "patent";
   const scoped = found.filter((r) => category === "all" || r.category === category);
