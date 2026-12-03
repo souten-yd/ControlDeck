@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 373 ファイル、4095 テスト（目的の未記入 7 ファイル）
+- backend: 374 ファイル、4106 テスト（目的の未記入 7 ファイル）
 - E2E: 178 spec、443 テスト
 
 ## backend（backend/tests）
@@ -3579,6 +3579,22 @@
 - `test_switch_blocked_within_hold_returns_busy_switching`
 - `test_running_stream_is_aborted_when_game_starts`
 - `test_plain_http_only_on_loopback_or_tunnel`
+
+### backend/tests/test_node_agent_package.py
+
+目的: ノードの代理（node-agent/）の「配れる形」（パッケージ・署名・入れる側）の試験。一時のホームで模擬し、実機（SteamOS）・本番・外へは触れない。 目的: (1) パッケージに実行に要るものだけが入り（試験・packaging・開発のファイルは入らない）、同じ入力から同じ sha256 になること (2) SHA256SUMS と署名（Ed25519）が正しく、改ざん・別の鍵・署名なしは入れる側が断ること（公開鍵の無い install.sh は署名なしを黙って通さない） (3) install-pkg が版ごとのフォルダ＋current のリンクへ展開し、前の版を 1 つだけ残し、設定・鍵の sha256・証明書を版が変わっても残し、動いていれば起こし直すこと (4) rollback で前の版へ戻れる（もう一度で元へ）・uninstall が代理だけ消し設定を残す（--purge で全部）こと。 根拠: 利用者 2026-12-03「steamOS 用の軽量 API サーバーは…パッケージになってる？」→ 署名つきで配り、入れる・戻す・消すを 1 つの台本で。 同じ観点の試験は無い（./deck.sh test-catalog で確認済み・test_node_agent.py は代理の動作で、配布は見ない）。
+
+- `test_package_has_only_what_runs_and_is_reproducible`
+- `test_sha256sums_and_unsigned_warning`
+- `test_version_has_one_source_and_mismatch_is_refused`
+- `test_signature_matches_embedded_key_and_wrong_key_is_refused`
+- `test_empty_public_key_in_installer_refuses_to_sign`
+- `test_verify_accepts_good_and_refuses_tamper_and_missing_signature`
+- `test_installer_without_public_key_refuses_unless_explicitly_allowed`
+- `test_install_layout_keeps_config_key_cert_and_restarts_when_running`
+- `test_not_running_and_nothing_to_serve_does_not_start`
+- `test_rollback_swaps_and_restarts_and_uninstall_keeps_config`
+- `test_install_from_unpacked_folder_still_works_and_old_layout_is_migrated`
 
 ### backend/tests/test_noesis_docs_sync.py
 
@@ -7305,7 +7321,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 551・試験 4538・目的の未記入 2（ラベル無しの従来の説明 169・対象を書いていない 389）
+- 試験ファイル 552・試験 4549・目的の未記入 2（ラベル無しの従来の説明 169・対象を書いていない 390）
 - 対象が消えた試験（統廃合の候補）: 8 件
 
   - `backend/tests/test_commander_teams.py`: `api:GET /commander/teams`（api の一覧に無い（消えた・改名した））

@@ -291,6 +291,11 @@ ROUTES: tuple[Route, ...] = (
           "ゲーム中（Steam の reaper SteamLaunch AppId=）を 2 秒ごとに見て、見つけたら busy（reason=gaming）を返して新しい依頼を 503 で断り、"
           "走っている依頼を中断して llama-server を止める。終わって既定 120 秒後に起こし直し、読み込みが済んだら busy を外す。"
           "ゲートウェイは busy のノードへ振らず、開始前に切れた依頼は次のノードへ回す（形は node-agent/README.md の /status）"),
+    Route("node-agent-dist", "github", "steam_node", "file",
+          "ノードの代理の配布: 署名つきパッケージ（tar.gz・SHA256SUMS・manifest・署名・install.sh）を Release node-agent-v<版> に添え、ゲーム用 PC の利用者が curl で取って入れる。ControlDeck は取りに行かない（利用者の手）",
+          ("no_secrets",), ("node-agent/packaging/package.py", "node-agent/install.sh"), "llm",
+          "署名は Ed25519（秘密鍵 ~/.keys/node-agent-release.pem は読むだけで出さない）。入れる側は install.sh に固定した公開鍵・sha256・サイズを確かめ、合わなければ何も置かない。"
+          "公開鍵が空の間は署名なしを断る。入れ先は $HOME の下だけ（版ごと・current・previous）。Release は本体の latest にしない（--latest=false）"),
     Route("llm-local-ollama", "runtime_provider", "ollama", "gateway", "Ollama への直結（ゲートウェイは Ollama へ転送しない。管理の一員でもない）", ("loopback", "audit"), _o("models_mgmt/ollama.py"), "llm",
           "宛先 base_url は settings.manage だけが変えられ、loopback か egress.lan_allowed_hosts の宛先だけ受け、変更は監査に残る"),
     Route("llm-cloud", "gateway", "openrouter", "gateway", "外部モデル（cloud:）へ転送。月の上限・データの扱い（zdr・deny）を要求ごとに付ける",
