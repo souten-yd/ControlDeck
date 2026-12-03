@@ -662,13 +662,19 @@ async def gateway_models(request: Request):
 
     seen = {str(i["alias"]) for i in llms}
     for node in await asyncio.to_thread(inference_nodes.list_nodes):
-        if not inference_nodes.is_available(node):
+        managed = bool(node.get("provider"))
+        # RunPod（外部の GPU）は上限の未設定・到達の間も一覧には並べる（ローカルと同じ並び。使えない理由は state に出す）
+        if not (inference_nodes.is_available(node) or (managed and node.get("enabled", True))):
             continue
         for model_id in node.get("models") or []:
             if model_id not in seen:
                 seen.add(model_id)
-                data.append({"id": model_id, "object": "model", "owned_by": node["id"], "runtime": f"node:{node['id']}",
-                             "vision": False, "loaded": inference_nodes.has_loaded(node, model_id), "node": node["id"]})
+                row = {"id": model_id, "object": "model", "owned_by": node["id"], "runtime": f"node:{node['id']}",
+                       "vision": False, "loaded": inference_nodes.has_loaded(node, model_id), "node": node["id"]}
+                if managed:
+                    row.update(provider=node["provider"], external=True, on_demand=True,
+                               state=inference_nodes.view(node)["status"])
+                data.append(row)
     # 外部のフロンティアモデル。使ってよいかは呼び出しのときに呼び出し元ごとに判定する。
     from app.models_mgmt import cloud
 
@@ -965,6 +971,7 @@ async def _gateway_chat(request: Request):
         if not asleep or not await node_router.wake_asleep(str(payload.get("model") or ""), asleep):
             raise
         plan = await asyncio.to_thread(node_router.plan_sync, str(payload.get("model") or ""), intent, confidential)
+    plan = await node_router.guard_external(request, payload, plan)
     if plan is not None:
         node_response = await node_router.dispatch(request, payload, plan, confidential=confidential)
         if node_response is not None:

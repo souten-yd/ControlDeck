@@ -1,5 +1,15 @@
 # 実装状況
 
+## 2026-12-03 RunPod（外部の GPU）を推論ノードと Nexarch へ組み込む（最終計画 3.5 節）
+
+- 役は公開の重みのローカル LLM の推論だけ。RunPod は必ず trust=external（`nodes.effective_trust` が provider を見て昇格させない）。秘密の印・守る資料・閉じたチーム（local_only）は振られず、印が無くても本文が守るデータの指紋と一致したら外の候補から外す（`node_router.guard_external`・照合できないときも外す）。通信は家から始めるだけ。
+- 管理（`models_mgmt/runpod.py`・API `models_mgmt/runpod_api.py` `/runpod`・`data/runpod.json` 0600）: 鍵は暗号化・返さない（key_set だけ）・監査・ログに出さない。使う API は RunPod 公式 v2（`https://api.runpod.io`・Bearer）の `GET /v2/billing/balance`（接続の確認）・`GET /v2/serverless`・`GET /v2/pods`・`POST /v2/pods/{id}/action`・`GET /v2/billing/serverless|pods`（今日の使用額）と、`https://api.runpod.ai/v2/{id}/health`（worker 数と待ち）。
+- endpoint は推論ノード（provider=runpod・trust=external・on_demand・base_url `https://api.runpod.ai/v2/<id>/openai/v1`）として自動登録。健康確認は health だけ（`/openai/v1/models` は worker を起こして課金されるので叩かない。モデル名は endpoint の env の MODEL_NAME / OPENAI_SERVED_MODEL_NAME_OVERRIDE から読み、確かめるのは明示の操作だけ）。
+- 費用の守り: 1 日の上限（未設定の間は起動も推論も不可で「上限を決めてください」）・上限到達で新しい要求を断り ControlDeck が起動した Pod を止める・使わない Pod（同じく ControlDeck が起動したもの）は idle_stop_min 分で自動停止（`guard_loop`）。冷えた起動は待って流す（上限 cold_start_wait_s・待つ間は node status=warming）。
+- ローカルのような接続: ゲートウェイの `/v1/models`・OpenCode のモデル選択（provider.py）・チームの役割のモデル選択（group=runpod）に手元と同じ並びで出る。閉じたチームは `teams.local_model_problem` がサーバーでも断る。swarm の nodes にも provider つきで出る。
+- 画面: Nexarch に RunPod のタイル（endpoint・Pod ごと）と設定シート、Settings「推論の機械」に設定カード。試験 `backend/tests/test_runpod.py`（模擬の RunPod）・E2E `frontend/e2e/commander-runpod.spec.ts`。ルートマップ: runpod-inference・runpod-egress・runpod-settings。
+- 未確認: 実際の RunPod での動作（鍵と費用が無いため模擬のみ）。billing の lastN=1 の「今日」は UTC の日。
+
 ## 2026-12-03 ゲートウェイを複数の推論ノードへ振り分ける（設計案 段 1〜2）
 
 - 利用者の決定（2026-12-03）: Mac mini（チャットの主）とゲーム用 PC（使えるときだけ）を足して実質 2 台の API サーバにする。守る資料は、家の LAN・鍵あり・暗号化した通信で、利用者が手元と明示した自分の機械なら扱ってよい（クラウドは不可のまま）。設計は `~/ControlDeck-評価/2026-12-03-複数の機械の構成の設計案.md`。

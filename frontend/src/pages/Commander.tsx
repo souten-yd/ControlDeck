@@ -10,12 +10,14 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useSearchParams } from "react-router-dom";
 import { closeAllConsoles, closeConsole, commanderErrorText, fetchClis, fetchConsoles, fetchTeams, fetchTeamsSummary, type CommanderConsole } from "../api/commander";
 import { useMediaQuery } from "../hooks/useMediaQuery";
-import { ConfirmDialog, EmptyState, IconButton, SegmentedTabs, Skeleton, DropdownMenu, type MenuItem } from "../components/ui";
+import { BottomSheet, ConfirmDialog, EmptyState, IconButton, SegmentedTabs, Skeleton, DropdownMenu, type MenuItem } from "../components/ui";
 import { IconDots, IconListRows, IconPlus, IconTilesPreview } from "../components/icons";
 import { PageHeader } from "../components/PageHeader";
 import { ConsoleRow, ConsoleTile } from "../features/commander/ConsoleTile";
 import { TeamView } from "../features/commander/TeamView";
 import { NewConsoleSheet } from "../features/commander/NewConsoleSheet";
+import { RunpodSection } from "../features/commander/RunpodTiles";
+import { RunpodSettingsCard } from "../features/settings/RunpodSettings";
 import { AccountsSheet } from "../features/commander/AccountsSheet";
 import { AutoRestoreSheet } from "../features/commander/AutoRestoreSheet";
 import { GlobalResumeMessageSheet } from "../features/commander/ResumeMessageSheet";
@@ -70,6 +72,7 @@ export default function CommanderPage() {
   const [accountsSheet, setAccountsSheet] = useState(false);
   const [resumeSheet, setResumeSheet] = useState(false);
   const [restoreSheet, setRestoreSheet] = useState(false);
+  const [runpodSheet, setRunpodSheet] = useState(false);
   const [bulkClosing, setBulkClosing] = useState(false);
   const [bulkBusy, setBulkBusy] = useState(false);
   const [defaultsSheet, setDefaultsSheet] = useState(false);
@@ -174,6 +177,7 @@ export default function CommanderPage() {
   const lockedCount = items.filter((item) => item.commander_locked).length;
   const menuItems: MenuItem[] = [
     { label: "アカウントの管理", onSelect: () => setAccountsSheet(true) },
+    { label: "RunPod の設定", onSelect: () => setRunpodSheet(true) },
     { label: "自動再開の文言（全体）", onSelect: () => setResumeSheet(true) },
     { label: "チームの既定（チームリーダー・保存先）", onSelect: () => setDefaultsSheet(true) },
   ];
@@ -258,6 +262,7 @@ export default function CommanderPage() {
           ))}
         </ul>
       )}
+      <RunpodSection onSettings={() => setRunpodSheet(true)} />
       </>)}
 
       {closing && (
@@ -284,6 +289,7 @@ export default function CommanderPage() {
           onClose={() => setBulkClosing(false)}
         />
       )}
+      {runpodSheet && <BottomSheet title="RunPod の設定" onClose={() => setRunpodSheet(false)}><RunpodSettingsCard bare /></BottomSheet>}
       {newSheet && <NewConsoleSheet clis={clis} onClose={() => setNewSheet(false)} />}
       {accountsSheet && <AccountsSheet clis={clis} onClose={() => setAccountsSheet(false)} />}
       {resumeSheet && <GlobalResumeMessageSheet onClose={() => setResumeSheet(false)} />}

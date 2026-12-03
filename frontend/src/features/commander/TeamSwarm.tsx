@@ -33,7 +33,7 @@ export function SwarmPanel({ team, expert }: { team: Team; expert: boolean }) {
         <ul data-team-swarm-nodes className="mt-1.5 flex min-w-0 flex-wrap gap-1.5">
           {view!.nodes.map((n) => (
             <li key={n.node_id} data-swarm-node={n.node_id} className={`${CHIP} bg-zinc-100 text-zinc-700 dark:bg-zinc-800 dark:text-zinc-200`}>
-              {n.node_id === "local" ? "推論 PC" : n.node_id}　空き {n.free}／{n.slots_total}{n.healthy ? "" : "（停止）"}
+              {n.node_id === "local" ? "推論 PC" : n.provider === "runpod" ? `RunPod ${n.node_id.replace(/^runpod-/, "")}` : n.node_id}　空き {n.free}／{n.slots_total}{n.healthy ? "" : "（停止）"}
             </li>
           ))}
         </ul>

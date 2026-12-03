@@ -113,6 +113,12 @@ def _opencode_models(account: str) -> tuple[list[dict], str]:
         ids += [(str(i["alias"]), str(i["alias"])) for i in local_llm.llm_instances() if i.get("alias")]
     except Exception:  # noqa: BLE001 - ローカルのモデルの一覧を取れなくても動かす
         logger.warning("ゲートウェイのモデルの一覧を読めませんでした")
+    try:  # RunPod（外部の GPU）のモデル。ローカルと同じ並びで、印だけ付ける（使える間だけ）
+        from app.models_mgmt import runpod
+
+        ids += [(m, f"{m}（RunPod）") for m in sorted(runpod.runpod_models())]
+    except Exception:  # noqa: BLE001
+        logger.warning("RunPod のモデルの一覧を読めませんでした")
     try:
         from app.integrations.opencode import provider
 
@@ -190,6 +196,12 @@ def role_choices() -> dict:
 
     choices: list[dict] = []
     seen: set[str] = set()
+    try:
+        from app.models_mgmt import runpod
+
+        runpod_ids = runpod.runpod_models()
+    except Exception:  # noqa: BLE001
+        runpod_ids = set()
 
     def add(cli: str, account: str, model: str, label: str, group: str, efforts: list[str]) -> None:
         if f"{cli}:{model}" in seen:
@@ -207,7 +219,8 @@ def role_choices() -> dict:
     for row in accounts.opencode_connections():
         for m in list_models("opencode", str(row["name"]))["models"]:
             model = str(m["id"])
-            group = "opencode" if model_choice.is_zen(model) else ("openrouter" if model.startswith("cloud:") else "local")
+            group = ("opencode" if model_choice.is_zen(model) else "openrouter" if model.startswith("cloud:")
+                     else "runpod" if model in runpod_ids else "local")
             add("opencode", str(row["name"]), model, str(m["label"]), group, m["efforts"])
     note = ("Claude は別名のほか完全なモデル名も入力できます / Codex の一覧は models_cache.json から（読めなければ名前を入力） / "
             "OpenCode の考えるレベルはモデルの variant")

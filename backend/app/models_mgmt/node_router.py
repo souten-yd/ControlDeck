@@ -114,6 +114,29 @@ async def wake_asleep(model: str, asleep: list[dict]) -> bool:
     return False
 
 
+async def guard_external(request: Request, payload: dict, plan: list[Candidate] | None) -> list[Candidate] | None:
+    """外（手元でないノード＝RunPod など）が候補に入るときは、クラウドと同じ関所（守るデータの指紋）を通す。
+    一致したら外の候補を外す（手元だけに回す）。照合できない（索引が作れない）ときも外す（fail-closed）。
+    手元の候補が残らなければ 403 を返す。"""
+    if not plan or all(c.hand for c in plan):
+        return plan
+    from app.models_mgmt import content_guard
+
+    try:
+        index = await content_guard.ensure_ready()
+        matched, _docs = content_guard.inspect(payload, index)
+    except content_guard.IndexUnavailable:
+        matched = 1
+    if not matched:
+        return plan
+    _audit_log.warning("audit action=gateway.protected_content_blocked_node model=%s result=denied", str(payload.get("model") or "")[:120])
+    kept = [c for c in plan if c.hand]
+    if not kept:
+        await content_guard.refuse_protected_content(request, payload)      # 403（または照合できないときの 503）
+        raise HTTPException(status_code=403, detail=content_guard.REFUSAL)
+    return kept
+
+
 def decisions() -> list[dict]:
     return list(_decisions)[-20:]
 
@@ -148,6 +171,13 @@ def plan_sync(model: str, intent: str, confidential: bool) -> list[Candidate] | 
     if local is not None:
         cands.append(local)
     if not cands:
+        blocked = next((n for n in serving if n.get("provider")), None)
+        if blocked is not None and not confidential:
+            from app.models_mgmt import runpod
+
+            reason = runpod.block_reason()
+            if reason:
+                raise HTTPException(status_code=503, detail=f"RunPod は使えません: {reason}", headers={"Retry-After": "30"})
         if confidential:
             _audit_log.warning("audit action=gateway.confidential_node_unavailable model=%s result=denied", model[:120])
             raise HTTPException(status_code=503, detail="守る資料の仕事を受けられる手元のノードがありません（クラウドへは回しません）",
@@ -201,8 +231,14 @@ def _error_chunk(reason: str) -> bytes:
 
 async def _relay(node: dict, payload: dict):
     """1 つのノードへ中継する。使えなければ _Retry（クライアントへ何も送る前）。"""
+    managed = bool(node.get("provider"))
     try:
-        base = nodes.normalize_url(node["base_url"])
+        if managed:
+            from app.models_mgmt import runpod
+
+            base = runpod.node_base_url(node)
+        else:
+            base = nodes.normalize_url(node["base_url"])
     except ValueError as exc:
         nodes.report_failure(node, str(exc))
         raise _Retry from exc
@@ -211,9 +247,16 @@ async def _relay(node: dict, payload: dict):
     st = nodes.state(node["id"])
     started = time.monotonic()
     timeout = httpx.Timeout(None if payload.get("stream") else 600, connect=10)
+    if managed:
+        # 冷えた起動（worker が起きるまで 60〜90 秒以上）は待って流す。待つ上限は設定の cold_start_wait_s（既定 300 秒）
+        wait = float(runpod.settings()["cold_start_wait_s"])
+        timeout = httpx.Timeout(max(wait, 600.0) if not payload.get("stream") else wait, connect=10)
     client = nodes.http_client(node, base, timeout=timeout)
     st.inflight += 1
     handed_over = False
+    if managed:
+        runpod.mark_warming(node, True)          # 最初の応答が来るまで「起動中」と見せる（health の initializing も見る）
+    warming = managed
     try:
         if not payload.get("stream"):
             try:
@@ -222,8 +265,11 @@ async def _relay(node: dict, payload: dict):
                 nodes.note_connect_error(node, exc)
                 raise _Retry from exc
             body = _json_or_none(response.content)
+            if warming:
+                runpod.mark_warming(node, False)
+                warming = False
             reason = nodes.is_busy_error(response.status_code, body, response.headers)
-            if reason:
+            if reason and not managed:
                 nodes.report_busy(node, reason)
                 raise _Retry
             if response.status_code >= 500:
@@ -270,6 +316,9 @@ async def _relay(node: dict, payload: dict):
             raise _Retry
         nodes.report_success(node, (time.monotonic() - started) * 1000)
         handed_over = True
+        if warming:
+            runpod.mark_warming(node, False)
+            warming = False
 
         async def relay() -> AsyncIterator[bytes]:
             try:
@@ -311,6 +360,8 @@ async def _relay(node: dict, payload: dict):
 
         return StreamingResponse(tracked(), media_type="text/event-stream", background=BackgroundTask(finish))
     finally:
+        if warming:
+            runpod.mark_warming(node, False)
         if not handed_over:
             st.inflight = max(0, st.inflight - 1)
             await client.aclose()

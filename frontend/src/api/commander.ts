@@ -228,10 +228,10 @@ export async function fetchModelChoices(): Promise<ModelChoices> {
 }
 export const MODEL_GROUP_LABEL: Record<string, string> = {
   local: "ローカル", opencode: "OpenCode（無料・Go）", openrouter: "OpenRouter",
-  claude: "Claude", codex: "Codex", api: "API", other: "その他",
+  runpod: "RunPod（外部の GPU）", claude: "Claude", codex: "Codex", api: "API", other: "その他",
 };
 /** まとまりの並び（画面の選択肢の順）。知らないまとまりは後ろへ。 */
-export const MODEL_GROUP_ORDER: readonly string[] = ["local", "opencode", "openrouter", "claude", "codex", "api", "other"];
+export const MODEL_GROUP_ORDER: readonly string[] = ["local", "runpod", "opencode", "openrouter", "claude", "codex", "api", "other"];
 
 export interface ModelInfo { id: string; label: string; efforts: string[]; default_effort: string }
 export interface ModelsInfo {
@@ -505,7 +505,7 @@ export interface Team {
   swarm_max?: number;
   swarm_day_tokens?: number;
   swarm_task_tokens?: number;
-  swarm_view?: { nodes: { node_id: string; trust: string; kind: string; slots_total: number; slots_busy: number; free: number; healthy: boolean }[];
+  swarm_view?: { nodes: { node_id: string; trust: string; kind: string; slots_total: number; slots_busy: number; free: number; healthy: boolean; provider?: string }[];
     day_tokens: number; spawned: number; reaped: number; active: number; last?: { at: number; text: string } | null } | null;
   /** ControlDeck の起動のとき、再起動で中断されたチームリーダーを自動で再開する（既定は入）。 */
   auto_resume?: boolean;
