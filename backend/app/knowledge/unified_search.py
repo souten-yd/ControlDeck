@@ -30,8 +30,8 @@ from app.knowledge import documents, federated, library, search_index, store, te
 
 logger = logging.getLogger("control_deck.knowledge.unified_search")
 
-TYPES = ("news", "patent", "standard", "paper", "general", "thing", "event")
-LOCAL_TYPES = ("news", "patent", "standard", "paper", "general")
+TYPES = ("news", "patent", "standard", "paper", "general", "research", "thing", "event")
+LOCAL_TYPES = ("news", "patent", "standard", "paper", "general", "research")   # research＝調査（knowledge/research.py。一般の分野の文書。category=research）
 SORTS = ("relevance", "newest")
 SOURCES = ("local", "noesis")
 RRF_K = 60
@@ -614,14 +614,14 @@ def local_candidates(p: Params, q_en: str, vector, model: str, phase: str = "all
     cands: dict[str, Cand] = {}
     info = {"lists": {}}
     shards = []
-    if any(t in want for t in ("patent", "standard", "paper", "general")):
+    if any(t in want for t in ("patent", "standard", "paper", "general", "research")):
         shards += ["patents", "standards", "general"]
     if "news" in want:
         shards.append("news")
     scope = set(p.collections)
-    focus = bool(p.fields) and any(t in want for t in ("patent", "standard", "paper", "general"))
+    focus = bool(p.fields) and any(t in want for t in ("patent", "standard", "paper", "general", "research"))
     idx_ok = False
-    if phase in ("all", "text", "en") and any(t in want for t in ("patent", "standard", "paper", "general")) and p.index:
+    if phase in ("all", "text", "en") and any(t in want for t in ("patent", "standard", "paper", "general", "research")) and p.index:
         try:
             t_i = time.monotonic()
             search_index.ensure("docs", _stamp_of("docs"), lambda: search_index.refresh(rows, force=True))
@@ -666,7 +666,7 @@ def local_candidates(p: Params, q_en: str, vector, model: str, phase: str = "all
                     continue
                 _add(cands, ref, typ, name, rank, rows.get(ref), text)
     info["shards_ms"] = round((time.monotonic() - t_s) * 1000, 1)
-    if phase in ("all", "text") and any(t in want for t in ("patent", "standard", "paper", "general")):
+    if phase in ("all", "text") and any(t in want for t in ("patent", "standard", "paper", "general", "research")):
         rows_view = {r: v for r, v in rows.items() if not scope or v["collection"] in scope}
         if not idx_ok:
             for rank, ref in enumerate(meta_scores(p.q, rows_view), 1):
@@ -1218,7 +1218,7 @@ async def _search(p: Params, *, vector_fn=None, noesis_fn=None, rerank_fn=None) 
                     full = {"meta": d["meta"], "protected": _protected(d)}
                 except store.KnowledgeError:
                     pass
-            elif c.type in ("paper", "general") and c.ref.split(":")[0] in store.SHARDS:
+            elif c.type in ("paper", "general", "research") and c.ref.split(":")[0] in store.SHARDS:
                 full = {"protected": _protected({"ref": c.ref, "collection": c.row.get("collection"), "sensitivity": c.row.get("sensitivity"),
                                                  "ai_use": c.row.get("ai_use")})}
             out.append(_present(c, p, q_en, full))

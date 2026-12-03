@@ -534,6 +534,11 @@ class _TeamUpdate(BaseModel):
     # 再起動で中断されたチームリーダーを自動で続きから再開する。既定は入
     auto_resume: bool | None = None
     autonomy: str | None = Field(default=None, max_length=10)
+    # スウォーム（担い手の自動の増減・仕事の分割・fanout・受け渡し）。既定は切。上限は検証（teams.py）
+    swarm: bool | None = None
+    swarm_max: int | None = None
+    swarm_day_tokens: int | None = None
+    swarm_task_tokens: int | None = None
 
 
 class _TeamMembers(BaseModel):
@@ -595,6 +600,9 @@ class _TaskBody(BaseModel):
     assignee: str | None = Field(default=None, max_length=64)
     status: str | None = Field(default=None, max_length=20)
     role: str | None = Field(default=None, max_length=16)
+    # 同じ仕事を N 人で解いて 1 つを採る（スウォームが入のときだけ効く。1〜4）・先に終わらせる仕事の番号
+    fanout: int | None = None
+    depends_on: list[int] | None = Field(default=None, max_length=20)
 
 
 class _ReportBody(BaseModel):

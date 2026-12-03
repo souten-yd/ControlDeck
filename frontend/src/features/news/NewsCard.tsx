@@ -5,6 +5,7 @@ import { useToasts } from "../../stores";
 import { chNo } from "./newsTheme";
 import { ArticleLink } from "./ArticleLink";
 import { useNoesisOpen } from "./noesis/Sheets";
+import { OriginalLine, TranslateButton, useTranslation } from "./Translate";
 
 export interface CardChannel { id: string; name: string; color: string; number: number }
 
@@ -41,6 +42,9 @@ export function NewsCard({ item, channel, label, hideRemoves = false, dimRead = 
     if (hideRemoves) toast("隠しました", "info", { label: "元に戻す", onClick: () => send("hide", false) });
   };
   const open = () => send("open");
+  const tTitle = useTranslation(item.title, item.id > 0 ? item.id : undefined, "title");
+  const sumText = item.summary || item.snippet || "";
+  const tSum = useTranslation(item.translated ? "" : sumText, item.id > 0 ? item.id : undefined, "summary");   // 訳済みの概要は訳さない
   const archived = item.archived === true;      // RAG にだけ残る記事: 操作の相手（id）が無い
   return (
     <article data-news-card className={`nw-card${dimRead && item.state.open ? " read" : ""}${fresh ? " nn-enter" : ""}`} style={color ? ({ "--ch": color } as CSSProperties) : undefined}>
@@ -53,8 +57,10 @@ export function NewsCard({ item, channel, label, hideRemoves = false, dimRead = 
           <span className="src">{item.source}</span>
           <span>· {relativeTime(item.published_at)}</span>
         </p>
-        <h3 className="card-title"><ArticleLink item={item} onOpen={open}>{item.title}</ArticleLink></h3>
-        {(item.summary || item.snippet) && <p className="card-sum">{item.summary || item.snippet}</p>}
+        <h3 className="card-title"><ArticleLink item={item} onOpen={open}>{tTitle.tr?.ja ?? item.title}</ArticleLink><TranslateButton state={tTitle} /></h3>
+        {tTitle.tr && <OriginalLine text={item.title} tr={tTitle.tr} />}
+        {sumText && <p className="card-sum">{tSum.tr?.ja ?? sumText}<TranslateButton state={tSum} /></p>}
+        {tSum.tr && <OriginalLine text={sumText} tr={tSum.tr} />}
         <TranslatedMark item={item} />
         {archived && <p className="nw-muted" style={{ margin: 0, fontSize: ".72rem" }}>アーカイブ（RAG にだけ残っている記事）</p>}
         {item.topics.length > 0 && (
