@@ -661,11 +661,13 @@ def search_passages(layout: dict) -> list[dict]:
         # 表の直前の「Table N」の行を表の題名として付ける
         texts = [b for b in p["blocks"] if b["t"] in ("text", "heading")]
         for b in p["blocks"]:
+            if b["t"] == "table" and b.get("not_table"):
+                continue                # 表でないと分類された罫線（グラフの枠・流れ図の箱）は表の断片にしない
             if b["t"] == "table":
                 above = [t for t in texts if t["bbox"][3] <= b["bbox"][1] + 4 and re.match(r"^\s*(Table|表|TABLE)", t["text"])]
                 title = max(above, key=lambda t: t["bbox"][3])["text"][:200] if above else ""
                 text = (f"{title}\n" if title else "") + f"（p.{p['n']} の表）\n" + table_markdown(b["rows"])
-                if b.get("rows") and not b.get("vlm_only"):
+                if b.get("rows") and not b.get("vlm_only") and not b.get("orig_unreliable"):
                     out.append({"text": text, "locator": {"page": p["n"], "kind": "table", "id": b["id"], "bbox": b["bbox"]}})
                 v = b.get("vlm")
                 if v and v.get("rows"):       # 画像を VLM で読んだ表（モデルの読み取り・未確認の値に印）
@@ -747,8 +749,11 @@ def rebuild_html(layout: dict, page: int, *, fig_url: Callable[[str], str | None
                 lx0, ly0, lx1, ly1, ltext = ln
                 lpos = f"left:{lx0 / w * 100:.2f}%;top:{ly0 / h * 100:.2f}%;height:{max(ly1 - ly0, 1) / h * 100:.2f}%"
                 out.append(f'<{tag} class="{cls}" data-block="{b["t"]}" style="{lpos};white-space:nowrap;font-size:{size / w * 100:.3f}cqw">{_esc(ltext)}</{tag}>')
+        elif b["t"] == "table" and b.get("not_table"):
+            continue                    # 表でないと分類された罫線は再構成でも表にしない（元の図は左の画像）
         elif b["t"] == "table":
-            rows = "".join("<tr>" + "".join(f"<td>{_esc(c)}</td>" for c in r) + "</tr>" for r in b["rows"])
+            shown = b["vlm"]["rows"] if b.get("orig_unreliable") and b.get("vlm") else b["rows"]          # 元の抽出が崩れていて読み直した表があるときはそちらを出す
+            rows = "".join("<tr>" + "".join(f"<td>{_esc(c)}</td>" for c in r) + "</tr>" for r in shown)
             size = min(10, max(5, (y1 - y0) / max(len(b["rows"]), 1) * 0.55))
             out.append(f'<div class="b" data-block="table" data-id="{_esc(b["id"])}" style="{pos};font-size:{size / w * 100:.3f}cqw"><table>{rows}</table></div>')
         elif b["t"] == "figure":
@@ -764,6 +769,8 @@ def _block_flow(b: dict, fig_url) -> str:
         return f'<h{min(b.get("level", 2) + 1, 4)}>{_esc(b["text"])}</h{min(b.get("level", 2) + 1, 4)}>'
     if b["t"] == "text":
         return f"<p>{_esc(b['text'])}</p>"
+    if b["t"] == "table" and b.get("not_table"):
+        return ""
     if b["t"] == "table":
         rows = "".join("<tr>" + "".join(f"<td>{_esc(c)}</td>" for c in r) + "</tr>" for r in b["rows"])
         return f'<table data-id="{_esc(b["id"])}">{rows}</table>'

@@ -10,13 +10,15 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 import time
 from pathlib import Path
 
 from app.knowledge import docview, documents, pdf_tables, store
-from app.knowledge.reader import core, graph as reader_graph, tables as reader_tables
+from app.knowledge.reader import core, graph as reader_graph, tables as reader_tables, vlm_full as reader_vlm_full
 
-SLOT = {"table": "vlm", "graph": "vlm_graph"}
+SLOT = {"table": "vlm", "graph": "vlm_graph", "page": "vlm_full"}
+FULL = "vlm_full"          # 👁️（VLM の全部読み）の結果を置く欄（どの図表・ページでも同じ）
 
 
 class BlockError(ValueError):
@@ -26,20 +28,27 @@ class BlockError(ValueError):
 def _find(layout: dict, block_id: str) -> tuple[dict, dict]:
     for p in layout["pages"]:
         for b in p["blocks"]:
-            if b.get("id") == block_id and b["t"] in ("table", "graph"):
+            if b.get("id") == block_id and b["t"] in ("table", "graph", "page"):
+                return p, b
+    m = re.fullmatch(r"pg(\d+)", block_id)          # ページ全体（👁️）。最初に読み直すまでレイアウトには無いので、その場で作る（書くのは読み直しのとき）
+    if m:
+        for p in layout["pages"]:
+            if p["n"] == int(m.group(1)):
+                b = {"t": "page", "id": block_id, "bbox": [0, 0, p["w"], p["h"]], "size": 0}
+                p["blocks"].append(b)
                 return p, b
     raise BlockError("図表が見つかりません")
 
 
 def _kind(block: dict) -> str:
-    return "graph" if block["t"] == "graph" else "table"
+    return {"graph": "graph", "page": "page"}.get(block["t"], "table")
 
 
 def _snapshot(block: dict) -> None:
     """最初に版を積むとき、今の読み（取り込みの結果）を v0 にして残す（戻せるように）。"""
     if "versions" in block:
         return
-    cur = block.get(SLOT[_kind(block)])
+    cur = block.get(SLOT[_kind(block)]) if block["t"] != "page" else None
     block["versions"] = [{"id": "v0", "method": (cur or {}).get("method") or (cur or {}).get("source") or "ingest", "at": int(time.time()),
                           "score": (cur or {}).get("score"), "result": cur, "reason": "取り込みのときの読み"}]
     block["current"] = "v0" if cur else None
@@ -64,19 +73,24 @@ def _write(ref: str, layout: dict) -> None:
 
 
 def _replace_chunks(ref: str, block: dict, page: dict) -> int:
-    """その図表の断片だけを入れ替える（locator.id が同じ・kind が table か graph のもの）。他の断片は触らない。"""
+    """その図表（locator.id が同じ）の断片だけを、今採っている読みの断片に入れ替える。他の断片は触らない。
+    表でないと分かった罫線（👁️ の分類）の元の表の断片は外し、v0 へ戻したときは元の表の断片が戻る。"""
     from app.knowledge import docextract, textproc
 
     shard, doc_id = documents.parse_ref(ref)
-    if block["t"] == "graph":
+    if block.get(FULL):
+        new = reader_vlm_full.passages(block["id"], block[FULL], page["n"])
+    elif block["t"] == "graph":
         new = reader_graph.passages(block) if block.get("vlm_graph") else []
+    elif block["t"] == "page":
+        new = []
     else:
-        one = {"pages": [{**page, "blocks": [block]}]}
-        new = [x for x in docextract.search_passages(one) if x["locator"].get("source") in ("vlm", "text_grid")]
+        texts = [b for b in page["blocks"] if b["t"] in ("text", "heading")]
+        new = docextract.search_passages({"pages": [{**page, "blocks": texts + [block]}]})
     conn = store.connect(shard)
     try:
         rows = conn.execute("SELECT id, locator FROM chunks WHERE doc_id=?", (doc_id,)).fetchall()
-        old = [r["id"] for r in rows if _loc(r["locator"]).get("id") == block["id"] and (_loc(r["locator"]).get("source") in ("vlm", "text_grid", "vlm_graph"))]
+        old = [r["id"] for r in rows if _loc(r["locator"]).get("id") == block["id"]]
         doc = conn.execute("SELECT collection_id FROM documents WHERE id=?", (doc_id,)).fetchone()
         top = conn.execute("SELECT COALESCE(MAX(idx), -1) FROM chunks WHERE doc_id=?", (doc_id,)).fetchone()[0]
         conn.execute("BEGIN IMMEDIATE")
@@ -103,9 +117,15 @@ def _loc(raw) -> dict:
 
 
 def _apply(block: dict, version: dict) -> None:
-    slot = SLOT[_kind(block)]
-    if version.get("result") is None:
+    """版を表示に使う。👁️ の全部読み（method=vlm_full）は vlm_full の欄、それ以外は表・グラフの欄。切り替えるとき他方の欄は外す。"""
+    slot = FULL if version.get("method") == FULL else SLOT[_kind(block)]
+    block.pop(FULL, None)
+    if slot != FULL and version.get("result") is None:
         block.pop(slot, None)
+    elif slot == FULL:
+        block[FULL] = version["result"]
+        if block["t"] != "page":
+            block.pop(SLOT[_kind(block)], None)       # 表・グラフの欄は版の履歴（v0）に残っているので、戻すときに戻る
     else:
         block[slot] = version["result"]
     block["current"] = version["id"]
@@ -141,7 +161,7 @@ def revert(ref: str, block_id: str) -> dict:
 def flag(ref: str, block_id: str, method: str) -> dict:
     layout, _ = _need(ref)
     page, block = _find(layout, block_id)
-    if method not in {m.name for m in core.methods(_kind(block))}:
+    if _kind(block) == "page" or method not in {m.name for m in core.methods(_kind(block))}:
         raise BlockError("不明な方法です")
     flagged = block.setdefault("flagged_methods", [])
     if method not in flagged:
@@ -182,6 +202,23 @@ async def reextract(ref: str, block_id: str, method: str = "auto", job=None) -> 
     page, block = _find(layout, block_id)
     _snapshot(block)
     kind = _kind(block)
+    if method == FULL or kind == "page":
+        # 👁️: VLM で範囲（図表・ページ全体）を読む。まず分類してから種類ごとに読む（reader/vlm_full.py）。守る資料は VLM に渡さない
+        if method not in ("auto", FULL):
+            raise BlockError("ページ全体は 👁️（VLM）の読み取りだけです")
+        if not vlm_ok:
+            raise BlockError("この資料は VLM に渡せません（扱いの方針）")
+        pdf = docview.original_pdf(ref)
+        text = await asyncio.to_thread(_page_text, pdf, page["n"])
+        old_graph = block.get("vlm_graph") or {}
+        result = await reader_vlm_full.read(pdf, page["n"], None if block["t"] == "page" else block["bbox"], text, w=page["w"], h=page["h"],
+                                            label=old_graph.get("label", ""), job=job)
+        vid = f"v{len(block['versions'])}"
+        cls = result["classification"]
+        block["versions"].append({"id": vid, "method": FULL, "at": int(time.time()), "score": None,
+                                  "reason": f"VLM の全部読み（分類: {cls['kind']}・{cls['reason'][:80]}）", "result": result})
+        await asyncio.to_thread(_write, ref, layout)
+        return {**summary(block), "new_version": vid, "method": FULL}
     tried = {v["method"] for v in block["versions"]}
     name = next_method(block, page, tried, vlm_ok) if method == "auto" else method
     if name is None:
@@ -238,13 +275,18 @@ def preview(ref: str, block_id: str, version_id: str | None = None) -> dict:
     def shape(res):
         if res is None:
             return None
+        if res.get("full"):
+            return reader_vlm_full.shape(res)
         if block["t"] == "graph":
             return {"title": res.get("title"), "curves": [{"name": c["name"], "markdown": reader_graph.markdown(c, res["x_axis"], res["y_axis"])} for c in res["curves"]],
                     "method": res.get("method"), "score": res.get("score"), "unconfirmed": res.get("unconfirmed")}
         return {"rows": res["rows"], "method": res.get("source"), "unconfirmed": len(res.get("unconfirmed") or [])}
 
-    current = block.get(SLOT[_kind(block)])
+    current = block.get(FULL) or (block.get(SLOT[_kind(block)]) if block["t"] != "page" else None)
+    if current is None and block["t"] == "table" and not block.get("not_table"):
+        current = {"rows": block["rows"], "source": "layout", "unconfirmed": []}
     return {"block_id": block_id, "kind": _kind(block), "page": _find(layout, block_id)[0]["n"], "shown": shape(current),
+            "classification": block.get("classification"), "not_table": bool(block.get("not_table")),
             "original_rows": block.get("rows") if block["t"] == "table" else None, "candidate": shape(ver["result"]) if ver else None,
             **summary(block)}
 
@@ -270,7 +312,7 @@ def collect_edits(ref: str) -> list[dict]:
     out = []
     for p in got[0]["pages"]:
         for b in p["blocks"]:
-            if b["t"] in ("table", "graph") and (len(b.get("versions") or []) > 1 or b.get("flagged_methods")):
+            if b["t"] in ("table", "graph", "page") and (len(b.get("versions") or []) > 1 or b.get("flagged_methods")):
                 out.append({"page": p["n"], "kind": _kind(b), "label": b.get("item_label") or "", "bbox": b.get("bbox"), "id": b["id"],
                             "versions": b.get("versions") or [], "current": b.get("current"), "flagged": list(b.get("flagged_methods") or [])})
     return out
@@ -278,6 +320,11 @@ def collect_edits(ref: str) -> list[dict]:
 
 def _match(layout: dict, e: dict, taken: set[str]) -> tuple[dict, dict] | None:
     """同じ図表: 図の番号（FIGURE N）が同じ → 無ければ同じページで配置の重なりが最も大きい（0.3 以上）。"""
+    if e["kind"] == "page":
+        try:
+            return _find(layout, e["id"])       # ページ全体はページ番号で対応する（無ければその場で作る）
+        except BlockError:
+            return None
     cands = [(p, b) for p in layout["pages"] if p["n"] == e["page"] for b in p["blocks"] if _kind(b) == e["kind"] and b["t"] in ("table", "graph") and b["id"] not in taken]
     if e["label"]:
         for p, b in cands:
@@ -302,16 +349,20 @@ async def restore_edits(ref: str, saved: list[dict]) -> dict:
             continue
         page, block = hit
         taken.add(block["id"])
-        fresh = block.get(SLOT[_kind(block)])
+        fresh = block.get(SLOT[_kind(block)]) if block["t"] != "page" else None
         versions = list(e["versions"])
         fresh_id = f"v{len(versions)}"
-        versions.append({"id": fresh_id, "method": (fresh or {}).get("method") or (fresh or {}).get("source") or "reread", "at": int(time.time()),
-                         "score": (fresh or {}).get("score"), "result": fresh, "reason": "読み直しの新しい読み"})
+        if block["t"] != "page":
+          versions.append({"id": fresh_id, "method": (fresh or {}).get("method") or (fresh or {}).get("source") or "reread", "at": int(time.time()),
+                           "score": (fresh or {}).get("score"), "result": fresh, "reason": "読み直しの新しい読み"})
         adopted = e["current"] if e["current"] not in (None, "v0") else None
         block["versions"] = versions
         block["flagged_methods"] = e["flagged"]
         block["current"] = block.get("current")
-        plan.append((block["id"], adopted or fresh_id, fresh_id, adopted is None))
+        if block["t"] == "page":
+            plan.append((block["id"], adopted or "v0", "v0", False))
+        else:
+            plan.append((block["id"], adopted or fresh_id, fresh_id, adopted is None))
     await asyncio.to_thread(_write, ref, layout)
     redo = []
     for bid, target, fresh_id, is_fresh in plan:

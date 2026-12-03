@@ -24,8 +24,8 @@ function detail() {
   };
 }
 
-async function stub(page: Page) {
-  const state = { current: "v0", reextracted: false, adopted: false };
+async function stub(page: Page, opts: { vlmOk?: boolean } = {}) {
+  const state = { current: "v0", reextracted: false, adopted: false, methods: [] as string[] };
   const calls: string[] = [];
   await page.route("**/api/v1/knowledge/find", (route) => route.fulfill({ json: { results: [{
     ref: "standards:1", title: "MIL-STD-704F", collection: "規格", relation: "exact", via: "", sensitivity: "public", passages: [{ text: "704F", locator: {} }] }] } }));
@@ -38,17 +38,17 @@ async function stub(page: Page) {
     const p = url.pathname;
     if (p.endsWith("/original.webp")) return route.fulfill({ body: ONE_PX_WEBP, contentType: "image/webp" });
     if (p.endsWith("/rebuilt")) return route.fulfill({ json: { page: 1, mode: "layout", css: CSS, html: `<div class="dx"><div class="dx-pg" style="aspect-ratio:595/842"></div></div>` } });
-    if (p.endsWith("/layout")) return route.fulfill({ json: { layout: { engine: "light", page_count: 1, pages: [{ n: 1, w: 595, h: 842, method: "text", tables: 1, figures: 1 }] } } });
+    if (p.endsWith("/layout")) return route.fulfill({ json: { layout: { engine: "light", page_count: 1, pages: [{ n: 1, w: 595, h: 842, method: "text", tables: 1, figures: 1 }], vlm_ok: opts.vlmOk ?? true } } });
     if (p.endsWith("/tables")) return route.fulfill({ json: { tables: [{ id: "t1", page: 1, bbox: [0, 0, 1, 1], rows: [["a", "b"]] }] } });
     if (p.endsWith("/graphs")) return route.fulfill({ json: { graphs: [{ id: "g1_1", page: 1, title: "FIGURE 4", method: "raster", score: 0.99, unconfirmed: false, warnings: [], curves: [] }] } });
-    if (p.endsWith("/reextract")) { state.reextracted = true; return route.fulfill({ status: 201, json: { job_id: "j1" } }); }
+    if (p.endsWith("/reextract")) { state.reextracted = true; state.methods.push(JSON.parse(route.request().postData() ?? "{}").method); return route.fulfill({ status: 201, json: { job_id: "j1" } }); }
     if (p.endsWith("/adopt")) { state.current = "v1"; state.adopted = true; return route.fulfill({ json: summary() }); }
     if (p.endsWith("/revert")) { state.current = "v0"; return route.fulfill({ json: summary() }); }
     if (p.endsWith("/flag")) return route.fulfill({ json: { ...summary(), flagged: ["raster"] } });
     if (p.endsWith("/versions")) return route.fulfill({ json: summary() });
     if (p.endsWith("/preview")) {
       const candidate = url.searchParams.get("version");
-      return route.fulfill({ json: { ...summary(), page: 1,
+      return route.fulfill({ json: { ...summary(), page: 1, classification: { kind: "graph_with_table", reason: "グラフの中に数値の表がある" }, not_table: false,
         shown: { curves: [{ name: "Overvoltage Limit", markdown: "| 時間 | 電圧 | 確認 |\n|---|---|---|\n| 0.05 | 180 | 文字層で確認 |" }], method: state.current === "v1" ? "vector" : "raster" },
         original_rows: null,
         candidate: candidate ? { curves: [{ name: "Overvoltage Limit", markdown: "| 時間 | 電圧 | 確認 |\n|---|---|---|\n| 0.05 | 180.2 | 測定 |" }], method: "vector" } : null } });
@@ -107,3 +107,38 @@ for (const width of [1280, 390]) {
     expect(overflow).toBeLessThanOrEqual(0);
   });
 }
+
+
+test("文書: 👁️（VLM）でページ全体と図表を読み、分類つきで今の読みと並べる／VLM に渡せない資料では押せない", async ({ page, context }) => {
+  test.skip(!hasSession(), "ログイン情報がありません");
+  await page.setViewportSize({ width: 390, height: 800 });
+  await establishSession(page, context);
+  const { state } = await stub(page, { vlmOk: true });
+  const sheet = await open(page);
+  const tools = sheet.getByTestId("block-tools");
+  if (!(await tools.getByTestId("block-tool-pg1").isVisible())) await tools.getByText(/図表の読み直し/).click();
+  const whole = tools.getByTestId("block-tool-pg1");
+  await expect(whole).toBeVisible();
+  const eye = whole.getByRole("button", { name: "ページ全体を VLM で読む" });
+  expect((await eye.boundingBox())?.height ?? 0).toBeGreaterThanOrEqual(44);
+  await eye.click();
+  await expect(whole.getByText("読み直し（v1）")).toBeVisible();
+  await expect(page.getByText("ページ全体を読み直しました。今の読みと並べています")).toHaveCount(1);       // 1 回の操作で知らせは 1 回だけ
+  expect(state.methods).toContain("vlm_full");                                         // 👁️ は method=vlm_full で呼ぶ
+  await tools.getByTestId("block-tool-g1_1").getByRole("button", { name: "グラフを VLM で読む" }).click();
+  await expect.poll(() => state.methods.length).toBe(2);
+  await expect(page.getByText(/を読み直しました。今の読みと並べています/)).toHaveCount(2);                 // 2 回の操作で 2 回（それぞれ別の文）
+  await expect(page.getByText("グラフ g1_1を読み直しました。今の読みと並べています")).toHaveCount(1);
+  const photo = process.env.BLOCK_PHOTO_DIR;
+  if (photo) { fs.mkdirSync(photo, { recursive: true }); await page.screenshot({ path: path.join(photo, "eye-button-390.png") }); }
+});
+
+test("文書: VLM に渡せない資料では 👁️ を押せない", async ({ page, context }) => {
+  test.skip(!hasSession(), "ログイン情報がありません");
+  await establishSession(page, context);
+  await stub(page, { vlmOk: false });
+  const sheet = await open(page);
+  const tools = sheet.getByTestId("block-tools");
+  if (!(await tools.getByTestId("block-tool-pg1").isVisible())) await tools.getByText(/図表の読み直し/).click();
+  await expect(tools.getByTestId("block-tool-pg1").getByRole("button", { name: "ページ全体を VLM で読む" })).toBeDisabled();
+});

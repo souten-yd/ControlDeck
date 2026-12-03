@@ -7,7 +7,7 @@
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
-  accountTitle, createAccount, nextAccountName, deleteAccount, fetchAccounts, setAccountLabel, setUsageStatusline,
+  accountTitle, createAccount, nextAccountName, deleteAccount, fetchAccountsFull, restoreDefaultAccount, setAccountLabel, setUsageStatusline,
   type CommanderAccount, type CommanderCli,
 } from "../../api/commander";
 import { UsageLine } from "./UsageLine";
@@ -55,6 +55,20 @@ function UsageStatuslineSwitch({ cli, account }: { cli: CommanderCli; account: C
   );
 }
 
+/** 同じアカウントに 2 回ログインしている印と、直し方。 */
+function DuplicateNotice({ account }: { account: CommanderAccount }) {
+  if (!account.duplicate_login) return null;
+  return (
+    <span role="alert" data-duplicate-login className="order-last mb-2 block w-full basis-full rounded-lg bg-amber-50 px-2 py-1.5 text-[11px] leading-relaxed text-amber-800 dark:bg-amber-950/40 dark:text-amber-200">
+      別のアカウントと同じアカウントにログインしています。
+      <span className="block text-amber-700 dark:text-amber-300">
+        直し方: 不要なほうを削除するか、別のアカウントでログインし直してください。ログインの URL はプライベートウィンドウで開く、
+        または先に claude.ai などで使いたいアカウントへ切り替えてから承認すると、別のアカウントになります。
+      </span>
+    </span>
+  );
+}
+
 /** 1 行: 名前（押すとその場で編集）・ログインの印・削除。 */
 function AccountRow({ cli, account, onDelete }: { cli: CommanderCli; account: CommanderAccount; onDelete: () => void }) {
   const qc = useQueryClient();
@@ -93,13 +107,15 @@ function AccountRow({ cli, account, onDelete }: { cli: CommanderCli; account: Co
     );
   }
   return (
-    <li className="flex min-h-11 items-center gap-2 rounded-xl bg-zinc-50 px-3 dark:bg-zinc-900">
+    <li className="flex min-h-11 flex-wrap items-center gap-2 rounded-xl bg-zinc-50 px-3 dark:bg-zinc-900">
       <span className="min-w-0 flex-1">
         <span className="block truncate text-sm">
           {accountTitle(account.name, account.label, true, account.title, account.login_name)}
           {(account.label || account.login_name) && <span className="ml-1.5 text-[11px] text-zinc-400">（{account.label && account.login_name ? account.login_name : account.title || folder}）</span>}
         </span>
-        <UsageLine usage={account.usage} />
+        {account.same_login_as
+          ? <span className="mt-0.5 block text-[11px] text-zinc-400">使用率: 「{account.same_login_as}」と同じアカウントなので、そちらに出ています</span>
+          : <UsageLine usage={account.usage} />}
         {cli.id === "claude" && <UsageStatuslineSwitch cli={cli} account={account} />}
       </span>
       <LoginBadge logged_in={account.logged_in} />
@@ -112,18 +128,28 @@ function AccountRow({ cli, account, onDelete }: { cli: CommanderCli; account: Co
       >
         ✏️
       </button>
-      {!account.default && (
+      {(
         <button
           type="button"
           onClick={onDelete}
-          aria-label={`アカウント ${account.name} を削除`}
+          aria-label={account.default ? "既定のアカウントを一覧から外す" : `アカウント ${account.name} を削除`}
+          title={account.default ? "一覧から外す（ログインの情報は消しません）" : "削除"}
           className="grid h-9 w-9 shrink-0 place-items-center rounded-full text-base text-red-600 hover:bg-red-50 dark:text-red-400 dark:hover:bg-red-950/40"
         >
           🗑️
         </button>
       )}
+      <DuplicateNotice account={account} />
     </li>
   );
+}
+
+/** 削除の小窓に足す、使っている先の知らせ。 */
+function inUseNote(account?: CommanderAccount): string {
+  const use = account?.in_use;
+  if (!use || (!use.consoles && !use.team_slots)) return "";
+  const parts = [use.consoles ? `開いているコンソール ${use.consoles} 件` : "", use.team_slots ? `チームの担い手 ${use.team_slots} 件` : ""].filter(Boolean);
+  return ` 注意: このアカウントを使っています（${parts.join("・")}）。消すとそれらは動かなくなるので、先に付け替えてください。`;
 }
 
 function CliAccountsSection({ cli }: { cli: CommanderCli }) {
@@ -133,9 +159,15 @@ function CliAccountsSection({ cli }: { cli: CommanderCli }) {
   const expert = useExpert();
   // OpenCode の接続（＝モデルの一覧）は普段は出さない。モデルは Models で選ぶ（エキスパートで接続の行を開く）
   const opencode = cli.connector === "controldeck-opencode";
-  const { data: accounts } = useQuery({
-    queryKey: ["commander-accounts", cli.id],
-    queryFn: () => fetchAccounts(cli.id),
+  const { data: full } = useQuery({
+    queryKey: ["commander-accounts", cli.id, "full"],
+    queryFn: () => fetchAccountsFull(cli.id),
+  });
+  const accounts = full?.accounts;
+  const restore = useMutation({
+    mutationFn: () => restoreDefaultAccount(cli.id),
+    onSuccess: () => { show("既定のアカウントを一覧へ戻しました"); invalidate(); },
+    onError: (e) => show(e instanceof Error ? e.message : "戻せませんでした", "error"),
   });
 
   const invalidate = () => qc.invalidateQueries({ queryKey: ["commander-accounts", cli.id] });
@@ -151,7 +183,7 @@ function CliAccountsSection({ cli }: { cli: CommanderCli }) {
   const remove = useMutation({
     mutationFn: (account: string) => deleteAccount(cli.id, account),
     onSuccess: (_data, account) => {
-      show(`アカウント「${account}」を削除しました`);
+      show(account === "default" ? "既定のアカウントを一覧から外しました（ログインの情報は消していません）" : `アカウント「${account}」を削除しました`);
       invalidate();
     },
     onError: (e) => show(e instanceof Error ? e.message : "削除できませんでした", "error"),
@@ -192,14 +224,22 @@ function CliAccountsSection({ cli }: { cli: CommanderCli }) {
           >
             ＋ アカウントを足す
           </button>
-          <p className="mt-1 text-[11px] text-zinc-500 dark:text-zinc-400">名前は入れません。ログインしたメールアドレスが名前として出ます。</p>
+          <p className="mt-1 text-[11px] text-zinc-500 dark:text-zinc-400">名前は入れません。ログインしたメールアドレスは伏せて（k•••@g•••.com のように）出ます。</p>
         </div>
+      )}
+      {full?.default_hidden && !opencode && (
+        <button type="button" onClick={() => restore.mutate()} disabled={restore.isPending}
+          className="mt-2 min-h-11 w-full rounded-xl px-4 text-xs text-zinc-500 underline dark:text-zinc-400">
+          外した既定のアカウントを一覧へ戻す
+        </button>
       )}
       {deleting && (
         <ConfirmDialog
-          title={`アカウント「${deleting}」を削除しますか？`}
-          message="アカウントのフォルダごと消えます。中のログインの情報も消えるので、使い回す場合は CLI でログインし直してください。"
-          confirmLabel="削除する"
+          title={deleting === "default" ? "既定のアカウントを一覧から外しますか？" : `アカウント「${deleting}」を削除しますか？`}
+          message={`${deleting === "default"
+            ? "Nexarch の一覧から外すだけです。CLI 自身の設定とログインの情報は消しません（あとで一覧へ戻せます）。"
+            : "アカウントのフォルダごと消えます。中のログインの情報も消えるので、使い回す場合は CLI でログインし直してください。"}${inUseNote(accounts?.find((a) => a.name === deleting))}`}
+          confirmLabel={deleting === "default" ? "一覧から外す" : "削除する"}
           busy={remove.isPending}
           onConfirm={() => {
             const target = deleting;

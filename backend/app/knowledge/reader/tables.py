@@ -131,3 +131,65 @@ async def select(pdf_path: Path, page: int, bbox: list[float] | None, block: dic
     ctx = {"orig_rows": block.get("rows") if block else None, "cell_lines": (block or {}).get("cell_lines", 0), "bbox": bbox, "text": text, "scanned": entry.get("method") == "ocr",
            "words": words, "read_vlm": read_vlm}
     return await core.choose("table", subject_of(block, entry), ctx, flagged=flagged, only=only, vlm_ok=vlm_ok)
+
+
+def rescue_inner_tables(pdf_path: Path, pages: list[dict], texts: dict[int, str]) -> int:
+    """規則が「グラフの罫線」と分類した中に、実は数値の表（グラフの中の表・式の箱）があれば取り戻す（VLM なし）。
+    中身のあるセルが 8 つ以上ある罫線を文字の座標の格子で読み直し、点数が基準に届き数値の表なら graph_with_table に直して表も残す
+    （元の罫線の抽出は崩れているので、格子の読みを block.vlm〈source=text_grid〉に持つ）。戻りは取り戻した数。"""
+    from app.knowledge.reader import classify
+
+    got = 0
+    for entry in pages:
+        cands = [b for b in entry["blocks"] if b["t"] == "table" and b.get("not_table") and (b.get("classification") or {}).get("by") == "rules"
+                 and (b.get("classification") or {}).get("kind") == "graph" and sum(1 for r in b["rows"] for c in r if c.strip()) >= 8]
+        if not cands or entry.get("method") == "ocr":
+            continue
+        words = dg.page_words(pdf_path, entry["n"], ocr=False)[0]
+        for b in cands:
+            rows = text_grid(words, b["bbox"])
+            if not rows or not classify.numeric_table(rows):
+                continue
+            score, _ = score_table(rows, texts.get(entry["n"], ""))
+            if score < core.ACCEPT:
+                continue
+            width = max(len(r) for r in rows)
+            rows = [r + [""] * (width - len(r)) for r in rows]
+            bad = pdf_tables.verify_cells(rows, texts.get(entry["n"], ""))
+            b["vlm"] = {"title": "", "header_rows": 1, "rows": rows, "source": "text_grid", "model": "", "page": entry["n"], "bbox": b["bbox"], "dpi": 0,
+                        "cells": sum(1 for r in rows for c in r if c.strip()), "unconfirmed": bad, "warnings": []}
+            b["orig_unreliable"] = True
+            classify.mark(b, {"kind": "graph_with_table", "reason": "グラフの枠の中だが、文字の座標から数値の表として読めた（表も残す）", "by": "rules", "has_table": True, "has_graph": True})
+            got += 1
+    return got
+
+
+_NUM = re.compile(r"^[-+±]?\d[\d.,]*%?$")
+
+
+def missing_numeric_rows(rows: list[list[str]], words: list[dict], bbox: list[float] | None) -> list[str]:
+    """行数の照合: 範囲の文字層に数値の行（2 語以上・6 割以上が数値）があるのに、表に入っていない行の文字列。
+    表が途中で切れる（VLM の出力の長さ・行の検出の失敗）のを、正解が無くても検出する。"""
+    if bbox is None:
+        return []
+    grid = text_grid(words, bbox)
+    have = {pdf_tables._norm(c) for r in rows for c in r if c.strip()}
+    out = []
+    for r in grid:
+        toks = [c.strip() for c in r if c.strip()]
+        nums = [t for t in toks if _NUM.match(pdf_tables._norm(t))]
+        if len(nums) < 2 or len(nums) / len(toks) < 0.6:
+            continue
+        absent = [t for t in nums if pdf_tables._norm(t) not in have]
+        if not absent:
+            continue
+        try:
+            vals = [float(pdf_tables._norm(t).replace(",", "").rstrip("%")) for t in nums]
+        except ValueError:
+            vals = []
+        if len(vals) >= 4 and all(b > a for a, b in zip(vals, vals[1:])):
+            continue                      # 軸の目盛りの数字の並び（表の行ではない）
+        if len(absent) == 1 and len(nums) >= 3:
+            continue                      # 軸の目盛りの数字が 1 つ混ざっただけ（行の残りは表に入っている）
+        out.append(" ".join(toks))
+    return out
