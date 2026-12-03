@@ -133,6 +133,7 @@ NODES: tuple[Node, ...] = (
     Node("radiance", "Radiance"),
     Node("sly", "Sly-Radiance"),
     Node("ollama", "Ollama"),
+    Node("steam_node", "ノードの代理（SteamOS のゲーム用 PC。node-agent/。ゲーム中は busy を返し、推論を中断して GPU を空ける）"),
     Node("openrouter", "外部 LLM（OpenRouter ほか）"),
     Node("assistant", "AI アシスタント（チャット）"),
     Node("workflows", "Workflow エンジン・Project Lab"),
@@ -277,6 +278,14 @@ ROUTES: tuple[Route, ...] = (
     Route("llm-local-radiance", "gateway", "radiance", "gateway", "Radiance（podman のコンテナ）への転送", ("loopback",),
           _o("models_mgmt/radiance.py", "models_mgmt/container_runtime.py"), "llm"),
     Route("llm-local-sly", "gateway", "sly", "gateway", "Sly-Radiance への転送", ("loopback",), _o("models_mgmt/sly_radiance.py"), "llm"),
+    Route("llm-steamos-node", "gateway", "steam_node", "gateway",
+          "SteamOS のゲーム用 PC（ノードの代理 node-agent）への転送。/v1/* は代理が手元の llama-server へ中継し、/status・/health は代理が答える",
+          ("auth", "no_secrets", "loopback"), ("node-agent/nodeagent.py", "node-agent/gamedetect.py"), "llm",
+          "別の機械（家の LAN・鍵あり・TLS か WireGuard/Tailscale の中だけ。登録時に利用者が trust=home_lan を明示したときだけ守る資料も可）。"
+          "代理は Bearer の鍵（保存は sha256 だけ）がない要求を 401 で断り、llama-server は 127.0.0.1 だけで聞く。"
+          "ゲーム中（Steam の reaper SteamLaunch AppId=）を 2 秒ごとに見て、見つけたら busy（reason=gaming）を返して新しい依頼を 503 で断り、"
+          "走っている依頼を中断して llama-server を止める。終わって既定 120 秒後に起こし直し、読み込みが済んだら busy を外す。"
+          "ゲートウェイは busy のノードへ振らず、開始前に切れた依頼は次のノードへ回す（形は node-agent/README.md の /status）"),
     Route("llm-local-ollama", "runtime_provider", "ollama", "gateway", "Ollama への直結（ゲートウェイは Ollama へ転送しない。管理の一員でもない）", ("loopback", "audit"), _o("models_mgmt/ollama.py"), "llm",
           "宛先 base_url は settings.manage だけが変えられ、loopback か egress.lan_allowed_hosts の宛先だけ受け、変更は監査に残る"),
     Route("llm-cloud", "gateway", "openrouter", "gateway", "外部モデル（cloud:）へ転送。月の上限・データの扱い（zdr・deny）を要求ごとに付ける",

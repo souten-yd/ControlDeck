@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 370 ファイル、4046 テスト（目的の未記入 7 ファイル）
+- backend: 371 ファイル、4061 テスト（目的の未記入 7 ファイル）
 - E2E: 176 spec、436 テスト
 
 ## backend（backend/tests）
@@ -3524,6 +3524,26 @@
 - `test_external_model_respects_egress_permission`
 - `test_reader_takes_turn_before_prep_and_prep_yields` — リーダーが順番を待っている間は、下ごしらえが次のバッチの前に譲る（CPU の LLM を 2 つ起動しない）。
 - `test_reader_failed_flag_only_for_failed_extraction` — 目的: 本文の取り出しに失敗した記事だけ、一覧・ホームの応答に reader_failed=true が付く（成功・未取得・要約だけ失敗は false）。
+
+### backend/tests/test_node_agent.py
+
+目的: SteamOS ゲーム用 PC の「ノードの代理」（node-agent/）の試験。この機械で模擬（/proc・/sys の木・模擬の上流）。 目的: ゲーム中を取り違えない（Steam の画面・ダウンロード・Steam の道具は「ゲーム中」ではない）こと、ゲーム中は busy（gaming）にして新しい依頼を 503 で断り、走っている依頼を中断して llama-swap を止めること、終わって resume_delay の後に復帰すること、 鍵の無い要求を断ること、/status・/health の形（ゲートウェイの班と合わせた契約）、モデルの切り替えの保つ時間と待ち、 ゲーム中は切り替えないこと。 根拠: 利用者 2026-12-03「steamOS を積んだ推論 PC を API 化。ゲーム中を判断して利用をやめたり、中断してほしい」「モデルの切り替え機能は必要」。 同じ観点の試験は無い（./deck.sh test-catalog で確認済み・node-agent は新規）。実機（ゲーム用 PC）には触れない。
+
+- `test_reaper_means_gaming_and_steam_ui_does_not`
+- `test_steam_tools_zombies_and_names`
+- `test_extra_patterns_and_fdinfo`
+- `test_read_gpu_amd`
+- `test_gaming_flow_stop_wait_and_resume`
+- `test_manual_disable_file_and_api`
+- `test_no_switch_during_gaming`
+- `test_switch_hold_time`
+- `test_swap_yaml_lists_all_models`
+- `test_requests_without_key_are_refused`
+- `test_status_and_health_shape`
+- `test_busy_gaming_refuses_new_requests`
+- `test_switch_blocked_within_hold_returns_busy_switching`
+- `test_running_stream_is_aborted_when_game_starts`
+- `test_plain_http_only_on_loopback_or_tunnel`
 
 ### backend/tests/test_noesis_docs_sync.py
 
@@ -7224,7 +7244,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 546・試験 4482・目的の未記入 2（ラベル無しの従来の説明 168・対象を書いていない 384）
+- 試験ファイル 547・試験 4497・目的の未記入 2（ラベル無しの従来の説明 168・対象を書いていない 385）
 - 対象が消えた試験（統廃合の候補）: 8 件
 
   - `backend/tests/test_commander_teams.py`: `api:GET /commander/teams`（api の一覧に無い（消えた・改名した））
