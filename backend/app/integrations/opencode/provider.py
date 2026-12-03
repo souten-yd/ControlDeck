@@ -1153,6 +1153,15 @@ def _config_payload(
             "name": alias, "attachment": True, "modalities": {"input": ["text", "image"], "output": ["text"]},
             **({"limit": alias_limits} if (alias_limits := _model_limits(alias)) else {}),
         })
+    if not local_only:      # RunPod（外部の GPU）のモデル。ローカルと同じ並びで、秘密・守るプロジェクトでは並べない
+        try:
+            from app.models_mgmt import runpod
+
+            for model_id in sorted(runpod.runpod_models()):
+                payload["provider"]["controldeck"]["models"].setdefault(model_id, {
+                    "name": f"{model_id}（RunPod）", "attachment": False, "modalities": {"input": ["text"], "output": ["text"]}})
+        except Exception:  # noqa: BLE001 - 一覧が読めなくても session は止めない
+            logger.warning("RunPod のモデルの一覧を読めませんでした")
     for extra in workflow["models"]:
         if extra.startswith(CLOUD_PREFIX):
             # 外部モデルは上で並べ済み（名前に「外部」と付く）。ローカル用の項目で上書きしない。

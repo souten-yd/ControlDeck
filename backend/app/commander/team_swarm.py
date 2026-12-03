@@ -580,7 +580,7 @@ def view(team: dict) -> dict:
     """チームの画面に出すスウォームの状態（ノードごとの枠・今日のトークン・最後の判断）。"""
     st = team.get("swarm_state") or {}
     try:
-        node_list = [{k: n[k] for k in ("node_id", "trust", "kind", "slots_total", "slots_busy", "free", "healthy")} for n in nodes()]
+        node_list = [{k: n[k] for k in ("node_id", "trust", "kind", "slots_total", "slots_busy", "free", "healthy", "provider") if k in n} for n in nodes()]
     except Exception:  # noqa: BLE001 - 枠が読めなくても画面は出す
         node_list = []
     return {"nodes": node_list, "day_tokens": day_tokens(team), "spawned": int(st.get("spawned") or 0),

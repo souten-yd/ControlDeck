@@ -285,7 +285,9 @@ def member_is_local(member: dict) -> bool:
     from app.integrations.opencode import model_choice
 
     model = str(member.get("model") or "")
-    return not (model_choice.is_zen(model) or model.startswith("cloud:"))
+    from app.models_mgmt import runpod
+
+    return not (model_choice.is_zen(model) or model.startswith("cloud:") or runpod.is_runpod_model(model))   # RunPod は手元の GPU を使わない
 
 
 def local_model_problem(cli: str, account: str, model: str) -> str:
@@ -309,6 +311,10 @@ def local_model_problem(cli: str, account: str, model: str) -> str:
         return "閉じたチームでは OpenCode（Zen・Go）のモデルは使えません（外部へ直結します）"
     if resolved.startswith("cloud:"):
         return "閉じたチームでは外部のモデル（cloud:）は使えません"
+    from app.models_mgmt import runpod
+
+    if runpod.is_runpod_model(resolved):
+        return "閉じたチームでは RunPod（外部の GPU）のモデルは使えません"
     return ""
 
 

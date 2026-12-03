@@ -8,6 +8,7 @@ import { useToasts } from "../../stores";
 import {
   type InferenceNode, type NodeCreateBody, type NodeStatus, createNode, deleteNode, fetchNodes, nodesKey, patchNode, probeNode, setChatMain,
 } from "../../api/inferenceNodes";
+import { RunpodSettingsCard } from "./RunpodSettings";
 import { ExpertBadge, SettingRow, SettingRows, SettingsCard, SwitchRow, settingsHintClass, settingsInputClass, settingsSelectClass } from "./primitives";
 
 const STATUS: Record<NodeStatus, { label: string; tone: string }> = {
@@ -17,6 +18,8 @@ const STATUS: Record<NodeStatus, { label: string; tone: string }> = {
   down: { label: "応答なし（外れています）", tone: "bg-red-500/15 text-red-700 dark:text-red-300" },
   cooldown: { label: "一時的に外れています", tone: "bg-amber-500/15 text-amber-700 dark:text-amber-300" },
   unknown: { label: "未確認", tone: "bg-zinc-100 text-zinc-600 dark:bg-zinc-800 dark:text-zinc-300" },
+  warming: { label: "起動中…（冷えた起動を待っています）", tone: "bg-amber-500/15 text-amber-700 dark:text-amber-300" },
+  blocked: { label: "使えません（上限・鍵）", tone: "bg-amber-500/15 text-amber-700 dark:text-amber-300" },
   disabled: { label: "無効", tone: "bg-zinc-100 text-zinc-600 dark:bg-zinc-800 dark:text-zinc-300" },
 };
 const TRUST: Record<string, string> = { local: "この機械", home_lan: "手元（自分の機械）", external: "外部扱い" };
@@ -91,6 +94,7 @@ export function InferenceNodesSettings() {
           </ul>
         </SettingsCard>
       )}
+      <RunpodSettingsCard />
       <ExpertHint items={["宛先・信頼の詳細・枠・遅延・直近の振り分け"]} />
     </div>
   );

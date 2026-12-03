@@ -376,7 +376,7 @@ def test_capacity_shape(mocks):
     m = mocks()
     _register(m, "alpha", slots=3)
     rows = nodes.capacity_remote()
-    assert rows and set(rows[0]) == {"node_id", "trust", "kind", "models", "slots_total", "slots_busy", "latency_ms", "healthy"}
+    assert rows and set(rows[0]) == {"node_id", "trust", "kind", "models", "slots_total", "slots_busy", "latency_ms", "healthy", "provider"}
     row = rows[0]
     assert row["node_id"] == "alpha" and row["trust"] == "home_lan" and row["slots_total"] == 3 and row["healthy"] is True
 

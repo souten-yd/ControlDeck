@@ -209,6 +209,8 @@ def effective_trust(node: dict) -> tuple[str, str]:
     """(実際に扱う区分, 理由)。手元（home_lan）は条件が全部そろうときだけ。1 つでも欠ければ external。"""
     if node.get("id") == LOCAL_ID:
         return "local", ""
+    if node.get("provider"):
+        return "external", "外部の GPU（RunPod）です。守る資料・秘密は渡しません"     # 昇格させない（登録の trust に関わらず）
     if node.get("trust") != "home_lan":
         return "external", "手元として登録されていません"
     if not node.get("trust_confirmed_at"):
@@ -325,6 +327,8 @@ def update(node_id: str, patch: dict, *, username: str = "") -> tuple[dict, list
         node = next((n for n in data["nodes"] if n["id"] == node_id), None)
         if node is None:
             raise NodeError("登録されていないノードです")
+        if node.get("provider") and set(k for k, v in patch.items() if v not in (None, False)) - {"name", "enabled", "slots"}:
+            raise NodeError("RunPod のノードは RunPod の画面で管理します（変えられるのは名前・有効・枠だけ。信頼の区分は external 固定です）")
         demote = False
         if "name" in patch and patch["name"] is not None:
             node["name"] = _clean_name(patch["name"], node["id"])
@@ -411,6 +415,11 @@ def delete(node_id: str) -> None:
 def api_key_of(node: dict) -> str:
     from app.security.crypto import decrypt_text
 
+    if node.get("provider"):
+        from app.models_mgmt import runpod
+
+        return runpod.api_key()        # 鍵は RunPod の設定の 1 か所だけ（ノードごとには持たない）
+
     token = str(node.get("key") or "")
     if not token:
         return ""
@@ -464,6 +473,11 @@ def is_available(node: dict) -> bool:
     """いま振ってよいか: 有効・busy でない・外されていない（cooldown の外）。"""
     if not node.get("enabled", True):
         return False
+    if node.get("provider"):
+        from app.models_mgmt import runpod
+
+        if not runpod.allowed():          # 上限が未設定・上限に達した間は振らない
+            return False
     st = state(node["id"])
     return not st.busy and st.healthy is not False and time.monotonic() >= st.cooldown_until
 
@@ -593,6 +607,10 @@ def http_client(node: dict, base_url: str, *, timeout: Any = PROBE_TIMEOUT) -> h
     from app.config import get_config
     from app.web_collector import egress
 
+    if node.get("provider"):
+        from app.models_mgmt import runpod
+
+        return runpod.node_client(timeout)
     parts = urlsplit(base_url)
     host = (parts.hostname or "").lower()
     loopback = _is_loopback(host)
@@ -638,6 +656,10 @@ async def _get(client: httpx.AsyncClient, url: str, headers: dict, timeout: floa
 async def probe(node: dict) -> dict:
     """1 台の健康確認（/v1/models と /health を並べて読む）。結果を状態へ反映し、読んだ内容を返す。"""
     st = state(node["id"])
+    if node.get("provider"):
+        from app.models_mgmt import runpod
+
+        return await runpod.probe_node(node)       # health だけ（/v1/models は worker を起こして課金されるので叩かない）
     try:
         base = normalize_url(node["base_url"])          # 保存後に設定が変わっても、許可の外へは出ない
     except ValueError as exc:
@@ -800,14 +822,24 @@ def view(node: dict) -> dict:
     power = normalize_power(None, node.get("power"))
     if status == "down" and power["wake"] == "wol":
         status = "asleep"        # 応答が無いが、起こせる（Wake-on-LAN）印
+    provider = str(node.get("provider") or "")
+    warming = False
+    if provider:
+        from app.models_mgmt import runpod
+
+        warming = runpod.is_warming(node["id"])
+        if not runpod.allowed() and status in ("up", "unknown"):
+            status = "blocked"
+        elif warming:
+            status = "warming"
     if not node.get("enabled", True):
         status = "disabled"
-    return {
+    return {"provider": provider, "warming": warming, "block_reason": (runpod.block_reason() if provider else ""),
         "id": node["id"], "name": node["name"], "base_url": node["base_url"], "kind": node["kind"],
         "trust": node["trust"], "effective_trust": trust, "trust_reason": reason,
         "trust_confirmed_at": node.get("trust_confirmed_at", ""), "trust_confirmed_by": node.get("trust_confirmed_by", ""),
         "tls_fingerprint": node.get("tls_fingerprint", ""), "tls_pinned": bool(node.get("tls_fingerprint")),
-        "has_key": bool(node.get("key")), "tunnel": node.get("tunnel", ""), "secure_transport": secure_transport(node),
+        "has_key": bool(node.get("key")) or (bool(provider) and runpod.settings()["key_set"]), "tunnel": node.get("tunnel", ""), "secure_transport": secure_transport(node),
         "models": list(node.get("models") or []), "slots": int(node.get("slots") or 0), "slots_total": slots_total(node),
         "slots_busy": slots_busy(node), "on_demand": bool(node.get("on_demand")), "enabled": bool(node.get("enabled", True)),
         "status": status, "busy_reason": st.busy_reason, "last_error": st.last_error,
@@ -848,7 +880,7 @@ def capacity_remote() -> list[dict]:
         v = view(node)
         rows.append({"node_id": node["id"], "trust": v["effective_trust"], "kind": node["kind"], "models": v["models"],
                      "slots_total": v["slots_total"], "slots_busy": v["slots_busy"], "latency_ms": v["latency_ms"],
-                     "healthy": is_available(node)})
+                     "healthy": is_available(node), "provider": str(node.get("provider") or "")})
     return rows
 
 
@@ -860,6 +892,50 @@ def local_capacity_row(local: dict) -> dict:
 def capacity() -> list[dict]:
     """ノードごとの空き枠（この機械も node_id="local" の 1 行）。スウォームの班（capacity）と同じ形。同期の関数（thread から呼ぶ）。"""
     return [local_capacity_row(local_view()), *capacity_remote()]
+
+
+def set_models(node_id: str, models: list[str]) -> None:
+    _remember_models(node_id, sorted(set(models)))
+
+
+def sync_runpod_nodes(endpoints: list[dict]) -> dict:
+    """RunPod の endpoint を推論ノードとして登録・更新する（provider=runpod・trust=external・on_demand）。
+    RunPod に無くなった endpoint のノードは外す。鍵はノードに持たせない（RunPod の設定の 1 か所）。"""
+    from app.models_mgmt import runpod
+
+    added, removed = [], []
+    with _lock:
+        data = _load()
+        existing = {n["id"]: n for n in data["nodes"] if n.get("provider") == runpod.PROVIDER}
+        seen: set[str] = set()
+        for ep in endpoints:
+            node_id = runpod.NODE_PREFIX + str(ep["id"])
+            seen.add(node_id)
+            url = f"https://api.runpod.ai/v2/{ep['id']}/openai/v1"
+            node = existing.get(node_id)
+            if node is None:
+                if len(data["nodes"]) >= MAX_NODES:
+                    continue
+                node = {"id": node_id, "name": _clean_name(f"RunPod {ep.get('name') or ep['id']}", node_id), "base_url": url,
+                        "key": "", "kind": "linux", "trust": "external", "trust_confirmed_at": "", "trust_confirmed_by": "",
+                        "tunnel": "", "slots": max(1, int(ep.get("workers_max") or 1)), "on_demand": True, "models": [],
+                        "enabled": True, "power": normalize_power(None), "tls_fingerprint": "", "provider": runpod.PROVIDER,
+                        "created_at": time.strftime("%Y-%m-%dT%H:%M:%S%z")}
+                data["nodes"].append(node)
+                added.append(node_id)
+            node["base_url"], node["trust"], node["on_demand"], node["provider"] = url, "external", True, runpod.PROVIDER
+            if ep.get("models"):
+                node["models"] = list(ep["models"])
+            elif ep.get("workers_max"):
+                node["slots"] = max(1, int(ep["workers_max"]))
+        for node_id in existing:
+            if node_id not in seen:
+                data["nodes"] = [n for n in data["nodes"] if n["id"] != node_id]
+                removed.append(node_id)
+        _save(data)
+    for node_id in removed:
+        _states.pop(node_id, None)
+    return {"added": added, "removed": removed, "count": len(seen)}
 
 
 def reset() -> None:

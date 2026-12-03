@@ -3,8 +3,8 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 378 ファイル、4184 テスト（目的の未記入 7 ファイル）
-- E2E: 181 spec、456 テスト
+- backend: 379 ファイル、4197 テスト（目的の未記入 7 ファイル）
+- E2E: 182 spec、458 テスト
 
 ## backend（backend/tests）
 
@@ -4918,6 +4918,24 @@
 - `test_llm_runtime_callers_of_the_real_tree_are_all_mapped`
 - `test_ai_residency_and_the_addon_ai_runtime_edge_are_on_the_map`
 
+### backend/tests/test_runpod.py
+
+目的: RunPod（外部の GPU）の組み込み: 鍵を出さない・external 固定・守る資料が渡らない・費用の上限・冷えた起動の待ち。 目的: (1) API キーは暗号化して保存し、API・画面・監査・ログへ中身を出さない（「設定済み」だけ） (2) RunPod の endpoint は trust=external・on_demand の推論ノードになり、昇格できず、守る資料・秘密の仕事は振られない （守るデータの指紋と一致した本文も外へは出ない） (3) 1 日の上限が未設定なら何も起動せず「上限を決めてください」、上限に達したら新しい要求を断り ControlDeck が起動した Pod を止める (4) 冷えた起動の間、要求は待って流れ（エラーにしない）、待つ間は「起動中」と見える (5) health の確認は worker を起こさない（/openai/v1/models を叩かない） 根拠: 2026-12-03 利用者の決定（RunPod は公開の重みの LLM だけ・家の秘密は渡さない・通信は家から始めるだけ）と最終計画 3.5 節。 RunPod の API は模擬（httpx.MockTransport）。実際の RunPod へは呼ばない（鍵が無い・費用がかかる）。 対象: feature:ai-gateway, api:PUT /api/v1/runpod/settings, file:backend/app/models_mgmt/runpod.py, file:backend/app/models_mgmt/runpod_api.py
+
+- `test_key_is_encrypted_never_returned_or_logged`
+- `test_wrong_key_is_explained_without_leaking`
+- `test_endpoints_become_external_on_demand_nodes_and_cannot_be_promoted`
+- `test_health_probe_does_not_wake_workers`
+- `test_no_limit_blocks_everything_with_message`
+- `test_limit_reached_refuses_requests_and_stops_managed_pods_only`
+- `test_idle_managed_pod_is_stopped`
+- `test_confidential_work_never_reaches_runpod`
+- `test_protected_text_is_removed_from_external_candidates`
+- `test_cold_start_waits_and_shows_warming`
+- `test_gateway_lists_runpod_models_with_mark_even_when_blocked`
+- `test_closed_team_and_roles_cannot_choose_runpod`
+- `test_overview_shape_and_no_key`
+
 ### backend/tests/test_runtime_catalog.py
 
 目的: ランタイム共通の目録・設定の形・ファイルからの登録の読み取り（run3 共通バックエンド API）。 目的: Models 画面の共通部品（RuntimeCatalog・RuntimeSettings・RuntimeRegisterFromFile）が 読む 3 つの API を守る。 - 目録は全ランタイムを並べ、載せる repo は確認済みのものだけにする。大きさの分からない行は size_gib を null にし、推測値（URL・大きさ・sha）を書かない（取得の開始時に HF の API から読む）。 - 設定の形は 6 つの並びを全ランタイムで揃え、欄の id・選択肢・上限を実際の保存 API （LlamaInstanceBody・RadianceModelBody・SlyRadianceModelBody・StrataModelBody・ MayaInstanceSettingsBody / MayaRegisterBody）と一致させる。 ランタイムに無い欄（Sly の prefix cache など）は出さず、always_on に理由を書く。 - ファイルからの登録は新規選択を /data1tb と /data2tb の中だけにし、realpath で symlink の 外抜けを断る。GGUF ヘッダ・config.json は読む量と件数を制限して読む。 根拠: 2026-11-28 利用者の追加の要望「Radiance・Strata・Maya にも同じ取得機能を入れ、目録を 作り直して。各詳細設定を極力統一して」と docs/PLAN-model-catalog.md「run3 共通バックエンド API」。 以前は目録と設定の形が画面ごとに別々で、ランタイムごとの検証と食い違っていた。 追加（Nexarch #19）: 調査済みの repo id とファイル名を実 API へ反映し、llama.cpp と Radiance の空目録を解消する。Maya の owner の誤記（peasmith）を直し、Strata の新行は GSQ-RCO・Unsloth UD-*・Q8_0 だけに絞る。全 5 ランタイムから共通の HF 取得 Job を 停止・再開・取り消しできる道を接続する。根拠: docs/PLAN-model-catalog.md「目録候補」と .nexarch/brief-runtime-unify.md「大きさ・sha は取得の開始時に HF の API から読む」。
@@ -6459,6 +6477,13 @@
 - works without crypto and satisfies the backend contract
 - generates 1000 unique identifiers without crypto
 
+### frontend/e2e/commander-runpod.spec.ts
+
+目的: Nexarch の RunPod のタイル（endpoint・Pod の状態・今日の使用額・起動/停止）と設定のシートの画面の E2E。API はモック（実際の RunPod へは呼ばない）。 目的: 鍵が設定済みなら「コンソールの並びと同じ見た目」の RunPod のタイルが並び、冷えた起動中は「起動中…」と出る。 上限が未設定なら「上限を決めてください」が出て Pod を起動できない。鍵の値は画面のどこにも出ない。320px で横はみ出しが無い。
+
+- RunPod ${label}px: タイルに状態・モデル・使用額が並び、起動中が見える
+- RunPod ${label}px: 上限が未設定なら「上限を決めてください」で起動できない・設定のシート
+
 ### frontend/e2e/commander-swarm.spec.ts
 
 目的: Nexarch のスウォーム（担い手の自動の増減・分割・fanout・受け渡し）の画面の E2E。API はモック。 目的（docs/PLAN-nexarch-team.md「スウォーム」）: エキスパートのチームの操作でスウォームを入にする → 雛形から起きた担い手・ ノードごとの空き枠・分割の親子・fanout の候補と採用・受け渡しの印が出る。普段（エキスパート切）は 1 行だけ。 320px と 1280px で横はみ出しが無いこと。実際の CLI は起こさない。
@@ -7447,8 +7472,8 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 559・試験 4640・目的の未記入 2（ラベル無しの従来の説明 172・対象を書いていない 392）
-- 対象が消えた試験（統廃合の候補）: 9 件
+- 試験ファイル 561・試験 4655・目的の未記入 2（ラベル無しの従来の説明 172・対象を書いていない 393）
+- 対象が消えた試験（統廃合の候補）: 10 件
 
   - `backend/tests/test_commander_teams.py`: `api:GET /commander/teams`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_inference_nodes.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
@@ -7459,6 +7484,7 @@
   - `backend/tests/test_news_noesis_view.py`: `api:GET /news/noesis/items/{article_id}`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_news_noesis_view.py`: `api:GET /news/noesis/things/{entity_id}`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_news_noesis_view.py`: `api:GET /news/noesis/search`（api の一覧に無い（消えた・改名した））
+  - `backend/tests/test_runpod.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
 
 ### 機能ごとの試験（宣言＝対象に書いた・推定＝コードから）
 
@@ -7480,16 +7506,16 @@
 | `llm-gateway` | 3 | 6 |
 | `logs` | 2 | 0 |
 | `memory` | 0 | 0 |
-| `models` | 13 | 84 |
+| `models` | 13 | 85 |
 | `news` | 1 | 26 |
-| `nexarch` | 0 | 31 |
+| `nexarch` | 0 | 33 |
 | `opencode` | 3 | 28 |
 | `patents` | 0 | 10 |
 | `platform-core` | 1 | 1 |
 | `project-lab` | 5 | 15 |
 | `remote` | 2 | 3 |
 | `route-map` | 0 | 1 |
-| `self-update` | 4 | 87 |
+| `self-update` | 4 | 88 |
 | `settings` | 2 | 13 |
 | `shell` | 3 | 1 |
 | `skills` | 1 | 7 |

@@ -168,7 +168,8 @@ def _clean_node(node: dict) -> dict:
     return {"node_id": str(node.get("node_id") or ""), "trust": node.get("trust") if node.get("trust") in ("local", "home_lan", "external") else "external",
             "kind": node.get("kind") if node.get("kind") in ("linux", "mac") else "linux", "models": [str(m) for m in node.get("models") or []],
             "slots_total": max(0, int(node.get("slots_total") or 0)), "slots_busy": max(0, int(node.get("slots_busy") or 0)),
-            "latency_ms": node.get("latency_ms"), "healthy": node.get("healthy") is not False}
+            "latency_ms": node.get("latency_ms"), "healthy": node.get("healthy") is not False,
+            "provider": str(node.get("provider") or "")}
 
 
 def free_by_node(extra: list[dict] | None = None, *, in_use: dict[str, int] | None = None) -> list[dict]:

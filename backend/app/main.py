@@ -98,6 +98,7 @@ async def lifespan(app: FastAPI):
     from app.models_mgmt.llama import idle_unload_loop as llama_idle_unload_loop
     from app.models_mgmt import large_model_lifecycle
     from app.models_mgmt import nodes as inference_nodes
+    from app.models_mgmt.runpod import guard_loop as runpod_guard_loop
     from app.server_mode import service as server_mode_service
     from app.applications.health import health_check_loop
     from app.addons.health import health_loop as addon_health_loop
@@ -176,6 +177,8 @@ async def lifespan(app: FastAPI):
         asyncio.create_task(resource_broker.reaper_loop()),
         # 登録した推論ノード（別の機械）を 30 秒ごとに確かめる（登録が無ければ何もしない）
         asyncio.create_task(inference_nodes.health_loop()),
+        # RunPod（外部の GPU）: 1 日の上限の見張り・使わない Pod の停止・endpoint の同期（鍵が無ければ何もしない）
+        asyncio.create_task(runpod_guard_loop()),
         asyncio.create_task(resource_device_refresh_loop(resource_broker.devices)),
     ]
     if machine_wide:
@@ -398,6 +401,7 @@ from app.jobs.router import router as jobs_router  # noqa: E402
 from app.models_mgmt.gateway import router as llm_gateway_router
 from app.models_mgmt.router import router as models_router  # noqa: E402
 from app.models_mgmt.nodes_api import router as inference_nodes_router  # noqa: E402
+from app.models_mgmt.runpod_api import router as runpod_router  # noqa: E402
 from app.features.router import router as features_router  # noqa: E402
 from app.skills.router import router as skills_router  # noqa: E402
 from app.features.registry import is_enabled as feature_enabled, opencode_enabled  # noqa: E402
@@ -467,6 +471,7 @@ app.include_router(hooks_router, prefix=API)
 app.include_router(jobs_router, prefix=API)
 app.include_router(models_router, prefix=API)
 app.include_router(inference_nodes_router, prefix=API)
+app.include_router(runpod_router, prefix=API)
 app.include_router(features_router, prefix=API)
 from app.diagnostics.router import router as diagnostics_router  # noqa: E402
 

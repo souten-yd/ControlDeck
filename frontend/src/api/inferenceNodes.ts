@@ -1,6 +1,6 @@
 import { api } from "./client";
 
-export type NodeStatus = "asleep" | "up" | "busy" | "down" | "cooldown" | "unknown" | "disabled";
+export type NodeStatus = "asleep" | "up" | "busy" | "down" | "cooldown" | "unknown" | "disabled" | "warming" | "blocked";
 export type NodeTrust = "local" | "home_lan" | "external";
 
 /** 推論ノード（登録した別の機械）。鍵の値は返ってこない（has_key だけ）。 */
@@ -28,6 +28,9 @@ export interface InferenceNode {
   on_demand: boolean;
   enabled: boolean;
   status: NodeStatus;
+  /** RunPod など外部の GPU を自動登録したノード（trust は external 固定）。 */
+  provider?: string;
+  block_reason?: string;
   busy_reason?: string;
   last_error?: string;
   last_checked?: number;

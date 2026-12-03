@@ -1,0 +1,590 @@
+"""RunPod（外部の GPU）の管理: 鍵・費用の守り・Serverless の endpoint と Pod の一覧と操作。
+
+設計: ~/ControlDeck-評価/2026-12-03-分散の掲示板とスキルの台帳の最終計画.md の 3.5 節（利用者の決定 2026-12-03）。
+- **役: 公開の重みのローカル LLM の推論だけ**。RunPod は必ず trust=external（昇格させない。nodes.effective_trust）。
+  守る資料・秘密の区分は手元のノードだけへ振るので RunPod へは渡らない（node_router.plan_sync・gateway の指紋の関所）。
+- **通信は家から始めるだけ**。宛先は api.runpod.io（管理の API）と api.runpod.ai（推論・health）だけ。egress の検査つき。
+- 鍵は暗号化して data/runpod.json（0600）に保存。画面にも API にも返さない（「設定済み」だけ）。ログ・監査・診断へ出さない。
+- 使う RunPod の API（公式 https://docs.runpod.io/api-reference-v2/overview.md ・認証は `Authorization: Bearer <key>`）:
+  GET /v2/billing/balance（残高・接続の確認）／GET /v2/serverless（endpoint 一覧。env からモデル名を読む）／
+  GET /v2/pods・POST /v2/pods/{id}/action（start・stop）／GET /v2/billing/serverless・/v2/billing/pods（今日の使用額）／
+  GET https://api.runpod.ai/v2/{id}/health（worker 数と待ち。worker を起こさない）。
+- 推論の口 `https://api.runpod.ai/v2/<id>/openai/v1` は Serverless の worker を起こして課金される。**健康確認では叩かない**
+  （health だけ）。モデルの一覧は endpoint の env（OPENAI_SERVED_MODEL_NAME_OVERRIDE・MODEL_NAME）から読み、
+  `/v1/models` で確かめるのは利用者の明示の操作（冷えた起動 1 回）だけ。
+- 費用の守り: 1 日の上限（既定は未設定＝何も起動させない）。使用額は RunPod の API（今日の分）。上限に達したら新しい要求を断り、
+  ControlDeck が起動した Pod を止める。使わない Pod（ControlDeck が起動したもの）は idle_stop_min 分で自動停止。
+- 冷えた起動: 要求は worker が起きるまで待って流す（エラーにしない）。待つ上限は cold_start_wait_s。待つ間 node は「起動中」。
+"""
+from __future__ import annotations
+
+import asyncio
+import logging
+import re
+import threading
+import time
+from typing import Any
+
+import httpx
+
+from app.config import data_dir
+from app.jsonfile import write_json
+
+logger = logging.getLogger("control_deck.models.runpod")
+_audit_log = logging.getLogger("control_deck.audit")
+
+PROVIDER = "runpod"
+API_BASE = "https://api.runpod.io"
+AI_BASE = "https://api.runpod.ai"
+NODE_PREFIX = "runpod-"
+_ENDPOINT_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
+_BASE_URL_RE = re.compile(r"^https://api\.runpod\.ai/v2/[A-Za-z0-9][A-Za-z0-9_-]{0,63}/openai/v1$")
+DEFAULT_IDLE_STOP_MIN = 15
+DEFAULT_COLD_WAIT_S = 300
+GUARD_INTERVAL_S = 60.0
+SYNC_INTERVAL_S = 300.0
+SPEND_STALE_S = 180.0
+NEED_LIMIT = "1 日の上限を決めてください（RunPod は上限が決まるまで使えません）"
+
+_lock = threading.RLock()
+_transport: Any = None          # 試験用: httpx.MockTransport を差し込む（実際の RunPod へは呼ばない）
+_spend: dict[str, Any] = {"at": 0.0, "total": 0.0, "by_endpoint": {}, "by_pod": {}}
+_blocked_day = {"day": "", "stopped": False}
+_touch: dict[str, float] = {}
+_warming: dict[str, int] = {}
+_last_sync = {"at": 0.0}
+
+
+class RunpodError(ValueError):
+    pass
+
+
+# ---- 保存（data/runpod.json・鍵は暗号化） ----
+
+def _path():
+    return data_dir() / "runpod.json"
+
+
+def _load() -> dict:
+    import json
+
+    try:
+        data = json.loads(_path().read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        data = {}
+    return data if isinstance(data, dict) else {}
+
+
+def _save(data: dict) -> None:
+    write_json(_path(), data, make_parents=True)
+
+
+def _num(value: Any, low: float, high: float, default: float | None) -> float | None:
+    try:
+        return max(low, min(high, float(value)))
+    except (TypeError, ValueError):
+        return default
+
+
+def api_key() -> str:
+    from app.security.crypto import decrypt_text
+
+    token = str(_load().get("key") or "")
+    if not token:
+        return ""
+    try:
+        return decrypt_text(token)
+    except Exception:  # noqa: BLE001 - 復号できなければ鍵なし
+        return ""
+
+
+def settings() -> dict:
+    """設定（鍵の値は含めない）。"""
+    data = _load()
+    limit = _num(data.get("daily_limit_usd"), 0.0, 100000.0, None)
+    return {
+        "key_set": bool(data.get("key")),
+        "daily_limit_usd": limit if limit and limit > 0 else None,
+        "idle_stop_min": int(_num(data.get("idle_stop_min"), 1, 1440, DEFAULT_IDLE_STOP_MIN) or DEFAULT_IDLE_STOP_MIN),
+        "cold_start_wait_s": int(_num(data.get("cold_start_wait_s"), 30, 1800, DEFAULT_COLD_WAIT_S) or DEFAULT_COLD_WAIT_S),
+    }
+
+
+def update_settings(*, api_key_value: str | None = None, clear_key: bool = False, daily_limit_usd: Any = "keep",
+                    idle_stop_min: Any = None, cold_start_wait_s: Any = None) -> tuple[dict, list[str]]:
+    """設定を更新する。変えた項目の名前を返す（鍵の値は返さない・残さない）。"""
+    from app.security.crypto import encrypt_text
+
+    changed: list[str] = []
+    with _lock:
+        data = _load()
+        if clear_key:
+            data["key"] = ""
+            changed.append("key")
+        elif api_key_value:
+            text = api_key_value.strip()
+            if len(text) < 8 or re.search(r"\s", text):
+                raise RunpodError("API キーの形が正しくありません")
+            data["key"] = encrypt_text(text)
+            changed.append("key")
+        if daily_limit_usd != "keep":
+            if daily_limit_usd in (None, "", 0):
+                data["daily_limit_usd"] = None
+            else:
+                value = _num(daily_limit_usd, 0.01, 100000.0, None)
+                if value is None:
+                    raise RunpodError("1 日の上限は 0.01〜100000 ドルで指定してください")
+                data["daily_limit_usd"] = round(value, 2)
+            changed.append("daily_limit_usd")
+        if idle_stop_min is not None:
+            data["idle_stop_min"] = int(_num(idle_stop_min, 1, 1440, DEFAULT_IDLE_STOP_MIN) or DEFAULT_IDLE_STOP_MIN)
+            changed.append("idle_stop_min")
+        if cold_start_wait_s is not None:
+            data["cold_start_wait_s"] = int(_num(cold_start_wait_s, 30, 1800, DEFAULT_COLD_WAIT_S) or DEFAULT_COLD_WAIT_S)
+            changed.append("cold_start_wait_s")
+        _save(data)
+    if "key" in changed:
+        _spend.update(at=0.0)
+    return settings(), changed
+
+
+def _managed_pods() -> dict:
+    pods = _load().get("managed_pods")
+    return pods if isinstance(pods, dict) else {}
+
+
+def _remember_pod(pod_id: str, managed: bool) -> None:
+    with _lock:
+        data = _load()
+        pods = dict(_managed_pods())
+        if managed:
+            pods[pod_id] = time.strftime("%Y-%m-%dT%H:%M:%S%z")
+        else:
+            pods.pop(pod_id, None)
+        data["managed_pods"] = pods
+        _save(data)
+
+
+# ---- 費用の守り（同期。要求ごとに引かれるので RunPod へは問い合わせない・キャッシュだけを読む） ----
+
+def _today() -> str:
+    return time.strftime("%Y-%m-%d", time.gmtime())     # RunPod の日の区切り（UTC）
+
+
+def spend_today() -> float:
+    return float(_spend["total"]) if _spend.get("day") == _today() else 0.0
+
+
+def block_reason() -> str:
+    """使えない理由（空なら使える）。鍵が無い・上限が未設定・上限に達した・使用額が長く読めない。"""
+    cfg = settings()
+    if not cfg["key_set"]:
+        return "RunPod の API キーが設定されていません"
+    if cfg["daily_limit_usd"] is None:
+        return NEED_LIMIT
+    if _spend.get("day") == _today() and spend_today() >= cfg["daily_limit_usd"]:
+        return f"今日の使用額が上限（{cfg['daily_limit_usd']:.2f} ドル）に達しました（UTC の翌日に戻ります）"
+    return ""
+
+
+def allowed() -> bool:
+    return not block_reason()
+
+
+def is_runpod_node(node: dict) -> bool:
+    return node.get("provider") == PROVIDER
+
+
+def node_base_url(node: dict) -> str:
+    url = str(node.get("base_url") or "")
+    if not _BASE_URL_RE.match(url):
+        raise ValueError("RunPod の宛先が正しくありません")
+    return url
+
+
+def runpod_models() -> set[str]:
+    """RunPod の node が持つモデル名（閉じたチーム・守る資料の関所が「外の GPU」と見分けるのに使う）。"""
+    from app.models_mgmt import nodes
+
+    out: set[str] = set()
+    for node in nodes.list_nodes():
+        if is_runpod_node(node):
+            out.update(str(m) for m in node.get("models") or [])
+    return out
+
+
+def is_runpod_model(model: str) -> bool:
+    return bool(model) and model in runpod_models()
+
+
+def mark_warming(node: dict, on: bool) -> None:
+    with _lock:
+        count = _warming.get(node["id"], 0) + (1 if on else -1)
+        if count > 0:
+            _warming[node["id"]] = count
+        else:
+            _warming.pop(node["id"], None)
+
+
+def is_warming(node_id: str) -> bool:
+    return _warming.get(node_id, 0) > 0
+
+
+def touch_pod(pod_id: str) -> None:
+    _touch[pod_id] = time.time()
+
+
+# ---- 通信（api.runpod.io / api.runpod.ai だけ） ----
+
+def _client(timeout: Any = 20) -> httpx.AsyncClient:
+    """宛先は egress の検査つき（guarded_transport）。試験だけ _transport（MockTransport）に差し替える。"""
+    from app.web_collector import egress
+
+    transport = _transport if _transport is not None else egress.guarded_transport(egress.configured_lan_policy())
+    return httpx.AsyncClient(transport=transport, timeout=timeout, trust_env=False, follow_redirects=False)
+
+
+def node_client(timeout: Any) -> httpx.AsyncClient:
+    """推論ノード（RunPod の endpoint）への要求の中継に使うクライアント。"""
+    return _client(timeout)
+
+
+def _headers() -> dict[str, str]:
+    key = api_key()
+    if not key:
+        raise RunpodError("RunPod の API キーが設定されていません")
+    return {"Authorization": f"Bearer {key}", "Accept": "application/json"}
+
+
+def _explain(status: int) -> str:
+    if status == 401:
+        return "鍵が受け付けられません（RunPod の API キーを確かめてください）"
+    if status == 403:
+        return "鍵の権限が足りません（pods・serverless・billing の読み取りが要ります。Pod の操作は pods の書き込みも）"
+    if status == 404:
+        return "見つかりません"
+    if status == 409:
+        return "いまの状態ではその操作はできません（または GPU の同時数の上限です）"
+    if status == 429:
+        return "RunPod の呼び出し回数の上限です。少し待ってください"
+    return f"RunPod が HTTP {status} を返しました"
+
+
+async def _request(method: str, base: str, path: str, *, params: dict | None = None, body: dict | None = None,
+                   timeout: float = 20) -> Any:
+    from app.security.offline import ExternalResearchBlocked, ensure_external_allowed
+
+    try:
+        ensure_external_allowed("RunPod の API の呼び出し")     # 出口の関所。秘密の会話のスコープでは止める
+    except ExternalResearchBlocked as exc:
+        raise RunpodError(str(exc)) from exc
+    headers = _headers()
+    try:
+        async with _client(timeout) as client:
+            response = await client.request(method, base + path, params=params, json=body, headers=headers)
+    except httpx.HTTPError as exc:
+        raise RunpodError(f"RunPod へ接続できません（{exc.__class__.__name__}）") from exc
+    if response.status_code >= 400:
+        raise RunpodError(_explain(response.status_code))
+    if response.status_code == 204 or not response.content:
+        return {}
+    try:
+        return response.json()
+    except ValueError as exc:
+        raise RunpodError("RunPod が JSON でない応答を返しました") from exc
+
+
+async def verify() -> dict:
+    """接続の確認（読むだけ: 残高）。"""
+    body = await _request("GET", API_BASE, "/v2/billing/balance")
+    if not isinstance(body, dict):
+        raise RunpodError("残高の応答の形が正しくありません")
+    return {"ok": True, "balance_usd": body.get("balanceAmount"), "billing_mode": str(body.get("billingMode") or "")}
+
+
+def _model_names(env: Any) -> list[str]:
+    """endpoint の env（dict か [{key,value}]）から、OpenAI 互換の口が返すモデル名を読む。"""
+    pairs: dict[str, str] = {}
+    if isinstance(env, dict):
+        pairs = {str(k): str(v) for k, v in env.items()}
+    elif isinstance(env, list):
+        for item in env:
+            if isinstance(item, dict) and item.get("key") is not None:
+                pairs[str(item["key"])] = str(item.get("value") or "")
+    for key in ("OPENAI_SERVED_MODEL_NAME_OVERRIDE", "MODEL_NAME"):
+        if pairs.get(key):
+            return [pairs[key]]
+    return []
+
+
+async def list_endpoints() -> list[dict]:
+    body = await _request("GET", API_BASE, "/v2/serverless", params={"limit": 200})
+    rows = body.get("endpoints") if isinstance(body, dict) else None
+    out = []
+    for item in rows if isinstance(rows, list) else []:
+        if not isinstance(item, dict) or not _ENDPOINT_ID_RE.match(str(item.get("id") or "")):
+            continue
+        workers = item.get("workers") if isinstance(item.get("workers"), dict) else {}
+        out.append({"id": str(item["id"]), "name": str(item.get("name") or item["id"])[:60], "type": str(item.get("type") or ""),
+                    "models": _model_names(item.get("env")), "workers_min": workers.get("min"), "workers_max": workers.get("max"),
+                    "idle_timeout": workers.get("idleTimeout"), "gpu": item.get("gpu") if isinstance(item.get("gpu"), dict) else None})
+    return out
+
+
+async def endpoint_health(endpoint_id: str) -> dict:
+    """worker の数と待ち（worker を起こさない）。{workers: {...}, in_queue, in_progress}。"""
+    if not _ENDPOINT_ID_RE.match(endpoint_id):
+        raise RunpodError("endpoint の id が正しくありません")
+    body = await _request("GET", AI_BASE, f"/v2/{endpoint_id}/health", timeout=10)
+    workers = body.get("workers") if isinstance(body, dict) and isinstance(body.get("workers"), dict) else {}
+    jobs = body.get("jobs") if isinstance(body, dict) and isinstance(body.get("jobs"), dict) else {}
+
+    def count(source: dict, key: str) -> int:
+        try:
+            return max(0, int(source.get(key) or 0))
+        except (TypeError, ValueError):
+            return 0
+
+    return {"workers": {k: count(workers, k) for k in ("running", "idle", "initializing", "throttled", "unhealthy")},
+            "in_queue": count(jobs, "inQueue"), "in_progress": count(jobs, "inProgress")}
+
+
+def _pod_view(item: dict) -> dict:
+    gpu = item.get("gpu") if isinstance(item.get("gpu"), dict) else {}
+    gpu_name = str(gpu.get("displayName") or gpu.get("name") or gpu.get("typeId") or gpu.get("type") or gpu.get("id") or "")
+    try:
+        cost = float(item.get("cost")) if item.get("cost") is not None else None
+    except (TypeError, ValueError):
+        cost = None
+    pod_id = str(item.get("id") or "")
+    return {"id": pod_id, "name": str(item.get("name") or pod_id)[:60], "status": str(item.get("status") or ""),
+            "gpu": gpu_name[:60], "cost_per_hr": cost, "started_at": str(item.get("startedAt") or ""),
+            "image": str(item.get("image") or "")[:80], "managed": pod_id in _managed_pods()}
+
+
+async def list_pods() -> list[dict]:
+    body = await _request("GET", API_BASE, "/v2/pods", params={"limit": 200})
+    rows = body.get("pods") if isinstance(body, dict) else None
+    return [_pod_view(p) for p in (rows if isinstance(rows, list) else []) if isinstance(p, dict) and p.get("id")]
+
+
+async def balance() -> dict:
+    body = await _request("GET", API_BASE, "/v2/billing/balance")
+    return {"balance_usd": body.get("balanceAmount") if isinstance(body, dict) else None,
+            "billing_mode": str(body.get("billingMode") or "") if isinstance(body, dict) else ""}
+
+
+async def refresh_spend() -> dict:
+    """今日の使用額（Serverless と Pod の課金履歴の今日の 1 日分）。{total, by_endpoint, by_pod}。"""
+    query = {"bucketSize": "day", "lastN": 1}
+    serverless, pods = await asyncio.gather(_request("GET", API_BASE, "/v2/billing/serverless", params=query),
+                                            _request("GET", API_BASE, "/v2/billing/pods", params=query))
+    by_endpoint: dict[str, float] = {}
+    by_pod: dict[str, float] = {}
+    for rec in (serverless.get("records") if isinstance(serverless, dict) else None) or []:
+        if isinstance(rec, dict) and rec.get("serverlessId"):
+            by_endpoint[str(rec["serverlessId"])] = by_endpoint.get(str(rec["serverlessId"]), 0.0) + float(rec.get("totalAmount") or 0)
+    for rec in (pods.get("records") if isinstance(pods, dict) else None) or []:
+        if isinstance(rec, dict) and rec.get("podId"):
+            by_pod[str(rec["podId"])] = by_pod.get(str(rec["podId"]), 0.0) + float(rec.get("totalAmount") or 0)
+    total = sum(by_endpoint.values()) + sum(by_pod.values())
+    _spend.update(at=time.time(), day=_today(), total=round(total, 4), by_endpoint=by_endpoint, by_pod=by_pod)
+    return {"total": _spend["total"], "by_endpoint": by_endpoint, "by_pod": by_pod}
+
+
+# ---- Pod の操作 ----
+
+async def pod_action(pod_id: str, action: str) -> dict:
+    """Pod の起動・停止。起動は上限が決まっていて余裕があるときだけ（停止はいつでもできる）。"""
+    if action not in ("start", "stop"):
+        raise RunpodError("操作は start か stop です")
+    if not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", pod_id):
+        raise RunpodError("Pod の id が正しくありません")
+    if action == "start":
+        reason = block_reason()
+        if reason:
+            raise RunpodError(reason)
+    body = await _request("POST", API_BASE, f"/v2/pods/{pod_id}/action", body={"action": action}, timeout=30)
+    if action == "start":
+        _remember_pod(pod_id, True)
+        touch_pod(pod_id)
+    _audit_log.info("audit action=runpod.pod.%s pod=%s", action, pod_id)
+    return _pod_view(body) if isinstance(body, dict) and body.get("id") else {"id": pod_id, "status": "STARTING" if action == "start" else "EXITED"}
+
+
+# ---- endpoint を推論ノードとして登録 ----
+
+async def sync_nodes() -> dict:
+    """RunPod の endpoint を推論ノード（trust=external・on_demand）として登録・更新し、消えたものを外す。"""
+    from app.models_mgmt import nodes
+
+    endpoints = await list_endpoints()
+    result = await asyncio.to_thread(nodes.sync_runpod_nodes, endpoints)
+    _last_sync["at"] = time.time()
+    return result
+
+
+async def refresh_models(endpoint_id: str) -> list[str]:
+    """`/v1/models` で確かめる（worker を起こす＝冷えた起動 1 回分の費用。利用者の明示の操作だけ）。"""
+    from app.models_mgmt import nodes
+
+    reason = block_reason()
+    if reason:
+        raise RunpodError(reason)
+    node = nodes.get(NODE_PREFIX + endpoint_id)
+    if node is None:
+        raise RunpodError("その endpoint はまだ登録されていません（先に同期してください）")
+    wait = settings()["cold_start_wait_s"]
+    body = await _request("GET", AI_BASE, f"/v2/{endpoint_id}/openai/v1/models", timeout=wait)
+    ids = [str(m.get("id")) for m in (body.get("data") if isinstance(body, dict) else None) or [] if isinstance(m, dict) and m.get("id")]
+    if ids:
+        await asyncio.to_thread(nodes.set_models, node["id"], ids)
+    return ids
+
+
+# ---- 画面向けの全体像 ----
+
+async def overview(*, refresh: bool = True) -> dict:
+    """Nexarch の RunPod のタイルと設定の画面が読む全体像。部分の失敗は warnings に入れて返す（全体は落とさない）。"""
+    from app.models_mgmt import nodes
+
+    cfg = settings()
+    out: dict = {"configured": cfg["key_set"], "settings": cfg, "endpoints": [], "pods": [], "warnings": [],
+                 "balance_usd": None, "billing_mode": "", "spend_today": spend_today(),
+                 "blocked": bool(block_reason()), "block_reason": block_reason()}
+    if not cfg["key_set"]:
+        return out
+    warnings: list[str] = out["warnings"]
+
+    async def safe(coro, label: str):
+        try:
+            return await coro
+        except RunpodError as exc:
+            warnings.append(f"{label}: {exc}")
+            return None
+
+    if refresh:
+        await safe(refresh_spend(), "使用額")
+    bal, endpoints, pods = await asyncio.gather(safe(balance(), "残高"), safe(list_endpoints(), "endpoint"), safe(list_pods(), "Pod"))
+    if bal:
+        out.update(bal)
+    out.update(spend_today=spend_today(), blocked=bool(block_reason()), block_reason=block_reason())
+    limit = cfg["daily_limit_usd"]
+    out["remaining_usd"] = round(max(0.0, limit - spend_today()), 2) if limit else None
+    healths = await asyncio.gather(*(safe(endpoint_health(e["id"]), f"endpoint {e['id']}") for e in endpoints or []))
+    by_node = {n["id"]: n for n in await asyncio.to_thread(nodes.list_nodes) if is_runpod_node(n)}
+    for ep, health in zip(endpoints or [], healths, strict=True):
+        node = by_node.get(NODE_PREFIX + ep["id"])
+        workers = (health or {}).get("workers") or {}
+        if node is not None and not node.get("enabled", True):
+            state = "disabled"
+        elif health is None:
+            state = "down"
+        elif is_warming(NODE_PREFIX + ep["id"]) or workers.get("initializing"):
+            state = "warming"
+        elif workers.get("running") or health.get("in_progress"):
+            state = "running"
+        else:
+            state = "idle"          # worker 0（課金なし）。要求が来れば冷えた起動
+        out["endpoints"].append({**ep, "node_id": NODE_PREFIX + ep["id"], "registered": node is not None, "state": state,
+                                 "workers": workers, "in_queue": (health or {}).get("in_queue", 0),
+                                 "models": list((node or {}).get("models") or ep["models"]),
+                                 "spend_today": round(_spend["by_endpoint"].get(ep["id"], 0.0), 4) if _spend.get("day") == _today() else 0.0})
+    for pod in pods or []:
+        pod["spend_today"] = round(_spend["by_pod"].get(pod["id"], 0.0), 4) if _spend.get("day") == _today() else 0.0
+        if pod["managed"] and pod["status"] == "RUNNING":
+            last = _touch.setdefault(pod["id"], time.time())
+            pod["auto_stop_at"] = last + cfg["idle_stop_min"] * 60
+        out["pods"].append(pod)
+    return out
+
+
+def public_status() -> dict:
+    """鍵・設定・ブロックの状態だけ（RunPod へは問い合わせない）。"""
+    return {**settings(), "blocked": bool(block_reason()), "block_reason": block_reason(), "spend_today": spend_today()}
+
+
+# ---- 常駐（上限の見張り・使わない Pod の停止・endpoint の同期） ----
+
+async def guard_once() -> dict:
+    """1 回分の見張り。試験から直接呼べる。"""
+    cfg = settings()
+    stopped: list[str] = []
+    if not cfg["key_set"]:
+        return {"stopped": stopped}
+    try:
+        await refresh_spend()
+    except RunpodError as exc:
+        logger.warning("RunPod の使用額を読めませんでした: %s", exc)
+        return {"stopped": stopped, "error": str(exc)}
+    if time.time() - _last_sync["at"] > SYNC_INTERVAL_S:
+        try:
+            await sync_nodes()
+        except RunpodError as exc:
+            logger.warning("RunPod の endpoint の同期に失敗しました: %s", exc)
+    limit = cfg["daily_limit_usd"]
+    over = bool(limit) and spend_today() >= limit
+    try:
+        running = [p for p in await list_pods() if p["status"] in ("RUNNING", "STARTING", "PROVISIONING") and p["managed"]]
+    except RunpodError:
+        return {"stopped": stopped}
+    now = time.time()
+    for pod in running:
+        idle_for = now - _touch.setdefault(pod["id"], now)
+        reason = "上限" if over else "使われていない" if idle_for >= cfg["idle_stop_min"] * 60 else ""
+        if not reason:
+            continue
+        try:
+            await pod_action(pod["id"], "stop")
+            stopped.append(pod["id"])
+            _audit_log.warning("audit action=runpod.pod.auto_stop pod=%s reason=%s", pod["id"], reason)
+        except RunpodError as exc:
+            logger.warning("Pod %s を止められませんでした: %s", pod["id"], exc)
+    return {"stopped": stopped, "over": over}
+
+
+async def guard_loop() -> None:
+    while True:
+        try:
+            await guard_once()
+            await asyncio.sleep(GUARD_INTERVAL_S)
+        except asyncio.CancelledError:
+            raise
+        except Exception:  # noqa: BLE001 - 見張りの不調で本体を落とさない
+            logger.exception("RunPod の見張りに失敗しました")
+            await asyncio.sleep(GUARD_INTERVAL_S)
+
+
+async def probe_node(node: dict) -> dict:
+    """RunPod の endpoint の健康確認。health だけを読む（worker を起こさない・課金しない）。"""
+    from app.models_mgmt import nodes
+
+    st = nodes.state(node["id"])
+    st.last_checked = time.time()
+    endpoint_id = node["id"][len(NODE_PREFIX):]
+    if not api_key():
+        nodes.report_failure(node, "RunPod の API キーがありません")
+        return {"ok": False, "error": "RunPod の API キーがありません"}
+    started = time.monotonic()
+    try:
+        health = await endpoint_health(endpoint_id)
+    except RunpodError as exc:
+        nodes.report_failure(node, str(exc))
+        return {"ok": False, "error": str(exc)}
+    ms = (time.monotonic() - started) * 1000
+    with nodes._lock:  # noqa: SLF001
+        st.busy, st.busy_reason = False, ""
+        st.fails, st.healthy, st.cooldown_until, st.last_error = 0, True, 0.0, ""
+        st.stat.observe(ms, 200, count_slow=False)
+        st.slots_auto = max(1, int(node.get("slots") or 0) or 1)
+    return {"ok": True, "ms": round(ms, 1), "health": health, "models": list(node.get("models") or [])}
+
+
+def reset() -> None:
+    """試験用。"""
+    global _transport
+    _transport = None
+    _spend.update(at=0.0, day="", total=0.0, by_endpoint={}, by_pod={})
+    _touch.clear()
+    _warming.clear()
+    _last_sync["at"] = 0.0
