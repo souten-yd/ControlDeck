@@ -148,7 +148,20 @@ export async function mockNews(page: Page, opts: { empty?: boolean; egress?: boo
     error: "", fallback: false, item_ids: [1, 2], sources: [{ id: 1, n: 1, title: ITEMS[0].title, source: "ITmedia NEWS", url: ITEMS[0].url, topics: ITEMS[0].topics }, { id: 2, n: 2, title: ITEMS[1].title, source: "GitHub", url: ITEMS[1].url, topics: ITEMS[1].topics }], ...extra });
   const daily = digestOf(1, "daily", new Date().toLocaleDateString("en-CA"),   // 今日の分（ホームのカードの「今朝のまとめ」は今日の分だけ出す）
      "## ローカル LLM\n- 傾向: Qwen の新モデルが公開され、GGUF 版も同時に配布された。[1]\n- 主な技術・製品: Qwen、GGUF、llama.cpp。[1][2]\n- 注目点: ROCm の Flash Attention が高速化した。[2]\n## 今日の 3 行\n- Qwen の新モデルが出た。[1]\n- llama.cpp が速くなった。[2]\n- ローカル LLM の更新が続く。[2]");
-  const weekly = digestOf(2, "weekly", "2026-11-23", "## ローカル LLM\n- 見出しだけの一覧です。 [1]", { fallback: true, error: "接続できません", model: "auto" });
+  const weekly = digestOf(2, "weekly", "2026-11-23", "## ローカル LLM\n- 見出しだけの一覧です。 [1]\n- Phison Wants to Put RAM and an NPU into an SSD（Tom's Hardware） [2]\n- Cached English headline about llama.cpp（GitHub） [1]", { fallback: true, error: "接続できません", model: "auto" });
+  // 英語の文の「訳す」: lookup_only は覚え（Cached を含む文だけ）。押したときは「訳: …」を返して覚える。外へは出ない
+  const translateCalls: { lookup: boolean; texts: string[] }[] = [];
+  const remembered = new Map<string, string>();
+  await page.route(/\/api\/v1\/news\/translate$/, (route) => {
+    const body = route.request().postDataJSON() as { texts: { text: string }[]; lookup_only: boolean };
+    translateCalls.push({ lookup: body.lookup_only, texts: body.texts.map((t) => t.text) });
+    return route.fulfill({ json: { results: body.texts.map((t) => {
+      const known = remembered.get(t.text) ?? (t.text.includes("Cached") ? `訳済み: ${t.text.slice(0, 20)}` : "");
+      const ja = body.lookup_only ? known : known || `訳: ${t.text.slice(0, 30)}`;
+      if (ja && !body.lookup_only) remembered.set(t.text, ja);
+      return { text: t.text, ja, origin: ja ? (known && t.text.includes("Cached") ? "Noesis" : "cpu-model") : "" };
+    }) } });
+  });
   await page.route(/\/api\/v1\/news\/digests$/, (route) => route.fulfill({ json: { latest: { daily, weekly }, digests: [daily, weekly, digestOf(3, "daily", "2026-11-22", "", { error: "外部への送信が許可されていません" })] } }));
   await page.route(/\/api\/v1\/news\/digests\/(\d+)$/, (route) => route.fulfill({ json: route.request().url().endsWith("/2") ? weekly : route.request().url().endsWith("/1") ? daily : digestOf(3, "daily", "2026-11-22", "", { error: "外部への送信が許可されていません" }) }));
   await page.route(/\/api\/v1\/news\/settings$/, (route) => {
@@ -163,5 +176,5 @@ export async function mockNews(page: Page, opts: { empty?: boolean; egress?: boo
   await page.route(/\/api\/v1\/news\/semantic\?.*/, (route) => route.fulfill({ json: { semantic: true, items: [
     { ...ITEMS[0], snippet: "Qwen の量子化版が公開された" },
     { ...mk(0, "news", "Phoronix", "古い記事: Qwen 2 の登場", "", 900, ["Qwen"]), id: 0, archived: true, snippet: "RAG にだけ残る断片" }] } }));
-  return { opened, saved, channels, savedSettings };
+  return { opened, saved, channels, savedSettings, translateCalls };
 }

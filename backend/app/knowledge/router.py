@@ -239,6 +239,69 @@ def get_document(ref: str, user: User = VIEW):
     return doc
 
 
+class RangeBody(BaseModel):
+    start: int = Field(default=0, ge=0)
+    end: int | None = Field(default=None, ge=1)
+    force: bool = False
+
+
+@router.get("/documents/{ref}/ranges")
+def document_ranges(ref: str, user: User = VIEW):
+    """「訳す」「要約する」の範囲の選択肢（章・ページ）と、本文が英語か・手元の LLM が許されているか（判定シートを読むだけ）。"""
+    from app.knowledge import doc_translate
+
+    doc = _wrap(documents.get_document, ref)
+    text = _wrap(documents.document_text, ref)
+    try:
+        doc_translate.allowed(doc)
+        ok = True
+    except doc_translate.DocTranslateError:
+        ok = False
+    return {"sections": doc_translate.sections(text[:MAX_VIEW_CHARS]), "english": doc_translate.is_english(text[:3000]), "allowed": ok, "chars": len(text)}
+
+
+@router.post("/documents/{ref}/translate")
+async def translate_document(ref: str, body: RangeBody, request: Request, user: User = Depends(EDIT), db=Depends(get_db)):
+    """範囲を手元の LLM で日本語に訳す。塊ごとに 1 行の JSON（NDJSON）で、できた所から流す。覚えがある塊は LLM を呼ばず即返す。"""
+    import json as _json
+
+    from app.knowledge import doc_translate
+
+    stream = doc_translate.translate_stream(ref, body.start, body.end, request)
+    try:
+        first = await stream.__anext__()           # 断る理由はここで 4xx にする（流し始めてからでは変えられない）
+    except doc_translate.DocTranslateError as exc:
+        raise HTTPException(status_code=exc.status, detail=str(exc)) from exc
+    except store.KnowledgeError as exc:
+        raise HTTPException(status_code=404 if "ありません" in str(exc) else 422, detail=str(exc)) from exc
+    audit.record(db, "knowledge.translate", user=user, resource_type="knowledge", resource_id=ref, request=request, metadata={"start": body.start, "end": body.end})
+
+    async def lines():
+        yield _json.dumps(first, ensure_ascii=False) + "\n"
+        try:
+            async for row in stream:
+                yield _json.dumps(row, ensure_ascii=False) + "\n"
+        except doc_translate.DocTranslateError as exc:
+            yield _json.dumps({"error": str(exc)}, ensure_ascii=False) + "\n"
+
+    return StreamingResponse(lines(), media_type="application/x-ndjson")
+
+
+@router.post("/documents/{ref}/summarize")
+async def summarize_document(ref: str, body: RangeBody, request: Request, user: User = Depends(EDIT), db=Depends(get_db)):
+    """範囲を手元の LLM で日本語に要約する。覚えがあれば即返す。"""
+    from app.knowledge import doc_translate
+
+    try:
+        out = await doc_translate.summarize(ref, body.start, body.end, request, force=body.force)
+    except doc_translate.DocTranslateError as exc:
+        raise HTTPException(status_code=exc.status, detail=str(exc)) from exc
+    except store.KnowledgeError as exc:
+        raise HTTPException(status_code=404 if "ありません" in str(exc) else 422, detail=str(exc)) from exc
+    audit.record(db, "knowledge.summarize", user=user, resource_type="knowledge", resource_id=ref, request=request, metadata={"start": body.start, "end": body.end})
+    return out
+
+
 @router.get("/assets/{sha256}")
 def get_asset(sha256: str, user: User = VIEW):
     """文書に付いた原本・図。ハッシュで指定し、登録された blob だけを返す（任意のパスは開かない）。"""

@@ -215,6 +215,11 @@ ROUTES: tuple[Route, ...] = (
           ("confidential", "local_only"), _o("knowledge/unified_search.py", "models_mgmt/runtime_provider.py"), "llm",
           "問いの文字列はクラウドへ送らない（local_only=True）。評価ではサーバーの外からゲートウェイの HTTP を使う（GPU の割り当て）"),
     Route("ui-api-news", "frontend", "news", "api", "ニュースの閲覧・ソース管理・ハブの設定", ("auth",), _o("news/router.py"), "ui"),
+    Route("ui-api-translate", "frontend", "news", "api",
+          "英語の文の「訳す」（見出し・まとめの英語の見出し・記事の板）と、資料の本文・要約・請求項の「訳す」「要約する」（章・ページ・選んだ範囲。できた塊から順に返す）",
+          ("auth", "confidential", "local_only", "audit"), _o("news/translate.py", "knowledge/doc_translate.py", "knowledge/router.py"), "ui",
+          "新しい訳の道は作らない。ニュースは ①訳の覚え（news_translations）②Noesis に訳があればそれ（noesis_read と同じ GET /items/{id}?lang=ja の title_ja・summary_ja）③無ければ既存の読み手と同じ手元の LLM（news/reader.py の訳・llm-news-cpu）で訳して覚える。"
+          "資料は手元の LLM だけ（ゲートウェイ→手元のモデル。クラウドへは出さない）。扱いは判定シート（meta.policy の local_llm・ai_use）を読むだけで、守る資料も手元なら可。結果は文書の meta（translations_ja・summaries_ja）に出どころ（モデル・日時）つきで覚える"),
     Route("ui-api-monitor", "frontend", "backend", "api", "監視・ファン・GPU・電源・診断・アラート", ("auth", "audit"),
           _o("monitoring/router.py", "power/router.py", "diagnostics/router.py", "alerts/router.py"), "ui"),
     Route("ui-api-opencode", "frontend", "opencode", "api", "OpenCode 画面（TUI・会話・作業場・関門・取り込み）", ("auth", "audit", "path_check"),

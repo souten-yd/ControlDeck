@@ -28,8 +28,11 @@ from app.news.db import NewsAction, NewsDigest, NewsItem
 
 logger = logging.getLogger("control_deck.news.digest")
 
-PERIODS = {"daily": {"label": "今朝のまとめ", "span": timedelta(hours=24), "per_channel": 5},
-           "weekly": {"label": "今週のまとめ", "span": timedelta(days=7), "per_channel": 8}}
+# name は画面の札に出す英語の短い名前（名前の表はここ 1 か所。2026-12-02 利用者「各自英語で題名を短くつけて。Hotline とかそんなの」）。
+# 今朝＝Hotline、今週＝Weekly。まとめの種類を足すときは、意味の通る短い英語（Brief・Digest など）をここに書く。
+PERIODS = {"daily": {"label": "今朝のまとめ", "name": "Hotline", "span": timedelta(hours=24), "per_channel": 5},
+           "weekly": {"label": "今週のまとめ", "name": "Weekly", "span": timedelta(days=7), "per_channel": 8}}
+NAMES = {period: spec["name"] for period, spec in PERIODS.items()}
 EXCERPT_CHARS = 180
 MAX_TOKENS = 4000
 FOCUS_NONE = "今日は該当なし"
@@ -192,7 +195,7 @@ def _save(period: str, day: str, *, body: str, ids: list[int], model: str, error
 
 def present(row: NewsDigest, items: dict[int, dict] | None = None) -> dict:
     ids = json.loads(row.item_ids or "[]")
-    out = {"id": row.id, "period": row.period, "label": PERIODS[row.period]["label"], "day": row.day, "body": row.body, "model": row.model,
+    out = {"id": row.id, "period": row.period, "label": PERIODS[row.period]["label"], "name": PERIODS[row.period]["name"], "day": row.day, "body": row.body, "model": row.model,
            "created_at": store.iso(row.created_at), "error": row.error, "fallback": bool(row.fallback), "item_ids": ids}
     if items is not None:      # 出典の番号 n → 記事（題と URL）。画面がリンクにする
         out["sources"] = [dict(items[i], n=n + 1) for n, i in enumerate(ids) if i in items]

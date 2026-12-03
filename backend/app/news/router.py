@@ -19,6 +19,7 @@ from app.news import channels as channels_mod
 from app.news import hub_discovery, hub_jobs, hub_link, hub_route, hub_sync, noesis_view
 from app.news import feedgen, fetchlog, probe, sourcemgr, cpu_llm, digest, home, imagegen, llm, prefs, prep, presets, profile, rag, reader, service, sources, store
 from app.news import settings as news_settings
+from app.news import translate as translate_mod
 from app.news.db import NewsItem
 from app.security.deps import get_current_user, require_permission
 
@@ -438,6 +439,27 @@ async def _local_models(user: User) -> list[dict]:
     return rows
 
 
+class TranslateRow(BaseModel):
+    text: str = Field(min_length=1, max_length=translate_mod.MAX_CHARS)
+    item_id: int | None = None
+    field: str = Field(default="summary", pattern="^(title|summary)$")
+
+
+class TranslateBody(BaseModel):
+    texts: list[TranslateRow] = Field(min_length=1, max_length=translate_mod.MAX_TEXTS)
+    lookup_only: bool = False
+
+
+@router.post("/translate")
+async def translate_texts(body: TranslateBody, user: User = Depends(get_current_user)):
+    """英語の文を日本語にする（覚え → Noesis の訳 → 手元の LLM。news/translate.py）。lookup_only なら LLM は呼ばず、あるものだけ返す。"""
+    try:
+        rows = await translate_mod.translate([r.model_dump() for r in body.texts], lookup_only=body.lookup_only)
+    except (llm.LlmNotAllowed, llm.LlmUnavailable, cpu_llm.CpuLlmUnavailable) as exc:
+        raise HTTPException(status_code=503, detail=f"訳せませんでした: {exc}") from exc
+    return {"results": rows}
+
+
 @router.get("/llm-options")
 async def llm_options(user: User = Depends(get_current_user)):
     """まとめ・一言要約に選べる LLM。クラウドは無料のモデルが先で「無料」の印、有料は paid。許可が無ければ egress=false。"""
@@ -451,7 +473,7 @@ async def llm_options(user: User = Depends(get_current_user)):
 @router.get("/digests")
 def get_digests(user: User = Depends(get_current_user), db: Session = Depends(get_news_db)):
     """/news の上のカード（日刊・週刊の最新）と、アーカイブ用の一覧。"""
-    return {"latest": digest.latest(db), "digests": digest.list_digests(db)}
+    return {"latest": digest.latest(db), "digests": digest.list_digests(db), "names": digest.NAMES}
 
 
 @router.get("/digests/{digest_id}")

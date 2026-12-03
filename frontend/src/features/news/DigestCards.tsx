@@ -1,7 +1,6 @@
-import { Fragment, useLayoutEffect, useRef, useState, type MouseEvent, type ReactNode } from "react";
+import { Fragment, useState, useSyncExternalStore, type ReactNode } from "react";
 import { useDigest, useDigests, type Digest } from "../../api/news";
-import { digestLines } from "./NewsHomeCard";
-import { prefersReducedMotion } from "../../lib/motion";
+import { hasTr, isEnglish, subscribeTr, translateNow, useTranslation, OriginalLine } from "./Translate";
 
 const external = (url: string) => /^https?:\/\//.test(url);
 
@@ -13,6 +12,18 @@ function withCitations(text: string, sources: Digest["sources"]): ReactNode[] {
     if (!src?.url) return <Fragment key={i}>{part}</Fragment>;
     return <a key={i} href={src.url} title={src.title} {...(external(src.url) ? { target: "_blank", rel: "noopener noreferrer" } : {})} className="nw-cite">{part}</a>;
   });
+}
+
+/** 見出しの一覧の 1 行「題（出どころ） [n]」。題が英語で訳があれば日本語で出し、原文は小さく（無ければ原文のまま。訳すのは本文の上のボタンか、各行の訳す）。 */
+const TAIL = /^(.*?)((?:\s*（[^（）]*）)?(?:\s*\[\d{1,3}\])*\s*)$/s;
+function DigestLine({ text, sources }: { text: string; sources: Digest["sources"] }) {
+  const m = TAIL.exec(text);
+  const core = (m?.[1] ?? text).trim(), tail = m?.[2] ?? "";
+  const cited = /\[(\d{1,3})\]/.exec(tail);
+  const id = cited ? sources?.find((x) => x.n === Number(cited[1]))?.id : undefined;
+  const { tr } = useTranslation(core, id, "title");
+  if (!tr) return <>{withCitations(text, sources)}</>;
+  return <>{withCitations(tr.ja + tail, sources)}<OriginalLine text={core} tr={tr} /></>;
 }
 
 const TREND = /^(傾向|週の傾向|主な技術・製品|注目点)\s*[:：]\s*(.*)$/;
@@ -59,7 +70,7 @@ export function DigestBody({ digest, links }: { digest: Digest; links?: DigestLi
       const m = TREND.exec(text);
       current.rows.push(m
         ? <li key={i} className="nw-digest-kv"><b className="nw-digest-k">{m[1]}</b><span>{m[1] === TECH ? withTopics(withCitations(m[2], digest.sources), m[2], links, digest) : withCitations(m[2], digest.sources)}</span></li>
-        : <li key={i}>{withCitations(text, digest.sources)}</li>);
+        : <li key={i}>{isEnglish(text) ? <DigestLine text={text} sources={digest.sources} /> : withCitations(text, digest.sources)}</li>);
     } else current.para.push(<p key={i} style={{ margin: "4px 0" }}>{withCitations(line, digest.sources)}</p>);
   });
   push();
@@ -71,8 +82,11 @@ export function DigestBody({ digest, links }: { digest: Digest; links?: DigestLi
     const t = links.topics.find((w) => w.toLowerCase() === heading.toLowerCase());
     return t ? () => links.onTopic(t) : null;
   };
+  const english = digest.body.split("\n").map((l) => l.trim().replace(/^[-・*]\s*/, "")).filter((l) => l && !l.startsWith("#") && isEnglish(l))
+    .map((l) => { const t = TAIL.exec(l); const core = (t?.[1] ?? l).trim(); const c = /\[(\d{1,3})\]/.exec(t?.[2] ?? ""); return { text: core, item_id: c ? digest.sources?.find((x) => x.n === Number(c[1]))?.id : undefined, field: "title" as const }; });
   return (
     <div data-testid="digest-body">
+      {english.length > 0 && <TranslateAll rows={english} />}
       {ordered.map((s, i) => {
         const go = s.heading ? headingLink(s.heading) : null;
         return (
@@ -97,6 +111,23 @@ export function DigestBody({ digest, links }: { digest: Digest; links?: DigestLi
   );
 }
 
+/** まとめの中の英語の見出しを、まとめて日本語にする（訳があれば自動で日本語。無い分だけ手元の LLM で訳して覚える）。 */
+function TranslateAll({ rows }: { rows: { text: string; item_id?: number; field: "title" }[] }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const done = useSyncExternalStore(subscribeTr, () => rows.every((r) => hasTr(r.text)));
+  if (done) return null;
+  return (
+    <p className="nw-tr-all">
+      <button type="button" className="nw-tr-btn" data-testid="digest-translate" disabled={busy} aria-busy={busy}
+        onClick={async () => { setBusy(true); setError(""); try { await translateNow(rows); } catch (e) { setError(e instanceof Error ? e.message : String(e)); } finally { setBusy(false); } }}>
+        {busy ? "訳しています…" : `英語の見出しを訳す（${rows.length}）`}
+      </button>
+      {error && <span role="alert" className="nw-tr-err">{error}</span>}
+    </p>
+  );
+}
+
 function Badges({ digest }: { digest: Digest }) {
   return (
     <>
@@ -107,83 +138,27 @@ function Badges({ digest }: { digest: Digest }) {
 }
 
 const dayLabel = (d: Digest) => (d.period === "weekly" ? `${d.day} の週` : d.day);
-const reducedMotion = () => prefersReducedMotion()
-  || !!document.querySelector('.nw[data-reduce="true"]');
+/** まとめの日付が古いか（日刊は今日でない、週刊は始まりから 7 日を過ぎた） */
+const isOld = (p: Period, day: string) => {
+  const days = Math.floor((new Date(new Date().toLocaleDateString("en-CA")).getTime() - new Date(day).getTime()) / 86_400_000);
+  return Number.isFinite(days) && days > (p === "daily" ? 0 : 6);
+};
 
 type Period = "daily" | "weekly";
+/** 札の英語の名前の予備（正本は backend の digest.PERIODS の name。API が names で返す。古い backend のときだけ使う） */
+const FALLBACK_NAMES: Record<Period, string> = { daily: "Hotline", weekly: "Weekly" };
 
-/** 1 つのバブル。閉じているときは小さな札（名前・日付・一言）、開くと横幅いっぱいに広がって本文が出る。
- *  開いた中身をタップすると小さく戻る（中のリンク・ボタン・出典の開閉は戻さない）。 */
-function Bubble({ digest, period, open, links, onToggle }: { digest: Digest | null; period: Period; open: boolean; links: DigestLinks; onToggle: () => void }) {
-  const title = period === "daily" ? "今朝のまとめ" : "今週のまとめ";
-  if (!digest) {
-    return (
-      <article className="nw-bubble" data-testid={`digest-${period}`} data-open="false">
-        <p className="nw-kicker" style={{ margin: 0 }}>{title}</p>
-        <p className="nw-muted nw-bubble-hint">まだ作られていません。</p>
-      </article>
-    );
-  }
-  const failed = !digest.body;
-  const hint = failed ? "" : digestLines(digest.body)[0] ?? "";
-  const close = (e: MouseEvent) => {
-    if ((e.target as Element).closest("a,button,summary,details,input,textarea")) return;      // 中のリンク・話題・出典の開閉では戻さない
-    if (window.getSelection()?.toString()) return;                                           // 文字を選んでいるときも戻さない
-    onToggle();
-  };
-  return (
-    <article className="nw-bubble" data-testid={`digest-${period}`} data-open={open ? "true" : "false"} data-bubble>
-      <button type="button" className="nw-bubble-head" aria-expanded={open} aria-label={`${digest.label}${open ? "を小さくする" : "を開く"}`} onClick={onToggle}>
-        <span className="nw-kicker">{digest.label}</span>
-        <span className="nw-muted nw-bubble-day">{dayLabel(digest)}</span>
-        <span className="nw-bubble-chev" aria-hidden>{open ? "－" : "＋"}</span>
-        {!open && hint && <span className="nw-bubble-hint" data-testid="digest-hint">{hint.replace(/\s*\[\d{1,3}\]/g, "")}</span>}
-        {!open && failed && <span className="nw-badge line" data-testid="digest-failed">作れませんでした</span>}
-        {digest.fallback && !open && <span className="nw-badge line" data-testid="digest-fallback" title={digest.error || "記事がありません"}>見出しの一覧（LLM なし）</span>}
-      </button>
-      {open && (
-        <div className="nw-bubble-body" data-testid="digest-open" onClick={close}>
-          <div className="nw-bubble-badges"><Badges digest={digest} />{failed && <span className="nw-badge line" data-testid="digest-failed">作れませんでした</span>}</div>
-          {failed ? <p role="alert" className="nw-note" style={{ marginTop: 8 }}>{digest.error}</p> : <DigestBody digest={digest} links={links} />}
-          <p className="nw-muted nw-bubble-tip">中をタップすると小さくなります</p>
-        </div>
-      )}
-    </article>
-  );
-}
+/** 読んだまとめの id（端末ごと）。未読の小さな点だけに使う。 */
+const SEEN_KEY = "cd-news-digest-seen";
+const readSeen = (): Record<string, number> => { try { return JSON.parse(localStorage.getItem(SEEN_KEY) || "{}"); } catch { return {}; } };
 
-/** /news の上（放送の前）の「今朝のまとめ」「今週のまとめ」。どの幅でも 1 行に 2 つの小さなバブルを並べ、
- *  タップした 1 つが横幅いっぱいに広がって中身が開く（もう 1 つは小さいまま下に残る）。
- *  広がる・縮む動きは FLIP（位置と幅のなめらかな移動・本文の高さ）。動きを減らす設定では短くする。 */
+/** /news の上のまとめ。普段は 1 行の細い帯（高さ 40px）に英語の短い名前の札（Hotline・Weekly）だけを並べる。
+ *  札を押すと、その場（帯の下）に中身（本文・見出しの一覧）が広がり、もう一度押す・閉じるで畳む。未読は小さな点。
+ *  今日でないまとめ（古い日付）は、札に日付を小さく添える。2026-12-02 利用者「もっと高さ方向を薄くして気にならないようにして。必要なときだけ開く」。 */
 export function DigestCards({ onTopic, channels = [], onChannel }: { onTopic: (topic: string) => void; channels?: { id: string; name: string }[]; onChannel?: (id: string) => void }) {
   const { data, isError } = useDigests();
   const [open, setOpen] = useState<Period | null>(null);
-  const root = useRef<HTMLElement>(null);
-  const rects = useRef(new Map<string, DOMRect>());
-
-  // FLIP: 開閉の前後でバブルの位置・幅が変わった分を、前の位置から現在へなめらかに動かす
-  useLayoutEffect(() => {
-    const el = root.current;
-    if (!el) return;
-    const quick = reducedMotion();
-    el.querySelectorAll<HTMLElement>("[data-bubble]").forEach((b) => {
-      const id = b.dataset.testid ?? "";
-      const prev = rects.current.get(id), now = b.getBoundingClientRect();
-      rects.current.set(id, now);
-      if (!prev || typeof b.animate !== "function") return;
-      const dx = prev.left - now.left, dy = prev.top - now.top;
-      if (Math.abs(dx) < 1 && Math.abs(dy) < 1 && Math.abs(prev.width - now.width) < 1) return;
-      b.animate([
-        { transform: `translate3d(${dx}px,${dy}px,0)`, width: `${prev.width}px` },
-        { transform: "translate3d(0,0,0)", width: `${now.width}px` },
-      ], { duration: quick ? 80 : 260, easing: "cubic-bezier(.2,.8,.2,1)" });
-    });
-    el.querySelectorAll<HTMLElement>(".nw-bubble-body").forEach((body) => {
-      if (typeof body.animate !== "function") return;
-      body.animate([{ opacity: 0, transform: "translate3d(0,-6px,0)" }, { opacity: 1, transform: "translate3d(0,0,0)" }], { duration: quick ? 80 : 240, easing: "ease-out" });
-    });
-  }, [open]);
-
+  const [seen, setSeen] = useState(readSeen);
   if (isError || !data) return null;
   const topics = [...new Set([data.latest.daily, data.latest.weekly].flatMap((d) => (d?.sources ?? []).flatMap((s) => s.topics ?? [])))];
   const links: DigestLinks = {
@@ -191,15 +166,49 @@ export function DigestCards({ onTopic, channels = [], onChannel }: { onTopic: (t
     channelOf: (heading) => channels.find((c) => c.name === heading)?.id ?? null,
     onChannel,
   };
-  const toggle = (p: Period) => () => {
-    // 動かす前の位置を覚える（FLIP の「前」）
-    root.current?.querySelectorAll<HTMLElement>("[data-bubble]").forEach((b) => rects.current.set(b.dataset.testid ?? "", b.getBoundingClientRect()));
-    setOpen((cur) => (cur === p ? null : p));
+  const toggle = (p: Period, d: Digest | null) => () => {
+    if (open === p) { setOpen(null); return; }
+    setOpen(p);
+    if (d) { const next = { ...seen, [p]: d.id }; setSeen(next); try { localStorage.setItem(SEEN_KEY, JSON.stringify(next)); } catch { /* 保存できなくても動く */ } }
   };
+  const periods: Period[] = ["daily", "weekly"];
+  const shown = open ? data.latest[open] : null;
   return (
-    <section ref={root} className="nw-digests nw-bubbles" aria-label="まとめ" data-testid="digests" data-open={open ?? "none"}>
-      <Bubble digest={data.latest.daily} period="daily" open={open === "daily"} links={links} onToggle={toggle("daily")} />
-      <Bubble digest={data.latest.weekly} period="weekly" open={open === "weekly"} links={links} onToggle={toggle("weekly")} />
+    <section className="nw-digests nw-digest-strip" aria-label="まとめ" data-testid="digests" data-open={open ?? "none"}>
+      <div className="nw-digest-chips" role="group" aria-label="まとめの札">
+        {periods.map((p) => {
+          const d = data.latest[p];
+          const name = d?.name ?? data.names?.[p] ?? FALLBACK_NAMES[p];
+          const label = d?.label ?? (p === "daily" ? "今朝のまとめ" : "今週のまとめ");
+          const unread = !!d && !!d.body && seen[p] !== d.id;
+          const old = !!d && isOld(p, d.day);
+          return (
+            <button key={p} type="button" className="nw-digest-chip" data-testid={`digest-chip-${p}`} data-unread={unread ? "true" : undefined} aria-expanded={open === p}
+              aria-controls={`digest-panel-${p}`} aria-label={`${label}（${name}）${open === p ? "を閉じる" : "を開く"}${unread ? "・未読" : ""}`} disabled={!d}
+              title={d ? `${label} ${dayLabel(d)}${d.fallback ? "・見出しの一覧（LLM なし）" : ""}${d.body ? "" : "・作れませんでした"}` : `${label}: まだ作られていません`} onClick={toggle(p, d)}>
+              <span className="nw-digest-name" lang="en">{name}</span>
+              {old && d && <span className="nw-digest-old" data-testid="digest-old">{d.day.slice(5)}</span>}
+              {d && !d.body && <span className="nw-digest-old" data-testid="digest-failed">×</span>}
+              {unread && <span className="nw-digest-dot" aria-hidden />}
+              <span className="nw-digest-chev" aria-hidden>{open === p ? "▴" : "▾"}</span>
+            </button>
+          );
+        })}
+      </div>
+      {open && shown && (
+        <div className="nw-digest-panel" id={`digest-panel-${open}`} data-testid={`digest-${open}`} data-open="true" role="region" aria-label={shown.label}>
+          <div className="nw-digest-panel-head">
+            <span className="nw-kicker">{shown.label}</span>
+            <span className="nw-muted nw-bubble-day">{dayLabel(shown)}</span>
+            <Badges digest={shown} />
+            <button type="button" className="nw-digest-close" data-testid="digest-close" aria-label={`${shown.label}を閉じる`} onClick={() => setOpen(null)}>閉じる</button>
+          </div>
+          <div data-testid="digest-open">
+            {!shown.body && <span className="nw-badge line" data-testid="digest-failed-badge">作れませんでした</span>}
+            {!shown.body ? <p role="alert" className="nw-note" style={{ marginTop: 8 }}>{shown.error}</p> : <DigestBody digest={shown} links={links} />}
+          </div>
+        </div>
+      )}
     </section>
   );
 }

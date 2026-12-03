@@ -410,6 +410,32 @@ async def _run(item_id: int) -> None:
         _jobs.pop(item_id, None)
 
 
+async def translate_short(texts: list[str]) -> tuple[dict[int, str], str]:
+    """短い英語の文（見出しなど）を、リーダーと同じ設定のモデル・同じ訳の依頼文で日本語にする。({番号(1〜): 訳}, モデル名)。
+    新しい訳の道は作らず、_translate と同じ ask・プロンプト・検査を使う。取り込めない・許可が無いときは例外（呼び出し側が伝える）。"""
+    model = settings.load()["llm"]["prep_model"]
+
+    async def run(ask: _Ask) -> dict[int, str]:
+        got: dict[int, str] = {}
+        for _attempt in range(2):         # 訳せなかった分だけ 1 回送り直す
+            pending = [n for n in range(1, len(texts) + 1) if n not in got]
+            if not pending:
+                break
+            part = parse_translations(await ask(SYSTEM_TR, translate_prompt([texts[n - 1] for n in pending]), max_tokens=CPU_MAX_TOKENS,
+                                                schema=translate_schema(len(pending))), [texts[n - 1] for n in pending])
+            got.update({pending[k - 1]: v for k, v in part.items()})
+        return got
+
+    if cpu_llm.is_cpu_model(model):
+        ok, why = await asyncio.to_thread(cpu_llm.check_ready)
+        if not ok:
+            raise cpu_llm.CpuLlmUnavailable(why)
+        async with cpu_llm.session(priority=True) as server:
+            return await run(_Ask(model, server)), model
+    await asyncio.to_thread(llm.check_allowed, model)
+    return await run(_Ask(model, None)), model
+
+
 async def _work(item_id: int, ask: _Ask) -> None:
     row = (await asyncio.to_thread(_load, item_id))[1]
     if row is None:

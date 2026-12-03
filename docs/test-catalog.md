@@ -3,8 +3,8 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 372 ファイル、4079 テスト（目的の未記入 7 ファイル）
-- E2E: 177 spec、438 テスト
+- backend: 373 ファイル、4086 テスト（目的の未記入 7 ファイル）
+- E2E: 178 spec、441 テスト
 
 ## backend（backend/tests）
 
@@ -1717,6 +1717,18 @@
 - `test_api_requires_permission_and_audits`
 - `test_privileged_helper_only_starts_or_stops_one_allowlisted_manager`
 - `test_sudoers_template_allows_only_display_on_and_off`
+
+### backend/tests/test_doc_translate.py
+
+目的: 目的: 資料の「訳す」「要約する」（knowledge/doc_translate.py）と、ニュースの英語の見出しの「訳す」（news/translate.py）の試験。LLM・ハブは全部モック。 守ること: - 判定シートを読むだけ: meta.policy の local_llm=False・ai_use=prohibited は断る。守る資料（local_llm=True・cloud_llm=no）は手元の LLM で訳せ、 使った道は local_only=True の要求だけ（クラウドの経路が無い）。 - 長い本文は塊ごとに順に返し（ストリーム）、結果は文書の meta に出どころつきで覚える。2 回目は LLM を呼ばない。 - 英語でない範囲は訳さない・範囲が文書の外・長すぎるときは断る。要約も覚え、原文が変われば作り直す。 - ニュース: 覚え→Noesis の訳→手元の LLM の順。lookup_only は LLM を呼ばない。日本語の文は訳さない。 根拠: 2026-12-02 利用者「英語文の翻訳とか要約とかはできないか」（News と資料の画面）。扱いは判定シート（meta.policy）どおり。
+
+- `test_streams_chunks_saves_to_meta_and_second_time_skips_llm`
+- `test_protected_doc_is_translated_locally_only`
+- `test_policy_denies_when_sheet_says_no`
+- `test_range_errors_and_non_english`
+- `test_summary_is_remembered_and_rebuilt_when_source_changes`
+- `test_sections_find_pages_and_headings`
+- `test_news_translate_order_cache_noesis_then_llm`
 
 ### backend/tests/test_docextract.py
 
@@ -6542,6 +6554,13 @@
 - Knowledge の探す: 探している間・0 件・エラー・資料の無い端末・エキスパート
 - Knowledge の 2 タブ: 知識も同じ窓・古い URL の移り先・資料の一覧（${width}px・${scheme}）
 
+### frontend/e2e/knowledge-translate.spec.ts
+
+目的: 資料の詳細の「訳す」「要約する」（手元の LLM だけ。扱いは判定シート meta.policy を読むだけ）。API は page.route でモック（外へ通信しない）。 目的: ①英語の本文に 範囲の選択（全体・章・ページ・選んだ範囲）と「訳す」「要約する」が出る ②「訳す」で塊ごとに順に日本語が出て（ストリーム）、 出どころ（モデル・日時）が小さく出る ③「要約する」で日本語の要約と出どころ・作り直し ④判定シートが手元の LLM を許さない資料では、 訳・要約を使えず理由を出す（要求も出ない） ⑤守る資料（local_only・cloud_llm=no）も手元の LLM なら使え、要求はクラウドへ出ない道（同じ API）だけ。 根拠: 2026-12-02 利用者「英語文の翻訳とか要約とかはできないか」。扱いは判定シート（meta.policy の local_llm / cloud_llm）どおり。 撮影: test-results/knowledge-translate-{390,320,1280}[-dark].png（KNOWLEDGE_SHOTS_DIR があればそこにも写す）。 */
+
+- 資料の詳細: 守る資料も手元の LLM で訳せ・要約できる（${width}px・${scheme}）
+- 資料の詳細: 判定シートが手元の LLM を許さない資料では訳・要約を使えない（390px）
+
 ### frontend/e2e/knowledge.spec.ts
 
 目的: Knowledge: タブは「探す」と「資料」の 2 つ。規格は「資料」の規格の分類の ＋ から登録し、入手経路から保存・AI 利用の判定を見せ、 購入品は番号と題名だけで登録する。「資料」の「取り込みと設定」の「作り直し」は、実行する前に何を何件作り直すかを見せる。 根拠: 2026-11-21 利用者「規格検索の RAG」「利用者が知らなくていい情報は隠し、必要なら開けるように」、同日 R3-2（ナレッジの作り直し）。 2026-12-02 利用者「さがす、知識の管理とか規格とか特許とかあるけど機能被ってるのあるんじゃないか。整理して」（4 タブ → 2 タブ・「規格」タブは資料へ）。 */
@@ -6691,13 +6710,14 @@
 - 状態の帯: ${w}x${h} ${scheme} は 1 行で細く、切れ・はみ出しが無い
 - 状態の帯: 要対応を押すと要対応のカードへ移る・チップの優先（LLM が最後まで残る）
 
-### frontend/e2e/news-digest-bubbles.spec.ts
+### frontend/e2e/news-digest-strip.spec.ts
 
-目的: ニュースの画面の「今朝のまとめ」「今週のまとめ」のバブル。API は page.route でモック（外へ通信しない）。 目的: ①どの幅でも 1 行に 2 つの小さなバブルが並ぶ（カルーセル・点は無い） ②タップで 1 つが横幅いっぱいに広がり、中身が開く ③開いた中身をタップすると小さく戻る。ただし出典のリンク・話題のボタン・出典の開閉では戻らない ④主な技術・製品の語（出典の記事の話題と一致）と見出し（チャンネル名）をタップすると、新着の一覧がその話題・チャンネルで絞り込まれる。 根拠: 2026-11-24 利用者「今週のまとめと今朝のまとめは、1 行に横並びで 2 つバブルみたいのを出してタップすると、左右横幅フルまで拡大して展開される。 記事の中をタップすると最小化される。気になったトピックスをタップして関連するトピックスに移動できるか」。 撮影: test-results/news-bubbles-{closed,open,topic}-{390,320,1280}[-dark].png（NEWS_SHOTS_DIR があればそこにも写す）。 */
+目的: ニュースの画面の上の「まとめ」の帯（英語の短い名前の札: Hotline＝今朝・Weekly＝今週）と、英語の見出しの「訳す」。API は page.route でモック（外へ通信しない）。 目的: ①閉じているときは 1 行の細い帯（高さ 46px 以下）に英語の名前の札だけ・古いまとめには日付が小さく・未読の点 ②札を押すとその場（帯の下）に中身が広がり、もう一度押す・閉じるで畳む。開くと未読の点が消える ③中身の話題・見出しを押すと新着が絞り込まれる（従来どおり） ④英語の見出しは、訳があれば日本語で出し原文は小さく。 無ければ「訳す」→日本語（手元の LLM の道の模擬）。日本語の文には訳すを出さない。 根拠: 2026-12-02 利用者「上に出ている今朝のまとめと今週のまとめは、もっと高さ方向を薄くして気にならないようにして。必要なときだけ開く感じにしたい。 各自英語で題名を短くつけて。Hotline とかそんなの」「英語文の翻訳とか要約とかはできないか」。 撮影: test-results/news-strip-{closed,open,translated}-{390,320,1280}[-dark].png（NEWS_SHOTS_DIR があればそこにも写す）。 */
 
-- ニュース: まとめのバブル（${width}px・${scheme}）
-- ニュース: まとめの話題・見出しをタップすると新着が絞り込まれる（${width}px）
-- ニュース: 動きを減らす設定ではバブルの開閉も開く（短い動き）
+- ニュース: まとめの帯は 1 行・英語の名前・押すと開く（${width}px・${scheme}）
+- ニュース: まとめの英語の見出しは訳があれば日本語で出し、無ければ「訳す」で訳せる（390px）
+- ニュース: 話題・見出しを押すと新着が絞り込まれる（まとめの帯から・390px）
+- ニュース: 動きを減らす設定でも札は開閉できる（390px）
 
 ### frontend/e2e/news-noesis.spec.ts
 
@@ -7274,7 +7294,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 549・試験 4517・目的の未記入 2（ラベル無しの従来の説明 169・対象を書いていない 387）
+- 試験ファイル 551・試験 4527・目的の未記入 2（ラベル無しの従来の説明 169・対象を書いていない 389）
 - 対象が消えた試験（統廃合の候補）: 8 件
 
   - `backend/tests/test_commander_teams.py`: `api:GET /commander/teams`（api の一覧に無い（消えた・改名した））
@@ -7302,7 +7322,7 @@
 | `files` | 2 | 5 |
 | `github` | 0 | 1 |
 | `hardware-tuning` | 1 | 6 |
-| `knowledge` | 8 | 46 |
+| `knowledge` | 8 | 48 |
 | `llm-gateway` | 3 | 6 |
 | `logs` | 2 | 0 |
 | `memory` | 0 | 0 |
