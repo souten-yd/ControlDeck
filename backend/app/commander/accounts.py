@@ -23,6 +23,8 @@ ACCOUNT_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,31}$")
 DEFAULT_ACCOUNT = "default"
 # 画面に出す名前（既定のアカウントにも付けられる）。フォルダの名前とは別。
 LABEL_MAX = 32
+# メールアドレスらしい文字列（名前・ログに残さないための判定）
+EMAIL_RE = re.compile(r"[^\s@]+@[^\s@]+\.[^\s@]+")
 # ControlDeck の OpenCode 画面と同じ形で開く（OpenCode の設定の API: ゲートウェイ・OpenRouter・Zen）
 CONNECTOR_CONTROLDECK_OPENCODE = "controldeck-opencode"
 
@@ -218,6 +220,8 @@ def clean_label(value: str) -> str:
     label = value.strip()
     if len(label) > LABEL_MAX or any(ord(c) < 0x20 or ord(c) == 0x7f for c in label):
         raise ValueError(f"名前は {LABEL_MAX} 文字以内で、制御文字（tab・改行など）は使えません")
+    if EMAIL_RE.search(label):
+        raise ValueError("メールアドレスは名前に使えません（記録しない決まりです。「仕事用」などにしてください）")
     return label
 
 
@@ -328,10 +332,32 @@ def _default_logged_in(cli: CliDef) -> bool | None:
     return logged_in(cli, Path.home() / cli.default_home_dir)
 
 
-# ---- ログインしているアカウントの名前（鍵は読まない） ---------------------------------------------
+# ---- ログインしているアカウント（鍵は読まない・メールは記録しない） ------------------------------------
+#
+# メールアドレスの生の値は、保存も返却もしない。ここでは (1) 表示用の「伏せた文字列」と
+# (2) 同じアカウントかを比べる「ハッシュ」だけを作る。2026-12-03 利用者「メアドは記録せず伏せてね」。
 
 _LOGIN_CACHE_S = 300
-_login_cache: dict[tuple[str, str], tuple[float, str]] = {}
+_login_cache: dict[tuple[str, str], tuple[float, str, str]] = {}   # (取得の時刻, 伏せた表示, 識別のハッシュ)
+_IDENTITY_SALT = "controldeck-account-identity-v1"
+
+
+def mask_email(email: str) -> str:
+    """メールを伏せる: 先頭 1 文字と最上位の区切り（.com など）だけ残す。k•••@g•••.com"""
+    value = (email or "").strip()
+    if "@" not in value:
+        return ""
+    local, _, domain = value.rpartition("@")
+    if not local or not domain:
+        return ""
+    head, dot, tld = domain.rpartition(".")
+    if not dot or not head:
+        return f"{local[0]}•••@{domain[0]}•••"
+    return f"{local[0]}•••@{head[0]}•••.{tld}"
+
+
+def _identity_hash(kind: str, raw: str) -> str:
+    return hashlib.sha256(f"{_IDENTITY_SALT}:{kind}:{raw}".encode("utf-8")).hexdigest()[:16] if raw else ""
 
 
 def _claude_config_file(account: str) -> Path:
@@ -341,19 +367,24 @@ def _claude_config_file(account: str) -> Path:
     return account_dir(CLIS["claude"], validate_name(account)) / ".claude.json"
 
 
-def _claude_login(account: str) -> str:
-    """Claude Code の .claude.json の oauthAccount.emailAddress（ログインのメール。鍵ではない）。"""
+def _claude_login(account: str) -> tuple[str, str]:
+    """Claude Code の .claude.json の oauthAccount から (伏せたメール, accountUuid のハッシュ)。生の値は返さない。"""
     try:
         raw = json.loads(_claude_config_file(account).read_text(encoding="utf-8"))
     except (OSError, ValueError):
-        return ""
+        return "", ""
     oauth = raw.get("oauthAccount") if isinstance(raw, dict) else None
-    email = oauth.get("emailAddress") if isinstance(oauth, dict) else None
-    return str(email)[:120] if isinstance(email, str) else ""
+    if not isinstance(oauth, dict):
+        return "", ""
+    email = oauth.get("emailAddress")
+    uuid = oauth.get("accountUuid")
+    masked = mask_email(email) if isinstance(email, str) else ""
+    ident = _identity_hash("claude", uuid if isinstance(uuid, str) else (email.lower() if isinstance(email, str) else ""))
+    return masked, ident
 
 
 def _codex_login(account: str) -> str:
-    """`codex login status` の 1 行目を短く（メールは鍵のファイルにしか無いので出さない）。"""
+    """`codex login status` の 1 行目を短く（メールは出さない）。"""
     import subprocess
 
     exe = executable_path(CLIS["codex"])
@@ -375,22 +406,116 @@ def _codex_login(account: str) -> str:
     return ""
 
 
-def login_name(cli_id: str, account: str) -> str:
-    """そのアカウントでログインしている名前（Claude はメール、Codex はログインの方法）。分からなければ空。"""
+def _login_pair(cli_id: str, account: str) -> tuple[str, str]:
     if cli_id not in ("claude", "codex"):
-        return ""
+        return "", ""
     import time
 
     key = (cli_id, account)
     cached = _login_cache.get(key)
     if cached and time.monotonic() - cached[0] < _LOGIN_CACHE_S:
-        return cached[1]
+        return cached[1], cached[2]
     try:
-        value = _claude_login(account) if cli_id == "claude" else _codex_login(account)
+        if cli_id == "claude":
+            shown, ident = _claude_login(account)
+        else:
+            shown, ident = _codex_login(account), ""   # Codex は鍵の入った auth.json を開かないので、同じアカウントの判定はしない
     except (ValueError, KeyError):
-        value = ""
-    _login_cache[key] = (time.monotonic(), value)
-    return value
+        shown, ident = "", ""
+    _login_cache[key] = (time.monotonic(), shown, ident)
+    return shown, ident
+
+
+def login_name(cli_id: str, account: str) -> str:
+    """そのアカウントでログインしている名前の表示用（Claude は伏せたメール、Codex はログインの方法）。分からなければ空。"""
+    return _login_pair(cli_id, account)[0]
+
+
+def login_identity(cli_id: str, account: str) -> str:
+    """同じアカウントかを比べるためのハッシュ（生の識別子は持たない）。分からなければ空。"""
+    return _login_pair(cli_id, account)[1]
+
+
+# ---- 一覧から外す既定のアカウント・使っている先・記録済みのメールの掃除 ------------------------------
+
+def _hidden_path() -> Path:
+    return accounts_root().parent / "hidden-defaults.json"
+
+
+def hidden_defaults() -> set[str]:
+    try:
+        raw = json.loads(_hidden_path().read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return set()
+    return {c for c in raw if isinstance(c, str) and c in CLIS} if isinstance(raw, list) else set()
+
+
+def _write_hidden(items: set[str]) -> None:
+    path = _hidden_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temp = path.with_suffix(".tmp")
+    temp.write_text(json.dumps(sorted(items)), encoding="utf-8")
+    os.chmod(temp, 0o600)
+    os.replace(temp, path)
+
+
+def hide_default(cli: CliDef) -> None:
+    """既定のアカウントを Nexarch の一覧から外す。CLI 自身の設定・資格情報には触らない。"""
+    _write_hidden(hidden_defaults() | {cli.id})
+    labels = _read_labels()
+    if labels.get(cli.id, {}).pop(DEFAULT_ACCOUNT, None) is not None:
+        _write_labels(labels)
+
+
+def restore_default(cli: CliDef) -> None:
+    _write_hidden(hidden_defaults() - {cli.id})
+
+
+def in_use_counts(cli_id: str) -> dict[str, dict[str, int]]:
+    """アカウントごとに、使っているコンソールの数とチームの担い手（メンバー・役割）の数。名前と件数だけ。"""
+    counts: dict[str, dict[str, int]] = {}
+
+    def bump(account: str, key: str) -> None:
+        counts.setdefault(account or DEFAULT_ACCOUNT, {"consoles": 0, "team_slots": 0})[key] += 1
+
+    try:
+        from app.terminals.manager import manager
+
+        for row in manager.list_sessions():
+            if row.get("commander_cli") == cli_id:
+                bump(str(row.get("commander_account") or ""), "consoles")
+    except Exception:  # noqa: BLE001 - 数えられなくても一覧は止めない
+        pass
+    try:
+        from app.commander import teams
+
+        for team in teams._load():
+            for member in team.get("members", []):
+                if member.get("cli") == cli_id:
+                    bump(str(member.get("account") or ""), "team_slots")
+            for role in team.get("roles", []):
+                for ep in [role.get("primary"), *(role.get("secondary") or [])]:
+                    if isinstance(ep, dict) and ep.get("cli") == cli_id:
+                        bump(str(ep.get("account") or ""), "team_slots")
+    except Exception:  # noqa: BLE001
+        pass
+    return counts
+
+
+def scrub_recorded_emails() -> int:
+    """既に記録されたメールの生の値を消す（起動のとき）。画面の名前（labels.json）にメールが入っていれば外す。
+
+    戻り値は外した件数。メールは返さない・ログにも出さない。
+    """
+    labels = _read_labels()
+    removed = 0
+    for names in labels.values():
+        for key in [k for k, v in names.items() if EMAIL_RE.search(v)]:
+            del names[key]
+            removed += 1
+    if removed:
+        _write_labels(labels)
+    return removed
 
 
 def list_accounts(cli: CliDef) -> list[dict]:
@@ -400,8 +525,9 @@ def list_accounts(cli: CliDef) -> list[dict]:
         return [{"name": row["name"], "default": row["name"] == DEFAULT_ACCOUNT, "logged_in": None,
                  "label": labels.get(row["name"], ""), "title": row["title"]}
                 for row in opencode_connections()]
-    rows = [{"name": DEFAULT_ACCOUNT, "default": True, "logged_in": _default_logged_in(cli),
-             "label": labels.get(DEFAULT_ACCOUNT, "")}]
+    rows = [] if cli.id in hidden_defaults() else [
+        {"name": DEFAULT_ACCOUNT, "default": True, "logged_in": _default_logged_in(cli),
+         "label": labels.get(DEFAULT_ACCOUNT, "")}]
     root = accounts_root() / cli.id
     if root.is_dir():
         for directory in sorted(root.iterdir()):
@@ -415,11 +541,25 @@ def list_accounts(cli: CliDef) -> list[dict]:
     # 5 時間・週の使用率（取れる CLI だけ。commander/usage.py）
     from app.commander import usage
 
+    in_use = in_use_counts(cli.id)
+    first_by_identity: dict[str, str] = {}
     for row in rows:
         row["usage"] = usage.usage_for(cli.id, row["name"])
         row["login_name"] = login_name(cli.id, row["name"])
+        row["in_use"] = in_use.get(row["name"], {"consoles": 0, "team_slots": 0})
         if cli.id == "claude":
             row["usage_statusline"] = usage.statusline_state(row["name"])
+        # 同じ CLI の中で同じアカウントにログインしていないか（ハッシュで比べる。生の識別子は返さない）
+        ident = login_identity(cli.id, row["name"])
+        row["same_login_as"] = ""
+        if ident:
+            first = first_by_identity.setdefault(ident, row["name"])
+            row["same_login_as"] = first if first != row["name"] else ""
+    duplicated = {r["same_login_as"] for r in rows if r["same_login_as"]}
+    for row in rows:
+        row["duplicate_login"] = bool(row["same_login_as"]) or row["name"] in duplicated
+        if row["same_login_as"]:
+            row["usage"] = None          # 同じアカウントの使用率は、最初の 1 つだけに見せる（画面で「同じ」と示す）
     return rows
 
 

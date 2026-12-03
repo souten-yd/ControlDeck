@@ -43,6 +43,14 @@ async def lifespan(app: FastAPI):
     from app.config import data_dir
     from app.security import data_perms
 
+    try:   # 記録済みのメールアドレスを消す（Nexarch のアカウントの画面の名前。2026-12-03）
+        from app.commander import accounts as commander_accounts
+
+        if commander_accounts.scrub_recorded_emails():
+            logger.info("アカウントの名前に入っていたメールアドレスを外しました")
+    except Exception:  # noqa: BLE001 - 掃除の失敗で起動を止めない
+        logger.warning("アカウントの名前の掃除に失敗しました")
+
     data_perms.harden(data_dir())     # DB・鍵が他のユーザーから読めないように（0700 / 0600）
     init_db()
     data_perms.harden(data_dir())     # 初回に作られた DB もここで直す
