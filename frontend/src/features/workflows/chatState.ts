@@ -1,4 +1,5 @@
 /** AssistantChat の外の補助（型・保存・アップロード）。発言の部品（ChatMessage）と本体の両方から使う。 */
+import type { CiteSource } from "../knowledge/citations";
 import type { AssistantMode as Mode } from "./assistantMode";
 import type { CodeChange } from "./OpenCodeChanges";
 import type { OpenCodeTodo } from "./TodoFloat";
@@ -36,7 +37,17 @@ export function uploadWithProgress(url: string, form: FormData, onProgress: (rat
 export const attachmentUrl = (convId: string, id: string) =>
   `/api/v1/chat/conversations/${encodeURIComponent(convId)}/attachments/${encodeURIComponent(id)}`;
 
-export interface SourceItem { reference_id?: string; title: string; url: string; snippet?: string; source?: string; kind?: string }
+export interface SourceItem { reference_id?: string; title: string; url: string; snippet?: string; excerpt?: string; excerpt_preview?: string; source?: string; kind?: string }
+
+/** 参照文献 → 出典の印の小窓の出典（本文の [R12] から引く）。 */
+export function sourcesToCite(sources: SourceItem[] | undefined): CiteSource[] {
+  return (sources ?? []).filter((s) => s.reference_id).map((s): CiteSource => {
+    const url = s.url || "";
+    const kind: CiteSource["kind"] = s.kind === "paper" ? "paper" : /patents\.google|j-platpat|patentscope|freepatents/i.test(url) ? "patent"
+      : /standard|iso\.org|jisc\.go\.jp|iec\.ch/i.test(url) ? "standard" : s.kind === "news" ? "news" : url ? "web" : "doc";
+    return { id: s.reference_id!, title: s.title, kind, url: url || undefined, excerpt: s.excerpt || s.excerpt_preview || s.snippet || undefined };
+  });
+}
 export interface Quality { score: number; label: string; breakdown: Record<string, number>; errors: string[]; warnings: string[] }
 export interface GenData { name: string; definition: { nodes: { id: string; type: string; name?: string }[]; edges: unknown[] }; valid: boolean; warnings: string[]; goal: string; quality?: Quality }
 export interface BuildState { lines: string[]; status: string; workflowId?: number; done: boolean; quality?: Quality }

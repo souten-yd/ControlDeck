@@ -1,5 +1,5 @@
 /** 文書を 1 つ開く。本文・図（タップで拡大）・関係する文書。内部の情報（参照番号・分野・機密区分）は「詳細」に隠す。 */
-import { lazy, Suspense, useState } from "react";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { knowledgeApi, AI_USE_LABEL, RELATION_LABEL, type DocumentAsset } from "../../api/knowledge";
@@ -17,8 +17,10 @@ import { RebuildView } from "./RebuildView";
 const MarkdownMessage = lazy(() => import("../workflows/MarkdownMessage"));
 const PREVIEW_CHARS = 4000;
 
-export function DocumentSheet({ docRef, onClose, detailLink = true }: {
+export function DocumentSheet({ docRef, onClose, detailLink = true, focus }: {
   docRef: string; onClose: () => void;
+  /** 出典の印から開いたとき: 本文のこの抜き書きの所へスクロールして印を付ける（at は保存された位置。本文と合わなければ本文から探す） */
+  focus?: { quote: string; at?: number };
   /** 「資料の詳細」（Knowledge › 資料 の全幅の詳細）へのリンクを出す。詳細の中から開いたときは出さない */
   detailLink?: boolean;
 }) {
@@ -42,6 +44,11 @@ export function DocumentSheet({ docRef, onClose, detailLink = true }: {
   const original = doc?.assets.find((a) => a.role === "original");
   const figureNotes = (doc?.annotations ?? []).filter((a) => a.kind.startsWith("figure_description"));
   const analyses = (doc?.annotations ?? []).filter((a) => !a.kind.startsWith("figure_description"));
+  const mark = useRef<HTMLElement | null>(null);
+  const body = doc?.text ?? "";
+  const q = focus?.quote.trim() ?? "";
+  const hitAt = !q || !body ? -1 : (focus?.at !== undefined && focus.at >= 0 && body.slice(focus.at, focus.at + q.length) === q ? focus.at : body.indexOf(q));
+  useEffect(() => { if (hitAt >= 0) mark.current?.scrollIntoView({ block: "center" }); }, [hitAt, doc?.ref]);
   const open = (next: string) => { setRef(next); setFull(false); setDetails(false); };
   // 「資料」に並ぶ文書（特許・規格・一般の分野。ニュースと会話の資料は並ばない）だけ、詳細へ行ける
   const inLibrary = detailLink && ["patents", "standards", "general"].includes(ref.split(":")[0]) && doc?.collection_kind !== "conversation";
@@ -119,10 +126,18 @@ export function DocumentSheet({ docRef, onClose, detailLink = true }: {
             <h3 className="mb-2 text-xs font-semibold text-zinc-500">本文</h3>
             {doc.text ? (
               <>
+                {hitAt >= 0 ? (
+                  <pre data-testid="doc-focus-body" className="max-h-[50vh] overflow-auto whitespace-pre-wrap rounded-xl bg-zinc-50 p-3 text-xs leading-relaxed dark:bg-zinc-800/50">
+                    {body.slice(Math.max(0, hitAt - 1500), hitAt)}
+                    <mark ref={mark} className="rounded bg-amber-200 px-0.5 text-zinc-900 dark:bg-amber-400/80">{body.slice(hitAt, hitAt + q.length)}</mark>
+                    {body.slice(hitAt + q.length, hitAt + q.length + 1500)}
+                  </pre>
+                ) : (
                 <pre className="max-h-[50vh] overflow-auto whitespace-pre-wrap rounded-xl bg-zinc-50 p-3 text-xs leading-relaxed dark:bg-zinc-800/50">
                   {full ? doc.text : doc.text.slice(0, PREVIEW_CHARS)}
                 </pre>
-                {!full && doc.text.length > PREVIEW_CHARS && (
+                )}
+                {hitAt < 0 && !full && doc.text.length > PREVIEW_CHARS && (
                   <button className="mt-1 text-xs text-accent-700 dark:text-accent-300" onClick={() => setFull(true)}>全文を表示（{doc.text.length.toLocaleString()} 文字）</button>
                 )}
               </>

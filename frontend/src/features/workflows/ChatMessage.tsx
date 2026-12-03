@@ -14,7 +14,8 @@ import { MessageActions, MessageEditor, type MessageAction } from "./MessageActi
 import { MemoryUsed } from "./MemoryUsed";
 import { AutoLockNotice, HiddenProtectedNotice, OfflineAnswerNotice } from "./ConversationLock";
 import { OpenCodeActivity, CODE_STEPS_CARD, ToolRow } from "./OpenCodeActivity";
-import { MODES, type GenData, type GenStats, type Msg, type Quality } from "./chatState";
+import { MODES, sourcesToCite, type GenData, type GenStats, type Msg, type Quality, type SourceItem } from "./chatState";
+import { CitationProvider, flashListItem } from "../knowledge/CitationMarks";
 
 // Markdown（表・見出し・コード）と TeX の式。ライブラリは回答を描くときに初めて読む。
 const MarkdownMessage = lazy(() => import("./MarkdownMessage"));
@@ -295,6 +296,17 @@ export function RoleModels() {
   );
 }
 
+/** 本文の出典の印（[R12]）と数値の根拠の印を、この発言の参照文献につなぐ。出典が無い発言は何も変えない。 */
+function CitationScope({ sources, listId, children }: { sources?: SourceItem[]; listId: string; children: ReactNode }) {
+  const cite = sourcesToCite(sources);
+  if (cite.length === 0) return <>{children}</>;
+  return (
+    <CitationProvider sources={cite} onJumpList={(id) => flashListItem(document.querySelector<HTMLElement>(`[data-cite-list="${CSS.escape(listId)}"]`), id)}>
+      {children}
+    </CitationProvider>
+  );
+}
+
 export function MessageBubble({
   msg,
   onRegister,
@@ -478,12 +490,14 @@ export function MessageBubble({
           </p>
         )}
         {restText && (
+          <CitationScope sources={msg.sources} listId={msg.messageId ?? "live"}>
           <div>
             <Suspense fallback={<p className="whitespace-pre-wrap leading-relaxed">{restText}</p>}>
               <MarkdownMessage text={restText} />
             </Suspense>
             {msg.streaming && <span className="ml-0.5 inline-block h-3.5 w-1.5 animate-pulse bg-accent-500 align-middle" />}
           </div>
+          </CitationScope>
         )}
         {/* 本文を作業の間に出した後も、続いていることが分かるように（道具の後で長く考えている間など） */}
         {msg.streaming && msg.content && !restText && <span aria-hidden data-streaming-cursor className="block h-3.5 w-1.5 animate-pulse bg-accent-500" />}
@@ -502,13 +516,13 @@ export function MessageBubble({
 
         {/* 出典リスト（既定は最小化。タップで開閉） */}
         {msg.sources && msg.sources.length > 0 && (
-          <details className="rounded-xl border border-zinc-200 bg-white px-2.5 py-2 dark:border-zinc-700 dark:bg-zinc-900">
+          <details data-cite-list={msg.messageId ?? "live"} className="rounded-xl border border-zinc-200 bg-white px-2.5 py-2 dark:border-zinc-700 dark:bg-zinc-900">
             <summary className="cursor-pointer text-[11px] font-semibold text-zinc-500 dark:text-zinc-400">
               📚 参照文献（{msg.sources.length} 件）
             </summary>
             <ol className="mt-1.5 space-y-1">
               {msg.sources.map((s, i) => (
-                <li key={s.reference_id ?? i} className="flex min-w-0 items-center gap-1.5 text-xs">
+                <li key={s.reference_id ?? i} data-cite-id={s.reference_id?.toUpperCase()} className="flex min-w-0 items-center gap-1.5 rounded-md text-xs">
                   {s.reference_id && (
                     <span className="shrink-0 rounded-md bg-accent-50 px-1.5 py-0.5 font-mono font-semibold text-accent-700 dark:bg-accent-950/50 dark:text-accent-300">
                       [{s.reference_id}]

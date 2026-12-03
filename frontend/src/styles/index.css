@@ -471,3 +471,8 @@ html.cd-keyboard-fit .assistant-composer-safe {
 .rm-alert { animation: rm-alert 1.8s ease-in-out infinite; }
 :root[data-motion="reduce"] .rm-flow { display: none; }
 :root[data-motion="reduce"] .rm-rise { animation: none; }
+
+/* 出典の印から「一覧の項目へ」移ったとき、項目を一瞬強調する（CitationMarks の flashListItem） */
+@keyframes cite-flash { 0%, 60% { background-color: rgb(253 230 138 / 0.85); } 100% { background-color: transparent; } }
+.cite-flash { animation: cite-flash 1.8s ease-out; }
+@media (prefers-reduced-motion: reduce) { .cite-flash { animation: none; background-color: rgb(253 230 138 / 0.6); } }

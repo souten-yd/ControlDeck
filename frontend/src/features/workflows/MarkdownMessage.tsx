@@ -2,10 +2,11 @@
  *
  * AssistantChat から遅延読み込みする（ライブラリと KaTeX の CSS はアシスタント画面でだけ読む）。
  * 生の HTML は描かない（react-markdown の既定。回答に紛れた <script> などは文字のまま）。 */
-import { Children, isValidElement, memo, useContext, useEffect, useRef, useState, type ReactNode } from "react";
+import { Children, isValidElement, memo, useContext, useMemo, useEffect, useRef, useState, type ReactNode } from "react";
 import { IconCheck, IconCopy } from "../../components/icons";
 import { writeClipboard } from "../../lib/clipboard";
 import { RunCommandContext } from "./RunCommandSheet";
+import { CiteMark, NoCiteMark, remarkCitations, useCitations } from "../knowledge/CitationMarks";
 import ReactMarkdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import remarkMath from "remark-math";
@@ -129,7 +130,12 @@ function looksLikeShellCommands(text: string): boolean {
   });
 }
 
-const components: Components = {
+const components = {
+  "cite-mark": (props: Record<string, unknown>) => (
+    <CiteMark ids={String(props["data-ids"] ?? "").split(",").filter(Boolean)} near={String(props["data-near"] ?? "").split("|").filter(Boolean)} />
+  ),
+  "nocite-mark": (props: Record<string, unknown>) => <NoCiteMark num={String(props["data-num"] ?? "")} />,
+
   h1: ({ children }) => <h3 className="mb-1 mt-3 text-base font-bold first:mt-0">{children}</h3>,
   h2: ({ children }) => <h3 className="mb-1 mt-3 text-[15px] font-bold first:mt-0">{children}</h3>,
   h3: ({ children }) => <h4 className="mb-1 mt-2.5 text-sm font-bold first:mt-0">{children}</h4>,
@@ -165,13 +171,17 @@ const components: Components = {
     if (className) return <code className={`${className} font-mono`}>{children}</code>;
     return <code className="rounded bg-zinc-200/70 px-1 py-px font-mono text-[0.9em] dark:bg-zinc-700/70">{children}</code>;
   },
-};
+} as Components;
+
+const BASE_PLUGINS = [remarkGfm, [remarkMath, { singleDollarTextMath: true }]] as never[];
 
 function MarkdownMessage({ text }: { text: string }) {
+  const cite = useCitations();
+  const plugins = useMemo(() => (cite ? [...BASE_PLUGINS, remarkCitations({ known: cite.has, numbers: cite.numbers })] : BASE_PLUGINS), [cite]);
   return (
     <div className="min-w-0 break-words text-sm [overflow-wrap:anywhere] [&_.katex-display]:my-2 [&_.katex-display]:overflow-x-auto [&_.katex-display]:overflow-y-hidden [&_.katex-display]:py-1">
       <ReactMarkdown
-        remarkPlugins={[remarkGfm, [remarkMath, { singleDollarTextMath: true }]]}
+        remarkPlugins={plugins}
         rehypePlugins={[[rehypeKatex, { throwOnError: false, strict: "ignore" }]]}
         components={components}
       >
