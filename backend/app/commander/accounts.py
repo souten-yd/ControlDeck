@@ -383,23 +383,6 @@ def _claude_login(account: str) -> tuple[str, str]:
     return masked, ident
 
 
-def _codex_home_dir(account: str) -> Path:
-    if account == DEFAULT_ACCOUNT:
-        return Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex")
-    return account_dir(CLIS["codex"], validate_name(account))
-
-
-def _codex_identity(account: str) -> str:
-    """Codex の同じアカウントの判定。auth.json のうち tokens.account_id（識別子。鍵ではない）だけを取り、すぐハッシュにする。"""
-    try:
-        raw = json.loads((_codex_home_dir(account) / "auth.json").read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return ""
-    tokens = raw.get("tokens") if isinstance(raw, dict) else None
-    ident = tokens.get("account_id") if isinstance(tokens, dict) else None
-    return _identity_hash("codex", ident) if isinstance(ident, str) else ""
-
-
 def _codex_login(account: str) -> str:
     """`codex login status` の 1 行目を短く（メールは出さない）。"""
     import subprocess
@@ -436,7 +419,7 @@ def _login_pair(cli_id: str, account: str) -> tuple[str, str]:
         if cli_id == "claude":
             shown, ident = _claude_login(account)
         else:
-            shown, ident = _codex_login(account), _codex_identity(account)
+            shown, ident = _codex_login(account), ""   # Codex は鍵の入った auth.json を開かないので、同じアカウントの判定はしない
     except (ValueError, KeyError):
         shown, ident = "", ""
     _login_cache[key] = (time.monotonic(), shown, ident)

@@ -407,23 +407,22 @@ def test_in_use_counts_consoles_and_team_slots(monkeypatch):
     assert counts["default"] == {"consoles": 0, "team_slots": 1}
 
 
-def test_codex_duplicate_login_by_account_id_hash(monkeypatch, tmp_path):
-    """Codex: auth.json の tokens.account_id（識別子）だけをハッシュにして比べる。鍵・トークンは返さない。"""
-    import json as json_mod
-
+def test_codex_auth_json_is_never_opened(monkeypatch, tmp_path):
+    """Codex は鍵・トークンの入った auth.json を開かない。同じアカウントの判定はしない（識別できない）。"""
     codex = accounts.CLIS["codex"]
     monkeypatch.setenv("CODEX_HOME", str(tmp_path / "home"))
     (tmp_path / "home").mkdir()
-    (tmp_path / "home" / "auth.json").write_text(json_mod.dumps({"tokens": {"account_id": "acc-1", "access_token": "SECRET"}}))
+    (tmp_path / "home" / "auth.json").write_text('{"tokens": {"account_id": "acc-1", "access_token": "SECRET"}}')
     accounts.create_account(codex, "second")
-    (accounts.account_dir(codex, "second") / "auth.json").write_text(
-        json_mod.dumps({"tokens": {"account_id": "acc-1", "access_token": "SECRET2"}}))
+    (accounts.account_dir(codex, "second") / "auth.json").write_text('{"tokens": {"account_id": "acc-1"}}')
     monkeypatch.setattr(accounts, "executable_path", lambda cli: None)
+    opened: list[str] = []
+    real = Path.read_text
+    monkeypatch.setattr(Path, "read_text", lambda self, *a, **k: (opened.append(self.name), real(self, *a, **k))[1])
     accounts._login_cache.clear()
-    ident = accounts.login_identity("codex", "default")
-    assert ident and ident == accounts.login_identity("codex", "second") and "acc-1" not in ident
     rows = {r["name"]: r for r in accounts.list_accounts(codex)}
-    assert rows["default"]["duplicate_login"] and rows["second"]["same_login_as"] == "default"
-    assert "SECRET" not in json_mod.dumps(rows)
+    assert "auth.json" not in opened
+    assert accounts.login_identity("codex", "default") == ""
+    assert not rows["default"]["duplicate_login"] and rows["second"]["same_login_as"] == ""
     accounts.delete_account(codex, "second")
     accounts._login_cache.clear()
