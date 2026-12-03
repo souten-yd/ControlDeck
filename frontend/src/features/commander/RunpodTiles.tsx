@@ -41,7 +41,7 @@ function EndpointTile({ ep }: { ep: RunpodEndpoint }) {
         {ep.models.length ? ep.models.join(", ") : "モデル未確認"}
       </p>
       <p className="mt-0.5 text-[11px] text-zinc-500 dark:text-zinc-400">
-        {ep.state === "idle" ? "worker 0・課金なし／" : ""}worker 稼働 {w.running ?? 0}・待機 {w.idle ?? 0}・起動中 {w.initializing ?? 0}／待ち {ep.in_queue}・今日 {usd(ep.spend_today)}
+        {ep.state === "idle" ? "worker 0（課金なし）" : `worker 稼働 ${w.running ?? 0}・待機 ${w.idle ?? 0}・起動中 ${w.initializing ?? 0}`}・待ち {ep.in_queue}・今日 {usd(ep.spend_today)}
       </p>
       {ep.state === "warming" && <p className="mt-1 text-[11px] text-amber-700 dark:text-amber-400">冷えた起動を待っています（要求は待って流れます）</p>}
       {!ep.registered && <p className="mt-1 text-[11px] text-zinc-500">まだ推論ノードに登録されていません（設定で同期します）</p>}
