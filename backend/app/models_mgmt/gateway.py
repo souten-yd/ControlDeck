@@ -240,6 +240,12 @@ def resolve_endpoint(model: str) -> tuple[str, int]:
     return str(match["alias"]), int(match["port"])
 
 
+def _local_has(model: str) -> bool:
+    from app.models_mgmt import local_llm
+
+    return local_llm.find(model) is not None
+
+
 def resolve_internal_target(base: str, model: str) -> tuple[str, str]:
     """ゲートウェイ宛の (base_url, model) を実エンドポイントへ解決する。
 
@@ -257,6 +263,11 @@ def resolve_internal_target(base: str, model: str) -> tuple[str, str]:
     if str(model or "").startswith("cloud:"):
         # 外部のフロンティアモデルに実インスタンスは無い。ゲートウェイ自身へ送り、
         # 送ってよいか（呼び出し元の許可・上限額・データの扱い）をそこで判定させる。
+        return base, model
+    from app.models_mgmt import nodes as inference_nodes
+
+    if model and inference_nodes.has_remote_alias(model) and not _local_has(model):
+        # 別の機械のノードだけが持つモデル: この機械の実インスタンスは無い。ゲートウェイ自身へ送り、振り分け（node_router）に任せる
         return base, model
     instance = resolve_instance(model)
     from app.models_mgmt import llm_adapters
@@ -646,6 +657,18 @@ async def gateway_models(request: Request):
     data += [{"id": str(i["alias"]), "object": "model", "owned_by": "control-deck",
               "runtime": str(i.get("runtime") or ""), "vision": instance_sees_images(i),
               "loaded": bool(i.get("loaded"))} for i in llms]
+    # 登録した推論ノードのモデル（この機械に同じ名前があれば重ねない）。外れているノードのものは出さない。
+    from app.models_mgmt import nodes as inference_nodes
+
+    seen = {str(i["alias"]) for i in llms}
+    for node in await asyncio.to_thread(inference_nodes.list_nodes):
+        if not inference_nodes.is_available(node):
+            continue
+        for model_id in node.get("models") or []:
+            if model_id not in seen:
+                seen.add(model_id)
+                data.append({"id": model_id, "object": "model", "owned_by": node["id"], "runtime": f"node:{node['id']}",
+                             "vision": False, "loaded": inference_nodes.has_loaded(node, model_id), "node": node["id"]})
     # 外部のフロンティアモデル。使ってよいかは呼び出しのときに呼び出し元ごとに判定する。
     from app.models_mgmt import cloud
 
@@ -928,6 +951,27 @@ async def _gateway_chat(request: Request):
             chain.done = True        # 外部への転送は鎖の記録の対象外（クラウドの使用は cloud-usage.jsonl）
         refuse_confidential_cloud(request, str(payload.get("model") or ""))
         return await _cloud_chat(request, payload)
+    # 推論ノード（登録した別の機械）へ振る（models_mgmt/node_router.py）。先頭の候補がこの機械なら従来の経路へ進む。
+    # 守る資料の要求は手元のノードだけ。全部落ちていればクラウドへ逃がさず 503。
+    from app.models_mgmt import node_router
+
+    confidential = is_confidential_request(request)
+    intent = node_router.intent_of(request)
+    try:
+        plan = await asyncio.to_thread(node_router.plan_sync, str(payload.get("model") or ""), intent, confidential)
+    except HTTPException:
+        # 持っているのが asleep（起こせる）ノードだけのときの口。いまは起こさない（wake_asleep は何もしない）
+        asleep = await asyncio.to_thread(node_router.nodes.asleep_nodes, str(payload.get("model") or ""))
+        if not asleep or not await node_router.wake_asleep(str(payload.get("model") or ""), asleep):
+            raise
+        plan = await asyncio.to_thread(node_router.plan_sync, str(payload.get("model") or ""), intent, confidential)
+    if plan is not None:
+        node_response = await node_router.dispatch(request, payload, plan, confidential=confidential)
+        if node_response is not None:
+            chain = llm_trace.current_chain()
+            if chain is not None:
+                chain.done = True        # ノードへの転送は鎖の記録の対象外（この機械の GPU の調停・起動を通らない）
+            return node_response
     with llm_trace.stage("resolve"):
         instance = await asyncio.to_thread(resolve_instance, str(payload.get("model") or ""))
     alias, port = str(instance["alias"]), int(instance["port"])

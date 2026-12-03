@@ -12,13 +12,14 @@
 from __future__ import annotations
 
 import json
+import time
 import re
 from typing import Iterable
 
 from app.knowledge import biblio as biblio_ids
 from app.knowledge import documents, store, textproc
 
-CATEGORIES = ("patent", "standard", "paper", "general")
+CATEGORIES = ("patent", "standard", "paper", "general", "research")
 SHARDS = ("patents", "standards", "general")          # ニュースと会話の資料は「資料の管理」に出さない
 SECTIONS = {"A": "生活必需品", "B": "処理操作・運輸", "C": "化学・冶金", "D": "繊維・紙",
             "E": "固定構造物", "F": "機械工学・照明・加熱", "G": "物理学", "H": "電気"}
@@ -30,13 +31,13 @@ TOP_LIMIT = 6               # 候補の先出し（全分類）
 FACET_LIMIT = 60
 _PATHS = ("category", "summary", "pub_number", "pub_date", "country", "title", "title_ja", "assignees", "inventors",
           "cpc", "ipc", "section", "legal_status", "publisher", "doc_number", "revision", "issue_date", "status",
-          "biblio", "standard")
+          "biblio", "standard", "created_by", "evidence_count", "claims_count")
 _SQL = ("SELECT d.id, d.title, d.source, d.sensitivity, d.ai_use, d.created, c.name AS collection, "
         "CASE WHEN json_valid(d.meta) THEN json_extract(d.meta, " + ", ".join(f"'$.{p}'" for p in _PATHS) + ") END AS m, "
         "(SELECT group_concat(i.scheme || char(31) || CASE WHEN i.raw<>'' THEN i.raw ELSE i.value END, char(30)) "
         " FROM identifiers i WHERE i.doc_id=d.id AND i.own=1) AS idents, "
         "EXISTS(SELECT 1 FROM document_assets a WHERE a.doc_id=d.id AND a.role='original') AS has_original "
-        "FROM documents d JOIN collections c ON c.id=d.collection_id WHERE c.kind<>'conversation'")
+        "FROM documents d JOIN collections c ON c.id=d.collection_id WHERE c.kind NOT IN ('conversation', 'trash')")
 _SENTENCE = re.compile(r"(?<=[。．！？!?])|(?<=\.)\s")
 
 
@@ -115,6 +116,10 @@ def _row(shard: str, r) -> dict:
                    revision=_text(m.get("revision")) or _text(std.get("edition")),
                    status=_text(m.get("status")) or _text(std.get("status")) or "unknown",
                    date=_text(m.get("issue_date")))
+    elif category == "research":
+        row.update(number="", title=stored, title_ja="", source=_text(r["source"]), date=time.strftime("%Y-%m-%d", time.localtime(float(r["created"] or 0))),
+                   created_by=_text(m.get("created_by")), evidence_count=int(m.get("evidence_count") or 0),
+                   claims_count=int(m.get("claims_count") or 0))
     else:
         row.update(number=by_scheme.get("doi", ""), title=stored, title_ja="", source=_text(r["source"]),
                    date=_text(m.get("pub_date")))
@@ -291,9 +296,9 @@ def _public(row: dict) -> dict:
 
 def browse(*, category: str = "patent", section: str = "", q: str = "", assignee: str = "", publisher: str = "",
            year: int | None = None, status: str = "", sort: str = "", match: str = "strict", page: int = 1,
-           per_page: int = 50, query_vector=None, model: str = "") -> dict:
+           per_page: int = 50, query_vector=None, model: str = "", refs_only: bool = False) -> dict:
     if category not in CATEGORIES + ("all",):
-        raise store.KnowledgeError("category は patent / standard / paper / general / all")
+        raise store.KnowledgeError("category は patent / standard / paper / general / research / all")
     if match not in MATCHES or (sort and sort not in SORTS):
         raise store.KnowledgeError("sort は newest / relevance、match は strict / broad")
     q = (q or "").strip()
@@ -324,6 +329,9 @@ def browse(*, category: str = "patent", section: str = "", q: str = "", assignee
               and (not publisher or r.get("publisher") == publisher)
               and (year is None or r.get("year") == year)
               and (not status or r.get("status") == status)]
+    if refs_only:   # 「この分類を全部選ぶ」用: ページに関係なく、絞り込みに当たる全部の文書の ref（同じ公報の写しも含む）
+        return {"refs": [ref for r in picked for ref in [r["ref"], *[c["ref"] for c in r.get("copies", ())]]],
+                "rows": len(picked), "category": category}
     sort = sort or ("relevance" if q else "newest")
     if sort == "newest" or not q:
         picked = sorted(picked, key=_sort_key, reverse=True)

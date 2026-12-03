@@ -1,5 +1,48 @@
 # 実装状況
 
+## 2026-12-03 ゲートウェイを複数の推論ノードへ振り分ける（設計案 段 1〜2）
+
+- 利用者の決定（2026-12-03）: Mac mini（チャットの主）とゲーム用 PC（使えるときだけ）を足して実質 2 台の API サーバにする。守る資料は、家の LAN・鍵あり・暗号化した通信で、利用者が手元と明示した自分の機械なら扱ってよい（クラウドは不可のまま）。設計は `~/ControlDeck-評価/2026-12-03-複数の機械の構成の設計案.md`。
+- 登録（`models_mgmt/nodes.py`・API `models_mgmt/nodes_api.py` `/inference-nodes`・`data/nodes.json` 0600 原子的）: id・名前・URL（`/v1`。宛先は `ollama.validate_base_url` と同じ規則で loopback か `egress.lan_allowed_hosts`、通信は loopback 以外 `egress.guarded_client`）・鍵（`encrypt_text`・返さない・監査にも残さない）・kind（linux/mac）・trust（local=この機械・home_lan・external）・models（/v1/models）・slots（設定か /slots）・on_demand（使えるときだけ）・状態。この機械は node_id="local"。画面は Settings「推論の機械」（普段は一覧と状態、宛先・区分・枠・遅延・直近の振り分けはエキスパート）。
+- 健康確認: 30 秒ごとに `/v1/models` と `/health`（代理の busy・reason・loaded・available・busy_switching・switch_cost、`/status` の gpu・vram・slots）。失敗が続くと cooldown で外し、成功で戻す。使えるときだけのノードは、応答なし・busy・遅すぎる（3 秒）で即座に外す。要求の途中の busy・中断の応答も即座に外す（復帰は健康確認だけ）。
+- 振り分け（`models_mgmt/node_router.py`、`gateway._gateway_chat` の入口）: モデルが載っている → 健康 → 用途（チャットは主のノード優先／重い一括は空いている方・主の最後の 1 枠は会話に残す。`X-LLM-Intent` か背景の印）→ 読み込み済み最優先（置いてあるだけは、読み込み済みが無い・埋まっているときだけ。switch_cost を遅延に足す。切り替え中は避ける）→ 空き枠 → 同じモデルは同じノードへ → 遅延 EMA。失敗はストリーム開始前だけ次へ、開始後は再送せず「中断」を返す。先頭の候補がこの機械なら従来の経路（Host の起動など）のまま。遅延の部品は Noesis の `hub_route` の `Stat` を `app/latency_stats.py` へ切り出して共有。
+- 守る資料: 手元の判定は `nodes.is_hand`（鍵あり・暗号化した通信〔https・loopback・Tailscale・申告の WireGuard〕・利用者が trust_ack で明示）を `runtime_provider.check_destination`・`ai_gateway.require_local_target`・`parallel_slots.is_local` が読む。宛先か鍵を変えると昇格は取り消す。external は cloud と同じ（守る資料は不可）。同じ名前が手元でないノードにもあれば守る資料に通さない。機密の印の要求は手元のノードだけで、全部落ちていればクラウドへ逃がさず 503。判定シートの意味は変えていない。
+- 追補（同日）: 電源の情報 `power`（wake none/wol・mac_address・broadcast・wake_timeout_s=180・can_suspend=false・idle_suspend_min=20。持つだけ。この機械は can_suspend=false 固定）・状態 asleep・振り分けの差し込み口 `node_router.wake_asleep`（今は何もしない）。https の証明書のピン留め `tls_fingerprint`（sha256）: 接続のたびに相手の証明書と照らし、合わなければ失敗・監査・状態「証明書が違う」。home_lan の「暗号化」は https なら CA で検証できた（健康確認の成功）かピンが一致する設定のときだけ。ピンの値を変えると昇格は取り消す。
+- 空き枠: `GET /inference-nodes/capacity` と `capacity.snapshot` の `nodes`。形は {node_id・trust・kind・models・slots_total・slots_busy・latency_ms・healthy}（スウォームの班の PR が origin に見当たらなかったので同じ形で作成。先に入った側に合わせて直す）。
+- ルートマップ: llm-node-gateway・llm-node-egress・llm-node-registry。試験 `backend/tests/test_inference_nodes.py`（模擬サーバ 17 件）、E2E `frontend/e2e/settings-inference-nodes.spec.ts`。
+- 未検証: 実機のノード（Mac・ゲーム用 PC の代理 feat/steamos-node とは `/status` の形を合わせただけ）。スウォーム・代理の docs が先に出たら合わせる。この機械へ向かう要求の他ノードへの退避、MCP・Noesis の仕事の intent の付与は次の段。
+## 2026-12-03 サーバーモード（推論 PC の RAM を極限まで空ける）
+
+- 利用者「推論 PC の場合、サーバーモードに変更する機能をつけて。RAM 消費を極限まで減らしたい」。設計・止まるもの残るもの・入れ直しの手順は `docs/design-server-mode.md`。
+- `backend/app/server_mode/`（`GET/PUT /settings/server-mode`・`POST …/leftovers/cleanup`・監査 server_mode.enable/disable/cleanup）。特権 helper に `server-mode on|off|status` だけを足し、sudoers は完全一致 3 行。入はデスクトップ停止・既定の target を multi-user・デスクトップだけの常駐を停止・使っていないモデルを 10 分で解放・ControlDeck と Noesis の systemd に MALLOC の drop-in。切で全部戻す。再起動後も入のまま。
+- 試験の残りのプロセスの診断（selftest）と画面の「片付ける」（作業場の中・1 時間より古いものだけ・本番の Noesis は対象外）。Home の RAM の札に印。
+- 試験 `backend/tests/test_server_mode.py`、E2E `frontend/e2e/server-mode.spec.ts`。この機械の systemd・デスクトップは切り替えていない（未検証: 実機の入・切。helper の入れ直し後に利用者が画面から）。Add-on の自動停止は呼ばれたら起きる形が無いため入れていない。
+## 2026-12-03 Nexarch のスウォーム（担い手の自動の増減・分割・fanout・受け渡し）
+
+- 利用者「swarm 機能をつけて。今後は司令塔を分離し、Mac mini M5 とゲーム用の PC を増強する」。チームの設定 `swarm`（既定は切）。`backend/app/commander/team_swarm.py`・設計は `docs/PLAN-nexarch-team.md`「スウォーム」。
+- 空き枠の部品は `models_mgmt/capacity.py` の `node_slots`・`free_by_node`（ノードごと。今は推論 PC 1 台。Mac などは `extra` で足す）。
+- 担い手の道具 `control_deck.team_split_task`・`control_deck.team_handoff`（ルートマップ nx-team-swarm-tools）。仕事の `fanout`（1〜4）・`depends_on`。
+- 試験: `backend/tests/test_commander_team_swarm.py`、E2E `frontend/e2e/commander-swarm.spec.ts`。実 CLI・本番のチームでの実測は未。
+
+## 2026-12-02 資料を選んで消す（ごみ箱 7 日）
+
+- 利用者「資料について、一般の項目は全て削除して。各資料選択して削除できる機能をつけて」。`backend/app/knowledge/trash.py`（ルートマップ ui-api-knowledge）。
+- API: `DELETE /knowledge/documents/{ref}`・`POST /knowledge/documents/delete`（refs 最大 500）・`POST …/restore`・`GET /knowledge/trash`・`GET /knowledge/documents?refs_only=true`（分類を全部選ぶ用）。権限は knowledge の編集。監査は件数と ref だけ（題名は残さない）。
+- 消した文書は分野ごとの隠しコレクション `__trash_<分野>__`（kind=trash）へ移る（ref・断片・埋め込み・原本・図表は付いてくる）。一覧・検索・番号・AI の文脈・Noesis の同期の候補（次の同期で取り下げ）から外れる。守る資料も同じ。7 日後に毎日の掃除（news_loop → trash.tick）が断片・埋め込み・索引・リンクと、使う文書の無くなった原本・図の blob を本当に消す。
+- 画面: 資料の一覧の「選ぶ」か行の長押し → 「消す（n 件）」→ 確かめの小窓。同じ公報のまとめの行は写しを選べる。「この分類を全部選ぶ」。詳細の「…」→「この資料を消す」。ごみ箱はエキスパートの「ごみ箱」から（戻す）。
+- 試験: `backend/tests/test_knowledge_trash.py`、E2E `frontend/e2e/knowledge-delete.spec.ts`。
+
+## 2026-12-02 資料の串刺し検索エンジン（段 1: 中身の API と評価。画面は段 2）
+
+- 利用者「資料の串刺し検索エンジンを強化してほしい。ニュースや知財、規格などを検索したい」「揺らぎ・概要・請求項・内容の検索、高速化は徹底」。ルートマップは先に `search-unified`・`llm-search-translate` を足した。
+- **1 本の API** `GET /api/v1/search`（`knowledge/search_router.py`）。引数: q・types（news,patent,standard,paper,general,thing,event）・from/to・publisher・assignee・section・source（local|noesis）・sort（relevance|newest）・page・per_page・fields（title,abstract,claims,problem,solution,effects,body,scope,number）・claims（independent|all）・collection。
+  戻り: `items`（type・ref・local_ref・noesis_ref・open{via,ref}・title・title_ja・excerpt＋excerpt_marks・date・origin{local,noesis,acquired_from}・detail〔特許: number・assignees・problem／規格: publisher・number・revision・scope／ニュース: media・translated〕・claims_hit・matched_fields・score{final,rrf,rerank,fts,vector,fts_en,meta,noesis}）・`facets`（types・years・publishers・assignees・sources）・`took_ms`・`timing_ms`（内訳）・`notes`・total・page・pages・query。
+- 中身 `knowledge/unified_search.py`: 番号の完全一致（表記ゆれ）→ 種類ごとに語・意味・欄の索引・訳した語を別々に引いて RRF → Noesis（待ち 0.4 秒まで）→ 上位 30 件を reranker（使えなければ飛ばす）→ 1 ページの 1 種類の上限で偏りを防ぐ。`knowledge/search_index.py`: 欄ごとの FTS5 trigram の別ファイル索引（揺らぎ fold・打ち間違い・同義語辞書・請求項ごと・AND/OR/"句"/-除外）。
+- 古い入口の統合: `POST /knowledge/find`・MCP `knowledge_search` は中でこのエンジンを呼ぶ（`GET /knowledge/documents` の一覧は従来どおり別の中身。`POST /patents/search` は Web の特許検索で資料の検索ではないので別）。
+- 守り: 守る資料は手元にだけ。上位か範囲にあれば Noesis へ問わない。判定は `judge_visible`・`judge_noesis`・`judge_protected`（unified_search の 1 か所）が既存の `documents.allowed_for`・`federated.noesis_allowed`・`protection.is_protected_doc` を呼ぶだけ（判定シートへの置き換え口）。訳は手元の LLM だけ。監査 `knowledge.search` は長さだけ。
+- 評価: `~/ControlDeck-評価/2026-12-02-串刺し検索エンジンの評価.md`（問い 55 件・今の各入口との比較）。ハーネスは `backend/tests/unified_search_eval.py`。試験: `backend/tests/test_unified_search.py`。
+- 2026-12-02 追補: find の 1 hop の関係（引用する・引用される）を戻した（`Params.related`）。会話由来の資料（collection が chat-）を下げ、問いの語（ニュース・特許・規格）で種類の重みを変えた。意味の検索は 0.35 秒だけ待ち、間に合わなければ語の結果を先に返して埋め込みを覚える。索引の更新は取り込みの後段（`search_index.after_write`）。
+- 残り: 画面（段 2）。reranker はサーバーの外からは使えないため、サーバーの中での実測は未。
 ## 2026-12-02 Knowledge の整理（4 タブ → 探す・資料の 2 タブ）と「探す」の作り直し
 
 - 利用者（iPhone の写真）「なんかレイアウトが杜撰。いい感じに見直して」「この状態だと、何も出てこないのがおかしいように見える」「丸がデカすぎ」、続けて「さがす、知識の管理とか規格とか特許とかあるけど機能被ってるのあるんじゃないか。整理して」。

@@ -161,11 +161,11 @@ export interface LlmOptions {
 }
 /** 日刊・週刊のまとめ。body が空で error があるのは「作らなかった」回（外部への送信が許可されていない等）。fallback は LLM なしの見出しの一覧。 */
 export interface Digest {
-  id: number; period: "daily" | "weekly"; label: string; day: string; body: string; model: string; created_at: string;
+  id: number; period: "daily" | "weekly"; label: string; name?: string; day: string; body: string; model: string; created_at: string;
   error: string; fallback: boolean; item_ids: number[];
   sources?: { id: number; n: number; title: string; source: string; url: string | null; topics?: string[] }[];
 }
-export interface DigestsResponse { latest: { daily: Digest | null; weekly: Digest | null }; digests: Digest[] }
+export interface DigestsResponse { latest: { daily: Digest | null; weekly: Digest | null }; digests: Digest[]; /** 札の英語の名前（backend の表が正本） */ names?: Record<"daily" | "weekly", string> }
 export interface RefreshResult { started: boolean; reason: string; new?: number; failed?: number }
 
 const key = ["news"] as const;

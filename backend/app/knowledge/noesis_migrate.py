@@ -176,7 +176,7 @@ def classify(row: sqlite3.Row, sensitivity: str = "public", domain: str = "gener
 def candidates(conn: sqlite3.Connection, sensitivity: str = "public"):
     """指定の区分（既定は公開）の文書の行（中身は読まない。meta は方針の判定に要る）。ほかの区分の文書は読まない。"""
     return conn.execute("SELECT d.id, d.collection_id, d.ext_id, d.title, d.source, d.url, d.sha256, d.sensitivity, d.basis, d.meta, d.chunk_count, d.created, d.updated, d.ai_use, "
-                        "c.name AS cname, c.kind AS ckind, c.sensitivity AS csens FROM documents d JOIN collections c ON c.id = d.collection_id WHERE d.sensitivity = ? ORDER BY d.id", (sensitivity,))
+                        "c.name AS cname, c.kind AS ckind, c.sensitivity AS csens FROM documents d JOIN collections c ON c.id = d.collection_id WHERE d.sensitivity = ? AND c.kind <> 'trash' ORDER BY d.id", (sensitivity,))
 
 
 def count_non_public(conn: sqlite3.Connection, sensitivity: str = "public") -> int:

@@ -39,3 +39,4 @@ data/
 # deck.sh backup の既定出力先
 backups/
 !backend/tests/data/
+/dist/

@@ -43,6 +43,14 @@ async def lifespan(app: FastAPI):
     from app.config import data_dir
     from app.security import data_perms
 
+    try:   # 記録済みのメールアドレスを消す（Nexarch のアカウントの画面の名前。2026-12-03）
+        from app.commander import accounts as commander_accounts
+
+        if commander_accounts.scrub_recorded_emails():
+            logger.info("アカウントの名前に入っていたメールアドレスを外しました")
+    except Exception:  # noqa: BLE001 - 掃除の失敗で起動を止めない
+        logger.warning("アカウントの名前の掃除に失敗しました")
+
     data_perms.harden(data_dir())     # DB・鍵が他のユーザーから読めないように（0700 / 0600）
     init_db()
     data_perms.harden(data_dir())     # 初回に作られた DB もここで直す
@@ -89,6 +97,8 @@ async def lifespan(app: FastAPI):
     from app.models_mgmt.ollama import idle_unload_loop as ollama_idle_unload_loop
     from app.models_mgmt.llama import idle_unload_loop as llama_idle_unload_loop
     from app.models_mgmt import large_model_lifecycle
+    from app.models_mgmt import nodes as inference_nodes
+    from app.server_mode import service as server_mode_service
     from app.applications.health import health_check_loop
     from app.addons.health import health_loop as addon_health_loop
     from app.resources.broker import broker as resource_broker
@@ -164,12 +174,16 @@ async def lifespan(app: FastAPI):
         asyncio.create_task(addon_health_loop()),
         asyncio.create_task(addon_residency_provider.refresh_loop()),
         asyncio.create_task(resource_broker.reaper_loop()),
+        # 登録した推論ノード（別の機械）を 30 秒ごとに確かめる（登録が無ければ何もしない）
+        asyncio.create_task(inference_nodes.health_loop()),
         asyncio.create_task(resource_device_refresh_loop(resource_broker.devices)),
     ]
     if machine_wide:
         tasks += [
             asyncio.create_task(asyncio.to_thread(restore_enabled_services)),
             asyncio.create_task(fan_control_loop()),
+            # サーバーモードが入のまま再起動したとき、ControlDeck 側の設定とデスクトップの常駐を入に揃える。
+            asyncio.create_task(asyncio.to_thread(server_mode_service.reconcile)),
             asyncio.create_task(maintenance_loop()),
             asyncio.create_task(alert_loop()),
             asyncio.create_task(ollama_idle_unload_loop()),
@@ -365,11 +379,13 @@ from app.news.router import router as news_router  # noqa: E402
 from app.remote_desktop.router import router as remote_router  # noqa: E402
 from app.remote_desktop.settings_router import router as remote_desktop_settings_router  # noqa: E402
 from app.display_power.router import router as display_power_router  # noqa: E402
+from app.server_mode.router import router as server_mode_router  # noqa: E402
 from app.gitrepos.router import router as gitrepos_router  # noqa: E402
 from app.workflows.knowledge_router import router as knowledge_router  # noqa: E402
 from app.patents.router import router as patents_router  # noqa: E402
 from app.web_collector.router import router as web_collector_router  # noqa: E402
 from app.knowledge.router import router as knowledge_v2_router  # noqa: E402
+from app.knowledge.search_router import router as search_router  # noqa: E402
 from app.settings_keys import router as settings_keys_router  # noqa: E402
 from app.memory.router import router as memory_router  # noqa: E402
 from app.workflows.chat_router import router as chat_router  # noqa: E402
@@ -381,6 +397,7 @@ from app.speech.router import router as speech_router  # noqa: E402
 from app.jobs.router import router as jobs_router  # noqa: E402
 from app.models_mgmt.gateway import router as llm_gateway_router
 from app.models_mgmt.router import router as models_router  # noqa: E402
+from app.models_mgmt.nodes_api import router as inference_nodes_router  # noqa: E402
 from app.features.router import router as features_router  # noqa: E402
 from app.skills.router import router as skills_router  # noqa: E402
 from app.features.registry import is_enabled as feature_enabled, opencode_enabled  # noqa: E402
@@ -430,6 +447,7 @@ app.include_router(news_router, prefix=API)
 app.include_router(remote_router, prefix=API)
 app.include_router(remote_desktop_settings_router, prefix=API)
 app.include_router(display_power_router, prefix=API)
+app.include_router(server_mode_router, prefix=API)
 app.include_router(gitrepos_router, prefix=API)
 # OpenAI互換ゲートウェイ。OpenCode等の直結クライアントにもKV受け入れ制御を効かせる。
 # 認証はセッションCookieではなく専用APIキー（OpenAI互換クライアントはCookieを持てない）。
@@ -438,6 +456,7 @@ app.include_router(knowledge_router, prefix=API)
 app.include_router(patents_router, prefix=API)
 app.include_router(web_collector_router, prefix=API)
 app.include_router(knowledge_v2_router, prefix=API)
+app.include_router(search_router, prefix=API)
 app.include_router(settings_keys_router, prefix=API)
 app.include_router(memory_router, prefix=API)
 app.include_router(chat_router, prefix=API)
@@ -447,6 +466,7 @@ app.include_router(speech_router, prefix=API)
 app.include_router(hooks_router, prefix=API)
 app.include_router(jobs_router, prefix=API)
 app.include_router(models_router, prefix=API)
+app.include_router(inference_nodes_router, prefix=API)
 app.include_router(features_router, prefix=API)
 from app.diagnostics.router import router as diagnostics_router  # noqa: E402
 

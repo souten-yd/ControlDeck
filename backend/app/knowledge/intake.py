@@ -60,6 +60,10 @@ KIND_RULES: dict[str, str] = {
     # ai_use=local_only（reader/register.py が入口へ渡す 1 か所）。本は購入した資料の想定で常に機密・既定は手元の LLM だけ（KIND_AI_USE_DEFAULT）
     "paper": "inherit",
     "book": "confidential",
+    # 調査と根拠の資料（knowledge/research.py。2026-12-02）。調査＝会話の答えの記録は常に機密（c-conversation と同じ）。
+    # 根拠の Web ページは資料集の区分を継ぐ（守る側に結び付かない公開のページだけ、research.py が公開の宣言＝public を渡す）
+    "research": "confidential",
+    "web_source": "inherit",
 }
 # 種類ごとの AI 利用の既定（呼び出し元が指定しなかったとき）。無い種類は allowed。
 KIND_AI_USE_DEFAULT: dict[str, str] = {"book": "local_only"}
@@ -244,8 +248,16 @@ def write(admission: Admission, chunks: list[store.NewChunk], *, meta: dict | No
     embedded = any(c.vector is not None for c in chunks)
     record = {**(stages or {}), "policy_ver": int(admission.policy.get("v", POLICY_VERSION)),
               "embed_model": str(kwargs.get("model") or "") if embedded else ""}
-    return store.add_document(admission.collection, chunks, ai_use=admission.ai_use, sensitivity=admission.sensitivity,
-                              meta=merged or None, body=body if admission.store_fulltext else None, stages=record, **kwargs)
+    out = store.add_document(admission.collection, chunks, ai_use=admission.ai_use, sensitivity=admission.sensitivity,
+                             meta=merged or None, body=body if admission.store_fulltext else None, stages=record, **kwargs)
+    try:      # 検索の索引は取り込みの後段で差分を更新する（検索のときに重い処理をしない）
+        from app.knowledge import search_index
+
+        ref = store.find_collection(admission.collection)
+        search_index.after_write(ref.shard if ref else "general")
+    except Exception:  # noqa: BLE001 - 索引の更新の失敗で取り込みを失敗にしない
+        pass
+    return out
 
 
 def intake(collection: str, chunks: list[store.NewChunk], *, license_input: LicenseInput | None = None,

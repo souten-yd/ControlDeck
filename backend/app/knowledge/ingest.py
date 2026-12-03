@@ -22,7 +22,7 @@ from pathlib import Path
 from app.config import data_dir
 
 from app.knowledge import docextract, docview, intake, pdf_ingest, pdf_tables, stages, store
-from app.knowledge.reader import core as reader_core, graph as reader_graph, profiles as reader_profiles
+from app.knowledge.reader import classify as reader_classify, core as reader_core, graph as reader_graph, profiles as reader_profiles
 
 logger = logging.getLogger("control_deck.knowledge.ingest")
 
@@ -270,13 +270,16 @@ async def _extract_layout(path: Path, shard: str, extracted, ckpt: Path, use_vlm
                 stat = {"asked": 0, "tables": 0, "pages": [], "cells": 0, "unconfirmed": 0, "model": "", "skipped": 0,
                         "unavailable": False}
                 left = budget - vlm["asked"]
-                # 表: 方法（layout・text_grid・vlm）を点数で選ぶ。VLM は渡してよい文書で、他の方法が基準に届かないときだけ
-                stat = await pdf_tables.refine_pages(path, result.layout["pages"], texts, budget=max(left, 0), job=job, vlm_ok=use_vlm)
                 # グラフ: 文字層の図の見出し＋配置の両方で探し、較正＋ベクター／画素で数値化（VLM は軸・曲線の意味だけ。予算は表と合算）
                 gstat = await reader_graph.refine_graphs(path, result.layout["pages"], texts, vlm_ok=use_vlm,
-                                                         budget=max(left - stat["asked"], 0) if use_vlm else 0, job=job)
+                                                         budget=max(left, 0) if use_vlm else 0, job=job)
+                # 分類（前段）: グラフの枠・図の中の罫線を表と取り違えていないか。表でないと分かったものは表の方法を使わない（VLM なし）
+                cstat = reader_classify.classify_tables(result.layout["pages"])
+                # 表: 方法（layout・text_grid・vlm）を点数で選ぶ。VLM は渡してよい文書で、他の方法が基準に届かないときだけ（読んだ VLM の分類も残る）
+                stat = await pdf_tables.refine_pages(path, result.layout["pages"], texts, budget=max(left - gstat["asked"], 0), job=job, vlm_ok=use_vlm)
                 stat["asked"] += gstat["asked"]
                 stat["graph"] = gstat
+                stat["classified"] = cstat
                 saved = {"pages": result.layout["pages"], "shas": chunk_shas, "bytes": chunk_bytes,
                          "tables": result.stats["tables"], "vlm": stat}
                 await asyncio.to_thread(_chunk_json, ckpt, f"layout-{first:06d}-{last:06d}.json", saved)

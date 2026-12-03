@@ -36,9 +36,11 @@ import { KeysSettings } from "../features/settings/KeysSettings";
 import { MemorySettings } from "../features/settings/MemorySettings";
 import { DevWorkspaceSettings } from "../features/settings/DevWorkspaceSettings";
 import { DisplaySettings } from "../features/settings/DisplaySettings";
+import { ServerModeSettings } from "../features/settings/ServerModeSettings";
 import { RemoteDesktopSettings } from "../features/settings/RemoteDesktopSettings";
 import { AssistantPolicySettings } from "../features/settings/AssistantPolicySettings";
 import { ExpertHint, ExpertSwitch, useExpert } from "../components/ExpertSwitch";
+import { InferenceNodesSettings } from "../features/settings/InferenceNodesSettings";
 import { ChoiceButtons, ExpertBadge, RelatedLinks, SettingRow, SettingRows, SettingsCard, SwitchRow, settingsCardClass, settingsSelectClass, switchClass } from "../features/settings/primitives";
 
 const AccessManagement = lazy(() => import("../features/auth/AccessManagement"));
@@ -86,7 +88,7 @@ export default function SettingsPage() {
   return <SettingsLayout />;
 }
 
-type SectionId = "account" | "appearance" | "news" | "memory" | "keys" | "dev" | "notifications" | "gpu" | "features" | "users" | "system";
+type SectionId = "account" | "appearance" | "news" | "memory" | "keys" | "nodes" | "dev" | "notifications" | "gpu" | "features" | "users" | "system";
 type GroupId = "personal" | "ai" | "system";
 type Can = (permission: string) => boolean;
 
@@ -130,6 +132,9 @@ const SETTINGS_SECTIONS: SettingsSectionDef[] = [
   { id: "keys", group: "ai", label: "API キー", summary: "クラウドの AI（OpenRouter など）と特許の公開データ（EPO・USPTO・特許庁）のキー",
     icon: IconKey, keywords: ["キー", "API", "鍵", "OpenRouter", "OpenAI", "Anthropic", "Gemini", "EPO", "USPTO", "特許庁", "JPO", "トークン", "パスワード"],
     allowed: (can) => can("settings.manage") },
+  { id: "nodes", group: "ai", label: "推論の機械", summary: "AI の仕事を振り分けられる別の機械（Mac mini・ゲーム用 PC など）の登録・状態・チャットの主の機械",
+    icon: IconChip, keywords: ["推論", "機械", "ノード", "Mac", "ゲーム用 PC", "SteamOS", "振り分け", "LAN", "Tailscale", "WireGuard", "手元", "守る資料", "チャットの主", "ゲートウェイ"],
+    allowed: (can) => can("settings.manage") },
   { id: "dev", group: "ai", label: "開発（作業場）", summary: "既定のモデルと役割・隔離・自動レビュー・権限モード・ディスクの下限・関門・取り込み先",
     icon: IconChip, keywords: ["開発", "作業場", "開発対象", "役割", "モデル", "隔離", "箱", "自動レビュー", "権限", "ディスク", "下限", "自動保存", "関門", "取り込み", "PR", "OpenCode", "dev-check"],
     allowed: (can) => can("settings.manage") || can("workflows.run") },
@@ -139,7 +144,7 @@ const SETTINGS_SECTIONS: SettingsSectionDef[] = [
   { id: "gpu", group: "system", label: "GPU とファン", summary: "発熱を抑えるクロック・電圧、電力・静音、ファンの制御と温度",
     icon: IconChip, keywords: ["GPU 設定", "GPU", "クロック", "周波数", "電圧", "アンダーボルト", "電力", "静音", "VRAM", "R9700", "ホットスポット", "温度管理", "ファン", "温度", "回転数", "PID", "カーブ", "CPU ファン"],
     allowed: (can) => can("settings.manage") || can("workflows.edit") },
-  { id: "features", group: "system", label: "機能と拡張", summary: "オプション機能の導入・更新、画面表示（RAM の解放）、リモートデスクトップの有効・無効、拡張機能、スキル（追加・更新）",
+  { id: "features", group: "system", label: "機能と拡張", summary: "オプション機能の導入・更新、サーバーモード・画面表示（RAM の解放）、リモートデスクトップの有効・無効、拡張機能、スキル（追加・更新）",
     icon: IconPlugin, keywords: ["オプション機能", "アドオン", "拡張機能", "導入", "アンインストール", "OpenCode", "Maya", "Strata", "llama.cpp", "MediaForge", "SonicForge", "スキル", "画面表示", "ディスプレイ", "gdm", "RAM を解放", "リモートデスクトップ", "RDP", "リモート", "自動更新"],
     allowed: (can) => can("settings.manage") },
   { id: "users", group: "system", label: "ユーザーと権限", summary: "ユーザーの追加・ロール・権限",
@@ -287,6 +292,7 @@ function SettingsSectionBody({ id, from }: { id: SectionId; from: string }) {
     case "news": return <NewsSettings />;
     case "features": return <FeaturesSection />;
     case "keys": return <KeysSettings />;
+    case "nodes": return <InferenceNodesSettings />;
     case "memory": return <>
       <AssistantPolicySettings />
       <div className="space-y-4" data-memory-section>
@@ -537,7 +543,7 @@ function FeaturesSection() {
         </button>
       ))}
     </div>
-    {tab === "features" && <><DisplaySettings /><RemoteDesktopSettings /><AddonsSection /></>}
+    {tab === "features" && <><ServerModeSettings /><DisplaySettings /><RemoteDesktopSettings /><AddonsSection /></>}
     {tab === "extensions" && <ExtensionsSection />}
     {tab === "skills" && <RecommendedSkills />}
   </>;

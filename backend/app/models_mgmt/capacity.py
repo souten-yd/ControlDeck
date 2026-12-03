@@ -86,8 +86,19 @@ async def snapshot() -> dict:
     from app.models_mgmt import llm_last_seen
     last_local = await asyncio.to_thread(llm_last_seen.update, endpoints)
     # LLM が処理していた間の PC 全体の電力と電気代（Home の LLM カード）。
+    # 登録した推論ノード（別の機械）の空き枠。同じ形 {node_id・trust・kind・models・slots_total・slots_busy・latency_ms・healthy}。
+    # 登録が無ければ空（今までの 1 台の応答は変わらない）。この機械の行は今の endpoints から作る。
+    from app.models_mgmt import nodes
+
+    remote = await asyncio.to_thread(nodes.capacity_remote)
+    node_rows: list[dict] = []
+    if remote:
+        node_rows = [nodes.local_capacity_row({
+            "models": [str(e["running_alias"]) for e in endpoints],
+            "slots_total": sum(int(e.get("slots") or 1) for e in endpoints) or 1,
+            "slots_busy": sum(int(e.get("busy") or 0) for e in endpoints)}), *remote]
     return {"endpoints": endpoints, "failed": failed, "power": accumulator.llm_snapshot(),
-            "last_local": last_local}
+            "last_local": last_local, "nodes": node_rows}
 
 
 async def _engine_context(item: dict) -> tuple[int | None, int | None, dict]:
@@ -113,3 +124,58 @@ async def _engine_context(item: dict) -> tuple[int | None, int | None, dict]:
         except (httpx.HTTPError, ValueError):
             pass
     return live_stats.last_context(port), None, live_stats.speeds_from_metrics(None)
+
+
+# ---------------------------------------------------------------- ノードごとの空き枠（スウォーム・複数の機械の構成が使う）
+
+LOCAL_NODE_ID = "local"
+
+
+def node_slots(extra: list[dict] | None = None) -> list[dict]:
+    """機械（ノード）ごとの枠。今はこの推論 PC 1 台（node_id="local"・trust="local"）だけ。
+
+    形: {node_id, trust（local / home_lan / external）, kind（linux / mac）, models（名前の一覧）, slots_total, slots_busy,
+    latency_ms, healthy}。Mac・ゲーム用 PC を足すときは extra に同じ形の辞書を渡す（`slots_total` が入っていればそのまま使う）。
+    枠の数えかたは parallel_slots（slots_of・伸びないランタイムは 1）と、同じ中継の使用中の数（swap_scheduler）を使い回す。
+    スウォーム（commander/team_swarm.py）はここから空きを読む。同期の関数（イベントループを止める重い読みはしない）。
+    """
+    from app.models_mgmt import local_llm, parallel_slots
+
+    total = 0
+    busy = 0
+    models: list[str] = []
+    try:
+        items = [i for i in local_llm.llm_instances() if i.get("loaded") or i.get("runtime_status") in ("RUNNING", "ACTIVE")]
+    except Exception:  # noqa: BLE001 - 設定が読めなくても枠は 1 として返す
+        items = []
+    try:
+        from app.models_mgmt import swap_scheduler
+
+        running = swap_scheduler.get_scheduler()._running  # noqa: SLF001
+    except Exception:  # noqa: BLE001
+        running = {}
+    for item in items:
+        alias = str(item.get("alias") or "")
+        models.append(alias)
+        total = max(total, parallel_slots.slots_of(item))
+        busy += int(running.get(alias, 0) or 0)
+    local = {"node_id": LOCAL_NODE_ID, "trust": "local", "kind": "linux", "models": models,
+             "slots_total": max(1, total), "slots_busy": min(busy, max(1, total)), "latency_ms": 0, "healthy": True}
+    return [local, *[_clean_node(n) for n in extra or []]]
+
+
+def _clean_node(node: dict) -> dict:
+    return {"node_id": str(node.get("node_id") or ""), "trust": node.get("trust") if node.get("trust") in ("local", "home_lan", "external") else "external",
+            "kind": node.get("kind") if node.get("kind") in ("linux", "mac") else "linux", "models": [str(m) for m in node.get("models") or []],
+            "slots_total": max(0, int(node.get("slots_total") or 0)), "slots_busy": max(0, int(node.get("slots_busy") or 0)),
+            "latency_ms": node.get("latency_ms"), "healthy": node.get("healthy") is not False}
+
+
+def free_by_node(extra: list[dict] | None = None, *, in_use: dict[str, int] | None = None) -> list[dict]:
+    """node_slots に空き（free）を足す。in_use はスウォームの仕事がノードごとに使っている数（中継の数と大きい方を使う）。"""
+    out = []
+    for node in node_slots(extra):
+        used = max(int(node["slots_busy"]), int((in_use or {}).get(node["node_id"], 0)))
+        out.append({**node, "slots_busy": min(used, node["slots_total"]),
+                    "free": max(0, node["slots_total"] - used) if node["healthy"] else 0})
+    return out

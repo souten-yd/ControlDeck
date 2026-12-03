@@ -1,0 +1,2688 @@
+{
+ "version": 1,
+ "note": "検索の評価の物差しの問い。公開の資料（公開公報・FAA/MIL の規格・公開ニュース・公開の物と出来事・一般知識）だけ。守る資料・案件の文は入れない。type=web は DeepResearch 用（key_points が正解）。それ以外は relevant（番号・記事の題の条件・Noesis の題）を実行の時に本番から引く。",
+ "questions": [
+  {
+   "id": "p01",
+   "q": "US6285999B1",
+   "lang": "en",
+   "type": "patent",
+   "kind": "number",
+   "relevant": [
+    {
+     "num": "US6285999B1"
+    }
+   ],
+   "fields": [],
+   "claims": "all",
+   "origin": "2026-12-02-串刺し検索-問い"
+  },
+  {
+   "id": "p02",
+   "q": "特開 JP2026116114A の公報",
+   "lang": "ja",
+   "type": "patent",
+   "kind": "number",
+   "relevant": [
+    {
+     "num": "JP2026116114A"
+    }
+   ],
+   "fields": [],
+   "claims": "all",
+   "origin": "2026-12-02-串刺し検索-問い"
+  },
+  {
+   "id": "p03",
+   "q": "EP2800811B1",
+   "lang": "en",
+   "type": "patent",
+   "kind": "number",
+   "relevant": [
+    {
+     "num": "EP2800811B1"
+    }
+   ],
+   "fields": [],
+   "claims": "all",
+   "origin": "2026-12-02-串刺し検索-問い"
+  },
+  {
+   "id": "p04",
+   "q": "WO2013176772A1 CRISPR",
+   "lang": "en",
+   "type": "patent",
+   "kind": "number",
+   "relevant": [
+    {
+     "num": "WO2013176772A1"
+    }
+   ],
+   "fields": [],
+   "claims": "all",
+   "origin": "2026-12-02-串刺し検索-問い"
+  },
+  {
+   "id": "p05",
+   "q": "リンク付きデータベースのノードランキング方法",
+   "lang": "ja",
+   "type": "patent",
+   "kind": "term",
+   "relevant": [
+    {
+     "num": "US6285999B1"
+    }
+   ],
+   "fields": [],
+   "claims": "all",
+   "origin": "2026-12-02-串刺し検索-問い"
+  },
+  {
+   "id": "p06",
+   "q": "暗号通信システムおよび方法",
+   "lang": "ja",
+   "type": "patent",
+   "kind": "term",
+   "relevant": [
+    {
+     "num": "US4405829A"
+    }
+   ],
+   "fields": [],
+   "claims": "all",
+   "origin": "2026-12-02-串刺し検索-問い"
+  },
+  {
+   "id": "p07",
+   "q": "タッチスクリーンでコマンドを決定するヒューリスティクス",
+   "lang": "ja",
+   "type": "patent",
+   "kind": "term",
+   "relevant": [
+    {
+     "num": "US7479949B2"
+    }
+   ],
+   "fields": [],
+   "claims": "all",
+   "origin": "2026-12-02-串刺し検索-問い"
+  },
+  {
+   "id": "p08",
+   "q": "電源保護回路を備えた半導体装置",
+   "lang": "ja",
+   "type": "patent",
+   "kind": "term",
+   "relevant": [
+    {
+     "num": "JP2026116114A"
+    }
+   ],
+   "fields": [],
+   "claims": "all",
+   "origin": "2026-12-02-串刺し検索-問い"
+  },
+  {
+   "id": "p09",
+   "q": "ウェブページの重要度を、リンクしてくるページの重要度から計算する発明",
+   "lang": "ja",
+   "type": "patent",
+   "kind": "paraphrase",
+   "relevant": [
+    {
+     "num": "US6285999B1"
+    }
+   ],
+   "fields": [],
+   "claims": "all",
+   "origin": "2026-12-02-串刺し検索-問い"
+  },
+  {
+   "id": "p10",
+   "q": "スマートフォンの画面ロックを指でなぞって解除する仕組み",
+   "lang": "ja",
+   "type": "patent",
+   "kind": "paraphrase",
+   "relevant": [
+    {
+     "num": "US8046721B2"
+    }
+   ],
+   "fields": [],
+   "claims": "all",
+   "origin": "2026-12-02-串刺し検索-問い"
+  },
+  {
+   "id": "p11",
+   "q": "遺伝子を狙って切り貼りするガイドRNAの特許",
+   "lang": "ja",
+   "type": "patent",
+   "kind": "ja2en",
+   "relevant": [
+    {
+     "num": "US8697359B1"
+    },
+    {
+     "num": "EP2800811B1"
+    },
+    {
+     "num": "WO2013176772A1"
+    }
+   ],
+   "fields": [],
+   "claims": "all",
+   "origin": "2026-12-02-串刺し検索-問い"
+  },
+  {
+   "id": "p12",
+   "q": "インターネットで注文を出す方法のアマゾンの特許",
+   "lang": "ja",
+   "type": "patent",
+   "kind": "ja2en",
+   "relevant": [
+    {
+     "num": "US5960411A"
+    }
+   ],
+   "fields": [],
+   "claims": "all",
+   "origin": "2026-12-02-串刺し検索-問い"
+  },
+  {
+   "id": "s01",
+   "q": "AC 20-115D",
+   "lang": "en",
+   "type": "standard",
+   "kind": "number",
+   "relevant": [
+    {
+     "num": "AC 20-115D"
+    }
+   ],
+   "fields": [],
+   "claims": "all",
+   "origin": "2026-12-02-串刺し検索-問い"
+  },
+  {
+   "id": "s02",
+   "q": "MIL-STD-810H",
+   "lang": "en",
+   "type": "standard",
+   "kind": "number",
+   "relevant": [
+    {
+     "num": "MIL-STD-810H"
+    }
+   ],
+   "fields": [],
+   "claims": "all",
+   "origin": "2026-12-02-串刺し検索-問い"
+  },
+  {
+   "id": "s03",
+   "q": "MIL-STD-461G の要求",
+   "lang": "ja",
+   "type": "standard",
+   "kind": "number",
+   "relevant": [
+    {
+     "num": "MIL-STD-461G"
+    }
+   ],
+   "fields": [],
+   "claims": "all",
+   "origin": "2026-12-02-串刺し検索-問い"
+  },
+  {
+   "id": "s04",
+   "q": "AC 25.1309-1B",
+   "lang": "en",
+   "type": "standard",
+   "kind": "number",
+   "relevant": [
+    {
+     "num": "AC 25.1309-1B"
+    }
+   ],
+   "fields": [],
+   "claims": "all",
+   "origin": "2026-12-02-串刺し検索-問い"
+  },
+  {
+   "id": "s05",
+   "q": "航空機搭載ソフトウェアの開発保証 DO-178C",
+   "lang": "ja",
+   "type": "standard",
+   "kind": "term",
+   "relevant": [
+    {
+     "num": "AC 20-115D"
+    }
+   ],
+   "fields": [],
+   "claims": "all",
+   "origin": "2026-12-02-串刺し検索-問い"
+  },
+  {
+   "id": "s06",
+   "q": "航空機電気システムの雷保護",
+   "lang": "ja",
+   "type": "standard",
+   "kind": "term",
+   "relevant": [
+    {
+     "num": "AC 20-136C"
+    }
+   ],
+   "fields": [],
+   "claims": "all",
+   "origin": "2026-12-02-串刺し検索-問い"
+  },
+  {
+   "id": "s07",
+   "q": "高強度放射電界 HIRF の認証",
+   "lang": "ja",
+   "type": "standard",
+   "kind": "term",
+   "relevant": [
+    {
+     "num": "AC 20-158B"
+    }
+   ],
+   "fields": [],
+   "claims": "all",
+   "origin": "2026-12-02-串刺し検索-問い"
+  },
+  {
+   "id": "s08",
+   "q": "航空機の電源特性 電圧と周波数",
+   "lang": "ja",
+   "type": "standard",
+   "kind": "term",
+   "relevant": [
+    {
+     "num": "MIL-STD-704F"
+    }
+   ],
+   "fields": [],
+   "claims": "all",
+   "origin": "2026-12-02-串刺し検索-問い"
+  },
+  {
+   "id": "s09",
+   "q": "軍用機器のデータバス 1553 の通信方式",
+   "lang": "ja",
+   "type": "standard",
+   "kind": "paraphrase",
+   "relevant": [
+    {
+     "num": "MIL-STD-1553B"
+    }
+   ],
+   "fields": [],
+   "claims": "all",
+   "origin": "2026-12-02-串刺し検索-問い"
+  },
+  {
+   "id": "s10",
+   "q": "軍用資材の識別マーキングの決まり",
+   "lang": "ja",
+   "type": "standard",
+   "kind": "paraphrase",
+   "relevant": [
+    {
+     "num": "MIL-STD-130N"
+    }
+   ],
+   "fields": [],
+   "claims": "all",
+   "origin": "2026-12-02-串刺し検索-問い"
+  },
+  {
+   "id": "s11",
+   "q": "システム安全のプログラム要求とハザード分析",
+   "lang": "ja",
+   "type": "standard",
+   "kind": "paraphrase",
+   "relevant": [
+    {
+     "num": "MIL-STD-882E"
+    }
+   ],
+   "fields": [],
+   "claims": "all",
+   "origin": "2026-12-02-串刺し検索-問い"
+  },
+  {
+   "id": "n01",
+   "q": "CrowdGPT",
+   "lang": "en",
+   "type": "news",
+   "kind": "term",
+   "relevant": [
+    {
+     "news_title_like": [
+      "%CrowdGPT%"
+     ],
+     "source_like": ""
+    }
+   ],
+   "fields": [],
+   "claims": "all",
+   "origin": "2026-12-02-串刺し検索-問い"
+  },
+  {
+   "id": "n02",
+   "q": "PowerColor Radeon AI PRO R9700 発売",
+   "lang": "ja",
+   "type": "news",
+   "kind": "term",
+   "relevant": [
+    {
+     "news_title_like": [
+      "%R9700%"
+     ],
+     "source_like": ""
+    }
+   ],
+   "fields": [],
+   "claims": "all",
+   "origin": "2026-12-02-串刺し検索-問い"
+  },
+  {
+   "id": "n03",
+   "q": "llama.cpp の最新ビルド",
+   "lang": "ja",
+   "type": "news",
+   "kind": "term",
+   "relevant": [
+    {
+     "news_title_like": [],
+     "source_like": "GitHub ggml-org/llama.cpp"
+    }
+   ],
+   "fields": [],
+   "claims": "all",
+   "origin": "2026-12-02-串刺し検索-問い"
+  },
+  {
+   "id": "n04",
+   "q": "GPUの製造価格が来年上がるという話",
+   "lang": "ja",
+   "type": "news",
+   "kind": "paraphrase",
+   "relevant": [
+    {
+     "news_title_like": [
+      "%GPU製造価格%"
+     ],
+     "source_like": ""
+    }
+   ],
+   "fields": [],
+   "claims": "all",
+   "origin": "2026-12-02-串刺し検索-問い"
+  },
+  {
+   "id": "n05",
+   "q": "Googleが細胞の反応を予測するAIモデルを公開",
+   "lang": "ja",
+   "type": "news",
+   "kind": "paraphrase",
+   "relevant": [
+    {
+     "news_title_like": [
+      "%CellGemma%"
+     ],
+     "source_like": ""
+    }
+   ],
+   "fields": [],
+   "claims": "all",
+   "origin": "2026-12-02-串刺し検索-問い"
+  },
+  {
+   "id": "n06",
+   "q": "自動運転のWaymoがAMDのプロセッサを採用",
+   "lang": "ja",
+   "type": "news",
+   "kind": "paraphrase",
+   "relevant": [
+    {
+     "news_title_like": [
+      "%Waymo%AMD%"
+     ],
+     "source_like": ""
+    }
+   ],
+   "fields": [],
+   "claims": "all",
+   "origin": "2026-12-02-串刺し検索-問い"
+  },
+  {
+   "id": "n07",
+   "q": "AMDのRDNA 3の脆弱性に対するグラフィックスカードメーカーの対応",
+   "lang": "ja",
+   "type": "news",
+   "kind": "ja2en",
+   "relevant": [
+    {
+     "news_title_like": [
+      "%RDNA 3%security%"
+     ],
+     "source_like": ""
+    }
+   ],
+   "fields": [],
+   "claims": "all",
+   "origin": "2026-12-02-串刺し検索-問い"
+  },
+  {
+   "id": "n08",
+   "q": "GTA VI の PC 版を古い Radeon で動かした",
+   "lang": "ja",
+   "type": "news",
+   "kind": "ja2en",
+   "relevant": [
+    {
+     "news_title_like": [
+      "%GTA VI%Radeon%"
+     ],
+     "source_like": ""
+    }
+   ],
+   "fields": [],
+   "claims": "all",
+   "origin": "2026-12-02-串刺し検索-問い"
+  },
+  {
+   "id": "n09",
+   "q": "llama.cpp pre-release b12921",
+   "lang": "en",
+   "type": "news",
+   "kind": "term",
+   "relevant": [
+    {
+     "news_title_like": [
+      "%b12921%"
+     ],
+     "source_like": ""
+    }
+   ],
+   "fields": [],
+   "claims": "all",
+   "origin": "2026-12-02-串刺し検索-問い"
+  },
+  {
+   "id": "n10",
+   "q": "Hacker News primitive Forth JavaScript",
+   "lang": "en",
+   "type": "news",
+   "kind": "term",
+   "relevant": [
+    {
+     "news_title_like": [
+      "%primitive Forth%"
+     ],
+     "source_like": ""
+    }
+   ],
+   "fields": [],
+   "claims": "all",
+   "origin": "2026-12-02-串刺し検索-問い"
+  },
+  {
+   "id": "n11",
+   "q": "Mercedes-Benz Meta AI glasses partnership",
+   "lang": "en",
+   "type": "news",
+   "kind": "term",
+   "relevant": [
+    {
+     "news_title_like": [
+      "%メルセデス%Meta%"
+     ],
+     "source_like": ""
+    }
+   ],
+   "fields": [],
+   "claims": "all",
+   "origin": "2026-12-02-串刺し検索-問い"
+  },
+  {
+   "id": "n12",
+   "q": "Strata の最新リリース",
+   "lang": "ja",
+   "type": "news",
+   "kind": "term",
+   "relevant": [
+    {
+     "news_title_like": [
+      "Strata %"
+     ],
+     "source_like": "GitHub Niko1221/Strata"
+    }
+   ],
+   "fields": [],
+   "claims": "all",
+   "origin": "2026-12-02-串刺し検索-問い"
+  },
+  {
+   "id": "t01",
+   "q": "Radeon AI PRO R9700",
+   "lang": "en",
+   "type": "thing",
+   "kind": "term",
+   "relevant": [
+    {
+     "noesis_title": "Radeon AI PRO R9700"
+    }
+   ],
+   "fields": [],
+   "claims": "all",
+   "origin": "2026-12-02-串刺し検索-問い"
+  },
+  {
+   "id": "t02",
+   "q": "llama.cpp v1.0.0 の出来事",
+   "lang": "ja",
+   "type": "event",
+   "kind": "term",
+   "relevant": [
+    {
+     "noesis_title": "llama.cpp v1.0.0 : A stronger foundation for the local AI ecosystem"
+    }
+   ],
+   "fields": [],
+   "claims": "all",
+   "origin": "2026-12-02-串刺し検索-問い"
+  },
+  {
+   "id": "t03",
+   "q": "Waymo",
+   "lang": "en",
+   "type": "thing",
+   "kind": "term",
+   "relevant": [
+    {
+     "noesis_title": "Waymo"
+    }
+   ],
+   "fields": [],
+   "claims": "all",
+   "origin": "2026-12-02-串刺し検索-問い"
+  },
+  {
+   "id": "t04",
+   "q": "DeepSeek V3.2",
+   "lang": "en",
+   "type": "thing",
+   "kind": "term",
+   "relevant": [
+    {
+     "noesis_title": "DeepSeek V3.2"
+    }
+   ],
+   "fields": [],
+   "claims": "all",
+   "origin": "2026-12-02-串刺し検索-問い"
+  },
+  {
+   "id": "e01",
+   "q": "Estonia warns public to avoid DeepSeek, Qwen",
+   "lang": "en",
+   "type": "event",
+   "kind": "term",
+   "relevant": [
+    {
+     "news_title_like": [
+      "%Estonia%DeepSeek%"
+     ],
+     "source_like": ""
+    }
+   ],
+   "fields": [],
+   "claims": "all",
+   "origin": "2026-12-02-串刺し検索-問い"
+  },
+  {
+   "id": "v01",
+   "q": "ヒューリスティクスを適用してコマンドを決定するタッチスクリーン",
+   "lang": "ja",
+   "type": "patent",
+   "kind": "variant",
+   "relevant": [
+    {
+     "num": "US7479949B2"
+    }
+   ],
+   "fields": [],
+   "claims": "all",
+   "origin": "2026-12-02-串刺し検索-問い"
+  },
+  {
+   "id": "v02",
+   "q": "ﾘﾝｸ付きﾃﾞｰﾀﾍﾞｰｽのﾉｰﾄﾞﾗﾝｷﾝｸﾞ",
+   "lang": "ja",
+   "type": "patent",
+   "kind": "variant",
+   "relevant": [
+    {
+     "num": "US6285999B1"
+    }
+   ],
+   "fields": [],
+   "claims": "all",
+   "origin": "2026-12-02-串刺し検索-問い"
+  },
+  {
+   "id": "v03",
+   "q": "ＭＩＬ－ＳＴＤ－８１０Ｈ",
+   "lang": "ja",
+   "type": "standard",
+   "kind": "variant",
+   "relevant": [
+    {
+     "num": "MIL-STD-810H"
+    }
+   ],
+   "fields": [],
+   "claims": "all",
+   "origin": "2026-12-02-串刺し検索-問い"
+  },
+  {
+   "id": "v04",
+   "q": "ac20-136c",
+   "lang": "en",
+   "type": "standard",
+   "kind": "variant",
+   "relevant": [
+    {
+     "num": "AC 20-136C"
+    }
+   ],
+   "fields": [],
+   "claims": "all",
+   "origin": "2026-12-02-串刺し検索-問い"
+  },
+  {
+   "id": "v05",
+   "q": "ひらがなでろんりかいろ 暗号つうしんシステム",
+   "lang": "ja",
+   "type": "patent",
+   "kind": "variant",
+   "relevant": [
+    {
+     "num": "US4405829A"
+    }
+   ],
+   "fields": [],
+   "claims": "all",
+   "origin": "2026-12-02-串刺し検索-問い"
+  },
+  {
+   "id": "v06",
+   "q": "タッチスクリーン デバイス コマンド けってい",
+   "lang": "ja",
+   "type": "patent",
+   "kind": "variant",
+   "relevant": [
+    {
+     "num": "US7479949B2"
+    }
+   ],
+   "fields": [],
+   "claims": "all",
+   "origin": "2026-12-02-串刺し検索-問い"
+  },
+  {
+   "id": "v07",
+   "q": "暗号通信システム 暗号通信システム 暗号通信ｼｽﾃﾑ",
+   "lang": "ja",
+   "type": "patent",
+   "kind": "variant",
+   "relevant": [
+    {
+     "num": "US4405829A"
+    }
+   ],
+   "fields": [],
+   "claims": "all",
+   "origin": "2026-12-02-串刺し検索-問い"
+  },
+  {
+   "id": "v08",
+   "q": "semiconductr equipmnt power protection",
+   "lang": "en",
+   "type": "patent",
+   "kind": "typo",
+   "relevant": [
+    {
+     "num": "JP2026116114A"
+    }
+   ],
+   "fields": [],
+   "claims": "all",
+   "origin": "2026-12-02-串刺し検索-問い"
+  },
+  {
+   "id": "v09",
+   "q": "electrochemial cell fast ion conductrs",
+   "lang": "en",
+   "type": "patent",
+   "kind": "typo",
+   "relevant": [
+    {
+     "num": "US4302518A"
+    }
+   ],
+   "fields": [],
+   "claims": "all",
+   "origin": "2026-12-02-串刺し検索-問い"
+  },
+  {
+   "id": "v10",
+   "q": "lightening protection aircraft electrical",
+   "lang": "en",
+   "type": "standard",
+   "kind": "typo",
+   "relevant": [
+    {
+     "num": "AC 20-136C"
+    }
+   ],
+   "fields": [],
+   "claims": "all",
+   "origin": "2026-12-02-串刺し検索-問い"
+  },
+  {
+   "id": "v11",
+   "q": "環境試験 衝撃 振動 温湿度試験の方法",
+   "lang": "ja",
+   "type": "standard",
+   "kind": "synonym",
+   "relevant": [
+    {
+     "num": "MIL-STD-810H"
+    }
+   ],
+   "fields": [],
+   "claims": "all",
+   "origin": "2026-12-02-串刺し検索-問い"
+  },
+  {
+   "id": "v12",
+   "q": "電磁両立性 EMC 要求 軍用",
+   "lang": "ja",
+   "type": "standard",
+   "kind": "synonym",
+   "relevant": [
+    {
+     "num": "MIL-STD-461G"
+    }
+   ],
+   "fields": [],
+   "claims": "all",
+   "origin": "2026-12-02-串刺し検索-問い"
+  },
+  {
+   "id": "f01",
+   "q": "トリガ電圧を下げる",
+   "lang": "ja",
+   "type": "patent",
+   "kind": "claims",
+   "relevant": [
+    {
+     "num": "JP2026116114A"
+    }
+   ],
+   "fields": [
+    "claims"
+   ],
+   "claims": "all",
+   "origin": "2026-12-02-串刺し検索-問い"
+  },
+  {
+   "id": "f02",
+   "q": "ランダムにジャンプする確率 定数",
+   "lang": "ja",
+   "type": "patent",
+   "kind": "abstract",
+   "relevant": [
+    {
+     "num": "US6285999B1"
+    }
+   ],
+   "fields": [
+    "problem",
+    "solution",
+    "abstract"
+   ],
+   "claims": "all",
+   "origin": "2026-12-02-串刺し検索-問い"
+  },
+  {
+   "id": "f03",
+   "q": "\"unlock image\" -purchase",
+   "lang": "en",
+   "type": "patent",
+   "kind": "claims",
+   "relevant": [
+    {
+     "num": "US8046721B2"
+    }
+   ],
+   "fields": [
+    "claims",
+    "title"
+   ],
+   "claims": "all",
+   "origin": "2026-12-02-串刺し検索-問い"
+  },
+  {
+   "id": "p13",
+   "q": "US4683195A",
+   "lang": "en",
+   "type": "patent",
+   "kind": "number",
+   "relevant": [
+    {
+     "num": "US4683195A"
+    }
+   ],
+   "fields": [],
+   "claims": "all",
+   "origin": "bench-v1"
+  },
+  {
+   "id": "p14",
+   "q": "US 5,960,411",
+   "lang": "en",
+   "type": "patent",
+   "kind": "variant",
+   "relevant": [
+    {
+     "num": "US5960411A"
+    }
+   ],
+   "fields": [],
+   "claims": "all",
+   "origin": "bench-v1"
+  },
+  {
+   "id": "p15",
+   "q": "US8046721B2 の請求項",
+   "lang": "ja",
+   "type": "patent",
+   "kind": "number",
+   "relevant": [
+    {
+     "num": "US8046721B2"
+    }
+   ],
+   "fields": [],
+   "claims": "all",
+   "origin": "bench-v1"
+  },
+  {
+   "id": "p16",
+   "q": "ポリメラーゼ連鎖反応 核酸配列の増幅",
+   "lang": "ja",
+   "type": "patent",
+   "kind": "term",
+   "relevant": [
+    {
+     "num": "US4683195A"
+    }
+   ],
+   "fields": [],
+   "claims": "all",
+   "origin": "bench-v1"
+  },
+  {
+   "id": "p17",
+   "q": "電気化学セル 高速イオン伝導体",
+   "lang": "ja",
+   "type": "patent",
+   "kind": "term",
+   "relevant": [
+    {
+     "num": "US4302518A"
+    }
+   ],
+   "fields": [],
+   "claims": "all",
+   "origin": "bench-v1"
+  },
+  {
+   "id": "p18",
+   "q": "公開鍵暗号 署名 送信者と受信者の鍵",
+   "lang": "ja",
+   "type": "patent",
+   "kind": "paraphrase",
+   "relevant": [
+    {
+     "num": "US4405829A"
+    }
+   ],
+   "fields": [],
+   "claims": "all",
+   "origin": "bench-v1"
+  },
+  {
+   "id": "p19",
+   "q": "ワンクリックで買い物をするネット注文の特許",
+   "lang": "ja",
+   "type": "patent",
+   "kind": "paraphrase",
+   "relevant": [
+    {
+     "num": "US5960411A"
+    }
+   ],
+   "fields": [],
+   "claims": "all",
+   "origin": "bench-v1"
+  },
+  {
+   "id": "p20",
+   "q": "Googleの検索順位の元になったスタンフォードの特許",
+   "lang": "ja",
+   "type": "patent",
+   "kind": "paraphrase",
+   "relevant": [
+    {
+     "num": "US6285999B1"
+    }
+   ],
+   "fields": [],
+   "claims": "all",
+   "origin": "bench-v1"
+  },
+  {
+   "id": "p21",
+   "q": "ロック画面を指でスライドして解除するアップルの特許",
+   "lang": "ja",
+   "type": "patent",
+   "kind": "paraphrase",
+   "relevant": [
+    {
+     "num": "US8046721B2"
+    }
+   ],
+   "fields": [],
+   "claims": "all",
+   "origin": "bench-v1"
+  },
+  {
+   "id": "p22",
+   "q": "RNA-guided DNA targeting Cas9 patent",
+   "lang": "en",
+   "type": "patent",
+   "kind": "term",
+   "relevant": [
+    {
+     "num": "US8697359B1"
+    },
+    {
+     "num": "EP2800811B1"
+    },
+    {
+     "num": "WO2013176772A1"
+    }
+   ],
+   "fields": [],
+   "claims": "all",
+   "origin": "bench-v1"
+  },
+  {
+   "id": "p23",
+   "q": "recombinant DNA chimeras restriction enzyme plasmid",
+   "lang": "en",
+   "type": "patent",
+   "kind": "term",
+   "relevant": [
+    {
+     "num": "US4237224A"
+    }
+   ],
+   "fields": [],
+   "claims": "all",
+   "origin": "bench-v1"
+  },
+  {
+   "id": "p24",
+   "q": "amplifying nucleic acid sequences primer polymerase thermal cycling",
+   "lang": "en",
+   "type": "patent",
+   "kind": "paraphrase",
+   "relevant": [
+    {
+     "num": "US4683195A"
+    }
+   ],
+   "fields": [],
+   "claims": "all",
+   "origin": "bench-v1"
+  },
+  {
+   "id": "p25",
+   "q": "iPhone touch screen scrolling versus gesture heuristics",
+   "lang": "en",
+   "type": "patent",
+   "kind": "paraphrase",
+   "relevant": [
+    {
+     "num": "US7479949B2"
+    }
+   ],
+   "fields": [],
+   "claims": "all",
+   "origin": "bench-v1"
+  },
+  {
+   "id": "p26",
+   "q": "solid electrolyte battery ion conductor",
+   "lang": "en",
+   "type": "patent",
+   "kind": "paraphrase",
+   "relevant": [
+    {
+     "num": "US4302518A"
+    }
+   ],
+   "fields": [],
+   "claims": "all",
+   "origin": "bench-v1"
+  },
+  {
+   "id": "p27",
+   "q": "スタンフォード大学の特許",
+   "lang": "ja",
+   "type": "patent",
+   "kind": "term",
+   "relevant": [
+    {
+     "num": "US6285999B1"
+    },
+    {
+     "num": "US4237224A"
+    }
+   ],
+   "fields": [],
+   "claims": "all",
+   "origin": "bench-v1"
+  },
+  {
+   "id": "p28",
+   "q": "ルネサスの半導体装置",
+   "lang": "ja",
+   "type": "patent",
+   "kind": "term",
+   "relevant": [
+    {
+     "num": "JP2026116114A"
+    }
+   ],
+   "fields": [],
+   "claims": "all",
+   "origin": "bench-v1"
+  },
+  {
+   "id": "p29",
+   "q": "US-6285999-B1",
+   "lang": "en",
+   "type": "patent",
+   "kind": "variant",
+   "relevant": [
+    {
+     "num": "US6285999B1"
+    }
+   ],
+   "fields": [],
+   "claims": "all",
+   "origin": "bench-v1"
+  },
+  {
+   "id": "p30",
+   "q": "ｸﾘｽﾊﾟｰ ｷｬｽ ｶﾞｲﾄﾞRNA",
+   "lang": "ja",
+   "type": "patent",
+   "kind": "variant",
+   "relevant": [
+    {
+     "num": "US8697359B1"
+    },
+    {
+     "num": "EP2800811B1"
+    },
+    {
+     "num": "WO2013176772A1"
+    }
+   ],
+   "fields": [],
+   "claims": "all",
+   "origin": "bench-v1"
+  },
+  {
+   "id": "p31",
+   "q": "crytographic comunications sytem",
+   "lang": "en",
+   "type": "patent",
+   "kind": "typo",
+   "relevant": [
+    {
+     "num": "US4405829A"
+    }
+   ],
+   "fields": [],
+   "claims": "all",
+   "origin": "bench-v1"
+  },
+  {
+   "id": "p32",
+   "q": "unlokcing a devce by gestres on an unlock imge",
+   "lang": "en",
+   "type": "patent",
+   "kind": "typo",
+   "relevant": [
+    {
+     "num": "US8046721B2"
+    }
+   ],
+   "fields": [],
+   "claims": "all",
+   "origin": "bench-v1"
+  },
+  {
+   "id": "p33",
+   "q": "アップルの特許",
+   "lang": "ja",
+   "type": "patent",
+   "kind": "term",
+   "relevant": [
+    {
+     "num": "US7479949B2"
+    },
+    {
+     "num": "US8046721B2"
+    }
+   ],
+   "fields": [],
+   "claims": "all",
+   "origin": "bench-v1"
+  },
+  {
+   "id": "p34",
+   "q": "ハイパーリンクの重みを再帰的に計算する",
+   "lang": "ja",
+   "type": "patent",
+   "kind": "paraphrase",
+   "relevant": [
+    {
+     "num": "US6285999B1"
+    }
+   ],
+   "fields": [
+    "claims",
+    "abstract"
+   ],
+   "claims": "all",
+   "origin": "bench-v1"
+  },
+  {
+   "id": "p35",
+   "q": "unlock image predefined path contact",
+   "lang": "en",
+   "type": "patent",
+   "kind": "claims",
+   "relevant": [
+    {
+     "num": "US8046721B2"
+    }
+   ],
+   "fields": [
+    "claims"
+   ],
+   "claims": "all",
+   "origin": "bench-v1"
+  },
+  {
+   "id": "p36",
+   "q": "電源配線と接地配線の間に保護素子",
+   "lang": "ja",
+   "type": "patent",
+   "kind": "claims",
+   "relevant": [
+    {
+     "num": "JP2026116114A"
+    }
+   ],
+   "fields": [
+    "claims"
+   ],
+   "claims": "all",
+   "origin": "bench-v1"
+  },
+  {
+   "id": "s12",
+   "q": "AC 25.1309-1B",
+   "lang": "en",
+   "type": "standard",
+   "kind": "number",
+   "relevant": [
+    {
+     "num": "AC 25.1309-1B"
+    }
+   ],
+   "fields": [],
+   "claims": "all",
+   "origin": "bench-v1"
+  },
+  {
+   "id": "s13",
+   "q": "MIL-STD-882E",
+   "lang": "en",
+   "type": "standard",
+   "kind": "number",
+   "relevant": [
+    {
+     "num": "MIL-STD-882E"
+    }
+   ],
+   "fields": [],
+   "claims": "all",
+   "origin": "bench-v1"
+  },
+  {
+   "id": "s14",
+   "q": "AC20-62E",
+   "lang": "en",
+   "type": "standard",
+   "kind": "variant",
+   "relevant": [
+    {
+     "num": "AC 20-62E"
+    }
+   ],
+   "fields": [],
+   "claims": "all",
+   "origin": "bench-v1"
+  },
+  {
+   "id": "s15",
+   "q": "MIL STD 704F の要求",
+   "lang": "ja",
+   "type": "standard",
+   "kind": "variant",
+   "relevant": [
+    {
+     "num": "MIL-STD-704F"
+    }
+   ],
+   "fields": [],
+   "claims": "all",
+   "origin": "bench-v1"
+  },
+  {
+   "id": "s16",
+   "q": "航空機の交換部品の適格性と識別",
+   "lang": "ja",
+   "type": "standard",
+   "kind": "term",
+   "relevant": [
+    {
+     "num": "AC 20-62E"
+    }
+   ],
+   "fields": [],
+   "claims": "all",
+   "origin": "bench-v1"
+  },
+  {
+   "id": "s17",
+   "q": "電磁干渉 EMI の放射と感受性の試験方法",
+   "lang": "ja",
+   "type": "standard",
+   "kind": "term",
+   "relevant": [
+    {
+     "num": "MIL-STD-461G"
+    }
+   ],
+   "fields": [],
+   "claims": "all",
+   "origin": "bench-v1"
+  },
+  {
+   "id": "s18",
+   "q": "システムの故障の影響と確率を安全性評価で分析する",
+   "lang": "ja",
+   "type": "standard",
+   "kind": "paraphrase",
+   "relevant": [
+    {
+     "num": "AC 25.1309-1B"
+    }
+   ],
+   "fields": [],
+   "claims": "all",
+   "origin": "bench-v1"
+  },
+  {
+   "id": "s19",
+   "q": "ハザードの重大度と発生確率のリスクマトリクス",
+   "lang": "ja",
+   "type": "standard",
+   "kind": "paraphrase",
+   "relevant": [
+    {
+     "num": "MIL-STD-882E"
+    }
+   ],
+   "fields": [],
+   "claims": "all",
+   "origin": "bench-v1"
+  },
+  {
+   "id": "s20",
+   "q": "software development assurance DO-178C",
+   "lang": "en",
+   "type": "standard",
+   "kind": "term",
+   "relevant": [
+    {
+     "num": "AC 20-115D"
+    }
+   ],
+   "fields": [],
+   "claims": "all",
+   "origin": "bench-v1"
+  },
+  {
+   "id": "s21",
+   "q": "Manchester bi-phase bus controller remote terminal",
+   "lang": "en",
+   "type": "standard",
+   "kind": "term",
+   "relevant": [
+    {
+     "num": "MIL-STD-1553B"
+    }
+   ],
+   "fields": [],
+   "claims": "all",
+   "origin": "bench-v1"
+  },
+  {
+   "id": "s22",
+   "q": "laboratory environmental tests shock vibration humidity altitude",
+   "lang": "en",
+   "type": "standard",
+   "kind": "term",
+   "relevant": [
+    {
+     "num": "MIL-STD-810H"
+    }
+   ],
+   "fields": [],
+   "claims": "all",
+   "origin": "bench-v1"
+  },
+  {
+   "id": "s23",
+   "q": "high intensity radiated fields certification of aircraft systems",
+   "lang": "en",
+   "type": "standard",
+   "kind": "term",
+   "relevant": [
+    {
+     "num": "AC 20-158B"
+    }
+   ],
+   "fields": [],
+   "claims": "all",
+   "origin": "bench-v1"
+  },
+  {
+   "id": "s24",
+   "q": "item unique identification marking of military property",
+   "lang": "en",
+   "type": "standard",
+   "kind": "term",
+   "relevant": [
+    {
+     "num": "MIL-STD-130N"
+    }
+   ],
+   "fields": [],
+   "claims": "all",
+   "origin": "bench-v1"
+  },
+  {
+   "id": "s25",
+   "q": "落雷で電子機器が壊れないようにするための指針",
+   "lang": "ja",
+   "type": "standard",
+   "kind": "paraphrase",
+   "relevant": [
+    {
+     "num": "AC 20-136C"
+    }
+   ],
+   "fields": [],
+   "claims": "all",
+   "origin": "bench-v1"
+  },
+  {
+   "id": "s26",
+   "q": "軍用機の電気の質を揃えるための決まり",
+   "lang": "ja",
+   "type": "standard",
+   "kind": "paraphrase",
+   "relevant": [
+    {
+     "num": "MIL-STD-704F"
+    }
+   ],
+   "fields": [],
+   "claims": "all",
+   "origin": "bench-v1"
+  },
+  {
+   "id": "s27",
+   "q": "ｍｉｌ－ｓｔｄ－１５５３Ｂ",
+   "lang": "ja",
+   "type": "standard",
+   "kind": "variant",
+   "relevant": [
+    {
+     "num": "MIL-STD-1553B"
+    }
+   ],
+   "fields": [],
+   "claims": "all",
+   "origin": "bench-v1"
+  },
+  {
+   "id": "s28",
+   "q": "MIL-STD-882E systen safty hazard",
+   "lang": "en",
+   "type": "standard",
+   "kind": "typo",
+   "relevant": [
+    {
+     "num": "MIL-STD-882E"
+    }
+   ],
+   "fields": [],
+   "claims": "all",
+   "origin": "bench-v1"
+  },
+  {
+   "id": "s29",
+   "q": "FAA の助言書",
+   "lang": "ja",
+   "type": "standard",
+   "kind": "term",
+   "relevant": [
+    {
+     "num": "AC 20-115D"
+    },
+    {
+     "num": "AC 20-136C"
+    },
+    {
+     "num": "AC 20-158B"
+    },
+    {
+     "num": "AC 25.1309-1B"
+    },
+    {
+     "num": "AC 20-62E"
+    }
+   ],
+   "fields": [],
+   "claims": "all",
+   "origin": "bench-v1"
+  },
+  {
+   "id": "n13",
+   "q": "NVIDIA の VLM Cosmos 3 をローカルで動かす",
+   "lang": "ja",
+   "type": "news",
+   "kind": "term",
+   "relevant": [
+    {
+     "news_title_like": [
+      "%Cosmos 3%"
+     ],
+     "source_like": ""
+    }
+   ],
+   "fields": [],
+   "claims": "all",
+   "origin": "bench-v1"
+  },
+  {
+   "id": "n14",
+   "q": "OpenAI と AWS の提携で GPT-6 Cyber を Bedrock で提供",
+   "lang": "ja",
+   "type": "news",
+   "kind": "paraphrase",
+   "relevant": [
+    {
+     "news_title_like": [
+      "%GPT-6 Cyber%"
+     ],
+     "source_like": ""
+    }
+   ],
+   "fields": [],
+   "claims": "all",
+   "origin": "bench-v1"
+  },
+  {
+   "id": "n15",
+   "q": "GTA 6 のアルバムがビルボードで 1 位",
+   "lang": "ja",
+   "type": "news",
+   "kind": "ja2en",
+   "relevant": [
+    {
+     "news_title_like": [
+      "%Grand Theft Auto 6%Billboard%"
+     ],
+     "source_like": ""
+    }
+   ],
+   "fields": [],
+   "claims": "all",
+   "origin": "bench-v1"
+  },
+  {
+   "id": "n16",
+   "q": "Ryzen AI 7 560H Radeon 960M",
+   "lang": "en",
+   "type": "news",
+   "kind": "term",
+   "relevant": [
+    {
+     "news_title_like": [
+      "%Radeon 960M%"
+     ],
+     "source_like": ""
+    }
+   ],
+   "fields": [],
+   "claims": "all",
+   "origin": "bench-v1"
+  },
+  {
+   "id": "n17",
+   "q": "Google Search history AI training opt-out",
+   "lang": "en",
+   "type": "news",
+   "kind": "term",
+   "relevant": [
+    {
+     "news_title_like": [
+      "%AI Training Opt-Out%"
+     ],
+     "source_like": ""
+    }
+   ],
+   "fields": [],
+   "claims": "all",
+   "origin": "bench-v1"
+  },
+  {
+   "id": "n18",
+   "q": "Amazon Ergo 1.1T open weights license",
+   "lang": "en",
+   "type": "news",
+   "kind": "term",
+   "relevant": [
+    {
+     "news_title_like": [
+      "%Amazon Ergo%"
+     ],
+     "source_like": ""
+    }
+   ],
+   "fields": [],
+   "claims": "all",
+   "origin": "bench-v1"
+  },
+  {
+   "id": "n19",
+   "q": "アメリカ最高裁が AR-15 の禁止を審理",
+   "lang": "ja",
+   "type": "news",
+   "kind": "ja2en",
+   "relevant": [
+    {
+     "news_title_like": [
+      "%AR-15%"
+     ],
+     "source_like": ""
+    }
+   ],
+   "fields": [],
+   "claims": "all",
+   "origin": "bench-v1"
+  },
+  {
+   "id": "n20",
+   "q": "元日産幹部ケリー氏の執行猶予が確定",
+   "lang": "ja",
+   "type": "news",
+   "kind": "ja2en",
+   "relevant": [
+    {
+     "news_title_like": [
+      "%Kelly%Ghosn%"
+     ],
+     "source_like": ""
+    }
+   ],
+   "fields": [],
+   "claims": "all",
+   "origin": "bench-v1"
+  },
+  {
+   "id": "n21",
+   "q": "Android が通話中の詐欺を防ぐ新機能",
+   "lang": "ja",
+   "type": "news",
+   "kind": "ja2en",
+   "relevant": [
+    {
+     "news_title_like": [
+      "%Android Safer during calls%"
+     ],
+     "source_like": ""
+    }
+   ],
+   "fields": [],
+   "claims": "all",
+   "origin": "bench-v1"
+  },
+  {
+   "id": "n22",
+   "q": "MiniCPM5 と Qwen 3.8 の比較",
+   "lang": "ja",
+   "type": "news",
+   "kind": "term",
+   "relevant": [
+    {
+     "news_title_like": [
+      "%MiniCPM5%"
+     ],
+     "source_like": ""
+    }
+   ],
+   "fields": [],
+   "claims": "all",
+   "origin": "bench-v1"
+  },
+  {
+   "id": "n23",
+   "q": "Need for Speed SE が Linux でも動く",
+   "lang": "ja",
+   "type": "news",
+   "kind": "ja2en",
+   "relevant": [
+    {
+     "news_title_like": [
+      "%Need for Speed SE%"
+     ],
+     "source_like": ""
+    }
+   ],
+   "fields": [],
+   "claims": "all",
+   "origin": "bench-v1"
+  },
+  {
+   "id": "n24",
+   "q": "ゲームフリークの新作のサービス開始日",
+   "lang": "ja",
+   "type": "news",
+   "kind": "paraphrase",
+   "relevant": [
+    {
+     "news_title_like": [
+      "%雨のちハレ女%"
+     ],
+     "source_like": ""
+    }
+   ],
+   "fields": [],
+   "claims": "all",
+   "origin": "bench-v1"
+  },
+  {
+   "id": "n25",
+   "q": "標準必須特許の独占禁止ガイド",
+   "lang": "ja",
+   "type": "news",
+   "kind": "term",
+   "relevant": [
+    {
+     "news_title_like": [
+      "%標準必須特許%"
+     ],
+     "source_like": ""
+    }
+   ],
+   "fields": [],
+   "claims": "all",
+   "origin": "bench-v1"
+  },
+  {
+   "id": "n26",
+   "q": "AI はまだ暗号を破っていないが近づいている",
+   "lang": "ja",
+   "type": "news",
+   "kind": "ja2en",
+   "relevant": [
+    {
+     "news_title_like": [
+      "%Cracked Encryption%"
+     ],
+     "source_like": ""
+    }
+   ],
+   "fields": [],
+   "claims": "all",
+   "origin": "bench-v1"
+  },
+  {
+   "id": "n27",
+   "q": "クシュナー氏がウクライナとの合意が近いと発言",
+   "lang": "ja",
+   "type": "news",
+   "kind": "ja2en",
+   "relevant": [
+    {
+     "news_title_like": [
+      "%Kushner%Ukraine%"
+     ],
+     "source_like": ""
+    }
+   ],
+   "fields": [],
+   "claims": "all",
+   "origin": "bench-v1"
+  },
+  {
+   "id": "n28",
+   "q": "dm-cdp device mapper 継続的データ保護",
+   "lang": "ja",
+   "type": "news",
+   "kind": "term",
+   "relevant": [
+    {
+     "news_title_like": [
+      "%dm-cdp%"
+     ],
+     "source_like": ""
+    }
+   ],
+   "fields": [],
+   "claims": "all",
+   "origin": "bench-v1"
+  },
+  {
+   "id": "n29",
+   "q": "langgraph-cli 0.4.45",
+   "lang": "en",
+   "type": "news",
+   "kind": "number",
+   "relevant": [
+    {
+     "news_title_like": [
+      "%langgraph-cli==0.4.45%"
+     ],
+     "source_like": ""
+    }
+   ],
+   "fields": [],
+   "claims": "all",
+   "origin": "bench-v1"
+  },
+  {
+   "id": "n30",
+   "q": "litellm 1.108.14",
+   "lang": "en",
+   "type": "news",
+   "kind": "number",
+   "relevant": [
+    {
+     "news_title_like": [
+      "%litellm 1.108.14%"
+     ],
+     "source_like": ""
+    }
+   ],
+   "fields": [],
+   "claims": "all",
+   "origin": "bench-v1"
+  },
+  {
+   "id": "n31",
+   "q": "Hamilton-Jacobi Networks 保存量の発見",
+   "lang": "ja",
+   "type": "news",
+   "kind": "term",
+   "relevant": [
+    {
+     "news_title_like": [
+      "%Hamilton-Jacobi%"
+     ],
+     "source_like": ""
+    }
+   ],
+   "fields": [],
+   "claims": "all",
+   "origin": "bench-v1"
+  },
+  {
+   "id": "n32",
+   "q": "ブラックフライデーの AirPods Pro 3 と MacBook の値引き",
+   "lang": "ja",
+   "type": "news",
+   "kind": "paraphrase",
+   "relevant": [
+    {
+     "news_title_like": [
+      "%Black Friday deals: AirPods%"
+     ],
+     "source_like": ""
+    }
+   ],
+   "fields": [],
+   "claims": "all",
+   "origin": "bench-v1"
+  },
+  {
+   "id": "n33",
+   "q": "Cosomos 3 NVIDA VLM ローカル",
+   "lang": "ja",
+   "type": "news",
+   "kind": "typo",
+   "relevant": [
+    {
+     "news_title_like": [
+      "%Cosmos 3%"
+     ],
+     "source_like": ""
+    }
+   ],
+   "fields": [],
+   "claims": "all",
+   "origin": "bench-v1"
+  },
+  {
+   "id": "n34",
+   "q": "郵便ポストを空でも巡回する人件費",
+   "lang": "ja",
+   "type": "news",
+   "kind": "term",
+   "relevant": [
+    {
+     "news_title_like": [
+      "%郵便ポスト%"
+     ],
+     "source_like": ""
+    }
+   ],
+   "fields": [],
+   "claims": "all",
+   "origin": "bench-v1"
+  },
+  {
+   "id": "n35",
+   "q": "RAG の誤りに名前を付けてから検査モデルを足す",
+   "lang": "ja",
+   "type": "news",
+   "kind": "paraphrase",
+   "relevant": [
+    {
+     "news_title_like": [
+      "%Label each RAG error%"
+     ],
+     "source_like": ""
+    }
+   ],
+   "fields": [],
+   "claims": "all",
+   "origin": "bench-v1"
+  },
+  {
+   "id": "n36",
+   "q": "BMO の決算 EPS",
+   "lang": "ja",
+   "type": "news",
+   "kind": "term",
+   "relevant": [
+    {
+     "news_title_like": [
+      "%BMO Financial%"
+     ],
+     "source_like": ""
+    }
+   ],
+   "fields": [],
+   "claims": "all",
+   "origin": "bench-v1"
+  },
+  {
+   "id": "n37",
+   "q": "今週のニュース Wikipedia 2026年に最も読まれた記事",
+   "lang": "ja",
+   "type": "news",
+   "kind": "paraphrase",
+   "relevant": [
+    {
+     "news_title_like": [
+      "%Wikipediaの記事%"
+     ],
+     "source_like": ""
+    }
+   ],
+   "fields": [],
+   "claims": "all",
+   "origin": "bench-v1"
+  },
+  {
+   "id": "t05",
+   "q": "Inkling 2 Mini",
+   "lang": "en",
+   "type": "thing",
+   "kind": "term",
+   "relevant": [
+    {
+     "noesis_title": "Inkling 2 Mini"
+    }
+   ],
+   "fields": [],
+   "claims": "all",
+   "origin": "bench-v1"
+  },
+  {
+   "id": "t06",
+   "q": "Qwen-Audio-3.1-TTS-Plus",
+   "lang": "en",
+   "type": "thing",
+   "kind": "term",
+   "relevant": [
+    {
+     "noesis_title": "Qwen-Audio-3.1-TTS-Plus"
+    }
+   ],
+   "fields": [],
+   "claims": "all",
+   "origin": "bench-v1"
+  },
+  {
+   "id": "t07",
+   "q": "Hugging Face",
+   "lang": "en",
+   "type": "thing",
+   "kind": "term",
+   "relevant": [
+    {
+     "noesis_title": "Hugging Face"
+    }
+   ],
+   "fields": [],
+   "claims": "all",
+   "origin": "bench-v1"
+  },
+  {
+   "id": "t08",
+   "q": "AMD ROCm",
+   "lang": "en",
+   "type": "thing",
+   "kind": "term",
+   "relevant": [
+    {
+     "noesis_title": "AMD ROCm"
+    }
+   ],
+   "fields": [],
+   "claims": "all",
+   "origin": "bench-v1"
+  },
+  {
+   "id": "t09",
+   "q": "Mistral",
+   "lang": "en",
+   "type": "thing",
+   "kind": "term",
+   "relevant": [
+    {
+     "noesis_title": "Mistral"
+    }
+   ],
+   "fields": [],
+   "claims": "all",
+   "origin": "bench-v1"
+  },
+  {
+   "id": "t10",
+   "q": "Radeon RX 7650 GRE",
+   "lang": "en",
+   "type": "thing",
+   "kind": "term",
+   "relevant": [
+    {
+     "noesis_title": "Radeon RX 7650 GRE"
+    }
+   ],
+   "fields": [],
+   "claims": "all",
+   "origin": "bench-v1"
+  },
+  {
+   "id": "e02",
+   "q": "Inkling 2 Mini のベンチマークとコスト",
+   "lang": "ja",
+   "type": "event",
+   "kind": "paraphrase",
+   "relevant": [
+    {
+     "noesis_title": "Inkling 2 Mini Benchmarks, Cost and Capabilities"
+    }
+   ],
+   "fields": [],
+   "claims": "all",
+   "origin": "bench-v1"
+  },
+  {
+   "id": "e03",
+   "q": "GLM-5.4 と Qwen 4 の比較",
+   "lang": "ja",
+   "type": "event",
+   "kind": "term",
+   "relevant": [
+    {
+     "noesis_title": "GLM-5.4 vs Qwen 4：1つのティアは提供開始、3つは未提供"
+    }
+   ],
+   "fields": [],
+   "claims": "all",
+   "origin": "bench-v1"
+  },
+  {
+   "id": "e04",
+   "q": "Hugging Face の悪意あるモデルが 2800 回ダウンロードされた",
+   "lang": "ja",
+   "type": "event",
+   "kind": "ja2en",
+   "relevant": [
+    {
+     "noesis_title": "AI Model Files Become Hackers' New Vehicle: Five Malicious Models on Hugging Face Downloaded More Than 2,800 Times"
+    }
+   ],
+   "fields": [],
+   "claims": "all",
+   "origin": "bench-v1"
+  },
+  {
+   "id": "e05",
+   "q": "AMD ROCm 10.2 のリリース",
+   "lang": "ja",
+   "type": "event",
+   "kind": "term",
+   "relevant": [
+    {
+     "noesis_title": "AMD ROCm 10.2 Released With Latest Optimizations, Expanded Ryzen Laptop Support"
+    }
+   ],
+   "fields": [],
+   "claims": "all",
+   "origin": "bench-v1"
+  },
+  {
+   "id": "e06",
+   "q": "Radeon RX 7650 GRE は 2027 年第 2 四半期まで生産される",
+   "lang": "ja",
+   "type": "event",
+   "kind": "ja2en",
+   "relevant": [
+    {
+     "noesis_title": "AMD Radeon RX 7650 GRE reportedly remains in production until Q2 2027"
+    }
+   ],
+   "fields": [],
+   "claims": "all",
+   "origin": "bench-v1"
+  },
+  {
+   "id": "e07",
+   "q": "Mistral Multimodal Embed",
+   "lang": "en",
+   "type": "event",
+   "kind": "term",
+   "relevant": [
+    {
+     "noesis_title": "Introducing Mistral Multimodal Embed"
+    }
+   ],
+   "fields": [],
+   "claims": "all",
+   "origin": "bench-v1"
+  },
+  {
+   "id": "e08",
+   "q": "Mac mini で Strata と Qwen3.8 を動かして OpenCode から使う",
+   "lang": "ja",
+   "type": "event",
+   "kind": "paraphrase",
+   "relevant": [
+    {
+     "noesis_title": "Mac mini で Strata + Qwen3.8-Flash-Next 環境を構築し、OpenCode から接続する"
+    }
+   ],
+   "fields": [],
+   "claims": "all",
+   "origin": "bench-v1"
+  },
+  {
+   "id": "x01",
+   "q": "航空機の電気システムの雷保護と高強度電磁界",
+   "lang": "ja",
+   "type": "cross",
+   "kind": "cross",
+   "relevant": [
+    {
+     "num": "AC 20-136C"
+    },
+    {
+     "num": "AC 20-158B"
+    }
+   ],
+   "fields": [],
+   "claims": "all",
+   "origin": "bench-v1"
+  },
+  {
+   "id": "x02",
+   "q": "軍用機の電源の特性と電磁干渉の要求",
+   "lang": "ja",
+   "type": "cross",
+   "kind": "cross",
+   "relevant": [
+    {
+     "num": "MIL-STD-704F"
+    },
+    {
+     "num": "MIL-STD-461G"
+    }
+   ],
+   "fields": [],
+   "claims": "all",
+   "origin": "bench-v1"
+  },
+  {
+   "id": "x03",
+   "q": "システム安全の解析 FAA と米軍の規格",
+   "lang": "ja",
+   "type": "cross",
+   "kind": "cross",
+   "relevant": [
+    {
+     "num": "AC 25.1309-1B"
+    },
+    {
+     "num": "MIL-STD-882E"
+    }
+   ],
+   "fields": [],
+   "claims": "all",
+   "origin": "bench-v1"
+  },
+  {
+   "id": "x04",
+   "q": "llama.cpp 1.0.0 到達の記事と出来事",
+   "lang": "ja",
+   "type": "cross",
+   "kind": "cross",
+   "relevant": [
+    {
+     "news_title_like": [
+      "%バージョン1.0.0%"
+     ],
+     "source_like": ""
+    },
+    {
+     "noesis_title": "llama.cpp v1.0.0 : A stronger foundation for the local AI ecosystem"
+    }
+   ],
+   "fields": [],
+   "claims": "all",
+   "origin": "bench-v1"
+  },
+  {
+   "id": "x05",
+   "q": "CRISPR のガイド RNA の特許 3 件と PCR の特許",
+   "lang": "ja",
+   "type": "cross",
+   "kind": "cross",
+   "relevant": [
+    {
+     "num": "US8697359B1"
+    },
+    {
+     "num": "EP2800811B1"
+    },
+    {
+     "num": "WO2013176772A1"
+    },
+    {
+     "num": "US4683195A"
+    }
+   ],
+   "fields": [],
+   "claims": "all",
+   "origin": "bench-v1"
+  },
+  {
+   "id": "x06",
+   "q": "検索のリンク解析とタッチスクリーンのヒューリスティクス",
+   "lang": "ja",
+   "type": "cross",
+   "kind": "cross",
+   "relevant": [
+    {
+     "num": "US6285999B1"
+    },
+    {
+     "num": "US7479949B2"
+    }
+   ],
+   "fields": [],
+   "claims": "all",
+   "origin": "bench-v1"
+  },
+  {
+   "id": "x07",
+   "q": "Hugging Face の悪意あるモデルの記事と物",
+   "lang": "ja",
+   "type": "cross",
+   "kind": "cross",
+   "relevant": [
+    {
+     "noesis_title": "Hugging Face"
+    },
+    {
+     "noesis_title": "AI Model Files Become Hackers' New Vehicle: Five Malicious Models on Hugging Face Downloaded More Than 2,800 Times"
+    }
+   ],
+   "fields": [],
+   "claims": "all",
+   "origin": "bench-v1"
+  },
+  {
+   "id": "x08",
+   "q": "Radeon RX 7650 GRE の物と出来事",
+   "lang": "ja",
+   "type": "cross",
+   "kind": "cross",
+   "relevant": [
+    {
+     "noesis_title": "Radeon RX 7650 GRE"
+    },
+    {
+     "noesis_title": "AMD Radeon RX 7650 GRE reportedly remains in production until Q2 2027"
+    }
+   ],
+   "fields": [],
+   "claims": "all",
+   "origin": "bench-v1"
+  },
+  {
+   "id": "w01",
+   "q": "PageRank アルゴリズムの仕組みと減衰係数を説明して",
+   "lang": "ja",
+   "type": "web",
+   "kind": "research",
+   "relevant": [],
+   "fields": [],
+   "claims": "all",
+   "key_points": [
+    "リンクを他ページからの票（重要度の分配）とみなす",
+    "ランダムサーファーのモデルで、リンクをたどる確率とランダムにジャンプする確率がある",
+    "減衰係数（ダンピングファクター）は一般に 0.85",
+    "反復計算（べき乗法）で収束させる"
+   ],
+   "origin": "bench-v1"
+  },
+  {
+   "id": "w02",
+   "q": "CRISPR-Cas9 によるゲノム編集の仕組みを調べて",
+   "lang": "ja",
+   "type": "web",
+   "kind": "research",
+   "relevant": [],
+   "fields": [],
+   "claims": "all",
+   "key_points": [
+    "ガイド RNA が標的の DNA 配列を認識する",
+    "Cas9 ヌクレアーゼが DNA の二本鎖を切断する",
+    "PAM 配列（NGG）が近くに必要",
+    "細胞の修復（NHEJ・HDR）で遺伝子が破壊・置換される"
+   ],
+   "origin": "bench-v1"
+  },
+  {
+   "id": "w03",
+   "q": "RAID 5 と RAID 6 の違いと使い分け",
+   "lang": "ja",
+   "type": "web",
+   "kind": "research",
+   "relevant": [],
+   "fields": [],
+   "claims": "all",
+   "key_points": [
+    "RAID 5 はパリティが 1 つで 1 台の故障まで耐える",
+    "RAID 6 は二重パリティで 2 台の故障まで耐える",
+    "RAID 6 は書き込み性能と容量の効率が落ちる",
+    "大容量ディスクの再構築中の故障に備えて RAID 6 が選ばれる"
+   ],
+   "origin": "bench-v1"
+  },
+  {
+   "id": "w04",
+   "q": "HTTP/3 と QUIC が TCP 上の HTTP/2 より速くなる理由",
+   "lang": "ja",
+   "type": "web",
+   "kind": "research",
+   "relevant": [],
+   "fields": [],
+   "claims": "all",
+   "key_points": [
+    "QUIC は UDP 上で動く",
+    "TCP のヘッド・オブ・ライン・ブロッキングを避ける（ストリームごとに独立）",
+    "接続の確立が速い（TLS 1.3 を組み込み・0-RTT）",
+    "接続の移行（コネクション ID）でネットワークが変わっても続く"
+   ],
+   "origin": "bench-v1"
+  },
+  {
+   "id": "w05",
+   "q": "Transformer の自己注意（self-attention）の仕組み",
+   "lang": "ja",
+   "type": "web",
+   "kind": "research",
+   "relevant": [],
+   "fields": [],
+   "claims": "all",
+   "key_points": [
+    "入力から Query・Key・Value を作る",
+    "Query と Key の内積で重みを求め softmax で正規化する",
+    "重みで Value を足し合わせる",
+    "複数のヘッド（マルチヘッド）で別の観点を並列に見る"
+   ],
+   "origin": "bench-v1"
+  },
+  {
+   "id": "w06",
+   "q": "LoRA によるファインチューニングの仕組みと利点",
+   "lang": "ja",
+   "type": "web",
+   "kind": "research",
+   "relevant": [],
+   "fields": [],
+   "claims": "all",
+   "key_points": [
+    "元の重みを凍結する",
+    "重みの更新を低ランクの 2 つの行列（A と B）の積で表す",
+    "学習するパラメータが大幅に少なくメモリが小さい",
+    "学習後に元の重みへ足し合わせて推論の遅れを無くせる"
+   ],
+   "origin": "bench-v1"
+  },
+  {
+   "id": "w07",
+   "q": "Rust の所有権と借用の規則",
+   "lang": "ja",
+   "type": "web",
+   "kind": "research",
+   "relevant": [],
+   "fields": [],
+   "claims": "all",
+   "key_points": [
+    "各値の所有者は 1 つだけ",
+    "所有者がスコープを出ると値は破棄される",
+    "借用には共有参照（&）と可変参照（&mut）がある",
+    "可変参照は同時に 1 つだけで、共有参照とは同時に持てない"
+   ],
+   "origin": "bench-v1"
+  },
+  {
+   "id": "w08",
+   "q": "JPEG の圧縮の仕組み",
+   "lang": "ja",
+   "type": "web",
+   "kind": "research",
+   "relevant": [],
+   "fields": [],
+   "claims": "all",
+   "key_points": [
+    "色空間を YCbCr に変換し色差を間引く",
+    "8x8 ブロックで離散コサイン変換（DCT）を行う",
+    "量子化で高周波成分を粗くする（不可逆の主因）",
+    "ハフマン符号などのエントロピー符号化で縮める"
+   ],
+   "origin": "bench-v1"
+  },
+  {
+   "id": "w09",
+   "q": "SQLite の WAL モードの利点と制約",
+   "lang": "ja",
+   "type": "web",
+   "kind": "research",
+   "relevant": [],
+   "fields": [],
+   "claims": "all",
+   "key_points": [
+    "書き込みを別の WAL ファイルへ追記する",
+    "読み取りと書き込みが互いをブロックしにくい",
+    "チェックポイントで WAL を本体へ戻す",
+    "ネットワークファイルシステムでは使えない（共有メモリを使うため同じホストの前提）"
+   ],
+   "origin": "bench-v1"
+  },
+  {
+   "id": "w10",
+   "q": "Raft コンセンサスアルゴリズムの概要",
+   "lang": "ja",
+   "type": "web",
+   "kind": "research",
+   "relevant": [],
+   "fields": [],
+   "claims": "all",
+   "key_points": [
+    "リーダー選出がある（リーダー・フォロワー・候補者）",
+    "リーダーがログを複製し、過半数の確認でコミットする",
+    "任期（term）で古いリーダーを見分ける",
+    "リーダー選出はランダムな選挙タイムアウトで票の割れを避ける"
+   ],
+   "origin": "bench-v1"
+  },
+  {
+   "id": "w11",
+   "q": "What is the ASIL classification in ISO 26262",
+   "lang": "en",
+   "type": "web",
+   "kind": "research",
+   "relevant": [],
+   "fields": [],
+   "claims": "all",
+   "key_points": [
+    "ASIL stands for Automotive Safety Integrity Level",
+    "levels run from A to D (D is the most stringent) plus QM",
+    "determined from severity, exposure and controllability",
+    "hazard analysis and risk assessment (HARA) assigns the level"
+   ],
+   "origin": "bench-v1"
+  },
+  {
+   "id": "w12",
+   "q": "How OAuth 2.0 PKCE protects the authorization code flow",
+   "lang": "en",
+   "type": "web",
+   "kind": "research",
+   "relevant": [],
+   "fields": [],
+   "claims": "all",
+   "key_points": [
+    "the client creates a random code_verifier",
+    "it sends a hashed code_challenge with the authorization request",
+    "the token request must present the original code_verifier",
+    "this prevents a stolen authorization code from being redeemed (intended for public clients)"
+   ],
+   "origin": "bench-v1"
+  },
+  {
+   "id": "w13",
+   "q": "Explain the DO-178C software levels and objectives",
+   "lang": "en",
+   "type": "web",
+   "kind": "research",
+   "relevant": [],
+   "fields": [],
+   "claims": "all",
+   "key_points": [
+    "five software levels A to E by failure condition severity",
+    "level A is catastrophic and has the most objectives",
+    "structural coverage such as MC/DC applies to level A",
+    "traceability between requirements, design, code and tests is required"
+   ],
+   "origin": "bench-v1"
+  },
+  {
+   "id": "w14",
+   "q": "How flash attention reduces memory use",
+   "lang": "en",
+   "type": "web",
+   "kind": "research",
+   "relevant": [],
+   "fields": [],
+   "claims": "all",
+   "key_points": [
+    "it tiles the attention computation to fit in fast on-chip SRAM",
+    "it avoids materializing the full N x N attention matrix in HBM",
+    "it uses online softmax with running statistics",
+    "the result is exact attention with lower memory traffic"
+   ],
+   "origin": "bench-v1"
+  },
+  {
+   "id": "w15",
+   "q": "GGUF のクォンタイズ形式 Q4_K_M の特徴",
+   "lang": "ja",
+   "type": "web",
+   "kind": "research",
+   "relevant": [],
+   "fields": [],
+   "claims": "all",
+   "key_points": [
+    "GGUF は llama.cpp のモデル形式",
+    "K-quant はブロックごとに量子化の尺度を持つ",
+    "Q4_K_M は約 4 ビットで品質と大きさのバランスが良い",
+    "FP16 に比べてメモリが約 4 分の 1 になる"
+   ],
+   "origin": "bench-v1"
+  },
+  {
+   "id": "w16",
+   "q": "Kubernetes の Pod と Deployment の関係",
+   "lang": "ja",
+   "type": "web",
+   "kind": "research",
+   "relevant": [],
+   "fields": [],
+   "claims": "all",
+   "key_points": [
+    "Pod は 1 つ以上のコンテナをまとめた最小のデプロイ単位",
+    "Deployment は ReplicaSet を介して Pod の数を保つ",
+    "ローリングアップデートとロールバックができる",
+    "Pod は使い捨てで IP が変わるので Service で到達する"
+   ],
+   "origin": "bench-v1"
+  },
+  {
+   "id": "w17",
+   "q": "MIL-STD-1553 のバスの構成と通信の仕方",
+   "lang": "ja",
+   "type": "web",
+   "kind": "research",
+   "relevant": [],
+   "fields": [],
+   "claims": "all",
+   "key_points": [
+    "バスコントローラ・リモートターミナル・バスモニタがある",
+    "バスコントローラが通信を開始する命令・応答方式",
+    "マンチェスター符号の 1 Mbps",
+    "二重（冗長）のバスを使える"
+   ],
+   "origin": "bench-v1"
+  },
+  {
+   "id": "w18",
+   "q": "ブルームフィルタの仕組みと誤判定の性質",
+   "lang": "ja",
+   "type": "web",
+   "kind": "research",
+   "relevant": [],
+   "fields": [],
+   "claims": "all",
+   "key_points": [
+    "ビット配列と複数のハッシュ関数を使う",
+    "偽陽性（含まれないものを含むと答える）は起こり得る",
+    "偽陰性は起こらない",
+    "通常は要素を削除できない"
+   ],
+   "origin": "bench-v1"
+  },
+  {
+   "id": "w19",
+   "q": "TCP BBR 輻輳制御の考え方",
+   "lang": "ja",
+   "type": "web",
+   "kind": "research",
+   "relevant": [],
+   "fields": [],
+   "claims": "all",
+   "key_points": [
+    "帯域幅とラウンドトリップ時間を推定して送信を制御する",
+    "パケット損失ではなくボトルネック帯域に基づく",
+    "バッファの膨張（バッファブロート）を抑える",
+    "Google が開発した"
+   ],
+   "origin": "bench-v1"
+  },
+  {
+   "id": "w20",
+   "q": "How does PCR amplify DNA",
+   "lang": "en",
+   "type": "web",
+   "kind": "research",
+   "relevant": [],
+   "fields": [],
+   "claims": "all",
+   "key_points": [
+    "denaturation separates the DNA strands at about 95 C",
+    "annealing lets primers bind to the target",
+    "extension by a heat-stable polymerase such as Taq synthesizes new strands",
+    "repeated cycles double the DNA exponentially"
+   ],
+   "origin": "bench-v1"
+  }
+ ]
+}

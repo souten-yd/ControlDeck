@@ -22,7 +22,7 @@ import { ExpertSwitch } from "../components/ExpertSwitch";
 import type { LibraryCategory } from "../api/knowledge";
 
 type Tab = "find" | "collections";
-const LIBRARY_CATEGORIES: readonly LibraryCategory[] = ["patent", "standard", "paper", "general"];
+const LIBRARY_CATEGORIES: readonly LibraryCategory[] = ["patent", "standard", "paper", "general", "research"];
 
 interface Collection {
   collection: string;

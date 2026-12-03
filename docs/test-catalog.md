@@ -3,8 +3,8 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 367 ファイル、4004 テスト（目的の未記入 7 ファイル）
-- E2E: 174 spec、431 テスト
+- backend: 377 ファイル、4164 テスト（目的の未記入 7 ファイル）
+- E2E: 180 spec、447 テスト
 
 ## backend（backend/tests）
 
@@ -803,6 +803,12 @@
 - `test_delete_account_refuses_symlinked_folder` — アカウントのフォルダがリンクなら削除しない（リンク先＝accounts の外を消さない）。
 - `test_account_labels_including_the_default_account` — アカウントに画面の名前を付けられる。既定のアカウントにも付けられ、消すと外れる。
 - `test_login_name_from_claude_metadata_and_codex_status` — 既定のアカウントの見せ方を、ログインしている名前にする（Claude はメール、Codex はログインの方法）。
+- `test_mask_email_keeps_first_char_and_tld_only` — 伏せる関数: 先頭 1 文字と最上位の区切りだけ残す。メールでないものは空（生の値を返さない）。
+- `test_duplicate_login_detected_by_hash_and_api_has_no_raw_email` — 同じ CLI の別のアカウントが同じアカウントにログインしていたら、両方に印を付け、使用率は先頭にだけ出す。
+- `test_label_refuses_email_and_startup_scrub_removes_recorded_emails` — 名前にメールは付けられない。既に labels.json に入っていたメールは起動の掃除で消える（件数だけ返す）。
+- `test_hiding_default_never_touches_credentials` — 既定のアカウントを一覧から外しても、CLI 自身の設定フォルダ・資格情報は消さない。
+- `test_in_use_counts_consoles_and_team_slots` — 削除の前に知らせるため、そのアカウントを使うコンソールとチームの担い手の件数を返す（名前と件数だけ）。
+- `test_codex_auth_json_is_never_opened` — Codex は鍵・トークンの入った auth.json を開かない。同じアカウントの判定はしない（識別できない）。
 
 ### backend/tests/test_commander_console_lock.py
 
@@ -987,6 +993,29 @@
 - `test_leader_loop_restarts_after_stall` — _loop: 固まりの結果なら finish が無い限り _stall_resume を通り、続きから（resume=True）もう一度走る。
 - `test_stall_is_audited_and_shown_in_diagnostics`
 - `test_group_cpu_seconds_counts_descendants`
+
+### backend/tests/test_commander_team_swarm.py
+
+目的: Nexarch の AI チームのスウォーム（担い手の自動の増減・分割・fanout・受け渡し・守り）の試験。 目的: 利用者（2026-12-03）「swarm 機能をつけて。今は推論 PC しか使っていないが、今後は司令塔を分離し、Mac mini M5 とゲーム用の PC を 増強する」の要件を仕組みで守る（既定は切。切なら今までと同じ）。 - 増減: 枠が空けば増え、空かなければ増えない・swarm_max の上限・閉じたチームは外のモデルを起こさない・回復待ちの定額は使わない・ 空いた担い手は畳む。枠はノードごと（models_mgmt/capacity.py の node_slots・free_by_node）。 - 分割: 依存の済んだ子だけを配る・子がそろえば親を統合の仕事として戻す・深さ・数・回数の上限。 - fanout: N 人で解き、試験とレビューで 1 つを採り、残りは理由つきで取り下げる（リーダーの元の run_id は採った仕事へ付け替わる）。 - 受け渡し: 次の役割へ本文を渡す・連なりと往復の上限。 - 守り: 1 日・1 仕事のトークンの上限を超えたら増やさない。再起動（teams.json の読み直し）のあとも続きから。 根拠: docs/PLAN-nexarch-team.md「スウォーム」。CLI は本物を呼ばない（hold で実行を始めた状態のまま止める）。 隔離テストは env -u CONTROL_DECK_CONFIG で流す。
+
+- `test_swarm_is_off_by_default_and_validated`
+- `test_node_slots_shape_and_extra_nodes` — 枠の部品はノードごとの形で返す（今は local だけ・後から Mac を足せる）。
+- `test_off_keeps_role_count_and_on_scales_to_swarm_max`
+- `test_local_endpoint_follows_node_free_slots`
+- `test_cooling_subscription_is_not_used_and_falls_to_next`
+- `test_closed_team_never_spawns_external_models`
+- `test_idle_swarm_members_are_reaped_but_waiting_roles_keep_theirs`
+- `test_budget_stops_adding_but_not_running_one`
+- `test_split_dispatches_only_ready_children_then_integrates_parent`
+- `test_split_limits_depth_count_size_and_swarm_off`
+- `test_blocked_child_is_reported_as_wait_reason`
+- `test_fanout_picks_one_by_checks_and_drops_the_rest_with_reason`
+- `test_fanout_uses_review_role_verdict_when_several_pass`
+- `test_fanout_ignored_when_swarm_off_and_capped_by_budget`
+- `test_handoff_passes_text_to_next_role_and_stops_runaway`
+- `test_handoff_chain_length_limit`
+- `test_state_survives_restart_from_teams_json`
+- `test_worker_tools_only_for_swarm_on_team_workers`
 
 ### backend/tests/test_commander_team_t2b.py
 
@@ -1695,6 +1724,18 @@
 - `test_privileged_helper_only_starts_or_stops_one_allowlisted_manager`
 - `test_sudoers_template_allows_only_display_on_and_off`
 
+### backend/tests/test_doc_translate.py
+
+目的: 目的: 資料の「訳す」「要約する」（knowledge/doc_translate.py）と、ニュースの英語の見出しの「訳す」（news/translate.py）の試験。LLM・ハブは全部モック。 守ること: - 判定シートを読むだけ: meta.policy の local_llm=False・ai_use=prohibited は断る。守る資料（local_llm=True・cloud_llm=no）は手元の LLM で訳せ、 使った道は local_only=True の要求だけ（クラウドの経路が無い）。 - 長い本文は塊ごとに順に返し（ストリーム）、結果は文書の meta に出どころつきで覚える。2 回目は LLM を呼ばない。 - 英語でない範囲は訳さない・範囲が文書の外・長すぎるときは断る。要約も覚え、原文が変われば作り直す。 - ニュース: 覚え→Noesis の訳→手元の LLM の順。lookup_only は LLM を呼ばない。日本語の文は訳さない。 根拠: 2026-12-02 利用者「英語文の翻訳とか要約とかはできないか」（News と資料の画面）。扱いは判定シート（meta.policy）どおり。
+
+- `test_streams_chunks_saves_to_meta_and_second_time_skips_llm`
+- `test_protected_doc_is_translated_locally_only`
+- `test_policy_denies_when_sheet_says_no`
+- `test_range_errors_and_non_english`
+- `test_summary_is_remembered_and_rebuilt_when_source_changes`
+- `test_sections_find_pages_and_headings`
+- `test_news_translate_order_cache_noesis_then_llm`
+
 ### backend/tests/test_docextract.py
 
 目的: 文書の構造の取り出し・軽量化・再構成（knowledge/docextract.py・docview.py）。 目的（利用者 2026-12-02「特許・規格の公開文書から画像・文章・表・グラフを抽出して軽量化し、軽量な原本として 再構成できることを目視で確認したい。取り込んだ情報が関連して取得・再利用できることを確認したい」）: - 見出し・段落・表（行列）・図（グラフは軸の文字つき）を座標つきで取り出し、図は WebP で軽くすること。 - 軽い部品だけから、ページごとに元の位置へ並べた HTML を組み直せること（文字は必ずエスケープ）。 - 表・図の説明が検索の断片になり、locator（ページ・表の id・座標）つきで引けること。 - 保存した文書から API で、再構成のページ・元のページ・表（JSON/CSV）を取れること。 根拠: docs/HANDOFF-knowledge-platform.md（R2-5 の bbox・WebP・レイアウト解析）。実際の特許・規格での測定は ~/ControlDeck-評価/2026-12-02-特許・規格の文書の抽出と再構成.md。
@@ -2287,6 +2328,32 @@
 - `test_client_survives_errors_and_timeout_is_per_request`
 - `test_concurrent_calls_share_the_client`
 
+### backend/tests/test_inference_nodes.py
+
+目的: 推論ノード（登録した別の機械）への振り分け・健康確認・守る資料の判定・鍵を出さないこと・監査。 目的: ゲートウェイを推論 PC 1 台前提から「登録した複数のノード」へ振れる形にしても、 (1) モデルが載っている・健康・読み込み済み・空き枠・遅延の順で選び、失敗はストリーム開始前だけ次へ回し、開始後は再送しないこと (2) busy（ゲーム中）の応答・中断を受けたら 30 秒を待たず即座に外し、復帰は健康確認だけが戻すこと (3) 守る資料は、鍵あり・暗号化した通信・利用者が明示した手元のノードだけに行き、external は不可・全部落ちたらクラウドへ逃がさず失敗すること (4) 鍵を返さない・ログに出さない・変更が監査に残ること 根拠: 2026-12-03 利用者の決定（Mac mini＋ゲーム用 PC を足した実質 2 台の API サーバ。守る資料は自分の機械なら可）と、 設計案 ~/ControlDeck-評価/2026-12-03-複数の機械の構成の設計案.md の段 1〜2。 対象: feature:ai-gateway, api:POST /api/v1/inference-nodes, file:backend/app/models_mgmt/nodes.py, file:backend/app/models_mgmt/node_router.py 評価: 模擬の OpenAI 互換サーバ（別ポート）を立て、実際の httpx 経由で中継する。
+
+- `test_probe_reads_models_and_key_is_encrypted_and_hidden`
+- `test_dispatch_relays_non_stream_and_stream`
+- `test_order_prefers_loaded_then_free_then_latency`
+- `test_sticky_and_intent_and_chat_main`
+- `test_failure_before_stream_goes_to_next_and_cooldown`
+- `test_all_down_fails_without_fallback`
+- `test_busy_response_removes_node_immediately_and_probe_restores`
+- `test_health_probe_reads_busy_and_slow_game_pc`
+- `test_unreachable_on_demand_node_is_removed_at_once`
+- `test_abort_before_first_chunk_is_retried_and_after_is_not`
+- `test_hand_trust_conditions`
+- `test_promotion_needs_explicit_ack_and_changes_reset_it`
+- `test_protected_work_only_goes_to_hand_nodes_and_never_falls_back`
+- `test_hand_judgement_for_destinations`
+- `test_capacity_shape`
+- `test_api_register_audit_and_no_key_leak`
+- `test_gateway_end_to_end_routes_to_node`
+- `test_power_info_asleep_status_and_wake_hook`
+- `test_tls_pin_match_mismatch_and_unpinned_self_signed`
+- `test_unpinned_self_signed_https_is_not_hand`
+- `test_ca_verified_https_is_hand`
+
 ### backend/tests/test_ingest_stage1.py
 
 目的: 取り込みの統廃合 段 1: 区分・保存・AI 利用の判定は入口（knowledge/intake.py）の 1 か所、後の段は方針（meta.policy）に従う。 根拠: 2026-11-29 利用者「ライセンス判定は入口を統合し、その前で判定してから登録。いろんな経路で判定しない」。 棚卸し ~/ControlDeck-評価/2026-11-29-取り込みとRAG構築の道の棚卸し.md（6 章の書き込み時の判定 9 か所・案 A）。 目的は 4 つ。 1. 各入口（API・ノード・会話の添付・特許文献・ニュース・公開データ・一括・作り直し）が intake を通り、方針が文書に付くこと。 2. 判定（区分の決定・公開化の SQL・ai_use の分岐）が入口の外のコードに無いこと（コードの検査）。 3. 後の段（守る資料の判定・埋め込み）が方針の値に従うこと。方針の無い古い文書・列と食い違う方針は従来の推測へ戻る（安全側）。 4. PDF の読みを pdf_ingest へ寄せても結果が劣らないこと（旧 pypdf との語の再現率）。旧 rag の片付けは一致したものだけを動かすこと。
@@ -2595,6 +2662,23 @@
 - `test_blob_path_rejects_traversal`
 - `test_concurrent_first_use_imports_legacy_once`
 - `test_failed_copy_leaves_no_empty_target`
+
+### backend/tests/test_knowledge_trash.py
+
+目的: 資料を選んで消す（ごみ箱つき）: DELETE /knowledge/documents/{ref}・POST …/documents/delete|restore・GET /knowledge/trash。 目的: 消した文書が、一覧・検索（find・/search・番号）・AI の文脈・Noesis の同期の候補から消えること。7 日間はごみ箱から戻せ、 戻すと元どおり（断片・検索）に見えること。7 日後の掃除で本当に消え（断片・埋め込み・索引・使う文書の無い原本の blob）、 ほかの文書が使う blob は残ること。守る資料も同じに消せること。権限の無い人は消せないこと。監査に件数と ref だけが残り題名は残らないこと。 評価: 隔離した data に文書を直接入れ、trash.py の関数と API の応答を確かめる（時計は now を渡して進める）。 対象: feature:knowledge, api:DELETE /api/v1/knowledge/documents/{ref}, api:POST /api/v1/knowledge/documents/delete, file:backend/app/knowledge/trash.py 根拠: 2026-12-02 利用者「資料について、一般の項目は全て削除して。各資料選択して削除できる機能をつけて」。元に戻せる期間は 7 日。
+
+- `test_trashed_documents_vanish_from_list_search_and_identifier`
+- `test_restore_brings_back_chunks_and_search`
+- `test_restore_recreates_missing_collection_and_reports_ext_id_conflict`
+- `test_sweep_deletes_after_seven_days_only`
+- `test_purge_removes_unshared_blob_and_keeps_shared_one`
+- `test_noesis_candidates_exclude_trashed_so_retract_picks_them_up`
+- `test_protected_documents_delete_the_same_way`
+- `test_reserved_name_cannot_be_created_and_news_shard_is_refused`
+- `test_api_delete_restore_trash_list_and_audit`
+- `test_api_requires_edit_permission`
+- `test_refs_only_lists_every_ref_of_the_category_including_same_publication_copies`
+- `test_trashed_documents_leave_the_unified_search_field_index_and_come_back`
 
 ### backend/tests/test_lab_mcp_tools.py
 
@@ -3402,6 +3486,7 @@
 - `test_needs_login`
 - `test_does_not_import_llm_or_cloud_parts`
 - `test_list_rows_carry_hub_id`
+- `test_today_keeps_each_card_together_in_any_order` — 目的: 今週の流れの 1 枚（見出し・件数・札・開く記事）が、並べ替え・壊れた札・欠け・同じ記事 id の重なりがあっても、同じ話題のものだけで 1 組のまま出ること。
 
 ### backend/tests/test_news_prep_gnews_rank.py
 
@@ -3506,6 +3591,42 @@
 - `test_external_model_respects_egress_permission`
 - `test_reader_takes_turn_before_prep_and_prep_yields` — リーダーが順番を待っている間は、下ごしらえが次のバッチの前に譲る（CPU の LLM を 2 つ起動しない）。
 - `test_reader_failed_flag_only_for_failed_extraction` — 目的: 本文の取り出しに失敗した記事だけ、一覧・ホームの応答に reader_failed=true が付く（成功・未取得・要約だけ失敗は false）。
+
+### backend/tests/test_node_agent.py
+
+目的: SteamOS ゲーム用 PC の「ノードの代理」（node-agent/）の試験。この機械で模擬（/proc・/sys の木・模擬の上流）。 目的: ゲーム中を取り違えない（Steam の画面・ダウンロード・Steam の道具は「ゲーム中」ではない）こと、ゲーム中は busy（gaming）にして新しい依頼を 503 で断り、走っている依頼を中断して llama-swap を止めること、終わって resume_delay の後に復帰すること、 鍵の無い要求を断ること、/status・/health の形（ゲートウェイの班と合わせた契約）、モデルの切り替えの保つ時間と待ち、 ゲーム中は切り替えないこと。 根拠: 利用者 2026-12-03「steamOS を積んだ推論 PC を API 化。ゲーム中を判断して利用をやめたり、中断してほしい」「モデルの切り替え機能は必要」。 同じ観点の試験は無い（./deck.sh test-catalog で確認済み・node-agent は新規）。実機（ゲーム用 PC）には触れない。
+
+- `test_reaper_means_gaming_and_steam_ui_does_not`
+- `test_steam_tools_zombies_and_names`
+- `test_extra_patterns_and_fdinfo`
+- `test_read_gpu_amd`
+- `test_gaming_flow_stop_wait_and_resume`
+- `test_manual_disable_file_and_api`
+- `test_no_switch_during_gaming`
+- `test_switch_hold_time`
+- `test_swap_yaml_lists_all_models`
+- `test_requests_without_key_are_refused`
+- `test_status_and_health_shape`
+- `test_busy_gaming_refuses_new_requests`
+- `test_switch_blocked_within_hold_returns_busy_switching`
+- `test_running_stream_is_aborted_when_game_starts`
+- `test_plain_http_only_on_loopback_or_tunnel`
+
+### backend/tests/test_node_agent_package.py
+
+目的: ノードの代理（node-agent/）の「配れる形」（パッケージ・署名・入れる側）の試験。一時のホームで模擬し、実機（SteamOS）・本番・外へは触れない。 目的: (1) パッケージに実行に要るものだけが入り（試験・packaging・開発のファイルは入らない）、同じ入力から同じ sha256 になること (2) SHA256SUMS と署名（Ed25519）が正しく、改ざん・別の鍵・署名なしは入れる側が断ること（公開鍵の無い install.sh は署名なしを黙って通さない） (3) install-pkg が版ごとのフォルダ＋current のリンクへ展開し、前の版を 1 つだけ残し、設定・鍵の sha256・証明書を版が変わっても残し、動いていれば起こし直すこと (4) rollback で前の版へ戻れる（もう一度で元へ）・uninstall が代理だけ消し設定を残す（--purge で全部）こと。 根拠: 利用者 2026-12-03「steamOS 用の軽量 API サーバーは…パッケージになってる？」→ 署名つきで配り、入れる・戻す・消すを 1 つの台本で。 同じ観点の試験は無い（./deck.sh test-catalog で確認済み・test_node_agent.py は代理の動作で、配布は見ない）。
+
+- `test_package_has_only_what_runs_and_is_reproducible`
+- `test_sha256sums_and_unsigned_warning`
+- `test_version_has_one_source_and_mismatch_is_refused`
+- `test_signature_matches_embedded_key_and_wrong_key_is_refused`
+- `test_empty_public_key_in_installer_refuses_to_sign`
+- `test_verify_accepts_good_and_refuses_tamper_and_missing_signature`
+- `test_installer_without_public_key_refuses_unless_explicitly_allowed`
+- `test_install_layout_keeps_config_key_cert_and_restarts_when_running`
+- `test_not_running_and_nothing_to_serve_does_not_start`
+- `test_rollback_swaps_and_restarts_and_uninstall_keeps_config`
+- `test_install_from_unpacked_folder_still_works_and_old_layout_is_migrated`
 
 ### backend/tests/test_noesis_docs_sync.py
 
@@ -4442,6 +4563,15 @@
 - `test_flag_alone_makes_the_reread_pick_another_method`
 - `test_edits_without_a_matching_figure_are_kept_in_the_meta_and_reported`
 - `test_lines_riding_the_axis_frame_and_gridlines_are_not_lost` — 線が軸の枠・グリッドに重なる区間を取りこぼさない（利用者 2026-12-02「図 14 の不足電圧の 0 V の部分が抜けていた」）。
+- `test_classification_rules_separate_graph_diagram_and_table_inside_figures` — 表と誤認された罫線（グラフの枠の中・図の中の箱）は表にしない。グラフの中の数値の表は表も残す（利用者 2026-12-02）。
+- `test_table_read_by_vlm_that_is_really_a_diagram_is_not_a_table` — VLM が「表ではなく流れ図」と分類したら、表として保存・検索しない（block.not_table）。分類は block に残る。
+- `test_eye_button_classifies_first_then_reads_by_kind_and_adopt_revert` — 👁️（method=vlm_full）: graph_with_table はグラフと表を別の部品で返す・採ると断片が入れ替わり、戻すと元へ戻る・ページ全体も同じ道。
+- `test_eye_button_never_sends_protected_documents_to_the_vlm`
+- `test_eye_result_survives_a_reread_of_the_document`
+- `test_layout_reports_whether_the_eye_button_is_allowed`
+- `test_auto_spec_ignores_colored_text_outside_the_plot_frame` — VLM を使えない文書の曲線の色は軸の枠の内側だけで数える（704F はページ下に青いリンク文字があり、曲線の色と取り違えて 17 枚が取れなかった）。
+- `test_numeric_table_inside_a_graph_frame_is_rescued_without_the_vlm` — 規則が「グラフの罫線」と分類した中の数値の表（704F p.22 の負荷と不平衡の表型）は、文字の座標の格子で取り戻して表も残す。
+- `test_row_count_check_flags_a_table_cut_short` — 行数の照合（利用者 2026-12-02「表の行が途中で切れる」）: 文字層にある数値の行が表に入っていなければ警告と未確認の印・断片にも書く。
 
 ### backend/tests/test_release_assets.py
 
@@ -4533,6 +4663,24 @@
 - `test_builtin_catalog_defines_both_xrdp_units` — `./deck.sh service` が書く一覧に xrdp と sesman が入る。
 - `test_helper_accepts_enable_disable_and_rejects_unknown` — 補助が enable/disable を受け付け、一覧に無い id・不正な action を断る（subprocess はモック）。
 - `test_isolated_instance_never_touches_the_machine_service` — 検証用インスタンスは機械の xrdp を操作しない。
+
+### backend/tests/test_research_evidence.py
+
+目的: 調査の結果を根拠の資料ごと知識の DB へ入れる（knowledge/research.py）の試験。 目的: (1) 調査と根拠は intake を通り、判定シートの行（c-research-bound・c-conversation）が扱いを決める。 (2) 守る資料・守る会話に結び付いた調査と、その根拠の Web ページは機密・手元の LLM だけで外へ出ない（MCP も返さない）。 (3) 同じ Web ページを何度調べても重ねて作らない・知識の中の文書は新しく作らず ref で結ぶ。 (4) 答えの文の印（[R1]）から根拠の本文のどこに拠るかが meta に残る。(5) 逆引き（この資料を根拠にした調査）・MCP の道具・設定・会話の終わりの自動保存。 評価: 隔離した data に直接入れ、関数と API の結果を確かめる（外への取得はしない）。 対象: feature:knowledge, file:backend/app/knowledge/research.py 根拠: 2026-12-02 利用者「AI アシスタントなどでも調査した結果は、その根拠となる資料含めてデータベースに格納し、根拠資料として参照できるようにすること」。
+
+- `test_save_goes_through_intake_and_links_claims_to_evidence`
+- `test_same_page_is_not_created_twice_and_same_question_replaces`
+- `test_existing_knowledge_document_is_linked_by_ref_not_copied`
+- `test_protected_context_stays_local_and_is_not_returned_to_cloud`
+- `test_policy_sheet_rows_decide_research_and_web_source`
+- `test_evidence_validation`
+- `test_library_lists_research_with_counts`
+- `test_mcp_tools_save_and_get`
+- `test_from_chat_auto_save_and_setting`
+- `test_api_endpoints`
+- `test_claim_verdict_container_and_save`
+- `test_cross_search_finds_research_by_its_after_write_index` — 串刺し検索（unified_search）: 調査は intake.write の after_write で索引に入り、種類 research の行として出る。
+- `test_deep_verification_verdicts_land_in_saved_research` — 目的: Deep の検証の段（research_verify）の判定が、保存した調査（research.set_verdicts）の主張へ入り読み出せる。
 
 ### backend/tests/test_research_forums.py
 
@@ -4845,6 +4993,23 @@
 - `test_relay_keepalive_renews_the_token_while_idle` — 目的: 使われないまま 8 時間たっても token が切れないよう、中継が定期的に上流へ問い合わせて更新する。
 - `test_redact_response_headers_drops_token_and_cookies_case_insensitively` — 目的: 上流の応答の頭から、更新後の MCP トークン・Cookie・接続の頭を、大文字小文字に関係なく除く（箱へ渡さない）。
 
+### backend/tests/test_search_bench.py
+
+目的: 検索の評価の物差し（tests/bench/search_bench.py）の部品の試験。物差しが狂うと、後で改善案の採否を誤るので、指標の計算・問いの集まりの形・判定器の採点を固定する。 目的: 指標（Recall・MRR・nDCG・重複率・種類の偏り）と DeepResearch の決定論の検査（数値・倍率・架空の引用）が定義どおりに出ること。 根拠: 2026-12-02 の検索の全面見直しで、入口ごとに同じ問い・同じ指標で測る必要があった。守る資料の文を問いに入れない決まりもここで確かめる。
+
+- `test_score_items_recall_mrr_ndcg_follow_the_definitions`
+- `test_recall_denominator_is_min_of_units_and_k`
+- `test_duplicates_and_kind_stats`
+- `test_news_unit_matches_any_title_alias_once`
+- `test_aggregate_counts_errors_as_zero_and_skips_unresolved`
+- `test_question_file_is_well_formed_and_uses_public_material_only`
+- `test_every_entry_has_questions_and_a_route`
+- `test_numeric_accuracy_and_ratio_check_are_deterministic`
+- `test_fabricated_citations_flags_out_of_range_numbers_and_unknown_urls`
+- `test_judge_scores_precision_recall_on_the_unsupported_side`
+- `test_cited_claims_pair_sentences_with_their_source`
+- `test_gold_seed_covers_every_verdict_label`
+
 ### backend/tests/test_searxng_helper.py
 
 目的: SearXNG 連携ヘルパーのテスト。
@@ -4877,6 +5042,31 @@
 - `test_on_demand_start_does_not_change_the_selection`
 - `test_explicit_start_still_follows`
 - `test_idle_loop_no_longer_reconciles_the_selection`
+
+### backend/tests/test_server_mode.py
+
+目的: サーバーモード（設定 → サーバーモード）と、試験の残りのプロセスの検出・片付け。 目的: - 切り替えの API（settings.manage・監査）が入・切で期待どおりの順に動く／helper に渡す命令は `server-mode on|off|status` だけ。 - helper が許可の一覧に無い操作・unit を断る。止める常駐の表が helper と backend で一致する。sudoers は 3 行だけ。 - 使っていないモデルを 10 分で降ろす設定を入れ、切で（手で変えていなければ）戻す。再起動後も入のまま（状態の保存と reconcile）。 - 注意の文（端末と Chrome が閉じる・tmux/SSH から）が状態に入っている。 - 試験の残りのプロセスは、作業場（wt-*）の中・1 時間より古いものだけ検出・片付け、本番の Noesis-linux は対象外。 実機の systemd・デスクトップ・プロセスは触らない（subprocess・kill は差し替え）。 根拠: 利用者の依頼（2026-12-03）「推論 PC の場合、サーバーモードに変更する機能をつけて。RAM 消費を極限まで減らしたい」。 試験が起こした noesis.cli run が約 2.6GB 残っていた（12/03）。特権の操作（L2）なので強制の場所ごとに固定する。 対象: feature:remote, api:PUT /api/v1/settings/server-mode, file:helper/control-deck-hw-helper.py
+
+- `test_turn_on_then_off_sets_and_restores_everything`
+- `test_idle_minutes_keeps_a_shorter_user_value_and_respects_later_user_change`
+- `test_state_persists_across_restart_and_reconcile_reapplies`
+- `test_not_set_up_refuses_without_calling_helper`
+- `test_enable_is_refused_without_linger`
+- `test_failed_enable_is_rolled_back`
+- `test_isolated_instance_touches_nothing`
+- `test_status_has_warning_units_and_never_lists_ssh_tailscale`
+- `test_helper_command_is_fixed`
+- `test_api_requires_permission_and_audits`
+- `test_home_summary_host_has_server_mode_flag`
+- `test_helper_on_off_uses_only_allowlisted_units_and_restores_only_what_it_disabled`
+- `test_helper_refuses_unknown_operations`
+- `test_unit_tables_match_between_helper_and_backend`
+- `test_sudoers_allows_exactly_three_server_mode_commands`
+- `test_scan_finds_only_old_processes_in_workspaces_not_production`
+- `test_cleanup_kills_only_scanned_and_rechecks_before_signal`
+- `test_work_roots_exclude_production_checkout`
+- `test_selftest_reports_leftovers`
+- `test_cleanup_api_audited`
 
 ### backend/tests/test_session_lifetime.py
 
@@ -5489,6 +5679,26 @@
 
 - `test_all_users_policy_blocks_rest_and_websocket_until_enrollment`
 - `test_administrator_and_legacy_policies_are_role_scoped`
+
+### backend/tests/test_unified_search.py
+
+目的: 資料の串刺し検索エンジン（knowledge/unified_search・search_index・GET /api/v1/search）。 目的（根拠: 2026-12-02 利用者「資料の串刺し検索エンジンを強化」「揺らぎ・請求項・高速化」。評価は ~/ControlDeck-評価/2026-12-02-串刺し検索エンジンの評価.md）: - 番号の完全一致（表記ゆれ）が最上位に来ること。 - 守る資料（非公開の特許・規格・confidential）が手元の上位か範囲にあるとき Noesis へ問わないこと／公開だけなら問うこと。 - 種類の偏り（ニュースが件数で上を占める）を防ぐこと。 - 訳が予算内に返らないときは使わず、返った訳は覚えること。 - 古い入口（POST /knowledge/find）が同じ結果を返すこと。 - 表記ゆれ（長音・半角全角・ひらがな）・打ち間違い・請求項ごとの当たり（番号つき）・"句"・-除外。 - cloud（MCP）では守る資料・機密を返さないこと。
+
+- `test_number_variants_rank_first`
+- `test_folding_and_typos_and_claim_numbers`
+- `test_protected_docs_are_not_sent_to_noesis`
+- `test_cloud_consumer_never_gets_protected_or_confidential`
+- `test_types_are_balanced_against_news`
+- `test_slow_translation_is_skipped_then_remembered`
+- `test_translation_adds_english_terms`
+- `test_old_find_entrance_returns_the_engine_result`
+- `test_result_cache_is_dropped_when_data_changes`
+- `test_find_keeps_one_hop_relations` — find は上位の文書から書誌の関係（引用する）を 1 段だけ足す（元の search_documents の 1 hop と同じ）。
+- `test_conversation_notes_are_demoted_and_news_cues_help`
+- `test_index_is_updated_after_intake_write_not_at_search_time`
+- `test_slow_embedding_returns_words_first_then_remembers`
+- `test_clean_translation_keeps_english_around_japanese_names` — 訳に日本語の固有名詞が混ざっても英語の語だけ使う（2026-12-03 評価: 捨てると英語の資料への橋が無くなる）。日本語だけなら使わない。
+- `test_translated_terms_also_search_news` — 日本語の問いの英訳でニュースの索引も引く（日→英の橋）。訳が使えなければ引かない。
 
 ### backend/tests/test_validation.py
 
@@ -6210,6 +6420,13 @@
 - works without crypto and satisfies the backend contract
 - generates 1000 unique identifiers without crypto
 
+### frontend/e2e/commander-swarm.spec.ts
+
+目的: Nexarch のスウォーム（担い手の自動の増減・分割・fanout・受け渡し）の画面の E2E。API はモック。 目的（docs/PLAN-nexarch-team.md「スウォーム」）: エキスパートのチームの操作でスウォームを入にする → 雛形から起きた担い手・ ノードごとの空き枠・分割の親子・fanout の候補と採用・受け渡しの印が出る。普段（エキスパート切）は 1 行だけ。 320px と 1280px で横はみ出しが無いこと。実際の CLI は起こさない。
+
+- スウォーム ${label}px: 入にすると雛形から起きた担い手・親子・fanout・受け渡しが出る
+- スウォーム ${label}px エキスパート切: 普段は 1 行だけ
+
 ### frontend/e2e/commander-team.spec.ts
 
 目的: Nexarch の AI チーム（/commander?view=team）の E2E。API と端末の WebSocket はモック。 目的（docs/PLAN-nexarch-team.md T1）: チームを作る → メンバーに役割を付ける → タスクを作る → 担当へ送る → 報告を取り込む → 合格、の流れと、担当ファイルの重なりの警告・報告ありの印を確かめる。 T2a: 未検証の印・合格の確認ダイアログ・止まった／上限の印・通知の切り替えも確かめる。 T2b: チームの前提（brief）の編集・送る前のリセットの切り替え・確認のコマンドの入力と結果（✓／✗・出力）・ 「自動で直せず」（blocked）の印も確かめる。 T3a: ヘッドレスのメンバーを足す・実行中の表示（最後の行・経過・使用量）と止める・上限の方針（引き継ぐ／待つ）の切り替え・ 候補の順番の並べ替え・同時並列の設定・板の上の「同時に動いている数／上限」・作業場所と履歴（runs）の表示も確かめる。 T3b: 目標からチームを作る（チームリーダーの応答はモック）・役割の欄（自動の振り分け）・担い手の選び手（コンソールとモデルが別・ 考えるレベル）・引き継ぎ先を選ぶ（タスクのカードとコンソールのカード）・チームの既定（チームリーダー・保存先を一度だけ）。 利用者の決まり（2026-11-27）「不要な表示は隠し、必要ならエキスパートで開く」: 切（既定）と入の両方を撮る。 既存の T1〜T3a の流れはエキスパートを入にして通す（beforeEach）。タイトルに「エキスパート切」を含む試験だけ切のまま。 320px と 1280px で撮影し、横はみ出しが無いこと（モバイルは列が縦に並ぶ）を見る。
@@ -6236,6 +6453,7 @@
 - モバイル 320px: 一覧から 1 個ずつ開き、閉じる・削除も確認できる
 - ＋ コンソール: 未導入は選べない・アカウント・フォルダ・個数・表示名を選んで開ける（320px）
 - ＋ コンソール: 「新しい作業場所（自動の名前）」が既定で、名前を入れて開ける（${width}px）
+- アカウントの管理: 同じアカウントの印・伏せたメール・使っている先の知らせ・既定は一覧から外す（${label}px）
 - アカウントの管理: 一覧・作る・消す（確認ダイアログ）（320px）
 - PC 1280px: タイル 2 列で並べ、押すと大きく開く（ライト・ダークの撮影も）
 - ロック: 鍵は押すたび切り替わり、ロック中は閉じられない。一括はロック中を飛ばす（320px）
@@ -6371,6 +6589,16 @@
 目的: 図表 1 つ単位の読み直し（読み取りハーネス）: 軽量な原本の見比べの下の「図表の読み直し」から、 読み直す → 今の読みと並べて表示 → 採る／戻す。「崩れている」の印。 目的（利用者 2026-12-02「図が崩れていた場合個別に再変換できるようにして」「普段は目立たせず・390px でも押せる大きさ」）: - 普段は閉じた「図表の読み直し」だけ（エキスパートでなければ）。開くとこのページの表・グラフが並ぶ。 - 「読み直す」で Job が走り、終わると今の読みと新しい読みが並び、「この読みを採る」で採れる。 - 操作のボタンは 390px でも 44px 以上。横にはみ出さない。 応答は page.route で差し替える（検証用インスタンスには文書が無い）。写真は環境変数 BLOCK_PHOTO_DIR があれば撮る。 */
 
 - 文書: 図表を読み直して、今の読みと並べ、採る（${width}px）
+- 文書: 👁️（VLM）でページ全体と図表を読み、分類つきで今の読みと並べる／VLM に渡せない資料では押せない
+- 文書: VLM に渡せない資料では 👁️ を押せない
+
+### frontend/e2e/knowledge-delete.spec.ts
+
+目的: Knowledge › 資料: 資料を選んで消す・ごみ箱から戻す。 目的: 「選ぶ」か長押しで複数選択でき、「消す（n 件）」で確かめの小窓（件数・7 日間は戻せる）が出ること。消すと一覧から外れ、 ごみ箱（エキスパート）に入り、「戻す」で一覧へ戻ること。同じ公報のまとめの行は、消す写しを選べること（既定は全部）。 「この分類を全部選ぶ」で、ページに関係なく全部が選ばれること。詳細の「…」から 1 件を消せること。 390・320・1280px で横にはみ出さないこと。 評価: 一覧・消す・戻す・ごみ箱の API を状態つきの差し替えで確かめる（本物の削除は backend/tests/test_knowledge_trash.py）。 DELETE_PHOTO_DIR を渡すと、各画面の写真をそこへ撮る。 対象: feature:knowledge, api:POST /api/v1/knowledge/documents/delete, file:frontend/src/features/knowledge/library/DeleteDocs.tsx 根拠: 2026-12-02 利用者「資料について、一般の項目は全て削除して。各資料選択して削除できる機能をつけて」。 */
+
+- 資料を選んで消す・ごみ箱から戻す（${width}px）
+- 同じ公報のまとめの行は、消す写しを選べる・この分類を全部選ぶ・詳細の「…」から消す（390px）
+- 長押しで選択に入る（390px）
 
 ### frontend/e2e/knowledge-essence-cross.spec.ts
 
@@ -6413,6 +6641,12 @@
 - 文書: 構造が未取得なら、編集権限で『取り出して見比べる』の入口が出て、押すと見比べが現れる
 - 評価用: 本物の特許・規格の応答で見比べの画面を撮る
 
+### frontend/e2e/knowledge-research.spec.ts
+
+目的: 調査と根拠（Knowledge › 資料 › 調査）: 調査を入れる → 一覧に出る → 詳細で答え・主張ごとの根拠・根拠の資料 → 根拠の資料から「この資料を根拠にした調査」。 目的（利用者 2026-12-02「AI アシスタントなどでも調査した結果は、その根拠となる資料含めてデータベースに格納し、根拠資料として参照できるように」）: - 入れ方は本物の API（POST /knowledge/research。AI アシスタントの会話の終わり・MCP の research_save も同じ関数）。差し替えなし。 - 一覧の「調査」に問い・根拠の件数が出る。詳細は答え・主張と根拠（本文のどこに拠るか）・根拠の資料の一覧。 - 根拠の資料（Web ページの文書）を開くと、逆引きで調査へ戻れる。PC 幅と 390px で横にはみ出さない。 写真は環境変数 RESEARCH_PHOTO_DIR があれば撮る。 対象: feature:knowledge, file:frontend/src/features/knowledge/library/ResearchView.tsx */
+
+- 調査: 入れる → 一覧 → 答えと根拠 → 根拠から逆引き（${width}px）
+
 ### frontend/e2e/knowledge-search.spec.ts
 
 目的: Knowledge › 探す: 何も探していないときの入口・探している間・結果・0 件・エラーの見せ方。タブは「探す」と「資料」の 2 つ。 2026-12-02 の整理（利用者「さがす、知識の管理とか規格とか特許とかあるけど機能被ってるのあるんじゃないか。整理して」）: 4 タブ（探す・知識の横断・資料の管理・規格）→ 2 タブ。言葉で探す窓は「探す」だけで、知識（旧「知識の横断」）も同じ窓の種類の 1 つ。 規格の登録は「資料 → 規格」の ＋。古い URL（?tab=cross・?tab=standards・?tab=collections）は新しい場所へ移る。 同じ公報の 2 つの文書（公開のページと手元の PDF）は「資料」の一覧で 1 行（本物の API の確かめは backend の test_knowledge_library.py）。 知識の比べる台は knowledge-essence-cross.spec.ts、規格の登録は knowledge.spec.ts が本物の API で見ている。 目的: 何も探していないときに「何も無い画面」にならず、入口（例の問い・分野ごとの件数・新しく入った資料・最近の検索）が 出ること。例の問いを押すとその言葉で探すこと（番号は手元に実在する番号へ差し替わる）。種類のタブに当たった件数が出て、 結果に種類ごとの要点（特許: 番号・出願人・要約／規格: 発行元・番号・版・状態／ニュース）と、当たった所の抜粋の強調が出ること。 探している間・0 件・エラーがそれぞれ別の表示になること。検索のボタンが窓の中に収まり、周りと同じ高さであること （大きな丸いボタンにしない）。390・320・1280px、ライトとダークで横にはみ出さないこと。 評価: 資料の一覧（GET /knowledge/documents）と検索（POST /knowledge/find）の応答を約束の形で差し替えて画面を確かめる。 本物の検索を通す道は knowledge.spec.ts（規格を登録して番号で探す）が見ている。 評価用: KSEARCH_PHOTO_DIR を渡したとき、各状態の写真をそこへ撮る。 対象: feature:knowledge, api:POST /api/v1/knowledge/find, api:GET /api/v1/knowledge/documents, file:frontend/src/features/knowledge/search/SearchHome.tsx, file:frontend/src/api/searchApi.ts 根拠: 2026-12-02 利用者（iPhone の写真）「なんかレイアウトが杜撰。いい感じに見直して」「この状態だと、何も出てこないのが おかしいように見える」「丸がデカすぎ」。 */
@@ -6420,6 +6654,13 @@
 - Knowledge の探す: 入口 → 例の問いで探す → 種類ごとの結果（${width}px・${scheme}）
 - Knowledge の探す: 探している間・0 件・エラー・資料の無い端末・エキスパート
 - Knowledge の 2 タブ: 知識も同じ窓・古い URL の移り先・資料の一覧（${width}px・${scheme}）
+
+### frontend/e2e/knowledge-translate.spec.ts
+
+目的: 資料の詳細の「訳す」「要約する」（手元の LLM だけ。扱いは判定シート meta.policy を読むだけ）。API は page.route でモック（外へ通信しない）。 目的: ①英語の本文に 範囲の選択（全体・章・ページ・選んだ範囲）と「訳す」「要約する」が出る ②「訳す」で塊ごとに順に日本語が出て（ストリーム）、 出どころ（モデル・日時）が小さく出る ③「要約する」で日本語の要約と出どころ・作り直し ④判定シートが手元の LLM を許さない資料では、 訳・要約を使えず理由を出す（要求も出ない） ⑤守る資料（local_only・cloud_llm=no）も手元の LLM なら使え、要求はクラウドへ出ない道（同じ API）だけ。 根拠: 2026-12-02 利用者「英語文の翻訳とか要約とかはできないか」。扱いは判定シート（meta.policy の local_llm / cloud_llm）どおり。 撮影: test-results/knowledge-translate-{390,320,1280}[-dark].png（KNOWLEDGE_SHOTS_DIR があればそこにも写す）。 */
+
+- 資料の詳細: 守る資料も手元の LLM で訳せ・要約できる（${width}px・${scheme}）
+- 資料の詳細: 判定シートが手元の LLM を許さない資料では訳・要約を使えない（390px）
 
 ### frontend/e2e/knowledge.spec.ts
 
@@ -6570,13 +6811,14 @@
 - 状態の帯: ${w}x${h} ${scheme} は 1 行で細く、切れ・はみ出しが無い
 - 状態の帯: 要対応を押すと要対応のカードへ移る・チップの優先（LLM が最後まで残る）
 
-### frontend/e2e/news-digest-bubbles.spec.ts
+### frontend/e2e/news-digest-strip.spec.ts
 
-目的: ニュースの画面の「今朝のまとめ」「今週のまとめ」のバブル。API は page.route でモック（外へ通信しない）。 目的: ①どの幅でも 1 行に 2 つの小さなバブルが並ぶ（カルーセル・点は無い） ②タップで 1 つが横幅いっぱいに広がり、中身が開く ③開いた中身をタップすると小さく戻る。ただし出典のリンク・話題のボタン・出典の開閉では戻らない ④主な技術・製品の語（出典の記事の話題と一致）と見出し（チャンネル名）をタップすると、新着の一覧がその話題・チャンネルで絞り込まれる。 根拠: 2026-11-24 利用者「今週のまとめと今朝のまとめは、1 行に横並びで 2 つバブルみたいのを出してタップすると、左右横幅フルまで拡大して展開される。 記事の中をタップすると最小化される。気になったトピックスをタップして関連するトピックスに移動できるか」。 撮影: test-results/news-bubbles-{closed,open,topic}-{390,320,1280}[-dark].png（NEWS_SHOTS_DIR があればそこにも写す）。 */
+目的: ニュースの画面の上の「まとめ」の帯（英語の短い名前の札: Hotline＝今朝・Weekly＝今週）と、英語の見出しの「訳す」。API は page.route でモック（外へ通信しない）。 目的: ①閉じているときは 1 行の細い帯（高さ 46px 以下）に英語の名前の札だけ・古いまとめには日付が小さく・未読の点 ②札を押すとその場（帯の下）に中身が広がり、もう一度押す・閉じるで畳む。開くと未読の点が消える ③中身の話題・見出しを押すと新着が絞り込まれる（従来どおり） ④英語の見出しは、訳があれば日本語で出し原文は小さく。 無ければ「訳す」→日本語（手元の LLM の道の模擬）。日本語の文には訳すを出さない。 根拠: 2026-12-02 利用者「上に出ている今朝のまとめと今週のまとめは、もっと高さ方向を薄くして気にならないようにして。必要なときだけ開く感じにしたい。 各自英語で題名を短くつけて。Hotline とかそんなの」「英語文の翻訳とか要約とかはできないか」。 撮影: test-results/news-strip-{closed,open,translated}-{390,320,1280}[-dark].png（NEWS_SHOTS_DIR があればそこにも写す）。 */
 
-- ニュース: まとめのバブル（${width}px・${scheme}）
-- ニュース: まとめの話題・見出しをタップすると新着が絞り込まれる（${width}px）
-- ニュース: 動きを減らす設定ではバブルの開閉も開く（短い動き）
+- ニュース: まとめの帯は 1 行・英語の名前・押すと開く（${width}px・${scheme}）
+- ニュース: まとめの英語の見出しは訳があれば日本語で出し、無ければ「訳す」で訳せる（390px）
+- ニュース: 話題・見出しを押すと新着が絞り込まれる（まとめの帯から・390px）
+- ニュース: 動きを減らす設定でも札は開閉できる（390px）
 
 ### frontend/e2e/news-noesis.spec.ts
 
@@ -6586,6 +6828,7 @@
 - News（Noesis の窓）: 変化と食い違い（${width}px）
 - News（Noesis の窓）: 地図は点・線を間引かず、見え方を切り替えられる（${width}px）
 - News（Noesis の窓）: つないでいない・届かない・写しが遅れている（${width}px）
+- News（Noesis の窓）: 今週の流れの札の見出しを押すと、同じ話題の記事が開く（札・件数もその見出しのもの）
 - News（Noesis の窓）: 検索は出どころの札を出す・記事のカードから関係へ・古い Noesis の断り書き
 
 ### frontend/e2e/news-prep.spec.ts
@@ -6790,6 +7033,13 @@
 
 - runtime startup preferences can be selected and saved at ${width}px
 
+### frontend/e2e/server-mode.spec.ts
+
+目的: 目的: 設定 → 機能と拡張 →「サーバーモード」の見え方を守る。 補助が未設定なら案内（sudo ./deck.sh service を 1 回）が出てスイッチは押せない／準備済みでスイッチを押すと確かめの小窓が出て、 注意（端末・Chrome が閉じる・tmux/SSH から）が読める／確かめて進むと PUT {enabled:true} が出て、前後の空き RAM が残る／ 試験の残りのプロセスがあれば「片付ける」の確かめの小窓が出る／Home の RAM の札に「サーバーモード」の印が出る／ 320px と 1280px・ライトとダークで横にはみ出さない。 根拠: 利用者の依頼（2026-12-03）「推論 PC の場合、サーバーモードに変更する機能をつけて。RAM 消費を極限まで減らしたい」。 実機の systemd・デスクトップは触らない（API は page.route で差し替え）。撮影: E2E_SHOT_DIR（無ければ playwright の出力先）。
+
+- server mode: setup note, confirm with warning, switch, cleanup (${label}, ${scheme})
+- server mode: Home RAM tile shows the mark
+
 ### frontend/e2e/settings-android-sdk.spec.ts
 
 目的: 目的: 設定の機能と拡張に「Android SDK（コマンドライン）」の行があり、ライセンスへの同意にチェックを入れるまで「導入」を押せず、 押すと同意つきで install-jobs へ送られること（取得は利用者の「導入」のときだけ）。入っていれば入っている部品が出る。 機器のシートでは、Android の機器を渡す設定でホストの adb が動いていれば「ホストの adb が機器を使っています」と 「ホストの adb を止める」が出て、押すと POST が飛ぶ。Android の道具が無ければ「設定で入れる」リンクが出る。 390px・1280px とも横にはみ出さない。 根拠: 2026-11-27 利用者「Android とかにも対応してね」（M5・iOS・Android の開発を OpenCode で）。API は page.route で模擬する （Google から何も取得しない・adb を止めない）。
@@ -6805,6 +7055,12 @@
 - 機能と拡張: 箱の Python の Playwright の導入（${width}px）
 - 機能と拡張: 版の差分を見せてから更新する。版と sha256 はエキスパートだけ
 - 機能と拡張: 入っているものは無効化できる
+
+### frontend/e2e/settings-inference-nodes.spec.ts
+
+目的: Settings →「推論の機械」: 別の機械（Mac mini・ゲーム用 PC）の登録。普段は一覧と状態だけ、宛先・区分・枠はエキスパート。鍵は画面に出さない。 根拠: 2026-12-03 利用者「Mac mini とゲーム用 PC を足して実質 2 台の API サーバにする」。応答の無い宛先（この機械の空きポート）で登録し、外れた状態の表示・削除までを見る。 */
+
+- Settings: 推論の機械（${width}px・エキスパートの切と入）
 
 ### frontend/e2e/settings-keys-research.spec.ts
 
@@ -7152,10 +7408,11 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 541・試験 4435・目的の未記入 2（ラベル無しの従来の説明 166・対象を書いていない 382）
-- 対象が消えた試験（統廃合の候補）: 8 件
+- 試験ファイル 557・試験 4611・目的の未記入 2（ラベル無しの従来の説明 171・対象を書いていない 392）
+- 対象が消えた試験（統廃合の候補）: 9 件
 
   - `backend/tests/test_commander_teams.py`: `api:GET /commander/teams`（api の一覧に無い（消えた・改名した））
+  - `backend/tests/test_inference_nodes.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
   - `backend/tests/test_news_noesis_view.py`: `api:GET /news/noesis/status`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_news_noesis_view.py`: `api:GET /news/noesis/today`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_news_noesis_view.py`: `api:GET /news/noesis/watch`（api の一覧に無い（消えた・改名した））
@@ -7168,34 +7425,34 @@
 
 | 機能 | 宣言 | 推定 |
 |---|---|---|
-| `addons` | 25 | 13 |
+| `addons` | 25 | 14 |
 | `ai-resources` | 9 | 11 |
 | `alerts` | 2 | 10 |
 | `app-studio` | 4 | 1 |
 | `apps` | 8 | 5 |
 | `assistant` | 5 | 40 |
 | `auth-access` | 16 | 46 |
-| `diagnostics` | 3 | 12 |
+| `diagnostics` | 3 | 13 |
 | `features-registry` | 10 | 17 |
 | `files` | 2 | 5 |
 | `github` | 0 | 1 |
 | `hardware-tuning` | 1 | 6 |
-| `knowledge` | 4 | 46 |
+| `knowledge` | 8 | 49 |
 | `llm-gateway` | 3 | 6 |
 | `logs` | 2 | 0 |
 | `memory` | 0 | 0 |
-| `models` | 13 | 81 |
+| `models` | 13 | 84 |
 | `news` | 1 | 26 |
-| `nexarch` | 0 | 29 |
+| `nexarch` | 0 | 31 |
 | `opencode` | 3 | 28 |
 | `patents` | 0 | 10 |
 | `platform-core` | 1 | 1 |
 | `project-lab` | 5 | 15 |
-| `remote` | 1 | 3 |
+| `remote` | 2 | 3 |
 | `route-map` | 0 | 1 |
-| `self-update` | 4 | 88 |
-| `settings` | 2 | 12 |
-| `shell` | 3 | 0 |
+| `self-update` | 4 | 87 |
+| `settings` | 2 | 13 |
+| `shell` | 3 | 1 |
 | `skills` | 1 | 7 |
 | `speech` | 1 | 2 |
 | `system` | 4 | 11 |

@@ -20,7 +20,7 @@ import time
 from datetime import datetime
 from pathlib import Path
 
-from app.commander import consoles, status, team_roles, team_runner, team_watch, teams, workdir
+from app.commander import consoles, status, team_roles, team_runner, team_swarm, team_watch, teams, workdir
 from app.terminals.manager import manager
 
 logger = logging.getLogger(__name__)
@@ -81,7 +81,7 @@ def candidates(team: dict, current_key: str, exclude: set[str], rows: dict[str, 
 
 # ---------------------------------------------------------------- 同時並列の決まり
 
-def _local_running(team: dict, task: dict) -> int:
+def _local_running(team: dict, task: dict) -> int:  # noqa: D401
     """走っているローカルの担い手の数（全チーム。このタスクは除く）。保存が読めなければこのチームの分だけ。"""
     try:
         all_teams = teams._load()  # noqa: SLF001
@@ -105,9 +105,17 @@ def blocker(team: dict, task: dict, member: dict, *, check_overlap: bool, retry:
     others = [t for t in team.get("tasks", []) if t.get("status") == "doing" and t.get("id") != task.get("id")]
     if any(t.get("assignee") == key for t in others):
         return "担当は別のタスクの作業中です（担い手ごとに同時に 1 つ）"
-    if len(others) >= int(team.get("max_parallel") or 3):
-        return f"同時に走らせる上限（{int(team.get('max_parallel') or 3)}）に達しています"
-    if teams.member_is_local(member):
+    if len(others) >= team_swarm.parallel_cap(team):
+        return f"同時に走らせる上限（{team_swarm.parallel_cap(team)}）に達しています"
+    if team_swarm.enabled(team) and others:   # スウォーム: トークンの上限を超えたら増やさない（走っている 1 つは止めない）
+        why = team_swarm.budget_block(team, task)
+        if why:
+            return why
+    if team_swarm.enabled(team) and teams.member_is_local(member):
+        # ノードの空き枠（推論 PC の枠。今は 1 台）まで。ほかのチームの分も数える
+        if _local_running(team, task) >= team_swarm.local_limit():
+            return "ローカルの担い手の同時の数の上限です（ノードの空き枠・ほかのチームを含む）"
+    elif teams.member_is_local(member):
         # GPU は 1 枚なので、ローカルの担い手はチームをまたいで数える（2026-11-28 本番: 3 チームの調べものが
         # 1 枠の Strata に並び、1 本 17〜33 分かかった。docs/ISSUES.md「AI チームの調べものが遅い」）
         if _local_running(team, task) >= int(team.get("local_parallel") or 1):
@@ -376,6 +384,7 @@ def wait_reason(team_id: str, task_id: int) -> str:
 def dispatch_team(team_id: str, rows: dict[str, dict] | None = None) -> int:
     """待ち（todo）のタスクを、決まりの範囲で空いた担い手へ割り当てて走らせる。始めた数を返す。"""
     started = 0
+    team_swarm.advance(team_id)   # スウォーム: fanout の候補を作る・揃ったら採る（切なら何もしない）
     for _ in range(32):
         team = _fresh(team_id)
         if team is None:
@@ -391,6 +400,13 @@ def dispatch_team(team_id: str, rows: dict[str, dict] | None = None) -> int:
         live_rows = rows or {}
         chosen: tuple[dict, dict] | None = None
         for task in todo:
+            why_dep = team_swarm.dep_block(team, task)   # 依存の済んだ子だけを配る
+            if why_dep:
+                _wait_reasons[(team_id, task["id"])] = why_dep
+                continue
+            if team_swarm.needs_integration(task) and team_swarm.prepare_integration(team_id, task["id"]):
+                team = _fresh(team_id) or team            # 子がそろった親を統合の仕事として戻す
+                task = next((t for t in team["tasks"] if t["id"] == task["id"]), task)
             if task.get("role") and not task.get("assignee"):
                 mode, role_member = _role_pick(team_id, task["id"])
                 if mode == "wait":
@@ -503,6 +519,8 @@ def tick(now: float | None = None) -> list[dict]:  # noqa: ARG001
                 rows = {str(r["id"]): r for r in consoles.list_consoles()}
             for task_id in limited:
                 events += apply_limit_policy(team["id"], task_id, rows if rows is not None else {})
+            if team.get("swarm") or any(m.get("swarm") for m in team.get("members", [])):
+                team_swarm.reap(team["id"])
             if todo or limited:
                 dispatch_team(team["id"], rows)
     finally:

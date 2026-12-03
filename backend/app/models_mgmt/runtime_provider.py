@@ -133,10 +133,28 @@ def _loopback_http(base_url: str) -> bool:
         return False
 
 
+def _hand_http(base_url: str) -> bool:
+    """機密・ローカル専用の要求の宛先として通してよいか: loopback、または登録済みで手元の条件を満たすノード
+    （鍵あり・暗号化した通信・利用者が手元と明示。models_mgmt/nodes.py の判定 1 か所）。"""
+    from app.models_mgmt import nodes
+
+    node = nodes.node_for_url(base_url)
+    if node is not None:
+        # 登録のある宛先は loopback（SSH のトンネルなど）でも、登録の区分で見る（external は手元に数えない）
+        return nodes.is_hand(node)
+    return _loopback_http(base_url)
+
+
 def _is_external_destination(request: RuntimeChatRequest) -> bool:
-    """この要求が PC の外へ出うるか（cloud: ・loopback 以外の宛先）。解決できない宛先は外とみなす。"""
+    """この要求が PC の外へ出うるか（cloud: ・loopback 以外の宛先）。解決できない宛先は外とみなす。
+    手元のノード（自分の機械）は外へ数えない。"""
     if str(request.model or "").startswith("cloud:"):
         return True
+    from app.models_mgmt import nodes
+
+    node = nodes.node_for_url(request.base_url)
+    if node is not None:
+        return not nodes.is_hand(node)       # 登録のある宛先は区分で決める（手元は外へ数えない・external は外）
     try:
         host = (urlsplit(request.base_url).hostname or "").lower()
         return not (host == "localhost" or ipaddress.ip_address(host).is_loopback)
@@ -151,15 +169,15 @@ def check_destination(request: RuntimeChatRequest) -> None:
     （confidential_scope）の中なら ExternalResearchBlocked で止める。"""
     if request.confidential and str(request.model or "").startswith("cloud:"):
         raise RuntimeProviderError("発明の内容を含むため、外部のモデルへは送れません")
-    if request.confidential and not request.local_only and not _loopback_http(request.base_url):
+    if request.confidential and not request.local_only and not _hand_http(request.base_url):
         # 機密の要求は cloud: だけでなく、外部 URL の直叩きも止める（loopback のゲートウェイ・ローカルのランタイムだけ通す）
         raise RuntimeProviderError("発明の内容を含むため、この PC のモデル以外の接続先へは送れません")
     if request.local_only:
         # ゲートウェイは loopback だが、cloud: はそこから外部へ出る。ローカル専用の要求では通さない。
         if str(request.model or "").startswith("cloud:"):
             raise RuntimeProviderError("local-only transport cannot use an external model")
-        if not _loopback_http(request.base_url):
-            raise RuntimeProviderError("local-only transport requires a loopback endpoint")
+        if not _hand_http(request.base_url):
+            raise RuntimeProviderError("local-only transport requires a loopback endpoint or a hand node")
     if _is_external_destination(request):
         from app.security.offline import ensure_external_allowed
 
