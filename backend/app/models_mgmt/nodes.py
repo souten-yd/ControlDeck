@@ -607,7 +607,8 @@ def http_client(node: dict, base_url: str, *, timeout: Any = PROBE_TIMEOUT) -> h
             network_backend=_PinnedBackend(inner, fingerprint))
         return httpx.AsyncClient(transport=transport, timeout=timeout, follow_redirects=False, trust_env=False)
     if loopback:
-        return httpx.AsyncClient(timeout=timeout, trust_env=False, follow_redirects=False)
+        from app.http_tls import shared_ssl_context
+        return httpx.AsyncClient(verify=shared_ssl_context(), timeout=timeout, trust_env=False, follow_redirects=False)
     return egress.guarded_client(timeout=timeout, policy=egress.lan_policy(get_config().egress.lan_allowed_hosts))
 
 
