@@ -308,3 +308,21 @@ def test_translated_terms_also_search_news(monkeypatch):
     seen.clear()
     _run("雷保護", types=("news",), translate=False)
     assert seen == ["雷保護"]
+
+
+def test_named_title_beats_articles_across_types():
+    """題名が問いと同じ候補（名指しの物・製品名）は、記事の合算に負けず上へ出る。部分一致（長い問いに題名が入るだけ）は加点しない。
+    根拠: 2026-12-03 評価（段 2）物の MRR 0.14→0.90。題名の重み増し（部分一致）は特許・規格を悪くしたため、完全一致だけにした。"""
+    from app.knowledge import unified_search as U
+
+    thing = U.Cand(ref="noesis:t", type="thing", row={"title": "Waymo"})
+    article = U.Cand(ref="n:1", type="news", row={"title": "Waymo recalls vehicles"})
+    long_title = U.Cand(ref="n:2", type="news", row={"title": "Waymo"})
+    cands = {c.ref: c for c in (thing, article)}
+    U._title_signal(cands, "Waymo")                      # noqa: SLF001
+    assert U.NAME_BOOST > 0
+    assert thing.named and not article.named
+    other = {"x": long_title}
+    U._title_signal(other, "Waymo の最新ニュース")        # noqa: SLF001
+    assert not long_title.named and "title" in long_title.ranks     # 題名が問いの一部に入るだけ: 順位の信号は付くが名指しではない
+
