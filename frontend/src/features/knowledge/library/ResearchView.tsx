@@ -42,7 +42,7 @@ export function ResearchSection({ docRef, onOpen }: { docRef: string; onOpen: (r
     else if (e.url) window.open(e.url, "_blank", "noreferrer");
   };
   return (
-    <CitationProvider sources={data.evidence.map((e) => toCite(e))} onJumpList={(id) => flashListItem(document.querySelector<HTMLElement>("[data-cite-list]"), id)}>
+    <CitationProvider sources={data.evidence.map((e, i) => ({ ...toCite(e), n: i + 1 }))} onJumpList={(id) => flashListItem(document.querySelector<HTMLElement>("[data-cite-list]"), id)}>
     <div className="space-y-4" data-testid="research-detail">
       <section className={card}>
         <h3 className={heading}>答え</h3>
@@ -111,11 +111,13 @@ export function ResearchSection({ docRef, onOpen }: { docRef: string; onOpen: (r
 
 /** 主張の文。数値には、その主張の根拠（原文の抜き書きと位置つき）の印を付ける。根拠が確かめられない判定（根拠なし・確認できない）なら「?」。 */
 function ClaimText({ claim, byId }: { claim: ResearchClaim; byId: Map<string, ResearchEvidence> }) {
-  const weak = claim.verdict?.label === "not_found" || claim.verdict?.label === "unverifiable";
+  const label = claim.verdict?.label;
+  const weak = label === "not_found" || label === "unverifiable";
+  const unchecked = label === "not_checked";   // 結び付きはあるが、まだ確かめていない: 「未検証」の印（根拠なしの ? とは別）
   const sources = weak ? [] : claim.evidence.flatMap((l) => { const e = byId.get(l.id); return e ? [toCite(e, l.quote, l.at >= 0 ? l.at : undefined)] : []; });
   return (
-    <CitationProvider sources={sources}>
-      <CitedText text={claim.text} fallbackIds={sources.map((s) => s.id)} />
+    <CitationProvider sources={sources} numeric={false}>
+      <CitedText text={claim.text} fallbackIds={sources.map((s) => s.id)} unchecked={unchecked} />
     </CitationProvider>
   );
 }

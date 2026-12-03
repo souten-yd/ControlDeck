@@ -22,16 +22,23 @@ export interface CiteSource {
   protectedDoc?: boolean;
   /** 抜き書きの、資料本文の中の位置（調査の claims の at） */
   at?: number;
+  /** 出典の一覧の中の位置（1 始まり）。DeepResearch の本文の [1]・[1, 3] はこの位置で引く。 */
+  n?: number;
 }
 
 export type Seg =
   | { t: "text"; s: string }
   | { t: "cite"; ids: string[]; near: string[]; raw: string }
-  | { t: "nocite"; num: string };
+  | { t: "nocite"; num: string; unchecked?: boolean; ids?: string[] };
 
 const ID = "R[0-9A-Za-z]{1,6}";
 /** [R12]・[R1, R3]・[R1、R3]・［R1］。2 つ目以降の R は省ける（[R1, 3]）。 */
-const CITE_SRC = `[\\[［]\\s*(${ID}(?:\\s*[,、，・]\\s*(?:${ID}|\\d{1,3}))*)\\s*[\\]］]`;
+const CITE_SRC = citeSrc(false);
+/** numeric=true は DeepResearch の [1]・[1, 3]（数字だけ）も印にする。出典の一覧がある本文でだけ使う。 */
+function citeSrc(numeric: boolean): string {
+  const num = numeric ? `|\\d{1,3}(?:\\s*[,、，・]\\s*\\d{1,3})*` : "";
+  return `[\\[［]\\s*(${ID}(?:\\s*[,、，・]\\s*(?:${ID}|\\d{1,3}))*${num})\\s*[\\]］]`;
+}
 export const CITE_RE = new RegExp(CITE_SRC, "g");
 
 /** 数＋単位。年・月・日・個などは数えない（数値の主張でないことが多い）。長い単位を先に。 */
@@ -49,26 +56,29 @@ export function numberMatches(text: string): { index: number; text: string }[] {
 }
 
 /** 印の中身を番号の並びにする。"R1, 3" → ["R1","R3"]。 */
-export function parseCitationIds(inner: string): string[] {
-  const ids = inner.split(/[,、，・]/).map((p) => p.trim()).filter(Boolean).map((p) => (/^\d/.test(p) ? `R${p}` : p.toUpperCase()));
+export function parseCitationIds(inner: string, numeric = false): string[] {
+  const parts = inner.split(/[,、，・]/).map((p) => p.trim()).filter(Boolean);
+  // 数字で始まる印（[1, 3]）は一覧の番号のまま。R で始まる印の後ろの数字（[R1, 3]）は R を補う
+  const bare = numeric && /^\d/.test(parts[0] ?? "");
+  const ids = parts.map((p) => (/^\d/.test(p) && !bare ? `R${p}` : p.toUpperCase()));
   return [...new Set(ids)];
 }
 
 /** 本文中の印の一覧（位置つき）。 */
-export function citationMatches(text: string): { index: number; end: number; raw: string; ids: string[] }[] {
+export function citationMatches(text: string, numeric = false): { index: number; end: number; raw: string; ids: string[] }[] {
   const out: { index: number; end: number; raw: string; ids: string[] }[] = [];
-  for (const m of text.matchAll(new RegExp(CITE_SRC, "g"))) {
+  for (const m of text.matchAll(new RegExp(citeSrc(numeric), "g"))) {
     const index = m.index ?? 0;
-    out.push({ index, end: index + m[0].length, raw: m[0], ids: parseCitationIds(m[1]) });
+    out.push({ index, end: index + m[0].length, raw: m[0], ids: parseCitationIds(m[1], numeric) });
   }
   return out;
 }
 
 /** 文の切れ目（終わりの位置の並び）。句点・？！・改行・「. 」のあとに続く印は、前の文に付ける（「…です。[R1]」）。 */
-export function sentenceEnds(text: string): number[] {
+export function sentenceEnds(text: string, numeric = false): number[] {
   const ends: number[] = [];
   const stop = /[。．！？!?]|\n|(?<!\d)\.(?=\s|$)/g;
-  const tail = new RegExp(`^(?:\\s*${CITE_SRC})+`);
+  const tail = new RegExp(`^(?:\\s*${citeSrc(numeric)})+`);
   let from = 0;
   for (const m of text.matchAll(stop)) {
     const at = (m.index ?? 0) + m[0].length;
@@ -90,13 +100,17 @@ export interface AnnotateOptions {
   fallbackIds?: string[];
   /** この本文の外（同じ文の別の部分）に出典の印がある数値の位置か。 */
   numberCited?: (index: number) => boolean;
+  /** [1]・[1, 3] の数字だけの印も読む */
+  numeric?: boolean;
+  /** 根拠はあるが、まだ確かめていない（not_checked）主張の本文。数値には ? でなく「未検証」の印を出す。 */
+  unchecked?: boolean;
 }
 
 /** 本文（1 つのひとまとまり）を、文字・出典の印・根拠なしの印に分ける。 */
 export function annotate(text: string, opt: AnnotateOptions): Seg[] {
-  const cites = citationMatches(text);
+  const cites = citationMatches(text, opt.numeric);
   const nums = opt.numbers ? numberMatches(text) : [];
-  const ends = sentenceEnds(text);
+  const ends = sentenceEnds(text, opt.numeric);
   const events: { at: number; end: number; kind: "cite" | "num"; ids?: string[]; raw: string }[] = [];
   for (const c of cites) events.push({ at: c.index, end: c.end, kind: "cite", ids: c.ids, raw: c.raw });
   const sentenceOf = (pos: number) => { const i = ends.findIndex((e) => pos < e); return i < 0 ? ends.length - 1 : i; };
@@ -107,24 +121,32 @@ export function annotate(text: string, opt: AnnotateOptions): Seg[] {
   events.sort((a, b) => a.at - b.at);
   const out: Seg[] = [];
   let pos = 0;
-  const push = (s: string) => { if (s) out.push({ t: "text", s }); };
+  let tight = false;   // 印の直後: 句読点の前の隙間は詰める
+  const push = (s: string) => {
+    if (tight) s = s.replace(/^\s+(?=[。、．，.,;:!?！？）)」』】])/, "");
+    tight = false;
+    if (s) out.push({ t: "text", s });
+  };
   for (const ev of events) {
     if (ev.at < pos) continue;
     if (ev.kind === "cite") {
       const ids = (ev.ids ?? []).filter(opt.known);
       if (ids.length === 0) continue;               // 引けない印は文字のまま
-      push(text.slice(pos, ev.at));
+      push(text.slice(pos, ev.at).replace(/(?<=[\u3000-\u9fff）」』】])[ \t]+$/, ""));
       const si = sentenceOf(ev.at);
       const start = si === 0 ? 0 : ends[si - 1];
       const near = numberMatches(text.slice(start, ev.at)).map((n) => n.text);
       out.push({ t: "cite", ids, near, raw: ev.raw });
       pos = ev.end;
+      tight = true;
     } else {
       push(text.slice(pos, ev.end));
       pos = ev.end;
       const ids = (opt.fallbackIds ?? []).filter(opt.known);
-      if (ids.length) out.push({ t: "cite", ids, near: [ev.raw], raw: "" });
+      if (opt.unchecked) out.push({ t: "nocite", num: ev.raw, unchecked: true, ids });
+      else if (ids.length) out.push({ t: "cite", ids, near: [ev.raw], raw: "" });
       else out.push({ t: "nocite", num: ev.raw });
+      tight = true;
     }
   }
   push(text.slice(pos));
@@ -172,9 +194,9 @@ export function textFragmentUrl(src: CiteSource, near: string[]): string | null 
 }
 
 /** 数値の入った 1 つのまとまり（段落・見出し・表の行）で、出典の印が付いた文の範囲。本文を分けた部品（太字など）をまたいで判定する。 */
-export function citedRanges(joined: string, known: (id: string) => boolean): [number, number][] {
-  const ends = sentenceEnds(joined);
-  const cites = citationMatches(joined).filter((c) => c.ids.some(known));
+export function citedRanges(joined: string, known: (id: string) => boolean, numeric = false): [number, number][] {
+  const ends = sentenceEnds(joined, numeric);
+  const cites = citationMatches(joined, numeric).filter((c) => c.ids.some(known));
   const out: [number, number][] = [];
   let start = 0;
   for (const e of ends) {

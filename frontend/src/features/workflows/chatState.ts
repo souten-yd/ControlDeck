@@ -41,11 +41,11 @@ export interface SourceItem { reference_id?: string; title: string; url: string;
 
 /** 参照文献 → 出典の印の小窓の出典（本文の [R12] から引く）。 */
 export function sourcesToCite(sources: SourceItem[] | undefined): CiteSource[] {
-  return (sources ?? []).filter((s) => s.reference_id).map((s): CiteSource => {
+  return (sources ?? []).map((s, i) => ({ s, n: i + 1 })).filter(({ s }) => s.reference_id).map(({ s, n }): CiteSource => {
     const url = s.url || "";
     const kind: CiteSource["kind"] = s.kind === "paper" ? "paper" : /patents\.google|j-platpat|patentscope|freepatents/i.test(url) ? "patent"
       : /standard|iso\.org|jisc\.go\.jp|iec\.ch/i.test(url) ? "standard" : s.kind === "news" ? "news" : url ? "web" : "doc";
-    return { id: s.reference_id!, title: s.title, kind, url: url || undefined, excerpt: s.excerpt || s.excerpt_preview || s.snippet || undefined };
+    return { id: s.reference_id!, n, title: s.title, kind, url: url || undefined, excerpt: s.excerpt || s.excerpt_preview || s.snippet || undefined };
   });
 }
 export interface Quality { score: number; label: string; breakdown: Record<string, number>; errors: string[]; warnings: string[] }

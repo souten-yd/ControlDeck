@@ -134,7 +134,7 @@ const components = {
   "cite-mark": (props: Record<string, unknown>) => (
     <CiteMark ids={String(props["data-ids"] ?? "").split(",").filter(Boolean)} near={String(props["data-near"] ?? "").split("|").filter(Boolean)} />
   ),
-  "nocite-mark": (props: Record<string, unknown>) => <NoCiteMark num={String(props["data-num"] ?? "")} />,
+  "nocite-mark": (props: Record<string, unknown>) => <NoCiteMark num={String(props["data-num"] ?? "")} unchecked={Boolean(props["data-unchecked"])} ids={String(props["data-ids"] ?? "").split(",").filter(Boolean)} />,
 
   h1: ({ children }) => <h3 className="mb-1 mt-3 text-base font-bold first:mt-0">{children}</h3>,
   h2: ({ children }) => <h3 className="mb-1 mt-3 text-[15px] font-bold first:mt-0">{children}</h3>,
@@ -177,7 +177,7 @@ const BASE_PLUGINS = [remarkGfm, [remarkMath, { singleDollarTextMath: true }]] a
 
 function MarkdownMessage({ text }: { text: string }) {
   const cite = useCitations();
-  const plugins = useMemo(() => (cite ? [...BASE_PLUGINS, remarkCitations({ known: cite.has, numbers: cite.numbers })] : BASE_PLUGINS), [cite]);
+  const plugins = useMemo(() => (cite ? [...BASE_PLUGINS, remarkCitations({ known: cite.has, numbers: cite.numbers, numeric: cite.numeric })] : BASE_PLUGINS), [cite]);
   return (
     <div className="min-w-0 break-words text-sm [overflow-wrap:anywhere] [&_.katex-display]:my-2 [&_.katex-display]:overflow-x-auto [&_.katex-display]:overflow-y-hidden [&_.katex-display]:py-1">
       <ReactMarkdown
