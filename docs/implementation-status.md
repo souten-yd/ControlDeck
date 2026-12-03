@@ -11,6 +11,12 @@
 - 空き枠: `GET /inference-nodes/capacity` と `capacity.snapshot` の `nodes`。形は {node_id・trust・kind・models・slots_total・slots_busy・latency_ms・healthy}（スウォームの班の PR が origin に見当たらなかったので同じ形で作成。先に入った側に合わせて直す）。
 - ルートマップ: llm-node-gateway・llm-node-egress・llm-node-registry。試験 `backend/tests/test_inference_nodes.py`（模擬サーバ 17 件）、E2E `frontend/e2e/settings-inference-nodes.spec.ts`。
 - 未検証: 実機のノード（Mac・ゲーム用 PC の代理 feat/steamos-node とは `/status` の形を合わせただけ）。スウォーム・代理の docs が先に出たら合わせる。この機械へ向かう要求の他ノードへの退避、MCP・Noesis の仕事の intent の付与は次の段。
+## 2026-12-03 Nexarch のスウォーム（担い手の自動の増減・分割・fanout・受け渡し）
+
+- 利用者「swarm 機能をつけて。今後は司令塔を分離し、Mac mini M5 とゲーム用の PC を増強する」。チームの設定 `swarm`（既定は切）。`backend/app/commander/team_swarm.py`・設計は `docs/PLAN-nexarch-team.md`「スウォーム」。
+- 空き枠の部品は `models_mgmt/capacity.py` の `node_slots`・`free_by_node`（ノードごと。今は推論 PC 1 台。Mac などは `extra` で足す）。
+- 担い手の道具 `control_deck.team_split_task`・`control_deck.team_handoff`（ルートマップ nx-team-swarm-tools）。仕事の `fanout`（1〜4）・`depends_on`。
+- 試験: `backend/tests/test_commander_team_swarm.py`、E2E `frontend/e2e/commander-swarm.spec.ts`。実 CLI・本番のチームでの実測は未。
 
 ## 2026-12-02 資料を選んで消す（ごみ箱 7 日）
 

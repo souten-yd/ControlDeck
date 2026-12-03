@@ -247,3 +247,30 @@ ControlDeck の開発を本番の AI チームから回して、詰まった所�
 - **CT1**（☑ 2026-11-29・v0.205）: 依頼書の下書き・確認して始める・結び付け・道具 4 つ・会話のカード（既定はたたんだ 1 行の札）・「＋」の Nexarch のトグル・チームの画面から会話へ。
 - **CT2**（☑ 2026-11-29・v0.207）: チームの通知を押すと、依頼した会話（会話から頼んだチーム）かチームの画面のそのチームを開く。会話を開いている間の新しい質問・終わりは、知らせて札を開く。
 - **CT3**（次）: 会話の無い依頼（チームの画面の一文）から会話を始める。会話の中に出来事の行（「チームが質問しました」）を残す。
+
+## 2026-12-03 スウォーム（担い手の自動の増減・分割・fanout・受け渡し）
+
+利用者（2026-12-03）「swarm 機能をつけて。今は controldeck の載っている推論 PC しか使っていないが、今後は司令塔を分離し、Mac mini M5 とゲーム用の PC を増強する。チャットは Mac で処理し、実質 2 台の API サーバとなる」。チームの設定 `swarm`（既定は切。切なら今までと同じ）。実装は `backend/app/commander/team_swarm.py`。
+
+| 項目 | 設定・形 | 中身 |
+|---|---|---|
+| 設定 | `swarm`・`swarm_max`（既定 6・1〜8）・`swarm_day_tokens`（既定 300 万）・`swarm_task_tokens`（既定 60 万） | 画面のチームの操作（エキスパート）で切り替える |
+| 増減 | 雛形 = 役割（primary・secondary の chain = CLI・モデル・アカウントの候補） | 待ちが増えると配り手が chain の「枠のある」担い手を起こす（`team_roles.pick_for_task`）。役割の数の上限は swarm_max まで広がる。空いた担い手は見回り（60 秒）で畳む（`reap`）。起きた担い手には `swarm: true` の印 |
+| 枠 | ローカル LLM = ノードの空き枠・定額 = 1 アカウント 3 つまで・5 時間の上限で止まったものは使わない・閉じたチームは外のモデルを起こさない | 枠の数えは 1 つの部品（下） |
+| 分割 | 担い手の道具 `team_split_task`（`control_deck.team_split_task`） | 子の仕事（親子・depends_on・担当ファイル）を板へ出す。配り手は依存の済んだ子だけを配り、子がそろうと親を「統合」の仕事として元の担い手へ戻す（子のブランチを親の worktree へ取り込む）。深さ 2・1 回 8 個・同じ仕事 2 回・元の仕事から 24 個まで |
+| fanout | 仕事の `fanout`（1〜4・既定 1） | N 人が別々の worktree で解き、試験（team_checks）が合格のものから、複数残ればレビュー役が `採用: #番号` と判定して 1 つを採る（判定が無ければ試験の結果と変更の小ささ）。残りは `dropped`（理由を記録）・リーダーが元の run_id で読んでも採った仕事へ付け替わる |
+| 受け渡し | 担い手の道具 `team_handoff`（`control_deck.team_handoff`） | 次の役割へ成果と引き継ぎの本文を渡す（新しい仕事。読むだけの役割は前の担い手の worktree を読む）。リーダーには時系列で知らせるだけ。連なり 6 回・同じ役割へは 2 回まで（往復の止め） |
+| 守り | トークンの上限（1 日・1 仕事）・担当ファイルの重なりの守りはそのまま | 上限を超えたら増やさない（走っている仕事は止めない）。分割・fanout・受け渡しも断る |
+| 再開 | 状態は teams.json の仕事（parent_id・depends_on・split・fanout_state・handoff_chain）とチーム（swarm_state）に持つ | 再起動の後も、依存の待ち・統合・fanout の採用が続きから進む |
+
+### 空き枠の部品の形（複数の機械の構成へ向けて）
+
+`backend/app/models_mgmt/capacity.py` の `node_slots(extra=None)` と `free_by_node(extra=None, in_use=None)`（同期）。ノードごとに
+`{node_id, trust（local / home_lan / external）, kind（linux / mac）, models[], slots_total, slots_busy, latency_ms, healthy}`（`free_by_node` は `free` を足す）。
+今は推論 PC 1 台（`node_id="local"`・`trust="local"`）だけを返す。枠の数え方は `parallel_slots.slots_of`（伸びないランタイムは 1）と
+`swap_scheduler` の使用中の数を使い回す。Mac・ゲーム用 PC は同じ形の辞書を `extra` に渡して足す（`slots_total` が入っていればそのまま使う。
+別の班の「複数の機械の構成」の設計案 `~/ControlDeck-評価/2026-12-03-複数の機械の構成の設計案.md` の形に合わせてある）。
+スウォームは `team_swarm.nodes()` → `local_limit()`・`endpoint_room()` で読む。ノードを足したときに必要なのは、担い手の endpoint をどのノードの枠に数えるか
+（今は `member_is_local` のものを local に数える）の対応だけ。
+
+状態: 実装と試験（`backend/tests/test_commander_team_swarm.py`）あり。本番のチーム・実 CLI での実測は未（模擬の試験のみ）。

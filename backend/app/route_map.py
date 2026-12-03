@@ -134,6 +134,7 @@ NODES: tuple[Node, ...] = (
     Node("sly", "Sly-Radiance"),
     Node("ollama", "Ollama"),
     Node("inference_nodes", "推論ノード（登録した別の機械。Mac mini・ゲーム用 PC など。OpenAI 互換の /v1。home_lan は手元・external は外と同じ扱い）"),
+    Node("steam_node", "ノードの代理（SteamOS のゲーム用 PC。node-agent/。ゲーム中は busy を返し、推論を中断して GPU を空ける）"),
     Node("openrouter", "外部 LLM（OpenRouter ほか）"),
     Node("assistant", "AI アシスタント（チャット）"),
     Node("workflows", "Workflow エンジン・Project Lab"),
@@ -199,9 +200,9 @@ ROUTES: tuple[Route, ...] = (
     Route("ui-api-knowledge", "frontend", "knowledge", "api", "ナレッジ・特許・規格・メモリの検索と管理", ("auth", "confidential"),
           _o("knowledge/router.py", "knowledge/intake.py", "knowledge/policy_sheet.py", "knowledge/docview.py", "knowledge/docextract.py", "knowledge/patent_meta.py",
              "knowledge/reader/core.py", "knowledge/reader/graph.py", "knowledge/reader/digitize.py", "knowledge/reader/tables.py", "knowledge/reader/profiles.py",
-             "knowledge/reader/register.py", "knowledge/reader/refresh.py", "knowledge/trash.py", "knowledge/reader/blocks.py", "knowledge/reader/paper.py", "knowledge/reader/book.py",
+             "knowledge/reader/register.py", "knowledge/reader/refresh.py", "knowledge/trash.py", "knowledge/reader/blocks.py", "knowledge/reader/paper.py", "knowledge/reader/book.py", "knowledge/reader/classify.py", "knowledge/reader/vlm_full.py",
              "patents/router.py", "memory/router.py"), "ui",
-          "文書ごとに機密区分（confidential 既定）。外部 LLM 向けの横断検索は confidential を返さない。守るデータ（規格・patents の非公開）は会話に結び付けた例外でもクラウドへ返さず、守るコレクションを使う LLM はローカルだけ・書き出しは断る（knowledge/protection.py）。資料を選んで消す（DELETE /knowledge/documents/{ref}・POST /knowledge/documents/delete|restore・GET /knowledge/trash・knowledge の編集権限・守る資料も同じ・監査は件数と ref だけ）は knowledge/trash.py の 1 本: 消した文書は分野ごとの隠しコレクション __trash_<分野>__（kind=trash。list_collections が返さないので一覧・検索・AI の文脈から外れ、noesis_migrate.candidates も除くので Noesis へは次の同期で取り下げの列に入り、串刺し検索の欄の索引 search_index からも外れる）へ 7 日間移し、毎日の掃除（news_loop → trash.tick）が本当に消す（断片・埋め込み・索引・リンク・使う文書の無くなった原本と図の blob）。資料の扱いの判定は knowledge/policy_sheet.py の判定シート 1 部品（決まりの表→Decision。2026-12-02 利用者。新しい種類・入口・道具は表に行を足す）。知識の DB への書き込みは knowledge/intake.py の入口 1 本（規格のライセンス判定・区分・AI 利用・守る資料かの方針は intake の中だけで決め、文書の meta.policy に付ける。後の段と protection.py は方針を読むだけ。規格の登録は knowledge/standards.py → intake。会話の添付・ノード・特許文献・ニュース・公開データ・一括・作り直しも種類（kind）を名乗って intake を通る）。PDF の読みは knowledge/pdf_ingest.py の 1 系統（チャット添付・Web 調査も同じ）（ページ数では拒まない。塊＝既定 50 ページずつ順に読み、塊ごとに進みを Job に出し、途中結果をディスクへ置いて止まっても済んだ塊から再開する。時間・ページ数は注意を出すだけ）。表の抽出が崩れたもの（1 セルに行が詰まる・列数のばらつき・大半が空・数値の列の崩れ・行頭の表の見出しだけ・スキャンだけのページ。図・グラフの誤検出は除く）は knowledge/pdf_tables.py が画像（200dpi）にして VLM（ゲートウェイの vision.analyze・ローカルだけ・pdf_ingest.vlm_ask の 1 口）で読み直し、元の抽出を残したまま block.vlm に別に持つ（セルがページの文字に出なければ未確認の印）。元の抽出と語がほぼ同じなら元を残し、見出し行の抜け・列数のばらつきは警告を付ける。AI 利用が allowed でない文書（守る資料・購入した規格・local_only）の画像は VLM に一切渡さない（pdf_tables.vlm_permitted / vlm_permitted_doc が intake の方針だけを読む。例外は入口が許可と判定した米国政府の公開文書の規格だけ＝protection.is_public_us_gov_standard）。既に取り込まれた PDF は Job knowledge.table_refine（knowledge/table_refine.py・POST/GET /knowledge/tables/refine・settings.manage・冪等・サーバーの中だけで GPU の割り当てが通る）で読み直す。読み取りは共通の「読み取りハーネス」knowledge/reader/ の 1 本（2026-12-02）: 段（原本→文字層／OCR→配置→表→グラフ→図の説明→断片→profile→要約→索引）は同じ形（版・モデル・時間・警告）で文書の meta.reader に残り（reader/core.py の STAGE_VERSIONS）、段の版が上がった文書だけを Job knowledge.reader_refresh（reader/refresh.py・POST/GET /knowledge/reader/refresh・段を指定でき・table_refine はその薄い呼び出し・冪等）が読み直す。種類ごとに違うのは profile（reader/profiles.py の 1 つの表: patent・standard・paper・book・general。項目の取り出し・断片の分け方・要約の指示だけで、扱いの判定は持たない）。表とグラフは方法を複数登録し（reader/core.py の register。表: 配置の取り出し・文字の座標の格子・VLM／グラフ: ベクターの描画命令・画素の追跡・VLM の折れ点）、正解が無くても測れる点数で選ぶ（届いたらそこで止める・VLM は他が届かないときだけ・印の付いた方法は選ばない・題材ごとの成績を data/knowledge/reader-methods.json に貯めて次の試す順にする）。グラフ（reader/graph.py・digitize.py）は文字層の「FIGURE N.」の行と配置の両方で見つけ、VLM は軸・単位・線形か対数か・曲線の名前と色だけを返し（値の点は推し量らせない）、点は目盛りの数字の文字の座標から最小二乗で較正（対数は log）して、ベクターのパスか画素の追跡で数値化する（block.vlm_graph・検索の断片は曲線ごとに点を間引いた表・source=vlm_graph）。VLM に渡せない文書も数値化は手元の CPU だけで続く。図表 1 つ単位の読み直し（reader/blocks.py・POST /knowledge/documents/{ref}/blocks/{id}/reextract・adopt・revert・flag・GET versions・preview・knowledge の編集権限・版は block.versions・採るまで表示と断片は変わらない・その図表の断片だけを入れ替える）。論文（paper）と本（book・EPUB は標準ライブラリだけ）は資料集の種類で入口 reader/register.py が intake の方針へ渡す 1 か所（論文はライセンスが分かれば公開・分からなければ local_only・本は既定で機密・手元の LLM だけ＝intake.KIND_AI_USE_DEFAULT）。文書の構造（文章・表・図・座標）の取り出し・図の WebP 化・軽い部品からの再構成（元のページと並べて見比べる）は knowledge/docextract.py・docview.py（ローカルの CPU だけで外へ出ない・PDF の取り込み intake の後段・ページの画像は保存せず原本から都度描く・表と図の説明は検索の断片になる）。特許の検討項目（会社・氏名・題名・課題・解決手段・効果・請求項の独立／従属・CPC の大分類・要約）は knowledge/patent_meta.py が取り込みの後段で documents.meta へ付ける（公報ページの構造は page・課題などはローカル LLM が llm と出どころを残す・Job knowledge.patent_fields で既存の特許へも後から・冪等）"),
+          "文書ごとに機密区分（confidential 既定）。外部 LLM 向けの横断検索は confidential を返さない。守るデータ（規格・patents の非公開）は会話に結び付けた例外でもクラウドへ返さず、守るコレクションを使う LLM はローカルだけ・書き出しは断る（knowledge/protection.py）。資料を選んで消す（DELETE /knowledge/documents/{ref}・POST /knowledge/documents/delete|restore・GET /knowledge/trash・knowledge の編集権限・守る資料も同じ・監査は件数と ref だけ）は knowledge/trash.py の 1 本: 消した文書は分野ごとの隠しコレクション __trash_<分野>__（kind=trash。list_collections が返さないので一覧・検索・AI の文脈から外れ、noesis_migrate.candidates も除くので Noesis へは次の同期で取り下げの列に入り、串刺し検索の欄の索引 search_index からも外れる）へ 7 日間移し、毎日の掃除（news_loop → trash.tick）が本当に消す（断片・埋め込み・索引・リンク・使う文書の無くなった原本と図の blob）。資料の扱いの判定は knowledge/policy_sheet.py の判定シート 1 部品（決まりの表→Decision。2026-12-02 利用者。新しい種類・入口・道具は表に行を足す）。知識の DB への書き込みは knowledge/intake.py の入口 1 本（規格のライセンス判定・区分・AI 利用・守る資料かの方針は intake の中だけで決め、文書の meta.policy に付ける。後の段と protection.py は方針を読むだけ。規格の登録は knowledge/standards.py → intake。会話の添付・ノード・特許文献・ニュース・公開データ・一括・作り直しも種類（kind）を名乗って intake を通る）。PDF の読みは knowledge/pdf_ingest.py の 1 系統（チャット添付・Web 調査も同じ）（ページ数では拒まない。塊＝既定 50 ページずつ順に読み、塊ごとに進みを Job に出し、途中結果をディスクへ置いて止まっても済んだ塊から再開する。時間・ページ数は注意を出すだけ）。表の抽出が崩れたもの（1 セルに行が詰まる・列数のばらつき・大半が空・数値の列の崩れ・行頭の表の見出しだけ・スキャンだけのページ。図・グラフの誤検出は除く）は knowledge/pdf_tables.py が画像（200dpi）にして VLM（ゲートウェイの vision.analyze・ローカルだけ・pdf_ingest.vlm_ask の 1 口）で読み直し、元の抽出を残したまま block.vlm に別に持つ（セルがページの文字に出なければ未確認の印）。元の抽出と語がほぼ同じなら元を残し、見出し行の抜け・列数のばらつきは警告を付ける。AI 利用が allowed でない文書（守る資料・購入した規格・local_only）の画像は VLM に一切渡さない（pdf_tables.vlm_permitted / vlm_permitted_doc が intake の方針だけを読む。例外は入口が許可と判定した米国政府の公開文書の規格だけ＝protection.is_public_us_gov_standard）。既に取り込まれた PDF は Job knowledge.table_refine（knowledge/table_refine.py・POST/GET /knowledge/tables/refine・settings.manage・冪等・サーバーの中だけで GPU の割り当てが通る）で読み直す。読み取りは共通の「読み取りハーネス」knowledge/reader/ の 1 本（2026-12-02）: 段（原本→文字層／OCR→配置→表→グラフ→図の説明→断片→profile→要約→索引）は同じ形（版・モデル・時間・警告）で文書の meta.reader に残り（reader/core.py の STAGE_VERSIONS）、段の版が上がった文書だけを Job knowledge.reader_refresh（reader/refresh.py・POST/GET /knowledge/reader/refresh・段を指定でき・table_refine はその薄い呼び出し・冪等）が読み直す。種類ごとに違うのは profile（reader/profiles.py の 1 つの表: patent・standard・paper・book・general。項目の取り出し・断片の分け方・要約の指示だけで、扱いの判定は持たない）。表とグラフは方法を複数登録し（reader/core.py の register。表: 配置の取り出し・文字の座標の格子・VLM／グラフ: ベクターの描画命令・画素の追跡・VLM の折れ点）、正解が無くても測れる点数で選ぶ（届いたらそこで止める・VLM は他が届かないときだけ・印の付いた方法は選ばない・題材ごとの成績を data/knowledge/reader-methods.json に貯めて次の試す順にする）。グラフ（reader/graph.py・digitize.py）は文字層の「FIGURE N.」の行と配置の両方で見つけ、VLM は軸・単位・線形か対数か・曲線の名前と色だけを返し（値の点は推し量らせない）、点は目盛りの数字の文字の座標から最小二乗で較正（対数は log）して、ベクターのパスか画素の追跡で数値化する（block.vlm_graph・検索の断片は曲線ごとに点を間引いた表・source=vlm_graph）。VLM に渡せない文書も数値化は手元の CPU だけで続く。図表 1 つ単位の読み直し（reader/blocks.py・POST /knowledge/documents/{ref}/blocks/{id}/reextract・adopt・revert・flag・GET versions・preview・knowledge の編集権限・版は block.versions・採るまで表示と断片は変わらない・その図表の断片だけを入れ替える）。論文（paper）と本（book・EPUB は標準ライブラリだけ）は資料集の種類で入口 reader/register.py が intake の方針へ渡す 1 か所（論文はライセンスが分かれば公開・分からなければ local_only・本は既定で機密・手元の LLM だけ＝intake.KIND_AI_USE_DEFAULT）。文書の構造（文章・表・図・座標）の取り出し・図の WebP 化・軽い部品からの再構成（元のページと並べて見比べる）は knowledge/docextract.py・docview.py（ローカルの CPU だけで外へ出ない・PDF の取り込み intake の後段・ページの画像は保存せず原本から都度描く・表と図の説明は検索の断片になる）。特許の検討項目（会社・氏名・題名・課題・解決手段・効果・請求項の独立／従属・CPC の大分類・要約）は knowledge/patent_meta.py が取り込みの後段で documents.meta へ付ける（公報ページの構造は page・課題などはローカル LLM が llm と出どころを残す・Job knowledge.patent_fields で既存の特許へも後から・冪等）図表・ページの種類の分類（reader/classify.py）は方法の選定の前段: 配置が表と見た罫線がグラフの枠・図の中のものなら表にせず（VLM なし・block.classification と not_table）、グラフの中の数値の表は表も残し、VLM が表として読むときも先に何が写っているか（graph・table・graph_with_table・diagram・photo・text）を返させ、表でなければ表として保存・検索しない。👁️（VLM）ボタンは method=vlm_full（reader/vlm_full.py）で範囲（図表・ページ全体 pgN）を分類してから種類ごとに読み、結果は版として今の読みと並べて採る／戻す（VLM へ渡すかは pdf_tables.vlm_permitted_doc＝入口の方針を読むだけ・画面は GET /knowledge/documents/{ref}/layout の vlm_ok）。"),
     Route("search-unified", "frontend", "knowledge", "api",
           "資料の串刺し検索 GET /api/v1/search（ニュース・特許・規格・論文・一般＋Noesis の物・出来事。q・types・from/to・publisher・assignee・section・source・sort・fields・claims・page）。古い入口 POST /knowledge/find と MCP の knowledge_search は中で同じエンジンを呼ぶ",
           ("auth", "audit", "confidential"),
@@ -215,6 +216,11 @@ ROUTES: tuple[Route, ...] = (
           ("confidential", "local_only"), _o("knowledge/unified_search.py", "models_mgmt/runtime_provider.py"), "llm",
           "問いの文字列はクラウドへ送らない（local_only=True）。評価ではサーバーの外からゲートウェイの HTTP を使う（GPU の割り当て）"),
     Route("ui-api-news", "frontend", "news", "api", "ニュースの閲覧・ソース管理・ハブの設定", ("auth",), _o("news/router.py"), "ui"),
+    Route("ui-api-translate", "frontend", "news", "api",
+          "英語の文の「訳す」（見出し・まとめの英語の見出し・記事の板）と、資料の本文・要約・請求項の「訳す」「要約する」（章・ページ・選んだ範囲。できた塊から順に返す）",
+          ("auth", "confidential", "local_only", "audit"), _o("news/translate.py", "knowledge/doc_translate.py", "knowledge/router.py"), "ui",
+          "新しい訳の道は作らない。ニュースは ①訳の覚え（news_translations）②Noesis に訳があればそれ（noesis_read と同じ GET /items/{id}?lang=ja の title_ja・summary_ja）③無ければ既存の読み手と同じ手元の LLM（news/reader.py の訳・llm-news-cpu）で訳して覚える。"
+          "資料は手元の LLM だけ（ゲートウェイ→手元のモデル。クラウドへは出さない）。扱いは判定シート（meta.policy の local_llm・ai_use）を読むだけで、守る資料も手元なら可。結果は文書の meta（translations_ja・summaries_ja）に出どころ（モデル・日時）つきで覚える"),
     Route("ui-api-monitor", "frontend", "backend", "api", "監視・ファン・GPU・電源・診断・アラート", ("auth", "audit"),
           _o("monitoring/router.py", "power/router.py", "diagnostics/router.py", "alerts/router.py"), "ui"),
     Route("ui-api-opencode", "frontend", "opencode", "api", "OpenCode 画面（TUI・会話・作業場・関門・取り込み）", ("auth", "audit", "path_check"),
@@ -278,6 +284,14 @@ ROUTES: tuple[Route, ...] = (
     Route("llm-local-radiance", "gateway", "radiance", "gateway", "Radiance（podman のコンテナ）への転送", ("loopback",),
           _o("models_mgmt/radiance.py", "models_mgmt/container_runtime.py"), "llm"),
     Route("llm-local-sly", "gateway", "sly", "gateway", "Sly-Radiance への転送", ("loopback",), _o("models_mgmt/sly_radiance.py"), "llm"),
+    Route("llm-steamos-node", "gateway", "steam_node", "gateway",
+          "SteamOS のゲーム用 PC（ノードの代理 node-agent）への転送。/v1/* は代理が手元の llama-server へ中継し、/status・/health は代理が答える",
+          ("auth", "no_secrets", "loopback"), ("node-agent/nodeagent.py", "node-agent/gamedetect.py"), "llm",
+          "別の機械（家の LAN・鍵あり・TLS か WireGuard/Tailscale の中だけ。登録時に利用者が trust=home_lan を明示したときだけ守る資料も可）。"
+          "代理は Bearer の鍵（保存は sha256 だけ）がない要求を 401 で断り、llama-server は 127.0.0.1 だけで聞く。"
+          "ゲーム中（Steam の reaper SteamLaunch AppId=）を 2 秒ごとに見て、見つけたら busy（reason=gaming）を返して新しい依頼を 503 で断り、"
+          "走っている依頼を中断して llama-server を止める。終わって既定 120 秒後に起こし直し、読み込みが済んだら busy を外す。"
+          "ゲートウェイは busy のノードへ振らず、開始前に切れた依頼は次のノードへ回す（形は node-agent/README.md の /status）"),
     Route("llm-local-ollama", "runtime_provider", "ollama", "gateway", "Ollama への直結（ゲートウェイは Ollama へ転送しない。管理の一員でもない）", ("loopback", "audit"), _o("models_mgmt/ollama.py"), "llm",
           "宛先 base_url は settings.manage だけが変えられ、loopback か egress.lan_allowed_hosts の宛先だけ受け、変更は監査に残る"),
     Route("llm-node-gateway", "gateway", "inference_nodes", "gateway",
@@ -367,6 +381,12 @@ ROUTES: tuple[Route, ...] = (
           "語で探すのは利用者の承認（approved=true）が要り、承認なしは送らず承認を求める文を返す。承認があっても patents/egress.check（案件の未公開の文章の写し）を通す。"
           "秘密の会話（守る資料に触れた会話）では語も番号も外へ出さない。MCP の相手は cloud とみなし守る資料を返さない。監査 patent.search_tool は語でなく長さと承認の有無だけ。件数＋最大 5 行",
           tools=("control_deck.patent_get", "control_deck.patent_search")),
+    Route("mcp-research-store", "mcp", "knowledge", "mcp",
+          "調査と根拠の保存・参照の道具 2 本（research_save: 問い・答え・根拠の資料を調査として知識へ入れる、research_get: 調査と根拠を読む）。AI アシスタントの答えも会話の終わりに同じ入口で自動で入る（設定 auto_save・既定は入）",
+          ("auth", "confidential"), _o("addons/agent_mcp.py", "knowledge/research.py", "knowledge/intake.py", "workflows/chat_persist.py"), "mcp",
+          "入口は intake の 1 本（種類 research・web_source・判定シートの c-research-bound）。守る資料・守る会話に結び付いた調査と根拠の Web ページは機密・手元の LLM だけ（ai_use=local_only）で、research_get は返さない。"
+          "根拠の Web ページは URL の指紋で 1 件にまとまり、知識の中に既にある文書は新しく作らず ref で結ぶ。外への取得はしない（調べた結果を入れるだけ）",
+          tools=("control_deck.research_save", "control_deck.research_get")),
     Route("mcp-diagnostics", "mcp", "backend", "mcp", "診断の情報（ログの要約など）", ("auth", "no_secrets"),
           _o("addons/agent_mcp.py", "diagnostics/report.py"), "mcp", tools=("control_deck.diagnostics",)),
     Route("mcp-ops", "mcp", "host_systemd", "mcp",
@@ -501,6 +521,18 @@ ROUTES: tuple[Route, ...] = (
           _o("commander/team_runner.py", "addons/agent_mcp.py", "integrations/opencode/addon_mcp_bridge.py"), "nexarch",
           "調べる・レビューの担当には読み取りの道具だけを渡し、書き込みの道具はサーバー側でも断る。OpenCode が有効なときだけ付け、"
           "local_only のチームはローカルの担い手だけ。token は argv・ログに出さない（0600 の設定・環境変数だけ）"),
+    Route("nx-team-swarm-tools", "mcp_bridge", "board", "mcp",
+          "スウォーム（チームの設定 swarm が入のときだけ）: 担い手が team_split_task で自分の仕事を子の仕事に分けて板へ出す・team_handoff で次の役割へ"
+          "成果と引き継ぎの本文を渡す。配り手は依存の済んだ子だけを配り、子がそろえば親を統合の仕事として戻す。fanout=N は別々の worktree で N 人が解いて試験とレビューで 1 つを採る",
+          ("auth", "loopback", "audit"), _o("commander/team_swarm.py", "addons/agent_mcp.py", "commander/team_dispatch.py", "commander/team_roles.py"), "nexarch",
+          "担い手の token（チームと仕事に縛る）の道だけに出す。深さ 2・1 回 8 個・同じ仕事の分割 2 回・受け渡し 6 回（同じ役割へは 2 回まで）・"
+          "トークンの 1 日と 1 仕事の上限（超えたら増やさない）。閉じたチームは外のモデルを起こさない",
+          tools=("control_deck.team_split_task", "control_deck.team_handoff")),
+    Route("nx-team-swarm-capacity", "backend", "backend", "api",
+          "スウォームが担い手を増やす前に空き枠を読む: models_mgmt/capacity.py の node_slots・free_by_node（ノードごと {node_id・trust・kind・models・"
+          "slots_total・slots_busy・latency_ms・healthy}。今は推論 PC 1 台。parallel_slots の枠の数え方を使い回す）と、定額アカウントの回復待ち（team.limits）",
+          ("audit",), _o("models_mgmt/capacity.py", "commander/team_swarm.py", "models_mgmt/parallel_slots.py"), "nexarch",
+          "読むだけ・外へは出ない。複数の機械（Mac・ゲーム用 PC）は extra のノードとして足す（別の班の設計）"),
     Route("nx-team-leader-research-web", "mcp_bridge", "web", "egress",
           "チームリーダーの research(web): 既存の調査の道具（検索・ページを読む）。チームの設定 web_research が false なら断る",
           ("auth", "confidential", "ssrf_guard"), _o("commander/leader_mcp.py", "workflows/research_tools.py"), "nexarch",

@@ -1,0 +1,114 @@
+{
+ "version": 1,
+ "note": "根拠検証の判定器の評価用の種。出典の本文・主張は公開の知識から作った合成（利用者の外部評価 2026-12-03 の誤りの型: 単位の接頭辞・dB と電力・原著の数値・記載の見落とし）。人が分類した 411 件の主張を入れると本番の評価データになる（形は同じ: id・claim・evidence・label）。label は Supported/Partially/Contradicted/Derived/Inferred/NotFound/Unverifiable。",
+ "items": [
+  {
+   "id": "g01",
+   "claim": "17 µm の銅箔は 30 MHz〜1.5 GHz で 81.5 dB の遮蔽効果を示した。",
+   "evidence": "Shielding effectiveness (SE) of a 17 um copper foil was measured at 81.5 dB over 30 MHz to 1.5 GHz following ASTM D4935. The sample was a flat sheet.",
+   "label": "Supported"
+  },
+  {
+   "id": "g02",
+   "claim": "The 17 um copper foil gave 81.5 dB shielding between 30 MHz and 1.5 GHz.",
+   "evidence": "Shielding effectiveness (SE) of a 17 um copper foil was measured at 81.5 dB over 30 MHz to 1.5 GHz following ASTM D4935. The sample was a flat sheet.",
+   "label": "Supported"
+  },
+  {
+   "id": "g03",
+   "claim": "17 µm の銅箔は 1 GHz で 95 dB の遮蔽効果を示した。",
+   "evidence": "Shielding effectiveness (SE) of a 17 um copper foil was measured at 81.5 dB over 30 MHz to 1.5 GHz following ASTM D4935. The sample was a flat sheet.",
+   "label": "Contradicted"
+  },
+  {
+   "id": "g04",
+   "claim": "17 µm の銅箔は 81.5 dB を示し、試験は ASTM D4935 で、試料は織物だった。",
+   "evidence": "Shielding effectiveness (SE) of a 17 um copper foil was measured at 81.5 dB over 30 MHz to 1.5 GHz following ASTM D4935. The sample was a flat sheet.",
+   "label": "Partially"
+  },
+  {
+   "id": "g05",
+   "claim": "面抵抗は 15 Ω/sq から 0.97 mΩ/sq に下がり、比は約 15,464 倍である。",
+   "evidence": "The film has a sheet resistance of 15 ohm/sq before treatment and 0.97 mohm/sq after electroplating. Thickness: 42 um.",
+   "label": "Derived"
+  },
+  {
+   "id": "g06",
+   "claim": "面抵抗は 15 Ω/sq から 0.97 mΩ/sq に下がり、約 15 倍になった。",
+   "evidence": "The film has a sheet resistance of 15 ohm/sq before treatment and 0.97 mohm/sq after electroplating. Thickness: 42 um.",
+   "label": "Contradicted"
+  },
+  {
+   "id": "g07",
+   "claim": "反射損失 4.4 dB は電力反射率で約 64% に当たる。",
+   "evidence": "A reflection loss (SE_R) of 4.4 dB was measured for the sample at 1 GHz.",
+   "label": "Derived"
+  },
+  {
+   "id": "g08",
+   "claim": "反射損失 4.4 dB は電力反射率で約 6% に当たる。",
+   "evidence": "A reflection loss (SE_R) of 4.4 dB was measured for the sample at 1 GHz.",
+   "label": "Contradicted"
+  },
+  {
+   "id": "g09",
+   "claim": "MXene/CNT の 15 µm 膜は導電率 4250 S/cm と 72 dB を示した。",
+   "evidence": "MXene/CNT hybrid films of 15 um thickness reached an electrical conductivity of 4250 S/cm and an EMI shielding effectiveness of 72 dB in the X band.",
+   "label": "Supported"
+  },
+  {
+   "id": "g10",
+   "claim": "MXene/CNT の 15 µm 膜は 80 dB を超える遮蔽効果を示した。",
+   "evidence": "MXene/CNT hybrid films of 15 um thickness reached an electrical conductivity of 4250 S/cm and an EMI shielding effectiveness of 72 dB in the X band.",
+   "label": "Contradicted"
+  },
+  {
+   "id": "g11",
+   "claim": "MXene 格子膜では波の散乱と追加の伝導経路が遮蔽効果を高める。",
+   "evidence": "The lattice structure of the MXene film scatters the incoming wave and adds extra conduction paths, which raises the shielding effectiveness.",
+   "label": "Supported"
+  },
+  {
+   "id": "g12",
+   "claim": "Mu-metal の試験片の厚みは 1.58 mm である。",
+   "evidence": "Mu-metal is a nickel-iron alloy with high permeability. The test specimen thickness was 1.58 mm (1.0 mm in Table 2).",
+   "label": "Supported"
+  },
+  {
+   "id": "g13",
+   "claim": "Mu-metal の厚みは記載がない。",
+   "evidence": "Mu-metal is a nickel-iron alloy with high permeability. The test specimen thickness was 1.58 mm (1.0 mm in Table 2).",
+   "label": "Contradicted"
+  },
+  {
+   "id": "g14",
+   "claim": "この銅箔は 1 GHz で熱伝導率が 400 W/mK である。",
+   "evidence": "Shielding effectiveness (SE) of a 17 um copper foil was measured at 81.5 dB over 30 MHz to 1.5 GHz following ASTM D4935. The sample was a flat sheet.",
+   "label": "NotFound"
+  },
+  {
+   "id": "g15",
+   "claim": "この膜は生体適合性が高い。",
+   "evidence": "The film has a sheet resistance of 15 ohm/sq before treatment and 0.97 mohm/sq after electroplating. Thickness: 42 um.",
+   "label": "NotFound"
+  },
+  {
+   "id": "g16",
+   "claim": "MXene 膜は導電率が高いので、軽量な遮蔽材として航空機に向く。",
+   "evidence": "MXene/CNT hybrid films of 15 um thickness reached an electrical conductivity of 4250 S/cm and an EMI shielding effectiveness of 72 dB in the X band.",
+   "label": "Inferred"
+  },
+  {
+   "id": "g17",
+   "claim": "この論文は 12 µm の銅箔で 90 dB を示した。",
+   "evidence": "",
+   "label": "Unverifiable"
+  },
+  {
+   "id": "g18",
+   "claim": "42 µm の膜の面抵抗は電気めっき後に 0.97 mΩ/sq になった。",
+   "evidence": "The film has a sheet resistance of 15 ohm/sq before treatment and 0.97 mohm/sq after electroplating. Thickness: 42 um.",
+   "label": "Supported"
+  }
+ ]
+}

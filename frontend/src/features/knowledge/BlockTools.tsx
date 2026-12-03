@@ -1,4 +1,6 @@
-/** 図表 1 つ単位の読み直し（崩れた表・グラフを個別に再変換）。普段は閉じたまま（見比べの下の「図表の読み直し」を開いたときだけ。
+/** 👁️（VLM で読む）: 範囲を VLM で「まず何が写っているか」を分類してから、グラフ・表・グラフの中の表・図に合わせて読む（method=vlm_full）。
+ *  結果は今の読みと並べて採る／戻す。VLM へ渡してよいかはサーバーが入口の方針で決める（渡せない資料ではボタンを無効にする）。
+ *  図表 1 つ単位の読み直し（崩れた表・グラフを個別に再変換）。普段は閉じたまま（見比べの下の「図表の読み直し」を開いたときだけ。
  *  エキスパートでは開いた状態）。読み直し → 今の読みと並べて表示 → 採る／戻す。「崩れている」の印はその図表でその方法を選ばなくする。
  *  VLM へ渡すかはサーバーが入口の方針で決める。ここは呼ぶだけ。 */
 import { useState } from "react";
@@ -21,23 +23,33 @@ async function waitJob(id: string): Promise<void> {
   throw new Error("時間がかかっています（Jobs で続きを見られます）");
 }
 
+const KIND_JA: Record<string, string> = { graph: "グラフ", table: "表", graph_with_table: "グラフの中の表", diagram: "図（流れ図・構成図など）", photo: "写真", text: "文章" };
+
+function Grid({ rows }: { rows: unknown[][] }) {
+  return (
+    <table className="mb-2 w-full border-collapse">
+      <tbody>{rows.map((r, i) => <tr key={i}>{(r as unknown[]).map((c, j) => <td key={j} className="border border-zinc-200 px-1 dark:border-zinc-700">{String(c ?? "")}</td>)}</tr>)}</tbody>
+    </table>
+  );
+}
+
 function Shape({ shape, label }: { shape: BlockShape | null; label: string }) {
   if (!shape) return <div><p className="mb-1 text-xs text-zinc-500">{label}</p><p className="text-xs text-zinc-500">（なし）</p></div>;
   return (
     <div className="min-w-0">
       <p className="mb-1 text-xs text-zinc-500">{label}{shape.method ? `（${shape.method}）` : ""}</p>
       <div className="max-h-64 overflow-auto rounded border border-zinc-200 p-1 text-xs dark:border-zinc-700">
-        {shape.rows ? (
-          <table className="w-full border-collapse">
-            <tbody>{shape.rows.map((r, i) => <tr key={i}>{(r as unknown[]).map((c, j) => <td key={j} className="border border-zinc-200 px-1 dark:border-zinc-700">{String(c ?? "")}</td>)}</tr>)}</tbody>
-          </table>
-        ) : (shape.curves ?? []).map((c) => <pre key={c.name} className="mb-2 whitespace-pre-wrap font-mono">{c.name}{"\n"}{c.markdown}</pre>)}
+        {shape.classification && <p className="mb-1 font-medium">分類: {KIND_JA[shape.classification.kind] ?? shape.classification.kind}<span className="block font-normal text-zinc-500">{shape.classification.reason}</span></p>}
+        {shape.rows && <Grid rows={shape.rows} />}
+        {(shape.curves ?? []).map((c) => <pre key={c.name} className="mb-2 whitespace-pre-wrap font-mono">{c.name}{"\n"}{c.markdown}</pre>)}
+        {(shape.tables ?? []).map((t, i) => <Grid key={i} rows={t} />)}
+        {shape.description && <p className="whitespace-pre-wrap">{shape.description}</p>}
       </div>
     </div>
   );
 }
 
-export function BlockTool({ docRef, blockId, kind, defaultOpen = false }: { docRef: string; blockId: string; kind: "表" | "グラフ"; defaultOpen?: boolean }) {
+export function BlockTool({ docRef, blockId, kind, defaultOpen = false, vlmOk = false }: { docRef: string; blockId: string; kind: "表" | "グラフ" | "ページ全体"; defaultOpen?: boolean; vlmOk?: boolean }) {
   const qc = useQueryClient();
   const show = useToasts((s) => s.show);
   const [open, setOpen] = useState(defaultOpen);
@@ -46,12 +58,12 @@ export function BlockTool({ docRef, blockId, kind, defaultOpen = false }: { docR
   const view = useQuery({ queryKey: key, queryFn: () => knowledgeApi.blockPreview(docRef, blockId, candidate), enabled: open });
   const refresh = () => { qc.invalidateQueries({ queryKey: ["knowledge-block", docRef, blockId] }); qc.invalidateQueries({ queryKey: ["knowledge-rebuilt", docRef] }); };
   const reread = useMutation({
-    mutationFn: async () => {
-      const { job_id } = await knowledgeApi.blockReextract(docRef, blockId, "auto");
+    mutationFn: async (method: string = "auto") => {
+      const { job_id } = await knowledgeApi.blockReextract(docRef, blockId, method);
       await waitJob(job_id);
       return knowledgeApi.blockVersions(docRef, blockId);
     },
-    onSuccess: (v) => { show("読み直しました。今の読みと並べています"); setCandidate(v.versions[v.versions.length - 1]?.id); refresh(); },
+    onSuccess: (v) => { show(`${kind === "ページ全体" ? "ページ全体" : `${kind} ${blockId}`}を読み直しました。今の読みと並べています`); setCandidate(v.versions[v.versions.length - 1]?.id); refresh(); },
     onError: (e) => show(e instanceof Error ? e.message : String(e), "error"),
   });
   const adopt = useMutation({
@@ -74,9 +86,12 @@ export function BlockTool({ docRef, blockId, kind, defaultOpen = false }: { docR
   return (
     <li className="rounded-lg border border-zinc-200 p-2 dark:border-zinc-800" data-testid={`block-tool-${blockId}`}>
       <div className="flex flex-wrap items-center gap-2 text-sm">
-        <button className={btn} aria-expanded={open} onClick={() => setOpen(!open)}>{kind} {blockId}</button>
-        <button className={btn} disabled={reread.isPending} onClick={() => { setOpen(true); reread.mutate(); }}>{reread.isPending ? "読み直し中…" : "読み直す"}</button>
-        <button className={btn} disabled={!currentMethod || flag.isPending} onClick={() => flag.mutate(currentMethod)}>崩れている</button>
+        <button className={btn} aria-expanded={open} onClick={() => setOpen(!open)}>{kind === "ページ全体" ? kind : `${kind} ${blockId}`}</button>
+        {data?.not_table && <span className="text-xs text-amber-600 dark:text-amber-400">表ではない（{KIND_JA[data.classification?.kind ?? ""] ?? "図"}）</span>}
+        <button className={btn} disabled={reread.isPending} onClick={() => { setOpen(true); reread.mutate("auto"); }}>{reread.isPending ? "読み直し中…" : "読み直す"}</button>
+        <button className={btn} disabled={reread.isPending || !vlmOk} aria-label={`${kind}を VLM で読む`} title={vlmOk ? "VLM で何が写っているかを調べてから読む" : "この資料は VLM に渡せません（扱いの方針）"}
+          onClick={() => { setOpen(true); reread.mutate("vlm_full"); }}>👁️</button>
+        <button className={btn} disabled={!currentMethod || flag.isPending || kind === "ページ全体"} onClick={() => flag.mutate(currentMethod)}>崩れている</button>
       </div>
       {open && (
         <div className="mt-2 space-y-2">
@@ -114,18 +129,18 @@ export function BlockTool({ docRef, blockId, kind, defaultOpen = false }: { docR
   );
 }
 
-export function BlockTools({ docRef, page, expert }: { docRef: string; page: number; expert: boolean }) {
+export function BlockTools({ docRef, page, expert, vlmOk = false }: { docRef: string; page: number; expert: boolean; vlmOk?: boolean }) {
   const tables = useQuery({ queryKey: ["knowledge-tables", docRef], queryFn: () => knowledgeApi.tables(docRef) });
   const graphs = useQuery({ queryKey: ["knowledge-graphs", docRef], queryFn: () => knowledgeApi.graphs(docRef) });
   const items = [
+    { id: `pg${page}`, kind: "ページ全体" as const },
     ...(tables.data?.tables ?? []).filter((t) => t.page === page).map((t) => ({ id: t.id, kind: "表" as const })),
     ...(graphs.data?.graphs ?? []).filter((g) => g.page === page).map((g) => ({ id: g.id, kind: "グラフ" as const })),
   ];
-  if (items.length === 0) return null;
   return (
     <details className="mt-3" open={expert} data-testid="block-tools">
-      <summary className="min-h-11 cursor-pointer py-2 text-xs text-zinc-500">図表の読み直し（このページ {items.length}）</summary>
-      <ul className="space-y-2">{items.map((i) => <BlockTool key={i.id} docRef={docRef} blockId={i.id} kind={i.kind} defaultOpen={false} />)}</ul>
+      <summary className="min-h-11 cursor-pointer py-2 text-xs text-zinc-500">図表の読み直し・👁️（このページ {items.length - 1}＋ページ全体）</summary>
+      <ul className="space-y-2">{items.map((i) => <BlockTool key={i.id} docRef={docRef} blockId={i.id} kind={i.kind} defaultOpen={false} vlmOk={vlmOk} />)}</ul>
     </details>
   );
 }

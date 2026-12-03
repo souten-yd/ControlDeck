@@ -85,9 +85,22 @@ def parse_spec(answer: str | None) -> dict | None:
             "notes": str(obj.get("notes") or "")}
 
 
-def auto_spec(img: np.ndarray | None) -> dict:
-    """VLM が使えない・渡せないときの仕様。曲線の色は画素から（色の付いた線の色の数。無ければ黒 1 本）。名前は付けない。"""
-    colors = dg._auto_colors(img.astype(int)) if img is not None else []
+def auto_spec(img: np.ndarray | None, cal: dict | None = None) -> dict:
+    """VLM が使えない・渡せないときの仕様。曲線の色は画素から（色の付いた線の色の数。無ければ黒 1 本）。名前は付けない。
+    色は軸の枠の内側だけで数える（ページの下の青いリンク文字などを曲線の色と取り違えない）。"""
+    colors: list = []
+    if img is not None and cal is not None:
+        k = dg.DPI / 72
+        fr = cal["frame"]
+        crop = img[int(fr["y0"] * k) + 4:int(fr["y1"] * k) - 3, int(fr["x0"] * k) + 4:int(fr["x1"] * k) - 3]
+        colors = dg._auto_colors(crop.astype(int)) if crop.size else []
+        if not colors and crop.size:
+            # 色の付いた線が無い（黒だけのグラフ）: 太い黒の連結成分の数を曲線の数とする（最大 4 本）。同じ色は右端の高さの順に割り当てる
+            mask = dg._open(crop.mean(axis=2) < 90)
+            comps = dg._components(mask)
+            big = [c for c in comps if comps and c.sum() >= 0.15 * comps[0].sum()][:4]
+            return {"title": "", "x_axis": {"name": "", "unit": "", "scale": None}, "y_axis": {"name": "", "unit": "", "scale": None},
+                    "curves": [{"name": f"曲線{i + 1}", "color": "black", "style": ""} for i in range(max(len(big), 1))], "notes": ""}
     return {"title": "", "x_axis": {"name": "", "unit": "", "scale": None}, "y_axis": {"name": "", "unit": "", "scale": None},
             "curves": [{"name": f"曲線{i + 1}", "color": "#%02x%02x%02x" % c, "style": ""} for i, c in enumerate(colors)] or [{"name": "曲線1", "color": "black", "style": ""}],
             "notes": ""}
@@ -302,11 +315,11 @@ async def read_page(pdf_path: Path, item: dict, page_text: str, *, vlm_ok: bool,
         png = await asyncio.to_thread(pdf_tables.render_region, pdf_path, page, item.get("bbox"))
         answer, model = await pdf_ingest.vlm_ask(GRAPH_PROMPT, png, job, max_tokens=1500)
         spec = parse_spec(answer)
-    spec = spec or auto_spec(img)
-    cal = dg.calibrate_axes(words, log_x=_flag(spec["x_axis"]["scale"]), log_y=_flag(spec["y_axis"]["scale"]), region=region)
+    cal = dg.calibrate_axes(words, log_x=_flag(spec["x_axis"]["scale"]) if spec else None, log_y=_flag(spec["y_axis"]["scale"]) if spec else None, region=region)
     if cal is None:
         return None
     dg.snap_to_lines(img, cal)
+    spec = spec or auto_spec(img, cal)
     scanned = source == "ocr"
     import pypdfium2
 

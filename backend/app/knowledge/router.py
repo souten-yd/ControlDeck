@@ -90,7 +90,7 @@ async def find(body: FindBody, user: User = VIEW):
 
 @router.get("/documents")
 async def list_documents(
-        category: str = Query("patent", pattern="^(patent|standard|paper|general|all)$"),
+        category: str = Query("patent", pattern="^(patent|standard|paper|general|research|all)$"),
         section: str = Query("", max_length=1), q: str = Query("", max_length=2000),
         assignee: str = Query("", max_length=300), publisher: str = Query("", max_length=120),
         year: int | None = Query(None, ge=1700, le=2200), status: str = Query("", max_length=40),
@@ -151,6 +151,72 @@ async def delete_document(ref: str, request: Request, user: User = Depends(EDIT)
     return {**out, "retention_days": trash.RETENTION_DAYS}
 
 
+@router.get("/research/settings")
+def research_settings(user: User = VIEW):
+    from app.knowledge import research
+
+    return research.settings()
+
+
+class ResearchSettingsBody(BaseModel):
+    auto_save: bool
+
+
+@router.put("/research/settings")
+def put_research_settings(body: ResearchSettingsBody, user: User = Depends(EDIT)):
+    from app.knowledge import research
+
+    return research.set_settings(body.auto_save)
+
+
+class ResearchBody(BaseModel):
+    question: str = Field(min_length=1, max_length=2000)
+    answer: str = Field(min_length=1, max_length=100_000)
+    evidence: list[dict] = Field(min_length=1, max_length=40)
+    claims: list[dict] | None = None
+    points: list[str] | None = None
+    conversation_id: str = ""
+    confidential: bool = False
+
+
+@router.post("/research", status_code=201)
+async def save_research(body: ResearchBody, user: User = Depends(EDIT)):
+    """調査と根拠を知識へ入れる（画面の「保存」・外の道具用。入口は intake）。"""
+    from app.knowledge import research
+
+    return await asyncio.to_thread(_wrap, lambda: research.save(
+        question=body.question, answer=body.answer, evidence=body.evidence, claims=body.claims, points=body.points,
+        created_by="assistant", conversation_id=body.conversation_id, confidential=body.confidential))
+
+
+class VerdictsBody(BaseModel):
+    verdicts: list[dict] = Field(min_length=1, max_length=200)
+
+
+@router.post("/research/{ref}/verdicts")
+async def set_research_verdicts(ref: str, body: VerdictsBody, user: User = Depends(EDIT)):
+    """主張ごとの判定（Supported など）を書く。判定を付ける段（別の班）がここへ書く。"""
+    from app.knowledge import research
+
+    return await asyncio.to_thread(_wrap, research.set_verdicts, ref, body.verdicts)
+
+
+@router.get("/research/{ref}")
+def get_research(ref: str, user: User = VIEW):
+    """調査と根拠（答え・主張ごとの根拠・根拠の一覧）。"""
+    from app.knowledge import research
+
+    return _wrap(research.get, ref)
+
+
+@router.get("/documents/{ref}/cited-by")
+def document_cited_by(ref: str, user: User = VIEW):
+    """この資料を根拠にした調査（逆引き）。"""
+    from app.knowledge import research
+
+    return {"research": _wrap(research.cited_by, ref)}
+
+
 @router.get("/documents/{ref}/copies")
 async def document_copies(ref: str, user: User = VIEW):
     """同じ公報の、ほかの文書（公開のページと手元の PDF など）。資料の一覧では 1 件にまとめて見せ、詳細で出どころを並べる。"""
@@ -173,6 +239,69 @@ def get_document(ref: str, user: User = VIEW):
     return doc
 
 
+class RangeBody(BaseModel):
+    start: int = Field(default=0, ge=0)
+    end: int | None = Field(default=None, ge=1)
+    force: bool = False
+
+
+@router.get("/documents/{ref}/ranges")
+def document_ranges(ref: str, user: User = VIEW):
+    """「訳す」「要約する」の範囲の選択肢（章・ページ）と、本文が英語か・手元の LLM が許されているか（判定シートを読むだけ）。"""
+    from app.knowledge import doc_translate
+
+    doc = _wrap(documents.get_document, ref)
+    text = _wrap(documents.document_text, ref)
+    try:
+        doc_translate.allowed(doc)
+        ok = True
+    except doc_translate.DocTranslateError:
+        ok = False
+    return {"sections": doc_translate.sections(text[:MAX_VIEW_CHARS]), "english": doc_translate.is_english(text[:3000]), "allowed": ok, "chars": len(text)}
+
+
+@router.post("/documents/{ref}/translate")
+async def translate_document(ref: str, body: RangeBody, request: Request, user: User = Depends(EDIT), db=Depends(get_db)):
+    """範囲を手元の LLM で日本語に訳す。塊ごとに 1 行の JSON（NDJSON）で、できた所から流す。覚えがある塊は LLM を呼ばず即返す。"""
+    import json as _json
+
+    from app.knowledge import doc_translate
+
+    stream = doc_translate.translate_stream(ref, body.start, body.end, request)
+    try:
+        first = await stream.__anext__()           # 断る理由はここで 4xx にする（流し始めてからでは変えられない）
+    except doc_translate.DocTranslateError as exc:
+        raise HTTPException(status_code=exc.status, detail=str(exc)) from exc
+    except store.KnowledgeError as exc:
+        raise HTTPException(status_code=404 if "ありません" in str(exc) else 422, detail=str(exc)) from exc
+    audit.record(db, "knowledge.translate", user=user, resource_type="knowledge", resource_id=ref, request=request, metadata={"start": body.start, "end": body.end})
+
+    async def lines():
+        yield _json.dumps(first, ensure_ascii=False) + "\n"
+        try:
+            async for row in stream:
+                yield _json.dumps(row, ensure_ascii=False) + "\n"
+        except doc_translate.DocTranslateError as exc:
+            yield _json.dumps({"error": str(exc)}, ensure_ascii=False) + "\n"
+
+    return StreamingResponse(lines(), media_type="application/x-ndjson")
+
+
+@router.post("/documents/{ref}/summarize")
+async def summarize_document(ref: str, body: RangeBody, request: Request, user: User = Depends(EDIT), db=Depends(get_db)):
+    """範囲を手元の LLM で日本語に要約する。覚えがあれば即返す。"""
+    from app.knowledge import doc_translate
+
+    try:
+        out = await doc_translate.summarize(ref, body.start, body.end, request, force=body.force)
+    except doc_translate.DocTranslateError as exc:
+        raise HTTPException(status_code=exc.status, detail=str(exc)) from exc
+    except store.KnowledgeError as exc:
+        raise HTTPException(status_code=404 if "ありません" in str(exc) else 422, detail=str(exc)) from exc
+    audit.record(db, "knowledge.summarize", user=user, resource_type="knowledge", resource_id=ref, request=request, metadata={"start": body.start, "end": body.end})
+    return out
+
+
 @router.get("/assets/{sha256}")
 def get_asset(sha256: str, user: User = VIEW):
     """文書に付いた原本・図。ハッシュで指定し、登録された blob だけを返す（任意のパスは開かない）。"""
@@ -190,7 +319,13 @@ def get_asset(sha256: str, user: User = VIEW):
 @router.get("/documents/{ref}/layout")
 def get_layout(ref: str, user: User = VIEW):
     """文書の構造（ページ・表・図の数）。取り出していなければ null。"""
-    return {"layout": _wrap(docview.summary, ref)}
+    layout = _wrap(docview.summary, ref)
+    if layout is not None:
+        from app.knowledge import pdf_tables
+
+        # 👁️（VLM で読む）を出してよいか。判定は入口の方針（meta.policy）を読むだけ（pdf_tables.vlm_permitted_doc）
+        layout["vlm_ok"] = pdf_tables.vlm_permitted_doc(_wrap(documents.get_document, ref))
+    return {"layout": layout}
 
 
 @router.post("/documents/{ref}/layout", status_code=201)
