@@ -1,5 +1,14 @@
 # 実装状況
 
+## 2026-12-04 Knowledge に「本」の入口
+
+- 利用者「DRM フリーの買った本の PDF を、規格などとの統一抽出機能で図書として保存し、調査・検索に再利用したい」。
+- 入口: 資料 › 本 の「本を入れる」（空のときも同じ）→ `POST /knowledge/books/pdf-jobs`（knowledge の編集権限）。資料集 `books`（分野 general・種類 book・機密）は `knowledge/books.py` が無ければ作る。読み取りは既存の pdf-jobs と同じ Job・塊ごとの再開・`reader/register.ingest_file`（種類 book の方針＝常に機密・local_only、profile book で章ごと）。新しい読み取りの系統は作っていない。EPUB も可。
+- 書庫: `library.CATEGORIES` に book。行は meta.book から題名・著者・出版社・年・ISBN（番号）・章の数。発行元・年で絞れ、著者でも検索できる。
+- 守り: 本の文書は local_only なので、クラウド向けの検索・文脈には返らない（`documents.allowed_for`）。`protection.is_protected_collection` は種類の既定が local_only の資料集（本）も守る側として読む（LLM を呼ぶ前の関所）。串刺し検索では一般の分野の文書として手元の検索にだけ出る。新しい関所は作っていない。
+- 試験: `test_knowledge_books.py`、E2E `knowledge-books.spec.ts`（320px・1280px）。
+- 未確認: 実際の本の PDF（試験は自作の EPUB のみ）・埋め込みの付く本番の取り込み・大きな本の所要時間。
+
 ## 2026-12-04 RunPod の設定ページ（外部の GPU）
 
 - 利用者「Runpod の鍵は settings の API 設定なのか鍵設定なのか適切に設定ページを作ってまとめて。上限も設定できるようにして」。

@@ -1,6 +1,6 @@
 """資料の一覧（分類ごとの閲覧）の API: GET /api/v1/knowledge/documents。
 
-目的: 分類（特許・規格・論文・一般）ごとに文書を一覧し、大分類（A〜H）・出願人・年・発行元・状態・検索語で絞れ、
+目的: 分類（特許・規格・論文・本・一般）ごとに文書を一覧し、大分類（A〜H）・出願人・年・発行元・状態・検索語で絞れ、
   ページ送りと件数（facets）が正しいこと。meta の約束の形（summary・pub_number・assignees・cpc・section・publisher…）が
   まだ無い文書も、今ある書誌（meta.biblio・meta.standard・識別子）から補って一覧に出ること。
   検索語は既存の文書検索（search_documents・find_by_identifier）を通り、番号の一致が先頭に来て「どこに当たったか」が付くこと。
@@ -92,7 +92,7 @@ def test_categories_default_patent_and_fallback_from_existing_biblio(seeded):
     from app.knowledge import library
 
     out = library.browse()
-    assert out["category"] == "patent" and out["counts"] == {"patent": 3, "standard": 3, "paper": 1, "general": 2, "research": 0}
+    assert out["category"] == "patent" and out["counts"] == {"patent": 3, "standard": 3, "paper": 1, "book": 0, "general": 2, "research": 0}
     # 新しい順（公開日）。書誌だけの文書も番号・出願人・大分類が出る
     assert [r["number"] for r in out["items"]] == ["特開2026-116114", "US6285999B1", "US4683195A"]
     legacy, pagerank = out["items"][0], out["items"][1]
@@ -133,7 +133,7 @@ def test_search_goes_through_document_search_and_narrows(seeded):
 
     out = library.browse(q="nucleic acid")
     assert [r["number"] for r in out["items"]] == ["US4683195A"] and out["sort"] == "relevance"
-    assert out["counts"] == {"patent": 1, "standard": 0, "paper": 0, "general": 0, "research": 0}
+    assert out["counts"] == {"patent": 1, "standard": 0, "paper": 0, "book": 0, "general": 0, "research": 0}
     # 題名・番号に当たればその項目、本文だけなら本文の抜き出し
     assert out["items"][0]["hit"]["field"] == "題名"
     body = library.browse(q="importance ranks")["items"][0]["hit"]

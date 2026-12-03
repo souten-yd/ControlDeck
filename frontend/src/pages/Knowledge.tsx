@@ -22,7 +22,7 @@ import { ExpertSwitch } from "../components/ExpertSwitch";
 import type { LibraryCategory } from "../api/knowledge";
 
 type Tab = "find" | "collections";
-const LIBRARY_CATEGORIES: readonly LibraryCategory[] = ["patent", "standard", "paper", "general", "research"];
+const LIBRARY_CATEGORIES: readonly LibraryCategory[] = ["patent", "standard", "paper", "book", "general", "research"];
 
 interface Collection {
   collection: string;
@@ -369,7 +369,7 @@ function AddDocForm({ name, onDone }: { name: string; onDone: () => void }) {
   const [jobId, setJobId] = useState<string | null>(null);
   const add = useMutation({
     // PDF は文章・OCR・図表まで取り出す専用の取り込みへ（ページ・図・原本を残す）
-    mutationFn: () => src === "file" && path.toLowerCase().endsWith(".pdf")
+    mutationFn: () => src === "file" && /\.(pdf|epub)$/i.test(path)
       ? knowledgeApi.addPdf(name, path, source)
       : api<{ job_id: string }>(`/knowledge/collections/${name}/ingest-jobs`, { method: "POST", json: { source, text: src === "text" ? text : "", url: src === "url" ? url : "", path: src === "file" ? path : "" } }),
     onSuccess: ({ job_id }) => setJobId(job_id),
