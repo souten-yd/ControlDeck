@@ -34,6 +34,10 @@ CREATED_BY = ("assistant", "nexarch", "workflow", "mcp")
 # label は未判定（None）か VERDICTS のどれか。支持度・出典の信頼性・技術的正確性・適用可能性は一つの一致率にまとめず、別々の値（0〜1）で持つ。
 VERDICTS = ("supported", "partially_supported", "contradicted", "derived", "inferred", "not_found", "unverifiable")
 VERDICT_AXES = ("support", "source_reliability", "technical_accuracy", "applicability")
+# 7 値に入らない明示の値: 検証の予算を超えた・検証の対象にならなかった主張。「判定の無い主張が黙って残らない」ための印（未判定 None とは別）。
+NOT_CHECKED = "not_checked"
+VERDICT_LABELS = VERDICTS + (NOT_CHECKED,)
+MAX_CHECK_ATOMS = 8
 EVIDENCE_TYPES = ("web", "doc", "noesis", "patent", "standard")
 MAX_EVIDENCE = 40
 BODY_MAX = 200_000
@@ -227,11 +231,48 @@ def _bound(conversation_confidential: bool, evidence: list[dict]) -> bool:
 # ---------------------------------------------------------------------------------------------
 # 主張と根拠の結び付け
 # ---------------------------------------------------------------------------------------------
+_ANNOTATION = re.compile(r"（(?:推論|計算:[^）]*)）")
+_NUM_CITE = re.compile(r"\[\d{1,3}\]")
+
+
+def claim_id(text: str) -> str:
+    """主張の ID（文の中身で決まる。引用の印・書き分けの注記・空白・大文字小文字を無視した指紋）。
+    検証の段（workflows/research_verify）も同じ関数で原子の元の文の ID を作り、保存の側と ID で結ぶ（文字列の近さに頼らない）。"""
+    t = _ANNOTATION.sub("", _NUM_CITE.sub("", re.sub(_MARK, "", text or "")))
+    return "k" + hashlib.sha1(re.sub(r"[\s　*#>\-]+", "", t).casefold().encode()).hexdigest()[:10]
+
+
+_LEAD_MARKS = re.compile(r"^(?:\s*[\[【]\s*[A-Za-z0-9]{1,6}\s*[\]】])+")
+
+
+def sentence_spans(text: str) -> list[tuple[int, str]]:
+    """答えを文に分け、各文の始まりの位置（オフセット）つきで返す。claims_from_answer と検証の段が同じ分け方を使う。
+    句点の後ろに付いた引用の印（「…である。[R1]」）は、前の文のものとして前の文へ付ける。"""
+    out: list[tuple[int, str]] = []
+    pos = 0
+    for s in _SENTENCE.split(text or ""):
+        if not s:
+            continue
+        at = (text or "").find(s, pos)
+        at = pos if at < 0 else at
+        pos = at + len(s)
+        if not s.strip():
+            continue
+        lead = _LEAD_MARKS.match(s)
+        if lead and out:
+            out[-1] = (out[-1][0], out[-1][1] + lead.group(0).strip())
+            at, s = at + lead.end(), s[lead.end():]
+            if not s.strip():
+                continue
+        out.append((at + len(s) - len(s.lstrip()), s.strip()))
+    return out
+
+
 def claims_from_answer(answer: str, evidence: list[dict]) -> list[dict]:
     """答えの文のうち、根拠の印（[R1]・[D2] など。evidence の label）が付いた文を主張にする。根拠の本文のどこに拠るかも付ける。"""
     by_label = {e["label"].upper(): e for e in evidence if e.get("label")}
     claims: list[dict] = []
-    for sentence in _sentences(answer):
+    for at, sentence in sentence_spans(answer):
         links = []
         for m in _MARK.finditer(sentence):
             ev = by_label.get(m.group(1).upper())
@@ -241,7 +282,8 @@ def claims_from_answer(answer: str, evidence: list[dict]) -> list[dict]:
             quote, at = locate(sentence, text)
             links.append({"id": ev["id"], "quote": quote, "at": at})
         if links:
-            claims.append({"text": re.sub(_MARK, "", sentence).strip(), "evidence": links, "verdict": empty_verdict()})
+            text = re.sub(_MARK, "", sentence).strip()
+            claims.append({"id": claim_id(sentence), "at": at, "text": text, "evidence": links, "verdict": empty_verdict()})
     return claims
 
 
@@ -256,8 +298,8 @@ def clean_verdict(raw) -> dict:
     if not isinstance(raw, dict):
         raise store.KnowledgeError("verdict は {label, scores, note, by} の形です")
     label = raw.get("label")
-    if label is not None and label not in VERDICTS:
-        raise store.KnowledgeError(f"判定は {', '.join(VERDICTS)} のどれか（または未判定）")
+    if label is not None and label not in VERDICT_LABELS:
+        raise store.KnowledgeError(f"判定は {', '.join(VERDICT_LABELS)} のどれか（または未判定）")
     scores = {}
     for key, value in (raw.get("scores") or {}).items():
         if key not in VERDICT_AXES or isinstance(value, bool) or not isinstance(value, (int, float)) or not 0 <= value <= 1:
@@ -268,16 +310,29 @@ def clean_verdict(raw) -> dict:
 
 
 def verdict_counts(claims: list[dict]) -> dict:
-    out = {v: 0 for v in VERDICTS}
+    out = {v: 0 for v in VERDICT_LABELS}
     out["pending"] = 0
     for c in claims:
         label = (c.get("verdict") or {}).get("label")
-        out[label if label in VERDICTS else "pending"] += 1
+        out[label if label in VERDICT_LABELS else "pending"] += 1
     return out
 
 
+def _clean_checks(raw) -> dict | None:
+    """主張と検証の原子の結び付き（どの原子がどの根拠で何と判定されたか）。形と大きさを整える。"""
+    if not isinstance(raw, dict):
+        return None
+    atoms = []
+    for a in (raw.get("atoms") or [])[:MAX_CHECK_ATOMS]:
+        if isinstance(a, dict):
+            atoms.append({"id": str(a.get("id") or "")[:40], "text": str(a.get("text") or "")[:300], "label": str(a.get("label") or "")[:30],
+                          "quote": str(a.get("quote") or "")[:400], "evidence": [str(x)[:20] for x in (a.get("evidence") or [])][:6]})
+    return {"link": str(raw.get("link") or "")[:20], "total": int(raw.get("total") or len(atoms)), "atoms": atoms}
+
+
 def set_verdicts(ref: str, verdicts: list[dict]) -> dict:
-    """主張ごとの判定を書く（後の段が呼ぶ）。verdicts = [{"claim": 主張の番号（0 から）, "label", "scores", "note", "by"}]。"""
+    """主張ごとの判定を書く（後の段が呼ぶ）。verdicts = [{"claim": 主張の番号（0 から）か "id": 主張の ID, "label", "scores", "note", "by",
+    "checks": {"link", "atoms": [...]}（任意）}]。id は同じ ID の主張すべてへ書く（ID の無い古い調査の主張は文から ID を作って照らす）。"""
     shard, doc_id = documents.parse_ref(ref)
     done: dict = {}
 
@@ -287,10 +342,21 @@ def set_verdicts(ref: str, verdicts: list[dict]) -> dict:
             raise store.KnowledgeError("調査ではありません")
         claims = research.get("claims") or []
         for item in verdicts:
-            i = item.get("claim")
-            if not isinstance(i, int) or not 0 <= i < len(claims):
-                raise store.KnowledgeError(f"主張の番号が違います: {i}")
-            claims[i]["verdict"] = clean_verdict({k: item.get(k) for k in ("label", "scores", "note", "by")})
+            if item.get("id") is not None:
+                targets = [c for c in claims if (c.get("id") or claim_id(c.get("text", ""))) == item["id"]]
+                if not targets:
+                    raise store.KnowledgeError(f"主張の ID が違います: {item['id']}")
+            else:
+                i = item.get("claim")
+                if not isinstance(i, int) or not 0 <= i < len(claims):
+                    raise store.KnowledgeError(f"主張の番号が違います: {i}")
+                targets = [claims[i]]
+            for claim in targets:
+                claim.setdefault("id", claim_id(claim.get("text", "")))
+                claim["verdict"] = clean_verdict({k: item.get(k) for k in ("label", "scores", "note", "by")})
+                checks = _clean_checks(item.get("checks"))
+                if checks is not None:
+                    claim["checks"] = checks
         done.update(verdict_counts(claims))
         meta["verdict_counts"] = dict(done)
         return meta
@@ -310,7 +376,13 @@ def _clean_claims(claims: list[dict] | None, evidence: list[dict]) -> list[dict]
             link = {"id": link} if isinstance(link, str) else link
             if isinstance(link, dict) and link.get("id") in ids:
                 links.append({"id": link["id"], "quote": str(link.get("quote") or "")[:400], "at": int(link.get("at", -1))})
-        out.append({"text": str(c["text"]).strip()[:1000], "evidence": links, "verdict": clean_verdict(c.get("verdict"))})
+        text = str(c["text"]).strip()[:1000]
+        item = {"id": str(c.get("id") or claim_id(text))[:40], "text": text, "evidence": links, "verdict": clean_verdict(c.get("verdict"))}
+        if isinstance(c.get("at"), int):
+            item["at"] = c["at"]
+        if c.get("checks") is not None and _clean_checks(c["checks"]) is not None:
+            item["checks"] = _clean_checks(c["checks"])
+        out.append(item)
     return out
 
 
@@ -384,8 +456,57 @@ def get(ref: str) -> dict:
             item["available"] = sub is not None
             item["protected"] = prot
         evidence.append(item)
-    return {"ref": ref, **{k: research.get(k) for k in ("question", "answer", "points", "created_by", "created", "conversation", "bound", "claims")},
-            "evidence": evidence, "sensitivity": doc["sensitivity"], "ai_use": doc["ai_use"]}
+    claims = [{**c, "id": c.get("id") or claim_id(c.get("text", ""))} for c in research.get("claims") or [] if isinstance(c, dict)]
+    return {"ref": ref, **{k: research.get(k) for k in ("question", "answer", "points", "created_by", "created", "conversation", "bound")},
+            "claims": claims, "evidence": evidence, "sensitivity": doc["sensitivity"], "ai_use": doc["ai_use"]}
+
+
+def stats() -> dict:
+    """保存の件数と紐付けの状況（診断用・読むだけ）。調査の数・主張の数・根拠のある主張・ID を持つ主張・判定の内訳・未検証の数。"""
+    out = {"researches": 0, "claims": 0, "with_evidence": 0, "with_id": 0, "with_checks": 0, "no_claims": 0,
+           "verdicts": {v: 0 for v in VERDICT_LABELS} | {"pending": 0}}
+    col = store.find_collection(COLLECTION)
+    if col is None:
+        return out
+    conn = store.connect(col.shard)
+    try:
+        rows = conn.execute("SELECT meta FROM documents WHERE collection_id=?", (col.id,)).fetchall()
+    finally:
+        conn.close()
+    for r in rows:
+        try:
+            research = (json.loads(r["meta"] or "{}")).get("research") or {}
+        except json.JSONDecodeError:
+            continue
+        out["researches"] += 1
+        claims = [c for c in research.get("claims") or [] if isinstance(c, dict)]
+        out["no_claims"] += 0 if claims else 1
+        out["claims"] += len(claims)
+        out["with_evidence"] += sum(1 for c in claims if c.get("evidence"))
+        out["with_id"] += sum(1 for c in claims if c.get("id"))
+        out["with_checks"] += sum(1 for c in claims if c.get("checks"))
+        for k, n in verdict_counts(claims).items():
+            out["verdicts"][k] += n
+    return out
+
+
+def diagnose() -> tuple[object, str]:
+    """(ok か "warn" か, 説明)。保存の件数・紐付けの状況を出し、判定の無い主張（未判定が残る）・ID の無い主張・根拠の無い調査を警告する。"""
+    st = stats()
+    if not st["researches"]:
+        return True, "調査の保存は 0 件"
+    v = st["verdicts"]
+    judged = st["claims"] - v["pending"]
+    text = (f"調査 {st['researches']} 件・主張 {st['claims']}（根拠あり {st['with_evidence']}・ID あり {st['with_id']}・判定あり {judged}"
+            f"〔未検証 {v[NOT_CHECKED]}〕・未判定 {v['pending']}）・判定 " + " ".join(f"{k}={n}" for k, n in v.items() if n and k != "pending"))
+    warns = []
+    if v["pending"]:
+        warns.append(f"判定の付いていない主張が {v['pending']} 件（検証をしなかった調査か、結び付かなかった主張）")
+    if st["claims"] - st["with_id"]:
+        warns.append(f"ID の無い主張 {st['claims'] - st['with_id']} 件（古い形。判定の書き込みは文から ID を作って結ぶ）")
+    if st["no_claims"]:
+        warns.append(f"主張が 0 件の調査 {st['no_claims']} 件")
+    return ("warn", text + "。" + "; ".join(warns)) if warns else (True, text)
 
 
 def cited_by(ref: str) -> list[dict]:

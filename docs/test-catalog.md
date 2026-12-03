@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 377 ファイル、4164 テスト（目的の未記入 7 ファイル）
+- backend: 378 ファイル、4170 テスト（目的の未記入 7 ファイル）
 - E2E: 180 spec、447 テスト
 
 ## backend（backend/tests）
@@ -4696,6 +4696,17 @@
 - `test_xda_stays_on_searxng_and_confidential_conversations_do_not_connect`
 - `test_settings_group_save_test_and_delete`
 
+### backend/tests/test_research_linkage.py
+
+目的: 調査の主張と検証の判定・根拠の紐付けが取りこぼさないこと（ID で結ぶ・全主張に判定か not_checked・各経路が保存する）。 目的: (1) 保存した主張と検証の原子を ID（文の指紋）で結び、言い換えた原子でも同じ文へ結ぶ。(2) 長いレポート（300 主張）でも打ち切らず、 全主張に判定か not_checked が付き、件数が合う。(3) ID の無い古い形のデータを読める。(4) OpenCode の前の調べ・MCP の精密調査・ワークフローも research.from_chat の入口へ保存する（ローカルの情報源を使ったときは保存しない）。(5) 診断が件数・紐付け・未検証を出す。 評価: 隔離した data・LLM は注入した偽物・外への取得なし。 対象: feature:knowledge, file:backend/app/workflows/research_verify.py, file:backend/app/knowledge/research.py, file:backend/app/workflows/chat_persist.py, route:mcp-research-store 根拠: 2026-12-03 利用者「エビデンスの確認と紐付けデータの保存は重要」。文字列の近さの結び付けと先頭 200 件の打ち切りで、判定の無い主張が黙って残っていた。
+
+- `test_long_report_every_claim_gets_a_verdict_or_not_checked_and_ids_link` — 300 主張: 打ち切らない。照合の予算（check_limit）を超えた分は not_checked で記録し、保存した主張の全部に判定か not_checked が付く。
+- `test_paraphrased_atoms_still_link_to_their_sentence_by_id` — LLM が言い換えて分けた原子（文字列では包含しない）でも、元の文の ID で保存した主張へ結ぶ。
+- `test_old_data_without_ids_is_still_read_and_written` — ID の無い古い調査（claims に id なし）も get で ID が付き、ID を持つ判定・ID の無い古い検証の結果（文字列で結ぶ）のどちらも書ける。
+- `test_unverified_run_marks_every_saved_claim_not_checked_with_reason`
+- `test_every_research_route_saves_through_from_chat` — OpenCode の前の調べ・MCP の精密調査・ワークフローも調査として保存する。ローカルの情報源を使ったときは保存しない。
+- `test_diagnose_reports_counts_and_warns_about_unjudged_claims`
+
 ### backend/tests/test_research_tools.py
 
 目的: サイト指定の調査・依頼の理解・時の解決・本文での日付の確認のテスト（HTTP・LLM・SearXNG はすべてモック）。 目的と根拠: 2026-11-22 利用者の依頼（Reddit・GIGAZINE・公式ページの中を調べる／『なんとかについて調べて』で関係ないものを選ぶ／ 『今日の横浜の天気』で過去の天気を拾う）。守ること: 検索の件数が足りること（語を広げても site を保つ）、ページは focus に近い段落が上に来て リンクを辿れること、今日がいつかを全部の段へ渡し「今日」を日付に直すこと、日付の合わないページを捨てて探し直すこと、 秘密の会話・社内のアドレスへは通信しないこと。
@@ -7408,7 +7419,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 557・試験 4611・目的の未記入 2（ラベル無しの従来の説明 171・対象を書いていない 392）
+- 試験ファイル 558・試験 4617・目的の未記入 2（ラベル無しの従来の説明 171・対象を書いていない 392）
 - 対象が消えた試験（統廃合の候補）: 9 件
 
   - `backend/tests/test_commander_teams.py`: `api:GET /commander/teams`（api の一覧に無い（消えた・改名した））
@@ -7437,7 +7448,7 @@
 | `files` | 2 | 5 |
 | `github` | 0 | 1 |
 | `hardware-tuning` | 1 | 6 |
-| `knowledge` | 8 | 49 |
+| `knowledge` | 9 | 49 |
 | `llm-gateway` | 3 | 6 |
 | `logs` | 2 | 0 |
 | `memory` | 0 | 0 |
@@ -7458,7 +7469,7 @@
 | `system` | 4 | 11 |
 | `terminal` | 9 | 10 |
 | `web-egress` | 0 | 10 |
-| `workflows` | 35 | 36 |
+| `workflows` | 35 | 37 |
 
 試験の無い機能: `memory`
 

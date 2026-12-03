@@ -1745,6 +1745,8 @@ async def _run_chat_job_impl(job: jobs.Job, assistant_id: str, conv_id: str,
         if not buf["content"].strip():
             buf["content"] = "（OpenCode からの本文はありませんでした。上の道具の結果を確認してください）"
         await asyncio.to_thread(checkpoint, True, "completed")
+        # OpenCode の前に調べた（_research_for_code）ときは、答えが拠った出典を、会話の調査と同じ入口で調査として保存する
+        await asyncio.to_thread(_save_code_research, conv_id, str(history[-1].get("content") or "") if history else "", buf)
         await asyncio.to_thread(_maybe_title, conv_id)
         return {"assistant_message_id": assistant_id, "opencode_session": buf["meta"]["opencode_session"]}
 
@@ -2258,21 +2260,32 @@ async def _server_search(
     return None
 
 
+def _save_code_research(conv_id: str, query: str, buf: dict) -> dict | None:
+    """OpenCode の依頼の前の調べもの（_research_for_code）で集めた出典のうち、答えが [R..] で拠ったものを research.from_chat で保存する。
+    調べていない回（meta.sources が空）・出典に触れていない答え・設定が切のときは入れない。失敗は握る（回答には影響させない）。"""
+    sources = (buf.get("meta") or {}).get("sources") or []
+    if not sources:
+        return None
+    try:
+        from app.knowledge import research
+
+        return research.from_chat(conversation_id=conv_id, question=query, answer=buf.get("content") or "", web_sources=sources,
+                                  tool_log=[], confidential=_is_confidential_conv(conv_id))
+    except Exception:
+        logger.warning("OpenCode の調査の保存に失敗しました（回答には影響しません）", exc_info=True)
+        return None
+
+
 def _save_deep_research(conv_id: str, query: str, buf: dict) -> dict | None:
     """Deep の結果も会話の調査と同じ入口（research.from_chat）で根拠ごと保存し、検証の段の判定を主張へ書く（#893 → #891）。
     保存できない・判定が結び付かないときは None か書かない（回答には影響させない）。"""
     try:
-        from app.knowledge import research
-        from app.workflows.research_verify import write_verdicts
+        from app.workflows.research_verify import save_verified_research
 
         meta = buf.get("meta") or {}
-        saved = research.from_chat(conversation_id=conv_id, question=query or "", answer=buf.get("content") or "",
-                                   web_sources=meta.get("sources") or [], tool_log=[],
-                                   confidential=_is_confidential_conv(conv_id))
-        claims = ((meta.get("research") or {}).get("verification") or {}).get("claims") or []
-        if saved and saved.get("ref") and claims:
-            return write_verdicts(saved["ref"], claims)
-        return None
+        return save_verified_research(conversation_id=conv_id, question=query or "", answer=buf.get("content") or "",
+                                      web_sources=meta.get("sources") or [], verification=(meta.get("research") or {}).get("verification"),
+                                      confidential=_is_confidential_conv(conv_id))
     except Exception:
         logger.warning("Deep の調査の保存に失敗しました（回答には影響しません）", exc_info=True)
         return None
