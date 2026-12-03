@@ -1,5 +1,5 @@
 /** RunPod（外部の GPU）の設定: API キー・1 日の上限・使わない Pod の自動停止・冷えた起動の待ち。
- *  鍵は暗号化して保存し、画面には出さない（「設定済み」だけ）。Settings →「推論の機械」と Nexarch のシートの両方で使う。 */
+ *  鍵は暗号化して保存し、画面には出さない（「設定済み」だけ）。Settings →「外部の GPU（RunPod）」と Nexarch のシートの両方で使う（鍵は「API キー」の一覧にも出る。置き場は同じ）。 */
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useToasts } from "../../stores";
@@ -81,7 +81,7 @@ export function RunpodSettingsCard({ bare = false }: { bare?: boolean }) {
   if (bare) return <div data-testid="runpod-settings">{body}</div>;
   return (
     <SettingsCard title="RunPod（外部の GPU）" testId="runpod-settings"
-      description="RunPod の Serverless endpoint を、手元のモデルと同じ並びで使えます（「RunPod」の印だけ違います）。管理は Nexarch の RunPod のタイルで。">
+      description="RunPod の Serverless endpoint を、手元のモデルと同じ並びで使えます（「RunPod」の印だけ違います）。起動・停止と今日の使用額は Nexarch の RunPod のタイルで。API キーは「API キー」の一覧からも入れられます（同じ鍵）。">
       {body}
     </SettingsCard>
   );

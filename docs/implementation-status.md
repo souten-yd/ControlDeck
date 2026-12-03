@@ -1,5 +1,13 @@
 # 実装状況
 
+## 2026-12-04 RunPod の設定ページ（外部の GPU）
+
+- 利用者「Runpod の鍵は settings の API 設定なのか鍵設定なのか適切に設定ページを作ってまとめて。上限も設定できるようにして」。
+- Settings の AI に「外部の GPU（RunPod）」（`/settings/runpod`）を新設し、API キー・1 日の上限・使わない Pod の自動停止・接続の確認をここへまとめた。「推論の機械」からはリンクだけ。Nexarch のシートは同じカードのまま。
+- 「API キー」の一覧にも RunPod（区分「外部の GPU」）を出す。置き場は RunPod の設定と同じ（`settings_keys.py` の `gpu:runpod`）。一覧で変えられるのは鍵だけで、上限などは「開く」から設定ページへ。つながりの確認も一覧から。
+- 本番の 1 日の上限は利用者の指示で 5 ドルにした（鍵は未設定）。
+- 試験: test_settings_keys（RunPod の行・同じ置き場・値を返さない）、E2E commander-runpod（設定ページ 320px/1280px・推論の機械からのリンク）。
+
 ## 2026-12-03 RunPod（外部の GPU）を推論ノードと Nexarch へ組み込む（最終計画 3.5 節）
 
 - 役は公開の重みのローカル LLM の推論だけ。RunPod は必ず trust=external（`nodes.effective_trust` が provider を見て昇格させない）。秘密の印・守る資料・閉じたチーム（local_only）は振られず、印が無くても本文が守るデータの指紋と一致したら外の候補から外す（`node_router.guard_external`・照合できないときも外す）。通信は家から始めるだけ。

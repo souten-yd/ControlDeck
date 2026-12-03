@@ -41,6 +41,7 @@ import { RemoteDesktopSettings } from "../features/settings/RemoteDesktopSetting
 import { AssistantPolicySettings } from "../features/settings/AssistantPolicySettings";
 import { ExpertHint, ExpertSwitch, useExpert } from "../components/ExpertSwitch";
 import { InferenceNodesSettings } from "../features/settings/InferenceNodesSettings";
+import { RunpodSettingsCard } from "../features/settings/RunpodSettings";
 import { ChoiceButtons, ExpertBadge, RelatedLinks, SettingRow, SettingRows, SettingsCard, SwitchRow, settingsCardClass, settingsSelectClass, switchClass } from "../features/settings/primitives";
 
 const AccessManagement = lazy(() => import("../features/auth/AccessManagement"));
@@ -88,7 +89,7 @@ export default function SettingsPage() {
   return <SettingsLayout />;
 }
 
-type SectionId = "account" | "appearance" | "news" | "memory" | "keys" | "nodes" | "dev" | "notifications" | "gpu" | "features" | "users" | "system";
+type SectionId = "account" | "appearance" | "news" | "memory" | "keys" | "nodes" | "runpod" | "dev" | "notifications" | "gpu" | "features" | "users" | "system";
 type GroupId = "personal" | "ai" | "system";
 type Can = (permission: string) => boolean;
 
@@ -129,11 +130,14 @@ const SETTINGS_SECTIONS: SettingsSectionDef[] = [
   { id: "memory", group: "ai", label: "AI アシスタント", summary: "アシスタントの名前・会話の自動圧縮・会話をまたぐ記憶",
     icon: IconShield, keywords: ["AI の記憶", "記憶", "メモリ", "覚えて", "覚える", "忘れる", "守られた", "秘密", "外部の AI", "プライバシー", "アシスタント", "名前", "表示名", "圧縮", "コンテキスト", "Deep Research", "レポート", "根拠"],
     allowed: (can) => can("workflows.run") },
-  { id: "keys", group: "ai", label: "API キー", summary: "クラウドの AI（OpenRouter など）と特許の公開データ（EPO・USPTO・特許庁）のキー",
-    icon: IconKey, keywords: ["キー", "API", "鍵", "OpenRouter", "OpenAI", "Anthropic", "Gemini", "EPO", "USPTO", "特許庁", "JPO", "トークン", "パスワード"],
+  { id: "keys", group: "ai", label: "API キー", summary: "クラウドの AI（OpenRouter など）・特許の公開データ（EPO・USPTO・特許庁）・外部の GPU（RunPod）のキー",
+    icon: IconKey, keywords: ["キー", "API", "鍵", "RunPod", "OpenRouter", "OpenAI", "Anthropic", "Gemini", "EPO", "USPTO", "特許庁", "JPO", "トークン", "パスワード"],
     allowed: (can) => can("settings.manage") },
   { id: "nodes", group: "ai", label: "推論の機械", summary: "AI の仕事を振り分けられる別の機械（Mac mini・ゲーム用 PC など）の登録・状態・チャットの主の機械",
     icon: IconChip, keywords: ["推論", "機械", "ノード", "Mac", "ゲーム用 PC", "SteamOS", "振り分け", "LAN", "Tailscale", "WireGuard", "手元", "守る資料", "チャットの主", "ゲートウェイ"],
+    allowed: (can) => can("settings.manage") },
+  { id: "runpod", group: "ai", label: "外部の GPU（RunPod）", summary: "RunPod の API キー・1 日の上限・使わない Pod の自動停止・接続の確認",
+    icon: IconChip, keywords: ["RunPod", "ランポッド", "外部", "GPU", "クラウド GPU", "Serverless", "Pod", "上限", "費用", "ドル", "自動停止", "キー", "API", "鍵", "vLLM"],
     allowed: (can) => can("settings.manage") },
   { id: "dev", group: "ai", label: "開発（作業場）", summary: "既定のモデルと役割・隔離・自動レビュー・権限モード・ディスクの下限・関門・取り込み先",
     icon: IconChip, keywords: ["開発", "作業場", "開発対象", "役割", "モデル", "隔離", "箱", "自動レビュー", "権限", "ディスク", "下限", "自動保存", "関門", "取り込み", "PR", "OpenCode", "dev-check"],
@@ -293,6 +297,7 @@ function SettingsSectionBody({ id, from }: { id: SectionId; from: string }) {
     case "features": return <FeaturesSection />;
     case "keys": return <KeysSettings />;
     case "nodes": return <InferenceNodesSettings />;
+    case "runpod": return <RunpodSettingsCard />;
     case "memory": return <>
       <AssistantPolicySettings />
       <div className="space-y-4" data-memory-section>
