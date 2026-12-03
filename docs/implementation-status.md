@@ -1,5 +1,16 @@
 # 実装状況
 
+## 2026-12-03 ゲートウェイを複数の推論ノードへ振り分ける（設計案 段 1〜2）
+
+- 利用者の決定（2026-12-03）: Mac mini（チャットの主）とゲーム用 PC（使えるときだけ）を足して実質 2 台の API サーバにする。守る資料は、家の LAN・鍵あり・暗号化した通信で、利用者が手元と明示した自分の機械なら扱ってよい（クラウドは不可のまま）。設計は `~/ControlDeck-評価/2026-12-03-複数の機械の構成の設計案.md`。
+- 登録（`models_mgmt/nodes.py`・API `models_mgmt/nodes_api.py` `/inference-nodes`・`data/nodes.json` 0600 原子的）: id・名前・URL（`/v1`。宛先は `ollama.validate_base_url` と同じ規則で loopback か `egress.lan_allowed_hosts`、通信は loopback 以外 `egress.guarded_client`）・鍵（`encrypt_text`・返さない・監査にも残さない）・kind（linux/mac）・trust（local=この機械・home_lan・external）・models（/v1/models）・slots（設定か /slots）・on_demand（使えるときだけ）・状態。この機械は node_id="local"。画面は Settings「推論の機械」（普段は一覧と状態、宛先・区分・枠・遅延・直近の振り分けはエキスパート）。
+- 健康確認: 30 秒ごとに `/v1/models` と `/health`（代理の busy・reason・loaded・available・busy_switching・switch_cost、`/status` の gpu・vram・slots）。失敗が続くと cooldown で外し、成功で戻す。使えるときだけのノードは、応答なし・busy・遅すぎる（3 秒）で即座に外す。要求の途中の busy・中断の応答も即座に外す（復帰は健康確認だけ）。
+- 振り分け（`models_mgmt/node_router.py`、`gateway._gateway_chat` の入口）: モデルが載っている → 健康 → 用途（チャットは主のノード優先／重い一括は空いている方・主の最後の 1 枠は会話に残す。`X-LLM-Intent` か背景の印）→ 読み込み済み最優先（置いてあるだけは、読み込み済みが無い・埋まっているときだけ。switch_cost を遅延に足す。切り替え中は避ける）→ 空き枠 → 同じモデルは同じノードへ → 遅延 EMA。失敗はストリーム開始前だけ次へ、開始後は再送せず「中断」を返す。先頭の候補がこの機械なら従来の経路（Host の起動など）のまま。遅延の部品は Noesis の `hub_route` の `Stat` を `app/latency_stats.py` へ切り出して共有。
+- 守る資料: 手元の判定は `nodes.is_hand`（鍵あり・暗号化した通信〔https・loopback・Tailscale・申告の WireGuard〕・利用者が trust_ack で明示）を `runtime_provider.check_destination`・`ai_gateway.require_local_target`・`parallel_slots.is_local` が読む。宛先か鍵を変えると昇格は取り消す。external は cloud と同じ（守る資料は不可）。同じ名前が手元でないノードにもあれば守る資料に通さない。機密の印の要求は手元のノードだけで、全部落ちていればクラウドへ逃がさず 503。判定シートの意味は変えていない。
+- 追補（同日）: 電源の情報 `power`（wake none/wol・mac_address・broadcast・wake_timeout_s=180・can_suspend=false・idle_suspend_min=20。持つだけ。この機械は can_suspend=false 固定）・状態 asleep・振り分けの差し込み口 `node_router.wake_asleep`（今は何もしない）。https の証明書のピン留め `tls_fingerprint`（sha256）: 接続のたびに相手の証明書と照らし、合わなければ失敗・監査・状態「証明書が違う」。home_lan の「暗号化」は https なら CA で検証できた（健康確認の成功）かピンが一致する設定のときだけ。ピンの値を変えると昇格は取り消す。
+- 空き枠: `GET /inference-nodes/capacity` と `capacity.snapshot` の `nodes`。形は {node_id・trust・kind・models・slots_total・slots_busy・latency_ms・healthy}（スウォームの班の PR が origin に見当たらなかったので同じ形で作成。先に入った側に合わせて直す）。
+- ルートマップ: llm-node-gateway・llm-node-egress・llm-node-registry。試験 `backend/tests/test_inference_nodes.py`（模擬サーバ 17 件）、E2E `frontend/e2e/settings-inference-nodes.spec.ts`。
+- 未検証: 実機のノード（Mac・ゲーム用 PC の代理 feat/steamos-node とは `/status` の形を合わせただけ）。スウォーム・代理の docs が先に出たら合わせる。この機械へ向かう要求の他ノードへの退避、MCP・Noesis の仕事の intent の付与は次の段。
 ## 2026-12-03 サーバーモード（推論 PC の RAM を極限まで空ける）
 
 - 利用者「推論 PC の場合、サーバーモードに変更する機能をつけて。RAM 消費を極限まで減らしたい」。設計・止まるもの残るもの・入れ直しの手順は `docs/design-server-mode.md`。

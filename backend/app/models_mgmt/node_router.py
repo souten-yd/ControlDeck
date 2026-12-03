@@ -1,0 +1,325 @@
+"""ゲートウェイの振り分け: モデル名と用途から、この機械か登録したノードかを選び、ノードへは中継する。
+
+選ぶ順（models_mgmt/nodes.py の状態を読む）:
+ ① そのモデルが載っている（登録のモデル一覧）② 健康（外されていない・busy でない。守る資料は手元のノードだけ）
+ ③ 用途（チャットは「チャットの主のノード」を優先。重い一括は空いているノードへ。主の最後の 1 枠は会話に残す）
+ ④ モデルを**読み込み済み**のノードを最優先（置いてあるだけのノードは、読み込み済みが無い・全部埋まっているときだけ。
+    切り替えの費用 switch_cost を遅延に足して比べる。busy_switching は避ける）⑤ 空き枠 ⑥ 同じモデルが続く依頼は同じノードへ寄せる ⑦ 遅延（EMA）
+失敗は**ストリームの開始前だけ**次の候補へ回す。クライアントへ送り始めた後に切れたら再送せず、「中断」を返して終える。
+busy（ゲーム中）の応答・中断を受けたら、健康確認の 30 秒を待たずに即座にそのノードを外す。
+
+この機械（local）は候補の 1 つ。先頭が local なら従来の経路（Host の起動・受け入れ制御・載せ替えの調停）へそのまま渡す
+（この機械の「呼ばれたらロードする」動きは変えない）。守る資料の仕事で手元の候補が全部落ちていたら、クラウドへ逃がさず失敗させる。
+"""
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import re
+import time
+from collections import deque
+from dataclasses import dataclass
+from typing import Any, AsyncIterator
+
+import httpx
+from fastapi import HTTPException, Request
+from fastapi.responses import JSONResponse, StreamingResponse
+from starlette.background import BackgroundTask
+
+from app.models_mgmt import nodes
+
+logger = logging.getLogger("control_deck.models.node_router")
+_audit_log = logging.getLogger("control_deck.audit")
+
+INTENT_HEADER = "x-llm-intent"
+LOCAL_SWITCH_COST_MS = 30000.0           # この機械で未ロードのモデルを起こす費用の見積り（既存の「呼ばれたらロード」）
+DEFAULT_SWITCH_COST_MS = 30000.0
+_ABORT_RE = re.compile(rb'"(?:code|type)"\s*:\s*"(node_busy|node_aborted)"')
+_decisions: deque[dict] = deque(maxlen=100)
+_last_node: dict[str, str] = {}          # モデル → 直近に成功したノード（同じモデルが続く依頼を寄せる）
+
+
+class _Retry(Exception):
+    """この候補は使えなかった（まだ何もクライアントへ送っていない）。次の候補へ回す。"""
+
+
+@dataclass
+class Candidate:
+    id: str
+    node: dict | None        # None = この機械
+    loaded: bool
+    free: int
+    latency_ms: float
+    switching: bool
+    switch_cost_ms: float
+    hand: bool
+
+
+def intent_of(request: Request) -> str:
+    """chat（会話）か batch（DeepResearch・取り出し・Noesis の仕事などの重い一括）。X-LLM-Intent が優先、無ければ背景の印で batch。"""
+    value = (request.headers.get(INTENT_HEADER) or "").strip().lower()
+    if value in ("chat", "batch"):
+        return value
+    from app.models_mgmt import gateway
+
+    return "batch" if gateway._is_background(request) else "chat"  # noqa: SLF001
+
+
+def _local_candidate(model: str) -> Candidate | None:
+    from app.models_mgmt import local_llm, parallel_slots
+
+    instance = local_llm.find(model)
+    if instance is None:
+        return None
+    slots = parallel_slots.slots_of(instance)
+    busy = nodes._local_busy([instance])  # noqa: SLF001
+    loaded = bool(instance.get("loaded"))
+    return Candidate(nodes.LOCAL_ID, None, loaded, max(0, slots - busy), 0.0, False,
+                     0.0 if loaded else LOCAL_SWITCH_COST_MS, True)
+
+
+def _remote_candidate(node: dict, model: str) -> Candidate:
+    st = nodes.state(node["id"])
+    free = nodes.slots_total(node) - nodes.slots_busy(node)
+    cost = st.switch_cost_ms or DEFAULT_SWITCH_COST_MS
+    loaded = nodes.has_loaded(node, model)
+    return Candidate(node["id"], node, loaded, max(0, free), st.stat.ema or 0.0, st.switching,
+                     0.0 if loaded else cost, nodes.is_hand(node))
+
+
+def order(cands: list[Candidate], *, model: str, intent: str, chat_main: str) -> list[Candidate]:
+    """候補の並べ替え（上の docstring の順）。"""
+    loaded_free = any(c.loaded and c.free > 0 for c in cands)
+    last = _last_node.get(model, "")
+
+    def key(c: Candidate) -> tuple:
+        if intent == "chat":
+            intent_rank = 0 if (not chat_main or c.id == chat_main) else 1
+        else:        # batch: 主のノードは最後の 1 枠を会話に残す
+            intent_rank = 1 if (chat_main and c.id == chat_main and c.free <= 1) else 0
+        tier = 0 if c.loaded else (1 if loaded_free else 0)
+        return (c.switching, intent_rank, tier, c.free <= 0, 0 if c.id == last else 1, c.latency_ms + c.switch_cost_ms)
+
+    return sorted(cands, key=key)
+
+
+def _record(**fields: Any) -> None:
+    _decisions.append({"at": time.strftime("%Y-%m-%dT%H:%M:%S"), **fields})
+
+
+async def wake_asleep(model: str, asleep: list[dict]) -> bool:
+    """将来の差し込み口: そのモデルを持つノードが asleep（応答なし・起こせる）しか無いとき、Wake-on-LAN で起こして
+    power.wake_timeout_s まで待ってから振る。起きたら True。いまは何もしない（電源の情報を持つだけ。起こす処理は別の段）。"""
+    return False
+
+
+def decisions() -> list[dict]:
+    return list(_decisions)[-20:]
+
+
+def plan_sync(model: str, intent: str, confidential: bool) -> list[Candidate] | None:
+    """振り分けの候補（順に試す）。None = ノードが関わらない（従来どおりこの機械へ）。守る資料で使える手元が無ければ HTTPException。"""
+    if not model or model == "auto":
+        return None
+    serving = nodes.nodes_serving(model)
+    local = _local_candidate(model)
+    if not serving:
+        return None
+    cands = [_remote_candidate(n, model) for n in serving if nodes.is_available(n)]
+    excluded_unhealthy = len(serving) - len(cands)
+    if confidential:
+        cands = [c for c in cands if c.hand]
+    else:
+        # 手元でないノード（external）は外への送信と同じ扱い: 秘密の会話・オフラインでは使わない
+        from app.security.offline import ensure_external_allowed
+
+        kept: list[Candidate] = []
+        for c in cands:
+            if c.hand:
+                kept.append(c)
+                continue
+            try:
+                ensure_external_allowed("外部のノードへの LLM 送信")
+            except Exception:  # noqa: BLE001 - 止められたら候補から外す
+                continue
+            kept.append(c)
+        cands = kept
+    if local is not None:
+        cands.append(local)
+    if not cands:
+        if confidential:
+            _audit_log.warning("audit action=gateway.confidential_node_unavailable model=%s result=denied", model[:120])
+            raise HTTPException(status_code=503, detail="守る資料の仕事を受けられる手元のノードがありません（クラウドへは回しません）",
+                                headers={"Retry-After": "30"})
+        raise HTTPException(status_code=503, detail=f"モデル {model} を持つノードが使えません"
+                                                     f"（{excluded_unhealthy} 台が外れています）", headers={"Retry-After": "30"})
+    return order(cands, model=model, intent=intent, chat_main=nodes.settings()["chat_main_node"])
+
+
+async def dispatch(request: Request, payload: dict, ordered: list[Candidate], *, confidential: bool):
+    """候補を順に試す。この機械の番になったら None（呼び出し側が従来の経路へ進む）。全部だめなら 503（クラウドへは逃がさない）。"""
+    model = str(payload.get("model") or "")
+    for cand in ordered:
+        if cand.node is None:
+            _record(model=model, chosen=nodes.LOCAL_ID, confidential=confidential)
+            return None
+        try:
+            response = await _relay(cand.node, payload)
+        except _Retry:
+            _record(model=model, skipped=cand.id, confidential=confidential)
+            continue
+        _last_node[model] = cand.id
+        nodes.state(cand.id).chosen += 1
+        _record(model=model, chosen=cand.id, confidential=confidential)
+        return response
+    detail = ("守る資料の仕事を受けられる手元のノードが落ちています（クラウドへは回しません）" if confidential
+              else f"モデル {model} を持つノードが全部使えません")
+    raise HTTPException(status_code=503, detail=detail, headers={"Retry-After": "30"})
+
+
+def _json_or_none(content: bytes) -> Any:
+    try:
+        return json.loads(content)
+    except ValueError:
+        return None
+
+
+def _abort_reason(chunk: bytes) -> str:
+    match = _ABORT_RE.search(chunk)
+    if not match:
+        return ""
+    reason = re.search(rb'"reason"\s*:\s*"([^"]{1,40})"', chunk)
+    return reason.group(1).decode("utf-8", "replace") if reason else match.group(1).decode()
+
+
+def _error_chunk(reason: str) -> bytes:
+    label = "ゲーム中" if reason == "gaming" else reason
+    body = {"error": {"message": f"中断・{label}", "code": "node_aborted", "reason": reason}}
+    return f"data: {json.dumps(body, ensure_ascii=False)}\n\ndata: [DONE]\n\n".encode()
+
+
+async def _relay(node: dict, payload: dict):
+    """1 つのノードへ中継する。使えなければ _Retry（クライアントへ何も送る前）。"""
+    try:
+        base = nodes.normalize_url(node["base_url"])
+    except ValueError as exc:
+        nodes.report_failure(node, str(exc))
+        raise _Retry from exc
+    url = base + "/chat/completions"
+    headers = nodes.auth_headers(node)
+    st = nodes.state(node["id"])
+    started = time.monotonic()
+    timeout = httpx.Timeout(None if payload.get("stream") else 600, connect=10)
+    client = nodes.http_client(node, base, timeout=timeout)
+    st.inflight += 1
+    handed_over = False
+    try:
+        if not payload.get("stream"):
+            try:
+                response = await client.post(url, json=payload, headers=headers)
+            except httpx.HTTPError as exc:
+                nodes.note_connect_error(node, exc)
+                raise _Retry from exc
+            body = _json_or_none(response.content)
+            reason = nodes.is_busy_error(response.status_code, body, response.headers)
+            if reason:
+                nodes.report_busy(node, reason)
+                raise _Retry
+            if response.status_code >= 500:
+                nodes.report_failure(node, f"HTTP {response.status_code}")
+                raise _Retry
+            nodes.report_success(node, (time.monotonic() - started) * 1000, response.status_code)
+            if body is None:
+                raise HTTPException(status_code=502, detail="ノードが JSON でない応答を返しました")
+            return JSONResponse(status_code=response.status_code, content=body)
+        try:
+            upstream = await client.send(client.build_request("POST", url, json=payload, headers=headers), stream=True)
+        except httpx.HTTPError as exc:
+            nodes.note_connect_error(node, exc)
+            raise _Retry from exc
+        if upstream.status_code >= 400:
+            content = await upstream.aread()
+            await upstream.aclose()
+            body = _json_or_none(content)
+            reason = nodes.is_busy_error(upstream.status_code, body, upstream.headers)
+            if reason:
+                nodes.report_busy(node, reason)
+                raise _Retry
+            if upstream.status_code >= 500:
+                nodes.report_failure(node, f"HTTP {upstream.status_code}")
+                raise _Retry
+            nodes.report_success(node, (time.monotonic() - started) * 1000, upstream.status_code)
+            return JSONResponse(status_code=upstream.status_code,
+                                content=body if body is not None else {"error": {"message": "ノードがエラーを返しました"}})
+        iterator = upstream.aiter_bytes().__aiter__()
+        try:
+            first = await iterator.__anext__()          # 最初の 1 塊まではクライアントへ何も送らない（ここまでなら振り直せる）
+        except StopAsyncIteration:
+            await upstream.aclose()
+            nodes.report_busy(node, "aborted")           # 何も返さず閉じた = 中断
+            raise _Retry from None
+        except httpx.HTTPError as exc:
+            await upstream.aclose()
+            nodes.report_failure(node, exc.__class__.__name__)
+            raise _Retry from exc
+        reason = _abort_reason(first)
+        if reason:
+            await upstream.aclose()
+            nodes.report_busy(node, reason)
+            raise _Retry
+        nodes.report_success(node, (time.monotonic() - started) * 1000)
+        handed_over = True
+
+        async def relay() -> AsyncIterator[bytes]:
+            try:
+                yield first
+                async for chunk in iterator:
+                    aborted = _abort_reason(chunk)
+                    if aborted:
+                        nodes.report_busy(node, aborted)
+                        yield _error_chunk(aborted)       # 送り始めた後の中断は再送しない
+                        return
+                    yield chunk
+            except httpx.HTTPError as exc:
+                # 送り始めた後に切れた: 再送せず「中断」で終える。使えるときだけのノードは即座に外す。
+                if node.get("on_demand"):
+                    nodes.report_busy(node, "aborted")
+                else:
+                    nodes.report_failure(node, exc.__class__.__name__)
+                yield _error_chunk("aborted")
+            finally:
+                await upstream.aclose()
+                await client.aclose()
+                st.inflight = max(0, st.inflight - 1)
+
+        async def finish() -> None:
+            # relay が一度も始まらない（クライアントが先に切れた等）と finally が走らない。二重に呼んでよい
+            try:
+                await upstream.aclose()
+            finally:
+                await client.aclose()
+                st.inflight = max(0, st.inflight - 1) if not relay_started[0] else st.inflight
+
+        relay_started = [False]
+        stream = relay()
+
+        async def tracked() -> AsyncIterator[bytes]:
+            relay_started[0] = True
+            async for chunk in stream:
+                yield chunk
+
+        return StreamingResponse(tracked(), media_type="text/event-stream", background=BackgroundTask(finish))
+    finally:
+        if not handed_over:
+            st.inflight = max(0, st.inflight - 1)
+            await client.aclose()
+
+
+def snapshot() -> dict:
+    return {"decisions": decisions(), "sticky": dict(_last_node)}
+
+
+def reset() -> None:
+    _decisions.clear()
+    _last_node.clear()

@@ -29,6 +29,7 @@ import time
 from collections import deque
 from urllib.parse import urlsplit
 
+from app.latency_stats import RING, Stat  # noqa: F401 - 経路ごとの時間の部品は共通（models_mgmt/nodes.py も使う）
 from app.news import hub_link
 
 logger = logging.getLogger("control_deck.news.hub_route")
@@ -39,34 +40,11 @@ LAG_MAX = 5000               # 写しが許される遅れ（latest の差。rep
 SLOW_MS = 1500.0             # これを超える読みは「遅い」
 SLOW_STREAK = 3              # 続けて遅い回数。超えたら手元の写しをやめて正本を既定にする
 HEDGE_MIN, HEDGE_MAX = 0.3, 2.0   # ヘッジを出すまでの待ち（秒）。その経路の p95 を基準にこの範囲へ収める
-RING = 50
 _SIOCGIFADDR = 0x8915
 _lock = threading.RLock()
 
 
 # ---- 経路ごとの時間（受け身の記録） ----
-
-class Stat:
-    __slots__ = ("ema", "ring", "n", "errors", "slow_streak", "last_ms", "last_at", "last_status", "hedge_wins", "chosen")
-
-    def __init__(self) -> None:
-        self.ema: float | None = None
-        self.ring: deque[float] = deque(maxlen=RING)
-        self.n = self.errors = self.slow_streak = self.hedge_wins = self.chosen = 0
-        self.last_ms = 0.0
-        self.last_at = 0.0
-        self.last_status = 0
-
-    def p95(self) -> float | None:
-        if not self.ring:
-            return None
-        rows = sorted(self.ring)
-        return rows[min(len(rows) - 1, int(round(0.95 * (len(rows) - 1))))]
-
-    def view(self) -> dict:
-        return {"n": self.n, "errors": self.errors, "ema_ms": round(self.ema, 1) if self.ema is not None else None, "p95_ms": round(self.p95(), 1) if self.ring else None,
-                "last_ms": round(self.last_ms, 1), "slow_streak": self.slow_streak, "hedge_wins": self.hedge_wins, "chosen": self.chosen}
-
 
 _stats: dict[str, Stat] = {}
 _counters = {"reads": 0, "writes": 0, "hedges": 0, "fallbacks": 0}
@@ -91,16 +69,7 @@ def _observe(link_id: str, method: str, path: str, ms: float, status: int) -> No
     read = _is_read(method, path)
     with _lock:
         st = _stat(link_id)
-        st.n += 1
-        st.last_ms, st.last_at, st.last_status = ms, time.time(), status
-        failed = status == 0 or status >= 500
-        if failed:
-            st.errors += 1
-        else:
-            st.ema = ms if st.ema is None else st.ema * 0.8 + ms * 0.2
-            st.ring.append(ms)
-        if read:
-            st.slow_streak = st.slow_streak + 1 if (failed or ms > SLOW_MS) else 0
+        failed = st.observe(ms, status, slow_ms=SLOW_MS, count_slow=read)
         key = "read" if read else "write"
         _counters["reads" if read else "writes"] += 1
         _pending_counts[f"noesis.{key}s"] = _pending_counts.get(f"noesis.{key}s", 0) + 1

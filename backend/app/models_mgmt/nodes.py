@@ -1,0 +1,867 @@
+"""推論の機械（ノード）の登録・信頼の区分・健康確認・空き枠。
+
+設計: ~/ControlDeck-評価/2026-12-03-複数の機械の構成の設計案.md の段 1〜2。利用者の決定（2026-12-03）:
+今後は Mac mini（チャットの主）とゲーム用 PC（使えるときだけ）を足して実質 2 台の API サーバにする。
+**守る資料は、家の LAN・鍵あり・暗号化した通信で、利用者が手元と明示して登録した自分の機械なら扱ってよい**
+（クラウドは不可のまま）。trust の昇格は利用者の明示だけ。
+
+## 区分（trust）
+- `local`: この機械（node_id="local"。今の 127.0.0.1 のランタイム群。登録は要らず、いつもある）。
+- `home_lan`: 利用者が手元と明示した自分の機械。**次の全部を満たすときだけ手元として扱う**（満たさないものは external に落とす）:
+  鍵がある・暗号化した通信（https、loopback、Tailscale のアドレス帯、または利用者が wireguard と申告）・利用者が明示して昇格した。
+- `external`: 既定。クラウドと同じ扱い（守る資料は不可）。
+
+## 手元の判定は 1 か所
+`hand_serves(base_url, model)` / `is_hand_url(base_url)`。runtime_provider（check_destination）・ai_gateway（require_local_target）・
+parallel_slots（is_local）・ゲートウェイの振り分けはここを読む。判定シート（policy_sheet）の local_llm の意味は変えない。
+
+## 健康確認
+30 秒ごとに `/v1/models`（モデルの一覧・遅延）と軽い `/health`（サーバのルート。ノードの代理は busy・reason を返す）を読む。
+失敗が続けば cooldown で外し、戻れば入れる。「使えるときだけ」（on_demand）のノードは、応答が無い・busy・遅すぎるとき即座に外す。
+busy（ゲーム中）の応答や中断の応答を要求の途中で受けたときも、30 秒を待たず即座に外す（report_busy）。復帰は健康確認だけが戻す。
+
+経路ごとの時間（EMA・p95）は Noesis の hub_route と同じ部品（app/latency_stats.Stat）。
+"""
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import ipaddress
+import logging
+import re
+import ssl
+import threading
+import time
+import uuid
+from typing import Any
+from urllib.parse import urlsplit
+
+import httpcore
+import httpx
+
+from app.config import data_dir
+from app.jsonfile import write_json
+from app.latency_stats import Stat
+
+logger = logging.getLogger("control_deck.models.nodes")
+_audit_log = logging.getLogger("control_deck.audit")
+
+LOCAL_ID = "local"
+KINDS = ("linux", "mac")
+TRUSTS = ("home_lan", "external")          # 登録できる区分（local はこの機械だけ）
+PROBE_INTERVAL_SECONDS = 30.0
+PROBE_TIMEOUT = 5.0
+HEALTH_TIMEOUT = 3.0
+ALLOWED_FAILS = 2                           # 続けて失敗したら外す回数（使えるときだけのノードは 1）
+COOLDOWN_SECONDS = 30.0
+SLOW_PROBE_MS = 3000.0                      # 使えるときだけのノードで、これを超える応答は「遅すぎる」（ゲーム中）として外す
+MAX_NODES = 16
+_ID_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,30}$")
+_TAILSCALE_V4 = ipaddress.ip_network("100.64.0.0/10")
+_TAILSCALE_V6 = ipaddress.ip_network("fd7a:115c:a1e0::/48")
+BUSY_CODES = ("node_busy", "node_aborted", "busy", "gaming")
+
+_lock = threading.RLock()
+
+
+class NodeError(ValueError):
+    pass
+
+
+# ---- 保存（data/nodes.json・原子的に書く・鍵は暗号化） ----
+
+def _path():
+    return data_dir() / "nodes.json"
+
+
+_cache: tuple[str, int, dict] | None = None
+
+
+def _load() -> dict:
+    """nodes.json を読む（要求ごとに引かれるので、更新時刻が同じなら使い回す。返すのは複製）。"""
+    import copy
+    import json
+
+    global _cache
+    path = _path()
+    try:
+        mtime = path.stat().st_mtime_ns
+    except OSError:
+        mtime = -1
+    if _cache is not None and _cache[0] == str(path) and _cache[1] == mtime:
+        return copy.deepcopy(_cache[2])
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        data = {}
+    if not isinstance(data, dict):
+        data = {}
+    nodes = data.get("nodes")
+    data["nodes"] = [n for n in nodes if isinstance(n, dict) and n.get("id")] if isinstance(nodes, list) else []
+    settings = data.get("settings")
+    data["settings"] = settings if isinstance(settings, dict) else {}
+    _cache = (str(path), mtime, copy.deepcopy(data))
+    return data
+
+
+def _save(data: dict) -> None:
+    global _cache
+    write_json(_path(), data, make_parents=True)
+    _cache = None
+
+
+def list_nodes() -> list[dict]:
+    """登録のあるノード（鍵は暗号化したまま。画面・API へは view() を通す）。"""
+    with _lock:
+        return [dict(n) for n in _load()["nodes"]]
+
+
+def get(node_id: str) -> dict | None:
+    return next((n for n in list_nodes() if n["id"] == node_id), None)
+
+
+def settings() -> dict:
+    with _lock:
+        stored = _load()["settings"]
+    return {"chat_main_node": str(stored.get("chat_main_node") or "")}
+
+
+def set_chat_main(node_id: str) -> dict:
+    """チャットの主のノード（空なら指定なし＝この機械）。将来 Mac。"""
+    node_id = str(node_id or "").strip()
+    if node_id and node_id != LOCAL_ID and get(node_id) is None:
+        raise NodeError("登録されていないノードです")
+    with _lock:
+        data = _load()
+        data["settings"]["chat_main_node"] = node_id
+        _save(data)
+    return settings()
+
+
+# ---- 宛先の検査（Ollama と同じ仕組みを使い回す: loopback か egress.lan_allowed_hosts の宛先だけ） ----
+
+def normalize_url(value: str) -> str:
+    """OpenAI 互換の `/v1` の URL に揃えて返す。宛先は ollama.validate_base_url と同じ規則で検査する。"""
+    from app.models_mgmt import ollama
+
+    text = str(value or "").strip().rstrip("/")
+    if text.endswith("/v1"):
+        text = text[:-3].rstrip("/")
+    root = ollama.validate_base_url(text)        # 受けられなければ ValueError（宛先の規則はここ 1 か所）
+    return root.rstrip("/") + "/v1"
+
+
+def _root(base_url: str) -> str:
+    return base_url[:-3] if base_url.endswith("/v1") else base_url
+
+
+def _check_port_collision(base_url: str) -> None:
+    """loopback の宛先が、この機械のランタイム・本体のポートと重なると「ポートで引く」系が取り違えるので断る。"""
+    parts = urlsplit(base_url)
+    host = (parts.hostname or "").lower()
+    if not (host == "localhost" or _is_loopback(host)):
+        return
+    from app.config import get_config
+    from app.models_mgmt import local_llm
+
+    port = parts.port or (443 if parts.scheme == "https" else 80)
+    taken = set(local_llm.endpoint_ports()) | {int(get_config().server.port)}
+    if port in taken:
+        raise NodeError("この機械のモデル・本体と同じポートです（別の機械を登録してください）")
+
+
+def _is_loopback(host: str) -> bool:
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return host == "localhost"
+
+
+def normalize_fingerprint(value: Any) -> str:
+    """証明書の sha256（16 進 64 桁。コロン・空白・大文字は許す）。空は「ピン留めなし」。"""
+    text = re.sub(r"[\s:]", "", str(value or "")).lower()
+    if text.startswith("sha256"):
+        text = text[6:].lstrip("=")
+    if text and not re.fullmatch(r"[0-9a-f]{64}", text):
+        raise NodeError("tls_fingerprint は証明書の sha256（16 進 64 桁）です")
+    return text
+
+
+def secure_transport(node: dict) -> bool:
+    """暗号化した通信か。https は「CA で検証できた」か「証明書のピン留め（sha256）が一致する設定」のときだけ
+    （検証を切った https は暗号化と数えない）。ほかは loopback・Tailscale のアドレス帯・利用者が wireguard と申告した宛先。"""
+    parts = urlsplit(str(node.get("base_url") or ""))
+    host = (parts.hostname or "").lower()
+    if parts.scheme == "https":      # loopback の https も同じ（自己署名はピンか CA の検証が要る）
+        return bool(node.get("tls_fingerprint")) or state(str(node.get("id") or "")).ca_verified
+    if _is_loopback(host):
+        return True
+    if str(node.get("tunnel") or "") == "wireguard":
+        return True
+    try:
+        ip = ipaddress.ip_address(host)
+    except ValueError:
+        return False
+    return ip in _TAILSCALE_V4 or ip in _TAILSCALE_V6
+
+
+def effective_trust(node: dict) -> tuple[str, str]:
+    """(実際に扱う区分, 理由)。手元（home_lan）は条件が全部そろうときだけ。1 つでも欠ければ external。"""
+    if node.get("id") == LOCAL_ID:
+        return "local", ""
+    if node.get("trust") != "home_lan":
+        return "external", "手元として登録されていません"
+    if not node.get("trust_confirmed_at"):
+        return "external", "利用者が手元と明示していません"
+    if not node.get("key"):
+        return "external", "鍵がありません"
+    if not secure_transport(node):
+        return "external", "暗号化した通信ではありません（https は CA で検証できるか証明書のピン留めが要ります。ほかは Tailscale・WireGuard）"
+    return "home_lan", ""
+
+
+def is_hand(node: dict) -> bool:
+    return effective_trust(node)[0] in ("local", "home_lan")
+
+
+# ---- 登録・更新・削除 ----
+
+def _clean_name(value: Any, fallback: str) -> str:
+    text = re.sub(r"\s+", " ", str(value or "")).strip()[:60]
+    return text or fallback
+
+
+def _bounded_int(value: Any, low: int, high: int, default: int = 0) -> int:
+    try:
+        return max(low, min(high, int(value)))
+    except (TypeError, ValueError):
+        return default
+
+
+def _fp(value: Any) -> str:
+    try:
+        return normalize_fingerprint(value)
+    except NodeError:
+        raise
+
+
+_MAC_RE = re.compile(r"^([0-9a-f]{2}[:-]){5}[0-9a-f]{2}$", re.I)
+
+
+def normalize_power(value: Any, current: dict | None = None) -> dict:
+    """電源の情報（将来の Wake-on-LAN・サスペンド用。いまは持つだけで、起こす・眠らせる処理は無い）。
+    wake=none/wol・mac_address・broadcast・wake_timeout_s（既定 180）・can_suspend（既定 false）・idle_suspend_min（既定 20）。"""
+    base = {"wake": "none", "mac_address": "", "broadcast": "", "wake_timeout_s": 180, "can_suspend": False, "idle_suspend_min": 20}
+    base.update(current or {})
+    if isinstance(value, dict):
+        base.update({k: v for k, v in value.items() if k in base})
+    if base["wake"] not in ("none", "wol"):
+        raise NodeError("power.wake は none か wol です")
+    mac = str(base["mac_address"] or "").strip()
+    if mac and not _MAC_RE.match(mac):
+        raise NodeError("power.mac_address は aa:bb:cc:dd:ee:ff の形です")
+    if base["wake"] == "wol" and not mac:
+        raise NodeError("Wake-on-LAN には power.mac_address が要ります")
+    broadcast = str(base["broadcast"] or "").strip()
+    if broadcast:
+        try:
+            ipaddress.ip_address(broadcast)
+        except ValueError as exc:
+            raise NodeError("power.broadcast は IP アドレスです") from exc
+    return {"wake": base["wake"], "mac_address": mac.lower().replace("-", ":"), "broadcast": broadcast,
+            "wake_timeout_s": _bounded_int(base["wake_timeout_s"], 10, 900, 180), "can_suspend": bool(base["can_suspend"]),
+            "idle_suspend_min": _bounded_int(base["idle_suspend_min"], 1, 1440, 20)}
+
+
+def create(*, name: str, base_url: str, api_key: str = "", kind: str = "linux", trust: str = "external",
+           trust_ack: bool = False, slots: int = 0, on_demand: bool = False, tunnel: str = "",
+           node_id: str = "", username: str = "", power: dict | None = None, tls_fingerprint: str = "") -> dict:
+    from app.security.crypto import encrypt_text
+
+    if kind not in KINDS:
+        raise NodeError("kind は linux か mac です")
+    if trust not in TRUSTS:
+        raise NodeError("trust は home_lan か external です（local はこの機械だけ）")
+    if trust == "home_lan" and not trust_ack:
+        raise NodeError("手元（home_lan）にするには、自分の機械であることを明示（trust_ack）してください")
+    try:
+        url = normalize_url(base_url)
+    except ValueError as exc:
+        raise NodeError(str(exc)) from exc
+    _check_port_collision(url)
+    node_id = (node_id or re.sub(r"[^a-z0-9_-]+", "-", str(name or "").lower()).strip("-")[:24] or f"node-{uuid.uuid4().hex[:6]}")
+    if not _ID_RE.match(node_id) or node_id == LOCAL_ID:
+        raise NodeError("id は英小文字・数字・- _ の 31 文字までです（local は使えません）")
+    entry = {
+        "id": node_id, "name": _clean_name(name, node_id), "base_url": url,
+        "key": encrypt_text(api_key) if api_key else "", "kind": kind, "trust": trust,
+        "trust_confirmed_at": time.strftime("%Y-%m-%dT%H:%M:%S%z") if trust == "home_lan" else "",
+        "trust_confirmed_by": username if trust == "home_lan" else "",
+        "tunnel": "wireguard" if tunnel == "wireguard" else "", "slots": _bounded_int(slots, 0, 64),
+        "on_demand": bool(on_demand), "models": [], "enabled": True, "power": normalize_power(power),
+        "tls_fingerprint": _fp(tls_fingerprint),
+        "created_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
+    }
+    with _lock:
+        data = _load()
+        if any(n["id"] == node_id for n in data["nodes"]):
+            raise NodeError("同じ id のノードが登録されています")
+        if len(data["nodes"]) >= MAX_NODES:
+            raise NodeError(f"登録できるのは {MAX_NODES} 台までです")
+        if any(n["base_url"] == url for n in data["nodes"]):
+            raise NodeError("同じ URL のノードが登録されています")
+        data["nodes"].append(entry)
+        _save(data)
+    return entry
+
+
+def update(node_id: str, patch: dict, *, username: str = "") -> tuple[dict, list[str]]:
+    """更新する。変えた項目の名前を返す（鍵の値は返さない）。宛先か鍵を変えると手元の昇格は取り消す（もう一度明示が要る）。"""
+    from app.security.crypto import encrypt_text
+
+    changed: list[str] = []
+    with _lock:
+        data = _load()
+        node = next((n for n in data["nodes"] if n["id"] == node_id), None)
+        if node is None:
+            raise NodeError("登録されていないノードです")
+        demote = False
+        if "name" in patch and patch["name"] is not None:
+            node["name"] = _clean_name(patch["name"], node["id"])
+            changed.append("name")
+        if patch.get("base_url") is not None:
+            try:
+                url = normalize_url(patch["base_url"])
+            except ValueError as exc:
+                raise NodeError(str(exc)) from exc
+            if url != node["base_url"]:
+                _check_port_collision(url)
+                if any(n["base_url"] == url and n["id"] != node_id for n in data["nodes"]):
+                    raise NodeError("同じ URL のノードが登録されています")
+                node["base_url"], node["models"], demote = url, [], True
+                changed.append("base_url")
+        if patch.get("clear_key"):
+            node["key"], demote = "", True
+            changed.append("key")
+        elif patch.get("api_key"):
+            node["key"], demote = encrypt_text(str(patch["api_key"])), True
+            changed.append("key")
+        if patch.get("kind") is not None:
+            if patch["kind"] not in KINDS:
+                raise NodeError("kind は linux か mac です")
+            node["kind"] = patch["kind"]
+            changed.append("kind")
+        if patch.get("slots") is not None:
+            node["slots"] = _bounded_int(patch["slots"], 0, 64)
+            changed.append("slots")
+        if patch.get("on_demand") is not None:
+            node["on_demand"] = bool(patch["on_demand"])
+            changed.append("on_demand")
+        if patch.get("tls_fingerprint") is not None:
+            fingerprint = normalize_fingerprint(patch["tls_fingerprint"])
+            if fingerprint != node.get("tls_fingerprint", ""):
+                node["tls_fingerprint"], demote = fingerprint, True       # ピン留めを変えたら昇格は取り消す
+                state(node_id).ca_verified = False
+                changed.append("tls_fingerprint")
+        if patch.get("power") is not None:
+            node["power"] = normalize_power(patch["power"], node.get("power"))
+            changed.append("power")
+        if patch.get("enabled") is not None:
+            node["enabled"] = bool(patch["enabled"])
+            changed.append("enabled")
+        if patch.get("tunnel") is not None:
+            tunnel = "wireguard" if patch["tunnel"] == "wireguard" else ""
+            if tunnel != node.get("tunnel"):
+                node["tunnel"], demote = tunnel, True
+                changed.append("tunnel")
+        if demote and node["trust"] == "home_lan":
+            node["trust"], node["trust_confirmed_at"], node["trust_confirmed_by"] = "external", "", ""
+            changed.append("trust_reset")
+        if patch.get("trust") is not None:
+            if patch["trust"] not in TRUSTS:
+                raise NodeError("trust は home_lan か external です（local はこの機械だけ）")
+            if patch["trust"] == "home_lan":
+                if not patch.get("trust_ack"):
+                    raise NodeError("手元（home_lan）にするには、自分の機械であることを明示（trust_ack）してください")
+                node["trust"] = "home_lan"
+                node["trust_confirmed_at"] = time.strftime("%Y-%m-%dT%H:%M:%S%z")
+                node["trust_confirmed_by"] = username
+            else:
+                node["trust"], node["trust_confirmed_at"], node["trust_confirmed_by"] = "external", "", ""
+            changed.append("trust")
+        _save(data)
+        out = dict(node)
+    _states.pop(node_id, None) if "base_url" in changed else None
+    return out, changed
+
+
+def delete(node_id: str) -> None:
+    with _lock:
+        data = _load()
+        before = len(data["nodes"])
+        data["nodes"] = [n for n in data["nodes"] if n["id"] != node_id]
+        if len(data["nodes"]) == before:
+            raise NodeError("登録されていないノードです")
+        if data["settings"].get("chat_main_node") == node_id:
+            data["settings"]["chat_main_node"] = ""
+        _save(data)
+    _states.pop(node_id, None)
+
+
+def api_key_of(node: dict) -> str:
+    from app.security.crypto import decrypt_text
+
+    token = str(node.get("key") or "")
+    if not token:
+        return ""
+    try:
+        return decrypt_text(token)
+    except Exception:  # noqa: BLE001 - 復号できなければ鍵なし（手元の判定にも通さない）
+        return ""
+
+
+def auth_headers(node: dict) -> dict[str, str]:
+    key = api_key_of(node)
+    return {"Authorization": f"Bearer {key}"} if key else {}
+
+
+# ---- 状態（メモリ。健康確認と要求の結果で更新する） ----
+
+class State:
+    __slots__ = ("stat", "healthy", "fails", "cooldown_until", "busy", "busy_reason", "inflight", "last_checked",
+                 "last_error", "slots_auto", "slots_busy_remote", "gpu", "vram", "chosen", "loaded", "switching", "switch_cost_ms", "ca_verified")
+
+    def __init__(self) -> None:
+        self.stat = Stat()
+        self.healthy: bool | None = None      # None = まだ確かめていない（最初の確認までは使ってよい）
+        self.fails = 0
+        self.cooldown_until = 0.0
+        self.busy = False
+        self.busy_reason = ""
+        self.inflight = 0
+        self.last_checked = 0.0
+        self.last_error = ""
+        self.slots_auto = 0
+        self.slots_busy_remote = 0
+        self.gpu: Any = None
+        self.vram: Any = None
+        self.chosen = 0
+        self.loaded: list[str] | None = None   # ノードの代理が /status で返す「読み込み済み」のモデル（None = 代理でない・不明）
+        self.switching = False                  # busy_switching: モデルを切り替え中（避ける）
+        self.switch_cost_ms = 0.0               # 切り替えの費用の見積り（ms。遅延に足して比べる）
+        self.ca_verified = False                # ピン留めなしの https で、CA の検証つきの接続が成功した（健康確認）
+
+
+_states: dict[str, State] = {}
+
+
+def state(node_id: str) -> State:
+    with _lock:
+        return _states.setdefault(node_id, State())
+
+
+def is_available(node: dict) -> bool:
+    """いま振ってよいか: 有効・busy でない・外されていない（cooldown の外）。"""
+    if not node.get("enabled", True):
+        return False
+    st = state(node["id"])
+    return not st.busy and st.healthy is not False and time.monotonic() >= st.cooldown_until
+
+
+def _fail_threshold(node: dict) -> int:
+    return 1 if node.get("on_demand") else ALLOWED_FAILS
+
+
+def report_failure(node: dict, error: str = "") -> None:
+    """要求・確認の失敗。続けて閾値に達したら外す（cooldown）。"""
+    st = state(node["id"])
+    with _lock:
+        st.fails += 1
+        st.last_error = error[:200]
+        st.cooldown_until = time.monotonic() + COOLDOWN_SECONDS
+        if st.fails >= _fail_threshold(node):
+            st.healthy = False
+    logger.warning("推論ノード %s の失敗を記録しました（%d 回目）: %s", node["id"], st.fails, error[:120])
+
+
+def report_busy(node: dict, reason: str = "gaming") -> None:
+    """busy（ゲーム中）の応答・中断を受けた。健康確認の 30 秒を待たず、すぐ外す。戻すのは健康確認だけ。"""
+    st = state(node["id"])
+    with _lock:
+        st.busy, st.busy_reason = True, str(reason or "busy")[:40]
+    logger.warning("推論ノード %s は busy（%s）なので外しました", node["id"], st.busy_reason)
+
+
+def report_success(node: dict, ms: float, status: int = 200) -> None:
+    st = state(node["id"])
+    with _lock:
+        st.stat.observe(ms, status, count_slow=False)
+        st.fails, st.healthy, st.cooldown_until = 0, True, 0.0
+
+
+def parse_status(body: Any) -> dict:
+    """ノードの代理の /health・/status の本文（busy・reason・gpu・vram・models・slots）を読む。形が違えば空。"""
+    if not isinstance(body, dict):
+        return {}
+    if isinstance(body.get("error"), dict):       # {"error": {"code": "node_busy", "reason": "gaming"}}
+        err = body["error"]
+        code = str(err.get("code") or err.get("type") or "")
+        if code in BUSY_CODES:
+            return {"busy": True, "reason": str(err.get("reason") or code)}
+    out: dict = {}
+    if "busy" in body:
+        out["busy"] = bool(body.get("busy"))
+        out["reason"] = str(body.get("reason") or "")
+    if "loaded" in body and isinstance(body["loaded"], list):
+        out["loaded"] = [str(m) for m in body["loaded"]]
+    if "available" in body and isinstance(body["available"], list):
+        out["available"] = [str(m) for m in body["available"]]
+    if "busy_switching" in body:
+        out["busy_switching"] = bool(body.get("busy_switching"))
+    if isinstance(body.get("switch_cost"), (int, float)) and not isinstance(body.get("switch_cost"), bool):
+        out["switch_cost"] = float(body["switch_cost"])        # 秒
+    for key in ("gpu", "vram", "models", "slots"):
+        if key in body:
+            out[key] = body[key]
+    return out
+
+
+def is_busy_error(status: int, body: Any, headers: Any = None) -> str:
+    """要求の応答が「busy・中断」か。そうなら理由（gaming など）を、違えば空。503/409/429 の本文か X-Node-Busy ヘッダで判定する。"""
+    if headers is not None:
+        value = headers.get("x-node-busy") if hasattr(headers, "get") else None
+        if value:
+            return str(value)[:40] or "busy"
+    if status in (409, 429, 503):
+        parsed = parse_status(body)
+        if parsed.get("busy"):
+            return str(parsed.get("reason") or "busy")
+    return ""
+
+
+PIN_MISMATCH = "証明書のピン留めが一致しません"
+
+
+class _PinnedStream(httpcore.AsyncNetworkStream):
+    """TLS の確立のたびに、相手の証明書（DER）の sha256 をピンと照らす。合わなければ接続を閉じて失敗させる。"""
+
+    def __init__(self, inner: Any, fingerprint: str) -> None:
+        self._inner, self._fp = inner, fingerprint
+
+    async def read(self, max_bytes, timeout=None):
+        return await self._inner.read(max_bytes, timeout=timeout)
+
+    async def write(self, buffer, timeout=None):
+        await self._inner.write(buffer, timeout=timeout)
+
+    async def aclose(self):
+        await self._inner.aclose()
+
+    async def start_tls(self, ssl_context, server_hostname=None, timeout=None):
+        tls = await self._inner.start_tls(ssl_context, server_hostname, timeout)
+        ssl_object = tls.get_extra_info("ssl_object")
+        der = ssl_object.getpeercert(binary_form=True) if ssl_object is not None else None
+        if not der or hashlib.sha256(der).hexdigest() != self._fp:
+            await tls.aclose()
+            raise httpcore.ConnectError(PIN_MISMATCH)
+        return tls
+
+    def get_extra_info(self, info):
+        return self._inner.get_extra_info(info)
+
+
+class _PinnedBackend(httpcore.AsyncNetworkBackend):
+    def __init__(self, inner: Any, fingerprint: str) -> None:
+        self._inner, self._fp = inner, fingerprint
+
+    async def connect_tcp(self, host, port, timeout=None, local_address=None, socket_options=None):
+        stream = await self._inner.connect_tcp(host, port, timeout=timeout, local_address=local_address, socket_options=socket_options)
+        return _PinnedStream(stream, self._fp)
+
+    async def connect_unix_socket(self, *args, **kwargs):
+        raise httpcore.ConnectError("UNIX ソケットへは接続しません")
+
+    async def sleep(self, seconds):
+        await self._inner.sleep(seconds)
+
+
+def http_client(node: dict, base_url: str, *, timeout: Any = PROBE_TIMEOUT) -> httpx.AsyncClient:
+    """ノードへの通信に使うクライアント。この機械の loopback はそのまま、ほかは egress の検査つき（guarded_client）で、
+    管理者が設定 egress.lan_allowed_hosts に書いた LAN の宛先だけに出る（Ollama と同じ許可の仕組みを使い回す。リダイレクトは辿らない）。
+    https でピン留め（tls_fingerprint）があるノードは、CA の検証の代わりに接続のたびに相手の証明書の sha256 を照らす（自己署名の代理用）。
+    ピン留めが無い https は CA の検証（従来どおり）。"""
+    from app.config import get_config
+    from app.web_collector import egress
+
+    parts = urlsplit(base_url)
+    host = (parts.hostname or "").lower()
+    loopback = _is_loopback(host)
+    fingerprint = str(node.get("tls_fingerprint") or "")
+    if fingerprint and parts.scheme == "https":
+        inner = httpcore.AnyIOBackend() if loopback else egress.GuardedBackend(egress.lan_policy(get_config().egress.lan_allowed_hosts))
+        context = ssl.create_default_context()
+        context.check_hostname, context.verify_mode = False, ssl.CERT_NONE      # 検証の代わりにピンで照らす（_PinnedStream）
+        transport = httpx.AsyncHTTPTransport(trust_env=False, retries=0)
+        transport._pool = httpcore.AsyncConnectionPool(  # noqa: SLF001 - httpx は network_backend を受け取らない（egress.guarded_transport と同じ）
+            ssl_context=context, max_connections=10, http1=True, http2=False, retries=0,
+            network_backend=_PinnedBackend(inner, fingerprint))
+        return httpx.AsyncClient(transport=transport, timeout=timeout, follow_redirects=False, trust_env=False)
+    if loopback:
+        from app.http_tls import shared_ssl_context
+        return httpx.AsyncClient(verify=shared_ssl_context(), timeout=timeout, trust_env=False, follow_redirects=False)
+    return egress.guarded_client(timeout=timeout, policy=egress.lan_policy(get_config().egress.lan_allowed_hosts))
+
+
+def note_connect_error(node: dict, exc: Exception) -> str:
+    """接続の失敗を記録する。証明書のピンが合わないときは状態に「証明書が違う」を残し、監査へ書く。失敗の文を返す。"""
+    if PIN_MISMATCH in str(exc):
+        _audit_log.warning("audit action=inference_node.tls_mismatch node=%s result=denied", node["id"])
+        report_failure(node, "証明書が違う")
+        return "証明書が違う"
+    report_failure(node, exc.__class__.__name__)
+    return exc.__class__.__name__
+
+
+async def _get(client: httpx.AsyncClient, url: str, headers: dict, timeout: float) -> tuple[int, Any, float]:
+    started = time.monotonic()
+    try:
+        response = await client.get(url, headers=headers, timeout=timeout)
+    except httpx.HTTPError as exc:
+        return 0, PIN_MISMATCH if PIN_MISMATCH in str(exc) else str(exc.__class__.__name__), (time.monotonic() - started) * 1000
+    try:
+        body = response.json()
+    except ValueError:
+        body = None
+    return response.status_code, body, (time.monotonic() - started) * 1000
+
+
+async def probe(node: dict) -> dict:
+    """1 台の健康確認（/v1/models と /health を並べて読む）。結果を状態へ反映し、読んだ内容を返す。"""
+    st = state(node["id"])
+    try:
+        base = normalize_url(node["base_url"])          # 保存後に設定が変わっても、許可の外へは出ない
+    except ValueError as exc:
+        report_failure(node, f"宛先が許可されていません: {exc}")
+        st.last_checked = time.time()
+        return {"ok": False, "error": str(exc)}
+    headers = auth_headers(node)
+    async with http_client(node, base) as client:
+        (m_status, m_body, m_ms), (h_status, h_body, _) = await asyncio.gather(
+            _get(client, base + "/models", headers, PROBE_TIMEOUT),
+            _get(client, _root(base) + "/health", headers, HEALTH_TIMEOUT))
+        parsed = parse_status(h_body) or parse_status(m_body)
+        if (parsed.get("busy") is not None) and h_status:
+            # ノードの代理は /status にも同じ形を返す（gpu・vram・slots を足すため）
+            s_status, s_body, _ = await _get(client, _root(base) + "/status", headers, HEALTH_TIMEOUT)
+            if s_status == 200:
+                parsed = {**parsed, **parse_status(s_body)}
+        slots_total = 0
+        if not parsed.get("busy") and m_status == 200 and not node.get("slots") and not parsed.get("slots"):
+            sl_status, sl_body, _ = await _get(client, _root(base) + "/slots", headers, HEALTH_TIMEOUT)
+            if sl_status == 200 and isinstance(sl_body, list):
+                slots_total = len(sl_body)
+                st.slots_busy_remote = sum(1 for s in sl_body if isinstance(s, dict) and s.get("is_processing"))
+    st.last_checked = time.time()
+    result: dict = {"ok": False, "ms": round(m_ms, 1), "busy": False}
+    if parsed.get("busy"):
+        report_busy(node, parsed.get("reason") or "busy")
+        result.update(busy=True, reason=st.busy_reason)
+        return result
+    if m_status == 200 and isinstance(m_body, dict) and isinstance(m_body.get("data"), list):
+        ids = [str(item.get("id")) for item in m_body["data"] if isinstance(item, dict) and item.get("id")]
+        if node.get("on_demand") and m_ms > SLOW_PROBE_MS:
+            report_busy(node, "slow")          # 応答が遅すぎる（ゲーム中で GPU・CPU を取られている）ときは外す
+            result.update(busy=True, reason="slow")
+            return result
+        with _lock:
+            st.busy, st.busy_reason = False, ""
+            st.fails, st.healthy, st.cooldown_until, st.last_error = 0, True, 0.0, ""
+            if base.startswith("https://") and not node.get("tls_fingerprint"):
+                st.ca_verified = True          # ピン留めなしの https の接続が成功 = CA の検証を通った
+            st.stat.observe(m_ms, 200, count_slow=False)
+            if slots_total:
+                st.slots_auto = slots_total
+            elif isinstance(parsed.get("slots"), int):
+                st.slots_auto = int(parsed["slots"])
+            st.gpu, st.vram = parsed.get("gpu"), parsed.get("vram")
+            st.loaded = parsed.get("loaded")
+            st.switching = bool(parsed.get("busy_switching"))
+            st.switch_cost_ms = float(parsed.get("switch_cost") or 0.0) * 1000.0
+        for extra in parsed.get("available") or []:
+            if extra not in ids:
+                ids.append(extra)               # 置いてある（まだ読み込んでいない）モデルも「持っている」
+        _remember_models(node["id"], sorted(set(ids)))
+        result.update(ok=True, models=ids)
+        return result
+    if m_status == 0 and m_body == PIN_MISMATCH:
+        _audit_log.warning("audit action=inference_node.tls_mismatch node=%s result=denied", node["id"])
+    error = "証明書が違う" if m_body == PIN_MISMATCH and m_status == 0 else "鍵が受け付けられません" if m_status in (401, 403) else (
+        "応答がありません" if m_status == 0 else f"/v1/models が HTTP {m_status} を返しました")
+    st.stat.observe(m_ms, 0, count_slow=False)
+    report_failure(node, error)
+    result["error"] = error
+    return result
+
+
+def _remember_models(node_id: str, models: list[str]) -> None:
+    with _lock:
+        data = _load()
+        for node in data["nodes"]:
+            if node["id"] == node_id and node.get("models") != models:
+                node["models"] = models
+                _save(data)
+                return
+
+
+async def probe_all() -> None:
+    nodes = [n for n in await asyncio.to_thread(list_nodes) if n.get("enabled", True)]
+    await asyncio.gather(*(probe(n) for n in nodes), return_exceptions=True)
+
+
+async def health_loop() -> None:
+    """30 秒ごとに全ノードを確かめる（常駐。登録が無ければ何もしない）。"""
+    while True:
+        try:
+            await probe_all()          # 起動の直後にも 1 回（CA の検証済みの印はメモリだけなので）
+            await asyncio.sleep(PROBE_INTERVAL_SECONDS)
+        except asyncio.CancelledError:
+            raise
+        except Exception:  # noqa: BLE001 - 確認の不調で本体を落とさない
+            logger.exception("推論ノードの健康確認に失敗しました")
+
+
+# ---- 手元の判定（守る資料）。登録のあるノードだけを見る ----
+
+def _node_for_url(base_url: str) -> dict | None:
+    registered = list_nodes()
+    if not registered:
+        return None                   # 登録が無ければ（ほとんどの環境）宛先の検査もしない
+    try:
+        target = normalize_url(base_url)
+    except ValueError:
+        return None
+    return next((n for n in registered if n["base_url"] == target), None)
+
+
+def node_for_url(base_url: str) -> dict | None:
+    """この宛先に登録のあるノード（無ければ None）。"""
+    return _node_for_url(base_url)
+
+
+def is_hand_url(base_url: str) -> bool:
+    """この宛先が、登録済みで手元の条件を満たすノードか（loopback のこの機械は含めない。それは従来の判定）。"""
+    node = _node_for_url(base_url)
+    return bool(node and is_hand(node))
+
+
+def nodes_serving(model: str) -> list[dict]:
+    return [n for n in list_nodes() if n.get("enabled", True) and model in (n.get("models") or [])]
+
+
+def asleep_nodes(model: str) -> list[dict]:
+    """そのモデルを持つノードのうち、応答が無いが起こせる（wake=wol）もの。"""
+    return [n for n in nodes_serving(model) if view(n)["status"] == "asleep"]
+
+
+def has_loaded(node: dict, model: str) -> bool:
+    """そのモデルを読み込み済みか。代理でないノード（loaded を返さない）は、持っているモデルは読み込み済みとみなす。"""
+    st = state(node["id"])
+    return model in st.loaded if st.loaded is not None else model in (node.get("models") or [])
+
+
+def has_remote_alias(model: str) -> bool:
+    return bool(model) and bool(nodes_serving(model))
+
+
+def hand_serves(model: str) -> bool:
+    """このモデル名が手元のノードにあり、手元でないノードには無いとき True（取り違えを断つ: 同じ名前が外のノードにもあれば False）。"""
+    serving = nodes_serving(model)
+    return bool(serving) and all(is_hand(n) for n in serving)
+
+
+# ---- 画面・API 向けの形と空き枠 ----
+
+def slots_total(node: dict) -> int:
+    return max(1, int(node.get("slots") or state(node["id"]).slots_auto or 1))
+
+
+def slots_busy(node: dict) -> int:
+    st = state(node["id"])
+    return min(slots_total(node), max(st.inflight, st.slots_busy_remote))
+
+
+def view(node: dict) -> dict:
+    """画面・API へ返す形。鍵の値は出さない（has_key だけ）。"""
+    st = state(node["id"])
+    trust, reason = effective_trust(node)
+    now = time.monotonic()
+    status = ("busy" if st.busy else "down" if (st.healthy is False or (st.healthy is None and st.fails > 0)) else "cooldown" if now < st.cooldown_until
+              else "unknown" if st.healthy is None else "up")
+    power = normalize_power(None, node.get("power"))
+    if status == "down" and power["wake"] == "wol":
+        status = "asleep"        # 応答が無いが、起こせる（Wake-on-LAN）印
+    if not node.get("enabled", True):
+        status = "disabled"
+    return {
+        "id": node["id"], "name": node["name"], "base_url": node["base_url"], "kind": node["kind"],
+        "trust": node["trust"], "effective_trust": trust, "trust_reason": reason,
+        "trust_confirmed_at": node.get("trust_confirmed_at", ""), "trust_confirmed_by": node.get("trust_confirmed_by", ""),
+        "tls_fingerprint": node.get("tls_fingerprint", ""), "tls_pinned": bool(node.get("tls_fingerprint")),
+        "has_key": bool(node.get("key")), "tunnel": node.get("tunnel", ""), "secure_transport": secure_transport(node),
+        "models": list(node.get("models") or []), "slots": int(node.get("slots") or 0), "slots_total": slots_total(node),
+        "slots_busy": slots_busy(node), "on_demand": bool(node.get("on_demand")), "enabled": bool(node.get("enabled", True)),
+        "status": status, "busy_reason": st.busy_reason, "last_error": st.last_error,
+        "last_checked": st.last_checked, "latency_ms": round(st.stat.ema, 1) if st.stat.ema is not None else None,
+        "p95_ms": round(st.stat.p95(), 1) if st.stat.ring else None, "gpu": st.gpu, "vram": st.vram,
+        "loaded": st.loaded, "switching": st.switching, "power": power,
+    }
+
+
+def local_view() -> dict:
+    """この機械（node_id="local"）の行。管理中のランタイムの LLM をまとめる。"""
+    from app.models_mgmt import local_llm, parallel_slots
+
+    instances = local_llm.llm_instances()
+    return {"id": LOCAL_ID, "name": "この機械", "kind": "linux", "trust": "local", "effective_trust": "local",
+            "power": {"wake": "none", "mac_address": "", "broadcast": "", "wake_timeout_s": 180,
+                      "can_suspend": False, "idle_suspend_min": 20},   # 司令塔が載っているので眠らせない（固定）
+            "models": [str(i["alias"]) for i in instances],
+            "slots_total": sum(parallel_slots.slots_of(i) for i in instances if i.get("loaded")) or
+            max([parallel_slots.slots_of(i) for i in instances] or [1]),
+            "slots_busy": _local_busy(instances)}
+
+
+def _local_busy(instances: list[dict]) -> int:
+    try:
+        from app.models_mgmt import swap_scheduler
+
+        running = swap_scheduler.get_scheduler()._running  # noqa: SLF001
+        return sum(int(running.get(str(i["alias"]), 0)) for i in instances)
+    except Exception:  # noqa: BLE001 - 読めなくても一覧は返す
+        return 0
+
+
+def capacity_remote() -> list[dict]:
+    """登録したノードの空き枠。{node_id・trust・kind・models・slots_total・slots_busy・latency_ms・healthy}。"""
+    rows = []
+    for node in list_nodes():
+        v = view(node)
+        rows.append({"node_id": node["id"], "trust": v["effective_trust"], "kind": node["kind"], "models": v["models"],
+                     "slots_total": v["slots_total"], "slots_busy": v["slots_busy"], "latency_ms": v["latency_ms"],
+                     "healthy": is_available(node)})
+    return rows
+
+
+def local_capacity_row(local: dict) -> dict:
+    return {"node_id": LOCAL_ID, "trust": "local", "kind": local.get("kind", "linux"), "models": local["models"],
+            "slots_total": local["slots_total"], "slots_busy": local["slots_busy"], "latency_ms": None, "healthy": True}
+
+
+def capacity() -> list[dict]:
+    """ノードごとの空き枠（この機械も node_id="local" の 1 行）。スウォームの班（capacity）と同じ形。同期の関数（thread から呼ぶ）。"""
+    return [local_capacity_row(local_view()), *capacity_remote()]
+
+
+def reset() -> None:
+    """試験用: メモリの状態を空に戻す。"""
+    _states.clear()

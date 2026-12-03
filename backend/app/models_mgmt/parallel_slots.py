@@ -44,15 +44,25 @@ def helper_slots(slots: int) -> int:
 
 def resolve_instance(base_url: str, model: str) -> dict | None:
     """宛先（ポート）かモデルの別名からローカルのモデル設定を探す。見つからなければ None。"""
-    from app.models_mgmt import local_llm
+    from app.models_mgmt import local_llm, nodes
 
     try:
+        node = nodes._node_for_url(base_url) if base_url else None  # noqa: SLF001 - 同じ package の部品
+        if node is not None:
+            # ノードの URL を直に指すとき: そのノードの枠（登録かノードの申告）
+            return {"alias": model, "runtime": "llama.cpp", "n_parallel": nodes.slots_total(node), "node_id": node["id"]}
         port = urlsplit(base_url or "").port
         if port:
             item = local_llm.instance_for_port(port)
             if item is not None:
                 return item
-        return local_llm.find(model) if model else None
+        item = local_llm.find(model) if model else None
+        if item is None and model and nodes.has_remote_alias(model):
+            # ゲートウェイ宛の、別の機械のノードだけが持つモデル: そのノードの枠の合計（空きの多い方へ振られる）
+            serving = nodes.nodes_serving(model)
+            return {"alias": model, "runtime": "llama.cpp", "n_parallel": sum(nodes.slots_total(n) for n in serving),
+                    "node_id": ",".join(n["id"] for n in serving)}
+        return item
     except Exception as exc:  # noqa: BLE001 - 設定が読めなくても調査は止めない
         logger.info("並列数を読めませんでした（1 本にします）: %s", type(exc).__name__)
         return None
@@ -60,9 +70,13 @@ def resolve_instance(base_url: str, model: str) -> dict | None:
 
 def is_local(base_url: str) -> bool:
     try:
-        return urlsplit(base_url or "").hostname in _LOCAL_HOSTS
+        if urlsplit(base_url or "").hostname in _LOCAL_HOSTS:
+            return True
     except ValueError:
         return False
+    from app.models_mgmt import nodes
+
+    return nodes.is_hand_url(base_url)     # 手元のノード（自分の機械）もローカルとして数える
 
 
 def background_parallel(base_url: str, model: str, override: int = 0) -> int:
