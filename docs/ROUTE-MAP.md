@@ -5,11 +5,11 @@
 地図に無いルート（ゲートウェイの呼び出し元・MCP の道具・通知の種類・外部への出口・tmux への送り込み）は `backend/tests/test_route_map.py` が落とす。`./deck.sh route-verify` は、地図がコードの実際（実在・逆向き・守りの裏付け・地図の外の出口）と合っているかも確かめる。
 秘密（鍵の値）は書かない。「どこに保存されるか」だけを書く。
 
-- ルート: 162 本、ノード: 54 個
+- ルート: 164 本、ノード: 55 個
 
 ## 検証の結果（`./deck.sh route-verify`）
 
-- 検査 958 件: 合格 958・既知の不合格 0・新しい不合格 0
+- 検査 971 件: 合格 971・既知の不合格 0・新しい不合格 0
 - 守りなしのルート: `dev-test-run`
 
 | 検査 | 合格 | 既知の不合格 | 新しい不合格 |
@@ -17,11 +17,11 @@
 | `egress_call_internal_only` | 10 | 0 | 0 |
 | `egress_internal_only` | 26 | 0 | 0 |
 | `gateway_caller_exists` | 5 | 0 | 0 |
-| `guard` | 383 | 0 | 0 |
+| `guard` | 388 | 0 | 0 |
 | `llm_call_is_mapped` | 15 | 0 | 0 |
-| `mcp_tool_exists` | 51 | 0 | 0 |
+| `mcp_tool_exists` | 53 | 0 | 0 |
 | `notify_kind_exists` | 24 | 0 | 0 |
-| `owner_exists` | 444 | 0 | 0 |
+| `owner_exists` | 450 | 0 | 0 |
 
 ## 守りの印（guards）
 
@@ -88,7 +88,7 @@ flowchart LR
 | `ui-terminal-ws` | 画面（frontend / React） | Terminal（tmux・PTY） | api | Terminal の入出力（WebSocket・スクロール履歴・添付） | `auth` `audit` | `backend/app/terminals/router.py`<br>`backend/app/terminals/stream.py` |  |
 | `dev-test-ledger-read` | テスト管理ハーネス（tools/testharness。囲い・掃除・台帳。./deck.sh tests） | backend（FastAPI） | file | 試験の台帳（tools/testharness の SQLite。置き場は設定 testharness_store）を読み取り専用で開き、診断の「試験」欄とホームの要対応（tests: の行）に出す。失敗の成果物（ログ・trace・画面写真）の本文は、台帳に載った成果物の置き場の下のログだけ。試験の目録の数（目的の未記入・対象の消えた試験）も診断の欄へ（要対応には出さない） | `auth` `path_check` | `backend/app/diagnostics/testledger.py`<br>`backend/app/diagnostics/testcatalog.py`<br>`backend/app/diagnostics/router.py`<br>`backend/app/alerts/home_notice.py` | 書き込まない（mode=ro）。診断の API は管理者（settings.manage）だけ・ホームの行も同じ権限。置き場の外のパスは realpath で 403。ホームへ出すかは端末ごとの設定（homeTestFailures）。2026-12-01 T2 |
 
-### LLM（ゲートウェイ・ローカル・外部）（23 本）
+### LLM（ゲートウェイ・ローカル・外部）（24 本）
 
 ```mermaid
 flowchart LR
@@ -109,6 +109,7 @@ flowchart LR
   maya["Maya"]
   radiance["Radiance"]
   sly["Sly-Radiance"]
+  steam_node["ノードの代理（SteamOS のゲーム用 PC。node-agent/。ゲーム中は busy を返し、推論を中断して GPU を空ける）"]
   ollama["Ollama"]
   openrouter["外部 LLM（OpenRouter ほか）"]
   cpu_llm["CPU の LLM（ニュースの下ごしらえ用。本体の子プロセスの llama-server・一時のポート・127.0.0.1 だけ）"]
@@ -129,6 +130,7 @@ flowchart LR
   gateway -->|"llm-local-maya (gateway)"| maya
   gateway -->|"llm-local-radiance (gateway)"| radiance
   gateway -->|"llm-local-sly (gateway)"| sly
+  gateway -->|"llm-steamos-node (gateway)"| steam_node
   runtime_provider -->|"llm-local-ollama (gateway)"| ollama
   gateway -->|"llm-cloud (gateway)"| openrouter
   backend -->|"llm-cloud-egress (egress)"| openrouter
@@ -156,6 +158,7 @@ flowchart LR
 | `llm-local-maya` | LLM ゲートウェイ（/api/v1/llm/v1） | Maya | gateway | Maya（Maya-S・DS-XS）への転送 | `loopback` | `backend/app/models_mgmt/maya_s.py` |  |
 | `llm-local-radiance` | LLM ゲートウェイ（/api/v1/llm/v1） | Radiance | gateway | Radiance（podman のコンテナ）への転送 | `loopback` | `backend/app/models_mgmt/radiance.py`<br>`backend/app/models_mgmt/container_runtime.py` |  |
 | `llm-local-sly` | LLM ゲートウェイ（/api/v1/llm/v1） | Sly-Radiance | gateway | Sly-Radiance への転送 | `loopback` | `backend/app/models_mgmt/sly_radiance.py` |  |
+| `llm-steamos-node` | LLM ゲートウェイ（/api/v1/llm/v1） | ノードの代理（SteamOS のゲーム用 PC。node-agent/。ゲーム中は busy を返し、推論を中断して GPU を空ける） | gateway | SteamOS のゲーム用 PC（ノードの代理 node-agent）への転送。/v1/* は代理が手元の llama-server へ中継し、/status・/health は代理が答える | `auth` `no_secrets` `loopback` | `node-agent/nodeagent.py`<br>`node-agent/gamedetect.py` | 別の機械（家の LAN・鍵あり・TLS か WireGuard/Tailscale の中だけ。登録時に利用者が trust=home_lan を明示したときだけ守る資料も可）。代理は Bearer の鍵（保存は sha256 だけ）がない要求を 401 で断り、llama-server は 127.0.0.1 だけで聞く。ゲーム中（Steam の reaper SteamLaunch AppId=）を 2 秒ごとに見て、見つけたら busy（reason=gaming）を返して新しい依頼を 503 で断り、走っている依頼を中断して llama-server を止める。終わって既定 120 秒後に起こし直し、読み込みが済んだら busy を外す。ゲートウェイは busy のノードへ振らず、開始前に切れた依頼は次のノードへ回す（形は node-agent/README.md の /status） |
 | `llm-local-ollama` | 内部の LLM の直結（runtime_provider。ゲートウェイの HTTP へ戻らず実インスタンスを叩く） | Ollama | gateway | Ollama への直結（ゲートウェイは Ollama へ転送しない。管理の一員でもない） | `loopback` `audit` | `backend/app/models_mgmt/ollama.py` | 宛先 base_url は settings.manage だけが変えられ、loopback か egress.lan_allowed_hosts の宛先だけ受け、変更は監査に残る |
 | `llm-cloud` | LLM ゲートウェイ（/api/v1/llm/v1） | 外部 LLM（OpenRouter ほか） | gateway | 外部モデル（cloud:）へ転送。月の上限・データの扱い（zdr・deny）を要求ごとに付ける | `confidential` `content_fingerprint` `approval` `audit` `ssrf_guard` `no_secrets` | `backend/app/models_mgmt/gateway.py`<br>`backend/app/models_mgmt/cloud.py`<br>`backend/app/models_mgmt/content_guard.py` | 秘密の印は呼び出し元の許可より先に 403。印が無くても、本文が守るデータ（非公開の特許文書・規格・local_only 文書・案件）の写しなら 403（content_guard）。送り先は固定 URL（custom だけ HTTPS の利用者指定）。キーは暗号化して保存 |
 | `llm-cloud-egress` | backend（FastAPI） | 外部 LLM（OpenRouter ほか） | egress | 外部プロバイダ（OpenRouter・OpenAI 等）への管理系の通信（モデル一覧・ZDR 一覧・残高。キーを付けて送るのはモデル一覧と残高） | `confidential` `approval` `audit` | `backend/app/models_mgmt/cloud.py` | 送る直前に ensure_external_allowed（秘密の会話のスコープでは止める）を通る。モデルへの生成の送信はゲートウェイ（llm-cloud） |
@@ -201,7 +204,7 @@ flowchart LR
 | `skills-serve-assistant` | 導入したスキルの置き場（data/skills/versions と、台本を除いた写し delivered） | AI アシスタント（チャット） | api | AI アシスタントの会話で、モデルが skill_list（目録）・skill_load（本文）・skill_read（資料 1 つ）を呼ぶ（段 6。範囲に assistant があるスキルだけ） | `path_check` `audit` `local_only` `content_fingerprint` | `backend/app/skills/serve.py`<br>`backend/app/skills/delivery.py`<br>`backend/app/workflows/chat_tools.py`<br>`backend/app/workflows/chat_persist.py` | 台本（scripts/・実行ビット・#!・台本の拡張子）は目録の資料にも出さず skill_read でも読ませない。目録は件数＋最大 20 行。手元のフォルダから入れたスキルはクラウドのモデルへ出さない（ローカルのモデルだけ）。クラウドのモデルへ返す本文・資料は content_guard（守る資料の指紋）へ通し、写しがあれば断る（照合できなければ断る）。本文・資料を返したときだけ監査 skill.use（担い手・会話・スキル・どの道具か）。道具を受け付けないモデルには出さない |
 | `skills-serve-workflow` | 導入したスキルの置き場（data/skills/versions と、台本を除いた写し delivered） | Workflow エンジン・Project Lab | api | Workflow の LLM ノード（llm.chat）の設定「スキル」で選んだものの本文だけを system へ差し込む（段 6。範囲に workflow があるスキルだけ。目録・資料・台本は入れない） | `path_check` `audit` `local_only` `content_fingerprint` | `backend/app/skills/serve.py`<br>`backend/app/workflows/nodes.py` | 自動では選ばない（フローは再現できることが大事）。選んだものが使えない・クラウドのモデルへ渡せない・守る資料の写しを含むときは黙って抜かずノードを止める。監査 skill.use |
 
-### ControlDeck の MCP の道具（13 本）
+### ControlDeck の MCP の道具（14 本）
 
 ```mermaid
 flowchart LR
@@ -222,6 +225,7 @@ flowchart LR
   mcp -->|"mcp-knowledge (mcp)"| knowledge
   mcp -->|"mcp-noesis (mcp)"| news_hub
   mcp -->|"mcp-patent (mcp)"| backend
+  mcp -->|"mcp-research-store (mcp)"| knowledge
   mcp -->|"mcp-diagnostics (mcp)"| backend
   mcp -->|"mcp-ops (mcp)"| host_systemd
   mcp -->|"mcp-contract (mcp)"| backend
@@ -239,6 +243,7 @@ flowchart LR
 | `mcp-knowledge` | ControlDeck の MCP サーバー | ナレッジ・特許・規格 | mcp | ナレッジの検索（つないでいれば Noesis の公開の行も横断で足す） | `auth` `confidential` | `backend/app/addons/agent_mcp.py`<br>`backend/app/knowledge/unified_search.py`<br>`backend/app/knowledge/federated.py` | 中身は串刺し検索のエンジン（search-unified。cloud 扱い）。件数＋最大 5 行と上位の骨格。Noesis へは、結果・範囲に守る資料が無いときだけ問う（knowledge/federated）。返すのは公開・AI 利用可の行だけ |
 | `mcp-noesis` | ControlDeck の MCP サーバー | Noesis | mcp | Noesis（ハブ）を探す・読む・変化と食い違いを見る道具 3 本（旧 news_knowledge を吸収）。記事・物・出来事の短い一覧→ref で中身→物の変化・食い違い（出どころ違いで値が違う組。LLM なし・件数＋最大 5 行）と条件つきの数値 | `auth` `confidential` | `backend/app/addons/agent_mcp.py`<br>`backend/app/knowledge/noesis_tools.py` | MCP の相手のモデルは分からないので公開の区分だけ（行ごとに区分と protection を検査）。見張りの一覧・好み・調査の記録・金庫の分野は出さない（見張りの変化は notify-noesis-watch のローカルの仕事だけが引く）。ハブへは読む API だけ（LAN）。件数・大きさに上限 |
 | `mcp-patent` | ControlDeck の MCP サーバー | backend（FastAPI） | mcp | 特許の道具 2 本（patent_get: 番号で取る＝無ければ取り込む・書誌/要約/独立請求項/課題/解決手段を短く返す、patent_search: 語で探す＝番号・題名・出願人の最大 5 行）。AI アシスタントのチャットの道具 patent_get・patent_search も同じ中身 | `auth` `approval` `audit` `confidential` | `backend/app/addons/agent_mcp.py`<br>`backend/app/knowledge/patent_tools.py`<br>`backend/app/workflows/chat_tools.py` | 取得は既存の道だけ（knowledge/sources の gpatents → Web 収集 fetch.collect〔robots・関所・専用の取り出し〕。外への出口は ext-knowledge-sources）。語で探すのは利用者の承認（approved=true）が要り、承認なしは送らず承認を求める文を返す。承認があっても patents/egress.check（案件の未公開の文章の写し）を通す。秘密の会話（守る資料に触れた会話）では語も番号も外へ出さない。MCP の相手は cloud とみなし守る資料を返さない。監査 patent.search_tool は語でなく長さと承認の有無だけ。件数＋最大 5 行 |
+| `mcp-research-store` | ControlDeck の MCP サーバー | ナレッジ・特許・規格 | mcp | 調査と根拠の保存・参照の道具 2 本（research_save: 問い・答え・根拠の資料を調査として知識へ入れる、research_get: 調査と根拠を読む）。AI アシスタントの答えも会話の終わりに同じ入口で自動で入る（設定 auto_save・既定は入） | `auth` `confidential` | `backend/app/addons/agent_mcp.py`<br>`backend/app/knowledge/research.py`<br>`backend/app/knowledge/intake.py`<br>`backend/app/workflows/chat_persist.py` | 入口は intake の 1 本（種類 research・web_source・判定シートの c-research-bound）。守る資料・守る会話に結び付いた調査と根拠の Web ページは機密・手元の LLM だけ（ai_use=local_only）で、research_get は返さない。根拠の Web ページは URL の指紋で 1 件にまとまり、知識の中に既にある文書は新しく作らず ref で結ぶ。外への取得はしない（調べた結果を入れるだけ） |
 | `mcp-diagnostics` | ControlDeck の MCP サーバー | backend（FastAPI） | mcp | 診断の情報（ログの要約など） | `auth` `no_secrets` | `backend/app/addons/agent_mcp.py`<br>`backend/app/diagnostics/report.py` |  |
 | `mcp-ops` | ControlDeck の MCP サーバー | systemd・Podman・ホストの CLI | mcp | 本番の操作の道具（状態・ログ・資源・履歴・git・健康確認・バックアップ・config・ジョブ・Add-on・ランタイムの読み取りと、unit の再起動・停止・起動・本体と Add-on の更新・前の版へ戻す・ランタイムの起動停止・ジョブを止める）。capability `ops`（読む + 操作）か `ops_read`（読むだけ）の箱だけ | `auth` `approval` `audit` `no_secrets` `loopback` `content_fingerprint` | `backend/app/addons/agent_mcp.py`<br>`backend/app/addons/ops_tools.py`<br>`backend/app/maintenance/self_update.py`<br>`backend/app/maintenance/auto_update.py`<br>`backend/app/maintenance/sandbox_gateway.py`<br>`backend/app/models_mgmt/content_guard.py` | 許可は 3 重: 中継が箱の段階（ops=全部・ops_read=読む道具だけ）に応じて通す・agent_mcp が token の持ち主と箱の一致・箱の段階・settings.manage を確かめる（AI チームの担い手は不可）・unit と版を固定の集合に絞る。操作は成否とも監査（ops.tool）。止める系は dry_run と confirmed_by_user が要る。ログ・履歴・ジョブの出力は redact を通し、ログとジョブの題は content_guard の索引で守る資料に当たる行を伏せる（照合できなければ返さない）。薄い操作は既存の関所を呼ぶだけ（unit = systemctl の許可集合・Add-on の更新 = features/router.start_update_job・ランタイム = models_mgmt/local_llm・ジョブ = jobs/router.cancel_visible_job）。戻した版は自動更新の対象から外す（auto_update の保留。新しい Release か手動の更新で解ける）。守る資料の DB・ファイルを読む道具は第 3 段まで作らない |
 | `mcp-contract` | ControlDeck の MCP サーバー | backend（FastAPI） | mcp | 道具の契約（引数の仕様）の取得 | `auth` | `backend/app/addons/agent_mcp.py`<br>`backend/app/addons/contract.py` |  |
@@ -589,6 +594,8 @@ flowchart LR
 | `control_deck.noesis_changes` | `mcp-noesis` |
 | `control_deck.patent_get` | `mcp-patent` |
 | `control_deck.patent_search` | `mcp-patent` |
+| `control_deck.research_save` | `mcp-research-store` |
+| `control_deck.research_get` | `mcp-research-store` |
 | `control_deck.diagnostics` | `mcp-diagnostics` |
 | `control_deck.ops_status` | `mcp-ops` |
 | `control_deck.ops_health` | `mcp-ops` |
@@ -676,6 +683,7 @@ flowchart LR
 | `radiance` | Radiance |
 | `sly` | Sly-Radiance |
 | `ollama` | Ollama |
+| `steam_node` | ノードの代理（SteamOS のゲーム用 PC。node-agent/。ゲーム中は busy を返し、推論を中断して GPU を空ける） |
 | `openrouter` | 外部 LLM（OpenRouter ほか） |
 | `assistant` | AI アシスタント（チャット） |
 | `workflows` | Workflow エンジン・Project Lab |
