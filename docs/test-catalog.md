@@ -3,8 +3,8 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 374 ファイル、4122 テスト（目的の未記入 7 ファイル）
-- E2E: 179 spec、445 テスト
+- backend: 376 ファイル、4155 テスト（目的の未記入 7 ファイル）
+- E2E: 180 spec、447 テスト
 
 ## backend（backend/tests）
 
@@ -3612,6 +3612,22 @@
 - `test_running_stream_is_aborted_when_game_starts`
 - `test_plain_http_only_on_loopback_or_tunnel`
 
+### backend/tests/test_node_agent_package.py
+
+目的: ノードの代理（node-agent/）の「配れる形」（パッケージ・署名・入れる側）の試験。一時のホームで模擬し、実機（SteamOS）・本番・外へは触れない。 目的: (1) パッケージに実行に要るものだけが入り（試験・packaging・開発のファイルは入らない）、同じ入力から同じ sha256 になること (2) SHA256SUMS と署名（Ed25519）が正しく、改ざん・別の鍵・署名なしは入れる側が断ること（公開鍵の無い install.sh は署名なしを黙って通さない） (3) install-pkg が版ごとのフォルダ＋current のリンクへ展開し、前の版を 1 つだけ残し、設定・鍵の sha256・証明書を版が変わっても残し、動いていれば起こし直すこと (4) rollback で前の版へ戻れる（もう一度で元へ）・uninstall が代理だけ消し設定を残す（--purge で全部）こと。 根拠: 利用者 2026-12-03「steamOS 用の軽量 API サーバーは…パッケージになってる？」→ 署名つきで配り、入れる・戻す・消すを 1 つの台本で。 同じ観点の試験は無い（./deck.sh test-catalog で確認済み・test_node_agent.py は代理の動作で、配布は見ない）。
+
+- `test_package_has_only_what_runs_and_is_reproducible`
+- `test_sha256sums_and_unsigned_warning`
+- `test_version_has_one_source_and_mismatch_is_refused`
+- `test_signature_matches_embedded_key_and_wrong_key_is_refused`
+- `test_empty_public_key_in_installer_refuses_to_sign`
+- `test_verify_accepts_good_and_refuses_tamper_and_missing_signature`
+- `test_installer_without_public_key_refuses_unless_explicitly_allowed`
+- `test_install_layout_keeps_config_key_cert_and_restarts_when_running`
+- `test_not_running_and_nothing_to_serve_does_not_start`
+- `test_rollback_swaps_and_restarts_and_uninstall_keeps_config`
+- `test_install_from_unpacked_folder_still_works_and_old_layout_is_migrated`
+
 ### backend/tests/test_noesis_docs_sync.py
 
 目的: 目的: 公開の特許・規格を Noesis の知識の分野へ送る道（noesis_migrate --domain patents/standards・noesis_docs_sync）と、横断検索（knowledge/federated・noesis_tools の doc 種類）の試験。 Noesis は模擬（hub_link.call・hub_route.read を差し替える）。本物の Noesis・本番の DB・外への通信は使わない。 根拠: 2026-12-02 利用者「Noesis への同期と検索、横断検索などもお願いします」。共通の約束は doc-schema-20261202.md（文書の meta の形）。 守ること: - 送るのは公開かつ AI 利用可のものだけ。案件（区分が公開でない）・アイデア・コレクションが公開でないもの・購入した規格・判定が公開でない規格は読まない・送らない。 - 規格の分野は protection.is_protected_doc が常に守る側のまま。米国政府の公開規格（FAA・DoD 配布区分 A）だけが is_public_us_gov_standard の厳しい例外で通る。 - meta（要約・課題・解決手段・適用範囲・請求項など）を Noesis の meta.controldeck.doc と abstract に運ぶ。大きすぎれば削って上限に入れる。冪等・差分だけ・元で消えたものの取り下げ（多すぎれば止める）。 - 横断検索は順位の RRF で合わせ、移した文書の重複を 1 件にし両方の札を付ける。守る資料が結果にあれば Noesis へ問わない。Noesis が落ちても手元の結果を返す。
@@ -5013,6 +5029,31 @@
 - `test_explicit_start_still_follows`
 - `test_idle_loop_no_longer_reconciles_the_selection`
 
+### backend/tests/test_server_mode.py
+
+目的: サーバーモード（設定 → サーバーモード）と、試験の残りのプロセスの検出・片付け。 目的: - 切り替えの API（settings.manage・監査）が入・切で期待どおりの順に動く／helper に渡す命令は `server-mode on|off|status` だけ。 - helper が許可の一覧に無い操作・unit を断る。止める常駐の表が helper と backend で一致する。sudoers は 3 行だけ。 - 使っていないモデルを 10 分で降ろす設定を入れ、切で（手で変えていなければ）戻す。再起動後も入のまま（状態の保存と reconcile）。 - 注意の文（端末と Chrome が閉じる・tmux/SSH から）が状態に入っている。 - 試験の残りのプロセスは、作業場（wt-*）の中・1 時間より古いものだけ検出・片付け、本番の Noesis-linux は対象外。 実機の systemd・デスクトップ・プロセスは触らない（subprocess・kill は差し替え）。 根拠: 利用者の依頼（2026-12-03）「推論 PC の場合、サーバーモードに変更する機能をつけて。RAM 消費を極限まで減らしたい」。 試験が起こした noesis.cli run が約 2.6GB 残っていた（12/03）。特権の操作（L2）なので強制の場所ごとに固定する。 対象: feature:remote, api:PUT /api/v1/settings/server-mode, file:helper/control-deck-hw-helper.py
+
+- `test_turn_on_then_off_sets_and_restores_everything`
+- `test_idle_minutes_keeps_a_shorter_user_value_and_respects_later_user_change`
+- `test_state_persists_across_restart_and_reconcile_reapplies`
+- `test_not_set_up_refuses_without_calling_helper`
+- `test_enable_is_refused_without_linger`
+- `test_failed_enable_is_rolled_back`
+- `test_isolated_instance_touches_nothing`
+- `test_status_has_warning_units_and_never_lists_ssh_tailscale`
+- `test_helper_command_is_fixed`
+- `test_api_requires_permission_and_audits`
+- `test_home_summary_host_has_server_mode_flag`
+- `test_helper_on_off_uses_only_allowlisted_units_and_restores_only_what_it_disabled`
+- `test_helper_refuses_unknown_operations`
+- `test_unit_tables_match_between_helper_and_backend`
+- `test_sudoers_allows_exactly_three_server_mode_commands`
+- `test_scan_finds_only_old_processes_in_workspaces_not_production`
+- `test_cleanup_kills_only_scanned_and_rechecks_before_signal`
+- `test_work_roots_exclude_production_checkout`
+- `test_selftest_reports_leftovers`
+- `test_cleanup_api_audited`
+
 ### backend/tests/test_session_lifetime.py
 
 目的: **未記入**
@@ -5642,6 +5683,8 @@
 - `test_conversation_notes_are_demoted_and_news_cues_help`
 - `test_index_is_updated_after_intake_write_not_at_search_time`
 - `test_slow_embedding_returns_words_first_then_remembers`
+- `test_clean_translation_keeps_english_around_japanese_names` — 訳に日本語の固有名詞が混ざっても英語の語だけ使う（2026-12-03 評価: 捨てると英語の資料への橋が無くなる）。日本語だけなら使わない。
+- `test_translated_terms_also_search_news` — 日本語の問いの英訳でニュースの索引も引く（日→英の橋）。訳が使えなければ引かない。
 
 ### backend/tests/test_validation.py
 
@@ -6976,6 +7019,13 @@
 
 - runtime startup preferences can be selected and saved at ${width}px
 
+### frontend/e2e/server-mode.spec.ts
+
+目的: 目的: 設定 → 機能と拡張 →「サーバーモード」の見え方を守る。 補助が未設定なら案内（sudo ./deck.sh service を 1 回）が出てスイッチは押せない／準備済みでスイッチを押すと確かめの小窓が出て、 注意（端末・Chrome が閉じる・tmux/SSH から）が読める／確かめて進むと PUT {enabled:true} が出て、前後の空き RAM が残る／ 試験の残りのプロセスがあれば「片付ける」の確かめの小窓が出る／Home の RAM の札に「サーバーモード」の印が出る／ 320px と 1280px・ライトとダークで横にはみ出さない。 根拠: 利用者の依頼（2026-12-03）「推論 PC の場合、サーバーモードに変更する機能をつけて。RAM 消費を極限まで減らしたい」。 実機の systemd・デスクトップは触らない（API は page.route で差し替え）。撮影: E2E_SHOT_DIR（無ければ playwright の出力先）。
+
+- server mode: setup note, confirm with warning, switch, cleanup (${label}, ${scheme})
+- server mode: Home RAM tile shows the mark
+
 ### frontend/e2e/settings-android-sdk.spec.ts
 
 目的: 目的: 設定の機能と拡張に「Android SDK（コマンドライン）」の行があり、ライセンスへの同意にチェックを入れるまで「導入」を押せず、 押すと同意つきで install-jobs へ送られること（取得は利用者の「導入」のときだけ）。入っていれば入っている部品が出る。 機器のシートでは、Android の機器を渡す設定でホストの adb が動いていれば「ホストの adb が機器を使っています」と 「ホストの adb を止める」が出て、押すと POST が飛ぶ。Android の道具が無ければ「設定で入れる」リンクが出る。 390px・1280px とも横にはみ出さない。 根拠: 2026-11-27 利用者「Android とかにも対応してね」（M5・iOS・Android の開発を OpenCode で）。API は page.route で模擬する （Google から何も取得しない・adb を止めない）。
@@ -7344,7 +7394,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 553・試験 4567・目的の未記入 2（ラベル無しの従来の説明 170・対象を書いていない 390）
+- 試験ファイル 556・試験 4602・目的の未記入 2（ラベル無しの従来の説明 171・対象を書いていない 392）
 - 対象が消えた試験（統廃合の候補）: 9 件
 
   - `backend/tests/test_commander_teams.py`: `api:GET /commander/teams`（api の一覧に無い（消えた・改名した））
@@ -7368,7 +7418,7 @@
 | `apps` | 8 | 5 |
 | `assistant` | 5 | 40 |
 | `auth-access` | 16 | 46 |
-| `diagnostics` | 3 | 12 |
+| `diagnostics` | 3 | 13 |
 | `features-registry` | 10 | 17 |
 | `files` | 2 | 5 |
 | `github` | 0 | 1 |
@@ -7377,18 +7427,18 @@
 | `llm-gateway` | 3 | 6 |
 | `logs` | 2 | 0 |
 | `memory` | 0 | 0 |
-| `models` | 13 | 83 |
+| `models` | 13 | 84 |
 | `news` | 1 | 26 |
 | `nexarch` | 0 | 31 |
 | `opencode` | 3 | 28 |
 | `patents` | 0 | 10 |
 | `platform-core` | 1 | 1 |
 | `project-lab` | 5 | 15 |
-| `remote` | 1 | 3 |
+| `remote` | 2 | 3 |
 | `route-map` | 0 | 1 |
 | `self-update` | 4 | 87 |
 | `settings` | 2 | 13 |
-| `shell` | 3 | 0 |
+| `shell` | 3 | 1 |
 | `skills` | 1 | 7 |
 | `speech` | 1 | 2 |
 | `system` | 4 | 11 |
