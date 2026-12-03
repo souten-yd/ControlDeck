@@ -244,7 +244,7 @@ def _merge_continuation(previous: str, continuation: str) -> str:
 async def _synthesize(
     query: str, plan: DeepPlan, sources: list[dict], assessment: DeepAssessment,
     coverage_limits: list[str], complete: Complete, *, max_context_chars: int = 90_000,
-    max_report_tokens: int = 32_768, llm_parallel: int = 1, weak_note: bool = True,
+    max_report_tokens: int = 32_768, llm_parallel: int = 1, weak_note: bool = True, edit_pass: bool = True,
 ) -> tuple[str, dict]:
     corpus = _build_corpus(sources, max_chars=max_context_chars)
     system = (
@@ -253,6 +253,8 @@ async def _synthesize(
         "矛盾、限界を分析してください。コード対象では関数・変数・データフロー・依存・API境界・テスト・CIを評価し、"
         "既存構成から実現可能な統合機能、接続点、制約、追加実装を具体化します。静的観測と推論を区別し、"
         "根拠のない実装詳細は断定しません。末尾の出典一覧はUIが生成するため不要です。"
+        "根拠に無い数値は書かない（推測の数値を作らない。数値が無ければ定性的に書く）。数値は条件（材料・厚み・周波数・測定法・単位）と同じ文に書き、"
+        "資料で確認できた事実と、推論・提案を書き分ける（推論には「推論:」を付ける）。同じ事実・同じ数値を繰り返さない。"
     )
     common_user = (
         f"調査依頼: {query}\n\n目的: {plan.objective}\n\nサブ質問:\n- " + "\n- ".join(plan.sub_questions) +
@@ -268,6 +270,11 @@ async def _synthesize(
         ("矛盾と不確実性", "資料間の食い違い、source freshness、未確認事項、推論を区別する"),
         ("結論と次の行動", "優先順位付きの結論、実施案、検証方法を具体化する"),
     ]
+    from app.workflows import research_quality as rq
+
+    # 章ごとの担当範囲を先に決め、同じ事実を複数の章に書かせない（章は並列に書くので互いの内容を知らない）
+    scope = "\n".join(f"- {t}: {rq.SECTION_SCOPE[t]}" for t, _ in section_specs if t in rq.SECTION_SCOPE)
+    common_user += "\n\n章の担当範囲（他章の担当の内容は繰り返さず、必要なら参照だけにする）:\n" + scope
     incomplete: list[str] = []
     requested_tokens = 0
     section_budget = max_report_tokens // len(section_specs)
@@ -337,8 +344,17 @@ async def _synthesize(
     from app.workflows.research_verify import sanitize_citations
 
     report, stray_marks = sanitize_citations(report)   # 生成側で混じる英字の出典の印（[RD] など）を直す（[R12]→[12]・番号の無い印は消す）
+    # 重複の統合（同じ事実は 1 か所へ）→ 章ごとの最後の編集（検査つき）
+    report, merged_dups = rq.dedupe_report(report)
+    edit_stat: dict = {}
+    if edit_pass:
+        report, edit_stat = await rq.edit_sections(report, complete, gate)
+        report, more_dups = rq.dedupe_report(report)
+        merged_dups += more_dups
     metrics = citation_metrics(report, len(sources))
     metrics["stray_citation_marks"] = stray_marks
+    metrics["duplicates_merged"] = len(merged_dups)
+    metrics["edit_pass"] = edit_stat
     section_metrics = {
         "section_count": len(sections), "completed_sections": len(sections) - len(incomplete),
         "possibly_truncated_sections": incomplete, "requested_token_budget": requested_tokens,
@@ -610,6 +626,8 @@ async def run_deep_research(
                 "new_sources": len(outcome["new_sources"]), "revised": outcome["revised"], "budget": outcome["budget"],
                 "internal_conflicts": outcome["internal_conflicts"],
             }
+            verification["removed_numbers"] = outcome.get("removed_numbers")
+            verification["quality"] = outcome.get("quality")
             metrics["verification_status"] = verification["status"]
         except Exception as exc:  # 検証の失敗で調査全体を落とさない。ただし未検証であることを残す
             verification = {"status": "unverified", "error": type(exc).__name__}

@@ -46,7 +46,7 @@ FACETS = ("support", "source_reliability", "technical_accuracy", "applicability"
 _SUPPORT_SCORE = {"supported": 1.0, "derived": 1.0, "partially_supported": 0.5, "inferred": 0.4}
 
 # ---- 検索の予算（評価の勧め: 全体 5・定量 7・原著と規格 4・不足の補完 5・矛盾と反証 3 = 24）----------------------
-BUDGET_WEIGHTS = {"overview": 5, "quantitative": 7, "origin": 4, "gap_fill": 5, "contradiction": 3}
+BUDGET_WEIGHTS = {"overview": 4, "quantitative": 6, "origin": 3, "gap_fill": 9, "contradiction": 2}   # 12/03: 根拠の無い数値の再検索を厚く（旧 5・7・4・5・3）
 COLLECT_STAGES = ("overview", "quantitative", "origin")
 VERIFY_STAGES = ("gap_fill", "contradiction")
 
@@ -916,6 +916,56 @@ def _followup_query(claim: dict, kind: str) -> str:
     return f"{base} measurement conditions thickness frequency original paper"
 
 
+_DOI = re.compile(r"10\.\d{4,9}/[^\s\"<>\])]+")
+
+
+def _clean_title(title: str) -> str:
+    return re.split(r"\s[-|–—]\s", re.sub(r"\s+", " ", str(title or "")).strip())[0][:160]
+
+
+def numeric_queries(claim: dict, sources: list[dict]) -> list[str]:
+    """数値の再検索の狙いを絞った検索語（数値＋条件、出典の題名・DOI）。ふつうの gap_fill の汎用の語より当たりやすい。"""
+    text = _CITE.sub("", claim["text"])
+    quants = [q.text for q in rn.extract_quantities(text)][:2]
+    plain = re.sub(r"\s+", " ", text)[:110]
+    out = [f"{' '.join(quants)} {plain} measured"]
+    for n in claim.get("cited", [])[:2]:
+        if 1 <= n <= len(sources):
+            src = sources[n - 1]
+            doi = _DOI.search(f"{src.get('url', '')} {src.get('snippet', '')[:3000]}")
+            title = _clean_title(src.get("title", ""))
+            if doi:
+                out.append(f"{doi.group(0).rstrip('.,;')} {' '.join(quants)}")
+            elif title and len(title) > 12:
+                out.append(f'"{title}" {" ".join(quants)}')
+            break
+    return list(dict.fromkeys(out))
+
+
+def direct_urls(claim: dict, sources: list[dict]) -> list[str]:
+    """引用先の本文が取れていないとき、その文献を直接探す URL（DOI の解決・Europe PMC・arXiv の題名検索）。"""
+    from urllib.parse import quote
+
+    urls = []
+    for n in claim.get("cited", [])[:2]:
+        if not 1 <= n <= len(sources):
+            continue
+        src = sources[n - 1]
+        if len(str(src.get("snippet") or "")) >= 400:
+            continue
+        doi = _DOI.search(f"{src.get('url', '')} {src.get('snippet', '')}")
+        title = _clean_title(src.get("title", ""))
+        if doi:
+            d = doi.group(0).rstrip(".,;")
+            urls += [f"https://doi.org/{d}",
+                     f"https://www.ebi.ac.uk/europepmc/webservices/rest/search?query=DOI:{quote(d)}&format=json&resultType=core&pageSize=1"]
+        if title and len(title) > 12:
+            urls.append(f"http://export.arxiv.org/api/query?search_query=ti:{quote(chr(34) + title + chr(34))}&max_results=1")
+        if src.get("url") and not str(src["url"]).startswith("http://export.arxiv"):
+            urls.append(str(src["url"]))
+    return list(dict.fromkeys(urls))
+
+
 async def verify_report(
     report: str, sources: list[dict], *, complete: Complete | None, ledger: BudgetLedger | None = None,
     search: Callable[[str], Awaitable[list[dict]]] | None = None, fetch: Callable[[str], Awaitable[str]] | None = None,
@@ -939,22 +989,88 @@ async def verify_report(
     facts = await facts_task
     note("verify_judged", f"根拠の判定 {verdict_counts(claims)}（重複 {stats['duplicates']} 件は写し・バッチ {stats['batches']} 回）")
 
-    # ⑤ 不足・矛盾・条件の欠けを、予約した予算で追加検索
+    # ⑤ 不足・矛盾・条件の欠けを、予約した予算で追加検索。根拠の無い数値（数値＋単位があり not_found・unverifiable・not_checked）を先に、
+    #   数値と条件・出典の題名・DOI で狙いを絞って探す。予算は gap_fill を使い切ったら収集の段の残りを借りる。
     new_sources: list[dict] = []
     if search is not None and ledger is not None:
-        todo = [(c, "contradiction") for c in claims if c["verdict"] == "contradicted" and "numeric" not in c.get("flags", [])
-                and not c["findings"] and not c.get("dup_of")]
+        from app.workflows import research_quality as rq
+
+        numeric_ids = {c["id"] for c in rq.ungrounded_numeric(claims) if not c.get("dup_of")}
+        todo = [(c, "numeric") for c in sorted((c for c in claims if c["id"] in numeric_ids), key=lambda c: -claim_priority(c))]
+        todo += [(c, "contradiction") for c in claims if c["verdict"] == "contradicted" and "numeric" not in c.get("flags", [])
+                 and not c["findings"] and not c.get("dup_of")]
         todo += [(c, "gap_fill") for c in claims if (c["verdict"] == "not_found" or c["facets"]["applicability"] == "conditions_missing")
-                 and not c.get("dup_of")]
+                 and not c.get("dup_of") and c["id"] not in numeric_ids]
         searched: dict[str, list[dict]] = {}
-        for claim, stage in todo:
-            if not ledger.take(stage):
-                continue
+        done_queries: set[str] = set()
+        contra_todo = sum(1 for _, st in todo if st == "contradiction")
+        found_by: dict[str, list[dict]] = {}
+
+        def take_numeric() -> bool:   # 不足の補完 → 収集の残り → 矛盾と反証の予約の余り（矛盾の主張の分は残す）
+            if ledger.take("gap_fill") or ledger.take("quantitative"):
+                return True
+            return ledger.left("contradiction") > contra_todo and ledger.take("contradiction")
+
+        async def run_query(claim: dict, q: str, stage: str) -> None:
+            if q in done_queries:
+                return
+            took = take_numeric() if stage == "numeric" else ledger.take(stage)
+            if not took:
+                return
+            done_queries.add(q)
+            claim.setdefault("researched", []).append(q[:160])
             try:
-                found = await search(_followup_query(claim, stage))
+                found_by.setdefault(claim["id"], []).extend((await search(q))[:3])
             except Exception:
-                found = []
-            searched[claim["id"]] = found[:3]
+                pass
+
+        # 1 周目: 数値の主張ごとに最良の検索語を 1 本（日本語の主張は英語へ。資料は英語が多い）。2 周目: 出典の題名・DOI の検索語。予算が尽きたら止める
+        first: dict[str, list[str]] = {}
+        seen_sid: set[str] = set()
+        for claim, stage in list(todo):
+            if stage == "numeric" and claim.get("sid"):   # 同じ文の主張は 1 回の検索でまとめて探す（探した記録は後で写す）
+                if claim["sid"] in seen_sid:
+                    todo.remove((claim, stage))
+                    continue
+                seen_sid.add(claim["sid"])
+        for claim, stage in todo:
+            if stage == "numeric":
+                qs = numeric_queries(claim, sources)
+                en = await _to_english(re.sub(r"\s+", " ", _CITE.sub("", claim["text"])), complete, gate)
+                first[claim["id"]] = ([f"{en[:200]} {' '.join(q.text for q in rn.extract_quantities(claim['text'])[:2])}".strip()] if en else qs[:1]) + qs[1:]
+        for claim, stage in todo:
+            if stage == "numeric":
+                await run_query(claim, first[claim["id"]][0], "numeric")
+            else:
+                await run_query(claim, _followup_query(claim, stage), stage)
+        for claim, stage in todo:
+            if stage == "numeric":
+                for q in first[claim["id"]][1:2]:
+                    await run_query(claim, q, "numeric")
+        for claim, stage in todo:
+            found_all = found_by.get(claim["id"], [])
+            if stage == "numeric" and fetch is not None:   # 出典の題名が分かるのに本文が無い: 文献を直接探す（検索の予算は使わない）
+                for url in direct_urls(claim, sources)[:3]:
+                    if url in done_queries:
+                        continue
+                    done_queries.add(url)
+                    try:
+                        text = await fetch(url)
+                    except Exception:
+                        text = ""
+                    if text and len(text) >= 200:
+                        claim.setdefault("researched", []).append(url[:160])
+                        found_all.append({"title": _clean_title(sources[claim["cited"][0] - 1].get("title", "")) if claim.get("cited") and
+                                          1 <= claim["cited"][0] <= len(sources) else url, "url": url, "snippet": text[:12_000],
+                                          "source": "direct"})
+            if found_all:
+                searched[claim["id"]] = found_all[:5]
+        by_sid = {c["sid"]: c for c, st in todo if st == "numeric" and c.get("sid") and c["id"] in searched}
+        for c in claims:   # 同じ文の他の主張にも、探した結果と記録を渡す
+            rep = by_sid.get(c.get("sid"))
+            if rep is not None and c["id"] in numeric_ids and c["id"] not in searched:
+                searched[c["id"]] = searched[rep["id"]]
+                c["researched"] = list(rep.get("researched", []))
         have = {str(s.get("url")) for s in sources}
         for cid, found in searched.items():
             for item in found:
@@ -973,17 +1089,34 @@ async def verify_report(
             first_new = len(sources) - len(new_sources) + 1
             note("verify_research", f"追加検索で {len(new_sources)} 件の資料を足し、不足の主張を判定し直しています")
             redo = [c for c in claims if c["id"] in searched and searched[c["id"]]]
-            for old in redo:
-                again = await judge_claim({"id": old["id"], "sid": old.get("sid", ""), "at": old.get("at", -1), "text": old["text"],
-                                           "cited": list(range(first_new, len(sources) + 1))},
-                                          sources, complete, gate, embed)
+            cited_new = list(range(first_new, len(sources) + 1))
+            agains = await asyncio.gather(*(judge_claim({"id": o["id"], "sid": o.get("sid", ""), "at": o.get("at", -1), "text": o["text"],
+                                                         "cited": cited_new}, sources, complete, gate, embed) for o in redo))
+            for old, again in zip(redo, agains):
                 if again["verdict"] not in ("not_found", "unverifiable"):
                     again["via_followup"] = True
+                    again["researched"] = old.get("researched", [])
                     claims[claims.index(old)] = again
                     for i, c in enumerate(claims):   # 重複の写しも新しい判定へ揃える
                         if c.get("dup_of") == old["id"]:
                             claims[i] = _copy_verdict(again, c)
+        stats["researched"] = sum(1 for c in claims if c.get("researched"))
+        stats["rescued"] = sum(1 for c in claims if c.get("via_followup") and c["id"] in numeric_ids)
+        stats["numeric_targets"] = len(numeric_ids)
+        for i, c in enumerate(claims):   # 写しにも代表の探した記録を持たせる
+            rep = next((x for x in claims if x["id"] == c.get("dup_of")), None)
+            if rep is not None and rep.get("researched") and not c.get("researched"):
+                claims[i]["researched"] = rep["researched"]
     return await _finalize(report, claims, facts, sources, new_sources, complete, ledger, stats=stats, issues=issues)
+
+
+def _rescued_by_source(claim: dict, sources: list[dict]) -> bool:
+    """時間切れで照合していない（not_checked）主張の数値が、引用先の本文にそのまま在るなら外さない（LLM が否定したものは外す）。"""
+    if claim["verdict"] != NOT_CHECKED:
+        return False
+    quants = rn.extract_quantities(_CITE.sub("", claim["text"]))
+    texts = [str(sources[n - 1].get("snippet") or "") for n in claim.get("cited", []) if 1 <= n <= len(sources)]
+    return bool(quants and texts and all(any(rn.values_match(q, t) for t in texts) for q in quants))
 
 
 async def _finalize(report: str, claims: list[dict], facts: list[dict], sources: list[dict], new_sources: list[dict],
@@ -998,7 +1131,8 @@ async def _finalize(report: str, claims: list[dict], facts: list[dict], sources:
             try:
                 out2 = await complete([{"role": "system", "content": "あなたは技術レポートの校正者です。"}, {"role": "user", "content":
                     "次のレポートに、検証で誤りと判定した主張があります。下の主張だけを、問題の欄の計算結果・根拠に合わせて直すか、"
-                    "直せないなら削ってください。他の文・引用番号は変えず、レポート全体を返す。\n\n誤りの主張:\n" + listing + "\n\nレポート:\n" + report}],
+                    "直せないなら削ってください。根拠の正しい値で直すときは、その値の出典の[番号]を付ける。根拠に無い数値は書かない・新しい数値を足さない。"
+                    "他の文・引用番号は変えず、レポート全体を返す。\n\n誤りの主張:\n" + listing + "\n\nレポート:\n" + report}],
                     max_tokens=16384)
                 if len(out2) >= int(len(report) * 0.8):
                     out, revised = out2, True
@@ -1009,6 +1143,24 @@ async def _finalize(report: str, claims: list[dict], facts: list[dict], sources:
             for sent in rn.split_sentences(out):
                 if c["text"][:20] in _CITE.sub("", sent):
                     out = out.replace(sent, "")
+    # 根拠の無い数値を本文から外す（再検索でも根拠が見つからなかったもの）。書き直しで増えた根拠の無い数値も同じ扱い
+    from app.workflows import research_quality as rq
+
+    gate_llm = asyncio.Semaphore(4)
+    ungrounded = [c for c in rq.ungrounded_numeric(claims) if not _rescued_by_source(c, sources)]
+    old_sent = {x["clean"] for x in rq.fact_sentences(report)}
+    source_text = " ".join(str(x.get("snippet") or "") for x in sources)
+    src_nums = {f"{n:g}" for n in rn.numbers_in(source_text)}
+    introduced = [{"id": f"new{i}", "text": x["clean"], "verdict": "not_found", "reasons": ["修正で新しく入った数値で、資料に見当たらない"]}
+                  for i, x in enumerate(rq.fact_sentences(out)) if x["clean"] not in old_sent and x["quants"]
+                  and not all(f"{q.value:g}" in src_nums for q in x["quants"])] if out != report else []
+    removed_numbers: list[dict] = []
+    if ungrounded or introduced:
+        out, removed_numbers = await rq.strip_numbers(out, ungrounded + introduced, complete, gate_llm)
+        removed_ids = {r["id"] for r in removed_numbers}
+        for c in claims:
+            if c["id"] in removed_ids:
+                c["removed"] = True
     # 直し後のレポートの再検査（決定論）
     report_findings = [f.as_dict() for s in rn.split_sentences(out) for f in rn.check_sentence(s) if f.severity == "major"]
     inconsistencies = rn.find_inconsistencies(rn.split_sentences(out))
@@ -1039,6 +1191,12 @@ async def _finalize(report: str, claims: list[dict], facts: list[dict], sources:
                   "その判定は語・数値の一致だけで粗いので、確認済みとして扱わないでください。", ""]
     if issues and issues["total"]:
         block += [f"出典の番号が壊れている箇所が {issues['total']} 件（英字の印 {issues['letter']}・範囲外 {issues['out_of_range']}）あります。", ""]
+    if removed_numbers:
+        block += [f"### 外した数値（根拠が確認できなかったため本文から除いた {len(removed_numbers)} 件）", ""]
+        for r in removed_numbers[:30]:
+            tried = f"・探した検索語: {' / '.join(x[:60] for x in r['researched'][:2])}" if r["researched"] else "・再検索なし（予算または検索語なし）"
+            block.append(f"- {', '.join(r['numbers'][:3]) or '数値'}: 「{r['text'][:70]}」（{r['verdict']}・{'段落を書き直し' if r['method'] == 'rewrite' else '文を削除'}{tried}）")
+        block.append("")
     inferred = [c for c in claims if c["verdict"] == "inferred"][:8]
     if inferred:
         block += ["推論として書いたもの（資料に明記が無い）:"] + [f"- {c['text']}" for c in inferred] + [""]
@@ -1053,7 +1211,8 @@ async def _finalize(report: str, claims: list[dict], facts: list[dict], sources:
     out += "\n".join(block)
     return {"report": out, "claims": claims, "facts": facts, "gate": gate, "counts": counts, "sources": sources,
             "new_sources": new_sources, "revised": revised, "budget": ledger.snapshot() if ledger else None,
-            "internal_conflicts": inconsistencies, "stats": st, "health": health, "citation_issues": issues}
+            "internal_conflicts": inconsistencies, "stats": st, "health": health, "citation_issues": issues,
+            "removed_numbers": removed_numbers, "quality": rq.report_metrics(out.split("\n## 検証の結果")[0], len(sources), claims)}
 
 
 # ---- 調査の保存（knowledge/research.py・#891）への書き出し ---------------------------------------------------
