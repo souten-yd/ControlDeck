@@ -437,6 +437,7 @@ def create_team(name: str, *, workdir_path: str = "", created_by: str = "", owne
             "roles": roles, "leader": leader, "limits": {}, "created_by": created_by,
             "git_init": True, "web_research": True, "autonomy": "high", "local_only": False,
             "auto_resume": True,
+            "swarm": False, "swarm_max": 6, "swarm_day_tokens": 3_000_000, "swarm_task_tokens": 600_000,
             **({"owner_user_id": owner_user_id} if owner_user_id else {}),
             **made,
         }
@@ -487,6 +488,18 @@ def update_team(team_id: str, fields: dict) -> dict:
                 if not isinstance(fields[key], bool):
                     raise TeamError(f"{label}の入り切りは真偽で指定してください")
                 team[key] = fields[key]
+        if fields.get("swarm") is not None:
+            if not isinstance(fields["swarm"], bool):
+                raise TeamError("スウォームの入り切りは真偽で指定してください")
+            team["swarm"] = fields["swarm"]
+        for key, label, low, top in (("swarm_max", "スウォームの担い手の上限", 1, PARALLEL_MAX),
+                                     ("swarm_day_tokens", "スウォームの 1 日のトークン上限", 10_000, 1_000_000_000),
+                                     ("swarm_task_tokens", "スウォームの 1 仕事あたりのトークン上限", 10_000, 100_000_000)):
+            if fields.get(key) is not None:
+                value = fields[key]
+                if isinstance(value, bool) or not isinstance(value, int) or not low <= value <= top:
+                    raise TeamError(f"{label}は {low}〜{top} の整数にしてください")
+                team[key] = value
         if fields.get("autonomy") is not None:
             if fields["autonomy"] not in ("high", "ask"):
                 raise TeamError("自律の度合いは high か ask にしてください")
@@ -795,17 +808,35 @@ def create_task(team_id: str, fields: dict, by: str) -> dict:
         teams = _load()
         team = _find_team(teams, team_id)
         assignee = _check_assignee(team, fields.get("assignee", ""))
+        swarm_fields = _swarm_task_fields(team, fields)
         task = {
             "id": int(team.get("next_task_id") or 1), "title": title, "goal": goal,
             "acceptance": acceptance, "files": files, "checks": checks, "assignee": assignee, "status": "todo",
             "role": _check_role(team, fields.get("role")),
-            "report": None, "created_at": _now(), "updated_at": _now(), "history": [],
+            "report": None, "created_at": _now(), "updated_at": _now(), "history": [], **swarm_fields,
         }
         team["next_task_id"] = task["id"] + 1
         team.setdefault("tasks", []).append(task)
         _event(task, "作成", by)
         _save(teams)
         return _task_view(team, task)
+
+
+def _swarm_task_fields(team: dict, fields: dict, own_id: int = 0) -> dict:
+    """仕事の fanout（1〜4）と depends_on（このチームの別の仕事の番号）を検証する。送った欄だけ返す。"""
+    out: dict = {}
+    if fields.get("fanout") is not None:
+        value = fields["fanout"]
+        if isinstance(value, bool) or not isinstance(value, int) or not 1 <= value <= 4:
+            raise TeamError("fanout は 1〜4 の整数にしてください")
+        out["fanout"] = value
+    if fields.get("depends_on") is not None:
+        value = fields["depends_on"]
+        known = {t["id"] for t in team.get("tasks", [])}
+        if not isinstance(value, list) or any(isinstance(i, bool) or not isinstance(i, int) or i not in known or i == own_id for i in value):
+            raise TeamError("depends_on はこのチームの別の仕事の番号のリストにしてください")
+        out["depends_on"] = list(dict.fromkeys(value))
+    return out
 
 
 def update_task(team_id: str, task_id: int, fields: dict, by: str) -> dict:
@@ -835,6 +866,10 @@ def update_task(team_id: str, task_id: int, fields: dict, by: str) -> dict:
         if "assignee" in fields and fields["assignee"] != task.get("assignee"):
             task["assignee"] = _check_assignee(team, fields["assignee"])
             changed.append("担当")
+        if "fanout" in fields or "depends_on" in fields:
+            for key, value in _swarm_task_fields(team, fields, own_id=task["id"]).items():
+                task[key] = value
+            changed.append("スウォームの設定")
         if "status" in fields and fields["status"] != task.get("status"):
             if fields["status"] not in STATUSES:
                 raise TeamError(f"状態は {' / '.join(STATUSES)} のどれかにしてください")
@@ -1154,7 +1189,7 @@ def list_teams() -> list[dict]:
                 from app.commander import team_runner
                 row["boxed"] = team_runner.member_boxed(m)   # 箱（ネットワークの無い podman）で動く印
             members.append(row)
-        from app.commander import leader_mcp, team_roles
+        from app.commander import leader_mcp, team_roles, team_swarm
 
         out.append({**team, "result": result_shape(team.get("result"), team),
                     "usage_total": leader_mcp.usage_total(team), "members": members, "tasks": tasks, "parallel": parallel_summary(team),
@@ -1163,6 +1198,10 @@ def list_teams() -> list[dict]:
                     "on_limit": team.get("on_limit", "handoff"), "fallback": team.get("fallback", []),
                     "max_parallel": team.get("max_parallel", 3), "local_parallel": team.get("local_parallel", 1),
                     "auto_run": team.get("auto_run", True),
+                    "swarm": bool(team.get("swarm")), "swarm_max": team.get("swarm_max", 6),
+                    "swarm_day_tokens": team.get("swarm_day_tokens", 3_000_000),
+                    "swarm_task_tokens": team.get("swarm_task_tokens", 600_000),
+                    "swarm_view": team_swarm.view(team) if team.get("swarm") else None,
                     "workdir": team.get("workdir", ""),
                     "workdir_folder": team.get("workdir_folder", ""), "workdir_name": team.get("workdir_name", "")})
     return out

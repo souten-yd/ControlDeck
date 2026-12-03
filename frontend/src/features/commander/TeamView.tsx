@@ -27,6 +27,7 @@ import {
 } from "./TeamRoles";
 import { LeaderAsk, LeaderTimeline } from "./LeaderTimeline";
 import { TeamMission } from "./TeamMission";
+import { SwarmChips, SwarmPanel } from "./TeamSwarm";
 
 const inputClass = "min-h-11 w-full rounded-xl border border-zinc-300 bg-white px-3 text-sm dark:border-zinc-700 dark:bg-zinc-900";
 const textareaClass = "w-full rounded-xl border border-zinc-300 bg-white px-3 py-2 text-sm dark:border-zinc-700 dark:bg-zinc-900";
@@ -289,6 +290,10 @@ export function TeamView({
                 label: team.auto_resume === false ? "再起動の後の自動再開: オフ（オンにする）" : "再起動の後の自動再開: オン（オフにする）",
                 onSelect: () => void toggleField({ auto_resume: team.auto_resume === false }, team.auto_resume === false ? "再起動の後に自動で再開します" : "再起動の後に自動で再開しません"),
               },
+              {
+                label: team.swarm ? "スウォーム（担い手の自動の増減・分割・fanout）: オン（オフにする）" : "スウォーム（担い手の自動の増減・分割・fanout）: オフ（オンにする）",
+                onSelect: () => void toggleField({ swarm: !team.swarm }, team.swarm ? "スウォームをやめました" : "スウォームを入にしました（枠と上限の範囲で担い手が増えます）"),
+              },
               { label: "チームリーダーを任命", onSelect: () => setLeaderSheet(true) },
               { label: "役割を編集（自動の振り分け）", onSelect: () => setRolesSheet(true) },
               {
@@ -346,6 +351,7 @@ export function TeamView({
         </div>
       )}
       <RolesPanel team={team} expert={expert} onEdit={() => setRolesSheet(true)} />
+      <SwarmPanel team={team} expert={expert} />
 
       <section aria-label="メンバー" className="mb-4">
         {team.members.filter((m) => !m.auto).length === 0 ? (
@@ -447,6 +453,7 @@ export function TeamView({
                         {!expert && <SimpleBadge task={task} />}
                         {expert && task.blocked_reason === "no_handoff" && <span data-team-no-handoff className={BLOCKED_CLASS}>引き継ぎ先なし</span>}
                         {expert && task.role && <span data-team-task-role className="rounded-full bg-accent-50 px-2 py-0.5 font-semibold text-accent-700 dark:bg-accent-900/30 dark:text-accent-300">{team.roles?.find((r) => r.id === task.role)?.name ?? "役割"}</span>}
+                        {expert && <SwarmChips task={task} />}
                         {expert && task.status === "blocked" && task.blocked_reason !== "no_handoff" && <span data-team-blocked className={BLOCKED_CLASS}>自動で直せず</span>}
                         {expert && task.checks_result && (
                           <span data-team-checks={task.checks_result.status} className={`rounded-full px-2 py-0.5 font-semibold ${CHECK_CLASS[task.checks_result.status]}`}>
