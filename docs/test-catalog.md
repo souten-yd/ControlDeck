@@ -3,8 +3,8 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 373 ファイル、4092 テスト（目的の未記入 7 ファイル）
-- E2E: 178 spec、442 テスト
+- backend: 373 ファイル、4101 テスト（目的の未記入 7 ファイル）
+- E2E: 178 spec、444 テスト
 
 ## backend（backend/tests）
 
@@ -4521,6 +4521,15 @@
 - `test_flag_alone_makes_the_reread_pick_another_method`
 - `test_edits_without_a_matching_figure_are_kept_in_the_meta_and_reported`
 - `test_lines_riding_the_axis_frame_and_gridlines_are_not_lost` — 線が軸の枠・グリッドに重なる区間を取りこぼさない（利用者 2026-12-02「図 14 の不足電圧の 0 V の部分が抜けていた」）。
+- `test_classification_rules_separate_graph_diagram_and_table_inside_figures` — 表と誤認された罫線（グラフの枠の中・図の中の箱）は表にしない。グラフの中の数値の表は表も残す（利用者 2026-12-02）。
+- `test_table_read_by_vlm_that_is_really_a_diagram_is_not_a_table` — VLM が「表ではなく流れ図」と分類したら、表として保存・検索しない（block.not_table）。分類は block に残る。
+- `test_eye_button_classifies_first_then_reads_by_kind_and_adopt_revert` — 👁️（method=vlm_full）: graph_with_table はグラフと表を別の部品で返す・採ると断片が入れ替わり、戻すと元へ戻る・ページ全体も同じ道。
+- `test_eye_button_never_sends_protected_documents_to_the_vlm`
+- `test_eye_result_survives_a_reread_of_the_document`
+- `test_layout_reports_whether_the_eye_button_is_allowed`
+- `test_auto_spec_ignores_colored_text_outside_the_plot_frame` — VLM を使えない文書の曲線の色は軸の枠の内側だけで数える（704F はページ下に青いリンク文字があり、曲線の色と取り違えて 17 枚が取れなかった）。
+- `test_numeric_table_inside_a_graph_frame_is_rescued_without_the_vlm` — 規則が「グラフの罫線」と分類した中の数値の表（704F p.22 の負荷と不平衡の表型）は、文字の座標の格子で取り戻して表も残す。
+- `test_row_count_check_flags_a_table_cut_short` — 行数の照合（利用者 2026-12-02「表の行が途中で切れる」）: 文字層にある数値の行が表に入っていなければ警告と未確認の印・断片にも書く。
 
 ### backend/tests/test_release_assets.py
 
@@ -6497,6 +6506,8 @@
 目的: 図表 1 つ単位の読み直し（読み取りハーネス）: 軽量な原本の見比べの下の「図表の読み直し」から、 読み直す → 今の読みと並べて表示 → 採る／戻す。「崩れている」の印。 目的（利用者 2026-12-02「図が崩れていた場合個別に再変換できるようにして」「普段は目立たせず・390px でも押せる大きさ」）: - 普段は閉じた「図表の読み直し」だけ（エキスパートでなければ）。開くとこのページの表・グラフが並ぶ。 - 「読み直す」で Job が走り、終わると今の読みと新しい読みが並び、「この読みを採る」で採れる。 - 操作のボタンは 390px でも 44px 以上。横にはみ出さない。 応答は page.route で差し替える（検証用インスタンスには文書が無い）。写真は環境変数 BLOCK_PHOTO_DIR があれば撮る。 */
 
 - 文書: 図表を読み直して、今の読みと並べ、採る（${width}px）
+- 文書: 👁️（VLM）でページ全体と図表を読み、分類つきで今の読みと並べる／VLM に渡せない資料では押せない
+- 文書: VLM に渡せない資料では 👁️ を押せない
 
 ### frontend/e2e/knowledge-delete.spec.ts
 
@@ -7301,7 +7312,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 551・試験 4534・目的の未記入 2（ラベル無しの従来の説明 169・対象を書いていない 389）
+- 試験ファイル 551・試験 4545・目的の未記入 2（ラベル無しの従来の説明 169・対象を書いていない 389）
 - 対象が消えた試験（統廃合の候補）: 8 件
 
   - `backend/tests/test_commander_teams.py`: `api:GET /commander/teams`（api の一覧に無い（消えた・改名した））
