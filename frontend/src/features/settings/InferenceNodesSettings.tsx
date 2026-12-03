@@ -8,7 +8,7 @@ import { useToasts } from "../../stores";
 import {
   type InferenceNode, type NodeCreateBody, type NodeStatus, createNode, deleteNode, fetchNodes, nodesKey, patchNode, probeNode, setChatMain,
 } from "../../api/inferenceNodes";
-import { RunpodSettingsCard } from "./RunpodSettings";
+import { Link } from "react-router-dom";
 import { ExpertBadge, SettingRow, SettingRows, SettingsCard, SwitchRow, settingsHintClass, settingsInputClass, settingsSelectClass } from "./primitives";
 
 const STATUS: Record<NodeStatus, { label: string; tone: string }> = {
@@ -94,7 +94,9 @@ export function InferenceNodesSettings() {
           </ul>
         </SettingsCard>
       )}
-      <RunpodSettingsCard />
+      <p className={settingsHintClass} data-runpod-link>
+        RunPod（外部の GPU）の API キー・1 日の上限は <Link className="font-semibold text-accent-700 underline dark:text-accent-400" to="/settings/runpod">外部の GPU（RunPod）</Link> の設定で。
+      </p>
       <ExpertHint items={["宛先・信頼の詳細・枠・遅延・直近の振り分け"]} />
     </div>
   );

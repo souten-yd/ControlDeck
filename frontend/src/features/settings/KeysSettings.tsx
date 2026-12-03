@@ -51,7 +51,7 @@ function KeyCard({ item }: { item: KeyItem }) {
   const [open, setOpen] = useState(false);
   const [removing, setRemoving] = useState(false);
   const changed = Object.values(values).some((v) => v.trim());
-  const done = (next: KeysState) => { qc.setQueryData(["settings-keys"], next); qc.invalidateQueries({ queryKey: ["patent-sources"] }); qc.invalidateQueries({ queryKey: ["cloud-state"] }); };
+  const done = (next: KeysState) => { qc.setQueryData(["settings-keys"], next); qc.invalidateQueries({ queryKey: ["patent-sources"] }); qc.invalidateQueries({ queryKey: ["cloud-state"] }); qc.invalidateQueries({ queryKey: ["runpod"] }); };
   const save = useMutation({
     mutationFn: () => api<KeysState>(`/settings/keys/${encodeURIComponent(item.id)}`, { method: "PUT", json: { values } }),
     onSuccess: (next) => { done(next); setValues({}); setOpen(false); show(`${item.name} のキーを保存しました`); },

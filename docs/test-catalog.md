@@ -3,8 +3,8 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 380 ファイル、4207 テスト（目的の未記入 7 ファイル）
-- E2E: 182 spec、458 テスト
+- backend: 380 ファイル、4208 テスト（目的の未記入 7 ファイル）
+- E2E: 182 spec、459 テスト
 
 ## backend（backend/tests）
 
@@ -5148,6 +5148,7 @@
 - `test_saving_here_writes_to_the_original_store_and_blank_means_unchanged`
 - `test_delete_is_explicit`
 - `test_opencode_zen_key_is_listed_saved_and_deleted_without_exposing_it` — 目的: 「開発」の組に OpenCode Zen の項目が出て、保存・削除でき、値は返さず末尾 4 文字だけ。
+- `test_runpod_key_is_in_the_list_and_shares_the_runpod_store` — 目的: RunPod の鍵は「API キー」の一覧にも出て、RunPod の設定（外部の GPU）と同じ置き場を読み書きする。
 
 ### backend/tests/test_shutdown_hang.py
 
@@ -6498,6 +6499,7 @@
 
 - RunPod ${label}px: タイルに状態・モデル・使用額が並び、起動中が見える
 - RunPod ${label}px: 上限が未設定なら「上限を決めてください」で起動できない・設定のシート
+- Settings ${label}px:「外部の GPU（RunPod）」のページに鍵・上限がまとまり、推論の機械からリンクされる
 
 ### frontend/e2e/commander-swarm.spec.ts
 
@@ -7487,7 +7489,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 562・試験 4665・目的の未記入 2（ラベル無しの従来の説明 172・対象を書いていない 393）
+- 試験ファイル 562・試験 4667・目的の未記入 2（ラベル無しの従来の説明 172・対象を書いていない 393）
 - 対象が消えた試験（統廃合の候補）: 10 件
 
   - `backend/tests/test_commander_teams.py`: `api:GET /commander/teams`（api の一覧に無い（消えた・改名した））

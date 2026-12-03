@@ -5,8 +5,8 @@
 画面・API・ファイル・オプション機能がどの機能にも属さない、2 つの機能が同じパスを持つ、などは `./deck.sh feature-map --check`（dev-check の 1 項目）が落とす。
 関数単位の地図は作らない。同じ内容は画面（ルートマップの「機能」）と `GET /api/v1/feature-map` でも引ける。
 
-- 機能: 34 件、画面: 29 本、API: 883 本、ファイル: 898 件、資料: 93 件、オプション機能: 32 件、ルートマップのルート: 173 本
-- どの機能にも属さない: API 0・画面 0・ファイル 0・オプション機能 0（資料 2・backend の試験 13・E2E 28 は持ち主が決まらないだけで不合格にしない）
+- 機能: 34 件、画面: 29 本、API: 883 本、ファイル: 898 件、資料: 95 件、オプション機能: 32 件、ルートマップのルート: 173 本
+- どの機能にも属さない: API 0・画面 0・ファイル 0・オプション機能 0（資料 4・backend の試験 13・E2E 28 は持ち主が決まらないだけで不合格にしない）
 
 ## 開発
 
@@ -446,6 +446,6 @@ AI。GPU・メモリの貸し借り（Resource Broker・スケジューラ）
 
 ## 持ち主が決まらないもの（不合格にはしない）
 
-- 資料（2）: `docs/design-display-power.md`、`docs/design-server-mode.md`
+- 資料（4）: `docs/HANDOFF-board-and-skills.md`、`docs/PLAN-board-and-skills.md`、`docs/design-display-power.md`、`docs/design-server-mode.md`
 - backend の試験（`app.` を import していない）（13）: `test_addon_runtime_job_credentials.py`、`test_apps_api.py`、`test_apps_url.py`、`test_deck_sh_production_guard.py`、`test_dev_skill_planning.py`、`test_inline_code.py`、`test_node_agent.py`、`test_node_agent_package.py`、`test_search_bench.py`、`test_testharness_affected.py`、`test_testharness_catalog.py`、`test_testharness_triage.py`、`test_workflow_try_control.py`
 - E2E（画面を開かず、名前でも決まらない）（28）: `a11y.spec.ts`、`addon-locale.spec.ts`、`client-id.spec.ts`、`dev-workspace-settings.spec.ts`、`display-settings.spec.ts`、`fan-temperature-margin.spec.ts`、`feature-auto-update.spec.ts`、`feature-boot-restore.spec.ts`、`generated-blazor-gui.spec.ts`、`generated-blazor-navigation.spec.ts`、`generated-blazor-query.spec.ts`、`generated-blazor-state.spec.ts`、`gpu-settings.spec.ts`、`home-marquee-mobile.spec.ts`、`home-smooth-motion.spec.ts`、`home-summary-calls.spec.ts`、`navigation-visibility.spec.ts`、`new-home-marquee.spec.ts`、`new-home.spec.ts`、`notification-settings.spec.ts`、`persistent-login.spec.ts`、`server-mode.spec.ts`、`skill-assets.spec.ts`、`skill-grants.spec.ts`、`skill-scan-report.spec.ts`、`skill-sources.spec.ts`、`update-history.spec.ts`、`ux-swipe-and-metrics-gap.spec.ts`

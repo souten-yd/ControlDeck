@@ -86,3 +86,22 @@ for (const [label, width, height] of [["320", 320, 900], ["1280", 1280, 900]] as
     await page.screenshot({ path: `test-results/commander-runpod-settings-${label}.png`, fullPage: true });
   });
 }
+
+for (const [label, width, height] of [["320", 320, 900], ["1280", 1280, 900]] as const) {
+  test(`Settings ${label}px:「外部の GPU（RunPod）」のページに鍵・上限がまとまり、推論の機械からリンクされる`, async ({ page, context }) => {
+    test.skip(!hasSession(), "ログイン情報がありません");
+    await page.setViewportSize({ width, height });
+    await establishSession(page, context);
+    await mock(page, 5);
+    await page.goto("/settings/runpod");
+    await expect(page.getByTestId("runpod-settings")).toBeVisible();
+    await expect(page.getByLabel("1 日の上限（ドル）")).toHaveValue("5");
+    await expect(page.getByLabel("API キー")).toHaveAttribute("type", "password");
+    await expect(page.locator("body")).not.toContainText(KEY);
+    await noOverflow(page);
+    await page.screenshot({ path: `test-results/settings-runpod-${label}.png`, fullPage: true });
+    await page.goto("/settings/nodes");
+    await page.locator("[data-runpod-link] a").click();
+    await expect(page).toHaveURL(/\/settings\/runpod$/);
+  });
+}

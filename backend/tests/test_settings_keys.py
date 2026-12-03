@@ -30,7 +30,7 @@ def test_existing_keys_show_up_without_moving_or_exposing_them(admin_client):
 
     body = admin_client.get(API).json()
     keys = _by_id(body)
-    assert {"ai", "patent", "research", "dev"} == {g["id"] for g in body["groups"]}
+    assert {"ai", "patent", "research", "gpu", "dev"} == {g["id"] for g in body["groups"]}
     assert not any(k["id"] == "hf" or k["id"].startswith("secret:") for k in body["keys"])
     assert keys["cloud:openrouter"]["configured"] and keys["cloud:openrouter"]["hint"] == "••••1234"
     assert keys["source:epo"]["configured"] and not keys["source:uspto"]["configured"]
@@ -87,3 +87,23 @@ def test_opencode_zen_key_is_listed_saved_and_deleted_without_exposing_it(admin_
     assert admin_client.put(f"{API}/dev:other", json={"values": {"api_key": "x"}}, headers=CSRF_HEADERS).status_code == 404
     r = admin_client.delete(f"{API}/dev:opencode-zen", headers=CSRF_HEADERS)
     assert r.status_code == 200 and not _by_id(r.json())["dev:opencode-zen"]["configured"] and zen.get() == ""
+
+
+def test_runpod_key_is_in_the_list_and_shares_the_runpod_store(admin_client):
+    """目的: RunPod の鍵は「API キー」の一覧にも出て、RunPod の設定（外部の GPU）と同じ置き場を読み書きする。
+    上限などは一覧では変えられず、設定ページへの「開く」が付く。値は返さない。根拠: 2026-12-04 利用者
+    「Runpod の鍵は settings の API 設定なのか鍵設定なのか適切に設定ページを作ってまとめて」。"""
+    from app.models_mgmt import runpod
+
+    keys = _by_id(admin_client.get(API).json())
+    item = keys["gpu:runpod"]
+    assert item["group"] == "gpu" and not item["configured"] and item["manage"] == "/settings/runpod" and item["testable"]
+    r = admin_client.put(f"{API}/gpu:runpod", json={"values": {"api_key": "rpa_TESTKEY12345"}}, headers=CSRF_HEADERS)
+    assert r.status_code == 200, r.text
+    assert runpod.api_key() == "rpa_TESTKEY12345" and runpod.settings()["key_set"]
+    assert "rpa_TESTKEY12345" not in r.text
+    assert admin_client.put(f"{API}/gpu:runpod", json={"values": {"daily_limit_usd": "5"}}, headers=CSRF_HEADERS).status_code == 422
+    runpod.update_settings(daily_limit_usd=5)
+    assert _by_id(admin_client.get(API).json())["gpu:runpod"]["hint"] == "1 日の上限 5 ドル"
+    assert admin_client.delete(f"{API}/gpu:runpod", headers=CSRF_HEADERS).status_code == 200
+    assert runpod.api_key() == "" and runpod.settings()["daily_limit_usd"] == 5

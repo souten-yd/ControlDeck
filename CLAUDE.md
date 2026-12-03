@@ -22,6 +22,8 @@
 
 **Nexarch の開発機能の磨き込み（devx A〜F、2026-11-28〜）**: チームの画面・役割ごとのモデル選び・道具の配分と守り・再起動からの自動再開・資料の受け渡し・チームリーダーの道具の説明。**まず `docs/HANDOFF-nexarch-devx.md` を読む。** 計画と Web 調査の比較表（8 製品・URL つき）は `docs/PLAN-nexarch-team.md` の「2026-11-28 devx」節。現状は計画のみで A〜F は未検証。
 
+**分散の掲示板・つまずきの知識・スキルの台帳（2026-12-04 着手）**: Noesis を本棚と金庫にして、掲示板・つまずき・スキルの台帳を置く。**まず `docs/HANDOFF-board-and-skills.md` を読む。** 計画は `docs/PLAN-board-and-skills.md`。順番は Noesis のバックアップ → 段 0（物差しの土台）→ 板 → つまずき → スキルの台帳 → 学びの環。
+
 ## 読む順
 
 1. `AGENTS.md`（と問題の台帳 `docs/ISSUES.md`。未対応・対応中の問題から片付ける）
