@@ -3,8 +3,8 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 378 ファイル、4170 テスト（目的の未記入 7 ファイル）
-- E2E: 180 spec、447 テスト
+- backend: 378 ファイル、4171 テスト（目的の未記入 7 ファイル）
+- E2E: 181 spec、456 テスト
 
 ## backend（backend/tests）
 
@@ -5710,6 +5710,7 @@
 - `test_slow_embedding_returns_words_first_then_remembers`
 - `test_clean_translation_keeps_english_around_japanese_names` — 訳に日本語の固有名詞が混ざっても英語の語だけ使う（2026-12-03 評価: 捨てると英語の資料への橋が無くなる）。日本語だけなら使わない。
 - `test_translated_terms_also_search_news` — 日本語の問いの英訳でニュースの索引も引く（日→英の橋）。訳が使えなければ引かない。
+- `test_named_title_beats_articles_across_types` — 題名が問いと同じ候補（名指しの物・製品名）は、記事の合算に負けず上へ出る。部分一致（長い問いに題名が入るだけ）は加点しない。
 
 ### backend/tests/test_validation.py
 
@@ -6421,6 +6422,20 @@
 
 - memory settings: list, edit, protect, delete, clear (${width}px)
 - answer shows the memories used; toggles are per conversation (${width}px)
+
+### frontend/e2e/citation-marks.spec.ts
+
+目的: 出典の印（[R12]）・数値の根拠の印（?）。 目的（利用者 2026-12-03「数値などに引用マークをつけてタップすると移動できるように」「エビデンスの確認と紐付けデータの保存は重要」）: - 解析（画面なしの単体）: [R1]・[R1, R3]・全角［R1］・数値＋単位・根拠なしの印・Text Fragment（守る資料には付けない）。 - 画面（調査の詳細。チャットの回答も同じ部品）: 印を押す → 小窓（種類・抜き書きの数値を強調）→ 「出典へ移動」で Text Fragment つきの新しいタブ・ 「一覧の項目へ」で一覧の項目を強調。根拠のない数値の「?」を押すと根拠なしの説明。320px と 1280px で横にはみ出さない。 対象: feature:knowledge, file:frontend/src/features/knowledge/CitationMarks.tsx, file:frontend/src/features/knowledge/citations.ts */
+
+- 解析: 出典の印は半角・全角・複数番号を読む
+- 解析: 数値は数＋単位だけ（年・番号は数えない）
+- 解析: 印のある文の数値は印が根拠、無い文は根拠なしの印、結び付きがあればその根拠
+- 解析: DeepResearch の [1]・[1, 3]（数字だけ）は出典の一覧がある本文だけで印にする
+- 解析: 印の前後の隙間は詰める・未検証の数値は ? と区別する
+- 解析: 抜き書きの該当の数値を強調・Text Fragment は公開の Web にだけ
+- 出典の印: 押す → 小窓 → 出典へ移動・一覧の項目へ・根拠なしの ?（${width}px）
+- DeepResearch のレポート: [1]・[1, 2] が印になり、小窓・一覧の項目へ・根拠なしの ?（${width}px）
+- 調査の主張: 未検証の数値は「未」の印、根拠なしの数値は「?」（${width}px）
 
 ### frontend/e2e/client-id.spec.ts
 
@@ -7419,7 +7434,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 558・試験 4617・目的の未記入 2（ラベル無しの従来の説明 171・対象を書いていない 392）
+- 試験ファイル 559・試験 4627・目的の未記入 2（ラベル無しの従来の説明 172・対象を書いていない 392）
 - 対象が消えた試験（統廃合の候補）: 9 件
 
   - `backend/tests/test_commander_teams.py`: `api:GET /commander/teams`（api の一覧に無い（消えた・改名した））
@@ -7441,14 +7456,14 @@
 | `alerts` | 2 | 10 |
 | `app-studio` | 4 | 1 |
 | `apps` | 8 | 5 |
-| `assistant` | 5 | 40 |
+| `assistant` | 5 | 41 |
 | `auth-access` | 16 | 46 |
 | `diagnostics` | 3 | 13 |
 | `features-registry` | 10 | 17 |
 | `files` | 2 | 5 |
 | `github` | 0 | 1 |
 | `hardware-tuning` | 1 | 6 |
-| `knowledge` | 9 | 49 |
+| `knowledge` | 10 | 49 |
 | `llm-gateway` | 3 | 6 |
 | `logs` | 2 | 0 |
 | `memory` | 0 | 0 |
