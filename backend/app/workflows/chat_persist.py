@@ -2181,6 +2181,16 @@ async def _run_chat_job_impl(job: jobs.Job, assistant_id: str, conv_id: str,
                     await register_chat_document(conv_id, "\n".join(lines), f"参照文献: {source_hint}")
             except Exception:
                 pass  # 埋め込み未導入等では登録スキップ（回答の保存には影響なし）
+        # 調べた答えは、根拠の資料ごと知識の「調査」へ入れる（設定 auto_save・既定は入。守る会話は手元の資料集へ・外へ出ない）
+        if web_sources or tool_log:
+            try:
+                from app.knowledge import research as _research
+
+                await asyncio.to_thread(
+                    _research.from_chat, conversation_id=conv_id, question=user_query or "", answer=buf["content"],
+                    web_sources=web_sources, tool_log=tool_log, confidential=_is_confidential_conv(conv_id))
+            except Exception:
+                logger.warning("調査の保存に失敗しました（回答には影響しません）", exc_info=True)
         # 会話タイトルを最初の user 発話から自動設定
         await asyncio.to_thread(_maybe_title, conv_id)
         return {"assistant_message_id": assistant_id, "chars": len(buf["content"])}

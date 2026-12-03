@@ -10,10 +10,12 @@ import { knowledgeApi, AI_USE_LABEL, RELATION_LABEL, type DocumentDetail, type D
 import { useExpert } from "../../../components/ExpertSwitch";
 import { IconChevronLeft } from "../../../components/icons";
 import { Skeleton } from "../../../components/ui";
+import { DocTranslate } from "../DocTranslate";
 import { useAuth } from "../../../stores";
 import { DocMenu, detailGroup } from "./DeleteDocs";
 import { DocumentSheet } from "../DocumentSheet";
 import { RebuildView } from "../RebuildView";
+import { CitedBy, ResearchSection } from "./ResearchView";
 import { CategoryBadge, SectionBadge, StatusBadge, SECTION_NAME } from "./parts";
 
 type Meta = Record<string, unknown>;
@@ -35,7 +37,7 @@ function read(doc: DocumentDetail) {
   const biblio = obj(m.biblio), std = obj(m.standard), from = obj(m._from);
   const shard = doc.ref.split(":")[0];
   const patentId = doc.identifiers.find((i) => i.scheme === "patent");
-  const category = ["patent", "standard", "paper", "general"].includes(str(m.category)) ? str(m.category)
+  const category = ["patent", "standard", "paper", "general", "research"].includes(str(m.category)) ? str(m.category)
     : shard === "standards" ? "standard" : shard === "patents" && (patentId || m.biblio || m.pub_number) ? "patent" : "general";
   const number = category === "patent" ? str(m.pub_number) || patentId?.raw || patentId?.value || ""
     : category === "standard" ? str(m.doc_number) || str(std.designation) || doc.identifiers.find((i) => i.scheme === "standard")?.raw || "" : "";
@@ -127,6 +129,10 @@ export function LibraryDocument({ docRef, onBack, onOpen }: { docRef: string; on
         </section>
       )}
 
+      {info.category === "research" && <ResearchSection docRef={doc.ref} onOpen={onOpen} />}
+      <CitedBy docRef={doc.ref} onOpen={onOpen} />
+
+      {info.category !== "research" && (
       <section className={card} data-testid="doc-summary">
         <h3 className={heading}>要約</h3>
         {info.summary ? <p className="text-sm leading-relaxed [overflow-wrap:anywhere]">{info.summary}</p>
@@ -135,6 +141,7 @@ export function LibraryDocument({ docRef, onBack, onOpen }: { docRef: string; on
           <p className="num mt-2 text-[11px] text-zinc-400">{[info.summaryModel, formatWhen(info.summaryAt)].filter(Boolean).join(" · ")}</p>
         )}
       </section>
+      )}
 
       {pso.length > 0 && (
         <div className="grid grid-cols-1 gap-3 md:grid-cols-3" data-testid="doc-pso">
@@ -160,6 +167,7 @@ export function LibraryDocument({ docRef, onBack, onOpen }: { docRef: string; on
       <RebuildView key={doc.ref} docRef={doc.ref} hasOriginal={Boolean(original)} showInfo={expert} zoomable className={card} />
       <FiguresAndTables docRef={doc.ref} expert={expert} />
 
+      <DocTranslate doc={doc} />
       {doc.text ? (
         <details className={card}>
           <summary className="flex min-h-11 cursor-pointer items-center text-sm font-medium">本文を読む<span className="num ml-2 text-xs font-normal text-zinc-500">{doc.text.length.toLocaleString()} 文字{doc.text_truncated ? " 以上" : ""}</span></summary>

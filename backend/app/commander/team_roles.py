@@ -327,14 +327,22 @@ def pick_for_task(team: dict, task: dict, now: float | None = None) -> tuple[str
         eps = [e for e in eps if not teams.endpoint_local_problem(e)]
     if role is None or not eps:
         return "legacy", None
-    if doing_in_role(team, role) >= int(role.get("count") or 1):
+    from app.commander import team_swarm
+
+    swarm = team_swarm.enabled(team)
+    if doing_in_role(team, role) >= team_swarm.role_cap(team, role):
         return "wait", None
     for index, ep in enumerate(eps):
         if cooling_until(team, ep, now) is not None:
             continue
+        if swarm and team_swarm.endpoint_room(team, ep, now) <= 0:
+            continue    # 枠が空いていない担い手は起こさない（次の候補へ）
+        before = len(team.get("members", []))
         member = ensure_member(team, role, ep)
         if member is None:
             return "wait", None
+        if swarm and len(team.get("members", [])) > before:
+            team_swarm.mark_spawned(team, member, now)
         if index == 0 and int(role.get("last_index") or 0) > 0:
             teams._event(task, f"プライマリ（{endpoint_label(ep)}）に戻りました", "Nexarch")  # noqa: SLF001
         role["last_index"] = index

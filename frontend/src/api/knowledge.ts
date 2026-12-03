@@ -7,6 +7,9 @@ export interface FoundDocument {
   passages: { text: string; locator: Record<string, unknown> }[];
 }
 export interface DocumentAsset { sha256: string; role: string; ord: number; mime: string; bytes: number; url: string; meta: Record<string, unknown> }
+export interface DocRanges { sections: { label: string; start: number; end: number; kind: string }[]; english: boolean; allowed: boolean; chars: number }
+export interface DocSummary { text: string; model: string; at: string; cached: boolean; start: number; end: number }
+export interface TranslateRow { i?: number; n?: number; src?: string; ja?: string; cached?: boolean; model?: string; at?: string; done?: boolean; chunks?: number; error?: string }
 export interface DocumentDetail {
   ref: string; title: string; collection: string; collection_kind: string; source: string; url: string;
   sensitivity: string; basis: string; ai_use: string; text: string; text_truncated: boolean; chunk_count: number;
@@ -103,12 +106,26 @@ export interface LayoutSummary {
   pages: { n: number; w: number; h: number; method: string; tables: number; figures: number }[];
 }
 /** 資料の一覧（分類ごとの閲覧）。backend/app/knowledge/library.py と対になる。まだ meta に無い項目は空で届く。 */
-export type LibraryCategory = "patent" | "standard" | "paper" | "general";
+export type LibraryCategory = "patent" | "standard" | "paper" | "general" | "research";
 export interface LibraryHit { field: string; text: string; page?: number | null; exact?: boolean }
 /** 同じ公報の、別の文書（公開のページと手元の PDF など）。一覧は 1 件にまとめて見せ、詳細で出どころを並べる。 */
 export interface LibraryCopy {
   ref: string; number: string; title: string; collection: string; sensitivity: string; ai_use: string; has_original: boolean; protected: boolean;
 }
+/** 調査と根拠（backend/app/knowledge/research.py）。claims は答えの文ごとの根拠への結び付き。 */
+export interface ResearchEvidence {
+  id: string; type: "web" | "doc" | "noesis" | "patent" | "standard"; label: string; title: string; url: string; fetched_at: string;
+  excerpt: string; doc_ref: string; noesis_ref: string; number: string; available?: boolean; protected?: boolean;
+}
+export type ClaimVerdictLabel = "supported" | "partially_supported" | "contradicted" | "derived" | "inferred" | "not_found" | "unverifiable";
+/** 主張ごとの判定の入れ物（label が null＝未判定）。scores は支持度・出典の信頼性・技術的正確性・適用可能性を別々に持つ（0〜1）。 */
+export interface ClaimVerdict { label: ClaimVerdictLabel | null; scores: Partial<Record<"support" | "source_reliability" | "technical_accuracy" | "applicability", number>>; note: string; by: string; at: string }
+export interface ResearchClaim { text: string; evidence: { id: string; quote: string; at: number }[]; verdict?: ClaimVerdict }
+export interface ResearchDetail {
+  ref: string; question: string; answer: string; points: string[]; created_by: string; created: string; conversation: string;
+  bound: boolean; claims: ResearchClaim[]; evidence: ResearchEvidence[]; sensitivity: string; ai_use: string;
+}
+export interface CitedResearch { ref: string; question: string; created: number; claims: number; protected: boolean }
 export interface LibraryItem {
   /** まとめた行だけ: ほかの文書・手元の PDF（原本）の有無・それが守る資料か */
   copies?: LibraryCopy[]; local_pdf?: boolean; local_pdf_protected?: boolean;
@@ -117,6 +134,7 @@ export interface LibraryItem {
   number: string; title: string; title_ja: string; date: string; year: number | null;
   assignees?: string[]; inventors?: string[]; section?: string; sections?: string[]; cpc?: string[]; country?: string; legal_status?: string;
   publisher?: string; revision?: string; status?: string; source?: string;
+  created_by?: string; evidence_count?: number; claims_count?: number;
   hit?: LibraryHit;
 }
 export interface TrashItem {
@@ -164,6 +182,10 @@ export const knowledgeApi = {
     for (const [key, value] of Object.entries(query)) if (value !== undefined && value !== "") params.set(key, String(value));
     return api<LibraryPage>(`/knowledge/documents?${params}`);
   },
+  research: (ref: string) => api<ResearchDetail>(`/knowledge/research/${encodeURIComponent(ref)}`),
+  citedBy: (ref: string) => api<{ research: CitedResearch[] }>(`/knowledge/documents/${encodeURIComponent(ref)}/cited-by`),
+  researchSettings: () => api<{ auto_save: boolean }>("/knowledge/research/settings"),
+  setResearchSettings: (auto_save: boolean) => api<{ auto_save: boolean }>("/knowledge/research/settings", { method: "PUT", json: { auto_save } }),
   /** 「この分類を全部選ぶ」: 絞り込みに当たる全部の文書の ref（同じ公報の写しも含む。ページに関係なく） */
   libraryRefs: (query: LibraryQuery) => {
     const params = new URLSearchParams({ refs_only: "true" });
@@ -210,6 +232,37 @@ export const knowledgeApi = {
   document: (ref: string) => api<DocumentDetail>(`/knowledge/documents/${encodeURIComponent(ref)}`),
   addPdf: (collection: string, path: string, title: string) =>
     api<{ job_id: string }>(`/knowledge/collections/${encodeURIComponent(collection)}/pdf-jobs`, { method: "POST", json: { path, title } }),
+  ranges: (ref: string) =>
+    api<DocRanges>(`/knowledge/documents/${encodeURIComponent(ref)}/ranges`),
+  summarize: (ref: string, start: number, end: number | null, force = false) =>
+    api<DocSummary>(`/knowledge/documents/${encodeURIComponent(ref)}/summarize`, { method: "POST", json: { start, end, force } }),
+  /** 範囲を手元の LLM で訳す。塊ごとの 1 行 JSON（NDJSON）をできた所から onRow へ渡す（覚えがある塊は即）。 */
+  translate: async (ref: string, start: number, end: number | null, onRow: (row: TranslateRow) => void, signal?: AbortSignal) => {
+    const res = await fetch(`/api/v1/knowledge/documents/${encodeURIComponent(ref)}/translate`, {
+      method: "POST", credentials: "same-origin", signal, headers: { "X-Requested-With": "ControlDeck", "Content-Type": "application/json" },
+      body: JSON.stringify({ start, end }),
+    });
+    if (!res.ok || !res.body) {
+      let detail = `エラー (${res.status})`;
+      try { const b = await res.json(); if (typeof b.detail === "string") detail = b.detail; } catch { /* 本文が JSON でない */ }
+      throw new Error(detail);
+    }
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let buf = "";
+    for (;;) {
+      const { value, done } = await reader.read();
+      buf += decoder.decode(value, { stream: !done });
+      let at: number;
+      while ((at = buf.indexOf("\n")) >= 0) {
+        const line = buf.slice(0, at).trim();
+        buf = buf.slice(at + 1);
+        if (line) onRow(JSON.parse(line) as TranslateRow);
+      }
+      if (done) break;
+    }
+    if (buf.trim()) onRow(JSON.parse(buf) as TranslateRow);
+  },
   analyze: (ref: string, kind: string) =>
     api<{ job_id: string }>(`/knowledge/documents/${encodeURIComponent(ref)}/analyses`, { method: "POST", json: { kind } }),
   reviewAnnotation: (ref: string, id: number, review_status: string) =>

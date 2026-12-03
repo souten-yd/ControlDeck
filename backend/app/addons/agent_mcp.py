@@ -21,6 +21,7 @@ from app.addons.ops_tools import (  # noqa: F401 — *_TOOL は route_map / rout
 from app.audit import service as audit
 from app.database import get_db
 from app.knowledge import noesis_tools, patent_tools
+from app.knowledge import research as research_store
 from app.models import User
 from app.project_lab import service as project_lab
 from app.security.deps import user_permissions
@@ -135,6 +136,63 @@ NEXARCH_TOOLS = (NEXARCH_REQUEST_TOOL, NEXARCH_STATUS_TOOL, NEXARCH_RESULT_TOOL,
 # 監査に残す（状態を変える）道具
 NEXARCH_MUTATING_TOOLS = (NEXARCH_MESSAGE_TOOL, NEXARCH_CONTROL_TOOL, NEXARCH_TASK_TOOL, NEXARCH_FINISH_TOOL)
 _TEAM_ID = {"type": "string", "pattern": "^t[0-9a-f]{8}$"}
+
+# スウォーム（チームの設定 swarm が入のときだけ、チームの担い手の token にだけ出す。docs/PLAN-nexarch-team.md「スウォーム」）
+TEAM_SPLIT_TOOL = "control_deck.team_split_task"
+TEAM_HANDOFF_TOOL = "control_deck.team_handoff"
+SWARM_TOOLS = (TEAM_SPLIT_TOOL, TEAM_HANDOFF_TOOL)
+
+
+def _swarm_tools(scope: dict | None) -> list[dict[str, Any]]:
+    if not scope:
+        return []
+    from app.commander import leader_mcp, team_swarm
+
+    try:
+        if not team_swarm.enabled(leader_mcp._read(scope["team"])):  # noqa: SLF001
+            return []
+    except leader_mcp.ToolError:
+        return []
+    return [
+        {"name": TEAM_SPLIT_TOOL,
+         "description": ("自分の仕事が大きいとき、小さな仕事に分けて板へ出す（分けられるのは深さ 2・1 回 8 個まで）。"
+                         "depends_on は先に書いた子の id。子は依存が済んだものから別の担い手が進め、全部済むと親の仕事が「統合」として戻ってくる。"
+                         "呼んだら、自分の仕事はそこで終えて 5 行で報告する（子の中身は自分でやらない）。"),
+         "inputSchema": {"type": "object", "additionalProperties": False, "required": ["children"], "properties": {"children": {
+             "type": "array", "minItems": 1, "maxItems": 8, "items": {
+                 "type": "object", "additionalProperties": False, "required": ["id", "title", "instructions"], "properties": {
+                     "id": {"type": "string", "maxLength": 24}, "title": {"type": "string", "maxLength": 120},
+                     "instructions": {"type": "string", "maxLength": 4000, "description": "子の担い手への指示（目的・受け入れ条件）"},
+                     "files": {"type": "array", "items": {"type": "string"}, "description": "担当ファイル（重なる仕事は同時に走らない）"},
+                     "depends_on": {"type": "array", "items": {"type": "string"}, "description": "先に終わらせる子の id（先に書いたものだけ）"},
+                     "tier": {"type": "string", "enum": ["explore", "implement", "review", "hard"]}}}}}}},
+        {"name": TEAM_HANDOFF_TOOL,
+         "description": ("次の役割（explore→implement→review のように）へ成果と引き継ぎの本文を渡す。受け取った担い手が新しい仕事として始める"
+                         "（読むだけの役割は、自分が書いた worktree をそのまま読む）。リーダーには知らせるだけ。呼んだら自分の仕事を終えて報告する。"
+                         "連なりは 6 回まで・同じ役割へ戻せるのは 2 回まで。"),
+         "inputSchema": {"type": "object", "additionalProperties": False, "required": ["to", "handoff"], "properties": {
+             "to": {"type": "string", "enum": ["explore", "implement", "review", "hard"]},
+             "handoff": {"type": "string", "maxLength": 4000, "description": "分かったこと・やったこと・次にやってほしいこと"},
+             "title": {"type": "string", "maxLength": 120}}}},
+    ]
+
+
+def _run_swarm_tool(name: str, arguments: dict[str, Any], scope: dict) -> dict:
+    from app.commander import teams, team_dispatch, team_swarm
+
+    try:
+        if name == TEAM_SPLIT_TOOL:
+            if set(arguments) != {"children"}:
+                raise HTTPException(status_code=422, detail="children だけを渡してください")
+            out = team_swarm.split_task(scope["team"], scope["task"], arguments["children"])
+        else:
+            if not set(arguments) <= {"to", "handoff", "title"} or not {"to", "handoff"} <= set(arguments):
+                raise HTTPException(status_code=422, detail="to・handoff（と title）だけを渡してください")
+            out = team_swarm.handoff_task(scope["team"], scope["task"], arguments["to"], arguments["handoff"], arguments.get("title") or "")
+    except teams.TeamError as exc:
+        raise HTTPException(status_code=getattr(exc, "status_code", 400), detail=str(exc)) from exc
+    team_dispatch.kick(scope["team"])   # 空きがあれば、すぐ配る
+    return out
 
 
 def _nexarch_tools(project_id: object, permissions: set[str]) -> list[dict[str, Any]]:
@@ -527,6 +585,8 @@ async def _run_knowledge(arguments: dict[str, Any]) -> dict:
 
 PATENT_GET_TOOL, PATENT_SEARCH_TOOL = patent_tools.MCP_GET, patent_tools.MCP_SEARCH      # 名前の本体は knowledge/patent_tools
 PATENT_TOOLS = (PATENT_GET_TOOL, PATENT_SEARCH_TOOL)
+RESEARCH_SAVE_TOOL, RESEARCH_GET_TOOL = research_store.MCP_SAVE, research_store.MCP_GET   # 調査と根拠（knowledge/research.py）
+RESEARCH_STORE_TOOLS = research_store.MCP_TOOLS
 
 
 async def _run_patent_tool(name: str, arguments: dict[str, Any], user: User, db: Session, request: Request) -> dict:
@@ -1312,10 +1372,12 @@ async def list_tools(
         tools.append(_knowledge_tool())
         tools.extend(_noesis_tool_definitions())
         tools.extend(patent_tools.mcp_tool_definitions())
+        tools.extend(research_store.mcp_tool_definitions())
     if skill_serve.has_any("mcp"):
         tools.extend(_skill_tools())
     tools.extend(t for t in _lab_tools(permissions) if not (readonly_worker and t["name"] in _WORKER_WRITE_TOOLS))
     tools.extend(_nexarch_tools(claims.get("project_id"), permissions))
+    tools.extend(_swarm_tools(scope))
     level = ops_level(request, permissions, claims)
     if level:
         tools.extend(t for t in ops_tools.tool_definitions() if ops_tool_allowed(level, t["name"]))
@@ -1387,6 +1449,15 @@ async def call_tool(
         audit.record(db, "diagnostics.report", user=user, resource_type="system", resource_id="diagnostics",
                      request=request, metadata={"hours": hours, "via": "agent_mcp"})
         return {"report_markdown": diagnostics_report.to_markdown(data)}
+    if body.name in SWARM_TOOLS:
+        import asyncio as _asyncio
+
+        if not scope or body.name not in {t["name"] for t in _swarm_tools(scope)}:
+            raise HTTPException(status_code=404, detail="swarm toolが見つかりません")
+        out = await _asyncio.to_thread(_run_swarm_tool, body.name, body.arguments, scope)
+        audit.record(db, "nexarch.worker_tool", user=user, resource_type="commander_team", resource_id=scope["team"], request=request,
+                     metadata={"tool": body.name.rsplit(".", 1)[-1], "task_id": scope["task"]})
+        return out
     if body.name in NEXARCH_TOOLS:
         import asyncio as _asyncio
 
@@ -1415,6 +1486,12 @@ async def call_tool(
         if "workflows.run" not in permissions:
             raise HTTPException(status_code=404, detail="patent toolが見つかりません")
         return await _run_patent_tool(body.name, body.arguments, user, db, request)
+    if body.name in RESEARCH_STORE_TOOLS:
+        if "workflows.run" not in permissions:
+            raise HTTPException(status_code=404, detail="research toolが見つかりません")
+        import asyncio as _asyncio
+
+        return await _asyncio.to_thread(research_store.run_mcp, body.name, body.arguments)
     if body.name in NOESIS_TOOLS:
         if "workflows.run" not in permissions:
             raise HTTPException(status_code=404, detail="noesis toolが見つかりません")

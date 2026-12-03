@@ -387,21 +387,23 @@ for (const [width, height] of [[1280, 900], [320, 700]] as const) {
     await page.goto("/news");
     const daily = page.getByTestId("digest-daily");
     const weekly = page.getByTestId("digest-weekly");
-    // 放送（ON AIR）より上にある
-    const top = await daily.boundingBox();
+    // 放送（ON AIR）より上にある。閉じているときは 1 行の細い帯に英語の名前の札だけ
+    const top = await page.getByTestId("digests").boundingBox();
     const onair = await page.getByRole("region", { name: "ON AIR" }).boundingBox();
     expect(top!.y).toBeLessThan(onair!.y);
-    await expect(daily).toContainText("今朝のまとめ");
-    await expect(weekly).toContainText("今週のまとめ");
-    await expect(weekly.getByTestId("digest-fallback")).toContainText("見出しの一覧（LLM なし）");   // LLM なしの印
-    await daily.getByRole("button", { name: /今朝のまとめ/ }).click();
+    expect(top!.height).toBeLessThanOrEqual(46);
+    await expect(page.getByTestId("digest-chip-daily")).toContainText("Hotline");
+    await expect(page.getByTestId("digest-chip-weekly")).toContainText("Weekly");
+    await expect(weekly).toHaveCount(0);
+    await page.getByTestId("digest-chip-daily").click();
     await expect(daily.getByTestId("digest-body")).toContainText("Qwen の新モデルが公開され");
     // 出典の [1] は記事へのリンク
     const cite = daily.getByTestId("digest-body").getByRole("link", { name: "[1]" }).first();
     await expect(cite).toHaveAttribute("href", ITEMS[0].url);
     await expect(cite).toHaveAttribute("rel", /noopener/);
-    await weekly.getByRole("button", { name: /今週のまとめ/ }).click();      // バブルは 1 つずつ開く（今朝は小さく戻る）
+    await page.getByTestId("digest-chip-weekly").click();      // 1 つずつ開く（今朝は畳まれる）
     await expect(weekly.getByTestId("digest-open")).toBeVisible();
+    await expect(weekly.getByTestId("digest-fallback")).toContainText("見出しの一覧（LLM なし）");   // LLM なしの印
     expect(await noOverflow(page)).toBe(true);
     await shot(page, `test-results/news-digest-${width}.png`);
     // アーカイブにまとめの一覧（作れなかった回は理由）
@@ -494,7 +496,7 @@ for (const [width, height] of [[1280, 900], [320, 700]] as const) {
     await establishSession(page, context);
     await page.goto("/news");
     const daily = page.getByTestId("digest-daily");
-    await daily.getByRole("button", { name: /今朝のまとめ/ }).click();
+    await page.getByTestId("digest-chip-daily").click();
     await expect(daily.getByTestId("digest-three")).toContainText("今日の 3 行");
     await expect(daily.getByTestId("digest-topic").first()).toContainText("傾向");
     await expect(daily.getByTestId("digest-topic").first()).toContainText("主な技術・製品");
