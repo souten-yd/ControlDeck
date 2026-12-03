@@ -14,10 +14,11 @@ export function RebuildSheet({ onClose }: { onClose: () => void }) {
     onSuccess: () => { show("作り直しを始めました（Jobs で進み具合を見られます）"); onClose(); },
     onError: (e) => show(e instanceof Error ? e.message : String(e), "error"),
   });
-  const refinePlan = useQuery({ queryKey: ["knowledge-table-refine"], queryFn: knowledgeApi.tableRefinePlan, staleTime: 0 });
+  // 読み取りの段（表・グラフ）の版が古い文書を原本から読み直す（reader/refresh。table_refine の一般化・2026-12-03 につなぎ替え）
+  const refinePlan = useQuery({ queryKey: ["knowledge-reader-refresh"], queryFn: knowledgeApi.readerRefreshPlan, staleTime: 0 });
   const refine = useMutation({
-    mutationFn: () => knowledgeApi.tableRefine(false),
-    onSuccess: () => { show("表の読み直しを始めました（Jobs で進み具合を見られます）"); onClose(); },
+    mutationFn: () => knowledgeApi.readerRefresh(false),
+    onSuccess: () => { show("表とグラフの読み直しを始めました（Jobs で進み具合を見られます）"); onClose(); },
     onError: (e) => show(e instanceof Error ? e.message : String(e), "error"),
   });
   const rows: [string, number][] = data ? [
@@ -41,9 +42,9 @@ export function RebuildSheet({ onClose }: { onClose: () => void }) {
           </ul>
           {refinePlan.data && (
             <div className="space-y-2 rounded-xl border border-zinc-200 p-3 text-sm dark:border-zinc-800" data-testid="table-refine">
-              <p>読めない表を画像で読み直す（この PC のモデル）<span className="num ml-2 text-zinc-600 dark:text-zinc-300">{refinePlan.data.todo} 件</span></p>
-              <p className="text-xs text-zinc-500">済み {refinePlan.data.done} 件・守る資料などで読めない {refinePlan.data.blocked} 件。時間がかかります。</p>
-              <button className={`${primaryButtonClass} w-full`} disabled={refine.isPending || refinePlan.data.todo === 0} onClick={() => refine.mutate()}>表を読み直す</button>
+              <p>表とグラフを今の読み取りで読み直す（この PC のモデル）<span className="num ml-2 text-zinc-600 dark:text-zinc-300">{refinePlan.data.todo} 件</span></p>
+              <p className="text-xs text-zinc-500">済み {refinePlan.data.done} 件・原本が無いなどで読めない {refinePlan.data.blocked} 件。守る資料は画像モデルを使わない方法で読みます。時間がかかります。</p>
+              <button className={`${primaryButtonClass} w-full`} disabled={refine.isPending || refinePlan.data.todo === 0} onClick={() => refine.mutate()}>表とグラフを読み直す</button>
             </div>
           )}
           {total === 0 ? <p className="text-sm text-zinc-500">作り直すものはありません。</p> : (
