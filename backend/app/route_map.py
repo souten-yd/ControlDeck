@@ -373,7 +373,7 @@ ROUTES: tuple[Route, ...] = (
           _o("addons/agent_mcp.py", "workflows/deep_research.py", "workflows/research_verify.py", "workflows/research_numbers.py"), "mcp",
           "外部へ出る調査。秘密の会話・オフライン指定では出口で止まる。Deep の章の執筆は models_mgmt/parallel_slots.free_slots の本数（モデルの空き枠。予備の既定 0）で同時に流す。"
           "レポートの後ろに検証の段（workflows/research_verify.py・research_numbers.py）: 主張を 1 事実ずつに分け、引用先の本文と照合して 7 値（supported・partially_supported・contradicted・derived・inferred・not_found・unverifiable）と別の 4 値（支持度・出典の信頼性・技術的正確性・適用可能性）で判定、"
-          "数値は単位を揃えて決定論で再計算（比・dB・表皮深さ）。LLM は呼び出し元が渡した手元のモデルだけ（新しい出口なし）。検索の予算は段ごとに予約（全体 5・定量 7・原著 4・不足の補完 5・矛盾と反証 3）、重大な誤りが残れば「要確認」で確定しない", tools=("control_deck.research",)),
+          "数値は単位を揃えて決定論で再計算（比・dB・表皮深さ）。LLM は呼び出し元が渡した手元のモデルだけ（新しい出口なし）。検索の予算は段ごとに予約（全体 5・定量 7・原著 4・不足の補完 5・矛盾と反証 3）、重大な誤りが残れば「要確認」で確定しない。照合は同じ・ほぼ同じ主張を 1 回にまとめ（dup_of）、同じ出典の短い主張は 1 回の呼び出しでバッチ判定し、件数でなく時間の予算（設定 research:limits の verify_minutes・既定 20 分）を重要度（数値・比較・結論・推奨）の順に使う。決定論の検査（比・表皮深さ。金属箔の厚みと dB を含む）は予算の外で全件に走る。LLM の失敗は by=fallback で数えて関門と末尾の「検証の結果」へ、出典の印の崩れ（[RD]・範囲外）も warnings へ", tools=("control_deck.research",)),
     Route("mcp-knowledge", "mcp", "knowledge", "mcp", "ナレッジの検索（つないでいれば Noesis の公開の行も横断で足す）", ("auth", "confidential"),
           _o("addons/agent_mcp.py", "knowledge/unified_search.py", "knowledge/federated.py"), "mcp",
           "中身は串刺し検索のエンジン（search-unified。cloud 扱い）。件数＋最大 5 行と上位の骨格。Noesis へは、結果・範囲に守る資料が無いときだけ問う（knowledge/federated）。返すのは公開・AI 利用可の行だけ", tools=("control_deck.knowledge_search",)),
@@ -392,7 +392,7 @@ ROUTES: tuple[Route, ...] = (
           "調査と根拠の保存・参照の道具 2 本（research_save: 問い・答え・根拠の資料を調査として知識へ入れる、research_get: 調査と根拠を読む）。AI アシスタントの答えも会話の終わりに同じ入口で自動で入る（設定 auto_save・既定は入）",
           ("auth", "confidential"), _o("addons/agent_mcp.py", "knowledge/research.py", "knowledge/intake.py", "workflows/chat_persist.py", "workflows/research_verify.py", "workflows/nodes.py", "diagnostics/selftest.py"), "mcp",
           "入口は intake の 1 本（種類 research・web_source・判定シートの c-research-bound）。守る資料・守る会話に結び付いた調査と根拠の Web ページは機密・手元の LLM だけ（ai_use=local_only）で、research_get は返さない。"
-          "根拠の Web ページは URL の指紋で 1 件にまとまり、知識の中に既にある文書は新しく作らず ref で結ぶ。外への取得はしない（調べた結果を入れるだけ）。Deep の結果・OpenCode の依頼の前の調べ（_research_for_code）・MCP の精密調査（mcp-research）・ワークフローの Deep ノードも同じ入口（research.from_chat）で入る（ローカルの情報源 rag・local_code を使ったときは入れない）。主張には id（文の指紋 research.claim_id）を持たせ、検証の原子の sid（元の文の ID）と ID で結ぶ（文字列の近さは sid の無い古い結果だけ）。判定（workflows/research_verify.write_verdicts）は research.set_verdicts だけを通して書き、全ての主張に判定か not_checked（検証の予算 240 件を超えた・対象にならなかった）を付ける。結び付き（checks: link・原子・根拠の id）も残す。診断は selftest の「調査の保存と紐付け」",
+          "根拠の Web ページは URL の指紋で 1 件にまとまり、知識の中に既にある文書は新しく作らず ref で結ぶ。外への取得はしない（調べた結果を入れるだけ）。Deep の結果・OpenCode の依頼の前の調べ（_research_for_code）・MCP の精密調査（mcp-research）・ワークフローの Deep ノードも同じ入口（research.from_chat）で入る（ローカルの情報源 rag・local_code を使ったときは入れない）。主張には id（文の指紋 research.claim_id）を持たせ、検証の原子の sid（元の文の ID）と ID で結ぶ（文字列の近さは sid の無い古い結果だけ）。判定（workflows/research_verify.write_verdicts）は research.set_verdicts だけを通して書き、全ての主張に判定か not_checked（検証の時間の予算を超えた・対象にならなかった）を付ける。結び付き（checks: link・原子・根拠の id）も残す。診断は selftest の「調査の保存と紐付け」",
           tools=("control_deck.research_save", "control_deck.research_get")),
     Route("mcp-diagnostics", "mcp", "backend", "mcp", "診断の情報（ログの要約など）", ("auth", "no_secrets"),
           _o("addons/agent_mcp.py", "diagnostics/report.py"), "mcp", tools=("control_deck.diagnostics",)),

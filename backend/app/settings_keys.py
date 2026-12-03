@@ -120,6 +120,8 @@ def _research() -> list[dict]:
                     {"name": "llm_parallel", "label": f"LLM を同時に使う本数（{rk.LIMITS['llm_parallel'][0]}〜{rk.LIMITS['llm_parallel'][1]}。0 は自動＝モデルの並列数から。今 {rk.limits()['llm_parallel']}）",
                      "configured": True, "plain": True},
                     {"name": "llm_reserve", "label": f"Deep Research が他の利用者のために空けておく枠（{rk.LIMITS['llm_reserve'][0]}〜{rk.LIMITS['llm_reserve'][1]}。0 は空きを全部使う。今 {rk.limits()['llm_reserve']}）",
+                     "configured": True, "plain": True},
+                    {"name": "verify_minutes", "label": f"検証の段が主張を照合する時間の予算・分（{rk.LIMITS['verify_minutes'][0]}〜{rk.LIMITS['verify_minutes'][1]}。超えた分は未検証として記録。今 {rk.limits()['verify_minutes']}）",
                      "configured": True, "plain": True}],
          "used_by": "AI アシスタントの Web 調査・調査モード", "manage": ""},
     ]

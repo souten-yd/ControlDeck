@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 378 ファイル、4171 テスト（目的の未記入 7 ファイル）
+- backend: 378 ファイル、4184 テスト（目的の未記入 7 ファイル）
 - E2E: 181 spec、456 テスト
 
 ## backend（backend/tests）
@@ -1431,6 +1431,7 @@
 - `test_claim_check_flags_sentences_their_sources_do_not_support` — 引用先の本文に支えられていない文・出典に無い数値を見つける（2026-11-17: 引用は番号の形式しか見ていなかった）。
 - `test_synthesize_rewrites_weak_claims_once_and_keeps_the_better_report` — 弱い文があれば一度だけ直させ、弱い文が減ったときだけ採る。残りは末尾に並べる。
 - `test_synthesize_writes_sections_in_parallel_and_keeps_order` — 目的: 章の執筆が llm_parallel 本まで同時に走り、結果は入れた順に並び、1 章の失敗で全体が止まらない。
+- `test_synthesize_never_leaves_letter_citation_marks` — 目的: 実レポートに混じった [RD]・[RA]・[R12] のような英字の出典の印を、生成の後処理で直す（[n] の数字だけにする）。
 
 ### backend/tests/test_dev_check.py
 
@@ -4753,6 +4754,18 @@
 - `test_verify_report_blocks_unfixable_error_and_passes_clean_report`
 - `test_followup_search_uses_reserved_budget_only`
 - `test_verdicts_are_written_in_the_saved_research_shape` — #891 の形（label は小文字 7 値・scores は 4 軸の 0〜1・by）で research.set_verdicts へ渡す。
+- `test_physical_value_times_ten_power_is_not_read_as_a_ratio`
+- `test_copper_foil_absorption_check_runs_even_without_llm_and_budget`
+- `test_duplicate_claims_are_checked_once_and_the_verdict_is_copied`
+- `test_group_duplicates_needs_same_numbers_and_units`
+- `test_same_source_short_claims_are_judged_in_one_batch_call`
+- `test_batch_that_misses_an_id_falls_back_to_single_judgement`
+- `test_time_budget_not_count_decides_not_checked_and_important_claims_go_first`
+- `test_uncited_and_unfetched_claims_are_decided_without_llm_even_over_budget`
+- `test_llm_failures_are_counted_marked_and_reach_gate_and_report`
+- `test_llm_contradicted_claims_reach_the_gate_by_count`
+- `test_broken_citation_marks_are_counted_warned_and_sanitized`
+- `test_not_found_always_carries_a_reason_naming_the_source`
 
 ### backend/tests/test_resource_api.py
 
@@ -7434,7 +7447,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 559・試験 4627・目的の未記入 2（ラベル無しの従来の説明 172・対象を書いていない 392）
+- 試験ファイル 559・試験 4640・目的の未記入 2（ラベル無しの従来の説明 172・対象を書いていない 392）
 - 対象が消えた試験（統廃合の候補）: 9 件
 
   - `backend/tests/test_commander_teams.py`: `api:GET /commander/teams`（api の一覧に無い（消えた・改名した））

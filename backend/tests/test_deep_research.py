@@ -428,3 +428,24 @@ def test_synthesize_writes_sections_in_parallel_and_keeps_order():
     assert r1 == r3                                   # 並列でも結果の並びは同じ
     assert r3.index("## エグゼクティブサマリー") < r3.index("## 調査範囲と方法") < r3.index("## 結論と次の行動")
     assert m3["completed_sections"] == 6
+
+
+def test_synthesize_never_leaves_letter_citation_marks():
+    """目的: 実レポートに混じった [RD]・[RA]・[R12] のような英字の出典の印を、生成の後処理で直す（[n] の数字だけにする）。
+    評価: 統合の指示に英字を作らない決まりが入り、[R12] は [12]・番号の無い [RD] は消え、件数が metrics に残る。
+    根拠: 2026-12-03 実レポート（EMI 遮蔽）で [RD]・[RA]・[RE] が混じり「存在しない出典 [100]」の判定も出た。"""
+    from app.workflows.deep_research import DeepAssessment, DeepPlan, _synthesize
+
+    prompts = []
+
+    async def complete(messages, *, max_tokens, response_format=None):
+        prompts.append(messages[0]["content"])
+        return "## 章\n\n[RD]の薄膜は厚み 15 µm である[RD]。別の値は 81.5 dB である[R1]。[1]\n<!-- CONTROLDECK_SECTION_COMPLETE -->"
+
+    report, metrics = run(_synthesize(
+        "q", DeepPlan(objective="o", sub_questions=["a", "b"], search_queries=["q", "q2"], evaluation_criteria=["c"], source_types=["web"]),
+        [{"title": "一次資料", "url": "https://example.test", "source": "web", "snippet": "evidence"}],
+        DeepAssessment(sufficient=True, coverage_score=100), [], complete, max_context_chars=12000, max_report_tokens=32768,
+    ))
+    assert "[RD]" not in report and "[R1]" not in report and "[1]" in report
+    assert metrics["stray_citation_marks"] == 18 and "英字を混ぜた印は作らない" in prompts[0]
