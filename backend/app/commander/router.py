@@ -3,7 +3,8 @@
 - GET    /commander/clis                    CLI の一覧（導入済みか・アカウントを分けられるか）
 - GET    /commander/accounts/{cli}          アカウントの一覧（ログイン済みの印つき）
 - POST   /commander/accounts/{cli}          アカウントの作成
-- DELETE /commander/accounts/{cli}/{name}    アカウントの削除（ログインの情報も消える）
+- DELETE /commander/accounts/{cli}/{name}    アカウントの削除（ログインの情報も消える。既定は一覧から外すだけ）
+- POST   /commander/accounts/{cli}/default/restore  外した既定のアカウントを一覧へ戻す
 - PUT    /commander/accounts/{cli}/{name}/label  画面の名前（既定のアカウントにも付けられる）
 - GET    /commander/consoles                コンソールの一覧（commander_locked は boolean）
 - POST   /commander/consoles                コンソールを個数ぶん開く
@@ -65,7 +66,8 @@ def list_clis(user: User = Depends(require_permission("terminal.use"))):
 def list_accounts(cli_id: str, user: User = Depends(require_permission("terminal.use"))):
     del user
     cli = _cli_or_400(cli_id)
-    return {"cli": accounts.cli_info(cli), "accounts": accounts.list_accounts(cli)}
+    return {"cli": accounts.cli_info(cli), "accounts": accounts.list_accounts(cli),
+            "default_hidden": cli.id in accounts.hidden_defaults()}
 
 
 @router.post("/accounts/{cli_id}", status_code=201)
@@ -98,10 +100,18 @@ def delete_account(
     user: User = Depends(require_permission("terminal.use")),
     db: Session = Depends(get_db),
 ):
-    """アカウントをフォルダごと削除する。中のログインの情報も消える（確認は画面側）。"""
+    """アカウントをフォルダごと削除する。中のログインの情報も消える（確認は画面側）。
+
+    既定のアカウント（CLI 自身の設定）は Nexarch の一覧から外すだけで、資格情報には触らない。
+    """
     cli = _cli_or_400(cli_id)
     if name == accounts.DEFAULT_ACCOUNT:
-        raise HTTPException(status_code=400, detail="既定のアカウントは削除できません")
+        accounts.hide_default(cli)
+        audit.record(
+            db, "commander.account.hide_default", user=user, resource_type="commander_account",
+            resource_id=f"{cli.id}/{name}", request=request,
+        )
+        return
     try:
         accounts.delete_account(cli, name)
     except ValueError as exc:
@@ -111,6 +121,22 @@ def delete_account(
     audit.record(
         db, "commander.account.delete", user=user, resource_type="commander_account",
         resource_id=f"{cli.id}/{name}", request=request,
+    )
+
+
+@router.post("/accounts/{cli_id}/default/restore", status_code=204)
+def restore_default_account(
+    cli_id: str,
+    request: Request,
+    user: User = Depends(require_permission("terminal.use")),
+    db: Session = Depends(get_db),
+):
+    """一覧から外した既定のアカウントを、一覧へ戻す。"""
+    cli = _cli_or_400(cli_id)
+    accounts.restore_default(cli)
+    audit.record(
+        db, "commander.account.restore_default", user=user, resource_type="commander_account",
+        resource_id=f"{cli.id}/{accounts.DEFAULT_ACCOUNT}", request=request,
     )
 
 

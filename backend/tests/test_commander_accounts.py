@@ -145,12 +145,20 @@ def test_accounts_api_create_list_delete_and_audit(admin_client):
     names = [row["name"] for row in body["accounts"]]
     assert names[0] == "default" and "work" in names
     # 返事は名前・既定か・ログイン済み・画面の名前だけ（鍵・トークン・中身は無い）
-    assert set(body["accounts"][0]) == {"name", "default", "logged_in", "label", "usage", "usage_statusline", "login_name"}
+    assert set(body["accounts"][0]) == {"name", "default", "logged_in", "label", "usage", "usage_statusline", "login_name",
+                                         "in_use", "same_login_as", "duplicate_login"}
 
-    # 既定のアカウントは消せない
+    # 既定のアカウントは「Nexarch の一覧から外す」だけ（資格情報は消さない）。戻せる
     assert admin_client.delete(
         "/api/v1/commander/accounts/claude/default", headers=CSRF_HEADERS,
-    ).status_code == 400
+    ).status_code == 204
+    hidden = admin_client.get("/api/v1/commander/accounts/claude").json()
+    assert hidden["default_hidden"] is True and "default" not in [r["name"] for r in hidden["accounts"]]
+    assert admin_client.post(
+        "/api/v1/commander/accounts/claude/default/restore", headers=CSRF_HEADERS,
+    ).status_code == 204
+    shown = admin_client.get("/api/v1/commander/accounts/claude").json()
+    assert shown["default_hidden"] is False and shown["accounts"][0]["name"] == "default"
 
     # 削除はフォルダごと
     account_dir = _account_root() / "claude" / "work"
@@ -278,9 +286,144 @@ def test_login_name_from_claude_metadata_and_codex_status(monkeypatch, tmp_path)
     (tmp_path / ".claude.json").write_text(json_mod.dumps({
         "oauthAccount": {"emailAddress": "me@example.com", "organizationName": "x"}, "projects": {}}))
     accounts._login_cache.clear()
-    assert accounts.login_name("claude", "default") == "me@example.com"
+    assert accounts.login_name("claude", "default") == "m•••@e•••.com"   # 生のメールは返さない（伏せる）
     monkeypatch.setattr(accounts, "executable_path", lambda cli: "/usr/bin/codex")
     monkeypatch.setattr(subprocess, "run", lambda *a, **k: subprocess.CompletedProcess(a, 0, "Logged in using ChatGPT\n", ""))
     assert accounts.login_name("codex", "default") == "ChatGPT でログイン"
     assert accounts.login_name("gemini", "default") == ""
+    accounts._login_cache.clear()
+
+
+# ---- 2026-12-03: 同じアカウントの重複・メールを伏せる・既定の外し方・使っている先 -------------------
+
+def test_mask_email_keeps_first_char_and_tld_only():
+    """伏せる関数: 先頭 1 文字と最上位の区切りだけ残す。メールでないものは空（生の値を返さない）。
+
+    根拠: 利用者（2026-12-03）「メアドは記録せず伏せてね」。
+    """
+    assert accounts.mask_email("kenta@gmail.com") == "k•••@g•••.com"
+    assert accounts.mask_email("a.b@mail.example.co.jp") == "a•••@m•••.jp"
+    assert accounts.mask_email("x@localhost") == "x•••@l•••"
+    assert accounts.mask_email("not-an-email") == "" and accounts.mask_email("") == ""
+    assert "kenta" not in accounts.mask_email("kenta@gmail.com")
+
+
+def _claude_login_file(path, email, uuid):
+    import json as json_mod
+
+    path.mkdir(parents=True, exist_ok=True)
+    (path / ".claude.json").write_text(json_mod.dumps(
+        {"oauthAccount": {"emailAddress": email, "accountUuid": uuid}}))
+
+
+def test_duplicate_login_detected_by_hash_and_api_has_no_raw_email(admin_client, monkeypatch, tmp_path):
+    """同じ CLI の別のアカウントが同じアカウントにログインしていたら、両方に印を付け、使用率は先頭にだけ出す。
+
+    根拠: 2026-12-03 利用者の写真（Claude Code の 2 アカウントが同じメール・同じ使用率）。ブラウザが 1 つ目のアカウントで
+    サインイン済みのまま承認すると起きる。API の返事・labels.json・監査に生のメールが無いことも確かめる。
+    """
+    raw = "user@example.com"
+    default_cfg = tmp_path / "default-cfg"
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(default_cfg))
+    _claude_login_file(default_cfg, raw, "uuid-same")
+    claude = accounts.CLIS["claude"]
+    accounts.create_account(claude, "account-2")
+    accounts.create_account(claude, "account-3")
+    _claude_login_file(accounts.account_dir(claude, "account-2"), raw, "uuid-same")
+    _claude_login_file(accounts.account_dir(claude, "account-3"), "other@example.org", "uuid-other")
+    accounts._login_cache.clear()
+    from app.commander import usage
+
+    monkeypatch.setattr(usage, "usage_for", lambda cli, acct: {"five_hour": {"used_percent": 100, "resets_at": None},
+                                                                   "seven_day": None})
+    response = admin_client.get("/api/v1/commander/accounts/claude")
+    rows = {r["name"]: r for r in response.json()["accounts"]}
+    assert rows["default"]["duplicate_login"] and rows["account-2"]["duplicate_login"]
+    assert rows["account-2"]["same_login_as"] == "default" and rows["default"]["same_login_as"] == ""
+    assert not rows["account-3"]["duplicate_login"]
+    assert rows["default"]["usage"] and rows["account-2"]["usage"] is None   # 同じ使用率は 1 つにまとめる
+    assert rows["default"]["login_name"] == "u•••@e•••.com"
+    # 生のメール・識別子は返さない
+    assert "user@example.com" not in response.text and "other@example.org" not in response.text
+    assert "uuid-same" not in response.text
+    # 削除（監査に生のメールは残さない・名前だけ）と、残ったほうの重複の印が消える
+    assert admin_client.delete("/api/v1/commander/accounts/claude/account-2", headers=CSRF_HEADERS).status_code == 204
+    accounts._login_cache.clear()
+    rows = {r["name"]: r for r in admin_client.get("/api/v1/commander/accounts/claude").json()["accounts"]}
+    assert not rows["default"]["duplicate_login"]
+    with SessionLocal() as db:
+        logs = db.scalars(select(AuditLog).where(AuditLog.action.like("commander.account.%"))).all()
+    assert logs and all("@" not in str(vars_) for vars_ in ((r.resource_id, r.metadata_json) for r in logs))
+    assert "user@example.com" not in (accounts.accounts_root().parent / "labels.json").read_text() \
+        if (accounts.accounts_root().parent / "labels.json").exists() else True
+    accounts._login_cache.clear()
+
+
+def test_label_refuses_email_and_startup_scrub_removes_recorded_emails(admin_client):
+    """名前にメールは付けられない。既に labels.json に入っていたメールは起動の掃除で消える（件数だけ返す）。"""
+    assert admin_client.put("/api/v1/commander/accounts/claude/default/label", headers=CSRF_HEADERS,
+                            json={"label": "me@example.com"}).status_code == 400
+    import json as json_mod
+
+    path = accounts._labels_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json_mod.dumps({"claude": {"default": "me@example.com", "work": "仕事用"}}))
+    assert accounts.scrub_recorded_emails() == 1
+    assert accounts.labels_for("claude") == {"work": "仕事用"}
+    assert "@" not in path.read_text()
+    assert accounts.scrub_recorded_emails() == 0
+    path.unlink()
+
+
+def test_hiding_default_never_touches_credentials(monkeypatch, tmp_path):
+    """既定のアカウントを一覧から外しても、CLI 自身の設定フォルダ・資格情報は消さない。"""
+    cfg = tmp_path / "cfg"
+    cfg.mkdir()
+    (cfg / ".credentials.json").write_text("{}")
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(cfg))
+    claude = accounts.CLIS["claude"]
+    accounts.hide_default(claude)
+    try:
+        assert "default" not in [r["name"] for r in accounts.list_accounts(claude)]
+        assert (cfg / ".credentials.json").exists()
+    finally:
+        accounts.restore_default(claude)
+    assert accounts.list_accounts(claude)[0]["name"] == "default"
+
+
+def test_in_use_counts_consoles_and_team_slots(monkeypatch):
+    """削除の前に知らせるため、そのアカウントを使うコンソールとチームの担い手の件数を返す（名前と件数だけ）。"""
+    from app.commander import teams
+    from app.terminals.manager import manager
+
+    monkeypatch.setattr(manager, "list_sessions", lambda: [
+        {"commander_cli": "claude", "commander_account": "work"},
+        {"commander_cli": "codex", "commander_account": "work"}])
+    monkeypatch.setattr(teams, "_load", lambda: [{
+        "members": [{"cli": "claude", "account": "work"}],
+        "roles": [{"primary": {"cli": "claude", "account": "work"}, "secondary": [{"cli": "claude", "account": "default"}]}]}])
+    counts = accounts.in_use_counts("claude")
+    assert counts["work"] == {"consoles": 1, "team_slots": 2}
+    assert counts["default"] == {"consoles": 0, "team_slots": 1}
+
+
+def test_codex_duplicate_login_by_account_id_hash(monkeypatch, tmp_path):
+    """Codex: auth.json の tokens.account_id（識別子）だけをハッシュにして比べる。鍵・トークンは返さない。"""
+    import json as json_mod
+
+    codex = accounts.CLIS["codex"]
+    monkeypatch.setenv("CODEX_HOME", str(tmp_path / "home"))
+    (tmp_path / "home").mkdir()
+    (tmp_path / "home" / "auth.json").write_text(json_mod.dumps({"tokens": {"account_id": "acc-1", "access_token": "SECRET"}}))
+    accounts.create_account(codex, "second")
+    (accounts.account_dir(codex, "second") / "auth.json").write_text(
+        json_mod.dumps({"tokens": {"account_id": "acc-1", "access_token": "SECRET2"}}))
+    monkeypatch.setattr(accounts, "executable_path", lambda cli: None)
+    accounts._login_cache.clear()
+    ident = accounts.login_identity("codex", "default")
+    assert ident and ident == accounts.login_identity("codex", "second") and "acc-1" not in ident
+    rows = {r["name"]: r for r in accounts.list_accounts(codex)}
+    assert rows["default"]["duplicate_login"] and rows["second"]["same_login_as"] == "default"
+    assert "SECRET" not in json_mod.dumps(rows)
+    accounts.delete_account(codex, "second")
     accounts._login_cache.clear()
