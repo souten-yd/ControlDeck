@@ -28,7 +28,7 @@
 #   ./deck.sh git-setup  生成物の docs（目録・ルートマップ・機能マップ）のぶつかりを自動で解く git の合流の設定を登録する（clone・worktree ごとに 1 回）
 #   ./deck.sh release-check  Release の前に、新しい版のコードで更新の確認が本物の GitHub に対して通るかを読むだけで試す（失敗したら Release しない）
 #   ./deck.sh dev-check [--base <ref>] [--full] [--skip-visual]  開発の関門（完了の前に。差分に応じた検査・合否は終了コード）
-#   ./deck.sh dev-metrics [--weeks 8] [--json] [--no-github] [--no-save] | record <仕事の ID> <correction|user_edit> [メモ]  開発の物差し（関門の不合格・1 回で通った割合・マージ後の直し・指紋の再発）を週ごとに出す。読み取りだけ
+#   ./deck.sh dev-metrics [--weeks 8] [--json] [--no-github] [--no-save] | record <仕事の ID> <correction|user_edit> [メモ]  開発の物差し（関門の不合格・1 回で通った割合・マージ後の直し・指紋の再発）を週ごとに出す（源は読むだけ・結果は data_dir/dev-metrics/ へ。--no-save で保存しない）
 #   ./deck.sh ui-review <png...> [--spec 説明]  画面の撮影を、画像を読めるローカルのモデルに見せて見た目の問題を返させる
 #   ./deck.sh knowledge-migrate [--apply] 旧 RAG・ResearchDataHub のデータを統合ナレッジへ取り込む（既定は計画の表示だけ）
 #   ./deck.sh knowledge-rebuild [--apply] ナレッジの作り直し（AI の回答の区別・埋め込み・PDF の取り込み直し。既定は計画の表示）
@@ -853,13 +853,13 @@ cmd_dev_check() {
   run_dev_tool app.maintenance.dev_check "$@"
 }
 
-# 画面の見た目の関門。撮影の PNG を、画像を読めるローカルのモデルに見せて問題を JSON で返させる。
-# 開発の物差し（週ごとの基準値）。関門の記録・GitHub の PR・試験の台帳を読むだけ（docs/PLAN-board-and-skills.md 段 0）。
+# 開発の物差し（週ごとの基準値）。関門の記録・GitHub の PR・試験の台帳を読み、結果を data_dir/dev-metrics/ へ保存する（--no-save で保存しない。docs/PLAN-board-and-skills.md 段 0）。
 cmd_dev_metrics() {
   check_root
   run_dev_tool app.maintenance.dev_metrics "$@"
 }
 
+# 画面の見た目の関門。撮影の PNG を、画像を読めるローカルのモデルに見せて問題を JSON で返させる。
 cmd_ui_review() {
   check_root
   run_dev_tool app.maintenance.visual_review "$@"
