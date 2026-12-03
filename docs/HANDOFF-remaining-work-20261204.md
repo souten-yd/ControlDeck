@@ -16,13 +16,48 @@
 | A1 | 掲示板などの計画の記録（PR #911） | worktree `wt-board-plan`・branch `docs/board-skills-plan` | 関門を実行中（`q-911.log`） | 合格・MERGED なら済み。不合格なら理由を見て直し、流し直す（文書だけの変更） |
 | A2 | RunPod の設定ページ（PR #912） | `wt-rpset`・`feat/runpod-settings-page` | 関門を実行中（`q-912.log`） | MERGED になったら v0.275 を Release（ノート: Settings に「外部の GPU（RunPod）」を新設・鍵は「API キー」の一覧にも・未確認は実際の RunPod）。本番に入ったら利用者に鍵の入力を頼む |
 | A3 | この引き継ぎ文書（PR を作る） | `wt-handoff`・`docs/handoff-20261204` | 作成中 | 関門 → マージ |
-| A4 | Noesis の世代のバックアップ | Noesis の worktree `/data1tb/ControlDeck/wt-noesis-backup`・`feat/backup-generations`（Noesis の開発 checkout は `/data1tb/ControlDeck/QnapNewsHub`） | Sonnet の担い手が実装中。PR を作るがマージはしない指示 | PR の差分を読む（SQLite はオンラインバックアップ API か VACUUM INTO で取っているか・QNAP の読み書き最小（保守の時間にまとめて・お休みモードで止まる）・戻す手順と月 1 回の戻す試験・診断）。試験を自分で走らせ、Noesis の関門（`noesis-gate.sh`）→ マージ → Noesis の HANDOFF の手順で Release。担い手が途中で止まっていたら worktree の差分から続ける |
-| A5 | 段 0: 物差しの土台 | `wt-stage0`・`feat/board-stage0-metrics` | Sonnet の担い手が実装中。PR を作るがマージはしない指示 | 差分を読む（関門のログ・PR・試験の台帳を読むだけか・本番のデータに書かないか・数え方が計画 0 節どおりか）。試験 → 関門 → マージ → Release。**基準の値（過去 8 週）を `~/ControlDeck-評価/` に日本語で残す**（対策の前の基準。後で効果を言うために必須） |
+| A4 | Noesis の世代のバックアップ（**PR souten-yd/Noesis#172 ができた・未マージ。確かめる点は PR のコメント**） | Noesis の worktree `/data1tb/ControlDeck/wt-noesis-backup`・`feat/backup-generations`（Noesis の開発 checkout は `/data1tb/ControlDeck/QnapNewsHub`） | Sonnet の担い手が実装中。PR を作るがマージはしない指示 | PR の差分を読む（SQLite はオンラインバックアップ API か VACUUM INTO で取っているか・QNAP の読み書き最小（保守の時間にまとめて・お休みモードで止まる）・戻す手順と月 1 回の戻す試験・診断）。試験を自分で走らせ、Noesis の関門（`noesis-gate.sh`）→ マージ → Noesis の HANDOFF の手順で Release。担い手が途中で止まっていたら worktree の差分から続ける |
+| A5 | 段 0: 物差しの土台（**PR #914 ができた・未マージ。確かめる点は PR のコメント。基準の生の出力は `~/ControlDeck-評価/2026-12-04-段0-物差しの基準値-生出力.txt`**） | `wt-stage0`・`feat/board-stage0-metrics` | Sonnet の担い手が実装中。PR を作るがマージはしない指示 | 差分を読む（関門のログ・PR・試験の台帳を読むだけか・本番のデータに書かないか・数え方が計画 0 節どおりか）。試験 → 関門 → マージ → Release。**基準の値（過去 8 週）を `~/ControlDeck-評価/` に日本語で残す**（対策の前の基準。後で効果を言うために必須） |
 | A6 | DeepResearch を QwenFN（qwen-flash-next）で比較 | 台本 `~/ControlDeck-評価/DeepResearch-比較スクリプト/`（chain_fn.sh・drive_m.py・metrics.py）。出力は一時の scratchpad の `fn_before.json`・`fn_after.json`（消えることがある） | 改善前（v0.273 の worktree `wt-drq-v273`）を実行中。続けて改善後（`wt-drq`）を自動で流す | 終わったら `metrics.py <出力.json>` で物差しを出し、Radiance の結果（同じフォルダの radiance-before/after.json）と表にする。出力が消えていたら chain_fn.sh を流し直す（1 回 20〜40 分・GPU を使う）。結果は評価書 `~/ControlDeck-評価/2026-12-03-DeepResearchの数値の根拠と文章の質.md` に追記 |
+
+## B0. DeepResearch の照合（検証の段）の非効率を直す（利用者 2026-12-04「照合方法が非効率ではないか？確認して」→「次の AI に任せる」）
+
+改善前（v0.273）の 12/02 の問いを QwenFN（qwen-flash-next・Strata）で流した記録（`~/ControlDeck-評価/DeepResearch-比較スクリプト/qwenfn-before.json`）と、Radiance の記録（同じフォルダの radiance-before.json）から数えた事実:
+
+| | QwenFN | Radiance |
+|---|---|---|
+| 全体の時間 | 3,374 秒 | 2,584 秒 |
+| LLM の呼び出し・1 回の平均 | 678 回・13.5 秒 | 1,062 回・5.2 秒 |
+| 主張（原子） | 737 件 | 522 件 |
+| 数値の無い主張 | 543 件（74%） | 350 件（67%） |
+| 時間切れで照合しなかった（not_checked） | **240 件** | 0 件 |
+| 同じ文から分かれた主張 | 200 文 → 567 件（1 文で最大 12 件） | 99 文 → 332 件（最大 12 件） |
+| まとめて照合（バッチ） | 34 回で 250 件（1 回 7.4 件） | 42 回で 267 件（1 回 6.4 件） |
+| 1 件ずつ照合 | 56 件 | 127 件 |
+| 広い切り出しの再判定の対象 → 強くなった | 238 件 → **6 件（2.5%）** | 246 件 → 22 件（9%） |
+
+非効率の中身（`backend/app/workflows/research_verify.py`）:
+1. **並列の本数がモデルに合っていない**: Strata は同時に投げても伸びない（記憶の実測）のに parallel=4 で投げ、時間の予算（`verify_minutes`・既定 20 分）が待ちで溶ける。1 回 13.5 秒の大半は待ちと見られる（未測定）。
+2. **プレフィックスキャッシュが効かない並び**: `_nli`・`_judge_batch` の prompt が「主張 → 引用先の本文（2,400〜9,000 字）」の順。本文を先に置き、同じ出典の主張を続けて流せば、同じ出典の 2 回目以降の prefill を使い回せる。
+3. **事実の構造化（`structure_facts`・36 資料ぶん）が照合と同じ gate を取り合う**: 照合の判定には使わない（保存用）。照合の後へ回す。
+4. **1 件ずつの照合が重い**（`_judge_single`）: 英訳 1 回＋引用先ごとに判定 1 回＋弱い判定なら引用先ごとに再判定 1 回 = 引用先 1 つで 2〜3 回、3 つで 4〜7 回。英訳は主張ごとに 1 回。
+5. **原子化が細かすぎ**（`atomize` の指示「1 つの数値とその条件で 1 つ」）: 1 文が最大 12 件に分かれ、引用先が 2 つ以上・長い主張は、同じ文の原子がそれぞれ 1 件ずつ照合される。
+6. **段が直列**: 原子化を全部終えてから照合を始める（QwenFN で 7 分 20 秒は照合ゼロ）。
+7. **品質への害**: 時間切れの not_checked の数値は、#910 の「根拠の無い数値を外す」（`research_quality.ungrounded_numeric`）の対象になる。引用先の本文にそのまま在る数値は `_rescued_by_source` で残るが、表記が違うと正しい数値まで外れる。
+
+直し方（案。前後で必ず測る。物差しは `metrics.py`・時間・呼び出しの回数・not_checked の数・外した数値の数・根拠の無い数値）:
+1. 照合の並列の本数を、モデルの実際の同時処理数（`models_mgmt/parallel_slots` の空き枠。Strata は 1）に合わせる。
+2. prompt を「出典の本文 → 主張」の順にし、同じ出典の仕事を続けて流す（Sly-Radiance は prefix cache を切らない決まり。Strata の prefix の再利用は確かめる）。
+3. `structure_facts` を照合の後へ（または決定論の `facts_deterministic` だけにする）。
+4. **文の単位で照合**: 同じ文（sid）・同じ引用先の原子は 1 回の呼び出しで判定する（567 件 → 約 200 文ぶん）。英訳は段落ごとにまとめて 1 回。
+5. 広い切り出しの再判定は、数値・比較・結論（`claim_priority` が高いもの）だけにする。数値の無い一般の説明文はバッチだけ。
+6. 時間切れの not_checked の数値は外さず「未照合」の印で残す（外すのは照合して not_found・unverifiable のものだけ）。
+7. 原子化と照合を流れ作業にする（段落ごとに原子化が済んだものから照合へ）。
+8. これが済んでから B1（Radiance と QwenFN の役割分担）を決める。照合の段が速くなれば、分担の結論が変わりうる。
 
 ## B. 次にやる開発（利用者の指示済み）
 
-1. **DeepResearch のモデルの役割分担**（利用者 2026-12-04「モデル起因であれば、radiance で並列実行して良い部分と、QwenFN で高品質化すべき部分を分け、役割を分担することで、品質を保って高速化してほしい」）。
+1. **DeepResearch のモデルの役割分担**（B0 の後に。QwenFN は書く段が速く質が少し上・照合の段が遅い。改善前の比較は B0 の表）（利用者 2026-12-04「モデル起因であれば、radiance で並列実行して良い部分と、QwenFN で高品質化すべき部分を分け、役割を分担することで、品質を保って高速化してほしい」）。
    - A6 の比較で、品質の差がモデルの差かを先に判断する（同じ版で Radiance と QwenFN を比べる）。モデルの差でなければ分担はしない。
    - 案: `backend/app/workflows/deep_research.py` の `complete` を段ごとに渡せるようにする。並列でよい段（計画・検索語・章ごとの下書き・主張の分解・英訳）は Radiance（並列のスロットが伸びる）、品質が効く段（統合・検証の判定・数値の書き直し `research_quality.strip_numbers`・最後の編集 `edit_sections`）は QwenFN。
    - 1 枚の R9700 を取り合うので、モデルの載せ替えの時間を必ず測る（`CLAUDE.md`「測ってから入れる」）。両方を同時に載せられるか、段の順に載せ替えるかで速さが変わる。
