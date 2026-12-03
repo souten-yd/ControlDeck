@@ -227,3 +227,22 @@ def test_cross_search_finds_research_by_its_after_write_index():
     hit = next((i for i in out["items"] if i.get("local_ref") == done["ref"]), None)
     assert hit is not None
     assert hit.get("type") == "research" or hit.get("category") == "research", hit
+
+
+def test_deep_verification_verdicts_land_in_saved_research(monkeypatch):
+    """目的: Deep の検証の段（research_verify）の判定が、保存した調査（research.set_verdicts）の主張へ入り読み出せる。
+    根拠: PR #893 を #891 の保存へつなぐ（新しい経路を作らず、from_chat → write_verdicts の 1 本）。評価: 隔離 data・外への取得なし。
+    対象: feature:knowledge, file:backend/app/workflows/chat_persist.py"""
+    from app.workflows import chat_persist as cp
+
+    monkeypatch.setattr(cp, "_is_confidential_conv", lambda conv_id: False)
+    srcs = [{"reference_id": "R1", "title": "給電の効率", "url": "https://example.com/a", "excerpt_preview": PAGE[:60]}]
+    buf = {"content": ANSWER + "。" * 80, "meta": {"sources": srcs, "research": {"verification": {"claims": [
+        {"id": "c1", "text": "位置ずれが 5 mm を超えると効率が下がる", "verdict": "supported", "reasons": [],
+         "facets": {"support": 1.0, "source_reliability": 0.9, "technical_accuracy": "unchecked", "applicability": "ok"}}]}}}}
+    out = cp._save_deep_research("c1", "給電は？", buf)
+    assert out and out["written"] == 1
+    got = research.get(out["ref"])
+    labels = [c["verdict"]["label"] for c in got["claims"]]
+    assert labels[0] == "supported" and got["claims"][0]["verdict"]["by"] == "deep_research_verify"
+    assert "[判定: supported]" in research.brief(out["ref"])

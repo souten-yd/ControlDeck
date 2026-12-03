@@ -1790,6 +1790,7 @@ async def _run_chat_job_impl(job: jobs.Job, assistant_id: str, conv_id: str,
                     await register_chat_document(conv_id, buf["content"], f"{mode}: {query[:60]}")
                 except Exception:
                     pass  # 埋め込み未導入等では登録スキップ（本文は保存済み）
+                await asyncio.to_thread(_save_deep_research, conv_id, query, buf)
                 await asyncio.to_thread(checkpoint, True, "completed")
                 await asyncio.to_thread(_maybe_title, conv_id)
                 return {"assistant_message_id": assistant_id}
@@ -2255,6 +2256,26 @@ async def _server_search(
     job.log("delta", delta=report)
     job.log("sources", sources=sources)
     return None
+
+
+def _save_deep_research(conv_id: str, query: str, buf: dict) -> dict | None:
+    """Deep の結果も会話の調査と同じ入口（research.from_chat）で根拠ごと保存し、検証の段の判定を主張へ書く（#893 → #891）。
+    保存できない・判定が結び付かないときは None か書かない（回答には影響させない）。"""
+    try:
+        from app.knowledge import research
+        from app.workflows.research_verify import write_verdicts
+
+        meta = buf.get("meta") or {}
+        saved = research.from_chat(conversation_id=conv_id, question=query or "", answer=buf.get("content") or "",
+                                   web_sources=meta.get("sources") or [], tool_log=[],
+                                   confidential=_is_confidential_conv(conv_id))
+        claims = ((meta.get("research") or {}).get("verification") or {}).get("claims") or []
+        if saved and saved.get("ref") and claims:
+            return write_verdicts(saved["ref"], claims)
+        return None
+    except Exception:
+        logger.warning("Deep の調査の保存に失敗しました（回答には影響しません）", exc_info=True)
+        return None
 
 
 def _register_conversation_sources(conv_id: str, sources: list[dict]) -> list[dict]:

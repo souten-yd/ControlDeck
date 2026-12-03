@@ -244,7 +244,7 @@ def _merge_continuation(previous: str, continuation: str) -> str:
 async def _synthesize(
     query: str, plan: DeepPlan, sources: list[dict], assessment: DeepAssessment,
     coverage_limits: list[str], complete: Complete, *, max_context_chars: int = 90_000,
-    max_report_tokens: int = 32_768, llm_parallel: int = 1,
+    max_report_tokens: int = 32_768, llm_parallel: int = 1, weak_note: bool = True,
 ) -> tuple[str, dict]:
     corpus = _build_corpus(sources, max_chars=max_context_chars)
     system = (
@@ -386,7 +386,8 @@ async def _synthesize(
     metrics.setdefault("claims_revised", False)
     metrics.update({"claims_checked": claims["claims_checked"], "weak_claims": claims["weak_claims"],
                     "supported_ratio": claims["supported_ratio"]})
-    report += weak_claims_note(claims)
+    if weak_note:
+        report += weak_claims_note(claims)
     return report, metrics
 
 
@@ -398,7 +399,7 @@ async def run_deep_research(
     max_evidence_chars: int = 90_000, max_report_tokens: int = 32_768,
     requested_source_types: list[str] | None = None,
     initial_sources: list[dict] | None = None,
-    max_sources: int = 36, llm_parallel: int = 1,
+    max_sources: int = 36, llm_parallel: int = 1, verify: bool = True,
 ) -> dict:
     # LLM 呼び出しの数と最大同時数を測る（llm_parallel=1 なら従来どおり 1）
     llm_stats = {"calls": 0, "active": 0, "max_active": 0}
@@ -431,6 +432,9 @@ async def run_deep_research(
     fetched_urls: set[str] = set()
     inspected_repositories: set[tuple[str, str]] = set()
     coverage_limits: list[str] = []
+    from app.workflows.research_verify import BudgetLedger
+
+    ledger = BudgetLedger(max_search_calls)  # 検索の予算を段ごとに予約（不足の補完・矛盾と反証は検証の段のために残す）
     search_calls = 0
     rounds = 0
     assessment = DeepAssessment()
@@ -465,17 +469,18 @@ async def run_deep_research(
         if not queries:
             break
         rounds = round_number
+        stage = "overview" if round_number == 1 else "quantitative" if round_number == 2 else "origin"
         emit("round", f"探索ラウンド {round_number}/{max_rounds}", round_number, queries=queries)
         tasks: list[Awaitable[list[dict]]] = []
         if "web" in plan.source_types:
             for search_query in queries:
-                if search_calls >= max_search_calls:
+                if not ledger.take(stage):
                     break
                 tasks.append(safe_search(web_search, search_query, 8, "web"))
                 search_calls += 1
         if "academic" in plan.source_types:
             for search_query in queries[:3]:
-                if search_calls >= max_search_calls:
+                if not ledger.take(stage):
                     break
                 tasks.append(safe_search(academic_search, search_query, 4, "academic"))
                 search_calls += 1
@@ -484,7 +489,7 @@ async def run_deep_research(
                 if source_type not in plan.source_types:
                     continue
                 for search_query in queries[:2]:
-                    if search_calls >= max_search_calls:
+                    if not ledger.take(stage):
                         break
                     async def search_specialized(q: str, limit: int, kind: str = source_type) -> list[dict]:
                         return await specialized_search(kind, q, limit)
@@ -553,8 +558,8 @@ async def run_deep_research(
         pending = assessment.next_queries
         if not pending and round_number < 2:
             pending = [f"{query} limitations counter evidence", f"{query} implementation architecture integration"]
-        if search_calls >= max_search_calls:
-            coverage_limits.append(f"検索呼び出し上限 {max_search_calls}件へ到達")
+        if ledger.left(stage) <= 0:
+            coverage_limits.append(f"検索呼び出し上限 {max_search_calls}件へ到達（検証の段の予約 {sum(ledger.alloc[k] for k in ('gap_fill', 'contradiction'))}件を除く）")
             break
 
     if not source_by_key:
@@ -564,8 +569,39 @@ async def run_deep_research(
     report, metrics = await _synthesize(
         query, plan, selected, assessment, coverage_limits, complete,
         max_context_chars=max_evidence_chars, max_report_tokens=max_report_tokens,
-        llm_parallel=llm_parallel,
+        llm_parallel=llm_parallel, weak_note=not verify,
     )
+    verification: dict | None = None
+    if verify:
+        from app.workflows.research_verify import verify_report
+
+        async def followup_search(q: str) -> list[dict]:
+            found = await safe_search(web_search, q, 4, "web") + await safe_search(academic_search, q, 3, "academic")
+            return found
+
+        async def followup_fetch(url: str) -> str:
+            return await page_fetch(url, 6000)
+
+        emit("verify_claims", "主張を分解して引用先の本文と照合", rounds)
+        try:
+            outcome = await verify_report(
+                report, selected, complete=complete, ledger=ledger, search=followup_search, fetch=followup_fetch,
+                parallel=max(1, llm_parallel), emit=lambda phase, label, **d: emit(phase, label, rounds, **d),
+            )
+            report, selected = outcome["report"], outcome["sources"]
+            search_calls = ledger.total_used
+            verification = {
+                "status": outcome["gate"]["status"], "blockers": outcome["gate"]["blockers"], "warnings": outcome["gate"]["warnings"],
+                "counts": outcome["counts"], "facts": len(outcome["facts"]), "claims_checked": len(outcome["claims"]),
+                "claims": [{k: c.get(k) for k in ("id", "text", "cited", "verdict", "facets", "quote", "reasons", "flags", "derivation")}
+                           for c in outcome["claims"][:200]],
+                "new_sources": len(outcome["new_sources"]), "revised": outcome["revised"], "budget": outcome["budget"],
+                "internal_conflicts": outcome["internal_conflicts"],
+            }
+            metrics["verification_status"] = verification["status"]
+        except Exception as exc:  # 検証の失敗で調査全体を落とさない。ただし未検証であることを残す
+            verification = {"status": "unverified", "error": type(exc).__name__}
+            report += "\n\n> 検証の段が失敗したため、このレポートは検証されていません。"
     emit("verify", f"引用coverage {metrics['citation_coverage'] * 100:.0f}% · 出典の支え "
          f"{metrics.get('supported_ratio', 1.0) * 100:.0f}%（弱い主張 {metrics.get('weak_claims', 0)}件）", rounds, metrics=metrics)
     return {
@@ -576,6 +612,7 @@ async def run_deep_research(
             "sources_selected": len(selected), "repositories_inspected": len(inspected_repositories),
             "coverage": assessment.model_dump(), "citation_metrics": metrics,
             "coverage_limits": coverage_limits[:30], "plan": plan.model_dump(),
+            "verification": verification, "search_budget": ledger.snapshot(),
             "llm": {"calls": llm_stats["calls"], "max_concurrent": llm_stats["max_active"], "parallel": llm_parallel},
         },
     }
