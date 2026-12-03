@@ -12,6 +12,7 @@ import base64
 import importlib.util
 import json
 import os
+import re
 import shutil
 import subprocess
 import tarfile
@@ -42,7 +43,8 @@ def _tree(tmp: Path, name: str, version: str = "0.1.0", pub: str = "") -> Path:
     na = dst / "nodeagent.py"
     na.write_text(na.read_text().replace('__version__ = "0.1.0"', f'__version__ = "{version}"', 1))
     sh = dst / "install.sh"
-    sh.write_text(sh.read_text().replace('PUBLIC_KEY_B64=""', f'PUBLIC_KEY_B64="{pub}"', 1))
+    # 本物の公開鍵が入っていても（2026-12-03 から）、試験の鍵へ差し替える
+    sh.write_text(re.sub(r'^PUBLIC_KEY_B64="[^"]*"', f'PUBLIC_KEY_B64="{pub}"', sh.read_text(), count=1, flags=re.M))
     return dst
 
 
