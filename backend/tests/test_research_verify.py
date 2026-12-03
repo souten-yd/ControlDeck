@@ -30,11 +30,11 @@ def test_numeric_checks_catch_the_evaluated_errors():
 
 
 def test_budget_is_reserved_per_stage_and_collection_cannot_spend_verification():
-    assert rv.allocate_budget(24) == {"overview": 5, "quantitative": 7, "origin": 4, "gap_fill": 5, "contradiction": 3}
+    assert rv.allocate_budget(24) == {"overview": 4, "quantitative": 6, "origin": 3, "gap_fill": 9, "contradiction": 2}
     assert sum(rv.allocate_budget(17).values()) == 17
     ledger = rv.BudgetLedger(24)
     taken = sum(ledger.take("overview") for _ in range(40))
-    assert taken == 16 and ledger.left("gap_fill") == 5 and ledger.left("contradiction") == 3
+    assert taken == 13 and ledger.left("gap_fill") == 9 and ledger.left("contradiction") == 2
     assert rv.BudgetLedger(6).left("gap_fill") == 0  # 小さい上限では検証へ予約しない（従来どおり）
 
 
@@ -104,7 +104,7 @@ def test_followup_search_uses_reserved_budget_only():
     ledger = rv.BudgetLedger(24)
     report = "複合膜は 44.8 dB の遮蔽を示した。[1]\n\n別の膜は 31.2 dB の遮蔽を示した。[1]\n\n三つ目は 55.5 dB の遮蔽を示した。[1]\n\n" + "四つ目は 12.3 dB の遮蔽を示した。[1]\n\n" * 3 + "五つ目は 22.2 dB。[1]\n\n六つ目は 33.3 dB の遮蔽。[1]\n\n七つ目は 66.6 dB の遮蔽。[1]"
     out = run(rv.verify_report(report, sources, complete=complete, ledger=ledger, search=search))
-    assert ledger.used["gap_fill"] <= 5 and ledger.used["contradiction"] <= 3 and sum(ledger.used[s] for s in rv.COLLECT_STAGES) == 0
+    assert ledger.used["gap_fill"] <= 9 and ledger.total_used <= 24   # 数値の再検索は収集の残りも借りる（収集は先に済んでいる）。全体の上限は超えない
     assert out["new_sources"] and len(out["sources"]) > 1
 
 

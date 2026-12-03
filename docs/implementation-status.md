@@ -9,6 +9,13 @@
 - ローカルのような接続: ゲートウェイの `/v1/models`・OpenCode のモデル選択（provider.py）・チームの役割のモデル選択（group=runpod）に手元と同じ並びで出る。閉じたチームは `teams.local_model_problem` がサーバーでも断る。swarm の nodes にも provider つきで出る。
 - 画面: Nexarch に RunPod のタイル（endpoint・Pod ごと）と設定シート、Settings「推論の機械」に設定カード。試験 `backend/tests/test_runpod.py`（模擬の RunPod）・E2E `frontend/e2e/commander-runpod.spec.ts`。ルートマップ: runpod-inference・runpod-egress・runpod-settings。
 - 未確認: 実際の RunPod での動作（鍵と費用が無いため模擬のみ）。billing の lastN=1 の「今日」は UTC の日。
+## 2026-12-04 DeepResearch: 根拠の無い数値を外す・重複の統合・品質の物差し
+
+- 利用者の方針（2026-12-03）: 根拠の無い数値は載せない・弾いて文が崩れるなら書き直す・再検索で取ってくる・文章の質を上げる。評価は `~/ControlDeck-評価/2026-12-03-DeepResearchの数値の根拠と文章の質.md`。
+- 新モジュール `workflows/research_quality.py`: 品質の物差し（`report_metrics`）・重複の統合（`dedupe_report`）・根拠の無い数値を外す（`strip_numbers`。段落を LLM で書き直し、数値が増えない・外す数値が残らない・出典の印が増えないを決定論で検査、通らなければ文ごと削除）・章ごとの最後の編集（`edit_sections`）。
+- 検証の段（`research_verify.verify_report`）: 根拠の無い数値（not_found・unverifiable・not_checked）を先に、英訳＋数値＋条件・出典の題名・DOI で再検索し、本文が無い文献は DOI・Europe PMC・arXiv・元 URL を直接取得。予算は不足の補完 5→9（全体 4・定量 6・原著 3・補完 9・矛盾 2）で、収集と矛盾の余りも借りる。再判定は並列。外した数値は「検証の結果」に一覧。
+- 生成（`deep_research._synthesize`）: 章の担当範囲・数値は条件と一体・事実と推論の書き分け・統合後の重複の統合と最後の編集。
+- 試験 `backend/tests/test_research_quality.py`、`test_research_verify.py` の予算の期待値を更新。ルートマップ mcp-research に追記。
 
 ## 2026-12-03 ゲートウェイを複数の推論ノードへ振り分ける（設計案 段 1〜2）
 
