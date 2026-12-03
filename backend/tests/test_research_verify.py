@@ -116,6 +116,9 @@ def test_verdicts_are_written_in_the_saved_research_shape(monkeypatch):
     calls = {}
     fake = types.ModuleType("app.knowledge.research")
     fake.get = lambda ref: {"claims": [{"text": "17µm の銅の吸収損失は 1GHz で 4dB である。"}, {"text": "層の間で波が散乱する。"}, {"text": "無関係"}]}
+    from app.knowledge import research as real
+
+    fake.claim_id = real.claim_id
     fake.set_verdicts = lambda ref, v: calls.update(ref=ref, v=v) or {"ref": ref, "counts": {}}
     monkeypatch.setitem(sys.modules, "app.knowledge.research", fake)
     import app.knowledge as knowledge
@@ -124,9 +127,10 @@ def test_verdicts_are_written_in_the_saved_research_shape(monkeypatch):
                "facets": {"support": 0.0, "source_reliability": 0.9, "technical_accuracy": "error", "applicability": "ok"}},
               {"id": "c2", "text": "層の間で波が散乱する", "verdict": "supported", "reasons": [],
                "facets": {"support": 1.0, "source_reliability": 0.9, "technical_accuracy": "unchecked", "applicability": "conditions_missing"}}]
-    out = rv.write_verdicts("research:1", claims)
-    assert out["written"] == 2 and calls["ref"] == "research:1"
-    first, second = calls["v"]
-    assert first["claim"] == 0 and first["label"] == "contradicted" and first["scores"]["technical_accuracy"] == 0.0
-    assert second["claim"] == 1 and second["label"] == "supported" and second["scores"]["applicability"] == 0.5
+    out = rv.write_verdicts("research:1", claims)   # sid の無い古い検証の結果: 文字列で結ぶ（読み込みだけ）。結び付かない文は not_checked で残る
+    assert out["written"] == 3 and out["by_text"] == 2 and out["not_checked"] == 1 and calls["ref"] == "research:1"
+    first, second, third = calls["v"]
+    assert third["label"] == "not_checked" and third["checks"]["link"] == "none"
+    assert first["id"] == real.claim_id("17µm の銅の吸収損失は 1GHz で 4dB である。") and first["label"] == "contradicted" and first["scores"]["technical_accuracy"] == 0.0
+    assert second["label"] == "supported" and second["scores"]["applicability"] == 0.5
     assert set(first["scores"]) <= set(rv.FACETS) and first["by"] == "deep_research_verify"

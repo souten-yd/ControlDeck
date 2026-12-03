@@ -8,7 +8,7 @@ import { Skeleton } from "../../../components/ui";
 const card = "rounded-2xl border border-zinc-200 bg-white p-4 shadow-sm dark:border-zinc-800 dark:bg-zinc-900";
 const heading = "mb-2 text-xs font-semibold text-zinc-500";
 const VERDICT_LABEL: Record<string, string> = {
-  supported: "支持", partially_supported: "一部支持", contradicted: "矛盾", derived: "導出", inferred: "推論", not_found: "根拠なし", unverifiable: "確認できない",
+  supported: "支持", partially_supported: "一部支持", contradicted: "矛盾", derived: "導出", inferred: "推論", not_found: "根拠なし", unverifiable: "確認できない", not_checked: "未検証",
 };
 const VERDICT_TONE: Record<string, string> = {
   supported: "bg-emerald-100 text-emerald-800 dark:bg-emerald-500/20 dark:text-emerald-200",
@@ -18,6 +18,7 @@ const VERDICT_TONE: Record<string, string> = {
   inferred: "bg-violet-100 text-violet-800 dark:bg-violet-500/20 dark:text-violet-200",
   not_found: "bg-zinc-200 text-zinc-700 dark:bg-zinc-700 dark:text-zinc-200",
   unverifiable: "bg-zinc-200 text-zinc-700 dark:bg-zinc-700 dark:text-zinc-200",
+  not_checked: "bg-zinc-100 text-zinc-500 dark:bg-zinc-800 dark:text-zinc-400",
 };
 const AXIS_LABEL: Record<string, string> = { support: "支持度", source_reliability: "出典の信頼性", technical_accuracy: "技術的正確性", applicability: "適用可能性" };
 const TYPE_LABEL: Record<string, string> = { web: "Web", doc: "資料", noesis: "Noesis", patent: "特許", standard: "規格" };
@@ -45,7 +46,7 @@ export function ResearchSection({ docRef, onOpen }: { docRef: string; onOpen: (r
       </section>
       {data.claims.length > 0 && (
         <section className={card} data-testid="research-claims">
-          <h3 className={heading}>主張と根拠<span className="num ml-2 font-normal">{data.claims.length} 件</span></h3>
+          <h3 className={heading}>主張と根拠<span className="num ml-2 font-normal">{data.claims.length} 件</span>{(() => { const n = data.claims.filter((c) => c.verdict?.label === "not_checked").length; return n > 0 ? <span className="num ml-2 font-normal text-amber-700 dark:text-amber-300" data-testid="research-not-checked">うち未検証 {n} 件</span> : null; })()}</h3>
           <ol className="space-y-3">
             {data.claims.map((c, i) => (
               <li key={i} className={`rounded-xl p-2 text-sm ${c.evidence.some((l) => l.id === focus) ? "bg-violet-50 dark:bg-violet-500/10" : ""}`}>
