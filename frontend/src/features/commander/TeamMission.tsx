@@ -42,20 +42,20 @@ const STAGES: ReadonlyArray<{ id: StageId; label: string; Icon: typeof IconSearc
 
 /** ノードの見た目。active は脈打つ輪を別に重ねる。 */
 const NODE_STYLE: Record<StageState, string> = {
-  done: "bg-emerald-500 text-white",
+  done: "bg-emerald-500/15 text-emerald-700 dark:bg-emerald-400/15 dark:text-emerald-300",   // 済みは淡く（2026-12-04 利用者「緑がクドイ」）。緑の強い色は全体の完了の 1 か所だけ
   active: "bg-accent-600 text-white",
   attention: "bg-red-600 text-white",
   waiting: "border-2 border-zinc-300 bg-white text-zinc-400 dark:border-zinc-600 dark:bg-zinc-900 dark:text-zinc-500",
 };
 /** その段へ入ってくる線（前の段から）。 */
 const LINE_STYLE: Record<StageState, string> = {
-  done: "bg-emerald-400 dark:bg-emerald-600",
-  active: "bg-gradient-to-r from-emerald-400 to-accent-500 dark:from-emerald-600 dark:to-accent-500",
-  attention: "bg-gradient-to-r from-emerald-400 to-red-500 dark:from-emerald-600 dark:to-red-500",
+  done: "bg-zinc-300 dark:bg-zinc-700",
+  active: "bg-gradient-to-r from-zinc-300 to-accent-500 dark:from-zinc-700 dark:to-accent-500",
+  attention: "bg-gradient-to-r from-zinc-300 to-red-500 dark:from-zinc-700 dark:to-red-500",
   waiting: "bg-zinc-200 dark:bg-zinc-700",
 };
 const LABEL_STYLE: Record<StageState, string> = {
-  done: "text-emerald-700 dark:text-emerald-300",
+  done: "text-zinc-600 dark:text-zinc-300",
   active: "text-accent-700 dark:text-accent-300",
   attention: "text-red-700 dark:text-red-300",
   waiting: "text-zinc-500 dark:text-zinc-400",
@@ -130,7 +130,7 @@ const RING_TONE: Record<MemberStatusKind, string> = {
   working: "border-2 border-dashed border-accent-500 nx-spin",
   waiting: "border-2 border-amber-400 dark:border-amber-500",
   stopped: "border-2 border-red-500",
-  done: "border-2 border-emerald-500",
+  done: "border-2 border-zinc-300 dark:border-zinc-600",
 };
 const TAG_TONE: Record<MemberStatusKind, string> = {
   working: "bg-accent-50 text-accent-700 dark:bg-accent-950/50 dark:text-accent-300",
@@ -288,7 +288,7 @@ function ProgressRing({ done, total, finished }: { done: number; total: number; 
       <svg viewBox="0 0 48 48" className="absolute inset-0 h-12 w-12 -rotate-90" aria-hidden>
         <circle cx="24" cy="24" r={r} fill="none" strokeWidth="5" className="stroke-zinc-200 dark:stroke-zinc-800" />
         <circle cx="24" cy="24" r={r} fill="none" strokeWidth="5" strokeLinecap="round" strokeDasharray={c}
-          strokeDashoffset={c * (1 - pct / 100)} className={`nx-ring-fill ${finished || pct === 100 ? "stroke-emerald-500" : "stroke-accent-500"}`} />
+          strokeDashoffset={c * (1 - pct / 100)} className={`nx-ring-fill ${finished || pct === 100 ? "stroke-emerald-500/50" : "stroke-accent-500"}`} />
       </svg>
       <span className="num relative text-[11px] font-bold leading-none">{finished && pct === 100 ? <IconCheck className="h-4 w-4 text-emerald-600 dark:text-emerald-400" /> : `${pct}%`}</span>
     </span>
@@ -304,7 +304,7 @@ const FEED_META: Record<string, { Icon: typeof IconSearch; tone: string }> = {
   ask: { Icon: IconChat, tone: "bg-amber-500" },
   answer: { Icon: IconCheck, tone: "bg-amber-500" },
   integrate: { Icon: IconBranch, tone: "bg-violet-500" },
-  land: { Icon: IconBranch, tone: "bg-emerald-500" },
+  land: { Icon: IconBranch, tone: "bg-zinc-500" },
   finish: { Icon: IconCheck, tone: "bg-emerald-500" },
   handoff: { Icon: IconFastForward, tone: "bg-orange-500" },
   resume: { Icon: IconRestart, tone: "bg-sky-500" },
@@ -345,7 +345,7 @@ function Celebrate({ team }: { team: Team }) {
   });
   return (
     <div data-mission-celebrate={result.landed ? "landed" : "done"} role="status"
-      className="nx-enter cd-calm relative mt-3 flex min-w-0 items-center gap-3 overflow-hidden rounded-2xl border border-emerald-200 bg-gradient-to-r from-emerald-50 to-teal-50 px-3 py-2.5 dark:border-emerald-900 dark:from-emerald-950/50 dark:to-teal-950/30">
+      className="nx-enter cd-calm relative mt-3 flex min-w-0 items-center gap-3 overflow-hidden rounded-2xl border border-zinc-200 bg-white px-3 py-2.5 dark:border-zinc-800 dark:bg-zinc-900">
       <span className="relative flex h-9 w-9 shrink-0 items-center justify-center">
         {burst && CONFETTI.concat(CONFETTI).map((tone, i) => {
           const a = (i / 12) * Math.PI * 2;
@@ -354,11 +354,11 @@ function Celebrate({ team }: { team: Team }) {
             ["--rot" as string]: `${(i % 2 ? 1 : -1) * (90 + i * 20)}deg`, ["--delay" as string]: `${(i % 4) * 40}ms`, marginLeft: -3.5, marginTop: -3.5,
           }} />;
         })}
-        <span className="nx-pop cd-calm relative flex h-9 w-9 items-center justify-center rounded-full bg-emerald-500 text-white shadow-md shadow-emerald-500/30"><IconCheck className="h-5 w-5" /></span>
+        <span className="nx-pop cd-calm relative flex h-9 w-9 items-center justify-center rounded-full bg-emerald-500 text-white"><IconCheck className="h-5 w-5" /></span>
       </span>
       <span className="min-w-0 flex-1">
-        <span className="block text-sm font-bold text-emerald-800 dark:text-emerald-200">チームの仕事が完了しました</span>
-        <span className="block text-xs text-emerald-700/80 dark:text-emerald-300/80">
+        <span className="block text-sm font-bold text-zinc-900 dark:text-zinc-100">チームの仕事が完了しました</span>
+        <span className="block text-xs text-zinc-500 dark:text-zinc-400">
           {result.landed ? "元のブランチへ取り込み済みです" : result.can_land ? "下の「取り込む」で元のブランチへ入れられます" : "結果を下にまとめました"}
         </span>
       </span>

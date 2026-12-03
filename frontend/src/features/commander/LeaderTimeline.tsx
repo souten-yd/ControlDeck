@@ -22,7 +22,7 @@ const SECTION_TITLE = "mb-1.5 text-xs font-semibold text-zinc-500 dark:text-zinc
 /** 時系列の点の色（出来事の種類）。 */
 const TIMELINE_DOT: Record<string, string> = {
   request: "bg-zinc-500", plan: "bg-accent-500", decision: "bg-accent-500", progress: "bg-sky-500", ask: "bg-amber-500", answer: "bg-amber-500",
-  integrate: "bg-violet-500", land: "bg-emerald-500", finish: "bg-emerald-500", handoff: "bg-orange-500", resume: "bg-sky-500", stop: "bg-red-500",
+  integrate: "bg-violet-500", land: "bg-zinc-500", finish: "bg-emerald-500", handoff: "bg-orange-500", resume: "bg-sky-500", stop: "bg-red-500",
 };
 
 /** 仕事 1 件の状態を、段に合わせた一言にする（調べ中・実装中・評価中・統合済み など）。 */
@@ -162,7 +162,7 @@ function ResultSection({ team, expert, onChanged }: { team: Team; expert: boolea
   };
   const checks = result.checks ? { passed: "合格", failed: "不合格", error: "実行できず" }[result.checks.status] : "確認なし";
   return (
-    <section data-team-result={result.outcome} className={`${SECTION} ${result.outcome === "done" ? "border-emerald-300 dark:border-emerald-800" : "border-red-300 dark:border-red-800"}`}>
+    <section data-team-result={result.outcome} className={`${SECTION} ${result.outcome === "done" ? "border-zinc-200 dark:border-zinc-800" : "border-red-300 dark:border-red-800"}`}>
       <h3 className={SECTION_TITLE}>結果（{result.outcome === "done" ? "完了" : "止まりました"}）</h3>
       {/* チームリーダーの報告は Markdown で書かれる（## や ** がそのまま見えていた） */}
       <Suspense fallback={<p className="whitespace-pre-wrap break-words text-sm">{result.summary}</p>}><MarkdownMessage text={result.summary ?? ""} /></Suspense>
@@ -184,7 +184,7 @@ function ResultSection({ team, expert, onChanged }: { team: Team; expert: boolea
           <p className="mt-1 text-[11px] text-zinc-500">ブランチ {result.team_branch} を {result.base_branch} へ merge します（作業場所に未コミットの変更があると断ります）。</p>
         </div>
       )}
-      {result.landed && <p data-team-landed className="mt-2 text-xs font-semibold text-emerald-700 dark:text-emerald-400">元のブランチへ取り込み済みです。</p>}
+      {result.landed && <p data-team-landed className="mt-2 text-xs font-semibold text-zinc-600 dark:text-zinc-300">元のブランチへ取り込み済みです。</p>}
     </section>
   );
 }
