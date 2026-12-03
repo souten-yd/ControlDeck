@@ -60,6 +60,10 @@ KIND_RULES: dict[str, str] = {
     # ai_use=local_only（reader/register.py が入口へ渡す 1 か所）。本は購入した資料の想定で常に機密・既定は手元の LLM だけ（KIND_AI_USE_DEFAULT）
     "paper": "inherit",
     "book": "confidential",
+    # 調査と根拠の資料（knowledge/research.py。2026-12-02）。調査＝会話の答えの記録は常に機密（c-conversation と同じ）。
+    # 根拠の Web ページは資料集の区分を継ぐ（守る側に結び付かない公開のページだけ、research.py が公開の宣言＝public を渡す）
+    "research": "confidential",
+    "web_source": "inherit",
 }
 # 種類ごとの AI 利用の既定（呼び出し元が指定しなかったとき）。無い種類は allowed。
 KIND_AI_USE_DEFAULT: dict[str, str] = {"book": "local_only"}
