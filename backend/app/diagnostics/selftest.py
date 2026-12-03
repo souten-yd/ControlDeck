@@ -223,6 +223,13 @@ def _noesis_replica():
     return noesis_replica.diagnose()
 
 
+def _research_store():
+    """調査の保存と紐付け: 調査・主張・根拠のある主張・判定の内訳・未検証の数。判定の無い主張が残っていれば知らせる。"""
+    from app.knowledge import research
+
+    return research.diagnose()
+
+
 def _noesis_links():
     """Noesis の複数のつなぎ先（正本・写しの使い分け）: 届かない・写しの遅れ・手元が続けて遅い・書く先が決まらない。1 台なら何も言わない。"""
     from app.news import hub_route
@@ -433,7 +440,7 @@ CHECKS = [("データベース", _database), ("ディスク", _disk), ("メモ�
           ("OpenCode の裏のエージェント", _opencode_background),
           ("音声入力", _voice_input),
           ("音声合成", _speech_output),
-          ("会話の資料の再ランク", _chat_rerank), ("Noesis の PC の写し", _noesis_replica), ("Noesis の影の読み", _noesis_shadow), ("Noesis のつなぎ先", _noesis_links), ("試験の残りのプロセス", _test_leftovers)]
+          ("会話の資料の再ランク", _chat_rerank), ("Noesis の PC の写し", _noesis_replica), ("Noesis の影の読み", _noesis_shadow), ("Noesis のつなぎ先", _noesis_links), ("調査の保存と紐付け", _research_store), ("試験の残りのプロセス", _test_leftovers)]
 
 
 _latest: dict | None = None

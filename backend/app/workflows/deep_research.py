@@ -593,8 +593,9 @@ async def run_deep_research(
             verification = {
                 "status": outcome["gate"]["status"], "blockers": outcome["gate"]["blockers"], "warnings": outcome["gate"]["warnings"],
                 "counts": outcome["counts"], "facts": len(outcome["facts"]), "claims_checked": len(outcome["claims"]),
-                "claims": [{k: c.get(k) for k in ("id", "text", "cited", "verdict", "facets", "quote", "reasons", "flags", "derivation")}
-                           for c in outcome["claims"][:200]],
+                # 全部の主張を残す（先頭 200 件の打ち切りをやめた。sid=元の文の ID・ref=最も支えた出典の番号。保存の主張と ID で結ぶ）
+                "claims": [{k: c.get(k) for k in ("id", "sid", "at", "ref", "text", "cited", "verdict", "facets", "quote", "reasons", "flags", "derivation")}
+                           for c in outcome["claims"]],
                 "new_sources": len(outcome["new_sources"]), "revised": outcome["revised"], "budget": outcome["budget"],
                 "internal_conflicts": outcome["internal_conflicts"],
             }

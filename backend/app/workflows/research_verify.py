@@ -25,6 +25,10 @@ Complete = Callable[..., Awaitable[str]]
 Embed = Callable[[list[str]], Awaitable[list[list[float]]]]
 
 VERDICTS = ("supported", "partially_supported", "contradicted", "derived", "inferred", "not_found", "unverifiable")
+# 7 値に入らない明示の値: 検証の予算（CHECK_LIMIT 件）を超えて LLM の照合まで進まなかった主張。「判定の無い主張が黙って残らない」ための印
+NOT_CHECKED = "not_checked"
+ALL_VERDICTS = VERDICTS + (NOT_CHECKED,)
+CHECK_LIMIT = 240   # LLM で照合する主張の件数（数値・引用のある主張から順に）。超えた分は決定論の検査だけして not_checked で記録する
 CONFIRMED = ("supported", "derived")
 FACETS = ("support", "source_reliability", "technical_accuracy", "applicability")  # 一つの一致率にまとめない
 _SUPPORT_SCORE = {"supported": 1.0, "derived": 1.0, "partially_supported": 0.5, "inferred": 0.4}
@@ -148,8 +152,11 @@ _CITE = re.compile(r"\[(\d{1,3})\]")
 
 
 def _fallback_atoms(paragraph: str) -> list[dict]:
+    """文ごとの原子。句点の後ろの引用の印（「…である。[1]」）は前の文のものとして付ける（保存の側の文の分け方と同じ）。"""
+    from app.knowledge import research
+
     atoms = []
-    for sentence in rn.split_sentences(paragraph):
+    for sentence in (s for line in paragraph.splitlines() for _, s in research.sentence_spans(line)):
         cited = [int(n) for n in _CITE.findall(sentence)]
         text = _CITE.sub("", sentence).strip(" 　-*#>")
         if len(text) >= 12:
@@ -157,37 +164,72 @@ def _fallback_atoms(paragraph: str) -> list[dict]:
     return atoms
 
 
-async def atomize(report: str, complete: Complete | None, gate: asyncio.Semaphore, limit: int = 120) -> list[dict]:
-    """レポートの文を、1 つの事実ずつの主張へ分ける。LLM が使えない・壊れたときは文の分割。"""
-    paragraphs = [p for p in re.split(r"\n\s*\n", report) if len(p.strip()) >= 20 and not p.lstrip().startswith("#")]
+def _sentence_id_for(atom_text: str, sentences: list[tuple[int, str]]) -> tuple[str, int]:
+    """原子（文の一部・言い換えでもよい）が元にした文を、同じ段落の文から選ぶ。包含を先に、なければ語の重なりが最大のもの。
+    返り値は（保存の主張と同じ指紋の ID, その文の位置）。文が無ければ ("", -1)。"""
+    from app.knowledge import research
 
-    async def one(par: str) -> list[dict]:
+    if not sentences:
+        return "", -1
+    own = _norm(_CITE.sub("", atom_text))
+    for at, sent in sentences:
+        whole = _norm(_CITE.sub("", sent))
+        if own and own in whole:
+            return research.claim_id(sent), at
+    terms, nums = _terms(atom_text), set(rn.numbers_in(_CITE.sub("", atom_text)))
+
+    def score(item: tuple[int, str]) -> float:   # 語の重なり（Dice）＋ 数値の一致（数が合う文を優先）
+        sent_terms = _terms(item[1])
+        dice = 2 * len(sent_terms & terms) / max(1, len(sent_terms) + len(terms))
+        return dice + (0.5 * len(nums & set(rn.numbers_in(_CITE.sub("", item[1])))) / len(nums) if nums else 0.0)
+
+    best = max(sentences, key=score)
+    return research.claim_id(best[1]), best[0]
+
+
+async def atomize(report: str, complete: Complete | None, gate: asyncio.Semaphore, limit: int | None = None) -> list[dict]:
+    """レポートの文を、1 つの事実ずつの主張へ分ける。LLM が使えない・壊れたときは文の分割。
+    各原子は sid（元の文の ID。knowledge/research.claim_id と同じ指紋）と at（レポート中の文の位置）を持ち、保存した主張と ID で結ぶ。
+    limit は無し（既定）= 打ち切らない。件数が多いときの扱いは verify_report の check_limit（超えた分は not_checked で記録）。"""
+    from app.knowledge import research
+
+    paragraphs, offset = [], 0
+    for chunk in re.split(r"(\n\s*\n)", report):
+        if len(chunk.strip()) >= 20 and not chunk.lstrip().startswith("#") and not re.fullmatch(r"\n\s*\n", chunk):
+            paragraphs.append((offset + len(chunk) - len(chunk.lstrip()), chunk))
+        offset += len(chunk)
+
+    async def one(start: int, par: str) -> list[dict]:
         base = _fallback_atoms(par)
-        if complete is None or not base:
-            return base
-        compound = any(len(rn.extract_quantities(a["text"])) >= 2 or len(a["text"]) > 90 for a in base)
-        if not compound:
-            return base
-        try:
-            async with gate:
-                data = await _ask(complete, "あなたは主張を原子化する器です。",
-                                  "次の段落を、1 つの事実（1 つの数値とその条件を含めて 1 つ）ずつの主張に分けてください。"
-                                  "意味を足さず、数値・単位・条件（厚み・周波数・測定法・試料）は主張の中に残し、元の[番号]は cited に整数で入れます。"
-                                  "指定 JSON だけを返す。\n\n" + par, "claim_atoms", ATOM_SCHEMA)
-            atoms = [{"text": str(a["text"]).strip(), "cited": [int(x) for x in a.get("cited", [])]}
-                     for a in data.get("claims", []) if len(str(a.get("text", "")).strip()) >= 8]
-            # 数値が落ちた原子化は信用しない（元の数値が全部残っていること）
-            before = {x for x in rn.numbers_in(_CITE.sub("", par))}
-            after = {x for a in atoms for x in rn.numbers_in(a["text"])}
-            return atoms if atoms and before <= after | {float(n) for n in range(0, 4)} else base
-        except Exception:
-            return base
+        sentences = [(start + at, sent) for at, sent in research.sentence_spans(par)]
+        if complete is not None and base:
+            compound = any(len(rn.extract_quantities(a["text"])) >= 2 or len(a["text"]) > 90 for a in base)
+            if compound:
+                try:
+                    async with gate:
+                        data = await _ask(complete, "あなたは主張を原子化する器です。",
+                                          "次の段落を、1 つの事実（1 つの数値とその条件を含めて 1 つ）ずつの主張に分けてください。"
+                                          "意味を足さず、数値・単位・条件（厚み・周波数・測定法・試料）は主張の中に残し、元の[番号]は cited に整数で入れます。"
+                                          "指定 JSON だけを返す。\n\n" + par, "claim_atoms", ATOM_SCHEMA)
+                    atoms = [{"text": str(a["text"]).strip(), "cited": [int(x) for x in a.get("cited", [])]}
+                             for a in data.get("claims", []) if len(str(a.get("text", "")).strip()) >= 8]
+                    # 数値が落ちた原子化は信用しない（元の数値が全部残っていること）
+                    before = {x for x in rn.numbers_in(_CITE.sub("", par))}
+                    after = {x for a in atoms for x in rn.numbers_in(a["text"])}
+                    if atoms and before <= after | {float(n) for n in range(0, 4)}:
+                        base = atoms
+                except Exception:
+                    pass
+        for a in base:
+            a["sid"], a["at"] = _sentence_id_for(a["text"], sentences)
+        return base
 
-    results = await asyncio.gather(*(one(p) for p in paragraphs))
+    results = await asyncio.gather(*(one(st, p) for st, p in paragraphs))
     claims = [a for group in results for a in group]
-    # 数値か引用のあるものを優先して上限まで
+    # 数値か引用のあるものを先に（予算が足りないとき、LLM の照合はこの順で使う）
     claims.sort(key=lambda a: (not a["cited"], not rn.extract_quantities(a["text"])))
-    claims = claims[:limit]
+    if limit is not None:
+        claims = claims[:limit]
     for i, a in enumerate(claims, 1):
         a["id"] = f"c{i}"
     return claims
@@ -388,10 +430,11 @@ async def _nli(claim: dict, english: str, passages: str, full: str, complete: Co
 
 
 async def judge_claim(claim: dict, sources: list[dict], complete: Complete | None, gate: asyncio.Semaphore,
-                      embed: Embed | None = None, search_all: bool = False) -> dict:
+                      embed: Embed | None = None, search_all: bool = False, llm: bool = True) -> dict:
+    """llm=False は決定論の検査（数値の誤り・式で導ける）までで止め、残りは not_checked にする（予算を超えた主張）。"""
     text = claim["text"]
-    res: dict[str, Any] = {"id": claim["id"], "text": text, "cited": claim["cited"], "verdict": "not_found", "quote": "", "quote_ok": True,
-                           "reasons": [], "findings": [], "flags": [], "ref": None}
+    res: dict[str, Any] = {"id": claim["id"], "sid": claim.get("sid", ""), "at": claim.get("at", -1), "text": text, "cited": claim["cited"],
+                           "verdict": "not_found", "quote": "", "quote_ok": True, "reasons": [], "findings": [], "flags": [], "ref": None}
     valid = [n for n in claim["cited"] if 1 <= n <= len(sources)]
     bad = [n for n in claim["cited"] if not 1 <= n <= len(sources)]
     if bad:
@@ -420,6 +463,10 @@ async def judge_claim(claim: dict, sources: list[dict], complete: Complete | Non
         return res
     if findings or rn.extract_quantities(text):
         res["facets"]["technical_accuracy"] = "ok" if not findings else "unchecked"
+    if not llm:
+        res["verdict"] = NOT_CHECKED
+        res["reasons"].append(f"検証の予算（{CHECK_LIMIT} 件）を超えたため、引用先の本文との照合をしていない")
+        return res
     pool = valid if valid else ([] if not search_all else list(range(1, len(sources) + 1)))
     if not pool:
         res["verdict"] = "not_found"
@@ -491,12 +538,12 @@ def quality_gate(claims: list[dict], inconsistencies: list[dict], report_finding
             seen.add(key)
             uniq.append(b)
     gaps = [c for c in claims if c["verdict"] in ("not_found", "unverifiable") or c["facets"]["applicability"] == "conditions_missing"]
-    return {"status": "needs_review" if uniq else "passed", "blockers": uniq[:30],
-            "warnings": [{"kind": c["verdict"] if c["verdict"] != "supported" else "conditions_missing", "id": c["id"], "detail": c["text"][:120]} for c in gaps[:30]]}
+    warnings = [{"kind": c["verdict"] if c["verdict"] != "supported" else "conditions_missing", "id": c["id"], "detail": c["text"][:120]} for c in gaps[:30]]
+    return {"status": "needs_review" if uniq else "passed", "blockers": uniq[:30], "warnings": warnings}
 
 
 def verdict_counts(claims: list[dict]) -> dict:
-    out = {v: 0 for v in VERDICTS}
+    out = {v: 0 for v in ALL_VERDICTS}
     for c in claims:
         out[c["verdict"]] += 1
     return out
@@ -513,7 +560,7 @@ def _followup_query(claim: dict, kind: str) -> str:
 async def verify_report(
     report: str, sources: list[dict], *, complete: Complete | None, ledger: BudgetLedger | None = None,
     search: Callable[[str], Awaitable[list[dict]]] | None = None, fetch: Callable[[str], Awaitable[str]] | None = None,
-    embed: Embed | None = None, parallel: int = 1, emit: Callable[..., None] | None = None,
+    embed: Embed | None = None, parallel: int = 1, emit: Callable[..., None] | None = None, check_limit: int = CHECK_LIMIT,
 ) -> dict:
     """検証の段の全体。sources は 1 始まりの番号の順（追加検索で見つけた資料は末尾へ足す）。返り値の report は書き分け済み。"""
     gate = asyncio.Semaphore(max(1, parallel))
@@ -523,7 +570,8 @@ async def verify_report(
     atoms = await atomize(report, complete, gate)
     note("verify_facts", f"{len(atoms)} 件の主張・{len(sources)} 件の資料から事実を構造化しています")
     facts_task = asyncio.create_task(structure_facts(sources, complete, gate))
-    claims = list(await asyncio.gather(*(judge_claim(a, sources, complete, gate, embed) for a in atoms)))
+    # 全部の原子を記録する（先頭の件数で切らない）。LLM で照合するのは check_limit 件まで・並列は parallel（モデルの空き枠）。残りは not_checked
+    claims = list(await asyncio.gather(*(judge_claim(a, sources, complete, gate, embed, llm=i < check_limit) for i, a in enumerate(atoms))))
     facts = await facts_task
     note("verify_judged", f"根拠の判定 {verdict_counts(claims)}")
 
@@ -561,7 +609,8 @@ async def verify_report(
             note("verify_research", f"追加検索で {len(new_sources)} 件の資料を足し、不足の主張を判定し直しています")
             redo = [c for c in claims if c["id"] in searched and searched[c["id"]]]
             for old in redo:
-                again = await judge_claim({"id": old["id"], "text": old["text"], "cited": list(range(first_new, len(sources) + 1))},
+                again = await judge_claim({"id": old["id"], "sid": old.get("sid", ""), "at": old.get("at", -1), "text": old["text"],
+                                           "cited": list(range(first_new, len(sources) + 1))},
                                           sources, complete, gate, embed)
                 if again["verdict"] not in ("not_found", "unverifiable"):
                     again["via_followup"] = True
@@ -605,10 +654,13 @@ async def _finalize(report: str, claims: list[dict], facts: list[dict], sources:
             out = out.replace(c["text"], c["text"] + f"（計算: {d['formula']} = {d['value']} {d['unit']}）", 1)
     gate = quality_gate(remaining, inconsistencies, report_findings)
     counts = verdict_counts(claims)
+    if counts[NOT_CHECKED]:   # 件数を必ず出す（予算超過で照合していない主張が黙って残らない）
+        gate["warnings"].insert(0, {"kind": NOT_CHECKED, "detail": f"{counts[NOT_CHECKED]} 件は検証の予算を超えたため未検証"})
     block = ["", "## 検証の結果", "",
              f"主張 {len(claims)} 件を引用先の本文と照合した結果です。確認済みの事実（supported・derived）{counts['supported'] + counts['derived']} 件・"
              f"一部だけ支持 {counts['partially_supported']} 件・推論 {counts['inferred']} 件・根拠が見当たらない {counts['not_found']} 件・"
-             f"本文未取得 {counts['unverifiable']} 件・誤りと判定 {counts['contradicted']} 件。", ""]
+             f"本文未取得 {counts['unverifiable']} 件・誤りと判定 {counts['contradicted']} 件"
+             + (f"・予算超過で未検証 {counts[NOT_CHECKED]} 件" if counts[NOT_CHECKED] else "") + "。", ""]
     inferred = [c for c in claims if c["verdict"] == "inferred"][:8]
     if inferred:
         block += ["推論として書いたもの（資料に明記が無い）:"] + [f"- {c['text']}" for c in inferred] + [""]
@@ -624,16 +676,22 @@ async def _finalize(report: str, claims: list[dict], facts: list[dict], sources:
 
 
 # ---- 調査の保存（knowledge/research.py・#891）への書き出し ---------------------------------------------------
-# #891 の claims[].verdict は {label（7 値の小文字）, scores（4 軸の 0〜1）, note, by, at}。set_verdicts(ref, [{claim, label, scores, note, by}])。
-_WORST_FIRST = ("contradicted", "not_found", "unverifiable", "partially_supported", "inferred", "derived", "supported")
+# #891 の claims[].verdict は {label（7 値の小文字か not_checked）, scores（4 軸の 0〜1）, note, by, at}。
+# 保存の主張と検証の原子は ID で結ぶ: 主張の id（research.claim_id＝文の指紋）= 原子の sid（元の文の指紋）。
+# 文字列の近さ（包含・語の重なり）は sid を持たない古い検証の結果を読むときだけ使う。どちらにも結び付かない主張は not_checked で記録する。
+_WORST_FIRST = ("contradicted", "not_found", "unverifiable", NOT_CHECKED, "partially_supported", "inferred", "derived", "supported")
 VERDICT_BY = "deep_research_verify"
+LEGACY_OVERLAP = 0.7
 
 
 def evidence_verdict(claims: list[dict]) -> dict:
-    """検証した主張（原子）を 1 つの保存用の判定へ。複数の原子なら一番悪い判定を採り、scores は最小値（甘く見ない）。"""
+    """検証した主張（原子）を 1 つの保存用の判定へ。複数の原子なら一番悪い判定を採り、scores は最小値（甘く見ない）。
+    not_checked の原子は scores に入れない（支持度 0 と読まれないように）。"""
     label = min((c["verdict"] for c in claims), key=_WORST_FIRST.index)
     axes: dict[str, list[float]] = {"support": [], "source_reliability": [], "technical_accuracy": [], "applicability": []}
     for c in claims:
+        if c["verdict"] == NOT_CHECKED:
+            continue
         f = c["facets"]
         axes["support"].append(float(f.get("support", 0.0)))
         axes["source_reliability"].append(float(f.get("source_reliability", 0.0)))
@@ -644,31 +702,104 @@ def evidence_verdict(claims: list[dict]) -> dict:
     return {"label": label, "scores": {k: min(v) for k, v in axes.items() if v}, "note": "；".join(notes)[:900], "by": VERDICT_BY}
 
 
-def verdicts_for_saved(saved_claims: list[dict], claims: list[dict]) -> list[dict]:
-    """保存された主張（research.claims・文ごと）へ、検証の原子を文の語で結び付けて判定を作る。結び付かない主張は書かない。"""
-    out = []
-    for i, saved in enumerate(saved_claims):
-        whole = _norm(_CITE.sub("", str(saved.get("text", ""))))
-        terms = _terms(str(saved.get("text", "")))
-        hit = []
-        for c in claims:
-            own = _norm(c["text"])
-            if own and own in whole:
-                hit.append(c)
-            elif terms and len(_terms(c["text"]) & terms) / max(1, len(_terms(c["text"]))) >= 0.7:
-                hit.append(c)
-        if hit:
-            out.append({"claim": i, **evidence_verdict(hit)})
-    return out
+def _checks(link: str, atoms: list[dict], evidence_ids: Callable[[dict], list[str]]) -> dict:
+    return {"link": link, "total": len(atoms),
+            "atoms": [{"id": a["id"], "text": a["text"], "label": a["verdict"], "quote": a.get("quote") or "", "evidence": evidence_ids(a)}
+                      for a in atoms[:8]]}
 
 
-def write_verdicts(ref: str, claims: list[dict]) -> dict:
-    """検証の結果を、保存した調査（ref）の主張へ書く。research.set_verdicts を呼ぶだけ（保存の形・検査は research.py が持つ）。"""
+def verdicts_for_saved(saved_claims: list[dict], claims: list[dict], evidence_by_label: dict[str, str] | None = None,
+                       source_labels: list[str] | None = None, reason: str = "") -> tuple[list[dict], dict]:
+    """保存された主張へ、検証の原子を ID（主張の id = 原子の sid）で結んで判定を作る。全ての保存した主張に判定か not_checked が付く。
+    sid の無い原子（古い検証の結果）だけ、文の包含か語の重なり 0.7 で結ぶ。返り値は (判定の一覧, 結び付きの内訳)。"""
     from app.knowledge import research
 
-    saved = (research.get(ref).get("claims")) or []
-    verdicts = verdicts_for_saved(saved, claims)
-    if not verdicts:
-        return {"ref": ref, "written": 0}
+    by_sid: dict[str, list[dict]] = {}
+    legacy = [c for c in claims if not c.get("sid")]
+    for c in claims:
+        if c.get("sid"):
+            by_sid.setdefault(c["sid"], []).append(c)
+    ev_labels = evidence_by_label or {}
+
+    def evidence_ids(atom: dict) -> list[str]:
+        out = []
+        for n in ([atom["ref"]] if atom.get("ref") else atom.get("cited") or []):
+            if source_labels and isinstance(n, int) and 1 <= n <= len(source_labels):
+                eid = ev_labels.get(str(source_labels[n - 1]).upper())
+                if eid and eid not in out:
+                    out.append(eid)
+        return out
+
+    out, stat = [], {"by_id": 0, "by_text": 0, "not_checked": 0, "saved": len(saved_claims), "atoms": len(claims)}
+    for saved in saved_claims:
+        text = str(saved.get("text", ""))
+        cid = saved.get("id") or research.claim_id(text)
+        hit, link = by_sid.get(cid, []), "id"
+        if not hit and legacy:
+            whole, terms = _norm(_CITE.sub("", text)), _terms(text)
+            hit = [c for c in legacy if (_norm(c["text"]) and _norm(c["text"]) in whole)
+                   or (terms and len(_terms(c["text"]) & terms) / max(1, len(_terms(c["text"]))) >= LEGACY_OVERLAP)]
+            link = "text"
+        if hit:
+            stat["by_id" if link == "id" else "by_text"] += 1
+            out.append({"id": cid, **evidence_verdict(hit), "checks": _checks(link, hit, evidence_ids)})
+        else:   # 結び付かない主張も黙って残さない
+            stat["not_checked"] += 1
+            out.append({"id": cid, "label": NOT_CHECKED, "scores": {}, "by": VERDICT_BY, "checks": {"link": "none", "total": 0, "atoms": []},
+                        "note": reason or "検証の対象にならなかった文（短い・見出し・原子化で外れた）。照合していない"})
+    return out, stat
+
+
+def write_verdicts(ref: str, claims: list[dict], source_labels: list[str] | None = None, reason: str = "") -> dict:
+    """検証の結果を、保存した調査（ref）の主張へ書く。research.set_verdicts を呼ぶだけ（保存の形・検査は research.py が持つ）。
+    source_labels = レポートの出典番号 n（1 始まり）に対応する会話内の出典の ID（R3 など）。原子から根拠（evidence の id）への結び付きに使う。
+    claims が空でも、保存した主張はすべて not_checked で記録する（reason に理由）。"""
+    from app.knowledge import research
+
+    got = research.get(ref)
+    saved = got.get("claims") or []
+    if not saved:
+        return {"ref": ref, "written": 0, "by_id": 0, "by_text": 0, "not_checked": 0, "saved": 0, "atoms": len(claims)}
+    by_label = {str(e.get("label") or "").upper(): e["id"] for e in got.get("evidence") or [] if e.get("id") and e.get("label")}
+    verdicts, stat = verdicts_for_saved(saved, claims, by_label, source_labels, reason)
     result = research.set_verdicts(ref, verdicts)
-    return {**result, "written": len(verdicts)}
+    return {**result, "written": len(verdicts), **stat}
+
+
+def save_verified_research(*, conversation_id: str, question: str, answer: str, web_sources: list[dict], verification: dict | None,
+                           confidential: bool, created_by: str = "assistant") -> dict | None:
+    """Deep の結果の保存の入口（チャットも MCP の精密調査もここ）。research.from_chat で根拠ごと保存し、検証の段が動いたなら判定を主張へ書く。
+    保存しない（設定が切・根拠なし）なら None。検証が動いたのに主張へ結び付かなかった分は not_checked で記録される（write_verdicts）。"""
+    from app.knowledge import research
+
+    saved = research.from_chat(conversation_id=conversation_id, question=question, answer=answer, web_sources=web_sources, tool_log=[],
+                               confidential=confidential, created_by=created_by)
+    if not saved or not saved.get("ref"):
+        return None
+    if verification is None:   # 検証を切っていた（verify=False）。判定は付けない（未判定のまま）
+        return {"ref": saved["ref"], "written": 0}
+    labels = [str(s.get("reference_id") or "") for s in web_sources]
+    claims = verification.get("claims") or []
+    reason = "" if claims else "検証の段が動かなかった（失敗か対象なし）ため照合していない"
+    return write_verdicts(saved["ref"], claims, labels, reason)
+
+
+def save_deep_result(question: str, result: dict, *, created_by: str, local_sources: bool) -> dict | None:
+    """会話の外（MCP の精密調査・ワークフローのノード）で走らせた Deep の結果を、会話の調査と同じ入口で保存する。
+    守る資料に触れうるローカルの情報源（local_sources=True: RAG・手元のコード）を使ったときは保存しない（別の保存の道は作らない）。失敗は握る。"""
+    if local_sources:
+        return None
+    try:
+        sources = [{"reference_id": f"R{i}", "title": str(item.get("title") or ""), "url": str(item.get("url") or ""),
+                    "excerpt_preview": str(item.get("snippet") or "")[:1200]} for i, item in enumerate(result.get("sources") or [], 1)]
+        answer = str(result.get("report") or "")
+        for index in range(len(sources), 0, -1):   # 調査の内部の連番 [n] を、保存の根拠の印 [R..] に直す
+            answer = answer.replace(f"[{index}]", f"[R{index}]")
+        return save_verified_research(conversation_id="", question=question, answer=answer, web_sources=sources,
+                                      verification=(result.get("research") or {}).get("verification"), confidential=False,
+                                      created_by=created_by)
+    except Exception:
+        import logging
+
+        logging.getLogger(__name__).warning("Deep の結果の保存に失敗しました（結果には影響しません）", exc_info=True)
+        return None
