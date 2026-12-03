@@ -279,3 +279,32 @@ def test_slow_embedding_returns_words_first_then_remembers(monkeypatch):
     first, second = asyncio.run(go())
     assert first["items"][0]["local_ref"] == a and any("間に合わなかった" in n for n in first["notes"])
     assert not any("間に合わなかった" in n for n in second["notes"]) and not second.get("cached")
+
+
+def test_clean_translation_keeps_english_around_japanese_names():
+    """訳に日本語の固有名詞が混ざっても英語の語だけ使う（2026-12-03 評価: 捨てると英語の資料への橋が無くなる）。日本語だけなら使わない。"""
+    from app.knowledge import unified_search as U
+
+    assert U._clean_translation("NVIDIA の Cosmos 3 VLM local deployment") == "NVIDIA Cosmos 3 VLM local deployment"
+    assert U._clean_translation("<think>x</think>\nnode ranking method") == "node ranking method"
+    assert U._clean_translation("日本語だけ") == ""
+
+
+def test_translated_terms_also_search_news(monkeypatch):
+    """日本語の問いの英訳でニュースの索引も引く（日→英の橋）。訳が使えなければ引かない。"""
+    from app.knowledge import store, unified_search as U
+
+    async def fast(q):
+        return "lightning protection"
+
+    monkeypatch.setattr(U, "translator", fast)
+    store.create_collection("news", shard="news", kind="news", sensitivity="public")
+    store.add_document("news", [store.NewChunk("Lightning protection for aircraft")], title="Lightning protection for aircraft", url="https://n/1", ext_id="n1")
+    seen = []
+    real = U.news_term_search
+    monkeypatch.setattr(U, "news_term_search", lambda q, uid, **kw: (seen.append(q), real(q, uid, **kw))[1])
+    _run("雷保護", types=("news",), translate=True)
+    assert "lightning protection" in seen
+    seen.clear()
+    _run("雷保護", types=("news",), translate=False)
+    assert seen == ["雷保護"]

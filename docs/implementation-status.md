@@ -11,6 +11,12 @@
 - 空き枠: `GET /inference-nodes/capacity` と `capacity.snapshot` の `nodes`。形は {node_id・trust・kind・models・slots_total・slots_busy・latency_ms・healthy}（スウォームの班の PR が origin に見当たらなかったので同じ形で作成。先に入った側に合わせて直す）。
 - ルートマップ: llm-node-gateway・llm-node-egress・llm-node-registry。試験 `backend/tests/test_inference_nodes.py`（模擬サーバ 17 件）、E2E `frontend/e2e/settings-inference-nodes.spec.ts`。
 - 未検証: 実機のノード（Mac・ゲーム用 PC の代理 feat/steamos-node とは `/status` の形を合わせただけ）。スウォーム・代理の docs が先に出たら合わせる。この機械へ向かう要求の他ノードへの退避、MCP・Noesis の仕事の intent の付与は次の段。
+## 2026-12-03 サーバーモード（推論 PC の RAM を極限まで空ける）
+
+- 利用者「推論 PC の場合、サーバーモードに変更する機能をつけて。RAM 消費を極限まで減らしたい」。設計・止まるもの残るもの・入れ直しの手順は `docs/design-server-mode.md`。
+- `backend/app/server_mode/`（`GET/PUT /settings/server-mode`・`POST …/leftovers/cleanup`・監査 server_mode.enable/disable/cleanup）。特権 helper に `server-mode on|off|status` だけを足し、sudoers は完全一致 3 行。入はデスクトップ停止・既定の target を multi-user・デスクトップだけの常駐を停止・使っていないモデルを 10 分で解放・ControlDeck と Noesis の systemd に MALLOC の drop-in。切で全部戻す。再起動後も入のまま。
+- 試験の残りのプロセスの診断（selftest）と画面の「片付ける」（作業場の中・1 時間より古いものだけ・本番の Noesis は対象外）。Home の RAM の札に印。
+- 試験 `backend/tests/test_server_mode.py`、E2E `frontend/e2e/server-mode.spec.ts`。この機械の systemd・デスクトップは切り替えていない（未検証: 実機の入・切。helper の入れ直し後に利用者が画面から）。Add-on の自動停止は呼ばれたら起きる形が無いため入れていない。
 ## 2026-12-03 Nexarch のスウォーム（担い手の自動の増減・分割・fanout・受け渡し）
 
 - 利用者「swarm 機能をつけて。今後は司令塔を分離し、Mac mini M5 とゲーム用の PC を増強する」。チームの設定 `swarm`（既定は切）。`backend/app/commander/team_swarm.py`・設計は `docs/PLAN-nexarch-team.md`「スウォーム」。

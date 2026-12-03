@@ -408,6 +408,17 @@ def _maya_vision():
     return True, "動いている Maya の画像の読み取りと判定は一致"
 
 
+def _test_leftovers():
+    """試験（pytest・duo）が起こして、試験の後も残っているプロセス。作業場（wt-*）の中の 1 時間より古いものだけ数える。
+    本番の Noesis-linux は対象外。片付けは設定 → サーバーモードの「片付ける」（利用者の判断）。"""
+    from app.server_mode import leftovers
+
+    s = leftovers.summary()
+    if not s["count"]:
+        return True, "試験の残りのプロセスなし"
+    return "warn", f"試験の残りのプロセスが {s['count']} 個・約 {s['rss_mb']} MB（作業場の 1 時間より古いもの。設定 → サーバーモードで片付けられます）"
+
+
 # 目標超えがこの回数を超えたら警告（全力の始まりの 1 回ずつは起こりうるので、数回までは許す）
 DEVIATION_WARN = 3
 
@@ -422,7 +433,7 @@ CHECKS = [("データベース", _database), ("ディスク", _disk), ("メモ�
           ("OpenCode の裏のエージェント", _opencode_background),
           ("音声入力", _voice_input),
           ("音声合成", _speech_output),
-          ("会話の資料の再ランク", _chat_rerank), ("Noesis の PC の写し", _noesis_replica), ("Noesis の影の読み", _noesis_shadow), ("Noesis のつなぎ先", _noesis_links)]
+          ("会話の資料の再ランク", _chat_rerank), ("Noesis の PC の写し", _noesis_replica), ("Noesis の影の読み", _noesis_shadow), ("Noesis のつなぎ先", _noesis_links), ("試験の残りのプロセス", _test_leftovers)]
 
 
 _latest: dict | None = None

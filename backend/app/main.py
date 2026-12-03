@@ -98,6 +98,7 @@ async def lifespan(app: FastAPI):
     from app.models_mgmt.llama import idle_unload_loop as llama_idle_unload_loop
     from app.models_mgmt import large_model_lifecycle
     from app.models_mgmt import nodes as inference_nodes
+    from app.server_mode import service as server_mode_service
     from app.applications.health import health_check_loop
     from app.addons.health import health_loop as addon_health_loop
     from app.resources.broker import broker as resource_broker
@@ -181,6 +182,8 @@ async def lifespan(app: FastAPI):
         tasks += [
             asyncio.create_task(asyncio.to_thread(restore_enabled_services)),
             asyncio.create_task(fan_control_loop()),
+            # サーバーモードが入のまま再起動したとき、ControlDeck 側の設定とデスクトップの常駐を入に揃える。
+            asyncio.create_task(asyncio.to_thread(server_mode_service.reconcile)),
             asyncio.create_task(maintenance_loop()),
             asyncio.create_task(alert_loop()),
             asyncio.create_task(ollama_idle_unload_loop()),
@@ -376,6 +379,7 @@ from app.news.router import router as news_router  # noqa: E402
 from app.remote_desktop.router import router as remote_router  # noqa: E402
 from app.remote_desktop.settings_router import router as remote_desktop_settings_router  # noqa: E402
 from app.display_power.router import router as display_power_router  # noqa: E402
+from app.server_mode.router import router as server_mode_router  # noqa: E402
 from app.gitrepos.router import router as gitrepos_router  # noqa: E402
 from app.workflows.knowledge_router import router as knowledge_router  # noqa: E402
 from app.patents.router import router as patents_router  # noqa: E402
@@ -443,6 +447,7 @@ app.include_router(news_router, prefix=API)
 app.include_router(remote_router, prefix=API)
 app.include_router(remote_desktop_settings_router, prefix=API)
 app.include_router(display_power_router, prefix=API)
+app.include_router(server_mode_router, prefix=API)
 app.include_router(gitrepos_router, prefix=API)
 # OpenAI互換ゲートウェイ。OpenCode等の直結クライアントにもKV受け入れ制御を効かせる。
 # 認証はセッションCookieではなく専用APIキー（OpenAI互換クライアントはCookieを持てない）。
