@@ -188,7 +188,7 @@ def test_host_has_boot_time_not_uptime(admin_client, monkeypatch):
     summary.reset()
     body = admin_client.get(URL).json()
     host = body["sections"]["host"]
-    assert set(host) == {"boot_time"}
+    assert set(host) == {"boot_time", "server_mode"}    # server_mode は保存した設定の真偽（毎回は変わらない）
 
 
 # ---- attention は今の /home-notices と同じ（アプリの状態は 1 巡） ----

@@ -362,7 +362,9 @@ async def _host(user: User | None) -> dict:
     import psutil
 
     # 稼働時間のような毎回変わる値は入れない（ETag が毎回変わる）。起動時刻を渡し、端末で数える。
-    return {"boot_time": int(psutil.boot_time())}
+    from app.server_mode import service as server_mode
+
+    return {"boot_time": int(psutil.boot_time()), "server_mode": bool(server_mode.read_state().get("enabled"))}
 
 
 _COMPUTE: dict[str, Callable[[User | None], Awaitable[Any]]] = {
