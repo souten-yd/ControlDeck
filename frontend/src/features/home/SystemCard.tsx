@@ -1,7 +1,7 @@
 /** ③ システム: CPU・RAM の数字とグラフ・温度・ファン・消費電力・今日の電気代・今月の電気代（2026-12-01 利用者「月の累計費用を出して」で既定に戻した）。
  *  通信の速さ（↓↑、2026-12-01 利用者「ダウンロードスピードとかも出して」で普段の表示へ）。
  *  エキスパートで外部 AI の今月の費用・PSU の VRM/ケース温度・単価と効率。 */
-import { selectCloud, useHomeSummary } from "../../api/homeSummary";
+import { selectCloud, selectHost, useHomeSummary } from "../../api/homeSummary";
 import { useMetrics } from "../../stores";
 import { useExpert } from "../../components/ExpertSwitch";
 import { formatBps } from "../../lib/format";
@@ -18,6 +18,7 @@ export function SystemCard() {
   const m = useMetrics((s) => s.latest);
   const series = useMetricSeries();
   const ai = useHomeSummary(selectCloud).data?.month;      // 外部の AI（OpenRouter など）の今月の合計。要約にあるものをそのまま出す
+  const serverMode = useHomeSummary(selectHost).data?.server_mode === true;      // 推論 PC のサーバーモード（デスクトップを止めて RAM を空けている）
   const p = m?.power;
   const psu = p?.available === true && p.output_power_w != null;
   const watts = p ? (psu ? p.output_power_w : p.total_watts_estimated) : null;
@@ -38,6 +39,7 @@ export function SystemCard() {
           <Spark values={series.ram} tone="ram" flowKey={series.lastTs} label="RAM 使用率の推移" />
           <p className="hm-tile-f num">
             <span data-testid="capacity">{m ? `${(m.memory.used / GB).toFixed(0)} / ${(m.memory.total / GB).toFixed(0)} GB` : ""}</span>
+            {serverMode && <span data-testid="home-server-mode" className="rounded-full bg-accent-600/15 px-2 text-accent-700 dark:text-accent-300">サーバーモード</span>}
             {expert && mappedGb > 4 && <span>モデル {mappedGb.toFixed(0)}</span>}
           </p>
         </div>

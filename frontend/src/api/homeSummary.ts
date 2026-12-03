@@ -33,7 +33,7 @@ export interface HomeSections {
   cloud?: CloudSummary & { account: CloudAccount | null };
   news?: { digests: { daily: Digest | null; weekly: Digest | null }; items: NewsItem[] };
   addons?: { revision: number; items: { id: string; name: string; state: string; pending: number }[] };
-  host?: { boot_time: number };
+  host?: { boot_time: number; server_mode?: boolean };
 }
 
 export interface HomeSummary { busy: boolean; sections: HomeSections; errors?: string[] }

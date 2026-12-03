@@ -503,7 +503,114 @@ def control_display(action: str) -> None:
     print(json.dumps({"ok": True, "display": action, "unit": present[0]}))
 
 
+# ---- サーバーモード（推論 PC。デスクトップを止めて RAM を空ける）----
+# 操作は `server-mode on|off|status` だけ。止める unit は下の表（root 所有のこのファイルの中）で固定し、引数では受けない。
+# on : 既定の target を multi-user.target にし（再起動後も入のまま）、ディスプレイマネージャを止め、表の unit を disable --now。
+#      止めた unit は root 専用の状態ファイルへ記録する（元から無効だったものを off で有効にしない）。
+# off: 既定の target を graphical.target に戻し、記録した unit を enable --now し、ディスプレイマネージャを起こす。
+# isolate は使わない（手で起こした他の unit・利用者の systemd まで巻き込む）。SSH・Tailscale・NetworkManager・ControlDeck は表に無い。
+SERVER_MODE_STATE = Path("/var/lib/control-deck/server-mode.json")
+SERVER_MODE_UNITS = (
+    ("snapd", ("snapd.service", "snapd.socket")),
+    ("modemmanager", ("ModemManager.service",)),
+    ("bluetooth", ("bluetooth.service",)),
+    ("cups", ("cups.service", "cups.socket", "cups-browsed.service")),
+    ("colord", ("colord.service",)),
+    ("switcheroo", ("switcheroo-control.service",)),
+    ("fwupd", ("fwupd.service",)),
+    ("kerneloops", ("kerneloops.service",)),
+)
+
+
+def _systemctl(*args: str, timeout: int = 60) -> subprocess.CompletedProcess:
+    return subprocess.run([str(SYSTEMCTL), "--no-ask-password", *args], stdin=subprocess.DEVNULL,
+                          capture_output=True, text=True, timeout=timeout, check=False)
+
+
+def _server_mode_unit_state(unit: str) -> dict:
+    loaded = _systemctl("show", "-p", "LoadState", "--value", "--", unit, timeout=15).stdout.strip() == "loaded"
+    enabled = loaded and _systemctl("is-enabled", "--", unit, timeout=15).stdout.strip() == "enabled"
+    active = loaded and _systemctl("is-active", "--", unit, timeout=15).stdout.strip() == "active"
+    return {"unit": unit, "loaded": loaded, "enabled": enabled, "active": active}
+
+
+def _server_mode_manager() -> str:
+    present = []
+    for unit in DISPLAY_MANAGER_UNITS:
+        if _server_mode_unit_state(unit)["loaded"]:
+            present.append(unit)
+    if len(present) != 1:
+        fail("ディスプレイマネージャを 1 つに決められません")
+    return present[0]
+
+
+def _server_mode_read_state() -> dict:
+    try:
+        data = json.loads(SERVER_MODE_STATE.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def _server_mode_allowed_units() -> set[str]:
+    return {unit for _id, units in SERVER_MODE_UNITS for unit in units}
+
+
+def control_server_mode(action: str) -> None:
+    if action not in ("on", "off", "status") or not SYSTEMCTL.is_file() or SYSTEMCTL.is_symlink():
+        fail("不正なサーバーモードの操作です")
+    manager = _server_mode_manager()
+    if action == "status":
+        default = _systemctl("get-default", timeout=15).stdout.strip()
+        print(json.dumps({"ok": True, "default": default, "display_manager": manager,
+                          "display_active": _server_mode_unit_state(manager)["active"],
+                          "disabled_by_server_mode": sorted(_server_mode_read_state().get("units", []))}))
+        return
+    allowed = _server_mode_allowed_units()
+    if action == "on":
+        recorded = set(_server_mode_read_state().get("units", [])) & allowed
+        for unit in sorted(allowed):
+            state = _server_mode_unit_state(unit)
+            if state["loaded"] and (state["enabled"] or state["active"]):
+                if state["enabled"]:
+                    recorded.add(unit)
+        SERVER_MODE_STATE.parent.mkdir(mode=0o755, parents=True, exist_ok=True)
+        tmp = SERVER_MODE_STATE.with_suffix(".tmp")
+        tmp.write_text(json.dumps({"units": sorted(recorded)}), encoding="utf-8")
+        os.chmod(tmp, 0o600)
+        os.replace(tmp, SERVER_MODE_STATE)
+        if _systemctl("set-default", "multi-user.target").returncode != 0:
+            fail("既定の target を multi-user.target にできませんでした")
+        failed = []
+        for unit in sorted(allowed):
+            state = _server_mode_unit_state(unit)
+            if state["loaded"] and (state["enabled"] or state["active"]):
+                if _systemctl("disable", "--now", "--", unit).returncode != 0:
+                    failed.append(unit)
+        if _systemctl("stop", "--", manager, timeout=60).returncode != 0:
+            fail("ディスプレイマネージャを止められませんでした")
+        print(json.dumps({"ok": True, "server_mode": "on", "manager": manager, "unit_failures": failed}))
+        return
+    recorded = set(_server_mode_read_state().get("units", [])) & allowed
+    if _systemctl("set-default", "graphical.target").returncode != 0:
+        fail("既定の target を graphical.target に戻せませんでした")
+    failed = []
+    for unit in sorted(recorded):
+        if _systemctl("enable", "--now", "--", unit).returncode != 0:
+            failed.append(unit)
+    if _systemctl("start", "--", manager, timeout=60).returncode != 0:
+        fail("ディスプレイマネージャを起こせませんでした")
+    try:
+        SERVER_MODE_STATE.unlink()
+    except OSError:
+        pass
+    print(json.dumps({"ok": True, "server_mode": "off", "manager": manager, "unit_failures": failed}))
+
+
 def main() -> None:
+    if len(sys.argv) == 3 and sys.argv[1] == "server-mode":
+        control_server_mode(sys.argv[2])
+        return
     if len(sys.argv) == 3 and sys.argv[1] == "display":
         control_display(sys.argv[2])
         return
@@ -525,7 +632,7 @@ def main() -> None:
     if len(sys.argv) == 4 and sys.argv[1] == "fan-curve" and sys.argv[2] == "reset":
         with_od_lock(lambda: control_fan_curve("reset", sys.argv[3]))
         return
-    fail("usage: control-deck-hw-helper apply-amd ... | fan-curve apply|reset ... | fan-zero-rpm allow|deny BDF | display on|off | system-service ACTION ID（ACTION は start|stop|restart|enable|disable）")
+    fail("usage: control-deck-hw-helper apply-amd ... | fan-curve apply|reset ... | fan-zero-rpm allow|deny BDF | display on|off | server-mode on|off|status | system-service ACTION ID（ACTION は start|stop|restart|enable|disable）")
 
 
 if __name__ == "__main__":
