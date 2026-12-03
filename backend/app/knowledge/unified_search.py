@@ -47,16 +47,6 @@ RERANK_BUDGET_S = 0.7           # 並べ直しの待ちの上限（超えたら�
 VECTOR_ONLY_MAX_RANK = 2         # 意味の近さだけ（語・番号・題名の裏づけなし）の候補は、上位 2 位までだけ残し、点を半分にする（無関係な種類が混ざるのを防ぐ）
 VECTOR_ONLY_FACTOR = 0.5
 RERANK_WEIGHT = 1.0
-RERANK_PER_TYPE = 0              # 並べ直しの対象に、種類ごとに最低この件数ずつ入れる（0 は合算の上位 RERANK_POOL 件だけ）
-# 問いの種類（classify_query）ごとの、意味（vector）の検索の重みと、意味を待つ上限（秒。None は EMBED_WAIT_S）。
-KIND_VECTOR_WEIGHT = {"id": 1.0, "short": 1.0, "sentence": 1.0}
-KIND_EMBED_WAIT = {"id": None, "short": None, "sentence": None}
-EMBED_WAIT_WEAK_S = None         # 語の当たりが弱い（語・番号・題名の裏づけのある候補が LEXICAL_STRONG_MIN 件に満たない）とき、意味を待つ上限（秒。None は EMBED_WAIT_S）
-LEXICAL_STRONG_MIN = 3
-SKIP_SEMANTIC_ON_ID = False      # 番号の完全一致があるとき意味の検索を省く
-NEWS_EN_WEIGHT = 0.0             # 訳した英語の語でニュースの索引も引く重み（0 で引かない。2026-12-02 は旧い索引で逆効果だった）
-RECENCY_BOOST = 0.0              # 時事の問い（ニュースらしい語）で、新しい記事・出来事を上げる幅（0 で無効）
-RECENCY_HALF_LIFE_DAYS = 30.0
 TRANSLATE_BUDGET_S = 0.8         # 訳がこの時間内に返らなければ使わない（数百 ms）
 TRANSLATE_CACHE_MAX = 2000
 SHARE_CAP = 0.5                  # 1 ページの中で 1 種類が占める上限（複数の種類に結果があるとき）
@@ -67,10 +57,6 @@ _NOESIS_DOC_TYPE = {"patents_public": "patent", "patents": "patent", "standards_
 
 
 class SearchError(Exception):
-    pass
-
-
-class _SkipSemantic(Exception):
     pass
 
 
@@ -504,7 +490,7 @@ def _passes(c: Cand, p: Params) -> bool:
     return True
 
 
-LIST_WEIGHTS = {"idx": 2.0, "idx_en": 1.5, "noesis": 1.5, "title": 1.0, "exact": 1.0, "terms": 1.5}      # 欄の索引・Noesis は精密な順位なので重く（評価で決めた）
+LIST_WEIGHTS = {"idx": 2.0, "idx_en": 1.5, "noesis": 1.5, "title": 1.0, "exact": 1.0, "terms": 1.5, "terms_en": 0.7}      # 欄の索引・Noesis は精密な順位なので重く（評価で決めた）
 
 
 def _title_signal(cands: dict[str, Cand], q: str) -> None:
@@ -545,40 +531,6 @@ def _bias(c: Cand, q: str, explicit_general: bool) -> float:
     if _is_chat(c) and not explicit_general and not _CHAT_HINT.search(q):
         f *= CHAT_PENALTY
     return f
-
-
-_SENTENCE_MIN_CHARS = 15
-
-
-def classify_query(q: str, has_exact: bool = False) -> str:
-    """問いの種類。id（番号・型番の完全一致がある）／short（短い語）／sentence（文の問い。語が多い・長い）。意味の検索の比と待ちを変える（Meilisearch の semanticRatio と同じ発想）。"""
-    if has_exact:
-        return "id"
-    nq = unicodedata.normalize("NFKC", q or "").strip()
-    if textproc.has_explicit_syntax(nq):
-        return "short"
-    return "sentence" if len(nq) >= _SENTENCE_MIN_CHARS or len(nq.split()) >= 4 else "short"
-
-
-def lexical_strength(local: dict[str, Cand]) -> int:
-    """語・番号・題名の裏づけのある候補の数（意味だけで当たった候補は数えない）。少ないほど意味の検索が頼りになる。"""
-    return sum(1 for c in local.values() if c.exact or any(n in c.ranks for n in ("idx", "idx_en", "fts", "fts_en", "terms", "terms_en", "title")))
-
-
-def list_weights(kind: str) -> dict[str, float]:
-    return {**LIST_WEIGHTS, "vector": KIND_VECTOR_WEIGHT.get(kind, 1.0), "terms_en": NEWS_EN_WEIGHT}
-
-
-def _recency(c: Cand, q: str, now: float) -> float:
-    """時事の問い（ニュースらしい語がある）で新しい記事を上げる。半減期 RECENCY_HALF_LIFE_DAYS。日付が無ければ 1。"""
-    if RECENCY_BOOST <= 0 or not _CUES["news"].search(q) or c.type not in ("news", "thing", "event"):
-        return 1.0
-    day = _row_date(c)
-    try:
-        age = max(0.0, (now - time.mktime(time.strptime(day, "%Y-%m-%d"))) / 86400.0)
-    except ValueError:
-        return 1.0
-    return 1.0 + RECENCY_BOOST * 0.5 ** (age / RECENCY_HALF_LIFE_DAYS)
 
 
 def _rrf(cands: dict[str, Cand], weights: dict[str, float] | None = None) -> None:
@@ -679,7 +631,8 @@ def local_candidates(p: Params, q_en: str, vector, model: str, phase: str = "all
                 c = _add(cands, ref, typ, "exact", 1, rows.get(ref))
                 c.exact = True
     if phase in ("all", "text", "en") and "news" in want and (not scope or "news" in scope) and not p.fields:
-        for name, query in (("terms", p.q if phase != "en" else ""), ("terms_en", q_en if p.translate and NEWS_EN_WEIGHT > 0 and phase != "text" else "")):
+        # 訳した英語の語でもニュースの索引（前もって作る trigram の索引）を引く。日本語の問い→英語の記事の橋（評価 2026-12-03: ニュース R@10 0.78→0.86・日→英 0.54→0.69）
+        for name, query in (("terms", p.q if phase != "en" else ""), ("terms_en", q_en if p.translate and phase != "text" else "")):
             if not query:
                 continue
             for rank, m in enumerate(news_term_search(query, p.user_id), 1):
@@ -912,28 +865,6 @@ def _rerank_text(c: Cand) -> str:
     return f"{head}\n{body}"[:700]
 
 
-def _rerank_head(ordered: list[Cand]) -> list[Cand]:
-    """並べ直しの対象（RERANK_POOL 件）。合算の上位に、種類ごとに最低 RERANK_PER_TYPE 件ずつを足す（意味だけで当たった別の種類の本命が、
-    語の当たる種類に押されて並べ直しにかからないのを防ぐ。reranker は種類をまたいで同じ物差しで測れる）。"""
-    if RERANK_PER_TYPE <= 0:
-        return ordered[:RERANK_POOL]
-    pick: list[Cand] = []
-    seen_ref: set[str] = set()
-    per: dict[str, int] = {}
-    for c in ordered:                      # 各種類の上位 RERANK_PER_TYPE 件
-        if per.get(c.type, 0) < RERANK_PER_TYPE:
-            per[c.type] = per.get(c.type, 0) + 1
-            pick.append(c)
-            seen_ref.add(c.ref)
-    for c in ordered:                      # 残りは合算の順で RERANK_POOL まで
-        if len(pick) >= RERANK_POOL:
-            break
-        if c.ref not in seen_ref:
-            pick.append(c)
-            seen_ref.add(c.ref)
-    return pick
-
-
 async def _rerank(q: str, pool: list[Cand]) -> bool:
     from app.workflows import research_tools as rt
 
@@ -1047,7 +978,6 @@ async def _search(p: Params, *, vector_fn=None, noesis_fn=None, rerank_fn=None) 
 
     embed_task = asyncio.ensure_future(embed()) if want_local else None
     q_en, tstate = ("", "off")
-    kind = classify_query(q)
     degraded = False
     local: dict[str, Cand] = {}
     info: dict = {}
@@ -1072,26 +1002,16 @@ async def _search(p: Params, *, vector_fn=None, noesis_fn=None, rerank_fn=None) 
                         got.ranks.setdefault(n, r)
         timing["text"] = round((time.monotonic() - t1) * 1000, 1)
         t_v = time.monotonic()
-        kind = classify_query(q, any(c.exact for c in local.values()))
-        wait_s = KIND_EMBED_WAIT.get(kind)
-        if EMBED_WAIT_WEAK_S is not None and kind != "id" and lexical_strength(local) < LEXICAL_STRONG_MIN:
-            wait_s = max(wait_s or 0.0, EMBED_WAIT_WEAK_S)      # 語がほとんど当たらない問い（言い換え・日→英）は意味が頼り。長めに待つ
-        left = max(0.0, (EMBED_WAIT_S if wait_s is None else wait_s) - (time.monotonic() - t0))
+        left = max(0.0, EMBED_WAIT_S - (time.monotonic() - t0))
         try:
-            if kind == "id" and SKIP_SEMANTIC_ON_ID and not embed_task.done():
-                raise _SkipSemantic
             vector, model = await asyncio.wait_for(asyncio.shield(embed_task), timeout=left if not embed_task.done() else None)
-        except _SkipSemantic:      # 番号の完全一致がある問いは意味の検索を待たない（埋め込みは裏で続けて覚える）
-            vector, model = None, ""
-            embed_task.add_done_callback(lambda t: t.exception() if not t.cancelled() else None)
         except asyncio.TimeoutError:      # 間に合わなければ語の結果だけで先に返す。埋め込みは裏で続けて覚える（同じ問いの次は意味も入る）
             vector, model, degraded = None, "", True
             embed_task.add_done_callback(lambda t: t.exception() if not t.cancelled() else None)
             notes.append("意味の検索は間に合わなかったため、語の結果を先に返しました（同じ問いをもう一度出すと意味の結果も入ります）")
         timing["embed_wait"] = round((time.monotonic() - t_v) * 1000, 1)
         if vector is None and not degraded:
-            if not (kind == "id" and SKIP_SEMANTIC_ON_ID):
-                notes.append("埋め込みが使えないため、語の一致だけで探しました")
+            notes.append("埋め込みが使えないため、語の一致だけで探しました")
         elif vector is not None:
             t_v2 = time.monotonic()
             vec_cands, _ = await asyncio.to_thread(local_candidates, p, q_en, vector, model, "vector")
@@ -1118,9 +1038,8 @@ async def _search(p: Params, *, vector_fn=None, noesis_fn=None, rerank_fn=None) 
                 if not full or not judge_visible({**full, "collection": full.get("collection")}, p.consumer, p.bound):
                     local.pop(ref)
         await asyncio.to_thread(check)
-    weights = list_weights(kind)
-    _rrf(local, weights)
-    _rrf(pre_filter, weights)
+    _rrf(local)
+    _rrf(pre_filter)
 
     # Noesis（守る資料が手元の上位・範囲にあれば問わない）
     noesis: dict[str, Cand] = {}
@@ -1154,19 +1073,18 @@ async def _search(p: Params, *, vector_fn=None, noesis_fn=None, rerank_fn=None) 
             except Exception as exc:  # noqa: BLE001 - Noesis が答えなくても手元の結果は返す
                 notes.append("Noesis が答えませんでした（" + (getattr(exc, "message", None) or type(exc).__name__)[:60] + "）。手元の結果だけです")
         timing["noesis"] = round((time.monotonic() - t2) * 1000, 1)
-        _rrf(noesis, weights)
+        _rrf(noesis)
 
     pool_all: dict[str, Cand] = {**local, **noesis}
     for c in pool_all.values():
         if c.type == "news" and "local" in c.origin and "noesis" in c.origin:
             pass
     _title_signal(pool_all, q)
-    _rrf(pool_all, weights)
+    _rrf(pool_all)
     explicit_general = bool(p.collections) or tuple(p.types) in (("general",), ("paper", "general"))
-    now_ts = time.time()
     for c in pool_all.values():
         if not c.exact:
-            c.rrf *= _bias(c, q, explicit_general) * (VECTOR_ONLY_FACTOR if set(c.ranks) == {"vector"} else 1.0) * _recency(c, q, now_ts)
+            c.rrf *= _bias(c, q, explicit_general) * (VECTOR_ONLY_FACTOR if set(c.ranks) == {"vector"} else 1.0)
     # 種類ごとに上位を取る（ニュースが件数で上を占めない）。絞り込みの後に
     by_type: dict[str, list[Cand]] = {}
     for c in pool_all.values():
@@ -1186,7 +1104,7 @@ async def _search(p: Params, *, vector_fn=None, noesis_fn=None, rerank_fn=None) 
     reranked = False
     if p.rerank and len(pool) > 1 and p.sort == "relevance":
         t3 = time.monotonic()
-        head = _rerank_head([c for c in pool if not c.exact])
+        head = [c for c in pool if not c.exact][:RERANK_POOL]
         reranked = await (rerank_fn or _rerank)(q if not q_en else q, head)
         timing["rerank"] = round((time.monotonic() - t3) * 1000, 1)
         if not reranked:

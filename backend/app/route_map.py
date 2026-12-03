@@ -209,7 +209,7 @@ ROUTES: tuple[Route, ...] = (
           "新しい検索の道は作らず既存を束ねる: 手元の store.search（FTS＋bge-m3）・番号の完全一致 documents.find_by_identifier・欄の索引 search_index（別ファイル data/knowledge/search-index.sqlite3・FTS5 trigram・揺らぎは索引と問いで同じ fold・文書の updated が変われば作り直す）・"
           "ニュースの DB の訳 summary_ja・横断 federated（Noesis へ問うかの守り・重複の除き）・reranker（rag._rerank・上位 30 件・使えなければ飛ばす）。種類ごとに引いて RRF・1 ページの 1 種類の上限で偏りを防ぐ。"
           "守る資料（案件・アイデア・未公開の特許・購入した規格・confidential）は手元の結果にだけ出す。上位か範囲に守る資料があれば Noesis へは問わない（federated.noesis_allowed）。Noesis の待ちは 0.4 秒まで（超えたら手元だけを先に返し、届いた分は覚えて次の同じ問いに足す）。"
-          "欄の索引の更新は取り込みの後段（knowledge/intake.write・ニュースの取り込み → search_index.after_write・少し待ってまとめて差分だけ）。検索のときは分野の DB の印を比べるだけ。意味の検索（埋め込み）は 0.35 秒まで待ち、間に合わなければ語の結果を先に返して埋め込みは覚える。上位の文書から書誌の関係を 1 段だけ足せる（POST /knowledge/find）。会話由来の資料（collection が chat-）は明示しない限り下げ、問いの語で種類の重みを変える。"
+          "欄の索引の更新は取り込みの後段（knowledge/intake.write・ニュースの取り込み → search_index.after_write・少し待ってまとめて差分だけ）。検索のときは分野の DB の印を比べるだけ。意味の検索（埋め込み）は 0.35 秒まで待ち、間に合わなければ語の結果を先に返して埋め込みは覚える。上位の文書から書誌の関係を 1 段だけ足せる（POST /knowledge/find）。訳した英語の語は欄の索引・手元の FTS・ニュースの索引（terms_en・重み 0.7）にも引く（日→英の橋・2026-12-03 評価）。会話由来の資料（collection が chat-）は明示しない限り下げ、問いの語で種類の重みを変える。"
           "consumer=cloud（MCP）は documents.allowed_for で守る資料・機密を外す。監査 knowledge.search は語でなく長さだけ。結果は短く覚える（60 秒・DB が変われば無効）"),
     Route("llm-search-translate", "knowledge", "runtime_provider", "gateway", "検索の問いの英訳（日本語の問いで英語の資料に当てる。手元の LLM だけ・結果を覚える・0.8 秒以内に返らなければ使わない）",
           ("confidential", "local_only"), _o("knowledge/unified_search.py", "models_mgmt/runtime_provider.py"), "llm",

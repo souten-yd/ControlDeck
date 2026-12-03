@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 373 ファイル、4086 テスト（目的の未記入 7 ファイル）
+- backend: 373 ファイル、4088 テスト（目的の未記入 7 ファイル）
 - E2E: 178 spec、441 テスト
 
 ## backend（backend/tests）
@@ -5601,6 +5601,8 @@
 - `test_conversation_notes_are_demoted_and_news_cues_help`
 - `test_index_is_updated_after_intake_write_not_at_search_time`
 - `test_slow_embedding_returns_words_first_then_remembers`
+- `test_clean_translation_keeps_english_around_japanese_names` — 訳に日本語の固有名詞が混ざっても英語の語だけ使う（2026-12-03 評価: 捨てると英語の資料への橋が無くなる）。日本語だけなら使わない。
+- `test_translated_terms_also_search_news` — 日本語の問いの英訳でニュースの索引も引く（日→英の橋）。訳が使えなければ引かない。
 
 ### backend/tests/test_validation.py
 
@@ -7294,7 +7296,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 551・試験 4527・目的の未記入 2（ラベル無しの従来の説明 169・対象を書いていない 389）
+- 試験ファイル 551・試験 4529・目的の未記入 2（ラベル無しの従来の説明 169・対象を書いていない 389）
 - 対象が消えた試験（統廃合の候補）: 8 件
 
   - `backend/tests/test_commander_teams.py`: `api:GET /commander/teams`（api の一覧に無い（消えた・改名した））
