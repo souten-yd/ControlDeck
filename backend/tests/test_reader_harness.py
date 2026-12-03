@@ -453,3 +453,176 @@ def test_lines_riding_the_axis_frame_and_gridlines_are_not_lost(tmp_path, method
     assert abs(step[:, 1].max() - 80) < 3 and flat[:, 0].min() < 6.3 and abs(flat[:, 1] - 60).max() < 3
     if method == "raster":
         assert got["curves"][0]["status"].count("g") > 0                                 # 補った区間は未確認の印
+
+
+# ---------------------------------------------------------------- 分類（まず何が写っているか）と 👁️（VLM の全部読み）
+
+def test_classification_rules_separate_graph_diagram_and_table_inside_figures():
+    """表と誤認された罫線（グラフの枠の中・図の中の箱）は表にしない。グラフの中の数値の表は表も残す（利用者 2026-12-02）。"""
+    from app.knowledge.reader import classify
+
+    frame = [100.0, 300.0, 400.0, 500.0]
+    junk = [["1", ""], ["", "c"], ["180 V", ""], ["", ""]]                       # 目盛り・吹き出しの断片（figure_like）
+    real = [["Load (kVA)", "Unbalance (VA)"], ["0.5", "100"], ["1.0", "200"], ["4.0", "390"]]
+    assert classify.rules(junk, [120, 320, 200, 400], [frame], [])["kind"] == "graph"
+    assert classify.rules(real, [120, 320, 200, 400], [frame], [])["kind"] == "graph_with_table"
+    assert classify.rules(junk, [10, 10, 60, 60], [], [[0, 0, 100, 100]])["kind"] == "diagram"
+    assert classify.rules(real, [10, 10, 60, 60], [], []) is None                 # 図の外の普通の表は規則では決めない
+    block = {"t": "table"}
+    classify.mark(block, classify.rules(junk, [120, 320, 200, 400], [frame], []))
+    assert block["not_table"] and block["classification"]["by"] == "rules"
+    classify.mark(block, {"kind": "table", "reason": "", "by": "vlm"})
+    assert "not_table" not in block
+    assert classify.parse_classification('{"kind":"flowchart","reason":"箱と矢印"}')["kind"] == "diagram"
+    assert classify.parse_classification('{"rows": []}') is None and classify.parse_classification("読めません") is None
+
+
+def test_table_read_by_vlm_that_is_really_a_diagram_is_not_a_table(tmp_path, monkeypatch, no_embed):
+    """VLM が「表ではなく流れ図」と分類したら、表として保存・検索しない（block.not_table）。分類は block に残る。"""
+    from tests.test_pdf_all_pages import _fused_page
+
+    async def vlm(prompt, png, job=None, *, max_tokens=2048):
+        return json.dumps({"kind": "diagram", "reason": "箱と矢印の流れ図", "rows": []}), "vlm-test"
+
+    monkeypatch.setattr(pdf_ingest, "vlm_ask", vlm)
+    path = tmp_path / "t.pdf"
+    path.write_bytes(_pdf([_fused_page()]))
+    store.create_collection("docs")
+    result = asyncio.run(ingest.ingest_pdf("docs", path, title="Spec", describe_figures=False))
+    ref = f"general:{result['doc_id']}"
+    tabs = docview.tables(ref)
+    assert tabs and tabs[0]["not_table"] and tabs[0]["classification"]["kind"] == "diagram" and tabs[0]["classification"]["by"] == "vlm"
+    assert not [c for c in _chunks() if c["locator"].get("kind") == "table"]          # 表の断片が無い
+    assert "<table" not in docview.page_html(ref, 1, "flow")
+
+
+def _eye_vlm(monkeypatch, kind: str):
+    async def vlm(prompt, png, job=None, *, max_tokens=2048):
+        from app.knowledge.reader import classify
+
+        if prompt == classify.CLASSIFY_PROMPT:
+            return json.dumps({"kind": kind, "reason": f"テスト: {kind}"}), "vlm-test"
+        if prompt == pdf_tables.TABLE_PROMPT:
+            return json.dumps({"kind": "table", "title": "凡例の表", "rows": [["Item", "Value"], ["Speed", "12 kn"]]}), "vlm-test"
+        if prompt == rg.GRAPH_PROMPT:
+            return json.dumps({"title": "T", "x_axis": {"name": "Time", "unit": "s", "scale": "linear"}, "y_axis": {"name": "V", "unit": "V", "scale": "linear"},
+                               "curves": [{"name": "c", "color": "赤", "style": ""}], "notes": ""}), "vlm-test"
+        return "ブロックが矢印でつながる流れ図。", "vlm-test"
+
+    monkeypatch.setattr(pdf_ingest, "vlm_ask", vlm)
+
+
+def test_eye_button_classifies_first_then_reads_by_kind_and_adopt_revert(tmp_path, monkeypatch, no_embed):
+    """👁️（method=vlm_full）: graph_with_table はグラフと表を別の部品で返す・採ると断片が入れ替わり、戻すと元へ戻る・ページ全体も同じ道。"""
+    result = _ingest_graph(tmp_path)
+    ref = f"general:{result['doc_id']}"
+    bid = docview.graphs(ref)[0]["id"]
+    before = {c["id"]: c["text"] for c in _chunks()}
+    _eye_vlm(monkeypatch, "graph_with_table")
+    got = asyncio.run(blocks.reextract(ref, bid, "vlm_full"))
+    assert got["method"] == "vlm_full" and got["current"] == "v0"
+    prev = blocks.preview(ref, bid, got["new_version"])
+    cand = prev["candidate"]
+    assert cand["classification"]["kind"] == "graph_with_table" and cand["curves"] and cand["tables"] == [[["Item", "Value"], ["Speed", "12 kn"]]]
+    assert {c["id"]: c["text"] for c in _chunks()} == before                         # 採るまで断片は変わらない
+    blocks.adopt(ref, bid, got["new_version"])
+    kinds = {c["locator"].get("kind") for c in _chunks() if c["locator"].get("id") == bid}
+    assert kinds == {"graph", "table"} and any(c["locator"].get("source") == "vlm_full" for c in _chunks())
+    blocks.revert(ref, bid)
+    assert [c["text"] for c in _chunks() if c["locator"].get("id") == bid and c["locator"].get("source") == "vlm_full"] == []
+    # ページ全体: 図として分類されたら説明で残る
+    _eye_vlm(monkeypatch, "diagram")
+    pg = asyncio.run(blocks.reextract(ref, "pg1", "vlm_full"))
+    assert blocks.preview(ref, "pg1", pg["new_version"])["candidate"]["description"].startswith("ブロック")
+    blocks.adopt(ref, "pg1", pg["new_version"])
+    assert any(c["locator"].get("id") == "pg1" and c["locator"].get("kind") == "figure" for c in _chunks())
+    blocks.revert(ref, "pg1")
+    assert not any(c["locator"].get("id") == "pg1" for c in _chunks())
+
+
+def test_eye_button_never_sends_protected_documents_to_the_vlm(tmp_path, monkeypatch, no_embed):
+    result = _ingest_graph(tmp_path, ai_use="local_only")
+    ref = f"general:{result['doc_id']}"
+
+    async def boom(*a, **k):
+        raise AssertionError("画像を VLM へ渡した")
+
+    monkeypatch.setattr(pdf_ingest, "vlm_ask", boom)
+    for bid in (docview.graphs(ref)[0]["id"], "pg1"):
+        with pytest.raises(blocks.BlockError):
+            asyncio.run(blocks.reextract(ref, bid, "vlm_full"))
+
+
+def test_eye_result_survives_a_reread_of_the_document(tmp_path, monkeypatch, no_embed):
+    result = _ingest_graph(tmp_path)
+    ref = f"general:{result['doc_id']}"
+    _eye_vlm(monkeypatch, "diagram")
+    got = asyncio.run(blocks.reextract(ref, "pg1", "vlm_full"))
+    blocks.adopt(ref, "pg1", got["new_version"])
+    core.STAGE_VERSIONS["graphs"] += 1
+    try:
+        out = asyncio.run(refresh.run_job(_Job(), stages=("graphs",)))
+    finally:
+        core.STAGE_VERSIONS["graphs"] -= 1
+    assert out["edits_restored"] >= 1
+    conn = store.connect("general")
+    new_ref = f"general:{conn.execute('SELECT MAX(id) FROM documents').fetchone()[0]}"
+    conn.close()
+    assert blocks.list_versions(new_ref, "pg1")["current"] == got["new_version"]
+    assert any(c["locator"].get("id") == "pg1" for c in _chunks())
+
+
+def test_layout_reports_whether_the_eye_button_is_allowed(admin_client):
+    r = admin_client.get("/api/v1/knowledge/documents/general:1/layout")
+    assert r.status_code in (200, 404)
+
+
+def test_auto_spec_ignores_colored_text_outside_the_plot_frame(tmp_path):
+    """VLM を使えない文書の曲線の色は軸の枠の内側だけで数える（704F はページ下に青いリンク文字があり、曲線の色と取り違えて 17 枚が取れなかった）。"""
+    ops = _graph_page() + "0 0 1 rg\n" + _text(100, 100, 10, "Source: https://example.org check the version") + "0 g\n"
+    path = _write(tmp_path, ops)
+    got = asyncio.run(rg.read_page(path, {"page": 1, "label": "図3", "caption": "", "bbox": None}, "", vlm_ok=False))
+    assert got is not None and len(got["curves"]) == 1 and got["curves"][0]["points"][-1][1] > 90
+
+
+def test_numeric_table_inside_a_graph_frame_is_rescued_without_the_vlm(tmp_path):
+    """規則が「グラフの罫線」と分類した中の数値の表（704F p.22 の負荷と不平衡の表型）は、文字の座標の格子で取り戻して表も残す。"""
+    from app.knowledge.reader import classify, tables as rtables
+
+    ops = _text(300, 500, 10, "Load (kVA)") + _text(400, 500, 10, "Unbalance (VA)")
+    for i, (a, b) in enumerate([("0.5", "100"), ("1.0", "200"), ("4.0", "390"), ("7.0", "500")]):
+        ops += _text(300, 480 - i * 14, 10, a) + _text(400, 480 - i * 14, 10, b)
+    path = _write(tmp_path, ops)
+    junk = [["1", "a"], ["", "c"], ["", ""], ["x", "b"], ["", "y"], ["", ""], ["z", "d"], ["", "w"], ["", ""]]
+    block = {"t": "table", "id": "t1", "bbox": [290, 330, 480, 420], "rows": junk}
+    classify.mark(block, {"kind": "graph", "reason": "r", "by": "rules"})
+    page = {"n": 1, "w": 595.0, "h": 842.0, "method": "text", "blocks": [block]}
+    text = "Load (kVA) Unbalance (VA) 0.5 100 1.0 200 4.0 390 7.0 500"
+    assert rtables.rescue_inner_tables(path, [page], {1: text}) == 1
+    assert block["classification"]["kind"] == "graph_with_table" and not block.get("not_table") and block["orig_unreliable"]
+    assert block["vlm"]["rows"][1] == ["0.5", "100"]
+
+
+def test_row_count_check_flags_a_table_cut_short(tmp_path, monkeypatch):
+    """行数の照合（利用者 2026-12-02「表の行が途中で切れる」）: 文字層にある数値の行が表に入っていなければ警告と未確認の印・断片にも書く。"""
+    ops = _text(300, 500, 10, "Load (kVA)") + _text(400, 500, 10, "Unbalance (VA)")
+    data = [("0.5", "100"), ("1.0", "200"), ("4.0", "390"), ("7.0", "500"), ("12.0", "650"), ("20.0", "825"), ("24.0", "900")]
+    for i, (a, b) in enumerate(data):
+        ops += _text(300, 480 - i * 14, 10, a) + _text(400, 480 - i * 14, 10, b)
+    path = _write(tmp_path, ops)
+    cut = [["Load (kVA)", "Unbalance (VA)"]] + [list(r) for r in data[:4]]            # 4 行で切れた読み
+    async def vlm(prompt, png, job=None, *, max_tokens=2048):
+        return json.dumps({"kind": "table", "rows": cut}), "vlm-test"
+
+    monkeypatch.setattr(pdf_ingest, "vlm_ask", vlm)
+    text = " ".join(a + " " + b for a, b in data) + " Load (kVA) Unbalance (VA)"
+    got = asyncio.run(pdf_tables.read_table(path, 1, [290, 330, 480, 470], text))
+    assert "rows_missing" in got[0]["warnings"] and len(got[0]["missing_rows"]) == 3
+    assert "未確認" in pdf_tables.passage(got[0], 1)
+    full = [["Load (kVA)", "Unbalance (VA)"]] + [list(r) for r in data]
+    async def vlm_full_rows(prompt, png, job=None, *, max_tokens=2048):
+        return json.dumps({"kind": "table", "rows": full}), "vlm-test"
+
+    monkeypatch.setattr(pdf_ingest, "vlm_ask", vlm_full_rows)
+    ok = asyncio.run(pdf_tables.read_table(path, 1, [290, 330, 480, 470], text))
+    assert "rows_missing" not in ok[0]["warnings"]

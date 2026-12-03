@@ -140,6 +140,9 @@ def tables(ref: str) -> list[dict]:
                     item["alt"] = {"rows": b["vlm"]["rows"], "source": b["vlm"].get("source", "vlm"), "unconfirmed": len(b["vlm"].get("unconfirmed") or [])}
                 if b.get("methods"):
                     item["methods"] = b["methods"]
+                if b.get("classification"):
+                    item["classification"] = b["classification"]
+                item["not_table"] = bool(b.get("not_table"))
                 out.append(item)
     return out
 
