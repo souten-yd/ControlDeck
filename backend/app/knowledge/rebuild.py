@@ -137,7 +137,7 @@ async def _reembed(ref: str) -> int:
     return len(rows)
 
 
-async def _reingest(ref: str, describe_figures: bool, force: bool = False) -> str:
+async def _reingest(ref: str, describe_figures: bool, force: bool = False, quality: str | None = None) -> str:
     from app.knowledge import ingest
 
     doc = await asyncio.to_thread(documents.get_document, ref)
@@ -151,7 +151,7 @@ async def _reingest(ref: str, describe_figures: bool, force: bool = False) -> st
     result = await ingest.ingest_pdf(doc["collection"], path, title="", ext_id=doc["ext_id"],
                                      sensitivity=doc["sensitivity"], ai_use=doc["ai_use"], describe_figures=describe_figures,
                                      kind="rebuild", allow_public=True,
-                                     force=force, **extra)
+                                     force=force, quality=quality, **extra)
     new_ref = f"{documents.parse_ref(ref)[0]}:{result['doc_id']}"
     if new_ref != ref:
         await asyncio.to_thread(_repoint, ref, new_ref)
@@ -176,9 +176,9 @@ class RebuildIncomplete(RuntimeError):
     """作り直しの一部が失敗した。画面の Job を「失敗」にして気づけるようにする（結果の中に埋もれさせない）。"""
 
 
-async def apply_job(job, *, describe_figures: bool = True) -> dict:
+async def apply_job(job, *, describe_figures: bool = True, quality: str | None = None) -> dict:
     """画面の「作り直す」から。失敗があれば件数・最初の理由・できた分を書いて Job を失敗にする。"""
-    out = await apply(describe_figures=describe_figures, job=job)
+    out = await apply(describe_figures=describe_figures, job=job, quality=quality)
     if out["errors"]:
         first = out["errors"][0]
         raise RebuildIncomplete(
@@ -188,7 +188,7 @@ async def apply_job(job, *, describe_figures: bool = True) -> dict:
     return out
 
 
-async def apply(*, describe_figures: bool = True, job=None, changed_only: bool = False) -> dict:
+async def apply(*, describe_figures: bool = True, job=None, changed_only: bool = False, quality: str | None = None) -> dict:
     todo = await asyncio.to_thread(plan_changed if changed_only else plan)
     out = {"retagged": await asyncio.to_thread(_retag, todo.get("retag_ai_answers", [])), "reembedded": 0, "reingested": [],
            "errors": []}
@@ -202,7 +202,7 @@ async def apply(*, describe_figures: bool = True, job=None, changed_only: bool =
         if job is not None:
             job.set_progress(f"PDF を作り直しています（{done + 1}/{total}）", done, total)
         try:
-            out["reingested"].append(await _reingest(ref, describe_figures, force=changed_only))
+            out["reingested"].append(await _reingest(ref, describe_figures, force=changed_only, quality=quality))
         except Exception as exc:  # noqa: BLE001 - 1 件の失敗で全体を止めない（結果に残す）
             out["errors"].append({"ref": ref, "error": str(exc)[:200]})
         done += 1

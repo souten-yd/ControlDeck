@@ -3,8 +3,8 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 380 ファイル、4208 テスト（目的の未記入 7 ファイル）
-- E2E: 182 spec、459 テスト
+- backend: 381 ファイル、4223 テスト（目的の未記入 7 ファイル）
+- E2E: 183 spec、460 テスト
 
 ## backend（backend/tests）
 
@@ -2354,6 +2354,26 @@
 - `test_tls_pin_match_mismatch_and_unpinned_self_signed`
 - `test_unpinned_self_signed_https_is_not_hand`
 - `test_ca_verified_https_is_hand`
+
+### backend/tests/test_ingest_quality_tiers.py
+
+目的: 取り込み品質の段（fast・standard・high・max）と手元の VLM の範囲と、抽出を断念した図表の画像保存（2026-12-04 利用者）。 目的と根拠: - 利用者「取り込み品質を選択できるように」（調査 ~/ControlDeck-評価/2026-12-04-図表の取り込み方式の調査.md §7）: 段で変わるのは VLM の範囲・回数・検証の厳しさだけ。 模擬の VLM で問い合わせを数え、速い 0 回 < 標準（崩れだけ）< 高品質（全件）< 最高（ページ全体も）になること、高品質で機械と VLM の食い違いが 捨てられず両案の版で残ること、グラフの意味づけが 3 回出て多数決されることを確かめる。 - 利用者「local_only の文書の図表は手元の VLM なら読ませてよい。購入した規格（prohibited）は渡さない。クラウド・外部へは渡さない」: local_only は VLM へ渡り、prohibited は全段で渡らず、行き先が手元のモデルでなければ vlm_ask が断る（外部へ落ちる道が無い）ことを確かめる。 - 利用者「グラフ、表の抽出を断念した場合は画像で保存する事」: 断念した枠だけが画像で残り（印と理由つき・検索の断片は「画像のみ」）、 抽出できたものは画像を作らず、段を上げて読み直して成功したら画像は版として残り表示と断片は抽出結果へ切り替わる。
+
+- `test_tier_definitions_and_default_setting`
+- `test_vlm_calls_grow_with_the_tier_and_stay_in_scope` — 目的: 品質の段ごとに VLM への問い合わせの範囲と回数が変わる（速い 0・標準は崩れた表だけ・高品質は表の全件・最高はページ全体も）。
+- `test_high_keeps_both_readings_when_machine_and_vlm_disagree`
+- `test_high_confirms_agreement_without_duplicating_the_table`
+- `test_graph_meaning_is_voted_three_times_in_high_and_once_in_standard`
+- `test_max_reports_text_layer_gap_and_picks_up_dropped_items`
+- `test_local_only_documents_reach_the_vlm_and_prohibited_never_do` — 目的: local_only の文書は手元の VLM へ渡り、購入した規格（prohibited）はどの段でも渡らない。
+- `test_vlm_ask_refuses_a_non_local_destination_and_marks_requests_local_only` — 目的: 手元でない宛先へは VLM を呼ばず、要求に local_only を付ける（外部・クラウド・RunPod へ落ちる道が無い）。
+- `test_the_only_door_to_the_vision_model_is_vlm_ask` — knowledge/ の中で vision.analyze を解決して画像を送る場所は pdf_ingest.vlm_ask だけ（行き先の保証が 1 か所に集まっている）。
+- `test_given_up_table_is_kept_as_an_image_with_reason_and_image_only_passage` — 目的: 断念した表は枠の画像で残り、印と理由が付き、検索の断片は「画像のみ」になる。
+- `test_successful_extraction_makes_no_image`
+- `test_prohibited_document_gives_up_without_the_vlm_but_keeps_the_image` — 購入した規格でも本文を保存してよい文書なら画像は残す。VLM には渡さない。
+- `test_given_up_graph_is_kept_as_an_image`
+- `test_raising_the_tier_rereads_and_the_image_stays_as_a_version`
+- `test_quality_api_lists_tiers_and_saves_the_default`
 
 ### backend/tests/test_ingest_stage1.py
 
@@ -6697,6 +6717,12 @@
 - Knowledge: 知識の抽出が始められないときは理由を出す（${width}px）
 - Knowledge: 見るだけの利用者に抽出もレビューのボタンが無い（1280px）
 
+### frontend/e2e/knowledge-ingest-quality.spec.ts
+
+目的: 取り込み品質の段（速い・標準・高品質・最高）の選択: PDF の追加（取り込み）・作り直し・設定の既定。 目的（利用者 2026-12-04「取り込み品質を選択できるようにして」）: - PDF のファイルを選んだときだけ、取り込みの画面に品質の段が説明と時間の目安つきで出ること（テキスト・URL では出さない）。 - 作り直しの画面にも出て、選ぶと選んだ段で読み直す計画（件数）を取り直すこと。 - コレクションの設定に既定を保存でき、取り込みの選択に反映されること。 - 1280 と 320 で横に崩れないこと（撮影: test-results/ingest-quality-*.png）。 根拠: 調査 ~/ControlDeck-評価/2026-12-04-図表の取り込み方式の調査.md §7。 */
+
+- Knowledge: 取り込み品質の段を選べる（${width}px）
+
 ### frontend/e2e/knowledge-library.spec.ts
 
 目的: Knowledge › 資料（旧「資料の管理」）: 分類ごとの文書の一覧・絞り込み・文書の詳細（要約・書誌のカード・見比べ・図と表）。 目的: 最初に特許の一覧が出て、大分類（A〜H）・出願人・絞り込みの言葉で絞れること。規格は発行元で絞れること。絞り込みの欄は 一覧を絞るだけで（候補の先出しは無い。言葉で探す窓は「探す」だけ。2026-12-02 の整理）、言葉を持って「探す」へ移れること。 同じ公報の文書（公開のページと手元の PDF）は 1 行にまとまり、詳細で両方の出どころが見えること。詳細は要約と「課題・解決手段・効果・ 独立請求項・書誌」（規格は適用範囲・版・状態）をカードで見せ、データの無い項目は出さず、元の PDF のページと軽量な原本を 並べて（320px は上下）拡大でき、図と表の一覧が出ること。座標・出どころなどの細かい情報はエキスパートのときだけ出ること。 PC 幅と 320px・ライトとダークで横にはみ出さないこと。データが無いときの見せ方が崩れないこと。 評価: 一覧と詳細の応答を meta の約束の形（2026-12-02）で差し替えて画面を確かめる（差し替えは API と同じ絞り込みをする）。 最後に、差し替えなしで検証用インスタンスの見本データ（架空の公報）が本物の API から一覧に出ることを確かめる。 評価用: LIBRARY_PHOTO_DIR（と LIBRARY_SEED に取り込みの script）を渡したとき、本物の API で画面を撮る。 対象: feature:knowledge, api:GET /api/v1/knowledge/documents, file:frontend/src/features/knowledge/library/Library.tsx 根拠: 2026-12-02 利用者「Knowledge の資料の管理を大改修して、分類ごとにデータ閲覧ができるようにして。初めには、特許公報の 取得データ加工後の一覧を出して。検索をかけると絞れるように。特許でも大分類を選択できるように。既存文書の検索をやりやすく」 「左が元の PDF・右が軽くして組み直したものを観覧できないか」「両者（特許・規格）とも要約をつけてほしい」。 */
@@ -7489,7 +7515,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 562・試験 4667・目的の未記入 2（ラベル無しの従来の説明 172・対象を書いていない 393）
+- 試験ファイル 564・試験 4683・目的の未記入 2（ラベル無しの従来の説明 173・対象を書いていない 394）
 - 対象が消えた試験（統廃合の候補）: 10 件
 
   - `backend/tests/test_commander_teams.py`: `api:GET /commander/teams`（api の一覧に無い（消えた・改名した））
@@ -7519,7 +7545,7 @@
 | `files` | 2 | 5 |
 | `github` | 0 | 1 |
 | `hardware-tuning` | 1 | 6 |
-| `knowledge` | 10 | 49 |
+| `knowledge` | 10 | 51 |
 | `llm-gateway` | 3 | 6 |
 | `logs` | 2 | 0 |
 | `memory` | 0 | 0 |

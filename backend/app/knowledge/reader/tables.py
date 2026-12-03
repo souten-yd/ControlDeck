@@ -119,7 +119,7 @@ def subject_of(block: dict | None, entry: dict) -> str:
 
 
 async def select(pdf_path: Path, page: int, bbox: list[float] | None, block: dict, entry: dict, text: str, *, vlm_ok: bool, job=None,
-                 read_vlm, only: str | None = None, flagged: tuple[str, ...] = ()) -> dict:
+                 read_vlm, only: str | None = None, flagged: tuple[str, ...] = (), compare: bool = False) -> dict:
     """1 つの表の方法を選ぶ。戻りは core.choose の結果。read_vlm は VLM の読み（pdf_tables.read_table の呼び出し）を返す非同期関数。"""
     cache: dict = {}
 
@@ -130,7 +130,7 @@ async def select(pdf_path: Path, page: int, bbox: list[float] | None, block: dic
 
     ctx = {"orig_rows": block.get("rows") if block else None, "cell_lines": (block or {}).get("cell_lines", 0), "bbox": bbox, "text": text, "scanned": entry.get("method") == "ocr",
            "words": words, "read_vlm": read_vlm}
-    return await core.choose("table", subject_of(block, entry), ctx, flagged=flagged, only=only, vlm_ok=vlm_ok)
+    return await core.choose("table", subject_of(block, entry), ctx, flagged=flagged, only=only, vlm_ok=vlm_ok, compare=compare)
 
 
 def rescue_inner_tables(pdf_path: Path, pages: list[dict], texts: dict[int, str]) -> int:

@@ -18,6 +18,7 @@ import json
 import logging
 import math
 import re
+from collections import Counter
 from pathlib import Path
 
 import numpy as np
@@ -83,6 +84,40 @@ def parse_spec(answer: str | None) -> dict | None:
         return {"name": str(a.get("name") or ""), "unit": str(a.get("unit") or ""), "scale": "log" if str(a.get("scale", "")).lower().startswith("log") else "linear"}
     return {"title": str(obj.get("title") or ""), "x_axis": axis(obj.get("x_axis")), "y_axis": axis(obj.get("y_axis")), "curves": curves,
             "notes": str(obj.get("notes") or "")}
+
+
+def _spec_key(spec: dict) -> tuple:
+    def n(x):
+        return re.sub(r"\s+", "", str(x or "")).lower()
+
+    def axis(a):
+        return (n(a.get("name")), n(a.get("unit")), a.get("scale"))
+    return (axis(spec["x_axis"]), axis(spec["y_axis"]), tuple(sorted(n(c["name"]) for c in spec["curves"])))
+
+
+def vote_specs(specs: list[dict | None]) -> tuple[dict | None, dict | None]:
+    """VLM の意味づけ（軸の名前・単位・線形か対数か・曲線の名前）を複数回出させた結果の多数決（高品質以上。点は VLM に出させない）。
+    項目（x 軸・y 軸・曲線の名前の集合）ごとに最頻の値を採り、(採った仕様, 投票の記録) を返す。
+    記録 {"n": 有効な回数, "agree": 全項目が採った仕様と同じだった回数, "split": 項目ごとに過半数が無かったもの, "consensus": 全項目に過半数がある}。"""
+    got = [sp for sp in specs if sp]
+    if not got:
+        return None, None
+    keys = [_spec_key(sp) for sp in got]
+    pick: list = []
+    split: list[str] = []
+    for i, field in enumerate(("x_axis", "y_axis", "curves")):
+        top, cnt = max(Counter(k[i] for k in keys).items(), key=lambda kv: (kv[1], -keys.index(next(k for k in keys if k[i] == kv[0]))))
+        pick.append(top)
+        if len(got) >= 2 and cnt * 2 <= len(got):
+            split.append(field)
+    chosen = next((sp for sp, k in zip(got, keys) if all(k[i] == pick[i] for i in range(3))), None)
+    if chosen is None:
+        base = next(sp for sp, k in zip(got, keys) if k[0] == pick[0] or k[1] == pick[1] or k[2] == pick[2])
+        chosen = {**base, "x_axis": next(sp["x_axis"] for sp, k in zip(got, keys) if k[0] == pick[0]),
+                  "y_axis": next(sp["y_axis"] for sp, k in zip(got, keys) if k[1] == pick[1]),
+                  "curves": next(sp["curves"] for sp, k in zip(got, keys) if k[2] == pick[2])}
+    agree = sum(1 for k in keys if all(k[i] == pick[i] for i in range(3)))
+    return chosen, {"n": len(got), "asked": len(specs), "agree": agree, "split": split, "consensus": not split}
 
 
 def auto_spec(img: np.ndarray | None, cal: dict | None = None) -> dict:
@@ -295,7 +330,7 @@ def subject_of(cal: dict | None, scanned: bool) -> str:
 # ---------------------------------------------------------------- 1 ページ
 
 async def read_page(pdf_path: Path, item: dict, page_text: str, *, vlm_ok: bool, job=None, only: str | None = None,
-                    flagged: tuple[str, ...] = (), samples: int | None = None, spec: dict | None = None) -> dict | None:
+                    flagged: tuple[str, ...] = (), samples: int | None = None, spec: dict | None = None, votes: int = 1) -> dict | None:
     """1 つのグラフを読む。較正できなければ None（グラフではない）。戻りは block["vlm_graph"] の中身。"""
     import os
 
@@ -309,12 +344,17 @@ async def read_page(pdf_path: Path, item: dict, page_text: str, *, vlm_ok: bool,
     region = tuple(item["bbox"]) if item.get("bbox") else None
     png = None
     model = ""
+    vote_info = None
     if spec is None and vlm_ok:
         from app.knowledge import pdf_ingest
 
         png = await asyncio.to_thread(pdf_tables.render_region, pdf_path, page, item.get("bbox"))
-        answer, model = await pdf_ingest.vlm_ask(GRAPH_PROMPT, png, job, max_tokens=1500)
-        spec = parse_spec(answer)
+        specs = []
+        for _ in range(max(votes, 1)):          # 高品質以上は意味づけだけを複数回出させて多数決（値の点は VLM に出させない）
+            answer, model_i = await pdf_ingest.vlm_ask(GRAPH_PROMPT, png, job, max_tokens=1500)
+            model = model_i or model
+            specs.append(parse_spec(answer))
+        spec, vote_info = vote_specs(specs) if votes > 1 else (specs[0], None)
     cal = dg.calibrate_axes(words, log_x=_flag(spec["x_axis"]["scale"]) if spec else None, log_y=_flag(spec["y_axis"]["scale"]) if spec else None, region=region)
     if cal is None:
         return None
@@ -341,6 +381,8 @@ async def read_page(pdf_path: Path, item: dict, page_text: str, *, vlm_ok: bool,
     warnings = sorted({w for c in curves for w in c["warnings"]})
     if max(cal["x"]["residual_max"], cal["y"]["residual_max"]) > 0.02:
         warnings.append("calibration_residual_high")
+    if vote_info and not vote_info["consensus"]:
+        warnings.append("spec_vote_split")           # 軸・曲線の意味づけが回ごとに割れた（どれが正しいか決められない）
     return {"title": spec["title"] or item.get("caption", ""), "label": item.get("label", ""), "x_axis": {**spec["x_axis"], "scale": cal["x"]["scale"]},
             "y_axis": {**spec["y_axis"], "scale": cal["y"]["scale"]}, "curves": curves, "notes": spec["notes"],
             "calibration": {k: {"scale": cal[k]["scale"], "residual_max": round(cal[k]["residual_max"], 6), "n": cal[k]["n"],
@@ -348,7 +390,7 @@ async def read_page(pdf_path: Path, item: dict, page_text: str, *, vlm_ok: bool,
             "frame": {k: round(float(v), 2) for k, v in cal["frame"].items()}, "method": picked["chosen"], "methods": picked["methods"],
             "reason": picked["reason"], "score": round(picked["score"], 3), "unconfirmed": not picked["confirmed"], "warnings": warnings,
             "model": ctx.get("model") or model, "page": page, "bbox": item.get("bbox"), "samples": samples, "rules": GRAPH_RULES,
-            "flagged": list(flagged)}
+            "flagged": list(flagged), **({"vote": vote_info} if vote_info else {})}
 
 
 def _flag(scale) -> bool | None:
@@ -357,10 +399,10 @@ def _flag(scale) -> bool | None:
 
 # ---------------------------------------------------------------- 段（取り込み・読み直しから）
 
-async def refine_graphs(pdf_path: Path, layout_pages: list[dict], texts: dict[int, str], *, vlm_ok: bool, budget: int, job=None) -> dict:
+async def refine_graphs(pdf_path: Path, layout_pages: list[dict], texts: dict[int, str], *, vlm_ok: bool, budget: int, job=None, votes: int = 1) -> dict:
     """グラフを見つけて読み、layout_pages の該当ページへ block {"t": "graph", "vlm_graph": …} を足す。集計を返す。"""
     stat = {"found": 0, "graphs": 0, "pages": [], "curves": 0, "points": 0, "unconfirmed": 0, "asked": 0, "skipped": 0, "model": "",
-            "methods": {}, "seconds": 0.0, "rules": GRAPH_RULES}
+            "methods": {}, "seconds": 0.0, "rules": GRAPH_RULES, "giveups": [], "vote_split": 0}
     import time
 
     t0 = time.monotonic()
@@ -374,14 +416,19 @@ async def refine_graphs(pdf_path: Path, layout_pages: list[dict], texts: dict[in
         ask = vlm_ok and stat["asked"] < budget          # 予算を使い切ったら VLM なし（自動の仕様）で数値化は続ける
         if vlm_ok and not ask:
             stat["skipped"] += 1
-        stat["asked"] += 1 if ask else 0
+        stat["asked"] += votes if ask else 0
+        why = ""
         try:
-            got = await read_page(pdf_path, item, texts.get(item["page"], ""), vlm_ok=ask, job=job)
+            got = await read_page(pdf_path, item, texts.get(item["page"], ""), vlm_ok=ask, job=job, votes=votes)
         except Exception as exc:  # noqa: BLE001 - グラフが読めなくても取り込みは続ける
             logger.warning("グラフの読み取りに失敗（p.%s）: %s", item["page"], exc)
-            continue
+            got, why = None, "graph_failed"
         if got is None:
+            # 断念: 較正できない・数値化できない。枠の画像を残す（reader/giveup.py）。bbox が無い（見出しだけで見つけた）ときは枠が分からない
+            stat["giveups"].append({"page": item["page"], "label": item["label"], "caption": item.get("caption", ""), "bbox": item.get("bbox"),
+                                    "reason": why or "graph_uncalibrated"})
             continue
+        stat["vote_split"] += int(any(w == "spec_vote_split" for w in got["warnings"]))
         fr = got["frame"]
         entry["blocks"].append({"t": "graph", "id": f"g{item['page']}_{len([b for b in entry['blocks'] if b['t'] == 'graph']) + 1}",
                                 "item_label": item["label"], "bbox": [fr["x0"], fr["y0"], fr["x1"], fr["y1"]], "vlm_graph": got, "size": 0})

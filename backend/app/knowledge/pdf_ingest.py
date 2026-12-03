@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import contextvars
 import hashlib
 import json
 import logging
@@ -281,9 +282,23 @@ FIGURE_PROMPT = (
     "読めない・確信がないものは推測と書き、無い値を作らないこと。図表が無ければ「図表なし」とだけ書く。")
 
 
+_VLM_COUNTER: contextvars.ContextVar[dict | None] = contextvars.ContextVar("vlm_counter", default=None)
+
+
+def start_vlm_counter() -> dict:
+    """この非同期の流れの中の VLM への問い合わせ数を数える（取り込みの段ごとの回数の記録・試験用）。戻りの dict["n"] が回数。"""
+    counter = {"n": 0}
+    _VLM_COUNTER.set(counter)
+    return counter
+
+
 async def vlm_ask(prompt: str, png: bytes, job=None, *, max_tokens: int = 2048) -> tuple[str | None, str]:
     """ローカル専用の VLM（ゲートウェイの vision.analyze）に画像 1 枚と指示を渡す。(答え, モデル名)。使えなければ (None, "")。
-    呼ぶ側が AI 利用の方針（allowed か）を確かめてから呼ぶこと。ここでは文書の方針を知らない。"""
+    呼ぶ側が AI 利用の方針（allowed か local_only か）を確かめてから呼ぶこと。ここでは文書の方針を知らない。
+    **行き先の保証はここ 1 か所**（文書の画像を VLM に渡す道は全部ここを通る）: ① 宛先は require_local_target（ゲートウェイ管理・loopback・
+    Host 登録のローカルのモデル）を通らなければ断る＝外部のモデル・クラウド・ノードのモデルは選べない ② 要求に local_only=True を付け、
+    実行の直前に _complete_with_host_admission がもう一度 require_local_target を確かめ、ゲートウェイには機密の印を付けて
+    手元のノード以外（RunPod の trust=external など）へ振り分けさせない。local_only の文書（買った本・ライセンス不明の論文・機密の特許）の画像は、この保証の上で渡す。"""
     from app.addon_runtime.ai import _complete_with_host_admission
     from app.models_mgmt.ai_gateway import AITargetUnavailable, require_local_target, resolve_ai_target
     from app.models_mgmt.runtime_provider import RuntimeChatRequest
@@ -296,6 +311,9 @@ async def vlm_ask(prompt: str, png: bytes, job=None, *, max_tokens: int = 2048) 
         await asyncio.to_thread(require_local_target, target)
     except (AITargetUnavailable, OSError):
         return None, ""
+    counter = _VLM_COUNTER.get()
+    if counter is not None:
+        counter["n"] += 1
     url = "data:image/png;base64," + base64.b64encode(png).decode("ascii")
     request = RuntimeChatRequest(
         base_url=target.base_url, model=target.model, temperature=0.1, max_tokens=max_tokens, thinking=False,

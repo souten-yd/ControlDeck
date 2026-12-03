@@ -98,6 +98,10 @@ export interface StandardInput {
 }
 
 export interface TableRefinePlan { todo: number; done: number; blocked: number; not_pdf: number; rules: number }
+/** 取り込み品質の段（backend/app/knowledge/reader/tiers.py）。 */
+export interface QualityTier { name: "fast" | "standard" | "high" | "max"; label: string; summary: string; eta: string; vlm_scope: string; rank: number }
+export interface QualityTiers { default: QualityTier["name"]; tiers: QualityTier[] }
+export interface BlockGiveup { reason: string; label: string; context?: string; url: string | null }
 export interface ReaderRefreshPlan { todo: number; done: number; blocked: number; not_pdf: number; stages: string[]; versions: Record<string, number> }
 export interface RebuildPlan { retag_ai_answers: number; reembed: number; reingest_pdf: number; describe_figures?: number }
 
@@ -155,7 +159,7 @@ export interface LibraryQuery {
   status?: string; sort?: string; match?: string; page?: number; per_page?: number;
 }
 export interface DocumentFigure { id: string; page: number; kind: string; caption: string; axis_text: string; bbox: number[]; url: string | null }
-export interface DocumentTable { id: string; page: number; bbox: number[]; rows: unknown[][]; methods?: BlockSummary["methods"]; classification?: BlockClassification; not_table?: boolean }
+export interface DocumentTable { id: string; page: number; bbox: number[]; rows: unknown[][]; giveup?: BlockGiveup; compare?: { status: string; agreement: number; mismatch_count: number | null }; methods?: BlockSummary["methods"]; classification?: BlockClassification; not_table?: boolean }
 /** 図表 1 つ単位の読み直し（読み取りハーネス。backend/app/knowledge/reader/blocks.py）。 */
 export interface BlockVersion { id: string; method: string; at: number; score: number | null; reason?: string; scores?: Record<string, number | null> }
 export interface BlockSummary {
@@ -168,8 +172,8 @@ export interface BlockShape {
   rows?: unknown[][]; curves?: { name: string; markdown: string }[] | null; title?: string; method?: string; score?: number; unconfirmed?: number | boolean;
   classification?: BlockClassification; tables?: unknown[][][] | null; description?: string | null;
 }
-export interface BlockPreview extends BlockSummary { classification?: BlockClassification | null; not_table?: boolean; page: number; shown: BlockShape | null; original_rows: unknown[][] | null; candidate: BlockShape | null }
-export interface DocumentGraph { id: string; page: number; title: string; method: string; score: number; unconfirmed: boolean; warnings: string[]; curves: { name: string; points: number; markdown: string }[] }
+export interface BlockPreview extends BlockSummary { classification?: BlockClassification | null; not_table?: boolean; page: number; shown: BlockShape | null; original_rows: unknown[][] | null; candidate: BlockShape | null; giveup?: BlockGiveup | null; compare?: { status: string; agreement: number; mismatch_count: number | null } | null }
+export interface DocumentGraph { id: string; page: number; title: string; method?: string; score?: number; unconfirmed?: boolean; warnings: string[]; giveup?: BlockGiveup; curves: { name: string; points: number; markdown: string }[] }
 export interface RebuiltPage { page: number; mode: "layout" | "flow"; html: string; css: string }
 const blockBase = (ref: string, id: string) => `/knowledge/documents/${encodeURIComponent(ref)}/blocks/${encodeURIComponent(id)}`;
 export const knowledgeApi = {
@@ -225,16 +229,18 @@ export const knowledgeApi = {
   blockFlag: (ref: string, id: string, method: string) => api<BlockSummary>(`${blockBase(ref, id)}/flag`, { method: "POST", json: { method } }),
   tableCsvUrl: (ref: string, id: string) => `/api/v1/knowledge/documents/${encodeURIComponent(ref)}/tables/${encodeURIComponent(id)}?format=csv`,
   rebuildPlan: () => api<RebuildPlan>("/knowledge/rebuild"),
-  rebuild: (describe_figures: boolean) => api<{ job_id: string }>("/knowledge/rebuild", { method: "POST", json: { describe_figures } }),
+  rebuild: (describe_figures: boolean, quality?: string) => api<{ job_id: string }>("/knowledge/rebuild", { method: "POST", json: { describe_figures, quality } }),
+  ingestQuality: () => api<QualityTiers>("/knowledge/ingest/quality"),
+  setIngestQuality: (value: string) => api<{ default: string }>("/knowledge/ingest/quality", { method: "PUT", json: { default: value } }),
   tableRefinePlan: () => api<TableRefinePlan>("/knowledge/tables/refine"),
   tableRefine: (force: boolean) => api<{ job_id: string }>("/knowledge/tables/refine", { method: "POST", json: { force } }),
-  readerRefreshPlan: () => api<ReaderRefreshPlan>("/knowledge/reader/refresh"),
-  readerRefresh: (force: boolean) => api<{ job_id: string }>("/knowledge/reader/refresh", { method: "POST", json: { force } }),
+  readerRefreshPlan: (quality?: string) => api<ReaderRefreshPlan>(`/knowledge/reader/refresh${quality ? `?quality=${encodeURIComponent(quality)}` : ""}`),
+  readerRefresh: (force: boolean, quality?: string) => api<{ job_id: string }>("/knowledge/reader/refresh", { method: "POST", json: { force, quality } }),
   find: (query: string, scope: KnowledgeScope, limit = 12) =>
     api<{ results: FoundDocument[] }>("/knowledge/find", { method: "POST", json: { query, scope, limit } }),
   document: (ref: string) => api<DocumentDetail>(`/knowledge/documents/${encodeURIComponent(ref)}`),
-  addPdf: (collection: string, path: string, title: string) =>
-    api<{ job_id: string }>(`/knowledge/collections/${encodeURIComponent(collection)}/pdf-jobs`, { method: "POST", json: { path, title } }),
+  addPdf: (collection: string, path: string, title: string, quality?: string) =>
+    api<{ job_id: string }>(`/knowledge/collections/${encodeURIComponent(collection)}/pdf-jobs`, { method: "POST", json: { path, title, quality } }),
   ranges: (ref: string) =>
     api<DocRanges>(`/knowledge/documents/${encodeURIComponent(ref)}/ranges`),
   summarize: (ref: string, start: number, end: number | null, force = false) =>

@@ -16,6 +16,8 @@ import { JobProgress } from "../features/knowledge/JobProgress";
 import { SearchHome } from "../features/knowledge/search/SearchHome";
 import { CrawlPanel } from "../features/knowledge/CrawlPanel";
 import { RebuildSheet } from "../features/knowledge/RebuildSheet";
+import { QualityTierPicker, useQualityTiers } from "../features/knowledge/QualityTierPicker";
+import type { QualityTier } from "../api/knowledge";
 import { Library } from "../features/knowledge/library/Library";
 import { LibraryDocument } from "../features/knowledge/library/LibraryDocument";
 import { ExpertSwitch } from "../components/ExpertSwitch";
@@ -367,10 +369,12 @@ function AddDocForm({ name, onDone }: { name: string; onDone: () => void }) {
   const [pick, setPick] = useState(false);
   const input = "w-full rounded-xl border border-zinc-300 bg-white px-3 py-2 text-sm dark:border-zinc-700 dark:bg-zinc-900";
   const [jobId, setJobId] = useState<string | null>(null);
+  const [quality, setQuality] = useState<QualityTier["name"] | "">("");
+  const isPdf = src === "file" && path.toLowerCase().endsWith(".pdf");
   const add = useMutation({
     // PDF は文章・OCR・図表まで取り出す専用の取り込みへ（ページ・図・原本を残す）
     mutationFn: () => src === "file" && path.toLowerCase().endsWith(".pdf")
-      ? knowledgeApi.addPdf(name, path, source)
+      ? knowledgeApi.addPdf(name, path, source, quality || undefined)
       : api<{ job_id: string }>(`/knowledge/collections/${name}/ingest-jobs`, { method: "POST", json: { source, text: src === "text" ? text : "", url: src === "url" ? url : "", path: src === "file" ? path : "" } }),
     onSuccess: ({ job_id }) => setJobId(job_id),
     onError: (e) => show(e instanceof Error ? e.message : "取り込み開始に失敗しました", "error"),
@@ -387,6 +391,7 @@ function AddDocForm({ name, onDone }: { name: string; onDone: () => void }) {
         </div>
       )}
       <input value={source} onChange={(e) => setSource(e.target.value)} placeholder="出典名（任意）" className={input} />
+      {isPdf && <QualityTierPicker value={quality} onChange={setQuality} />}
       <button onClick={() => add.mutate()} disabled={add.isPending || jobId !== null || (src === "text" ? !text.trim() : src === "url" ? !url.trim() : !path.trim())} className="w-full rounded-xl bg-accent-600 py-2.5 text-sm font-medium text-white hover:bg-accent-700 disabled:opacity-40">
         {jobId !== null ? "取り込み中...（サーバー側で継続）" : "取り込む"}
       </button>
@@ -551,9 +556,28 @@ function SettingsForm({ name, config, defaults, onDone }: { name: string; config
         戦略・埋め込みモデルの変更は、以後に取り込む文書に適用されます（既存チャンクは再取り込みで反映）。
       </p>
       <ConfigForm cfg={cfg} defaults={defaults} onChange={(p) => setCfg({ ...cfg, ...p })} />
+      <QualityDefault />
       <button onClick={() => save.mutate()} disabled={save.isPending} className="w-full rounded-xl bg-accent-600 py-2.5 text-sm font-medium text-white hover:bg-accent-700 disabled:opacity-40">
         {save.isPending ? "保存中..." : "設定を保存"}
       </button>
+    </div>
+  );
+}
+
+/** PDF の取り込み品質の既定（全コレクション共通。取り込み・作り直しのときに選び直せる）。 */
+function QualityDefault() {
+  const show = useToasts((s) => s.show);
+  const qc = useQueryClient();
+  const { data } = useQualityTiers();
+  const set = useMutation({
+    mutationFn: (v: string) => knowledgeApi.setIngestQuality(v),
+    onSuccess: () => { show("PDF の取り込み品質の既定を保存しました"); qc.invalidateQueries({ queryKey: ["knowledge-ingest-quality"] }); },
+    onError: (e) => show(e instanceof Error ? e.message : "保存に失敗しました", "error"),
+  });
+  if (!data) return null;
+  return (
+    <div className="rounded-xl border border-zinc-200 p-3 dark:border-zinc-800" data-testid="quality-default">
+      <QualityTierPicker legend="PDF の取り込み品質の既定（全コレクション共通）" value={data.default} onChange={(v) => set.mutate(v)} />
     </div>
   );
 }

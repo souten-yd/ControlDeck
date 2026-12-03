@@ -184,6 +184,8 @@ PatentBuddy の Draft PR #10・#23・#24・#29〜#40 は 2026-11-21 に閉じた
 
 ## 9. 作業記録（新しい順に追記）
 
+- **2026-12-04 取り込み品質の段・手元の VLM の範囲・断念した図表の画像（feat/ingest-quality-tiers）**: `knowledge/reader/tiers.py`（速い・標準・高品質・最高。既定は設定。文書の `meta.reader.quality`）と `reader/giveup.py`（抽出を断念した図表を枠の画像で残す）を足した。`ai_use=local_only` の文書の図表は手元の VLM にだけ渡す（判定シート `u-local-only`・行き先の保証は `pdf_ingest.vlm_ask` の 1 か所）。購入した規格（prohibited）は全段で渡さない。高品質以上は機械と VLM の両方で読み、食い違いは `block.versions`（auto の版）に両案を残して `block.compare` に印。次の手: ①文書専用の小型 VLM（PaddleOCR-VL 0.9B・MinerU2.5 1.2B・dots.ocr 3B・olmOCR-2 7B）の AMD での動作確認と、自前の表 30〜50 件の単体測定（調査 §8。取得は利用者の許可が要る）②最高の段の「文字層との欠落率」の実データでの確認 ③実物の規格・論文・特許での段ごとの時間の測定。詳細は `docs/implementation-status.md` 2026-12-04。
+
 - **2026-12-02 Knowledge の整理**: タブを 探す・資料 の 2 つにした（知識の横断は探すの種類「知識」と比べる台、規格の登録は資料の規格の ＋、古い URL は移す）。探すは入口つきに作り直し、検索の呼び出しは `frontend/src/api/searchApi.ts` の 1 か所（串刺し検索 `GET /api/v1/search` へ差し替える所）。同じ公報の 2 つの文書は一覧で 1 件にまとめる（`library.merge_same`・表示だけ）。詳しくは `docs/implementation-status.md` の同日の節。
 - **2026-12-02 資料の管理の改修**: 「資料の管理」を分類ごとの文書の一覧（特許が最初・大分類 A〜H・出願人・年・発行元・検索・ページ送り）と全幅の詳細（要約・課題／解決手段／効果・独立請求項・書誌・見比べ・図と表）へ作り直した。API は `GET /knowledge/documents`（`knowledge/library.py`。検索は search_documents の 1 本）。コレクションの管理は「取り込みと設定」の中。meta の形は 2026-12-02 の約束（summary・pub_number・assignees・cpc・section・publisher・doc_number…）で、無い項目は biblio・standard・識別子で補う。**次の手**: T3（特許）・T2（FAA・MIL）の meta が入ったら実データで確かめる。Knowledge を開いたときの最初のタブは「探す」のまま（「資料の管理」を最初にするなら `pages/Knowledge.tsx` の tab の既定値 1 か所）。
 

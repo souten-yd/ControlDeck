@@ -666,6 +666,11 @@ def search_passages(layout: dict) -> list[dict]:
             if b["t"] == "table":
                 above = [t for t in texts if t["bbox"][3] <= b["bbox"][1] + 4 and re.match(r"^\s*(Table|表|TABLE)", t["text"])]
                 title = max(above, key=lambda t: t["bbox"][3])["text"][:200] if above else ""
+                if b.get("giveup") and not b.get("vlm"):
+                    from app.knowledge.reader import giveup as reader_giveup
+
+                    out.append(reader_giveup.passage(b, p["n"], title))      # 抽出を断念した表: 題名・周りの文・「画像のみ」（崩れた行は索引に入れない）
+                    continue
                 text = (f"{title}\n" if title else "") + f"（p.{p['n']} の表）\n" + table_markdown(b["rows"])
                 if b.get("rows") and not b.get("vlm_only") and not b.get("orig_unreliable"):
                     out.append({"text": text, "locator": {"page": p["n"], "kind": "table", "id": b["id"], "bbox": b["bbox"]}})
@@ -677,6 +682,10 @@ def search_passages(layout: dict) -> list[dict]:
                                 "locator": {"page": p["n"], "kind": "table", "id": b["id"], "bbox": b["bbox"],
                                             "source": v.get("source", "vlm"),
                                             **({"basis": "model_inference"} if v.get("source", "vlm") == "vlm" else {})}})
+            elif b["t"] == "graph" and b.get("giveup") and not b.get("vlm_graph"):
+                from app.knowledge.reader import giveup as reader_giveup
+
+                out.append(reader_giveup.passage(b, p["n"]))        # 数値化を断念したグラフ: 題名・周りの文・「画像のみ」
             elif b["t"] == "graph" and b.get("vlm_graph"):
                 from app.knowledge.reader import graph as reader_graph
 
@@ -751,6 +760,10 @@ def rebuild_html(layout: dict, page: int, *, fig_url: Callable[[str], str | None
                 out.append(f'<{tag} class="{cls}" data-block="{b["t"]}" style="{lpos};white-space:nowrap;font-size:{size / w * 100:.3f}cqw">{_esc(ltext)}</{tag}>')
         elif b["t"] == "table" and b.get("not_table"):
             continue                    # 表でないと分類された罫線は再構成でも表にしない（元の図は左の画像）
+        elif b["t"] in ("table", "graph") and b.get("giveup") and not b.get("vlm") and not b.get("vlm_graph"):
+            url = fig_url(b["giveup"].get("image") or "")        # 抽出を断念した図表は、枠の切り抜き画像で出す
+            img = f'<img src="{_esc(url)}" alt="抽出を断念した図表（画像で保存）">' if url else ""
+            out.append(f'<figure class="b" data-block="giveup" data-id="{_esc(b["id"])}" title="{_esc(b["giveup"].get("label", ""))}" style="{pos}">{img}</figure>')
         elif b["t"] == "table":
             shown = b["vlm"]["rows"] if b.get("orig_unreliable") and b.get("vlm") else b["rows"]          # 元の抽出が崩れていて読み直した表があるときはそちらを出す
             rows = "".join("<tr>" + "".join(f"<td>{_esc(c)}</td>" for c in r) + "</tr>" for r in shown)
@@ -771,6 +784,10 @@ def _block_flow(b: dict, fig_url) -> str:
         return f"<p>{_esc(b['text'])}</p>"
     if b["t"] == "table" and b.get("not_table"):
         return ""
+    if b["t"] in ("table", "graph") and b.get("giveup") and not b.get("vlm") and not b.get("vlm_graph"):
+        url = fig_url(b["giveup"].get("image") or "")
+        img = f'<img src="{_esc(url)}" alt="抽出を断念した図表（画像で保存）">' if url else ""
+        return f'<figure data-id="{_esc(b["id"])}">{img}<figcaption>{_esc(b["giveup"].get("label", ""))}（画像で保存）</figcaption></figure>'
     if b["t"] == "table":
         rows = "".join("<tr>" + "".join(f"<td>{_esc(c)}</td>" for c in r) + "</tr>" for r in b["rows"])
         return f'<table data-id="{_esc(b["id"])}">{rows}</table>'

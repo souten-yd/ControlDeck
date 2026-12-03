@@ -1,5 +1,14 @@
 # 実装状況
 
+## 2026-12-04 Knowledge の PDF 取り込み品質の段・手元の VLM の範囲・断念した図表の画像保存
+
+- 利用者「図表は VLM で読み込むことも選択できるか？取り込み品質を選択できるようにして」「local_only の文書の図表は手元の VLM なら読ませてよい」「グラフ、表の抽出を断念した場合は画像で保存する事」。調査 `~/ControlDeck-評価/2026-12-04-図表の取り込み方式の調査.md` §7 の推奨案を実装。
+- **品質の段**（`knowledge/reader/tiers.py`。文書の `meta.reader.quality`・設定の既定 `data/knowledge/ingest-quality.json`・`GET/PUT /knowledge/ingest/quality`・`pdf-jobs`／`rebuild`／`reader/refresh` の `quality`）: 速い＝機械だけ（VLM なし）／標準（既定）＝今の方式／高品質＝表とグラフの枠を全件、機械と VLM の両方で読んで突き合わせ（`core.choose(compare=True)`・一致は確定・食い違いは `block.versions` に両案を auto の版で残して `block.compare` に印。グラフの意味づけは 3 回出して多数決・点は機械のまま）／最高＝高品質に加え、ページ全体を `vlm_full` でも読み、機械が落とした表・グラフを拾い、文字層との欠落率を出す。段を上げた読み直しは `reader_refresh` の `quality`（文書の段が低いものだけ対象）。文書専用の小型 VLM は導入していない（取得に利用者の許可が要る）。
+- **手元の VLM の範囲**: `pdf_tables.vlm_permitted(_doc)` と判定シート（`policy_sheet.py` の `u-local-only`・SHEET 根拠 B_1204）で、`ai_use=local_only` は本文を保存してよいとき手元の VLM にだけ渡す。行き先の保証は `pdf_ingest.vlm_ask` の 1 か所（`require_local_target` を通らない宛先は断る・要求に `local_only=True`・実行直前に `_complete_with_host_admission` が再検査・ゲートウェイは機密の印で手元のノード以外へ振り分けない）。`prohibited`（購入した規格）・本文を保存できない文書は全段で渡さない。
+- **断念した図表は画像で残す**（`reader/giveup.py`）: どの方法も基準に届かない・VLM を使わない／渡せない・グラフの較正／数値化に失敗したとき、枠の切り抜きを WebP で blob に置き（ページ全体は保存しない）、`block.giveup`（理由・画像）を付ける。検索の断片は題名・周りの文・「画像のみ」。画面（再構成・図表の読み直し）は画像と理由を出す。読み直して抽出できたら画像は版 v0（`image_only`）として残り、表示と断片は抽出結果へ。本文を保存できない文書は画像も置かない。
+- 画面: 取り込み（PDF を選んだとき）・作り直し・コレクションの設定（既定）に品質の段の選択（説明と時間の目安つき）。図表の読み直しに「画像のみ」「食い違い」の札。
+- 試験: `tests/test_ingest_quality_tiers.py`（15 件）。既存の試験のうち「local_only は VLM へ渡さない」を前提にしたもの（test_reader_harness・test_pdf_all_pages・test_policy_sheet）は新しい決まり（prohibited だけ渡さない）へ直した。E2E `knowledge-ingest-quality.spec.ts`。route-map・test-catalog・feature-map を作り直し。
+
 ## 2026-12-04 Nexarch のチームの画面の緑を控えめに
 
 - 利用者「ネクサークの緑がクドイので改善して」。済みの段・済みの仕事の札・線・取り込みの印を、塗りつぶしの緑から淡い色（emerald の 15% の地・灰の線・白の札）へ。強い緑は全体の完了の印（完了の札の丸い印と、時系列の「完了」）だけに残した。完了の札はグラデーションと影をやめて白の札に。

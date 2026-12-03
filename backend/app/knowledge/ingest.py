@@ -22,7 +22,7 @@ from pathlib import Path
 from app.config import data_dir
 
 from app.knowledge import docextract, docview, intake, pdf_ingest, pdf_tables, stages, store
-from app.knowledge.reader import classify as reader_classify, core as reader_core, graph as reader_graph, profiles as reader_profiles
+from app.knowledge.reader import classify as reader_classify, core as reader_core, giveup as reader_giveup, graph as reader_graph, profiles as reader_profiles, tiers as reader_tiers
 
 logger = logging.getLogger("control_deck.knowledge.ingest")
 
@@ -120,7 +120,11 @@ async def ingest_pdf(collection: str, path: Path, *, title: str = "", sensitivit
                      license_input=None, admission: intake.Admission | None = None, meta: dict | None = None,
                      kind: str = "document", allow_public: bool = False,
                      ext_id: str | None = None, identifiers: list | None = None, job=None, force: bool = False,
-                     layout: bool = True, vlm_tables: bool | None = None, profile: str | None = None) -> dict:
+                     layout: bool = True, vlm_tables: bool | None = None, profile: str | None = None,
+                     quality: str | None = None) -> dict:
+    """quality: 取り込み品質の段（fast・standard・high・max。reader/tiers.py）。None なら設定の既定。"""
+    tier = reader_tiers.resolve(quality)
+    vlm_counter = pdf_ingest.start_vlm_counter()
     # 書き込みの判定は入口（intake）だけ。本文の保存・AI 利用はその結果に従う
     admission = admission or await asyncio.to_thread(
         lambda: intake.admit(collection, license_input, kind=kind, sensitivity=sensitivity, ai_use=ai_use,
@@ -150,7 +154,7 @@ async def ingest_pdf(collection: str, path: Path, *, title: str = "", sensitivit
             png = await pdf_ingest.render_page(Path(path), page)
             if png:
                 figures.append((page, png))
-        if describe_figures and admission.embed_allowed:
+        if describe_figures and admission.embed_allowed and tier.vlm_scope != "none":
             for i, (page, png) in enumerate(figures):
                 _progress(job, f"図表を読み取っています（{i + 1}/{len(figures)}）", 2, 5)
                 text = await pdf_ingest.describe_page(png, job)
@@ -159,12 +163,14 @@ async def ingest_pdf(collection: str, path: Path, *, title: str = "", sensitivit
     layout_result, figure_shas = None, {}
     if vlm_tables is None:
         vlm_tables = os.environ.get("CONTROL_DECK_PDF_VLM_TABLES", "1") != "0"
-    use_vlm = bool(vlm_tables and pdf_tables.vlm_permitted(admission, meta))
+    use_vlm = bool(vlm_tables and tier.vlm_scope != "none" and pdf_tables.vlm_permitted(admission, meta))
     if store_fulltext and layout:
         _progress(job, "文章・表・図の位置を取り出しています", 2, 5)
         t_layout = time.monotonic()
-        layout_result, figure_shas = await _extract_layout(Path(path), ref.shard, extracted, ckpt, use_vlm, job)
+        layout_result, figure_shas = await _extract_layout(Path(path), ref.shard, extracted, ckpt, use_vlm, job, tier=tier, store_fulltext=store_fulltext)
         _record_layout(stage_meta, layout_result, time.monotonic() - t_layout)
+        stage_meta.setdefault("reader", {"stages": {}})["quality"] = tier.name
+        stage_meta["reader"]["vlm_calls"] = vlm_counter["n"]
     body = extracted.text if store_fulltext else ""
     fields: dict = {}
     if store_fulltext and body and prof.fields is not None:
@@ -239,7 +245,7 @@ def _chunk_json(directory: Path, name: str, payload: dict | None = None):
     return None
 
 
-async def _extract_layout(path: Path, shard: str, extracted, ckpt: Path, use_vlm: bool, job=None):
+async def _extract_layout(path: Path, shard: str, extracted, ckpt: Path, use_vlm: bool, job=None, *, tier=None, store_fulltext: bool = True):
     """文章・表・図の構造の取り出し。塊（pdf_ingest.CHUNK_PAGES ページ）ごとに取り出し、図は塊ごとに blob へ置いて
     メモリに溜めない。塊ごとの結果は ckpt に書き、止まっても済んだ塊から再開できる。
     use_vlm: 読めない表を画像→VLM で読み直す（AI 利用が allowed の文書だけ。呼ぶ側が判定済み）。
@@ -247,6 +253,7 @@ async def _extract_layout(path: Path, shard: str, extracted, ckpt: Path, use_vlm
     if not docextract.available():
         logger.warning("pypdfium2・pdfplumber・Pillow が無いため、表・図の構造の取り出しを飛ばします")
         return None, {}
+    tier = tier or reader_tiers.resolve(None)
     texts = {p.number: p.text for p in extracted.pages}
     ranges = pdf_ingest.chunk_ranges(extracted.page_count)
     pages: list[dict] = []
@@ -254,8 +261,10 @@ async def _extract_layout(path: Path, shard: str, extracted, ckpt: Path, use_vlm
     fig_bytes, tables = 0, 0
     graphs_total: dict = {}
     vlm = {"asked": 0, "tables": 0, "pages": [], "cells": 0, "unconfirmed": 0, "model": "", "skipped": 0, "unavailable": False,
-           "same": 0, "figure": 0, "scan_pages": 0, "warnings": 0, "rules": pdf_tables.RULES_VERSION, "vlm": use_vlm, "grid": 0}
-    budget = int(os.environ.get("CONTROL_DECK_PDF_VLM_MAX_TABLES", str(pdf_tables.DEFAULT_BUDGET)))
+           "same": 0, "figure": 0, "scan_pages": 0, "warnings": 0, "rules": pdf_tables.RULES_VERSION, "vlm": use_vlm, "grid": 0,
+           "compared": 0, "confirmed": 0, "disagree": 0, "giveup": 0, "quality": tier.name, "giveup_images": {"tables": 0, "graphs": 0, "reasons": {}}, "full": {}}
+    env_budget = os.environ.get("CONTROL_DECK_PDF_VLM_MAX_TABLES")
+    budget = int(env_budget) if env_budget else (tier.budget if tier.name != "standard" else pdf_tables.DEFAULT_BUDGET)
     try:
         for index, (first, last) in enumerate(ranges, 1):
             _progress(job, f"表・図を取り出しています（塊 {index}/{len(ranges)}・p.{first}-{last}）", 2, 5)
@@ -272,12 +281,23 @@ async def _extract_layout(path: Path, shard: str, extracted, ckpt: Path, use_vlm
                 left = budget - vlm["asked"]
                 # グラフ: 文字層の図の見出し＋配置の両方で探し、較正＋ベクター／画素で数値化（VLM は軸・曲線の意味だけ。予算は表と合算）
                 gstat = await reader_graph.refine_graphs(path, result.layout["pages"], texts, vlm_ok=use_vlm,
-                                                         budget=max(left, 0) if use_vlm else 0, job=job)
+                                                         budget=max(left, 0) if use_vlm else 0, job=job,
+                                                         votes=tier.graph_votes)
                 # 分類（前段）: グラフの枠・図の中の罫線を表と取り違えていないか。表でないと分かったものは表の方法を使わない（VLM なし）
                 cstat = reader_classify.classify_tables(result.layout["pages"])
                 # 表: 方法（layout・text_grid・vlm）を点数で選ぶ。VLM は渡してよい文書で、他の方法が基準に届かないときだけ（読んだ VLM の分類も残る）
-                stat = await pdf_tables.refine_pages(path, result.layout["pages"], texts, budget=max(left - gstat["asked"], 0), job=job, vlm_ok=use_vlm)
+                stat = await pdf_tables.refine_pages(path, result.layout["pages"], texts, budget=max(left - gstat["asked"], 0), job=job, vlm_ok=use_vlm, tier=tier)
                 stat["asked"] += gstat["asked"]
+                if tier.full_page and use_vlm:
+                    # 最高: ページ全体も VLM で読み、機械が落とした表・グラフを拾い、文字層との欠落率を出す（reader/tiers.py）
+                    fstat = await reader_tiers.full_page_pass(path, result.layout["pages"], texts, budget=max(left - stat["asked"], 0), job=job)
+                    stat["asked"] += fstat["asked"]
+                    stat["full"] = fstat
+                # 断念した図表（どの方法も届かない・VLM を使えない）は枠の画像で残す。本文を保存できない文書は画像も置かない
+                kept = await reader_giveup.keep_images(path, result.layout["pages"], gstat.get("giveups") or [],
+                                                       lambda data: store.put_blob(shard, data, "image/webp", role="figure"), store_fulltext)
+                chunk_shas.update(kept["images"])
+                stat["giveup_images"] = {k: kept[k] for k in ("tables", "graphs", "reasons")}
                 stat["graph"] = gstat
                 stat["classified"] = cstat
                 saved = {"pages": result.layout["pages"], "shas": chunk_shas, "bytes": chunk_bytes,
@@ -287,8 +307,16 @@ async def _extract_layout(path: Path, shard: str, extracted, ckpt: Path, use_vlm
             shas.update(saved["shas"])
             fig_bytes += saved["bytes"]
             tables += saved["tables"]
-            for k in ("asked", "tables", "cells", "unconfirmed", "skipped", "same", "figure", "scan_pages", "warnings", "grid"):
+            for k in ("asked", "tables", "cells", "unconfirmed", "skipped", "same", "figure", "scan_pages", "warnings", "grid",
+                      "compared", "confirmed", "disagree", "giveup"):
                 vlm[k] += saved["vlm"].get(k, 0)
+            gi = saved["vlm"].get("giveup_images") or {}
+            for k in ("tables", "graphs"):
+                vlm["giveup_images"][k] += gi.get(k, 0)
+            for reason, cnt in (gi.get("reasons") or {}).items():
+                vlm["giveup_images"]["reasons"][reason] = vlm["giveup_images"]["reasons"].get(reason, 0) + cnt
+            if saved["vlm"].get("full"):
+                reader_tiers.merge_counts(vlm["full"], saved["vlm"]["full"])
             vlm["pages"] += saved["vlm"].get("pages", [])
             gs = saved["vlm"].get("graph") or {}
             for k in ("found", "graphs", "curves", "points", "unconfirmed", "seconds"):
@@ -325,7 +353,7 @@ def _record_layout(stage_meta: dict, layout_result, seconds: float) -> None:
         return
     reader_core.record(stage_meta, reader_core.StageRecord(
         "tables", reader_core.STAGE_VERSIONS["tables"], model=vt.get("model", ""), warnings=(["vlm_unavailable"] if vt.get("unavailable") else []),
-        detail={k: vt.get(k) for k in ("asked", "tables", "grid", "same", "unconfirmed", "skipped")} if vt else {"vlm": False}))
+        detail={k: vt.get(k) for k in ("asked", "tables", "grid", "same", "unconfirmed", "skipped", "compared", "confirmed", "disagree", "giveup", "quality", "giveup_images", "full")} if vt else {"vlm": False}))
     gs = stats.get("graphs") or {}
     reader_core.record(stage_meta, reader_core.StageRecord(
         "graphs", reader_core.STAGE_VERSIONS["graphs"], model=gs.get("model", ""), seconds=gs.get("seconds", 0.0),
