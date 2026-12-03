@@ -46,13 +46,13 @@ const NODE_TONE: Record<FlowState, string> = {
   queued: "border-zinc-300 border-dashed bg-white dark:border-zinc-600 dark:bg-zinc-900",
   running: "border-accent-400 bg-accent-50/70 shadow-md shadow-accent-500/20 dark:border-accent-500 dark:bg-accent-950/40",
   checking: "border-sky-300 bg-sky-50/70 dark:border-sky-700 dark:bg-sky-950/30",
-  done: "border-emerald-300 bg-emerald-50/70 dark:border-emerald-800 dark:bg-emerald-950/30",
+  done: "border-zinc-200 bg-white dark:border-zinc-800 dark:bg-zinc-900",   // 済みの仕事は落ち着いた見た目（2026-12-04 利用者「緑がクドイ」）
   blocked: "border-red-400 bg-red-50 dark:border-red-700 dark:bg-red-950/40",
   dropped: "border-zinc-200 bg-zinc-50 opacity-60 dark:border-zinc-800 dark:bg-zinc-900",
 };
 const STATE_TEXT: Record<FlowState, string> = {
   planned: "text-zinc-400", queued: "text-zinc-500 dark:text-zinc-400", running: "text-accent-700 dark:text-accent-300",
-  checking: "text-sky-700 dark:text-sky-300", done: "text-emerald-700 dark:text-emerald-300", blocked: "text-red-700 dark:text-red-300",
+  checking: "text-sky-700 dark:text-sky-300", done: "text-zinc-500 dark:text-zinc-400", blocked: "text-red-700 dark:text-red-300",
   dropped: "text-zinc-400",
 };
 
@@ -78,7 +78,7 @@ function depths(items: PlanItem[]): Map<string, number> {
 /** 状態の小さな印（色だけに頼らない: 形も変える）。 */
 function StateMark({ state, pop }: { state: FlowState; pop: boolean }) {
   if (state === "done") {
-    return <span data-plan-mark="done" className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-emerald-500 text-white ${pop ? "nx-pop cd-calm" : ""}`}><IconCheck className="h-3 w-3" /></span>;
+    return <span data-plan-mark="done" className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-emerald-500/15 text-emerald-700 dark:bg-emerald-400/15 dark:text-emerald-300 ${pop ? "nx-pop cd-calm" : ""}`}><IconCheck className="h-3 w-3" /></span>;
   }
   if (state === "blocked") return <span data-plan-mark="blocked" className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-red-600 text-white"><IconX className="h-3 w-3" /></span>;
   if (state === "running" || state === "checking") {
@@ -109,13 +109,13 @@ function groupState(states: FlowState[]): GroupState {
   return "waiting";
 }
 const STATION_TONE: Record<GroupState, string> = {
-  done: "bg-emerald-500 text-white",
+  done: "bg-emerald-500/15 text-emerald-700 dark:bg-emerald-400/15 dark:text-emerald-300",
   running: "bg-accent-600 text-white shadow-md shadow-accent-500/30",
   blocked: "bg-red-600 text-white",
   waiting: "border-2 border-zinc-300 bg-white text-zinc-500 dark:border-zinc-600 dark:bg-zinc-900 dark:text-zinc-400",
 };
 const RAIL_TONE: Record<GroupState, string> = {
-  done: "bg-emerald-400 dark:bg-emerald-600",
+  done: "bg-zinc-300 dark:bg-zinc-700",
   running: "bg-accent-200 dark:bg-accent-900",
   blocked: "bg-red-300 dark:bg-red-800",
   waiting: "bg-zinc-200 dark:bg-zinc-700",
@@ -273,7 +273,7 @@ export function TeamPlanFlow({ team, consoleName }: { team: Team; consoleName: (
               {edges.map((e) => (
                 <path key={`${e.from}-${e.to}`} data-plan-edge={`${e.from}>${e.to}`} data-plan-edge-state={e.state} d={e.d} fill="none"
                   strokeWidth={e.state === "flow" ? 2.25 : 1.75} strokeLinecap="round"
-                  className={e.state === "flow" ? "nx-edge-flow stroke-accent-500" : e.state === "done" ? "stroke-emerald-400 dark:stroke-emerald-600" : "stroke-zinc-300 dark:stroke-zinc-700"}
+                  className={e.state === "flow" ? "nx-edge-flow stroke-accent-500" : e.state === "done" ? "stroke-zinc-300 dark:stroke-zinc-600" : "stroke-zinc-300 dark:stroke-zinc-700"}
                   strokeDasharray={e.state === "idle" ? "3 4" : undefined} />
               ))}
             </svg>

@@ -4,6 +4,8 @@
 
 ## いま進んでいる仕事
 
+**引き継ぎ（2026-12-04）: 前のセッションの残作業・途中の仕事・利用者の操作待ちは `docs/HANDOFF-remaining-work-20261204.md`。引き継いだ AI は最初にこれを読み、A 節の途中の仕事の状態から確かめる。**
+
 **全体の順番は `docs/ROADMAP.md`（2026-11-21）。最初に読む。** 下の仕事の優先順位・依存・利用者の判断待ちはそこにまとめてある。
 
 **最優先: OpenCode で全ての開発ができるようにする**（開発用サンドボックス 第 2 段階。ローカル LLM と OpenRouter で ControlDeck 本体も開発し、ホストの GPU・API と Project Lab で確かめる）。
@@ -19,6 +21,8 @@
 **AI Commander（2026-11-26〜）**: 複数の AI の CLI（Claude・Codex・OpenCode・Gemini・Grok）を 1 画面で、複数アカウント・監視・自動再開・利用量・チーム。計画は `docs/PLAN-ai-commander.md`。ControlDeck の作業場（OpenCode）で作る。
 
 **Nexarch の開発機能の磨き込み（devx A〜F、2026-11-28〜）**: チームの画面・役割ごとのモデル選び・道具の配分と守り・再起動からの自動再開・資料の受け渡し・チームリーダーの道具の説明。**まず `docs/HANDOFF-nexarch-devx.md` を読む。** 計画と Web 調査の比較表（8 製品・URL つき）は `docs/PLAN-nexarch-team.md` の「2026-11-28 devx」節。現状は計画のみで A〜F は未検証。
+
+**分散の掲示板・つまずきの知識・スキルの台帳（2026-12-04 着手）**: Noesis を本棚と金庫にして、掲示板・つまずき・スキルの台帳を置く。**まず `docs/HANDOFF-board-and-skills.md` を読む。** 計画は `docs/PLAN-board-and-skills.md`。順番は Noesis のバックアップ → 段 0（物差しの土台）→ 板 → つまずき → スキルの台帳 → 学びの環。
 
 ## 読む順
 
