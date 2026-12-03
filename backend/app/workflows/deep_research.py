@@ -420,6 +420,7 @@ async def run_deep_research(
     requested_source_types: list[str] | None = None,
     initial_sources: list[dict] | None = None,
     max_sources: int = 36, llm_parallel: int = 1, verify: bool = True, verify_time_budget_s: float | None = None,
+    verify_parallel: "int | Callable[[], int] | None" = None,
 ) -> dict:
     # LLM 呼び出しの数と最大同時数を測る（llm_parallel=1 なら従来どおり 1）
     llm_stats = {"calls": 0, "active": 0, "max_active": 0}
@@ -610,7 +611,8 @@ async def run_deep_research(
         try:
             outcome = await verify_report(
                 report, selected, complete=complete, ledger=ledger, search=followup_search, fetch=followup_fetch,
-                parallel=max(1, llm_parallel), emit=lambda phase, label, **d: emit(phase, label, rounds, **d),
+                parallel=max(1, verify_parallel() if callable(verify_parallel) else (verify_parallel or llm_parallel)),
+                emit=lambda phase, label, **d: emit(phase, label, rounds, **d),
                 time_budget_s=verify_time_budget_s,
             )
             report, selected = outcome["report"], outcome["sources"]

@@ -45,6 +45,8 @@
 6. **段が直列**: 原子化を全部終えてから照合を始める（QwenFN で 7 分 20 秒は照合ゼロ）。
 7. **品質への害**: 時間切れの not_checked の数値は、#910 の「根拠の無い数値を外す」（`research_quality.ungrounded_numeric`）の対象になる。引用先の本文にそのまま在る数値は `_rescued_by_source` で残るが、表記が違うと正しい数値まで外れる。
 
+**【実装済み（PR perf/verify-efficiency・12/04）】直し方の 1〜6 は実装した（内容は docs/implementation-status.md の 12/04 の項）。7 は見送り（枠 1 では仕事量が変わらず、重複の統合・重要度順の並べ替えが崩れる）。8 は未着手。実モデルでの前後の時間は PR に記載。**
+
 直し方（案。前後で必ず測る。物差しは `metrics.py`・時間・呼び出しの回数・not_checked の数・外した数値の数・根拠の無い数値）:
 1. 照合の並列の本数を、モデルの実際の同時処理数（`models_mgmt/parallel_slots` の空き枠。Strata は 1）に合わせる。
 2. prompt を「出典の本文 → 主張」の順にし、同じ出典の仕事を続けて流す（Sly-Radiance は prefix cache を切らない決まり。Strata の prefix の再利用は確かめる）。
