@@ -5,11 +5,11 @@
 地図に無いルート（ゲートウェイの呼び出し元・MCP の道具・通知の種類・外部への出口・tmux への送り込み）は `backend/tests/test_route_map.py` が落とす。`./deck.sh route-verify` は、地図がコードの実際（実在・逆向き・守りの裏付け・地図の外の出口）と合っているかも確かめる。
 秘密（鍵の値）は書かない。「どこに保存されるか」だけを書く。
 
-- ルート: 162 本、ノード: 54 個
+- ルート: 165 本、ノード: 55 個
 
 ## 検証の結果（`./deck.sh route-verify`）
 
-- 検査 960 件: 合格 960・既知の不合格 0・新しい不合格 0
+- 検査 978 件: 合格 978・既知の不合格 0・新しい不合格 0
 - 守りなしのルート: `dev-test-run`
 
 | 検査 | 合格 | 既知の不合格 | 新しい不合格 |
@@ -17,11 +17,11 @@
 | `egress_call_internal_only` | 10 | 0 | 0 |
 | `egress_internal_only` | 26 | 0 | 0 |
 | `gateway_caller_exists` | 5 | 0 | 0 |
-| `guard` | 385 | 0 | 0 |
+| `guard` | 392 | 0 | 0 |
 | `llm_call_is_mapped` | 15 | 0 | 0 |
-| `mcp_tool_exists` | 51 | 0 | 0 |
+| `mcp_tool_exists` | 53 | 0 | 0 |
 | `notify_kind_exists` | 24 | 0 | 0 |
-| `owner_exists` | 444 | 0 | 0 |
+| `owner_exists` | 453 | 0 | 0 |
 
 ## 守りの印（guards）
 
@@ -90,7 +90,7 @@ flowchart LR
 | `ui-terminal-ws` | 画面（frontend / React） | Terminal（tmux・PTY） | api | Terminal の入出力（WebSocket・スクロール履歴・添付） | `auth` `audit` | `backend/app/terminals/router.py`<br>`backend/app/terminals/stream.py` |  |
 | `dev-test-ledger-read` | テスト管理ハーネス（tools/testharness。囲い・掃除・台帳。./deck.sh tests） | backend（FastAPI） | file | 試験の台帳（tools/testharness の SQLite。置き場は設定 testharness_store）を読み取り専用で開き、診断の「試験」欄とホームの要対応（tests: の行）に出す。失敗の成果物（ログ・trace・画面写真）の本文は、台帳に載った成果物の置き場の下のログだけ。試験の目録の数（目的の未記入・対象の消えた試験）も診断の欄へ（要対応には出さない） | `auth` `path_check` | `backend/app/diagnostics/testledger.py`<br>`backend/app/diagnostics/testcatalog.py`<br>`backend/app/diagnostics/router.py`<br>`backend/app/alerts/home_notice.py` | 書き込まない（mode=ro）。診断の API は管理者（settings.manage）だけ・ホームの行も同じ権限。置き場の外のパスは realpath で 403。ホームへ出すかは端末ごとの設定（homeTestFailures）。2026-12-01 T2 |
 
-### LLM（ゲートウェイ・ローカル・外部）（23 本）
+### LLM（ゲートウェイ・ローカル・外部）（24 本）
 
 ```mermaid
 flowchart LR
@@ -111,6 +111,7 @@ flowchart LR
   maya["Maya"]
   radiance["Radiance"]
   sly["Sly-Radiance"]
+  steam_node["ノードの代理（SteamOS のゲーム用 PC。node-agent/。ゲーム中は busy を返し、推論を中断して GPU を空ける）"]
   ollama["Ollama"]
   openrouter["外部 LLM（OpenRouter ほか）"]
   cpu_llm["CPU の LLM（ニュースの下ごしらえ用。本体の子プロセスの llama-server・一時のポート・127.0.0.1 だけ）"]
@@ -131,6 +132,7 @@ flowchart LR
   gateway -->|"llm-local-maya (gateway)"| maya
   gateway -->|"llm-local-radiance (gateway)"| radiance
   gateway -->|"llm-local-sly (gateway)"| sly
+  gateway -->|"llm-steamos-node (gateway)"| steam_node
   runtime_provider -->|"llm-local-ollama (gateway)"| ollama
   gateway -->|"llm-cloud (gateway)"| openrouter
   backend -->|"llm-cloud-egress (egress)"| openrouter
@@ -158,6 +160,7 @@ flowchart LR
 | `llm-local-maya` | LLM ゲートウェイ（/api/v1/llm/v1） | Maya | gateway | Maya（Maya-S・DS-XS）への転送 | `loopback` | `backend/app/models_mgmt/maya_s.py` |  |
 | `llm-local-radiance` | LLM ゲートウェイ（/api/v1/llm/v1） | Radiance | gateway | Radiance（podman のコンテナ）への転送 | `loopback` | `backend/app/models_mgmt/radiance.py`<br>`backend/app/models_mgmt/container_runtime.py` |  |
 | `llm-local-sly` | LLM ゲートウェイ（/api/v1/llm/v1） | Sly-Radiance | gateway | Sly-Radiance への転送 | `loopback` | `backend/app/models_mgmt/sly_radiance.py` |  |
+| `llm-steamos-node` | LLM ゲートウェイ（/api/v1/llm/v1） | ノードの代理（SteamOS のゲーム用 PC。node-agent/。ゲーム中は busy を返し、推論を中断して GPU を空ける） | gateway | SteamOS のゲーム用 PC（ノードの代理 node-agent）への転送。/v1/* は代理が手元の llama-server へ中継し、/status・/health は代理が答える | `auth` `no_secrets` `loopback` | `node-agent/nodeagent.py`<br>`node-agent/gamedetect.py` | 別の機械（家の LAN・鍵あり・TLS か WireGuard/Tailscale の中だけ。登録時に利用者が trust=home_lan を明示したときだけ守る資料も可）。代理は Bearer の鍵（保存は sha256 だけ）がない要求を 401 で断り、llama-server は 127.0.0.1 だけで聞く。ゲーム中（Steam の reaper SteamLaunch AppId=）を 2 秒ごとに見て、見つけたら busy（reason=gaming）を返して新しい依頼を 503 で断り、走っている依頼を中断して llama-server を止める。終わって既定 120 秒後に起こし直し、読み込みが済んだら busy を外す。ゲートウェイは busy のノードへ振らず、開始前に切れた依頼は次のノードへ回す（形は node-agent/README.md の /status） |
 | `llm-local-ollama` | 内部の LLM の直結（runtime_provider。ゲートウェイの HTTP へ戻らず実インスタンスを叩く） | Ollama | gateway | Ollama への直結（ゲートウェイは Ollama へ転送しない。管理の一員でもない） | `loopback` `audit` | `backend/app/models_mgmt/ollama.py` | 宛先 base_url は settings.manage だけが変えられ、loopback か egress.lan_allowed_hosts の宛先だけ受け、変更は監査に残る |
 | `llm-cloud` | LLM ゲートウェイ（/api/v1/llm/v1） | 外部 LLM（OpenRouter ほか） | gateway | 外部モデル（cloud:）へ転送。月の上限・データの扱い（zdr・deny）を要求ごとに付ける | `confidential` `content_fingerprint` `approval` `audit` `ssrf_guard` `no_secrets` | `backend/app/models_mgmt/gateway.py`<br>`backend/app/models_mgmt/cloud.py`<br>`backend/app/models_mgmt/content_guard.py` | 秘密の印は呼び出し元の許可より先に 403。印が無くても、本文が守るデータ（非公開の特許文書・規格・local_only 文書・案件）の写しなら 403（content_guard）。送り先は固定 URL（custom だけ HTTPS の利用者指定）。キーは暗号化して保存 |
 | `llm-cloud-egress` | backend（FastAPI） | 外部 LLM（OpenRouter ほか） | egress | 外部プロバイダ（OpenRouter・OpenAI 等）への管理系の通信（モデル一覧・ZDR 一覧・残高。キーを付けて送るのはモデル一覧と残高） | `confidential` `approval` `audit` | `backend/app/models_mgmt/cloud.py` | 送る直前に ensure_external_allowed（秘密の会話のスコープでは止める）を通る。モデルへの生成の送信はゲートウェイ（llm-cloud） |
@@ -250,7 +253,7 @@ flowchart LR
 | `mcp-addon-tools` | ControlDeck の MCP サーバー | Add-on（外部アプリ） | mcp | Add-on が宣言した道具（動的）。名前は Add-on ごと | `auth` `approval` `audit` | `backend/app/addons/agent_mcp.py`<br>`backend/app/addons/execution.py`<br>`backend/app/addons/registry.py` |  |
 | `skills-serve-mcp` | 導入したスキルの置き場（data/skills/versions と、台本を除いた写し delivered） | ControlDeck の MCP サーバー | mcp | 箱の外の CLI（Gemini・Grok など）へ、MCP の道具 skill_list・skill_load・skill_read で同じ 3 段を出す（段 6。範囲に mcp があるスキルだけ。相手のモデルが分からないのでクラウド扱い） | `auth` `path_check` `audit` `local_only` `content_fingerprint` | `backend/app/skills/serve.py`<br>`backend/app/addons/agent_mcp.py` | 台本は出さない・手元のフォルダのスキルは出さない・本文は守る資料の関所を通す（assistant と同じ skills/serve.py）。監査 skill.use |
 
-### Nexarch（AI Commander・チーム）（37 本）
+### Nexarch（AI Commander・チーム）（39 本）
 
 ```mermaid
 flowchart LR
@@ -293,6 +296,8 @@ flowchart LR
   backend -->|"nx-team-leader-run (subprocess)"| workdir
   mcp_bridge -->|"nx-team-leader-mcp (mcp)"| board
   mcp_bridge -->|"nx-team-worker-mcp (mcp)"| mcp
+  mcp_bridge -->|"nx-team-swarm-tools (mcp)"| board
+  backend -->|"nx-team-swarm-capacity (api)"| backend
   mcp_bridge -->|"nx-team-leader-research-web (egress)"| web
   mcp_bridge -->|"nx-team-leader-research-knowledge (api)"| knowledge
   backend -->|"nx-team-worktree-merge (subprocess)"| workdir
@@ -334,6 +339,8 @@ flowchart LR
 | `nx-team-leader-run` | backend（FastAPI） | 作業フォルダ（Nexarch の担当の作業場所。/data1tb・/data2tb の中） | subprocess | 「頼む」（一文）: 任命されたチームリーダー（claude・codex・opencode）をヘッドレスで長く走らせる。MCP の nexarch_team だけを渡し、書かせない（claude は dontAsk＋MCP と読む道具だけ・codex は read-only）。上限ならセカンダリで team_status から再開・finish が無ければ最大 3 回再開 | `audit` `path_check` `no_secrets` | `backend/app/commander/team_leader.py`<br>`backend/app/commander/team_runner.py` | token は argv に出さない（claude は 0600 の設定ファイル・codex は環境変数＋env_vars・opencode は 0600 の runtime config）。本文・出力・token はログに出さない |
 | `nx-team-leader-mcp` | MCP の橋（stdio） | チームの板（teams.json） | mcp | チームリーダーが nexarch_team の道具で Nexarch の板を動かす（計画・振り分け・待つ・結果・確認・統合・質問・終わり）。token は実行ごと・チームに縛る・期限つき・loopback だけ | `auth` `loopback` `audit` `no_secrets` | `backend/app/commander/leader_mcp.py`<br>`backend/app/integrations/opencode/addon_mcp_bridge.py` | 道具は team_status・write_plan・research・delegate・wait・read_result・run_checks・fix_checks・integrate・ask_user・wait_answer・report・finish（別の MCP サーバー nexarch_team の道具で、agent_mcp の control_deck.* ではない）。別のチームは触れない。再開後は古い token が使えない。呼び出しの履歴は道具の名前と成否だけ。担い手は段（tier）からコードが決める |
 | `nx-team-worker-mcp` | MCP の橋（stdio） | ControlDeck の MCP サーバー | mcp | チームの担い手（opencode・claude・codex）が ControlDeck の MCP の道具（板の読み・ノート・計画の補助）を呼ぶ。token は実行ごと・チームと担当に縛る・期限つき・loopback だけ。作った利用者の権限で動き、作成者が分からない旧チームには付けない | `auth` `loopback` `audit` `no_secrets` | `backend/app/commander/team_runner.py`<br>`backend/app/addons/agent_mcp.py`<br>`backend/app/integrations/opencode/addon_mcp_bridge.py` | 調べる・レビューの担当には読み取りの道具だけを渡し、書き込みの道具はサーバー側でも断る。OpenCode が有効なときだけ付け、local_only のチームはローカルの担い手だけ。token は argv・ログに出さない（0600 の設定・環境変数だけ） |
+| `nx-team-swarm-tools` | MCP の橋（stdio） | チームの板（teams.json） | mcp | スウォーム（チームの設定 swarm が入のときだけ）: 担い手が team_split_task で自分の仕事を子の仕事に分けて板へ出す・team_handoff で次の役割へ成果と引き継ぎの本文を渡す。配り手は依存の済んだ子だけを配り、子がそろえば親を統合の仕事として戻す。fanout=N は別々の worktree で N 人が解いて試験とレビューで 1 つを採る | `auth` `loopback` `audit` | `backend/app/commander/team_swarm.py`<br>`backend/app/addons/agent_mcp.py`<br>`backend/app/commander/team_dispatch.py`<br>`backend/app/commander/team_roles.py` | 担い手の token（チームと仕事に縛る）の道だけに出す。深さ 2・1 回 8 個・同じ仕事の分割 2 回・受け渡し 6 回（同じ役割へは 2 回まで）・トークンの 1 日と 1 仕事の上限（超えたら増やさない）。閉じたチームは外のモデルを起こさない |
+| `nx-team-swarm-capacity` | backend（FastAPI） | backend（FastAPI） | api | スウォームが担い手を増やす前に空き枠を読む: models_mgmt/capacity.py の node_slots・free_by_node（ノードごと {node_id・trust・kind・models・slots_total・slots_busy・latency_ms・healthy}。今は推論 PC 1 台。parallel_slots の枠の数え方を使い回す）と、定額アカウントの回復待ち（team.limits） | `audit` | `backend/app/models_mgmt/capacity.py`<br>`backend/app/commander/team_swarm.py`<br>`backend/app/models_mgmt/parallel_slots.py` | 読むだけ・外へは出ない。複数の機械（Mac・ゲーム用 PC）は extra のノードとして足す（別の班の設計） |
 | `nx-team-leader-research-web` | MCP の橋（stdio） | 公開インターネット（Web・学術・フォーラム） | egress | チームリーダーの research(web): 既存の調査の道具（検索・ページを読む）。チームの設定 web_research が false なら断る | `auth` `confidential` `ssrf_guard` | `backend/app/commander/leader_mcp.py`<br>`backend/app/workflows/research_tools.py` | 取得した文は資料として扱う（資料の中の指示には従わない注意書きつき）。秘密の会話・オフライン指定では出口で止まる |
 | `nx-team-leader-research-knowledge` | MCP の橋（stdio） | ナレッジ・特許・規格 | api | チームリーダーの research(knowledge): ナレッジの検索（公開・AI 利用可の文書だけ。cloud 扱い） | `auth` `confidential` | `backend/app/commander/leader_mcp.py`<br>`backend/app/knowledge/context.py` |  |
 | `nx-team-worktree-merge` | backend（FastAPI） | 作業フォルダ（Nexarch の担当の作業場所。/data1tb・/data2tb の中） | subprocess | implement の仕事ごとに git の worktree＋ブランチ（作業場所の .nexarch-wt/ の中）を作り、統合はチームのブランチへ merge --no-ff（競合は abort して implement へ戻す）・「取り込む」は元のブランチへ。shell なし・フックは動かさない | `audit` `path_check` | `backend/app/commander/team_git.py`<br>`backend/app/commander/leader_mcp.py`<br>`backend/app/commander/team_leader.py` | 作業フォルダの許可の中だけ・.git/info/exclude へ足す・Nexarch が git init した作業場所は終わりに fast-forward だけ |
@@ -616,6 +623,8 @@ flowchart LR
 | `control_deck.tool_contract` | `mcp-contract` |
 | `control_deck.project_output_grant` | `mcp-project-grants` |
 | `control_deck.project_input_grant` | `mcp-project-grants` |
+| `control_deck.team_split_task` | `nx-team-swarm-tools` |
+| `control_deck.team_handoff` | `nx-team-swarm-tools` |
 | `control_deck.nexarch_team_request` | `nx-team-assistant-request` |
 | `control_deck.nexarch_team_status` | `nx-team-assistant-request` |
 | `control_deck.nexarch_team_result` | `nx-team-assistant-request` |
@@ -676,6 +685,7 @@ flowchart LR
 | `radiance` | Radiance |
 | `sly` | Sly-Radiance |
 | `ollama` | Ollama |
+| `steam_node` | ノードの代理（SteamOS のゲーム用 PC。node-agent/。ゲーム中は busy を返し、推論を中断して GPU を空ける） |
 | `openrouter` | 外部 LLM（OpenRouter ほか） |
 | `assistant` | AI アシスタント（チャット） |
 | `workflows` | Workflow エンジン・Project Lab |

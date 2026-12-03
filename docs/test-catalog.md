@@ -3,8 +3,8 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 370 ファイル、4041 テスト（目的の未記入 7 ファイル）
-- E2E: 177 spec、439 テスト
+- backend: 373 ファイル、4086 テスト（目的の未記入 7 ファイル）
+- E2E: 178 spec、441 テスト
 
 ## backend（backend/tests）
 
@@ -987,6 +987,29 @@
 - `test_leader_loop_restarts_after_stall` — _loop: 固まりの結果なら finish が無い限り _stall_resume を通り、続きから（resume=True）もう一度走る。
 - `test_stall_is_audited_and_shown_in_diagnostics`
 - `test_group_cpu_seconds_counts_descendants`
+
+### backend/tests/test_commander_team_swarm.py
+
+目的: Nexarch の AI チームのスウォーム（担い手の自動の増減・分割・fanout・受け渡し・守り）の試験。 目的: 利用者（2026-12-03）「swarm 機能をつけて。今は推論 PC しか使っていないが、今後は司令塔を分離し、Mac mini M5 とゲーム用の PC を 増強する」の要件を仕組みで守る（既定は切。切なら今までと同じ）。 - 増減: 枠が空けば増え、空かなければ増えない・swarm_max の上限・閉じたチームは外のモデルを起こさない・回復待ちの定額は使わない・ 空いた担い手は畳む。枠はノードごと（models_mgmt/capacity.py の node_slots・free_by_node）。 - 分割: 依存の済んだ子だけを配る・子がそろえば親を統合の仕事として戻す・深さ・数・回数の上限。 - fanout: N 人で解き、試験とレビューで 1 つを採り、残りは理由つきで取り下げる（リーダーの元の run_id は採った仕事へ付け替わる）。 - 受け渡し: 次の役割へ本文を渡す・連なりと往復の上限。 - 守り: 1 日・1 仕事のトークンの上限を超えたら増やさない。再起動（teams.json の読み直し）のあとも続きから。 根拠: docs/PLAN-nexarch-team.md「スウォーム」。CLI は本物を呼ばない（hold で実行を始めた状態のまま止める）。 隔離テストは env -u CONTROL_DECK_CONFIG で流す。
+
+- `test_swarm_is_off_by_default_and_validated`
+- `test_node_slots_shape_and_extra_nodes` — 枠の部品はノードごとの形で返す（今は local だけ・後から Mac を足せる）。
+- `test_off_keeps_role_count_and_on_scales_to_swarm_max`
+- `test_local_endpoint_follows_node_free_slots`
+- `test_cooling_subscription_is_not_used_and_falls_to_next`
+- `test_closed_team_never_spawns_external_models`
+- `test_idle_swarm_members_are_reaped_but_waiting_roles_keep_theirs`
+- `test_budget_stops_adding_but_not_running_one`
+- `test_split_dispatches_only_ready_children_then_integrates_parent`
+- `test_split_limits_depth_count_size_and_swarm_off`
+- `test_blocked_child_is_reported_as_wait_reason`
+- `test_fanout_picks_one_by_checks_and_drops_the_rest_with_reason`
+- `test_fanout_uses_review_role_verdict_when_several_pass`
+- `test_fanout_ignored_when_swarm_off_and_capped_by_budget`
+- `test_handoff_passes_text_to_next_role_and_stops_runaway`
+- `test_handoff_chain_length_limit`
+- `test_state_survives_restart_from_teams_json`
+- `test_worker_tools_only_for_swarm_on_team_workers`
 
 ### backend/tests/test_commander_team_t2b.py
 
@@ -3537,6 +3560,26 @@
 - `test_reader_takes_turn_before_prep_and_prep_yields` — リーダーが順番を待っている間は、下ごしらえが次のバッチの前に譲る（CPU の LLM を 2 つ起動しない）。
 - `test_reader_failed_flag_only_for_failed_extraction` — 目的: 本文の取り出しに失敗した記事だけ、一覧・ホームの応答に reader_failed=true が付く（成功・未取得・要約だけ失敗は false）。
 
+### backend/tests/test_node_agent.py
+
+目的: SteamOS ゲーム用 PC の「ノードの代理」（node-agent/）の試験。この機械で模擬（/proc・/sys の木・模擬の上流）。 目的: ゲーム中を取り違えない（Steam の画面・ダウンロード・Steam の道具は「ゲーム中」ではない）こと、ゲーム中は busy（gaming）にして新しい依頼を 503 で断り、走っている依頼を中断して llama-swap を止めること、終わって resume_delay の後に復帰すること、 鍵の無い要求を断ること、/status・/health の形（ゲートウェイの班と合わせた契約）、モデルの切り替えの保つ時間と待ち、 ゲーム中は切り替えないこと。 根拠: 利用者 2026-12-03「steamOS を積んだ推論 PC を API 化。ゲーム中を判断して利用をやめたり、中断してほしい」「モデルの切り替え機能は必要」。 同じ観点の試験は無い（./deck.sh test-catalog で確認済み・node-agent は新規）。実機（ゲーム用 PC）には触れない。
+
+- `test_reaper_means_gaming_and_steam_ui_does_not`
+- `test_steam_tools_zombies_and_names`
+- `test_extra_patterns_and_fdinfo`
+- `test_read_gpu_amd`
+- `test_gaming_flow_stop_wait_and_resume`
+- `test_manual_disable_file_and_api`
+- `test_no_switch_during_gaming`
+- `test_switch_hold_time`
+- `test_swap_yaml_lists_all_models`
+- `test_requests_without_key_are_refused`
+- `test_status_and_health_shape`
+- `test_busy_gaming_refuses_new_requests`
+- `test_switch_blocked_within_hold_returns_busy_switching`
+- `test_running_stream_is_aborted_when_game_starts`
+- `test_plain_http_only_on_loopback_or_tunnel`
+
 ### backend/tests/test_noesis_docs_sync.py
 
 目的: 目的: 公開の特許・規格を Noesis の知識の分野へ送る道（noesis_migrate --domain patents/standards・noesis_docs_sync）と、横断検索（knowledge/federated・noesis_tools の doc 種類）の試験。 Noesis は模擬（hub_link.call・hub_route.read を差し替える）。本物の Noesis・本番の DB・外への通信は使わない。 根拠: 2026-12-02 利用者「Noesis への同期と検索、横断検索などもお願いします」。共通の約束は doc-schema-20261202.md（文書の meta の形）。 守ること: - 送るのは公開かつ AI 利用可のものだけ。案件（区分が公開でない）・アイデア・コレクションが公開でないもの・購入した規格・判定が公開でない規格は読まない・送らない。 - 規格の分野は protection.is_protected_doc が常に守る側のまま。米国政府の公開規格（FAA・DoD 配布区分 A）だけが is_public_us_gov_standard の厳しい例外で通る。 - meta（要約・課題・解決手段・適用範囲・請求項など）を Noesis の meta.controldeck.doc と abstract に運ぶ。大きすぎれば削って上限に入れる。冪等・差分だけ・元で消えたものの取り下げ（多すぎれば止める）。 - 横断検索は順位の RRF で合わせ、移した文書の重複を 1 件にし両方の札を付ける。守る資料が結果にあれば Noesis へ問わない。Noesis が落ちても手元の結果を返す。
@@ -4878,6 +4921,23 @@
 - `test_relay_adopts_the_renewed_mcp_token_and_never_shows_it_to_the_box` — 目的: 上流は期限切れの token を通さないので、中継は上流が返す更新後の token へ乗り換える。箱へは見せない。
 - `test_relay_keepalive_renews_the_token_while_idle` — 目的: 使われないまま 8 時間たっても token が切れないよう、中継が定期的に上流へ問い合わせて更新する。
 - `test_redact_response_headers_drops_token_and_cookies_case_insensitively` — 目的: 上流の応答の頭から、更新後の MCP トークン・Cookie・接続の頭を、大文字小文字に関係なく除く（箱へ渡さない）。
+
+### backend/tests/test_search_bench.py
+
+目的: 検索の評価の物差し（tests/bench/search_bench.py）の部品の試験。物差しが狂うと、後で改善案の採否を誤るので、指標の計算・問いの集まりの形・判定器の採点を固定する。 目的: 指標（Recall・MRR・nDCG・重複率・種類の偏り）と DeepResearch の決定論の検査（数値・倍率・架空の引用）が定義どおりに出ること。 根拠: 2026-12-02 の検索の全面見直しで、入口ごとに同じ問い・同じ指標で測る必要があった。守る資料の文を問いに入れない決まりもここで確かめる。
+
+- `test_score_items_recall_mrr_ndcg_follow_the_definitions`
+- `test_recall_denominator_is_min_of_units_and_k`
+- `test_duplicates_and_kind_stats`
+- `test_news_unit_matches_any_title_alias_once`
+- `test_aggregate_counts_errors_as_zero_and_skips_unresolved`
+- `test_question_file_is_well_formed_and_uses_public_material_only`
+- `test_every_entry_has_questions_and_a_route`
+- `test_numeric_accuracy_and_ratio_check_are_deterministic`
+- `test_fabricated_citations_flags_out_of_range_numbers_and_unknown_urls`
+- `test_judge_scores_precision_recall_on_the_unsupported_side`
+- `test_cited_claims_pair_sentences_with_their_source`
+- `test_gold_seed_covers_every_verdict_label`
 
 ### backend/tests/test_searxng_helper.py
 
@@ -6262,6 +6322,13 @@
 - works without crypto and satisfies the backend contract
 - generates 1000 unique identifiers without crypto
 
+### frontend/e2e/commander-swarm.spec.ts
+
+目的: Nexarch のスウォーム（担い手の自動の増減・分割・fanout・受け渡し）の画面の E2E。API はモック。 目的（docs/PLAN-nexarch-team.md「スウォーム」）: エキスパートのチームの操作でスウォームを入にする → 雛形から起きた担い手・ ノードごとの空き枠・分割の親子・fanout の候補と採用・受け渡しの印が出る。普段（エキスパート切）は 1 行だけ。 320px と 1280px で横はみ出しが無いこと。実際の CLI は起こさない。
+
+- スウォーム ${label}px: 入にすると雛形から起きた担い手・親子・fanout・受け渡しが出る
+- スウォーム ${label}px エキスパート切: 普段は 1 行だけ
+
 ### frontend/e2e/commander-team.spec.ts
 
 目的: Nexarch の AI チーム（/commander?view=team）の E2E。API と端末の WebSocket はモック。 目的（docs/PLAN-nexarch-team.md T1）: チームを作る → メンバーに役割を付ける → タスクを作る → 担当へ送る → 報告を取り込む → 合格、の流れと、担当ファイルの重なりの警告・報告ありの印を確かめる。 T2a: 未検証の印・合格の確認ダイアログ・止まった／上限の印・通知の切り替えも確かめる。 T2b: チームの前提（brief）の編集・送る前のリセットの切り替え・確認のコマンドの入力と結果（✓／✗・出力）・ 「自動で直せず」（blocked）の印も確かめる。 T3a: ヘッドレスのメンバーを足す・実行中の表示（最後の行・経過・使用量）と止める・上限の方針（引き継ぐ／待つ）の切り替え・ 候補の順番の並べ替え・同時並列の設定・板の上の「同時に動いている数／上限」・作業場所と履歴（runs）の表示も確かめる。 T3b: 目標からチームを作る（チームリーダーの応答はモック）・役割の欄（自動の振り分け）・担い手の選び手（コンソールとモデルが別・ 考えるレベル）・引き継ぎ先を選ぶ（タスクのカードとコンソールのカード）・チームの既定（チームリーダー・保存先を一度だけ）。 利用者の決まり（2026-11-27）「不要な表示は隠し、必要ならエキスパートで開く」: 切（既定）と入の両方を撮る。 既存の T1〜T3a の流れはエキスパートを入にして通す（beforeEach）。タイトルに「エキスパート切」を含む試験だけ切のまま。 320px と 1280px で撮影し、横はみ出しが無いこと（モバイルは列が縦に並ぶ）を見る。
@@ -7227,7 +7294,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 547・試験 4480・目的の未記入 2（ラベル無しの従来の説明 168・対象を書いていない 385）
+- 試験ファイル 551・試験 4527・目的の未記入 2（ラベル無しの従来の説明 169・対象を書いていない 389）
 - 対象が消えた試験（統廃合の候補）: 8 件
 
   - `backend/tests/test_commander_teams.py`: `api:GET /commander/teams`（api の一覧に無い（消えた・改名した））
@@ -7243,7 +7310,7 @@
 
 | 機能 | 宣言 | 推定 |
 |---|---|---|
-| `addons` | 25 | 13 |
+| `addons` | 25 | 14 |
 | `ai-resources` | 9 | 11 |
 | `alerts` | 2 | 10 |
 | `app-studio` | 4 | 1 |
@@ -7259,9 +7326,9 @@
 | `llm-gateway` | 3 | 6 |
 | `logs` | 2 | 0 |
 | `memory` | 0 | 0 |
-| `models` | 13 | 81 |
+| `models` | 13 | 82 |
 | `news` | 1 | 26 |
-| `nexarch` | 0 | 29 |
+| `nexarch` | 0 | 31 |
 | `opencode` | 3 | 28 |
 | `patents` | 0 | 10 |
 | `platform-core` | 1 | 1 |
