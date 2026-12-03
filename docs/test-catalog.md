@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 380 ファイル、4207 テスト（目的の未記入 7 ファイル）
+- backend: 381 ファイル、4216 テスト（目的の未記入 7 ファイル）
 - E2E: 182 spec、458 テスト
 
 ## backend（backend/tests）
@@ -1454,6 +1454,20 @@
 - `test_route_verify_check_passes_skips_and_fails`
 - `test_feature_map_check_passes_skips_and_fails`
 - `test_generated_docs_and_git_driver_checks`
+
+### backend/tests/test_dev_metrics.py
+
+目的: 開発の物差し（`./deck.sh dev-metrics`、app/maintenance/dev_metrics.py）。計画 docs/PLAN-board-and-skills.md 段 0。 目的: ① 関門の記録（q-*.log）から PR ごとの回数・不合格・ぶつかり・実行中の run の除外・Noesis の `N#` 行の除外を正しく読む ② マージ後 7 日以内に同じファイルを触る「直し」の PR を元の PR に結ぶ（8 日後・生成物・docs・共有の登録簿・直しでない題名は結ばない） ③ 試験の台帳の同じ指紋が「解決の印」の後に出たら再発、印が無ければ連続の失敗で再発に数えない ④ 取れない源は 0 でなく「未計測」 ⑤ 利用者の訂正の記録の入口が追記でき、仕事ごとの直しに入る。 評価: 模擬データだけで期待の数が出る（外へは出ない。gh は差し替えた関数）。 対象: file:backend/app/maintenance/dev_metrics.py 根拠: 2026-12-04 利用者「掲示板などの計画はプロジェクトに記録し、開発を始めて」。対策の前に基準の値を取らないと効果を言えない（段 0）。
+
+- `test_parse_gate_log_counts_runs_verdicts_and_skips_unfinished`
+- `test_read_gate_runs_ignores_noesis_lines_and_missing_dir`
+- `test_post_merge_fix_links_only_same_code_file_within_7_days`
+- `test_hotspot_files_are_not_a_link`
+- `test_recurrence_needs_a_resolution_between_failures`
+- `test_read_fingerprint_events_from_ledger_and_flaky_excluded`
+- `test_events_record_and_missing_is_unmeasured`
+- `test_compute_weekly_values_and_unmeasured`
+- `test_fetch_merged_prs_uses_injected_runner_and_splits_full_windows`
 
 ### backend/tests/test_dev_sandbox.py
 
@@ -7487,7 +7501,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 562・試験 4665・目的の未記入 2（ラベル無しの従来の説明 172・対象を書いていない 393）
+- 試験ファイル 563・試験 4674・目的の未記入 2（ラベル無しの従来の説明 172・対象を書いていない 393）
 - 対象が消えた試験（統廃合の候補）: 10 件
 
   - `backend/tests/test_commander_teams.py`: `api:GET /commander/teams`（api の一覧に無い（消えた・改名した））
@@ -7530,7 +7544,7 @@
 | `project-lab` | 5 | 15 |
 | `remote` | 2 | 3 |
 | `route-map` | 0 | 1 |
-| `self-update` | 4 | 88 |
+| `self-update` | 4 | 89 |
 | `settings` | 2 | 13 |
 | `shell` | 3 | 1 |
 | `skills` | 1 | 7 |
