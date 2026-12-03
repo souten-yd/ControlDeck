@@ -126,3 +126,20 @@ def test_band_only_and_absence_sentences_are_not_evidence_numbers():
     assert not rq.is_evidence_number("THz帯（0.2〜2.5 THz）では FTIR で測定する。")          # 帯域の説明
     assert not rq.is_evidence_number("曲げ半径 1 mm 以下の定量的データは確認できていない。")  # 不在を述べる文
     assert not rq.is_evidence_number("SE ばらつき 2 dB 以内を大面積均一性の基準とする。")      # 提案の基準値
+
+
+def test_edit_sections_rejects_dropped_citations():
+    """目的: 最後の編集が出典の印を落とした章は採らない（出典つきの文の割合が下がるのを防ぐ・12/03 の評価）。"""
+    import asyncio
+    import json
+
+    from app.workflows import research_quality as rq
+
+    part = "## 主要分析\n\n" + "銅箔の遮蔽は帯域で効果が大きいと報告されている[1]。アルミ箔も同様の傾向を示す[2]。" * 12 + "\n"
+
+    async def complete(messages, **kw):
+        return json.dumps({"text": part.replace("[2]", "").strip()})
+
+    out, stat = asyncio.run(rq.edit_sections(part, complete, asyncio.Semaphore(1)))
+    assert stat["rejected"] == 1 and stat["edited"] == 0
+    assert "[2]" in out

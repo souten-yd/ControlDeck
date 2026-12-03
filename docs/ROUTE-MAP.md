@@ -9,7 +9,7 @@
 
 ## 検証の結果（`./deck.sh route-verify`）
 
-- 検査 1037 件: 合格 1037・既知の不合格 0・新しい不合格 0
+- 検査 1038 件: 合格 1038・既知の不合格 0・新しい不合格 0
 - 守りなしのルート: `dev-test-run`
 
 | 検査 | 合格 | 既知の不合格 | 新しい不合格 |
@@ -21,7 +21,7 @@
 | `llm_call_is_mapped` | 15 | 0 | 0 |
 | `mcp_tool_exists` | 53 | 0 | 0 |
 | `notify_kind_exists` | 24 | 0 | 0 |
-| `owner_exists` | 480 | 0 | 0 |
+| `owner_exists` | 481 | 0 | 0 |
 
 ## 守りの印（guards）
 
@@ -262,7 +262,7 @@ flowchart LR
 | `mcp-transport` | MCP の橋（stdio） | ControlDeck の MCP サーバー | mcp | MCP の入口（list_tools・call_tool）。権限ごとに見せる道具を絞る | `auth` `approval` `audit` | `backend/app/addons/agent_mcp.py`<br>`backend/app/addons/tokens.py` |  |
 | `mcp-lab` | ControlDeck の MCP サーバー | Workflow エンジン・Project Lab | mcp | Project Lab の実行の開始・状態・ログ・停止 | `auth` `audit` `approval` | `backend/app/addons/agent_mcp.py`<br>`backend/app/project_lab/runs.py` |  |
 | `mcp-report` | ControlDeck の MCP サーバー | backend（FastAPI） | mcp | 作業結果の報告 | `auth` `path_check` | `backend/app/addons/agent_mcp.py`<br>`backend/app/integrations/opencode/reports.py` |  |
-| `mcp-research` | ControlDeck の MCP サーバー | 公開インターネット（Web・学術・フォーラム） | mcp | 調査（Web・学術・Deep・複合）の実行 | `auth` `confidential` `ssrf_guard` | `backend/app/addons/agent_mcp.py`<br>`backend/app/workflows/deep_research.py`<br>`backend/app/workflows/research_verify.py`<br>`backend/app/workflows/research_numbers.py` | 外部へ出る調査。秘密の会話・オフライン指定では出口で止まる。Deep の章の執筆は models_mgmt/parallel_slots.free_slots の本数（モデルの空き枠。予備の既定 0）で同時に流す。レポートの後ろに検証の段（workflows/research_verify.py・research_numbers.py）: 主張を 1 事実ずつに分け、引用先の本文と照合して 7 値（supported・partially_supported・contradicted・derived・inferred・not_found・unverifiable）と別の 4 値（支持度・出典の信頼性・技術的正確性・適用可能性）で判定、数値は単位を揃えて決定論で再計算（比・dB・表皮深さ）。LLM は呼び出し元が渡した手元のモデルだけ（新しい出口なし）。検索の予算は段ごとに予約（全体 5・定量 7・原著 4・不足の補完 5・矛盾と反証 3）、重大な誤りが残れば「要確認」で確定しない。照合は同じ・ほぼ同じ主張を 1 回にまとめ（dup_of）、同じ出典の短い主張は 1 回の呼び出しでバッチ判定し、件数でなく時間の予算（設定 research:limits の verify_minutes・既定 20 分）を重要度（数値・比較・結論・推奨）の順に使う。決定論の検査（比・表皮深さ。金属箔の厚みと dB を含む）は予算の外で全件に走る。LLM の失敗は by=fallback で数えて関門と末尾の「検証の結果」へ、出典の印の崩れ（[RD]・範囲外）も warnings へ |
+| `mcp-research` | ControlDeck の MCP サーバー | 公開インターネット（Web・学術・フォーラム） | mcp | 調査（Web・学術・Deep・複合）の実行 | `auth` `confidential` `ssrf_guard` | `backend/app/addons/agent_mcp.py`<br>`backend/app/workflows/deep_research.py`<br>`backend/app/workflows/research_verify.py`<br>`backend/app/workflows/research_numbers.py`<br>`backend/app/workflows/research_quality.py` | 外部へ出る調査。秘密の会話・オフライン指定では出口で止まる。Deep の章の執筆は models_mgmt/parallel_slots.free_slots の本数（モデルの空き枠。予備の既定 0）で同時に流す。レポートの後ろに検証の段（workflows/research_verify.py・research_numbers.py）: 主張を 1 事実ずつに分け、引用先の本文と照合して 7 値（supported・partially_supported・contradicted・derived・inferred・not_found・unverifiable）と別の 4 値（支持度・出典の信頼性・技術的正確性・適用可能性）で判定、数値は単位を揃えて決定論で再計算（比・dB・表皮深さ）。根拠の無い数値（not_found・unverifiable・not_checked）は数値と条件・出典の題名・DOI で狙いを絞って再検索し（予算は数値を先に・収集の段の残りも借りる）、それでも無ければ本文から外す（段落は LLM で書き直し、数値が増えていないことを決定論で確かめ、通らなければ文ごと消す。workflows/research_quality.py）。統合では章の担当範囲を先に決め、重複を統合し、章ごとの最後の編集（検査つき）をかける。LLM は呼び出し元が渡した手元のモデルだけ（新しい出口なし）。検索の予算は段ごとに予約（全体 4・定量 6・原著 3・不足の補完 9・矛盾と反証 2）、重大な誤りが残れば「要確認」で確定しない。照合は同じ・ほぼ同じ主張を 1 回にまとめ（dup_of）、同じ出典の短い主張は 1 回の呼び出しでバッチ判定し、件数でなく時間の予算（設定 research:limits の verify_minutes・既定 20 分）を重要度（数値・比較・結論・推奨）の順に使う。決定論の検査（比・表皮深さ。金属箔の厚みと dB を含む）は予算の外で全件に走る。LLM の失敗は by=fallback で数えて関門と末尾の「検証の結果」へ、出典の印の崩れ（[RD]・範囲外）も warnings へ |
 | `mcp-knowledge` | ControlDeck の MCP サーバー | ナレッジ・特許・規格 | mcp | ナレッジの検索（つないでいれば Noesis の公開の行も横断で足す） | `auth` `confidential` | `backend/app/addons/agent_mcp.py`<br>`backend/app/knowledge/unified_search.py`<br>`backend/app/knowledge/federated.py` | 中身は串刺し検索のエンジン（search-unified。cloud 扱い）。件数＋最大 5 行と上位の骨格。Noesis へは、結果・範囲に守る資料が無いときだけ問う（knowledge/federated）。返すのは公開・AI 利用可の行だけ |
 | `mcp-noesis` | ControlDeck の MCP サーバー | Noesis | mcp | Noesis（ハブ）を探す・読む・変化と食い違いを見る道具 3 本（旧 news_knowledge を吸収）。記事・物・出来事の短い一覧→ref で中身→物の変化・食い違い（出どころ違いで値が違う組。LLM なし・件数＋最大 5 行）と条件つきの数値 | `auth` `confidential` | `backend/app/addons/agent_mcp.py`<br>`backend/app/knowledge/noesis_tools.py` | MCP の相手のモデルは分からないので公開の区分だけ（行ごとに区分と protection を検査）。見張りの一覧・好み・調査の記録・金庫の分野は出さない（見張りの変化は notify-noesis-watch のローカルの仕事だけが引く）。ハブへは読む API だけ（LAN）。件数・大きさに上限 |
 | `mcp-patent` | ControlDeck の MCP サーバー | backend（FastAPI） | mcp | 特許の道具 2 本（patent_get: 番号で取る＝無ければ取り込む・書誌/要約/独立請求項/課題/解決手段を短く返す、patent_search: 語で探す＝番号・題名・出願人の最大 5 行）。AI アシスタントのチャットの道具 patent_get・patent_search も同じ中身 | `auth` `approval` `audit` `confidential` | `backend/app/addons/agent_mcp.py`<br>`backend/app/knowledge/patent_tools.py`<br>`backend/app/workflows/chat_tools.py` | 取得は既存の道だけ（knowledge/sources の gpatents → Web 収集 fetch.collect〔robots・関所・専用の取り出し〕。外への出口は ext-knowledge-sources）。語で探すのは利用者の承認（approved=true）が要り、承認なしは送らず承認を求める文を返す。承認があっても patents/egress.check（案件の未公開の文章の写し）を通す。秘密の会話（守る資料に触れた会話）では語も番号も外へ出さない。MCP の相手は cloud とみなし守る資料を返さない。監査 patent.search_tool は語でなく長さと承認の有無だけ。件数＋最大 5 行 |

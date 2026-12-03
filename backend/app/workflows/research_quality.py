@@ -330,6 +330,9 @@ async def edit_sections(report: str, complete: Complete | None, gate: asyncio.Se
             stat["rejected"] += 1
             return part
         problems = check_rewrite(part, cand, set())
+        lost = set(_CITE.findall(part)) - set(_CITE.findall(cand))
+        if lost:   # 編集で出典の印を落とさない（12/03 の評価で出典つきの文の割合が 0.68→0.53 に下がった）
+            problems.append(f"出典の印が消えた: {sorted(lost, key=int)[:5]}")
         if not cand.startswith("## ") or len(cand) < 0.6 * len(part):
             problems.append("章の形が崩れた・短すぎる")
         if problems:

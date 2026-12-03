@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 379 ファイル、4197 テスト（目的の未記入 7 ファイル）
+- backend: 380 ファイル、4207 テスト（目的の未記入 7 ファイル）
 - E2E: 182 spec、458 テスト
 
 ## backend（backend/tests）
@@ -4708,6 +4708,21 @@
 - `test_every_research_route_saves_through_from_chat` — OpenCode の前の調べ・MCP の精密調査・ワークフローも調査として保存する。ローカルの情報源を使ったときは保存しない。
 - `test_diagnose_reports_counts_and_warns_about_unjudged_claims`
 
+### backend/tests/test_research_quality.py
+
+目的: DeepResearch の数値の根拠と文章の質（根拠の無い数値を外す・書き直しで数値を増やさない・再検索の配分・重複の統合・品質の物差し）。 目的: 利用者「根拠がない数値は載せたくない・弾くと文章がおかしくなる場合は見直す・文章の質を高める」。検証で根拠が確認できなかった数値は 再検索し、それでも無ければ本文から外す。外して文が崩れる段落は書き直し、書き直しで新しい数値が増えないことを決定論で確かめる。 評価: 外した後に根拠の無い数値が 0・書き直しが数値を足したら採らず文ごと消す・数値の再検索が先に予算を使う・同じ事実は 1 か所だけ残る。 対象: file:backend/app/workflows/research_quality.py, file:backend/app/workflows/research_verify.py, file:backend/app/workflows/deep_research.py 根拠: 2026-12-03 利用者の方針と 12/02 の実レポート（Mu-metal 25〜35 dB が 5 回以上・英字の出典の印 322 か所・根拠の無い数値）。
+
+- `test_duplicates_are_merged_outside_summary_and_citations_move`
+- `test_metrics_measure_duplicates_stray_marks_and_conditions`
+- `test_check_rewrite_rejects_new_numbers_and_leftover_removed_numbers`
+- `test_strip_numbers_rewrites_when_valid_and_deletes_sentence_when_llm_adds_numbers`
+- `test_numeric_ungrounded_claims_are_selected_and_counted`
+- `test_numeric_queries_use_numbers_title_and_doi_and_direct_urls`
+- `test_followup_gives_numeric_claims_the_budget_first`
+- `test_verify_report_removes_ungrounded_number_and_lists_it`
+- `test_band_only_and_absence_sentences_are_not_evidence_numbers`
+- `test_edit_sections_rejects_dropped_citations` — 目的: 最後の編集が出典の印を落とした章は採らない（出典つきの文の割合が下がるのを防ぐ・12/03 の評価）。
+
 ### backend/tests/test_research_tools.py
 
 目的: サイト指定の調査・依頼の理解・時の解決・本文での日付の確認のテスト（HTTP・LLM・SearXNG はすべてモック）。 目的と根拠: 2026-11-22 利用者の依頼（Reddit・GIGAZINE・公式ページの中を調べる／『なんとかについて調べて』で関係ないものを選ぶ／ 『今日の横浜の天気』で過去の天気を拾う）。守ること: 検索の件数が足りること（語を広げても site を保つ）、ページは focus に近い段落が上に来て リンクを辿れること、今日がいつかを全部の段へ渡し「今日」を日付に直すこと、日付の合わないページを捨てて探し直すこと、 秘密の会話・社内のアドレスへは通信しないこと。
@@ -7472,7 +7487,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 561・試験 4655・目的の未記入 2（ラベル無しの従来の説明 172・対象を書いていない 393）
+- 試験ファイル 562・試験 4665・目的の未記入 2（ラベル無しの従来の説明 172・対象を書いていない 393）
 - 対象が消えた試験（統廃合の候補）: 10 件
 
   - `backend/tests/test_commander_teams.py`: `api:GET /commander/teams`（api の一覧に無い（消えた・改名した））
@@ -7523,7 +7538,7 @@
 | `system` | 4 | 11 |
 | `terminal` | 9 | 10 |
 | `web-egress` | 0 | 10 |
-| `workflows` | 35 | 37 |
+| `workflows` | 35 | 38 |
 
 試験の無い機能: `memory`
 
