@@ -47,6 +47,7 @@ RERANK_BUDGET_S = 0.7           # 並べ直しの待ちの上限（超えたら�
 VECTOR_ONLY_MAX_RANK = 2         # 意味の近さだけ（語・番号・題名の裏づけなし）の候補は、上位 2 位までだけ残し、点を半分にする（無関係な種類が混ざるのを防ぐ）
 VECTOR_ONLY_FACTOR = 0.5
 RERANK_WEIGHT = 1.0
+NAME_BOOST = 1.0 / (RRF_K + 1)      # 題名が問いと同じ候補（名指し）への加点。順位 1 位ぶん。種類をまたぐ合算で、名指しの物が記事に負けないように
 TRANSLATE_BUDGET_S = 0.8         # 訳がこの時間内に返らなければ使わない（数百 ms）
 TRANSLATE_CACHE_MAX = 2000
 SHARE_CAP = 0.5                  # 1 ページの中で 1 種類が占める上限（複数の種類に結果があるとき）
@@ -186,6 +187,7 @@ class Cand:
     rerank: float | None = None
     final: float = 0.0
     key: str = ""
+    named: bool = False               # 題名が問いとそのまま同じ（名指しの検索。物・出来事・製品名）
 
 
 _rows_cache: dict = {"at": 0.0, "rows": {}, "tokens": {}, "df": {}}
@@ -502,6 +504,8 @@ def _title_signal(cands: dict[str, Cand], q: str) -> None:
             k = _title_key(t or "")
             if len(k) >= 4 and k in nq:
                 hits.append((len(k), c))
+                if k == nq:
+                    c.named = True
                 break
     hits.sort(key=lambda h: -h[0])
     for rank, (_, c) in enumerate(hits[:POOL], 1):
@@ -1114,10 +1118,10 @@ async def _search(p: Params, *, vector_fn=None, noesis_fn=None, rerank_fn=None) 
         rr = {c.ref: i for i, c in enumerate(order, 1)}
         base = {c.ref: i for i, c in enumerate(sorted(pool, key=lambda c: -c.rrf), 1)}
         for c in pool:
-            c.final = (EXACT_BOOST if c.exact else 0.0) + 1.0 / (RRF_K + base[c.ref]) + (RERANK_WEIGHT / (RRF_K + rr[c.ref]) if c.ref in rr else 0.0)
+            c.final = (EXACT_BOOST if c.exact else 0.0) + (NAME_BOOST if c.named else 0.0) + 1.0 / (RRF_K + base[c.ref]) + (RERANK_WEIGHT / (RRF_K + rr[c.ref]) if c.ref in rr else 0.0)
     else:
         for c in pool:
-            c.final = c.rrf
+            c.final = c.rrf + (NAME_BOOST if c.named else 0.0)
     if p.sort == "newest":
         pool.sort(key=lambda c: (_row_date(c), c.final), reverse=True)
     else:
