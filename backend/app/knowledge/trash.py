@@ -318,6 +318,11 @@ def preview_collection(name: str) -> dict:
     shard, rows = _collection_docs(name)
     ref = store.require_collection(name)
     protected = books = standards = 0
+    conn = store.connect(shard)
+    try:
+        chunks = int(conn.execute("SELECT COUNT(*) FROM chunks WHERE collection_id=?", (ref.id,)).fetchone()[0])
+    finally:
+        conn.close()
     for r in rows:
         meta = _meta(r["meta"])
         doc = {"shard": shard, "sensitivity": r["sensitivity"], "ai_use": r["ai_use"], "meta": meta, "collection": name}
@@ -325,7 +330,7 @@ def preview_collection(name: str) -> dict:
         books += 1 if ref.kind == "book" or meta.get("category") == "book" else 0
         standards += 1 if shard == "standards" else 0
     fixed = collection_groups.is_fixed(name)
-    return {"collection": name, "documents": len(rows), "protected": protected, "books": books, "standards": standards,
+    return {"collection": name, "documents": len(rows), "chunks": chunks, "protected": protected, "books": books, "standards": standards,
             "fixed": fixed, "keeps_collection": fixed, "retention_days": RETENTION_DAYS}
 
 

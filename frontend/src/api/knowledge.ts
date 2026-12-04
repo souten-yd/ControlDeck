@@ -159,7 +159,7 @@ export interface TrashItem {
 }
 export interface TrashedCollection { collection: string; count: number; deleted_at: number; purge_at: number; days_left: number }
 export interface CollectionDeletePreview {
-  collection: string; documents: number; protected: number; books: number; standards: number;
+  collection: string; documents: number; chunks: number; protected: number; books: number; standards: number;
   fixed: boolean; keeps_collection: boolean; retention_days: number; legacy?: boolean;
 }
 export interface LibraryFacet { name: string; count: number }

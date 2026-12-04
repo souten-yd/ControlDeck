@@ -34,7 +34,7 @@ export function DeleteCollection({ name, label, onClose }: { name: string; label
       <div data-testid="delete-collection-confirm" className="mt-3 space-y-1 text-sm">
         {isLoading ? <Skeleton className="h-10" /> : error ? <p className="text-xs text-red-600">{error instanceof Error ? error.message : String(error)}</p> : data && (
           <>
-            <p className="num font-medium">消える（ごみ箱へ入る）文書: {data.documents.toLocaleString()} 件</p>
+            <p className="num font-medium">消える（ごみ箱へ入る）文書: {data.documents.toLocaleString()} 件<span className="font-normal text-zinc-500">（チャンク {data.chunks.toLocaleString()}）</span></p>
             {parts.length > 0 && <p className="text-xs text-zinc-600 dark:text-zinc-300">うち {parts.join("・")}</p>}
             {keeps && <p className="text-xs text-zinc-500">この置き場はコードが自動で作る決まった置き場なので、置き場そのものは残り、中身だけがごみ箱へ入ります。</p>}
           </>

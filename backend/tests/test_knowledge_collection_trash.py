@@ -108,6 +108,14 @@ def test_preview_counts_books_protected_and_standards_without_writing(seeded):
     assert _titles("books") == ["ある本"]            # 読むだけ
 
 
+def test_preview_counts_documents_not_chunks(seeded):
+    from app.knowledge import store, trash
+
+    store.add_document("books", [store.NewChunk(f"段落 {i}") for i in range(40)], title="長い本", body="x", ext_id="long")
+    p = trash.preview_collection("books")
+    assert p["documents"] == 2 and p["chunks"] == 41 and p["books"] == 2      # 文書は 2 冊・断片は 41
+
+
 def test_news_and_reserved_names_are_refused(seeded):
     from app.knowledge import store, trash
 

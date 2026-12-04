@@ -19,7 +19,7 @@ const row = (collection: string, kind: string, category: string, label: string, 
   collection, shard: "general", kind, chunks: 12, documents: 3, strategy: "recursive", search_mode: "hybrid", embed_model: "x", description: "",
   category, category_label: "", label, fixed: false, sensitivity: "confidential", updated: 1_796_000_000, ...extra });
 const ROWS = [
-  row("books", "book", "book", "本", { documents: 5, fixed: true }),
+  row("books", "book", "book", "本", { documents: 1, chunks: 11922, fixed: true }),
   row("patent-sources", "patent", "patent", "特許（公開データ）", { shard: "patents", fixed: true }),
   row("standards", "standard", "standard", "規格", { shard: "standards", documents: 11, fixed: true }),
   row("research", "general", "research", "調査の結果（AI の答え）", { fixed: true }),
@@ -35,8 +35,8 @@ async function stub(page: Page) {
   await page.route("**/api/v1/knowledge/collections/*/delete-preview", (route) => {
     const name = decodeURIComponent(new URL(route.request().url()).pathname.split("/").at(-2) ?? "");
     const fixed = ["books", "standards"].includes(name);
-    return route.fulfill({ json: { collection: name, documents: name === "books" ? 11922 : 3, protected: name === "books" || name === "standards" ? 11922 : 0,
-      books: name === "books" ? 11922 : 0, standards: name === "standards" ? 11 : 0, fixed, keeps_collection: fixed, retention_days: 30 } });
+    return route.fulfill({ json: { collection: name, documents: name === "books" ? 1 : 3, chunks: name === "books" ? 11922 : 30, protected: name === "books" || name === "standards" ? 1 : 0,
+      books: name === "books" ? 1 : 0, standards: name === "standards" ? 11 : 0, fixed, keeps_collection: fixed, retention_days: 30 } });
   });
   await page.route(/\/api\/v1\/knowledge\/collections\/[^/]+$/, (route) => {
     if (route.request().method() !== "DELETE") return route.fallback();
@@ -100,9 +100,12 @@ test("消す確認が件数と種類を出し、決まった置き場は中身�
   await page.goto("/knowledge?tab=add");
   await page.getByRole("button", { name: "本を削除" }).click();
   const dlg = page.getByTestId("delete-collection-confirm");
-  await expect(dlg).toContainText("11,922 件");
-  await expect(dlg).toContainText("守る資料 11922 件");
-  await expect(dlg).toContainText("本 11922 件");
+  // 1 文書・11,922 チャンクの本: 文書の数を出し、チャンクは添えるだけ（チャンクを文書として数えない）
+  await expect(dlg).toContainText("消える（ごみ箱へ入る）文書: 1 件");
+  await expect(dlg).toContainText("チャンク 11,922");
+  await expect(dlg).toContainText("守る資料 1 件");
+  await expect(dlg).toContainText("本 1 件");
+  await expect(dlg).not.toContainText("文書: 11,922 件");
   await expect(dlg).toContainText("置き場そのものは残り");
   await photo(page, "after-1280-delete-fixed");
   await page.getByRole("button", { name: "中身をごみ箱へ" }).click();

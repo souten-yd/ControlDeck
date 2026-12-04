@@ -143,7 +143,7 @@ async def delete_preview(name: str, user: User = Depends(require_permission("wor
     if not rag.collection_exists(name):
         raise HTTPException(status_code=404, detail="コレクションが見つかりません")
     if kstore.find_collection(name) is None:     # まだ取り込んでいない旧コレクション（ごみ箱は通らない）
-        return {"collection": name, "documents": 0, "protected": 0, "books": 0, "standards": 0, "fixed": False,
+        return {"collection": name, "documents": 0, "chunks": 0, "protected": 0, "books": 0, "standards": 0, "fixed": False,
                 "keeps_collection": False, "retention_days": trash.RETENTION_DAYS, "legacy": True}
     return await asyncio.to_thread(_trash_errors, trash.preview_collection, name)
 
