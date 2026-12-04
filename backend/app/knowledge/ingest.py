@@ -22,7 +22,7 @@ from pathlib import Path
 from app.config import data_dir
 
 from app.knowledge import docextract, docview, intake, pdf_ingest, pdf_tables, stages, store
-from app.knowledge.reader import classify as reader_classify, core as reader_core, giveup as reader_giveup, graph as reader_graph, profiles as reader_profiles, tiers as reader_tiers
+from app.knowledge.reader import classify as reader_classify, core as reader_core, giveup as reader_giveup, exclusive as reader_exclusive, graph as reader_graph, profiles as reader_profiles, tiers as reader_tiers
 
 logger = logging.getLogger("control_deck.knowledge.ingest")
 
@@ -286,7 +286,8 @@ async def _extract_layout(path: Path, shard: str, extracted, ckpt: Path, use_vlm
                 # 分類（前段）: グラフの枠・図の中の罫線を表と取り違えていないか。表でないと分かったものは表の方法を使わない（VLM なし）
                 cstat = reader_classify.classify_tables(result.layout["pages"])
                 # 表: 方法（layout・text_grid・vlm）を点数で選ぶ。VLM は渡してよい文書で、他の方法が基準に届かないときだけ（読んだ VLM の分類も残る）
-                stat = await pdf_tables.refine_pages(path, result.layout["pages"], texts, budget=max(left - gstat["asked"], 0), job=job, vlm_ok=use_vlm, tier=tier)
+                stat = await pdf_tables.refine_pages(path, result.layout["pages"], texts, budget=max(left - gstat["asked"], 0), job=job, vlm_ok=use_vlm, tier=tier,
+                                                 concurrency=reader_exclusive.concurrency())
                 stat["asked"] += gstat["asked"]
                 if tier.full_page and use_vlm:
                     # 最高: ページ全体も VLM で読み、機械が落とした表・グラフを拾い、文字層との欠落率を出す（reader/tiers.py）

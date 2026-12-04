@@ -84,7 +84,7 @@ def _fake_vlm(monkeypatch, calls: list, *, fused=FUSED_ANSWER, clean=CLEAN_ANSWE
     """表の問いは呼ばれた順の答え（先頭の表の次は clean）。graph の意味づけは specs を順に返す。"""
     state = {"table": 0, "spec": 0}
 
-    async def vlm(prompt, png, job=None, *, max_tokens=2048):
+    async def vlm(prompt, png, job=None, *, max_tokens=2048, **kw):
         if prompt == pdf_tables.TABLE_PROMPT:
             calls.append("table")
             rows = fused if state["table"] % 2 == 0 else clean
@@ -266,7 +266,7 @@ def test_vlm_ask_refuses_a_non_local_destination_and_marks_requests_local_only(m
 def test_the_only_door_to_the_vision_model_is_vlm_ask():
     """knowledge/ の中で vision.analyze を解決して画像を送る場所は pdf_ingest.vlm_ask だけ（行き先の保証が 1 か所に集まっている）。"""
     root = Path(pdf_ingest.__file__).parent
-    hits = [str(p.relative_to(root)) for p in root.rglob("*.py") if re.search(r"""vision\.analyze["']\s*\)""", p.read_text("utf-8"))]
+    hits = [str(p.relative_to(root)) for p in root.rglob("*.py") if re.search(r"""vision\.(?:analyze|table)["']""", p.read_text("utf-8"))]
     assert hits == ["pdf_ingest.py"], hits
     src = Path(pdf_ingest.__file__).read_text("utf-8")
     body = src[src.index("async def vlm_ask"):src.index("async def describe_page")]

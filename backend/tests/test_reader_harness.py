@@ -481,7 +481,7 @@ def test_table_read_by_vlm_that_is_really_a_diagram_is_not_a_table(tmp_path, mon
     """VLM が「表ではなく流れ図」と分類したら、表として保存・検索しない（block.not_table）。分類は block に残る。"""
     from tests.test_pdf_all_pages import _fused_page
 
-    async def vlm(prompt, png, job=None, *, max_tokens=2048):
+    async def vlm(prompt, png, job=None, *, max_tokens=2048, **kw):
         return json.dumps({"kind": "diagram", "reason": "箱と矢印の流れ図", "rows": []}), "vlm-test"
 
     monkeypatch.setattr(pdf_ingest, "vlm_ask", vlm)
@@ -497,7 +497,7 @@ def test_table_read_by_vlm_that_is_really_a_diagram_is_not_a_table(tmp_path, mon
 
 
 def _eye_vlm(monkeypatch, kind: str):
-    async def vlm(prompt, png, job=None, *, max_tokens=2048):
+    async def vlm(prompt, png, job=None, *, max_tokens=2048, **kw):
         from app.knowledge.reader import classify
 
         if prompt == classify.CLASSIFY_PROMPT:
@@ -611,7 +611,7 @@ def test_row_count_check_flags_a_table_cut_short(tmp_path, monkeypatch):
         ops += _text(300, 480 - i * 14, 10, a) + _text(400, 480 - i * 14, 10, b)
     path = _write(tmp_path, ops)
     cut = [["Load (kVA)", "Unbalance (VA)"]] + [list(r) for r in data[:4]]            # 4 行で切れた読み
-    async def vlm(prompt, png, job=None, *, max_tokens=2048):
+    async def vlm(prompt, png, job=None, *, max_tokens=2048, **kw):
         return json.dumps({"kind": "table", "rows": cut}), "vlm-test"
 
     monkeypatch.setattr(pdf_ingest, "vlm_ask", vlm)
@@ -620,7 +620,7 @@ def test_row_count_check_flags_a_table_cut_short(tmp_path, monkeypatch):
     assert "rows_missing" in got[0]["warnings"] and len(got[0]["missing_rows"]) == 3
     assert "未確認" in pdf_tables.passage(got[0], 1)
     full = [["Load (kVA)", "Unbalance (VA)"]] + [list(r) for r in data]
-    async def vlm_full_rows(prompt, png, job=None, *, max_tokens=2048):
+    async def vlm_full_rows(prompt, png, job=None, *, max_tokens=2048, **kw):
         return json.dumps({"kind": "table", "rows": full}), "vlm-test"
 
     monkeypatch.setattr(pdf_ingest, "vlm_ask", vlm_full_rows)

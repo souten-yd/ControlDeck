@@ -31,6 +31,14 @@
 - 画面: 資料の詳細に「全文を訳す」（モデル・優先度はエキスパート。AI に入れられない資料には出さない）と訳の読み方（原文・訳・並べて・前の訳）。Knowledge に「翻訳」タブ（キューに物があるときだけ）。待避の設定・塊の指定はエキスパート。
 - 試験: `tests/test_translate_queue.py`（9 件・LLM は模擬）、E2E `knowledge-translate-queue.spec.ts`（320px・1280px・エキスパートの切と入）。
 - 未確認: 本物の LLM での全文の訳・待避の実機・クラウドへ出す選択（公開の資料でも手元だけ。外部への送り出しの口 `cloud.CALLERS` を足す設計が要るため未実装）・大きな本の所要時間・複数 GPU の同時訳。
+## 2026-12-04 Knowledge の表の読み取りを速く正確に（並列・構造の確かめ・表専用 VLM・GPU の専有）
+
+- 利用者「PDF・本の取り込みで、表の読み取りを速く正確にする」。実測 `~/ControlDeck-評価/2026-12-04-文書専用VLMの実測.md`（機械の抽出は文字は正確だが構造が崩れる＝高信頼 10 表で 3/10・MinerU2.5 は構造 10/10・文字 0.947・罫線なし表 0.954・VLM は同時 4〜8 本で頭打ち・描画＋機械の抽出は 2 プロセスで足りる）。
+- **並列**（`pdf_tables.refine_pages(concurrency=)`・`reader/tiers.vlm_concurrency` 既定 4・`PUT /knowledge/ingest/tuning`）: 表ごとの読みを同時 N 本で先に走らせ、block への取り込みは元の順に 1 件ずつ。1 件の失敗は `stat.errors` と `giveup=read_error` に残して続け、全体の中断は先読みの読みも取り消す。ページの描画は CPU の別プロセス 2（`render_region_async`・`tiers.render_workers`）。機械の抽出（docextract）は塊ごとの `table_base` が前の塊に依存するため、並べていない（実測では律速でない）。
+- **標準の段の構造の確かめ**（`pdf_tables.structure_issues`）: quality_issues に `split_columns`・`text_mismatch` を足し、`score_table`（方法の選定）と `_targets`（VLM へ回す表）が共通で使う。崩れの印のある表だけ VLM へ、崩れていない表は機械のまま。RULES_VERSION=4・STAGE_VERSIONS.tables=4（既存の文書は reader/refresh の対象になる）。
+- **表専用の VLM**: `ai_gateway` の `vision.table`（Sly-Radiance の `doc_vlm=table` の登録を選ぶ）。`pdf_ingest.vlm_ask(role=table)` が先に試し、登録なし・手元の検査を通らない・答えなし・落ちているときは今の `vision.analyze` へ戻る（道は 1 本のまま）。答えは OTSL（`parse_otsl`）。グラフは今の送り先。登録は `sly_radiance.save_instance(doc_vlm="table")`（最大 16 系列・util 0.25〜0.90・`--limit-mm-per-prompt {"image":1,"video":0}`・`--enforce-eager`・SDPA の回避は sitecustomize を `/sitecustom` に置き `PYTHONPATH` で読ませる・`--entrypoint /opt/vllm/bin/vllm`）。`runtime_provider` に `extra_body`（`skip_special_tokens:false`）。設定 `table_vlm` で切れる。
+- **GPU を専有する一括モード**（`reader/exclusive.py`・`resource_provider.begin_exclusive/end_exclusive`）: 画面ではエキスパートの「GPU を専有して速く読む」（取り込み・作り直し・読み直し。既定は使わない・settings.manage）。常駐 LLM を drain して降ろし、専有の間は他の LLM 要求を待たせ（持ち主の流れだけ `EXCLUSIVE_CALLER` で通す）、表専用 VLM を util 0.85・同時数 8 で載せ、終わる・中断・最長時間（既定 4 時間・`lending_tick`）のどれでも止めて元のモデルを戻す。降ろせない・登録なしのときは専有せず通常の方式で続ける。
+- 試験: `tests/test_table_reading_fast.py`（21 件）。既存の試験の VLM の模擬に `**kw` を足した。実機（MinerU の登録・起動・本番の LLM の入れ替え）は未確認。
 
 ## 2026-12-04 Knowledge の PDF 取り込み品質の段・手元の VLM の範囲・断念した図表の画像保存
 

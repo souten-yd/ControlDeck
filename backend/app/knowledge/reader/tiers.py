@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import re
 from collections import Counter
 from dataclasses import dataclass
@@ -73,8 +74,79 @@ def set_default(name: str) -> str:
 
     if name not in TIERS:
         raise ValueError(f"不明な品質の段: {name}")
-    write_json(_settings_path(), {"default": name}, make_parents=True)
+    write_json(_settings_path(), {**_read_settings(), "default": name}, make_parents=True)       # 他の設定（同時数など）を消さない
     return name
+
+
+# ---------------------------------------------------------------- 表の読みの並列・送り先の設定（2026-12-04 文書専用 VLM の実測）
+
+DEFAULT_VLM_CONCURRENCY = 4        # 実測: VLM は同時 4〜8 本で頭打ち（Paddle 68 件/分・MinerU 26 件/分・qwen 35 件/分）
+MAX_VLM_CONCURRENCY = 16
+DEFAULT_EXCLUSIVE_CONCURRENCY = 8
+DEFAULT_EXCLUSIVE_MAX_SECONDS = 4 * 3600
+DEFAULT_RENDER_WORKERS = 2         # 実測: 描画＋機械の抽出は 2 プロセスで VLM より 2 桁速い
+
+
+def _read_settings() -> dict:
+    try:
+        data = json.loads(_settings_path().read_text("utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def _int_setting(key: str, default: int, low: int, high: int) -> int:
+    try:
+        value = int(_read_settings().get(key, default))
+    except (TypeError, ValueError):
+        return default
+    return max(low, min(high, value))
+
+
+def vlm_concurrency(exclusive: bool = False) -> int:
+    """1 冊の中で表・図の VLM を同時に投げる本数。環境変数 CONTROL_DECK_PDF_VLM_CONCURRENCY が設定より先。"""
+    env = os.environ.get("CONTROL_DECK_PDF_VLM_CONCURRENCY")
+    if env and env.isdigit():
+        return max(1, min(MAX_VLM_CONCURRENCY, int(env)))
+    if exclusive:
+        return _int_setting("exclusive_concurrency", DEFAULT_EXCLUSIVE_CONCURRENCY, 1, MAX_VLM_CONCURRENCY)
+    return _int_setting("vlm_concurrency", DEFAULT_VLM_CONCURRENCY, 1, MAX_VLM_CONCURRENCY)
+
+
+def render_workers() -> int:
+    env = os.environ.get("CONTROL_DECK_RENDER_WORKERS")
+    if env and env.isdigit():
+        return max(0, min(8, int(env)))
+    return _int_setting("render_workers", DEFAULT_RENDER_WORKERS, 0, 8)
+
+
+def table_vlm_enabled() -> bool:
+    """表専用の VLM（登録があるときだけ使う）を使うか。切ると今の vision（qwen 等）だけ。"""
+    return _read_settings().get("table_vlm", True) is not False
+
+
+def exclusive_max_seconds() -> int:
+    return _int_setting("exclusive_max_seconds", DEFAULT_EXCLUSIVE_MAX_SECONDS, 60, 24 * 3600)
+
+
+def settings_view() -> dict:
+    return {"default": default_name(), "vlm_concurrency": vlm_concurrency(), "exclusive_concurrency": vlm_concurrency(True),
+            "render_workers": render_workers(), "table_vlm": table_vlm_enabled(), "exclusive_max_seconds": exclusive_max_seconds()}
+
+
+def update_settings(values: dict) -> dict:
+    """同時数・表専用 VLM の入切・占有の最長時間を保存する（範囲外は丸める）。"""
+    from app.jsonfile import write_json
+
+    cur = _read_settings()
+    for key, low, high in (("vlm_concurrency", 1, MAX_VLM_CONCURRENCY), ("exclusive_concurrency", 1, MAX_VLM_CONCURRENCY),
+                           ("render_workers", 0, 8), ("exclusive_max_seconds", 60, 24 * 3600)):
+        if values.get(key) is not None:
+            cur[key] = max(low, min(high, int(values[key])))
+    if values.get("table_vlm") is not None:
+        cur["table_vlm"] = bool(values["table_vlm"])
+    write_json(_settings_path(), cur, make_parents=True)
+    return settings_view()
 
 
 def resolve(name: str | None) -> Tier:

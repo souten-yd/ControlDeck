@@ -71,6 +71,8 @@ class RuntimeChatRequest:
     client: str = "internal"
     # モデル自身が呼ぶ道具（OpenAI 互換の tools）。渡したときだけ送る。呼ばれたら "tool_call" の chunk で返す
     tools: list[dict[str, Any]] | None = None
+    # 要求の本文へそのまま足す OpenAI 互換の追加の項目（vLLM の skip_special_tokens など）。None は足さない
+    extra_body: dict[str, Any] | None = None
     # 記録用（llm_trace）。_prepare（起動・載せ替えの待ち）にかかった ms。provider が入れる。呼び出し側は触らない
     prepared_ms: float = 0.0
 
@@ -345,6 +347,8 @@ class OpenAICompatibleRuntimeProvider(LlmRuntimeProvider):
         if request.tools:
             payload["tools"] = request.tools
             payload["tool_choice"] = "auto"
+        if request.extra_body:
+            payload.update(request.extra_body)
         return payload
 
     def _capacity_retries(self) -> int:

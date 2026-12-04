@@ -105,7 +105,8 @@ export interface StandardInput {
 export interface TableRefinePlan { todo: number; done: number; blocked: number; not_pdf: number; rules: number }
 /** 取り込み品質の段（backend/app/knowledge/reader/tiers.py）。 */
 export interface QualityTier { name: "fast" | "standard" | "high" | "max"; label: string; summary: string; eta: string; vlm_scope: string; rank: number }
-export interface QualityTiers { default: QualityTier["name"]; tiers: QualityTier[] }
+export interface IngestTuning { default: QualityTier["name"]; vlm_concurrency: number; exclusive_concurrency: number; render_workers: number; table_vlm: boolean; exclusive_max_seconds: number }
+export interface QualityTiers { default: QualityTier["name"]; tiers: QualityTier[]; settings?: IngestTuning }
 export interface BlockGiveup { reason: string; label: string; context?: string; url: string | null }
 export interface ReaderRefreshPlan { todo: number; done: number; blocked: number; not_pdf: number; stages: string[]; versions: Record<string, number> }
 export interface RebuildPlan { retag_ai_answers: number; reembed: number; reingest_pdf: number; describe_figures?: number }
@@ -264,24 +265,24 @@ export const knowledgeApi = {
   blockFlag: (ref: string, id: string, method: string) => api<BlockSummary>(`${blockBase(ref, id)}/flag`, { method: "POST", json: { method } }),
   tableCsvUrl: (ref: string, id: string) => `/api/v1/knowledge/documents/${encodeURIComponent(ref)}/tables/${encodeURIComponent(id)}?format=csv`,
   rebuildPlan: () => api<RebuildPlan>("/knowledge/rebuild"),
-  rebuild: (describe_figures: boolean, quality?: string) => api<{ job_id: string }>("/knowledge/rebuild", { method: "POST", json: { describe_figures, quality } }),
+  rebuild: (describe_figures: boolean, quality?: string, exclusive?: boolean) => api<{ job_id: string }>("/knowledge/rebuild", { method: "POST", json: { describe_figures, quality, exclusive: exclusive || undefined } }),
   ingestQuality: () => api<QualityTiers>("/knowledge/ingest/quality"),
   setIngestQuality: (value: string) => api<{ default: string }>("/knowledge/ingest/quality", { method: "PUT", json: { default: value } }),
   tableRefinePlan: () => api<TableRefinePlan>("/knowledge/tables/refine"),
   tableRefine: (force: boolean) => api<{ job_id: string }>("/knowledge/tables/refine", { method: "POST", json: { force } }),
   readerRefreshPlan: (quality?: string) => api<ReaderRefreshPlan>(`/knowledge/reader/refresh${quality ? `?quality=${encodeURIComponent(quality)}` : ""}`),
-  readerRefresh: (force: boolean, quality?: string) => api<{ job_id: string }>("/knowledge/reader/refresh", { method: "POST", json: { force, quality } }),
+  readerRefresh: (force: boolean, quality?: string, exclusive?: boolean) => api<{ job_id: string }>("/knowledge/reader/refresh", { method: "POST", json: { force, quality, exclusive: exclusive || undefined } }),
   find: (query: string, scope: KnowledgeScope, limit = 12) =>
     api<{ results: FoundDocument[] }>("/knowledge/find", { method: "POST", json: { query, scope, limit } }),
   document: (ref: string) => api<DocumentDetail>(`/knowledge/documents/${encodeURIComponent(ref)}`),
   /** 端末で選んだファイルを送る（進み具合つき）。戻りの upload_id を、下の取り込みの path の代わりに渡す。 */
   upload: (file: File, onProgress: (ratio: number) => void) => uploadFile<UploadedFile>("/knowledge/uploads", file, onProgress),
   /** source は端末から送った（upload_id）かサーバーのパス（path。エキスパート）のどちらか 1 つ */
-  addPdf: (collection: string, source: FileSource, title: string, quality?: string) =>
-    api<{ job_id: string }>(`/knowledge/collections/${encodeURIComponent(collection)}/pdf-jobs`, { method: "POST", json: { ...source, title, quality } }),
+  addPdf: (collection: string, source: FileSource, title: string, quality?: string, exclusive?: boolean) =>
+    api<{ job_id: string }>(`/knowledge/collections/${encodeURIComponent(collection)}/pdf-jobs`, { method: "POST", json: { ...source, title, quality, exclusive: exclusive || undefined } }),
   /** 本（PDF・EPUB）を本の資料集へ入れる（機密・手元の LLM だけ。資料集は無ければ作られる） */
-  addBook: (source: FileSource, title: string, quality?: string) =>
-    api<{ job_id: string }>("/knowledge/books/pdf-jobs", { method: "POST", json: { ...source, title, quality } }),
+  addBook: (source: FileSource, title: string, quality?: string, exclusive?: boolean) =>
+    api<{ job_id: string }>("/knowledge/books/pdf-jobs", { method: "POST", json: { ...source, title, quality, exclusive: exclusive || undefined } }),
   addText: (collection: string, source: FileSource & { source?: string }) =>
     api<{ job_id: string }>(`/knowledge/collections/${encodeURIComponent(collection)}/ingest-jobs`, { method: "POST", json: source }),
   ranges: (ref: string) =>

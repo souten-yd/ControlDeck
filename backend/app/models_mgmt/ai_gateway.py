@@ -16,7 +16,9 @@ from dataclasses import dataclass
 from typing import Literal
 
 
-AICapability = Literal["text.generate", "vision.analyze"]
+# vision.table（2026-12-04）: 表の読み取り専用の VLM（Sly-Radiance に登録した文書専用モデル。MinerU2.5 など）。ホストの内側（knowledge の
+# pdf_ingest.vlm_ask の role="table"）だけが使う。Add-on の要求の型には出さない。登録が無ければ AITargetUnavailable（呼ぶ側が vision.analyze へ戻る）
+AICapability = Literal["text.generate", "vision.analyze", "vision.table"]
 
 
 class AITargetUnavailable(RuntimeError):
@@ -103,12 +105,28 @@ def _sly_radiance_target(capability: AICapability) -> AITarget:
     if capability == "vision.analyze":
         # The container runs with --limit-mm-per-prompt.image 0: text only.
         raise AITargetUnavailable("Sly-Radianceは画像を読めません（テキスト専用）")
-    candidates = sly_radiance.list_instances()
+    candidates = [item for item in sly_radiance.list_instances() if not item.get("doc_vlm")]      # 文書専用 VLM は一般の文章生成の宛先にしない
     if not candidates:
         raise AITargetUnavailable(f"{capability} に使えるSly-Radianceモデルが登録されていません")
     from app.models_mgmt.runtime_policy import get_policy
     preferred = get_policy().preferred_models.get("sly-radiance", "")
     selected = min(candidates, key=lambda item: (not item["loaded"], item["alias"] != preferred, item["alias"]))
+    return AITarget(base_url=selected["base_url"], model=selected["alias"], gateway_managed=True)
+
+
+def _table_target() -> AITarget:
+    """表の読み取り専用の VLM（Sly-Radiance の doc_vlm=table の登録）。起動中を優先し、無ければ別名の順。
+    ミラー（上流の中継）・Sly-Radiance 未導入・登録なしは「使えない」（呼ぶ側が今の vision.analyze へ戻る）。"""
+    from app.models_mgmt import local_llm, sly_radiance
+
+    if _upstream():
+        raise AITargetUnavailable("上流の中継には表専用の VLM がありません")
+    if not sly_radiance.installed():
+        raise AITargetUnavailable("Sly-Radianceは未導入です")
+    candidates = [item for item in local_llm.list_instances(runtime="sly-radiance", role="llm") if item.get("doc_vlm") == "table"]
+    if not candidates:
+        raise AITargetUnavailable("表の読み取り専用の VLM が登録されていません")
+    selected = min(candidates, key=lambda item: (not item["loaded"], str(item["alias"])))
     return AITarget(base_url=selected["base_url"], model=selected["alias"], gateway_managed=True)
 
 
@@ -189,6 +207,8 @@ async def resolve_ai_target(capability: AICapability) -> AITarget:
     """Resolve a text/vision request according to ControlDeck runtime policy."""
     from app.models_mgmt.runtime_policy import get_policy
 
+    if capability == "vision.table":
+        return await asyncio.to_thread(_table_target)
     upstream = _upstream()
     if upstream:
         return await _upstream_target(upstream)
@@ -264,7 +284,7 @@ def require_local_target(target: AITarget) -> None:
     if not instance or instance.get("role", "llm") != "llm":
         raise AITargetUnavailable("local-only model is not Host managed")
     model = Path(str(instance.get("model_path") or "")).resolve()
-    if str(instance.get("runtime") or "") in _OWN_ENGINE_RUNTIMES:
+    if str(instance.get("runtime") or "") in _OWN_ENGINE_RUNTIMES or instance.get("doc_vlm"):
         # Host が自分で起動する推論エンジン（Radiance の .rad・Strata/Maya のフォルダ）。.gguf ではないが、ここまでの確認
         # （ゲートウェイ管理・loopback・Host の登録）に加え、手元にモデルが実在することを見る（2026-12-02。
         # これが無く、Radiance の実行中は図表・表の VLM がずっと使えなかった）。

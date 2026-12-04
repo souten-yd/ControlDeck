@@ -25,7 +25,7 @@ logger = logging.getLogger("control_deck.knowledge.reader")
 
 STAGES = ("text", "layout", "tables", "graphs", "figures", "chunks", "profile", "summary", "index")
 # 段の版: 結果が変わる修正をしたら 1 上げる（古い文書が読み直しの対象になる）。tables は pdf_tables.RULES_VERSION と一緒に動かす。
-STAGE_VERSIONS = {"text": 2, "layout": 1, "tables": 3, "graphs": 1, "figures": 1, "chunks": 1, "profile": 1, "summary": 1, "index": 1}
+STAGE_VERSIONS = {"text": 2, "layout": 1, "tables": 4, "graphs": 1, "figures": 1, "chunks": 1, "profile": 1, "summary": 1, "index": 1}
 ACCEPT = 0.75                # 点数がこれ以上なら、そこで止める（残りの方法は走らせない）
 
 
