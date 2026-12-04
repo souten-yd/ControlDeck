@@ -513,6 +513,14 @@ async def _synthesize(
     return report, metrics
 
 
+def _citation_view(outcome: dict) -> dict:
+    """画面用: 主張ごとの根拠の箇所と、段 4 の処置（付け直し・弱めた・文言を合わせた）。根拠か処置のある主張だけ（上限 200）。"""
+    rows = [{"id": c["id"], "text": c["text"][:300], "verdict": c["verdict"], "action": c.get("citation_action"),
+             "evidence": c.get("evidence"), "cited": c.get("cited")}
+            for c in outcome["claims"] if c.get("evidence") or c.get("citation_action")]
+    return {"claims": rows[:200], "record": outcome.get("citation_stage")}
+
+
 async def run_deep_research(
     query: str, *, complete: Complete, web_search: Search, academic_search: Search,
     page_fetch: Fetch, specialized_search: SpecializedSearch | None = None,
@@ -523,7 +531,7 @@ async def run_deep_research(
     initial_sources: list[dict] | None = None,
     max_sources: int = 36, llm_parallel: int = 1, verify: bool = True, verify_time_budget_s: float | None = None,
     verify_parallel: "int | Callable[[], int] | None" = None,
-    context_mode: bool = False, search_mode: bool = False, writing_mode: bool = False, resolve_oa: Callable[[str], Awaitable[str]] | None = None,
+    context_mode: bool = False, search_mode: bool = False, writing_mode: bool = False, citation_mode: bool = False, resolve_oa: Callable[[str], Awaitable[str]] | None = None,
     check_links: "Callable[[list[str]], Awaitable[dict[str, str]]] | None" = None,
 ) -> dict:
     # LLM 呼び出しの数と最大同時数を測る（llm_parallel=1 なら従来どおり 1）
@@ -788,7 +796,7 @@ async def run_deep_research(
                 report, selected, complete=complete, ledger=ledger, search=followup_search, fetch=followup_fetch,
                 parallel=max(1, verify_parallel() if callable(verify_parallel) else (verify_parallel or llm_parallel)),
                 emit=lambda phase, label, **d: emit(phase, label, rounds, **d),
-                time_budget_s=verify_time_budget_s,
+                time_budget_s=verify_time_budget_s, citation_stage=citation_mode,
             )
             report, selected = outcome["report"], outcome["sources"]
             search_calls = ledger.total_used
@@ -806,6 +814,8 @@ async def run_deep_research(
             verification["removed_numbers"] = outcome.get("removed_numbers")
             verification["quality"] = outcome.get("quality")
             verification["citation_audit"] = outcome.get("citation_audit")
+            if citation_mode:
+                verification["citation_stage"] = _citation_view(outcome)
             verification["unit_suspects"] = outcome.get("unit_suspects")
             metrics["verification_status"] = verification["status"]
         except Exception as exc:  # 検証の失敗で調査全体を落とさない。ただし未検証であることを残す
