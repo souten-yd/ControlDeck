@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 402 ファイル、4468 テスト（目的の未記入 7 ファイル）
+- backend: 402 ファイル、4469 テスト（目的の未記入 7 ファイル）
 - E2E: 193 spec、494 テスト
 
 ## backend（backend/tests）
@@ -2252,6 +2252,7 @@
 - `test_qwen4_like_gguf_is_admitted_on_a_32gib_gpu`
 - `test_override_wins_and_separate_mtp_is_added`
 - `test_admission_failure_message_names_need_and_total`
+- `test_qwen4_cold_load_is_not_rejected_on_a_32gib_gpu_and_other_runtimes_keep_the_old_peak` — 目的: 36GB の GGUF（lazy 14GB・別 GGUF の MTP 1.3GB・ctx 128k）が、cold load のピーク 1.75 倍（34.9GiB 要求）で
 
 ### backend/tests/test_git_merge_driver.py
 
@@ -7949,7 +7950,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 595・試験 4962・目的の未記入 2（ラベル無しの従来の説明 176・対象を書いていない 405）
+- 試験ファイル 595・試験 4963・目的の未記入 2（ラベル無しの従来の説明 176・対象を書いていない 405）
 - 対象が消えた試験（統廃合の候補）: 18 件
 
   - `backend/tests/test_commander_team_summary.py`: `api:GET /commander/teams`（api の一覧に無い（消えた・改名した））
