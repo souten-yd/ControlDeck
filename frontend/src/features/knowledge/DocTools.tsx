@@ -30,7 +30,9 @@ export function DocTools({ doc, onOpen, initial = null }: {
 }) {
   const can = useAuth((s) => s.can);
   const editable = can("workflows.edit");
-  const [open, setOpen] = useState<ToolId | null>(initial);
+  // いくつでも開ける（知識のカードから結んで、つながりで確かめる、のように 2 つを行き来するため）
+  const [open, setOpen] = useState<ReadonlySet<ToolId>>(new Set(initial ? [initial] : []));
+  const toggle = (id: ToolId) => setOpen((cur) => { const next = new Set(cur); if (next.has(id)) next.delete(id); else next.add(id); return next; });
   const aiOk = doc.ai_use !== "prohibited";
   const analyses = doc.annotations.filter((a) => !a.kind.startsWith("figure_description"));
   const kinds = Object.keys(doc.analysis_kinds ?? {}).length;
@@ -57,21 +59,21 @@ export function DocTools({ doc, onOpen, initial = null }: {
       <p className="text-xs leading-relaxed text-zinc-500 dark:text-zinc-400" data-testid="doc-tools-note">
         {aiOk ? "AI を使う道具は、この PC のモデルだけで動きます（クラウドへは出しません）。" : "この資料は利用条件により AI に入力できません。使えるのは、AI を使わない道具だけです。"}
       </p>
-      <ul className="divide-y divide-zinc-100 overflow-hidden rounded-2xl border border-zinc-200 bg-white shadow-sm dark:divide-zinc-800 dark:border-zinc-800 dark:bg-zinc-900">
+      <div role="list" className="divide-y divide-zinc-100 overflow-hidden rounded-2xl border border-zinc-200 bg-white shadow-sm dark:divide-zinc-800 dark:border-zinc-800 dark:bg-zinc-900">
         {tools.map((t) => (
-          <li key={t.id}>
-            <button type="button" aria-expanded={open === t.id} data-testid={`doc-tool-${t.id}`} onClick={() => setOpen(open === t.id ? null : t.id)}
+          <div role="listitem" key={t.id}>
+            <button type="button" aria-expanded={open.has(t.id)} data-testid={`doc-tool-${t.id}`} onClick={() => toggle(t.id)}
               className="flex min-h-14 w-full items-center gap-3 px-4 py-2.5 text-left hover:bg-zinc-50 focus-visible:bg-zinc-50 dark:hover:bg-zinc-800/50 dark:focus-visible:bg-zinc-800/50">
               <span className="min-w-0 flex-1">
                 <span className="flex items-center gap-2 text-sm font-medium">{t.title}{t.mark && <span className="num rounded-full bg-zinc-100 px-2 py-px text-[11px] font-normal text-zinc-600 dark:bg-zinc-800 dark:text-zinc-300">{t.mark}</span>}</span>
                 <span className="mt-0.5 block text-xs leading-snug text-zinc-500 dark:text-zinc-400">{t.hint}</span>
               </span>
-              <IconChevronRight aria-hidden className={`shrink-0 text-zinc-400 transition-transform ${open === t.id ? "rotate-90" : ""}`} />
+              <IconChevronRight aria-hidden className={`shrink-0 text-zinc-400 transition-transform ${open.has(t.id) ? "rotate-90" : ""}`} />
             </button>
-            {open === t.id && <div className="border-t border-zinc-100 px-4 py-4 dark:border-zinc-800" data-testid={`doc-tool-panel-${t.id}`}>{t.body}</div>}
-          </li>
+            {open.has(t.id) && <div className="border-t border-zinc-100 px-4 py-4 dark:border-zinc-800" data-testid={`doc-tool-panel-${t.id}`}>{t.body}</div>}
+          </div>
         ))}
-      </ul>
+      </div>
     </div>
   );
 }

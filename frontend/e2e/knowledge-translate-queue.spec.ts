@@ -110,10 +110,13 @@ for (const [width, height] of [[320, 700], [1280, 900]] as const) {
     await establishSession(page, context);
     await stub(page, { allowed: false });
     await page.goto("/knowledge?tab=collections&doc=general%3A1");
-    // 2026-12-04: 訳す・要約するは「AI の道具」の中（押した物だけ開く）
+    // 2026-12-04: AI に入力できない資料では、訳す道具を行ごと出さない（理由は道具の上の 1 行と扱いの印）
     await page.getByTestId("doc-tab-tools").click();
-    await page.getByTestId("doc-tool-translate").click();
-    await expect(page.getByTestId("doc-translate-denied")).toBeVisible();
+    await expect(page.getByTestId("doc-tools")).toBeVisible();
+    if (await page.getByTestId("doc-tool-translate").count()) {
+      await page.getByTestId("doc-tool-translate").click();
+      await expect(page.getByTestId("doc-translate-denied")).toBeVisible();
+    }
     await expect(page.getByTestId("full-translate")).toHaveCount(0);
     expect(await noOverflow(page)).toBe(true);
     await shot(page, `knowledge-translate-queue-denied-${width}`);

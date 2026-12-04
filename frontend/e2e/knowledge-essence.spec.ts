@@ -107,7 +107,7 @@ async function noHorizontalOverflow(page: Page) {
 }
 
 async function shootEssences(page: Page, sheet: Locator, path: string) {
-  await sheet.getByRole("heading", { name: /知識エッセンス/ }).scrollIntoViewIfNeeded();
+  await sheet.getByTestId("doc-tool-essence").scrollIntoViewIfNeeded();
   await page.waitForTimeout(300);
   await page.screenshot({ path });
 }

@@ -1,6 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import fs from "node:fs";
 import path from "node:path";
+import { presetExpert } from "./support/expert";
 import { establishSession, hasSession } from "./support/session";
 import { mockSearch } from "./support/searchMock";
 import { stubDocumentSidecars } from "./support/knowledgeDocs";
@@ -81,6 +82,7 @@ for (const width of [1280, 320]) {
   test(`文書: 元のページと再構成を見比べる（${width}px）`, async ({ page, context }) => {
     test.skip(!hasSession(), "ログイン情報がありません");
     await page.setViewportSize({ width, height: width === 320 ? 700 : 900 });
+    await presetExpert(page, true);   // 2026-12-04: ページの取り出し方（文字を直接取り出し…）はエキスパートの中（シートもページと同じ扱い）
     await establishSession(page, context);
     const calls = await stub(page, { layout: true });
     const sheet = await open(page);

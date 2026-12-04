@@ -2,6 +2,7 @@ import fs from "node:fs";
 import { expect, test, type Page } from "@playwright/test";
 import { presetExpert } from "./support/expert";
 import { establishSession, hasSession } from "./support/session";
+import { mockSearch, type MockHit } from "./support/searchMock";
 
 /** Knowledge の作り直し（2026-12-04・docs/design-knowledge-ux.md）: 主な流れを通し、写真を撮る。
  *
@@ -120,3 +121,58 @@ test("Knowledge: エキスパートを入れると、作り直しと探すの内
   await expect(page.getByTestId("search-notes")).toContainText("ms");
   await shot(page, "1280-09-探す-エキスパート", true);
 });
+
+/** 目的: 探すの結果が 30 件で止まらず「続きを読み込む」で最後まで出ること。1 件ごとに出どころ（手元・Noesis）と守る資料の印が出ること。
+ *    Noesis に問わなかった理由（守る資料が当たった）が 1 行で出ること。Noesis だけの結果は小さなシートで開くこと。
+ *  評価: 串刺し検索の応答を約束の形で差し替える（45 件・20 件ずつ。本物の深掘りは backend の test_later_pages_dig_deeper_than_the_first_30）。
+ *  根拠: 2026-12-04 利用者「Noesis のニュースも検索できるようになっているか」「いま 30 件しか検索されないけど仕様か」。 */
+for (const width of [1280, 320]) {
+  test(`探す: 出どころの印・続きの読み込み・Noesis の結果（${width}px）`, async ({ page, context }) => {
+    test.skip(!hasSession(), "ログイン情報がありません");
+    await page.setViewportSize({ width, height: width === 1280 ? 900 : 720 });
+    await presetExpert(page, false);
+    await establishSession(page, context);
+    const hits: MockHit[] = [
+      { ref: "noesis:d7", type: "news", title: "Fictional lab opens a test site", title_ja: "架空の研究所が試験場を開く", origin: { local: false, noesis: true }, noesis_ref: "d7", date: "2099-01-05", excerpt: "架空市で試験場が動き始めた。", detail: { media: "架空通信" } },
+      { ref: "patents:900", title: "手元と Noesis の両方にある公報", origin: { local: true, noesis: true }, noesis_ref: "k:patents_public/3", excerpt: "試験の方法の説明。", matched_fields: ["body"], detail: { number: "JP2099900900A" } },
+      ...Array.from({ length: 43 }, (_, i) => ({ ref: `patents:${i + 1}`, title: `架空の試験装置 ${i + 1}`, excerpt: `試験の条件 ${i + 1}`, matched_fields: ["body"], detail: { number: `JP20990${String(i + 1).padStart(5, "0")}A` } })),
+    ];
+    await page.route("**/api/v1/knowledge/essences/search", (route) => route.fulfill({ json: { items: [], next_cursor: null, limit: 50, kinds: {} } }));
+    await page.route("**/api/v1/news/noesis/items/7", (route) => route.fulfill({ json: { ok: true, item: { id: 7, title: "Fictional lab opens a test site", title_ja: "架空の研究所が試験場を開く", url: "https://example.com/lab", source: "架空通信", summary_ja: "架空市で新しい試験場が動き始めた（見本）。", summary: "", gist: "", body: "" } } }));
+    const calls = await mockSearch(page, hits, { noesis: "used" });
+    await page.goto("/knowledge?q=" + encodeURIComponent("試験"));
+    const results = page.getByTestId("search-results");
+    await expect(results.locator("li")).toHaveCount(20);
+    await expect(page.getByTestId("search-sources")).toContainText("手元の資料と Noesis");
+    await expect(results.locator("li").nth(0).getByTestId("search-origin")).toHaveAttribute("data-origin", "noesis");
+    await expect(results.locator("li").nth(1).getByTestId("search-origin")).toHaveText("手元Noesis");
+    await expect(results.locator("li").nth(2).getByTestId("search-origin")).toHaveText("手元");
+    await expect(page.getByTestId("search-total")).toContainText("45 件以上");
+    await noOverflow(page);
+    await shot(page, `${width}-10-探す-出どころと続き`, true);
+    // 続き: 20 → 40 → 45 件。30 件で止まらない。最後は「ここまでです」
+    await page.getByTestId("search-more").click();
+    await expect(results.locator("li")).toHaveCount(40);
+    await page.getByTestId("search-more").click();
+    await expect(results.locator("li")).toHaveCount(45);
+    await expect(page.getByTestId("search-more")).toHaveCount(0);
+    await expect(page.getByTestId("search-end")).toContainText("45 件");
+    expect(calls.map((c) => c.page)).toEqual([1, 2, 3]);
+    // Noesis だけの結果は、その場の小さなシート（題・要点・元のページ）
+    await results.locator("li").nth(0).getByRole("button").click();
+    const preview = page.getByTestId("noesis-preview");
+    await expect(preview).toContainText("架空市で新しい試験場が動き始めた（見本）。");
+    await expect(preview.getByRole("link", { name: "元のページを開く" })).toHaveAttribute("href", "https://example.com/lab");
+    await shot(page, `${width}-10-探す-Noesisの結果`);
+    await page.keyboard.press("Escape");
+
+    // 守る資料が当たったとき: Noesis へ問わなかったことを 1 行で言い、守る資料の印を出す
+    await page.unroute(/\/api\/v1\/search\?/);
+    await mockSearch(page, [{ ref: "patents:5", title: "未公開の出願（見本）", protected: true, excerpt: "試験の条件", matched_fields: ["body"] }], { noesis: "guarded" });
+    await page.goto("/knowledge?q=" + encodeURIComponent("条件"));
+    await expect(page.getByTestId("search-sources")).toContainText("Noesis には問い合わせていません");
+    await expect(page.getByTestId("search-results").getByTestId("search-origin")).toContainText("守る資料");
+    await noOverflow(page);
+    await shot(page, `${width}-10-探す-守る資料`, true);
+  });
+}

@@ -17,6 +17,8 @@ import { Skeleton } from "../../../components/ui";
 import { useAuth } from "../../../stores";
 import { DocMenu, detailGroup } from "./DeleteDocs";
 import { DocTools } from "../DocTools";
+import { BiblioBlock, biblioNeedsCheck } from "../BiblioBlock";
+import type { Biblio } from "../../../api/patents";
 import { RebuildView } from "../RebuildView";
 import { CitedBy, ResearchSection } from "./ResearchView";
 import { CategoryBadge, SectionBadge, StatusBadge, SECTION_NAME } from "./parts";
@@ -134,6 +136,10 @@ export function LibraryDocument({ docRef, onBack, onOpen, mode = "page", focus, 
   const pso: [string, string, string][] = ([["課題", info.problem, "problem"], ["解決手段", info.solution, "solution"], ["効果", info.effects, "effects"]] as [string, string, string][]).filter(([, text]) => text);
   // 「資料」に並ぶ文書（特許・規格・一般の分野。ニュースと会話の資料は並ばない）だけ、全画面のページへ行ける
   const inLibrary = sheet && detailLink && ["patents", "standards", "general"].includes(doc.ref.split(":")[0]) && doc.collection_kind !== "conversation";
+  // 公報の書誌（出願人・IPC・日付。直せる）。読み取りで確認が要るとき（要対応）は区画の上に出し、済んでいれば「概要」の中
+  const biblio = doc.meta?.biblio && typeof doc.meta.biblio === "object" ? doc.meta.biblio as Biblio : null;
+  const biblioBlock = biblio && <section className={card} data-testid="doc-biblio"><BiblioBlock key={doc.ref} docRef={doc.ref} biblio={biblio} /></section>;
+  const biblioFirst = Boolean(biblio && biblioNeedsCheck(biblio));
   const current: DocTab = tab ?? "read";
   const tabs: [DocTab, string][] = [["read", "読む"], ["info", "概要"], ["tools", "AI の道具"]];
   const byline = [info.category === "book" ? info.authors.slice(0, 3).join("、") : info.assignees.slice(0, 3).join("、"),
@@ -194,6 +200,8 @@ export function LibraryDocument({ docRef, onBack, onOpen, mode = "page", focus, 
         </section>
       )}
 
+      {biblioFirst && biblioBlock}
+
       <div role="tablist" aria-label="資料の区画" className="sticky top-0 z-10 -mx-1 flex gap-1 rounded-xl bg-zinc-100 p-1 dark:bg-zinc-800">
         {tabs.map(([id, label]) => (
           <button key={id} type="button" role="tab" aria-selected={current === id} data-testid={`doc-tab-${id}`} onClick={() => setTab(id)}
@@ -232,6 +240,7 @@ export function LibraryDocument({ docRef, onBack, onOpen, mode = "page", focus, 
             </section>
           )}
           {info.claims.length > 0 && <Claims claims={info.claims} independent={info.independent} />}
+          {!biblioFirst && biblioBlock}
           <Facts doc={doc} info={info} expert={expert} />
           {copies?.copies && copies.copies.length > 1 && (
             <section className={card} data-testid="doc-copies">
@@ -466,6 +475,7 @@ function Facts({ doc, info, expert }: { doc: DocumentDetail; info: ReturnType<ty
     ["引用・被引用", info.citations || info.citedBy ? `引用 ${info.citations} · 被引用 ${info.citedBy}` : ""], ["ファミリー", info.family ? `${info.family} 件` : ""],
     ["取得元", info.source.name], ["書誌の出どころ", info.from("assignees") || info.from("cpc")],
     ["番号（識別子）", doc.identifiers.map((i) => i.raw || i.value).join("、")],
+    ["本文の参照", doc.references.slice(0, 30).map((i) => i.raw || i.value).join("、")],
     ["置き場所", doc.collection],
     ["参照", <span className="font-mono">{doc.ref}</span>],
   ] as [string, React.ReactNode][]).filter(([, v]) => Boolean(v)) : [];

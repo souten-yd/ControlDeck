@@ -169,6 +169,13 @@ async function openDocumentSheet(page: Page) {
   return sheet;
 }
 
+/** 「AI の道具」の道具を開く（2026-12-04。もう開いていれば何もしない）。 */
+async function openTool(sheet: Locator, id: "essence" | "links") {
+  await sheet.getByRole("tab", { name: "AI の道具" }).click();
+  const row = sheet.getByTestId(`doc-tool-${id}`);
+  if ((await row.getAttribute("aria-expanded")) !== "true") await row.click();
+}
+
 async function noHorizontalOverflow(page: Page) {
   const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
   expect(overflow).toBeLessThanOrEqual(0);
@@ -211,6 +218,7 @@ for (const width of [1280, 320]) {
     await page.getByRole("button", { name: "探す", exact: true }).last().click();
     await page.getByRole("button", { name: "冷却制御の特許" }).first().click();
     await expect(sheet.getByRole("heading", { name: "冷却制御の特許" })).toBeVisible();
+    await openTool(sheet, "links");
     await sheet.getByRole("button", { name: "2 hop まで" }).click();
     await expect(figure.getByRole("button", { name: "原理: 油膜の再形成で摩擦を下げる" })).toBeVisible();
     await figure.getByRole("button", { name: "原理: 油膜の再形成で摩擦を下げる" }).click();
@@ -221,6 +229,7 @@ for (const width of [1280, 320]) {
     await page.getByRole("button", { name: "冷却制御の特許" }).first().click();
     await expect(sheet.getByRole("heading", { name: "冷却制御の特許" })).toBeVisible();
     // 承認済みの知識のカードだけに「別の文献の知識と結ぶ」が出る
+    await openTool(sheet, "essence");
     const approvedCard = sheet.locator("li", { hasText: "高速の冷却で温度の上昇を抑える" });
     await approvedCard.getByRole("button", { name: "別の文献の知識と結ぶ" }).click();
     await sheet.getByPlaceholder(/相手の知識を探す/).fill("振動");
@@ -229,6 +238,7 @@ for (const width of [1280, 320]) {
     await sheet.getByLabel("結ぶ理由").fill("同じ制御思想を振動に適用できる");
     await sheet.getByRole("button", { name: "結ぶ", exact: true }).click();
     // 「知識のつながり」に未確認で出る
+    await openTool(sheet, "links");
     const linksHeading = sheet.getByRole("heading", { name: /知識のつながり/ });
     await linksHeading.scrollIntoViewIfNeeded();
     const linkCard = sheet.locator("li", { hasText: "この文献から" });
