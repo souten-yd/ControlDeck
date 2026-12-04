@@ -153,12 +153,37 @@ async def extract(path: Path, *, ocr: bool = True, max_pages: int | None = None,
     return Extracted(sha, page_count, pages, embedded, figure_pages, notices, len(ranges))
 
 
+def is_two_column(text: str) -> bool:
+    """`pdftotext -layout` の 1 ページの文字が 2 段組か（左右の段が 1 行に並んでいるか）。
+    左右の両側に文字のある行の大半が、同じ位置に 3 桁以上の空きを持つなら 2 段組。1 段組の文章は語の間の空きが
+    行ごとにばらつくので、3 桁以上の空きが大半の行でそろうことはない。"""
+    lines = [ln.rstrip().expandtabs(8) for ln in text.splitlines() if ln.strip()]
+    width = max((len(ln) for ln in lines), default=0)
+    if len(lines) < 8 or width < 40:
+        return False
+    for c in range(int(width * 0.25), int(width * 0.75)):
+        both = [ln for ln in lines if len(ln) > c + 6 and len(ln[: c - 2].strip()) >= 20 and len(ln[c + 3:].strip()) >= 20]
+        if len(both) < 6 or len(both) < 0.3 * len(lines):
+            continue
+        if sum(1 for ln in both if not ln[c: c + 2].strip()) >= 0.9 * len(both):
+            return True
+    return False
+
+
 async def _extract_chunk(path: Path, first: int, last: int, *, ocr: bool, ocr_limit: int | None,
                          tmp_root: Path) -> list[Page]:
     code, out, _ = await _run(_require("pdftotext"), "-layout", "-enc", "UTF-8", "-f", str(first), "-l", str(last),
                               str(path), "-", timeout=300)
     texts = out.decode("utf-8", "replace").split("\f") if code == 0 else []
     chunk = [Page(n, texts[n - first] if n - first < len(texts) else "") for n in range(first, last + 1)]
+    # 2 段組のページは -layout だと左右の段が 1 行につながり、検索の断片が文をまたいで壊れる。そのページだけ
+    # 読み順（左の段 → 右の段）の抽出へ替える（表の桁そろえは表の段が別に持つ）
+    for page in chunk:
+        if page.text and is_two_column(page.text):
+            code2, out2, _ = await _run(_require("pdftotext"), "-enc", "UTF-8", "-f", str(page.number), "-l", str(page.number),
+                                        str(path), "-", timeout=120)
+            if code2 == 0 and out2.strip():
+                page.text = out2.decode("utf-8", "replace").replace("\f", "")
     if ocr and shutil.which("tesseract"):
         with tempfile.TemporaryDirectory(dir=tmp_root) as tmp:
             work = Path(tmp)
