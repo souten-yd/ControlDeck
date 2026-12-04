@@ -27,6 +27,7 @@ const ROWS = [
   row("chat-04ea9f1192924241", "conversation", "conversation", "放熱設計の相談", { updated: 1_796_200_000 }),
   row("chat-0a9c94bf1f4442e9", "conversation", "conversation", "消えた会話（2026-12-03）", { conversation_gone: true }),
   row("mystery", "weird", "other", "mystery"),
+  row("news", "news", "research", "ニュース", { shard: "news", documents: 2684, chunks: 2684, fixed: true }),      // 自動で管理するので一覧に出さない
 ];
 
 async function stub(page: Page) {
@@ -71,6 +72,7 @@ for (const width of [1280, 320]) {
     }
     await expect(section).not.toContainText("chat-04ea9f1192924241");        // 内部の名前は普段は出さない
     await expect(section).not.toContainText("patent-sources");
+    await expect(section.getByText("ニュース", { exact: true })).toHaveCount(0);      // ニュースは自動で管理する置き場なので出さない（2026-12-05 利用者）
     await expect(section.getByText("放熱設計の相談")).toHaveCount(0);          // 会話は畳まれている
     await expect(section.getByText("本", { exact: true }).first()).toBeVisible();
     await photo(page, `after-${width}-closed`);

@@ -115,8 +115,9 @@ export default function KnowledgePage() {
   });
   // 規格の資料集は「資料」の規格の分類（＋ の登録）だけで扱う（登録は判定つきの入口 1 本。ここには出さない）
   const managed = (cols ?? []).filter((c) => c.shard !== "standards");
-  // 置き場所の一覧（カテゴリごと）には規格の置き場も出す（操作は「中身を全部ごみ箱へ」。置き場は残る）
-  const shown = cols ?? [];
+  // 置き場所の一覧（カテゴリごと）には規格の置き場も出す（操作は「中身を全部ごみ箱へ」。置き場は残る）。
+  // ニュース（分野 news）は Noesis の取得が自動で管理する置き場なので出さない（2026-12-05 利用者「私が消せないように一覧に表示しないで」）
+  const shown = (cols ?? []).filter((c) => c.shard !== "news");
 
   return (
     <div className={`mx-auto p-4 md:p-6 ${tab === "collections" ? "max-w-6xl" : "max-w-3xl"}`}>
