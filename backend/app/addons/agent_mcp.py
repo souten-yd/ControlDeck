@@ -755,7 +755,7 @@ def _runpod_tool_definitions() -> list[dict[str, Any]]:
         tool(RUNPOD_CREATE_ENDPOINT_TOOL, "RunPod の Serverless endpoint を vLLM の既製イメージとモデル名（Hugging Face）で作る。worker の最小は常に 0。推論ノードへ自動登録。",
              {"name": _STR, "model": _STR, "gpu_id": _STR, "workers_max": {"type": "integer", "minimum": 1, "maximum": 3},
               "idle_timeout_s": {"type": "integer", "minimum": 1, "maximum": 3600}, "dry_run": {"type": "boolean"}}, ["name", "model", "gpu_id"]),
-        tool(RUNPOD_AUTO_TOOL, "お任せ: モデル名と見込みの分数から、形（Serverless か Pod）・GPU を決めて準備する（release=true と id で片付け）。守る区分の資料は data_class で渡すと断る。",
+        tool(RUNPOD_AUTO_TOOL, "お任せ: モデル名と見込みの分数から、形（Serverless か Pod）・GPU を決めて準備する（release=true と id で片付け）。data_class は送る資料の区分（public・open・dev だけ可。空・不明・守る区分は断る）。",
              {"model": _STR, "duration_min": {"type": "number", "minimum": 1, "maximum": 4320}, "data_class": {"type": "string", "maxLength": 40},
               "release": {"type": "boolean"}, "id": _STR}, []),
     ]

@@ -311,10 +311,10 @@ def test_estimate_vram_from_model_name():
 # ---- お任せの実行 ----
 
 def test_auto_prepare_creates_serverless_and_registers_node_then_reuses_it(lf):
-    first = run(life.prepare(model="org/small-8b", duration_min=10))
+    first = run(life.prepare(model="org/small-8b", duration_min=10, data_class="public"))
     assert first["shape"] == "serverless" and nodes.get(first["node_id"]) is not None
     assert lf.posts[-1][1]["workers"]["min"] == 0
-    again = run(life.prepare(model="org/small-8b", duration_min=5))
+    again = run(life.prepare(model="org/small-8b", duration_min=5, data_class="public"))
     assert again["reused"] is True and len([p for p in lf.posts if p[0] == "/v2/serverless"]) == 1
     run(life.release(first["id"]))
     assert nodes.get(first["node_id"]) is None
@@ -322,7 +322,7 @@ def test_auto_prepare_creates_serverless_and_registers_node_then_reuses_it(lf):
 
 
 def test_auto_prepare_long_job_makes_pod_waits_ready_and_release_deletes(lf):
-    made = run(life.prepare(model="org/small-8b", duration_min=120))
+    made = run(life.prepare(model="org/small-8b", duration_min=120, data_class="public"))
     assert made["shape"] == "pod" and made["ready"] is True and runpod.created_items()[made["id"]]["auto"] is True
     assert lf.posts[-1][1]["cmd"][:2] == ["--model", "org/small-8b"]
     run(life.release(made["id"]))
@@ -335,20 +335,20 @@ def test_auto_prepare_pod_not_ready_is_deleted_to_stop_billing(lf, monkeypatch):
     ticks = iter(range(0, 10_000, 20))
     monkeypatch.setattr(life, "_mono", lambda: next(ticks))
     with pytest.raises(runpod.RunpodError):
-        run(life.prepare(model="org/small-8b", duration_min=120))
+        run(life.prepare(model="org/small-8b", duration_min=120, data_class="public"))
     assert not [p for p in lf.pods if p["name"].startswith("cd-")]
 
 
 def test_auto_prepare_falls_back_to_next_cheapest_gpu_when_out_of_stock(lf):
     lf.fail_gpu = {"GPU-24"}
-    made = run(life.prepare(model="org/small-8b", duration_min=10))
+    made = run(life.prepare(model="org/small-8b", duration_min=10, data_class="public"))
     assert made["gpu"] == "A 48" and lf.posts[-1][1]["gpu"]["pools"] == ["AMPERE_48"]
 
 
 def test_auto_prepare_never_exceeds_the_daily_limit(lf):
     runpod.update_settings(daily_limit_usd=0.3)
     with pytest.raises(runpod.RunpodError) as exc:
-        run(life.prepare(model="org/small-8b", duration_min=240))
+        run(life.prepare(model="org/small-8b", duration_min=240, data_class="public"))
     assert "手元の GPU" in str(exc.value) and not lf.posts
 
 
@@ -360,10 +360,19 @@ def test_auto_prepare_refuses_protected_data_before_any_call(lf):
     assert not lf.posts and not lf.calls
 
 
+def test_auto_prepare_refuses_unknown_data_class_before_any_call(lf):
+    """目的: 区分が分からない（空・未知）の仕事を RunPod へ送らない。根拠: 決まり「外部の機械は分からない区分を断る」（2026-12-04 Opus の確認で禁止の一覧から許可の一覧へ）。"""
+    for cls in (None, "", "unknown", "internal"):
+        with pytest.raises(runpod.RunpodError) as exc:
+            run(life.prepare(model="org/small-8b", duration_min=10, data_class=cls))
+        assert "区分が分からない" in str(exc.value)
+    assert not lf.posts and not lf.calls
+
+
 def test_auto_can_be_switched_off(lf):
     runpod.update_settings(auto_enabled=False)
     with pytest.raises(runpod.RunpodError) as exc:
-        run(life.prepare(model="org/small-8b", duration_min=10))
+        run(life.prepare(model="org/small-8b", duration_min=10, data_class="public"))
     assert "お任せ" in str(exc.value)
 
 

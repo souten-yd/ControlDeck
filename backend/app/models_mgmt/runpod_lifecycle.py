@@ -34,6 +34,7 @@ _PORT_RE = re.compile(r"^\d{2,5}/(http|tcp)$")
 _ENV_KEY_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,63}$")
 _SECRET_ENV_RE = re.compile(r"(?i)(control_?deck|gateway|commander|passw|secret|private|api_?key|_key$|token|credential|cookie)")
 _ENV_ALLOWED = {"HF_TOKEN", "HUGGING_FACE_HUB_TOKEN"}     # 公開の重みの取得（制限つきのモデル）に要る。値が ControlDeck の鍵なら断る
+_PUBLIC_CLASSES = {"public", "open", "dev"}   # RunPod へ送ってよい区分（公開の資料・開発用）。これ以外は断る
 _PROTECTED_CLASSES = {"confidential", "local_only", "prohibited", "protected", "secret", "standard", "standards", "patent", "patents", "unpublished"}
 
 VLLM_POD_IMAGE = "vllm/vllm-openai:latest"
@@ -93,9 +94,13 @@ def check_env(env: dict | None) -> dict[str, str]:
 
 
 def ensure_public_data(data_class: str | None) -> None:
-    """守る区分の仕事は RunPod へ送らない（お任せでも手動でも。送り先を選ぶ段で弾く）。"""
-    if data_class and str(data_class).strip().lower() in _PROTECTED_CLASSES:
+    """RunPod（trust=external）へ送ってよい区分かを確かめる。送ってよい区分を並べる形（許可の一覧）で、
+    区分が分からない・空・守る区分は断る（決まり「分からない区分は断る」。お任せでも手動でも、送り先を選ぶ段で弾く）。"""
+    cls = str(data_class or "").strip().lower()
+    if cls in _PROTECTED_CLASSES:
         raise RunpodError("守る区分（機密・local_only・規格・未公開の特許など）の資料は RunPod へ送りません。手元の GPU で処理します")
+    if cls not in _PUBLIC_CLASSES:
+        raise RunpodError("資料の区分が分からないので RunPod へは送りません（public など送ってよい区分を data_class で渡してください）。手元の GPU で処理します")
 
 
 def _foreign_guard(item_id: str, force_foreign: bool, label: str) -> None:
@@ -546,7 +551,7 @@ async def wait_pod_ready(pod_id: str, timeout_s: float) -> bool:
         await _sleep(READY_POLL_S)
 
 
-async def prepare(*, model: str, duration_min: float = 10.0, data_class: str | None = None, vram_gb: float | None = None,
+async def prepare(*, model: str, duration_min: float = 10.0, data_class: str | None, vram_gb: float | None = None,
                   use_volume: bool = False) -> dict:
     """お任せ: 仕事に要る GPU を決めて、作る→待つ→（使えるよう登録）。片付けは release か見張りが行う。"""
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,80}/[A-Za-z0-9][A-Za-z0-9._-]{0,120}", model or ""):

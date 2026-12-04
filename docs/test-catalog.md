@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 384 ファイル、4274 テスト（目的の未記入 7 ファイル）
+- backend: 384 ファイル、4275 テスト（目的の未記入 7 ファイル）
 - E2E: 186 spec、466 テスト
 
 ## backend（backend/tests）
@@ -5032,6 +5032,7 @@
 - `test_auto_prepare_falls_back_to_next_cheapest_gpu_when_out_of_stock`
 - `test_auto_prepare_never_exceeds_the_daily_limit`
 - `test_auto_prepare_refuses_protected_data_before_any_call`
+- `test_auto_prepare_refuses_unknown_data_class_before_any_call` — 目的: 区分が分からない（空・未知）の仕事を RunPod へ送らない。根拠: 決まり「外部の機械は分からない区分を断る」（2026-12-04 Opus の確認で禁止の一覧から許可の一覧へ）。
 - `test_auto_can_be_switched_off`
 - `test_emergency_stop_stops_managed_pods_scales_endpoints_and_turns_auto_off`
 - `test_api_create_delete_audited_without_secrets`
@@ -7602,7 +7603,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 570・試験 4740・目的の未記入 2（ラベル無しの従来の説明 173・対象を書いていない 395）
+- 試験ファイル 570・試験 4741・目的の未記入 2（ラベル無しの従来の説明 173・対象を書いていない 395）
 - 対象が消えた試験（統廃合の候補）: 11 件
 
   - `backend/tests/test_commander_teams.py`: `api:GET /commander/teams`（api の一覧に無い（消えた・改名した））

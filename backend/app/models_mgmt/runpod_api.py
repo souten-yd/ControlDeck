@@ -197,7 +197,7 @@ async def _run(coro, db: Session, user: User, request: Request, action: str, res
     except runpod.RunpodError as exc:
         audit.record(db, action, user=user, resource_type="runpod", resource_id=resource_id or None, result="denied", request=request,
                      metadata={"reason": str(exc)[:300], **(meta or {})})
-        _fail(exc, 409 if any(w in str(exc) for w in ("断りました", "上限", "収まり", "force_foreign", "守る区分")) else 422)
+        _fail(exc, 409 if any(w in str(exc) for w in ("断りました", "上限", "収まり", "force_foreign", "区分")) else 422)
     audit.record(db, action, user=user, resource_type="runpod", resource_id=resource_id or str(result.get("id") or "") or None,
                  request=request, metadata=meta or {})
     return result
