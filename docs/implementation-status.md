@@ -1,5 +1,15 @@
 # 実装状況
 
+## 2026-12-04 推論の機械の Wake-on-LAN（設計案「第 2 段の状態」）
+
+- 利用者「推論の機械と設定にある項目について、寝ている場合も想定されるため、WoL などの機能もつけて」。
+- **登録項目**（`nodes.normalize_power`・既存の `power`）: `wake`（none/wol）・`mac_address`・`broadcast`（空 = ノードの宛先 IP の /24 の broadcast）・`wake_port`（既定 9）・`wake_timeout_s`（既定 120 秒・10〜900）・`auto_wake`（寝ていたら自動で起こす・既定 切）。MAC・IP・ポートは登録時に検査する。
+- **起こす処理**（`models_mgmt/node_wake.py`・標準ライブラリだけ）: マジックパケット（FF×6＋MAC×16・102 バイト）を UDP のブロードキャストで 1 本送り、`nodes.probe`（/v1/models・/health）が通るまで 3 秒ごとに確かめる。20 秒ごとに送り直す。上限を過ぎたら理由つきで失敗（BIOS・OS の設定の確認を促す）。同じノードは実行中の 1 本へ合流（同時に何度頼んでも送るのは 1 回）。失敗した直後は自動の起こしを 5 分控える（要求のたびに待たせない）。手動は常に可。**送り先は家の LAN（プライベートの IPv4・255.255.255.255）だけ**で、公開 IP・loopback・multicast は登録時と送る直前に断る。
+- **振り分け**（`node_router.wake_asleep`・`gateway.py` の plan_sync 失敗時の口）: 要求のモデルが「寝ている」ノード（応答なしかつ wol・既存の asleep 判定）にしかなく、`auto_wake` が入のときだけ起こして待ってから振り直す。他のノード・この機械が使えるなら plan_sync が先にそちらへ振る。守る資料は手元（home_lan）のノードだけ起こす。外への送信が止められているときは起こさない。起きなければ元の 503。待つ間の見え方は RunPod の「起動中」と同じ（`warming`・状態 `waking`）。
+- **画面**（`features/settings/NodeWake.tsx`・`InferenceNodesSettings.tsx`）: 寝ているノードに「起こす」ボタン（`POST /inference-nodes/{id}/wake`・202・裏で待つ・監査 `inference_node.wake`）、状態に「寝ています」「起こしています…」、失敗の理由。MAC・送り先・ポート・上限・自動の起こしはエキスパート（登録フォームと各ノード）。部品は別ファイルに分けた（設定画面の配置替えで動かしやすいように）。
+- ルートマップ: `llm-node-wake`（egress）。試験: `backend/tests/test_node_wake.py`（本物のパケットは送らず模擬）・E2E `settings-inference-nodes.spec.ts`（320px/1280px）。
+- 未確認: **実機の WoL**（利用者の機械の BIOS・OS 側の設定と、実際に起きるまでの時間）。サスペンド（眠らせる）処理は未実装（`can_suspend` は情報だけ）。
+
 ## 2026-12-04 DeepResearch: 引用の正しさの物差し・出典の付け直し・単位の確かめ
 
 - 外部調査（ALCE・FACT・post-hoc citation）の取り込み。**LLM の呼び出しは増やさない**（照合の副産物の再利用と決まりだけ）。
