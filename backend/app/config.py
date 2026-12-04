@@ -138,6 +138,11 @@ class JobsConfig(BaseModel):
     auto_resume: bool = True
 
 
+class KnowledgeConfig(BaseModel):
+    # 端末から送る資料（本・PDF など）1 件の上限（MiB）。本を想定して大きめ。前段のプロキシを置くときは、これ以上を通す。
+    max_upload_mb: int = 1024
+
+
 class UIConfig(BaseModel):
     app_name: str = "Ubuntu Control Deck"
     accent_color: str = "#3b82f6"
@@ -270,6 +275,7 @@ class Config(BaseModel):
     monitoring: MonitoringConfig = MonitoringConfig()
     logs: LogsConfig = LogsConfig()
     jobs: JobsConfig = JobsConfig()
+    knowledge: KnowledgeConfig = KnowledgeConfig()
     ui: UIConfig = UIConfig()
     applications: ApplicationsConfig = ApplicationsConfig()
     addons: AddonsConfig = AddonsConfig()

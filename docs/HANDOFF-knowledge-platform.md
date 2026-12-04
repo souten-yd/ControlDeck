@@ -10,6 +10,10 @@
 
 最終更新: 2026-11-29 Nexarch タスク #5（文書）で R3-6 の一括取り込み・書き出しと CLI の完了を反映 — 前回は 2026-11-22 K3（知識マップ・技術仮説のリンク）を追加（K1a・K1b・K2・K3 完了、GLM-5.3、開発の箱の OpenCode）
 
+## 端末のファイルから入れる（2026-12-04）
+
+資料の投入口（本・PDF・規格の PDF・テキスト）は、サーバーのパスを打つ形から「アクセスしている端末のファイルを選んで送る」形へ。`POST /knowledge/uploads`（`knowledge/upload.py`・上限 config `knowledge.max_upload_mb` 既定 1024）→ `upload_id` を各取り込みの path の代わりに渡す。画面は共通部品 `features/knowledge/UploadQueue.tsx`（選ぶ・ドラッグ＆ドロップ・％・複数・失敗の理由）。パスの欄はエキスパートだけ。残り: 特許文献の画面は元から無し（API は対応）。前段の nginx/Caddy を置くなら body 上限を 1 GiB 超に。
+
 ## 本の入口（2026-12-04）
 
 資料 › 本 から DRM の無い PDF・EPUB を入れる（`POST /knowledge/books/pdf-jobs`・`knowledge/books.py`・資料集 `books`）。読み取りは reader の統一系統、方針は常に機密・local_only（クラウドへは出ない）。書庫の本の欄は `library.py`（meta.book）。詳細は `docs/implementation-status.md` の同日の節。残り: 実物の本での所要時間・章の分け方の確認、本の詳細画面（目次表示）は未着手。

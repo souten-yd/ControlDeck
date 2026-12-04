@@ -595,7 +595,8 @@ def review_link(link_ref: str, body: LinkReviewBody, request: Request,
 
 
 class PdfJobBody(BaseModel):
-    path: str = Field(min_length=1, max_length=4096)
+    path: str = Field(default="", max_length=4096)            # サーバーのパス（エキスパート）。端末から送るときは upload_id
+    upload_id: str = Field(default="", max_length=64)         # POST /knowledge/uploads の戻り（端末から送ったファイル）
     title: str = Field(default="", max_length=300)
     describe_figures: bool = True
     quality: str | None = Field(default=None, max_length=20)      # 取り込み品質の段（fast・standard・high・max）。省略は設定の既定
@@ -632,15 +633,31 @@ def ingest_quality_set(body: QualityDefaultBody, request: Request, user: User = 
     return {"default": body.default}
 
 
+def _upload_path(upload_id: str, user: User, kinds: tuple[str, ...]) -> Path:
+    """端末から送ったファイル（POST /knowledge/uploads）のパス。取り込みの口はどれも path の代わりにこれを取れる。"""
+    from app.knowledge import upload
+
+    try:
+        return upload.resolve(upload_id, user.id, kinds=kinds)
+    except upload.UploadError as exc:
+        raise HTTPException(status_code=exc.status, detail=str(exc)) from exc
+
+
 async def _start_pdf_job(name: str, body: PdfJobBody, request: Request, user: User, db) -> dict:
     from app.files.service import FileAccessError, resolve
     from app.jobs import service as jobs
+    from app.knowledge import upload
     from app.workflows import rag
 
-    try:
-        path = resolve(body.path)
-    except FileAccessError as exc:
-        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    if bool(body.path.strip()) == bool(body.upload_id.strip()):
+        raise HTTPException(status_code=422, detail="ファイルを選んでください（端末のファイルかサーバーのパスのどちらか 1 つ）")
+    if body.upload_id:
+        path = _upload_path(body.upload_id, user, ("pdf", "epub"))
+    else:
+        try:
+            path = resolve(body.path)
+        except FileAccessError as exc:
+            raise HTTPException(status_code=403, detail=str(exc)) from exc
     if path.suffix.lower() not in (".pdf", ".epub"):
         raise HTTPException(status_code=422, detail="PDF（本の資料集は EPUB も）を選んでください")
     quality = _quality(body.quality)
@@ -651,12 +668,31 @@ async def _start_pdf_job(name: str, body: PdfJobBody, request: Request, user: Us
         from app.knowledge.reader import register
 
         # 資料集の種類（論文・本）で入口の方針と読み取りの profile が決まる（reader/register.py）。それ以外は従来の PDF の取り込み
-        return await register.ingest_file(name, Path(path), title=body.title, describe_figures=body.describe_figures, job=job, quality=quality)
+        try:
+            return await register.ingest_file(name, Path(path), title=body.title, describe_figures=body.describe_figures, job=job, quality=quality)
+        finally:
+            if body.upload_id:
+                await asyncio.to_thread(upload.discard, body.upload_id)   # 原本は取り込みが blob へ残す。一時の写しは消す
 
     job = jobs.create("knowledge.pdf", f"PDF の取り込み: {path.name}"[:120], run, owner_user_id=user.id)
     audit.record(db, "knowledge.add_pdf", user=user, resource_type="knowledge", resource_id=name, request=request,
-                 metadata={"job_id": job.id, "file": path.name, "quality": quality or "default"})
+                 metadata={"job_id": job.id, "file": path.name, "quality": quality or "default", "via": "upload" if body.upload_id else "path"})
     return {"job_id": job.id}
+
+
+@router.post("/uploads", status_code=201)
+async def upload_file(request: Request, file: UploadFile = File(...), user: User = Depends(EDIT), db=Depends(get_db)):
+    """端末（PC・iPhone）で選んだ資料を受け取る（PDF・EPUB・.md・.txt）。1 MiB ずつ書き、上限（config の knowledge.max_upload_mb）を超えたら 413。
+    戻りの upload_id を、各取り込み（pdf-jobs・books/pdf-jobs・standards・ingest-jobs）の path の代わりに渡す。判定は取り込み側の入口（intake）が行う。"""
+    from app.knowledge import upload
+
+    try:
+        out = await upload.save(file, file.filename or "", user.id)
+    except upload.UploadError as exc:
+        raise HTTPException(status_code=exc.status, detail=str(exc)) from exc
+    await asyncio.to_thread(audit.record, db, "knowledge.upload", user=user, resource_type="knowledge", resource_id=out["upload_id"],
+                            request=request, metadata={"file": out["name"], "bytes": out["bytes"], "kind": out["kind"]})
+    return out
 
 
 @router.post("/collections/{name}/pdf-jobs", status_code=201)
@@ -827,6 +863,7 @@ class StandardBody(DecideBody):
     status: str = "current"
     text: str = Field(default="", max_length=3_000_000)
     pdf_path: str = Field(default="", max_length=4096)
+    pdf_upload_id: str = Field(default="", max_length=64)      # 端末から送った PDF（POST /knowledge/uploads）
     note: str = Field(default="", max_length=2000)
 
 
@@ -854,7 +891,9 @@ async def add_standard(body: StandardBody, request: Request, user: User = Depend
     if body.instrument not in sl.INSTRUMENTS:
         raise HTTPException(status_code=422, detail="入手経路が不正です")
     pdf_path = ""
-    if body.pdf_path:
+    if body.pdf_upload_id:
+        pdf_path = str(_upload_path(body.pdf_upload_id, user, ("pdf",)))
+    elif body.pdf_path:
         try:
             pdf_path = str(resolve(body.pdf_path))
         except FileAccessError as exc:
@@ -867,11 +906,20 @@ async def add_standard(body: StandardBody, request: Request, user: User = Depend
             reviewer=body.reviewer, reviewed_on=body.reviewed_on, granted_storage=body.granted_storage,
             granted_ai_use=body.granted_ai_use, note=body.note, job=job)
 
+    async def run_and_discard(job: jobs.Job) -> dict:
+        try:
+            return await run(job)
+        finally:
+            if body.pdf_upload_id:
+                from app.knowledge import upload
+
+                await asyncio.to_thread(upload.discard, body.pdf_upload_id)
+
     try:
         standards._own(body.designation, body.edition)   # 番号が読めないものは受け付けない
     except store.KnowledgeError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
-    job = jobs.create("knowledge.standard", f"規格の登録: {body.designation}"[:120], run, owner_user_id=user.id)
+    job = jobs.create("knowledge.standard", f"規格の登録: {body.designation}"[:120], run_and_discard, owner_user_id=user.id)
     audit.record(db, "knowledge.add_standard", user=user, resource_type="standard", resource_id=body.designation,
                  request=request, metadata={"job_id": job.id, "instrument": body.instrument})
     return {"job_id": job.id}

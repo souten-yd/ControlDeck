@@ -1,11 +1,12 @@
 /** 規格の登録（資料 › 規格 の ＋）。登録する前に、本文を保存できるか・AI に使えるかを利用条件から判定して見せる
  *  （判定は backend/app/knowledge/standards_license.py。ここは呼ぶだけ）。判定の理由（規約の条項）は「理由」に隠し、必要なときだけ開く。
  *  2026-12-02: 「規格」タブをやめ、一覧と詳細は「資料」の規格の分類へまとめた。登録の流れと判定の呼び出しはそのまま。 */
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { knowledgeApi, AI_USE_LABEL, STORAGE_LABEL, type StandardInput } from "../../../api/knowledge";
 import { BottomSheet, Skeleton, primaryButtonClass, secondaryButtonClass } from "../../../components/ui";
 import { FilePicker } from "../../../components/FilePicker";
+import { useExpert } from "../../../components/ExpertSwitch";
 import { useToasts } from "../../../stores";
 
 const input = "w-full rounded-xl border border-zinc-300 bg-white px-3 py-2 text-sm dark:border-zinc-700 dark:bg-zinc-900";
@@ -20,7 +21,7 @@ const INSTRUMENT_LABEL: Record<string, string> = {
 };
 
 const EMPTY: StandardInput = {
-  designation: "", title: "", edition: "", instrument: "purchase", text: "", pdf_path: "", permission_ref: "",
+  designation: "", title: "", edition: "", instrument: "purchase", text: "", pdf_path: "", pdf_upload_id: "", permission_ref: "",
   reviewer: "", reviewed_on: "", granted_storage: null, granted_ai_use: null,
 };
 
@@ -32,6 +33,23 @@ export function AddStandardSheet({ onClose }: { onClose: () => void }) {
   const [form, setForm] = useState<StandardInput>(EMPTY);
   const [picking, setPicking] = useState(false);
   const [why, setWhy] = useState(false);
+  const expert = useExpert();
+  const fileInput = useRef<HTMLInputElement>(null);
+  const [sending, setSending] = useState<number | null>(null);       // 端末の PDF の送信の進み（0〜1）
+  const [pdfName, setPdfName] = useState("");
+  const sendPdf = async (file: File) => {
+    setSending(0);
+    try {
+      const up = await knowledgeApi.upload(file, setSending);
+      if (up.kind !== "pdf") throw new Error("PDF を選んでください");
+      set({ pdf_upload_id: up.upload_id, pdf_path: "" });
+      setPdfName(up.name);
+    } catch (e) {
+      show(e instanceof Error ? e.message : String(e), "error");
+    } finally {
+      setSending(null);
+    }
+  };
   const contract = form.instrument === "organisation_contract" || form.instrument === "written_permission";
   const set = (patch: Partial<StandardInput>) => setForm((f) => ({ ...f, ...patch }));
   const decision = useMutation({ mutationFn: () => knowledgeApi.decide(form) });
@@ -85,14 +103,20 @@ export function AddStandardSheet({ onClose }: { onClose: () => void }) {
         {canStore && (
           <>
             <textarea className={`${input} min-h-28`} placeholder="本文（貼り付け）" value={form.text} onChange={(e) => set({ text: e.target.value })} />
-            <button type="button" className={`${secondaryButtonClass} w-full`} onClick={() => setPicking(true)}>
-              {form.pdf_path ? `PDF: ${form.pdf_path.split("/").pop()}` : "PDF を選ぶ"}
+            <input ref={fileInput} type="file" accept=".pdf" hidden aria-label="端末の PDF" onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; if (f) sendPdf(f); }} />
+            <button type="button" disabled={sending !== null} className={`${secondaryButtonClass} w-full`} onClick={() => fileInput.current?.click()}>
+              {sending !== null ? `送信中 ${Math.round(sending * 100)}%` : form.pdf_upload_id ? `PDF: ${pdfName}（選び直す）` : "PDF を選ぶ（この端末から）"}
             </button>
+            {expert && (
+              <button type="button" className={`${secondaryButtonClass} w-full`} onClick={() => setPicking(true)}>
+                {form.pdf_path ? `サーバーの PDF: ${form.pdf_path.split("/").pop()}` : "エキスパート: サーバーの PDF をパスで選ぶ"}
+              </button>
+            )}
           </>
         )}
-        <button className={`${primaryButtonClass} w-full`} disabled={!form.designation.trim() || add.isPending}>登録</button>
+        <button className={`${primaryButtonClass} w-full`} disabled={!form.designation.trim() || add.isPending || sending !== null}>登録</button>
       </form>
-      {picking && <FilePicker mode="file" title="規格の PDF" onSelect={(p) => { set({ pdf_path: p }); setPicking(false); }} onClose={() => setPicking(false)} />}
+      {picking && <FilePicker mode="file" title="規格の PDF" onSelect={(p) => { set({ pdf_path: p, pdf_upload_id: "" }); setPdfName(""); setPicking(false); }} onClose={() => setPicking(false)} />}
     </BottomSheet>
   );
 }

@@ -24,6 +24,8 @@
 
 **分散の掲示板・つまずきの知識・スキルの台帳（2026-12-04 着手）**: Noesis を本棚と金庫にして、掲示板・つまずき・スキルの台帳を置く。**まず `docs/HANDOFF-board-and-skills.md` を読む。** 計画は `docs/PLAN-board-and-skills.md`。順番は Noesis のバックアップ → 段 0（物差しの土台）→ 板 → つまずき → スキルの台帳 → 学びの環。
 
+**情報源の目録（awesome リスト・2026-12-04 設計）**: awesome のリストを Noesis の connector で目録にし、DeepResearch の `catalog` で引く。計画は `docs/PLAN-source-catalog.md`。
+
 ## 読む順
 
 1. `AGENTS.md`（と問題の台帳 `docs/ISSUES.md`。未対応・対応中の問題から片付ける）

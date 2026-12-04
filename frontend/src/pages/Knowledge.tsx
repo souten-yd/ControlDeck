@@ -16,6 +16,8 @@ import { JobProgress } from "../features/knowledge/JobProgress";
 import { SearchHome } from "../features/knowledge/search/SearchHome";
 import { CrawlPanel } from "../features/knowledge/CrawlPanel";
 import { RebuildSheet } from "../features/knowledge/RebuildSheet";
+import { UploadQueue } from "../features/knowledge/UploadQueue";
+import { useExpert } from "../components/ExpertSwitch";
 import { QualityTierPicker, useQualityTiers } from "../features/knowledge/QualityTierPicker";
 import type { QualityTier } from "../api/knowledge";
 import { Library } from "../features/knowledge/library/Library";
@@ -370,11 +372,11 @@ function AddDocForm({ name, onDone }: { name: string; onDone: () => void }) {
   const input = "w-full rounded-xl border border-zinc-300 bg-white px-3 py-2 text-sm dark:border-zinc-700 dark:bg-zinc-900";
   const [jobId, setJobId] = useState<string | null>(null);
   const [quality, setQuality] = useState<QualityTier["name"] | "">("");
-  const isPdf = src === "file" && path.toLowerCase().endsWith(".pdf");
+  const expert = useExpert();
   const add = useMutation({
     // PDF は文章・OCR・図表まで取り出す専用の取り込みへ（ページ・図・原本を残す）
     mutationFn: () => src === "file" && /\.(pdf|epub)$/i.test(path)
-      ? knowledgeApi.addPdf(name, path, source, quality || undefined)
+      ? knowledgeApi.addPdf(name, { path }, source, quality || undefined)
       : api<{ job_id: string }>(`/knowledge/collections/${name}/ingest-jobs`, { method: "POST", json: { source, text: src === "text" ? text : "", url: src === "url" ? url : "", path: src === "file" ? path : "" } }),
     onSuccess: ({ job_id }) => setJobId(job_id),
     onError: (e) => show(e instanceof Error ? e.message : "取り込み開始に失敗しました", "error"),
@@ -385,16 +387,31 @@ function AddDocForm({ name, onDone }: { name: string; onDone: () => void }) {
       {src === "text" && <textarea value={text} onChange={(e) => setText(e.target.value)} rows={6} placeholder="取り込むテキスト" className={input} />}
       {src === "url" && <input value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://example.com/doc" className={`${input} font-mono text-xs`} />}
       {src === "file" && (
-        <div className="flex gap-1.5">
-          <input value={path} onChange={(e) => setPath(e.target.value)} placeholder="/path/to/file.md" className={`${input} min-w-0 flex-1 font-mono text-xs`} />
-          <button onClick={() => setPick(true)} className="shrink-0 rounded-xl border border-zinc-300 px-3 dark:border-zinc-700"><IconFolder /></button>
-        </div>
+        <>
+          <QualityTierPicker value={quality} onChange={setQuality} />
+          <UploadQueue
+            accept=".pdf,.epub,.md,.markdown,.txt"
+            hint="PDF・EPUB・テキスト（.md・.txt）。複数まとめて選べます"
+            start={(up) => up.kind === "text"
+              ? knowledgeApi.addText(name, { upload_id: up.upload_id, source: source.trim() || up.name })
+              : knowledgeApi.addPdf(name, { upload_id: up.upload_id }, source, quality || undefined)}
+            onFinished={({ ok, failed }) => { if (ok > 0) { show(failed ? `${ok} 件を取り込みました（${failed} 件は失敗）` : `${ok} 件を取り込みました`); onDone(); } }}
+          />
+          {expert && (
+            <div className="space-y-1.5 rounded-xl border border-zinc-200 p-3 dark:border-zinc-700">
+              <p className="text-xs text-zinc-500">エキスパート: サーバー上のファイルをパスで入れる</p>
+              <div className="flex gap-1.5">
+                <input aria-label="サーバーのパス" value={path} onChange={(e) => setPath(e.target.value)} placeholder="/path/to/file.md" className={`${input} min-w-0 flex-1 font-mono text-xs`} />
+                <button onClick={() => setPick(true)} aria-label="サーバーのファイルを選ぶ" className="shrink-0 rounded-xl border border-zinc-300 px-3 dark:border-zinc-700"><IconFolder /></button>
+              </div>
+            </div>
+          )}
+        </>
       )}
       <input value={source} onChange={(e) => setSource(e.target.value)} placeholder="出典名（任意）" className={input} />
-      {isPdf && <QualityTierPicker value={quality} onChange={setQuality} />}
-      <button onClick={() => add.mutate()} disabled={add.isPending || jobId !== null || (src === "text" ? !text.trim() : src === "url" ? !url.trim() : !path.trim())} className="w-full rounded-xl bg-accent-600 py-2.5 text-sm font-medium text-white hover:bg-accent-700 disabled:opacity-40">
+      {src !== "file" || (expert && path.trim()) ? <button onClick={() => add.mutate()} disabled={add.isPending || jobId !== null || (src === "text" ? !text.trim() : src === "url" ? !url.trim() : !path.trim())} className="w-full rounded-xl bg-accent-600 py-2.5 text-sm font-medium text-white hover:bg-accent-700 disabled:opacity-40">
         {jobId !== null ? "取り込み中...（サーバー側で継続）" : "取り込む"}
-      </button>
+      </button> : null}
       {jobId && (
         <JobProgress
           jobId={jobId}
