@@ -2033,7 +2033,8 @@ async def idle_unload_loop() -> None:
             policy = await asyncio.to_thread(get_policy)
             if not policy.idle_unload_enabled:
                 continue
-            deadline = time.time() - policy.idle_unload_minutes * 60
+            from app.models_mgmt import llm_trace
+
             for item in await asyncio.to_thread(list_instances):
                 if not item.get("loaded") or item.get("idle_exclude"):
                     continue
@@ -2043,14 +2044,16 @@ async def idle_unload_loop() -> None:
                 except ValueError:
                     # 利用時刻不明の既存unitを勝手に止めない。
                     continue
-                if last >= deadline:
+                # P2: 直近に降ろしてすぐ読み直されたモデルは待ちを伸ばす（上限つき。使われなくなれば元へ）
+                wait_minutes = llm_trace.effective_idle_minutes(str(item["alias"]), policy)
+                if last >= time.time() - wait_minutes * 60:
                     continue
                 port = int(item.get("port") or 0)
                 # Control Deck経由でない利用（OpenCode等）を止めない。使用中なら時計を進める。
                 if port and (
                     await asyncio.to_thread(_has_connected_clients, port)
                     or await asyncio.to_thread(
-                        _opencode_session_uses, port, window_seconds=policy.idle_unload_minutes * 60,
+                        _opencode_session_uses, port, window_seconds=wait_minutes * 60,
                     )
                 ):
                     await asyncio.to_thread(mark_used_by_base_url, f"http://127.0.0.1:{port}/v1")
@@ -2060,9 +2063,7 @@ async def idle_unload_loop() -> None:
 
                 _local_llm.invalidate_instances()      # P1: 解放したので、使い回している一覧を捨てる
                 logger.info("idle llama.cpp instance unloaded: %s", item["alias"])
-                # 影（P2）: 伸ばすべきだったかを判断して記録するだけ（解放はこのまま）
-                from app.models_mgmt import llm_trace
-
+                # P2: 解放の履歴を残す（次の待ちを伸ばすかの材料）
                 llm_trace.idle_release("llama.cpp", str(item["alias"]), policy.idle_unload_minutes)
             await _revive_endpoint_for_opencode(policy.idle_unload_minutes * 60)
         except asyncio.CancelledError:

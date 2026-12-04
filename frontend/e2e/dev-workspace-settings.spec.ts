@@ -1,7 +1,7 @@
 import { expect, test } from "@playwright/test";
 import { establishSession, hasSession } from "./support/session";
 
-// 目的: 設定 → 開発（作業場）に、役割の要約・隔離・ディスクの下限が出て、編集が既存の API（workflow・settings）へ届くこと。
+// 目的: 設定 → 機能ごとの AI → 開発（OpenCode）（前の名前: 開発（作業場））に、役割の要約・隔離・ディスクの下限が出て、編集が既存の API（workflow・settings）へ届くこと。
 // 根拠: 開発の設定が OpenCode 画面・AI アシスタントに散らばっていたので 1 か所に集めた（ROADMAP U10）。新しい設定値は持たない。
 for (const width of [320, 1280]) {
   test(`dev workspace settings at ${width}px`, async ({ page, context }) => {
@@ -27,7 +27,9 @@ for (const width of [320, 1280]) {
 
     await page.goto("/settings/dev");
     const section = page.locator("#dev-workspace");
-    await expect(section.getByRole("heading", { name: "開発（作業場）" })).toBeVisible();
+    await expect(page.getByRole("heading", { level: 2, name: "機能ごとの AI" })).toBeVisible();
+    await expect(page.getByRole("navigation", { name: "機能ごとの AI" }).getByRole("link", { name: "開発（OpenCode）" })).toHaveAttribute("aria-current", "page");
+    await expect(section.getByRole("heading", { name: "作業場（AI が開発する場所）" })).toBeVisible();
     await expect(section.getByText("既定のモデル: default-model")).toBeVisible();
     await expect(section.getByText("qwen-build")).toBeVisible();
     await expect(section.getByText("GitHub の PR（main への取り込み）", { exact: false })).toBeVisible();

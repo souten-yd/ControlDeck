@@ -38,6 +38,8 @@ RRF_K = 60
 EXACT_BOOST = 10.0
 POOL = 30                # 種類ごと・リストごとに取る上位の文書数
 MAX_POOL_TOTAL = 400
+MAX_DEPTH = 300          # 続きのページで掘る深さの上限（種類ごと・リストごと。2026-12-04「30 件しか出ない」。1 ページ目は POOL のままで速さを変えない）
+MAX_POOL_DEEP = 1200     # 続きのページのときの合算の上限
 RERANK_POOL = 30
 NOESIS_WAIT_S = 0.4            # Noesis の待ちの上限。超えたら手元だけで先に返す（届いた分は覚えて次の同じ問いに足す）
 RESULT_TTL = 60.0
@@ -267,7 +269,7 @@ def _doc_order(hits: list[dict], limit: int) -> list[tuple[str, str]]:
     return list(seen.items())
 
 
-def meta_scores(q: str, rows: dict[str, dict]) -> list[str]:
+def meta_scores(q: str, rows: dict[str, dict], limit: int = POOL) -> list[str]:
     """項目（番号・題名・訳題・出願人・発行元・要約）の語の一致。足りた語の重み（希な語ほど大きい）の割合で並べる。"""
     _rows_cache_ready = _rows_cache["tokens"]
     toks = {t for t in textproc.tokens(q) if len(t) >= 2}
@@ -282,7 +284,7 @@ def meta_scores(q: str, rows: dict[str, dict]) -> list[str]:
         if got / total >= 0.34:
             scored.append((got / total, ref))
     scored.sort(reverse=True)
-    return [ref for _, ref in scored[:POOL]]
+    return [ref for _, ref in scored[:limit]]
 
 
 def _terms(q: str) -> list[str]:
@@ -444,6 +446,7 @@ class Params:
     index: bool = True                     # 欄の索引（search_index）を使う（評価の前後比較で切る）
     conversations: bool = False            # 会話の資料も探す（POST /knowledge/find の include_conversations）
     claims: str = "all"                    # claims を引くとき independent（独立請求項だけ）/ all
+    cumulative: bool = False               # 続きの読み込み（画面）: 先頭からこのページの終わりまでを返す。続きのページは深く探し直して順位が動くので、ページの切れ目で抜けないように
 
 
 def parse_types(value: str | list[str] | tuple[str, ...] | None) -> tuple[str, ...]:
@@ -562,8 +565,8 @@ def _news_row(meta: dict) -> dict:
             "category": "news", "collection": "news", "sensitivity": "public"}
 
 
-def local_candidates(p: Params, q_en: str, vector, model: str, phase: str = "all") -> tuple[dict[str, Cand], dict]:
-    """手元の候補（種類をまたいで、参照 → Cand）。同期（スレッドで呼ぶ）。"""
+def local_candidates(p: Params, q_en: str, vector, model: str, phase: str = "all", depth: int = POOL) -> tuple[dict[str, Cand], dict]:
+    """手元の候補（種類をまたいで、参照 → Cand）。同期（スレッドで呼ぶ）。depth はリストごとに取る数（続きのページで深くする）。"""
     rows = rows_by_ref()
     names = collection_names(p.conversations)
     want = [t for t in p.types if t in LOCAL_TYPES and not (p.fields and t == "news")]
@@ -585,7 +588,9 @@ def local_candidates(p: Params, q_en: str, vector, model: str, phase: str = "all
             for name, query in (("idx", p.q), ("idx_en", q_en if p.translate else "")):
                 if not query or (phase == "text" and name == "idx_en") or (phase == "en" and name == "idx"):
                     continue
-                for rank, h in enumerate(search_index.search(query, fields=p.fields or None, claims=p.claims, limit=POOL), 1):
+                n_idx = 0
+                for rank, h in enumerate(search_index.search(query, fields=p.fields or None, claims=p.claims, limit=depth), 1):
+                    n_idx = rank
                     ref = h["ref"]
                     typ = _type_of(ref, rows)
                     if typ not in want or (scope and rows.get(ref, {}).get("collection") not in scope):
@@ -595,6 +600,7 @@ def local_candidates(p: Params, q_en: str, vector, model: str, phase: str = "all
                         c.row = {**c.row, "_claims": h["claims"], "_fields": h["fields"]}
                     if not c.hit_text:
                         c.hit_text = search_index.field_text(ref, h["field"], h["n"])
+                info["lists"][name] = n_idx
             idx_ok = True
             info["idx_ms"] = round((time.monotonic() - t_i) * 1000, 1)
         except Exception as exc:  # noqa: BLE001 - 索引が使えなければ従来の道だけで探す
@@ -607,7 +613,7 @@ def local_candidates(p: Params, q_en: str, vector, model: str, phase: str = "all
             continue
         nm = [n for n in names.get(shard, []) if not scope or n in scope]
         # 訳した語は特許・規格・論文・一般だけに足す（評価 2026-12-02: ニュースへ足すと Recall が 0.54→0.44 に下がった）
-        lists = shard_lists(shard, nm, p.q, q_en if p.translate and shard != "news" else "", vector if not p.fields else None, model, phase=phase)
+        lists = shard_lists(shard, nm, p.q, q_en if p.translate and shard != "news" else "", vector if not p.fields else None, model, limit=depth, phase=phase)
         for name, items in lists.items():
             info["lists"][f"{shard}.{name}"] = len(items)
             for rank, (ref, text, hit) in enumerate(items, 1):
@@ -625,7 +631,7 @@ def local_candidates(p: Params, q_en: str, vector, model: str, phase: str = "all
     if phase in ("all", "text") and any(t in want for t in ("patent", "standard", "paper", "general", "book", "research")):
         rows_view = {r: v for r, v in rows.items() if not scope or v["collection"] in scope}
         if not idx_ok:
-            for rank, ref in enumerate(meta_scores(p.q, rows_view), 1):
+            for rank, ref in enumerate(meta_scores(p.q, rows_view, depth), 1):
                 typ = _type_of(ref, rows)
                 if typ in want:
                     _add(cands, ref, typ, "meta", rank, rows.get(ref))
@@ -639,13 +645,16 @@ def local_candidates(p: Params, q_en: str, vector, model: str, phase: str = "all
         for name, query in (("terms", p.q if phase != "en" else ""), ("terms_en", q_en if p.translate and phase != "text" else "")):
             if not query:
                 continue
-            for rank, m in enumerate(news_term_search(query, p.user_id), 1):
+            n_terms = 0
+            for rank, m in enumerate(news_term_search(query, p.user_id, limit=depth), 1):
+                n_terms = rank
                 ref_url = m["url"]
                 key = f"url:{ref_url}"
                 c = cands.get(key)
                 if c is None:
                     c = cands[key] = Cand(ref=key, type="news", row=_news_row(m))
                 c.ranks.setdefault(name, rank)
+            info["lists"][f"news.{name}"] = n_terms
     # 手元の news は URL で束ねる（断片の検索と語の検索を同じ記事に）
     news_urls = [c.row.get("url") for c in cands.values() if c.type == "news" and c.row.get("url")]
     metas = news_meta(list(dict.fromkeys(news_urls)), p.user_id)
@@ -926,7 +935,7 @@ def _stamp() -> int:
 
 def _cache_key(p: Params) -> tuple:
     return (p.q, p.types, p.date_from, p.date_to, p.publisher, p.assignee, p.section, p.source, p.sort, p.page, p.per_page, p.collections,
-            p.consumer, p.bound, p.user_id, p.rerank, p.translate, p.noesis, p.fields, p.claims, p.conversations, p.index, p.related)
+            p.consumer, p.bound, p.user_id, p.rerank, p.translate, p.noesis, p.fields, p.claims, p.conversations, p.index, p.related, p.cumulative)
 
 
 async def search(p: Params, *, vector_fn=None, noesis_fn=None, rerank_fn=None, use_cache: bool = True) -> dict:
@@ -961,6 +970,7 @@ async def _search(p: Params, *, vector_fn=None, noesis_fn=None, rerank_fn=None) 
     p.q = q
     notes: list[str] = []
     timing: dict[str, float] = {}
+    depth = page_depth(p)
     want_local = p.source in ("", "local")
     want_noesis = p.source in ("", "noesis") and p.noesis
 
@@ -989,7 +999,7 @@ async def _search(p: Params, *, vector_fn=None, noesis_fn=None, rerank_fn=None) 
     info: dict = {}
     if want_local:
         t1 = time.monotonic()
-        text_task = asyncio.ensure_future(asyncio.to_thread(local_candidates, p, "", None, "", "text"))      # 日本語の問いの語の検索は、訳・埋め込みを待たずに始める
+        text_task = asyncio.ensure_future(asyncio.to_thread(local_candidates, p, "", None, "", "text", depth))      # 日本語の問いの語の検索は、訳・埋め込みを待たずに始める
         if trans_task is not None:
             q_en, tstate = await trans_task
             if tstate.startswith("skipped"):
@@ -998,7 +1008,8 @@ async def _search(p: Params, *, vector_fn=None, noesis_fn=None, rerank_fn=None) 
         timing["translate"] = round((time.monotonic() - t0) * 1000, 1)
         local, info = await text_task
         if q_en:
-            en_cands, _ = await asyncio.to_thread(local_candidates, p, q_en, None, "", "en")
+            en_cands, info_en = await asyncio.to_thread(local_candidates, p, q_en, None, "", "en", depth)
+            info["lists"].update({f"en.{k}": v for k, v in info_en.get("lists", {}).items()})
             for key, c in en_cands.items():
                 got = local.get(key)
                 if got is None:
@@ -1020,7 +1031,7 @@ async def _search(p: Params, *, vector_fn=None, noesis_fn=None, rerank_fn=None) 
             notes.append("埋め込みが使えないため、語の一致だけで探しました")
         elif vector is not None:
             t_v2 = time.monotonic()
-            vec_cands, _ = await asyncio.to_thread(local_candidates, p, q_en, vector, model, "vector")
+            vec_cands, _ = await asyncio.to_thread(local_candidates, p, q_en, vector, model, "vector", depth)
             for key, c in vec_cands.items():
                 got = local.get(key)
                 if got is None:
@@ -1049,6 +1060,7 @@ async def _search(p: Params, *, vector_fn=None, noesis_fn=None, rerank_fn=None) 
 
     # Noesis（守る資料が手元の上位・範囲にあれば問わない）
     noesis: dict[str, Cand] = {}
+    noesis_state = "none"      # 画面が出どころを 1 行で言うための状態: used・not_linked・guarded（守る資料があるので問わない）・late・error・none（問う対象でない）
     if want_noesis and any(t in p.types for t in ("news", "thing", "event", "patent", "standard", "paper", "general")):
         top_local = sorted(pre_filter.values(), key=lambda c: -c.rrf)[:max(p.per_page, 10)]
         guard = [{"ref": c.ref, "collection": c.row.get("collection") or ("news" if c.type == "news" else ""),
@@ -1057,26 +1069,35 @@ async def _search(p: Params, *, vector_fn=None, noesis_fn=None, rerank_fn=None) 
         names = list(p.collections) or None
         t2 = time.monotonic()
         if not federated.enabled():
+            noesis_state = "not_linked"
             notes.append("Noesis には問いませんでした（つないでいない・設定が切）")
         elif not await asyncio.to_thread(judge_noesis, guard, names):
+            noesis_state = "guarded"
             notes.append("Noesis には問いませんでした（守る資料が結果か範囲にあるため。手元の結果だけです）")
         else:
             try:
-                late = _noesis_late.get(q)
+                n_limit = max(40, depth)
+                late_key = q if n_limit == 40 else f"{q}\n{n_limit}"
+                late = _noesis_late.get(late_key)
                 if late and time.monotonic() - late[0] < RESULT_TTL:
                     rows = late[1]
                 else:
-                    fut = asyncio.ensure_future(asyncio.to_thread(noesis_fn or federated.fetch_noesis, q, limit=40))
+                    fut = asyncio.ensure_future(asyncio.to_thread(noesis_fn or federated.fetch_noesis, q, limit=n_limit))
 
-                    def _keep(f, q=q):
+                    def _keep(f, q=late_key):
                         if not f.cancelled() and f.exception() is None:
+                            if len(_noesis_late) > 300:
+                                _noesis_late.clear()
                             _noesis_late[q] = (time.monotonic(), f.result())
                     fut.add_done_callback(_keep)
                     rows = await asyncio.wait_for(asyncio.shield(fut), NOESIS_WAIT_S)
                 noesis = _link_duplicates(local, _noesis_cands(rows, p.types))
+                noesis_state = "used"
             except asyncio.TimeoutError:
+                noesis_state = "late"
                 notes.append("Noesis の答えが遅いため、手元の結果を先に返しました（同じ問いをもう一度出すと Noesis の分が入ります）")
             except Exception as exc:  # noqa: BLE001 - Noesis が答えなくても手元の結果は返す
+                noesis_state = "error"
                 notes.append("Noesis が答えませんでした（" + (getattr(exc, "message", None) or type(exc).__name__)[:60] + "）。手元の結果だけです")
         timing["noesis"] = round((time.monotonic() - t2) * 1000, 1)
         _rrf(noesis)
@@ -1099,12 +1120,14 @@ async def _search(p: Params, *, vector_fn=None, noesis_fn=None, rerank_fn=None) 
         if c.type in p.types and _passes(c, p):
             by_type.setdefault(c.type, []).append(c)
     pool: list[Cand] = []
-    depth = max(POOL, p.page * p.per_page)
+    keep = max(depth, p.page * p.per_page)
+    truncated = False
     for typ, items in by_type.items():
         items.sort(key=lambda c: (-c.rrf, c.ref))
-        pool += items[:depth]
+        truncated = truncated or len(items) > keep
+        pool += items[:keep]
     pool.sort(key=lambda c: (-c.rrf, c.ref))
-    pool = pool[:MAX_POOL_TOTAL]
+    pool = pool[:MAX_POOL_TOTAL if depth <= POOL else MAX_POOL_DEEP]
 
     timing["merge_start"] = round((time.monotonic() - started) * 1000, 1)
     reranked = False
@@ -1130,7 +1153,7 @@ async def _search(p: Params, *, vector_fn=None, noesis_fn=None, rerank_fn=None) 
         pool.sort(key=lambda c: (-c.final, c.ref))
     offset = (p.page - 1) * p.per_page
     ordered = _balance(pool, p.per_page, offset) if p.sort == "relevance" else pool
-    page = ordered[offset:offset + p.per_page]
+    page = ordered[0 if p.cumulative else offset:offset + p.per_page]
 
     def hydrate() -> list[dict]:
         out = []
@@ -1169,12 +1192,23 @@ async def _search(p: Params, *, vector_fn=None, noesis_fn=None, rerank_fn=None) 
     items = await asyncio.to_thread(hydrate)
     related = await asyncio.to_thread(expand) if p.related else []
     total = len(pool)
-    return {"items": items, "total": total, "page": p.page, "per_page": p.per_page, "pages": max(1, -(-total // p.per_page)),
+    # 続きがあるか: このページの後ろに残りがある・または掘った深さいっぱいまで候補が返っている（もっと深く掘れば出る）
+    saturated = truncated or any(n >= depth for n in (info.get("lists") or {}).values())
+    more = offset + p.per_page < total or (saturated and depth < MAX_DEPTH and bool(page))
+    return {"items": items, "total": total, "more": more, "depth": depth, "page": p.page, "per_page": p.per_page, "pages": max(1, -(-total // p.per_page)),
             "facets": _facets(pool), "took_ms": round((time.monotonic() - started) * 1000, 1), "notes": notes,
-            "query": {"q": q, "q_en": q_en, "translation": tstate, "types": list(p.types), "sort": p.sort, "reranked": reranked,
+            "query": {"q": q, "q_en": q_en, "translation": tstate, "types": list(p.types), "sort": p.sort, "reranked": reranked, "noesis": noesis_state,
                       "noesis_used": bool(noesis) or any(c for c in local.values() if "noesis" in c.origin)},
             "timing_ms": timing, "related": related, "_degraded": degraded, "_cands": pool}
 
 
 def _protected(doc: dict) -> bool:
     return judge_protected(doc)
+
+
+def page_depth(p: Params) -> int:
+    """種類ごと・リストごとに掘る深さ。1 ページ目（per_page が POOL 以下）は POOL のまま（速さと順位を変えない）。
+    続きのページは 1 ページ先まで掘る（続きがあるかを確かに言えるように）。上限は MAX_DEPTH。"""
+    if p.page <= 1 and p.per_page <= POOL:
+        return POOL
+    return min(MAX_DEPTH, max(POOL, (p.page + 1) * p.per_page))

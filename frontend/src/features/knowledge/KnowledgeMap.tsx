@@ -91,7 +91,7 @@ export function KnowledgeMap({ docRef, onOpen }: { docRef: string; onOpen: (ref:
         <p className="text-xs text-red-600 dark:text-red-400">{list.error instanceof Error ? list.error.message : "読めませんでした"}</p>
       ) : nodes.length <= 1 ? (
         <p className="text-xs text-zinc-500">
-          関係する文献も承認済みの知識もまだありません。「関係する文書」の有無と、知識エッセンスの承認を確認してください。
+          つながりはまだありません（関係する文献と、承認した知識ができると図に出ます）。
         </p>
       ) : (
         <>

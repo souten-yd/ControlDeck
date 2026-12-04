@@ -333,6 +333,41 @@ def _mark(kind: str, label: str, **detail) -> None:
         pass
 
 
+def _streak(rows: list[dict]) -> int:
+    streak = 0
+    for row in reversed(rows):
+        reread = row.get("reread_s")
+        if reread is not None and 0 <= float(reread) <= REREAD_WINDOW:
+            streak += 1
+        else:
+            break
+    return streak
+
+
+def effective_idle_minutes(alias: str, policy) -> float:
+    """P2: このモデルのアイドルの待ち（分）。直近の解放が続けて 15 分以内に読み直されていたら伸ばす。
+
+    連続 EXTEND_STREAK 回で 2 倍、その上は 3 倍。policy.idle_extend_max_minutes が上限（基本の待ちが上限より長ければ基本のまま）。
+    次の解放の後に 15 分以内の読み直しが無ければ連続が切れて元へ戻る。サーバーモード中（GPU を空けたい）は伸ばさない。
+    解放の判定だけが使う。載せ替え・貸し出しの解放は見ない。"""
+    base = float(policy.idle_unload_minutes)
+    if not getattr(policy, "idle_adaptive_extend", True):
+        return base
+    try:
+        streak = _streak(_load_history().get(alias) or [])
+        if streak < EXTEND_STREAK:
+            return base
+        from app.server_mode import service as server_mode
+
+        if server_mode.read_state().get("enabled"):
+            return base
+        factor = 2 if streak == EXTEND_STREAK else 3
+        return max(base, min(float(policy.idle_extend_max_minutes), base * factor))
+    except Exception:  # noqa: BLE001 - 判断の不調でアイドル解放を止めない（基本の待ちへ）
+        logger.debug("アイドルの待ちの判断に失敗", exc_info=True)
+        return base
+
+
 def idle_release(runtime: str, alias: str, idle_minutes: float, now: float | None = None) -> dict:
     """アイドル解放（解放はいまのまま）のとき、「使われ方から見て伸ばすべきだったか」を判断して記録する。
 
@@ -346,13 +381,7 @@ def idle_release(runtime: str, alias: str, idle_minutes: float, now: float | Non
         median_gap = gaps[len(gaps) // 2] if gaps else None
         history = _load_history()
         rows = history.setdefault(alias, [])
-        streak = 0
-        for row in reversed(rows):
-            reread = row.get("reread_s")
-            if reread is not None and 0 <= float(reread) <= REREAD_WINDOW:
-                streak += 1
-            else:
-                break
+        streak = _streak(rows)
         extend = streak >= EXTEND_STREAK
         rows.append({"at": round(now, 1), "runtime": runtime, "extend": extend, "streak": streak, "reread_s": None})
         del rows[:-10]

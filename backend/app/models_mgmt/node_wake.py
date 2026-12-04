@@ -1,0 +1,193 @@
+"""推論の機械の Wake-on-LAN（2026-12-04 利用者「寝ている場合も想定して WoL などの機能を」）。
+
+- マジックパケット（FF×6 ＋ MAC×16 = 102 バイト）を UDP のブロードキャストで 1 本送る。標準ライブラリだけ（外部の道具は使わない）。
+- 宛先（broadcast）は **家の LAN（プライベートの範囲）だけ**。公開 IP・loopback・multicast・未指定は断る（外のネットワークへは送らない）。
+  既定はノードの宛先（IP）の /24 の broadcast。宛先が名前（IP でない）のときは broadcast を明示してもらう。
+- 送った後は、ノードの健康確認（nodes.probe = /v1/models と /health）が通るまで待つ。上限（power.wake_timeout_s）を過ぎたら理由つきで失敗。
+  待つ間にパケットを一定間隔で送り直す（取りこぼし対策）。
+- 同じノードを同時に何度も起こさない（実行中の 1 本へ合流）。失敗した直後は自動の起こしを一定時間やめる（要求のたびに待たせない）。手動は常に可。
+- 振り分けから起こすのは power.auto_wake が入のときだけ（node_router.wake_asleep）。
+"""
+from __future__ import annotations
+
+import asyncio
+import ipaddress
+import logging
+import socket
+import time
+from typing import Any
+from urllib.parse import urlsplit
+
+from app.models_mgmt import nodes
+
+_audit_log = logging.getLogger("control_deck.audit")
+logger = logging.getLogger(__name__)
+
+POLL_INTERVAL_S = 3.0          # 起きたかの確認の間隔
+RESEND_INTERVAL_S = 20.0       # パケットを送り直す間隔
+FAIL_BACKOFF_S = 300.0         # 失敗の後、自動の起こしを控える時間
+LIMITED_BROADCAST = ipaddress.IPv4Address("255.255.255.255")
+
+
+class WakeError(ValueError):
+    pass
+
+
+def magic_packet(mac: str) -> bytes:
+    """FF×6 ＋ MAC×16（102 バイト）。"""
+    text = str(mac or "").strip().lower().replace("-", ":")
+    parts = text.split(":")
+    if len(parts) != 6 or not all(len(p) == 2 for p in parts):
+        raise WakeError("MAC アドレスは aa:bb:cc:dd:ee:ff の形です")
+    try:
+        raw = bytes(int(p, 16) for p in parts)
+    except ValueError as exc:
+        raise WakeError("MAC アドレスは aa:bb:cc:dd:ee:ff の形です") from exc
+    return b"\xff" * 6 + raw * 16
+
+
+def allowed_endpoint(address: str) -> ipaddress.IPv4Address:
+    """送り先として許す宛先か検査する。許すのは家の LAN（プライベート・リンクローカル）の IPv4 と、LAN 内限定の 255.255.255.255 だけ。"""
+    try:
+        ip = ipaddress.ip_address(str(address or "").strip())
+    except ValueError as exc:
+        raise WakeError("送り先は IP アドレスです") from exc
+    if ip.version != 4:
+        raise WakeError("送り先は IPv4 の broadcast です")
+    if ip == LIMITED_BROADCAST:
+        return ip                                   # ルーターを越えない（LAN の中だけ）
+    if ip.is_loopback or ip.is_multicast or ip.is_unspecified or ip.is_reserved or not ip.is_private:
+        raise WakeError("送り先は家の LAN（プライベートの範囲）だけです。外のネットワークへは送りません")
+    return ip
+
+
+def default_broadcast(base_url: str) -> str:
+    """ノードの宛先（IP）の /24 の broadcast。名前の宛先・loopback は決められない（空を返す）。"""
+    host = urlsplit(str(base_url or "")).hostname or ""
+    try:
+        ip = ipaddress.ip_address(host)
+    except ValueError:
+        return ""
+    if ip.version != 4 or ip.is_loopback:
+        return ""
+    return str(ipaddress.ip_network(f"{ip}/24", strict=False).broadcast_address)
+
+
+def target_of(node: dict) -> tuple[str, bytes, str, int]:
+    """(mac, パケット, 送り先, ポート)。検査に通らなければ WakeError。"""
+    try:
+        power = nodes.normalize_power(None, node.get("power"))
+    except nodes.NodeError as exc:         # 保存された値が検査に通らない（改ざん・古い値）
+        raise WakeError(str(exc)) from exc
+    if power["wake"] != "wol":
+        raise WakeError("このノードは Wake-on-LAN が有効ではありません")
+    dest = power["broadcast"] or default_broadcast(str(node.get("base_url") or ""))
+    if not dest:
+        raise WakeError("送り先（broadcast）を決められません。エキスパートで指定してください")
+    allowed_endpoint(dest)
+    return power["mac_address"], magic_packet(power["mac_address"]), dest, int(power["wake_port"])
+
+
+def _send_udp(packet: bytes, dest: str, port: int) -> None:
+    """UDP のブロードキャストを 1 本送る（試験はここを差し替える。本物のパケットは試験から出さない）。"""
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
+        sock.settimeout(3.0)
+        sock.sendto(packet, (dest, port))
+
+
+async def send(node: dict) -> dict:
+    mac, packet, dest, port = target_of(node)
+    await asyncio.to_thread(_send_udp, packet, dest, port)
+    return {"dest": dest, "port": port, "mac": mac}
+
+
+# ---- 実行中の起こし（ノードごとに 1 本） ----
+
+_tasks: dict[str, asyncio.Task] = {}
+_started: dict[str, float] = {}
+_failed_until: dict[str, float] = {}
+_last: dict[str, dict] = {}
+
+
+def is_waking(node_id: str) -> bool:
+    task = _tasks.get(node_id)
+    return bool(task and not task.done())
+
+
+def last_result(node_id: str) -> dict:
+    return dict(_last.get(node_id) or {})
+
+
+def backing_off(node_id: str) -> bool:
+    return time.monotonic() < _failed_until.get(node_id, 0.0)
+
+
+async def _run(node: dict) -> dict:
+    node_id = node["id"]
+    power = nodes.normalize_power(None, node.get("power"))
+    timeout = float(power["wake_timeout_s"])
+    started = time.monotonic()
+    result: dict[str, Any] = {"ok": False, "error": "", "waited_s": 0.0}
+    try:
+        info = await send(node)
+        _audit_log.warning("audit action=inference_node.wake node=%s dest=%s port=%s result=sent", node_id, info["dest"], info["port"])
+        last_send = time.monotonic()
+        while True:
+            await asyncio.sleep(POLL_INTERVAL_S)
+            probed = await nodes.probe(nodes.get(node_id) or node)
+            elapsed = time.monotonic() - started
+            if probed.get("ok"):
+                result.update(ok=True, waited_s=round(elapsed, 1))
+                break
+            if elapsed >= timeout:
+                result.update(error=f"{int(timeout)} 秒待ちましたが、応答しませんでした（BIOS・OS の Wake-on-LAN の設定と MAC・送り先を確かめてください）",
+                              waited_s=round(elapsed, 1))
+                break
+            if time.monotonic() - last_send >= RESEND_INTERVAL_S:
+                await send(node)
+                last_send = time.monotonic()
+    except WakeError as exc:
+        result["error"] = str(exc)
+    except OSError as exc:
+        result["error"] = f"パケットを送れませんでした: {exc}"
+    except asyncio.CancelledError:
+        result["error"] = "中断されました"
+        raise
+    finally:
+        _last[node_id] = {**result, "at": time.strftime("%Y-%m-%dT%H:%M:%S")}
+        if not result["ok"]:
+            _failed_until[node_id] = time.monotonic() + FAIL_BACKOFF_S
+        else:
+            _failed_until.pop(node_id, None)
+        _audit_log.warning("audit action=inference_node.wake node=%s result=%s", node_id, "ok" if result["ok"] else "failed")
+    return result
+
+
+def start(node: dict) -> asyncio.Task:
+    """起こしを始める（実行中なら同じ 1 本を返す）。呼び出しは実行中のイベントループの中から。"""
+    node_id = node["id"]
+    task = _tasks.get(node_id)
+    if task is not None and not task.done():
+        return task
+    task = asyncio.get_running_loop().create_task(_run(node))
+    _tasks[node_id] = task
+    _started[node_id] = time.monotonic()
+    return task
+
+
+async def wake(node: dict) -> dict:
+    """起こして、起きるまで（または上限まで）待つ。同時に呼ばれても実行は 1 本。結果 {ok, error, waited_s}。"""
+    return dict(await asyncio.shield(start(node)))
+
+
+def reset() -> None:
+    for task in _tasks.values():
+        try:
+            task.cancel()
+        except RuntimeError:       # 持ち主のイベントループが閉じている（試験）
+            pass
+    _tasks.clear()
+    _started.clear()
+    _failed_until.clear()
+    _last.clear()

@@ -13,7 +13,7 @@ from sqlalchemy.orm import Session
 from app.audit import service as audit
 from app.database import get_db
 from app.models import User
-from app.models_mgmt import node_router, nodes
+from app.models_mgmt import node_router, node_wake, nodes
 from app.security.deps import require_permission
 
 router = APIRouter(prefix="/inference-nodes", tags=["inference-nodes"])
@@ -131,6 +131,26 @@ async def probe_now(node_id: str, user: User = MANAGE):
         raise HTTPException(status_code=404, detail="登録されていないノードです")
     result = await nodes.probe(node)
     return {"result": {k: v for k, v in result.items() if k != "models"}, "node": nodes.view(nodes.get(node_id) or node)}
+
+
+@router.post("/{node_id}/wake", status_code=202)
+async def wake_now(node_id: str, request: Request, db: Session = Depends(get_db), user: User = MANAGE):
+    """Wake-on-LAN で起こす（待たずに 202 を返し、起きるまでの確認は裏で続ける。画面は status=waking を見る）。"""
+    node = await asyncio.to_thread(nodes.get, node_id)
+    if node is None:
+        raise HTTPException(status_code=404, detail="登録されていないノードです")
+    view = nodes.view(node)
+    if view["status"] == "up":
+        raise HTTPException(status_code=409, detail="すでに起きています")
+    try:
+        node_wake.target_of(node)          # MAC・送り先の検査（通らなければここで 422）
+    except node_wake.WakeError as exc:
+        audit.record(db, "inference_node.wake", user=user, resource_type="inference_node", resource_id=node_id,
+                     result="denied", request=request, metadata={"reason": str(exc)})
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    audit.record(db, "inference_node.wake", user=user, resource_type="inference_node", resource_id=node_id, request=request)
+    node_wake.start(node)
+    return nodes.view(nodes.get(node_id) or node)
 
 
 @router.put("/settings")
