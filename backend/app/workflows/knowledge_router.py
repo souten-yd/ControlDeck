@@ -1,6 +1,8 @@
 """ナレッジ（RAG）管理 API。コレクション/ドキュメントの CRUD と検索テスト。"""
 from __future__ import annotations
 
+import asyncio
+
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 
@@ -40,7 +42,8 @@ class DocumentAdd(BaseModel):
     source: str = Field(default="", max_length=256)
     text: str = ""
     url: str = ""
-    path: str = ""  # 許可ルート配下のファイル
+    path: str = ""  # 許可ルート配下のファイル（サーバーのパス。エキスパート）
+    upload_id: str = ""  # 端末から送ったテキスト（POST /knowledge/uploads の戻り）
     api_key: str = ""
     reset: bool = False
 
@@ -145,6 +148,12 @@ async def add_document(
         except st.ScrapeError as e:
             raise HTTPException(status_code=422, detail=str(e))
         source = source or final
+    elif body.upload_id:
+        from app.knowledge import upload
+
+        text, name_ = _read_upload(body.upload_id, user)
+        upload.discard(body.upload_id)
+        source = source or name_
     elif body.path:
         from app.files.service import FileAccessError, read_text
 
@@ -163,6 +172,16 @@ async def add_document(
     return out
 
 
+def _read_upload(upload_id: str, user) -> tuple[str, str]:
+    """端末から送ったテキストを読む（POST /knowledge/uploads）。失敗は理由つきで返す。"""
+    from app.knowledge import upload
+
+    try:
+        return upload.read_text(upload_id, user.id)
+    except upload.UploadError as e:
+        raise HTTPException(status_code=e.status, detail=str(e))
+
+
 @router.post("/collections/{name}/ingest-jobs", status_code=201)
 async def ingest_job(
     name: str,
@@ -176,8 +195,10 @@ async def ingest_job(
 
     if not rag.collection_exists(name):
         raise HTTPException(status_code=404, detail="コレクションが見つかりません")
-    if not (body.text.strip() or body.url.strip() or body.path.strip()):
+    if not (body.text.strip() or body.url.strip() or body.path.strip() or body.upload_id.strip()):
         raise HTTPException(status_code=422, detail="取り込むテキスト・URL・ファイルのいずれかを指定してください")
+    if body.upload_id:
+        _read_upload(body.upload_id, user)   # 無い・他人の・種類違いは、ジョブを作る前に断る
 
     async def run(job: jobs.Job) -> dict:
         text, source = body.text, body.source
@@ -188,6 +209,15 @@ async def ingest_job(
             # 本文だけ（メニュー・フッターを除く、見出し・表は Markdown）。取得は Web 収集エンジンの安全な取得
             text, _title, final = await st.fetch_document(body.url)
             source = source or final
+        elif body.upload_id:
+            job.set_progress("ファイルを読み込み中", 0, 3)
+            from app.knowledge import upload
+
+            try:
+                text, name_ = await asyncio.to_thread(_read_upload, body.upload_id, user)
+                source = source or name_
+            finally:
+                await asyncio.to_thread(upload.discard, body.upload_id)
         elif body.path:
             job.set_progress("ファイルを読み込み中", 0, 3)
             from app.files.service import read_text

@@ -5,33 +5,7 @@ import type { CodeChange } from "./OpenCodeChanges";
 import type { OpenCodeTodo } from "./TodoFloat";
 import type { OpenCodePermission, OpenCodeTool, PermissionMode } from "./OpenCodeActivity";
 
-/** 進み具合の取れるアップロード（fetch では送信の進捗が取れない）。 */
-export function uploadWithProgress(url: string, form: FormData, onProgress: (ratio: number) => void): Promise<{ ok: boolean; status: number; body: unknown }> {
-  return new Promise((resolve, reject) => {
-    const xhr = new XMLHttpRequest();
-    xhr.open("POST", url);
-    xhr.withCredentials = true;
-    xhr.setRequestHeader("X-Requested-With", "ControlDeck");
-    xhr.upload.onprogress = (event) => {
-      if (event.lengthComputable && event.total > 0) onProgress(event.loaded / event.total);
-    };
-    xhr.upload.onload = () => onProgress(1);
-    xhr.onload = () => {
-      let body: unknown = null;
-      try {
-        body = JSON.parse(xhr.responseText);
-      } catch {
-        body = null;
-      }
-      resolve({ ok: xhr.status >= 200 && xhr.status < 300, status: xhr.status, body });
-    };
-    xhr.timeout = 10 * 60_000;
-    xhr.onerror = () => reject(new Error("アップロードに失敗しました（接続が切れました）"));
-    xhr.onabort = () => reject(new Error("アップロードを中断しました"));
-    xhr.ontimeout = () => reject(new Error("アップロードが時間切れになりました"));
-    xhr.send(form);
-  });
-}
+export { uploadWithProgress } from "../../api/client";
 
 /** 添付した画像を返す URL（送った発言の中に出す）。 */
 export const attachmentUrl = (convId: string, id: string) =>

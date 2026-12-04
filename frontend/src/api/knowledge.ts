@@ -1,5 +1,10 @@
 /** ナレッジ（横断検索・文書・規格・PDF の取り込み）API の型。backend/app/knowledge/router.py と対になる。 */
-import { api } from "./client";
+import { api, uploadFile } from "./client";
+
+/** 端末から送ったファイル（POST /knowledge/uploads の戻り）。kind は中身で確かめた種類。 */
+export interface UploadedFile { upload_id: string; name: string; bytes: number; kind: "pdf" | "epub" | "text" }
+/** 取り込む元: 端末から送ったファイル（既定）か、サーバーのパス（エキスパート） */
+export type FileSource = { upload_id: string } | { path: string };
 
 export type KnowledgeScope = "all" | "general" | "patents" | "standards" | "news";
 export interface FoundDocument {
@@ -92,7 +97,7 @@ export interface StandardRow {
   needs_review: boolean; reasons: string[]; chunks: number;
 }
 export interface StandardInput {
-  designation: string; title: string; edition: string; instrument: string; text: string; pdf_path: string;
+  designation: string; title: string; edition: string; instrument: string; text: string; pdf_path: string; pdf_upload_id?: string;
   permission_ref: string; reviewer: string; reviewed_on: string;
   granted_storage: string | null; granted_ai_use: string | null;
 }
@@ -241,11 +246,16 @@ export const knowledgeApi = {
   find: (query: string, scope: KnowledgeScope, limit = 12) =>
     api<{ results: FoundDocument[] }>("/knowledge/find", { method: "POST", json: { query, scope, limit } }),
   document: (ref: string) => api<DocumentDetail>(`/knowledge/documents/${encodeURIComponent(ref)}`),
-  addPdf: (collection: string, path: string, title: string, quality?: string) =>
-    api<{ job_id: string }>(`/knowledge/collections/${encodeURIComponent(collection)}/pdf-jobs`, { method: "POST", json: { path, title, quality } }),
+  /** 端末で選んだファイルを送る（進み具合つき）。戻りの upload_id を、下の取り込みの path の代わりに渡す。 */
+  upload: (file: File, onProgress: (ratio: number) => void) => uploadFile<UploadedFile>("/knowledge/uploads", file, onProgress),
+  /** source は端末から送った（upload_id）かサーバーのパス（path。エキスパート）のどちらか 1 つ */
+  addPdf: (collection: string, source: FileSource, title: string, quality?: string) =>
+    api<{ job_id: string }>(`/knowledge/collections/${encodeURIComponent(collection)}/pdf-jobs`, { method: "POST", json: { ...source, title, quality } }),
   /** 本（PDF・EPUB）を本の資料集へ入れる（機密・手元の LLM だけ。資料集は無ければ作られる） */
-  addBook: (path: string, title: string, quality?: string) =>
-    api<{ job_id: string }>("/knowledge/books/pdf-jobs", { method: "POST", json: { path, title, quality } }),
+  addBook: (source: FileSource, title: string, quality?: string) =>
+    api<{ job_id: string }>("/knowledge/books/pdf-jobs", { method: "POST", json: { ...source, title, quality } }),
+  addText: (collection: string, source: FileSource & { source?: string }) =>
+    api<{ job_id: string }>(`/knowledge/collections/${encodeURIComponent(collection)}/ingest-jobs`, { method: "POST", json: source }),
   ranges: (ref: string) =>
     api<DocRanges>(`/knowledge/documents/${encodeURIComponent(ref)}/ranges`),
   summarize: (ref: string, start: number, end: number | null, force = false) =>

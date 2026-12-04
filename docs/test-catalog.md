@@ -3,8 +3,8 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 383 ファイル、4246 テスト（目的の未記入 7 ファイル）
-- E2E: 185 spec、464 テスト
+- backend: 384 ファイル、4255 テスト（目的の未記入 7 ファイル）
+- E2E: 185 spec、465 テスト
 
 ## backend（backend/tests）
 
@@ -2726,6 +2726,20 @@
 - `test_api_requires_edit_permission`
 - `test_refs_only_lists_every_ref_of_the_category_including_same_publication_copies`
 - `test_trashed_documents_leave_the_unified_search_field_index_and_come_back`
+
+### backend/tests/test_knowledge_upload.py
+
+目的: 端末のファイルを選んで送る Knowledge の投入口（knowledge/upload.py・POST /knowledge/uploads）。 目的: - アシスタントの添付と同じ考え方（multipart・1 MiB ずつディスクへ・上限で 413・失敗で消す）で、本・PDF・規格・テキストを受けること。 サーバーのパスを打ち込む道（path）は残り、upload_id と同時に・どちらも無しで渡すと 422。 - 拡張子だけを信じず中身を確かめる（PDF の頭・EPUB の zip）。ファイル名は安全化（ディレクトリ・制御文字を落とす）。 - 受けたファイルは取り込み（既存の ingest_file＝判定シート・intake の経路）へそのまま渡り、済めば一時の写しが消える。 ほかの利用者の upload_id・種類違いは使えない。監査（knowledge.upload・add_pdf の via）に残る。 評価: 隔離した data に自作の小さなファイルを送る。LLM・埋め込みは呼ばない。 対象: feature:knowledge, api:POST /api/v1/knowledge/uploads, file:backend/app/knowledge/upload.py 根拠: 2026-12-04 利用者「Knowledge など、本の投入口などはアクセスしている端末からデータを投入したい。AI assistant の添付機能はそうなっていた」。
+
+- `test_pdf_epub_and_text_are_accepted_and_kept_under_a_safe_name`
+- `test_content_is_checked_not_only_the_extension`
+- `test_over_the_limit_is_413_and_nothing_is_left`
+- `test_default_limit_is_1gib_for_books`
+- `test_upload_requires_login`
+- `test_book_job_takes_an_upload_id_and_discards_the_copy`
+- `test_path_and_upload_id_are_exclusive_and_other_users_or_kinds_are_refused`
+- `test_text_upload_feeds_ingest_jobs_source_and_is_discarded`
+- `test_upload_is_audited`
 
 ### backend/tests/test_lab_mcp_tools.py
 
@@ -6728,10 +6742,11 @@
 
 ### frontend/e2e/knowledge-books.spec.ts
 
-目的: Knowledge › 資料 › 本: 購入した本（PDF・EPUB）の一覧と「本を入れる」入口。 目的: 「本」の分類が出て、題名・著者・出版社・年・章の数が並び、機密・手元の LLM だけで使うことが短く書いてあること。 本が 1 冊も無いとき、空の説明と「本を入れる」が出ること。「本を入れる」は PDF・EPUB のパスを POST /knowledge/books/pdf-jobs へ送り、 PDF・EPUB 以外は送れないこと。320px と PC 幅で横にはみ出さないこと。 評価: 一覧と取り込みの応答を差し替えて画面を確かめる（本物の取り込みは backend/tests/test_knowledge_books.py）。撮影は test-results/knowledge-books-*.png。 対象: feature:knowledge, api:POST /api/v1/knowledge/books/pdf-jobs, file:frontend/src/features/knowledge/library/Library.tsx 根拠: 2026-12-04 利用者「DRM フリーの買った本の pdf があるが Knowledge のどこに入れたら、規格などとの統一抽出機能を使って図書として保存できるか？」。 */
+目的: Knowledge › 資料 › 本: 購入した本（PDF・EPUB）の一覧と「本を入れる」入口。 目的: 「本」の分類が出て、題名・著者・出版社・年・章の数が並び、機密・手元の LLM だけで使うことが短く書いてあること。 本が 1 冊も無いとき、空の説明と「本を入れる」が出ること。「本を入れる」は端末で選んだ PDF・EPUB を実際に POST /knowledge/uploads で送り （進み具合・複数・失敗の日本語の理由）、戻りの upload_id を POST /knowledge/books/pdf-jobs へ渡すこと（2026-12-04 端末から入れる形へ）。 サーバーのパスで入れる欄はエキスパートのときだけ出て、PDF・EPUB 以外は送れないこと。320px と PC 幅で横にはみ出さないこと。 評価: 一覧と取り込みの応答を差し替えて画面を確かめる（本物の取り込みは backend/tests/test_knowledge_books.py）。撮影は test-results/knowledge-books-*.png。 対象: feature:knowledge, api:POST /api/v1/knowledge/books/pdf-jobs, file:frontend/src/features/knowledge/library/Library.tsx 根拠: 2026-12-04 利用者「DRM フリーの買った本の pdf があるが Knowledge のどこに入れたら、規格などとの統一抽出機能を使って図書として保存できるか？」。 */
 
 - 本: 一覧に題名・著者・出版社・年・章が並び、機密の注記が出る（${width}px）
-- 本: 空のときは説明と「本を入れる」が出て、PDF・EPUB のパスを送れる（${width}px）
+- 本: 空のときは説明と「本を入れる」が出て、端末のファイルを送れる（${width}px）
+- 本: エキスパートではサーバーのパスでも入れられる（${width}px）
 
 ### frontend/e2e/knowledge-delete.spec.ts
 
@@ -7562,7 +7577,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 568・試験 4710・目的の未記入 2（ラベル無しの従来の説明 173・対象を書いていない 394）
+- 試験ファイル 569・試験 4720・目的の未記入 2（ラベル無しの従来の説明 174・対象を書いていない 394）
 - 対象が消えた試験（統廃合の候補）: 10 件
 
   - `backend/tests/test_commander_teams.py`: `api:GET /commander/teams`（api の一覧に無い（消えた・改名した））
@@ -7586,13 +7601,13 @@
 | `app-studio` | 4 | 1 |
 | `apps` | 8 | 5 |
 | `assistant` | 5 | 41 |
-| `auth-access` | 16 | 46 |
+| `auth-access` | 16 | 47 |
 | `diagnostics` | 3 | 13 |
-| `features-registry` | 10 | 17 |
+| `features-registry` | 10 | 18 |
 | `files` | 2 | 6 |
 | `github` | 0 | 1 |
 | `hardware-tuning` | 1 | 6 |
-| `knowledge` | 13 | 51 |
+| `knowledge` | 14 | 51 |
 | `llm-gateway` | 3 | 6 |
 | `logs` | 2 | 0 |
 | `memory` | 0 | 0 |
@@ -7605,7 +7620,7 @@
 | `project-lab` | 5 | 15 |
 | `remote` | 2 | 3 |
 | `route-map` | 0 | 1 |
-| `self-update` | 4 | 89 |
+| `self-update` | 4 | 90 |
 | `settings` | 2 | 13 |
 | `shell` | 3 | 1 |
 | `skills` | 1 | 7 |
@@ -7613,7 +7628,7 @@
 | `system` | 4 | 11 |
 | `terminal` | 9 | 10 |
 | `web-egress` | 0 | 10 |
-| `workflows` | 35 | 38 |
+| `workflows` | 35 | 39 |
 
 試験の無い機能: `memory`
 
