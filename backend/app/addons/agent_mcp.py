@@ -442,6 +442,9 @@ def _run_nexarch(name: str, arguments: dict[str, Any], claims: dict[str, Any], p
             raise HTTPException(status_code=409, detail="チームリーダーが走っています。走っている間は kind=note で伝えてください")
         if isinstance(team.get("draft"), dict):
             raise HTTPException(status_code=409, detail="まだ下書きです。利用者が会話の画面で「この内容で任せる」を押すと始まります")
+        from app.commander import team_defaults
+
+        team_defaults.apply_on_ask(team["id"])   # 次に頼むとき（追加の依頼）: 上書きしていない設定を全体の既定へ
         team_leader.start(team["id"], message)
         return {"ok": True, "note": "追加の依頼として、チームリーダーが続きから進めます"}
     except leader_mcp.ToolError as exc:

@@ -97,6 +97,19 @@ def clean_team_root(value: object) -> str:
         raise ValueError(f"保存先を使えません: {exc}") from exc
 
 
+def team_default_values() -> dict:
+    """チームの設定の全体の既定（保存された分だけ。検証と組み込みの値は `team_defaults`）。"""
+    value = _read().get("team_defaults")
+    return dict(value) if isinstance(value, dict) else {}
+
+
+def set_team_default_values(values: dict) -> None:
+    """検証済みの値を、送った項目だけ重ねて保存する。"""
+    data = _read()
+    data["team_defaults"] = {**team_default_values(), **values}
+    _write(data)
+
+
 def set_team_defaults(leader: object = _UNSET, roles: list[dict] | None = None, *, team_root: object = _UNSET) -> dict:
     """既定のチームリーダー・既定の役割・チームの保存先を保存する（検証済みの値を渡す。
     渡さなかったものは変えない。leader・team_root は空なら未設定へ、roles は [] なら組み込みへ戻す）。"""

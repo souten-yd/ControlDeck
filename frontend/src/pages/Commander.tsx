@@ -11,12 +11,13 @@ import { useSearchParams } from "react-router-dom";
 import { closeAllConsoles, closeConsole, commanderErrorText, fetchClis, fetchConsoles, fetchTeams, fetchTeamsSummary, type CommanderConsole } from "../api/commander";
 import { useMediaQuery } from "../hooks/useMediaQuery";
 import { BottomSheet, ConfirmDialog, EmptyState, IconButton, SegmentedTabs, Skeleton, DropdownMenu, type MenuItem } from "../components/ui";
-import { IconDots, IconListRows, IconPlus, IconTilesPreview } from "../components/icons";
+import { IconDots, IconListRows, IconPlus, IconSettings, IconTilesPreview } from "../components/icons";
 import { PageHeader } from "../components/PageHeader";
 import { ConsoleRow, ConsoleTile } from "../features/commander/ConsoleTile";
 import { TeamView } from "../features/commander/TeamView";
 import { ControlRoom } from "../features/commander/ControlRoom";
 import { setNexarchRoom, useNexarchRoom } from "../features/commander/roomFlag";
+import { NexarchSettings } from "../features/commander/NexarchSettings";
 import { NewConsoleSheet } from "../features/commander/NewConsoleSheet";
 import { RunpodSection } from "../features/commander/RunpodTiles";
 import { RunpodSettingsCard } from "../features/settings/RunpodSettings";
@@ -66,6 +67,13 @@ export default function CommanderPage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const room = useNexarchRoom();   // 新しい画面（管制室）。切なら作り直す前の画面
   const section: "consoles" | "team" = searchParams.get("view") === "team" ? "team" : "consoles";
+  // 歯車: Nexarch の設定（全体の既定）。新しい画面だけ。?settings=1 で開き、戻ると元のタブ
+  const settingsOpen = room && searchParams.get("settings") === "1";
+  const toggleSettings = (on: boolean) => {
+    const next = new URLSearchParams(searchParams);
+    if (on) next.set("settings", "1"); else next.delete("settings");
+    setSearchParams(next, { replace: !on });
+  };
   const chooseSection = (value: "consoles" | "team") => {
     const next = new URLSearchParams(searchParams);
     if (value === "team") next.set("view", "team"); else { next.delete("view"); next.delete("team"); }
@@ -197,12 +205,19 @@ export default function CommanderPage() {
   return (
     <div className="mx-auto max-w-7xl p-4 md:p-6">
       <PageHeader title="Nexarch" actions={<>
+        {room && (
+          <button type="button" data-nexarch-settings-open aria-label="Nexarch の設定" title="Nexarch の設定（全体の既定）" aria-pressed={settingsOpen}
+            onClick={() => toggleSettings(!settingsOpen)}
+            className="grid h-11 w-11 shrink-0 place-items-center rounded-full text-xl text-zinc-600 hover:bg-zinc-100 dark:text-zinc-300 dark:hover:bg-zinc-800">
+            <IconSettings />
+          </button>
+        )}
         <DropdownMenu
           ariaLabel="その他の操作"
           trigger={<IconDots />}
           items={menuItems}
         />
-        {section === "consoles" && (
+        {section === "consoles" && !settingsOpen && (
           <IconButton variant="primary" label="＋ コンソール" onClick={() => setNewSheet(true)}>
             <IconPlus />
           </IconButton>
@@ -215,6 +230,12 @@ export default function CommanderPage() {
           ? "AI のチームに一文で頼み、全チームの要対応・進み具合を 1 つの画面で見て、その場で答えます。"
           : "Claude Code・Codex・OpenCode などのコンソールをアカウントごとに開いて、1 つの画面で並べます。"}
       </p>
+      {settingsOpen ? (<>
+        <div className="mb-1 flex justify-end"><ExpertSwitch /></div>
+        <NexarchSettings expert={expert} onBack={() => toggleSettings(false)}
+          open={{ accounts: () => setAccountsSheet(true), runpod: () => setRunpodSheet(true), resume: () => setResumeSheet(true),
+            restore: () => setRestoreSheet(true), teamDefaults: () => setDefaultsSheet(true) }} />
+      </>) : (<>
       <div className="mb-3 flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1">
         <SegmentedTabs
           tabs={[["consoles", "コンソール"], ["team", room ? "管制室" : "チーム"]] as const}
@@ -275,6 +296,7 @@ export default function CommanderPage() {
         </ul>
       )}
       <RunpodSection onSettings={() => setRunpodSheet(true)} />
+      </>)}
       </>)}
 
       {closing && (
