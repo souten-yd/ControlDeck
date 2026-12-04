@@ -67,9 +67,11 @@ for (const width of [1280, 320]) {
     await establishSession(page, context);
     await stub(page);
     await page.goto("/knowledge");
+    const bookCard = page.getByRole("button", { name: "本 1 件の一覧を開く" });
+    await expect(bookCard).toBeVisible();   // 読み込みが終わってから撮る（読み込み中の画面を撮らない）
     await noOverflow(page);
     await page.screenshot({ path: `test-results/knowledge-search-books-entry-${width}.png` });
-    await page.getByRole("button", { name: "本 1 件の一覧を開く" }).click();
+    await bookCard.click();
     await expect(page).toHaveURL(/cat=book/);
   });
 }
