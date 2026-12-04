@@ -1,63 +1,159 @@
-# Ubuntu Control Deck
+<div align="center">
 
-**Run your Ubuntu box from your phone.** Apps, terminals, remote desktop, files, automation, and local LLMs —
-all from one browser tab, whether that tab is on your desktop or in your pocket.
+# 🎛️ Ubuntu Control Deck
 
-One script to set it all up. No Docker, no cloud, no accounts. Your machine stays yours.
+**Run your Ubuntu box, your local LLMs, and your research desk from one browser tab — including the one in your pocket.**
+
+![Ubuntu 24.04+](https://img.shields.io/badge/Ubuntu-24.04%2B-E95420?logo=ubuntu&logoColor=white)
+![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B-3776AB?logo=python&logoColor=white)
+![FastAPI](https://img.shields.io/badge/backend-FastAPI-009688?logo=fastapi&logoColor=white)
+![React](https://img.shields.io/badge/frontend-React%20%2B%20TypeScript-61DAFB?logo=react&logoColor=black)
+![License: MIT](https://img.shields.io/badge/license-MIT-green)
+![local-first](https://img.shields.io/badge/local--first-yes-blueviolet)
+![no Docker required](https://img.shields.io/badge/Docker-not%20required-lightgrey)
+
+<img src="docs/readme/nexarch-team.png" alt="Nexarch: a team leader splitting work across AI agents, with a kanban of tasks" width="860">
+
+<sub>Screenshots are from the test suite with made-up data. The UI itself is in Japanese.</sub>
+
+</div>
+
+## ✨ In 30 seconds
+
+Control Deck is a self-hosted web app for an Ubuntu machine. It started as "see CPU and restart a service from my phone"
+and grew into a **local-first AI workbench**: it launches apps, keeps terminals alive, runs workflows, manages local LLM
+runtimes behind one gateway, and turns your books, papers, standards and patents into a searchable, citable knowledge base —
+without sending the protected ones anywhere.
+
+- 📱 **Phone-first UI** — a PWA with a drawer menu, touch trackpad, and an iPhone-friendly terminal.
+- 🏠 **Local-first** — no accounts, no cloud needed. Cloud and external GPUs are opt-in and fenced.
+- 🧩 **One screen per job** — monitoring, apps, terminals, workflows, models, knowledge, patents, news, AI coding agents.
 
 ```bash
 git clone https://github.com/souten-yd/ControlDeck.git && cd ControlDeck
 ./deck.sh
 ```
 
-That's it. `deck.sh` installs what's missing, builds the frontend, creates your admin user, and starts the server
-at `http://127.0.0.1:8765`.
+`deck.sh` installs what's missing, builds the frontend, creates your admin user, and starts the server at
+`http://127.0.0.1:8765`. Run it again after pulling new code and it reloads the running service.
 
-## What you get
+## 🗺️ The big picture
 
-**📊 Watch everything, from anywhere**
-CPU, RAM, GPU, VRAM, temperature, disk, network — live over WebSocket, with AMD GPU support via `amd-smi`.
-Set thresholds and get pinged on Discord, Slack, or any webhook.
+```mermaid
+flowchart LR
+    Phone["📱 Phone / laptop browser"] -->|"Tailscale / WireGuard"| CD["🎛️ Control Deck<br/>FastAPI + React"]
+    CD --> Sys["🖥️ Your Ubuntu box<br/>apps · terminals · files · desktop"]
+    CD --> GW["🚪 LLM gateway<br/>/api/v1/llm/v1"]
+    GW --> L["🧠 Local runtimes<br/>llama.cpp · Strata · Maya · Radiance"]
+    GW -. "public jobs only" .-> RP["☁️ RunPod<br/>daily spend cap"]
+    CD --> K["📚 Knowledge<br/>books · standards · patents · papers"]
+    CD <-->|"peer link"| N["📰 Noesis"]
+    CD --> AD["🎨 Add-ons<br/>MediaForge · SonicForge"]
+```
 
-**📦 Launch apps that outlive your session**
-Register Python scripts, shell scripts, binaries, existing systemd services, or URLs. Start, stop, tail logs,
-health-check. Everything runs as a systemd user unit, so closing your browser — or your SSH session — doesn't kill it.
+## 🎢 What you get
 
-**⌨️ A terminal that never forgets**
-tmux-backed sessions survive page reloads, network drops, and even a backend restart. On iPhone you get a helper
-key bar, copy/paste sheets, and a scroll-history rail along the edge.
+### The machine room
 
-**🖥 Your desktop in a browser tab**
-Headless RDP through guacd + xrdp. On touch devices it becomes a trackpad: tap to click, hold and drag,
-two fingers for right-click and scroll, three to summon the keyboard.
+| | |
+|---|---|
+| 📊 **Watch everything** | CPU, RAM, GPU, VRAM, temperature, disk, network — live over WebSocket, AMD GPUs via `amd-smi`. Thresholds ping Discord, Slack, or any webhook. |
+| 📦 **Apps that outlive your session** | Python/shell scripts, binaries, systemd services, or URLs. Start, stop, tail logs, health-check — all as systemd user units, so closing the browser (or SSH) kills nothing. |
+| ⌨️ **A terminal that never forgets** | tmux-backed sessions survive reloads, network drops, and backend restarts. On iPhone: helper key bar, copy/paste sheets, and a scroll-history rail. |
+| 🖥️ **Desktop in a tab** | Headless RDP through guacd + xrdp. On touch devices it becomes a trackpad: tap to click, hold to drag, two fingers for right-click and scroll. |
+| 🗂️ **Files** | Browse and edit inside the roots you allow — and nowhere else. |
 
-**🔀 Build automations you can actually trust**
-A React Flow canvas with **61 node types** — app control, branching, loops, HTTP, scraping, browser automation,
-LLM, RAG, Deep Research, OCR, databases, SSH, Git, human approval, and more. Then the part that matters:
-pre-flight checks before anything executes, draft runs separate from your published version, single-node replays,
-per-node timing and token traces, and regression tests you can re-run after every change.
+<img src="docs/readme/machine-room.png" alt="Settings: server mode frees RAM by stopping the desktop, with live RAM and VRAM numbers" width="860">
 
-**🤖 Local LLMs, properly managed**
-Ollama, llama.cpp, and any OpenAI-compatible endpoint in one screen. Each GGUF gets its own systemd unit with
-independent context, K/V cache, GPU offload, and sampling settings. Chat, workflows, and coding agents all connect
-through **one gateway** (`/api/v1/llm/v1`) that resolves models, starts them on demand, and holds requests when the
-KV pool is full — so three tabs generating at once won't take each other down.
+### Automation you can trust
 
-**📚 Research that cites its sources**
-Six chunking strategies, vector / full-text / hybrid / graph search, HyDE and multi-query. Deep Research plans,
-asks sub-questions, searches in rounds, re-checks coverage, and writes a report with citations — pulling from the web,
-PDFs, academic databases, GitHub, your own RAG collections, local code, patents, and market filings.
+🔀 A React Flow canvas with **61 node types** — app control, branching, loops, HTTP, scraping, browser automation, LLM, RAG,
+Deep Research, OCR, databases, SSH, Git, human approval, and more. Pre-flight checks run before anything executes; draft runs
+stay separate from your published version; single nodes can be replayed; every node has timing and token traces; and regression
+tests re-run after each change. App Studio exports a workflow to a `.pyz` or standalone binary (the target only needs `python3`),
+and Project Lab runs only the build/test profiles you declared yourself.
 
-**📦 Ship a workflow as a single file**
-App Studio exports any workflow to a `.pyz` or a standalone binary in a second or two. The only thing the target
-machine needs is `python3`. Project Lab picks up your Python / Node / static web / CMake / Rust / .NET projects,
-previews the artifacts they produce, and runs only the profiles you declared yourself.
+### Local LLMs, properly managed
 
-**🔒 Locked down by default**
-Never runs as root. File access is confined to roots you allow. Arbitrary command execution is off unless you turn it on.
-Role-based access, TOTP two-factor, audit logs, CSRF and origin checks, and secrets encrypted at rest.
+🤖 Everything — chat, workflows, coding agents, Add-ons — talks to **one gateway** (`/api/v1/llm/v1`). It resolves the model,
+starts it on demand, and queues requests when the KV pool is full, so three tabs generating at once don't take each other down.
 
-## Requirements
+| Runtime | Notes |
+|---|---|
+| llama.cpp / Ollama / any OpenAI-compatible endpoint | One systemd unit per GGUF with its own context, KV cache, GPU offload, sampling |
+| Strata | Opt-in engine for large mixture-of-experts GGUFs on a single GPU, installed in user space |
+| Maya | Opt-in add-on for very large models (a ~96 GB GGUF); weights are never downloaded at install |
+| Radiance / Sly-Radiance | Opt-in, run as rootless podman containers on AMD GPUs; weights are yours to supply |
+
+☁️ **RunPod, hands-off (opt-in).** Paste an API key once and Control Deck can pick the cheapest GPU that fits, start a Pod or
+Serverless endpoint for a job, and tear it down afterwards. A **daily spend limit**, a Pod cap, and a "stop everything" button
+are enforced server-side. It is used only for public-weight inference on jobs whose data class allows it.
+
+<img src="docs/readme/runpod.png" alt="External GPU (RunPod): today's spend against the daily cap, what the autopilot did and why, and an emergency stop" width="860">
+
+### Knowledge, patents, and research
+
+📚 **Knowledge** is one unified store for text, web pages, papers, **books, standards, and patents**.
+
+```mermaid
+flowchart LR
+    U["⬆️ Upload from your device<br/>or register a file"] --> I["🚪 Single intake"]
+    I --> S{"📋 Policy sheet<br/>what may AI do with this?"}
+    S --> R["📖 PDF reading ladder<br/>text → tables → vision re-read"]
+    R --> X["🔎 Index<br/>keyword · semantic · reranker"]
+    X --> Q["💬 Search · chat · Deep Research<br/>with citations"]
+    R --> T["🈯 Full-text translation queue<br/>original kept, pausable"]
+    S -. "protected: local only" .-> R
+```
+
+- **Every source passes one policy sheet.** It decides, per document, whether it is protected, whether AI may read it, whether a
+  *local* model or VLM may, whether anything may go to the cloud, and whether it may sync to Noesis. Later stages only read the verdict.
+- **Careful PDF reading.** Reading starts cheap and escalates by stage; unreadable tables can be re-read by a vision model
+  (only for documents whose policy allows it).
+- **Translate whole books and standards** in a server-side queue — original text kept, pause/resume/stop/re-translate,
+  and it steps aside while you are chatting with a local model.
+- **Upload from the device you are holding** — the file picker sends files straight to the server.
+
+📑 **Patents** — case workspaces with searchable claims and full-text search over your patent literature.
+🔬 **Deep Research** plans, asks sub-questions, searches in rounds, re-checks coverage, and writes a cited report from the web,
+PDFs, academic databases, GitHub, your own collections, and more. Claims are checked against their evidence, and **numbers with
+no supporting source are dropped** rather than shipped.
+
+### Agents that write the code
+
+| | |
+|---|---|
+| 🧭 **AI Commander** | Claude, Codex, OpenCode and Gemini CLIs on one screen — as many consoles as you like, separate accounts, usage-limit detection with automatic resume. Consoles are plain tmux sessions. |
+| 🤝 **Nexarch (AI team)** | A team of agents with assigned roles. The code, not the agent, decides pass/fail by running the checks itself. |
+| 💻 **OpenCode v2** | Optional coding agent wired to the gateway, also available as a `code.agent` workflow node. |
+| 📦 **Dev sandboxes** | `./deck.sh sandbox` gives agents a lightweight box to work in, with no credentials passed in. Everything they produce is reviewed before merge. |
+
+### Add-ons and friends
+
+🎨 **MediaForge** (image/3D) and 🎵 **SonicForge** (music/sound) are separate repositories, installed as Add-ons that use the same
+gateway and GPU arbitration. 📰 **News** collects and reads feeds. 🔗 **Noesis** is a companion news/knowledge hub; Control Deck can
+search it alongside your local knowledge and keep a peer link with it — protected documents are never asked of it.
+
+### Keeping it healthy
+
+🔄 **Self-update** from signed GitHub Releases. 🚦 **Gate** — `./deck.sh dev-check` runs the checks a change has to pass before
+it counts as done. 🩺 **Diagnostics** screen. 🧭 **Route map / Feature map** — generated maps of what talks to what
+([ROUTE-MAP](docs/ROUTE-MAP.md), [FEATURE-MAP](docs/FEATURE-MAP.md)).
+
+## 🔒 Privacy & safety
+
+- **Local first.** Models run on your machine; nothing leaves unless a route is explicitly allowed and checked.
+- **Protected material stays home.** Purchased books, licensed standards, and unpublished patents are never sent to cloud LLMs;
+  the policy sheet decides per document and every later stage obeys it.
+- **RunPod is for fenced jobs only** — public-weight inference on data classes that allow it, home-initiated, with a daily cap.
+- **Never runs as root.** Privileged actions go through a narrow helper. No `shell=True`; paths are resolved and checked against allowed roots.
+- **Locked down by default.** Role-based access, TOTP two-factor, CSRF and origin checks, secrets encrypted at rest and kept out of logs.
+- **Audited.** Destructive and important actions are written to an audit log; AI-written code is reviewed before it is merged.
+
+Details: [security model](docs/security-model.md), [standards license policy](docs/standards-license-policy.md).
+Do not expose Control Deck to the open internet — use Tailscale or WireGuard.
+
+## 📋 Requirements
 
 - Ubuntu 24.04+ (needs a systemd user session — 22.04 ships Python and Node too old)
 - Python 3.11+ and Node.js 18+ — `deck.sh` offers to apt-install them if they're missing
@@ -146,6 +242,11 @@ does for you. Observed on an ASRock X870 Taichi Creator: the module loads, does 
 driver, or a label from `/etc/sensors.d` that `sensors -j` picks up. It will not take a fan by number: `fan1` being
 the CPU fan is a convention, and following it reports a case fan or a pump as the CPU's.
 
+## 🛣️ Roadmap (planned, not shipped)
+
+Tracked in [docs/ROADMAP.md](docs/ROADMAP.md). Planned: a distributed bulletin board and a shared registry of lessons and skills
+over Noesis, and a knowledge-map / idea-canvas layer on top of Knowledge. None of this is available yet.
+
 ## Layout
 
 | Directory | Contents |
@@ -162,6 +263,7 @@ Written in Japanese. [Implementation status](docs/implementation-status.md) is t
 
 - [Requirements](docs/requirements.md) · [Architecture](docs/architecture.md) · [Implementation plan](docs/implementation-plan.md)
 - [Security model](docs/security-model.md) · [UI/UX guidelines](docs/ui-ux-guidelines.md) · [Mobile layout](docs/mobile-layout.md)
+- [Route map](docs/ROUTE-MAP.md) · [Feature map](docs/FEATURE-MAP.md) · [Roadmap](docs/ROADMAP.md) (the maps are generated; most docs are in Japanese)
 - Workflows: [node catalog](docs/design-workflow-node-catalog.md) · [dry-run & metadata](docs/design-workflow-dry-run-metadata.md) · [integrated IDE](docs/design-workflow-integrated-ide.md)
 - [Published apps & Project Lab](docs/design-workflow-runner-project-lab.md) · [App Studio](docs/design-application-builder.md) · [OpenCode feature](docs/design-opencode-feature.md)
 
