@@ -10,11 +10,11 @@
 import { knowledgeApi, ESSENCE_KINDS, type CrossItem, type CrossSearchResult, type FoundDocument, type KnowledgeScope, type LibraryCategory, type LibraryItem } from "./knowledge";
 
 /** 文書の結果の種類（札と要点の出し分け）。 */
-export type SearchKind = "patent" | "standard" | "paper" | "general" | "news";
+export type SearchKind = "patent" | "standard" | "paper" | "book" | "general" | "news";
 /** 種類のタブ。「知識」は承認済みの知識エッセンス（文書ではなく、文書から抜き出した 1 件ずつ）。 */
 export type SearchScope = "all" | SearchKind | "essence";
 export const SEARCH_SCOPES: ReadonlyArray<readonly [SearchScope, string]> = [
-  ["all", "すべて"], ["patent", "特許"], ["standard", "規格"], ["paper", "論文"], ["general", "一般"], ["essence", "知識"], ["news", "ニュース"],
+  ["all", "すべて"], ["patent", "特許"], ["standard", "規格"], ["paper", "論文"], ["book", "本"], ["general", "一般"], ["essence", "知識"], ["news", "ニュース"],
 ];
 
 export interface SearchHit {
@@ -41,6 +41,8 @@ export interface SearchHit {
   summary: string;
   summaryLabel: string;
   assignees: string[];
+  /** 本の著者 */
+  authors: string[];
   publisher: string;
   revision: string;
   status: string;
@@ -66,7 +68,7 @@ export interface SearchOverview {
   recent: SearchHit[];
 }
 
-const FIND_SCOPE: Record<SearchKind | "all", KnowledgeScope> = { all: "all", patent: "patents", standard: "standards", paper: "general", general: "general", news: "news" };
+const FIND_SCOPE: Record<SearchKind | "all", KnowledgeScope> = { all: "all", patent: "patents", standard: "standards", paper: "general", book: "general", general: "general", news: "news" };
 const SHARD_KIND: Record<string, "patent" | "standard" | "news"> = { patents: "patent", standards: "standard", news: "news" };
 const FIND_LIMIT = 30;   // find の上限
 const ENRICH_PER_PAGE = 60;
@@ -75,11 +77,11 @@ const ESSENCE_PREVIEW = 3;   // 「すべて」に出す知識の数
 
 function fromLibrary(item: LibraryItem): SearchHit {
   return {
-    ref: item.ref, kind: SHARD_KIND[item.ref.split(":")[0]] ?? (item.category === "paper" ? "paper" : "general"),
+    ref: item.ref, kind: SHARD_KIND[item.ref.split(":")[0]] ?? (item.category === "paper" || item.category === "book" ? item.category : "general"),
     title: item.title, titleJa: item.title_ja, number: item.number, date: item.date,
     exact: Boolean(item.hit?.exact), relation: item.hit?.exact ? "exact" : "match",
     excerpt: item.hit && !item.hit.exact && item.hit.field !== "題名" ? item.hit.text : "", excerptField: item.hit?.field ?? "", page: item.hit?.page ?? null,
-    summary: item.summary_line, summaryLabel: "要約", assignees: item.assignees ?? [], publisher: item.publisher ?? "", revision: item.revision ?? "",
+    summary: item.summary_line, summaryLabel: "要約", assignees: item.assignees ?? [], authors: item.authors ?? [], publisher: item.publisher ?? "", revision: item.revision ?? "",
     status: item.status ?? "", media: item.source && item.source !== item.title ? item.source : "", collection: item.collection,
   };
 }
@@ -87,7 +89,7 @@ function fromLibrary(item: LibraryItem): SearchHit {
 function fromFound(doc: FoundDocument, row: LibraryItem | undefined): SearchHit {
   const base: SearchHit = row ? fromLibrary(row) : {
     ref: doc.ref, kind: SHARD_KIND[doc.ref.split(":")[0]] ?? "general", title: doc.title, titleJa: "", number: "", date: "",
-    exact: false, relation: "match", excerpt: "", excerptField: "", page: null, summary: "", summaryLabel: "要約", assignees: [], publisher: "", revision: "",
+    exact: false, relation: "match", excerpt: "", excerptField: "", page: null, summary: "", summaryLabel: "要約", assignees: [], authors: [], publisher: "", revision: "",
     status: "", media: "", collection: doc.collection,
   };
   const passage = doc.passages[0];
@@ -130,7 +132,7 @@ export const searchApi = {
     const entry = sharedFor(q);
     const [all, rows, essences] = await Promise.all([entry.all, entry.rows, entry.essences]);
     const hits = all.map((doc) => fromFound(doc, rows.get(doc.ref)));
-    const counts: Record<SearchScope, number> = { all: 0, patent: 0, standard: 0, paper: 0, general: 0, essence: essences.items.length, news: 0 };
+    const counts: Record<SearchScope, number> = { all: 0, patent: 0, standard: 0, paper: 0, book: 0, general: 0, essence: essences.items.length, news: 0 };
     for (const hit of hits) counts[hit.kind] += 1;
     let items = hits;
     let shown = essences;
@@ -138,8 +140,12 @@ export const searchApi = {
       items = [];
       if (essenceKind) shown = await knowledgeApi.searchEssences(q, essenceKind, 0, ESSENCE_LIMIT);
     } else if (scope !== "all") {
-      // その種類だけで探し直す（「すべて」の上位に入らなかった分も出る）。論文と一般は同じ分野の DB なので、重ねた分類で分ける
+      // その種類だけで探し直す（「すべて」の上位に入らなかった分も出る）。論文・本・一般は同じ分野の DB なので、重ねた分類で分ける
       const scoped = (await knowledgeApi.find(q, FIND_SCOPE[scope], FIND_LIMIT)).results;
+      if (scope === "book") {   // 本は「すべて」の上位の重ねに載らないことがあるので、本の分類だけで項目（著者・出版社）を引き直す
+        const books = await knowledgeApi.library({ category: "book", q, match: "strict", per_page: ENRICH_PER_PAGE }).catch(() => null);
+        for (const item of books?.items ?? []) rows.set(item.ref, item);
+      }
       items = scoped.map((doc) => fromFound(doc, rows.get(doc.ref))).filter((hit) => hit.kind === scope);
       counts[scope] = Math.max(counts[scope], items.length);
     }

@@ -130,10 +130,33 @@ def test_book_is_local_only_for_search_and_never_returned_to_cloud(tmp_path):
         protection.require_local_for(["books"], "https://api.example.invalid/v1", "gpt-x")
 
 
-def test_unified_search_finds_the_book_locally_as_a_general_document(tmp_path):
-    from app.knowledge import unified_search
+def test_unified_search_returns_the_book_as_its_own_type_locally_but_not_to_cloud(tmp_path):
+    """目的: 本を一般から分けて type=book で返す（札・件数・種類の絞り込み）。手元には出て、クラウド向けには今どおり返らない。
+    根拠: 2026-12-04 利用者「探すに本の分類を足す」。新しい関所は作らず、既存の方針（local_only・機密）が効くこと。"""
+    from app.knowledge import search_index, unified_search as U
 
     ref = _ingest_book(tmp_path)
-    unified_search._rows_cache.update(at=0, rows={})
-    unified_search._names_cache.update(at=0, names={})
-    assert unified_search._type_of(ref, unified_search.rows_by_ref()) == "general"
+    store.create_collection("notes")
+    store.add_document("notes", [store.NewChunk("Alpha の一般メモ")], title="一般メモ", body="Alpha の一般メモ")
+    U._rows_cache.update(at=0, rows={})
+    U._names_cache.update(at=0, names={})
+    U._result_cache.clear()
+    assert U._type_of(ref, U.rows_by_ref()) == "book"
+    assert U.parse_types("book,general") == ("book", "general")
+
+    def run(**kw):
+        return asyncio.run(U.search(U.Params(q="Alpha", rerank=False, translate=False, noesis=False, **kw), use_cache=False))
+
+    local = run(types=("book",))
+    assert [i["ref"] for i in local["items"]] == [ref] and local["items"][0]["type"] == "book"
+    assert local["items"][0]["detail"]["authors"] == ["Jane Doe"] and local["items"][0]["detail"]["publisher"] == "Pub Co"
+    assert [i["type"] for i in run(types=("general",))["items"]] == ["general"]      # 一般には本が混ざらない
+    assert run()["facets"]["types"]["book"] == 1
+    for kw in ({"types": ("book",)}, {}, {"collections": ("books",)}):
+        assert [i for i in run(consumer="cloud", **kw)["items"] if i["type"] == "book"] == []
+    # 後の試験へ索引・覚えを持ち越さない（test_unified_search は自分の data で作り直す前提）
+    search_index._state.update(checked=0.0, path="")
+    search_index._built.update(docs="", news="")
+    U._rows_cache.update(at=0.0, rows={}, stamp=None)
+    U._names_cache.update(at=0.0, names={}, stamp=None)
+    U._result_cache.clear()

@@ -1,5 +1,14 @@
 # 実装状況
 
+## 2026-12-04 Knowledge「探す」に「本」の分類
+
+- 利用者「探すに本の分類を足す」。#917 では本が「一般」に混ざっていた。
+- 検索エンジン（`unified_search`）: 種類 `book` を追加（`TYPES`・`LOCAL_TYPES`・`parse_types`・件数 `facets.types`）。`_type_of` は category=book（資料集 kind=book の文書を含む）を一般から分けて book で返し、行の `detail` に著者・出版社・ISBN・年を入れる。
+- 画面: 種類のタブに「本」（論文の次）、結果の行に「本」の印・著者・出版社。入口の「手元の資料」の札の「本」は #917 で `CATEGORIES` に入っており、押すと資料 › 本へ飛ぶ（E2E で確認）。
+- 守り: 本は機密・local_only のまま。人の検索には出て、クラウド向け（consumer=cloud）には types 指定の有無・資料集の指定にかかわらず返らない（試験）。新しい関所は作っていない。
+- 試験: `test_knowledge_books.py`、E2E `knowledge-search-books.spec.ts`（320px・1280px。撮影は test-results/knowledge-search-books-*.png）。
+- 未確認: 実際の本での検索順位。
+
 ## 2026-12-04 Knowledge に「本」の入口
 
 - 利用者「DRM フリーの買った本の PDF を、規格などとの統一抽出機能で図書として保存し、調査・検索に再利用したい」。
