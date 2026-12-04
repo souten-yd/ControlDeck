@@ -88,6 +88,21 @@ class _BaseAdapter:
 class LlamaAdapter(_BaseAdapter):
     runtime = "llama.cpp"
 
+    def gpu_footprint(self, instance: dict, *, include_mmproj: bool = True) -> int:
+        """GPU へ載る量の見積り。優先順: 登録の上書き（gpu_footprint_gb）> ファイルの大きさ − lazy で載らないテンソル + 別 GGUF の MTP/ドラフト。"""
+        try:
+            override = float(instance.get("gpu_footprint_gb") or 0)
+        except (TypeError, ValueError):
+            override = 0.0
+        if override > 0:
+            return int(override * 1024**3)
+        from app.models_mgmt import gguf_tensors
+        total = file_bytes(instance, ("model_path", "mmproj_path") if include_mmproj else ("model_path",))
+        path = str(instance.get("model_path") or "")
+        if path:
+            total = max(0, total - gguf_tensors.lazy_tensor_bytes(path))
+        return total + file_bytes(instance, ("spec_draft_model_path",))
+
     def installed(self) -> bool:
         return bool(self.module().is_installed())
 

@@ -623,13 +623,15 @@ async def run_deep_research(
                 # 全部の主張を残す（先頭 200 件の打ち切りをやめた。sid=元の文の ID・ref=最も支えた出典の番号。保存の主張と ID で結ぶ）
                 "stats": outcome.get("stats"), "health": outcome.get("health"), "citation_issues": outcome.get("citation_issues"),
                 "claims": [{k: c.get(k) for k in ("id", "sid", "at", "ref", "text", "cited", "verdict", "facets", "quote", "reasons", "flags", "derivation",
-                                                  "by", "dup_of")}
+                                                  "by", "dup_of", "per_source")}
                            for c in outcome["claims"]],
                 "new_sources": len(outcome["new_sources"]), "revised": outcome["revised"], "budget": outcome["budget"],
                 "internal_conflicts": outcome["internal_conflicts"],
             }
             verification["removed_numbers"] = outcome.get("removed_numbers")
             verification["quality"] = outcome.get("quality")
+            verification["citation_audit"] = outcome.get("citation_audit")
+            verification["unit_suspects"] = outcome.get("unit_suspects")
             metrics["verification_status"] = verification["status"]
         except Exception as exc:  # 検証の失敗で調査全体を落とさない。ただし未検証であることを残す
             verification = {"status": "unverified", "error": type(exc).__name__}

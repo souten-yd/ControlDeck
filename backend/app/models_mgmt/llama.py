@@ -189,6 +189,7 @@ DEFAULT_INSTANCE = {
         # draft-simple / eagle3 / dflash / dspark で使うドラフトGGUF。
         # MTP と ngram 系は不要（前者はターゲットのMTP層、後者はモデルを使わない）。
         "spec_draft_model_path": "",
+        "gpu_footprint_gb": 0.0,  # GPU へ載る量の見積りの上書き（0 は自動）
         # ドラフトをVRAMへ載せる層数。-1 は auto（引数を渡さずバイナリ既定に任せる）。
         "spec_draft_ngl": -1,
         # 先読みの下限と、採用に必要な最小確率。0 はバイナリ既定と同じ。

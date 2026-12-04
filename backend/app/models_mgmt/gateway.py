@@ -458,6 +458,27 @@ async def _model_startup(alias: str, request: Request) -> AsyncIterator[None]:
         lock.release()
 
 
+def _admission_failure_detail(alias: str, requirement, status) -> str:
+    """GPU の受け入れを断った理由を、必要量・上限つきで返す（「rejected」だけでは利用者に分からない）。"""
+    gib = 1024**3
+    state = status.state.value
+    reason = status.reason.value if status.reason else ""
+    try:
+        from app.resources.broker import broker
+
+        need = requirement.vram.floor_bytes
+        total = max((d.total_bytes for d in broker.devices.list() if d.id == requirement.device), default=0)
+        parts = [f"{alias} に必要な GPU メモリの見積り {need / gib:.1f} GiB"]
+        if total:
+            parts.append(f"GPU の総量 {total / gib:.1f} GiB")
+        hint = ("見積りが総量を超えています。実際に載る量がこれより小さい場合は、"
+                "モデルの設定『GPU へ載る量の見積り（GB）』で上書きしてください" if total and need > total
+                else "他の処理が GPU を使っています。終わってから再実行してください")
+        return f"GPU resource admission failed: {state}（{reason}）。{'、'.join(parts)}。{hint}"
+    except Exception:  # noqa: BLE001 - 説明のために本来の断りを隠さない
+        return f"GPU resource admission failed: {state}"
+
+
 async def _acquire_gateway_lease(alias: str, request: Request):
     from app.models_mgmt.resource_provider import provider
     from app.resources.broker import broker
@@ -483,7 +504,7 @@ async def _acquire_gateway_lease(alias: str, request: Request):
         if status.state != RequestState.GRANTED or not status.lease_id:
             raise HTTPException(
                 status_code=503,
-                detail=f"GPU resource admission failed: {status.state.value}",
+                detail=_admission_failure_detail(alias, requirement, status),
                 headers={"Retry-After": "5"},
             )
         await broker.activate(status.lease_id)
