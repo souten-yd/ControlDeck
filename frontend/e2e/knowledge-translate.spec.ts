@@ -7,6 +7,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { mkdirSync } from "node:fs";
 import { establishSession, hasSession } from "./support/session";
+import { stubDocumentSidecars } from "./support/knowledgeDocs";
 
 const SHOTS = process.env.KNOWLEDGE_SHOTS_DIR;
 async function shot(page: Page, name: string) {
@@ -47,6 +48,7 @@ async function stub(page: Page, opts: { local_llm: boolean; aiUse: string }) {
     }
     return route.fulfill({ json: detail(ref, policy, opts.aiUse) });
   });
+  await stubDocumentSidecars(page);
   return calls;
 }
 

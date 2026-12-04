@@ -51,7 +51,7 @@ async function stub(page: Page) {
     const category = url.searchParams.get("category") || "patent";
     const scoped = rows.filter((r) => r.category === category);
     if (url.searchParams.get("refs_only")) return route.fulfill({ json: { refs: scoped.flatMap((r) => [r.ref, ...((r.copies as { ref: string }[]) ?? []).map((c) => c.ref)]), rows: scoped.length, category } });
-    const counts = { patent: 0, standard: 0, paper: 0, general: 0 } as Record<string, number>;
+    const counts = { patent: 0, standard: 0, paper: 0, book: 0, general: 0, research: 0 } as Record<string, number>;
     for (const r of rows) counts[r.category] += 1;
     return route.fulfill({ json: { items: scoped, total: scoped.length, page: 1, per_page: 50, pages: 1, category, sort: "newest", match: "strict", q: "", counts,
       facets: { sections: Object.fromEntries(Object.keys(SECTIONS).map((s) => [s, 0])), assignees: [], years: [], publishers: [], statuses: [] }, sections: SECTIONS, top: [] } });

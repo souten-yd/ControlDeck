@@ -75,11 +75,14 @@ def page_words(pdf_path: Path, page: int, *, ocr: bool = True) -> tuple[list[dic
 def render(pdf_path: Path, page: int, dpi: int = DPI, *, vector_off: bool = False) -> np.ndarray:
     import pypdfium2
 
-    pdf = pypdfium2.PdfDocument(str(pdf_path))
-    try:
-        return np.asarray(pdf[page - 1].render(scale=dpi / 72).to_pil().convert("RGB"))
-    finally:
-        pdf.close()
+    from app.knowledge.pdfium_guard import PDFIUM_LOCK
+
+    with PDFIUM_LOCK:  # pdfium はスレッド安全でない
+        pdf = pypdfium2.PdfDocument(str(pdf_path))
+        try:
+            return np.asarray(pdf[page - 1].render(scale=dpi / 72).to_pil().convert("RGB"))
+        finally:
+            pdf.close()
 
 
 # ---------------------------------------------------------------- 較正
@@ -267,6 +270,14 @@ def _line_centers(frac: np.ndarray, thr: float) -> list[float]:
 # ---------------------------------------------------------------- ベクターのパスから直接
 
 def vector_paths(pdf_path: Path, page: int) -> list[dict]:
+    """_vector_paths を pdfium のロック（pdfium_guard）の中で呼ぶ。"""
+    from app.knowledge.pdfium_guard import PDFIUM_LOCK
+
+    with PDFIUM_LOCK:
+        return _vector_paths(pdf_path, page)
+
+
+def _vector_paths(pdf_path: Path, page: int) -> list[dict]:
     """ページの線のパス [{pts[(x,y)…点・左上原点], color(rgb), width, closed, bbox}]。曲線（ベジェ）は端点だけ使う。
     変換は pdfium の物体行列で行い、物体の境界に収まらないものは捨てる（入れ子の座標系の取り違え対策）。"""
     import ctypes

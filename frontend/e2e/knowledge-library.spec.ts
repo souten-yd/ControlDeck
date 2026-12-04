@@ -5,6 +5,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { e2eDataDirectory } from "./support/dataDir";
 import { presetExpert } from "./support/expert";
 import { establishSession, hasSession } from "./support/session";
+import { stubDocumentSidecars } from "./support/knowledgeDocs";
 
 /** Knowledge › 資料（旧「資料の管理」）: 分類ごとの文書の一覧・絞り込み・文書の詳細（要約・書誌のカード・見比べ・図と表）。
  *
@@ -138,6 +139,7 @@ async function stub(page: Page, rows: Row[] = ROWS) {
     if (url.pathname.endsWith("/tables")) return route.fulfill({ json: { tables: rich ? [{ id: "t1", page: 1, bbox: [60, 170, 420, 250], rows: [["文書", "順位"], ["A", "0.42"], ["B", "0.31"]] }] : [] } });
     return route.fulfill({ json: detail(ref) });
   });
+  await stubDocumentSidecars(page);
   return calls;
 }
 

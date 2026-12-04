@@ -17,28 +17,34 @@ def pdf_toc(path: Path) -> list[dict]:
     """PDF のしおり（目次）。[{title, page, level}]。無ければ空。"""
     import pypdfium2
 
-    pdf = pypdfium2.PdfDocument(str(path))
-    try:
-        out = []
-        for bm in pdf.get_toc(max_depth=2):
-            dest = bm.get_dest()
-            index = dest.get_index() if dest is not None else None
-            out.append({"title": (bm.get_title() or "").strip(), "page": (index + 1) if index is not None else None, "level": getattr(bm, "level", 0) + 1})
-        return out
-    finally:
-        pdf.close()
+    from app.knowledge.pdfium_guard import PDFIUM_LOCK
+
+    with PDFIUM_LOCK:  # pdfium はスレッド安全でない
+        pdf = pypdfium2.PdfDocument(str(path))
+        try:
+            out = []
+            for bm in pdf.get_toc(max_depth=2):
+                dest = bm.get_dest()
+                index = dest.get_index() if dest is not None else None
+                out.append({"title": (bm.get_title() or "").strip(), "page": (index + 1) if index is not None else None, "level": getattr(bm, "level", 0) + 1})
+            return out
+        finally:
+            pdf.close()
 
 
 def pdf_info(path: Path) -> dict:
     """PDF の文書情報（題名・著者）。無ければ空。"""
     import pypdfium2
 
-    pdf = pypdfium2.PdfDocument(str(path))
-    try:
-        md = pdf.get_metadata_dict()
-        return {"title": (md.get("Title") or "").strip(), "author": (md.get("Author") or "").strip()}
-    finally:
-        pdf.close()
+    from app.knowledge.pdfium_guard import PDFIUM_LOCK
+
+    with PDFIUM_LOCK:  # pdfium はスレッド安全でない
+        pdf = pypdfium2.PdfDocument(str(path))
+        try:
+            md = pdf.get_metadata_dict()
+            return {"title": (md.get("Title") or "").strip(), "author": (md.get("Author") or "").strip()}
+        finally:
+            pdf.close()
 
 
 def toc_from_text(text: str) -> list[dict]:
