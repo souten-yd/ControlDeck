@@ -17,7 +17,7 @@ from pydantic import BaseModel, Field
 
 from app.audit import service as audit
 from app.database import get_db
-from app.knowledge import docextract, docview, documents, intake, library, standards, store, trash
+from app.knowledge import docextract, docview, documents, ingest_resume, intake, library, standards, store, trash
 from app.knowledge import standards_license as sl
 from app.models import User
 from app.security.deps import require_permission, user_permissions
@@ -676,7 +676,6 @@ def _upload_path(upload_id: str, user: User, kinds: tuple[str, ...]) -> Path:
 async def _start_pdf_job(name: str, body: PdfJobBody, request: Request, user: User, db) -> dict:
     from app.files.service import FileAccessError, resolve
     from app.jobs import service as jobs
-    from app.knowledge import upload
     from app.workflows import rag
 
     if bool(body.path.strip()) == bool(body.upload_id.strip()):
@@ -695,18 +694,12 @@ async def _start_pdf_job(name: str, body: PdfJobBody, request: Request, user: Us
     if not await asyncio.to_thread(rag.collection_exists, name):
         raise HTTPException(status_code=404, detail="コレクションが見つかりません")
 
-    async def run(job: jobs.Job) -> dict:
-        from app.knowledge.reader import exclusive, register
-
-        # 資料集の種類（論文・本）で入口の方針と読み取りの profile が決まる（reader/register.py）。それ以外は従来の PDF の取り込み
-        try:
-            async with exclusive.hold(body.exclusive):
-                return await register.ingest_file(name, Path(path), title=body.title, describe_figures=body.describe_figures, job=job, quality=quality)
-        finally:
-            if body.upload_id:
-                await asyncio.to_thread(upload.discard, body.upload_id)   # 原本は取り込みが blob へ残す。一時の写しは消す
-
-    job = jobs.create("knowledge.pdf", f"PDF の取り込み: {path.name}"[:120], run, owner_user_id=user.id)
+    # 再起動で中断されても続きから作り直せる（knowledge/ingest_resume.py。Job 基盤の再開の仕組み）。端末から送ったファイルは
+    # 取り込みが終わるまで消さない。
+    params = ingest_resume.pdf_params(collection=name, path=path, upload_id=body.upload_id, user_id=user.id, title=body.title,
+                                      describe_figures=body.describe_figures, quality=quality, exclusive=body.exclusive)
+    job = jobs.create(ingest_resume.KIND_PDF, ingest_resume.pdf_title(params), ingest_resume.pdf_runner(params),
+                      owner_user_id=user.id, resume=params)
     audit.record(db, "knowledge.add_pdf", user=user, resource_type="knowledge", resource_id=name, request=request,
                  metadata={"job_id": job.id, "file": path.name, "quality": quality or "default", "via": "upload" if body.upload_id else "path"})
     return {"job_id": job.id}
@@ -951,7 +944,13 @@ async def add_standard(body: StandardBody, request: Request, user: User = Depend
         standards._own(body.designation, body.edition)   # 番号が読めないものは受け付けない
     except store.KnowledgeError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
-    job = jobs.create("knowledge.standard", f"規格の登録: {body.designation}"[:120], run_and_discard, owner_user_id=user.id)
+    if pdf_path and not body.text.strip():
+        # PDF を渡す登録は、再起動のあと続きから（ingest_resume）。本文（text）は再開の記録に入れないので、その形は従来どおり 1 回きり
+        params = ingest_resume.standard_params(body, path=Path(pdf_path), user_id=user.id)
+        job = jobs.create(ingest_resume.KIND_STANDARD, ingest_resume.standard_title(params), ingest_resume.standard_runner(params),
+                          owner_user_id=user.id, resume=params)
+    else:
+        job = jobs.create("knowledge.standard", f"規格の登録: {body.designation}"[:120], run_and_discard, owner_user_id=user.id)
     audit.record(db, "knowledge.add_standard", user=user, resource_type="standard", resource_id=body.designation,
                  request=request, metadata={"job_id": job.id, "instrument": body.instrument})
     return {"job_id": job.id}

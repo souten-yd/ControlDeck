@@ -20,6 +20,11 @@ def env(monkeypatch, tmp_path):
         state["notified"].append(title)
 
     monkeypatch.setattr(auto_update, "notify", notify)
+    from collections import OrderedDict
+
+    from app.jobs import service as jobs
+
+    monkeypatch.setattr(jobs, "_jobs", OrderedDict())   # 他の試験の Job が残っていても判定に混ざらない
     auto_update.save_settings({"force": False})   # 以下の試験は「使われていない時間を待つ」形（強制は下の試験）
     return state
 
@@ -132,3 +137,47 @@ def test_defaults_check_every_5_minutes_and_force(monkeypatch, tmp_path):
     assert got["check_interval_minutes"] == 5 and got["force"] is True and got["idle_minutes"] == 5
     auto_update.save_settings({"check_interval_minutes": 60, "force": False})
     assert auto_update.get_settings()["check_interval_minutes"] == 60   # 新しい形の保存は利用者の値のまま
+
+
+# 目的: 強制（force。既定は入）の自動更新でも、Job が動いている間は更新を始めないこと。
+# 根拠: 2026-12-04 14:00 に端末から送った本の PDF 取り込み（Job 391147791df2・running）が、14:06 の自動更新の再起動で中断された。
+#   本番の auto.json に force の項目が無く、既定の force=True が効いて busy_reasons を見ずに更新していた（tick の force の枝）。
+#   busy_reasons は tick の force の枝より後ろでしか呼ばれなかった。
+
+def _job(status):
+    from app.jobs import service as jobs
+
+    job = jobs.Job(id="j" + status, kind="knowledge.pdf", title="PDF の取り込み", status=status)
+    jobs._jobs[job.id] = job
+    return job
+
+
+@pytest.mark.parametrize("status", ["queued", "running"])
+def test_force_waits_for_a_job_even_with_the_production_settings(env, status):
+    """本番の auto.json（force の項目が無い＝既定の force=True）で、実際の Job が動いているとき。busy_reasons は差し替えない。"""
+    import json
+
+    path = auto_update._settings_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({"enabled": True, "idle_minutes": 5, "check_interval_minutes": 30}))
+    assert auto_update.get_settings()["force"] is True
+    _job(status)
+    assert run(auto_update.tick(None, 0.0)) is None
+    assert env["started"] == []
+
+
+def test_force_starts_once_the_job_has_finished(env):
+    auto_update.save_settings({"force": True})
+    job = _job("running")
+    assert run(auto_update.tick(None, 0.0)) is None and env["started"] == []
+    job.status = "succeeded"
+    assert run(auto_update.tick(None, 60.0)) is None
+    assert len(env["started"]) == 1
+
+
+def test_stopped_job_does_not_block_a_forced_update(env):
+    """止めた（interrupted）Job は動いていない。待たない。"""
+    auto_update.save_settings({"force": True})
+    _job("interrupted")
+    run(auto_update.tick(None, 0.0))
+    assert len(env["started"]) == 1

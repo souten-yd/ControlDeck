@@ -5,7 +5,7 @@
 上限（本を想定して既定 1 GiB・config の knowledge.max_upload_mb で変える）と、中身の確かめ（拡張子 + PDF の頭 / EPUB の zip）。
 
 受け取った 1 件は「アップロード ID」で呼ぶ。各取り込み口（pdf-jobs・規格・テキスト・特許文献）は path の代わりに upload_id を取り、
-既存の取り込み（判定シート・intake の経路）へそのまま渡す。取り込みが終わったら（成功も失敗も）discard() で消す。
+既存の取り込み（判定シート・intake の経路）へそのまま渡す。取り込みが終わったら（成功・失敗・取り消し）discard() で消す。再起動で中断された取り込みは続きから再開するので、その間は消さない（knowledge/ingest_resume.py）。
 サーバーのパスで入れる道（path）は残す（エキスパートの表示）。
 """
 from __future__ import annotations
@@ -75,9 +75,16 @@ def sweep() -> int:
         return 0
     cutoff = time.time() - STALE_SECONDS
     removed = 0
+    try:
+        from app.knowledge.ingest_resume import referenced_upload_ids
+
+        keep = referenced_upload_ids()      # 再起動のあと続きから取り込む Job がまだ使うもの（終わるまで消さない）
+    except Exception:  # noqa: BLE001 - 判定できないときは消さない
+        logger.warning("再開の記録を読めないため、一時ファイルの掃除を見送ります", exc_info=True)
+        return 0
     for d in base.iterdir():
         try:
-            if d.is_dir() and d.stat().st_mtime < cutoff:
+            if d.name not in keep and d.is_dir() and d.stat().st_mtime < cutoff:
                 shutil.rmtree(d)
                 removed += 1
         except OSError:
@@ -163,6 +170,6 @@ def read_text(upload_id: str, user_id: int) -> tuple[str, str]:
 
 
 def discard(upload_id: str) -> None:
-    """取り込みが済んだ（成功も失敗も）一時ファイルを消す。"""
+    """取り込みが終わった（成功・失敗・取り消し）一時ファイルを消す。再開できる間（停止・再起動の中断）は呼ばない。"""
     if _ID_RE.fullmatch(upload_id or ""):
         shutil.rmtree(root() / upload_id, ignore_errors=True)
