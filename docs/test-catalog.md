@@ -3,8 +3,8 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 385 ファイル、4284 テスト（目的の未記入 7 ファイル）
-- E2E: 186 spec、467 テスト
+- backend: 386 ファイル、4293 テスト（目的の未記入 7 ファイル）
+- E2E: 187 spec、470 テスト
 
 ## backend（backend/tests）
 
@@ -5839,6 +5839,20 @@
 - `test_all_users_policy_blocks_rest_and_websocket_until_enrollment`
 - `test_administrator_and_legacy_policies_are_role_scoped`
 
+### backend/tests/test_translate_queue.py
+
+目的: 目的: 資料の全文の翻訳キュー（knowledge/translate_queue.py・translate_router.py）の試験。LLM は全部模擬。 守ること: - 塊ごとに保存して完了まで進む。原文（body）は一切変わらない。進み具合（塊の数・済んだ数・見込み）が返る。 - 一時停止→再開は済んだ塊から続く（訳した塊を訳し直さない）。サーバーの再起動（メモリを捨てる）後、実行中だった物は自動で続きから。 - 停止しても済んだ訳は残る。待ちの並び（優先度・上へ・先頭へ）が実行の順になる。 - 対話が LLM を使っている間は待避（理由つき）、終わって idle_seconds 空いたら自動で戻る。 - 購入した規格など AI に入力できない資料（local_llm=False・prohibited）は入れる前に日本語の理由で断る（API は 422）。 - 再翻訳: 全部も指定の塊だけも。モデルを変えられ、前の訳は prev に 1 世代だけ残る。 根拠: 2026-12-04 利用者「図書や規格の英語文は原文を残しておくが、訳文の生成もしてほしい。時間がかかるなら、サーバー側へキュー。 中断・再開・停止・再翻訳・LLM 利用時の一時待避も」。扱いは判定シート（meta.policy）どおり。
+
+- `test_runs_to_completion_keeps_original_and_reports_progress`
+- `test_pause_resumes_from_finished_chunks`
+- `test_stop_keeps_finished_translations`
+- `test_restart_resumes_running_items_automatically`
+- `test_order_priority_and_move`
+- `test_yields_while_others_use_llm_then_returns_after_idle`
+- `test_prohibited_documents_are_refused_in_japanese`
+- `test_retranslate_all_or_selected_with_model_change_keeps_one_previous_generation`
+- `test_api_refuses_prohibited_and_lists`
+
 ### backend/tests/test_unified_search.py
 
 目的: 資料の串刺し検索エンジン（knowledge/unified_search・search_index・GET /api/v1/search）。 目的（根拠: 2026-12-02 利用者「資料の串刺し検索エンジンを強化」「揺らぎ・請求項・高速化」。評価は ~/ControlDeck-評価/2026-12-02-串刺し検索エンジンの評価.md）: - 番号の完全一致（表記ゆれ）が最上位に来ること。 - 守る資料（非公開の特許・規格・confidential）が手元の上位か範囲にあるとき Noesis へ問わないこと／公開だけなら問うこと。 - 種類の偏り（ニュースが件数で上を占める）を防ぐこと。 - 訳が予算内に返らないときは使わず、返った訳は覚えること。 - 古い入口（POST /knowledge/find）が同じ結果を返すこと。 - 表記ゆれ（長音・半角全角・ひらがな）・打ち間違い・請求項ごとの当たり（番号つき）・"句"・-除外。 - cloud（MCP）では守る資料・機密を返さないこと。
@@ -6858,6 +6872,14 @@
 - Knowledge の探す: 探している間・0 件・エラー・資料の無い端末・エキスパート
 - Knowledge の 2 タブ: 知識も同じ窓・古い URL の移り先・資料の一覧（${width}px・${scheme}）
 
+### frontend/e2e/knowledge-translate-queue.spec.ts
+
+目的: 全文の翻訳キュー（資料の詳細の「全文を訳す」・Knowledge の「翻訳」タブ・読むときの原文／訳／並べて）。API は page.route でモック（LLM を呼ばない）。 目的: ①詳細に「全文を訳す」が出て押すとキューへ入る（要求が出る） ②購入した規格など AI に入力できない資料ではボタンを出さない ③キューの一覧に 待ち・実行中・一時待避（理由）・一時停止・完了・失敗 が出て、一時停止・再開・停止・再翻訳・並べ替えの要求が出る ④エキスパートの切と入で出る物が違う（切: 操作だけ／入: モデル・優先度・待避の設定） ⑤訳を読むとき 原文・訳・並べて を切り替えられる ⑥320px と 1280px で横にはみ出さない。 根拠: 2026-12-04 利用者「図書や規格の英語文は原文を残しておくが、訳文の生成もしてほしい。サーバー側のキュー・中断・再開・停止・再翻訳・一時待避」。 撮影: test-results/knowledge-translate-queue-*.png（KNOWLEDGE_SHOTS_DIR があればそこにも写す）。 */
+
+- 資料の詳細: 全文を訳すでキューに入り、訳を原文・訳・並べてで読める（${width}px）
+- 資料の詳細: AI に入力できない資料（購入した規格など）には全文を訳すを出さない（${width}px）
+- 翻訳のキュー: 状態・操作・${expert ?
+
 ### frontend/e2e/knowledge-translate.spec.ts
 
 目的: 資料の詳細の「訳す」「要約する」（手元の LLM だけ。扱いは判定シート meta.policy を読むだけ）。API は page.route でモック（外へ通信しない）。 目的: ①英語の本文に 範囲の選択（全体・章・ページ・選んだ範囲）と「訳す」「要約する」が出る ②「訳す」で塊ごとに順に日本語が出て（ストリーム）、 出どころ（モデル・日時）が小さく出る ③「要約する」で日本語の要約と出どころ・作り直し ④判定シートが手元の LLM を許さない資料では、 訳・要約を使えず理由を出す（要求も出ない） ⑤守る資料（local_only・cloud_llm=no）も手元の LLM なら使え、要求はクラウドへ出ない道（同じ API）だけ。 根拠: 2026-12-02 利用者「英語文の翻訳とか要約とかはできないか」。扱いは判定シート（meta.policy の local_llm / cloud_llm）どおり。 撮影: test-results/knowledge-translate-{390,320,1280}[-dark].png（KNOWLEDGE_SHOTS_DIR があればそこにも写す）。 */
@@ -7618,7 +7640,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 571・試験 4751・目的の未記入 2（ラベル無しの従来の説明 174・対象を書いていない 395）
+- 試験ファイル 573・試験 4763・目的の未記入 2（ラベル無しの従来の説明 174・対象を書いていない 397）
 - 対象が消えた試験（統廃合の候補）: 11 件
 
   - `backend/tests/test_commander_teams.py`: `api:GET /commander/teams`（api の一覧に無い（消えた・改名した））
@@ -7649,7 +7671,7 @@
 | `files` | 2 | 6 |
 | `github` | 0 | 1 |
 | `hardware-tuning` | 1 | 6 |
-| `knowledge` | 14 | 51 |
+| `knowledge` | 14 | 53 |
 | `llm-gateway` | 3 | 6 |
 | `logs` | 2 | 0 |
 | `memory` | 0 | 0 |
