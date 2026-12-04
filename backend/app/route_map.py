@@ -356,9 +356,10 @@ ROUTES: tuple[Route, ...] = (
           "健康確認は health だけ（worker を起こさない・課金しない）。Pod の起動は 1 日の上限が決まっていて余裕があるときだけ。使わない Pod・上限に達したときは ControlDeck が起動した Pod を止める"),
     Route("runpod-catalog", "frontend", "runpod", "api",
           "Models 画面の RunPod の「使えるもの目録」: 用途ごとの公開の重み × 必要な VRAM × GPU の実カタログの価格・在庫 × Pod か Serverless か。見積り→確認→「この構成で用意する」（GET /runpod/catalog・POST /runpod/catalog/estimate・prepare）",
-          ("auth", "audit", "approval", "no_secrets"), _o("models_mgmt/runpod_catalog.py", "models_mgmt/runpod_api.py", "models_mgmt/runpod_lifecycle.py"), "llm",
+          ("auth", "audit", "approval", "no_secrets"), _o("models_mgmt/runpod_catalog.py", "models_mgmt/runpod_eval.py", "models_mgmt/runpod_api.py", "models_mgmt/runpod_lifecycle.py"), "llm",
           "読む・見積りは terminal.use、用意は settings.manage。元の表はコードの中（版つき・重みの大きさは公開メタデータからの計算で推測の数字は入れない）。価格・在庫は既存の GPU 一覧だけを読む（新しい宛先なし）。"
-          "用意は confirm=true の確認と、runpod_lifecycle.prepare の守り（送ってよい区分 public・open・dev・1 日の上限・同時 Pod 数）を必ず通る"),
+          "用意は confirm=true の確認と、runpod_lifecycle.prepare の守り（送ってよい区分 public・open・dev・1 日の上限・同時 Pod 数）を必ず通る。"
+          "「試しに動かす」（POST /runpod/catalog/eval）は必要 VRAM 24 GB 以下の行だけ・区分は public 固定・1 回の上限 0.5 ドル・Pod を起こして Pod の中継（Pod ごとの鍵）へ 1 回だけ推論し、成功・失敗のどれでも作った Pod を削除して履歴（data/runpod.json の evals）に残す"),
     Route("nexarch-runpod-server", "backend", "runpod", "egress",
           "Nexarch のチームの担い手「RunPod の API サーバー（OpenAI 互換）」。担い手が走る直前に vLLM の Pod（または Serverless）を起こし・使い回し、使われないまま idle_min 分で止める。推論は ControlDeck のゲートウェイ経由で、OpenCode の設定が区分のヘッダを付ける",
           ("confidential", "local_only", "approval", "audit", "ssrf_guard", "no_secrets"),

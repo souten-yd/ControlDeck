@@ -540,7 +540,7 @@ def estimate_vram_gb(model: str) -> float:
 
 def decide(*, model: str, catalog: list[dict], vram_gb: float | None = None, duration_min: float = 10.0,
            remaining_usd: float | None = None, volume_gb: int = 0, active_pods: int = 0, max_pods: int = 1,
-           shape: str | None = None, gpu_id: str | None = None) -> dict:
+           shape: str | None = None, gpu_id: str | None = None, max_candidates: int = 4) -> dict:
     """形・GPU の候補・見込み額を決める（純粋な関数）。{ok, shape, candidates, est_usd, hours, vram_gb, reason}。
     shape（pod・serverless）を渡すと時間による自動の判定を使わない（目録・Nexarch の指定）。gpu_id を渡すとその GPU だけを候補にする。"""
     need = float(vram_gb) if vram_gb else estimate_vram_gb(model)
@@ -570,7 +570,7 @@ def decide(*, model: str, catalog: list[dict], vram_gb: float | None = None, dur
         if price is None:
             continue
         cands.append({"gpu_id": gpu["id"], "name": gpu["name"], "pool": gpu.get("pool", ""), "vram_gb": gpu["vram_gb"], "count": count,
-                      "rate_per_hr": round(price * count, 4), "cloud": cloud})
+                      "rate_per_hr": round(price * count, 4), "cloud": cloud, "availability": gpu.get("availability", "")})
     cands.sort(key=lambda c: (c["rate_per_hr"], c["count"]))
     if not cands:
         out["reason"] = f"必要な VRAM（約 {need:g} GB）を満たす GPU が見つからない（または在庫が無い）ので、手元の GPU で処理してください"
@@ -584,7 +584,7 @@ def decide(*, model: str, catalog: list[dict], vram_gb: float | None = None, dur
                    reason=f"今日の残り {remaining_usd or 0:.2f} ドルでは足りません（いちばん安い {cheapest['name']} で見込み {est:.2f} ドル）。"
                           "新しくは作らず、手元の GPU で待つか、上限を上げてください")
         return out
-    out.update(ok=True, candidates=fits[:4], est_usd=round(fits[0]["rate_per_hr"] * hours + volume_usd, 4))
+    out.update(ok=True, candidates=fits[:max_candidates], est_usd=round(fits[0]["rate_per_hr"] * hours + volume_usd, 4))
     return out
 
 
