@@ -12,7 +12,7 @@ import logging
 import time
 
 from app.knowledge import documents, pdf_tables, store
-from app.knowledge.reader import blocks, core
+from app.knowledge.reader import blocks, core, tiers
 
 logger = logging.getLogger("control_deck.knowledge.reader.refresh")
 DEFAULT_STAGES = ("tables", "graphs")
@@ -30,20 +30,27 @@ def _rows(shard: str) -> list[dict]:
     return [dict(r) for r in rows]
 
 
-def stale_for(meta: dict, stages: tuple[str, ...], permitted: bool) -> list[str]:
-    """読み直しが要る段。記録（meta.reader）が無い古い文書は、表は vlm_tables.rules から・他は未記録として古い扱い。"""
+def stale_for(meta: dict, stages: tuple[str, ...], permitted: bool, quality: str | None = None) -> list[str]:
+    """読み直しが要る段。quality: 取り込み品質の段を上げて読み直すとき（文書の meta.reader.quality が今より低ければ表・グラフが古い扱い。
+    下げる指定は読み直さない）。記録（meta.reader）が無い古い文書は、表は vlm_tables.rules から・他は未記録として古い扱い。"""
     layout = (meta.get("pdf") or {}).get("layout") or {}
     vt = layout.get("vlm_tables") or {}
     out = core.stale_stages(meta, stages)
     if "reader" not in meta and "tables" in stages and vt.get("rules") == pdf_tables.RULES_VERSION and not vt.get("unavailable") and "tables" in out:
         out.remove("tables")
+    doc_tier = tiers.resolve(((meta.get("reader") or {}).get("quality")) or tiers.DEFAULT_NAME)       # 速い（画像モデルを使わない段）で読んだ文書は VLM が無いことを古いとしない
     if "tables" in stages and "tables" not in out:
-        if (vt and vt.get("rules") != pdf_tables.RULES_VERSION) or vt.get("unavailable") or (permitted and vt.get("vlm") is False):
+        if (vt and vt.get("rules") != pdf_tables.RULES_VERSION) or vt.get("unavailable") or (permitted and vt.get("vlm") is False and doc_tier.vlm_scope != "none"):
             out.append("tables")          # VLM が使えなかった・読み取りのときは渡せなかった文書は済みにしない
+    if quality and tiers.rank_of(((meta.get("reader") or {}).get("quality"))) < tiers.rank_of(quality):
+        for st in ("tables", "graphs"):
+            if st in stages and st not in out:
+                out.append(st)            # 段を上げて読み直す
     return out
 
 
-def classify(row: dict, shard: str, *, stages: tuple[str, ...] = DEFAULT_STAGES, force: bool = False, include_local: bool = True) -> str:
+def classify(row: dict, shard: str, *, stages: tuple[str, ...] = DEFAULT_STAGES, force: bool = False, include_local: bool = True,
+             quality: str | None = None) -> str:
     """not_pdf / blocked（VLM へ渡せず include_local でもない）/ done / todo。"""
     meta = json.loads(row["meta"] or "{}")
     if "pdf" not in meta or not (meta["pdf"] or {}).get("layout"):
@@ -52,22 +59,23 @@ def classify(row: dict, shard: str, *, stages: tuple[str, ...] = DEFAULT_STAGES,
     permitted = pdf_tables.vlm_permitted_doc(doc)
     if not permitted and not include_local:
         return "blocked"
-    if not force and not stale_for(meta, stages, permitted):
+    if not force and not stale_for(meta, stages, permitted, quality):
         return "done"
     return "todo"
 
 
-def targets(stages: tuple[str, ...] = DEFAULT_STAGES, force: bool = False, include_local: bool = True) -> dict[str, list[str]]:
+def targets(stages: tuple[str, ...] = DEFAULT_STAGES, force: bool = False, include_local: bool = True,
+            quality: str | None = None) -> dict[str, list[str]]:
     out: dict[str, list[str]] = {"todo": [], "done": [], "blocked": [], "not_pdf": []}
     for shard in store.SHARDS:
         for row in _rows(shard):
-            out[classify(row, shard, stages=stages, force=force, include_local=include_local)].append(f"{shard}:{row['id']}")
+            out[classify(row, shard, stages=stages, force=force, include_local=include_local, quality=quality)].append(f"{shard}:{row['id']}")
     return out
 
 
-def plan(stages: tuple[str, ...] = DEFAULT_STAGES, force: bool = False, include_local: bool = True) -> dict:
+def plan(stages: tuple[str, ...] = DEFAULT_STAGES, force: bool = False, include_local: bool = True, quality: str | None = None) -> dict:
     """書かずに件数だけ。"""
-    return {k: len(v) for k, v in targets(stages, force, include_local).items()} | {"stages": list(stages), "versions": {s: core.STAGE_VERSIONS[s] for s in stages}}
+    return {k: len(v) for k, v in targets(stages, force, include_local, quality).items()} | {"stages": list(stages), "versions": {s: core.STAGE_VERSIONS[s] for s in stages}}
 
 
 def _has_original(ref: str) -> bool:
@@ -76,7 +84,7 @@ def _has_original(ref: str) -> bool:
 
 
 async def run_job(job, refs: list[str] | None = None, force: bool = False, stages: tuple[str, ...] | list[str] | None = None,
-                  include_local: bool = True) -> dict:
+                  include_local: bool = True, quality: str | None = None) -> dict:
     """読み直しの Job 本体。refs 省略で対象の全部。指定された文書も入口の方針を必ず通る。"""
     from app.knowledge import rebuild
 
@@ -85,7 +93,7 @@ async def run_job(job, refs: list[str] | None = None, force: bool = False, stage
     if bad:
         raise ValueError(f"不明な段: {bad}")
     started = time.monotonic()
-    found = await asyncio.to_thread(targets, stages, force, include_local)
+    found = await asyncio.to_thread(targets, stages, force, include_local, quality)
     wanted = found["todo"] if not refs else list(refs)
     counts = {"done": 0, "skipped": 0, "blocked": 0, "no_original": 0, "failed": 0, "vlm_unavailable": 0, "not_applied": 0, "edits_restored": 0, "edits_unmatched": 0}
     errors: list[dict] = []
@@ -105,7 +113,7 @@ async def run_job(job, refs: list[str] | None = None, force: bool = False, stage
                 counts["no_original"] += 1
                 continue
             saved = await asyncio.to_thread(blocks.collect_edits, ref)     # 手の直し（採った版・印・履歴）を退避して、読み直し後へ引き継ぐ
-            new_ref = await rebuild._reingest(ref, True, force=True)     # VLM を渡せるかは入口の方針が決める
+            new_ref = await rebuild._reingest(ref, True, force=True, quality=quality)     # VLM を渡せるかは入口の方針が決める
             kept = await blocks.restore_edits(new_ref, saved)
             counts["edits_restored"] += kept["restored"]
             counts["edits_unmatched"] += len(kept["unmatched"])
@@ -121,4 +129,4 @@ async def run_job(job, refs: list[str] | None = None, force: bool = False, stage
             errors.append({"ref": ref, "error": str(exc)[:200]})
     job.set_progress("完了", total, total)
     return {**counts, "total": total, "stages": list(stages), "versions": {s: core.STAGE_VERSIONS[s] for s in stages},
-            "seconds": round(time.monotonic() - started, 1), "errors": errors[:20]}
+            "quality": tiers.resolve(quality).name, "seconds": round(time.monotonic() - started, 1), "errors": errors[:20]}

@@ -94,6 +94,7 @@ B_1129 = "2026-11-29 利用者「新しいアイデアは絶対に外に出し�
 B_INTAKE = "2026-11-29 利用者「登録の入口は 1 つ・経路ごとに判定しない」"
 B_1202 = "2026-12-02 利用者「基本全部の資料は適切に管理する。判定は 1 部品の判定シート」"
 B_US_GOV = "2026-12-02 米国政府の公開文書（17 U.S.C. 105・FAA / DoD 配布区分 A）。standards_license の判定表"
+B_1204 = "2026-12-04 利用者「ai_use=local_only の文書の図表を、手元の VLM（この PC の中のゲートウェイの vision）なら読ませてよい。購入した規格（prohibited）は今までどおり渡さない。クラウド・外部ノードへは渡さない」"
 B_NOESIS = "2026-12-02 利用者「Noesis への同期と検索、横断検索もお願いします」"
 B_NEW_KINDS = "2026-12-02 利用者（本・論文・案件・アイデアの扱い）"
 B_RESEARCH = "2026-12-02 利用者「AI アシスタントなどでも調査した結果は、その根拠となる資料含めてデータベースに格納し、根拠資料として参照できるようにすること」"
@@ -149,7 +150,7 @@ USE: tuple[Row, ...] = (
     ("u-prohibited", {"ai_use": "prohibited"},
      {"embed": False, "local_llm": False, "local_vlm": False, "cloud_llm": "no"}, "AI 利用が禁止の資料は埋め込みも LLM も使わない", B_1129),
     ("u-local-only", {"ai_use": "local_only"},
-     {"embed": True, "local_llm": True, "local_vlm": False, "cloud_llm": "no"}, "local_only は手元の LLM だけ（画像の読みも渡さない）", B_1129),
+     {"embed": True, "local_llm": True, "local_vlm": True, "cloud_llm": "no"}, "local_only は手元の LLM と手元の VLM だけ（画像の行き先は pdf_ingest.vlm_ask が手元のモデルに限る）", B_1204),
     ("u-standards-never-cloud", {"shard": "standards"},
      {"cloud_llm": "no", "export": False}, "規格の分野は（米国政府の公開規格も）クラウドの LLM へ渡さず、書き出さない", B_1129),
     ("u-us-gov-open", {"us_gov_open": True},

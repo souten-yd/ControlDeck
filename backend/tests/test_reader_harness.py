@@ -217,7 +217,7 @@ def test_ingest_records_stages_and_graph_chunks_and_reread_is_idempotent(tmp_pat
         core.STAGE_VERSIONS["graphs"] -= 1
 
 
-@pytest.mark.parametrize("ai_use", ["local_only", "prohibited"])
+@pytest.mark.parametrize("ai_use", ["prohibited"])
 def test_protected_documents_never_reach_the_vlm_in_any_stage(tmp_path, monkeypatch, no_embed, ai_use):
     async def boom(*a, **k):
         raise AssertionError("画像を VLM へ渡した")
@@ -301,7 +301,7 @@ def test_paper_title_ignores_the_rotated_arxiv_margin_stamp(tmp_path):
 def test_paper_policy_is_decided_at_intake_public_only_when_the_license_is_known(tmp_path, no_embed):
     store.create_collection("papers", kind="paper")
     unknown = register.admit_for("papers", "paper", license_hint="")
-    assert unknown.ai_use == "local_only" and unknown.policy["protected"] is True and not pdf_tables.vlm_permitted(unknown)
+    assert unknown.ai_use == "local_only" and unknown.policy["protected"] is True and pdf_tables.vlm_permitted(unknown)      # 手元の VLM だけ（2026-12-04）
     known = register.admit_for("papers", "paper", license_hint="CC BY 4.0")
     assert known.sensitivity == "public" and known.ai_use == "allowed" and known.policy["protected"] is False
     path = tmp_path / "p.pdf"
@@ -541,7 +541,7 @@ def test_eye_button_classifies_first_then_reads_by_kind_and_adopt_revert(tmp_pat
 
 
 def test_eye_button_never_sends_protected_documents_to_the_vlm(tmp_path, monkeypatch, no_embed):
-    result = _ingest_graph(tmp_path, ai_use="local_only")
+    result = _ingest_graph(tmp_path, ai_use="prohibited")
     ref = f"general:{result['doc_id']}"
 
     async def boom(*a, **k):

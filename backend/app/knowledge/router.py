@@ -598,6 +598,38 @@ class PdfJobBody(BaseModel):
     path: str = Field(min_length=1, max_length=4096)
     title: str = Field(default="", max_length=300)
     describe_figures: bool = True
+    quality: str | None = Field(default=None, max_length=20)      # 取り込み品質の段（fast・standard・high・max）。省略は設定の既定
+
+
+def _quality(value: str | None) -> str | None:
+    from app.knowledge.reader import tiers
+
+    if value is not None and value not in tiers.TIERS:
+        raise HTTPException(status_code=422, detail=f"不明な品質の段: {value}")
+    return value
+
+
+class QualityDefaultBody(BaseModel):
+    default: str = Field(max_length=20)
+
+
+@router.get("/ingest/quality")
+def ingest_quality(user: User = VIEW):
+    """取り込み品質の段の一覧と既定（画面の選択肢の説明・時間の目安つき）。"""
+    from app.knowledge.reader import tiers
+
+    return {"default": tiers.default_name(), "tiers": tiers.describe()}
+
+
+@router.put("/ingest/quality")
+def ingest_quality_set(body: QualityDefaultBody, request: Request, user: User = Depends(require_permission("settings.manage")), db=Depends(get_db)):
+    from app.knowledge.reader import tiers
+
+    _quality(body.default)
+    tiers.set_default(body.default)
+    audit.record(db, "knowledge.ingest_quality_default", user=user, resource_type="knowledge", resource_id="ingest", request=request,
+                 metadata={"default": body.default})
+    return {"default": body.default}
 
 
 async def _start_pdf_job(name: str, body: PdfJobBody, request: Request, user: User, db) -> dict:
@@ -611,6 +643,7 @@ async def _start_pdf_job(name: str, body: PdfJobBody, request: Request, user: Us
         raise HTTPException(status_code=403, detail=str(exc)) from exc
     if path.suffix.lower() not in (".pdf", ".epub"):
         raise HTTPException(status_code=422, detail="PDF（本の資料集は EPUB も）を選んでください")
+    quality = _quality(body.quality)
     if not await asyncio.to_thread(rag.collection_exists, name):
         raise HTTPException(status_code=404, detail="コレクションが見つかりません")
 
@@ -618,11 +651,11 @@ async def _start_pdf_job(name: str, body: PdfJobBody, request: Request, user: Us
         from app.knowledge.reader import register
 
         # 資料集の種類（論文・本）で入口の方針と読み取りの profile が決まる（reader/register.py）。それ以外は従来の PDF の取り込み
-        return await register.ingest_file(name, Path(path), title=body.title, describe_figures=body.describe_figures, job=job)
+        return await register.ingest_file(name, Path(path), title=body.title, describe_figures=body.describe_figures, job=job, quality=quality)
 
     job = jobs.create("knowledge.pdf", f"PDF の取り込み: {path.name}"[:120], run, owner_user_id=user.id)
     audit.record(db, "knowledge.add_pdf", user=user, resource_type="knowledge", resource_id=name, request=request,
-                 metadata={"job_id": job.id, "file": path.name})
+                 metadata={"job_id": job.id, "file": path.name, "quality": quality or "default"})
     return {"job_id": job.id}
 
 
@@ -921,15 +954,16 @@ class ReaderRefreshBody(BaseModel):
     force: bool = False
     stages: list[str] | None = None            # 既定は表とグラフ（core.STAGE_VERSIONS の段）
     include_local: bool = True                 # VLM へ渡せない文書も、VLM を使わない方法で読み直す
+    quality: str | None = None                 # 取り込み品質の段。指定すると、文書の段がそれより低い文書を段を上げて読み直す
 
 
 @router.get("/reader/refresh")
-def reader_refresh_plan(force: bool = False, stages: str = "", user: User = Depends(require_permission("settings.manage"))):
+def reader_refresh_plan(force: bool = False, stages: str = "", quality: str | None = None, user: User = Depends(require_permission("settings.manage"))):
     """段の版が古い文書の件数（書かない）。stages はカンマ区切り。"""
     from app.knowledge.reader import refresh
 
     got = tuple(s for s in stages.split(",") if s) or refresh.DEFAULT_STAGES
-    return _wrap(refresh.plan, got, force)
+    return _wrap(refresh.plan, got, force, True, _quality(quality))
 
 
 @router.post("/reader/refresh", status_code=201)
@@ -939,13 +973,14 @@ async def reader_refresh_apply(body: ReaderRefreshBody, request: Request,
     from app.jobs import service as jobs
     from app.knowledge.reader import core as reader_core, refresh
 
+    quality = _quality(body.quality)
     bad = [s for s in (body.stages or []) if s not in reader_core.STAGE_VERSIONS]
     if bad:
         raise HTTPException(status_code=422, detail=f"不明な段: {bad}")
     for ref in body.refs or []:
         await asyncio.to_thread(_wrap, documents.get_document, ref)
     job = jobs.create("knowledge.reader_refresh", "文書の読み直し",
-                      lambda j: refresh.run_job(j, body.refs, body.force, body.stages, body.include_local), owner_user_id=user.id)
+                      lambda j: refresh.run_job(j, body.refs, body.force, body.stages, body.include_local, quality), owner_user_id=user.id)
     audit.record(db, "knowledge.reader_refresh", user=user, resource_type="knowledge", resource_id="reader", request=request,
                  metadata={"job_id": job.id, "refs": len(body.refs or []), "force": body.force, "stages": body.stages or list(refresh.DEFAULT_STAGES)})
     return {"job_id": job.id}
@@ -1047,6 +1082,7 @@ def rebuild_plan(user: User = Depends(require_permission("settings.manage"))):
 
 class RebuildBody(BaseModel):
     describe_figures: bool = True
+    quality: str | None = None
 
 
 @router.post("/rebuild", status_code=201)
@@ -1055,8 +1091,9 @@ async def rebuild_apply(body: RebuildBody, request: Request, user: User = Depend
     from app.jobs import service as jobs
     from app.knowledge import rebuild
 
+    quality = _quality(body.quality)
     job = jobs.create("knowledge.rebuild", "ナレッジの作り直し",
-                      lambda j: rebuild.apply_job(j, describe_figures=body.describe_figures), owner_user_id=user.id)
+                      lambda j: rebuild.apply_job(j, describe_figures=body.describe_figures, quality=quality), owner_user_id=user.id)
     audit.record(db, "knowledge.rebuild", user=user, resource_type="knowledge", resource_id="all", request=request,
-                 metadata={"job_id": job.id, "describe_figures": body.describe_figures})
+                 metadata={"job_id": job.id, "describe_figures": body.describe_figures, "quality": quality or "default"})
     return {"job_id": job.id}

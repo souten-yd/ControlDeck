@@ -170,12 +170,18 @@ def verify_cells(rows: list[list[str]], page_text: str) -> list[list[int]]:
 
 
 def vlm_permitted(admission, meta: dict | None = None) -> bool:
-    """この文書の画像を VLM へ渡してよいか。AI 利用が allowed で守る資料でないときだけ（購入した規格・案件・未公開の特許・
-    local_only は、ローカルでも渡さない）。判定は documents.allowed_for と入口（intake）の方針の値だけを読む。
-    例外は protection.is_public_us_gov_standard（米国政府の公開文書の規格＝FAA の AC・DoD 配布区分 A。入口が許可と判定済み）だけ。
-    meta は取り込みの呼び出し元の meta（license_input を含む。入口の meta には判定結果しか無いので、この例外の確認に使う）。"""
+    """この文書の画像を VLM へ渡してよいか。判定は documents.allowed_for と入口（intake）の方針の値だけを読む。
+    - ai_use=allowed で守る資料でない: 従来どおり（クラウドへ渡せる文書は渡してよい）。例外は protection.is_public_us_gov_standard。
+    - ai_use=local_only（買った本・ライセンス不明の論文・機密の特許の公報。2026-12-04 利用者の決定）: 本文を保存してよいときだけ、
+      **手元の VLM にだけ**渡す。行き先が手元のモデルだけであることは pdf_ingest.vlm_ask が保証する（require_local_target・local_only=True）。
+    - ai_use=prohibited（購入した規格）・本文を保存できない文書: どの段でも渡さない。
+    meta は取り込みの呼び出し元の meta（license_input を含む。入口の meta には判定結果しか無いので、米国政府の例外の確認に使う）。"""
+    if not admission.store_fulltext:
+        return False
+    if admission.ai_use == "local_only":
+        return True
     policy = admission.policy or {}
-    if not admission.store_fulltext or policy.get("protected", True) or admission.ai_use != "allowed":
+    if policy.get("protected", True) or admission.ai_use != "allowed":
         return False
     doc = {"ai_use": admission.ai_use, "sensitivity": admission.sensitivity, "collection": admission.collection,
            "shard": admission.shard, "policy": policy, "meta": {**(meta or {}), **(admission.meta or {})}}
@@ -186,9 +192,11 @@ def vlm_permitted_doc(doc: dict) -> bool:
     """登録済みの文書（documents.get_document の戻り）の画像を VLM へ渡してよいか。vlm_permitted と同じ規則。
     方針（meta.policy）の無い古い文書は読み替えず断る（安全側）。"""
     policy = (doc.get("meta") or {}).get("policy")
-    if not isinstance(policy, dict) or policy.get("protected", True) or policy.get("store_fulltext") is not True:
+    if not isinstance(policy, dict) or policy.get("store_fulltext") is not True:
         return False
-    if doc.get("ai_use") != "allowed":
+    if doc.get("ai_use") == "local_only":
+        return True                      # 手元の VLM だけ（vlm_ask が行き先を保証する）
+    if policy.get("protected", True) or doc.get("ai_use") != "allowed":
         return False
     shard = str(doc.get("shard") or "")
     return _doc_permitted({"ai_use": doc["ai_use"], "sensitivity": doc.get("sensitivity"), "collection": doc.get("collection"),
@@ -214,6 +222,8 @@ def passage(vlm: dict, page: int) -> str:
     note = "・見出し行の抜けの疑い" if "header_missing" in vlm.get("warnings", []) else ""
     if vlm.get("missing_rows"):
         note += f"・文字層にある数値の行が {len(vlm['missing_rows'])} 行表に入っていない（未確認）"
+    if "disagree_with_machine" in vlm.get("warnings", []):
+        note += "・機械の読みと食い違うセルあり（両案を版として残してある）"
     if vlm.get("source") == "text_grid":
         return (f"{title}\n" if title else "") + f"（p.{page} の表・文字の座標から格子を組んで読み取り・ページの文字に出ないセルに印{note}）\n" + docextract.table_markdown(rows)
     return (f"{title}\n" if title else "") + f"（p.{page} の表・画像から VLM が読み取り・モデルの推論で未確認の値あり{note}）\n" \
@@ -314,7 +324,7 @@ async def read_table(pdf_path: Path, page: int, bbox: list[float] | None, page_t
     return out
 
 
-def _targets(entry: dict, text: str) -> tuple[list[tuple[dict | None, list[float] | None]], dict]:
+def _targets(entry: dict, text: str, all_tables: bool = False) -> tuple[list[tuple[dict | None, list[float] | None]], dict]:
     """1 ページの読み直し対象（(塊, 範囲)。範囲 None はページ全体）と、除いた数 {"figure": 図の誤検出}。"""
     out: list[tuple[dict | None, list[float] | None]] = []
     skipped = {"figure": 0}
@@ -322,8 +332,8 @@ def _targets(entry: dict, text: str) -> tuple[list[tuple[dict | None, list[float
         if b["t"] != "table" or b.get("vlm_only") or b.get("not_table"):
             continue                      # 表でないと分類されたもの（グラフの罫線・流れ図の箱）は表として読み直さない
         issues = quality_issues(b["rows"], b.get("cell_lines", 0))
-        if not issues:
-            continue
+        if not issues and not all_tables:
+            continue                      # 高品質以上（all_tables）は崩れていない表も機械と VLM で突き合わせる
         if figure_like(b["rows"]):
             skipped["figure"] += 1
             continue
@@ -337,20 +347,26 @@ def _targets(entry: dict, text: str) -> tuple[list[tuple[dict | None, list[float
     return out, skipped
 
 
-async def refine_pages(pdf_path: Path, pages: list[dict], texts: dict[int, str], *, budget: int, job=None, vlm_ok: bool = True) -> dict:
+async def refine_pages(pdf_path: Path, pages: list[dict], texts: dict[int, str], *, budget: int, job=None, vlm_ok: bool = True, tier=None) -> dict:
     """塊のレイアウトのページ（docextract.extract の pages）を見て、読めない表を読み直し、block["vlm"] に足す。
     読み方は reader.tables の方法（layout・text_grid・vlm）から、点数（正解が無くても測れる基準）で選ぶ。VLM は他の方法が基準に届かないときだけ
     （vlm_ok が False＝画像を渡せない文書は文字の座標の方法だけ）。budget: 残りの VLM への問い合わせの数。
+    tier（reader/tiers.py の Tier）: compare が真（高品質以上）なら、崩れていない表も含め全件を機械と VLM の両方で読み、セルを突き合わせる
+    （一致は確定・食い違いは block.versions に両案を残して印）。fast（vlm_scope=none）は呼ぶ側が vlm_ok=False にする。
+    直せなかった表（どの方法も基準に届かない）は block["giveup"] に理由を付ける（画像で残すのは reader/giveup.py）。
     戻り値は集計 {"asked", "tables", "pages", "cells", "unconfirmed", "model", "skipped", "same", "figure", "scan_pages", "warnings", "rules", "grid"}。"""
     from app.knowledge.reader import classify, tables as reader_tables
 
     stat = {"tables": 0, "pages": [], "cells": 0, "unconfirmed": 0, "model": "", "skipped": 0, "unavailable": False,
-            "asked": 0, "same": 0, "figure": 0, "scan_pages": 0, "warnings": 0, "rules": RULES_VERSION, "grid": 0}
+            "asked": 0, "same": 0, "figure": 0, "scan_pages": 0, "warnings": 0, "rules": RULES_VERSION, "grid": 0,
+            "compared": 0, "confirmed": 0, "disagree": 0, "giveup": 0}
+    compare = bool(tier is not None and tier.compare)
+    no_vlm_why = "tier_fast" if (tier is not None and tier.vlm_scope == "none") else "vlm_not_permitted"
     stat["rescued"] = reader_tables.rescue_inner_tables(pdf_path, pages, texts)       # グラフの罫線と見たものの中の数値の表を取り戻す
     for entry in pages:
         n = entry["n"]
         text = texts.get(n, "")
-        targets, skipped = _targets(entry, text)
+        targets, skipped = _targets(entry, text, all_tables=compare)
         stat["figure"] += skipped["figure"]
         for block, bbox in targets:
             vlm_left = vlm_ok and stat["asked"] < budget
@@ -360,6 +376,8 @@ async def refine_pages(pdf_path: Path, pages: list[dict], texts: dict[int, str],
                 got_ = await read_table(pdf_path, n, bbox, text, job, orig_rows=block["rows"] if block is not None else None, note=note)
                 if got_ is None:
                     stat["unavailable"] = True
+                    if block is not None:
+                        block["_why"] = "vlm_unavailable"
                 else:
                     stat["asked"] += 1
                     if note.get("classification") and block is not None:
@@ -370,10 +388,38 @@ async def refine_pages(pdf_path: Path, pages: list[dict], texts: dict[int, str],
             sel = None
             if block is not None:
                 sel = await reader_tables.select(pdf_path, n, bbox, block, entry, text, vlm_ok=vlm_left, job=job, read_vlm=read_vlm,
-                                                 flagged=tuple(block.get("flagged_methods") or ()))
+                                                 flagged=tuple(block.get("flagged_methods") or ()), compare=compare)
                 block["methods"] = {"chosen": sel["chosen"], "methods": {k: {kk: vv for kk, vv in v.items() if kk != "checks"} for k, v in sel["methods"].items()},
                                     "reason": sel["reason"], "score": round(sel["score"], 3), "confirmed": sel["confirmed"]}
-                if sel["chosen"] == "text_grid":
+                vlm_got = (sel.get("results") or {}).get("vlm") if compare else None
+                got_from_compare = None
+                if vlm_got:
+                    from app.knowledge.reader import tiers as reader_tiers
+
+                    import time as _t
+
+                    stat["compared"] += 1
+                    rec = reader_tiers.reconcile(block["rows"], vlm_got[0]["rows"], text)
+                    block["compare"] = rec
+                    if rec["status"] == "confirmed":
+                        stat["confirmed"] += 1       # 一致: 機械の読みを確定（VLM の読みは重ねて載せない）
+                        block["_same"] = True
+                        continue
+                    stat["disagree"] += 1            # 食い違い: どちらも捨てず、版に両案を残して印を付ける（自動の版。手の直しとは区別）
+                    vlm_t = {**vlm_got[0], "warnings": [*vlm_got[0].get("warnings", []), "disagree_with_machine"]}
+                    vlm_got = [vlm_t, *vlm_got[1:]]
+                    shown_vlm = sel["chosen"] == "vlm"
+                    block["versions"] = [
+                        {"id": "v0", "method": "ingest", "at": int(_t.time()), "score": None, "result": None, "reason": "機械の読み（取り込みのとき）", "auto": True},
+                        {"id": "v1", "method": "vlm", "at": int(_t.time()), "score": (sel["methods"].get("vlm") or {}).get("score"), "result": vlm_t,
+                         "reason": f"VLM の読み（機械と食い違い・一致率 {rec['agreement']:.2f}）", "auto": True}]
+                    block["current"] = "v1" if shown_vlm else "v0"
+                    stat["pages"].append(n)
+                    if not shown_vlm:
+                        block["_same"] = True        # 機械の読みを表示に残す（断念ではない）
+                        continue                     # 点数の高い機械の読みを表示に残し、VLM の読みは版（採れる）として持つ
+                    got_from_compare = vlm_got
+                if got_from_compare is None and sel["chosen"] == "text_grid":
                     rows = sel["result"]
                     if same_as_original(block["rows"], rows):
                         stat["same"] += 1
@@ -390,11 +436,15 @@ async def refine_pages(pdf_path: Path, pages: list[dict], texts: dict[int, str],
                     stat["cells"] += block["vlm"]["cells"]
                     stat["unconfirmed"] += len(bad)
                     continue
-                if sel["chosen"] != "vlm":
+                if got_from_compare is not None:
+                    got = got_from_compare
+                elif sel["chosen"] != "vlm":
                     if not vlm_left and vlm_ok:
                         stat["skipped"] += 1
+                        block["_why"] = "budget"
                     continue
-                got = sel["result"]
+                else:
+                    got = sel["result"]
             else:
                 if not vlm_left:
                     stat["skipped"] += 1
@@ -407,8 +457,9 @@ async def refine_pages(pdf_path: Path, pages: list[dict], texts: dict[int, str],
             stat["tables"] += 1
             if block is None and entry.get("method") == "ocr":
                 stat["scan_pages"] += 1
-            if block is not None and len(got) == 1 and same_as_original(block["rows"], got[0]["rows"]):
+            if block is not None and len(got) == 1 and "compare" not in block and same_as_original(block["rows"], got[0]["rows"]):
                 stat["same"] += 1             # 元の抽出で足りている。元を残す
+                block["_same"] = True
                 continue
             stat["pages"].append(n)
             for t in got:
@@ -425,4 +476,13 @@ async def refine_pages(pdf_path: Path, pages: list[dict], texts: dict[int, str],
                 for i, t in enumerate(got):
                     entry["blocks"].append({"t": "table", "bbox": [0, 0, entry["w"], entry["h"]],
                                             "id": f"v{n}_{i + 1}", "rows": t["rows"], "size": 0, "vlm": t, "vlm_only": True})
+        for block, _bbox in targets:
+            if block is None:
+                continue
+            same = block.pop("_same", False)
+            why = block.pop("_why", "")
+            if block.get("vlm") or same or block.get("not_table") or (block.get("methods") or {}).get("confirmed"):
+                continue                      # 読めた（VLM・格子・元の抽出が基準に届いた）か、表ではなかった
+            block["giveup"] = {"reason": why or (no_vlm_why if not vlm_ok else "low_score")}
+            stat["giveup"] += 1
     return stat

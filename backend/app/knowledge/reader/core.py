@@ -142,12 +142,16 @@ def order(kind: str, subject: str, stats: dict | None = None) -> list[Method]:
 
 
 async def choose(kind: str, subject: str, ctx: dict, *, flagged: tuple[str, ...] | list[str] = (), only: str | None = None,
-                 vlm_ok: bool = True, verify: bool = False, record_stats: bool = True) -> dict:
+                 vlm_ok: bool = True, verify: bool = False, record_stats: bool = True, compare: bool = False) -> dict:
     """方法を順に試して、基準（ACCEPT）に届いた最初で止める。VLM の方法は、他が届かないとき（verify なら照合のために）だけ。
     戻り {"chosen": 名前|None, "result", "score", "confirmed": bool, "methods": {名前: {score, seconds, reason}}, "reason"}。
-    only を渡すと、その方法だけを走らせる（個別の読み直し）。"""
+    only を渡すと、その方法だけを走らせる（個別の読み直し）。
+    compare=True（取り込み品質が高品質以上）: 基準に届いても止めず、使える方法を全部走らせる（VLM の方法も）。戻りの "results" に
+    方法ごとの結果を残し、呼ぶ側が突き合わせる（tiers.reconcile）。選ぶ方法（chosen）は最高点のまま。"""
     import asyncio
 
+    verify = verify or compare
+    results: dict[str, object] = {}
     tried: dict[str, dict] = {}
     best: tuple[float, str, dict] | None = None
     candidates = [m for m in order(kind, subject) if m.name not in flagged and (only is None or m.name == only)]
@@ -172,10 +176,11 @@ async def choose(kind: str, subject: str, ctx: dict, *, flagged: tuple[str, ...]
             continue
         tried[m.name] = {"score": round(out["score"], 3), "seconds": round(sec, 2), "checks": out.get("checks", {}),
                          "reason": out.get("reason", "")}
+        results[m.name] = out["result"]
         if best is None or out["score"] > best[0]:
             best = (out["score"], m.name, out)
     if best is None:
-        return {"chosen": None, "result": None, "score": 0.0, "confirmed": False, "methods": tried, "reason": "どの方法でも取れなかった"}
+        return {"chosen": None, "result": None, "score": 0.0, "confirmed": False, "methods": tried, "results": results, "reason": "どの方法でも取れなかった"}
     score, name, out = best
     confirmed = score >= ACCEPT
     reason = (f"{name} が最高点 {score:.2f}" + ("" if confirmed else f"（基準 {ACCEPT} に届かず未確認）")
@@ -184,7 +189,7 @@ async def choose(kind: str, subject: str, ctx: dict, *, flagged: tuple[str, ...]
         for n, t in tried.items():
             if t.get("score") is not None:
                 note_stats(kind, subject, n, t["score"], t["seconds"], n == name)
-    return {"chosen": name, "result": out["result"], "score": score, "confirmed": confirmed, "methods": tried, "reason": reason}
+    return {"chosen": name, "result": out["result"], "score": score, "confirmed": confirmed, "methods": tried, "results": results, "reason": reason}
 
 
 def vlm_allowed_env() -> bool:

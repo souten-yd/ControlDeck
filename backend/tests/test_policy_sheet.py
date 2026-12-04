@@ -46,7 +46,7 @@ def test_same_decision_as_intake_for_non_standards():
         doc = {"ai_use": ai, "sensitivity": level, "shard": shard, "collection": "c", "policy": {"protected": prot, "sensitivity": level, "ai_use": ai}}
         assert (d.cloud_llm == "yes") == documents.allowed_for(doc, "cloud"), (kind, shard, level, ai, prot)
         assert (d.cloud_llm in ("yes", "bound")) == documents.allowed_for(doc, "cloud", bound=["c"])
-        assert d.local_vlm == (not prot and ai == "allowed")
+        assert d.local_vlm == (ai == "local_only" or (not prot and ai == "allowed"))      # local_only は手元の VLM だけ（2026-12-04）
         assert d.noesis_query == (not prot)
         n += 1
     assert n > 1000
@@ -74,7 +74,7 @@ def test_same_decision_as_intake_for_standards(lic):
     assert d.embed == bool(store_fulltext and decided.ai_use in ("local_only", "allowed"))
     assert d.cloud_llm == "no" and not d.export                       # 規格はクラウドへも書き出しへも出ない（今と同じ）
     assert d.noesis_sync == ("public" if us_public else "no") and d.noesis_query == us_public
-    assert d.local_vlm == us_public
+    assert d.local_vlm == (us_public or (decided.ai_use == "local_only" and store_fulltext))
 
 
 def test_protected_never_leaves():
@@ -88,7 +88,8 @@ def test_protected_never_leaves():
         if not d.protected:
             continue
         seen += 1
-        assert (d.local_vlm, d.cloud_llm, d.noesis_sync, d.noesis_query) == (False, "no", "no", False), (f, d.reasons)
+        assert (d.cloud_llm, d.noesis_sync, d.noesis_query) == ("no", "no", False), (f, d.reasons)
+        assert d.local_vlm == (d.ai_use == "local_only" and d.store_fulltext), (f, d.reasons)      # 守る資料も local_only なら手元の VLM だけ・prohibited は渡さない
         if d.shard in ("standards",) or (d.shard == "patents" and d.sensitivity != "public"):
             assert d.export is False
     assert seen > 10

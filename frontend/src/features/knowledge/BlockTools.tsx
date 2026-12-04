@@ -49,7 +49,7 @@ function Shape({ shape, label }: { shape: BlockShape | null; label: string }) {
   );
 }
 
-export function BlockTool({ docRef, blockId, kind, defaultOpen = false, vlmOk = false }: { docRef: string; blockId: string; kind: "表" | "グラフ" | "ページ全体"; defaultOpen?: boolean; vlmOk?: boolean }) {
+export function BlockTool({ docRef, blockId, kind, defaultOpen = false, vlmOk = false, badge = "" }: { docRef: string; blockId: string; kind: "表" | "グラフ" | "ページ全体"; defaultOpen?: boolean; vlmOk?: boolean; badge?: string }) {
   const qc = useQueryClient();
   const show = useToasts((s) => s.show);
   const [open, setOpen] = useState(defaultOpen);
@@ -87,6 +87,7 @@ export function BlockTool({ docRef, blockId, kind, defaultOpen = false, vlmOk = 
     <li className="rounded-lg border border-zinc-200 p-2 dark:border-zinc-800" data-testid={`block-tool-${blockId}`}>
       <div className="flex flex-wrap items-center gap-2 text-sm">
         <button className={btn} aria-expanded={open} onClick={() => setOpen(!open)}>{kind === "ページ全体" ? kind : `${kind} ${blockId}`}</button>
+        {badge && <span className="rounded bg-amber-100 px-1.5 py-0.5 text-xs text-amber-800 dark:bg-amber-950 dark:text-amber-300">{badge}</span>}
         {data?.not_table && <span className="text-xs text-amber-600 dark:text-amber-400">表ではない（{KIND_JA[data.classification?.kind ?? ""] ?? "図"}）</span>}
         <button className={btn} disabled={reread.isPending} onClick={() => { setOpen(true); reread.mutate("auto"); }}>{reread.isPending ? "読み直し中…" : "読み直す"}</button>
         <button className={btn} disabled={reread.isPending || !vlmOk} aria-label={`${kind}を VLM で読む`} title={vlmOk ? "VLM で何が写っているかを調べてから読む" : "この資料は VLM に渡せません（扱いの方針）"}
@@ -97,6 +98,13 @@ export function BlockTool({ docRef, blockId, kind, defaultOpen = false, vlmOk = 
         <div className="mt-2 space-y-2">
           {view.isLoading || !data ? <Skeleton className="h-24" /> : (
             <>
+              {data.giveup && (
+                <div className="space-y-1 rounded border border-amber-300 p-2 text-xs dark:border-amber-800" data-testid="giveup-image">
+                  <p className="text-amber-700 dark:text-amber-400">抽出を断念・画像で保存: {data.giveup.label}</p>
+                  {data.giveup.url && <img src={data.giveup.url} alt="抽出を断念した図表の画像" className="max-h-64 max-w-full rounded bg-white" />}
+                </div>
+              )}
+              {data.compare?.status === "disagree" && <p className="text-xs text-amber-700 dark:text-amber-400">機械と VLM の読みが食い違っています（一致率 {Math.round(data.compare.agreement * 100)}%）。履歴から両方を見比べて採れます。</p>}
               <div className="grid grid-cols-1 gap-2 md:grid-cols-2">
                 <Shape shape={data.shown} label="今の読み" />
                 {candidate ? <Shape shape={data.candidate} label={`読み直し（${candidate}）`} /> : <p className="text-xs text-zinc-500">「読み直す」で別の方法の結果をここに並べます。</p>}
@@ -133,14 +141,14 @@ export function BlockTools({ docRef, page, expert, vlmOk = false }: { docRef: st
   const tables = useQuery({ queryKey: ["knowledge-tables", docRef], queryFn: () => knowledgeApi.tables(docRef) });
   const graphs = useQuery({ queryKey: ["knowledge-graphs", docRef], queryFn: () => knowledgeApi.graphs(docRef) });
   const items = [
-    { id: `pg${page}`, kind: "ページ全体" as const },
-    ...(tables.data?.tables ?? []).filter((t) => t.page === page).map((t) => ({ id: t.id, kind: "表" as const })),
-    ...(graphs.data?.graphs ?? []).filter((g) => g.page === page).map((g) => ({ id: g.id, kind: "グラフ" as const })),
+    { id: `pg${page}`, kind: "ページ全体" as const, giveup: false, disagree: false },
+    ...(tables.data?.tables ?? []).filter((t) => t.page === page).map((t) => ({ id: t.id, kind: "表" as const, giveup: Boolean(t.giveup), disagree: t.compare?.status === "disagree" })),
+    ...(graphs.data?.graphs ?? []).filter((g) => g.page === page).map((g) => ({ id: g.id, kind: "グラフ" as const, giveup: Boolean(g.giveup), disagree: false })),
   ];
   return (
     <details className="mt-3" open={expert} data-testid="block-tools">
       <summary className="min-h-11 cursor-pointer py-2 text-xs text-zinc-500">図表の読み直し・👁️（このページ {items.length - 1}＋ページ全体）</summary>
-      <ul className="space-y-2">{items.map((i) => <BlockTool key={i.id} docRef={docRef} blockId={i.id} kind={i.kind} defaultOpen={false} vlmOk={vlmOk} />)}</ul>
+      <ul className="space-y-2">{items.map((i) => <BlockTool key={i.id} docRef={docRef} blockId={i.id} kind={i.kind} defaultOpen={false} vlmOk={vlmOk} badge={i.giveup ? "画像のみ" : i.disagree ? "食い違い" : ""} />)}</ul>
     </details>
   );
 }

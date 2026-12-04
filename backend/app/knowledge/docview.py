@@ -82,6 +82,11 @@ def graphs(ref: str) -> list[dict]:
     out = []
     for p in got[0]["pages"]:
         for b in p["blocks"]:
+            if b["t"] == "graph" and b.get("giveup") and not b.get("vlm_graph"):
+                gu = _giveup(b, got[1])
+                if gu:
+                    out.append({"id": b["id"], "page": p["n"], "bbox": b["bbox"], "title": (b["giveup"].get("caption") or ""), "giveup": gu,
+                                "curves": [], "warnings": ["giveup"]})
             if b["t"] == "graph" and b.get("vlm_graph"):
                 g = b["vlm_graph"]
                 out.append({"id": b["id"], "page": p["n"], "bbox": b["bbox"], "title": g.get("title"), "method": g.get("method"), "score": g.get("score"),
@@ -127,6 +132,14 @@ def page_html(ref: str, page: int, mode: str = "layout") -> str:
         layout, page, mode=mode, fig_url=lambda fid: f"/api/v1/knowledge/assets/{figs[fid]}" if fid in figs else None)
 
 
+def _giveup(b: dict, figs: dict[str, str]) -> dict | None:
+    g = b.get("giveup")
+    if not g or b.get("vlm") or b.get("vlm_graph"):
+        return None            # 読み直して抽出できた図表は断念の扱いを外す（画像は版 v0 に残る）
+    return {"reason": g.get("reason"), "label": g.get("label", ""), "context": g.get("context", ""),
+            "url": f"/api/v1/knowledge/assets/{figs[g['image']]}" if g.get("image") in figs else None}
+
+
 def tables(ref: str) -> list[dict]:
     got = load_layout(ref)
     if got is None:
@@ -143,6 +156,11 @@ def tables(ref: str) -> list[dict]:
                 if b.get("classification"):
                     item["classification"] = b["classification"]
                 item["not_table"] = bool(b.get("not_table"))
+                if b.get("compare"):
+                    item["compare"] = {k: b["compare"].get(k) for k in ("status", "agreement", "mismatch_count")}
+                gu = _giveup(b, got[1])
+                if gu:
+                    item["giveup"] = gu
                 out.append(item)
     return out
 

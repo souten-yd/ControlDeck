@@ -49,6 +49,13 @@ def _snapshot(block: dict) -> None:
     if "versions" in block:
         return
     cur = block.get(SLOT[_kind(block)]) if block["t"] != "page" else None
+    g = block.get("giveup")
+    if g and cur is None:
+        # 抽出を断念して画像で保存していた図表: 画像は版 v0 として残す（読み直しで抽出できたら表示と断片は抽出結果へ切り替わる）
+        block["versions"] = [{"id": "v0", "method": "image_only", "at": int(time.time()), "score": None, "result": None, "image": g.get("image"),
+                              "reason": f"抽出を断念・画像で保存（{g.get('label') or g.get('reason')}）"}]
+        block["current"] = "v0"
+        return
     block["versions"] = [{"id": "v0", "method": (cur or {}).get("method") or (cur or {}).get("source") or "ingest", "at": int(time.time()),
                           "score": (cur or {}).get("score"), "result": cur, "reason": "取り込みのときの読み"}]
     block["current"] = "v0" if cur else None
@@ -232,7 +239,8 @@ async def reextract(ref: str, block_id: str, method: str = "auto", job=None) -> 
     flagged = tuple(block.get("flagged_methods") or [])
     if kind == "graph":
         old = block.get("vlm_graph") or {}
-        item = {"page": page["n"], "label": old.get("label", ""), "caption": old.get("title", ""), "bbox": old.get("bbox")}
+        item = {"page": page["n"], "label": old.get("label") or block.get("item_label", ""), "caption": old.get("title", ""),
+                "bbox": old.get("bbox") or (block.get("bbox") if block.get("giveup") else None)}
         got = await reader_graph.read_page(pdf, item, text, vlm_ok=vlm_ok, job=job, only=name, flagged=flagged)
         if got is None:
             raise BlockError("その方法では取れませんでした")
@@ -268,7 +276,7 @@ def _page_text(pdf: Path, page: int) -> str:
 
 def preview(ref: str, block_id: str, version_id: str | None = None) -> dict:
     """今の読み（shown）と指定した版（candidate）を並べるための中身（表は rows・グラフは曲線ごとの点を間引いた表）。"""
-    layout, _ = _need(ref)
+    layout, figs = _need(ref)
     _, block = _find(layout, block_id)
     ver = next((v for v in block.get("versions", []) if v["id"] == version_id), None) if version_id else None
 
@@ -288,6 +296,8 @@ def preview(ref: str, block_id: str, version_id: str | None = None) -> dict:
     return {"block_id": block_id, "kind": _kind(block), "page": _find(layout, block_id)[0]["n"], "shown": shape(current),
             "classification": block.get("classification"), "not_table": bool(block.get("not_table")),
             "original_rows": block.get("rows") if block["t"] == "table" else None, "candidate": shape(ver["result"]) if ver else None,
+            "giveup": docview._giveup(block, figs),
+            "compare": {k: block["compare"].get(k) for k in ("status", "agreement", "mismatch_count")} if block.get("compare") else None,
             **summary(block)}
 
 
@@ -312,7 +322,7 @@ def collect_edits(ref: str) -> list[dict]:
     out = []
     for p in got[0]["pages"]:
         for b in p["blocks"]:
-            if b["t"] in ("table", "graph", "page") and (len(b.get("versions") or []) > 1 or b.get("flagged_methods")):
+            if b["t"] in ("table", "graph", "page") and (any(not v.get("auto") for v in (b.get("versions") or [])[1:]) or b.get("flagged_methods")):
                 out.append({"page": p["n"], "kind": _kind(b), "label": b.get("item_label") or "", "bbox": b.get("bbox"), "id": b["id"],
                             "versions": b.get("versions") or [], "current": b.get("current"), "flagged": list(b.get("flagged_methods") or [])})
     return out

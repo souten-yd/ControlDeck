@@ -1,23 +1,25 @@
 /** ナレッジの作り直し（AI の回答を推論として区別・埋め込みの作り直し・PDF の取り込み直し）。先に件数だけ見せてから実行する。 */
 import { useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { knowledgeApi } from "../../api/knowledge";
+import { knowledgeApi, type QualityTier } from "../../api/knowledge";
+import { QualityTierPicker } from "./QualityTierPicker";
 import { useToasts } from "../../stores";
 import { BottomSheet, Skeleton, primaryButtonClass } from "../../components/ui";
 
 export function RebuildSheet({ onClose }: { onClose: () => void }) {
   const show = useToasts((s) => s.show);
   const [figures, setFigures] = useState(true);
+  const [quality, setQuality] = useState<QualityTier["name"] | "">("");
   const { data, isError } = useQuery({ queryKey: ["knowledge-rebuild"], queryFn: knowledgeApi.rebuildPlan, staleTime: 0 });
   const run = useMutation({
-    mutationFn: () => knowledgeApi.rebuild(figures),
+    mutationFn: () => knowledgeApi.rebuild(figures, quality || undefined),
     onSuccess: () => { show("作り直しを始めました（Jobs で進み具合を見られます）"); onClose(); },
     onError: (e) => show(e instanceof Error ? e.message : String(e), "error"),
   });
   // 読み取りの段（表・グラフ）の版が古い文書を原本から読み直す（reader/refresh。table_refine の一般化・2026-12-03 につなぎ替え）
-  const refinePlan = useQuery({ queryKey: ["knowledge-reader-refresh"], queryFn: knowledgeApi.readerRefreshPlan, staleTime: 0 });
+  const refinePlan = useQuery({ queryKey: ["knowledge-reader-refresh", quality], queryFn: () => knowledgeApi.readerRefreshPlan(quality || undefined), staleTime: 0 });
   const refine = useMutation({
-    mutationFn: () => knowledgeApi.readerRefresh(false),
+    mutationFn: () => knowledgeApi.readerRefresh(false, quality || undefined),
     onSuccess: () => { show("表とグラフの読み直しを始めました（Jobs で進み具合を見られます）"); onClose(); },
     onError: (e) => show(e instanceof Error ? e.message : String(e), "error"),
   });
@@ -32,6 +34,7 @@ export function RebuildSheet({ onClose }: { onClose: () => void }) {
     <BottomSheet title="作り直し" onClose={onClose}>
       {isError ? <p className="text-sm text-zinc-500">作り直す対象を調べられませんでした。</p> : !data ? <Skeleton className="h-32" /> : (
         <div className="space-y-4">
+          <QualityTierPicker value={quality} onChange={setQuality} legend="読み取りの品質（読み直し・作り直しに使う）" />
           <ul className="divide-y divide-zinc-200 rounded-xl border border-zinc-200 dark:divide-zinc-800 dark:border-zinc-800">
             {rows.map(([label, n]) => (
               <li key={label} className="flex min-h-11 items-center gap-3 px-3 text-sm">
@@ -43,7 +46,7 @@ export function RebuildSheet({ onClose }: { onClose: () => void }) {
           {refinePlan.data && (
             <div className="space-y-2 rounded-xl border border-zinc-200 p-3 text-sm dark:border-zinc-800" data-testid="table-refine">
               <p>表とグラフを今の読み取りで読み直す（この PC のモデル）<span className="num ml-2 text-zinc-600 dark:text-zinc-300">{refinePlan.data.todo} 件</span></p>
-              <p className="text-xs text-zinc-500">済み {refinePlan.data.done} 件・原本が無いなどで読めない {refinePlan.data.blocked} 件。守る資料は画像モデルを使わない方法で読みます。時間がかかります。</p>
+              <p className="text-xs text-zinc-500">済み {refinePlan.data.done} 件・原本が無いなどで読めない {refinePlan.data.blocked} 件。選んだ品質より低い段で読んだ文書は、段を上げて読み直します。購入した規格は画像モデルを使わない方法で読みます。時間がかかります。</p>
               <button className={`${primaryButtonClass} w-full`} disabled={refine.isPending || refinePlan.data.todo === 0} onClick={() => refine.mutate()}>表とグラフを読み直す</button>
             </div>
           )}

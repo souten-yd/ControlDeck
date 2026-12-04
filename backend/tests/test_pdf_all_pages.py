@@ -170,7 +170,7 @@ def test_unreadable_table_is_read_by_vlm_and_the_original_is_kept(tmp_path, monk
     assert any(h["locator"].get("source") == "vlm" for h in hits)
 
 
-@pytest.mark.parametrize("ai_use", ["local_only", "prohibited"])
+@pytest.mark.parametrize("ai_use", ["prohibited"])
 def test_documents_that_are_not_ai_allowed_never_reach_the_vlm(tmp_path, monkeypatch, no_embed, ai_use):
     path = tmp_path / "t.pdf"
     path.write_bytes(_pdf([_fused_page()]))
@@ -187,7 +187,8 @@ def test_documents_that_are_not_ai_allowed_never_reach_the_vlm(tmp_path, monkeyp
 def test_vlm_permission_follows_the_intake_policy():
     store.create_collection("docs")
     assert pdf_tables.vlm_permitted(intake.admit("docs"))
-    assert not pdf_tables.vlm_permitted(intake.admit("docs", ai_use="local_only"))
+    # local_only（買った本・ライセンス不明の論文・機密の特許）は 2026-12-04 から手元の VLM にだけ渡す（行き先の保証は vlm_ask）。prohibited は渡さない
+    assert pdf_tables.vlm_permitted(intake.admit("docs", ai_use="local_only"))
     assert not pdf_tables.vlm_permitted(intake.admit("docs", ai_use="prohibited"))
     # 購入した規格・守る資料は、保存が許されても allowed でも渡さない（方針の protected）
     base = intake.admit("docs")
@@ -195,6 +196,8 @@ def test_vlm_permission_follows_the_intake_policy():
 
     assert not pdf_tables.vlm_permitted(replace(base, policy={**base.policy, "protected": True}))
     assert not pdf_tables.vlm_permitted(replace(base, store_fulltext=False))
+    local = intake.admit("docs", ai_use="local_only")
+    assert not pdf_tables.vlm_permitted(replace(local, store_fulltext=False))        # 本文を保存できない文書は local_only でも渡さない
     assert not pdf_tables.vlm_permitted(replace(base, shard="standards", policy={**base.policy, "protected": True}))
 
 
@@ -310,7 +313,8 @@ def test_only_public_us_gov_standards_are_the_exception_for_registered_documents
     assert pdf_tables.vlm_permitted_doc(_gov_standard_doc())
     # 購入した規格（ISO・ASTM など）・local_only・方針なし・守る方針は渡さない
     assert not pdf_tables.vlm_permitted_doc(_gov_standard_doc(meta={"license_input": {"instrument": "purchased"}, "license": {"instrument": "purchased", "ai_use": "prohibited", "storage": "shared_server", "publisher": "iso"}}))
-    assert not pdf_tables.vlm_permitted_doc(_gov_standard_doc(ai_use="local_only"))
+    assert not pdf_tables.vlm_permitted_doc(_gov_standard_doc(ai_use="prohibited"))
+    assert pdf_tables.vlm_permitted_doc(_gov_standard_doc(ai_use="local_only"))      # 手元の VLM だけ（2026-12-04）
     assert not pdf_tables.vlm_permitted_doc(_gov_standard_doc(meta={"policy": {"v": 1, "protected": True, "store_fulltext": True}}))
     no_policy = _gov_standard_doc()
     no_policy["meta"] = {k: v for k, v in no_policy["meta"].items() if k != "policy"}
@@ -344,9 +348,9 @@ def test_refine_job_is_idempotent_and_never_sends_blocked_documents(tmp_path, mo
     local = tmp_path / "local.pdf"
     local.write_bytes(_pdf([_fused_page(), _plain(2)]))
     asyncio.run(ingest.ingest_pdf("docs", ok, title="Ok", describe_figures=False))
-    asyncio.run(ingest.ingest_pdf("docs", local, title="Local", describe_figures=False, ai_use="local_only"))
+    asyncio.run(ingest.ingest_pdf("docs", local, title="Local", describe_figures=False, ai_use="prohibited"))
     first = len(asked)
-    assert first == 1                                                           # 取り込みで 1 回（local_only は渡さない）
+    assert first == 1                                                           # 取り込みで 1 回（prohibited は渡さない）
     plan = table_refine.plan()
     assert plan["done"] == 1 and plan["blocked"] == 1 and plan["todo"] == 0     # 今の規則で読み済みは飛ばす
     out = asyncio.run(table_refine.run_job(_Job()))
