@@ -1,7 +1,7 @@
 /** 軽い部品から組み直した「軽量な原本」を、元の PDF のページと並べて見比べる（PC 幅は左右、狭い画面は上下）。
  *  zoomable: 拡大（100〜250%。左右を同じ倍率にし、それぞれの枠の中で送る）と、元のページの全画面表示を付ける。
  *  showInfo: 取り出しの方法（文字の取り出しか OCR か・部品の名前）の行。資料の管理ではエキスパートのときだけ出す。 */
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { knowledgeApi } from "../../api/knowledge";
 import { Skeleton, secondaryButtonClass } from "../../components/ui";
@@ -9,6 +9,20 @@ import { BlockTools } from "./BlockTools";
 import { useAuth, useToasts } from "../../stores";
 
 const ZOOMS = [1, 1.5, 2, 2.5];
+
+/** 位置どおりの行（data-lw = 元の bbox の幅の %）を、ブラウザのフォントの実際の幅に関わらず元の幅に収める（はみ出すときだけ横を scaleX で縮める。広げない）。 */
+export function fitRebuildLines(root: HTMLElement) {
+  root.querySelectorAll<HTMLElement>(".dx-pg .b[data-lw]").forEach((el) => {
+    const pg = el.closest<HTMLElement>(".dx-pg");
+    const lw = Number(el.dataset.lw);
+    if (!pg || !(lw > 0)) return;
+    el.style.transform = "";
+    const natural = el.offsetWidth;                       // transform の影響を受けない自然な幅
+    if (natural <= 0) return;
+    const s = Math.min(1, Math.max(0.3, (pg.clientWidth * lw / 100) / natural));   // 元の幅からはみ出すときだけ縮める（広げない。重ならないことを優先）
+    el.style.transform = `scaleX(${s.toFixed(4)})`;
+  });
+}
 
 export function RebuildView({ docRef, hasOriginal, showInfo = true, zoomable = false, className = "", initialPage = 1, range }: {
   docRef: string; hasOriginal: boolean; showInfo?: boolean; zoomable?: boolean; className?: string;
@@ -36,6 +50,17 @@ export function RebuildView({ docRef, hasOriginal, showInfo = true, zoomable = f
     if (next > Math.min(summary.pages.length, range ? range[1] : Infinity)) return;
     void qc.prefetchQuery({ queryKey: ["knowledge-rebuilt", docRef, next, mode], queryFn: () => knowledgeApi.rebuiltPage(docRef, next, mode), staleTime: 60_000 });
   }, [qc, docRef, page, mode, summary, range]);
+  const htmlRef = useRef<HTMLDivElement>(null);
+  // 描いたあと・拡大や画面幅の変化・フォントの読み込み後に、行の幅を測り直す
+  useLayoutEffect(() => {
+    const root = htmlRef.current;
+    if (!root || mode !== "layout") return;
+    fitRebuildLines(root);
+    const ro = new ResizeObserver(() => fitRebuildLines(root));
+    ro.observe(root);
+    void document.fonts?.ready.then(() => fitRebuildLines(root));
+    return () => ro.disconnect();
+  }, [rebuilt.data, zoom, mode]);
   const build = useMutation({
     mutationFn: () => knowledgeApi.buildLayout(docRef),
     onSuccess: () => { show("文章・表・図を取り出しました"); qc.invalidateQueries({ queryKey: ["knowledge-layout", docRef] }); },
@@ -105,7 +130,7 @@ export function RebuildView({ docRef, hasOriginal, showInfo = true, zoomable = f
             <div className={zoomable ? "max-h-[85vh] overflow-auto" : "overflow-x-auto"} data-testid="rebuilt-html">
               <style>{rebuilt.data.css}</style>
               {/* サーバーが文字をすべてエスケープして作った HTML（画像は同じサーバーの /assets だけ） */}
-              <div style={zoomable && zoom !== 1 ? { width: `${zoom * 100}%` } : undefined} dangerouslySetInnerHTML={{ __html: rebuilt.data.html }} />
+              <div ref={htmlRef} style={zoomable && zoom !== 1 ? { width: `${zoom * 100}%` } : undefined} dangerouslySetInnerHTML={{ __html: rebuilt.data.html }} />
             </div>
           )}
         </div>

@@ -58,7 +58,7 @@ export function RunpodSettingsCard({ bare = false }: { bare?: boolean }) {
   const body = (
     <>
       <SettingRows>
-        <SettingRow label="API キー" htmlFor="runpod-key" hint={data.key_set ? "設定済み（値は表示しません）。変えるときだけ入力します" : "RunPod の Settings → API Keys で作ります（Restricted なら Pods・Serverless Endpoints・Templates・Network Volumes・Billing を Read/Write）。入れるのはこの 1 回だけです。この PC に暗号化して保存します"}>
+        <SettingRow label="API キー" htmlFor="runpod-key" hint={data.key_set ? "設定済み（値は表示しません）。変えるときだけ入力します" : "RunPod の Settings → API Keys で作ります（Restricted なら Pods・Serverless Endpoints・Templates・Network Volumes・Billing に加えて Catalog（Read）も要ります。足りないと GPU の一覧が 403 になります）。入れるのはこの 1 回だけです。この PC に暗号化して保存します"}>
           <input id="runpod-key" type="password" autoComplete="off" className={settingsInputClass} value={key} onChange={(e) => setKey(e.target.value)} placeholder={data.key_set ? "設定済み" : "rpa_…"} />
         </SettingRow>
         <SettingRow label="1 日の上限（ドル）" htmlFor="runpod-limit" hint="未設定の間は RunPod を使えません（起動も推論も）。上限に達すると新しい要求を断り、ControlDeck が起動した Pod を止めます">
