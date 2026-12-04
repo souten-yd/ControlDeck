@@ -292,13 +292,16 @@ def start_vlm_counter() -> dict:
     return counter
 
 
-async def vlm_ask(prompt: str, png: bytes, job=None, *, max_tokens: int = 2048) -> tuple[str | None, str]:
+async def vlm_ask(prompt: str, png: bytes, job=None, *, max_tokens: int = 2048, role: str = "general", role_prompt: str | None = None) -> tuple[str | None, str]:
     """ローカル専用の VLM（ゲートウェイの vision.analyze）に画像 1 枚と指示を渡す。(答え, モデル名)。使えなければ (None, "")。
     呼ぶ側が AI 利用の方針（allowed か local_only か）を確かめてから呼ぶこと。ここでは文書の方針を知らない。
     **行き先の保証はここ 1 か所**（文書の画像を VLM に渡す道は全部ここを通る）: ① 宛先は require_local_target（ゲートウェイ管理・loopback・
     Host 登録のローカルのモデル）を通らなければ断る＝外部のモデル・クラウド・ノードのモデルは選べない ② 要求に local_only=True を付け、
     実行の直前に _complete_with_host_admission がもう一度 require_local_target を確かめ、ゲートウェイには機密の印を付けて
-    手元のノード以外（RunPod の trust=external など）へ振り分けさせない。local_only の文書（買った本・ライセンス不明の論文・機密の特許）の画像は、この保証の上で渡す。"""
+    手元のノード以外（RunPod の trust=external など）へ振り分けさせない。local_only の文書（買った本・ライセンス不明の論文・機密の特許）の画像は、この保証の上で渡す。
+    role="table"（2026-12-04）: 表の読み取り専用の VLM（vision.table。MinerU2.5 など Sly-Radiance に登録した文書専用モデル）を先に試し、
+    登録が無い・手元の検査を通らない・答えが返らない・落ちているときは今の vision.analyze（prompt）へ戻る。表専用モデルには role_prompt を渡す
+    （無ければ prompt）。どちらの宛先も同じ ① ② を通る（別の道ではない）。"""
     from app.addon_runtime.ai import _complete_with_host_admission
     from app.models_mgmt.ai_gateway import AITargetUnavailable, require_local_target, resolve_ai_target
     from app.models_mgmt.runtime_provider import RuntimeChatRequest
@@ -306,26 +309,41 @@ async def vlm_ask(prompt: str, png: bytes, job=None, *, max_tokens: int = 2048) 
 
     if len(png) > MAX_IMAGE_BYTES:
         return None, ""
-    try:
-        target = await resolve_ai_target("vision.analyze")
-        await asyncio.to_thread(require_local_target, target)
-    except (AITargetUnavailable, OSError):
-        return None, ""
-    counter = _VLM_COUNTER.get()
-    if counter is not None:
-        counter["n"] += 1
+    capabilities = ["vision.analyze"]
+    if role == "table":
+        from app.knowledge.reader import tiers
+
+        if tiers.table_vlm_enabled():
+            capabilities.insert(0, "vision.table")
     url = "data:image/png;base64," + base64.b64encode(png).decode("ascii")
-    request = RuntimeChatRequest(
-        base_url=target.base_url, model=target.model, temperature=0.1, max_tokens=max_tokens, thinking=False,
-        disable_thinking=True, timeout_seconds=300, local_only=True,
-        messages=[{"role": "user", "content": [{"type": "text", "text": prompt},
-                                                {"type": "image_url", "image_url": {"url": url}}]}])
-    try:
-        answer, _ = await _complete_with_host_admission(target, request, _JobRequest(job))
-    except Exception as exc:  # noqa: BLE001 - VLM は補助。失敗しても取り込みは続ける
-        logger.warning("VLM の呼び出しに失敗しました: %s", exc)
-        return None, ""
-    return (answer or "").strip() or None, str(target.model)
+    for capability in capabilities:
+        try:
+            target = await resolve_ai_target(capability)
+            await asyncio.to_thread(require_local_target, target)
+        except (AITargetUnavailable, OSError):
+            continue
+        counter = _VLM_COUNTER.get()
+        if counter is not None:
+            counter["n"] += 1
+        special = capability == "vision.table"
+        text = (role_prompt or prompt) if special else prompt
+        request = RuntimeChatRequest(
+            base_url=target.base_url, model=target.model, temperature=0.0 if special else 0.1, max_tokens=max_tokens, thinking=False,
+            disable_thinking=True, timeout_seconds=300, local_only=True,
+            # 表専用モデルの OTSL（<fcel>…<nl>）は特殊トークンなので、出力から落とさせない
+            extra_body={"skip_special_tokens": False} if special else None,
+            messages=[{"role": "user", "content": [{"type": "text", "text": text},
+                                                    {"type": "image_url", "image_url": {"url": url}}]}])
+        try:
+            answer, _ = await _complete_with_host_admission(target, request, _JobRequest(job))
+        except Exception as exc:  # noqa: BLE001 - VLM は補助。失敗しても取り込みは続ける（表専用なら今の vision へ戻る）
+            logger.warning("VLM の呼び出しに失敗しました（%s）: %s", capability, exc)
+            continue
+        if (answer or "").strip():
+            return answer.strip(), str(target.model)
+        if capability == "vision.analyze":
+            return None, ""
+    return None, ""
 
 
 async def describe_page(png: bytes, job=None) -> str | None:

@@ -12,6 +12,7 @@ import { IconFolder } from "../../../components/icons";
 import { useToasts } from "../../../stores";
 import { JobProgress } from "../JobProgress";
 import { UploadQueue } from "../UploadQueue";
+import { ExclusiveOption } from "../ExclusiveOption";
 
 const input = "w-full rounded-xl border border-zinc-300 bg-white px-3 py-2 text-sm dark:border-zinc-700 dark:bg-zinc-900";
 
@@ -23,9 +24,10 @@ export function AddBookSheet({ onClose }: { onClose: () => void }) {
   const [title, setTitle] = useState("");
   const [picking, setPicking] = useState(false);
   const [jobId, setJobId] = useState<string | null>(null);
+  const [exclusive, setExclusive] = useState(false);       // エキスパート: GPU を専有して速く（既定は使わない）
   const refresh = () => { for (const key of ["knowledge-library", "knowledge-search-overview", "knowledge"]) qc.invalidateQueries({ queryKey: [key] }); };
   const add = useMutation({
-    mutationFn: () => knowledgeApi.addBook({ path: path.trim() }, title.trim()),
+    mutationFn: () => knowledgeApi.addBook({ path: path.trim() }, title.trim(), undefined, exclusive),
     onSuccess: ({ job_id }) => setJobId(job_id),
     onError: (e) => show(e instanceof Error ? e.message : String(e), "error"),
   });
@@ -34,10 +36,11 @@ export function AddBookSheet({ onClose }: { onClose: () => void }) {
     <BottomSheet title="本を入れる" onClose={onClose}>
       <div className="space-y-3">
         <p className="text-xs leading-relaxed text-zinc-500">DRM の無い PDF・EPUB を、目次の章ごとに読み取って保存します。機密として扱い、手元の LLM だけで使います（クラウドへは渡しません）。</p>
+        <ExclusiveOption value={exclusive} onChange={setExclusive} />
         <UploadQueue
           accept=".pdf,.epub"
           hint="PDF・EPUB（DRM なし。複数まとめて選べます）"
-          start={(up) => knowledgeApi.addBook({ upload_id: up.upload_id }, "")}
+          start={(up) => knowledgeApi.addBook({ upload_id: up.upload_id }, "", undefined, exclusive)}
           onFinished={({ ok, failed }) => {
             if (ok > 0) { refresh(); show(failed ? `${ok} 冊を取り込みました（${failed} 件は失敗）` : `${ok} 冊を取り込みました`); }
           }}

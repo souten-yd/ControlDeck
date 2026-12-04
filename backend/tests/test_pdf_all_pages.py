@@ -147,7 +147,7 @@ def test_unreadable_table_is_read_by_vlm_and_the_original_is_kept(tmp_path, monk
     path.write_bytes(_pdf([_fused_page()]))
     asked = []
 
-    async def vlm(prompt, png, job=None, *, max_tokens=2048):
+    async def vlm(prompt, png, job=None, *, max_tokens=2048, **kw):
         asked.append(png[:4])
         rows = [["Parameter", "Limit"], ["V 28.0", "1"], ["V 27.0", "2"], ["Ripple", "2.0 V"], ["Spike", "77.7 V"]]
         return json.dumps({"title": "Table 5", "header_rows": 1, "rows": rows}), "vlm-test"
@@ -275,7 +275,7 @@ def test_a_scan_only_page_is_sent_whole_and_nothing_is_added_when_it_has_no_tabl
     path.write_bytes(_pdf([_plain(1), _plain(2)]))
     sizes = []
 
-    async def vlm(prompt, png, job=None, *, max_tokens=2048):
+    async def vlm(prompt, png, job=None, *, max_tokens=2048, **kw):
         sizes.append(len(png))
         if len(sizes) == 1:
             return json.dumps({"title": "Table 1", "rows": [["Item", "Value"], ["Speed", "12 kn"]]}), "vlm-test"
@@ -335,7 +335,7 @@ def test_refine_job_is_idempotent_and_never_sends_blocked_documents(tmp_path, mo
 
     asked = []
 
-    async def vlm(prompt, png, job=None, *, max_tokens=2048):
+    async def vlm(prompt, png, job=None, *, max_tokens=2048, **kw):
         if prompt == pdf_tables.TABLE_PROMPT:          # 表の読み直しだけを数える（読み直しの Job は図の説明も付ける・2026-12-02）
             asked.append(1)
         rows = [["Parameter", "Limit"], ["V 28.0", "1"], ["Ripple", "2.0 V"]]

@@ -20,6 +20,7 @@ import { UploadQueue } from "../features/knowledge/UploadQueue";
 import { useExpert } from "../components/ExpertSwitch";
 import { QualityTierPicker, useQualityTiers } from "../features/knowledge/QualityTierPicker";
 import type { QualityTier } from "../api/knowledge";
+import { ExclusiveOption } from "../features/knowledge/ExclusiveOption";
 import { Library } from "../features/knowledge/library/Library";
 import { LibraryDocument } from "../features/knowledge/library/LibraryDocument";
 import { ExpertSwitch } from "../components/ExpertSwitch";
@@ -377,10 +378,11 @@ function AddDocForm({ name, onDone }: { name: string; onDone: () => void }) {
   const [jobId, setJobId] = useState<string | null>(null);
   const [quality, setQuality] = useState<QualityTier["name"] | "">("");
   const expert = useExpert();
+  const [exclusive, setExclusive] = useState(false);       // エキスパート: GPU を専有して速く（既定は使わない）
   const add = useMutation({
     // PDF は文章・OCR・図表まで取り出す専用の取り込みへ（ページ・図・原本を残す）
     mutationFn: () => src === "file" && /\.(pdf|epub)$/i.test(path)
-      ? knowledgeApi.addPdf(name, { path }, source, quality || undefined)
+      ? knowledgeApi.addPdf(name, { path }, source, quality || undefined, exclusive)
       : api<{ job_id: string }>(`/knowledge/collections/${name}/ingest-jobs`, { method: "POST", json: { source, text: src === "text" ? text : "", url: src === "url" ? url : "", path: src === "file" ? path : "" } }),
     onSuccess: ({ job_id }) => setJobId(job_id),
     onError: (e) => show(e instanceof Error ? e.message : "取り込み開始に失敗しました", "error"),
@@ -393,12 +395,13 @@ function AddDocForm({ name, onDone }: { name: string; onDone: () => void }) {
       {src === "file" && (
         <>
           <QualityTierPicker value={quality} onChange={setQuality} />
+          <ExclusiveOption value={exclusive} onChange={setExclusive} />
           <UploadQueue
             accept=".pdf,.epub,.md,.markdown,.txt"
             hint="PDF・EPUB・テキスト（.md・.txt）。複数まとめて選べます"
             start={(up) => up.kind === "text"
               ? knowledgeApi.addText(name, { upload_id: up.upload_id, source: source.trim() || up.name })
-              : knowledgeApi.addPdf(name, { upload_id: up.upload_id }, source, quality || undefined)}
+              : knowledgeApi.addPdf(name, { upload_id: up.upload_id }, source, quality || undefined, exclusive)}
             onFinished={({ ok, failed }) => { if (ok > 0) { show(failed ? `${ok} 件を取り込みました（${failed} 件は失敗）` : `${ok} 件を取り込みました`); onDone(); } }}
           />
           {expert && (

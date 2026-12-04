@@ -1776,9 +1776,9 @@ class SlyRadianceModelBody(BaseModel):
     port: int = Field(default=8100, ge=8081, le=65535)
     context: int = Field(default=131072, ge=4096, le=262_144)
     kv_cache: Literal["fp8", "kv4"] = "fp8"
-    max_num_seqs: int = Field(default=4, ge=1, le=8)
+    max_num_seqs: int = Field(default=4, ge=1, le=16)           # 会話用は 8 まで・文書専用 VLM は 16 まで（sly_radiance が役割ごとに確かめる）
     speculative_tokens: int = Field(default=7, ge=0, le=15)
-    gpu_memory_utilization: float = Field(default=0.98, ge=0.50, le=0.98)
+    gpu_memory_utilization: float = Field(default=0.98, ge=0.25, le=0.98)       # 会話用は 0.50 以上・文書専用 VLM は 0.25〜0.90
     prefill_chunk: Literal[2048, 4096, 8192] = 2048
     prefix_cache: bool = True
     reasoning_effort: Literal["", "none", "low", "medium", "high"] = ""
@@ -1787,6 +1787,7 @@ class SlyRadianceModelBody(BaseModel):
     on_demand_start: bool = True
     idle_exclude: bool = False
     auto_start: bool = False
+    doc_vlm: Literal["", "table"] = ""            # 文書専用 VLM の役割（表の読み取り＝MinerU2.5 など）。空は会話用
 
     @field_validator("prefix_cache")
     @classmethod

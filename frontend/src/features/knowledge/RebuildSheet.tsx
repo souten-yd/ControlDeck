@@ -3,6 +3,7 @@ import { useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { knowledgeApi, type QualityTier } from "../../api/knowledge";
 import { QualityTierPicker } from "./QualityTierPicker";
+import { ExclusiveOption } from "./ExclusiveOption";
 import { useToasts } from "../../stores";
 import { BottomSheet, Skeleton, primaryButtonClass } from "../../components/ui";
 
@@ -10,16 +11,17 @@ export function RebuildSheet({ onClose }: { onClose: () => void }) {
   const show = useToasts((s) => s.show);
   const [figures, setFigures] = useState(true);
   const [quality, setQuality] = useState<QualityTier["name"] | "">("");
+  const [exclusive, setExclusive] = useState(false);       // エキスパート: GPU を専有して速く（既定は使わない）
   const { data, isError } = useQuery({ queryKey: ["knowledge-rebuild"], queryFn: knowledgeApi.rebuildPlan, staleTime: 0 });
   const run = useMutation({
-    mutationFn: () => knowledgeApi.rebuild(figures, quality || undefined),
+    mutationFn: () => knowledgeApi.rebuild(figures, quality || undefined, exclusive),
     onSuccess: () => { show("作り直しを始めました（Jobs で進み具合を見られます）"); onClose(); },
     onError: (e) => show(e instanceof Error ? e.message : String(e), "error"),
   });
   // 読み取りの段（表・グラフ）の版が古い文書を原本から読み直す（reader/refresh。table_refine の一般化・2026-12-03 につなぎ替え）
   const refinePlan = useQuery({ queryKey: ["knowledge-reader-refresh", quality], queryFn: () => knowledgeApi.readerRefreshPlan(quality || undefined), staleTime: 0 });
   const refine = useMutation({
-    mutationFn: () => knowledgeApi.readerRefresh(false, quality || undefined),
+    mutationFn: () => knowledgeApi.readerRefresh(false, quality || undefined, exclusive),
     onSuccess: () => { show("表とグラフの読み直しを始めました（Jobs で進み具合を見られます）"); onClose(); },
     onError: (e) => show(e instanceof Error ? e.message : String(e), "error"),
   });
@@ -35,6 +37,7 @@ export function RebuildSheet({ onClose }: { onClose: () => void }) {
       {isError ? <p className="text-sm text-zinc-500">作り直す対象を調べられませんでした。</p> : !data ? <Skeleton className="h-32" /> : (
         <div className="space-y-4">
           <QualityTierPicker value={quality} onChange={setQuality} legend="読み取りの品質（読み直し・作り直しに使う）" />
+          <ExclusiveOption value={exclusive} onChange={setExclusive} />
           <ul className="divide-y divide-zinc-200 rounded-xl border border-zinc-200 dark:divide-zinc-800 dark:border-zinc-800">
             {rows.map(([label, n]) => (
               <li key={label} className="flex min-h-11 items-center gap-3 px-3 text-sm">

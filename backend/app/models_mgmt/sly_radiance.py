@@ -66,6 +66,22 @@ DEFAULT_ENV = {
     "RADIANCE_KV_GROUP_SIZE": "8", "RADIANCE_EMBED_INT8": "1", "RADIANCE_EMBED_BITS": "4",
     "RADIANCE_MXFP4_WIDE_MAX_M": "192", "RADIANCE_ADAPTIVE_WIDTH": "perseq",
 }
+# 文書専用 VLM（表の読み取り。MinerU2.5・PaddleOCR-VL）の登録（2026-12-04 実測 ~/ControlDeck-評価/2026-12-04-文書専用VLMの実測.md）。
+# 同じ像（vLLM）で動くが、会話用の Radiance の引数・環境（R4D・MXFP4・dflash）は使わない。要る回避は 2 つ:
+#  - SDPA の flash / mem-efficient が gfx1201 で `device kernel image is invalid` になるため、sitecustomize で math へ落とす（PYTHONPATH で読ませる）
+#  - Qwen2-VL 系は起動時の動画入力のプロファイルが SDPA に当たって落ちるため、--limit-mm-per-prompt に video:0
+DOC_VLM_ROLES = ("table",)
+DOC_VLM_MAX_SEQS = 16
+DOC_VLM_UTIL_RANGE = (0.25, 0.90)       # 実測: MinerU は 0.3 だと KV が取れず落ちる（math SDPA の中間が大きい）ので 0.5 を勧める。Paddle は 0.3 で足りる
+DOC_VLM_CONTEXT_RANGE = (4096, 32768)
+_SITECUSTOMIZE = (
+    "try:\n"
+    "    import torch.backends.cuda as bc\n"
+    "    bc.enable_flash_sdp(False); bc.enable_mem_efficient_sdp(False)   # gfx1201: device kernel image is invalid の回避\n"
+    "except Exception:\n"
+    "    pass\n")
+# 占有の一括モードだけが、起動のたびに登録の値へ重ねる値（reader/exclusive.py。終わると外す）
+_OVERRIDES: dict[str, dict] = {}
 _SAMPLING = '{"temperature": 1.0, "top_p": 0.95, "top_k": 20, "min_p": 0.0, "presence_penalty": 0.0}'
 
 
@@ -308,7 +324,7 @@ def _running(alias: str) -> bool:
 def _present(alias: str, cfg: dict) -> dict:
     loaded = _running(alias)
     return {
-        "alias": alias, **cfg, "runtime": RUNTIME, "role": "llm",
+        "alias": alias, **cfg, "runtime": RUNTIME, "role": "llm", "doc_vlm": str(cfg.get("doc_vlm") or ""),
         "base_url": f"http://127.0.0.1:{cfg['port']}/v1",
         "loaded": loaded, "runtime_status": "RUNNING" if loaded else "STOPPED",
         "ctx_size": int(cfg.get("context") or 0), "n_parallel": int(cfg.get("max_num_seqs") or 1),
@@ -343,13 +359,17 @@ def save_instance(alias: str, *, model_path: str, port: int, drafter_path: str =
                   gpu_memory_utilization: float = 0.98, prefill_chunk: int = 2048,
                   prefix_cache: bool = True, reasoning_effort: str = "", quantization: str = "",
                   engine_settings: dict | None = None, on_demand_start: bool = True,
-                  idle_exclude: bool = False, auto_start: bool = False, replace: bool = False) -> dict:
+                  idle_exclude: bool = False, auto_start: bool = False, replace: bool = False, doc_vlm: str = "") -> dict:
     if not installed():
         raise SlyRadianceError("先にSly-Radianceを導入してください（設定 → オプション機能）")
     if not _ALIAS.fullmatch(alias) or alias in {"auto", RUNTIME}:
         raise SlyRadianceError("別名は小文字英数字・ドット・ハイフン（先頭英字、最大48文字）にしてください")
     if not (_MIN_PORT <= int(port) <= _MAX_PORT) or not (_CONTEXT_MIN <= int(context) <= _CONTEXT_MAX):
         raise SlyRadianceError("ポートまたはコンテキストがサポート範囲外です")
+    if doc_vlm:
+        return _save_doc_vlm(alias, doc_vlm, model_path=model_path, port=port, context=context, max_num_seqs=max_num_seqs,
+                             gpu_memory_utilization=gpu_memory_utilization, engine_settings=engine_settings,
+                             on_demand_start=on_demand_start, idle_exclude=idle_exclude, auto_start=auto_start, replace=replace)
     if kv_cache not in KV_TYPES or not 1 <= int(max_num_seqs) <= MAX_SEQS:
         raise SlyRadianceError(f"KV形式または同時に答える数（1〜{MAX_SEQS}）が不正です")
     if not 0 <= int(speculative_tokens) <= 15:
@@ -377,6 +397,38 @@ def save_instance(alias: str, *, model_path: str, port: int, drafter_path: str =
         cr.register(RUNTIME, alias, wanted, replace=replace, read=_read, write=_write, running=_running,
                     error=SlyRadianceError, label="Sly-Radiance", lifecycle_keys=LIFECYCLE_KEYS)
     return get_instance(alias)
+
+
+def _save_doc_vlm(alias: str, doc_vlm: str, *, model_path: str, port: int, context: int, max_num_seqs: int,
+                  gpu_memory_utilization: float, engine_settings: dict | None, on_demand_start: bool, idle_exclude: bool,
+                  auto_start: bool, replace: bool) -> dict:
+    """文書専用 VLM（表の読み取り）の登録。会話用の項目（KV・先読み・prefill・思考・量子化）は持たない。"""
+    if doc_vlm not in DOC_VLM_ROLES:
+        raise SlyRadianceError(f"文書専用 VLM の役割は {', '.join(DOC_VLM_ROLES)} です")
+    if not 1 <= int(max_num_seqs) <= DOC_VLM_MAX_SEQS:
+        raise SlyRadianceError(f"文書専用 VLM の同時に答える数は 1〜{DOC_VLM_MAX_SEQS} です")
+    if not DOC_VLM_UTIL_RANGE[0] <= float(gpu_memory_utilization) <= DOC_VLM_UTIL_RANGE[1]:
+        raise SlyRadianceError(f"文書専用 VLM の GPU のメモリの使用率は {DOC_VLM_UTIL_RANGE[0]}〜{DOC_VLM_UTIL_RANGE[1]} にしてください")
+    if not DOC_VLM_CONTEXT_RANGE[0] <= int(context) <= DOC_VLM_CONTEXT_RANGE[1]:
+        raise SlyRadianceError(f"文書専用 VLM のコンテキストは {DOC_VLM_CONTEXT_RANGE[0]}〜{DOC_VLM_CONTEXT_RANGE[1]} にしてください")
+    wanted = {"model_path": str(_resolve_folder(model_path, "モデル")), "drafter_path": "", "port": int(port), "context": int(context),
+              "kv_cache": "fp8", "max_num_seqs": int(max_num_seqs), "speculative_tokens": 0,
+              "gpu_memory_utilization": round(float(gpu_memory_utilization), 2), "prefill_chunk": 2048, "prefix_cache": True,
+              "reasoning_effort": "", "quantization": "", "engine_settings": _validate_engine_settings(engine_settings),
+              "on_demand_start": bool(on_demand_start), "idle_exclude": bool(idle_exclude), "auto_start": bool(auto_start),
+              "doc_vlm": doc_vlm}
+    with _registry_lock:
+        cr.register(RUNTIME, alias, wanted, replace=replace, read=_read, write=_write, running=_running,
+                    error=SlyRadianceError, label="Sly-Radiance", lifecycle_keys=LIFECYCLE_KEYS)
+    return get_instance(alias)
+
+
+def set_overrides(alias: str, values: dict | None) -> None:
+    """占有の一括モードの間だけ、次の起動に重ねる値（gpu_memory_utilization・max_num_seqs）。None で外す。"""
+    if values:
+        _OVERRIDES[alias] = dict(values)
+    else:
+        _OVERRIDES.pop(alias, None)
 
 
 def delete_instance(alias: str) -> dict:
@@ -408,7 +460,43 @@ def _capture_sizes(seqs: int, speculative: int) -> list[int]:
     return list(range(8, top + 1, 8))
 
 
+def doc_vlm_environment(cfg: dict) -> dict[str, str]:
+    """文書専用 VLM の環境。DEFAULT_ENV（R4D・MXFP4）は付けない。PYTHONPATH で SDPA の回避（sitecustomize）を読ませる。"""
+    env = {"HIP_VISIBLE_DEVICES": "0", "HF_HUB_OFFLINE": "1", "PYTHONPATH": "/sitecustom"}
+    env.update(cfg.get("engine_settings") or {})
+    return env
+
+
+def doc_vlm_serve_args(alias: str, cfg: dict) -> list[str]:
+    """文書専用 VLM の `vllm serve` の引数（`--entrypoint /opt/vllm/bin/vllm` で動かすので先頭は serve）。
+    最大 16 系列・--enforce-eager（実測の構成。CUDA graph は未確認）・image:1 video:0・trust-remote-code。"""
+    model = Path(cfg["model_path"])
+    cfg = {**cfg, **_OVERRIDES.get(alias, {})}
+    util = doc_vlm_utilization(float(cfg["gpu_memory_utilization"]))
+    return ["serve", f"/models/{model.name}", "--served-model-name", alias, "--host", "127.0.0.1", "--port", str(int(cfg["port"])),
+            "--max-model-len", str(int(cfg["context"])), "--gpu-memory-utilization", f"{util:g}",
+            "--trust-remote-code", "--max-num-seqs", str(int(cfg["max_num_seqs"])), "--enforce-eager",
+            "--limit-mm-per-prompt", '{"image":1,"video":0}']
+
+
+def doc_vlm_utilization(requested: float) -> float:
+    """要求の使用率を、共通の VRAM の余白（runtime_policy.vram_margin_mib）が空くように切る（下限は文書専用の下限）。"""
+    from app.models_mgmt import strata_catalog
+    from app.models_mgmt.runtime_policy import vram_margin_mib
+
+    _ram, vram = strata_catalog.machine_gib()
+    total_mib = (vram or 32.0) * 1024
+    allowed = (total_mib - vram_margin_mib()) / total_mib
+    return max(DOC_VLM_UTIL_RANGE[0], min(float(requested), int(allowed * 100) / 100))
+
+
+def _sitecustom_dir() -> Path:
+    return _cache_dir() / "sitecustom"
+
+
 def environment(cfg: dict) -> dict[str, str]:
+    if cfg.get("doc_vlm"):
+        return doc_vlm_environment(cfg)
     env = {**DEFAULT_ENV, **QUANT_SWITCHES[str(cfg.get("quantization") or "")][1]}
     if cfg.get("kv_cache") == "kv4":
         env["KVCACHE_DTYPE"] = "kv4"   # TetraAttention, 4-bit KV (README: opt-in)
@@ -418,6 +506,8 @@ def environment(cfg: dict) -> dict[str, str]:
 
 def serve_args(alias: str, cfg: dict) -> list[str]:
     """The `vllm serve` arguments for one registration (an argument list; exposed for tests)."""
+    if cfg.get("doc_vlm"):
+        return doc_vlm_serve_args(alias, cfg)
     model = Path(cfg["model_path"])
     seqs, spec = int(cfg["max_num_seqs"]), int(cfg["speculative_tokens"])
     drafter = Path(cfg["drafter_path"]) if cfg.get("drafter_path") and spec > 0 else None
@@ -459,6 +549,11 @@ def launch_args(alias: str, cfg: dict) -> list[str]:
     """
     model = Path(cfg["model_path"])
     cache = _cache_dir()
+    if cfg.get("doc_vlm"):
+        mounts = [f"{model}:/models/{model.name}:ro", f"{_sitecustom_dir()}:/sitecustom:ro",
+                  f"{cache / 'vllm'}:/root/.cache/vllm", f"{cache / 'triton'}:/root/.triton"]
+        return cr.gpu_run_args(entrypoint().as_posix(), _container(alias), mounts, _image_ref(), serve_args(alias, cfg),
+                               env=environment(cfg), ipc_host=True, image_entrypoint="/opt/vllm/bin/vllm")
     mounts = [f"{model}:/models/{model.name}:ro",
               f"{cache / 'vllm'}:/root/.cache/vllm", f"{cache / 'triton'}:/root/.triton",
               f"{cache / 'aiter'}:/root/.aiter"]
@@ -483,6 +578,9 @@ def _start(alias: str) -> tuple[bool, str]:
             _resolve_folder(cfg["drafter_path"], "先読みモデル")
         for name in ("vllm", "triton", "aiter"):
             (_cache_dir() / name).mkdir(parents=True, exist_ok=True, mode=0o700)
+        if cfg.get("doc_vlm"):
+            _sitecustom_dir().mkdir(parents=True, exist_ok=True, mode=0o755)
+            (_sitecustom_dir() / "sitecustomize.py").write_text(_SITECUSTOMIZE, encoding="utf-8")
     except (SlyRadianceError, OSError) as exc:
         return False, str(exc)
     ok, message = cr.start_unit(_unit(alias), _log_path(alias), launch_args(alias, cfg), "Sly-Radiance")

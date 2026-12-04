@@ -16,6 +16,7 @@
 """
 from __future__ import annotations
 
+import asyncio
 import io
 import json
 import logging
@@ -33,12 +34,17 @@ MAX_SIDE_PX = 2400
 _NUMTOK = re.compile(r"^[-+±]?\d[\d.,]*%?$")
 # 表の見出し: 行頭の「Table N」「表 N」の直後に題名が続くもの（本文中の「Table 5 shows…」の言及は除く）
 _CAPTION = re.compile(r"^[ \t]*(?:Table|TABLE|表)[ \t]*[0-9０-９A-Z][\w.\-]*[ \t]*(?:[.:：–—-][ \t]*|[ \t]+)(?=[A-Z0-9（(\u3040-\u9fff])[^\n]{2,160}$", re.M)
-RULES_VERSION = 3          # 規則を変えたら上げる（既存の文書の読み直し Job が、古い版で読んだ文書を対象にする）
+RULES_VERSION = 4          # 規則を変えたら上げる（既存の文書の読み直し Job が、古い版で読んだ文書を対象にする）
 DEFAULT_BUDGET = 400       # 文書あたりの VLM への問い合わせ（表＋グラフの合算）の既定。実測の対象数は評価書。グラフは 1 ページ 1 問い
 _SUPER = str.maketrans("⁻⁺⁰¹²³⁴⁵⁶⁷⁸⁹₀₁₂₃₄₅₆₇₈₉", "-+01234567890123456789")
 _SUPER_CHARS = set("⁻⁺⁰¹²³⁴⁵⁶⁷⁸⁹")
 _FUSED_NUMS = re.compile(r"\d[\d.,]*(?:\s+[-+]?\d[\d.,]*){3,}")
 UNCONFIRMED = "（未確認）"
+# 表専用 VLM（MinerU2.5。2026-12-04 実測: 文字 0.947・構造 10/10・罫線なし表 0.954）へ渡す指示。答えは OTSL（<fcel>…<nl>）で返る
+TABLE_OTSL_PROMPT = "\nTable Recognition:"
+_OTSL_TAGS = re.compile(r"(<fcel>|<ecel>|<lcel>|<ucel>|<xcel>|<ched>|<rhed>|<srow>)")
+_OTSL_ANY = re.compile(r"<(?:fcel|ecel|lcel|ucel|xcel|ched|rhed|srow|nl)>")
+_OTSL_NOISE = re.compile(r"<\|im_end\|>|<\|endoftext\|>|</s>|<\|end_of_sentence\|>|<\|LOC_\d+\|>|</?otsl>|<\|im_start\|>")
 
 TABLE_PROMPT = (
     "これは技術文書（規格・技術資料）の画像です。画像にある表を、行・列・見出しのとおりに JSON だけで返してください。"
@@ -84,6 +90,29 @@ def quality_issues(rows: list[list[str]], cell_lines: int = 0) -> list[str]:
                 issues.append("numeric_split")
                 break
     return issues
+
+
+def structure_issues(rows: list[list[str]], page_text: str = "", cell_lines: int = 0, bad: list | None = None) -> list[str]:
+    """標準の段の構造の確かめ（2026-12-04 実測: 機械の抽出は文字は正確だが行列が崩れる＝高信頼 10 表で 3/10）。
+    quality_issues（1 セルに行が詰まる・列数のばらつき・空の偏り・数値列の崩れ）に、結合・分割の疑いを足す。崩れた印のある表だけ VLM へ回り、
+    印の無い表は機械のまま（文字が正確なので）。
+    split_columns: 列が多いのに行の大半が 1/3 以下しか埋まらない（1 つの列が細かく割れた疑い。810H p81: 4 列が 12 列）。
+    text_mismatch: セルの 25% 以上がページの文字に出ない（文字が結合・分割で崩れた疑い。page_text が無ければ見ない）。"""
+    out = quality_issues(rows, cell_lines)
+    if not rows:
+        return out
+    width = max(len(r) for r in rows)
+    if len(rows) >= 3 and width >= 8:
+        thin = sum(1 for r in rows if sum(1 for c in r if c.strip()) <= width / 3)
+        if thin / len(rows) >= 0.6 and "split_columns" not in out:
+            out.append("split_columns")
+    if page_text:
+        filled = sum(1 for r in rows for c in r if c.strip())
+        if bad is None:
+            bad = verify_cells(rows, page_text)
+        if filled >= 6 and len(bad) / filled >= 0.25:
+            out.append("text_mismatch")
+    return out
 
 
 def figure_like(rows: list[list[str]]) -> bool:
@@ -287,25 +316,93 @@ def parse_tables(answer: str) -> list[dict]:
     return out
 
 
+def parse_otsl(answer: str) -> list[dict]:
+    """表専用 VLM の答え（OTSL: <fcel>文字<ecel><lcel>…<nl>）から表を取り出す。結合セルの継ぎ足し（lcel・ucel・xcel）は空にする。
+    OTSL でなければ []（呼ぶ側が JSON の読みへ回す）。"""
+    text = _OTSL_NOISE.sub("", answer or "")
+    if not _OTSL_ANY.search(text):
+        return []
+    rows: list[list[str]] = []
+    for line in text.split("<nl>"):
+        parts = _OTSL_TAGS.split(line)
+        cells, i = [], 1
+        while i < len(parts):
+            tag = parts[i]
+            body = re.sub(r"\s+", " ", parts[i + 1]).strip() if i + 1 < len(parts) else ""
+            cells.append(body if tag in ("<fcel>", "<ched>", "<rhed>", "<srow>") else "")
+            i += 2
+        if cells:
+            rows.append(cells)
+    rows = [r for r in rows if any(c.strip() for c in r)]
+    if len(rows) >= 2 and max(len(r) for r in rows) >= 2:
+        return [{"title": "", "header_rows": 1, "rows": rows}]
+    return []
+
+
+# ---------------------------------------------------------------- 描画（CPU のプロセスに分ける）
+
+_RENDER_POOL = None
+
+
+def _render_pool(workers: int):
+    global _RENDER_POOL
+    if _RENDER_POOL is None:
+        import multiprocessing
+        from concurrent.futures import ProcessPoolExecutor
+
+        _RENDER_POOL = ProcessPoolExecutor(max_workers=workers, mp_context=multiprocessing.get_context("spawn"))
+    return _RENDER_POOL
+
+
+def shutdown_render_pool() -> None:
+    global _RENDER_POOL
+    if _RENDER_POOL is not None:
+        _RENDER_POOL.shutdown(wait=False, cancel_futures=True)
+        _RENDER_POOL = None
+
+
+async def render_region_async(pdf_path: Path, page: int, bbox: list[float] | None) -> bytes:
+    """render_region を CPU のプロセス（既定 2。reader/tiers.render_workers）で走らせる。0・プールが使えないときはスレッド。
+    実測: 描画＋機械の抽出は 2 プロセスで VLM より 2 桁速い。"""
+    import asyncio
+
+    from app.knowledge.reader import tiers
+
+    workers = tiers.render_workers()
+    if workers > 0:
+        try:
+            return await asyncio.get_running_loop().run_in_executor(_render_pool(workers), render_region, pdf_path, page, bbox)
+        except Exception as exc:  # noqa: BLE001 - プロセスが使えない・落ちたらスレッドで続ける
+            logger.warning("描画のプロセスが使えないためスレッドで続けます: %s", exc)
+            shutdown_render_pool()
+    return await asyncio.to_thread(render_region, pdf_path, page, bbox)
+
+
 async def read_table(pdf_path: Path, page: int, bbox: list[float] | None, page_text: str, job=None,
                      orig_rows: list[list[str]] | None = None, note: dict | None = None) -> list[dict] | None:
     """範囲を画像にして VLM で読み、検証した表（複数のことがある）を返す。VLM が答えたが表が無ければ []、VLM が使えなければ None。"""
     import asyncio
 
-    png = await asyncio.to_thread(render_region, pdf_path, page, bbox)
-    answer, model = await pdf_ingest.vlm_ask(TABLE_PROMPT, png, job, max_tokens=4096)
+    png = await render_region_async(pdf_path, page, bbox)
+    # 表の読み取り専用の VLM（登録があれば）→ 無い・落ちているときは今の vision。道は vlm_ask の 1 本（role="table"）
+    answer, model = await pdf_ingest.vlm_ask(TABLE_PROMPT, png, job, max_tokens=4096, role="table", role_prompt=TABLE_OTSL_PROMPT)
     if not answer:
         return None
     from app.knowledge.reader import classify
 
-    cls = classify.parse_classification(answer)
+    parsed = parse_otsl(answer)
+    if parsed:
+        cls = None                                 # OTSL の専用モデルは分類を返さない（表として読む）
+    else:
+        cls = classify.parse_classification(answer)
+        parsed = parse_tables(answer)
     if note is not None and cls:
         note["classification"] = cls              # 読んだ VLM が付けた分類（block.classification へ）
     if cls and cls["kind"] in classify.NOT_TABLE:
         return []                                  # 表ではない（流れ図・グラフ・写真・文章）。表として扱わない
     out = []
     words = None
-    for t in parse_tables(answer):
+    for t in parsed:
         bad = verify_cells(t["rows"], page_text)
         cells = sum(1 for r in t["rows"] for c in r if c.strip())
         warnings = table_warnings(orig_rows, t["rows"])
@@ -331,7 +428,7 @@ def _targets(entry: dict, text: str, all_tables: bool = False) -> tuple[list[tup
     for b in entry["blocks"]:
         if b["t"] != "table" or b.get("vlm_only") or b.get("not_table"):
             continue                      # 表でないと分類されたもの（グラフの罫線・流れ図の箱）は表として読み直さない
-        issues = quality_issues(b["rows"], b.get("cell_lines", 0))
+        issues = structure_issues(b["rows"], text, b.get("cell_lines", 0))
         if not issues and not all_tables:
             continue                      # 高品質以上（all_tables）は崩れていない表も機械と VLM で突き合わせる
         if figure_like(b["rows"]):
@@ -347,7 +444,7 @@ def _targets(entry: dict, text: str, all_tables: bool = False) -> tuple[list[tup
     return out, skipped
 
 
-async def refine_pages(pdf_path: Path, pages: list[dict], texts: dict[int, str], *, budget: int, job=None, vlm_ok: bool = True, tier=None) -> dict:
+async def refine_pages(pdf_path: Path, pages: list[dict], texts: dict[int, str], *, budget: int, job=None, vlm_ok: bool = True, tier=None, concurrency: int = 1) -> dict:
     """塊のレイアウトのページ（docextract.extract の pages）を見て、読めない表を読み直し、block["vlm"] に足す。
     読み方は reader.tables の方法（layout・text_grid・vlm）から、点数（正解が無くても測れる基準）で選ぶ。VLM は他の方法が基準に届かないときだけ
     （vlm_ok が False＝画像を渡せない文書は文字の座標の方法だけ）。budget: 残りの VLM への問い合わせの数。
@@ -363,32 +460,81 @@ async def refine_pages(pdf_path: Path, pages: list[dict], texts: dict[int, str],
     compare = bool(tier is not None and tier.compare)
     no_vlm_why = "tier_fast" if (tier is not None and tier.vlm_scope == "none") else "vlm_not_permitted"
     stat["rescued"] = reader_tables.rescue_inner_tables(pdf_path, pages, texts)       # グラフの罫線と見たものの中の数値の表を取り戻す
+    stat["errors"] = 0
+    stat["concurrency"] = max(1, int(concurrency or 1))
+    sem = asyncio.Semaphore(stat["concurrency"])
+
+    # 読みは「表・図 1 件ごと」に同時 N 本で先に走らせ（並列）、結果の取り込み（版・統計・block の更新）は _apply_reads が元の順に 1 件ずつ行う
+    # （順序と結果の対応を崩さない）。1 件の失敗・中断はその件だけ記録し、全体は止めない。
+    def start_read(entry, n, text, block, bbox):
+        async def read_vlm():
+            note: dict = {}
+            got_ = await read_table(pdf_path, n, bbox, text, job, orig_rows=block["rows"] if block is not None else None, note=note)
+            if got_ is None:
+                stat["unavailable"] = True
+                if block is not None:
+                    block["_why"] = "vlm_unavailable"
+            else:
+                stat["asked"] += 1
+                if note.get("classification") and block is not None:
+                    classify.mark(block, note["classification"])        # VLM の分類（表でなければ not_table）
+                    stat["misread"] = stat.get("misread", 0) + int(block.get("not_table", False))
+            return got_
+
+        async def run():
+            async with sem:
+                vlm_left = vlm_ok and stat["asked"] < budget            # 予算は開始の時点で見る（同時数の分だけ超えうる）
+                if block is None:
+                    return (await read_vlm() if vlm_left else None), vlm_left
+                sel_ = await reader_tables.select(pdf_path, n, bbox, block, entry, text, vlm_ok=vlm_left, job=job, read_vlm=read_vlm,
+                                                  flagged=tuple(block.get("flagged_methods") or ()), compare=compare)
+                return sel_, vlm_left
+
+        return asyncio.create_task(run())
+
+    plan = []
     for entry in pages:
         n = entry["n"]
         text = texts.get(n, "")
         targets, skipped = _targets(entry, text, all_tables=compare)
         stat["figure"] += skipped["figure"]
-        for block, bbox in targets:
-            vlm_left = vlm_ok and stat["asked"] < budget
+        plan.append((entry, n, text, targets, [start_read(entry, n, text, block, bbox) for block, bbox in targets]))
+    try:
+        await _apply_reads(plan, stat, compare, vlm_ok, no_vlm_why)
+    finally:
+        for *_rest, tasks in plan:
+            for t in tasks:
+                if not t.done():
+                    t.cancel()
+    return stat
 
-            async def read_vlm(block=block, bbox=bbox, n=n, text=text):
-                note: dict = {}
-                got_ = await read_table(pdf_path, n, bbox, text, job, orig_rows=block["rows"] if block is not None else None, note=note)
-                if got_ is None:
-                    stat["unavailable"] = True
+
+async def _apply_reads(plan, stat: dict, compare: bool, vlm_ok: bool, no_vlm_why: str) -> None:
+    """読み終えた結果を、ページ・表の元の順に block へ取り込む（refine_pages の後半）。"""
+    import asyncio
+
+    for entry, n, text, targets, tasks in plan:
+        for (block, bbox), task in zip(targets, tasks):
+            try:
+                outcome, vlm_left = await task
+            except asyncio.CancelledError:
+                current = asyncio.current_task()
+                if task.cancelled() and not (current is not None and current.cancelling()):      # この 1 件だけ中断された。全体の中断（cancelling）は上へ通す
+                    stat["errors"] += 1
                     if block is not None:
-                        block["_why"] = "vlm_unavailable"
-                else:
-                    stat["asked"] += 1
-                    if note.get("classification") and block is not None:
-                        classify.mark(block, note["classification"])        # VLM の分類（表でなければ not_table）
-                        stat["misread"] = stat.get("misread", 0) + int(block.get("not_table", False))
-                return got_
-
-            sel = None
+                        block["_why"] = "cancelled"
+                    continue
+                raise
+            except Exception as exc:  # noqa: BLE001 - 1 件の失敗で取り込み全体を止めない（その件だけ断念の理由に残す）
+                logger.warning("表の読み取りに失敗しました（p.%s）: %s", n, exc)
+                stat["errors"] += 1
+                if block is not None:
+                    block["_why"] = "read_error"
+                continue
+            sel = outcome if block is not None else None
             if block is not None:
-                sel = await reader_tables.select(pdf_path, n, bbox, block, entry, text, vlm_ok=vlm_left, job=job, read_vlm=read_vlm,
-                                                 flagged=tuple(block.get("flagged_methods") or ()), compare=compare)
+                if sel is None:
+                    continue
                 block["methods"] = {"chosen": sel["chosen"], "methods": {k: {kk: vv for kk, vv in v.items() if kk != "checks"} for k, v in sel["methods"].items()},
                                     "reason": sel["reason"], "score": round(sel["score"], 3), "confirmed": sel["confirmed"]}
                 vlm_got = (sel.get("results") or {}).get("vlm") if compare else None
@@ -449,7 +595,7 @@ async def refine_pages(pdf_path: Path, pages: list[dict], texts: dict[int, str],
                 if not vlm_left:
                     stat["skipped"] += 1
                     continue
-                got = await read_vlm()
+                got = outcome
             if got is None:
                 continue
             if not got:
@@ -485,4 +631,3 @@ async def refine_pages(pdf_path: Path, pages: list[dict], texts: dict[int, str],
                 continue                      # 読めた（VLM・格子・元の抽出が基準に届いた）か、表ではなかった
             block["giveup"] = {"reason": why or (no_vlm_why if not vlm_ok else "low_score")}
             stat["giveup"] += 1
-    return stat

@@ -7,6 +7,7 @@ models_mgmt/local_llm.py が吸収する。
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import logging
 import os
 import threading
@@ -25,6 +26,10 @@ from app.resources.schema import ResourceRequest
 from app.resources.telemetry import ResourceTelemetry
 
 logger = logging.getLogger("control_deck.resources")
+
+# GPU を専有する一括の取り込み（begin_exclusive）の持ち主の印。この印を持つ流れ（非同期の文脈）だけは、専有の間も LLM を呼べる
+# （表専用 VLM を自分で載せて使うため）。他の要求は専有が終わるまで待たされ、勝手に載せ直さない。
+EXCLUSIVE_CALLER: contextvars.ContextVar[str] = contextvars.ContextVar("gpu_exclusive_caller", default="")
 
 # 大きなランタイムの GPU の目安（実際は ~28GiB を抱える）は Adapter の登録表が持つ（llm_adapters.LARGE_RUNTIME_BYTES）。
 
@@ -83,6 +88,13 @@ class LocalLlmCapacityProvider(ResourceProvider):
         # swap: 退くための drain 中に来た要求を、取り消しの合図にせず待たせる。
         self._hold_new = False
         self._held_waiters = 0
+        # GPU の専有（一括の取り込み。reader/exclusive.py）。空でなければ専有中。最長時間を過ぎると見回りが必ず戻す。
+        self._exclusive_token = ""
+        self._exclusive_owner = ""
+        self._exclusive_since = 0.0
+        self._exclusive_max = 0.0
+        self._exclusive_release = None
+        self._exclusive_ending = False
 
     def resource_request(self, alias: str, job_id: str) -> ResourceRequest:
         instance = local_llm.get_instance(alias)
@@ -218,11 +230,66 @@ class LocalLlmCapacityProvider(ResourceProvider):
 
     # ── Add-on への GPU の貸し出し ─────────────────────────────────────
 
+    def exclusive_active(self) -> bool:
+        return bool(self._exclusive_token) and self._clock() - self._exclusive_since < self._exclusive_max
+
     def lending(self) -> bool:
-        """いま Add-on へ GPU を貸しているか。上限を過ぎた貸出は貸していないものとする。"""
+        """いま Add-on へ GPU を貸している（または一括の取り込みが専有している）か。上限を過ぎた貸出は貸していないものとする。
+        専有の持ち主の流れ（EXCLUSIVE_CALLER）には、専有は「貸し」に見えない。"""
+        if self.exclusive_active():
+            return EXCLUSIVE_CALLER.get() != self._exclusive_token      # 持ち主には、降ろした LLM の「貸し」も待たない理由にならない
         if not self._lent_since:
             return False
         return self._clock() - self._lent_since < get_policy().addon_gpu.max_lend_sec
+
+    async def begin_exclusive(self, owner: str, max_seconds: float, on_release=None, *, wait_seconds: float = 60.0) -> tuple[bool, str, str]:
+        """GPU を専有する（一括の取り込みが表専用 VLM を同時数を上げて載せるため）。(成功, 理由, 印)。
+        常駐の LLM を drain して降ろし（release_on_request＝実行中の要求は切らない）、専有の間は他の LLM 要求を待たせて勝手に載せ直させない。
+        on_release は終わるとき（正常・最長時間・中断のどれでも 1 回）先に呼ばれる非同期の関数（載せた表専用 VLM を止める）。
+        降ろせない（接続中・drain の時間切れ・降ろさない設定）ときは専有せず理由を返す（呼ぶ側は通常の方式で続ける）。"""
+        if self._exclusive_token:
+            return False, "exclusive_busy", ""
+        if not await self.wait_returned(timeout=wait_seconds):
+            return False, "addon_lending", ""
+        released, reason, _freed = await self.release_on_request(hold_new=True, lend_to=owner)
+        if not released:
+            return False, reason or "not_released", ""
+        token = uuid.uuid4().hex
+        async with self._condition:
+            self._exclusive_token, self._exclusive_owner = token, owner
+            self._exclusive_since, self._exclusive_max = self._clock(), max(60.0, float(max_seconds))
+            self._exclusive_release, self._exclusive_ending = on_release, False
+            self._condition.notify_all()
+        self._telemetry.record("exclusive.begin", reason=owner)
+        logger.info("GPU を専有しました（%s・最長 %.0f 秒）", owner, self._exclusive_max)
+        return True, "released", token
+
+    async def end_exclusive(self, token: str, *, restore: bool = True) -> bool:
+        """専有を終える（何度呼んでもよい）。先に on_release（表専用 VLM を止める）→ 専有の印を外す → 降ろした LLM を載せ直す。"""
+        if not token or token != self._exclusive_token or self._exclusive_ending:
+            return False
+        self._exclusive_ending = True
+        release = self._exclusive_release
+        try:
+            if release is not None:
+                try:
+                    await release()
+                except Exception:  # noqa: BLE001 - 戻すことは止めない
+                    logger.exception("専有の後始末に失敗しました")
+        finally:
+            async with self._condition:
+                self._exclusive_token = self._exclusive_owner = ""
+                self._exclusive_since = self._exclusive_max = 0.0
+                self._exclusive_release, self._exclusive_ending = None, False
+                self._condition.notify_all()
+            local_llm.invalidate_instances()
+        self._telemetry.record("exclusive.end", reason=f"restore={restore}")
+        await self.return_gpu(restore=restore)
+        return True
+
+    def exclusive_state(self) -> dict:
+        return {"active": self.exclusive_active(), "owner": self._exclusive_owner, "since": self._exclusive_since,
+                "max_seconds": self._exclusive_max}
 
     def lending_state(self) -> dict:
         return {
@@ -319,6 +386,12 @@ class LocalLlmCapacityProvider(ResourceProvider):
 
     async def lending_tick(self) -> None:
         """貸出中の 1 回分の見回り。Add-on が GPU を使い終えたら返す。"""
+        if self._exclusive_token:
+            # 専有中は Add-on の見回り（静かになったら返す）をしない。最長時間を過ぎたら必ず戻す
+            if self._clock() - self._exclusive_since >= self._exclusive_max:
+                logger.warning("GPU の専有が最長時間（%.0f 秒）を超えたので LLM へ戻します（%s）", self._exclusive_max, self._exclusive_owner)
+                await self.end_exclusive(self._exclusive_token, restore=True)
+            return
         if not self._lent_since:
             return
         from app.resources.broker import broker

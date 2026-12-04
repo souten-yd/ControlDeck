@@ -28,7 +28,7 @@ def score_table(rows: list[list[str]], page_text: str, *, cap_issues: bool = Tru
     modal = Counter(counts).most_common(1)[0][0]
     consistency = sum(1 for n in counts if abs(n - modal) <= 1) / len(counts)
     fill = len(filled) / max(len(cells), 1)
-    issues = pdf_tables.quality_issues(rows, cell_lines)      # 元の抽出は 1 セルに詰まった行数（cell_lines）も見る
+    issues = pdf_tables.structure_issues(rows, page_text, cell_lines, bad)      # 構造の崩れの印（標準の段が VLM へ回す表の選別）。 元の抽出は 1 セルに詰まった行数（cell_lines）も見る
     score = 0.35 * match + 0.3 * consistency + 0.2 * min(1.0, fill / 0.6) + 0.15 * (1 - min(1.0, 0.5 * len(issues)))
     if issues and cap_issues:
         score = min(score, 0.6)          # 崩れの規則に当たる表は基準（ACCEPT）に届かせない

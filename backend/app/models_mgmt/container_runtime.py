@@ -178,7 +178,7 @@ def unit_running(unit: str) -> bool:
 
 
 def gpu_run_args(binary: str, name: str, mounts: list[str], image: str, tail: list[str], *,
-                 env: dict[str, str] | None = None, ipc_host: bool = False) -> list[str]:
+                 env: dict[str, str] | None = None, ipc_host: bool = False, image_entrypoint: str = "") -> list[str]:
     """`podman run` with the GPU handed over, on the host network (the caller binds 127.0.0.1).
 
     ipc_host: vLLM's workers share memory through /dev/shm, which its README asks to be the host's.
@@ -193,6 +193,8 @@ def gpu_run_args(binary: str, name: str, mounts: list[str], image: str, tail: li
         argv += ["-v", source]
     for key, value in (env or {}).items():
         argv += ["-e", f"{key}={value}"]
+    if image_entrypoint:
+        argv += ["--entrypoint", image_entrypoint]      # 像の既定の入口ではなく vllm 本体を直に動かす（文書専用 VLM）
     return [*argv, image, *tail]
 
 

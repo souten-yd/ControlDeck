@@ -20,7 +20,7 @@ from app.database import get_db
 from app.knowledge import docextract, docview, documents, intake, library, standards, store, trash
 from app.knowledge import standards_license as sl
 from app.models import User
-from app.security.deps import require_permission
+from app.security.deps import require_permission, user_permissions
 
 router = APIRouter(prefix="/knowledge", tags=["knowledge"])
 VIEW = Depends(require_permission("workflows.run"))
@@ -604,6 +604,7 @@ class PdfJobBody(BaseModel):
     title: str = Field(default="", max_length=300)
     describe_figures: bool = True
     quality: str | None = Field(default=None, max_length=20)      # 取り込み品質の段（fast・standard・high・max）。省略は設定の既定
+    exclusive: bool = False       # エキスパート: GPU を専有して速く（常駐 LLM を降ろし表専用 VLM を同時数を上げて載せる。settings.manage が要る・既定は使わない）
 
 
 def _quality(value: str | None) -> str | None:
@@ -612,6 +613,12 @@ def _quality(value: str | None) -> str | None:
     if value is not None and value not in tiers.TIERS:
         raise HTTPException(status_code=422, detail=f"不明な品質の段: {value}")
     return value
+
+
+def _exclusive_allowed(exclusive: bool, user: User) -> None:
+    """GPU の専有は常駐の LLM を降ろすので、設定の管理権限（settings.manage）のある人だけ。"""
+    if exclusive and "settings.manage" not in user_permissions(user):
+        raise HTTPException(status_code=403, detail="権限がありません: settings.manage（GPU の専有は常駐のモデルを降ろします）")
 
 
 class QualityDefaultBody(BaseModel):
@@ -623,7 +630,26 @@ def ingest_quality(user: User = VIEW):
     """取り込み品質の段の一覧と既定（画面の選択肢の説明・時間の目安つき）。"""
     from app.knowledge.reader import tiers
 
-    return {"default": tiers.default_name(), "tiers": tiers.describe()}
+    return {"default": tiers.default_name(), "tiers": tiers.describe(), "settings": tiers.settings_view()}
+
+
+class IngestTuningBody(BaseModel):
+    vlm_concurrency: int | None = Field(default=None, ge=1, le=16)           # 1 冊の中で VLM へ同時に投げる本数（既定 4）
+    exclusive_concurrency: int | None = Field(default=None, ge=1, le=16)     # GPU を専有する一括モードの同時数（既定 8）
+    render_workers: int | None = Field(default=None, ge=0, le=8)             # ページの描画の CPU プロセス数（既定 2・0 でスレッド）
+    table_vlm: bool | None = None                                            # 表専用の VLM を使うか（登録が無ければ今の vision）
+    exclusive_max_seconds: int | None = Field(default=None, ge=60, le=86400)  # GPU 専有の最長時間（既定 4 時間）
+
+
+@router.put("/ingest/tuning")
+def ingest_tuning_set(body: IngestTuningBody, request: Request, user: User = Depends(require_permission("settings.manage")), db=Depends(get_db)):
+    """表の読みの並列数・表専用 VLM の入切・GPU 専有の最長時間（reader/tiers.py の設定）。"""
+    from app.knowledge.reader import tiers
+
+    out = tiers.update_settings(body.model_dump(exclude_none=True))
+    audit.record(db, "knowledge.ingest_tuning", user=user, resource_type="knowledge", resource_id="ingest", request=request,
+                 metadata=body.model_dump(exclude_none=True))
+    return out
 
 
 @router.put("/ingest/quality")
@@ -665,15 +691,17 @@ async def _start_pdf_job(name: str, body: PdfJobBody, request: Request, user: Us
     if path.suffix.lower() not in (".pdf", ".epub"):
         raise HTTPException(status_code=422, detail="PDF（本の資料集は EPUB も）を選んでください")
     quality = _quality(body.quality)
+    _exclusive_allowed(body.exclusive, user)
     if not await asyncio.to_thread(rag.collection_exists, name):
         raise HTTPException(status_code=404, detail="コレクションが見つかりません")
 
     async def run(job: jobs.Job) -> dict:
-        from app.knowledge.reader import register
+        from app.knowledge.reader import exclusive, register
 
         # 資料集の種類（論文・本）で入口の方針と読み取りの profile が決まる（reader/register.py）。それ以外は従来の PDF の取り込み
         try:
-            return await register.ingest_file(name, Path(path), title=body.title, describe_figures=body.describe_figures, job=job, quality=quality)
+            async with exclusive.hold(body.exclusive):
+                return await register.ingest_file(name, Path(path), title=body.title, describe_figures=body.describe_figures, job=job, quality=quality)
         finally:
             if body.upload_id:
                 await asyncio.to_thread(upload.discard, body.upload_id)   # 原本は取り込みが blob へ残す。一時の写しは消す
@@ -1007,6 +1035,7 @@ class ReaderRefreshBody(BaseModel):
     stages: list[str] | None = None            # 既定は表とグラフ（core.STAGE_VERSIONS の段）
     include_local: bool = True                 # VLM へ渡せない文書も、VLM を使わない方法で読み直す
     quality: str | None = None                 # 取り込み品質の段。指定すると、文書の段がそれより低い文書を段を上げて読み直す
+    exclusive: bool = False                    # エキスパート: GPU を専有して速く（既定は使わない）
 
 
 @router.get("/reader/refresh")
@@ -1031,8 +1060,13 @@ async def reader_refresh_apply(body: ReaderRefreshBody, request: Request,
         raise HTTPException(status_code=422, detail=f"不明な段: {bad}")
     for ref in body.refs or []:
         await asyncio.to_thread(_wrap, documents.get_document, ref)
-    job = jobs.create("knowledge.reader_refresh", "文書の読み直し",
-                      lambda j: refresh.run_job(j, body.refs, body.force, body.stages, body.include_local, quality), owner_user_id=user.id)
+    async def run(j):
+        from app.knowledge.reader import exclusive
+
+        async with exclusive.hold(body.exclusive):
+            return await refresh.run_job(j, body.refs, body.force, body.stages, body.include_local, quality)
+
+    job = jobs.create("knowledge.reader_refresh", "文書の読み直し", run, owner_user_id=user.id)
     audit.record(db, "knowledge.reader_refresh", user=user, resource_type="knowledge", resource_id="reader", request=request,
                  metadata={"job_id": job.id, "refs": len(body.refs or []), "force": body.force, "stages": body.stages or list(refresh.DEFAULT_STAGES)})
     return {"job_id": job.id}
@@ -1135,6 +1169,7 @@ def rebuild_plan(user: User = Depends(require_permission("settings.manage"))):
 class RebuildBody(BaseModel):
     describe_figures: bool = True
     quality: str | None = None
+    exclusive: bool = False                    # エキスパート: GPU を専有して速く（既定は使わない）
 
 
 @router.post("/rebuild", status_code=201)
@@ -1144,8 +1179,13 @@ async def rebuild_apply(body: RebuildBody, request: Request, user: User = Depend
     from app.knowledge import rebuild
 
     quality = _quality(body.quality)
-    job = jobs.create("knowledge.rebuild", "ナレッジの作り直し",
-                      lambda j: rebuild.apply_job(j, describe_figures=body.describe_figures, quality=quality), owner_user_id=user.id)
+    async def run(j):
+        from app.knowledge.reader import exclusive
+
+        async with exclusive.hold(body.exclusive):
+            return await rebuild.apply_job(j, describe_figures=body.describe_figures, quality=quality)
+
+    job = jobs.create("knowledge.rebuild", "ナレッジの作り直し", run, owner_user_id=user.id)
     audit.record(db, "knowledge.rebuild", user=user, resource_type="knowledge", resource_id="all", request=request,
                  metadata={"job_id": job.id, "describe_figures": body.describe_figures, "quality": quality or "default"})
     return {"job_id": job.id}
