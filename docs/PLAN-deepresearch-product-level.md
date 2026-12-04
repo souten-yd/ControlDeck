@@ -52,3 +52,8 @@
 - 段 1（資料の渡し方）: 実装（`research_context.py`・設定 `dr_context`・環境変数 `CD_DR_CONTEXT=0/1`）。物差しでの前後の測定は未了。
 - 段 2（検索）: 実装（`research_source_quality.py`・`research_links.py`・`external_search.unpaywall_pdf`・設定 `dr_search`・`CD_DR_SEARCH`）。外への通信（Unpaywall・HEAD）は route_map の ext-research-search に記載。
 - 段 3（書き方）: 実装（`research_writing.py`・設定 `dr_writing`・`CD_DR_WRITING`）。表のセルは主張の照合（fact_sentences）の対象外なので、セルの数値は「資料なし」の規則と段 4 の引用の段で扱う。
+- 段 4（引用）: 実装（`research_citation_stage.py`・設定 `dr_citation`・`CD_DR_CITATION`・既定 切）。照合の後・根拠の無い数値を外す前に走る。
+  (a) 支持されない（not_found・contradicted。LLM の判定だけ）主張は、まだ照合していない別の出典（語の重なりの上位 3 件・最大 12 主張）を LLM で照合し、supported なら引用を付け直す（判定も更新するので数値は外されない）。
+  見つからなければ支えていない引用を外し「（根拠は確認できていません）」を添えて弱める（数値は直さない）。(b) 一部だけ支持は LLM 1 回で根拠の抜粋が支える範囲へ言い直す（新しい数値・引用の印の増減があれば採らない・最大 12 文）。
+  (c) 各主張に根拠の箇所（出典の番号・抜粋・出典の本文の中の位置）を `claims[].evidence` に持たせ、`verification.citation_stage.claims` を画面（`ClaimEvidence.tsx`。主張の印を押すと抜粋。PC・320px）へ渡す。
+  LLM の増加は最大 約 +36 回（時間の予算 300 秒）。progress の段名は `verify_citation`（開始）・`verify_citation_done`（付け直し・弱めた・合わせた件数と LLM 回数・秒）。物差しでの C.Acc の前後の測定は未了（15 問で dr_citation 0/1 を比べる）。未対応: 本文の文中に主張の印を直接差す表示（今は本文の下の一覧）。
