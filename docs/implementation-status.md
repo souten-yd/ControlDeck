@@ -1,5 +1,17 @@
 # 実装状況
 
+## 2026-12-04 Settings の作り直し: AI の項目の分類・名前・検索・守りと費用
+
+- 利用者「Settings の中身や AI 項目の名前や設定も改めて刷新して」。設計・棚卸し・調べた製品・名前の新旧の対照表は `docs/design-settings-ux.md`。**API・保存先は変えていない**（並べ方・名前・見せ方だけ）。
+- **AI を 5 つに**: モデル／計算の場所（この PC・別の機械・外部の GPU（RunPod）・クラウドの AI）／API キー／機能ごとの AI（チャットと記憶・調査・資料（Knowledge）・開発（OpenCode）・AI チーム（Nexarch））／守りと費用。カテゴリの中は面で切り替え、面ごとに URL（`/settings/<面の id>`）。
+- **名前**: AI アシスタント → 機能ごとの AI › チャットと記憶、推論の機械 → 計算の場所 › 別の機械（カードの中身は触っていない）、開発（作業場）→ 開発（OpenCode）。Deep Research の上限と「調べる量」（前は API キーの中）を「調査」の面に並べた。
+- **案内の面**: Models・Knowledge・Nexarch が持つ設定は Settings に編集の部品を置かず、いまの値を 1 行で見せて変える場所へ送る（`GuideRow`）。`/models?settings=1` で LLM 共通設定が開く。
+- **守りと費用**（`features/settings/GuardSettings.tsx`）: 外の AI へ送ってよい機能・送った内容の扱い・守る資料（切り替えなし・判定シート）・費用の上限（クラウドの月・RunPod の 1 日）を 1 枚で。要対応（上限なし・上限に達した・RunPod が止まった・機械が応答しない）は左の一覧と面の切り替えに印（エキスパートの切でも出す）。
+- **検索**（`features/settings/registry.ts` の `SETTINGS_ITEMS`）: 項目に当たり、結果に置き場所を出し、開くと枠まで送る。前の名前でも当たる。エキスパートの項目は開くと入になる。`/` で検索欄へ。
+- **互換**: `/settings/memory`・`/settings/assistant` はチャットと記憶を開いて移ったことを知らせる。`/settings/nodes`・`/settings/runpod`・`/settings/dev` は面としてそのまま。
+- 試験: `frontend/e2e/settings-ux.spec.ts`（分類・前の URL・検索・調べる量の移動・守りと費用・要対応・320/390/1280px）。写しは `settings-ux-shots.spec.ts`（`SETTINGS_SHOT_DIR` を渡したときだけ）。`models-settings-ux`・`llama-runtime-settings`・`dev-workspace-settings` を新しい名前に直した。
+- 未対応: 資料と AI チームの面は行き先だけ（Knowledge・Nexarch の作り直しの後に決める）・Models のタブの名前（Frontier ほか）・画面の無い設定（ingest/tuning・Nexarch のトークンの上限）・検索の目録は手書き（`docs/design-settings-ux.md` 7 章）。
+
 ## 2026-12-04 DeepResearch: 引用の正しさの物差し・出典の付け直し・単位の確かめ
 
 - 外部調査（ALCE・FACT・post-hoc citation）の取り込み。**LLM の呼び出しは増やさない**（照合の副産物の再利用と決まりだけ）。
