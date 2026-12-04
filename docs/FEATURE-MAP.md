@@ -5,7 +5,7 @@
 画面・API・ファイル・オプション機能がどの機能にも属さない、2 つの機能が同じパスを持つ、などは `./deck.sh feature-map --check`（dev-check の 1 項目）が落とす。
 関数単位の地図は作らない。同じ内容は画面（ルートマップの「機能」）と `GET /api/v1/feature-map` でも引ける。
 
-- 機能: 34 件、画面: 29 本、API: 918 本、ファイル: 915 件、資料: 98 件、オプション機能: 32 件、ルートマップのルート: 175 本
+- 機能: 34 件、画面: 29 本、API: 918 本、ファイル: 916 件、資料: 98 件、オプション機能: 32 件、ルートマップのルート: 175 本
 - どの機能にも属さない: API 0・画面 0・ファイル 0・オプション機能 0（資料 7・backend の試験 13・E2E 29 は持ち主が決まらないだけで不合格にしない）
 
 ## 開発
@@ -28,7 +28,7 @@
 | 音声（入力・読み上げ）（`speech`） | - | 8 | 13 | 3 | 0 | 3 | 2 |
 | 会話の記憶（`memory`） | - | 10 | 6 | 0 | 0 | 0 | 1 |
 | Skills（`skills`） | - | 31 | 25 | 8 | 0 | 1 | 16 |
-| Knowledge（`knowledge`） | `/knowledge`<br>`/knowledge/flow` | 91 | 123 | 47 | 19 | 6 | 18 |
+| Knowledge（`knowledge`） | `/knowledge`<br>`/knowledge/flow` | 91 | 124 | 48 | 19 | 6 | 18 |
 | Patent（`patents`） | `/patents`<br>`/patents/:id` | 42 | 23 | 7 | 3 | 0 | 4 |
 | Models（`models`） | `/models` | 93 | 70 | 82 | 18 | 10 | 16 |
 | LLM ゲートウェイ（`llm-gateway`） | - | 55 | 23 | 8 | 0 | 5 | 26 |
@@ -51,7 +51,7 @@
 | System（`system`） | `/system` | 5 | 8 | 15 | 0 | 0 | 1 |
 | ファン・GPU 調整・電源（`hardware-tuning`） | - | 17 | 20 | 7 | 0 | 1 | 1 |
 | ControlDeck の更新・保守（`self-update`） | - | 10 | 36 | 94 | 0 | 10 | 21 |
-| オプション機能の導入（`features-registry`） | - | 28 | 16 | 25 | 0 | 1 | 9 |
+| オプション機能の導入（`features-registry`） | - | 28 | 16 | 26 | 0 | 1 | 9 |
 | Add-on（`addons`） | `/x/:addonId/:viewId/*` | 57 | 38 | 33 | 0 | 8 | 23 |
 | Diagnostics（`diagnostics`） | `/diagnostics` | 13 | 16 | 11 | 4 | 1 | 6 |
 | ルートマップ・機能マップ（`route-map`） | `/route-map` | 2 | 11 | 0 | 1 | 3 | 0 |
@@ -199,8 +199,8 @@ AI。知識の保管庫（検索・本文・関連・規格・守るデータ）
 
 - 画面: `/knowledge`（`frontend/src/pages/Knowledge.tsx`）、`/knowledge/flow`（`frontend/src/pages/KnowledgeFlow.tsx`）
 - API（91 本）: `/knowledge/assets`（1）、`/knowledge/books`（1）、`/knowledge/collections`（15）、`/knowledge/defaults`（1）、`/knowledge/documents`（33）、`/knowledge/essences`（4）、`/knowledge/find`（1）、`/knowledge/ingest`（3）、`/knowledge/links`（1）、`/knowledge/patent-fields`（2）、`/knowledge/reader`（2）、`/knowledge/rebuild`（2）、`/knowledge/research`（5）、`/knowledge/standards`（4）、`/knowledge/tables`（2）、`/knowledge/translate-queue`（10）、`/knowledge/translate-queue-settings`（1）、`/knowledge/trash`（1）、`/knowledge/uploads`（1）、`/search`（1）
-- ファイル（123 件）: `backend/app/devdata/`（4）、`backend/app/knowledge/`（57）、`backend/app/knowledge/reader/`（18）、`backend/app/workflows/`（9）、`frontend/src/api/`（2）、`frontend/src/features/knowledge/`（22）、`frontend/src/features/knowledge/library/`（7）、`frontend/src/features/knowledge/search/`（2）、`frontend/src/pages/`（2）
-- 試験（backend 47 件）: `test_devdata.py`、`test_doc_translate.py`、`test_docextract.py`、`test_explicit_knowledge_query.py`、`test_hub_expand.py`、`test_ingest_quality_tiers.py`、`test_ingest_stage1.py`、`test_ingest_stage2.py`、`test_knowledge_books.py`、`test_knowledge_bulk.py`、`test_knowledge_documents.py`、`test_knowledge_essence.py`、`test_knowledge_essence_cross.py`、`test_knowledge_library.py`、`test_knowledge_links.py`、`test_knowledge_map.py`、`test_knowledge_r3.py`、`test_knowledge_rebuild.py`、`test_knowledge_storage.py`、`test_knowledge_store.py`、`test_knowledge_trash.py`、`test_knowledge_upload.py`、`test_llm_chokepoint.py`、`test_multi_noesis.py`、`test_noesis_docs_sync.py`、`test_noesis_migrate.py`、`test_noesis_replica.py`、`test_noesis_shadow.py`、`test_noesis_tools.py`、`test_patent_analytics.py`、`test_patent_meta.py`、`test_patent_pages.py`、`test_patent_tools.py`、`test_patent_watch.py`、`test_pdf_all_pages.py`、`test_policy_sheet.py`、`test_protection.py`、`test_public_standards.py`、`test_reader_harness.py`、`test_research_evidence.py`、`test_research_linkage.py`、`test_research_verify.py`、`test_settings_keys.py`、`test_standards_license.py`、`test_testledger.py`、`test_translate_queue.py`、`test_unified_search.py`
+- ファイル（124 件）: `backend/app/devdata/`（4）、`backend/app/knowledge/`（58）、`backend/app/knowledge/reader/`（18）、`backend/app/workflows/`（9）、`frontend/src/api/`（2）、`frontend/src/features/knowledge/`（22）、`frontend/src/features/knowledge/library/`（7）、`frontend/src/features/knowledge/search/`（2）、`frontend/src/pages/`（2）
+- 試験（backend 48 件）: `test_devdata.py`、`test_doc_translate.py`、`test_docextract.py`、`test_explicit_knowledge_query.py`、`test_hub_expand.py`、`test_ingest_quality_tiers.py`、`test_ingest_stage1.py`、`test_ingest_stage2.py`、`test_knowledge_books.py`、`test_knowledge_bulk.py`、`test_knowledge_documents.py`、`test_knowledge_essence.py`、`test_knowledge_essence_cross.py`、`test_knowledge_ingest_resume.py`、`test_knowledge_library.py`、`test_knowledge_links.py`、`test_knowledge_map.py`、`test_knowledge_r3.py`、`test_knowledge_rebuild.py`、`test_knowledge_storage.py`、`test_knowledge_store.py`、`test_knowledge_trash.py`、`test_knowledge_upload.py`、`test_llm_chokepoint.py`、`test_multi_noesis.py`、`test_noesis_docs_sync.py`、`test_noesis_migrate.py`、`test_noesis_replica.py`、`test_noesis_shadow.py`、`test_noesis_tools.py`、`test_patent_analytics.py`、`test_patent_meta.py`、`test_patent_pages.py`、`test_patent_tools.py`、`test_patent_watch.py`、`test_pdf_all_pages.py`、`test_policy_sheet.py`、`test_protection.py`、`test_public_standards.py`、`test_reader_harness.py`、`test_research_evidence.py`、`test_research_linkage.py`、`test_research_verify.py`、`test_settings_keys.py`、`test_standards_license.py`、`test_testledger.py`、`test_translate_queue.py`、`test_unified_search.py`
 - E2E（19 件）: `button-sweep.spec.ts`、`citation-marks.spec.ts`、`knowledge-block-tools.spec.ts`、`knowledge-books.spec.ts`、`knowledge-delete.spec.ts`、`knowledge-essence-cross.spec.ts`、`knowledge-essence.spec.ts`、`knowledge-ingest-quality.spec.ts`、`knowledge-library.spec.ts`、`knowledge-map.spec.ts`、`knowledge-rebuild.spec.ts`、`knowledge-research.spec.ts`、`knowledge-search-books.spec.ts`、`knowledge-search.spec.ts`、`knowledge-translate-queue.spec.ts`、`knowledge-translate.spec.ts`、`knowledge.spec.ts`、`patents-ux.spec.ts`、`web-crawl.spec.ts`
 - 資料: `docs/HANDOFF-knowledge-platform.md`、`docs/PLAN-knowledge-platform.md`、`docs/design-rag-multimodel-attachments.md`、`docs/reranker-evaluation.md`、`docs/research-patent-standards-rag.md`、`docs/standards-license-policy.md`
 - ルートマップ（18 本）: `ui-api-knowledge`、`search-unified`、`llm-search-translate`、`ui-api-translate`、`llm-gw-assistant`、`llm-internal-features`、`llm-direct-local`、`mcp-knowledge`、`mcp-noesis`、`mcp-patent`、`mcp-research-store`、`nx-team-leader-research-knowledge`、`ext-runtime-fetch`、`ext-knowledge-sources`、`ext-news-hub-link`、`ext-hub-expand`、`notify-noesis-watch`、`sec-research-keys`
@@ -342,7 +342,7 @@ AI。GPU・メモリの貸し借り（Resource Broker・スケジューラ）
 
 - API（28 本）: `/features`（1）、`/features/auto-update`（3）、`/features/install-all-jobs`（1）、`/features/maya-s`（12）、`/features/{feature_id}`（6）、`/jobs`（1）、`/jobs/{job_id}`（4）
 - ファイル（16 件）: `backend/app/features/`（12）、`backend/app/jobs/`（3）、`frontend/src/features/settings/`（1）
-- 試験（backend 25 件）: `test_addon_runtime_resources_jobs.py`、`test_agent_tool_jobs_listing.py`、`test_android_sdk.py`、`test_box_playwright.py`、`test_chat_queue.py`、`test_cli_features.py`、`test_cpu_fan.py`、`test_feature_auto_update.py`、`test_feature_boot_restore.py`、`test_feature_categories.py`、`test_feature_search_tools.py`、`test_features.py`、`test_flow_app.py`、`test_jobs_persistence.py`、`test_jobs_stream_cleanup.py`、`test_knowledge_upload.py`、`test_llama_idle_external_clients.py`、`test_model_download_progress.py`、`test_news_imagegen.py`、`test_opencode_feature.py`、`test_opencode_recovery.py`、`test_ops_tools.py`、`test_playwright_browsers_feature.py`、`test_release_bundle_feature.py`、`test_release_bundle_publisher_hardening.py`
+- 試験（backend 26 件）: `test_addon_runtime_resources_jobs.py`、`test_agent_tool_jobs_listing.py`、`test_android_sdk.py`、`test_auto_update.py`、`test_box_playwright.py`、`test_chat_queue.py`、`test_cli_features.py`、`test_cpu_fan.py`、`test_feature_auto_update.py`、`test_feature_boot_restore.py`、`test_feature_categories.py`、`test_feature_search_tools.py`、`test_features.py`、`test_flow_app.py`、`test_jobs_persistence.py`、`test_jobs_stream_cleanup.py`、`test_knowledge_upload.py`、`test_llama_idle_external_clients.py`、`test_model_download_progress.py`、`test_news_imagegen.py`、`test_opencode_feature.py`、`test_opencode_recovery.py`、`test_ops_tools.py`、`test_playwright_browsers_feature.py`、`test_release_bundle_feature.py`、`test_release_bundle_publisher_hardening.py`
 - 資料: `docs/design-release-bundle-features.md`
 - ルートマップ（9 本）: `ui-api-models`、`ui-api-features`、`ext-package-updates`、`ext-release-update`、`ext-android-sdk`、`ext-box-playwright`、`sbx-box-playwright`、`sbx-android-sdk`、`ext-feature-install`
 - オプション機能: `system-gh`、`system-zstd`

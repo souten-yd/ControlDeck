@@ -116,6 +116,23 @@ def _prompt_requested(release_tag: str) -> bool:
     return value.get("release_tag") == release_tag and time.time() - float(value.get("at") or 0) < 86400
 
 
+def job_reasons() -> list[str]:
+    """動いている・順番待ちの Job があるか（強制の更新でも待つ理由。2026-12-04）。
+
+    強制（force）は「LLM の推論中・OpenCode が開いている」などの使用中を待たない設定だが、Job は別。
+    取り込み・取得・生成の Job は再起動で途中が消える（再開できる種類でも、途中の 1 手分は失われる）。
+    利用者が手で押した更新ではなく自動で再起動する以上、Job が動いている間は必ず待つ。
+    """
+    try:
+        from app.jobs import service as jobs
+
+        if any(job.status in ("queued", "running") for job in list(jobs._jobs.values())):
+            return ["実行中の Job"]
+    except Exception:  # noqa: BLE001 - 判定できないものは待つ
+        return ["Job の状態を確認できない"]
+    return []
+
+
 def busy_reasons() -> list[str]:
     """いま本番が使われている理由。空なら使われていない。"""
     reasons: list[str] = []
@@ -129,13 +146,7 @@ def busy_reasons() -> list[str]:
             reasons.append("Add-on へ GPU を貸出中")
     except Exception:  # noqa: BLE001 - 判定できないものは使用中とみなす
         reasons.append("LLM の状態を確認できない")
-    try:
-        from app.jobs import service as jobs
-
-        if any(job.status in ("queued", "running") for job in list(jobs._jobs.values())):
-            reasons.append("実行中の Job")
-    except Exception:  # noqa: BLE001
-        reasons.append("Job の状態を確認できない")
+    reasons.extend(job_reasons())
     try:
         from app.terminals.manager import manager as terminals
 
@@ -217,6 +228,11 @@ async def tick(idle_since: float | None, now: float) -> float | None:
             return None
         clear_hold()          # 新しい Release が出た・保留を使わない設定: 保留を解く
     if settings["force"]:
+        # 強制でも Job が動いている間は待つ（2026-12-04 本の取り込みが更新の再起動で中断された）
+        waiting = await asyncio.to_thread(job_reasons)
+        if waiting:
+            logger.info("更新 %s を待っています（強制の設定でも Job は待ちます）: %s", current.get("release_tag"), "、".join(waiting))
+            return None
         target = str(current["remote_sha"])
         _prompt_path().unlink(missing_ok=True)
         await asyncio.to_thread(self_update.start, target, automatic=True, release_tag=str(current.get("release_tag") or ""))

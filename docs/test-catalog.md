@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 388 ファイル、4342 テスト（目的の未記入 7 ファイル）
+- backend: 389 ファイル、4351 テスト（目的の未記入 7 ファイル）
 - E2E: 187 spec、470 テスト
 
 ## backend（backend/tests）
@@ -559,6 +559,9 @@
 - `test_force_updates_even_while_busy` — 強制（既定は入）: 使われていても、待たずにすぐ適用する。利用者 2026-11-28「使われている時でも更新する。既定 On」。
 - `test_force_still_skips_a_running_update`
 - `test_defaults_check_every_5_minutes_and_force` — 既定は 5 分ごと・強制は入。強制の項目が無い古い保存（30 分ごと）は 5 分ごとへ移す。
+- `test_force_waits_for_a_job_even_with_the_production_settings` — 本番の auto.json（force の項目が無い＝既定の force=True）で、実際の Job が動いているとき。busy_reasons は差し替えない。
+- `test_force_starts_once_the_job_has_finished`
+- `test_stopped_job_does_not_block_a_forced_update` — 止めた（interrupted）Job は動いていない。待たない。
 
 ### backend/tests/test_bootstrap_retired_app.py
 
@@ -2615,6 +2618,17 @@
 - `test_api_search_and_compare`
 - `test_api_permissions_are_read_only_view`
 - `test_search_keeps_sync_work_off_the_event_loop` — 検索・比較は同期の DB・ファイル I/O を event loop の外（threadpool）で実行すること
+
+### backend/tests/test_knowledge_ingest_resume.py
+
+目的: 本・PDF・規格の取り込みが、サーバーの再起動のあと続きから再開できること（knowledge/ingest_resume.py・Job 基盤の再開の仕組み）。 目的: 端末から送った資料の取り込み Job が、再起動（サーバーの停止）で中断されても、送ったファイル（upload_id）を残し、 起動後に同じ原本で取り込み直すこと。終わったとき（成功・失敗・取り消し）だけファイルを消すこと。 掃除（upload.sweep）が、再開に使うファイルを消さないこと。 根拠: 2026-12-04 14:00 に端末から送った本の PDF（約 45MB）の取り込み（Job 391147791df2）が 14:07 の本体の自動更新の再起動で中断され、 取り込みの finally が upload_id のファイルを捨てていたため、再開したくても原本が無かった。 評価: 隔離した data に小さな PDF を置く。取り込み本体（register.ingest_file）は差し替え、LLM・埋め込みは呼ばない。 対象: feature:knowledge, file:backend/app/knowledge/ingest_resume.py, file:backend/app/knowledge/upload.py
+
+- `test_restart_keeps_the_upload_and_the_resumed_job_ingests_the_same_file_then_discards`
+- `test_upload_is_discarded_only_when_the_job_is_over`
+- `test_user_pause_keeps_the_upload_and_cancelling_the_stopped_job_discards_it`
+- `test_sweep_keeps_an_upload_that_a_resume_record_still_uses`
+- `test_resume_is_closed_when_the_upload_is_gone` — 原本が消えていたら、再開できないと記録して終える（黙って別のものを取り込まない）。
+- `test_standard_with_pdf_is_resumable_and_keeps_text_out_of_the_record`
 
 ### backend/tests/test_knowledge_library.py
 
@@ -7699,7 +7713,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 575・試験 4812・目的の未記入 2（ラベル無しの従来の説明 174・対象を書いていない 398）
+- 試験ファイル 576・試験 4821・目的の未記入 2（ラベル無しの従来の説明 174・対象を書いていない 398）
 - 対象が消えた試験（統廃合の候補）: 12 件
 
   - `backend/tests/test_commander_teams.py`: `api:GET /commander/teams`（api の一覧に無い（消えた・改名した））
@@ -7727,11 +7741,11 @@
 | `assistant` | 5 | 41 |
 | `auth-access` | 16 | 47 |
 | `diagnostics` | 3 | 13 |
-| `features-registry` | 10 | 18 |
+| `features-registry` | 10 | 19 |
 | `files` | 2 | 6 |
 | `github` | 0 | 1 |
 | `hardware-tuning` | 1 | 6 |
-| `knowledge` | 14 | 53 |
+| `knowledge` | 15 | 53 |
 | `llm-gateway` | 3 | 6 |
 | `logs` | 2 | 0 |
 | `memory` | 0 | 0 |

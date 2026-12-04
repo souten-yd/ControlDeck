@@ -367,3 +367,9 @@
 - **段 1 の対応（2026-12-02）**: `_clone_git`（git の subprocess）をやめ、`skills/fetch.py` が GitHub の commit 固定の tarball を `egress.pinned_get_sync`（宛先は github.com → codeload.github.com だけ・リダイレクトの各段を検査・上限 80MB）で取る。ルート `skills-fetch` を地図へ載せた（`./deck.sh route-verify` 合格）。取り込んだものは隔離の置き場（`<data>/skills/quarantine/`）へ置き、静的な検査（`skills/scan/`）の後で管理者が許可するまでスキルの置き場へ入れない。導入後は中身のハッシュ（全ファイルのパス＋SHA-256）を記録し、`enabled_paths` が渡す前に照らして、合わなければ自動で無効にする。試験は `backend/tests/test_skill_scan.py`。
 - **残り**: ローカル LLM の読み取り・箱での試し（段 2）、書庫の中の検査（段 2）、利用者が足す URL・フォルダ（段 3）、導入済みの再検査（段 7）。このPR より前に入れたものはハッシュの記録が無く「記録なし」と出る（無効にはしない。入れ直すと記録される）。
 - **担当**: Claude
+
+
+## [対応済み] 自動更新（強制）が動いている Job を待たず、端末から送った本の取り込みが再起動で消えた（急ぎ）
+- **起きたこと**: 2026-12-04 14:00 に端末から送った本の PDF（45MB）の取り込み Job が、14:06 の自動更新の再起動（v0.283）で中断され、送ったファイルも捨てられていて再開できなかった。
+- **原因**: 本番の `updates/auto.json` に `force` の項目が無く、既定の `force=True`（2026-11-28 利用者「使われている時でも更新する。既定 On」）が効いた。`auto_update.tick` の force の枝は `busy_reasons`（Job を見る）より前で更新を始めるので、実行中の Job を見ていなかった。取り込みの finally は再開の有無にかかわらず `upload.discard` していた。
+- **対処**: 強制でも Job（queued・running）がある間は待つ（`auto_update.job_reasons`）。本・PDF・規格（PDF）の取り込みを Job 基盤の再開に載せ（`knowledge/ingest_resume.py`）、端末から送ったファイルは終わるまで消さない。
