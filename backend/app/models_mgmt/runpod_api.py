@@ -211,10 +211,10 @@ async def _run(coro, db: Session, user: User, request: Request, action: str, res
 
 
 @router.get("/gpus")
-async def gpus(user: User = USE):
+async def gpus(product: str = "POD", user: User = USE):
     """GPU の種類・VRAM・時間単価（作る前に選ぶため）。"""
     try:
-        return {"gpus": await life.gpu_catalog()}
+        return {"gpus": await life.gpu_catalog(product=product)}
     except runpod.RunpodError as exc:
         _fail(exc)
 
