@@ -265,19 +265,22 @@ def render_region(pdf_path: Path, page: int, bbox: list[float] | None, dpi: int 
     """ページ（または範囲 bbox = PDF の点・左上原点）を PNG にする。長辺 MAX_SIDE_PX で打ち切る。"""
     import pypdfium2
 
-    pdf = pypdfium2.PdfDocument(str(pdf_path))
-    try:
-        pg = pdf[page - 1]
-        width, height = pg.get_size()
-        scale = dpi / 72
-        img = pg.render(scale=scale).to_pil().convert("RGB")
-        if bbox:
-            pad = 6
-            x0, y0, x1, y1 = (max(bbox[0] - pad, 0), max(bbox[1] - pad, 0), min(bbox[2] + pad, width),
-                              min(bbox[3] + pad, height))
-            img = img.crop((int(x0 * scale), int(y0 * scale), int(x1 * scale), int(y1 * scale)))
-    finally:
-        pdf.close()
+    from app.knowledge.pdfium_guard import PDFIUM_LOCK
+
+    with PDFIUM_LOCK:  # pdfium はスレッド安全でない（pdfium_guard）。切り抜き・縮小・符号化はロックの外
+        pdf = pypdfium2.PdfDocument(str(pdf_path))
+        try:
+            pg = pdf[page - 1]
+            width, height = pg.get_size()
+            scale = dpi / 72
+            img = pg.render(scale=scale).to_pil().convert("RGB")
+        finally:
+            pdf.close()
+    if bbox:
+        pad = 6
+        x0, y0, x1, y1 = (max(bbox[0] - pad, 0), max(bbox[1] - pad, 0), min(bbox[2] + pad, width),
+                          min(bbox[3] + pad, height))
+        img = img.crop((int(x0 * scale), int(y0 * scale), int(x1 * scale), int(y1 * scale)))
     if max(img.size) > MAX_SIDE_PX:
         ratio = MAX_SIDE_PX / max(img.size)
         img = img.resize((int(img.width * ratio), int(img.height * ratio)))

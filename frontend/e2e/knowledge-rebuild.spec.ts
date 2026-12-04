@@ -2,6 +2,7 @@ import { expect, test, type Page } from "@playwright/test";
 import fs from "node:fs";
 import path from "node:path";
 import { establishSession, hasSession } from "./support/session";
+import { stubDocumentSidecars } from "./support/knowledgeDocs";
 
 /** 軽量な原本の再構成: 文書の画面（DocumentSheet）で、元の PDF のページと、軽い部品から組み直したページを見比べる。
  *
@@ -56,6 +57,7 @@ async function stub(page: Page, opts: { layout: boolean }) {
     }
     return route.fulfill({ json: detail(true) });
   });
+  await stubDocumentSidecars(page);
   return calls;
 }
 
@@ -148,6 +150,7 @@ test("評価用: 本物の特許・規格の応答で見比べの画面を撮る
       }
       return route.fulfill({ json: read("detail.json") });
     });
+    await stubDocumentSidecars(page);
     for (const width of [1280, 320]) {
       await page.setViewportSize({ width, height: width === 320 ? 2600 : 1200 });
       await page.goto("/knowledge");

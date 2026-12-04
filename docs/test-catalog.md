@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 391 ファイル、4377 テスト（目的の未記入 7 ファイル）
+- backend: 392 ファイル、4379 テスト（目的の未記入 7 ファイル）
 - E2E: 188 spec、477 テスト
 
 ## backend（backend/tests）
@@ -4342,6 +4342,13 @@
 - `test_pages_are_placed_in_the_project_once`
 - `test_links_in_the_project_are_not_followed` — プロジェクトはモデルが書ける。リンクを置かれても箱の外へ書かない。
 
+### backend/tests/test_pdfium_threads.py
+
+目的: pdfium を複数スレッドから同時に呼ばない（knowledge/pdfium_guard.py）。 目的: プロセス内で pdfium を呼ぶ所（render_region・render_page_image・vector_paths・pdf_toc・pdf_info・digitize.render）を スレッドから同時に呼んでも、pdfium の中は常に 1 本しか入らず、落ちないこと。 根拠: pypdfium2 の公式の説明は「PDFium はスレッド安全でない。別の文書でも複数のスレッドから同時に呼べない」。 試験を並行に流すとまれに Segfault した（本番ではサーバーごと落ちる恐れ。2026-12-04）。 並列の速さ（#925 の表の VLM 同時 4 本）は描画の別プロセス（render_region_async）が担うので、プロセス内のロックでは落ちない。
+
+- `test_never_two_threads_inside_pdfium_at_once` — PdfDocument を開いてから閉じるまでに別のスレッドが入らない（入った数の最大が 1）。
+- `test_many_threads_do_not_crash_and_give_results` — 実物の pdfium を 16 本から同時に叩いても落ちず、結果が返る（落ちたら試験の process ごと死ぬ）。
+
 ### backend/tests/test_perf_diag_fixes.py
 
 目的: 目的: 本番の診断（2026-12-02 v0.257）で見つかった遅さ・詰まりの直しが効いていること。 評価: ① 診断の概要が journalctl（直列 20 秒）を待たない ② Home の cloud の節が外への問い合わせを待たない ③ Add-on の読みが SSL の文脈を作り直さない ④ optimize_db が書き込みと重なっても失敗にしない ⑤ 「載せ替え」に順番待ちを混ぜない。 対象: feature:diagnostics, feature:llm-gateway, file:backend/app/resources/addon_provider.py
@@ -7761,7 +7768,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 579・試験 4854・目的の未記入 2（ラベル無しの従来の説明 175・対象を書いていない 399）
+- 試験ファイル 580・試験 4856・目的の未記入 2（ラベル無しの従来の説明 175・対象を書いていない 400）
 - 対象が消えた試験（統廃合の候補）: 12 件
 
   - `backend/tests/test_commander_teams.py`: `api:GET /commander/teams`（api の一覧に無い（消えた・改名した））
@@ -7793,7 +7800,7 @@
 | `files` | 2 | 6 |
 | `github` | 0 | 1 |
 | `hardware-tuning` | 1 | 6 |
-| `knowledge` | 17 | 54 |
+| `knowledge` | 17 | 55 |
 | `llm-gateway` | 3 | 6 |
 | `logs` | 2 | 0 |
 | `memory` | 0 | 0 |

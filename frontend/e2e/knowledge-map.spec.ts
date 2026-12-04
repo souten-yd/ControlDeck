@@ -1,5 +1,6 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { establishSession, hasSession } from "./support/session";
+import { stubDocumentSidecars } from "./support/knowledgeDocs";
 
 /** 知識マップ（K3）: 文献の画面（DocumentSheet）の「知識マップ」と「知識のつながり」。
  *
@@ -134,6 +135,7 @@ async function stubKnowledgeApis(page: Page) {
     const ref = decodeURIComponent(url.pathname.split("/documents/")[1] ?? "patents:1");
     await route.fulfill({ json: DOCUMENTS[ref] ?? DOCUMENTS["patents:1"] });
   });
+  await stubDocumentSidecars(page);
   await page.route("**/api/v1/knowledge/essences/search", (route) => route.fulfill({ json: SEARCH_RESULT }));
   await page.route("**/api/v1/knowledge/essences/*/items/*/links", async (route) => {
     const body = route.request().postDataJSON() as { note: string };

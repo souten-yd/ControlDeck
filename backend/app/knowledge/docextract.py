@@ -118,16 +118,19 @@ def to_webp(img, *, max_width: int = FIG_MAX_WIDTH, quality: int = FIG_QUALITY) 
 def render_page_image(pdf_path: Path, page: int, *, max_width: int = PAGE_MAX_WIDTH, quality: int = 70) -> bytes:
     """元の PDF の 1 ページを、見比べに要る大きさの WebP にする（保存せず都度。1 始まり）。"""
     _, pdfium, _ = _deps()
-    pdf = pdfium.PdfDocument(str(pdf_path))
-    try:
-        if not 1 <= page <= len(pdf):
-            raise ValueError("ページがありません")
-        pg = pdf[page - 1]
-        scale = max_width / max(pg.get_width(), 1)
-        img = pg.render(scale=scale).to_pil()
-        return to_webp(img, max_width=max_width, quality=quality)
-    finally:
-        pdf.close()
+    from app.knowledge.pdfium_guard import PDFIUM_LOCK
+
+    with PDFIUM_LOCK:  # pdfium はスレッド安全でない（pdfium_guard）
+        pdf = pdfium.PdfDocument(str(pdf_path))
+        try:
+            if not 1 <= page <= len(pdf):
+                raise ValueError("ページがありません")
+            pg = pdf[page - 1]
+            scale = max_width / max(pg.get_width(), 1)
+            img = pg.render(scale=scale).to_pil()
+        finally:
+            pdf.close()
+    return to_webp(img, max_width=max_width, quality=quality)
 
 
 # ---------------------------------------------------------------- 文字 → 行 → 段落
@@ -442,7 +445,10 @@ def extract(path: Path, *, max_pages: int | None = None, ocr: bool = True,
     pdfplumber, pdfium, _ = _deps()
     path = Path(path)
     pdf = pdfplumber.open(str(path))
-    rpdf = pdfium.PdfDocument(str(path))
+    from app.knowledge.pdfium_guard import PDFIUM_LOCK
+
+    with PDFIUM_LOCK:
+        rpdf = pdfium.PdfDocument(str(path))
     try:
         total = len(pdf.pages)
         count = min(total, max_pages) if max_pages else total
@@ -462,7 +468,8 @@ def extract(path: Path, *, max_pages: int | None = None, ocr: bool = True,
 
             def render():
                 if "img" not in render_cache:
-                    render_cache["img"] = rpdf[i].render(scale=OCR_DPI / 72).to_pil()
+                    with PDFIUM_LOCK:
+                        render_cache["img"] = rpdf[i].render(scale=OCR_DPI / 72).to_pil()
                 return render_cache["img"]
 
             drawing_sheet = False
@@ -597,7 +604,8 @@ def extract(path: Path, *, max_pages: int | None = None, ocr: bool = True,
         return Result(layout=layout, figures=figures, stats=_stats(layout, figures))
     finally:
         pdf.close()
-        rpdf.close()
+        with PDFIUM_LOCK:
+            rpdf.close()
 
 
 def finalize_layout(pages: list[dict], total: int) -> dict:
