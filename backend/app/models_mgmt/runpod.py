@@ -880,7 +880,8 @@ async def guard_once() -> dict:
             _touch[pod["id"]] = now          # 推論の最中は使われている（待ち時間に数えない）
             continue
         idle_for = now - _touch.setdefault(pod["id"], now)
-        reason = "上限" if over else "使われていない" if idle_for >= cfg["idle_stop_min"] * 60 else ""
+        idle_min = int(created_items().get(pod["id"], {}).get("idle_min") or 0) or cfg["idle_stop_min"]   # Nexarch のチームが決めた分があれば優先
+        reason = "上限" if over else "使われていない" if idle_for >= idle_min * 60 else ""
         if not reason:
             continue
         try:

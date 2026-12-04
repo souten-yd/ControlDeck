@@ -653,7 +653,8 @@ function MembersSheet({
     try {
       const members: TeamMember[] = [
         ...Object.entries(roles).filter(([, r]) => r).map(([session_id, role]) => ({ session_id, role: role as TeamRole })),
-        ...headless.map((m) => ({ kind: "headless" as const, id: m.id, cli: m.cli, account: m.account, role: m.role, label: m.label ?? "" })),
+        ...headless.map((m) => ({ kind: "headless" as const, id: m.id, cli: m.cli, account: m.account, role: m.role, label: m.label ?? "",
+          ...(m.runpod ? { model: m.model, runpod: true } : {}) })),
       ];
       await setTeamMembers(team.id, members);
       onSaved();

@@ -287,7 +287,14 @@ def member_is_local(member: dict) -> bool:
     model = str(member.get("model") or "")
     from app.models_mgmt import runpod
 
-    return not (model_choice.is_zen(model) or model.startswith("cloud:") or runpod.is_runpod_model(model))   # RunPod は手元の GPU を使わない
+    return not (member.get("runpod") or model_choice.is_zen(model) or model.startswith("cloud:") or runpod.is_runpod_model(model))   # RunPod は手元の GPU を使わない
+
+
+def runpod_problem(team: dict) -> str:
+    """このチームが RunPod の API サーバーを担い手にできない理由（空なら可）。守る資料・区分が分からない・閉じたチームは不可。"""
+    from app.models_mgmt import runpod_team
+
+    return runpod_team.problem(team)
 
 
 def local_model_problem(cli: str, account: str, model: str) -> str:
@@ -322,6 +329,8 @@ def member_local_problem(member: dict) -> str:
     """閉じたチーム（local_only）でこの担い手が使えない理由（空なら使える）。画面のコンソールは限定できないので断る。"""
     if not is_headless(member):
         return "閉じたチームでは画面のコンソールは使えません（ローカル LLM のヘッドレスのみ）"
+    if member.get("runpod"):
+        return "閉じたチームでは RunPod（外部の GPU）の API サーバーは使えません"
     return local_model_problem(str(member.get("cli") or ""), str(member.get("account") or ""), str(member.get("model") or ""))
 
 
@@ -522,6 +531,24 @@ def apply_fields(team: dict, fields: dict) -> list[str]:
             if isinstance(value, bool) or not isinstance(value, int) or not low <= value <= top:
                 raise TeamError(f"{label}は {low}〜{top} の整数にしてください")
             team[key] = value
+    if fields.get("data_class") is not None:
+        from app.models_mgmt import runpod_team
+
+        try:
+            team["data_class"] = runpod_team.clean_data_class(fields["data_class"])
+        except ValueError as exc:
+            raise TeamError(str(exc)) from exc
+    if fields.get("runpod") is not None:
+        from app.models_mgmt import runpod_team
+
+        try:
+            team["runpod"] = runpod_team.clean_config(fields["runpod"])
+        except ValueError as exc:
+            raise TeamError(str(exc)) from exc
+    if any(k in fields for k in ("data_class", "local_only")) and any(m.get("runpod") for m in team.get("members", [])):
+        why = runpod_problem(team)
+        if why:   # RunPod の担い手がいるチームを、守る資料・区分不明・閉じたチームにはできない（先に担い手を外す）
+            raise TeamError(why + "。先に RunPod の担い手を外してください")
     if fields.get("autonomy") is not None:
         if fields["autonomy"] not in ("high", "ask"):
             raise TeamError("自律の度合いは high か ask にしてください")
@@ -610,6 +637,15 @@ def _clean_headless(item: dict) -> dict:
         raise TeamError(str(exc)) from exc
     member = {"id": ident, "kind": "headless", "cli": cli, "account": account, "role": role, "label": label,
               "model": model, "effort": effort}
+    if item.get("runpod") is True:       # RunPod の API サーバー（OpenAI 互換）。モデルは目録にあるものだけ（チームの区分の検査は set_members）
+        from app.models_mgmt import runpod_team
+
+        if cli != "opencode":
+            raise TeamError("RunPod の API サーバーは OpenCode の担い手だけです")
+        why = runpod_team.model_ok(model)
+        if why:
+            raise TeamError(why)
+        member["runpod"] = True
     if item.get("auto") is True and isinstance(item.get("role_id"), str):  # 役割から自動で作った枠（画面では役割の下にまとめる）
         member.update({"auto": True, "role_id": item["role_id"][:16],
                        "ep": team_roles.endpoint_key({"kind": "headless", "cli": cli, "account": account, "model": model, "effort": effort})})
@@ -655,6 +691,10 @@ def set_members(team_id: str, members: object) -> dict:
     with _lock:
         teams = _load()
         team = _find_team(teams, team_id)
+        if any(m.get("runpod") for m in cleaned):
+            why = runpod_problem(team)
+            if why:
+                raise TeamError("このチームには RunPod の担い手を入れられません: " + why, 409)
         removed = {m["session_id"] for m in team.get("members", []) if not is_headless(m)} - seen
         team["members"] = cleaned
         if team.get("fallback"):  # 外れたメンバーは候補の順番からも外す

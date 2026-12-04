@@ -110,3 +110,31 @@ export interface RunpodEndpointBody { name: string; model: string; gpu_id: strin
 export const createRunpodEndpoint = (json: RunpodEndpointBody) => api<RunpodEstimate>("/runpod/endpoints", { method: "POST", json });
 export const deleteRunpodEndpoint = (id: string, force = false) => api(`/runpod/endpoints/${encodeURIComponent(id)}?force_foreign=${force}`, { method: "DELETE" });
 export const runpodEmergencyStop = () => api<{ stopped: string[]; scaled_down: string[]; errors: string[] }>("/runpod/emergency-stop", { method: "POST" });
+
+/** 使えるもの目録（用途ごとのモデル × VRAM × GPU の価格・在庫 × Pod か Serverless か）。 */
+export interface CatalogPlan {
+  ok: boolean; reason?: string; gpu_id?: string; gpu?: string; count?: number; vram_gb?: number; rate_per_hr?: number;
+  cloud?: string; est_usd?: number; hours?: number; need_gb?: number | null;
+}
+export interface CatalogRow {
+  id: string; use: string[]; model: string; title: string; family: string; params_b: number | null; active_b: number | null; quant: string;
+  weights_gb: number | null; vram_need_gb: number | null; license: string; source: string; serve: boolean; serve_note: string; notes: string;
+  recommended_shape: "pod" | "serverless" | ""; plans: { pod?: CatalogPlan; serverless?: CatalogPlan };
+}
+export interface CatalogGuide {
+  one_line: string; rules: { when: string; choose: "pod" | "serverless" | "none"; why: string }[]; details: string[]; sources: Record<string, string>;
+}
+export interface RunpodCatalog {
+  version: string; uses: Record<string, string>; rows: CatalogRow[]; guide: CatalogGuide; live: boolean; live_note: string; key_set: boolean;
+  daily_limit_usd: number | null; spend_today: number; remaining_usd: number | null; max_pods: number; idle_stop_min: number;
+}
+export interface CatalogEstimate {
+  ok: boolean; reason: string; entry_id: string; model: string; shape: "pod" | "serverless"; hours: number; gpu: string; gpu_id: string; count: number;
+  rate_per_hr: number | null; est_usd: number | null; remaining_usd: number; limit_usd: number; spent_usd: number; need_gb: number;
+}
+export const runpodCatalogKey = ["runpod", "catalog"];
+export const fetchRunpodCatalog = () => api<RunpodCatalog>("/runpod/catalog");
+export interface CatalogBody { entry_id: string; shape: "pod" | "serverless"; hours?: number; gpu_id?: string }
+export const estimateRunpodCatalog = (json: CatalogBody) => api<CatalogEstimate>("/runpod/catalog/estimate", { method: "POST", json });
+export const prepareRunpodCatalog = (json: CatalogBody & { data_class: string; confirm: boolean }) =>
+  api<{ shape: string; id: string; gpu?: string; est_usd?: number }>("/runpod/catalog/prepare", { method: "POST", json });

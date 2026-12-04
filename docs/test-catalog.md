@@ -3,8 +3,8 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 404 ファイル、4488 テスト（目的の未記入 7 ファイル）
-- E2E: 195 spec、501 テスト
+- backend: 405 ファイル、4504 テスト（目的の未記入 7 ファイル）
+- E2E: 196 spec、504 テスト
 
 ## backend（backend/tests）
 
@@ -5263,6 +5263,27 @@
 - `test_nexarch_mcp_tool_returns_how_to_use_and_release`
 - `test_gateway_end_to_end_refuses_unknown_class_and_prepares_for_public` — ゲートウェイの入口で: 目録の印のあるモデルへ、区分なしは 403（RunPod を呼ばない）・public は準備して Serverless へ中継する。
 
+### backend/tests/test_runpod_catalog.py
+
+目的: RunPod の「使えるもの目録」と、Nexarch の担い手「RunPod の API サーバー」の試験。 目的: (1) 目録: 行ごとに重み・必要 VRAM の目安・Pod／Serverless の構成と実カタログの単価が出る。重みが公開されていない行（GLM-5.4）・大きすぎる行は 「用意できない」理由つきで、推測の数字を入れない (2) 見積り→確認(confirm)→用意の順で、1 日の上限を超える・区分が守る／不明なら RunPod へ何も送らない (3) Nexarch: 守る資料・区分不明・閉じたチームでは担い手に入れられず・走らせず、public のチームだけ。同じモデルは使い回し、チームの上限を超える準備は断る (4) アイドルで止める時間（チームの idle_min）を見張りが使う (5) OpenCode の設定が区分のヘッダを付ける（RunPod のノードは区分を名乗る要求だけ振られる） 根拠: 2026-12-04 利用者「RunPod の利用効率・開発用の API サーバーとして Nexarch などに柔軟に組み込めるように／カタログにして Models に追加」。上限は 1 日 5 ドル。 RunPod の API は全部模擬（httpx.MockTransport）。本物の API・お金のかかる操作は呼ばない。 対象: feature:ai-gateway, api:GET /api/v1/runpod/catalog, file:backend/app/models_mgmt/runpod_catalog.py, file:backend/app/models_mgmt/runpod_team.py
+
+- `test_catalog_rows_have_weights_vram_and_cheapest_plans`
+- `test_rows_that_cannot_be_prepared_say_why_and_have_no_made_up_numbers`
+- `test_catalog_without_key_returns_the_table_without_prices`
+- `test_estimate_does_not_create_and_flags_over_limit`
+- `test_prepare_needs_confirm_and_a_public_class_and_respects_limit`
+- `test_shape_is_explicit_not_decided_by_hours`
+- `test_catalog_api_reads_and_prepare_is_audited`
+- `test_team_cannot_use_runpod_when_class_unknown_protected_or_closed`
+- `test_member_model_must_be_a_servable_catalog_row`
+- `test_dispatch_blocker_and_candidates_exclude_runpod_when_not_allowed`
+- `test_ensure_server_refuses_protected_class_without_calling_runpod`
+- `test_ensure_server_creates_once_then_reuses_and_records_idle`
+- `test_team_limit_refuses_a_prepare_that_would_cost_more`
+- `test_pod_is_stopped_after_the_teams_idle_minutes_not_the_global_ones`
+- `test_opencode_config_carries_data_class_header_only_when_given`
+- `test_clean_config_bounds`
+
 ### backend/tests/test_runpod_lifecycle.py
 
 目的: RunPod の「準備から片付けまで」（作成・削除・お任せ）の試験。 目的: (1) 作った物に cd- の印と記録が付き、**削除・自動削除は ControlDeck が作った物だけ**（利用者が RunPod で作った物は force_foreign が要る） (2) 費用の守りが backend で掛かる: 見込み額が今日の残りを超えれば断る・同時の Pod の数・止まったまま N 時間の Pod は削除・Serverless の worker 最小は 0 固定 (3) 環境変数に ControlDeck・ゲートウェイ・RunPod の鍵を入れさせない (4) お任せの判断（形・GPU・上限・片付け）: 短い推論は Serverless・30 分以上は Pod・必要 VRAM を満たす最安・在庫なしは次・上限に収まらなければ作らない・ 守る区分の資料は送り先を選ぶ段で断る・作った endpoint は推論ノードに登録され、消せば外れる (5) 全操作が監査に残り、鍵・環境変数の値は残らない 根拠: 2026-12-04 利用者「Pod を作ったり…準備を丸々やってほしい／ユーザは RunPod の操作を一切せずに ControlDeck からいい感じに操作したい」。1 日 5 ドルの上限が最優先。 RunPod の API は模擬（httpx.MockTransport）。実際の RunPod へは呼ばない（鍵が無い・費用がかかる）。 対象: feature:ai-gateway, api:POST /api/v1/runpod/pods, file:backend/app/models_mgmt/runpod_lifecycle.py
@@ -7584,6 +7605,14 @@
 
 - route map (${width}px, ${scheme})
 
+### frontend/e2e/runpod-catalog.spec.ts
+
+目的: RunPod の「使えるもの目録」（Models の RunPod タブ）と、Nexarch のチームの設定（資料の区分・RunPod の API サーバー）の画面の E2E。 API はモック（架空の価格・在庫）。実際の RunPod へは呼ばない。 目的: ① 目録の行に重み・必要 VRAM・Pod／Serverless の構成と単価・おすすめが出る ② 重みが無い行（GLM-5.4）は「用意できません」と理由を出す ③ 「用意する」は見積り（今日の残り・上限）を見せて確認してから prepare を送る（confirm=true・区分は public） ④ エキスパートでだけ選び方の細則・出典・ライセンス ⑤ 区分が決まっていないチームでは RunPod の担い手を選べない（理由が出る）／public にすると保存でき、メンバーに runpod が入る ⑥ 320／1280px で横にはみ出さない 根拠: 2026-12-04 利用者「どういう判断で Pod やサーバーレスを選ぶか・何が使えるか・カタログにして Models に／Nexarch に柔軟に組み込めるように」。 対象: feature:ai-gateway, file:frontend/src/features/models/RunpodCatalogPanel.tsx, file:frontend/src/features/commander/TeamRunpod.tsx 撮影: RUNPOD_SHOTS=<フォルダ> で <フォルダ>/<幅>-<場面>.png に残す。 */
+
+- RunPod の目録 ${label}px: 構成と単価が並び、用意するは見積りを確かめてから
+- RunPod の目録 ${label}px（エキスパート）: 選び方の細則・出典・ライセンスが開く
+- Nexarch ${label}px: 区分が決まっていないチームでは RunPod を選べない（理由が出る）
+
 ### frontend/e2e/runpod-cost.spec.ts
 
 目的: RunPod の「いまの費用」の画面の E2E。API はモック（実際の RunPod へは呼ばない）。 目的: (1) 設定の要約カードの上部と Nexarch の RunPod の見出しに、残高・今日（上限）・いま 1 時間あたりの額が出る (2) 動いている物があれば上限までの目安が出て、止まっていれば「0 ドル/時（止まっている）」で目安は出ない (3) 今月と内訳（Pod・endpoint）は普段は隠れ、エキスパートで開く (4) 320px・1280px で横はみ出しが無い。 根拠: 利用者の要望（2026-12-04「RunPod で現在費用も表示して欲しい」）。
@@ -7996,8 +8025,8 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 599・試験 4989・目的の未記入 2（ラベル無しの従来の説明 176・対象を書いていない 405）
-- 対象が消えた試験（統廃合の候補）: 21 件
+- 試験ファイル 601・試験 5008・目的の未記入 2（ラベル無しの従来の説明 176・対象を書いていない 405）
+- 対象が消えた試験（統廃合の候補）: 23 件
 
   - `backend/tests/test_commander_team_defaults.py`: `api:PUT /commander/settings/team-default-values`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_commander_team_defaults.py`: `api:GET /commander/settings/team-default-values`（api の一覧に無い（消えた・改名した））
@@ -8017,7 +8046,9 @@
   - `backend/tests/test_node_wake.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
   - `backend/tests/test_runpod.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
   - `backend/tests/test_runpod_auto.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
+  - `backend/tests/test_runpod_catalog.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
   - `backend/tests/test_runpod_lifecycle.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
+  - `frontend/e2e/runpod-catalog.spec.ts`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
   - `frontend/e2e/settings-ux-shots.spec.ts`: `route:/settings`（route の一覧に無い（消えた・改名した））
   - `frontend/e2e/settings-ux.spec.ts`: `route:/settings`（route の一覧に無い（消えた・改名した））
 
@@ -8042,10 +8073,10 @@
 | `llm-gateway` | 3 | 7 |
 | `logs` | 2 | 0 |
 | `memory` | 0 | 0 |
-| `models` | 15 | 90 |
+| `models` | 15 | 92 |
 | `news` | 1 | 27 |
-| `nexarch` | 5 | 34 |
-| `opencode` | 3 | 28 |
+| `nexarch` | 5 | 36 |
+| `opencode` | 3 | 29 |
 | `patents` | 0 | 10 |
 | `platform-core` | 1 | 1 |
 | `project-lab` | 5 | 15 |
