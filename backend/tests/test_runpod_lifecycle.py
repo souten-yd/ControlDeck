@@ -42,9 +42,30 @@ class LifeFake(Fake):
         self.fail_gpu: set[str] = set()
         self.pod_status_after_create = "RUNNING"
         self.seq = 0
+        self.pod_keys: dict[str, str] = {}
+        self.proxy_ready = True            # Pod の vLLM が /v1/models に答えるか
+        self.proxy_calls: list[tuple[str, str, str]] = []     # (host, path, authorization)
+
+    def pod_key_of(self, pod_id: str) -> str:
+        """作成の本文の cmd に付いた --api-key（Pod ごとの鍵）。"""
+        return self.pod_keys.get(pod_id, "")
 
     def handler(self, request: httpx.Request) -> httpx.Response:
         path, method = request.url.path, request.method
+        if request.url.host.endswith(".proxy.runpod.net"):
+            # Pod の中継（vLLM）。RunPod の管理用の鍵ではなく、Pod ごとの鍵だけを受け付ける
+            auth = request.headers.get("authorization", "")
+            self.proxy_calls.append((request.url.host, path, auth))
+            pod_id = request.url.host.split(".")[0].rsplit("-", 1)[0]
+            if not self.proxy_ready:
+                return httpx.Response(503, json={})
+            if auth != f"Bearer {self.pod_key_of(pod_id)}" or not auth.endswith(self.pod_key_of(pod_id)) or not self.pod_key_of(pod_id):
+                return httpx.Response(401, json={})
+            if path == "/v1/models":
+                return httpx.Response(200, json={"data": [{"id": "org/small-8b"}]})
+            if path == "/v1/chat/completions":
+                return httpx.Response(200, json={"choices": [{"message": {"content": "from-pod"}}]})
+            return httpx.Response(404, json={})
         if request.headers.get("authorization") != f"Bearer {KEY}":
             return httpx.Response(401, json={})
         body = json.loads(request.content) if request.content else {}
@@ -76,6 +97,8 @@ class LifeFake(Fake):
             self.seq += 1
             pod = {"id": f"podnew{self.seq}", "name": body["name"], "status": self.pod_status_after_create, "cost": 0.4}
             self.pods.append(pod)
+            if "--api-key" in body.get("cmd", []):
+                self.pod_keys[pod["id"]] = body["cmd"][body["cmd"].index("--api-key") + 1]
             return httpx.Response(200, json=pod)
         if path.startswith("/v2/pods/") and method == "DELETE":
             pid = path.split("/")[3]

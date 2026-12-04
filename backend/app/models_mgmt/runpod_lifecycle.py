@@ -19,6 +19,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import math
 import re
 import time
@@ -34,6 +35,7 @@ _PORT_RE = re.compile(r"^\d{2,5}/(http|tcp)$")
 _ENV_KEY_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,63}$")
 _SECRET_ENV_RE = re.compile(r"(?i)(control_?deck|gateway|commander|passw|secret|private|api_?key|_key$|token|credential|cookie)")
 _ENV_ALLOWED = {"HF_TOKEN", "HUGGING_FACE_HUB_TOKEN"}     # 公開の重みの取得（制限つきのモデル）に要る。値が ControlDeck の鍵なら断る
+_MODEL_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,80}/[A-Za-z0-9][A-Za-z0-9._-]{0,120}")
 _PUBLIC_CLASSES = {"public", "open", "dev"}   # RunPod へ送ってよい区分（公開の資料・開発用）。これ以外は断る
 _PROTECTED_CLASSES = {"confidential", "local_only", "prohibited", "protected", "secret", "standard", "standards", "patent", "patents", "unpublished"}
 
@@ -223,8 +225,13 @@ def _ports(ports: list[str] | None) -> list[str]:
 async def create_pod(*, name: str, image: str, gpu_type_id: str | None = None, gpu_count: int = 1, cpu_id: str | None = None,
                      vcpu_count: int = 2, disk_gb: int = 30, volume_id: str | None = None, volume_path: str = "/workspace",
                      env: dict | None = None, ports: list[str] | None = None, cloud: str = "SECURE", expected_hours: float = 1.0,
-                     cmd: list[str] | None = None, auto: bool = False, model: str = "", dry_run: bool = False) -> dict:
-    """Pod を作る（GPU でも CPU でも）。費用の見込みが今日の残りに収まり、同時の数の上限の中のときだけ。"""
+                     cmd: list[str] | None = None, auto: bool = False, model: str = "", dry_run: bool = False,
+                     serve_model: str = "") -> dict:
+    """Pod を作る（GPU でも CPU でも）。費用の見込みが今日の残りに収まり、同時の数の上限の中のときだけ。
+
+    serve_model（Hugging Face の「組織/名前」）を渡すと vLLM の推論 Pod として作る: --api-key に Pod ごとの新しい乱数の鍵を付け
+    （鍵は暗号化して保存・ControlDeck の鍵は使わない）、作ったら推論ノード（trust=external）へ「起動中」で登録する。
+    準備ができたら見張り（reconcile_pod_nodes）か prepare が使えるようにする。"""
     if cloud not in ("SECURE", "COMMUNITY"):
         raise RunpodError("クラウドの種類は SECURE か COMMUNITY です")
     if not _IMAGE_RE.match(image or ""):
@@ -239,6 +246,19 @@ async def create_pod(*, name: str, image: str, gpu_type_id: str | None = None, g
         raise RunpodError(f"見込み時間は 0.05〜{MAX_POD_HOURS:g} 時間です")
     safe_env = check_env(env)
     port_list = _ports(ports)
+    pod_key = ""
+    if serve_model:
+        if not _MODEL_RE.fullmatch(serve_model):
+            raise RunpodError("モデル名は Hugging Face の「組織/名前」の形で渡してください")
+        if gpu_type_id is None:
+            raise RunpodError("推論の Pod には GPU が要ります")
+        if any("--api-key" in str(c) for c in (cmd or [])):
+            raise RunpodError("--api-key は ControlDeck が Pod ごとに作ります（渡さないでください）")
+        pod_key = runpod.new_pod_key()
+        model = model or serve_model
+        if f"{runpod.POD_SERVE_PORT}/http" not in port_list:
+            port_list = port_list + [f"{runpod.POD_SERVE_PORT}/http"]
+        cmd = list(cmd or ["--model", serve_model, "--max-model-len", "8192"])
     if volume_id:
         _check_id(volume_id, "ネットワークボリューム")
     if gpu_type_id:
@@ -260,7 +280,7 @@ async def create_pod(*, name: str, image: str, gpu_type_id: str | None = None, g
     if port_list:
         body["ports"] = port_list
     if cmd:
-        body["cmd"] = [str(c) for c in cmd][:40]
+        body["cmd"] = [str(c) for c in cmd][:40] + (["--api-key", pod_key] if pod_key else [])
     if volume_id:
         body["mounts"] = {"network": [{"volumeId": volume_id, "path": volume_path}]}
     plan = {"name": pod_name, "rate_per_hr": round(rate_hr, 4), "hours": float(expected_hours), **gate, "cpu": gpu_type_id is None}
@@ -270,10 +290,22 @@ async def create_pod(*, name: str, image: str, gpu_type_id: str | None = None, g
     pod_id = str(created.get("id") or "") if isinstance(created, dict) else ""
     if not _ID_RE.match(pod_id):
         raise RunpodError("RunPod が Pod の id を返しませんでした")
-    runpod.remember_created(pod_id, "pod", pod_name, auto=auto, model=model, rate_per_hr=round(rate_hr, 4), stopped_at=0)
+    runpod.remember_created(pod_id, "pod", pod_name, auto=auto, model=model, rate_per_hr=round(rate_hr, 4), stopped_at=0,
+                            serve=bool(serve_model), expires_at=round(time.time() + float(expected_hours) * 3600 * 1.5 + 900) if auto else 0)
     runpod.touch_pod(pod_id)
-    runpod._audit_log.info("audit action=runpod.pod.create pod=%s rate=%.3f auto=%s", pod_id, rate_hr, auto)  # noqa: SLF001
-    return {**plan, "id": pod_id, "status": str(created.get("status") or created.get("desiredStatus") or "CREATED")}
+    runpod._audit_log.info("audit action=runpod.pod.create pod=%s rate=%.3f auto=%s serve=%s", pod_id, rate_hr, auto, bool(serve_model))  # noqa: SLF001
+    node_id = ""
+    if serve_model:
+        from app.models_mgmt import nodes
+
+        await asyncio.to_thread(runpod.set_pod_key, pod_id, pod_key)
+        try:
+            node = await asyncio.to_thread(nodes.register_pod_node, pod_id, model=serve_model, name=pod_name, pending=True)
+            node_id = node["id"]
+            runpod._audit_log.info("audit action=runpod.pod.node_register pod=%s node=%s", pod_id, node_id)  # noqa: SLF001
+        except (ValueError, nodes.NodeError) as exc:
+            runpod.logger.warning("Pod %s の推論ノードを登録できませんでした: %s", pod_id, exc)
+    return {**plan, "id": pod_id, "node_id": node_id, "status": str(created.get("status") or created.get("desiredStatus") or "CREATED")}
 
 
 async def delete_pod(pod_id: str, *, force_foreign: bool = False) -> dict:
@@ -281,8 +313,11 @@ async def delete_pod(pod_id: str, *, force_foreign: bool = False) -> dict:
     _foreign_guard(pod_id, force_foreign, "Pod")
     foreign = not runpod.is_created(pod_id)
     await runpod._request("DELETE", API_BASE, f"/v2/pods/{pod_id}", timeout=30)  # noqa: SLF001
-    runpod.forget_created(pod_id)
+    runpod.forget_created(pod_id)             # 推論の鍵も一緒に消える
     runpod._touch.pop(pod_id, None)  # noqa: SLF001
+    from app.models_mgmt import nodes
+
+    await asyncio.to_thread(nodes.remove_pod_node, pod_id)      # 消したら推論ノードも外す
     runpod._audit_log.warning("audit action=runpod.pod.delete pod=%s foreign=%s", pod_id, foreign)  # noqa: SLF001
     return {"id": pod_id, "deleted": True, "foreign": foreign}
 
@@ -551,6 +586,70 @@ async def wait_pod_ready(pod_id: str, timeout_s: float) -> bool:
         await _sleep(READY_POLL_S)
 
 
+async def wait_pod_serving(pod_id: str, timeout_s: float) -> bool:
+    """Pod が RUNNING になり、vLLM が /v1/models に答える（Pod の鍵つき）まで待って、推論ノードを使えるようにする。"""
+    from app.models_mgmt import nodes
+
+    deadline = _mono() + timeout_s
+    while True:
+        pod = next((p for p in await runpod.list_pods() if p["id"] == pod_id), None)
+        if pod and pod["status"] == "RUNNING":
+            node = await asyncio.to_thread(nodes.get, runpod.POD_NODE_PREFIX + pod_id)
+            if node is not None:
+                try:
+                    ids = await runpod.pod_models(node)
+                except (RunpodError, ValueError):
+                    ids = []
+                if ids:
+                    await asyncio.to_thread(nodes.set_pod_ready, pod_id, ids)
+                    return True
+        if _mono() >= deadline:
+            return False
+        await _sleep(READY_POLL_S)
+
+
+async def reconcile_pod_nodes() -> dict:
+    """見張りから 1 分ごと: 推論の Pod のノードを実際の Pod に合わせる。
+    Pod が消えた・止まった → ノードを外す。準備中のノードは vLLM が答えたら使えるようにする（手動で作った Pod もここで使えるようになる）。"""
+    from app.models_mgmt import nodes
+
+    served = {k: v for k, v in runpod.created_items().items() if v.get("kind") == "pod" and v.get("serve")}
+    if not served:
+        return {"removed": [], "ready": []}
+    pods = {p["id"]: p for p in await runpod.list_pods()}
+    removed, ready = [], []
+    for pod_id in served:
+        pod = pods.get(pod_id)
+        if pod is None or pod["status"] in ("EXITED", "TERMINATED"):
+            if await asyncio.to_thread(nodes.remove_pod_node, pod_id):
+                removed.append(pod_id)
+            continue
+        node = await asyncio.to_thread(nodes.get, runpod.POD_NODE_PREFIX + pod_id)
+        if node is not None and node.get("pending") and pod["status"] == "RUNNING":
+            try:
+                ids = await runpod.pod_models(node)
+            except (RunpodError, ValueError):
+                continue
+            if ids and await asyncio.to_thread(nodes.set_pod_ready, pod_id, ids):
+                ready.append(pod_id)
+    return {"removed": removed, "ready": ready}
+
+
+async def cleanup_expired() -> list[str]:
+    """お任せ・一括処理で借りた Pod が期限（見込み時間の 1.5 倍＋15 分）を過ぎたら削除する（release を忘れても課金が続かない）。"""
+    now, deleted = time.time(), []
+    for pod_id, rec in list(runpod.created_items().items()):
+        exp = float(rec.get("expires_at") or 0)
+        if rec.get("kind") == "pod" and rec.get("auto") and exp and now >= exp:
+            try:
+                await delete_pod(pod_id)
+                deleted.append(pod_id)
+                runpod.auto_log_add(f"Pod {pod_id} を削除", "借りた期限を過ぎたので片付けた（release されなかった）", 0.0)
+            except RunpodError as exc:
+                runpod.logger.warning("Pod %s を削除できませんでした: %s", pod_id, exc)
+    return deleted
+
+
 async def prepare(*, model: str, duration_min: float = 10.0, data_class: str | None, vram_gb: float | None = None,
                   use_volume: bool = False) -> dict:
     """お任せ: 仕事に要る GPU を決めて、作る→待つ→（使えるよう登録）。片付けは release か見張りが行う。"""
@@ -601,22 +700,46 @@ async def prepare(*, model: str, duration_min: float = 10.0, data_class: str | N
             made = await create_pod(name=model.split("/")[-1], image=VLLM_POD_IMAGE, gpu_type_id=cand["gpu_id"], gpu_count=cand["count"],
                                     disk_gb=60, cloud=cand["cloud"], expected_hours=plan["hours"], ports=["8000/http"],
                                     env={"HF_HOME": "/workspace/hf"} if volume_id else None, volume_id=volume_id or None,
-                                    cmd=["--model", model, "--max-model-len", "8192"], auto=True, model=model)
+                                    auto=True, model=model, serve_model=model)
             runpod.auto_log_add(f"Pod {made['id']} を作成（{model}）", why, made["est_usd"])
-            ready = await wait_pod_ready(made["id"], float(cfg["cold_start_wait_s"]))
+            ready = await wait_pod_serving(made["id"], float(cfg["cold_start_wait_s"]))
             if not ready:
                 await delete_pod(made["id"])
                 runpod.auto_log_add(f"Pod {made['id']} を削除", "準備が待ち時間内に終わらなかったので課金を止めた", 0.0)
                 last_error = "Pod の準備が待ち時間内に終わりませんでした"
                 continue
-            return {"shape": "pod", "id": made["id"], "gpu": cand["name"], "est_usd": made["est_usd"], "ready": True, "plan": plan,
-                    "note": "仕事が終わったら release で削除します（止まったら見張りも自動で削除します）"}
+            return {"shape": "pod", "id": made["id"], "node_id": made["node_id"], "gpu": cand["name"], "est_usd": made["est_usd"], "ready": True,
+                    "plan": plan, "note": "仕事が終わったら release で削除します（止まった・期限を過ぎたら見張りも自動で削除します）"}
         except RunpodError as exc:
             last_error = str(exc)        # 在庫なし・上限などは次に安い GPU を試す。費用・守りの断りは同じ理由で全部断られる
             if any(w in last_error for w in ("断りました", "収まりません", "同時に動かす Pod の上限")):
                 break
     runpod.auto_log_add(f"作れなかった（{model}）", last_error or "候補がありません", 0.0)
     raise RunpodError(f"RunPod に準備できませんでした: {last_error}。手元の GPU で待つか、後でやり直してください")
+
+
+@contextlib.asynccontextmanager
+async def batch(*, model: str, duration_min: float, data_class: str | None, vram_gb: float | None = None):
+    """一括処理（30 分以上）の口: prepare → 使う → release。Nexarch の仕事・Knowledge の一括処理から「RunPod で回す」を選ぶ。
+
+        async with batch(model="org/name", duration_min=90, data_class="public") as job:
+            ... job["headers"] を付けてゲートウェイへ job["model"] を投げる ...
+
+    守る区分・区分が分からない資料は prepare の最初で断る（RunpodError）。出るときは必ず片付ける（Pod は削除）。
+    片付けに失敗しても期限切れの掃除（cleanup_expired）が消す。Serverless（30 分未満を渡したとき）は endpoint を残す（worker は 0）。"""
+    from app.models_mgmt.runpod_auto import DATA_CLASS_HEADER
+
+    info = await prepare(model=model, duration_min=duration_min, data_class=data_class, vram_gb=vram_gb)
+    handle = {"model": model, "id": info["id"], "shape": info["shape"], "node_id": info.get("node_id", ""),
+              "headers": {DATA_CLASS_HEADER: str(data_class or "").strip().lower()}, "est_usd": info.get("est_usd")}
+    try:
+        yield handle
+    finally:
+        if info["shape"] == "pod":
+            try:
+                await release(info["id"])
+            except RunpodError as exc:
+                runpod.logger.warning("Pod %s の片付けに失敗しました（期限切れの掃除が消します）: %s", info["id"], exc)
 
 
 async def release(item_id: str) -> dict:

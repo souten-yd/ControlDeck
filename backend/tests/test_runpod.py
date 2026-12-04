@@ -152,7 +152,7 @@ def test_no_limit_blocks_everything_with_message(rp):
     asyncio.run(runpod.sync_nodes())
     assert runpod.block_reason() == runpod.NEED_LIMIT
     with pytest.raises(HTTPException) as exc:
-        node_router.plan_sync("org/public-model", "chat", False)
+        node_router.plan_sync("org/public-model", "chat", False, "public")
     assert exc.value.status_code == 503 and "上限を決めてください" in exc.value.detail
     with pytest.raises(runpod.RunpodError) as pod:
         asyncio.run(runpod.pod_action("pod1", "start"))
@@ -163,13 +163,13 @@ def test_no_limit_blocks_everything_with_message(rp):
 def test_limit_reached_refuses_requests_and_stops_managed_pods_only(rp):
     _sync_and_limit(5.0)
     asyncio.run(runpod.pod_action("pod1", "start"))        # ControlDeck が起動した Pod（管理下）
-    assert [c.id for c in node_router.plan_sync("org/public-model", "chat", False)] == ["runpod-ep1"]
+    assert [c.id for c in node_router.plan_sync("org/public-model", "chat", False, "public")] == ["runpod-ep1"]
     rp.spend_serverless, rp.spend_pods = 3.0, 2.5
     result = asyncio.run(runpod.guard_once())
     assert result["over"] is True and result["stopped"] == ["pod1"]          # 管理外の Pod（other）は止めない
     assert next(p for p in rp.pods if p["id"] == "other")["status"] == "RUNNING"
     with pytest.raises(HTTPException) as exc:
-        node_router.plan_sync("org/public-model", "chat", False)
+        node_router.plan_sync("org/public-model", "chat", False, "public")
     assert exc.value.status_code == 503 and "上限" in exc.value.detail
     with pytest.raises(runpod.RunpodError):
         asyncio.run(runpod.pod_action("pod1", "start"))
@@ -185,19 +185,19 @@ def test_idle_managed_pod_is_stopped(rp):
 
 def test_confidential_work_never_reaches_runpod(rp, monkeypatch):
     _sync_and_limit()
-    assert node_router.plan_sync("org/public-model", "chat", False)       # 通常の仕事は振られる
+    assert node_router.plan_sync("org/public-model", "chat", False, "public")       # 通常の仕事は振られる
     monkeypatch.setattr(node_router, "_local_candidate", lambda model: None)
     with pytest.raises(HTTPException) as exc:
-        node_router.plan_sync("org/public-model", "chat", True)           # 守る資料・秘密の印
+        node_router.plan_sync("org/public-model", "chat", True, "public")           # 守る資料・秘密の印
     assert exc.value.status_code == 503 and "クラウドへは回しません" in exc.value.detail
-    assert not [c for c in (node_router.plan_sync("org/public-model", "chat", False) or []) if c.hand]
+    assert not [c for c in (node_router.plan_sync("org/public-model", "chat", False, "public") or []) if c.hand]
 
 
 def test_protected_text_is_removed_from_external_candidates(rp, monkeypatch):
     from app.models_mgmt import content_guard
 
     _sync_and_limit()
-    plan = node_router.plan_sync("org/public-model", "chat", False)
+    plan = node_router.plan_sync("org/public-model", "chat", False, "public")
 
     async def ready():
         return object()
@@ -233,7 +233,7 @@ def test_cold_start_waits_and_shows_warming(rp):
 
     runpod._transport = httpx.MockTransport(delayed)  # noqa: SLF001
     response = asyncio.run(node_router.dispatch(None, {"model": "org/public-model", "messages": []},
-                                                node_router.plan_sync("org/public-model", "chat", False), confidential=False))
+                                                node_router.plan_sync("org/public-model", "chat", False, "public"), confidential=False))
     assert response.status_code == 200 and json.loads(response.body)["choices"][0]["message"]["content"] == "from-runpod"
     assert seen == {"warming": True, "status": "warming"}
     assert runpod.is_warming("runpod-ep1") is False and node["id"] == "runpod-ep1"

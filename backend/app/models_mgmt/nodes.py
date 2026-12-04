@@ -418,6 +418,8 @@ def api_key_of(node: dict) -> str:
     if node.get("provider"):
         from app.models_mgmt import runpod
 
+        if node.get("pod_id"):
+            return runpod.pod_key(str(node["pod_id"]))     # Pod ごとの推論の鍵（RunPod の管理用の鍵・ControlDeck の鍵は Pod へ送らない）
         return runpod.api_key()        # 鍵は RunPod の設定の 1 か所だけ（ノードごとには持たない）
 
     token = str(node.get("key") or "")
@@ -477,6 +479,8 @@ def is_available(node: dict) -> bool:
         from app.models_mgmt import runpod
 
         if not runpod.allowed():          # 上限が未設定・上限に達した間は振らない
+            return False
+        if node.get("pending"):           # Pod の準備中（推論サーバーが応答するまで）は振らない
             return False
     st = state(node["id"])
     return not st.busy and st.healthy is not False and time.monotonic() >= st.cooldown_until
@@ -827,7 +831,7 @@ def view(node: dict) -> dict:
     if provider:
         from app.models_mgmt import runpod
 
-        warming = runpod.is_warming(node["id"])
+        warming = runpod.is_warming(node["id"]) or bool(node.get("pending"))      # Pod の準備中も「起動中」と見せる
         if not runpod.allowed() and status in ("up", "unknown"):
             status = "blocked"
         elif warming:
@@ -839,7 +843,7 @@ def view(node: dict) -> dict:
         "trust": node["trust"], "effective_trust": trust, "trust_reason": reason,
         "trust_confirmed_at": node.get("trust_confirmed_at", ""), "trust_confirmed_by": node.get("trust_confirmed_by", ""),
         "tls_fingerprint": node.get("tls_fingerprint", ""), "tls_pinned": bool(node.get("tls_fingerprint")),
-        "has_key": bool(node.get("key")) or (bool(provider) and runpod.settings()["key_set"]), "tunnel": node.get("tunnel", ""), "secure_transport": secure_transport(node),
+        "has_key": bool(node.get("key")) or (bool(provider) and (bool(node.get("pod_id")) or runpod.settings()["key_set"])), "tunnel": node.get("tunnel", ""), "secure_transport": secure_transport(node),
         "models": list(node.get("models") or []), "slots": int(node.get("slots") or 0), "slots_total": slots_total(node),
         "slots_busy": slots_busy(node), "on_demand": bool(node.get("on_demand")), "enabled": bool(node.get("enabled", True)),
         "status": status, "busy_reason": st.busy_reason, "last_error": st.last_error,
@@ -906,7 +910,7 @@ def sync_runpod_nodes(endpoints: list[dict]) -> dict:
     added, removed = [], []
     with _lock:
         data = _load()
-        existing = {n["id"]: n for n in data["nodes"] if n.get("provider") == runpod.PROVIDER}
+        existing = {n["id"]: n for n in data["nodes"] if n.get("provider") == runpod.PROVIDER and not n.get("pod_id")}   # Pod のノードは別（register_pod_node）
         seen: set[str] = set()
         for ep in endpoints:
             node_id = runpod.NODE_PREFIX + str(ep["id"])
@@ -936,6 +940,67 @@ def sync_runpod_nodes(endpoints: list[dict]) -> dict:
     for node_id in removed:
         _states.pop(node_id, None)
     return {"added": added, "removed": removed, "count": len(seen)}
+
+
+def register_pod_node(pod_id: str, *, model: str, name: str, port: int = 0, pending: bool = True) -> dict:
+    """ControlDeck が作った vLLM の Pod を推論ノード（provider=runpod・trust=external）として登録する。
+    宛先は https://{podId}-{port}.proxy.runpod.net/v1 だけ（runpod.pod_proxy_url が記録のある Pod の id かを確かめる）。
+    鍵は Pod ごとの推論の鍵を runpod.json に暗号化して持つ（ノードには持たせない・ControlDeck の鍵は使わない）。
+    pending=True の間は「起動中」（振り分けの対象外）。準備ができたら set_pod_ready で使えるようにする。"""
+    from app.models_mgmt import runpod
+
+    url = runpod.pod_proxy_url(pod_id, port or runpod.POD_SERVE_PORT)       # 不正なら ValueError
+    node_id = runpod.POD_NODE_PREFIX + pod_id
+    with _lock:
+        data = _load()
+        node = next((n for n in data["nodes"] if n["id"] == node_id), None)
+        if node is None:
+            if len(data["nodes"]) >= MAX_NODES:
+                raise NodeError("推論ノードの登録数の上限です")
+            node = {"id": node_id, "name": _clean_name(f"RunPod Pod {name or pod_id}", node_id), "base_url": url, "key": "", "kind": "linux",
+                    "trust": "external", "trust_confirmed_at": "", "trust_confirmed_by": "", "tunnel": "", "slots": 4, "on_demand": False,
+                    "models": [], "enabled": True, "power": normalize_power(None), "tls_fingerprint": "", "provider": runpod.PROVIDER,
+                    "created_at": time.strftime("%Y-%m-%dT%H:%M:%S%z")}
+            data["nodes"].append(node)
+        node.update(base_url=url, trust="external", provider=runpod.PROVIDER, pod_id=pod_id, pending=bool(pending), models=[model] if model else [])
+        _save(data)
+    _states.pop(node_id, None)
+    return dict(node)
+
+
+def set_pod_ready(pod_id: str, models: list[str] | None = None) -> bool:
+    """準備ができた Pod のノードを使えるようにする（pending を外す）。ノードが無ければ False。"""
+    from app.models_mgmt import runpod
+
+    node_id = runpod.POD_NODE_PREFIX + pod_id
+    with _lock:
+        data = _load()
+        node = next((n for n in data["nodes"] if n["id"] == node_id), None)
+        if node is None:
+            return False
+        node["pending"] = False
+        if models:
+            node["models"] = sorted(set(models))
+        _save(data)
+    return True
+
+
+def remove_pod_node(pod_id: str) -> bool:
+    """Pod のノードを外す（Pod を消した・止まった・無くなったとき）。"""
+    from app.models_mgmt import runpod
+
+    node_id = runpod.POD_NODE_PREFIX + pod_id
+    with _lock:
+        data = _load()
+        before = len(data["nodes"])
+        data["nodes"] = [n for n in data["nodes"] if n["id"] != node_id]
+        if len(data["nodes"]) == before:
+            return False
+        if data["settings"].get("chat_main_node") == node_id:
+            data["settings"]["chat_main_node"] = ""
+        _save(data)
+    _states.pop(node_id, None)
+    return True
 
 
 def reset() -> None:

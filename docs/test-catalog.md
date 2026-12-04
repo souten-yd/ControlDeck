@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 387 ファイル、4314 テスト（目的の未記入 7 ファイル）
+- backend: 388 ファイル、4342 テスト（目的の未記入 7 ファイル）
 - E2E: 187 spec、470 テスト
 
 ## backend（backend/tests）
@@ -5018,6 +5018,39 @@
 - `test_closed_team_and_roles_cannot_choose_runpod`
 - `test_overview_shape_and_no_key`
 
+### backend/tests/test_runpod_auto.py
+
+目的: RunPod のお任せの配線: Pod の推論ノード登録・仕事から自動の準備と片付け・一括処理の口。 目的: (1) 手動・お任せで作った vLLM の Pod は、作った時点で推論ノード（trust=external）へ「起動中」で登録され、 vLLM が答えたら使え、消せば外れる。宛先は `https://{podId}-{port}.proxy.runpod.net/v1` で、ControlDeck が作った Pod の id の形だけ（任意のホストは断る） (2) 推論の鍵は Pod ごとに新しい乱数・暗号化して保存し、推論のときだけ付ける。ControlDeck・ゲートウェイ・RunPod の鍵は Pod へ送らず、 Pod の鍵は監査・ログ・保存ファイルの平文に出ない (3) 仕事から自動で準備するのは「目録の印」か「手元の GPU に載らない大きさ」で、要求が送ってよい区分（public・open・dev）を名乗るときだけ。 区分を付けない要求（分からない）・守る区分は RunPod へ回さず断る（決まり「分からない区分は断る」） (4) 費用の守り（1 日の上限）は自動の準備でも必ず通る。使い終わった Pod は止めて削除・期限切れも削除・推論の最中は止めない (5) 一括処理の口（batch）は prepare → 使う → release で、例外でも片付け、守る区分は最初に断る 根拠: 2026-12-04 利用者「RunPod の操作を一切せずに ControlDeck からいい感じに操作したい」。1 日 5 ドルの上限が最優先。 RunPod は模擬（httpx.MockTransport）。実際の RunPod へは通信しない（鍵は未入力・費用がかかる）。 対象: feature:ai-gateway, file:backend/app/models_mgmt/runpod_auto.py, file:backend/app/models_mgmt/runpod_lifecycle.py, file:backend/app/models_mgmt/nodes.py
+
+- `test_serve_pod_registers_pending_external_node_then_ready_then_delete_removes`
+- `test_pod_gone_or_stopped_removes_the_node`
+- `test_sync_endpoints_does_not_drop_pod_nodes`
+- `test_pod_not_serving_yet_stays_pending`
+- `test_pod_key_is_random_per_pod_encrypted_and_never_logged`
+- `test_inference_sends_only_the_pod_key_never_controldeck_or_runpod_keys`
+- `test_user_cannot_pass_their_own_api_key_flag`
+- `test_only_proxy_hosts_of_created_pod_ids_are_accepted`
+- `test_relay_refuses_a_tampered_pod_node`
+- `test_class_helpers_allow_only_public_open_dev`
+- `test_pod_node_is_not_used_when_the_request_does_not_name_a_public_class`
+- `test_manually_made_endpoint_also_requires_a_public_class`
+- `test_gateway_reads_class_from_header_and_treats_protected_as_confidential`
+- `test_registered_model_with_public_class_is_prepared_and_registered_as_warming_node`
+- `test_model_too_big_for_local_gpu_is_prepared_only_when_auto_is_on`
+- `test_models_that_fit_locally_or_exist_locally_or_unknown_vram_are_left_alone`
+- `test_unknown_or_protected_class_is_refused_without_any_runpod_call`
+- `test_concurrent_requests_for_the_same_model_prepare_once`
+- `test_run_models_api_validates_and_lists`
+- `test_daily_limit_refuses_the_automatic_prepare_with_503`
+- `test_no_limit_set_or_no_key_refuses_the_automatic_prepare`
+- `test_pod_slot_limit_refuses_a_batch_pod`
+- `test_idle_auto_pod_is_stopped_then_deleted_and_node_removed_but_busy_pod_is_kept`
+- `test_forgotten_pod_is_deleted_after_its_deadline`
+- `test_batch_prepares_yields_headers_and_always_releases`
+- `test_batch_refuses_protected_or_unknown_class_before_creating_anything`
+- `test_nexarch_mcp_tool_returns_how_to_use_and_release`
+- `test_gateway_end_to_end_refuses_unknown_class_and_prepares_for_public` — ゲートウェイの入口で: 目録の印のあるモデルへ、区分なしは 403（RunPod を呼ばない）・public は準備して Serverless へ中継する。
+
 ### backend/tests/test_runpod_lifecycle.py
 
 目的: RunPod の「準備から片付けまで」（作成・削除・お任せ）の試験。 目的: (1) 作った物に cd- の印と記録が付き、**削除・自動削除は ControlDeck が作った物だけ**（利用者が RunPod で作った物は force_foreign が要る） (2) 費用の守りが backend で掛かる: 見込み額が今日の残りを超えれば断る・同時の Pod の数・止まったまま N 時間の Pod は削除・Serverless の worker 最小は 0 固定 (3) 環境変数に ControlDeck・ゲートウェイ・RunPod の鍵を入れさせない (4) お任せの判断（形・GPU・上限・片付け）: 短い推論は Serverless・30 分以上は Pod・必要 VRAM を満たす最安・在庫なしは次・上限に収まらなければ作らない・ 守る区分の資料は送り先を選ぶ段で断る・作った endpoint は推論ノードに登録され、消せば外れる (5) 全操作が監査に残り、鍵・環境変数の値は残らない 根拠: 2026-12-04 利用者「Pod を作ったり…準備を丸々やってほしい／ユーザは RunPod の操作を一切せずに ControlDeck からいい感じに操作したい」。1 日 5 ドルの上限が最優先。 RunPod の API は模擬（httpx.MockTransport）。実際の RunPod へは呼ばない（鍵が無い・費用がかかる）。 対象: feature:ai-gateway, api:POST /api/v1/runpod/pods, file:backend/app/models_mgmt/runpod_lifecycle.py
@@ -7666,8 +7699,8 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 574・試験 4784・目的の未記入 2（ラベル無しの従来の説明 174・対象を書いていない 398）
-- 対象が消えた試験（統廃合の候補）: 11 件
+- 試験ファイル 575・試験 4812・目的の未記入 2（ラベル無しの従来の説明 174・対象を書いていない 398）
+- 対象が消えた試験（統廃合の候補）: 12 件
 
   - `backend/tests/test_commander_teams.py`: `api:GET /commander/teams`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_inference_nodes.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
@@ -7679,6 +7712,7 @@
   - `backend/tests/test_news_noesis_view.py`: `api:GET /news/noesis/things/{entity_id}`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_news_noesis_view.py`: `api:GET /news/noesis/search`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_runpod.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
+  - `backend/tests/test_runpod_auto.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
   - `backend/tests/test_runpod_lifecycle.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
 
 ### 機能ごとの試験（宣言＝対象に書いた・推定＝コードから）
@@ -7701,7 +7735,7 @@
 | `llm-gateway` | 3 | 6 |
 | `logs` | 2 | 0 |
 | `memory` | 0 | 0 |
-| `models` | 13 | 87 |
+| `models` | 13 | 88 |
 | `news` | 1 | 26 |
 | `nexarch` | 0 | 33 |
 | `opencode` | 3 | 28 |

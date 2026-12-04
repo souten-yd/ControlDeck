@@ -321,15 +321,24 @@ ROUTES: tuple[Route, ...] = (
           "settings.manage だけ。鍵は暗号化して data/nodes.json（0600・原子的に書く）へ保存し、返さない・監査にも残さない。宛先か鍵を変えると手元の昇格は取り消す（もう一度明示が要る）。"
           "空き枠は GET /inference-nodes/capacity と models_mgmt/capacity.snapshot の nodes（スウォームの capacity と同じ形）"),
     Route("runpod-inference", "gateway", "runpod", "gateway",
-          "RunPod の Serverless endpoint（https://api.runpod.ai/v2/<id>/openai/v1）へ推論を中継する。endpoint は推論ノード（provider=runpod・trust=external・on_demand）として自動登録され、ローカルと同じモデルの並びに「RunPod」の印だけ違って出る",
+          "RunPod の Serverless endpoint（https://api.runpod.ai/v2/<id>/openai/v1）と、ControlDeck が作った vLLM の Pod（https://{podId}-{port}.proxy.runpod.net/v1）へ推論を中継する。endpoint・Pod は推論ノード（provider=runpod・trust=external・on_demand）として自動登録され、ローカルと同じモデルの並びに「RunPod」の印だけ違って出る",
           ("confidential", "local_only", "content_fingerprint", "approval", "audit", "ssrf_guard", "no_secrets"),
           _o("models_mgmt/runpod.py", "models_mgmt/node_router.py", "models_mgmt/nodes.py", "models_mgmt/gateway.py"), "llm",
           "公開の重みのローカル LLM だけ。trust=external 固定（昇格できない）なので、秘密の印・守る資料・閉じたチーム（local_only）は振られない。印が無くても、本文が守るデータの指紋と一致したら外の候補から外す（照合できないときも外す）。"
-          "家から始めるだけ（RunPod 側は家への道も家の鍵も持たない）。冷えた起動は待って流す（上限は設定の cold_start_wait_s）。1 日の上限が未設定の間・上限に達した間は振らない"),
+          "家から始めるだけ（RunPod 側は家への道も家の鍵も持たない）。冷えた起動は待って流す（上限は設定の cold_start_wait_s）。1 日の上限が未設定の間・上限に達した間は振らない。"
+          "Pod の宛先は「ControlDeck が作った Pod の id（data/runpod.json の created に記録のある物）＋ポート」の形だけ（*.proxy.runpod.net の任意のホストは断る）。"
+          "Pod の推論は Pod ごとの新しい乱数の鍵（vLLM の --api-key・暗号化して保存）だけを付け、ControlDeck・ゲートウェイ・RunPod の鍵は送らない。RunPod のノードは全部（利用者が手で作った endpoint も例外なし）、要求が送ってよい区分（public・open・dev）を名乗るときだけ振る"),
+    Route("runpod-auto", "gateway", "runpod", "gateway",
+          "仕事から自動で RunPod の準備を呼ぶ（目録の「RunPod で動かす」の印、または手元の GPU に載らない大きさのモデルが指定されたとき prepare → 推論ノードへ登録 → 使う → 使い終わったら片付け）。一括処理（30 分以上）は batch（prepare → 使う → release）で Nexarch の MCP から",
+          ("confidential", "local_only", "content_fingerprint", "approval", "audit", "ssrf_guard", "no_secrets"),
+          _o("models_mgmt/runpod_auto.py", "models_mgmt/runpod_lifecycle.py", "models_mgmt/gateway.py", "models_mgmt/node_router.py"), "llm",
+          "要求が自分で区分（ヘッダ x-control-deck-data-class）を public・open・dev と名乗るときだけ。区分を付けない経路（OpenCode・アシスタント・外部のクライアント）は「分からない」として RunPod へ回さず 403（決まり「分からない区分は断る」）。"
+          "守る区分を名乗る要求は機密と同じく手元だけ。費用の守り（1 日の上限・同時の Pod 数・お任せの設定）は prepare の中で必ず通る。準備の間は「起動中」。"
+          "Pod は idle_stop_min で止めて削除・借りた期限（見込みの 1.5 倍＋15 分）を過ぎても削除・推論の最中は止めない。Serverless は worker 0 なので endpoint は残す"),
     Route("runpod-egress", "backend", "runpod", "egress",
-          "RunPod の管理 API への通信（api.runpod.io: 残高・GPU の単価・Serverless／Pod／テンプレート／ネットワークボリュームの一覧・作成・削除・課金履歴の今日の分／api.runpod.ai: endpoint の health）。鍵は Bearer",
+          "RunPod の管理 API への通信と Pod の推論の中継 *.proxy.runpod.net（api.runpod.io: 残高・GPU の単価・Serverless／Pod／テンプレート／ネットワークボリュームの一覧・作成・削除・課金履歴の今日の分／api.runpod.ai: endpoint の health／*.proxy.runpod.net: Pod の vLLM の /v1/models と推論）。管理 API の鍵は Bearer（Pod へは Pod ごとの鍵だけ）",
           ("confidential", "approval", "audit", "ssrf_guard", "no_secrets"), _o("models_mgmt/runpod.py", "models_mgmt/runpod_api.py"), "llm",
-          "宛先は api.runpod.io と api.runpod.ai の固定 URL（egress の検査つき・リダイレクトは辿らない）。送る直前に ensure_external_allowed（秘密の会話のスコープでは止める）。"
+          "宛先は api.runpod.io と api.runpod.ai の固定 URL、と Pod の推論の中継 *.proxy.runpod.net（ホストは ControlDeck が作った Pod の id＋ポートの形だけ。egress の検査つき・リダイレクトは辿らない）。送る直前に ensure_external_allowed（秘密の会話のスコープでは止める）。"
           "健康確認は health だけ（worker を起こさない・課金しない）。Pod の起動は 1 日の上限が決まっていて余裕があるときだけ。使わない Pod・上限に達したときは ControlDeck が起動した Pod を止める"),
     Route("runpod-settings", "frontend", "runpod", "api",
           "RunPod の API キー・1 日の上限・自動停止の設定と、Nexarch の RunPod のタイル（endpoint・Pod の状態・今日の使用額・起動と停止）",
@@ -341,7 +350,7 @@ ROUTES: tuple[Route, ...] = (
           _o("addons/agent_mcp.py", "models_mgmt/runpod_lifecycle.py", "models_mgmt/runpod_api.py", "models_mgmt/runpod.py"), "llm",
           "settings.manage だけ。費用の守りは backend（models_mgmt/runpod_lifecycle）: 作成・起動の前に「単価×見込み時間」を今日の残り（1 日の上限）と比べて断る・同時の Pod 数の上限・止まったまま N 時間の Pod は削除・Serverless の worker 最小は 0 固定。"
           "削除・自動停止は名前が cd- で作成の記録がある物だけ（利用者が RunPod の画面で作った物は force_foreign=true と画面の確認が要る・MCP からは消せない）。"
-          "環境変数に ControlDeck・ゲートウェイ・RunPod の鍵を入れさせない（名前と値で断る）。お任せは守る区分（機密・local_only・規格・未公開の特許）の仕事を送り先を選ぶ段で弾く。全操作を監査へ（鍵・環境変数の値は残さない）",
+          "環境変数に ControlDeck・ゲートウェイ・RunPod の鍵を入れさせない（名前と値で断る）。お任せは守る区分（機密・local_only・規格・未公開の特許）の仕事を送り先を選ぶ段で弾く。Pod は serve_model で vLLM の推論 Pod にでき、Pod ごとの鍵つきで推論ノードへ自動登録・消せば外れる。全操作を監査へ（鍵・環境変数の値は残さない）",
           tools=("control_deck.runpod_list", "control_deck.runpod_gpus", "control_deck.runpod_create_pod", "control_deck.runpod_pod_action",
                  "control_deck.runpod_delete", "control_deck.runpod_create_endpoint", "control_deck.runpod_auto")),
     Route("llm-cloud", "gateway", "openrouter", "gateway", "外部モデル（cloud:）へ転送。月の上限・データの扱い（zdr・deny）を要求ごとに付ける",
