@@ -52,7 +52,7 @@ async function mockApis(page: Page, rows = ROWS, opts: { delayMs?: number; fail?
     const url = new URL(route.request().url());
     const q = (url.searchParams.get("q") ?? "").trim();
     const found = rows.filter((r) => !q || matches(r, q));
-    const counts = { patent: 0, standard: 0, paper: 0, general: 0 } as Record<string, number>;
+    const counts = { patent: 0, standard: 0, paper: 0, book: 0, general: 0, research: 0 } as Record<string, number>;
     for (const r of found) counts[r.category] += 1;
     const perPage = Number(url.searchParams.get("per_page") || 50);
     const category = url.searchParams.get("category") || "patent";
@@ -289,7 +289,7 @@ for (const width of [390, 320, 1280]) for (const scheme of ["dark", "light"] as 
     await box.fill("試験");
     await box.press("Enter");
     const kinds = page.getByRole("group", { name: "種類" });
-    await expect(kinds.getByRole("button")).toHaveText([/^すべて\s*10$/, /^特許\s*1$/, /^規格\s*2$/, /^論文\s*1$/, /^一般\s*1$/, /^知識\s*4$/, /^ニュース\s*1$/]);
+    await expect(kinds.getByRole("button")).toHaveText([/^すべて\s*10$/, /^特許\s*1$/, /^規格\s*2$/, /^論文\s*1$/, /^本\s*0$/, /^一般\s*1$/, /^知識\s*4$/, /^ニュース\s*1$/]);
     await expect(page.getByTestId("search-results").getByRole("button")).toHaveCount(6);
     const cards = page.getByTestId("search-essences").getByRole("listitem");
     await expect(cards).toHaveCount(3);

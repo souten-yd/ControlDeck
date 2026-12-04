@@ -30,8 +30,8 @@ from app.knowledge import documents, federated, library, search_index, store, te
 
 logger = logging.getLogger("control_deck.knowledge.unified_search")
 
-TYPES = ("news", "patent", "standard", "paper", "general", "research", "thing", "event")
-LOCAL_TYPES = ("news", "patent", "standard", "paper", "general", "research")   # research＝調査（knowledge/research.py。一般の分野の文書。category=research）
+TYPES = ("news", "patent", "standard", "paper", "general", "book", "research", "thing", "event")
+LOCAL_TYPES = ("news", "patent", "standard", "paper", "general", "book", "research")   # book＝本（knowledge/books.py。category=book・資料集 kind=book。機密・local_only のまま）。 research＝調査（knowledge/research.py。一般の分野の文書。category=research）
 SORTS = ("relevance", "newest")
 SOURCES = ("local", "noesis")
 RRF_K = 60
@@ -231,8 +231,7 @@ def collection_names(conversations: bool = False) -> dict[str, list[str]]:
 def _type_of(ref: str, rows: dict[str, dict]) -> str:
     if ref.startswith("news:"):
         return "news"
-    category = (rows.get(ref) or {}).get("category") or "general"
-    return "general" if category == "book" else category   # 本は一般の分野の検索（種類 book は一覧の分類。守りは文書の方針が決める）
+    return (rows.get(ref) or {}).get("category") or "general"   # 本（category=book）は一般から分けて book。守りは文書の方針が決める
 
 
 def _norm_number(text: str) -> str:
@@ -571,14 +570,14 @@ def local_candidates(p: Params, q_en: str, vector, model: str, phase: str = "all
     cands: dict[str, Cand] = {}
     info = {"lists": {}}
     shards = []
-    if any(t in want for t in ("patent", "standard", "paper", "general", "research")):
+    if any(t in want for t in ("patent", "standard", "paper", "general", "book", "research")):
         shards += ["patents", "standards", "general"]
     if "news" in want:
         shards.append("news")
     scope = set(p.collections)
-    focus = bool(p.fields) and any(t in want for t in ("patent", "standard", "paper", "general", "research"))
+    focus = bool(p.fields) and any(t in want for t in ("patent", "standard", "paper", "general", "book", "research"))
     idx_ok = False
-    if phase in ("all", "text", "en") and any(t in want for t in ("patent", "standard", "paper", "general", "research")) and p.index:
+    if phase in ("all", "text", "en") and any(t in want for t in ("patent", "standard", "paper", "general", "book", "research")) and p.index:
         try:
             t_i = time.monotonic()
             search_index.ensure("docs", _stamp_of("docs"), lambda: search_index.refresh(rows, force=True))
@@ -623,7 +622,7 @@ def local_candidates(p: Params, q_en: str, vector, model: str, phase: str = "all
                     continue
                 _add(cands, ref, typ, name, rank, rows.get(ref), text)
     info["shards_ms"] = round((time.monotonic() - t_s) * 1000, 1)
-    if phase in ("all", "text") and any(t in want for t in ("patent", "standard", "paper", "general", "research")):
+    if phase in ("all", "text") and any(t in want for t in ("patent", "standard", "paper", "general", "book", "research")):
         rows_view = {r: v for r, v in rows.items() if not scope or v["collection"] in scope}
         if not idx_ok:
             for rank, ref in enumerate(meta_scores(p.q, rows_view), 1):
@@ -811,6 +810,8 @@ def _details(c: Cand, full: dict) -> dict:
         return {"media": row.get("media") or "", "translated": bool(row.get("translated")), "url": row.get("url") or ""}
     if c.type == "paper":
         return {"doi": row.get("number") or ""}
+    if c.type == "book":
+        return {"authors": row.get("authors") or [], "publisher": row.get("publisher") or "", "isbn": row.get("number") or "", "year": row.get("date") or ""}
     return {}
 
 
@@ -1141,7 +1142,7 @@ async def _search(p: Params, *, vector_fn=None, noesis_fn=None, rerank_fn=None) 
                     full = {"meta": d["meta"], "protected": _protected(d)}
                 except store.KnowledgeError:
                     pass
-            elif c.type in ("paper", "general", "research") and c.ref.split(":")[0] in store.SHARDS:
+            elif c.type in ("paper", "general", "book", "research") and c.ref.split(":")[0] in store.SHARDS:
                 full = {"protected": _protected({"ref": c.ref, "collection": c.row.get("collection"), "sensitivity": c.row.get("sensitivity"),
                                                  "ai_use": c.row.get("ai_use")})}
             out.append(_present(c, p, q_en, full))
