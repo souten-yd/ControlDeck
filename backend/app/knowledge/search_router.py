@@ -1,8 +1,9 @@
 """資料の串刺し検索 API: GET /api/v1/search（2026-12-02）。中身は knowledge/unified_search（route_map: search-unified）。
 
 引数: q・types（news,patent,standard,paper,general,thing,event。省略で全部）・from/to（日付 YYYY[-MM[-DD]]）・publisher・assignee・section（CPC の大分類 A〜H）・
-source（local・noesis）・sort（relevance・newest）・page・per_page・fields（title,abstract,claims,problem,solution,effects,body,scope,number）・claims（independent|all）・collection（範囲の指定。繰り返し可）。
-戻り: items・facets・took_ms・timing_ms（内訳）・notes・total・page・pages・query。権限は knowledge の閲覧（workflows.run）と同じ。監査は語でなく長さだけ。
+source（local・noesis）・sort（relevance・newest）・page・per_page・related（上位の書誌の関係を 1 段）・drop_superseded（規格の旧版を除く）・cumulative（先頭からこのページの終わりまでを返す。続きの読み込み用）・fields（title,abstract,claims,problem,solution,effects,body,scope,number）・claims（independent|all）・collection（範囲の指定。繰り返し可）。
+戻り: items・facets・took_ms・timing_ms（内訳）・notes・total・page・pages・more（続きがあるか）・query。
+続きのページ（page≥2）は、種類ごと・リストごとの深さを 30 から（page+1）×per_page（上限 300）へ深くして探す（1 ページ目の速さは変えない。2026-12-04）。権限は knowledge の閲覧（workflows.run）と同じ。監査は語でなく長さだけ。
 """
 from __future__ import annotations
 
@@ -27,7 +28,8 @@ async def search(
         source: str = Query("", pattern="^(|local|noesis)$"), sort: str = Query("relevance", pattern="^(relevance|newest)$"),
         page: int = Query(1, ge=1, le=100), per_page: int = Query(20, ge=1, le=50),
         fields: str = Query("", max_length=120), claims: str = Query("all", pattern="^(all|independent)$"),
-        collection: list[str] = Query(default=[]), user: User = VIEW, db: Session = Depends(get_db)):
+        collection: list[str] = Query(default=[]), related: bool = Query(False), drop_superseded: bool = Query(False), cumulative: bool = Query(False),
+        user: User = VIEW, db: Session = Depends(get_db)):
     try:
         bad = [f for f in fields.split(",") if f.strip() and f.strip() not in search_index.FIELDS]
         if bad:
@@ -36,11 +38,22 @@ async def search(
             q=q, types=unified_search.parse_types(types), date_from=unified_search._date(date_from), date_to=unified_search._date(date_to),
             publisher=publisher, assignee=assignee, section=section.upper(), source=source, sort=sort, page=page, per_page=per_page,
             collections=tuple(collection), consumer="human", user_id=user.id,
-            fields=tuple(f.strip() for f in fields.split(",") if f.strip()), claims=claims)
+            fields=tuple(f.strip() for f in fields.split(",") if f.strip()), claims=claims, related=related, cumulative=cumulative)
         out = await unified_search.search(params)
     except unified_search.SearchError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     out = {k: v for k, v in out.items() if not k.startswith("_")}
+    if drop_superseded:      # 画面の「探す」: 規格の旧版を現行の要求として出さない（POST /knowledge/find と同じ扱い。このページの中から除く）
+        import asyncio
+
+        from app.knowledge import standards
+
+        def keep(rows: list[dict]) -> list[dict]:
+            local = [r for r in rows if r.get("local_ref")]
+            ok = {d["ref"] for d in standards.drop_superseded([{"ref": r["local_ref"]} for r in local])}
+            return [r for r in rows if not r.get("local_ref") or r["local_ref"] in ok]
+        out["items"] = await asyncio.to_thread(keep, out["items"])
+        out["related"] = await asyncio.to_thread(keep, out.get("related") or [])
     audit.record(db, "knowledge.search", user=user, resource_type="knowledge", result="success", request=request,
                  metadata={"query_len": len(q), "types": out["query"]["types"], "count": out["total"], "noesis": out["query"]["noesis_used"],
                            "took_ms": out["took_ms"]})

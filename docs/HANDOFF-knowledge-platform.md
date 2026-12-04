@@ -10,6 +10,10 @@
 
 最終更新: 2026-11-29 Nexarch タスク #5（文書）で R3-6 の一括取り込み・書き出しと CLI の完了を反映 — 前回は 2026-11-22 K3（知識マップ・技術仮説のリンク）を追加（K1a・K1b・K2・K3 完了、GLM-5.3、開発の箱の OpenCode）
 
+## 画面の作り直し（2026-12-04）
+
+Knowledge の画面を作り直した。**画面を触る前に `docs/design-knowledge-ux.md` を読む**（入口は 探す・資料・入れる。資料の詳細はシートもページも `library/LibraryDocument.tsx` の 1 部品で、区画は 読む／概要／AI の道具。道具を足すときは `DocTools.tsx` の行に足し、空の欄を並べない。画面の検索は `GET /api/v1/search`・模擬は `e2e/support/searchMock.ts`）。未対応は同文書の §6。
+
 ## 全文の翻訳キュー（2026-12-04）
 
 資料の英語の全文を日本語に訳すサーバー側のキュー。コードは `backend/app/knowledge/translate_queue.py`（台帳・実行・待避）・`translate_router.py`（API）・訳し方は従来どおり `doc_translate.py`。画面は `frontend/src/features/knowledge/FullTranslate.tsx`（資料の詳細）・`TranslateQueue.tsx`（Knowledge の「翻訳」タブ）。

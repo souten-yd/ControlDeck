@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { presetExpert } from "./support/expert";
 import { establishSession, hasSession } from "./support/session";
 
 /** 取り込み品質の段（速い・標準・高品質・最高）の選択: PDF の追加（取り込み）・作り直し・設定の既定。
@@ -14,6 +15,7 @@ for (const width of [1280, 320]) {
     test.skip(!hasSession(), "ログイン情報がありません");
     await page.setViewportSize({ width, height: width === 320 ? 700 : 950 });
     await establishSession(page, context);
+    await presetExpert(page, true);   // 2026-12-04: コレクションの設定・作り直しはエキスパートの中
     await page.goto("/knowledge?tab=collections&view=manage");
     const name = `e2eq${width}`;
     await page.getByRole("button", { name: "コレクション作成" }).click();
