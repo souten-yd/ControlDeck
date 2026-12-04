@@ -31,6 +31,7 @@ export function UploadQueue({ accept, hint, start, onFinished, disabled = false,
     o.pending -= 1;
     if (o.pending === 0) { onFinished?.({ ok: o.ok, failed: o.failed }); outcome.current = { ok: 0, failed: 0, pending: 0 }; }
   };
+  const exts = accept.split(",").map((a) => a.trim().toUpperCase().replace(/^\./, "")).filter(Boolean).join("・");
   const allowed = (name: string) => accept.split(",").map((a) => a.trim().toLowerCase()).filter((a) => a.startsWith(".")).some((a) => name.toLowerCase().endsWith(a));
   const add = (list: FileList | File[] | null) => {
     const files = Array.from(list ?? []).slice(0, 20);
@@ -38,7 +39,7 @@ export function UploadQueue({ accept, hint, start, onFinished, disabled = false,
     for (const file of files) {
       const id = ++seq.current;
       const bad = !allowed(file.name);
-      setRows((r) => [...r, { id, name: file.name, size: file.size, phase: bad ? "error" : "wait", ratio: 0, error: bad ? `この種類は使えません（${hint}）` : undefined }]);
+      setRows((r) => [...r, { id, name: file.name, size: file.size, phase: bad ? "error" : "wait", ratio: 0, error: bad ? `この種類は使えません（使えるのは ${exts} だけです）` : undefined }]);
       if (bad) continue;
       outcome.current.pending += 1;
       // 1 件ずつ続けて送る（回線とサーバーの書き込みを取り合わない）。取り込みの Job は送り終わりの順にサーバー側で回る
