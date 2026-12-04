@@ -315,7 +315,8 @@ async def idle_unload_once(now: float | None = None) -> list[str]:
     if not policy.idle_unload_enabled:
         return []
     now = time.time() if now is None else now
-    deadline = now - policy.idle_unload_minutes * 60
+    from app.models_mgmt import llm_trace
+
     stopped: list[str] = []
     for runtime, item in await asyncio.to_thread(_loaded_models):
         alias = str(item["alias"])
@@ -327,7 +328,8 @@ async def idle_unload_once(now: float | None = None) -> list[str]:
             # start its clock now instead of stopping it immediately.
             mark_used(runtime, alias, at=now)
             continue
-        if last >= deadline:
+        # P2: 直近に降ろしてすぐ読み直されたモデルは、待ちを伸ばす（上限つき。使われなくなれば元の待ちへ）
+        if last >= now - llm_trace.effective_idle_minutes(alias, policy) * 60:
             continue
         if await asyncio.to_thread(_client_connected, int(item.get("port") or 0)):
             mark_used(runtime, alias, at=now)
@@ -340,9 +342,7 @@ async def idle_unload_once(now: float | None = None) -> list[str]:
             local_llm.invalidate_instances()      # P1: 解放したので、使い回している一覧を捨てる
             stopped.append(f"{runtime}:{alias}")
             logger.info("idle %s model unloaded: %s", runtime, alias)
-            # 影（P2）: 使われ方から見て待ちを伸ばすべきだったかを判断して記録するだけ（解放はこのまま）
-            from app.models_mgmt import llm_trace
-
+            # P2: 解放の履歴を残す（次の待ちを伸ばすかの材料）
             llm_trace.idle_release(runtime, alias, policy.idle_unload_minutes, now)
         else:
             logger.warning("idle %s model could not be unloaded: %s (%s)", runtime, alias, reason)

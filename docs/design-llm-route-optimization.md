@@ -156,6 +156,12 @@
 - 測定（`tools/llm-route-eval/measure_p1_reuse.py`・本番へ要求を投げない差し替え環境・一覧 1 回 19 ms）と判定は `~/ControlDeck-評価/2026-12-02-LLM経路P1の測定.md`。段 1 の鎖で、要求ごとに使い回しを捨てた場合の上乗せは 切 39.9 → 入 20.5 ms（list_n 2 → 1）。本番の 134 ms（list_n 5〜7）は差し替え環境では再現できないので、合格条件（中央値 50 ms 以下）の最終判定は本番で入にして `measure_overhead_live.py` と `/diagnostics/llm-usage` の `list_n`・`pre_total` で見る。
 - 副産物の修正: ゲートウェイの非ストリーム転送で、転送先へ接続できないと、変数名の重なり（`upstream`）で本来の `ConnectError` が `AttributeError` に化けていた。
 
+### 実装の状況（2026-12-04・段 3 = P2）
+
+- 利用者の許可（「他の要望があったら載せ替えればよいので問題ないと判断した」）を受けて、影から実際の延長へ進めた（`feat/llm-route-p2`）。設定 `RuntimePolicy.idle_adaptive_extend`（**既定は入**）・`idle_extend_max_minutes`（既定 90）。`llm_trace.effective_idle_minutes(alias, policy)` が、直近の解放が続けて 15 分以内に読み直されていた回数 streak から、待ちを 2 回で 2 倍・3 回以上で 3 倍（上限 90 分。基本の待ちが上限より長ければ基本のまま）にする。次の解放の後に 15 分以内の読み直しが無ければ streak が切れて基本の待ちへ戻る。サーバーモード中は伸ばさない。llama.cpp のアイドルの loop と Maya・Strata・Radiance・Sly の `idle_unload_once` が使う。
+- 載せ替え（`prepare_switch`・`release_for`）・Add-on への貸し出し（`release_for_addon`・`release_on_request`）・Strata の更新前の解放は、アイドルの待ちを見ずに降ろすので変わらない（試験 `test_idle_adaptive_extend.py`）。
+- 見込み（`tools/llm-route-eval/simulate_p2.py`・本番の journal の写し 11-22〜12-04・解放 76 回）: 30 分以内の読み直し 36 回・33.7 分のうち、**28 回・26.0 分が消える**。代わりに載せたまま余計に待つ時間が合計 4.9 時間（13 W として約 63 Wh）。確かめは実装後の `llm.idle.reread_*`（診断 `/diagnostics/llm-usage` の `idle`）で。
+
 ## 5. ルートマップとの対応（変える経路の id）
 
 | 段 | ルート | 変え方 |
