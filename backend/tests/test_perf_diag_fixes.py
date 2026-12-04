@@ -149,8 +149,8 @@ def test_optimize_db_retries_then_skips_instead_of_failing(monkeypatch):
 
 
 def test_swapped_does_not_count_queue_wait():
-    from app.models_mgmt import gateway
+    from app.models_mgmt import llm_admission      # 受け入れは gateway から llm_admission へ移した（P4。中身は同じ）
 
-    source = inspect.getsource(gateway)
+    source = inspect.getsource(llm_admission)
     line = next(l for l in source.splitlines() if l.strip().startswith("swapped = "))
     assert "waited" not in line and "loaded" in line

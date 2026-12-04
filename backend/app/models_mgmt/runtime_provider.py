@@ -73,6 +73,8 @@ class RuntimeChatRequest:
     tools: list[dict[str, Any]] | None = None
     # 要求の本文へそのまま足す OpenAI 互換の追加の項目（vLLM の skip_special_tokens など）。None は足さない
     extra_body: dict[str, Any] | None = None
+    # 呼び出し側（Add-on 用 AI ゲートウェイ）が、すでに llm_admission で受け入れ済み（二重に数えない）。
+    pre_admitted: bool = False
     # 記録用（llm_trace）。_prepare（起動・載せ替えの待ち）にかかった ms。provider が入れる。呼び出し側は触らない
     prepared_ms: float = 0.0
 
@@ -189,6 +191,7 @@ def check_destination(request: RuntimeChatRequest) -> None:
 async def post_json(
     request: RuntimeChatRequest, path: str, payload: dict[str, Any], *,
     timeout: float | None = None, base: str | None = None, normalize: bool = False, record: bool = True,
+    admit: bool = True,
 ) -> httpx.Response:
     """OpenAI 互換の endpoint へ JSON を POST する LLM の出口（chat/completions・embeddings・rerank 共通）。
 
@@ -196,14 +199,26 @@ async def post_json(
     応答の解釈と HTTP エラーの扱いは呼び出し側に任せる（ノードごとに文言・再送の規則が違うため）。
 
     record: ローカルのランタイムへの直結を使用の記録（llm_trace）へ 1 件足す。provider の complete は live_stats で
-    記録するので False で呼ぶ（二重に数えない）。ゲートウェイ宛はゲートウェイ側で記録するので足さない。"""
+    記録するので False で呼ぶ（二重に数えない）。ゲートウェイ宛はゲートウェイ側で記録するので足さない。
+
+    admit: chat/completions だけ、ローカルの管理下のモデル宛なら llm_admission の受け入れ（実行中の数・載せ替えの順番・
+    貸し出し中の待ち）を通す（設定 internal_admission が入のときだけ実際に待つ。切は数えるだけ）。provider の中から呼ぶときは
+    provider が 1 回の生成ぜんぶを受け入れているので False（二重に数えない）。埋め込み・rerank は通さない。"""
     check_destination(request)
     root = base if base is not None else request.base_url
     root = normalize_openai_base(root) if normalize else root.rstrip("/")
     started = time.monotonic()
-    async with httpx.AsyncClient(timeout=timeout if timeout is not None else request.timeout_seconds,
-                                 trust_env=not request.local_only, follow_redirects=False) as client:
-        response = await client.post(root + path, json=payload, headers=_request_headers(request))
+
+    import contextlib
+
+    from app.models_mgmt import llm_admission
+
+    admission = (llm_admission.internal(root, pre_admitted=request.pre_admitted)
+                 if admit and path.endswith("/chat/completions") else contextlib.nullcontext())
+    async with admission:
+        async with httpx.AsyncClient(timeout=timeout if timeout is not None else request.timeout_seconds,
+                                     trust_env=not request.local_only, follow_redirects=False) as client:
+            response = await client.post(root + path, json=payload, headers=_request_headers(request))
     if record:
         try:
             _record_direct(request, root, path, response, started)
@@ -241,8 +256,12 @@ class LlmRuntimeProvider(ABC):
         return len(self._active)
 
     async def complete(self, request: RuntimeChatRequest) -> str:
-        await self._timed_prepare(request)
-        return await self._complete_impl(request)
+        # P4: ローカルの管理下のモデルなら、1 回の生成ぜんぶ（起動・準備・推論）を受け入れる。切（既定）は影の記録だけ
+        from app.models_mgmt import llm_admission
+
+        async with llm_admission.internal(request.base_url, pre_admitted=request.pre_admitted):
+            await self._timed_prepare(request)
+            return await self._complete_impl(request)
 
     async def _timed_prepare(self, request: RuntimeChatRequest) -> None:
         started = time.monotonic()
@@ -258,13 +277,16 @@ class LlmRuntimeProvider(ABC):
         cancel_event = asyncio.Event()
         self._active[identifier] = cancel_event
         try:
-            await self._timed_prepare(request)
-            async for chunk in self._stream_impl(request, cancel_event):
+            from app.models_mgmt import llm_admission
+
+            async with llm_admission.internal(request.base_url, pre_admitted=request.pre_admitted):
+                await self._timed_prepare(request)
+                async for chunk in self._stream_impl(request, cancel_event):
+                    if cancel_event.is_set():
+                        raise GenerationCancelled("生成をキャンセルしました")
+                    yield chunk
                 if cancel_event.is_set():
                     raise GenerationCancelled("生成をキャンセルしました")
-                yield chunk
-            if cancel_event.is_set():
-                raise GenerationCancelled("生成をキャンセルしました")
         finally:
             self._active.pop(identifier, None)
 
@@ -377,7 +399,7 @@ class OpenAICompatibleRuntimeProvider(LlmRuntimeProvider):
         return "context size has been exceeded" in message.lower()
 
     async def _post(self, request: RuntimeChatRequest, payload: dict[str, Any]) -> httpx.Response:
-        return await post_json(request, "/chat/completions", payload, normalize=True, record=False)
+        return await post_json(request, "/chat/completions", payload, normalize=True, record=False, admit=False)
 
     async def _complete_impl(self, request: RuntimeChatRequest) -> str:
         from app.models_mgmt import live_stats

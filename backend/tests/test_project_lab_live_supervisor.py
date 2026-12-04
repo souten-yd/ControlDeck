@@ -69,7 +69,8 @@ def wait_for(predicate, timeout: float = 15.0, what: str = ""):
 
 class Live:
     def __init__(self, tmp_path: Path, *, mode: str, child_args: list[str], build: bool = False,
-                 paths: list[str] | None = None, ignore: list[str] | None = None) -> None:
+                 paths: list[str] | None = None, ignore: list[str] | None = None,
+                 debounce_ms: int = 150) -> None:
         self.project = (tmp_path / "proj").resolve()
         (self.project / ".controldeck").mkdir(parents=True)
         (self.project / "child.py").write_text(CHILD, encoding="utf-8")
@@ -80,7 +81,7 @@ class Live:
             "run_id": 7, "project": str(self.project), "cwd": str(self.project),
             "command": [sys.executable, "child.py", *child_args],
             "build": [sys.executable, "build.py"] if build else [], "mode": mode,
-            "paths": paths or ["**/*"], "ignore": ignore or [], "debounce_ms": 150,
+            "paths": paths or ["**/*"], "ignore": ignore or [], "debounce_ms": debounce_ms,
             "state_file": str(self.state), "child_pythonpath": None,
         }
         spec_file = tmp_path / "spec.json"
@@ -147,14 +148,16 @@ def test_rerun_runs_to_the_end_and_reports_exit_code(live):
 
 
 def test_a_burst_of_saves_runs_build_and_command_once(live):
-    run = live(mode="rerun", child_args=["once", "0"], build=True)
+    # まとめの窓は 600ms。150ms だと、負荷の高い全体実行で 30ms 間隔の保存の通知が遅れて窓を越え、
+    # build が 3 回になる揺れが出た（2026-12-04〜05 に 5 回・#53/#54）。試すのは「窓の中の連打を 1 回にまとめる」こと。
+    run = live(mode="rerun", child_args=["once", "0"], build=True, debounce_ms=600)
     wait_for(lambda: run.names().count("exited") == 1, what="1 回目")
     time.sleep(0.4)                              # 見張りが張られるのを待つ
     for name in ("a.txt", "b.txt", "c.txt"):
         (run.project / name).write_text("x", encoding="utf-8")
         time.sleep(0.03)
     wait_for(lambda: run.names().count("exited") == 2, what="2 回目")
-    time.sleep(1.0)
+    time.sleep(1.5)                              # 窓（600ms）を越えて、3 回目が起きないことを見る
     assert run.names().count("exited") == 2 and run.builds() == 2     # 最初の 1 回 + まとめた 1 回
     building = [item for item in run.phases() if item["phase"] == "building"][-1]
     assert building["changed"] == ["a.txt", "b.txt", "c.txt"]
