@@ -8,7 +8,7 @@
 ![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B-3776AB?logo=python&logoColor=white)
 ![FastAPI](https://img.shields.io/badge/backend-FastAPI-009688?logo=fastapi&logoColor=white)
 ![React](https://img.shields.io/badge/frontend-React%20%2B%20TypeScript-61DAFB?logo=react&logoColor=black)
-[![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
+[![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
 ![local-first](https://img.shields.io/badge/local--first-yes-blueviolet)
 ![no Docker required](https://img.shields.io/badge/Docker-not%20required-lightgrey)
 
@@ -269,4 +269,4 @@ Written in Japanese. [Implementation status](docs/implementation-status.md) is t
 
 ## License
 
-[MIT](LICENSE)
+[Apache License 2.0](LICENSE) — Copyright 2026 souten-yd.
