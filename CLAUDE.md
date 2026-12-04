@@ -26,6 +26,8 @@
 
 **情報源の目録（awesome リスト・2026-12-04 設計）**: awesome のリストを Noesis の connector で目録にし、DeepResearch の `catalog` で引く。計画は `docs/PLAN-source-catalog.md`。
 
+**DeepResearch を製品並みに（2026-12-04〜）**: 製品・OSS・コミュニティの調査をまとめた段取り（物差し → 資料の渡し方 → 検索 → 書き方 → 引用 → 規模と役割）。計画は `docs/PLAN-deepresearch-product-level.md`。
+
 ## 読む順
 
 1. `AGENTS.md`（と問題の台帳 `docs/ISSUES.md`。未対応・対応中の問題から片付ける）
