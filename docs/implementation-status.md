@@ -1,5 +1,13 @@
 # 実装状況
 
+## 2026-12-04 Knowledge の投入口を「端末のファイルを選んで送る」形へ
+
+- 利用者「本の投入口などはアクセスしている端末からデータを投入したい。AI assistant の添付機能はそうなっていた」。手本は `chat_attachments.py`（multipart・1 MiB ずつ・413・失敗で消す）と `uploadWithProgress`（`api/client.ts` へ移し共通化）。
+- 洗い出したパス入力: 本 `books/pdf-jobs`、PDF `collections/{name}/pdf-jobs`、規格 `standards` の `pdf_path`、テキスト `ingest-jobs`（と同期版 `documents`）の `path`、特許文献 `patents/literature` の `path`（画面なし）。一括 import は元から upload。いずれも `upload_id` を取れるようにし、path はエキスパートに残した。
+- 新設 `POST /knowledge/uploads`（`knowledge/upload.py`）: 上限 `config.knowledge.max_upload_mb`（既定 1024）・拡張子と中身の確認・名前の安全化・利用者ごと・監査 `knowledge.upload`・済んだら削除・24h で掃除。判定シート・intake の経路は変えない。
+- 画面: `UploadQueue`（本・資料集のファイル・規格の PDF）。試験: `test_knowledge_upload.py`、E2E `knowledge-books.spec.ts`（実際に送る・撮影 `test-results/knowledge-books-uploaded-{320,1280}.png`）。
+- 前段: 本番は uvicorn 直で本文の上限なし（deploy/ にプロキシ設定なし）。Caddy/Nginx を前に置くなら上限を 1 GiB 超に。未確認: 実機の iPhone と GB 級の本。
+
 ## 2026-12-04 Knowledge の PDF 取り込み品質の段・手元の VLM の範囲・断念した図表の画像保存
 
 - 利用者「図表は VLM で読み込むことも選択できるか？取り込み品質を選択できるようにして」「local_only の文書の図表は手元の VLM なら読ませてよい」「グラフ、表の抽出を断念した場合は画像で保存する事」。調査 `~/ControlDeck-評価/2026-12-04-図表の取り込み方式の調査.md` §7 の推奨案を実装。

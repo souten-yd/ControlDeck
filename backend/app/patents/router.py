@@ -108,6 +108,7 @@ class LiteratureBody(BaseModel):
     text: str = Field(default="", max_length=2_000_000)
     url: str = Field(default="", max_length=2000)
     path: str = Field(default="", max_length=4096)
+    upload_id: str = Field(default="", max_length=64)    # 端末から送ったテキスト（POST /knowledge/uploads の戻り）
     public: bool = False
 
 
@@ -578,8 +579,15 @@ async def add_literature(body: LiteratureBody, request: Request, user: User = De
     from app.knowledge import store as kstore
     from app.workflows import rag
 
-    if not (body.text.strip() or body.url.strip() or body.path.strip()):
+    if not (body.text.strip() or body.url.strip() or body.path.strip() or body.upload_id.strip()):
         raise HTTPException(status_code=422, detail="取り込むテキスト・URL・ファイルのいずれかを指定してください")
+    if body.upload_id:
+        from app.knowledge import upload
+
+        try:
+            await asyncio.to_thread(upload.read_text, body.upload_id, user.id)    # 無い・他人の・種類違いはジョブの前に断る
+        except upload.UploadError as exc:
+            raise HTTPException(status_code=exc.status, detail=str(exc)) from exc
     if await asyncio.to_thread(kstore.find_collection, LITERATURE_COLLECTION) is None:
         await asyncio.to_thread(intake.create_collection, LITERATURE_COLLECTION, policy_kind="patent_literature",
                                 shard="patents", kind="patent", config=dict(rag.DEFAULT_CONFIG),
@@ -594,6 +602,15 @@ async def add_literature(body: LiteratureBody, request: Request, user: User = De
             # 本文だけ（メニュー・フッターを除く、見出し・表は Markdown）。取得は Web 収集エンジンの安全な取得
             text, _title, final = await st.fetch_document(body.url)
             source = source or final
+        elif body.upload_id:
+            job.set_progress("ファイルを読み込み中", 0, 3)
+            from app.knowledge import upload
+
+            try:
+                text, name_ = await asyncio.to_thread(upload.read_text, body.upload_id, user.id)
+                source = source or name_
+            finally:
+                await asyncio.to_thread(upload.discard, body.upload_id)
         elif body.path:
             job.set_progress("ファイルを読み込み中", 0, 3)
             from app.files.service import read_text

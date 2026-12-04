@@ -71,6 +71,48 @@ export async function api<T = unknown>(
   return (await res.json()) as T;
 }
 
+/** 進み具合の取れるアップロード（fetch では送信の進捗が取れない）。 */
+export function uploadWithProgress(url: string, form: FormData, onProgress: (ratio: number) => void): Promise<{ ok: boolean; status: number; body: unknown }> {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open("POST", url);
+    xhr.withCredentials = true;
+    xhr.setRequestHeader("X-Requested-With", "ControlDeck");
+    xhr.upload.onprogress = (event) => {
+      if (event.lengthComputable && event.total > 0) onProgress(event.loaded / event.total);
+    };
+    xhr.upload.onload = () => onProgress(1);
+    xhr.onload = () => {
+      let body: unknown = null;
+      try {
+        body = JSON.parse(xhr.responseText);
+      } catch {
+        body = null;
+      }
+      resolve({ ok: xhr.status >= 200 && xhr.status < 300, status: xhr.status, body });
+    };
+    xhr.timeout = 10 * 60_000;
+    xhr.onerror = () => reject(new Error("アップロードに失敗しました（接続が切れました）"));
+    xhr.onabort = () => reject(new Error("アップロードを中断しました"));
+    xhr.ontimeout = () => reject(new Error("アップロードが時間切れになりました"));
+    xhr.send(form);
+  });
+}
+
+/** 1 つのファイルを multipart で送る（進み具合つき）。失敗はそのまま日本語の理由の Error にする（サーバーの detail を優先、無ければ状態から）。 */
+export async function uploadFile<T>(path: string, file: File, onProgress: (ratio: number) => void, fields: Record<string, string> = {}): Promise<T> {
+  const form = new FormData();
+  for (const [k, v] of Object.entries(fields)) form.append(k, v);
+  form.append("file", file, file.name);
+  const res = await uploadWithProgress(`/api/v1${path}`, form, onProgress);
+  if (res.ok) return res.body as T;
+  const detail = (res.body as { detail?: unknown } | null)?.detail;
+  if (typeof detail === "string") throw new Error(detail);
+  if (res.status === 401) { onUnauthorized?.(); throw new Error("認証が必要です。ログインし直してください"); }
+  if (res.status === 413) throw new Error("ファイルが大きすぎます（サーバーまたは中継の上限を超えました）");
+  throw new Error(`アップロードに失敗しました（エラー ${res.status}）`);
+}
+
 export function wsUrl(path: string): string {
   const proto = location.protocol === "https:" ? "wss:" : "ws:";
   return `${proto}//${location.host}/api/v1${path}`;
