@@ -54,6 +54,12 @@ def busy_now() -> bool:
         return any(r.local for rows in _active.values() for r in rows)
 
 
+def local_active() -> int:
+    """いま走っている手元の LLM の要求の数（翻訳キューが「対話が使っているか」を知るのに読む）。"""
+    with _lock:
+        return sum(1 for rows in _active.values() for r in rows if r.local)
+
+
 def begin(port: int, *, local: bool = True, caller: str = "", kind: str = "", model: str = "",
           wait_ms: float = 0.0, swapped: bool = False) -> _Request:
     """`local=False` for a request that leaves the PC (an external model through the gateway):

@@ -10,6 +10,11 @@
 
 最終更新: 2026-11-29 Nexarch タスク #5（文書）で R3-6 の一括取り込み・書き出しと CLI の完了を反映 — 前回は 2026-11-22 K3（知識マップ・技術仮説のリンク）を追加（K1a・K1b・K2・K3 完了、GLM-5.3、開発の箱の OpenCode）
 
+## 全文の翻訳キュー（2026-12-04）
+
+資料の英語の全文を日本語に訳すサーバー側のキュー。コードは `backend/app/knowledge/translate_queue.py`（台帳・実行・待避）・`translate_router.py`（API）・訳し方は従来どおり `doc_translate.py`。画面は `frontend/src/features/knowledge/FullTranslate.tsx`（資料の詳細）・`TranslateQueue.tsx`（Knowledge の「翻訳」タブ）。
+状態・再起動の再開・対話への道譲り（既定 60 秒空き）・再翻訳の履歴（`prev` 1 世代）・守り（判定シート。規格など AI 不可は 422）の仕様は `docs/implementation-status.md` の同日の項。**未実装**: 公開の資料をクラウドで訳す選択（`cloud.CALLERS` へ呼び出し元を足す設計が要る）。実機（本物の LLM・待避）の確認は利用者待ち。
+
 ## 端末のファイルから入れる（2026-12-04）
 
 資料の投入口（本・PDF・規格の PDF・テキスト）は、サーバーのパスを打つ形から「アクセスしている端末のファイルを選んで送る」形へ。`POST /knowledge/uploads`（`knowledge/upload.py`・上限 config `knowledge.max_upload_mb` 既定 1024）→ `upload_id` を各取り込みの path の代わりに渡す。画面は共通部品 `features/knowledge/UploadQueue.tsx`（選ぶ・ドラッグ＆ドロップ・％・複数・失敗の理由）。パスの欄はエキスパートだけ。残り: 特許文献の画面は元から無し（API は対応）。前段の nginx/Caddy を置くなら body 上限を 1 GiB 超に。

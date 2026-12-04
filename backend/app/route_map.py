@@ -221,9 +221,12 @@ ROUTES: tuple[Route, ...] = (
     Route("ui-api-news", "frontend", "news", "api", "ニュースの閲覧・ソース管理・ハブの設定", ("auth",), _o("news/router.py"), "ui"),
     Route("ui-api-translate", "frontend", "news", "api",
           "英語の文の「訳す」（見出し・まとめの英語の見出し・記事の板）と、資料の本文・要約・請求項の「訳す」「要約する」（章・ページ・選んだ範囲。できた塊から順に返す）",
-          ("auth", "confidential", "local_only", "audit"), _o("news/translate.py", "knowledge/doc_translate.py", "knowledge/router.py"), "ui",
+          ("auth", "confidential", "local_only", "audit"), _o("news/translate.py", "knowledge/doc_translate.py", "knowledge/translate_queue.py", "knowledge/translate_router.py", "knowledge/router.py"), "ui",
           "新しい訳の道は作らない。ニュースは ①訳の覚え（news_translations）②Noesis に訳があればそれ（noesis_read と同じ GET /items/{id}?lang=ja の title_ja・summary_ja）③無ければ既存の読み手と同じ手元の LLM（news/reader.py の訳・llm-news-cpu）で訳して覚える。"
-          "資料は手元の LLM だけ（ゲートウェイ→手元のモデル。クラウドへは出さない）。扱いは判定シート（meta.policy の local_llm・ai_use）を読むだけで、守る資料も手元なら可。結果は文書の meta（translations_ja・summaries_ja）に出どころ（モデル・日時）つきで覚える"),
+          "資料は手元の LLM だけ（ゲートウェイ→手元のモデル。クラウドへは出さない）。扱いは判定シート（meta.policy の local_llm・ai_use）を読むだけで、守る資料も手元なら可。結果は文書の meta（translations_ja・summaries_ja）に出どころ（モデル・日時）つきで覚える。"
+          "全文の訳（2026-12-04）は翻訳キュー（knowledge/translate_queue.py・API は translate_router.py の /knowledge/translate-queue）: 塊ごとに doc_translate の同じ訳し方・覚え方で順に訳し、台帳（data/knowledge/translate-queue.json）に状態"
+          "（待ち・実行中・一時停止・一時待避・停止・完了・失敗）・優先度・順番を持つ。再起動のあと実行中だった物は自動で続きから。対話が手元の LLM を使っている間（models_mgmt/live_stats の数。自分の要求は差し引く）は塊の切れ目で待避し、"
+          "終わって設定の秒数（既定 60）空いたら戻る。購入した規格など AI に入力できない資料（判定シートの local_llm=false）は入れる前に日本語の理由で断り（422）実行の直前にも見直す。クラウドへ出す経路は無い。再翻訳は前の訳を prev に 1 世代残す"),
     Route("ui-api-monitor", "frontend", "backend", "api", "監視・ファン・GPU・電源・診断・アラート", ("auth", "audit"),
           _o("monitoring/router.py", "power/router.py", "diagnostics/router.py", "alerts/router.py"), "ui"),
     Route("ui-api-opencode", "frontend", "opencode", "api", "OpenCode 画面（TUI・会話・作業場・関門・取り込み）", ("auth", "audit", "path_check"),

@@ -81,11 +81,11 @@ def sections(text: str) -> list[dict]:
     return out[:80]
 
 
-def _range(text: str, start: int, end: int | None) -> tuple[int, int, str]:
+def _range(text: str, start: int, end: int | None, *, cap: bool = True) -> tuple[int, int, str]:
     end = len(text) if end is None else end
     if not (0 <= start < end <= len(text)):
         raise DocTranslateError("範囲が文書の外です")
-    if end - start > MAX_RANGE_CHARS:
+    if cap and end - start > MAX_RANGE_CHARS:
         raise DocTranslateError(f"範囲が長すぎます（{MAX_RANGE_CHARS:,} 文字まで。章・ページで分けてください）")
     piece = text[start:end]
     if not piece.strip():
@@ -120,6 +120,66 @@ def split_chunks(piece: str) -> list[str]:
 
 def _key(src: str) -> str:
     return hashlib.sha256(src.encode("utf-8")).hexdigest()[:24]
+
+
+# ---- 翻訳キュー（knowledge/translate_queue.py）が使う口。訳し方・覚え方はこのモジュールの 1 本のまま ----
+
+def plan_range(text: str, start: int = 0, end: int | None = None) -> tuple[int, int, list[str]]:
+    """全文の訳用の範囲と塊（1 回の「訳す」の上限 MAX_RANGE_CHARS は掛けない）。"""
+    start, end, piece = _range(text, start, end, cap=False)
+    return start, end, split_chunks(piece)
+
+
+def chunk_key(src: str) -> str:
+    return _key(src)
+
+
+def cached(doc: dict, src: str) -> dict | None:
+    hit = (doc["meta"].get("translations_ja") or {}).get(_key(src))
+    return hit if hit and hit.get("ja") else None
+
+
+async def target_for(model: str = ""):
+    """手元の LLM の宛先。model が空なら既定（Models の選択）、あればその別名（手元のモデルだけ。無ければ断る）。"""
+    if not model:
+        return await _target()
+    from app.models_mgmt import local_llm
+    from app.models_mgmt.ai_gateway import AITarget, AITargetUnavailable, require_local_target
+
+    inst = await asyncio.to_thread(local_llm.find, model)
+    if not inst or str(inst.get("role", "llm")) != "llm" or not inst.get("base_url"):
+        raise DocTranslateError(f"指定のモデル「{model}」は手元にありません", 503)
+    target = AITarget(base_url=str(inst["base_url"]), model=model, gateway_managed=True)
+    try:
+        await asyncio.to_thread(require_local_target, target)
+    except AITargetUnavailable as exc:
+        raise DocTranslateError(f"指定のモデル「{model}」は手元の専用として使えません", 503) from exc
+    return target
+
+
+async def translate_chunk(target, src: str, request) -> str:
+    """1 つの塊を訳して返す（日本語になっていなければ断る）。覚えるのは呼び出し側（save_chunk）。"""
+    ja = await _ask(target, SYSTEM_TR, f"次の文章を日本語に訳してください。\n\n{src}", request, max_tokens=min(4096, CHUNK_CHARS * 2))
+    if not _JA.search(ja):
+        raise DocTranslateError("訳せませんでした（モデルの返事が日本語になりませんでした）", 503)
+    return ja
+
+
+def save_chunk(ref: str, src: str, ja: str, model: str, *, redo: bool = False) -> dict:
+    """塊の訳を覚える。redo（再翻訳）のときは前の訳を prev に 1 世代だけ残す（その前の世代は捨てる）。"""
+    entry = {"ja": ja, **_stamp(model)}
+    shard, doc_id = documents.parse_ref(ref)
+
+    def fn(meta: dict) -> dict:
+        table = meta.setdefault("translations_ja", {})
+        old = table.get(_key(src))
+        if redo and old and old.get("ja"):
+            entry["prev"] = {k: old.get(k, "") for k in ("ja", "model", "at")}
+        table[_key(src)] = entry
+        return meta
+
+    store.update_meta(shard, doc_id, fn)
+    return entry
 
 
 
