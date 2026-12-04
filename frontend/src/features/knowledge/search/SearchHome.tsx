@@ -300,6 +300,12 @@ function HitRow({ hit, q }: { hit: SearchHit; q: string }) {
           {hit.assignees[0]}{hit.assignees.length > 1 && <span className="text-zinc-400"> ほか {hit.assignees.length - 1}</span>}
         </span>
       )}
+      {hit.kind === "book" && (hit.authors.length > 0 || hit.publisher) && (
+        <span data-testid="search-book-meta" className="block truncate text-xs text-zinc-600 dark:text-zinc-400">
+          {hit.authors.length > 0 && <>{hit.authors[0]}{hit.authors.length > 1 && <span className="text-zinc-400"> ほか {hit.authors.length - 1}</span>}</>}
+          {hit.authors.length > 0 && hit.publisher && <span className="text-zinc-400"> ・ </span>}{hit.publisher}
+        </span>
+      )}
       {hit.summary && (
         <span className="line-clamp-2 block text-xs leading-relaxed text-zinc-600 dark:text-zinc-400">
           <Tag>{hit.summaryLabel}</Tag>{hit.summary}
