@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 392 ファイル、4380 テスト（目的の未記入 7 ファイル）
+- backend: 393 ファイル、4384 テスト（目的の未記入 7 ファイル）
 - E2E: 188 spec、477 テスト
 
 ## backend（backend/tests）
@@ -2205,6 +2205,15 @@
 - `test_serving_process_must_match_selected_instance`
 - `test_file_modified_since_process_start_is_not_attested`
 - `test_optional_projector_and_draft_are_part_of_identity`
+
+### backend/tests/test_gguf_lazy_footprint.py
+
+目的: llama.cpp の GPU 見積りが、lazy（--lazy-mode auto）で GPU へ載らないテンソルを差し引くことを守る。 目的: Qwen4-35B-A3B（GGUF 36,007,915,136 バイト・N-gram の表 per_layer_token_embd が 14.1GB）を ファイルの大きさのまま 36GB と見ると、32GB の GPU では broker が即座に REJECTED にする（2026-12-04 本番・実測の VRAM は約 25.7GB）。 (1) 架空の GGUF（ヘッダだけ本物・本体は疎ファイル）で、lazy のテンソルの大きさを正しく読む。 (2) 見積りが 32GB の GPU の上限の内に収まり、broker の physically_possible を通る（直前は通らない）。 (3) 登録の上書き（gpu_footprint_gb）が最優先、別 GGUF の MTP は足す。 (4) 断ったときの文言に必要量・総量が入る。 根拠: 本番の実測（VRAM 25.7GB・MTP で +1.8GB）と、broker._physically_possible が floor_bytes と総量だけで断る実装。
+
+- `test_lazy_tensor_bytes_reads_only_the_header`
+- `test_qwen4_like_gguf_is_admitted_on_a_32gib_gpu`
+- `test_override_wins_and_separate_mtp_is_added`
+- `test_admission_failure_message_names_need_and_total`
 
 ### backend/tests/test_git_merge_driver.py
 
@@ -7769,7 +7778,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 580・試験 4857・目的の未記入 2（ラベル無しの従来の説明 175・対象を書いていない 400）
+- 試験ファイル 581・試験 4861・目的の未記入 2（ラベル無しの従来の説明 175・対象を書いていない 401）
 - 対象が消えた試験（統廃合の候補）: 12 件
 
   - `backend/tests/test_commander_teams.py`: `api:GET /commander/teams`（api の一覧に無い（消えた・改名した））
@@ -7790,7 +7799,7 @@
 | 機能 | 宣言 | 推定 |
 |---|---|---|
 | `addons` | 25 | 15 |
-| `ai-resources` | 9 | 11 |
+| `ai-resources` | 9 | 12 |
 | `alerts` | 2 | 10 |
 | `app-studio` | 4 | 1 |
 | `apps` | 8 | 5 |
@@ -7805,7 +7814,7 @@
 | `llm-gateway` | 3 | 6 |
 | `logs` | 2 | 0 |
 | `memory` | 0 | 0 |
-| `models` | 13 | 88 |
+| `models` | 13 | 89 |
 | `news` | 1 | 26 |
 | `nexarch` | 0 | 33 |
 | `opencode` | 3 | 28 |
