@@ -3,8 +3,8 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 398 ファイル、4444 テスト（目的の未記入 7 ファイル）
-- E2E: 189 spec、480 テスト
+- backend: 398 ファイル、4446 テスト（目的の未記入 7 ファイル）
+- E2E: 190 spec、483 テスト
 
 ## backend（backend/tests）
 
@@ -6084,6 +6084,8 @@
 - `test_clean_translation_keeps_english_around_japanese_names` — 訳に日本語の固有名詞が混ざっても英語の語だけ使う（2026-12-03 評価: 捨てると英語の資料への橋が無くなる）。日本語だけなら使わない。
 - `test_translated_terms_also_search_news` — 日本語の問いの英訳でニュースの索引も引く（日→英の橋）。訳が使えなければ引かない。
 - `test_named_title_beats_articles_across_types` — 題名が問いと同じ候補（名指しの物・製品名）は、記事の合算に負けず上へ出る。部分一致（長い問いに題名が入るだけ）は加点しない。
+- `test_later_pages_dig_deeper_than_the_first_30` — 目的: 30 件（POOL）で結果が止まらず、続きのページで残りが出ること。1 ページ目の深さ（POOL）は変えないこと。
+- `test_search_api_reports_more_and_drops_superseded_on_request` — 目的: GET /api/v1/search が続きの有無（more）と Noesis に問うたかの状態（query.noesis）を返し、画面の指定（drop_superseded）で規格の旧版を除くこと。
 
 ### backend/tests/test_validation.py
 
@@ -7082,14 +7084,14 @@
 
 ### frontend/e2e/knowledge-search-books.spec.ts
 
-目的: Knowledge › 探す: 「本」の分類（種類のタブ・結果の行・入口の「手元の資料」の札）。 目的: 種類のタブに「本」（論文の次）が出て、押すと本だけが並ぶこと。本の行に「本」の印・著者・出版社が出て、一般の行には出ないこと。 入口の「手元の資料」の札「本」を押すと「資料 › 本」へ移ること。320px・1280px で横にはみ出さないこと。 評価: 資料の一覧（GET /knowledge/documents）と検索（POST /knowledge/find）の応答を約束の形で差し替える （本物の type=book の判定・クラウド向けに返らないことは backend/tests/test_knowledge_books.py）。撮影は test-results/knowledge-search-books-*.png。 対象: feature:knowledge, api:POST /api/v1/knowledge/find, api:GET /api/v1/knowledge/documents, file:frontend/src/features/knowledge/search/SearchHome.tsx, file:frontend/src/api/searchApi.ts 根拠: 2026-12-04 利用者「探すに本の分類を足す」（本は #917 で資料に入ったが、探すでは一般に混ざっていた）。 */
+目的: Knowledge › 探す: 「本」の分類（種類のタブ・結果の行・入口の「手元の資料」の札）。 目的: 種類のタブに「本」（論文の次）が出て、押すと本だけが並ぶこと。本の行に「本」の印・著者・出版社が出て、一般の行には出ないこと。 入口の「手元の資料」の札「本」を押すと「資料 › 本」へ移ること。320px・1280px で横にはみ出さないこと。 評価: 資料の一覧（GET /knowledge/documents）と検索（GET /api/v1/search）の応答を約束の形で差し替える （本物の type=book の判定・クラウド向けに返らないことは backend/tests/test_knowledge_books.py）。撮影は test-results/knowledge-search-books-*.png。 対象: feature:knowledge, api:GET /api/v1/search, api:GET /api/v1/knowledge/documents, file:frontend/src/features/knowledge/search/SearchHome.tsx, file:frontend/src/api/searchApi.ts 根拠: 2026-12-04 利用者「探すに本の分類を足す」（本は #917 で資料に入ったが、探すでは一般に混ざっていた）。 */
 
 - 探す: 「本」のタブに本だけが並び、著者・出版社が出る（${width}px）
 - 探す: 入口の「手元の資料」の「本」から資料 › 本へ移る（${width}px）
 
 ### frontend/e2e/knowledge-search.spec.ts
 
-目的: Knowledge › 探す: 何も探していないときの入口・探している間・結果・0 件・エラーの見せ方。タブは「探す」と「資料」の 2 つ。 2026-12-02 の整理（利用者「さがす、知識の管理とか規格とか特許とかあるけど機能被ってるのあるんじゃないか。整理して」）: 4 タブ（探す・知識の横断・資料の管理・規格）→ 2 タブ。言葉で探す窓は「探す」だけで、知識（旧「知識の横断」）も同じ窓の種類の 1 つ。 規格の登録は「資料 → 規格」の ＋。古い URL（?tab=cross・?tab=standards・?tab=collections）は新しい場所へ移る。 同じ公報の 2 つの文書（公開のページと手元の PDF）は「資料」の一覧で 1 行（本物の API の確かめは backend の test_knowledge_library.py）。 知識の比べる台は knowledge-essence-cross.spec.ts、規格の登録は knowledge.spec.ts が本物の API で見ている。 目的: 何も探していないときに「何も無い画面」にならず、入口（例の問い・分野ごとの件数・新しく入った資料・最近の検索）が 出ること。例の問いを押すとその言葉で探すこと（番号は手元に実在する番号へ差し替わる）。種類のタブに当たった件数が出て、 結果に種類ごとの要点（特許: 番号・出願人・要約／規格: 発行元・番号・版・状態／ニュース）と、当たった所の抜粋の強調が出ること。 探している間・0 件・エラーがそれぞれ別の表示になること。検索のボタンが窓の中に収まり、周りと同じ高さであること （大きな丸いボタンにしない）。390・320・1280px、ライトとダークで横にはみ出さないこと。 評価: 資料の一覧（GET /knowledge/documents）と検索（POST /knowledge/find）の応答を約束の形で差し替えて画面を確かめる。 本物の検索を通す道は knowledge.spec.ts（規格を登録して番号で探す）が見ている。 評価用: KSEARCH_PHOTO_DIR を渡したとき、各状態の写真をそこへ撮る。 対象: feature:knowledge, api:POST /api/v1/knowledge/find, api:GET /api/v1/knowledge/documents, file:frontend/src/features/knowledge/search/SearchHome.tsx, file:frontend/src/api/searchApi.ts 根拠: 2026-12-02 利用者（iPhone の写真）「なんかレイアウトが杜撰。いい感じに見直して」「この状態だと、何も出てこないのが おかしいように見える」「丸がデカすぎ」。 */
+目的: Knowledge › 探す: 何も探していないときの入口・探している間・結果・0 件・エラーの見せ方。タブは「探す」と「資料」の 2 つ。 2026-12-02 の整理（利用者「さがす、知識の管理とか規格とか特許とかあるけど機能被ってるのあるんじゃないか。整理して」）: 4 タブ（探す・知識の横断・資料の管理・規格）→ 2 タブ。言葉で探す窓は「探す」だけで、知識（旧「知識の横断」）も同じ窓の種類の 1 つ。 規格の登録は「資料 → 規格」の ＋。古い URL（?tab=cross・?tab=standards・?tab=collections）は新しい場所へ移る。 同じ公報の 2 つの文書（公開のページと手元の PDF）は「資料」の一覧で 1 行（本物の API の確かめは backend の test_knowledge_library.py）。 知識の比べる台は knowledge-essence-cross.spec.ts、規格の登録は knowledge.spec.ts が本物の API で見ている。 目的: 何も探していないときに「何も無い画面」にならず、入口（例の問い・分野ごとの件数・新しく入った資料・最近の検索）が 出ること。例の問いを押すとその言葉で探すこと（番号は手元に実在する番号へ差し替わる）。種類のタブに当たった件数が出て、 結果に種類ごとの要点（特許: 番号・出願人・要約／規格: 発行元・番号・版・状態／ニュース）と、当たった所の抜粋の強調が出ること。 探している間・0 件・エラーがそれぞれ別の表示になること。検索のボタンが窓の中に収まり、周りと同じ高さであること （大きな丸いボタンにしない）。390・320・1280px、ライトとダークで横にはみ出さないこと。 評価: 資料の一覧（GET /knowledge/documents）と検索（GET /api/v1/search。2026-12-04 に POST /knowledge/find から替えた）の応答を約束の形で差し替えて画面を確かめる。 本物の検索を通す道は knowledge.spec.ts（規格を登録して番号で探す）が見ている。 評価用: KSEARCH_PHOTO_DIR を渡したとき、各状態の写真をそこへ撮る。 対象: feature:knowledge, api:GET /api/v1/search, api:GET /api/v1/knowledge/documents, file:frontend/src/features/knowledge/search/SearchHome.tsx, file:frontend/src/api/searchApi.ts 根拠: 2026-12-02 利用者（iPhone の写真）「なんかレイアウトが杜撰。いい感じに見直して」「この状態だと、何も出てこないのが おかしいように見える」「丸がデカすぎ」。 */
 
 - Knowledge の探す: 入口 → 例の問いで探す → 種類ごとの結果（${width}px・${scheme}）
 - Knowledge の探す: 探している間・0 件・エラー・資料の無い端末・エキスパート
@@ -7110,9 +7112,17 @@
 - 資料の詳細: 守る資料も手元の LLM で訳せ・要約できる（${width}px・${scheme}）
 - 資料の詳細: 判定シートが手元の LLM を許さない資料では訳・要約を使えない（390px）
 
+### frontend/e2e/knowledge-ux-photos.spec.ts
+
+目的: Knowledge の作り直し（2026-12-04・docs/design-knowledge-ux.md）: 主な流れを通し、写真を撮る。 目的: 利用者のしたいこと（探す → 結果 → 資料を開く → 読む・概要・AI の道具／資料の一覧から読む／入れる）が、 入口の 3 つ（探す・資料・入れる）から迷わず辿れること。資料の詳細が、シートでもページでも同じ形（扱いの印・読む・概要・AI の道具）で、 AI の道具は押した物だけが開くこと（空の説明が並ばない）。探すの結果に出どころの印が付くこと。1280・390・320px で横にはみ出さないこと。 評価: 検証用インスタンスの架空の見本（backend/app/devdata）を、本物の API（GET /api/v1/search・/knowledge/documents）で通す。 KUX_PHOTO_DIR を渡すと、各画面の写真をそこへ撮る（前後の比較用）。 対象: feature:knowledge, api:GET /api/v1/search, file:frontend/src/pages/Knowledge.tsx, file:frontend/src/features/knowledge/library/LibraryDocument.tsx, file:frontend/src/features/knowledge/DocTools.tsx, file:frontend/src/features/knowledge/search/SearchHome.tsx 根拠: 2026-12-04 利用者「資料をクリックしたときに表示されるウィンドウがよく分からない。Knowledge の機能全般を大改修して、 不要な表示はエキスパートに格納。必要な機能に迷いなくアクセスできるように」。 */
+
+- Knowledge の主な流れ: 探す → 資料を開く → 読む・概要・AI の道具 → 資料 → 入れる（${width}px）
+- Knowledge: エキスパートを入れると、作り直しと探すの内訳が出る（1280px）
+- 探す: 出どころの印・続きの読み込み・Noesis の結果（${width}px）
+
 ### frontend/e2e/knowledge.spec.ts
 
-目的: Knowledge: タブは「探す」と「資料」の 2 つ。規格は「資料」の規格の分類の ＋ から登録し、入手経路から保存・AI 利用の判定を見せ、 購入品は番号と題名だけで登録する。「資料」の「取り込みと設定」の「作り直し」は、実行する前に何を何件作り直すかを見せる。 根拠: 2026-11-21 利用者「規格検索の RAG」「利用者が知らなくていい情報は隠し、必要なら開けるように」、同日 R3-2（ナレッジの作り直し）。 2026-12-02 利用者「さがす、知識の管理とか規格とか特許とかあるけど機能被ってるのあるんじゃないか。整理して」（4 タブ → 2 タブ・「規格」タブは資料へ）。 */
+目的: Knowledge: タブは「探す」と「資料」の 2 つ。規格は「資料」の規格の分類の ＋ から登録し、入手経路から保存・AI 利用の判定を見せ、 購入品は番号と題名だけで登録する。「入れる」（エキスパート）の「作り直し」は、実行する前に何を何件作り直すかを見せる。 根拠: 2026-11-21 利用者「規格検索の RAG」「利用者が知らなくていい情報は隠し、必要なら開けるように」、同日 R3-2（ナレッジの作り直し）。 2026-12-02 利用者「さがす、知識の管理とか規格とか特許とかあるけど機能被ってるのあるんじゃないか。整理して」（4 タブ → 2 タブ・「規格」タブは資料へ）。 */
 
 - Knowledge: 規格を資料の ＋ から登録して、一覧と「探す」で見つける（${width}px）
 - Knowledge: 審査基準のコレクションを作る（詳細設定は既定で隠す）
@@ -7871,7 +7881,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 587・試験 4924・目的の未記入 2（ラベル無しの従来の説明 176・対象を書いていない 402）
+- 試験ファイル 588・試験 4929・目的の未記入 2（ラベル無しの従来の説明 175・対象を書いていない 402）
 - 対象が消えた試験（統廃合の候補）: 14 件
 
   - `backend/tests/test_commander_team_t3c.py`: `api:POST /commander/teams/{team_id}/leader/resume`（api の一覧に無い（消えた・改名した））
@@ -7906,7 +7916,7 @@
 | `files` | 2 | 6 |
 | `github` | 0 | 1 |
 | `hardware-tuning` | 1 | 6 |
-| `knowledge` | 17 | 56 |
+| `knowledge` | 18 | 56 |
 | `llm-gateway` | 3 | 6 |
 | `logs` | 2 | 0 |
 | `memory` | 0 | 0 |

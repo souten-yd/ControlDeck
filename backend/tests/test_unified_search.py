@@ -326,3 +326,43 @@ def test_named_title_beats_articles_across_types():
     U._title_signal(other, "Waymo の最新ニュース")        # noqa: SLF001
     assert not long_title.named and "title" in long_title.ranks     # 題名が問いの一部に入るだけ: 順位の信号は付くが名指しではない
 
+
+
+def test_later_pages_dig_deeper_than_the_first_30():
+    """目的: 30 件（POOL）で結果が止まらず、続きのページで残りが出ること。1 ページ目の深さ（POOL）は変えないこと。
+    評価: 同じ語を持つ公報を 75 件入れ、20 件ずつ全部のページを（画面と同じ cumulative で）取って、重複を除いた件数が 75 になる・最後のページで more が偽になる。
+    根拠: 2026-12-04 利用者「いま 30 件しか検索されないけど仕様か」（POOL=30 で次のページが無かった）。"""
+    from app.knowledge import store, unified_search as U
+
+    store.create_collection("pub", shard="patents", kind="patent", sensitivity="public")
+    for i in range(75):
+        _patent("pub", f"JP20990{i:05d}A", f"冷却装置の制御 {i}")
+    first = _run("冷却装置", types=("patent",), per_page=20)
+    assert first["depth"] == U.POOL and len(first["items"]) == 20 and first["more"] is True
+    assert first["query"]["noesis"] == "none"
+    seen = {i["local_ref"] for i in first["items"]}
+    page, last = 2, first
+    while last["more"] and page < 12:
+        last = _run("冷却装置", types=("patent",), per_page=20, page=page, cumulative=True)      # 画面の続きの読み込みと同じ（先頭から返す。切れ目で抜けない）
+        assert last["depth"] > U.POOL and len(last["items"]) <= page * 20
+        seen |= {i["local_ref"] for i in last["items"]}
+        page += 1
+    assert len(seen) == 75
+    assert last["more"] is False
+
+
+def test_search_api_reports_more_and_drops_superseded_on_request(admin_client):
+    """目的: GET /api/v1/search が続きの有無（more）と Noesis に問うたかの状態（query.noesis）を返し、画面の指定（drop_superseded）で規格の旧版を除くこと。
+    評価: 現行と旧版の規格を 1 件ずつ入れ、指定なしでは 2 件・指定ありでは現行だけが返る。
+    根拠: 2026-12-04 Knowledge の「探す」を POST /knowledge/find から GET /search へ替えた（find は旧版を除いていた）。"""
+    from app.knowledge import store
+
+    store.create_collection("standards", shard="standards", kind="standard", sensitivity="public")
+    for status, title in (("current", "DEMO-STD 1:2026 架空の耐久試験"), ("superseded", "DEMO-STD 1:2020 架空の耐久試験")):
+        store.add_document("standards", [store.NewChunk(title + " の本文。耐久試験の方法。")], title=title,
+                           meta={"category": "standard", "standard": {"status": status, "designation": title.split(" 架空")[0]}}, sensitivity="public", identifiers=[])
+    both = admin_client.get("/api/v1/search", params={"q": "耐久試験", "types": "standard"}).json()
+    assert both["more"] is False and both["query"]["noesis"] in ("not_linked", "none")
+    assert len(both["items"]) == 2
+    kept = admin_client.get("/api/v1/search", params={"q": "耐久試験", "types": "standard", "drop_superseded": "true"}).json()
+    assert len(kept["items"]) == 1 and "2020" not in (kept["items"][0]["title"] + kept["items"][0]["detail"].get("number", ""))

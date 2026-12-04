@@ -52,8 +52,8 @@ test("Patent と Knowledge のボタンの動作（1280px）", async ({ page, co
   // ---- Knowledge: 資料を用意（コレクション作成 → テキスト取り込み）----
   await page.goto("/knowledge");
   await check("Knowledge / 資料", "コレクション作成 → 作成", async () => {
-    await page.getByRole("button", { name: "資料", exact: true }).first().click();
-    if (await page.getByRole("button", { name: "取り込みと設定" }).count()) await page.getByRole("button", { name: "取り込みと設定" }).click();
+    await page.getByRole("button", { name: "入れる", exact: true }).first().click();   // 2026-12-04: 旧「取り込みと設定」は「入れる」
+    if ((await page.getByRole("switch", { name: "エキスパート" }).getAttribute("aria-checked")) !== "true") await page.getByRole("switch", { name: "エキスパート" }).click();   // 作り直しはエキスパートの中
     await page.getByRole("button", { name: /コレクション作成|作成/ }).first().click();
     const sheet = page.getByRole("dialog");
     await sheet.getByPlaceholder("my-docs").fill("sweep-docs");
@@ -93,8 +93,8 @@ test("Patent と Knowledge のボタンの動作（1280px）", async ({ page, co
     return note;
   });
   await check("Knowledge / 資料", "作り直し（計画を見る → 作り直す）", async () => {
-    await page.getByRole("button", { name: "資料", exact: true }).first().click();
-    if (await page.getByRole("button", { name: "取り込みと設定" }).count()) await page.getByRole("button", { name: "取り込みと設定" }).click();
+    await page.getByRole("button", { name: "入れる", exact: true }).first().click();   // 2026-12-04: 旧「取り込みと設定」は「入れる」
+    if ((await page.getByRole("switch", { name: "エキスパート" }).getAttribute("aria-checked")) !== "true") await page.getByRole("switch", { name: "エキスパート" }).click();   // 作り直しはエキスパートの中
     await page.getByRole("button", { name: "作り直し", exact: true }).click();
     const sheet = page.getByRole("dialog");
     await expect(sheet.getByText(/作り直す|ありません|件/).first()).toBeVisible({ timeout: 10_000 });
@@ -282,8 +282,8 @@ test("Patent と Knowledge のボタンの動作（1280px）", async ({ page, co
   });
   await check("Knowledge / 資料", "コレクションを削除", async () => {
     await page.goto("/knowledge");
-    await page.getByRole("button", { name: "資料", exact: true }).first().click();
-    if (await page.getByRole("button", { name: "取り込みと設定" }).count()) await page.getByRole("button", { name: "取り込みと設定" }).click();
+    await page.getByRole("button", { name: "入れる", exact: true }).first().click();   // 2026-12-04: 旧「取り込みと設定」は「入れる」
+    if ((await page.getByRole("switch", { name: "エキスパート" }).getAttribute("aria-checked")) !== "true") await page.getByRole("switch", { name: "エキスパート" }).click();   // 作り直しはエキスパートの中
     await page.locator("li", { hasText: "sweep-docs" }).getByRole("button", { name: "削除" }).click();
     await page.getByRole("alertdialog").getByRole("button", { name: "削除する" }).click();
     await expect(page.getByText("sweep-docs")).toHaveCount(0, { timeout: 10_000 });
