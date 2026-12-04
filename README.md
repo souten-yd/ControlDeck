@@ -8,7 +8,7 @@
 ![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B-3776AB?logo=python&logoColor=white)
 ![FastAPI](https://img.shields.io/badge/backend-FastAPI-009688?logo=fastapi&logoColor=white)
 ![React](https://img.shields.io/badge/frontend-React%20%2B%20TypeScript-61DAFB?logo=react&logoColor=black)
-[![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
+[![License: AGPL-3.0](https://img.shields.io/badge/license-AGPL--3.0-blue)](LICENSE)
 ![local-first](https://img.shields.io/badge/local--first-yes-blueviolet)
 ![no Docker required](https://img.shields.io/badge/Docker-not%20required-lightgrey)
 
@@ -269,4 +269,7 @@ Written in Japanese. [Implementation status](docs/implementation-status.md) is t
 
 ## License
 
-[Apache License 2.0](LICENSE) — Copyright 2026 souten-yd.
+[GNU Affero General Public License v3.0](LICENSE) — Copyright 2026 souten-yd.
+
+You may use, modify, and share Control Deck. If you run a modified version as a network service, you must offer its source
+to the people using it under the same license.
