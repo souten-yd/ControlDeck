@@ -1485,7 +1485,10 @@ def _unit_content(alias: str | None = None, *, margin_mib: int | None = None) ->
                  "--spec-draft-n-max", str(_draft_max_for_backend(inst))]
         draft_model = str(inst.get("spec_draft_model_path") or "")
         needing = [item for item in spec_parts if item in SPEC_TYPES_NEEDING_DRAFT_MODEL]
-        if needing:
+        # MTP は通常ターゲット自身の MTP 層を使うが、MTP 層を別の GGUF で配るモデル（Qwen4 の mtp-*.gguf）は
+        # その GGUF を --spec-draft-model で渡す（2026-12-04 実測 +40〜50%）。指定が無ければ従来どおり渡さない
+        separate_mtp = "draft-mtp" in spec_parts and bool(draft_model)
+        if needing or separate_mtp:
             if not draft_model:
                 raise RuntimeError(f"{', '.join(needing)} にはドラフトGGUFの指定が必要です")
             args += ["--spec-draft-model", draft_model]

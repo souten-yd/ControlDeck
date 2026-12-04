@@ -634,6 +634,14 @@ def test_ngram_and_mtp_need_no_draft_model(tmp_path, monkeypatch):
         assert '"--spec-draft-model"' not in exec_start
 
 
+def test_mtp_from_a_separate_gguf_is_passed_as_draft_model(tmp_path, monkeypatch):
+    """目的: MTP 層を別の GGUF で配るモデル（Qwen4 の mtp-*.gguf）で、指定した GGUF を --spec-draft-model に渡す。
+    根拠: 2026-12-04 Qwen4-35B-A3B の実測で別ファイルの MTP が +40〜50%。指定が無い MTP は従来どおり渡さない（上の試験）。"""
+    exec_start = _spec_instance(tmp_path, monkeypatch, {"spec_type": "draft-mtp", "spec_draft_model_path": "/models/mtp-q4.gguf"})
+    assert '"--spec-type" "draft-mtp"' in exec_start
+    assert '"--spec-draft-model" "/models/mtp-q4.gguf"' in exec_start
+
+
 def test_acceptance_thresholds_are_only_passed_when_set(tmp_path, monkeypatch):
     exec_start = _spec_instance(tmp_path, monkeypatch, {"spec_type": "ngram-mod"})
     assert '"--spec-draft-n-min"' not in exec_start and '"--spec-draft-p-min"' not in exec_start
