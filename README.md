@@ -12,8 +12,9 @@
 ![local-first](https://img.shields.io/badge/local--first-yes-blueviolet)
 ![no Docker required](https://img.shields.io/badge/Docker-not%20required-lightgrey)
 
-<!-- screenshot: hero -->
-<img src="docs/readme/hero.png" alt="Control Deck home screen on desktop and phone" width="860">
+<img src="docs/readme/nexarch-team.png" alt="Nexarch: a team leader splitting work across AI agents, with a kanban of tasks" width="860">
+
+<sub>Screenshots are from the test suite with made-up data. The UI itself is in Japanese.</sub>
 
 </div>
 
@@ -62,8 +63,7 @@ flowchart LR
 | 🖥️ **Desktop in a tab** | Headless RDP through guacd + xrdp. On touch devices it becomes a trackpad: tap to click, hold to drag, two fingers for right-click and scroll. |
 | 🗂️ **Files** | Browse and edit inside the roots you allow — and nowhere else. |
 
-<!-- screenshot: home-mobile -->
-<img src="docs/readme/home-mobile.png" alt="Home screen on a phone" width="320">
+<img src="docs/readme/machine-room.png" alt="Settings: server mode frees RAM by stopping the desktop, with live RAM and VRAM numbers" width="860">
 
 ### Automation you can trust
 
@@ -73,9 +73,6 @@ stay separate from your published version; single nodes can be replayed; every n
 tests re-run after each change. App Studio exports a workflow to a `.pyz` or standalone binary (the target only needs `python3`),
 and Project Lab runs only the build/test profiles you declared yourself.
 
-<!-- screenshot: workflows -->
-<img src="docs/readme/workflows.png" alt="Workflow canvas" width="860">
-
 ### Local LLMs, properly managed
 
 🤖 Everything — chat, workflows, coding agents, Add-ons — talks to **one gateway** (`/api/v1/llm/v1`). It resolves the model,
@@ -84,7 +81,7 @@ starts it on demand, and queues requests when the KV pool is full, so three tabs
 | Runtime | Notes |
 |---|---|
 | llama.cpp / Ollama / any OpenAI-compatible endpoint | One systemd unit per GGUF with its own context, KV cache, GPU offload, sampling |
-| Strata | Opt-in terminal-style runtime, installed in user space |
+| Strata | Opt-in engine for large mixture-of-experts GGUFs on a single GPU, installed in user space |
 | Maya | Opt-in add-on for very large models (a ~96 GB GGUF); weights are never downloaded at install |
 | Radiance / Sly-Radiance | Opt-in, run as rootless podman containers on AMD GPUs; weights are yours to supply |
 
@@ -92,8 +89,7 @@ starts it on demand, and queues requests when the KV pool is full, so three tabs
 Serverless endpoint for a job, and tear it down afterwards. A **daily spend limit**, a Pod cap, and a "stop everything" button
 are enforced server-side. It is used only for public-weight inference on jobs whose data class allows it.
 
-<!-- screenshot: models -->
-<img src="docs/readme/models.png" alt="Models and runtimes screen" width="860">
+<img src="docs/readme/runpod.png" alt="External GPU (RunPod): today's spend against the daily cap, what the autopilot did and why, and an emergency stop" width="860">
 
 ### Knowledge, patents, and research
 
@@ -123,12 +119,6 @@ flowchart LR
 PDFs, academic databases, GitHub, your own collections, and more. Claims are checked against their evidence, and **numbers with
 no supporting source are dropped** rather than shipped.
 
-<!-- screenshot: knowledge-books -->
-<img src="docs/readme/knowledge-books.png" alt="Knowledge: books" width="860">
-
-<!-- screenshot: deep-research -->
-<img src="docs/readme/deep-research.png" alt="Deep Research report with citations" width="860">
-
 ### Agents that write the code
 
 | | |
@@ -137,9 +127,6 @@ no supporting source are dropped** rather than shipped.
 | 🤝 **Nexarch (AI team)** | A team of agents with assigned roles. The code, not the agent, decides pass/fail by running the checks itself. |
 | 💻 **OpenCode v2** | Optional coding agent wired to the gateway, also available as a `code.agent` workflow node. |
 | 📦 **Dev sandboxes** | `./deck.sh sandbox` gives agents a lightweight box to work in, with no credentials passed in. Everything they produce is reviewed before merge. |
-
-<!-- screenshot: commander -->
-<img src="docs/readme/commander.png" alt="AI Commander consoles" width="860">
 
 ### Add-ons and friends
 
