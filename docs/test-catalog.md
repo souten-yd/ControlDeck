@@ -3,8 +3,8 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 393 ファイル、4384 テスト（目的の未記入 7 ファイル）
-- E2E: 188 spec、477 テスト
+- backend: 394 ファイル、4399 テスト（目的の未記入 7 ファイル）
+- E2E: 189 spec、479 テスト
 
 ## backend（backend/tests）
 
@@ -4782,6 +4782,20 @@
 - `test_helper_accepts_enable_disable_and_rejects_unknown` — 補助が enable/disable を受け付け、一覧に無い id・不正な action を断る（subprocess はモック）。
 - `test_isolated_instance_never_touches_the_machine_service` — 検証用インスタンスは機械の xrdp を操作しない。
 
+### backend/tests/test_research_citations.py
+
+目的: DeepResearch の引用の正しさの物差し・書いた後の出典の付け直し・単位の確かめ。 目的: (1) 引用の精度・再現（ALCE の考え方）を、照合の結果の再利用だけで数えること。(2) 支えていない引用を外し、支える資料があれば付け替え・足すこと （照合していない文・支えを確かめていない文には付けない）。(3) 単位の取り違えを決まりだけで疑うこと（数値は直さない）。LLM の呼び出しは増やさない。 評価: 精度・再現が手計算の値と一致する。外す・足す・残すが決めた規則どおり。照合していない文へは出典が付かない。保存済みの本文（公開の Web の資料）でも 前後の物差しが動く。単位の疑いは作った誤りを拾い、正しい記述を拾わない。 対象: file:backend/app/workflows/research_citations.py, file:backend/app/workflows/research_units.py, file:backend/app/workflows/research_verify.py, route:mcp-research 根拠: 2026-12-04 外部調査（ALCE の citation precision・recall、FACT・VeriScore、post-hoc citation）と、出典の付いた文の割合 0.68→0.53 の悪化（引用を安易に消さない）。
+
+- `test_claim_support_reads_per_source_then_falls_back_to_ref`
+- `test_precision_and_recall_match_hand_count`
+- `test_fix_removes_unsupported_swaps_and_adds_only_checked_support`
+- `test_sole_unsupported_citation_is_kept_by_default`
+- `test_partial_and_unchecked_claims_never_add_citations`
+- `test_unit_checks_catch_made_up_errors_and_pass_correct_text`
+- `test_source_prefix_mismatch_is_flagged_but_matching_source_is_not`
+- `test_verify_report_records_per_source_and_reports_without_extra_llm_calls` — per_source は照合の副産物なので、LLM の呼び出し回数は検証の機能を切った場合と同じ。
+- `test_saved_real_reports_move_the_metrics` — 保存済みの本文（公開の Web の資料の調査）。前の物差しが 0.6〜0.9 で、付け直しで精度・再現が上がり、出典の付いた文の割合は下がらない。
+
 ### backend/tests/test_research_evidence.py
 
 目的: 調査の結果を根拠の資料ごと知識の DB へ入れる（knowledge/research.py）の試験。 目的: (1) 調査と根拠は intake を通り、判定シートの行（c-research-bound・c-conversation）が扱いを決める。 (2) 守る資料・守る会話に結び付いた調査と、その根拠の Web ページは機密・手元の LLM だけで外へ出ない（MCP も返さない）。 (3) 同じ Web ページを何度調べても重ねて作らない・知識の中の文書は新しく作らず ref で結ぶ。 (4) 答えの文の印（[R1]）から根拠の本文のどこに拠るかが meta に残る。(5) 逆引き（この資料を根拠にした調査）・MCP の道具・設定・会話の終わりの自動保存。 評価: 隔離した data に直接入れ、関数と API の結果を確かめる（外への取得はしない）。 対象: feature:knowledge, file:backend/app/knowledge/research.py 根拠: 2026-12-02 利用者「AI アシスタントなどでも調査した結果は、その根拠となる資料含めてデータベースに格納し、根拠資料として参照できるようにすること」。
@@ -5074,6 +5088,10 @@
 - `test_gateway_lists_runpod_models_with_mark_even_when_blocked`
 - `test_closed_team_and_roles_cannot_choose_runpod`
 - `test_overview_shape_and_no_key`
+- `test_current_cost_sums_pods_workers_and_storage` — 動いている Pod（0.5+0.3）＋ worker（2 GPU×0.6）＋前日のボリューム日割り（2.4/24）。上限までの時間も出る。
+- `test_current_cost_stopped_is_zero_and_no_eta`
+- `test_billing_calls_are_cached`
+- `test_403_names_missing_scope_and_cost_degrades`
 
 ### backend/tests/test_runpod_auto.py
 
@@ -5113,6 +5131,8 @@
 目的: RunPod の「準備から片付けまで」（作成・削除・お任せ）の試験。 目的: (1) 作った物に cd- の印と記録が付き、**削除・自動削除は ControlDeck が作った物だけ**（利用者が RunPod で作った物は force_foreign が要る） (2) 費用の守りが backend で掛かる: 見込み額が今日の残りを超えれば断る・同時の Pod の数・止まったまま N 時間の Pod は削除・Serverless の worker 最小は 0 固定 (3) 環境変数に ControlDeck・ゲートウェイ・RunPod の鍵を入れさせない (4) お任せの判断（形・GPU・上限・片付け）: 短い推論は Serverless・30 分以上は Pod・必要 VRAM を満たす最安・在庫なしは次・上限に収まらなければ作らない・ 守る区分の資料は送り先を選ぶ段で断る・作った endpoint は推論ノードに登録され、消せば外れる (5) 全操作が監査に残り、鍵・環境変数の値は残らない 根拠: 2026-12-04 利用者「Pod を作ったり…準備を丸々やってほしい／ユーザは RunPod の操作を一切せずに ControlDeck からいい感じに操作したい」。1 日 5 ドルの上限が最優先。 RunPod の API は模擬（httpx.MockTransport）。実際の RunPod へは呼ばない（鍵が無い・費用がかかる）。 対象: feature:ai-gateway, api:POST /api/v1/runpod/pods, file:backend/app/models_mgmt/runpod_lifecycle.py
 
 - `test_gpu_catalog_lists_price_vram_sorted_cheapest_first`
+- `test_gpu_catalog_sends_product_and_decide_uses_price_of_the_shape` — 目的: include=AVAILABILITY には product が必須（無いと 400）。形ごとの単価で比べ、使えない形（0）の GPU は候補にしない。
+- `test_list_templates_reads_real_shape` — 本物の応答 {"pagination":{...},"templates":[...]} を読める。
 - `test_pod_create_marks_name_records_id_and_supports_cpu`
 - `test_dry_run_creates_nothing_and_returns_estimate`
 - `test_estimate_over_remaining_budget_is_refused_in_japanese_without_calling_runpod`
@@ -7390,6 +7410,13 @@
 
 - route map (${width}px, ${scheme})
 
+### frontend/e2e/runpod-cost.spec.ts
+
+目的: RunPod の「いまの費用」の画面の E2E。API はモック（実際の RunPod へは呼ばない）。 目的: (1) 設定の要約カードの上部と Nexarch の RunPod の見出しに、残高・今日（上限）・いま 1 時間あたりの額が出る (2) 動いている物があれば上限までの目安が出て、止まっていれば「0 ドル/時（止まっている）」で目安は出ない (3) 今月と内訳（Pod・endpoint）は普段は隠れ、エキスパートで開く (4) 320px・1280px で横はみ出しが無い。 根拠: 利用者の要望（2026-12-04「RunPod で現在費用も表示して欲しい」）。
+
+- RunPod 費用 ${label}px: 普段は残高・今日・1 時間あたり、エキスパートで今月と内訳
+- RunPod 費用 ${label}px: 止まっていれば 0 ドル/時で目安なし・Nexarch にも出る
+
 ### frontend/e2e/runpod-lifecycle.spec.ts
 
 目的: RunPod の「お任せ」の要約と、手動の作成・削除（エキスパート）の画面の E2E。API はモック（実際の RunPod へは呼ばない）。 目的: (1) 普段は 1 枚の要約（動いている物・今日の使用額と上限・直近の自動操作・全部止める・お任せの切り替え）だけが見え、 手動の作成・削除はエキスパートでだけ開く (2) エキスパートで GPU を選ぶと見込み額を確かめてから作れ、ControlDeck が作った物に印が付く (3) 利用者が RunPod で作った物の削除は確認が出て force_foreign=true で送る (4) 非常停止は確認つき (5) 320px・1280px で横はみ出しが無い。
@@ -7778,7 +7805,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 581・試験 4861・目的の未記入 2（ラベル無しの従来の説明 175・対象を書いていない 401）
+- 試験ファイル 583・試験 4878・目的の未記入 2（ラベル無しの従来の説明 175・対象を書いていない 402）
 - 対象が消えた試験（統廃合の候補）: 12 件
 
   - `backend/tests/test_commander_teams.py`: `api:GET /commander/teams`（api の一覧に無い（消えた・改名した））
@@ -7816,7 +7843,7 @@
 | `memory` | 0 | 0 |
 | `models` | 13 | 89 |
 | `news` | 1 | 26 |
-| `nexarch` | 0 | 33 |
+| `nexarch` | 0 | 34 |
 | `opencode` | 3 | 28 |
 | `patents` | 0 | 10 |
 | `platform-core` | 1 | 1 |
@@ -7831,7 +7858,7 @@
 | `system` | 4 | 11 |
 | `terminal` | 9 | 10 |
 | `web-egress` | 0 | 10 |
-| `workflows` | 35 | 39 |
+| `workflows` | 35 | 40 |
 
 試験の無い機能: `memory`
 

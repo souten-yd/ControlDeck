@@ -10,6 +10,7 @@ import {
   runpodGpusKey, runpodKey, runpodOverviewKey, runpodPodAction, saveRunpodSettings, type RunpodEstimate,
 } from "../../api/runpod";
 import { nodesKey } from "../../api/inferenceNodes";
+import { RunpodCostBlock } from "./RunpodCost";
 import { ExpertBadge, SettingRow, SettingRows, SettingsCard, SwitchRow, settingsHintClass, settingsInputClass, settingsSelectClass } from "./primitives";
 
 const btn = "min-h-10 whitespace-nowrap rounded-xl px-3.5 text-xs font-medium disabled:opacity-40";
@@ -34,7 +35,8 @@ export function RunpodSummaryCard() {
   return (
     <SettingsCard title="いまの RunPod" testId="runpod-summary"
       description="お任せなら、仕事が GPU を要るとき ControlDeck が形・GPU・モデルを決めて、作る→使う→片付けるまで行います。RunPod の画面を触る必要はありません。">
-      <p className="text-sm" data-runpod-spend>今日 {usd(data.spend_today)}{limit ? ` / 上限 ${usd(limit)}` : "（上限が未設定です）"}</p>
+      <RunpodCostBlock cost={data.cost} />
+      <p className="mt-2 text-sm" data-runpod-spend>今日 {usd(data.spend_today)}{limit ? ` / 上限 ${usd(limit)}` : "（上限が未設定です）"}</p>
       {data.block_reason && <p className="mt-1 text-xs text-amber-700 dark:text-amber-300">{data.block_reason}</p>}
       <ul className="mt-2 space-y-1 text-xs" data-runpod-running>
         {running.map((p) => <li key={p.id} className="min-w-0 truncate">Pod {p.name}（{p.status}）{p.cost_per_hr != null ? `・${usd(p.cost_per_hr)}/時` : ""}</li>)}

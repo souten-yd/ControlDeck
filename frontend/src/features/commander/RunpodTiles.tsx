@@ -1,6 +1,7 @@
 /** Nexarch の RunPod のタイル（コンソールの並びと同じ見た目）。endpoint と Pod ごとに、状態・モデル・worker・今日の使用額・起動／停止。
  *  鍵が未設定なら何も出さない（設定はその他メニューの「RunPod の設定」）。 */
 import { useQuery, useQueryClient, useMutation } from "@tanstack/react-query";
+import { RunpodCostBlock } from "../settings/RunpodCost";
 import { useToasts } from "../../stores";
 import { fetchRunpodOverview, runpodOverviewKey, runpodPodAction, runpodTouchPod, type RunpodEndpoint, type RunpodPod } from "../../api/runpod";
 
@@ -94,6 +95,7 @@ export function RunpodSection({ onSettings }: { onSettings: () => void }) {
         </span>
         <button type="button" onClick={onSettings} className="ml-auto min-h-11 rounded-xl px-3 text-xs font-semibold text-accent-700 dark:text-accent-400">設定</button>
       </div>
+      <div className="mb-2 rounded-2xl border border-zinc-200 bg-white p-3 dark:border-zinc-800 dark:bg-zinc-900"><RunpodCostBlock cost={data.cost} compact /></div>
       {data.blocked && (
         <p data-runpod-block className="mb-2 rounded-xl bg-amber-50 px-3 py-2 text-xs text-amber-800 dark:bg-amber-950/40 dark:text-amber-200">
           {data.block_reason}{!data.settings.daily_limit_usd && <button type="button" className="ml-2 underline" onClick={onSettings}>上限を決める</button>}
