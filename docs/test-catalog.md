@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 398 ファイル、4446 テスト（目的の未記入 7 ファイル）
+- backend: 401 ファイル、4461 テスト（目的の未記入 7 ファイル）
 - E2E: 190 spec、483 テスト
 
 ## backend（backend/tests）
@@ -4861,6 +4861,17 @@
 - `test_verify_report_records_per_source_and_reports_without_extra_llm_calls` — per_source は照合の副産物なので、LLM の呼び出し回数は検証の機能を切った場合と同じ。
 - `test_saved_real_reports_move_the_metrics` — 保存済みの本文（公開の Web の資料の調査）。前の物差しが 0.6〜0.9 で、付け直しで精度・再現が上がり、出典の付いた文の割合は下がらない。
 
+### backend/tests/test_research_context.py
+
+目的: Deep Research 段 1（資料の渡し方）の回帰試験。 目的: 本文の先頭 6,000 字切りをやめ、関連する塊・学びのメモ・章ごとの渡し分け・文脈超過の切り詰め・探索の停止が働くこと、 および context_mode=False では従来の挙動のままであること（段ごとに入・切で物差しを比べるため）。 根拠: docs/PLAN-deepresearch-product-level.md 段 1（OSS 調査 1・2・3・6）。模擬の LLM・取得だけを使い、外へは出ない。
+
+- `test_validate_note_rejects_bad_refs_marks_and_numbers`
+- `test_pick_passages_finds_text_beyond_first_6000_chars`
+- `test_complete_shrinking_retries_only_on_context_errors`
+- `test_context_mode_passes_relevant_chunks_notes_and_stops_when_nothing_new`
+- `test_legacy_mode_cuts_at_6000_and_makes_no_note_calls`
+- `test_context_overflow_in_section_retries_with_less_material`
+
 ### backend/tests/test_research_evidence.py
 
 目的: 調査の結果を根拠の資料ごと知識の DB へ入れる（knowledge/research.py）の試験。 目的: (1) 調査と根拠は intake を通り、判定シートの行（c-research-bound・c-conversation）が扱いを決める。 (2) 守る資料・守る会話に結び付いた調査と、その根拠の Web ページは機密・手元の LLM だけで外へ出ない（MCP も返さない）。 (3) 同じ Web ページを何度調べても重ねて作らない・知識の中の文書は新しく作らず ref で結ぶ。 (4) 答えの文の印（[R1]）から根拠の本文のどこに拠るかが meta に残る。(5) 逆引き（この資料を根拠にした調査）・MCP の道具・設定・会話の終わりの自動保存。 評価: 隔離した data に直接入れ、関数と API の結果を確かめる（外への取得はしない）。 対象: feature:knowledge, file:backend/app/knowledge/research.py 根拠: 2026-12-02 利用者「AI アシスタントなどでも調査した結果は、その根拠となる資料含めてデータベースに格納し、根拠資料として参照できるようにすること」。
@@ -4919,6 +4930,16 @@
 - `test_band_only_and_absence_sentences_are_not_evidence_numbers`
 - `test_edit_sections_rejects_dropped_citations` — 目的: 最後の編集が出典の印を落とした章は採らない（出典つきの文の割合が下がるのを防ぐ・12/03 の評価）。
 - `test_not_checked_numbers_are_not_ungrounded_but_counted_as_unchecked` — 目的: 時間切れで照合していない数値を「根拠の無い数値」として外さない（12/04 B0）。評価: not_found は外す対象・not_checked は別に数える。
+
+### backend/tests/test_research_search_stage.py
+
+目的: Deep Research 段 2（検索）の回帰試験。 目的: 下見の検索・検索語の目的・資料の質の印・単独の出典の印・リンクの生死・論文の open access 本文が働くこと、 search_mode=False では従来の挙動のままであること（物差しで入・切を比べるため）。 根拠: docs/PLAN-deepresearch-product-level.md 段 2（OSS 4・5、コミュニティ 3・8・9、製品 5）。模擬だけを使い、外へは出ない。
+
+- `test_classify_primary_secondary_low`
+- `test_mark_single_source_only_in_key_sections_and_only_when_one_organisation`
+- `test_check_links_states`
+- `test_search_mode_preview_purposes_quality_oa_and_links`
+- `test_legacy_search_mode_off_changes_nothing`
 
 ### backend/tests/test_research_tools.py
 
@@ -4984,6 +5005,15 @@
 - `test_structure_facts_runs_after_judging_not_alongside`
 - `test_not_checked_numbers_stay_in_report_and_are_marked_unchecked_but_not_found_numbers_are_removed`
 - `test_same_source_jobs_run_consecutively_and_parallel_follows_caller`
+
+### backend/tests/test_research_writing.py
+
+目的: Deep Research 段 3（書き方）の回帰試験。 目的: 問いの種類の判定・種類ごとの章の指示・必須の章（限界と反対の見方・洞察）・構造の診断が働くこと、 writing_mode=False では従来の 6 章のままであること（物差しで入・切を比べるため）。 根拠: docs/PLAN-deepresearch-product-level.md 段 3（製品 7・8・9、コミュニティ 7、OSS 9）。模擬の LLM だけを使い、外へは出ない。
+
+- `test_classify_question`
+- `test_section_specs_always_have_limits_insight_and_confidence`
+- `test_structure_report_detects_gaps`
+- `test_writing_mode_adds_sections_and_diagnostic_and_off_keeps_six`
 
 ### backend/tests/test_resource_api.py
 
@@ -7881,7 +7911,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 588・試験 4929・目的の未記入 2（ラベル無しの従来の説明 175・対象を書いていない 402）
+- 試験ファイル 591・試験 4944・目的の未記入 2（ラベル無しの従来の説明 175・対象を書いていない 405）
 - 対象が消えた試験（統廃合の候補）: 14 件
 
   - `backend/tests/test_commander_team_t3c.py`: `api:POST /commander/teams/{team_id}/leader/resume`（api の一覧に無い（消えた・改名した））
@@ -7908,7 +7938,7 @@
 | `alerts` | 2 | 10 |
 | `app-studio` | 4 | 1 |
 | `apps` | 8 | 5 |
-| `assistant` | 5 | 41 |
+| `assistant` | 5 | 44 |
 | `auth-access` | 16 | 47 |
 | `board` | 0 | 1 |
 | `diagnostics` | 3 | 13 |
@@ -7937,7 +7967,7 @@
 | `system` | 4 | 11 |
 | `terminal` | 9 | 10 |
 | `web-egress` | 0 | 10 |
-| `workflows` | 35 | 40 |
+| `workflows` | 35 | 43 |
 
 試験の無い機能: `memory`
 
