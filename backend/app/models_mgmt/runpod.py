@@ -39,6 +39,10 @@ AI_BASE = "https://api.runpod.ai"
 NODE_PREFIX = "runpod-"
 _ENDPOINT_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
 _BASE_URL_RE = re.compile(r"^https://api\.runpod\.ai/v2/[A-Za-z0-9][A-Za-z0-9_-]{0,63}/openai/v1$")
+# Pod の中継（vLLM の Pod）。ホスト名は「ControlDeck が作った Pod の id（created に記録のある物）＋ポート」の形だけ。任意のホストへは広げない
+_PROXY_URL_RE = re.compile(r"^https://([A-Za-z0-9][A-Za-z0-9_-]{0,63})-(\d{2,5})\.proxy\.runpod\.net/v1$")
+POD_NODE_PREFIX = NODE_PREFIX + "pod-"
+POD_SERVE_PORT = 8000
 DEFAULT_IDLE_STOP_MIN = 15
 DEFAULT_COLD_WAIT_S = 300
 DEFAULT_MAX_PODS = 1
@@ -211,6 +215,7 @@ def forget_created(item_id: str) -> None:
         data["created"] = items
         _save(data)
     _remember_pod(item_id, False)
+    forget_pod_key(item_id)
 
 
 def update_created(item_id: str, **fields: Any) -> None:
@@ -270,11 +275,97 @@ def is_runpod_node(node: dict) -> bool:
     return node.get("provider") == PROVIDER
 
 
+def pod_proxy_url(pod_id: str, port: int = POD_SERVE_PORT) -> str:
+    """Pod の中継の URL（https://{podId}-{port}.proxy.runpod.net/v1）。ControlDeck が作った Pod の id だけ。"""
+    if not _ENDPOINT_ID_RE.match(str(pod_id or "")) or not is_created_pod(pod_id):
+        raise ValueError("RunPod の宛先が正しくありません（ControlDeck が作った Pod の id ではありません）")
+    if not isinstance(port, int) or not 1024 <= port <= 65535:
+        raise ValueError("RunPod の宛先が正しくありません（ポートが範囲外です）")
+    return f"https://{pod_id}-{port}.proxy.runpod.net/v1"
+
+
 def node_base_url(node: dict) -> str:
+    """推論ノードの宛先の検査。api.runpod.ai の endpoint か、記録のある Pod の中継だけ。ほかは断る（保存された値も毎回確かめる）。"""
     url = str(node.get("base_url") or "")
-    if not _BASE_URL_RE.match(url):
-        raise ValueError("RunPod の宛先が正しくありません")
-    return url
+    if _BASE_URL_RE.match(url):
+        return url
+    match = _PROXY_URL_RE.match(url)
+    if match and node.get("pod_id") == match.group(1) and is_created_pod(match.group(1)):
+        return url
+    raise ValueError("RunPod の宛先が正しくありません")
+
+
+def is_created_pod(pod_id: str) -> bool:
+    rec = created_items().get(pod_id)
+    return isinstance(rec, dict) and rec.get("kind") == "pod"
+
+
+# ---- Pod ごとの推論の鍵（vLLM の --api-key。Pod ごとに新しい乱数・暗号化して保存・ControlDeck の鍵とは別） ----
+
+def new_pod_key() -> str:
+    import secrets
+
+    return "pk-" + secrets.token_urlsafe(32)
+
+
+def set_pod_key(pod_id: str, key: str) -> None:
+    from app.security.crypto import encrypt_text
+
+    with _lock:
+        data = _load()
+        keys = dict(data.get("pod_keys") if isinstance(data.get("pod_keys"), dict) else {})
+        keys[pod_id] = encrypt_text(key)
+        data["pod_keys"] = keys
+        _save(data)
+
+
+def pod_key(pod_id: str) -> str:
+    from app.security.crypto import decrypt_text
+
+    keys = _load().get("pod_keys")
+    token = str(keys.get(pod_id) or "") if isinstance(keys, dict) else ""
+    if not token:
+        return ""
+    try:
+        return decrypt_text(token)
+    except Exception:  # noqa: BLE001 - 復号できなければ鍵なし（鍵なしでは送らない）
+        return ""
+
+
+def forget_pod_key(pod_id: str) -> None:
+    with _lock:
+        data = _load()
+        keys = data.get("pod_keys")
+        if isinstance(keys, dict) and pod_id in keys:
+            keys = dict(keys)
+            keys.pop(pod_id, None)
+            data["pod_keys"] = keys
+            _save(data)
+
+
+# ---- 「RunPod で動かす」と登録したモデル（目録の印）・要求の区分 ----
+
+def run_models() -> list[str]:
+    models = _load().get("run_models")
+    return [str(m) for m in models] if isinstance(models, list) else []
+
+
+def set_run_model(model: str, on: bool) -> list[str]:
+    """モデルに「RunPod で動かす」の印を付ける・外す（Hugging Face の「組織/名前」の形だけ）。"""
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,80}/[A-Za-z0-9][A-Za-z0-9._-]{0,120}", model or ""):
+        raise RunpodError("モデル名は Hugging Face の「組織/名前」の形で渡してください")
+    with _lock:
+        data = _load()
+        models = [m for m in run_models() if m != model]
+        if on:
+            models.append(model)
+        data["run_models"] = sorted(models)[:200]
+        _save(data)
+    return run_models()
+
+
+def is_run_model(model: str) -> bool:
+    return bool(model) and model in run_models()
 
 
 def runpod_models() -> set[str]:
@@ -307,6 +398,21 @@ def is_warming(node_id: str) -> bool:
 
 def touch_pod(pod_id: str) -> None:
     _touch[pod_id] = time.time()
+
+
+def pod_id_of(node: dict) -> str:
+    return str(node.get("pod_id") or "") if node.get("provider") == PROVIDER else ""
+
+
+def requires_class(node: dict) -> bool:
+    """この外部ノードを使うのに、要求が「送ってよい区分」を自分で名乗っている必要があるか。
+    Pod のノードと、お任せ（auto）で作った endpoint は必要。利用者が手で作った endpoint は従来どおり（守る資料の関所だけ）。"""
+    if node.get("provider") != PROVIDER:
+        return False
+    if node.get("pod_id"):
+        return True
+    rec = created_items().get(str(node.get("id") or "")[len(NODE_PREFIX):])
+    return bool(rec and rec.get("auto"))
 
 
 # ---- 通信（api.runpod.io / api.runpod.ai だけ） ----
@@ -590,6 +696,13 @@ def public_status() -> dict:
 
 # ---- 常駐（上限の見張り・使わない Pod の停止・endpoint の同期） ----
 
+def _busy_pod_ids() -> set[str]:
+    """推論の要求を処理中の Pod の id（止めない・待ち時間に数えない）。"""
+    from app.models_mgmt import nodes
+
+    return {str(n.get("pod_id")) for n in nodes.list_nodes() if n.get("pod_id") and nodes.state(n["id"]).inflight > 0}
+
+
 async def guard_once() -> dict:
     """1 回分の見張り。試験から直接呼べる。"""
     cfg = settings()
@@ -613,7 +726,11 @@ async def guard_once() -> dict:
     except RunpodError:
         return {"stopped": stopped}
     now = time.time()
+    busy_pods = await asyncio.to_thread(_busy_pod_ids)
     for pod in running:
+        if pod["id"] in busy_pods and not over:
+            _touch[pod["id"]] = now          # 推論の最中は使われている（待ち時間に数えない）
+            continue
         idle_for = now - _touch.setdefault(pod["id"], now)
         reason = "上限" if over else "使われていない" if idle_for >= cfg["idle_stop_min"] * 60 else ""
         if not reason:
@@ -628,7 +745,9 @@ async def guard_once() -> dict:
     try:
         from app.models_mgmt import runpod_lifecycle
 
+        await runpod_lifecycle.reconcile_pod_nodes()          # Pod が消えた・止まったら推論ノードを外す／準備ができたら使えるようにする
         deleted = await runpod_lifecycle.cleanup_stopped()
+        deleted += await runpod_lifecycle.cleanup_expired()   # 借りたまま忘れた Pod（期限切れ）も消す
     except RunpodError as exc:
         logger.warning("止まったままの Pod の片付けに失敗しました: %s", exc)
     return {"stopped": stopped, "over": over, "deleted": deleted}
@@ -652,6 +771,8 @@ async def probe_node(node: dict) -> dict:
 
     st = nodes.state(node["id"])
     st.last_checked = time.time()
+    if node.get("pod_id"):
+        return await _probe_pod_node(node, st)
     endpoint_id = node["id"][len(NODE_PREFIX):]
     if not api_key():
         nodes.report_failure(node, "RunPod の API キーがありません")
@@ -669,6 +790,45 @@ async def probe_node(node: dict) -> dict:
         st.stat.observe(ms, 200, count_slow=False)
         st.slots_auto = max(1, int(node.get("slots") or 0) or 1)
     return {"ok": True, "ms": round(ms, 1), "health": health, "models": list(node.get("models") or [])}
+
+
+async def pod_models(node: dict) -> list[str]:
+    """Pod の vLLM の /v1/models を読む（Pod ごとの鍵つき。宛先は node_base_url の検査を通った物だけ）。読めなければ RunpodError。"""
+    base = node_base_url(node)
+    key = pod_key(str(node.get("pod_id") or ""))
+    if not key:
+        raise RunpodError("Pod の推論の鍵がありません")
+    async with node_client(15) as client:
+        try:
+            response = await client.get(base + "/models", headers={"Authorization": f"Bearer {key}"})
+        except httpx.HTTPError as exc:
+            raise RunpodError(f"Pod に届きません（{exc.__class__.__name__}）") from exc
+    if response.status_code != 200:
+        raise RunpodError(f"Pod の推論サーバーがまだ応答しません（HTTP {response.status_code}）")
+    try:
+        body = response.json()
+    except ValueError as exc:
+        raise RunpodError("Pod の応答が JSON ではありません") from exc
+    return [str(m.get("id")) for m in (body.get("data") if isinstance(body, dict) else None) or [] if isinstance(m, dict) and m.get("id")]
+
+
+async def _probe_pod_node(node: dict, st) -> dict:
+    """Pod の健康確認: /v1/models（Pod はすでに課金中なので叩いてよい）。"""
+    from app.models_mgmt import nodes
+
+    started = time.monotonic()
+    try:
+        ids = await pod_models(node)
+    except (RunpodError, ValueError) as exc:
+        nodes.report_failure(node, str(exc))
+        return {"ok": False, "error": str(exc)}
+    ms = (time.monotonic() - started) * 1000
+    with nodes._lock:  # noqa: SLF001
+        st.busy, st.busy_reason = False, ""
+        st.fails, st.healthy, st.cooldown_until, st.last_error = 0, True, 0.0, ""
+        st.stat.observe(ms, 200, count_slow=False)
+        st.slots_auto = max(1, int(node.get("slots") or 0) or 1)
+    return {"ok": True, "ms": round(ms, 1), "models": ids}
 
 
 def reset() -> None:

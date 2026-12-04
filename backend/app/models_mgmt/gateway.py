@@ -961,16 +961,25 @@ async def _gateway_chat(request: Request):
     # 守る資料の要求は手元のノードだけ。全部落ちていればクラウドへ逃がさず 503。
     from app.models_mgmt import node_router
 
+    from app.models_mgmt import runpod_auto
+
     confidential = is_confidential_request(request)
+    data_class = runpod_auto.class_of(request.headers)        # 要求が名乗る資料の区分（付けない経路は「分からない」）
+    if runpod_auto.is_protected(data_class):
+        confidential = True                                    # 守る区分を名乗る要求は手元のノードだけ（クラウド・RunPod へは出さない）
+    if not confidential:
+        # RunPod を要る要求（目録の印・手元に載らない大きさ）は、区分が public・open・dev のときだけ自動で準備する。
+        # 区分が分からない要求は準備せず 403（費用の守りは prepare の中）。
+        await runpod_auto.ensure_for_request(str(payload.get("model") or ""), data_class)
     intent = node_router.intent_of(request)
     try:
-        plan = await asyncio.to_thread(node_router.plan_sync, str(payload.get("model") or ""), intent, confidential)
+        plan = await asyncio.to_thread(node_router.plan_sync, str(payload.get("model") or ""), intent, confidential, data_class)
     except HTTPException:
         # 持っているのが asleep（起こせる）ノードだけのときの口。いまは起こさない（wake_asleep は何もしない）
         asleep = await asyncio.to_thread(node_router.nodes.asleep_nodes, str(payload.get("model") or ""))
         if not asleep or not await node_router.wake_asleep(str(payload.get("model") or ""), asleep):
             raise
-        plan = await asyncio.to_thread(node_router.plan_sync, str(payload.get("model") or ""), intent, confidential)
+        plan = await asyncio.to_thread(node_router.plan_sync, str(payload.get("model") or ""), intent, confidential, data_class)
     plan = await node_router.guard_external(request, payload, plan)
     if plan is not None:
         node_response = await node_router.dispatch(request, payload, plan, confidential=confidential)

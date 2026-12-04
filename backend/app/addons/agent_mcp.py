@@ -747,7 +747,9 @@ def _runpod_tool_definitions() -> list[dict[str, Any]]:
              {"name": _STR, "image": _STR, "gpu_type_id": _STR, "gpu_count": {"type": "integer", "minimum": 1, "maximum": 8},
               "cpu_id": _STR, "disk_gb": {"type": "integer", "minimum": 10, "maximum": 2000},
               "expected_hours": {"type": "number", "minimum": 0.05, "maximum": 72}, "dry_run": {"type": "boolean"},
-              "ports": {"type": "array", "items": {"type": "string"}, "maxItems": 10}}, ["name", "image"]),
+              "ports": {"type": "array", "items": {"type": "string"}, "maxItems": 10},
+              "serve_model": {"type": "string", "maxLength": 200, "description": "vLLM の推論 Pod にする（Hugging Face の 組織/名前）。鍵は ControlDeck が作り、推論ノードへ自動登録"}},
+             ["name", "image"]),
         tool(RUNPOD_POD_ACTION_TOOL, "RunPod の Pod を止める・起動する。", {"pod_id": _STR, "action": {"type": "string", "enum": ["start", "stop"]}},
              ["pod_id", "action"]),
         tool(RUNPOD_DELETE_TOOL, "ControlDeck が作った Pod・endpoint を削除する（利用者が RunPod で作った物は消せない）。",
@@ -789,7 +791,11 @@ async def _run_runpod_tool(name: str, arguments: dict[str, Any]) -> dict:
             return await life.create_endpoint(**a)
         if a.pop("release", False):
             return await life.release(str(a.get("id")))
-        return await life.prepare(**a)
+        from app.models_mgmt.runpod_auto import DATA_CLASS_HEADER
+
+        out = await life.prepare(**a)       # Nexarch の一括処理: prepare → 使う → release（id で片付け）。期限を過ぎた Pod は見張りも消す
+        return {**out, "use": {"model": a.get("model"), "header": {DATA_CLASS_HEADER: str(a.get("data_class") or "").strip().lower()},
+                               "then": "終わったら release=true と id で片付ける"}}
     except (runpod.RunpodError, TypeError) as exc:
         return {"is_error": True, "error": str(exc)[:400], "fix": "理由を読んで条件（見込み時間・GPU・上限）を直してください。守りの断りは回避できません"}
 

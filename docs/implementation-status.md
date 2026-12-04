@@ -1,5 +1,15 @@
 # 実装状況
 
+## 2026-12-04 RunPod のお任せの配線（Pod の推論ノード登録・仕事から自動の準備・一括処理の口）
+
+- 利用者「RunPod の操作を一切せずに ControlDeck からいい感じに操作したい」。v0.280 のお任せ（`prepare`／`release`）の残り 2 点。
+- **Pod の推論ノード**: `create_pod(serve_model=…)`（お任せの Pod・手動の vLLM Pod）は、`--api-key` に **Pod ごとの新しい乱数の鍵**を付け（`data/runpod.json` へ暗号化して保存・ノードには持たせない・監査とログに出さない・ControlDeck／ゲートウェイ／RunPod の鍵は Pod へ送らない）、推論ノード（`runpod-pod-<id>`・trust=external）へ「起動中」で登録する。見張り（60 秒ごと）か `prepare` が `/v1/models` の応答を確かめて使えるようにし、Pod を消す・止まる・無くなれば外す。宛先は `https://{podId}-{port}.proxy.runpod.net/v1` で、**ControlDeck が作った Pod の id（created の記録）＋ポートの形だけ**（任意のホストは `node_base_url` が断る）。
+- **仕事から自動の準備**（`models_mgmt/runpod_auto.py`・ゲートウェイの入口）: 手元に無いモデルが (a) 目録の印（`PUT /runpod/run-models`・`runpod.json` の `run_models`）にあるか、(b) 手元の GPU の全体 VRAM に載らない大きさ（お任せが入っているとき）なら、要求が **public・open・dev** を名乗る（ヘッダ `x-control-deck-data-class`）ときだけ `prepare`（Serverless・worker 最小 0）を呼ぶ。**区分を付けない経路は「分からない」として RunPod へ回さず 403**。守る区分を名乗る要求は機密と同じく手元だけ。Pod のノードとお任せで作った endpoint は区分を名乗る要求にだけ振る（利用者が手で作った endpoint は従来どおり）。費用の守りは `prepare` の中の `cost_gate`。同じモデルの準備は 1 つにまとめる。
+- **片付け**: Pod は `idle_stop_min` で止めて削除（推論の最中は止めない）・借りた期限（見込みの 1.5 倍＋15 分）を過ぎても削除・Serverless は worker 0 なので残す。
+- **一括処理の口**: `runpod_lifecycle.batch(model, duration_min, data_class)`（async コンテキスト。prepare → 使う → release・例外でも片付け・守る区分は最初に断る）。配線は Nexarch の MCP `control_deck.runpod_auto` の 1 つ（応答に `use`＝送るヘッダと片付けの手順）。Knowledge の一括処理からは未配線。
+- 試験: `tests/test_runpod_auto.py`（28 件・すべて模擬）。ルートマップ `runpod-auto` を追加。
+- 未確認: 実際の RunPod（鍵未入力）。`*.proxy.runpod.net` の応答（/v1/models・vLLM の --api-key の挙動）・Pod の ports の指定の形・vLLM イメージのタグ。目録の印を付ける画面は未実装（API のみ）。
+
 ## 2026-12-04 RunPod を準備から片付けまで（作成・削除・お任せ）
 
 - 利用者「Pod を作ったり、操作したり、準備を丸々やってほしいし、削除とか停止とかもしてほしい」「ユーザは RunPod の操作を一切せずに ControlDeck からいい感じに操作したい」。利用者がするのは API キーを 1 回入れることだけ。

@@ -141,8 +141,10 @@ def decisions() -> list[dict]:
     return list(_decisions)[-20:]
 
 
-def plan_sync(model: str, intent: str, confidential: bool) -> list[Candidate] | None:
-    """振り分けの候補（順に試す）。None = ノードが関わらない（従来どおりこの機械へ）。守る資料で使える手元が無ければ HTTPException。"""
+def plan_sync(model: str, intent: str, confidential: bool, data_class: str = "") -> list[Candidate] | None:
+    """振り分けの候補（順に試す）。None = ノードが関わらない（従来どおりこの機械へ）。守る資料で使える手元が無ければ HTTPException。
+    data_class は要求が名乗る資料の区分。Pod のノードとお任せで作った endpoint は、送ってよい区分（public・open・dev）を名乗る要求にだけ振る
+    （区分が分からない要求は RunPod へ回さない）。"""
     if not model or model == "auto":
         return None
     serving = nodes.nodes_serving(model)
@@ -151,16 +153,22 @@ def plan_sync(model: str, intent: str, confidential: bool) -> list[Candidate] | 
         return None
     cands = [_remote_candidate(n, model) for n in serving if nodes.is_available(n)]
     excluded_unhealthy = len(serving) - len(cands)
+    class_blocked = False
     if confidential:
         cands = [c for c in cands if c.hand]
     else:
         # 手元でないノード（external）は外への送信と同じ扱い: 秘密の会話・オフラインでは使わない
         from app.security.offline import ensure_external_allowed
 
+        from app.models_mgmt import runpod, runpod_auto
+
         kept: list[Candidate] = []
         for c in cands:
             if c.hand:
                 kept.append(c)
+                continue
+            if runpod.requires_class(c.node or {}) and not runpod_auto.is_public(data_class):
+                class_blocked = True          # 区分が分からない要求は RunPod へ回さない
                 continue
             try:
                 ensure_external_allowed("外部のノードへの LLM 送信")
@@ -170,6 +178,9 @@ def plan_sync(model: str, intent: str, confidential: bool) -> list[Candidate] | 
         cands = kept
     if local is not None:
         cands.append(local)
+    if not cands and class_blocked:
+        _audit_log.warning("audit action=gateway.runpod_class_unknown model=%s result=denied", model[:120])
+        raise HTTPException(status_code=403, detail="資料の区分が分からないので RunPod（外部の GPU）へは回しません。送ってよい区分（public・open・dev）を付けるか、手元のモデルを使ってください")
     if not cands:
         blocked = next((n for n in serving if n.get("provider")), None)
         if blocked is not None and not confidential:
@@ -254,6 +265,8 @@ async def _relay(node: dict, payload: dict):
     client = nodes.http_client(node, base, timeout=timeout)
     st.inflight += 1
     handed_over = False
+    if managed and node.get("pod_id"):
+        runpod.touch_pod(str(node["pod_id"]))        # 使われた時刻（idle_stop_min の起点）
     if managed:
         runpod.mark_warming(node, True)          # 最初の応答が来るまで「起動中」と見せる（health の initializing も見る）
     warming = managed

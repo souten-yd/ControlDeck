@@ -141,6 +141,13 @@ class PodCreate(BaseModel):
     cloud: str = Field(default="SECURE", pattern="^(SECURE|COMMUNITY)$")
     expected_hours: float = Field(default=1.0, ge=0.05, le=72)
     dry_run: bool = False
+    serve_model: str = Field(default="", max_length=200)      # vLLM の推論 Pod にする（鍵は ControlDeck が作る・推論ノードへ自動登録）
+
+
+class RunModelBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    model: str = Field(min_length=3, max_length=200)
+    on: bool = True
 
 
 class TemplateCreate(BaseModel):
@@ -279,6 +286,22 @@ async def update_endpoint(endpoint_id: str, body: EndpointUpdate, request: Reque
 async def delete_endpoint(endpoint_id: str, request: Request, force_foreign: bool = False, db: Session = Depends(get_db), user: User = MANAGE):
     return await _run(life.delete_endpoint(endpoint_id, force_foreign=force_foreign), db, user, request, "runpod.endpoint.delete",
                       endpoint_id, {"force_foreign": force_foreign})
+
+
+@router.get("/run-models")
+async def get_run_models(user: User = USE):
+    """「RunPod で動かす」と目録に印を付けたモデル。要求がこのモデルを指すと、送ってよい区分なら自動で準備する（runpod_auto）。"""
+    return {"models": await asyncio.to_thread(runpod.run_models)}
+
+
+@router.put("/run-models")
+async def put_run_model(body: RunModelBody, request: Request, db: Session = Depends(get_db), user: User = MANAGE):
+    try:
+        models = await asyncio.to_thread(runpod.set_run_model, body.model, body.on)
+    except runpod.RunpodError as exc:
+        _fail(exc)
+    audit.record(db, "runpod.run_model", user=user, resource_type="runpod", request=request, metadata={"model": body.model, "on": body.on})
+    return {"models": models}
 
 
 @router.post("/auto/prepare")
