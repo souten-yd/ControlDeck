@@ -39,6 +39,8 @@ class Fake:
         self.cold_delay = 0.0
         self.models_env = "org/public-model"
         self.status = 200
+        self.running_workers = 0
+        self.deny_scope = ""
 
     def handler(self, request: httpx.Request) -> httpx.Response:
         path = request.url.path
@@ -63,8 +65,22 @@ class Fake:
             return httpx.Response(200, json={"records": [{"serverlessId": "ep1", "totalAmount": self.spend_serverless}]})
         if path == "/v2/billing/pods":
             return httpx.Response(200, json={"records": [{"podId": "pod1", "totalAmount": self.spend_pods}]})
+        if path == "/v2/billing":
+            return httpx.Response(200, json={"records": [{"startTime": "2026-12-01T00:00:00Z", "totalAmount": 12.5}]})
+        if path == "/v2/billing/network-volumes":
+            if self.deny_scope:
+                return httpx.Response(403, json={"status": 403, "detail": f"missing scope {self.deny_scope}"})
+            return httpx.Response(200, json={"records": [
+                {"startTime": "2026-12-02T00:00:00Z", "networkVolumeId": "v1", "totalAmount": 2.4},
+                {"startTime": "2026-12-03T00:00:00Z", "networkVolumeId": "v1", "totalAmount": 0.1}]})
+        if path == "/v2/catalog/gpus":
+            return httpx.Response(200, json={"gpus": [{"id": "NVIDIA GeForce RTX 4090", "name": "RTX 4090", "memory": 24,
+                                                      "price": {"secure": 0.7, "community": 0, "serverless": 0.6}}]})
+        if path == "/v2/serverless/ep1/workers":
+            return httpx.Response(200, json={"workers": [{"id": "w1", "status": "RUNNING", "gpuCount": 2, "gpuTypeId": "NVIDIA GeForce RTX 4090"},
+                                                         {"id": "w2", "status": "UNHEALTHY", "gpuCount": 1, "gpuTypeId": "NVIDIA GeForce RTX 4090"}]})
         if path == "/v2/ep1/health":
-            return httpx.Response(200, json={"workers": {"idle": 0, "running": 0}, "jobs": {"inQueue": 0}})
+            return httpx.Response(200, json={"workers": {"idle": 0, "running": self.running_workers}, "jobs": {"inQueue": 0}})
         if path == "/v2/ep1/openai/v1/chat/completions":
             return httpx.Response(self.status, json={"choices": [{"message": {"content": "from-runpod"}}]})
         return httpx.Response(404, json={})
@@ -266,3 +282,53 @@ def test_overview_shape_and_no_key(rp):
     assert ep["state"] == "idle" and ep["models"] == ["org/public-model"] and ep["spend_today"] == 1.25
     assert {p["id"]: p["managed"] for p in view["pods"]} == {"pod1": False, "other": False}
     assert KEY not in json.dumps(view)
+
+
+# ---- 現在の費用（目的: 画面の「いま 1 時間あたり」が Pod・worker・ストレージの合計で出て、止まっていれば 0 になる。根拠: 利用者の要望 2026-12-04） ----
+
+def test_current_cost_sums_pods_workers_and_storage(rp):
+    """動いている Pod（0.5+0.3）＋ worker（2 GPU×0.6）＋前日のボリューム日割り（2.4/24）。上限までの時間も出る。"""
+    runpod.update_settings(daily_limit_usd=10.0)
+    rp.running_workers = 1
+    view = asyncio.run(runpod.overview())
+    cost = view["cost"]
+    assert cost["pod_rate_per_hr"] == pytest.approx(0.8)
+    assert cost["serverless_rate_per_hr"] == pytest.approx(1.2)      # UNHEALTHY の worker は数えない
+    assert cost["storage_rate_per_hr"] == pytest.approx(0.1)         # 完了した前日の分だけ（今日の 0.1 は使わない）
+    assert cost["rate_per_hr"] == pytest.approx(2.1) and cost["stopped"] is False
+    assert cost["spend_month"] == 12.5 and cost["balance_usd"] == 42.18
+    assert cost["hours_to_limit"] == pytest.approx(round(10.0 / 2.1, 1), abs=0.05)
+    assert KEY not in json.dumps(view)
+
+
+def test_current_cost_stopped_is_zero_and_no_eta(rp):
+    rp.pods = []
+    runpod.update_settings(daily_limit_usd=10.0)
+    cost = asyncio.run(runpod.overview())["cost"]
+    assert cost["serverless_rate_per_hr"] == 0 and cost["pod_rate_per_hr"] == 0
+    assert cost["stopped"] is True and cost["rate_per_hr"] == pytest.approx(0.1)   # 止まっていてもボリュームの日割りだけは残る
+    rp.deny_scope = "billing:read"
+    runpod.reset()
+    runpod.update_settings(daily_limit_usd=10.0)
+    cost = asyncio.run(runpod.overview())["cost"]
+    assert cost["rate_per_hr"] == 0 and cost["hours_to_limit"] is None          # 0 のときは上限までの時間を出さない
+    assert ("GET", "/v2/serverless/ep1/workers") not in rp.calls     # worker が居なければ問い合わせない
+
+
+def test_billing_calls_are_cached(rp):
+    runpod.update_settings(daily_limit_usd=10.0)
+    asyncio.run(runpod.overview())
+    cached = {"/v2/billing", "/v2/billing/network-volumes", "/v2/billing/balance"}     # 今日の額（既存）以外は SPEND_STALE_S のキャッシュ
+    n = len([c for c in rp.calls if c[1] in cached])
+    asyncio.run(runpod.overview())
+    assert len([c for c in rp.calls if c[1] in cached]) == n
+
+
+def test_403_names_missing_scope_and_cost_degrades(rp):
+    rp.deny_scope = "billing:read"
+    runpod.update_settings(daily_limit_usd=10.0)
+    view = asyncio.run(runpod.overview())
+    assert any("billing:read" in w for w in view["warnings"])
+    assert view["cost"]["storage_rate_per_hr"] is None and view["cost"]["partial"] is False
+    assert runpod._explain(403, "access denied") .startswith("鍵の権限が足りません")  # noqa: SLF001
+    assert "catalog" in runpod._explain(403, "")       # noqa: SLF001

@@ -15,7 +15,7 @@ from pydantic import BaseModel, ConfigDict, Field, StrictBool, model_validator
 from app.addon_runtime.auth import RuntimePrincipal, require_runtime_capability
 from app.addon_runtime.service import audit_runtime
 from app.models_mgmt.ai_gateway import AITargetUnavailable, capability_available, resolve_ai_target, local_capability_available, require_local_target
-from app.models_mgmt import generation_provenance
+from app.models_mgmt import generation_provenance, llm_admission, llm_trace
 from app.models_mgmt.runtime_provider import RuntimeChatRequest, RuntimeProviderError, RuntimeChunk, provider_for_base_url
 
 
@@ -127,6 +127,18 @@ async def ai_capabilities(principal: AIAuth):
     }
 
 
+async def _admit_for_addon(alias: str, request: Request, *, ready_error, busy_error):
+    """P4: Add-on の生成の受け入れ（llm_admission.admit）。待ちの上限（internal_admission_max_wait_sec）を超えたら busy_error。"""
+    from app.models_mgmt.runtime_policy import get_policy
+
+    limit = float(get_policy().internal_admission_max_wait_sec)
+    try:
+        return await llm_admission.admit(alias, request, ready_timeout=180, wait_limit=limit, ready_error=ready_error)
+    except TimeoutError:
+        llm_trace.count_admit("refused")
+        raise busy_error() from None
+
+
 async def _complete_with_host_admission(
     target,
     runtime_request: RuntimeChatRequest,
@@ -147,14 +159,26 @@ async def _complete_with_host_admission(
     adapter = None
     lease_id = ""
     renew = None
+    admission = None
     try:
-        adapter, lease_id, renew = await llm_gateway._acquire_gateway_lease(target.model, request)
-        if not await local_llm.ensure_ready(target.model, timeout_seconds=180):
-            raise HTTPException(
-                status_code=503,
-                detail="AIモデルの起動に失敗しました",
-                headers={"Retry-After": "5"},
-            )
+        if llm_admission.enabled():
+            # P4（設定 internal_admission が入のとき）: ゲートウェイと同じ受け入れ（載せ替えの順番・借り受け・起動の確認）
+            admission = await _admit_for_addon(
+                target.model, request,
+                ready_error=lambda: HTTPException(status_code=503, detail="AIモデルの起動に失敗しました",
+                                                  headers={"Retry-After": "5"}),
+                busy_error=lambda: HTTPException(status_code=503, detail="AIモデルが載せ替えか GPU の貸し出しの最中です",
+                                                 headers={"Retry-After": "5"}))
+        else:
+            llm_admission.shadow(target.model)
+            adapter, lease_id, renew = await llm_gateway._acquire_gateway_lease(target.model, request)
+            if not await local_llm.ensure_ready(target.model, timeout_seconds=180):
+                raise HTTPException(
+                    status_code=503,
+                    detail="AIモデルの起動に失敗しました",
+                    headers={"Retry-After": "5"},
+                )
+        runtime_request.pre_admitted = True       # この中の provider は二重に受け入れない
         if runtime_request.local_only:
             await asyncio.to_thread(require_local_target, target)
         proof = await asyncio.to_thread(generation_provenance.capture, target, selected) if selected else None
@@ -163,7 +187,9 @@ async def _complete_with_host_admission(
             raise AITargetUnavailable("local generation identity changed during inference")
         return content, proof
     finally:
-        if adapter is not None and lease_id and renew is not None:
+        if admission is not None:
+            await admission.release()
+        elif adapter is not None and lease_id and renew is not None:
             await llm_gateway._release_gateway_lease(adapter, lease_id, renew)
 
 
@@ -219,10 +245,19 @@ async def _stream_with_host_admission(
     adapter = None
     lease_id = ""
     renew = None
+    admission = None
     try:
-        adapter, lease_id, renew = await llm_gateway._acquire_gateway_lease(target.model, request)
-        if not await local_llm.ensure_ready(target.model, timeout_seconds=180):
-            raise RuntimeProviderError("AI model failed to become ready")
+        if llm_admission.enabled():
+            admission = await _admit_for_addon(
+                target.model, request,
+                ready_error=lambda: RuntimeProviderError("AI model failed to become ready"),
+                busy_error=lambda: RuntimeProviderError("AI model is being swapped or lent to an add-on; try again later"))
+        else:
+            llm_admission.shadow(target.model)
+            adapter, lease_id, renew = await llm_gateway._acquire_gateway_lease(target.model, request)
+            if not await local_llm.ensure_ready(target.model, timeout_seconds=180):
+                raise RuntimeProviderError("AI model failed to become ready")
+        runtime_request.pre_admitted = True       # この中の provider は二重に受け入れない
         if runtime_request.local_only:
             await asyncio.to_thread(require_local_target, target)
         proof = await asyncio.to_thread(generation_provenance.capture, target, selected) if selected else None
@@ -233,7 +268,9 @@ async def _stream_with_host_admission(
                 raise AITargetUnavailable("local generation identity changed during inference")
             yield ProvenanceChunk(proof)
     finally:
-        if adapter is not None and lease_id and renew is not None:
+        if admission is not None:
+            await admission.release()
+        elif adapter is not None and lease_id and renew is not None:
             await llm_gateway._release_gateway_lease(adapter, lease_id, renew)
 
 

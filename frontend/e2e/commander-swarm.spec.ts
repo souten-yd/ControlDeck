@@ -6,6 +6,10 @@
  */
 import { expect, test, type Page } from "@playwright/test";
 import { establishSession, hasSession } from "./support/session";
+import { presetNexarchRoom } from "./support/expert";
+
+// この spec は作り直す前の画面（チームを select で選ぶ・設定は「…」）を守る。新しい画面（管制室）は nexarch-room.spec.ts
+test.beforeEach(async ({ page }) => { await presetNexarchRoom(page, false); });
 
 const task = (id: number, title: string, extra: Record<string, unknown> = {}) => ({
   id, title, goal: "", acceptance: "", files: [], assignee: "h0000001", status: "doing", report: null, created_at: 1, updated_at: 1,

@@ -15,6 +15,8 @@
   llm.stage.<段>.p50|p95|n          鎖の段ごとの時間（ms。1 分の中央値・95 パーセンタイル・数）
   llm.stage.list_n.p50|p95          1 要求の中の list_instances の回数
   llm.list_instances.calls|p50|p95  list_instances 全体の回数と時間（鎖の外も含む）
+  llm.admit.shadow.total|lending|hold|swap|cut_risk   内部の直結が「入なら待った・実行中を切るおそれがあった」回数（影・llm_admission.shadow）
+  llm.admit.admitted|waited_ms|refused                 内部の直結を受け入れた数・待ちの合計 ms・上限で断った数（internal_admission が入のとき）
   llm.idle.release|would_extend|reread_5m|reread_30m|reread_s   アイドル解放の影（下の `idle_release`）
 """
 from __future__ import annotations
@@ -256,6 +258,22 @@ def note_list_instances(ms: float) -> None:
             _list_ms.append(ms)
 
 
+# ---------------------------------------------------------------- 内部の直結の受け入れ（P4）
+def count_admit_shadow(seen: dict[str, bool]) -> None:
+    """切のとき、内部の直結の 1 回ごとに「入なら待った」状態を数える（メモリだけ）。"""
+    _bump("llm.admit.shadow.total")
+    for name in ("lending", "hold", "swap", "cut_risk"):
+        if seen.get(name):
+            _bump(f"llm.admit.shadow.{name}")
+
+
+def count_admit(outcome: str, *, waited_ms: float = 0.0) -> None:
+    """入のとき、内部の直結の受け入れの結果（admitted・refused）と待ちの合計を数える。"""
+    _bump(f"llm.admit.{outcome}")
+    if waited_ms:
+        _bump("llm.admit.waited_ms", waited_ms)
+
+
 # ---------------------------------------------------------------- アイドル解放の影（P2）
 EXTEND_STREAK = 2          # 直近の解放がこの回数続けて、REREAD_WINDOW 以内に読み直されていたら「伸ばすべきだった」
 REREAD_WINDOW = 900.0      # 15 分
@@ -333,6 +351,41 @@ def _mark(kind: str, label: str, **detail) -> None:
         pass
 
 
+def _streak(rows: list[dict]) -> int:
+    streak = 0
+    for row in reversed(rows):
+        reread = row.get("reread_s")
+        if reread is not None and 0 <= float(reread) <= REREAD_WINDOW:
+            streak += 1
+        else:
+            break
+    return streak
+
+
+def effective_idle_minutes(alias: str, policy) -> float:
+    """P2: このモデルのアイドルの待ち（分）。直近の解放が続けて 15 分以内に読み直されていたら伸ばす。
+
+    連続 EXTEND_STREAK 回で 2 倍、その上は 3 倍。policy.idle_extend_max_minutes が上限（基本の待ちが上限より長ければ基本のまま）。
+    次の解放の後に 15 分以内の読み直しが無ければ連続が切れて元へ戻る。サーバーモード中（GPU を空けたい）は伸ばさない。
+    解放の判定だけが使う。載せ替え・貸し出しの解放は見ない。"""
+    base = float(policy.idle_unload_minutes)
+    if not getattr(policy, "idle_adaptive_extend", True):
+        return base
+    try:
+        streak = _streak(_load_history().get(alias) or [])
+        if streak < EXTEND_STREAK:
+            return base
+        from app.server_mode import service as server_mode
+
+        if server_mode.read_state().get("enabled"):
+            return base
+        factor = 2 if streak == EXTEND_STREAK else 3
+        return max(base, min(float(policy.idle_extend_max_minutes), base * factor))
+    except Exception:  # noqa: BLE001 - 判断の不調でアイドル解放を止めない（基本の待ちへ）
+        logger.debug("アイドルの待ちの判断に失敗", exc_info=True)
+        return base
+
+
 def idle_release(runtime: str, alias: str, idle_minutes: float, now: float | None = None) -> dict:
     """アイドル解放（解放はいまのまま）のとき、「使われ方から見て伸ばすべきだったか」を判断して記録する。
 
@@ -346,13 +399,7 @@ def idle_release(runtime: str, alias: str, idle_minutes: float, now: float | Non
         median_gap = gaps[len(gaps) // 2] if gaps else None
         history = _load_history()
         rows = history.setdefault(alias, [])
-        streak = 0
-        for row in reversed(rows):
-            reread = row.get("reread_s")
-            if reread is not None and 0 <= float(reread) <= REREAD_WINDOW:
-                streak += 1
-            else:
-                break
+        streak = _streak(rows)
         extend = streak >= EXTEND_STREAK
         rows.append({"at": round(now, 1), "runtime": runtime, "extend": extend, "streak": streak, "reread_s": None})
         del rows[:-10]
@@ -432,6 +479,7 @@ def usage_summary(hours: float = 24.0, now: float | None = None) -> dict:
     stage_p95: dict[str, list[float]] = {}
     stage_n: dict[str, float] = {}
     idle: dict[str, float] = {}
+    admit: dict[str, float] = {}
     list_calls = 0.0
     for row in rows:
         for name, pair in row["v"].items():
@@ -452,6 +500,8 @@ def usage_summary(hours: float = 24.0, now: float | None = None) -> dict:
                     stage_n[stage] = stage_n.get(stage, 0.0) + value
             elif name.startswith("llm.idle."):
                 idle[parts[2]] = idle.get(parts[2], 0.0) + value
+            elif name.startswith("llm.admit."):
+                admit[".".join(parts[2:])] = admit.get(".".join(parts[2:]), 0.0) + value
             elif name == "llm.list_instances.calls":
                 list_calls += value
 
@@ -472,4 +522,5 @@ def usage_summary(hours: float = 24.0, now: float | None = None) -> dict:
             "stages": stages, "list_instances_calls": int(list_calls),
             "idle": {"releases": int(idle.get("release", 0)), "would_extend": int(idle.get("would_extend", 0)),
                      "reread_5m": int(idle.get("reread_5m", 0)), "reread_30m": int(idle.get("reread_30m", 0)),
-                     "reread_total_s": round(idle.get("reread_s", 0.0), 1)}}
+                     "reread_total_s": round(idle.get("reread_s", 0.0), 1)},
+            "admit": {key: int(value) for key, value in sorted(admit.items())}}

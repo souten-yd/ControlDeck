@@ -62,6 +62,11 @@ class _BaseAdapter:
             return LARGE_RUNTIME_BYTES
         return file_bytes(instance, ("model_path", "mmproj_path") if include_mmproj else ("model_path",))
 
+    def cold_load_peak(self, instance: dict, footprint: int) -> int:
+        """停止中のモデルを載せるときの GPU のピークの見積り（既定の式）。
+        根拠の記録は無い初期の決め打ち（重みの 1.75 倍・または +2GiB の大きい方）。llama.cpp 以外はこのまま（変える根拠が無い）。"""
+        return max(footprint + 2 * 1024**3, int(footprint * 1.75))
+
     def upstream_model_id(self, instance: dict) -> str:
         return str(instance["alias"])
 
@@ -102,6 +107,13 @@ class LlamaAdapter(_BaseAdapter):
         if path:
             total = max(0, total - gguf_tensors.lazy_tensor_bytes(path))
         return total + file_bytes(instance, ("spec_draft_model_path",))
+
+    def cold_load_peak(self, instance: dict, footprint: int) -> int:
+        """llama.cpp は GGUF を mmap で読み、重みを一度に倍にはしない。ピーク = GPU へ載る量 + KV・計算用の余白。
+        余白は 2GiB と重みの 15% の大きい方。実測（2026-12-04・Qwen4-35B-A3B Q4_K_M）は載せている最中も含め約 25.7GB で、
+        載る量 21.9GB + MTP 1.3GB = 23.2GB に対する上乗せは約 2.5GB。この余白（5.5GB）はそれを覆う。
+        足りずに落ちたら oom_recommendation が次の見積りを上げる。"""
+        return footprint + max(2 * 1024**3, int(footprint * 0.15))
 
     def installed(self) -> bool:
         return bool(self.module().is_installed())
@@ -191,6 +203,14 @@ def adapters(*, managed_only: bool = False) -> list[Any]:
 def is_large(runtime: str) -> bool:
     """重みの大きさでなく固定の目安（LARGE_RUNTIME_BYTES）で見積もるランタイムか。"""
     return bool(getattr(get(runtime), "large", False))
+
+
+def cold_load_peak(instance: dict, footprint: int) -> int:
+    """停止中のモデルを載せるときのピークの見積り。登録の無いランタイムは既定の式。"""
+    adapter = get(str(instance.get("runtime")))
+    if adapter is None or not hasattr(adapter, "cold_load_peak"):
+        return max(footprint + 2 * 1024**3, int(footprint * 1.75))
+    return adapter.cold_load_peak(instance, footprint)
 
 
 def gpu_footprint(instance: dict, *, include_mmproj: bool = True) -> int:

@@ -5,6 +5,7 @@ import { addonIcon, IconPlugin } from "./components/icons";
 import { AddonStatusChip, addonStateMessage } from "./features/addons/AddonStatus";
 import { canAccessNavigationItem, NAV_GROUPS, NAVIGATION } from "./navigation";
 import { useAuth } from "./stores";
+import { NexarchNavBadge } from "./features/commander/NavBadge";
 
 type NavIcon = ComponentType<SVGProps<SVGSVGElement>>;
 
@@ -64,7 +65,10 @@ export function useNavigationCandidates(): { sections: NavSection[]; visibleNav:
   const sections: NavSection[] = [];
   for (const group of NAV_GROUPS) {
     const entries = visibleNav.filter((item) => item.group === group.id)
-      .map((item): NavEntry => ({ key: item.to, to: item.to, label: item.label, icon: item.icon }));
+      .map((item): NavEntry => ({
+        key: item.to, to: item.to, label: item.label, icon: item.icon,
+        trailing: item.to === "/commander" ? <NexarchNavBadge /> : undefined,
+      }));
     if (entries.length) sections.push({ id: group.id, label: group.label, entries });
     /* 拡張機能は AI の次、システムの前。 */
     if (group.id === "ai" && extensions.length && !enrollmentPending) {

@@ -19,7 +19,7 @@ import {
 import {
   BottomSheet, ConfirmDialog, DropdownMenu, EmptyState, IconButton, primaryButtonClass, secondaryButtonClass, Skeleton,
 } from "../../components/ui";
-import { IconDots, IconPlus } from "../../components/icons";
+import { IconChevronLeft, IconDots, IconPlus } from "../../components/icons";
 import { useToasts } from "../../stores";
 import { UsageLine } from "./UsageLine";
 import {
@@ -117,17 +117,23 @@ function stateOf(item: CommanderConsole): CommanderState {
   return item.commander_state ?? (item.alive ? "waiting" : "exited");
 }
 
+/** teamId を渡すと管制室の中の詳細になる（チームを選ぶ欄と頼む欄は管制室が持つ。onSelect で開くチームを変える・空は一覧へ戻る）。
+ *  渡さなければ元の画面（select でチームを選ぶ）。 */
 export function TeamView({
-  consoles, cliName, onOpenConsole,
+  consoles, cliName, onOpenConsole, teamId, onBack, onSelect,
 }: {
   consoles: CommanderConsole[];
   cliName: (cliId: string) => string;
   onOpenConsole: (id: string) => void;
+  teamId?: string;
+  onBack?: () => void;
+  onSelect?: (id: string) => void;
 }) {
+  const embedded = teamId !== undefined;
   const qc = useQueryClient();
   const show = useToasts((s) => s.show);
   const { data: teams, isLoading } = useQuery({ queryKey: ["commander-teams"], queryFn: fetchTeams, refetchInterval: 10_000 });
-  const [selected, setSelected] = useState<string>(() => {
+  const [selected, setSelectedLocal] = useState<string>(() => {
     // 会話のカードの「チームの画面」から開いたとき（?view=team&team=<id>）はそのチームを選ぶ（CT1）
     const fromUrl = new URLSearchParams(window.location.search).get("team");
     if (fromUrl && /^t[0-9a-f]{8}$/.test(fromUrl)) return fromUrl;
@@ -147,11 +153,12 @@ export function TeamView({
   const [openTask, setOpenTask] = useState<number | null>(null);
   const [deletingTeam, setDeletingTeam] = useState(false);
 
+  const setSelected = (id: string) => { if (embedded) onSelect?.(id); else setSelectedLocal(id); };
   const list = teams ?? [];
-  const team: Team | undefined = list.find((t) => t.id === selected) ?? list[0];
+  const team: Team | undefined = embedded ? list.find((t) => t.id === teamId) : list.find((t) => t.id === selected) ?? list[0];
   useEffect(() => {
-    try { if (team) localStorage.setItem(SELECTED_KEY, team.id); } catch { /* 保存できない端末は覚えない */ }
-  }, [team]);
+    try { if (team && !embedded) localStorage.setItem(SELECTED_KEY, team.id); } catch { /* 保存できない端末は覚えない */ }
+  }, [team, embedded]);
 
   const refresh = () => qc.invalidateQueries({ queryKey: ["commander-teams"] });
   const consoleOf = (sid: string) => consoles.find((c) => c.id === sid);
@@ -167,7 +174,7 @@ export function TeamView({
 
   // フックは早い return より前に（#731 で後ろに置き、チームの画面が React #310 で落ちた・2026-11-29）
   const navigate = useNavigate();
-  if (isLoading) return <Skeleton className="h-24" />;
+  if (isLoading || (embedded && !team)) return <Skeleton className="h-24" />;   // 管制室の一覧に出たばかりのチームは、全文が届くまで待つ
 
   if (!team) {
     return (
@@ -190,6 +197,7 @@ export function TeamView({
       await deleteTeam(team.id);
       refresh();
       show("チームを削除しました");
+      if (embedded) onSelect?.("");
     } catch (e) {
       show(e instanceof Error ? e.message : "削除できませんでした", "error");
     }
@@ -241,9 +249,15 @@ export function TeamView({
 
   return (
     <div data-team-view>
-      <LeaderAsk team={team} onAsked={(id) => { setSelected(id); refresh(); }} />
+      {!embedded && <LeaderAsk team={team} onAsked={(id) => { setSelected(id); refresh(); }} />}
       <div className="mb-3 flex min-w-0 items-center gap-2">
-        {list.length > 1 ? (
+        {onBack && (
+          <button type="button" data-team-back onClick={onBack} aria-label="一覧へ戻る" title="一覧へ戻る"
+            className="-ml-2 grid h-11 w-11 shrink-0 place-items-center rounded-full text-xl text-zinc-600 hover:bg-zinc-100 dark:text-zinc-300 dark:hover:bg-zinc-800">
+            <IconChevronLeft />
+          </button>
+        )}
+        {list.length > 1 && !embedded ? (
           <select
             aria-label="チームを選ぶ"
             value={team.id}
@@ -307,7 +321,7 @@ export function TeamView({
                 onSelect: () => void toggleReset(),
               },
             ] : []),
-            { label: "チームを作る", onSelect: () => setNewTeamSheet(true) },
+            ...(!embedded || expert ? [{ label: embedded ? "空のチームを作る" : "チームを作る", onSelect: () => setNewTeamSheet(true) }] : []),
             { label: "このチームを削除", danger: true, separated: true, onSelect: () => setDeletingTeam(true) },
           ]}
         />
@@ -341,6 +355,10 @@ export function TeamView({
         </p>
       )}
       <LeaderTimeline team={team} expert={expert} onChanged={refresh} onHandoff={setHandoffTask} />
+      {/* 管制室の頼む欄は新しいチームを作る。このチームへの頼み足しはここ（走っている間は「伝える」を使う） */}
+      {embedded && team.leader_run?.status !== "running" && !team.draft && (
+        <LeaderAsk team={team} addOnly onAsked={() => refresh()} />
+      )}
       {showBoard && <>
       {expert && (
         <div className="mb-3 flex min-w-0 flex-wrap items-center gap-2">

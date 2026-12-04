@@ -41,12 +41,13 @@ function fmtCost(usd: number | undefined): string {
 }
 
 /** 普段の入口: 一文の入力と「頼む」。既定は新しいチームを作る。既存のチームがあれば「このチームへ頼み足す」を選べる。 */
-export function LeaderAsk({ team, onAsked }: { team?: Team; onAsked: (id: string) => void }) {
+/** addOnly: このチームへ頼み足すだけの欄（管制室の中の詳細。新しいチームは管制室の頼む欄から）。 */
+export function LeaderAsk({ team, onAsked, addOnly = false }: { team?: Team; onAsked: (id: string) => void; addOnly?: boolean }) {
   const show = useToasts((s) => s.show);
   const [text, setText] = useState("");
   const [paths, setPaths] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
-  const [addToThis, setAddToThis] = useState(false);
+  const [addToThis, setAddToThis] = useState(addOnly);
   const running = team?.leader_run?.status === "running";
   const canAdd = Boolean(team) && !running;
   const submit = async () => {
@@ -63,16 +64,17 @@ export function LeaderAsk({ team, onAsked }: { team?: Team; onAsked: (id: string
     setBusy(false);
   };
   return (
-    <form data-team-ask className="mb-3 min-w-0" onSubmit={(e) => { e.preventDefault(); if (text.trim() && !busy && !(addToThis && running)) void submit(); }}>
+    <form data-team-ask={addOnly ? "add" : "new"} className="mb-3 min-w-0" onSubmit={(e) => { e.preventDefault(); if (text.trim() && !busy && !(addToThis && running)) void submit(); }}>
       <div className="flex min-w-0 gap-2">
         <input
-          aria-label="チームリーダーに頼む" value={text} maxLength={20000} placeholder="チームリーダーに頼む（一文で）"
+          aria-label={addOnly ? "このチームへ頼み足す" : "チームリーダーに頼む"} value={text} maxLength={20000}
+          placeholder={addOnly ? "このチームへ頼み足す（一文で）" : "チームリーダーに頼む（一文で）"}
           onChange={(e) => setText(e.target.value)} className={`${inputClass} min-w-0 flex-1`}
         />
-        <button type="submit" data-team-ask-submit disabled={!text.trim() || busy || (addToThis && running)} className={`${primaryButtonClass} shrink-0`}>頼む</button>
+        <button type="submit" data-team-ask-submit disabled={!text.trim() || busy || (addToThis && running)} className={`${addOnly ? secondaryButtonClass : primaryButtonClass} shrink-0`}>{addOnly ? "頼み足す" : "頼む"}</button>
       </div>
       <MaterialAttach paths={paths} onChange={setPaths} />
-      {canAdd && (
+      {canAdd && !addOnly && (
         <label className="mt-1.5 flex min-h-8 items-center gap-2 text-xs text-zinc-600 dark:text-zinc-300">
           <input type="checkbox" checked={addToThis} onChange={(e) => setAddToThis(e.target.checked)} />
           このチームへ頼み足す（チェックなしは新しいチームを作る）

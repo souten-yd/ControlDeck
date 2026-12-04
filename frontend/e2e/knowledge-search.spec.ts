@@ -2,6 +2,7 @@ import fs from "node:fs";
 import { expect, test, type Page } from "@playwright/test";
 import { presetExpert } from "./support/expert";
 import { establishSession, hasSession } from "./support/session";
+import { mockSearch, type MockHit } from "./support/searchMock";
 
 /** Knowledge › 探す: 何も探していないときの入口・探している間・結果・0 件・エラーの見せ方。タブは「探す」と「資料」の 2 つ。
  *
@@ -16,10 +17,10 @@ import { establishSession, hasSession } from "./support/session";
  *    結果に種類ごとの要点（特許: 番号・出願人・要約／規格: 発行元・番号・版・状態／ニュース）と、当たった所の抜粋の強調が出ること。
  *    探している間・0 件・エラーがそれぞれ別の表示になること。検索のボタンが窓の中に収まり、周りと同じ高さであること
  *    （大きな丸いボタンにしない）。390・320・1280px、ライトとダークで横にはみ出さないこと。
- *  評価: 資料の一覧（GET /knowledge/documents）と検索（POST /knowledge/find）の応答を約束の形で差し替えて画面を確かめる。
+ *  評価: 資料の一覧（GET /knowledge/documents）と検索（GET /api/v1/search。2026-12-04 に POST /knowledge/find から替えた）の応答を約束の形で差し替えて画面を確かめる。
  *    本物の検索を通す道は knowledge.spec.ts（規格を登録して番号で探す）が見ている。
  *    評価用: KSEARCH_PHOTO_DIR を渡したとき、各状態の写真をそこへ撮る。
- *  対象: feature:knowledge, api:POST /api/v1/knowledge/find, api:GET /api/v1/knowledge/documents,
+ *  対象: feature:knowledge, api:GET /api/v1/search, api:GET /api/v1/knowledge/documents,
  *    file:frontend/src/features/knowledge/search/SearchHome.tsx, file:frontend/src/api/searchApi.ts
  *  根拠: 2026-12-02 利用者（iPhone の写真）「なんかレイアウトが杜撰。いい感じに見直して」「この状態だと、何も出てこないのが
  *    おかしいように見える」「丸がデカすぎ」。 */
@@ -45,6 +46,29 @@ function matches(row: { number?: string; title: string; title_ja?: string; summa
   return [row.number, row.title, row.title_ja, row.summary_line, row.body].join(" ").toLowerCase().includes(q.toLowerCase());
 }
 
+type Row = (typeof ROWS)[number] | typeof NEWS;
+/** 見本の行 → 串刺し検索（GET /api/v1/search）の 1 件。番号がぴったりなら「番号が一致」、ほかは本文の抜粋つき。 */
+function toHit(r: Row, q: string): MockHit {
+  const row = r as Partial<(typeof ROWS)[number]> & typeof NEWS;
+  const exact = Boolean(row.number) && row.number === q;
+  return {
+    ref: r.ref, type: row.category ?? "news", title: r.title, title_ja: row.title_ja, date: row.date, collection: r.collection, exact,
+    excerpt: exact ? "" : `…${r.body}…`, matched_fields: exact ? ["number"] : ["body"],
+    detail: { number: row.number, assignees: row.assignees, publisher: row.publisher, revision: row.revision, status: row.status,
+      problem: row.category === "patent" ? row.summary_line : undefined, scope: row.category === "standard" ? row.summary_line : undefined, media: row.category ? undefined : "架空通信" },
+  };
+}
+const OLD_SCOPE: Record<string, string> = { "": "all", patent: "patents", standard: "standards", "news,thing,event": "news" };
+/** 検索の差し替え。calls には { query, scope }（種類の指定を昔の分野の名前で）を残す。 */
+async function searchRoute(page: Page, calls: { query: string; scope: string }[], pick: (q: string) => MockHit[], opts: { delayMs?: number; fail?: boolean } = {}) {
+  await mockSearch(page, (call) => pick(call.q), { before: async (route, call) => {
+    calls.push({ query: call.q, scope: OLD_SCOPE[call.types] ?? "general" });
+    if (opts.delayMs) await new Promise((r) => setTimeout(r, opts.delayMs));
+    if (opts.fail) { await route.fulfill({ status: 503, json: { detail: "検索の索引を読めません（見本のエラー）" } }); return true; }
+    return false;
+  } });
+}
+
 /** 資料の一覧と検索を差し替える。rows を空にすると資料の無い端末。find に渡った問いを calls に残す。 */
 async function mockApis(page: Page, rows = ROWS, opts: { delayMs?: number; fail?: boolean; essences?: object[] } = {}) {
   const calls: { query: string; scope: string }[] = [];
@@ -63,19 +87,7 @@ async function mockApis(page: Page, rows = ROWS, opts: { delayMs?: number; fail?
     } });
   });
   await page.route("**/api/v1/knowledge/essences/search", (route) => route.fulfill({ json: { items: opts.essences ?? [], next_cursor: null, limit: 50, kinds: { problem: "課題", principle: "原理" } } }));
-  await page.route("**/api/v1/knowledge/find", async (route) => {
-    const body = route.request().postDataJSON() as { query: string; scope: string };
-    calls.push({ query: body.query, scope: body.scope });
-    if (opts.delayMs) await new Promise((r) => setTimeout(r, opts.delayMs));
-    if (opts.fail) return route.fulfill({ status: 503, json: { detail: "検索の索引を読めません（見本のエラー）" } });
-    const shard = body.scope === "all" ? "" : body.scope;
-    const docs = [...rows, ...(rows.length ? [NEWS] : [])].filter((r) => matches(r, body.query) && (!shard || r.ref.startsWith(`${shard}:`)));
-    await route.fulfill({ json: { results: docs.map((r) => ({
-      ref: r.ref, title: r.title, collection: r.collection, via: "", sensitivity: "public",
-      relation: "number" in r && r.number === body.query ? "exact" : "match",
-      passages: "number" in r && r.number === body.query ? [] : [{ text: `…${r.body}…`, locator: r.ref === "patents:1" ? { page: 3 } : {} }],
-    })) } });
-  });
+  await searchRoute(page, calls, (q) => [...rows, ...(rows.length ? [NEWS] : [])].filter((r) => matches(r, q)).map((r) => toHit(r, q)), opts);
   return calls;
 }
 
@@ -122,7 +134,7 @@ for (const width of [390, 320, 1280]) for (const scheme of ["dark", "light"] as 
 
     // 例の問い（言葉）を押すと、その言葉で探す
     await entry.getByRole("button", { name: "例: 言葉 静電気放電 試験レベル" }).scrollIntoViewIfNeeded();
-    await page.unroute("**/api/v1/knowledge/find");
+    await page.unroute(/\/api\/v1\/search\?/);
     const calls2 = await mockFindOnly(page, "試験");   // 見本は「試験」に当たる行を返す
     await entry.getByRole("button", { name: "例: 言葉 静電気放電 試験レベル" }).click();
     const results = page.getByTestId("search-results");
@@ -139,8 +151,8 @@ for (const width of [390, 320, 1280]) for (const scheme of ["dark", "light"] as 
     const patent = results.getByRole("button", { name: "特開2099-100001 ノードの順位付け方法" });
     await expect(patent).toContainText("架空検索株式会社");
     await expect(patent).toContainText("ほか 1");
-    await expect(patent).toContainText("要約");
-    await expect(patent).toContainText("p.3");
+    await expect(patent).toContainText("課題");
+    await expect(patent.getByTestId("search-origin")).toContainText("手元");   // 出どころの印（2026-12-04）
     await expect(patent.getByTestId("search-excerpt").locator("mark").first()).toHaveText("試験レベル");
     const standard = results.getByRole("button", { name: "AC 20-999X 機上ソフトウェアの開発保証（見本）" });
     await expect(standard).toContainText("FAA");
@@ -171,16 +183,7 @@ for (const width of [390, 320, 1280]) for (const scheme of ["dark", "light"] as 
 /** 検索だけ差し替える: どの問いにも、見本の中で term に当たる行を返す（例の問いの言葉が見本に無くても結果を出す）。 */
 async function mockFindOnly(page: Page, term: string) {
   const calls: { query: string; scope: string }[] = [];
-  await page.route("**/api/v1/knowledge/find", async (route) => {
-    const body = route.request().postDataJSON() as { query: string; scope: string };
-    calls.push({ query: body.query, scope: body.scope });
-    const shard = body.scope === "all" ? "" : body.scope;
-    const docs = [...ROWS, NEWS].filter((r) => matches(r, term) && (!shard || r.ref.startsWith(`${shard}:`)));
-    await route.fulfill({ json: { results: docs.map((r) => ({
-      ref: r.ref, title: r.title, collection: r.collection, via: "", sensitivity: "public", relation: "match",
-      passages: [{ text: `…${r.body}…`, locator: r.ref === "patents:1" ? { page: 3 } : {} }],
-    })) } });
-  });
+  await searchRoute(page, calls, () => [...ROWS, NEWS].filter((r) => matches(r, term)).map((r) => toHit(r, "")));
   // 項目の重ね（一覧の q つき）は、問いに関わらず見本の全部を返す
   await page.route(/\/api\/v1\/knowledge\/documents\?.*\bq=/, async (route) => {
     const items = ROWS.map(({ body: _body, ...rest }) => rest);
@@ -278,10 +281,10 @@ for (const width of [390, 320, 1280]) for (const scheme of ["dark", "light"] as 
     await establishSession(page, context);
     await mockApis(page, ROWS, { essences: ESSENCES });
 
-    // タブは「探す」と「資料」だけ。説明文は出さない
+    // 入口は「探す」「資料」「入れる」。説明文は出さない
     await page.goto("/knowledge");
     const tabs = page.getByRole("button", { name: "探す", exact: true }).first().locator("xpath=..");
-    await expect(tabs.getByRole("button")).toHaveText(["探す", "資料"]);
+    await expect(tabs.getByRole("button")).toHaveText(["探す", "資料", "入れる"]);   // 2026-12-04: 入口は 3 つ
     await expect(page.getByText(/資料・特許・規格をまとめて探し/)).toHaveCount(0);
 
     // 知識（旧「知識の横断」）も同じ窓: 「すべて」は文書の下に知識の先頭 3 件、種類「知識」で全部。比べる台にのせられる

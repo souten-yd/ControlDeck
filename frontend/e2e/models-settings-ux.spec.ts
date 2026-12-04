@@ -8,6 +8,7 @@ import { mockModelsWorld } from "./support/modelsMock";
  *  目的:
  *   - Settings のカテゴリが 3 つのまとまり（自分と端末／AI／この PC の管理）で並び、まとめる前の URL
  *     （/settings/experience・/settings/hardware・/settings/memory）がまとめた先の該当する所を開くこと。
+ *     （AI のまとまりの並びと名前は 2026-12-04 に作り直した。その受け入れは settings-ux.spec.ts。）
  *   - エキスパートの切り替えが Settings と Models の両方にあり、1 つの値であること。切のときは細かい設定
  *     （監査ログ・VRAM マージン・Deep Research の上限など）を出さず、隠していることを 1 行で知らせ、その場で開けること。
  *   - Models の「LLM 共通設定」が、普段は 3 枠（既定のランタイム・起動と停止・GPU の譲り方）だけで、
@@ -32,7 +33,7 @@ test("Settings: カテゴリは 3 つのまとまりで並び、まとめる前�
   await expect(nav.locator("[data-settings-group]")).toHaveCount(3);
   for (const label of ["自分と端末", "AI", "この PC の管理"]) await expect(nav.getByText(label, { exact: true })).toBeVisible();
   const names = await nav.getByRole("link").allInnerTexts();
-  expect(names.map((n) => n.trim())).toEqual(["アカウント", "表示と操作", "ニュース", "AI アシスタント", "API キー", "開発（作業場）",
+  expect(names.map((n) => n.trim())).toEqual(["アカウント", "表示と操作", "ニュース", "モデル", "計算の場所", "API キー", "機能ごとの AI", "守りと費用",
     "通知", "GPU とファン", "機能と拡張", "ユーザーと権限", "更新とバックアップ"]);
 
   // 前の「操作性」→ 表示と操作の中の「操作性」
@@ -58,9 +59,10 @@ test("Settings: カテゴリは 3 つのまとまりで並び、まとめる前�
   await expect(page.locator("[data-related-link]", { hasText: "Home に出す CPU ファン" })).toHaveAttribute("href", "/settings/hardware");
 
   // 検索は、ほかの画面にある設定まで届く
-  await page.getByPlaceholder("設定を検索（例: パスワード）").fill("VRAM マージン");
-  await expect(nav.getByRole("link", { name: /既定のランタイム・自動アンロード・GPU の譲り方/ })).toHaveAttribute("href", "/models");
-  await page.getByPlaceholder("設定を検索（例: パスワード）").fill("フリック");
+  const search = page.getByRole("searchbox", { name: "設定を検索" });
+  await search.fill("VRAM マージン");
+  await expect(page.getByTestId("settings-search-results").locator("[data-search-hit]", { hasText: "VRAM マージン" })).toContainText("Models › LLM 共通設定");
+  await search.fill("フリック");
   await expect(nav.getByRole("link", { name: /表示と操作/ })).toBeVisible();
 });
 
@@ -113,7 +115,7 @@ test("エキスパート: 切では細かい設定を隠して 1 行で知らせ
   await expect(sheet.locator("[data-expert-hint]")).toContainText("VRAM マージン");
 });
 
-test("Models: LLM 共通設定は普段 3 枠だけ。AI アシスタントの設定は Settings の 1 か所にあり、保存は互いの項目を送らない", async ({ page, context }) => {
+test("Models: LLM 共通設定は普段 3 枠だけ。チャットと調査の設定は Settings の 1 か所にあり、保存は互いの項目を送らない", async ({ page, context }) => {
   test.skip(!hasSession(), "ログイン情報がありません");
   await page.setViewportSize({ width: 390, height: 844 });
   await presetExpert(page, false);
@@ -130,7 +132,8 @@ test("Models: LLM 共通設定は普段 3 枠だけ。AI アシスタントの�
   await expect(sheet.getByRole("combobox", { name: "方針" })).toBeVisible();                 // 方針は普段も選べる
   await expect(sheet.getByRole("checkbox", { name: /生成が終わったら LLM を載せ直す/ })).toHaveCount(0);
   const moved = sheet.getByRole("navigation", { name: "ほかの場所にある設定" });
-  await expect(moved.getByRole("link", { name: /アシスタントの名前・会話の自動圧縮/ })).toHaveAttribute("href", "/settings/memory");
+  await expect(moved.getByRole("link", { name: /アシスタントの名前・会話の自動圧縮/ })).toHaveAttribute("href", "/settings/usage");
+  await expect(moved.getByRole("link", { name: /Deep Research の上限/ })).toHaveAttribute("href", "/settings/research");
   await expect(moved.getByRole("link", { name: /GPU の電力・静音/ })).toHaveAttribute("href", "/settings/gpu");
 
   await sheet.getByRole("checkbox", { name: /使っていないモデルを自動で止める/ }).check();
@@ -139,9 +142,12 @@ test("Models: LLM 共通設定は普段 3 枠だけ。AI アシスタントの�
   expect(puts[0].idle_unload_enabled).toBe(true);
   for (const key of ["assistant_name", "compaction", "deep_research", "amd_gpu"]) expect(puts[0]).not.toHaveProperty(key);
 
-  // Settings →「AI アシスタント」: 名前と圧縮は普段から。Deep Research はエキスパート
+  // Settings →「機能ごとの AI › チャットと記憶」（前の「AI アシスタント」。前の URL のまま開く）: 名前・圧縮・記憶。
+  // Deep Research は同じカテゴリの「調査」の面にある。
   await page.goto("/settings/memory");
-  await expect(page.getByRole("heading", { level: 2, name: "AI アシスタント" })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 2, name: "機能ごとの AI" })).toBeVisible();
+  await expect(page.getByRole("navigation", { name: "機能ごとの AI" }).getByRole("link", { name: "チャットと記憶" })).toHaveAttribute("aria-current", "page");
+  await expect(page.locator("[data-settings-moved]")).toContainText("「AI アシスタント」は「AI › 機能ごとの AI › チャットと記憶」へ移りました");
   await expect(page.getByRole("heading", { name: "AI の記憶", exact: true })).toBeVisible();     // 記憶は同じカテゴリの中に残る
   await expect(page.getByRole("heading", { name: /Deep Research の上限/ })).toHaveCount(0);
   const name = page.getByRole("textbox", { name: "アシスタントの名前", exact: true });
@@ -150,17 +156,23 @@ test("Models: LLM 共通設定は普段 3 枠だけ。AI アシスタントの�
   await name.fill("デッキ");
   await page.getByRole("checkbox", { name: "会話を自動で圧縮する" }).uncheck();
   await page.getByRole("button", { name: "保存", exact: true }).click();
-  await expect(page.getByText("AI アシスタントの設定を保存しました")).toBeVisible();
+  await expect(page.getByText("チャットの設定を保存しました")).toBeVisible();
   expect(puts).toHaveLength(2);
   expect(Object.keys(puts[1]).sort()).toEqual(["assistant_name", "compaction"]);
   expect(puts[1].assistant_name).toBe("デッキ");
   expect((puts[1].compaction as { enabled: boolean }).enabled).toBe(false);
   await expect(name).toHaveValue("デッキ");
 
-  await page.getByRole("switch", { name: "エキスパート" }).click();
+  // 調査の面: 自動の切り替えと制限時間は普段から。文字数とトークンの上限・モデルごとの量はエキスパート。
+  await page.getByRole("navigation", { name: "機能ごとの AI" }).getByRole("link", { name: "調査" }).click();
+  await expect(page).toHaveURL(/\/settings\/research$/);
   await expect(page.getByRole("heading", { name: /Deep Research の上限/ })).toBeVisible();
-  await expect(page.getByRole("table", { name: "モデルごとの量" })).toBeVisible();
   await expect(page.getByLabel("Deep Research の制限時間", { exact: true })).toBeVisible();
+  await expect(page.getByLabel("根拠の文字数の上限", { exact: true })).toHaveCount(0);
+  await expect(page.locator("[data-expert-hint]")).toContainText("モデルごとに入れる量");
+  await page.getByRole("switch", { name: "エキスパート" }).click();
+  await expect(page.getByLabel("根拠の文字数の上限", { exact: true })).toBeVisible();
+  await expect(page.getByRole("table", { name: "モデルごとの量" })).toBeVisible();
   expect(await overflow(page)).toBeLessThanOrEqual(0);
 });
 

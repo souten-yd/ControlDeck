@@ -123,6 +123,17 @@ class RuntimePolicy(BaseModel):
     # 状態が変わる操作（起動・停止・載せ替え・アイドル解放）で捨て、接続の失敗は 1 回だけ引き直してやり直す。既定は切。
     gateway_reuse_instances: bool = False
     idle_unload_minutes: int = Field(default=30, ge=1, le=1440)
+    # P2（docs/design-llm-route-optimization.md）: アイドルで降ろした同じモデルを 15 分以内に読み直すことが続いたら、
+    # そのモデルのアイドルの待ちを自動で伸ばす（上限 idle_extend_max_minutes）。使われなくなれば元へ戻る。
+    # 載せ替え・Add-on への貸し出し・Strata の更新の前の解放はアイドルの待ちを見ないので、伸ばしても邪魔をしない。既定は入。
+    idle_adaptive_extend: bool = True
+    idle_extend_max_minutes: int = Field(default=90, ge=1, le=1440)
+    # P4（docs/design-llm-route-optimization.md）: ゲートウェイの HTTP を通らない内部の直結（アシスタント・ニュース・特許・
+    # ナレッジ・Workflow）と Add-on 用 AI ゲートウェイの生成も、ゲートウェイと同じ受け入れ（実行中の数・載せ替えの順番・
+    # 貸し出し中/専有中の待ち）を通す。HTTP は通さない。既定は切（切でも「入なら待ったか」を llm.admit.shadow.* に数える）。
+    internal_admission: bool = False
+    # 入のとき、載せ替えの順番待ち・貸し出し中/専有中の待ちの上限（秒）。超えたら断る（モデルを載せる時間は含めない）。
+    internal_admission_max_wait_sec: int = Field(default=600, ge=10, le=7200)
     max_loaded_models: int = Field(default=1, ge=1, le=16)
     vram_margin_gib: float = Field(default=3, ge=0, le=256, allow_inf_nan=False)
     # 画像生成などGPUを使う他の処理はVRAMが空いていなければRAM(host)へ載るので、

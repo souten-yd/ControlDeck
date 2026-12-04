@@ -44,7 +44,25 @@ export interface RunpodPod {
   auto_stop_at?: number;
 }
 
+export interface RunpodCost {
+  balance_usd: number | null;
+  spend_today: number;
+  daily_limit_usd: number | null;
+  spend_month: number | null;
+  rate_per_hr: number;
+  stopped: boolean;
+  pod_rate_per_hr: number;
+  serverless_rate_per_hr: number;
+  storage_rate_per_hr: number | null;
+  partial: boolean;
+  hours_to_limit: number | null;
+  by_pod: { id: string; name: string; rate: number; known: boolean }[];
+  by_endpoint: { id: string; name: string; rate: number; workers: number; unpriced: number }[];
+  by_volume: { id: string; rate: number }[];
+}
+
 export interface RunpodOverview {
+  cost?: RunpodCost | null;
   configured: boolean;
   settings: RunpodSettings;
   endpoints: RunpodEndpoint[];

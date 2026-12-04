@@ -486,10 +486,36 @@ export interface McpLogRow { at: number; tool: string; ok: boolean; seconds: num
 /** チームに添える資料。path だけを持ち、中身はチームリーダーが必要なときに読む。 */
 export interface TeamInput { path: string; source?: string; label?: string }
 
+/** 管制室の要対応 1 件（人を待っている物）。 */
+export type RoomAttention =
+  | { kind: "question"; id: string; text: string; options: string[]; at: number }
+  | { kind: "stopped"; status: string; text: string }
+  | { kind: "stuck"; task: number; text: string; reason: "no_handoff" | "blocked" }
+  | { kind: "land"; text: string; changes: number; checks: string | null }
+  | { kind: "draft"; conversation_id: string };
+/** 管制室の 1 行（要約 API の room）。状態は attention（人を待っている）・running・done・idle。 */
+export interface TeamRoom {
+  state: "attention" | "running" | "done" | "idle";
+  attention: RoomAttention[];
+  phase: "" | "plan" | "explore" | "implement" | "review";
+  progress: { done: number; total: number };
+  active: number;
+  leader_status: string;
+  outcome: string;
+  landed: boolean;
+  request: string;
+  started_at: number;
+  finished_at: number;
+  tokens: number;
+  cost_usd: number;
+}
+
 export interface Team {
   id: string;
   name: string;
   created_at: number;
+  /** 要約（?summary=true）のときだけ付く。 */
+  room?: TeamRoom;
   members: TeamMember[];
   tasks: TeamTask[];
   /** 見張りの通知（既定オン）。 */
@@ -573,6 +599,10 @@ export async function fetchTeams(): Promise<Team[]> {
 /** 一覧の要約（id・名前・各タスクの担当と止まった理由だけ）。携帯の定期の取り直し用で、全文は 240KB を超える。 */
 export async function fetchTeamsSummary(): Promise<Team[]> {
   return (await api<{ teams: Team[] }>("/commander/teams?summary=true")).teams;
+}
+/** ナビの印: 人を待っているチームの数（軽い口。tmux を見ない）。 */
+export async function fetchTeamsAttention(): Promise<{ teams: number; items: { team_id: string; name: string; kind: string; count: number }[] }> {
+  return api("/commander/teams/attention");
 }
 export async function createTeam(name: string): Promise<Team> {
   return api<Team>("/commander/teams", { method: "POST", json: { name } });

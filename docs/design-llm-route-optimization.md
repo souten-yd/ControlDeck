@@ -156,6 +156,12 @@
 - 測定（`tools/llm-route-eval/measure_p1_reuse.py`・本番へ要求を投げない差し替え環境・一覧 1 回 19 ms）と判定は `~/ControlDeck-評価/2026-12-02-LLM経路P1の測定.md`。段 1 の鎖で、要求ごとに使い回しを捨てた場合の上乗せは 切 39.9 → 入 20.5 ms（list_n 2 → 1）。本番の 134 ms（list_n 5〜7）は差し替え環境では再現できないので、合格条件（中央値 50 ms 以下）の最終判定は本番で入にして `measure_overhead_live.py` と `/diagnostics/llm-usage` の `list_n`・`pre_total` で見る。
 - 副産物の修正: ゲートウェイの非ストリーム転送で、転送先へ接続できないと、変数名の重なり（`upstream`）で本来の `ConnectError` が `AttributeError` に化けていた。
 
+### 実装の状況（2026-12-04・段 3 = P2）
+
+- 利用者の許可（「他の要望があったら載せ替えればよいので問題ないと判断した」）を受けて、影から実際の延長へ進めた（`feat/llm-route-p2`）。設定 `RuntimePolicy.idle_adaptive_extend`（**既定は入**）・`idle_extend_max_minutes`（既定 90）。`llm_trace.effective_idle_minutes(alias, policy)` が、直近の解放が続けて 15 分以内に読み直されていた回数 streak から、待ちを 2 回で 2 倍・3 回以上で 3 倍（上限 90 分。基本の待ちが上限より長ければ基本のまま）にする。次の解放の後に 15 分以内の読み直しが無ければ streak が切れて基本の待ちへ戻る。サーバーモード中は伸ばさない。llama.cpp のアイドルの loop と Maya・Strata・Radiance・Sly の `idle_unload_once` が使う。
+- 載せ替え（`prepare_switch`・`release_for`）・Add-on への貸し出し（`release_for_addon`・`release_on_request`）・Strata の更新前の解放は、アイドルの待ちを見ずに降ろすので変わらない（試験 `test_idle_adaptive_extend.py`）。
+- 見込み（`tools/llm-route-eval/simulate_p2.py`・本番の journal の写し 11-22〜12-04・解放 76 回）: 30 分以内の読み直し 36 回・33.7 分のうち、**28 回・26.0 分が消える**。代わりに載せたまま余計に待つ時間が合計 4.9 時間（13 W として約 63 Wh）。確かめは実装後の `llm.idle.reread_*`（診断 `/diagnostics/llm-usage` の `idle`）で。
+
 ## 5. ルートマップとの対応（変える経路の id）
 
 | 段 | ルート | 変え方 |
@@ -174,3 +180,34 @@
 1. **載せたまま待つ時間の上限**（P2）。案: 自動で伸ばす上限 90 分。待機の電力は約 13 W・RAM 約 20 GB を抱えたまま。もっと単純に「30 分 → 45 分へ固定で伸ばす」でも、記録の上では読み直しの大半（5 分以内の 28 回）が消える。
 2. **P4（内部の直結を調停・借り受けに通す）を進める条件**。提案は「段 1 の記録を 2 週間取り、害が月に数回より多ければ進める」。数が少なくても揃えたい（作りの一貫性を優先）なら、そう決めてほしい。
 3. **P7 を見直すか**（会話の最初の検索が、補助の起動し直しで 4〜10 秒遅れることがある）。気になるなら埋め込みを CPU に置く評価を別に行う。
+
+## 7. P4 の調べと実装（2026-12-04）
+
+利用者（2026-12-04）「ゲートウェイを通らない内部の呼び出しは待ちなどできるのか？アドオンとの協調動作や載せ替え動作などに影響がないか確認して、問題あれば修正して」。
+
+### 7.1 調べ（コードと本番の記録。読むだけ）
+
+内部の呼び出しは 2 種類ある。**特許・ナレッジ**（`patents/*`・`knowledge/*`）は `addon_runtime/ai._complete_with_host_admission`（Add-on 用 AI ゲートウェイの関数）を通り、借り受け（`_acquire_gateway_lease`＝`enter_request`・貸し出し中の待ち・broker）は受けている。**アシスタント・ニュース・Workflow・RAG・Deep Research** は `runtime_provider` の `complete`・`stream_chat`・`post_json` を直に呼び、何も受けていない。
+
+| 観点 | 特許・ナレッジ（host admission） | アシスタント・ニュース・Workflow・RAG（直結） | 起きうる害 | 記録で実際に起きた回数 |
+|---|---|---|---|---|
+| (a) 実行中の数（`enter_request`） | 数える | **数えない** | 解放の drain（`release_on_request`・専有の `begin_exclusive`）が推論の終わりを待たない。`prepare_switch` の `_wait_idle_requests` も見ない | 0（`drain_timeout`・専有 0 回） |
+| (b) 載せ替えの順番（`swap_scheduler`） | **並ばない** | **並ばない** | 調停役は実行中 0 と見て、推論中のモデルを降ろせる（Maya・Strata・Radiance の停止は接続を見ない） | 0（載せ替え 12 回のうち、直前 10 分に直結の呼び出しが終わっていたものは 0。ただし中断した呼び出しは記録に残らない） |
+| (c) 貸し出し中・専有中 | 待つ（`enter_request`・`local_llm.ensure_ready` の `wait_returned`） | **待たない**。`_prepare` が各ランタイムの `ensure_ready` を直に呼ぶ（`wait_returned` するのは `local_llm.ensure_ready` だけ）ので、貸し出し中に貸したモデルを載せ直し、Add-on の隣へ載って両方 OOM になりうる | 貸し出しは 12 日で 1 回（11-25 21:12〜21:21）で、その間の chat 0 件。専有 0 回 |
+| (d) 推論中のアイドル解放・載せ替え | アイドル解放は接続を見て守られる（`_client_connected`・`_has_connected_clients`）。載せ替え・`prepare_switch` は守られない | 同じ | アイドル解放 0。「解放を見送り（推論中）」3 回（11-22・調停役の導入前） |
+
+量: 直結の chat は 5 日で addon 521（Add-on 用 AI ゲートウェイ）・news 446・assistant 32、ゲートウェイは 10,854 件。実害の記録は 0 件で、害は「起きうる」止まり（摩擦はまれ）。だが (c) は貸したモデルを載せ直す形で、起きれば両方落ちる。
+
+### 7.2 直したこと（フラグ付き・既定は切）
+
+- `models_mgmt/llm_admission.py`（新）: `gateway_chat` の「調停 → 起動の直列 → 借り受け → 起動の確認」を `admit()`（と `admitted()`）に**移しただけ**で、部品（`_model_startup`・`_acquire_gateway_lease`・`_release_gateway_lease`・`swap_scheduler`）は gateway.py に残して呼ぶ。ゲートウェイは常にこれを使う（振る舞いは移す前と同じ）。
+- 設定 `RuntimePolicy.internal_admission`（既定 **切**）・`internal_admission_max_wait_sec`（既定 600）。
+  - 切: 内部の直結・Add-on は今までのまま。**入なら待ったか**だけを `llm.admit.shadow.{total,lending,hold,swap,cut_risk}` に数える（`/diagnostics/llm-usage` の `admit`）。
+  - 入: `runtime_provider.complete`・`stream_chat`・`post_json`（chat/completions）が 1 回の生成ぜんぶを `admit` で包む（実行中の数・調停役の順番・貸し出し中/専有中の待ち）。上限（`internal_admission_max_wait_sec`。調停の順番待ちと借り受けの待ちの合計・モデルを載せる時間は含めない）を超えたら `RuntimeProviderError` で断り（`llm.admit.refused`）、取り消し（呼び出し元の cancel）で全部返す。Add-on 用 AI ゲートウェイの生成（特許・ナレッジも）は、入のとき `_acquire_gateway_lease` の代わりに `admit` を使い調停役の順番にも並ぶ（`pre_admitted` で中の provider の二重を避ける）。
+  - 対象外: 埋め込み・rerank（P8）、CPU の LLM・Ollama・外部・補助（`role != llm`）・ゲートウェイ宛。
+- 変えていない: `gateway_chat`・`_acquire_gateway_lease`・`swap_scheduler`・`release_on_request` の解放量の申告。
+
+### 7.3 入れる手順
+
+影の数（`llm.admit.shadow.lending|hold|swap|cut_risk`）を 1〜2 週間見て、入にしても待ちが増えないこと・`cut_risk` の有無を確かめてから、本番で `internal_admission` を入にする（呼び出し元を絞る段階は設計 §4 段 4 のとおり背景のニュースから、は今回は一括のフラグ。必要なら分ける）。
+

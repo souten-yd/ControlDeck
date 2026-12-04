@@ -47,7 +47,7 @@ VOLUME_USD_GB_MONTH = 0.07             # ネットワークボリュームの課
 MAX_POD_HOURS = 72.0
 CATALOG_TTL_S = 300.0
 READY_POLL_S = 5.0
-_catalog_cache: dict[str, Any] = {"at": 0.0, "gpus": []}
+_catalog_cache: dict[str, Any] = {"by_product": {}}
 _sleep = asyncio.sleep                  # 試験が差し替える
 _mono = time.monotonic
 
@@ -175,34 +175,41 @@ def _num(value: Any) -> float | None:
         return None
 
 
+def _price(value: Any) -> float | None:
+    """単価（1 GPU・1 時間のドル）。0 や負は「その形では使えない」なので None。"""
+    n = _num(value)
+    return n if n is not None and n > 0 else None
+
+
 def _gpu_view(item: dict) -> dict | None:
+    """GET /v2/catalog/gpus の 1 件（実物の形）: id・name・memory(GB)・pool・price.{community,secure,serverless}・availability（include 付きのとき）。"""
     gpu_id = str(item.get("id") or "")
     if not gpu_id:
         return None
     price = item.get("price") if isinstance(item.get("price"), dict) else {}
     avail = item.get("availability")
-    available = True
-    if isinstance(avail, dict):
-        available = bool(_first(avail, "available", "isAvailable", "inStock", "stock") if _first(avail, "available", "isAvailable", "inStock", "stock") is not None else True)
-    elif isinstance(avail, str):
-        available = avail.strip().lower() not in ("unavailable", "none", "out_of_stock", "outofstock", "no")
-    elif isinstance(avail, bool):
-        available = avail
-    return {"id": gpu_id, "name": str(_first(item, "displayName", "name") or gpu_id)[:60], "pool": str(item.get("pool") or ""),
-            "vram_gb": _num(_first(item, "memoryInGb", "vramGb", "memoryGb", "vram", "memory")),
-            "price_secure": _num(price.get("secure")), "price_community": _num(price.get("community")),
-            "price_serverless": _num(price.get("serverless")), "available": available}
+    level = str(avail).strip().upper() if isinstance(avail, str) else ""
+    return {"id": gpu_id, "name": str(item.get("name") or gpu_id)[:60], "pool": str(item.get("pool") or ""),
+            "vram_gb": _num(item.get("memory")),
+            "price_secure": _price(price.get("secure")), "price_community": _price(price.get("community")),
+            "price_serverless": _price(price.get("serverless")),
+            "availability": level, "available": level != "NONE"}      # 在庫の段階は HIGH・MEDIUM・LOW・NONE。NONE だけ候補から外す
 
 
-async def gpu_catalog(*, force: bool = False) -> list[dict]:
-    """GPU の種類・VRAM・時間単価（1 GPU あたり）の一覧。作る前に選ぶため。5 分キャッシュ。"""
-    if not force and _catalog_cache["gpus"] and time.time() - _catalog_cache["at"] < CATALOG_TTL_S:
-        return list(_catalog_cache["gpus"])
-    body = await runpod._request("GET", API_BASE, "/v2/catalog/gpus", params={"include": "AVAILABILITY"})  # noqa: SLF001
+async def gpu_catalog(*, force: bool = False, product: str = "POD") -> list[dict]:
+    """GPU の種類・VRAM・時間単価（1 GPU あたり）の一覧。作る形（POD か SERVERLESS）ごとの在庫つき。5 分キャッシュ。
+    include=AVAILABILITY は product（POD・CLUSTER・SERVERLESS）が必須（無いと 400）。"""
+    product = product.upper()
+    if product not in ("POD", "SERVERLESS"):
+        raise RunpodError("product は POD か SERVERLESS です")
+    cached = _catalog_cache["by_product"].get(product)
+    if not force and cached and cached["gpus"] and time.time() - cached["at"] < CATALOG_TTL_S:
+        return list(cached["gpus"])
+    body = await runpod._request("GET", API_BASE, "/v2/catalog/gpus", params={"include": "AVAILABILITY", "product": product})  # noqa: SLF001
     rows = body.get("gpus") if isinstance(body, dict) else None
     gpus = [g for g in (_gpu_view(r) for r in (rows if isinstance(rows, list) else []) if isinstance(r, dict)) if g]
-    gpus.sort(key=lambda g: min([p for p in (g["price_community"], g["price_secure"]) if p is not None] or [1e9]))
-    _catalog_cache.update(at=time.time(), gpus=gpus)
+    gpus.sort(key=lambda g: min([p for p in ((g["price_serverless"],) if product == "SERVERLESS" else (g["price_community"], g["price_secure"])) if p is not None] or [1e9]))
+    _catalog_cache["by_product"][product] = {"at": time.time(), "gpus": gpus}
     return list(gpus)
 
 
@@ -464,8 +471,8 @@ async def create_endpoint(*, name: str, model: str = "", image: str = "", gpu_id
     if not _IMAGE_RE.match(image):
         raise RunpodError("イメージの名前が正しくありません")
     merged = {**(_vllm_env(model, max_model_len) if model else {}), **check_env(env)}
-    gpu = next((g for g in await gpu_catalog() if g["id"] == gpu_id), None)
-    rate = (gpu["price_serverless"] if gpu and gpu["price_serverless"] is not None else (gpu or {}).get("price_secure"))
+    gpu = next((g for g in await gpu_catalog(product="SERVERLESS") if g["id"] == gpu_id), None)
+    rate = gpu["price_serverless"] if gpu else None
     if gpu is None or rate is None:
         raise RunpodError("その GPU の単価を確かめられません（一覧にありません）。GPU の一覧から選んでください")
     rate_hr = rate * int(gpu_count)
@@ -549,7 +556,7 @@ def decide(*, model: str, catalog: list[dict], vram_gb: float | None = None, dur
         if count > 4:
             continue
         if shape == "serverless":
-            price = gpu.get("price_serverless") if gpu.get("price_serverless") is not None else gpu.get("price_secure")
+            price = gpu.get("price_serverless")      # Serverless の単価だけで比べる（0＝使えない形は None）
             cloud = "SECURE"
         else:
             options = [(p, c) for p, c in ((gpu.get("price_community"), "COMMUNITY"), (gpu.get("price_secure"), "SECURE")) if p is not None]
@@ -674,7 +681,7 @@ async def prepare(*, model: str, duration_min: float = 10.0, data_class: str | N
                 return {"shape": "serverless", "id": eid, "node_id": runpod.NODE_PREFIX + eid, "reused": True, "est_usd": 0.0}
     limit = float(cfg["daily_limit_usd"] or 0)
     remaining = max(0.0, limit - runpod.spend_today())
-    catalog = await gpu_catalog()
+    catalog = await gpu_catalog(product="POD" if duration_min >= POD_AUTO_MIN else "SERVERLESS")     # 形ごとの在庫
     active = len(await _active_pods()) if duration_min >= POD_AUTO_MIN else 0
     volume_gb = 50 if use_volume else 0
     plan = decide(model=model, catalog=catalog, vram_gb=vram_gb, duration_min=duration_min, remaining_usd=remaining,
@@ -780,4 +787,4 @@ async def emergency_stop() -> dict:
 
 
 def reset() -> None:
-    _catalog_cache.update(at=0.0, gpus=[])
+    _catalog_cache["by_product"].clear()

@@ -11,6 +11,9 @@ const GUESSED = new Set(["ocr_extract", "rule_extract"]);
 
 const list = (v: string) => v.split(/[、,\n]/).map((s) => s.trim()).filter(Boolean);
 
+/** 書誌が読み取り（OCR・LLM）で、人の確認が要るか。要るときは資料の詳細で区画の外（常に見える所）に出す。 */
+export const biblioNeedsCheck = (biblio: Biblio) => GUESSED.has(biblio.source ?? "");
+
 export function BiblioBlock({ docRef, biblio }: { docRef: string; biblio: Biblio }) {
   const qc = useQueryClient();
   const show = useToasts((s) => s.show);
