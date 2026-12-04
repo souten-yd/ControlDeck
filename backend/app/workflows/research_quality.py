@@ -23,7 +23,8 @@ _STRAY = re.compile(r"\[R[A-Za-z]\d{0,3}\]|\[R\d{1,3}\]")
 _SUMMARY_HEAD = re.compile(r"サマリー|要約|結論|まとめ|summary|conclusion", re.I)
 _LIST_EMPTY = re.compile(r"^\s*(?:[-*•]|\d+[.)])?\s*$")
 _CONDITION = re.compile(r"周波数|厚[さみ]|測定|試料|条件|帯域|方式|規格|ASTM|IEEE|IEC|MIL-|frequency|thickness|method|band|[kMG]?Hz|GHz|µm|μm|nm", re.I)
-UNGROUNDED = ("not_found", "unverifiable", "not_checked")
+UNGROUNDED = ("not_found", "unverifiable")   # 照合して根拠が見つからなかったもの（本文から外す対象）
+UNCHECKED = "not_checked"                      # 時間の予算で照合しなかったもの（外さず「未照合」と出す。12/04 B0）
 SMALL = {float(n) for n in range(0, 11)}   # 箇条の番号・「3 つ」のような小さい整数は数値の増減に数えない
 
 # 節ごとの担当範囲（統合の前に決めて、同じ事実を複数の章で書かせない）
@@ -153,8 +154,14 @@ def is_evidence_number(text: str) -> bool:
 
 
 def ungrounded_numeric(claims: list[dict]) -> list[dict]:
-    """根拠の無い数値を含む主張（根拠が要る数値があり、判定が not_found・unverifiable・not_checked。写しは代表と同じ扱いで全部数える）。"""
+    """根拠の無い数値を含む主張（根拠が要る数値があり、照合して判定が not_found・unverifiable。写しは代表と同じ扱いで全部数える）。
+    時間切れで照合していない not_checked は含めない（外す・再検索の対象にしない）。unchecked_numeric で別に数える。"""
     return [c for c in claims if c.get("verdict") in UNGROUNDED and is_evidence_number(c["text"])]
+
+
+def unchecked_numeric(claims: list[dict]) -> list[dict]:
+    """時間の予算で引用先と照合しなかった（not_checked）、根拠が要る数値を含む主張。本文には残し、検証の結果に「未照合」と出す。"""
+    return [c for c in claims if c.get("verdict") == UNCHECKED and is_evidence_number(c["text"])]
 
 
 def report_metrics(report: str, source_count: int, claims: list[dict] | None = None) -> dict:
@@ -181,6 +188,7 @@ def report_metrics(report: str, source_count: int, claims: list[dict] | None = N
             if _locate(sents, c["text"], quantity_values(c["text"])):
                 left += 1
         out["ungrounded_numbers"] = left
+        out["unchecked_numbers"] = sum(1 for c in unchecked_numeric(claims) if _locate(sents, c["text"], quantity_values(c["text"])))
     return out
 
 

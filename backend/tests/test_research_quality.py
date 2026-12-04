@@ -143,3 +143,10 @@ def test_edit_sections_rejects_dropped_citations():
     out, stat = asyncio.run(rq.edit_sections(part, complete, asyncio.Semaphore(1)))
     assert stat["rejected"] == 1 and stat["edited"] == 0
     assert "[2]" in out
+
+
+def test_not_checked_numbers_are_not_ungrounded_but_counted_as_unchecked():
+    """目的: 時間切れで照合していない数値を「根拠の無い数値」として外さない（12/04 B0）。評価: not_found は外す対象・not_checked は別に数える。"""
+    claims = [{"id": "a", "text": "銅箔は 17 µm で 90 dB の遮蔽効果がある。", "verdict": "not_checked"},
+              {"id": "b", "text": "銅箔は 17 µm で 90 dB の遮蔽効果がある。", "verdict": "not_found"}]
+    assert [c["id"] for c in rq.ungrounded_numeric(claims)] == ["b"] and [c["id"] for c in rq.unchecked_numeric(claims)] == ["a"]

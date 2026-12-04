@@ -36,6 +36,18 @@
 
 - 利用者「ネクサークの緑がクドイので改善して」。済みの段・済みの仕事の札・線・取り込みの印を、塗りつぶしの緑から淡い色（emerald の 15% の地・灰の線・白の札）へ。強い緑は全体の完了の印（完了の札の丸い印と、時系列の「完了」）だけに残した。完了の札はグラデーションと影をやめて白の札に。
 - 対象: TeamMission.tsx・TeamPlanFlow.tsx・LeaderTimeline.tsx。E2E nexarch-team-visual・commander-team（35 件）合格・390px のダークで目視。
+## 2026-12-04 DeepResearch の照合（検証の段）の効率化（HANDOFF B0 の 1〜6）
+
+- 利用者「照合方法が非効率ではないか」。12/02 の QwenFN の実測（678 回・照合しなかった 240 件）から、`research_verify.py` を直した。
+- 1 本数: `run_deep_research(verify_parallel=…)`（数でも呼び出しでも可）。chat_router は照合の開始時にモデルの空き枠（`parallel_slots.free_slots`）を読み直して渡す（Strata は 1）。
+- 2 並び: `_nli`・`_judge_batch` の prompt を「引用先の本文 → 主張」に。同じ出典の仕事を続けて流す（出典は最高の重要度の順）。
+- 3 `structure_facts` は照合と追加検索の後（元の資料だけ）。照合の時間の予算・gate を取り合わない。
+- 4 文の単位: 出典ごとに、同じ文（sid）の原子を続けて 1 回の呼び出しへ（8 件・1,800 字まで）。長い主張・引用先が複数の主張もバッチ（出典ごとの判定を集めて最良を採る）。英訳はバッチごとに 1 回。判定が返らない組だけ 1 件ずつへ。
+- 追加検索の再判定も judge_all（出典ごとのバッチ）で流す（旧: 主張×新資料ごとの単独判定で 16 分）。
+- 5 広い切り出しの再判定は `claim_priority` が 2 以上（数値・比較・結論）の主張だけ（`WIDE_MIN_PRIORITY`）。
+- 6 時間切れの not_checked の数値は外さない（`ungrounded_numeric` は not_found・unverifiable だけ。`unchecked_numeric` で別に数え、「検証の結果」に「未照合」と出す。追加検索の対象からも外した）。`_rescued_by_source` は不要になり削除。
+- 7（原子化と照合の流れ作業化）は見送り。LLM の枠が 1 の機種では合計の仕事量が変わらず、重複の統合・重要度順の全体の並べ替えも崩れるため。
+- 試験: test_research_verify（呼び出しの回数・並び・順序・未照合）、test_research_quality（unchecked_numeric）。
 
 ## 2026-12-04 RunPod の設定ページ（外部の GPU）
 

@@ -37,7 +37,8 @@ ALL_VERDICTS = VERDICTS + (NOT_CHECKED,)
 # 普通の長さ（18,000 字・主張 349 件）は照合に約 9 分で未検証 0（実測）。超えたら重要度の低い順に not_checked で記録する
 VERIFY_TIME_BUDGET_S = 1200.0
 BATCH_SIZE = 8        # 同じ出典を引く短い主張を 1 回の呼び出しでまとめて判定する件数
-BATCH_MAX_CHARS = 220  # この長さまでの主張だけバッチに入れる（長い主張は 1 件ずつ）
+BATCH_MAX_CHARS = 1800  # 1 回の呼び出しに入れる主張の文字数の合計の上限（長い主張・引用先が複数の主張も出典ごとのバッチに入れる。12/04 B0）
+WIDE_MIN_PRIORITY = 2   # 広い切り出しの再判定は claim_priority がこの値以上（数値・比較・結論）の主張だけ。一般の説明文は 1 回の判定で止める（12/04 B0）
 # 重複とみなす語の重なり（Dice）。数値と単位が同じ主張どうしで、数値が多いほど（具体的なほど）緩く、数値が無い主張は厳しく
 DUP_DICE_BY_NUMBERS = {0: 0.9, 1: 0.7, 2: 0.5}
 DUP_DICE_MANY = 0.38
@@ -456,8 +457,8 @@ async def _nli(claim: dict, english: str, passages: str, full: str, complete: Co
     try:
         async with gate:
             data = await _ask_retry(complete, JUDGE_SYSTEM,
-                                    f"主張:\n{text}\n" + (f"（英訳: {english}）\n" if english else "") +
-                                    f"\n引用先の本文（抜粋）:\n{passages}\n\n指定 JSON だけを返す。", "claim_judge", JUDGE_SCHEMA, 700)
+                                    f"引用先の本文（抜粋）:\n{passages}\n\n"   # 本文を先に置く（同じ出典の続きの呼び出しでプレフィックスを使い回せる）
+                                    f"主張:\n{text}\n" + (f"（英訳: {english}）\n" if english else "") + "\n指定 JSON だけを返す。", "claim_judge", JUDGE_SCHEMA, 700)
         v = data.get("verdict") if data.get("verdict") in ("supported", "partially_supported", "contradicted", "inferred", "not_found") else "not_found"
         return v, str(data.get("quote", "")), str(data.get("reason", "")), list(data.get("missing_conditions") or []), False
     except Exception:
@@ -564,42 +565,53 @@ def _finish(res: dict, best: dict, best_no: int | None, tried: list[tuple[int, s
     return res
 
 
+async def _judge_pair(claim: dict, english: str, n: int, t: str, complete: Complete | None, gate: asyncio.Semaphore,
+                      embed: Embed | None, flags: list[str]) -> tuple[dict, bool]:
+    """1 つの主張を 1 つの出典 n（本文 t）に照合する（切り出し → NLI → 弱い判定は広い切り出しで再判定）。返り値 (候補, LLM 失敗で落ちたか)。"""
+    text = claim["text"]
+    retrieval = f"{text} {english}"
+    short = t if len(t) <= 3500 else (await candidate_passages(retrieval, t, embed))[0]
+    verdict, quote, reason, miss, fb = await _nli(claim, english, short, t, complete, gate)
+    if (verdict in ("not_found", "partially_supported", "inferred") and complete is not None
+            and claim_priority(claim) >= WIDE_MIN_PRIORITY):
+        # 食い違い・弱い判定は、広い切り出し（段落単位・前後 2 文・冒頭の要旨つき）で再判定して強い方を採る。数値・比較・結論の主張だけ
+        wide = t if len(t) <= 9000 else (await candidate_passages(retrieval, t, embed, k=6, max_chars=8000, window=2, head=1500))[0]
+        if wide != short:
+            v2, q2, r2, m2, fb2 = await _nli(claim, english, wide, t, complete, gate)
+            fb = fb or fb2
+            if _RANK[v2] > _RANK[verdict] or (v2 == "contradicted" and verdict == "not_found"):
+                verdict, quote, reason, miss = v2, q2, r2 + "（広い切り出しで再判定）", m2
+    verdict, quote, reason = _postcheck(text, verdict, quote, reason, t, flags)
+    return {"verdict": verdict, "quote": quote, "reason": reason, "miss": miss}, fb
+
+
+def _tried(sources: list[dict], usable: dict[int, str]) -> list[tuple[int, str, int]]:
+    return [(n, str(sources[n - 1].get("title") or ""), len(t)) for n, t in usable.items()]
+
+
 async def _judge_single(res: dict, claim: dict, usable: dict[int, str], sources: list[dict], complete: Complete | None,
                         gate: asyncio.Semaphore, embed: Embed | None) -> dict:
-    """1 件ずつの照合（英訳して切り出し → NLI → 弱い判定は広い切り出しで再判定）。"""
-    text = claim["text"]
+    """1 件ずつの照合（英訳して、引用先ごとに _judge_pair）。LLM なし・単独の judge_claim・バッチの失敗の後始末に使う。"""
     best_no = None
     best: dict[str, Any] = {"verdict": "not_found", "quote": "", "reason": ""}
     fell_back = False
-    english = await _to_english(text, complete, gate)  # 日英の意味の照合: 主張を英語にして語の一致でも切り出す
+    english = await _to_english(claim["text"], complete, gate)  # 日英の意味の照合: 主張を英語にして語の一致でも切り出す
     for n, t in usable.items():
-        retrieval = f"{text} {english}"
-        short = t if len(t) <= 3500 else (await candidate_passages(retrieval, t, embed))[0]
-        verdict, quote, reason, miss, fb = await _nli(claim, english, short, t, complete, gate)
+        cand, fb = await _judge_pair(claim, english, n, t, complete, gate, embed, res["flags"])
         fell_back = fell_back or fb
-        if verdict in ("not_found", "partially_supported", "inferred") and complete is not None:
-            # 食い違い・弱い判定は、広い切り出し（段落単位・前後 2 文・冒頭の要旨つき）で再判定して強い方を採る
-            wide = t if len(t) <= 9000 else (await candidate_passages(retrieval, t, embed, k=6, max_chars=8000, window=2, head=1500))[0]
-            if wide != short:
-                v2, q2, r2, m2, fb2 = await _nli(claim, english, wide, t, complete, gate)
-                fell_back = fell_back or fb2
-                if _RANK[v2] > _RANK[verdict] or (v2 == "contradicted" and verdict == "not_found"):
-                    verdict, quote, reason, miss = v2, q2, r2 + "（広い切り出しで再判定）", m2
-        verdict, quote, reason = _postcheck(text, verdict, quote, reason, t, res["flags"])
-        if _RANK[verdict] > _RANK[best["verdict"]]:
-            best, best_no = {"verdict": verdict, "quote": quote, "reason": reason, "miss": miss}, n
-    tried = [(n, str(sources[n - 1].get("title") or ""), len(t)) for n, t in usable.items()]
-    return _finish(res, best, best_no, tried, fell_back and complete is not None)
+        if _RANK[cand["verdict"]] > _RANK[best["verdict"]]:
+            best, best_no = cand, n
+    return _finish(res, best, best_no, _tried(sources, usable), fell_back and complete is not None)
 
 
 async def _judge_batch(items: list[tuple[dict, dict]], n: int, sources: list[dict], complete: Complete, gate: asyncio.Semaphore,
-                       embed: Embed | None) -> list[tuple[dict, dict]]:
-    """同じ出典 n を引く短い主張をまとめて 1 回の呼び出しで判定する（結果は res へ書く）。
-    判定が返らなかった主張・呼び出しの失敗は、返り値で渡して 1 件ずつの判定へ回す。"""
+                       embed: Embed | None) -> list[dict | None]:
+    """出典 n を引く複数の主張（同じ文の原子を含む）を 1 回の呼び出しで判定する。返り値は items と同じ順の候補（判定が返らなかった主張・
+    呼び出しの失敗は None。呼び出し側が 1 件ずつの判定へ回す）。prompt は「本文 → 主張」の順（同じ出典の続きでプレフィックスを使い回せる）。"""
     t = str(sources[n - 1].get("snippet") or "")
     texts = [c["text"] for _, c in items]
     joined = " ".join(texts)
-    english = await _to_english(joined, complete, gate) if len(t) > 6000 else ""
+    english = await _to_english(joined, complete, gate) if len(t) > 6000 else ""   # 英訳はバッチ（同じ文・段落の主張）ごとに 1 回
 
     async def passage(wide: bool) -> str:
         if len(t) <= (9000 if wide else 6000):
@@ -616,8 +628,8 @@ async def _judge_batch(items: list[tuple[dict, dict]], n: int, sources: list[dic
         listing = "\n".join(f"{i}. {c['text']}" for i, (_, c) in enumerate(sub, 1))
         async with gate:
             data = await _ask_retry(complete, BATCH_SYSTEM,
-                                    f"主張（番号つき）:\n{listing}\n" + (f"（英訳: {english}）\n" if english else "") +
-                                    f"\n引用先の本文（抜粋）:\n{body}\n\n全部の番号の判定を results に入れた指定 JSON だけを返す。",
+                                    f"引用先の本文（抜粋）:\n{body}\n\n主張（番号つき）:\n{listing}\n" + (f"（英訳: {english}）\n" if english else "") +
+                                    "\n全部の番号の判定を results に入れた指定 JSON だけを返す。",
                                     "claim_judge_batch", BATCH_SCHEMA, 320 * len(sub) + 300)
         out = {}
         for row in data.get("results") or []:
@@ -634,9 +646,10 @@ async def _judge_batch(items: list[tuple[dict, dict]], n: int, sources: list[dic
     try:
         got = await ask(items, await passage(False))
     except Exception:
-        return items
-    # 弱い判定（not_found・partially_supported・inferred）は、広い切り出しで 1 回だけ再判定して強い方を採る
-    weak = [i for i in range(1, len(items) + 1) if i in got and got[i]["verdict"] in ("not_found", "partially_supported", "inferred")]
+        return [None] * len(items)
+    # 弱い判定（not_found・partially_supported・inferred）は、数値・比較・結論の主張だけ、広い切り出しで 1 回だけ再判定して強い方を採る
+    weak = [i for i in range(1, len(items) + 1) if i in got and got[i]["verdict"] in ("not_found", "partially_supported", "inferred")
+            and claim_priority(items[i - 1][1]) >= WIDE_MIN_PRIORITY]
     wide_body = await passage(True) if weak else ""
     if weak and wide_body != await passage(False):
         try:
@@ -647,16 +660,15 @@ async def _judge_batch(items: list[tuple[dict, dict]], n: int, sources: list[dic
                     got[i] = {**again[j], "reason": again[j]["reason"] + "（広い切り出しで再判定）"}
         except Exception:
             pass
-    retry = []
-    tried = [(n, str(sources[n - 1].get("title") or ""), len(t))]
+    out: list[dict | None] = []
     for i, (res, claim) in enumerate(items, 1):
         row = got.get(i)
         if row is None:
-            retry.append((res, claim))
+            out.append(None)
             continue
         verdict, quote, reason = _postcheck(claim["text"], row["verdict"], row["quote"], row["reason"], t, res["flags"])
-        _finish(res, {"verdict": verdict, "quote": quote, "reason": reason, "miss": row["miss"]}, n, tried, False)
-    return retry
+        out.append({"verdict": verdict, "quote": quote, "reason": reason, "miss": row["miss"]})
+    return out
 
 
 async def judge_claim(claim: dict, sources: list[dict], complete: Complete | None, gate: asyncio.Semaphore,
@@ -752,55 +764,103 @@ async def judge_all(atoms: list[dict], sources: list[dict], complete: Complete |
         else:
             pending.append((res, a, usable))
     jobs: list[dict] = []
+    acc: dict[str, dict] = {}   # 引用先が複数の主張は、出典ごとの判定の候補を集めて最良を採る
     if complete is None:   # LLM なしは安いので全部（判定は語・数値の一致）
-        jobs = [{"prio": 0, "kind": "single", "items": [(r, a, u)]} for r, a, u in pending]
+        jobs = [{"prio": 0, "source": 0, "kind": "single", "items": [(r, a, u)]} for r, a, u in pending]
     else:
-        by_source: dict[int, list] = {}
+        by_source: dict[int, list[tuple[dict, dict]]] = {}
         for r, a, u in pending:
-            if len(u) == 1 and len(a["text"]) <= BATCH_MAX_CHARS:
-                by_source.setdefault(next(iter(u)), []).append((r, a, u))
-            else:
-                jobs.append({"prio": claim_priority(a), "kind": "single", "items": [(r, a, u)]})
-        for group in by_source.values():
-            group.sort(key=lambda x: claim_priority(x[1]), reverse=True)
-            if len(group) == 1:
-                jobs.append({"prio": claim_priority(group[0][1]), "kind": "single", "items": group})
-                continue
-            for i in range(0, len(group), BATCH_SIZE):
-                chunk = group[i:i + BATCH_SIZE]
-                jobs.append({"prio": max(claim_priority(x[1]) for x in chunk), "kind": "batch", "items": chunk})
-    jobs.sort(key=lambda j: -j["prio"])
+            acc[a["id"]] = {"res": r, "usable": u, "left": len(u), "best": {"verdict": "not_found", "quote": "", "reason": ""},
+                            "best_no": None, "fb": False, "skipped": False}
+            for n in u:
+                by_source.setdefault(n, []).append((r, a))
+        for n, group in by_source.items():
+            # 出典ごとに、同じ文（sid）の原子を続けて 1 回の呼び出しへ（文は重要度の高い順）。長い主張・引用先が複数の主張もここへ入れる
+            by_sid: dict[str, list[tuple[dict, dict]]] = {}
+            for r, a in group:
+                by_sid.setdefault(a.get("sid") or a["id"], []).append((r, a))
+            chunk: list[tuple[dict, dict]] = []
+            chars = 0
+
+            def flush() -> None:
+                nonlocal chunk, chars
+                if chunk:
+                    jobs.append({"prio": max(claim_priority(a) for _, a in chunk), "source": n, "kind": "batch", "items": chunk})
+                chunk, chars = [], 0
+            for sg in sorted(by_sid.values(), key=lambda g: -max(claim_priority(a) for _, a in g)):
+                for r, a in sorted(sg, key=lambda x: -claim_priority(x[1])):
+                    if chunk and (len(chunk) >= BATCH_SIZE or chars + len(a["text"]) > BATCH_MAX_CHARS):
+                        flush()
+                    chunk.append((r, a))
+                    chars += len(a["text"])
+            flush()
+    # 同じ出典の仕事を続けて流す（プレフィックスの再利用）。出典の順は、その出典の仕事の最高の重要度が高い順
+    source_prio: dict[int, int] = {}
+    for j in jobs:
+        source_prio[j["source"]] = max(source_prio.get(j["source"], -1), j["prio"])
+    jobs.sort(key=lambda j: (-source_prio[j["source"]], j["source"], -j["prio"]))
     queue = collections.deque(jobs)
     started = time.monotonic()
-    judged = 0
+    counted: set[str] = set()
+
+    def settle(cid: str) -> None:
+        e = acc[cid]
+        if e["left"] > 0:
+            return
+        if e["skipped"] and e["best"]["verdict"] not in ("supported", "contradicted"):
+            results[cid] = _skip(e["res"], time_budget_s)   # 一部の出典しか照合できず、強い判定が無い: 照合したことにしない
+            st["skipped"] += 1
+        else:
+            results[cid] = _finish(e["res"], e["best"], e["best_no"], _tried(sources, e["usable"]), e["fb"] and complete is not None)
+
+    def offer(cid: str, n: int, cand: dict, fb: bool) -> None:
+        e = acc[cid]
+        e["left"] -= 1
+        e["fb"] = e["fb"] or fb
+        if _RANK[cand["verdict"]] > _RANK[e["best"]["verdict"]]:
+            e["best"], e["best_no"] = cand, n
+        settle(cid)
+
+    def give_up(cid: str) -> None:
+        acc[cid]["left"] -= 1
+        acc[cid]["skipped"] = True
+        settle(cid)
 
     async def worker() -> None:
-        nonlocal judged
         while queue:
             job = queue.popleft()
+            new = [it for it in job["items"] if it[-1]["id"] not in counted] if job["kind"] == "batch" else job["items"]
             over = (time_budget_s is not None and time.monotonic() - started > time_budget_s) or (
-                check_limit is not None and judged >= check_limit)
+                check_limit is not None and len(counted) >= check_limit and bool(new))
             if over:
-                for r, a, _ in job["items"]:
-                    results[a["id"]] = _skip(r, time_budget_s)
-                    st["skipped"] += 1
+                if job["kind"] == "batch":
+                    for _, a in job["items"]:
+                        give_up(a["id"])
+                else:
+                    for r, a, _ in job["items"]:
+                        results[a["id"]] = _skip(r, time_budget_s)
+                        st["skipped"] += 1
                 continue
-            judged += len(job["items"])
-            rest = job["items"]
-            if job["kind"] == "batch":
-                st["batches"] += 1
-                st["batch_items"] += len(rest)
-                n = next(iter(rest[0][2]))
-                failed = await _judge_batch([(r, a) for r, a, _ in rest], n, sources, complete, gate, embed)
-                failed_ids = {a["id"] for _, a in failed}
-                for r, a, _ in rest:
-                    if a["id"] not in failed_ids:
-                        results[a["id"]] = r
-                rest = [x for x in rest if x[1]["id"] in failed_ids]
-                st["batch_fallback_singles"] += len(rest)
-            for r, a, u in rest:
+            if job["kind"] == "single":
+                counted.update(a["id"] for _, a, _ in job["items"])
+                for r, a, u in job["items"]:
+                    st["singles"] += 1
+                    results[a["id"]] = await _judge_single(r, a, u, sources, complete, gate, embed)
+                continue
+            n = job["source"]
+            counted.update(a["id"] for _, a in job["items"])
+            st["batches"] += 1
+            st["batch_items"] += len(job["items"])
+            cands = await _judge_batch(job["items"], n, sources, complete, gate, embed)
+            for (r, a), cand in zip(job["items"], cands):
+                if cand is not None:
+                    offer(a["id"], n, cand, False)
+                    continue
+                st["batch_fallback_singles"] += 1   # 判定が返らなかった（この出典との）組だけ 1 件ずつ
                 st["singles"] += 1
-                results[a["id"]] = await _judge_single(r, a, u, sources, complete, gate, embed)
+                english = await _to_english(a["text"], complete, gate)
+                cand, fb = await _judge_pair(a, english, n, str(sources[n - 1].get("snippet") or ""), complete, gate, embed, r["flags"])
+                offer(a["id"], n, cand, fb)
 
     await asyncio.gather(*(worker() for _ in range(max(1, parallel))))
     st["seconds"] = round(time.monotonic() - started, 1)
@@ -978,15 +1038,13 @@ async def verify_report(
     note = (lambda *a, **k: None) if emit is None else emit
     note("verify_atomize", "主張を 1 つの事実ずつに分けています")
     atoms = await atomize(report, complete, gate)
-    note("verify_facts", f"{len(atoms)} 件の主張・{len(sources)} 件の資料から事実を構造化しています")
-    facts_task = asyncio.create_task(structure_facts(sources, complete, gate))
+    note("verify_judge", f"{len(atoms)} 件の主張を引用先の本文と照合しています")
     # 全部の原子を記録する（先頭の件数で切らない）。重複は 1 回だけ照合して写し、同じ出典の短い主張はバッチで判定する。
     # LLM の照合は重要度の高い順に time_budget_s（秒）まで・並列は parallel（モデルの空き枠）。残りは not_checked（決定論の検査は全件で済む）
     issues = citation_issues(report, len(sources))
     stats: dict = {}
     claims = await judge_all(atoms, sources, complete, gate, embed, parallel=parallel, time_budget_s=time_budget_s,
                              check_limit=check_limit, stats=stats)
-    facts = await facts_task
     note("verify_judged", f"根拠の判定 {verdict_counts(claims)}（重複 {stats['duplicates']} 件は写し・バッチ {stats['batches']} 回）")
 
     # ⑤ 不足・矛盾・条件の欠けを、予約した予算で追加検索。根拠の無い数値（数値＋単位があり not_found・unverifiable・not_checked）を先に、
@@ -1090,8 +1148,9 @@ async def verify_report(
             note("verify_research", f"追加検索で {len(new_sources)} 件の資料を足し、不足の主張を判定し直しています")
             redo = [c for c in claims if c["id"] in searched and searched[c["id"]]]
             cited_new = list(range(first_new, len(sources) + 1))
-            agains = await asyncio.gather(*(judge_claim({"id": o["id"], "sid": o.get("sid", ""), "at": o.get("at", -1), "text": o["text"],
-                                                         "cited": cited_new}, sources, complete, gate, embed) for o in redo))
+            # 追加で見つけた資料への再判定も、出典ごとのバッチ（judge_all）で流す。主張 1 件ずつ・資料ごとの単独の判定にしない（12/04 B0）
+            agains = await judge_all([{"id": o["id"], "sid": o.get("sid", ""), "at": o.get("at", -1), "text": o["text"], "cited": cited_new} for o in redo],
+                                     sources, complete, gate, embed, parallel=parallel, time_budget_s=None, stats={})
             for old, again in zip(redo, agains):
                 if again["verdict"] not in ("not_found", "unverifiable"):
                     again["via_followup"] = True
@@ -1107,16 +1166,11 @@ async def verify_report(
             rep = next((x for x in claims if x["id"] == c.get("dup_of")), None)
             if rep is not None and rep.get("researched") and not c.get("researched"):
                 claims[i]["researched"] = rep["researched"]
+    # 事実の構造化は保存用で、照合の判定には使わない。照合の時間の予算・gate を取り合わないよう、照合と追加検索の後に回す（12/04 B0）
+    n_orig = len(sources) - len(new_sources)
+    note("verify_facts", f"{n_orig} 件の資料から事実を構造化しています")
+    facts = await structure_facts(sources[:n_orig], complete, gate)
     return await _finalize(report, claims, facts, sources, new_sources, complete, ledger, stats=stats, issues=issues)
-
-
-def _rescued_by_source(claim: dict, sources: list[dict]) -> bool:
-    """時間切れで照合していない（not_checked）主張の数値が、引用先の本文にそのまま在るなら外さない（LLM が否定したものは外す）。"""
-    if claim["verdict"] != NOT_CHECKED:
-        return False
-    quants = rn.extract_quantities(_CITE.sub("", claim["text"]))
-    texts = [str(sources[n - 1].get("snippet") or "") for n in claim.get("cited", []) if 1 <= n <= len(sources)]
-    return bool(quants and texts and all(any(rn.values_match(q, t) for t in texts) for q in quants))
 
 
 async def _finalize(report: str, claims: list[dict], facts: list[dict], sources: list[dict], new_sources: list[dict],
@@ -1147,7 +1201,9 @@ async def _finalize(report: str, claims: list[dict], facts: list[dict], sources:
     from app.workflows import research_quality as rq
 
     gate_llm = asyncio.Semaphore(4)
-    ungrounded = [c for c in rq.ungrounded_numeric(claims) if not _rescued_by_source(c, sources)]
+    # 外すのは照合して根拠が見つからなかったもの（not_found・unverifiable）だけ。時間切れの not_checked は本文に残し、「未照合」と結果に出す
+    ungrounded = rq.ungrounded_numeric(claims)
+    unchecked_numbers = rq.unchecked_numeric(claims)
     old_sent = {x["clean"] for x in rq.fact_sentences(report)}
     source_text = " ".join(str(x.get("snippet") or "") for x in sources)
     src_nums = {f"{n:g}" for n in rn.numbers_in(source_text)}
@@ -1191,6 +1247,9 @@ async def _finalize(report: str, claims: list[dict], facts: list[dict], sources:
                   "その判定は語・数値の一致だけで粗いので、確認済みとして扱わないでください。", ""]
     if issues and issues["total"]:
         block += [f"出典の番号が壊れている箇所が {issues['total']} 件（英字の印 {issues['letter']}・範囲外 {issues['out_of_range']}）あります。", ""]
+    if unchecked_numbers:
+        block += [f"時間の予算内で引用先と照合できなかった数値を含む主張が {len(unchecked_numbers)} 件あります。本文には残していますが、"
+                  "根拠は未照合です（未照合の数値として扱い、確認済みとは見なさないでください）。", ""]
     if removed_numbers:
         block += [f"### 外した数値（根拠が確認できなかったため本文から除いた {len(removed_numbers)} 件）", ""]
         for r in removed_numbers[:30]:
@@ -1212,7 +1271,7 @@ async def _finalize(report: str, claims: list[dict], facts: list[dict], sources:
     return {"report": out, "claims": claims, "facts": facts, "gate": gate, "counts": counts, "sources": sources,
             "new_sources": new_sources, "revised": revised, "budget": ledger.snapshot() if ledger else None,
             "internal_conflicts": inconsistencies, "stats": st, "health": health, "citation_issues": issues,
-            "removed_numbers": removed_numbers, "quality": rq.report_metrics(out.split("\n## 検証の結果")[0], len(sources), claims)}
+            "removed_numbers": removed_numbers, "unchecked_numbers": len(unchecked_numbers), "quality": rq.report_metrics(out.split("\n## 検証の結果")[0], len(sources), claims)}
 
 
 # ---- 調査の保存（knowledge/research.py・#891）への書き出し ---------------------------------------------------

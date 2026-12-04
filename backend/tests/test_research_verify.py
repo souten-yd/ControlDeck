@@ -211,7 +211,7 @@ def test_same_source_short_claims_are_judged_in_one_batch_call():
     async def complete(messages, *, max_tokens, response_format=None):
         calls.append(response_format["name"] if response_format else "text")
         user = messages[-1]["content"]
-        rows = [line for line in user.split("引用先の本文")[0].splitlines() if line[:1].isdigit() and ". " in line]
+        rows = [line for line in user.split("主張（番号つき）")[-1].splitlines() if line[:1].isdigit() and ". " in line]
         return json.dumps({"results": [{"id": int(r.split(".")[0]), "verdict": "supported", "quote": "", "missing_conditions": [], "reason": "明記"} for r in rows]})
     report = "\n\n".join(f"膜 {i} は {10 + i * 7} dB の遮蔽効果を示す。[1]" for i in range(5))
     out = run(rv.verify_report(report, source, complete=complete, parallel=2))
@@ -313,3 +313,126 @@ def test_not_found_always_carries_a_reason_naming_the_source():
         out = run(rv.verify_report(report, source, complete=complete))
         for c in out["claims"]:
             assert c["verdict"] == "not_found" and any("Shielding review" in r and "見当たらなかった" in r for r in c["reasons"])
+
+
+# ---- 照合の効率（12/04 B0・目的: 呼び出しの回数と待ちを減らし、時間切れの数値を黙って外さない）-----------------------------------
+# 根拠: 12/02 の問いを QwenFN（Strata・同時 1 相当）で流した実測。678 回・照合しなかった（not_checked）240 件・広い切り出しの再判定 238 件のうち強くなったのは 6 件。
+# 評価: 模擬の complete の呼び出しの回数・prompt の並び・呼び出しの順で確かめる（実モデルは使わない）。
+def _multi_source_case():
+    sources = [{"title": f"film{i}", "url": f"https://doi.org/m{i}", "snippet": " ".join(f"The film {i} reached {40 + k} dB shielding effectiveness in the test." for k in range(6)) * 2} for i in range(1, 4)]
+    # 同じ文から分かれた原子が 6 つ・どれも引用先は 3 つ・長い（220 字超）主張も混ぜる
+    long_tail = "この積層膜は複数の試料で測定され、条件を揃えた比較でも " * 8
+    report = "\n\n".join(f"積層膜 {i} は {40 + i} dB の遮蔽効果を示す。{long_tail if i == 0 else ''}[1][2][3]" for i in range(6))
+    return sources, report
+
+
+def test_batch_judging_cuts_llm_calls_for_multi_source_and_long_claims_and_orders_prompt_body_first():
+    sources, report = _multi_source_case()
+    seen: list[tuple[str, str]] = []
+
+    async def complete(messages, *, max_tokens, response_format=None):
+        name = response_format["name"] if response_format else "text"
+        user = messages[-1]["content"]
+        seen.append((name, user))
+        if name == "claim_judge_batch":
+            listing = user.split("主張（番号つき）:\n")[1]
+            rows = [ln for ln in listing.splitlines() if ln[:1].isdigit() and ". " in ln]
+            return json.dumps({"results": [{"id": int(r.split(".")[0]), "verdict": "supported", "quote": "", "missing_conditions": [], "reason": "明記"} for r in rows]})
+        if name == "claim_atoms":
+            return json.dumps({"claims": []})
+        return json.dumps({"verdict": "supported", "quote": "", "missing_conditions": [], "reason": "明記"})
+    out = run(rv.verify_report(report, sources, complete=complete, parallel=1, time_budget_s=None))
+    judge_calls = [n for n, _ in seen if n in ("claim_judge", "claim_judge_batch")]
+    # 旧: 主張 1 件・引用先 3 つにつき英訳 1 回＋判定 3 回以上 = 6 主張で 24 回以上。新: 出典ごとのバッチで 3 回（主張が 8 件以内・1,800 字以内）
+    assert judge_calls.count("claim_judge") == 0 and len(judge_calls) == 3 and out["stats"]["batches"] == 3 and out["stats"]["singles"] == 0
+    assert not any(n == "text" for n, _ in seen)   # 英訳を主張ごとに呼ばない
+    assert out["counts"]["supported"] == 6
+    # 本文 → 主張の順（プレフィックスの再利用）。同じ出典の仕事は続けて流れる
+    for n, user in seen:
+        if n == "claim_judge_batch":
+            assert user.index("引用先の本文（抜粋）") < user.index("主張（番号つき）")
+
+
+def test_single_judge_prompt_puts_source_text_before_claim():
+    source = [{"title": "film", "url": "https://doi.org/b", "snippet": "The film reached 44 dB shielding effectiveness in the test. " * 6}]
+    prompts: list[str] = []
+
+    async def complete(messages, *, max_tokens, response_format=None):
+        prompts.append(messages[-1]["content"])
+        return json.dumps({"verdict": "supported", "quote": "", "missing_conditions": [], "reason": "明記"})
+    run(rv.judge_claim({"id": "c1", "text": "この複合膜は 44 dB の遮蔽効果を示す", "cited": [1]}, source, complete, asyncio.Semaphore(1)))
+    nli = [p for p in prompts if "引用先の本文（抜粋）" in p and "主張:" in p][0]
+    assert nli.index("引用先の本文（抜粋）") < nli.index("主張:")
+
+
+def test_wide_rejudge_only_for_high_priority_claims():
+    source = [{"title": "film", "url": "https://doi.org/b", "snippet": ("The film is flexible. " * 400) + " The sheet reached 44 dB. " * 3}]   # 9,000 字超: 広い切り出しが別物になる
+    kinds: list[tuple[str, str]] = []
+
+    async def complete(messages, *, max_tokens, response_format=None):
+        user = messages[-1]["content"]
+        kinds.append((response_format["name"], user))
+        if response_format["name"] == "claim_judge_batch":
+            rows = [ln for ln in user.split("主張（番号つき）:\n")[1].splitlines() if ln[:1].isdigit() and ". " in ln]
+            return json.dumps({"results": [{"id": int(r.split(".")[0]), "verdict": "not_found", "quote": "", "missing_conditions": [], "reason": "無い"} for r in rows]})
+        return "{}"
+    report = "この方式は一般に柔軟であると言われている。[1]\n\nこの複合膜は 44 dB の遮蔽効果を示す。[1]"
+    run(rv.verify_report(report, source, complete=complete, parallel=1, time_budget_s=None))
+    batches = [u for n, u in kinds if n == "claim_judge_batch"]
+    assert len(batches) == 2   # 1 回目 + 広い切り出しの再判定（数値の主張 1 件だけ）
+    again = batches[1].split("主張（番号つき）:\n")[1]
+    assert "44 dB" in again and "柔軟" not in again.split("\n\n")[0]
+
+
+def test_structure_facts_runs_after_judging_not_alongside():
+    source = [{"title": "film", "url": "https://doi.org/b", "snippet": "The film reached 44 dB shielding effectiveness in the test. " * 6}]
+    order: list[str] = []
+
+    async def complete(messages, *, max_tokens, response_format=None):
+        name = response_format["name"] if response_format else "text"
+        order.append(name)
+        if name == "fact_extract":
+            return json.dumps({"facts": []})
+        if name == "claim_judge_batch":
+            return json.dumps({"results": [{"id": i, "verdict": "supported", "quote": "", "missing_conditions": [], "reason": "明記"} for i in (1, 2)]})
+        return json.dumps({"verdict": "supported", "quote": "", "missing_conditions": [], "reason": "明記"})
+    run(rv.verify_report("この複合膜は 44 dB の遮蔽効果を示す。[1]\n\n別の複合膜は 55 dB の遮蔽効果を示す。[1]", source, complete=complete, parallel=1))
+    judged = [i for i, n in enumerate(order) if n.startswith("claim_judge")]
+    assert judged and order.index("fact_extract") > max(judged)
+
+
+def test_not_checked_numbers_stay_in_report_and_are_marked_unchecked_but_not_found_numbers_are_removed():
+    sources = [{"title": "film", "url": "https://doi.org/b", "snippet": "The film structure is flexible and easy to handle in the process. " * 6}]
+    report = "## 主要分析\n\nこの複合膜は 44 dB の遮蔽効果を示す。[1] 構造は柔軟で扱いやすい。[1]\n"
+
+    async def not_found(messages, *, max_tokens, response_format=None):
+        if response_format:
+            return json.dumps({"verdict": "not_found", "quote": "", "missing_conditions": [], "reason": "本文に無い"})
+        return "{}"
+    skipped = run(rv.verify_report(report, sources, complete=not_found, time_budget_s=0))
+    assert skipped["counts"][rv.NOT_CHECKED] >= 1 and "44 dB" in skipped["report"].split("## 検証の結果")[0]   # 時間切れの数値は外さない
+    assert not skipped["removed_numbers"] and skipped["unchecked_numbers"] >= 1 and "未照合" in skipped["report"]
+    assert skipped["quality"]["unchecked_numbers"] >= 1 and skipped["quality"]["ungrounded_numbers"] == 0
+    checked = run(rv.verify_report(report, sources, complete=not_found, time_budget_s=None))
+    assert "44 dB" not in checked["report"].split("## 検証の結果")[0] and checked["removed_numbers"]   # 照合して根拠が無いものは外す
+
+
+def test_same_source_jobs_run_consecutively_and_parallel_follows_caller():
+    sources = [{"title": f"s{i}", "url": f"https://doi.org/o{i}", "snippet": f"Source {i} reports a film at {30 + i} dB shielding level in the test. " * 8} for i in (1, 2)]
+    report = "\n\n".join(f"膜 {k} は {30 + (k % 2) + 1} dB の遮蔽効果を示す。[{(k % 2) + 1}]" for k in range(20))   # 出典 1・2 が交互。バッチ 8 件を超える
+    order: list[int] = []
+    active = {"now": 0, "max": 0}
+
+    async def complete(messages, *, max_tokens, response_format=None):
+        user = messages[-1]["content"]
+        if response_format and response_format["name"] == "claim_judge_batch":
+            order.append(1 if "Source 1 reports" in user else 2)
+            active["now"] += 1
+            active["max"] = max(active["max"], active["now"])
+            await asyncio.sleep(0)
+            active["now"] -= 1
+            rows = [ln for ln in user.split("主張（番号つき）:\n")[1].splitlines() if ln[:1].isdigit() and ". " in ln]
+            return json.dumps({"results": [{"id": int(r.split(".")[0]), "verdict": "supported", "quote": "", "missing_conditions": [], "reason": "明記"} for r in rows]})
+        return json.dumps({"claims": []}) if response_format and response_format["name"] == "claim_atoms" else "{}"
+    run(rv.verify_report(report, sources, complete=complete, parallel=1, time_budget_s=None))
+    assert order == sorted(order) and active["max"] == 1   # 出典 1 の仕事が全部済んでから出典 2。呼び出し側の本数（1）を超えない
