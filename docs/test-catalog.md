@@ -3,8 +3,8 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 404 ファイル、4488 テスト（目的の未記入 7 ファイル）
-- E2E: 195 spec、501 テスト
+- backend: 406 ファイル、4498 テスト（目的の未記入 7 ファイル）
+- E2E: 196 spec、504 テスト
 
 ## backend（backend/tests）
 
@@ -2668,6 +2668,26 @@
 - `test_standards_shard_is_refused_for_bulk_import_and_export` — 規格の分野のコレクションは一括で出し入れしない（購入した規格はライセンスの判定を通る PDF の取り込みだけ）。
 - `test_csv_field_limit_is_not_restored_mid_import` — 1 セルの上限はモジュールで一度だけ上げ、取り込みのあとも下げない（同時の取り込みの途中で戻さない）。
 
+### backend/tests/test_knowledge_collection_groups.py
+
+目的: Knowledge の置き場所（コレクション）の一覧を、利用者に分かるカテゴリのまとまりで返すこと（knowledge/collection_groups.py・GET /knowledge/collections）。 目的: - 内部の名前（books・patent-sources・chat-<会話ID> …）を、本・特許・規格・調査・Deep Research・自分で作った置き場・会話・その他のカテゴリと表示名へ振り分ける。 名前の規則 → meta（kind・分野）の順で決め、分からないものは「その他」。会話の置き場は会話の題名で出し、会話が消えていれば「消えた会話（日付）」で置き場は残す。 - API の既存の項目（collection・documents・chunks …）は消さず、category・category_label・label を足すだけ。データは動かさない・消さない。 評価: 純粋な分類は表で確かめ、API は隔離した data に作り物の置き場と会話を作って確かめる。LLM・埋め込みは呼ばない。 対象: feature:knowledge, api:GET /api/v1/knowledge/collections, file:backend/app/knowledge/collection_groups.py 根拠: 2026-12-05 利用者「books・chat-… と内部の名前のまま並び何が何だか分からない。特許は特許でまとめて、調査・Deep Research・規格とカテゴリごとに。会話は『会話』という文言で残して」。
+
+- `test_classify_each_kind_and_unknown_goes_to_other`
+- `test_conversation_by_name_or_kind_and_every_category_has_a_heading`
+- `test_annotate_uses_the_conversation_title_or_marks_a_gone_conversation`
+- `test_api_returns_category_and_label_and_keeps_existing_fields`
+
+### backend/tests/test_knowledge_collection_trash.py
+
+目的: 置き場（コレクション）ごとの削除もごみ箱を通ること（trash.trash_collection・DELETE /knowledge/collections/{name}・POST …/restore）。 目的: - 利用者が作った置き場を消すと中身は 30 日間ごみ箱に入り（置き場の行は消える）、戻すと同じ名前・設定・中身で作り直される。30 日後の掃除で本当に消える。 - 本・規格のような決まった置き場は、置き場そのものを残して中身だけをごみ箱へ入れる（消えない）。規格・守る資料も同じ後始末で、判定シートの記録（meta.policy）は戻すと残っている。 - 消す前の確認が、消える件数と種類（本・守る資料・規格）を返す。ニュースの置き場・ごみ箱の予約名は消せない。監査に件数だけ残り、題名は残らない。 評価: 隔離した data に作り物の文書を直接入れ、関数と API の応答を確かめる（時計は now を渡して進める）。LLM・埋め込みは呼ばない。 対象: feature:knowledge, api:DELETE /api/v1/knowledge/collections/{name}, api:POST /api/v1/knowledge/collections/{name}/restore, file:backend/app/knowledge/trash.py 根拠: 2026-12-05 利用者「置き場を全部削除したら本（11,922 チャンク）が完全に消えた。データベースとしては不具合では？」。
+
+- `test_deleting_a_user_collection_moves_contents_to_trash_and_restore_recreates_it`
+- `test_thirty_days_later_the_sweep_really_deletes_but_not_before`
+- `test_fixed_collections_stay_and_only_contents_go_to_trash_standards_included`
+- `test_preview_counts_books_protected_and_standards_without_writing`
+- `test_news_and_reserved_names_are_refused`
+- `test_api_preview_delete_restore_and_audit_keep_titles_out`
+
 ### backend/tests/test_knowledge_documents.py
 
 目的: 文書を単位にした RAG（書誌の関係・全文か骨格・規格・PDF・AI アシスタントの道具）。 目的: - 特許・規格は文書を単位に探し、入るなら全文、入らなければ骨格（要約・請求項・適用範囲・引用規格）と該当箇所を 元の順で渡すこと。reranker の上位 k 件で文書の中身を削らないこと。 - 公報番号・規格番号で書誌の関係（引用する・引用される・別の版）を結び、検索で 1 hop 広げること。 - 規格は条項で分割し、番号で引け、利用判定で本文の保存・AI 利用を止めること。旧版を現行にしないこと。 - PDF からページの文章・図のページの画像・原本を保存し、ページを locator に持つこと。 - AI アシスタントの道具は、cloud のモデルへ機密・AI 利用の許されない規格を渡さないこと。 根拠: 2026-11-21 利用者「特許・規格は書誌全体が関係する。上位何件に絞れない。コンテキストが十分なら全文を入れて回答」 「PDF から画像・文章・波形グラフ・表を抽出して記録し、体系的に引き出す規格検索」。docs/research-patent-standards-rag.md。
@@ -2823,12 +2843,12 @@
 
 ### backend/tests/test_knowledge_trash.py
 
-目的: 資料を選んで消す（ごみ箱つき）: DELETE /knowledge/documents/{ref}・POST …/documents/delete|restore・GET /knowledge/trash。 目的: 消した文書が、一覧・検索（find・/search・番号）・AI の文脈・Noesis の同期の候補から消えること。7 日間はごみ箱から戻せ、 戻すと元どおり（断片・検索）に見えること。7 日後の掃除で本当に消え（断片・埋め込み・索引・使う文書の無い原本の blob）、 ほかの文書が使う blob は残ること。守る資料も同じに消せること。権限の無い人は消せないこと。監査に件数と ref だけが残り題名は残らないこと。 評価: 隔離した data に文書を直接入れ、trash.py の関数と API の応答を確かめる（時計は now を渡して進める）。 対象: feature:knowledge, api:DELETE /api/v1/knowledge/documents/{ref}, api:POST /api/v1/knowledge/documents/delete, file:backend/app/knowledge/trash.py 根拠: 2026-12-02 利用者「資料について、一般の項目は全て削除して。各資料選択して削除できる機能をつけて」。元に戻せる期間は 7 日。
+目的: 資料を選んで消す（ごみ箱つき）: DELETE /knowledge/documents/{ref}・POST …/documents/delete|restore・GET /knowledge/trash。 目的: 消した文書が、一覧・検索（find・/search・番号）・AI の文脈・Noesis の同期の候補から消えること。30 日間はごみ箱から戻せ、 戻すと元どおり（断片・検索）に見えること。30 日後の掃除で本当に消え（断片・埋め込み・索引・使う文書の無い原本の blob）、 ほかの文書が使う blob は残ること。守る資料も同じに消せること。権限の無い人は消せないこと。監査に件数と ref だけが残り題名は残らないこと。 評価: 隔離した data に文書を直接入れ、trash.py の関数と API の応答を確かめる（時計は now を渡して進める）。 対象: feature:knowledge, api:DELETE /api/v1/knowledge/documents/{ref}, api:POST /api/v1/knowledge/documents/delete, file:backend/app/knowledge/trash.py 根拠: 2026-12-02 利用者「資料について、一般の項目は全て削除して。各資料選択して削除できる機能をつけて」。元に戻せる期間は 7 日→2026-12-05 に 30 日へ（置き場ごと消した事故のあと）。
 
 - `test_trashed_documents_vanish_from_list_search_and_identifier`
 - `test_restore_brings_back_chunks_and_search`
 - `test_restore_recreates_missing_collection_and_reports_ext_id_conflict`
-- `test_sweep_deletes_after_seven_days_only`
+- `test_sweep_deletes_after_thirty_days_only`
 - `test_purge_removes_unshared_blob_and_keeps_shared_one`
 - `test_noesis_candidates_exclude_trashed_so_retract_picks_them_up`
 - `test_protected_documents_delete_the_same_way`
@@ -7093,9 +7113,17 @@
 - 本: 空のときは説明と「本を入れる」が出て、端末のファイルを送れる（${width}px）
 - 本: エキスパートではサーバーのパスでも入れられる（${width}px）
 
+### frontend/e2e/knowledge-collection-groups.spec.ts
+
+目的: Knowledge › 入れる › 置き場所（コレクション）: カテゴリの見出しごとにまとまること・置き場の削除がごみ箱を通ること。 目的: 内部の名前（books・chat-<会話ID>）のまま並ばず、本・特許・規格・調査・自分で作った置き場・会話・その他の見出し（件数つき）にまとまり、 表示名は利用者の言葉（books→本。会話は題名、消えた会話は「消えた会話（日付）」）で出ること。会話のまとまりは普段は畳まれ、開けること。 内部の名前はエキスパートのときだけ出ること。消すときの確認が件数と種類（本・守る資料・規格）を出し、決まった置き場は 「中身をごみ箱へ」（置き場は残る）、自分で作った置き場は「削除する」になること。1280px と 320px で横にはみ出さないこと。 評価: 一覧・確認・削除の API を作り物の応答に差し替えて画面を確かめる（分類と削除の本物は backend/tests/test_knowledge_collection_groups.py・test_knowledge_collection_trash.py）。 GROUPS_PHOTO_DIR を渡すと、各画面の写真をそこへ撮る。 対象: feature:knowledge, api:GET /api/v1/knowledge/collections, api:DELETE /api/v1/knowledge/collections/{name}, file:frontend/src/features/knowledge/CollectionGroups.tsx 根拠: 2026-12-05 利用者「books・chat-… と内部の名前のまま並び何が何だか分からない。カテゴリごとにまとめて」「置き場を全部消したら本が完全に消えた」。 */
+
+- 置き場所はカテゴリの見出しごとにまとまり、会話は畳まれている（${width}px）
+- エキスパートでは内部の名前が小さく出る
+- 消す確認が件数と種類を出し、決まった置き場は中身だけ・自分の置き場は削除になる
+
 ### frontend/e2e/knowledge-delete.spec.ts
 
-目的: Knowledge › 資料: 資料を選んで消す・ごみ箱から戻す。 目的: 「選ぶ」か長押しで複数選択でき、「消す（n 件）」で確かめの小窓（件数・7 日間は戻せる）が出ること。消すと一覧から外れ、 ごみ箱（エキスパート）に入り、「戻す」で一覧へ戻ること。同じ公報のまとめの行は、消す写しを選べること（既定は全部）。 「この分類を全部選ぶ」で、ページに関係なく全部が選ばれること。詳細の「…」から 1 件を消せること。 390・320・1280px で横にはみ出さないこと。 評価: 一覧・消す・戻す・ごみ箱の API を状態つきの差し替えで確かめる（本物の削除は backend/tests/test_knowledge_trash.py）。 DELETE_PHOTO_DIR を渡すと、各画面の写真をそこへ撮る。 対象: feature:knowledge, api:POST /api/v1/knowledge/documents/delete, file:frontend/src/features/knowledge/library/DeleteDocs.tsx 根拠: 2026-12-02 利用者「資料について、一般の項目は全て削除して。各資料選択して削除できる機能をつけて」。 */
+目的: Knowledge › 資料: 資料を選んで消す・ごみ箱から戻す。 目的: 「選ぶ」か長押しで複数選択でき、「消す（n 件）」で確かめの小窓（件数・30 日間は戻せる）が出ること。消すと一覧から外れ、 ごみ箱（エキスパート）に入り、「戻す」で一覧へ戻ること。同じ公報のまとめの行は、消す写しを選べること（既定は全部）。 「この分類を全部選ぶ」で、ページに関係なく全部が選ばれること。詳細の「…」から 1 件を消せること。 390・320・1280px で横にはみ出さないこと。 評価: 一覧・消す・戻す・ごみ箱の API を状態つきの差し替えで確かめる（本物の削除は backend/tests/test_knowledge_trash.py）。 DELETE_PHOTO_DIR を渡すと、各画面の写真をそこへ撮る。 対象: feature:knowledge, api:POST /api/v1/knowledge/documents/delete, file:frontend/src/features/knowledge/library/DeleteDocs.tsx 根拠: 2026-12-02 利用者「資料について、一般の項目は全て削除して。各資料選択して削除できる機能をつけて」。 */
 
 - 資料を選んで消す・ごみ箱から戻す（${width}px）
 - 同じ公報のまとめの行は、消す写しを選べる・この分類を全部選ぶ・詳細の「…」から消す（390px）
@@ -7996,7 +8024,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 599・試験 4989・目的の未記入 2（ラベル無しの従来の説明 176・対象を書いていない 405）
+- 試験ファイル 602・試験 5002・目的の未記入 2（ラベル無しの従来の説明 178・対象を書いていない 405）
 - 対象が消えた試験（統廃合の候補）: 21 件
 
   - `backend/tests/test_commander_team_defaults.py`: `api:PUT /commander/settings/team-default-values`（api の一覧に無い（消えた・改名した））
@@ -8038,7 +8066,7 @@
 | `files` | 2 | 6 |
 | `github` | 0 | 1 |
 | `hardware-tuning` | 1 | 6 |
-| `knowledge` | 18 | 56 |
+| `knowledge` | 21 | 56 |
 | `llm-gateway` | 3 | 7 |
 | `logs` | 2 | 0 |
 | `memory` | 0 | 0 |

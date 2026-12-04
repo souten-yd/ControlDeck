@@ -9,7 +9,7 @@ import { useSearchParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "../api/client";
 import { useAuth, useToasts } from "../stores";
-import { BottomSheet, ConfirmDialog, EmptyState, IconButton, SegmentedTabs, Skeleton } from "../components/ui";
+import { BottomSheet, EmptyState, IconButton, SegmentedTabs, Skeleton } from "../components/ui";
 import { FilePicker } from "../components/FilePicker";
 import { IconFolder, IconPlus, IconSearch, IconTrash } from "../components/icons";
 import { PageHeader } from "../components/PageHeader";
@@ -23,6 +23,9 @@ import { useExpert } from "../components/ExpertSwitch";
 import { QualityTierPicker, useQualityTiers } from "../features/knowledge/QualityTierPicker";
 import type { QualityTier } from "../api/knowledge";
 import { ExclusiveOption } from "../features/knowledge/ExclusiveOption";
+import { CollectionGroups } from "../features/knowledge/CollectionGroups";
+import { DeleteCollection } from "../features/knowledge/DeleteCollection";
+import { TrashSheet } from "../features/knowledge/library/DeleteDocs";
 import { Library } from "../features/knowledge/library/Library";
 import { LibraryDocument } from "../features/knowledge/library/LibraryDocument";
 import { ExpertHint, ExpertSwitch } from "../components/ExpertSwitch";
@@ -39,6 +42,10 @@ const LIBRARY_CATEGORIES: readonly LibraryCategory[] = ["patent", "standard", "p
 interface Collection {
   collection: string;
   shard?: string;
+  label?: string;
+  category?: string;
+  fixed?: boolean;
+  updated?: number | null;
   chunks: number;
   documents: number;
   strategy: string;
@@ -70,7 +77,6 @@ const MODE_LABEL: Record<string, string> = { vector: "ベクトル", fulltext: "
 
 export default function KnowledgePage() {
   const qc = useQueryClient();
-  const show = useToasts((s) => s.show);
   const can = useAuth((s) => s.can);
   const [creating, setCreating] = useState(false);
   const [openName, setOpenName] = useState<string | null>(null);
@@ -92,6 +98,7 @@ export default function KnowledgePage() {
   }, { replace });
   const setTab = (next: Tab) => patch({ tab: next === "find" ? null : next, doc: null, view: null }, true);
   const [rebuilding, setRebuilding] = useState(false);
+  const [trashOpen, setTrashOpen] = useState(false);
   const [addTo, setAddTo] = useState<string | null>(null);   // 「入れる」の「ファイル・テキスト・URL」: この置き場所の取り込みを開く
   const queue = useTranslateQueue();   // 翻訳のキューに何か入っているときだけ「翻訳」タブを出す
   // 旧タブの URL（ブックマーク・ほかの画面のリンク）を新しい場所へ書き換える
@@ -108,14 +115,8 @@ export default function KnowledgePage() {
   });
   // 規格の資料集は「資料」の規格の分類（＋ の登録）だけで扱う（登録は判定つきの入口 1 本。ここには出さない）
   const managed = (cols ?? []).filter((c) => c.shard !== "standards");
-  const del = useMutation({
-    mutationFn: (name: string) => api(`/knowledge/collections/${name}`, { method: "DELETE" }),
-    onSuccess: () => {
-      show("削除しました");
-      setDeleting(null);
-      qc.invalidateQueries({ queryKey: ["knowledge"] });
-    },
-  });
+  // 置き場所の一覧（カテゴリごと）には規格の置き場も出す（操作は「中身を全部ごみ箱へ」。置き場は残る）
+  const shown = cols ?? [];
 
   return (
     <div className={`mx-auto p-4 md:p-6 ${tab === "collections" ? "max-w-6xl" : "max-w-3xl"}`}>
@@ -147,54 +148,29 @@ export default function KnowledgePage() {
           <div className="flex min-h-11 items-center justify-between gap-2">
             <h2 className="text-xs font-medium text-zinc-500 dark:text-zinc-400">置き場所（コレクション）</h2>
             <span className="flex items-center">
+              {expert && <button className="min-h-11 rounded-xl px-3 text-sm text-accent-700 hover:bg-accent-600/10 dark:text-accent-300" onClick={() => setTrashOpen(true)}>ごみ箱</button>}
               {expert && can("settings.manage") && (
                 <button className="min-h-11 rounded-xl px-3 text-sm text-accent-700 hover:bg-accent-600/10 dark:text-accent-300" onClick={() => setRebuilding(true)}>作り直し</button>
               )}
               {can("workflows.edit") && <IconButton variant="primary" label="コレクション作成" onClick={() => setCreating(true)}><IconPlus /></IconButton>}
             </span>
           </div>
-          {isLoading ? <Skeleton className="h-24" /> : managed.length === 0 ? (
+          {isLoading ? <Skeleton className="h-24" /> : shown.length === 0 ? (
             <EmptyState>置き場所がまだありません。＋ で作ると、ファイル・テキスト・URL を入れられます。</EmptyState>
           ) : (
-        <ul className="space-y-2">
-          {managed.map((c) => (
-            <li key={c.collection} className="rounded-2xl border border-zinc-200 bg-white p-4 shadow-sm dark:border-zinc-800 dark:bg-zinc-900">
-              <div className="flex items-center gap-3">
-                <span className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-accent-600/15 text-accent-600 dark:text-accent-400">📚</span>
-                <button onClick={() => setOpenName(c.collection)} className="min-w-0 flex-1 text-left">
-                  <p className="truncate text-sm font-semibold">{c.collection}</p>
-                  <p className="num mt-0.5 truncate text-xs text-zinc-500">
-                    {c.documents} 文書{expert && ` · ${c.chunks} チャンク · ${c.strategy} · 検索 ${MODE_LABEL[c.search_mode] ?? c.search_mode}`}
-                  </p>
-                </button>
-                {can("workflows.edit") && (
-                  <button onClick={() => setDeleting(c.collection)} aria-label="削除" className="rounded-lg p-2 text-zinc-400 hover:bg-red-50 hover:text-red-600 dark:hover:bg-red-950/40">
-                    <IconTrash />
-                  </button>
-                )}
-              </div>
-            </li>
-          ))}
-        </ul>
+        <CollectionGroups items={shown} expert={expert} canEdit={can("workflows.edit")} modeLabel={MODE_LABEL}
+          onOpen={(name) => setOpenName(name)} onDelete={(name) => setDeleting(name)} />
           )}
         </section>
       )}
 
       {manage && <CrawlPanel />}
       {addTo && <CollectionSheet name={addTo} initialTab="add" onClose={() => setAddTo(null)} />}
+      {trashOpen && <TrashSheet onClose={() => { setTrashOpen(false); qc.invalidateQueries({ queryKey: ["knowledge"] }); }} />}
       {rebuilding && <RebuildSheet onClose={() => setRebuilding(false)} />}
       {creating && <CreateSheet onClose={() => setCreating(false)} onDone={() => qc.invalidateQueries({ queryKey: ["knowledge"] })} />}
       {openName && <CollectionSheet name={openName} onClose={() => setOpenName(null)} />}
-      {deleting && (
-        <ConfirmDialog
-          title={`「${deleting}」を削除しますか？`}
-          message="コレクションと取り込んだ全文書が削除されます。取り消せません。"
-          confirmLabel="削除する"
-          busy={del.isPending}
-          onConfirm={() => del.mutate(deleting)}
-          onClose={() => setDeleting(null)}
-        />
-      )}
+      {deleting && <DeleteCollection name={deleting} label={shown.find((c) => c.collection === deleting)?.label || deleting} onClose={() => setDeleting(null)} />}
     </div>
   );
 }

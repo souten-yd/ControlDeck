@@ -1,5 +1,14 @@
 # 実装状況
 
+## 2026-12-05 Knowledge の置き場所をカテゴリごとに・置き場の削除もごみ箱へ（30 日）
+
+- 利用者「`books`・`chat-<ID>` と内部の名前のまま並び何が何だか分からない。特許・調査・Deep Research・規格とカテゴリごとに。会話は『会話』で残して」「置き場を全部削除したら本（11,922 チャンク）が完全に消えた。不具合では？」。
+- **カテゴリ**（`knowledge/collection_groups.py`・GET `/knowledge/collections` に `category`・`category_label`・`label`・`fixed`・`conversation_id`・`conversation_gone`・`updated` を足す。既存の項目は消さない）: 本・特許・規格・調査（Web 収集など）・Deep Research・自分で作った置き場・会話・その他。判定は名前の規則（books・standards・patent-sources・patent-literature・research・research-sources・news・papers・`rdh-*`・`deep-research*`・`chat-*`）→ meta（kind・分野 shard）→ 分からなければその他。表示名は利用者の言葉。会話は会話の DB の題名（他の人の会話は「他の人の会話」・消えた会話は「消えた会話（日付）」）。データは動かさない。
+- **画面**（`features/knowledge/CollectionGroups.tsx`）: 見出しに件数。会話のまとまりは既定で畳む。内部の名前はエキスパートだけ小さく出す。規格の置き場も出す（以前は隠れて消せなかった）。
+- **削除はごみ箱へ**（`knowledge/trash.py` の既存のごみ箱を再利用。保存期間を 7 日から **30 日**へ）: 置き場の削除は中身をごみ箱へ移し（利用者が作った置き場は空の行を消す）、戻すと同じ名前・設定で作り直す。決まった置き場（`collection_groups.FIXED`: books・standards・patent-*・research*・news・papers）は置き場を残して中身だけ（操作名は「中身をごみ箱へ」）。守る資料・規格も同じ後始末で、判定シートの記録（meta.policy）は文書に付いたまま動く。API: GET `/knowledge/collections/{name}/delete-preview`（本・守る資料・規格の件数。確認画面に出す）・DELETE（ごみ箱へ）・POST `…/restore`・GET `/knowledge/trash` に `collections`（置き場ごとの戻す入口）。画面: 削除の確認（`DeleteCollection.tsx`）・消した直後の「元に戻す」・エキスパートの「ごみ箱」の「置き場ごとに戻す」。監査 `knowledge.collection_trash`・`knowledge.collection_restore`（件数だけ）。
+- 未対応: ニュースの置き場（news 分野）はごみ箱の対象外のまま（集め直せる写し。既存の決定）なので置き場からは消せない（ニュースの設定から）。置き場を消したときの GraphRAG の三つ組のファイルは残す（戻したとき使う。完全に消えるときの掃除は未対応）。会話を消したとき置き場も消すかは別に判断（変えていない）。Deep Research 専用の置き場は今は無い（名前の規則だけ用意）。
+- 試験: `tests/test_knowledge_collection_groups.py`・`tests/test_knowledge_collection_trash.py`・E2E `knowledge-collection-groups.spec.ts`（写真 `~/ControlDeck-評価/knowledge-groups-20261205/`）。
+
 ## 2026-12-04 Nexarch の作り直し 段 3: 全体の既定と、チームごとの上書き
 
 - 案 E の段 3（段 2 の上に積む）。設定を「全体の既定」（Nexarch の歯車・`features/commander/NexarchSettings.tsx`）と「このチームだけ」（チームの「設定」タブ）に分けた。それまでは設定 16 個のうち全体の既定を持つのは 2 個で、新しいチームのたびにチームごとに変えていた。

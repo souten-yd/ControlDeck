@@ -129,7 +129,7 @@ def _audit_refs(db, user, request, action: str, refs: list[str], done: list[str]
 
 @router.post("/documents/delete")
 async def delete_documents(body: RefsBody, request: Request, user: User = Depends(EDIT), db=Depends(get_db)):
-    """資料を選んで消す（ごみ箱へ。7 日間は戻せる。守る資料も同じ）。"""
+    """資料を選んで消す（ごみ箱へ。30 日間は戻せる。守る資料も同じ）。"""
     out = await asyncio.to_thread(_wrap, trash.trash, body.refs)
     _audit_refs(db, user, request, "knowledge.documents_delete", body.refs, out["trashed"])
     return {**out, "retention_days": trash.RETENTION_DAYS}
@@ -145,7 +145,8 @@ async def restore_documents(body: RefsBody, request: Request, user: User = Depen
 @router.get("/trash")
 async def list_trash(user: User = VIEW):
     """ごみ箱の一覧（資料の中のエキスパートから見る）。"""
-    return {"items": await asyncio.to_thread(trash.list_trash), "retention_days": trash.RETENTION_DAYS}
+    items = await asyncio.to_thread(trash.list_trash)
+    return {"items": items, "collections": trash.trashed_collections(items), "retention_days": trash.RETENTION_DAYS}
 
 
 @router.delete("/documents/{ref}")
