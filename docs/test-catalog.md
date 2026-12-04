@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 394 ファイル、4399 テスト（目的の未記入 7 ファイル）
+- backend: 395 ファイル、4403 テスト（目的の未記入 7 ファイル）
 - E2E: 189 spec、479 テスト
 
 ## backend（backend/tests）
@@ -4691,6 +4691,15 @@
 - `test_numeric_table_inside_a_graph_frame_is_rescued_without_the_vlm` — 規則が「グラフの罫線」と分類した中の数値の表（704F p.22 の負荷と不平衡の表型）は、文字の座標の格子で取り戻して表も残す。
 - `test_row_count_check_flags_a_table_cut_short` — 行数の照合（利用者 2026-12-02「表の行が途中で切れる」）: 文字層にある数値の行が表に入っていなければ警告と未確認の印・断片にも書く。
 
+### backend/tests/test_rebuild_position.py
+
+目的: 軽量な原本（位置どおり）の行の位置合わせ（行ごとに元の bbox の幅・高さを持つ）。 目的（利用者 2026-12-04「2 段組みは直ったが、文字の位置が少しずれる。行が元より横に長く、右の段へはみ出す」）: - layout の各行に、元の bbox の幅（ページ幅に対する %・data-lw）と、bbox の高さに合わせた line-height を付ける。 ブラウザのフォントの実幅は PDF と違うので、描いたあとの横の縮尺（scaleX）は frontend（fitRebuildLines）が測って付ける。 - 行の左端 + 幅がページの右端を越えず、2 段組みの左の段の行の右端が右の段の行の左端を越えない（溝を保つ）。 - flow（読む順）には位置の属性を付けない。 根拠: pdf.js のテキスト層と同じ考え方。2 段組みの PDF は test_two_column と同じく試験の中で作る（権利の問題が無い）。 実ブラウザでの幅・重なりの検査は frontend/e2e/knowledge-rebuild.spec.ts の評価用の試験。
+
+- `test_each_line_carries_original_width_and_stays_in_page`
+- `test_left_column_lines_end_before_right_column_starts`
+- `test_flow_mode_has_no_position_attributes`
+- `test_original_line_rects_do_not_overlap` — 利用者の合格基準（行どうし・段どうしが重ならない）。元の bbox が重ならないので、bbox に収めれば重ならない。
+
 ### backend/tests/test_release_assets.py
 
 目的: GPUランタイム配布物の取得・検証・展開（ネットワーク不要な部分）。
@@ -7805,7 +7814,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 583・試験 4878・目的の未記入 2（ラベル無しの従来の説明 175・対象を書いていない 402）
+- 試験ファイル 584・試験 4882・目的の未記入 2（ラベル無しの従来の説明 176・対象を書いていない 403）
 - 対象が消えた試験（統廃合の候補）: 12 件
 
   - `backend/tests/test_commander_teams.py`: `api:GET /commander/teams`（api の一覧に無い（消えた・改名した））
@@ -7837,7 +7846,7 @@
 | `files` | 2 | 6 |
 | `github` | 0 | 1 |
 | `hardware-tuning` | 1 | 6 |
-| `knowledge` | 17 | 55 |
+| `knowledge` | 17 | 56 |
 | `llm-gateway` | 3 | 6 |
 | `logs` | 2 | 0 |
 | `memory` | 0 | 0 |
