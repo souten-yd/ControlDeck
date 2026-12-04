@@ -996,9 +996,10 @@ async def _gateway_chat(request: Request):
     try:
         plan = await asyncio.to_thread(node_router.plan_sync, str(payload.get("model") or ""), intent, confidential, data_class)
     except HTTPException:
-        # 持っているのが asleep（起こせる）ノードだけのときの口。いまは起こさない（wake_asleep は何もしない）
+        # 持っているのが asleep（応答なし・起こせる）ノードだけのとき、auto_wake が入なら Wake-on-LAN で起こして待ってから振り直す。
+        # 他のノード・手元が使えるなら plan_sync が先にそちらへ振るので、ここへ来ない
         asleep = await asyncio.to_thread(node_router.nodes.asleep_nodes, str(payload.get("model") or ""))
-        if not asleep or not await node_router.wake_asleep(str(payload.get("model") or ""), asleep):
+        if not asleep or not await node_router.wake_asleep(str(payload.get("model") or ""), asleep, confidential=confidential):
             raise
         plan = await asyncio.to_thread(node_router.plan_sync, str(payload.get("model") or ""), intent, confidential, data_class)
     plan = await node_router.guard_external(request, payload, plan)

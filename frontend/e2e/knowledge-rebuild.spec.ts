@@ -1,7 +1,9 @@
 import { expect, test, type Page } from "@playwright/test";
 import fs from "node:fs";
 import path from "node:path";
+import { presetExpert } from "./support/expert";
 import { establishSession, hasSession } from "./support/session";
+import { mockSearch } from "./support/searchMock";
 import { stubDocumentSidecars } from "./support/knowledgeDocs";
 
 /** 軽量な原本の再構成: 文書の画面（DocumentSheet）で、元の PDF のページと、軽い部品から組み直したページを見比べる。
@@ -34,9 +36,7 @@ function detail(withOriginal: boolean) {
 
 async function stub(page: Page, opts: { layout: boolean }) {
   const calls: string[] = [];
-  await page.route("**/api/v1/knowledge/find", (route) => route.fulfill({ json: { results: [{
-    ref: "standards:1", title: "RFC 9293 TCP", collection: "規格", relation: "exact", via: "", sensitivity: "public",
-    passages: [{ text: "TCP", locator: {} }] }] } }));
+  await mockSearch(page, [{ ref: "standards:1", title: "RFC 9293 TCP", exact: true, protected: false, excerpt: "TCP" }]);
   await page.route("**/api/v1/knowledge/assets/**", (route) => route.fulfill({ body: ONE_PX_WEBP, contentType: "image/webp" }));
   await page.route("**/api/v1/knowledge/documents/**", async (route) => {
     const url = new URL(route.request().url());
@@ -68,6 +68,8 @@ async function open(page: Page) {
   await page.getByRole("button", { name: "RFC 9293 TCP" }).first().click();
   const sheet = page.getByRole("dialog");
   await expect(sheet.getByRole("heading", { name: "RFC 9293 TCP" })).toBeVisible();
+  // 2026-12-04: 軽量な原本は「読む」の読み方「原本」の中
+  await sheet.getByTestId("doc-read-original").click();
   return sheet;
 }
 
@@ -80,6 +82,7 @@ for (const width of [1280, 320]) {
   test(`文書: 元のページと再構成を見比べる（${width}px）`, async ({ page, context }) => {
     test.skip(!hasSession(), "ログイン情報がありません");
     await page.setViewportSize({ width, height: width === 320 ? 700 : 900 });
+    await presetExpert(page, true);   // 2026-12-04: ページの取り出し方（文字を直接取り出し…）はエキスパートの中（シートもページと同じ扱い）
     await establishSession(page, context);
     const calls = await stub(page, { layout: true });
     const sheet = await open(page);
@@ -131,8 +134,7 @@ test("評価用: 本物の特許・規格の応答で見比べの画面を撮る
   for (const d of docs) {
     const dir = path.join(apiDir!, d.key);
     const read = (f: string) => JSON.parse(fs.readFileSync(path.join(dir, f), "utf-8"));
-    await page.route("**/api/v1/knowledge/find", (route) => route.fulfill({ json: { results: [{
-      ref: d.ref, title: d.title, collection: "x", relation: "exact", via: "", sensitivity: "public", passages: [{ text: d.title, locator: {} }] }] } }));
+    await mockSearch(page, [{ ref: d.ref, title: d.title, exact: true, protected: false, excerpt: d.title }]);
     await page.route("**/api/v1/knowledge/assets/**", async (route) => {
       const sha = new URL(route.request().url()).pathname.split("/").pop()!;
       const f = path.join(dir, "assets", `${sha}.webp`);
@@ -189,6 +191,6 @@ test("評価用: 本物の特許・規格の応答で見比べの画面を撮る
         await view.screenshot({ path: path.join(photoDir!, `${d.key}-p${n}-${width}.png`) });
       }
     }
-    await page.unroute("**/api/v1/knowledge/find"); await page.unroute("**/api/v1/knowledge/assets/**"); await page.unroute("**/api/v1/knowledge/documents/**");
+    await page.unroute(/\/api\/v1\/search\?/); await page.unroute("**/api/v1/knowledge/assets/**"); await page.unroute("**/api/v1/knowledge/documents/**");
   }
 });

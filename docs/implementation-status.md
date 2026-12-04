@@ -1,5 +1,45 @@
 # 実装状況
 
+## 2026-12-04 Nexarch の作り直し 段 1: 管制室（全チームの一覧・要対応をその場で片付ける）
+
+- 利用者「機能が増えてきて、意味が分からなくなった。管制室みたいな物を」「戻せるようにして、順番にやって、比較画像を載せて」。設計は `docs/design-nexarch-control-room.md`（PR #942）の案 E。3 段のうちの段 1。
+- **「チーム」のタブを「管制室」に**（`features/commander/ControlRoom.tsx`）。全チームを 要対応・進行中・終わった（畳む）の 3 群で並べる。要対応の行で、答える・再開する・引き継ぎ先を選ぶ・取り込む（**確認つき**）ができる。行を押すと詳細（今の画面）。1280px 以上は右に並べ、狭い画面は 1 画面で ← で戻る。頼む欄は管制室が持ち、「作業場所を選んで頼む」はエキスパートでなくても出る。コンソールのタブは今のまま。
+- **計器の 1 行**: 上限までの残り（アカウントの 5 時間・週。CLI ごとに一番少ないアカウント。20% 以下は目立たせる）を主に、金額が分かる物（RunPod の今日の額と残高・OpenRouter・チームの合計の `cost_usd`）は金額も。既存の口（`/commander/accounts/*`・`/runpod/overview`・ホームの要約）を読むだけ。
+- **要約の API に 1 行ぶんを足した**（`commander/team_summary.py`・`GET /commander/teams?summary=true` の `room`）: 状態（attention・running・done・idle）・要対応（質問・止まった・仕事が止まった・取り込み待ち・下書き）・進み・担い手の数・使用量。全文（240KB 超）は取り直さない。利用者が自分で止めたチームは要対応にしない。
+- **ナビとホームに要対応の印**: ナビの Nexarch に、人を待っているチームの数（`GET /commander/teams/attention`。保存された形を読むだけで tmux を見ない・30 秒ごと・見えている間だけ。ホームでは新しく取りに行かず、要約の要対応の行を数える）。ホームの要対応に `nexarch:` の行（チームごとに 1 件。答える・再開・取り込むと消える）。
+- **戻し方**: Nexarch の「…」→「元の画面に戻す」（この端末に覚える。`roomFlag.ts`・既定は入）。元の画面のコードは残してあり、切ではそのまま使う。PR の revert でも戻る（足しただけで、保存するデータの形は変えていない）。
+- 試験: `tests/test_commander_team_summary.py`・E2E `nexarch-room.spec.ts`（320／390／1280px・エキスパートの切と入・ダーク）。作り直す前の画面を守る spec（`commander-team`・`commander-swarm`・`nexarch-team-visual`）は切で通す。
+- 未対応（段 2・3）: 詳細のタブ分け・「…」の 18 項目の整理・止めるの確認・片付ける（閉じる）・名前を変える・全体の既定と上書き。OpenRouter の金額は実キーで未確認。
+## 2026-12-04 Settings の作り直し: AI の項目の分類・名前・検索・守りと費用
+
+- 利用者「Settings の中身や AI 項目の名前や設定も改めて刷新して」。設計・棚卸し・調べた製品・名前の新旧の対照表は `docs/design-settings-ux.md`。**API・保存先は変えていない**（並べ方・名前・見せ方だけ）。
+- **AI を 5 つに**: モデル／計算の場所（この PC・別の機械・外部の GPU（RunPod）・クラウドの AI）／API キー／機能ごとの AI（チャットと記憶・調査・資料（Knowledge）・開発（OpenCode）・AI チーム（Nexarch））／守りと費用。カテゴリの中は面で切り替え、面ごとに URL（`/settings/<面の id>`）。
+- **名前**: AI アシスタント → 機能ごとの AI › チャットと記憶、推論の機械 → 計算の場所 › 別の機械（カードの中身は触っていない）、開発（作業場）→ 開発（OpenCode）。Deep Research の上限と「調べる量」（前は API キーの中）を「調査」の面に並べた。
+- **案内の面**: Models・Knowledge・Nexarch が持つ設定は Settings に編集の部品を置かず、いまの値を 1 行で見せて変える場所へ送る（`GuideRow`）。`/models?settings=1` で LLM 共通設定が開く。
+- **守りと費用**（`features/settings/GuardSettings.tsx`）: 外の AI へ送ってよい機能・送った内容の扱い・守る資料（切り替えなし・判定シート）・費用の上限（クラウドの月・RunPod の 1 日）を 1 枚で。要対応（上限なし・上限に達した・RunPod が止まった・機械が応答しない）は左の一覧と面の切り替えに印（エキスパートの切でも出す）。
+- **検索**（`features/settings/registry.ts` の `SETTINGS_ITEMS`）: 項目に当たり、結果に置き場所を出し、開くと枠まで送る。前の名前でも当たる。エキスパートの項目は開くと入になる。`/` で検索欄へ。
+- **互換**: `/settings/memory`・`/settings/assistant` はチャットと記憶を開いて移ったことを知らせる。`/settings/nodes`・`/settings/runpod`・`/settings/dev` は面としてそのまま。
+- 試験: `frontend/e2e/settings-ux.spec.ts`（分類・前の URL・検索・調べる量の移動・守りと費用・要対応・320/390/1280px）。写しは `settings-ux-shots.spec.ts`（`SETTINGS_SHOT_DIR` を渡したときだけ）。`models-settings-ux`・`llama-runtime-settings`・`dev-workspace-settings` を新しい名前に直した。
+- 未対応: 資料と AI チームの面は行き先だけ（Knowledge・Nexarch の作り直しの後に決める）・Models のタブの名前（Frontier ほか）・画面の無い設定（ingest/tuning・Nexarch のトークンの上限）・検索の目録は手書き（`docs/design-settings-ux.md` 7 章）。
+## 2026-12-04 Knowledge の画面の作り直し（入口 3 つ・資料の詳細を 1 つに・探すの出どころと続き）
+
+- 利用者「資料をクリックしたときに表示されるウィンドウがよく分からない。Knowledge の機能全般を大改修して、不要な表示はエキスパートに格納。必要な機能に迷いなくアクセスできるように」。設計は `docs/design-knowledge-ux.md`（前の画面で迷った点・入口・資料の詳細・探す・画面ごとの程度・未対応）。担当は Fable、品質の関門は司令塔。
+- **入口**（`pages/Knowledge.tsx`）: 探す・資料・入れる（＋翻訳 n）。旧「取り込みと設定」は「入れる」（何を入れますか: ファイル／本／規格／特許公報 → 置き場所・巡回）。作り直し・コレクションの検索テスト／グラフ／設定はエキスパート。旧 URL（`view=manage`）は移す。
+- **資料の詳細**（`library/LibraryDocument.tsx`・`DocumentSheet.tsx` は同じ部品のシート）: 扱いの印（公開／守る資料／AI に使わない）を常に出し、区画は 読む（章・本文・原本・図と表）／概要（課題・請求項・書誌・関係）／AI の道具（`DocTools.tsx`: 訳す・要約する／知識を抜き出す／つながりを見る／AI に分析させる。押した物だけ開く・使えない道具は出さない）。空の欄は出さない。
+- **探す**（`api/searchApi.ts`・`search/SearchHome.tsx`）: 画面の検索を POST /knowledge/find から串刺し検索 `GET /api/v1/search` へ替えた（前は手元の結果だけで、Noesis の結果は画面に出ていなかった）。1 件ごとに 手元／Noesis／守る資料 の印、どこを探したかの 1 行（守る資料が当たると Noesis へ問わない）、20 件ずつ「続きを読み込む」、Noesis だけの結果の小窓。
+- **backend**（`knowledge/unified_search.py`・`search_router.py`）: 続きのページは深さを 30 →（page+1）×per_page（上限 300）へ。応答に `more`・`query.noesis`。API に `related`・`drop_superseded`・`cumulative`。1 ページ目の深さと順位は変えていない。
+- 試験: `tests/test_unified_search.py`（続きのページ・旧版の除外）、E2E `knowledge-ux-photos.spec.ts`（主な流れ・1280/390/320px・エキスパートの切と入）、既存の knowledge 系の spec を新しい導線と `e2e/support/searchMock.ts`（検索の模擬）へ直した。
+- 未対応: 資料の一覧の絞り込みの帯・翻訳のキューの磨き込み、「この資料について AI に聞く」の導線、Noesis の出来事・公開の文書をその場で読むこと。本番（実データ）での速さの測定。
+## 2026-12-04 推論の機械の Wake-on-LAN（設計案「第 2 段の状態」）
+
+- 利用者「推論の機械と設定にある項目について、寝ている場合も想定されるため、WoL などの機能もつけて」。
+- **登録項目**（`nodes.normalize_power`・既存の `power`）: `wake`（none/wol）・`mac_address`・`broadcast`（空 = ノードの宛先 IP の /24 の broadcast）・`wake_port`（既定 9）・`wake_timeout_s`（既定 120 秒・10〜900）・`auto_wake`（寝ていたら自動で起こす・既定 切）。MAC・IP・ポートは登録時に検査する。
+- **起こす処理**（`models_mgmt/node_wake.py`・標準ライブラリだけ）: マジックパケット（FF×6＋MAC×16・102 バイト）を UDP のブロードキャストで 1 本送り、`nodes.probe`（/v1/models・/health）が通るまで 3 秒ごとに確かめる。20 秒ごとに送り直す。上限を過ぎたら理由つきで失敗（BIOS・OS の設定の確認を促す）。同じノードは実行中の 1 本へ合流（同時に何度頼んでも送るのは 1 回）。失敗した直後は自動の起こしを 5 分控える（要求のたびに待たせない）。手動は常に可。**送り先は家の LAN（プライベートの IPv4・255.255.255.255）だけ**で、公開 IP・loopback・multicast は登録時と送る直前に断る。
+- **振り分け**（`node_router.wake_asleep`・`gateway.py` の plan_sync 失敗時の口）: 要求のモデルが「寝ている」ノード（応答なしかつ wol・既存の asleep 判定）にしかなく、`auto_wake` が入のときだけ起こして待ってから振り直す。他のノード・この機械が使えるなら plan_sync が先にそちらへ振る。守る資料は手元（home_lan）のノードだけ起こす。外への送信が止められているときは起こさない。起きなければ元の 503。待つ間の見え方は RunPod の「起動中」と同じ（`warming`・状態 `waking`）。
+- **画面**（`features/settings/NodeWake.tsx`・`InferenceNodesSettings.tsx`）: 寝ているノードに「起こす」ボタン（`POST /inference-nodes/{id}/wake`・202・裏で待つ・監査 `inference_node.wake`）、状態に「寝ています」「起こしています…」、失敗の理由。MAC・送り先・ポート・上限・自動の起こしはエキスパート（登録フォームと各ノード）。部品は別ファイルに分けた（設定画面の配置替えで動かしやすいように）。
+- ルートマップ: `llm-node-wake`（egress）。試験: `backend/tests/test_node_wake.py`（本物のパケットは送らず模擬）・E2E `settings-inference-nodes.spec.ts`（320px/1280px）。
+- 未確認: **実機の WoL**（利用者の機械の BIOS・OS 側の設定と、実際に起きるまでの時間）。サスペンド（眠らせる）処理は未実装（`can_suspend` は情報だけ）。
+
 ## 2026-12-04 DeepResearch: 引用の正しさの物差し・出典の付け直し・単位の確かめ
 
 - 外部調査（ALCE・FACT・post-hoc citation）の取り込み。**LLM の呼び出しは増やさない**（照合の副産物の再利用と決まりだけ）。

@@ -1,9 +1,8 @@
 import { Fragment, lazy, Suspense, useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useMeta } from "../api/hooks";
 import { clearDebugFlags, liveOff, marqueeCss, marqueeDebug } from "../lib/debugFlags";
 import { setMotionChoice, useMotionSetting, type MotionChoice } from "../lib/motion";
-import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
+import { Link, useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import type { ReactNode, SVGProps } from "react";
 import { api } from "../api/client";
 import { writeClipboard } from "../lib/clipboard";
@@ -31,18 +30,24 @@ import { UpdateHistoryList } from "../features/settings/UpdateHistory";
 import { OPENCODE_SETUP_KEYS, OpenCodeFeatureSetup, setupPending, useOpenCodeWorkflow } from "../features/opencode/FeatureSetup";
 import { addonLabel, useInstalledAddons, type AddonActivity, type InstalledAddon } from "../api/addons";
 import { AddonStatusChip, addonStateMessage } from "../features/addons/AddonStatus";
-import { IconBell, IconChevronRight, IconChip, IconKey, IconNews, IconPalette, IconPlugin, IconSearch, IconShield, IconUser, IconUsers } from "../components/icons";
-import { KeysSettings } from "../features/settings/KeysSettings";
+import { IconBell, IconChat, IconChevronRight, IconChip, IconKey, IconNews, IconPalette, IconPlugin, IconSearch, IconShield, IconShieldCheck, IconSparkle, IconUser, IconUsers, IconX } from "../components/icons";
+import { KeysSettings, ResearchLimitsCard } from "../features/settings/KeysSettings";
 import { MemorySettings } from "../features/settings/MemorySettings";
 import { DevWorkspaceSettings } from "../features/settings/DevWorkspaceSettings";
 import { DisplaySettings } from "../features/settings/DisplaySettings";
 import { ServerModeSettings } from "../features/settings/ServerModeSettings";
 import { RemoteDesktopSettings } from "../features/settings/RemoteDesktopSettings";
 import { AssistantPolicySettings } from "../features/settings/AssistantPolicySettings";
-import { ExpertHint, ExpertSwitch, useExpert } from "../components/ExpertSwitch";
+import { ExpertHint, ExpertSwitch, setExpert, useExpert } from "../components/ExpertSwitch";
 import { InferenceNodesSettings } from "../features/settings/InferenceNodesSettings";
 import { RunpodSettingsCard } from "../features/settings/RunpodSettings";
 import { RunpodManualCard, RunpodSummaryCard } from "../features/settings/RunpodLifecycle";
+import { CloudComputeGuide, LibraryGuide, LocalComputeGuide, ModelsGuide, TeamGuide, useOpenCodePath } from "../features/settings/AiGuides";
+import { GuardSettings, useSettingsAttention } from "../features/settings/GuardSettings";
+import {
+  MOVED_FACES, SETTINGS_CATEGORIES, SETTINGS_GROUPS, categoryMatch, facesOf, placeLabel, resolvePlace, searchSettings,
+  type FaceId, type IconName, type SearchHit, type SettingsCategory, type SettingsFace,
+} from "../features/settings/registry";
 import { ChoiceButtons, ExpertBadge, RelatedLinks, SettingRow, SettingRows, SettingsCard, SwitchRow, settingsCardClass, settingsSelectClass, switchClass } from "../features/settings/primitives";
 
 const AccessManagement = lazy(() => import("../features/auth/AccessManagement"));
@@ -90,113 +95,76 @@ export default function SettingsPage() {
   return <SettingsLayout />;
 }
 
-type SectionId = "account" | "appearance" | "news" | "memory" | "keys" | "nodes" | "runpod" | "dev" | "notifications" | "gpu" | "features" | "users" | "system";
-type GroupId = "personal" | "ai" | "system";
-type Can = (permission: string) => boolean;
+const ICONS: Record<IconName, (p: SVGProps<SVGSVGElement>) => ReactNode> = {
+  user: IconUser, palette: IconPalette, news: IconNews, sparkle: IconSparkle, chip: IconChip, key: IconKey, chat: IconChat,
+  shield: IconShieldCheck, bell: IconBell, fan: IconChip, plugin: IconPlugin, users: IconUsers, update: IconShield,
+};
 
-interface SettingsSectionDef {
-  id: SectionId;
-  group: GroupId;
-  label: string;
-  summary: string;
-  icon: (p: SVGProps<SVGSVGElement>) => ReactNode;
-  /** 検索で拾う語。画面に出る見出し・項目名をそのまま並べる。 */
-  keywords: string[];
-  allowed: (can: Can) => boolean;
+/** 検索の結果から開いたとき、その枠まで送って縁を少し光らせる（どこを見ればよいかが分かるように）。 */
+function useFocusAnchor(anchor: string | undefined, key: string) {
+  useEffect(() => {
+    if (!anchor) return;
+    let tries = 0;
+    let done: number | undefined;
+    const timer = window.setInterval(() => {
+      const target = document.querySelector<HTMLElement>(anchor);
+      tries += 1;
+      if (!target && tries < 30) return;
+      window.clearInterval(timer);
+      if (!target) return;
+      const box = target.closest<HTMLElement>("section") ?? target;
+      box.scrollIntoView({ block: "start", behavior: "auto" });
+      box.setAttribute("data-settings-focus", "");
+      box.classList.add("ring-2", "ring-accent-500/60");
+      done = window.setTimeout(() => { box.classList.remove("ring-2", "ring-accent-500/60"); box.removeAttribute("data-settings-focus"); }, 2200);
+    }, 100);
+    return () => { window.clearInterval(timer); if (done) window.clearTimeout(done); };
+  }, [anchor, key]);
 }
 
-/** カテゴリのまとまり（2026-11-29）。13 個が 1 列に並んでいたのを、誰の・何の設定かで 3 つに分けた。 */
-const SETTINGS_GROUPS: { id: GroupId; label: string }[] = [
-  { id: "personal", label: "自分と端末" },
-  { id: "ai", label: "AI" },
-  { id: "system", label: "この PC の管理" },
-];
-
-/** 前のカテゴリの URL。まとめた先を開き、その中の該当する所を見せる（古いリンク・ブックマークを切らない）。
- *  操作性 → 表示と操作、温度管理 → GPU とファン（ファンと温度の面）。 */
-const SECTION_ALIASES: Record<string, SectionId> = { experience: "appearance", hardware: "gpu", assistant: "memory" };
-
-/** 設定のカテゴリ。まとまりの中は「よく触る順」。細かい設定は各カテゴリの中でエキスパートに入れる。 */
-const SETTINGS_SECTIONS: SettingsSectionDef[] = [
-  { id: "account", group: "personal", label: "アカウント", summary: "パスワード・二要素認証・パスキー・ログイン中の端末",
-    icon: IconUser, keywords: ["パスワード", "二要素", "TOTP", "パスキー", "顔認証", "指紋", "セッション", "ログアウト", "端末"],
-    allowed: () => true },
-  { id: "appearance", group: "personal", label: "表示と操作", summary: "テーマ・色・画面の動き・フリックなどの操作・メニューに出す項目",
-    icon: IconPalette, keywords: ["履歴", "グラフ", "Home", "ホーム", "祝い", "分", "テーマ", "ダーク", "ライト", "アクセント", "色", "OLED", "動き", "アニメーション", "ナビゲーション", "モバイル", "メニュー", "表示", "非表示", "隠す",
-      "操作性", "フリック", "スワイプ", "ジェスチャー", "画面を消さない", "スリープ", "消灯", "読み上げ", "先頭", "スクロール", "便利", "よく使う機能", "切り分け"],
-    allowed: () => true },
-  { id: "news", group: "personal", label: "ニュース", summary: "チャンネル（検索テーマ）・ソース・表示のデザイン・好み・アーカイブ",
-    icon: IconNews, keywords: ["ニュース", "チャンネル", "検索テーマ", "RSS", "ソース", "放送局", "紙面", "コンパクト", "テロップ", "ON AIR", "ミュート", "おすすめ", "アーカイブ", "書き出し", "Google ニュース"],
-    allowed: () => true },
-  { id: "memory", group: "ai", label: "AI アシスタント", summary: "アシスタントの名前・会話の自動圧縮・会話をまたぐ記憶",
-    icon: IconShield, keywords: ["AI の記憶", "記憶", "メモリ", "覚えて", "覚える", "忘れる", "守られた", "秘密", "外部の AI", "プライバシー", "アシスタント", "名前", "表示名", "圧縮", "コンテキスト", "Deep Research", "レポート", "根拠"],
-    allowed: (can) => can("workflows.run") },
-  { id: "keys", group: "ai", label: "API キー", summary: "クラウドの AI（OpenRouter など）・特許の公開データ（EPO・USPTO・特許庁）・外部の GPU（RunPod）のキー",
-    icon: IconKey, keywords: ["キー", "API", "鍵", "RunPod", "OpenRouter", "OpenAI", "Anthropic", "Gemini", "EPO", "USPTO", "特許庁", "JPO", "トークン", "パスワード"],
-    allowed: (can) => can("settings.manage") },
-  { id: "nodes", group: "ai", label: "推論の機械", summary: "AI の仕事を振り分けられる別の機械（Mac mini・ゲーム用 PC など）の登録・状態・チャットの主の機械",
-    icon: IconChip, keywords: ["推論", "機械", "ノード", "Mac", "ゲーム用 PC", "SteamOS", "振り分け", "LAN", "Tailscale", "WireGuard", "手元", "守る資料", "チャットの主", "ゲートウェイ"],
-    allowed: (can) => can("settings.manage") },
-  { id: "runpod", group: "ai", label: "外部の GPU（RunPod）", summary: "RunPod の API キー・1 日の上限・使わない Pod の自動停止・接続の確認",
-    icon: IconChip, keywords: ["RunPod", "ランポッド", "外部", "GPU", "クラウド GPU", "Serverless", "Pod", "上限", "費用", "ドル", "自動停止", "キー", "API", "鍵", "vLLM"],
-    allowed: (can) => can("settings.manage") },
-  { id: "dev", group: "ai", label: "開発（作業場）", summary: "既定のモデルと役割・隔離・自動レビュー・権限モード・ディスクの下限・関門・取り込み先",
-    icon: IconChip, keywords: ["開発", "作業場", "開発対象", "役割", "モデル", "隔離", "箱", "自動レビュー", "権限", "ディスク", "下限", "自動保存", "関門", "取り込み", "PR", "OpenCode", "dev-check"],
-    allowed: (can) => can("settings.manage") || can("workflows.run") },
-  { id: "notifications", group: "system", label: "通知", summary: "通知チャンネルとアラートルール",
-    icon: IconBell, keywords: ["通知", "アラート", "Discord", "Slack", "メール", "Webhook", "CPU"],
-    allowed: (can) => can("system.view") },
-  { id: "gpu", group: "system", label: "GPU とファン", summary: "発熱を抑えるクロック・電圧、電力・静音、ファンの制御と温度",
-    icon: IconChip, keywords: ["GPU 設定", "GPU", "クロック", "周波数", "電圧", "アンダーボルト", "電力", "静音", "VRAM", "R9700", "ホットスポット", "温度管理", "ファン", "温度", "回転数", "PID", "カーブ", "CPU ファン"],
-    allowed: (can) => can("settings.manage") || can("workflows.edit") },
-  { id: "features", group: "system", label: "機能と拡張", summary: "オプション機能の導入・更新、サーバーモード・画面表示（RAM の解放）、リモートデスクトップの有効・無効、拡張機能、スキル（追加・更新）",
-    icon: IconPlugin, keywords: ["オプション機能", "アドオン", "拡張機能", "導入", "アンインストール", "OpenCode", "Maya", "Strata", "llama.cpp", "MediaForge", "SonicForge", "スキル", "画面表示", "ディスプレイ", "gdm", "RAM を解放", "リモートデスクトップ", "RDP", "リモート", "自動更新"],
-    allowed: (can) => can("settings.manage") },
-  { id: "users", group: "system", label: "ユーザーと権限", summary: "ユーザーの追加・ロール・権限",
-    icon: IconUsers, keywords: ["ユーザー", "ロール", "権限", "管理者", "アカウント追加"],
-    allowed: (can) => can("users.manage") },
-  { id: "system", group: "system", label: "更新とバックアップ", summary: "本体の更新・バックアップ・監査ログ",
-    icon: IconShield, keywords: ["更新", "アップデート", "リリース", "バックアップ", "復元", "監査ログ", "ログ"],
-    allowed: (can) => can("settings.manage") || can("audit.view") },
-];
-
-/** Settings that live on other screens, so a search here still reaches them. */
-const OTHER_SCREEN_ITEMS: { label: string; screen: string; to: string; keywords: string[] }[] = [
-  { label: "コンテキスト長・思考・量子化", screen: "Models（モデルごとの設定）", to: "/models", keywords: ["コンテキスト", "CTX", "思考", "reasoning", "量子化", "KV", "VISION", "投機デコード", "Maya", "Strata", "llama"] },
-  { label: "既定のランタイム・自動アンロード・GPU の譲り方", screen: "Models（LLM 共通設定）", to: "/models", keywords: ["アイドル", "自動アンロード", "自動停止", "ランタイム", "排他", "VRAM マージン", "載せ替え", "保存場所", "譲り方", "MediaForge", "SonicForge"] },
-  { label: "クラウドの AI を使う・外部への送信", screen: "Models（Frontier）", to: "/models?tab=frontier", keywords: ["フロンティア", "Frontier", "クラウド", "外部", "送信", "OpenRouter", "残高", "上限"] },
-  { label: "既定のモデル・役割とモデル・開発ワークフロー", screen: "OpenCode 設定", to: "@opencode", keywords: ["役割", "モデル", "開発担当", "Superpowers", "Adversarial", "レビュー", "Auto Advisor", "相談", "OpenCode", "ワークフロー"] },
-];
-
-function matches(def: SettingsSectionDef, query: string) {
-  const q = query.trim().toLowerCase();
-  if (!q) return { hit: true, word: "" };
-  if (def.label.toLowerCase().includes(q) || def.summary.toLowerCase().includes(q)) return { hit: true, word: "" };
-  const word = def.keywords.find((k) => k.toLowerCase().includes(q)) ?? "";
-  return { hit: !!word, word };
-}
-
-/** 設定のカテゴリ一覧（PC は左、モバイルは横に流れる札）と選んだカテゴリの中身。
- * カテゴリごとに URL（/settings/:section）を持ち、他の画面から直接リンクできる。 */
+/** 設定の枠: 左にカテゴリの一覧（携帯は横に流れる札）、右に選んだカテゴリの面と中身。
+ * カテゴリと面は URL（/settings/<面の id>）を持ち、他の画面から直接リンクできる。
+ * 地図（まとまり・カテゴリ・面・前の URL・検索の目録）は features/settings/registry.ts。設計は docs/design-settings-ux.md。 */
 function SettingsLayout() {
   const can = useAuth((s) => s.can);
   const { section } = useParams();
   const [searchParams] = useSearchParams();
   const navigate = useNavigate();
+  const location = useLocation();
   const [query, setQuery] = useState("");
-  const visible = SETTINGS_SECTIONS.filter((def) => def.allowed(can));
-  // 旧リンク（/settings?extension=...）は拡張機能のカテゴリへ。まとめたカテゴリの旧 URL は、まとめた先へ。
+  const searchRef = useRef<HTMLInputElement>(null);
+  const visible = SETTINGS_CATEGORIES.filter((def) => def.allowed(can));
+  // 旧リンク（/settings?extension=...）は拡張機能のカテゴリへ。まとめた・移したカテゴリの旧 URL は、移した先へ。
   const raw = searchParams.get("extension") ? "features" : section;
-  const requested = raw ? (SECTION_ALIASES[raw] ?? raw) : raw;
-  const current = visible.find((def) => def.id === requested) ?? null;
-  const shown = current ?? visible[0];
-  const results = visible.map((def) => ({ def, ...matches(def, query) })).filter((r) => r.hit);
-  const { data: meta } = useMeta();
-  // OpenCode の画面（無効なら出さない）。
-  const opencodePath = meta?.enabled_features.includes("opencode-v2") ? "/opencode-v2" : null;
-  const q = query.trim().toLowerCase();
-  const elsewhere = !q ? [] : OTHER_SCREEN_ITEMS.map((item) => item.to === "@opencode" ? { ...item, to: opencodePath ?? "" } : item).filter((item) => item.to !== "" && (
-    item.label.toLowerCase().includes(q) || item.keywords.some((k) => k.toLowerCase().includes(q))));
+  const place = resolvePlace(raw, can) ?? (visible[0] ? { category: visible[0], face: facesOf(visible[0], can)[0] ?? null } : null);
+  const shown = place?.category;
+  const face = place?.face ?? null;
+  const faces = shown ? facesOf(shown, can) : [];
+  const faceId: FaceId | undefined = face?.id ?? shown?.id;
+  const opencodePath = useOpenCodePath();
+  const hits = searchSettings(query, can, opencodePath);
+  const results = visible.map((def) => ({ def, ...categoryMatch(def, query, hits) })).filter((r) => r.hit);
+  const searching = query.trim() !== "";
+  const attention = useSettingsAttention(can);
+  const attentionFor = (def: SettingsCategory) => [def.id, ...(def.faces ?? []).map((f) => f.id)].flatMap((id) => attention[id] ?? []);
+  const anchor = (location.state as { anchor?: string } | null)?.anchor;
+  useFocusAnchor(searching ? undefined : anchor, location.key);
+  const openHit = (hit: SearchHit) => {
+    if (hit.item.expert) setExpert(true);
+    setQuery("");
+    navigate(hit.to, { state: hit.item.anchor ? { anchor: hit.item.anchor } : null });
+  };
+  // 「/」で検索欄へ（入力中は除く）。
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const t = e.target as HTMLElement | null;
+      if (e.key !== "/" || e.metaKey || e.ctrlKey || e.altKey || (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName)))) return;
+      e.preventDefault();
+      searchRef.current?.focus();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
   // 携帯の札の並びは横に長い。開いているカテゴリの札が画面の外にあるときは、札の列だけを横へ送って見せる
   // （ページは動かさない）。直接リンクで後ろの方のカテゴリを開いても、どこにいるかが分かる。
   const listRef = useRef<HTMLUListElement>(null);
@@ -209,6 +177,9 @@ function SettingsLayout() {
       list.scrollLeft = Math.max(0, left - 16);
     }
   }, [shown?.id]);
+  // 名前・場所が変わった面へ来たときの 1 行（前の名前で探している人に、ここで合っていると伝える）。
+  const moved = faceId ? MOVED_FACES[faceId] : undefined;
+  const cameByOldUrl = !!raw && !!moved && raw !== faceId && moved.wasPath.includes(raw);
 
   return (
     <div className="mx-auto max-w-5xl p-4 md:p-6">
@@ -217,19 +188,31 @@ function SettingsLayout() {
             入れ子が深くなる）。横に流れる札で切り替え、中身はすぐ下に出す。PC は左の一覧。 */}
         <nav aria-label="設定のカテゴリ" className="mb-4 min-w-0 md:mb-0">
           <PageHeader title="Settings" />
-          <label className="relative mb-3 block">
-            <span className="sr-only">設定を検索</span>
-            <IconSearch className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-zinc-400" />
-            <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="設定を検索（例: パスワード）"
-              onKeyDown={(e) => { if (e.key === "Enter" && results[0]) navigate(`/settings/${results[0].def.id}`); }}
-              className="min-h-11 w-full rounded-xl border border-zinc-200 bg-white pl-9 pr-3 text-sm dark:border-zinc-700 dark:bg-zinc-900" />
-          </label>
+          <div className="relative mb-3">
+            <label>
+              <span className="sr-only">設定を検索</span>
+              <IconSearch className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-zinc-400" />
+              <input ref={searchRef} type="search" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="設定を検索（例: 上限）"
+                onKeyDown={(e) => {
+                  if (e.key === "Escape") setQuery("");
+                  if (e.key !== "Enter") return;
+                  if (hits[0]) openHit(hits[0]);
+                  else if (results[0]) { setQuery(""); navigate(`/settings/${results[0].def.id}`); }
+                }}
+                className="min-h-11 w-full rounded-xl border border-zinc-200 bg-white pl-9 pr-10 text-sm dark:border-zinc-700 dark:bg-zinc-900 [&::-webkit-search-cancel-button]:hidden" />
+            </label>
+            {searching && (
+              <button type="button" aria-label="検索を消す" onClick={() => { setQuery(""); searchRef.current?.focus(); }}
+                className="absolute right-0 top-0 grid h-11 w-11 place-items-center text-zinc-400 hover:text-zinc-600 dark:hover:text-zinc-200"><IconX /></button>
+            )}
+          </div>
           <ul ref={listRef} data-settings-categories className="-mx-4 flex gap-1.5 overflow-x-auto overscroll-x-contain px-4 pb-1 [scrollbar-width:none] md:sticky md:top-4 md:mx-0 md:block md:space-y-0.5 md:overflow-visible md:px-0 md:pb-0">
             {results.map(({ def, word }, index) => {
-              const Icon = def.icon;
-              const active = def.id === shown?.id;
+              const Icon = ICONS[def.icon];
+              const active = def.id === shown?.id && !searching;
               const group = SETTINGS_GROUPS.find((g) => g.id === def.group)!;
               const firstOfGroup = index === 0 || results[index - 1].def.group !== def.group;
+              const marks = attentionFor(def);
               return <Fragment key={def.id}>
                 {/* まとまりの名前。PC は小さな見出し、携帯は札の間の細い区切り（名前は読み上げにだけ渡す）。 */}
                 {firstOfGroup && (
@@ -239,7 +222,7 @@ function SettingsLayout() {
                   </li>
                 )}
                 <li className="shrink-0">
-                  <Link to={`/settings/${def.id}`} aria-current={active ? "page" : undefined} title={def.summary}
+                  <Link to={`/settings/${def.id}`} onClick={() => setQuery("")} aria-current={active ? "page" : undefined} title={def.summary}
                     className={`flex min-h-11 items-center gap-2 rounded-full border px-3.5 text-sm transition-colors md:gap-3 md:rounded-xl md:border-0 md:px-3 md:py-1.5 ${active
                       ? "border-accent-500/50 bg-accent-50 text-accent-700 dark:border-accent-500/40 dark:bg-accent-600/15 dark:text-accent-300"
                       : "border-zinc-200 bg-white hover:bg-zinc-100 dark:border-zinc-700 dark:bg-zinc-900 dark:hover:bg-zinc-800/70 md:bg-transparent md:dark:bg-transparent"}`}>
@@ -247,40 +230,43 @@ function SettingsLayout() {
                       ? "bg-accent-600 text-white" : "bg-zinc-100 text-zinc-600 dark:bg-zinc-800 dark:text-zinc-300"}`}><Icon /></span>
                     <span className="min-w-0 flex-1">
                       <span className="block whitespace-nowrap font-medium">{def.label}</span>
-                      {word && <span className="hidden text-xs text-zinc-500 md:block">一致: {word}</span>}
+                      {word && <span className="hidden truncate text-xs text-zinc-500 md:block">一致: {word}</span>}
                     </span>
+                    {marks.length > 0 && <span data-attention-dot title={marks.join("／")} className="h-2 w-2 shrink-0 rounded-full bg-amber-500"><span className="sr-only">要対応</span></span>}
                   </Link>
                 </li>
               </Fragment>;
             })}
-            {elsewhere.length > 0 && (
-              <li role="presentation" className="my-2 w-px shrink-0 self-stretch bg-zinc-200 dark:bg-zinc-700 md:my-0 md:mt-4 md:w-auto md:bg-transparent md:dark:bg-transparent">
-                <span className="sr-only md:not-sr-only md:block md:px-3 md:pb-1 md:text-xs md:font-medium md:text-zinc-500 md:dark:text-zinc-400">ほかの画面にある設定</span>
-              </li>
-            )}
-            {elsewhere.map((item) => (
-              <li key={item.label} className="shrink-0">
-                <Link to={item.to} title={item.screen} className="flex min-h-11 items-center gap-2 rounded-full border border-zinc-200 bg-white px-3.5 text-sm hover:bg-zinc-100 dark:border-zinc-700 dark:bg-zinc-900 dark:hover:bg-zinc-800/70 md:min-h-12 md:gap-3 md:rounded-xl md:border-0 md:bg-transparent md:px-3 md:py-2 md:dark:bg-transparent">
-                  <span className="min-w-0 flex-1"><span className="block whitespace-nowrap font-medium md:whitespace-normal">{item.label}</span>
-                    <span className="hidden truncate text-xs text-zinc-500 md:block">{item.screen}</span></span>
-                  <IconChevronRight className="shrink-0 text-zinc-400" />
-                </Link>
-              </li>
-            ))}
-            {results.length === 0 && elsewhere.length === 0 && <li className="px-3 py-3 text-sm text-zinc-500">一致する設定はありません</li>}
+            {results.length === 0 && <li className="px-3 py-3 text-sm text-zinc-500">{hits.length > 0 ? "ほかの画面にある設定が見つかりました" : "一致する設定はありません"}</li>}
           </ul>
         </nav>
         <main className="min-w-0">
-          {shown && <>
+          {searching ? <SearchResults query={query} hits={hits} onOpen={openHit} /> : shown && <>
             <header className="mb-4 md:pt-1">
               <div className="flex items-center justify-between gap-3">
-                <h2 className="min-w-0 text-lg font-semibold tracking-tight md:text-xl">{shown.label}</h2>
+                <div className="min-w-0">
+                  {shown.group === "ai" && <p className="text-xs text-zinc-500 dark:text-zinc-400" data-settings-breadcrumb>{SETTINGS_GROUPS.find((g) => g.id === shown.group)!.label}</p>}
+                  <h2 className="min-w-0 text-lg font-semibold tracking-tight md:text-xl">{shown.label}</h2>
+                </div>
                 {/* 細かい設定・履歴・数値はこの切り替えの中（利用者ごとに覚える。Models・Nexarch と同じ値）。 */}
                 <ExpertSwitch />
               </div>
               <p className="text-xs leading-relaxed text-zinc-500 dark:text-zinc-400">{shown.summary}</p>
             </header>
-            <div className="space-y-6"><SettingsSectionBody id={shown.id} from={raw ?? ""} /></div>
+            <div className="space-y-6">
+              {faces.length > 1 && <FaceTabs category={shown} faces={faces} active={faceId!} attention={attention} />}
+              {faces.length > 1 && face && shown.group === "ai" && (
+                <p className="text-xs leading-relaxed text-zinc-500 dark:text-zinc-400" data-face-summary>
+                  {face.summary}{moved && <span data-face-was>（前の名前: {moved.was}）</span>}
+                </p>
+              )}
+              {cameByOldUrl && moved && (
+                <p role="status" data-settings-moved className="rounded-xl border border-dashed border-accent-500/50 bg-accent-50/60 px-3 py-2 text-xs leading-relaxed text-accent-800 dark:bg-accent-600/10 dark:text-accent-200">
+                  「{moved.was}」は「{placeLabel(shown, face)}」へ移りました。{raw === "memory" || raw === "assistant" ? "Deep Research の上限は「調査」、開発の設定は「開発（OpenCode）」にあります。" : ""}
+                </p>
+              )}
+              <SettingsFaceBody id={faceId!} from={raw ?? ""} />
+            </div>
           </>}
         </main>
       </div>
@@ -288,19 +274,97 @@ function SettingsLayout() {
   );
 }
 
-function SettingsSectionBody({ id, from }: { id: SectionId; from: string }) {
+/** カテゴリの中の面の切り替え。面は URL に持つ（前のカテゴリの URL がそのまま面の URL になっている）。 */
+function FaceTabs({ category, faces, active, attention }: {
+  category: SettingsCategory; faces: SettingsFace[]; active: FaceId; attention: Partial<Record<FaceId, string[]>>;
+}) {
+  const ref = useRef<HTMLElement>(null);
+  useEffect(() => {
+    const nav = ref.current;
+    const current = nav?.querySelector<HTMLElement>("[aria-current='page']");
+    if (!nav || !current || nav.scrollWidth <= nav.clientWidth) return;
+    const left = current.offsetLeft - nav.offsetLeft;
+    if (left < nav.scrollLeft || left + current.offsetWidth > nav.scrollLeft + nav.clientWidth) nav.scrollLeft = Math.max(0, left - 16);
+  }, [active]);
+  return (
+    <nav ref={ref} aria-label={category.label} data-settings-faces
+      className="flex gap-1 overflow-x-auto overscroll-x-contain rounded-xl bg-zinc-100 p-1 [scrollbar-width:none] dark:bg-zinc-800">
+      {faces.map((f) => (
+        <Link key={f.id} to={`/settings/${f.id}`} aria-current={active === f.id ? "page" : undefined}
+          className={`flex min-h-11 flex-1 shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg px-3 text-sm font-medium ${active === f.id
+            ? "bg-white shadow-sm dark:bg-zinc-900" : "text-zinc-500 hover:text-zinc-700 dark:text-zinc-400 dark:hover:text-zinc-200"}`}>
+          {f.label}
+          {(attention[f.id]?.length ?? 0) > 0 && <span data-attention-dot title={attention[f.id]!.join("／")} className="h-2 w-2 shrink-0 rounded-full bg-amber-500"><span className="sr-only">要対応</span></span>}
+        </Link>
+      ))}
+    </nav>
+  );
+}
+
+/** 検索の結果。項目の名前と置き場所を並べ、押すとその面（Settings の外ならその画面）を開く。 */
+function SearchResults({ query, hits, onOpen }: { query: string; hits: SearchHit[]; onOpen: (hit: SearchHit) => void }) {
+  return (
+    <section aria-label="検索の結果" data-testid="settings-search-results">
+      <header className="mb-3 md:pt-1">
+        <h2 className="text-lg font-semibold tracking-tight md:text-xl">「{query.trim()}」の設定</h2>
+        <p className="text-xs leading-relaxed text-zinc-500 dark:text-zinc-400" role="status">
+          {hits.length > 0 ? `${hits.length} 件。前の名前でも探せます。Enter で最初の結果を開きます。` : "一致する項目はありません。別の言葉（例: 上限・鍵・モデル）で試してください。"}
+        </p>
+      </header>
+      {hits.length > 0 && (
+        <ul className={`${settingsCardClass} divide-y divide-zinc-100 !py-1 dark:divide-zinc-800`}>
+          {hits.map((hit) => (
+            <li key={`${hit.item.label}-${hit.to}`}>
+              <button type="button" onClick={() => onOpen(hit)} data-search-hit
+                className="-mx-2 flex min-h-12 w-[calc(100%+1rem)] flex-wrap items-center gap-x-3 gap-y-0.5 rounded-lg px-2 py-2 text-left hover:bg-zinc-100 dark:hover:bg-zinc-800/70">
+                <span className="min-w-0 flex-1 basis-56">
+                  <span className="flex flex-wrap items-center gap-x-2 text-sm font-medium">{hit.item.label}{hit.item.expert && <ExpertBadge />}</span>
+                  {hit.matched && <span className="block text-xs text-zinc-500 dark:text-zinc-400">{hit.matched.startsWith("前の名前") ? hit.matched : `一致: ${hit.matched}`}</span>}
+                </span>
+                <span className="flex min-w-0 items-center gap-1 text-xs text-zinc-500 dark:text-zinc-400" data-search-where>
+                  <span className="min-w-0 break-words">{hit.where}</span>
+                  <IconChevronRight className="shrink-0 text-zinc-400" />
+                </span>
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
+  );
+}
+
+function SettingsFaceBody({ id, from }: { id: FaceId; from: string }) {
   const can = useAuth((s) => s.can);
   const expert = useExpert();
+  const opencodePath = useOpenCodePath();
   switch (id) {
     case "account": return <><AccountSection /><SessionsSection /></>;
     case "appearance": return <AppearanceAndOperation focusOperation={from === "experience"} />;
     case "news": return <NewsSettings />;
     case "features": return <FeaturesSection />;
-    case "keys": return <KeysSettings />;
+
+    // AI › モデル
+    case "models": return <>
+      <ModelsGuide />
+      <RelatedLinks items={[
+        { label: "どこで動かすか（この PC・別の機械・外部の GPU・クラウド）", where: "計算の場所", to: "/settings/compute" },
+        ...(can("settings.manage") ? [{ label: "モデルを動かすエンジンの導入・更新", where: "機能と拡張", to: "/settings/features" }] : []),
+      ]} />
+    </>;
+
+    // AI › 計算の場所
+    case "compute": return <LocalComputeGuide />;
+    // カードの中身（推論の機械）は InferenceNodesSettings が持つ。ここは置き場所だけ。
     case "nodes": return <InferenceNodesSettings />;
     case "runpod": return <><RunpodSummaryCard /><RunpodSettingsCard /><RunpodManualCard /></>;
-    case "memory": return <>
-      <AssistantPolicySettings />
+    case "cloud": return <CloudComputeGuide />;
+
+    case "keys": return <KeysSettings />;
+
+    // AI › 機能ごとの AI
+    case "usage": return <>
+      <AssistantPolicySettings part="chat" />
       <div className="space-y-4" data-memory-section>
         <div>
           <h3 className="text-base font-semibold tracking-tight">AI の記憶</h3>
@@ -309,12 +373,37 @@ function SettingsSectionBody({ id, from }: { id: SectionId; from: string }) {
         <MemorySettings />
       </div>
       <RelatedLinks items={[
-        { label: "使うモデル・コンテキストの長さ・思考の深さ", where: "Models", to: "/models" },
-        { label: "クラウドの AI に送ってよいか", where: "Models › Frontier", to: "/models?tab=frontier" },
+        { label: "使うモデル・コンテキストの長さ・思考の深さ", where: "モデル", to: "/settings/models" },
+        ...(can("settings.manage") ? [{ label: "クラウドの AI に送ってよいか", where: "守りと費用", to: "/settings/guard" }] : []),
       ]} />
     </>;
-    case "dev": return <DevWorkspaceSettings />;
-    case "gpu": return <GpuAndFanSection tab={from === "hardware" ? "fan" : "gpu"} />;
+    case "research": return <>
+      <AssistantPolicySettings part="research" />
+      {can("settings.manage") && <ResearchLimitsCard />}
+      <RelatedLinks items={[
+        ...(can("settings.manage") ? [{ label: "調査で使うサイトの鍵（Reddit・フォーラム）", where: "API キー", to: "/settings/keys" }] : []),
+        { label: "Deep Research 用のコンテキストの長さ（モデルごと）", where: "Models", to: "/models" },
+      ]} />
+    </>;
+    case "library": return <LibraryGuide />;
+    case "dev": return <>
+      <DevWorkspaceSettings />
+      <RelatedLinks items={[
+        ...(opencodePath ? [{ label: "役割とモデル・開発ワークフロー（レビュー・計画・相談）", where: "OpenCode 設定", to: opencodePath }] : []),
+        ...(can("settings.manage") ? [{ label: "開発で使う鍵（OpenCode Zen）", where: "API キー", to: "/settings/keys" }] : []),
+      ]} />
+    </>;
+    case "team": return <TeamGuide />;
+
+    case "guard": return <GuardSettings />;
+
+    // GPU の設定（性能と電力）とファン（温度）は同じ機械の話なので 1 つのカテゴリの 2 つの面（2026-11-29）。
+    case "gpu": return <GpuSettings />;
+    case "hardware": return <>
+      <FanControlSettings />
+      {/* Home に出す CPU ファンの選択。前は「表示」にあったが、ファンの話なのでここへ移した（表示からは案内だけ）。 */}
+      <CpuFanSettings />
+    </>;
     case "notifications": return <AlertsSettings />;
     case "users": return <Suspense fallback={<Skeleton className="h-40 rounded-2xl" />}><AccessManagement /></Suspense>;
     case "system": return <>
@@ -327,34 +416,6 @@ function SettingsSectionBody({ id, from }: { id: SectionId; from: string }) {
       ]} />
     </>;
   }
-}
-
-/** GPU の設定（性能と電力）とファン（温度）は同じ機械の話なので 1 つのカテゴリにまとめ、面で切り替える（2026-11-29）。
- *  面は URL に持つ（/settings/gpu・/settings/hardware）。前の「GPU 設定」「温度管理」のリンクはそのまま開く。 */
-function GpuAndFanSection({ tab }: { tab: "gpu" | "fan" }) {
-  const can = useAuth((s) => s.can);
-  const canGpu = can("settings.manage") || can("workflows.edit");
-  const canFan = can("settings.manage");
-  const active = tab === "fan" && canFan ? "fan" : canGpu ? "gpu" : "fan";
-  const tabs = [...(canGpu ? [["gpu", "性能と電力", "/settings/gpu"]] as const : []), ...(canFan ? [["fan", "ファンと温度", "/settings/hardware"]] as const : [])];
-  return <>
-    {tabs.length > 1 && (
-      <nav aria-label="GPU とファン" className="flex gap-1 rounded-xl bg-zinc-100 p-1 dark:bg-zinc-800">
-        {tabs.map(([id, label, to]) => (
-          <Link key={id} to={to} aria-current={active === id ? "page" : undefined}
-            className={`grid min-h-11 flex-1 place-items-center rounded-lg px-2 text-sm font-medium ${active === id
-              ? "bg-white shadow-sm dark:bg-zinc-900" : "text-zinc-500 hover:text-zinc-700 dark:hover:text-zinc-300"}`}>
-            {label}
-          </Link>
-        ))}
-      </nav>
-    )}
-    {active === "gpu" ? <GpuSettings /> : <>
-      <FanControlSettings />
-      {/* Home に出す CPU ファンの選択。前は「表示」にあったが、ファンの話なのでここへ移した（表示からは案内だけ）。 */}
-      <CpuFanSettings />
-    </>}
-  </>;
 }
 
 const card = settingsCardClass;

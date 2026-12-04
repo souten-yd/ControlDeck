@@ -212,9 +212,9 @@ def _finalize(team_id: str) -> None:
         team_runner._notify([{"title": "Nexarch", "message": notify, "notify_kind": "team_finish", "team": team_id}])  # noqa: SLF001
 
 
-def _worker(team_id: str, goal: str, follow_up: bool) -> None:
+def _worker(team_id: str, goal: str, follow_up: bool, resume: bool = False) -> None:
     try:
-        _loop(team_id, goal, follow_up)
+        _loop(team_id, goal, follow_up, resume)
     except Exception:  # noqa: BLE001 - スレッドの失敗で落とさない
         logger.exception("Nexarch のチームリーダーの実行に失敗しました")
         _set_status(team_id, "failed", "内部エラー", "のチームリーダーが内部エラーで止まりました")
@@ -226,8 +226,7 @@ def _worker(team_id: str, goal: str, follow_up: bool) -> None:
         logger.exception("配り手を動かせませんでした")
 
 
-def _loop(team_id: str, goal: str, follow_up: bool) -> None:
-    resume = False
+def _loop(team_id: str, goal: str, follow_up: bool, resume: bool = False) -> None:
     crashes = 0
     resumes = 0
     while True:
@@ -358,11 +357,27 @@ def _audit(team_id: str, ep: dict, seconds: float, result: str) -> None:
 
 # ---------------------------------------------------------------- 入口
 
+INPUTS_HEAD = "【資料】次の資料は作業場所の .nexarch/inputs に置いてあります（読むだけ・書き換えない）:"
+# 2026-12-04 より前は、再開のたびにこの 1 行を依頼の本文へ足していた（依頼の欄に何行も積み重なった）。
+# 今は足さない（再開は build_prompt の【再開です】で伝える）。古い記録から外すためにだけ残す。
+OLD_RESUME_MARK = "（再開: team_status の状態の続きから）"
+
+
+def request_text(goal: str) -> str:
+    """leader_run.goal・requests の文から、利用者の依頼の本文だけを取り出す（資料の一覧・古い再開の印より前）。"""
+    text = goal
+    for mark in ("\n\n" + INPUTS_HEAD, "\n" + OLD_RESUME_MARK):
+        pos = text.find(mark)
+        if pos >= 0:
+            text = text[:pos]
+    return text.rstrip()
+
+
 def goal_with_inputs(goal: str, rows: list[dict]) -> str:
     """チームリーダーへ渡す依頼に、資料のパスの一覧を足す（中身は展開しない・brief E）。"""
     if not rows:
         return goal
-    lines = ["【資料】次の資料は作業場所の .nexarch/inputs に置いてあります（読むだけ・書き換えない）:"]
+    lines = [INPUTS_HEAD]
     lines += [f"- {row['path']}" for row in rows if isinstance(row, dict) and isinstance(row.get("path"), str)]
     return goal + "\n\n" + "\n".join(lines)
 
@@ -371,7 +386,9 @@ def start(team_id: str, goal: object, *, resume: bool = False, input_paths: obje
     """チームリーダーを別スレッドで始める（画面は一覧を見て進み具合を知る）。走っている間は断る。
 
     既にこのチームに計画・結果があれば「続きの依頼」（頼み足し）として、team_status から読ませる。
-    input_paths があれば資料を作業場所の .nexarch/inputs へ写し、リーダーにはパスの一覧だけを渡す。"""
+    input_paths があれば資料を作業場所の .nexarch/inputs へ写し、リーダーにはパスの一覧だけを渡す。
+    resume=True は同じ依頼の再開（resume() から）: 依頼の履歴・時系列へ「依頼」を足さず、本文も変えない。
+    リーダーへは build_prompt の【再開です】で続きからと伝える。"""
     text = teams.clean_text(goal, "依頼", GOAL_MAX)
     if not text:
         raise teams.TeamError("依頼を入力してください")
@@ -396,8 +413,14 @@ def start(team_id: str, goal: object, *, resume: bool = False, input_paths: obje
         ep = team_roles.leader_endpoint(team)
         follow_up = bool(team.get("plan") or team.get("result"))
         requests = team.setdefault("requests", [])
-        requests.append({"at": teams._now(), "text": text[:600]})  # noqa: SLF001
-        del requests[:-REQUESTS_KEPT]
+        if resume:
+            # 同じ依頼の続き: 履歴へ足さない。古い版が積み重ねた再開の印は、ここで外して直す（画面の「依頼」はこの文を出す）
+            for row in requests:
+                if isinstance(row, dict) and isinstance(row.get("text"), str):
+                    row["text"] = request_text(row["text"])
+        else:
+            requests.append({"at": teams._now(), "text": text[:600]})  # noqa: SLF001
+            del requests[:-REQUESTS_KEPT]
         goal_text = goal_with_inputs(text, rows)
         if rows:
             team["inputs"] = rows
@@ -405,10 +428,11 @@ def start(team_id: str, goal: object, *, resume: bool = False, input_paths: obje
                               "started_at": teams._now(), "endpoint": team_roles.endpoint_label(ep), "model_label": teams.model_label(ep.get("cli", ""), ep.get("account", ""), ep.get("model", "")),
                               "resumes": 0, "crashes": 0, "finish": None}
         team.pop("result", None)
-        leader_mcp.add_timeline(team, "request", "依頼: " + text[:200])
+        if not resume:
+            leader_mcp.add_timeline(team, "request", "依頼: " + text[:200])
         teams._save(all_teams)  # noqa: SLF001
         view = dict(team)
-    team_runner._spawn(_worker, team_id, goal_text, follow_up)  # noqa: SLF001
+    team_runner._spawn(_worker, team_id, goal_text, follow_up, resume)  # noqa: SLF001
     return view
 
 
@@ -684,7 +708,9 @@ def resume(team_id: str) -> dict:
     run = team.get("leader_run") or {}
     if run.get("status") == "running":
         raise teams.TeamError("チームリーダーは実行中です", 409)
-    goal = str(run.get("goal") or "")
+    # 依頼の本文だけを渡す。以前は goal（資料の一覧つき）に再開の 1 行を足して start へ渡し、それが goal・依頼の履歴に
+    # 保存されたので、再開のたびに 1 行ずつ（資料があれば一覧も）積み重なった（2026-12-04 利用者の画面で 10 回以上）。
+    goal = request_text(str(run.get("goal") or ""))
     if not goal:
         raise teams.TeamError("再開する依頼がありません", 409)
-    return start(team_id, goal + "\n（再開: team_status の状態の続きから）")
+    return start(team_id, goal, resume=True)

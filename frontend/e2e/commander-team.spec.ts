@@ -15,6 +15,7 @@
  */
 import { expect, test, type Page } from "@playwright/test";
 import { establishSession, hasSession } from "./support/session";
+import { presetNexarchRoom } from "./support/expert";
 
 /** 確認のコマンド。文字列か、作業フォルダを指定したもの。 */
 type Check = string | { command: string; cwd?: string };
@@ -289,7 +290,9 @@ async function noOverflow(page: Page) {
 }
 
 // 既存の T1〜T3a の流れはエキスパートを入にして通す（切のままにするのはタイトルに「エキスパート切」を含む試験だけ）
+// この spec は作り直す前の画面（チームを select で選ぶ・設定は「…」）を守る。新しい画面（管制室）は nexarch-room.spec.ts
 test.beforeEach(async ({ page }, info) => {
+  await presetNexarchRoom(page, false);
   if (info.title.includes("エキスパート切")) return;
   await page.addInitScript(() => { try { localStorage.setItem("control-deck:commander-expert", "1"); } catch { /* 無視 */ } });
 });

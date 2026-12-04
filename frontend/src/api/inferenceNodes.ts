@@ -1,6 +1,6 @@
 import { api } from "./client";
 
-export type NodeStatus = "asleep" | "up" | "busy" | "down" | "cooldown" | "unknown" | "disabled" | "warming" | "blocked";
+export type NodeStatus = "asleep" | "waking" | "up" | "busy" | "down" | "cooldown" | "unknown" | "disabled" | "warming" | "blocked";
 export type NodeTrust = "local" | "home_lan" | "external";
 
 /** 推論ノード（登録した別の機械）。鍵の値は返ってこない（has_key だけ）。 */
@@ -38,8 +38,15 @@ export interface InferenceNode {
   p95_ms?: number | null;
   loaded?: string[] | null;
   switching?: boolean;
-  /** 電源の情報（将来の Wake-on-LAN・サスペンド用。いまは持つだけ）。この機械は can_suspend=false 固定。 */
-  power: { wake: "none" | "wol"; mac_address: string; broadcast: string; wake_timeout_s: number; can_suspend: boolean; idle_suspend_min: number };
+  /** 電源の情報。wake=wol で Wake-on-LAN（broadcast 空 = ノードの /24）。auto_wake は寝ていたら振り分けから自動で起こす。この機械は can_suspend=false 固定。 */
+  power: NodePower;
+  /** 直近の Wake-on-LAN の結果（無ければ空のオブジェクト）。 */
+  wake_last?: { ok?: boolean; error?: string; waited_s?: number; at?: string };
+}
+
+export interface NodePower {
+  wake: "none" | "wol"; mac_address: string; broadcast: string; wake_port: number; wake_timeout_s: number; auto_wake: boolean;
+  can_suspend: boolean; idle_suspend_min: number;
 }
 
 export interface InferenceNodesState {
@@ -59,6 +66,7 @@ export interface NodeCreateBody {
   on_demand: boolean;
   slots: number;
   tls_fingerprint?: string;
+  power?: Partial<NodePower>;
 }
 
 export const nodesKey = ["inference-nodes"];
@@ -70,3 +78,4 @@ export const deleteNode = (id: string) => api(`/inference-nodes/${encodeURICompo
 export const probeNode = (id: string) => api(`/inference-nodes/${encodeURIComponent(id)}/probe`, { method: "POST" });
 export const setChatMain = (chat_main_node: string) =>
   api<{ chat_main_node: string }>("/inference-nodes/settings", { method: "PUT", json: { chat_main_node } });
+export const wakeNode = (id: string) => api<InferenceNode>(`/inference-nodes/${encodeURIComponent(id)}/wake`, { method: "POST" });

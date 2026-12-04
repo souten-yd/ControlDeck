@@ -9,10 +9,12 @@ import {
   type InferenceNode, type NodeCreateBody, type NodeStatus, createNode, deleteNode, fetchNodes, nodesKey, patchNode, probeNode, setChatMain,
 } from "../../api/inferenceNodes";
 import { Link } from "react-router-dom";
+import { WakeButton, WakeFailure, WakeFields, WakeSettings } from "./NodeWake";
 import { ExpertBadge, SettingRow, SettingRows, SettingsCard, SwitchRow, settingsHintClass, settingsInputClass, settingsSelectClass } from "./primitives";
 
 const STATUS: Record<NodeStatus, { label: string; tone: string }> = {
-  asleep: { label: "眠っています（起こせます）", tone: "bg-sky-500/15 text-sky-700 dark:text-sky-300" },
+  asleep: { label: "寝ています（起こせます）", tone: "bg-sky-500/15 text-sky-700 dark:text-sky-300" },
+  waking: { label: "起こしています…（起きるまで待っています）", tone: "bg-amber-500/15 text-amber-700 dark:text-amber-300" },
   up: { label: "使える", tone: "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300" },
   busy: { label: "使用中（外れています）", tone: "bg-amber-500/15 text-amber-700 dark:text-amber-300" },
   down: { label: "応答なし（外れています）", tone: "bg-red-500/15 text-red-700 dark:text-red-300" },
@@ -30,7 +32,7 @@ export function InferenceNodesSettings() {
   const qc = useQueryClient();
   const show = useToasts((s) => s.show);
   const expert = useExpert();
-  const { data, isError } = useQuery({ queryKey: nodesKey, queryFn: fetchNodes, refetchInterval: 15000 });
+  const { data, isError } = useQuery({ queryKey: nodesKey, queryFn: fetchNodes, refetchInterval: (q) => (q.state.data?.nodes.some((n) => n.status === "waking") ? 3000 : 15000) });
   const [adding, setAdding] = useState(false);
   const [form, setForm] = useState<NodeCreateBody>(BLANK);
   const refresh = () => qc.invalidateQueries({ queryKey: nodesKey });
@@ -76,6 +78,7 @@ export function InferenceNodesSettings() {
             <SwitchRow label="自分の機械として使う（守る資料も扱う）" checked={form.trust_ack} onChange={(v) => set({ trust_ack: v })} ariaLabel="自分の機械"
               hint="家の LAN にある自分の機械だけ。鍵と暗号化した通信が無いときは、チェックしても外部扱いのままです" />
           </SettingRows>
+          {expert && <div className="mt-3"><WakeFields value={form.power ?? {}} onChange={(power) => set({ power })} idPrefix="node-new" /></div>}
           <button type="button" className={`${btn} mt-3 bg-accent-600 text-white`} disabled={!form.name.trim() || !form.base_url.trim() || create.isPending} onClick={() => create.mutate()}>登録して確かめる</button>
         </SettingsCard>
       )}
@@ -97,7 +100,7 @@ export function InferenceNodesSettings() {
       <p className={settingsHintClass} data-runpod-link>
         RunPod（外部の GPU）の API キー・1 日の上限は <Link className="font-semibold text-accent-700 underline dark:text-accent-400" to="/settings/runpod">外部の GPU（RunPod）</Link> の設定で。
       </p>
-      <ExpertHint items={["宛先・信頼の詳細・枠・遅延・直近の振り分け"]} />
+      <ExpertHint items={["宛先・信頼の詳細・枠・遅延・Wake-on-LAN の設定（MAC・送り先・自動の起こし）・直近の振り分け"]} />
     </div>
   );
 }
@@ -125,6 +128,7 @@ function NodeRow({ node, expert, onChanged }: { node: InferenceNode; expert: boo
         </p>
         {!isLocal && (
           <div className="flex flex-wrap gap-2">
+            <WakeButton node={node} onChanged={onChanged} />
             <button type="button" className={`${btn} bg-zinc-100 dark:bg-zinc-800`} onClick={() => probe.mutate()} disabled={probe.isPending}>今すぐ確認</button>
             {expert && <button type="button" className={`${btn} bg-zinc-100 dark:bg-zinc-800`} onClick={() => enable.mutate()}>{node.enabled ? "無効にする" : "有効にする"}</button>}
             <button type="button" className={`${btn} bg-zinc-100 text-red-600 dark:bg-zinc-800`} onClick={() => setRemoving(true)}>削除</button>
@@ -135,7 +139,8 @@ function NodeRow({ node, expert, onChanged }: { node: InferenceNode; expert: boo
         {isLocal ? "この機械のモデル" : node.kind === "mac" ? "Mac" : "Linux"}・モデル {node.models.length} 個・枠 {node.slots_busy}/{node.slots_total}
         {node.effective_trust === "external" && !isLocal && <span className="ml-1 text-amber-700 dark:text-amber-300">・守る資料には使いません</span>}
       </p>
-      {node.last_error && node.status !== "up" && <p className="mt-1 text-xs text-red-600">{node.last_error}</p>}
+      {node.last_error && node.status !== "up" && node.status !== "waking" && <p className="mt-1 text-xs text-red-600">{node.last_error}</p>}
+      <WakeFailure node={node} />
       {expert && !isLocal && (
         <div className="mt-2 space-y-1 border-t border-zinc-100 pt-2 text-xs text-zinc-500 dark:border-zinc-800">
           <p className="break-all font-mono">{node.base_url}</p>
@@ -144,6 +149,7 @@ function NodeRow({ node, expert, onChanged }: { node: InferenceNode; expert: boo
           {node.loaded && <p>読み込み済み: {node.loaded.join(", ") || "なし"}{node.switching ? "（切り替え中）" : ""}</p>}
           <SwitchRow label="自分の機械として使う（守る資料も扱う）" checked={node.trust === "home_lan"} onChange={(v) => trust.mutate(v)} ariaLabel={`${node.name} を自分の機械にする`}
             hint="宛先か鍵を変えると取り消されます" />
+          <WakeSettings node={node} onChanged={onChanged} />
         </div>
       )}
       {removing && <ConfirmDialog title={`${node.name} を削除しますか`} message="登録だけを消します。機械そのものには何もしません。" confirmLabel="削除" busy={remove.isPending} onConfirm={() => remove.mutate()} onClose={() => setRemoving(false)} />}
