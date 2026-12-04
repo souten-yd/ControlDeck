@@ -207,7 +207,7 @@ ROUTES: tuple[Route, ...] = (
           "端末のファイルを選んで送る入口（2026-12-04）: POST /knowledge/uploads（knowledge の編集権限・multipart・1 MiB ずつ data/knowledge/uploads/<id>/ へ書く・上限は config の knowledge.max_upload_mb 既定 1 GiB で超えたら 413・拡張子と中身〔PDF の頭・EPUB の zip・テキストに NUL なし〕を確かめ・名前は安全化・監査 knowledge.upload）。戻りの upload_id を pdf-jobs・books/pdf-jobs・規格の pdf_upload_id・ingest-jobs・特許文献の path の代わりに渡し、既存の取り込み（intake・判定シートの経路）へそのまま入る。取り込みが済めば一時の写しは消え、残ったものは 24 時間で掃除する。サーバーのパスで入れる道はエキスパートの表示に残す。"
           "本（購入した PDF・EPUB。2026-12-04）の入口は POST /knowledge/books/pdf-jobs（knowledge の編集権限・knowledge/books.py が資料集 books〔分野 general・種類 book・機密〕を無ければ作る）の 1 本で、あとは既存の pdf-jobs と同じ Job・塊ごとの再開・reader/register.ingest_file（種類 book → intake の方針 admit(kind=book)＝常に機密・ai_use=local_only・profile book で章ごと）。新しい読み取りの系統は作らない。一覧は GET /knowledge/documents?category=book（library.py・meta.book の題名・著者・出版社・年・章の数）、検索・Deep Research では一般の分野の文書として手元の LLM にだけ渡り（protection.is_protected_doc が文書の方針を読む・種類 book の資料集は is_protected_collection も守る側＝LLM を呼ぶ前の関所）、クラウド向けの検索（documents.allowed_for・store.search_all）は返さない。本の著者・出版社・年（2026-12-04）は knowledge/reader/book_front.py の 1 本: 前付け（表紙・扉・奥付・Copyright の先頭数ページ）から、規則（reader/book.py の front_rules。Copyright・DOI・版）→足りない項目だけ手元の LLM（patent_meta.local_completer＝require_local_target・local_only・confidential。クラウドの道は無い・prohibited へは使わない）。入っている値は上書きしない・出どころは meta.book._from。取り込みの直後（register.ingest_file）と、取り込み済みの本へ POST /knowledge/books/front（Job knowledge.book_front・冪等・force）。本の章（2026-12-04）は knowledge/chapters.py（GET /knowledge/documents/{ref}/chapters。目次 meta.book.toc→ページ・本文の文字位置。本文は返さない）で、画面（library/BookChapters.tsx）は章の範囲を既存の原文・訳（GET /documents/{ref}/translation の start・end）・翻訳キュー（POST /knowledge/translate-queue の start・end）・RebuildView（範囲つき）へ渡すだけ（章専用の訳す・読む道は作らない）。取り込みの進み（2026-12-04）: jobs/service.py の set_progress が状態 running と進み（段 stage=text|layout|tables|graphs|index・ページ page/pages）を最短 10 秒おきに DB へ書き（間の進みは最新の値を 1 回）、画面の JobProgress が段とページを出す（取り込みの出し手は ingest._progress の 1 本）。詳細・一覧の軽さ（2026-12-04）: GET /documents/{ref} は本文の冒頭 20,000 字（text_limit）＋全体の長さ text_chars・図 1 枚ごとの資産は返さず、続きは GET /documents/{ref}/text（範囲・60,000 字まで）、図・表・グラフは offset・limit・page_from・page_to のページ送り（total つき・limit なしは全件）。docview.load_layout(shared=True) は展開済みの layout を LRU 4 冊で持ち（鍵はレイアウト blob の sha256）、書き換える reader/blocks.py は共有しない。読み直し（2026-12-04）: GET /reader/refresh の by_stage（段ごとの古い文書数・VLM の段は表の件数と目安）と refs（1 冊）、POST /reader/refresh の stages・refs。表・グラフを選ばない読み直しは quality=fast（VLM なし）。画面は RefreshStages.tsx の 1 部品（作り直しと本の詳細で共通）。"),
     Route("search-unified", "frontend", "knowledge", "api",
-          "資料の串刺し検索 GET /api/v1/search（ニュース・特許・規格・論文・一般＋Noesis の物・出来事。q・types・from/to・publisher・assignee・section・source・sort・fields・claims・page）。古い入口 POST /knowledge/find と MCP の knowledge_search は中で同じエンジンを呼ぶ",
+          "資料の串刺し検索 GET /api/v1/search（ニュース・特許・規格・論文・一般＋Noesis の物・出来事。q・types・from/to・publisher・assignee・section・source・sort・fields・claims・page）。Knowledge の「探す」の画面はこの API を使う（2026-12-04 に POST /knowledge/find から替えた。1 件ごとの出どころ origin・守る資料の印・Noesis に問うたかの状態 query.noesis を画面に出す）。続きのページは深さを 30 →（page+1）×per_page（上限 300）に深くして探し直し、more で続きの有無を返す（cumulative＝先頭から返す・drop_superseded＝規格の旧版を除く・related＝書誌の関係を 1 段）。古い入口 POST /knowledge/find と MCP の knowledge_search は中で同じエンジンを呼ぶ",
           ("auth", "audit", "confidential"),
           _o("knowledge/search_router.py", "knowledge/unified_search.py", "knowledge/search_index.py", "knowledge/router.py"), "ui",
           "新しい検索の道は作らず既存を束ねる: 手元の store.search（FTS＋bge-m3）・番号の完全一致 documents.find_by_identifier・欄の索引 search_index（別ファイル data/knowledge/search-index.sqlite3・FTS5 trigram・揺らぎは索引と問いで同じ fold・文書の updated が変われば作り直す）・"
@@ -283,13 +283,17 @@ ROUTES: tuple[Route, ...] = (
           "gateway.resolve_internal_target が同じ解決規則で実ポートへ解く。Strata・Maya・Radiance・Sly・Ollama へも同じ形。"
           "GPU の借り受け・載せ替えの調停は、ゲートウェイ経由（OpenCode・外部・箱）のほうが厚い（統合の計画 docs/PLAN-llm-gateway-unification.md 段 5）"),
     Route("llm-local-llama", "gateway", "llama", "gateway", "ローカル LLM への転送（GPU の受け入れ制御・必要なら読み込み）", ("loopback", "audit"),
-          _o("models_mgmt/gateway.py", "models_mgmt/llama.py"), "llm", "呼ばれたらロードする方式（起動中だけに絞らない）"),
+          _o("models_mgmt/gateway.py", "models_mgmt/llama.py"), "llm", "呼ばれたらロードする方式（起動中だけに絞らない）。アイドル解放の待ちは、降ろした同じモデルを 15 分以内に読み直すことが 2 回続いたら自動で伸ばす（P2。RuntimePolicy.idle_adaptive_extend・上限 idle_extend_max_minutes。載せ替え・Add-on への貸し出しの解放は待ちを見ないので邪魔しない）"),
     Route("llm-local-strata", "gateway", "strata", "gateway", "Strata への転送", ("loopback",),
-          _o("models_mgmt/strata_gateway.py", "models_mgmt/strata.py"), "llm"),
-    Route("llm-local-maya", "gateway", "maya", "gateway", "Maya（Maya-S・DS-XS）への転送", ("loopback",), _o("models_mgmt/maya_s.py"), "llm"),
+          _o("models_mgmt/strata_gateway.py", "models_mgmt/strata.py"), "llm",
+          "アイドル解放の待ちは、降ろした同じモデルを 15 分以内に読み直すことが 2 回続いたら自動で伸ばす（P2。RuntimePolicy.idle_adaptive_extend・上限 idle_extend_max_minutes。載せ替え・Add-on への貸し出しの解放は待ちを見ないので邪魔しない）"),
+    Route("llm-local-maya", "gateway", "maya", "gateway", "Maya（Maya-S・DS-XS）への転送", ("loopback",), _o("models_mgmt/maya_s.py"), "llm",
+          "アイドル解放の待ちは、降ろした同じモデルを 15 分以内に読み直すことが 2 回続いたら自動で伸ばす（P2。RuntimePolicy.idle_adaptive_extend・上限 idle_extend_max_minutes。載せ替え・Add-on への貸し出しの解放は待ちを見ないので邪魔しない）"),
     Route("llm-local-radiance", "gateway", "radiance", "gateway", "Radiance（podman のコンテナ）への転送", ("loopback",),
-          _o("models_mgmt/radiance.py", "models_mgmt/container_runtime.py"), "llm"),
-    Route("llm-local-sly", "gateway", "sly", "gateway", "Sly-Radiance への転送", ("loopback",), _o("models_mgmt/sly_radiance.py"), "llm"),
+          _o("models_mgmt/radiance.py", "models_mgmt/container_runtime.py"), "llm",
+          "アイドル解放の待ちは、降ろした同じモデルを 15 分以内に読み直すことが 2 回続いたら自動で伸ばす（P2。RuntimePolicy.idle_adaptive_extend・上限 idle_extend_max_minutes。載せ替え・Add-on への貸し出しの解放は待ちを見ないので邪魔しない）"),
+    Route("llm-local-sly", "gateway", "sly", "gateway", "Sly-Radiance への転送", ("loopback",), _o("models_mgmt/sly_radiance.py"), "llm",
+          "アイドル解放の待ちは、降ろした同じモデルを 15 分以内に読み直すことが 2 回続いたら自動で伸ばす（P2。RuntimePolicy.idle_adaptive_extend・上限 idle_extend_max_minutes。載せ替え・Add-on への貸し出しの解放は待ちを見ないので邪魔しない）"),
     Route("llm-steamos-node", "gateway", "steam_node", "gateway",
           "SteamOS のゲーム用 PC（ノードの代理 node-agent）への転送。/v1/* は代理が手元の llama-server へ中継し、/status・/health は代理が答える",
           ("auth", "no_secrets", "loopback"), ("node-agent/nodeagent.py", "node-agent/gamedetect.py"), "llm",
@@ -315,6 +319,12 @@ ROUTES: tuple[Route, ...] = (
           ("confidential", "approval", "audit", "ssrf_guard", "no_secrets"), _o("models_mgmt/nodes.py", "models_mgmt/node_router.py"), "llm",
           "宛先は登録時と通信のたびに ollama.validate_base_url（loopback か egress.lan_allowed_hosts の宛先だけ）で検査し、loopback 以外は egress.guarded_client（lan_policy）で固定の IP へ。リダイレクトは辿らない。"
           "手元と扱うのは、鍵あり・暗号化した通信（https は CA で検証できるか証明書の sha256 のピン留めが一致するときだけ。ほかは Tailscale・WireGuard・loopback）・利用者が trust_ack で明示して昇格した home_lan だけ（nodes.effective_trust）。external は守る資料に使わない"),
+    Route("llm-node-wake", "backend", "inference_nodes", "egress",
+          "寝ている推論ノードを Wake-on-LAN で起こす（マジックパケットを UDP のブロードキャストで 1 本送り、/v1/models が通るまで待つ。Settings の「起こす」ボタンと、ゲートウェイが寝ているノードにしかないモデルを要求されたときの自動の起こし）",
+          ("approval", "audit", "ssrf_guard"), _o("models_mgmt/node_wake.py", "models_mgmt/node_router.py"), "llm",
+          "送り先は家の LAN（プライベートの IPv4 の broadcast・既定はノードの /24）だけ。公開 IP・loopback・multicast は登録時と送る直前に断る（外のネットワークへは送らない）。"
+          "パケットは MAC を入れた 102 バイトだけで、鍵・プロンプトは載らない。自動で起こすのは power.auto_wake が入のノードだけ（既定は切）。"
+          "守る資料の要求は手元（home_lan）のノードだけ起こす。同じノードは 1 本にまとめ、失敗した直後は自動の起こしを 5 分控える。起こしは監査に残す"),
     Route("llm-node-registry", "frontend", "inference_nodes", "api",
           "推論ノードの登録・変更・削除・信頼の昇格・チャットの主のノード（Settings の「推論の機械」）",
           ("auth", "audit", "no_secrets", "ssrf_guard"), _o("models_mgmt/nodes_api.py", "models_mgmt/nodes.py"), "llm",
@@ -420,6 +430,11 @@ ROUTES: tuple[Route, ...] = (
           _o("addons/agent_mcp.py", "knowledge/noesis_tools.py"), "mcp",
           "MCP の相手のモデルは分からないので公開の区分だけ（行ごとに区分と protection を検査）。見張りの一覧・好み・調査の記録・金庫の分野は出さない（見張りの変化は notify-noesis-watch のローカルの仕事だけが引く）。ハブへは読む API だけ（LAN）。件数・大きさに上限",
           tools=("control_deck.noesis_search", "control_deck.noesis_read", "control_deck.noesis_changes")),
+    Route("mcp-board", "mcp", "news_hub", "mcp", "分散の掲示板（Noesis が正本）の道具 4 本: board_post（送り箱へ書く）・board_read（件数＋最大 5 行・他の担い手の書き込みは信頼しない資料の印）・board_ask（質問・期限と既定の動き）・board_claim（仕事の取得・延長・状態）", ("auth", "confidential", "no_secrets"),
+          _o("addons/agent_mcp.py", "board/tools.py", "board/guard.py", "board/outbox.py"), "mcp",
+          "書く前に判定シート（policy_sheet）を読むだけで区分を決める（公開で守る資料でなく Noesis へ送ってよいものだけ・区分が分からなければ書かない）・本文を守る資料の指紋（content_guard）と秘密らしい値の検査に通す・照合できなければ断る。"
+          "仕事の定義（task）と関門の出来事（outcome）は MCP から書けない。送り箱（手元の SQLite・uid で冪等）に溜めて news/hub_link.call の 1 本で正本へ送る（新しい経路なし）。取得は正本の原子的な claim（期限・取得の番号つき）を直接呼ぶ",
+          tools=("control_deck.board_post", "control_deck.board_read", "control_deck.board_ask", "control_deck.board_claim")),
     Route("mcp-patent", "mcp", "backend", "mcp",
           "特許の道具 2 本（patent_get: 番号で取る＝無ければ取り込む・書誌/要約/独立請求項/課題/解決手段を短く返す、patent_search: 語で探す＝番号・題名・出願人の最大 5 行）。AI アシスタントのチャットの道具 patent_get・patent_search も同じ中身",
           ("auth", "approval", "audit", "confidential"), _o("addons/agent_mcp.py", "knowledge/patent_tools.py", "workflows/chat_tools.py"), "mcp",
@@ -654,8 +669,12 @@ ROUTES: tuple[Route, ...] = (
           "鍵は配布先の環境変数 FLOW_APP_LLM_API_KEY（ControlDeck の鍵は同梱しない）"),
     Route("ext-research-search", "workflows", "web", "egress", "Web・学術・特許・市場の検索、ページの取得、フォーラム・Reddit の検索",
           ("confidential", "ssrf_guard", "approval"),
-          _o("workflows/research_tools.py", "workflows/external_search.py", "workflows/nodes.py", "workflows/research_keys.py"), "external",
+          _o("workflows/research_tools.py", "workflows/external_search.py", "workflows/nodes.py", "workflows/research_keys.py",
+             "workflows/research_links.py", "workflows/deep_research.py"), "external",
           "ensure_external_allowed を通る。秘密の会話・オフライン調査では通信の前に止まる。"
+          "Deep Research の段 2（2026-12-04）: 学術は OpenAlex・Semantic Scholar・arXiv などの検索（api.openalex.org・api.semanticscholar.org・export.arxiv.org）に加え、"
+          "DOI から open access の本文の URL を引く Unpaywall（api.unpaywall.org・キー不要・DOI の形だけ送る）、書いた後に出典の URL の生死を調べる HEAD（拒否されたら先頭だけの GET。"
+          "最大 40 件・同時 8・1 件 8 秒）。どれも external_search._client（egress の検査つき）で出る。設定 dr_search（既定 切・環境変数 CD_DR_SEARCH=1 で入。旧:  CD_DR_SEARCH=0 で切）。守る資料は URL が無いので対象外"
           "Workflow の http.request・ダウンロード・webhook ノードも同じ出口（egress.guarded_client）: 内部のアドレス（ループバック・LAN・メタデータ）と、"
           "リダイレクトで内部へ向かう先を断つ。LAN の機器を呼ぶときだけ管理者が設定 egress.lan_allowed_hosts に宛先を書く（ノードの設定・LLM は広げられない）"),
     Route("ext-web-collector", "backend", "web", "egress", "Web 収集（取得・ブラウザ・robots・データ API）", ("confidential", "ssrf_guard"),
@@ -819,7 +838,7 @@ ROUTES: tuple[Route, ...] = (
           ("auth", "audit", "path_check"), _o("features/registry.py", "features/cli.py", "features/playwright_browsers.py"), "external"),
     Route("ext-news-hub-link", "backend", "news_hub", "egress", "Noesis とのペアリング・差分の同期・仕事の貸し出し（LAN。リダイレクトを辿らない）",
           ("auth", "no_secrets", "audit", "ssrf_guard"),
-          _o("news/hub_link.py", "news/hub_route.py", "news/hub_sync.py", "news/hub_jobs.py", "news/hub_discovery.py", "knowledge/noesis_replica.py", "knowledge/noesis_migrate.py", "knowledge/noesis_docs_sync.py", "knowledge/federated.py", "knowledge/noesis_shadow.py", "knowledge/noesis_watch.py", "news/noesis_view.py"), "external",
+          _o("news/hub_link.py", "news/hub_route.py", "news/hub_sync.py", "news/hub_jobs.py", "news/hub_discovery.py", "knowledge/noesis_replica.py", "knowledge/noesis_migrate.py", "knowledge/noesis_docs_sync.py", "knowledge/federated.py", "knowledge/noesis_shadow.py", "knowledge/noesis_watch.py", "news/noesis_view.py", "board/outbox.py", "board/tools.py"), "external",
           "（N3: PC の写し knowledge/noesis_replica も、同じ hub_link.call の 1 本で /changes?shard= を読む。新しい通信の道は作らない。既定は切）"
           "（N4: 一般の公開の知識の移行 noesis_migrate は POST /knowledge/documents〔Noesis の入口 intake〕と GET /knowledge/manifest だけを同じ hub_link.call で呼ぶ。本番へは --linked --confirm-production のときだけ。"
           "機密（--sensitivity confidential）は Noesis の金庫の分野 general_vault へ、同じ POST /knowledge/documents〔include_vault・連携の鍵の vault の範囲〕と GET /knowledge/shards・manifest・戻しの DELETE /knowledge/documents だけ。守る資料〔protection.is_protected_doc〕は移さない）"

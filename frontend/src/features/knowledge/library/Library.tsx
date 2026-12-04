@@ -41,11 +41,11 @@ const HEAD: Record<LibraryCategory, string[]> = {
   research: ["問い・答え", "根拠・主張", "調べた日"],
 };
 const EMPTY_TEXT: Record<LibraryCategory, string> = {
-  patent: "特許公報はまだありません。Patent の「公報」で取得するか、「取り込みと設定」から入れると、ここに並びます。",
+  patent: "特許公報はまだありません。Patent の「公報」で取得するか、「入れる」から入れると、ここに並びます。",
   standard: "規格はまだありません。番号と入手のしかたを入れると、本文を保存できるか・AI に使えるかを判定して登録します。",
-  paper: "論文はまだありません。「取り込みと設定」から PDF を入れると、ここに並びます。",
+  paper: "論文はまだありません。「入れる」から PDF を入れると、ここに並びます。",
   book: "本はまだありません。「本を入れる」から DRM の無い PDF・EPUB を入れると、章ごとに読み取ってここに並びます。",
-  general: "一般の資料はまだありません。「取り込みと設定」から入れると、ここに並びます。",
+  general: "一般の資料はまだありません。「入れる」から入れると、ここに並びます。",
   research: "調査はまだありません。AI アシスタントで Web 調査などをすると、答えと根拠の資料がここに入ります。",
 };
 
@@ -414,7 +414,7 @@ function Empty({ data, category, q, filtered, broad, onBroad, onClear, onCategor
         {category === "book" && <p className="max-w-md text-xs text-zinc-500">機密として保存し、手元の LLM だけで使います（クラウドへは渡しません）。</p>}
         {category === "standard" ? (onAddStandard && <button type="button" className={secondaryButtonClass} onClick={onAddStandard}>規格を登録</button>)
           : category === "book" && onAddBook ? <button type="button" className={secondaryButtonClass} onClick={onAddBook}>本を入れる</button>
-          : <button type="button" className={secondaryButtonClass} onClick={onManage}>取り込みと設定</button>}
+          : <button type="button" className={secondaryButtonClass} onClick={onManage}>資料を入れる</button>}
       </Notice>
     );
   }

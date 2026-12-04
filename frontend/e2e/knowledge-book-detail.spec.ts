@@ -207,6 +207,7 @@ for (const width of [1280, 320]) {
     const posts = await stub(page, { big: true });
     await page.route("**/api/v1/knowledge/documents/general%3A7", (route) => route.fulfill({ json: { ...BOOK(), text: "冒頭の本文。".repeat(10), text_chars: 1_800_000, text_truncated: true, figure_assets: 2742 } }));
     await page.goto("/knowledge?tab=collections&doc=general%3A7");
+    await page.getByTestId("doc-read-figures").click();                               // 2026-12-04: 図と表は「読む」の読み方の札の中
     const ft = page.getByTestId("doc-figures-tables");
     await expect(ft.getByTestId("fig-count")).toHaveText("60 / 2742 点");
     await expect(ft.getByTestId("tab-count")).toHaveText("20 / 216 点");
@@ -218,7 +219,7 @@ for (const width of [1280, 320]) {
     expect(posts.some((p) => p.url.includes("page_from="))).toBe(true);
     await noHorizontalOverflow(page);
     await page.screenshot({ path: shot(`big-figures-${width}`), fullPage: true });
-    await page.getByTestId("doc-body").locator("summary").click();
+    await page.getByTestId("doc-read-text").click();
     await expect(page.getByTestId("body-more")).toContainText("1,800,000");
     await page.getByTestId("body-more").click();
     await expect(page.getByTestId("doc-body")).toContainText("（続きの本文）");
@@ -233,6 +234,7 @@ for (const width of [1280, 320]) {
     await presetExpert(page, false);
     const posts = await stub(page);
     await page.goto("/knowledge?tab=collections&doc=general%3A7");
+    await page.getByTestId("doc-tab-info").click();                                   // 2026-12-04: 読み直しは「概要」の「手入れ」
     await page.getByTestId("book-reread").click();
     const panel = page.getByTestId("book-reread-panel");
     for (const st of ["text", "layout", "chunks", "tables"]) await expect(panel.getByTestId(`stage-${st}`)).toBeChecked();   // 古い段は既定で全部
@@ -257,7 +259,7 @@ for (const width of [1280, 320]) {
     test.skip(!hasSession(), "ログイン情報がありません");
     await page.setViewportSize({ width, height: width === 320 ? 720 : 900 });
     await establishSession(page, context);
-    await presetExpert(page, false);
+    await presetExpert(page, true);                                                   // 2026-12-04: 作り直しはエキスパートの中（「入れる」）
     const posts = await stub(page);
     await page.route("**/api/v1/knowledge/rebuild", (route) => route.fulfill({ json: { retag_ai_answers: 0, reembed: 0, reingest_pdf: 0, describe_figures: 0 } }));
     await page.goto("/knowledge?tab=collections&view=manage");

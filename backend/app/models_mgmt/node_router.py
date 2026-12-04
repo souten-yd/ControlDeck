@@ -108,9 +108,30 @@ def _record(**fields: Any) -> None:
     _decisions.append({"at": time.strftime("%Y-%m-%dT%H:%M:%S"), **fields})
 
 
-async def wake_asleep(model: str, asleep: list[dict]) -> bool:
-    """将来の差し込み口: そのモデルを持つノードが asleep（応答なし・起こせる）しか無いとき、Wake-on-LAN で起こして
-    power.wake_timeout_s まで待ってから振る。起きたら True。いまは何もしない（電源の情報を持つだけ。起こす処理は別の段）。"""
+async def wake_asleep(model: str, asleep: list[dict], *, confidential: bool = False) -> bool:
+    """そのモデルを持つノードが asleep（応答なし・起こせる）しか無いとき、自動で起こして起きるまで待つ。起きたら True。
+    起こすのは power.auto_wake が入のノードだけ。起きる見込みが無い（直前に失敗・守る資料で手元でない・外への送信が止められている）ものは
+    起こさず False（呼び出し側が元の失敗を返す。他のノード・手元があれば plan_sync がそちらへ振っている）。"""
+    from app.models_mgmt import node_wake
+
+    for node in asleep:
+        power = nodes.normalize_power(None, node.get("power"))
+        if not power["auto_wake"] or node_wake.backing_off(node["id"]):
+            continue
+        if not nodes.is_hand(node):
+            if confidential:
+                continue
+            from app.security.offline import ensure_external_allowed
+
+            try:
+                ensure_external_allowed("外部のノードへの LLM 送信")
+            except Exception:  # noqa: BLE001 - 止められているなら起こしても使えない
+                continue
+        result = await node_wake.wake(node)
+        _record(model=model, chosen=None, skipped=f"{node['id']} を Wake-on-LAN で起こしました" if result["ok"]
+                else f"{node['id']} を起こせませんでした: {result['error']}"[:200], confidential=confidential)
+        if result["ok"]:
+            return True
     return False
 
 

@@ -25,6 +25,7 @@ class DeepPlan(BaseModel):
     search_queries: list[str] = Field(min_length=2, max_length=8)
     evaluation_criteria: list[str] = Field(default_factory=list, max_length=8)
     source_types: list[str] = Field(default_factory=lambda: ["web", "academic"], max_length=6)
+    query_purposes: list[str] = Field(default_factory=list, max_length=8)   # 段 2: search_queries と同じ順の「何を知るためか」
 
 
 class DeepAssessment(BaseModel):
@@ -33,6 +34,7 @@ class DeepAssessment(BaseModel):
     gaps: list[str] = Field(default_factory=list, max_length=6)
     contradictions: list[str] = Field(default_factory=list, max_length=6)
     next_queries: list[str] = Field(default_factory=list, max_length=6)
+    next_purposes: list[str] = Field(default_factory=list, max_length=6)
 
 
 PLAN_SCHEMA = {
@@ -63,6 +65,17 @@ ASSESSMENT_SCHEMA = {
 }
 
 
+def _with_purposes(schema: dict, field: str, count_field: str) -> dict:
+    out = json.loads(json.dumps(schema))
+    out["required"] = [*out["required"], field]
+    out["properties"][field] = {"type": "array", "maxItems": out["properties"][count_field]["maxItems"], "items": {"type": "string", "maxLength": 200}}
+    return out
+
+
+PLAN_SCHEMA_V2 = _with_purposes(PLAN_SCHEMA, "query_purposes", "search_queries")
+ASSESSMENT_SCHEMA_V2 = _with_purposes(ASSESSMENT_SCHEMA, "next_purposes", "next_queries")
+
+
 def _json_object(text: str) -> dict:
     decoder = json.JSONDecoder()
     for match in re.finditer(r"\{", text):
@@ -90,7 +103,7 @@ def _fallback_plan(query: str) -> DeepPlan:
     )
 
 
-async def _make_plan(query: str, complete: Complete) -> DeepPlan:
+async def _make_plan(query: str, complete: Complete, preview: str = "", search_mode: bool = False) -> DeepPlan:
     prompt = (
         "複雑な依頼を深く調査する計画を作ってください。単なる言い換えではなく、事実、仕組み、比較、"
         "限界・反証、実装や構造、統合可能性を検証できる問いへ分解します。GitHub URLやコード調査を含む場合は、"
@@ -98,11 +111,20 @@ async def _make_plan(query: str, complete: Complete) -> DeepPlan:
         "source_typesは必要に応じweb/academic/github/patent/market/direct/rag/local_codeから選びます。"
         "技術・科学はacademic、発明・競合技術はpatent、企業動向はmarketを積極的に併用します。指定JSONだけを返してください。"
     )
+    user = query
+    if search_mode:
+        prompt += (
+            "search_queriesは広く始めて絞る順に並べ（先頭は概観・全体像、後ろほど具体的な数値・一次資料・反証）、"
+            "query_purposesに各検索語の「何を知るためか」を同じ順で1文ずつ書く。"
+        )
+        if preview:
+            user = f"{query}\n\n下見の検索結果（計画の手がかり。ここにある語・主体・用語を使って、的を絞った検索語にする）:\n{preview}"
     try:
         raw = await complete(
-            [{"role": "system", "content": prompt}, {"role": "user", "content": query}],
+            [{"role": "system", "content": prompt}, {"role": "user", "content": user}],
             max_tokens=1400,
-            response_format={"type": "json_schema", "name": "deep_research_plan", "schema": PLAN_SCHEMA, "strict": True},
+            response_format={"type": "json_schema", "name": "deep_research_plan",
+                             "schema": PLAN_SCHEMA_V2 if search_mode else PLAN_SCHEMA, "strict": True},
         )
         return DeepPlan.model_validate(_json_object(raw))
     except Exception:
@@ -147,6 +169,7 @@ def _evidence_summary(sources: list[dict], limit_chars: int = 24_000) -> str:
 
 async def _assess(
     query: str, plan: DeepPlan, sources: list[dict], round_number: int, complete: Complete,
+    learned: str = "", search_mode: bool = False,
 ) -> DeepAssessment:
     assessment_sources = _select_evidence(sources, max_sources=32)
     prompt = (
@@ -155,11 +178,17 @@ async def _assess(
         "\n\n各サブ質問が複数の独立した根拠で覆われているか、一次情報、反証、最新性、コード構造の観点で評価してください。"
         "不足を埋める重複しない次の検索語を返します。資料数だけで十分と判断しないでください。指定JSONだけを返してください。"
     )
+    if search_mode:
+        if learned:
+            prompt += "\n\n直前までの学び（これを踏まえ、既に分かったことの繰り返しでなく、残る不足を絞って突く検索語にする）:\n" + learned
+        prompt += "\n次の検索語ごとに next_purposes へ「何を知るためか」を同じ順で1文ずつ書く。重要な結論は独立した2つ以上の出典があるかも評価する。"
+
     try:
         raw = await complete(
             [{"role": "system", "content": "あなたは厳格な調査coverage評価器です。"}, {"role": "user", "content": prompt}],
             max_tokens=1200,
-            response_format={"type": "json_schema", "name": "deep_research_assessment", "schema": ASSESSMENT_SCHEMA, "strict": True},
+            response_format={"type": "json_schema", "name": "deep_research_assessment",
+                             "schema": ASSESSMENT_SCHEMA_V2 if search_mode else ASSESSMENT_SCHEMA, "strict": True},
         )
         return DeepAssessment.model_validate(_json_object(raw))
     except Exception:
@@ -180,6 +209,7 @@ def _select_evidence(sources: list[dict], max_sources: int = 36) -> list[dict]:
         sources,
         key=lambda source: (
             0 if str(source.get("source") or "").startswith("GitHub") else 1,
+            {"primary": 0, "secondary": 1, "low": 2}.get(str(source.get("quality") or ""), 1),   # 段 2: 一次資料を先に・低品質は後ろ
             -len(str(source.get("snippet") or "")),
         ),
     )
@@ -197,13 +227,19 @@ def _select_evidence(sources: list[dict], max_sources: int = 36) -> list[dict]:
     return selected
 
 
+def _quality_label(source: dict) -> str:
+    from app.workflows.research_source_quality import label
+
+    return label(source)
+
+
 def _build_corpus(sources: list[dict], max_chars: int = 90_000) -> str:
     chunks: list[str] = []
     used = 0
     for index, source in enumerate(sources, 1):
         excerpt = str(source.get("snippet") or "")[:6000]
         chunk = (
-            f"[{index}] ({source.get('source','')}; {source.get('kind','')}) {source.get('title','')}\n"
+            f"[{index}] ({source.get('source','')}; {source.get('kind','')}{_quality_label(source)}) {source.get('title','')}\n"
             f"URL: {source.get('url','')}\n取得クエリ: {source.get('query','')}\n{excerpt}"
         )
         remaining = max_chars - used
@@ -245,8 +281,18 @@ async def _synthesize(
     query: str, plan: DeepPlan, sources: list[dict], assessment: DeepAssessment,
     coverage_limits: list[str], complete: Complete, *, max_context_chars: int = 90_000,
     max_report_tokens: int = 32_768, llm_parallel: int = 1, weak_note: bool = True, edit_pass: bool = True,
+    context_mode: bool = False, fulltext: dict[str, str] | None = None, notes: list[dict] | None = None,
+    search_mode: bool = False, writing_mode: bool = False,
 ) -> tuple[str, dict]:
-    corpus = _build_corpus(sources, max_chars=max_context_chars)
+    from app.workflows import research_context as rc
+
+    fulltext = fulltext or {}
+    if context_mode:   # 段 1: 本文の先頭で切らず、問いに関連する塊を選ぶ
+        corpus = await rc.build_corpus(sources, fulltext, f"{query} {plan.objective}", max_chars=max_context_chars, key_of=_source_key)
+    else:
+        corpus = _build_corpus(sources, max_chars=max_context_chars)
+    number_of = {_source_key(source): i for i, source in enumerate(sources, 1)}
+    notes_refs_all: set[int] = set()
     system = (
         "あなたはDeep Researchアナリストです。与えられた根拠だけを使い、日本語の監査可能な長文レポートを作成します。"
         "事実主張には必ず[番号]を付け（出典の印は根拠の見出しにある半角の[1]のような数字だけ。[R1]・[RA]・[A]のように英字を混ぜた印は作らない）、数値（単位つきの数・％など）と固有の事実はその直後に[番号]を付け、異なる資料を相互確認します。検索結果一覧の紹介で終わらず、因果、構造、比較、"
@@ -259,9 +305,16 @@ async def _synthesize(
     common_user = (
         f"調査依頼: {query}\n\n目的: {plan.objective}\n\nサブ質問:\n- " + "\n- ".join(plan.sub_questions) +
         "\n\n最終coverage評価:\n" + json.dumps(assessment.model_dump(), ensure_ascii=False) +
-        "\n\n取得上の制限:\n- " + ("\n- ".join(coverage_limits) if coverage_limits else "特記事項なし") +
-        "\n\n根拠:\n" + corpus
+        "\n\n取得上の制限:\n- " + ("\n- ".join(coverage_limits) if coverage_limits else "特記事項なし")
     )
+    if not context_mode:
+        common_user += "\n\n根拠:\n" + corpus
+    if search_mode:
+        system += (
+            "根拠の見出しの「質: 一次・二次・低」は資料の質の印です。一次資料（公式・論文・規格・メーカー）を優先し、"
+            "質が低の資料だけを根拠に事実を断定しない（使うなら「〜とされる」と留め、一次資料が無いと書く）。"
+            "要約・結論に書く重要な主張は、独立した（別の組織の）2つ以上の出典を付ける。1組織の出典しか無い主張は単独の出典と明記する。"
+        )
     section_specs = [
         ("エグゼクティブサマリー", "重要な結論、判断根拠、利用者への影響を先にまとめる"),
         ("調査範囲と方法", "検索範囲、資料種別、評価方法、取得限界を監査可能に示す"),
@@ -271,6 +324,16 @@ async def _synthesize(
         ("結論と次の行動", "優先順位付きの結論、実施案、検証方法を具体化する"),
     ]
     from app.workflows import research_quality as rq
+    from app.workflows import research_writing as rw
+
+    question_kind = rw.classify_question(query)
+    if writing_mode:   # 段 3: 問いの種類で型を変える（冒頭の結論＋確信度・表・限界と反対の見方・洞察の節）
+        section_specs = rw.section_specs(question_kind)
+        system += (
+            "レポートの型: 冒頭の章は結論3〜5行・確信度・最大の不確かさを必ず含める。比較の軸が2つ以上ある箇所はMarkdownの表にする"
+            "（セルには数値と条件と[番号]。資料に無いセルは「資料なし」と書き、推測で埋めない）。"
+            "「限界・不確かな点・反対の見方」の章では結論への反対の見方を必ず示す。"
+        )
 
     # 章ごとの担当範囲を先に決め、同じ事実を複数の章に書かせない（章は並列に書くので互いの内容を知らない）
     scope = "\n".join(f"- {t}: {rq.SECTION_SCOPE[t]}" for t, _ in section_specs if t in rq.SECTION_SCOPE)
@@ -285,14 +348,39 @@ async def _synthesize(
         # 総予算を6章へ均等配分する。一章だけが使い切って後半章を欠落させない。
         # 128K設定では一章あたり約21Kまで継続できる。
         initial_tokens = min(4096, max(1024, section_budget - min(4096, section_budget // 3)))
-        prompt = (
-            f"{common_user}\n\nこの応答では「## {title}」章だけを書いてください。{instruction}。"
+        tail = (
+            f"\n\nこの応答では「## {title}」章だけを書いてください。{instruction}。"
             "他章へ進まず、章を省略・途中終了しないでください。完結した末尾に必ず " + SECTION_COMPLETE + " を付けます。"
         )
-        messages = [{"role": "system", "content": system}, {"role": "user", "content": prompt}]
+        if context_mode:
+            # 章ごとに、その章に必要なメモと塊だけを渡す（全章に同じ生の抜粋を渡さない）。文脈の超過は段階的に切り詰める
+            focus = f"{title} {instruction} {plan.objective}"
+            memo, memo_refs = rc.render_notes(notes or [], number_of, focus)
+            notes_refs_all.update(memo_refs)
+
+            async def make_messages(scale: float) -> list[dict]:
+                part = await rc.build_corpus(sources, fulltext, focus, max_chars=int(max_context_chars * scale / 2.5), key_of=_source_key)
+                body = (f"{common_user}\n\n学びのメモ（出典番号つき。章の骨組みに使う）:\n{memo or '（なし）'}"
+                        f"\n\n根拠（この章に関連する塊）:\n{part}{tail}")
+                return [{"role": "system", "content": system}, {"role": "user", "content": body}]
+
+            messages = []
+        else:
+            messages = [{"role": "system", "content": system}, {"role": "user", "content": f"{common_user}{tail}"}]
         requested = initial_tokens
         async with gate:
-            text = await complete(messages, max_tokens=initial_tokens)
+            if context_mode:
+                text = None
+                for scale in rc.SHRINK_SCALES:
+                    messages = await make_messages(scale)
+                    try:
+                        text = await complete(messages, max_tokens=initial_tokens)
+                        break
+                    except Exception as exc:  # noqa: BLE001
+                        if not rc.is_context_overflow(exc) or scale == rc.SHRINK_SCALES[-1]:
+                            raise
+            else:
+                text = await complete(messages, max_tokens=initial_tokens)
             section_used = initial_tokens
             complete_marker = SECTION_COMPLETE in text
             merged = text.replace(SECTION_COMPLETE, "").strip()
@@ -355,6 +443,10 @@ async def _synthesize(
     metrics["stray_citation_marks"] = stray_marks
     metrics["duplicates_merged"] = len(merged_dups)
     metrics["edit_pass"] = edit_stat
+    if writing_mode:
+        metrics["writing"] = rw.structure_report(report, question_kind)
+    if context_mode:
+        metrics["context"] = {"notes": len(notes or []), **rc.notes_report_consistency(notes_refs_all, report, len(sources))}
     section_metrics = {
         "section_count": len(sections), "completed_sections": len(sections) - len(incomplete),
         "possibly_truncated_sections": incomplete, "requested_token_budget": requested_tokens,
@@ -368,7 +460,12 @@ async def _synthesize(
             f"草稿:\n{report}\n\n根拠:\n{corpus}"
         )
         try:
-            revised = await complete([{"role": "system", "content": system}, {"role": "user", "content": revision}], max_tokens=8192)
+            if context_mode:
+                revised = await rc.complete_shrinking(
+                    complete, lambda sc: [{"role": "system", "content": system}, {"role": "user", "content": revision.replace(corpus, corpus[: int(len(corpus) * sc)])}],
+                    max_tokens=8192)
+            else:
+                revised = await complete([{"role": "system", "content": system}, {"role": "user", "content": revision}], max_tokens=8192)
             revised_metrics = citation_metrics(revised, len(sources))
             if len(revised) >= int(len(report) * 0.85) and not revised_metrics["invalid_citations"] and (
                 revised_metrics["citation_coverage"], revised_metrics["cited_sources"]
@@ -392,8 +489,13 @@ async def _synthesize(
                 "レポート全体を返してください。\n\n支えが弱い文:\n" + listing +
                 f"\n\nレポート:\n{report}\n\n根拠:\n{corpus}"
             )
-            revised = await complete([{"role": "system", "content": system}, {"role": "user", "content": fix}],
-                                     max_tokens=max(8192, min(max_report_tokens, 16384)))
+            fix_tokens = max(8192, min(max_report_tokens, 16384))
+            if context_mode:
+                revised = await rc.complete_shrinking(
+                    complete, lambda sc: [{"role": "system", "content": system}, {"role": "user", "content": fix.replace(corpus, corpus[: int(len(corpus) * sc)])}],
+                    max_tokens=fix_tokens)
+            else:
+                revised = await complete([{"role": "system", "content": system}, {"role": "user", "content": fix}], max_tokens=fix_tokens)
             revised_claims = check_claims(revised, sources)
             revised_metrics = citation_metrics(revised, len(sources))
             if (len(revised) >= int(len(report) * 0.8) and not revised_metrics["invalid_citations"]
@@ -421,6 +523,8 @@ async def run_deep_research(
     initial_sources: list[dict] | None = None,
     max_sources: int = 36, llm_parallel: int = 1, verify: bool = True, verify_time_budget_s: float | None = None,
     verify_parallel: "int | Callable[[], int] | None" = None,
+    context_mode: bool = False, search_mode: bool = False, writing_mode: bool = False, resolve_oa: Callable[[str], Awaitable[str]] | None = None,
+    check_links: "Callable[[list[str]], Awaitable[dict[str, str]]] | None" = None,
 ) -> dict:
     # LLM 呼び出しの数と最大同時数を測る（llm_parallel=1 なら従来どおり 1）
     llm_stats = {"calls": 0, "active": 0, "max_active": 0}
@@ -439,8 +543,23 @@ async def run_deep_research(
         if progress:
             progress(phase, label, round_number, details)
 
+    from app.workflows.research_verify import BudgetLedger
+
+    ledger = BudgetLedger(max_search_calls)  # 検索の予算を段ごとに予約（不足の補完・矛盾と反証は検証の段のために残す）
+    search_calls = 0
+    preview = ""
+    if search_mode and "web" in (requested_source_types or ["web"]):
+        # 段 2: 計画の前に下見の検索を 1 回（LLM は呼ばない・検索予算の「概観」から 1 件）
+        emit("preview", "下見の検索で計画の手がかりを集める")
+        if ledger.take("overview"):
+            search_calls += 1
+            try:
+                found = await web_search(query[:300], 6)
+                preview = "\n".join(f"- {str(r.get('title') or '')[:120]}: {str(r.get('snippet') or '')[:200]}" for r in found[:6])
+            except Exception:  # noqa: BLE001  下見の失敗で調査は止めない
+                preview = ""
     emit("plan", "調査計画を作成中")
-    plan = await _make_plan(query, complete)
+    plan = await _make_plan(query, complete, preview, search_mode)
     if requested_source_types:
         allowed = {"web", "academic", "github", "patent", "market", "direct", "rag", "local_code"}
         selected_types = [value for value in requested_source_types if value in allowed]
@@ -448,17 +567,23 @@ async def run_deep_research(
             plan.source_types = list(dict.fromkeys(selected_types))[:6]
     emit("plan_ready", f"{len(plan.sub_questions)}個の検証項目を計画", details=plan.model_dump())
     pending = list(plan.search_queries)
+    purposes: dict[str, str] = {}      # 検索語 → 何を知るためか（段 2）
+    for q_text, purpose in zip(plan.search_queries, plan.query_purposes):
+        purposes[" ".join(q_text.split()).casefold()] = purpose[:200]
+    oa_done: set[str] = set()
     seen_queries: set[str] = set()
     source_by_key: dict[str, dict] = {}
     fetched_urls: set[str] = set()
     inspected_repositories: set[tuple[str, str]] = set()
     coverage_limits: list[str] = []
-    from app.workflows.research_verify import BudgetLedger
-
-    ledger = BudgetLedger(max_search_calls)  # 検索の予算を段ごとに予約（不足の補完・矛盾と反証は検証の段のために残す）
-    search_calls = 0
     rounds = 0
     assessment = DeepAssessment()
+    from app.workflows import research_context as rc
+
+    fulltext: dict[str, str] = {}     # 段 1: 取得した本文の全体（資料の dict には載せない＝保存・応答を太らせない）
+    notes: list[dict] = []
+    noted_keys: set[str] = set()
+    notes_stats = {"calls": 0, "raw": 0, "kept": 0}
 
     for item in initial_sources or []:
         source = _normalize_source(item, str(item.get("source") or "provided"), query)
@@ -491,7 +616,8 @@ async def run_deep_research(
             break
         rounds = round_number
         stage = "overview" if round_number == 1 else "quantitative" if round_number == 2 else "origin"
-        emit("round", f"探索ラウンド {round_number}/{max_rounds}", round_number, queries=queries)
+        emit("round", f"探索ラウンド {round_number}/{max_rounds}", round_number, queries=queries,
+             purposes=[purposes.get(" ".join(x.split()).casefold(), "") for x in queries] if search_mode else None)
         tasks: list[Awaitable[list[dict]]] = []
         if "web" in plan.source_types:
             for search_query in queries:
@@ -524,6 +650,10 @@ async def run_deep_research(
             if key and key not in source_by_key and len(source_by_key) < 120:
                 source_by_key[key] = source
                 new_count += 1
+        if context_mode and round_number >= 2 and new_count == 0:
+            # 新しい資料が出なくなった（回数の上限は別に残る）。評価の呼び出しも省く
+            coverage_limits.append(f"ラウンド {round_number} で新しい資料が出なかったため探索を終了")
+            break
 
         # GitHub repositoryはmetadata/tree/主要コード/静的symbol索引まで展開する。
         from app.workflows.github_research import extract_repositories, inspect_repository
@@ -556,7 +686,7 @@ async def run_deep_research(
         if fetch_candidates:
             emit("fetch", f"{len(fetch_candidates)}ページの本文を取得", round_number)
         texts = await asyncio.gather(
-            *(page_fetch(str(source["url"]), 6000) for source in fetch_candidates),
+            *(page_fetch(str(source["url"]), rc.FETCH_CHARS if context_mode else 6000) for source in fetch_candidates),
             return_exceptions=True,
         )
         for source, text in zip(fetch_candidates, texts):
@@ -566,10 +696,49 @@ async def run_deep_research(
                 continue
             if text and len(text) > len(str(source.get("snippet") or "")):
                 source["snippet"] = text[:12_000]
+                if context_mode:
+                    fulltext[_source_key(source)] = text[: rc.FULLTEXT_KEEP]
+
+        if search_mode and resolve_oa is not None:
+            # 学術: 論文の本文（open access）を取る。書誌が持つ URL を先に、無ければ DOI から Unpaywall
+            papers = [x for x in source_by_key.values() if x.get("kind") == "paper" and x.get("url") and x["url"] not in oa_done][:3]
+            for paper in papers:
+                oa_done.add(paper["url"])
+                meta = paper.get("meta") or {}
+                oa_url = str(meta.get("pdf") or meta.get("oa") or "")
+                try:
+                    if not oa_url and "doi.org/" in paper["url"]:
+                        oa_url = await resolve_oa(paper["url"])
+                    text = await page_fetch(oa_url, rc.FETCH_CHARS) if oa_url else ""
+                except Exception as exc:  # noqa: BLE001
+                    coverage_limits.append(f"論文本文「{paper['url'][:100]}」: {type(exc).__name__}")
+                    continue
+                if text and len(text) > len(str(paper.get("snippet") or "")):
+                    paper["snippet"] = text[:12_000]
+                    fulltext[_source_key(paper)] = text[: rc.FULLTEXT_KEEP]
+                    paper["fulltext_from"] = "open_access"
+
+        if context_mode:
+            # 学びのメモ: 新しく読んだ資料（本文を取れたもの優先）から 1 回の呼び出しで作る。失敗しても調査は続く
+            pool = [(k, src, fulltext.get(k) or str(src.get("snippet") or "")) for k, src in source_by_key.items() if k not in noted_keys]
+            pool = [item for item in pool if len(item[2]) >= 200]
+            pool.sort(key=lambda item: item[0] not in fulltext)
+            batch = pool[: rc.NOTE_BATCH]
+            if batch:
+                emit("notes", f"{len(batch)}件の資料から学びのメモを作成", round_number)
+                noted_keys.update(item[0] for item in batch)
+                new_notes, st = await rc.extract_notes(complete, query + " / " + " / ".join(plan.sub_questions[:4]), batch)
+                notes.extend(new_notes)
+                notes_stats["calls"] += 1
+                notes_stats["raw"] += st.get("raw", 0)
+                notes_stats["kept"] += st.get("kept", 0)
 
         current_sources = list(source_by_key.values())
         emit("assess", f"{len(current_sources)}件の根拠coverageを評価", round_number, new_sources=new_count)
-        assessment = await _assess(query, plan, current_sources, round_number, complete)
+        learned = "\n".join("- " + n["text"] for n in notes[-12:]) if search_mode else ""
+        assessment = await _assess(query, plan, current_sources, round_number, complete, learned, search_mode)
+        for q_text, purpose in zip(assessment.next_queries, assessment.next_purposes):
+            purposes[" ".join(q_text.split()).casefold()] = purpose[:200]
         emit(
             "coverage", f"coverage {assessment.coverage_score}% · 未解決 {len(assessment.gaps)}件",
             round_number, assessment=assessment.model_dump(), sources=len(current_sources),
@@ -585,12 +754,18 @@ async def run_deep_research(
 
     if not source_by_key:
         raise RuntimeError("Deep Researchで根拠を取得できませんでした")
+    quality_counts = None
+    if search_mode:
+        from app.workflows.research_source_quality import apply_quality
+
+        quality_counts = apply_quality(list(source_by_key.values()))
     selected = _select_evidence(list(source_by_key.values()), max_sources=max_sources)
     emit("synthesize", f"{len(selected)}件の根拠からレポートを統合", rounds)
     report, metrics = await _synthesize(
         query, plan, selected, assessment, coverage_limits, complete,
         max_context_chars=max_evidence_chars, max_report_tokens=max_report_tokens,
         llm_parallel=llm_parallel, weak_note=not verify,
+        context_mode=context_mode, fulltext=fulltext, notes=notes, search_mode=search_mode, writing_mode=writing_mode,
     )
     verification: dict | None = None
     if verify:
@@ -636,6 +811,25 @@ async def run_deep_research(
         except Exception as exc:  # 検証の失敗で調査全体を落とさない。ただし未検証であることを残す
             verification = {"status": "unverified", "error": type(exc).__name__}
             report += "\n\n> 検証の段が失敗したため、このレポートは検証されていません。"
+    extra: dict = {}
+    if search_mode:
+        from app.workflows.research_source_quality import apply_quality, mark_single_source
+
+        apply_quality(selected)
+        report, single = mark_single_source(report, selected)
+        extra = {"single_source": single, "source_quality": quality_counts, "query_purposes": purposes}
+        if check_links is not None:
+            cited = {int(n) for n in re.findall(r"\[(\d{1,3})\]", report) if 1 <= int(n) <= len(selected)}
+            emit("links", f"出典 {len(cited)}件の URL の生死を確認", rounds)
+            states = await check_links([str(selected[n - 1].get("url") or "") for n in sorted(cited)])
+            for source in selected:
+                if source.get("url") in states:
+                    source["link"] = states[source["url"]]
+            dead = [n for n in sorted(cited) if states.get(str(selected[n - 1].get("url") or "")) == "dead"]
+            extra["links"] = {"checked": len(states), "dead": dead,
+                              "blocked": sum(v == "blocked" for v in states.values()), "alive": sum(v == "alive" for v in states.values())}
+            if dead:
+                report += "\n\n> 到達できなかった出典（リンク切れの可能性）: " + "、".join(f"[{n}]" for n in dead)
     emit("verify", f"引用coverage {metrics['citation_coverage'] * 100:.0f}% · 出典の支え "
          f"{metrics.get('supported_ratio', 1.0) * 100:.0f}%（弱い主張 {metrics.get('weak_claims', 0)}件）", rounds, metrics=metrics)
     return {
@@ -647,6 +841,7 @@ async def run_deep_research(
             "coverage": assessment.model_dump(), "citation_metrics": metrics,
             "coverage_limits": coverage_limits[:30], "plan": plan.model_dump(),
             "verification": verification, "search_budget": ledger.snapshot(),
+            **extra, "search_mode": search_mode, "context_mode": context_mode, "notes": notes_stats if context_mode else None,
             "llm": {"calls": llm_stats["calls"], "max_concurrent": llm_stats["max_active"], "parallel": llm_parallel},
         },
     }

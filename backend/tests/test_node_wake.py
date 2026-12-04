@@ -1,0 +1,227 @@
+"""推論の機械の Wake-on-LAN（パケットの形・宛先の検査・1 本化・起きるまで待つ・上限で諦める・振り分けからの自動の起こし）。
+
+目的: 寝ている推論ノードを、家の LAN の外へ何も出さずに起こせること。
+(1) マジックパケットが FF×6＋MAC×16（102 バイト）であること
+(2) 送り先が家の LAN（プライベート）だけで、公開 IP・loopback・multicast は登録でも送る直前でも断ること
+(3) 同じノードへ同時に何度頼んでも、パケットを送る起こしは 1 本にまとまること
+(4) 起きたら（健康確認が通ったら）待ちを終え、上限を過ぎたら理由つきで失敗し、直後の自動の起こしは控えること
+(5) ゲートウェイは「寝ているノードにしかないモデル」を auto_wake が入のときだけ起こして振り、切なら起こさず 503、守る資料は手元でないノードを起こさないこと
+根拠: 2026-12-04 利用者「推論の機械の設定は、寝ている場合も想定して WoL などの機能もつけて」。設計案 ~/ControlDeck-評価/2026-12-03-複数の機械の構成の設計案.md「第 2 段の状態」。
+対象: feature:ai-gateway, api:POST /api/v1/inference-nodes, file:backend/app/models_mgmt/node_wake.py, file:backend/app/models_mgmt/node_router.py
+評価: 本物のパケットは送らない（node_wake._send_udp を差し替える）。「起きる」は、同じポートで模擬のノードを立て直して表す。
+"""
+from __future__ import annotations
+
+import asyncio
+
+import pytest
+
+from app.models_mgmt import node_router, node_wake, nodes
+from tests.conftest import CSRF_HEADERS
+from tests.test_inference_nodes import Mock, mocks, no_local  # noqa: F401  (fixture)
+
+BCAST = "192.168.1.255"
+POWER = {"wake": "wol", "mac_address": "AA-BB-CC-DD-EE-FF", "broadcast": BCAST, "auto_wake": True}
+
+
+@pytest.fixture(autouse=True)
+def fast(monkeypatch):
+    monkeypatch.setattr(node_wake, "POLL_INTERVAL_S", 0.05)
+    monkeypatch.setattr(node_wake, "RESEND_INTERVAL_S", 600.0)
+    yield
+    node_wake.reset()
+
+
+class Sender:
+    """本物の代わりの送り口。記録だけして、wake_on_send が真なら寝ている模擬のノードを起こす（同じポートで立て直す）。"""
+
+    def __init__(self, monkeypatch, revive=None):
+        self.sent: list[tuple[bytes, str, int]] = []
+        self.revive = revive
+        self.revived: Mock | None = None
+        monkeypatch.setattr(node_wake, "_send_udp", self)
+
+    def __call__(self, packet, dest, port):
+        self.sent.append((packet, dest, port))
+        if self.revive and self.revived is None:
+            self.revived = self.revive()
+
+
+def _sleeping(mocks, *, power=None, on_demand=True):  # noqa: F811
+    """登録して 1 回確かめ（モデルを覚えさせ）、その後に止めて「寝ている」状態にする。(node, 立て直す関数)"""
+    m = mocks()
+    node = nodes.create(name="pc", base_url=m.url, api_key="k", on_demand=on_demand, trust="home_lan", trust_ack=True,
+                        power=power or POWER, node_id="pc")
+    asyncio.run(nodes.probe(node))
+    port = m.port
+    m.close()
+    asyncio.run(nodes.probe(nodes.get("pc")))
+    assert nodes.view(nodes.get("pc"))["status"] == "asleep"
+    return nodes.get("pc"), lambda: mocks(port=port)
+
+
+def test_magic_packet_shape():
+    packet = node_wake.magic_packet("AA-bb-cc-dd-ee-0f")
+    assert len(packet) == 102 and packet[:6] == b"\xff" * 6
+    assert packet[6:] == bytes.fromhex("aabbccddee0f") * 16
+    for bad in ("", "aa:bb:cc:dd:ee", "gg:bb:cc:dd:ee:ff", "aabbccddeeff"):
+        with pytest.raises(node_wake.WakeError):
+            node_wake.magic_packet(bad)
+
+
+@pytest.mark.parametrize("ok", ["192.168.1.255", "10.0.0.255", "172.16.5.255", "169.254.255.255", "255.255.255.255"])
+def test_destination_allows_only_lan(ok):
+    assert str(node_wake.allowed_endpoint(ok)) == ok
+
+
+@pytest.mark.parametrize("bad", ["8.8.8.8", "1.1.1.255", "127.0.0.1", "224.0.0.1", "0.0.0.0", "100.64.1.255",
+                                 "example.com", "fe80::1", "", "240.0.0.1"])
+def test_destination_refuses_outside_lan(bad):
+    with pytest.raises(node_wake.WakeError):
+        node_wake.allowed_endpoint(bad)
+
+
+def test_registration_validates_mac_ip_port(mocks):  # noqa: F811
+    m = mocks()
+    for power in ({"wake": "wol", "mac_address": "zz"}, {"wake": "wol", "mac_address": "aa:bb:cc:dd:ee:ff", "broadcast": "8.8.8.8"},
+                  {"wake": "wol", "mac_address": "aa:bb:cc:dd:ee:ff", "broadcast": "not-an-ip"},
+                  {"wake": "wol", "mac_address": "aa:bb:cc:dd:ee:ff", "wake_port": 0},
+                  {"wake": "wol", "mac_address": "aa:bb:cc:dd:ee:ff", "wake_port": 70000}):
+        with pytest.raises(nodes.NodeError):
+            nodes.create(name="x", base_url=m.url, api_key="k", power=power)
+    node = nodes.create(name="x", base_url=m.url, api_key="k", power={"wake": "wol", "mac_address": "aa:bb:cc:dd:ee:ff"})
+    assert node["power"]["wake_port"] == 9 and node["power"]["wake_timeout_s"] == 120 and node["power"]["broadcast"] == ""
+
+
+def test_default_broadcast_is_node_subnet():
+    assert node_wake.default_broadcast("http://192.168.7.42:8080/v1") == "192.168.7.255"
+    assert node_wake.default_broadcast("http://127.0.0.1:8080/v1") == ""        # loopback・名前は決められない
+    assert node_wake.default_broadcast("https://mac-mini.tailnet:8080/v1") == ""
+    node = {"base_url": "http://192.168.7.42:8080/v1", "power": {"wake": "wol", "mac_address": "aa:bb:cc:dd:ee:ff"}}
+    assert node_wake.target_of(node)[2:] == ("192.168.7.255", 9)
+    with pytest.raises(node_wake.WakeError):                                      # 送る直前にも検査する（保存の値が改ざんされても外へ出ない）
+        node_wake.target_of({**node, "power": {**node["power"], "broadcast": "8.8.8.8"}})
+
+
+def test_wake_sends_once_and_waits_until_up(mocks, monkeypatch):  # noqa: F811
+    node, revive = _sleeping(mocks)
+    sender = Sender(monkeypatch, revive)
+    result = asyncio.run(node_wake.wake(node))
+    assert result["ok"] is True and len(sender.sent) == 1
+    packet, dest, port = sender.sent[0]
+    assert packet == node_wake.magic_packet("aa:bb:cc:dd:ee:ff") and dest == BCAST and port == 9
+    assert nodes.view(nodes.get("pc"))["status"] == "up"
+
+
+def test_concurrent_wakes_become_one(mocks, monkeypatch):  # noqa: F811
+    node, revive = _sleeping(mocks)
+    sender = Sender(monkeypatch, revive)
+
+    async def go():
+        results = await asyncio.gather(*[node_wake.wake(node) for _ in range(5)])
+        return results
+
+    results = asyncio.run(go())
+    assert all(r["ok"] for r in results) and len(sender.sent) == 1
+
+
+def test_gives_up_at_timeout_with_reason_and_backs_off(mocks, monkeypatch):  # noqa: F811
+    node, _ = _sleeping(mocks)
+    sender = Sender(monkeypatch)                      # 送っても起きない
+    real = nodes.normalize_power
+    monkeypatch.setattr(nodes, "normalize_power", lambda v, c=None: {**real(v, c), "wake_timeout_s": 0.3})
+    result = asyncio.run(node_wake.wake(node))
+    assert result["ok"] is False and "応答しませんでした" in result["error"] and len(sender.sent) == 1
+    assert node_wake.backing_off("pc")
+    assert asyncio.run(node_router.wake_asleep("mock-m", [node])) is False          # 直後の自動の起こしは控える
+    assert len(sender.sent) == 1
+    assert nodes.view(nodes.get("pc"))["wake_last"]["ok"] is False
+
+
+def test_resends_while_waiting(mocks, monkeypatch):  # noqa: F811
+    node, _ = _sleeping(mocks)
+    sender = Sender(monkeypatch)
+    monkeypatch.setattr(node_wake, "RESEND_INTERVAL_S", 0.1)
+    real = nodes.normalize_power
+    monkeypatch.setattr(nodes, "normalize_power", lambda v, c=None: {**real(v, c), "wake_timeout_s": 0.4})
+    asyncio.run(node_wake.wake(node))
+    assert len(sender.sent) >= 2
+
+
+def test_status_shows_waking_while_waiting(mocks, monkeypatch):  # noqa: F811
+    node, revive = _sleeping(mocks)
+    Sender(monkeypatch, revive)
+    monkeypatch.setattr(node_wake, "POLL_INTERVAL_S", 0.3)
+
+    async def go():
+        task = node_wake.start(node)
+        await asyncio.sleep(0.05)
+        during = nodes.view(nodes.get("pc"))
+        await task
+        return during
+
+    during = asyncio.run(go())
+    assert during["status"] == "waking" and during["warming"] is True
+    assert nodes.view(nodes.get("pc"))["status"] == "up"
+
+
+def test_auto_wake_off_does_not_wake(mocks, monkeypatch):  # noqa: F811
+    node, revive = _sleeping(mocks, power={**POWER, "auto_wake": False})
+    sender = Sender(monkeypatch, revive)
+    assert asyncio.run(node_router.wake_asleep("mock-m", [node])) is False
+    assert sender.sent == []
+
+
+def test_gateway_wakes_sleeping_node_then_routes(admin_client, mocks, monkeypatch):  # noqa: F811
+    node, revive = _sleeping(mocks)
+    sender = Sender(monkeypatch, revive)
+    key = admin_client.post("/api/v1/models/llm-gateway/key", headers=CSRF_HEADERS).json()["api_key"]
+    reply = admin_client.post("/api/v1/llm/v1/chat/completions", headers={"Authorization": f"Bearer {key}"},
+                              json={"model": "mock-m", "messages": [{"role": "user", "content": "hi"}]})
+    assert reply.status_code == 200 and reply.json()["choices"][0]["message"]["content"] == "from-mock"
+    assert len(sender.sent) == 1
+
+
+def test_gateway_503_when_auto_wake_off_or_wake_fails(admin_client, mocks, monkeypatch):  # noqa: F811
+    node, _ = _sleeping(mocks, power={**POWER, "auto_wake": False})
+    sender = Sender(monkeypatch)
+    key = admin_client.post("/api/v1/models/llm-gateway/key", headers=CSRF_HEADERS).json()["api_key"]
+    auth = {"Authorization": f"Bearer {key}"}
+    body = {"model": "mock-m", "messages": [{"role": "user", "content": "hi"}]}
+    assert admin_client.post("/api/v1/llm/v1/chat/completions", headers=auth, json=body).status_code == 503
+    assert sender.sent == []
+    admin_client.patch("/api/v1/inference-nodes/pc", headers=CSRF_HEADERS, json={"power": {"auto_wake": True}})
+    real = nodes.normalize_power
+    monkeypatch.setattr(nodes, "normalize_power", lambda v, c=None: {**real(v, c), "wake_timeout_s": 0.3})
+    assert admin_client.post("/api/v1/llm/v1/chat/completions", headers=auth, json=body).status_code == 503   # 起きなければ断る
+    assert len(sender.sent) == 1
+
+
+def test_confidential_does_not_wake_external_node(admin_client, mocks, monkeypatch):  # noqa: F811
+    node, revive = _sleeping(mocks)
+    nodes.update("pc", {"trust": "external"})
+    sender = Sender(monkeypatch, revive)
+    key = admin_client.post("/api/v1/models/llm-gateway/key", headers=CSRF_HEADERS).json()["api_key"]
+    reply = admin_client.post("/api/v1/llm/v1/chat/completions",
+                              headers={"Authorization": f"Bearer {key}", "x-control-deck-confidential": "1"},
+                              json={"model": "mock-m", "messages": []})
+    assert reply.status_code == 503 and sender.sent == []
+
+
+def test_wake_api(admin_client, mocks, monkeypatch):  # noqa: F811
+    node, revive = _sleeping(mocks)
+    sender = Sender(monkeypatch, revive)
+    assert admin_client.post("/api/v1/inference-nodes/nope/wake", headers=CSRF_HEADERS).status_code == 404
+    res = admin_client.post("/api/v1/inference-nodes/pc/wake", headers=CSRF_HEADERS)
+    assert res.status_code == 202
+    import time
+    for _ in range(100):
+        if nodes.view(nodes.get("pc"))["status"] == "up":
+            break
+        time.sleep(0.1)
+    assert nodes.view(nodes.get("pc"))["status"] == "up" and len(sender.sent) == 1
+    assert admin_client.post("/api/v1/inference-nodes/pc/wake", headers=CSRF_HEADERS).status_code == 409   # すでに起きている
+    plain = admin_client.post("/api/v1/inference-nodes", headers=CSRF_HEADERS,
+                              json={"name": "n", "base_url": "http://127.0.0.1:59123/v1", "api_key": "k", "id": "plain"})
+    assert plain.status_code == 201
+    assert admin_client.post("/api/v1/inference-nodes/plain/wake", headers=CSRF_HEADERS).status_code == 422   # WoL が無効

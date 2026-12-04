@@ -240,6 +240,21 @@ SOURCES = {
 FEDERATED_SOURCES = ["openalex", "crossref", "arxiv", "europepmc", "dblp", "doaj"]
 
 
+async def unpaywall_pdf(doi: str) -> str:
+    """DOI から open access の本文の URL（Unpaywall・キー不要。メールの欄は他の学術 API と同じ連絡先）。無ければ空。"""
+    import re as _re
+
+    doi = _re.sub(r"^https?://(dx\.)?doi\.org/", "", str(doi or "").strip())
+    if not _re.match(r"^10\.\d{4,9}/\S+$", doi):
+        return ""
+    async with _client(timeout=20, headers={"User-Agent": UA}) as client:
+        r = await client.get(f"https://api.unpaywall.org/v2/{doi}", params={"email": "research@example.com"})
+    if r.status_code >= 400:
+        return ""
+    loc = r.json().get("best_oa_location") or {}
+    return str(loc.get("url_for_pdf") or loc.get("url") or "")
+
+
 def _norm_title(t: str) -> str:
     import re as _re
     return _re.sub(r"[^a-z0-9]+", "", (t or "").lower())[:80]

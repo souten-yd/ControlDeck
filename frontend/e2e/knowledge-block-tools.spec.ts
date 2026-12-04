@@ -2,6 +2,7 @@ import { expect, test, type Page } from "@playwright/test";
 import fs from "node:fs";
 import path from "node:path";
 import { establishSession, hasSession } from "./support/session";
+import { mockSearch } from "./support/searchMock";
 import { stubDocumentSidecars } from "./support/knowledgeDocs";
 
 /** 図表 1 つ単位の読み直し（読み取りハーネス）: 軽量な原本の見比べの下の「図表の読み直し」から、
@@ -28,8 +29,7 @@ function detail() {
 async function stub(page: Page, opts: { vlmOk?: boolean } = {}) {
   const state = { current: "v0", reextracted: false, adopted: false, methods: [] as string[] };
   const calls: string[] = [];
-  await page.route("**/api/v1/knowledge/find", (route) => route.fulfill({ json: { results: [{
-    ref: "standards:1", title: "MIL-STD-704F", collection: "規格", relation: "exact", via: "", sensitivity: "public", passages: [{ text: "704F", locator: {} }] }] } }));
+  await mockSearch(page, [{ ref: "standards:1", title: "MIL-STD-704F", exact: true, protected: false, excerpt: "704F" }]);
   await page.route("**/api/v1/knowledge/assets/**", (route) => route.fulfill({ body: ONE_PX_WEBP, contentType: "image/webp" }));
   await page.route("**/api/v1/jobs/**", (route) => route.fulfill({ json: { id: "j1", kind: "knowledge.block_reextract", title: "x", status: "succeeded", progress: {}, error: "" } }));
   await page.route("**/api/v1/knowledge/documents/**", async (route) => {
@@ -74,6 +74,8 @@ async function open(page: Page) {
   await page.getByRole("button", { name: "MIL-STD-704F" }).first().click();
   const sheet = page.getByRole("dialog");
   await expect(sheet.getByRole("heading", { name: "MIL-STD-704F" })).toBeVisible();
+  // 2026-12-04: 軽量な原本は「読む」の読み方「原本」の中
+  await sheet.getByTestId("doc-read-original").click();
   return sheet;
 }
 
