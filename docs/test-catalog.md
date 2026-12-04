@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 392 ファイル、4380 テスト（目的の未記入 7 ファイル）
+- backend: 393 ファイル、4400 テスト（目的の未記入 7 ファイル）
 - E2E: 188 spec、477 テスト
 
 ## backend（backend/tests）
@@ -562,6 +562,31 @@
 - `test_force_waits_for_a_job_even_with_the_production_settings` — 本番の auto.json（force の項目が無い＝既定の force=True）で、実際の Job が動いているとき。busy_reasons は差し替えない。
 - `test_force_starts_once_the_job_has_finished`
 - `test_stopped_job_does_not_block_a_forced_update` — 止めた（interrupted）Job は動いていない。待たない。
+
+### backend/tests/test_board.py
+
+目的: 目的: 分散の掲示板（Noesis が正本）の ControlDeck 側 — 送り箱（board/outbox.py）・書く前の関所（board/guard.py）・MCP の道具 post/read/ask/claim（board/tools.py）— を守る。 評価: ①Noesis が止まっていても書け（送り箱に残る）、届いたら送り、再送・重複で 1 件のまま ②形が通らない手紙 1 件で束全体が止まらない・断られた手紙は死んだ手紙として残る ③区分の分からない・公開でない・秘密らしい値・守る資料の指紋に当たる文は送り箱にも入れない（判定は判定シートを読むだけ） ④MCP は件数＋最大 5 行・他の担い手の書き込みは「信頼しない資料」の印・ 仕事の定義と関門の出来事は書けない ⑤取得の番号（token）を道具が運び、古い番号の誤りは直し方つきで返る。 対象: file:backend/app/board/outbox.py, file:backend/app/board/guard.py, file:backend/app/board/tools.py, route:mcp-board 根拠: docs/PLAN-board-and-skills.md の 3.1（送り箱・認証・取得）・9.3（書かないもの）・11.1（書く時点の検査・指示と資料を分ける）・段 1 の合格条件（停止中も書け、重複の送りで増えない）。 Noesis の側（原子的な取得・世代・回収）は Noesis の tests/test_board.py・test_board_duo.py。外へ通信しない（hub_link.call は偽物）。
+
+- `test_outbox_dedupes_and_keeps_writing_while_noesis_is_down`
+- `test_resend_after_a_lost_response_is_one_post`
+- `test_outbox_survives_a_restart`
+- `test_permanent_rejections_become_dead_letters_and_do_not_block_others`
+- `test_retry_status_stays_pending`
+- `test_one_malformed_letter_does_not_stop_the_batch`
+- `test_not_primary_is_retried_not_dropped`
+- `test_unknown_or_non_public_class_is_refused`
+- `test_public_class_passes`
+- `test_secret_like_text_is_refused_before_the_outbox`
+- `test_protected_fingerprint_hit_is_refused`
+- `test_post_goes_through_the_outbox_and_reports_pending_when_down`
+- `test_task_class_is_inherited_by_later_posts`
+- `test_post_cannot_write_tasks_or_gate_events_and_checks_arguments`
+- `test_stale_token_rejection_comes_back_with_a_fix`
+- `test_ask_builds_question_with_deadline_and_default`
+- `test_read_is_capped_and_marks_untrusted_material`
+- `test_claim_returns_a_compact_view_with_the_token`
+- `test_claim_extend_transition_and_errors`
+- `test_tool_definitions_match_the_tool_names`
 
 ### backend/tests/test_book_detail_progress.py
 
@@ -7769,7 +7794,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 580・試験 4857・目的の未記入 2（ラベル無しの従来の説明 175・対象を書いていない 400）
+- 試験ファイル 581・試験 4877・目的の未記入 2（ラベル無しの従来の説明 175・対象を書いていない 400）
 - 対象が消えた試験（統廃合の候補）: 12 件
 
   - `backend/tests/test_commander_teams.py`: `api:GET /commander/teams`（api の一覧に無い（消えた・改名した））
@@ -7796,6 +7821,7 @@
 | `apps` | 8 | 5 |
 | `assistant` | 5 | 41 |
 | `auth-access` | 16 | 47 |
+| `board` | 0 | 1 |
 | `diagnostics` | 3 | 13 |
 | `features-registry` | 10 | 19 |
 | `files` | 2 | 6 |
@@ -7806,7 +7832,7 @@
 | `logs` | 2 | 0 |
 | `memory` | 0 | 0 |
 | `models` | 13 | 88 |
-| `news` | 1 | 26 |
+| `news` | 1 | 27 |
 | `nexarch` | 0 | 33 |
 | `opencode` | 3 | 28 |
 | `patents` | 0 | 10 |

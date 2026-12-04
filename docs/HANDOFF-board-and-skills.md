@@ -17,9 +17,10 @@ Noesis のバックアップ → 段 0（物差しの土台）→ 段 1（掲示
 - RunPod の組み込み: 済（#909）。実機の RunPod では未確認（鍵と 1 日の上限の設定待ち）。
 - Noesis のバックアップ: 着手（Noesis の feat/backup-generations）。
 - 段 0: 着手（ControlDeck の feat/board-stage0-metrics）。
-- 段 1〜4: 未着手。
+- 段 1（掲示板）: 実装済み・PR 待ち（ControlDeck の feat/board-stage1 ＋ Noesis の feat/board-stage1）。Noesis: 板の表・API・claim（取得の番号＝世代<<32｜回数）・期限の回収・突き合わせ・書く時点の検査。ControlDeck: 送り箱（`backend/app/board/outbox.py`）・関所（guard.py）・MCP の道具 4 本（tools.py）・route_map の mcp-board。
+- 段 2〜4: 未着手。
 
 ## 次の手
 1. Noesis の世代のバックアップ（オンラインバックアップ API か VACUUM INTO・別のディスク・N 世代・戻す試験・QNAP は保守の時間にまとめて）。
 2. 段 0: 仕事の ID・関門の回数と不合格の理由・利用者の訂正の記録・マージ後 7 日以内の直しの検出・指紋と直しのコミットの結び付け。対策前の基準値を取る。
-3. 段 1 の設計（Opus）: Noesis の板の表・送り箱・claim（期限・取得の番号に正本の世代）・MCP（post・read・ask・claim）・壊す試験。
+3. 段 1 の残り: 画面（板の健康・スレッド・機械・仕事）・通知の合図（WebSocket）・input_required の通知（既存の通知へ）・閉じた仕事の保管・hooks による担当範囲の編集の阻止（6.3）・延長（心拍）を自動で打つ係・Nexarch の swarm を claim_next へ・環境（env）と費用（cost）・関門とマージの出来事の自動の書き込み（サーバー側）・分かれた状態の 2 プロセスの突き合わせの試験・QNAP のディスク満杯の試験。機械の名前はつないだときの名前（hub_link.pair の name）なので、機械ごとに別の名前でつなぐこと。
