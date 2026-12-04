@@ -5,8 +5,12 @@
  * - 危ない操作（片付ける・削除・閉じたチームを切にする）は確認つき。 */
 import { useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
-import { closeTeam, setTeamNotify, updateTeam, type Team } from "../../api/commander";
-import { ConfirmDialog, secondaryButtonClass } from "../../components/ui";
+import { useQuery } from "@tanstack/react-query";
+import {
+  closeTeam, fetchTeamDefaultValues, setTeamLeader, setTeamNotify, TEAM_DEFAULT_VALUES_KEY, updateTeam,
+  type Team, type TeamDefaultValues,
+} from "../../api/commander";
+import { BottomSheet, ConfirmDialog, primaryButtonClass, secondaryButtonClass } from "../../components/ui";
 import { useToasts } from "../../stores";
 import { endpointText } from "./TeamRoles";
 
@@ -28,13 +32,16 @@ export function Switch({ checked, onChange, label, disabled = false }: { checked
 }
 
 /** 設定の 1 行: 名前・説明・右に操作（スイッチかボタン）。note は今の値や補足（既定と違う印など）。 */
-export function SettingRow({ id, title, help, note, children }: { id: string; title: string; help?: string; note?: ReactNode; children: ReactNode }) {
+export function SettingRow({ id, title, help, note, inherit, children }: {
+  id: string; title: string; help?: string; note?: ReactNode; inherit?: ReactNode; children: ReactNode;
+}) {
   return (
     <li data-setting={id} className="flex min-w-0 items-center gap-3 py-2">
       <div className="min-w-0 flex-1">
         <p className="break-words text-sm font-medium">{title}</p>
         {help && <p className="mt-0.5 break-words text-xs leading-relaxed text-zinc-500 dark:text-zinc-400">{help}</p>}
         {note && <p className="mt-0.5 break-words text-xs text-zinc-600 dark:text-zinc-300">{note}</p>}
+        {inherit}
       </div>
       {children}
     </li>
@@ -53,6 +60,35 @@ export function SettingGroup({ id, title, hint, children, danger = false }: { id
 }
 
 const editButton = `${secondaryButtonClass} shrink-0`;
+const fieldLabel = "mb-1 mt-3 block text-xs font-medium text-zinc-600 dark:text-zinc-300";
+const inputClass = "min-h-11 w-full rounded-xl border border-zinc-300 bg-white px-3 text-sm dark:border-zinc-700 dark:bg-zinc-900";
+
+/** スウォームの上限（担い手の数・1 日と 1 仕事のトークン）。チームの設定と全体の既定の両方で使う。 */
+export function SwarmLimitsSheet({ values, onSave, onClose }: {
+  values: { swarm_max: number; swarm_day_tokens: number; swarm_task_tokens: number };
+  onSave: (values: { swarm_max: number; swarm_day_tokens: number; swarm_task_tokens: number }) => Promise<void>; onClose: () => void;
+}) {
+  const [max, setMax] = useState(values.swarm_max);
+  const [day, setDay] = useState(values.swarm_day_tokens);
+  const [task, setTask] = useState(values.swarm_task_tokens);
+  const [busy, setBusy] = useState(false);
+  const ok = max >= 1 && max <= 8 && day >= 10_000 && day <= 1_000_000_000 && task >= 10_000 && task <= 100_000_000;
+  return (
+    <BottomSheet title="スウォームの上限" onClose={onClose}>
+      <p className="text-xs leading-relaxed text-zinc-500 dark:text-zinc-400">スウォームが入のとき、担い手が自動で増える範囲を決めます。上限に届くと、それ以上は増やしません。</p>
+      <label className={fieldLabel} htmlFor="swarm-max">担い手の上限（1〜8）</label>
+      <input id="swarm-max" type="number" min={1} max={8} value={max} onChange={(e) => setMax(Number(e.target.value))} className={inputClass} />
+      <label className={fieldLabel} htmlFor="swarm-day">1 日のトークンの上限</label>
+      <input id="swarm-day" type="number" min={10000} step={100000} value={day} onChange={(e) => setDay(Number(e.target.value))} className={inputClass} />
+      <label className={fieldLabel} htmlFor="swarm-task">1 仕事のトークンの上限</label>
+      <input id="swarm-task" type="number" min={10000} step={100000} value={task} onChange={(e) => setTask(Number(e.target.value))} className={inputClass} />
+      <button type="button" disabled={busy || !ok} className={`mt-4 w-full ${primaryButtonClass}`}
+        onClick={() => { setBusy(true); void onSave({ swarm_max: max, swarm_day_tokens: day, swarm_task_tokens: task }).then(onClose, () => setBusy(false)); }}>保存</button>
+    </BottomSheet>
+  );
+}
+export const swarmLimitsText = (v: { swarm_max?: number; swarm_day_tokens?: number; swarm_task_tokens?: number }) =>
+  `担い手 ${v.swarm_max ?? 6} まで・1 日 ${((v.swarm_day_tokens ?? 3_000_000) / 10_000).toLocaleString()} 万・1 仕事 ${((v.swarm_task_tokens ?? 600_000) / 10_000).toLocaleString()} 万トークン`;
 
 export function TeamSettings({ team, expert, onChanged, open, onClosed }: {
   team: Team; expert: boolean; onChanged: () => void; open: TeamSheetOpeners; onClosed: () => void;
@@ -67,6 +103,33 @@ export function TeamSettings({ team, expert, onChanged, open, onClosed }: {
     setBusy(false);
   };
   const set = (fields: Parameters<typeof updateTeam>[1], done: string) => save(() => updateTeam(team.id, fields), done);
+  const [swarmSheet, setSwarmSheet] = useState(false);
+  // 全体の既定と、このチームだけ変えた項目（段 3）。古い backend（overrides が無い）では印を出さない
+  const { data: defaults } = useQuery({ queryKey: TEAM_DEFAULT_VALUES_KEY, queryFn: fetchTeamDefaultValues, staleTime: 30_000 });
+  const overrides = team.overrides;
+  /** 設定の行の下の 1 行: 既定どおり／このチームだけ（既定へ戻す）。次に頼むときから効く項目は、その予告も。 */
+  const inherit = (keys: (keyof TeamDefaultValues | "roles")[], text?: (v: TeamDefaultValues) => string): ReactNode => {
+    if (!overrides || !defaults) return null;
+    const own = keys.filter((k) => overrides.includes(k));
+    if (own.length > 0) {
+      return (
+        <p data-setting-inherit="own" className="mt-0.5 flex flex-wrap items-center gap-x-2 text-xs">
+          <span className="rounded-full bg-accent-50 px-2 py-0.5 font-semibold text-accent-700 dark:bg-accent-900/30 dark:text-accent-300">このチームだけ</span>
+          <button type="button" disabled={busy} onClick={() => void set({ reset: own }, "全体の既定へ戻しました")}
+            className="min-h-8 font-semibold text-accent-700 underline dark:text-accent-300">既定へ戻す</button>
+        </p>
+      );
+    }
+    const values = defaults.values as unknown as Record<string, unknown>;
+    const current = team as unknown as Record<string, unknown>;
+    const pending = keys.some((k) => defaults.on_ask.includes(k) && k in values && current[k] !== undefined && current[k] !== values[k]);
+    return (
+      <p data-setting-inherit={pending ? "pending" : "default"} className="mt-0.5 text-xs text-zinc-500 dark:text-zinc-400">
+        既定どおり{pending && <span className="text-amber-700 dark:text-amber-400">（次に頼むときから、全体の既定{text ? `の「${text(defaults.values)}」` : ""}になります）</span>}
+      </p>
+    );
+  };
+  const onOff = (v: boolean) => (v ? "入" : "切");
   const running = team.leader_run?.status === "running";
   const closable = running || team.leader_run?.status !== "done" || team.tasks.some((t) => ["todo", "doing", "blocked", "rejected"].includes(t.status));
   const manual = team.members.filter((m) => !m.auto).length;
@@ -78,33 +141,33 @@ export function TeamSettings({ team, expert, onChanged, open, onClosed }: {
           note={team.brief ? `${team.brief.length} 文字` : "未設定"}>
           <button type="button" onClick={open.brief} className={editButton}>編集</button>
         </SettingRow>
-        <SettingRow id="autonomy" title="聞かずに最善で進める" help="切にすると、判断が要るたびに質問して待ちます。入では判断を記録して進めます。">
+        <SettingRow id="autonomy" inherit={inherit(["autonomy"])} title="聞かずに最善で進める" help="切にすると、判断が要るたびに質問して待ちます。入では判断を記録して進めます。">
           <Switch label="聞かずに最善で進める" checked={team.autonomy !== "ask"} disabled={busy}
             onChange={(v) => void set({ autonomy: v ? "high" : "ask" }, v ? "聞かずに進めます" : "聞いてから進めます")} />
         </SettingRow>
-        <SettingRow id="web_research" title="Web の調査" help="チームリーダーと担い手が、公開の Web を調べてよいか。">
+        <SettingRow id="web_research" inherit={inherit(["web_research"])} title="Web の調査" help="チームリーダーと担い手が、公開の Web を調べてよいか。">
           <Switch label="Web の調査" checked={team.web_research !== false} disabled={busy || Boolean(team.local_only)}
             onChange={(v) => void set({ web_research: v }, v ? "Web の調査を許可しました" : "Web の調査を禁止しました")} />
         </SettingRow>
-        <SettingRow id="auto_resume" title="再起動の後に自動で再開" help="ControlDeck の再起動で中断されたとき、続きから自動で再開します。">
+        <SettingRow id="auto_resume" inherit={inherit(["auto_resume"])} title="再起動の後に自動で再開" help="ControlDeck の再起動で中断されたとき、続きから自動で再開します。">
           <Switch label="再起動の後に自動で再開" checked={team.auto_resume !== false} disabled={busy}
             onChange={(v) => void set({ auto_resume: v }, v ? "再起動の後に自動で再開します" : "再起動の後に自動で再開しません")} />
         </SettingRow>
       </SettingGroup>
 
       <SettingGroup id="guard" title="守り">
-        <SettingRow id="local_only" title="閉じたチーム" help="ローカル LLM 以外の担い手・外部のモデル・Web の調査を使いません。外へ出したくない仕事に。">
+        <SettingRow id="local_only" inherit={inherit(["local_only"], (v) => onOff(v.local_only))} title="閉じたチーム" help="ローカル LLM 以外の担い手・外部のモデル・Web の調査を使いません。外へ出したくない仕事に。">
           <Switch label="閉じたチーム" checked={Boolean(team.local_only)} disabled={busy}
             onChange={(v) => (v ? void set({ local_only: true }, "閉じたチームにしました（ローカル LLM 以外と Web を使いません）") : setConfirmOpen(true))} />
         </SettingRow>
-        <SettingRow id="git_init" title="git が無い作業場所は git init する" help="変更をブランチに分けて、終わってから取り込めるようにします。">
+        <SettingRow id="git_init" inherit={inherit(["git_init"], (v) => onOff(v.git_init))} title="git が無い作業場所は git init する" help="変更をブランチに分けて、終わってから取り込めるようにします。">
           <Switch label="git が無い作業場所は git init する" checked={team.git_init !== false} disabled={busy}
             onChange={(v) => void set({ git_init: v }, "git の設定を変えました")} />
         </SettingRow>
       </SettingGroup>
 
       <SettingGroup id="notify" title="通知">
-        <SettingRow id="notify" title="このチームの通知" help="質問・完了・止まったときに知らせます。"
+        <SettingRow id="notify" inherit={inherit(["notify"])} title="このチームの通知" help="質問・完了・止まったときに知らせます。"
           note={<Link to="/settings/notifications" className="font-semibold text-accent-700 underline dark:text-accent-300">通知する出来事を選ぶ（設定）</Link>}>
           <Switch label="このチームの通知" checked={team.notify !== false} disabled={busy}
             onChange={(v) => void save(() => setTeamNotify(team.id, v), v ? "通知をオンにしました" : "通知をオフにしました")} />
@@ -114,9 +177,13 @@ export function TeamSettings({ team, expert, onChanged, open, onClosed }: {
       {expert ? (<>
         <SettingGroup id="workers" title="担い手" hint="エキスパート">
           <SettingRow id="leader" title="チームリーダー" note={`${endpointText(team.leader ?? team.leader_effective)}${team.leader ? "" : "（既定）"}`}>
+            {team.leader && (
+              <button type="button" disabled={busy} onClick={() => void save(() => setTeamLeader(team.id, null), "既定のチームリーダーへ戻しました")}
+                className="min-h-11 shrink-0 text-xs font-semibold text-accent-700 underline dark:text-accent-300">既定へ戻す</button>
+            )}
             <button type="button" onClick={open.leader} className={editButton}>任命</button>
           </SettingRow>
-          <SettingRow id="roles" title="役割（自動の振り分け）" help="仕事の種類ごとに、どの担い手へ振るか。" note={`${(team.roles ?? []).length} 個`}>
+          <SettingRow id="roles" inherit={inherit(["roles"])} title="役割（自動の振り分け）" help="仕事の種類ごとに、どの担い手へ振るか。" note={`${(team.roles ?? []).length} 個`}>
             <button type="button" onClick={open.roles} className={editButton}>編集</button>
           </SettingRow>
           <SettingRow id="members" title="メンバー" help="コンソール・ヘッドレスを手で加えます（役割から自動で呼ぶなら不要）。" note={manual ? `${manual} 人` : "手動のメンバーなし"}>
@@ -132,16 +199,20 @@ export function TeamSettings({ team, expert, onChanged, open, onClosed }: {
         </SettingGroup>
 
         <SettingGroup id="limits" title="上限と並列" hint="エキスパート">
-          <SettingRow id="on_limit" title="上限で止まったら別の担い手へ引き継ぐ" help="切にすると、回復を待ちます。">
+          <SettingRow id="on_limit" inherit={inherit(["on_limit"], (v) => (v.on_limit === "wait" ? "回復を待つ" : "引き継ぐ"))} title="上限で止まったら別の担い手へ引き継ぐ" help="切にすると、回復を待ちます。">
             <Switch label="上限で止まったら別の担い手へ引き継ぐ" checked={team.on_limit !== "wait"} disabled={busy}
               onChange={(v) => void set({ on_limit: v ? "handoff" : "wait" }, v ? "上限で止まったら別の担い手へ引き継ぎます" : "上限で止まったら回復を待ちます")} />
           </SettingRow>
-          <SettingRow id="parallel" title="同時並列" note={`同時に ${team.max_parallel ?? 3}・ローカル ${team.local_parallel ?? 1}${team.auto_run === false ? "・自動の割り当て 切" : ""}`}>
+          <SettingRow id="parallel" inherit={inherit(["max_parallel", "local_parallel"], (v) => `同時に ${v.max_parallel}・ローカル ${v.local_parallel}`)} title="同時並列" note={`同時に ${team.max_parallel ?? 3}・ローカル ${team.local_parallel ?? 1}${team.auto_run === false ? "・自動の割り当て 切" : ""}`}>
             <button type="button" onClick={open.parallel} className={editButton}>変える</button>
           </SettingRow>
-          <SettingRow id="swarm" title="スウォーム" help="担い手の自動の増減・仕事の分割・同じ仕事を複数で解く（枠と上限の範囲で増えます）。">
+          <SettingRow id="swarm" inherit={inherit(["swarm"], (v) => onOff(v.swarm))} title="スウォーム" help="担い手の自動の増減・仕事の分割・同じ仕事を複数で解く（枠と上限の範囲で増えます）。">
             <Switch label="スウォーム" checked={Boolean(team.swarm)} disabled={busy}
               onChange={(v) => void set({ swarm: v }, v ? "スウォームを入にしました（枠と上限の範囲で担い手が増えます）" : "スウォームをやめました")} />
+          </SettingRow>
+          <SettingRow id="swarm_limits" title="スウォームの上限" note={swarmLimitsText(team)}
+            inherit={inherit(["swarm_max", "swarm_day_tokens", "swarm_task_tokens"])}>
+            <button type="button" onClick={() => setSwarmSheet(true)} className={editButton}>変える</button>
           </SettingRow>
         </SettingGroup>
       </>) : (
@@ -159,6 +230,19 @@ export function TeamSettings({ team, expert, onChanged, open, onClosed }: {
         </SettingRow>
       </SettingGroup>
 
+      {swarmSheet && (
+        <SwarmLimitsSheet
+          values={{ swarm_max: team.swarm_max ?? 6, swarm_day_tokens: team.swarm_day_tokens ?? 3_000_000, swarm_task_tokens: team.swarm_task_tokens ?? 600_000 }}
+          onSave={async (v) => {
+            // 変えた欄だけ送る（変えていない欄まで「このチームだけ」にしない）
+            const current = team as unknown as Record<string, number | undefined>;
+            const changed = Object.fromEntries(Object.entries(v).filter(([k, value]) => current[k] !== value));
+            if (Object.keys(changed).length) await updateTeam(team.id, changed);
+            onChanged(); show("スウォームの上限を保存しました");
+          }}
+          onClose={() => setSwarmSheet(false)}
+        />
+      )}
       {confirmOpen && (
         <ConfirmDialog
           title="閉じたチームをやめますか？"

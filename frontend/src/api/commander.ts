@@ -264,6 +264,20 @@ export async function putTeamDefaults(body: TeamDefaultsBody): Promise<Commander
   return api<CommanderSettings>("/commander/settings/team-defaults", { method: "PUT", json: body });
 }
 
+/** チームの設定の全体の既定。live は動いているチームにもすぐ届く項目、on_ask は次に頼むときから効く項目。 */
+export interface TeamDefaultValues {
+  autonomy: "high" | "ask"; web_research: boolean; auto_resume: boolean; notify: boolean;
+  local_only: boolean; git_init: boolean; on_limit: OnLimit; max_parallel: number; local_parallel: number;
+  swarm: boolean; swarm_max: number; swarm_day_tokens: number; swarm_task_tokens: number;
+}
+export interface TeamDefaultsView { values: TeamDefaultValues; builtin: TeamDefaultValues; live: string[]; on_ask: string[]; reached?: number }
+export const TEAM_DEFAULT_VALUES_KEY = ["commander-team-default-values"] as const;
+export async function fetchTeamDefaultValues(): Promise<TeamDefaultsView> {
+  return api("/commander/settings/team-default-values");
+}
+export async function putTeamDefaultValues(values: Partial<TeamDefaultValues>): Promise<TeamDefaultsView> {
+  return api("/commander/settings/team-default-values", { method: "PUT", json: values });
+}
 export async function fetchCommanderSettings(): Promise<CommanderSettings> {
   return api<CommanderSettings>("/commander/settings");
 }
@@ -514,6 +528,8 @@ export interface Team {
   id: string;
   name: string;
   created_at: number;
+  /** このチームだけ変えた設定の名前（無い項目は全体の既定どおり）。 */
+  overrides?: string[];
   /** 要約（?summary=true）のときだけ付く。 */
   room?: TeamRoom;
   members: TeamMember[];
@@ -658,6 +674,8 @@ export async function updateTeam(
     autonomy?: "high" | "ask"; web_research?: boolean; git_init?: boolean;
     local_only?: boolean; auto_resume?: boolean;
     swarm?: boolean; swarm_max?: number; swarm_day_tokens?: number; swarm_task_tokens?: number;
+    /** 既定へ戻す項目（「このチームだけ」をやめ、今の全体の既定の値にする）。 */
+    reset?: string[];
   },
 ): Promise<Team> {
   return api<Team>(teamUrl(id), { method: "PUT", json: fields });

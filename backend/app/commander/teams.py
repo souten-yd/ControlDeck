@@ -431,19 +431,20 @@ def create_team(name: str, *, workdir_path: str = "", created_by: str = "", owne
         made = {"workdir": str(resolved), "workdir_folder": resolved.name, "workdir_name": resolved.name}
     else:
         made = _make_workdir(name)
+    from app.commander import team_defaults
+
     roles = team_roles.new_team_roles()
     leader = team_roles.new_team_leader()
+    values = team_defaults.new_team_values()   # 全体の既定（未設定なら組み込みの値＝今までと同じ）
     with _lock:
         teams = _load()
         team = {
             "id": "t" + secrets.token_hex(4), "name": name, "created_at": _now(),
-            "members": [], "tasks": [], "next_task_id": 1, "notify": True,
+            "members": [], "tasks": [], "next_task_id": 1,
             "brief": "", "reset_before_dispatch": True,
-            "on_limit": "handoff", "fallback": [], "max_parallel": 3, "local_parallel": 1, "auto_run": True,
+            "fallback": [], "auto_run": True,
             "roles": roles, "leader": leader, "limits": {}, "created_by": created_by,
-            "git_init": True, "web_research": True, "autonomy": "high", "local_only": False,
-            "auto_resume": True,
-            "swarm": False, "swarm_max": 6, "swarm_day_tokens": 3_000_000, "swarm_task_tokens": 600_000,
+            **values,
             **({"owner_user_id": owner_user_id} if owner_user_id else {}),
             **made,
         }
@@ -463,59 +464,73 @@ def rename_team(team_id: str, name: str) -> dict:
 
 
 def update_team(team_id: str, fields: dict) -> dict:
-    """チームの名前・前提（brief）・送る前のリセットを、送った欄だけ変える。"""
+    """チームの名前・前提（brief）・設定を、送った欄だけ変える。変えた設定は「このチームだけ」の印を付ける
+    （全体の既定を変えても上書きしない）。`reset` に項目の名前を渡すと、その印を外して今の既定の値へ戻す。"""
+    from app.commander import team_defaults
+
     with _lock:
         teams = _load()
         team = _find_team(teams, team_id)
-        if fields.get("name") is not None:
-            team["name"] = clean_line(fields["name"], "チーム名", NAME_MAX)
-        if fields.get("brief") is not None:
-            team["brief"] = clean_text(fields["brief"], "チームの前提", BRIEF_MAX)
-        if fields.get("reset_before_dispatch") is not None:
-            if not isinstance(fields["reset_before_dispatch"], bool):
-                raise TeamError("リセットの入り切りは真偽で指定してください")
-            team["reset_before_dispatch"] = fields["reset_before_dispatch"]
-        if fields.get("on_limit") is not None:
-            if fields["on_limit"] not in ON_LIMIT:
-                raise TeamError("上限で止まったときの方針は wait か handoff にしてください")
-            team["on_limit"] = fields["on_limit"]
-        if fields.get("fallback") is not None:
-            team["fallback"] = _clean_fallback(team, fields["fallback"])
-        for key, label, top in (("max_parallel", "同時に走らせる数", PARALLEL_MAX),
-                                ("local_parallel", "ローカルの同時の数", PARALLEL_MAX)):
-            if fields.get(key) is not None:
-                value = fields[key]
-                if isinstance(value, bool) or not isinstance(value, int) or not 1 <= value <= top:
-                    raise TeamError(f"{label}は 1〜{top} の整数にしてください")
-                team[key] = value
-        for key, label in (("git_init", "git の初期化"), ("web_research", "Web の調査"),
-                           ("local_only", "閉じたチーム"), ("auto_resume", "自動の再開")):
-            if fields.get(key) is not None:
-                if not isinstance(fields[key], bool):
-                    raise TeamError(f"{label}の入り切りは真偽で指定してください")
-                team[key] = fields[key]
-        if fields.get("swarm") is not None:
-            if not isinstance(fields["swarm"], bool):
-                raise TeamError("スウォームの入り切りは真偽で指定してください")
-            team["swarm"] = fields["swarm"]
-        for key, label, low, top in (("swarm_max", "スウォームの担い手の上限", 1, PARALLEL_MAX),
-                                     ("swarm_day_tokens", "スウォームの 1 日のトークン上限", 10_000, 1_000_000_000),
-                                     ("swarm_task_tokens", "スウォームの 1 仕事あたりのトークン上限", 10_000, 100_000_000)):
-            if fields.get(key) is not None:
-                value = fields[key]
-                if isinstance(value, bool) or not isinstance(value, int) or not low <= value <= top:
-                    raise TeamError(f"{label}は {low}〜{top} の整数にしてください")
-                team[key] = value
-        if fields.get("autonomy") is not None:
-            if fields["autonomy"] not in ("high", "ask"):
-                raise TeamError("自律の度合いは high か ask にしてください")
-            team["autonomy"] = fields["autonomy"]
-        if fields.get("auto_run") is not None:
-            if not isinstance(fields["auto_run"], bool):
-                raise TeamError("自動の割り当ての入り切りは真偽で指定してください")
-            team["auto_run"] = fields["auto_run"]
+        team_defaults.mark(team, apply_fields(team, fields))
+        if fields.get("reset"):
+            if not isinstance(fields["reset"], list) or not all(isinstance(k, str) for k in fields["reset"]):
+                raise TeamError("既定へ戻す項目は名前のリストで指定してください")
+            team_defaults.reset(team, fields["reset"])
         _save(teams)
     return team
+
+
+def apply_fields(team: dict, fields: dict) -> list[str]:
+    """設定の検証と書き込み（保存はしない）。送った欄だけ変え、変えた欄の名前を返す。
+    全体の既定の検証（`team_defaults`）も同じ決まりを使う。"""
+    if fields.get("name") is not None:
+        team["name"] = clean_line(fields["name"], "チーム名", NAME_MAX)
+    if fields.get("brief") is not None:
+        team["brief"] = clean_text(fields["brief"], "チームの前提", BRIEF_MAX)
+    if fields.get("reset_before_dispatch") is not None:
+        if not isinstance(fields["reset_before_dispatch"], bool):
+            raise TeamError("リセットの入り切りは真偽で指定してください")
+        team["reset_before_dispatch"] = fields["reset_before_dispatch"]
+    if fields.get("on_limit") is not None:
+        if fields["on_limit"] not in ON_LIMIT:
+            raise TeamError("上限で止まったときの方針は wait か handoff にしてください")
+        team["on_limit"] = fields["on_limit"]
+    if fields.get("fallback") is not None:
+        team["fallback"] = _clean_fallback(team, fields["fallback"])
+    for key, label, top in (("max_parallel", "同時に走らせる数", PARALLEL_MAX),
+                            ("local_parallel", "ローカルの同時の数", PARALLEL_MAX)):
+        if fields.get(key) is not None:
+            value = fields[key]
+            if isinstance(value, bool) or not isinstance(value, int) or not 1 <= value <= top:
+                raise TeamError(f"{label}は 1〜{top} の整数にしてください")
+            team[key] = value
+    for key, label in (("git_init", "git の初期化"), ("web_research", "Web の調査"), ("notify", "通知"),
+                       ("local_only", "閉じたチーム"), ("auto_resume", "自動の再開")):
+        if fields.get(key) is not None:
+            if not isinstance(fields[key], bool):
+                raise TeamError(f"{label}の入り切りは真偽で指定してください")
+            team[key] = fields[key]
+    if fields.get("swarm") is not None:
+        if not isinstance(fields["swarm"], bool):
+            raise TeamError("スウォームの入り切りは真偽で指定してください")
+        team["swarm"] = fields["swarm"]
+    for key, label, low, top in (("swarm_max", "スウォームの担い手の上限", 1, PARALLEL_MAX),
+                                 ("swarm_day_tokens", "スウォームの 1 日のトークン上限", 10_000, 1_000_000_000),
+                                 ("swarm_task_tokens", "スウォームの 1 仕事あたりのトークン上限", 10_000, 100_000_000)):
+        if fields.get(key) is not None:
+            value = fields[key]
+            if isinstance(value, bool) or not isinstance(value, int) or not low <= value <= top:
+                raise TeamError(f"{label}は {low}〜{top} の整数にしてください")
+            team[key] = value
+    if fields.get("autonomy") is not None:
+        if fields["autonomy"] not in ("high", "ask"):
+            raise TeamError("自律の度合いは high か ask にしてください")
+        team["autonomy"] = fields["autonomy"]
+    if fields.get("auto_run") is not None:
+        if not isinstance(fields["auto_run"], bool):
+            raise TeamError("自動の割り当ての入り切りは真偽で指定してください")
+        team["auto_run"] = fields["auto_run"]
+    return [k for k, v in fields.items() if v is not None and k != "reset"]
 
 
 def _clean_fallback(team: dict, value: object) -> list[str]:
@@ -770,6 +785,9 @@ def set_notify(team_id: str, enabled: object) -> dict:
         teams = _load()
         team = _find_team(teams, team_id)
         team["notify"] = enabled
+        from app.commander import team_defaults
+
+        team_defaults.mark(team, ["notify"])
         _save(teams)
     return team
 
@@ -787,6 +805,9 @@ def set_roles(team_id: str, roles: object) -> dict:
             if task.get("role") and task["role"] not in ids:
                 task["role"] = ""
         team["roles"] = cleaned
+        from app.commander import team_defaults
+
+        team_defaults.mark(team, [team_defaults.ROLES])   # 手で直した役割は、既定の役割の変更で上書きしない
         _save(teams)
     return team
 
@@ -1203,7 +1224,9 @@ def list_teams() -> list[dict]:
             members.append(row)
         from app.commander import leader_mcp, team_roles, team_swarm
 
-        out.append({**team, "result": result_shape(team.get("result"), team),
+        from app.commander import team_defaults
+
+        out.append({**team, "overrides": team_defaults.overrides_of(team), "result": result_shape(team.get("result"), team),
                     "usage_total": leader_mcp.usage_total(team), "members": members, "tasks": tasks, "parallel": parallel_summary(team),
                     "roles": team_roles.role_views(team), "leader": team.get("leader"),
                     "leader_effective": team_roles.leader_endpoint(team), "limits": team.get("limits", {}),
