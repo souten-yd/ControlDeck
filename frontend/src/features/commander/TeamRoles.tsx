@@ -517,9 +517,12 @@ export function HandoffSheet({
 
 // ---------------------------------------------------------------- 目標からチームを作る
 
-export function AutoTeamSheet({ expert, onClose, onCreated }: { expert: boolean; onClose: () => void; onCreated: (id: string) => void }) {
+/** pickWorkdir: 作業場所の選択を出すか（既定はエキスパートのときだけ。管制室の「作業場所」からは常に出す）。 */
+export function AutoTeamSheet({ expert, onClose, onCreated, pickWorkdir = expert, initialGoal = "" }: {
+  expert: boolean; onClose: () => void; onCreated: (id: string) => void; pickWorkdir?: boolean; initialGoal?: string;
+}) {
   const show = useToasts((s) => s.show);
-  const [goal, setGoal] = useState("");
+  const [goal, setGoal] = useState(initialGoal);
   const [workdir, setWorkdir] = useState("");
   const [paths, setPaths] = useState<string[]>([]);
   const [picking, setPicking] = useState(false);
@@ -547,8 +550,8 @@ export function AutoTeamSheet({ expert, onClose, onCreated }: { expert: boolean;
       </p>
       {data && !data.team_root && <TeamRootBlock expert={expert} />}
       <MaterialAttach paths={paths} onChange={setPaths} />
-      {expert && (
-        <div className={groupClass}>
+      {pickWorkdir && (
+        <div className={groupClass} data-auto-workdir>
           <p className={groupTitle}>作業場所</p>
           <p className="mt-1 flex min-w-0 flex-wrap items-center gap-2 text-xs">
             <span className="min-w-0 break-all font-mono">{workdir || "新しい作業場所（自動）"}</span>

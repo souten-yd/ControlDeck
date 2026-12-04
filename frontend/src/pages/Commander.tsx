@@ -15,6 +15,8 @@ import { IconDots, IconListRows, IconPlus, IconTilesPreview } from "../component
 import { PageHeader } from "../components/PageHeader";
 import { ConsoleRow, ConsoleTile } from "../features/commander/ConsoleTile";
 import { TeamView } from "../features/commander/TeamView";
+import { ControlRoom } from "../features/commander/ControlRoom";
+import { setNexarchRoom, useNexarchRoom } from "../features/commander/roomFlag";
 import { NewConsoleSheet } from "../features/commander/NewConsoleSheet";
 import { RunpodSection } from "../features/commander/RunpodTiles";
 import { RunpodSettingsCard } from "../features/settings/RunpodSettings";
@@ -62,10 +64,11 @@ export default function CommanderPage() {
   const show = useToasts((s) => s.show);
   const isDesktop = useMediaQuery("(min-width: 768px)");
   const [searchParams, setSearchParams] = useSearchParams();
+  const room = useNexarchRoom();   // 新しい画面（管制室）。切なら作り直す前の画面
   const section: "consoles" | "team" = searchParams.get("view") === "team" ? "team" : "consoles";
   const chooseSection = (value: "consoles" | "team") => {
     const next = new URLSearchParams(searchParams);
-    if (value === "team") next.set("view", "team"); else next.delete("view");
+    if (value === "team") next.set("view", "team"); else { next.delete("view"); next.delete("team"); }
     setSearchParams(next, { replace: true });
   };
   const [newSheet, setNewSheet] = useState(false);
@@ -183,6 +186,10 @@ export default function CommanderPage() {
   ];
   // 細かい全体設定はエキスパートのときだけ出す（既定は隠す）。
   if (expert) menuItems.push({ label: "自動で戻す（全体）", onSelect: () => setRestoreSheet(true) });
+  // 作り直した画面が合わなければ戻せる（この端末に覚える）
+  menuItems.push(room
+    ? { label: "元の画面に戻す", separated: true, onSelect: () => { setNexarchRoom(false); show("元の画面に戻しました（「…」から新しい画面にできます）", "info"); } }
+    : { label: "新しい画面（管制室）にする", separated: true, onSelect: () => { setNexarchRoom(true); show("新しい画面にしました"); } });
   // 一括で閉じる。ロック中は飛ばし、その数を確認と結果に出す。
   if (section === "consoles" && items.length > 0) {
     menuItems.push({ label: "すべてのコンソールを閉じる", danger: true, separated: true, onSelect: () => setBulkClosing(true) });
@@ -204,11 +211,13 @@ export default function CommanderPage() {
 
       <p className="mb-1 text-[11px] font-semibold tracking-[0.18em] text-accent-600 dark:text-accent-400">AI COMMAND SYSTEM</p>
       <p className="mb-2 text-xs leading-relaxed text-zinc-500 dark:text-zinc-400">
-        Claude Code・Codex・OpenCode などのコンソールをアカウントごとに開いて、1 つの画面で並べます。
+        {room && section === "team"
+          ? "AI のチームに一文で頼み、全チームの要対応・進み具合を 1 つの画面で見て、その場で答えます。"
+          : "Claude Code・Codex・OpenCode などのコンソールをアカウントごとに開いて、1 つの画面で並べます。"}
       </p>
       <div className="mb-3 flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1">
         <SegmentedTabs
-          tabs={[["consoles", "コンソール"], ["team", "チーム"]] as const}
+          tabs={[["consoles", "コンソール"], ["team", room ? "管制室" : "チーム"]] as const}
           value={section}
           onChange={chooseSection}
           className="max-w-xs"
@@ -216,7 +225,10 @@ export default function CommanderPage() {
         {section === "team" && <ExpertSwitch />}
       </div>
       {section === "team" ? (
-        <TeamView consoles={items} cliName={cliName} onOpenConsole={setExpanded} />
+        room
+          ? <ControlRoom consoles={items} cliName={cliName} onOpenConsole={setExpanded}
+              onHandoff={(teamId, taskId) => setHandoffFor({ teamId, taskId })} onOpenAccounts={() => setAccountsSheet(true)} />
+          : <TeamView consoles={items} cliName={cliName} onOpenConsole={setExpanded} />
       ) : (<>
       {items.length > 0 && (
         <div className="mb-2 flex items-center justify-between gap-2">

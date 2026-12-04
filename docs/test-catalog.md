@@ -3,8 +3,8 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 401 ファイル、4461 テスト（目的の未記入 7 ファイル）
-- E2E: 192 spec、489 テスト
+- backend: 402 ファイル、4468 テスト（目的の未記入 7 ファイル）
+- E2E: 193 spec、494 テスト
 
 ## backend（backend/tests）
 
@@ -1047,6 +1047,18 @@
 - `test_leader_loop_restarts_after_stall` — _loop: 固まりの結果なら finish が無い限り _stall_resume を通り、続きから（resume=True）もう一度走る。
 - `test_stall_is_audited_and_shown_in_diagnostics`
 - `test_group_cpu_seconds_counts_descendants`
+
+### backend/tests/test_commander_team_summary.py
+
+目的: Nexarch の管制室の要約（app/commander/team_summary.py・GET /commander/teams?summary=true の room・ GET /commander/teams/attention・ホームの要対応の nexarch: の行）の試験。 目的: 全チームの一覧の 1 行（状態・要対応・進み・担い手の数・使用量）が、保存されたチームの形から正しく決まること。 人を待っているチーム（質問・止まった・仕事が止まった・取り込み待ち・下書き）が要対応に入り、片付けば消えること。 利用者が自分で止めたチームは要対応にしないこと。ナビの印とホームの要対応が同じ判定を使うこと。 評価: 状態ごとに作ったチームの形を summarize に通し、state・attention の種類・進みを確かめる。API は要約に room が付き、 全文より小さいこと、印の口が tmux を見ない（FakeManager を呼ばない）ことを確かめる。 根拠: 2026-12-04 利用者「Nexarch の機能が増えてきて、意味が分からなくなった。管制室みたいな物を」。チームを 1 つずつ 選ばないと、どれが質問で待っているか・止まっているかが分からなかった（docs/design-nexarch-control-room.md 案 E の段 1）。 対象: feature:nexarch, api:GET /commander/teams, api:GET /commander/teams/attention, file:backend/app/commander/team_summary.py
+
+- `test_state_idle_running_done`
+- `test_question_stop_stuck_land_draft_are_attention`
+- `test_user_stopped_team_is_done_not_attention` — 利用者が自分で止めたチームは「終わった」。要対応に残り続けない。
+- `test_progress_follows_plan_and_skips_dropped`
+- `test_notices_one_per_team_and_key_changes_per_item`
+- `test_summary_api_has_room_and_attention_api_is_light`
+- `test_home_notice_lists_waiting_team_only_with_permission`
 
 ### backend/tests/test_commander_team_swarm.py
 
@@ -7377,9 +7389,19 @@
 - ニュース: 検索を「意味で探す（RAG）」に切り替えられる（消えた古い記事は操作なしで出る）
 - ニュース: まとめは話題ごとの傾向・主な技術・注目点と「3 行」、英語の概要は「訳」の印、設定に重点の欄（${width}px）
 
+### frontend/e2e/nexarch-room.spec.ts
+
+目的: Nexarch の管制室（案 E の段 1）: 全チームを「要対応・進行中・終わった」で並べ、要対応をその場で片付ける。API はモック（架空のデータ）。 目的: 「チーム」のタブを管制室にし、どのチームが人を待っているかが開いてすぐ分かること。要対応の行で答える・再開する・取り込む （確認つき）ができること。行を押すと詳細が開き（1280px は横に並ぶ・狭い画面は 1 画面で ← で戻る）、「…」から元の画面へ戻せること。 評価: ① 3 群の並びと件数・計器（上限までの残り・金額）② その場の操作が API を呼び、行が群を移る ③ 詳細の開き方と戻り方 ④ ナビの印 ⑤ 元の画面へ戻す・新しい画面にする ⑥ 320／390／1280px で横にはみ出さない・押せる大きさ ⑦ エキスパートの切と入。 根拠: 2026-12-04 利用者「Nexarch の機能が増えてきて、意味が分からなくなった。管制室みたいな物を」「戻せるようにして、順番にやって、 比較画像を載せて」。それまではチームを 1 個の select で選ぶだけで、質問で待っているチームは 1 つずつ開かないと分からなかった。 対象: feature:nexarch, file:frontend/src/features/commander/ControlRoom.tsx, file:frontend/src/features/commander/roomFlag.ts 撮影: NEXARCH_SHOTS=<フォルダ> を付けると、作り直す前（before）と後（after）の画面を <フォルダ>/{before,after}/<幅>-<場面>.png に残す。 */
+
+- 管制室 ${label}px: 要対応・進行中・終わったの 3 群と、その場で答える・再開・取り込む
+- 管制室 ${label}px: 行を押すと詳細が開き、戻れる。頼むと新しいチームが開く
+- 管制室 390px エキスパート入・ダーク: 細かい数（トークン）が出る
+- 管制室: ナビに要対応の印が出る。「…」から元の画面へ戻せて、また新しい画面にできる
+- 管制室の比較画像（前）${width}px
+
 ### frontend/e2e/nexarch-team-visual.spec.ts
 
-目的: Nexarch の AI チームの「見て楽しい」表示（計画の流れ図・進み具合の輪・最近の出来事・質問の札・完了の祝い・動き）。API はモック。 目的・根拠: 2026-11-29 利用者「Nexarch においては AI チームの表示をさらに見やすく使いやすくできないか。他の AI チームや オープンソースプロジェクト、Claude のチームの情報表示を参考に、グラフィカルでアトラクティブで楽しくなるような表示にして。 動きがもっとあるとよい」。あわせて「iPhone だと Nexarch のアニメーションが一切表示されない」（端末の「視差効果を減らす」）。 確かめること: ① 計画（plan.items）が依存の深さごとの段に並び、線でつながる。走っている仕事へ入る線だけが流れ、走っている仕事には進み具合の棒。 ② 進み具合の輪（済み／全体）・質問の札（押すと質問の欄へ）・最近の出来事（最新 3 件）が出る。完了したら祝いの札が出る。 ③ 動きを減らす端末では、流れる線・回る輪・紙ふぶきは止まり、状態の明滅（.cd-calm）は残る。 ④ 320／390／1280px・ライト／ダークで横にはみ出さない。ノードは押せる大きさ（44px 以上の高さ）。 */
+目的: Nexarch の AI チームの「見て楽しい」表示（計画の流れ図・進み具合の輪・最近の出来事・質問の札・完了の祝い・動き）。API はモック。 目的・根拠: 2026-11-29 利用者「Nexarch においては AI チームの表示をさらに見やすく使いやすくできないか。他の AI チームや オープンソースプロジェクト、Claude のチームの情報表示を参考に、グラフィカルでアトラクティブで楽しくなるような表示にして。 動きがもっとあるとよい」。あわせて「iPhone だと Nexarch のアニメーションが一切表示されない」（端末の「視差効果を減らす」）。 確かめること: ① 計画（plan.items）が依存の深さごとの段に並び、線でつながる。走っている仕事へ入る線だけが流れ、走っている仕事には進み具合の棒。 ② 進み具合の輪（済み／全体）・質問の札（押すと質問の欄へ）・最近の出来事（最新 3 件）が出る。完了したら祝いの札が出る。 ③ 動きを減らす端末では、流れる線・回る輪・紙ふぶきは止まり、状態の明滅（.cd-calm）は残る。 ④ 320／390／1280px・ライト／ダークで横にはみ出さない。ノードは押せる大きさ（44px 以上の高さ）。 */ この spec は作り直す前の画面（チームを select で選ぶ・設定は「…」）を守る。新しい画面（管制室）は nexarch-room.spec.ts
 
 - Nexarch のチーム ${label}px: 計画の流れ図・進み具合の輪・質問の札・最近の出来事（ライト・ダーク）
 - Nexarch のチーム ${label}px: 完了したら祝いの札（紙ふぶきは一度だけ）と 100% の輪
@@ -7927,9 +7949,11 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 593・試験 4950・目的の未記入 2（ラベル無しの従来の説明 176・対象を書いていない 405）
-- 対象が消えた試験（統廃合の候補）: 16 件
+- 試験ファイル 595・試験 4962・目的の未記入 2（ラベル無しの従来の説明 176・対象を書いていない 405）
+- 対象が消えた試験（統廃合の候補）: 18 件
 
+  - `backend/tests/test_commander_team_summary.py`: `api:GET /commander/teams`（api の一覧に無い（消えた・改名した））
+  - `backend/tests/test_commander_team_summary.py`: `api:GET /commander/teams/attention`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_commander_team_t3c.py`: `api:POST /commander/teams/{team_id}/leader/resume`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_commander_teams.py`: `api:GET /commander/teams`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_inference_nodes.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
@@ -7953,7 +7977,7 @@
 |---|---|---|
 | `addons` | 25 | 15 |
 | `ai-resources` | 9 | 12 |
-| `alerts` | 2 | 10 |
+| `alerts` | 2 | 11 |
 | `app-studio` | 4 | 1 |
 | `apps` | 8 | 5 |
 | `assistant` | 5 | 44 |
@@ -7970,7 +7994,7 @@
 | `memory` | 0 | 0 |
 | `models` | 14 | 90 |
 | `news` | 1 | 27 |
-| `nexarch` | 0 | 34 |
+| `nexarch` | 2 | 34 |
 | `opencode` | 3 | 28 |
 | `patents` | 0 | 10 |
 | `platform-core` | 1 | 1 |

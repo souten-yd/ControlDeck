@@ -659,11 +659,28 @@ _TASK_SUMMARY_KEYS = ("id", "title", "status", "assignee", "assignee_state", "bl
 
 
 def _teams_summary(rows: list[dict]) -> list[dict]:
+    """要約。`room` は管制室の 1 行（状態・要対応・進み・担い手の数・使用量。`team_summary.summarize`）。"""
+    from app.commander import team_summary
+
     return [
         {**{k: t[k] for k in _TEAM_SUMMARY_KEYS if k in t},
-         "tasks": [{k: x[k] for k in _TASK_SUMMARY_KEYS if k in x} for x in t.get("tasks", [])]}
+         "tasks": [{k: x[k] for k in _TASK_SUMMARY_KEYS if k in x} for x in t.get("tasks", [])],
+         "room": team_summary.summarize(t, t.get("usage_total"))}
         for t in rows
     ]
+
+
+def _teams_waiting() -> dict:
+    from app.commander import team_summary
+
+    return team_summary.waiting_count(teams.load_all())
+
+
+@router.get("/teams/attention")
+async def teams_attention(user: User = Depends(require_permission("terminal.use"))):
+    """ナビの印: 人を待っているチームの数（保存された形を読むだけ。tmux は見ない）。"""
+    del user
+    return await asyncio.to_thread(_teams_waiting)
 
 
 @router.get("/teams")
