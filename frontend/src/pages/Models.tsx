@@ -275,7 +275,8 @@ export default function ModelsPage() {
   const requestedTab = params.get("tab") === "tts" ? "speech" : (params.get("tab") ?? "llm");
   const tab = (["llm", "embed", "speech", "frontier"].includes(requestedTab) ? requestedTab : "llm") as "llm" | "embed" | "speech" | "frontier";
   const [pulling, setPulling] = useState(false);
-  const [settingsOpen, setSettingsOpen] = useState(false);
+  // ?settings=1 で共通設定を開いた状態にする（設定 →「モデル」「計算の場所」の案内の行から直接開く）。
+  const [settingsOpen, setSettingsOpen] = useState(() => params.get("settings") === "1");
   const [detail, setDetail] = useState<string | null>(null);
   const [llamaDetail, setLlamaDetail] = useState<string | null>(null);
   const [strataDetail, setStrataDetail] = useState<string | null>(null);
@@ -1156,7 +1157,7 @@ function ModelConfigSection({ model }: { model: string }) {
  *   - 11 個の枠が 1 列に並んでいたのを、普段使う 3 つ（既定のランタイム・起動と停止・GPU の譲り方）に絞った。
  *     数値の調整（同時にロードする数・VRAM マージン・載せ直しの時間・載せ替えの順番・保存場所）はエキスパートで開く。
  *   - モデルの動かし方ではない設定（アシスタントの名前・会話の自動圧縮・Deep Research の上限・モデルごとに入れる量）は
- *     Settings →「AI アシスタント」へ移した。ここからは案内だけ（同じことを 2 か所で設定させない）。 */
+ *     Settings →「機能ごとの AI」（チャットと記憶・調査）へ移した。ここからは案内だけ（同じことを 2 か所で設定させない）。 */
 function SettingsSheet({ onClose }: { onClose: () => void }) {
   const show = useToasts((s) => s.show);
   const qc = useQueryClient();
@@ -1302,7 +1303,8 @@ function SettingsSheet({ onClose }: { onClose: () => void }) {
       <nav aria-label="ほかの場所にある設定" data-models-moved-settings className="rounded-xl border border-dashed border-zinc-300 p-2 dark:border-zinc-700">
         <p className="px-1 text-[11px] font-medium text-zinc-500 dark:text-zinc-400">ほかの場所にある設定</p>
         {[
-          { label: "アシスタントの名前・会話の自動圧縮・Deep Research の上限", where: "設定 › AI アシスタント", to: "/settings/memory" },
+          { label: "アシスタントの名前・会話の自動圧縮・記憶", where: "設定 › 機能ごとの AI › チャットと記憶", to: "/settings/usage" },
+          { label: "Deep Research の上限・調べる量", where: "設定 › 機能ごとの AI › 調査", to: "/settings/research" },
           { label: "GPU の電力・静音・クロック・ファン", where: "設定 › GPU とファン", to: "/settings/gpu" },
           { label: "ランタイムの導入・更新", where: "設定 › 機能と拡張", to: "/settings/features" },
         ].map((item) => (
@@ -1330,7 +1332,7 @@ function Row({ k, v }: { k: string; v: string }) {
   );
 }
 /** このシートが持つ項目だけを送る。GPU の電力・静音（設定 →「GPU とファン」）と、AI アシスタントの名前・圧縮・
- *  Deep Research（設定 →「AI アシスタント」）は別の画面で変えるので、ここから古い値で上書きしない。 */
+ *  Deep Research（設定 →「機能ごとの AI」）は別の画面で変えるので、ここから古い値で上書きしない。 */
 function sheetPatch(policy: RuntimePolicy): Partial<RuntimePolicy> {
   const { amd_gpu: _gpu, assistant_name: _name, compaction: _compaction, deep_research: _research, chat: _chat, ...rest } = policy;
   return rest;

@@ -362,6 +362,6 @@ def test_team_list_summary_and_etag_304(admin_client, fake):
     assert again.status_code == 304 and again.content == b""
     summary = admin_client.get(f"{API}?summary=true")
     row = summary.json()["teams"][0]
-    assert set(row) <= {"id", "name", "created_at", "status", "tasks"}
+    assert set(row) <= {"id", "name", "created_at", "status", "tasks", "room"}   # room は管制室の 1 行（test_commander_team_summary.py）
     assert set(row["tasks"][0]) <= {"id", "title", "status", "assignee", "assignee_state", "blocked_reason", "report_ready"}
     assert len(summary.content) < len(full.content)

@@ -144,6 +144,14 @@ def _collect(db: Session, user: User | None, can, app_states: list[dict] | None 
             items.extend(watch.notices())
         except Exception:  # noqa: BLE001
             logger.debug("スキルの検知を読めません", exc_info=True)
+    # 7) Nexarch のチームが人を待っている（質問・止まった・取り込み待ち。答える・再開する・取り込むと消える）
+    if can("terminal.use"):
+        try:
+            from app.commander import team_summary, teams
+
+            items.extend(team_summary.notices(teams.load_all()))
+        except Exception:  # noqa: BLE001
+            logger.debug("Nexarch のチームを読めません", exc_info=True)
     return items
 
 

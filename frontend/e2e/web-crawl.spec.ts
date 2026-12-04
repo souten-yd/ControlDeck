@@ -45,7 +45,7 @@ for (const [width, scheme] of [[1280, "light"], [320, "dark"]] as const) {
 
     await page.goto("/knowledge");
     await page.getByRole("button", { name: "資料", exact: true }).click();
-    await page.getByRole("button", { name: "取り込みと設定" }).click();
+    await page.getByRole("button", { name: "入れる", exact: true }).click();
     await page.getByText("サイトを巡回して集める").click();
 
     // 既定: 状態・件数・操作・要対応の理由だけ（上限・要求数はエキスパート）
@@ -74,7 +74,7 @@ for (const [width, scheme] of [[1280, "light"], [320, "dark"]] as const) {
     await page.evaluate(() => localStorage.setItem("control-deck:commander-expert", "1"));
     await page.reload();
     await page.getByRole("button", { name: "資料", exact: true }).click();
-    await page.getByRole("button", { name: "取り込みと設定" }).click();
+    await page.getByRole("button", { name: "入れる", exact: true }).click();
     await expect(page.getByTestId("crawl-limits")).toBeVisible();
     await expect(page.getByTestId("crawl-usage").first()).toContainText("要求 12 回");
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);

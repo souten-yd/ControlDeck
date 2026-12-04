@@ -123,3 +123,30 @@ export function RelatedLinks({ title = "関連する設定", items }: { title?: 
     </nav>
   );
 }
+
+/** 要対応の印（常に出す。エキスパートの切でも隠さない）。 */
+export function AttentionMark({ label = "要対応" }: { label?: string }) {
+  return <span data-attention className="inline-flex items-center gap-1 rounded-full bg-amber-500/15 px-2 py-0.5 text-[11px] font-medium text-amber-700 dark:text-amber-300">
+    <span aria-hidden className="h-1.5 w-1.5 rounded-full bg-amber-500" />{label}</span>;
+}
+
+/** 「いまの値」と「変える場所」を 1 行で見せる案内の行。値を変える画面が別にある設定に使う
+ *  （同じ値を 2 か所で編集させない。ここは見るだけで、押すと変える場所が開く）。 */
+export function GuideRow({ label, hint, value, where, to, attention, testId }: {
+  label: ReactNode; hint?: ReactNode; value?: ReactNode; where: string; to: string; attention?: string; testId?: string;
+}) {
+  return (
+    <Link to={to} data-guide-row data-testid={testId}
+      className="-mx-2 flex min-h-11 flex-wrap items-center gap-x-3 gap-y-1 rounded-lg px-2 py-2.5 hover:bg-zinc-100 dark:hover:bg-zinc-800/70">
+      <span className="min-w-0 flex-1 basis-48">
+        <span className="flex flex-wrap items-center gap-x-2 text-sm">{label}{attention && <AttentionMark label={attention} />}</span>
+        {hint && <span className={`mt-0.5 block ${settingsHintClass}`}>{hint}</span>}
+      </span>
+      <span className="flex min-w-0 max-w-full items-center gap-2 text-xs text-zinc-500 dark:text-zinc-400">
+        {value != null && <span className="min-w-0 break-words font-medium text-zinc-700 dark:text-zinc-200" data-guide-value>{value}</span>}
+        <span className="shrink-0 whitespace-nowrap">{where}</span>
+        <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2" className="shrink-0 text-zinc-400" aria-hidden><path d="m9 6 6 6-6 6" /></svg>
+      </span>
+    </Link>
+  );
+}

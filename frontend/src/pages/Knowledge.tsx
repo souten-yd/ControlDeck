@@ -1,7 +1,9 @@
-/** Knowledge のページ。タブは 2 つ（2026-12-02 の整理。利用者「機能被ってるのあるんじゃないか。整理して」）:
- *  - 探す（features/knowledge/search）: 言葉で探す窓はここだけ。文書・知識・ニュース。何も探していないときは入口。
- *  - 資料（features/knowledge/library）: 分類ごとの文書の一覧と詳細。規格の登録は規格の分類の ＋、コレクションの登録・取り込み・設定は「取り込みと設定」。
- *  旧タブの URL は移す: ?tab=cross → 探すの種類「知識」、?tab=standards → 資料の規格。?tab=collections は資料のまま。 */
+/** Knowledge のページ。入口は利用者のしたいことの 3 つ（2026-12-04 の作り直し。docs/design-knowledge-ux.md）:
+ *  - 探す（features/knowledge/search）: 言葉で探す窓はここだけ。手元の資料・知識・ニュースと Noesis。何も探していないときは入口。
+ *  - 資料（features/knowledge/library）: 分類ごとの一覧から選んで読む。資料の詳細（読む・概要・AI の道具）。整理（選んで消す・ごみ箱）もここ。
+ *  - 入れる（下の AddHome）: 本・規格・ファイル／テキスト／URL・Web の巡回。置き場所（コレクション）の管理。作り直しはエキスパート。
+ *  - 翻訳: 全文の翻訳のキューに何かあるときだけ出す（進み具合・要対応）。
+ *  旧 URL は移す: ?tab=cross → 探すの種類「知識」、?tab=standards → 資料の規格、?tab=collections&view=manage → 入れる。 */
 import { useEffect, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -23,11 +25,15 @@ import type { QualityTier } from "../api/knowledge";
 import { ExclusiveOption } from "../features/knowledge/ExclusiveOption";
 import { Library } from "../features/knowledge/library/Library";
 import { LibraryDocument } from "../features/knowledge/library/LibraryDocument";
-import { ExpertSwitch } from "../components/ExpertSwitch";
+import { ExpertHint, ExpertSwitch } from "../components/ExpertSwitch";
+import { Link } from "react-router-dom";
+import { AddBookSheet } from "../features/knowledge/library/AddBookSheet";
+import { AddStandardSheet } from "../features/knowledge/library/AddStandardSheet";
+import { IconChevronRight } from "../components/icons";
 import { TranslateQueue, useTranslateQueue } from "../features/knowledge/TranslateQueue";
 import type { LibraryCategory } from "../api/knowledge";
 
-type Tab = "find" | "collections" | "translate";
+type Tab = "find" | "collections" | "add" | "translate";
 const LIBRARY_CATEGORIES: readonly LibraryCategory[] = ["patent", "standard", "paper", "book", "general", "research"];
 
 interface Collection {
@@ -72,11 +78,13 @@ export default function KnowledgePage() {
   // 開いている場所（タブ・分類・文書）は URL に持つ（戻るボタンで一覧へ戻れる・番号から直接開ける）
   const [params, setParams] = useSearchParams();
   const rawTab = params.get("tab");
-  const tab: Tab = rawTab === "collections" || rawTab === "standards" ? "collections" : rawTab === "translate" ? "translate" : "find";
+  const legacyManage = rawTab === "collections" && params.get("view") === "manage";
+  const tab: Tab = rawTab === "add" || legacyManage ? "add" : rawTab === "collections" || rawTab === "standards" ? "collections" : rawTab === "translate" ? "translate" : "find";
   const category: LibraryCategory = rawTab === "standards" ? "standard"
     : LIBRARY_CATEGORIES.includes(params.get("cat") as LibraryCategory) ? params.get("cat") as LibraryCategory : "patent";
   const docRef = tab === "collections" ? params.get("doc") : null;
-  const manage = tab === "collections" && params.get("view") === "manage";
+  const manage = tab === "add";
+  const expert = useExpert();
   const patch = (next: Record<string, string | null>, replace = false) => setParams((prev) => {
     const out = new URLSearchParams(prev);
     for (const [key, value] of Object.entries(next)) { if (value) out.set(key, value); else out.delete(key); }
@@ -84,13 +92,15 @@ export default function KnowledgePage() {
   }, { replace });
   const setTab = (next: Tab) => patch({ tab: next === "find" ? null : next, doc: null, view: null }, true);
   const [rebuilding, setRebuilding] = useState(false);
+  const [addTo, setAddTo] = useState<string | null>(null);   // 「入れる」の「ファイル・テキスト・URL」: この置き場所の取り込みを開く
   const queue = useTranslateQueue();   // 翻訳のキューに何か入っているときだけ「翻訳」タブを出す
   // 旧タブの URL（ブックマーク・ほかの画面のリンク）を新しい場所へ書き換える
   useEffect(() => {
     if (rawTab === "cross") patch({ tab: null, kind: "essence" }, true);
     else if (rawTab === "standards") patch({ tab: "collections", cat: "standard" }, true);
+    else if (legacyManage) patch({ tab: "add", view: null, cat: null }, true);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [rawTab]);
+  }, [rawTab, legacyManage]);
 
   const { data: cols, isLoading } = useQuery({
     queryKey: ["knowledge"],
@@ -108,24 +118,11 @@ export default function KnowledgePage() {
   });
 
   return (
-    <div className={`mx-auto p-4 md:p-6 ${tab === "collections" && !manage ? "max-w-6xl" : "max-w-3xl"}`}>
-      <PageHeader title="Knowledge" actions={manage && can("workflows.edit") && (
-          <IconButton variant="primary" label="コレクション作成" onClick={() => setCreating(true)}><IconPlus /></IconButton>
-        )} />
+    <div className={`mx-auto p-4 md:p-6 ${tab === "collections" ? "max-w-6xl" : "max-w-3xl"}`}>
+      <PageHeader title="Knowledge" actions={<ExpertSwitch />} />
       {!docRef && (
-        <SegmentedTabs className="mx-auto mb-4 max-w-3xl" value={tab} onChange={setTab}
-          tabs={(queue.data?.items.length ? [["find", "探す"], ["collections", "資料"], ["translate", "翻訳"]] : [["find", "探す"], ["collections", "資料"]]) as unknown as readonly (readonly [Tab, string])[]} />
-      )}
-      {tab === "collections" && !docRef && (
-        <div className="-mt-1 mb-2 flex flex-wrap items-center justify-end gap-x-1">
-          {manage && can("settings.manage") && (
-            <button className="min-h-11 rounded-xl px-3 text-sm text-accent-700 hover:bg-accent-600/10 dark:text-accent-300" onClick={() => setRebuilding(true)}>作り直し</button>
-          )}
-          {!manage && <ExpertSwitch className="mr-auto" />}
-          <button className="min-h-11 rounded-xl px-3 text-sm text-accent-700 hover:bg-accent-600/10 dark:text-accent-300" onClick={() => patch({ view: manage ? null : "manage" })}>
-            {manage ? "‹ 文書の一覧へ" : "取り込みと設定"}
-          </button>
-        </div>
+        <SegmentedTabs className="mx-auto mb-4 max-w-3xl" value={tab} onChange={setTab} ariaLabel="Knowledge の入口"
+          tabs={([["find", "探す"], ["collections", "資料"], ["add", "入れる"], ...(queue.data?.items.length ? [["translate", `翻訳 ${queue.data.items.length}`]] : [])]) as unknown as readonly (readonly [Tab, string])[]} />
       )}
 
       {tab === "translate" ? (
@@ -134,16 +131,32 @@ export default function KnowledgePage() {
         <SearchHome onBrowse={(c) => patch({ tab: "collections", cat: c === "patent" ? null : c, doc: null, view: null })} />
       ) : docRef ? (
         <LibraryDocument key={docRef} docRef={docRef} onBack={() => patch({ doc: null })} onOpen={(ref) => patch({ doc: ref })} />
-      ) : !manage ? (
+      ) : tab === "collections" ? (
         <Library category={category} onCategory={(c) => patch({ cat: c === "patent" ? null : c }, true)}
           onSearchAll={(q) => patch({ tab: null, q, kind: null, cat: null })}
-          onOpen={(ref) => patch({ doc: ref })} onManage={() => patch({ view: "manage" })} />
-      ) : isLoading ? (
-        <Skeleton className="h-24" />
-      ) : managed.length === 0 ? (
-        <EmptyState>コレクションがありません。作成して文書を取り込みましょう。</EmptyState>
-      ) : (
-        <ul className="space-y-3">
+          onOpen={(ref) => patch({ doc: ref })} onManage={() => setTab("add")} />
+      ) : null}
+
+      {manage && (
+        <AddHome canEdit={can("workflows.edit")} collections={managed.map((c) => c.collection)}
+          onOpenCollection={(name) => { setAddTo(name); }} onCreate={() => setCreating(true)}
+          onBrowse={(c) => patch({ tab: "collections", cat: c === "patent" ? null : c, doc: null, view: null })} />
+      )}
+      {manage && (
+        <section aria-label="置き場所" className="mt-6 space-y-2" data-testid="knowledge-collections">
+          <div className="flex min-h-11 items-center justify-between gap-2">
+            <h2 className="text-xs font-medium text-zinc-500 dark:text-zinc-400">置き場所（コレクション）</h2>
+            <span className="flex items-center">
+              {expert && can("settings.manage") && (
+                <button className="min-h-11 rounded-xl px-3 text-sm text-accent-700 hover:bg-accent-600/10 dark:text-accent-300" onClick={() => setRebuilding(true)}>作り直し</button>
+              )}
+              {can("workflows.edit") && <IconButton variant="primary" label="コレクション作成" onClick={() => setCreating(true)}><IconPlus /></IconButton>}
+            </span>
+          </div>
+          {isLoading ? <Skeleton className="h-24" /> : managed.length === 0 ? (
+            <EmptyState>置き場所がまだありません。＋ で作ると、ファイル・テキスト・URL を入れられます。</EmptyState>
+          ) : (
+        <ul className="space-y-2">
           {managed.map((c) => (
             <li key={c.collection} className="rounded-2xl border border-zinc-200 bg-white p-4 shadow-sm dark:border-zinc-800 dark:bg-zinc-900">
               <div className="flex items-center gap-3">
@@ -151,7 +164,7 @@ export default function KnowledgePage() {
                 <button onClick={() => setOpenName(c.collection)} className="min-w-0 flex-1 text-left">
                   <p className="truncate text-sm font-semibold">{c.collection}</p>
                   <p className="num mt-0.5 truncate text-xs text-zinc-500">
-                    {c.documents} 文書 · {c.chunks} チャンク · {c.strategy} · 検索 {MODE_LABEL[c.search_mode] ?? c.search_mode}
+                    {c.documents} 文書{expert && ` · ${c.chunks} チャンク · ${c.strategy} · 検索 ${MODE_LABEL[c.search_mode] ?? c.search_mode}`}
                   </p>
                 </button>
                 {can("workflows.edit") && (
@@ -163,9 +176,12 @@ export default function KnowledgePage() {
             </li>
           ))}
         </ul>
+          )}
+        </section>
       )}
 
       {manage && <CrawlPanel />}
+      {addTo && <CollectionSheet name={addTo} initialTab="add" onClose={() => setAddTo(null)} />}
       {rebuilding && <RebuildSheet onClose={() => setRebuilding(false)} />}
       {creating && <CreateSheet onClose={() => setCreating(false)} onDone={() => qc.invalidateQueries({ queryKey: ["knowledge"] })} />}
       {openName && <CollectionSheet name={openName} onClose={() => setOpenName(null)} />}
@@ -180,6 +196,48 @@ export default function KnowledgePage() {
         />
       )}
     </div>
+  );
+}
+
+/** 「入れる」: 何を入れるかから選ぶ。本・規格は判定つきの専用の入口、ファイル／テキスト／URL は置き場所を選んで取り込む。 */
+function AddHome({ canEdit, collections, onOpenCollection, onCreate, onBrowse }: {
+  canEdit: boolean; collections: string[]; onOpenCollection: (name: string) => void; onCreate: () => void; onBrowse: (category: LibraryCategory) => void;
+}) {
+  const [sheet, setSheet] = useState<"book" | "standard" | "pick" | null>(null);
+  const row = "flex min-h-16 w-full items-center gap-3 px-4 py-3 text-left hover:bg-zinc-50 focus-visible:bg-zinc-50 dark:hover:bg-zinc-800/50 dark:focus-visible:bg-zinc-800/50";
+  const item = (title: string, hint: string) => (
+    <>
+      <span className="min-w-0 flex-1"><span className="block text-sm font-medium">{title}</span><span className="mt-0.5 block text-xs leading-snug text-zinc-500 dark:text-zinc-400">{hint}</span></span>
+      <IconChevronRight aria-hidden className="shrink-0 text-zinc-400" />
+    </>
+  );
+  const file = () => (collections.length === 0 ? onCreate() : collections.length === 1 ? onOpenCollection(collections[0]) : setSheet("pick"));
+  return (
+    <section aria-label="資料を入れる" data-testid="knowledge-add" className="space-y-2">
+      <h2 className="text-xs font-medium text-zinc-500 dark:text-zinc-400">何を入れますか</h2>
+      {!canEdit ? <p className="text-sm text-zinc-500">資料を入れる権限がありません。</p> : (
+        <ul className="divide-y divide-zinc-100 overflow-hidden rounded-2xl border border-zinc-200 bg-white shadow-sm dark:divide-zinc-800 dark:border-zinc-800 dark:bg-zinc-900">
+          <li><button type="button" className={row} data-testid="add-file" onClick={file}>{item("ファイル・テキスト・URL", collections.length === 0 ? "PDF・EPUB・メモ・Web ページ。先に置き場所を 1 つ作ります" : "PDF・EPUB・メモ・Web ページを、置き場所を選んで入れる")}</button></li>
+          <li><button type="button" className={row} data-testid="add-book" onClick={() => setSheet("book")}>{item("本", "DRM の無い PDF・EPUB。章ごとに読めます。守る資料として保存し、手元の AI だけで使います")}</button></li>
+          <li><button type="button" className={row} data-testid="add-standard" onClick={() => setSheet("standard")}>{item("規格", "番号と入手のしかたから、本文を保存できるか・AI に使えるかを判定して登録します")}</button></li>
+          <li><Link to="/patents" className={row} data-testid="add-patent">{item("特許公報", "Patent の「公報」で番号から取得すると、ここの「資料 › 特許」に並びます")}</Link></li>
+        </ul>
+      )}
+      {sheet === "book" && <AddBookSheet onClose={() => { setSheet(null); }} />}
+      {sheet === "standard" && <AddStandardSheet onClose={() => { setSheet(null); }} />}
+      {sheet === "pick" && (
+        <BottomSheet title="どの置き場所に入れますか" onClose={() => setSheet(null)}>
+          <ul className="divide-y divide-zinc-100 pb-2 dark:divide-zinc-800" data-testid="add-pick">
+            {collections.map((name) => (
+              <li key={name}><button type="button" className="flex min-h-12 w-full items-center gap-2 px-1 text-left text-sm hover:bg-zinc-50 dark:hover:bg-zinc-800/50" onClick={() => { setSheet(null); onOpenCollection(name); }}>
+                <span className="min-w-0 flex-1 truncate">{name}</span><IconChevronRight aria-hidden className="shrink-0 text-zinc-400" /></button></li>
+            ))}
+          </ul>
+        </BottomSheet>
+      )}
+      <p className="pt-1 text-xs text-zinc-500">入れた資料は「資料」に並びます。
+        <button type="button" className="min-h-9 px-1 text-accent-700 underline-offset-2 hover:underline dark:text-accent-300" onClick={() => onBrowse("general")}>資料を見る ›</button></p>
+    </section>
   );
 }
 
@@ -311,11 +369,12 @@ function CreateSheet({ onClose, onDone }: { onClose: () => void; onDone: () => v
 
 interface Doc { id: number; source: string; added_at: number; chunk_count: number; strategy: string }
 
-function CollectionSheet({ name, onClose }: { name: string; onClose: () => void }) {
+function CollectionSheet({ name, onClose, initialTab = "docs" }: { name: string; onClose: () => void; initialTab?: "docs" | "add" }) {
   const qc = useQueryClient();
   const show = useToasts((s) => s.show);
   const can = useAuth((s) => s.can);
-  const [tab, setTab] = useState<"docs" | "add" | "search" | "graph" | "settings">("docs");
+  const expert = useExpert();
+  const [tab, setTab] = useState<"docs" | "add" | "search" | "graph" | "settings">(initialTab);
   const { data, isLoading } = useQuery({
     queryKey: ["knowledge", name],
     queryFn: () => api<{ collection: string; config: RagConfig; documents: Doc[] }>(`/knowledge/collections/${name}`),
@@ -327,11 +386,13 @@ function CollectionSheet({ name, onClose }: { name: string; onClose: () => void 
     onSuccess: () => { show("文書を削除しました"); refresh(); qc.invalidateQueries({ queryKey: ["knowledge"] }); },
   });
 
-  const tabs: [typeof tab, string][] = [["docs", "文書"], ["add", "取り込み"], ["search", "検索テスト"], ["graph", "グラフ"], ["settings", "設定"]];
+  // 普段使うのは文書と取り込み。検索テスト・グラフ・設定（分割・埋め込み）はエキスパートの中
+  const tabs: [typeof tab, string][] = expert ? [["docs", "文書"], ["add", "取り込み"], ["search", "検索テスト"], ["graph", "グラフ"], ["settings", "設定"]] : [["docs", "文書"], ["add", "取り込み"]];
 
   return (
     <BottomSheet title={name} onClose={onClose} wide>
       <SegmentedTabs className="mb-3" tabs={tabs} value={tab} onChange={setTab} />
+      {!expert && <ExpertHint className="mb-3" items={["検索テスト", "グラフ", "設定"]} />}
 
       {isLoading || !data ? (
         <Skeleton className="h-24" />

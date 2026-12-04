@@ -61,6 +61,9 @@ for (const [width, height] of [[390, 844], [320, 700], [1280, 900]] as const) {
       await establishSession(page, context);
       const calls = await stub(page, { local_llm: true, aiUse: "local_only" });
       await page.goto("/knowledge?tab=collections&doc=patents%3A1");
+      // 2026-12-04: 訳す・要約するは「AI の道具」の中（押した物だけ開く）
+      await page.getByTestId("doc-tab-tools").click();
+      await page.getByTestId("doc-tool-translate").click();
       const panel = page.getByTestId("doc-translate");
       await expect(panel).toBeVisible();
       await expect(panel).toContainText("クラウドへは出ません");
@@ -87,9 +90,12 @@ test("資料の詳細: 判定シートが手元の LLM を許さない資料で�
   await establishSession(page, context);
   const calls = await stub(page, { local_llm: false, aiUse: "prohibited" });
   await page.goto("/knowledge?tab=collections&doc=patents%3A1");
-  const panel = page.getByTestId("doc-translate");
-  await expect(panel.getByTestId("doc-translate-denied")).toContainText("利用条件により AI に入力できない");
-  await expect(panel.getByTestId("doc-tr-translate")).toHaveCount(0);
-  await expect(panel.getByTestId("doc-tr-summarize")).toHaveCount(0);
+  // 2026-12-04: AI に入力できない資料では、扱いの印に出し、AI を使う道具（訳す・抜き出す・分析）は行ごと出さない
+  await expect(page.getByTestId("doc-handling")).toContainText("AI には使わない資料");
+  await page.getByTestId("doc-tab-tools").click();
+  await expect(page.getByTestId("doc-tools-note")).toContainText("利用条件により AI に入力できません");
+  await expect(page.getByTestId("doc-tool-translate")).toHaveCount(0);
+  await expect(page.getByTestId("doc-tool-essence")).toHaveCount(0);
+  await expect(page.getByTestId("doc-tool-links")).toBeVisible();
   expect(calls).toHaveLength(0);
 });

@@ -552,7 +552,10 @@ def _skip(res: dict, budget_s: float | None) -> dict:
     return res
 
 
-def _finish(res: dict, best: dict, best_no: int | None, tried: list[tuple[int, str, int]], fallback: bool) -> dict:
+def _finish(res: dict, best: dict, best_no: int | None, tried: list[tuple[int, str, int]], fallback: bool,
+            per_source: dict[int, str] | None = None) -> dict:
+    if per_source:   # 引用先ごとの判定（引用の正しさの物差し用・LLM の呼び出しは増やさない。research_citations）
+        res["per_source"] = {str(n): v for n, v in per_source.items()}
     res.update(verdict=best["verdict"], quote=best["quote"], ref=None if best["verdict"] == "not_found" else best_no,
                by="fallback" if fallback else "llm")
     res["reasons"].append(_explain(best["verdict"], best["reason"], tried))
@@ -595,13 +598,15 @@ async def _judge_single(res: dict, claim: dict, usable: dict[int, str], sources:
     best_no = None
     best: dict[str, Any] = {"verdict": "not_found", "quote": "", "reason": ""}
     fell_back = False
+    per: dict[int, str] = {}
     english = await _to_english(claim["text"], complete, gate)  # 日英の意味の照合: 主張を英語にして語の一致でも切り出す
     for n, t in usable.items():
         cand, fb = await _judge_pair(claim, english, n, t, complete, gate, embed, res["flags"])
+        per[n] = cand["verdict"]
         fell_back = fell_back or fb
         if _RANK[cand["verdict"]] > _RANK[best["verdict"]]:
             best, best_no = cand, n
-    return _finish(res, best, best_no, _tried(sources, usable), fell_back and complete is not None)
+    return _finish(res, best, best_no, _tried(sources, usable), fell_back and complete is not None, per)
 
 
 async def _judge_batch(items: list[tuple[dict, dict]], n: int, sources: list[dict], complete: Complete, gate: asyncio.Semaphore,
@@ -771,7 +776,7 @@ async def judge_all(atoms: list[dict], sources: list[dict], complete: Complete |
         by_source: dict[int, list[tuple[dict, dict]]] = {}
         for r, a, u in pending:
             acc[a["id"]] = {"res": r, "usable": u, "left": len(u), "best": {"verdict": "not_found", "quote": "", "reason": ""},
-                            "best_no": None, "fb": False, "skipped": False}
+                            "best_no": None, "fb": False, "skipped": False, "per": {}}
             for n in u:
                 by_source.setdefault(n, []).append((r, a))
         for n, group in by_source.items():
@@ -811,12 +816,13 @@ async def judge_all(atoms: list[dict], sources: list[dict], complete: Complete |
             results[cid] = _skip(e["res"], time_budget_s)   # 一部の出典しか照合できず、強い判定が無い: 照合したことにしない
             st["skipped"] += 1
         else:
-            results[cid] = _finish(e["res"], e["best"], e["best_no"], _tried(sources, e["usable"]), e["fb"] and complete is not None)
+            results[cid] = _finish(e["res"], e["best"], e["best_no"], _tried(sources, e["usable"]), e["fb"] and complete is not None, e["per"])
 
     def offer(cid: str, n: int, cand: dict, fb: bool) -> None:
         e = acc[cid]
         e["left"] -= 1
         e["fb"] = e["fb"] or fb
+        e["per"][n] = cand["verdict"]
         if _RANK[cand["verdict"]] > _RANK[e["best"]["verdict"]]:
             e["best"], e["best_no"] = cand, n
         settle(cid)
@@ -1030,7 +1036,7 @@ async def verify_report(
     report: str, sources: list[dict], *, complete: Complete | None, ledger: BudgetLedger | None = None,
     search: Callable[[str], Awaitable[list[dict]]] | None = None, fetch: Callable[[str], Awaitable[str]] | None = None,
     embed: Embed | None = None, parallel: int = 1, emit: Callable[..., None] | None = None,
-    time_budget_s: float | None = VERIFY_TIME_BUDGET_S, check_limit: int | None = None,
+    time_budget_s: float | None = VERIFY_TIME_BUDGET_S, check_limit: int | None = None, citation_fix: bool = True,
 ) -> dict:
     """検証の段の全体。sources は 1 始まりの番号の順（追加検索で見つけた資料は末尾へ足す）。返り値の report は書き分け済み。"""
     gate = asyncio.Semaphore(max(1, parallel))
@@ -1155,6 +1161,8 @@ async def verify_report(
                 if again["verdict"] not in ("not_found", "unverifiable"):
                     again["via_followup"] = True
                     again["researched"] = old.get("researched", [])
+                    if old.get("per_source"):   # 元の引用先の判定も残す（引用の正しさの物差しは元の引用先で測る）
+                        again["per_source"] = {**old["per_source"], **again.get("per_source", {})}
                     claims[claims.index(old)] = again
                     for i, c in enumerate(claims):   # 重複の写しも新しい判定へ揃える
                         if c.get("dup_of") == old["id"]:
@@ -1170,12 +1178,12 @@ async def verify_report(
     n_orig = len(sources) - len(new_sources)
     note("verify_facts", f"{n_orig} 件の資料から事実を構造化しています")
     facts = await structure_facts(sources[:n_orig], complete, gate)
-    return await _finalize(report, claims, facts, sources, new_sources, complete, ledger, stats=stats, issues=issues)
+    return await _finalize(report, claims, facts, sources, new_sources, complete, ledger, stats=stats, issues=issues, citation_fix=citation_fix)
 
 
 async def _finalize(report: str, claims: list[dict], facts: list[dict], sources: list[dict], new_sources: list[dict],
                     complete: Complete | None, ledger: BudgetLedger | None, *, stats: dict | None = None,
-                    issues: dict | None = None) -> dict:
+                    issues: dict | None = None, citation_fix: bool = True) -> dict:
     bad = [c for c in claims if c["verdict"] == "contradicted"]
     revised = False
     out = report
@@ -1217,6 +1225,16 @@ async def _finalize(report: str, claims: list[dict], facts: list[dict], sources:
         for c in claims:
             if c["id"] in removed_ids:
                 c["removed"] = True
+    # 引用の付け直し（照合の結果の再利用・LLM は使わない）: 支えていない引用を外し、支える資料へ付け替え、引用の無い文へ照合で supported の資料を足す
+    from app.workflows import research_citations as rc
+
+    citation_audit: dict = {}
+    if citation_fix:
+        out, citation_audit = rc.fix_citations(out, claims, len(sources))
+    # 用語と単位の疑い（決まりだけ・数値は直さない）
+    from app.workflows import research_units as ru
+
+    unit_suspects = ru.unit_suspects(out, sources)
     # 直し後のレポートの再検査（決定論）
     report_findings = [f.as_dict() for s in rn.split_sentences(out) for f in rn.check_sentence(s) if f.severity == "major"]
     inconsistencies = rn.find_inconsistencies(rn.split_sentences(out))
@@ -1256,6 +1274,21 @@ async def _finalize(report: str, claims: list[dict], facts: list[dict], sources:
             tried = f"・探した検索語: {' / '.join(x[:60] for x in r['researched'][:2])}" if r["researched"] else "・再検索なし（予算または検索語なし）"
             block.append(f"- {', '.join(r['numbers'][:3]) or '数値'}: 「{r['text'][:70]}」（{r['verdict']}・{'段落を書き直し' if r['method'] == 'rewrite' else '文を削除'}{tried}）")
         block.append("")
+    if citation_audit:
+        b, a = citation_audit["before"], citation_audit["after"]
+
+        def pct(v: float | None) -> str:
+            return "—" if v is None else f"{v * 100:.0f}%"
+        block += [f"引用の正しさ（照合の結果から数えた値）: 精度 {pct(b['citation_precision'])} → {pct(a['citation_precision'])}"
+                  f"（照合した引用 {b['citations_judged']} 件中 支えるもの {b['citations_supported']} → {a['citations_supported']}）・"
+                  f"再現 {pct(b['citation_recall'])} → {pct(a['citation_recall'])}（支える資料がある文 {a['recall_sentences']} 件中 引用済み {b['recall_hit']} → {a['recall_hit']}）。"
+                  f"支えていない引用を {citation_audit['removed']} 件外し、照合で確認できた出典を {citation_audit['added']} 件付けた"
+                  f"（外して付け替えた文 {citation_audit['swapped_sentences']}・引用が無くなった文 {citation_audit['sentences_left_uncited']}）。", ""]
+    if unit_suspects:
+        block += [f"### 単位・用語の疑い（決まりによる検査。数値は直していません・{len(unit_suspects)} 件）", ""]
+        for u in unit_suspects[:20]:
+            block.append(f"- [{u['kind']}] 「{u['sentence'][:60]}」: {u['detail']}")
+        block.append("")
     inferred = [c for c in claims if c["verdict"] == "inferred"][:8]
     if inferred:
         block += ["推論として書いたもの（資料に明記が無い）:"] + [f"- {c['text']}" for c in inferred] + [""]
@@ -1271,7 +1304,8 @@ async def _finalize(report: str, claims: list[dict], facts: list[dict], sources:
     return {"report": out, "claims": claims, "facts": facts, "gate": gate, "counts": counts, "sources": sources,
             "new_sources": new_sources, "revised": revised, "budget": ledger.snapshot() if ledger else None,
             "internal_conflicts": inconsistencies, "stats": st, "health": health, "citation_issues": issues,
-            "removed_numbers": removed_numbers, "unchecked_numbers": len(unchecked_numbers), "quality": rq.report_metrics(out.split("\n## 検証の結果")[0], len(sources), claims)}
+            "removed_numbers": removed_numbers, "unchecked_numbers": len(unchecked_numbers),
+            "citation_audit": citation_audit, "unit_suspects": unit_suspects, "quality": rq.report_metrics(out.split("\n## 検証の結果")[0], len(sources), claims)}
 
 
 # ---- 調査の保存（knowledge/research.py・#891）への書き出し ---------------------------------------------------

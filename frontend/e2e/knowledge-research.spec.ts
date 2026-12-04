@@ -38,6 +38,7 @@ for (const width of [1280, 390]) {
     await expect(page.getByTestId("research-evidence")).toContainText("給電の効率の資料");
     if (photo) await page.screenshot({ path: path.join(photo, `research-detail-${width}.png`), fullPage: true });
     await page.getByTestId("research-evidence").getByRole("button", { name: /給電の効率の資料/ }).click();      // 根拠の資料（Web ページの文書）を開く
+    await page.getByTestId("doc-tab-info").click();                                                          // 2026-12-04: 逆引きは「概要」の中
     await expect(page.getByTestId("cited-by")).toContainText("給電の効率は何で下がる？");
     if (photo) await page.screenshot({ path: path.join(photo, `research-source-cited-by-${width}.png`), fullPage: true });
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);

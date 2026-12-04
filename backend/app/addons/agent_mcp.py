@@ -20,6 +20,7 @@ from app.addons.ops_tools import (  # noqa: F401 — *_TOOL は route_map / rout
 )
 from app.audit import service as audit
 from app.database import get_db
+from app.board import tools as board_tools
 from app.knowledge import noesis_tools, patent_tools
 from app.knowledge import research as research_store
 from app.models import User
@@ -657,6 +658,8 @@ async def _run_skill_tool(name: str, arguments: dict[str, Any], user: User) -> d
 
 NOESIS_SEARCH_TOOL, NOESIS_READ_TOOL, NOESIS_CHANGES_TOOL = noesis_tools.SEARCH_TOOL, noesis_tools.READ_TOOL, noesis_tools.CHANGES_TOOL      # route_map・route_verify が *_TOOL を拾う
 NOESIS_TOOLS = (NOESIS_SEARCH_TOOL, NOESIS_READ_TOOL, NOESIS_CHANGES_TOOL)
+BOARD_POST_TOOL, BOARD_READ_TOOL, BOARD_ASK_TOOL, BOARD_CLAIM_TOOL = board_tools.POST_TOOL, board_tools.READ_TOOL, board_tools.ASK_TOOL, board_tools.CLAIM_TOOL      # route_map・route_verify が *_TOOL を拾う
+BOARD_TOOLS = board_tools.TOOLS
 
 
 def _noesis_tool_definitions() -> list[dict[str, Any]]:
@@ -1456,6 +1459,7 @@ async def list_tools(
     if "workflows.run" in permissions:
         tools.append(_knowledge_tool())
         tools.extend(_noesis_tool_definitions())
+        tools.extend(board_tools.definitions())
         tools.extend(patent_tools.mcp_tool_definitions())
         tools.extend(research_store.mcp_tool_definitions())
     if skill_serve.has_any("mcp"):
@@ -1592,6 +1596,10 @@ async def call_tool(
         if "workflows.run" not in permissions:
             raise HTTPException(status_code=404, detail="noesis toolが見つかりません")
         return await _run_noesis_tool(body.name, body.arguments)
+    if body.name in BOARD_TOOLS:
+        if "workflows.run" not in permissions:
+            raise HTTPException(status_code=404, detail="board toolが見つかりません")
+        return await board_tools.run_async(body.name, body.arguments)
     if body.name == PROJECT_OUTPUT_GRANT_TOOL:
         project_id = claims.get("project_id")
         available = _project_output_tool(project_id, permissions)

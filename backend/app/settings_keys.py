@@ -123,6 +123,12 @@ def _research() -> list[dict]:
                     {"name": "llm_reserve", "label": f"Deep Research が他の利用者のために空けておく枠（{rk.LIMITS['llm_reserve'][0]}〜{rk.LIMITS['llm_reserve'][1]}。0 は空きを全部使う。今 {rk.limits()['llm_reserve']}）",
                      "configured": True, "plain": True},
                     {"name": "verify_minutes", "label": f"検証の段が主張を照合する時間の予算・分（{rk.LIMITS['verify_minutes'][0]}〜{rk.LIMITS['verify_minutes'][1]}。超えた分は未検証として記録。今 {rk.limits()['verify_minutes']}）",
+                     "configured": True, "plain": True},
+                    {"name": "dr_context", "label": f"Deep Research: 資料の渡し方を関連する塊＋学びのメモにする（0 か 1。0 は従来の先頭 6,000 字。ラウンドごとに LLM 呼び出しが 1 回増える。今 {rk.limits()['dr_context']}）",
+                     "configured": True, "plain": True},
+                    {"name": "dr_search", "label": f"Deep Research: 下見の検索・目的つきの検索語・資料の質の印・単独の出典の印・リンクの生死・論文の本文・Semantic Scholar（0 か 1。検索が最大 +1 回・論文本文の取得が 1 ラウンド 3 件まで・HEAD が最大 40 件。今 {rk.limits()['dr_search']}）",
+                     "configured": True, "plain": True},
+                    {"name": "dr_writing", "label": f"Deep Research: 問いの種類でレポートの型を変える（冒頭の結論・確信度・表・限界と反対の見方・洞察の節。0 か 1。章が 6→7 に増え、LLM 呼び出しが章の編集を含め約 +2 回。今 {rk.limits()['dr_writing']}）",
                      "configured": True, "plain": True}],
          "used_by": "AI アシスタントの Web 調査・調査モード", "manage": ""},
     ]

@@ -34,6 +34,8 @@ SECTION_SCOPE = {
     "主要分析": "事実と数値の詳細を持つ唯一の章。各数値は条件（材料・厚み・周波数・測定法）と出典を同じ文に書く。",
     "構造・機能・統合評価": "設計・構造・統合の観点だけ。主要分析にある数値は繰り返さず、必要なら「主要分析の〇〇」と参照する。",
     "矛盾と不確実性": "資料間の食い違い・未確認事項・推論だけ。確認済みの事実を再掲しない。",
+    "限界・不確かな点・反対の見方": "資料の限界・食い違い・未確認事項・推論と、結論に反対する見方（反対側の出典つき）。確認済みの事実を再掲しない。",
+    "洞察（比較・因果）": "比較から言えること・原因と結果・条件による結論の変化。事実の羅列・数値の再掲はしない。",
     "結論と次の行動": "優先順位つきの推奨・実施案・検証方法。根拠の数値を再掲せず、どの分析に基づくかを参照で示す。",
 }
 
@@ -189,6 +191,9 @@ def report_metrics(report: str, source_count: int, claims: list[dict] | None = N
                 left += 1
         out["ungrounded_numbers"] = left
         out["unchecked_numbers"] = sum(1 for c in unchecked_numeric(claims) if _locate(sents, c["text"], quantity_values(c["text"])))
+        from app.workflows import research_citations as rc
+
+        out.update(rc.citation_scores(sents, claims))   # 引用の精度・再現（ALCE）。照合の結果の再利用だけ
     return out
 
 

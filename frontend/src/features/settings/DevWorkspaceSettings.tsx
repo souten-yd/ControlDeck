@@ -1,4 +1,4 @@
-/** 設定 → 開発（作業場）。AI 開発まわりの設定へ 1 か所から届く入口（ROADMAP U10）。
+/** 設定 → 機能ごとの AI → 開発（OpenCode）（前の名前: 開発（作業場））。AI 開発まわりの設定へ 1 か所から届く入口（ROADMAP U10）。
  *
  * 新しい設定値は持たない。すでにある設定・API をここに並べるだけ:
  * - 編集できる: 隔離（isolation）・自動レビュー（auto_review）・AI アシスタントの権限モード・ディスクの下限。
@@ -84,8 +84,8 @@ export function DevWorkspaceSettings() {
 
   return (
     <section id="dev-workspace" className={card} data-dev-workspace-settings>
-      <h2 className="text-sm font-semibold">開発（作業場）</h2>
-      <p className="mt-1 text-xs text-zinc-500">AI アシスタントの開発（作業場）まわりの設定を 1 か所にまとめています。OpenCode 画面の「開発ワークフロー」と同じ値です。</p>
+      <h3 className="text-sm font-semibold">作業場（AI が開発する場所）</h3>
+      <p className="mt-1 text-xs text-zinc-500">AI に開発させるときの作業場（プロジェクトの写しと箱）の設定を 1 か所にまとめています。OpenCode 画面の「開発ワークフロー」と同じ値です。</p>
 
       <div className={sub}>
         <h3 className="text-sm font-semibold">作り方（編集できます）</h3>
