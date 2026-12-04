@@ -774,6 +774,7 @@ PAGE_CSS = """
 @media (prefers-color-scheme:dark){.dx{--dx-fg:#e4e4e7;--dx-mut:#a1a1aa;--dx-line:#3f3f46;--dx-bg:#18181b}}
 .dx-pg{position:relative;container-type:inline-size;background:var(--dx-bg);border:1px solid var(--dx-line);width:100%;overflow:hidden}
 .dx-pg .b{position:absolute;margin:0;line-height:1.12;overflow:visible;white-space:normal}
+.dx-pg .b[data-lw]{transform-origin:0 50%}
 .dx-pg h1.b,.dx-pg h2.b,.dx-pg h3.b,.dx-pg h4.b{font-weight:700}
 .dx-pg .furn{opacity:.45}
 .dx-pg table{border-collapse:collapse;width:100%;height:100%;table-layout:fixed}
@@ -822,8 +823,12 @@ def rebuild_html(layout: dict, page: int, *, fig_url: Callable[[str], str | None
             cls = "b furn" if b["t"] == "furniture" else "b"
             for ln in b.get("lines") or [[*b["bbox"], b["text"]]]:
                 lx0, ly0, lx1, ly1, ltext = ln
-                lpos = f"left:{lx0 / w * 100:.2f}%;top:{ly0 / h * 100:.2f}%;height:{max(ly1 - ly0, 1) / h * 100:.2f}%"
-                out.append(f'<{tag} class="{cls}" data-block="{b["t"]}" style="{lpos};white-space:nowrap;font-size:{size / w * 100:.3f}cqw">{_esc(ltext)}</{tag}>')
+                # 行の高さ＝元の bbox の高さ。line-height も同じにして、文字を bbox の上下の中央（元の基準線の近く）へ置く。
+                # data-lw は元の行の幅（ページ幅に対する %）。ブラウザのフォントは元の PDF と字幅が違うので、描いたあと
+                # frontend（fitRebuildLines）が実際の幅を測り、横だけ scaleX で bbox の幅に合わせる（pdf.js のテキスト層と同じ考え方）
+                lh = max(ly1 - ly0, 1) / h * 100
+                lpos = f"left:{lx0 / w * 100:.2f}%;top:{ly0 / h * 100:.2f}%;height:{lh:.2f}%;line-height:{max(ly1 - ly0, 1) / w * 100:.3f}cqw"
+                out.append(f'<{tag} class="{cls}" data-block="{b["t"]}" data-lw="{max(lx1 - lx0, 1) / w * 100:.3f}" style="{lpos};white-space:nowrap;font-size:{size / w * 100:.3f}cqw">{_esc(ltext)}</{tag}>')
         elif b["t"] == "table" and b.get("not_table"):
             continue                    # 表でないと分類された罫線は再構成でも表にしない（元の図は左の画像）
         elif b["t"] in ("table", "graph") and b.get("giveup") and not b.get("vlm") and not b.get("vlm_graph"):
