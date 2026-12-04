@@ -112,9 +112,9 @@ def test_llm_answer_parsing_rejects_junk():
 
 def test_prohibited_documents_never_reach_the_llm(monkeypatch):
     ref = _make_book({"title": "T", "authors": [], "publisher": "", "year": None, "toc": []}, "〔p.1〕\nno front matter at all\n")
-    from app.knowledge import intake
+    from app.knowledge import policy_sheet
 
-    monkeypatch.setattr(intake, "effective_policy", lambda doc: {"ai_use": "prohibited"})
+    monkeypatch.setattr(policy_sheet, "read", lambda doc: {"local_llm": False})
     called = []
 
     async def complete(messages):
@@ -291,6 +291,7 @@ def test_progress_db_writes_are_throttled(client, monkeypatch):
 # ---------------------------------------------------------------- 3b. 取り込みの段とページ
 
 def test_ingest_reports_stage_and_pages(tmp_path, monkeypatch):
+    monkeypatch.setenv("CONTROL_DECK_PDF_VLM_TABLES", "0")
     pytest.importorskip("pdfplumber")
     pytest.importorskip("pypdfium2")
     if shutil.which("pdftotext") is None:
@@ -419,3 +420,89 @@ def test_layout_cache_avoids_rereading_and_follows_the_blob(monkeypatch):
         docview._LAYOUT_CACHE[f"k{k}"] = {}
     docview.load_layout(ref, shared=True)
     assert len(docview._LAYOUT_CACHE) <= docview._LAYOUT_CACHE_MAX
+
+
+# ---------------------------------------------------------------- 5. 画面からの読み直し（段を選ぶ・1 冊だけ・VLM は選んだときだけ）
+
+"""目的（利用者 2026-12-04: #929 で text 3・layout 2・chunks 2 に上がったが、画面の読み直しは表・グラフしか読み直せなかった）:
+- 取り込みは chunks 段も記録する（記録が無いと、どの文書も永久に古い扱いになる）。新しく取り込んだ本は全段が最新。
+- GET /reader/refresh は段ごとの古い文書の数（by_stage）を返し、refs で 1 冊に絞れる（その冊の古い段の一覧つき）。VLM の段（表・グラフ）は件数と目安の時間つき。
+- 読み直しの Job は、表・グラフを選んでいないとき VLM を使わない（速い＝機械だけ）。選んだときだけ指定の品質。進みは「（n/N）」の頭つきで段・ページごと Job へ出る。
+評価: 試験の中で作る架空の PDF 1 冊（再取り込みの本体は差し替え。実際の VLM は呼ばない）。"""
+
+
+def _fake_pdf_book(tmp_path, monkeypatch):
+    monkeypatch.setenv("CONTROL_DECK_PDF_VLM_TABLES", "0")      # 表の画像化（pdfium を複数スレッドで呼ぶ）を試験で走らせない
+    pytest.importorskip("pdfplumber")
+    pytest.importorskip("pypdfium2")
+    if shutil.which("pdftotext") is None:
+        pytest.skip("pdftotext が無い")
+    from tests.test_docextract import _pdf, _text
+
+    path = tmp_path / "fake.pdf"
+    path.write_bytes(_pdf([_text(60, 780, 14, f"Chapter {n} Made up", "F2") + _text(60, 740, 10, f"Page {n} text.") for n in (1, 2)]))
+    store.create_collection("books", kind="book")
+    out = asyncio.run(register.ingest_file("books", path))
+    return f"general:{out['doc_id']}"
+
+
+def test_fresh_ingest_has_no_stale_stage_and_counts_follow_old_versions(tmp_path, monkeypatch):
+    from app.knowledge.reader import refresh
+
+    ref = _fake_pdf_book(tmp_path, monkeypatch)
+    meta = documents.get_document(ref)["meta"]
+    machine = ("text", "layout", "chunks")                                         # VLM を使わない段。表は VLM が使えなかった文書を古い扱いにする（別の決まり）
+    assert refresh.stale_for(meta, machine, True) == []                            # chunks も記録している
+    plan = refresh.plan(refs=[ref])
+    assert {k: plan["by_stage"][k]["stale"] for k in machine} == {s: 0 for s in machine}
+
+    def old(m):
+        m["reader"]["stages"]["text"]["ver"] = 1
+        m["reader"]["stages"]["layout"]["ver"] = 1
+        m["reader"]["stages"].pop("chunks")
+        return m
+
+    store.update_meta("general", int(ref.split(":")[1]), old)
+    by = refresh.plan(refs=[ref])["by_stage"]
+    assert [s for s in ("text", "layout", "chunks") if by[s]["stale"]] == ["text", "layout", "chunks"]
+    assert by["text"]["docs"] == [ref] and by["tables"]["vlm"] is True and by["text"]["vlm"] is False and "eta_seconds" in by["tables"]
+    assert refresh.plan()["by_stage"]["text"]["stale"] == 1 and "docs" not in refresh.plan()["by_stage"]["text"]
+    assert refresh.plan(refs=["general:424242"])["by_stage"]["text"]["stale"] == 0   # 指定した冊だけを数える
+
+
+def test_refresh_job_uses_no_vlm_unless_a_vlm_stage_is_chosen(tmp_path, monkeypatch):
+    from app.knowledge import rebuild
+    from app.knowledge.reader import refresh
+
+    ref = _fake_pdf_book(tmp_path, monkeypatch)
+    seen = []
+
+    async def fake_reingest(r, describe, force=False, quality=None, job=None):
+        seen.append(quality)
+        job.set_progress("PDF を読んでいます（1/2 ページ）", 0, 5, stage="text", page=1, pages=2)
+        return r
+
+    monkeypatch.setattr(rebuild, "_reingest", fake_reingest)
+
+    class Job:
+        status = "running"
+
+        def __init__(self):
+            self.calls = []
+
+        def set_progress(self, status, completed=None, total=None, **detail):
+            self.calls.append((status, detail))
+
+    j1 = Job()
+    asyncio.run(refresh.run_job(j1, [ref], True, ("text", "layout", "chunks"), True, None))
+    j2 = Job()
+    asyncio.run(refresh.run_job(j2, [ref], True, ("text", "tables"), True, "standard"))
+    assert seen == ["fast", "standard"]                                            # 表・グラフを選んだときだけ VLM を使いうる品質
+    assert ("（1/1）PDF を読んでいます（1/2 ページ）", {"stage": "text", "page": 1, "pages": 2}) in j1.calls
+
+
+def test_refresh_api_plan_by_stage_and_refs(admin_client, tmp_path, monkeypatch):
+    ref = _fake_pdf_book(tmp_path, monkeypatch)
+    r = admin_client.get("/api/v1/knowledge/reader/refresh", params={"refs": ref, "stages": "text,layout,chunks,tables,graphs"})
+    assert r.status_code == 200 and set(r.json()["by_stage"]) == {"text", "layout", "chunks", "tables", "graphs"}
+    assert all(r.json()["by_stage"][k]["stale"] == 0 for k in ("text", "layout", "chunks"))

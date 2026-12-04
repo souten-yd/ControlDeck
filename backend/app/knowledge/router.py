@@ -1089,19 +1089,19 @@ async def table_refine_apply(body: TableRefineBody, request: Request,
 class ReaderRefreshBody(BaseModel):
     refs: list[str] | None = None
     force: bool = False
-    stages: list[str] | None = None            # 既定は表とグラフ（core.STAGE_VERSIONS の段）
+    stages: list[str] | None = None            # 既定は表とグラフ（core.STAGE_VERSIONS の段）。表・グラフを含めないときは VLM を使わない（機械だけ）
     include_local: bool = True                 # VLM へ渡せない文書も、VLM を使わない方法で読み直す
     quality: str | None = None                 # 取り込み品質の段。指定すると、文書の段がそれより低い文書を段を上げて読み直す
     exclusive: bool = False                    # エキスパート: GPU を専有して速く（既定は使わない）
 
 
 @router.get("/reader/refresh")
-def reader_refresh_plan(force: bool = False, stages: str = "", quality: str | None = None, user: User = Depends(require_permission("settings.manage"))):
+def reader_refresh_plan(force: bool = False, stages: str = "", quality: str | None = None, refs: str = "", user: User = Depends(require_permission("settings.manage"))):
     """段の版が古い文書の件数（書かない）。stages はカンマ区切り。"""
     from app.knowledge.reader import refresh
 
     got = tuple(s for s in stages.split(",") if s) or refresh.DEFAULT_STAGES
-    return _wrap(refresh.plan, got, force, True, _quality(quality))
+    return _wrap(refresh.plan, got, force, True, _quality(quality), [r for r in refs.split(",") if r] or None)
 
 
 @router.post("/reader/refresh", status_code=201)

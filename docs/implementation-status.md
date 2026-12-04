@@ -1,5 +1,15 @@
 # 実装状況
 
+## 2026-12-04 本の詳細（章・書誌の補い・読み直し）・取り込みの進み・詳細の軽量化
+
+- 利用者「本まわりの改善を 3 つまとめて」「プレビュー表示が重い」。担当は Sonnet、品質の関門は司令塔。
+- **書誌の補い**（`knowledge/reader/book_front.py`）: 前付けの数ページから、規則（`book.front_rules`: Copyright・DOI・版）→足りない項目だけ手元の LLM（`patent_meta.local_completer`＝`require_local_target`・判定シートの `local_llm` が真のときだけ）。入っている値は上書きしない・出どころは `meta.book._from`。取り込みの直後と `POST /knowledge/books/front`（既存の本へ）。
+- **章ごとに読む**（`knowledge/chapters.py`・`library/BookChapters.tsx`）: 目次 → ページ・本文の文字位置。章の範囲で原文・訳・軽量な原本・「この章を訳す」（翻訳キューの start・end）。
+- **Job の進み**（`jobs/service.py`）: running と進みを 10 秒おきに DB へ（間の進みは最新を 1 回）。取り込みは段（文字・配置・表・グラフ・索引）とページを `set_progress` へ。画面の `JobProgress` が段とページを出す。
+- **詳細の軽量化**: `GET /documents/{ref}` は本文の冒頭 20,000 字のみ（`text_chars`・続きは `/text` の範囲）・図の資産を返さない。図・表・グラフは offset・limit・page_from・page_to のページ送り。`docview.load_layout(shared=True)` を LRU で持ち、軽量な原本は次のページを先読み。
+- **読み直し**（`reader/refresh.py`・`RefreshStages.tsx`）: 段（文字・配置・断片・表・グラフ）ごとの古い件数、段を選ぶ・既定は古い段を全部・本の詳細から 1 冊だけ。表・グラフを選ばない読み直しは VLM を使わない。取り込みは chunks 段も記録する（記録が無いと永久に古い扱いだった）。
+- 未確認: 本物の VLM での読み直し・実本での時間の測定（利用者が本番で実施）。E2E の既存 26 件は main でも失敗する（今回の変更と無関係）。
+
 ## 2026-12-04 RunPod のお任せの配線（Pod の推論ノード登録・仕事から自動の準備・一括処理の口）
 
 - 利用者「RunPod の操作を一切せずに ControlDeck からいい感じに操作したい」。v0.280 のお任せ（`prepare`／`release`）の残り 2 点。

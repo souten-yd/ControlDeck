@@ -16,6 +16,11 @@ from app.knowledge.reader import blocks, core, tiers
 
 logger = logging.getLogger("control_deck.knowledge.reader.refresh")
 DEFAULT_STAGES = ("tables", "graphs")
+# 画面から選べる段（PDF の読み直しが作り直す段。記録は ingest が付ける）。text・layout・chunks は機械だけ、tables・graphs は VLM を使いうる
+ALL_STAGES = ("text", "layout", "chunks", "tables", "graphs")
+VLM_STAGES = ("tables", "graphs")
+STAGE_LABELS = {"text": "文字の読み取り", "layout": "配置", "chunks": "断片の分け方", "tables": "表", "graphs": "グラフ"}
+VLM_SECONDS_PER_TABLE = 6.0     # 表 1 件の VLM の読みの目安（秒）。同時 N 本（tiers.vlm_concurrency）で割る。実測で更新する値
 
 
 def _rows(shard: str) -> list[dict]:
@@ -73,14 +78,62 @@ def targets(stages: tuple[str, ...] = DEFAULT_STAGES, force: bool = False, inclu
     return out
 
 
-def plan(stages: tuple[str, ...] = DEFAULT_STAGES, force: bool = False, include_local: bool = True, quality: str | None = None) -> dict:
-    """書かずに件数だけ。"""
-    return {k: len(v) for k, v in targets(stages, force, include_local, quality).items()} | {"stages": list(stages), "versions": {s: core.STAGE_VERSIONS[s] for s in stages}}
+def plan(stages: tuple[str, ...] = DEFAULT_STAGES, force: bool = False, include_local: bool = True, quality: str | None = None,
+         refs: list[str] | None = None) -> dict:
+    """書かずに件数だけ。by_stage は段ごとの「古い文書の数」（PDF の文書だけ・refs があればその文書だけ）と、表・グラフの VLM の目安。"""
+    out = {k: len(v) for k, v in targets(stages, force, include_local, quality).items()} | {"stages": list(stages), "versions": {s: core.STAGE_VERSIONS[s] for s in stages}}
+    out["by_stage"] = stage_counts(include_local, refs)
+    return out
+
+
+def stage_counts(include_local: bool = True, refs: list[str] | None = None) -> dict:
+    """段ごとの {label, version, stale（古い文書の数）, docs（その段が古い文書の参照・refs 指定のときだけ）, vlm, vlm_tables（VLM で読み直す表の件数の見込み）, eta_seconds（目安）}。"""
+    want = set(refs or [])
+    counts = {st: {"label": STAGE_LABELS[st], "version": core.STAGE_VERSIONS[st], "stale": 0, "vlm": st in VLM_STAGES, "tables": 0, "pages": 0} for st in ALL_STAGES}
+    docs: dict[str, list[str]] = {st: [] for st in ALL_STAGES}
+    for shard in store.SHARDS:
+        for row in _rows(shard):
+            ref = f"{shard}:{row['id']}"
+            if want and ref not in want:
+                continue
+            if classify(row, shard, stages=ALL_STAGES, force=True, include_local=include_local) in ("not_pdf", "blocked"):
+                continue
+            meta = json.loads(row["meta"] or "{}")
+            doc = {"shard": shard, "ai_use": row["ai_use"], "sensitivity": row["sensitivity"], "collection": row["collection"], "meta": meta}
+            permitted = pdf_tables.vlm_permitted_doc(doc)
+            tables = int(((meta.get("pdf") or {}).get("layout") or {}).get("tables") or 0)
+            for st in ALL_STAGES:
+                if st in stale_for(meta, (st,), permitted):
+                    counts[st]["stale"] += 1
+                    docs[st].append(ref)
+                    if st in VLM_STAGES and permitted:
+                        counts[st]["tables"] += tables if st == "tables" else 0
+                        counts[st]["pages"] += int((meta.get("pdf") or {}).get("page_count") or 0)
+    workers = max(1, tiers.vlm_concurrency())
+    for st in VLM_STAGES:
+        counts[st]["eta_seconds"] = int(round(counts[st]["tables"] * VLM_SECONDS_PER_TABLE / workers)) if st == "tables" else None
+    if want:
+        for st in ALL_STAGES:
+            counts[st]["docs"] = docs[st]
+    return counts
 
 
 def _has_original(ref: str) -> bool:
     doc = documents.get_document(ref)
     return any(a["role"] == "original" and a.get("mime") == "application/pdf" for a in doc["assets"])
+
+
+class _Prefixed:
+    """取り込みの進み（段・ページ）をそのまま Job へ出しつつ、文書の何冊目かを頭に付ける。ほかの属性は Job のまま。"""
+
+    def __init__(self, job, prefix: str) -> None:
+        self._job, self._prefix = job, prefix
+
+    def set_progress(self, status: str, completed=None, total=None, **detail) -> None:
+        self._job.set_progress(f"{self._prefix}{status}", completed, total, **detail)
+
+    def __getattr__(self, name):
+        return getattr(self._job, name)
 
 
 async def run_job(job, refs: list[str] | None = None, force: bool = False, stages: tuple[str, ...] | list[str] | None = None,
@@ -93,10 +146,13 @@ async def run_job(job, refs: list[str] | None = None, force: bool = False, stage
     if bad:
         raise ValueError(f"不明な段: {bad}")
     started = time.monotonic()
+    # 表・グラフ（VLM を使いうる段）を選んでいないときは VLM を使わない（速い＝機械だけ）。選んだときだけ指定の品質（既定は標準）で VLM を使う
+    run_quality = quality if any(s in VLM_STAGES for s in stages) else "fast"
     found = await asyncio.to_thread(targets, stages, force, include_local, quality)
     wanted = found["todo"] if not refs else list(refs)
     counts = {"done": 0, "skipped": 0, "blocked": 0, "no_original": 0, "failed": 0, "vlm_unavailable": 0, "not_applied": 0, "edits_restored": 0, "edits_unmatched": 0}
     errors: list[dict] = []
+    moved: dict[str, str] = {}           # 読み直しで文書の参照が変わったもの（画面が新しい方を開き直す）
     total = len(wanted)
     for i, ref in enumerate(wanted):
         if getattr(job, "status", "") == "canceled":
@@ -113,7 +169,9 @@ async def run_job(job, refs: list[str] | None = None, force: bool = False, stage
                 counts["no_original"] += 1
                 continue
             saved = await asyncio.to_thread(blocks.collect_edits, ref)     # 手の直し（採った版・印・履歴）を退避して、読み直し後へ引き継ぐ
-            new_ref = await rebuild._reingest(ref, True, force=True, quality=quality)     # VLM を渡せるかは入口の方針が決める
+            new_ref = await rebuild._reingest(ref, True, force=True, quality=run_quality, job=_Prefixed(job, f"（{i + 1}/{total}）"))     # VLM を渡せるかは入口の方針が決める
+            if new_ref != ref:
+                moved[ref] = new_ref
             kept = await blocks.restore_edits(new_ref, saved)
             counts["edits_restored"] += kept["restored"]
             counts["edits_unmatched"] += len(kept["unmatched"])
@@ -129,4 +187,4 @@ async def run_job(job, refs: list[str] | None = None, force: bool = False, stage
             errors.append({"ref": ref, "error": str(exc)[:200]})
     job.set_progress("完了", total, total)
     return {**counts, "total": total, "stages": list(stages), "versions": {s: core.STAGE_VERSIONS[s] for s in stages},
-            "quality": tiers.resolve(quality).name, "seconds": round(time.monotonic() - started, 1), "errors": errors[:20]}
+            "quality": tiers.resolve(run_quality).name, "seconds": round(time.monotonic() - started, 1), "errors": errors[:20], "moved": moved}

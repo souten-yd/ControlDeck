@@ -3,7 +3,7 @@
 - 取り込みで書名と ISBN は取れても、著者・出版社・年が空になることがある。まず規則（book.front_rules。「Copyright © 2007, Elsevier Inc.」→
   出版社と年・DOI・版）で取り、足りない項目だけ、**手元の LLM** に前付けの数ページだけを渡して取り出す。
 - 行き先の保証は patent_meta.local_completer（resolve_local_target → require_local_target を通り、要求に local_only・confidential を付ける）の 1 本。
-  クラウドの道・ISBN などの外部への問い合わせはこのモジュールに無い（買った本の情報を外へ出さない）。AI 利用が prohibited の文書へは LLM を使わない。
+  クラウドの道・ISBN などの外部への問い合わせはこのモジュールに無い（買った本の情報を外へ出さない）。判定シートが手元の LLM を許さない文書（購入した規格など）へは LLM を使わない。
 - 既に入っている値は上書きしない（利用者が直した値・取り込みで取れた値を守る）。出どころは meta.book._from の項目ごと（rule / llm）。
 - 取り込み済みの本へも後から当てられる: POST /knowledge/books/front（Job knowledge.book_front・冪等・refs 省略で全部・force でやり直し）。
 """
@@ -16,7 +16,7 @@ import re
 import time
 from typing import Awaitable, Callable
 
-from app.knowledge import documents, intake, store
+from app.knowledge import documents, policy_sheet, store
 from app.knowledge.reader import book
 
 logger = logging.getLogger("control_deck.knowledge.reader.book_front")
@@ -133,7 +133,7 @@ async def process(ref: str, *, complete: Complete | None, model: str = "", force
     have = {**bk, **{k: v for k, v in patch.items() if k in missing(bk)}}
     need = missing(have)
     note = {"ver": VERSION, "at": time.time(), "llm": "skipped"}
-    prohibited = intake.effective_policy(doc)["ai_use"] == "prohibited"
+    prohibited = not policy_sheet.read(doc).get("local_llm")          # 手元の LLM を使ってよいかは判定シートの決定を読むだけ
     if need and not prohibited and complete is not None:
         try:
             answer = await complete(build_prompt(front_text(body), need))

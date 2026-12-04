@@ -201,6 +201,7 @@ async def ingest_pdf(collection: str, path: Path, *, title: str = "", sensitivit
         title = " ".join(x for x in ((head[0].raw if head else ""), name) if x)
     if store_fulltext:
         chunks = reader_profiles.chunks(prof, body, toc=fields.get("toc"), page_count=extracted.page_count)
+        reader_core.record(stage_meta, reader_core.StageRecord("chunks", reader_core.STAGE_VERSIONS["chunks"], detail={"n": len(chunks), "chunker": prof.chunker}), prof.name)
         for page, text in described.items():
             chunks.append(store.NewChunk(text=f"（p.{page} の図表の説明・モデルの推論で未確認）\n{text}",
                                          locator={"page": page, "kind": "figure", "basis": "model_inference"}))

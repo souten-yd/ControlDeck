@@ -108,7 +108,10 @@ export interface QualityTier { name: "fast" | "standard" | "high" | "max"; label
 export interface IngestTuning { default: QualityTier["name"]; vlm_concurrency: number; exclusive_concurrency: number; render_workers: number; table_vlm: boolean; exclusive_max_seconds: number }
 export interface QualityTiers { default: QualityTier["name"]; tiers: QualityTier[]; settings?: IngestTuning }
 export interface BlockGiveup { reason: string; label: string; context?: string; url: string | null }
-export interface ReaderRefreshPlan { todo: number; done: number; blocked: number; not_pdf: number; stages: string[]; versions: Record<string, number> }
+/** 読み直しの段ごとの件数（backend/app/knowledge/reader/refresh.py の stage_counts）。docs は refs で 1 冊に絞ったときだけ。 */
+export interface ReaderStageInfo { label: string; version: number; stale: number; vlm: boolean; tables: number; pages: number; eta_seconds?: number | null; docs?: string[] }
+export interface ReaderRefreshPlan { todo: number; done: number; blocked: number; not_pdf: number; stages: string[]; versions: Record<string, number>; by_stage?: Record<string, ReaderStageInfo> }
+export const READER_STAGES = ["text", "layout", "chunks", "tables", "graphs"] as const;
 export interface RebuildPlan { retag_ai_answers: number; reembed: number; reingest_pdf: number; describe_figures?: number }
 
 /** 文書の構造（軽い部品）: ページごとの表・図の数。取り出していなければ layout は null。 */
@@ -285,8 +288,16 @@ export const knowledgeApi = {
   setIngestQuality: (value: string) => api<{ default: string }>("/knowledge/ingest/quality", { method: "PUT", json: { default: value } }),
   tableRefinePlan: () => api<TableRefinePlan>("/knowledge/tables/refine"),
   tableRefine: (force: boolean) => api<{ job_id: string }>("/knowledge/tables/refine", { method: "POST", json: { force } }),
-  readerRefreshPlan: (quality?: string) => api<ReaderRefreshPlan>(`/knowledge/reader/refresh${quality ? `?quality=${encodeURIComponent(quality)}` : ""}`),
-  readerRefresh: (force: boolean, quality?: string, exclusive?: boolean) => api<{ job_id: string }>("/knowledge/reader/refresh", { method: "POST", json: { force, quality, exclusive: exclusive || undefined } }),
+  readerRefreshPlan: (quality?: string, opts: { stages?: string[]; refs?: string[] } = {}) => {
+    const q = new URLSearchParams();
+    if (quality) q.set("quality", quality);
+    if (opts.stages?.length) q.set("stages", opts.stages.join(","));
+    if (opts.refs?.length) q.set("refs", opts.refs.join(","));
+    return api<ReaderRefreshPlan>(`/knowledge/reader/refresh${q.size ? `?${q}` : ""}`);
+  },
+  /** stages 省略は表とグラフだけ（従来）。refs で冊を絞る。force は版が最新でもやり直す。 */
+  readerRefresh: (force: boolean, quality?: string, exclusive?: boolean, opts: { stages?: string[]; refs?: string[] } = {}) =>
+    api<{ job_id: string }>("/knowledge/reader/refresh", { method: "POST", json: { force, quality, exclusive: exclusive || undefined, stages: opts.stages, refs: opts.refs } }),
   find: (query: string, scope: KnowledgeScope, limit = 12) =>
     api<{ results: FoundDocument[] }>("/knowledge/find", { method: "POST", json: { query, scope, limit } }),
   chapters: (ref: string) => api<BookChapters>(`/knowledge/documents/${encodeURIComponent(ref)}/chapters`),

@@ -20,6 +20,7 @@ import { CitedBy, ResearchSection } from "./ResearchView";
 import { CategoryBadge, SectionBadge, StatusBadge, SECTION_NAME } from "./parts";
 import { BookChapters } from "./BookChapters";
 import { JobProgress } from "../JobProgress";
+import { RefreshStages } from "../RefreshStages";
 
 type Meta = Record<string, unknown>;
 const str = (v: unknown): string => (typeof v === "string" ? v.trim() : "");
@@ -82,6 +83,9 @@ export function LibraryDocument({ docRef, onBack, onOpen }: { docRef: string; on
   const qc = useQueryClient();
   const [frontJob, setFrontJob] = useState<string | null>(null);
   const [frontError, setFrontError] = useState("");
+  const canRefresh = useAuth((s) => s.can)("settings.manage");
+  const [rereadOpen, setRereadOpen] = useState(false);       // この本を読み直す（段を選ぶ欄）
+  const [rereadJob, setRereadJob] = useState<string | null>(null);
   const { data: doc, isLoading, isError } = useQuery({ queryKey: ["knowledge-doc", docRef], queryFn: () => knowledgeApi.document(docRef) });
   const info = doc ? read(doc) : null;
   // 同じ公報の、ほかの文書（公開のページと手元の PDF）。一覧では 1 件にまとめているので、ここで出どころを並べる
@@ -120,10 +124,30 @@ export function LibraryDocument({ docRef, onBack, onOpen }: { docRef: string; on
           {info.category === "book" && canDelete && !frontJob && (info.authors.length === 0 || !info.publisher || !info.bookYear) && (
             <button type="button" className={link} data-testid="book-front" onClick={() => { setFrontError(""); knowledgeApi.bookFront([docRef]).then((r) => setFrontJob(r.job_id)).catch((e) => setFrontError(e instanceof Error ? e.message : String(e))); }}>本の情報を補う</button>
           )}
+          {info.category === "book" && canRefresh && original && !rereadJob && (
+            <button type="button" className={link} data-testid="book-reread" aria-expanded={rereadOpen} onClick={() => setRereadOpen((v) => !v)}>この本を読み直す</button>
+          )}
           {canDelete && <DocMenu docRef={docRef} group={detailGroup(docRef, `${info.number} ${info.titleJa || info.title}`.trim(), copies?.copies)} onDeleted={onBack} />}
         </div>
       </header>
 
+      {rereadOpen && !rereadJob && (
+        <section className={card} data-testid="book-reread-panel">
+          <h3 className={heading}>この本を読み直す</h3>
+          <RefreshStages refs={[docRef]} onStarted={(id) => { setRereadJob(id); setRereadOpen(false); }} startLabel="この本の古い段を読み直す" />
+        </section>
+      )}
+      {rereadJob && (
+        <JobProgress jobId={rereadJob} onFinished={(job) => {
+          setRereadJob(null);
+          void qc.invalidateQueries({ queryKey: ["knowledge-doc"] }); void qc.invalidateQueries({ queryKey: ["knowledge-chapters", docRef] });
+          void qc.invalidateQueries({ queryKey: ["knowledge-figures"] }); void qc.invalidateQueries({ queryKey: ["knowledge-tables"] });
+          void qc.invalidateQueries({ queryKey: ["knowledge-layout"] }); void qc.invalidateQueries({ queryKey: ["knowledge-rebuilt"] });
+          if (job.status !== "succeeded") setFrontError(job.error || "読み直しに失敗しました");
+          const moved = (job.result?.moved ?? {}) as Record<string, string>;
+          if (moved[docRef]) onOpen(moved[docRef]);                 // 読み直しで文書の参照が変わったときは新しい方を開く
+        }} />
+      )}
       {frontJob && (
         <JobProgress jobId={frontJob} onFinished={(job) => {
           setFrontJob(null);
@@ -319,16 +343,16 @@ function FiguresAndTables({ docRef, expert, isBook }: { docRef: string; expert: 
   const figures = useInfiniteQuery({
     queryKey: ["knowledge-figures", docRef, sel?.i ?? 0], initialPageParam: 0,
     queryFn: ({ pageParam }) => knowledgeApi.figures(docRef, { ...range, offset: pageParam, limit: PAGE_SIZE }),
-    getNextPageParam: (last, all) => { const n = all.reduce((a, p) => a + p.figures.length, 0); return n < (last.total ?? 0) ? n : undefined; },
+    getNextPageParam: (last, all) => { const n = all.reduce((a, p) => a + (p.figures?.length ?? 0), 0); return n < (last.total ?? 0) ? n : undefined; },
   });
   const tables = useInfiniteQuery({
     queryKey: ["knowledge-tables", docRef, sel?.i ?? 0], initialPageParam: 0,
     queryFn: ({ pageParam }) => knowledgeApi.tables(docRef, { ...range, offset: pageParam, limit: 20 }),
-    getNextPageParam: (last, all) => { const n = all.reduce((a, p) => a + p.tables.length, 0); return n < (last.total ?? 0) ? n : undefined; },
+    getNextPageParam: (last, all) => { const n = all.reduce((a, p) => a + (p.tables?.length ?? 0), 0); return n < (last.total ?? 0) ? n : undefined; },
   });
   const [zoom, setZoom] = useState<DocumentFigure | null>(null);
-  const figs = (figures.data?.pages ?? []).flatMap((p) => p.figures).filter((f) => f.url);
-  const tabs = (tables.data?.pages ?? []).flatMap((p) => p.tables);
+  const figs = (figures.data?.pages ?? []).flatMap((p) => p.figures ?? []).filter((f) => f.url);
+  const tabs = (tables.data?.pages ?? []).flatMap((p) => p.tables ?? []);
   const figTotal = figures.data?.pages[0]?.total ?? figs.length;
   const tabTotal = tables.data?.pages[0]?.total ?? tabs.length;
   useEffect(() => {

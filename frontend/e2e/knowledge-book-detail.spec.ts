@@ -33,8 +33,17 @@ const CHUNKS = [
   { i: 2, src: "A second made-up chunk about inductors and switching losses.", ja: null, model: "", at: "", english: true },
 ];
 
-async function stub(page: Page, opts: { missing?: boolean; noToc?: boolean } = {}) {
+const BY_STAGE = (stale: Record<string, number>) => Object.fromEntries([["text", "文字の読み取り", 3, false], ["layout", "配置", 2, false], ["chunks", "断片の分け方", 2, false], ["tables", "表", 4, true], ["graphs", "グラフ", 1, true]]
+  .map(([id, label, version, vlm]) => [id, { label, version, stale: stale[id as string] ?? 0, vlm, tables: vlm && id === "tables" ? 216 : 0, pages: vlm ? 1409 : 0, eta_seconds: id === "tables" ? 324 : null }]));
+
+async function stub(page: Page, opts: { missing?: boolean; noToc?: boolean; big?: boolean } = {}) {
   const posts: { url: string; body: unknown }[] = [];
+  await page.route("**/api/v1/knowledge/reader/refresh**", (route) => {
+    if (route.request().method() === "POST") { posts.push({ url: route.request().url(), body: route.request().postDataJSON() }); return route.fulfill({ status: 201, json: { job_id: "rr1" } }); }
+    posts.push({ url: route.request().url(), body: null });
+    return route.fulfill({ json: { todo: 1, done: 0, blocked: 0, not_pdf: 0, stages: [], versions: {}, by_stage: BY_STAGE({ text: 1, layout: 1, chunks: 1, tables: 1 }) } });
+  });
+  await page.route("**/api/v1/jobs/rr1**", (route) => route.fulfill({ json: { status: "running", error: "", progress: { status: "（1/1）PDF を読んでいます（700/1409 ページ）", completed: 0, total: 5, stage: "text", page: 700, pages: 1409 } } }));
   let queued = false;
   await page.route("**/api/v1/knowledge/assets/**", (route) => route.fulfill({ body: ONE_PX_WEBP, contentType: "image/webp" }));
   await page.route("**/api/v1/knowledge/translate-queue", (route) => {
@@ -53,17 +62,27 @@ async function stub(page: Page, opts: { missing?: boolean; noToc?: boolean } = {
   await page.route("**/api/v1/knowledge/documents/**", (route) => {
     const url = new URL(route.request().url());
     const tail = url.pathname.split("/documents/")[1].split("/").slice(1).join("/");
+    if ((tail === "figures" || tail === "tables") && opts.big) {
+      const off = Number(url.searchParams.get("offset") ?? 0), lim = Number(url.searchParams.get("limit") ?? 60);
+      const from = Number(url.searchParams.get("page_from") ?? 1), to = Number(url.searchParams.get("page_to") ?? 1409);
+      const total = tail === "figures" ? (url.searchParams.get("page_from") ? 300 : 2742) : (url.searchParams.get("page_from") ? 20 : 216);
+      const n = Math.max(0, Math.min(lim, total - off));
+      posts.push({ url: route.request().url(), body: { returned: n } });
+      if (tail === "figures") return route.fulfill({ json: { total, offset: off, figures: Array.from({ length: n }, (_, k) => ({ id: `f${off + k}`, page: from + ((off + k) % Math.max(1, to - from)), kind: "drawing", caption: `Figure ${off + k}`, axis_text: "", bbox: [0, 0, 10, 10], url: "/api/v1/knowledge/assets/" + "a".repeat(64) })) } });
+      return route.fulfill({ json: { total, offset: off, tables: Array.from({ length: n }, (_, k) => ({ id: `t${off + k}`, page: from + k, bbox: [0, 0, 10, 10], rows: [["a", "b"], ["1", "2"]] })) } });
+    }
     if (tail === "chapters") return route.fulfill({ json: { chapters: opts.noToc ? [] : CHAPTERS, page_count: 61, format: "pdf" } });
     if (tail === "cited-by") return route.fulfill({ json: { research: [] } });
     if (tail === "copies") return route.fulfill({ json: { copies: [] } });
     if (tail === "ranges") return route.fulfill({ json: { sections: [], english: true, allowed: true, chars: 9500 } });
+    if (tail === "text") return route.fulfill({ json: { start: 20, end: 60, text: "（続きの本文）", chars: 1_800_000, next: null } });
     if (tail === "translate-info") return route.fulfill({ json: { allowed: true, reason: null, english: true, chars: 9500, chunks: 20, translated: 4, items: [] } });
     if (tail === "translation") return route.fulfill({ json: { start: Number(url.searchParams.get("start") ?? 0), end: Number(url.searchParams.get("end") ?? 9500), n: 10, translated: 3, offset: 0, chunks: CHUNKS } });
     if (tail.endsWith("original.webp")) return route.fulfill({ body: ONE_PX_WEBP, contentType: "image/webp" });
     if (tail.endsWith("rebuilt")) return route.fulfill({ json: { page: 1, mode: "layout", css: "", html: "<p>軽量な原本の見本</p>" } });
     if (tail === "layout") return route.fulfill({ json: { layout: { engine: "light", page_count: 61, pages: Array.from({ length: 61 }, (_, k) => ({ n: k + 1, w: 595, h: 842, method: "text", tables: 0, figures: 0 })) } } });
-    if (tail === "figures") return route.fulfill({ json: { figures: [] } });
-    if (tail === "tables") return route.fulfill({ json: { tables: [] } });
+    if (tail === "figures") return route.fulfill({ json: { figures: [], total: 0 } });
+    if (tail === "tables") return route.fulfill({ json: { tables: [], total: 0 } });
     const doc = BOOK();
     if (opts.missing) doc.meta = { book: { title: "Made-up Power Conversion", authors: [], publisher: "", year: null, isbn: "", toc: [] } };
     return route.fulfill({ json: doc });
@@ -106,7 +125,7 @@ for (const width of [1280, 320]) {
     await noHorizontalOverflow(page);
     await page.screenshot({ path: shot(`chapter-open-${width}`), fullPage: true });
     // 見比べは章のページの範囲だけ（p.21–60）
-    await body.getByText("軽量な原本と元のページの見比べ").click();
+    await body.locator("summary").filter({ hasText: "軽量な原本と元のページの見比べ" }).click();
     await expect(body.getByRole("spinbutton")).toHaveValue("21");
     await expect(body.getByRole("button", { name: "前のページ" })).toBeDisabled();
     await noHorizontalOverflow(page);
@@ -176,5 +195,82 @@ for (const width of [1280, 320]) {
     await expect(sheet.getByText(/· 31%/)).toBeVisible();
     await noHorizontalOverflow(page);
     await page.screenshot({ path: shot(`ingest-progress-${width}`), fullPage: true });
+  });
+}
+
+for (const width of [1280, 320]) {
+  test(`本の詳細（1,409 ページ級）: 図・表は 60 件ずつ・章で絞れて、本文は続きを取る（${width}px）`, async ({ page, context }) => {
+    test.skip(!hasSession(), "ログイン情報がありません");
+    await page.setViewportSize({ width, height: width === 320 ? 720 : 900 });
+    await establishSession(page, context);
+    await presetExpert(page, false);
+    const posts = await stub(page, { big: true });
+    await page.route("**/api/v1/knowledge/documents/general%3A7", (route) => route.fulfill({ json: { ...BOOK(), text: "冒頭の本文。".repeat(10), text_chars: 1_800_000, text_truncated: true, figure_assets: 2742 } }));
+    await page.goto("/knowledge?tab=collections&doc=general%3A7");
+    const ft = page.getByTestId("doc-figures-tables");
+    await expect(ft.getByTestId("fig-count")).toHaveText("60 / 2742 点");
+    await expect(ft.getByTestId("tab-count")).toHaveText("20 / 216 点");
+    expect(await ft.locator("img").count()).toBeLessThanOrEqual(60);                  // 全件（2,742 枚）を描かない
+    await ft.getByTestId("fig-more").click();
+    await expect(ft.getByTestId("fig-count")).toHaveText("120 / 2742 点");
+    await ft.getByLabel("図・表を章で絞る").selectOption({ index: 2 });
+    await expect(ft.getByTestId("fig-count")).toHaveText("60 / 300 点");
+    expect(posts.some((p) => p.url.includes("page_from="))).toBe(true);
+    await noHorizontalOverflow(page);
+    await page.screenshot({ path: shot(`big-figures-${width}`), fullPage: true });
+    await page.getByTestId("doc-body").locator("summary").click();
+    await expect(page.getByTestId("body-more")).toContainText("1,800,000");
+    await page.getByTestId("body-more").click();
+    await expect(page.getByTestId("doc-body")).toContainText("（続きの本文）");
+    await noHorizontalOverflow(page);
+    await page.screenshot({ path: shot(`big-body-${width}`), fullPage: true });
+  });
+
+  test(`この本を読み直す: 古い段が既定で選ばれ、1 冊だけを読み直し、進みが出る（${width}px）`, async ({ page, context }) => {
+    test.skip(!hasSession(), "ログイン情報がありません");
+    await page.setViewportSize({ width, height: width === 320 ? 720 : 900 });
+    await establishSession(page, context);
+    await presetExpert(page, false);
+    const posts = await stub(page);
+    await page.goto("/knowledge?tab=collections&doc=general%3A7");
+    await page.getByTestId("book-reread").click();
+    const panel = page.getByTestId("book-reread-panel");
+    for (const st of ["text", "layout", "chunks", "tables"]) await expect(panel.getByTestId(`stage-${st}`)).toBeChecked();   // 古い段は既定で全部
+    await expect(panel.getByTestId("stage-graphs")).not.toBeChecked();
+    await expect(panel.getByText("目安 約 5 分").first()).toBeVisible();
+    await expect(panel.getByText("表 216 件")).toBeVisible();
+    await panel.getByTestId("stage-tables").uncheck();                                // 表を外すと VLM を使わない
+    await expect(panel.getByText(/モデルは使いません/)).toBeVisible();
+    await noHorizontalOverflow(page);
+    await page.screenshot({ path: shot(`reread-${width}`), fullPage: true });
+    await panel.getByTestId("refresh-go").click();
+    const post = posts.find((p) => p.body && (p.body as { stages?: string[] }).stages);
+    expect(post?.body).toMatchObject({ refs: ["general:7"], stages: ["text", "layout", "chunks"] });
+    const stage = page.getByTestId("job-stage");
+    await expect(stage).toHaveAttribute("data-stage", "text");
+    await expect(stage).toContainText("700 / 1409 ページ");
+    await noHorizontalOverflow(page);
+    await page.screenshot({ path: shot(`reread-progress-${width}`), fullPage: true });
+  });
+
+  test(`作り直しの画面: 段ごとの古い件数と、VLM の段の件数・目安が出る（${width}px）`, async ({ page, context }) => {
+    test.skip(!hasSession(), "ログイン情報がありません");
+    await page.setViewportSize({ width, height: width === 320 ? 720 : 900 });
+    await establishSession(page, context);
+    await presetExpert(page, false);
+    const posts = await stub(page);
+    await page.route("**/api/v1/knowledge/rebuild", (route) => route.fulfill({ json: { retag_ai_answers: 0, reembed: 0, reingest_pdf: 0, describe_figures: 0 } }));
+    await page.goto("/knowledge?tab=collections&view=manage");
+    await page.getByRole("button", { name: "作り直し", exact: true }).click();
+    const panel = page.getByRole("dialog").getByTestId("refresh-stages");
+    await expect(panel.getByText("古い 1 件").first()).toBeVisible();
+    await expect(panel.getByText("最新")).toHaveCount(1);                              // グラフだけ最新
+    await expect(panel.getByText("モデルで読む")).toHaveCount(2);
+    await noHorizontalOverflow(page);
+    await page.screenshot({ path: shot(`rebuild-stages-${width}`), fullPage: true });
+    await panel.getByTestId("refresh-go").click();
+    const post = posts.find((p) => p.body && (p.body as { stages?: string[] }).stages);
+    expect(post?.body).toMatchObject({ stages: ["text", "layout", "chunks", "tables"] });
+    expect((post?.body as { refs?: string[] }).refs).toBeUndefined();               // 全体（1 冊に絞らない）
   });
 }
