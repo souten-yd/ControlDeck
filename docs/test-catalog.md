@@ -3,8 +3,8 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 405 ファイル、4504 テスト（目的の未記入 7 ファイル）
-- E2E: 196 spec、504 テスト
+- backend: 406 ファイル、4508 テスト（目的の未記入 7 ファイル）
+- E2E: 197 spec、505 テスト
 
 ## backend（backend/tests）
 
@@ -4889,6 +4889,15 @@
 - `test_helper_accepts_enable_disable_and_rejects_unknown` — 補助が enable/disable を受け付け、一覧に無い id・不正な action を断る（subprocess はモック）。
 - `test_isolated_instance_never_touches_the_machine_service` — 検証用インスタンスは機械の xrdp を操作しない。
 
+### backend/tests/test_research_citation_stage.py
+
+目的: DeepResearch 段 4「引用」（設定 dr_citation）。 目的: 照合で支持されない主張の引用を別の出典で付け直す・付け直せなければ外して弱める・一部だけ支持は文言を根拠に合わせる・各主張の根拠の箇所を返す。 推測で引用を付けない・数値を直さない。フラグ切（既定）では今までと同じ出力。 評価: 模擬の LLM で、付け直し・外す＋弱める・文言を合わせる（不正な言い直しは採らない）・切のとき同一出力を確かめる。 対象: file:backend/app/workflows/research_citation_stage.py, file:backend/app/workflows/research_verify.py, route:mcp-research 根拠: docs/PLAN-deepresearch-product-level.md 段 4（基準値で C.Acc 平均 0.42 が最も弱かった）。
+
+- `test_reattach_to_another_source_and_evidence_position`
+- `test_unfindable_claim_is_weakened_and_unsupported_citation_dropped`
+- `test_partial_support_wording_aligned_and_bad_rewrite_rejected`
+- `test_flag_off_is_identical_to_before`
+
 ### backend/tests/test_research_citations.py
 
 目的: DeepResearch の引用の正しさの物差し・書いた後の出典の付け直し・単位の確かめ。 目的: (1) 引用の精度・再現（ALCE の考え方）を、照合の結果の再利用だけで数えること。(2) 支えていない引用を外し、支える資料があれば付け替え・足すこと （照合していない文・支えを確かめていない文には付けない）。(3) 単位の取り違えを決まりだけで疑うこと（数値は直さない）。LLM の呼び出しは増やさない。 評価: 精度・再現が手計算の値と一致する。外す・足す・残すが決めた規則どおり。照合していない文へは出典が付かない。保存済みの本文（公開の Web の資料）でも 前後の物差しが動く。単位の疑いは作った誤りを拾い、正しい記述を拾わない。 対象: file:backend/app/workflows/research_citations.py, file:backend/app/workflows/research_units.py, file:backend/app/workflows/research_verify.py, route:mcp-research 根拠: 2026-12-04 外部調査（ALCE の citation precision・recall、FACT・VeriScore、post-hoc citation）と、出典の付いた文の割合 0.68→0.53 の悪化（引用を安易に消さない）。
@@ -6987,6 +6996,12 @@
 
 - display settings: setup note and switch (${label}, ${scheme})
 
+### frontend/e2e/dr-claim-evidence.spec.ts
+
+目的: 目的: DeepResearch の主張ごとの根拠（段 4）。主張の印を押すと、根拠の抜粋と出典の番号・位置が出る。 評価: PC と 320px で、印が押せ（24px 以上）、抜粋の窓が出て、横にはみ出さない。 対象: feature:assistant
+
+- claim evidence mark opens the quote (${width}px)
+
 ### frontend/e2e/fan-temperature-margin.spec.ts
 
 目的: 目的: ファン制御 v2 の設定画面で、利用者が決める最小限の値（上限温度・マージン）を編集して保存でき、 方式の選択・温度マップ・プリセットが無く（PID だけ）、推移に各部の温度とファンの回転数（rpm）が出て、 自動調整を確認してから始められること。iPhone 幅（320px）でも横にはみ出さないこと。 根拠: 2026-11-17 利用者の依頼「設定が多すぎて分からない・入れ子・プリセットが謎」で画面を作り直し、 2026-11-18 実機の比較で PID だけを残した（「いい方式のみ採用」「調整していないプリセットは消す。 デフォルトは残す」「回転数と各部の温度のグラフを出す」）。旧画面の「プリセットの保存・削除」と 「温度追従のマージン」の確認はこのファイルで置き換えた。 API は page.route で模擬する（実機の GPU とファンを動かさない）。
@@ -8025,7 +8040,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 601・試験 5008・目的の未記入 2（ラベル無しの従来の説明 176・対象を書いていない 405）
+- 試験ファイル 603・試験 5013・目的の未記入 2（ラベル無しの従来の説明 176・対象を書いていない 405）
 - 対象が消えた試験（統廃合の候補）: 23 件
 
   - `backend/tests/test_commander_team_defaults.py`: `api:PUT /commander/settings/team-default-values`（api の一覧に無い（消えた・改名した））
@@ -8061,7 +8076,7 @@
 | `alerts` | 2 | 11 |
 | `app-studio` | 4 | 1 |
 | `apps` | 8 | 5 |
-| `assistant` | 5 | 44 |
+| `assistant` | 6 | 44 |
 | `auth-access` | 16 | 47 |
 | `board` | 0 | 1 |
 | `diagnostics` | 3 | 13 |
@@ -8090,7 +8105,7 @@
 | `system` | 4 | 11 |
 | `terminal` | 9 | 10 |
 | `web-egress` | 0 | 10 |
-| `workflows` | 35 | 43 |
+| `workflows` | 35 | 44 |
 
 試験の無い機能: `memory`
 
