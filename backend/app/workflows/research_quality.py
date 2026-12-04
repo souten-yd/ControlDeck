@@ -189,6 +189,9 @@ def report_metrics(report: str, source_count: int, claims: list[dict] | None = N
                 left += 1
         out["ungrounded_numbers"] = left
         out["unchecked_numbers"] = sum(1 for c in unchecked_numeric(claims) if _locate(sents, c["text"], quantity_values(c["text"])))
+        from app.workflows import research_citations as rc
+
+        out.update(rc.citation_scores(sents, claims))   # 引用の精度・再現（ALCE）。照合の結果の再利用だけ
     return out
 
 
