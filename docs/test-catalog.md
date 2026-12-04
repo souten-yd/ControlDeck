@@ -3,8 +3,8 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 394 ファイル、4389 テスト（目的の未記入 7 ファイル）
-- E2E: 188 spec、477 テスト
+- backend: 397 ファイル、4428 テスト（目的の未記入 7 ファイル）
+- E2E: 189 spec、479 テスト
 
 ## backend（backend/tests）
 
@@ -562,6 +562,31 @@
 - `test_force_waits_for_a_job_even_with_the_production_settings` — 本番の auto.json（force の項目が無い＝既定の force=True）で、実際の Job が動いているとき。busy_reasons は差し替えない。
 - `test_force_starts_once_the_job_has_finished`
 - `test_stopped_job_does_not_block_a_forced_update` — 止めた（interrupted）Job は動いていない。待たない。
+
+### backend/tests/test_board.py
+
+目的: 目的: 分散の掲示板（Noesis が正本）の ControlDeck 側 — 送り箱（board/outbox.py）・書く前の関所（board/guard.py）・MCP の道具 post/read/ask/claim（board/tools.py）— を守る。 評価: ①Noesis が止まっていても書け（送り箱に残る）、届いたら送り、再送・重複で 1 件のまま ②形が通らない手紙 1 件で束全体が止まらない・断られた手紙は死んだ手紙として残る ③区分の分からない・公開でない・秘密らしい値・守る資料の指紋に当たる文は送り箱にも入れない（判定は判定シートを読むだけ） ④MCP は件数＋最大 5 行・他の担い手の書き込みは「信頼しない資料」の印・ 仕事の定義と関門の出来事は書けない ⑤取得の番号（token）を道具が運び、古い番号の誤りは直し方つきで返る。 対象: file:backend/app/board/outbox.py, file:backend/app/board/guard.py, file:backend/app/board/tools.py, route:mcp-board 根拠: docs/PLAN-board-and-skills.md の 3.1（送り箱・認証・取得）・9.3（書かないもの）・11.1（書く時点の検査・指示と資料を分ける）・段 1 の合格条件（停止中も書け、重複の送りで増えない）。 Noesis の側（原子的な取得・世代・回収）は Noesis の tests/test_board.py・test_board_duo.py。外へ通信しない（hub_link.call は偽物）。
+
+- `test_outbox_dedupes_and_keeps_writing_while_noesis_is_down`
+- `test_resend_after_a_lost_response_is_one_post`
+- `test_outbox_survives_a_restart`
+- `test_permanent_rejections_become_dead_letters_and_do_not_block_others`
+- `test_retry_status_stays_pending`
+- `test_one_malformed_letter_does_not_stop_the_batch`
+- `test_not_primary_is_retried_not_dropped`
+- `test_unknown_or_non_public_class_is_refused`
+- `test_public_class_passes`
+- `test_secret_like_text_is_refused_before_the_outbox`
+- `test_protected_fingerprint_hit_is_refused`
+- `test_post_goes_through_the_outbox_and_reports_pending_when_down`
+- `test_task_class_is_inherited_by_later_posts`
+- `test_post_cannot_write_tasks_or_gate_events_and_checks_arguments`
+- `test_stale_token_rejection_comes_back_with_a_fix`
+- `test_ask_builds_question_with_deadline_and_default`
+- `test_read_is_capped_and_marks_untrusted_material`
+- `test_claim_returns_a_compact_view_with_the_token`
+- `test_claim_extend_transition_and_errors`
+- `test_tool_definitions_match_the_tool_names`
 
 ### backend/tests/test_book_detail_progress.py
 
@@ -4701,6 +4726,15 @@
 - `test_numeric_table_inside_a_graph_frame_is_rescued_without_the_vlm` — 規則が「グラフの罫線」と分類した中の数値の表（704F p.22 の負荷と不平衡の表型）は、文字の座標の格子で取り戻して表も残す。
 - `test_row_count_check_flags_a_table_cut_short` — 行数の照合（利用者 2026-12-02「表の行が途中で切れる」）: 文字層にある数値の行が表に入っていなければ警告と未確認の印・断片にも書く。
 
+### backend/tests/test_rebuild_position.py
+
+目的: 軽量な原本（位置どおり）の行の位置合わせ（行ごとに元の bbox の幅・高さを持つ）。 目的（利用者 2026-12-04「2 段組みは直ったが、文字の位置が少しずれる。行が元より横に長く、右の段へはみ出す」）: - layout の各行に、元の bbox の幅（ページ幅に対する %・data-lw）と、bbox の高さに合わせた line-height を付ける。 ブラウザのフォントの実幅は PDF と違うので、描いたあとの横の縮尺（scaleX）は frontend（fitRebuildLines）が測って付ける。 - 行の左端 + 幅がページの右端を越えず、2 段組みの左の段の行の右端が右の段の行の左端を越えない（溝を保つ）。 - flow（読む順）には位置の属性を付けない。 根拠: pdf.js のテキスト層と同じ考え方。2 段組みの PDF は test_two_column と同じく試験の中で作る（権利の問題が無い）。 実ブラウザでの幅・重なりの検査は frontend/e2e/knowledge-rebuild.spec.ts の評価用の試験。
+
+- `test_each_line_carries_original_width_and_stays_in_page`
+- `test_left_column_lines_end_before_right_column_starts`
+- `test_flow_mode_has_no_position_attributes`
+- `test_original_line_rects_do_not_overlap` — 利用者の合格基準（行どうし・段どうしが重ならない）。元の bbox が重ならないので、bbox に収めれば重ならない。
+
 ### backend/tests/test_release_assets.py
 
 目的: GPUランタイム配布物の取得・検証・展開（ネットワーク不要な部分）。
@@ -4791,6 +4825,20 @@
 - `test_builtin_catalog_defines_both_xrdp_units` — `./deck.sh service` が書く一覧に xrdp と sesman が入る。
 - `test_helper_accepts_enable_disable_and_rejects_unknown` — 補助が enable/disable を受け付け、一覧に無い id・不正な action を断る（subprocess はモック）。
 - `test_isolated_instance_never_touches_the_machine_service` — 検証用インスタンスは機械の xrdp を操作しない。
+
+### backend/tests/test_research_citations.py
+
+目的: DeepResearch の引用の正しさの物差し・書いた後の出典の付け直し・単位の確かめ。 目的: (1) 引用の精度・再現（ALCE の考え方）を、照合の結果の再利用だけで数えること。(2) 支えていない引用を外し、支える資料があれば付け替え・足すこと （照合していない文・支えを確かめていない文には付けない）。(3) 単位の取り違えを決まりだけで疑うこと（数値は直さない）。LLM の呼び出しは増やさない。 評価: 精度・再現が手計算の値と一致する。外す・足す・残すが決めた規則どおり。照合していない文へは出典が付かない。保存済みの本文（公開の Web の資料）でも 前後の物差しが動く。単位の疑いは作った誤りを拾い、正しい記述を拾わない。 対象: file:backend/app/workflows/research_citations.py, file:backend/app/workflows/research_units.py, file:backend/app/workflows/research_verify.py, route:mcp-research 根拠: 2026-12-04 外部調査（ALCE の citation precision・recall、FACT・VeriScore、post-hoc citation）と、出典の付いた文の割合 0.68→0.53 の悪化（引用を安易に消さない）。
+
+- `test_claim_support_reads_per_source_then_falls_back_to_ref`
+- `test_precision_and_recall_match_hand_count`
+- `test_fix_removes_unsupported_swaps_and_adds_only_checked_support`
+- `test_sole_unsupported_citation_is_kept_by_default`
+- `test_partial_and_unchecked_claims_never_add_citations`
+- `test_unit_checks_catch_made_up_errors_and_pass_correct_text`
+- `test_source_prefix_mismatch_is_flagged_but_matching_source_is_not`
+- `test_verify_report_records_per_source_and_reports_without_extra_llm_calls` — per_source は照合の副産物なので、LLM の呼び出し回数は検証の機能を切った場合と同じ。
+- `test_saved_real_reports_move_the_metrics` — 保存済みの本文（公開の Web の資料の調査）。前の物差しが 0.6〜0.9 で、付け直しで精度・再現が上がり、出典の付いた文の割合は下がらない。
 
 ### backend/tests/test_research_evidence.py
 
@@ -5084,6 +5132,10 @@
 - `test_gateway_lists_runpod_models_with_mark_even_when_blocked`
 - `test_closed_team_and_roles_cannot_choose_runpod`
 - `test_overview_shape_and_no_key`
+- `test_current_cost_sums_pods_workers_and_storage` — 動いている Pod（0.5+0.3）＋ worker（2 GPU×0.6）＋前日のボリューム日割り（2.4/24）。上限までの時間も出る。
+- `test_current_cost_stopped_is_zero_and_no_eta`
+- `test_billing_calls_are_cached`
+- `test_403_names_missing_scope_and_cost_degrades`
 
 ### backend/tests/test_runpod_auto.py
 
@@ -5123,6 +5175,8 @@
 目的: RunPod の「準備から片付けまで」（作成・削除・お任せ）の試験。 目的: (1) 作った物に cd- の印と記録が付き、**削除・自動削除は ControlDeck が作った物だけ**（利用者が RunPod で作った物は force_foreign が要る） (2) 費用の守りが backend で掛かる: 見込み額が今日の残りを超えれば断る・同時の Pod の数・止まったまま N 時間の Pod は削除・Serverless の worker 最小は 0 固定 (3) 環境変数に ControlDeck・ゲートウェイ・RunPod の鍵を入れさせない (4) お任せの判断（形・GPU・上限・片付け）: 短い推論は Serverless・30 分以上は Pod・必要 VRAM を満たす最安・在庫なしは次・上限に収まらなければ作らない・ 守る区分の資料は送り先を選ぶ段で断る・作った endpoint は推論ノードに登録され、消せば外れる (5) 全操作が監査に残り、鍵・環境変数の値は残らない 根拠: 2026-12-04 利用者「Pod を作ったり…準備を丸々やってほしい／ユーザは RunPod の操作を一切せずに ControlDeck からいい感じに操作したい」。1 日 5 ドルの上限が最優先。 RunPod の API は模擬（httpx.MockTransport）。実際の RunPod へは呼ばない（鍵が無い・費用がかかる）。 対象: feature:ai-gateway, api:POST /api/v1/runpod/pods, file:backend/app/models_mgmt/runpod_lifecycle.py
 
 - `test_gpu_catalog_lists_price_vram_sorted_cheapest_first`
+- `test_gpu_catalog_sends_product_and_decide_uses_price_of_the_shape` — 目的: include=AVAILABILITY には product が必須（無いと 400）。形ごとの単価で比べ、使えない形（0）の GPU は候補にしない。
+- `test_list_templates_reads_real_shape` — 本物の応答 {"pagination":{...},"templates":[...]} を読める。
 - `test_pod_create_marks_name_records_id_and_supports_cpu`
 - `test_dry_run_creates_nothing_and_returns_estimate`
 - `test_estimate_over_remaining_budget_is_refused_in_japanese_without_calling_runpod`
@@ -7400,6 +7454,13 @@
 
 - route map (${width}px, ${scheme})
 
+### frontend/e2e/runpod-cost.spec.ts
+
+目的: RunPod の「いまの費用」の画面の E2E。API はモック（実際の RunPod へは呼ばない）。 目的: (1) 設定の要約カードの上部と Nexarch の RunPod の見出しに、残高・今日（上限）・いま 1 時間あたりの額が出る (2) 動いている物があれば上限までの目安が出て、止まっていれば「0 ドル/時（止まっている）」で目安は出ない (3) 今月と内訳（Pod・endpoint）は普段は隠れ、エキスパートで開く (4) 320px・1280px で横はみ出しが無い。 根拠: 利用者の要望（2026-12-04「RunPod で現在費用も表示して欲しい」）。
+
+- RunPod 費用 ${label}px: 普段は残高・今日・1 時間あたり、エキスパートで今月と内訳
+- RunPod 費用 ${label}px: 止まっていれば 0 ドル/時で目安なし・Nexarch にも出る
+
 ### frontend/e2e/runpod-lifecycle.spec.ts
 
 目的: RunPod の「お任せ」の要約と、手動の作成・削除（エキスパート）の画面の E2E。API はモック（実際の RunPod へは呼ばない）。 目的: (1) 普段は 1 枚の要約（動いている物・今日の使用額と上限・直近の自動操作・全部止める・お任せの切り替え）だけが見え、 手動の作成・削除はエキスパートでだけ開く (2) エキスパートで GPU を選ぶと見込み額を確かめてから作れ、ControlDeck が作った物に印が付く (3) 利用者が RunPod で作った物の削除は確認が出て force_foreign=true で送る (4) 非常停止は確認つき (5) 320px・1280px で横はみ出しが無い。
@@ -7788,7 +7849,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 582・試験 4866・目的の未記入 2（ラベル無しの従来の説明 175・対象を書いていない 401）
+- 試験ファイル 586・試験 4907・目的の未記入 2（ラベル無しの従来の説明 176・対象を書いていない 403）
 - 対象が消えた試験（統廃合の候補）: 12 件
 
   - `backend/tests/test_commander_teams.py`: `api:GET /commander/teams`（api の一覧に無い（消えた・改名した））
@@ -7815,18 +7876,19 @@
 | `apps` | 8 | 5 |
 | `assistant` | 5 | 41 |
 | `auth-access` | 16 | 47 |
+| `board` | 0 | 1 |
 | `diagnostics` | 3 | 13 |
 | `features-registry` | 10 | 19 |
 | `files` | 2 | 6 |
 | `github` | 0 | 1 |
 | `hardware-tuning` | 1 | 6 |
-| `knowledge` | 17 | 55 |
+| `knowledge` | 17 | 56 |
 | `llm-gateway` | 3 | 6 |
 | `logs` | 2 | 0 |
 | `memory` | 0 | 0 |
 | `models` | 14 | 89 |
-| `news` | 1 | 26 |
-| `nexarch` | 0 | 33 |
+| `news` | 1 | 27 |
+| `nexarch` | 0 | 34 |
 | `opencode` | 3 | 28 |
 | `patents` | 0 | 10 |
 | `platform-core` | 1 | 1 |
@@ -7841,7 +7903,7 @@
 | `system` | 4 | 11 |
 | `terminal` | 9 | 10 |
 | `web-egress` | 0 | 10 |
-| `workflows` | 35 | 39 |
+| `workflows` | 35 | 40 |
 
 試験の無い機能: `memory`
 
