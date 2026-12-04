@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 389 ファイル、4351 テスト（目的の未記入 7 ファイル）
+- backend: 390 ファイル、4356 テスト（目的の未記入 7 ファイル）
 - E2E: 187 spec、470 テスト
 
 ## backend（backend/tests）
@@ -5926,6 +5926,16 @@
 - `test_retranslate_all_or_selected_with_model_change_keeps_one_previous_generation`
 - `test_api_refuses_prohibited_and_lists`
 
+### backend/tests/test_two_column.py
+
+目的: 2 段組みの PDF で、左右の段が 1 行につながらず、左の段 → 右の段の読み順になること。 目的（利用者 2026-12-04「軽量な原本で、2 段組みの PDF の左右の段が 1 行につながる・小さな大文字が割れる・(cid:N) が出る・ 単語の間の空白が消える」）: - 配置の抽出（docextract）: 左の段の行と右の段の同じ高さの行が 1 つの塊・1 行にならず、左の段の塊がすべて先・右の段が後。 再構成の HTML（layout・flow の両方）も同じ順で、1 つの要素に左右の文が混ざらない。 - 文字の読み取り（pdf_ingest。検索の断片の元）: `pdftotext -layout` は左右の段を 1 行に並べるので、2 段組みのページだけ 読み順の抽出へ替える。1 段組み・表のページは今までどおり（-layout）。 - clean_words: `(cid:N)` を出さない・頭文字だけ大きい小さな大文字（D EFINITION）を 1 語へ戻す・同じ大きさの単語は結合しない。 溝は実物の本に近い狭さ（約 10pt。旧実装は 26pt 未満の空きを同じ行とみなした）にしてある。 根拠: 公開文書に 2 段組みの PDF が手元に無いため、試験の中で 2 段組みの PDF を組み立てる（権利の問題が無い）。
+
+- `test_layout_blocks_do_not_join_left_and_right_columns`
+- `test_rebuild_html_in_both_modes_keeps_columns_apart`
+- `test_text_stage_reads_two_column_page_in_reading_order`
+- `test_single_column_page_is_not_treated_as_two_columns`
+- `test_clean_words_drops_cid_and_merges_small_caps_only`
+
 ### backend/tests/test_unified_search.py
 
 目的: 資料の串刺し検索エンジン（knowledge/unified_search・search_index・GET /api/v1/search）。 目的（根拠: 2026-12-02 利用者「資料の串刺し検索エンジンを強化」「揺らぎ・請求項・高速化」。評価は ~/ControlDeck-評価/2026-12-02-串刺し検索エンジンの評価.md）: - 番号の完全一致（表記ゆれ）が最上位に来ること。 - 守る資料（非公開の特許・規格・confidential）が手元の上位か範囲にあるとき Noesis へ問わないこと／公開だけなら問うこと。 - 種類の偏り（ニュースが件数で上を占める）を防ぐこと。 - 訳が予算内に返らないときは使わず、返った訳は覚えること。 - 古い入口（POST /knowledge/find）が同じ結果を返すこと。 - 表記ゆれ（長音・半角全角・ひらがな）・打ち間違い・請求項ごとの当たり（番号つき）・"句"・-除外。 - cloud（MCP）では守る資料・機密を返さないこと。
@@ -7713,7 +7723,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 576・試験 4821・目的の未記入 2（ラベル無しの従来の説明 174・対象を書いていない 398）
+- 試験ファイル 577・試験 4826・目的の未記入 2（ラベル無しの従来の説明 175・対象を書いていない 399）
 - 対象が消えた試験（統廃合の候補）: 12 件
 
   - `backend/tests/test_commander_teams.py`: `api:GET /commander/teams`（api の一覧に無い（消えた・改名した））
@@ -7745,7 +7755,7 @@
 | `files` | 2 | 6 |
 | `github` | 0 | 1 |
 | `hardware-tuning` | 1 | 6 |
-| `knowledge` | 15 | 53 |
+| `knowledge` | 15 | 54 |
 | `llm-gateway` | 3 | 6 |
 | `logs` | 2 | 0 |
 | `memory` | 0 | 0 |

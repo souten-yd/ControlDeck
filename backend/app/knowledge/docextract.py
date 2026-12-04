@@ -137,8 +137,62 @@ def _bold(fontname: str) -> bool:
     return "bold" in low or "black" in low or "heavy" in low
 
 
-def _segments_from_words(words: list[dict]) -> list[Seg]:
-    """単語（pdfplumber 形式）を行にまとめ、列の間の大きな空きで区切って Seg にする。"""
+_CID = re.compile(r"\(cid:\d+\)")
+
+
+def clean_words(words: list[dict]) -> list[dict]:
+    """文字の読み取りの後始末。(1) 写像の無い文字 `(cid:N)` は画面・検索に出さない（コードだけの記号は読めず、
+    推測の置き換えは誤りになる）。(2) 小さな大文字（D EFINITION のように頭文字だけ大きい語）は、小さい方が
+    直前の大きい 1 文字と隙間がごく小さいとき 1 語へ戻す（同じ大きさの単語どうしは本物の空白なので結合しない）。"""
+    out: list[dict] = []
+    for w in words:
+        t = _CID.sub("", w["text"]).strip()
+        if not t:
+            continue
+        w = {**w, "text": t} if t != w["text"] else w
+        if out:
+            p = out[-1]
+            ps, ws = p.get("size") or 0, w.get("size") or 0
+            same_line = abs(p["bottom"] - w["bottom"]) <= 0.25 * (p["bottom"] - p["top"])      # 小さな大文字は基線（下端）がそろう
+            if (same_line and ps and ws and len(p["text"]) == 1 and p["text"].isupper() and w["text"].isupper()
+                    and 0.55 * ps <= ws <= 0.92 * ps and -0.2 * ps <= w["x0"] - p["x1"] <= 0.45 * ps):
+                out[-1] = {**p, "text": p["text"] + w["text"], "x1": w["x1"], "top": min(p["top"], w["top"]),
+                           "bottom": max(p["bottom"], w["bottom"])}
+                continue
+        out.append(w)
+    return out
+
+
+def find_gutter(words: list[dict], page_w: float) -> float | None:
+    """2 段組なら段の間（列の溝）の x を返す。どの行もまたがない縦の帯を、ページの中ほどから探す。
+    溝をまたぐ語（題名・図の説明の通しの行）が少なく、左右の段の両方に何行もあるときだけ 2 段組とみなす。"""
+    if len(words) < 40:
+        return None
+    best_x, best_n = None, len(words)
+    x = page_w * 0.35
+    while x <= page_w * 0.65:
+        n = sum(1 for w in words if w["x0"] < x < w["x1"])
+        if n < best_n:
+            best_x, best_n = x, n
+        x += 2
+    if best_x is None or best_n > 0.12 * len(words):
+        return None
+    left = [w for w in words if w["x1"] <= best_x]
+    right = [w for w in words if w["x0"] >= best_x]
+    rows = lambda ws: len({round((w["top"] + w["bottom"]) / 2 / 3) for w in ws})
+    if len(left) < 0.25 * len(words) or len(right) < 0.25 * len(words) or rows(left) < 6 or rows(right) < 6:
+        return None
+    # 溝の両側がそろって余白に挟まれているか（左の段の右端〜右の段の左端の空き）
+    lmax = statistics.median(sorted(w["x1"] for w in left)[-max(3, len(left) // 10):])
+    rmin = statistics.median(sorted(w["x0"] for w in right)[:max(3, len(right) // 10)])
+    if rmin - lmax < 4:
+        return None
+    return (lmax + rmin) / 2
+
+
+def _segments_from_words(words: list[dict], gutter: float | None = None) -> list[Seg]:
+    """単語（pdfplumber 形式）を行にまとめ、列の間の大きな空きで区切って Seg にする。
+    gutter（2 段組の溝の x）があれば、溝をまたぐ語の無い行は溝で左右の段に分ける（左右の段が 1 行につながらない）。"""
     words = sorted(words, key=lambda w: ((w["top"] + w["bottom"]) / 2, w["x0"]))
     lines: list[list[dict]] = []
     for w in words:
@@ -158,7 +212,9 @@ def _segments_from_words(words: list[dict]) -> list[Seg]:
         cur: list[dict] = [line[0]]
         parts: list[list[dict]] = [cur]
         for prev, w in zip(line, line[1:]):
-            if w["x0"] - prev["x1"] > max(2.6 * size, 20):
+            at_gutter = gutter is not None and prev["x1"] <= gutter <= w["x0"] and not any(
+                x["x0"] < gutter < x["x1"] for x in line)
+            if w["x0"] - prev["x1"] > max(2.6 * size, 20) or at_gutter:
                 cur = [w]
                 parts.append(cur)
             else:
@@ -399,7 +455,8 @@ def extract(path: Path, *, max_pages: int | None = None, ocr: bool = True,
             page = pdf.pages[i]
             page_w, page_h = float(page.width), float(page.height)
             entry = {"n": i + 1, "w": round(page_w, 1), "h": round(page_h, 1), "method": "text", "blocks": []}
-            words = page.extract_words(x_tolerance=1.5, y_tolerance=2, extra_attrs=["size", "fontname"])
+            # 語の切れ目の許容は文字の大きさに比例（小さい字の脚注で空白が消えない）
+            words = clean_words(page.extract_words(x_tolerance_ratio=0.15, y_tolerance=2, extra_attrs=["size", "fontname"]))
             chars = sum(len(w["text"]) for w in words)
             render_cache: dict = {}
 
@@ -439,7 +496,8 @@ def extract(path: Path, *, max_pages: int | None = None, ocr: bool = True,
 
             free = [w for w in words if not any(_inside([w["x0"], w["top"], w["x1"], w["bottom"]], r) for r in tables + fig_boxes)
                     and not (fig_boxes and not drawing_sheet and tick(w))]
-            segs = _segments_from_words(free)
+            gutter = find_gutter(free, page_w) if entry["method"] == "text" else None
+            segs = _segments_from_words(free, gutter)
             if entry["method"] == "ocr" and segs:
                 # OCR の高さは文字の形でばらつく。本文の大きさへそろえ、目立って大きい行だけ見出しの候補にする
                 med = statistics.median(s.size for s in segs)
