@@ -5,8 +5,8 @@
 画面・API・ファイル・オプション機能がどの機能にも属さない、2 つの機能が同じパスを持つ、などは `./deck.sh feature-map --check`（dev-check の 1 項目）が落とす。
 関数単位の地図は作らない。同じ内容は画面（ルートマップの「機能」）と `GET /api/v1/feature-map` でも引ける。
 
-- 機能: 34 件、画面: 29 本、API: 922 本、ファイル: 925 件、資料: 99 件、オプション機能: 32 件、ルートマップのルート: 175 本
-- どの機能にも属さない: API 0・画面 0・ファイル 0・オプション機能 0（資料 8・backend の試験 13・E2E 29 は持ち主が決まらないだけで不合格にしない）
+- 機能: 35 件、画面: 29 本、API: 922 本、ファイル: 929 件、資料: 99 件、オプション機能: 32 件、ルートマップのルート: 176 本
+- どの機能にも属さない: API 0・画面 0・ファイル 0・オプション機能 0（資料 6・backend の試験 13・E2E 29 は持ち主が決まらないだけで不合格にしない）
 
 ## 開発
 
@@ -38,7 +38,8 @@
 
 | 機能 | 画面 | API | ファイル | 試験 | E2E | 資料 | ルート |
 |---|---|---|---|---|---|---|---|
-| News（`news`） | `/news`<br>`/news/sources`<br>`/news/read/:id` | 58 | 69 | 19 | 8 | 1 | 11 |
+| 分散の掲示板（Noesis が正本）（`board`） | - | 0 | 4 | 1 | 0 | 2 | 2 |
+| News（`news`） | `/news`<br>`/news/sources`<br>`/news/read/:id` | 58 | 69 | 20 | 8 | 1 | 11 |
 
 ## 管理
 
@@ -52,7 +53,7 @@
 | ファン・GPU 調整・電源（`hardware-tuning`） | - | 17 | 20 | 7 | 0 | 1 | 1 |
 | ControlDeck の更新・保守（`self-update`） | - | 10 | 36 | 94 | 0 | 10 | 21 |
 | オプション機能の導入（`features-registry`） | - | 28 | 16 | 26 | 0 | 1 | 9 |
-| Add-on（`addons`） | `/x/:addonId/:viewId/*` | 57 | 38 | 33 | 0 | 8 | 23 |
+| Add-on（`addons`） | `/x/:addonId/:viewId/*` | 57 | 38 | 33 | 0 | 8 | 24 |
 | Diagnostics（`diagnostics`） | `/diagnostics` | 13 | 16 | 11 | 4 | 1 | 6 |
 | ルートマップ・機能マップ（`route-map`） | `/route-map` | 2 | 11 | 0 | 1 | 3 | 0 |
 | Settings（`settings`） | `/settings`<br>`/settings/:section` | 4 | 15 | 0 | 15 | 0 | 1 |
@@ -249,6 +250,15 @@ AI。GPU・メモリの貸し借り（Resource Broker・スケジューラ）
 - 資料: `docs/design-ai-resource-broker.md`、`docs/models-vram-margin.md`
 - ルートマップ（1 本）: `ui-api-models`
 
+### 分散の掲示板（Noesis が正本）（`board`）
+
+情報。各機械の送り箱（手元の SQLite・再送・重複の除去）・書く前の関所（判定シートを読むだけ）・MCP の道具 board_post/read/ask/claim。板の正本は Noesis
+
+- ファイル（4 件）: `backend/app/board/`（4）
+- 試験（backend 1 件）: `test_board.py`
+- 資料: `docs/HANDOFF-board-and-skills.md`、`docs/PLAN-board-and-skills.md`
+- ルートマップ（2 本）: `mcp-board`、`ext-news-hub-link`
+
 ### News（`news`）
 
 情報。ニュースの収集・要約・読み上げ・ハブ連携・Noesis の窓（変化と食い違い・知識の地図）
@@ -256,7 +266,7 @@ AI。GPU・メモリの貸し借り（Resource Broker・スケジューラ）
 - 画面: `/news`（`frontend/src/pages/News.tsx`）、`/news/sources`（`frontend/src/pages/NewsSources.tsx`）、`/news/read/:id`（`frontend/src/pages/NewsReader.tsx`）
 - API（58 本）: `/news/archive`（1）、`/news/channels`（2）、`/news/digests`（3）、`/news/export`（1）、`/news/home`（1）、`/news/hub`（17）、`/news/images`（2）、`/news/items`（5）、`/news/llm-options`（1）、`/news/noesis`（7）、`/news/prefs`（2）、`/news/presets`（1）、`/news/profile`（1）、`/news/refresh`（1）、`/news/semantic`（1）、`/news/settings`（2）、`/news/sources`（9）、`/news/translate`（1）
 - ファイル（69 件）: `backend/app/news/`（36）、`frontend/src/api/`（2）、`frontend/src/features/news/`（22）、`frontend/src/features/news/noesis/`（5）、`frontend/src/pages/`（3）、`frontend/src/styles/`（1）
-- 試験（backend 19 件）: `test_hub_link_reuse.py`、`test_multi_noesis.py`、`test_news.py`、`test_news_catalog.py`、`test_news_channels.py`、`test_news_cpu_llm.py`、`test_news_hub_discovery.py`、`test_news_hub_link.py`、`test_news_imagegen.py`、`test_news_images_presets.py`、`test_news_noesis_view.py`、`test_news_prep_gnews_rank.py`、`test_news_probe.py`、`test_news_rag_llm.py`、`test_news_reader.py`、`test_noesis_docs_sync.py`、`test_noesis_migrate.py`、`test_noesis_replica.py`、`test_noesis_watch.py`
+- 試験（backend 20 件）: `test_board.py`、`test_hub_link_reuse.py`、`test_multi_noesis.py`、`test_news.py`、`test_news_catalog.py`、`test_news_channels.py`、`test_news_cpu_llm.py`、`test_news_hub_discovery.py`、`test_news_hub_link.py`、`test_news_imagegen.py`、`test_news_images_presets.py`、`test_news_noesis_view.py`、`test_news_prep_gnews_rank.py`、`test_news_probe.py`、`test_news_rag_llm.py`、`test_news_reader.py`、`test_noesis_docs_sync.py`、`test_noesis_migrate.py`、`test_noesis_replica.py`、`test_noesis_watch.py`
 - E2E（8 件）: `news-digest-strip.spec.ts`、`news-noesis.spec.ts`、`news-prep.spec.ts`、`news-reader.spec.ts`、`news-sources-images.spec.ts`、`news-sources-manage.spec.ts`、`news-swipe.spec.ts`、`news.spec.ts`
 - 資料: `docs/design-news-channel.md`
 - ルートマップ（11 本）: `ui-api-news`、`ui-api-translate`、`llm-gw-news`、`llm-news-cpu`、`ext-news-sources`、`ext-news-hub-link`、`ext-hub-expand`、`ext-hub-key-seal`、`ext-news-hub-llm`、`notify-news`、`sec-hub-token`
@@ -356,7 +366,7 @@ AI。GPU・メモリの貸し借り（Resource Broker・スケジューラ）
 - ファイル（38 件）: `backend/app/addon_runtime/`（14）、`backend/app/addons/`（13）、`backend/app/plugins/`（5）、`frontend/src/api/`（2）、`frontend/src/features/addons/`（3）、`frontend/src/pages/`（1）
 - 試験（backend 33 件）: `test_addon_agent_mcp.py`、`test_addon_ai_residency_runtime.py`、`test_addon_api.py`、`test_addon_bridge.py`、`test_addon_contract.py`、`test_addon_device_sessions.py`、`test_addon_execution.py`、`test_addon_failure_context.py`、`test_addon_health.py`、`test_addon_navigation_icon.py`、`test_addon_proxy.py`、`test_addon_registry.py`、`test_addon_retrieval_ai.py`、`test_addon_runtime_ai.py`、`test_addon_runtime_auth.py`、`test_addon_runtime_files.py`、`test_addon_runtime_gateway.py`、`test_addon_runtime_resources_jobs.py`、`test_agent_tool_activity_label.py`、`test_agent_tool_jobs_listing.py`、`test_commander_team_swarm.py`、`test_commander_team_t3a.py`、`test_commander_team_t3c.py`、`test_event_loop_offload.py`、`test_fake_addon_harness.py`、`test_files_api.py`、`test_frame_proxy_loop_safety.py`、`test_lab_mcp_tools.py`、`test_localhost_access.py`、`test_opencode_dev_tools.py`、`test_patent_tools.py`、`test_plugin_sdk.py`、`test_runpod_lifecycle.py`
 - 資料: `docs/PLAN-agent-production-tools.md`、`docs/addon-agent-tool-writing.md`、`docs/addon-failure-job-context-20260923.md`、`docs/addon-local-only-ai.md`、`docs/addon-local-retrieval-ai.md`、`docs/addon-ux-guidelines.md`、`docs/design-addon-platform-v2.md`、`docs/plugin-sdk.md`
-- ルートマップ（23 本）: `ui-api-features`、`llm-addon-ai`、`llm-addon-ai-runtime`、`runpod-lifecycle`、`mcp-transport`、`mcp-lab`、`mcp-report`、`mcp-research`、`mcp-knowledge`、`mcp-noesis`、`mcp-patent`、`mcp-research-store`、`mcp-diagnostics`、`mcp-ops`、`mcp-contract`、`mcp-project-grants`、`mcp-addon-tools`、`nx-team-worker-mcp`、`nx-team-swarm-tools`、`nx-team-assistant-request`、`skills-serve-mcp`、`notify-media`、`sec-mcp-token`
+- ルートマップ（24 本）: `ui-api-features`、`llm-addon-ai`、`llm-addon-ai-runtime`、`runpod-lifecycle`、`mcp-transport`、`mcp-lab`、`mcp-report`、`mcp-research`、`mcp-knowledge`、`mcp-noesis`、`mcp-board`、`mcp-patent`、`mcp-research-store`、`mcp-diagnostics`、`mcp-ops`、`mcp-contract`、`mcp-project-grants`、`mcp-addon-tools`、`nx-team-worker-mcp`、`nx-team-swarm-tools`、`nx-team-assistant-request`、`skills-serve-mcp`、`notify-media`、`sec-mcp-token`
 - オプション機能: `media-forge`、`sonic-forge`
 
 ### Diagnostics（`diagnostics`）
@@ -446,6 +456,6 @@ AI。GPU・メモリの貸し借り（Resource Broker・スケジューラ）
 
 ## 持ち主が決まらないもの（不合格にはしない）
 
-- 資料（8）: `docs/HANDOFF-board-and-skills.md`、`docs/HANDOFF-remaining-work-20261204.md`、`docs/PLAN-board-and-skills-discussion.md`、`docs/PLAN-board-and-skills.md`、`docs/PLAN-deepresearch-product-level.md`、`docs/PLAN-source-catalog.md`、`docs/design-display-power.md`、`docs/design-server-mode.md`
+- 資料（6）: `docs/HANDOFF-remaining-work-20261204.md`、`docs/PLAN-board-and-skills-discussion.md`、`docs/PLAN-deepresearch-product-level.md`、`docs/PLAN-source-catalog.md`、`docs/design-display-power.md`、`docs/design-server-mode.md`
 - backend の試験（`app.` を import していない）（13）: `test_addon_runtime_job_credentials.py`、`test_apps_api.py`、`test_apps_url.py`、`test_deck_sh_production_guard.py`、`test_dev_skill_planning.py`、`test_inline_code.py`、`test_node_agent.py`、`test_node_agent_package.py`、`test_search_bench.py`、`test_testharness_affected.py`、`test_testharness_catalog.py`、`test_testharness_triage.py`、`test_workflow_try_control.py`
 - E2E（画面を開かず、名前でも決まらない）（29）: `a11y.spec.ts`、`addon-locale.spec.ts`、`client-id.spec.ts`、`dev-workspace-settings.spec.ts`、`display-settings.spec.ts`、`fan-temperature-margin.spec.ts`、`feature-auto-update.spec.ts`、`feature-boot-restore.spec.ts`、`generated-blazor-gui.spec.ts`、`generated-blazor-navigation.spec.ts`、`generated-blazor-query.spec.ts`、`generated-blazor-state.spec.ts`、`gpu-settings.spec.ts`、`home-marquee-mobile.spec.ts`、`home-smooth-motion.spec.ts`、`home-summary-calls.spec.ts`、`navigation-visibility.spec.ts`、`new-home-marquee.spec.ts`、`new-home.spec.ts`、`notification-settings.spec.ts`、`persistent-login.spec.ts`、`runpod-lifecycle.spec.ts`、`server-mode.spec.ts`、`skill-assets.spec.ts`、`skill-grants.spec.ts`、`skill-scan-report.spec.ts`、`skill-sources.spec.ts`、`update-history.spec.ts`、`ux-swipe-and-metrics-gap.spec.ts`
