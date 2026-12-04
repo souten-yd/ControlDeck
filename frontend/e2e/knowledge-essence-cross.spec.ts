@@ -1,5 +1,6 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { establishSession, hasSession } from "./support/session";
+import { stubDocumentSidecars } from "./support/knowledgeDocs";
 
 /** 知識の横断（K2）: Knowledge の「探す」の種類「知識」と、比べる台。
  *  2026-12-02 の整理で「知識の横断」タブは無くなり、検索は「探す」の 1 つの窓、比較は結果の「比べる台」になった
@@ -75,6 +76,7 @@ const DOCUMENT = {
 async function stubCrossApis(page: Page, opts: { firstPage?: boolean; searchKind?: object; empty?: boolean } = {}) {
   const state = { moreCalls: 0 };
   await page.route("**/api/v1/knowledge/documents/**", (route) => route.fulfill({ json: DOCUMENT }));
+  await stubDocumentSidecars(page);
   await page.route("**/api/v1/knowledge/essences/compare", (route) => route.fulfill({ json: COMPARE }));
   await page.route("**/api/v1/knowledge/essences/search", async (route) => {
     const body = route.request().postDataJSON() as { kind: string; cursor: number };

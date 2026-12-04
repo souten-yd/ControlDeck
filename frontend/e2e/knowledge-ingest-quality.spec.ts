@@ -24,7 +24,7 @@ for (const width of [1280, 320]) {
     await sheet.getByRole("button", { name: "取り込み", exact: true }).click();
     await expect(sheet.getByTestId("quality-tier-picker")).toHaveCount(0);       // テキストでは出さない
     await sheet.getByRole("button", { name: "ファイル" }).click();
-    await sheet.getByPlaceholder("/path/to/file.md").fill("/tmp/sample.pdf");
+    // ファイルタブには端末のファイルを選ぶ欄だけが出る（サーバーのパスはエキスパートの中・#922）。品質の段はパスなしで出る
     const picker = sheet.getByTestId("quality-tier-picker");
     await expect(picker).toBeVisible();
     for (const label of ["速い", "標準", "高品質", "最高"]) await expect(picker.getByText(label, { exact: false }).first()).toBeVisible();

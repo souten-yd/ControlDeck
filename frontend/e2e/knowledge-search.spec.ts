@@ -185,7 +185,7 @@ async function mockFindOnly(page: Page, term: string) {
   await page.route(/\/api\/v1\/knowledge\/documents\?.*\bq=/, async (route) => {
     const items = ROWS.map(({ body: _body, ...rest }) => rest);
     await route.fulfill({ json: { items, total: items.length, page: 1, per_page: 60, pages: 1, category: "all", sort: "relevance", match: "strict", q: "",
-      counts: { patent: 2, standard: 2, paper: 1, general: 1 }, facets: { sections: {}, assignees: [], years: [], publishers: [], statuses: [] }, sections: {}, top: [] } });
+      counts: { patent: 2, standard: 2, paper: 1, book: 0, general: 1, research: 0 }, facets: { sections: {}, assignees: [], years: [], publishers: [], statuses: [] }, sections: {}, top: [] } });
   });
   return calls;
 }

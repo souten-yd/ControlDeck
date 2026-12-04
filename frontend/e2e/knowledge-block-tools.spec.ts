@@ -2,6 +2,7 @@ import { expect, test, type Page } from "@playwright/test";
 import fs from "node:fs";
 import path from "node:path";
 import { establishSession, hasSession } from "./support/session";
+import { stubDocumentSidecars } from "./support/knowledgeDocs";
 
 /** 図表 1 つ単位の読み直し（読み取りハーネス）: 軽量な原本の見比べの下の「図表の読み直し」から、
  *  読み直す → 今の読みと並べて表示 → 採る／戻す。「崩れている」の印。
@@ -58,6 +59,7 @@ async function stub(page: Page, opts: { vlmOk?: boolean } = {}) {
     }
     return route.fulfill({ json: detail() });
   });
+  await stubDocumentSidecars(page);
   function summary() {
     return { block_id: "g1_1", kind: "graph", current: state.current, flagged: [], methods: { chosen: "raster", reason: "raster が最高点", methods: { raster: { score: 0.99, seconds: 0.1, reason: "画素の追跡" }, vector: { score: null, seconds: 0, reason: "使えない" } } },
       versions: [{ id: "v0", method: "raster", at: 1, score: 0.99 }, ...(state.reextracted ? [{ id: "v1", method: "vector", at: 2, score: 0.97 }] : [])] };

@@ -1,5 +1,6 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { establishSession, hasSession } from "./support/session";
+import { stubDocumentSidecars } from "./support/knowledgeDocs";
 
 /** 知識エッセンス（K1b）: 文献の画面（DocumentSheet）の「知識エッセンス」の節。
  *
@@ -85,6 +86,7 @@ async function stubDocumentApis(page: Page, opts: { withList?: boolean } = {}) {
     state.extracted = true;
     await route.fulfill({ status: 201, json: { job_id: "job-e2e", essence_id: 11, essence_ref: "patents:11" } });
   });
+  await stubDocumentSidecars(page);
   await page.route("**/api/v1/jobs/**", async (route) => {
     state.jobCalls += 1;
     const running = state.jobCalls <= 2;
@@ -202,6 +204,7 @@ for (const width of [1280, 320]) {
       }
       await route.fulfill({ json: DOCUMENT });
     });
+    await stubDocumentSidecars(page);
 
     const sheet = await openDocumentSheet(page);
     const start = sheet.getByRole("button", { name: "知識を抽出（ローカルの AI）" });

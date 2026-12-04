@@ -363,11 +363,14 @@ async def read_page(pdf_path: Path, item: dict, page_text: str, *, vlm_ok: bool,
     scanned = source == "ocr"
     import pypdfium2
 
-    pdf = pypdfium2.PdfDocument(str(pdf_path))
-    try:
-        rotation = pdf[page - 1].get_rotation()
-    finally:
-        pdf.close()
+    from app.knowledge.pdfium_guard import PDFIUM_LOCK
+
+    with PDFIUM_LOCK:  # pdfium はスレッド安全でない
+        pdf = pypdfium2.PdfDocument(str(pdf_path))
+        try:
+            rotation = pdf[page - 1].get_rotation()
+        finally:
+            pdf.close()
     cache: dict = {}
     ctx = {"cal": cal, "img": img, "spec": spec, "text": page_text, "samples": samples, "rotation": rotation, "scanned": scanned,
            "paths": lambda: cache.setdefault("p", dg.vector_paths(pdf_path, page)), "job": job, "model": model}
