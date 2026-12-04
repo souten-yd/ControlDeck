@@ -28,7 +28,7 @@ MAX_EXTRA = 30
 LIMITS = {"read_per_aspect": (2, 10, 5), "max_sources": (5, 30, 20), "llm_parallel": (0, 8, 0), "llm_reserve": (0, 4, 0),
           "verify_minutes": (1, 120, 20),
           # Deep Research の製品並み化（docs/PLAN-deepresearch-product-level.md）。0=従来どおり・1=入。環境変数 CD_DR_<名前>=0/1 が設定より優先（物差しの入・切の比較用）
-          "dr_context": (0, 1, 1), "dr_search": (0, 1, 1)}   # 名前: (最小, 最大, 既定)
+          "dr_context": (0, 1, 1), "dr_search": (0, 1, 1), "dr_writing": (0, 1, 1)}   # 名前: (最小, 最大, 既定)
 
 
 class ResearchKeyError(ValueError):

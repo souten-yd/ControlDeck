@@ -51,3 +51,4 @@
 ## 進捗
 - 段 1（資料の渡し方）: 実装（`research_context.py`・設定 `dr_context`・環境変数 `CD_DR_CONTEXT=0/1`）。物差しでの前後の測定は未了。
 - 段 2（検索）: 実装（`research_source_quality.py`・`research_links.py`・`external_search.unpaywall_pdf`・設定 `dr_search`・`CD_DR_SEARCH`）。外への通信（Unpaywall・HEAD）は route_map の ext-research-search に記載。
+- 段 3（書き方）: 実装（`research_writing.py`・設定 `dr_writing`・`CD_DR_WRITING`）。表のセルは主張の照合（fact_sentences）の対象外なので、セルの数値は「資料なし」の規則と段 4 の引用の段で扱う。

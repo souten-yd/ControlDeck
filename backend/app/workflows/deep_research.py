@@ -282,7 +282,7 @@ async def _synthesize(
     coverage_limits: list[str], complete: Complete, *, max_context_chars: int = 90_000,
     max_report_tokens: int = 32_768, llm_parallel: int = 1, weak_note: bool = True, edit_pass: bool = True,
     context_mode: bool = False, fulltext: dict[str, str] | None = None, notes: list[dict] | None = None,
-    search_mode: bool = False,
+    search_mode: bool = False, writing_mode: bool = False,
 ) -> tuple[str, dict]:
     from app.workflows import research_context as rc
 
@@ -324,6 +324,16 @@ async def _synthesize(
         ("結論と次の行動", "優先順位付きの結論、実施案、検証方法を具体化する"),
     ]
     from app.workflows import research_quality as rq
+    from app.workflows import research_writing as rw
+
+    question_kind = rw.classify_question(query)
+    if writing_mode:   # 段 3: 問いの種類で型を変える（冒頭の結論＋確信度・表・限界と反対の見方・洞察の節）
+        section_specs = rw.section_specs(question_kind)
+        system += (
+            "レポートの型: 冒頭の章は結論3〜5行・確信度・最大の不確かさを必ず含める。比較の軸が2つ以上ある箇所はMarkdownの表にする"
+            "（セルには数値と条件と[番号]。資料に無いセルは「資料なし」と書き、推測で埋めない）。"
+            "「限界・不確かな点・反対の見方」の章では結論への反対の見方を必ず示す。"
+        )
 
     # 章ごとの担当範囲を先に決め、同じ事実を複数の章に書かせない（章は並列に書くので互いの内容を知らない）
     scope = "\n".join(f"- {t}: {rq.SECTION_SCOPE[t]}" for t, _ in section_specs if t in rq.SECTION_SCOPE)
@@ -433,6 +443,8 @@ async def _synthesize(
     metrics["stray_citation_marks"] = stray_marks
     metrics["duplicates_merged"] = len(merged_dups)
     metrics["edit_pass"] = edit_stat
+    if writing_mode:
+        metrics["writing"] = rw.structure_report(report, question_kind)
     if context_mode:
         metrics["context"] = {"notes": len(notes or []), **rc.notes_report_consistency(notes_refs_all, report, len(sources))}
     section_metrics = {
@@ -511,7 +523,7 @@ async def run_deep_research(
     initial_sources: list[dict] | None = None,
     max_sources: int = 36, llm_parallel: int = 1, verify: bool = True, verify_time_budget_s: float | None = None,
     verify_parallel: "int | Callable[[], int] | None" = None,
-    context_mode: bool = False, search_mode: bool = False, resolve_oa: Callable[[str], Awaitable[str]] | None = None,
+    context_mode: bool = False, search_mode: bool = False, writing_mode: bool = False, resolve_oa: Callable[[str], Awaitable[str]] | None = None,
     check_links: "Callable[[list[str]], Awaitable[dict[str, str]]] | None" = None,
 ) -> dict:
     # LLM 呼び出しの数と最大同時数を測る（llm_parallel=1 なら従来どおり 1）
@@ -753,7 +765,7 @@ async def run_deep_research(
         query, plan, selected, assessment, coverage_limits, complete,
         max_context_chars=max_evidence_chars, max_report_tokens=max_report_tokens,
         llm_parallel=llm_parallel, weak_note=not verify,
-        context_mode=context_mode, fulltext=fulltext, notes=notes, search_mode=search_mode,
+        context_mode=context_mode, fulltext=fulltext, notes=notes, search_mode=search_mode, writing_mode=writing_mode,
     )
     verification: dict | None = None
     if verify:

@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 396 ファイル、4410 テスト（目的の未記入 7 ファイル）
+- backend: 397 ファイル、4414 テスト（目的の未記入 7 ファイル）
 - E2E: 189 spec、479 テスト
 
 ## backend（backend/tests）
@@ -4941,6 +4941,15 @@
 - `test_not_checked_numbers_stay_in_report_and_are_marked_unchecked_but_not_found_numbers_are_removed`
 - `test_same_source_jobs_run_consecutively_and_parallel_follows_caller`
 
+### backend/tests/test_research_writing.py
+
+目的: Deep Research 段 3（書き方）の回帰試験。 目的: 問いの種類の判定・種類ごとの章の指示・必須の章（限界と反対の見方・洞察）・構造の診断が働くこと、 writing_mode=False では従来の 6 章のままであること（物差しで入・切を比べるため）。 根拠: docs/PLAN-deepresearch-product-level.md 段 3（製品 7・8・9、コミュニティ 7、OSS 9）。模擬の LLM だけを使い、外へは出ない。
+
+- `test_classify_question`
+- `test_section_specs_always_have_limits_insight_and_confidence`
+- `test_structure_report_detects_gaps`
+- `test_writing_mode_adds_sections_and_diagnostic_and_off_keeps_six`
+
 ### backend/tests/test_resource_api.py
 
 目的: 目的: 資源 API（submit・wait・cancel・release）が、認証・RBAC・CSRF を要し、不明・終了済みの lease で fail-closed なこと。 評価: 認証・RBAC・CSRF を要する。submit→wait→cancel→release が監査つきで動く。不明・終了済みの lease は fail-closed。 対象: feature:ai-resources, file:backend/app/resources
@@ -7826,7 +7835,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 585・試験 4889・目的の未記入 2（ラベル無しの従来の説明 175・対象を書いていない 404）
+- 試験ファイル 586・試験 4893・目的の未記入 2（ラベル無しの従来の説明 175・対象を書いていない 405）
 - 対象が消えた試験（統廃合の候補）: 12 件
 
   - `backend/tests/test_commander_teams.py`: `api:GET /commander/teams`（api の一覧に無い（消えた・改名した））
@@ -7851,7 +7860,7 @@
 | `alerts` | 2 | 10 |
 | `app-studio` | 4 | 1 |
 | `apps` | 8 | 5 |
-| `assistant` | 5 | 43 |
+| `assistant` | 5 | 44 |
 | `auth-access` | 16 | 47 |
 | `diagnostics` | 3 | 13 |
 | `features-registry` | 10 | 19 |
@@ -7879,7 +7888,7 @@
 | `system` | 4 | 11 |
 | `terminal` | 9 | 10 |
 | `web-egress` | 0 | 10 |
-| `workflows` | 35 | 42 |
+| `workflows` | 35 | 43 |
 
 試験の無い機能: `memory`
 

@@ -290,6 +290,7 @@ async def _deep_search_impl(body: SearchBody, progress=None) -> dict:
             max_evidence_chars=evidence_chars, max_report_tokens=report_tokens,
             requested_source_types=requested_sources, llm_parallel=llm_parallel,
             context_mode=await asyncio.to_thread(research_keys.flag, "dr_context"),
+            writing_mode=await asyncio.to_thread(research_keys.flag, "dr_writing"),
             search_mode=search_mode, resolve_oa=ext.unpaywall_pdf if search_mode else None,
             check_links=_link_checker if search_mode else None,
             # 照合の段の本数は、その時点のモデルの空き枠で決め直す（Strata など伸びないモデルは 1。他の要求が枠を使っていれば減る）
