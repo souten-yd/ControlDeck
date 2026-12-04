@@ -5,7 +5,7 @@
 画面・API・ファイル・オプション機能がどの機能にも属さない、2 つの機能が同じパスを持つ、などは `./deck.sh feature-map --check`（dev-check の 1 項目）が落とす。
 関数単位の地図は作らない。同じ内容は画面（ルートマップの「機能」）と `GET /api/v1/feature-map` でも引ける。
 
-- 機能: 35 件、画面: 29 本、API: 924 本、ファイル: 946 件、資料: 101 件、オプション機能: 32 件、ルートマップのルート: 177 本
+- 機能: 35 件、画面: 29 本、API: 926 本、ファイル: 948 件、資料: 101 件、オプション機能: 32 件、ルートマップのルート: 177 本
 - どの機能にも属さない: API 0・画面 0・ファイル 0・オプション機能 0（資料 7・backend の試験 13・E2E 29 は持ち主が決まらないだけで不合格にしない）
 
 ## 開発
@@ -16,7 +16,7 @@
 | App Studio（`app-studio`） | `/applications` | 6 | 9 | 1 | 0 | 1 | 2 |
 | Project Lab（`project-lab`） | `/project-lab` | 43 | 14 | 11 | 8 | 1 | 5 |
 | Terminal（`terminal`） | `/terminal` | 22 | 25 | 8 | 11 | 3 | 5 |
-| Nexarch（`nexarch`） | `/commander` | 52 | 46 | 28 | 9 | 3 | 40 |
+| Nexarch（`nexarch`） | `/commander` | 54 | 48 | 29 | 10 | 3 | 40 |
 | OpenCode（`opencode`） | - | 50 | 22 | 27 | 3 | 6 | 25 |
 | GitHub（`github`） | `/github` | 9 | 4 | 1 | 0 | 0 | 1 |
 
@@ -123,10 +123,10 @@
 開発。AI Commander・チーム（CLI の担い手を束ねる）
 
 - 画面: `/commander`（`frontend/src/pages/Commander.tsx`）
-- API（52 本）: `/commander/accounts`（6）、`/commander/clis`（1）、`/commander/consoles`（7）、`/commander/leader-mcp`（2）、`/commander/model-choices`（1）、`/commander/models`（1）、`/commander/settings`（3）、`/commander/teams`（28）、`/commander/workdir`（3）
-- ファイル（46 件）: `backend/app/commander/`（24）、`frontend/src/api/`（1）、`frontend/src/features/commander/`（20）、`frontend/src/pages/`（1）
-- 試験（backend 28 件）: `test_assistant_nexarch_tasks.py`、`test_commander_accounts.py`、`test_commander_console_lock.py`、`test_commander_consoles.py`、`test_commander_leader_notes.py`、`test_commander_no_api_key.py`、`test_commander_resume.py`、`test_commander_status.py`、`test_commander_team_check_errors.py`、`test_commander_team_inputs.py`、`test_commander_team_output_limit.py`、`test_commander_team_quality.py`、`test_commander_team_stall_watch.py`、`test_commander_team_summary.py`、`test_commander_team_swarm.py`、`test_commander_team_t2b.py`、`test_commander_team_t3c.py`、`test_commander_team_watch.py`、`test_commander_team_zen.py`、`test_commander_teams.py`、`test_commander_usage.py`、`test_commander_workdir.py`、`test_dedupe_parts.py`、`test_project_lab_team_view.py`、`test_runpod.py`、`test_shutdown_hang.py`、`test_skill_checks.py`、`test_team_notify_kinds.py`
-- E2E（9 件）: `commander-runpod.spec.ts`、`commander-swarm.spec.ts`、`commander-team.spec.ts`、`commander.spec.ts`、`ios-keyboard-field.spec.ts`、`nexarch-room-detail.spec.ts`、`nexarch-room.spec.ts`、`nexarch-team-visual.spec.ts`、`runpod-cost.spec.ts`
+- API（54 本）: `/commander/accounts`（6）、`/commander/clis`（1）、`/commander/consoles`（7）、`/commander/leader-mcp`（2）、`/commander/model-choices`（1）、`/commander/models`（1）、`/commander/settings`（5）、`/commander/teams`（28）、`/commander/workdir`（3）
+- ファイル（48 件）: `backend/app/commander/`（25）、`frontend/src/api/`（1）、`frontend/src/features/commander/`（21）、`frontend/src/pages/`（1）
+- 試験（backend 29 件）: `test_assistant_nexarch_tasks.py`、`test_commander_accounts.py`、`test_commander_console_lock.py`、`test_commander_consoles.py`、`test_commander_leader_notes.py`、`test_commander_no_api_key.py`、`test_commander_resume.py`、`test_commander_status.py`、`test_commander_team_check_errors.py`、`test_commander_team_defaults.py`、`test_commander_team_inputs.py`、`test_commander_team_output_limit.py`、`test_commander_team_quality.py`、`test_commander_team_stall_watch.py`、`test_commander_team_summary.py`、`test_commander_team_swarm.py`、`test_commander_team_t2b.py`、`test_commander_team_t3c.py`、`test_commander_team_watch.py`、`test_commander_team_zen.py`、`test_commander_teams.py`、`test_commander_usage.py`、`test_commander_workdir.py`、`test_dedupe_parts.py`、`test_project_lab_team_view.py`、`test_runpod.py`、`test_shutdown_hang.py`、`test_skill_checks.py`、`test_team_notify_kinds.py`
+- E2E（10 件）: `commander-runpod.spec.ts`、`commander-swarm.spec.ts`、`commander-team.spec.ts`、`commander.spec.ts`、`ios-keyboard-field.spec.ts`、`nexarch-room-detail.spec.ts`、`nexarch-room-settings.spec.ts`、`nexarch-room.spec.ts`、`nexarch-team-visual.spec.ts`、`runpod-cost.spec.ts`
 - 資料: `docs/HANDOFF-nexarch-devx.md`、`docs/PLAN-ai-commander.md`、`docs/PLAN-nexarch-team.md`
 - ルートマップ（40 本）: `nx-console-open`、`nx-console-read`、`nx-console-lock`、`nx-console-lock-store`、`nx-console-vanish-watch`、`nx-console-restore`、`nx-resume-inject`、`nx-team-inject`、`nx-team-checks`、`nx-team-retry-inject`、`nx-team-run`、`nx-team-zen`、`nx-team-box`、`box-relay-cli`、`nx-team-git`、`nx-team-handoff-inject`、`nx-team-leader-run`、`nx-team-leader-mcp`、`nx-team-worker-mcp`、`nx-team-swarm-tools`、`nx-team-swarm-capacity`、`nx-team-leader-research-web`、`nx-team-leader-research-knowledge`、`nx-team-worktree-merge`、`nx-team-assistant-request`、`nx-team-models`、`nx-team-role-console`、`nx-team-handoff-choose`、`nx-team-root`、`nx-team-inputs`、`ws-auto-project`、`nx-team-board`、`nx-team-watch`、`nx-claude-usage`、`nx-codex-usage`、`nx-accounts`、`skills-deliver-box`、`notify-team`、`notify-commander`、`sec-cli-login`
 - オプション機能: `claude-code`、`codex-cli`、`gemini-cli`

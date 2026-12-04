@@ -3,8 +3,8 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 403 ファイル、4480 テスト（目的の未記入 7 ファイル）
-- E2E: 194 spec、498 テスト
+- backend: 404 ファイル、4488 テスト（目的の未記入 7 ファイル）
+- E2E: 195 spec、501 テスト
 
 ## backend（backend/tests）
 
@@ -990,6 +990,19 @@
 - `test_escalates_once_to_stronger_hard_endpoint`
 - `test_no_escalation_when_hard_is_not_stronger`
 - `test_escalation_picks_only_earlier_candidates_and_keeps_local_only`
+
+### backend/tests/test_commander_team_defaults.py
+
+目的: Nexarch の全体の既定とチームごとの上書き（app/commander/team_defaults.py・PUT /commander/settings/team-default-values・ PUT /commander/teams/{id} の reset）の試験。 目的: 設定を「全体の既定」と「このチームだけ」に分けても、①届き方が利用者の判断どおり（進め方・通知は動いているチームにも すぐ届く／守り・担い手・上限と並列は次に頼むときから）②このチームだけ変えた値を既定の変更で上書きしない ③前からあるチーム （overrides が無い）の手で変えた値を守る ④保存の形は前の版でも読める（チームの項目には実際に効く値が入ったまま・足すのは overrides と team_defaults だけ）こと。 評価: 保存された teams.json・settings.json を直接読んで、値と印を確かめる。前の版の読み方（`team.get("autonomy")` など）で 同じ値が読めることを確かめる。閉じたチーム（守り）は、既定を変えても頼むまで変わらないことを確かめる。 根拠: 2026-12-04 利用者の判断「全体の既定の届き方: 項目で分ける。進め方と通知は動いているチームにも届かせる。守り（閉じた チーム）と担い手は次に頼むときから効かせる」「段 3 はデータの形を前の版でも読めるようにし、戻しても壊れないようにする」。 それまでは設定 16 個のうち全体の既定を持つのは 2 個で、新しいチームのたびにチームごとに変えていた。 対象: feature:nexarch, api:PUT /commander/settings/team-default-values, api:GET /commander/settings/team-default-values, api:PUT /commander/teams/{team_id}, file:backend/app/commander/team_defaults.py
+
+- `test_new_team_copies_defaults_and_builtin_is_unchanged` — 既定を何も決めていなければ、新しいチームは今までと同じ値で始まる。決めれば、その値で始まる。
+- `test_live_keys_reach_existing_teams_but_guard_waits_for_next_ask`
+- `test_running_team_is_not_changed_on_ask_keys`
+- `test_legacy_team_keeps_hand_set_values` — この段より前のチーム（overrides が無い）: 組み込みの既定と違う値は「このチームだけ」とみなして守る。
+- `test_stored_shape_is_readable_by_previous_version` — 戻しても壊れない: チームの項目には実際に効く値が入り、足した鍵は overrides と team_defaults だけ。
+- `test_reset_returns_to_default_and_validation`
+- `test_roles_follow_default_on_next_ask_unless_edited`
+- `test_ask_entrances_apply_defaults` — 頼み足し（POST /leader/run）が「次に頼むとき」。再開は数えない（resume は apply_on_ask を通らない）。
 
 ### backend/tests/test_commander_team_inputs.py
 
@@ -7415,6 +7428,14 @@
 - 詳細 1280px エキスパート入: 担い手・上限と並列の設定と、進み具合の板が開く
 - 詳細の比較画像（前）${width}px
 
+### frontend/e2e/nexarch-room-settings.spec.ts
+
+目的: Nexarch の設定（歯車・全体の既定）と、チームごとの上書き（案 E の段 3）。API はモック（架空のデータ）。 目的: 設定を「全体の既定」（歯車）と「このチームだけ」（チームの設定タブ）に分け、どこが既定と違うかが見えること。 既定を変えたときの届き方（進め方・通知はすぐ／守り・担い手・上限と並列は次に頼むときから）が画面に書いてあること。 評価: ① 歯車で設定が開き、見出しごとに届き方の説明がある ② スイッチが PUT /settings/team-default-values を送った項目だけで呼ぶ ③ 守りを外す向きは確かめる ④ チームの設定に「既定どおり／このチームだけ」が出て、「既定へ戻す」が reset を送る ⑤ 次に頼むときから効く項目は、チームの行に予告が出る ⑥ エキスパート切は 上限と並列 を隠す ⑦ 390／1280px で横にはみ出さない。 根拠: 2026-12-04 利用者の判断「全体の既定の届き方: 項目で分ける」。それまでは設定 16 個のうち全体の既定を持つのは 2 個だった。 対象: feature:nexarch, file:frontend/src/features/commander/NexarchSettings.tsx, file:frontend/src/features/commander/TeamSettings.tsx 撮影: NEXARCH_SHOTS=<フォルダ> で、前（作り直す前の画面）と後を <フォルダ>/{before,after}/<幅>-<場面>.png に残す。 */
+
+- Nexarch の設定 ${label}px: 全体の既定を歯車で決める。届き方が書いてあり、守りを外す向きは確かめる
+- Nexarch の設定 1280px エキスパート入: 上限と並列・スウォームの上限を既定にできる。チームの設定にも上限が出る
+- Nexarch の設定の比較画像（前）${width}px
+
 ### frontend/e2e/nexarch-room.spec.ts
 
 目的: Nexarch の管制室（案 E の段 1）: 全チームを「要対応・進行中・終わった」で並べ、要対応をその場で片付ける。API はモック（架空のデータ）。 目的: 「チーム」のタブを管制室にし、どのチームが人を待っているかが開いてすぐ分かること。要対応の行で答える・再開する・取り込む （確認つき）ができること。行を押すと詳細が開き（1280px は横に並ぶ・狭い画面は 1 画面で ← で戻る）、「…」から元の画面へ戻せること。 評価: ① 3 群の並びと件数・計器（上限までの残り・金額）② その場の操作が API を呼び、行が群を移る ③ 詳細の開き方と戻り方 ④ ナビの印 ⑤ 元の画面へ戻す・新しい画面にする ⑥ 320／390／1280px で横にはみ出さない・押せる大きさ ⑦ エキスパートの切と入。 根拠: 2026-12-04 利用者「Nexarch の機能が増えてきて、意味が分からなくなった。管制室みたいな物を」「戻せるようにして、順番にやって、 比較画像を載せて」。それまではチームを 1 個の select で選ぶだけで、質問で待っているチームは 1 つずつ開かないと分からなかった。 対象: feature:nexarch, file:frontend/src/features/commander/ControlRoom.tsx, file:frontend/src/features/commander/roomFlag.ts 撮影: NEXARCH_SHOTS=<フォルダ> を付けると、作り直す前（before）と後（after）の画面を <フォルダ>/{before,after}/<幅>-<場面>.png に残す。 */
@@ -7975,9 +7996,12 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 597・試験 4978・目的の未記入 2（ラベル無しの従来の説明 176・対象を書いていない 405）
-- 対象が消えた試験（統廃合の候補）: 18 件
+- 試験ファイル 599・試験 4989・目的の未記入 2（ラベル無しの従来の説明 176・対象を書いていない 405）
+- 対象が消えた試験（統廃合の候補）: 21 件
 
+  - `backend/tests/test_commander_team_defaults.py`: `api:PUT /commander/settings/team-default-values`（api の一覧に無い（消えた・改名した））
+  - `backend/tests/test_commander_team_defaults.py`: `api:GET /commander/settings/team-default-values`（api の一覧に無い（消えた・改名した））
+  - `backend/tests/test_commander_team_defaults.py`: `api:PUT /commander/teams/{team_id}`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_commander_team_summary.py`: `api:GET /commander/teams`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_commander_team_summary.py`: `api:GET /commander/teams/attention`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_commander_team_t3c.py`: `api:POST /commander/teams/{team_id}/leader/resume`（api の一覧に無い（消えた・改名した））
@@ -8020,7 +8044,7 @@
 | `memory` | 0 | 0 |
 | `models` | 15 | 90 |
 | `news` | 1 | 27 |
-| `nexarch` | 3 | 34 |
+| `nexarch` | 5 | 34 |
 | `opencode` | 3 | 28 |
 | `patents` | 0 | 10 |
 | `platform-core` | 1 | 1 |
