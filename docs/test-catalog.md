@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 395 ファイル、4405 テスト（目的の未記入 7 ファイル）
+- backend: 396 ファイル、4410 テスト（目的の未記入 7 ファイル）
 - E2E: 189 spec、479 テスト
 
 ## backend（backend/tests）
@@ -4866,6 +4866,16 @@
 - `test_edit_sections_rejects_dropped_citations` — 目的: 最後の編集が出典の印を落とした章は採らない（出典つきの文の割合が下がるのを防ぐ・12/03 の評価）。
 - `test_not_checked_numbers_are_not_ungrounded_but_counted_as_unchecked` — 目的: 時間切れで照合していない数値を「根拠の無い数値」として外さない（12/04 B0）。評価: not_found は外す対象・not_checked は別に数える。
 
+### backend/tests/test_research_search_stage.py
+
+目的: Deep Research 段 2（検索）の回帰試験。 目的: 下見の検索・検索語の目的・資料の質の印・単独の出典の印・リンクの生死・論文の open access 本文が働くこと、 search_mode=False では従来の挙動のままであること（物差しで入・切を比べるため）。 根拠: docs/PLAN-deepresearch-product-level.md 段 2（OSS 4・5、コミュニティ 3・8・9、製品 5）。模擬だけを使い、外へは出ない。
+
+- `test_classify_primary_secondary_low`
+- `test_mark_single_source_only_in_key_sections_and_only_when_one_organisation`
+- `test_check_links_states`
+- `test_search_mode_preview_purposes_quality_oa_and_links`
+- `test_legacy_search_mode_off_changes_nothing`
+
 ### backend/tests/test_research_tools.py
 
 目的: サイト指定の調査・依頼の理解・時の解決・本文での日付の確認のテスト（HTTP・LLM・SearXNG はすべてモック）。 目的と根拠: 2026-11-22 利用者の依頼（Reddit・GIGAZINE・公式ページの中を調べる／『なんとかについて調べて』で関係ないものを選ぶ／ 『今日の横浜の天気』で過去の天気を拾う）。守ること: 検索の件数が足りること（語を広げても site を保つ）、ページは focus に近い段落が上に来て リンクを辿れること、今日がいつかを全部の段へ渡し「今日」を日付に直すこと、日付の合わないページを捨てて探し直すこと、 秘密の会話・社内のアドレスへは通信しないこと。
@@ -7816,7 +7826,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 584・試験 4884・目的の未記入 2（ラベル無しの従来の説明 175・対象を書いていない 403）
+- 試験ファイル 585・試験 4889・目的の未記入 2（ラベル無しの従来の説明 175・対象を書いていない 404）
 - 対象が消えた試験（統廃合の候補）: 12 件
 
   - `backend/tests/test_commander_teams.py`: `api:GET /commander/teams`（api の一覧に無い（消えた・改名した））
@@ -7841,7 +7851,7 @@
 | `alerts` | 2 | 10 |
 | `app-studio` | 4 | 1 |
 | `apps` | 8 | 5 |
-| `assistant` | 5 | 42 |
+| `assistant` | 5 | 43 |
 | `auth-access` | 16 | 47 |
 | `diagnostics` | 3 | 13 |
 | `features-registry` | 10 | 19 |
@@ -7869,7 +7879,7 @@
 | `system` | 4 | 11 |
 | `terminal` | 9 | 10 |
 | `web-egress` | 0 | 10 |
-| `workflows` | 35 | 41 |
+| `workflows` | 35 | 42 |
 
 試験の無い機能: `memory`
 

@@ -76,7 +76,9 @@ async def build_corpus(sources: list[dict], fulltext: dict[str, str], focus: str
     for index, source in enumerate(sources, 1):
         text = fulltext.get(key_of(source)) or str(source.get("snippet") or "")
         body = await pick_passages(focus, text, per_source)
-        chunk = (f"[{index}] ({source.get('source', '')}; {source.get('kind', '')}) {source.get('title', '')}\n"
+        from app.workflows.research_source_quality import label
+
+        chunk = (f"[{index}] ({source.get('source', '')}; {source.get('kind', '')}{label(source)}) {source.get('title', '')}\n"
                  f"URL: {source.get('url', '')}\n取得クエリ: {source.get('query', '')}\n{body}")
         remaining = max_chars - used
         if remaining <= 200:

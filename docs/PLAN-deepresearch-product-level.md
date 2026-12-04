@@ -50,3 +50,4 @@
 
 ## 進捗
 - 段 1（資料の渡し方）: 実装（`research_context.py`・設定 `dr_context`・環境変数 `CD_DR_CONTEXT=0/1`）。物差しでの前後の測定は未了。
+- 段 2（検索）: 実装（`research_source_quality.py`・`research_links.py`・`external_search.unpaywall_pdf`・設定 `dr_search`・`CD_DR_SEARCH`）。外への通信（Unpaywall・HEAD）は route_map の ext-research-search に記載。
