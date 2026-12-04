@@ -1,7 +1,7 @@
 /** 軽い部品から組み直した「軽量な原本」を、元の PDF のページと並べて見比べる（PC 幅は左右、狭い画面は上下）。
  *  zoomable: 拡大（100〜250%。左右を同じ倍率にし、それぞれの枠の中で送る）と、元のページの全画面表示を付ける。
  *  showInfo: 取り出しの方法（文字の取り出しか OCR か・部品の名前）の行。資料の管理ではエキスパートのときだけ出す。 */
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { knowledgeApi } from "../../api/knowledge";
 import { Skeleton, secondaryButtonClass } from "../../components/ui";
@@ -10,10 +10,12 @@ import { useAuth, useToasts } from "../../stores";
 
 const ZOOMS = [1, 1.5, 2, 2.5];
 
-export function RebuildView({ docRef, hasOriginal, showInfo = true, zoomable = false, className = "" }: {
+export function RebuildView({ docRef, hasOriginal, showInfo = true, zoomable = false, className = "", initialPage = 1, range }: {
   docRef: string; hasOriginal: boolean; showInfo?: boolean; zoomable?: boolean; className?: string;
+  /** 章ごとに読むとき: 最初に開くページと、行き来できるページの範囲（章の first〜last） */
+  initialPage?: number; range?: [number, number];
 }) {
-  const [page, setPage] = useState(1);
+  const [page, setPage] = useState(initialPage);
   const [zoom, setZoom] = useState(1);
   const [full, setFull] = useState(false);
   const [mode, setMode] = useState<"layout" | "flow">("layout");
@@ -27,6 +29,13 @@ export function RebuildView({ docRef, hasOriginal, showInfo = true, zoomable = f
     queryFn: () => knowledgeApi.rebuiltPage(docRef, page, mode),
     enabled: Boolean(summary),
   });
+  // 次のページを先に取っておく（ページ送りで待たせない）
+  useEffect(() => {
+    if (!summary) return;
+    const next = page + 1;
+    if (next > Math.min(summary.pages.length, range ? range[1] : Infinity)) return;
+    void qc.prefetchQuery({ queryKey: ["knowledge-rebuilt", docRef, next, mode], queryFn: () => knowledgeApi.rebuiltPage(docRef, next, mode), staleTime: 60_000 });
+  }, [qc, docRef, page, mode, summary, range]);
   const build = useMutation({
     mutationFn: () => knowledgeApi.buildLayout(docRef),
     onSuccess: () => { show("文章・表・図を取り出しました"); qc.invalidateQueries({ queryKey: ["knowledge-layout", docRef] }); },
@@ -45,21 +54,23 @@ export function RebuildView({ docRef, hasOriginal, showInfo = true, zoomable = f
   }
   const total = summary.pages.length;
   const info = summary.pages.find((p) => p.n === page);
-  const go = (n: number) => setPage(Math.min(total, Math.max(1, n)));
+  const lo = range ? Math.max(1, range[0]) : 1;
+  const hi = range ? Math.min(total, range[1]) : total;
+  const go = (n: number) => setPage(Math.min(hi, Math.max(lo, n)));
   return (
     <section data-testid="rebuild-view" className={className}>
       <h3 className="mb-2 text-xs font-semibold text-zinc-500">
         軽量な原本と元のページの見比べ <span className={showInfo ? "font-normal" : "hidden"}>（{summary.engine === "light" ? "軽い部品" : summary.engine}で取り出し・表 {summary.pages.reduce((a, p) => a + p.tables, 0)}・図 {summary.pages.reduce((a, p) => a + p.figures, 0)}）</span>
       </h3>
       <div className="mb-2 flex flex-wrap items-center gap-2 text-sm">
-        <button className={secondaryButtonClass} disabled={page <= 1} onClick={() => go(page - 1)} aria-label="前のページ">‹</button>
+        <button className={secondaryButtonClass} disabled={page <= lo} onClick={() => go(page - 1)} aria-label="前のページ">‹</button>
         <label className="flex items-center gap-1">
           <span className="sr-only">ページ</span>
-          <input type="number" min={1} max={total} value={page} onChange={(e) => go(Number(e.target.value) || 1)}
+          <input type="number" min={lo} max={hi} value={page} onChange={(e) => go(Number(e.target.value) || 1)}
             className="num w-16 rounded-lg border border-zinc-300 bg-white px-2 py-1 text-center dark:border-zinc-700 dark:bg-zinc-900" />
-          <span className="num text-xs text-zinc-500">/ {total}</span>
+          <span className="num text-xs text-zinc-500">/ {range ? `p.${lo}–${hi}` : total}</span>
         </label>
-        <button className={secondaryButtonClass} disabled={page >= total} onClick={() => go(page + 1)} aria-label="次のページ">›</button>
+        <button className={secondaryButtonClass} disabled={page >= hi} onClick={() => go(page + 1)} aria-label="次のページ">›</button>
         {zoomable && (
           <span className="flex items-center gap-1" role="group" aria-label="拡大">
             <button className={secondaryButtonClass} disabled={zoom <= ZOOMS[0]} onClick={() => setZoom(ZOOMS[Math.max(0, ZOOMS.indexOf(zoom) - 1)])} aria-label="縮小">−</button>

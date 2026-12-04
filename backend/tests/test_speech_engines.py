@@ -29,7 +29,7 @@ class _Job:
     def __init__(self):
         self.logs = []
 
-    def set_progress(self, *args):
+    def set_progress(self, *args, **kwargs):
         pass
 
     def log(self, line):

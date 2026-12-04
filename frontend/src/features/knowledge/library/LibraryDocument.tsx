@@ -5,7 +5,7 @@
  *  データがまだ無い項目のカードは出さない（要約だけは「まだありません」と知らせる）。
  *  取り出しの出どころ・座標・置き場所などはエキスパートの中。AI の分析・知識マップは既存の文書シートを開いて使う。 */
 import { useEffect, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
 import { knowledgeApi, AI_USE_LABEL, RELATION_LABEL, type DocumentDetail, type DocumentFigure, type DocumentTable } from "../../../api/knowledge";
 import { useExpert } from "../../../components/ExpertSwitch";
 import { IconChevronLeft } from "../../../components/icons";
@@ -18,6 +18,8 @@ import { DocumentSheet } from "../DocumentSheet";
 import { RebuildView } from "../RebuildView";
 import { CitedBy, ResearchSection } from "./ResearchView";
 import { CategoryBadge, SectionBadge, StatusBadge, SECTION_NAME } from "./parts";
+import { BookChapters } from "./BookChapters";
+import { JobProgress } from "../JobProgress";
 
 type Meta = Record<string, unknown>;
 const str = (v: unknown): string => (typeof v === "string" ? v.trim() : "");
@@ -38,11 +40,14 @@ function read(doc: DocumentDetail) {
   const biblio = obj(m.biblio), std = obj(m.standard), from = obj(m._from);
   const shard = doc.ref.split(":")[0];
   const patentId = doc.identifiers.find((i) => i.scheme === "patent");
-  const category = ["patent", "standard", "paper", "general", "research"].includes(str(m.category)) ? str(m.category)
+  const bk = obj(m.book);
+  const category = ["patent", "standard", "paper", "book", "general", "research"].includes(str(m.category)) ? str(m.category)
+    : doc.collection_kind === "book" || Object.keys(bk).length > 0 ? "book"
     : shard === "standards" ? "standard" : shard === "patents" && (patentId || m.biblio || m.pub_number) ? "patent" : "general";
   const number = category === "patent" ? str(m.pub_number) || patentId?.raw || patentId?.value || ""
-    : category === "standard" ? str(m.doc_number) || str(std.designation) || doc.identifiers.find((i) => i.scheme === "standard")?.raw || "" : "";
-  let title = str(m.title) || str(biblio.title) || str(std.title) || doc.title;
+    : category === "standard" ? str(m.doc_number) || str(std.designation) || doc.identifiers.find((i) => i.scheme === "standard")?.raw || ""
+    : category === "book" ? str(bk.isbn) : "";
+  let title = (category === "book" ? str(bk.title) : "") || str(m.title) || str(biblio.title) || str(std.title) || doc.title;
   if (number && title.startsWith(number)) title = title.slice(number.length).replace(/^[\s　:：-]+/, "") || title;
   const codes = [...list(m.cpc), ...list(m.ipc), ...list(biblio.ipc)];
   const section = (str(m.section) || codes[0] || "").slice(0, 1).toUpperCase();
@@ -62,7 +67,9 @@ function read(doc: DocumentDetail) {
     pubDate: str(m.pub_date) || str(biblio.publication_date), appDate: str(m.app_date) || str(biblio.filing_date),
     priorityDate: str(m.priority_date) || str(biblio.priority_date), appNumber: str(m.app_number), country: str(m.country) || str(biblio.country),
     legalStatus: str(m.legal_status), citations: list(m.citations).length, citedBy: list(m.cited_by).length, family: list(m.family).length,
-    publisher: str(m.publisher), revision: str(m.revision) || str(std.edition), issueDate: str(m.issue_date),
+    authors: list(bk.authors), bookYear: typeof bk.year === "number" ? String(bk.year) : "", bookEdition: str(bk.edition), doi: str(bk.doi),
+    bookFrom: obj(bk._from),
+    publisher: str(m.publisher) || str(bk.publisher), revision: str(m.revision) || str(std.edition), issueDate: str(m.issue_date),
     status: str(m.status) || str(std.status), distribution: str(m.distribution), scope: str(m.scope), source,
     from: (key: string) => FROM_LABEL[str(from[key]) || str(m[`${key}_from`])] ?? "",
   };
@@ -72,6 +79,9 @@ export function LibraryDocument({ docRef, onBack, onOpen }: { docRef: string; on
   const expert = useExpert();
   const canDelete = useAuth((s) => s.can)("workflows.edit");
   const [sheet, setSheet] = useState(false);
+  const qc = useQueryClient();
+  const [frontJob, setFrontJob] = useState<string | null>(null);
+  const [frontError, setFrontError] = useState("");
   const { data: doc, isLoading, isError } = useQuery({ queryKey: ["knowledge-doc", docRef], queryFn: () => knowledgeApi.document(docRef) });
   const info = doc ? read(doc) : null;
   // 同じ公報の、ほかの文書（公開のページと手元の PDF）。一覧では 1 件にまとめているので、ここで出どころを並べる
@@ -93,22 +103,35 @@ export function LibraryDocument({ docRef, onBack, onOpen }: { docRef: string; on
         <div className="flex flex-wrap items-center gap-2">
           <CategoryBadge category={info.category} />
           {info.category === "patent" && info.section && <SectionBadge section={info.section} withName />}
-          {info.publisher && <span className="rounded-md bg-sky-100 px-1.5 py-0.5 text-[11px] font-bold text-sky-800 dark:bg-sky-500/20 dark:text-sky-200">{info.publisher}</span>}
+          {info.category !== "book" && info.publisher && <span className="rounded-md bg-sky-100 px-1.5 py-0.5 text-[11px] font-bold text-sky-800 dark:bg-sky-500/20 dark:text-sky-200">{info.publisher}</span>}
           {info.number && <span className="num font-mono text-sm text-zinc-700 dark:text-zinc-200">{info.number}</span>}
           {info.category === "standard" && <StatusBadge status={info.status} />}
         </div>
         <h2 className="text-xl font-semibold leading-snug tracking-tight [overflow-wrap:anywhere]">{info.titleJa || info.title}</h2>
         {info.titleJa && info.title && info.titleJa !== info.title && <p className="text-sm text-zinc-500 [overflow-wrap:anywhere]">{info.title}</p>}
         <p className="text-xs text-zinc-500">
-          {[info.assignees.slice(0, 3).join("、"), info.pubDate && `公開 ${info.pubDate}`, info.revision && `版 ${info.revision}`, info.issueDate && `発行 ${info.issueDate}`].filter(Boolean).join(" · ")}
+          {[info.category === "book" ? info.authors.slice(0, 3).join("、") : info.assignees.slice(0, 3).join("、"),
+            info.category === "book" && info.publisher, info.category === "book" && info.bookYear && `${info.bookYear} 年`, info.pubDate && `公開 ${info.pubDate}`, info.revision && `版 ${info.revision}`, info.issueDate && `発行 ${info.issueDate}`].filter(Boolean).join(" · ")}
         </p>
         <div className="-ml-3 flex flex-wrap items-center">
           {original && <a className={link} href={original.url} target="_blank" rel="noreferrer">原本の PDF</a>}
           {(doc.url || info.source.url) && <a className={link} href={doc.url || info.source.url} target="_blank" rel="noreferrer">元のページ</a>}
           <button type="button" className={link} onClick={() => setSheet(true)}>分析・知識マップ</button>
+          {info.category === "book" && canDelete && !frontJob && (info.authors.length === 0 || !info.publisher || !info.bookYear) && (
+            <button type="button" className={link} data-testid="book-front" onClick={() => { setFrontError(""); knowledgeApi.bookFront([docRef]).then((r) => setFrontJob(r.job_id)).catch((e) => setFrontError(e instanceof Error ? e.message : String(e))); }}>本の情報を補う</button>
+          )}
           {canDelete && <DocMenu docRef={docRef} group={detailGroup(docRef, `${info.number} ${info.titleJa || info.title}`.trim(), copies?.copies)} onDeleted={onBack} />}
         </div>
       </header>
+
+      {frontJob && (
+        <JobProgress jobId={frontJob} onFinished={(job) => {
+          setFrontJob(null);
+          if (job.status === "succeeded") { void qc.invalidateQueries({ queryKey: ["knowledge-doc", docRef] }); void qc.invalidateQueries({ queryKey: ["knowledge-library"] }); }
+          else setFrontError(job.error || "本の情報を補えませんでした");
+        }} />
+      )}
+      {frontError && <p role="alert" className="text-sm text-red-600 dark:text-red-400">{frontError}</p>}
 
       {copies?.copies && copies.copies.length > 1 && (
         <section className={card} data-testid="doc-copies">
@@ -165,17 +188,13 @@ export function LibraryDocument({ docRef, onBack, onOpen }: { docRef: string; on
       {info.claims.length > 0 && <Claims claims={info.claims} independent={info.independent} />}
       <Facts doc={doc} info={info} expert={expert} />
 
+      {info.category === "book" && <BookChapters docRef={doc.ref} hasOriginal={Boolean(original)} expert={expert} />}
       <RebuildView key={doc.ref} docRef={doc.ref} hasOriginal={Boolean(original)} showInfo={expert} zoomable className={card} />
-      <FiguresAndTables docRef={doc.ref} expert={expert} />
+      <FiguresAndTables docRef={doc.ref} expert={expert} isBook={info.category === "book"} />
 
       <DocTranslate doc={doc} />
       <FullTranslate docRef={doc.ref} />
-      {doc.text ? (
-        <details className={card}>
-          <summary className="flex min-h-11 cursor-pointer items-center text-sm font-medium">本文を読む<span className="num ml-2 text-xs font-normal text-zinc-500">{doc.text.length.toLocaleString()} 文字{doc.text_truncated ? " 以上" : ""}</span></summary>
-          <pre className="mt-2 max-h-[70vh] overflow-auto whitespace-pre-wrap rounded-xl bg-zinc-50 p-3 text-xs leading-relaxed dark:bg-zinc-800/50">{doc.text}</pre>
-        </details>
-      ) : (
+      {doc.text ? <BodyText doc={doc} /> : (
         <p className="text-sm text-zinc-500">本文は保存していません（利用条件により番号と題名だけ。本文は手元の正規の 1 部で読んでください）。</p>
       )}
       {doc.related.length > 0 && (
@@ -195,6 +214,27 @@ export function LibraryDocument({ docRef, onBack, onOpen }: { docRef: string; on
       )}
       {sheet && <DocumentSheet docRef={doc.ref} onClose={() => setSheet(false)} detailLink={false} />}
     </article>
+  );
+}
+
+/** 本文。詳細は冒頭（20,000 字）しか持たないので、続きは範囲で取る（60,000 字ずつ）。章ごとに読むなら本の「章ごとに読む」が早い。 */
+function BodyText({ doc }: { doc: DocumentDetail }) {
+  const [more, setMore] = useState<string[]>([]);
+  const [next, setNext] = useState<number | null>(doc.text_truncated ? doc.text.length : null);
+  const [busy, setBusy] = useState(false);
+  const total = doc.text_chars ?? doc.text.length;
+  const load = async () => {
+    if (next == null) return;
+    setBusy(true);
+    try { const r = await knowledgeApi.textRange(doc.ref, next); setMore((m) => [...m, r.text]); setNext(r.next); } finally { setBusy(false); }
+  };
+  return (
+    <details className={card} data-testid="doc-body">
+      <summary className="flex min-h-11 cursor-pointer items-center text-sm font-medium">本文を読む<span className="num ml-2 text-xs font-normal text-zinc-500">{total.toLocaleString()} 文字</span></summary>
+      <pre className="mt-2 max-h-[70vh] overflow-auto whitespace-pre-wrap rounded-xl bg-zinc-50 p-3 text-xs leading-relaxed dark:bg-zinc-800/50">{doc.text + more.join("")}</pre>
+      {next != null && <button type="button" data-testid="body-more" disabled={busy} onClick={() => void load()}
+        className="mt-2 min-h-11 w-full rounded-lg border border-zinc-300 text-sm hover:bg-zinc-100 disabled:opacity-50 dark:border-zinc-700 dark:hover:bg-zinc-800">続きを読む（{(doc.text.length + more.join("").length).toLocaleString()} / {total.toLocaleString()} 文字）</button>}
+    </details>
   );
 }
 
@@ -236,6 +276,7 @@ function Facts({ doc, info, expert }: { doc: DocumentDetail; info: ReturnType<ty
     <span className="flex flex-wrap gap-1.5">{items.map((x) => <span key={x} className="rounded-lg bg-zinc-100 px-2 py-0.5 text-xs dark:bg-zinc-800">{x}</span>)}</span>
   );
   const rows: [string, React.ReactNode][] = ([
+    ["著者", info.category === "book" ? chips(info.authors) : ""], ["出版年", info.bookYear], ["ISBN", info.category === "book" ? info.number : ""],
     ["発行元", info.publisher], ["番号", info.category === "standard" ? info.number : ""], ["版", info.revision], ["発行日", info.issueDate],
     ["状態", info.category === "standard" && info.status && info.status !== "unknown" ? <StatusBadge status={info.status} /> : ""],
     ["配布区分", info.distribution && `${info.distribution}${info.distribution === "A" ? "（公開）" : ""}`],
@@ -245,6 +286,8 @@ function Facts({ doc, info, expert }: { doc: DocumentDetail; info: ReturnType<ty
     ["AI の利用", info.category === "standard" ? AI_USE_LABEL[doc.ai_use] ?? "" : ""],
   ] as [string, React.ReactNode][]).filter(([, v]) => Boolean(v));
   const detail: [string, React.ReactNode][] = expert ? ([
+    ["書誌の出どころ（本）", info.category === "book" ? Object.entries(info.bookFrom).filter(([k]) => k !== "all").map(([k, v]) => `${k}: ${String(v)}`).join(" · ") : ""],
+    ["DOI", info.doi], ["版（本）", info.bookEdition],
     ["引用・被引用", info.citations || info.citedBy ? `引用 ${info.citations} · 被引用 ${info.citedBy}` : ""], ["ファミリー", info.family ? `${info.family} 件` : ""],
     ["取得元", info.source.name], ["書誌の出どころ", info.from("assignees") || info.from("cpc")],
     ["番号（識別子）", doc.identifiers.map((i) => i.raw || i.value).join("、")],
@@ -264,42 +307,74 @@ function Facts({ doc, info, expert }: { doc: DocumentDetail; info: ReturnType<ty
   );
 }
 
-function FiguresAndTables({ docRef, expert }: { docRef: string; expert: boolean }) {
-  const figures = useQuery({ queryKey: ["knowledge-figures", docRef], queryFn: () => knowledgeApi.figures(docRef) });
-  const tables = useQuery({ queryKey: ["knowledge-tables", docRef], queryFn: () => knowledgeApi.tables(docRef) });
+const PAGE_SIZE = 60;      // 図・表を 1 回に取る件数（1,400 ページの本は図が 2,700 件・表が 200 件。全部を描くと重い）
+
+function FiguresAndTables({ docRef, expert, isBook }: { docRef: string; expert: boolean; isBook: boolean }) {
+  const [chapter, setChapter] = useState<number | null>(null);        // 章で絞る（本だけ）
+  const chapters = useQuery({ queryKey: ["knowledge-chapters", docRef], queryFn: () => knowledgeApi.chapters(docRef), enabled: isBook, staleTime: 60_000 });
+  const top = chapters.data?.chapters.length ? Math.min(...chapters.data.chapters.map((c) => c.level)) : 1;
+  const topChapters = (chapters.data?.chapters ?? []).filter((c) => c.level === top && c.first != null);
+  const sel = topChapters.find((c) => c.i === chapter);
+  const range = sel ? { page_from: sel.first ?? undefined, page_to: sel.last ?? undefined } : {};
+  const figures = useInfiniteQuery({
+    queryKey: ["knowledge-figures", docRef, sel?.i ?? 0], initialPageParam: 0,
+    queryFn: ({ pageParam }) => knowledgeApi.figures(docRef, { ...range, offset: pageParam, limit: PAGE_SIZE }),
+    getNextPageParam: (last, all) => { const n = all.reduce((a, p) => a + p.figures.length, 0); return n < (last.total ?? 0) ? n : undefined; },
+  });
+  const tables = useInfiniteQuery({
+    queryKey: ["knowledge-tables", docRef, sel?.i ?? 0], initialPageParam: 0,
+    queryFn: ({ pageParam }) => knowledgeApi.tables(docRef, { ...range, offset: pageParam, limit: 20 }),
+    getNextPageParam: (last, all) => { const n = all.reduce((a, p) => a + p.tables.length, 0); return n < (last.total ?? 0) ? n : undefined; },
+  });
   const [zoom, setZoom] = useState<DocumentFigure | null>(null);
-  const figs = (figures.data?.figures ?? []).filter((f) => f.url);
-  const tabs = tables.data?.tables ?? [];
+  const figs = (figures.data?.pages ?? []).flatMap((p) => p.figures).filter((f) => f.url);
+  const tabs = (tables.data?.pages ?? []).flatMap((p) => p.tables);
+  const figTotal = figures.data?.pages[0]?.total ?? figs.length;
+  const tabTotal = tables.data?.pages[0]?.total ?? tabs.length;
   useEffect(() => {
     if (!zoom) return;
     const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") setZoom(null); };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [zoom]);
-  if (figs.length === 0 && tabs.length === 0) return null;
+  if (figs.length === 0 && tabs.length === 0 && !sel) return null;
   return (
     <section className={card} data-testid="doc-figures-tables">
+      {topChapters.length > 0 && (
+        <label className="mb-3 flex flex-wrap items-center gap-2 text-xs text-zinc-500">章で絞る
+          <select aria-label="図・表を章で絞る" value={chapter ?? ""} onChange={(e) => setChapter(e.target.value ? Number(e.target.value) : null)}
+            className="min-h-11 min-w-0 max-w-full flex-1 rounded-lg border border-zinc-300 bg-transparent px-2 text-sm dark:border-zinc-700">
+            <option value="">全部</option>
+            {topChapters.map((c) => <option key={c.i} value={c.i}>{c.title.slice(0, 60)}</option>)}
+          </select>
+        </label>
+      )}
       {figs.length > 0 && (
         <>
-          <h3 className={heading}>図<span className="num ml-2 font-normal">{figs.length} 点</span></h3>
+          <h3 className={heading}>図<span className="num ml-2 font-normal" data-testid="fig-count">{figs.length} / {figTotal} 点</span></h3>
           <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 lg:grid-cols-6">
             {figs.map((f) => (
               <button key={f.id} type="button" onClick={() => setZoom(f)} aria-label={`図を拡大（p.${f.page}${f.caption ? ` ${f.caption}` : ""}）`}
                 className="overflow-hidden rounded-xl border border-zinc-200 bg-white text-left dark:border-zinc-700">
-                <img src={f.url ?? ""} alt="" loading="lazy" className="aspect-[4/3] w-full bg-white object-contain" />
+                <img src={f.url ?? ""} alt="" loading="lazy" decoding="async" className="aspect-[4/3] w-full bg-white object-contain" />
                 <span className="block truncate px-2 py-1 text-[11px] text-zinc-500 dark:bg-zinc-900">p.{f.page}{f.caption ? ` · ${f.caption}` : ""}</span>
                 {expert && <span className="num block truncate px-2 pb-1 text-[10px] text-zinc-400 dark:bg-zinc-900">{f.kind} · [{f.bbox.map((n) => Math.round(n)).join(", ")}]</span>}
               </button>
             ))}
           </div>
+          {figures.hasNextPage && <button type="button" data-testid="fig-more" disabled={figures.isFetchingNextPage} onClick={() => void figures.fetchNextPage()}
+            className="mt-2 min-h-11 w-full rounded-lg border border-zinc-300 text-sm hover:bg-zinc-100 disabled:opacity-50 dark:border-zinc-700 dark:hover:bg-zinc-800">さらに図を見る（残り {figTotal - figs.length} 点）</button>}
         </>
       )}
       {tabs.length > 0 && (
         <>
-          <h3 className={`${heading} ${figs.length > 0 ? "mt-4" : ""}`}>表<span className="num ml-2 font-normal">{tabs.length} 点</span></h3>
+          <h3 className={`${heading} ${figs.length > 0 ? "mt-4" : ""}`}>表<span className="num ml-2 font-normal" data-testid="tab-count">{tabs.length} / {tabTotal} 点</span></h3>
           <div className="space-y-2">{tabs.map((t, i) => <TableBlock key={t.id} docRef={docRef} table={t} index={i + 1} expert={expert} />)}</div>
+          {tables.hasNextPage && <button type="button" data-testid="tab-more" disabled={tables.isFetchingNextPage} onClick={() => void tables.fetchNextPage()}
+            className="mt-2 min-h-11 w-full rounded-lg border border-zinc-300 text-sm hover:bg-zinc-100 disabled:opacity-50 dark:border-zinc-700 dark:hover:bg-zinc-800">さらに表を見る（残り {tabTotal - tabs.length} 点）</button>}
         </>
       )}
+      {figs.length === 0 && tabs.length === 0 && <p className="text-sm text-zinc-500">この章に図・表はありません。</p>}
       {zoom && (
         <div role="dialog" aria-label="図の拡大" className="fixed inset-0 z-[80] grid place-items-center bg-black/80 p-3" onClick={() => setZoom(null)}>
           <img src={zoom.url ?? ""} alt={zoom.caption || `p.${zoom.page} の図`} className="max-h-full max-w-full rounded-lg bg-white object-contain" />

@@ -162,7 +162,7 @@ class _Job:
     def __init__(self):
         self.progress = []
 
-    def set_progress(self, *a):
+    def set_progress(self, *a, **k):
         self.progress.append(a)
 
 

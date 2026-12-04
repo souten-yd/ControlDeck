@@ -133,7 +133,7 @@ def test_assist_runs_local_only_and_is_saved_as_unreviewed_inference(monkeypatch
     class Job:
         id, status = "job-1", "running"
 
-        def set_progress(self, *args):
+        def set_progress(self, *args, **kwargs):
             pass
 
     case = pstore.create_case("AI 支援の試験", {"problem": "損失が大きい"})

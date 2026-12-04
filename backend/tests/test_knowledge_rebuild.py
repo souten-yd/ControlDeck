@@ -187,7 +187,7 @@ def test_rebuild_job_fails_visibly_when_some_documents_fail(monkeypatch):
     asyncio.run(rag.add_document("embed-down-2", "スイッチング素子の冷却。", "メモ"))
 
     class Job:
-        def set_progress(self, *a):
+        def set_progress(self, *a, **k):
             pass
 
     with pytest.raises(rebuild.RebuildIncomplete, match="作り直せませんでした"):

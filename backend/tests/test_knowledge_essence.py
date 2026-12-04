@@ -141,7 +141,7 @@ def test_validate_fixes_basis_and_review_status():
 class Job:
     id, status = "job-essence", "running"
 
-    def set_progress(self, *args):
+    def set_progress(self, *args, **kwargs):
         pass
 
 

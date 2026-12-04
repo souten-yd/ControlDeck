@@ -30,7 +30,7 @@ async def ingest_file(collection: str, path: Path, *, title: str = "", describe_
     if path.suffix.lower() == ".epub":
         if ref.kind != "book":
             raise store.KnowledgeError("EPUB は種類が「本」の資料集へ取り込んでください")
-        return await ingest.ingest_epub(collection, path, title=title, admission=await asyncio.to_thread(admit_for, collection, "book"), job=job)
+        return await _with_front(ref, await ingest.ingest_epub(collection, path, title=title, admission=await asyncio.to_thread(admit_for, collection, "book"), job=job), job)
     if ref.kind == "paper":
         hint = license_hint if license_hint is not None else await asyncio.to_thread(_license_hint, path)
         adm = await asyncio.to_thread(admit_for, collection, "paper", license_hint=hint)
@@ -38,9 +38,18 @@ async def ingest_file(collection: str, path: Path, *, title: str = "", describe_
                                        profile="paper", job=job, quality=quality)
     if ref.kind == "book":
         adm = await asyncio.to_thread(admit_for, collection, "book")
-        return await ingest.ingest_pdf(collection, path, title=title, describe_figures=describe_figures, admission=adm, kind="book",
-                                       profile="book", job=job, quality=quality)
+        return await _with_front(ref, await ingest.ingest_pdf(collection, path, title=title, describe_figures=describe_figures, admission=adm, kind="book",
+                                                              profile="book", job=job, quality=quality), job)
     return await ingest.ingest_pdf(collection, path, title=title, describe_figures=describe_figures, job=job, quality=quality)
+
+
+async def _with_front(ref, result: dict, job) -> dict:
+    """本の取り込みの直後に、著者・出版社・年の足りない分を補う（規則は取り込みで済み・LLM は手元のモデルだけ。失敗しても取り込みは成功）。"""
+    from app.knowledge.reader import book_front
+
+    if result.get("doc_id") and not result.get("unchanged"):
+        result["front"] = await book_front.after_ingest(ref.shard, int(result["doc_id"]), job)
+    return result
 
 
 def _license_hint(path: Path) -> str:

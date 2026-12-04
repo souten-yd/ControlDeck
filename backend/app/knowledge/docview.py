@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import functools
 import json
+import threading
+from collections import OrderedDict
 import logging
 from pathlib import Path
 
@@ -72,11 +74,21 @@ def write_layout(ref: str, layout: dict) -> str:
     return sha
 
 
+def window(items: list[dict], *, offset: int = 0, limit: int | None = None, page_from: int | None = None, page_to: int | None = None) -> tuple[list[dict], int]:
+    """一覧のページ送り（と章などのページ範囲）。戻りは (その範囲の項目, 範囲に入る全件数)。limit なしは全部（既存の呼び出し）。"""
+    if page_from is not None or page_to is not None:
+        lo, hi = page_from if page_from is not None else 0, page_to if page_to is not None else 10**9
+        items = [i for i in items if lo <= i["page"] <= hi]
+    total = len(items)
+    start = max(0, offset)
+    return (items[start:] if limit is None else items[start:start + max(0, limit)]), total
+
+
 def graphs(ref: str) -> list[dict]:
     """グラフ（較正つきで数値化したもの）。曲線ごとの点を間引いた表（Markdown）つき。元の図の画像は figures() の同じページの図。"""
     from app.knowledge.reader import graph as reader_graph
 
-    got = load_layout(ref)
+    got = load_layout(ref, shared=True)
     if got is None:
         return []
     out = []
@@ -101,19 +113,44 @@ def _assets(ref: str) -> list[dict]:
     return documents.get_document(ref)["assets"]
 
 
-def load_layout(ref: str) -> tuple[dict, dict[str, str]] | None:
-    """(レイアウト, 図の id -> blob の sha256)。まだ取り出していない文書は None。"""
+_LAYOUT_CACHE: "OrderedDict[str, dict]" = OrderedDict()   # レイアウトの blob の sha256 -> 展開済みのレイアウト（読み取り専用）
+_LAYOUT_CACHE_MAX = 4
+_cache_lock = threading.Lock()
+
+
+def load_layout(ref: str, *, shared: bool = False) -> tuple[dict, dict[str, str]] | None:
+    """(レイアウト, 図の id -> blob の sha256)。まだ取り出していない文書は None。
+
+    shared=True は読むだけの呼び出し（一覧・ページの組み直し・要約）用: 1,000 ページ級の本でページ送りのたびに全体を
+    読み直さないよう、展開済みのレイアウトを小さな LRU（数冊分）で持つ。鍵はレイアウトの blob の sha256 なので、
+    読み直して blob が変われば自然に別の鍵になる（更新時刻の比較は要らない）。**共有の写しは書き換えない**こと
+    （書き換える reader/blocks.py は既定の shared=False＝毎回読み直した自分の写し）。"""
     assets = _assets(ref)
     lay = next((a for a in assets if a["role"] == LAYOUT_ROLE), None)
     if lay is None:
         return None
-    layout = expand(json.loads(store.blob_path(lay["sha256"]).read_text("utf-8")))
+    key = lay["sha256"]
+    layout = None
+    if shared:
+        with _cache_lock:
+            layout = _LAYOUT_CACHE.get(key)
+            if layout is not None:
+                _LAYOUT_CACHE.move_to_end(key)
+    if layout is None:
+        layout = expand(json.loads(store.blob_path(key).read_text("utf-8")))
+        if shared:
+            with _cache_lock:
+                _LAYOUT_CACHE[key] = layout
+    if shared:
+        with _cache_lock:
+            while len(_LAYOUT_CACHE) > _LAYOUT_CACHE_MAX:
+                _LAYOUT_CACHE.popitem(last=False)
     figs = {a["meta"].get("fig_id"): a["sha256"] for a in assets if a["role"] == FIGURE_ROLE}
     return layout, figs
 
 
 def summary(ref: str) -> dict | None:
-    got = load_layout(ref)
+    got = load_layout(ref, shared=True)
     if got is None:
         return None
     layout, figs = got
@@ -124,7 +161,7 @@ def summary(ref: str) -> dict | None:
 
 
 def page_html(ref: str, page: int, mode: str = "layout") -> str:
-    got = load_layout(ref)
+    got = load_layout(ref, shared=True)
     if got is None:
         raise store.KnowledgeError("構造の取り出しがありません")
     layout, figs = got
@@ -141,7 +178,7 @@ def _giveup(b: dict, figs: dict[str, str]) -> dict | None:
 
 
 def tables(ref: str) -> list[dict]:
-    got = load_layout(ref)
+    got = load_layout(ref, shared=True)
     if got is None:
         return []
     out = []
@@ -166,7 +203,7 @@ def tables(ref: str) -> list[dict]:
 
 
 def figures(ref: str) -> list[dict]:
-    got = load_layout(ref)
+    got = load_layout(ref, shared=True)
     if got is None:
         return []
     layout, figs = got

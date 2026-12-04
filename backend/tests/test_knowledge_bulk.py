@@ -85,7 +85,7 @@ class FakeJob:
     def __init__(self):
         self.calls: list[tuple[str, int | None, int | None]] = []
 
-    def set_progress(self, status, completed=None, total=None):
+    def set_progress(self, status, completed=None, total=None, **detail):
         self.calls.append((status, completed, total))
 
 

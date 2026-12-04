@@ -126,7 +126,7 @@ def test_text_upload_feeds_ingest_jobs_source_and_is_discarded(admin_client, mon
     class FakeJob:
         id = "j"
 
-        def set_progress(self, *a):
+        def set_progress(self, *a, **k):
             pass
 
     async def fake_ingest(name, text, source, api_key, reset, strategy):

@@ -110,9 +110,21 @@ async def _embed(chunks: list[store.NewChunk], collection: str) -> tuple[str, bo
     return cfg["embed_model"], True
 
 
-def _progress(job, message: str, done: int, total: int) -> None:
-    if job is not None:
-        job.set_progress(message, done, total)
+# 取り込み Job の段（画面と Job の progress が使う。文字→配置→表→グラフ→索引）
+PROGRESS_STAGES = ("text", "layout", "tables", "graphs", "index")
+
+
+def _progress(job, message: str, done: int, total: int, *, stage: str | None = None,
+              page: int | None = None, pages: int | None = None) -> None:
+    """stage は PROGRESS_STAGES のどれか。page/pages は読み・取り出しが済んだページ数と全体。"""
+    if job is None:
+        return
+    detail: dict = {}
+    if stage:
+        detail.update(stage=stage, stage_index=PROGRESS_STAGES.index(stage) + 1, stage_count=len(PROGRESS_STAGES))
+    if page is not None and pages:
+        detail.update(page=page, pages=pages)
+    job.set_progress(message, done, total, **detail)
 
 
 async def ingest_pdf(collection: str, path: Path, *, title: str = "", sensitivity: str | None = None,
@@ -130,7 +142,7 @@ async def ingest_pdf(collection: str, path: Path, *, title: str = "", sensitivit
         lambda: intake.admit(collection, license_input, kind=kind, sensitivity=sensitivity, ai_use=ai_use,
                              allow_public=allow_public))
     store_fulltext = admission.store_fulltext
-    _progress(job, "PDF を読んでいます", 0, 5)
+    _progress(job, "PDF を読んでいます", 0, 5, stage="text")
     data = await asyncio.to_thread(Path(path).read_bytes)
     sha = hashlib.sha256(data).hexdigest()
     ckpt = data_dir() / "tmp" / "pdf-ingest" / sha[:24]       # 塊ごとの途中結果（再開用。取り込みが済んだら消す）
@@ -138,7 +150,8 @@ async def ingest_pdf(collection: str, path: Path, *, title: str = "", sensitivit
     t_text = time.monotonic()
     extracted = await pdf_ingest.extract(
         Path(path), checkpoint_dir=ckpt,
-        on_chunk=lambda done, total: _progress(job, f"PDF を読んでいます（{done}/{total} ページ）", 0, 5))
+        on_chunk=lambda done, total: _progress(job, f"PDF を読んでいます（{done}/{total} ページ）", 0, 5,
+                                           stage="text", page=done, pages=total))
     for notice in extracted.notices:
         logger.warning("%s: %s", Path(path).name, notice)
     ref = await asyncio.to_thread(store.require_collection, collection)
@@ -149,14 +162,14 @@ async def ingest_pdf(collection: str, path: Path, *, title: str = "", sensitivit
     figures: list[tuple[int, bytes]] = []
     described: dict[int, str] = {}
     if store_fulltext:
-        _progress(job, "図・表のページを画像にしています", 1, 5)
+        _progress(job, "図・表のページを画像にしています", 1, 5, stage="layout")
         for page in extracted.figure_pages:
             png = await pdf_ingest.render_page(Path(path), page)
             if png:
                 figures.append((page, png))
         if describe_figures and admission.embed_allowed and tier.vlm_scope != "none":
             for i, (page, png) in enumerate(figures):
-                _progress(job, f"図表を読み取っています（{i + 1}/{len(figures)}）", 2, 5)
+                _progress(job, f"図表を読み取っています（{i + 1}/{len(figures)}）", 2, 5, stage="graphs")
                 text = await pdf_ingest.describe_page(png, job)
                 if text:
                     described[page] = text
@@ -165,7 +178,7 @@ async def ingest_pdf(collection: str, path: Path, *, title: str = "", sensitivit
         vlm_tables = os.environ.get("CONTROL_DECK_PDF_VLM_TABLES", "1") != "0"
     use_vlm = bool(vlm_tables and tier.vlm_scope != "none" and pdf_tables.vlm_permitted(admission, meta))
     if store_fulltext and layout:
-        _progress(job, "文章・表・図の位置を取り出しています", 2, 5)
+        _progress(job, "文章・表・図の位置を取り出しています", 2, 5, stage="layout", page=0, pages=extracted.page_count)
         t_layout = time.monotonic()
         layout_result, figure_shas = await _extract_layout(Path(path), ref.shard, extracted, ckpt, use_vlm, job, tier=tier, store_fulltext=store_fulltext)
         _record_layout(stage_meta, layout_result, time.monotonic() - t_layout)
@@ -205,9 +218,9 @@ async def ingest_pdf(collection: str, path: Path, *, title: str = "", sensitivit
     meta.update({"reader": stage_meta.get("reader")} if stage_meta.get("reader") else {})
     model, embedded = "", False
     if admission.embed_allowed:
-        _progress(job, "埋め込みを作っています", 3, 5)
+        _progress(job, "埋め込みを作っています", 3, 5, stage="index")
         model, embedded = await _embed(chunks, collection)
-    _progress(job, "保存しています", 4, 5)
+    _progress(job, "保存しています", 4, 5, stage="index")
     info = {"page_count": extracted.page_count, "ocr_pages": [p.number for p in extracted.pages if p.method == "ocr"],
             "figure_pages": [p for p, _ in figures], "figures_described": sorted(described),
             "embedded": embedded, "source_sha256": extracted.sha256, "fulltext_stored": store_fulltext,
@@ -267,7 +280,8 @@ async def _extract_layout(path: Path, shard: str, extracted, ckpt: Path, use_vlm
     budget = int(env_budget) if env_budget else (tier.budget if tier.name != "standard" else pdf_tables.DEFAULT_BUDGET)
     try:
         for index, (first, last) in enumerate(ranges, 1):
-            _progress(job, f"表・図を取り出しています（塊 {index}/{len(ranges)}・p.{first}-{last}）", 2, 5)
+            _progress(job, f"表・図を取り出しています（塊 {index}/{len(ranges)}・p.{first}-{last}）", 2, 5,
+                      stage="layout", page=first - 1, pages=extracted.page_count)
             saved = await asyncio.to_thread(_chunk_json, ckpt, f"layout-{first:06d}-{last:06d}.json")
             if saved is None:
                 result = await asyncio.to_thread(docextract.extract, path, first=first, last=last,
@@ -280,12 +294,16 @@ async def _extract_layout(path: Path, shard: str, extracted, ckpt: Path, use_vlm
                         "unavailable": False}
                 left = budget - vlm["asked"]
                 # グラフ: 文字層の図の見出し＋配置の両方で探し、較正＋ベクター／画素で数値化（VLM は軸・曲線の意味だけ。予算は表と合算）
+                _progress(job, f"グラフを数値化しています（p.{first}-{last}）", 2, 5, stage="graphs",
+                          page=first - 1, pages=extracted.page_count)
                 gstat = await reader_graph.refine_graphs(path, result.layout["pages"], texts, vlm_ok=use_vlm,
                                                          budget=max(left, 0) if use_vlm else 0, job=job,
                                                          votes=tier.graph_votes)
                 # 分類（前段）: グラフの枠・図の中の罫線を表と取り違えていないか。表でないと分かったものは表の方法を使わない（VLM なし）
                 cstat = reader_classify.classify_tables(result.layout["pages"])
                 # 表: 方法（layout・text_grid・vlm）を点数で選ぶ。VLM は渡してよい文書で、他の方法が基準に届かないときだけ（読んだ VLM の分類も残る）
+                _progress(job, f"表を確かめています（p.{first}-{last}）", 2, 5, stage="tables",
+                          page=first - 1, pages=extracted.page_count)
                 stat = await pdf_tables.refine_pages(path, result.layout["pages"], texts, budget=max(left - gstat["asked"], 0), job=job, vlm_ok=use_vlm, tier=tier,
                                                  concurrency=reader_exclusive.concurrency())
                 stat["asked"] += gstat["asked"]
@@ -305,6 +323,8 @@ async def _extract_layout(path: Path, shard: str, extracted, ckpt: Path, use_vlm
                          "tables": result.stats["tables"], "vlm": stat}
                 await asyncio.to_thread(_chunk_json, ckpt, f"layout-{first:06d}-{last:06d}.json", saved)
             pages += saved["pages"]
+            _progress(job, f"表・図を取り出しました（p.{last}/{extracted.page_count}）", 2, 5, stage="tables",
+                      page=last, pages=extracted.page_count)
             shas.update(saved["shas"])
             fig_bytes += saved["bytes"]
             tables += saved["tables"]

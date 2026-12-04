@@ -39,7 +39,7 @@ def _setup(title="判定の試験"):
 class Job:
     id, status = "job-j", "running"
 
-    def set_progress(self, *args):
+    def set_progress(self, *args, **kwargs):
         pass
 
 

@@ -31,7 +31,7 @@ class FakeJob:
     def __init__(self):
         self.progress = []
 
-    def set_progress(self, status, completed=None, total=None):
+    def set_progress(self, status, completed=None, total=None, **detail):
         self.progress.append((status, completed, total))
 
 

@@ -32,7 +32,9 @@ export function DocumentSheet({ docRef, onClose, detailLink = true, focus }: {
   const qc = useQueryClient();
   const show = useToasts((s) => s.show);
   const can = useAuth((s) => s.can);
-  const { data: doc, isLoading } = useQuery({ queryKey: ["knowledge-doc", ref], queryFn: () => knowledgeApi.document(ref) });
+  // 詳細は本文の冒頭しか載せない。全文を表示する・本文の中の出典の位置を探すときだけ全文を取る（1,400 ページの本で 800KB になるため）
+  const wantFull = full || Boolean(focus?.quote.trim());
+  const { data: doc, isLoading } = useQuery({ queryKey: ["knowledge-doc", ref, wantFull], queryFn: () => knowledgeApi.document(ref, wantFull ? 400_000 : undefined), placeholderData: (p) => p });
   const refresh = () => qc.invalidateQueries({ queryKey: ["knowledge-doc", ref] });
   const analyze = useMutation({
     mutationFn: (kind: string) => knowledgeApi.analyze(ref, kind),
@@ -139,8 +141,8 @@ export function DocumentSheet({ docRef, onClose, detailLink = true, focus }: {
                   {full ? doc.text : doc.text.slice(0, PREVIEW_CHARS)}
                 </pre>
                 )}
-                {hitAt < 0 && !full && doc.text.length > PREVIEW_CHARS && (
-                  <button className="mt-1 text-xs text-accent-700 dark:text-accent-300" onClick={() => setFull(true)}>全文を表示（{doc.text.length.toLocaleString()} 文字）</button>
+                {hitAt < 0 && !full && (doc.text_chars ?? doc.text.length) > PREVIEW_CHARS && (
+                  <button className="mt-1 text-xs text-accent-700 dark:text-accent-300" onClick={() => setFull(true)}>全文を表示（{(doc.text_chars ?? doc.text.length).toLocaleString()} 文字）</button>
                 )}
               </>
             ) : (

@@ -17,7 +17,7 @@ export interface DocSummary { text: string; model: string; at: string; cached: b
 export interface TranslateRow { i?: number; n?: number; src?: string; ja?: string; cached?: boolean; model?: string; at?: string; done?: boolean; chunks?: number; error?: string }
 export interface DocumentDetail {
   ref: string; title: string; collection: string; collection_kind: string; source: string; url: string;
-  sensitivity: string; basis: string; ai_use: string; text: string; text_truncated: boolean; chunk_count: number;
+  sensitivity: string; basis: string; ai_use: string; text: string; text_chars?: number; figure_assets?: number; text_truncated: boolean; chunk_count: number;
   meta: Record<string, unknown>;
   identifiers: { scheme: string; value: string; edition: string; raw: string }[];
   references: { scheme: string; value: string; edition: string; raw: string }[];
@@ -196,11 +196,15 @@ export interface TranslateInfo { allowed: boolean; reason: string | null; englis
 export interface TranslationChunk { i: number; src: string; ja: string | null; model: string; at: string; english: boolean; prev?: { ja: string; model: string; at: string } | null }
 export interface TranslationView { start: number; end: number; n: number; translated: number; offset: number; chunks: TranslationChunk[] }
 
+/** 本の章（backend/app/knowledge/chapters.py）。first・last はページ（EPUB は null）、start・end は本文の文字位置（翻訳の範囲）。 */
+export interface BookChapter { i: number; title: string; level: number; first: number | null; last: number | null; start: number; end: number; chars: number }
+export interface BookChapters { chapters: BookChapter[]; page_count: number; format: "pdf" | "epub" | "" }
+
 const TQ = "/knowledge/translate-queue";
 export const translateQueueApi = {
   list: () => api<{ items: TranslateItem[]; status: TranslateQueueStatus }>(TQ),
   models: () => api<{ models: { alias: string; runtime: string }[] }>(`${TQ}/models`),
-  add: (ref: string, opts: { model?: string; priority?: number } = {}) => api<TranslateItem>(TQ, { method: "POST", json: { ref, ...opts } }),
+  add: (ref: string, opts: { model?: string; priority?: number; start?: number; end?: number } = {}) => api<TranslateItem>(TQ, { method: "POST", json: { ref, ...opts } }),
   op: (id: string, op: "pause" | "resume" | "stop") => api<TranslateItem>(`${TQ}/${id}/${op}`, { method: "POST" }),
   move: (id: string, direction: "up" | "down" | "top") => api<TranslateItem>(`${TQ}/${id}/move`, { method: "POST", json: { direction } }),
   priority: (id: string, priority: number) => api<TranslateItem>(`${TQ}/${id}/priority`, { method: "POST", json: { priority } }),
@@ -209,7 +213,14 @@ export const translateQueueApi = {
   remove: (id: string) => api(`${TQ}/${id}`, { method: "DELETE" }),
   settings: (patch: Partial<TranslateQueueStatus["settings"]>) => api("/knowledge/translate-queue-settings", { method: "PUT", json: patch }),
   info: (ref: string) => api<TranslateInfo>(`/knowledge/documents/${encodeURIComponent(ref)}/translate-info`),
-  view: (ref: string, offset: number, limit = 20) => api<TranslationView>(`/knowledge/documents/${encodeURIComponent(ref)}/translation?offset=${offset}&limit=${limit}`),
+  view: (ref: string, offset: number, limit = 20, range?: { start: number; end: number }) =>
+    api<TranslationView>(`/knowledge/documents/${encodeURIComponent(ref)}/translation?offset=${offset}&limit=${limit}${range ? `&start=${range.start}&end=${range.end}` : ""}`),
+};
+
+export interface ListPaging { offset?: number; limit?: number; page_from?: number; page_to?: number }
+const pagingQuery = (p?: ListPaging) => {
+  const q = Object.entries(p ?? {}).filter(([, v]) => v != null).map(([k, v]) => `${k}=${v}`).join("&");
+  return q ? `?${q}` : "";
 };
 
 export const knowledgeApi = {
@@ -254,9 +265,13 @@ export const knowledgeApi = {
   },
   trash: () => api<{ items: TrashItem[]; retention_days: number }>("/knowledge/trash"),
   copies: (ref: string) => api<{ copies: LibraryCopy[] }>(`/knowledge/documents/${encodeURIComponent(ref)}/copies`),
-  figures: (ref: string) => api<{ figures: DocumentFigure[] }>(`/knowledge/documents/${encodeURIComponent(ref)}/figures`),
-  tables: (ref: string) => api<{ tables: DocumentTable[] }>(`/knowledge/documents/${encodeURIComponent(ref)}/tables`),
-  graphs: (ref: string) => api<{ graphs: DocumentGraph[] }>(`/knowledge/documents/${encodeURIComponent(ref)}/graphs`),
+  /** 図・表・グラフの一覧。paging を渡すとページ送り（offset・limit）とページの範囲（章）。渡さなければ全部（total は全件）。 */
+  figures: (ref: string, paging?: ListPaging) => api<{ figures: DocumentFigure[]; total?: number }>(`/knowledge/documents/${encodeURIComponent(ref)}/figures${pagingQuery(paging)}`),
+  tables: (ref: string, paging?: ListPaging) => api<{ tables: DocumentTable[]; total?: number }>(`/knowledge/documents/${encodeURIComponent(ref)}/tables${pagingQuery(paging)}`),
+  graphs: (ref: string, paging?: ListPaging) => api<{ graphs: DocumentGraph[]; total?: number }>(`/knowledge/documents/${encodeURIComponent(ref)}/graphs${pagingQuery(paging)}`),
+  /** 本文の範囲（文字位置。1 回 60,000 字まで）。詳細は冒頭しか載せないので、続き・章の本文はここで取る。 */
+  textRange: (ref: string, start: number, end?: number) =>
+    api<{ start: number; end: number; text: string; chars: number; next: number | null }>(`/knowledge/documents/${encodeURIComponent(ref)}/text?start=${start}${end != null ? `&end=${end}` : ""}`),
   blockVersions: (ref: string, id: string) => api<BlockSummary>(`${blockBase(ref, id)}/versions`),
   blockPreview: (ref: string, id: string, version?: string) => api<BlockPreview>(`${blockBase(ref, id)}/preview${version ? `?version=${encodeURIComponent(version)}` : ""}`),
   blockReextract: (ref: string, id: string, method = "auto") => api<{ job_id: string }>(`${blockBase(ref, id)}/reextract`, { method: "POST", json: { method } }),
@@ -274,7 +289,10 @@ export const knowledgeApi = {
   readerRefresh: (force: boolean, quality?: string, exclusive?: boolean) => api<{ job_id: string }>("/knowledge/reader/refresh", { method: "POST", json: { force, quality, exclusive: exclusive || undefined } }),
   find: (query: string, scope: KnowledgeScope, limit = 12) =>
     api<{ results: FoundDocument[] }>("/knowledge/find", { method: "POST", json: { query, scope, limit } }),
-  document: (ref: string) => api<DocumentDetail>(`/knowledge/documents/${encodeURIComponent(ref)}`),
+  chapters: (ref: string) => api<BookChapters>(`/knowledge/documents/${encodeURIComponent(ref)}/chapters`),
+  bookFront: (refs: string[], force = false) => api<{ job_id: string }>("/knowledge/books/front", { method: "POST", json: { refs, force } }),
+  /** textLimit: 載せる本文の長さ（既定は冒頭 20,000 字）。全文が要るとき（本文の中の探索）だけ大きくする。 */
+  document: (ref: string, textLimit?: number) => api<DocumentDetail>(`/knowledge/documents/${encodeURIComponent(ref)}${textLimit ? `?text_limit=${textLimit}` : ""}`),
   /** 端末で選んだファイルを送る（進み具合つき）。戻りの upload_id を、下の取り込みの path の代わりに渡す。 */
   upload: (file: File, onProgress: (ratio: number) => void) => uploadFile<UploadedFile>("/knowledge/uploads", file, onProgress),
   /** source は端末から送った（upload_id）かサーバーのパス（path。エキスパート）のどちらか 1 つ */
