@@ -121,6 +121,14 @@ export async function mockRoom(page: Page, world: RoomWorld, options: { money?: 
     if (path.startsWith("accounts/")) return route.fulfill({ json: { accounts: [] } });
     if (path === "model-choices") return route.fulfill({ json: { note: "", choices: [] } });
     if (path === "settings") return route.fulfill({ json: { resume_message: "", default_resume_message: "", default_leader: null, default_roles: [], team_root: "/data1tb/CodeDEV", auto_restore: true } });
+    if (method === "PUT" && /^teams\/[^/]+(\/notify)?$/.test(path)) {
+      // チームの設定（送った欄だけ変える）。world.calls に「PUT パス 本文」を残す
+      const body = request.postDataJSON() as Json;
+      world.calls.push(`PUT ${path} ${JSON.stringify(body)}`);
+      const team = world.full.find((t) => t.id === path.split("/")[1]);
+      if (team) Object.assign(team, body);
+      return route.fulfill({ json: team ?? {} });
+    }
     if (method === "POST") {
       world.calls.push(`POST ${path}`);
       const id = path.split("/")[1];
@@ -138,6 +146,19 @@ export async function mockRoom(page: Page, world: RoomWorld, options: { money?: 
       if (team && path.endsWith("/land")) {
         team.result = { ...(team.result as Json), can_land: false, landed: true };
         world.rooms[id] = { ...world.rooms[id], state: "done", attention: [], landed: true };
+        return route.fulfill({ json: team });
+      }
+      if (team && path.endsWith("/leader/stop")) {
+        team.leader_run = { ...(team.leader_run as Json), status: "stopped", reason: "利用者が止めました" };
+        world.rooms[id] = { ...world.rooms[id], state: "done", attention: [], leader_status: "stopped" };
+        return route.fulfill({ json: { ok: true } });
+      }
+      if (team && path.endsWith("/close")) {
+        team.leader_run = { ...(team.leader_run as Json), status: "done", reason: "" };
+        team.questions = [];
+        team.result = { summary: "完了にしました", outcome: "done", finished_at: Math.floor(Date.now() / 1000), remaining: [], checks: null, changes: null,
+          usage: { input_tokens: 0, output_tokens: 0, cost_usd: 0 }, can_land: false, landed: false, team_branch: "", base_branch: "" };
+        world.rooms[id] = { ...world.rooms[id], state: "done", attention: [], leader_status: "done", outcome: "done" };
         return route.fulfill({ json: team });
       }
       if (path === "teams/auto") {

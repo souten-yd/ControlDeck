@@ -665,6 +665,10 @@ export async function updateTeam(
 export async function setTeamNotify(id: string, notify: boolean): Promise<Team> {
   return api<Team>(`${teamUrl(id)}/notify`, { method: "PUT", json: { notify } });
 }
+/** 片付ける: チームを「完了」にして閉じる（走っている物を止め、残った待ち・止まった仕事を取り下げる）。 */
+export async function closeTeam(id: string, summary = ""): Promise<Team> {
+  return api<Team>(`${teamUrl(id)}/close`, { method: "POST", json: { summary } });
+}
 export async function deleteTeam(id: string): Promise<void> {
   await api(teamUrl(id), { method: "DELETE" });
 }
