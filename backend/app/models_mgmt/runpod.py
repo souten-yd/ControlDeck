@@ -406,13 +406,8 @@ def pod_id_of(node: dict) -> str:
 
 def requires_class(node: dict) -> bool:
     """この外部ノードを使うのに、要求が「送ってよい区分」を自分で名乗っている必要があるか。
-    Pod のノードと、お任せ（auto）で作った endpoint は必要。利用者が手で作った endpoint は従来どおり（守る資料の関所だけ）。"""
-    if node.get("provider") != PROVIDER:
-        return False
-    if node.get("pod_id"):
-        return True
-    rec = created_items().get(str(node.get("id") or "")[len(NODE_PREFIX):])
-    return bool(rec and rec.get("auto"))
+    RunPod のノードは全部（endpoint・Pod・手で作った物も）必要。外部の機械は「分からない区分は断る」に例外を作らない。"""
+    return node.get("provider") == PROVIDER
 
 
 # ---- 通信（api.runpod.io / api.runpod.ai だけ） ----

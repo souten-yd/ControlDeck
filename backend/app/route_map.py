@@ -327,7 +327,7 @@ ROUTES: tuple[Route, ...] = (
           "公開の重みのローカル LLM だけ。trust=external 固定（昇格できない）なので、秘密の印・守る資料・閉じたチーム（local_only）は振られない。印が無くても、本文が守るデータの指紋と一致したら外の候補から外す（照合できないときも外す）。"
           "家から始めるだけ（RunPod 側は家への道も家の鍵も持たない）。冷えた起動は待って流す（上限は設定の cold_start_wait_s）。1 日の上限が未設定の間・上限に達した間は振らない。"
           "Pod の宛先は「ControlDeck が作った Pod の id（data/runpod.json の created に記録のある物）＋ポート」の形だけ（*.proxy.runpod.net の任意のホストは断る）。"
-          "Pod の推論は Pod ごとの新しい乱数の鍵（vLLM の --api-key・暗号化して保存）だけを付け、ControlDeck・ゲートウェイ・RunPod の鍵は送らない。Pod のノードとお任せで作った endpoint は、要求が送ってよい区分（public・open・dev）を名乗るときだけ振る"),
+          "Pod の推論は Pod ごとの新しい乱数の鍵（vLLM の --api-key・暗号化して保存）だけを付け、ControlDeck・ゲートウェイ・RunPod の鍵は送らない。RunPod のノードは全部（利用者が手で作った endpoint も例外なし）、要求が送ってよい区分（public・open・dev）を名乗るときだけ振る"),
     Route("runpod-auto", "gateway", "runpod", "gateway",
           "仕事から自動で RunPod の準備を呼ぶ（目録の「RunPod で動かす」の印、または手元の GPU に載らない大きさのモデルが指定されたとき prepare → 推論ノードへ登録 → 使う → 使い終わったら片付け）。一括処理（30 分以上）は batch（prepare → 使う → release）で Nexarch の MCP から",
           ("confidential", "local_only", "content_fingerprint", "approval", "audit", "ssrf_guard", "no_secrets"),

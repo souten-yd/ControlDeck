@@ -184,9 +184,13 @@ def test_pod_node_is_not_used_when_the_request_does_not_name_a_public_class(lf):
     assert exc.value.status_code == 503
 
 
-def test_manually_made_endpoint_keeps_old_behaviour_without_class(lf):
+def test_manually_made_endpoint_also_requires_a_public_class(lf):
     run(runpod.sync_nodes())                                                # ep1（利用者が RunPod の画面で作った物）
-    assert node_router.plan_sync("org/public-model", "chat", False)
+    for cls in ("", "unknown"):
+        with pytest.raises(HTTPException) as exc:
+            node_router.plan_sync("org/public-model", "chat", False, cls)
+        assert exc.value.status_code == 403
+    assert node_router.plan_sync("org/public-model", "chat", False, "public")
 
 
 def test_gateway_reads_class_from_header_and_treats_protected_as_confidential():

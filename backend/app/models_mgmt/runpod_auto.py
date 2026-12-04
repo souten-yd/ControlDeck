@@ -88,8 +88,6 @@ async def ensure_for_request(model: str, data_class: str) -> str:
     if await asyncio.to_thread(local_llm.find, model) is not None:
         return ""
     serving = await asyncio.to_thread(nodes.nodes_serving, model)
-    if any(runpod.is_runpod_node(n) and not runpod.requires_class(n) for n in serving):
-        return ""                    # 利用者が手で作った endpoint がある（従来どおり。守る資料の関所だけ通る）
     reason = await trigger_reason(model)
     if not reason:
         return ""
