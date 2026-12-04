@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 392 ファイル、4379 テスト（目的の未記入 7 ファイル）
+- backend: 392 ファイル、4380 テスト（目的の未記入 7 ファイル）
 - E2E: 188 spec、477 テスト
 
 ## backend（backend/tests）
@@ -2914,6 +2914,7 @@
 - `test_draft_ngl_auto_is_left_to_the_binary`
 - `test_missing_draft_model_fails_with_a_clear_message`
 - `test_ngram_and_mtp_need_no_draft_model`
+- `test_mtp_from_a_separate_gguf_is_passed_as_draft_model` — 目的: MTP 層を別の GGUF で配るモデル（Qwen4 の mtp-*.gguf）で、指定した GGUF を --spec-draft-model に渡す。
 - `test_acceptance_thresholds_are_only_passed_when_set`
 - `test_unknown_spec_type_never_reaches_the_unit`
 - `test_draft_cache_types_follow_the_target_when_empty`
@@ -7768,7 +7769,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 580・試験 4856・目的の未記入 2（ラベル無しの従来の説明 175・対象を書いていない 400）
+- 試験ファイル 580・試験 4857・目的の未記入 2（ラベル無しの従来の説明 175・対象を書いていない 400）
 - 対象が消えた試験（統廃合の候補）: 12 件
 
   - `backend/tests/test_commander_teams.py`: `api:GET /commander/teams`（api の一覧に無い（消えた・改名した））
