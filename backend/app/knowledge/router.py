@@ -28,6 +28,10 @@ EDIT = require_permission("workflows.edit")
 SCOPES = {"all": None, "general": "general", "patents": "patents", "standards": "standards", "news": "news"}
 MAX_VIEW_CHARS = 400_000
 
+from app.knowledge.translate_router import router as _translate_router  # noqa: E402  全文の翻訳キュー（knowledge/translate_queue.py）
+
+router.include_router(_translate_router)
+
 
 def _wrap(fn, *args, **kwargs):
     try:

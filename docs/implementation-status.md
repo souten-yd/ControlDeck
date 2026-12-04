@@ -18,6 +18,19 @@
 - 新設 `POST /knowledge/uploads`（`knowledge/upload.py`）: 上限 `config.knowledge.max_upload_mb`（既定 1024）・拡張子と中身の確認・名前の安全化・利用者ごと・監査 `knowledge.upload`・済んだら削除・24h で掃除。判定シート・intake の経路は変えない。
 - 画面: `UploadQueue`（本・資料集のファイル・規格の PDF）。試験: `test_knowledge_upload.py`、E2E `knowledge-books.spec.ts`（実際に送る・撮影 `test-results/knowledge-books-uploaded-{320,1280}.png`）。
 - 前段: 本番は uvicorn 直で本文の上限なし（deploy/ にプロキシ設定なし）。Caddy/Nginx を前に置くなら上限を 1 GiB 超に。未確認: 実機の iPhone と GB 級の本。
+## 2026-12-04 Knowledge の全文の翻訳キュー（サーバー側・中断／再開／停止／再翻訳／一時待避）
+
+- 利用者「図書や規格の英語文は原文を残しておくが、訳文の生成もしてほしい。時間がかかるならサーバー側のキューで。複数キュー・中断・再開・停止・再翻訳・LLM 利用時の一時待避」。
+- 再利用: 訳し方・塊（約 1500 字）・覚え方（`meta.translations_ja`）・手元の宛先・判定は `knowledge/doc_translate.py` の 1 本のまま（`plan_range`・`target_for`・`translate_chunk`・`save_chunk` を足しただけ）。新しい訳の道は作っていない。
+  台帳は `knowledge/translate_queue.py`（`data/knowledge/translate-queue.json`・`jsonfile.write_json`）。`jobs/service.py` の Job は優先度が作成時固定・並べ替え不可・停止→再開で別 Job になるため、1 資料＝1 件の台帳としては使えず、再起動からの自動再開の考え方だけ揃えた。
+  対話が LLM を使っているかは `models_mgmt/live_stats`（`local_active()` を追加。自分の要求は差し引く）。
+- 状態: 待ち／実行中／一時停止／一時待避／停止／完了／失敗。優先度・上へ／下へ／先頭へ。停止しても済んだ訳は残る。再翻訳は全部か塊の指定、モデルを変えられ、前の訳は `prev` に 1 世代だけ残る。再起動では実行中・待避中だった物が自動で続きから（一時停止・停止は戻さない）。
+- 一時待避: 対話（チャット・アシスタント・調査など）が手元の LLM を使っている間は塊の切れ目で待避し、終わって設定の秒数（既定 60）空いたら自動で戻る。理由は状態に出る。
+- 守り: 判定シート（`policy_sheet.read` の local_llm・ai_use）に従い、購入した規格など AI に入力できない資料は入れる前に日本語の理由で 422、実行の直前にも見直す。宛先は手元だけ（`require_local_target`）。クラウドへ出す経路は無い。
+- API: `/knowledge/translate-queue`（一覧・追加・pause/resume/stop/move/priority/retranslate・削除・設定）、`/knowledge/documents/{ref}/translate-info`・`/translation`（原文と訳を読む）。常駐の係は `main.py` の lifespan（試験は `CONTROL_DECK_TRANSLATE_LOOP=0` で止める）。
+- 画面: 資料の詳細に「全文を訳す」（モデル・優先度はエキスパート。AI に入れられない資料には出さない）と訳の読み方（原文・訳・並べて・前の訳）。Knowledge に「翻訳」タブ（キューに物があるときだけ）。待避の設定・塊の指定はエキスパート。
+- 試験: `tests/test_translate_queue.py`（9 件・LLM は模擬）、E2E `knowledge-translate-queue.spec.ts`（320px・1280px・エキスパートの切と入）。
+- 未確認: 本物の LLM での全文の訳・待避の実機・クラウドへ出す選択（公開の資料でも手元だけ。外部への送り出しの口 `cloud.CALLERS` を足す設計が要るため未実装）・大きな本の所要時間・複数 GPU の同時訳。
 
 ## 2026-12-04 Knowledge の PDF 取り込み品質の段・手元の VLM の範囲・断念した図表の画像保存
 

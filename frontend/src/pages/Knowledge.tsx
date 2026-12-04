@@ -23,9 +23,10 @@ import type { QualityTier } from "../api/knowledge";
 import { Library } from "../features/knowledge/library/Library";
 import { LibraryDocument } from "../features/knowledge/library/LibraryDocument";
 import { ExpertSwitch } from "../components/ExpertSwitch";
+import { TranslateQueue, useTranslateQueue } from "../features/knowledge/TranslateQueue";
 import type { LibraryCategory } from "../api/knowledge";
 
-type Tab = "find" | "collections";
+type Tab = "find" | "collections" | "translate";
 const LIBRARY_CATEGORIES: readonly LibraryCategory[] = ["patent", "standard", "paper", "book", "general", "research"];
 
 interface Collection {
@@ -70,7 +71,7 @@ export default function KnowledgePage() {
   // 開いている場所（タブ・分類・文書）は URL に持つ（戻るボタンで一覧へ戻れる・番号から直接開ける）
   const [params, setParams] = useSearchParams();
   const rawTab = params.get("tab");
-  const tab: Tab = rawTab === "collections" || rawTab === "standards" ? "collections" : "find";
+  const tab: Tab = rawTab === "collections" || rawTab === "standards" ? "collections" : rawTab === "translate" ? "translate" : "find";
   const category: LibraryCategory = rawTab === "standards" ? "standard"
     : LIBRARY_CATEGORIES.includes(params.get("cat") as LibraryCategory) ? params.get("cat") as LibraryCategory : "patent";
   const docRef = tab === "collections" ? params.get("doc") : null;
@@ -82,6 +83,7 @@ export default function KnowledgePage() {
   }, { replace });
   const setTab = (next: Tab) => patch({ tab: next === "find" ? null : next, doc: null, view: null }, true);
   const [rebuilding, setRebuilding] = useState(false);
+  const queue = useTranslateQueue();   // 翻訳のキューに何か入っているときだけ「翻訳」タブを出す
   // 旧タブの URL（ブックマーク・ほかの画面のリンク）を新しい場所へ書き換える
   useEffect(() => {
     if (rawTab === "cross") patch({ tab: null, kind: "essence" }, true);
@@ -111,7 +113,7 @@ export default function KnowledgePage() {
         )} />
       {!docRef && (
         <SegmentedTabs className="mx-auto mb-4 max-w-3xl" value={tab} onChange={setTab}
-          tabs={[["find", "探す"], ["collections", "資料"]] as const} />
+          tabs={(queue.data?.items.length ? [["find", "探す"], ["collections", "資料"], ["translate", "翻訳"]] : [["find", "探す"], ["collections", "資料"]]) as unknown as readonly (readonly [Tab, string])[]} />
       )}
       {tab === "collections" && !docRef && (
         <div className="-mt-1 mb-2 flex flex-wrap items-center justify-end gap-x-1">
@@ -125,7 +127,9 @@ export default function KnowledgePage() {
         </div>
       )}
 
-      {tab === "find" ? (
+      {tab === "translate" ? (
+        <TranslateQueue onOpen={(ref) => patch({ tab: "collections", doc: ref })} />
+      ) : tab === "find" ? (
         <SearchHome onBrowse={(c) => patch({ tab: "collections", cat: c === "patent" ? null : c, doc: null, view: null })} />
       ) : docRef ? (
         <LibraryDocument key={docRef} docRef={docRef} onBack={() => patch({ doc: null })} onOpen={(ref) => patch({ doc: ref })} />

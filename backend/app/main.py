@@ -84,6 +84,7 @@ async def lifespan(app: FastAPI):
     from app.project_lab.runs import watch_runs_loop as project_run_watch_loop
     from app.integrations.opencode.chat_server import idle_reap_loop as opencode_chat_idle_reap_loop
     from app.news.service import news_loop
+    from app.knowledge import translate_queue
     from app.commander.resume import resume_loop as commander_resume_loop
     from app.commander.team_watch import watch_loop as commander_team_watch_loop
     from app.maintenance.watchdog import (
@@ -163,6 +164,8 @@ async def lifespan(app: FastAPI):
         # （保存した引数と登録済みの種類だけ。回数と期限の歯止めは jobs/service.py）。
         asyncio.create_task(jobs_service.resume_after_startup()),
         asyncio.create_task(collector.run()),
+        # 資料の全文の翻訳キュー（順番に・止まっても続きから・対話に道を譲る）。待ちが無ければ 2 秒ごとに見るだけ
+        asyncio.create_task(translate_queue.queue_loop()),
         asyncio.create_task(scheduler_loop()),
         asyncio.create_task(pause_recovery_loop()),
         asyncio.create_task(system_event_loop()),

@@ -9,6 +9,7 @@ import { useAuth, useToasts } from "../../stores";
 import type { Biblio } from "../../api/patents";
 import { BiblioBlock } from "./BiblioBlock";
 import { DocTranslate } from "./DocTranslate";
+import { FullTranslate } from "./FullTranslate";
 import { EssenceSection } from "./EssenceSection";
 import { KnowledgeMap } from "./KnowledgeMap";
 import { LinkSection } from "./LinkSection";
@@ -122,6 +123,7 @@ export function DocumentSheet({ docRef, onClose, detailLink = true, focus }: {
           <KnowledgeMap docRef={ref} onOpen={open} />
           <LinkSection docRef={ref} onOpen={open} />
           <DocTranslate doc={doc} />
+          <FullTranslate docRef={ref} />
           <section>
             <h3 className="mb-2 text-xs font-semibold text-zinc-500">本文</h3>
             {doc.text ? (

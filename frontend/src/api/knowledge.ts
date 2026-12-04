@@ -183,6 +183,34 @@ export interface BlockPreview extends BlockSummary { classification?: BlockClass
 export interface DocumentGraph { id: string; page: number; title: string; method?: string; score?: number; unconfirmed?: boolean; warnings: string[]; giveup?: BlockGiveup; curves: { name: string; points: number; markdown: string }[] }
 export interface RebuiltPage { page: number; mode: "layout" | "flow"; html: string; css: string }
 const blockBase = (ref: string, id: string) => `/knowledge/documents/${encodeURIComponent(ref)}/blocks/${encodeURIComponent(id)}`;
+/** 全文の翻訳キューの 1 件（backend/app/knowledge/translate_queue.py の _view） */
+export type TranslateState = "queued" | "running" | "paused" | "yielded" | "stopped" | "done" | "failed";
+export interface TranslateItem {
+  id: string; ref: string; title: string; start: number; end: number; state: TranslateState; state_label: string;
+  priority: number; seq: number; model: string; last_model: string; error: string; wait_reason: string; note: string;
+  chunks_total: number; chunks_done: number; chunks_todo: number; eta_seconds: number | null; created_at: string; updated_at: string;
+}
+export interface TranslateQueueStatus { others_active: number; quiet_seconds: number | null; settings: { yield_enabled: boolean; idle_seconds: number; default_model: string } }
+export interface TranslateInfo { allowed: boolean; reason: string | null; english: boolean; chars: number; chunks?: number; translated?: number; items: TranslateItem[] }
+export interface TranslationChunk { i: number; src: string; ja: string | null; model: string; at: string; english: boolean; prev?: { ja: string; model: string; at: string } | null }
+export interface TranslationView { start: number; end: number; n: number; translated: number; offset: number; chunks: TranslationChunk[] }
+
+const TQ = "/knowledge/translate-queue";
+export const translateQueueApi = {
+  list: () => api<{ items: TranslateItem[]; status: TranslateQueueStatus }>(TQ),
+  models: () => api<{ models: { alias: string; runtime: string }[] }>(`${TQ}/models`),
+  add: (ref: string, opts: { model?: string; priority?: number } = {}) => api<TranslateItem>(TQ, { method: "POST", json: { ref, ...opts } }),
+  op: (id: string, op: "pause" | "resume" | "stop") => api<TranslateItem>(`${TQ}/${id}/${op}`, { method: "POST" }),
+  move: (id: string, direction: "up" | "down" | "top") => api<TranslateItem>(`${TQ}/${id}/move`, { method: "POST", json: { direction } }),
+  priority: (id: string, priority: number) => api<TranslateItem>(`${TQ}/${id}/priority`, { method: "POST", json: { priority } }),
+  retranslate: (id: string, chunks: number[] | null, model: string | null) =>
+    api<TranslateItem>(`${TQ}/${id}/retranslate`, { method: "POST", json: { chunks, model } }),
+  remove: (id: string) => api(`${TQ}/${id}`, { method: "DELETE" }),
+  settings: (patch: Partial<TranslateQueueStatus["settings"]>) => api("/knowledge/translate-queue-settings", { method: "PUT", json: patch }),
+  info: (ref: string) => api<TranslateInfo>(`/knowledge/documents/${encodeURIComponent(ref)}/translate-info`),
+  view: (ref: string, offset: number, limit = 20) => api<TranslationView>(`/knowledge/documents/${encodeURIComponent(ref)}/translation?offset=${offset}&limit=${limit}`),
+};
+
 export const knowledgeApi = {
   layout: (ref: string) => api<{ layout: LayoutSummary | null }>(`/knowledge/documents/${encodeURIComponent(ref)}/layout`),
   buildLayout: (ref: string) => api<Record<string, unknown>>(`/knowledge/documents/${encodeURIComponent(ref)}/layout`, { method: "POST" }),
