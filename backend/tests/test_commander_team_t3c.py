@@ -737,7 +737,8 @@ def test_leader_start_validation_and_double_run(env, monkeypatch):
     assert out["leaders"] == 1 and out["resumed"] == 0
     assert get_team(team["id"])["leader_run"]["status"] == "interrupted"
     follow = team_leader.resume(team["id"])
-    assert follow["leader_run"]["status"] == "running" and len(follow["requests"]) == 2
+    # 再開は同じ依頼の続き。依頼の履歴は増えない（2026-12-04 まで 2 件に増え、依頼の欄に再開の文が積み重なっていた）
+    assert follow["leader_run"]["status"] == "running" and len(follow["requests"]) == 1
 
 
 def test_startup_auto_resume_of_interrupted_leader(env, sent, monkeypatch):
@@ -943,6 +944,59 @@ def test_through_fake_leader_runs_whole_flow(env, server, real_threads, sent):
 
 
 # ---------------------------------------------------------------- API・AI アシスタント
+
+def test_resume_does_not_grow_the_request(env, monkeypatch, tmp_path):
+    """目的: 再開（手動・再起動の後の自動）を何度繰り返しても、依頼の本文・依頼の履歴・時系列の「依頼」が増えないこと。
+    古い版が積み重ねた記録（再開の 1 行・資料の一覧の繰り返し）は、次の再開で元の依頼へ戻ること。
+
+    評価: leader_run.goal が「依頼＋資料の一覧 1 つ」のまま・requests が 1 件のまま・timeline の request が 1 行のまま。
+    リーダーへの文面は【再開です】で続きからと伝え、依頼の本文には再開の文を足さない。
+    対象: file:backend/app/commander/team_leader.py, api:POST /commander/teams/{team_id}/leader/resume
+    根拠: 2026-12-04 利用者の画面で、依頼の欄に「（再開: team_status の状態の続きから）」が 10 回以上並んだ。
+    resume() が goal に 1 行足して start() へ渡し、start() がそれを goal・requests に保存していた（再開のたびに 1 行ずつ増える）。"""
+    spawned: list[tuple] = []
+    monkeypatch.setattr(team_runner, "_spawn", lambda func, *args: spawned.append(args))
+    src = tmp_path / "root" / "spec.md"
+    src.write_text("仕様", encoding="utf-8")
+    team = team_leader.create_and_start("目標を果たす", input_paths=[str(src)])
+    tid = team["id"]
+    first = get_team(tid)["leader_run"]["goal"]
+    assert first.startswith("目標を果たす\n\n" + team_leader.INPUTS_HEAD) and first.count(team_leader.INPUTS_HEAD) == 1
+    assert spawned[-1][-1] is False                                     # 新しい依頼は再開ではない
+
+    def interrupt() -> None:
+        with teams._lock:  # noqa: SLF001
+            all_teams = teams._load()  # noqa: SLF001
+            teams._find_team(all_teams, tid)["leader_run"]["status"] = "stopped"  # noqa: SLF001
+            teams._save(all_teams)  # noqa: SLF001
+
+    for _ in range(3):                                                  # 手動の再開を 3 回
+        interrupt()
+        team_leader.resume(tid)
+    team_leader.recover_interrupted()                                   # 再起動の後の自動の再開（running のまま実行が無い）
+    now = get_team(tid)
+    assert now["leader_run"]["goal"] == first                           # 本文は増えない
+    assert team_leader.OLD_RESUME_MARK not in now["leader_run"]["goal"]
+    assert [r["text"] for r in now["requests"]] == ["目標を果たす"]      # 依頼の履歴も増えない
+    assert sum(1 for r in now["timeline"] if r["kind"] == "request") == 1
+    assert spawned[-1][-1] is True and spawned[-1][1] == first          # リーダーへは「再開」として同じ依頼を渡す
+    prompt = team_leader.build_prompt(first, resume=True, follow_up=False)
+    assert "【再開です】" in prompt and "team_status を最初に読み" in prompt
+
+    # 古い版が積み重ねた記録は、次の再開で元へ戻る（画面の「依頼」は requests の最後の文を出す）
+    stale = first + ("\n" + team_leader.OLD_RESUME_MARK + "\n\n" + first.split("\n\n", 1)[1]) * 4 + "\n" + team_leader.OLD_RESUME_MARK
+    with teams._lock:  # noqa: SLF001
+        all_teams = teams._load()  # noqa: SLF001
+        target = teams._find_team(all_teams, tid)  # noqa: SLF001
+        target["leader_run"].update({"status": "failed", "goal": stale})
+        target["requests"] = [{"at": 1, "text": ("目標を果たす" + ("\n" + team_leader.OLD_RESUME_MARK) * 12)[:600]}]
+        teams._save(all_teams)  # noqa: SLF001
+    team_leader.resume(tid)
+    healed = get_team(tid)
+    assert healed["leader_run"]["goal"] == first
+    assert [r["text"] for r in healed["requests"]] == ["目標を果たす"]
+    assert team_leader.request_text("素の依頼") == "素の依頼"            # 印の無い依頼はそのまま
+
 
 def test_api_leader_land_answer_resume_and_settings(admin_client, env, monkeypatch):
     monkeypatch.setattr(team_runner, "_spawn", lambda func, *args: None)

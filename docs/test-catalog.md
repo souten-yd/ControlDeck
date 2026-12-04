@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 397 ファイル、4428 テスト（目的の未記入 7 ファイル）
+- backend: 397 ファイル、4429 テスト（目的の未記入 7 ファイル）
 - E2E: 189 spec、479 テスト
 
 ## backend（backend/tests）
@@ -1240,6 +1240,7 @@
 - `test_tool_descriptions_match_actual_behavior` — 目的: チームリーダーの道具の説明が、実際の動きと合うことを守る。
 - `test_local_only_blocks_web_research_and_leader_endpoints` — 目的: 閉じたチーム（local_only・既定切）で、チームリーダーの Web の調査を断ることと、
 - `test_through_fake_leader_runs_whole_flow`
+- `test_resume_does_not_grow_the_request` — 目的: 再開（手動・再起動の後の自動）を何度繰り返しても、依頼の本文・依頼の履歴・時系列の「依頼」が増えないこと。
 - `test_api_leader_land_answer_resume_and_settings`
 - `test_assistant_tools_create_team_in_conversation_workdir` — 目的: 会話からチームへの口（CT1・2026-11-29）。アシスタントは依頼書の下書きを作り（走らせない）、利用者が確かめて
 - `test_planned_update_restarts_do_not_count_toward_the_auto_resume_cap` — 目的: 本体の更新（計画どおり）の再起動は、自動の再開の上限（当時 30 分に 2 回・今は 1 時間に 6 回）に数えない。
@@ -7849,9 +7850,10 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 586・試験 4907・目的の未記入 2（ラベル無しの従来の説明 176・対象を書いていない 403）
-- 対象が消えた試験（統廃合の候補）: 12 件
+- 試験ファイル 586・試験 4908・目的の未記入 2（ラベル無しの従来の説明 176・対象を書いていない 402）
+- 対象が消えた試験（統廃合の候補）: 13 件
 
+  - `backend/tests/test_commander_team_t3c.py`: `api:POST /commander/teams/{team_id}/leader/resume`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_commander_teams.py`: `api:GET /commander/teams`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_inference_nodes.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
   - `backend/tests/test_news_noesis_view.py`: `api:GET /news/noesis/status`（api の一覧に無い（消えた・改名した））
