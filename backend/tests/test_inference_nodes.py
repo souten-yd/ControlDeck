@@ -26,7 +26,7 @@ from tests.conftest import CSRF_HEADERS
 class Mock:
     """模擬のノード。振る舞いは属性で切り替える（モデル・busy・中断・落ちる・遅い・読み込み済み）。"""
 
-    def __init__(self, models=("mock-m",), loaded=None, tls_cert=None):
+    def __init__(self, models=("mock-m",), loaded=None, tls_cert=None, port=0):
         self.models = list(models)
         self.loaded = loaded
         self.busy = False
@@ -88,7 +88,7 @@ class Mock:
                     return
                 self.wfile.write(b"data: [DONE]\n\n")
 
-        self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.server = ThreadingHTTPServer(("127.0.0.1", port), Handler)
         self.port = self.server.server_address[1]
         scheme = "http"
         if tls_cert:
@@ -443,13 +443,13 @@ def test_power_info_asleep_status_and_wake_hook(mocks):
     node = nodes.create(name="pc", base_url=m.url, api_key="k", on_demand=True,
                         power={"wake": "wol", "mac_address": "AA-BB-CC-DD-EE-FF", "can_suspend": True})
     power = nodes.view(node)["power"]
-    assert power["mac_address"] == "aa:bb:cc:dd:ee:ff" and power["wake_timeout_s"] == 180 and power["idle_suspend_min"] == 20
+    assert power["mac_address"] == "aa:bb:cc:dd:ee:ff" and power["wake_timeout_s"] == 120 and power["wake_port"] == 9 and power["auto_wake"] is False and power["idle_suspend_min"] == 20
     assert nodes.local_view()["power"]["can_suspend"] is False          # この機械は眠らせない（固定）
     m.close()
     asyncio.run(nodes.probe(nodes.get("pc")))
     assert nodes.view(nodes.get("pc"))["status"] == "asleep"             # 応答なし＋起こせる
     assert [n["id"] for n in nodes.asleep_nodes("mock-m")] == ["pc"] or nodes.get("pc")["models"] == []
-    assert asyncio.run(node_router.wake_asleep("mock-m", [node])) is False   # 今は何もしない
+    assert asyncio.run(node_router.wake_asleep("mock-m", [node])) is False   # auto_wake が切なら起こさない（実際の起こしは test_node_wake.py）
 
 
 @pytest.fixture()

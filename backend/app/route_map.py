@@ -319,6 +319,12 @@ ROUTES: tuple[Route, ...] = (
           ("confidential", "approval", "audit", "ssrf_guard", "no_secrets"), _o("models_mgmt/nodes.py", "models_mgmt/node_router.py"), "llm",
           "宛先は登録時と通信のたびに ollama.validate_base_url（loopback か egress.lan_allowed_hosts の宛先だけ）で検査し、loopback 以外は egress.guarded_client（lan_policy）で固定の IP へ。リダイレクトは辿らない。"
           "手元と扱うのは、鍵あり・暗号化した通信（https は CA で検証できるか証明書の sha256 のピン留めが一致するときだけ。ほかは Tailscale・WireGuard・loopback）・利用者が trust_ack で明示して昇格した home_lan だけ（nodes.effective_trust）。external は守る資料に使わない"),
+    Route("llm-node-wake", "backend", "inference_nodes", "egress",
+          "寝ている推論ノードを Wake-on-LAN で起こす（マジックパケットを UDP のブロードキャストで 1 本送り、/v1/models が通るまで待つ。Settings の「起こす」ボタンと、ゲートウェイが寝ているノードにしかないモデルを要求されたときの自動の起こし）",
+          ("approval", "audit", "ssrf_guard"), _o("models_mgmt/node_wake.py", "models_mgmt/node_router.py"), "llm",
+          "送り先は家の LAN（プライベートの IPv4 の broadcast・既定はノードの /24）だけ。公開 IP・loopback・multicast は登録時と送る直前に断る（外のネットワークへは送らない）。"
+          "パケットは MAC を入れた 102 バイトだけで、鍵・プロンプトは載らない。自動で起こすのは power.auto_wake が入のノードだけ（既定は切）。"
+          "守る資料の要求は手元（home_lan）のノードだけ起こす。同じノードは 1 本にまとめ、失敗した直後は自動の起こしを 5 分控える。起こしは監査に残す"),
     Route("llm-node-registry", "frontend", "inference_nodes", "api",
           "推論ノードの登録・変更・削除・信頼の昇格・チャットの主のノード（Settings の「推論の機械」）",
           ("auth", "audit", "no_secrets", "ssrf_guard"), _o("models_mgmt/nodes_api.py", "models_mgmt/nodes.py"), "llm",

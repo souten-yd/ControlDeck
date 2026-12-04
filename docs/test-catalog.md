@@ -3,8 +3,8 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 397 ファイル、4429 テスト（目的の未記入 7 ファイル）
-- E2E: 189 spec、479 テスト
+- backend: 398 ファイル、4444 テスト（目的の未記入 7 ファイル）
+- E2E: 189 spec、480 テスト
 
 ## backend（backend/tests）
 
@@ -3775,6 +3775,26 @@
 - `test_rollback_swaps_and_restarts_and_uninstall_keeps_config`
 - `test_install_from_unpacked_folder_still_works_and_old_layout_is_migrated`
 
+### backend/tests/test_node_wake.py
+
+目的: 推論の機械の Wake-on-LAN（パケットの形・宛先の検査・1 本化・起きるまで待つ・上限で諦める・振り分けからの自動の起こし）。 目的: 寝ている推論ノードを、家の LAN の外へ何も出さずに起こせること。 (1) マジックパケットが FF×6＋MAC×16（102 バイト）であること (2) 送り先が家の LAN（プライベート）だけで、公開 IP・loopback・multicast は登録でも送る直前でも断ること (3) 同じノードへ同時に何度頼んでも、パケットを送る起こしは 1 本にまとまること (4) 起きたら（健康確認が通ったら）待ちを終え、上限を過ぎたら理由つきで失敗し、直後の自動の起こしは控えること (5) ゲートウェイは「寝ているノードにしかないモデル」を auto_wake が入のときだけ起こして振り、切なら起こさず 503、守る資料は手元でないノードを起こさないこと 根拠: 2026-12-04 利用者「推論の機械の設定は、寝ている場合も想定して WoL などの機能もつけて」。設計案 ~/ControlDeck-評価/2026-12-03-複数の機械の構成の設計案.md「第 2 段の状態」。 対象: feature:ai-gateway, api:POST /api/v1/inference-nodes, file:backend/app/models_mgmt/node_wake.py, file:backend/app/models_mgmt/node_router.py 評価: 本物のパケットは送らない（node_wake._send_udp を差し替える）。「起きる」は、同じポートで模擬のノードを立て直して表す。
+
+- `test_magic_packet_shape`
+- `test_destination_allows_only_lan`
+- `test_destination_refuses_outside_lan`
+- `test_registration_validates_mac_ip_port`
+- `test_default_broadcast_is_node_subnet`
+- `test_wake_sends_once_and_waits_until_up`
+- `test_concurrent_wakes_become_one`
+- `test_gives_up_at_timeout_with_reason_and_backs_off`
+- `test_resends_while_waiting`
+- `test_status_shows_waking_while_waiting`
+- `test_auto_wake_off_does_not_wake`
+- `test_gateway_wakes_sleeping_node_then_routes`
+- `test_gateway_503_when_auto_wake_off_or_wake_fails`
+- `test_confidential_does_not_wake_external_node`
+- `test_wake_api`
+
 ### backend/tests/test_noesis_docs_sync.py
 
 目的: 目的: 公開の特許・規格を Noesis の知識の分野へ送る道（noesis_migrate --domain patents/standards・noesis_docs_sync）と、横断検索（knowledge/federated・noesis_tools の doc 種類）の試験。 Noesis は模擬（hub_link.call・hub_route.read を差し替える）。本物の Noesis・本番の DB・外への通信は使わない。 根拠: 2026-12-02 利用者「Noesis への同期と検索、横断検索などもお願いします」。共通の約束は doc-schema-20261202.md（文書の meta の形）。 守ること: - 送るのは公開かつ AI 利用可のものだけ。案件（区分が公開でない）・アイデア・コレクションが公開でないもの・購入した規格・判定が公開でない規格は読まない・送らない。 - 規格の分野は protection.is_protected_doc が常に守る側のまま。米国政府の公開規格（FAA・DoD 配布区分 A）だけが is_public_us_gov_standard の厳しい例外で通る。 - meta（要約・課題・解決手段・適用範囲・請求項など）を Noesis の meta.controldeck.doc と abstract に運ぶ。大きすぎれば削って上限に入れる。冪等・差分だけ・元で消えたものの取り下げ（多すぎれば止める）。 - 横断検索は順位の RRF で合わせ、移した文書の重複を 1 件にし両方の札を付ける。守る資料が結果にあれば Noesis へ問わない。Noesis が落ちても手元の結果を返す。
@@ -7503,6 +7523,7 @@
 目的: Settings →「推論の機械」: 別の機械（Mac mini・ゲーム用 PC）の登録。普段は一覧と状態だけ、宛先・区分・枠はエキスパート。鍵は画面に出さない。 根拠: 2026-12-03 利用者「Mac mini とゲーム用 PC を足して実質 2 台の API サーバにする」。応答の無い宛先（この機械の空きポート）で登録し、外れた状態の表示・削除までを見る。 */
 
 - Settings: 推論の機械（${width}px・エキスパートの切と入）
+- Settings: 推論の機械の Wake-on-LAN（${width}px）
 
 ### frontend/e2e/settings-keys-research.spec.ts
 
@@ -7850,8 +7871,8 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 586・試験 4908・目的の未記入 2（ラベル無しの従来の説明 176・対象を書いていない 402）
-- 対象が消えた試験（統廃合の候補）: 13 件
+- 試験ファイル 587・試験 4924・目的の未記入 2（ラベル無しの従来の説明 176・対象を書いていない 402）
+- 対象が消えた試験（統廃合の候補）: 14 件
 
   - `backend/tests/test_commander_team_t3c.py`: `api:POST /commander/teams/{team_id}/leader/resume`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_commander_teams.py`: `api:GET /commander/teams`（api の一覧に無い（消えた・改名した））
@@ -7863,6 +7884,7 @@
   - `backend/tests/test_news_noesis_view.py`: `api:GET /news/noesis/items/{article_id}`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_news_noesis_view.py`: `api:GET /news/noesis/things/{entity_id}`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_news_noesis_view.py`: `api:GET /news/noesis/search`（api の一覧に無い（消えた・改名した））
+  - `backend/tests/test_node_wake.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
   - `backend/tests/test_runpod.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
   - `backend/tests/test_runpod_auto.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
   - `backend/tests/test_runpod_lifecycle.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
@@ -7888,7 +7910,7 @@
 | `llm-gateway` | 3 | 6 |
 | `logs` | 2 | 0 |
 | `memory` | 0 | 0 |
-| `models` | 14 | 89 |
+| `models` | 14 | 90 |
 | `news` | 1 | 27 |
 | `nexarch` | 0 | 34 |
 | `opencode` | 3 | 28 |

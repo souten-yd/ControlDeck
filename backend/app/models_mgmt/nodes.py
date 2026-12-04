@@ -251,9 +251,11 @@ _MAC_RE = re.compile(r"^([0-9a-f]{2}[:-]){5}[0-9a-f]{2}$", re.I)
 
 
 def normalize_power(value: Any, current: dict | None = None) -> dict:
-    """電源の情報（将来の Wake-on-LAN・サスペンド用。いまは持つだけで、起こす・眠らせる処理は無い）。
-    wake=none/wol・mac_address・broadcast・wake_timeout_s（既定 180）・can_suspend（既定 false）・idle_suspend_min（既定 20）。"""
-    base = {"wake": "none", "mac_address": "", "broadcast": "", "wake_timeout_s": 180, "can_suspend": False, "idle_suspend_min": 20}
+    """電源の情報。wake=none/wol（Wake-on-LAN。起こす処理は node_wake.py）・mac_address・broadcast（空 = ノードの /24 の broadcast）・
+    wake_port（既定 9）・wake_timeout_s（起きるまで待つ上限。既定 120 秒）・auto_wake（寝ていたら振り分けから自動で起こす。既定 切）・
+    can_suspend（既定 false。眠らせる処理は未実装）・idle_suspend_min（既定 20）。broadcast は家の LAN（プライベートの範囲）だけ受ける。"""
+    base = {"wake": "none", "mac_address": "", "broadcast": "", "wake_port": 9, "wake_timeout_s": 120, "auto_wake": False,
+            "can_suspend": False, "idle_suspend_min": 20}
     base.update(current or {})
     if isinstance(value, dict):
         base.update({k: v for k, v in value.items() if k in base})
@@ -266,13 +268,21 @@ def normalize_power(value: Any, current: dict | None = None) -> dict:
         raise NodeError("Wake-on-LAN には power.mac_address が要ります")
     broadcast = str(base["broadcast"] or "").strip()
     if broadcast:
+        from app.models_mgmt import node_wake
+
         try:
-            ipaddress.ip_address(broadcast)
-        except ValueError as exc:
-            raise NodeError("power.broadcast は IP アドレスです") from exc
-    return {"wake": base["wake"], "mac_address": mac.lower().replace("-", ":"), "broadcast": broadcast,
-            "wake_timeout_s": _bounded_int(base["wake_timeout_s"], 10, 900, 180), "can_suspend": bool(base["can_suspend"]),
-            "idle_suspend_min": _bounded_int(base["idle_suspend_min"], 1, 1440, 20)}
+            node_wake.allowed_endpoint(broadcast)
+        except node_wake.WakeError as exc:
+            raise NodeError(f"power.broadcast: {exc}") from exc
+    try:
+        port = int(base["wake_port"])
+    except (TypeError, ValueError):
+        raise NodeError("power.wake_port は 1〜65535 の数です") from None
+    if not 1 <= port <= 65535:
+        raise NodeError("power.wake_port は 1〜65535 の数です")
+    return {"wake": base["wake"], "mac_address": mac.lower().replace("-", ":"), "broadcast": broadcast, "wake_port": port,
+            "wake_timeout_s": _bounded_int(base["wake_timeout_s"], 10, 900, 120), "auto_wake": bool(base["auto_wake"]),
+            "can_suspend": bool(base["can_suspend"]), "idle_suspend_min": _bounded_int(base["idle_suspend_min"], 1, 1440, 20)}
 
 
 def create(*, name: str, base_url: str, api_key: str = "", kind: str = "linux", trust: str = "external",
@@ -785,8 +795,8 @@ def nodes_serving(model: str) -> list[dict]:
 
 
 def asleep_nodes(model: str) -> list[dict]:
-    """そのモデルを持つノードのうち、応答が無いが起こせる（wake=wol）もの。"""
-    return [n for n in nodes_serving(model) if view(n)["status"] == "asleep"]
+    """そのモデルを持つノードのうち、応答が無いが起こせる（wake=wol）もの。起こしている最中（waking）も含める（同時の要求が合流できるように）。"""
+    return [n for n in nodes_serving(model) if view(n)["status"] in ("asleep", "waking") and view(n)["power"]["wake"] == "wol"]
 
 
 def has_loaded(node: dict, model: str) -> bool:
@@ -824,6 +834,9 @@ def view(node: dict) -> dict:
     status = ("busy" if st.busy else "down" if (st.healthy is False or (st.healthy is None and st.fails > 0)) else "cooldown" if now < st.cooldown_until
               else "unknown" if st.healthy is None else "up")
     power = normalize_power(None, node.get("power"))
+    from app.models_mgmt import node_wake
+
+    waking = node_wake.is_waking(node["id"])
     if status == "down" and power["wake"] == "wol":
         status = "asleep"        # 応答が無いが、起こせる（Wake-on-LAN）印
     provider = str(node.get("provider") or "")
@@ -836,9 +849,11 @@ def view(node: dict) -> dict:
             status = "blocked"
         elif warming:
             status = "warming"
+    if waking and status != "up":
+        warming, status = True, "waking"       # 起こして待っている間は、RunPod の「起動中」と同じ見せ方
     if not node.get("enabled", True):
         status = "disabled"
-    return {"provider": provider, "warming": warming, "block_reason": (runpod.block_reason() if provider else ""),
+    return {"provider": provider, "warming": warming, "wake_last": node_wake.last_result(node["id"]), "block_reason": (runpod.block_reason() if provider else ""),
         "id": node["id"], "name": node["name"], "base_url": node["base_url"], "kind": node["kind"],
         "trust": node["trust"], "effective_trust": trust, "trust_reason": reason,
         "trust_confirmed_at": node.get("trust_confirmed_at", ""), "trust_confirmed_by": node.get("trust_confirmed_by", ""),
@@ -859,8 +874,8 @@ def local_view() -> dict:
 
     instances = local_llm.llm_instances()
     return {"id": LOCAL_ID, "name": "この機械", "kind": "linux", "trust": "local", "effective_trust": "local",
-            "power": {"wake": "none", "mac_address": "", "broadcast": "", "wake_timeout_s": 180,
-                      "can_suspend": False, "idle_suspend_min": 20},   # 司令塔が載っているので眠らせない（固定）
+            "power": {"wake": "none", "mac_address": "", "broadcast": "", "wake_port": 9, "wake_timeout_s": 120,
+                      "auto_wake": False, "can_suspend": False, "idle_suspend_min": 20},   # 司令塔が載っているので眠らせない（固定）
             "models": [str(i["alias"]) for i in instances],
             "slots_total": sum(parallel_slots.slots_of(i) for i in instances if i.get("loaded")) or
             max([parallel_slots.slots_of(i) for i in instances] or [1]),
@@ -1006,3 +1021,6 @@ def remove_pod_node(pod_id: str) -> bool:
 def reset() -> None:
     """試験用: メモリの状態を空に戻す。"""
     _states.clear()
+    from app.models_mgmt import node_wake
+
+    node_wake.reset()
