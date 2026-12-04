@@ -14,7 +14,7 @@ from sqlalchemy.orm import Session
 from app.audit import service as audit
 from app.database import get_db
 from app.models import User
-from app.models_mgmt import runpod
+from app.models_mgmt import runpod, runpod_lifecycle as life
 from app.security.deps import require_permission
 
 router = APIRouter(prefix="/runpod", tags=["runpod"])
@@ -29,6 +29,9 @@ class SettingsBody(BaseModel):
     daily_limit_usd: float | None = Field(default=None, ge=0, le=100000)
     idle_stop_min: int | None = Field(default=None, ge=1, le=1440)
     cold_start_wait_s: int | None = Field(default=None, ge=30, le=1800)
+    max_pods: int | None = Field(default=None, ge=0, le=20)
+    delete_stopped_after_h: int | None = Field(default=None, ge=0, le=720)
+    auto_enabled: bool | None = None
 
 
 class PodAction(BaseModel):
@@ -58,7 +61,8 @@ async def put_settings(body: SettingsBody, request: Request, db: Session = Depen
         saved, changed = await asyncio.to_thread(
             runpod.update_settings, api_key_value=body.api_key, clear_key=body.clear_key,
             daily_limit_usd=body.daily_limit_usd if "daily_limit_usd" in fields else "keep",
-            idle_stop_min=body.idle_stop_min, cold_start_wait_s=body.cold_start_wait_s)
+            idle_stop_min=body.idle_stop_min, cold_start_wait_s=body.cold_start_wait_s,
+            max_pods=body.max_pods, delete_stopped_after_h=body.delete_stopped_after_h, auto_enabled=body.auto_enabled)
     except runpod.RunpodError as exc:
         audit.record(db, "runpod.settings", user=user, resource_type="runpod", result="denied", request=request,
                      metadata={"reason": str(exc)})
@@ -118,3 +122,176 @@ async def touch(pod_id: str, user: User = MANAGE):
     """使っている印（自動停止の時計を戻す）。"""
     await asyncio.to_thread(runpod.touch_pod, pod_id)
     return {"ok": True}
+
+
+# ---- 準備から片付けまで（作成・削除・お任せ）。費用の守りと「ControlDeck が作った物だけ」の判定は runpod_lifecycle 側 ----
+
+class PodCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    name: str = Field(min_length=1, max_length=50)
+    image: str = Field(max_length=200)
+    gpu_type_id: str | None = Field(default=None, max_length=80)
+    gpu_count: int = Field(default=1, ge=1, le=8)
+    cpu_id: str | None = Field(default=None, max_length=80)
+    vcpu_count: int = Field(default=2, ge=2, le=64)
+    disk_gb: int = Field(default=30, ge=10, le=2000)
+    volume_id: str | None = Field(default=None, max_length=64)
+    env: dict[str, str] | None = None
+    ports: list[str] | None = None
+    cloud: str = Field(default="SECURE", pattern="^(SECURE|COMMUNITY)$")
+    expected_hours: float = Field(default=1.0, ge=0.05, le=72)
+    dry_run: bool = False
+
+
+class TemplateCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    name: str = Field(min_length=1, max_length=50)
+    image: str = Field(max_length=200)
+    disk_gb: int = Field(default=30, ge=10, le=2000)
+    env: dict[str, str] | None = None
+    ports: list[str] | None = None
+    serverless: bool = False
+
+
+class VolumeCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    name: str = Field(min_length=1, max_length=50)
+    size_gb: int = Field(ge=10, le=4096)
+    data_center: str = Field(max_length=40)
+
+
+class EndpointCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    name: str = Field(min_length=1, max_length=50)
+    model: str = Field(default="", max_length=200)
+    image: str = Field(default="", max_length=200)
+    gpu_id: str = Field(max_length=80)
+    gpu_count: int = Field(default=1, ge=1, le=8)
+    workers_max: int = Field(default=1, ge=1, le=3)
+    idle_timeout_s: int = Field(default=30, ge=1, le=3600)
+    env: dict[str, str] | None = None
+    max_model_len: int | None = Field(default=None, ge=512, le=1000000)
+    expected_hours: float = Field(default=1.0, ge=0.05, le=72)
+    dry_run: bool = False
+
+
+class EndpointUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    workers_max: int | None = Field(default=None, ge=0, le=3)
+    idle_timeout_s: int | None = Field(default=None, ge=1, le=3600)
+
+
+class AutoPrepare(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    model: str = Field(max_length=200)
+    duration_min: float = Field(default=10, ge=1, le=4320)
+    data_class: str | None = Field(default=None, max_length=40)
+    vram_gb: float | None = Field(default=None, ge=1, le=2000)
+    use_volume: bool = False
+
+
+async def _run(coro, db: Session, user: User, request: Request, action: str, resource_id: str = "", meta: dict | None = None):
+    """作成・削除の共通: 成否とも監査に残す（鍵・環境変数の値は残さない）。守りの断りは 409、入力の誤りは 422。"""
+    try:
+        result = await coro
+    except runpod.RunpodError as exc:
+        audit.record(db, action, user=user, resource_type="runpod", resource_id=resource_id or None, result="denied", request=request,
+                     metadata={"reason": str(exc)[:300], **(meta or {})})
+        _fail(exc, 409 if any(w in str(exc) for w in ("断りました", "上限", "収まり", "force_foreign", "区分")) else 422)
+    audit.record(db, action, user=user, resource_type="runpod", resource_id=resource_id or str(result.get("id") or "") or None,
+                 request=request, metadata=meta or {})
+    return result
+
+
+@router.get("/gpus")
+async def gpus(user: User = USE):
+    """GPU の種類・VRAM・時間単価（作る前に選ぶため）。"""
+    try:
+        return {"gpus": await life.gpu_catalog()}
+    except runpod.RunpodError as exc:
+        _fail(exc)
+
+
+@router.post("/pods")
+async def create_pod(body: PodCreate, request: Request, db: Session = Depends(get_db), user: User = MANAGE):
+    args = body.model_dump(exclude={"dry_run"})
+    return await _run(life.create_pod(**args, dry_run=body.dry_run), db, user, request, "runpod.pod.create",
+                      meta={"name": body.name, "gpu": body.gpu_type_id or body.cpu_id, "dry_run": body.dry_run})
+
+
+@router.delete("/pods/{pod_id}")
+async def delete_pod(pod_id: str, request: Request, force_foreign: bool = False, db: Session = Depends(get_db), user: User = MANAGE):
+    return await _run(life.delete_pod(pod_id, force_foreign=force_foreign), db, user, request, "runpod.pod.delete", pod_id,
+                      {"force_foreign": force_foreign})
+
+
+@router.get("/templates")
+async def templates(user: User = USE):
+    try:
+        return {"templates": await life.list_templates()}
+    except runpod.RunpodError as exc:
+        _fail(exc)
+
+
+@router.post("/templates")
+async def create_template(body: TemplateCreate, request: Request, db: Session = Depends(get_db), user: User = MANAGE):
+    return await _run(life.create_template(**body.model_dump()), db, user, request, "runpod.template.create", meta={"name": body.name})
+
+
+@router.delete("/templates/{template_id}")
+async def delete_template(template_id: str, request: Request, force_foreign: bool = False, db: Session = Depends(get_db), user: User = MANAGE):
+    return await _run(life.delete_template(template_id, force_foreign=force_foreign), db, user, request, "runpod.template.delete", template_id,
+                      {"force_foreign": force_foreign})
+
+
+@router.get("/volumes")
+async def volumes(user: User = USE):
+    try:
+        return {"volumes": await life.list_volumes()}
+    except runpod.RunpodError as exc:
+        _fail(exc)
+
+
+@router.post("/volumes")
+async def create_volume(body: VolumeCreate, request: Request, db: Session = Depends(get_db), user: User = MANAGE):
+    return await _run(life.create_volume(**body.model_dump()), db, user, request, "runpod.volume.create", meta={"size_gb": body.size_gb})
+
+
+@router.delete("/volumes/{volume_id}")
+async def delete_volume(volume_id: str, request: Request, force_foreign: bool = False, db: Session = Depends(get_db), user: User = MANAGE):
+    return await _run(life.delete_volume(volume_id, force_foreign=force_foreign), db, user, request, "runpod.volume.delete", volume_id,
+                      {"force_foreign": force_foreign})
+
+
+@router.post("/endpoints")
+async def create_endpoint(body: EndpointCreate, request: Request, db: Session = Depends(get_db), user: User = MANAGE):
+    args = body.model_dump(exclude={"dry_run"})
+    return await _run(life.create_endpoint(**args, dry_run=body.dry_run), db, user, request, "runpod.endpoint.create",
+                      meta={"name": body.name, "model": body.model, "gpu": body.gpu_id, "dry_run": body.dry_run})
+
+
+@router.patch("/endpoints/{endpoint_id}")
+async def update_endpoint(endpoint_id: str, body: EndpointUpdate, request: Request, db: Session = Depends(get_db), user: User = MANAGE):
+    return await _run(life.update_endpoint(endpoint_id, **body.model_dump()), db, user, request, "runpod.endpoint.update", endpoint_id)
+
+
+@router.delete("/endpoints/{endpoint_id}")
+async def delete_endpoint(endpoint_id: str, request: Request, force_foreign: bool = False, db: Session = Depends(get_db), user: User = MANAGE):
+    return await _run(life.delete_endpoint(endpoint_id, force_foreign=force_foreign), db, user, request, "runpod.endpoint.delete",
+                      endpoint_id, {"force_foreign": force_foreign})
+
+
+@router.post("/auto/prepare")
+async def auto_prepare(body: AutoPrepare, request: Request, db: Session = Depends(get_db), user: User = MANAGE):
+    return await _run(life.prepare(**body.model_dump()), db, user, request, "runpod.auto.prepare", meta={"model": body.model, "minutes": body.duration_min})
+
+
+@router.post("/auto/release/{item_id}")
+async def auto_release(item_id: str, request: Request, db: Session = Depends(get_db), user: User = MANAGE):
+    return await _run(life.release(item_id), db, user, request, "runpod.auto.release", item_id)
+
+
+@router.post("/emergency-stop")
+async def emergency_stop(request: Request, db: Session = Depends(get_db), user: User = MANAGE):
+    """「全部止める」: ControlDeck の Pod を全部止め、endpoint の worker を 0 にし、お任せを切る。"""
+    return await _run(life.emergency_stop(), db, user, request, "runpod.emergency_stop")

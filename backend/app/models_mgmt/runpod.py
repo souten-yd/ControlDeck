@@ -41,6 +41,9 @@ _ENDPOINT_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
 _BASE_URL_RE = re.compile(r"^https://api\.runpod\.ai/v2/[A-Za-z0-9][A-Za-z0-9_-]{0,63}/openai/v1$")
 DEFAULT_IDLE_STOP_MIN = 15
 DEFAULT_COLD_WAIT_S = 300
+DEFAULT_MAX_PODS = 1
+DEFAULT_DELETE_STOPPED_H = 24
+CREATED_PREFIX = "cd-"           # ControlDeck が作った物の印（名前の先頭）。削除・自動停止はこの印と記録のある物だけ
 GUARD_INTERVAL_S = 60.0
 SYNC_INTERVAL_S = 300.0
 SPEND_STALE_S = 180.0
@@ -107,11 +110,16 @@ def settings() -> dict:
         "daily_limit_usd": limit if limit and limit > 0 else None,
         "idle_stop_min": int(_num(data.get("idle_stop_min"), 1, 1440, DEFAULT_IDLE_STOP_MIN) or DEFAULT_IDLE_STOP_MIN),
         "cold_start_wait_s": int(_num(data.get("cold_start_wait_s"), 30, 1800, DEFAULT_COLD_WAIT_S) or DEFAULT_COLD_WAIT_S),
+        "max_pods": int(_num(data.get("max_pods"), 0, 20, DEFAULT_MAX_PODS) if data.get("max_pods") is not None else DEFAULT_MAX_PODS),
+        "delete_stopped_after_h": int(_num(data.get("delete_stopped_after_h"), 0, 720, DEFAULT_DELETE_STOPPED_H)
+                                      if data.get("delete_stopped_after_h") is not None else DEFAULT_DELETE_STOPPED_H),
+        "auto_enabled": bool(data.get("auto_enabled", True)),
     }
 
 
 def update_settings(*, api_key_value: str | None = None, clear_key: bool = False, daily_limit_usd: Any = "keep",
-                    idle_stop_min: Any = None, cold_start_wait_s: Any = None) -> tuple[dict, list[str]]:
+                    idle_stop_min: Any = None, cold_start_wait_s: Any = None, max_pods: Any = None,
+                    delete_stopped_after_h: Any = None, auto_enabled: Any = None) -> tuple[dict, list[str]]:
     """設定を更新する。変えた項目の名前を返す（鍵の値は返さない・残さない）。"""
     from app.security.crypto import encrypt_text
 
@@ -142,6 +150,15 @@ def update_settings(*, api_key_value: str | None = None, clear_key: bool = False
         if cold_start_wait_s is not None:
             data["cold_start_wait_s"] = int(_num(cold_start_wait_s, 30, 1800, DEFAULT_COLD_WAIT_S) or DEFAULT_COLD_WAIT_S)
             changed.append("cold_start_wait_s")
+        if max_pods is not None:
+            data["max_pods"] = int(_num(max_pods, 0, 20, DEFAULT_MAX_PODS) or 0)
+            changed.append("max_pods")
+        if delete_stopped_after_h is not None:
+            data["delete_stopped_after_h"] = int(_num(delete_stopped_after_h, 0, 720, DEFAULT_DELETE_STOPPED_H) or 0)
+            changed.append("delete_stopped_after_h")
+        if auto_enabled is not None:
+            data["auto_enabled"] = bool(auto_enabled)
+            changed.append("auto_enabled")
         _save(data)
     if "key" in changed:
         _spend.update(at=0.0)
@@ -163,6 +180,64 @@ def _remember_pod(pod_id: str, managed: bool) -> None:
             pods.pop(pod_id, None)
         data["managed_pods"] = pods
         _save(data)
+
+
+def created_items() -> dict:
+    """ControlDeck が作った物（{id: {kind, name, at, auto, ...}}）。削除と自動停止はここにある物だけ。"""
+    items = _load().get("created")
+    return items if isinstance(items, dict) else {}
+
+
+def is_created(item_id: str) -> bool:
+    return item_id in created_items()
+
+
+def remember_created(item_id: str, kind: str, name: str, **extra: Any) -> None:
+    with _lock:
+        data = _load()
+        items = dict(created_items())
+        items[item_id] = {"kind": kind, "name": name, "at": time.strftime("%Y-%m-%dT%H:%M:%S%z"), **extra}
+        data["created"] = items
+        _save(data)
+    if kind == "pod":
+        _remember_pod(item_id, True)
+
+
+def forget_created(item_id: str) -> None:
+    with _lock:
+        data = _load()
+        items = dict(created_items())
+        items.pop(item_id, None)
+        data["created"] = items
+        _save(data)
+    _remember_pod(item_id, False)
+
+
+def update_created(item_id: str, **fields: Any) -> None:
+    with _lock:
+        data = _load()
+        items = dict(created_items())
+        if item_id in items:
+            items[item_id] = {**items[item_id], **fields}
+            data["created"] = items
+            _save(data)
+
+
+def auto_log_add(what: str, why: str, usd: float | None = None) -> None:
+    """お任せの自動操作の記録（何を・なぜ・いくら）。画面の要約が読む。新しい順に 50 件まで。"""
+    with _lock:
+        data = _load()
+        log = list(data.get("auto_log") or [])
+        log.insert(0, {"at": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "what": what[:200], "why": why[:300],
+                       "usd": round(usd, 4) if usd is not None else None})
+        data["auto_log"] = log[:50]
+        _save(data)
+    _audit_log.info("audit action=runpod.auto what=%s", what[:120])
+
+
+def auto_log() -> list[dict]:
+    log = _load().get("auto_log")
+    return log if isinstance(log, list) else []
 
 
 # ---- 費用の守り（同期。要求ごとに引かれるので RunPod へは問い合わせない・キャッシュだけを読む） ----
@@ -359,7 +434,8 @@ def _pod_view(item: dict) -> dict:
     pod_id = str(item.get("id") or "")
     return {"id": pod_id, "name": str(item.get("name") or pod_id)[:60], "status": str(item.get("status") or ""),
             "gpu": gpu_name[:60], "cost_per_hr": cost, "started_at": str(item.get("startedAt") or ""),
-            "image": str(item.get("image") or "")[:80], "managed": pod_id in _managed_pods()}
+            "image": str(item.get("image") or "")[:80], "managed": pod_id in _managed_pods() or is_created(pod_id),
+            "created": is_created(pod_id)}
 
 
 async def list_pods() -> list[dict]:
@@ -401,13 +477,19 @@ async def pod_action(pod_id: str, action: str) -> dict:
     if not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", pod_id):
         raise RunpodError("Pod の id が正しくありません")
     if action == "start":
+        from app.models_mgmt import runpod_lifecycle
+
         reason = block_reason()
         if reason:
             raise RunpodError(reason)
+        await runpod_lifecycle.guard_start(pod_id)       # 費用の見込み・同時の数（作成と同じ守り）
     body = await _request("POST", API_BASE, f"/v2/pods/{pod_id}/action", body={"action": action}, timeout=30)
     if action == "start":
         _remember_pod(pod_id, True)
         touch_pod(pod_id)
+        update_created(pod_id, stopped_at=0)
+    else:
+        update_created(pod_id, stopped_at=time.time())
     _audit_log.info("audit action=runpod.pod.%s pod=%s", action, pod_id)
     return _pod_view(body) if isinstance(body, dict) and body.get("id") else {"id": pod_id, "status": "STARTING" if action == "start" else "EXITED"}
 
@@ -486,7 +568,7 @@ async def overview(*, refresh: bool = True) -> dict:
             state = "running"
         else:
             state = "idle"          # worker 0（課金なし）。要求が来れば冷えた起動
-        out["endpoints"].append({**ep, "node_id": NODE_PREFIX + ep["id"], "registered": node is not None, "state": state,
+        out["endpoints"].append({**ep, "created": is_created(ep["id"]), "node_id": NODE_PREFIX + ep["id"], "registered": node is not None, "state": state,
                                  "workers": workers, "in_queue": (health or {}).get("in_queue", 0),
                                  "models": list((node or {}).get("models") or ep["models"]),
                                  "spend_today": round(_spend["by_endpoint"].get(ep["id"], 0.0), 4) if _spend.get("day") == _today() else 0.0})
@@ -496,6 +578,8 @@ async def overview(*, refresh: bool = True) -> dict:
             last = _touch.setdefault(pod["id"], time.time())
             pod["auto_stop_at"] = last + cfg["idle_stop_min"] * 60
         out["pods"].append(pod)
+    out["auto_log"] = auto_log()[:10]
+    out["created_ids"] = sorted(created_items())
     return out
 
 
@@ -540,7 +624,14 @@ async def guard_once() -> dict:
             _audit_log.warning("audit action=runpod.pod.auto_stop pod=%s reason=%s", pod["id"], reason)
         except RunpodError as exc:
             logger.warning("Pod %s を止められませんでした: %s", pod["id"], exc)
-    return {"stopped": stopped, "over": over}
+    deleted: list[str] = []
+    try:
+        from app.models_mgmt import runpod_lifecycle
+
+        deleted = await runpod_lifecycle.cleanup_stopped()
+    except RunpodError as exc:
+        logger.warning("止まったままの Pod の片付けに失敗しました: %s", exc)
+    return {"stopped": stopped, "over": over, "deleted": deleted}
 
 
 async def guard_loop() -> None:

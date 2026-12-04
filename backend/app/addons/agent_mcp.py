@@ -721,6 +721,79 @@ async def _run_noesis_tool(name: str, arguments: dict[str, Any]) -> dict:
     return await _asyncio.to_thread(noesis_tools.run, name, arguments)
 
 
+# ---- RunPod（外部の GPU）の道具。費用の守り・「ControlDeck が作った物だけ削除」は models_mgmt/runpod_lifecycle 側で掛かる（ここは薄い） ----
+RUNPOD_LIST_TOOL = "control_deck.runpod_list"
+RUNPOD_GPUS_TOOL = "control_deck.runpod_gpus"
+RUNPOD_CREATE_POD_TOOL = "control_deck.runpod_create_pod"
+RUNPOD_POD_ACTION_TOOL = "control_deck.runpod_pod_action"
+RUNPOD_DELETE_TOOL = "control_deck.runpod_delete"
+RUNPOD_CREATE_ENDPOINT_TOOL = "control_deck.runpod_create_endpoint"
+RUNPOD_AUTO_TOOL = "control_deck.runpod_auto"
+RUNPOD_TOOLS = (RUNPOD_LIST_TOOL, RUNPOD_GPUS_TOOL, RUNPOD_CREATE_POD_TOOL, RUNPOD_POD_ACTION_TOOL, RUNPOD_DELETE_TOOL,
+                RUNPOD_CREATE_ENDPOINT_TOOL, RUNPOD_AUTO_TOOL)
+_RUNPOD_MUTATING = {RUNPOD_CREATE_POD_TOOL, RUNPOD_POD_ACTION_TOOL, RUNPOD_DELETE_TOOL, RUNPOD_CREATE_ENDPOINT_TOOL, RUNPOD_AUTO_TOOL}
+_STR = {"type": "string", "maxLength": 200}
+
+
+def _runpod_tool_definitions() -> list[dict[str, Any]]:
+    def tool(name: str, text: str, props: dict, required: list[str] | None = None) -> dict[str, Any]:
+        return {"name": name, "description": text + " 費用は 1 日の上限・同時の数・見込み額で ControlDeck が守る（超えると断られる）。",
+                "inputSchema": {"type": "object", "additionalProperties": False, "required": required or [], "properties": props}}
+
+    return [
+        tool(RUNPOD_LIST_TOOL, "RunPod の Pod・Serverless endpoint・今日の使用額・直近の自動操作の一覧（作った物は created=true）。", {}),
+        tool(RUNPOD_GPUS_TOOL, "RunPod の GPU の種類・VRAM・時間単価（安い順。作る前に選ぶ）。", {}),
+        tool(RUNPOD_CREATE_POD_TOOL, "RunPod の Pod を作る（GPU か CPU。名前は cd- が付く）。dry_run=true なら見込み額だけ返す。",
+             {"name": _STR, "image": _STR, "gpu_type_id": _STR, "gpu_count": {"type": "integer", "minimum": 1, "maximum": 8},
+              "cpu_id": _STR, "disk_gb": {"type": "integer", "minimum": 10, "maximum": 2000},
+              "expected_hours": {"type": "number", "minimum": 0.05, "maximum": 72}, "dry_run": {"type": "boolean"},
+              "ports": {"type": "array", "items": {"type": "string"}, "maxItems": 10}}, ["name", "image"]),
+        tool(RUNPOD_POD_ACTION_TOOL, "RunPod の Pod を止める・起動する。", {"pod_id": _STR, "action": {"type": "string", "enum": ["start", "stop"]}},
+             ["pod_id", "action"]),
+        tool(RUNPOD_DELETE_TOOL, "ControlDeck が作った Pod・endpoint を削除する（利用者が RunPod で作った物は消せない）。",
+             {"kind": {"type": "string", "enum": ["pod", "endpoint"]}, "id": _STR}, ["kind", "id"]),
+        tool(RUNPOD_CREATE_ENDPOINT_TOOL, "RunPod の Serverless endpoint を vLLM の既製イメージとモデル名（Hugging Face）で作る。worker の最小は常に 0。推論ノードへ自動登録。",
+             {"name": _STR, "model": _STR, "gpu_id": _STR, "workers_max": {"type": "integer", "minimum": 1, "maximum": 3},
+              "idle_timeout_s": {"type": "integer", "minimum": 1, "maximum": 3600}, "dry_run": {"type": "boolean"}}, ["name", "model", "gpu_id"]),
+        tool(RUNPOD_AUTO_TOOL, "お任せ: モデル名と見込みの分数から、形（Serverless か Pod）・GPU を決めて準備する（release=true と id で片付け）。data_class は送る資料の区分（public・open・dev だけ可。空・不明・守る区分は断る）。",
+             {"model": _STR, "duration_min": {"type": "number", "minimum": 1, "maximum": 4320}, "data_class": {"type": "string", "maxLength": 40},
+              "release": {"type": "boolean"}, "id": _STR}, []),
+    ]
+
+
+async def _run_runpod_tool(name: str, arguments: dict[str, Any]) -> dict:
+    """誤りは例外にせず is_error で返す（橋が HTTP エラーを握りつぶすため）。"""
+    from app.models_mgmt import runpod
+    from app.models_mgmt import runpod_lifecycle as life
+
+    a = dict(arguments)
+    try:
+        if name == RUNPOD_LIST_TOOL:
+            o = await runpod.overview(refresh=True)
+            return {"spend_today": o["spend_today"], "remaining_usd": o.get("remaining_usd"), "blocked": o["block_reason"],
+                    "pods": [{k: p.get(k) for k in ("id", "name", "status", "gpu", "cost_per_hr", "created")} for p in o["pods"]][:20],
+                    "endpoints": [{k: e.get(k) for k in ("id", "name", "state", "models", "created")} for e in o["endpoints"]][:20],
+                    "recent_auto": o.get("auto_log", [])[:5], "warnings": o["warnings"][:3]}
+        if name == RUNPOD_GPUS_TOOL:
+            return {"gpus": [{k: g[k] for k in ("id", "name", "vram_gb", "price_secure", "price_community", "price_serverless", "available")}
+                             for g in (await life.gpu_catalog())[:40]]}
+        if name == RUNPOD_CREATE_POD_TOOL:
+            return await life.create_pod(**a)
+        if name == RUNPOD_POD_ACTION_TOOL:
+            return await runpod.pod_action(str(a.get("pod_id")), str(a.get("action")))
+        if name == RUNPOD_DELETE_TOOL:
+            if a.get("kind") == "pod":
+                return await life.delete_pod(str(a.get("id")))
+            return await life.delete_endpoint(str(a.get("id")))
+        if name == RUNPOD_CREATE_ENDPOINT_TOOL:
+            return await life.create_endpoint(**a)
+        if a.pop("release", False):
+            return await life.release(str(a.get("id")))
+        return await life.prepare(**a)
+    except (runpod.RunpodError, TypeError) as exc:
+        return {"is_error": True, "error": str(exc)[:400], "fix": "理由を読んで条件（見込み時間・GPU・上限）を直してください。守りの断りは回避できません"}
+
+
 # ---- Project Lab の実行の道具（P2a）。中身は project_lab の既存の関数を呼ぶだけ ----
 LAB_PROJECTS_TOOL = "control_deck.lab_projects"
 LAB_RUN_START_TOOL = "control_deck.lab_run_start"
@@ -1381,6 +1454,8 @@ async def list_tools(
         tools.extend(research_store.mcp_tool_definitions())
     if skill_serve.has_any("mcp"):
         tools.extend(_skill_tools())
+    if "settings.manage" in permissions and not readonly_worker:
+        tools.extend(_runpod_tool_definitions())
     tools.extend(t for t in _lab_tools(permissions) if not (readonly_worker and t["name"] in _WORKER_WRITE_TOOLS))
     tools.extend(_nexarch_tools(claims.get("project_id"), permissions))
     tools.extend(_swarm_tools(scope))
@@ -1478,6 +1553,15 @@ async def call_tool(
         import asyncio as _asyncio
 
         return await _asyncio.to_thread(_run_lab_tool, body.name, body.arguments, user, permissions, db, request)
+    if body.name in RUNPOD_TOOLS:
+        if "settings.manage" not in permissions:
+            raise HTTPException(status_code=404, detail="runpod toolが見つかりません")
+        out = await _run_runpod_tool(body.name, body.arguments)
+        if body.name in _RUNPOD_MUTATING:
+            audit.record(db, "runpod.mcp_tool", user=user, resource_type="runpod", resource_id=body.name.rsplit(".", 1)[-1], request=request,
+                         result="denied" if out.get("is_error") else "success",
+                         metadata={"tool": body.name.rsplit(".", 1)[-1], "id": str(body.arguments.get("id") or body.arguments.get("pod_id") or "")[:64]})
+        return out
     if body.name == RESEARCH_TOOL:
         return await _run_research(body.arguments, user, claims, db, request)
     if body.name in SKILL_TOOLS:
