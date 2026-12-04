@@ -16,6 +16,7 @@ import { IconPlus, IconSearch, IconTrash, IconX } from "../../../components/icon
 import { Skeleton, SegmentedTabs, secondaryButtonClass } from "../../../components/ui";
 import { useAuth } from "../../../stores";
 import { AddStandardSheet } from "./AddStandardSheet";
+import { AddBookSheet } from "./AddBookSheet";
 import { AutoSaveToggle } from "./ResearchView";
 import { DeleteConfirm, TrashSheet, groupOf } from "./DeleteDocs";
 import { CATEGORIES, CATEGORY_LABEL, Highlight, SECTION_NAME, SectionBadge, StatusBadge } from "./parts";
@@ -27,6 +28,7 @@ const COLUMNS: Record<LibraryCategory, string> = {
   patent: "md:grid-cols-[10.5rem_minmax(0,1fr)_11rem_6rem]",
   standard: "md:grid-cols-[11rem_minmax(0,1fr)_5rem_5.5rem]",
   paper: "md:grid-cols-[minmax(0,1fr)_10rem_6rem]",
+  book: "md:grid-cols-[minmax(0,1fr)_12rem_5rem_4.5rem]",
   general: "md:grid-cols-[minmax(0,1fr)_10rem_6rem]",
   research: "md:grid-cols-[minmax(0,1fr)_9rem_6rem]",
 };
@@ -34,6 +36,7 @@ const HEAD: Record<LibraryCategory, string[]> = {
   patent: ["公報番号", "題名・要約", "出願人", "公開日"],
   standard: ["発行元・番号", "題名・要約", "版", "状態"],
   paper: ["題名・要約", "置き場所", "取り込み"],
+  book: ["題名・要約", "著者・出版社", "年", "章"],
   general: ["題名・要約", "置き場所", "取り込み"],
   research: ["問い・答え", "根拠・主張", "調べた日"],
 };
@@ -41,6 +44,7 @@ const EMPTY_TEXT: Record<LibraryCategory, string> = {
   patent: "特許公報はまだありません。Patent の「公報」で取得するか、「取り込みと設定」から入れると、ここに並びます。",
   standard: "規格はまだありません。番号と入手のしかたを入れると、本文を保存できるか・AI に使えるかを判定して登録します。",
   paper: "論文はまだありません。「取り込みと設定」から PDF を入れると、ここに並びます。",
+  book: "本はまだありません。「本を入れる」から DRM の無い PDF・EPUB を入れると、章ごとに読み取ってここに並びます。",
   general: "一般の資料はまだありません。「取り込みと設定」から入れると、ここに並びます。",
   research: "調査はまだありません。AI アシスタントで Web 調査などをすると、答えと根拠の資料がここに入ります。",
 };
@@ -62,6 +66,8 @@ export function Library({ category, onCategory, onOpen, onManage, onSearchAll }:
   const can = useAuth((s) => s.can);
   const [adding, setAdding] = useState(false);
   const addStandard = category === "standard" && can("workflows.edit");
+  const addBook = category === "book" && can("workflows.edit");
+  const [addingBook, setAddingBook] = useState(false);
   const [text, setText] = useState("");
   const q = useDebounced(text.trim(), 220);
   const [filters, setFilters] = useState(EMPTY_FILTERS);
@@ -131,6 +137,10 @@ export function Library({ category, onCategory, onOpen, onManage, onSearchAll }:
               className="-mr-2 grid h-9 w-9 shrink-0 place-items-center rounded-full text-zinc-400 hover:bg-zinc-100 hover:text-zinc-700 dark:hover:bg-zinc-800 dark:hover:text-zinc-200"><IconX /></button>
           )}
         </div>
+        {addBook && (
+          <button type="button" aria-label="本を入れる" title="本を入れる" onClick={() => setAddingBook(true)}
+            className="inline-flex h-11 shrink-0 items-center gap-1 rounded-xl bg-accent-600 px-3 text-sm font-medium text-white hover:bg-accent-700"><IconPlus aria-hidden />本を入れる</button>
+        )}
         {addStandard && (
           <button type="button" aria-label="規格を登録" title="規格を登録" onClick={() => setAdding(true)}
             className="inline-flex h-11 shrink-0 items-center gap-1 rounded-xl bg-accent-600 px-3 text-sm font-medium text-white hover:bg-accent-700"><IconPlus aria-hidden />登録</button>
@@ -140,6 +150,9 @@ export function Library({ category, onCategory, onOpen, onManage, onSearchAll }:
         <SegmentedTabs ariaLabel="分類" value={category} onChange={onCategory}
           tabs={CATEGORIES.map(([id, label]) => [id, data ? `${label} ${data.counts[id].toLocaleString()}` : label] as const)} />
       </div>
+      {category === "book" && (
+        <p data-testid="book-policy" className="text-xs text-zinc-500">本は機密として保存し、手元の LLM だけで使います（クラウドへは渡しません）。</p>
+      )}
       {category === "research" && <AutoSaveToggle canEdit={can("workflows.edit")} />}
       {data && <Filters data={data} category={category} filters={filters} set={set} />}
       <div className="flex min-h-9 flex-wrap items-center gap-x-3 gap-y-1 text-xs text-zinc-500">
@@ -174,7 +187,7 @@ export function Library({ category, onCategory, onOpen, onManage, onSearchAll }:
       ) : data.items.length === 0 ? (
         <Empty data={data} category={category} q={q} filtered={filtered} broad={broad}
           onBroad={() => setBroad(true)} onClear={() => setFilters(EMPTY_FILTERS)} onCategory={onCategory} onManage={onManage}
-          onAddStandard={addStandard ? () => setAdding(true) : undefined} />
+          onAddStandard={addStandard ? () => setAdding(true) : undefined} onAddBook={addBook ? () => setAddingBook(true) : undefined} />
       ) : (
         <div className={`overflow-hidden rounded-2xl border border-zinc-200 bg-white shadow-sm transition-opacity dark:border-zinc-800 dark:bg-zinc-900 ${isFetching ? "opacity-70" : ""}`}>
           <div aria-hidden className={`hidden gap-3 border-b border-zinc-200 bg-zinc-50 px-4 py-2 text-[11px] font-medium text-zinc-500 md:grid dark:border-zinc-800 dark:bg-zinc-900/60 ${COLUMNS[category]}`}>
@@ -218,6 +231,7 @@ export function Library({ category, onCategory, onOpen, onManage, onSearchAll }:
       {confirm && <DeleteConfirm groups={groups} extraRefs={extraRefs} onClose={() => setConfirm(false)} onDone={() => { setConfirm(false); stopSelecting(); }} />}
       {trashOpen && <TrashSheet onClose={() => setTrashOpen(false)} />}
       {adding && <AddStandardSheet onClose={() => setAdding(false)} />}
+      {addingBook && <AddBookSheet onClose={() => setAddingBook(false)} />}
     </div>
   );
 }
@@ -262,7 +276,7 @@ function Filters({ data, category, filters, set }: {
       </div>
     );
   }
-  if (category === "standard" && data.facets.publishers.length > 0) {
+  if ((category === "standard" || category === "book") && data.facets.publishers.length > 0) {
     return (
       <div className="space-y-2">
         <div role="group" aria-label="発行元" className={row}>
@@ -274,7 +288,13 @@ function Filters({ data, category, filters, set }: {
             </button>
           ))}
         </div>
-        {data.facets.statuses.length > 1 && (
+        {category === "book" && data.facets.years.length > 1 && (
+          <select aria-label="出版年" className={selectClass} value={filters.year} onChange={(e) => set({ year: e.target.value })}>
+            <option value="">出版年: すべて</option>
+            {data.facets.years.map((y) => <option key={y.name} value={y.name}>{y.name} 年（{y.count}）</option>)}
+          </select>
+        )}
+        {category === "standard" && data.facets.statuses.length > 1 && (
           <select aria-label="状態" className={selectClass} value={filters.status} onChange={(e) => set({ status: e.target.value })}>
             <option value="">状態: すべて</option>
             {data.facets.statuses.map((s) => <option key={s.name} value={s.name}>{statusName(s.name)}（{s.count}）</option>)}
@@ -351,6 +371,17 @@ function Row({ item, q, expert }: { item: LibraryItem; q: string; expert: boolea
       </>
     );
   }
+  if (item.category === "book") {
+    const by = [item.authors?.join("、"), item.publisher].filter(Boolean).join(" / ");
+    return (
+      <>
+        <Body item={item} q={q} />
+        <span className="min-w-0 truncate text-xs text-zinc-600 md:whitespace-normal md:[overflow-wrap:anywhere] dark:text-zinc-400">{by || <span className="hidden md:inline">{dash}</span>}</span>
+        <span className="num text-xs text-zinc-500">{item.year ?? dash}</span>
+        <span className="num text-xs text-zinc-500">{item.chapters ? `${item.chapters} 章` : dash}</span>
+      </>
+    );
+  }
   if (item.category === "research") {
     return (
       <>
@@ -370,9 +401,9 @@ function Row({ item, q, expert }: { item: LibraryItem; q: string; expert: boolea
   );
 }
 
-function Empty({ data, category, q, filtered, broad, onBroad, onClear, onCategory, onManage, onAddStandard }: {
+function Empty({ data, category, q, filtered, broad, onBroad, onClear, onCategory, onManage, onAddStandard, onAddBook }: {
   data: LibraryPage; category: LibraryCategory; q: string; filtered: boolean; broad: boolean;
-  onBroad: () => void; onClear: () => void; onCategory: (c: LibraryCategory) => void; onManage: () => void; onAddStandard?: () => void;
+  onBroad: () => void; onClear: () => void; onCategory: (c: LibraryCategory) => void; onManage: () => void; onAddStandard?: () => void; onAddBook?: () => void;
 }) {
   const others = CATEGORIES.filter(([id]) => id !== category && data.counts[id] > 0);
   if (!q && !filtered) {
@@ -380,8 +411,10 @@ function Empty({ data, category, q, filtered, broad, onBroad, onClear, onCategor
       <Notice>
         <span className="grid h-12 w-12 place-items-center rounded-2xl bg-accent-600/10 text-2xl" aria-hidden>📚</span>
         <p className="max-w-md leading-relaxed">{EMPTY_TEXT[category]}</p>
-        {category !== "standard" ? <button type="button" className={secondaryButtonClass} onClick={onManage}>取り込みと設定</button>
-          : onAddStandard && <button type="button" className={secondaryButtonClass} onClick={onAddStandard}>規格を登録</button>}
+        {category === "book" && <p className="max-w-md text-xs text-zinc-500">機密として保存し、手元の LLM だけで使います（クラウドへは渡しません）。</p>}
+        {category === "standard" ? (onAddStandard && <button type="button" className={secondaryButtonClass} onClick={onAddStandard}>規格を登録</button>)
+          : category === "book" && onAddBook ? <button type="button" className={secondaryButtonClass} onClick={onAddBook}>本を入れる</button>
+          : <button type="button" className={secondaryButtonClass} onClick={onManage}>取り込みと設定</button>}
       </Notice>
     );
   }

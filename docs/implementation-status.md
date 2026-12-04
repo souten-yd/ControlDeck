@@ -9,6 +9,21 @@
 - 画面: 取り込み（PDF を選んだとき）・作り直し・コレクションの設定（既定）に品質の段の選択（説明と時間の目安つき）。図表の読み直しに「画像のみ」「食い違い」の札。
 - 試験: `tests/test_ingest_quality_tiers.py`（15 件）。既存の試験のうち「local_only は VLM へ渡さない」を前提にしたもの（test_reader_harness・test_pdf_all_pages・test_policy_sheet）は新しい決まり（prohibited だけ渡さない）へ直した。E2E `knowledge-ingest-quality.spec.ts`。route-map・test-catalog・feature-map を作り直し。
 
+## 2026-12-04 Knowledge に「本」の入口
+
+- 利用者「DRM フリーの買った本の PDF を、規格などとの統一抽出機能で図書として保存し、調査・検索に再利用したい」。
+- 入口: 資料 › 本 の「本を入れる」（空のときも同じ）→ `POST /knowledge/books/pdf-jobs`（knowledge の編集権限）。資料集 `books`（分野 general・種類 book・機密）は `knowledge/books.py` が無ければ作る。読み取りは既存の pdf-jobs と同じ Job・塊ごとの再開・`reader/register.ingest_file`（種類 book の方針＝常に機密・local_only、profile book で章ごと）。新しい読み取りの系統は作っていない。EPUB も可。
+- 書庫: `library.CATEGORIES` に book。行は meta.book から題名・著者・出版社・年・ISBN（番号）・章の数。発行元・年で絞れ、著者でも検索できる。
+- 守り: 本の文書は local_only なので、クラウド向けの検索・文脈には返らない（`documents.allowed_for`）。`protection.is_protected_collection` は種類の既定が local_only の資料集（本）も守る側として読む（LLM を呼ぶ前の関所）。串刺し検索では一般の分野の文書として手元の検索にだけ出る。新しい関所は作っていない。
+- 試験: `test_knowledge_books.py`、E2E `knowledge-books.spec.ts`（320px・1280px）。
+- 未確認: 実際の本の PDF（試験は自作の EPUB のみ）・埋め込みの付く本番の取り込み・大きな本の所要時間。
+## 2026-12-04 開発の物差し（掲示板・スキル計画の段 0）`./deck.sh dev-metrics`
+
+- 計画 `docs/PLAN-board-and-skills.md` 段 0（origin の `docs/board-skills-plan` ブランチ。`docs/HANDOFF-board-and-skills.md` は未取り込みのため、取り込み後に「段 0 済み」を追記する）。対策の前の基準を週ごとに出す。読み取りだけ。
+- `backend/app/maintenance/dev_metrics.py`。数える元: 関門の記録（`~/.local/share/controldeck-gate/q-*.log`。日付は更新日から逆算・`N#` の Noesis の行は除く）・GitHub の PR（`gh pr list` の読み取り。files を含む一括は 504 になるので日付の窓で取り、上限に達した窓は割る）・試験の台帳（`testledger.store_dir()`・読み取り専用・`testharness.readers.fingerprint` を再利用）・利用者の訂正（`<data_dir>/dev-metrics/events.jsonl`、`record_event` / `./deck.sh dev-metrics record <PR 番号> correction|user_edit`）。
+- 外から見えた直し（PR あたり）= max(関門の不合格, 関門の回数 - 1) + 訂正 + マージ後 7 日以内の直しの PR 数。マージ後の直し = 題名が fix/修正/直す…の PR が、同じコードのファイルを 7 日以内に触ったもの（docs・生成物・多くの PR が毎回触る共有の登録簿は除く）。再発 = 同じ指紋が「同じ branch で同じ試験が通った」か「台帳が fixed にした」後にまた failed（揺れは除く）。取れない源は 0 でなく「未計測」。費用は記録が無く常に未計測。
+- 保存は `<data_dir>/dev-metrics/weekly.json`（`--no-save` で書かない）。試験 `backend/tests/test_dev_metrics.py`。
+- 限界: 関門の記録は 2026-12-03 以降の分だけ（それ以前の PR は関門 未計測）。試験の台帳も 12-01 以降。変更失敗率は「同じファイルを後から fix の題名で直した」上限寄りの値（連続する小さな直しの連鎖を含む）。
 ## 2026-12-04 Nexarch のチームの画面の緑を控えめに
 
 - 利用者「ネクサークの緑がクドイので改善して」。済みの段・済みの仕事の札・線・取り込みの印を、塗りつぶしの緑から淡い色（emerald の 15% の地・灰の線・白の札）へ。強い緑は全体の完了の印（完了の札の丸い印と、時系列の「完了」）だけに残した。完了の札はグラデーションと影をやめて白の札に。

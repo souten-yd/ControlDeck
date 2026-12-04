@@ -111,7 +111,7 @@ export interface LayoutSummary {
   pages: { n: number; w: number; h: number; method: string; tables: number; figures: number }[];
 }
 /** 資料の一覧（分類ごとの閲覧）。backend/app/knowledge/library.py と対になる。まだ meta に無い項目は空で届く。 */
-export type LibraryCategory = "patent" | "standard" | "paper" | "general" | "research";
+export type LibraryCategory = "patent" | "standard" | "paper" | "book" | "general" | "research";
 export interface LibraryHit { field: string; text: string; page?: number | null; exact?: boolean }
 /** 同じ公報の、別の文書（公開のページと手元の PDF など）。一覧は 1 件にまとめて見せ、詳細で出どころを並べる。 */
 export interface LibraryCopy {
@@ -139,6 +139,8 @@ export interface LibraryItem {
   number: string; title: string; title_ja: string; date: string; year: number | null;
   assignees?: string[]; inventors?: string[]; section?: string; sections?: string[]; cpc?: string[]; country?: string; legal_status?: string;
   publisher?: string; revision?: string; status?: string; source?: string;
+  /** 本: 著者・章の数（番号は ISBN） */
+  authors?: string[]; chapters?: number;
   created_by?: string; evidence_count?: number; claims_count?: number;
   hit?: LibraryHit;
 }
@@ -241,6 +243,9 @@ export const knowledgeApi = {
   document: (ref: string) => api<DocumentDetail>(`/knowledge/documents/${encodeURIComponent(ref)}`),
   addPdf: (collection: string, path: string, title: string, quality?: string) =>
     api<{ job_id: string }>(`/knowledge/collections/${encodeURIComponent(collection)}/pdf-jobs`, { method: "POST", json: { path, title, quality } }),
+  /** 本（PDF・EPUB）を本の資料集へ入れる（機密・手元の LLM だけ。資料集は無ければ作られる） */
+  addBook: (path: string, title: string, quality?: string) =>
+    api<{ job_id: string }>("/knowledge/books/pdf-jobs", { method: "POST", json: { path, title, quality } }),
   ranges: (ref: string) =>
     api<DocRanges>(`/knowledge/documents/${encodeURIComponent(ref)}/ranges`),
   summarize: (ref: string, start: number, end: number | null, force = false) =>

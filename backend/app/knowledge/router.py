@@ -90,7 +90,7 @@ async def find(body: FindBody, user: User = VIEW):
 
 @router.get("/documents")
 async def list_documents(
-        category: str = Query("patent", pattern="^(patent|standard|paper|general|research|all)$"),
+        category: str = Query("patent", pattern="^(patent|standard|paper|book|general|research|all)$"),
         section: str = Query("", max_length=1), q: str = Query("", max_length=2000),
         assignee: str = Query("", max_length=300), publisher: str = Query("", max_length=120),
         year: int | None = Query(None, ge=1700, le=2200), status: str = Query("", max_length=40),
@@ -632,12 +632,9 @@ def ingest_quality_set(body: QualityDefaultBody, request: Request, user: User = 
     return {"default": body.default}
 
 
-@router.post("/collections/{name}/pdf-jobs", status_code=201)
-async def pdf_job(name: str, body: PdfJobBody, request: Request, user: User = Depends(EDIT), db=Depends(get_db)):
-    """PDF を取り込む（文章・OCR・図・図表の説明）。ファイルはファイル管理の許可ルートの中から選ぶ。"""
+async def _start_pdf_job(name: str, body: PdfJobBody, request: Request, user: User, db) -> dict:
     from app.files.service import FileAccessError, resolve
     from app.jobs import service as jobs
-    from app.knowledge import ingest
     from app.workflows import rag
 
     try:
@@ -660,6 +657,25 @@ async def pdf_job(name: str, body: PdfJobBody, request: Request, user: User = De
     audit.record(db, "knowledge.add_pdf", user=user, resource_type="knowledge", resource_id=name, request=request,
                  metadata={"job_id": job.id, "file": path.name, "quality": quality or "default"})
     return {"job_id": job.id}
+
+
+@router.post("/collections/{name}/pdf-jobs", status_code=201)
+async def pdf_job(name: str, body: PdfJobBody, request: Request, user: User = Depends(EDIT), db=Depends(get_db)):
+    """PDF を取り込む（文章・OCR・図・図表の説明）。ファイルはファイル管理の許可ルートの中から選ぶ。"""
+    return await _start_pdf_job(name, body, request, user, db)
+
+
+@router.post("/books/pdf-jobs", status_code=201)
+async def book_job(body: PdfJobBody, request: Request, user: User = Depends(EDIT), db=Depends(get_db)):
+    """本（PDF・EPUB）を本の資料集（books。なければ作る）へ取り込む。読み取りは pdf-jobs と同じ（種類 book の入口の方針・profile）。
+    本は常に機密・手元の LLM だけ（クラウドへは渡さない）。"""
+    from app.knowledge import books
+
+    try:
+        await asyncio.to_thread(books.ensure_collection)
+    except store.KnowledgeError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return await _start_pdf_job(books.COLLECTION, body, request, user, db)
 
 
 # ---- 一括取り込み・書き出し（NDJSON/CSV） ----

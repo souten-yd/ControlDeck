@@ -231,7 +231,8 @@ def collection_names(conversations: bool = False) -> dict[str, list[str]]:
 def _type_of(ref: str, rows: dict[str, dict]) -> str:
     if ref.startswith("news:"):
         return "news"
-    return (rows.get(ref) or {}).get("category") or "general"
+    category = (rows.get(ref) or {}).get("category") or "general"
+    return "general" if category == "book" else category   # 本は一般の分野の検索（種類 book は一覧の分類。守りは文書の方針が決める）
 
 
 def _norm_number(text: str) -> str:

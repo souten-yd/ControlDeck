@@ -19,7 +19,7 @@ from typing import Iterable
 from app.knowledge import biblio as biblio_ids
 from app.knowledge import documents, store, textproc
 
-CATEGORIES = ("patent", "standard", "paper", "general", "research")
+CATEGORIES = ("patent", "standard", "paper", "book", "general", "research")
 SHARDS = ("patents", "standards", "general")          # ニュースと会話の資料は「資料の管理」に出さない
 SECTIONS = {"A": "生活必需品", "B": "処理操作・運輸", "C": "化学・冶金", "D": "繊維・紙",
             "E": "固定構造物", "F": "機械工学・照明・加熱", "G": "物理学", "H": "電気"}
@@ -31,9 +31,11 @@ TOP_LIMIT = 6               # 候補の先出し（全分類）
 FACET_LIMIT = 60
 _PATHS = ("category", "summary", "pub_number", "pub_date", "country", "title", "title_ja", "assignees", "inventors",
           "cpc", "ipc", "section", "legal_status", "publisher", "doc_number", "revision", "issue_date", "status",
-          "biblio", "standard", "created_by", "evidence_count", "claims_count")
+          "biblio", "standard", "created_by", "evidence_count", "claims_count",
+          "book.title", "book.authors", "book.publisher", "book.year", "book.isbn")
 _SQL = ("SELECT d.id, d.title, d.source, d.sensitivity, d.ai_use, d.created, c.name AS collection, "
         "CASE WHEN json_valid(d.meta) THEN json_extract(d.meta, " + ", ".join(f"'$.{p}'" for p in _PATHS) + ") END AS m, "
+        "CASE WHEN json_valid(d.meta) THEN json_array_length(d.meta, '$.book.toc') END AS book_chapters, c.kind AS ckind, "
         "(SELECT group_concat(i.scheme || char(31) || CASE WHEN i.raw<>'' THEN i.raw ELSE i.value END, char(30)) "
         " FROM identifiers i WHERE i.doc_id=d.id AND i.own=1) AS idents, "
         "EXISTS(SELECT 1 FROM document_assets a WHERE a.doc_id=d.id AND a.role='original') AS has_original "
@@ -78,6 +80,8 @@ def _row(shard: str, r) -> dict:
     idents = [tuple(part.split("\x1f", 1)) for part in (r["idents"] or "").split("\x1e") if "\x1f" in part]
     by_scheme = {scheme: raw for scheme, raw in reversed(idents)}
     category = m.get("category") if m.get("category") in CATEGORIES else ""
+    if not category and (r["ckind"] == "book" or m.get("book.title") is not None or m.get("book.isbn") is not None):
+        category = "book"   # 本（reader/book.py）。meta.book は取り込みの入口が書く。本の資料集に入った文書は本として並べる
     if not category:
         if shard == "standards":
             category = "standard"
@@ -116,6 +120,11 @@ def _row(shard: str, r) -> dict:
                    revision=_text(m.get("revision")) or _text(std.get("edition")),
                    status=_text(m.get("status")) or _text(std.get("status")) or "unknown",
                    date=_text(m.get("issue_date")))
+    elif category == "book":
+        year = m.get("book.year") if isinstance(m.get("book.year"), int) else None
+        row.update(number=_text(m.get("book.isbn")), title=_text(m.get("book.title")) or stored, title_ja=_text(m.get("title_ja")),
+                   authors=_names(m.get("book.authors")), publisher=_text(m.get("book.publisher")),
+                   chapters=int(r["book_chapters"] or 0), date=str(year) if year else "")
     elif category == "research":
         row.update(number="", title=stored, title_ja="", source=_text(r["source"]), date=time.strftime("%Y-%m-%d", time.localtime(float(r["created"] or 0))),
                    created_by=_text(m.get("created_by")), evidence_count=int(m.get("evidence_count") or 0),
@@ -223,7 +232,7 @@ def _sort_key(row: dict):
 
 
 _FIELDS = (("番号", "number"), ("題名", "title_ja"), ("題名", "title"), ("出願人", "assignees"),
-           ("発明者", "inventors"), ("発行元", "publisher"), ("要約", "summary"))
+           ("発明者", "inventors"), ("発行元", "publisher"), ("著者", "authors"), ("要約", "summary"))
 
 
 def _field_hit(row: dict, terms: list[str]) -> dict | None:
@@ -298,7 +307,7 @@ def browse(*, category: str = "patent", section: str = "", q: str = "", assignee
            year: int | None = None, status: str = "", sort: str = "", match: str = "strict", page: int = 1,
            per_page: int = 50, query_vector=None, model: str = "", refs_only: bool = False) -> dict:
     if category not in CATEGORIES + ("all",):
-        raise store.KnowledgeError("category は patent / standard / paper / general / research / all")
+        raise store.KnowledgeError("category は patent / standard / paper / book / general / research / all")
     if match not in MATCHES or (sort and sort not in SORTS):
         raise store.KnowledgeError("sort は newest / relevance、match は strict / broad")
     q = (q or "").strip()

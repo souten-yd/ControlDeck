@@ -10,6 +10,10 @@
 
 最終更新: 2026-11-29 Nexarch タスク #5（文書）で R3-6 の一括取り込み・書き出しと CLI の完了を反映 — 前回は 2026-11-22 K3（知識マップ・技術仮説のリンク）を追加（K1a・K1b・K2・K3 完了、GLM-5.3、開発の箱の OpenCode）
 
+## 本の入口（2026-12-04）
+
+資料 › 本 から DRM の無い PDF・EPUB を入れる（`POST /knowledge/books/pdf-jobs`・`knowledge/books.py`・資料集 `books`）。読み取りは reader の統一系統、方針は常に機密・local_only（クラウドへは出ない）。書庫の本の欄は `library.py`（meta.book）。詳細は `docs/implementation-status.md` の同日の節。残り: 実物の本での所要時間・章の分け方の確認、本の詳細画面（目次表示）は未着手。
+
 ## 1. 目的と利用者の決定（時系列）
 
 | 日付 | 利用者の発言・決定 |
