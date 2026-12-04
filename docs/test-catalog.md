@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 394 ファイル、4399 テスト（目的の未記入 7 ファイル）
+- backend: 395 ファイル、4405 テスト（目的の未記入 7 ファイル）
 - E2E: 189 spec、479 テスト
 
 ## backend（backend/tests）
@@ -4796,6 +4796,17 @@
 - `test_verify_report_records_per_source_and_reports_without_extra_llm_calls` — per_source は照合の副産物なので、LLM の呼び出し回数は検証の機能を切った場合と同じ。
 - `test_saved_real_reports_move_the_metrics` — 保存済みの本文（公開の Web の資料の調査）。前の物差しが 0.6〜0.9 で、付け直しで精度・再現が上がり、出典の付いた文の割合は下がらない。
 
+### backend/tests/test_research_context.py
+
+目的: Deep Research 段 1（資料の渡し方）の回帰試験。 目的: 本文の先頭 6,000 字切りをやめ、関連する塊・学びのメモ・章ごとの渡し分け・文脈超過の切り詰め・探索の停止が働くこと、 および context_mode=False では従来の挙動のままであること（段ごとに入・切で物差しを比べるため）。 根拠: docs/PLAN-deepresearch-product-level.md 段 1（OSS 調査 1・2・3・6）。模擬の LLM・取得だけを使い、外へは出ない。
+
+- `test_validate_note_rejects_bad_refs_marks_and_numbers`
+- `test_pick_passages_finds_text_beyond_first_6000_chars`
+- `test_complete_shrinking_retries_only_on_context_errors`
+- `test_context_mode_passes_relevant_chunks_notes_and_stops_when_nothing_new`
+- `test_legacy_mode_cuts_at_6000_and_makes_no_note_calls`
+- `test_context_overflow_in_section_retries_with_less_material`
+
 ### backend/tests/test_research_evidence.py
 
 目的: 調査の結果を根拠の資料ごと知識の DB へ入れる（knowledge/research.py）の試験。 目的: (1) 調査と根拠は intake を通り、判定シートの行（c-research-bound・c-conversation）が扱いを決める。 (2) 守る資料・守る会話に結び付いた調査と、その根拠の Web ページは機密・手元の LLM だけで外へ出ない（MCP も返さない）。 (3) 同じ Web ページを何度調べても重ねて作らない・知識の中の文書は新しく作らず ref で結ぶ。 (4) 答えの文の印（[R1]）から根拠の本文のどこに拠るかが meta に残る。(5) 逆引き（この資料を根拠にした調査）・MCP の道具・設定・会話の終わりの自動保存。 評価: 隔離した data に直接入れ、関数と API の結果を確かめる（外への取得はしない）。 対象: feature:knowledge, file:backend/app/knowledge/research.py 根拠: 2026-12-02 利用者「AI アシスタントなどでも調査した結果は、その根拠となる資料含めてデータベースに格納し、根拠資料として参照できるようにすること」。
@@ -7805,7 +7816,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 583・試験 4878・目的の未記入 2（ラベル無しの従来の説明 175・対象を書いていない 402）
+- 試験ファイル 584・試験 4884・目的の未記入 2（ラベル無しの従来の説明 175・対象を書いていない 403）
 - 対象が消えた試験（統廃合の候補）: 12 件
 
   - `backend/tests/test_commander_teams.py`: `api:GET /commander/teams`（api の一覧に無い（消えた・改名した））
@@ -7830,7 +7841,7 @@
 | `alerts` | 2 | 10 |
 | `app-studio` | 4 | 1 |
 | `apps` | 8 | 5 |
-| `assistant` | 5 | 41 |
+| `assistant` | 5 | 42 |
 | `auth-access` | 16 | 47 |
 | `diagnostics` | 3 | 13 |
 | `features-registry` | 10 | 19 |
@@ -7858,7 +7869,7 @@
 | `system` | 4 | 11 |
 | `terminal` | 9 | 10 |
 | `web-egress` | 0 | 10 |
-| `workflows` | 35 | 40 |
+| `workflows` | 35 | 41 |
 
 試験の無い機能: `memory`
 

@@ -123,6 +123,8 @@ def _research() -> list[dict]:
                     {"name": "llm_reserve", "label": f"Deep Research が他の利用者のために空けておく枠（{rk.LIMITS['llm_reserve'][0]}〜{rk.LIMITS['llm_reserve'][1]}。0 は空きを全部使う。今 {rk.limits()['llm_reserve']}）",
                      "configured": True, "plain": True},
                     {"name": "verify_minutes", "label": f"検証の段が主張を照合する時間の予算・分（{rk.LIMITS['verify_minutes'][0]}〜{rk.LIMITS['verify_minutes'][1]}。超えた分は未検証として記録。今 {rk.limits()['verify_minutes']}）",
+                     "configured": True, "plain": True},
+                    {"name": "dr_context", "label": f"Deep Research: 資料の渡し方を関連する塊＋学びのメモにする（0 か 1。0 は従来の先頭 6,000 字。ラウンドごとに LLM 呼び出しが 1 回増える。今 {rk.limits()['dr_context']}）",
                      "configured": True, "plain": True}],
          "used_by": "AI アシスタントの Web 調査・調査モード", "manage": ""},
     ]

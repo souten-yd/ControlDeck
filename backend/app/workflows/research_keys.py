@@ -26,7 +26,9 @@ MAX_EXTRA = 30
 # verify_minutes: 検証の段が LLM で主張を照合する時間の予算（分）。件数ではなく時間で区切る。超えた分は not_checked（決定論の検査は全件）
 # llm_parallel: 調査で LLM を呼ぶ処理の同時数。0 は自動（モデルの並列のスロット数から。会話に 1 つ残す）、1〜8 は固定の上書き
 LIMITS = {"read_per_aspect": (2, 10, 5), "max_sources": (5, 30, 20), "llm_parallel": (0, 8, 0), "llm_reserve": (0, 4, 0),
-          "verify_minutes": (1, 120, 20)}   # 名前: (最小, 最大, 既定)
+          "verify_minutes": (1, 120, 20),
+          # Deep Research の製品並み化（docs/PLAN-deepresearch-product-level.md）。0=従来どおり・1=入。環境変数 CD_DR_<名前>=0/1 が設定より優先（物差しの入・切の比較用）
+          "dr_context": (0, 1, 1)}   # 名前: (最小, 最大, 既定)
 
 
 class ResearchKeyError(ValueError):
@@ -108,6 +110,16 @@ def limits() -> dict[str, int]:
         except (TypeError, ValueError):
             out[name] = default
     return out
+
+
+def flag(name: str) -> bool:
+    """段ごとの入・切（LIMITS の 0/1 の項目）。環境変数 CD_DR_<NAME> が設定より優先。"""
+    import os
+
+    env = os.environ.get(f"CD_{name.upper()}")
+    if env in ("0", "1"):
+        return env == "1"
+    return bool(limits().get(name, LIMITS[name][2]))
 
 
 def set_limits(values: dict[str, str]) -> None:
