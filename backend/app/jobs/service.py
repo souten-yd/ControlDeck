@@ -250,7 +250,10 @@ PROGRESS_DB_INTERVAL = 10.0  # 進み具合を DB へ書く最短の間隔（秒
 
 def _schedule_progress_db(job: Job, *, force: bool = False) -> None:
     """動いている Job の状態・進み具合を DB へ書く。最短 PROGRESS_DB_INTERVAL 秒おき（間に出た進みは、間隔が空いたあとの 1 回に最新の値だけ書く）。
-    event loop の外（別スレッド）からの呼び出しでは何もしない。"""
+    event loop の外（別スレッド）からの呼び出しでは何もしない。jobs.create で作られていない Job（試験や呼び出し側が直接作った物）は DB に行が無いので書かない
+    （_db_write は行が無いと作るため、書くと誰にも管理されない行が残る）。"""
+    if _jobs.get(job.id) is not job:
+        return
     try:
         loop = asyncio.get_running_loop()
     except RuntimeError:
@@ -267,7 +270,7 @@ def _schedule_progress_db(job: Job, *, force: bool = False) -> None:
 
 async def _flush_progress_db(job: Job, delay: float) -> None:
     await asyncio.sleep(delay)
-    if job.status not in ("queued", "running"):
+    if job.status not in ("queued", "running") or _jobs.get(job.id) is not job:
         return                       # 終わった Job は最後の書き込みが済ませる
     job.last_progress_db_at = time.monotonic()
     await asyncio.to_thread(_db_write, job)

@@ -506,3 +506,18 @@ def test_refresh_api_plan_by_stage_and_refs(admin_client, tmp_path, monkeypatch)
     r = admin_client.get("/api/v1/knowledge/reader/refresh", params={"refs": ref, "stages": "text,layout,chunks,tables,graphs"})
     assert r.status_code == 200 and set(r.json()["by_stage"]) == {"text", "layout", "chunks", "tables", "graphs"}
     assert all(r.json()["by_stage"][k]["stale"] == 0 for k in ("text", "layout", "chunks"))
+
+
+def test_progress_never_writes_a_db_row_for_a_job_nobody_created(client, monkeypatch):
+    """目的: jobs.create を通らない Job（試験や呼び出し側が直接作った物）の set_progress が DB に行を作らない。
+    根拠: #930 の全体実行で test_opencode_recovery が揺れた（provider.run の set_progress が opencode.run の行を DB に残し、
+    次の試験の /jobs 一覧に紛れた）。_db_write は行が無いと作るため、管理外の Job は書かない。"""
+    monkeypatch.setattr(jobs, "PROGRESS_DB_INTERVAL", 0.0)
+
+    async def scenario():
+        stray = jobs.Job(id="stray-job-1", kind="opencode.run", title="管理外")
+        stray.set_progress("進み", 1, 2)
+        await asyncio.sleep(0.1)
+
+    asyncio.run(scenario())
+    assert _row("stray-job-1") is None
