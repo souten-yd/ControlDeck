@@ -1,20 +1,22 @@
-/** 文書の詳細（Knowledge の「資料」の中で、一覧と入れ替えて全幅で見る）。
+/** 資料の詳細（1 つの部品。Knowledge の「資料」ではページとして、探すの結果・出典の印・Patent からはシートの中で、同じ物を出す）。
  *
- *  上から: 番号と題名 → 要約 → 特許なら「課題・解決手段・効果」「独立請求項」「書誌」、規格なら「適用範囲」「書誌」
- *  → 元の PDF のページと軽量な原本の見比べ → 図と表の一覧 → 本文 → 関係する文書。
- *  データがまだ無い項目のカードは出さない（要約だけは「まだありません」と知らせる）。
- *  取り出しの出どころ・座標・置き場所などはエキスパートの中。AI の分析・知識マップは既存の文書シートを開いて使う。 */
-import { useEffect, useState } from "react";
+ *  2026-12-04 の作り直し（docs/design-knowledge-ux.md。利用者「資料をクリックしたときに表示されるウィンドウがよく分からない」）:
+ *  前は「シート（AI の道具が並ぶ）」と「ページ（書誌・原本）」の 2 つの別の画面があり、シートは空の説明が縦に並んでいた。
+ *  1 つにまとめ、上から: 題名 → 扱い（公開か守る資料か・AI に使えるか。常に出す）→ 要約（あれば）→ 3 つの区画。
+ *    - 読む（既定）: 章（本）・本文・原本（元のページと軽量な原本）・図と表。ある物だけを切り替えの札に出す。
+ *    - 概要: 課題・解決手段・効果、適用範囲、請求項、書誌、同じ公報の文書、関係する文書。
+ *    - AI の道具: 訳す・要約する／知識を抜き出す／つながりを見る／AI に分析させる（DocTools。押した物だけ開く）。
+ *  データが無い項目は出さない。取り出しの出どころ・座標・置き場所・参照はエキスパートの中。 */
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
+import { Link } from "react-router-dom";
 import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
-import { knowledgeApi, AI_USE_LABEL, RELATION_LABEL, type DocumentDetail, type DocumentFigure, type DocumentTable } from "../../../api/knowledge";
+import { knowledgeApi, AI_USE_LABEL, RELATION_LABEL, type DocumentAsset, type DocumentDetail, type DocumentFigure, type DocumentTable } from "../../../api/knowledge";
 import { useExpert } from "../../../components/ExpertSwitch";
 import { IconChevronLeft } from "../../../components/icons";
 import { Skeleton } from "../../../components/ui";
-import { DocTranslate } from "../DocTranslate";
-import { FullTranslate } from "../FullTranslate";
 import { useAuth } from "../../../stores";
 import { DocMenu, detailGroup } from "./DeleteDocs";
-import { DocumentSheet } from "../DocumentSheet";
+import { DocTools } from "../DocTools";
 import { RebuildView } from "../RebuildView";
 import { CitedBy, ResearchSection } from "./ResearchView";
 import { CategoryBadge, SectionBadge, StatusBadge, SECTION_NAME } from "./parts";
@@ -22,6 +24,7 @@ import { BookChapters } from "./BookChapters";
 import { JobProgress } from "../JobProgress";
 import { RefreshStages } from "../RefreshStages";
 
+const MarkdownMessage = lazy(() => import("../../workflows/MarkdownMessage"));
 type Meta = Record<string, unknown>;
 const str = (v: unknown): string => (typeof v === "string" ? v.trim() : "");
 const list = (v: unknown): string[] => (typeof v === "string" ? [v] : Array.isArray(v) ? v : [])
@@ -76,22 +79,51 @@ function read(doc: DocumentDetail) {
   };
 }
 
-export function LibraryDocument({ docRef, onBack, onOpen }: { docRef: string; onBack: () => void; onOpen: (ref: string) => void }) {
+type DocTab = "read" | "info" | "tools";
+type ReadMode = "chapters" | "text" | "original" | "figures";
+const READ_LABEL: Record<ReadMode, string> = { chapters: "章", text: "本文", original: "原本", figures: "図・表" };
+
+/** 扱いの印（常に出す）: 公開か守る資料か、AI に使えるか。 */
+export function Handling({ doc }: { doc: Pick<DocumentDetail, "sensitivity" | "ai_use"> }) {
+  const open = doc.sensitivity === "public" && doc.ai_use === "allowed";
+  const tone = doc.ai_use === "prohibited" ? "border-zinc-300 bg-zinc-100 text-zinc-700 dark:border-zinc-600 dark:bg-zinc-800 dark:text-zinc-200"
+    : open ? "border-emerald-200 bg-emerald-50 text-emerald-800 dark:border-emerald-800 dark:bg-emerald-500/10 dark:text-emerald-200"
+    : "border-amber-300 bg-amber-50 text-amber-800 dark:border-amber-700 dark:bg-amber-500/10 dark:text-amber-200";
+  const text = doc.ai_use === "prohibited" ? "AI には使わない資料（利用条件）"
+    : open ? "公開の資料 · AI に使える"
+    : `守る資料 · ${doc.ai_use === "allowed" ? "クラウドの AI へ出さない" : AI_USE_LABEL[doc.ai_use] ?? doc.ai_use}`;
+  return <p data-testid="doc-handling" data-ai-use={doc.ai_use} data-sensitivity={doc.sensitivity} className={`inline-flex min-h-7 items-center rounded-lg border px-2 text-xs font-medium ${tone}`}>{text}</p>;
+}
+
+export function LibraryDocument({ docRef, onBack, onOpen, mode = "page", focus, onClose, detailLink = true }: {
+  docRef: string; onBack: () => void; onOpen: (ref: string) => void;
+  /** page: 「資料」の中のページ。sheet: シートの中（戻るボタンを出さず、「全画面で開く」を出す） */
+  mode?: "page" | "sheet";
+  /** 出典の印から開いたとき: 本文のこの抜き書きの所を出して印を付ける */
+  focus?: { quote: string; at?: number };
+  /** シートを閉じる（「全画面で開く」で移るとき） */
+  onClose?: () => void;
+  detailLink?: boolean;
+}) {
   const expert = useExpert();
-  const canDelete = useAuth((s) => s.can)("workflows.edit");
-  const [sheet, setSheet] = useState(false);
+  const can = useAuth((s) => s.can);
+  const canDelete = can("workflows.edit");
+  const canRefresh = can("settings.manage");
   const qc = useQueryClient();
+  const sheet = mode === "sheet";
+  const [tab, setTab] = useState<DocTab | null>(null);
   const [frontJob, setFrontJob] = useState<string | null>(null);
   const [frontError, setFrontError] = useState("");
-  const canRefresh = useAuth((s) => s.can)("settings.manage");
   const [rereadOpen, setRereadOpen] = useState(false);       // この本を読み直す（段を選ぶ欄）
   const [rereadJob, setRereadJob] = useState<string | null>(null);
-  const { data: doc, isLoading, isError } = useQuery({ queryKey: ["knowledge-doc", docRef], queryFn: () => knowledgeApi.document(docRef) });
+  // 詳細は本文の冒頭しか載せない。本文の中の出典の位置を探すときだけ全文を取る（1,400 ページの本で 800KB になるため）
+  const wantFull = Boolean(focus?.quote.trim());
+  const { data: doc, isLoading, isError } = useQuery({ queryKey: ["knowledge-doc", docRef, wantFull], queryFn: () => knowledgeApi.document(docRef, wantFull ? 400_000 : undefined) });
   const info = doc ? read(doc) : null;
   // 同じ公報の、ほかの文書（公開のページと手元の PDF）。一覧では 1 件にまとめているので、ここで出どころを並べる
-  const { data: copies } = useQuery({ queryKey: ["knowledge-doc-copies", docRef], queryFn: () => knowledgeApi.copies(docRef), staleTime: 60_000 });
-  useEffect(() => { window.scrollTo({ top: 0 }); document.querySelector("main")?.scrollTo?.({ top: 0 }); }, [docRef]);
-  const back = (
+  const { data: copies } = useQuery({ queryKey: ["knowledge-doc-copies", docRef], queryFn: () => knowledgeApi.copies(docRef), staleTime: 60_000, enabled: !sheet });
+  useEffect(() => { if (!sheet) { window.scrollTo({ top: 0 }); document.querySelector("main")?.scrollTo?.({ top: 0 }); } }, [docRef, sheet]);
+  const back = sheet ? null : (
     <button type="button" onClick={onBack} className="-ml-2 inline-flex min-h-11 items-center gap-1 rounded-xl px-2 text-sm text-accent-700 hover:bg-accent-600/10 dark:text-accent-300">
       <IconChevronLeft />一覧へ
     </button>
@@ -100,8 +132,14 @@ export function LibraryDocument({ docRef, onBack, onOpen }: { docRef: string; on
   if (isLoading || !doc || !info) return <div className="space-y-3">{back}<Skeleton className="h-24" /><Skeleton className="h-40" /></div>;
   const original = doc.assets.find((a) => a.role === "original");
   const pso: [string, string, string][] = ([["課題", info.problem, "problem"], ["解決手段", info.solution, "solution"], ["効果", info.effects, "effects"]] as [string, string, string][]).filter(([, text]) => text);
+  // 「資料」に並ぶ文書（特許・規格・一般の分野。ニュースと会話の資料は並ばない）だけ、全画面のページへ行ける
+  const inLibrary = sheet && detailLink && ["patents", "standards", "general"].includes(doc.ref.split(":")[0]) && doc.collection_kind !== "conversation";
+  const current: DocTab = tab ?? "read";
+  const tabs: [DocTab, string][] = [["read", "読む"], ["info", "概要"], ["tools", "AI の道具"]];
+  const byline = [info.category === "book" ? info.authors.slice(0, 3).join("、") : info.assignees.slice(0, 3).join("、"),
+    info.category === "book" && info.publisher, info.category === "book" && info.bookYear && `${info.bookYear} 年`, info.pubDate && `公開 ${info.pubDate}`, info.revision && `版 ${info.revision}`, info.issueDate && `発行 ${info.issueDate}`].filter(Boolean).join(" · ");
   return (
-    <article data-testid="library-document" className="space-y-4">
+    <article data-testid="library-document" data-mode={mode} className="space-y-4">
       {back}
       <header className="space-y-2">
         <div className="flex flex-wrap items-center gap-2">
@@ -111,32 +149,21 @@ export function LibraryDocument({ docRef, onBack, onOpen }: { docRef: string; on
           {info.number && <span className="num font-mono text-sm text-zinc-700 dark:text-zinc-200">{info.number}</span>}
           {info.category === "standard" && <StatusBadge status={info.status} />}
         </div>
-        <h2 className="text-xl font-semibold leading-snug tracking-tight [overflow-wrap:anywhere]">{info.titleJa || info.title}</h2>
+        <h2 className={`${sheet ? "text-lg" : "text-xl"} font-semibold leading-snug tracking-tight [overflow-wrap:anywhere]`}>{info.titleJa || info.title}</h2>
         {info.titleJa && info.title && info.titleJa !== info.title && <p className="text-sm text-zinc-500 [overflow-wrap:anywhere]">{info.title}</p>}
-        <p className="text-xs text-zinc-500">
-          {[info.category === "book" ? info.authors.slice(0, 3).join("、") : info.assignees.slice(0, 3).join("、"),
-            info.category === "book" && info.publisher, info.category === "book" && info.bookYear && `${info.bookYear} 年`, info.pubDate && `公開 ${info.pubDate}`, info.revision && `版 ${info.revision}`, info.issueDate && `発行 ${info.issueDate}`].filter(Boolean).join(" · ")}
-        </p>
+        {byline && <p className="text-xs text-zinc-500">{byline}</p>}
+        <Handling doc={doc} />
         <div className="-ml-3 flex flex-wrap items-center">
           {original && <a className={link} href={original.url} target="_blank" rel="noreferrer">原本の PDF</a>}
           {(doc.url || info.source.url) && <a className={link} href={doc.url || info.source.url} target="_blank" rel="noreferrer">元のページ</a>}
-          <button type="button" className={link} onClick={() => setSheet(true)}>分析・知識マップ</button>
+          {inLibrary && <Link className={link} data-testid="doc-open-page" to={`/knowledge?tab=collections&doc=${encodeURIComponent(doc.ref)}`} onClick={onClose}>全画面で開く</Link>}
           {info.category === "book" && canDelete && !frontJob && (info.authors.length === 0 || !info.publisher || !info.bookYear) && (
             <button type="button" className={link} data-testid="book-front" onClick={() => { setFrontError(""); knowledgeApi.bookFront([docRef]).then((r) => setFrontJob(r.job_id)).catch((e) => setFrontError(e instanceof Error ? e.message : String(e))); }}>本の情報を補う</button>
           )}
-          {info.category === "book" && canRefresh && original && !rereadJob && (
-            <button type="button" className={link} data-testid="book-reread" aria-expanded={rereadOpen} onClick={() => setRereadOpen((v) => !v)}>この本を読み直す</button>
-          )}
-          {canDelete && <DocMenu docRef={docRef} group={detailGroup(docRef, `${info.number} ${info.titleJa || info.title}`.trim(), copies?.copies)} onDeleted={onBack} />}
+          {!sheet && canDelete && <DocMenu docRef={docRef} group={detailGroup(docRef, `${info.number} ${info.titleJa || info.title}`.trim(), copies?.copies)} onDeleted={onBack} />}
         </div>
       </header>
 
-      {rereadOpen && !rereadJob && (
-        <section className={card} data-testid="book-reread-panel">
-          <h3 className={heading}>この本を読み直す</h3>
-          <RefreshStages refs={[docRef]} onStarted={(id) => { setRereadJob(id); setRereadOpen(false); }} startLabel="この本の古い段を読み直す" />
-        </section>
-      )}
       {rereadJob && (
         <JobProgress jobId={rereadJob} onFinished={(job) => {
           setRereadJob(null);
@@ -157,108 +184,230 @@ export function LibraryDocument({ docRef, onBack, onOpen }: { docRef: string; on
       )}
       {frontError && <p role="alert" className="text-sm text-red-600 dark:text-red-400">{frontError}</p>}
 
-      {copies?.copies && copies.copies.length > 1 && (
-        <section className={card} data-testid="doc-copies">
-          <h3 className={heading}>同じ公報の文書（出どころ）</h3>
-          <ul className="divide-y divide-zinc-100 dark:divide-zinc-800">
-            {copies.copies.map((c) => (
-              <li key={c.ref}>
-                <button type="button" disabled={c.ref === doc.ref} onClick={() => onOpen(c.ref)} aria-current={c.ref === doc.ref ? "true" : undefined}
-                  className="flex min-h-11 w-full flex-wrap items-center gap-x-2 gap-y-0.5 py-1.5 text-left text-sm enabled:hover:bg-zinc-50 dark:enabled:hover:bg-zinc-800/50">
-                  <span className="num font-mono text-xs text-zinc-700 dark:text-zinc-200">{c.number || "番号なし"}</span>
-                  <span className={`rounded-full px-2 py-0.5 text-[11px] font-medium ${c.protected ? "bg-amber-100 text-amber-800 dark:bg-amber-500/20 dark:text-amber-200" : "bg-emerald-100 text-emerald-800 dark:bg-emerald-500/20 dark:text-emerald-200"}`}>{c.protected ? "守る資料" : "公開"}</span>
-                  <span className="text-xs text-zinc-500">{c.has_original ? "手元の PDF" : "公報のページ"}{expert ? ` · ${c.collection} · ${c.ref}` : ""}</span>
-                  <span className="ml-auto text-xs text-zinc-400">{c.ref === doc.ref ? "表示中" : "開く ›"}</span>
-                </button>
-              </li>
-            ))}
-          </ul>
-          <p className="mt-2 text-[11px] leading-relaxed text-zinc-500">文書は別のままです。守る資料の扱い（ローカルの AI だけ・外へ出さない）は変わりません。</p>
+      {info.category !== "research" && info.summary && (
+        <section className={card} data-testid="doc-summary">
+          <h3 className={heading}>要約</h3>
+          <p className="text-sm leading-relaxed [overflow-wrap:anywhere]">{info.summary}</p>
+          {expert && Boolean(info.summaryModel || info.summaryAt) && (
+            <p className="num mt-2 text-[11px] text-zinc-400">{[info.summaryModel, formatWhen(info.summaryAt)].filter(Boolean).join(" · ")}</p>
+          )}
         </section>
       )}
 
-      {info.category === "research" && <ResearchSection docRef={doc.ref} onOpen={onOpen} />}
-      <CitedBy docRef={doc.ref} onOpen={onOpen} />
+      <div role="tablist" aria-label="資料の区画" className="sticky top-0 z-10 -mx-1 flex gap-1 rounded-xl bg-zinc-100 p-1 dark:bg-zinc-800">
+        {tabs.map(([id, label]) => (
+          <button key={id} type="button" role="tab" aria-selected={current === id} data-testid={`doc-tab-${id}`} onClick={() => setTab(id)}
+            className={`min-h-10 min-w-0 flex-1 truncate rounded-lg px-2 text-sm font-medium transition ${current === id ? "bg-white text-zinc-900 shadow-sm dark:bg-zinc-950 dark:text-white" : "text-zinc-500 hover:text-zinc-800 dark:text-zinc-400 dark:hover:text-zinc-200"}`}>{label}</button>
+        ))}
+      </div>
 
-      {info.category !== "research" && (
-      <section className={card} data-testid="doc-summary">
-        <h3 className={heading}>要約</h3>
-        {info.summary ? <p className="text-sm leading-relaxed [overflow-wrap:anywhere]">{info.summary}</p>
-          : <p className="text-sm text-zinc-400">要約はまだありません。</p>}
-        {expert && Boolean(info.summary) && Boolean(info.summaryModel || info.summaryAt) && (
-          <p className="num mt-2 text-[11px] text-zinc-400">{[info.summaryModel, formatWhen(info.summaryAt)].filter(Boolean).join(" · ")}</p>
-        )}
-      </section>
-      )}
-
-      {pso.length > 0 && (
-        <div className="grid grid-cols-1 gap-3 md:grid-cols-3" data-testid="doc-pso">
-          {pso.map(([label, text, key]) => (
-            <section key={key} className={card}>
-              <h3 className={heading}>{label}</h3>
-              <p className="text-sm leading-relaxed [overflow-wrap:anywhere]">{text}</p>
-              {expert && info.from(key) && <p className="mt-2 text-[11px] text-zinc-400">{info.from(key)}</p>}
-            </section>
-          ))}
+      {current === "read" && (
+        <div className="space-y-4" data-testid="doc-read">
+          {info.category === "research" && <ResearchSection docRef={doc.ref} onOpen={onOpen} />}
+          <ReadArea doc={doc} isBook={info.category === "book"} expert={expert} focus={focus} sheet={sheet} quiet={info.category === "research"} />
         </div>
       )}
-      {info.scope && (
-        <section className={card} data-testid="doc-scope">
-          <h3 className={heading}>適用範囲</h3>
-          <p className="text-sm leading-relaxed [overflow-wrap:anywhere]">{info.scope}</p>
-          {expert && info.from("scope") && <p className="mt-2 text-[11px] text-zinc-400">{info.from("scope")}</p>}
-        </section>
-      )}
-      {info.claims.length > 0 && <Claims claims={info.claims} independent={info.independent} />}
-      <Facts doc={doc} info={info} expert={expert} />
 
-      {info.category === "book" && <BookChapters docRef={doc.ref} hasOriginal={Boolean(original)} expert={expert} />}
-      <RebuildView key={doc.ref} docRef={doc.ref} hasOriginal={Boolean(original)} showInfo={expert} zoomable className={card} />
-      <FiguresAndTables docRef={doc.ref} expert={expert} isBook={info.category === "book"} />
+      {current === "info" && (
+        <div className="space-y-4" data-testid="doc-info">
+          {info.category !== "research" && !info.summary && (
+            <p className="text-sm text-zinc-500" data-testid="doc-summary-none">要約はまだありません。「AI の道具」の「訳す・要約する」で作れます。</p>
+          )}
+          {pso.length > 0 && (
+            <div className={`grid grid-cols-1 gap-3 ${sheet ? "" : "md:grid-cols-3"}`} data-testid="doc-pso">
+              {pso.map(([label, text, key]) => (
+                <section key={key} className={card}>
+                  <h3 className={heading}>{label}</h3>
+                  <p className="text-sm leading-relaxed [overflow-wrap:anywhere]">{text}</p>
+                  {expert && info.from(key) && <p className="mt-2 text-[11px] text-zinc-400">{info.from(key)}</p>}
+                </section>
+              ))}
+            </div>
+          )}
+          {info.scope && (
+            <section className={card} data-testid="doc-scope">
+              <h3 className={heading}>適用範囲</h3>
+              <p className="text-sm leading-relaxed [overflow-wrap:anywhere]">{info.scope}</p>
+              {expert && info.from("scope") && <p className="mt-2 text-[11px] text-zinc-400">{info.from("scope")}</p>}
+            </section>
+          )}
+          {info.claims.length > 0 && <Claims claims={info.claims} independent={info.independent} />}
+          <Facts doc={doc} info={info} expert={expert} />
+          {copies?.copies && copies.copies.length > 1 && (
+            <section className={card} data-testid="doc-copies">
+              <h3 className={heading}>同じ公報の文書（出どころ）</h3>
+              <ul className="divide-y divide-zinc-100 dark:divide-zinc-800">
+                {copies.copies.map((c) => (
+                  <li key={c.ref}>
+                    <button type="button" disabled={c.ref === doc.ref} onClick={() => onOpen(c.ref)} aria-current={c.ref === doc.ref ? "true" : undefined}
+                      className="flex min-h-11 w-full flex-wrap items-center gap-x-2 gap-y-0.5 py-1.5 text-left text-sm enabled:hover:bg-zinc-50 dark:enabled:hover:bg-zinc-800/50">
+                      <span className="num font-mono text-xs text-zinc-700 dark:text-zinc-200">{c.number || "番号なし"}</span>
+                      <span className={`rounded-full px-2 py-0.5 text-[11px] font-medium ${c.protected ? "bg-amber-100 text-amber-800 dark:bg-amber-500/20 dark:text-amber-200" : "bg-emerald-100 text-emerald-800 dark:bg-emerald-500/20 dark:text-emerald-200"}`}>{c.protected ? "守る資料" : "公開"}</span>
+                      <span className="text-xs text-zinc-500">{c.has_original ? "手元の PDF" : "公報のページ"}{expert ? ` · ${c.collection} · ${c.ref}` : ""}</span>
+                      <span className="ml-auto text-xs text-zinc-400">{c.ref === doc.ref ? "表示中" : "開く ›"}</span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+              <p className="mt-2 text-[11px] leading-relaxed text-zinc-500">文書は別のままです。守る資料の扱い（ローカルの AI だけ・外へ出さない）は変わりません。</p>
+            </section>
+          )}
+          <CitedBy docRef={doc.ref} onOpen={onOpen} />
+          {doc.related.length > 0 && (
+            <section className={card} data-testid="doc-related">
+              <h3 className={heading}>関係する文書</h3>
+              <ul>
+                {doc.related.map((r) => (
+                  <li key={r.ref}>
+                    <button type="button" onClick={() => onOpen(r.ref)} className="flex min-h-11 w-full items-center gap-2 rounded-lg px-2 text-left text-sm hover:bg-zinc-100 dark:hover:bg-zinc-800">
+                      <span className="min-w-0 flex-1 truncate">{r.title}</span>
+                      <span className="shrink-0 text-xs text-zinc-500">{RELATION_LABEL[r.relation] ?? r.relation}</span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
+          {info.category === "book" && canRefresh && original && !rereadJob && (
+            <section className={card} data-testid="book-reread-panel-wrap">
+              <h3 className={heading}>手入れ</h3>
+              <button type="button" className={`${link} -ml-3`} data-testid="book-reread" aria-expanded={rereadOpen} onClick={() => setRereadOpen((v) => !v)}>この本を読み直す</button>
+              {rereadOpen && (
+                <div data-testid="book-reread-panel" className="mt-2">
+                  <RefreshStages refs={[docRef]} onStarted={(id) => { setRereadJob(id); setRereadOpen(false); }} startLabel="この本の古い段を読み直す" />
+                </div>
+              )}
+            </section>
+          )}
+        </div>
+      )}
 
-      <DocTranslate doc={doc} />
-      <FullTranslate docRef={doc.ref} />
-      {doc.text ? <BodyText doc={doc} /> : (
-        <p className="text-sm text-zinc-500">本文は保存していません（利用条件により番号と題名だけ。本文は手元の正規の 1 部で読んでください）。</p>
-      )}
-      {doc.related.length > 0 && (
-        <section className={card}>
-          <h3 className={heading}>関係する文書</h3>
-          <ul>
-            {doc.related.map((r) => (
-              <li key={r.ref}>
-                <button type="button" onClick={() => onOpen(r.ref)} className="flex min-h-11 w-full items-center gap-2 rounded-lg px-2 text-left text-sm hover:bg-zinc-100 dark:hover:bg-zinc-800">
-                  <span className="min-w-0 flex-1 truncate">{r.title}</span>
-                  <span className="shrink-0 text-xs text-zinc-500">{RELATION_LABEL[r.relation] ?? r.relation}</span>
-                </button>
-              </li>
-            ))}
-          </ul>
-        </section>
-      )}
-      {sheet && <DocumentSheet docRef={doc.ref} onClose={() => setSheet(false)} detailLink={false} />}
+      {current === "tools" && <DocTools key={doc.ref} doc={doc} onOpen={onOpen} />}
     </article>
   );
 }
 
-/** 本文。詳細は冒頭（20,000 字）しか持たないので、続きは範囲で取る（60,000 字ずつ）。章ごとに読むなら本の「章ごとに読む」が早い。 */
-function BodyText({ doc }: { doc: DocumentDetail }) {
+/** 読む: 章（本）・本文・原本・図と表。ある物だけを札に出し、1 つしか無ければ札を出さない。 */
+function ReadArea({ doc, isBook, expert, focus, sheet, quiet }: { doc: DocumentDetail; isBook: boolean; expert: boolean; focus?: { quote: string; at?: number }; sheet: boolean; quiet: boolean }) {
+  const can = useAuth((s) => s.can);
+  const original = doc.assets.find((a) => a.role === "original");
+  const chapters = useQuery({ queryKey: ["knowledge-chapters", doc.ref], queryFn: () => knowledgeApi.chapters(doc.ref), enabled: isBook, staleTime: 60_000 });
+  const layout = useQuery({ queryKey: ["knowledge-layout", doc.ref], queryFn: () => knowledgeApi.layout(doc.ref) });
+  const figCount = useQuery({ queryKey: ["knowledge-figures-count", doc.ref], queryFn: () => knowledgeApi.figures(doc.ref, { offset: 0, limit: 1 }), staleTime: 60_000 });
+  const tabCount = useQuery({ queryKey: ["knowledge-tables-count", doc.ref], queryFn: () => knowledgeApi.tables(doc.ref, { offset: 0, limit: 1 }), staleTime: 60_000 });
+  const images = doc.assets.filter((a) => a.mime?.startsWith("image/") && a.role !== "layout_figure");
+  const notes = doc.annotations.filter((a) => a.kind.startsWith("figure_description"));
+  const nFig = figCount.data?.total ?? figCount.data?.figures?.length ?? 0;
+  const nTab = tabCount.data?.total ?? tabCount.data?.tables?.length ?? 0;
+  const has: Record<ReadMode, boolean> = {
+    chapters: isBook && (chapters.data?.chapters?.length ?? 0) > 0,
+    text: Boolean(doc.text),
+    original: Boolean(layout.data?.layout) || (Boolean(original) && can("workflows.edit")),
+    figures: nFig + nTab > 0 || images.length > 0 || notes.length > 0,
+  };
+  const modes = (["chapters", "text", "original", "figures"] as ReadMode[]).filter((m) => has[m]);
+  const [picked, setPicked] = useState<ReadMode | null>(null);
+  const mode = picked && has[picked] ? picked : focus?.quote.trim() && has.text ? "text" : modes[0] ?? null;
+  if (!mode) {
+    if (quiet || chapters.isLoading || layout.isLoading) return null;
+    return <p className="text-sm text-zinc-500" data-testid="doc-no-body">本文は保存していません（利用条件により番号と題名だけ。本文は手元の正規の 1 部で読んでください）。</p>;
+  }
+  return (
+    <div className="space-y-3">
+      {modes.length > 1 && (
+        <div role="group" aria-label="読み方" className="flex flex-wrap gap-1.5" data-testid="doc-read-modes">
+          {modes.map((m) => (
+            <button key={m} type="button" aria-pressed={mode === m} data-testid={`doc-read-${m}`} onClick={() => setPicked(m)}
+              className={`inline-flex min-h-11 items-center gap-1.5 rounded-full border px-3.5 text-sm font-medium transition md:min-h-9 ${mode === m ? "border-accent-600 bg-accent-600/10 text-accent-700 dark:text-accent-300" : "border-zinc-200 bg-white text-zinc-600 hover:border-zinc-400 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300"}`}>
+              {READ_LABEL[m]}{m === "figures" && nFig + nTab > 0 && <span className="num text-xs font-normal text-zinc-400">{nFig + nTab}</span>}
+            </button>
+          ))}
+        </div>
+      )}
+      {mode === "chapters" && <BookChapters docRef={doc.ref} hasOriginal={Boolean(original)} expert={expert} />}
+      {mode === "text" && <BodyText doc={doc} focus={focus} sheet={sheet} />}
+      {mode === "original" && <RebuildView key={doc.ref} docRef={doc.ref} hasOriginal={Boolean(original)} showInfo={expert} zoomable className={card} />}
+      {mode === "figures" && (
+        <>
+          <FiguresAndTables docRef={doc.ref} expert={expert} isBook={isBook} />
+          {nFig === 0 && images.length > 0 && <AssetImages images={images} />}
+          {notes.length > 0 && (
+            <section className={card}>
+              <h3 className={heading}>図表の読み取り <span className="font-normal">（AI の推論・未確認。原本と照らして使う）</span></h3>
+              <div className="space-y-2">
+                {notes.map((n) => (
+                  <details key={n.id} className="rounded-xl bg-zinc-50 p-3 text-sm dark:bg-zinc-800/50">
+                    <summary className="cursor-pointer text-xs text-zinc-600 dark:text-zinc-300">{n.kind.replace("figure_description:p", "p.")}</summary>
+                    <div className="prose prose-sm mt-2 max-w-none dark:prose-invert"><Suspense fallback={null}><MarkdownMessage text={n.content} /></Suspense></div>
+                  </details>
+                ))}
+              </div>
+            </section>
+          )}
+        </>
+      )}
+    </div>
+  );
+}
+
+function pageLabel(a: DocumentAsset) {
+  const page = (a.meta?.page as number | undefined) ?? (a.role === "page" ? a.ord : undefined);
+  return page ? `p.${page}${a.role === "figure" ? " の図" : ""}` : "図";
+}
+
+/** 文書に付いた画像（ページの写し・図）。図の一覧（取り出した図）が無い資料で出す。 */
+function AssetImages({ images }: { images: DocumentAsset[] }) {
+  const [zoom, setZoom] = useState<DocumentAsset | null>(null);
+  return (
+    <section className={card}>
+      <h3 className={heading}>図・ページ</h3>
+      <div className="grid grid-cols-3 gap-2 sm:grid-cols-4">
+        {images.map((a) => (
+          <button key={a.sha256 + a.ord} type="button" onClick={() => setZoom(a)} className="overflow-hidden rounded-lg border border-zinc-200 bg-white dark:border-zinc-800">
+            <img src={a.url} alt={pageLabel(a)} loading="lazy" className="aspect-[3/4] w-full object-contain" />
+            <span className="block truncate px-1 py-0.5 text-[11px] text-zinc-500">{pageLabel(a)}</span>
+          </button>
+        ))}
+      </div>
+      {zoom && (
+        <div role="dialog" aria-label="拡大" className="fixed inset-0 z-[80] grid place-items-center bg-black/80 p-3" onClick={() => setZoom(null)}>
+          <img src={zoom.url} alt={pageLabel(zoom)} className="max-h-full max-w-full rounded-lg bg-white object-contain" />
+        </div>
+      )}
+    </section>
+  );
+}
+
+/** 本文。詳細は冒頭（20,000 字）しか持たないので、続きは範囲で取る（60,000 字ずつ）。出典の印から来たときは、その抜き書きの前後を出して印を付ける。 */
+function BodyText({ doc, focus, sheet }: { doc: DocumentDetail; focus?: { quote: string; at?: number }; sheet: boolean }) {
   const [more, setMore] = useState<string[]>([]);
   const [next, setNext] = useState<number | null>(doc.text_truncated ? doc.text.length : null);
   const [busy, setBusy] = useState(false);
   const total = doc.text_chars ?? doc.text.length;
+  const mark = useRef<HTMLElement | null>(null);
+  const q = focus?.quote.trim() ?? "";
+  const body = doc.text;
+  const hitAt = !q || !body ? -1 : (focus?.at !== undefined && focus.at >= 0 && body.slice(focus.at, focus.at + q.length) === q ? focus.at : body.indexOf(q));
+  useEffect(() => { if (hitAt >= 0) mark.current?.scrollIntoView({ block: "center" }); }, [hitAt, doc.ref]);
   const load = async () => {
     if (next == null) return;
     setBusy(true);
     try { const r = await knowledgeApi.textRange(doc.ref, next); setMore((m) => [...m, r.text]); setNext(r.next); } finally { setBusy(false); }
   };
+  const pre = `overflow-auto whitespace-pre-wrap rounded-xl bg-zinc-50 p-3 text-[13px] leading-relaxed dark:bg-zinc-800/50 ${sheet ? "max-h-[60vh]" : "max-h-[75vh]"}`;
   return (
-    <details className={card} data-testid="doc-body">
-      <summary className="flex min-h-11 cursor-pointer items-center text-sm font-medium">本文を読む<span className="num ml-2 text-xs font-normal text-zinc-500">{total.toLocaleString()} 文字</span></summary>
-      <pre className="mt-2 max-h-[70vh] overflow-auto whitespace-pre-wrap rounded-xl bg-zinc-50 p-3 text-xs leading-relaxed dark:bg-zinc-800/50">{doc.text + more.join("")}</pre>
-      {next != null && <button type="button" data-testid="body-more" disabled={busy} onClick={() => void load()}
+    <section className={card} data-testid="doc-body">
+      <h3 className={heading}>本文<span className="num ml-2 font-normal">{total.toLocaleString()} 文字</span></h3>
+      {hitAt >= 0 ? (
+        <pre data-testid="doc-focus-body" className={pre}>
+          {body.slice(Math.max(0, hitAt - 1500), hitAt)}
+          <mark ref={mark} className="rounded bg-amber-200 px-0.5 text-zinc-900 dark:bg-amber-400/80">{body.slice(hitAt, hitAt + q.length)}</mark>
+          {body.slice(hitAt + q.length, hitAt + q.length + 1500)}
+        </pre>
+      ) : <pre className={pre}>{doc.text + more.join("")}</pre>}
+      {hitAt < 0 && next != null && <button type="button" data-testid="body-more" disabled={busy} onClick={() => void load()}
         className="mt-2 min-h-11 w-full rounded-lg border border-zinc-300 text-sm hover:bg-zinc-100 disabled:opacity-50 dark:border-zinc-700 dark:hover:bg-zinc-800">続きを読む（{(doc.text.length + more.join("").length).toLocaleString()} / {total.toLocaleString()} 文字）</button>}
-    </details>
+    </section>
   );
 }
 
@@ -307,7 +456,9 @@ function Facts({ doc, info, expert }: { doc: DocumentDetail; info: ReturnType<ty
     ["出願人", chips(info.assignees)], ["発明者", chips(info.inventors)],
     ["公開日", info.category === "patent" ? info.pubDate : ""], ["出願日", info.appDate], ["優先日", info.priorityDate], ["出願番号", info.appNumber],
     ["CPC", chips(info.cpc)], [info.cpc.length ? "IPC" : "分類", chips(info.ipc)], ["法的状態", info.legalStatus],
-    ["AI の利用", info.category === "standard" ? AI_USE_LABEL[doc.ai_use] ?? "" : ""],
+    ["公報番号", info.category === "patent" ? info.number : ""],
+    // 扱いは必ず出す（機密か・AI に使えるかを、区画を開けばいつでも言葉で読める）
+    ["扱い", `${doc.sensitivity === "public" ? "公開" : "機密（クラウドの AI へ出さない）"} · ${AI_USE_LABEL[doc.ai_use] ?? doc.ai_use}`],
   ] as [string, React.ReactNode][]).filter(([, v]) => Boolean(v));
   const detail: [string, React.ReactNode][] = expert ? ([
     ["書誌の出どころ（本）", info.category === "book" ? Object.entries(info.bookFrom).filter(([k]) => k !== "all").map(([k, v]) => `${k}: ${String(v)}`).join(" · ") : ""],
@@ -315,7 +466,7 @@ function Facts({ doc, info, expert }: { doc: DocumentDetail; info: ReturnType<ty
     ["引用・被引用", info.citations || info.citedBy ? `引用 ${info.citations} · 被引用 ${info.citedBy}` : ""], ["ファミリー", info.family ? `${info.family} 件` : ""],
     ["取得元", info.source.name], ["書誌の出どころ", info.from("assignees") || info.from("cpc")],
     ["番号（識別子）", doc.identifiers.map((i) => i.raw || i.value).join("、")],
-    ["置き場所", doc.collection], ["扱い", `${doc.sensitivity === "public" ? "公開" : "機密（クラウドの AI へ出さない）"} · ${AI_USE_LABEL[doc.ai_use] ?? doc.ai_use}`],
+    ["置き場所", doc.collection],
     ["参照", <span className="font-mono">{doc.ref}</span>],
   ] as [string, React.ReactNode][]).filter(([, v]) => Boolean(v)) : [];
   if (rows.length + detail.length === 0) return null;

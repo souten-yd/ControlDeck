@@ -2,7 +2,7 @@ import { expect, test } from "@playwright/test";
 import { establishSession, hasSession } from "./support/session";
 
 /** Knowledge: タブは「探す」と「資料」の 2 つ。規格は「資料」の規格の分類の ＋ から登録し、入手経路から保存・AI 利用の判定を見せ、
- *  購入品は番号と題名だけで登録する。「資料」の「取り込みと設定」の「作り直し」は、実行する前に何を何件作り直すかを見せる。
+ *  購入品は番号と題名だけで登録する。「入れる」（エキスパート）の「作り直し」は、実行する前に何を何件作り直すかを見せる。
  *  根拠: 2026-11-21 利用者「規格検索の RAG」「利用者が知らなくていい情報は隠し、必要なら開けるように」、同日 R3-2（ナレッジの作り直し）。
  *    2026-12-02 利用者「さがす、知識の管理とか規格とか特許とかあるけど機能被ってるのあるんじゃないか。整理して」（4 タブ → 2 タブ・「規格」タブは資料へ）。 */
 for (const width of [1280, 320]) {
@@ -50,13 +50,13 @@ for (const width of [1280, 320]) {
     await page.getByTestId("search-results").getByText(/イミュニティ試験/).first().click();
     const doc = page.getByRole("dialog");
     await expect(doc).toBeVisible();
-    await doc.getByRole("link", { name: "資料の詳細" }).click();          // シートから「資料」の詳細へ
+    await doc.getByRole("link", { name: "全画面で開く" }).click();          // シートから「資料」のページへ（2026-12-04: 旧「資料の詳細」）
     await expect(page).toHaveURL(/tab=collections&doc=standards/);
     await expect(page.getByTestId("library-document")).toContainText(number.split(":")[0]);
 
     // 「資料」の「取り込みと設定」には規格の資料集を出さない（登録は判定つきの入口 1 本）
     await page.getByRole("button", { name: "一覧へ" }).click();
-    await page.getByRole("button", { name: "取り込みと設定" }).click();   // コレクションの一覧は「取り込みと設定」の中（2026-12-02 資料の管理の改修）
+    await page.getByRole("button", { name: "入れる", exact: true }).click();   // コレクションの一覧は「取り込みと設定」の中（2026-12-02 資料の管理の改修）
     await expect(page.getByRole("button", { name: "コレクション作成" })).toBeVisible();
     await expect(page.getByRole("button", { name: "standards", exact: true })).toHaveCount(0);
 
@@ -73,7 +73,7 @@ test("Knowledge: 審査基準のコレクションを作る（詳細設定は既
   await establishSession(page, context);
   await page.goto("/knowledge");
   await page.getByRole("button", { name: "資料", exact: true }).click();
-  await page.getByRole("button", { name: "取り込みと設定" }).click();
+  await page.getByRole("button", { name: "入れる", exact: true }).click();
   await page.getByRole("button", { name: "コレクション作成" }).click();
   const sheet = page.getByRole("dialog");
   await sheet.getByPlaceholder("my-docs").fill("guidelines-e2e");
@@ -82,7 +82,9 @@ test("Knowledge: 審査基準のコレクションを作る（詳細設定は既
   await sheet.getByRole("button", { name: "作成", exact: true }).click();
   await expect(page.getByText("guidelines-e2e")).toBeVisible();
 
-  // 作り直しは件数を先に見せる（実行はしない）
+  // 作り直しは件数を先に見せる（実行はしない）。2026-12-04: エキスパートの中
+  await expect(page.getByRole("button", { name: "作り直し", exact: true })).toHaveCount(0);
+  await page.getByRole("switch", { name: "エキスパート" }).click();
   await page.getByRole("button", { name: "作り直し", exact: true }).click();
   const rebuild = page.getByRole("dialog");
   await expect(rebuild.getByText("埋め込みを作り直す")).toBeVisible();

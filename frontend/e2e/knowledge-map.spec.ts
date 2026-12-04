@@ -1,5 +1,6 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { establishSession, hasSession } from "./support/session";
+import { mockSearch } from "./support/searchMock";
 import { stubDocumentSidecars } from "./support/knowledgeDocs";
 
 /** 知識マップ（K3）: 文献の画面（DocumentSheet）の「知識マップ」と「知識のつながり」。
@@ -114,10 +115,7 @@ const TARGET_SIDE = { doc_ref: "patents:2", doc_title: "振動抑制の特許", 
 /** API を差し替える。作ったリンクとレビューは state に入れて、一覧の読み直しに反映する。 */
 async function stubKnowledgeApis(page: Page) {
   const state = { links: [] as StubLink[] };
-  await page.route("**/api/v1/knowledge/find", (route) => route.fulfill({ json: { results: [{
-    ref: "patents:1", title: "冷却制御の特許", collection: "公報", relation: "exact", via: "", sensitivity: "confidential",
-    passages: [{ text: COOLING, locator: {} }],
-  }] } }));
+  await mockSearch(page, [{ ref: "patents:1", title: "冷却制御の特許", exact: true, protected: true, excerpt: COOLING }]);
   await page.route("**/api/v1/knowledge/documents/**", async (route) => {
     const url = new URL(route.request().url());
     if (url.pathname.endsWith("/map")) {
@@ -165,6 +163,9 @@ async function openDocumentSheet(page: Page) {
   await page.getByRole("button", { name: "冷却制御の特許" }).first().click();
   const sheet = page.getByRole("dialog");
   await expect(sheet.getByRole("heading", { name: "冷却制御の特許" })).toBeVisible();
+  // 2026-12-04: 道具は「AI の道具」の中。押した物だけ開く
+  await sheet.getByRole("tab", { name: "AI の道具" }).click();
+  await sheet.getByTestId("doc-tool-links").click();
   return sheet;
 }
 

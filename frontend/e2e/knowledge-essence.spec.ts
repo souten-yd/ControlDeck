@@ -1,5 +1,6 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { establishSession, hasSession } from "./support/session";
+import { mockSearch } from "./support/searchMock";
 import { stubDocumentSidecars } from "./support/knowledgeDocs";
 
 /** 知識エッセンス（K1b）: 文献の画面（DocumentSheet）の「知識エッセンス」の節。
@@ -65,7 +66,9 @@ async function openDocumentSheet(page: Page) {
   await page.getByRole("button", { name: /冷却制御の特許/ }).click();
   const sheet = page.getByRole("dialog");
   await expect(sheet.getByRole("heading", { name: "冷却制御の特許" })).toBeVisible();
-  await expect(sheet.getByRole("heading", { name: /知識エッセンス/ })).toBeVisible();
+  // 2026-12-04: 道具は「AI の道具」の中。押した物だけ開く
+  await sheet.getByRole("tab", { name: "AI の道具" }).click();
+  await sheet.getByTestId("doc-tool-essence").click();
   return sheet;
 }
 
@@ -114,10 +117,7 @@ for (const width of [1280, 320]) {
     test.skip(!hasSession(), "ログイン情報がありません");
     await page.setViewportSize({ width, height: width === 320 ? 640 : 900 });
     await establishSession(page, context);
-    await page.route("**/api/v1/knowledge/find", (route) => route.fulfill({ json: { results: [{
-      ref: "patents:1", title: "冷却制御の特許", collection: "公報", relation: "exact", via: "", sensitivity: "confidential",
-      passages: [{ text: QUOTE, locator: {} }],
-    }] } }));
+    await mockSearch(page, [{ ref: "patents:1", title: "冷却制御の特許", exact: true, protected: true, excerpt: QUOTE }]);
     await stubDocumentApis(page);
     // レビューは追記だけ。押した判断をそのまま一覧へ反映する（最新のレビューがその件の状態）。
     await page.route("**/api/v1/knowledge/essences/**", async (route) => {
@@ -181,10 +181,7 @@ for (const width of [1280, 320]) {
     test.skip(!hasSession(), "ログイン情報がありません");
     await page.setViewportSize({ width, height: width === 320 ? 640 : 900 });
     await establishSession(page, context);
-    await page.route("**/api/v1/knowledge/find", (route) => route.fulfill({ json: { results: [{
-      ref: "patents:1", title: "冷却制御の特許", collection: "公報", relation: "exact", via: "", sensitivity: "confidential",
-      passages: [{ text: QUOTE, locator: {} }],
-    }] } }));
+    await mockSearch(page, [{ ref: "patents:1", title: "冷却制御の特許", exact: true, protected: true, excerpt: QUOTE }]);
     // 1 回目は 503（ローカルのモデルが無い）、2 回目は 422（利用条件で AI に使えない文献）。
     // 一覧は空のまま（開始に失敗するので一覧は増えない）。
     const failures = [
@@ -229,10 +226,7 @@ test("Knowledge: 見るだけの利用者に抽出もレビューのボタンが
     id: 2, username: "e2e-viewer", display_name: "見るだけ", role: "viewer", permissions: ["workflows.run"],
     totp_enabled: true, recovery_codes_remaining: 0, totp_required: false,
   } }));
-  await page.route("**/api/v1/knowledge/find", (route) => route.fulfill({ json: { results: [{
-    ref: "patents:1", title: "冷却制御の特許", collection: "公報", relation: "exact", via: "", sensitivity: "confidential",
-    passages: [{ text: QUOTE, locator: {} }],
-  }] } }));
+  await mockSearch(page, [{ ref: "patents:1", title: "冷却制御の特許", exact: true, protected: true, excerpt: QUOTE }]);
   await stubDocumentApis(page, { withList: true });
 
   const sheet = await openDocumentSheet(page);
