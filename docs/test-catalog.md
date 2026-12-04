@@ -3,8 +3,8 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 383 ファイル、4246 テスト（目的の未記入 7 ファイル）
-- E2E: 185 spec、464 テスト
+- backend: 384 ファイル、4274 テスト（目的の未記入 7 ファイル）
+- E2E: 186 spec、466 テスト
 
 ## backend（backend/tests）
 
@@ -5004,6 +5004,39 @@
 - `test_closed_team_and_roles_cannot_choose_runpod`
 - `test_overview_shape_and_no_key`
 
+### backend/tests/test_runpod_lifecycle.py
+
+目的: RunPod の「準備から片付けまで」（作成・削除・お任せ）の試験。 目的: (1) 作った物に cd- の印と記録が付き、**削除・自動削除は ControlDeck が作った物だけ**（利用者が RunPod で作った物は force_foreign が要る） (2) 費用の守りが backend で掛かる: 見込み額が今日の残りを超えれば断る・同時の Pod の数・止まったまま N 時間の Pod は削除・Serverless の worker 最小は 0 固定 (3) 環境変数に ControlDeck・ゲートウェイ・RunPod の鍵を入れさせない (4) お任せの判断（形・GPU・上限・片付け）: 短い推論は Serverless・30 分以上は Pod・必要 VRAM を満たす最安・在庫なしは次・上限に収まらなければ作らない・ 守る区分の資料は送り先を選ぶ段で断る・作った endpoint は推論ノードに登録され、消せば外れる (5) 全操作が監査に残り、鍵・環境変数の値は残らない 根拠: 2026-12-04 利用者「Pod を作ったり…準備を丸々やってほしい／ユーザは RunPod の操作を一切せずに ControlDeck からいい感じに操作したい」。1 日 5 ドルの上限が最優先。 RunPod の API は模擬（httpx.MockTransport）。実際の RunPod へは呼ばない（鍵が無い・費用がかかる）。 対象: feature:ai-gateway, api:POST /api/v1/runpod/pods, file:backend/app/models_mgmt/runpod_lifecycle.py
+
+- `test_gpu_catalog_lists_price_vram_sorted_cheapest_first`
+- `test_pod_create_marks_name_records_id_and_supports_cpu`
+- `test_dry_run_creates_nothing_and_returns_estimate`
+- `test_estimate_over_remaining_budget_is_refused_in_japanese_without_calling_runpod`
+- `test_todays_spend_counts_toward_the_estimate`
+- `test_no_limit_set_means_nothing_is_created`
+- `test_concurrent_pod_limit_is_enforced_and_configurable`
+- `test_starting_an_existing_pod_goes_through_the_same_guard`
+- `test_serverless_min_workers_is_forced_to_zero_and_registered_as_external_node`
+- `test_env_with_controldeck_or_gateway_or_runpod_keys_is_refused`
+- `test_delete_is_limited_to_created_things_unless_forced`
+- `test_template_and_volume_create_and_delete`
+- `test_stopped_pods_are_deleted_after_n_hours_only_for_controldeck_pods`
+- `test_stopped_deletion_can_be_disabled_and_guard_runs_it`
+- `test_auto_pod_is_deleted_as_soon_as_it_stops`
+- `test_decide_shape_by_duration_and_cheapest_gpu_meeting_vram`
+- `test_decide_refuses_when_over_budget_or_pods_full_or_no_gpu`
+- `test_estimate_vram_from_model_name`
+- `test_auto_prepare_creates_serverless_and_registers_node_then_reuses_it`
+- `test_auto_prepare_long_job_makes_pod_waits_ready_and_release_deletes`
+- `test_auto_prepare_pod_not_ready_is_deleted_to_stop_billing`
+- `test_auto_prepare_falls_back_to_next_cheapest_gpu_when_out_of_stock`
+- `test_auto_prepare_never_exceeds_the_daily_limit`
+- `test_auto_prepare_refuses_protected_data_before_any_call`
+- `test_auto_can_be_switched_off`
+- `test_emergency_stop_stops_managed_pods_scales_endpoints_and_turns_auto_off`
+- `test_api_create_delete_audited_without_secrets`
+- `test_mcp_tools_are_thin_and_return_refusals_as_errors`
+
 ### backend/tests/test_runtime_catalog.py
 
 目的: ランタイム共通の目録・設定の形・ファイルからの登録の読み取り（run3 共通バックエンド API）。 目的: Models 画面の共通部品（RuntimeCatalog・RuntimeSettings・RuntimeRegisterFromFile）が 読む 3 つの API を守る。 - 目録は全ランタイムを並べ、載せる repo は確認済みのものだけにする。大きさの分からない行は size_gib を null にし、推測値（URL・大きさ・sha）を書かない（取得の開始時に HF の API から読む）。 - 設定の形は 6 つの並びを全ランタイムで揃え、欄の id・選択肢・上限を実際の保存 API （LlamaInstanceBody・RadianceModelBody・SlyRadianceModelBody・StrataModelBody・ MayaInstanceSettingsBody / MayaRegisterBody）と一致させる。 ランタイムに無い欄（Sly の prefix cache など）は出さず、always_on に理由を書く。 - ファイルからの登録は新規選択を /data1tb と /data2tb の中だけにし、realpath で symlink の 外抜けを断る。GGUF ヘッダ・config.json は読む量と件数を制限して読む。 根拠: 2026-11-28 利用者の追加の要望「Radiance・Strata・Maya にも同じ取得機能を入れ、目録を 作り直して。各詳細設定を極力統一して」と docs/PLAN-model-catalog.md「run3 共通バックエンド API」。 以前は目録と設定の形が画面ごとに別々で、ランタイムごとの検証と食い違っていた。 追加（Nexarch #19）: 調査済みの repo id とファイル名を実 API へ反映し、llama.cpp と Radiance の空目録を解消する。Maya の owner の誤記（peasmith）を直し、Strata の新行は GSQ-RCO・Unsloth UD-*・Q8_0 だけに絞る。全 5 ランタイムから共通の HF 取得 Job を 停止・再開・取り消しできる道を接続する。根拠: docs/PLAN-model-catalog.md「目録候補」と .nexarch/brief-runtime-unify.md「大きさ・sha は取得の開始時に HF の API から読む」。
@@ -7181,6 +7214,13 @@
 
 - route map (${width}px, ${scheme})
 
+### frontend/e2e/runpod-lifecycle.spec.ts
+
+目的: RunPod の「お任せ」の要約と、手動の作成・削除（エキスパート）の画面の E2E。API はモック（実際の RunPod へは呼ばない）。 目的: (1) 普段は 1 枚の要約（動いている物・今日の使用額と上限・直近の自動操作・全部止める・お任せの切り替え）だけが見え、 手動の作成・削除はエキスパートでだけ開く (2) エキスパートで GPU を選ぶと見込み額を確かめてから作れ、ControlDeck が作った物に印が付く (3) 利用者が RunPod で作った物の削除は確認が出て force_foreign=true で送る (4) 非常停止は確認つき (5) 320px・1280px で横はみ出しが無い。
+
+- RunPod お任せ ${label}px: 普段は要約だけ・全部止めるは確認つき
+- RunPod 手動 ${label}px: エキスパートで GPU を選び、見込み額を確かめて作り、他人の物の削除は確認つき
+
 ### frontend/e2e/runtime-preferred-model.spec.ts
 
 目的: 目的: ランタイムごとの起動モデル（preferred_models）を「LLM 共通設定」から選んで保存でき、 未準備のモデルは選べないこと。320px / 1280px で横にはみ出さないこと。 根拠: ランタイム切替時に起動モデルを固定したいという利用者の要望の回帰確認。 #24: 共通 UI の現在のランタイムカード名・コンボボックス名と一致しており変更不要（回帰のみ）。 レビュー #25 / 2026-11-28: 目的と根拠を明示し、共通設定の回帰として実際に実行して通す （安易な skip はしない）。 */
@@ -7562,8 +7602,8 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 568・試験 4710・目的の未記入 2（ラベル無しの従来の説明 173・対象を書いていない 394）
-- 対象が消えた試験（統廃合の候補）: 10 件
+- 試験ファイル 570・試験 4740・目的の未記入 2（ラベル無しの従来の説明 173・対象を書いていない 395）
+- 対象が消えた試験（統廃合の候補）: 11 件
 
   - `backend/tests/test_commander_teams.py`: `api:GET /commander/teams`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_inference_nodes.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
@@ -7575,12 +7615,13 @@
   - `backend/tests/test_news_noesis_view.py`: `api:GET /news/noesis/things/{entity_id}`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_news_noesis_view.py`: `api:GET /news/noesis/search`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_runpod.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
+  - `backend/tests/test_runpod_lifecycle.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
 
 ### 機能ごとの試験（宣言＝対象に書いた・推定＝コードから）
 
 | 機能 | 宣言 | 推定 |
 |---|---|---|
-| `addons` | 25 | 14 |
+| `addons` | 25 | 15 |
 | `ai-resources` | 9 | 11 |
 | `alerts` | 2 | 10 |
 | `app-studio` | 4 | 1 |
@@ -7596,7 +7637,7 @@
 | `llm-gateway` | 3 | 6 |
 | `logs` | 2 | 0 |
 | `memory` | 0 | 0 |
-| `models` | 13 | 85 |
+| `models` | 13 | 86 |
 | `news` | 1 | 26 |
 | `nexarch` | 0 | 33 |
 | `opencode` | 3 | 28 |
@@ -7605,7 +7646,7 @@
 | `project-lab` | 5 | 15 |
 | `remote` | 2 | 3 |
 | `route-map` | 0 | 1 |
-| `self-update` | 4 | 89 |
+| `self-update` | 4 | 90 |
 | `settings` | 2 | 13 |
 | `shell` | 3 | 1 |
 | `skills` | 1 | 7 |

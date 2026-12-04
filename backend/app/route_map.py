@@ -323,7 +323,7 @@ ROUTES: tuple[Route, ...] = (
           "公開の重みのローカル LLM だけ。trust=external 固定（昇格できない）なので、秘密の印・守る資料・閉じたチーム（local_only）は振られない。印が無くても、本文が守るデータの指紋と一致したら外の候補から外す（照合できないときも外す）。"
           "家から始めるだけ（RunPod 側は家への道も家の鍵も持たない）。冷えた起動は待って流す（上限は設定の cold_start_wait_s）。1 日の上限が未設定の間・上限に達した間は振らない"),
     Route("runpod-egress", "backend", "runpod", "egress",
-          "RunPod の管理 API への通信（api.runpod.io: 残高・Serverless 一覧・Pod の一覧と起動・停止・課金履歴の今日の分／api.runpod.ai: endpoint の health）。鍵は Bearer",
+          "RunPod の管理 API への通信（api.runpod.io: 残高・GPU の単価・Serverless／Pod／テンプレート／ネットワークボリュームの一覧・作成・削除・課金履歴の今日の分／api.runpod.ai: endpoint の health）。鍵は Bearer",
           ("confidential", "approval", "audit", "ssrf_guard", "no_secrets"), _o("models_mgmt/runpod.py", "models_mgmt/runpod_api.py"), "llm",
           "宛先は api.runpod.io と api.runpod.ai の固定 URL（egress の検査つき・リダイレクトは辿らない）。送る直前に ensure_external_allowed（秘密の会話のスコープでは止める）。"
           "健康確認は health だけ（worker を起こさない・課金しない）。Pod の起動は 1 日の上限が決まっていて余裕があるときだけ。使わない Pod・上限に達したときは ControlDeck が起動した Pod を止める"),
@@ -331,6 +331,15 @@ ROUTES: tuple[Route, ...] = (
           "RunPod の API キー・1 日の上限・自動停止の設定と、Nexarch の RunPod のタイル（endpoint・Pod の状態・今日の使用額・起動と停止）",
           ("auth", "audit", "no_secrets"), _o("models_mgmt/runpod_api.py", "models_mgmt/runpod.py"), "llm",
           "設定・同期・Pod の操作は settings.manage、読むだけは terminal.use。鍵は暗号化して data/runpod.json（0600）へ保存し、返さない（設定済みだけ）・監査にも残さない（変えた項目の名前だけ）"),
+    Route("runpod-lifecycle", "mcp", "runpod", "mcp",
+          "RunPod を準備から片付けまで ControlDeck が行う道具 7 本（一覧・GPU の単価・Pod の作成・停止と起動・削除・Serverless の作成・お任せ）と、Settings の作成・削除・お任せ・非常停止の API",
+          ("auth", "audit", "approval", "no_secrets", "ssrf_guard", "confidential"),
+          _o("addons/agent_mcp.py", "models_mgmt/runpod_lifecycle.py", "models_mgmt/runpod_api.py", "models_mgmt/runpod.py"), "llm",
+          "settings.manage だけ。費用の守りは backend（models_mgmt/runpod_lifecycle）: 作成・起動の前に「単価×見込み時間」を今日の残り（1 日の上限）と比べて断る・同時の Pod 数の上限・止まったまま N 時間の Pod は削除・Serverless の worker 最小は 0 固定。"
+          "削除・自動停止は名前が cd- で作成の記録がある物だけ（利用者が RunPod の画面で作った物は force_foreign=true と画面の確認が要る・MCP からは消せない）。"
+          "環境変数に ControlDeck・ゲートウェイ・RunPod の鍵を入れさせない（名前と値で断る）。お任せは守る区分（機密・local_only・規格・未公開の特許）の仕事を送り先を選ぶ段で弾く。全操作を監査へ（鍵・環境変数の値は残さない）",
+          tools=("control_deck.runpod_list", "control_deck.runpod_gpus", "control_deck.runpod_create_pod", "control_deck.runpod_pod_action",
+                 "control_deck.runpod_delete", "control_deck.runpod_create_endpoint", "control_deck.runpod_auto")),
     Route("llm-cloud", "gateway", "openrouter", "gateway", "外部モデル（cloud:）へ転送。月の上限・データの扱い（zdr・deny）を要求ごとに付ける",
           ("confidential", "content_fingerprint", "approval", "audit", "ssrf_guard", "no_secrets"),
           _o("models_mgmt/gateway.py", "models_mgmt/cloud.py", "models_mgmt/content_guard.py"), "llm",

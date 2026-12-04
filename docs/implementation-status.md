@@ -1,5 +1,17 @@
 # 実装状況
 
+## 2026-12-04 RunPod を準備から片付けまで（作成・削除・お任せ）
+
+- 利用者「Pod を作ったり、操作したり、準備を丸々やってほしいし、削除とか停止とかもしてほしい」「ユーザは RunPod の操作を一切せずに ControlDeck からいい感じに操作したい」。利用者がするのは API キーを 1 回入れることだけ。
+- backend（`models_mgmt/runpod_lifecycle.py`・API `models_mgmt/runpod_api.py`）: GPU の単価一覧（`GET /runpod/gpus`）／Pod の作成・削除（GPU・CPU）／テンプレート・ネットワークボリュームの一覧・作成・削除／Serverless endpoint の作成・設定変更・削除（worker 最小は 0 固定・作ったら推論ノードへ登録・消したら外す）。
+- **印**: 名前の先頭 `cd-` と、作った物の ID を `data/runpod.json` の `created` へ記録。削除・自動停止・自動削除は記録のある物だけ。利用者が RunPod で作った物は `force_foreign=true`＋画面の確認が要る（MCP からは消せない）。
+- **費用の守り（backend）**: 作成・起動の前に「単価×見込み時間（＋ボリュームの日割り）」を今日の使用額と 1 日の上限に当てて断る（日本語）／同時の Pod 数（`max_pods` 既定 1）／止まったまま `delete_stopped_after_h`（既定 24・0 で無効）時間の ControlDeck の Pod を削除／全操作を監査（鍵・環境変数の値は残さない）。環境変数に ControlDeck・ゲートウェイ・RunPod の鍵を入れさせない。
+- **お任せ**（`prepare`・`POST /runpod/auto/prepare`・MCP `runpod_auto`）: 短い・たまの推論は Serverless、30 分以上は Pod（準備を待ち、終わったら `release`／止まったら見張りが削除）。GPU は必要 VRAM を満たす最安・在庫なしは次・全部上限の中。同じモデルの endpoint は再利用。上限に収まらない・Pod の数が埋まっている・守る区分の資料（`data_class`）は作らず断る（手元の GPU で待つ案内）。何を・なぜ・いくらを `auto_log` に残す。非常停止 `POST /runpod/emergency-stop`。
+- 画面（Settings「外部の GPU（RunPod）」）: 先頭に 1 枚の要約（動いている物・今日の使用額と上限・直近の自動操作・お任せの切り替え・全部止める）。GPU の選択・作成・一覧（作った物の印）・削除はエキスパート。Pod の数・止まった Pod の削除時間もエキスパート。
+- MCP: `control_deck.runpod_list／gpus／create_pod／pod_action／delete／create_endpoint／auto`（settings.manage。薄い。断りは is_error で返る）。ルートマップ `runpod-lifecycle`。
+- 試験: `test_runpod_lifecycle.py`（28 件・模擬）、E2E `runpod-lifecycle.spec.ts`（320px・1280px）。
+- 未確認: 実際の RunPod での動作（鍵が無い）。catalog の応答の項目名（memoryInGb など複数を許容）・Serverless の `gpu.pools` に入れる値（catalog の pool か id）・vLLM の既製イメージのタグ・Pod の vLLM を推論ノードへ登録する道（proxy.runpod.net は egress の宛先外なので未対応・Pod は作る・待つ・片付けるまで）・仕事の要求から自動で `prepare` を呼ぶ配線（いまは API／MCP／画面から）。
+
 ## 2026-12-04 Knowledge の PDF 取り込み品質の段・手元の VLM の範囲・断念した図表の画像保存
 
 - 利用者「図表は VLM で読み込むことも選択できるか？取り込み品質を選択できるようにして」「local_only の文書の図表は手元の VLM なら読ませてよい」「グラフ、表の抽出を断念した場合は画像で保存する事」。調査 `~/ControlDeck-評価/2026-12-04-図表の取り込み方式の調査.md` §7 の推奨案を実装。

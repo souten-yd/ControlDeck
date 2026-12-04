@@ -42,6 +42,7 @@ import { AssistantPolicySettings } from "../features/settings/AssistantPolicySet
 import { ExpertHint, ExpertSwitch, useExpert } from "../components/ExpertSwitch";
 import { InferenceNodesSettings } from "../features/settings/InferenceNodesSettings";
 import { RunpodSettingsCard } from "../features/settings/RunpodSettings";
+import { RunpodManualCard, RunpodSummaryCard } from "../features/settings/RunpodLifecycle";
 import { ChoiceButtons, ExpertBadge, RelatedLinks, SettingRow, SettingRows, SettingsCard, SwitchRow, settingsCardClass, settingsSelectClass, switchClass } from "../features/settings/primitives";
 
 const AccessManagement = lazy(() => import("../features/auth/AccessManagement"));
@@ -297,7 +298,7 @@ function SettingsSectionBody({ id, from }: { id: SectionId; from: string }) {
     case "features": return <FeaturesSection />;
     case "keys": return <KeysSettings />;
     case "nodes": return <InferenceNodesSettings />;
-    case "runpod": return <RunpodSettingsCard />;
+    case "runpod": return <><RunpodSummaryCard /><RunpodSettingsCard /><RunpodManualCard /></>;
     case "memory": return <>
       <AssistantPolicySettings />
       <div className="space-y-4" data-memory-section>

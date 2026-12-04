@@ -5,11 +5,11 @@
 地図に無いルート（ゲートウェイの呼び出し元・MCP の道具・通知の種類・外部への出口・tmux への送り込み）は `backend/tests/test_route_map.py` が落とす。`./deck.sh route-verify` は、地図がコードの実際（実在・逆向き・守りの裏付け・地図の外の出口）と合っているかも確かめる。
 秘密（鍵の値）は書かない。「どこに保存されるか」だけを書く。
 
-- ルート: 173 本、ノード: 57 個
+- ルート: 174 本、ノード: 57 個
 
 ## 検証の結果（`./deck.sh route-verify`）
 
-- 検査 1038 件: 合格 1038・既知の不合格 0・新しい不合格 0
+- 検査 1055 件: 合格 1055・既知の不合格 0・新しい不合格 0
 - 守りなしのルート: `dev-test-run`
 
 | 検査 | 合格 | 既知の不合格 | 新しい不合格 |
@@ -17,11 +17,11 @@
 | `egress_call_internal_only` | 10 | 0 | 0 |
 | `egress_internal_only` | 26 | 0 | 0 |
 | `gateway_caller_exists` | 5 | 0 | 0 |
-| `guard` | 424 | 0 | 0 |
+| `guard` | 430 | 0 | 0 |
 | `llm_call_is_mapped` | 15 | 0 | 0 |
-| `mcp_tool_exists` | 53 | 0 | 0 |
+| `mcp_tool_exists` | 60 | 0 | 0 |
 | `notify_kind_exists` | 24 | 0 | 0 |
-| `owner_exists` | 481 | 0 | 0 |
+| `owner_exists` | 485 | 0 | 0 |
 
 ## 守りの印（guards）
 
@@ -93,7 +93,7 @@ flowchart LR
 | `dev-test-ledger-read` | テスト管理ハーネス（tools/testharness。囲い・掃除・台帳。./deck.sh tests） | backend（FastAPI） | file | 試験の台帳（tools/testharness の SQLite。置き場は設定 testharness_store）を読み取り専用で開き、診断の「試験」欄とホームの要対応（tests: の行）に出す。失敗の成果物（ログ・trace・画面写真）の本文は、台帳に載った成果物の置き場の下のログだけ。試験の目録の数（目的の未記入・対象の消えた試験）も診断の欄へ（要対応には出さない） | `auth` `path_check` | `backend/app/diagnostics/testledger.py`<br>`backend/app/diagnostics/testcatalog.py`<br>`backend/app/diagnostics/router.py`<br>`backend/app/alerts/home_notice.py` | 書き込まない（mode=ro）。診断の API は管理者（settings.manage）だけ・ホームの行も同じ権限。置き場の外のパスは realpath で 403。ホームへ出すかは端末ごとの設定（homeTestFailures）。2026-12-01 T2 |
 | `sys-server-mode` | 画面（frontend / React） | systemd・Podman・ホストの CLI | subprocess | 推論 PC のサーバーモード（デスクトップを止めて RAM を空ける）。特権 helper の `server-mode on\|off\|status` だけ（任意のコマンドは受けない）と、ControlDeck 側（使っていないモデルの自動解放・systemd の drop-in）。試験の残りのプロセスの検出と片付け（作業場 wt-* の中・1 時間より古いものだけ。本番の Noesis は対象外） | `auth` `audit` `approval` `path_check` | `backend/app/server_mode/service.py`<br>`backend/app/server_mode/leftovers.py`<br>`backend/app/server_mode/router.py`<br>`backend/app/display_power/service.py` | 管理者だけ（settings.manage・監査 server_mode.enable/disable/cleanup）。止める常駐は helper と backend の同じ表（試験が食い違いを見る）。SSH・Tailscale・ControlDeck・ゲートウェイ・Noesis は止めない。入は確かめの小窓の後 |
 
-### LLM（ゲートウェイ・ローカル・外部）（31 本）
+### LLM（ゲートウェイ・ローカル・外部）（32 本）
 
 ```mermaid
 flowchart LR
@@ -120,6 +120,7 @@ flowchart LR
   inference_nodes["推論ノード（登録した別の機械。Mac mini・ゲーム用 PC など。OpenAI 互換の /v1。home_lan は手元・external は外と同じ扱い）"]
   frontend["画面（frontend / React）"]
   runpod["RunPod（外部の GPU。公開の重みのローカル LLM の推論だけ。家の秘密は渡さない。通信は家から始めるだけ）"]
+  mcp["ControlDeck の MCP サーバー"]
   openrouter["外部 LLM（OpenRouter ほか）"]
   cpu_llm["CPU の LLM（ニュースの下ごしらえ用。本体の子プロセスの llama-server・一時のポート・127.0.0.1 だけ）"]
   load_store["負荷の記録（data/diagnostics/load.sqlite3。1 分ごとのまとめ書き）"]
@@ -148,6 +149,7 @@ flowchart LR
   gateway -->|"runpod-inference (gateway)"| runpod
   backend -->|"runpod-egress (egress)"| runpod
   frontend -->|"runpod-settings (api)"| runpod
+  mcp -->|"runpod-lifecycle (mcp)"| runpod
   gateway -->|"llm-cloud (gateway)"| openrouter
   backend -->|"llm-cloud-egress (egress)"| openrouter
   backend -->|"llm-provider-egress (egress)"| openrouter
@@ -181,8 +183,9 @@ flowchart LR
 | `llm-node-egress` | backend（FastAPI） | 推論ノード（登録した別の機械。Mac mini・ゲーム用 PC など。OpenAI 互換の /v1。home_lan は手元・external は外と同じ扱い） | egress | 推論ノードへの通信（要求の中継・30 秒ごとの健康確認 /v1/models・/health・/status・/slots）。鍵はノードごとの Bearer | `confidential` `approval` `audit` `ssrf_guard` `no_secrets` | `backend/app/models_mgmt/nodes.py`<br>`backend/app/models_mgmt/node_router.py` | 宛先は登録時と通信のたびに ollama.validate_base_url（loopback か egress.lan_allowed_hosts の宛先だけ）で検査し、loopback 以外は egress.guarded_client（lan_policy）で固定の IP へ。リダイレクトは辿らない。手元と扱うのは、鍵あり・暗号化した通信（https は CA で検証できるか証明書の sha256 のピン留めが一致するときだけ。ほかは Tailscale・WireGuard・loopback）・利用者が trust_ack で明示して昇格した home_lan だけ（nodes.effective_trust）。external は守る資料に使わない |
 | `llm-node-registry` | 画面（frontend / React） | 推論ノード（登録した別の機械。Mac mini・ゲーム用 PC など。OpenAI 互換の /v1。home_lan は手元・external は外と同じ扱い） | api | 推論ノードの登録・変更・削除・信頼の昇格・チャットの主のノード（Settings の「推論の機械」） | `auth` `audit` `no_secrets` `ssrf_guard` | `backend/app/models_mgmt/nodes_api.py`<br>`backend/app/models_mgmt/nodes.py` | settings.manage だけ。鍵は暗号化して data/nodes.json（0600・原子的に書く）へ保存し、返さない・監査にも残さない。宛先か鍵を変えると手元の昇格は取り消す（もう一度明示が要る）。空き枠は GET /inference-nodes/capacity と models_mgmt/capacity.snapshot の nodes（スウォームの capacity と同じ形） |
 | `runpod-inference` | LLM ゲートウェイ（/api/v1/llm/v1） | RunPod（外部の GPU。公開の重みのローカル LLM の推論だけ。家の秘密は渡さない。通信は家から始めるだけ） | gateway | RunPod の Serverless endpoint（https://api.runpod.ai/v2/<id>/openai/v1）へ推論を中継する。endpoint は推論ノード（provider=runpod・trust=external・on_demand）として自動登録され、ローカルと同じモデルの並びに「RunPod」の印だけ違って出る | `confidential` `local_only` `content_fingerprint` `approval` `audit` `ssrf_guard` `no_secrets` | `backend/app/models_mgmt/runpod.py`<br>`backend/app/models_mgmt/node_router.py`<br>`backend/app/models_mgmt/nodes.py`<br>`backend/app/models_mgmt/gateway.py` | 公開の重みのローカル LLM だけ。trust=external 固定（昇格できない）なので、秘密の印・守る資料・閉じたチーム（local_only）は振られない。印が無くても、本文が守るデータの指紋と一致したら外の候補から外す（照合できないときも外す）。家から始めるだけ（RunPod 側は家への道も家の鍵も持たない）。冷えた起動は待って流す（上限は設定の cold_start_wait_s）。1 日の上限が未設定の間・上限に達した間は振らない |
-| `runpod-egress` | backend（FastAPI） | RunPod（外部の GPU。公開の重みのローカル LLM の推論だけ。家の秘密は渡さない。通信は家から始めるだけ） | egress | RunPod の管理 API への通信（api.runpod.io: 残高・Serverless 一覧・Pod の一覧と起動・停止・課金履歴の今日の分／api.runpod.ai: endpoint の health）。鍵は Bearer | `confidential` `approval` `audit` `ssrf_guard` `no_secrets` | `backend/app/models_mgmt/runpod.py`<br>`backend/app/models_mgmt/runpod_api.py` | 宛先は api.runpod.io と api.runpod.ai の固定 URL（egress の検査つき・リダイレクトは辿らない）。送る直前に ensure_external_allowed（秘密の会話のスコープでは止める）。健康確認は health だけ（worker を起こさない・課金しない）。Pod の起動は 1 日の上限が決まっていて余裕があるときだけ。使わない Pod・上限に達したときは ControlDeck が起動した Pod を止める |
+| `runpod-egress` | backend（FastAPI） | RunPod（外部の GPU。公開の重みのローカル LLM の推論だけ。家の秘密は渡さない。通信は家から始めるだけ） | egress | RunPod の管理 API への通信（api.runpod.io: 残高・GPU の単価・Serverless／Pod／テンプレート／ネットワークボリュームの一覧・作成・削除・課金履歴の今日の分／api.runpod.ai: endpoint の health）。鍵は Bearer | `confidential` `approval` `audit` `ssrf_guard` `no_secrets` | `backend/app/models_mgmt/runpod.py`<br>`backend/app/models_mgmt/runpod_api.py` | 宛先は api.runpod.io と api.runpod.ai の固定 URL（egress の検査つき・リダイレクトは辿らない）。送る直前に ensure_external_allowed（秘密の会話のスコープでは止める）。健康確認は health だけ（worker を起こさない・課金しない）。Pod の起動は 1 日の上限が決まっていて余裕があるときだけ。使わない Pod・上限に達したときは ControlDeck が起動した Pod を止める |
 | `runpod-settings` | 画面（frontend / React） | RunPod（外部の GPU。公開の重みのローカル LLM の推論だけ。家の秘密は渡さない。通信は家から始めるだけ） | api | RunPod の API キー・1 日の上限・自動停止の設定と、Nexarch の RunPod のタイル（endpoint・Pod の状態・今日の使用額・起動と停止） | `auth` `audit` `no_secrets` | `backend/app/models_mgmt/runpod_api.py`<br>`backend/app/models_mgmt/runpod.py` | 設定・同期・Pod の操作は settings.manage、読むだけは terminal.use。鍵は暗号化して data/runpod.json（0600）へ保存し、返さない（設定済みだけ）・監査にも残さない（変えた項目の名前だけ） |
+| `runpod-lifecycle` | ControlDeck の MCP サーバー | RunPod（外部の GPU。公開の重みのローカル LLM の推論だけ。家の秘密は渡さない。通信は家から始めるだけ） | mcp | RunPod を準備から片付けまで ControlDeck が行う道具 7 本（一覧・GPU の単価・Pod の作成・停止と起動・削除・Serverless の作成・お任せ）と、Settings の作成・削除・お任せ・非常停止の API | `auth` `audit` `approval` `no_secrets` `ssrf_guard` `confidential` | `backend/app/addons/agent_mcp.py`<br>`backend/app/models_mgmt/runpod_lifecycle.py`<br>`backend/app/models_mgmt/runpod_api.py`<br>`backend/app/models_mgmt/runpod.py` | settings.manage だけ。費用の守りは backend（models_mgmt/runpod_lifecycle）: 作成・起動の前に「単価×見込み時間」を今日の残り（1 日の上限）と比べて断る・同時の Pod 数の上限・止まったまま N 時間の Pod は削除・Serverless の worker 最小は 0 固定。削除・自動停止は名前が cd- で作成の記録がある物だけ（利用者が RunPod の画面で作った物は force_foreign=true と画面の確認が要る・MCP からは消せない）。環境変数に ControlDeck・ゲートウェイ・RunPod の鍵を入れさせない（名前と値で断る）。お任せは守る区分（機密・local_only・規格・未公開の特許）の仕事を送り先を選ぶ段で弾く。全操作を監査へ（鍵・環境変数の値は残さない） |
 | `llm-cloud` | LLM ゲートウェイ（/api/v1/llm/v1） | 外部 LLM（OpenRouter ほか） | gateway | 外部モデル（cloud:）へ転送。月の上限・データの扱い（zdr・deny）を要求ごとに付ける | `confidential` `content_fingerprint` `approval` `audit` `ssrf_guard` `no_secrets` | `backend/app/models_mgmt/gateway.py`<br>`backend/app/models_mgmt/cloud.py`<br>`backend/app/models_mgmt/content_guard.py` | 秘密の印は呼び出し元の許可より先に 403。印が無くても、本文が守るデータ（非公開の特許文書・規格・local_only 文書・案件）の写しなら 403（content_guard）。送り先は固定 URL（custom だけ HTTPS の利用者指定）。キーは暗号化して保存 |
 | `llm-cloud-egress` | backend（FastAPI） | 外部 LLM（OpenRouter ほか） | egress | 外部プロバイダ（OpenRouter・OpenAI 等）への管理系の通信（モデル一覧・ZDR 一覧・残高。キーを付けて送るのはモデル一覧と残高） | `confidential` `approval` `audit` | `backend/app/models_mgmt/cloud.py` | 送る直前に ensure_external_allowed（秘密の会話のスコープでは止める）を通る。モデルへの生成の送信はゲートウェイ（llm-cloud） |
 | `llm-provider-egress` | backend（FastAPI） | 外部 LLM（OpenRouter ほか） | egress | LLM の出口 runtime_provider（chat・embeddings・rerank・Ollama native）。宛先は呼び出し元が決める（loopback のランタイム・ゲートウェイ・外部の OpenAI 互換） | `confidential` `local_only` `approval` | `backend/app/models_mgmt/runtime_provider.py` | 送る前に check_destination: 機密・ローカル専用は cloud: と loopback 以外を断ち、外へ出うる宛先は秘密の会話のスコープで止める。Workflow・RAG・Knowledge・アシスタントの LLM 呼び出しはすべてここを通る |
@@ -604,6 +607,13 @@ flowchart LR
 
 | 名前 | ルート |
 |---|---|
+| `control_deck.runpod_list` | `runpod-lifecycle` |
+| `control_deck.runpod_gpus` | `runpod-lifecycle` |
+| `control_deck.runpod_create_pod` | `runpod-lifecycle` |
+| `control_deck.runpod_pod_action` | `runpod-lifecycle` |
+| `control_deck.runpod_delete` | `runpod-lifecycle` |
+| `control_deck.runpod_create_endpoint` | `runpod-lifecycle` |
+| `control_deck.runpod_auto` | `runpod-lifecycle` |
 | `control_deck.lab_projects` | `mcp-lab` |
 | `control_deck.lab_run_start` | `mcp-lab` |
 | `control_deck.lab_run_status` | `mcp-lab` |
