@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 396 ファイル、4423 テスト（目的の未記入 7 ファイル）
+- backend: 397 ファイル、4428 テスト（目的の未記入 7 ファイル）
 - E2E: 189 spec、479 テスト
 
 ## backend（backend/tests）
@@ -2405,6 +2405,16 @@
 - `test_egress_check_still_applies_on_a_reused_client` — メタデータの宛先は、使い回しのクライアントでも毎回断る（接続のたびの検査）。
 - `test_client_survives_errors_and_timeout_is_per_request`
 - `test_concurrent_calls_share_the_client`
+
+### backend/tests/test_idle_adaptive_extend.py
+
+目的: アイドルの待ちの自動延長（P2。models_mgmt/llm_trace.effective_idle_minutes と 2 つのアイドル解放ループ）。 目的: ① 降ろした同じモデルを 15 分以内に読み直すことが 2 回続いたら、そのモデルのアイドルの待ちが伸びる（2 倍・3 倍・上限 90 分） ② 読み直されなくなれば元の待ちへ戻る ③ 設定を切れば今までどおり固定 ④ サーバーモード中は伸ばさない ⑤ 伸びた待ちの間でも、載せ替え・Add-on への貸し出し（release_for_addon・release_for）はそのモデルを降ろせる（邪魔しない） 根拠: 設計書 docs/design-llm-route-optimization.md の P2。本番の記録で、アイドル解放 63 回のうち 28 回が 5 分以内に読み直され、 Strata の読み込みは 1 回 72 秒。待ちを伸ばしても、載せ替えはアイドルの待ちではなく要求・貸し出しの側で降ろすので邪魔にならない。 対象: feature:models, route:llm-local-llama, file:backend/app/models_mgmt/llm_trace.py
+
+- `test_wait_grows_with_consecutive_quick_rereads_and_is_capped`
+- `test_wait_returns_to_base_when_the_model_is_no_longer_reread`
+- `test_disabled_flag_and_server_mode_keep_the_fixed_wait`
+- `test_idle_unload_holds_an_extended_model_but_releases_a_normal_one`
+- `test_extended_wait_does_not_block_addon_lending_or_a_switch` — 載せたまま待っているモデルでも、Add-on の貸し出し・別モデルの載せ替えは今までどおり降ろせる。
 
 ### backend/tests/test_inference_nodes.py
 
@@ -7839,7 +7849,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 585・試験 4902・目的の未記入 2（ラベル無しの従来の説明 176・対象を書いていない 403）
+- 試験ファイル 586・試験 4907・目的の未記入 2（ラベル無しの従来の説明 176・対象を書いていない 403）
 - 対象が消えた試験（統廃合の候補）: 12 件
 
   - `backend/tests/test_commander_teams.py`: `api:GET /commander/teams`（api の一覧に無い（消えた・改名した））
@@ -7876,7 +7886,7 @@
 | `llm-gateway` | 3 | 6 |
 | `logs` | 2 | 0 |
 | `memory` | 0 | 0 |
-| `models` | 13 | 89 |
+| `models` | 14 | 89 |
 | `news` | 1 | 27 |
 | `nexarch` | 0 | 34 |
 | `opencode` | 3 | 28 |
