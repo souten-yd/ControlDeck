@@ -116,7 +116,7 @@ def _base_env(exe: str = "") -> dict[str, str]:
 
 def _opencode_launch(model: str, cwd: Path, text: str, *, readonly: bool = False, extra_mcp: dict | None = None,
                      owner_user_id: int = 0, job_id: str = "", skill_ids: set[str] | None | bool = False,
-                     use_context: dict | None = None):
+                     use_context: dict | None = None, data_class: str = ""):
     """OpenCode（v2）の argv・環境・後片付け。OpenCode 画面と同じ設定（provider）で作る。
 
     readonly は読み取りの agent（plan）で動かす。extra_mcp は設定の mcp へ足すサーバー（チームリーダーの nexarch_team）。
@@ -144,7 +144,7 @@ def _opencode_launch(model: str, cwd: Path, text: str, *, readonly: bool = False
             job_id or f"team-{secrets.token_hex(4)}", endpoint, config_model,
             owner_user_id=owner_user_id or None, project_id=provider._managed_project_id(cwd), runtime=runtime,
             extra_mcp=extra_mcp, skill_ids=skill_ids if isinstance(skill_ids, set) else None,
-            skill_context=use_context)  # noqa: SLF001
+            skill_context=use_context, data_class=data_class)  # noqa: SLF001
     except provider.CodeAgentError as exc:
         raise LaunchError(str(exc)) from exc
     try:  # ローカルのモデルは呼ばれたらロードする（run_chat と同じ）
@@ -292,6 +292,7 @@ def build_launch(member: dict, text: str, cwd: Path, last_file: Path, *,
                                                     extra_mcp=extra_mcp,
                                                     owner_user_id=int(tools_mcp["owner"]) if tools_mcp else 0,
                                                     skill_ids=skills, use_context=use_context,
+                                                    data_class=str(member.get("_runpod_class") or ""),
                                                     job_id=(f"team-{tools_mcp['team']}-{tools_mcp['task']}"
                                                             + ("-ro" if tools_mcp["readonly"] else "")) if tools_mcp else "")
         if effort and "--model" in argv:  # variant（モデルが持つときだけ効く）
@@ -898,11 +899,30 @@ def _notify(events: list[dict]) -> None:
             logger.exception("チームの通知を送れませんでした")
 
 
+def _prepare_runpod(team_id: str, member: dict) -> dict:
+    """RunPod の担い手の実行前: チームの区分・閉じたチームの検査 → ensure_server。区分の許可リスト（public・open・dev）以外は LaunchError。"""
+    from app.models_mgmt import runpod_team
+    from app.models_mgmt.runpod import RunpodError
+
+    with teams._lock:  # noqa: SLF001
+        team = dict(teams._find_team(teams._load(), team_id))  # noqa: SLF001
+    why = runpod_team.problem(team)
+    if why:
+        raise LaunchError(why)
+    try:
+        runpod_team.ensure_server_sync(model=str(member.get("model") or ""), data_class=team.get("data_class"), cfg=team.get("runpod") or {})
+    except RunpodError as exc:
+        raise LaunchError(f"RunPod の API サーバーを使えません: {exc}") from exc
+    return {**member, "_runpod_class": str(team.get("data_class") or "")}
+
+
 def _worker(team_id: str, task_id: int, run_id: str, member: dict, text: str, cwd: Path,
             readonly: bool = False, tools_mcp: dict | None = None, skills: set[str] | None | bool = None) -> None:
     key = (team_id, task_id)
     try:
         try:
+            if member.get("runpod"):
+                member = _prepare_runpod(team_id, member)        # RunPod の API サーバーを起こす（区分・上限の守りを通る。落ちたら起動の失敗）
             result = _execute(key, member, text, cwd, readonly=readonly, tools_mcp=tools_mcp, skills=skills,
                               use_context={"team": team_id, "task": task_id, "run_id": run_id, "member": teams.member_key(member)})
         except LaunchError as exc:
@@ -912,6 +932,13 @@ def _worker(team_id: str, task_id: int, run_id: str, member: dict, text: str, cw
             result = {"launch_error": "内部エラー"}
         with _active_lock:
             stopped = bool(_active.get(key, {}).get("stop"))
+        if member.get("runpod"):
+            try:
+                from app.models_mgmt import runpod_team
+
+                runpod_team.touch_after_run(str(member.get("model") or ""))   # 止めるまでの時計はここから数える
+            except Exception:  # noqa: BLE001
+                logger.exception("RunPod の時計を戻せませんでした")
         followup = _complete(team_id, task_id, run_id, member, result, stopped)
     finally:
         with _active_lock:

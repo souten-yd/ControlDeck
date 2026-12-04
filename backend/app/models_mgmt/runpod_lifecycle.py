@@ -539,10 +539,14 @@ def estimate_vram_gb(model: str) -> float:
 
 
 def decide(*, model: str, catalog: list[dict], vram_gb: float | None = None, duration_min: float = 10.0,
-           remaining_usd: float | None = None, volume_gb: int = 0, active_pods: int = 0, max_pods: int = 1) -> dict:
-    """形・GPU の候補・見込み額を決める（純粋な関数）。{ok, shape, candidates, est_usd, hours, vram_gb, reason}。"""
+           remaining_usd: float | None = None, volume_gb: int = 0, active_pods: int = 0, max_pods: int = 1,
+           shape: str | None = None, gpu_id: str | None = None) -> dict:
+    """形・GPU の候補・見込み額を決める（純粋な関数）。{ok, shape, candidates, est_usd, hours, vram_gb, reason}。
+    shape（pod・serverless）を渡すと時間による自動の判定を使わない（目録・Nexarch の指定）。gpu_id を渡すとその GPU だけを候補にする。"""
     need = float(vram_gb) if vram_gb else estimate_vram_gb(model)
-    shape = "pod" if duration_min >= POD_AUTO_MIN else "serverless"
+    if shape not in (None, "pod", "serverless"):
+        raise RunpodError("shape は pod か serverless です")
+    shape = shape or ("pod" if duration_min >= POD_AUTO_MIN else "serverless")
     hours = round(max(0.25, duration_min / 60 + (0.25 if shape == "pod" else 0.0)), 3)
     out: dict[str, Any] = {"ok": False, "shape": shape, "candidates": [], "est_usd": None, "hours": hours, "vram_gb": need, "reason": ""}
     if shape == "pod" and active_pods >= max_pods:
@@ -551,6 +555,8 @@ def decide(*, model: str, catalog: list[dict], vram_gb: float | None = None, dur
     cands: list[dict] = []
     for gpu in catalog:
         if not gpu.get("available", True) or not gpu.get("vram_gb"):
+            continue
+        if gpu_id and gpu["id"] != gpu_id:
             continue
         count = max(1, math.ceil(need / gpu["vram_gb"]))
         if count > 4:
@@ -658,8 +664,11 @@ async def cleanup_expired() -> list[str]:
 
 
 async def prepare(*, model: str, duration_min: float = 10.0, data_class: str | None, vram_gb: float | None = None,
-                  use_volume: bool = False) -> dict:
-    """お任せ: 仕事に要る GPU を決めて、作る→待つ→（使えるよう登録）。片付けは release か見張りが行う。"""
+                  use_volume: bool = False, shape: str | None = None, gpu_id: str | None = None,
+                  max_usd: float | None = None, idle_min: int | None = None) -> dict:
+    """お任せ: 仕事に要る GPU を決めて、作る→待つ→（使えるよう登録）。片付けは release か見張りが行う。
+    shape・gpu_id は目録・Nexarch の明示の指定（無ければ時間と単価で自動）。max_usd はこの準備 1 回の見込み額の上限（チームの上限）。
+    idle_min は Pod を使わないまま止めるまでの分（無ければ全体の設定）。"""
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,80}/[A-Za-z0-9][A-Za-z0-9._-]{0,120}", model or ""):
         raise RunpodError("モデル名は Hugging Face の「組織/名前」の形で渡してください")
     cfg = runpod.settings()
@@ -674,21 +683,28 @@ async def prepare(*, model: str, duration_min: float = 10.0, data_class: str | N
     except RunpodError as exc:
         raise RunpodError(f"今日の使用額を読めないので RunPod は使いません（{exc}）") from exc
     # 同じモデルの ControlDeck の endpoint があれば作らず使い回す（Serverless。worker 最小 0 なので待機の課金は無い）
-    if duration_min < POD_AUTO_MIN:
+    is_pod = (shape == "pod") if shape else duration_min >= POD_AUTO_MIN
+    if not is_pod:
         for eid, rec in runpod.created_items().items():
             if rec.get("kind") == "endpoint" and rec.get("model") == model:
                 runpod.auto_log_add(f"endpoint {eid} を再利用（{model}）", "同じモデルの endpoint が既にあるので作り直さない", 0.0)
                 return {"shape": "serverless", "id": eid, "node_id": runpod.NODE_PREFIX + eid, "reused": True, "est_usd": 0.0}
     limit = float(cfg["daily_limit_usd"] or 0)
     remaining = max(0.0, limit - runpod.spend_today())
-    catalog = await gpu_catalog(product="POD" if duration_min >= POD_AUTO_MIN else "SERVERLESS")     # 形ごとの在庫
-    active = len(await _active_pods()) if duration_min >= POD_AUTO_MIN else 0
+    catalog = await gpu_catalog(product="POD" if is_pod else "SERVERLESS")     # 形ごとの在庫
+    active = len(await _active_pods()) if is_pod else 0
     volume_gb = 50 if use_volume else 0
     plan = decide(model=model, catalog=catalog, vram_gb=vram_gb, duration_min=duration_min, remaining_usd=remaining,
-                  volume_gb=volume_gb, active_pods=active, max_pods=cfg["max_pods"])
+                  volume_gb=volume_gb, active_pods=active, max_pods=cfg["max_pods"],
+                  shape="pod" if is_pod else "serverless", gpu_id=gpu_id)
     if not plan["ok"]:
         runpod.auto_log_add(f"作らない（{model}）", plan["reason"], 0.0)
         raise RunpodError(plan["reason"])
+    if max_usd is not None and plan["est_usd"] is not None and plan["est_usd"] > float(max_usd):
+        reason = (f"チームの上限を超えるので断りました: 見込み {plan['est_usd']:.2f} ドルが、チームに決めた上限 {float(max_usd):.2f} ドルを超えます。"
+                  "上限を上げるか、見込み時間・GPU を見直してください")
+        runpod.auto_log_add(f"作らない（{model}）", reason, 0.0)
+        raise RunpodError(reason)
     volume_id = ""
     if use_volume:
         existing = next((v for v in await list_volumes() if v["created"] and v["name"] == cd_name("models")), None)
@@ -696,7 +712,7 @@ async def prepare(*, model: str, duration_min: float = 10.0, data_class: str | N
             volume_id = existing["id"]
     last_error = ""
     for cand in plan["candidates"]:
-        why = (f"{'長い一括処理（目安 {0} 分）なので Pod'.format(int(duration_min)) if plan['shape'] == 'pod' else '短い・たまの推論なので Serverless（worker 最小 0）'}。"
+        why = (f"{'Pod（目安 {0} 分）'.format(int(duration_min)) if plan['shape'] == 'pod' else 'Serverless（worker 最小 0）'}。"
                f"必要 VRAM 約 {plan['vram_gb']:g} GB を満たす中でいちばん安い {cand['name']} ×{cand['count']}（{cand['rate_per_hr']:.2f} ドル/時間）")
         try:
             if plan["shape"] == "serverless":
@@ -708,6 +724,8 @@ async def prepare(*, model: str, duration_min: float = 10.0, data_class: str | N
                                     disk_gb=60, cloud=cand["cloud"], expected_hours=plan["hours"], ports=["8000/http"],
                                     env={"HF_HOME": "/workspace/hf"} if volume_id else None, volume_id=volume_id or None,
                                     auto=True, model=model, serve_model=model)
+            if idle_min:
+                runpod.update_created(made["id"], idle_min=int(idle_min))
             runpod.auto_log_add(f"Pod {made['id']} を作成（{model}）", why, made["est_usd"])
             ready = await wait_pod_serving(made["id"], float(cfg["cold_start_wait_s"]))
             if not ready:

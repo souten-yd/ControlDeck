@@ -354,6 +354,17 @@ ROUTES: tuple[Route, ...] = (
           ("confidential", "approval", "audit", "ssrf_guard", "no_secrets"), _o("models_mgmt/runpod.py", "models_mgmt/runpod_api.py"), "llm",
           "宛先は api.runpod.io と api.runpod.ai の固定 URL、と Pod の推論の中継 *.proxy.runpod.net（ホストは ControlDeck が作った Pod の id＋ポートの形だけ。egress の検査つき・リダイレクトは辿らない）。送る直前に ensure_external_allowed（秘密の会話のスコープでは止める）。"
           "健康確認は health だけ（worker を起こさない・課金しない）。Pod の起動は 1 日の上限が決まっていて余裕があるときだけ。使わない Pod・上限に達したときは ControlDeck が起動した Pod を止める"),
+    Route("runpod-catalog", "frontend", "runpod", "api",
+          "Models 画面の RunPod の「使えるもの目録」: 用途ごとの公開の重み × 必要な VRAM × GPU の実カタログの価格・在庫 × Pod か Serverless か。見積り→確認→「この構成で用意する」（GET /runpod/catalog・POST /runpod/catalog/estimate・prepare）",
+          ("auth", "audit", "approval", "no_secrets"), _o("models_mgmt/runpod_catalog.py", "models_mgmt/runpod_api.py", "models_mgmt/runpod_lifecycle.py"), "llm",
+          "読む・見積りは terminal.use、用意は settings.manage。元の表はコードの中（版つき・重みの大きさは公開メタデータからの計算で推測の数字は入れない）。価格・在庫は既存の GPU 一覧だけを読む（新しい宛先なし）。"
+          "用意は confirm=true の確認と、runpod_lifecycle.prepare の守り（送ってよい区分 public・open・dev・1 日の上限・同時 Pod 数）を必ず通る"),
+    Route("nexarch-runpod-server", "backend", "runpod", "egress",
+          "Nexarch のチームの担い手「RunPod の API サーバー（OpenAI 互換）」。担い手が走る直前に vLLM の Pod（または Serverless）を起こし・使い回し、使われないまま idle_min 分で止める。推論は ControlDeck のゲートウェイ経由で、OpenCode の設定が区分のヘッダを付ける",
+          ("confidential", "local_only", "approval", "audit", "ssrf_guard", "no_secrets"),
+          _o("models_mgmt/runpod_team.py", "commander/teams.py", "commander/team_runner.py", "commander/team_dispatch.py", "models_mgmt/runpod_lifecycle.py"), "llm",
+          "チームの区分（data_class）が public・open・dev のときだけ。守る資料・区分が分からない・閉じたチーム（local_only）は担い手に入れられず・割り当てず・走らせない（runpod_team.problem の 1 本）。"
+          "チームの上限（limit_usd）と 1 日の上限・同時 Pod 数は準備の前に確かめ、収まらなければ作らない。止める時間は Pod の記録の idle_min を見張り（guard_once）が使う"),
     Route("runpod-settings", "frontend", "runpod", "api",
           "RunPod の API キー・1 日の上限・自動停止の設定と、Nexarch の RunPod のタイル（endpoint・Pod の状態・今日の使用額・起動と停止）",
           ("auth", "audit", "no_secrets"), _o("models_mgmt/runpod_api.py", "models_mgmt/runpod.py"), "llm",

@@ -1,5 +1,15 @@
 # 実装状況
 
+## 2026-12-05 RunPod の「使えるもの目録」と、Nexarch の担い手「RunPod の API サーバー」
+
+- 利用者の依頼（2026-12-04）「どういう判断で Pod かサーバーレスか・どういうものが使えるか。Models にカタログを／RunPod を開発用の API サーバーとして Nexarch に柔軟に組み込む」。利用者は RunPod の操作をせず、ControlDeck から全部行う。
+- **目録**（`models_mgmt/runpod_catalog.py`・版 2026-12-05・API `GET /runpod/catalog`・`POST /runpod/catalog/estimate|prepare`）: 用途（チャット・コード・埋め込み・画像）ごとに モデル × 重みの大きさ × 必要 VRAM の目安（重み×1.2＋2 GB）× 実カタログ（`/v2/catalog/gpus`）の最安 GPU・時間単価・在庫 × Pod／Serverless を 1 表にした。重みの大きさは Hugging Face の公開メタデータ（dtype 別のパラメータ数）からの計算で、推測の数字は入れず、分からない欄は「未確認」。GLM-5.3 Flash（FP8・約 328 GB）は GPU 4 枚（H200 級）で動かせる／GLM-5.3 は 755 GB で自動の準備の対象外／GLM-5.4 は重みが未公開で RunPod では動かせない、と理由つきで出す。
+- **選び方の決まり**（画面の 1 行＋エキスパートの細則）: 続けて使う・30 分以上・重みが 40 GB 超は Pod、間欠・短い・小さい重みは Serverless（worker 最小 0。冷えた起動は数分）、守る資料・区分不明は RunPod へ送らない。課金は 1 秒単位（RunPod の資料）。
+- **Models の RunPod タブ**: 行ごとのカードに構成と単価。「Pod／Serverless で用意する」は見積り（今日の残り・1 日の上限）を見せ、確認（confirm=true）してから既存の `runpod_lifecycle.prepare`（区分の許可リスト public・open・dev・1 日の上限・同時 Pod 数）へ。上限が未設定なら「1 日の上限を 5 ドルにする」ボタン。`prepare` に shape・gpu_id・max_usd・idle_min を足した（無指定は従来どおり）。
+- **Nexarch**（`models_mgmt/runpod_team.py`）: チームに「資料の区分」（`data_class`）と RunPod の設定（形・止めるまでの分・使う時間・1 回あたりの上限）。担い手 `{cli: opencode, model, runpod: true}`。**守る資料・区分が分からない・閉じたチームでは、担い手に入れられず・割り当てず（blocker・candidates）・走らせない（`runpod_team.problem` の 1 本。`ensure_public_data` を通る）**。担い手が走る直前に Pod を起こす／既存を使い回し、使われないまま `idle_min` 分で見張りが止める（Pod の記録に持つ）。推論は ゲートウェイ経由で、OpenCode の設定が `x-control-deck-data-class` を付ける。
+- 通信は既存の `runpod._request` だけ（新しい宛先なし）。route_map に `runpod-catalog`・`nexarch-runpod-server` を足した。
+- 試験: `tests/test_runpod_catalog.py`（模擬の RunPod。目録・見積り・確認・区分の拒否・上限超え・チームの上限・アイドルの停止・ヘッダ）・E2E `runpod-catalog.spec.ts`。
+- 未対応: 埋め込み・画像は目録のみ（vLLM の埋め込み用の起動引数・diffusers の配信を実機で確かめていないため。用意するボタンなし）／チームごとの累計の上限は無く 1 回の準備の上限と 1 日の全体の上限のみ／Pod の起動の待ち時間の実測は未収集（実 RunPod を叩いていない）／GPU は自動（最安）のみで、チームの設定から GPU の指定はできない。
 ## 2026-12-05 DeepResearch 段 4: 引用の専任の段（dr_citation・既定 切）
 
 - 目的: 基準値で最も弱かった引用先と事実の一致（C.Acc 平均 0.42）を上げる。`research_citation_stage.py`: 支持されない主張を別の出典で付け直す・できなければ外して弱める・一部だけ支持は文言を根拠へ合わせる。推測で付けない・数値を直さない。主張ごとの根拠の箇所を返し、画面の「主張ごとの根拠」で印を押すと抜粋が出る（`ClaimEvidence.tsx`）。
