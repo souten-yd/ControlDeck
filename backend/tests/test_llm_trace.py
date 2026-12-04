@@ -137,7 +137,7 @@ def test_post_json_records_embed_rerank_and_direct_but_not_gateway_or_provider_c
 
     asyncio.run(run())
     out = llm_trace.drain_load_metrics()
-    kinds = {k.split(".")[3]: v for k, v in out.items() if k.endswith(".calls")}
+    kinds = {k.split(".")[3]: v for k, v in out.items() if k.startswith("llm.use.") and k.endswith(".calls")}
     assert kinds == {"embed": 1, "rerank": 1, "direct": 1}
     assert [v for k, v in out.items() if k.endswith(".direct.bge-m3.tok_in")] == [9]
 

@@ -7240,3 +7240,4 @@ Settings > ファンコントロールにamdgpuのファンカーブを使う多
 - **自動更新（強制）が Job を待つ・本と PDF の取り込みを再起動から再開（2026-12-04）**: 強制の設定でも queued・running の Job があれば更新を始めない（`auto_update.job_reasons`）。`knowledge/ingest_resume.py` が本・PDF・規格（PDF）の取り込みを `register_resumable` に載せ、端末から送ったファイルは成功・失敗・取り消しまで消さない（停止・サーバー停止では残す。`upload.sweep` も再開に使うものは消さない）。試験 `test_auto_update.py`・`test_knowledge_ingest_resume.py`。
 
 - **LLM 経路 P2: アイドルの待ちの自動延長（2026-12-04）**: 降ろした同じモデルを 15 分以内に読み直すことが 2 回続いたら待ちを 2〜3 倍（上限 90 分）に伸ばす。設定 `idle_adaptive_extend`（既定 入）・`idle_extend_max_minutes`。載せ替え・貸し出し・更新前の解放は待ちを見ないので変わらない。見込みは journal 再現で読み直し 28 回・26.0 分減。設計 `docs/design-llm-route-optimization.md` 段 3。
+- **LLM 経路 P4: 内部の直結の受け入れ（2026-12-04）**: `gateway_chat` の「調停 → 起動の直列 → 借り受け → 起動の確認」を `models_mgmt/llm_admission.py` の `admit()` に移し（ゲートウェイの振る舞いは同じ）、内部の直結（`runtime_provider` の complete・stream_chat・post_json）と Add-on 用 AI ゲートウェイも設定 `internal_admission`（既定 切）が入のとき同じものを通す。切のときは「入なら待ったか」を `llm.admit.shadow.*` に数える。調べの表は設計書 §7。

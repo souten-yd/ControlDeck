@@ -270,18 +270,22 @@ ROUTES: tuple[Route, ...] = (
           ("auth", "local_only", "loopback"),
           _o("models_mgmt/ai_gateway.py", "addon_runtime/ai.py", "addon_runtime/retrieval_ai.py", "addon_runtime/ai_residency.py"), "llm",
           "生成は ai.py（runtime_provider へ。下の llm-addon-ai-runtime）。埋め込み・rerank は retrieval_ai.py が llama.cpp の補助へ loopback で直接。"
-          "常駐の保持は ai_residency.py（residency hold）。GPU の借り受けは gateway._acquire_gateway_lease を借りる（調停役の載せ替えの順番には並ばない）"),
+          "常駐の保持は ai_residency.py（residency hold）。GPU の借り受けは gateway._acquire_gateway_lease を借りる。調停役の載せ替えの順番には、"
+          "設定 internal_admission が入のときだけ llm_admission.admit で並ぶ（切は今までどおり並ばない。切でも入なら待ったかを llm.admit.shadow.* に数える）。"
+          "特許・ナレッジの LLM 呼び出しも同じ ai._complete_with_host_admission を通る"),
     Route("llm-addon-ai-runtime", "ai_gateway", "runtime_provider", "gateway",
           "Add-on の生成（capability text.generate・vision.analyze）を、選択中のローカルのランタイムへ内部の直結で渡す",
           ("local_only", "loopback"), _o("models_mgmt/ai_gateway.py", "addon_runtime/ai.py"), "llm",
           "resolve_ai_target → provider_for_base_url。宛先は llm-direct-local のローカルのランタイム全部。外部のモデルは選べない（require_local_target）"),
     Route("llm-direct-local", "runtime_provider", "local_runtimes", "gateway",
           "内部の LLM 要求（アシスタント・ワークフロー・ニュース・特許・ナレッジ）のローカルの実インスタンスへの直結（ゲートウェイの HTTP は通らない）",
-          ("loopback", "audit"), _o("models_mgmt/runtime_provider.py", "models_mgmt/llm_adapters.py", "workflows/rag_graph.py"), "llm",
+          ("loopback", "audit"), _o("models_mgmt/runtime_provider.py", "models_mgmt/llm_adapters.py", "models_mgmt/llm_admission.py", "workflows/rag_graph.py"), "llm",
           "宛先は llama.cpp・Strata・Maya・Radiance・Sly・Ollama の全部（local_runtimes）。fan_tune（ファンの調律の負荷）は LLM の利用ではなく負荷の発生が目的で、この道の外（route_verify の LLM_CALL_ALLOWED）。"
           "実エンドポイントの形・GPU の抱え量（28GiB）・出力の縮めは Adapter の登録表（llm_adapters、段 2）が持つ。"
           "gateway.resolve_internal_target が同じ解決規則で実ポートへ解く。Strata・Maya・Radiance・Sly・Ollama へも同じ形。"
-          "GPU の借り受け・載せ替えの調停は、ゲートウェイ経由（OpenCode・外部・箱）のほうが厚い（統合の計画 docs/PLAN-llm-gateway-unification.md 段 5）"),
+          "GPU の借り受け・載せ替えの調停は、ゲートウェイ経由（OpenCode・外部・箱）のほうが厚い（統合の計画 docs/PLAN-llm-gateway-unification.md 段 5）。"
+          "P4: 設定 internal_admission（既定は切）が入なら、runtime_provider の complete・stream_chat・post_json（chat）が llm_admission の受け入れ"
+          "（実行中の数・載せ替えの順番・貸し出し中/専有中の上限つきの待ち）を通す。HTTP は通さない。切でも入なら待ったか・実行中を切るおそれがあったかを llm.admit.shadow.* に数える"),
     Route("llm-local-llama", "gateway", "llama", "gateway", "ローカル LLM への転送（GPU の受け入れ制御・必要なら読み込み）", ("loopback", "audit"),
           _o("models_mgmt/gateway.py", "models_mgmt/llama.py"), "llm", "呼ばれたらロードする方式（起動中だけに絞らない）。アイドル解放の待ちは、降ろした同じモデルを 15 分以内に読み直すことが 2 回続いたら自動で伸ばす（P2。RuntimePolicy.idle_adaptive_extend・上限 idle_extend_max_minutes。載せ替え・Add-on への貸し出しの解放は待ちを見ないので邪魔しない）"),
     Route("llm-local-strata", "gateway", "strata", "gateway", "Strata への転送", ("loopback",),
