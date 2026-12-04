@@ -8,7 +8,7 @@ import {
   answerLeaderQuestion, askLeader, createAutoTeam, landTeam, noteLeader, resumeLeader, stopLeader,
   type PlanItem, type Team, type TeamTask,
 } from "../../api/commander";
-import { primaryButtonClass, secondaryButtonClass } from "../../components/ui";
+import { ConfirmDialog, primaryButtonClass, secondaryButtonClass } from "../../components/ui";
 import { useToasts } from "../../stores";
 import { MaterialAttach } from "./TeamMaterials";
 import "./team-motion.css";
@@ -116,7 +116,7 @@ function Question({ team, qid, question, options }: { team: Team; qid: string; q
   );
 }
 
-function PlanSection({ team, expert }: { team: Team; expert: boolean }) {
+export function PlanSection({ team, expert }: { team: Team; expert: boolean }) {
   const plan = team.plan;
   if (!plan || plan.items.length === 0) return null;
   const itemState = (item: PlanItem) => {
@@ -146,9 +146,11 @@ function PlanSection({ team, expert }: { team: Team; expert: boolean }) {
   );
 }
 
-function ResultSection({ team, expert, onChanged }: { team: Team; expert: boolean; onChanged: () => void }) {
+/** confirm: 「取り込む」を押したら確かめる（元のブランチへ入るので。新しい画面）。 */
+export function ResultSection({ team, expert, onChanged, confirm = false }: { team: Team; expert: boolean; onChanged: () => void; confirm?: boolean }) {
   const show = useToasts((s) => s.show);
   const [busy, setBusy] = useState(false);
+  const [asking, setAsking] = useState(false);
   const result = team.result;
   if (!result) return null;
   const land = async () => {
@@ -182,9 +184,17 @@ function ResultSection({ team, expert, onChanged }: { team: Team; expert: boolea
       )}
       {result.can_land && (
         <div className="mt-3">
-          <button type="button" data-team-land disabled={busy} onClick={() => void land()} className={`w-full ${primaryButtonClass}`}>取り込む</button>
+          <button type="button" data-team-land disabled={busy} onClick={() => (confirm ? setAsking(true) : void land())} className={`w-full ${primaryButtonClass}`}>取り込む</button>
           <p className="mt-1 text-[11px] text-zinc-500">ブランチ {result.team_branch} を {result.base_branch} へ merge します（作業場所に未コミットの変更があると断ります）。</p>
         </div>
+      )}
+      {asking && (
+        <ConfirmDialog
+          title={`「${team.name}」の変更を取り込みますか？`}
+          message={`ブランチ ${result.team_branch} を ${result.base_branch} へ merge します（確認 ${checks}・変更 ${result.changes?.count ?? 0} 件）。`}
+          confirmLabel="取り込む" danger={false} busy={busy}
+          onConfirm={() => { setAsking(false); void land(); }} onClose={() => setAsking(false)}
+        />
       )}
       {result.landed && <p data-team-landed className="mt-2 text-xs font-semibold text-zinc-600 dark:text-zinc-300">元のブランチへ取り込み済みです。</p>}
     </section>
@@ -236,90 +246,143 @@ function LeaderNote({ onSend }: { onSend: (text: string) => Promise<void> }) {
   );
 }
 
-export function LeaderTimeline({ team, expert, onChanged, onHandoff }: { team: Team; expert: boolean; onChanged: () => void; onHandoff: (taskId: number) => void }) {
+const useAct = (onChanged: () => void) => {
   const show = useToasts((s) => s.show);
-  const run = team.leader_run;
-  const pending = (team.questions ?? []).filter((q) => q.answer === null);
-  const managed = team.tasks.filter((t) => t.leader_managed);
-  const stuck = expert ? [] : team.tasks.filter((t) => t.status === "blocked");  // 板が見えるエキスパートでは板のカードに出る
-  const request = team.requests?.[team.requests.length - 1]?.text ?? run?.goal ?? "";
-  const failed = run?.status === "failed" || run?.status === "stopped" || run?.status === "blocked";
-  const act = async (fn: () => Promise<unknown>, done: string) => {
+  return async (fn: () => Promise<unknown>, done: string) => {
     try { await fn(); onChanged(); show(done); } catch (e) { show(e instanceof Error ? e.message : "操作できませんでした", "error"); }
   };
-  if (!run && !team.plan) return null;
-  const rows = (team.timeline ?? []).filter((r) => expert || ["progress", "ask", "answer", "finish", "decision", "handoff", "resume", "stop", "integrate", "land"].includes(r.kind));
+};
+const leaderFailed = (team: Team) => ["failed", "stopped", "blocked"].includes(team.leader_run?.status ?? "");
+
+/** 要対応（質問・チームリーダーが止まった・仕事が止まった）。無ければ何も出さない。stuckAlways: 板が見えていても止まった仕事を出す。 */
+export function LeaderAttention({ team, expert, onChanged, onHandoff, stuckAlways = false }: {
+  team: Team; expert: boolean; onChanged: () => void; onHandoff: (taskId: number) => void; stuckAlways?: boolean;
+}) {
+  const act = useAct(onChanged);
+  const run = team.leader_run;
+  const pending = (team.questions ?? []).filter((q) => q.answer === null);
+  const stuck = expert && !stuckAlways ? [] : team.tasks.filter((t) => t.status === "blocked");  // 板が見えるエキスパートでは板のカードに出る
+  const failed = leaderFailed(team);
+  if (pending.length === 0 && !failed && stuck.length === 0) return null;
+  return (
+    <section data-team-attention role="alert" className="mb-3 grid gap-2">
+      {pending.map((q) => <Question key={q.id} team={team} qid={q.id} question={q.question} options={q.options} />)}
+      {failed && (
+        <div className="rounded-xl bg-red-50 p-3 text-sm dark:bg-red-950/40">
+          <p className="break-words font-semibold text-red-700 dark:text-red-300">
+            チームリーダーが{run?.status === "stopped" ? "止められました" : run?.status === "blocked" ? "完成できないと報告しました" : "止まりました"}
+            {run?.reason ? `（${run.reason}）` : ""}
+          </p>
+          <button type="button" data-team-resume onClick={() => void act(() => resumeLeader(team.id), "再開しました")} className={`mt-2 ${secondaryButtonClass}`}>
+            ここまでの状態から再開する
+          </button>
+        </div>
+      )}
+      {stuck.map((t) => (
+        <div key={t.id} data-team-stuck={t.id} className="rounded-xl bg-red-50 p-3 text-sm dark:bg-red-950/40">
+          <p className="break-words font-semibold text-red-700 dark:text-red-300">
+            仕事「{t.title}」が止まっています（{t.blocked_reason === "no_handoff" ? "上限で止まり、引き継ぎ先がありません" : "確認が通らず、自動で直せませんでした"}）
+          </p>
+          {t.blocked_reason === "no_handoff" && (
+            <button type="button" data-team-handoff-open={t.id} onClick={() => onHandoff(t.id)} className={`mt-2 ${primaryButtonClass}`}>引き継ぎ先を選ぶ</button>
+          )}
+        </div>
+      ))}
+    </section>
+  );
+}
+
+/** 走っている間の帯と「止める」。confirm: 押したら確かめる（走っている担い手も止まるので。新しい画面）。 */
+export function LeaderRunBand({ team, expert, onChanged, confirm = false }: { team: Team; expert: boolean; onChanged: () => void; confirm?: boolean }) {
+  const act = useAct(onChanged);
+  const [asking, setAsking] = useState(false);
+  const run = team.leader_run;
+  if (run?.status !== "running") return null;
+  const stop = () => void act(() => stopLeader(team.id), "止めました");
+  return (
+    <>
+      <p data-team-leader-run="running" role="status" className="mb-3 flex items-center justify-between gap-2 rounded-xl bg-accent-50 px-3 py-2 text-xs font-semibold text-accent-800 dark:bg-accent-950/40 dark:text-accent-200">
+        <span className="flex min-w-0 items-center gap-2"><span aria-hidden className="nx-breathe cd-calm h-2 w-2 shrink-0 rounded-full bg-accent-500" />チームリーダーが進めています…{expert && run.endpoint ? `（${run.endpoint}）` : ""}</span>
+        <button type="button" data-team-stop onClick={() => (confirm ? setAsking(true) : stop())} className="shrink-0 text-xs font-semibold text-red-600 underline dark:text-red-400">止める</button>
+      </p>
+      {asking && (
+        <ConfirmDialog
+          title={`「${team.name}」を止めますか？`}
+          message="チームリーダーと、走っている担い手の仕事を止めます。ここまでの状態は残り、あとで「再開」できます。"
+          confirmLabel="止める" onConfirm={() => { setAsking(false); stop(); }} onClose={() => setAsking(false)}
+        />
+      )}
+    </>
+  );
+}
+
+/** 走っているチームリーダーへ伝える（走っていなければ出さない）。 */
+export function LeaderNoteFor({ team, onChanged }: { team: Team; onChanged: () => void }) {
+  const act = useAct(onChanged);
+  if (team.leader_run?.status !== "running") return null;
+  return <LeaderNote onSend={(text) => act(() => noteLeader(team.id, text), "チームリーダーへ伝えました")} />;
+}
+
+export function LeaderRequest({ team }: { team: Team }) {
+  const request = team.requests?.[team.requests.length - 1]?.text ?? team.leader_run?.goal ?? "";
+  if (!request) return null;
+  return (
+    <section data-team-request className={SECTION}>
+      <h3 className={SECTION_TITLE}>依頼</h3>
+      <p className="whitespace-pre-wrap break-words text-sm">{request}</p>
+    </section>
+  );
+}
+
+const PLAIN_KINDS = ["progress", "ask", "answer", "finish", "decision", "handoff", "resume", "stop", "integrate", "land"];
+
+/** 進み具合（仕事ごとの 1 行と、出来事の時系列）。limit: 時系列の最後の何件を出すか。 */
+export function LeaderProgress({ team, expert, limit = 12, title = "進み具合" }: { team: Team; expert: boolean; limit?: number; title?: string }) {
+  const managed = team.tasks.filter((t) => t.leader_managed);
+  const rows = (team.timeline ?? []).filter((r) => expert || PLAIN_KINDS.includes(r.kind));
+  if (managed.length === 0 && rows.length === 0) return null;
+  return (
+    <section data-team-progress className={SECTION}>
+      <h3 className={SECTION_TITLE}>{title}</h3>
+      {managed.length > 0 && (
+        <ul className="mb-2 grid gap-1">
+          {managed.map((t) => (
+            <li key={t.id} data-team-progress-task={t.id} className="flex min-w-0 items-baseline gap-2 text-sm">
+              <span className="shrink-0 rounded-full bg-zinc-100 px-2 py-0.5 text-[10px] font-semibold text-zinc-600 dark:bg-zinc-800 dark:text-zinc-300">{TIER_LABEL[t.tier ?? "implement"]}</span>
+              <span className="min-w-0 flex-1 break-words">{t.title}
+                {/* 担当した（担当している）モデル。引き継ぎがあれば最後の担い手（利用者 2026-11-28） */}
+                {t.model_label && <span data-team-progress-model className="ml-1.5 whitespace-nowrap text-[11px] text-zinc-500 dark:text-zinc-400">· {t.model_label}</span>}
+              </span>
+              <span className="shrink-0 text-xs font-semibold text-zinc-600 dark:text-zinc-300">{taskPhrase(t)}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+      <ol className="ml-1 grid gap-1.5 border-l-2 border-zinc-200 pl-3 text-xs text-zinc-600 dark:border-zinc-700 dark:text-zinc-300">
+        {rows.slice(-limit).map((r, i) => (
+          <li key={`${r.at}-${i}`} data-team-timeline-row={r.kind} className="relative flex min-w-0 gap-2">
+            <span aria-hidden className={`absolute -left-[19px] top-1 h-2.5 w-2.5 rounded-full ring-2 ring-white dark:ring-zinc-900 ${TIMELINE_DOT[r.kind] ?? "bg-zinc-400"}`} />
+            <time className="shrink-0 text-zinc-400">{new Date(r.at * 1000).toLocaleTimeString("ja-JP", { hour: "2-digit", minute: "2-digit" })}</time>
+            <span className="min-w-0 break-words">{r.text}</span>
+          </li>
+        ))}
+      </ol>
+    </section>
+  );
+}
+
+/** 作り直す前の画面の 1 本の流れ（要対応 → 実行中 → 伝える → 詳しく → 結果）。新しい画面は部品をタブへ分けて使う（TeamDetail）。 */
+export function LeaderTimeline({ team, expert, onChanged, onHandoff }: { team: Team; expert: boolean; onChanged: () => void; onHandoff: (taskId: number) => void }) {
+  if (!team.leader_run && !team.plan) return null;
   return (
     <div data-team-timeline>
-      {(pending.length > 0 || failed || stuck.length > 0) && (
-        <section data-team-attention role="alert" className="mb-3 grid gap-2">
-          {pending.map((q) => <Question key={q.id} team={team} qid={q.id} question={q.question} options={q.options} />)}
-          {failed && (
-            <div className="rounded-xl bg-red-50 p-3 text-sm dark:bg-red-950/40">
-              <p className="break-words font-semibold text-red-700 dark:text-red-300">
-                チームリーダーが{run?.status === "stopped" ? "止められました" : run?.status === "blocked" ? "完成できないと報告しました" : "止まりました"}
-                {run?.reason ? `（${run.reason}）` : ""}
-              </p>
-              <button type="button" data-team-resume onClick={() => void act(() => resumeLeader(team.id), "再開しました")} className={`mt-2 ${secondaryButtonClass}`}>
-                ここまでの状態から再開する
-              </button>
-            </div>
-          )}
-          {stuck.map((t) => (
-            <div key={t.id} data-team-stuck={t.id} className="rounded-xl bg-red-50 p-3 text-sm dark:bg-red-950/40">
-              <p className="break-words font-semibold text-red-700 dark:text-red-300">
-                仕事「{t.title}」が止まっています（{t.blocked_reason === "no_handoff" ? "上限で止まり、引き継ぎ先がありません" : "確認が通らず、自動で直せませんでした"}）
-              </p>
-              {t.blocked_reason === "no_handoff" && (
-                <button type="button" data-team-handoff-open={t.id} onClick={() => onHandoff(t.id)} className={`mt-2 ${primaryButtonClass}`}>引き継ぎ先を選ぶ</button>
-              )}
-            </div>
-          ))}
-        </section>
-      )}
-      {run?.status === "running" && (
-        <p data-team-leader-run="running" role="status" className="mb-3 flex items-center justify-between gap-2 rounded-xl bg-accent-50 px-3 py-2 text-xs font-semibold text-accent-800 dark:bg-accent-950/40 dark:text-accent-200">
-          <span className="flex min-w-0 items-center gap-2"><span aria-hidden className="nx-breathe cd-calm h-2 w-2 shrink-0 rounded-full bg-accent-500" />チームリーダーが進めています…{expert && run.endpoint ? `（${run.endpoint}）` : ""}</span>
-          <button type="button" onClick={() => void act(() => stopLeader(team.id), "止めました")} className="shrink-0 text-xs font-semibold text-red-600 underline dark:text-red-400">止める</button>
-        </p>
-      )}
-      {run?.status === "running" && <LeaderNote onSend={(text) => act(() => noteLeader(team.id, text), "チームリーダーへ伝えました")} />}
+      <LeaderAttention team={team} expert={expert} onChanged={onChanged} onHandoff={onHandoff} />
+      <LeaderRunBand team={team} expert={expert} onChanged={onChanged} />
+      <LeaderNoteFor team={team} onChanged={onChanged} />
       <Fold expert={expert}>
-        {request && (
-          <section data-team-request className={SECTION}>
-            <h3 className={SECTION_TITLE}>依頼</h3>
-            <p className="whitespace-pre-wrap break-words text-sm">{request}</p>
-          </section>
-        )}
+        <LeaderRequest team={team} />
         <PlanSection team={team} expert={expert} />
-        {(managed.length > 0 || rows.length > 0) && (
-          <section data-team-progress className={SECTION}>
-            <h3 className={SECTION_TITLE}>進み具合</h3>
-            {managed.length > 0 && (
-              <ul className="mb-2 grid gap-1">
-                {managed.map((t) => (
-                  <li key={t.id} data-team-progress-task={t.id} className="flex min-w-0 items-baseline gap-2 text-sm">
-                    <span className="shrink-0 rounded-full bg-zinc-100 px-2 py-0.5 text-[10px] font-semibold text-zinc-600 dark:bg-zinc-800 dark:text-zinc-300">{TIER_LABEL[t.tier ?? "implement"]}</span>
-                    <span className="min-w-0 flex-1 break-words">{t.title}
-                      {/* 担当した（担当している）モデル。引き継ぎがあれば最後の担い手（利用者 2026-11-28） */}
-                      {t.model_label && <span data-team-progress-model className="ml-1.5 whitespace-nowrap text-[11px] text-zinc-500 dark:text-zinc-400">· {t.model_label}</span>}
-                    </span>
-                    <span className="shrink-0 text-xs font-semibold text-zinc-600 dark:text-zinc-300">{taskPhrase(t)}</span>
-                  </li>
-                ))}
-              </ul>
-            )}
-            <ol className="ml-1 grid gap-1.5 border-l-2 border-zinc-200 pl-3 text-xs text-zinc-600 dark:border-zinc-700 dark:text-zinc-300">
-              {rows.slice(-12).map((r, i) => (
-                <li key={`${r.at}-${i}`} data-team-timeline-row={r.kind} className="relative flex min-w-0 gap-2">
-                  <span aria-hidden className={`absolute -left-[19px] top-1 h-2.5 w-2.5 rounded-full ring-2 ring-white dark:ring-zinc-900 ${TIMELINE_DOT[r.kind] ?? "bg-zinc-400"}`} />
-                  <time className="shrink-0 text-zinc-400">{new Date(r.at * 1000).toLocaleTimeString("ja-JP", { hour: "2-digit", minute: "2-digit" })}</time>
-                  <span className="min-w-0 break-words">{r.text}</span>
-                </li>
-              ))}
-            </ol>
-          </section>
-        )}
+        <LeaderProgress team={team} expert={expert} />
       </Fold>
       <ResultSection team={team} expert={expert} onChanged={onChanged} />
       {expert && <ExpertDetails team={team} />}
@@ -328,7 +391,7 @@ export function LeaderTimeline({ team, expert, onChanged, onHandoff }: { team: T
 }
 
 /** エキスパートだけ: 段の割り当て・チームリーダーの実行の記録・MCP の呼び出しの履歴・使用量・git。 */
-function ExpertDetails({ team }: { team: Team }) {
+export function ExpertDetails({ team }: { team: Team }) {
   const calls = team.mcp_log ?? [];
   const usage = team.usage_total;
   return (

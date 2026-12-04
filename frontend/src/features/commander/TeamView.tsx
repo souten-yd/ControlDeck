@@ -19,7 +19,7 @@ import {
 import {
   BottomSheet, ConfirmDialog, DropdownMenu, EmptyState, IconButton, primaryButtonClass, secondaryButtonClass, Skeleton,
 } from "../../components/ui";
-import { IconChevronLeft, IconDots, IconPlus } from "../../components/icons";
+import { IconDots, IconPlus } from "../../components/icons";
 import { useToasts } from "../../stores";
 import { UsageLine } from "./UsageLine";
 import {
@@ -27,6 +27,7 @@ import {
 } from "./TeamRoles";
 import { LeaderAsk, LeaderTimeline } from "./LeaderTimeline";
 import { TeamMission } from "./TeamMission";
+import { TeamDetail } from "./TeamDetail";
 import { SwarmChips, SwarmPanel } from "./TeamSwarm";
 
 const inputClass = "min-h-11 w-full rounded-xl border border-zinc-300 bg-white px-3 text-sm dark:border-zinc-700 dark:bg-zinc-900";
@@ -247,32 +248,7 @@ export function TeamView({
   const leaderDriven = Boolean(team.leader_run || team.plan);
   const showBoard = expert || !leaderDriven;  // チームリーダーが動かすチームの板・メンバー・役割はエキスパートだけ（普段は時系列）
 
-  return (
-    <div data-team-view>
-      {!embedded && <LeaderAsk team={team} onAsked={(id) => { setSelected(id); refresh(); }} />}
-      <div className="mb-3 flex min-w-0 items-center gap-2">
-        {onBack && (
-          <button type="button" data-team-back onClick={onBack} aria-label="一覧へ戻る" title="一覧へ戻る"
-            className="-ml-2 grid h-11 w-11 shrink-0 place-items-center rounded-full text-xl text-zinc-600 hover:bg-zinc-100 dark:text-zinc-300 dark:hover:bg-zinc-800">
-            <IconChevronLeft />
-          </button>
-        )}
-        {list.length > 1 && !embedded ? (
-          <select
-            aria-label="チームを選ぶ"
-            value={team.id}
-            onChange={(e) => setSelected(e.target.value)}
-            className={`${inputClass} min-w-0 flex-1 font-semibold`}
-          >
-            {list.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
-          </select>
-        ) : (
-          <h2 className="min-w-0 flex-1 truncate text-base font-semibold" data-team-name>{team.name}</h2>
-        )}
-        <DropdownMenu
-          ariaLabel="チームの操作"
-          trigger={<IconDots />}
-          items={[
+  const legacyMenu = [
             ...(team.origin?.conversation_id ? [{ label: "依頼した会話を開く",
               onSelect: () => navigate(`/assistant?conversation=${encodeURIComponent(team.origin?.conversation_id ?? "")}`) }] : []),
             ...(expert ? [{ label: "メンバーを選ぶ", onSelect: () => setMembersSheet(true) }] : []),
@@ -321,13 +297,11 @@ export function TeamView({
                 onSelect: () => void toggleReset(),
               },
             ] : []),
-            ...(!embedded || expert ? [{ label: embedded ? "空のチームを作る" : "チームを作る", onSelect: () => setNewTeamSheet(true) }] : []),
+            { label: "チームを作る", onSelect: () => setNewTeamSheet(true) },
             { label: "このチームを削除", danger: true, separated: true, onSelect: () => setDeletingTeam(true) },
-          ]}
-        />
-        {expert && <IconButton variant="primary" label="＋ タスク" onClick={() => setTaskSheet(true)}><IconPlus /></IconButton>}
-      </div>
-      <TeamMission team={team} expert={expert} consoles={consoles} consoleName={consoleName} onOpenConsole={onOpenConsole} />
+  ];
+  const mission = <TeamMission team={team} expert={expert} consoles={consoles} consoleName={consoleName} onOpenConsole={onOpenConsole} />;
+  const place = (
       <div className="mb-3 grid min-w-0 gap-1 text-xs text-zinc-600 dark:text-zinc-300">
         {team.workdir && (
           <p data-team-workdir className="flex min-w-0 flex-wrap items-center gap-x-2">
@@ -346,20 +320,16 @@ export function TeamView({
           </p>
         )}
       </div>
-      {team.draft && (
+  );
+  const draftNote = team.draft ? (
         <p data-team-draft-waiting className="mb-3 rounded-xl bg-amber-50 px-3 py-2 text-sm text-amber-900 dark:bg-amber-950/40 dark:text-amber-100">
           AI アシスタントが作った依頼書の下書きです。依頼した会話で読んで「この内容で任せる」を押すと始まります。
           {team.origin?.conversation_id && (
             <Link className="ml-1 font-semibold underline" to={`/assistant?conversation=${encodeURIComponent(team.origin.conversation_id)}`}>会話を開く</Link>
           )}
         </p>
-      )}
-      <LeaderTimeline team={team} expert={expert} onChanged={refresh} onHandoff={setHandoffTask} />
-      {/* 管制室の頼む欄は新しいチームを作る。このチームへの頼み足しはここ（走っている間は「伝える」を使う） */}
-      {embedded && team.leader_run?.status !== "running" && !team.draft && (
-        <LeaderAsk team={team} addOnly onAsked={() => refresh()} />
-      )}
-      {showBoard && <>
+      ) : null;
+  const board = showBoard ? (<>
       {expert && (
         <div className="mb-3 flex min-w-0 flex-wrap items-center gap-2">
           <button type="button" data-team-auto-open onClick={() => setAutoSheet(true)} className={secondaryButtonClass}>作業場所を選んで頼む</button>
@@ -523,8 +493,8 @@ export function TeamView({
         })}
       </div>
 
-      </>}
-
+  </>) : null;
+  const sheets = (<>
       {membersSheet && <MembersSheet team={team} consoles={consoles} cliName={cliName} onClose={() => setMembersSheet(false)} onSaved={refresh} />}
       {briefSheet && <BriefSheet team={team} onClose={() => setBriefSheet(false)} onSaved={refresh} />}
       {fallbackSheet && <FallbackSheet team={team} name={consoleName} onClose={() => setFallbackSheet(false)} onSaved={refresh} />}
@@ -557,6 +527,48 @@ export function TeamView({
           onClose={() => setDeletingTeam(false)}
         />
       )}
+  </>);
+
+  if (embedded) {
+    return (
+      <TeamDetail
+        team={team} expert={expert} onBack={onBack} onChanged={refresh}
+        mission={mission} place={place} draftNote={draftNote} board={board} sheets={sheets} leaderDriven={leaderDriven}
+        open={{ brief: () => setBriefSheet(true), leader: () => setLeaderSheet(true), roles: () => setRolesSheet(true), members: () => setMembersSheet(true),
+          fallback: () => setFallbackSheet(true), parallel: () => setParallelSheet(true), task: () => setTaskSheet(true), remove: () => setDeletingTeam(true), handoff: setHandoffTask }}
+      />
+    );
+  }
+
+  return (
+    <div data-team-view>
+      <LeaderAsk team={team} onAsked={(id) => { setSelected(id); refresh(); }} />
+      <div className="mb-3 flex min-w-0 items-center gap-2">
+        {list.length > 1 ? (
+          <select
+            aria-label="チームを選ぶ"
+            value={team.id}
+            onChange={(e) => setSelected(e.target.value)}
+            className={`${inputClass} min-w-0 flex-1 font-semibold`}
+          >
+            {list.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
+          </select>
+        ) : (
+          <h2 className="min-w-0 flex-1 truncate text-base font-semibold" data-team-name>{team.name}</h2>
+        )}
+        <DropdownMenu
+          ariaLabel="チームの操作"
+          trigger={<IconDots />}
+          items={legacyMenu}
+        />
+        {expert && <IconButton variant="primary" label="＋ タスク" onClick={() => setTaskSheet(true)}><IconPlus /></IconButton>}
+      </div>
+      {mission}
+      {place}
+      {draftNote}
+      <LeaderTimeline team={team} expert={expert} onChanged={refresh} onHandoff={setHandoffTask} />
+      {board}
+      {sheets}
     </div>
   );
 }
