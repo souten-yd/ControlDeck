@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 391 ファイル、4376 テスト（目的の未記入 7 ファイル）
+- backend: 391 ファイル、4377 テスト（目的の未記入 7 ファイル）
 - E2E: 188 spec、477 テスト
 
 ## backend（backend/tests）
@@ -587,6 +587,7 @@
 - `test_fresh_ingest_has_no_stale_stage_and_counts_follow_old_versions`
 - `test_refresh_job_uses_no_vlm_unless_a_vlm_stage_is_chosen`
 - `test_refresh_api_plan_by_stage_and_refs`
+- `test_progress_never_writes_a_db_row_for_a_job_nobody_created` — 目的: jobs.create を通らない Job（試験や呼び出し側が直接作った物）の set_progress が DB に行を作らない。
 
 ### backend/tests/test_bootstrap_retired_app.py
 
@@ -7760,7 +7761,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 579・試験 4853・目的の未記入 2（ラベル無しの従来の説明 176・対象を書いていない 399）
+- 試験ファイル 579・試験 4854・目的の未記入 2（ラベル無しの従来の説明 175・対象を書いていない 399）
 - 対象が消えた試験（統廃合の候補）: 12 件
 
   - `backend/tests/test_commander_teams.py`: `api:GET /commander/teams`（api の一覧に無い（消えた・改名した））
