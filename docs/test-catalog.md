@@ -4,7 +4,7 @@
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
 - backend: 401 ファイル、4461 テスト（目的の未記入 7 ファイル）
-- E2E: 190 spec、483 テスト
+- E2E: 192 spec、489 テスト
 
 ## backend（backend/tests）
 
@@ -6902,7 +6902,7 @@
 
 ### frontend/e2e/dev-workspace-settings.spec.ts
 
-目的: 目的: 設定 → 開発（作業場）に、役割の要約・隔離・ディスクの下限が出て、編集が既存の API（workflow・settings）へ届くこと。 根拠: 開発の設定が OpenCode 画面・AI アシスタントに散らばっていたので 1 か所に集めた（ROADMAP U10）。新しい設定値は持たない。
+目的: 目的: 設定 → 機能ごとの AI → 開発（OpenCode）（前の名前: 開発（作業場））に、役割の要約・隔離・ディスクの下限が出て、編集が既存の API（workflow・settings）へ届くこと。 根拠: 開発の設定が OpenCode 画面・AI アシスタントに散らばっていたので 1 か所に集めた（ROADMAP U10）。新しい設定値は持たない。
 
 - dev workspace settings at ${width}px
 
@@ -7241,12 +7241,12 @@
 
 ### frontend/e2e/models-settings-ux.spec.ts
 
-目的: Models と Settings の作り直し（情報の並び・普段とエキスパートの分け方・重複の解消）の受け入れ E2E。 目的: - Settings のカテゴリが 3 つのまとまり（自分と端末／AI／この PC の管理）で並び、まとめる前の URL （/settings/experience・/settings/hardware・/settings/memory）がまとめた先の該当する所を開くこと。 - エキスパートの切り替えが Settings と Models の両方にあり、1 つの値であること。切のときは細かい設定 （監査ログ・VRAM マージン・Deep Research の上限など）を出さず、隠していることを 1 行で知らせ、その場で開けること。 - Models の「LLM 共通設定」が、普段は 3 枠（既定のランタイム・起動と停止・GPU の譲り方）だけで、 AI アシスタントの設定（名前・会話の自動圧縮・Deep Research）は Settings →「AI アシスタント」の 1 か所にあり、 共通設定からはそこへ案内すること。保存は、それぞれの画面が持つ項目だけを送ること（互いに古い値で上書きしない）。 - 320px ではみ出さず、選んでいるカテゴリの札が見えること。写しを 320/1280px・ライト/ダーク・エキスパート切/入で残すこと。 根拠: 2026-11-29 利用者「Models と Settings の全項目の重複や見やすさを確認して、見やすい UI/UX と使いやすさを追求して、 大きく改修して」。決まりは AGENTS.md「UI ルール」（不要な表示は隠しエキスパートで開く・要対応の印は常に出す）。 棚卸しと対応表は docs/research-models-settings-ux-20261129.md。 API は page.route で差し替え（support/modelsMock）、外部へは何も取りに行かない。 */
+目的: Models と Settings の作り直し（情報の並び・普段とエキスパートの分け方・重複の解消）の受け入れ E2E。 目的: - Settings のカテゴリが 3 つのまとまり（自分と端末／AI／この PC の管理）で並び、まとめる前の URL （/settings/experience・/settings/hardware・/settings/memory）がまとめた先の該当する所を開くこと。 （AI のまとまりの並びと名前は 2026-12-04 に作り直した。その受け入れは settings-ux.spec.ts。） - エキスパートの切り替えが Settings と Models の両方にあり、1 つの値であること。切のときは細かい設定 （監査ログ・VRAM マージン・Deep Research の上限など）を出さず、隠していることを 1 行で知らせ、その場で開けること。 - Models の「LLM 共通設定」が、普段は 3 枠（既定のランタイム・起動と停止・GPU の譲り方）だけで、 AI アシスタントの設定（名前・会話の自動圧縮・Deep Research）は Settings →「AI アシスタント」の 1 か所にあり、 共通設定からはそこへ案内すること。保存は、それぞれの画面が持つ項目だけを送ること（互いに古い値で上書きしない）。 - 320px ではみ出さず、選んでいるカテゴリの札が見えること。写しを 320/1280px・ライト/ダーク・エキスパート切/入で残すこと。 根拠: 2026-11-29 利用者「Models と Settings の全項目の重複や見やすさを確認して、見やすい UI/UX と使いやすさを追求して、 大きく改修して」。決まりは AGENTS.md「UI ルール」（不要な表示は隠しエキスパートで開く・要対応の印は常に出す）。 棚卸しと対応表は docs/research-models-settings-ux-20261129.md。 API は page.route で差し替え（support/modelsMock）、外部へは何も取りに行かない。 */
 
 - Settings: カテゴリは 3 つのまとまりで並び、まとめる前の URL はまとめた先を開く（1280px）
 - Settings: 320px ではみ出さず、後ろの方のカテゴリを直接開いても選んでいる札が見える
 - エキスパート: 切では細かい設定を隠して 1 行で知らせ、その場で開ける。値は Settings と Models で同じ
-- Models: LLM 共通設定は普段 3 枠だけ。AI アシスタントの設定は Settings の 1 か所にあり、保存は互いの項目を送らない
+- Models: LLM 共通設定は普段 3 枠だけ。チャットと調査の設定は Settings の 1 か所にあり、保存は互いの項目を送らない
 - Models: Ollama につながらないときは知らせが 1 つで、そこから既定のランタイムを選べる
 - 写し: Models と Settings（${width}px・${theme}・エキスパート${expert ?
 
@@ -7617,6 +7617,22 @@
 
 - 機能と拡張: 検索と収集（${width}px）
 
+### frontend/e2e/settings-ux-shots.spec.ts
+
+目的: 設定の全カテゴリの写しを撮る（作り直しの前後を見比べるための道具）。 目的: Settings の左の一覧に出る全カテゴリと、AI の設定が置いてあるほかの画面（Models）を、 1280・390・320px、エキスパート切／入で撮る。合否は見ない（開けて撮れることだけ）。 評価: 写しが SETTINGS_SHOT_DIR に残ること。指定が無いときは何もしない（ふだんの関門では走らない）。 対象: route:/settings, file:frontend/src/pages/Settings.tsx 根拠: 2026-12-04 利用者「Settings の中身や AI 項目の名前や設定も改めて刷新して」。前後の写しで確かめる。 検証用インスタンス（架空のデータ）でだけ使う。本番では撮らない。 */
+
+- 設定の全カテゴリの写し（${width}px）
+
+### frontend/e2e/settings-ux.spec.ts
+
+目的: Settings の作り直し（2026-12-04）: AI の項目の分類・名前・検索・移した項目の案内・要対応の印の受け入れ E2E。 目的: - AI のまとまりが 5 つ（モデル・計算の場所・API キー・機能ごとの AI・守りと費用）で並び、計算の場所と機能ごとの AI は 面（この PC／別の機械／外部の GPU／クラウドの AI、チャットと記憶／調査／資料／開発／AI チーム）で切り替わること。 - 前の URL（/settings/memory・/settings/assistant・/settings/nodes・/settings/runpod・/settings/dev）が移した先を開き、 名前が変わった面は前の名前を知らせること。 - 検索が項目に当たり（前の名前でも）、結果に置き場所を出し、開くとその面の枠まで送ること。エキスパートの項目は開くと入になること。 - 調べる量が API キーの一覧から「調査」の面へ移り、鍵の一覧に案内が残ること。 - 守りと費用が、外への送信・守る資料・費用の上限を 1 枚で見せ、要対応（上限なし・RunPod が止まった）を 左の一覧・面の切り替え・面の先頭に、エキスパートが切でも出すこと。値は見るだけで、変える場所へのリンクであること。 - 390px・320px ではみ出さないこと。 評価: 上の表示・遷移・属性を実画面で確かめる（守りと費用・要対応は API を差し替えて状態を作る）。 対象: route:/settings, file:frontend/src/pages/Settings.tsx, file:frontend/src/features/settings/registry.ts, file:frontend/src/features/settings/GuardSettings.tsx, file:frontend/src/features/settings/AiGuides.tsx 根拠: 2026-12-04 利用者「Settings の中身や AI 項目の名前や設定も改めて刷新して」。設計は docs/design-settings-ux.md。 決まりは AGENTS.md「UI ルール」（不要な表示は隠しエキスパートで開く・要対応の印は常に出す）。 外部へは何も取りに行かない。SETTINGS_SHOT_DIR があれば写しを残す。 */
+
+- Settings: AI は 5 つのカテゴリと面で並び、前の URL は移した先を開く（1280px）
+- Settings: 調べる量は API キーから調査の面へ移り、鍵の一覧に案内が残る
+- Settings: 検索は項目に当たり、前の名前でも探せて、結果からその枠を開く
+- Settings: 守りと費用は 1 枚で見渡せ、要対応の印はエキスパートが切でも出る（${width}px）
+- Settings: 何も使っていないとき、守りと費用に要対応は出ない
+
 ### frontend/e2e/skill-assets.spec.ts
 
 目的: 目的: 設定 →「スキル」の Papercraft の部品行（three.js）の「更新を確かめる」→ 差分 → 許可 → 入れ替え、前の版へ戻す、 台本（capture.py）が箱で動かないときの表示を守る（段 5）。 - 押したときだけ問い合わせる。差分（版・大きさ・変わった行）と検査の判定が出て、許可を押すまで入れ替わらない。 要確認は「確かめました」を付けるまで許可できない。不合格は許可できない。sha256 はエキスパートだけ。 - 確かめ済みの版と違う版には注意が出る。前の版へ戻せる。 - capture.py が使えない担い手では「この担い手では capture.py は使えません」が出る。 - 320px と 1280px・ライトとダークで横にはみ出さない。 根拠: 設計書 docs/design-skill-system.md 7.3・段 5 ／ 利用者の決定 2026-12-02（three.js は版固定・更新ボタンで更新）／ AGENTS.md の UI の決まり。 API は page.route で差し替える（npm へは出ない）。撮影: E2E_SHOT_DIR。
@@ -7911,8 +7927,8 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 591・試験 4944・目的の未記入 2（ラベル無しの従来の説明 175・対象を書いていない 405）
-- 対象が消えた試験（統廃合の候補）: 14 件
+- 試験ファイル 593・試験 4950・目的の未記入 2（ラベル無しの従来の説明 176・対象を書いていない 405）
+- 対象が消えた試験（統廃合の候補）: 16 件
 
   - `backend/tests/test_commander_team_t3c.py`: `api:POST /commander/teams/{team_id}/leader/resume`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_commander_teams.py`: `api:GET /commander/teams`（api の一覧に無い（消えた・改名した））
@@ -7928,6 +7944,8 @@
   - `backend/tests/test_runpod.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
   - `backend/tests/test_runpod_auto.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
   - `backend/tests/test_runpod_lifecycle.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
+  - `frontend/e2e/settings-ux-shots.spec.ts`: `route:/settings`（route の一覧に無い（消えた・改名した））
+  - `frontend/e2e/settings-ux.spec.ts`: `route:/settings`（route の一覧に無い（消えた・改名した））
 
 ### 機能ごとの試験（宣言＝対象に書いた・推定＝コードから）
 
@@ -7960,7 +7978,7 @@
 | `remote` | 2 | 3 |
 | `route-map` | 0 | 1 |
 | `self-update` | 4 | 91 |
-| `settings` | 2 | 13 |
+| `settings` | 2 | 15 |
 | `shell` | 3 | 1 |
 | `skills` | 1 | 7 |
 | `speech` | 1 | 2 |

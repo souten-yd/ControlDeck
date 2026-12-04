@@ -18,6 +18,24 @@ interface KeysState { groups: { id: string; label: string; description: string }
 const input = "w-full rounded-xl border border-zinc-300 bg-white px-3 py-2 text-base sm:text-sm dark:border-zinc-700 dark:bg-zinc-900";
 const btn = "min-h-10 rounded-xl px-3.5 text-xs font-medium disabled:opacity-40";
 
+/** 鍵ではない設定（調べる量）。前は「調査」の鍵の並びに混ざっていたが、Deep Research の量の話なので
+ *  「機能ごとの AI › 調査」へ移した（2026-12-04）。保存先と API（/settings/keys/research:limits）は同じ。 */
+const RESEARCH_LIMITS = "research:limits";
+
+/** 「機能ごとの AI › 調査」に出す、調べる量の枠。 */
+export function ResearchLimitsCard() {
+  const { data } = useQuery({ queryKey: ["settings-keys"], queryFn: () => api<KeysState>("/settings/keys") });
+  const item = data?.keys.find((k) => k.id === RESEARCH_LIMITS);
+  if (!item) return null;
+  return (
+    <section aria-labelledby="research-limits-title" data-testid="research-limits" className="rounded-2xl border border-zinc-200 bg-white p-4 dark:border-zinc-800 dark:bg-zinc-900 md:p-5">
+      <h3 id="research-limits-title" className="text-sm font-semibold">調べる量</h3>
+      <p className="mb-3 text-xs leading-relaxed text-zinc-500">観点ごとに読むページ数・出典の上限・LLM を同時に使う本数です。増やすほど詳しくなり、時間がかかります。いまの値は「数を変える」の中に出ます。</p>
+      <ul><KeyCard item={item} noun="" /></ul>
+    </section>
+  );
+}
+
 export function KeysSettings() {
   const { data, isError } = useQuery({ queryKey: ["settings-keys"], queryFn: () => api<KeysState>("/settings/keys") });
   if (isError) return <p className="text-sm text-zinc-500">キーの一覧を読み込めませんでした。</p>;
@@ -29,13 +47,19 @@ export function KeysSettings() {
         これまで各画面で入れたキーも、そのままここに出ます。
       </p>
       {data.groups.map((g) => {
-        const items = data.keys.filter((k) => k.group === g.id);
+        const items = data.keys.filter((k) => k.group === g.id && k.id !== RESEARCH_LIMITS);
         return (
           <section key={g.id} aria-labelledby={`keys-${g.id}`} className="rounded-2xl border border-zinc-200 bg-white p-4 dark:border-zinc-800 dark:bg-zinc-900 md:p-5">
             <h3 id={`keys-${g.id}`} className="text-sm font-semibold">{g.label}</h3>
             <p className="mb-3 text-xs text-zinc-500">{g.description}</p>
             {items.length === 0 ? <p className="text-xs text-zinc-400">まだありません。</p> : (
               <ul className="space-y-2">{items.map((k) => <KeyCard key={k.id} item={k} />)}</ul>
+            )}
+            {g.id === "research" && data.keys.some((k) => k.id === RESEARCH_LIMITS) && (
+              <p className="mt-3 text-xs text-zinc-500" data-moved-note>
+                調べる量（読むページ数・出典の上限）は鍵ではないので、
+                <Link to="/settings/research" className="text-accent-700 underline dark:text-accent-300">機能ごとの AI › 調査</Link> へ移しました。
+              </p>
             )}
           </section>
         );
@@ -44,17 +68,19 @@ export function KeysSettings() {
   );
 }
 
-function KeyCard({ item }: { item: KeyItem }) {
+function KeyCard({ item, noun = " のキー" }: { item: KeyItem; noun?: string }) {
   const qc = useQueryClient();
   const show = useToasts((s) => s.show);
   const [values, setValues] = useState<Record<string, string>>({});
   const [open, setOpen] = useState(false);
   const [removing, setRemoving] = useState(false);
+  // 鍵ではない設定（調べる量）は、鍵の札（設定済み・未設定）と名前を出さず、変えるボタンと欄だけにする。
+  const bare = noun === "";
   const changed = Object.values(values).some((v) => v.trim());
   const done = (next: KeysState) => { qc.setQueryData(["settings-keys"], next); qc.invalidateQueries({ queryKey: ["patent-sources"] }); qc.invalidateQueries({ queryKey: ["cloud-state"] }); qc.invalidateQueries({ queryKey: ["runpod"] }); };
   const save = useMutation({
     mutationFn: () => api<KeysState>(`/settings/keys/${encodeURIComponent(item.id)}`, { method: "PUT", json: { values } }),
-    onSuccess: (next) => { done(next); setValues({}); setOpen(false); show(`${item.name} のキーを保存しました`); },
+    onSuccess: (next) => { done(next); setValues({}); setOpen(false); show(`${item.name}${noun}を保存しました`); },
     onError: (e) => show(e instanceof Error ? e.message : "保存できませんでした", "error"),
   });
   const remove = useMutation({
@@ -70,9 +96,9 @@ function KeyCard({ item }: { item: KeyItem }) {
   });
   const partial = item.fields.length > 1 && item.fields.some((f) => f.configured) && !item.configured;
   return (
-    <li className="rounded-xl border border-zinc-200 p-3 dark:border-zinc-700">
+    <li className={bare ? "" : "rounded-xl border border-zinc-200 p-3 dark:border-zinc-700"}>
       <div className="flex items-center gap-3">
-        <div className="min-w-0 flex-1">
+        {!bare && <div className="min-w-0 flex-1">
           <p className="flex flex-wrap items-center gap-x-2 text-sm font-semibold">
             {item.name}
             <span className={`rounded-full px-2 py-0.5 text-[11px] font-normal ${item.configured ? "bg-accent-600/15 text-accent-700 dark:text-accent-300" : "bg-zinc-100 text-zinc-600 dark:bg-zinc-800 dark:text-zinc-300"}`}>
@@ -81,10 +107,10 @@ function KeyCard({ item }: { item: KeyItem }) {
             {item.enabled === false && item.configured && <span className="text-[11px] font-normal text-zinc-500">（使う設定はオフ）</span>}
           </p>
           <p className="text-xs text-zinc-500">{item.note}</p>
-        </div>
+        </div>}
         <button onClick={() => setOpen(!open)} aria-expanded={open}
           className={`${btn} shrink-0 border border-zinc-200 text-zinc-700 hover:bg-zinc-100 dark:border-zinc-700 dark:text-zinc-300 dark:hover:bg-zinc-800`}>
-          {item.configured ? "変更" : "設定"}
+          {bare ? (open ? "閉じる" : "数を変える") : item.configured ? "変更" : "設定"}
         </button>
       </div>
       {open && (
@@ -97,13 +123,14 @@ function KeyCard({ item }: { item: KeyItem }) {
                 value={values[f.name] ?? ""} onChange={(e) => setValues({ ...values, [f.name]: e.target.value })} />
             </label>
           ))}
-          <p className="text-[11px] text-zinc-500">使う場所: {item.used_by}{" "}
+          {bare && <p className="text-[11px] leading-relaxed text-zinc-500">{item.note}</p>}
+          <p className={`text-[11px] text-zinc-500 ${bare ? "hidden" : ""}`}>使う場所: {item.used_by}{" "}
             {item.manage && <Link to={item.manage} className="text-accent-700 underline dark:text-accent-300">開く</Link>}
             {item.signup && <> ・ <a href={item.signup} target="_blank" rel="noreferrer" className="text-accent-700 underline dark:text-accent-300">キーの取得・登録の案内</a></>}
           </p>
           <div className="flex flex-wrap gap-2">
             <button className={`${btn} bg-accent-600 text-white hover:bg-accent-700`} disabled={!changed || save.isPending}>保存</button>
-            {(item.configured || partial) && (
+            {(item.configured || partial) && !bare && (
               <button type="button" onClick={() => setRemoving(true)}
                 className={`${btn} text-red-600 hover:bg-red-50 dark:hover:bg-red-950/40`}>削除</button>
             )}
