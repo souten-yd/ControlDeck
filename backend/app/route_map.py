@@ -283,13 +283,17 @@ ROUTES: tuple[Route, ...] = (
           "gateway.resolve_internal_target が同じ解決規則で実ポートへ解く。Strata・Maya・Radiance・Sly・Ollama へも同じ形。"
           "GPU の借り受け・載せ替えの調停は、ゲートウェイ経由（OpenCode・外部・箱）のほうが厚い（統合の計画 docs/PLAN-llm-gateway-unification.md 段 5）"),
     Route("llm-local-llama", "gateway", "llama", "gateway", "ローカル LLM への転送（GPU の受け入れ制御・必要なら読み込み）", ("loopback", "audit"),
-          _o("models_mgmt/gateway.py", "models_mgmt/llama.py"), "llm", "呼ばれたらロードする方式（起動中だけに絞らない）"),
+          _o("models_mgmt/gateway.py", "models_mgmt/llama.py"), "llm", "呼ばれたらロードする方式（起動中だけに絞らない）。アイドル解放の待ちは、降ろした同じモデルを 15 分以内に読み直すことが 2 回続いたら自動で伸ばす（P2。RuntimePolicy.idle_adaptive_extend・上限 idle_extend_max_minutes。載せ替え・Add-on への貸し出しの解放は待ちを見ないので邪魔しない）"),
     Route("llm-local-strata", "gateway", "strata", "gateway", "Strata への転送", ("loopback",),
-          _o("models_mgmt/strata_gateway.py", "models_mgmt/strata.py"), "llm"),
-    Route("llm-local-maya", "gateway", "maya", "gateway", "Maya（Maya-S・DS-XS）への転送", ("loopback",), _o("models_mgmt/maya_s.py"), "llm"),
+          _o("models_mgmt/strata_gateway.py", "models_mgmt/strata.py"), "llm",
+          "アイドル解放の待ちは、降ろした同じモデルを 15 分以内に読み直すことが 2 回続いたら自動で伸ばす（P2。RuntimePolicy.idle_adaptive_extend・上限 idle_extend_max_minutes。載せ替え・Add-on への貸し出しの解放は待ちを見ないので邪魔しない）"),
+    Route("llm-local-maya", "gateway", "maya", "gateway", "Maya（Maya-S・DS-XS）への転送", ("loopback",), _o("models_mgmt/maya_s.py"), "llm",
+          "アイドル解放の待ちは、降ろした同じモデルを 15 分以内に読み直すことが 2 回続いたら自動で伸ばす（P2。RuntimePolicy.idle_adaptive_extend・上限 idle_extend_max_minutes。載せ替え・Add-on への貸し出しの解放は待ちを見ないので邪魔しない）"),
     Route("llm-local-radiance", "gateway", "radiance", "gateway", "Radiance（podman のコンテナ）への転送", ("loopback",),
-          _o("models_mgmt/radiance.py", "models_mgmt/container_runtime.py"), "llm"),
-    Route("llm-local-sly", "gateway", "sly", "gateway", "Sly-Radiance への転送", ("loopback",), _o("models_mgmt/sly_radiance.py"), "llm"),
+          _o("models_mgmt/radiance.py", "models_mgmt/container_runtime.py"), "llm",
+          "アイドル解放の待ちは、降ろした同じモデルを 15 分以内に読み直すことが 2 回続いたら自動で伸ばす（P2。RuntimePolicy.idle_adaptive_extend・上限 idle_extend_max_minutes。載せ替え・Add-on への貸し出しの解放は待ちを見ないので邪魔しない）"),
+    Route("llm-local-sly", "gateway", "sly", "gateway", "Sly-Radiance への転送", ("loopback",), _o("models_mgmt/sly_radiance.py"), "llm",
+          "アイドル解放の待ちは、降ろした同じモデルを 15 分以内に読み直すことが 2 回続いたら自動で伸ばす（P2。RuntimePolicy.idle_adaptive_extend・上限 idle_extend_max_minutes。載せ替え・Add-on への貸し出しの解放は待ちを見ないので邪魔しない）"),
     Route("llm-steamos-node", "gateway", "steam_node", "gateway",
           "SteamOS のゲーム用 PC（ノードの代理 node-agent）への転送。/v1/* は代理が手元の llama-server へ中継し、/status・/health は代理が答える",
           ("auth", "no_secrets", "loopback"), ("node-agent/nodeagent.py", "node-agent/gamedetect.py"), "llm",
@@ -426,6 +430,11 @@ ROUTES: tuple[Route, ...] = (
           _o("addons/agent_mcp.py", "knowledge/noesis_tools.py"), "mcp",
           "MCP の相手のモデルは分からないので公開の区分だけ（行ごとに区分と protection を検査）。見張りの一覧・好み・調査の記録・金庫の分野は出さない（見張りの変化は notify-noesis-watch のローカルの仕事だけが引く）。ハブへは読む API だけ（LAN）。件数・大きさに上限",
           tools=("control_deck.noesis_search", "control_deck.noesis_read", "control_deck.noesis_changes")),
+    Route("mcp-board", "mcp", "news_hub", "mcp", "分散の掲示板（Noesis が正本）の道具 4 本: board_post（送り箱へ書く）・board_read（件数＋最大 5 行・他の担い手の書き込みは信頼しない資料の印）・board_ask（質問・期限と既定の動き）・board_claim（仕事の取得・延長・状態）", ("auth", "confidential", "no_secrets"),
+          _o("addons/agent_mcp.py", "board/tools.py", "board/guard.py", "board/outbox.py"), "mcp",
+          "書く前に判定シート（policy_sheet）を読むだけで区分を決める（公開で守る資料でなく Noesis へ送ってよいものだけ・区分が分からなければ書かない）・本文を守る資料の指紋（content_guard）と秘密らしい値の検査に通す・照合できなければ断る。"
+          "仕事の定義（task）と関門の出来事（outcome）は MCP から書けない。送り箱（手元の SQLite・uid で冪等）に溜めて news/hub_link.call の 1 本で正本へ送る（新しい経路なし）。取得は正本の原子的な claim（期限・取得の番号つき）を直接呼ぶ",
+          tools=("control_deck.board_post", "control_deck.board_read", "control_deck.board_ask", "control_deck.board_claim")),
     Route("mcp-patent", "mcp", "backend", "mcp",
           "特許の道具 2 本（patent_get: 番号で取る＝無ければ取り込む・書誌/要約/独立請求項/課題/解決手段を短く返す、patent_search: 語で探す＝番号・題名・出願人の最大 5 行）。AI アシスタントのチャットの道具 patent_get・patent_search も同じ中身",
           ("auth", "approval", "audit", "confidential"), _o("addons/agent_mcp.py", "knowledge/patent_tools.py", "workflows/chat_tools.py"), "mcp",
@@ -825,7 +834,7 @@ ROUTES: tuple[Route, ...] = (
           ("auth", "audit", "path_check"), _o("features/registry.py", "features/cli.py", "features/playwright_browsers.py"), "external"),
     Route("ext-news-hub-link", "backend", "news_hub", "egress", "Noesis とのペアリング・差分の同期・仕事の貸し出し（LAN。リダイレクトを辿らない）",
           ("auth", "no_secrets", "audit", "ssrf_guard"),
-          _o("news/hub_link.py", "news/hub_route.py", "news/hub_sync.py", "news/hub_jobs.py", "news/hub_discovery.py", "knowledge/noesis_replica.py", "knowledge/noesis_migrate.py", "knowledge/noesis_docs_sync.py", "knowledge/federated.py", "knowledge/noesis_shadow.py", "knowledge/noesis_watch.py", "news/noesis_view.py"), "external",
+          _o("news/hub_link.py", "news/hub_route.py", "news/hub_sync.py", "news/hub_jobs.py", "news/hub_discovery.py", "knowledge/noesis_replica.py", "knowledge/noesis_migrate.py", "knowledge/noesis_docs_sync.py", "knowledge/federated.py", "knowledge/noesis_shadow.py", "knowledge/noesis_watch.py", "news/noesis_view.py", "board/outbox.py", "board/tools.py"), "external",
           "（N3: PC の写し knowledge/noesis_replica も、同じ hub_link.call の 1 本で /changes?shard= を読む。新しい通信の道は作らない。既定は切）"
           "（N4: 一般の公開の知識の移行 noesis_migrate は POST /knowledge/documents〔Noesis の入口 intake〕と GET /knowledge/manifest だけを同じ hub_link.call で呼ぶ。本番へは --linked --confirm-production のときだけ。"
           "機密（--sensitivity confidential）は Noesis の金庫の分野 general_vault へ、同じ POST /knowledge/documents〔include_vault・連携の鍵の vault の範囲〕と GET /knowledge/shards・manifest・戻しの DELETE /knowledge/documents だけ。守る資料〔protection.is_protected_doc〕は移さない）"

@@ -208,6 +208,12 @@ async def news_loop() -> None:
                 await hub_sync.tick()
             except Exception:  # noqa: BLE001
                 logger.exception("Noesis の見張りに失敗しました")
+            try:      # 掲示板の送り箱（待ちがあれば Noesis へ送る。無ければ通信しない）
+                from app.board import outbox as board_outbox
+
+                await board_outbox.tick()
+            except Exception:  # noqa: BLE001
+                logger.exception("掲示板の送り箱の送信に失敗しました")
             try:      # ごみ箱の 7 日を過ぎた資料を本当に消す（24 時間に 1 回。knowledge/trash）
                 from app.knowledge import trash as knowledge_trash
 
