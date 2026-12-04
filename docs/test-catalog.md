@@ -3,8 +3,8 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 406 ファイル、4499 テスト（目的の未記入 7 ファイル）
-- E2E: 196 spec、504 テスト
+- backend: 408 ファイル、4519 テスト（目的の未記入 7 ファイル）
+- E2E: 198 spec、508 テスト
 
 ## backend（backend/tests）
 
@@ -4910,6 +4910,15 @@
 - `test_helper_accepts_enable_disable_and_rejects_unknown` — 補助が enable/disable を受け付け、一覧に無い id・不正な action を断る（subprocess はモック）。
 - `test_isolated_instance_never_touches_the_machine_service` — 検証用インスタンスは機械の xrdp を操作しない。
 
+### backend/tests/test_research_citation_stage.py
+
+目的: DeepResearch 段 4「引用」（設定 dr_citation）。 目的: 照合で支持されない主張の引用を別の出典で付け直す・付け直せなければ外して弱める・一部だけ支持は文言を根拠に合わせる・各主張の根拠の箇所を返す。 推測で引用を付けない・数値を直さない。フラグ切（既定）では今までと同じ出力。 評価: 模擬の LLM で、付け直し・外す＋弱める・文言を合わせる（不正な言い直しは採らない）・切のとき同一出力を確かめる。 対象: file:backend/app/workflows/research_citation_stage.py, file:backend/app/workflows/research_verify.py, route:mcp-research 根拠: docs/PLAN-deepresearch-product-level.md 段 4（基準値で C.Acc 平均 0.42 が最も弱かった）。
+
+- `test_reattach_to_another_source_and_evidence_position`
+- `test_unfindable_claim_is_weakened_and_unsupported_citation_dropped`
+- `test_partial_support_wording_aligned_and_bad_rewrite_rejected`
+- `test_flag_off_is_identical_to_before`
+
 ### backend/tests/test_research_citations.py
 
 目的: DeepResearch の引用の正しさの物差し・書いた後の出典の付け直し・単位の確かめ。 目的: (1) 引用の精度・再現（ALCE の考え方）を、照合の結果の再利用だけで数えること。(2) 支えていない引用を外し、支える資料があれば付け替え・足すこと （照合していない文・支えを確かめていない文には付けない）。(3) 単位の取り違えを決まりだけで疑うこと（数値は直さない）。LLM の呼び出しは増やさない。 評価: 精度・再現が手計算の値と一致する。外す・足す・残すが決めた規則どおり。照合していない文へは出典が付かない。保存済みの本文（公開の Web の資料）でも 前後の物差しが動く。単位の疑いは作った誤りを拾い、正しい記述を拾わない。 対象: file:backend/app/workflows/research_citations.py, file:backend/app/workflows/research_units.py, file:backend/app/workflows/research_verify.py, route:mcp-research 根拠: 2026-12-04 外部調査（ALCE の citation precision・recall、FACT・VeriScore、post-hoc citation）と、出典の付いた文の割合 0.68→0.53 の悪化（引用を安易に消さない）。
@@ -5283,6 +5292,27 @@
 - `test_batch_refuses_protected_or_unknown_class_before_creating_anything`
 - `test_nexarch_mcp_tool_returns_how_to_use_and_release`
 - `test_gateway_end_to_end_refuses_unknown_class_and_prepares_for_public` — ゲートウェイの入口で: 目録の印のあるモデルへ、区分なしは 403（RunPod を呼ばない）・public は準備して Serverless へ中継する。
+
+### backend/tests/test_runpod_catalog.py
+
+目的: RunPod の「使えるもの目録」と、Nexarch の担い手「RunPod の API サーバー」の試験。 目的: (1) 目録: 行ごとに重み・必要 VRAM の目安・Pod／Serverless の構成と実カタログの単価が出る。重みが公開されていない行（GLM-5.4）・大きすぎる行は 「用意できない」理由つきで、推測の数字を入れない (2) 見積り→確認(confirm)→用意の順で、1 日の上限を超える・区分が守る／不明なら RunPod へ何も送らない (3) Nexarch: 守る資料・区分不明・閉じたチームでは担い手に入れられず・走らせず、public のチームだけ。同じモデルは使い回し、チームの上限を超える準備は断る (4) アイドルで止める時間（チームの idle_min）を見張りが使う (5) OpenCode の設定が区分のヘッダを付ける（RunPod のノードは区分を名乗る要求だけ振られる） 根拠: 2026-12-04 利用者「RunPod の利用効率・開発用の API サーバーとして Nexarch などに柔軟に組み込めるように／カタログにして Models に追加」。上限は 1 日 5 ドル。 RunPod の API は全部模擬（httpx.MockTransport）。本物の API・お金のかかる操作は呼ばない。 対象: feature:ai-gateway, api:GET /api/v1/runpod/catalog, file:backend/app/models_mgmt/runpod_catalog.py, file:backend/app/models_mgmt/runpod_team.py
+
+- `test_catalog_rows_have_weights_vram_and_cheapest_plans`
+- `test_rows_that_cannot_be_prepared_say_why_and_have_no_made_up_numbers`
+- `test_catalog_without_key_returns_the_table_without_prices`
+- `test_estimate_does_not_create_and_flags_over_limit`
+- `test_prepare_needs_confirm_and_a_public_class_and_respects_limit`
+- `test_shape_is_explicit_not_decided_by_hours`
+- `test_catalog_api_reads_and_prepare_is_audited`
+- `test_team_cannot_use_runpod_when_class_unknown_protected_or_closed`
+- `test_member_model_must_be_a_servable_catalog_row`
+- `test_dispatch_blocker_and_candidates_exclude_runpod_when_not_allowed`
+- `test_ensure_server_refuses_protected_class_without_calling_runpod`
+- `test_ensure_server_creates_once_then_reuses_and_records_idle`
+- `test_team_limit_refuses_a_prepare_that_would_cost_more`
+- `test_pod_is_stopped_after_the_teams_idle_minutes_not_the_global_ones`
+- `test_opencode_config_carries_data_class_header_only_when_given`
+- `test_clean_config_bounds`
 
 ### backend/tests/test_runpod_lifecycle.py
 
@@ -6987,6 +7017,12 @@
 
 - display settings: setup note and switch (${label}, ${scheme})
 
+### frontend/e2e/dr-claim-evidence.spec.ts
+
+目的: 目的: DeepResearch の主張ごとの根拠（段 4）。主張の印を押すと、根拠の抜粋と出典の番号・位置が出る。 評価: PC と 320px で、印が押せ（24px 以上）、抜粋の窓が出て、横にはみ出さない。 対象: feature:assistant
+
+- claim evidence mark opens the quote (${width}px)
+
 ### frontend/e2e/fan-temperature-margin.spec.ts
 
 目的: 目的: ファン制御 v2 の設定画面で、利用者が決める最小限の値（上限温度・マージン）を編集して保存でき、 方式の選択・温度マップ・プリセットが無く（PID だけ）、推移に各部の温度とファンの回転数（rpm）が出て、 自動調整を確認してから始められること。iPhone 幅（320px）でも横にはみ出さないこと。 根拠: 2026-11-17 利用者の依頼「設定が多すぎて分からない・入れ子・プリセットが謎」で画面を作り直し、 2026-11-18 実機の比較で PID だけを残した（「いい方式のみ採用」「調整していないプリセットは消す。 デフォルトは残す」「回転数と各部の温度のグラフを出す」）。旧画面の「プリセットの保存・削除」と 「温度追従のマージン」の確認はこのファイルで置き換えた。 API は page.route で模擬する（実機の GPU とファンを動かさない）。
@@ -7613,6 +7649,14 @@
 
 - route map (${width}px, ${scheme})
 
+### frontend/e2e/runpod-catalog.spec.ts
+
+目的: RunPod の「使えるもの目録」（Models の RunPod タブ）と、Nexarch のチームの設定（資料の区分・RunPod の API サーバー）の画面の E2E。 API はモック（架空の価格・在庫）。実際の RunPod へは呼ばない。 目的: ① 目録の行に重み・必要 VRAM・Pod／Serverless の構成と単価・おすすめが出る ② 重みが無い行（GLM-5.4）は「用意できません」と理由を出す ③ 「用意する」は見積り（今日の残り・上限）を見せて確認してから prepare を送る（confirm=true・区分は public） ④ エキスパートでだけ選び方の細則・出典・ライセンス ⑤ 区分が決まっていないチームでは RunPod の担い手を選べない（理由が出る）／public にすると保存でき、メンバーに runpod が入る ⑥ 320／1280px で横にはみ出さない 根拠: 2026-12-04 利用者「どういう判断で Pod やサーバーレスを選ぶか・何が使えるか・カタログにして Models に／Nexarch に柔軟に組み込めるように」。 対象: feature:ai-gateway, file:frontend/src/features/models/RunpodCatalogPanel.tsx, file:frontend/src/features/commander/TeamRunpod.tsx 撮影: RUNPOD_SHOTS=<フォルダ> で <フォルダ>/<幅>-<場面>.png に残す。 */
+
+- RunPod の目録 ${label}px: 構成と単価が並び、用意するは見積りを確かめてから
+- RunPod の目録 ${label}px（エキスパート）: 選び方の細則・出典・ライセンスが開く
+- Nexarch ${label}px: 区分が決まっていないチームでは RunPod を選べない（理由が出る）
+
 ### frontend/e2e/runpod-cost.spec.ts
 
 目的: RunPod の「いまの費用」の画面の E2E。API はモック（実際の RunPod へは呼ばない）。 目的: (1) 設定の要約カードの上部と Nexarch の RunPod の見出しに、残高・今日（上限）・いま 1 時間あたりの額が出る (2) 動いている物があれば上限までの目安が出て、止まっていれば「0 ドル/時（止まっている）」で目安は出ない (3) 今月と内訳（Pod・endpoint）は普段は隠れ、エキスパートで開く (4) 320px・1280px で横はみ出しが無い。 根拠: 利用者の要望（2026-12-04「RunPod で現在費用も表示して欲しい」）。
@@ -8025,8 +8069,8 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 602・試験 5003・目的の未記入 2（ラベル無しの従来の説明 178・対象を書いていない 405）
-- 対象が消えた試験（統廃合の候補）: 21 件
+- 試験ファイル 606・試験 5027・目的の未記入 2（ラベル無しの従来の説明 178・対象を書いていない 405）
+- 対象が消えた試験（統廃合の候補）: 23 件
 
   - `backend/tests/test_commander_team_defaults.py`: `api:PUT /commander/settings/team-default-values`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_commander_team_defaults.py`: `api:GET /commander/settings/team-default-values`（api の一覧に無い（消えた・改名した））
@@ -8046,7 +8090,9 @@
   - `backend/tests/test_node_wake.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
   - `backend/tests/test_runpod.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
   - `backend/tests/test_runpod_auto.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
+  - `backend/tests/test_runpod_catalog.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
   - `backend/tests/test_runpod_lifecycle.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
+  - `frontend/e2e/runpod-catalog.spec.ts`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
   - `frontend/e2e/settings-ux-shots.spec.ts`: `route:/settings`（route の一覧に無い（消えた・改名した））
   - `frontend/e2e/settings-ux.spec.ts`: `route:/settings`（route の一覧に無い（消えた・改名した））
 
@@ -8059,7 +8105,7 @@
 | `alerts` | 2 | 11 |
 | `app-studio` | 4 | 1 |
 | `apps` | 8 | 5 |
-| `assistant` | 5 | 44 |
+| `assistant` | 6 | 44 |
 | `auth-access` | 16 | 47 |
 | `board` | 0 | 1 |
 | `diagnostics` | 3 | 13 |
@@ -8071,10 +8117,10 @@
 | `llm-gateway` | 3 | 7 |
 | `logs` | 2 | 0 |
 | `memory` | 0 | 0 |
-| `models` | 15 | 90 |
+| `models` | 15 | 92 |
 | `news` | 1 | 27 |
-| `nexarch` | 5 | 34 |
-| `opencode` | 3 | 28 |
+| `nexarch` | 5 | 36 |
+| `opencode` | 3 | 29 |
 | `patents` | 0 | 10 |
 | `platform-core` | 1 | 1 |
 | `project-lab` | 5 | 15 |
@@ -8088,7 +8134,7 @@
 | `system` | 4 | 11 |
 | `terminal` | 9 | 10 |
 | `web-egress` | 0 | 10 |
-| `workflows` | 35 | 43 |
+| `workflows` | 35 | 44 |
 
 試験の無い機能: `memory`
 
