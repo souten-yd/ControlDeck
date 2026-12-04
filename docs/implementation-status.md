@@ -9,6 +9,24 @@
 - **backend**（`knowledge/unified_search.py`・`search_router.py`）: 続きのページは深さを 30 →（page+1）×per_page（上限 300）へ。応答に `more`・`query.noesis`。API に `related`・`drop_superseded`・`cumulative`。1 ページ目の深さと順位は変えていない。
 - 試験: `tests/test_unified_search.py`（続きのページ・旧版の除外）、E2E `knowledge-ux-photos.spec.ts`（主な流れ・1280/390/320px・エキスパートの切と入）、既存の knowledge 系の spec を新しい導線と `e2e/support/searchMock.ts`（検索の模擬）へ直した。
 - 未対応: 資料の一覧の絞り込みの帯・翻訳のキューの磨き込み、「この資料について AI に聞く」の導線、Noesis の出来事・公開の文書をその場で読むこと。本番（実データ）での速さの測定。
+## 2026-12-04 推論の機械の Wake-on-LAN（設計案「第 2 段の状態」）
+
+- 利用者「推論の機械と設定にある項目について、寝ている場合も想定されるため、WoL などの機能もつけて」。
+- **登録項目**（`nodes.normalize_power`・既存の `power`）: `wake`（none/wol）・`mac_address`・`broadcast`（空 = ノードの宛先 IP の /24 の broadcast）・`wake_port`（既定 9）・`wake_timeout_s`（既定 120 秒・10〜900）・`auto_wake`（寝ていたら自動で起こす・既定 切）。MAC・IP・ポートは登録時に検査する。
+- **起こす処理**（`models_mgmt/node_wake.py`・標準ライブラリだけ）: マジックパケット（FF×6＋MAC×16・102 バイト）を UDP のブロードキャストで 1 本送り、`nodes.probe`（/v1/models・/health）が通るまで 3 秒ごとに確かめる。20 秒ごとに送り直す。上限を過ぎたら理由つきで失敗（BIOS・OS の設定の確認を促す）。同じノードは実行中の 1 本へ合流（同時に何度頼んでも送るのは 1 回）。失敗した直後は自動の起こしを 5 分控える（要求のたびに待たせない）。手動は常に可。**送り先は家の LAN（プライベートの IPv4・255.255.255.255）だけ**で、公開 IP・loopback・multicast は登録時と送る直前に断る。
+- **振り分け**（`node_router.wake_asleep`・`gateway.py` の plan_sync 失敗時の口）: 要求のモデルが「寝ている」ノード（応答なしかつ wol・既存の asleep 判定）にしかなく、`auto_wake` が入のときだけ起こして待ってから振り直す。他のノード・この機械が使えるなら plan_sync が先にそちらへ振る。守る資料は手元（home_lan）のノードだけ起こす。外への送信が止められているときは起こさない。起きなければ元の 503。待つ間の見え方は RunPod の「起動中」と同じ（`warming`・状態 `waking`）。
+- **画面**（`features/settings/NodeWake.tsx`・`InferenceNodesSettings.tsx`）: 寝ているノードに「起こす」ボタン（`POST /inference-nodes/{id}/wake`・202・裏で待つ・監査 `inference_node.wake`）、状態に「寝ています」「起こしています…」、失敗の理由。MAC・送り先・ポート・上限・自動の起こしはエキスパート（登録フォームと各ノード）。部品は別ファイルに分けた（設定画面の配置替えで動かしやすいように）。
+- ルートマップ: `llm-node-wake`（egress）。試験: `backend/tests/test_node_wake.py`（本物のパケットは送らず模擬）・E2E `settings-inference-nodes.spec.ts`（320px/1280px）。
+- 未確認: **実機の WoL**（利用者の機械の BIOS・OS 側の設定と、実際に起きるまでの時間）。サスペンド（眠らせる）処理は未実装（`can_suspend` は情報だけ）。
+
+## 2026-12-04 DeepResearch: 引用の正しさの物差し・出典の付け直し・単位の確かめ
+
+- 外部調査（ALCE・FACT・post-hoc citation）の取り込み。**LLM の呼び出しは増やさない**（照合の副産物の再利用と決まりだけ）。
+- **引用の精度・再現**（`workflows/research_citations.py`）: 照合が出典ごとの判定を `per_source` に残す（`research_verify._finish`）。精度 = 文に付いた引用のうち、その文の主張を支える（supported・partially）割合。再現 = 支える資料（supported）がある文のうち、その資料が引用されている文の割合。`report_metrics` の `citation_precision`・`citation_recall`、「検証の結果」に前後を出す。per_source が無い古い記録は ref と全体の判定から読む。
+- **付け直し**（`fix_citations`・`_finalize`）: 照合が not_found・contradicted と判定した引用を外し、supported の資料が他にあれば付け替える。引用が無い文・支える資料が引用に無い文へ、照合で supported の資料を足す（照合していない文・partially・架空の引用の疑いの文には付けない）。外すと文の引用が全部無くなる場合は既定で残す（`drop_sole=False`）。`verify_report(citation_fix=False)` で切れる。
+- **単位・用語の確かめ**（`workflows/research_units.py`）: 直前の語と単位の次元の不整合・帯の名前と周波数の桁・薄膜の厚さが mm 以上・引用先の本文と値が同じで接頭辞だけ違う、を決まりで疑い、「検証の結果」に出す（数値は直さない）。
+- 試験: `tests/test_research_citations.py`（保存済みの本文 2 件の前後の物差しを含む）。
+- 未確認: 実モデルでの評価（`reverify2.py` の 6 番目の引数で付け直しを切って前後を比べる）。
 
 ## 2026-12-04 本の詳細（章・書誌の補い・読み直し）・取り込みの進み・詳細の軽量化
 
@@ -7239,3 +7257,5 @@ Settings > ファンコントロールにamdgpuのファンカーブを使う多
 - **ホームの作り直し 段 2: 今のホームのデータ源を要約へ切り替え（2026-12-01・見た目と testid はそのまま）**: `frontend/src/api/homeSummary.ts` の `useHomeSummary(select)` 1 本（待機 15 秒・`busy` で 5 秒・`refetchIntervalInBackground: false`・`?live=off` に従う・各部品は区画だけ読む）。外した取得: capacity・cloud-summary・`/models/cloud`・cloud の残高・jobs・home-notices・alert-events・apps・system/overview・news の items/digests/settings。残した取得: グラフの種 `/system/metrics/history`・メトリクスの WebSocket・承認の本文 `/system/approvals`（要約には題だけ）・ニュースのチャンネル/好み（表示の設定）。ホームを開いている間は殻の承認の 30 秒ごとの取り直しを止め、要約の「承認待ち」の顔ぶれが変わったときだけ取り直す。操作（通知を閉じる・警報の解除・承認/却下）のあとは要約を 1 回だけ取り直す。戻し方は端末の目印 `?home=legacy`（`cd.debug.home`・`?home=summary` で解除）で旧い取得へ。**1 リリース様子を見たら `homeLegacy()` の分岐と旧い取得を消す**。要約の news は 4 件（旧い画面は既定 5 件）、実行中アプリの CPU 使用率は要約に無いので出さない。E2E: `home-summary-calls.spec.ts`（1 分の API 呼び出しの数・`?home=legacy`・閉じたあとの取り直し）、既存の home 系 spec は `support/home-summary-bridge.ts`（個別の模擬から要約を組み立てる橋）で判定を変えずに通す。
 
 - **自動更新（強制）が Job を待つ・本と PDF の取り込みを再起動から再開（2026-12-04）**: 強制の設定でも queued・running の Job があれば更新を始めない（`auto_update.job_reasons`）。`knowledge/ingest_resume.py` が本・PDF・規格（PDF）の取り込みを `register_resumable` に載せ、端末から送ったファイルは成功・失敗・取り消しまで消さない（停止・サーバー停止では残す。`upload.sweep` も再開に使うものは消さない）。試験 `test_auto_update.py`・`test_knowledge_ingest_resume.py`。
+
+- **LLM 経路 P2: アイドルの待ちの自動延長（2026-12-04）**: 降ろした同じモデルを 15 分以内に読み直すことが 2 回続いたら待ちを 2〜3 倍（上限 90 分）に伸ばす。設定 `idle_adaptive_extend`（既定 入）・`idle_extend_max_minutes`。載せ替え・貸し出し・更新前の解放は待ちを見ないので変わらない。見込みは journal 再現で読み直し 28 回・26.0 分減。設計 `docs/design-llm-route-optimization.md` 段 3。
