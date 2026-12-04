@@ -659,7 +659,7 @@ ROUTES: tuple[Route, ...] = (
           "ensure_external_allowed を通る。秘密の会話・オフライン調査では通信の前に止まる。"
           "Deep Research の段 2（2026-12-04）: 学術は OpenAlex・Semantic Scholar・arXiv などの検索（api.openalex.org・api.semanticscholar.org・export.arxiv.org）に加え、"
           "DOI から open access の本文の URL を引く Unpaywall（api.unpaywall.org・キー不要・DOI の形だけ送る）、書いた後に出典の URL の生死を調べる HEAD（拒否されたら先頭だけの GET。"
-          "最大 40 件・同時 8・1 件 8 秒）。どれも external_search._client（egress の検査つき）で出る。設定 dr_search（既定 入・環境変数 CD_DR_SEARCH=0 で切）。守る資料は URL が無いので対象外"
+          "最大 40 件・同時 8・1 件 8 秒）。どれも external_search._client（egress の検査つき）で出る。設定 dr_search（既定 切・環境変数 CD_DR_SEARCH=1 で入。旧:  CD_DR_SEARCH=0 で切）。守る資料は URL が無いので対象外"
           "Workflow の http.request・ダウンロード・webhook ノードも同じ出口（egress.guarded_client）: 内部のアドレス（ループバック・LAN・メタデータ）と、"
           "リダイレクトで内部へ向かう先を断つ。LAN の機器を呼ぶときだけ管理者が設定 egress.lan_allowed_hosts に宛先を書く（ノードの設定・LLM は広げられない）"),
     Route("ext-web-collector", "backend", "web", "egress", "Web 収集（取得・ブラウザ・robots・データ API）", ("confidential", "ssrf_guard"),
