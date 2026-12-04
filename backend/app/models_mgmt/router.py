@@ -758,6 +758,8 @@ class LlamaInstanceBody(BaseModel):
     draft_p_min: float | None = Field(default=None, ge=0, le=1)
     spec_draft_model_path: str | None = None
     spec_draft_ngl: int | None = Field(default=None, ge=-1, le=999)
+    # GPU へ載る量の見積りの上書き（GB）。0 は自動（GGUF から lazy で載らない分を引く）。
+    gpu_footprint_gb: float | None = Field(default=None, ge=0, le=2000)
     spec_draft_cache_type_k: Literal["", "f32", "f16", "bf16", "q8_0", "q4_0"] | None = None
     spec_draft_cache_type_v: Literal["", "f32", "f16", "bf16", "q8_0", "q4_0"] | None = None
     load_mode: Literal["", "auto", "none", "mmap", "mlock", "mmap+mlock", "dio"] | None = None

@@ -211,6 +211,8 @@ def _llama() -> dict:
                 _api_field(body, "n_cpu_moe", "CPU へ置く MoE 層", "int", default=0, expert=True),
                 _api_field(body, "spec_draft_model_path", "先読みモデルの GGUF", "path",
                            default="", expert=True),
+                _api_field(body, "gpu_footprint_gb", "GPU へ載る量の見積り（GB・0 は自動）", "float",
+                           default=0.0, expert=True),
                 _api_field(body, "spec_draft_ngl", "先読みモデルを載せる層", "int",
                            default=-1, expert=True),
                 _api_field(body, "spec_draft_cache_type_k", "先読み K キャッシュ", "select",
