@@ -436,9 +436,9 @@ ROUTES: tuple[Route, ...] = (
           "MCP の相手のモデルは分からないので公開の区分だけ（行ごとに区分と protection を検査）。見張りの一覧・好み・調査の記録・金庫の分野は出さない（見張りの変化は notify-noesis-watch のローカルの仕事だけが引く）。ハブへは読む API だけ（LAN）。件数・大きさに上限",
           tools=("control_deck.noesis_search", "control_deck.noesis_read", "control_deck.noesis_changes")),
     Route("mcp-board", "mcp", "news_hub", "mcp", "分散の掲示板（Noesis が正本）の道具 4 本: board_post（送り箱へ書く）・board_read（件数＋最大 5 行・他の担い手の書き込みは信頼しない資料の印）・board_ask（質問・期限と既定の動き）・board_claim（仕事の取得・延長・状態）", ("auth", "confidential", "no_secrets"),
-          _o("addons/agent_mcp.py", "board/tools.py", "board/guard.py", "board/outbox.py"), "mcp",
+          _o("addons/agent_mcp.py", "board/tools.py", "board/guard.py", "board/outbox.py", "board/events.py", "board/heartbeat.py"), "mcp",
           "書く前に判定シート（policy_sheet）を読むだけで区分を決める（公開で守る資料でなく Noesis へ送ってよいものだけ・区分が分からなければ書かない）・本文を守る資料の指紋（content_guard）と秘密らしい値の検査に通す・照合できなければ断る。"
-          "仕事の定義（task）と関門の出来事（outcome）は MCP から書けない。送り箱（手元の SQLite・uid で冪等）に溜めて news/hub_link.call の 1 本で正本へ送る（新しい経路なし）。取得は正本の原子的な claim（期限・取得の番号つき）を直接呼ぶ",
+          "仕事の定義（task）と関門の出来事（outcome）は MCP から書けない。送り箱（手元の SQLite・uid で冪等）に溜めて news/hub_link.call の 1 本で正本へ送る（新しい経路なし）。取得は正本の原子的な claim（期限・取得の番号つき）を直接呼ぶ。（2026-12-05 自動: board/events.py が関門の記録〔dev_metrics.read_gate_runs〕から gate_attempt・merged・post_merge_fix を送り箱へ書く〔関門の台本には触らない・uid 固定で冪等・秘密らしい理由は省く〕。board/heartbeat.py が取得中の仕事の延長を、担い手が最近その仕事の道具を呼んでいる間だけ・合計 4 時間までサーバー側で打つ〔死んだ担い手の期限を延ばし続けない〕）",
           tools=("control_deck.board_post", "control_deck.board_read", "control_deck.board_ask", "control_deck.board_claim")),
     Route("mcp-patent", "mcp", "backend", "mcp",
           "特許の道具 2 本（patent_get: 番号で取る＝無ければ取り込む・書誌/要約/独立請求項/課題/解決手段を短く返す、patent_search: 語で探す＝番号・題名・出願人の最大 5 行）。AI アシスタントのチャットの道具 patent_get・patent_search も同じ中身",

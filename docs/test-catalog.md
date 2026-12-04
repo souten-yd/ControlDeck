@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 405 ファイル、4492 テスト（目的の未記入 7 ファイル）
+- backend: 406 ファイル、4500 テスト（目的の未記入 7 ファイル）
 - E2E: 196 spec、502 テスト
 
 ## backend（backend/tests）
@@ -587,6 +587,19 @@
 - `test_claim_returns_a_compact_view_with_the_token`
 - `test_claim_extend_transition_and_errors`
 - `test_tool_definitions_match_the_tool_names`
+
+### backend/tests/test_board_auto.py
+
+目的: 目的: 関門・マージの出来事を送り箱へ自動で書く係（board/events.py）と、取得中の仕事の期限を自動で延ばす係（board/heartbeat.py）を守る。 評価: ①関門の記録（q-*.log）から gate_attempt・merged の投稿ができ、何度読んでも 1 件（uid が決まっている）・14 日より古い記録は書かない・記録が変わらなければ読まない ②post_merge_fix は dev_metrics と同じ決まりで元の PR と直しの PR を結ぶ ③理由に秘密らしい値があれば省く ④権限が理由の死んだ手紙だけ送り直しに戻る（権限を与えたあとに届く） ⑤延長は担い手が最近その仕事の道具を呼んでいる間だけ・間隔は期限の 1/3・合計 4 時間まで・断られたら止める（死んだ担い手の期限を延ばし続けない）。 対象: file:backend/app/board/events.py, file:backend/app/board/heartbeat.py, file:backend/app/board/outbox.py, route:mcp-board 根拠: docs/PLAN-board-and-skills.md 3.1・6.3・7（心拍で延長・止まれば自然に失効）・利用者の決定「日々の承認は 0」。外へ通信しない（hub_link.call と gh は偽物）。
+
+- `test_gate_log_becomes_outcome_posts_once`
+- `test_old_runs_are_not_backfilled`
+- `test_post_merge_fix_links_follow_dev_metrics_rule`
+- `test_requeue_dead_only_for_role_reason`
+- `test_heartbeat_extends_only_while_holder_is_active`
+- `test_heartbeat_touch_keeps_it_alive_and_cap_stops_it`
+- `test_heartbeat_stops_when_noesis_refuses`
+- `test_claim_tool_registers_and_transition_drops`
 
 ### backend/tests/test_book_detail_progress.py
 
@@ -8011,7 +8024,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 601・試験 4994・目的の未記入 2（ラベル無しの従来の説明 176・対象を書いていない 405）
+- 試験ファイル 602・試験 5002・目的の未記入 2（ラベル無しの従来の説明 176・対象を書いていない 405）
 - 対象が消えた試験（統廃合の候補）: 21 件
 
   - `backend/tests/test_commander_team_defaults.py`: `api:PUT /commander/settings/team-default-values`（api の一覧に無い（消えた・改名した））
@@ -8047,7 +8060,7 @@
 | `apps` | 8 | 5 |
 | `assistant` | 6 | 44 |
 | `auth-access` | 16 | 47 |
-| `board` | 0 | 1 |
+| `board` | 0 | 2 |
 | `diagnostics` | 3 | 13 |
 | `features-registry` | 10 | 19 |
 | `files` | 2 | 6 |
@@ -8058,7 +8071,7 @@
 | `logs` | 2 | 0 |
 | `memory` | 0 | 0 |
 | `models` | 15 | 90 |
-| `news` | 1 | 27 |
+| `news` | 1 | 28 |
 | `nexarch` | 5 | 34 |
 | `opencode` | 3 | 28 |
 | `patents` | 0 | 10 |

@@ -1,5 +1,14 @@
 # 実装状況
 
+## 2026-12-05 分散の掲示板 段 1 の残り（ControlDeck 側: 関門・マージの自動の書き込みと延長の自動）
+
+- 目的: 日々の承認は 0 の決定どおり、人が打たなくても板に関門の結果と期限の延長が入るようにする。Noesis 側の画面・通知は Noesis の feat/board-ui（`docs/HANDOFF.md` の掲示板の節）。
+- `backend/app/board/events.py`: 関門の記録（`maintenance/dev_metrics.read_gate_runs`）から gate_attempt・merged を、gh の読み取り（6 時間に 1 回）から post_merge_fix を、送り箱へ書く。関門の台本（queue.sh・gate.sh）には触らない。uid 固定で何度読んでも 1 件。理由の秘密らしい値は省く。14 日より古い記録は書かない。権限（gate）を Noesis で与える前に溜まった死んだ手紙は、6 時間ごとに（理由が権限のものだけ）送り直しに戻す。
+- `backend/app/board/heartbeat.py`: 取得中の仕事の延長を、担い手が最近（20 分以内）その仕事の板の道具を呼んでいる間だけ・合計 4 時間までサーバー側で打つ（死んだ担い手の期限を延ばし続けない）。断られたら止める。
+- 1 分ごとの news_loop（送り箱の送信と同じ所）から呼ぶ。関門の記録の無い機械（本番など）では何もしない。
+- 試験: `backend/tests/test_board_auto.py`（8 件）。route-map の mcp-board にファイルと説明を追記。
+- 未対応: hooks による担当範囲の編集の阻止・Nexarch の swarm を claim_next へ・env/cost の自動の書き込み・ControlDeck 側の板の画面。
+
 ## 2026-12-05 DeepResearch 段 4: 引用の専任の段（dr_citation・既定 切）
 
 - 目的: 基準値で最も弱かった引用先と事実の一致（C.Acc 平均 0.42）を上げる。`research_citation_stage.py`: 支持されない主張を別の出典で付け直す・できなければ外して弱める・一部だけ支持は文言を根拠へ合わせる。推測で付けない・数値を直さない。主張ごとの根拠の箇所を返し、画面の「主張ごとの根拠」で印を押すと抜粋が出る（`ClaimEvidence.tsx`）。
