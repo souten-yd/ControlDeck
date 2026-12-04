@@ -3,8 +3,8 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 405 ファイル、4492 テスト（目的の未記入 7 ファイル）
-- E2E: 196 spec、502 テスト
+- backend: 405 ファイル、4493 テスト（目的の未記入 7 ファイル）
+- E2E: 196 spec、503 テスト
 
 ## backend（backend/tests）
 
@@ -31,6 +31,7 @@
 - `test_project_output_grant_tool_is_project_scoped_and_opaque`
 - `test_project_input_grant_tool_reads_only_files_inside_the_project` — project へ置いた絵を Add-on に読ませる券。
 - `test_team_worker_readonly_scope_rejects_write_tools` — 目的: Nexarch のチームの担い手が ControlDeck の MCP を使うとき、読み取りの役割（explore・review）には
+- `test_orchestrator_token_sees_and_calls_only_nexarch_tools` — 目的: 司令塔（Claude）の鍵は Nexarch の道具だけを見せ・呼べ、ほかの道具（Add-on・診断・報告など）はサーバー側で断る。呼ぶたびに監査へ残る。
 - `test_published_tool_schema_drops_length_bounds_but_validation_keeps_them` — モデルへ出すスキーマから長さ制約を落とす（検証側の制約は残す）。
 - `test_mcp_token_renews_itself_while_the_session_is_in_use` — OpenCode の session は何日も開く。使われている限り期限で切らさない。
 - `test_mcp_token_renewal_refuses_claims_it_cannot_trust`
@@ -7460,6 +7461,7 @@
 - 管制室 390px エキスパート入・ダーク: 細かい数（トークン）が出る
 - 管制室: ナビに要対応の印が出る。「…」から元の画面へ戻せて、また新しい画面にできる
 - 管制室の比較画像（前）${width}px
+- 管制室: 要らなくなった要対応のチームを、カードから確認つきで片付けられる（質問の行には出さない）
 
 ### frontend/e2e/nexarch-team-visual.spec.ts
 
@@ -8011,7 +8013,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 601・試験 4994・目的の未記入 2（ラベル無しの従来の説明 176・対象を書いていない 405）
+- 試験ファイル 601・試験 4996・目的の未記入 2（ラベル無しの従来の説明 176・対象を書いていない 405）
 - 対象が消えた試験（統廃合の候補）: 21 件
 
   - `backend/tests/test_commander_team_defaults.py`: `api:PUT /commander/settings/team-default-values`（api の一覧に無い（消えた・改名した））

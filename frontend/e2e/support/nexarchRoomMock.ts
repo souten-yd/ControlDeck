@@ -112,6 +112,13 @@ export async function mockRoom(page: Page, world: RoomWorld, options: { money?: 
     const path = url.pathname.replace("/api/v1/commander/", "");
     const method = request.method();
     if (path === "consoles") return route.fulfill({ json: { consoles: [] } });
+    const del = /^teams\/([^/]+)$/.exec(path);
+    if (del && method === "DELETE") {      // 要対応のカードの「片付ける」（チームの削除）
+      world.calls.push(`DELETE ${path}`);
+      world.full = world.full.filter((t) => t.id !== del[1]);
+      delete world.rooms[del[1]];
+      return route.fulfill({ status: 204, body: "" });
+    }
     if (path === "clis") return route.fulfill({ json: { clis: [] } });
     if (path === "teams/attention") {
       const waiting = world.full.filter((t) => world.rooms[t.id as string]?.state === "attention");

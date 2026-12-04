@@ -196,8 +196,9 @@ def _run_swarm_tool(name: str, arguments: dict[str, Any], scope: dict) -> dict:
     return out
 
 
-def _nexarch_tools(project_id: object, permissions: set[str]) -> list[dict[str, Any]]:
-    if not isinstance(project_id, str) or "terminal.use" not in permissions:
+def _nexarch_tools(project_id: object, permissions: set[str], *, orchestrator: bool = False) -> list[dict[str, Any]]:
+    # 会話（Project Lab のプロジェクト）に結びつく鍵か、司令塔の鍵だけ。司令塔は作業場所を自分で渡す（画面の「作業場所を選んで頼む」と同じ道）
+    if (not isinstance(project_id, str) and not orchestrator) or "terminal.use" not in permissions:
         return []
     text = lambda limit, desc: {"type": "string", "maxLength": limit, "description": desc}  # noqa: E731
     return [
@@ -357,8 +358,21 @@ def _run_nexarch(name: str, arguments: dict[str, Any], claims: dict[str, Any], p
     from app.project_lab import team_view
 
     project_id = claims.get("project_id")
-    if not _nexarch_tools(project_id, permissions):
+    if not _nexarch_tools(project_id, permissions, orchestrator=is_orchestrator(claims)):
         raise HTTPException(status_code=404, detail="nexarch toolが見つかりません")
+    if name == NEXARCH_REQUEST_TOOL and is_orchestrator(claims):
+        # 司令塔（利用者が 2026-12-05 に許可）: 下書きを挟まず、画面の「作業場所を選んで頼む」（POST /teams/auto）と同じ
+        # create_and_start で始める。作業場所の検査（許可の範囲・git の作業場）は create_and_start が画面と同じに行う
+        allowed = {"goal", "name", "workdir"}
+        if not set(arguments) <= allowed or not isinstance(arguments.get("goal"), str) or not isinstance(arguments.get("workdir"), str):
+            raise HTTPException(status_code=422, detail="司令塔は goal（目的）と workdir（作業場所）を渡してください（name は任意）")
+        owner = claims.get("actor_user_id")
+        try:
+            team = team_leader.create_and_start(arguments["goal"], str(arguments.get("name") or ""), arguments["workdir"],
+                                                owner_user_id=owner if isinstance(owner, int) else 0)
+        except (teams.TeamError, ValueError) as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        return {"team_id": team["id"], "state": "started", "name": team["name"]}
     if name == NEXARCH_REQUEST_TOOL:
         allowed = {"goal", "background", "acceptance", "out_of_scope", "constraints"}
         if not set(arguments) <= allowed or not isinstance(arguments.get("goal"), str):
@@ -1141,6 +1155,20 @@ def issue_opencode_token(user_id: int, correlation_id: str, *, project_id: str |
     )
 
 
+# 司令塔（Claude Code の Opus）の token（2026-12-05 利用者が許可「司令塔用の鍵を作る」）。Nexarch の道具だけを通し、
+# ほかの道具はサーバー側で断る。呼ぶたびに監査へ残す。発行は本番の venv の中だけ（./deck.sh nexarch-orchestrator-token は作らない）。
+ORCHESTRATOR_SUBJECT = "opencode:claude-orchestrator"
+
+
+def issue_orchestrator_token(user_id: int) -> str:
+    """司令塔の token（期限は OpenCode の会話と同じ 8 時間・作成した利用者に結びつく・Nexarch の道具だけ）。"""
+    return issue_opencode_token(user_id, "claude-orchestrator")
+
+
+def is_orchestrator(claims: dict[str, Any] | None) -> bool:
+    return str((claims or {}).get("sub") or "") == ORCHESTRATOR_SUBJECT
+
+
 # Nexarch の AI チームの担い手の token（brief C・2026-11-28）。subject が opencode:team-<team>-<task>[-ro] なら
 # チームと仕事に結びつく担い手で、-ro は読み取りの役割（explore・review）。サーバー側で書く道具を断るのに使う。
 TEAM_WORKER_SUBJECT = re.compile(r"^opencode:team-(t[0-9a-f]{8})-(\d{1,6})(-ro)?$")
@@ -1444,7 +1472,7 @@ async def list_tools(
     readonly_worker = bool(scope and scope["readonly"])
     threshold = _contract_threshold()
     # Add-on の道具（動的）は読み取りの担い手へは出さない（書く・重い処理が多いので、役割に合わない）
-    tools = [] if readonly_worker else await execution.agent_mcp_tools(permissions, contract_threshold=threshold)
+    tools = [] if readonly_worker or is_orchestrator(claims) else await execution.agent_mcp_tools(permissions, contract_threshold=threshold)
     for factory in (_project_output_tool, _project_input_tool):
         if readonly_worker:
             continue
@@ -1470,11 +1498,13 @@ async def list_tools(
     if "settings.manage" in permissions and not readonly_worker:
         tools.extend(_runpod_tool_definitions())
     tools.extend(t for t in _lab_tools(permissions) if not (readonly_worker and t["name"] in _WORKER_WRITE_TOOLS))
-    tools.extend(_nexarch_tools(claims.get("project_id"), permissions))
+    tools.extend(_nexarch_tools(claims.get("project_id"), permissions, orchestrator=is_orchestrator(claims)))
     tools.extend(_swarm_tools(scope))
     level = ops_level(request, permissions, claims)
     if level:
         tools.extend(t for t in ops_tools.tool_definitions() if ops_tool_allowed(level, t["name"]))
+    if is_orchestrator(claims):      # 司令塔には Nexarch の道具だけを見せる（呼び出しも call_tool で断る）
+        tools = [t for t in tools if t.get("name") in NEXARCH_TOOLS]
     return {"tools": tools}
 
 
@@ -1515,6 +1545,13 @@ async def call_tool(
     scope = worker_scope(claims)
     if scope and scope["readonly"]:
         _reject_readonly_worker(scope, body.name)
+    if is_orchestrator(claims):
+        # 司令塔は Nexarch の道具だけ。読む道具も含めて呼ぶたびに監査へ残す
+        if body.name not in NEXARCH_TOOLS:
+            raise HTTPException(status_code=403, detail="司令塔の鍵では Nexarch の道具だけを使えます")
+        audit.record(db, "nexarch.orchestrator_tool", user=user, resource_type="commander_team",
+                     resource_id=str(body.arguments.get("team_id") or "-")[:16], request=request,
+                     metadata={"tool": body.name.rsplit(".", 1)[-1]})
     if body.name == CONTRACT_TOOL:
         if _contract_threshold() <= 0 or set(body.arguments) != {"name"}:
             raise HTTPException(status_code=404, detail="tool contract toolが見つかりません")
