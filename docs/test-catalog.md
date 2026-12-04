@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 383 ファイル、4239 テスト（目的の未記入 7 ファイル）
+- backend: 383 ファイル、4246 テスト（目的の未記入 7 ファイル）
 - E2E: 185 spec、464 テスト
 
 ## backend（backend/tests）
@@ -4768,6 +4768,7 @@
 - `test_verify_report_removes_ungrounded_number_and_lists_it`
 - `test_band_only_and_absence_sentences_are_not_evidence_numbers`
 - `test_edit_sections_rejects_dropped_citations` — 目的: 最後の編集が出典の印を落とした章は採らない（出典つきの文の割合が下がるのを防ぐ・12/03 の評価）。
+- `test_not_checked_numbers_are_not_ungrounded_but_counted_as_unchecked` — 目的: 時間切れで照合していない数値を「根拠の無い数値」として外さない（12/04 B0）。評価: not_found は外す対象・not_checked は別に数える。
 
 ### backend/tests/test_research_tools.py
 
@@ -4827,6 +4828,12 @@
 - `test_llm_contradicted_claims_reach_the_gate_by_count`
 - `test_broken_citation_marks_are_counted_warned_and_sanitized`
 - `test_not_found_always_carries_a_reason_naming_the_source`
+- `test_batch_judging_cuts_llm_calls_for_multi_source_and_long_claims_and_orders_prompt_body_first`
+- `test_single_judge_prompt_puts_source_text_before_claim`
+- `test_wide_rejudge_only_for_high_priority_claims`
+- `test_structure_facts_runs_after_judging_not_alongside`
+- `test_not_checked_numbers_stay_in_report_and_are_marked_unchecked_but_not_found_numbers_are_removed`
+- `test_same_source_jobs_run_consecutively_and_parallel_follows_caller`
 
 ### backend/tests/test_resource_api.py
 
@@ -7555,7 +7562,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 568・試験 4703・目的の未記入 2（ラベル無しの従来の説明 173・対象を書いていない 394）
+- 試験ファイル 568・試験 4710・目的の未記入 2（ラベル無しの従来の説明 173・対象を書いていない 394）
 - 対象が消えた試験（統廃合の候補）: 10 件
 
   - `backend/tests/test_commander_teams.py`: `api:GET /commander/teams`（api の一覧に無い（消えた・改名した））
