@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 393 ファイル、4384 テスト（目的の未記入 7 ファイル）
+- backend: 394 ファイル、4393 テスト（目的の未記入 7 ファイル）
 - E2E: 188 spec、477 テスト
 
 ## backend（backend/tests）
@@ -4782,6 +4782,20 @@
 - `test_helper_accepts_enable_disable_and_rejects_unknown` — 補助が enable/disable を受け付け、一覧に無い id・不正な action を断る（subprocess はモック）。
 - `test_isolated_instance_never_touches_the_machine_service` — 検証用インスタンスは機械の xrdp を操作しない。
 
+### backend/tests/test_research_citations.py
+
+目的: DeepResearch の引用の正しさの物差し・書いた後の出典の付け直し・単位の確かめ。 目的: (1) 引用の精度・再現（ALCE の考え方）を、照合の結果の再利用だけで数えること。(2) 支えていない引用を外し、支える資料があれば付け替え・足すこと （照合していない文・支えを確かめていない文には付けない）。(3) 単位の取り違えを決まりだけで疑うこと（数値は直さない）。LLM の呼び出しは増やさない。 評価: 精度・再現が手計算の値と一致する。外す・足す・残すが決めた規則どおり。照合していない文へは出典が付かない。保存済みの本文（公開の Web の資料）でも 前後の物差しが動く。単位の疑いは作った誤りを拾い、正しい記述を拾わない。 対象: file:backend/app/workflows/research_citations.py, file:backend/app/workflows/research_units.py, file:backend/app/workflows/research_verify.py, route:mcp-research 根拠: 2026-12-04 外部調査（ALCE の citation precision・recall、FACT・VeriScore、post-hoc citation）と、出典の付いた文の割合 0.68→0.53 の悪化（引用を安易に消さない）。
+
+- `test_claim_support_reads_per_source_then_falls_back_to_ref`
+- `test_precision_and_recall_match_hand_count`
+- `test_fix_removes_unsupported_swaps_and_adds_only_checked_support`
+- `test_sole_unsupported_citation_is_kept_by_default`
+- `test_partial_and_unchecked_claims_never_add_citations`
+- `test_unit_checks_catch_made_up_errors_and_pass_correct_text`
+- `test_source_prefix_mismatch_is_flagged_but_matching_source_is_not`
+- `test_verify_report_records_per_source_and_reports_without_extra_llm_calls` — per_source は照合の副産物なので、LLM の呼び出し回数は検証の機能を切った場合と同じ。
+- `test_saved_real_reports_move_the_metrics` — 保存済みの本文（公開の Web の資料の調査）。前の物差しが 0.6〜0.9 で、付け直しで精度・再現が上がり、出典の付いた文の割合は下がらない。
+
 ### backend/tests/test_research_evidence.py
 
 目的: 調査の結果を根拠の資料ごと知識の DB へ入れる（knowledge/research.py）の試験。 目的: (1) 調査と根拠は intake を通り、判定シートの行（c-research-bound・c-conversation）が扱いを決める。 (2) 守る資料・守る会話に結び付いた調査と、その根拠の Web ページは機密・手元の LLM だけで外へ出ない（MCP も返さない）。 (3) 同じ Web ページを何度調べても重ねて作らない・知識の中の文書は新しく作らず ref で結ぶ。 (4) 答えの文の印（[R1]）から根拠の本文のどこに拠るかが meta に残る。(5) 逆引き（この資料を根拠にした調査）・MCP の道具・設定・会話の終わりの自動保存。 評価: 隔離した data に直接入れ、関数と API の結果を確かめる（外への取得はしない）。 対象: feature:knowledge, file:backend/app/knowledge/research.py 根拠: 2026-12-02 利用者「AI アシスタントなどでも調査した結果は、その根拠となる資料含めてデータベースに格納し、根拠資料として参照できるようにすること」。
@@ -7778,7 +7792,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 581・試験 4861・目的の未記入 2（ラベル無しの従来の説明 175・対象を書いていない 401）
+- 試験ファイル 582・試験 4870・目的の未記入 2（ラベル無しの従来の説明 175・対象を書いていない 401）
 - 対象が消えた試験（統廃合の候補）: 12 件
 
   - `backend/tests/test_commander_teams.py`: `api:GET /commander/teams`（api の一覧に無い（消えた・改名した））
@@ -7831,7 +7845,7 @@
 | `system` | 4 | 11 |
 | `terminal` | 9 | 10 |
 | `web-egress` | 0 | 10 |
-| `workflows` | 35 | 39 |
+| `workflows` | 35 | 40 |
 
 試験の無い機能: `memory`
 

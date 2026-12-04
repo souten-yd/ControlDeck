@@ -1,5 +1,14 @@
 # 実装状況
 
+## 2026-12-04 DeepResearch: 引用の正しさの物差し・出典の付け直し・単位の確かめ
+
+- 外部調査（ALCE・FACT・post-hoc citation）の取り込み。**LLM の呼び出しは増やさない**（照合の副産物の再利用と決まりだけ）。
+- **引用の精度・再現**（`workflows/research_citations.py`）: 照合が出典ごとの判定を `per_source` に残す（`research_verify._finish`）。精度 = 文に付いた引用のうち、その文の主張を支える（supported・partially）割合。再現 = 支える資料（supported）がある文のうち、その資料が引用されている文の割合。`report_metrics` の `citation_precision`・`citation_recall`、「検証の結果」に前後を出す。per_source が無い古い記録は ref と全体の判定から読む。
+- **付け直し**（`fix_citations`・`_finalize`）: 照合が not_found・contradicted と判定した引用を外し、supported の資料が他にあれば付け替える。引用が無い文・支える資料が引用に無い文へ、照合で supported の資料を足す（照合していない文・partially・架空の引用の疑いの文には付けない）。外すと文の引用が全部無くなる場合は既定で残す（`drop_sole=False`）。`verify_report(citation_fix=False)` で切れる。
+- **単位・用語の確かめ**（`workflows/research_units.py`）: 直前の語と単位の次元の不整合・帯の名前と周波数の桁・薄膜の厚さが mm 以上・引用先の本文と値が同じで接頭辞だけ違う、を決まりで疑い、「検証の結果」に出す（数値は直さない）。
+- 試験: `tests/test_research_citations.py`（保存済みの本文 2 件の前後の物差しを含む）。
+- 未確認: 実モデルでの評価（`reverify2.py` の 6 番目の引数で付け直しを切って前後を比べる）。
+
 ## 2026-12-04 本の詳細（章・書誌の補い・読み直し）・取り込みの進み・詳細の軽量化
 
 - 利用者「本まわりの改善を 3 つまとめて」「プレビュー表示が重い」。担当は Sonnet、品質の関門は司令塔。
