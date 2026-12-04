@@ -565,6 +565,8 @@ class _TeamUpdate(BaseModel):
     swarm_max: int | None = None
     swarm_day_tokens: int | None = None
     swarm_task_tokens: int | None = None
+    # 既定へ戻す項目（「このチームだけ」の印を外し、今の全体の既定の値にする）
+    reset: list[str] | None = Field(default=None, max_length=20)
 
 
 class _TeamMembers(BaseModel):
@@ -774,6 +776,48 @@ def put_team_defaults(
     return result
 
 
+class _TeamDefaultValues(BaseModel):
+    """チームの設定の全体の既定。送った項目だけ変える（検証は team_defaults・teams.apply_fields）。"""
+    autonomy: str | None = Field(default=None, max_length=10)
+    web_research: bool | None = None
+    auto_resume: bool | None = None
+    notify: bool | None = None
+    local_only: bool | None = None
+    git_init: bool | None = None
+    on_limit: str | None = Field(default=None, max_length=20)
+    max_parallel: int | None = None
+    local_parallel: int | None = None
+    swarm: bool | None = None
+    swarm_max: int | None = None
+    swarm_day_tokens: int | None = None
+    swarm_task_tokens: int | None = None
+
+
+@router.get("/settings/team-default-values")
+def get_team_default_values(user: User = Depends(require_permission("terminal.use"))):
+    """チームの設定の全体の既定（値・組み込みの値・届き方）。"""
+    del user
+    from app.commander import team_defaults
+
+    return team_defaults.view()
+
+
+@router.put("/settings/team-default-values")
+def put_team_default_values(
+    body: _TeamDefaultValues, request: Request,
+    user: User = Depends(require_permission("terminal.use")), db: Session = Depends(get_db),
+):
+    """全体の既定を変える。進め方・通知は上書きしていない全チームへすぐ届け、守り・担い手・上限と並列は次に頼むときから。"""
+    from app.commander import team_defaults
+
+    values = body.model_dump(exclude_none=True)
+    result = _team_call(team_defaults.set_defaults, values)
+    audit.record(db, "commander.settings", user=user, resource_type="commander", resource_id="team-default-values",
+                 request=request, metadata={"keys": sorted(values), "reached": result["reached"],
+                                            **({"local_only": values["local_only"]} if "local_only" in values else {})})
+    return {**team_defaults.view(), "reached": result["reached"]}
+
+
 @router.post("/teams/auto", status_code=201)
 def create_auto_team(
     body: _AutoTeam, request: Request,
@@ -796,6 +840,9 @@ def run_team_leader(
     """既存のチームへチームリーダーで計画を足す。"""
     from app.commander import team_leader
 
+    from app.commander import team_defaults
+
+    _team_call(team_defaults.apply_on_ask, team_id)   # 次に頼むとき: 守り・担い手・上限と並列を、上書きしていなければ全体の既定へ
     team = _team_call(team_leader.start, team_id, body.goal, input_paths=body.input_paths)
     _team_audit(db, user, request, "leader.run", team_id, goal_length=len(body.goal),
                 inputs=len(team.get("inputs") or []))
@@ -830,9 +877,10 @@ def start_team_draft(
     user: User = Depends(require_permission("terminal.use")), db: Session = Depends(get_db),
 ):
     """会話から作った依頼書の下書きを、利用者が確かめて始める（直した文があればそれで）。CT1・2026-11-29。"""
-    from app.commander import leader_mcp, team_leader
+    from app.commander import leader_mcp, team_defaults, team_leader
 
     try:
+        team_defaults.apply_on_ask(team_id)   # 下書きを始めるのが「次に頼むとき」
         team = team_leader.start_draft(team_id, body.text)
     except leader_mcp.ToolError as exc:
         raise HTTPException(status_code=exc.status, detail=str(exc)) from exc

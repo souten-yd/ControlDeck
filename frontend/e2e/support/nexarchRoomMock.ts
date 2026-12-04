@@ -17,7 +17,7 @@ const plan = (rows: [string, string, string, string, number | null, string[]][])
   items: rows.map(([id, title, tier, status, task_id, depends_on]) => ({ id, title, tier, status, task_id, depends_on, files: [], checks: [] })),
 });
 const base = (id: string, name: string, extra: Json): Json => ({
-  id, name, created_at: T0 - 86400, notify: true, roles: [], members: [], tasks: [], questions: [], timeline: [],
+  id, name, created_at: T0 - 86400, ...BUILTIN, overrides: [], roles: [], members: [], tasks: [], questions: [], timeline: [],
   leader_effective: { kind: "headless", cli: "claude", account: "default", model: "", effort: "" },
   workdir: `/data1tb/CodeDEV/zaiko-${id.slice(-1)}`, workdir_folder: `zaiko-${id.slice(-1)}`, workdir_name: "在庫管理アプリ", ...extra,
 });
@@ -31,7 +31,13 @@ const room = (state: string, extra: Json = {}): Json => ({
   request: "", started_at: 0, finished_at: 0, tokens: 0, cost_usd: 0, ...extra,
 });
 
-export interface RoomWorld { full: Json[]; rooms: Record<string, Json>; calls: string[] }
+export interface RoomWorld { full: Json[]; rooms: Record<string, Json>; calls: string[]; defaults: Json }
+/** チームの設定の組み込みの既定（backend の team_defaults.BUILTIN と同じ）。 */
+export const BUILTIN: Json = {
+  autonomy: "high", web_research: true, auto_resume: true, notify: true, local_only: false, git_init: true,
+  on_limit: "handoff", max_parallel: 3, local_parallel: 1, swarm: false, swarm_max: 6, swarm_day_tokens: 3000000, swarm_task_tokens: 600000,
+};
+const LIVE = ["autonomy", "web_research", "auto_resume", "notify"];
 
 export function makeWorld(): RoomWorld {
   const now = Math.floor(Date.now() / 1000);
@@ -50,6 +56,7 @@ export function makeWorld(): RoomWorld {
   });
   const pdf = base(IDS.pdf, "帳票の PDF 出力", {
     leader_run: { status: "failed", endpoint: "Claude Code", n: 2, reason: "チームリーダーの担い手が全部上限です", started_at: now - 7200 },
+    web_research: false, overrides: ["web_research"],   // このチームだけ Web の調査を禁止
     requests: [{ at: T0, text: "月次の帳票を PDF で出せるようにして" }],
     plan: plan([["scan", "帳票の項目を調べる", "explore", "done", 1, []], ["pdf", "PDF の組版を作る", "implement", "delegated", 2, ["scan"]], ["eval", "評価", "review", "planned", null, ["pdf"]]]),
     timeline: [{ at: T0, kind: "request", text: "依頼: 月次の帳票を PDF で出せるようにして" }, { at: T0 + 500, kind: "stop", text: "チームリーダーが止まりました（上限）" }],
@@ -92,7 +99,7 @@ export function makeWorld(): RoomWorld {
   finished.forEach((t, i) => {
     rooms[t.id as string] = room("done", { leader_status: i === 3 ? "stopped" : "done", outcome: i === 3 ? "" : "done", landed: i !== 3, finished_at: i === 3 ? 0 : now - 86400 * (i + 1) });
   });
-  return { full: [csv, pdf, order, login, ...finished], rooms, calls: [] };
+  return { full: [csv, pdf, order, login, ...finished], rooms, calls: [], defaults: { ...BUILTIN } };
 }
 
 const usage = (five: number, week: number) => ({ five_hour: { used_percent: five, resets_at: null }, seven_day: { used_percent: week, resets_at: null } });
@@ -119,6 +126,21 @@ export async function mockRoom(page: Page, world: RoomWorld, options: { money?: 
     if (path === "accounts/claude") return route.fulfill({ json: { accounts: [{ name: "default", default: true, logged_in: true, label: "", usage: usage(62, 38) }] } });
     if (path === "accounts/codex") return route.fulfill({ json: { accounts: [{ name: "default", default: true, logged_in: true, label: "", usage: usage(12, 85) }] } });
     if (path.startsWith("accounts/")) return route.fulfill({ json: { accounts: [] } });
+    if (path === "settings/team-default-values") {
+      const view = () => ({ values: world.defaults, builtin: BUILTIN, live: LIVE, on_ask: Object.keys(BUILTIN).filter((k) => !LIVE.includes(k)) });
+      if (method === "GET") return route.fulfill({ json: view() });
+      // 全体の既定: 進め方・通知は、上書きしていないチームへすぐ届ける（backend の team_defaults.set_defaults と同じ）
+      const body = request.postDataJSON() as Json;
+      world.calls.push(`PUT ${path} ${JSON.stringify(body)}`);
+      Object.assign(world.defaults, body);
+      let reached = 0;
+      for (const team of world.full) {
+        const keys = Object.keys(body).filter((k) => LIVE.includes(k) && !(team.overrides as string[]).includes(k) && team[k] !== body[k]);
+        keys.forEach((k) => { team[k] = body[k]; });
+        if (keys.length) reached += 1;
+      }
+      return route.fulfill({ json: { ...view(), reached } });
+    }
     if (path === "model-choices") return route.fulfill({ json: { note: "", choices: [] } });
     if (path === "settings") return route.fulfill({ json: { resume_message: "", default_resume_message: "", default_leader: null, default_roles: [], team_root: "/data1tb/CodeDEV", auto_restore: true } });
     if (method === "PUT" && /^teams\/[^/]+(\/notify)?$/.test(path)) {
@@ -126,7 +148,13 @@ export async function mockRoom(page: Page, world: RoomWorld, options: { money?: 
       const body = request.postDataJSON() as Json;
       world.calls.push(`PUT ${path} ${JSON.stringify(body)}`);
       const team = world.full.find((t) => t.id === path.split("/")[1]);
-      if (team) Object.assign(team, body);
+      if (team) {
+        const { reset, ...fields } = body as { reset?: string[] } & Json;
+        Object.assign(team, fields);
+        let own = [...new Set([...(team.overrides as string[]), ...Object.keys(fields).filter((k) => k in BUILTIN)])];
+        if (reset) { own = own.filter((k) => !reset.includes(k)); reset.forEach((k) => { if (k in world.defaults) team[k] = world.defaults[k]; }); }
+        team.overrides = own;
+      }
       return route.fulfill({ json: team ?? {} });
     }
     if (method === "POST") {
