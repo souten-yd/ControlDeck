@@ -86,6 +86,8 @@ def model_ok(model: str) -> str:
     """担い手のモデルが目録にある・自動の準備の対象か。理由（空なら可）。"""
     for row in runpod_catalog.ENTRIES:
         if row["model"] and row["model"] == model:
+            if row.get("kind") != "chat":
+                return "担い手にできるのはチャット・コード生成のモデルだけです（埋め込みは対象外）"
             return "" if row["serve"] else (row["serve_note"] or "このモデルは自動の準備の対象外です")
     return "目録にないモデルです（Models の RunPod の目録から選んでください）"
 

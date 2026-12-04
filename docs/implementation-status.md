@@ -1,5 +1,15 @@
 # 実装状況
 
+## 2026-12-05 RunPod を小さな GPU で評価する（目録の小さなモデル・試しに動かす・GPU の選択）
+
+- 利用者の依頼（2026-12-05）「RunPod はもっと小さな GPU で評価できるように」。#958（目録・Nexarch の担い手）の上に積んだ。
+- **小さなモデルの行**（重みは HF の公開メタデータからの計算値・出典つき）: Qwen3 4B Instruct 2507 FP8（約 5.2 GB・必要 VRAM の目安 約 8 GB）・Qwen3 14B FP8（約 16.3 GB・約 22 GB）・Qwen3 Embedding 0.6B（約 1.2 GB）。埋め込み 8B も用意できる行にした（vLLM は埋め込みモデルを自動で見分けて /v1/embeddings で答える、と vLLM の資料にある。実機は「試しに動かす」で確かめる）。担い手（Nexarch）にできるのはチャットの行だけ。
+- **試しに動かす**（`models_mgmt/runpod_eval.py`・`POST /runpod/catalog/eval`・`GET /runpod/catalog/evals`・Models の RunPod タブの各行）: 必要 VRAM 24 GB 以下の行だけ。Pod を起こす → Pod の OpenAI 互換の口へ 1 回推論（決まった短い文・最大 128 トークン）→ 起動までの秒・推論の秒・tok/s（vLLM の usage の生成トークン数 ÷ 秒。usage が無ければ出さない）・費用の目安（単価 × 経過秒）を記録 → 止めて消す、を 1 操作で。裏で 1 つずつ動き、結果は画面と履歴（data/runpod.json の evals・50 件）に残る。
+- **守り**: 区分は public 固定・confirm=true が要る・1 回の上限 0.5 ドル（見込みが超える GPU は作らない）・既定 15 分で止める印・1 日の上限と同時 Pod 数は prepare の中。**成功・推論失敗・起動失敗・例外のどれでも、作った Pod を必ず削除**（削除に失敗したら結果に出し、期限切れの掃除と見張りが消す）。自分が作った Pod だけを消す。
+- **GPU を選べる**: 目録の行・見積り・チームの設定で、必要 VRAM を満たす GPU の候補を安い順・価格・在庫つきで選ぶ（既定は最安・`decide` の候補を 8 件まで）。
+- 試験: `tests/test_runpod_eval.py`（模擬の RunPod・14 件。後片付け・上限・削除失敗・同時 1 つ・GPU の選択）・E2E `runpod-catalog.spec.ts`（小さな行・GPU の選択・結果）。写真: `~/ControlDeck-評価/runpod-small-eval-20261205/`（1280・320px・作り物の価格）。
+- 未対応: 実際の RunPod での起動秒・tok/s は未計測（本物を叩いていない。鍵のある本番で「試しに動かす」を 1 回流して実測値を取る）／試しの対象は Pod のみ（Serverless は無し）／費用は目安（実際の請求は RunPod の課金履歴）／埋め込みの vLLM の自動検出は実機で未確認。
+
 ## 2026-12-05 RunPod の「使えるもの目録」と、Nexarch の担い手「RunPod の API サーバー」
 
 - 利用者の依頼（2026-12-04）「どういう判断で Pod かサーバーレスか・どういうものが使えるか。Models にカタログを／RunPod を開発用の API サーバーとして Nexarch に柔軟に組み込む」。利用者は RunPod の操作をせず、ControlDeck から全部行う。

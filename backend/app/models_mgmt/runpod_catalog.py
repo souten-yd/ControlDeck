@@ -36,7 +36,7 @@ def _gb(*parts: tuple[float, float]) -> float:
 
 
 def _entry(**kw: Any) -> dict:
-    return {"serve": True, "serve_note": "", "weights_gb": None, "params_b": None, "active_b": None, "license": "", "notes": "", **kw}
+    return {"serve": True, "kind": "chat", "serve_note": "", "weights_gb": None, "params_b": None, "active_b": None, "license": "", "notes": "", **kw}
 
 
 # 重みの大きさは各モデルの safetensors のメタデータ（HF の API・2026-12-05 に閲覧）から計算した。
@@ -69,10 +69,21 @@ ENTRIES: list[dict] = [
            params_b=2446.2, active_b=95, quant="FP8", weights_gb=_gb((2_396_591_751_168, 1), (49_590_974_336, 2)), license="qwen3.8-max（other）",
            source="https://huggingface.co/Qwen/Qwen3.8-2.4T-A95B-FP8", serve=False,
            serve_note="重みが 2.5 TB 級で、RunPod の単一の Pod に載りません"),
+    _entry(id="qwen3-4b-instruct", use=["chat", "code"], model="Qwen/Qwen3-4B-Instruct-2507-FP8", title="Qwen3 4B Instruct 2507（FP8）", family="Qwen",
+           params_b=4.4, quant="FP8", weights_gb=_gb((3_633_315_840, 1), (778_108_416, 2)), license="apache-2.0", kind="chat",
+           source="https://huggingface.co/Qwen/Qwen3-4B-Instruct-2507-FP8",
+           notes="仕組みを安く試すための小さなモデル。16 GB 級の GPU 1 枚で動く（RTX A4000・L4 など）"),
+    _entry(id="qwen3-14b-fp8", use=["chat", "code"], model="Qwen/Qwen3-14B-FP8", title="Qwen3 14B（FP8）", family="Qwen",
+           params_b=14.8, quant="FP8", weights_gb=_gb((13_212_057_600, 1), (1_556_249_600, 2)), license="apache-2.0", kind="chat",
+           source="https://huggingface.co/Qwen/Qwen3-14B-FP8",
+           notes="24 GB 級の GPU 1 枚で動く中での上限（RTX 4090 など）"),
+    _entry(id="qwen3-embedding-0.6b", use=["embedding"], model="Qwen/Qwen3-Embedding-0.6B", title="Qwen3 Embedding 0.6B（BF16）", family="Qwen",
+           params_b=0.6, quant="BF16", weights_gb=_gb((595_776_512, 2)), license="apache-2.0", kind="embedding",
+           source="https://huggingface.co/Qwen/Qwen3-Embedding-0.6B",
+           notes="埋め込み。vLLM は埋め込みモデルを自動で見分けて /v1/embeddings で答える（vLLM の資料）。実機での確認は「試しに動かす」で行う"),
     _entry(id="qwen3-embedding-8b", use=["embedding"], model="Qwen/Qwen3-Embedding-8B", title="Qwen3 Embedding 8B（BF16）", family="Qwen",
-           params_b=7.6, quant="BF16", weights_gb=_gb((7_567_295_488, 2)), license="apache-2.0",
-           source="https://huggingface.co/Qwen/Qwen3-Embedding-8B", serve=False,
-           serve_note="埋め込み用の vLLM の起動引数を実機で確かめていないので、自動の準備の対象外（目録のみ）",
+           params_b=7.6, quant="BF16", weights_gb=_gb((7_567_295_488, 2)), license="apache-2.0", kind="embedding",
+           source="https://huggingface.co/Qwen/Qwen3-Embedding-8B",
            notes="埋め込みは手元の GPU でも十分動く（Models の Embed）。RunPod は大量の一括処理のときだけ"),
     _entry(id="qwen-image-2.1", use=["image"], model="Qwen/Qwen-Image-2.1", title="Qwen-Image 2.1（BF16）", family="Qwen",
            params_b=7.1, quant="BF16", weights_gb=_gb((7_115_124_736, 2)), license="qwen-research（研究用途）",
@@ -86,6 +97,14 @@ _BY_ID = {e["id"]: e for e in ENTRIES}
 def vram_need_gb(weights_gb: float | None) -> float | None:
     """必要な VRAM の目安（GB）: 重み × 1.2 ＋ 2（runpod_lifecycle.estimate_vram_gb と同じ式）。重みが分からなければ None。"""
     return round(weights_gb * 1.2 + 2, 1) if weights_gb else None
+
+
+EVAL_VRAM_MAX_GB = 24.0              # 「試しに動かす」の対象: 必要 VRAM の目安がこれ以下（24 GB 級の GPU 1 枚）
+
+
+def eval_ok(row: dict) -> bool:
+    need = vram_need_gb(row["weights_gb"])
+    return bool(row["serve"] and need is not None and need <= EVAL_VRAM_MAX_GB)
 
 
 def entry(entry_id: str) -> dict:
@@ -131,13 +150,14 @@ def _plan_for(row: dict, shape: str, catalogs: dict[str, list[dict]]) -> dict | 
     if cat is None:
         return {"ok": False, "reason": "RunPod の価格・在庫を読めていません（鍵が未設定か通信できません）"}
     hours = POD_HOURS_DEFAULT if shape == "pod" else SERVERLESS_HOURS_DEFAULT
-    plan = life.decide(model=row["model"], catalog=cat, vram_gb=need, duration_min=hours * 60, shape=shape)
+    plan = life.decide(model=row["model"], catalog=cat, vram_gb=need, duration_min=hours * 60, shape=shape, max_candidates=8)
     best = plan["candidates"][0] if plan["candidates"] else None
     if best is None:
         return {"ok": False, "reason": plan["reason"], "need_gb": need}
     return {"ok": True, "gpu_id": best["gpu_id"], "gpu": best["name"], "count": best["count"], "vram_gb": best["vram_gb"],
-            "rate_per_hr": best["rate_per_hr"], "cloud": best["cloud"], "alternatives": [c["gpu_id"] for c in plan["candidates"][1:4]],
-            "need_gb": need}
+            "rate_per_hr": best["rate_per_hr"], "cloud": best["cloud"], "need_gb": need,
+            # 必要 VRAM を満たす GPU の候補（安い順・在庫つき）。画面・チームの設定で選べる（既定は先頭＝最安）
+            "options": [{k: c[k] for k in ("gpu_id", "name", "count", "vram_gb", "rate_per_hr", "availability", "cloud")} for c in plan["candidates"]]}
 
 
 async def _catalogs() -> tuple[dict[str, list[dict]], str]:
@@ -160,8 +180,9 @@ async def build() -> dict:
     rows = []
     for row in ENTRIES:
         item = {k: row[k] for k in ("id", "use", "model", "title", "family", "params_b", "active_b", "quant", "weights_gb", "license",
-                                      "source", "serve", "serve_note", "notes")}
+                                      "source", "serve", "kind", "serve_note", "notes")}
         item["vram_need_gb"] = vram_need_gb(row["weights_gb"])
+        item["eval_ok"] = eval_ok(row)
         item["recommended_shape"] = _shape_hint(row) if row["serve"] else ""
         item["plans"] = {}
         if row["serve"]:

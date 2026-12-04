@@ -28,9 +28,12 @@ const plan = (gpu: string, count: number, rate: number, hours: number, pod: bool
   ok: true, gpu_id: gpu, gpu, count, vram_gb: 80, rate_per_hr: rate, cloud: "SECURE", hours, est_usd: +(rate * (hours + (pod ? 0.25 : 0))).toFixed(2), need_gb: 39.1,
 });
 const row = (id: string, title: string, model: string, use: string[], extra: Record<string, unknown>) => ({
-  id, title, model, use, family: "", params_b: null, active_b: null, quant: "FP8", weights_gb: null, vram_need_gb: null, license: "apache-2.0",
+  id, title, model, use, kind: "chat", eval_ok: false, family: "", params_b: null, active_b: null, quant: "FP8", weights_gb: null, vram_need_gb: null, license: "apache-2.0",
   source: "https://huggingface.co/" + model, serve: true, serve_note: "", notes: "", recommended_shape: "pod", plans: {}, ...extra,
 });
+const opts = (rows: [string, string, number, number, string][]) => rows.map(([gpu_id, name, vram_gb, rate_per_hr, availability]) => ({ gpu_id, name, count: 1, vram_gb, rate_per_hr, availability, cloud: "SECURE" }));
+const SMALL_OPTS = opts([["NVIDIA RTX A4000", "RTX A4000", 16, 0.17, "HIGH"], ["NVIDIA L4", "L4", 24, 0.39, "MEDIUM"], ["NVIDIA GeForce RTX 4090", "RTX 4090", 24, 0.69, "LOW"]]);
+let evalState: { running: unknown; history: unknown[] } = { running: null, history: [] };
 const CATALOG = {
   version: "2026-12-05", uses: { chat: "チャット", code: "コード生成", embedding: "埋め込み", image: "画像生成" }, live: true, live_note: "", key_set: true,
   daily_limit_usd: 5, spend_today: 0.4, remaining_usd: 4.6, max_pods: 1, idle_stop_min: 15,
@@ -42,6 +45,12 @@ const CATALOG = {
     details: ["課金: Pod は計算もディスクも 1 秒単位。", "止め方: 使われないまま一定の分で止める。"], sources: { runpod_pricing: "https://docs.runpod.io/pods/pricing" },
   },
   rows: [
+    row("qwen3-4b-instruct", "Qwen3 4B Instruct 2507（FP8）", "Qwen/Qwen3-4B-Instruct-2507-FP8", ["chat", "code"], {
+      eval_ok: true, weights_gb: 5.2, vram_need_gb: 8.2, params_b: 4.4, recommended_shape: "serverless",
+      plans: { pod: { ...plan("NVIDIA RTX A4000", 1, 0.17, 2, true), options: SMALL_OPTS }, serverless: plan("NVIDIA RTX A4000", 1, 0.3, 0.5, false) } }),
+    row("qwen3-embedding-0.6b", "Qwen3 Embedding 0.6B（BF16）", "Qwen/Qwen3-Embedding-0.6B", ["embedding"], {
+      kind: "embedding", eval_ok: true, weights_gb: 1.2, vram_need_gb: 3.4, quant: "BF16", params_b: 0.6,
+      plans: { pod: { ...plan("NVIDIA RTX A4000", 1, 0.17, 2, true), options: SMALL_OPTS } } }),
     row("glm-5.3-flash", "GLM-5.3 Flash（FP8）", "zai-org/GLM-5.3-Flash", ["chat", "code"], {
       weights_gb: 328.3, vram_need_gb: 396, license: "MIT", params_b: 321.3, active_b: 18,
       plans: { pod: plan("NVIDIA H200 SXM", 4, 14.36, 2, true), serverless: { ok: false, reason: "必要な VRAM を満たす GPU の在庫がありません" } } }),
@@ -59,6 +68,13 @@ async function mockRunpod(page: Page, calls: string[]) {
     const req = route.request();
     const path = new URL(req.url()).pathname.replace("/api/v1/runpod", "");
     if (path === "/catalog") return route.fulfill({ json: CATALOG });
+    if (path === "/catalog/evals") return route.fulfill({ json: evalState });
+    if (path === "/catalog/eval") {
+      calls.push(`POST eval ${req.postData()}`);
+      evalState = { running: null, history: [{ at: Date.now() / 1000, entry_id: "qwen3-4b-instruct", model: "Qwen/Qwen3-4B-Instruct-2507-FP8", title: "Qwen3 4B Instruct 2507（FP8）", kind: "chat",
+        ok: true, error: "", gpu: "RTX A4000", count: 1, rate_per_hr: 0.17, startup_s: 142.3, infer_s: 1.9, tokens: 61, tok_s: 32.1, cost_usd: 0.012, total_s: 150, deleted: true, pod_id: "pod9", max_usd: 0.5 }] };
+      return route.fulfill({ json: { started: true } });
+    }
     if (path === "/catalog/estimate") {
       return route.fulfill({ json: { ok: true, reason: "", entry_id: "qwen3.8-27b", model: "Qwen/Qwen3.8-27B-FP8", shape: "pod", hours: 2, gpu: "NVIDIA L40S", gpu_id: "L40S",
         count: 1, rate_per_hr: 0.86, est_usd: 1.94, remaining_usd: 4.6, limit_usd: 5, spent_usd: 0.4, need_gb: 39.1 } });
@@ -89,6 +105,7 @@ for (const [label, width, height] of [["320", 320, 900], ["1280", 1280, 1000]] a
     await expect(page.locator("[data-catalog-prepare]")).toBeDisabled();       // 見積りの前は押せない
     await page.getByRole("button", { name: "見積りを確かめる" }).click();
     await expect(page.locator("[data-catalog-estimate]")).toContainText("今日の残り 4.60 ドル");
+    expect(calls.length).toBe(0);
     await shot(page, width, "02-estimate");
     await page.locator("[data-catalog-prepare]").click();
     await expect.poll(() => calls.length).toBe(1);
@@ -126,5 +143,37 @@ for (const [label, width, height] of [["320", 320, 900], ["1280", 1280, 1000]] a
     await expect(page.locator("[data-runpod-team-save]")).toBeDisabled();
     await noOverflow(page);
     await shot(page, width, "04-team-blocked");
+  });
+}
+
+for (const [label, width, height] of [["320", 320, 900], ["1280", 1280, 1000]] as const) {
+  test(`RunPod の小さなモデル ${label}px: GPU を選べて、試しに動かすの結果（秒・速さ・費用・削除）が出る`, async ({ page, context }) => {
+    test.skip(!hasSession(), "ログイン情報がありません");
+    await page.setViewportSize({ width, height });
+    await presetExpert(page, false);
+    await establishSession(page, context);
+    evalState = { running: null, history: [] };
+    const calls: string[] = [];
+    await mockRunpod(page, calls);
+    await page.goto("/models?tab=runpod");
+    const card = page.locator('[data-catalog-row="qwen3-4b-instruct"]');
+    await expect(card).toContainText("約 5.2 GB");
+    await expect(page.locator('[data-catalog-row="glm-5.3-flash"] [data-catalog-eval]')).toHaveCount(0);   // 大きい行は試せない
+    await shot(page, width, "05-small-models");
+    await card.locator("[data-catalog-go=pod]").click();
+    await expect(page.locator("[data-catalog-gpu] option")).toHaveCount(3);                 // 候補を価格・在庫つきで選べる
+    await expect(page.locator("[data-catalog-gpu]")).toContainText("RTX 4090");
+    await shot(page, width, "06-gpu-choice");
+    await page.keyboard.press("Escape");
+    await card.locator("[data-catalog-eval]").click();
+    await expect(page.locator("[data-eval-cost]")).toContainText("上限 0.5 ドル");
+    await shot(page, width, "07-eval-sheet");
+    await page.locator("[data-eval-start]").click();
+    await expect.poll(() => calls.length).toBe(1);
+    expect(calls[0]).toContain('"confirm":true');
+    await expect(page.locator("[data-eval-result=ok]").first()).toContainText("32.1 トークン/秒");
+    await expect(page.locator("[data-eval-result=ok]").first()).toContainText("削除しました");
+    await noOverflow(page);
+    await shot(page, width, "08-eval-result");
   });
 }

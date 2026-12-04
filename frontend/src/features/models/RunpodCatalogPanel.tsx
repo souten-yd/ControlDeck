@@ -7,8 +7,8 @@ import { useToasts } from "../../stores";
 import { BottomSheet, Skeleton, primaryButtonClass, secondaryButtonClass } from "../../components/ui";
 import { useExpert } from "../../components/ExpertSwitch";
 import {
-  estimateRunpodCatalog, fetchRunpodCatalog, prepareRunpodCatalog, runpodCatalogKey, runpodKey, runpodOverviewKey, saveRunpodSettings,
-  type CatalogEstimate, type CatalogPlan, type CatalogRow, type RunpodCatalog,
+  estimateRunpodCatalog, fetchRunpodCatalog, fetchRunpodEvals, prepareRunpodCatalog, runpodCatalogKey, runpodEvalsKey, runpodKey, runpodOverviewKey, saveRunpodSettings,
+  startRunpodEval, type CatalogEstimate, type CatalogGpuOption, type CatalogPlan, type CatalogRow, type EvalRecord, type RunpodCatalog,
 } from "../../api/runpod";
 import { nodesKey } from "../../api/inferenceNodes";
 
@@ -27,12 +27,28 @@ function PlanLine({ shape, plan, recommended }: { shape: Shape; plan?: CatalogPl
   );
 }
 
+const AVAIL: Record<string, string> = { HIGH: "在庫 多", MEDIUM: "在庫 中", LOW: "在庫 少", NONE: "在庫 なし" };
+export function GpuSelect({ options, value, onChange, id }: { options: CatalogGpuOption[]; value: string; onChange: (v: string) => void; id: string }) {
+  if (!options.length) return null;
+  return (
+    <>
+      <label htmlFor={id} className="mt-3 block text-xs font-medium">GPU（必要な VRAM を満たす候補。既定は最安）</label>
+      <select id={id} data-catalog-gpu value={value} onChange={(e) => onChange(e.target.value)}
+        className="min-h-11 w-full rounded-xl border border-zinc-300 bg-white px-3 text-sm dark:border-zinc-700 dark:bg-zinc-900">
+        {options.map((o, i) => <option key={o.gpu_id} value={o.gpu_id}>{o.name} ×{o.count}・{o.rate_per_hr.toFixed(2)} ドル/時間・{AVAIL[o.availability] ?? "在庫 未確認"}{i === 0 ? "（最安）" : ""}</option>)}
+      </select>
+    </>
+  );
+}
+
 function PrepareSheet({ row, shape, onClose }: { row: CatalogRow; shape: Shape; onClose: () => void }) {
   const qc = useQueryClient();
   const show = useToasts((s) => s.show);
   const [hours, setHours] = useState(String(row.plans[shape]?.hours ?? (shape === "pod" ? 2 : 0.5)));
   const [est, setEst] = useState<CatalogEstimate | null>(null);
-  const body = { entry_id: row.id, shape, hours: Number(hours) || undefined };
+  const options = row.plans[shape]?.options ?? [];
+  const [gpu, setGpu] = useState(options[0]?.gpu_id ?? "");
+  const body = { entry_id: row.id, shape, hours: Number(hours) || undefined, gpu_id: gpu || undefined };
   const check = useMutation({ mutationFn: () => estimateRunpodCatalog(body), onSuccess: setEst, onError: (e) => { setEst(null); show(e instanceof Error ? e.message : "見積れませんでした", "error"); } });
   const prepare = useMutation({
     mutationFn: () => prepareRunpodCatalog({ ...body, data_class: "public", confirm: true }),
@@ -43,6 +59,7 @@ function PrepareSheet({ row, shape, onClose }: { row: CatalogRow; shape: Shape; 
     <BottomSheet title="この構成で用意する" onClose={onClose}>
       <p className="text-sm font-medium break-words">{row.title}・{SHAPE_LABEL[shape]}</p>
       <p className="mt-1 text-xs text-zinc-500 break-all">{row.model}</p>
+      <GpuSelect id="cat-gpu" options={options} value={gpu} onChange={(v) => { setGpu(v); setEst(null); }} />
       <label htmlFor="cat-hours" className="mt-3 block text-xs font-medium">使う時間の見込み（時間）</label>
       <input id="cat-hours" inputMode="decimal" value={hours} onChange={(e) => { setHours(e.target.value); setEst(null); }}
         className="min-h-11 w-full rounded-xl border border-zinc-300 bg-white px-3 text-sm dark:border-zinc-700 dark:bg-zinc-900" />
@@ -64,7 +81,61 @@ function PrepareSheet({ row, shape, onClose }: { row: CatalogRow; shape: Shape; 
   );
 }
 
-function RowCard({ row, uses, expert, onPrepare }: { row: CatalogRow; uses: Record<string, string>; expert: boolean; onPrepare: (shape: Shape) => void }) {
+const fmt = (n: number | null | undefined, d = 1) => (n == null ? "未計測" : n.toFixed(d));
+
+function EvalResult({ rec }: { rec: EvalRecord }) {
+  return (
+    <div data-eval-result={rec.ok ? "ok" : "ng"} className="rounded-xl border border-zinc-200 p-3 text-xs dark:border-zinc-800">
+      <p className="font-semibold">{rec.ok ? "動きました" : "うまくいきませんでした"}・{rec.title}</p>
+      {rec.error && <p className="mt-1 break-words text-amber-700 dark:text-amber-300">{rec.error}</p>}
+      <p className="mt-1 break-words">{rec.gpu ? `${rec.gpu} ×${rec.count}・` : ""}起動まで {fmt(rec.startup_s)} 秒・推論 {fmt(rec.infer_s, 2)} 秒
+        {rec.kind === "embedding" ? `・${rec.dims ?? "?"} 次元` : `・${fmt(rec.tok_s)} トークン/秒`}</p>
+      <p className="mt-1">かかった費用の目安 {rec.cost_usd.toFixed(3)} ドル（上限 {rec.max_usd} ドル）・Pod は{rec.deleted ? "削除しました" : "削除できていません（期限切れの掃除が消します）"}</p>
+    </div>
+  );
+}
+
+function EvalSheet({ row, onClose }: { row: CatalogRow; onClose: () => void }) {
+  const qc = useQueryClient();
+  const show = useToasts((s) => s.show);
+  const options = row.plans.pod?.options ?? [];
+  const [gpu, setGpu] = useState(options[0]?.gpu_id ?? "");
+  const picked = options.find((o) => o.gpu_id === gpu) ?? options[0];
+  const { data } = useQuery({ queryKey: runpodEvalsKey, queryFn: fetchRunpodEvals, refetchInterval: (q) => (q.state.data?.running ? 3000 : false) });
+  const start = useMutation({
+    mutationFn: () => startRunpodEval({ entry_id: row.id, gpu_id: gpu || undefined, confirm: true }),
+    onSuccess: () => { qc.invalidateQueries({ queryKey: runpodEvalsKey }); },
+    onError: (e) => show(e instanceof Error ? e.message : "始められませんでした", "error"),
+  });
+  const running = data?.running?.entry_id === row.id;
+  const last = data?.history.find((h) => h.entry_id === row.id);
+  return (
+    <BottomSheet title="試しに動かす" onClose={onClose}>
+      <p className="text-sm font-medium break-words">{row.title}</p>
+      <p className="mt-1 break-words text-xs text-zinc-500">最小の構成で Pod を起こし、1 回だけ推論して、速さ・起動までの秒・費用を記録して、Pod を止めて消します。送るのは決まった短い文だけ（公開の区分）です。</p>
+      <GpuSelect id="eval-gpu" options={options} value={gpu} onChange={setGpu} />
+      <p data-eval-cost className="mt-2 text-xs">1 回の上限 0.5 ドル（見込み {picked ? `${(picked.rate_per_hr * 0.5).toFixed(2)} ドル＝単価 × 30 分` : "未確認"}）。上限を超える GPU は作りません。失敗しても必ず消します。</p>
+      <button type="button" data-eval-start className={`mt-3 w-full ${primaryButtonClass}`} disabled={running || start.isPending || !!data?.running} onClick={() => start.mutate()}>
+        {running ? "実行中です（数分かかります）" : "確認して試す"}
+      </button>
+      {last && !running && <div className="mt-3"><EvalResult rec={last} /></div>}
+    </BottomSheet>
+  );
+}
+
+function EvalHistory({ items }: { items: EvalRecord[] }) {
+  if (!items.length) return null;
+  return (
+    <section data-eval-history className="mb-3 rounded-2xl border border-zinc-200 p-3 dark:border-zinc-800">
+      <h4 className="text-xs font-semibold">試しに動かした履歴</h4>
+      <ul className="mt-2 grid gap-2">
+        {items.slice(0, 5).map((h) => <li key={`${h.at}-${h.pod_id}`}><p className="mb-1 text-[11px] text-zinc-500">{new Date(h.at * 1000).toLocaleString("ja-JP")}</p><EvalResult rec={h} /></li>)}
+      </ul>
+    </section>
+  );
+}
+
+function RowCard({ row, uses, expert, onPrepare, onEval }: { row: CatalogRow; uses: Record<string, string>; expert: boolean; onPrepare: (shape: Shape) => void; onEval: () => void }) {
   return (
     <li data-catalog-row={row.id} className="min-w-0 rounded-2xl border border-zinc-200 bg-white p-3 dark:border-zinc-800 dark:bg-zinc-900">
       <div className="flex min-w-0 flex-wrap items-baseline gap-x-2">
@@ -87,6 +158,7 @@ function RowCard({ row, uses, expert, onPrepare }: { row: CatalogRow; uses: Reco
               {SHAPE_LABEL[s]}で用意する
             </button>
           ))}
+          {row.eval_ok && <button type="button" data-catalog-eval disabled={!row.plans.pod?.ok} onClick={onEval} className="min-h-11 rounded-xl border border-zinc-300 px-3 text-xs font-medium disabled:opacity-40 dark:border-zinc-700">試しに動かす</button>}
         </div>
       </>) : <p data-catalog-unavailable className="mt-2 break-words rounded-xl bg-zinc-50 p-2 text-xs text-zinc-600 dark:bg-zinc-800/60 dark:text-zinc-300">用意できません: {row.serve_note}</p>}
       {expert && (
@@ -107,6 +179,8 @@ export function RunpodCatalogPanel() {
   const { data, isLoading, error } = useQuery({ queryKey: runpodCatalogKey, queryFn: fetchRunpodCatalog, staleTime: 60_000 });
   const [use, setUse] = useState("all");
   const [sheet, setSheet] = useState<{ row: CatalogRow; shape: Shape } | null>(null);
+  const [evalRow, setEvalRow] = useState<CatalogRow | null>(null);
+  const evals = useQuery({ queryKey: runpodEvalsKey, queryFn: fetchRunpodEvals, refetchInterval: (q) => (q.state.data?.running ? 3000 : false) });
   const limit5 = useMutation({
     mutationFn: () => saveRunpodSettings({ daily_limit_usd: 5 }),
     onSuccess: () => { qc.invalidateQueries({ queryKey: runpodCatalogKey }); qc.invalidateQueries({ queryKey: runpodKey }); show("1 日の上限を 5 ドルにしました"); },
@@ -146,9 +220,12 @@ export function RunpodCatalogPanel() {
             className={`min-h-11 rounded-full px-3 text-xs font-medium ${use === id ? "bg-accent-600 text-white" : "bg-zinc-100 dark:bg-zinc-800"}`}>{label}</button>
         ))}
       </div>
+      {evals.data?.running && <p data-eval-running className="mb-3 rounded-xl bg-accent-50 p-2 text-xs dark:bg-accent-900/20">試しに動かしています: {evals.data.running.title}（数分かかります。終わると Pod は自動で消えます）</p>}
+      <EvalHistory items={evals.data?.history ?? []} />
       <ul className="grid gap-3 lg:grid-cols-2">
-        {rows.map((r) => <RowCard key={r.id} row={r} uses={cat.uses} expert={expert} onPrepare={(shape) => setSheet({ row: r, shape })} />)}
+        {rows.map((r) => <RowCard key={r.id} row={r} uses={cat.uses} expert={expert} onPrepare={(shape) => setSheet({ row: r, shape })} onEval={() => setEvalRow(r)} />)}
       </ul>
+      {evalRow && <EvalSheet row={evalRow} onClose={() => setEvalRow(null)} />}
       {sheet && <PrepareSheet row={sheet.row} shape={sheet.shape} onClose={() => setSheet(null)} />}
     </div>
   );
