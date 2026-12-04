@@ -251,6 +251,9 @@ for (const width of [1280, 320]) {
       await expect(doc.locator("header").getByRole("heading", { name: "ノードの順位付け方法" })).toBeVisible();
       await expect(doc.getByText("Method for ranking nodes")).toBeVisible();              // 元の題名
       // 一覧で 1 件にまとめた同じ公報の、両方の出どころ（公開のページ・手元の PDF〔守る資料〕）。置き場所と参照はエキスパートだけ
+      // 2026-12-04: 区画は 読む（既定）・概要・AI の道具。書誌・請求項・同じ公報の文書は「概要」、要約は区画の上に常に出る
+      await expect(doc.getByTestId("doc-handling")).toContainText(/公開の資料|守る資料/);
+      await doc.getByTestId("doc-tab-info").click();
       const copies = doc.getByTestId("doc-copies");
       await expect(copies.getByRole("button")).toHaveCount(2);
       await expect(copies.getByRole("button").first()).toContainText("表示中");
@@ -272,6 +275,8 @@ for (const width of [1280, 320]) {
       await expect(facts.getByText("patents:1")).toHaveCount(expert ? 1 : 0);
 
       // 元の PDF のページと軽量な原本を並べる（320px は上下）。ページ送りと拡大
+      await doc.getByTestId("doc-tab-read").click();
+      await doc.getByTestId("doc-read-original").click();
       const view = doc.getByTestId("rebuild-view");
       const orig = view.getByAltText("元の PDF の p.1");
       const html = view.getByTestId("rebuilt-html");
@@ -288,6 +293,7 @@ for (const width of [1280, 320]) {
       await expect(view.getByAltText("元の PDF の p.2")).toBeVisible();
 
       // 図と表の一覧
+      await doc.getByTestId("doc-read-figures").click();
       const ft = doc.getByTestId("doc-figures-tables");
       await expect(ft.getByRole("button", { name: /図を拡大（p\.2 図 1 リンクの構造）/ })).toBeVisible();
       await ft.getByText("表 1").click();
@@ -300,10 +306,13 @@ for (const width of [1280, 320]) {
       await page.screenshot({ path: shot(`document-${width}-${expert ? "expert-dark" : "light"}`), fullPage: true });
 
       // 関係する文書へ移り、戻るボタンで前の文書へ戻る
+      await doc.getByTestId("doc-tab-info").click();
       await doc.getByRole("button", { name: /核酸の配列を増やす方法/ }).click();
       await expect(page.getByTestId("library-document").getByRole("heading", { name: "核酸の配列を増やす方法" })).toBeVisible();
       // データの無い文書: 要約は「まだありません」、カードは出さない
-      await expect(page.getByTestId("doc-summary")).toContainText("要約はまだありません");
+      await expect(page.getByTestId("doc-summary")).toHaveCount(0);                        // 無い欄は出さない（概要に 1 行の案内だけ）
+      await page.getByTestId("doc-tab-info").click();
+      await expect(page.getByTestId("doc-summary-none")).toContainText("要約はまだありません");
       await expect(page.getByTestId("doc-pso")).toHaveCount(0);
       await expect(page.getByTestId("doc-claims")).toHaveCount(0);
       await expect(page.getByTestId("rebuild-view")).toHaveCount(0);
@@ -320,6 +329,7 @@ for (const width of [1280, 320]) {
     await page.goto("/knowledge?tab=collections&doc=standards%3A1");                       // 文書は URL で直接開ける
     const doc = page.getByTestId("library-document");
     await expect(doc.getByRole("heading", { name: "機上ソフトウェアの開発保証（見本）" })).toBeVisible();
+    await doc.getByTestId("doc-tab-info").click();
     await expect(doc.getByTestId("doc-scope")).toContainText("機上のシステムと装置に載るソフトウェアに適用する。");
     for (const text of ["FAA", "AC 20-999X", "X", "2099-07-21", "現行", "A（公開）"]) await expect(doc.getByTestId("doc-facts")).toContainText(text);
     await expect(doc.getByTestId("doc-pso")).toHaveCount(0);
@@ -335,10 +345,10 @@ for (const width of [1280, 320]) {
     await noHorizontalOverflow(page);
     await page.screenshot({ path: shot(`empty-${width}`), fullPage: true });
     // コレクションの登録・取り込み・巡回・作り直しは「取り込みと設定」の中（今までの画面）
-    await library.getByRole("button", { name: "取り込みと設定" }).click();
+    await page.getByRole("button", { name: "入れる", exact: true }).click();
     await expect(page.getByRole("button", { name: "コレクション作成" })).toBeVisible();
-    await expect(page.getByRole("button", { name: "作り直し", exact: true })).toBeVisible();
-    await page.getByRole("button", { name: "‹ 文書の一覧へ" }).click();
+    await expect(page.getByTestId("knowledge-add").getByTestId("add-file")).toBeVisible();   // 2026-12-04: 旧「取り込みと設定」は「入れる」（作り直しはエキスパート）
+    await page.getByRole("button", { name: "資料", exact: true }).click();
     await expect(page.getByTestId("library")).toBeVisible();
   });
 }
@@ -363,7 +373,7 @@ test("資料の管理: 本物の API で見本の公報が一覧に出て、検�
   await expect(list.getByText("番号が一致")).toBeVisible();
   await list.getByRole("button").first().click();
   await expect(page.getByTestId("library-document")).toContainText(number);
-  await expect(page.getByTestId("doc-summary")).toBeVisible();
+  await expect(page.getByTestId("doc-handling")).toBeVisible();
 });
 
 test("評価用: 本物の API と取り込んだ題材で、資料の管理の画面を撮る", async ({ page, context }) => {
@@ -406,7 +416,8 @@ test("評価用: 本物の API と取り込んだ題材で、資料の管理の�
       await box.press("Enter");
       await tall(width === 320 ? 6400 : 3400);
       const doc = page.getByTestId("library-document");
-      await expect(doc.getByTestId("doc-summary")).toBeVisible();
+      await expect(doc.getByTestId("doc-handling")).toBeVisible();
+      if (await doc.getByTestId("doc-read-original").count()) await doc.getByTestId("doc-read-original").click();   // 2026-12-04: 見比べは「読む」の「原本」
       if (await doc.getByTestId("rebuild-view").count()) await expect(doc.getByTestId("rebuilt-html")).toBeVisible();
       await page.waitForTimeout(1200);
       await snap(`06-特許の詳細-${tag}`);
@@ -425,7 +436,7 @@ test("評価用: 本物の API と取り込んだ題材で、資料の管理の�
       await page.waitForTimeout(400);
       await snap(`10-規格を発行元FAAで絞り込み-${tag}`);
       await list.getByRole("button").first().click();
-      await expect(doc.getByTestId("doc-summary")).toBeVisible();
+      await expect(doc.getByTestId("doc-handling")).toBeVisible();
       await page.waitForTimeout(600);
       await snap(`11-規格の詳細-${tag}`);
       await page.goto("/knowledge?tab=collections&cat=paper");
@@ -442,7 +453,7 @@ test("評価用: 本物の API と取り込んだ題材で、資料の管理の�
   await page.getByTestId("library").getByRole("searchbox", { name: "一覧を絞り込む" }).fill("US6285999B1");
   await expect(page.getByTestId("library-list").getByText("番号が一致")).toBeVisible();
   await page.getByTestId("library-list").getByRole("button").first().click();
-  await expect(page.getByTestId("library-document").getByTestId("doc-summary")).toBeVisible();
+  await expect(page.getByTestId("library-document").getByTestId("doc-handling")).toBeVisible();
   await page.waitForTimeout(1200);
   await snap("13-特許の詳細-エキスパート入-1280-light");
 });

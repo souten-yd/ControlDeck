@@ -95,3 +95,36 @@ def test_admission_failure_message_names_need_and_total(monkeypatch):
     status = SimpleNamespace(state=RequestState.REJECTED, reason=WaitReason.INSUFFICIENT_CAPACITY)
     text = _admission_failure_detail("qwen4-35b-a3b", req, status)
     assert "36.0 GiB" in text and "32.0 GiB" in text and "上書き" in text
+
+
+def test_qwen4_cold_load_is_not_rejected_on_a_32gib_gpu_and_other_runtimes_keep_the_old_peak(monkeypatch, tmp_path):
+    """目的: 36GB の GGUF（lazy 14GB・別 GGUF の MTP 1.3GB・ctx 128k）が、cold load のピーク 1.75 倍（34.9GiB 要求）で
+    32GB の GPU から即座に断られない。根拠: 2026-12-04 本番の 503（見積り 34.9GiB・総量 31.9GiB）と、実測 25.7GB で収まること。
+    llama.cpp 以外（Strata など）の式は変えない。"""
+    from app.models_mgmt import llama
+    model = _qwen4_like(tmp_path)
+    mtp = tmp_path / "mtp.gguf"
+    with mtp.open("wb") as f:
+        f.truncate(int(1.3e9))
+    total = int(31.9 * GIB)
+    instance = {"alias": "qwen4", "runtime": "llama.cpp", "model_path": str(model), "port": 8099,
+                "spec_draft_model_path": str(mtp), "ctx_size": 131072}
+    monkeypatch.setattr(llama, "get_instance", lambda alias: instance)
+    monkeypatch.setattr(llama, "residency_key", lambda item: "llama:qwen4")
+    monkeypatch.setattr(llama, "list_instances", lambda: [{**instance, "loaded": False}])
+    provider = LocalLlmCapacityProvider(fake_devices(total), ResourceTelemetry())
+    request = provider.resource_request("qwen4", "gateway-1")
+    footprint = llm_adapters.gpu_footprint(instance)
+    assert request.vram.floor_bytes <= total
+    assert request.vram.required_bytes <= total
+    assert request.vram.cold_load_peak_bytes >= 25.7e9        # 実測を覆う
+    # 総量を超える見積り（極端に大きい GGUF）でも、重みが載るなら下限は総量以内＝断らない
+    big = make_gguf(tmp_path / "big.gguf", [("a", 20 * GIB), ("per_layer_token_embd.weight", 14 * GIB)], 34 * GIB)
+    inst2 = {**instance, "model_path": str(big), "spec_draft_model_path": ""}
+    monkeypatch.setattr(llama, "get_instance", lambda alias: inst2)
+    monkeypatch.setattr(llama, "list_instances", lambda: [{**inst2, "loaded": False}])
+    assert provider.resource_request("qwen4", "gateway-2").vram.floor_bytes <= total
+    # 他ランタイムの式は従来どおり
+    assert llm_adapters.cold_load_peak({"runtime": "strata"}, 28 * GIB) == int(28 * GIB * 1.75)
+    assert llm_adapters.cold_load_peak({"runtime": "maya-s"}, 10 * GIB) == int(10 * GIB * 1.75)
+    assert footprint > 21e9

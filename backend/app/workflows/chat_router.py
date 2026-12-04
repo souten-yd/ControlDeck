@@ -239,8 +239,13 @@ async def _deep_search_impl(body: SearchBody, progress=None) -> dict:
     async def web_search(query: str, limit: int) -> list[dict]:
         return await _web_results(body, query, limit)
 
+    from app.workflows import research_keys
+
+    search_mode = await asyncio.to_thread(research_keys.flag, "dr_search")
+
     async def academic_search(query: str, limit: int) -> list[dict]:
-        result = await ext.federated(query, limit)
+        # 段 2: arXiv・OpenAlex・Semantic Scholar を直接検索に含める（Semantic Scholar は混雑で失敗しても他は残る）
+        result = await ext.federated(query, limit, [*ext.FEDERATED_SOURCES, "semanticscholar"] if search_mode else None)
         return result.get("results", [])[: max(12, limit * 3)]
 
     async def specialized_search(source_type: str, query: str, limit: int) -> list[dict]:
@@ -265,6 +270,11 @@ async def _deep_search_impl(body: SearchBody, progress=None) -> dict:
         api_key = secrets.get("PATENTSVIEW_API_KEY", "") if source_type == "patent" else ""
         return await ext.search(source_type, query, limit, api_key=api_key)
 
+    async def _link_checker(urls: list[str]) -> dict[str, str]:
+        from app.workflows.research_links import check_links
+
+        return await check_links(urls)
+
     # 章の執筆など LLM を呼ぶ処理の同時数: モデルの空き枠から（共通の決め方 parallel_slots.free_slots）
     from app.models_mgmt import parallel_slots
     from app.workflows import research_keys
@@ -279,6 +289,10 @@ async def _deep_search_impl(body: SearchBody, progress=None) -> dict:
             max_sources=budget.research_max_sources if budget else 36,
             max_evidence_chars=evidence_chars, max_report_tokens=report_tokens,
             requested_source_types=requested_sources, llm_parallel=llm_parallel,
+            context_mode=await asyncio.to_thread(research_keys.flag, "dr_context"),
+            writing_mode=await asyncio.to_thread(research_keys.flag, "dr_writing"),
+            search_mode=search_mode, resolve_oa=ext.unpaywall_pdf if search_mode else None,
+            check_links=_link_checker if search_mode else None,
             # 照合の段の本数は、その時点のモデルの空き枠で決め直す（Strata など伸びないモデルは 1。他の要求が枠を使っていれば減る）
             verify_parallel=lambda: parallel_slots.free_slots(body.base_url, body.model, limits["llm_parallel"], limits["llm_reserve"]),
         )

@@ -15,6 +15,8 @@
   llm.stage.<段>.p50|p95|n          鎖の段ごとの時間（ms。1 分の中央値・95 パーセンタイル・数）
   llm.stage.list_n.p50|p95          1 要求の中の list_instances の回数
   llm.list_instances.calls|p50|p95  list_instances 全体の回数と時間（鎖の外も含む）
+  llm.admit.shadow.total|lending|hold|swap|cut_risk   内部の直結が「入なら待った・実行中を切るおそれがあった」回数（影・llm_admission.shadow）
+  llm.admit.admitted|waited_ms|refused                 内部の直結を受け入れた数・待ちの合計 ms・上限で断った数（internal_admission が入のとき）
   llm.idle.release|would_extend|reread_5m|reread_30m|reread_s   アイドル解放の影（下の `idle_release`）
 """
 from __future__ import annotations
@@ -256,6 +258,22 @@ def note_list_instances(ms: float) -> None:
             _list_ms.append(ms)
 
 
+# ---------------------------------------------------------------- 内部の直結の受け入れ（P4）
+def count_admit_shadow(seen: dict[str, bool]) -> None:
+    """切のとき、内部の直結の 1 回ごとに「入なら待った」状態を数える（メモリだけ）。"""
+    _bump("llm.admit.shadow.total")
+    for name in ("lending", "hold", "swap", "cut_risk"):
+        if seen.get(name):
+            _bump(f"llm.admit.shadow.{name}")
+
+
+def count_admit(outcome: str, *, waited_ms: float = 0.0) -> None:
+    """入のとき、内部の直結の受け入れの結果（admitted・refused）と待ちの合計を数える。"""
+    _bump(f"llm.admit.{outcome}")
+    if waited_ms:
+        _bump("llm.admit.waited_ms", waited_ms)
+
+
 # ---------------------------------------------------------------- アイドル解放の影（P2）
 EXTEND_STREAK = 2          # 直近の解放がこの回数続けて、REREAD_WINDOW 以内に読み直されていたら「伸ばすべきだった」
 REREAD_WINDOW = 900.0      # 15 分
@@ -461,6 +479,7 @@ def usage_summary(hours: float = 24.0, now: float | None = None) -> dict:
     stage_p95: dict[str, list[float]] = {}
     stage_n: dict[str, float] = {}
     idle: dict[str, float] = {}
+    admit: dict[str, float] = {}
     list_calls = 0.0
     for row in rows:
         for name, pair in row["v"].items():
@@ -481,6 +500,8 @@ def usage_summary(hours: float = 24.0, now: float | None = None) -> dict:
                     stage_n[stage] = stage_n.get(stage, 0.0) + value
             elif name.startswith("llm.idle."):
                 idle[parts[2]] = idle.get(parts[2], 0.0) + value
+            elif name.startswith("llm.admit."):
+                admit[".".join(parts[2:])] = admit.get(".".join(parts[2:]), 0.0) + value
             elif name == "llm.list_instances.calls":
                 list_calls += value
 
@@ -501,4 +522,5 @@ def usage_summary(hours: float = 24.0, now: float | None = None) -> dict:
             "stages": stages, "list_instances_calls": int(list_calls),
             "idle": {"releases": int(idle.get("release", 0)), "would_extend": int(idle.get("would_extend", 0)),
                      "reread_5m": int(idle.get("reread_5m", 0)), "reread_30m": int(idle.get("reread_30m", 0)),
-                     "reread_total_s": round(idle.get("reread_s", 0.0), 1)}}
+                     "reread_total_s": round(idle.get("reread_s", 0.0), 1)},
+            "admit": {key: int(value) for key, value in sorted(admit.items())}}

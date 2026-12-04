@@ -105,7 +105,7 @@ class LocalLlmCapacityProvider(ResourceProvider):
         model_bytes = llm_adapters.gpu_footprint(instance)
         device = self._devices.get("gpu0")
         headroom = 0 if loaded else 512 * 1024 * 1024
-        peak = 0 if loaded else max(model_bytes + 2 * 1024**3, int(model_bytes * 1.75))
+        peak = 0 if loaded else llm_adapters.cold_load_peak({**instance, "runtime": current.get("runtime", instance.get("runtime", ""))}, model_bytes)
         if device is not None:
             peak = min(
                 peak,
@@ -120,6 +120,9 @@ class LocalLlmCapacityProvider(ResourceProvider):
                 "execution_peak_bytes": peak,
                 "cold_load_peak_bytes": peak,
                 "headroom_bytes": headroom,
+                # 下限 = 載る量 + headroom。ピークの見積りが総量を超えても、重みが載るなら断らず一度は載せてみる
+                # （空きに合わせて他を退かせる。足りずに落ちたら oom_recommendation が次の下限を上げる）。
+                **({} if loaded or llm_adapters.is_large(str(current.get("runtime") or instance.get("runtime") or "")) else {"minimum_bytes": model_bytes + headroom}),
                 "confidence": "measured" if loaded else "low",
             },
             "compute_mode": "endpoint-managed",

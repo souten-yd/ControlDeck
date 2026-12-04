@@ -8,16 +8,20 @@
  *  - 種類のタブに当たった件数を出し、結果は種類ごとの要点（特許: 番号・出願人・課題／規格: 発行元・番号・版・適用範囲／
  *    ニュース: 媒体・日付・訳）と、当たった所の抜粋（強調つき）を出す。API が返さない項目は出さない（空欄を作らない）。
  *  - 探した言葉と種類は URL（q・kind）に持つ。戻るで入口へ戻れ、ほかのタブから戻っても結果が残る。
- *  - 検索の呼び出しは api/searchApi.ts の 1 か所（串刺し検索 GET /api/v1/search へ差し替える所）。
+ *  - 検索の呼び出しは api/searchApi.ts の 1 か所（串刺し検索 GET /api/v1/search）。
+ *  - 2026-12-04 の作り直し（docs/design-knowledge-ux.md）: 結果の 1 件ごとに出どころ（手元・Noesis）と守る資料の印を出す。
+ *    Noesis に問うたか・問わなかった理由を 1 行で言う。結果は 20 件ずつ「続きを読み込む」（30 件で止まらない）。
+ *    Noesis だけにある結果は、その場の小さなシート（題・要点・元のページ）で開く。
  *  見た目は「資料」（library/）と同じ部品・同じ言葉（検索窓・札・一覧の箱・破線の知らせ）。 */
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { useSearchParams } from "react-router-dom";
-import { useMutation, useQuery } from "@tanstack/react-query";
+import { Link, useSearchParams } from "react-router-dom";
+import { useInfiniteQuery, useMutation, useQuery } from "@tanstack/react-query";
 import { ESSENCE_KINDS, RELATION_LABEL, type CrossItem, type LibraryCategory } from "../../../api/knowledge";
-import { SEARCH_SCOPES, searchApi, type SearchHit, type SearchScope } from "../../../api/searchApi";
+import { SEARCH_SCOPES, searchApi, type NoesisState, type SearchHit, type SearchScope } from "../../../api/searchApi";
+import { useNoesisArticle, useNoesisThing } from "../../../api/newsNoesis";
 import { useExpert } from "../../../components/ExpertSwitch";
 import { IconChevronRight, IconSearch, IconX } from "../../../components/icons";
-import { Skeleton, secondaryButtonClass } from "../../../components/ui";
+import { BottomSheet, Skeleton, secondaryButtonClass } from "../../../components/ui";
 import { useToasts } from "../../../stores";
 import { DocumentSheet } from "../DocumentSheet";
 import { CompareTable, EssenceCard, MAX_COMPARE } from "../EssenceCompare";
@@ -49,6 +53,8 @@ export function SearchHome({ onBrowse }: {
   const essenceKind = scope === "essence" ? params.get("ek") ?? "" : "";
   const [text, setText] = useState(q);
   const [open, setOpen] = useState<string | null>(null);
+  const [remote, setRemote] = useState<SearchHit | null>(null);   // Noesis だけにある結果（手元の文書としては開けない）
+  const openHit = (hit: SearchHit) => (hit.localRef ? setOpen(hit.localRef) : setRemote(hit));
   // 比べる台: 別の文献 2〜3 件（知識のカードからのせる）。言葉や種類を変えても残す
   const [tray, setTray] = useState<{ ref: string; title: string }[]>([]);
   const input = useRef<HTMLInputElement | null>(null);
@@ -68,15 +74,25 @@ export function SearchHome({ onBrowse }: {
     rememberSearch(next);
     setText(next);
     input.current?.blur();
-    if (next === q) void search.refetch(); else patch({ q: next }, Boolean(q));   // 入口から探したときだけ履歴を積む（戻るで入口へ）
+    if (next === q) again(); else patch({ q: next }, Boolean(q));   // 入口から探したときだけ履歴を積む（戻るで入口へ）
   };
   const clear = () => { setText(""); if (q) patch({ q: "" }, true); input.current?.focus(); };
 
-  const search = useQuery({
-    queryKey: ["knowledge-search", q, scope, essenceKind], queryFn: () => searchApi.search(q, scope, essenceKind), enabled: Boolean(q), staleTime: 30_000, retry: false,
-    placeholderData: (prev) => (prev?.query === q ? prev : undefined),   // 種類を切り替える間は、同じ言葉の前の結果を薄く残す
+  const fresh = useRef(false);   // 「もう一度」: 使い回している「すべて」の結果を捨てて問い直す（Noesis が遅かったときの取り直し）
+  const search = useInfiniteQuery({
+    queryKey: ["knowledge-search", q, scope, essenceKind], initialPageParam: 1,
+    queryFn: ({ pageParam }) => { const f = fresh.current && pageParam === 1; fresh.current = false; return searchApi.search(q, scope, essenceKind, pageParam, f); },
+    getNextPageParam: (last) => (last.more ? last.page + 1 : undefined),
+    enabled: Boolean(q), staleTime: 30_000, retry: false,
+    placeholderData: (prev) => (prev?.pages[0]?.query === q ? prev : undefined),   // 種類を切り替える間は、同じ言葉の前の結果を薄く残す
   });
-  const result = search.data;
+  const again = () => { fresh.current = true; void search.refetch(); };
+  const first = search.data?.pages[0];
+  // ページを継ぎ足す（続きのページは深く探し直すので、前のページと同じ文書が入ることがある。参照で 1 件にする）
+  const hits: SearchHit[] = [];
+  const seenRefs = new Set<string>();
+  for (const pg of search.data?.pages ?? []) for (const hit of pg.items) if (!seenRefs.has(hit.ref)) { seenRefs.add(hit.ref); hits.push(hit); }
+  const result = first ? { ...first, items: hits } : undefined;
   // 知識の続き（「もっと見る」）。言葉か知識の種類が変わったら捨てる
   const moreKey = `${q}\n${essenceKind}`;
   const [extra, setExtra] = useState<{ key: string; items: CrossItem[]; next: number | null } | null>(null);
@@ -146,12 +162,12 @@ export function SearchHome({ onBrowse }: {
       )}
 
       {!q ? (
-        <Entry scope={scope} onRun={run} onOpen={(hit) => setOpen(hit.ref)} onBrowse={onBrowse} />
+        <Entry scope={scope} onRun={run} onOpen={openHit} onBrowse={onBrowse} />
       ) : search.isError ? (
         <Notice testid="search-error">
           <p className="font-medium text-zinc-700 dark:text-zinc-200">検索できませんでした</p>
           <p className="max-w-md text-xs leading-relaxed [overflow-wrap:anywhere]">{search.error instanceof Error ? search.error.message : String(search.error)}</p>
-          <button type="button" className={secondaryButtonClass} onClick={() => search.refetch()}>もう一度</button>
+          <button type="button" className={secondaryButtonClass} onClick={again}>もう一度</button>
         </Notice>
       ) : !result ? (
         <div data-testid="search-loading" className="space-y-2">
@@ -179,14 +195,16 @@ export function SearchHome({ onBrowse }: {
       ) : (
         <>
           <p className="num flex min-h-9 items-center text-xs text-zinc-500" aria-live="polite" data-testid="search-total">
-            {(scope === "all" ? result.counts.all : result.items.length + essences.length).toLocaleString()} 件{essenceNext !== null ? "以上" : ""}（「{q}」{scope !== "all" ? ` · ${SCOPE_LABEL[scope]}` : ""}）
+            {(scope !== "essence" && search.hasNextPage ? Math.max(scope === "all" ? result.counts.all : result.counts[scope], result.items.length + essences.length)
+              : result.items.length + (scope === "all" ? result.counts.essence : essences.length)).toLocaleString()} 件{essenceNext !== null && scope === "essence" || (scope !== "essence" && search.hasNextPage) ? "以上" : ""}（「{q}」{scope !== "all" ? ` · ${SCOPE_LABEL[scope]}` : ""}）
           </p>
+          <SourceLine state={result.noesis} notes={result.notes} tookMs={result.tookMs} onAgain={again} />
           {result.items.length > 0 && (
             <div className={`${box} transition-opacity ${dim}`}>
               <ul data-testid="search-results" className="divide-y divide-zinc-100 dark:divide-zinc-800">
                 {result.items.map((hit) => (
                   <li key={hit.ref}>
-                    <button type="button" onClick={() => setOpen(hit.ref)} aria-label={`${hit.number} ${hit.titleJa || hit.title}`.trim()}
+                    <button type="button" onClick={() => openHit(hit)} aria-label={`${hit.number} ${hit.titleJa || hit.title}`.trim()}
                       className="block w-full px-4 py-3 text-left hover:bg-zinc-50 focus-visible:bg-zinc-50 dark:hover:bg-zinc-800/50 dark:focus-visible:bg-zinc-800/50">
                       <HitRow hit={hit} q={q} />
                     </button>
@@ -194,6 +212,16 @@ export function SearchHome({ onBrowse }: {
                 ))}
               </ul>
             </div>
+          )}
+          {scope !== "essence" && search.hasNextPage && (
+            <div className="flex flex-col items-center gap-1">
+              <button type="button" data-testid="search-more" className={secondaryButtonClass} disabled={search.isFetchingNextPage} onClick={() => void search.fetchNextPage()}>
+                {search.isFetchingNextPage ? "読み込み中…" : "続きを読み込む"}</button>
+              <p className="num text-[11px] text-zinc-400">{result.items.length.toLocaleString()} 件を表示中</p>
+            </div>
+          )}
+          {scope !== "essence" && !search.hasNextPage && (search.data?.pages.length ?? 0) > 1 && (
+            <p className="text-center text-[11px] text-zinc-400" data-testid="search-end">ここまでです（{result.items.length.toLocaleString()} 件）</p>
           )}
           {essences.length > 0 && (
             <section aria-label="知識" className={`space-y-2 transition-opacity ${dim}`}>
@@ -238,6 +266,7 @@ export function SearchHome({ onBrowse }: {
       )}
       {compare.data && tray.length >= 2 && <div ref={table} className="scroll-mt-16"><CompareTable result={compare.data} onOpen={setOpen} /></div>}
       {open && <DocumentSheet docRef={open} onClose={() => setOpen(null)} />}
+      {remote && <NoesisPreview hit={remote} onClose={() => setRemote(null)} />}
     </div>
   );
 }
@@ -276,15 +305,81 @@ function Lead({ hit }: { hit: SearchHit }) {
       </>
     );
   }
-  if (hit.kind === "news") {
-    return <><NewsBadge />{hit.media && <span className="min-w-0 truncate text-xs text-zinc-600 dark:text-zinc-300">{hit.media}</span>}{date}</>;
+  if (hit.kind === "news" || hit.kind === "thing" || hit.kind === "event") {
+    return <><NewsBadge label={hit.kind === "thing" ? "物" : hit.kind === "event" ? "出来事" : "ニュース"} />{hit.media && <span className="min-w-0 truncate text-xs text-zinc-600 dark:text-zinc-300">{hit.media}</span>}{date}</>;
   }
   if (hit.kind === "patent") return <><CategoryBadge category="patent" />{number}{date}</>;
-  return <><CategoryBadge category={hit.kind} />{number}{!hit.number && hit.media && <span className="min-w-0 truncate text-xs text-zinc-500">{hit.media}</span>}{date}</>;
+  return <><CategoryBadge category={hit.kind as LibraryCategory} />{number}{!hit.number && hit.media && <span className="min-w-0 truncate text-xs text-zinc-500">{hit.media}</span>}{date}</>;
 }
 
-function NewsBadge() {
-  return <span className="shrink-0 rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-medium text-amber-800 dark:bg-amber-500/20 dark:text-amber-200">ニュース</span>;
+function NewsBadge({ label = "ニュース" }: { label?: string }) {
+  return <span className="shrink-0 rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-medium text-amber-800 dark:bg-amber-500/20 dark:text-amber-200">{label}</span>;
+}
+
+/** 出どころと扱いの印（1 件ごと）。手元 = この ControlDeck の DB。Noesis = ニュースのハブ。守る資料は外へ出さない。 */
+function OriginMarks({ hit }: { hit: SearchHit }) {
+  const mark = "inline-flex items-center gap-1 rounded-md border px-1.5 py-px text-[10px] font-medium";
+  return (
+    <span className="flex flex-wrap items-center gap-1.5 pt-0.5" data-testid="search-origin" data-origin={hit.origin}>
+      {hit.origin !== "noesis" && <span className={`${mark} border-zinc-200 text-zinc-600 dark:border-zinc-700 dark:text-zinc-300`}>手元</span>}
+      {hit.origin !== "local" && <span className={`${mark} border-teal-300 text-teal-700 dark:border-teal-700 dark:text-teal-300`}>Noesis</span>}
+      {hit.protected && <span className={`${mark} border-amber-300 bg-amber-50 text-amber-800 dark:border-amber-700 dark:bg-amber-500/10 dark:text-amber-200`} title="クラウドの AI へ出しません">守る資料</span>}
+    </span>
+  );
+}
+
+/** どこを探したかの 1 行。Noesis に問わなかった・遅かったときは、その理由を言う（「Noesis のニュースも探しているのか」に画面で答える）。 */
+function SourceLine({ state, notes, tookMs, onAgain }: { state: NoesisState; notes: string[]; tookMs: number; onAgain: () => void }) {
+  const expert = useExpert();
+  const text: Record<NoesisState, string> = {
+    used: "手元の資料と Noesis（ニュースのハブ）から探しました。",
+    guarded: "守る資料が当たったため、Noesis には問い合わせていません（手元の資料だけ）。",
+    late: "Noesis の答えが遅いため、手元の結果を先に出しています。",
+    error: "Noesis が答えませんでした（手元の結果だけ）。",
+    not_linked: "", none: "",
+  };
+  const line = text[state] || (expert && state === "not_linked" ? "Noesis とつないでいないため、手元の資料だけを探しました。" : "");
+  if (!line && !(expert && notes.length)) return null;
+  return (
+    <div data-testid="search-sources" data-noesis={state} className="space-y-0.5 text-[11px] leading-relaxed text-zinc-500 dark:text-zinc-400">
+      {line && (
+        <p>{line}{(state === "late" || state === "error") && <button type="button" className="ml-1 min-h-9 px-1 text-accent-700 underline-offset-2 hover:underline dark:text-accent-300" onClick={onAgain}>もう一度探す</button>}</p>
+      )}
+      {expert && <p className="num text-zinc-400" data-testid="search-notes">{[`${Math.round(tookMs)} ms`, ...notes].join(" · ")}</p>}
+    </div>
+  );
+}
+
+/** Noesis だけにある結果を、その場で見る。記事と物は Noesis の読む API で中身を引く。出来事・公開の文書は検索が返した要点だけ。 */
+function NoesisPreview({ hit, onClose }: { hit: SearchHit; onClose: () => void }) {
+  const bare = hit.noesisRef.includes(":") && !hit.noesisRef.startsWith("k:") ? hit.noesisRef.slice(hit.noesisRef.indexOf(":") + 1) : hit.noesisRef;
+  const m = /^([dt])(\d+)$/.exec(bare);
+  const article = useNoesisArticle(m?.[1] === "d" ? Number(m[2]) : null);
+  const thing = useNoesisThing(m?.[1] === "t" ? Number(m[2]) : null);
+  const item = article.data?.ok ? article.data.item : null;
+  const th = thing.data?.ok ? thing.data.thing : null;
+  const url = item?.url || hit.url;
+  const loading = article.isLoading || thing.isLoading;
+  const body = item ? item.summary_ja || item.gist || item.summary || item.body : th ? th.definition : "";
+  return (
+    <BottomSheet title={item?.title_ja || hit.titleJa || hit.title || "Noesis の資料"} onClose={onClose} wide>
+      <div className="space-y-3 pb-2" data-testid="noesis-preview">
+        <p className="flex flex-wrap items-center gap-2 text-xs text-zinc-500">
+          <span className="rounded-md border border-teal-300 px-1.5 py-px text-[10px] font-medium text-teal-700 dark:border-teal-700 dark:text-teal-300">Noesis</span>
+          {hit.media && <span>{hit.media}</span>}{hit.date && <span className="num">{hit.date}</span>}
+        </p>
+        {(item?.title_ja || hit.titleJa) && (item?.title || hit.title) && <p className="text-xs text-zinc-500 [overflow-wrap:anywhere]">{item?.title || hit.title}</p>}
+        {loading ? <Skeleton className="h-24" /> : (
+          <p className="whitespace-pre-wrap text-sm leading-relaxed [overflow-wrap:anywhere]">{body || hit.excerpt || hit.summary || "この結果は題名だけです。"}</p>
+        )}
+        <p className="text-[11px] leading-relaxed text-zinc-500">この資料は Noesis（ニュースのハブ）にあり、手元の Knowledge には入っていません。</p>
+        <div className="flex flex-wrap gap-2">
+          {url && <a className={secondaryButtonClass} href={url} target="_blank" rel="noreferrer">元のページを開く</a>}
+          <Link className={secondaryButtonClass} to={th ? `/news?tab=map&thing=${th.id}` : "/news"} onClick={onClose}>News で見る</Link>
+        </div>
+      </div>
+    </BottomSheet>
+  );
 }
 
 function HitRow({ hit, q }: { hit: SearchHit; q: string }) {
@@ -317,6 +412,7 @@ function HitRow({ hit, q }: { hit: SearchHit; q: string }) {
         </span>
       )}
       {relation && <span className="block text-xs font-medium text-accent-700 dark:text-accent-300">{relation}</span>}
+      <OriginMarks hit={hit} />
     </span>
   );
 }
@@ -339,6 +435,9 @@ function Entry({ scope, onRun, onOpen, onBrowse }: {
     .filter((ex) => ex.kind === "word" || scope === "all" || scope === ex.kind);
   return (
     <div data-testid="search-entry" className="space-y-5 pt-1">
+      <p data-testid="search-scope-note" className="-mt-1 text-xs leading-relaxed text-zinc-500 dark:text-zinc-400">
+        手元の資料（特許・規格・論文・本・メモ・ニュース）と、Noesis の公開の記事をまとめて探します。守る資料が当たるときは、手元だけを探します。
+      </p>
       {recent.length > 0 && (
         <section aria-label="最近の検索" className="space-y-2">
           <div className="flex items-center justify-between">
@@ -395,7 +494,7 @@ function Entry({ scope, onRun, onOpen, onBrowse }: {
 
       {data && data.total === 0 && (
         <Notice testid="search-no-documents">
-          <p className="max-w-md leading-relaxed">まだ資料がありません。「資料」で取り込むか、Patent の「公報」で取得すると、ここから探せます。</p>
+          <p className="max-w-md leading-relaxed">まだ資料がありません。「入れる」で取り込むか、Patent の「公報」で取得すると、ここから探せます。</p>
           <button type="button" className={secondaryButtonClass} onClick={() => onBrowse("patent")}>資料を開く</button>
         </Notice>
       )}

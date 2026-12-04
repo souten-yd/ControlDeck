@@ -1149,6 +1149,12 @@ def result_shape(result: object, team: dict) -> dict | None:
     return out
 
 
+def load_all() -> list[dict]:
+    """保存された形のままの全チーム（tmux・担当の状態を見ない軽い読み出し。管制室の印・ホームの要対応）。"""
+    with _lock:
+        return _load()
+
+
 def list_teams() -> list[dict]:
     """全チーム。タスクに担当の状態（assignee_state）と、doing の報告の有無（report_ready）を添える。
 

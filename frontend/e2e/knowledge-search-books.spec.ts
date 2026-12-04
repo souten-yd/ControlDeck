@@ -1,14 +1,15 @@
 import { expect, test, type Page } from "@playwright/test";
 import { presetExpert } from "./support/expert";
 import { establishSession, hasSession } from "./support/session";
+import { mockSearch } from "./support/searchMock";
 
 /** Knowledge › 探す: 「本」の分類（種類のタブ・結果の行・入口の「手元の資料」の札）。
  *
  *  目的: 種類のタブに「本」（論文の次）が出て、押すと本だけが並ぶこと。本の行に「本」の印・著者・出版社が出て、一般の行には出ないこと。
  *    入口の「手元の資料」の札「本」を押すと「資料 › 本」へ移ること。320px・1280px で横にはみ出さないこと。
- *  評価: 資料の一覧（GET /knowledge/documents）と検索（POST /knowledge/find）の応答を約束の形で差し替える
+ *  評価: 資料の一覧（GET /knowledge/documents）と検索（GET /api/v1/search）の応答を約束の形で差し替える
  *    （本物の type=book の判定・クラウド向けに返らないことは backend/tests/test_knowledge_books.py）。撮影は test-results/knowledge-search-books-*.png。
- *  対象: feature:knowledge, api:POST /api/v1/knowledge/find, api:GET /api/v1/knowledge/documents,
+ *  対象: feature:knowledge, api:GET /api/v1/search, api:GET /api/v1/knowledge/documents,
  *    file:frontend/src/features/knowledge/search/SearchHome.tsx, file:frontend/src/api/searchApi.ts
  *  根拠: 2026-12-04 利用者「探すに本の分類を足す」（本は #917 で資料に入ったが、探すでは一般に混ざっていた）。 */
 
@@ -29,9 +30,8 @@ async function stub(page: Page) {
       facets: { sections: {}, assignees: [], years: [], publishers: [], statuses: [] }, sections: {}, top: [] } });
   });
   await page.route("**/api/v1/knowledge/essences/search", (route) => route.fulfill({ json: { items: [], next_cursor: null, limit: 50, kinds: {} } }));
-  await page.route("**/api/v1/knowledge/find", (route) => route.fulfill({ json: { results: ROWS.map((r) => ({
-    ref: r.ref, title: r.title, collection: r.collection, via: "", sensitivity: r.sensitivity, relation: "match", passages: [{ text: `…${r.title}…`, locator: {} }],
-  })) } }));
+  await mockSearch(page, ROWS.map((r) => ({ ref: r.ref, type: r.category, title: r.title, collection: r.collection, protected: r.sensitivity !== "public", excerpt: `…${r.title} の本文…`, matched_fields: ["body"],
+    detail: r.category === "book" ? { authors: (r as { authors?: string[] }).authors, publisher: (r as { publisher?: string }).publisher, isbn: r.number } : {} })));
 }
 const noOverflow = async (page: Page) =>
   expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);

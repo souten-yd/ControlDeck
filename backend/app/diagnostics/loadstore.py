@@ -15,7 +15,7 @@ from pathlib import Path
 
 from app.config import data_dir
 
-_ZERO_FILL = ("svc.", "llm.use.", "llm.idle.")
+_ZERO_FILL = ("svc.", "llm.use.", "llm.idle.", "llm.admit.")
 MINUTE = 60
 HOUR = 3600
 _SCHEMA = """

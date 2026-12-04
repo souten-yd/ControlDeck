@@ -10,6 +10,10 @@
  * ④ 320／390／1280px・ライト／ダークで横にはみ出さない。ノードは押せる大きさ（44px 以上の高さ）。 */
 import { expect, test, type Page, type Route } from "@playwright/test";
 import { establishSession, hasSession } from "./support/session";
+import { presetNexarchRoom } from "./support/expert";
+
+// この spec は作り直す前の画面（チームを select で選ぶ・設定は「…」）を守る。新しい画面（管制室）は nexarch-room.spec.ts
+test.beforeEach(async ({ page }) => { await presetNexarchRoom(page, false); });
 
 type Json = Record<string, unknown>;
 const T0 = 1764000000;
