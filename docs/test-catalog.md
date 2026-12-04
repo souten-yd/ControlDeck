@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 386 ファイル、4293 テスト（目的の未記入 7 ファイル）
+- backend: 387 ファイル、4314 テスト（目的の未記入 7 ファイル）
 - E2E: 187 spec、470 テスト
 
 ## backend（backend/tests）
@@ -5660,6 +5660,32 @@
 - `test_description_sanitized`
 - `test_tests_never_touch_the_real_user_systemd` — 目的: 試験がユニットを書く・systemctl で状態を変える先が、本番の ~/.config/systemd/user と systemd --user に届かないこと。
 
+### backend/tests/test_table_reading_fast.py
+
+目的: 表の読み取りを速く正確にする（2026-12-04 文書専用 VLM の実測 ~/ControlDeck-評価/2026-12-04-文書専用VLMの実測.md の実装）。 目的と根拠（利用者 2026-12-04「Knowledge の PDF・本の取り込みで、表の読み取りを速く正確にする」）: - 並列: 1 冊の中で表の VLM の読みを同時 N 本で投げる（実測: 4〜8 本で頭打ち）。順序と結果の対応を崩さず、1 件の失敗は 1 件だけ記録して続ける。 - 標準の段の構造の確かめ: 機械の抽出は文字は正確だが行列が崩れる（高信頼 10 表で 3/10）。崩れた印のある表だけ VLM へ回し、崩れていない表は機械のまま。 - 表専用 VLM の送り先: 登録があれば vision.table（MinerU2.5・OTSL）→ 無い・落ちているときは今の vision.analyze。道は pdf_ingest.vlm_ask の 1 本のまま （手元の検査 require_local_target と local_only=True は表専用の宛先にも同じ）。登録の起動引数は実測の構成（SDPA の回避・video:0・最大 16 系列）。 - GPU の専有: 調停役の中で常駐 LLM を降ろし、専有の間は他の要求が載せ直さず、最長時間・中断のどちらでも必ず戻す。既定は使わない。
+
+- `test_vlm_reads_run_concurrently_up_to_the_setting_and_keep_page_pairing` — 目的: 同時 N 本まで並び、結果は読んだページの表へ対応する（順序を崩さない）。根拠: 実測で同時 4〜8 本まで処理量が伸びる。
+- `test_one_failed_read_is_recorded_and_the_rest_continue` — 目的: 1 件の失敗・中断は 1 件だけ記録し、全体は止めない。
+- `test_cancelling_the_whole_refine_cancels_pending_reads`
+- `test_concurrency_setting_defaults_and_clamps`
+- `test_structure_issues_flag_split_columns_and_text_mismatch_but_not_clean_tables`
+- `test_only_flagged_tables_are_targets_in_the_standard_tier`
+- `test_parse_otsl_rows_and_merged_cells`
+- `test_read_table_reads_otsl_from_the_table_model`
+- `test_vlm_ask_table_role_prefers_the_table_model_and_falls_back`
+- `test_table_target_selection`
+- `test_doc_vlm_is_a_local_target_but_never_a_general_chat_or_vision_target`
+- `test_doc_vlm_registration_and_launch_arguments_follow_the_measured_setup`
+- `test_doc_vlm_start_writes_the_sdpa_workaround`
+- `test_doc_vlm_registration_limits_and_chat_registrations_unchanged`
+- `test_exclusive_overrides_apply_only_while_set`
+- `test_exclusive_blocks_other_requests_but_not_the_owner_and_always_returns`
+- `test_exclusive_refuses_when_nothing_can_be_released_and_never_nests`
+- `test_exclusive_watchdog_returns_after_the_max_seconds`
+- `test_exclusive_hold_context_restores_on_cancel_and_is_off_by_default`
+- `test_exclusive_is_skipped_without_a_registered_table_vlm`
+- `test_render_in_a_process_pool_matches_the_thread_result`
+
 ### backend/tests/test_team_notify_kinds.py
 
 目的: 目的: AI チーム（Nexarch）の通知を種類に分け、利用者が設定の「通知」で入り切りできること。 根拠: 2026-11-28 利用者「AI チームで何かあった時に通知が来てほしい。どういう通知が来てもいいかを設定で変更できるようにしたい」。 それまでチームの通知は全部 1 つの種類（team_task）で、種類ごとに選べなかった。
@@ -7640,7 +7666,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 573・試験 4763・目的の未記入 2（ラベル無しの従来の説明 174・対象を書いていない 397）
+- 試験ファイル 574・試験 4784・目的の未記入 2（ラベル無しの従来の説明 174・対象を書いていない 398）
 - 対象が消えた試験（統廃合の候補）: 11 件
 
   - `backend/tests/test_commander_teams.py`: `api:GET /commander/teams`（api の一覧に無い（消えた・改名した））
@@ -7675,7 +7701,7 @@
 | `llm-gateway` | 3 | 6 |
 | `logs` | 2 | 0 |
 | `memory` | 0 | 0 |
-| `models` | 13 | 86 |
+| `models` | 13 | 87 |
 | `news` | 1 | 26 |
 | `nexarch` | 0 | 33 |
 | `opencode` | 3 | 28 |
