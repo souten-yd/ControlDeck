@@ -965,7 +965,7 @@ async def _gateway_chat(request: Request):
     upstream = upstream_base()
     if upstream:
         return await _relay_to_upstream(request, upstream, "POST", "/chat/completions", await request.body())
-    from app.models_mgmt import local_llm, swap_scheduler
+    from app.models_mgmt import llm_admission, local_llm
 
     try:
         with llm_trace.stage("parse"):
@@ -1014,42 +1014,14 @@ async def _gateway_chat(request: Request):
         instance = await asyncio.to_thread(resolve_instance, str(payload.get("model") or ""))
     alias, port = str(instance["alias"]), int(instance["port"])
     caller = _clean_caller(request)
-    # 載せ替えは調停役が決める。載っているモデルなら待たずに、別のモデルが載っていれば実行中が終わるまで
-    # 待たされる（503 にはしない）。以降の _model_startup・lease・ensure_ready は載ったモデルへの通常の経路。
-    with llm_trace.stage("swap"):
-        ticket = await swap_scheduler.acquire(alias, request=request)
+    # 載せ替えの調停 → 起動の直列 → GPU の借り受け → 起動の確認は llm_admission.admit に 1 つにまとめた
+    # （中身は gateway_chat から移しただけ。内部の直結・Add-on 用 AI ゲートウェイも同じものを呼べる）。
     # 載せ替え = 要求の時点でそのモデルが載っていなかったとき「だけ」。順番待ち（ticket.waited）は wait_ms に
     # 入るので、載せ替えとは数えない（並列で待たされただけのものを載せ替えと数えていた誤りを直した）。
-    swapped = not instance.get("loaded")
-    try:
-        async with _model_startup(alias, request):
-            adapter, lease_id, renew = await _acquire_gateway_lease(alias, request)
-            try:
-                # Same-model callers remeasure only after this startup completes.
-                with llm_trace.stage("ready"):
-                    ready = await _wait_for_client(
-                        asyncio.create_task(local_llm.ensure_ready(alias, timeout_seconds=420)), request
-                    )
-                if not ready:
-                    logger.warning("モデルの起動に失敗したため 503 を返します: model=%s", alias)
-                    raise HTTPException(
-                        status_code=503,
-                        detail=f"モデル {alias} の起動に失敗しました",
-                        headers={"Retry-After": "5"},
-                    )
-            except (Exception, asyncio.CancelledError):
-                await _release_gateway_lease(adapter, lease_id, renew)
-                raise
-    except BaseException:
-        ticket.release()
-        raise
-
-    async def release_all() -> None:
-        # lease を返してから調停役へ返す（返す前に載せ替えが始まると、使用中の数が残って解放が見送られる）。
-        try:
-            await _release_gateway_lease(adapter, lease_id, renew)
-        finally:
-            ticket.release()
+    admission = await llm_admission.admit(alias, request, loaded=bool(instance.get("loaded")))
+    adapter, lease_id, renew, ticket, swapped = (
+        admission.adapter, admission.lease_id, admission.renew, admission.ticket, admission.swapped)
+    release_all = admission.release
 
     try:
         with llm_trace.stage("admit"):

@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 402 ファイル、4469 テスト（目的の未記入 7 ファイル）
+- backend: 403 ファイル、4480 テスト（目的の未記入 7 ファイル）
 - E2E: 193 spec、494 テスト
 
 ## backend（backend/tests）
@@ -3011,6 +3011,22 @@
 - `test_chat_endpoint_matches_the_old_gateway_rule`
 - `test_only_maya_and_sly_shrink_the_output`
 - `test_unmanaged_destinations_are_treated_differently_and_the_caller_aligns_them` — local_llm は管理外 False、llama は True。runtime_lifecycle は管理外を（例外なしで）通す。
+
+### backend/tests/test_llm_admission.py
+
+目的: 内部の直結・Add-on の生成の「受け入れ」（models_mgmt/llm_admission.py。P4）。 目的: ゲートウェイの HTTP を通らない内部の LLM 呼び出し（アシスタント・ニュース・特許・ナレッジ・Workflow）も、設定 internal_admission が入のとき、(1) 実行中の数に入り（載せ替え・解放が実行中を切らない）、(2) 載せ替えの順番に並び、 (3) Add-on への貸し出し中・専有中は待ち（貸し出し中のモデルを勝手に載せ直さない）、(4) 上限時間を超えたら断り、 (5) 切のときは何も変えず「入なら待ったか」だけ数える、ことを確かめる。 根拠: 設計 docs/design-llm-route-optimization.md の P4。コードの調べで、内部の直結は enter_request を通らず（解放の drain が 待たない）、swap_scheduler の実行中に入らず（載せ替えが推論中のモデルを降ろしうる）、貸し出し中も module.ensure_ready を直に呼ぶ （local_llm.ensure_ready だけが wait_returned する）ことが分かった。本番の記録では 12 日で貸し出し 1 回・内部の直結の chat は 約 1,000 件（5 日）で、実害は記録に出ていない（摩擦はまれ）。そのため既定は切にし、影で数える。 載せ替えは模擬の調停役（test_swap_scheduler と同じ World）、貸し出しは本物の LocalLlmCapacityProvider で模す。 対象: feature:models, route:llm-direct-local, file:backend/app/models_mgmt/llm_admission.py
+
+- `test_off_changes_nothing_but_counts_what_would_have_waited`
+- `test_on_counts_the_request_as_running_and_gives_the_slot_back`
+- `test_on_does_not_let_a_swap_cut_a_running_internal_request` — 害 (d)/(b): 内部の要求が A を使っている最中に B の要求が来ても、B の載せ替えは A の終わりを待つ。
+- `test_on_waits_while_gpu_is_lent_and_never_restarts_the_lent_model` — 害 (c): Add-on が GPU を借りている間は待つ。待っている間に載せ直さない（起動の確認を呼ばない）。
+- `test_on_waits_during_exclusive_but_the_owner_passes`
+- `test_on_refuses_after_the_wait_limit_and_leaves_no_residue`
+- `test_on_cancel_while_waiting_releases_everything`
+- `test_skips_pre_admitted_and_non_managed_targets`
+- `test_provider_complete_and_stream_go_through_the_admission` — runtime_provider の complete・stream_chat が、1 回の生成ぜんぶを入れ物で包む（起動・準備・推論）。
+- `test_addon_ai_gateway_uses_the_same_container_only_when_enabled` — Add-on 用 AI ゲートウェイ（特許・ナレッジも通る）。切は今までの借り受けだけ（調停役の順番には並ばない）、入は入れ物ぜんぶ。
+- `test_addon_ai_gateway_refuses_after_the_wait_limit_when_enabled`
 
 ### backend/tests/test_llm_chokepoint.py
 
@@ -7950,7 +7966,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 595・試験 4963・目的の未記入 2（ラベル無しの従来の説明 176・対象を書いていない 405）
+- 試験ファイル 596・試験 4974・目的の未記入 2（ラベル無しの従来の説明 176・対象を書いていない 405）
 - 対象が消えた試験（統廃合の候補）: 18 件
 
   - `backend/tests/test_commander_team_summary.py`: `api:GET /commander/teams`（api の一覧に無い（消えた・改名した））
@@ -7976,8 +7992,8 @@
 
 | 機能 | 宣言 | 推定 |
 |---|---|---|
-| `addons` | 25 | 15 |
-| `ai-resources` | 9 | 12 |
+| `addons` | 25 | 16 |
+| `ai-resources` | 9 | 13 |
 | `alerts` | 2 | 11 |
 | `app-studio` | 4 | 1 |
 | `apps` | 8 | 5 |
@@ -7990,10 +8006,10 @@
 | `github` | 0 | 1 |
 | `hardware-tuning` | 1 | 6 |
 | `knowledge` | 18 | 56 |
-| `llm-gateway` | 3 | 6 |
+| `llm-gateway` | 3 | 7 |
 | `logs` | 2 | 0 |
 | `memory` | 0 | 0 |
-| `models` | 14 | 90 |
+| `models` | 15 | 90 |
 | `news` | 1 | 27 |
 | `nexarch` | 2 | 34 |
 | `opencode` | 3 | 28 |
