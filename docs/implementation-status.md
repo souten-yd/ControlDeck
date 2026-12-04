@@ -10,6 +10,10 @@
 - 通信は既存の `runpod._request` だけ（新しい宛先なし）。route_map に `runpod-catalog`・`nexarch-runpod-server` を足した。
 - 試験: `tests/test_runpod_catalog.py`（模擬の RunPod。目録・見積り・確認・区分の拒否・上限超え・チームの上限・アイドルの停止・ヘッダ）・E2E `runpod-catalog.spec.ts`。
 - 未対応: 埋め込み・画像は目録のみ（vLLM の埋め込み用の起動引数・diffusers の配信を実機で確かめていないため。用意するボタンなし）／チームごとの累計の上限は無く 1 回の準備の上限と 1 日の全体の上限のみ／Pod の起動の待ち時間の実測は未収集（実 RunPod を叩いていない）／GPU は自動（最安）のみで、チームの設定から GPU の指定はできない。
+## 2026-12-05 DeepResearch 段 4: 引用の専任の段（dr_citation・既定 切）
+
+- 目的: 基準値で最も弱かった引用先と事実の一致（C.Acc 平均 0.42）を上げる。`research_citation_stage.py`: 支持されない主張を別の出典で付け直す・できなければ外して弱める・一部だけ支持は文言を根拠へ合わせる。推測で付けない・数値を直さない。主張ごとの根拠の箇所を返し、画面の「主張ごとの根拠」で印を押すと抜粋が出る（`ClaimEvidence.tsx`）。
+- 試験: `backend/tests/test_research_citation_stage.py`（付け直し・弱める・文言合わせ・不正な言い直しの却下・切で同一）、`frontend/e2e/dr-claim-evidence.spec.ts`。LLM の増加は最大 約 +36 回。物差しでの前後の測定と本文中への印の直接表示は未了。
 
 ## 2026-12-04 Nexarch の作り直し 段 3: 全体の既定と、チームごとの上書き
 

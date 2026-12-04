@@ -16,6 +16,7 @@ import { AutoLockNotice, HiddenProtectedNotice, OfflineAnswerNotice } from "./Co
 import { OpenCodeActivity, CODE_STEPS_CARD, ToolRow } from "./OpenCodeActivity";
 import { MODES, sourcesToCite, type GenData, type GenStats, type Msg, type Quality, type SourceItem } from "./chatState";
 import { CitationProvider, flashListItem } from "../knowledge/CitationMarks";
+import { ClaimEvidence } from "./ClaimEvidence";
 
 // Markdown（表・見出し・コード）と TeX の式。ライブラリは回答を描くときに初めて読む。
 const MarkdownMessage = lazy(() => import("./MarkdownMessage"));
@@ -513,6 +514,8 @@ export function MessageBubble({
 
         {/* 失敗・停止・中断: 本文が無くても、何が起きたかと理由を必ず出す。 */}
         {unsettled && <UnsettledNotice status={unsettled} error={msg.error} partial={!!msg.content} onRetry={onRetry} />}
+
+        {!msg.streaming && <ClaimEvidence claims={msg.research?.verification?.citation_stage?.claims} sources={msg.sources} />}
 
         {/* 出典リスト（既定は最小化。タップで開閉） */}
         {msg.sources && msg.sources.length > 0 && (

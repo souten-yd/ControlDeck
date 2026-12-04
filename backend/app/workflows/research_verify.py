@@ -1037,6 +1037,7 @@ async def verify_report(
     search: Callable[[str], Awaitable[list[dict]]] | None = None, fetch: Callable[[str], Awaitable[str]] | None = None,
     embed: Embed | None = None, parallel: int = 1, emit: Callable[..., None] | None = None,
     time_budget_s: float | None = VERIFY_TIME_BUDGET_S, check_limit: int | None = None, citation_fix: bool = True,
+    citation_stage: bool = False,
 ) -> dict:
     """検証の段の全体。sources は 1 始まりの番号の順（追加検索で見つけた資料は末尾へ足す）。返り値の report は書き分け済み。"""
     gate = asyncio.Semaphore(max(1, parallel))
@@ -1178,12 +1179,14 @@ async def verify_report(
     n_orig = len(sources) - len(new_sources)
     note("verify_facts", f"{n_orig} 件の資料から事実を構造化しています")
     facts = await structure_facts(sources[:n_orig], complete, gate)
-    return await _finalize(report, claims, facts, sources, new_sources, complete, ledger, stats=stats, issues=issues, citation_fix=citation_fix)
+    return await _finalize(report, claims, facts, sources, new_sources, complete, ledger, stats=stats, issues=issues, citation_fix=citation_fix,
+                           citation_stage=citation_stage, gate_sem=gate, embed=embed, emit=emit)
 
 
 async def _finalize(report: str, claims: list[dict], facts: list[dict], sources: list[dict], new_sources: list[dict],
                     complete: Complete | None, ledger: BudgetLedger | None, *, stats: dict | None = None,
-                    issues: dict | None = None, citation_fix: bool = True) -> dict:
+                    issues: dict | None = None, citation_fix: bool = True, citation_stage: bool = False,
+                    gate_sem: asyncio.Semaphore | None = None, embed: Embed | None = None, emit: Callable[..., None] | None = None) -> dict:
     bad = [c for c in claims if c["verdict"] == "contradicted"]
     revised = False
     out = report
@@ -1205,6 +1208,13 @@ async def _finalize(report: str, claims: list[dict], facts: list[dict], sources:
             for sent in rn.split_sentences(out):
                 if c["text"][:20] in _CITE.sub("", sent):
                     out = out.replace(sent, "")
+    # 段 4（dr_citation）: 付け直し・外す・弱める・文言を合わせる。照合の結果に基づくものだけ（既定は切で、切のときは何も変わらない）。
+    # 根拠の無い数値を外す前に走らせる（別の出典で支持されれば数値は外されない）
+    citation_stage_record: dict | None = None
+    if citation_stage:
+        from app.workflows import research_citation_stage as rcs
+
+        out, citation_stage_record = await rcs.run_stage(out, claims, sources, complete, gate_sem or asyncio.Semaphore(1), embed, emit=emit)
     # 根拠の無い数値を本文から外す（再検索でも根拠が見つからなかったもの）。書き直しで増えた根拠の無い数値も同じ扱い
     from app.workflows import research_quality as rq
 
@@ -1305,7 +1315,7 @@ async def _finalize(report: str, claims: list[dict], facts: list[dict], sources:
             "new_sources": new_sources, "revised": revised, "budget": ledger.snapshot() if ledger else None,
             "internal_conflicts": inconsistencies, "stats": st, "health": health, "citation_issues": issues,
             "removed_numbers": removed_numbers, "unchecked_numbers": len(unchecked_numbers),
-            "citation_audit": citation_audit, "unit_suspects": unit_suspects, "quality": rq.report_metrics(out.split("\n## 検証の結果")[0], len(sources), claims)}
+            "citation_audit": citation_audit, "citation_stage": citation_stage_record, "unit_suspects": unit_suspects, "quality": rq.report_metrics(out.split("\n## 検証の結果")[0], len(sources), claims)}
 
 
 # ---- 調査の保存（knowledge/research.py・#891）への書き出し ---------------------------------------------------
