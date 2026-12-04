@@ -1148,8 +1148,9 @@ async def verify_report(
             note("verify_research", f"追加検索で {len(new_sources)} 件の資料を足し、不足の主張を判定し直しています")
             redo = [c for c in claims if c["id"] in searched and searched[c["id"]]]
             cited_new = list(range(first_new, len(sources) + 1))
-            agains = await asyncio.gather(*(judge_claim({"id": o["id"], "sid": o.get("sid", ""), "at": o.get("at", -1), "text": o["text"],
-                                                         "cited": cited_new}, sources, complete, gate, embed) for o in redo))
+            # 追加で見つけた資料への再判定も、出典ごとのバッチ（judge_all）で流す。主張 1 件ずつ・資料ごとの単独の判定にしない（12/04 B0）
+            agains = await judge_all([{"id": o["id"], "sid": o.get("sid", ""), "at": o.get("at", -1), "text": o["text"], "cited": cited_new} for o in redo],
+                                     sources, complete, gate, embed, parallel=parallel, time_budget_s=None, stats={})
             for old, again in zip(redo, agains):
                 if again["verdict"] not in ("not_found", "unverifiable"):
                     again["via_followup"] = True
