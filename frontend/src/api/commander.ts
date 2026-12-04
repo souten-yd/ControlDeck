@@ -331,7 +331,11 @@ export type TaskStatus = "todo" | "doing" | "review" | "done" | "rejected" | "bl
 
 /** チームのメンバー。console は Nexarch のコンソール（session_id）、headless は CLI と接続だけ（画面なし。id）。
  * key は担当（assignee）に入れる識別子（サーバーが付ける）。 */
+export interface TeamRunpodConfig { shape: "pod" | "serverless"; gpu_id: string; idle_min: number; hours: number; limit_usd: number | null }
+
 export interface TeamMember {
+  /** RunPod の API サーバー（OpenAI 互換）の担い手。モデルは Hugging Face の名前。 */
+  runpod?: boolean;
   /** わかりやすいモデル名（例 GLM-5.3・Codex・ローカル LLM） */
   model_label?: string;
   session_id?: string;
@@ -542,6 +546,10 @@ export interface Team {
   inputs?: TeamInput[];
   /** 閉じたチーム（ローカル LLM 以外の担い手・外部のモデル・Web の調査を断る）。既定は切。 */
   local_only?: boolean;
+  /** 資料の区分（public・open・dev。空＝分からない。RunPod の担い手は区分が決まったチームだけ）。 */
+  data_class?: string;
+  /** RunPod の API サーバーの設定（形・GPU・止めるまでの分・使う時間の見込み・チームの上限）。 */
+  runpod?: TeamRunpodConfig;
   /** スウォーム（担い手の自動の増減・仕事の分割・fanout・受け渡し）。既定は切。 */
   swarm?: boolean;
   swarm_max?: number;
@@ -673,6 +681,7 @@ export async function updateTeam(
     max_parallel?: number; local_parallel?: number; auto_run?: boolean;
     autonomy?: "high" | "ask"; web_research?: boolean; git_init?: boolean;
     local_only?: boolean; auto_resume?: boolean;
+    data_class?: string; runpod?: Partial<TeamRunpodConfig>;
     swarm?: boolean; swarm_max?: number; swarm_day_tokens?: number; swarm_task_tokens?: number;
     /** 既定へ戻す項目（「このチームだけ」をやめ、今の全体の既定の値にする）。 */
     reset?: string[];
