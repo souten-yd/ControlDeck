@@ -164,6 +164,28 @@ test("評価用: 本物の特許・規格の応答で見比べの画面を撮る
         await expect(view.getByText(new RegExp(`^p\\.${n}:`))).toBeVisible();
         await expect(view.getByTestId("rebuilt-html")).toBeVisible();
         await page.waitForTimeout(500);
+        // はみ出しの検査: 各行の描かれた幅が元の bbox の幅に収まり、ページの右端を越えず、同じ高さの別の行と横に重ならない
+        const bad = await view.getByTestId("rebuilt-html").evaluate((root) => {
+          const pg = root.querySelector(".dx-pg") as HTMLElement | null;
+          if (!pg) return { lines: 0, wide: 0, out: 0, overlap: 0 };
+          const pr = pg.getBoundingClientRect();
+          const rs = [...pg.querySelectorAll<HTMLElement>(".b[data-lw]")].map((e) => ({ r: e.getBoundingClientRect(), lw: Number(e.dataset.lw) }));
+          const wide = rs.filter((x) => x.lw > 0.5 && x.r.width > pr.width * x.lw / 100 + Math.max(1.5, pr.width * x.lw / 100 * 0.03)).length;
+          const out = rs.filter((x) => x.r.right > pr.right + 1.5 || x.r.left < pr.left - 1.5).length;
+          let overlap = 0;
+          for (let i = 0; i < rs.length; i++) for (let j = i + 1; j < rs.length; j++) {
+            const a = rs[i].r, b = rs[j].r;
+            const vo = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top);
+            const ho = Math.min(a.right, b.right) - Math.max(a.left, b.left);
+            if (vo > Math.min(a.height, b.height) * 0.5 && ho > 2) overlap++;
+          }
+          return { lines: rs.length, wide, out, overlap };
+        });
+        console.log(`${d.key} p${n} ${width}px`, JSON.stringify(bad));
+        expect(bad.lines).toBeGreaterThan(0);
+        expect(bad.wide).toBe(0);
+        expect(bad.out).toBe(0);
+        expect(bad.overlap).toBe(0);
         await view.screenshot({ path: path.join(photoDir!, `${d.key}-p${n}-${width}.png`) });
       }
     }

@@ -23,12 +23,15 @@ from app.models_mgmt import node_router, nodes, runpod, runpod_lifecycle as life
 from tests.conftest import CSRF_HEADERS
 from tests.test_runpod import KEY, Fake
 
+# 本物の /v2/catalog/gpus の形（2026-12-04 に本番で確認）: name・memory(GB)・pool・price.*（0＝その形では使えない）・availability（include 付き）
 GPUS = [
-    {"id": "GPU-24", "displayName": "RTX 24", "pool": "ADA_24", "memoryInGb": 24, "price": {"secure": 0.40, "community": 0.30, "serverless": 0.50}},
-    {"id": "GPU-CHEAP-GONE", "displayName": "RTX Gone", "pool": "X", "memoryInGb": 24, "price": {"secure": 0.10, "community": 0.10, "serverless": 0.10},
-     "availability": {"available": False}},
-    {"id": "GPU-48", "displayName": "A 48", "pool": "AMPERE_48", "memoryInGb": 48, "price": {"secure": 0.80, "community": 0.60, "serverless": 0.90}},
-    {"id": "GPU-80", "displayName": "H 80", "pool": "HOPPER_80", "memoryInGb": 80, "price": {"secure": 2.0, "community": 1.5, "serverless": 2.5}},
+    {"id": "GPU-24", "name": "RTX 24", "pool": "ADA_24", "memory": 24, "community": True, "secure": True, "manufacturer": "NVIDIA",
+     "maxCount": {"community": 8, "secure": 8}, "price": {"secure": 0.40, "community": 0.30, "serverless": 0.50}, "availability": "LOW",
+     "cudaVersions": [{"available": True, "version": "12.8"}]},
+    {"id": "GPU-CHEAP-GONE", "name": "RTX Gone", "pool": "X", "memory": 24, "price": {"secure": 0.10, "community": 0.10, "serverless": 0.10}, "availability": "NONE"},
+    {"id": "GPU-48", "name": "A 48", "pool": "AMPERE_48", "memory": 48, "price": {"secure": 0.80, "community": 0.60, "serverless": 0.90}, "availability": "HIGH"},
+    {"id": "GPU-80", "name": "H 80", "pool": "HOPPER_80", "memory": 80, "price": {"secure": 2.0, "community": 1.5, "serverless": 2.5}, "availability": "MEDIUM"},
+    {"id": "GPU-POD-ONLY", "name": "Pod only", "pool": "P", "memory": 24, "price": {"secure": 0.45, "community": 0.0, "serverless": 0}, "availability": "HIGH"},
 ]
 
 
@@ -71,6 +74,9 @@ class LifeFake(Fake):
         body = json.loads(request.content) if request.content else {}
         if path == "/v2/catalog/gpus":
             self.calls.append((method, path))
+            query = dict(request.url.params)
+            if "include" in query and query.get("product") not in ("POD", "SERVERLESS", "CLUSTER"):
+                return httpx.Response(400, json={"detail": "product is required with include=AVAILABILITY"})    # 本物と同じ
             return httpx.Response(200, json={"gpus": GPUS})
         if path == "/v2/serverless" and method == "GET":
             return httpx.Response(200, json={"endpoints": self.eps})
@@ -159,7 +165,33 @@ def test_gpu_catalog_lists_price_vram_sorted_cheapest_first(lf):
     gpus = run(life.gpu_catalog())
     assert [g["id"] for g in gpus][0] == "GPU-CHEAP-GONE" and gpus[0]["available"] is False
     g24 = next(g for g in gpus if g["id"] == "GPU-24")
-    assert g24["vram_gb"] == 24 and g24["price_community"] == 0.30 and g24["price_serverless"] == 0.50
+    assert g24["vram_gb"] == 24 and g24["price_community"] == 0.30 and g24["price_serverless"] == 0.50 and g24["pool"] == "ADA_24"
+    only = next(g for g in gpus if g["id"] == "GPU-POD-ONLY")
+    assert only["price_community"] is None and only["price_serverless"] is None and only["price_secure"] == 0.45   # 0 は「使えない」
+
+
+def test_gpu_catalog_sends_product_and_decide_uses_price_of_the_shape(lf):
+    """目的: include=AVAILABILITY には product が必須（無いと 400）。形ごとの単価で比べ、使えない形（0）の GPU は候補にしない。"""
+    run(life.gpu_catalog())
+    run(life.gpu_catalog(product="SERVERLESS"))
+    short = life.decide(model="org/m", catalog=run(life.gpu_catalog(product="SERVERLESS")), vram_gb=20, duration_min=10, remaining_usd=5)
+    assert "GPU-POD-ONLY" not in [c["gpu_id"] for c in short["candidates"]]
+    long = life.decide(model="org/m", catalog=run(life.gpu_catalog()), vram_gb=20, duration_min=90, remaining_usd=5)
+    pod_only = next(c for c in long["candidates"] if c["gpu_id"] == "GPU-POD-ONLY")
+    assert pod_only["cloud"] == "SECURE" and pod_only["rate_per_hr"] == 0.45       # community が 0 なので secure で比べる
+
+
+def test_list_templates_reads_real_shape(lf):
+    """本物の応答 {"pagination":{...},"templates":[...]} を読める。"""
+    lf_handler = lf.handler
+
+    def handler(request):
+        if request.url.path == "/v2/templates" and request.method == "GET":
+            return httpx.Response(200, json={"pagination": {"hasNextPage": False}, "templates": [{"id": "t1", "name": "tpl", "image": "x/y:1"}]})
+        return lf_handler(request)
+
+    runpod._transport = httpx.MockTransport(handler)  # noqa: SLF001
+    assert [t["id"] for t in run(life.list_templates())] == ["t1"]
 
 
 # ---- 作成と ControlDeck の印 ----

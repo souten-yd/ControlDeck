@@ -56,6 +56,8 @@ NEED_LIMIT = "1 日の上限を決めてください（RunPod は上限が決ま
 _lock = threading.RLock()
 _transport: Any = None          # 試験用: httpx.MockTransport を差し込む（実際の RunPod へは呼ばない）
 _spend: dict[str, Any] = {"at": 0.0, "total": 0.0, "by_endpoint": {}, "by_pod": {}}
+_extra: dict[str, Any] = {"at": 0.0, "month_key": "", "month": None, "storage_per_hr": None, "by_volume": {}}
+_balance_cache: dict[str, Any] = {"at": 0.0, "value": None}
 _blocked_day = {"day": "", "stopped": False}
 _touch: dict[str, float] = {}
 _warming: dict[str, int] = {}
@@ -432,11 +434,23 @@ def _headers() -> dict[str, str]:
     return {"Authorization": f"Bearer {key}", "Accept": "application/json"}
 
 
-def _explain(status: int) -> str:
+_SCOPE_RE = re.compile(r"\b([a-z][a-z_-]{1,30}:(?:read|write))\b")
+
+
+def _missing_scope(detail: Any) -> str:
+    """403 の応答の detail から、足りない権限の名前（例 catalog:read）を拾う。鍵の値は含まれない。"""
+    match = _SCOPE_RE.search(str(detail or "")[:500])
+    return match.group(1) if match else ""
+
+
+def _explain(status: int, detail: Any = "") -> str:
     if status == 401:
         return "鍵が受け付けられません（RunPod の API キーを確かめてください）"
     if status == 403:
-        return "鍵の権限が足りません（pods・serverless・billing の読み取りが要ります。Pod の操作は pods の書き込みも）"
+        scope = _missing_scope(detail)
+        if scope:
+            return f"鍵の権限が足りません（{scope} が要ります。RunPod の API キーの権限に足してください）"
+        return "鍵の権限が足りません（pods・serverless・billing・catalog・templates の読み取りが要ります。Pod の操作は pods の書き込みも）"
     if status == 404:
         return "見つかりません"
     if status == 409:
@@ -461,7 +475,14 @@ async def _request(method: str, base: str, path: str, *, params: dict | None = N
     except httpx.HTTPError as exc:
         raise RunpodError(f"RunPod へ接続できません（{exc.__class__.__name__}）") from exc
     if response.status_code >= 400:
-        raise RunpodError(_explain(response.status_code))
+        detail: Any = ""
+        if response.status_code == 403:
+            try:
+                err = response.json()
+                detail = err.get("detail") or err.get("message") or err.get("error") or "" if isinstance(err, dict) else ""
+            except ValueError:
+                detail = ""
+        raise RunpodError(_explain(response.status_code, detail))
     if response.status_code == 204 or not response.content:
         return {}
     try:
@@ -545,10 +566,15 @@ async def list_pods() -> list[dict]:
     return [_pod_view(p) for p in (rows if isinstance(rows, list) else []) if isinstance(p, dict) and p.get("id")]
 
 
-async def balance() -> dict:
+async def balance(*, force: bool = False) -> dict:
+    """残高。SPEND_STALE_S 以内の読みはそのまま返す（billing を叩きすぎない）。"""
+    if not force and _balance_cache["value"] is not None and time.time() - _balance_cache["at"] < SPEND_STALE_S:
+        return dict(_balance_cache["value"])
     body = await _request("GET", API_BASE, "/v2/billing/balance")
-    return {"balance_usd": body.get("balanceAmount") if isinstance(body, dict) else None,
+    value = {"balance_usd": body.get("balanceAmount") if isinstance(body, dict) else None,
             "billing_mode": str(body.get("billingMode") or "") if isinstance(body, dict) else ""}
+    _balance_cache.update(at=time.time(), value=value)
+    return dict(value)
 
 
 async def refresh_spend() -> dict:
@@ -625,6 +651,128 @@ async def refresh_models(endpoint_id: str) -> list[str]:
     return ids
 
 
+# ---- 現在の費用（今月の額・いま 1 時間あたりにかかっている額） ----
+# 出どころ: 今月＝GET /v2/billing（bucketSize=month）／Pod＝GET /v2/pods の cost（時間単価。RUNNING だけ）／
+# Serverless＝GET /v2/serverless/{id}/workers（課金される worker＝RUNNING・IDLE・INITIALIZING。health で worker があるときだけ呼ぶ）
+# ×GET /v2/catalog/gpus の serverless 単価／ストレージ＝GET /v2/billing/network-volumes の前日 1 日分÷24（日割り）。
+# 取れなかった項目は None（画面は出さない）。billing は SPEND_STALE_S のキャッシュを守る。
+_BILLED_WORKER = ("RUNNING", "IDLE", "INITIALIZING")
+
+
+def _amount(rec: Any) -> float:
+    try:
+        return float(rec.get("totalAmount") or 0) if isinstance(rec, dict) else 0.0
+    except (TypeError, ValueError):
+        return 0.0
+
+
+async def refresh_extra(*, force: bool = False) -> dict:
+    """今月の使用額とストレージの日割り。SPEND_STALE_S 以内なら RunPod へ問い合わせない。失敗した項目は None のまま警告を返す。"""
+    month_key = time.strftime("%Y-%m", time.gmtime())
+    if not force and _extra["month_key"] == month_key and time.time() - float(_extra["at"]) < SPEND_STALE_S:
+        return {"warnings": []}
+    warnings: list[str] = []
+    month: float | None = None
+    storage: float | None = None
+    by_volume: dict[str, float] = {}
+    try:
+        body = await _request("GET", API_BASE, "/v2/billing", params={"bucketSize": "month", "lastN": 1})
+        recs = body.get("records") if isinstance(body, dict) else None
+        month = round(sum(_amount(r) for r in recs or []), 4)
+    except RunpodError as exc:
+        warnings.append(f"今月の使用額: {exc}")
+    try:
+        body = await _request("GET", API_BASE, "/v2/billing/network-volumes", params={"bucketSize": "day", "lastN": 2})
+        recs = [r for r in (body.get("records") if isinstance(body, dict) else None) or [] if isinstance(r, dict)]
+        starts = sorted({str(r.get("startTime") or "") for r in recs})
+        if len(starts) >= 2:      # 前日（完了した 1 日）だけを日割りに使う。今日の分は途中なので使わない
+            recs = [r for r in recs if str(r.get("startTime") or "") == starts[0]]
+        for r in recs:
+            by_volume[str(r.get("networkVolumeId") or "?")] = by_volume.get(str(r.get("networkVolumeId") or "?"), 0.0) + _amount(r) / 24.0
+        storage = round(sum(by_volume.values()), 4)
+    except RunpodError as exc:
+        warnings.append(f"ストレージの日割り: {exc}")
+    _extra.update(at=time.time(), month_key=month_key, month=month, storage_per_hr=storage,
+                  by_volume={k: round(v, 4) for k, v in by_volume.items()})
+    return {"warnings": warnings}
+
+
+async def _serverless_rates(endpoints: list[dict], healths: list[Any]) -> tuple[dict[str, dict], list[str]]:
+    """worker が居る endpoint ごとの時間単価の目安。{id: {rate, workers, unpriced}}。何も居なければ呼ばない。"""
+    from app.models_mgmt import runpod_lifecycle
+
+    active = []
+    for ep, health in zip(endpoints, healths, strict=True):
+        w = (health or {}).get("workers") or {}
+        if (w.get("running") or 0) + (w.get("idle") or 0) + (w.get("initializing") or 0) > 0:
+            active.append(ep)
+    if not active:
+        return {}, []
+    warnings: list[str] = []
+    try:
+        catalog = await runpod_lifecycle.gpu_catalog(product="SERVERLESS")
+    except RunpodError as exc:
+        warnings.append(f"GPU 単価: {exc}")
+        catalog = []
+    price_of: dict[str, float] = {}
+    for g in catalog:
+        price = g.get("price_serverless")
+        if price is not None:
+            price_of[str(g["id"])] = float(price)
+            price_of[str(g.get("name") or "")] = float(price)
+
+    async def one(ep: dict):
+        try:
+            body = await _request("GET", API_BASE, f"/v2/serverless/{ep['id']}/workers", timeout=15)
+        except RunpodError as exc:
+            warnings.append(f"endpoint {ep['id']} の worker: {exc}")
+            return ep["id"], None
+        rows = body.get("workers") if isinstance(body, dict) else None
+        rate, count, unpriced = 0.0, 0, 0
+        for w in rows if isinstance(rows, list) else []:
+            if not isinstance(w, dict) or str(w.get("status") or "").upper() not in _BILLED_WORKER:
+                continue
+            count += 1
+            price = price_of.get(str(w.get("gpuTypeId") or ""))
+            try:
+                gpus = max(1, int(w.get("gpuCount") or 1))
+            except (TypeError, ValueError):
+                gpus = 1
+            if price is None:
+                unpriced += 1
+            else:
+                rate += price * gpus
+        return ep["id"], {"rate": round(rate, 4), "workers": count, "unpriced": unpriced}
+
+    out = dict(await asyncio.gather(*(one(ep) for ep in active)))
+    return {k: v for k, v in out.items() if v is not None}, warnings
+
+
+async def _current_cost(cfg: dict, out: dict, endpoints: list[dict], pods: list[dict], healths: list[Any]) -> dict:
+    """画面向けの「いまの費用」。overview の部品を再利用し、足りない分だけ RunPod へ問い合わせる。"""
+    warnings: list[str] = out["warnings"]
+    extra_w = (await refresh_extra()).get("warnings", [])
+    sl_rates, sl_w = await _serverless_rates(endpoints, healths)
+    warnings.extend(extra_w + sl_w)
+    pod_rows = [{"id": p["id"], "name": p["name"], "rate": round(p["cost_per_hr"] or 0.0, 4), "known": p["cost_per_hr"] is not None}
+                for p in pods if p["status"] == "RUNNING"]
+    pod_rate = round(sum(r["rate"] for r in pod_rows), 4)
+    sl_rows = [{"id": ep["id"], "name": ep["name"], **sl_rates[ep["id"]]} for ep in endpoints if ep["id"] in sl_rates]
+    sl_rate = round(sum(r["rate"] for r in sl_rows), 4)
+    storage = _extra["storage_per_hr"]
+    rate = round(pod_rate + sl_rate + (storage or 0.0), 4)
+    partial = bool(sl_w or any(r["unpriced"] for r in sl_rows) or any(not r["known"] for r in pod_rows))
+    limit = cfg["daily_limit_usd"]
+    remaining = None if not limit else max(0.0, limit - spend_today())
+    return {"balance_usd": out.get("balance_usd"), "spend_today": out["spend_today"], "daily_limit_usd": limit,
+            "spend_month": _extra["month"], "rate_per_hr": rate, "stopped": pod_rate + sl_rate <= 0,   # 止まっている＝計算（Pod・worker）が無い。ストレージの日割りは別に出す
+            "pod_rate_per_hr": pod_rate, "serverless_rate_per_hr": sl_rate, "storage_rate_per_hr": storage,
+            "partial": partial,
+            "hours_to_limit": round(remaining / rate, 1) if remaining is not None and rate > 0 else None,
+            "by_pod": pod_rows, "by_endpoint": sl_rows,
+            "by_volume": [{"id": k, "rate": v} for k, v in _extra["by_volume"].items() if v > 0]}
+
+
 # ---- 画面向けの全体像 ----
 
 async def overview(*, refresh: bool = True) -> dict:
@@ -679,6 +827,11 @@ async def overview(*, refresh: bool = True) -> dict:
             last = _touch.setdefault(pod["id"], time.time())
             pod["auto_stop_at"] = last + cfg["idle_stop_min"] * 60
         out["pods"].append(pod)
+    try:
+        out["cost"] = await _current_cost(cfg, out, endpoints or [], pods or [], healths)
+    except RunpodError as exc:      # 費用の表示の失敗で全体は落とさない
+        warnings.append(f"現在の費用: {exc}")
+        out["cost"] = None
     out["auto_log"] = auto_log()[:10]
     out["created_ids"] = sorted(created_items())
     return out
@@ -831,6 +984,8 @@ def reset() -> None:
     global _transport
     _transport = None
     _spend.update(at=0.0, day="", total=0.0, by_endpoint={}, by_pod={})
+    _extra.update(at=0.0, month_key="", month=None, storage_per_hr=None, by_volume={})
+    _balance_cache.update(at=0.0, value=None)
     _touch.clear()
     _warming.clear()
     _last_sync["at"] = 0.0
