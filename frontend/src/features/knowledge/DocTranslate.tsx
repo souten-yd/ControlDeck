@@ -10,7 +10,7 @@ const MAX = 60_000;
 const btn = "min-h-9 rounded-lg border border-zinc-300 px-3 text-sm hover:bg-zinc-100 disabled:opacity-50 dark:border-zinc-700 dark:hover:bg-zinc-800";
 const stamp = (m?: string, at?: string) => [m, at ? at.slice(0, 16).replace("T", " ") : ""].filter(Boolean).join(" · ");
 
-export function DocTranslate({ doc }: { doc: Pick<DocumentDetail, "ref" | "text" | "meta"> }) {
+export function DocTranslate({ doc }: { doc: Pick<DocumentDetail, "ref" | "text" | "text_chars" | "meta"> }) {
   const can = useAuth((s) => s.can);
   const qc = useQueryClient();
   const ranges = useQuery({ queryKey: ["knowledge-ranges", doc.ref], queryFn: () => knowledgeApi.ranges(doc.ref), enabled: Boolean(doc.text) });
@@ -28,7 +28,7 @@ export function DocTranslate({ doc }: { doc: Pick<DocumentDetail, "ref" | "text"
     if (pick === "custom" && custom) return custom;
     const sec = info.sections[Number(pick)];
     if (pick !== "all" && sec) return { start: sec.start, end: Math.min(sec.end, sec.start + MAX) };
-    return { start: 0, end: Math.min(doc.text.length, MAX) };
+    return { start: 0, end: Math.min(doc.text_chars ?? doc.text.length, MAX) };
   };
   const useSelection = () => {
     const sel = window.getSelection()?.toString().trim() ?? "";
@@ -67,7 +67,7 @@ export function DocTranslate({ doc }: { doc: Pick<DocumentDetail, "ref" | "text"
           <div className="flex flex-wrap items-center gap-2">
             <label className="text-xs text-zinc-500" htmlFor="tr-range">範囲</label>
             <select id="tr-range" className="min-h-9 min-w-0 max-w-full rounded-lg border border-zinc-300 bg-transparent px-2 text-sm dark:border-zinc-700" value={pick} onChange={(e) => setPick(e.target.value)}>
-              <option value="all">全体{doc.text.length > MAX ? `（先頭 ${MAX.toLocaleString()} 文字）` : ""}</option>
+              <option value="all">全体{(doc.text_chars ?? doc.text.length) > MAX ? `（先頭 ${MAX.toLocaleString()} 文字）` : ""}</option>
               {info.sections.map((s, i) => <option key={`${s.kind}-${i}`} value={String(i)}>{s.kind === "page" ? "ページ " : "章 "}{s.label}</option>)}
               {custom && <option value="custom">選んだ範囲</option>}
             </select>

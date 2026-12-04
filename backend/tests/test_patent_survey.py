@@ -56,7 +56,7 @@ def _case(title="調査の試験", hearing=HEARING, claims=CLAIM):
 class Job:
     id, status = "job-survey", "running"
 
-    def set_progress(self, *args):
+    def set_progress(self, *args, **kwargs):
         pass
 
 

@@ -27,6 +27,8 @@ VIEW = Depends(require_permission("workflows.run"))
 EDIT = require_permission("workflows.edit")
 SCOPES = {"all": None, "general": "general", "patents": "patents", "standards": "standards", "news": "news"}
 MAX_VIEW_CHARS = 400_000
+PREVIEW_CHARS = 20_000          # 詳細（GET /documents/{ref}）が既定で載せる本文の冒頭。続きは GET /documents/{ref}/text（範囲）で取る
+TEXT_PAGE_MAX = 60_000          # 範囲で取る本文の 1 回の上限
 
 from app.knowledge.translate_router import router as _translate_router  # noqa: E402  全文の翻訳キュー（knowledge/translate_queue.py）
 
@@ -228,25 +230,47 @@ async def document_copies(ref: str, user: User = VIEW):
 
 
 @router.get("/documents/{ref}")
-def get_document(ref: str, user: User = VIEW):
+def get_document(ref: str, text_limit: int = Query(PREVIEW_CHARS, ge=0, le=MAX_VIEW_CHARS), user: User = VIEW):
+    """文書の詳細。本文は冒頭 text_limit 字（既定 20,000）だけ載せる（1,400 ページの本で応答が 800KB になり重かった・2026-12-04）。
+    全体の長さは text_chars。続き・章の本文は GET /documents/{ref}/text?start&end で必要なときに取る。"""
     doc = _wrap(documents.get_document, ref)
     text = _wrap(documents.document_text, ref)
-    doc["text"] = text[:MAX_VIEW_CHARS]
-    doc["text_truncated"] = len(text) > MAX_VIEW_CHARS
+    doc["text"] = text[:text_limit]
+    doc["text_chars"] = len(text)
+    doc["text_truncated"] = len(text) > text_limit
     doc["related"] = _wrap(documents.related_documents, ref, 12)
     from app.knowledge import analysis
 
     doc["annotations"] = _wrap(analysis.annotations_with_state, ref)
     doc["analysis_kinds"] = {k: v["label"] for k, v in analysis.KINDS.items()}
+    # 図 1 枚ごとの資産（layout_figure）は何千件にもなる（1,400 ページの本で 2,700 件）。図は GET /documents/{ref}/figures（ページ送り）で取る
+    doc["figure_assets"] = sum(1 for a in doc["assets"] if a["role"] == "layout_figure")
+    doc["assets"] = [a for a in doc["assets"] if a["role"] != "layout_figure"]
     for asset in doc["assets"]:
         asset["url"] = f"/api/v1/knowledge/assets/{asset['sha256']}"
     return doc
+
+
+@router.get("/documents/{ref}/text")
+def document_text_range(ref: str, start: int = Query(0, ge=0), end: int | None = Query(None, ge=1), user: User = VIEW):
+    """本文の範囲（文字位置 [start, end)。1 回 60,000 字まで）。章の本文・「続きを読む」用。返した範囲の次の位置を next に返す（無ければ null）。"""
+    text = _wrap(documents.document_text, ref)
+    stop = min(len(text), start + TEXT_PAGE_MAX, end if end is not None else len(text))
+    return {"start": start, "end": stop, "text": text[start:stop], "chars": len(text), "next": stop if stop < min(len(text), end or len(text)) else None}
 
 
 class RangeBody(BaseModel):
     start: int = Field(default=0, ge=0)
     end: int | None = Field(default=None, ge=1)
     force: bool = False
+
+
+@router.get("/documents/{ref}/chapters")
+def document_chapters(ref: str, user: User = VIEW):
+    """本の章の一覧（目次 meta.book.toc から。章ごとのページ・本文の文字位置の範囲。目次が無ければ空）。本文は返さない。"""
+    from app.knowledge import chapters
+
+    return _wrap(chapters.build, ref)
 
 
 @router.get("/documents/{ref}/ranges")
@@ -365,8 +389,11 @@ def original_page(ref: str, page: int, user: User = VIEW):
 
 
 @router.get("/documents/{ref}/tables")
-def list_tables(ref: str, user: User = VIEW):
-    return {"tables": _wrap(docview.tables, ref)}
+def list_tables(ref: str, offset: int = Query(0, ge=0), limit: int | None = Query(None, ge=1, le=500),
+                page_from: int | None = Query(None, ge=1), page_to: int | None = Query(None, ge=1), user: User = VIEW):
+    """表の一覧。limit を付けるとページ送り（offset・limit）、page_from・page_to でページの範囲（章）に絞る。total は範囲に入る全件。"""
+    items, total = docview.window(_wrap(docview.tables, ref), offset=offset, limit=limit, page_from=page_from, page_to=page_to)
+    return {"tables": items, "total": total, "offset": offset}
 
 
 @router.get("/documents/{ref}/tables/{table_id}")
@@ -380,8 +407,11 @@ def get_table(ref: str, table_id: str, format: str = "json", user: User = VIEW):
 
 
 @router.get("/documents/{ref}/figures")
-def list_figures(ref: str, user: User = VIEW):
-    return {"figures": _wrap(docview.figures, ref)}
+def list_figures(ref: str, offset: int = Query(0, ge=0), limit: int | None = Query(None, ge=1, le=500),
+                 page_from: int | None = Query(None, ge=1), page_to: int | None = Query(None, ge=1), user: User = VIEW):
+    """図の一覧（ページ送り・ページの範囲は表と同じ）。"""
+    items, total = docview.window(_wrap(docview.figures, ref), offset=offset, limit=limit, page_from=page_from, page_to=page_to)
+    return {"figures": items, "total": total, "offset": offset}
 
 
 class AnalysisBody(BaseModel):
@@ -979,6 +1009,34 @@ def patent_fields_plan(user: User = VIEW):
     return _wrap(patent_meta.plan)
 
 
+class BookFrontBody(BaseModel):
+    refs: list[str] | None = None      # 省略で本の資料集の全部
+    force: bool = False
+
+
+@router.get("/books/front")
+def book_front_plan(user: User = VIEW):
+    """本の著者・出版社・年を補う対象の件数（書き込まない）。"""
+    from app.knowledge.reader import book_front
+
+    return _wrap(book_front.plan)
+
+
+@router.post("/books/front", status_code=201)
+async def book_front_apply(body: BookFrontBody, request: Request, user: User = Depends(EDIT), db=Depends(get_db)):
+    """取り込み済みの本へ、前付けから著者・出版社・年を補う Job（本の情報を補う）。規則→足りなければ手元の LLM だけ。冪等・入っている値は上書きしない。"""
+    from app.jobs import service as jobs
+    from app.knowledge.reader import book_front
+
+    for ref in body.refs or []:
+        await asyncio.to_thread(_wrap, documents.get_document, ref)
+    job = jobs.create("knowledge.book_front", "本の著者・出版社・年を補う",
+                      lambda j: book_front.run_job(j, body.refs, body.force), owner_user_id=user.id)
+    audit.record(db, "knowledge.book_front", user=user, resource_type="knowledge", resource_id="books", request=request,
+                 metadata={"job_id": job.id, "refs": len(body.refs or []), "force": body.force})
+    return {"job_id": job.id}
+
+
 @router.post("/patent-fields", status_code=201)
 async def patent_fields_apply(body: PatentFieldsBody, request: Request, user: User = Depends(EDIT), db=Depends(get_db)):
     """既に取り込まれている特許へ項目を付ける Job。冪等（済みは飛ばす・force で作り直し）。LLM はローカル専用・1 件ずつ。"""
@@ -1031,19 +1089,19 @@ async def table_refine_apply(body: TableRefineBody, request: Request,
 class ReaderRefreshBody(BaseModel):
     refs: list[str] | None = None
     force: bool = False
-    stages: list[str] | None = None            # 既定は表とグラフ（core.STAGE_VERSIONS の段）
+    stages: list[str] | None = None            # 既定は表とグラフ（core.STAGE_VERSIONS の段）。表・グラフを含めないときは VLM を使わない（機械だけ）
     include_local: bool = True                 # VLM へ渡せない文書も、VLM を使わない方法で読み直す
     quality: str | None = None                 # 取り込み品質の段。指定すると、文書の段がそれより低い文書を段を上げて読み直す
     exclusive: bool = False                    # エキスパート: GPU を専有して速く（既定は使わない）
 
 
 @router.get("/reader/refresh")
-def reader_refresh_plan(force: bool = False, stages: str = "", quality: str | None = None, user: User = Depends(require_permission("settings.manage"))):
+def reader_refresh_plan(force: bool = False, stages: str = "", quality: str | None = None, refs: str = "", user: User = Depends(require_permission("settings.manage"))):
     """段の版が古い文書の件数（書かない）。stages はカンマ区切り。"""
     from app.knowledge.reader import refresh
 
     got = tuple(s for s in stages.split(",") if s) or refresh.DEFAULT_STAGES
-    return _wrap(refresh.plan, got, force, True, _quality(quality))
+    return _wrap(refresh.plan, got, force, True, _quality(quality), [r for r in refs.split(",") if r] or None)
 
 
 @router.post("/reader/refresh", status_code=201)
@@ -1091,8 +1149,11 @@ def _block(fn, *a, **k):
 
 
 @router.get("/documents/{ref}/graphs")
-def list_graphs(ref: str, user: User = VIEW):
-    return {"graphs": _wrap(docview.graphs, ref)}
+def list_graphs(ref: str, offset: int = Query(0, ge=0), limit: int | None = Query(None, ge=1, le=500),
+                page_from: int | None = Query(None, ge=1), page_to: int | None = Query(None, ge=1), user: User = VIEW):
+    """グラフの一覧（ページ送り・ページの範囲は表と同じ）。"""
+    items, total = docview.window(_wrap(docview.graphs, ref), offset=offset, limit=limit, page_from=page_from, page_to=page_to)
+    return {"graphs": items, "total": total, "offset": offset}
 
 
 @router.get("/documents/{ref}/blocks/{block_id}/versions")

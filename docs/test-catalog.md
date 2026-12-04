@@ -3,8 +3,8 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 390 ファイル、4356 テスト（目的の未記入 7 ファイル）
-- E2E: 187 spec、470 テスト
+- backend: 391 ファイル、4377 テスト（目的の未記入 7 ファイル）
+- E2E: 188 spec、477 テスト
 
 ## backend（backend/tests）
 
@@ -562,6 +562,32 @@
 - `test_force_waits_for_a_job_even_with_the_production_settings` — 本番の auto.json（force の項目が無い＝既定の force=True）で、実際の Job が動いているとき。busy_reasons は差し替えない。
 - `test_force_starts_once_the_job_has_finished`
 - `test_stopped_job_does_not_block_a_forced_update` — 止めた（interrupted）Job は動いていない。待たない。
+
+### backend/tests/test_book_detail_progress.py
+
+目的: 本まわりの改善 3 つ: 前付けから著者・出版社・年を補う／章ごとに読む／取り込み中の Job の進みを DB へ残す。 目的（利用者 2026-12-04「やって」）: 1. 取り込みで書名と ISBN は取れても著者・出版社・年が空になる。前付け（Copyright のページなど）の文字から規則で取り（book.front_rules）、 足りない項目だけを手元の LLM（patent_meta.local_completer＝require_local_target の 1 本）で補う（reader/book_front.py）。 入っている値は上書きしない・prohibited の文書へは LLM を使わない・クラウドの道を持たない。取り込み済みの本へも Job で当てられる。 2. 目次（meta.book.toc）から章の一覧（ページ・本文の文字位置）を出し、章の範囲で原文・訳・全文の訳（翻訳キューの start・end）へ移れる（knowledge/chapters.py）。 3. 動いている Job の「running」と進み具合（段・ページ）が DB に残る（queued のままにならない）。書き込みは間隔を空ける（jobs/service.py）。 取り込み（knowledge.pdf）は段（文字・配置・表・グラフ・索引）とページ数を set_progress で出す。 評価: 試験の中で作る架空の PDF・EPUB だけ（利用者の本・本番の data は使わない）。LLM は差し替え（手元のモデルを呼ばない）。 対象: feature:knowledge, file:backend/app/knowledge/reader/book_front.py, file:backend/app/knowledge/chapters.py, file:backend/app/jobs/service.py, api:GET /api/v1/knowledge/documents/{ref}/chapters, api:POST /api/v1/knowledge/books/front 根拠: 2026-12-04 利用者「Knowledge の本まわりの改善を 3 つまとめて行う」。
+
+- `test_front_rules_take_what_rules_can`
+- `test_front_text_is_only_the_first_few_pages`
+- `test_front_fills_only_empty_fields_and_never_overwrites`
+- `test_front_asks_the_local_llm_only_for_what_is_still_missing_and_validates_the_answer`
+- `test_llm_answer_parsing_rejects_junk`
+- `test_prohibited_documents_never_reach_the_llm`
+- `test_job_uses_the_one_local_only_completer_and_falls_back_to_rules`
+- `test_book_front_api`
+- `test_chapters_from_toc_give_page_and_text_ranges`
+- `test_chapters_empty_without_a_toc_and_for_epub_from_titles`
+- `test_chapter_range_goes_to_the_translation_queue_and_view`
+- `test_running_state_and_progress_reach_the_db_while_the_job_runs`
+- `test_progress_db_writes_are_throttled`
+- `test_ingest_reports_stage_and_pages`
+- `test_detail_response_is_small_and_text_comes_by_range`
+- `test_figure_table_lists_page_by_offset_and_by_chapter_pages`
+- `test_layout_cache_avoids_rereading_and_follows_the_blob`
+- `test_fresh_ingest_has_no_stale_stage_and_counts_follow_old_versions`
+- `test_refresh_job_uses_no_vlm_unless_a_vlm_stage_is_chosen`
+- `test_refresh_api_plan_by_stage_and_refs`
+- `test_progress_never_writes_a_db_row_for_a_job_nobody_created` — 目的: jobs.create を通らない Job（試験や呼び出し側が直接作った物）の set_progress が DB に行を作らない。
 
 ### backend/tests/test_bootstrap_retired_app.py
 
@@ -6871,6 +6897,18 @@
 - 文書: 👁️（VLM）でページ全体と図表を読み、分類つきで今の読みと並べる／VLM に渡せない資料では押せない
 - 文書: VLM に渡せない資料では 👁️ を押せない
 
+### frontend/e2e/knowledge-book-detail.spec.ts
+
+目的: Knowledge › 資料 › 本の詳細: 著者・出版社・年の表示と「本の情報を補う」・章ごとに読む・取り込み中の段とページの表示。 目的: 本の詳細に著者・出版社・出版年・ISBN が出て（足りなければ「本の情報を補う」が出て Job の進みが見え）、目次から作った章の一覧が出ること。 章を押すと、その章の範囲の原文と訳（並べて）・軽量な原本の見比べ（章のページの範囲だけ）が開き、「この章の全文を訳す」は章の範囲 （start・end）を翻訳キューへ入れること。目次の無い本は章の欄を出さない。節・文字位置・モデルの選択はエキスパートのときだけ。 取り込み中の表示（JobProgress）は、段（文字・配置・表・グラフ・索引）の今の段と「x / y ページ」を出すこと。 320px と PC 幅で横にはみ出さないこと。 評価: 架空の本の応答（API）を差し替えて画面を確かめる（本物の経路は backend/tests/test_book_detail_progress.py）。撮影は test-results/knowledge-book-detail-*.png。 対象: feature:knowledge, file:frontend/src/features/knowledge/library/BookChapters.tsx, file:frontend/src/features/knowledge/JobProgress.tsx 根拠: 2026-12-04 利用者「Knowledge の本まわりの改善を 3 つまとめて行う」。 */
+
+- 本の詳細: 書誌と章の一覧が出て、章を開くと範囲の原文・訳・見比べが出る（${width}px）
+- 本の詳細: エキスパートでは節・文字位置・モデルの選択が出る（${width}px）
+- 本の詳細: 目次の無い本は章の欄を出さず、足りない書誌は「本の情報を補う」で補える（${width}px）
+- 取り込み中の表示: 今の段とページの進み具合が出る（${width}px）
+- 本の詳細（1,409 ページ級）: 図・表は 60 件ずつ・章で絞れて、本文は続きを取る（${width}px）
+- この本を読み直す: 古い段が既定で選ばれ、1 冊だけを読み直し、進みが出る（${width}px）
+- 作り直しの画面: 段ごとの古い件数と、VLM の段の件数・目安が出る（${width}px）
+
 ### frontend/e2e/knowledge-books.spec.ts
 
 目的: Knowledge › 資料 › 本: 購入した本（PDF・EPUB）の一覧と「本を入れる」入口。 目的: 「本」の分類が出て、題名・著者・出版社・年・章の数が並び、機密・手元の LLM だけで使うことが短く書いてあること。 本が 1 冊も無いとき、空の説明と「本を入れる」が出ること。「本を入れる」は端末で選んだ PDF・EPUB を実際に POST /knowledge/uploads で送り （進み具合・複数・失敗の日本語の理由）、戻りの upload_id を POST /knowledge/books/pdf-jobs へ渡すこと（2026-12-04 端末から入れる形へ）。 サーバーのパスで入れる欄はエキスパートのときだけ出て、PDF・EPUB 以外は送れないこと。320px と PC 幅で横にはみ出さないこと。 評価: 一覧と取り込みの応答を差し替えて画面を確かめる（本物の取り込みは backend/tests/test_knowledge_books.py）。撮影は test-results/knowledge-books-*.png。 対象: feature:knowledge, api:POST /api/v1/knowledge/books/pdf-jobs, file:frontend/src/features/knowledge/library/Library.tsx 根拠: 2026-12-04 利用者「DRM フリーの買った本の pdf があるが Knowledge のどこに入れたら、規格などとの統一抽出機能を使って図書として保存できるか？」。 */
@@ -7723,7 +7761,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 577・試験 4826・目的の未記入 2（ラベル無しの従来の説明 175・対象を書いていない 399）
+- 試験ファイル 579・試験 4854・目的の未記入 2（ラベル無しの従来の説明 175・対象を書いていない 399）
 - 対象が消えた試験（統廃合の候補）: 12 件
 
   - `backend/tests/test_commander_teams.py`: `api:GET /commander/teams`（api の一覧に無い（消えた・改名した））
@@ -7755,7 +7793,7 @@
 | `files` | 2 | 6 |
 | `github` | 0 | 1 |
 | `hardware-tuning` | 1 | 6 |
-| `knowledge` | 15 | 54 |
+| `knowledge` | 17 | 54 |
 | `llm-gateway` | 3 | 6 |
 | `logs` | 2 | 0 |
 | `memory` | 0 | 0 |

@@ -138,8 +138,10 @@ export function BlockTool({ docRef, blockId, kind, defaultOpen = false, vlmOk = 
 }
 
 export function BlockTools({ docRef, page, expert, vlmOk = false }: { docRef: string; page: number; expert: boolean; vlmOk?: boolean }) {
-  const tables = useQuery({ queryKey: ["knowledge-tables", docRef], queryFn: () => knowledgeApi.tables(docRef) });
-  const graphs = useQuery({ queryKey: ["knowledge-graphs", docRef], queryFn: () => knowledgeApi.graphs(docRef) });
+  // このページの図表だけ取る（本全体の一覧は 1,400 ページの本で何百 KB になるため）
+  const paging = { page_from: page, page_to: page, limit: 100 };
+  const tables = useQuery({ queryKey: ["knowledge-tables", docRef, "page", page], queryFn: () => knowledgeApi.tables(docRef, paging) });
+  const graphs = useQuery({ queryKey: ["knowledge-graphs", docRef, "page", page], queryFn: () => knowledgeApi.graphs(docRef, paging) });
   const items = [
     { id: `pg${page}`, kind: "ページ全体" as const, giveup: false, disagree: false },
     ...(tables.data?.tables ?? []).filter((t) => t.page === page).map((t) => ({ id: t.id, kind: "表" as const, giveup: Boolean(t.giveup), disagree: t.compare?.status === "disagree" })),

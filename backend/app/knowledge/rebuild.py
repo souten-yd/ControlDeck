@@ -137,7 +137,7 @@ async def _reembed(ref: str) -> int:
     return len(rows)
 
 
-async def _reingest(ref: str, describe_figures: bool, force: bool = False, quality: str | None = None) -> str:
+async def _reingest(ref: str, describe_figures: bool, force: bool = False, quality: str | None = None, job=None) -> str:
     from app.knowledge import ingest
 
     doc = await asyncio.to_thread(documents.get_document, ref)
@@ -151,7 +151,7 @@ async def _reingest(ref: str, describe_figures: bool, force: bool = False, quali
     result = await ingest.ingest_pdf(doc["collection"], path, title="", ext_id=doc["ext_id"],
                                      sensitivity=doc["sensitivity"], ai_use=doc["ai_use"], describe_figures=describe_figures,
                                      kind="rebuild", allow_public=True,
-                                     force=force, quality=quality, **extra)
+                                     force=force, quality=quality, job=job, **extra)
     new_ref = f"{documents.parse_ref(ref)[0]}:{result['doc_id']}"
     if new_ref != ref:
         await asyncio.to_thread(_repoint, ref, new_ref)

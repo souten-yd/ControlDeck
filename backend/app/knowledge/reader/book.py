@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+import time
 import zipfile
 from pathlib import Path
 from xml.etree import ElementTree as ET
@@ -52,21 +53,78 @@ def toc_from_text(text: str) -> list[dict]:
     return out
 
 
+# 前付け（表紙・扉・奥付・Copyright のページ）の規則。クラウドも LLM も使わない（reader/book_front.py が足りない分だけ手元の LLM で補う）
+COPYRIGHT = re.compile(r"(?:Copyright|©|\(c\))\s*(?:©\s*)?((?:19|20)\d{2}(?:\s*[,\-–]\s*(?:19|20)\d{2})*)\s*(?:by\s+|,\s*)?([^\n]{0,90})", re.I)
+FIRST_PUBLISHED = re.compile(r"(?:First|Second|Third|Fourth|Fifth|Sixth|\d+(?:st|nd|rd|th)?)?\s*(?:edition\s+)?published\s+(?:in\s+)?((?:19|20)\d{2})\s*(?:by\s+)?([^\n]{0,90})", re.I)
+PUBLISHER_WORDS = re.compile(
+    r"\b(?:Inc|Ltd|LLC|LLP|GmbH|Corp|Corporation|Press|Publish\w*|Verlag|Springer|Wiley|Elsevier|Books|Academic|University|Pearson|McGraw|"
+    r"O'Reilly|Prentice|Cambridge|Oxford|CRC|Taylor|Francis|IEEE|Wiley-IEEE|Morgan|Kaufmann|Newnes|Butterworth)\b|出版|書房|株式会社|社$", re.I)
+DOI = re.compile(r"\b(10\.\d{4,9}/[^\s\"<>]+)")
+EDITION = re.compile(r"\b((?:First|Second|Third|Fourth|Fifth|Sixth|Seventh|Eighth|Ninth|Tenth|\d{1,2}(?:st|nd|rd|th))\s+edition)\b", re.I)
+AUTHOR_LINE = re.compile(r"(?:^|\n)\s*(?:Edited by|Written by|by|Authors?|著者?|編著?|著)[:：]?\s+([^\n]{2,80})", re.I)
+FRONT_CHARS = 20000
+
+
+def _clean_publisher(raw: str) -> str:
+    raw = re.split(r"\bAll rights reserved\b|\.\s+[A-Z]|\s{2,}|©|\bISBN\b", raw, maxsplit=1, flags=re.I)[0]
+    raw = raw.strip(" ,;.\t")
+    if re.search(r"\b(?:Inc|Ltd|Co|Corp|LLC)$", raw, re.I):
+        raw += "."
+    return raw[:100]
+
+
+def front_rules(text: str) -> dict:
+    """前付けの文字から、規則で取れる項目だけを返す（取れなかった項目は入れない）。{publisher, year, authors[], doi, edition}。"""
+    front = re.sub(r"〔p\.\d+〕\n", "", text or "")[:FRONT_CHARS]
+    out: dict = {}
+    this_year = time.localtime().tm_year
+    for pattern in (COPYRIGHT, FIRST_PUBLISHED):
+        for m in pattern.finditer(front):
+            years = [int(y) for y in re.findall(r"(?:19|20)\d{2}", m.group(1)) if int(y) <= this_year + 1]
+            if years and "year" not in out:
+                out["year"] = max(years)
+            pub = _clean_publisher(m.group(2))
+            if pub and "publisher" not in out and PUBLISHER_WORDS.search(pub):
+                out["publisher"] = pub
+        if "year" in out and "publisher" in out:
+            break
+    if "publisher" not in out:
+        pm = PUBLISHER.search(front)
+        if pm and PUBLISHER_WORDS.search(pm.group(1)):
+            out["publisher"] = _clean_publisher(pm.group(1))
+    am = AUTHOR_LINE.search(front)
+    if am:
+        names = [a.strip(" .") for a in re.split(r"[,;、/]| and ", am.group(1)) if a.strip(" .")]
+        if names and not any(PUBLISHER_WORDS.search(n) for n in names):
+            out["authors"] = names[:10]
+    dm = DOI.search(front)
+    if dm:
+        out["doi"] = dm.group(1).rstrip(".,;)")
+    em = EDITION.search(front)
+    if em:
+        out["edition"] = em.group(1).title()
+    return out
+
+
 def fields(text: str, *, toc: list[dict] | None = None, pdf_meta: dict | None = None) -> dict:
     front = re.sub(r"〔p\.\d+〕\n", "", text or "")[:8000]
     pdf_meta = pdf_meta or {}
     lines = [ln.strip() for ln in front.splitlines() if ln.strip()]
     isbn = ISBN.search(front)
-    pub = PUBLISHER.search(front)
-    ym = re.search(r"(?:©|Copyright|\(c\)|発行|初版)[^\n\d]{0,30}((?:19|20)\d{2})", front, re.I)
+    rules = front_rules(text)
     title = pdf_meta.get("title") or (lines[0] if lines else "")
     author = pdf_meta.get("author") or ""
-    if not author:
-        am = re.search(r"(?:^|\n)\s*(?:by|著者?|著)[:：]?\s*([^\n]{2,80})", front, re.I)
-        author = am.group(1).strip() if am else ""
-    return {"category": "book", "title": title[:200], "authors": [a.strip() for a in re.split(r"[,;、/]| and ", author) if a.strip()][:10],
-            "publisher": (pub.group(1).strip() if pub else "")[:100], "year": int(ym.group(1)) if ym else None,
-            "isbn": re.sub(r"[\- ]", "", isbn.group(1)) if isbn else "", "toc": toc or [], "_from": {"all": "rule"}}
+    authors = [a.strip() for a in re.split(r"[,;、/]| and ", author) if a.strip()][:10] or rules.get("authors", [])
+    found = {"authors": bool(authors), "publisher": bool(rules.get("publisher")), "year": bool(rules.get("year")),
+             "doi": bool(rules.get("doi")), "edition": bool(rules.get("edition"))}
+    src = {k: ("pdf_meta" if k == "authors" and author else "rule") for k, v in found.items() if v}
+    out = {"category": "book", "title": title[:200], "authors": authors,
+           "publisher": rules.get("publisher", ""), "year": rules.get("year"),
+           "isbn": re.sub(r"[\- ]", "", isbn.group(1)) if isbn else "", "toc": toc or [], "_from": {"all": "rule", **src}}
+    for key in ("doi", "edition"):
+        if rules.get(key):
+            out[key] = rules[key]
+    return out
 
 
 def chapter_ranges(toc: list[dict], page_count: int) -> list[dict]:

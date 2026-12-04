@@ -39,7 +39,7 @@ def fresh():
 class Job:
     id, status = "job-watch", "running"
 
-    def set_progress(self, *args):
+    def set_progress(self, *args, **kwargs):
         pass
 
 

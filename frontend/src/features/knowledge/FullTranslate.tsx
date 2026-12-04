@@ -29,13 +29,14 @@ function Chunk({ c, mode }: { c: TranslationChunk; mode: Mode }) {
   );
 }
 
-function Reader({ docRef }: { docRef: string }) {
+/** 原文・訳・並べての読み方。range（本文の文字位置）を渡すとその範囲だけ（本の章ごとに読むとき）。 */
+export function Reader({ docRef, range, className = "mt-3" }: { docRef: string; range?: { start: number; end: number }; className?: string }) {
   const [mode, setMode] = useState<Mode>("both");
   const [pages, setPages] = useState(1);
-  const q = useQuery({ queryKey: ["translation-view", docRef, pages], queryFn: () => translateQueueApi.view(docRef, 0, pages * 20), placeholderData: (p) => p });
+  const q = useQuery({ queryKey: ["translation-view", docRef, pages, range?.start ?? null, range?.end ?? null], queryFn: () => translateQueueApi.view(docRef, 0, pages * 20, range), placeholderData: (p) => p });
   if (!q.data) return null;
   return (
-    <div className="mt-3" data-testid="tr-reader">
+    <div className={className} data-testid="tr-reader">
       <div role="tablist" aria-label="表示" className="mb-2 inline-flex rounded-lg border border-zinc-300 p-0.5 dark:border-zinc-700">
         {MODES.map(([m, label]) => (
           <button key={m} role="tab" aria-selected={mode === m} type="button" onClick={() => setMode(m)} data-testid={`tr-mode-${m}`}

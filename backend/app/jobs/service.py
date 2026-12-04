@@ -107,6 +107,7 @@ class Job:
     resource_broker: ResourceBroker | None = field(default=None, repr=False)
     resource_requirement: ResourceRequest | None = field(default=None, repr=False)
     progress_flush_task: asyncio.Task | None = field(default=None, repr=False)
+    progress_db_task: asyncio.Task | None = field(default=None, repr=False)
     last_progress_notify_at: float = field(default=0.0, repr=False)
     last_progress_db_at: float = field(default=0.0, repr=False)
     external_addon_id: str | None = field(default=None, repr=False)
@@ -127,10 +128,14 @@ class Job:
             self.event_offset += removed
         _notify_job(self)
 
-    def set_progress(self, status: str, completed: int | None = None, total: int | None = None) -> None:
+    def set_progress(self, status: str, completed: int | None = None, total: int | None = None,
+                     **detail: Any) -> None:
+        """進み具合を出す。detail（段 stage・ページ page/pages など JSON にできる値）は progress に足す。
+        DB へは PROGRESS_DB_INTERVAL 秒に 1 回まで書く（再起動後・別プロセスからも段と進みが見える）。"""
         if self.resource_broker is None:
-            self.progress = {"status": status, "completed": completed, "total": total}
+            self.progress = {"status": status, "completed": completed, "total": total, **detail}
             _notify_job(self)
+            _schedule_progress_db(self)
             return
         phase_changed = status in RESOURCE_PHASES and status != self.phase
         if phase_changed:
@@ -145,6 +150,7 @@ class Job:
             "completed": completed,
             "total": total,
             "phase": self.phase,
+            **detail,
         }
         now = time.monotonic()
         if phase_changed or now - self.last_progress_notify_at >= 0.5:
@@ -237,6 +243,37 @@ def _notify_job(job: Job) -> None:
     _stream_revision += 1
     job.changed.set()
     _global_changed.set()
+
+
+PROGRESS_DB_INTERVAL = 10.0  # 進み具合を DB へ書く最短の間隔（秒）
+
+
+def _schedule_progress_db(job: Job, *, force: bool = False) -> None:
+    """動いている Job の状態・進み具合を DB へ書く。最短 PROGRESS_DB_INTERVAL 秒おき（間に出た進みは、間隔が空いたあとの 1 回に最新の値だけ書く）。
+    event loop の外（別スレッド）からの呼び出しでは何もしない。jobs.create で作られていない Job（試験や呼び出し側が直接作った物）は DB に行が無いので書かない
+    （_db_write は行が無いと作るため、書くと誰にも管理されない行が残る）。"""
+    if _jobs.get(job.id) is not job:
+        return
+    try:
+        loop = asyncio.get_running_loop()
+    except RuntimeError:
+        return
+    now = time.monotonic()
+    wait = 0.0 if force else PROGRESS_DB_INTERVAL - (now - job.last_progress_db_at)
+    if wait <= 0:
+        job.last_progress_db_at = now
+        loop.create_task(asyncio.to_thread(_db_write, job))
+        return
+    if job.progress_db_task is None or job.progress_db_task.done():
+        job.progress_db_task = loop.create_task(_flush_progress_db(job, wait))
+
+
+async def _flush_progress_db(job: Job, delay: float) -> None:
+    await asyncio.sleep(delay)
+    if job.status not in ("queued", "running") or _jobs.get(job.id) is not job:
+        return                       # 終わった Job は最後の書き込みが済ませる
+    job.last_progress_db_at = time.monotonic()
+    await asyncio.to_thread(_db_write, job)
 
 
 async def _flush_resource_progress(job: Job, delay: float) -> None:
@@ -866,6 +903,7 @@ def _dispatch() -> None:
         job.status = "running"
         _running_count += 1
         _notify_job(job)
+        _schedule_progress_db(job, force=True)  # DB の状態が queued のまま残らないように
         job.task = asyncio.create_task(_run_job(job, runner))
 
 
@@ -926,6 +964,9 @@ async def _run_job(job: Job, runner: Callable[[Job], Awaitable[Any]]) -> None:
         if job.progress_flush_task is not None:
             job.progress_flush_task.cancel()
             await asyncio.gather(job.progress_flush_task, return_exceptions=True)
+        if job.progress_db_task is not None:
+            job.progress_db_task.cancel()
+            await asyncio.gather(job.progress_db_task, return_exceptions=True)
         await _cancel_resource_state(job, job.resource_broker or resource_broker)
         job.finished_at = time.time()
         _mark_job_for_load_history(job)

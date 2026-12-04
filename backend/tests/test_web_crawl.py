@@ -262,7 +262,7 @@ def test_crawl_stop_via_job_flag_keeps_state_and_resume_continues(site, monkeypa
         id = "j1"
         pause_requested = True       # 利用者の「停止」
 
-        def set_progress(self, *a):
+        def set_progress(self, *a, **k):
             pass
 
         def log(self, m, **k):
@@ -306,7 +306,7 @@ def test_crawl_cancel_via_job_marks_queue_cancelled(site, monkeypatch):
         id = "j2"
         pause_requested = False      # 取り消し（停止ではない）
 
-        def set_progress(self, *a):
+        def set_progress(self, *a, **k):
             pass
 
         def log(self, m, **k):

@@ -3,6 +3,7 @@ import { useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { knowledgeApi, type QualityTier } from "../../api/knowledge";
 import { QualityTierPicker } from "./QualityTierPicker";
+import { RefreshStages } from "./RefreshStages";
 import { ExclusiveOption } from "./ExclusiveOption";
 import { useToasts } from "../../stores";
 import { BottomSheet, Skeleton, primaryButtonClass } from "../../components/ui";
@@ -16,13 +17,6 @@ export function RebuildSheet({ onClose }: { onClose: () => void }) {
   const run = useMutation({
     mutationFn: () => knowledgeApi.rebuild(figures, quality || undefined, exclusive),
     onSuccess: () => { show("作り直しを始めました（Jobs で進み具合を見られます）"); onClose(); },
-    onError: (e) => show(e instanceof Error ? e.message : String(e), "error"),
-  });
-  // 読み取りの段（表・グラフ）の版が古い文書を原本から読み直す（reader/refresh。table_refine の一般化・2026-12-03 につなぎ替え）
-  const refinePlan = useQuery({ queryKey: ["knowledge-reader-refresh", quality], queryFn: () => knowledgeApi.readerRefreshPlan(quality || undefined), staleTime: 0 });
-  const refine = useMutation({
-    mutationFn: () => knowledgeApi.readerRefresh(false, quality || undefined, exclusive),
-    onSuccess: () => { show("表とグラフの読み直しを始めました（Jobs で進み具合を見られます）"); onClose(); },
     onError: (e) => show(e instanceof Error ? e.message : String(e), "error"),
   });
   const rows: [string, number][] = data ? [
@@ -46,13 +40,11 @@ export function RebuildSheet({ onClose }: { onClose: () => void }) {
               </li>
             ))}
           </ul>
-          {refinePlan.data && (
-            <div className="space-y-2 rounded-xl border border-zinc-200 p-3 text-sm dark:border-zinc-800" data-testid="table-refine">
-              <p>表とグラフを今の読み取りで読み直す（この PC のモデル）<span className="num ml-2 text-zinc-600 dark:text-zinc-300">{refinePlan.data.todo} 件</span></p>
-              <p className="text-xs text-zinc-500">済み {refinePlan.data.done} 件・原本が無いなどで読めない {refinePlan.data.blocked} 件。選んだ品質より低い段で読んだ文書は、段を上げて読み直します。購入した規格は画像モデルを使わない方法で読みます。時間がかかります。</p>
-              <button className={`${primaryButtonClass} w-full`} disabled={refine.isPending || refinePlan.data.todo === 0} onClick={() => refine.mutate()}>表とグラフを読み直す</button>
-            </div>
-          )}
+          <section className="space-y-2 rounded-xl border border-zinc-200 p-3 dark:border-zinc-800" data-testid="table-refine">
+            <h3 className="text-sm font-medium">取り込み済みの文書を、古い段だけ読み直す</h3>
+            <p className="text-xs text-zinc-500">読み取りの段（文字・配置・断片・表・グラフ）の版が上がると、その段が古い文書が出ます。既定は古い段を全部。原本から読み直し、手で直した所は引き継ぎます。</p>
+            <RefreshStages quality={quality || undefined} exclusive={exclusive} onStarted={onClose} />
+          </section>
           {total === 0 ? <p className="text-sm text-zinc-500">作り直すものはありません。</p> : (
             <>
               <label className="flex items-start gap-3 text-sm">
