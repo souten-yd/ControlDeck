@@ -288,14 +288,16 @@ async def wait_result(message_id: str, seconds: float | None = None) -> dict:
         await asyncio.sleep(POLL_SECONDS)
 
 
-async def send(conv_id: str, user_id: int, said: str) -> str:
-    """アシスタントの会話の本体へ発言を送る（画面の送信と同じ _start_send）。行き先は手元の LLM だけ（local_only。offline.local_target）。回答のメッセージ ID を返す。"""
+async def send(conv_id: str, user_id: int, said: str, target: tuple[str, str] | None = None) -> str:
+    """アシスタントの会話の本体へ発言を送る（画面の送信と同じ _start_send）。行き先は既定で手元の LLM（offline.local_target）。機器で選んだモデルがあれば target で渡る。回答のメッセージ ID を返す。"""
     from app.models_mgmt import gateway
     from app.security import offline
     from app.workflows import chat_persist
 
     try:
-        base_url, model = await asyncio.to_thread(offline.local_target, gateway.base_url(), gateway.AUTO_MODEL)
+        # 機器で選んだモデル（companion/llm.py。クラウドも可）があればそれ。無ければ手元の LLM の自動。
+        # 秘密の会話のクラウド落としは llm.route_for が先に判定し、_start_send の local_target も同じ守りで受ける
+        base_url, model = target or await asyncio.to_thread(offline.local_target, gateway.base_url(), gateway.AUTO_MODEL)
     except offline.LocalModelUnavailable as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     now = datetime.now().strftime("%Y年%m月%d日 %H:%M")
@@ -307,6 +309,29 @@ async def send(conv_id: str, user_id: int, said: str) -> str:
             raise HTTPException(status_code=404, detail="会話が見つかりません")
         started = await chat_persist._start_send(db, conv, body, user_id)
     return str(started["assistant_message_id"])
+
+
+async def _ask(device_id: str, conv_id: str, user_id: int, said: str) -> dict:
+    """発言を送って待つ。機器で選んだモデルが秘密の会話・使えない・途中で失敗のときは手元の LLM へ落とし、返事に一言添える。"""
+    from app.companion import llm
+
+    route = await llm.route(device_id, conv_id)
+    note = route.note
+    if route.target is None:
+        outcome = await wait_result(await send(conv_id, user_id, said))
+    else:
+        try:
+            outcome = await wait_result(await send(conv_id, user_id, said, target=route.target))
+        except HTTPException as exc:
+            logger.warning("機器 %s の選んだモデル %s で失敗したので手元へ落とします: %s", device_id, route.target[1], exc.detail)
+            note = llm.UNAVAILABLE_NOTE
+            outcome = await wait_result(await send(conv_id, user_id, said))
+    if note:
+        if outcome["state"] == "done":
+            outcome = outcome | {"text": note + str(outcome["text"])}
+        elif outcome["state"] == "accepted":
+            outcome = outcome | {"reply": note + ACCEPTED_TEXT}
+    return outcome
 
 
 async def decide(approval: dict, verdict: str, conv_id: str, user_id: int) -> None:
@@ -358,7 +383,7 @@ async def turn(device_id: str, user_id: int, name: str, said: str) -> dict:
         elif active:
             return await _finish(device_id, said, {"state": "accepted", "message_id": active["id"], "reply": BUSY_TEXT})
         else:
-            outcome = await wait_result(await send(conv_id, user_id, said))
+            outcome = await _ask(device_id, conv_id, user_id, said)
         return await _finish(device_id, said, outcome)
 
 

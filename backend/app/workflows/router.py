@@ -62,12 +62,17 @@ async def model_choices(secret: bool = False, conversation: str = "",
     種類ごとのまとまり（ローカル・OpenRouter・OpenCode（Zen）・Claude ほか）。使えない経路のものは並べない。
     秘密の会話（secret=true、または conversation が秘密）はローカルだけ。default_model は Models で選んだ OpenCode の既定。
     """
+    if conversation:
+        secret = secret or await asyncio.to_thread(_conversation_is_secret, conversation, user.id)
+    return await build_model_choices(secret)
+
+
+async def build_model_choices(secret: bool = False) -> dict:
+    """モデルの札の一覧の本体（画面の model-choices とコンパニオン機器の選べる一覧が共有する 1 本）。"""
     from app.integrations.opencode import model_choice, zen
     from app.models_mgmt import gateway
     from app.models_mgmt.providers import list_providers
 
-    if conversation:
-        secret = secret or await asyncio.to_thread(_conversation_is_secret, conversation, user.id)
     endpoints = await list_providers(include_unavailable=False, exclude_port=get_server_port(), include_gateway=True)
     gate = next((ep for ep in endpoints if ep.get("managed")), None)
     labels = await asyncio.to_thread(_model_labels)
