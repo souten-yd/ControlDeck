@@ -120,6 +120,9 @@ def test_every_research_route_saves_through_from_chat(monkeypatch):
     out = cp._save_code_research("c1", "給電は？", {"content": answer, "meta": {"sources": _sources()}})
     assert out and research.get(out["ref"])["created_by"] == "assistant"
     assert cp._save_code_research("c2", "給電は？", {"content": answer, "meta": {}}) is None            # 調べていない回は保存しない
+    research.set_settings("off")
+    assert cp._save_code_research("c3", "給電は？", {"content": answer, "meta": {"sources": _sources()}}) is None   # off は自動で残さない
+    research.set_settings("deep")
     result = {"report": "位置ずれが 5 mm を超えると効率が下がる [1]。" + "。" * 80, "sources": [{"title": "給電", "url": "https://example.com/m", "snippet": PAGE}],
               "research": {"verification": {"claims": []}}}
     mcp = rv.save_deep_result("給電は？", result, created_by="mcp", local_sources=False)

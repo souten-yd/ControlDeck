@@ -1416,7 +1416,7 @@ def save_verified_research(*, conversation_id: str, question: str, answer: str, 
     from app.knowledge import research
 
     saved = research.from_chat(conversation_id=conversation_id, question=question, answer=answer, web_sources=web_sources, tool_log=[],
-                               confidential=confidential, created_by=created_by)
+                               confidential=confidential, created_by=created_by, kind="deep")
     if not saved or not saved.get("ref"):
         return None
     if verification is None:   # 検証を切っていた（verify=False）。判定は付けない（未判定のまま）

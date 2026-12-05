@@ -9,6 +9,7 @@ import asyncio
 import re
 import uuid
 from pathlib import Path
+from typing import Literal
 from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, UploadFile
@@ -166,14 +167,14 @@ def research_settings(user: User = VIEW):
 
 
 class ResearchSettingsBody(BaseModel):
-    auto_save: bool
+    auto_save_mode: Literal["deep", "all", "off"]
 
 
 @router.put("/research/settings")
 def put_research_settings(body: ResearchSettingsBody, user: User = Depends(EDIT)):
     from app.knowledge import research
 
-    return research.set_settings(body.auto_save)
+    return research.set_settings(body.auto_save_mode)
 
 
 class ResearchBody(BaseModel):

@@ -41,7 +41,7 @@ Settings の中は 2026-11-29 の一覧（同文書 3.2）を元に、その後�
 | Models › Frontier | プロバイダ（有効・モデル・データの扱い・月の上限・残高） | `/models/cloud/*` | 中 | △（「Frontier」） |
 | | 外部への送信（呼び出し元ごと） | `PUT /models/cloud/egress` | 低 | ○ |
 | Knowledge › 設定 | 取り込みの品質の既定（速い・標準・高品質・最高） | `/knowledge/ingest/quality` | 低 | ○ |
-| Knowledge | 翻訳の順番待ち（待避・既定のモデル）・調査を資料へ自動で入れる | `/knowledge/translate-queue-settings`・`/knowledge/research/settings` | 低 | ○ |
+| Knowledge | 翻訳の順番待ち（待避・既定のモデル）・調査の自動保存（Deep だけ・全部・残さない。既定は Deep だけ） | `/knowledge/translate-queue-settings`・`/knowledge/research/settings` | 低 | ○ |
 | Knowledge（画面なし） | 表専用 VLM・VLM の同時数・GPU 専有の最長時間 | `PUT /knowledge/ingest/tuning` | 低 | — |
 | OpenCode 設定 | 役割とモデル・開発ワークフロー（箱・レビュー・Superpowers ほか）・接続先 | `/opencode/workflow`・`/opencode/settings` | 中 | △（製品名のまま） |
 | Nexarch | チームの既定（リーダー・役割・保存先）・同時並列・上限で止まったら・自動で戻す・再開の文言・アカウント | `/commander/settings*`・`/commander/teams/{id}` | 中 | △（「担い手」） |
