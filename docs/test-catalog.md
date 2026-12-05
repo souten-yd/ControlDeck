@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 414 ファイル、4594 テスト（目的の未記入 7 ファイル）
+- backend: 414 ファイル、4596 テスト（目的の未記入 7 ファイル）
 - E2E: 198 spec、510 テスト
 
 ## backend（backend/tests）
@@ -605,7 +605,7 @@
 
 ### backend/tests/test_board_pitfalls.py
 
-目的: 目的: つまずきの台帳（board/pitfalls.py）の ControlDeck 側 — 指紋・出来事の集め方・関所・送り・引き方（道具 board_pitfalls・関門の添え書き）・再発率（dev-metrics の列）を守る。 評価: ①指紋は実行ごとに変わる部分（数・パス・時刻・ID・引用）に依らず、違う原因では変わる ②関門・試験の台帳・訂正・マージ後の直しが出来事＋直しになり、揺れ（flaky）は数えない ③30 分以内の連続は 1 件にまとめる・同じ出来事は再集計しても増えない（uid が決まっている・送り箱が重複を入れない） ④秘密らしい値・守る資料の指紋は送り箱に入れない ⑤引く道具は最大 5 行・直し方つき・信頼しない資料の印・Noesis に届かなくても失敗で止めない ⑥再発率（既知の指紋が再び出た割合・直した後の再発）が週ごとに出る。 対象: file:backend/app/board/pitfalls.py, file:backend/app/board/pitfalls_tick.py, file:backend/app/board/tools.py, file:backend/app/maintenance/dev_metrics.py, route:mcp-board 根拠: docs/PLAN-board-and-skills.md の 3.2・6.4・段 2（過去 1 か月分を取り込み、再発率が出る）。外へ通信しない（Noesis は偽物）。
+目的: 目的: つまずきの台帳（board/pitfalls.py）の ControlDeck 側 — 指紋・出来事の集め方・関所・送り・関門の添え書き（完全一致・直しありだけ）・添え書きの物差し・再発率（dev-metrics の列）を守る。 評価: ①指紋は実行ごとに変わる部分（数・パス・時刻・ID・引用）に依らず、違う原因では変わる ②関門・試験の台帳・訂正・マージ後の直しが出来事＋直しになり、揺れ（flaky）は数えない ③30 分以内の連続は 1 件にまとめる・同じ出来事は再集計しても増えない（uid が決まっている・送り箱が重複を入れない） ④秘密らしい値・守る資料の指紋は送り箱に入れない ⑤道具 board_pitfalls は無い・関門の添え書きは完全一致で直しありの最大 2 行・Noesis に届かなくても失敗で止めない（集計は 1 日 1 回） ⑥再発率（既知の指紋が再び出た割合・直した後の再発）が週ごとに出る。 対象: file:backend/app/board/pitfalls.py, file:backend/app/board/pitfalls_tick.py, file:backend/app/board/tools.py, file:backend/app/maintenance/dev_metrics.py, route:mcp-board 根拠: docs/PLAN-board-and-skills.md の 3.2・6.4・段 2（過去 1 か月分を取り込み、再発率が出る）。外へ通信しない（Noesis は偽物）。
 
 - `test_fingerprint_ignores_volatile_parts_but_not_the_cause`
 - `test_gate_failure_then_pass_becomes_occurrence_and_fix`
@@ -615,9 +615,11 @@
 - `test_events_and_post_merge_fixes`
 - `test_ingest_goes_through_outbox_once_and_guard`
 - `test_ingest_while_noesis_is_down_keeps_in_outbox`
-- `test_pitfalls_tool_returns_lines_with_fix_and_untrusted_mark`
-- `test_pitfalls_tool_when_noesis_unreachable`
-- `test_gate_hint_only_for_known_matches`
+- `test_board_pitfalls_tool_is_gone`
+- `test_gate_hint_only_for_exact_fingerprint_with_recorded_fix`
+- `test_flaky_only_gate_failures_are_not_recorded`
+- `test_ledger_skips_fingerprint_that_is_flaky_elsewhere`
+- `test_hint_stats_reads_tsv_and_compares_next_gate`
 - `test_weekly_metric_columns_and_known_rate`
 - `test_tick_runs_once_per_interval`
 
@@ -8176,7 +8178,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 612・試験 5104・目的の未記入 2（ラベル無しの従来の説明 177・対象を書いていない 406）
+- 試験ファイル 612・試験 5106・目的の未記入 2（ラベル無しの従来の説明 177・対象を書いていない 406）
 - 対象が消えた試験（統廃合の候補）: 26 件
 
   - `backend/tests/test_commander_team_defaults.py`: `api:PUT /commander/settings/team-default-values`（api の一覧に無い（消えた・改名した））
