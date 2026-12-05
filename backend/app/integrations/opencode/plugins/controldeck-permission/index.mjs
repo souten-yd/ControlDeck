@@ -9,6 +9,8 @@
 //   ask  … 判断させる操作はすべて確認（Claude Code の既定に近い）
 //   auto … 箱の中は全部自動（設定の禁止リストを除く）。箱の外（host）は編集だけ自動
 import { readFileSync, statSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { isAbsolute, join, relative, resolve, sep } from "node:path";
 
 const FILE = process.env.CONTROLDECK_PERMISSION_FILE || "";
 // 箱の外（host）で動くときは境界が無いので、Auto でもコマンドは自動にしない
@@ -31,6 +33,53 @@ function readState() {
     return { mode: "ask", plan: cache.plan };
   }
   return cache;
+}
+
+// ---- 掲示板の担当範囲（board/scope_hook.py と同じ約束: active.json｜<uid24>.json・config.json）----
+// 掲示板の仕事を取った担い手が、その仕事の担当範囲（paths）の外を編集しようとしたとき。block は deny、warn は警告を添える。
+const SCOPE_DIR = process.env.CONTROLDECK_BOARD_SCOPE_DIR || "";
+
+function readJson(path) {
+  try { return JSON.parse(readFileSync(path, "utf8")); } catch { return null; }
+}
+
+export function inScope(paths, rel) {
+  if (!paths.length) return true;
+  for (const raw of paths) {
+    const p = String(raw).trim().replace(/^(\.\/)+/, "").replace(/\/+$/, "");
+    if (!p) continue;
+    if (/[*?[]/.test(p)) {
+      const re = new RegExp("^" + p.replace(/[.+^${}()|\\]/g, "\\$&").replace(/\*/g, ".*").replace(/\?/g, ".") + "$");
+      if (re.test(rel)) return true;
+    } else if (rel === p || rel.startsWith(p + "/")) return true;
+  }
+  return false;
+}
+
+export function scopeCheck(action, resources, cwd, dir = SCOPE_DIR) {
+  if (!dir || (action !== "edit" && action !== "write")) return null;
+  const mode = (readJson(join(dir, "config.json")) || {}).mode || "warn";
+  if (mode === "off") return null;
+  let scope = readJson(join(dir, "active.json"));
+  if (!scope) {
+    let branch = "";
+    try { branch = execFileSync("git", ["-C", cwd, "symbolic-ref", "--short", "-q", "HEAD"], { encoding: "utf8", timeout: 3000 }).trim(); } catch { /* git が無い・作業場でない */ }
+    const m = /^task\/([A-Za-z0-9._:-]{1,24})-\d+$/.exec(branch);
+    scope = m ? readJson(join(dir, m[1] + ".json")) : null;
+  }
+  if (!scope) return null;
+  const paths = (scope.paths || []).map(String);
+  const root = resolve(cwd);
+  const outside = [];
+  for (const raw of resources || []) {
+    const full = isAbsolute(String(raw)) ? resolve(String(raw)) : resolve(root, String(raw));
+    if (full !== root && !full.startsWith(root + sep)) continue; // 作業場の外は箱の隔離の仕事
+    const rel = relative(root, full).split(sep).join("/");
+    if (!inScope(paths, rel)) outside.push(rel);
+  }
+  if (!outside.length) return null;
+  return { effect: mode === "block" ? "deny" : "warn",
+    message: `この仕事の担当範囲（${paths.slice(0, 6).join(", ")}）の外です: ${outside.slice(0, 4).join(", ")}。範囲を広げるなら board_post で理由を書き、配り手に頼んでください` };
 }
 
 export function currentMode() {
@@ -187,6 +236,12 @@ export default {
   async setup(ctx) {
     await ctx.permission.hook("evaluate", (event) => {
       if (event.effect === "deny") return; // 禁止は緩めない
+      const scope = scopeCheck(event.action, event.resources, event.cwd || process.cwd());
+      if (scope && scope.effect === "deny") { // 担当範囲の外（止める設定）。記録は実行後の監査
+        event.effect = "deny";
+        event.message = scope.message;
+        return;
+      }
       const state = readState();
       if (isPlanEvent(event, state)) {
         // プランは allow で決まったものも見直す（止めるだけ。ask を allow にするのは読むだけのコマンドだけ）
@@ -197,11 +252,14 @@ export default {
         event.message = verdict.message;
         return;
       }
-      if (event.effect !== "ask") return; // ビルド: allow で決まったものは触らない
+      if (event.effect !== "ask") { // ビルド: allow で決まったものは触らない（警告だけ添える）
+        if (scope) event.message = `警告: ${scope.message}`;
+        return;
+      }
       const verdict = decide(state.mode, event.action, event.resources);
       if (!verdict) return;
       event.effect = verdict.effect;
-      event.message = verdict.message;
+      event.message = scope ? `警告: ${scope.message}（${verdict.message}）` : verdict.message;
     });
   },
 };

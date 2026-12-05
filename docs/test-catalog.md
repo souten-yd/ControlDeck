@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 414 ファイル、4598 テスト（目的の未記入 7 ファイル）
+- backend: 416 ファイル、4638 テスト（目的の未記入 7 ファイル）
 - E2E: 199 spec、511 テスト
 
 ## backend（backend/tests）
@@ -622,6 +622,34 @@
 - `test_hint_stats_reads_tsv_and_compares_next_gate`
 - `test_weekly_metric_columns_and_known_rate`
 - `test_tick_runs_once_per_interval`
+
+### backend/tests/test_board_scope_swarm.py
+
+目的: 目的: 掲示板の段 1 の残り 3 つ — 担当範囲の外の編集の阻止（board/scope_hook.py・scope_guard.py）・Nexarch の swarm を板の取得へ（board/swarm_claim.py）・環境と費用の記録（board/run_record.py）— を守る。 評価: ①担当の宣言（ファイル・ディレクトリ・*）の中は通し、外は warn（既定・通して警告）／block（deny）／off（見ない）。hook は Edit・Write と apply_patch の本文を読み、作業場の外は見ない。.github のような点で始まる範囲を壊さない ②担い手が board_claim した仕事は範囲を登録し、箱の参照フォルダへ配り、手放すと消える。ブランチ task/<uid24>-<token> から範囲を引く ③実行後の git 差分の監査が範囲外のファイルを拾う（シェルの書き込みも） ④Claude の実行の設定へ hooks が入り、モード off では入らない ⑤swarm の取得は既定で何もせず（今のまま）、入のときだけ送り箱→claim_next→この仕事でなければ手放して名指し・板が断れば待つ・板が使えなければ今まで通り・区分が public でないと送らない・done で関門、dropped で canceled ⑥実行の終わりに env・cost を task_uid つきで書く（課金の種類・定額の使用率・RunPod の累計）・秘密らしい値を含めない・範囲外は message で記録・結び付かない実行は何も書かない。 対象: file:backend/app/board/scope_hook.py, file:backend/app/board/scope_guard.py, file:backend/app/board/swarm_claim.py, file:backend/app/board/run_record.py, file:backend/app/board/settings.py, file:backend/app/integrations/opencode/plugins/controldeck-permission/index.mjs, route:mcp-board 根拠: docs/PLAN-board-and-skills.md 6.3（取得は助言でしかないので hooks で止める）・8（swarm を板の上へ。既定は今のまま）・9（env・cost）・利用者の決定「既定は警告、設定で阻止」。外へ通信しない（hub_link.call は偽物・git は一時リポジトリ）。
+
+- `test_scope_matching_files_dirs_globs_and_dotted_paths`
+- `test_hook_warn_block_off_and_outside_workdir`
+- `test_hook_reads_apply_patch_and_survives_garbage`
+- `test_claim_registers_scope_and_branch_lookup_and_drop`
+- `test_audit_catches_uncommitted_and_committed_outside_files`
+- `test_stage_writes_hooks_only_when_not_off`
+- `test_claim_tool_registers_scope_and_heartbeat`
+- `test_opencode_plugin_blocks_and_warns`
+- `test_swarm_flag_default_off_does_nothing`
+- `test_swarm_claim_next_links_and_registers`
+- `test_swarm_other_task_is_released_and_this_one_claimed_by_name`
+- `test_swarm_board_refusal_waits_and_outage_falls_back`
+- `test_swarm_does_not_send_non_public_team_or_secret_goal`
+- `test_swarm_needs_team_swarm_on`
+- `test_settle_closes_done_and_dropped`
+- `test_alive_heartbeat_lasts_while_run_is_active`
+- `test_billing_kinds`
+- `test_cost_body_subscription_quota_delta_runpod_and_metered`
+- `test_after_run_writes_env_cost_and_violation_for_swarm_link`
+- `test_after_run_by_branch_and_nothing_when_not_linked`
+- `test_after_run_refuses_secret_like_values`
+- `test_swarm_finish_run_transitions`
+- `test_runner_hooks_are_empty_for_readonly_or_no_tools`
 
 ### backend/tests/test_book_detail_progress.py
 
@@ -1408,11 +1436,18 @@
 - `test_talk_runs_asr_assistant_and_returns_speech_chunks`
 - `test_other_device_cannot_fetch_speech`
 - `test_wav_and_raw_pcm_are_accepted_and_bad_recordings_refused`
-- `test_confidential_conversation_is_not_returned_to_the_device`
+- `test_confidential_conversation_is_continued_on_the_device_but_stays_local` — 利用者 2026-12-05「ウォッチコンパニオンは秘密情報を渡していい」: 秘密の印が付いた会話も機器へ返し、続ける。行き先はローカルのまま。
 - `test_history_uses_only_device_messages`
 - `test_assistant_answer_uses_local_target_only` — 機器の LLM 呼び出しはローカルの行き先に限り、道具を渡さない（_llm は messages だけ）。
 - `test_split_sentences_and_clean_reply`
 - `test_status_works_without_tts`
+- `test_publish_firmware_validates_and_is_admin_only`
+- `test_device_sees_newer_firmware_downloads_it_and_manual_update_sets_force`
+- `test_update_request_needs_a_published_firmware`
+- `test_version_compare`
+- `test_device_diag_is_stored_filtered_and_read_by_one_function`
+- `test_screenshot_request_flow_is_admin_only_and_unrequested_upload_refused`
+- `test_diag_rejects_path_like_device_ids`
 
 ### backend/tests/test_compression.py
 
@@ -5081,6 +5116,21 @@
 - `test_edit_sections_rejects_dropped_citations` — 目的: 最後の編集が出典の印を落とした章は採らない（出典つきの文の割合が下がるのを防ぐ・12/03 の評価）。
 - `test_not_checked_numbers_are_not_ungrounded_but_counted_as_unchecked` — 目的: 時間切れで照合していない数値を「根拠の無い数値」として外さない（12/04 B0）。評価: not_found は外す対象・not_checked は別に数える。
 
+### backend/tests/test_research_scale_roles.py
+
+目的: DeepResearch 段 5「規模と役割」（設定 dr_scale・dr_roles・dr_plan_confirm）。 目的: 問いの種類で調べる量が変わる（簡単は小さく・数値の多い技術は多く）・段ごとに別のモデルを使い、失敗なら今のモデルでやり直す・ 守る資料ではローカルでないモデルを外す・計画の確認で続ける／直す／やめるが分かれる・段の名前と LLM の呼び出し数が残ること。 フラグ切（既定）では今までと同じ。 評価: 模擬の LLM・検索・取得だけ（外へは出ない）。規模の値は表どおり、役割は呼び出し先の記録で確かめる。 対象: file:backend/app/workflows/research_scale.py, file:backend/app/workflows/research_roles.py, file:backend/app/workflows/research_plan_confirm.py, file:backend/app/workflows/deep_research.py 根拠: docs/PLAN-deepresearch-product-level.md 段 5（基準値で 1 問平均 27 分・LLM 244 回。簡単な問いを小さくして時間を減らす）。
+
+- `test_kind_and_scale_table`
+- `test_scale_off_is_unchanged_and_on_changes_amount`
+- `test_roles_route_calls_to_the_chosen_models_and_fall_back`
+- `test_usable_roles_drop_non_local_for_protected`
+- `test_roles_settings_validate_and_default`
+- `test_plan_only_stops_after_plan_and_override_skips_planning`
+- `test_plan_confirm_reply_classification_and_render`
+- `test_revise_plan_returns_none_on_failure`
+- `test_settings_api_saves_roles_and_flags`
+- `test_chat_flow_off_shows_plan_then_go_edit_cancel`
+
 ### backend/tests/test_research_search_stage.py
 
 目的: Deep Research 段 2（検索）の回帰試験。 目的: 下見の検索・検索語の目的・資料の質の印・単独の出典の印・リンクの生死・論文の open access 本文が働くこと、 search_mode=False では従来の挙動のままであること（物差しで入・切を比べるため）。 根拠: docs/PLAN-deepresearch-product-level.md 段 2（OSS 4・5、コミュニティ 3・8・9、製品 5）。模擬だけを使い、外へは出ない。
@@ -8186,7 +8236,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 613・試験 5109・目的の未記入 2（ラベル無しの従来の説明 178・対象を書いていない 407）
+- 試験ファイル 615・試験 5149・目的の未記入 2（ラベル無しの従来の説明 178・対象を書いていない 407）
 - 対象が消えた試験（統廃合の候補）: 26 件
 
   - `backend/tests/test_commander_team_defaults.py`: `api:PUT /commander/settings/team-default-values`（api の一覧に無い（消えた・改名した））
@@ -8226,7 +8276,7 @@
 | `app-studio` | 4 | 1 |
 | `apps` | 8 | 5 |
 | `assistant` | 6 | 44 |
-| `auth-access` | 16 | 48 |
+| `auth-access` | 16 | 47 |
 | `board` | 0 | 4 |
 | `companion` | 0 | 1 |
 | `diagnostics` | 3 | 13 |
@@ -8240,14 +8290,14 @@
 | `memory` | 0 | 0 |
 | `models` | 15 | 95 |
 | `news` | 1 | 30 |
-| `nexarch` | 5 | 36 |
+| `nexarch` | 5 | 37 |
 | `opencode` | 3 | 29 |
 | `patents` | 0 | 10 |
 | `platform-core` | 1 | 1 |
 | `project-lab` | 5 | 15 |
 | `remote` | 2 | 3 |
 | `route-map` | 0 | 1 |
-| `self-update` | 4 | 94 |
+| `self-update` | 4 | 93 |
 | `settings` | 2 | 15 |
 | `shell` | 3 | 1 |
 | `skills` | 1 | 8 |
