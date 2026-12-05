@@ -497,8 +497,11 @@ export default function ModelsPage() {
       <DownloadsPanel />
       {/* タブ: ローカル（LLM/VLM・Embed/Reranker）と、外部のフロンティアモデル。
           外部は送信先が違うので、ローカルのモデルとは混ぜずに別のタブにする。 */}
+      {/* 5 つあるので、スマホでは文字を切らずに横へ送る（2026-12-05 利用者「文字が潰れている」: LLM / V…・RunP… と切れていた） */}
       <SegmentedTabs
         className="mb-3"
+        scroll
+        ariaLabel="モデルの種類"
         value={tab}
         onChange={(id) => setParams(id === "llm" ? {} : { tab: id }, { replace: true })}
         tabs={[["llm", "LLM / VLM"], ["embed", "Embed / Reranker", "Embed"], ["speech", "TTS / ASR"],
