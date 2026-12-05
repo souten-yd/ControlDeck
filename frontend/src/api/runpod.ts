@@ -126,7 +126,10 @@ export interface CatalogRow {
   kind: "chat" | "embedding"; eval_ok: boolean; weights_gb: number | null; vram_need_gb: number | null; license: string; source: string; serve: boolean; serve_note: string; notes: string;
   engine?: "vllm" | "strata" | "maya"; ram_gb?: number | null; disk_gb?: number | null; volume_gb?: number | null; volume_usd_month?: number | null;
   shapes?: { pod: { ok: boolean; reason: string }; serverless: { ok: boolean; reason: string } };
-  recommended_shape: "pod" | "serverless" | ""; plans: { pod?: CatalogPlan; serverless?: CatalogPlan };
+  recommended_shape: "pod" | "serverless" | "";
+  /** 試しに動かした最新の成功の実測（無ければ null） */
+  measured: { tok_s: number | null; startup_s: number | null; infer_s: number | null; dims?: number | null; gpu: string; at: number } | null;
+  plans: { pod?: CatalogPlan; serverless?: CatalogPlan };
 }
 export interface CatalogGuide {
   one_line: string; rules: { when: string; choose: "pod" | "serverless" | "none"; why: string }[]; details: string[]; sources: Record<string, string>;

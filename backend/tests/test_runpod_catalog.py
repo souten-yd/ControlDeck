@@ -200,3 +200,13 @@ def test_clean_config_bounds():
     for bad in ({"shape": "x"}, {"idle_min": 0}, {"idle_min": 999}, {"hours": 99}, {"limit_usd": -1}, {"gpu_id": "a;b"}):
         with pytest.raises(runpod.RunpodError):
             runpod_team.clean_config(bad)
+
+
+def test_rows_carry_the_latest_successful_measured_eval(lf):
+    # 目的: 一覧の「性能」に、試しに動かした実測の tok/s を出す（失敗は使わない・無ければ None）。根拠: 2026-12-05 利用者の一覧化の依頼。
+    from app.models_mgmt import runpod
+    runpod.eval_log_add({"entry_id": Q27, "ok": True, "tok_s": 20.5, "startup_s": 100, "infer_s": 2, "gpu": "L40S", "at": 1})
+    runpod.eval_log_add({"entry_id": Q27, "ok": False, "tok_s": None, "at": 2})
+    rows = {r["id"]: r for r in run(cat.build())["rows"]}
+    assert rows[Q27]["measured"]["tok_s"] == 20.5
+    assert all(r["measured"] is None for i, r in rows.items() if i != Q27)

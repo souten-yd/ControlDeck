@@ -3,8 +3,8 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 420 ファイル、4671 テスト（目的の未記入 7 ファイル）
-- E2E: 200 spec、512 テスト
+- backend: 420 ファイル、4672 テスト（目的の未記入 7 ファイル）
+- E2E: 200 spec、513 テスト
 
 ## backend（backend/tests）
 
@@ -5482,6 +5482,7 @@
 - `test_pod_is_stopped_after_the_teams_idle_minutes_not_the_global_ones`
 - `test_opencode_config_carries_data_class_header_only_when_given`
 - `test_clean_config_bounds`
+- `test_rows_carry_the_latest_successful_measured_eval`
 
 ### backend/tests/test_runpod_engines.py
 
@@ -7882,6 +7883,7 @@
 - RunPod の目録 ${label}px（エキスパート）: 選び方の細則・出典・ライセンスが開く
 - Nexarch ${label}px: 区分が決まっていないチームでは RunPod を選べない（理由が出る）
 - RunPod の小さなモデル ${label}px: GPU を選べて、試しに動かすの結果（秒・速さ・費用・削除）が出る
+- RunPod の一覧 ${label}px${dark ?
 
 ### frontend/e2e/runpod-cost.spec.ts
 
@@ -8295,7 +8297,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 620・試験 5183・目的の未記入 2（ラベル無しの従来の説明 180・対象を書いていない 409）
+- 試験ファイル 620・試験 5185・目的の未記入 2（ラベル無しの従来の説明 180・対象を書いていない 409）
 - 対象が消えた試験（統廃合の候補）: 31 件
 
   - `backend/tests/test_commander_team_defaults.py`: `api:PUT /commander/settings/team-default-values`（api の一覧に無い（消えた・改名した））

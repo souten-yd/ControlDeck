@@ -215,17 +215,29 @@ async def _catalogs() -> tuple[dict[str, list[dict]], str]:
     return out, note
 
 
+def _measured() -> dict[str, dict]:
+    """試しに動かした履歴（runpod_eval.history＝新しい順）から、行ごとの最新の成功の実測（tok/s・起動秒・GPU）。"""
+    out: dict[str, dict] = {}
+    for rec in runpod.eval_log():
+        eid = rec.get("entry_id")
+        if eid and eid not in out and rec.get("ok"):
+            out[eid] = {k: rec.get(k) for k in ("tok_s", "startup_s", "infer_s", "dims", "gpu", "at")}
+    return out
+
+
 async def build() -> dict:
     """目録の 1 表（行ごとに Pod・Serverless の構成と時間単価・費用の目安）と、選び方、今日の上限の状況。"""
     catalogs, note = await _catalogs()
     cfg = runpod.settings()
     rows = []
+    measured = _measured()
     for row in ENTRIES:
         item = {k: row[k] for k in ("id", "use", "model", "title", "family", "params_b", "active_b", "quant", "weights_gb", "license",
                                       "source", "serve", "kind", "serve_note", "notes", "engine", "ram_gb", "disk_gb", "volume_gb")}
         item["vram_need_gb"] = row_vram_need(row)
         item["shapes"] = engines.shape_support(row, serverless_weight_max=SERVERLESS_WEIGHT_GB_MAX)
         item["volume_usd_month"] = volume_usd_month(row)
+        item["measured"] = measured.get(row["id"])          # 試しに動かした実測（最新の成功）。無ければ None
         item["eval_ok"] = eval_ok(row)
         item["recommended_shape"] = ("pod" if engines.is_engine(row) else _shape_hint(row)) if row["serve"] else ""
         item["plans"] = {}

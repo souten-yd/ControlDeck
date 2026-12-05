@@ -1,7 +1,7 @@
 /** RunPod の「使えるもの目録」（Models の RunPod タブ）。用途ごとに、動かせる公開の重み × 必要な VRAM × 適した GPU（実カタログの単価）× Pod か Serverless か。
  *  普段は 1 行の説明と行ごとのカードだけ。選び方の細則・出典・ライセンス・版はエキスパートで開く。
  *  「この構成で用意する」は見積り（今日の残り・1 日の上限）を見せて確認してから。守り（区分・上限）は backend が掛ける。 */
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useToasts } from "../../stores";
 import { BottomSheet, Skeleton, primaryButtonClass, secondaryButtonClass } from "../../components/ui";
@@ -13,19 +13,8 @@ import {
 import { nodesKey } from "../../api/inferenceNodes";
 
 const usd = (n: number | null | undefined) => (n == null ? "未確認" : `${n.toFixed(2)} ドル`);
-const SHAPE_LABEL = { pod: "Pod", serverless: "Serverless" } as const;
+const SHAPE_LABEL = { pod: "Pod", serverless: "サーバーレス" } as const;
 type Shape = keyof typeof SHAPE_LABEL;
-
-function PlanLine({ shape, plan, recommended }: { shape: Shape; plan?: CatalogPlan; recommended: boolean }) {
-  return (
-    <div data-catalog-plan={shape} className="min-w-0 rounded-xl bg-zinc-50 p-2 text-xs dark:bg-zinc-800/60">
-      <p className="font-semibold">{SHAPE_LABEL[shape]}{recommended && <span className="ml-1 rounded-full bg-accent-50 px-1.5 py-0.5 text-[10px] text-accent-700 dark:bg-accent-900/30 dark:text-accent-300">おすすめ</span>}</p>
-      {plan?.ok
-        ? <p className="mt-0.5 break-words">{plan.gpu} ×{plan.count}・{usd(plan.rate_per_hr)}/時間・{plan.hours} 時間で目安 {usd(plan.est_usd)}</p>
-        : <p className="mt-0.5 break-words text-zinc-500">{plan?.reason ?? "価格・在庫が未確認"}</p>}
-    </div>
-  );
-}
 
 const AVAIL: Record<string, string> = { HIGH: "在庫 多", MEDIUM: "在庫 中", LOW: "在庫 少", NONE: "在庫 なし" };
 export function GpuSelect({ options, value, onChange, id }: { options: CatalogGpuOption[]; value: string; onChange: (v: string) => void; id: string }) {
@@ -135,50 +124,142 @@ function EvalHistory({ items }: { items: EvalRecord[] }) {
   );
 }
 
-function RowCard({ row, uses, expert, onPrepare, onEval }: { row: CatalogRow; uses: Record<string, string>; expert: boolean; onPrepare: (shape: Shape) => void; onEval: () => void }) {
+/** 一覧の 1 行ぶんの値（選んだ形で決まる）。費用・性能・容量・名前の並べ替えもこの値で行う。 */
+interface Line { row: CatalogRow; plan?: CatalogPlan; ok: boolean; reason: string; note: string; cost: number | null; tokS: number | null; scale: number | null; size: number | null }
+const SORTS = { cost: "費用", perf: "性能", size: "容量", name: "名前" } as const;
+type SortKey = keyof typeof SORTS;
+
+function lineOf(row: CatalogRow, shape: Shape): Line {
+  const plan = row.plans[shape];
+  // 形ごとの可否と理由は backend（runpod_engines.shape_support）の shapes が正。無い古い応答だけ plan から決める。
+  const sup = row.shapes?.[shape];
+  const ok = !!row.serve && (sup ? sup.ok : true) && !!plan?.ok;
+  const reason = !row.serve ? `用意できません: ${row.serve_note}`
+    : sup && !sup.ok ? `${SHAPE_LABEL[shape]}は使えません: ${sup.reason}`
+      : ok ? "" : `${SHAPE_LABEL[shape]}では用意できません: ${plan?.reason ?? "価格・在庫が未確認"}`;
+  const note = ok && sup?.reason ? sup.reason : "";
+  return { row, plan, ok, reason, note, cost: ok ? plan!.rate_per_hr ?? null : null, tokS: row.measured?.tok_s ?? null, scale: row.active_b ?? row.params_b ?? null, size: row.weights_gb };
+}
+/** null は昇順でも降順でも最後。性能は「実測の tok/s がある行」を先、無い行は規模（B）。 */
+function compareLines(key: SortKey, dir: 1 | -1) {
+  const num = (x: number | null, y: number | null) => (x == null && y == null ? 0 : x == null ? 1 : y == null ? -1 : (x - y) * dir);
+  return (x: Line, y: Line): number => {
+    const r = key === "name" ? x.row.title.localeCompare(y.row.title, "ja") * dir
+      : key === "cost" ? num(x.cost, y.cost) : key === "size" ? num(x.size, y.size)
+        : (x.tokS != null) !== (y.tokS != null) ? (x.tokS != null ? -1 : 1) : x.tokS != null ? num(x.tokS, y.tokS) : num(x.scale, y.scale);
+    return r || x.row.title.localeCompare(y.row.title, "ja");
+  };
+}
+
+const ENGINE_LABEL: Record<string, string> = { strata: "Strata", maya: "Maya" };
+function EngineLine({ row }: { row: CatalogRow }) {
+  if (!row.engine || row.engine === "vllm") return null;
   return (
-    <li data-catalog-row={row.id} className="min-w-0 rounded-2xl border border-zinc-200 bg-white p-3 dark:border-zinc-800 dark:bg-zinc-900">
-      <div className="flex min-w-0 flex-wrap items-baseline gap-x-2">
-        <h4 className="min-w-0 break-words text-sm font-semibold">{row.title}</h4>
-        <span className="text-[11px] text-zinc-500">{row.use.map((u) => uses[u] ?? u).join("・")}</span>
+    <p data-catalog-engine className="text-[11px] text-zinc-600 dark:text-zinc-300">
+      エンジン: {ENGINE_LABEL[row.engine]}（GPU 1 枚＋RAM {row.ram_gb ?? "?"} GB＋ディスク {row.disk_gb ?? "?"} GB）・ボリューム {row.volume_gb ?? "?"} GB は月 {row.volume_usd_month ?? "?"} ドル（Pod を消しても残る）
+    </p>
+  );
+}
+const gbText = (n: number | null | undefined) => (n == null ? "—" : `約 ${n} GB`);
+function Cells({ l }: { l: Line }) {
+  const m = l.row.measured;
+  return {
+    size: <><span data-cell="weights">重み {gbText(l.row.weights_gb)}</span><span className="block text-[11px] text-zinc-500" data-cell="vram">VRAM {gbText(l.row.vram_need_gb)}</span></>,
+    cost: l.ok ? <><b data-cell="rate">{l.plan!.rate_per_hr!.toFixed(2)} ドル/時間</b><span className="block whitespace-nowrap text-[11px] text-zinc-500">{l.plan!.hours} 時間で約 {l.plan!.est_usd!.toFixed(2)} ドル</span></> : <span data-cell="rate">—</span>,
+    perf: m?.tok_s != null ? <><b data-cell="perf">{m.tok_s.toFixed(1)} tok/s</b><span className="block text-[11px] text-zinc-500">実測</span></>
+      : m?.dims != null ? <><b data-cell="perf">{m.dims} 次元</b><span className="block text-[11px] text-zinc-500">実測</span></>
+        : l.scale != null ? <><span data-cell="perf">—</span><span className="block text-[11px] text-zinc-500">{l.row.active_b != null ? `有効 ${l.row.active_b}B` : `${l.row.params_b}B`}</span></> : <span data-cell="perf">—</span>,
+    gpu: l.ok ? <span data-cell="gpu" className="break-words">{l.plan!.gpu} ×{l.plan!.count}</span> : <span data-cell="gpu">—</span>,
+  };
+}
+type RowActions = { shape: Shape; expert: boolean; uses: Record<string, string>; onPrepare: () => void; onEval: () => void };
+
+function Buttons({ l, shape, onPrepare, onEval }: { l: Line; shape: Shape; onPrepare: () => void; onEval: () => void }) {
+  const evalOk = l.row.eval_ok && !!l.row.plans.pod?.ok && (l.row.shapes?.pod.ok ?? true);
+  return (
+    <div className="flex min-w-0 flex-wrap gap-2">
+      {l.row.eval_ok && <button type="button" data-catalog-eval disabled={!evalOk} onClick={onEval} title="最小の Pod で 1 回だけ動かして測り、必ず消します"
+        className="min-h-11 min-w-[7rem] flex-1 rounded-xl border border-zinc-300 px-3 text-xs font-medium disabled:opacity-40 dark:border-zinc-700">試しに動かす</button>}
+      <button type="button" data-catalog-go={shape} disabled={!l.ok} onClick={onPrepare}
+        className="min-h-11 min-w-[7rem] flex-1 rounded-xl bg-accent-600 px-3 text-xs font-medium text-white disabled:opacity-40">用意する</button>
+    </div>
+  );
+}
+
+function Detail({ l, uses, shape }: { l: Line; uses: Record<string, string>; shape: Shape }) {
+  const r = l.row;
+  const options = l.plan?.options ?? [];
+  return (
+    <dl data-catalog-detail className="grid min-w-0 gap-0.5 text-[11px] text-zinc-500">
+      <div className="break-all">{r.model || "重みは未公開"}・用途: {r.use.map((u) => uses[u] ?? u).join("・")}</div>
+      <div>ライセンス: {r.license || "未確認"}・量子化: {r.quant || "-"}・総 {r.params_b ?? "?"}B／有効 {r.active_b ?? "-"}B</div>
+      {options.length > 0 && <div className="break-words">{SHAPE_LABEL[shape]}の GPU 候補: {options.map((o) => `${o.name}×${o.count} ${o.rate_per_hr.toFixed(2)} ドル/時間（${AVAIL[o.availability] ?? "在庫 未確認"}）`).join(" ／ ")}（選ぶのは「用意する」「試しに動かす」の中）</div>}
+      {r.notes && <div className="break-words">{r.notes}</div>}
+      <div className="break-all">出典: <a className="underline" href={r.source} target="_blank" rel="noreferrer">{r.source}</a></div>
+    </dl>
+  );
+}
+
+/** 1 行 = 1 件。PC は表の行、スマホはカード（項目は 2 列で詰める）。 */
+function CardRow({ l, a, open, toggle }: { l: Line; a: RowActions; open: boolean; toggle: () => void }) {
+  const c = Cells({ l });
+  return (
+    <li data-catalog-row={l.row.id} data-catalog-ok={l.ok ? "1" : "0"} className={`min-w-0 rounded-2xl border border-zinc-200 bg-white p-3 dark:border-zinc-800 dark:bg-zinc-900 ${l.ok ? "" : "opacity-60"}`}>
+      <h4 className="min-w-0 break-words text-sm font-semibold">{l.row.title}</h4>
+      <p className="text-[11px] text-zinc-500">{l.row.use.map((u) => a.uses[u] ?? u).join("・")}</p>
+      <div className="mt-2 grid grid-cols-2 gap-x-3 gap-y-2 text-xs">
+        <div className="min-w-0"><p className="text-[10px] text-zinc-500">容量</p>{c.size}</div>
+        <div className="min-w-0"><p className="text-[10px] text-zinc-500">費用</p>{c.cost}</div>
+        <div className="min-w-0"><p className="text-[10px] text-zinc-500">性能</p>{c.perf}</div>
+        <div className="min-w-0"><p className="text-[10px] text-zinc-500">GPU（最安）</p>{c.gpu}</div>
       </div>
-      <p className="mt-0.5 break-all text-[11px] text-zinc-500">{row.model || "重みは未公開"}</p>
-      <p className="mt-1 text-xs">
-        重み {row.weights_gb != null ? `約 ${row.weights_gb} GB` : "未確認"}・必要な VRAM の目安 {row.vram_need_gb != null ? `約 ${row.vram_need_gb} GB` : "未確認"}
-      </p>
-      {row.engine && row.engine !== "vllm" && (
-        <p data-catalog-engine className="mt-1 text-xs text-zinc-600 dark:text-zinc-300">
-          エンジン: {row.engine === "strata" ? "Strata" : "Maya"}（GPU 1 枚＋RAM {row.ram_gb ?? "?"} GB＋ディスク {row.disk_gb ?? "?"} GB）
-          ・重みを置くボリューム {row.volume_gb ?? "?"} GB は月 {row.volume_usd_month ?? "?"} ドル（Pod を消しても残り、消すまで課金が続きます）
-        </p>
-      )}
-      {row.serve ? (<>
-        <div className="mt-2 grid gap-2 sm:grid-cols-2">
-          <PlanLine shape="pod" plan={row.plans.pod} recommended={row.recommended_shape === "pod"} />
-          <PlanLine shape="serverless" plan={row.plans.serverless} recommended={row.recommended_shape === "serverless"} />
-        </div>
-        {(["pod", "serverless"] as const).map((s) => row.shapes && !row.shapes[s].ok && row.shapes[s].reason && (
-          <p key={s} data-catalog-shape-reason={s} className="mt-1 break-words text-[11px] text-zinc-500">{SHAPE_LABEL[s]}は使えません: {row.shapes[s].reason}</p>
-        ))}
-        <div className="mt-2 flex flex-wrap gap-2">
-          {(["pod", "serverless"] as const).map((s) => (
-            <button key={s} type="button" data-catalog-go={s} disabled={!row.plans[s]?.ok} onClick={() => onPrepare(s)}
-              className={`min-h-11 rounded-xl px-3 text-xs font-medium disabled:opacity-40 ${row.recommended_shape === s ? "bg-accent-600 text-white" : "bg-zinc-100 dark:bg-zinc-800"}`}>
-              {SHAPE_LABEL[s]}で用意する
-            </button>
-          ))}
-          {row.eval_ok && <button type="button" data-catalog-eval disabled={!row.plans.pod?.ok} onClick={onEval} className="min-h-11 rounded-xl border border-zinc-300 px-3 text-xs font-medium disabled:opacity-40 dark:border-zinc-700">試しに動かす</button>}
-        </div>
-      </>) : <p data-catalog-unavailable className="mt-2 break-words rounded-xl bg-zinc-50 p-2 text-xs text-zinc-600 dark:bg-zinc-800/60 dark:text-zinc-300">用意できません: {row.serve_note}</p>}
-      {expert && (
-        <dl data-catalog-detail className="mt-2 grid gap-0.5 text-[11px] text-zinc-500">
-          <div>ライセンス: {row.license || "未確認"}・量子化: {row.quant || "-"}・総 {row.params_b ?? "?"}B／有効 {row.active_b ?? "-"}B</div>
-          {row.notes && <div className="break-words">{row.notes}</div>}
-          <div className="break-all">出典: <a className="underline" href={row.source} target="_blank" rel="noreferrer">{row.source}</a></div>
-        </dl>
-      )}
+      <div className="mt-2"><EngineLine row={l.row} /></div>
+      {l.reason && <p data-catalog-unavailable className="mt-2 break-words text-xs text-zinc-600 dark:text-zinc-300">{l.reason}</p>}
+      {l.note && <p data-catalog-note className="mt-1 break-words text-[11px] text-zinc-500">{l.note}</p>}
+      <div className="mt-2"><Buttons l={l} shape={a.shape} onPrepare={a.onPrepare} onEval={a.onEval} /></div>
+      <button type="button" data-catalog-open aria-expanded={open} onClick={toggle} className="mt-1 min-h-11 text-xs text-zinc-500 underline">{open ? "閉じる" : "細かい内容"}</button>
+      {open && <Detail l={l} uses={a.uses} shape={a.shape} />}
     </li>
   );
+}
+
+function TableRows({ lines, a, openIds, toggle }: { lines: Line[]; a: (l: Line) => RowActions; openIds: Set<string>; toggle: (id: string) => void }) {
+  return (
+    <div className="overflow-x-auto rounded-2xl border border-zinc-200 dark:border-zinc-800">
+      <table data-catalog-table className="w-full min-w-0 table-fixed text-left text-xs">
+        <thead className="bg-zinc-50 text-[11px] text-zinc-500 dark:bg-zinc-800/60">
+          <tr><th className="w-[23%] p-2">名前・用途</th><th className="w-[13%] p-2">容量</th><th className="w-[19%] p-2">費用</th><th className="w-[11%] p-2">性能</th><th className="w-[13%] p-2">GPU（最安）</th><th className="w-[21%] p-2">操作</th></tr>
+        </thead>
+        {lines.map((l) => {
+          const act = a(l);
+          const c = Cells({ l });
+          const open = openIds.has(l.row.id);
+          return (
+            <tbody key={l.row.id} data-catalog-row={l.row.id} data-catalog-ok={l.ok ? "1" : "0"} className="border-t border-zinc-200 align-top dark:border-zinc-800">
+              <tr className={l.ok ? "" : "opacity-60"}>
+                <td className="min-w-0 p-2"><b className="break-words text-sm">{l.row.title}</b><span className="block text-[11px] text-zinc-500">{l.row.use.map((u) => act.uses[u] ?? u).join("・")}</span>
+                  <button type="button" data-catalog-open aria-expanded={open} onClick={() => toggle(l.row.id)} className="min-h-11 text-[11px] text-zinc-500 underline">{open ? "閉じる" : "細かい内容"}</button></td>
+                <td className="p-2">{c.size}</td><td className="p-2">{c.cost}</td><td className="p-2">{c.perf}</td><td className="p-2">{c.gpu}</td>
+                <td className="p-2"><Buttons l={l} shape={act.shape} onPrepare={act.onPrepare} onEval={act.onEval} /></td>
+              </tr>
+              {(l.reason || l.note || l.row.engine !== "vllm" && l.row.engine || open) && <tr className={l.ok ? "" : "opacity-80"}><td colSpan={6} className="min-w-0 px-2 pb-2">
+                <EngineLine row={l.row} />
+                {l.note && <p data-catalog-note className="break-words text-[11px] text-zinc-500">{l.note}</p>}
+                {l.reason && <p data-catalog-unavailable className="break-words text-xs text-zinc-600 dark:text-zinc-300">{l.reason}</p>}
+                {open && <Detail l={l} uses={act.uses} shape={act.shape} />}</td></tr>}
+            </tbody>
+          );
+        })}
+      </table>
+    </div>
+  );
+}
+
+function useWide() {
+  const q = "(min-width: 900px)";
+  const [wide, setWide] = useState(() => typeof window !== "undefined" && window.matchMedia(q).matches);
+  useEffect(() => { const m = window.matchMedia(q); const f = () => setWide(m.matches); m.addEventListener("change", f); f(); return () => m.removeEventListener("change", f); }, []);
+  return wide;
 }
 
 export function RunpodCatalogPanel() {
@@ -187,6 +268,11 @@ export function RunpodCatalogPanel() {
   const show = useToasts((s) => s.show);
   const { data, isLoading, error } = useQuery({ queryKey: runpodCatalogKey, queryFn: fetchRunpodCatalog, staleTime: 60_000 });
   const [use, setUse] = useState("all");
+  const [shape, setShape] = useState<Shape>("pod");
+  const [sortKey, setSortKey] = useState<SortKey>("cost");
+  const [dir, setDir] = useState<1 | -1>(1);
+  const [openIds, setOpenIds] = useState<Set<string>>(new Set());
+  const wide = useWide();
   const [sheet, setSheet] = useState<{ row: CatalogRow; shape: Shape } | null>(null);
   const [evalRow, setEvalRow] = useState<CatalogRow | null>(null);
   const evals = useQuery({ queryKey: runpodEvalsKey, queryFn: fetchRunpodEvals, refetchInterval: (q) => (q.state.data?.running ? 3000 : false) });
@@ -198,7 +284,10 @@ export function RunpodCatalogPanel() {
   if (isLoading) return <Skeleton className="h-40 w-full" />;
   if (error || !data) return <p className="text-sm text-red-600">目録を読めませんでした</p>;
   const cat: RunpodCatalog = data;
-  const rows = cat.rows.filter((r) => use === "all" || r.use.includes(use));
+  const lines = cat.rows.filter((r) => use === "all" || r.use.includes(use)).map((r) => lineOf(r, shape)).sort((x, y) => (x.ok === y.ok ? compareLines(sortKey, dir)(x, y) : x.ok ? -1 : 1));
+  const toggle = (id: string) => setOpenIds((p) => { const n = new Set(p); if (n.has(id)) n.delete(id); else n.add(id); return n; });
+  const actions = (l: Line): RowActions => ({ shape, expert, uses: cat.uses, onPrepare: () => setSheet({ row: l.row, shape }), onEval: () => setEvalRow(l.row) });
+  const isOpen = (id: string) => expert || openIds.has(id);
   return (
     <div data-runpod-catalog className="min-w-0">
       <section className="mb-3 rounded-2xl border border-zinc-200 p-3 text-sm dark:border-zinc-800">
@@ -223,6 +312,21 @@ export function RunpodCatalogPanel() {
           </div>
         )}
       </section>
+      <div data-catalog-controls className="mb-3 flex min-w-0 flex-wrap items-center gap-2">
+        <div role="group" aria-label="形" className="flex rounded-full bg-zinc-100 p-0.5 dark:bg-zinc-800">
+          {(["pod", "serverless"] as const).map((k) => (
+            <button key={k} type="button" data-catalog-shape={k} aria-pressed={shape === k} onClick={() => setShape(k)}
+              className={`min-h-11 rounded-full px-4 text-xs font-medium ${shape === k ? "bg-accent-600 text-white" : ""}`}>{k === "pod" ? "Pod" : "サーバーレス"}</button>
+          ))}
+        </div>
+        <label className="flex shrink-0 items-center gap-1 text-xs">並べ替え
+          <select data-catalog-sort value={sortKey} onChange={(e) => setSortKey(e.target.value as SortKey)} className="min-h-11 rounded-xl border border-zinc-300 bg-white px-2 text-xs dark:border-zinc-700 dark:bg-zinc-900">
+            {Object.entries(SORTS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+          </select>
+        </label>
+        <button type="button" data-catalog-dir aria-label={dir === 1 ? "昇順（押すと降順）" : "降順（押すと昇順）"} onClick={() => setDir((d) => (d === 1 ? -1 : 1))}
+          className="min-h-11 shrink-0 whitespace-nowrap rounded-xl border border-zinc-300 px-2 text-xs dark:border-zinc-700">{dir === 1 ? "昇順↑" : "降順↓"}</button>
+      </div>
       <div className="mb-3 flex flex-wrap gap-2" role="group" aria-label="用途で絞る">
         {[["all", "すべて"], ...Object.entries(cat.uses)].map(([id, label]) => (
           <button key={id} type="button" aria-pressed={use === id} onClick={() => setUse(id)}
@@ -231,9 +335,9 @@ export function RunpodCatalogPanel() {
       </div>
       {evals.data?.running && <p data-eval-running className="mb-3 rounded-xl bg-accent-50 p-2 text-xs dark:bg-accent-900/20">試しに動かしています: {evals.data.running.title}（数分かかります。終わると Pod は自動で消えます）</p>}
       <EvalHistory items={evals.data?.history ?? []} />
-      <ul className="grid gap-3 lg:grid-cols-2">
-        {rows.map((r) => <RowCard key={r.id} row={r} uses={cat.uses} expert={expert} onPrepare={(shape) => setSheet({ row: r, shape })} onEval={() => setEvalRow(r)} />)}
-      </ul>
+      {wide
+        ? <TableRows lines={lines} a={actions} openIds={expert ? new Set(lines.map((l) => l.row.id)) : openIds} toggle={toggle} />
+        : <ul data-catalog-list className="grid gap-3">{lines.map((l) => <CardRow key={l.row.id} l={l} a={actions(l)} open={isOpen(l.row.id)} toggle={() => toggle(l.row.id)} />)}</ul>}
       {evalRow && <EvalSheet row={evalRow} onClose={() => setEvalRow(null)} />}
       {sheet && <PrepareSheet row={sheet.row} shape={sheet.shape} onClose={() => setSheet(null)} />}
     </div>
