@@ -5,11 +5,11 @@
 地図に無いルート（ゲートウェイの呼び出し元・MCP の道具・通知の種類・外部への出口・tmux への送り込み）は `backend/tests/test_route_map.py` が落とす。`./deck.sh route-verify` は、地図がコードの実際（実在・逆向き・守りの裏付け・地図の外の出口）と合っているかも確かめる。
 秘密（鍵の値）は書かない。「どこに保存されるか」だけを書く。
 
-- ルート: 179 本、ノード: 57 個
+- ルート: 180 本、ノード: 57 個
 
 ## 検証の結果（`./deck.sh route-verify`）
 
-- 検査 1115 件: 合格 1115・既知の不合格 0・新しい不合格 0
+- 検査 1123 件: 合格 1123・既知の不合格 0・新しい不合格 0
 - 守りなしのルート: `dev-test-run`
 
 | 検査 | 合格 | 既知の不合格 | 新しい不合格 |
@@ -17,11 +17,11 @@
 | `egress_call_internal_only` | 10 | 0 | 0 |
 | `egress_internal_only` | 26 | 0 | 0 |
 | `gateway_caller_exists` | 5 | 0 | 0 |
-| `guard` | 453 | 0 | 0 |
+| `guard` | 456 | 0 | 0 |
 | `llm_call_is_mapped` | 15 | 0 | 0 |
 | `mcp_tool_exists` | 65 | 0 | 0 |
 | `notify_kind_exists` | 24 | 0 | 0 |
-| `owner_exists` | 517 | 0 | 0 |
+| `owner_exists` | 522 | 0 | 0 |
 
 ## 守りの印（guards）
 
@@ -444,8 +444,8 @@ flowchart LR
 | `ext-github-research` | Workflow エンジン・Project Lab | GitHub | egress | GitHub の調査（リポジトリ・Issue の検索） | `confidential` `ssrf_guard` | `backend/app/workflows/github_research.py` |  |
 | `ext-hf-search` | モデル管理 | Hugging Face | egress | Hugging Face のモデル検索（Ollama 画面の検索も hf.search_models へ寄せた） | `confidential` `ssrf_guard` | `backend/app/models_mgmt/hf_search.py`<br>`backend/app/models_mgmt/hf.py`<br>`backend/app/models_mgmt/ollama.py` | 出口は hf._client(follow=True) = egress.pinned_client（HF のホストの中だけ・次のページの URL もリダイレクトも。トークンを別のホストへ送らない）。以前は素の httpx（follow_redirects=True） |
 | `ext-hf-catalog-details` | モデル管理 | Hugging Face | egress | Models の目録のカードを開いたときに、量子化ごとのファイルの大きさを読む（24 時間覚える） | `confidential` `ssrf_guard` | `backend/app/models_mgmt/catalog_details.py`<br>`backend/app/models_mgmt/hf.py` | 出口は hf（guarded transport）。秘密の会話・オフライン調査では止まる |
-| `ext-hf-download` | backend（FastAPI） | Hugging Face | egress | モデルの取得（目録・検索からの HuggingFace の metadata 問い合わせと resolve の本体。llama.cpp・Radiance・Sly-Radiance・Strata・Maya の全 5 ランタイムが共通の取得 Job を使い、停止・再開・取り消しも同じ道） | `auth` `audit` `path_check` `ssrf_guard` `confidential` | `backend/app/models_mgmt/hf.py`<br>`backend/app/models_mgmt/maya_s.py`<br>`backend/app/models_mgmt/strata.py`<br>`backend/app/models_mgmt/radiance.py`<br>`backend/app/models_mgmt/sly_radiance.py` | Maya の取得（maya_s._fetch_files）も 2026-11-29 から hf の CLI をやめ、同じ hf._download_file（Range で続きから）を使う。出口は guarded transport（web_collector/egress）: 名前解決→全アドレス検査→検査済み IP へ接続。redirect は自動で追わず各段を https か確認してから追う。metadata の問い合わせ・取得・再開の前に ensure_external_allowed（秘密の会話・オフライン調査では止まる）。量子化のサブフォルダは tree API で全片を列挙し、選んだ量子化だけを取得する。各ランタイムの最新版の確認（maya_s・strata・radiance・sly_radiance）は egress.pinned_get_sync（GitHub API・Docker Hub の固定ホスト・各段のリダイレクトを検査） |
-| `ext-runtime-fetch` | backend（FastAPI） | GitHub | egress | ランタイムの導入物（llama.cpp などの GitHub Releases・SHA256SUMS・本体）と、音声認識・reranker・TTS のモデルの取得（Hugging Face・GitHub・PyPI の固定ホスト） | `ssrf_guard` `confidential` | `backend/app/models_mgmt/release_assets.py`<br>`backend/app/workflows/asr.py`<br>`backend/app/workflows/cpu_reranker.py`<br>`backend/app/speech/supertonic.py`<br>`backend/app/web_collector/egress.py` | 出口は egress.pinned_client: guarded transport（検査済みの IP へ接続）に加え、リダイレクトの各段も https と許可ホストの中だけ。以前は素の httpx（follow_redirects=True） |
+| `ext-hf-download` | backend（FastAPI） | Hugging Face | egress | モデルの取得（目録・検索からの HuggingFace の metadata 問い合わせと resolve の本体。llama.cpp・Radiance・Sly-Radiance・Strata・Maya の全 5 ランタイムが共通の取得 Job を使い、停止・再開・取り消しも同じ道） | `auth` `audit` `path_check` `ssrf_guard` `confidential` | `backend/app/models_mgmt/hf.py`<br>`backend/app/models_mgmt/maya_s.py`<br>`backend/app/models_mgmt/strata.py`<br>`backend/app/models_mgmt/radiance.py`<br>`backend/app/models_mgmt/sly_radiance.py` | Maya の取得（maya_s._fetch_files）も 2026-11-29 から hf の CLI をやめ、同じ hf._download_file（Range で続きから）を使う。出口は guarded transport（web_collector/egress）: 名前解決→全アドレス検査→検査済み IP へ接続。redirect は自動で追わず各段を https か確認してから追う。metadata の問い合わせ・取得・再開の前に ensure_external_allowed（秘密の会話・オフライン調査では止まる）。量子化のサブフォルダは tree API で全片を列挙し、選んだ量子化だけを取得する。取る前に HF の安全の印（/api/models/<repo>/revision/<rev>?securityStatus=true。同じ egress・同じ ensure_external_allowed）を見て、unsafe なら取らない。取った後・登録の前に security/malware_scan.gate（pickle の import・safetensors/GGUF のヘッダ・LFS の sha256・ClamAV があれば）を通し、危険なら隔離（.quarantine）して登録しない（2026-12-05・docs/design-malware-scan.md）。各ランタイムの最新版の確認（maya_s・strata・radiance・sly_radiance）は egress.pinned_get_sync（GitHub API・Docker Hub の固定ホスト・各段のリダイレクトを検査） |
+| `ext-runtime-fetch` | backend（FastAPI） | GitHub | egress | ランタイムの導入物（llama.cpp などの GitHub Releases・SHA256SUMS・本体）と、音声認識・reranker・TTS のモデルの取得（Hugging Face・GitHub・PyPI の固定ホスト） | `ssrf_guard` `confidential` | `backend/app/models_mgmt/release_assets.py`<br>`backend/app/workflows/asr.py`<br>`backend/app/workflows/cpu_reranker.py`<br>`backend/app/speech/supertonic.py`<br>`backend/app/web_collector/egress.py` | 出口は egress.pinned_client: guarded transport（検査済みの IP へ接続）に加え、リダイレクトの各段も https と許可ホストの中だけ。以前は素の httpx（follow_redirects=True）。llama.cpp の導入物は展開の前に malware_scan.scan_release_archive（ClamAV があれば・公開 SHA256 が無ければ記録）。音声・reranker・TTS は固定 sha256 で照合済み |
 | `skills-fetch` | backend（FastAPI） | GitHub | egress | スキルの取り込み（GitHub の commit 固定の tarball。読むだけ。取り込んだものは隔離の置き場へ置き、静的な検査と管理者の許可の後でだけスキルの置き場へ入れる） | `ssrf_guard` `approval` `audit` | `backend/app/skills/fetch.py`<br>`backend/app/skills/registry.py`<br>`backend/app/skills/router.py`<br>`backend/app/skills/sources.py`<br>`backend/app/web_collector/egress.py` | 出口は egress.pinned_get_sync（宛先は github.com → codeload.github.com だけ・https・リダイレクトの各段も検査・上限 80MB）。段 3: 足したスキル（GitHub の URL・ライブラリ）と更新の新しい版もこの取得を通る（commit 固定・SKILL.md のあるフォルダだけ）。以前の registry._clone_git は git を subprocess で直に呼び、この関所を通っていなかった（docs/ISSUES.md）。ref は 40 桁の commit だけ（branch・tag は受けない）。展開は `..`・symlink 経由の書き込み・hardlink を断る。取得を始める操作は管理者（settings.manage）の POST /skills/{id}/intake か目録の導入だけで、監査（skill.intake・skill.approve）に残る |
 | `skills-source-api` | backend（FastAPI） | GitHub | egress | スキルの出どころの調べ（GitHub の API の読み取りだけ: branch・tag を commit に直す・木から SKILL.md のあるフォルダを一覧にする・更新の新しい commit の確認。ライブラリの一覧は 1 日覚える） | `ssrf_guard` `approval` `audit` | `backend/app/skills/fetch.py`<br>`backend/app/skills/sources.py`<br>`backend/app/skills/registry.py`<br>`backend/app/skills/router.py`<br>`backend/app/web_collector/egress.py` | 出口は egress.pinned_get_sync（宛先は api.github.com だけ・https・各段の検査・上限 8MB）。中身は取らない（取るのは skills-fetch の commit 固定の archive だけ）。GitHub の API は認証なしで 1 時間 60 回までなので、一覧は 1 日覚え、更新の確認は利用者が押したときだけ（自動では確かめない）。ライブラリの既定は anthropics/skills と obra/superpowers（足す・消すは管理者）。監査 skill.source_preview・skill.library_read・skill.check_update |
 | `skills-asset-fetch` | backend（FastAPI） | PyPI・npm | egress | スキルが使う部品（Papercraft の three.js）の取得: npm の registry だけ。最初の 1 回（目録が固定した r187）と、設定のスキルの欄の「更新」を押したときだけ | `ssrf_guard` `approval` `audit` | `backend/app/skills/assets.py`<br>`backend/app/skills/views.py`<br>`backend/app/skills/router.py`<br>`backend/app/skills/registry.py`<br>`backend/app/skills/capture_support.py`<br>`backend/app/web_collector/egress.py` | 出口は egress.pinned_get_sync（宛先は registry.npmjs.org だけ・https・各段の検査・メタデータ 2MB・tarball 40MB）。registry の dist.integrity（sha512）と tarball を照らし、使う 3 ファイル（three.module.js・three.core.js・LICENSE）だけを取り出す。最初の版は sha256 も目録の固定値と照らす（合わなければ置かない）。更新は自動では走らない（管理者 settings.manage が押したときだけ）: 隔離へ取る → 差分（版・大きさ・sha256・変わった行）→ 静的な検査（LLM は使わない）→ 許可で入れ替え。前の版は残し、戻せる。置いた部品は読み取り専用で、渡すときは skills/views.py が雛形の CDN の行を置き場への相対パスへ向けた写しを作る（本体は書き換えない・箱の許可リストに cdn は足さない）。capture_support はネットワークなしの箱を起こして playwright・Chrome・ffmpeg の有無を数えるだけ（何も取得しない）。監査 skill.asset_update・skill.asset_approve・skill.asset_rollback |
@@ -512,12 +512,13 @@ flowchart LR
 | `notify-webpush` | 通知の入口（notify_event） | Web Push（Apple・Google の push service） | egress | Web Push（RFC 8291 暗号化・VAPID）。利用者ごとの設定・お休みモードを通ってから | `approval` `ssrf_guard` `no_secrets` | `backend/app/alerts/events.py`<br>`backend/app/alerts/webpush.py` | 送り先は既知の push service だけ。通知の文は Apple・Google の中継を通るので短く、秘密を載せない |
 | `notify-channels` | backend（FastAPI） | Discord・Slack・メール | egress | 通知チャンネル（Discord・Slack・メール）への送信 | `approval` `no_secrets` `ssrf_guard` | `backend/app/alerts/notify.py`<br>`backend/app/alerts/router.py` | 送り先の URL・認証は暗号化して保存（保存は alerts/router.py）。Webhook の出口は egress.guarded_client: 内部のアドレス（ループバック・LAN・メタデータ）へは出ず、LAN の機器へ送るときだけ管理者が設定 egress.lan_allowed_hosts に書く。リダイレクトは辿らない。秘密の会話のスコープでは止まる |
 
-### 箱（開発用の作業場）とホストの中継（18 本）
+### 箱（開発用の作業場）とホストの中継（19 本）
 
 ```mermaid
 flowchart LR
   frontend["画面（frontend / React）"]
   backend["backend（FastAPI）"]
+  news_hub["Noesis"]
   egress_proxy["外向きの許可リスト proxy（egress_proxy。CLI の種類ごと）"]
   skill_store["導入したスキルの置き場（data/skills/versions と、台本を除いた写し delivered）"]
   gateway["LLM ゲートウェイ（/api/v1/llm/v1）"]
@@ -531,6 +532,7 @@ flowchart LR
   mcp["ControlDeck の MCP サーバー"]
   host_usb["ホストの USB 機器（/sys と /dev）と usbmuxd のソケット"]
   frontend -->|"sbx-ops-level (api)"| backend
+  backend -->|"skills-ledger (api)"| news_hub
   egress_proxy -->|"skills-watch-egress (file)"| skill_store
   gateway -->|"skills-watch-gate (file)"| skill_store
   frontend -->|"skills-watch-ui (api)"| backend
@@ -553,6 +555,7 @@ flowchart LR
 | id | from | to | channel | 流れるもの | guards | owner | 備考 |
 |---|---|---|---|---|---|---|---|
 | `sbx-ops-level` | 画面（frontend / React） | backend（FastAPI） | api | 作業場の本番の道具の段階（付けない・読むだけ・読む + 操作）を管理者が切り替える | `auth` `audit` `approval` | `backend/app/integrations/opencode/router.py`<br>`backend/app/maintenance/workspaces.py`<br>`backend/app/maintenance/sandbox.py` | settings.manage だけ（監査 opencode.workspace.ops）。箱の中の AI は呼べない。変えると古い設定の中継を止め、次の利用で今の段階で起こし直す |
+| `skills-ledger` | backend（FastAPI） | Noesis | api | スキルの台帳（段 3）: 導入・出どころ・検査の要約・許可・停止スイッチの記録の読み書きを Noesis の台帳へ向ける（フラグ ledger.mode。既定は今の state.json）。使った記録は送り箱経由で板の skill_use へ | `auth` `no_secrets` `audit` | `backend/app/skills/ledger.py`<br>`backend/app/skills/registry.py`<br>`backend/app/skills/delivery.py`<br>`backend/app/skills/router.py`<br>`backend/app/board/outbox.py` | news/hub_link.call の 1 本（新しい経路なし）。変えた分だけを rev の比較つきで書く・届かない間の読みは最後の写しで続け、書き換えはファイルを動かす前に断る。停止スイッチと無効化だけは手元に先に効かせて後で写す（守りを弱めない）。検査・許可・配り・外への通信の許可リストの強制は手元に残る。隔離の置き場の所見の全文は Noesis へ送らない。移行は dry-run が既定・switch で退避（消さない）・finalize で消す |
 | `skills-watch-egress` | 外向きの許可リスト proxy（egress_proxy。CLI の種類ごと） | 導入したスキルの置き場（data/skills/versions と、台本を除いた写し delivered） | file | 箱が断った宛先（egress/denied.jsonl）と、その実行に渡していたスキルを結んで記録する（段 7。専用の proxy の実行は run で、共有の proxy は実行の間の時刻で）。診断の「スキル」欄・ホームの要対応へ出す | `audit` `no_secrets` | `backend/app/skills/watch.py`<br>`backend/app/maintenance/cli_box.py`<br>`backend/app/maintenance/egress_proxy.py` | 宛先は host だけ記録（本文は見ない）。同じ種類・同じスキルは 1 行にまとめ、既読にできる。監査 skill.block。実行は止めない（止めるのは無効・全部止めるスイッチ） |
 | `skills-watch-gate` | LLM ゲートウェイ（/api/v1/llm/v1） | 導入したスキルの置き場（data/skills/versions と、台本を除いた写し delivered） | file | 守る資料の関所（content_guard・skill の本文の関所）が断った実行で使われていたスキルに印を付ける（段 7。因果は断定せず「この実行で使われていた」とだけ出す） | `audit` `content_fingerprint` | `backend/app/skills/watch.py`<br>`backend/app/models_mgmt/content_guard.py`<br>`backend/app/skills/serve.py`<br>`backend/app/skills/delivery.py` | 新しい関所は足さない（関所は道の側にある）。ここは断った事実と、動いていた実行のスキルを結ぶだけ。監査 skill.block |
 | `skills-watch-ui` | 画面（frontend / React） | backend（FastAPI） | api | 診断の「スキル」欄・要対応（既読）・導入済みの再検査・外のスキルを全部止めるスイッチ（確認つき）。ハッシュの不一致の自動無効も知らせに出る（段 7） | `auth` `audit` | `backend/app/skills/router.py`<br>`backend/app/skills/watch.py`<br>`backend/app/diagnostics/router.py`<br>`backend/app/alerts/home_notice.py` | 監査 skill.kill_switch・skill.rescan・skill.block。再検査は静的だけ（検査の決まりの版が変わったとき起動時に 1 回・診断のボタン）。外のスキルが不合格になったら自動で無効にする（同梱は知らせるだけ） |
