@@ -13,7 +13,7 @@ from app.audit import service as audit
 from app.database import get_db
 from app.models import User
 from app.security.deps import require_permission
-from app.skills import assets, capture_support, checks, registry, sources, watch
+from app.skills import assets, capture_support, checks, ledger, registry, sources, watch
 
 router = APIRouter(prefix="/skills", tags=["skills"])
 
@@ -90,6 +90,51 @@ def preview_folder(body: FolderPreviewBody, user: User = Depends(require_permiss
                 "fingerprint": sources.folder_fingerprint(folder)}
     except sources.SourceError as exc:
         raise _fail(exc) from exc
+
+
+class LedgerMigrateBody(BaseModel):
+    apply: bool = False          # 既定は計画だけ（何も書かない）
+    replace: bool = False        # 台帳に別の内容があるとき置き換える（直前の台帳は Noesis に写しが残る）
+
+
+class LedgerSwitchBody(BaseModel):
+    to: str = Field(pattern="^(local|noesis)$")
+
+
+@router.get("/ledger")
+def ledger_status(user: User = Depends(require_permission("settings.manage"))):
+    """スキルの台帳の向き（local＝手元の state.json・noesis＝Noesis の台帳）と、届くか・移行の状態。"""
+    return ledger.status()
+
+
+@router.post("/ledger/migrate")
+def ledger_migrate(body: LedgerMigrateBody, request: Request, db: Session = Depends(get_db), user: User = Depends(require_permission("settings.manage"))):
+    try:
+        out = ledger.migrate(apply=body.apply, replace=body.replace, by=user.username)
+    except ledger.LedgerError as exc:
+        raise _fail(exc) from exc
+    audit.record(db, "skill.ledger_migrate", user=user, resource_type="skill", resource_id="ledger", request=request, metadata={"apply": body.apply, "status": out.get("status")})
+    return out
+
+
+@router.post("/ledger/switch")
+def ledger_switch(body: LedgerSwitchBody, request: Request, db: Session = Depends(get_db), user: User = Depends(require_permission("settings.manage"))):
+    try:
+        out = ledger.switch(body.to, by=user.username)
+    except ledger.LedgerError as exc:
+        raise _fail(exc) from exc
+    audit.record(db, "skill.ledger_switch", user=user, resource_type="skill", resource_id="ledger", request=request, metadata={"to": body.to})
+    return out
+
+
+@router.post("/ledger/finalize")
+def ledger_finalize(request: Request, db: Session = Depends(get_db), user: User = Depends(require_permission("settings.manage"))):
+    try:
+        out = ledger.finalize()
+    except ledger.LedgerError as exc:
+        raise _fail(exc) from exc
+    audit.record(db, "skill.ledger_finalize", user=user, resource_type="skill", resource_id="ledger", request=request, metadata=out)
+    return out
 
 
 @router.get("/libraries")

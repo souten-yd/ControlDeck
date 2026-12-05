@@ -1,5 +1,12 @@
 # 実装状況
 
+## 2026-12-05 分散の掲示板 段 3: スキルの台帳を Noesis へ
+
+- 目的: 利用者の決定（台帳は Noesis の中・独自の台帳は移したら消す・ダウンロードは変えない・自作は磨き込み可・使った結果を記録して再評価）。設計は `docs/design-skill-ledger.md`（ControlDeck と Noesis の役割の分け方・移行と戻し方）。
+- ControlDeck: `skills/ledger.py`（向きのフラグ・台帳の読み書き・届かない間の読みの写し・停止/無効化の手元の上書き・使った記録・移行 migrate→switch→finalize）。registry の `_read_state/_write_state` をここへ向けた（既定は local＝今のまま）。API `/api/v1/skills/ledger*`。渡したとき `delivery.record_use`・箱の終了時 `cli_box` が板の skill_use を送り箱へ。route_map に `skills-ledger`。
+- Noesis（別 PR・feat/skills-registry）: 表 skill_docs・skill_versions・API・評価・画面 `/skills`・突き合わせ。
+- 試験: `backend/tests/test_skill_ledger.py`（6 件）。**本番の移行は未実施**（司令塔が行う）。未対応は設計書 7 節。
+
 ## 2026-12-05 DeepResearch 段 4: 引用の専任の段（dr_citation・既定 切）
 
 - 目的: 基準値で最も弱かった引用先と事実の一致（C.Acc 平均 0.42）を上げる。`research_citation_stage.py`: 支持されない主張を別の出典で付け直す・できなければ外して弱める・一部だけ支持は文言を根拠へ合わせる。推測で付けない・数値を直さない。主張ごとの根拠の箇所を返し、画面の「主張ごとの根拠」で印を押すと抜粋が出る（`ClaimEvidence.tsx`）。

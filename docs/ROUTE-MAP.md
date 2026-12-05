@@ -5,11 +5,11 @@
 地図に無いルート（ゲートウェイの呼び出し元・MCP の道具・通知の種類・外部への出口・tmux への送り込み）は `backend/tests/test_route_map.py` が落とす。`./deck.sh route-verify` は、地図がコードの実際（実在・逆向き・守りの裏付け・地図の外の出口）と合っているかも確かめる。
 秘密（鍵の値）は書かない。「どこに保存されるか」だけを書く。
 
-- ルート: 177 本、ノード: 57 個
+- ルート: 178 本、ノード: 57 個
 
 ## 検証の結果（`./deck.sh route-verify`）
 
-- 検査 1091 件: 合格 1091・既知の不合格 0・新しい不合格 0
+- 検査 1099 件: 合格 1099・既知の不合格 0・新しい不合格 0
 - 守りなしのルート: `dev-test-run`
 
 | 検査 | 合格 | 既知の不合格 | 新しい不合格 |
@@ -17,11 +17,11 @@
 | `egress_call_internal_only` | 10 | 0 | 0 |
 | `egress_internal_only` | 26 | 0 | 0 |
 | `gateway_caller_exists` | 5 | 0 | 0 |
-| `guard` | 443 | 0 | 0 |
+| `guard` | 446 | 0 | 0 |
 | `llm_call_is_mapped` | 15 | 0 | 0 |
 | `mcp_tool_exists` | 64 | 0 | 0 |
 | `notify_kind_exists` | 24 | 0 | 0 |
-| `owner_exists` | 504 | 0 | 0 |
+| `owner_exists` | 509 | 0 | 0 |
 
 ## 守りの印（guards）
 
@@ -508,12 +508,13 @@ flowchart LR
 | `notify-webpush` | 通知の入口（notify_event） | Web Push（Apple・Google の push service） | egress | Web Push（RFC 8291 暗号化・VAPID）。利用者ごとの設定・お休みモードを通ってから | `approval` `ssrf_guard` `no_secrets` | `backend/app/alerts/events.py`<br>`backend/app/alerts/webpush.py` | 送り先は既知の push service だけ。通知の文は Apple・Google の中継を通るので短く、秘密を載せない |
 | `notify-channels` | backend（FastAPI） | Discord・Slack・メール | egress | 通知チャンネル（Discord・Slack・メール）への送信 | `approval` `no_secrets` `ssrf_guard` | `backend/app/alerts/notify.py`<br>`backend/app/alerts/router.py` | 送り先の URL・認証は暗号化して保存（保存は alerts/router.py）。Webhook の出口は egress.guarded_client: 内部のアドレス（ループバック・LAN・メタデータ）へは出ず、LAN の機器へ送るときだけ管理者が設定 egress.lan_allowed_hosts に書く。リダイレクトは辿らない。秘密の会話のスコープでは止まる |
 
-### 箱（開発用の作業場）とホストの中継（18 本）
+### 箱（開発用の作業場）とホストの中継（19 本）
 
 ```mermaid
 flowchart LR
   frontend["画面（frontend / React）"]
   backend["backend（FastAPI）"]
+  news_hub["Noesis"]
   egress_proxy["外向きの許可リスト proxy（egress_proxy。CLI の種類ごと）"]
   skill_store["導入したスキルの置き場（data/skills/versions と、台本を除いた写し delivered）"]
   gateway["LLM ゲートウェイ（/api/v1/llm/v1）"]
@@ -527,6 +528,7 @@ flowchart LR
   mcp["ControlDeck の MCP サーバー"]
   host_usb["ホストの USB 機器（/sys と /dev）と usbmuxd のソケット"]
   frontend -->|"sbx-ops-level (api)"| backend
+  backend -->|"skills-ledger (api)"| news_hub
   egress_proxy -->|"skills-watch-egress (file)"| skill_store
   gateway -->|"skills-watch-gate (file)"| skill_store
   frontend -->|"skills-watch-ui (api)"| backend
@@ -549,6 +551,7 @@ flowchart LR
 | id | from | to | channel | 流れるもの | guards | owner | 備考 |
 |---|---|---|---|---|---|---|---|
 | `sbx-ops-level` | 画面（frontend / React） | backend（FastAPI） | api | 作業場の本番の道具の段階（付けない・読むだけ・読む + 操作）を管理者が切り替える | `auth` `audit` `approval` | `backend/app/integrations/opencode/router.py`<br>`backend/app/maintenance/workspaces.py`<br>`backend/app/maintenance/sandbox.py` | settings.manage だけ（監査 opencode.workspace.ops）。箱の中の AI は呼べない。変えると古い設定の中継を止め、次の利用で今の段階で起こし直す |
+| `skills-ledger` | backend（FastAPI） | Noesis | api | スキルの台帳（段 3）: 導入・出どころ・検査の要約・許可・停止スイッチの記録の読み書きを Noesis の台帳へ向ける（フラグ ledger.mode。既定は今の state.json）。使った記録は送り箱経由で板の skill_use へ | `auth` `no_secrets` `audit` | `backend/app/skills/ledger.py`<br>`backend/app/skills/registry.py`<br>`backend/app/skills/delivery.py`<br>`backend/app/skills/router.py`<br>`backend/app/board/outbox.py` | news/hub_link.call の 1 本（新しい経路なし）。変えた分だけを rev の比較つきで書く・届かない間の読みは最後の写しで続け、書き換えはファイルを動かす前に断る。停止スイッチと無効化だけは手元に先に効かせて後で写す（守りを弱めない）。検査・許可・配り・外への通信の許可リストの強制は手元に残る。隔離の置き場の所見の全文は Noesis へ送らない。移行は dry-run が既定・switch で退避（消さない）・finalize で消す |
 | `skills-watch-egress` | 外向きの許可リスト proxy（egress_proxy。CLI の種類ごと） | 導入したスキルの置き場（data/skills/versions と、台本を除いた写し delivered） | file | 箱が断った宛先（egress/denied.jsonl）と、その実行に渡していたスキルを結んで記録する（段 7。専用の proxy の実行は run で、共有の proxy は実行の間の時刻で）。診断の「スキル」欄・ホームの要対応へ出す | `audit` `no_secrets` | `backend/app/skills/watch.py`<br>`backend/app/maintenance/cli_box.py`<br>`backend/app/maintenance/egress_proxy.py` | 宛先は host だけ記録（本文は見ない）。同じ種類・同じスキルは 1 行にまとめ、既読にできる。監査 skill.block。実行は止めない（止めるのは無効・全部止めるスイッチ） |
 | `skills-watch-gate` | LLM ゲートウェイ（/api/v1/llm/v1） | 導入したスキルの置き場（data/skills/versions と、台本を除いた写し delivered） | file | 守る資料の関所（content_guard・skill の本文の関所）が断った実行で使われていたスキルに印を付ける（段 7。因果は断定せず「この実行で使われていた」とだけ出す） | `audit` `content_fingerprint` | `backend/app/skills/watch.py`<br>`backend/app/models_mgmt/content_guard.py`<br>`backend/app/skills/serve.py`<br>`backend/app/skills/delivery.py` | 新しい関所は足さない（関所は道の側にある）。ここは断った事実と、動いていた実行のスキルを結ぶだけ。監査 skill.block |
 | `skills-watch-ui` | 画面（frontend / React） | backend（FastAPI） | api | 診断の「スキル」欄・要対応（既読）・導入済みの再検査・外のスキルを全部止めるスイッチ（確認つき）。ハッシュの不一致の自動無効も知らせに出る（段 7） | `auth` `audit` | `backend/app/skills/router.py`<br>`backend/app/skills/watch.py`<br>`backend/app/diagnostics/router.py`<br>`backend/app/alerts/home_notice.py` | 監査 skill.kill_switch・skill.rescan・skill.block。再検査は静的だけ（検査の決まりの版が変わったとき起動時に 1 回・診断のボタン）。外のスキルが不合格になったら自動で無効にする（同梱は知らせるだけ） |
