@@ -28,7 +28,8 @@ MAX_EXTRA = 30
 LIMITS = {"read_per_aspect": (2, 10, 5), "max_sources": (5, 30, 20), "llm_parallel": (0, 8, 0), "llm_reserve": (0, 4, 0),
           "verify_minutes": (1, 120, 20),
           # Deep Research の製品並み化（docs/PLAN-deepresearch-product-level.md）。0=従来どおり（既定）・1=入。環境変数 CD_DR_<名前>=0/1 が設定より優先（物差しの入・切の比較用）
-          "dr_context": (0, 1, 0), "dr_search": (0, 1, 0), "dr_writing": (0, 1, 0), "dr_citation": (0, 1, 0)}   # 名前: (最小, 最大, 既定)
+          "dr_context": (0, 1, 0), "dr_search": (0, 1, 0), "dr_writing": (0, 1, 0), "dr_citation": (0, 1, 0),
+          "dr_scale": (0, 1, 0), "dr_roles": (0, 1, 0), "dr_plan_confirm": (0, 1, 0)}   # 名前: (最小, 最大, 既定)
 
 
 class ResearchKeyError(ValueError):
@@ -122,6 +123,31 @@ def flag(name: str) -> bool:
     return bool(limits().get(name, LIMITS[name][2]))
 
 
+ROLES = ("search", "extract", "verify", "write")   # 段 5: 検索の語の生成（計画・不足の評価）・資料の抜き出し（学びのメモ）・照合（検証・引用）・執筆（章・編集）
+_ROLE_MODEL = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/@+\- ]{0,119}$")
+
+
+def roles() -> dict[str, str]:
+    """段ごとのモデル名（空＝今のモデル）。フラグ dr_roles が入のときだけ使われる。"""
+    raw = _load().get("roles", {})
+    return {r: str(raw.get(r) or "") for r in ROLES}
+
+
+def set_roles(values: dict[str, str]) -> None:
+    cleaned = {}
+    for name, value in values.items():
+        if name not in ROLES:
+            raise ResearchKeyError("知らない項目です")
+        text = str(value or "").strip()
+        if text and not _ROLE_MODEL.match(text):
+            raise ResearchKeyError("モデル名として使えません（英数字と . _ : / @ + - だけ）")
+        cleaned[name] = text
+    with _lock:
+        raw = _load()
+        raw["roles"] = {**raw.get("roles", {}), **cleaned}
+        _save(raw)
+
+
 def set_limits(values: dict[str, str]) -> None:
     """読むページ数・出典の上限を保存する（範囲外・数字でない値は拒む）。"""
     cleaned = {}
@@ -146,4 +172,11 @@ def reset_limits() -> None:
     with _lock:
         raw = _load()
         raw.pop("limits", None)
+        _save(raw)
+
+
+def reset_roles() -> None:
+    with _lock:
+        raw = _load()
+        raw.pop("roles", None)
         _save(raw)

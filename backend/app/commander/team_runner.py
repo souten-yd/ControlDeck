@@ -335,6 +335,20 @@ def _bridge_spec(run, spec: dict) -> dict:
     return {"url": run.relay_url(urlparse(str(spec["url"])).path), "token": "box"}
 
 
+def _scope_hooks(run, tools_mcp: dict | None, readonly: bool) -> dict:
+    """掲示板の担当範囲の外の編集を見張る hook（Claude の PreToolUse）。書かない担い手・ControlDeck の道具の無い実行・切のときは空。"""
+    if readonly or not tools_mcp:
+        return {}
+    try:
+        from app.board import scope_guard, swarm_claim
+
+        link = swarm_claim.link_of(str(tools_mcp["team"]), int(tools_mcp["task"]))
+        return scope_guard.stage(run.sock_dir, {"paths": link["paths"]} if link else None)
+    except Exception:  # noqa: BLE001 - 見張りの不具合で実行を止めない
+        logger.exception("担当範囲の hook を用意できませんでした")
+        return {}
+
+
 def _build_boxed(run, cli_id: str, exe: str, member: dict, text: str, cwd: Path, last_file: Path, *, mcp: dict | None,
                  readonly: bool, tools_mcp: dict | None, model: str, effort: str):
     from urllib.parse import urlparse
@@ -349,7 +363,7 @@ def _build_boxed(run, cli_id: str, exe: str, member: dict, text: str, cwd: Path,
     if cli_id == "claude":
         argv = [exe, "-p", text, "--output-format", "stream-json", "--verbose", "--permission-prompts", "none",
                 # 定額のログインだけ（API キーは使わない。accounts.CLAUDE_SUBSCRIPTION_SETTINGS）
-                "--settings", json.dumps(accounts.CLAUDE_SUBSCRIPTION_SETTINGS)]
+                "--settings", json.dumps({**accounts.CLAUDE_SUBSCRIPTION_SETTINGS, **_scope_hooks(run, tools_mcp, readonly)})]
 
         def write_mcp(name: str, spec: dict) -> Path:
             config = run.sock_dir / "mcp.json"
@@ -939,6 +953,12 @@ def _worker(team_id: str, task_id: int, run_id: str, member: dict, text: str, cw
                 runpod_team.touch_after_run(str(member.get("model") or ""))   # 止めるまでの時計はここから数える
             except Exception:  # noqa: BLE001
                 logger.exception("RunPod の時計を戻せませんでした")
+        try:      # 板の仕事に結び付いた実行だけ: 担当範囲の監査・環境と費用の記録（結び付かなければ何もしない）
+            from app.board import run_record
+
+            run_record.after_run(team_id, task_id, member, result, cwd, stopped)
+        except Exception:  # noqa: BLE001 - 記録の失敗で実行の結果を壊さない
+            logger.exception("板への記録に失敗しました")
         followup = _complete(team_id, task_id, run_id, member, result, stopped)
     finally:
         with _active_lock:
