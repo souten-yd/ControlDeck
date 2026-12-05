@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 414 ファイル、4590 テスト（目的の未記入 7 ファイル）
+- backend: 414 ファイル、4594 テスト（目的の未記入 7 ファイル）
 - E2E: 198 spec、510 テスト
 
 ## backend（backend/tests）
@@ -596,6 +596,7 @@
 - `test_gate_log_becomes_outcome_posts_once`
 - `test_old_runs_are_not_backfilled`
 - `test_post_merge_fix_links_follow_dev_metrics_rule`
+- `test_gate_bodies_carry_work_key_and_shape_noesis_reads`
 - `test_requeue_dead_only_for_role_reason`
 - `test_heartbeat_extends_only_while_holder_is_active`
 - `test_heartbeat_touch_keeps_it_alive_and_cap_stops_it`
@@ -608,6 +609,8 @@
 
 - `test_fingerprint_ignores_volatile_parts_but_not_the_cause`
 - `test_gate_failure_then_pass_becomes_occurrence_and_fix`
+- `test_records_carry_work_keys_for_board_threads`
+- `test_board_post_tool_accepts_and_validates_work_key`
 - `test_ledger_failures_skip_flaky_and_link_fixed_commit`
 - `test_events_and_post_merge_fixes`
 - `test_ingest_goes_through_outbox_once_and_guard`
@@ -2873,6 +2876,7 @@
 - `test_sqlite_is_refused_on_network_filesystems`
 - `test_unmounted_target_is_not_written_and_blobs_move_later`
 - `test_backup_verify_and_restore_to_an_empty_directory`
+- `test_concurrent_config_writes_do_not_collide_on_tmp_name` — 目的: 設定の書き込み（save・_write_raw）を複数のスレッドが同時に行っても FileNotFoundError にならず、設定が壊れないこと。
 
 ### backend/tests/test_knowledge_store.py
 
@@ -8172,7 +8176,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 612・試験 5100・目的の未記入 2（ラベル無しの従来の説明 178・対象を書いていない 406）
+- 試験ファイル 612・試験 5104・目的の未記入 2（ラベル無しの従来の説明 177・対象を書いていない 406）
 - 対象が消えた試験（統廃合の候補）: 26 件
 
   - `backend/tests/test_commander_team_defaults.py`: `api:PUT /commander/settings/team-default-values`（api の一覧に無い（消えた・改名した））
@@ -8214,6 +8218,7 @@
 | `assistant` | 6 | 44 |
 | `auth-access` | 16 | 48 |
 | `board` | 0 | 4 |
+| `companion` | 0 | 1 |
 | `diagnostics` | 3 | 13 |
 | `features-registry` | 10 | 19 |
 | `files` | 2 | 6 |
@@ -8232,7 +8237,7 @@
 | `project-lab` | 5 | 15 |
 | `remote` | 2 | 3 |
 | `route-map` | 0 | 1 |
-| `self-update` | 4 | 93 |
+| `self-update` | 4 | 94 |
 | `settings` | 2 | 15 |
 | `shell` | 3 | 1 |
 | `skills` | 1 | 8 |
