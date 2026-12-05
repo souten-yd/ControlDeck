@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 424 ファイル、4711 テスト（目的の未記入 7 ファイル）
+- backend: 426 ファイル、4730 テスト（目的の未記入 7 ファイル）
 - E2E: 202 spec、516 テスト
 
 ## backend（backend/tests）
@@ -1036,6 +1036,21 @@
 - `test_console_list_carries_state_and_last_line` — コンソールの一覧に状態・最後の行・上限の行が付く（画面は tmux の capture-pane）。
 - `test_narrow_screen_with_queued_message_is_still_working` — 幅が狭くて中断の案内が切れても、作業中の行（記号＋動詞…＋経過時間）で作業中と判定する。
 
+### backend/tests/test_commander_team_capabilities.py
+
+目的: Nexarch の能力（capability）による担い手の選び方の試験。 目的: 2026-12-05 実使用の不具合（画像生成を、読むだけの review の Codex に振って成果物を保存できず blocked／implement が全部 OpenCode で Codex に任せられず blocked）を仕組みで防ぐ。 - needs の無い仕事は従来どおり（GLM → 無料 → ローカルの順）。能力専用の Codex（only_if_needed）は使わない・引き継ぎ先にもしない。 - needs: image_generation の仕事は Codex の担い手へ行く。読むだけの段に置かれても書ける役へ移す。 - 書ける役のどこにも満たす担い手がいなければ、blocked ではなく理由つき（設定の役割に Codex を足す）で断る／待つ。 - 既定の implement の secondary に Codex が 1 つ入る（既存の順序は保つ）。 根拠: 利用者（2026-12-05）「改善修正をチームを組織してすぐ対応して」。CLI は呼ばない（模擬）。
+
+- `test_without_needs_the_order_is_unchanged_and_codex_for_needs_is_skipped`
+- `test_image_generation_goes_to_a_codex_endpoint`
+- `test_readonly_task_is_not_moved_and_reports_no_capable_endpoint` — 読むだけの役（review の Codex は満たすが）に、読むだけの仕事として置かれた needs 付きの仕事は書ける役へ移さない。
+- `test_non_readonly_task_moves_to_another_writable_role_that_can`
+- `test_no_writable_role_can_means_nocap_not_blocked`
+- `test_clean_needs_rejects_unknown_capability`
+- `test_make_task_moves_a_readonly_tier_to_a_writable_role_with_the_capability`
+- `test_make_task_explains_when_no_writable_role_can`
+- `test_delegate_tool_rejects_unknown_needs`
+- `test_suggested_implement_has_codex_for_needs_last`
+
 ### backend/tests/test_commander_team_check_errors.py
 
 目的: Nexarch の AI チーム: 確認のコマンドの誤りと、同じ失敗の繰り返しの試験（2026-11-29）。 目的: 「コードは正しいのに確認のコマンドが間違っていて、担い手が直せないまま再挑戦を繰り返す」罠を塞ぐ。 - `deck.sh test` に `backend/tests/...` と書いても動く（deck.sh と、確認を組む側の両方で backend/ を外す）。 - 落ちた確認を「コードの不合格」と「確認のコマンドの誤り」に分ける（pytest の終了コード 4・5・127 など）。誤りなら担い手へ再挑戦させず、 blocked（check_command_error）でリーダーへ渡し、画面の履歴にも出す。リーダーは fix_checks で確認を直して確かめ直せる。 - 前回と同じ指紋の失敗は、残りの再挑戦を使わずリーダーへ回す（same_failure）。リーダーの「もう一度」も、同じ指紋が 2 巡続き指示も同じなら 警告を返して再送しない。 - 本当の不合格で再挑戦が尽きたら一度だけ、より強い担い手（hard の役割の候補の順で前のもの）へ格上げする。local_only はローカルの中だけ。 根拠: 2026-11-29 本番のチーム t28316bd5 の仕事 #2。`./deck.sh test backend/tests/...` が終了コード 4 で落ち、コードは正しいのに 4 巡（実行 24 回・約 17 分）を空費した（docs/ISSUES.md）。
@@ -1105,6 +1120,20 @@
 - `test_drop_and_finish_and_close_clear_stale_tasks` — 取り下げ（dropped）: 別の仕事でやり直した・使わなかった仕事を、警告と段の数から外す。finish(done) と「閉じる」は
 - `test_model_label_names_who_works` — 担い手のわかりやすいモデル名（画面のアバター・進み具合・チームリーダーに出す）。
 - `test_closed_team_without_leader_result_has_a_full_result` — チームリーダーの結果が無いまま閉じたチームでも、結果は画面が読む形（remaining・usage など）になる。
+
+### backend/tests/test_commander_team_roles_flex.py
+
+目的: Nexarch の役割を柔軟に変える道（司令塔の依頼の roles・リーダーの update_roles・司令塔の nexarch_team_roles）の試験。 目的: 利用者（2026-12-05）「チームの役割は柔軟に変えて下さい」。守りを弱めずに、仕事の中身に合わせて担い手を入れ替えられること。 - 司令塔の依頼の roles は名前で重ねる（書いていない役・他のチーム・既定は変わらない）。不正なら検査で断りチームを作らない。 - リーダーは、チームがいま使っている CLI・アカウントの中でだけ入れ替えられる。explore・review を書ける役にはできず、 書く仕事が要るなら書ける役を新設する（新設の役は needs の仕事を受けられる）。変更は進み具合と監査に残る。 - 司令塔の道具 nexarch_team_roles は司令塔だけ（NEXARCH_TOOLS・監査の対象）。 根拠: 守り（読むだけは書けない）は task の tier が決める。CLI は呼ばない（模擬）。
+
+- `test_set_primary_swaps_and_keeps_the_old_primary_as_secondary`
+- `test_leader_cannot_use_a_cli_account_the_team_does_not_use`
+- `test_readonly_roles_cannot_become_writable_but_a_writable_role_can_be_added`
+- `test_added_writable_role_takes_capability_tasks`
+- `test_change_limits_are_checked`
+- `test_merge_overrides_touches_only_named_roles`
+- `test_leader_tool_records_progress_and_audit`
+- `test_orchestrator_roles_tool_and_request_roles`
+- `test_create_and_start_applies_roles_only_to_the_new_team`
 
 ### backend/tests/test_commander_team_stall_watch.py
 
@@ -8369,7 +8398,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 626・試験 5227・目的の未記入 2（ラベル無しの従来の説明 184・対象を書いていない 409）
+- 試験ファイル 628・試験 5246・目的の未記入 2（ラベル無しの従来の説明 184・対象を書いていない 411）
 - 対象が消えた試験（統廃合の候補）: 32 件
 
   - `backend/tests/test_commander_team_defaults.py`: `api:PUT /commander/settings/team-default-values`（api の一覧に無い（消えた・改名した））
@@ -8429,8 +8458,8 @@
 | `memory` | 0 | 0 |
 | `models` | 15 | 98 |
 | `news` | 1 | 31 |
-| `nexarch` | 5 | 39 |
-| `opencode` | 3 | 29 |
+| `nexarch` | 5 | 41 |
+| `opencode` | 3 | 30 |
 | `patents` | 0 | 10 |
 | `platform-core` | 1 | 1 |
 | `project-lab` | 5 | 16 |
