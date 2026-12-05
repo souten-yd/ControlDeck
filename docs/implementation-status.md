@@ -9,6 +9,25 @@
 - 試験: `backend/tests/test_board_auto.py`（8 件）。route-map の mcp-board にファイルと説明を追記。
 - 未対応: hooks による担当範囲の編集の阻止・Nexarch の swarm を claim_next へ・env/cost の自動の書き込み・ControlDeck 側の板の画面。
 
+
+## 2026-12-05 Nexarch: 要対応のカードから片付ける・司令塔の鍵（feat/nexarch-room-tidy）
+- 管制室の要対応のカード（止まった・取り込み待ち・停止・下書き）に「要らなければ片付ける」（確認つき・チームの削除と同じ）。前は チームを開く → 設定 → いちばん下 だけで、利用者が消し方を見つけられなかった。質問の行には出さない。
+- 司令塔（Claude Code の Opus）の MCP の鍵 `agent_mcp.issue_orchestrator_token`（subject `opencode:claude-orchestrator`・期限 8 時間）。Nexarch の道具だけを見せ・呼べ（ほかはサーバー側で 403）、呼ぶたびに監査 `nexarch.orchestrator_tool`。依頼は下書きを挟まず、画面の「作業場所を選んで頼む」と同じ `create_and_start`（作業場所の検査も同じ）で始まる。利用者の許可（2026-12-05「司令塔用の鍵を作る」）。発行は本番の venv の中だけ（鍵を表示・保存しない）。
+
+## 2026-12-05 分散の掲示板 段 3: スキルの台帳を Noesis へ
+
+- 目的: 利用者の決定（台帳は Noesis の中・独自の台帳は移したら消す・ダウンロードは変えない・自作は磨き込み可・使った結果を記録して再評価）。設計は `docs/design-skill-ledger.md`（ControlDeck と Noesis の役割の分け方・移行と戻し方）。
+- ControlDeck: `skills/ledger.py`（向きのフラグ・台帳の読み書き・届かない間の読みの写し・停止/無効化の手元の上書き・使った記録・移行 migrate→switch→finalize）。registry の `_read_state/_write_state` をここへ向けた（既定は local＝今のまま）。API `/api/v1/skills/ledger*`。渡したとき `delivery.record_use`・箱の終了時 `cli_box` が板の skill_use を送り箱へ。route_map に `skills-ledger`。
+- Noesis（別 PR・feat/skills-registry）: 表 skill_docs・skill_versions・API・評価・画面 `/skills`・突き合わせ。
+- 試験: `backend/tests/test_skill_ledger.py`（6 件）。**本番の移行は未実施**（司令塔が行う）。未対応は設計書 7 節。
+
+## 2026-12-05 取り込むファイルのマルウェア混入の検査
+
+- 利用者の依頼（2026-12-05）「最近ウィルスとかあるから、マルウェア混入チェック機能をつけて」。設計・脅威・採らなかった物・時間の実測は `docs/design-malware-scan.md`。
+- `security/malware_scan.py`（標準ライブラリだけ・新しい依存なし）: pickle の import の命令列（`pickletools`、実行しない）・safetensors のヘッダ・GGUF のチャットテンプレート・実行ファイル（偽装含む）・公開 sha256 との照合・ClamAV（PATH にあるときだけ）。判定は ok / warn / blocked。
+- 入口: `hf.download`（取る前に HF の `securityStatus` の unsafe で断る・取った後に検査）・Maya の取得・llama.cpp ランタイム・Add-on の Release。危険なら登録せず `.quarantine` へ隔離（消さない）・Job のエラー・監査 `malware_scan.blocked`・診断（自己診断・`GET /diagnostics/malware-scan`・レポート）。
+- 実測: 8.6GB の GGUF/safetensors の構造検査は 0.1 秒未満、sha256 は約 5 秒。pickle は大きさに比例（torch の新形式は data.pkl だけ）。
+- 試験: `tests/test_malware_scan.py`。未対応: 「それでも使う」・隔離の画面・picklescan 等の導入（提案のみ）。
 ## 2026-12-05 掲示板 段 2: つまずきの台帳（ControlDeck 側・Noesis の feat/pitfalls と対）
 
 - 目的: 同じ失敗を繰り返さない（計画の主の物差し 1＝既知のつまずきの再発率）。生の記録＋整理の層の 2 層。正本は Noesis（stumble の書き込みを指紋で畳む整理の層。別の表なし）。
@@ -7357,3 +7376,5 @@ Settings > ファンコントロールにamdgpuのファンカーブを使う多
 
 - **LLM 経路 P2: アイドルの待ちの自動延長（2026-12-04）**: 降ろした同じモデルを 15 分以内に読み直すことが 2 回続いたら待ちを 2〜3 倍（上限 90 分）に伸ばす。設定 `idle_adaptive_extend`（既定 入）・`idle_extend_max_minutes`。載せ替え・貸し出し・更新前の解放は待ちを見ないので変わらない。見込みは journal 再現で読み直し 28 回・26.0 分減。設計 `docs/design-llm-route-optimization.md` 段 3。
 - **LLM 経路 P4: 内部の直結の受け入れ（2026-12-04）**: `gateway_chat` の「調停 → 起動の直列 → 借り受け → 起動の確認」を `models_mgmt/llm_admission.py` の `admit()` に移し（ゲートウェイの振る舞いは同じ）、内部の直結（`runtime_provider` の complete・stream_chat・post_json）と Add-on 用 AI ゲートウェイも設定 `internal_admission`（既定 切）が入のとき同じものを通す。切のときは「入なら待ったか」を `llm.admit.shadow.*` に数える。調べの表は設計書 §7。
+
+- **Models の目録の更新と無検閲の白名単（2026-12-05）**: Strata 0.2.27（本番の control 0.1.74.4）の Qwen4-35B-A3B（Compact・Balanced・Ultra・UD-Q4_K_XL・UD-IQ4_XS・UD-IQ3_XXS）と Ling-3.2-Air を `strata_catalog` へ、Radiance 2.5.0 の Qwen4（IQ8R＋DFlash2）・Sly 1.15.7 の Swift-Inkling-2-Mini を目録へ追加（以前は表に無い系列が「まだ使えません」になっていた）。無検閲は `models_mgmt/uncensored_whitelist.py` の作り手（huihui-ai・AtomicChat・DavidAU・dphn・mradermacher・bartowski とランタイム作者）だけを目録・Strata の系列・HF 検索に出す（SC117・JoaoZaokk・OrcaRouter は外した）。試験: `test_model_catalog_models`・`test_runtime_catalog`・`test_hf_search`・E2E `model-add`。Maya の probe の拡張（qwen・ik2・ling）は未実施。調査表: `~/ControlDeck-評価/uncensored-whitelist-20261205.md`。

@@ -631,6 +631,10 @@ def install(feature_id: str, spec: dict[str, Any]) -> dict[str, Any]:
             expected_sha256=expected_sha,
             expected_size=expected_size,
         )
+        # 署名と SHA-256 の後に、ClamAV（あれば）と記録
+        from app.security import malware_scan
+
+        malware_scan.scan_release_archive(partial, source=f"addon:{feature_id}", has_published_hash=True)
     except Exception:
         partial.unlink(missing_ok=True)
         raise

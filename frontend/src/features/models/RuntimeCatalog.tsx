@@ -395,6 +395,11 @@ function ModelCard({ runtime, model, entries, expert, hardware, jobs, registered
               ))}
             </div>
           )}
+          {shown.some((v) => v.uncensored) && (
+            <p className="text-[11px] text-zinc-500" data-testid="uncensored-whitelist-note">
+              無検閲は、作り手の白名単（huihui-ai・Atomic Chat など、実績のある作り手）の版だけを出しています。白名単の外のものは出しません。
+            </p>
+          )}
           <div role="radiogroup" aria-label={`${model.name} の量子化`} className="space-y-1.5">
             {shown.map((v) => {
               const active = v.id === variant?.id;
