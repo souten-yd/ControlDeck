@@ -9,8 +9,9 @@ import { useToasts } from "../../stores";
 
 interface Device {
   id: string; name: string; state: "active" | "expired" | "revoked"; created_at: string; expires_at: string;
-  last_seen_at: string; last_ip: string; firmware: string; update_requested: boolean;
+  last_seen_at: string; last_ip: string; firmware: string; model: string; update_requested: boolean;
 }
+interface ModelChoice { id: string; name: string; where: "local" | "cloud"; hint: string }
 interface DiagSummary {
   fw?: string; uptime_s?: number; reset?: string; battery_pct?: number; battery_mv?: number; charging?: boolean;
   rssi?: number; wifi_fail?: number; heap_free?: number; psram_free?: number; ota?: string; received_at?: string;
@@ -99,6 +100,13 @@ export function CompanionSettings() {
     onSuccess: () => { qc.invalidateQueries({ queryKey: ["companion-devices"] }); show("更新を頼みました。機器が次に起きたときに入ります"); },
     onError: (e) => show(e instanceof Error ? e.message : "更新を頼めませんでした", "error"),
   });
+  const models = useQuery({ queryKey: ["companion-models"], queryFn: () => api<{ models: ModelChoice[] }>("/companion/models"), staleTime: 60000 });
+  const setModel = useMutation({
+    mutationFn: (v: { id: string; model: string }) => api(`/companion/devices/${v.id}/model`, { method: "PUT", json: { model: v.model } }),
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ["companion-devices"] }); show("この機器で使う LLM を変えました（ControlDeck の設定は変わりません）"); },
+    onError: (e) => show(e instanceof Error ? e.message : "LLM を変えられませんでした", "error"),
+  });
+  const choices = models.data?.models ?? [];
   const newer = (a: string, b: string) => {
     const x = a.split(".").map(Number), y = b.split(".").map(Number);
     for (let i = 0; i < 3; i++) if ((x[i] ?? 0) !== (y[i] ?? 0)) return (x[i] ?? 0) > (y[i] ?? 0);
@@ -133,6 +141,16 @@ export function CompanionSettings() {
                   ファーム {d.firmware || "不明"}{latest ? `・新しい版 ${latest.version}` : "・配る版は未登録"}
                   {d.update_requested ? "（更新待ち）" : ""}
                 </div>
+                {d.state === "active" && (
+                  <label className="mt-1 flex flex-wrap items-center gap-2 text-xs text-zinc-500">
+                    使う LLM（この機器だけ）
+                    <select value={choices.some((c) => c.id === d.model) ? d.model : ""} data-companion-model={d.id}
+                      onChange={(e) => setModel.mutate({ id: d.id, model: e.target.value })} disabled={setModel.isPending}
+                      className="min-h-11 max-w-full rounded-xl border border-zinc-300 bg-white px-2 text-sm text-zinc-900 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100">
+                      {choices.map((c) => <option key={c.id} value={c.id}>{c.name}（{c.where === "cloud" ? "クラウド・外へ出ます" : "手元"}）</option>)}
+                    </select>
+                  </label>
+                )}
               </div>
               {d.state === "active" && (
                 <button type="button" onClick={() => setOpen(open === d.id ? null : d.id)}

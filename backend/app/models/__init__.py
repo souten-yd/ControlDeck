@@ -892,6 +892,8 @@ class CompanionDevice(Base):
     update_requested_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     # 時計が待てなかった（約 40 秒を超えた）返事のメッセージ ID。裏で続け、終わったら status で知らせ、読み上げたら消す
     pending_message_id: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    # この機器だけで使う LLM（会話のモデル id。空＝既定＝手元の LLM の自動）。ControlDeck 全体・アシスタントの設定は変えない
+    model: Mapped[str] = mapped_column(String(200), default="", server_default="")
 
 
 class CompanionPairing(Base):

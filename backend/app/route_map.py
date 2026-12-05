@@ -201,12 +201,18 @@ ROUTES: tuple[Route, ...] = (
           _o("companion/router.py", "companion/service.py"), "ui",
           "鍵（cdk_…）は組み付けの応答で機器へ 1 度だけ返し、DB には sha256 だけ。番号の誤りは 5 回で全体を 10 分止める"),
     Route("companion-device-api", "companion", "assistant", "api",
-          "機器の話す（録音 → 既存の ASR → アシスタントの会話の本体（chat_persist._start_send。行き先は手元の LLM だけ）→ 既存の TTS を区切りごと）・承認（はい／いいえ）・裏で続く仕事の結果・状態（ホームの要約の小さな写し）・履歴",
+          "機器の話す（録音 → 既存の ASR → アシスタントの会話の本体（chat_persist._start_send。行き先は既定で手元の LLM。機器ごとに選んだモデルがあればそれ）→ 既存の TTS を区切りごと）・承認（はい／いいえ）・裏で続く仕事の結果・状態（ホームの要約の小さな写し）・履歴",
           ("auth", "audit", "local_only", "confidential"),
-          _o("companion/router.py", "companion/service.py", "companion/talk.py"), "assistant",
+          _o("companion/router.py", "companion/service.py", "companion/talk.py", "companion/llm.py"), "assistant",
           "機器の鍵（Bearer）は /companion/device/* だけ。会話・設定・ファイル・端末の API は Cookie のセッションしか見ないので通らない。"
-          "機器の会話は機器ごとに 1 つで、アシスタントの会話の本体をそのまま使う（道具の配り方・Web 検索・ナレッジ・OpenCode への引き継ぎ・秘密の会話の扱い・記憶が同じ。道具の表で狭めず、機器だけ緩めもしない）。同じ会話をアシスタントの画面でも読める。承認の要る操作（OpenCode の許可）は機器で勝手に実行せず、「はい／いいえ」の発話か機器のボタン（/device/approve）で答えてから chat_persist.reply_opencode_permission で実行する（今回だけ・「常に」は機器から選べない）。約 40 秒で終わらない仕事は受け付けを返して裏で続け、終わったら status の unread で知らせる。行き先は offline.local_target でローカルに限る。"
-          "秘密の印が付いた会話も機器へ返し続けてよい（利用者 2026-12-05。行き先は常にローカルの LLM だけ）。秘密の会話の外部の調査・OpenCode の断ち方はアシスタントと同じ（機器だけ緩めない）。診断（diag.py。機器ごとに直近 50 件）と画面の写し（PNG 1 枚）は data/companion の中だけで、読めるのは管理者の Cookie の API（read_device 1 つ）。ファームウェア（OTA）は data/companion/firmware から機器の鍵で配る（sha256 つき）。監査は機器ごと（話した内容は入れず長さだけ）"),
+          "機器の会話は機器ごとに 1 つで、アシスタントの会話の本体をそのまま使う（道具の配り方・Web 検索・ナレッジ・OpenCode への引き継ぎ・秘密の会話の扱い・記憶が同じ。道具の表で狭めず、機器だけ緩めもしない）。同じ会話をアシスタントの画面でも読める。承認の要る操作（OpenCode の許可）は機器で勝手に実行せず、「はい／いいえ」の発話か機器のボタン（/device/approve）で答えてから chat_persist.reply_opencode_permission で実行する（今回だけ・「常に」は機器から選べない）。約 40 秒で終わらない仕事は受け付けを返して裏で続け、終わったら status の unread で知らせる。行き先は既定で offline.local_target のローカル。機器ごとの「使う LLM」（companion/llm.py。GET /device/models・PUT /device/model・画面の PUT /companion/devices/{id}/model）で選べ、その機器だけに効く（ControlDeck 全体・アシスタントの既定・他の機器は変えない。一覧は画面のモデルの札と同じ workflows/router.build_model_choices）。"
+          "秘密の印が付いた会話も機器へ返し続けてよい（利用者 2026-12-05。行き先は既定でローカルの LLM）。秘密の会話ではクラウドを選んでいても手元に落とし（llm.route_for と _start_send の offline.local_target）、返事に「手元のモデルで答えます」を添える。秘密の会話の外部の調査・OpenCode の断ち方はアシスタントと同じ（機器だけ緩めない）。診断（diag.py。機器ごとに直近 50 件）と画面の写し（PNG 1 枚）は data/companion の中だけで、読めるのは管理者の Cookie の API（read_device 1 つ）。ファームウェア（OTA）は data/companion/firmware から機器の鍵で配る（sha256 つき）。監査は機器ごと（話した内容は入れず長さだけ）"),
+    Route("companion-device-llm", "companion", "runtime_provider", "gateway",
+          "機器ごとに選んだ LLM（手元の各種・OpenRouter など登録済みのクラウド）への会話の要求。アシスタントの会話の本体が送る（機器専用の送り口は作らない）",
+          ("confidential", "approval", "local_only"), _o("companion/llm.py", "companion/talk.py"), "llm",
+          "選べるのは画面のモデルの札と同じ一覧（cloud.usable の caller=assistant＝外部送信を許可して登録したものだけ。Claude の API・OpenCode（Zen）は入れない）。"
+          "費用の上限・データの扱いはゲートウェイが送る直前に判定する（アシスタントと同じ道）。秘密の会話は手元へ落とし（llm.route_for）、守る資料はクラウドのモデルの検索から外れる（knowledge_tool の consumer=cloud）。"
+          "使えない・途中で失敗したときは手元の LLM へ落として一言添える（talk._ask）", callers=("assistant",)),
     Route("companion-device-web", "companion", "web", "egress",
           "機器の会話からの Web 検索・ページの取得（時計で天気などを聞いたとき。アシスタントの会話の本体が配る web_search・read_page。機器専用の道具の入り口は作らない）",
           ("confidential", "ssrf_guard", "local_only"), _o("companion/talk.py", "workflows/research_tools.py"), "assistant",
