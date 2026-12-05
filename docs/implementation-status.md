@@ -31,10 +31,10 @@
 ## 2026-12-05 掲示板 段 2: つまずきの台帳（ControlDeck 側・Noesis の feat/pitfalls と対）
 
 - 目的: 同じ失敗を繰り返さない（計画の主の物差し 1＝既知のつまずきの再発率）。生の記録＋整理の層の 2 層。正本は Noesis（stumble の書き込みを指紋で畳む整理の層。別の表なし）。
-- 記録: `board/pitfalls.py` が関門の不合格（q-*.log）・試験の台帳の失敗（揺れは除く・fixed は直しの印）・利用者の訂正・マージ後 7 日以内の直し（`--github` のときだけ）を、指紋（型＋場所＋正規化した文）つきの stumble にする。送りは既存の送り箱と関所（弱めていない）。`board/pitfalls_tick.py` が news_loop から 1 時間ごと（直近 3 日・GitHub は読まない）。手動は `./deck.sh pitfalls ingest [--days 35] [--github] [--dry-run]`。同じ指紋の 30 分以内の連続は 1 件にまとめて送る（QNAP の書き込みを減らす）。uid は決定的で再集計しても増えない。
-- 使う: MCP の道具 `board_pitfalls`（files・text・fingerprint で引く・直し方つき最大 5 行・信頼しない資料の印）。関門の不合格は `./deck.sh pitfalls hint "<理由>" [--file F]`（既知の指紋だけ直し方を添える・Noesis に届かなくても空）。
+- 記録: `board/pitfalls.py` が関門の不合格（q-*.log）・試験の台帳の失敗（揺れは除く・fixed は直しの印）・利用者の訂正・マージ後 7 日以内の直し（`--github` のときだけ）を、指紋（型＋場所＋正規化した文）つきの stumble にする。送りは既存の送り箱と関所（弱めていない）。`board/pitfalls_tick.py` が news_loop から 1 日 1 回（直近 3 日・GitHub は読まない。2026-12-05 に 1 時間ごとから縮めた）。揺れの失敗は台帳に入れない。手動は `./deck.sh pitfalls ingest [--days 35] [--github] [--dry-run]`。同じ指紋の 30 分以内の連続は 1 件にまとめて送る（QNAP の書き込みを減らす）。uid は決定的で再集計しても増えない。
+- 使う: 関門の不合格だけ `./deck.sh pitfalls hint "<理由>" [--file F]`（同じ指紋の完全一致で直し済みの物を最大 2 行・似た症状は出さない・Noesis に届かなくても空）。MCP の道具 `board_pitfalls` は廃止（2026-12-05・評価の結論「縮めて採る」）。添え書きの効果は `./deck.sh pitfalls rate` が `pitfall-hints.tsv` から出す。
 - 物差し: dev-metrics に `つまずき`（週の回数）・`既知の再発率`（その週の回のうち前に同じ指紋の回があった割合）・`直後の再発`（直しの印の後の回）を足した。LLM は使っていない（指紋の一致で足りた。似た文の埋め込みは計画 11.3 どおり後回し）。
-- 試験: `backend/tests/test_board_pitfalls.py`（11 件）。route_map の mcp-board・news-hub に反映。
+- 試験: `backend/tests/test_board_pitfalls.py`（13 件）。route_map の mcp-board・news-hub に反映。
 
 ## 2026-12-05 Knowledge の置き場所をカテゴリごとに・置き場の削除もごみ箱へ（30 日）
 
@@ -1418,7 +1418,7 @@
 - **差分**: `GET /changes` を既定 5 分ごと。記事・物（`news_hub_entities`）・イベント（`news_hub_events`）を news.sqlite3 へ。記事は `hub_id` 列で冪等（同じ url の自分の記事にはハブの id を付ける）。1 ページごとにコミットしてから cursor 保存・reset／範囲変更で 0 から取り直す・delete／archive は行を消す（star は残す）。ハブの AI 画像は sha256 を確かめて `data/news/images/hub/` へ写す。
 - **仕事を借りる**: `/jobs/claim` → summarize_hq（まとめのモデル）・extract_retry（一言要約のモデル）は既存の `llm.complete`、image は既存の `imagegen.render_files`（CPU）→ `PUT /artifacts/items/{id}/image` → `/jobs/complete`。1 回の件数・間隔・同時 1 本・入切は設定（既定は切）。ローカルのモデルを選んでいると GPU を使う（画面に明記）。取得しない時間帯は借りない。
 - **診断**: 設定画面の中に、つないだ状態・ハブの応答・最後の同期・cursor／最新・入れた数・借りた仕事の成否と最近の仕事・エラーを出す。
-- **確かめたこと**: `backend/tests/test_news_hub_link.py`（11 件）。ハブの本物の uvicorn（Noesis の venv・一時の置き場・127.0.0.1）と往復し、つなぐ → 指紋一致 → 鍵（ハブの本物のコードで開けて一致）→ 差分（冪等・reset）→ 仕事 3 種（LLM・画像モデルは模擬）→ 画像 → 取り消されたら認証エラー、までを通した。ハブの venv が無い環境では往復だけ skip。E2E `settings-noesis-link.spec.ts`（320・1280）。
+- **確かめたこと**: `backend/tests/test_news_hub_link.py`（13 件）。ハブの本物の uvicorn（Noesis の venv・一時の置き場・127.0.0.1）と往復し、つなぐ → 指紋一致 → 鍵（ハブの本物のコードで開けて一致）→ 差分（冪等・reset）→ 仕事 3 種（LLM・画像モデルは模擬）→ 画像 → 取り消されたら認証エラー、までを通した。ハブの venv が無い環境では往復だけ skip。E2E `settings-noesis-link.spec.ts`（320・1280）。
 - **確かめていないこと**: 本物の LLM・画像モデルでの借りた仕事（ローカル LLM は呼んでいない）・評価用のハブ（8787）や NAS 実機との通信・LAN を越えた経路（TLS）・長時間の運転。ハブ画像の写しは記事を消しても残る（sha256 名で共有のため）。物・イベントは保存するだけで、画面にはまだ出さない。
 
 ## 2026-11-24 Models の追加ディスク /data2tb
@@ -7378,3 +7378,5 @@ Settings > ファンコントロールにamdgpuのファンカーブを使う多
 - **LLM 経路 P4: 内部の直結の受け入れ（2026-12-04）**: `gateway_chat` の「調停 → 起動の直列 → 借り受け → 起動の確認」を `models_mgmt/llm_admission.py` の `admit()` に移し（ゲートウェイの振る舞いは同じ）、内部の直結（`runtime_provider` の complete・stream_chat・post_json）と Add-on 用 AI ゲートウェイも設定 `internal_admission`（既定 切）が入のとき同じものを通す。切のときは「入なら待ったか」を `llm.admit.shadow.*` に数える。調べの表は設計書 §7。
 
 - **Models の目録の更新と無検閲の白名単（2026-12-05）**: Strata 0.2.27（本番の control 0.1.74.4）の Qwen4-35B-A3B（Compact・Balanced・Ultra・UD-Q4_K_XL・UD-IQ4_XS・UD-IQ3_XXS）と Ling-3.2-Air を `strata_catalog` へ、Radiance 2.5.0 の Qwen4（IQ8R＋DFlash2）・Sly 1.15.7 の Swift-Inkling-2-Mini を目録へ追加（以前は表に無い系列が「まだ使えません」になっていた）。無検閲は `models_mgmt/uncensored_whitelist.py` の作り手（huihui-ai・AtomicChat・DavidAU・dphn・mradermacher・bartowski とランタイム作者）だけを目録・Strata の系列・HF 検索に出す（SC117・JoaoZaokk・OrcaRouter は外した）。試験: `test_model_catalog_models`・`test_runtime_catalog`・`test_hf_search`・E2E `model-add`。Maya の probe の拡張（qwen・ik2・ling）は未実施。調査表: `~/ControlDeck-評価/uncensored-whitelist-20261205.md`。
+
+- **コンパニオン機器（M5Stack StopWatch）の口とファームウェア（2026-12-05）**: 組み付け（Settings › アカウントの「コンパニオン機器」で 6 桁の番号・10 分・1 回 → 機器が送ると機器専用の鍵 `cdk_…`、DB は sha256 だけ・期限 90 日・取り消し・機器ごとの監査）、話す（`POST /companion/device/talk`: 録音 → 既存の ASR → ローカルの LLM に道具なしで直接 → 既存の TTS を区切りごと）、状態（ホームの要約 `home/summary.build` を再利用した小さな要約）。機器の鍵は `/companion/device/*` だけ（他の API は Cookie のセッションしか見ない）。ファームは `devices/m5-stopwatch/`（PlatformIO・Arduino・M5Unified 0.3.1）。設計・書き込み手順・未対応は `docs/design-companion-stopwatch.md`。試験 `backend/tests/test_companion.py`（ASR・LLM・TTS は模擬。実機・実モデルは未検証）。

@@ -33,6 +33,7 @@ import { AddonStatusChip, addonStateMessage } from "../features/addons/AddonStat
 import { IconBell, IconChat, IconChevronRight, IconChip, IconKey, IconNews, IconPalette, IconPlugin, IconSearch, IconShield, IconShieldCheck, IconSparkle, IconUser, IconUsers, IconX } from "../components/icons";
 import { KeysSettings, ResearchLimitsCard } from "../features/settings/KeysSettings";
 import { MemorySettings } from "../features/settings/MemorySettings";
+import { CompanionSettings } from "../features/settings/CompanionSettings";
 import { DevWorkspaceSettings } from "../features/settings/DevWorkspaceSettings";
 import { DisplaySettings } from "../features/settings/DisplaySettings";
 import { ServerModeSettings } from "../features/settings/ServerModeSettings";
@@ -339,7 +340,7 @@ function SettingsFaceBody({ id, from }: { id: FaceId; from: string }) {
   const expert = useExpert();
   const opencodePath = useOpenCodePath();
   switch (id) {
-    case "account": return <><AccountSection /><SessionsSection /></>;
+    case "account": return <><AccountSection /><SessionsSection /><CompanionSettings /></>;
     case "appearance": return <AppearanceAndOperation focusOperation={from === "experience"} />;
     case "news": return <NewsSettings />;
     case "features": return <FeaturesSection />;

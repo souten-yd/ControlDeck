@@ -138,6 +138,7 @@ NODES: tuple[Node, ...] = (
     Node("steam_node", "ノードの代理（SteamOS のゲーム用 PC。node-agent/。ゲーム中は busy を返し、推論を中断して GPU を空ける）"),
     Node("openrouter", "外部 LLM（OpenRouter ほか）"),
     Node("assistant", "AI アシスタント（チャット）"),
+    Node("companion", "コンパニオン機器（M5Stack StopWatch など。機器専用の鍵・LAN の Wi-Fi）"),
     Node("workflows", "Workflow エンジン・Project Lab"),
     Node("news", "ニュース機能"),
     Node("models_mgmt", "モデル管理"),
@@ -196,6 +197,16 @@ ROUTES: tuple[Route, ...] = (
     Route("ui-api-chat", "frontend", "assistant", "api", "チャットの発言・会話・添付・音声入力・ストリーム", ("auth", "confidential"),
           _o("workflows/chat_router.py", "workflows/chat_persist.py", "workflows/asr.py"), "ui",
           "秘密の会話は confidential_scope で外部（Web 調査・外部モデル）を断つ。規格・自分のアイデア（patents の非公開）を読んだ会話は knowledge/protection.py の判定で自動で秘密（解除不可）にする"),
+    Route("ui-api-companion", "frontend", "backend", "api", "コンパニオン機器の組み付けの番号（6 桁・10 分・1 回）の発行・機器の一覧・取り消し", ("auth", "audit"),
+          _o("companion/router.py", "companion/service.py"), "ui",
+          "鍵（cdk_…）は組み付けの応答で機器へ 1 度だけ返し、DB には sha256 だけ。番号の誤りは 5 回で全体を 10 分止める"),
+    Route("companion-device-api", "companion", "assistant", "api",
+          "機器の話す（録音 → 既存の ASR → ローカルの LLM に道具なしで直接 → 既存の TTS を区切りごと）・状態（ホームの要約の小さな写し）・履歴",
+          ("auth", "audit", "local_only", "confidential"),
+          _o("companion/router.py", "companion/service.py", "companion/talk.py"), "assistant",
+          "機器の鍵（Bearer）は /companion/device/* だけ。会話・設定・ファイル・端末の API は Cookie のセッションしか見ないので通らない。"
+          "機器の会話は機器ごとに 1 つで、道具・資料検索・Web・OpenCode を使わない（守る資料へ触れる道が無い）。行き先は offline.local_target でローカルに限る。"
+          "秘密の印が付いた会話は機器へ返さず新しい会話へ替える。監査は機器ごと（話した内容は入れず長さだけ）"),
     Route("ui-api-workflows", "frontend", "workflows", "api", "Workflow・フロー App・Project Lab の編集と実行", ("auth", "audit"),
           _o("workflows/router.py", "flow_app/router.py", "project_lab/router.py"), "ui"),
     Route("ui-api-knowledge", "frontend", "knowledge", "api", "ナレッジ・特許・規格・メモリの検索と管理", ("auth", "confidential"),
@@ -447,12 +458,12 @@ ROUTES: tuple[Route, ...] = (
           _o("addons/agent_mcp.py", "knowledge/noesis_tools.py"), "mcp",
           "MCP の相手のモデルは分からないので公開の区分だけ（行ごとに区分と protection を検査）。見張りの一覧・好み・調査の記録・金庫の分野は出さない（見張りの変化は notify-noesis-watch のローカルの仕事だけが引く）。ハブへは読む API だけ（LAN）。件数・大きさに上限",
           tools=("control_deck.noesis_search", "control_deck.noesis_read", "control_deck.noesis_changes")),
-    Route("mcp-board", "mcp", "news_hub", "mcp", "分散の掲示板（Noesis が正本）の道具 5 本: board_pitfalls（つまずきの台帳を引く・直し方つき最大 5 行・信頼しない資料）・board_post（送り箱へ書く）・board_read（件数＋最大 5 行・他の担い手の書き込みは信頼しない資料の印）・board_ask（質問・期限と既定の動き）・board_claim（仕事の取得・延長・状態）", ("auth", "confidential", "no_secrets"),
+    Route("mcp-board", "mcp", "news_hub", "mcp", "分散の掲示板（Noesis が正本）の道具 4 本: board_post（送り箱へ書く）・board_read（件数＋最大 5 行・他の担い手の書き込みは信頼しない資料の印）・board_ask（質問・期限と既定の動き）・board_claim（仕事の取得・延長・状態）", ("auth", "confidential", "no_secrets"),
           _o("addons/agent_mcp.py", "board/tools.py", "board/guard.py", "board/outbox.py", "board/pitfalls.py", "board/events.py", "board/heartbeat.py"), "mcp",
           "書く前に判定シート（policy_sheet）を読むだけで区分を決める（公開で守る資料でなく Noesis へ送ってよいものだけ・区分が分からなければ書かない）・本文を守る資料の指紋（content_guard）と秘密らしい値の検査に通す・照合できなければ断る。"
-          "つまずきの台帳（段 2）: 関門・試験の台帳・訂正・マージ後の直しの出来事を指紋（型＋場所＋正規化した文）つきの stumble にして同じ送り箱・同じ関所で送り（board/pitfalls.py・news_loop から 1 時間ごと・./deck.sh pitfalls ingest）、道具 board_pitfalls と関門の添え書き（pitfalls hint）は Noesis の GET /board/pitfalls を読むだけ。"
+          "つまずきの台帳（段 2）: 関門・試験の台帳・訂正・マージ後の直しの出来事を指紋（型＋場所＋正規化した文）つきの stumble にして同じ送り箱・同じ関所で送り（board/pitfalls.py・news_loop から 1 日 1 回・揺れの失敗は入れない・./deck.sh pitfalls ingest）。引くのは関門の添え書き（pitfalls hint）だけで、Noesis の GET /board/pitfalls（完全一致・同じファイルだけ）を読み、同じ指紋で直し済みの物を最大 2 行。MCP の道具 board_pitfalls は 2026-12-05 に廃止（定義が毎回文脈を食う割に使われなかった）。添え書きの効果は ./deck.sh pitfalls rate が関門の台本の記録（pitfall-hints.tsv）から出す。"
           "仕事の定義（task）と関門の出来事（outcome）は MCP から書けない。送り箱（手元の SQLite・uid で冪等）に溜めて news/hub_link.call の 1 本で正本へ送る（新しい経路なし）。取得は正本の原子的な claim（期限・取得の番号つき）を直接呼ぶ",
-          tools=("control_deck.board_post", "control_deck.board_read", "control_deck.board_ask", "control_deck.board_claim", "control_deck.board_pitfalls")),
+          tools=("control_deck.board_post", "control_deck.board_read", "control_deck.board_ask", "control_deck.board_claim")),
     Route("mcp-patent", "mcp", "backend", "mcp",
           "特許の道具 2 本（patent_get: 番号で取る＝無ければ取り込む・書誌/要約/独立請求項/課題/解決手段を短く返す、patent_search: 語で探す＝番号・題名・出願人の最大 5 行）。AI アシスタントのチャットの道具 patent_get・patent_search も同じ中身",
           ("auth", "approval", "audit", "confidential"), _o("addons/agent_mcp.py", "knowledge/patent_tools.py", "workflows/chat_tools.py"), "mcp",

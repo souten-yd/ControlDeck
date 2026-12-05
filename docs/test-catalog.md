@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 413 ファイル、4577 テスト（目的の未記入 7 ファイル）
+- backend: 414 ファイル、4597 テスト（目的の未記入 7 ファイル）
 - E2E: 198 spec、510 テスト
 
 ## backend（backend/tests）
@@ -596,6 +596,7 @@
 - `test_gate_log_becomes_outcome_posts_once`
 - `test_old_runs_are_not_backfilled`
 - `test_post_merge_fix_links_follow_dev_metrics_rule`
+- `test_gate_bodies_carry_work_key_and_shape_noesis_reads`
 - `test_requeue_dead_only_for_role_reason`
 - `test_heartbeat_extends_only_while_holder_is_active`
 - `test_heartbeat_touch_keeps_it_alive_and_cap_stops_it`
@@ -604,17 +605,21 @@
 
 ### backend/tests/test_board_pitfalls.py
 
-目的: 目的: つまずきの台帳（board/pitfalls.py）の ControlDeck 側 — 指紋・出来事の集め方・関所・送り・引き方（道具 board_pitfalls・関門の添え書き）・再発率（dev-metrics の列）を守る。 評価: ①指紋は実行ごとに変わる部分（数・パス・時刻・ID・引用）に依らず、違う原因では変わる ②関門・試験の台帳・訂正・マージ後の直しが出来事＋直しになり、揺れ（flaky）は数えない ③30 分以内の連続は 1 件にまとめる・同じ出来事は再集計しても増えない（uid が決まっている・送り箱が重複を入れない） ④秘密らしい値・守る資料の指紋は送り箱に入れない ⑤引く道具は最大 5 行・直し方つき・信頼しない資料の印・Noesis に届かなくても失敗で止めない ⑥再発率（既知の指紋が再び出た割合・直した後の再発）が週ごとに出る。 対象: file:backend/app/board/pitfalls.py, file:backend/app/board/pitfalls_tick.py, file:backend/app/board/tools.py, file:backend/app/maintenance/dev_metrics.py, route:mcp-board 根拠: docs/PLAN-board-and-skills.md の 3.2・6.4・段 2（過去 1 か月分を取り込み、再発率が出る）。外へ通信しない（Noesis は偽物）。
+目的: 目的: つまずきの台帳（board/pitfalls.py）の ControlDeck 側 — 指紋・出来事の集め方・関所・送り・関門の添え書き（完全一致・直しありだけ）・添え書きの物差し・再発率（dev-metrics の列）を守る。 評価: ①指紋は実行ごとに変わる部分（数・パス・時刻・ID・引用）に依らず、違う原因では変わる ②関門・試験の台帳・訂正・マージ後の直しが出来事＋直しになり、揺れ（flaky）は数えない ③30 分以内の連続は 1 件にまとめる・同じ出来事は再集計しても増えない（uid が決まっている・送り箱が重複を入れない） ④秘密らしい値・守る資料の指紋は送り箱に入れない ⑤道具 board_pitfalls は無い・関門の添え書きは完全一致で直しありの最大 2 行・Noesis に届かなくても失敗で止めない（集計は 1 日 1 回） ⑥再発率（既知の指紋が再び出た割合・直した後の再発）が週ごとに出る。 対象: file:backend/app/board/pitfalls.py, file:backend/app/board/pitfalls_tick.py, file:backend/app/board/tools.py, file:backend/app/maintenance/dev_metrics.py, route:mcp-board 根拠: docs/PLAN-board-and-skills.md の 3.2・6.4・段 2（過去 1 か月分を取り込み、再発率が出る）。外へ通信しない（Noesis は偽物）。
 
 - `test_fingerprint_ignores_volatile_parts_but_not_the_cause`
 - `test_gate_failure_then_pass_becomes_occurrence_and_fix`
+- `test_records_carry_work_keys_for_board_threads`
+- `test_board_post_tool_accepts_and_validates_work_key`
 - `test_ledger_failures_skip_flaky_and_link_fixed_commit`
 - `test_events_and_post_merge_fixes`
 - `test_ingest_goes_through_outbox_once_and_guard`
 - `test_ingest_while_noesis_is_down_keeps_in_outbox`
-- `test_pitfalls_tool_returns_lines_with_fix_and_untrusted_mark`
-- `test_pitfalls_tool_when_noesis_unreachable`
-- `test_gate_hint_only_for_known_matches`
+- `test_board_pitfalls_tool_is_gone`
+- `test_gate_hint_only_for_exact_fingerprint_with_recorded_fix`
+- `test_flaky_only_gate_failures_are_not_recorded`
+- `test_ledger_skips_fingerprint_that_is_flaky_elsewhere`
+- `test_hint_stats_reads_tsv_and_compares_next_gate`
 - `test_weekly_metric_columns_and_known_rate`
 - `test_tick_runs_once_per_interval`
 
@@ -1389,6 +1394,25 @@
 - `test_next_turn_resumes_from_the_stored_summary`
 - `test_only_llama_and_ollama_can_coexist`
 - `test_history_bigger_than_the_window_is_summarized_in_pieces` — A conversation carried over from a wider model: no part of it is cut out.
+
+### backend/tests/test_companion.py
+
+目的: コンパニオン機器（M5Stack StopWatch）の口: app/companion/*。 目的: - 組み付け: 6 桁の番号は 1 回・10 分だけ。番号の誤りが続くと全体で止まる（総当たりの防止）。鍵は 1 度だけ返し、DB には sha256 だけ。 - 鍵の範囲: 機器の鍵は /companion/device/* だけ。通常の API（会話の一覧・設定・ファイル・端末）には通らない。期限切れ・取り消しは 401。 - 話す: 録音 → 文字 → アシスタント → 返事と読み上げの区切り。機器の会話は機器ごとで、秘密の印が付いた会話は機器へ返さない。 - 守り: 機器の LLM は道具なしでローカルだけ（offline.local_target を通る）。 - 状態: ホームの要約を再利用した小さな要約（要対応の数・実行中の仕事・最後の返事）。 評価: 上の各点を API で確かめる（ASR・LLM・TTS は模擬。実機・実モデルは PR に記録）。 対象: route:ui-api-companion, route:companion-device, file:backend/app/companion/service.py, file:backend/app/companion/talk.py 根拠: 2026-12-05 利用者「ControlDeck のコンパニオンを作って M5 StopWatch に入れたい」。機器は LAN の外に持ち出せる小さな端末で、 鍵が盗まれても被害を会話と音声に閉じ、取り消せることが要る。
+
+- `test_pairing_code_is_six_digits_once_and_key_is_hashed`
+- `test_expired_code_is_refused`
+- `test_wrong_codes_lock_pairing_for_everyone`
+- `test_device_key_cannot_use_normal_api`
+- `test_revoked_and_expired_keys_are_refused`
+- `test_revoke_and_pairing_need_csrf_header`
+- `test_talk_runs_asr_assistant_and_returns_speech_chunks`
+- `test_other_device_cannot_fetch_speech`
+- `test_wav_and_raw_pcm_are_accepted_and_bad_recordings_refused`
+- `test_confidential_conversation_is_not_returned_to_the_device`
+- `test_history_uses_only_device_messages`
+- `test_assistant_answer_uses_local_target_only` — 機器の LLM 呼び出しはローカルの行き先に限り、道具を渡さない（_llm は messages だけ）。
+- `test_split_sentences_and_clean_reply`
+- `test_status_works_without_tts`
 
 ### backend/tests/test_compression.py
 
@@ -5165,6 +5189,7 @@
 - `test_release_request_marks_the_holder_without_taking_the_device_away` — LLM は broker の許可なく載る。抱えている相手へ伝える手段が要る。
 - `test_release_request_leaves_other_devices_alone`
 - `test_a_waiting_request_is_not_cut_off_by_the_clock` — 待っている要求を時計で打ち切らない。打ち切るのは頼んだ側が居なくなったとき。
+- `test_oom_floor_above_device_total_is_ignored_and_expires` — 目的: OOM から学んだ下限が機器の総量を超えたら使わない（重みが載るなら一度は載せる既定の道へ戻す）。期限（6 時間）を過ぎた学びも使わない。
 
 ### backend/tests/test_resource_devices.py
 
@@ -8154,8 +8179,8 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 611・試験 5087・目的の未記入 2（ラベル無しの従来の説明 176・対象を書いていない 406）
-- 対象が消えた試験（統廃合の候補）: 25 件
+- 試験ファイル 612・試験 5107・目的の未記入 2（ラベル無しの従来の説明 177・対象を書いていない 406）
+- 対象が消えた試験（統廃合の候補）: 26 件
 
   - `backend/tests/test_commander_team_defaults.py`: `api:PUT /commander/settings/team-default-values`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_commander_team_defaults.py`: `api:GET /commander/settings/team-default-values`（api の一覧に無い（消えた・改名した））
@@ -8164,6 +8189,7 @@
   - `backend/tests/test_commander_team_summary.py`: `api:GET /commander/teams/attention`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_commander_team_t3c.py`: `api:POST /commander/teams/{team_id}/leader/resume`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_commander_teams.py`: `api:GET /commander/teams`（api の一覧に無い（消えた・改名した））
+  - `backend/tests/test_companion.py`: `route:companion-device`（route の一覧に無い（消えた・改名した））
   - `backend/tests/test_inference_nodes.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
   - `backend/tests/test_malware_scan.py`: `route:external`（route の一覧に無い（消えた・改名した））
   - `backend/tests/test_news_noesis_view.py`: `api:GET /news/noesis/status`（api の一覧に無い（消えた・改名した））
@@ -8193,8 +8219,9 @@
 | `app-studio` | 4 | 1 |
 | `apps` | 8 | 5 |
 | `assistant` | 6 | 44 |
-| `auth-access` | 16 | 47 |
+| `auth-access` | 16 | 48 |
 | `board` | 0 | 4 |
+| `companion` | 0 | 1 |
 | `diagnostics` | 3 | 13 |
 | `features-registry` | 10 | 19 |
 | `files` | 2 | 6 |
@@ -8213,7 +8240,7 @@
 | `project-lab` | 5 | 15 |
 | `remote` | 2 | 3 |
 | `route-map` | 0 | 1 |
-| `self-update` | 4 | 92 |
+| `self-update` | 4 | 94 |
 | `settings` | 2 | 15 |
 | `shell` | 3 | 1 |
 | `skills` | 1 | 8 |
@@ -8221,7 +8248,7 @@
 | `system` | 4 | 11 |
 | `terminal` | 9 | 10 |
 | `web-egress` | 0 | 10 |
-| `workflows` | 35 | 44 |
+| `workflows` | 35 | 45 |
 
 試験の無い機能: `memory`
 

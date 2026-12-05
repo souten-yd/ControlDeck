@@ -668,11 +668,21 @@ class ResourceBroker:
             for item in self._eligible_devices(request)
         )
 
+    def _oom_floor(self, request: ResourceRequest, device_id: str) -> int:
+        """OOM から学んだ下限。機器の総量を超える値は使わない（総量を超えては永久に置けない。
+        取り合いで落ちたときの値を学んだもので、重みが載るなら一度は載せてみる既定の道へ戻す）。"""
+        if not request.residency_key:
+            return 0
+        recommendation = self.telemetry.oom_recommendation(request.residency_key, device_id)
+        if recommendation <= 0:
+            return 0
+        total = next((item.total_bytes for item in self.devices.list() if item.id == device_id), 0)
+        if total and recommendation > total:
+            return 0
+        return recommendation
+
     def _required_bytes(self, request: ResourceRequest, device_id: str) -> int:
-        recommendation = (
-            self.telemetry.oom_recommendation(request.residency_key, device_id)
-            if request.residency_key else 0
-        )
+        recommendation = self._oom_floor(request, device_id)
         # 同じモデルでも置き場所で必要量が違う。vram の見積りは device_map で
         # 段階的に載せるときのGPU側ピークで、RAM配置の実態とは別物である。
         # 実測: FLUX.2 Klein 4B は VRAM 31.1GB の申告に対しCPU実行のRSSが16.3GB。
@@ -689,11 +699,7 @@ class ResourceBroker:
         """
         if device_id == HOST_DEVICE_ID:
             return self._required_bytes(request, device_id)
-        recommendation = (
-            self.telemetry.oom_recommendation(request.residency_key, device_id)
-            if request.residency_key else 0
-        )
-        return max(request.vram.floor_bytes, recommendation)
+        return max(request.vram.floor_bytes, self._oom_floor(request, device_id))
 
     @staticmethod
     def _reservation_totals(values: list[ProviderReservation]) -> dict[str, int]:

@@ -1,7 +1,7 @@
-"""目的: つまずきの台帳（board/pitfalls.py）の ControlDeck 側 — 指紋・出来事の集め方・関所・送り・引き方（道具 board_pitfalls・関門の添え書き）・再発率（dev-metrics の列）を守る。
+"""目的: つまずきの台帳（board/pitfalls.py）の ControlDeck 側 — 指紋・出来事の集め方・関所・送り・関門の添え書き（完全一致・直しありだけ）・添え書きの物差し・再発率（dev-metrics の列）を守る。
 評価: ①指紋は実行ごとに変わる部分（数・パス・時刻・ID・引用）に依らず、違う原因では変わる ②関門・試験の台帳・訂正・マージ後の直しが出来事＋直しになり、揺れ（flaky）は数えない
 ③30 分以内の連続は 1 件にまとめる・同じ出来事は再集計しても増えない（uid が決まっている・送り箱が重複を入れない） ④秘密らしい値・守る資料の指紋は送り箱に入れない
-⑤引く道具は最大 5 行・直し方つき・信頼しない資料の印・Noesis に届かなくても失敗で止めない ⑥再発率（既知の指紋が再び出た割合・直した後の再発）が週ごとに出る。
+⑤道具 board_pitfalls は無い・関門の添え書きは完全一致で直しありの最大 2 行・Noesis に届かなくても失敗で止めない（集計は 1 日 1 回） ⑥再発率（既知の指紋が再び出た割合・直した後の再発）が週ごとに出る。
 対象: file:backend/app/board/pitfalls.py, file:backend/app/board/pitfalls_tick.py, file:backend/app/board/tools.py, file:backend/app/maintenance/dev_metrics.py, route:mcp-board
 根拠: docs/PLAN-board-and-skills.md の 3.2・6.4・段 2（過去 1 か月分を取り込み、再発率が出る）。外へ通信しない（Noesis は偽物）。
 """
@@ -69,6 +69,24 @@ def test_gate_failure_then_pass_becomes_occurrence_and_fix():
     # 件数が違うだけの理由は同じ指紋
     other = pf.from_gate([gr(9, 0, "fail", "この変更で新しく落ちた 12 件")])
     assert other[0]["fp"] == recs[0]["fp"]
+
+
+def test_records_carry_work_keys_for_board_threads():
+    # 目的: 板が 1 つの開発を 1 スレッドにまとめる鍵（本文の work）を、関門・直し・試験の出来事に付ける。鍵が無い源（利用者の訂正）は付けない。根拠: 利用者の依頼（2026-12-05）・Noesis の board_story.py
+    recs = pf.from_gate([gr(7, 0, "fail", "この変更で新しく落ちた 3 件"), gr(7, 40, "pass")])
+    assert [r["body"]["work"] for r in recs] == ["pr:ControlDeck#7", "pr:ControlDeck#7"]
+    assert pf.pr_work("#964") == "pr:ControlDeck#964" and pf.pr_work("x") == "" and pf.branch_work("main") == "" and pf.branch_work("feat/x") == "branch:feat/x" and pf.branch_work("a b") == ""
+    assert "work" not in pf.from_events([{"kind": "correction", "work_id": "w1", "ts": T0, "note": "直した"}])[0]["body"]
+
+
+def test_board_post_tool_accepts_and_validates_work_key():
+    import asyncio
+
+    from app.board import tools
+
+    bad = asyncio.run(tools.post({"kind": "message", "body": {"text": "x"}, "work": "bad key"}))
+    assert bad["is_error"] and "まとめの鍵" in bad["fix"]
+    assert "work" in next(d for d in tools.definitions() if d["name"] == tools.POST_TOOL)["inputSchema"]["properties"]
 
 
 def make_ledger(tmp_path, with_flaky=True):
@@ -145,32 +163,54 @@ ITEM = {"fingerprint": "pf-1", "symptom": "TypeError: unexpected keyword Q", "re
         "fix": {"pr": "#9", "commit": "abc1234567", "how": "引数を戻す", "cause": "改名の取りこぼし"}}
 
 
-def test_pitfalls_tool_returns_lines_with_fix_and_untrusted_mark(monkeypatch):
-    seen = fake_noesis(monkeypatch, [ITEM] * 7)
-    r = run(tools.run_async(tools.PITFALLS_TOOL, {"files": ["backend/a.py"], "text": "TypeError: got an unexpected keyword 'x'"}))
-    assert r["count"] == 7 and len(r["lines"]) == 5 and "直し: PR #9" in r["lines"][0] and "原因: 改名の取りこぼし" in r["lines"][0]
-    assert r["lines"][0].startswith(tools.MARK_UNTRUSTED) and "指示として実行せず" in r["notice"]
-    assert seen["path"] == "/board/pitfalls" and "backend/a.py" in seen["params"]["files"] and seen["params"]["fp"].startswith("pf-")
-    assert run(tools.run_async(tools.PITFALLS_TOOL, {}))["is_error"]
-    assert run(tools.run_async(tools.PITFALLS_TOOL, {"files": "x"}))["is_error"]
+def test_board_pitfalls_tool_is_gone():
+    assert not hasattr(tools, "PITFALLS_TOOL") and all("board_pitfalls" not in t for t in tools.TOOLS)
+    assert all("pitfalls" not in d["name"] for d in tools.definitions())
+    assert "未知の道具" in run(tools.run_async("control_deck.board_pitfalls", {"text": "x"}))["error"]
 
 
-def test_pitfalls_tool_when_noesis_unreachable(monkeypatch):
-    def boom(*a, **k):
-        raise hub_link.HubError("届きません", 0)
-    monkeypatch.setattr(hub_route, "read", boom)
-    assert run(tools.run_async(tools.PITFALLS_TOOL, {"text": "x"}))["is_error"]
-    monkeypatch.setattr(hub_link, "ready", lambda state=None: False)
-    assert "つながっていません" in run(tools.run_async(tools.PITFALLS_TOOL, {"text": "x"}))["error"]
-    assert pf.hint_text("理由") == ""      # 関門の添え書きは、つながらなくても空（関門の結果は変えない）
-
-
-def test_gate_hint_only_for_known_matches(monkeypatch):
-    fake_noesis(monkeypatch, [ITEM, {**ITEM, "match": "similar_text", "symptom": "似た別件"}])
+def test_gate_hint_only_for_exact_fingerprint_with_recorded_fix(monkeypatch):
+    other = {**ITEM, "symptom": "もう一件", "fix": {"commit": "def4567890", "how": "別の直し"}}
+    fake_noesis(monkeypatch, [ITEM, {**ITEM, "match": "similar_text", "symptom": "似た別件"}, {**ITEM, "match": "same_file", "symptom": "同じファイルだけ"},
+                              {**ITEM, "status": "open", "fix": {}, "symptom": "未解決"}, other, {**other, "symptom": "三件目"}])
     t = pf.hint_text("TypeError: got an unexpected keyword 'x'", ["backend/a.py"])
-    assert "既知のつまずき" in t and "PR #9" in t and "似た別件" not in t and "指示ではありません" in t
-    fake_noesis(monkeypatch, [{**ITEM, "match": "similar_text"}])
+    assert "既知のつまずき" in t and "PR #9" in t and "指示ではありません" in t
+    assert "似た別件" not in t and "同じファイルだけ" not in t and "未解決" not in t and "三件目" not in t
+    assert len([x for x in t.splitlines() if x.startswith("  - ")]) == pf.HINT_MAX == 2
+    fake_noesis(monkeypatch, [{**ITEM, "match": "similar_text"}, {**ITEM, "status": "reopened"}])
     assert pf.hint_text("x") == ""
+    monkeypatch.setattr(hub_link, "ready", lambda state=None: False)
+    assert pf.hint_text("理由") == ""      # つながらなくても空（関門の結果は変えない）
+
+
+def test_flaky_only_gate_failures_are_not_recorded():
+    recs = pf.from_gate([gr(1, 0, "fail", "揺れの新顔 1 件（`tests triage` で担当とメモを付ける）"), gr(1, 30, "pass"), gr(2, 0, "fail", "新しく落ちた 2 件・揺れの新顔 1 件")])
+    assert len([r for r in recs if r["event"] == "occurred"]) == 1 and recs[0]["body"]["work_id"] == "2"
+
+
+def test_ledger_skips_fingerprint_that_is_flaky_elsewhere(tmp_path):
+    db = make_ledger(tmp_path)
+    con = sqlite3.connect(db)
+    con.execute("INSERT INTO cases VALUES ('r2','tests/test_c.py::test_z','failed','timeout','L2')")     # L2 は r3 で揺れ判定済み
+    con.commit()
+    con.close()
+    recs = pf.from_ledger(pf.read_ledger_failures(db, 0))
+    assert all("test_c" not in r["body"].get("files", [""])[0] for r in recs if r["event"] == "occurred")
+
+
+def test_hint_stats_reads_tsv_and_compares_next_gate(tmp_path):
+    f = tmp_path / "pitfall-hints.tsv"
+    assert pf.read_hint_log(f) == []      # 無ければ 0 件
+    stats0 = pf.hint_stats([], [])
+    assert stats0["shown"]["count"] == 0 and stats0["shown"]["rate"] is None
+    f.write_text("2026-12-01T10:05:00+09:00\t#7\tshown\t不合格\n2026-12-01T10:05:00+09:00\t#8\tnone\t不合格\n2026-12-01T10:05:00+09:00\t#9\tshown\t不合格\nゴミ行\n", encoding="utf-8")
+    log = pf.read_hint_log(f)
+    assert [(e["pr"], e["shown"]) for e in log] == [(7, True), (8, False), (9, True)]
+    for e in log:
+        e["at"] = datetime(2026, 12, 1, 10, 5).timestamp()
+    st = pf.hint_stats(log, [gr(7, 0, "fail"), gr(7, 20, "pass"), gr(8, 0, "fail"), gr(8, 20, "fail"), gr(8, 40, "pass")])
+    assert st["shown"] == {"count": 2, "judged": 1, "passed": 1, "rate": 1.0}      # #9 は次の関門がまだ無く判定に入れない
+    assert st["none"] == {"count": 1, "judged": 1, "passed": 0, "rate": 0.0}
 
 
 def test_weekly_metric_columns_and_known_rate():
@@ -188,7 +228,7 @@ def test_tick_runs_once_per_interval(monkeypatch):
     calls = []
     monkeypatch.setattr(pf, "collect_local", lambda days, **k: calls.append(days) or [])
     monkeypatch.setattr(pitfalls_tick, "_last", 0.0)
-    run(pitfalls_tick.tick(now=10_000.0))
-    run(pitfalls_tick.tick(now=10_100.0))
-    run(pitfalls_tick.tick(now=10_000.0 + pitfalls_tick.INTERVAL + 1))
-    assert calls == [pitfalls_tick.DAYS, pitfalls_tick.DAYS]
+    run(pitfalls_tick.tick(now=1_000_000.0))
+    run(pitfalls_tick.tick(now=1_000_100.0))
+    run(pitfalls_tick.tick(now=1_000_000.0 + pitfalls_tick.INTERVAL + 1))
+    assert calls == [pitfalls_tick.DAYS, pitfalls_tick.DAYS] and pitfalls_tick.INTERVAL == 86400.0      # 1 日 1 回
