@@ -110,3 +110,29 @@ def test_backup_verify_and_restore_to_an_empty_directory(nas, tmp_path):
     manifest = next((nas / "backups" / second["stamp"]).glob("manifest.json"))
     manifest.write_text(manifest.read_text().replace('"sha256": "', '"sha256": "0', 1))
     assert backup.verify("nas", second["stamp"])["ok"] is False
+
+
+def test_concurrent_config_writes_do_not_collide_on_tmp_name(nas):
+    """目的: 設定の書き込み（save・_write_raw）を複数のスレッドが同時に行っても FileNotFoundError にならず、設定が壊れないこと。
+    根拠: 一時ファイルが固定名（knowledge-storage.tmp）で、同時に書くと一方が rename した後にもう一方の rename が失敗した（台帳 #57）。"""
+    import threading
+
+    from app.knowledge import storage
+
+    errors: list[BaseException] = []
+
+    def work():
+        try:
+            for _ in range(40):
+                storage._write_raw(storage.validate(storage.load()))
+        except BaseException as exc:  # noqa: BLE001
+            errors.append(exc)
+
+    threads = [threading.Thread(target=work) for _ in range(8)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert not errors, errors
+    assert not list(storage.config_path().parent.glob("knowledge-storage*.tmp"))
+    assert storage.load()["version"] == 1
