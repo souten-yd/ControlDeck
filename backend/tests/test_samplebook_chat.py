@@ -23,7 +23,7 @@ def _dump_stuck(execution_id: int, detail: dict) -> None:
         pauses = [(p.id, p.execution_id, p.pause_type, p.status, str(p.expires_at)) for p in db.execute(
             select(WorkflowPause).where(WorkflowPause.execution_id == execution_id)).scalars()]
     print(f"[待ちが尽きた] execution={execution_id} status={detail.get('status')} _running={sorted(engine._running)} "
-          f"pauses={pauses} threads={len(threading.enumerate())} names={sorted({t.name.split('_')[0] for t in threading.enumerate()})}",
+          f"recovery_state={engine.recovery_state} now={time.monotonic():.1f} pauses={pauses} threads={len(threading.enumerate())} names={sorted({t.name.split('_')[0] for t in threading.enumerate()})}",
           file=sys.stderr)
     faulthandler.dump_traceback(file=sys.stderr, all_threads=True)
 

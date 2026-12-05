@@ -16,6 +16,7 @@ import json
 import logging
 import platform
 import secrets
+import time
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
@@ -1408,13 +1409,35 @@ async def recover_paused_workflows_once() -> int:
     return launched
 
 
+# 回復の周期の生死の記録（診断用。試験の待ちが尽きたときに読む）。last_tick は最後に 1 周した monotonic、ended は抜けた理由
+recovery_state: dict = {"last_tick": 0.0, "ticks": 0, "ended": "", "swallowed_cancel": 0}
+
+
 async def pause_recovery_loop() -> None:
+    try:
+        await _pause_recovery_loop()
+    except BaseException as exc:
+        recovery_state["ended"] = f"{type(exc).__name__}: {exc}"
+        raise
+
+
+async def _pause_recovery_loop() -> None:
     while True:
         try:
             await recover_paused_workflows_once()
+            recovery_state["last_tick"] = time.monotonic()
+            recovery_state["ticks"] += 1
             await asyncio.sleep(1)
         except asyncio.CancelledError:
-            raise
+            # 周期そのものを止める取り消し（サーバーの停止）だけ抜ける。内側で待った別の task・future が取り消されて
+            # CancelledError が上がってきた場合に抜けると、回復の周期が黙って止まり、以後の delay・承認の期限が永久に拾われない
+            # （台帳 #56。全体実行で、周期の loop は生きているのに pause が PENDING のまま 30 秒動かなかった）。
+            task = asyncio.current_task()
+            if task is None or task.cancelling():
+                raise
+            recovery_state["swallowed_cancel"] += 1
+            logger.warning("workflow pause recovery: inner cancellation ignored; the loop continues")
+            await asyncio.sleep(1)
         except Exception:
             logger.exception("workflow pause recovery failed")
             await asyncio.sleep(1)
