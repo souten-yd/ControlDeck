@@ -6,7 +6,7 @@ import { establishSession, hasSession } from "./support/session";
 
 /** Knowledge › 資料: 資料を選んで消す・ごみ箱から戻す。
  *
- *  目的: 「選ぶ」か長押しで複数選択でき、「消す（n 件）」で確かめの小窓（件数・7 日間は戻せる）が出ること。消すと一覧から外れ、
+ *  目的: 「選ぶ」か長押しで複数選択でき、「消す（n 件）」で確かめの小窓（件数・30 日間は戻せる）が出ること。消すと一覧から外れ、
  *    ごみ箱（エキスパート）に入り、「戻す」で一覧へ戻ること。同じ公報のまとめの行は、消す写しを選べること（既定は全部）。
  *    「この分類を全部選ぶ」で、ページに関係なく全部が選ばれること。詳細の「…」から 1 件を消せること。
  *    390・320・1280px で横にはみ出さないこと。
@@ -31,13 +31,13 @@ async function stub(page: Page) {
   let trash: { ref: string; item: Item }[] = [];
   const sent: { delete: string[][]; restore: string[][] } = { delete: [], restore: [] };
   await page.route("**/api/v1/knowledge/trash", (route) => route.fulfill({ json: {
-    retention_days: 7, items: trash.map((t) => ({ ref: t.ref, category: t.item.category, number: t.item.number ?? "", title: t.item.title, sensitivity: "public", from: "notes", deleted_at: 1, purge_at: 2, days_left: 7 })) } }));
+    retention_days: 30, items: trash.map((t) => ({ ref: t.ref, category: t.item.category, number: t.item.number ?? "", title: t.item.title, sensitivity: "public", from: "notes", deleted_at: 1, purge_at: 2, days_left: 30 })) } }));
   await page.route("**/api/v1/knowledge/documents/delete", (route) => {
     const refs = (route.request().postDataJSON() as { refs: string[] }).refs;
     sent.delete.push(refs);
     for (const row of rows) if (refs.includes(row.ref) || ((row.copies as { ref: string }[]) ?? []).some((c) => refs.includes(c.ref))) trash.push({ ref: row.ref, item: row });
     rows = rows.filter((r) => !refs.includes(r.ref));
-    return route.fulfill({ json: { trashed: refs, missing: [], retention_days: 7 } });
+    return route.fulfill({ json: { trashed: refs, missing: [], retention_days: 30 } });
   });
   await page.route("**/api/v1/knowledge/documents/restore", (route) => {
     const refs = (route.request().postDataJSON() as { refs: string[] }).refs;
@@ -97,7 +97,7 @@ for (const width of [1280, 390, 320]) {
     await page.getByRole("button", { name: "消す（2 件）" }).click();
     const dialog = page.getByRole("alertdialog");
     await expect(dialog).toContainText("2 件の資料を消しますか");
-    await expect(dialog).toContainText("7 日間");
+    await expect(dialog).toContainText("30 日間");
     await noHorizontalOverflow(page);
     await photo(page, `${width}-3-確かめ`);
     await dialog.getByRole("button", { name: "消す（2 件）" }).click();
@@ -109,7 +109,7 @@ for (const width of [1280, 390, 320]) {
     await library.getByRole("button", { name: "ごみ箱", exact: true }).click();
     const sheet = page.getByTestId("trash-sheet");
     await expect(sheet).toContainText("放熱の設計メモ");
-    await expect(sheet).toContainText("あと 7 日");
+    await expect(sheet).toContainText("あと 30 日");
     await noHorizontalOverflow(page);
     await photo(page, `${width}-4-ごみ箱`);
     await sheet.getByRole("listitem").filter({ hasText: "放熱の設計メモ" }).getByRole("button", { name: "戻す" }).click();

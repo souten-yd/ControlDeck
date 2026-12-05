@@ -347,6 +347,19 @@ def forget_pod_key(pod_id: str) -> None:
 
 # ---- 「RunPod で動かす」と登録したモデル（目録の印）・要求の区分 ----
 
+def eval_log_add(rec: dict) -> None:
+    """「試しに動かす」の結果の履歴（新しい順・50 件まで。鍵・本文は入れない）。"""
+    with _lock:
+        data = _load()
+        data["evals"] = ([rec] + [e for e in (data.get("evals") or []) if isinstance(e, dict)])[:50]
+        _save(data)
+
+
+def eval_log() -> list[dict]:
+    items = _load().get("evals")
+    return [e for e in items if isinstance(e, dict)] if isinstance(items, list) else []
+
+
 def run_models() -> list[str]:
     models = _load().get("run_models")
     return [str(m) for m in models] if isinstance(models, list) else []
@@ -880,7 +893,8 @@ async def guard_once() -> dict:
             _touch[pod["id"]] = now          # 推論の最中は使われている（待ち時間に数えない）
             continue
         idle_for = now - _touch.setdefault(pod["id"], now)
-        reason = "上限" if over else "使われていない" if idle_for >= cfg["idle_stop_min"] * 60 else ""
+        idle_min = int(created_items().get(pod["id"], {}).get("idle_min") or 0) or cfg["idle_stop_min"]   # Nexarch のチームが決めた分があれば優先
+        reason = "上限" if over else "使われていない" if idle_for >= idle_min * 60 else ""
         if not reason:
             continue
         try:

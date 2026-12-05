@@ -110,3 +110,45 @@ export interface RunpodEndpointBody { name: string; model: string; gpu_id: strin
 export const createRunpodEndpoint = (json: RunpodEndpointBody) => api<RunpodEstimate>("/runpod/endpoints", { method: "POST", json });
 export const deleteRunpodEndpoint = (id: string, force = false) => api(`/runpod/endpoints/${encodeURIComponent(id)}?force_foreign=${force}`, { method: "DELETE" });
 export const runpodEmergencyStop = () => api<{ stopped: string[]; scaled_down: string[]; errors: string[] }>("/runpod/emergency-stop", { method: "POST" });
+
+/** 使えるもの目録（用途ごとのモデル × VRAM × GPU の価格・在庫 × Pod か Serverless か）。 */
+export interface CatalogPlan {
+  ok: boolean; reason?: string; gpu_id?: string; gpu?: string; count?: number; vram_gb?: number; rate_per_hr?: number;
+  cloud?: string; est_usd?: number; hours?: number; need_gb?: number | null;
+  /** 必要 VRAM を満たす GPU の候補（安い順・在庫つき）。先頭が既定。 */
+  options?: CatalogGpuOption[];
+}
+export interface CatalogGpuOption { gpu_id: string; name: string; count: number; vram_gb: number; rate_per_hr: number; availability: string; cloud: string }
+export interface CatalogRow {
+  id: string; use: string[]; model: string; title: string; family: string; params_b: number | null; active_b: number | null; quant: string;
+  kind: "chat" | "embedding"; eval_ok: boolean; weights_gb: number | null; vram_need_gb: number | null; license: string; source: string; serve: boolean; serve_note: string; notes: string;
+  recommended_shape: "pod" | "serverless" | ""; plans: { pod?: CatalogPlan; serverless?: CatalogPlan };
+}
+export interface CatalogGuide {
+  one_line: string; rules: { when: string; choose: "pod" | "serverless" | "none"; why: string }[]; details: string[]; sources: Record<string, string>;
+}
+export interface RunpodCatalog {
+  version: string; uses: Record<string, string>; rows: CatalogRow[]; guide: CatalogGuide; live: boolean; live_note: string; key_set: boolean;
+  daily_limit_usd: number | null; spend_today: number; remaining_usd: number | null; max_pods: number; idle_stop_min: number;
+}
+export interface CatalogEstimate {
+  ok: boolean; reason: string; entry_id: string; model: string; shape: "pod" | "serverless"; hours: number; gpu: string; gpu_id: string; count: number;
+  rate_per_hr: number | null; est_usd: number | null; remaining_usd: number; limit_usd: number; spent_usd: number; need_gb: number;
+}
+export const runpodCatalogKey = ["runpod", "catalog"];
+export const fetchRunpodCatalog = () => api<RunpodCatalog>("/runpod/catalog");
+export interface CatalogBody { entry_id: string; shape: "pod" | "serverless"; hours?: number; gpu_id?: string }
+export const estimateRunpodCatalog = (json: CatalogBody) => api<CatalogEstimate>("/runpod/catalog/estimate", { method: "POST", json });
+export const prepareRunpodCatalog = (json: CatalogBody & { data_class: string; confirm: boolean }) =>
+  api<{ shape: string; id: string; gpu?: string; est_usd?: number }>("/runpod/catalog/prepare", { method: "POST", json });
+
+/** 「試しに動かす」: 最小の構成で Pod を起こす→1 回推論→速さ・秒・費用を記録→消す。 */
+export interface EvalRecord {
+  at: number; entry_id: string; model: string; title: string; kind: string; ok: boolean; error: string; gpu: string; count: number;
+  rate_per_hr: number | null; startup_s: number | null; infer_s: number | null; tokens: number | null; tok_s: number | null; dims?: number;
+  cost_usd: number; total_s?: number; deleted: boolean | null; pod_id: string; max_usd: number;
+}
+export interface EvalState { running: { entry_id: string; title: string; model: string; started_at: number; gpu_id: string; max_usd: number } | null; history: EvalRecord[] }
+export const runpodEvalsKey = ["runpod", "evals"];
+export const fetchRunpodEvals = () => api<EvalState>("/runpod/catalog/evals");
+export const startRunpodEval = (json: { entry_id: string; gpu_id?: string; confirm: boolean }) => api("/runpod/catalog/eval", { method: "POST", json });

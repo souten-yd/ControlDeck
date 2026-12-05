@@ -13,6 +13,7 @@ import {
 import { BottomSheet, ConfirmDialog, primaryButtonClass, secondaryButtonClass } from "../../components/ui";
 import { useToasts } from "../../stores";
 import { endpointText } from "./TeamRoles";
+import { DATA_CLASSES, TeamRunpodSheet } from "./TeamRunpod";
 
 export interface TeamSheetOpeners {
   brief: () => void; leader: () => void; roles: () => void; members: () => void; fallback: () => void; parallel: () => void;
@@ -104,6 +105,7 @@ export function TeamSettings({ team, expert, onChanged, open, onClosed }: {
   };
   const set = (fields: Parameters<typeof updateTeam>[1], done: string) => save(() => updateTeam(team.id, fields), done);
   const [swarmSheet, setSwarmSheet] = useState(false);
+  const [runpodSheet, setRunpodSheet] = useState(false);
   // 全体の既定と、このチームだけ変えた項目（段 3）。古い backend（overrides が無い）では印を出さない
   const { data: defaults } = useQuery({ queryKey: TEAM_DEFAULT_VALUES_KEY, queryFn: fetchTeamDefaultValues, staleTime: 30_000 });
   const overrides = team.overrides;
@@ -160,6 +162,12 @@ export function TeamSettings({ team, expert, onChanged, open, onClosed }: {
           <Switch label="閉じたチーム" checked={Boolean(team.local_only)} disabled={busy}
             onChange={(v) => (v ? void set({ local_only: true }, "閉じたチームにしました（ローカル LLM 以外と Web を使いません）") : setConfirmOpen(true))} />
         </SettingRow>
+        <SettingRow id="data_class" title="資料の区分" help="このチームが扱う資料。RunPod（外部の GPU）の担い手は、公開の資料と決めたチームだけ使えます。決めていない・守る資料なら RunPod へは送りません。">
+          <select aria-label="資料の区分" value={team.data_class ?? ""} disabled={busy} onChange={(e) => void set({ data_class: e.target.value }, "資料の区分を変えました")}
+            className="min-h-11 w-44 shrink-0 rounded-xl border border-zinc-300 bg-white px-2 text-xs dark:border-zinc-700 dark:bg-zinc-900">
+            {DATA_CLASSES.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+          </select>
+        </SettingRow>
         <SettingRow id="git_init" inherit={inherit(["git_init"], (v) => onOff(v.git_init))} title="git が無い作業場所は git init する" help="変更をブランチに分けて、終わってから取り込めるようにします。">
           <Switch label="git が無い作業場所は git init する" checked={team.git_init !== false} disabled={busy}
             onChange={(v) => void set({ git_init: v }, "git の設定を変えました")} />
@@ -188,6 +196,10 @@ export function TeamSettings({ team, expert, onChanged, open, onClosed }: {
           </SettingRow>
           <SettingRow id="members" title="メンバー" help="コンソール・ヘッドレスを手で加えます（役割から自動で呼ぶなら不要）。" note={manual ? `${manual} 人` : "手動のメンバーなし"}>
             <button type="button" onClick={open.members} className={editButton}>選ぶ</button>
+          </SettingRow>
+          <SettingRow id="runpod" title="RunPod の API サーバー" help="GPU を使う間だけ起こして担い手にします。使われなくなると止めます。"
+            note={team.members.some((m) => m.runpod) ? `使う: ${team.members.find((m) => m.runpod)?.model}` : "使っていない"}>
+            <button type="button" data-runpod-team-open onClick={() => setRunpodSheet(true)} className={editButton}>選ぶ</button>
           </SettingRow>
           <SettingRow id="fallback" title="候補の順番" help="上限で止まったとき、上から順に空いている担い手へ引き継ぎます。" note={(team.fallback ?? []).length ? "指定あり" : "既定の順"}>
             <button type="button" onClick={open.fallback} className={editButton}>変える</button>
@@ -230,6 +242,7 @@ export function TeamSettings({ team, expert, onChanged, open, onClosed }: {
         </SettingRow>
       </SettingGroup>
 
+      {runpodSheet && <TeamRunpodSheet team={team} onClose={() => setRunpodSheet(false)} onSaved={onChanged} />}
       {swarmSheet && (
         <SwarmLimitsSheet
           values={{ swarm_max: team.swarm_max ?? 6, swarm_day_tokens: team.swarm_day_tokens ?? 3_000_000, swarm_task_tokens: team.swarm_task_tokens ?? 600_000 }}
