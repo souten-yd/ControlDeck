@@ -1,5 +1,10 @@
 # 実装状況
 
+## 2026-12-05 箱の成果物の保管を全部の箱へ・担い手どうしの受け渡し
+
+- review・explore・リーダーを含むチームに結び付く全部の箱で、片付けの前に成果物（generated_images・担い手が明示した出力のフォルダ）をチームの保管へ写す。保管は後の担い手の箱へ `/team-outputs`（読むだけ）で見える。結果に `outputs`、blocked の summary に道と一覧。Project Lab のチームの画面から一覧と取り出し。
+- 試験: `backend/tests/test_nexarch_outputs_handoff_20261205.py`。詳細: `docs/HANDOFF-nexarch-devx.md`。
+
 ## 2026-12-05 Nexarch の実使用で見つけた 3 件の修正（fix/nexarch-dogfood-20261205）
 
 - worktree の道をチームごとに（`.nexarch-wt/<チーム id>/team`・`/<n>`）。完了（done・完了にする）で自分の worktree だけ片付けブランチは残す。旧い道で動いているチームは壊さず、別のブランチを指す道は作り直す。

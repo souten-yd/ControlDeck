@@ -663,9 +663,11 @@ ROUTES: tuple[Route, ...] = (
           "作業フォルダの許可の中だけ・.git/info/exclude へ足す・Nexarch が git init した作業場所は終わりに fast-forward だけ。"
           "完了（done）で自分の worktree だけ片付けブランチは残す・別のブランチを指す道は使わず作り直す（他のチームのものは消さない）"),
     Route("nx-team-box-outputs", "backend", "workdir", "file",
-          "担い手の箱（Claude・Codex）の HOME にだけできた成果物（Codex の generated_images）を、箱を消す前にチームの保管（data/ai-commander/team-outputs/<チーム id>/）へ写す",
-          ("path_check", "no_secrets"), _o("maintenance/cli_box.py", "commander/team_runner.py", "commander/teams.py"), "nexarch",
-          "写すのは成果物の場所だけ（ログインの写し・HOME の他は写さない）・シンボリックリンクは写さない・上限つき・チームを消すとき保管も消す"),
+          "チームに結び付く全部の箱（書く役・review・explore・リーダー）の HOME にだけできた成果物（Codex の generated_images と担い手が明示した出力のフォルダ）を、箱を消す前にチームの保管（data/ai-commander/team-outputs/<チーム id>/）へ写す。"
+          "保管は後の担い手の箱へ /team-outputs として読むだけで見せ（書ける役でも書けない）、結果に一覧を載せる（blocked でも summary に道と一覧）。Project Lab のチームの画面から一覧と取り出し（GET /project-lab/projects/{id}/team/output）",
+          ("path_check", "no_secrets"), _o("maintenance/cli_box.py", "maintenance/sandbox.py", "commander/team_runner.py", "commander/teams.py", "commander/team_leader.py", "project_lab/team_view.py"), "nexarch",
+          "写すのは成果物の場所だけ（ログインの写し・HOME の他は写さない・明示のフォルダは絶対パス・..・ログインや鍵の置き場を拒む）・シンボリックリンクは写さない・上限つき（512MB・500 件）・"
+          "箱への見せ方は読み取り専用の bind・取り出しは保管の一覧にあるファイルだけ・チームを消すとき保管も消す"),
     Route("nx-team-assistant-request", "mcp", "board", "mcp",
           "AI アシスタントの会話の OpenCode から、その作業場所で依頼書の下書きのチームを作る（走らせない・利用者が会話のカードで確かめて始める）・"
           "状態・結果と 1 ファイルの差分・伝言/質問への回答/終わったチームへの追加の依頼（CT1・2026-11-29）",

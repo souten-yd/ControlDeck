@@ -1211,7 +1211,7 @@ def tool_defs() -> list[dict]:
                           "（走っている仕事は終わりを待つ）。取り下げた仕事は画面の警告と段の数に入らない。finish(done) は残りを自動で取り下げる。",
              {"run_ids": _RUN_IDS, "reason": {"type": "string", "maxLength": 200}}, ["run_ids", "reason"]),
         tool("report", "進み具合を 1 行、画面の時系列へ出す。", {"progress_text": {"type": "string", "maxLength": 300}}, ["progress_text"]),
-        tool("finish", "終わり。summary は何をしたか・確認の結果・残り。outcome は done か blocked。まだ走っている仕事があれば still_running に"
+        tool("finish", "終わり（他の担い手が作った絵などの成果物はチームの保管にあり、担い手の箱では /team-outputs。結果に一覧が付く）。summary は何をしたか・確認の結果・残り。outcome は done か blocked。まだ走っている仕事があれば still_running に"
                        "その id を返す（止めはしない。待つか、残りとして summary に書く）。", {
             "summary": {"type": "string", "maxLength": teams.TEXT_MAX}, "outcome": {"type": "string", "enum": ["done", "blocked"]}},
              ["summary", "outcome"]),

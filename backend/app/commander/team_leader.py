@@ -78,6 +78,8 @@ PROMPT = """あなたは Nexarch のチームリーダーです。利用者の�
 2. 調べる: 作業場所のファイルは読める（書かない）。広い調べものは explore へ振る。Web・資料・コードの検索は research。
 3. write_plan で計画を書く（利用者の画面に出る）。項目ごとに tier・depends_on・files・checks（確認のコマンド。1 行・パイプや && なし）。
 4. delegate で仕事を振る。独立した implement は同時に振ってよい（worktree で隔離される）。wait で結果を待つ。
+   他の担い手（review・explore を含む）が作った絵などの成果物は、Nexarch がチームの保管へ写し、後の担い手の箱では /team-outputs（読むだけ）に見える。
+   リポジトリに入れたいときは、implement への指示に「/team-outputs から写してコミットする」と書くこと。
 5. 結果を確かめる: wait の 5 行の報告と確認の合否・変更ファイル、必要なら read_result(diff)。足りなければ note つきで delegate して直させる。
 6. integrate で終わった implement をチームのブランチへ統合する。競合は implement へ戻す。
 7. run_checks(where="team") で統合後の全体を確かめ、review の担い手に全体を評価させる。
@@ -217,9 +219,13 @@ def _finalize(team_id: str) -> None:
                                                                    and finish.get("outcome") == "done" and changes and changes["count"]),
             "landed": landed, "team_branch": info.get("team_branch") or "", "base_branch": info.get("base_branch") or "",
         }
-        kept = teams.outputs_dir(team_id)   # 担い手の成果物（箱の home から写した画像など）。blocked でも残す
-        if kept.is_dir() and any(kept.iterdir()):
+        kept = teams.outputs_dir(team_id)   # 担い手・リーダーの成果物（箱の home から写した画像など）。blocked でも残す
+        rows = teams.list_outputs(team_id)
+        if rows:
             team["result"]["outputs_dir"] = str(kept)
+            team["result"]["outputs"] = rows
+            if finish.get("outcome") != "done":   # 止まったときも、利用者・司令塔が拾えるよう summary に道と一覧を必ず書く
+                team["result"]["summary"] = (team["result"]["summary"] + "\n\n" + teams.outputs_text(team_id, rows)).strip()
         if team.get("notify", True) is not False:
             ok = finish.get("outcome") == "done"
             notify = f"Nexarch: チーム『{team['name'][:40]}』" + ("が完了しました" if ok else "が止まりました（結果を見てください）")

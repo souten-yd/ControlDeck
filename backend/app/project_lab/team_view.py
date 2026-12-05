@@ -45,6 +45,13 @@ def _numstat(workdir: str, base: str, branch: str) -> list[dict]:
     return rows[:FILES_MAX]
 
 
+def _outputs_of(team_id: str) -> list[dict]:
+    """チームの保管（担い手・リーダーの箱から写した絵など）。作業場所のブランチには入らないので、別に出す。"""
+    from app.commander import teams
+
+    return teams.list_outputs(str(team_id))
+
+
 def team_summary(project_path: Path) -> dict | None:
     """このプロジェクトがチームの作業場所なら、チームの状態・仕事・変更ファイル。違えば None。"""
     team = _team_of(project_path)
@@ -70,8 +77,24 @@ def summary_of(team: dict) -> dict:
         "goal": str(leader.get("goal") or "")[:2000], "summary": str(result.get("summary") or "")[:4000],
         "landed": bool(result.get("landed")), "base_branch": git.get("base_branch") or "",
         "team_branch": git.get("team_branch") or "", "tasks": tasks, "files": files,
+        "outputs": _outputs_of(team["id"]),
         "added": sum(f["added"] or 0 for f in files), "removed": sum(f["removed"] or 0 for f in files),
     }
+
+
+def output_file(project_path: Path, rel: str) -> Path:
+    """チームの保管（箱の成果物。絵など）の 1 ファイルの実体。保管の一覧にあるものだけ（利用者の入力の道をそのまま開かない）。"""
+    from app.commander import teams
+
+    team = _team_of(project_path)
+    if team is None:
+        raise KeyError("チームの作業場所ではありません")
+    if rel not in {row["path"] for row in teams.list_outputs(str(team["id"]), limit=10_000)}:
+        raise KeyError("保管の一覧にありません")
+    path = teams.outputs_dir(str(team["id"])) / rel
+    if path.is_symlink() or not path.is_file():
+        raise KeyError("保管の一覧にありません")
+    return path
 
 
 def team_file_diff(project_path: Path, file_path: str) -> dict:

@@ -1291,6 +1291,24 @@ export function TeamSection({ projectId }: { projectId: string }) {
           ))}
         </ul>
       )}
+      {(team.outputs?.length ?? 0) > 0 && (
+        <details className="mt-2" data-team-outputs>
+          <summary className="cursor-pointer text-[11px] text-zinc-500">
+            保管された成果物（絵など）{team.outputs?.length} 件・箱の片付けのあとも残ります
+          </summary>
+          <ul className="mt-1 max-h-56 space-y-0.5 overflow-auto">
+            {team.outputs?.map((o) => (
+              <li key={o.path}>
+                <a href={projectLabApi.teamOutputUrl(projectId, o.path)} download
+                  className="flex min-h-9 items-center gap-2 rounded-lg px-2 text-[11px] hover:bg-zinc-50 dark:hover:bg-zinc-800">
+                  <span className="min-w-0 flex-1 truncate font-mono">{o.path}</span>
+                  <span className="num shrink-0 text-zinc-500">{Math.ceil(o.size / 1024)} KB</span>
+                </a>
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
       {file && (
         <pre className="mt-2 max-h-80 overflow-auto rounded-lg bg-zinc-950 p-2 text-[10px] leading-relaxed text-zinc-100" data-team-diff>
           {diff.isLoading ? "読んでいます…" : (diff.data?.diff ?? "").split("\n").map((line, i) => (
