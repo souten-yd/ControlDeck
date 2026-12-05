@@ -583,6 +583,41 @@ def outputs_dir(team_id: str) -> Path:
     return data_dir() / "ai-commander" / "team-outputs" / team_id
 
 
+BOX_OUTPUTS_PATH = "/team-outputs"     # 箱の中でチームの保管が見える道（読むだけ）
+OUTPUTS_LIST_MAX = 200
+
+
+def list_outputs(team_id: str, limit: int = OUTPUTS_LIST_MAX) -> list[dict]:
+    """チームの保管の中身（保管からの相対の道・大きさ）。リンクは出さない。保管が無ければ空。Project Lab・結果・リーダーが読む。"""
+    try:
+        root = outputs_dir(team_id)
+    except TeamError:
+        return []
+    rows: list[dict] = []
+    if not root.is_dir() or root.is_symlink():
+        return rows
+    for item in sorted(root.rglob("*")):
+        try:
+            if item.is_symlink() or not item.is_file():
+                continue
+            rows.append({"path": item.relative_to(root).as_posix(), "size": item.stat().st_size})
+        except OSError:
+            continue
+        if len(rows) >= limit:
+            break
+    return rows
+
+
+def outputs_text(team_id: str, rows: list[dict] | None = None) -> str:
+    """保管の一覧を summary などへ載せる文（無ければ空）。道は保管の実体の道（利用者・司令塔が拾える）。"""
+    rows = list_outputs(team_id) if rows is None else rows
+    if not rows:
+        return ""
+    lines = [f"- {row['path']}（{row['size']} バイト）" for row in rows[:30]]
+    more = f"\n- ほか {len(rows) - 30} 件" if len(rows) > 30 else ""
+    return f"【保管された成果物】{outputs_dir(team_id)}（箱の中では {BOX_OUTPUTS_PATH}。Project Lab のチームの画面からも取り出せます）\n" + "\n".join(lines) + more
+
+
 def delete_team(team_id: str) -> dict:
     with _lock:
         teams = _load()

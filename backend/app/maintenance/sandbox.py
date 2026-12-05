@@ -518,7 +518,8 @@ def container_argv(command: list[str], *, workdir: Path, writable: list[Path], r
                    overlays: list[tuple[Path, Path]] = (), env: dict[str, str] | None = None,
                    interactive: bool = False, name: str = "", detach: bool = False,
                    env_file: Path | None = None, binds: list[tuple[Path, Path]] = (),
-                   hide: list[Path] = (), pod: str = "", devices: list[str] = (), network: str = "") -> list[str]:
+                   hide: list[Path] = (), pod: str = "", devices: list[str] = (), network: str = "",
+                   ro_binds: list[tuple[Path, Path]] = ()) -> list[str]:
     """イメージを使わない箱の podman 引数。書けるのは writable だけ、他はホストを読み取り専用で見せる。
 
     サンドボックス（./deck.sh sandbox）と OpenCode のプロジェクトの箱が共有する。
@@ -558,6 +559,8 @@ def container_argv(command: list[str], *, workdir: Path, writable: list[Path], r
     # 別の場所へつなぐ書き込み可（箱ごとの /tmp など）。--rootfs の /tmp は全部の箱で共有なので、上書きする
     for source, target in binds:
         mount(source, target, "rw")
+    for source, target in ro_binds:      # 別の場所へつなぐ読み取り専用（チームの保管を /team-outputs へ）
+        mount(source, target, "ro")
     for key, value in (env or {}).items():
         argv += ["-e", f"{key}={value}"]
     if env_file is not None:

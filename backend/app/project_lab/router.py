@@ -175,6 +175,22 @@ def project_team_diff(project_id: str, path: str = Query(min_length=1, max_lengt
         raise HTTPException(status_code=404, detail=str(exc.args[0] if exc.args else "見つかりません")) from exc
 
 
+@router.get("/projects/{project_id}/team/output")
+def project_team_output(project_id: str, path: str = Query(min_length=1, max_length=1024),
+                        user: User = Depends(require_permission("project_lab.view"))):
+    """チームの保管（箱で作られた絵などの成果物）の 1 ファイルを取り出す（一覧にあるものだけ・読むだけ）。"""
+    from app.project_lab import team_view
+
+    try:
+        file = team_view.output_file(service.resolve_project(project_id), path)
+    except service.ProjectLabError as exc:
+        raise _not_found(exc) from exc
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc.args[0] if exc.args else "見つかりません")) from exc
+    return FileResponse(file, filename=file.name, content_disposition_type="attachment",
+                        headers={"X-Content-Type-Options": "nosniff", "Cache-Control": "no-store"})
+
+
 class _RenameBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
     name: str = Field(min_length=1, max_length=80)

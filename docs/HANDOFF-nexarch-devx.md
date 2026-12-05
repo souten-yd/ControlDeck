@@ -139,5 +139,14 @@ env -u CONTROL_DECK_CONFIG ./deck.sh dev-check --base origin/main --skip-visual
 ## 2026-12-05 実使用で見つけた worktree・成果物・CSRF（fix/nexarch-dogfood-20261205）
 
 - worktree: `team_git.team_root` = `.nexarch-wt/<チーム id>/`。`_ensure_worktree` は旧い道の実在の worktree を使い、別のブランチを指す道は作り直す。`team_git.release` は完了時（`team_leader._set_status("done")`・`close`）に呼ぶ（ブランチは残す）。
-- 成果物: `cli_box.Run.keep_to`・`rescue_outputs`（`OUTPUT_DIRS`）。保管の道は `teams.outputs_dir`。リーダー（tools_mcp なし）の箱は対象外。担い手が owner 不明（tools_mcp なし）のチームも対象外。
+- 成果物: `cli_box.Run.keep_to`・`rescue_outputs`（`OUTPUT_DIRS`）。保管の道は `teams.outputs_dir`。（#990 の時点ではリーダー・読むだけの役は対象外だった。下の「箱の成果物の保管を全部の箱へ」で直した）
 - CSRF: `main.py` の `bearer_only`（agent-mcp・Bearer・Cookie 無し）。
+
+## 2026-12-05 箱の成果物の保管を全部の箱へ・担い手どうしの受け渡し（feat/nexarch-outputs-handoff）
+
+- 原因: `team_runner.build_launch` が `if tools_mcp and not readonly:` のときだけ `run.keep_to` を渡していた。review・explore（readonly）とリーダー（tools_mcp なし・mcp あり）の箱は対象外で、絵は箱の片付けで消えた。直し: `build_launch(outputs_for=(チーム id, 仕事の番号。リーダーは 0))` を `_execute` が key から渡し、役割に関わらずチームに結び付く箱は `keep_to`（`task<N>-<run>/`）を持つ。
+- 受け渡し: 保管（`teams.outputs_dir`）を箱の `/team-outputs` へ読み取り専用で bind（`cli_box.Run.team_outputs`・`sandbox.container_argv(ro_binds=)`）。書ける役でも書けない。担い手の本文（`task_notes` の `HANDOFF_NOTE`）・リーダーの PROMPT・finish の説明に「他の担い手の絵は /team-outputs・リポジトリへ入れるときは写してコミット」を足した。担い手が明示した出力のフォルダは `member["output_dirs"]`（HOME からの相対。絶対・..・.ssh/.claude などは `safe_output_dirs` が拒む）。
+- 結果: `result.outputs`（`teams.list_outputs`）・`outputs_dir`。blocked のときは `result.summary` の末尾へ `teams.outputs_text`（道と一覧）。
+- Project Lab: チームの作業場所のプロジェクトの「AI チームの成果」に保管の一覧（`team.outputs`）と取り出し（`GET /project-lab/projects/{id}/team/output?path=`・一覧にあるファイルだけ）。作業場所のブランチには入らないので別の場所に出す形にした。
+- 重要（利用者の誤解の元）: Codex の画像生成は既定で箱の HOME（`$CODEX_HOME/generated_images`）へ保存し、作業場所には書かない。だから「作業場所に残るはず」ではなく、Nexarch が保管へ写して初めて残る。リポジトリへ入れたいときは担い手が /team-outputs から写してコミットする。
+- 未確認: 実機の podman で /team-outputs の bind（rootfs へのマウント先の作成）。試験は argv の mode まで。
