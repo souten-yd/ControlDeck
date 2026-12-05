@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 427 ファイル、4750 テスト（目的の未記入 7 ファイル）
+- backend: 427 ファイル、4751 テスト（目的の未記入 7 ファイル）
 - E2E: 202 spec、516 テスト
 
 ## backend（backend/tests）
@@ -6246,6 +6246,7 @@
 - `test_waiting_requests_are_not_refused_and_a_client_that_leaves_is_dropped` — 待たせても 503 にしない。クライアントが切ったら待ち行列から外れ（499）、載せ替えもしない。
 - `test_failed_swap_returns_503_with_reason_then_pauses_after_two_failures` — 載せ替えの失敗は、そのモデルの待ちに理由つきの 503（ログにも出す）。2 回続いたら少し間を置く。
 - `test_alternating_models_swap_less_than_arrival_order` — 交互に来る 2 つのモデルの要求（開発と調査）で、載せ替えの回数が到着順（FIFO）より少ない。
+- `test_snapshot_taken_across_a_finished_swap_is_not_used_to_admit` — snapshot を取っている間に載せ替えが終わったら、その古い snapshot（A が載っている）で A を通さない。
 - `test_prefetch_only_with_enough_memory_and_failures_are_ignored` — 先読みはメモリが足りないときにしない・失敗しても載せ替えは続く。GGUF の分割も全部読む。
 - `test_run_prefetch_skips_unreadable_files` — 読めないファイル・fadvise の失敗は無視して残りを続ける。
 - `test_auxiliary_and_unknown_models_are_not_scheduled` — 補助のモデル（embedding）と設定に無いモデルは対象外。載せ替え中でも待たず、実行中に数えない。
@@ -8423,7 +8424,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 629・試験 5266・目的の未記入 2（ラベル無しの従来の説明 184・対象を書いていない 411）
+- 試験ファイル 629・試験 5267・目的の未記入 2（ラベル無しの従来の説明 184・対象を書いていない 411）
 - 対象が消えた試験（統廃合の候補）: 32 件
 
   - `backend/tests/test_commander_team_defaults.py`: `api:PUT /commander/settings/team-default-values`（api の一覧に無い（消えた・改名した））
