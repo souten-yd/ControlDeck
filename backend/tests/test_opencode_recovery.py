@@ -170,12 +170,16 @@ def test_unconfirmed_stop_is_not_recorded_as_canceled(admin_client, stored, monk
 def test_foreign_job_is_rejected_before_any_systemctl(admin_client, stored, monkeypatch):
     item = stored(foreign=True)
     jobs.recover_on_startup()
-    command = AsyncMock()
+    # 全体の実行では、他の試験が残した admin 所有の opencode.run が一覧に出て _states が _command を呼ぶ。
+    # 戻り値の無い AsyncMock だと `_, output = await _command(...)` が展開できず落ちる（台帳 #49）。
+    # 見るのは「他人の job の unit に systemctl が向かないこと」だけなので、正しい形で空の応答を返す。
+    command = AsyncMock(return_value=(0, ""))
     monkeypatch.setattr(recovery, "_command", command)
     assert admin_client.get(f"/api/v1/jobs/{item['id']}").status_code == 404
     assert admin_client.post(f"/api/v1/jobs/{item['id']}/cancel", headers=CSRF_HEADERS).status_code == 404
     assert not any(row["id"] == item["id"] for row in admin_client.get("/api/v1/jobs?kind=opencode.run").json())
-    command.assert_not_awaited()
+    foreign_unit = recovery._unit(item)
+    assert not any(foreign_unit in call.args[0] for call in command.await_args_list)
 
 
 def test_stream_observes_unit_exit_without_db_revision(admin_client, stored, monkeypatch):

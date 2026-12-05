@@ -546,6 +546,8 @@ def apply_fields(team: dict, fields: dict) -> list[str]:
             team["runpod"] = runpod_team.clean_config(fields["runpod"])
         except ValueError as exc:
             raise TeamError(str(exc)) from exc
+    if fields.get("local_only") is False and any(r.get("protected") for r in team.get("attachments") or [] if isinstance(r, dict)):
+        raise TeamError("守る資料を添えたチームは、ローカル LLM だけのチーム（local_only）を外せません")
     if any(k in fields for k in ("data_class", "local_only")) and any(m.get("runpod") for m in team.get("members", [])):
         why = runpod_problem(team)
         if why:   # RunPod の担い手がいるチームを、守る資料・区分不明・閉じたチームにはできない（先に担い手を外す）
@@ -638,6 +640,8 @@ def delete_team(team_id: str) -> dict:
         shutil.rmtree(outputs_dir(team_id), ignore_errors=True)
     except TeamError:
         pass
+    from app.commander import team_attachments
+    team_attachments.remove(team_id)
     if (team.get("git") or {}).get("enabled") and team.get("workdir"):
         try:  # worktree とブランチを片付ける（T3c）
             from app.commander import team_git

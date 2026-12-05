@@ -323,6 +323,7 @@ class SwapScheduler:
         self._swapping: str | None = None
         self._swap_started = 0.0
         self._swap_task: asyncio.Task | None = None
+        self._swap_epoch = 0   # 載せ替えが終わるたびに増える。古い snapshot で決めないための印
         self._driver: asyncio.Task | None = None
         self._event = asyncio.Event()
         self._failures: dict[str, int] = {}
@@ -447,8 +448,14 @@ class SwapScheduler:
                 self._driver = None
 
     async def _pump_once(self) -> None:
+        epoch = self._swap_epoch
         snap = await asyncio.to_thread(self._snapshot)
         settings = await asyncio.to_thread(self._settings)
+        if epoch != self._swap_epoch:
+            # snapshot を取っている間に載せ替えが終わった。その snapshot は載せ替え前の「載っているモデル」を
+            # 指しているので、それで決めると載っていないモデルの要求を通してしまう（台帳 #43）。次の周で取り直す。
+            self._event.set()
+            return
         self._decide(snap, settings)
 
     # ── 決める（同期） ────────────────────────────────────
@@ -613,6 +620,7 @@ class SwapScheduler:
             seconds = self._clock() - started
             self._swapping = None
             self._swap_task = None
+            self._swap_epoch += 1
             invalidate_snapshot()
             self._finish_swap(alias, reason, before, waiting, seconds, warm, error)
         self._kick()

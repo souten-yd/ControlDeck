@@ -47,6 +47,20 @@ def _wait(predicate, what: str):
     raise AssertionError(what)
 
 
+def _wait_turn_settled(client, conv_id):
+    """回の「終わり」まで待つ。メッセージが completed になっても、ジョブの後ろ（通知・送信待ちの自動送信の判定
+    `_after_turn`）はまだ動いている。そこで次の要望を貯めると、自動送信が拾って「送った」ことになる（台帳 #9）。
+    ジョブが終わった＝`_after_turn` の判定が済んだ、を待つ。"""
+    from app.jobs import service as jobs
+
+    def settled() -> bool:
+        last = _messages(client, conv_id)[-1]
+        job = jobs.get(last["job_id"]) if last.get("job_id") else None
+        return last["status"] == "completed" and (job is None or job.finished_at is not None)
+
+    _wait(settled, "回が終わらない")
+
+
 def _send(client, conv_id, text, mode="chat"):
     return client.post(f"/api/v1/chat/conversations/{conv_id}/send", headers=CSRF_HEADERS,
                        json={"content": text, "mode": mode, "model": "test"})
@@ -207,11 +221,12 @@ def test_review_fixes_hold_restore_and_a_failing_group_does_not_block_the_rest(a
     _wait(lambda: any(m["content"] == "よい要望" for m in _messages(admin_client, conv)), "後ろの要望が送られない")
     items = admin_client.get(base).json()["items"]
     assert [(i["id"], i["status"], i["error"]) for i in items] == [(bad["item"]["id"], "failed", "送れない内容")]
-    _wait(lambda: _messages(admin_client, conv)[-1]["status"] == "completed", "終わらない")
+    _wait_turn_settled(admin_client, conv)
 
     # 回答が終わった後に戻した要望は、そのまま送る
     later = admin_client.post(base, headers=CSRF_HEADERS, json={"content": "戻す要望", "mode": "chat", "model": "test", "hold": True}).json()
-    admin_client.delete(f"{base}/{later['item']['id']}", headers=CSRF_HEADERS)
+    deleted = admin_client.delete(f"{base}/{later['item']['id']}", headers=CSRF_HEADERS)
+    assert deleted.status_code == 200, deleted.text
     restored = admin_client.post(f"{base}/{later['item']['id']}/restore", headers=CSRF_HEADERS)
     assert restored.status_code == 200, restored.text
     _wait(lambda: any(m["content"] == "戻す要望" for m in _messages(admin_client, conv)), "戻した要望が送られない")

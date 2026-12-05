@@ -675,6 +675,14 @@ ROUTES: tuple[Route, ...] = (
           ("path_check", "no_secrets"), _o("maintenance/cli_box.py", "maintenance/sandbox.py", "commander/team_runner.py", "commander/teams.py", "commander/team_leader.py", "project_lab/team_view.py"), "nexarch",
           "写すのは成果物の場所だけ（ログインの写し・HOME の他は写さない・明示のフォルダは絶対パス・..・ログインや鍵の置き場を拒む）・シンボリックリンクは写さない・上限つき（512MB・500 件）・"
           "箱への見せ方は読み取り専用の bind・取り出しは保管の一覧にあるファイルだけ・チームを消すとき保管も消す"),
+    Route("nx-team-box-inputs", "backend", "workdir", "file",
+          "司令塔の依頼（nexarch_team_request）の inputs（ホスト上のファイル・フォルダの絶対パス）を、チームの保管（data/ai-commander/team-inputs/<チーム id>/）へ読み取り専用で写し、"
+          "全部の担い手・リーダーの箱へ /team-inputs として読むだけで見せる（作業場所・worktree には置かない＝Git に入らない）。依頼文に一覧を足す。"
+          "許す場所は作業場所の許可の範囲と data の chat-uploads・addon-outputs・team-outputs・knowledge/blobs だけ",
+          ("auth", "path_check", "no_secrets"), _o("commander/team_attachments.py", "commander/team_leader.py", "addons/agent_mcp.py", "maintenance/cli_box.py", "commander/team_runner.py"), "nexarch",
+          "鍵・.ssh・.config・秘密の置き場（files の拒否の表・cli_box の守る場所）と data のその他は断る・リンクはたどらず写さない・鍵の名前の実体と .git は写さない・上限 200MB・1000 ファイル・20 件。"
+          "守る資料（knowledge の原本のうち intake の方針が protected）は local_only のチーム（ローカル LLM だけ）にだけ渡す・分からない原本は守る側・"
+          "local_only は添付後に外せない。区分の無い私物は通る。箱への見せ方は読み取り専用の bind・チームを消すとき保管も消す"),
     Route("nx-team-assistant-request", "mcp", "board", "mcp",
           "AI アシスタントの会話の OpenCode から、その作業場所で依頼書の下書きのチームを作る（走らせない・利用者が会話のカードで確かめて始める）・"
           "状態・結果と 1 ファイルの差分・伝言/質問への回答/終わったチームへの追加の依頼（CT1・2026-11-29）",
