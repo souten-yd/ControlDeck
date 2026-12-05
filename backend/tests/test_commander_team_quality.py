@@ -41,13 +41,13 @@ def test_builtin_roles_follow_glm_free_local(monkeypatch):
     monkeypatch.setattr(zen, "configured", lambda: True)
     roles = {r["name"]: r for r in team_roles.suggested_roles()}
     for name in ("explore", "implement", "hard"):
-        chain = [roles[name]["primary"], *roles[name]["secondary"]]
+        chain = [e for e in [roles[name]["primary"], *roles[name]["secondary"]] if not e.get("only_if_needed")]  # 能力専用の Codex は別の試験
         assert [(e["cli"], e["model"]) for e in chain] == [
             ("opencode", "opencode-go/glm-5.3"), ("opencode", "opencode/hy4-flash-free"), ("opencode", "")], name
     assert roles["review"]["primary"]["cli"] == "codex"
     monkeypatch.setattr(zen, "configured", lambda: False)   # Zen の鍵が無ければローカルだけ
     roles = {r["name"]: r for r in team_roles.suggested_roles()}
-    assert roles["implement"]["primary"]["model"] == "" and roles["implement"]["secondary"] == []
+    assert roles["implement"]["primary"]["model"] == "" and [e["cli"] for e in roles["implement"]["secondary"]] == ["codex"]
 
 
 def test_no_handoff_tasks_return_to_todo_after_the_limit_recovers(monkeypatch):

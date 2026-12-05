@@ -9,6 +9,14 @@
 
 ---
 
+## [対応済み] Nexarch: 役割の割り当てが能力を見ず、画像生成が blocked になる（2026-12-05）
+- **経緯**: 時計の相棒の絵を Codex の画像生成で作るチームを 4 回走らせた。書ける implement は全部 OpenCode・Codex は読むだけの review だけ。1〜3 回目は review の Codex が絵を作ったが書ける箱から見えず blocked、4 回目は「implement は全部 OpenCode で委譲できない」と blocked（司令塔が手で roles を直して再開）。
+- **原因**: 担い手の選びが段（役）だけで、仕事が要る能力を持たなかった。既定の implement に Codex が無かった。
+- **対処**: 仕事の `needs` と CLI の能力の表（`team_roles.CAPABILITIES`）で担い手を選ぶ。書ける他の役へ移す／無ければ理由つきで断る。既定の implement の secondary に Codex（`only_if_needed`）。リーダーの説明に needs と「同じ担い手が保存・コミットまで」。箱の成果物の保管は別の修正（#990 系）。
+- **追加（同日）**: 役割を柔軟に変える道（司令塔の依頼の roles・リーダーの update_roles・司令塔の nexarch_team_roles）。読むだけの役は書ける役にせず新設で扱う。
+- **試験**: `backend/tests/test_commander_team_capabilities.py`・`test_commander_team_roles_flex.py`。
+- **担当**: Claude
+
 ## [対応済み] Nexarch の実使用で見つけた 3 件: worktree の道がチームで混ざる・箱の成果物が消える・司令塔の鍵が CSRF で 403（2026-12-05）
 - **起きたこと**: 別リポジトリ（ControlDeckWatchCompanion）を作業場所にして司令塔が 2 チームを続けて動かした。①1 つ目（t30a112a8）が終わった後も `.nexarch-wt/team`・`.nexarch-wt/5` が残り、2 つ目（tb688d817）が同じ道を使って前のブランチを指し、担い手への委任が invalid reference で失敗、blocked で止まった。②2 つ目の担い手（Codex）が箱の home（`data/sandboxes/.cli/<id>/home/.codex/generated_images/`）に作った画像と ZIP が、箱の片付けで全部消えた（`landed: false`）。③司令塔の鍵（Bearer）で `/api/v1/addons/agent-mcp/call` を呼ぶと `X-Requested-With` が無く CSRF で 403。
 - **原因**: ①`team_git` の worktree の道が `.nexarch-wt/team`・`.nexarch-wt/<n>` でチームに依らず、`is_dir()` だけで使い回していた（別のブランチを指していても使う）。完了したチームの worktree を片付ける所も無く、`cleanup` はチームを消すときだけで、しかも `.nexarch-wt/` の全部（他のチームのものも）を消していた。②`cli_box.Run.cleanup` が実行のたびに箱の dir を丸ごと消し、成果物の保管が無かった。③`main.py` の CSRF の除外が hooks・llm・addon-runtime・companion/device だけで、Bearer だけの agent-mcp が入っていなかった。

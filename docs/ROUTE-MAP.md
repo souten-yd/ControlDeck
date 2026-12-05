@@ -9,7 +9,7 @@
 
 ## 検証の結果（`./deck.sh route-verify`）
 
-- 検査 1162 件: 合格 1162・既知の不合格 0・新しい不合格 0
+- 検査 1163 件: 合格 1163・既知の不合格 0・新しい不合格 0
 - 守りなしのルート: `dev-test-run`
 
 | 検査 | 合格 | 既知の不合格 | 新しい不合格 |
@@ -19,7 +19,7 @@
 | `gateway_caller_exists` | 5 | 0 | 0 |
 | `guard` | 472 | 0 | 0 |
 | `llm_call_is_mapped` | 15 | 0 | 0 |
-| `mcp_tool_exists` | 64 | 0 | 0 |
+| `mcp_tool_exists` | 65 | 0 | 0 |
 | `notify_kind_exists` | 24 | 0 | 0 |
 | `owner_exists` | 546 | 0 | 0 |
 
@@ -394,7 +394,7 @@ flowchart LR
 | `nx-team-leader-research-knowledge` | MCP の橋（stdio） | ナレッジ・特許・規格 | api | チームリーダーの research(knowledge): ナレッジの検索（公開・AI 利用可の文書だけ。cloud 扱い） | `auth` `confidential` | `backend/app/commander/leader_mcp.py`<br>`backend/app/knowledge/context.py` |  |
 | `nx-team-worktree-merge` | backend（FastAPI） | 作業フォルダ（Nexarch の担当の作業場所。/data1tb・/data2tb の中） | subprocess | implement の仕事ごとに git の worktree＋ブランチ（作業場所の .nexarch-wt/<チーム id>/ の中。チームごとに道を分ける）を作り、統合はチームのブランチへ merge --no-ff（競合は abort して implement へ戻す）・「取り込む」は元のブランチへ。shell なし・フックは動かさない | `audit` `path_check` | `backend/app/commander/team_git.py`<br>`backend/app/commander/leader_mcp.py`<br>`backend/app/commander/team_leader.py` | 作業フォルダの許可の中だけ・.git/info/exclude へ足す・Nexarch が git init した作業場所は終わりに fast-forward だけ。完了（done）で自分の worktree だけ片付けブランチは残す・別のブランチを指す道は使わず作り直す（他のチームのものは消さない） |
 | `nx-team-box-outputs` | backend（FastAPI） | 作業フォルダ（Nexarch の担当の作業場所。/data1tb・/data2tb の中） | file | 担い手の箱（Claude・Codex）の HOME にだけできた成果物（Codex の generated_images）を、箱を消す前にチームの保管（data/ai-commander/team-outputs/<チーム id>/）へ写す | `path_check` `no_secrets` | `backend/app/maintenance/cli_box.py`<br>`backend/app/commander/team_runner.py`<br>`backend/app/commander/teams.py` | 写すのは成果物の場所だけ（ログインの写し・HOME の他は写さない）・シンボリックリンクは写さない・上限つき・チームを消すとき保管も消す |
-| `nx-team-assistant-request` | ControlDeck の MCP サーバー | チームの板（teams.json） | mcp | AI アシスタントの会話の OpenCode から、その作業場所で依頼書の下書きのチームを作る（走らせない・利用者が会話のカードで確かめて始める）・状態・結果と 1 ファイルの差分・伝言/質問への回答/終わったチームへの追加の依頼（CT1・2026-11-29） | `auth` `path_check` `approval` | `backend/app/addons/agent_mcp.py`<br>`backend/app/commander/team_leader.py`<br>`backend/app/project_lab/team_view.py` | 保存先は会話の作業場所そのまま（新しいフォルダを作らない）。チームに会話の番号（origin）を残す（鍵の実行 → 発言の job_id → 会話）。この利用者が作ったチームだけ。回答と追加の依頼は利用者が会話でそう言ったときだけ（道具の説明）。仕事ごとの操作（やり直し・取り下げ・確認の直し・担い手を替える・止める）は nexarch_team_task が既存の処理を呼ぶ。取り込み・チームを閉じるは nexarch_team_finish: confirmed_by_user なしでは内容を返すだけで何も変えない。状態を変える道具は監査に残る |
+| `nx-team-assistant-request` | ControlDeck の MCP サーバー | チームの板（teams.json） | mcp | AI アシスタントの会話の OpenCode から、その作業場所で依頼書の下書きのチームを作る（走らせない・利用者が会話のカードで確かめて始める）・状態・結果と 1 ファイルの差分・伝言/質問への回答/終わったチームへの追加の依頼（CT1・2026-11-29） | `auth` `path_check` `approval` | `backend/app/addons/agent_mcp.py`<br>`backend/app/commander/team_leader.py`<br>`backend/app/project_lab/team_view.py` | 保存先は会話の作業場所そのまま（新しいフォルダを作らない）。チームに会話の番号（origin）を残す（鍵の実行 → 発言の job_id → 会話）。この利用者が作ったチームだけ。回答と追加の依頼は利用者が会話でそう言ったときだけ（道具の説明）。仕事ごとの操作（やり直し・取り下げ・確認の直し・担い手を替える・止める）は nexarch_team_task が既存の処理を呼ぶ。取り込み・チームを閉じるは nexarch_team_finish: confirmed_by_user なしでは内容を返すだけで何も変えない。状態を変える道具は監査に残る。司令塔の鍵だけ: 依頼の roles（役ごとの担い手の上書き）と nexarch_team_roles（走っているチームの役割の変更。読むだけの役を書ける役にはできない） |
 | `nx-team-models` | CLI アカウントのフォルダ（ログインの鍵が入る） | backend（FastAPI） | file | 担い手のモデルと考えるレベルの一覧: codex の models_cache.json（slug と考えるレベルだけ）・ゲートウェイのモデルの一覧・claude は固定の別名。5 分覚える。画面には 1 つの形（ローカル・opencode・openrouter・claude・codex の group と endpoint）で返す（/model-choices・brief B） | `auth` `no_secrets` | `backend/app/commander/models.py`<br>`backend/app/commander/router.py` | auth.json など鍵のファイルは読まない・返さない。外へは何も取りに行かない |
 | `nx-team-role-console` | backend（FastAPI） | Nexarch のコンソール（Claude・Codex・OpenCode の CLI） | tmux | 役割の担い手が画面ありのとき、Nexarch のコンソールを自動で開く（チームの作業場所・役割のモデルと考えるレベルの引数つき） | `audit` `path_check` | `backend/app/commander/team_roles.py`<br>`backend/app/commander/consoles.py` | 実行ファイル名は CLIS の表だけ・モデルと考えるレベルは英数と ._:/#- だけに検証。開ける数は役割の数まで |
 | `nx-team-handoff-choose` | 画面（frontend / React） | backend（FastAPI） | api | 引き継ぎ先が無くて止まったタスクへ、画面で選んだ担い手（コンソールとモデル別）で引き継いで再開する。選べばその役割のセカンダリへ足せる | `auth` `audit` | `backend/app/commander/router.py`<br>`backend/app/commander/team_roles.py` |  |
@@ -698,6 +698,7 @@ flowchart LR
 | `control_deck.nexarch_team_control` | `nx-team-assistant-request` |
 | `control_deck.nexarch_team_task` | `nx-team-assistant-request` |
 | `control_deck.nexarch_team_finish` | `nx-team-assistant-request` |
+| `control_deck.nexarch_team_roles` | `nx-team-assistant-request` |
 | `control_deck.skill_list` | `skills-serve-mcp` |
 | `control_deck.skill_load` | `skills-serve-mcp` |
 | `control_deck.skill_read` | `skills-serve-mcp` |

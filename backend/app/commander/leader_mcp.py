@@ -182,6 +182,13 @@ def _tier(value: object) -> str:
     return str(value)
 
 
+def _needs(value: object) -> list[str]:
+    try:
+        return team_roles.clean_needs(value)
+    except ValueError as exc:
+        raise ToolError(str(exc)) from exc
+
+
 def _bool(args: dict, key: str, default: bool) -> bool:
     value = args.get(key, default)
     if not isinstance(value, bool):
@@ -498,7 +505,7 @@ def _validate_items(raw: object) -> list[dict]:
     for index, item in enumerate(raw, 1):
         if not isinstance(item, dict):
             raise ToolError(f"items[{index}] の形が正しくありません")
-        _strict(item, {"id", "title", "tier", "depends_on", "files", "checks", "instructions"}, {"id", "title", "tier"})
+        _strict(item, {"id", "title", "tier", "depends_on", "files", "checks", "instructions", "needs"}, {"id", "title", "tier"})
         item_id = item["id"]
         if not isinstance(item_id, str) or not ITEM_ID_RE.fullmatch(item_id):
             raise ToolError(f"items[{index}].id は英数字・_-（24 文字まで）です")
@@ -511,7 +518,7 @@ def _validate_items(raw: object) -> list[dict]:
             raise ToolError(f"items[{index}].depends_on は id のリストです")
         checks, dropped = clean_checks(item.get("checks"))
         items.append({"id": item_id, "title": " ".join(title.split()), "tier": _tier(item["tier"]), "depends_on": list(dict.fromkeys(deps)),
-                      "files": _files(item.get("files")), "checks": checks, "dropped_checks": dropped,
+                      "files": _files(item.get("files")), "checks": checks, "dropped_checks": dropped, "needs": _needs(item.get("needs")),
                       "instructions": _str(item, "instructions", INSTR_MAX, required=False)})
     ids = {i["id"] for i in items}
     for item in items:
@@ -670,10 +677,25 @@ def _leader_member(team: dict, role: dict | None, tier: str) -> dict:
 
 
 def _make_task(team_id: str, *, item: dict | None, title: str, instructions: str, tier: str, files: list[str],
-               checks: list[str], extra: dict | None = None) -> dict:
-    """板に仕事を作る（段→役割→担い手の自動の振り分け）。作った仕事の辞書。"""
+               checks: list[str], extra: dict | None = None, needs: list[str] | None = None) -> dict:
+    """板に仕事を作る（段→役割→担い手の自動の振り分け）。作った仕事の辞書。
+
+    needs（要る能力）があれば、段の役に満たす担い手がいるか確かめる。いなければ同じチームの他の書ける役（implement → hard）の
+    満たす担い手へ段を移す（読むだけの段に書く仕事を置かない）。どこにもいなければ理由つきで断る（ToolError 409）。
+    """
     info = ensure_git(team_id)
     team = _read(team_id)
+    needs = list(needs or [])
+    forced_role = ""
+    if needs:
+        role0 = team_roles.tier_role(team, tier)
+        if role0 is None or tier in READONLY_TIERS and team_roles.needs_write(needs) or not team_roles.usable_chain(role0, needs):
+            alt = team_roles.writable_role_with(team, needs)
+            if alt is not None:
+                tier = alt["name"] if alt["name"] in WRITE_TIERS else "implement"
+                forced_role = alt["id"]
+            elif not team_roles.endpoint_satisfies(team_roles.leader_endpoint(team), needs) or tier in READONLY_TIERS:
+                raise ToolError(team_roles.no_capable_reason(needs), 409)
     cwd = ""
     branch = ""
     readonly = tier in READONLY_TIERS
@@ -694,7 +716,7 @@ def _make_task(team_id: str, *, item: dict | None, title: str, instructions: str
             raise ToolError(f"worktree を作れませんでした: {exc}", 409) from exc
 
     def save(team: dict) -> dict:
-        role = team_roles.tier_role(team, tier)
+        role = (team_roles.find_role(team, forced_role) if forced_role else None) or team_roles.tier_role(team, tier)
         chain = team_roles.chain(role) if role else []
         assignee = ""
         if not chain:  # 段に担い手が無ければチームリーダー自身の endpoint
@@ -706,6 +728,8 @@ def _make_task(team_id: str, *, item: dict | None, title: str, instructions: str
             "history": [], "leader_managed": True, "tier": tier, "item_id": item["id"] if item else "",
             "readonly": readonly,
         }
+        if needs:
+            task["needs"] = needs
         if cwd:
             task["cwd"] = cwd
         if branch:
@@ -779,12 +803,12 @@ def _redo(team_id: str, task_id: int, note: str) -> dict:
 
 
 def tool_delegate(team_id: str, args: dict) -> dict:
-    _strict(args, {"item_id", "title", "instructions", "tier", "files", "checks", "wait", "note", "fanout"})
+    _strict(args, {"item_id", "title", "instructions", "tier", "files", "checks", "wait", "note", "fanout", "needs"})
     wait = _bool(args, "wait", False)
     team = _read(team_id)
     if "item_id" in args:
-        if any(k in args for k in ("title", "instructions", "tier", "files", "checks")):
-            raise ToolError("item_id と一緒に title・instructions・tier・files・checks は渡せません（計画の項目を使います）")
+        if any(k in args for k in ("title", "instructions", "tier", "files", "checks", "needs")):
+            raise ToolError("item_id と一緒に title・instructions・tier・files・checks・needs は渡せません（計画の項目を使います）")
         item_id = _str(args, "item_id", 24)
         items = {i["id"]: i for i in (team.get("plan") or {}).get("items", [])}
         item = items.get(item_id)
@@ -805,15 +829,17 @@ def tool_delegate(team_id: str, args: dict) -> dict:
             if unmet:
                 raise ToolError(f"先に終わらせる項目があります: {unmet}（depends_on）", 409)
             task = _make_task(team_id, item=item, title=item["title"], instructions=item.get("instructions") or item["title"],
-                              tier=item["tier"], files=item.get("files", []), checks=item.get("checks", []))
+                              tier=item["tier"], files=item.get("files", []), checks=item.get("checks", []),
+                              needs=item.get("needs"))
             run_id = str(task["id"])
     else:
-        _strict(args, {"title", "instructions", "tier", "files", "checks", "wait", "note", "fanout"}, {"title", "instructions", "tier"})
+        _strict(args, {"title", "instructions", "tier", "files", "checks", "wait", "note", "fanout", "needs"}, {"title", "instructions", "tier"})
         checks, _dropped = clean_checks(args.get("checks"))
         fanout = _int(args, "fanout", 1, 4, 1)
         task = _make_task(team_id, item=None, title=" ".join(_str(args, "title", teams.TITLE_MAX).split()),
                           instructions=_str(args, "instructions", INSTR_MAX), tier=_tier(args["tier"]),
-                          files=_files(args.get("files")), checks=checks, extra={"fanout": fanout} if fanout > 1 else None)
+                          files=_files(args.get("files")), checks=checks, extra={"fanout": fanout} if fanout > 1 else None,
+                          needs=_needs(args.get("needs")))
         run_id = str(task["id"])
     team_dispatch.kick(team_id)
     if wait:
@@ -1136,11 +1162,35 @@ def tool_finish(team_id: str, args: dict) -> dict:
     return _mutate(team_id, save)
 
 
+def _audit_roles(team_id: str, notes: list[str]) -> None:
+    """リーダーの役割の変更を監査へ（user は無し。resume._audit と同じ作法。失敗しても止めない）。"""
+    from app.audit import service as audit
+    from app.database import SessionLocal
+
+    try:
+        with SessionLocal() as db:
+            audit.record(db, "nexarch.leader_roles_changed", user=None, resource_type="commander_team", resource_id=team_id,
+                         metadata={"changes": [n[:200] for n in notes][:6]})
+    except Exception:  # noqa: BLE001
+        logger.exception("役割の変更の監査ログを書けませんでした")
+
+
+def tool_update_roles(team_id: str, args: dict) -> dict:
+    """自分のチームの役割を、仕事の中身に合わせて変える（利用者が決めた CLI・アカウントの中だけ）。"""
+    _strict(args, {"changes"}, {"changes"})
+    try:
+        out = team_roles.change_roles(team_id, args["changes"], by="チームリーダー", restrict_to_known=True)
+    except teams.TeamError as exc:
+        raise ToolError(str(exc), getattr(exc, "status_code", 422)) from exc
+    _audit_roles(team_id, out["changed"])
+    return out
+
+
 TOOLS = {
     "team_status": tool_team_status, "write_plan": tool_write_plan, "research": tool_research, "delegate": tool_delegate,
     "wait": tool_wait, "read_result": tool_read_result, "run_checks": tool_run_checks, "fix_checks": tool_fix_checks, "integrate": tool_integrate,
     "ask_user": tool_ask_user, "wait_answer": tool_wait_answer, "report": tool_report, "finish": tool_finish,
-    "drop_task": tool_drop_task,
+    "drop_task": tool_drop_task, "update_roles": tool_update_roles,
 }
 
 _OBJ = {"type": "object", "additionalProperties": False}
@@ -1150,7 +1200,9 @@ _ITEM = {"type": "object", "additionalProperties": False, "required": ["id", "ti
     "depends_on": {"type": "array", "items": {"type": "string"}, "description": "先に終わらせる項目の id"},
     "files": {"type": "array", "items": {"type": "string"}}, "checks": {"type": "array", "items": {"type": "string"},
                                                                          "description": "確認のコマンド（1 行・パイプや && なし）"},
-    "instructions": {"type": "string", "maxLength": INSTR_MAX, "description": "担い手への指示（目的・受け入れ条件）"}}}
+    "instructions": {"type": "string", "maxLength": INSTR_MAX, "description": "担い手への指示（目的・受け入れ条件）"},
+    "needs": {"type": "array", "items": {"type": "string", "enum": list(team_roles.CAPABILITIES)}, "maxItems": team_roles.NEEDS_MAX,
+              "description": "要る能力（任意）。今の対応は image_generation（Codex だけが作れる）。付けると、その能力のある担い手へだけ振る（tier が読むだけでも書ける役へ移す）。画像は同じ担い手が作って保存・コミットまでする（別の担い手へ受け渡さない）"}}}
 _RUN_IDS = {"type": "array", "items": {"type": "string"}, "minItems": 1, "maxItems": RUN_IDS_MAX}
 
 
@@ -1174,13 +1226,30 @@ def tool_defs() -> list[dict]:
                          "title+instructions+tier のどちらか（item_id と一緒に他の欄は渡せない。depends_on が終わっていない項目は 409）。"
                          "振り済みの項目に note（指摘・指示）を付けるともう一度やらせる（走っている間なら、今の実行が終わった後にその指示で、待ちなら次の実行に足す）。files は担当ファイル（同じファイルの仕事は同時に走らない）、"
                          "checks は確認のコマンド（1 行・パイプや && なし。合わないものは捨てる）。wait=true なら終わるまで（最大 600 秒）待って wait と同じ結果を返す。"
-                         "それ以外は返り値の run_id を wait へ。",
+                         "それ以外は返り値の run_id を wait へ。"
+                         "needs（要る能力。例 [\"image_generation\"]）を付けると、その能力のある担い手だけへ振る。画像・書く必要のある仕事を explore・review（読むだけ）へ振らない。",
              {"item_id": {"type": "string"}, "title": {"type": "string", "maxLength": 120},
               "instructions": {"type": "string", "maxLength": INSTR_MAX}, "tier": {"type": "string", "enum": list(TIERS)},
               "files": {"type": "array", "items": {"type": "string"}}, "checks": {"type": "array", "items": {"type": "string"}},
               "wait": {"type": "boolean"}, "note": {"type": "string", "maxLength": INSTR_MAX},
+              "needs": {"type": "array", "items": {"type": "string", "enum": list(team_roles.CAPABILITIES)}, "maxItems": team_roles.NEEDS_MAX,
+                        "description": "要る能力（任意）。今の対応は image_generation（Codex だけが作れる）。付けると、その能力のある担い手へだけ振る（tier が読むだけでも書ける役へ移す）。画像は同じ担い手が作って保存・コミットまでする（別の担い手へ受け渡さない）"},
               "fanout": {"type": "integer", "minimum": 1, "maximum": 4,
                          "description": "難しい仕事だけ: N 人が別々の worktree で解き、試験とレビューで 1 つを採る（スウォームが入のときだけ。既定 1）"}}),
+        tool("update_roles", "チームの役割の担い手を、仕事の中身に合わせて変える（changes は 1〜6 件）。"
+                             "op=set_primary: role（役の名前）のプライマリを endpoint に入れ替える（前のプライマリは最初のセカンダリへ）。"
+                             "add_secondary: role のセカンダリへ endpoint を足す（3 つまで）。"
+                             "add_role: 書ける役を role（新しい名前）で新設する（count・note・primary・secondary）。"
+                             "endpoint は {cli, account, model, effort}。**このチームがいま使っている CLI・アカウントの中でだけ**入れ替えられ、"
+                             "それ以外は断る（必要なら ask_user で利用者に頼む）。explore・review（読むだけ）を書ける役にする変更はできない"
+                             "（書く仕事が要るなら add_role で書ける役を新設する）。変えた内容は進み具合と監査に残る。",
+             {"changes": {"type": "array", "minItems": 1, "maxItems": team_roles.CHANGES_MAX, "items": {
+                 "type": "object", "required": ["op", "role"], "properties": {
+                     "op": {"type": "string", "enum": list(team_roles.CHANGE_OPS)}, "role": {"type": "string", "maxLength": 20},
+                     "endpoint": {"type": "object"}, "primary": {"type": "object"},
+                     "secondary": {"type": "array", "items": {"type": "object"}, "maxItems": 3},
+                     "count": {"type": "integer", "minimum": 1, "maximum": 4}, "note": {"type": "string", "maxLength": 200}}}}},
+             ["changes"]),
         tool("wait", "仕事の終わりを待つ（timeout_s の既定は 120 秒・最大 600 秒）。mode=all は全部、any はどれか 1 つが終わるまで。"
              "利用者・Claude から伝言が来たら早めに戻り、new_notes に載せる（指示に従って計画・仕事を直す）。"
              "終わったものは 5 行の報告・確認の合否・変更ファイルと行数・使用量・担い手を返す。時間切れでも全部の状態を返し、timed_out=true にする（止めはしない）。",

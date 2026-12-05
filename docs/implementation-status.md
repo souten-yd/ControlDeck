@@ -1,5 +1,12 @@
 # 実装状況
 
+## 2026-12-05 Nexarch: 能力（capability）で担い手を選ぶ（feat/nexarch-capabilities）
+
+- 仕事に needs（`image_generation`）。CLI の能力の表 `team_roles.CAPABILITIES`（codex だけ）から満たす担い手を選び、読むだけの段には書く仕事を置かず書ける役へ移す。満たす担い手がいなければ「設定の役割に Codex を足してください」の理由つきで断る／待つ。
+- 既定の implement の secondary に Codex（`only_if_needed`。能力の無い仕事では使わない）。リーダーの説明（PROMPT・delegate・write_plan）に needs と「画像生成は同じ担い手が保存・コミットまで」。
+- 試験: `backend/tests/test_commander_team_capabilities.py`。
+- 役割を柔軟に変える（利用者 2026-12-05「チームの役割は柔軟に変えて下さい」）: ①司令塔の依頼（`control_deck.nexarch_team_request`）に任意の `roles`（名前で重ねる上書き。`team_roles.merge_role_overrides`＋`clean_roles` で検査・不正ならチームを作らない・既定と他のチームは不変）。②リーダーの道具 `update_roles`（set_primary 入れ替え・add_secondary・add_role＝書ける役の新設。チームがいま使う CLI・アカウントの中だけ。進み具合 timeline と監査 `nexarch.leader_roles_changed`）。③司令塔の道具 `control_deck.nexarch_team_roles`（司令塔だけ・NEXARCH_ORCHESTRATOR_TOOLS（会話の NEXARCH_TOOLS には足さない）／NEXARCH_MUTATING_TOOLS・監査 `nexarch.assistant_tool`）。守り: explore・review は書ける役にできない（`writable` は新設の役だけ。`is_writable_role`）。書ける新設の役は needs の仕事を受ける。試験: `backend/tests/test_commander_team_roles_flex.py`。
+
 ## 2026-12-05 Nexarch の実使用で見つけた 3 件の修正（fix/nexarch-dogfood-20261205）
 
 - worktree の道をチームごとに（`.nexarch-wt/<チーム id>/team`・`/<n>`）。完了（done・完了にする）で自分の worktree だけ片付けブランチは残す。旧い道で動いているチームは壊さず、別のブランチを指す道は作り直す。

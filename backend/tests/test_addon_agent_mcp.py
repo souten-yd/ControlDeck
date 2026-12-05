@@ -524,7 +524,7 @@ def test_orchestrator_token_sees_and_calls_only_nexarch_tools(admin_client, monk
     client = TestClient(sub)
     headers = {"Authorization": f"Bearer {agent_mcp.issue_orchestrator_token(user.id)}", "X-Requested-With": "ControlDeck"}
     names = {t["name"] for t in client.get("/api/v1/addons/agent-mcp/tools", headers=headers).json()["tools"]}
-    assert names and names <= set(agent_mcp.NEXARCH_TOOLS)
+    assert names and names <= set(agent_mcp.NEXARCH_ORCHESTRATOR_TOOLS) and agent_mcp.NEXARCH_ROLES_TOOL in names
     assert "media.forge" not in names and agent_mcp.REPORT_TOOL not in names
     for other in ("media.forge", agent_mcp.REPORT_TOOL, agent_mcp.DIAGNOSTICS_TOOL):
         assert client.post("/api/v1/addons/agent-mcp/call", headers=headers, json={"name": other, "arguments": {}}).status_code == 403

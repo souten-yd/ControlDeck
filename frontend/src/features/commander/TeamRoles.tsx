@@ -36,7 +36,7 @@ export function endpointText(ep: Endpoint | null | undefined): string {
   const parts = [`${CLI_NAME[ep.cli] ?? ep.cli}${ep.account && ep.account !== "default" ? `（${ep.account}）` : ""}`];
   if (ep.model) parts.push(ep.model);
   if (ep.effort) parts.push(ep.effort);
-  return parts.join("・") + (ep.kind === "console" ? "・画面あり" : "");
+  return parts.join("・") + (ep.kind === "console" ? "・画面あり" : "") + (ep.only_if_needed ? "・画像生成などが要る仕事だけ" : "");
 }
 
 function fmtClock(epoch: number): string {

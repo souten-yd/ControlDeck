@@ -187,6 +187,8 @@ export interface Endpoint {
   account: string;
   model: string;
   effort: string;
+  /** 能力（needs）が要る仕事のときだけ使う担い手（既定の implement の Codex。画像生成など）。 */
+  only_if_needed?: boolean;
 }
 export const emptyEndpoint = (): Endpoint => ({ kind: "headless", cli: "claude", account: "default", model: "", effort: "" });
 
