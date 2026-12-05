@@ -1,5 +1,10 @@
 # 実装状況
 
+
+## 2026-12-05 Nexarch: 要対応のカードから片付ける・司令塔の鍵（feat/nexarch-room-tidy）
+- 管制室の要対応のカード（止まった・取り込み待ち・停止・下書き）に「要らなければ片付ける」（確認つき・チームの削除と同じ）。前は チームを開く → 設定 → いちばん下 だけで、利用者が消し方を見つけられなかった。質問の行には出さない。
+- 司令塔（Claude Code の Opus）の MCP の鍵 `agent_mcp.issue_orchestrator_token`（subject `opencode:claude-orchestrator`・期限 8 時間）。Nexarch の道具だけを見せ・呼べ（ほかはサーバー側で 403）、呼ぶたびに監査 `nexarch.orchestrator_tool`。依頼は下書きを挟まず、画面の「作業場所を選んで頼む」と同じ `create_and_start`（作業場所の検査も同じ）で始まる。利用者の許可（2026-12-05「司令塔用の鍵を作る」）。発行は本番の venv の中だけ（鍵を表示・保存しない）。
+
 ## 2026-12-05 分散の掲示板 段 3: スキルの台帳を Noesis へ
 
 - 目的: 利用者の決定（台帳は Noesis の中・独自の台帳は移したら消す・ダウンロードは変えない・自作は磨き込み可・使った結果を記録して再評価）。設計は `docs/design-skill-ledger.md`（ControlDeck と Noesis の役割の分け方・移行と戻し方）。

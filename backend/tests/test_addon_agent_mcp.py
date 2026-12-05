@@ -489,6 +489,61 @@ def test_team_worker_readonly_scope_rejects_write_tools(monkeypatch):
     assert called.status_code == 404
 
 
+
+def test_orchestrator_token_sees_and_calls_only_nexarch_tools(admin_client, monkeypatch):
+    """目的: 司令塔（Claude）の鍵は Nexarch の道具だけを見せ・呼べ、ほかの道具（Add-on・診断・報告など）はサーバー側で断る。呼ぶたびに監査へ残る。
+    根拠: 2026-12-05 利用者が「司令塔用の鍵を作る（Nexarch の道具だけ・期限つき・監査に残る）」を選んだ。"""
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from sqlalchemy import select
+
+    from app.addons import agent_mcp
+    from app.database import SessionLocal, get_db
+    from app.models import AuditLog, User
+
+    async def fake_addon_tools(_permissions, **_options):
+        return [{"name": "media.forge", "description": "x", "inputSchema": {"type": "object"}}]
+
+    monkeypatch.setattr(agent_mcp.execution, "agent_mcp_tools", fake_addon_tools)
+    from app.commander import team_leader
+
+    started: list[tuple] = []
+    monkeypatch.setattr(team_leader, "create_and_start",
+                        lambda goal, name="", work_path="", **kw: started.append((goal, work_path, kw.get("owner_user_id"))) or {"id": "t0123abcd", "name": "n"})
+    monkeypatch.setattr(team_leader, "create_draft_for_assistant", lambda *a, **k: (_ for _ in ()).throw(AssertionError("司令塔は下書きを作らない")))
+    with SessionLocal() as db:
+        user = db.execute(select(User).where(User.username == "admin")).scalar_one()
+    sub = FastAPI()
+    sub.include_router(agent_mcp.router, prefix="/api/v1")
+
+    def database():
+        with SessionLocal() as db:
+            yield db
+
+    sub.dependency_overrides[get_db] = database
+    client = TestClient(sub)
+    headers = {"Authorization": f"Bearer {agent_mcp.issue_orchestrator_token(user.id)}", "X-Requested-With": "ControlDeck"}
+    names = {t["name"] for t in client.get("/api/v1/addons/agent-mcp/tools", headers=headers).json()["tools"]}
+    assert names and names <= set(agent_mcp.NEXARCH_TOOLS)
+    assert "media.forge" not in names and agent_mcp.REPORT_TOOL not in names
+    for other in ("media.forge", agent_mcp.REPORT_TOOL, agent_mcp.DIAGNOSTICS_TOOL):
+        assert client.post("/api/v1/addons/agent-mcp/call", headers=headers, json={"name": other, "arguments": {}}).status_code == 403
+    ok = client.post("/api/v1/addons/agent-mcp/call", headers=headers, json={"name": agent_mcp.NEXARCH_LIST_TOOL, "arguments": {}})
+    assert ok.status_code == 200
+    # 依頼は下書きを挟まず、画面の「作業場所を選んで頼む」と同じ create_and_start で始まる（作業場所は必須）
+    no_dir = client.post("/api/v1/addons/agent-mcp/call", headers=headers,
+                         json={"name": agent_mcp.NEXARCH_REQUEST_TOOL, "arguments": {"goal": "直して"}})
+    assert no_dir.status_code == 422
+    go = client.post("/api/v1/addons/agent-mcp/call", headers=headers,
+                     json={"name": agent_mcp.NEXARCH_REQUEST_TOOL, "arguments": {"goal": "直して", "workdir": "/tmp/x"}})
+    assert go.status_code == 200 and go.json()["state"] == "started" and started == [("直して", "/tmp/x", user.id)]
+    # ふつうの会話の鍵（プロジェクト無し）には、今までどおり Nexarch の道具は出ない
+    plain = {"Authorization": f"Bearer {agent_mcp.issue_opencode_token(user.id, 'tui-1')}", "X-Requested-With": "ControlDeck"}
+    assert not {t["name"] for t in client.get("/api/v1/addons/agent-mcp/tools", headers=plain).json()["tools"]} & set(agent_mcp.NEXARCH_TOOLS)
+    with SessionLocal() as db:
+        rows = db.execute(select(AuditLog).where(AuditLog.action == "nexarch.orchestrator_tool")).scalars().all()
+    assert rows
+
 def test_published_tool_schema_drops_length_bounds_but_validation_keeps_them(monkeypatch):
     """モデルへ出すスキーマから長さ制約を落とす（検証側の制約は残す）。
 

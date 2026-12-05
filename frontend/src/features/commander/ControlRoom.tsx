@@ -11,7 +11,7 @@ import { useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
-  answerLeaderQuestion, createAutoTeam, fetchAccounts, fetchTeamsSummary, landTeam, resumeLeader,
+  answerLeaderQuestion, createAutoTeam, deleteTeam, fetchAccounts, fetchTeamsSummary, landTeam, resumeLeader,
   type CommanderAccount, type CommanderConsole, type RoomAttention, type Team, type TeamRoom,
 } from "../../api/commander";
 import { fetchRunpodOverview, runpodOverviewKey } from "../../api/runpod";
@@ -274,7 +274,38 @@ function AttentionCard({ team, selected, onOpen, onChanged, onHandoff }: {
       </button>
       {/* 行に出すのは一番重い 1 件。残りは開いて片付ける（詰め込みすぎない） */}
       {first && <AttentionAction team={team} item={first} onChanged={onChanged} onOpen={onOpen} onHandoff={onHandoff} />}
+      {first && first.kind !== "question" && <div className="flex justify-end"><TidyTeam team={team} onChanged={onChanged} /></div>}
     </li>
+  );
+}
+
+/** 要対応のまま要らなくなったチームを、その場で片付ける（2026-12-05 利用者「残件を消したいが消し方が分からなかった」。
+ *  前は チームを開く → 設定 → いちばん下 の 1 か所だけだった）。消すのはチームの記録と作業場・チームのブランチ（設定の削除と同じ）。 */
+function TidyTeam({ team, onChanged }: { team: Team; onChanged: () => void }) {
+  const show = useToasts((s) => s.show);
+  const [confirm, setConfirm] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const run = async () => {
+    setBusy(true);
+    try { await deleteTeam(team.id); setConfirm(false); onChanged(); show("チームを片付けました"); }
+    catch (e) { show(e instanceof Error ? e.message : "片付けられませんでした", "error"); }
+    setBusy(false);
+  };
+  return (
+    <>
+      <button type="button" data-room-tidy={team.id} onClick={() => setConfirm(true)}
+        className="mt-2 min-h-11 rounded-lg px-2 text-xs text-zinc-500 hover:bg-zinc-100 hover:text-red-600 dark:hover:bg-zinc-800">
+        要らなければ片付ける
+      </button>
+      {confirm && (
+        <ConfirmDialog
+          title={`「${team.name}」を片付けますか？`}
+          message="チームと仕事の記録を消し、チームの作業場とブランチも片付けます。取り込んでいない変更は失われます。取り消せません。"
+          confirmLabel="片付ける" danger busy={busy}
+          onConfirm={() => void run()} onClose={() => setConfirm(false)}
+        />
+      )}
+    </>
   );
 }
 
