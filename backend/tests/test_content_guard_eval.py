@@ -3,7 +3,7 @@
 目的:
 - 取りこぼし: 守る資料の写し・一部の抜き出し・書式の違う写し・数値表の写しが 403 になるか（止めた件数 / 試した件数）。
 - 誤検知: 公開の文の決まり文句（論文誌の名前・用語の定義・年の並び・表の見出し）を含む公開の文が止まらないか。
-- 直す前（NUMERIC_MAX 無効・同梱の公開の言い回し無し）と直した後を同じ作り物で比べ、取りこぼしが増えないことを縛る。
+- 直す前（REGULAR_DIGITS 無効・同梱の公開の言い回し無し）と直した後を同じ作り物で比べ、取りこぼしが増えないことを縛る。
 
 根拠: docs/ISSUES.md「クラウド行きの守り（content_guard）が公開の文の決まり文句・数字の並びで止める」。
 守る資料の本文は使わない（本番の本・規格は読まない）。乱数で作った語（互いに衝突しない）と、公開の事実としての
@@ -94,7 +94,7 @@ def evaluate(index, docs) -> dict[str, tuple[int, int]]:
     run("参考文献・用語を含む写し", [body[i][body[i].index("[1]"):body[i].index("[1]") + 400] for i in body])
     run("ラベル付き数値表の写し", [body[i][body[i].index("Year"):body[i].index("Year") + 500] for i in body])
     run("数値データ行の写し(数値と単位)", [body[i].rsplit("\n", 1)[0][-600:] for i in body])
-    # 採った代償: 文字を全部落とした数字だけの表は、窓が数字ばかりなので指紋にならない（前後に語・単位・見出しが付けば止まる）
+    # 数字だけの表（不規則な値）は、前後に語が無くても持つ。規則的な並び（年・連番）だけが対象外
     run("数字だけの表の写し(前後の語を含まない)", [body[i].rsplit("\n", 1)[1][100:500] for i in body])
     # --- 誤検知（止めたくない） ---
     run("誤検知: 論文誌(同梱の一覧にある)", [_public_query(r, journals=JOURNALS_KNOWN) for _ in range(20)])
@@ -108,20 +108,20 @@ def evaluate(index, docs) -> dict[str, tuple[int, int]]:
 
 
 def _configs():
-    return {"直す前": dict(NUMERIC_MAX=1.0, builtin=False), "数字の除外のみ": dict(NUMERIC_MAX=0.5, builtin=False),
-            "公開の言い回しのみ": dict(NUMERIC_MAX=1.0, builtin=True), "直した後": dict(NUMERIC_MAX=0.5, builtin=True)}
+    return {"直す前": dict(REGULAR=False, builtin=False), "規則的な数字の除外のみ": dict(REGULAR=True, builtin=False),
+            "公開の言い回しのみ": dict(REGULAR=False, builtin=True), "直した後": dict(REGULAR=True, builtin=True)}
 
 
 @pytest.fixture(scope="module")
 def table():
     docs, out = _protected_docs(), {}
-    saved = cg.NUMERIC_MAX
+    saved = cg.REGULAR_DIGITS
     try:
         for name, c in _configs().items():
-            cg.NUMERIC_MAX = c["NUMERIC_MAX"]
+            cg.REGULAR_DIGITS = c["REGULAR"]
             out[name] = evaluate(cg.build_index(docs, builtin=c["builtin"]), docs)
     finally:
-        cg.NUMERIC_MAX = saved
+        cg.REGULAR_DIGITS = saved
     return out
 
 
@@ -136,11 +136,11 @@ def test_print_table(table, capsys):
 def test_after_fix_does_not_lose_detection_of_real_copies(table):
     """直した後の取りこぼし（止められなかった件数）は、直す前より増えない。写し・書式違い・参考文献・ラベル付き表・数値データ行は全部止める。"""
     for sc in table["直す前"]:
-        if sc.startswith("誤検知") or sc.startswith("数字だけ"):
+        if sc.startswith("誤検知"):
             continue
         before, after = table["直す前"][sc], table["直した後"][sc]
         assert after[0] >= before[0], (sc, before, after)
-    for sc in ("写し 300 字", "書式違いの写し(大小文字・句読点・空白)", "参考文献・用語を含む写し", "ラベル付き数値表の写し", "数値データ行の写し(数値と単位)"):
+    for sc in ("写し 300 字", "書式違いの写し(大小文字・句読点・空白)", "参考文献・用語を含む写し", "ラベル付き数値表の写し", "数値データ行の写し(数値と単位)", "数字だけの表の写し(前後の語を含まない)"):
         assert table["直した後"][sc][0] == table["直した後"][sc][1], sc
 
 

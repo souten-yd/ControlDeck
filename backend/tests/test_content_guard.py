@@ -206,9 +206,11 @@ def test_public_text_inside_protected_data_is_not_blocked(knowledge, cloud_store
     assert _post(client, _request(own[50:250])).status_code == 403         # 自分のアイデアの部分は断る
 
 
-def test_digit_heavy_windows_are_not_fingerprints_but_labelled_numbers_are():
-    """窓の半分超が数字の指紋は持たない（年の並び・表の値で止めない）。ラベルが付けば止める（取りこぼしの縛り）。"""
-    digits = "".join(str(random.Random(5).randrange(10)) for _ in range(1)) + "".join(str(random.Random(i).randrange(10)) for i in range(80))
-    assert len(cg.fingerprint(digits)) == 0
-    labelled = " ".join(f"{_japanese(i, 6)}{100 + i}" for i in range(30))
-    assert len(cg.fingerprint(labelled)) > 0
+def test_regular_digit_runs_are_not_fingerprints_but_irregular_numbers_are():
+    """年・連番・繰り返しの並びの窓は持たない（公開の文でも同じ）。不規則な値の数字だけの塊は持つ（取りこぼしの縛り）。"""
+    assert len(cg.fingerprint("2021 22 23 24 25 26 27 28 29 30 31 32 33 34 35")) == 0
+    assert len(cg.fingerprint(" ".join(str(i) for i in range(1, 40)))) == 0
+    assert len(cg.fingerprint("0" * 60)) == 0
+    r = random.Random(3)
+    irregular = " ".join(str(r.randint(100, 999)) for _ in range(40))
+    assert len(cg.fingerprint(irregular)) > 0
