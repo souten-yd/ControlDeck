@@ -206,7 +206,7 @@ ROUTES: tuple[Route, ...] = (
           _o("companion/router.py", "companion/service.py", "companion/talk.py"), "assistant",
           "機器の鍵（Bearer）は /companion/device/* だけ。会話・設定・ファイル・端末の API は Cookie のセッションしか見ないので通らない。"
           "機器の会話は機器ごとに 1 つで、道具・資料検索・Web・OpenCode を使わない（守る資料へ触れる道が無い）。行き先は offline.local_target でローカルに限る。"
-          "秘密の印が付いた会話は機器へ返さず新しい会話へ替える。監査は機器ごと（話した内容は入れず長さだけ）"),
+          "秘密の印が付いた会話も機器へ返し続けてよい（利用者 2026-12-05。行き先は常にローカルの LLM だけ）。診断（diag.py。機器ごとに直近 50 件）と画面の写し（PNG 1 枚）は data/companion の中だけで、読めるのは管理者の Cookie の API（read_device 1 つ）。ファームウェア（OTA）は data/companion/firmware から機器の鍵で配る（sha256 つき）。監査は機器ごと（話した内容は入れず長さだけ）"),
     Route("ui-api-workflows", "frontend", "workflows", "api", "Workflow・フロー App・Project Lab の編集と実行", ("auth", "audit"),
           _o("workflows/router.py", "flow_app/router.py", "project_lab/router.py"), "ui"),
     Route("ui-api-knowledge", "frontend", "knowledge", "api", "ナレッジ・特許・規格・メモリの検索と管理", ("auth", "confidential"),
@@ -460,9 +460,11 @@ ROUTES: tuple[Route, ...] = (
           "MCP の相手のモデルは分からないので公開の区分だけ（行ごとに区分と protection を検査）。見張りの一覧・好み・調査の記録・金庫の分野は出さない（見張りの変化は notify-noesis-watch のローカルの仕事だけが引く）。ハブへは読む API だけ（LAN）。件数・大きさに上限",
           tools=("control_deck.noesis_search", "control_deck.noesis_read", "control_deck.noesis_changes")),
     Route("mcp-board", "mcp", "news_hub", "mcp", "分散の掲示板（Noesis が正本）の道具 4 本: board_post（送り箱へ書く）・board_read（件数＋最大 5 行・他の担い手の書き込みは信頼しない資料の印）・board_ask（質問・期限と既定の動き）・board_claim（仕事の取得・延長・状態）", ("auth", "confidential", "no_secrets"),
-          _o("addons/agent_mcp.py", "board/tools.py", "board/guard.py", "board/outbox.py", "board/pitfalls.py", "board/events.py", "board/heartbeat.py"), "mcp",
+          _o("addons/agent_mcp.py", "board/tools.py", "board/guard.py", "board/outbox.py", "board/pitfalls.py", "board/events.py", "board/heartbeat.py",
+            "board/scope_guard.py", "board/scope_hook.py", "board/swarm_claim.py", "board/run_record.py", "board/settings.py"), "mcp",
           "書く前に判定シート（policy_sheet）を読むだけで区分を決める（公開で守る資料でなく Noesis へ送ってよいものだけ・区分が分からなければ書かない）・本文を守る資料の指紋（content_guard）と秘密らしい値の検査に通す・照合できなければ断る。"
           "つまずきの台帳（段 2）: 関門・試験の台帳・訂正・マージ後の直しの出来事を指紋（型＋場所＋正規化した文）つきの stumble にして同じ送り箱・同じ関所で送り（board/pitfalls.py・news_loop から 1 日 1 回・揺れの失敗は入れない・./deck.sh pitfalls ingest）。引くのは関門の添え書き（pitfalls hint）だけで、Noesis の GET /board/pitfalls（完全一致・同じファイルだけ）を読み、同じ指紋で直し済みの物を最大 2 行。MCP の道具 board_pitfalls は 2026-12-05 に廃止（定義が毎回文脈を食う割に使われなかった）。添え書きの効果は ./deck.sh pitfalls rate が関門の台本の記録（pitfall-hints.tsv）から出す。"
+          "段 1 の残り: 担当範囲の外の編集は箱の Claude の PreToolUse hook（board/scope_hook.py・--settings）・OpenCode の権限プラグイン・実行後の git 差分の監査（scope_guard.audit）で警告（既定）／止める（settings.scope_mode=block）。Nexarch の swarm は settings.swarm_claim が入のときだけ板の claim_next・期限・延長で取り（board/swarm_claim.py・既定は切＝今のまま）、実行の終わりに環境（env）と費用（cost）を同じ送り箱・同じ関所で板へ書く（board/run_record.py）。" 
           "仕事の定義（task）と関門の出来事（outcome）は MCP から書けない。送り箱（手元の SQLite・uid で冪等）に溜めて news/hub_link.call の 1 本で正本へ送る（新しい経路なし）。取得は正本の原子的な claim（期限・取得の番号つき）を直接呼ぶ",
           tools=("control_deck.board_post", "control_deck.board_read", "control_deck.board_ask", "control_deck.board_claim")),
     Route("mcp-patent", "mcp", "backend", "mcp",

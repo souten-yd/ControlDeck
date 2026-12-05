@@ -13,7 +13,7 @@ from __future__ import annotations
 import logging
 from datetime import datetime, timedelta, timezone
 
-from app.board import guard, heartbeat, outbox
+from app.board import guard, heartbeat, outbox, scope_guard
 from app.board.pitfalls import WORK_RE
 from app.news import hub_link, hub_route
 
@@ -201,6 +201,7 @@ def claim(args: dict) -> dict:
                 return {"task": None, "note": "いま取れる仕事はありません（依存・担当の範囲・信頼で絞られます）"}
             d = res.get("definition") or {}
             heartbeat.register(res["task"]["uid"], res["token"], int(args.get("lease_seconds") or 900))      # 期限の延長は係が自動で打つ（担い手が最近呼んでいる間だけ）
+            scope_guard.register(res["task"]["uid"], res["token"], res["task"].get("scope"))      # 担当範囲の外の編集を hook・監査が見張る（既定は警告だけ）
             return {"task": _task_view(res["task"]), "token": res["token"], "branch": res["branch"], "lease_until": res["lease_until"],
                     "definition": f"{MARK_INSTRUCTION}{_clip(d.get('goal'), DEFINITION_CHARS)}", "rules": "書き込み・延長・状態の変更には token を付ける。作業は branch で。区切りごとに checkpoint を書く。期限が切れる前に extend"}
         if not args.get("task") or args.get("token") is None:

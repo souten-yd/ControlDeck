@@ -5,7 +5,10 @@
 #include "store.h"
 
 namespace net {
-constexpr const char *FIRMWARE = "0.1.0";
+#ifndef FW_VERSION
+#define FW_VERSION "0.0.0"
+#endif
+constexpr const char *FIRMWARE = FW_VERSION;
 constexpr uint32_t SPEECH_RATE_DEFAULT = 24000;
 
 struct Reply {
@@ -18,6 +21,13 @@ struct Reply {
   uint32_t rate = SPEECH_RATE_DEFAULT;
 };
 
+struct FwOffer {
+  bool available = false;
+  String version, sha256;
+  size_t size = 0;
+  bool force = false;   // ControlDeck の画面で「更新する」が押された
+};
+
 struct Status {
   bool ok = false;
   int status = 0;
@@ -28,6 +38,8 @@ struct Status {
   String top, lastReply;
   int jobs = 0;
   bool speech = false;
+  FwOffer fw;
+  bool shotRequested = false;   // 画面の写しを頼まれている
 };
 
 struct Message {
@@ -43,6 +55,12 @@ bool pair(const Settings &s, const String &code, String &keyOut, String &error);
 Reply talk(const Settings &s, const uint8_t *pcm, size_t bytes);
 Status status(const Settings &s);
 int history(const Settings &s, Message *out, int maxCount);
+// 診断（JSON）と画面の写し（PNG）を送る。どちらも状態の更新と同じ起床・同じ接続のついでに呼ぶ
+bool postDiag(const Settings &s, const String &json);
+bool postScreenshot(const Settings &s, const uint8_t *png, size_t bytes);
+// ファームウェアを落として ota の空き面へ書く。sha256 が合ったときだけ切り替える（合わなければ破棄して false）。
+// progress(0..1) を呼ぶ。切り替えたら true（呼び出し側が再起動する）。
+bool downloadFirmware(const Settings &s, const FwOffer &offer, void (*progress)(float), String &error);
 // 読み上げの区切りを PSRAM に取る（呼び出し側が free する）。成功なら samples を返す
 int16_t *speechChunk(const Settings &s, const String &turn, int index, size_t &samples, uint32_t &rate, String &error);
 }  // namespace net

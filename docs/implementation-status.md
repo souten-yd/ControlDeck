@@ -1,5 +1,13 @@
 # 実装状況
 
+## 2026-12-05 分散の掲示板 段 1 の最後の 3 つ（担当範囲の阻止・swarm の claim・env/cost）
+
+- 目的: 取得は助言でしかない（計画 6.3）ので担当外の編集を見張り、swarm の割り振りを板の取得に乗せられるようにし、仕事ごとの機械・モデル・費用を残す。既定は今まで通り（警告だけ・swarm は切）。
+- 担当範囲: `board/scope_hook.py`（標準ライブラリだけ・箱の Claude の PreToolUse。Edit・Write・apply_patch を読み、範囲外は warn〔警告を担い手の文脈へ〕か block〔deny〕）・`scope_guard.py`（範囲の登録 `data/board/scopes.json`・箱の参照フォルダへ配る・実行後の git 差分の監査）・`settings.py`（`scope_mode` warn 既定｜block｜off）。Claude は `--settings` の hooks（`team_runner._scope_hooks`）、OpenCode は権限プラグインの evaluate（`scopeCheck`・チャットの箱へ `CONTROLDECK_BOARD_SCOPE_DIR`）。Codex は hook なしで監査だけ。`board_claim` で仕事を取ると範囲を登録（ブランチ `task/<uid24>-<token>` で引く）、手放すと消える。
+- swarm: `board/swarm_claim.py` を `team_dispatch.dispatch_team` が（`swarm_claim` の入のときだけ）呼ぶ。`team_leader.py` は触っていない。`heartbeat.register(alive=…)` で、実行が走っている間は担い手が板の道具を呼ばなくても延長を続ける。
+- 記録: `board/run_record.py` を `team_runner._worker`（ロックの外・実行の終わり）が呼ぶ。env・cost・範囲外の message。
+- 試験: `backend/tests/test_board_scope_swarm.py`（29 件）。route-map の mcp-board にファイルと説明を追記。未確認: 実機の箱での hook の deny・swarm の往復・Codex の hook。
+
 ## 2026-12-05 分散の掲示板 段 1 の残り（ControlDeck 側: 関門・マージの自動の書き込みと延長の自動）
 
 - 目的: 日々の承認は 0 の決定どおり、人が打たなくても板に関門の結果と期限の延長が入るようにする。Noesis 側の画面・通知は Noesis の feat/board-ui（`docs/HANDOFF.md` の掲示板の節）。
@@ -7388,3 +7396,7 @@ Settings > ファンコントロールにamdgpuのファンカーブを使う多
 - **Models の目録の更新と無検閲の白名単（2026-12-05）**: Strata 0.2.27（本番の control 0.1.74.4）の Qwen4-35B-A3B（Compact・Balanced・Ultra・UD-Q4_K_XL・UD-IQ4_XS・UD-IQ3_XXS）と Ling-3.2-Air を `strata_catalog` へ、Radiance 2.5.0 の Qwen4（IQ8R＋DFlash2）・Sly 1.15.7 の Swift-Inkling-2-Mini を目録へ追加（以前は表に無い系列が「まだ使えません」になっていた）。無検閲は `models_mgmt/uncensored_whitelist.py` の作り手（huihui-ai・AtomicChat・DavidAU・dphn・mradermacher・bartowski とランタイム作者）だけを目録・Strata の系列・HF 検索に出す（SC117・JoaoZaokk・OrcaRouter は外した）。試験: `test_model_catalog_models`・`test_runtime_catalog`・`test_hf_search`・E2E `model-add`。Maya の probe の拡張（qwen・ik2・ling）は未実施。調査表: `~/ControlDeck-評価/uncensored-whitelist-20261205.md`。
 
 - **コンパニオン機器（M5Stack StopWatch）の口とファームウェア（2026-12-05）**: 組み付け（Settings › アカウントの「コンパニオン機器」で 6 桁の番号・10 分・1 回 → 機器が送ると機器専用の鍵 `cdk_…`、DB は sha256 だけ・期限 90 日・取り消し・機器ごとの監査）、話す（`POST /companion/device/talk`: 録音 → 既存の ASR → ローカルの LLM に道具なしで直接 → 既存の TTS を区切りごと）、状態（ホームの要約 `home/summary.build` を再利用した小さな要約）。機器の鍵は `/companion/device/*` だけ（他の API は Cookie のセッションしか見ない）。ファームは `devices/m5-stopwatch/`（PlatformIO・Arduino・M5Unified 0.3.1）。設計・書き込み手順・未対応は `docs/design-companion-stopwatch.md`。試験 `backend/tests/test_companion.py`（ASR・LLM・TTS は模擬。実機・実モデルは未検証）。
+
+- **コンパニオンの OTA と秘密の会話（2026-12-05）**: ファームウェアを ControlDeck（`data/companion/firmware`・`PUT /companion/firmware`）から機器の鍵で配り、機器が版を比べて ota の空き面へ落とし sha256 を照合して切り替える（起動確認前に落ちたら esp_ota のロールバックで前の面へ）。画面（アカウント › コンパニオン機器）に今の版・新しい版・「更新する」。秘密の印が付いた機器の会話も機器へ返し続けてよい（行き先はローカルの LLM だけのまま。利用者 2026-12-05）。ファーム 0.2.0。`/device/talk` の timeout の 16 bit 丸めを修正。設計 `docs/design-companion-stopwatch.md` 7 章。
+
+- **コンパニオンの診断と画面の写し（2026-12-05）**: 機器が状態の更新のついでに診断（版・稼働・前回のリセット・coredump の要約・電池・Wi-Fi・メモリ・録音・再生・エラー 50 件・OTA）を `POST /companion/device/diag` で送り、サーバーが機器ごとに直近 50 件を `data/companion/diag` に持つ。画面の写し（頼まれたとき `cv` を 233×233 の PNG にして送る）は最新の 1 枚だけ `data/companion/shots`。読む関数は `diag.read_device` の 1 つ（管理者の API `GET /companion/devices/{id}/diag`・画面の「詳細」・司令塔）。ファーム 0.3.0。設計 8 章。
