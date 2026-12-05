@@ -5,11 +5,11 @@
 地図に無いルート（ゲートウェイの呼び出し元・MCP の道具・通知の種類・外部への出口・tmux への送り込み）は `backend/tests/test_route_map.py` が落とす。`./deck.sh route-verify` は、地図がコードの実際（実在・逆向き・守りの裏付け・地図の外の出口）と合っているかも確かめる。
 秘密（鍵の値）は書かない。「どこに保存されるか」だけを書く。
 
-- ルート: 184 本、ノード: 58 個
+- ルート: 185 本、ノード: 58 個
 
 ## 検証の結果（`./deck.sh route-verify`）
 
-- 検査 1150 件: 合格 1150・既知の不合格 0・新しい不合格 0
+- 検査 1156 件: 合格 1156・既知の不合格 0・新しい不合格 0
 - 守りなしのルート: `dev-test-run`
 
 | 検査 | 合格 | 既知の不合格 | 新しい不合格 |
@@ -17,11 +17,11 @@
 | `egress_call_internal_only` | 10 | 0 | 0 |
 | `egress_internal_only` | 26 | 0 | 0 |
 | `gateway_caller_exists` | 5 | 0 | 0 |
-| `guard` | 467 | 0 | 0 |
+| `guard` | 470 | 0 | 0 |
 | `llm_call_is_mapped` | 15 | 0 | 0 |
 | `mcp_tool_exists` | 64 | 0 | 0 |
 | `notify_kind_exists` | 24 | 0 | 0 |
-| `owner_exists` | 539 | 0 | 0 |
+| `owner_exists` | 542 | 0 | 0 |
 
 ## 守りの印（guards）
 
@@ -95,12 +95,13 @@ flowchart LR
 | `dev-test-ledger-read` | テスト管理ハーネス（tools/testharness。囲い・掃除・台帳。./deck.sh tests） | backend（FastAPI） | file | 試験の台帳（tools/testharness の SQLite。置き場は設定 testharness_store）を読み取り専用で開き、診断の「試験」欄とホームの要対応（tests: の行）に出す。失敗の成果物（ログ・trace・画面写真）の本文は、台帳に載った成果物の置き場の下のログだけ。試験の目録の数（目的の未記入・対象の消えた試験）も診断の欄へ（要対応には出さない） | `auth` `path_check` | `backend/app/diagnostics/testledger.py`<br>`backend/app/diagnostics/testcatalog.py`<br>`backend/app/diagnostics/router.py`<br>`backend/app/alerts/home_notice.py` | 書き込まない（mode=ro）。診断の API は管理者（settings.manage）だけ・ホームの行も同じ権限。置き場の外のパスは realpath で 403。ホームへ出すかは端末ごとの設定（homeTestFailures）。2026-12-01 T2 |
 | `sys-server-mode` | 画面（frontend / React） | systemd・Podman・ホストの CLI | subprocess | 推論 PC のサーバーモード（デスクトップを止めて RAM を空ける）。特権 helper の `server-mode on\|off\|status` だけ（任意のコマンドは受けない）と、ControlDeck 側（使っていないモデルの自動解放・systemd の drop-in）。試験の残りのプロセスの検出と片付け（作業場 wt-* の中・1 時間より古いものだけ。本番の Noesis は対象外） | `auth` `audit` `approval` `path_check` | `backend/app/server_mode/service.py`<br>`backend/app/server_mode/leftovers.py`<br>`backend/app/server_mode/router.py`<br>`backend/app/display_power/service.py` | 管理者だけ（settings.manage・監査 server_mode.enable/disable/cleanup）。止める常駐は helper と backend の同じ表（試験が食い違いを見る）。SSH・Tailscale・ControlDeck・ゲートウェイ・Noesis は止めない。入は確かめの小窓の後 |
 
-### LLM（ゲートウェイ・ローカル・外部）（36 本）
+### LLM（ゲートウェイ・ローカル・外部）（37 本）
 
 ```mermaid
 flowchart LR
-  knowledge["ナレッジ・特許・規格"]
+  companion["コンパニオン機器（M5Stack StopWatch など。機器専用の鍵・LAN の Wi-Fi）"]
   runtime_provider["内部の LLM の直結（runtime_provider。ゲートウェイの HTTP へ戻らず実インスタンスを叩く）"]
+  knowledge["ナレッジ・特許・規格"]
   opencode["OpenCode（serve・実行）"]
   gateway["LLM ゲートウェイ（/api/v1/llm/v1）"]
   assistant["AI アシスタント（チャット）"]
@@ -126,6 +127,7 @@ flowchart LR
   openrouter["外部 LLM（OpenRouter ほか）"]
   cpu_llm["CPU の LLM（ニュースの下ごしらえ用。本体の子プロセスの llama-server・一時のポート・127.0.0.1 だけ）"]
   load_store["負荷の記録（data/diagnostics/load.sqlite3。1 分ごとのまとめ書き）"]
+  companion -->|"companion-device-llm (gateway)"| runtime_provider
   knowledge -->|"llm-search-translate (gateway)"| runtime_provider
   opencode -->|"llm-gw-opencode (gateway)"| gateway
   assistant -->|"llm-gw-assistant (gateway)"| runtime_provider
@@ -166,6 +168,7 @@ flowchart LR
 
 | id | from | to | channel | 流れるもの | guards | owner | 備考 |
 |---|---|---|---|---|---|---|---|
+| `companion-device-llm` | コンパニオン機器（M5Stack StopWatch など。機器専用の鍵・LAN の Wi-Fi） | 内部の LLM の直結（runtime_provider。ゲートウェイの HTTP へ戻らず実インスタンスを叩く） | gateway | 機器ごとに選んだ LLM（手元の各種・OpenRouter など登録済みのクラウド）への会話の要求。アシスタントの会話の本体が送る（機器専用の送り口は作らない） | `confidential` `approval` `local_only` | `backend/app/companion/llm.py`<br>`backend/app/companion/talk.py` | 選べるのは画面のモデルの札と同じ一覧（cloud.usable の caller=assistant＝外部送信を許可して登録したものだけ。Claude の API・OpenCode（Zen）は入れない）。費用の上限・データの扱いはゲートウェイが送る直前に判定する（アシスタントと同じ道）。秘密の会話は手元へ落とし（llm.route_for）、守る資料はクラウドのモデルの検索から外れる（knowledge_tool の consumer=cloud）。使えない・途中で失敗したときは手元の LLM へ落として一言添える（talk._ask） |
 | `llm-search-translate` | ナレッジ・特許・規格 | 内部の LLM の直結（runtime_provider。ゲートウェイの HTTP へ戻らず実インスタンスを叩く） | gateway | 検索の問いの英訳（日本語の問いで英語の資料に当てる。手元の LLM だけ・結果を覚える・0.8 秒以内に返らなければ使わない） | `confidential` `local_only` | `backend/app/knowledge/unified_search.py`<br>`backend/app/models_mgmt/runtime_provider.py` | 問いの文字列はクラウドへ送らない（local_only=True）。評価ではサーバーの外からゲートウェイの HTTP を使う（GPU の割り当て） |
 | `llm-gw-opencode` | OpenCode（serve・実行） | LLM ゲートウェイ（/api/v1/llm/v1） | gateway | OpenCode の LLM 要求（ControlDeck が生成した runtime config が識別ヘッダを付ける） | `approval` `audit` `confidential` | `backend/app/integrations/opencode/provider.py`<br>`backend/app/models_mgmt/gateway.py` | 外部モデルへ出してよいかは呼び出し元ごとの egress 設定 |
 | `llm-gw-assistant` | AI アシスタント（チャット） | 内部の LLM の直結（runtime_provider。ゲートウェイの HTTP へ戻らず実インスタンスを叩く） | gateway | AI アシスタントの LLM 要求（会話・要約・圧縮・RAG） | `approval` `audit` `confidential` | `backend/app/workflows/chat_router.py`<br>`backend/app/workflows/chat_persist.py`<br>`backend/app/workflows/chat_compaction.py`<br>`backend/app/workflows/rag.py` | ローカルのモデルへの要求はゲートウェイの HTTP を通らず、内部の直結（llm-direct-local）で実インスタンスへ行く。ゲートウェイを通るのは cloud: を選んだときだけ。秘密の会話は機密の印を付けて、ゲートウェイが cloud: を 403 で断る |
@@ -236,7 +239,7 @@ flowchart LR
 
 | id | from | to | channel | 流れるもの | guards | owner | 備考 |
 |---|---|---|---|---|---|---|---|
-| `companion-device-api` | コンパニオン機器（M5Stack StopWatch など。機器専用の鍵・LAN の Wi-Fi） | AI アシスタント（チャット） | api | 機器の話す（録音 → 既存の ASR → アシスタントの会話の本体（chat_persist._start_send。行き先は手元の LLM だけ）→ 既存の TTS を区切りごと）・承認（はい／いいえ）・裏で続く仕事の結果・状態（ホームの要約の小さな写し）・履歴 | `auth` `audit` `local_only` `confidential` | `backend/app/companion/router.py`<br>`backend/app/companion/service.py`<br>`backend/app/companion/talk.py` | 機器の鍵（Bearer）は /companion/device/* だけ。会話・設定・ファイル・端末の API は Cookie のセッションしか見ないので通らない。機器の会話は機器ごとに 1 つで、アシスタントの会話の本体をそのまま使う（道具の配り方・Web 検索・ナレッジ・OpenCode への引き継ぎ・秘密の会話の扱い・記憶が同じ。道具の表で狭めず、機器だけ緩めもしない）。同じ会話をアシスタントの画面でも読める。承認の要る操作（OpenCode の許可）は機器で勝手に実行せず、「はい／いいえ」の発話か機器のボタン（/device/approve）で答えてから chat_persist.reply_opencode_permission で実行する（今回だけ・「常に」は機器から選べない）。約 40 秒で終わらない仕事は受け付けを返して裏で続け、終わったら status の unread で知らせる。行き先は offline.local_target でローカルに限る。秘密の印が付いた会話も機器へ返し続けてよい（利用者 2026-12-05。行き先は常にローカルの LLM だけ）。秘密の会話の外部の調査・OpenCode の断ち方はアシスタントと同じ（機器だけ緩めない）。診断（diag.py。機器ごとに直近 50 件）と画面の写し（PNG 1 枚）は data/companion の中だけで、読めるのは管理者の Cookie の API（read_device 1 つ）。ファームウェア（OTA）は data/companion/firmware から機器の鍵で配る（sha256 つき）。監査は機器ごと（話した内容は入れず長さだけ） |
+| `companion-device-api` | コンパニオン機器（M5Stack StopWatch など。機器専用の鍵・LAN の Wi-Fi） | AI アシスタント（チャット） | api | 機器の話す（録音 → 既存の ASR → アシスタントの会話の本体（chat_persist._start_send。行き先は既定で手元の LLM。機器ごとに選んだモデルがあればそれ）→ 既存の TTS を区切りごと）・承認（はい／いいえ）・裏で続く仕事の結果・状態（ホームの要約の小さな写し）・履歴 | `auth` `audit` `local_only` `confidential` | `backend/app/companion/router.py`<br>`backend/app/companion/service.py`<br>`backend/app/companion/talk.py`<br>`backend/app/companion/llm.py` | 機器の鍵（Bearer）は /companion/device/* だけ。会話・設定・ファイル・端末の API は Cookie のセッションしか見ないので通らない。機器の会話は機器ごとに 1 つで、アシスタントの会話の本体をそのまま使う（道具の配り方・Web 検索・ナレッジ・OpenCode への引き継ぎ・秘密の会話の扱い・記憶が同じ。道具の表で狭めず、機器だけ緩めもしない）。同じ会話をアシスタントの画面でも読める。承認の要る操作（OpenCode の許可）は機器で勝手に実行せず、「はい／いいえ」の発話か機器のボタン（/device/approve）で答えてから chat_persist.reply_opencode_permission で実行する（今回だけ・「常に」は機器から選べない）。約 40 秒で終わらない仕事は受け付けを返して裏で続け、終わったら status の unread で知らせる。行き先は既定で offline.local_target のローカル。機器ごとの「使う LLM」（companion/llm.py。GET /device/models・PUT /device/model・画面の PUT /companion/devices/{id}/model）で選べ、その機器だけに効く（ControlDeck 全体・アシスタントの既定・他の機器は変えない。一覧は画面のモデルの札と同じ workflows/router.build_model_choices）。秘密の印が付いた会話も機器へ返し続けてよい（利用者 2026-12-05。行き先は既定でローカルの LLM）。秘密の会話ではクラウドを選んでいても手元に落とし（llm.route_for と _start_send の offline.local_target）、返事に「手元のモデルで答えます」を添える。秘密の会話の外部の調査・OpenCode の断ち方はアシスタントと同じ（機器だけ緩めない）。診断（diag.py。機器ごとに直近 50 件）と画面の写し（PNG 1 枚）は data/companion の中だけで、読めるのは管理者の Cookie の API（read_device 1 つ）。ファームウェア（OTA）は data/companion/firmware から機器の鍵で配る（sha256 つき）。監査は機器ごと（話した内容は入れず長さだけ） |
 | `companion-device-web` | コンパニオン機器（M5Stack StopWatch など。機器専用の鍵・LAN の Wi-Fi） | 公開インターネット（Web・学術・フォーラム） | egress | 機器の会話からの Web 検索・ページの取得（時計で天気などを聞いたとき。アシスタントの会話の本体が配る web_search・read_page。機器専用の道具の入り口は作らない） | `confidential` `ssrf_guard` `local_only` | `backend/app/companion/talk.py`<br>`backend/app/workflows/research_tools.py` | 秘密の印の会話は Web の道具を渡さず、通信の直前の ensure_external_allowed も止める（アシスタントと同じ）。検索語はモデルが作る短い語（会話の文をそのまま入れない指示は research_tools.guidance）。取得した文は資料として扱う |
 | `companion-device-noesis` | コンパニオン機器（M5Stack StopWatch など。機器専用の鍵・LAN の Wi-Fi） | Noesis | api | 機器の Noesis のニュース（今週の流れのカード）と要約の読み上げ・知識の地図（物とその近い隣を 466×466 の PNG に描く）。News の画面と同じ news/noesis_view（hub_route.read）で読む | `auth` `confidential` | `backend/app/companion/news.py`<br>`backend/app/companion/kgmap.py`<br>`backend/app/companion/router.py`<br>`backend/app/news/noesis_view.py` | 機器の鍵（Bearer）の /companion/device/news・kgmap だけ（利用者 2026-12-05「Noesis のニュースとか、地図とか見られない？」）。読むだけ（GET /station・/items/{id}・/graph/seeds と、Noesis が読むだけと決めた POST /graph/neighbors・/retrieve/seeds）・confidential=false・非公開の行・辺は落とす（資料の区分は既存どおり）。新しい通信の道は作らない（ext-news-hub-link の 1 本）。LLM・クラウドへは渡さない。地図は手元の Pillow とシステムの日本語フォントで描く（外から取得しない）。読み上げは機器の会話と同じ手元の TTS |
 | `asst-opencode-serve` | AI アシスタント（チャット） | OpenCode（serve・実行） | api | AI アシスタントの OpenCode 会話（opencode serve の API。本文・道具の実行・許可の問い合わせ・中断）と、会話のモデルのセッションへの指定 | `auth` `loopback` `approval` `no_secrets` `path_check` `confidential` | `backend/app/integrations/opencode/chat_server.py`<br>`backend/app/integrations/opencode/model_choice.py`<br>`backend/app/workflows/chat_persist.py` | サーバーはプロジェクト×利用者ごと。パスワードは環境変数ファイル（0600）で渡し argv に載せない。権限は controldeck-permission プラグイン。会話のモデルは OpenCode のセッションのモデルへそのまま渡す（使えなければ Models の既定）。外部のモデルは OpenCode への外部送信の許可があるときだけ。秘密の会話は OpenCode を使わず一覧にも外部を出さない。選んだモデルは発言の meta に残る |
@@ -621,6 +624,7 @@ flowchart LR
 
 | 名前 | ルート |
 |---|---|
+| `assistant` | `companion-device-llm` |
 | `opencode` | `llm-gw-opencode` |
 | `assistant` | `llm-gw-assistant` |
 | `workflows` | `llm-gw-workflows` |

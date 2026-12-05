@@ -3,8 +3,8 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 420 ファイル、4671 テスト（目的の未記入 7 ファイル）
-- E2E: 200 spec、512 テスト
+- backend: 421 ファイル、4678 テスト（目的の未記入 7 ファイル）
+- E2E: 201 spec、513 テスト
 
 ## backend（backend/tests）
 
@@ -1458,6 +1458,18 @@
 
 - `test_weather_question_uses_the_assistant_web_search_and_is_saved_in_the_conversation`
 - `test_secret_conversation_gets_no_web_tools_like_the_assistant` — 秘密の会話はアシスタントと同じく Web の道具を渡さない（機器だけ緩めない）。検索は 1 回も走らない。
+
+### backend/tests/test_companion_model.py
+
+目的: コンパニオン機器ごとの「使う LLM」: app/companion/llm.py と router の /device/models・/device/model。 目的: - 既定（空）は今までどおり手元の LLM の自動。選んだモデルはその機器だけに効き、ほかの機器・アシスタントの設定は変わらない。 - 選べるのは一覧にあるものだけ（なければ 422）。Claude の API・OpenCode（Zen）は一覧に入らない。空で既定へ戻る。 - 秘密の会話では、クラウドを選んでいても手元に落ち、返事に「手元のモデルで答えます」が付く（機器だけ緩めない）。 - 選んだモデルが使えない・途中で失敗したときも手元に落ちて一言付く。選択の変更は監査に残る。 - 画面（Cookie）からも持ち主が同じ検証で選べる。 評価: 模擬の一覧・模擬の会話の本体（行き先の記録）。実モデル・OpenRouter は呼ばない。 対象: route:companion-device-api, route:ui-api-companion, file:backend/app/companion/llm.py, file:backend/app/companion/talk.py 根拠: 2026-12-05 利用者「ウォッチで使う LLM を OpenRouter・ローカルなどから選べるように。設定はウォッチだけ。ControlDeck などは元の設定を維持」。
+
+- `test_default_is_local_auto_and_list_excludes_claude_api_and_zen`
+- `test_choice_applies_to_that_device_only`
+- `test_unknown_model_is_422_and_nothing_changes`
+- `test_secret_conversation_falls_back_to_local_with_a_note`
+- `test_unusable_model_falls_back_with_a_note`
+- `test_failure_while_answering_falls_back_to_local`
+- `test_change_is_audited_and_screen_can_set_it`
 
 ### backend/tests/test_companion_noesis.py
 
@@ -7205,6 +7217,12 @@
 - 自動で戻す（全体）: エキスパートのときだけ出て、切った設定を覚える（1280px・ライト/ダーク）
 - 設定: AI の CLI（Nexarch）の分類に 3 つの CLI が出る（320px）
 
+### frontend/e2e/companion-model.spec.ts
+
+目的: 目的: 設定 › アカウント › コンパニオン機器の行で、その機器だけの「使う LLM」を選べる。PC 幅と 320px で崩れない。 評価: 実在の機器（API で組み付け）の行に選択が出て、クラウドを選ぶと PUT /companion/devices/{id}/model にそのモデルの id が飛び、 手元／クラウドの別が選択肢に出る。横にはみ出さない。一覧と保存の応答は模擬（実 OpenRouter は呼ばない）。 対象: route:ui-api-companion, file:frontend/src/features/settings/CompanionSettings.tsx, file:frontend/e2e/companion-model.spec.ts
+
+- picks the LLM per companion device without overflow
+
 ### frontend/e2e/dev-workspace-settings.spec.ts
 
 目的: 目的: 設定 → 機能ごとの AI → 開発（OpenCode）（前の名前: 開発（作業場））に、役割の要約・隔離・ディスクの下限が出て、編集が既存の API（workflow・settings）へ届くこと。 根拠: 開発の設定が OpenCode 画面・AI アシスタントに散らばっていたので 1 か所に集めた（ROADMAP U10）。新しい設定値は持たない。
@@ -8295,7 +8313,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 620・試験 5183・目的の未記入 2（ラベル無しの従来の説明 180・対象を書いていない 409）
+- 試験ファイル 622・試験 5191・目的の未記入 2（ラベル無しの従来の説明 181・対象を書いていない 409）
 - 対象が消えた試験（統廃合の候補）: 31 件
 
   - `backend/tests/test_commander_team_defaults.py`: `api:PUT /commander/settings/team-default-values`（api の一覧に無い（消えた・改名した））
@@ -8340,9 +8358,9 @@
 | `app-studio` | 4 | 1 |
 | `apps` | 8 | 5 |
 | `assistant` | 6 | 45 |
-| `auth-access` | 16 | 49 |
+| `auth-access` | 16 | 50 |
 | `board` | 0 | 4 |
-| `companion` | 0 | 3 |
+| `companion` | 0 | 4 |
 | `diagnostics` | 3 | 13 |
 | `features-registry` | 10 | 19 |
 | `files` | 2 | 6 |
@@ -8361,7 +8379,7 @@
 | `project-lab` | 5 | 15 |
 | `remote` | 2 | 3 |
 | `route-map` | 0 | 1 |
-| `self-update` | 4 | 95 |
+| `self-update` | 4 | 96 |
 | `settings` | 2 | 15 |
 | `shell` | 3 | 1 |
 | `skills` | 1 | 8 |
@@ -8369,7 +8387,7 @@
 | `system` | 4 | 11 |
 | `terminal` | 9 | 10 |
 | `web-egress` | 0 | 10 |
-| `workflows` | 35 | 46 |
+| `workflows` | 35 | 47 |
 
 試験の無い機能: `memory`
 
