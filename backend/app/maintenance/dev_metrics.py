@@ -297,7 +297,7 @@ def week_label(d: date) -> str:
 
 
 def compute(*, weeks: int, today: date, gate_runs: list[GateRun] | None, prs: list[dict] | None,
-            ledger: dict[str, Any] | None, events: list[dict] | None) -> dict:
+            ledger: dict[str, Any] | None, events: list[dict] | None, pitfalls: list[dict] | None = None) -> dict:
     """週ごとの値を作る。引数が None の源は「未計測」として出す（0 と区別する）。"""
     start = week_start(today) - timedelta(weeks=weeks - 1)
     labels = [start + timedelta(weeks=i) for i in range(weeks)]
@@ -331,7 +331,8 @@ def compute(*, weeks: int, today: date, gate_runs: list[GateRun] | None, prs: li
                         "rework_prs": None, "first_pass": None, "first_pass_rate": None, "visible_fixes": None,
                         "visible_fixes_per_pr": None, "post_merge_fix_prs": None, "change_failure_rate": None,
                         "rework_rate": None, "maturing_prs": None, "corrections": None, "user_edits": None,
-                        "recurrences": None, "failed_fingerprints": None, "recurrence_rate": None, "cost": UNMEASURED})
+                        "recurrences": None, "failed_fingerprints": None, "recurrence_rate": None, "pitfall_episodes": None, "pitfall_known": None,
+                        "pitfall_after_fix": None, "pitfall_recurrence_rate": None, "cost": UNMEASURED})
     if prs is not None:
         per: dict[date, list[dict]] = defaultdict(list)
         for p in prs:
@@ -392,6 +393,20 @@ def compute(*, weeks: int, today: date, gate_runs: list[GateRun] | None, prs: li
                 rec_fp[w].add(r["fp"])
         for w in labels:
             rows[w]["recurrence_rate"] = _rate(len(rec_fp[w]), rows[w]["failed_fingerprints"])
+    # --- つまずきの台帳（段 2）の主の物差し 1: 既知のつまずきの再発率（全部の源の指紋から。その週に出た「回」のうち、前に同じ指紋の回があったものの割合）
+    if pitfalls is not None:
+        from app.board import pitfalls as pf
+
+        for w in labels:
+            rows[w].update({"pitfall_episodes": 0, "pitfall_known": 0, "pitfall_after_fix": 0})
+        for e in pf.episodes(pitfalls):
+            w = wk(datetime.fromtimestamp(e["ts"]))
+            if w:
+                rows[w]["pitfall_episodes"] += 1
+                rows[w]["pitfall_known"] += e["known"]
+                rows[w]["pitfall_after_fix"] += e["after_fix"]
+        for w in labels:
+            rows[w]["pitfall_recurrence_rate"] = _rate(rows[w]["pitfall_known"], rows[w]["pitfall_episodes"])
     unmeasured = []
     if gate_runs is None or not gate_runs:
         unmeasured.append("関門の記録（q-*.log が無い）")
@@ -415,7 +430,7 @@ def _rate(n: int, d: int) -> float | None:
 COLUMNS = (("week", "週"), ("prs_merged", "PR"), ("gate_measured_prs", "関門記録"), ("gate_fails", "不合格"), ("gate_conflicts", "ぶつかり"),
            ("rework_prs", "再流し"), ("first_pass_rate", "1回で通過"), ("visible_fixes_per_pr", "直し/PR"), ("post_merge_fix_prs", "直しPR"),
            ("change_failure_rate", "変更失敗率"), ("recurrences", "再発"), ("failed_fingerprints", "指紋"), ("recurrence_rate", "再発率"),
-           ("corrections", "訂正"), ("user_edits", "手入れ"), ("cost", "費用"))
+           ("pitfall_episodes", "つまずき"), ("pitfall_recurrence_rate", "既知の再発率"), ("pitfall_after_fix", "直後の再発"), ("corrections", "訂正"), ("user_edits", "手入れ"), ("cost", "費用"))
 
 
 def render_table(result: dict) -> str:
@@ -456,7 +471,21 @@ def run_report(args: argparse.Namespace) -> int:
     except (sqlite3.Error, ImportError) as exc:
         print(f"試験の台帳を読めません: {exc}", file=sys.stderr)
     events = read_events(events_path(data_dir))
-    result = compute(weeks=args.weeks, today=today, gate_runs=gate_runs, prs=prs, ledger=ledger, events=events)
+    pitfalls = None
+    try:      # つまずきの出来事（指紋つき）。集めるだけで Noesis へは送らない（読む源は上と同じ）
+        from app.board import pitfalls as pf
+
+        ledger_rows = None
+        try:
+            from app.diagnostics import testledger as tl
+
+            ledger_rows = pf.read_ledger_failures(tl.store_dir() / "results.sqlite3", 0.0)
+        except (sqlite3.Error, ImportError):
+            pass
+        pitfalls = pf.collect(gate_runs=gate_runs, ledger=ledger_rows, events=events, prs=prs)
+    except ImportError as exc:
+        print(f"つまずきの出来事を作れません: {exc}", file=sys.stderr)
+    result = compute(weeks=args.weeks, today=today, gate_runs=gate_runs, prs=prs, ledger=ledger, events=events, pitfalls=pitfalls)
     if not args.no_save:
         out = data_dir / "dev-metrics" / "weekly.json"
         out.parent.mkdir(parents=True, exist_ok=True)

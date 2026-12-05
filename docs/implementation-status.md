@@ -1,5 +1,13 @@
 # 実装状況
 
+## 2026-12-05 掲示板 段 2: つまずきの台帳（ControlDeck 側・Noesis の feat/pitfalls と対）
+
+- 目的: 同じ失敗を繰り返さない（計画の主の物差し 1＝既知のつまずきの再発率）。生の記録＋整理の層の 2 層。正本は Noesis（stumble の書き込みを指紋で畳む整理の層。別の表なし）。
+- 記録: `board/pitfalls.py` が関門の不合格（q-*.log）・試験の台帳の失敗（揺れは除く・fixed は直しの印）・利用者の訂正・マージ後 7 日以内の直し（`--github` のときだけ）を、指紋（型＋場所＋正規化した文）つきの stumble にする。送りは既存の送り箱と関所（弱めていない）。`board/pitfalls_tick.py` が news_loop から 1 時間ごと（直近 3 日・GitHub は読まない）。手動は `./deck.sh pitfalls ingest [--days 35] [--github] [--dry-run]`。同じ指紋の 30 分以内の連続は 1 件にまとめて送る（QNAP の書き込みを減らす）。uid は決定的で再集計しても増えない。
+- 使う: MCP の道具 `board_pitfalls`（files・text・fingerprint で引く・直し方つき最大 5 行・信頼しない資料の印）。関門の不合格は `./deck.sh pitfalls hint "<理由>" [--file F]`（既知の指紋だけ直し方を添える・Noesis に届かなくても空）。
+- 物差し: dev-metrics に `つまずき`（週の回数）・`既知の再発率`（その週の回のうち前に同じ指紋の回があった割合）・`直後の再発`（直しの印の後の回）を足した。LLM は使っていない（指紋の一致で足りた。似た文の埋め込みは計画 11.3 どおり後回し）。
+- 試験: `backend/tests/test_board_pitfalls.py`（11 件）。route_map の mcp-board・news-hub に反映。
+
 ## 2026-12-05 DeepResearch 段 4: 引用の専任の段（dr_citation・既定 切）
 
 - 目的: 基準値で最も弱かった引用先と事実の一致（C.Acc 平均 0.42）を上げる。`research_citation_stage.py`: 支持されない主張を別の出典で付け直す・できなければ外して弱める・一部だけ支持は文言を根拠へ合わせる。推測で付けない・数値を直さない。主張ごとの根拠の箇所を返し、画面の「主張ごとの根拠」で印を押すと抜粋が出る（`ClaimEvidence.tsx`）。
