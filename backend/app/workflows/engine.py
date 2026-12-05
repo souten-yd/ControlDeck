@@ -1409,24 +1409,29 @@ async def recover_paused_workflows_once() -> int:
     return launched
 
 
-# 回復の周期の生死の記録（診断用。試験の待ちが尽きたときに読む）。last_tick は最後に 1 周した monotonic、ended は抜けた理由
-recovery_state: dict = {"last_tick": 0.0, "ticks": 0, "ended": "", "swallowed_cancel": 0}
+# 回復の周期の生死の記録（診断用。試験の待ちが尽きたときに読む）。event loop ごと（TestClient の lifespan は loop ごとに周期を起こす）に
+# last_tick（最後に 1 周した monotonic）・ticks・ended（抜けた理由と、そのとき待っていた場所）・swallowed_cancel（飲んだ内側の取り消し）
+recovery_state: dict[int, dict] = {}
 
 
 async def pause_recovery_loop() -> None:
+    import traceback
+
+    state = recovery_state.setdefault(id(asyncio.get_running_loop()), {"last_tick": 0.0, "ticks": 0, "ended": "", "swallowed_cancel": 0})
     try:
-        await _pause_recovery_loop()
+        await _pause_recovery_loop(state)
     except BaseException as exc:
-        recovery_state["ended"] = f"{type(exc).__name__}: {exc}"
+        state["ended"] = f"{type(exc).__name__}: {exc} at {time.monotonic():.1f} :: " + " | ".join(
+            f"{f.name}:{f.lineno}" for f in traceback.extract_tb(exc.__traceback__)[-4:])
         raise
 
 
-async def _pause_recovery_loop() -> None:
+async def _pause_recovery_loop(state: dict) -> None:
     while True:
         try:
             await recover_paused_workflows_once()
-            recovery_state["last_tick"] = time.monotonic()
-            recovery_state["ticks"] += 1
+            state["last_tick"] = time.monotonic()
+            state["ticks"] += 1
             await asyncio.sleep(1)
         except asyncio.CancelledError:
             # 周期そのものを止める取り消し（サーバーの停止）だけ抜ける。内側で待った別の task・future が取り消されて
@@ -1435,7 +1440,7 @@ async def _pause_recovery_loop() -> None:
             task = asyncio.current_task()
             if task is None or task.cancelling():
                 raise
-            recovery_state["swallowed_cancel"] += 1
+            state["swallowed_cancel"] += 1
             logger.warning("workflow pause recovery: inner cancellation ignored; the loop continues")
             await asyncio.sleep(1)
         except Exception:
