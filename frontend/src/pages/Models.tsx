@@ -22,6 +22,7 @@ import { SwapQueueNotice } from "../features/models/SwapQueueNotice";
 import { SpeechEnginesPanel } from "../features/models/SpeechEnginesPanel";
 import { RetrievalModelsPanel } from "../features/models/RetrievalModelsPanel";
 import { FrontierModelsGroup } from "../features/models/FrontierModelsPanel";
+import { RunpodCatalogPanel } from "../features/models/RunpodCatalogPanel";
 import { RadianceDetailSheet, RadianceRegisterPanel, useRadianceState } from "../features/models/RadiancePanel";
 import { SlyRadianceDetailSheet, SlyRadianceRegisterPanel, useSlyRadianceState } from "../features/models/SlyRadiancePanel";
 import { MayaSDetailSheet, useMayaStatus } from "../features/models/MayaSModelPanel";
@@ -273,7 +274,7 @@ export default function ModelsPage() {
   const [params, setParams] = useSearchParams();
   // TTS / ASR は ControlDeck 本体のエンジン（2026-11-19 利用者の依頼で 1 つのタブにまとめた）。以前の ?tab=tts もここへ。
   const requestedTab = params.get("tab") === "tts" ? "speech" : (params.get("tab") ?? "llm");
-  const tab = (["llm", "embed", "speech", "frontier"].includes(requestedTab) ? requestedTab : "llm") as "llm" | "embed" | "speech" | "frontier";
+  const tab = (["llm", "embed", "speech", "frontier", "runpod"].includes(requestedTab) ? requestedTab : "llm") as "llm" | "embed" | "speech" | "frontier" | "runpod";
   const [pulling, setPulling] = useState(false);
   // ?settings=1 で共通設定を開いた状態にする（設定 →「モデル」「計算の場所」の案内の行から直接開く）。
   const [settingsOpen, setSettingsOpen] = useState(() => params.get("settings") === "1");
@@ -487,7 +488,7 @@ export default function ModelsPage() {
       <PageHeader title="Models" actions={can("workflows.edit") && <>
           <IconButton label="LLM 共通設定" onClick={() => setSettingsOpen(true)}><IconSettings /></IconButton>
           {/* ローカルのモデルを足す操作。外部（フロンティア）のタブでは使わない。 */}
-          {tab !== "frontier" && tab !== "speech" && (
+          {tab !== "frontier" && tab !== "speech" && tab !== "runpod" && (
             <IconButton variant="primary" label={isLocal ? "モデル登録" : "モデル取得"}
               onClick={() => isLocal ? setRegisterOpen(true) : setPulling(true)}><IconPlus /></IconButton>
           )}
@@ -501,7 +502,7 @@ export default function ModelsPage() {
         value={tab}
         onChange={(id) => setParams(id === "llm" ? {} : { tab: id }, { replace: true })}
         tabs={[["llm", "LLM / VLM"], ["embed", "Embed / Reranker", "Embed"], ["speech", "TTS / ASR"],
-          ...(can("settings.manage") ? [["frontier", "Frontier"]] as const : [])] as const}
+          ...(can("settings.manage") ? [["frontier", "Frontier"], ["runpod", "RunPod"]] as const : [])] as const}
       />
       {tab === "llm" && (
       <div className="mb-2 flex items-center justify-between gap-3 px-0.5" data-models-status>
@@ -525,6 +526,7 @@ export default function ModelsPage() {
       {tab === "embed" && <EmbedRerankPanel />}
       {tab === "speech" && <SpeechEnginesPanel />}
       {tab === "frontier" && can("settings.manage") && <FrontierModelsGroup />}
+      {tab === "runpod" && can("settings.manage") && <RunpodCatalogPanel />}
       {tab === "llm" && (<>
       {!isLocal && status && !status.available ? (
         <div className="rounded-2xl border border-dashed border-amber-300 bg-amber-50 p-4 text-sm text-amber-800 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-300 sm:p-5" data-ollama-unavailable>

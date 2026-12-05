@@ -3,7 +3,7 @@
 - 消した文書は、同じ分野（shard）の隠しコレクション `__trash_<shard>__`（kind=trash）へ移す。文書の id（= ref）は変わらず、
   断片・埋め込み・原本・図表・識別子はそのまま付いてくる。一覧・検索（find・/search・番号）・AI の文脈・Noesis への同期は
   コレクションの一覧（store.list_collections が trash を返さない）か trash の除外で外れる。meta に deleted_at を持つ。
-- 7 日後（RETENTION_DAYS）に毎日の掃除（sweep）が本当に消す。消すのは既存の store.delete_document（断片・埋め込み・索引・リンク）と、
+- 30 日後（RETENTION_DAYS。2026-12-05 に 7 日から延ばした＝置き場ごと消した事故のため）に毎日の掃除（sweep）が本当に消す。消すのは既存の store.delete_document（断片・埋め込み・索引・リンク）と、
   どの文書も使わなくなった原本・図表の blob。戻すときは元のコレクションへ（無ければ作り直す）。
 - 扱いの判定（守る資料か）はここでは持たない。守る資料も同じ権限（knowledge の編集）で消せる。Noesis へ送った文書は、
   同期の候補（noesis_migrate.candidates）が trash を除くので、次の同期で取り下げの列（noesis_docs_sync.retract）に入る。
@@ -19,7 +19,7 @@ from app.knowledge import documents, store
 logger = logging.getLogger("control_deck.knowledge.trash")
 
 TRASH_KIND = "trash"
-RETENTION_DAYS = 7
+RETENTION_DAYS = 30
 MAX_REFS = 500
 DELETABLE_SHARDS = ("general", "patents", "standards")
 RESERVED_PREFIX = "__trash_"
@@ -53,7 +53,7 @@ def _trash_collection(conn, shard: str) -> int:
     return int(conn.execute(
         "INSERT INTO collections(name, kind, sensitivity, config, description, legacy_source, created, updated) "
         "VALUES(?,?,?,?,?,?,?,?)",
-        (trash_name(shard), TRASH_KIND, "confidential", "{}", "ごみ箱（7 日後に消える）", "", now, now)).lastrowid)
+        (trash_name(shard), TRASH_KIND, "confidential", "{}", "ごみ箱（30 日後に消える）", "", now, now)).lastrowid)
 
 
 def _meta(raw) -> dict:
@@ -264,7 +264,7 @@ def purge(refs: list[str]) -> int:
 
 
 def sweep(*, now: float | None = None) -> int:
-    """7 日を過ぎたごみ箱の文書を本当に消す。毎日の掃除（news_loop が tick 経由で呼ぶ）。"""
+    """保存の期間（30 日）を過ぎたごみ箱の文書を本当に消す。毎日の掃除（news_loop が tick 経由で呼ぶ）。"""
     now = time.time() if now is None else now
     due: list[str] = []
     for item in list_trash(now=now):
@@ -288,3 +288,91 @@ async def tick() -> None:
             logger.info("ごみ箱の資料を %s 件、本当に消しました", count)
     except Exception:  # noqa: BLE001
         logger.exception("ごみ箱の掃除に失敗しました")
+
+
+# ---- 置き場（コレクション）ごと消す・戻す（2026-12-05 利用者「置き場を全部削除したら本が完全に消えた。不具合では？」） ----
+# 置き場の削除も文書の削除と同じごみ箱（上の trash / restore）を通す。中身の文書をごみ箱へ移し、利用者が作った置き場は空になった行を消す
+# （戻すと trash.restore が同じ名前・設定で作り直す）。本・規格・ニュースのような決まった置き場（collection_groups.FIXED）は、
+# 置き場そのものを残して中身だけをごみ箱へ入れる（コードが自動で作り直す物で、消しても勝手に空で戻り、本の取り込み口などが前提にしているため）。
+# 守る資料・規格も同じ後始末（文書の meta.policy＝判定シートの記録はそのまま付いて動き、完全に消すのは purge だけ）。
+
+def _collection_docs(name: str) -> tuple[str, list[dict]]:
+    ref = store.find_collection(name)
+    if ref is None or name.startswith(RESERVED_PREFIX):
+        raise store.KnowledgeError(f"コレクションがありません: {name}")
+    if ref.shard not in DELETABLE_SHARDS:
+        raise store.KnowledgeError("ニュースの置き場は集め直せる写しなので、ここからは消せません（ニュースの設定から）")
+    conn = store.connect(ref.shard)
+    try:
+        rows = [dict(r) for r in conn.execute(
+            "SELECT id, sensitivity, ai_use, meta FROM documents WHERE collection_id=? ORDER BY id", (ref.id,))]
+    finally:
+        conn.close()
+    return ref.shard, rows
+
+
+def preview_collection(name: str) -> dict:
+    """置き場を消すと何がごみ箱へ入るか（件数と種類。本文は読まない・書き込まない）。画面の確認に出す。"""
+    from app.knowledge import collection_groups, policy_sheet
+
+    shard, rows = _collection_docs(name)
+    ref = store.require_collection(name)
+    protected = books = standards = 0
+    conn = store.connect(shard)
+    try:
+        chunks = int(conn.execute("SELECT COUNT(*) FROM chunks WHERE collection_id=?", (ref.id,)).fetchone()[0])
+    finally:
+        conn.close()
+    for r in rows:
+        meta = _meta(r["meta"])
+        doc = {"shard": shard, "sensitivity": r["sensitivity"], "ai_use": r["ai_use"], "meta": meta, "collection": name}
+        protected += 1 if policy_sheet.read(doc).get("protected", True) else 0      # 扱いの判定は判定シートだけが決める（読むだけ）
+        books += 1 if ref.kind == "book" or meta.get("category") == "book" else 0
+        standards += 1 if shard == "standards" else 0
+    fixed = collection_groups.is_fixed(name)
+    return {"collection": name, "documents": len(rows), "chunks": chunks, "protected": protected, "books": books, "standards": standards,
+            "fixed": fixed, "keeps_collection": fixed, "retention_days": RETENTION_DAYS}
+
+
+def trash_collection(name: str, *, now: float | None = None) -> dict:
+    """置き場の中身をごみ箱へ。決まった置き場は置き場を残し、そうでなければ空になった置き場の行も消す。"""
+    from app.knowledge import collection_groups
+
+    info = preview_collection(name)
+    shard, rows = _collection_docs(name)
+    refs = [f"{shard}:{r['id']}" for r in rows]
+    done: list[str] = []
+    for start in range(0, len(refs), MAX_REFS):
+        done += trash(refs[start:start + MAX_REFS], now=now)["trashed"]
+    removed = False
+    if not collection_groups.is_fixed(name):
+        _, left = _collection_docs(name)
+        if not left:
+            store.delete_collection(name)     # 中身はもうごみ箱にある（空の行だけを消す）
+            removed = True
+    return {**info, "trashed": len(done), "collection_removed": removed}
+
+
+def restore_collection(name: str) -> dict:
+    """ごみ箱の中から、元の置き場が name の文書をすべて戻す（置き場が無ければ作り直される）。"""
+    refs = [i["ref"] for i in list_trash() if i["from"] == name]
+    if not refs:
+        raise store.KnowledgeError("ごみ箱にこの置き場の資料はありません")
+    out = {"restored": [], "missing": [], "conflicts": []}
+    for start in range(0, len(refs), MAX_REFS):
+        part = restore(refs[start:start + MAX_REFS])
+        for k in out:
+            out[k] += part[k]
+    return out
+
+
+def trashed_collections(items: list[dict] | None = None) -> list[dict]:
+    """ごみ箱の中身を、元の置き場ごとにまとめる（置き場ごと戻す入口）。"""
+    groups: dict[str, dict] = {}
+    for it in (list_trash() if items is None else items):
+        g = groups.setdefault(it["from"] or "", {"collection": it["from"], "count": 0, "deleted_at": 0.0, "purge_at": 0.0, "days_left": 0})
+        g["count"] += 1
+        g["deleted_at"] = max(g["deleted_at"], it["deleted_at"])
+        g["purge_at"] = max(g["purge_at"], it["purge_at"])
+        g["days_left"] = max(g["days_left"], it["days_left"])
+    return sorted((g for g in groups.values() if g["collection"]), key=lambda g: -g["deleted_at"])

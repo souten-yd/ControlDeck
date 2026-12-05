@@ -559,6 +559,9 @@ class _TeamUpdate(BaseModel):
     local_only: bool | None = None
     # 再起動で中断されたチームリーダーを自動で続きから再開する。既定は入
     auto_resume: bool | None = None
+    # 資料の区分（public・open・dev。空は「分からない」＝RunPod の担い手を使えない）と RunPod の API サーバーの設定
+    data_class: str | None = Field(default=None, max_length=10)
+    runpod: dict[str, Any] | None = None
     autonomy: str | None = Field(default=None, max_length=10)
     # スウォーム（担い手の自動の増減・仕事の分割・fanout・受け渡し）。既定は切。上限は検証（teams.py）
     swarm: bool | None = None
