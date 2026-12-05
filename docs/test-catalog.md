@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 414 ファイル、4596 テスト（目的の未記入 7 ファイル）
+- backend: 414 ファイル、4597 テスト（目的の未記入 7 ファイル）
 - E2E: 198 spec、510 テスト
 
 ## backend（backend/tests）
@@ -5189,6 +5189,7 @@
 - `test_release_request_marks_the_holder_without_taking_the_device_away` — LLM は broker の許可なく載る。抱えている相手へ伝える手段が要る。
 - `test_release_request_leaves_other_devices_alone`
 - `test_a_waiting_request_is_not_cut_off_by_the_clock` — 待っている要求を時計で打ち切らない。打ち切るのは頼んだ側が居なくなったとき。
+- `test_oom_floor_above_device_total_is_ignored_and_expires` — 目的: OOM から学んだ下限が機器の総量を超えたら使わない（重みが載るなら一度は載せる既定の道へ戻す）。期限（6 時間）を過ぎた学びも使わない。
 
 ### backend/tests/test_resource_devices.py
 
@@ -8178,7 +8179,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 612・試験 5106・目的の未記入 2（ラベル無しの従来の説明 177・対象を書いていない 406）
+- 試験ファイル 612・試験 5107・目的の未記入 2（ラベル無しの従来の説明 177・対象を書いていない 406）
 - 対象が消えた試験（統廃合の候補）: 26 件
 
   - `backend/tests/test_commander_team_defaults.py`: `api:PUT /commander/settings/team-default-values`（api の一覧に無い（消えた・改名した））
