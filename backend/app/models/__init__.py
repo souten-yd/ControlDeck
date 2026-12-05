@@ -894,6 +894,9 @@ class CompanionDevice(Base):
     pending_message_id: Mapped[str | None] = mapped_column(String(32), nullable=True)
     # この機器だけで使う LLM（会話のモデル id。空＝既定＝手元の LLM の自動）。ControlDeck 全体・アシスタントの設定は変えない
     model: Mapped[str] = mapped_column(String(200), default="", server_default="")
+    # この機器だけの読み上げの声（Supertonic 3 の声 id。空＝既定）と速さ（0＝既定）。全体の TTS 設定・アシスタントは変えない
+    voice: Mapped[str] = mapped_column(String(16), default="", server_default="")
+    speech_rate: Mapped[float] = mapped_column(Float, default=0.0, server_default="0")
 
 
 class CompanionPairing(Base):

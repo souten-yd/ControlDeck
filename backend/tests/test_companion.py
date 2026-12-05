@@ -76,7 +76,7 @@ def fake_pipeline(monkeypatch):
             calls["assistant"] = row.id
             return row.id
 
-    async def synth(text):
+    async def synth(text, *_args, **_kw):
         return b"\x01\x00" * 100
 
     monkeypatch.setattr(talk, "transcribe", transcribe)
