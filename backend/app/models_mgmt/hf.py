@@ -491,6 +491,51 @@ def cleanup_partial_files(params: dict[str, Any]) -> None:
             logger.warning("途中ファイルを消せませんでした: %s", exc)
 
 
+async def _security_precheck(job, repo: str, revision: str, paths: list[str]) -> None:
+    """取る前に、Hugging Face 自身の検査（ClamAV・pickle の import）の印を見る。unsafe の印なら 1 バイトも取らない。
+
+    印が取れない・形が違うときは止めない（取った後の自前の検査が後に続く）。API の形は
+    https://huggingface.co/docs/hub/security-malware ・huggingface_hub の securityRepoStatus / securityFileStatus。"""
+    from app.security import malware_scan
+
+    try:
+        async with _client(30, with_auth=True) as client:
+            response = await client.get(f"{HF_API}/models/{repo}/revision/{revision}",
+                                        params={"securityStatus": "true", "blobs": "true"})
+        if response.status_code >= 400:
+            return
+        info = response.json()
+    except Exception as exc:  # noqa: BLE001  印が取れないだけ。取得は続ける
+        logger.info("Hugging Face の安全の印を取れませんでした（%s）。取得後の検査だけで進めます", type(exc).__name__)
+        return
+    if not isinstance(info, dict):
+        return
+    refuse, caution = malware_scan.hf_security_problems(info, paths)
+    for line in caution:
+        job.log(f"注意: {line}")
+    if refuse:
+        malware_scan.record_refused(f"hf:{repo}", refuse)
+        raise HfError("Hugging Face が危険と判定したファイルを含むため取得しません: " + "；".join(refuse[:3]))
+
+
+async def _scan_downloaded(job, repo: str, targets: list[tuple[Path, str]], quarantine_dir: Path,
+                           light: set[Path] | None = None) -> None:
+    """取得の後・登録の前の検査（形・ハッシュ・ClamAV）。危険なら隔離して HfError を上げる（登録に進まない）。"""
+    from app.security import malware_scan
+
+    if not targets:
+        return
+    loop = asyncio.get_running_loop()
+    job.set_progress("マルウェアの検査中", 0, 1)
+    try:
+        await asyncio.to_thread(
+            malware_scan.gate, targets, source=f"hf:{repo}", quarantine_root=quarantine_dir,
+            progress=lambda text: loop.call_soon_threadsafe(job.log, text), light=light)
+    except malware_scan.MalwareBlocked as exc:
+        job.log(str(exc))
+        raise HfError(str(exc)) from exc
+
+
 async def _fetch_file_sizes(repo: str, revision: str, files: list[str],
                             listed: list[dict] | None = None) -> int:
     """Job の開始時に HF の API からファイルの大きさを読む（推測値を受け取らない）。
@@ -729,6 +774,10 @@ async def download(job, repo: str, files: list[str], *, library_id: str = "",
     expected_sizes = {str(item["path"]).rsplit("/", 1)[-1]: int(item.get("size") or 0)
                       for item in (listed or [])}
 
+    # LFS の oid は中身の sha256。取得後の照合に使う（通常のファイルは git の oid で sha256 ではないので使わない）
+    expected_hashes = {str(item["path"]).rsplit("/", 1)[-1]: str((item.get("lfs") or {}).get("oid") or "")
+                       for item in (listed or []) if re.fullmatch(r"[0-9a-f]{64}", str((item.get("lfs") or {}).get("oid") or ""))}
+
     saved: list[str] = []
     pending: list[tuple[str, Path]] = []
     done = 0
@@ -752,6 +801,7 @@ async def download(job, repo: str, files: list[str], *, library_id: str = "",
     # 全部揃っていれば接続もしない（再取得も余計なセッションも避ける）
     if pending:
         ensure_external_allowed("Hugging Face のモデル取得")
+        await _security_precheck(job, repo, revision, [path for path, _ in pending])
         # トークンは要求ごとに付ける（クライアントの既定にすると redirect 先へ漏れる）。
         async with _client(None, with_auth=False) as client:
             for index, (path, target) in enumerate(pending, 1):
@@ -772,6 +822,13 @@ async def download(job, repo: str, files: list[str], *, library_id: str = "",
                 except Exception:
                     # 失敗（通信エラー・4xx/5xx）: .part を残す。もう一度押せば続きから取れる。
                     raise
+
+    # 取った物は全部、登録の前に検査する。取り直した物はハッシュ照合まで、前から在る物は形だけ（再計算しない）
+    fresh = {target for _path, target in pending}
+    await _scan_downloaded(
+        job, repo, [(Path(item), expected_hashes.get(Path(item).name, "") if Path(item) in fresh else "") for item in saved],
+        destination_dir.parent / ".quarantine" / destination_dir.name,
+        light={Path(item) for item in saved if Path(item) not in fresh})
 
     result = {"repo": repo, "files": saved, "registered": ""}
     if register and saved:

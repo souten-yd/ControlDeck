@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 406 ファイル、4508 テスト（目的の未記入 7 ファイル）
+- backend: 407 ファイル、4519 テスト（目的の未記入 7 ファイル）
 - E2E: 197 spec、505 テスト
 
 ## backend（backend/tests）
@@ -3205,6 +3205,22 @@
 - `test_health_checks`
 - `test_self_status_api`
 - `test_sd_notify_without_socket`
+
+### backend/tests/test_malware_scan.py
+
+目的: 目的: 外から取り込んだファイル（モデル・ランタイム）のマルウェア混入を、登録の前に見つけて隔離すること。 評価: 危険な pickle（os.system を呼ぶ形。試験の中で作り、読むだけで実行しない）を blocked にし、安全な pickle・safetensors・ GGUF は通す。公開 SHA-256 の不一致・GGUF のテンプレートの悪用・偽装した実行ファイルを断る。HF の unsafe の印では 1 バイトも取らない。 取得（hf.download）で危険なら隔離へ移し、登録せず、診断に残る。 対象: file:backend/app/security/malware_scan.py, file:backend/app/models_mgmt/hf.py, route:external 根拠: 2026-12-05 利用者「最近ウィルスとかあるから、マルウェア混入チェック機能をつけて」。pickle の読み込みは任意コード実行になる （https://huggingface.co/docs/hub/security-pickle）。docs/design-malware-scan.md。
+
+- `test_dangerous_pickle_is_blocked_without_executing`
+- `test_dangerous_pickle_inside_torch_zip_is_blocked`
+- `test_safe_pickle_safetensors_and_gguf_pass`
+- `test_malformed_safetensors_is_a_warning_not_a_block`
+- `test_gguf_template_abuse_is_blocked`
+- `test_hash_mismatch_is_refused_and_match_passes`
+- `test_executables_and_disguised_executables_are_blocked`
+- `test_hf_unsafe_mark_is_read_from_the_api_json`
+- `test_download_quarantines_a_dangerous_file_and_does_not_register`
+- `test_download_refuses_before_fetching_when_hf_says_unsafe`
+- `test_clamav_is_used_only_when_installed`
 
 ### backend/tests/test_maya_probe.py
 
@@ -8040,8 +8056,8 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 603・試験 5013・目的の未記入 2（ラベル無しの従来の説明 176・対象を書いていない 405）
-- 対象が消えた試験（統廃合の候補）: 23 件
+- 試験ファイル 604・試験 5024・目的の未記入 2（ラベル無しの従来の説明 176・対象を書いていない 405）
+- 対象が消えた試験（統廃合の候補）: 24 件
 
   - `backend/tests/test_commander_team_defaults.py`: `api:PUT /commander/settings/team-default-values`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_commander_team_defaults.py`: `api:GET /commander/settings/team-default-values`（api の一覧に無い（消えた・改名した））
@@ -8051,6 +8067,7 @@
   - `backend/tests/test_commander_team_t3c.py`: `api:POST /commander/teams/{team_id}/leader/resume`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_commander_teams.py`: `api:GET /commander/teams`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_inference_nodes.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
+  - `backend/tests/test_malware_scan.py`: `route:external`（route の一覧に無い（消えた・改名した））
   - `backend/tests/test_news_noesis_view.py`: `api:GET /news/noesis/status`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_news_noesis_view.py`: `api:GET /news/noesis/today`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_news_noesis_view.py`: `api:GET /news/noesis/watch`（api の一覧に無い（消えた・改名した））
@@ -8088,7 +8105,7 @@
 | `llm-gateway` | 3 | 7 |
 | `logs` | 2 | 0 |
 | `memory` | 0 | 0 |
-| `models` | 15 | 92 |
+| `models` | 15 | 93 |
 | `news` | 1 | 27 |
 | `nexarch` | 5 | 36 |
 | `opencode` | 3 | 29 |

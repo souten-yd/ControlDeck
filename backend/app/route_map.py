@@ -721,12 +721,16 @@ ROUTES: tuple[Route, ...] = (
           "redirect は自動で追わず各段を https か確認してから追う。metadata の問い合わせ・取得・"
           "再開の前に ensure_external_allowed（秘密の会話・オフライン調査では止まる）。"
           "量子化のサブフォルダは tree API で全片を列挙し、選んだ量子化だけを取得する。"
+          "取る前に HF の安全の印（/api/models/<repo>/revision/<rev>?securityStatus=true。同じ egress・同じ ensure_external_allowed）を見て、"
+          "unsafe なら取らない。取った後・登録の前に security/malware_scan.gate（pickle の import・safetensors/GGUF のヘッダ・LFS の sha256・ClamAV があれば）を通し、"
+          "危険なら隔離（.quarantine）して登録しない（2026-12-05・docs/design-malware-scan.md）。"
           "各ランタイムの最新版の確認（maya_s・strata・radiance・sly_radiance）は egress.pinned_get_sync（GitHub API・Docker Hub の固定ホスト・各段のリダイレクトを検査）"),
     Route("ext-runtime-fetch", "backend", "github", "egress",
           "ランタイムの導入物（llama.cpp などの GitHub Releases・SHA256SUMS・本体）と、音声認識・reranker・TTS のモデルの取得（Hugging Face・GitHub・PyPI の固定ホスト）",
           ("ssrf_guard", "confidential"),
           _o("models_mgmt/release_assets.py", "workflows/asr.py", "workflows/cpu_reranker.py", "speech/supertonic.py", "web_collector/egress.py"), "external",
-          "出口は egress.pinned_client: guarded transport（検査済みの IP へ接続）に加え、リダイレクトの各段も https と許可ホストの中だけ。以前は素の httpx（follow_redirects=True）"),
+          "出口は egress.pinned_client: guarded transport（検査済みの IP へ接続）に加え、リダイレクトの各段も https と許可ホストの中だけ。以前は素の httpx（follow_redirects=True）。"
+          "llama.cpp の導入物は展開の前に malware_scan.scan_release_archive（ClamAV があれば・公開 SHA256 が無ければ記録）。音声・reranker・TTS は固定 sha256 で照合済み"),
     Route("skills-fetch", "backend", "github", "egress",
           "スキルの取り込み（GitHub の commit 固定の tarball。読むだけ。取り込んだものは隔離の置き場へ置き、静的な検査と管理者の許可の後でだけスキルの置き場へ入れる）",
           ("ssrf_guard", "approval", "audit"),

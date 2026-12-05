@@ -1,5 +1,13 @@
 # 実装状況
 
+## 2026-12-05 取り込むファイルのマルウェア混入の検査
+
+- 利用者の依頼（2026-12-05）「最近ウィルスとかあるから、マルウェア混入チェック機能をつけて」。設計・脅威・採らなかった物・時間の実測は `docs/design-malware-scan.md`。
+- `security/malware_scan.py`（標準ライブラリだけ・新しい依存なし）: pickle の import の命令列（`pickletools`、実行しない）・safetensors のヘッダ・GGUF のチャットテンプレート・実行ファイル（偽装含む）・公開 sha256 との照合・ClamAV（PATH にあるときだけ）。判定は ok / warn / blocked。
+- 入口: `hf.download`（取る前に HF の `securityStatus` の unsafe で断る・取った後に検査）・Maya の取得・llama.cpp ランタイム・Add-on の Release。危険なら登録せず `.quarantine` へ隔離（消さない）・Job のエラー・監査 `malware_scan.blocked`・診断（自己診断・`GET /diagnostics/malware-scan`・レポート）。
+- 実測: 8.6GB の GGUF/safetensors の構造検査は 0.1 秒未満、sha256 は約 5 秒。pickle は大きさに比例（torch の新形式は data.pkl だけ）。
+- 試験: `tests/test_malware_scan.py`。未対応: 「それでも使う」・隔離の画面・picklescan 等の導入（提案のみ）。
+
 ## 2026-12-05 RunPod の「使えるもの目録」と、Nexarch の担い手「RunPod の API サーバー」
 
 - 利用者の依頼（2026-12-04）「どういう判断で Pod かサーバーレスか・どういうものが使えるか。Models にカタログを／RunPod を開発用の API サーバーとして Nexarch に柔軟に組み込む」。利用者は RunPod の操作をせず、ControlDeck から全部行う。
