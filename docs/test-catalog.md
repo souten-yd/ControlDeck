@@ -3,8 +3,8 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 414 ファイル、4598 テスト（目的の未記入 7 ファイル）
-- E2E: 199 spec、511 テスト
+- backend: 414 ファイル、4606 テスト（目的の未記入 7 ファイル）
+- E2E: 200 spec、512 テスト
 
 ## backend（backend/tests）
 
@@ -3311,6 +3311,11 @@
 - `test_hy4_xs_files_cover_trunk_ngram_and_mmproj_in_one_folder`
 - `test_hy4_bigger_sizes_keep_the_shared_ngram_and_mmproj_in_the_xs_folder`
 - `test_glm_derisked_files_are_at_the_repo_root` — Maya-M-Derisked は repo の直下にファイルがある（Maya 本体の "folder": ""）。取得の道へ手元のフォルダ名を付けない。
+- `test_extra_quants_come_from_the_manifests_not_a_fixed_list`
+- `test_ik2_small_reads_memory_thinking_and_remote_paths`
+- `test_qwen_unsloth_spans_repos_and_is_not_downloadable_here`
+- `test_ling_lists_only_sizes_with_files_and_takes_memory_from_maya`
+- `test_every_family_has_a_maker_and_the_new_ones_get_notes`
 
 ### backend/tests/test_maya_register.py
 
@@ -3341,6 +3346,8 @@
 - `test_hy4_download_plan_counts_the_shared_ngram_table` — Hy4-Flash の「ダウンロードして登録」の見積もり: trunk と共通の n-gram 表（S・M・L も
 - `test_hy4_bigger_sizes_need_the_shared_ngram_placed_or_linked` — S・M・L の n-gram 表（全サイズ共通、XS のフォルダに在り）: このサイズのフォルダにも在るか、
 - `test_selftest_warns_when_the_running_engine_and_the_vision_judgement_disagree` — 同じ食い違い（エンジンは読めるのに判定は読めない）が起きたら、自己診断で気付けるように。
+- `test_flat_families_download_by_their_repo_path_and_multi_repo_is_refused` — qwen・ik2・ling は手元ではファイル名だけで並ぶが、repo の中の道は違う（Mini は Maya-L/ の下）。取得は
+- `test_new_family_aliases_are_accepted_and_labelled`
 
 ### backend/tests/test_maya_s_addon.py
 
@@ -6377,6 +6384,7 @@
 - `test_llama_persisted_boot_units_receive_margin_without_restart`
 - `test_same_displayed_default_in_legacy_policy_refreshes_units`
 - `test_maya_duplicate_original_reserves_and_native_edits_are_preserved`
+- `test_maya_ik2_has_no_reserve_flag_and_ling_uses_gib` — Inkling 2（maya-ik2）のエンジンには VRAM の余白の設定が無く（Maya の set_vram_reserve が None を返す）、
 
 ### backend/tests/test_watchdog_liveness.py
 
@@ -7399,6 +7407,12 @@
 - DS-XS shows the vision badge and its read-images switch at ${width}px
 - a DeepSeek model without the vision tower cannot switch images on
 
+### frontend/e2e/maya-new-families.spec.ts
+
+目的: Maya v1.1.94 の新しい系列（Qwen-3.8-Flash-Next・Inkling 2・Ling-3.2-air）が、登録画面（Models の「＋」→ Maya）に出る。 目的: 系列ごとの量子化・必要メモリ・思考の段階が目録に出て、選ぶと違い（notes）が見え、複数 repo の物は この画面から取得できない理由が出ること。幅 320・1280 の両方で、横に溢れないこと。 根拠: 2026-12-05 #966 の調査。旧 probe は 4 系列（glm・deepseek・minimax・hy4）を決め打ちし、本番の Maya v1.1.94 の qwen・ik2・ling が目録に出なかった。行の中身は本番の Maya の probe を実際に動かした出力 （support/maya-new-families-quants.json）。API は page.route で模擬し、取得・登録はしない。 */
+
+- Maya の新しい系列（qwen・ik2・ling）が登録画面に出る（${width}px）
+
 ### frontend/e2e/maya-register.spec.ts
 
 目的: Maya のモデル登録（手元のファイル／ダウンロード）を、共通 UI の導線で確かめる。 目的: 目録の量子化ごとの案内（不足ファイル・フォルダ名の規則・ライセンス）が出て、ファイルが揃った 量子化だけ登録できること。未準備のモデルでは一覧に準備カードを出さないこと。 根拠: 2026-11-18 の Maya 登録画面と、Nexarch #11（共通目録・登録・設定への置換）。 #24 で旧ラベル・旧導線を共通 UI に追随させた。レビュー #25 / 2026-11-28 の要修正で、 フォルダ欄は既定（エキスパート切）では読むだけになったため、欄を触る試験ではエキスパートを入れる。 ダウンロードを伴う登録は確認ダイアログを挟む（利用者の明示操作）。 API は page.route で模擬し、実モデルの取得はしない。 共有の注意: 共通 RuntimeSettings の保存／登録ボタンは「登録する」（初期値がある個別設定は「設定を保存」）。 旧「登録」ボタンは存在しない。 */
@@ -8186,7 +8200,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 613・試験 5109・目的の未記入 2（ラベル無しの従来の説明 178・対象を書いていない 407）
+- 試験ファイル 614・試験 5118・目的の未記入 2（ラベル無しの従来の説明 178・対象を書いていない 408）
 - 対象が消えた試験（統廃合の候補）: 26 件
 
   - `backend/tests/test_commander_team_defaults.py`: `api:PUT /commander/settings/team-default-values`（api の一覧に無い（消えた・改名した））
@@ -8238,7 +8252,7 @@
 | `llm-gateway` | 3 | 7 |
 | `logs` | 2 | 0 |
 | `memory` | 0 | 0 |
-| `models` | 15 | 95 |
+| `models` | 15 | 96 |
 | `news` | 1 | 30 |
 | `nexarch` | 5 | 36 |
 | `opencode` | 3 | 29 |

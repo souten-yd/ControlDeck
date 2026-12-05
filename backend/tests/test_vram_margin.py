@@ -205,3 +205,18 @@ def test_maya_duplicate_original_reserves_and_native_edits_are_preserved(policy)
     assert cfg['args'][-1] == '5120'
     assert cfg['control_deck_vram_margin']['original'] == '5120'
     assert '--max-context' in cfg['args']
+
+
+def test_maya_ik2_has_no_reserve_flag_and_ling_uses_gib(policy):
+    """Inkling 2（maya-ik2）のエンジンには VRAM の余白の設定が無く（Maya の set_vram_reserve が None を返す）、
+    Ling（maya-ling）は --reserve-gb（GiB）。v1.1.94 の write_config_ling が同じ形で書く。"""
+    from app.models_mgmt import maya_s
+
+    source = policy / 'maya-ik2.json'
+    source.write_text(json.dumps({'args': ['--max-context', '8192']}))
+    maya_s._apply_vram_margin({'alias': 't', 'config': source, 'family': 'ik2'})
+    assert json.loads(source.read_text())['args'] == ['--max-context', '8192']          # 触らない
+    ling = policy / 'maya-ling.json'
+    ling.write_text(json.dumps({'args': ['--reserve-gb', '0.5']}))
+    cfg = json.loads(maya_s._apply_vram_margin({'alias': 't', 'config': ling, 'family': 'ling'}).read_text())
+    assert cfg['args'][-2:] == ['--reserve-gb', '3']
