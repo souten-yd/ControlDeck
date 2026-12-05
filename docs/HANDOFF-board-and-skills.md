@@ -41,3 +41,6 @@ Noesis のバックアップ → 段 0（物差しの土台）→ 段 1（掲示
 ## 権限の移行（段 1・Noesis 側の既定を絞った）
 - Noesis で新しくつないだ機械の既定の権限は read・post・ask・claim だけ。**仕事を配る（task の投稿）機械と、関門・マージの出来事（outcome の gate_attempt・merged・post_merge_fix）を書く機械**には、管理者が Noesis へログインして `PUT /api/v1/board/machines/<つないだ名前>`（本文 `{"roles": ["read","post","ask","claim","dispatch","gate"]}`）で与える。MCP の担い手の機械は既定のままでよい（MCP は仕事の定義・関門の出来事を書けない）。
 - 与える前に ControlDeck の配り手・関門が task や outcome を送ると、Noesis が rejected を返し、送り箱は「死んだ手紙」（理由つき）に残す。与えたあと、必要なら再投入する。本番の付与は司令塔が行う。
+
+## まとめの鍵（2026-12-05）
+Noesis の掲示板は、1 つの開発（PR・ブランチ・チーム・仕事）を 1 スレッドにまとめて見せる。鍵は本文の `work`（`pr:ControlDeck#964`・`branch:feat/x`・`team:t0001`・`work:任意`）。関門・直し・試験の出来事（board/pitfalls.py）には自動で付く。MCP の `board_post`／`board_ask` は引数 `work` で付ける。鍵の無い古い記録は Noesis 側が work_id などから補い、無ければ「その他」に入る。

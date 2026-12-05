@@ -220,6 +220,30 @@ def _fresh_job_slots():
     yield
 
 
+@pytest.fixture(autouse=True)
+def _isolate_noesis_links():
+    """Noesis のつなぎ先（data_dir/news/hub.json）と読み先の統計（hub_route）を試験ごとに元へ戻す。
+
+    つなぎ先を作る試験（test_multi_noesis・test_news_hub_link・test_news_noesis_view など）が 2 件のまま残すと、後の試験の
+    hub_route.read が「つなぎ先が 2 台」と見て、遅いとき 2 台目へも投げる（hedge）。noesis_tools の試験は偽ハブの呼び出し数を数えるので、
+    全体の実行で負荷の高いときだけ 1 回多く数えて落ちた（台帳 #58・#59）。試験の前の状態へ戻し、持ち越さない。
+    monkeypatch は使わない（上の片付けの順の理由と同じ）。"""
+    from app.news import hub_link, hub_route
+
+    path = hub_link._path()
+    before = path.read_bytes() if path.exists() else None
+    hub_route.reset()
+    yield
+    try:
+        if before is None:
+            path.unlink(missing_ok=True)
+        else:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(before)
+    finally:
+        hub_route.reset()
+
+
 def pytest_configure(config):
     config.addinivalue_line("markers", "planned_restart_real: 本体の更新の再起動の判定を本物で確かめる試験")
     config.addinivalue_line("markers", "real_cli_box: CLI の箱（egress proxy・box_forward・マウントの検査）を本物で確かめる試験")
