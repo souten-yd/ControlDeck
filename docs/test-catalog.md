@@ -3,8 +3,8 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 408 ファイル、4519 テスト（目的の未記入 7 ファイル）
-- E2E: 198 spec、508 テスト
+- backend: 409 ファイル、4532 テスト（目的の未記入 7 ファイル）
+- E2E: 198 spec、509 テスト
 
 ## backend（backend/tests）
 
@@ -5314,6 +5314,24 @@
 - `test_opencode_config_carries_data_class_header_only_when_given`
 - `test_clean_config_bounds`
 
+### backend/tests/test_runpod_eval.py
+
+目的: RunPod の「試しに動かす（評価）」と、目録の小さな GPU の行・GPU の選択の試験。 目的: (1) 小さなモデル（4B・14B FP8・埋め込み 0.6B）の行が重みの計算値つきで目録にあり、「試しに動かす」の対象（必要 VRAM 24 GB 以下）になる。大きい行は対象外 (2) 行・見積りに必要 VRAM を満たす GPU の候補（安い順・在庫つき）が出て、gpu_id で選ぶとその GPU で作る。足りない・知らない GPU は作らない (3) 評価は 起こす→1 回推論→速さ（tok/s）・起動までの秒・費用を記録→削除 を 1 操作で行い、履歴に残る。成功・推論失敗・起動失敗・削除失敗のどれでも作った Pod が残らない（削除の失敗は結果に出す） (4) 守り: confirm なしでは始めない・1 回の上限（既定 0.5 ドル）を超える構成は作らない・同時に 2 つは動かさない・区分は public 固定（1 日の上限・同時 Pod 数は prepare の中） (5) チームの担い手にできるのはチャットの行だけ 根拠: 2026-12-05 利用者「RunPod はもっと小さな GPU で評価できるように」。RunPod の API は全部模擬（httpx.MockTransport）。本物の API・お金のかかる操作は呼ばない。 対象: feature:ai-gateway, api:POST /api/v1/runpod/catalog/eval, file:backend/app/models_mgmt/runpod_eval.py
+
+- `test_small_models_are_in_the_catalog_with_computed_weights_and_sources`
+- `test_plan_lists_gpu_options_cheapest_first_with_availability`
+- `test_chosen_gpu_is_used_and_unknown_or_too_small_gpu_is_refused`
+- `test_team_model_must_be_a_chat_row`
+- `test_eval_runs_once_records_speed_seconds_cost_and_deletes_the_pod`
+- `test_eval_embedding_reports_dimensions_without_made_up_speed`
+- `test_eval_failure_still_leaves_no_pod`
+- `test_eval_delete_failure_is_reported_not_hidden`
+- `test_eval_refuses_over_per_run_limit_and_big_rows_before_creating`
+- `test_eval_respects_daily_limit_and_pod_slots`
+- `test_start_needs_confirm_and_runs_one_at_a_time_in_background`
+- `test_eval_api_is_audited_and_history_is_readable`
+- `test_eval_cost_is_rate_times_elapsed_seconds`
+
 ### backend/tests/test_runpod_lifecycle.py
 
 目的: RunPod の「準備から片付けまで」（作成・削除・お任せ）の試験。 目的: (1) 作った物に cd- の印と記録が付き、**削除・自動削除は ControlDeck が作った物だけ**（利用者が RunPod で作った物は force_foreign が要る） (2) 費用の守りが backend で掛かる: 見込み額が今日の残りを超えれば断る・同時の Pod の数・止まったまま N 時間の Pod は削除・Serverless の worker 最小は 0 固定 (3) 環境変数に ControlDeck・ゲートウェイ・RunPod の鍵を入れさせない (4) お任せの判断（形・GPU・上限・片付け）: 短い推論は Serverless・30 分以上は Pod・必要 VRAM を満たす最安・在庫なしは次・上限に収まらなければ作らない・ 守る区分の資料は送り先を選ぶ段で断る・作った endpoint は推論ノードに登録され、消せば外れる (5) 全操作が監査に残り、鍵・環境変数の値は残らない 根拠: 2026-12-04 利用者「Pod を作ったり…準備を丸々やってほしい／ユーザは RunPod の操作を一切せずに ControlDeck からいい感じに操作したい」。1 日 5 ドルの上限が最優先。 RunPod の API は模擬（httpx.MockTransport）。実際の RunPod へは呼ばない（鍵が無い・費用がかかる）。 対象: feature:ai-gateway, api:POST /api/v1/runpod/pods, file:backend/app/models_mgmt/runpod_lifecycle.py
@@ -7656,6 +7674,7 @@
 - RunPod の目録 ${label}px: 構成と単価が並び、用意するは見積りを確かめてから
 - RunPod の目録 ${label}px（エキスパート）: 選び方の細則・出典・ライセンスが開く
 - Nexarch ${label}px: 区分が決まっていないチームでは RunPod を選べない（理由が出る）
+- RunPod の小さなモデル ${label}px: GPU を選べて、試しに動かすの結果（秒・速さ・費用・削除）が出る
 
 ### frontend/e2e/runpod-cost.spec.ts
 
@@ -8069,8 +8088,8 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 606・試験 5027・目的の未記入 2（ラベル無しの従来の説明 178・対象を書いていない 405）
-- 対象が消えた試験（統廃合の候補）: 23 件
+- 試験ファイル 607・試験 5041・目的の未記入 2（ラベル無しの従来の説明 178・対象を書いていない 405）
+- 対象が消えた試験（統廃合の候補）: 24 件
 
   - `backend/tests/test_commander_team_defaults.py`: `api:PUT /commander/settings/team-default-values`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_commander_team_defaults.py`: `api:GET /commander/settings/team-default-values`（api の一覧に無い（消えた・改名した））
@@ -8091,6 +8110,7 @@
   - `backend/tests/test_runpod.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
   - `backend/tests/test_runpod_auto.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
   - `backend/tests/test_runpod_catalog.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
+  - `backend/tests/test_runpod_eval.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
   - `backend/tests/test_runpod_lifecycle.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
   - `frontend/e2e/runpod-catalog.spec.ts`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
   - `frontend/e2e/settings-ux-shots.spec.ts`: `route:/settings`（route の一覧に無い（消えた・改名した））
@@ -8117,7 +8137,7 @@
 | `llm-gateway` | 3 | 7 |
 | `logs` | 2 | 0 |
 | `memory` | 0 | 0 |
-| `models` | 15 | 92 |
+| `models` | 15 | 93 |
 | `news` | 1 | 27 |
 | `nexarch` | 5 | 36 |
 | `opencode` | 3 | 29 |
