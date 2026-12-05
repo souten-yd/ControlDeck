@@ -272,3 +272,12 @@ A ボタン・画面の長押しの「押して話す」はどの画面でも変
 - 管理画面: 設定 › アカウント › コンパニオン機器の各行に「読み上げの声（この機器だけ）」「速さ」の選択と「試聴」。
 - ファーム 0.4.4: 設定アプリの 2 ページ目に「読み上げの声」（丸い画面の一覧 → 試しの文 → これにする／戻る → PUT）と「速さ n/5」。
 - 未検証: 実機・実際の Supertonic の声の聞こえ方（試験は模擬）。
+
+## 12. アプリの目録とランチャー（2026-12-05 追加）
+設計: ControlDeckWatchCompanion の `docs/launcher-design.md` 7.4。時計にはランチャーを入れ、アプリ（コンパニオン・ChaosWatch）を入れ替える。ControlDeck は目録を配る。
+- 置き場の一般化（`firmware.py`）: kind は `companion`（既定。kind 省略はこれ。ファイル名は従来の `m5-stopwatch.*` のまま＝0.4.x の時計・登録済みの版が無変更で動く）・`chaoswatch`・`launcher`（記録のみ。時計へは配らない）。知らない kind は 422。`PUT /companion/firmware?version=&kind=` に kind を足した（古い呼び出しは変わらない）。
+- 機器の口（機器の鍵・無ければ 401）: `GET /companion/device/apps` → `{apps:[{id, name, version, size, sha256, min_launcher, url, notes}]}`（url は /api/v1/... の形・bin は Content-Length つき）。診断は kind・slots・ledger も残す（登録済みで配るものだけ）、`GET /companion/device/apps/{id}/bin`（`X-Sha256`・`X-Firmware-Version`・監査 `companion.firmware.download`）。従来の `/device/firmware`・`/device/firmware/bin`・`/device/status` の `firmware` は companion 用にそのまま残す。
+- 取り込み（管理者・Cookie）: `GET /companion/apps`（画面の一覧）、`POST /companion/apps/{id}/import`。押したときだけ、`apps.APPS` の表の repo（ControlDeckWatchCompanion・ChaosWatch）の `releases/latest` を GitHub API から取り、`firmware.bin`（と任意の `manifest.json`）を取る。照合: Release の資産の `digest`（sha256）と manifest の `sha256`（あるもの全部）が取った本体の sha256 と一致したときだけ `firmware.publish`。照合の元が 1 つも無い・食い違い・manifest の id 違い・draft/prerelease・資産の URL が repo の Release の外 → 422 で登録しない。表に無い id（launcher を含む）→ 422。取得は `egress.pinned_get_sync`（GitHub のホストだけ）。監査 `companion.app.import`・`companion.app.import_failed`。
+- 画面: 設定 › アカウント › コンパニオン機器の下の「時計のアプリ」（id・版・大きさ・「最新を取り込む」）。
+- 試験: `backend/tests/test_companion.py`（模擬の GitHub。目録・bin・sha256・古い口の互換・表の外 422・照合失敗は登録しない・鍵なし 401）。
+- 未検証: 実際の GitHub Release の取り込み（ChaosWatch の CI が Release を出すのは別 PR）・実機。

@@ -24,7 +24,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.audit import service as audit
-from app.companion import diag, firmware, kgmap, llm, news, service, talk, voice
+from app.companion import apps, diag, firmware, kgmap, llm, news, service, talk, voice
 from app.database import SessionLocal, get_db
 from app.models import CompanionDevice, User
 from app.security.deps import require_permission
@@ -67,16 +67,39 @@ def firmware_info(user: User = Depends(require_permission("workflows.run"))):
 
 
 @router.put("/firmware")
-async def publish_firmware(request: Request, version: str, user: User = Depends(require_permission("settings.manage"))):
+async def publish_firmware(request: Request, version: str, kind: str = firmware.KIND, user: User = Depends(require_permission("settings.manage"))):
     """ビルドしたファームウェア（firmware.bin そのまま）を登録する。管理者だけ。版は 1.2.3 の形。"""
     body = bytearray()
     async for part in request.stream():
         body += part
         if len(body) > firmware.MAX_BYTES:
             raise HTTPException(status_code=413, detail="ファームウェアが大きすぎます")
-    meta = await asyncio.to_thread(firmware.publish, version, bytes(body))
+    meta = await asyncio.to_thread(firmware.publish, version, bytes(body), kind)
     await asyncio.to_thread(_audit_firmware, user, meta)
     return {"latest": meta}
+
+
+@router.get("/apps")
+def list_apps(user: User = Depends(require_permission("workflows.run"))):
+    """時計のアプリの一覧（画面）。取り込める repo は apps.APPS の表だけ。"""
+    return {"apps": apps.listing()}
+
+
+@router.post("/apps/{app_id}/import")
+async def import_app(app_id: str, user: User = Depends(require_permission("settings.manage"))):
+    """GitHub の最新 Release（firmware.bin）を取り込む。管理者が押したときだけ。sha256 が一致したときだけ登録する。"""
+    try:
+        meta = await asyncio.to_thread(apps.import_latest, app_id)
+    except HTTPException as exc:
+        await asyncio.to_thread(_audit_app, user, app_id, "companion.app.import_failed", {"reason": str(exc.detail)[:200]})
+        raise
+    await asyncio.to_thread(_audit_app, user, app_id, "companion.app.import", {"version": meta["version"], "sha256": meta["sha256"]})
+    return {"latest": meta}
+
+
+def _audit_app(user: User, app_id: str, action: str, metadata: dict) -> None:
+    with SessionLocal() as db:
+        audit.record(db, action, username=user.username, resource_type="companion", resource_id=app_id, metadata=metadata)
 
 
 def _audit_firmware(user: User, meta: dict) -> None:
@@ -432,6 +455,25 @@ def device_firmware_bin(ctx: service.DeviceContext = Depends(service.current_dev
                      metadata={"version": meta["version"]})
     return FileResponse(firmware.path(), media_type="application/octet-stream",
                         headers={"X-Sha256": meta["sha256"], "X-Firmware-Version": meta["version"], "Cache-Control": "no-store"})
+
+
+@router.get("/device/apps")
+def device_apps(ctx: service.DeviceContext = Depends(service.current_device)):
+    """ランチャーが取る目録。時計は GitHub と話さず、ここだけを見る。"""
+    return {"apps": apps.catalog()}
+
+
+@router.get("/device/apps/{app_id}/bin")
+def device_app_bin(app_id: str, ctx: service.DeviceContext = Depends(service.current_device)):
+    spec = apps.APPS.get(app_id)
+    meta = firmware.info(app_id) if spec and spec["device"] else None
+    if meta is None:
+        raise HTTPException(status_code=404, detail="配るアプリがありません")
+    with SessionLocal() as db:
+        audit.record(db, "companion.firmware.download", username="(device)", resource_type="companion", resource_id=ctx.device.id,
+                     metadata={"app": app_id, "version": meta["version"]})
+    return FileResponse(firmware.path(app_id), media_type="application/octet-stream",
+                        headers={"Content-Length": str(meta["size"]), "X-Sha256": meta["sha256"], "X-Firmware-Version": meta["version"], "Cache-Control": "no-store"})
 
 
 MAX_DIAG_BODY = 16 * 1024

@@ -5,11 +5,11 @@
 地図に無いルート（ゲートウェイの呼び出し元・MCP の道具・通知の種類・外部への出口・tmux への送り込み）は `backend/tests/test_route_map.py` が落とす。`./deck.sh route-verify` は、地図がコードの実際（実在・逆向き・守りの裏付け・地図の外の出口）と合っているかも確かめる。
 秘密（鍵の値）は書かない。「どこに保存されるか」だけを書く。
 
-- ルート: 186 本、ノード: 58 個
+- ルート: 187 本、ノード: 58 個
 
 ## 検証の結果（`./deck.sh route-verify`）
 
-- 検査 1166 件: 合格 1166・既知の不合格 0・新しい不合格 0
+- 検査 1173 件: 合格 1173・既知の不合格 0・新しい不合格 0
 - 守りなしのルート: `dev-test-run`
 
 | 検査 | 合格 | 既知の不合格 | 新しい不合格 |
@@ -17,11 +17,11 @@
 | `egress_call_internal_only` | 10 | 0 | 0 |
 | `egress_internal_only` | 26 | 0 | 0 |
 | `gateway_caller_exists` | 5 | 0 | 0 |
-| `guard` | 472 | 0 | 0 |
+| `guard` | 475 | 0 | 0 |
 | `llm_call_is_mapped` | 15 | 0 | 0 |
 | `mcp_tool_exists` | 65 | 0 | 0 |
 | `notify_kind_exists` | 24 | 0 | 0 |
-| `owner_exists` | 549 | 0 | 0 |
+| `owner_exists` | 553 | 0 | 0 |
 
 ## 守りの印（guards）
 
@@ -409,15 +409,15 @@ flowchart LR
 | `nx-accounts` | backend（FastAPI） | CLI アカウントのフォルダ（ログインの鍵が入る） | file | CLI アカウントのフォルダを作る・消す（既定は一覧から外すだけ）・ログイン済みをファイルの有無で判定・同じアカウントの重複をハッシュで検出（Claude のみ） | `auth` `audit` `no_secrets` | `backend/app/commander/accounts.py`<br>`backend/app/commander/router.py` | 鍵（.credentials.json・トークン）は読まない・返さない。識別子（Claude の .claude.json の oauthAccount.accountUuid だけ。Codex は auth.json を開かないので判定しない）はハッシュにして比べるだけ。メールの生の値は保存・返却しない（画面へは伏せた文字列だけ・起動のとき記録済みの名前から除く） |
 | `skills-deliver-box` | 導入したスキルの置き場（data/skills/versions と、台本を除いた写し delivered） | CLI の箱（Nexarch の Claude・Codex。ネットワークなし） | file | 許可したスキルを、箱の Claude（設定フォルダの skills/）・Codex（HOME の .agents/skills/）へ渡す。実行ごとの HOME へ写し、読み取り専用でつなぐ（段 4。Nexarch は役割ごとに選べる） | `path_check` `audit` | `backend/app/skills/delivery.py`<br>`backend/app/maintenance/cli_box.py`<br>`backend/app/commander/team_runner.py`<br>`backend/app/commander/team_roles.py` | 許可の範囲（grants.scope）に cli_box がある・有効・導入時のハッシュと一致するものだけ（合わなければ渡さず自動で無効）。台本を渡さない許可（要確認の既定）は scripts/・実行ビット・#! の先頭・台本の拡張子を除く。frontmatter は仕様の項目だけ（hooks・allowed-tools を落とす）・Claude は disableSkillShellExecution。利用者の ~/.claude・~/.agents へは書かない。監査 skill.use（担い手・実行・スキル） |
 
-### 外部への通信の出口（24 本）
+### 外部への通信の出口（25 本）
 
 ```mermaid
 flowchart LR
+  backend["backend（FastAPI）"]
+  github["GitHub"]
   workflows["Workflow エンジン・Project Lab"]
   openrouter["外部 LLM（OpenRouter ほか）"]
   web["公開インターネット（Web・学術・フォーラム）"]
-  backend["backend（FastAPI）"]
-  github["GitHub"]
   models_mgmt["モデル管理"]
   hf["Hugging Face"]
   pkg_registry["PyPI・npm"]
@@ -426,6 +426,7 @@ flowchart LR
   google_sdk["Google の公式配布（dl.google.com。Android SDK の cmdline-tools と sdkmanager の取得先）"]
   news_hub["Noesis"]
   runtime_provider["内部の LLM の直結（runtime_provider。ゲートウェイの HTTP へ戻らず実インスタンスを叩く）"]
+  backend -->|"companion-apps-github (egress)"| github
   workflows -->|"ext-flowapp-llm (egress)"| openrouter
   workflows -->|"ext-research-search (egress)"| web
   backend -->|"ext-web-collector (egress)"| web
@@ -454,6 +455,7 @@ flowchart LR
 
 | id | from | to | channel | 流れるもの | guards | owner | 備考 |
 |---|---|---|---|---|---|---|---|
+| `companion-apps-github` | backend（FastAPI） | GitHub | egress | 時計のアプリ（ChaosWatch・コンパニオン）の取り込み: 管理者が画面で押したときだけ、許可した repo の最新 Release（firmware.bin・manifest.json）を取り、sha256 を照合して data/companion/firmware へ置く。時計はここから LAN だけで取る（GitHub と直接話さない） | `ssrf_guard` `approval` `audit` | `backend/app/companion/apps.py`<br>`backend/app/companion/router.py`<br>`backend/app/companion/firmware.py`<br>`backend/app/web_collector/egress.py` | 出口は egress.pinned_get_sync（api.github.com と github.com・.githubusercontent.com だけ・https・リダイレクトの各段も検査・firmware は 4MiB まで）。取る repo は apps.APPS の表（souten-yd/ControlDeckWatchCompanion・souten-yd/ChaosWatch）だけで、資産の URL も repo の Release の下だけ。Release の digest と manifest の sha256 が（あるものは全部）取った本体と一致したときだけ登録し、無い・食い違いは 422（登録しない）。自動では取りに行かない。監査 companion.app.import・companion.app.import_failed |
 | `ext-flowapp-llm` | Workflow エンジン・Project Lab | 外部 LLM（OpenRouter ほか） | egress | 配布したフロー App の LLM ノード（利用者が設定した OpenAI 互換の接続先へ。ControlDeck の外で動く） | `ssrf_guard` | `backend/app/flow_app/bundle/flowapp/runner.py` | 出口は egress.guarded_client（PRIVATE_OK_POLICY）: 手元・LAN の推論サーバーは通し、クラウドのメタデータとリダイレクトは断つ。鍵は配布先の環境変数 FLOW_APP_LLM_API_KEY（ControlDeck の鍵は同梱しない） |
 | `ext-research-search` | Workflow エンジン・Project Lab | 公開インターネット（Web・学術・フォーラム） | egress | Web・学術・特許・市場の検索、ページの取得、フォーラム・Reddit の検索 | `confidential` `ssrf_guard` `approval` | `backend/app/workflows/research_tools.py`<br>`backend/app/workflows/external_search.py`<br>`backend/app/workflows/nodes.py`<br>`backend/app/workflows/research_keys.py`<br>`backend/app/workflows/research_links.py`<br>`backend/app/workflows/deep_research.py` | ensure_external_allowed を通る。秘密の会話・オフライン調査では通信の前に止まる。Deep Research の段 2（2026-12-04）: 学術は OpenAlex・Semantic Scholar・arXiv などの検索（api.openalex.org・api.semanticscholar.org・export.arxiv.org）に加え、DOI から open access の本文の URL を引く Unpaywall（api.unpaywall.org・キー不要・DOI の形だけ送る）、書いた後に出典の URL の生死を調べる HEAD（拒否されたら先頭だけの GET。最大 40 件・同時 8・1 件 8 秒）。どれも external_search._client（egress の検査つき）で出る。設定 dr_search（既定 切・環境変数 CD_DR_SEARCH=1 で入。旧:  CD_DR_SEARCH=0 で切）。守る資料は URL が無いので対象外Workflow の http.request・ダウンロード・webhook ノードも同じ出口（egress.guarded_client）: 内部のアドレス（ループバック・LAN・メタデータ）と、リダイレクトで内部へ向かう先を断つ。LAN の機器を呼ぶときだけ管理者が設定 egress.lan_allowed_hosts に宛先を書く（ノードの設定・LLM は広げられない） |
 | `ext-web-collector` | backend（FastAPI） | 公開インターネット（Web・学術・フォーラム） | egress | Web 収集（取得・ブラウザ・robots・データ API） | `confidential` `ssrf_guard` | `backend/app/web_collector/egress.py`<br>`backend/app/web_collector/browser.py`<br>`backend/app/web_collector/fetch.py`<br>`backend/app/web_collector/data_api.py`<br>`backend/app/web_collector/robots.py`<br>`backend/app/web_collector/patent_pages.py`<br>`backend/app/web_collector/crawl.py`<br>`backend/app/web_collector/crawl_http.py`<br>`backend/app/web_collector/crawl_run.py`<br>`backend/app/web_collector/router.py` | 出口（guarded_client）が内部アドレスを断つ。接続の直前に ensure_external_allowed。（2026-12-02 W3 サイトの巡回: 通信は crawl_http だけ・egress の guarded_client を通る。始める入口は /api/v1/web-collector/crawls（workflows.edit・監査）で、同じ origin だけ（リダイレクトも・外へのリンクは候補にも入れない）・robots.txt（Protego、無ければ既存の解析）と Crawl-delay を守り・ドメインごとに間隔（既定 2 秒以上）をあけ・200 ページ・深さ 3・400 要求・250 MiB・1 時間の上限（再開をまたいで SQLite に累計）。429・503・Retry-After・CAPTCHA は回避せず止めて再開の時刻を残し、停止・再開・取り消しは Job 基盤（jobs.stop / resume_stopped / cancel_visible_job）と同じ道。取れた本文は crawl_pages に置くだけで、ナレッジへは自動で入れない）（2026-12-02: Google Patents の /patent/ ページは data_api の kind=google_patent として robots.txt を確かめ、同じサイトへ 10 秒以上あけて取り、専用の取り出し patent_pages で書誌・請求項・明細書・引用・ファミリー・法的事象にする。検索画面・内部の検索 API は robots.txt が禁じるので取らない。J-PlatPat・Espacenet・PATENTSCOPE・FreePatentsOnline は規約か 403 で自動取得を断るので取らない） |

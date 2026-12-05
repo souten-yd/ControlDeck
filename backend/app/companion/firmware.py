@@ -16,7 +16,10 @@ from fastapi import HTTPException
 
 from app.config import data_dir
 
-KIND = "m5-stopwatch"
+KIND = "companion"      # 既定（kind 省略）。0.4.x の時計が使っている今の口はこれ
+# kind → 置き場のファイル名。companion は昔の名前（m5-stopwatch）のまま＝すでに登録した版・OTA がそのまま読める。
+# launcher は記録のみ（時計へは配らない。書き込みは USB）。
+STEMS = {"companion": "m5-stopwatch", "chaoswatch": "chaoswatch", "launcher": "launcher"}
 MAX_BYTES = 4 * 1024 * 1024
 MIN_BYTES = 64 * 1024
 _VERSION = re.compile(r"^\d{1,3}\.\d{1,3}\.\d{1,3}$")
@@ -24,6 +27,12 @@ _VERSION = re.compile(r"^\d{1,3}\.\d{1,3}\.\d{1,3}$")
 
 def root() -> Path:
     return data_dir() / "companion" / "firmware"
+
+
+def stem(kind: str) -> str:
+    if kind not in STEMS:
+        raise HTTPException(status_code=422, detail=f"知らない kind です: {kind}")
+    return STEMS[kind]
 
 
 def version_tuple(version: str) -> tuple[int, ...]:
@@ -34,8 +43,9 @@ def version_tuple(version: str) -> tuple[int, ...]:
 
 
 def info(kind: str = KIND) -> dict | None:
-    meta = root() / f"{kind}.json"
-    binary = root() / f"{kind}.bin"
+    name = stem(kind)
+    meta = root() / f"{name}.json"
+    binary = root() / f"{name}.bin"
     if not meta.is_file() or not binary.is_file():
         return None
     try:
@@ -48,7 +58,7 @@ def info(kind: str = KIND) -> dict | None:
 
 
 def path(kind: str = KIND) -> Path:
-    return root() / f"{kind}.bin"
+    return root() / f"{stem(kind)}.bin"
 
 
 def is_newer(latest: str, current: str) -> bool:
@@ -56,7 +66,8 @@ def is_newer(latest: str, current: str) -> bool:
     return bool(a) and (not b or a > b)
 
 
-def publish(version: str, data: bytes, kind: str = KIND) -> dict:
+def publish(version: str, data: bytes, kind: str = KIND, notes: str = "") -> dict:
+    name = stem(kind)
     if not _VERSION.match(version):
         raise HTTPException(status_code=422, detail="版は 1.2.3 の形で指定してください")
     if not MIN_BYTES <= len(data) <= MAX_BYTES:
@@ -69,9 +80,9 @@ def publish(version: str, data: bytes, kind: str = KIND) -> dict:
     folder = root()
     folder.mkdir(parents=True, exist_ok=True)
     meta = {"kind": kind, "version": version, "size": len(data), "sha256": hashlib.sha256(data).hexdigest(),
-            "published_at": datetime.now(timezone.utc).isoformat()}
-    tmp = folder / f"{kind}.bin.tmp"
+            "notes": notes[:300], "published_at": datetime.now(timezone.utc).isoformat()}
+    tmp = folder / f"{name}.bin.tmp"
     tmp.write_bytes(data)
     tmp.replace(path(kind))
-    (folder / f"{kind}.json").write_text(json.dumps(meta, ensure_ascii=False), encoding="utf-8")
+    (folder / f"{name}.json").write_text(json.dumps(meta, ensure_ascii=False), encoding="utf-8")
     return meta

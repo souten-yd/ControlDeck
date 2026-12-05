@@ -24,7 +24,7 @@ MAX_SHOT_BYTES = 200 * 1024
 _PNG = b"\x89PNG\r\n\x1a\n"
 _lock = threading.Lock()
 # 残す項目（入れ子は 1 段まで）。それ以外は捨てる
-_KEYS = {"fw", "uptime_s", "reset", "panic", "battery", "wifi", "mem", "screen", "rec", "play", "errors", "ota", "boot_count"}
+_KEYS = {"fw", "uptime_s", "reset", "panic", "battery", "wifi", "mem", "screen", "rec", "play", "errors", "ota", "boot_count", "kind", "slots", "ledger", "ui", "status_calls"}
 
 
 def _root() -> Path:
