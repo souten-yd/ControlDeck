@@ -69,20 +69,37 @@ def _iso(ts: float) -> str:
     return datetime.fromtimestamp(ts, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-def _occ(source: str, key: str, ts: float, etype: str, location: str, text: str, files: list[str] | None = None, work_id: str = "") -> dict:
+WORK_RE = re.compile(r"^(pr|branch|team|work):[A-Za-z0-9_.:/#@-]{1,100}$")
+REPO = "ControlDeck"
+
+
+def pr_work(num: object) -> str:
+    """まとめの鍵（Noesis の掲示板が 1 つの開発を 1 つのスレッドにする鍵）。PR 番号から `pr:ControlDeck#964`。"""
+    n = str(num).lstrip("#")
+    return f"pr:{REPO}#{n}" if n.isdigit() else ""
+
+
+def branch_work(branch: object) -> str:
+    b = f"branch:{str(branch or '').strip()}"
+    return b if str(branch or "").strip() not in ("", "main", "master", "HEAD") and WORK_RE.match(b) else ""
+
+
+def _occ(source: str, key: str, ts: float, etype: str, location: str, text: str, files: list[str] | None = None, work_id: str = "", work: str = "") -> dict:
     fp = fingerprint(etype or source, location, text)
     body: dict[str, Any] = {"fingerprint": fp, "event": "occurred", "source": source, "symptom": normalize(text) or source, "etype": (etype or source)[:60], "at": _iso(ts)}
     if files:
         body["files"] = [f[:160] for f in files[:8]]
     if work_id:
         body["work_id"] = str(work_id)[:40]
+    if work:
+        body["work"] = work      # 本文の work＝まとめの鍵（板は鍵ごとに 1 スレッド。書き込みの形は変えず、欄を 1 つ足すだけ）
     return {"uid": _uid("occ", source, key), "ts": ts, "fp": fp, "event": "occurred", "source": source, "body": body, "refs": []}
 
 
-def _fix(source: str, key: str, fp: str, ts: float, *, pr: str = "", commit: str = "", how: str = "") -> dict:
+def _fix(source: str, key: str, fp: str, ts: float, *, pr: str = "", commit: str = "", how: str = "", work: str = "") -> dict:
     fix = {k: v for k, v in (("pr", pr), ("commit", commit), ("how", how)) if v}
     refs = ([f"pr#{pr.lstrip('#')}"] if pr else []) + ([f"commit:{commit[:40]}"] if commit else [])
-    return {"uid": _uid("fix", source, key), "ts": ts, "fp": fp, "event": "resolved", "source": source, "body": {"fingerprint": fp, "event": "resolved", "fix": fix, "at": _iso(ts)}, "refs": refs}
+    return {"uid": _uid("fix", source, key), "ts": ts, "fp": fp, "event": "resolved", "source": source, "body": {"fingerprint": fp, "event": "resolved", "fix": fix, "at": _iso(ts), **({"work": work} if work else {})}, "refs": refs}
 
 
 # ------------------------------------------------------------------ 源ごとの集め方
@@ -100,11 +117,11 @@ def from_gate(runs: list[dm.GateRun]) -> list[dict]:
                 continue
             ts = r.at.timestamp()
             reason = r.reason or ("ぶつかり" if r.verdict == "conflict" else "不合格")
-            rec = _occ("gate", f"{pr}|{ts:.0f}", ts, "gate_" + r.verdict, "", reason, work_id=str(pr))
+            rec = _occ("gate", f"{pr}|{ts:.0f}", ts, "gate_" + r.verdict, "", reason, work_id=str(pr), work=pr_work(pr))
             out.append(rec)
             later = next((x for x in rs[i + 1:] if x.verdict == "pass"), None)
             if later:
-                out.append(_fix("gate", f"{pr}|{ts:.0f}", rec["fp"], later.at.timestamp(), pr=f"#{pr}", how="関門を直して再実行（合格）"))
+                out.append(_fix("gate", f"{pr}|{ts:.0f}", rec["fp"], later.at.timestamp(), pr=f"#{pr}", how="関門を直して再実行（合格）", work=pr_work(pr)))
     return out
 
 
@@ -126,18 +143,18 @@ def from_ledger(data: dict[str, Any] | None) -> list[dict]:
     if not data:
         return []
     out: list[dict] = []
-    by_ledger_fp: dict[str, str] = {}
+    by_ledger_fp: dict[str, tuple[str, str]] = {}
     for run_id, case_id, message, lfp, branch, started in data["occ"]:
         file = str(case_id).split("::")[0]
         msg = message or case_id
-        rec = _occ("test", f"{run_id}|{case_id}", float(started), etype_of(msg, "TestFailure"), file, msg, files=[file] if "/" in file or "." in file else None)
+        rec = _occ("test", f"{run_id}|{case_id}", float(started), etype_of(msg, "TestFailure"), file, msg, files=[file] if "/" in file or "." in file else None, work=branch_work(branch))
         out.append(rec)
         if lfp:
-            by_ledger_fp.setdefault(lfp, rec["fp"])
+            by_ledger_fp.setdefault(lfp, (rec["fp"], rec["body"].get("work", "")))
     for lfp, commit, moved in data["fixed"]:
-        fp = by_ledger_fp.get(lfp)
-        if fp:
-            out.append(_fix("test", f"{lfp}|{moved:.0f}", fp, float(moved), commit=str(commit or ""), how="試験が通った（台帳の fixed）"))
+        hit = by_ledger_fp.get(lfp)
+        if hit:
+            out.append(_fix("test", f"{lfp}|{moved:.0f}", hit[0], float(moved), commit=str(commit or ""), how="試験が通った（台帳の fixed）", work=hit[1]))
     return out
 
 
@@ -162,9 +179,9 @@ def from_prs(prs: list[dict] | None) -> list[dict]:
         for fx in fixes:
             shared = sorted(of & {f for f in by_num[fx].get("files", [])})[:8]
             ts = dm._parse_ts(by_num[fx]["merged_at"]).timestamp()
-            rec = _occ("post_merge_fix", f"{orig}|{fx}", ts - 1, "post_merge_fix", shared[0] if shared else "", by_num[orig].get("title", ""), files=shared, work_id=str(orig))
+            rec = _occ("post_merge_fix", f"{orig}|{fx}", ts - 1, "post_merge_fix", shared[0] if shared else "", by_num[orig].get("title", ""), files=shared, work_id=str(orig), work=pr_work(orig))
             out.append(rec)
-            out.append(_fix("post_merge_fix", f"{orig}|{fx}", rec["fp"], ts, pr=f"#{fx}", how=str(by_num[fx].get("title", ""))[:100]))
+            out.append(_fix("post_merge_fix", f"{orig}|{fx}", rec["fp"], ts, pr=f"#{fx}", how=str(by_num[fx].get("title", ""))[:100], work=pr_work(orig)))
     return out
 
 
