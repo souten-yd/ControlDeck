@@ -198,11 +198,28 @@ def parse_embeddings(data: dict) -> list[list[float]]:
     return [list(item["embedding"]) for item in data.get("data", [])]
 
 
+async def _remote_only_embedding(model: str) -> bool:
+    """この機械に無く、登録した別の機械のノードだけが埋め込みとして持つモデルか（同じ機械なら False = 今までの道）。"""
+    from app.models_mgmt import local_llm, nodes
+
+    if not model or not nodes.nodes_serving_role(model, "embedding"):    # 大半はここで終わる（ノードの登録が無い・持っていない）
+        return False
+    return local_llm.find(model) is None
+
+
 async def embed(texts: list[str], base_url: str, model: str, api_key: str) -> list[np.ndarray]:
     from app.models_mgmt import llama
     from app.models_mgmt.runtime_policy import ensure_gpu_profile
 
     require_loopback_embed(base_url)   # 保存済みの設定が外部 URL でも送らない
+    if await _remote_only_embedding(model):
+        # この機械に無く、手元のノード（推論 PC）だけが持つ埋め込みモデル。ゲートウェイの振り分け（次元の違うノードへは振らない）
+        from app.models_mgmt import gateway_infer
+
+        vectors = await gateway_infer.remote_embed(texts, model)
+        if vectors is None or len(vectors) != len(texts):
+            raise RagError(f"埋め込みモデル {model} を持つノードが使えません")
+        return [np.array(vec, dtype=np.float32) for vec in vectors]
     try:
         await asyncio.to_thread(ensure_gpu_profile, base_url=base_url)
     except RuntimeError as exc:
@@ -457,6 +474,23 @@ async def _maybe_rerank(question: str, matches: list[dict], top_k: int, *, budge
         rerank_stats["slowest_seconds"] = max(rerank_stats["slowest_seconds"], round(elapsed, 2))
 
 
+async def _rerank_remote(question: str, matches: list[dict], top_k: int) -> list[dict] | None:
+    """手元のノードの reranker で並べ替える（使えなければ None。呼び出し側が検索の順のまま続ける）。"""
+    from app.models_mgmt import gateway_infer
+
+    pool = matches[:top_k * 4]
+    try:
+        scores = await gateway_infer.remote_rerank(question, [m["text"] for m in pool])
+    except Exception as exc:  # noqa: BLE001 - 並べ替えの失敗で検索を止めない
+        logger.info("ノードの reranker を使えませんでした（検索の順で続けます）: %s", exc)
+        return None
+    if scores is None:
+        return None
+    order = sorted(range(len(pool)), key=lambda i: -scores[i])[:top_k]
+    rerank_stats["calls"] += 1
+    return [{**pool[i], "rerank_score": round(scores[i], 5), "rerank_engine": "node"} for i in order]
+
+
 async def _rerank(question: str, matches: list[dict], top_k: int, *, fast: bool = False) -> list[dict]:
     """CPU の reranker（導入済みなら優先）か、role=reranker の llama instance で並べ替える。
 
@@ -472,6 +506,9 @@ async def _rerank(question: str, matches: list[dict], top_k: int, *, fast: bool 
     model_id = cpu_reranker.choose(fast)   # Models の「Embed / Reranker」で選んだもの（既定は自動）
     if model_id == "none":
         return matches[:top_k]
+    if model_id == "gpu" and llama.find_role_instance("reranker") is None:
+        # この機械に reranker が無い（Mac の司令塔など）: 手元のノードの reranker をゲートウェイ経由で
+        return await _rerank_remote(question, matches, top_k) or matches[:top_k]
     if model_id != "gpu":
         rerank_stats["calls"] += 1
         pool_factor, max_tokens = cpu_reranker.limits(model_id, fast)
@@ -483,7 +520,7 @@ async def _rerank(question: str, matches: list[dict], top_k: int, *, fast: bool 
             # GPU の ruri が使えない（VRAM が埋まっている等）ときは、入っている CPU のものへ回す
             fallback = cpu_reranker.pick(fast, cpu_only=True) if cpu_reranker.MODELS[model_id]["device"] == "gpu" else None
             if fallback is None:
-                return matches[:top_k]
+                return await _rerank_remote(question, matches, top_k) or matches[:top_k]
             model_id = fallback
             pool_factor, max_tokens = cpu_reranker.limits(model_id, fast)
             pool = matches[:top_k * pool_factor]

@@ -663,8 +663,28 @@ async def transcribe(
     audio: UploadFile = File(...),
     user: User = Depends(require_permission("workflows.run")),
 ):
+    return await transcribe_local(audio)
+
+
+async def transcribe_local(audio: UploadFile):
+    """音声認識の本体（HTTP の口・会話の音声入力・時計・ゲートウェイの /audio/transcriptions が共通で使う）。
+    この機械に音声認識が入っていないときだけ、手元のノード（推論 PC）へゲートウェイ経由で振る。"""
     if not is_ready():
-        raise HTTPException(status_code=409, detail="音声入力モデルが未導入です")
+        remote = None
+        try:
+            from app.models_mgmt import gateway_infer
+
+            data = await audio.read(MAX_AUDIO_BYTES + 1)
+            if len(data) > MAX_AUDIO_BYTES:
+                raise HTTPException(status_code=413, detail="音声は25MiB以内にしてください")
+            if data:
+                remote = await gateway_infer.remote_transcribe(data, audio.filename or "audio.wav", audio.content_type or "audio/wav")
+        except HTTPException as exc:
+            if exc.status_code == 413:
+                raise
+        if remote is None:
+            raise HTTPException(status_code=409, detail="音声入力モデルが未導入です")
+        return {"text": str(remote["text"]), "language": remote.get("language", ""), "model": remote.get("model", "")}
     media_type = (audio.content_type or "").lower()
     if media_type and not (media_type.startswith("audio/") or media_type == "application/octet-stream"):
         raise HTTPException(status_code=422, detail="音声ファイル形式ではありません")

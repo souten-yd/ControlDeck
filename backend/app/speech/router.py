@@ -179,6 +179,16 @@ async def text_to_speech(body: SpeechRequest, user: User = Depends(require_permi
     """選んだ TTS エンジンで WAV を返す。"""
     chosen = settings.load()
     engine = str(chosen["tts"])
+    if engine == supertonic.ENGINE_ID and not supertonic.ready():
+        # この機械に無ければ、手元のノード（推論 PC）の Supertonic をゲートウェイ経由で使う
+        from app.models_mgmt import gateway_infer
+
+        lang = str(chosen["tts_language"]) if chosen["tts_language"] != "auto" else body.lang
+        remote = await gateway_infer.remote_speech(body.text, voice=body.voice or str(chosen["tts_voice"]), lang=lang,
+                                                   speed=body.speed if body.speed is not None else float(chosen["tts_speed"]),
+                                                   steps=body.steps if body.steps is not None else int(chosen["tts_steps"]))
+        if remote is not None:
+            return Response(content=remote, media_type="audio/wav", headers={"Cache-Control": "no-store", "X-Speech-Engine": engine})
     if engine != supertonic.ENGINE_ID or not supertonic.ready():
         raise HTTPException(status_code=409, detail="TTS エンジンが未導入です（Models の TTS / ASR から導入）")
     try:
