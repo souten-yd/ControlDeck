@@ -6,8 +6,8 @@
 根拠の表:
 - Anthropic の multi-agent research: 単純な事実の確認は 1 agent・3〜10 回の呼び出し、比較は 2〜4 agent・各 10〜15 回、複雑な調査は 10 agent 超。
   → 簡単な問いは小さく（時間を減らす）、比較・一覧・論争は標準以上。
-- 段 0 の基準値の弱点は「具体的な数値・式・代表例を拾えていない」。数値の多い技術は資料を多く読み、ラウンドも 1 つ多く（定量の段 quantitative を深める）。
-- 一覧は漏れが主な失点なので出典を増やす。論争は賛否の両側を集めるので検索を多めにする。
+- 数値の多い技術・比較・論争は、検索や出典を増やさず、読む深さ（メモ抽出の塊の長さ）を増やす（検索・引用を増やすと事実の一致が下がる）。
+- 一覧は漏れが主な失点なので出典だけ増やす。止め条件は coverage の自己採点でなく「新しいメモが 2 周なし」（deep_research）。
 - 利用者が最大ラウンド・最大検索数を明示したとき、深さの指定が優先で、この表は掛けない（呼び出し側が scale を渡さない）。
 """
 from __future__ import annotations
@@ -17,14 +17,16 @@ from dataclasses import dataclass
 
 from app.workflows import research_writing
 
-# 種類: (ラウンドの増減, 検索回数の倍率, 1 ラウンドに本文を読む資料数, 出典数の倍率)
-SCALE_TABLE: dict[str, tuple[int, float, int, float]] = {
-    "simple": (-1, 0.5, 5, 0.7),
-    "overview": (0, 0.75, 6, 0.85),
-    "compare": (0, 1.0, 8, 1.0),
-    "list": (0, 1.0, 8, 1.25),
-    "numeric": (1, 1.5, 10, 1.25),
-    "controversy": (0, 1.25, 8, 1.25),
+# 種類: (ラウンドの増減, 検索回数の倍率, 1 ラウンドに本文を読む資料数, 出典数の倍率, 読む深さの倍率)
+# 方向（2026-12-06 の調査）: 検索・引用を増やすと事実の一致（C.Acc）が下がる。規模の表は「検索を増やす」でなく
+# 「読む深さを増やす（深さの倍率＝メモ抽出で 1 資料に見せる塊の長さ）・簡単な問いは時間を減らす」へ。ラウンドの増減と検索の倍率は 0 以下、出典の倍率は一覧だけ 1 超。
+SCALE_TABLE: dict[str, tuple[int, float, int, float, float]] = {
+    "simple": (-1, 0.5, 5, 0.7, 1.0),
+    "overview": (0, 0.75, 6, 0.85, 1.0),
+    "compare": (0, 1.0, 8, 1.0, 1.5),
+    "list": (0, 1.0, 8, 1.25, 1.0),
+    "numeric": (0, 1.0, 8, 1.0, 2.0),
+    "controversy": (0, 1.0, 8, 1.0, 1.5),
 }
 MIN_ROUNDS, MAX_ROUNDS = 2, 6
 MIN_CALLS, MAX_CALLS = 8, 48
@@ -40,10 +42,11 @@ class Scale:
     search_calls: int
     fetch_per_round: int
     max_sources: int
+    read_depth: float = 1.0   # メモ抽出で 1 資料に見せる塊の長さの倍率
 
     def as_dict(self) -> dict:
         return {"kind": self.kind, "rounds": self.rounds, "search_calls": self.search_calls,
-                "fetch_per_round": self.fetch_per_round, "max_sources": self.max_sources}
+                "fetch_per_round": self.fetch_per_round, "max_sources": self.max_sources, "read_depth": self.read_depth}
 
 
 def kind_of(query: str) -> str:
@@ -57,11 +60,12 @@ def kind_of(query: str) -> str:
 def decide(query: str, max_rounds: int, max_search_calls: int, max_sources: int) -> Scale:
     """基準（深さの指定から決まった値）に種類の表を掛ける。範囲の外へは出さない。"""
     kind = kind_of(query)
-    d_rounds, calls_x, fetch, src_x = SCALE_TABLE[kind]
+    d_rounds, calls_x, fetch, src_x, depth = SCALE_TABLE[kind]
     return Scale(
         kind=kind,
         rounds=max(MIN_ROUNDS, min(MAX_ROUNDS, max_rounds + d_rounds)),
         search_calls=max(MIN_CALLS, min(MAX_CALLS, round(max_search_calls * calls_x))),
         fetch_per_round=fetch,
         max_sources=max(MIN_SOURCES, min(MAX_SOURCES, round(max_sources * src_x))),
+        read_depth=depth,
     )

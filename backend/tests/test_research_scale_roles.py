@@ -33,8 +33,11 @@ def test_kind_and_scale_table():
     base = (4, 24, 36)
     simple, numeric = rsc.decide("MXene とは", *base), rsc.decide("MXene の遮蔽性能は何 dB ですか", *base)
     assert (simple.rounds, simple.search_calls, simple.fetch_per_round, simple.max_sources) == (3, 12, 5, 25)
-    assert (numeric.rounds, numeric.search_calls, numeric.fetch_per_round, numeric.max_sources) == (5, 36, 10, 45)
+    assert (numeric.rounds, numeric.search_calls, numeric.fetch_per_round, numeric.max_sources) == (4, 24, 8, 36)   # 数値の問いでも検索・出典・周は増やさない（検索・引用を増やすと C.Acc が下がる）
+    assert numeric.read_depth == 2.0 and simple.read_depth == 1.0   # 増やすのは読む深さ
     assert simple.search_calls < numeric.search_calls and simple.max_sources < numeric.max_sources
+    for kind, (d_rounds, calls_x, _fetch, src_x, _depth) in rsc.SCALE_TABLE.items():
+        assert d_rounds <= 0 and calls_x <= 1.0 and (src_x <= 1.0 or kind == "list")
     # 範囲の外へ出ない
     big = rsc.decide("MXene の遮蔽性能は何 dB ですか", 6, 48, 48)
     assert big.rounds == 6 and big.search_calls == 48 and big.max_sources == 48

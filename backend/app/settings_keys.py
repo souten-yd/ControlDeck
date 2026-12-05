@@ -136,6 +136,8 @@ def _research() -> list[dict]:
                      "configured": True, "plain": True},
                     {"name": "dr_roles", "label": f"Deep Research: 段ごとにモデルを使い分ける（0 か 1。下の「段ごとのモデル」を使う。今 {rk.limits()['dr_roles']}）",
                      "configured": True, "plain": True},
+                    {"name": "dr_chunks_only", "label": f"Deep Research: 資料の渡し方を「関連する塊のみ」にする（0 か 1。dr_context が 1 のときだけ効く。1 は学びのメモを作らず LLM 呼び出しが減る。「塊＋メモ」との測り分け用。今 {rk.limits()['dr_chunks_only']}）",
+                     "configured": True, "plain": True},
                     {"name": "dr_plan_confirm", "label": f"Deep Research: 調査の前に計画をチャットで見せ、続ける・直す・やめるを選べる（0 か 1。0 は確認なしで続ける。今 {rk.limits()['dr_plan_confirm']}）",
                      "configured": True, "plain": True}],
          "used_by": "AI アシスタントの Web 調査・調査モード", "manage": ""},

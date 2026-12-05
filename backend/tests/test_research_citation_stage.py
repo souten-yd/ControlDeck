@@ -50,13 +50,15 @@ def test_reattach_to_another_source_and_evidence_position():
     assert ev["n"] == 2 and ev["at"] == A.find(ev["quote"]) >= 0
 
 
-def test_unfindable_claim_is_weakened_and_unsupported_citation_dropped():
+def test_unfindable_claim_keeps_body_and_goes_to_separate_list():
     srcs = [SOURCES[0], {"title": "x", "url": "u9", "snippet": B + " more"}]
     rep = "MXene 薄膜は厚さに対して高い遮蔽効果を示し、X バンドの用途に向く。[1]"
     out = run(rv.verify_report(rep, srcs, complete=make_complete(), citation_stage=True))
     body = out["report"].split("## 検証の結果")[0]
-    assert rcs.HEDGE in body and "[1]" not in body
-    assert out["citation_stage"]["weakened"] == 1 and out["citation_stage"]["reattached"] == 0
+    assert "根拠は確認できていません" not in body and "食い違う可能性" not in body       # 本文へ文言を挿入しない
+    assert out["citation_stage"]["unsupported"] == 1 and out["citation_stage"]["reattached"] == 0
+    assert [u["text"][:10] for u in out["unsupported_claims"]] == ["MXene 薄膜は厚"]
+    assert "### 根拠を確認できなかった主張" in out["report"].split("## 検証の結果")[1]   # 別の一覧（検証の結果）に残る
 
 
 def test_partial_support_wording_aligned_and_bad_rewrite_rejected():
@@ -73,4 +75,4 @@ def test_flag_off_is_identical_to_before():
     off = run(rv.verify_report(REPORT, SOURCES, complete=make_complete()))
     default = run(rv.verify_report(REPORT, SOURCES, complete=make_complete(), citation_stage=False))
     assert off["report"] == default["report"] and off["citation_stage"] is None
-    assert rcs.HEDGE not in off["report"] and not any("evidence" in c for c in off["claims"])
+    assert "根拠は確認できていません" not in off["report"] and off["unsupported_claims"] == [] and not any("evidence" in c for c in off["claims"])

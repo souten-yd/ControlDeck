@@ -99,7 +99,7 @@ def test_search_mode_preview_purposes_quality_oa_and_links():
         checked.extend(urls)
         return {u: ("dead" if "site1" in u else "alive") for u in urls}
 
-    result = run(run_deep_research("topic", complete=complete, web_search=web, academic_search=academic, page_fetch=fetch,
+    result = run(run_deep_research("topic の論文", complete=complete, web_search=web, academic_search=academic, page_fetch=fetch,
                                    verify=False, search_mode=True, resolve_oa=resolve_oa, check_links=links, max_rounds=2))
     r = result["research"]
     assert "下見の検索結果" in plan_inputs[0][0] and "query_purposes" in plan_inputs[0][1]["properties"]   # 計画の前に下見
@@ -118,3 +118,74 @@ def test_legacy_search_mode_off_changes_nothing():
                                    verify=False, search_mode=False, max_rounds=2))
     assert "下見" not in plan_inputs[0][0] and "query_purposes" not in plan_inputs[0][1]["properties"]
     assert "source_quality" not in result["research"] and all("quality" not in s for s in result["sources"])
+
+
+# ---- 2026-12-06 直し: 学術系の切り分け・質×関連の並び・検索語の重複 ----
+
+def test_academic_search_only_for_academic_questions():
+    from app.workflows import research_relevance as rr
+
+    assert rr.is_academic_question("MXene の遮蔽に関する論文の動向") and rr.is_academic_question("meta-analysis of statins")
+    assert not rr.is_academic_question("uv・pip・Poetry・conda の比較") and not rr.is_academic_question("研究開発の進め方")
+    for query, expect_academic_calls in (("uv と pip の違い", False), ("AI コーディング支援の生産性の論文", True)):
+        calls = []
+        plan_inputs = []
+        complete, web, academic, fetch = _harness(plan_inputs)
+
+        async def tracking_academic(q, limit, _calls=calls):
+            _calls.append(q)
+            return await academic(q, limit)
+
+        result = run(run_deep_research(query, complete=complete, web_search=web, academic_search=tracking_academic, page_fetch=fetch,
+                                       verify=False, search_mode=True, max_rounds=2))
+        assert bool(calls) is expect_academic_calls
+        assert result["research"]["academic_gated"] is (not expect_academic_calls)
+
+
+def test_ranking_is_quality_times_relevance_not_quality_alone():
+    from app.workflows import research_relevance as rr
+
+    sources = [{"title": "METR: Image Watermarking", "url": "https://arxiv.org/abs/1", "source": "arxiv", "snippet": "watermark " * 30},
+               {"title": "uv vs pip speed benchmark", "url": "https://docs.example.com/uv", "snippet": "uv pip install benchmark speed " * 10},
+               {"title": "uv pip", "url": "https://medium.com/x", "snippet": "uv pip install benchmark speed " * 10}]
+
+    async def ranker(query, texts, keep):   # reranker の模擬: 語が重なる物ほど高い
+        return [float(sum(w in t.lower() for w in ("uv", "pip", "benchmark"))) for t in texts]
+
+    method = run(rr.rank("uv pip benchmark", sources, ranker=ranker))
+    assert method == "reranker"
+    order = sorted(sources, key=lambda s: -rr.rank_key(s))
+    assert order[0]["url"].startswith("https://docs.example.com") and order[-1]["url"].startswith("https://arxiv.org")   # 無関係な一次は先頭に出ない
+    assert sources[2]["quality"] == "low" and rr.rank_key(sources[2]) < rr.rank_key(sources[1])
+
+
+def test_relevance_falls_back_to_embedding_then_lexical():
+    from app.workflows import research_relevance as rr
+
+    async def none_ranker(query, texts, keep):
+        return None
+
+    async def embed(texts):
+        return [[1.0, 0.0] if "uv" in t else [0.0, 1.0] for t in texts]
+
+    srcs = [{"title": "uv guide", "snippet": "uv"}, {"title": "other", "snippet": "zzz"}]
+    scores, method = run(rr.relevance("uv", srcs, embed, none_ranker))
+    assert method == "embedding" and scores[0] > scores[1]
+    scores, method = run(rr.relevance("uv guide", srcs, None, none_ranker))
+    assert method == "lexical" and scores[0] > scores[1]
+
+
+def test_dedupe_queries_by_embedding_and_lexical():
+    from app.workflows import research_relevance as rr
+
+    async def embed(texts):
+        return [[1.0, 0.0, 0.0] if "uv" in t else [0.0, 1.0, 0.0] if "conda" in t else [0.0, 0.0, 1.0] for t in texts]
+
+    hist: list = []
+    kept, dropped = run(rr.dedupe_queries(["uv speed", "uv install time", "conda env"], hist, embed))
+    assert kept == ["uv speed", "conda env"] and dropped == 1
+    kept2, dropped2 = run(rr.dedupe_queries(["conda env", "poetry lock"], hist, embed))
+    assert kept2 == ["poetry lock"] and dropped2 == 1
+    hist2: list = []
+    kept3, _ = run(rr.dedupe_queries(["python package manager comparison", "python package manager comparison"], hist2, None))
+    assert len(kept3) == 1
