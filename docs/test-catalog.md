@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 414 ファイル、4605 テスト（目的の未記入 7 ファイル）
+- backend: 415 ファイル、4628 テスト（目的の未記入 7 ファイル）
 - E2E: 199 spec、511 テスト
 
 ## backend（backend/tests）
@@ -622,6 +622,34 @@
 - `test_hint_stats_reads_tsv_and_compares_next_gate`
 - `test_weekly_metric_columns_and_known_rate`
 - `test_tick_runs_once_per_interval`
+
+### backend/tests/test_board_scope_swarm.py
+
+目的: 目的: 掲示板の段 1 の残り 3 つ — 担当範囲の外の編集の阻止（board/scope_hook.py・scope_guard.py）・Nexarch の swarm を板の取得へ（board/swarm_claim.py）・環境と費用の記録（board/run_record.py）— を守る。 評価: ①担当の宣言（ファイル・ディレクトリ・*）の中は通し、外は warn（既定・通して警告）／block（deny）／off（見ない）。hook は Edit・Write と apply_patch の本文を読み、作業場の外は見ない。.github のような点で始まる範囲を壊さない ②担い手が board_claim した仕事は範囲を登録し、箱の参照フォルダへ配り、手放すと消える。ブランチ task/<uid24>-<token> から範囲を引く ③実行後の git 差分の監査が範囲外のファイルを拾う（シェルの書き込みも） ④Claude の実行の設定へ hooks が入り、モード off では入らない ⑤swarm の取得は既定で何もせず（今のまま）、入のときだけ送り箱→claim_next→この仕事でなければ手放して名指し・板が断れば待つ・板が使えなければ今まで通り・区分が public でないと送らない・done で関門、dropped で canceled ⑥実行の終わりに env・cost を task_uid つきで書く（課金の種類・定額の使用率・RunPod の累計）・秘密らしい値を含めない・範囲外は message で記録・結び付かない実行は何も書かない。 対象: file:backend/app/board/scope_hook.py, file:backend/app/board/scope_guard.py, file:backend/app/board/swarm_claim.py, file:backend/app/board/run_record.py, file:backend/app/board/settings.py, file:backend/app/integrations/opencode/plugins/controldeck-permission/index.mjs, route:mcp-board 根拠: docs/PLAN-board-and-skills.md 6.3（取得は助言でしかないので hooks で止める）・8（swarm を板の上へ。既定は今のまま）・9（env・cost）・利用者の決定「既定は警告、設定で阻止」。外へ通信しない（hub_link.call は偽物・git は一時リポジトリ）。
+
+- `test_scope_matching_files_dirs_globs_and_dotted_paths`
+- `test_hook_warn_block_off_and_outside_workdir`
+- `test_hook_reads_apply_patch_and_survives_garbage`
+- `test_claim_registers_scope_and_branch_lookup_and_drop`
+- `test_audit_catches_uncommitted_and_committed_outside_files`
+- `test_stage_writes_hooks_only_when_not_off`
+- `test_claim_tool_registers_scope_and_heartbeat`
+- `test_opencode_plugin_blocks_and_warns`
+- `test_swarm_flag_default_off_does_nothing`
+- `test_swarm_claim_next_links_and_registers`
+- `test_swarm_other_task_is_released_and_this_one_claimed_by_name`
+- `test_swarm_board_refusal_waits_and_outage_falls_back`
+- `test_swarm_does_not_send_non_public_team_or_secret_goal`
+- `test_swarm_needs_team_swarm_on`
+- `test_settle_closes_done_and_dropped`
+- `test_alive_heartbeat_lasts_while_run_is_active`
+- `test_billing_kinds`
+- `test_cost_body_subscription_quota_delta_runpod_and_metered`
+- `test_after_run_writes_env_cost_and_violation_for_swarm_link`
+- `test_after_run_by_branch_and_nothing_when_not_linked`
+- `test_after_run_refuses_secret_like_values`
+- `test_swarm_finish_run_transitions`
+- `test_runner_hooks_are_empty_for_readonly_or_no_tools`
 
 ### backend/tests/test_book_detail_progress.py
 
@@ -8193,7 +8221,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 613・試験 5116・目的の未記入 2（ラベル無しの従来の説明 178・対象を書いていない 407）
+- 試験ファイル 614・試験 5139・目的の未記入 2（ラベル無しの従来の説明 178・対象を書いていない 407）
 - 対象が消えた試験（統廃合の候補）: 26 件
 
   - `backend/tests/test_commander_team_defaults.py`: `api:PUT /commander/settings/team-default-values`（api の一覧に無い（消えた・改名した））
@@ -8247,7 +8275,7 @@
 | `memory` | 0 | 0 |
 | `models` | 15 | 95 |
 | `news` | 1 | 30 |
-| `nexarch` | 5 | 36 |
+| `nexarch` | 5 | 37 |
 | `opencode` | 3 | 29 |
 | `patents` | 0 | 10 |
 | `platform-core` | 1 | 1 |

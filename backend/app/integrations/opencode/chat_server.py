@@ -189,6 +189,16 @@ def set_mode(server: Server, mode: str) -> None:
 
 
 _permission_lock = threading.Lock()
+
+
+def _scope_env(config_dir: Path) -> dict[str, str]:
+    """掲示板の担当範囲の参照フォルダ（権限プラグインが編集の前に見る）。切・失敗のときは空（チャットを止めない）。"""
+    try:
+        from app.board import scope_guard
+
+        return scope_guard.opencode_env(config_dir)
+    except Exception:  # noqa: BLE001
+        return {}
 PLAN_SESSIONS_KEPT = 256
 _session_agents: dict[tuple[str, str], str] = {}   # 直近に切り替えたエージェント（同じなら切り替えない）
 # 会話の選択で切り替えたセッションのモデル。エージェントを切り替えても、セッションのモデルに従う役割はこれを保つ
@@ -353,7 +363,7 @@ def _start(project: Path, owner_user_id: int | None, key: str) -> Server:
     command, launch_env = provider._launch(
         runtime, command, project, config, interactive=False,
         extra_env={"CONTROLDECK_PERMISSION_FILE": str(permission_file),
-                   "CONTROLDECK_ISOLATION": provider.isolation_mode()}, env_file=env_file,
+                   "CONTROLDECK_ISOLATION": provider.isolation_mode(), **_scope_env(config / "opencode")}, env_file=env_file,
     )
     _stop_unit(server.unit)  # 前回の残り（状態ファイルを失ったもの）
     argv = [systemd_run, "--user", "--quiet", "--collect", f"--unit={server.unit}",
@@ -446,7 +456,7 @@ def _start_workspace(box, owner_user_id: int | None, key: str, *, network: str =
         argv_podman = sandbox.podman_argv(
             box, command, name=f"{sandbox.CONTAINER_PREFIX}{box.name}-chat", env_file=env_file,
             env={"CONTROLDECK_PERMISSION_FILE": str(permission_file), "CONTROLDECK_ISOLATION": "box",
-                 "CONTROL_DECK_OPENCODE_BOX": "1"},
+                 "CONTROL_DECK_OPENCODE_BOX": "1", **_scope_env(config_dir)},
             need_serve_port=True)
     except sandbox.SandboxError as exc:
         env_file.unlink(missing_ok=True)

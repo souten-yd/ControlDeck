@@ -5,7 +5,7 @@
 画面・API・ファイル・オプション機能がどの機能にも属さない、2 つの機能が同じパスを持つ、などは `./deck.sh feature-map --check`（dev-check の 1 項目）が落とす。
 関数単位の地図は作らない。同じ内容は画面（ルートマップの「機能」）と `GET /api/v1/feature-map` でも引ける。
 
-- 機能: 36 件、画面: 29 本、API: 957 本、ファイル: 972 件、資料: 105 件、オプション機能: 32 件、ルートマップのルート: 182 本
+- 機能: 36 件、画面: 29 本、API: 957 本、ファイル: 977 件、資料: 105 件、オプション機能: 32 件、ルートマップのルート: 182 本
 - どの機能にも属さない: API 0・画面 0・ファイル 0・オプション機能 0（資料 10・backend の試験 13・E2E 29 は持ち主が決まらないだけで不合格にしない）
 
 ## 開発
@@ -16,7 +16,7 @@
 | App Studio（`app-studio`） | `/applications` | 6 | 9 | 1 | 0 | 1 | 2 |
 | Project Lab（`project-lab`） | `/project-lab` | 43 | 14 | 11 | 8 | 1 | 5 |
 | Terminal（`terminal`） | `/terminal` | 22 | 25 | 8 | 11 | 3 | 5 |
-| Nexarch（`nexarch`） | `/commander` | 54 | 49 | 30 | 11 | 3 | 41 |
+| Nexarch（`nexarch`） | `/commander` | 54 | 49 | 31 | 11 | 3 | 41 |
 | OpenCode（`opencode`） | - | 50 | 22 | 28 | 3 | 6 | 25 |
 | GitHub（`github`） | `/github` | 9 | 4 | 1 | 0 | 0 | 1 |
 
@@ -39,7 +39,7 @@
 
 | 機能 | 画面 | API | ファイル | 試験 | E2E | 資料 | ルート |
 |---|---|---|---|---|---|---|---|
-| 分散の掲示板（Noesis が正本）（`board`） | - | 0 | 8 | 4 | 0 | 2 | 3 |
+| 分散の掲示板（Noesis が正本）（`board`） | - | 0 | 13 | 4 | 0 | 2 | 3 |
 | News（`news`） | `/news`<br>`/news/sources`<br>`/news/read/:id` | 58 | 69 | 23 | 8 | 1 | 11 |
 
 ## 管理
@@ -126,7 +126,7 @@
 - 画面: `/commander`（`frontend/src/pages/Commander.tsx`）
 - API（54 本）: `/commander/accounts`（6）、`/commander/clis`（1）、`/commander/consoles`（7）、`/commander/leader-mcp`（2）、`/commander/model-choices`（1）、`/commander/models`（1）、`/commander/settings`（5）、`/commander/teams`（28）、`/commander/workdir`（3）
 - ファイル（49 件）: `backend/app/commander/`（25）、`frontend/src/api/`（1）、`frontend/src/features/commander/`（22）、`frontend/src/pages/`（1）
-- 試験（backend 30 件）: `test_assistant_nexarch_tasks.py`、`test_commander_accounts.py`、`test_commander_console_lock.py`、`test_commander_consoles.py`、`test_commander_leader_notes.py`、`test_commander_no_api_key.py`、`test_commander_resume.py`、`test_commander_status.py`、`test_commander_team_check_errors.py`、`test_commander_team_defaults.py`、`test_commander_team_inputs.py`、`test_commander_team_output_limit.py`、`test_commander_team_quality.py`、`test_commander_team_stall_watch.py`、`test_commander_team_summary.py`、`test_commander_team_swarm.py`、`test_commander_team_t2b.py`、`test_commander_team_t3c.py`、`test_commander_team_watch.py`、`test_commander_team_zen.py`、`test_commander_teams.py`、`test_commander_usage.py`、`test_commander_workdir.py`、`test_dedupe_parts.py`、`test_project_lab_team_view.py`、`test_runpod.py`、`test_runpod_catalog.py`、`test_shutdown_hang.py`、`test_skill_checks.py`、`test_team_notify_kinds.py`
+- 試験（backend 31 件）: `test_assistant_nexarch_tasks.py`、`test_board_scope_swarm.py`、`test_commander_accounts.py`、`test_commander_console_lock.py`、`test_commander_consoles.py`、`test_commander_leader_notes.py`、`test_commander_no_api_key.py`、`test_commander_resume.py`、`test_commander_status.py`、`test_commander_team_check_errors.py`、`test_commander_team_defaults.py`、`test_commander_team_inputs.py`、`test_commander_team_output_limit.py`、`test_commander_team_quality.py`、`test_commander_team_stall_watch.py`、`test_commander_team_summary.py`、`test_commander_team_swarm.py`、`test_commander_team_t2b.py`、`test_commander_team_t3c.py`、`test_commander_team_watch.py`、`test_commander_team_zen.py`、`test_commander_teams.py`、`test_commander_usage.py`、`test_commander_workdir.py`、`test_dedupe_parts.py`、`test_project_lab_team_view.py`、`test_runpod.py`、`test_runpod_catalog.py`、`test_shutdown_hang.py`、`test_skill_checks.py`、`test_team_notify_kinds.py`
 - E2E（11 件）: `commander-runpod.spec.ts`、`commander-swarm.spec.ts`、`commander-team.spec.ts`、`commander.spec.ts`、`ios-keyboard-field.spec.ts`、`nexarch-room-detail.spec.ts`、`nexarch-room-settings.spec.ts`、`nexarch-room.spec.ts`、`nexarch-team-visual.spec.ts`、`runpod-catalog.spec.ts`、`runpod-cost.spec.ts`
 - 資料: `docs/HANDOFF-nexarch-devx.md`、`docs/PLAN-ai-commander.md`、`docs/PLAN-nexarch-team.md`
 - ルートマップ（41 本）: `nexarch-runpod-server`、`nx-console-open`、`nx-console-read`、`nx-console-lock`、`nx-console-lock-store`、`nx-console-vanish-watch`、`nx-console-restore`、`nx-resume-inject`、`nx-team-inject`、`nx-team-checks`、`nx-team-retry-inject`、`nx-team-run`、`nx-team-zen`、`nx-team-box`、`box-relay-cli`、`nx-team-git`、`nx-team-handoff-inject`、`nx-team-leader-run`、`nx-team-leader-mcp`、`nx-team-worker-mcp`、`nx-team-swarm-tools`、`nx-team-swarm-capacity`、`nx-team-leader-research-web`、`nx-team-leader-research-knowledge`、`nx-team-worktree-merge`、`nx-team-assistant-request`、`nx-team-models`、`nx-team-role-console`、`nx-team-handoff-choose`、`nx-team-root`、`nx-team-inputs`、`ws-auto-project`、`nx-team-board`、`nx-team-watch`、`nx-claude-usage`、`nx-codex-usage`、`nx-accounts`、`skills-deliver-box`、`notify-team`、`notify-commander`、`sec-cli-login`
@@ -265,7 +265,7 @@ AI。GPU・メモリの貸し借り（Resource Broker・スケジューラ）
 
 情報。各機械の送り箱（手元の SQLite・再送・重複の除去）・書く前の関所（判定シートを読むだけ）・MCP の道具 board_post/read/ask/claim・つまずきの台帳（出来事の指紋・1 日 1 回の送り・関門の添え書き・再発率と添え書きの効果。board/pitfalls.py）。板の正本は Noesis
 
-- ファイル（8 件）: `backend/app/board/`（8）
+- ファイル（13 件）: `backend/app/board/`（13）
 - 試験（backend 4 件）: `test_board.py`、`test_board_auto.py`、`test_board_pitfalls.py`、`test_skill_ledger.py`
 - 資料: `docs/HANDOFF-board-and-skills.md`、`docs/PLAN-board-and-skills.md`
 - ルートマップ（3 本）: `mcp-board`、`skills-ledger`、`ext-news-hub-link`

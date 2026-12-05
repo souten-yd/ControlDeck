@@ -391,6 +391,7 @@ def dispatch_team(team_id: str, rows: dict[str, dict] | None = None) -> int:
     """待ち（todo）のタスクを、決まりの範囲で空いた担い手へ割り当てて走らせる。始めた数を返す。"""
     started = 0
     team_swarm.advance(team_id)   # スウォーム: fanout の候補を作る・揃ったら採る（切なら何もしない）
+    _board_settle(team_id)        # 板の取得に乗せているとき、終わった仕事を板で閉じる（既定は切＝何もしない）
     for _ in range(32):
         team = _fresh(team_id)
         if team is None:
@@ -449,6 +450,9 @@ def dispatch_team(team_id: str, rows: dict[str, dict] | None = None) -> int:
         if chosen is None:
             return started
         task, member = chosen
+        held = _board_acquire(team, task, member)       # 板の取得に乗せるとき（既定は切＝none）。板が断った（skip）ときは待つ
+        if held == "skip":
+            return started
         try:
             if str(task.get("assignee") or "") != teams.member_key(member):
                 teams.update_task(team_id, task["id"], {"assignee": teams.member_key(member)}, "Nexarch")
@@ -459,6 +463,41 @@ def dispatch_team(team_id: str, rows: dict[str, dict] | None = None) -> int:
             logger.info("待ちのタスクを始められませんでした: %s", exc)
             return started
     return started
+
+
+def _board_acquire(team: dict, task: dict, member: dict) -> str:
+    """"linked"（板で取れた）・"skip"（板が断った: 次の見回りまで待つ）・"none"（板を使わない・使えない: 今まで通り）。切のときは import だけで返る。"""
+    from app.board import settings as board_settings
+
+    if not board_settings.swarm_claim():
+        return "none"
+    try:
+        from app.board import swarm_claim
+
+        res = swarm_claim.acquire(team, task, member)
+    except Exception:  # noqa: BLE001 - 板の不具合で Nexarch の配りを止めない
+        logger.exception("板の取得に失敗しました（今まで通り配ります）")
+        return "none"
+    if res["mode"] == "skip":
+        _wait_reasons[(team["id"], task["id"])] = res["reason"]
+    elif res["reason"]:
+        logger.info("#%s: %s", task["id"], res["reason"])
+    return res["mode"]
+
+
+def _board_settle(team_id: str) -> None:
+    from app.board import settings as board_settings
+
+    if not board_settings.swarm_claim():
+        return
+    try:
+        from app.board import swarm_claim
+
+        team = _fresh(team_id)
+        if team is not None:
+            swarm_claim.settle(team)
+    except Exception:  # noqa: BLE001
+        logger.exception("板の仕事を閉じられませんでした")
 
 
 def kick(team_id: str) -> int:
