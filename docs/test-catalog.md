@@ -4,7 +4,7 @@
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
 - backend: 414 ファイル、4598 テスト（目的の未記入 7 ファイル）
-- E2E: 198 spec、510 テスト
+- E2E: 199 spec、511 テスト
 
 ## backend（backend/tests）
 
@@ -7472,6 +7472,12 @@
 
 - 切り替え待ちの表示 (${width}px ${scheme})
 
+### frontend/e2e/models-tabs-scroll.spec.ts
+
+目的: Models のタブ（5 つ）は、スマホでも文字を切らずに出す（横へ送る）。2026-12-05 利用者「文字が潰れている」（LLM / V…・RunP…）。 */
+
+- Models のタブ ${width}px: 文字が切れずに読め、押せる大きさ
+
 ### frontend/e2e/navigation-layout.spec.ts
 
 目的: **未記入**
@@ -8180,7 +8186,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 612・試験 5108・目的の未記入 2（ラベル無しの従来の説明 177・対象を書いていない 406）
+- 試験ファイル 613・試験 5109・目的の未記入 2（ラベル無しの従来の説明 178・対象を書いていない 407）
 - 対象が消えた試験（統廃合の候補）: 26 件
 
   - `backend/tests/test_commander_team_defaults.py`: `api:PUT /commander/settings/team-default-values`（api の一覧に無い（消えた・改名した））
@@ -8232,7 +8238,7 @@
 | `llm-gateway` | 3 | 7 |
 | `logs` | 2 | 0 |
 | `memory` | 0 | 0 |
-| `models` | 15 | 94 |
+| `models` | 15 | 95 |
 | `news` | 1 | 30 |
 | `nexarch` | 5 | 36 |
 | `opencode` | 3 | 29 |
