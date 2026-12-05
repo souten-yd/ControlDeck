@@ -77,6 +77,23 @@ _lock = threading.Lock()
 _cache: tuple[float, dict] | None = None
 
 
+_write_lock = threading.Lock()
+
+
+def _atomic_write(path: Path, text: str) -> None:
+    """設定を一時ファイル経由で原子的に置き換える。一時ファイルは呼び出しごとに別名（固定の .tmp 名だと、同時に書く複数のスレッドが
+    互いの一時ファイルを rename し合い FileNotFoundError になった。台帳 #57）。書き込み全体も直列にして、後から来た方が確実に最後の内容になるようにする。"""
+    with _write_lock:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_name(f"{path.name}.{os.getpid()}.{threading.get_ident()}.{uuid.uuid4().hex[:8]}.tmp")
+        try:
+            tmp.write_text(text, encoding="utf-8")
+            os.chmod(tmp, 0o600)
+            tmp.replace(path)
+        finally:
+            tmp.unlink(missing_ok=True)
+
+
 def config_path() -> Path:
     return data_dir() / CONFIG_NAME
 
@@ -207,10 +224,7 @@ def save(cfg: dict) -> dict:
         if old != new and (target_root(old, require=False) / f"{shard}.sqlite3").exists():
             raise StorageError(f"db.{shard} は既にデータがあります。移すときは ./deck.sh knowledge-storage move-db を使ってください")
     path = config_path()
-    tmp = path.with_suffix(".tmp")
-    tmp.write_text(json.dumps(out, ensure_ascii=False, indent=1), encoding="utf-8")
-    os.chmod(tmp, 0o600)
-    tmp.replace(path)
+    _atomic_write(path, json.dumps(out, ensure_ascii=False, indent=1))
     with _lock:
         _cache = None
     return load()
@@ -271,10 +285,7 @@ def init_target(name: str) -> dict:
 def _write_raw(cfg: dict) -> None:
     global _cache
     path = config_path()
-    tmp = path.with_suffix(".tmp")
-    tmp.write_text(json.dumps(cfg, ensure_ascii=False, indent=1), encoding="utf-8")
-    os.chmod(tmp, 0o600)
-    tmp.replace(path)
+    _atomic_write(path, json.dumps(cfg, ensure_ascii=False, indent=1))
     with _lock:
         _cache = None
 
