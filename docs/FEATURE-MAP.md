@@ -5,7 +5,7 @@
 画面・API・ファイル・オプション機能がどの機能にも属さない、2 つの機能が同じパスを持つ、などは `./deck.sh feature-map --check`（dev-check の 1 項目）が落とす。
 関数単位の地図は作らない。同じ内容は画面（ルートマップの「機能」）と `GET /api/v1/feature-map` でも引ける。
 
-- 機能: 35 件、画面: 29 本、API: 938 本、ファイル: 963 件、資料: 104 件、オプション機能: 32 件、ルートマップのルート: 180 本
+- 機能: 35 件、画面: 29 本、API: 938 本、ファイル: 965 件、資料: 104 件、オプション機能: 32 件、ルートマップのルート: 180 本
 - どの機能にも属さない: API 0・画面 0・ファイル 0・オプション機能 0（資料 10・backend の試験 13・E2E 29 は持ち主が決まらないだけで不合格にしない）
 
 ## 開発
@@ -38,8 +38,8 @@
 
 | 機能 | 画面 | API | ファイル | 試験 | E2E | 資料 | ルート |
 |---|---|---|---|---|---|---|---|
-| 分散の掲示板（Noesis が正本）（`board`） | - | 0 | 6 | 3 | 0 | 2 | 3 |
-| News（`news`） | `/news`<br>`/news/sources`<br>`/news/read/:id` | 58 | 69 | 22 | 8 | 1 | 11 |
+| 分散の掲示板（Noesis が正本）（`board`） | - | 0 | 8 | 4 | 0 | 2 | 3 |
+| News（`news`） | `/news`<br>`/news/sources`<br>`/news/read/:id` | 58 | 69 | 23 | 8 | 1 | 11 |
 
 ## 管理
 
@@ -254,8 +254,8 @@ AI。GPU・メモリの貸し借り（Resource Broker・スケジューラ）
 
 情報。各機械の送り箱（手元の SQLite・再送・重複の除去）・書く前の関所（判定シートを読むだけ）・MCP の道具 board_post/read/ask/claim/pitfalls・つまずきの台帳（出来事の指紋・送り・引き・再発率。board/pitfalls.py）。板の正本は Noesis
 
-- ファイル（6 件）: `backend/app/board/`（6）
-- 試験（backend 3 件）: `test_board.py`、`test_board_pitfalls.py`、`test_skill_ledger.py`
+- ファイル（8 件）: `backend/app/board/`（8）
+- 試験（backend 4 件）: `test_board.py`、`test_board_auto.py`、`test_board_pitfalls.py`、`test_skill_ledger.py`
 - 資料: `docs/HANDOFF-board-and-skills.md`、`docs/PLAN-board-and-skills.md`
 - ルートマップ（3 本）: `mcp-board`、`skills-ledger`、`ext-news-hub-link`
 
@@ -266,7 +266,7 @@ AI。GPU・メモリの貸し借り（Resource Broker・スケジューラ）
 - 画面: `/news`（`frontend/src/pages/News.tsx`）、`/news/sources`（`frontend/src/pages/NewsSources.tsx`）、`/news/read/:id`（`frontend/src/pages/NewsReader.tsx`）
 - API（58 本）: `/news/archive`（1）、`/news/channels`（2）、`/news/digests`（3）、`/news/export`（1）、`/news/home`（1）、`/news/hub`（17）、`/news/images`（2）、`/news/items`（5）、`/news/llm-options`（1）、`/news/noesis`（7）、`/news/prefs`（2）、`/news/presets`（1）、`/news/profile`（1）、`/news/refresh`（1）、`/news/semantic`（1）、`/news/settings`（2）、`/news/sources`（9）、`/news/translate`（1）
 - ファイル（69 件）: `backend/app/news/`（36）、`frontend/src/api/`（2）、`frontend/src/features/news/`（22）、`frontend/src/features/news/noesis/`（5）、`frontend/src/pages/`（3）、`frontend/src/styles/`（1）
-- 試験（backend 22 件）: `test_board.py`、`test_board_pitfalls.py`、`test_hub_link_reuse.py`、`test_multi_noesis.py`、`test_news.py`、`test_news_catalog.py`、`test_news_channels.py`、`test_news_cpu_llm.py`、`test_news_hub_discovery.py`、`test_news_hub_link.py`、`test_news_imagegen.py`、`test_news_images_presets.py`、`test_news_noesis_view.py`、`test_news_prep_gnews_rank.py`、`test_news_probe.py`、`test_news_rag_llm.py`、`test_news_reader.py`、`test_noesis_docs_sync.py`、`test_noesis_migrate.py`、`test_noesis_replica.py`、`test_noesis_watch.py`、`test_skill_ledger.py`
+- 試験（backend 23 件）: `test_board.py`、`test_board_auto.py`、`test_board_pitfalls.py`、`test_hub_link_reuse.py`、`test_multi_noesis.py`、`test_news.py`、`test_news_catalog.py`、`test_news_channels.py`、`test_news_cpu_llm.py`、`test_news_hub_discovery.py`、`test_news_hub_link.py`、`test_news_imagegen.py`、`test_news_images_presets.py`、`test_news_noesis_view.py`、`test_news_prep_gnews_rank.py`、`test_news_probe.py`、`test_news_rag_llm.py`、`test_news_reader.py`、`test_noesis_docs_sync.py`、`test_noesis_migrate.py`、`test_noesis_replica.py`、`test_noesis_watch.py`、`test_skill_ledger.py`
 - E2E（8 件）: `news-digest-strip.spec.ts`、`news-noesis.spec.ts`、`news-prep.spec.ts`、`news-reader.spec.ts`、`news-sources-images.spec.ts`、`news-sources-manage.spec.ts`、`news-swipe.spec.ts`、`news.spec.ts`
 - 資料: `docs/design-news-channel.md`
 - ルートマップ（11 本）: `ui-api-news`、`ui-api-translate`、`llm-gw-news`、`llm-news-cpu`、`ext-news-sources`、`ext-news-hub-link`、`ext-hub-expand`、`ext-hub-key-seal`、`ext-news-hub-llm`、`notify-news`、`sec-hub-token`

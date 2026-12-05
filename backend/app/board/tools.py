@@ -13,7 +13,7 @@ from __future__ import annotations
 import logging
 from datetime import datetime, timedelta, timezone
 
-from app.board import guard, outbox
+from app.board import guard, heartbeat, outbox
 from app.news import hub_link, hub_route
 
 logger = logging.getLogger("control_deck.board.tools")
@@ -69,6 +69,7 @@ async def _write(kind: str, args: dict, body: dict, *, thread: str = "") -> dict
     import asyncio
 
     task_uid = str(args.get("task") or "") or None
+    heartbeat.touch(task_uid, args.get("token"))      # 書き込みも「生きている」印（自動の延長を続ける根拠）
     material = args.get("material") or outbox.class_of(task_uid)
     try:
         cls = guard.check_class(material)
@@ -221,11 +222,13 @@ def claim(args: dict) -> dict:
             if not res.get("task"):
                 return {"task": None, "note": "いま取れる仕事はありません（依存・担当の範囲・信頼で絞られます）"}
             d = res.get("definition") or {}
+            heartbeat.register(res["task"]["uid"], res["token"], int(args.get("lease_seconds") or 900))      # 期限の延長は係が自動で打つ（担い手が最近呼んでいる間だけ）
             return {"task": _task_view(res["task"]), "token": res["token"], "branch": res["branch"], "lease_until": res["lease_until"],
                     "definition": f"{MARK_INSTRUCTION}{_clip(d.get('goal'), DEFINITION_CHARS)}", "rules": "書き込み・延長・状態の変更には token を付ける。作業は branch で。区切りごとに checkpoint を書く。期限が切れる前に extend"}
         if not args.get("task") or args.get("token") is None:
             return error_result("task と token がありません", "board_claim で取った task と token を渡してください")
         uid = str(args["task"])
+        heartbeat.touch(uid, args["token"])
         if action == "extend":
             res = hub_link.call("POST", f"/board/tasks/{uid}/extend", json_body={"token": int(args["token"]), "lease_seconds": int(args.get("lease_seconds") or 900)}, timeout=CALL_TIMEOUT)
             return {"ok": True, "lease_until": res.get("lease_until")}
@@ -233,6 +236,8 @@ def claim(args: dict) -> dict:
         if to not in MOVES:
             return error_result(f"to が正しくありません: {to[:20]}", f"使えるのは {list(MOVES)}（resume=続きを別の担い手へ・giveup=大きすぎる/難しすぎる）")
         res = hub_link.call("POST", f"/board/tasks/{uid}/transition", json_body={"to": to, "token": int(args["token"]), "note": _clip(args.get("note"), 300)}, timeout=CALL_TIMEOUT)
+        if to in ("resume", "giveup", "failed"):
+            heartbeat.drop(uid)
         return {"ok": True, "state": res.get("state"), "attempts": res.get("attempts")}
     except (TypeError, ValueError):
         return error_result("token・lease_seconds は整数です", "board_claim の返事の token をそのまま渡してください")
