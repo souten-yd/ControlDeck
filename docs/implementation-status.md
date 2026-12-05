@@ -1,5 +1,13 @@
 # 実装状況
 
+## 2026-12-05 分散の掲示板 段 1 の最後の 3 つ（担当範囲の阻止・swarm の claim・env/cost）
+
+- 目的: 取得は助言でしかない（計画 6.3）ので担当外の編集を見張り、swarm の割り振りを板の取得に乗せられるようにし、仕事ごとの機械・モデル・費用を残す。既定は今まで通り（警告だけ・swarm は切）。
+- 担当範囲: `board/scope_hook.py`（標準ライブラリだけ・箱の Claude の PreToolUse。Edit・Write・apply_patch を読み、範囲外は warn〔警告を担い手の文脈へ〕か block〔deny〕）・`scope_guard.py`（範囲の登録 `data/board/scopes.json`・箱の参照フォルダへ配る・実行後の git 差分の監査）・`settings.py`（`scope_mode` warn 既定｜block｜off）。Claude は `--settings` の hooks（`team_runner._scope_hooks`）、OpenCode は権限プラグインの evaluate（`scopeCheck`・チャットの箱へ `CONTROLDECK_BOARD_SCOPE_DIR`）。Codex は hook なしで監査だけ。`board_claim` で仕事を取ると範囲を登録（ブランチ `task/<uid24>-<token>` で引く）、手放すと消える。
+- swarm: `board/swarm_claim.py` を `team_dispatch.dispatch_team` が（`swarm_claim` の入のときだけ）呼ぶ。`team_leader.py` は触っていない。`heartbeat.register(alive=…)` で、実行が走っている間は担い手が板の道具を呼ばなくても延長を続ける。
+- 記録: `board/run_record.py` を `team_runner._worker`（ロックの外・実行の終わり）が呼ぶ。env・cost・範囲外の message。
+- 試験: `backend/tests/test_board_scope_swarm.py`（29 件）。route-map の mcp-board にファイルと説明を追記。未確認: 実機の箱での hook の deny・swarm の往復・Codex の hook。
+
 ## 2026-12-05 分散の掲示板 段 1 の残り（ControlDeck 側: 関門・マージの自動の書き込みと延長の自動）
 
 - 目的: 日々の承認は 0 の決定どおり、人が打たなくても板に関門の結果と期限の延長が入るようにする。Noesis 側の画面・通知は Noesis の feat/board-ui（`docs/HANDOFF.md` の掲示板の節）。

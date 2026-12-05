@@ -1,0 +1,193 @@
+"""担当範囲の編集の阻止（計画 6.3）。掲示板の仕事を取った担い手が、その仕事の担当範囲（scope.paths）の外を編集しようとしたら警告する／止める。
+
+新しい関所を作らず、既にある 2 つの仕組みに乗せる:
+- **hooks（箱の Claude Code の PreToolUse）**: 実行ごとの設定（`--settings`）へ `scope_hook.py` を足す。フォルダは箱へ読み取りで見せる実行の sock_dir の下なので、担い手は書き換えられない。
+  OpenCode はチャットの箱の権限プラグイン（`plugins/controldeck-permission`）の evaluate が同じフォルダの約束（active.json・<uid24>.json・config.json）を読む。
+  Codex（0.174）にも PreToolUse の hook はあるが、設定の形と hook の信頼の確認が実機で確かめられていないので入れない（下の監査が拾う）。
+- **実行後の差分の監査（`audit`）**: git の差分（コミット済み＋未コミット）を担当範囲と照らす。Claude・Codex・OpenCode のどれでも、シェルでの書き込みも拾う。
+  外れたものは `run_record.after_run` が板へ message（scope_violation）で記録する。モード `block` でも、実行後の監査は記録だけ（巻き戻しはしない）。
+- 既定は警告（`board/settings.scope_mode` = warn。記録だけ）。`block` で hook が deny する。`off` で何もしない。
+- 担当範囲の引き方: 実行に結び付けた固定の範囲（swarm の claim・`active.json`）か、担い手が自分で board_claim した仕事（ブランチ `task/<uid24>-<token>`・`<uid24>.json`）。
+  範囲の登録は `data/board/scopes.json`（再起動で消えない）。仕事を手放す・失敗・期限切れで消す。
+"""
+from __future__ import annotations
+
+import json
+import logging
+import os
+import shutil
+import subprocess
+import threading
+from pathlib import Path
+
+from app.board import scope_hook, settings
+from app.config import data_dir
+
+logger = logging.getLogger("control_deck.board.scope")
+
+HOOK_TOOLS = "Edit|Write|MultiEdit|NotebookEdit"
+SCOPE_DIR_NAME = "board-scope"
+_lock = threading.Lock()
+_extra_dirs: set[str] = set()      # 箱の実行の外に置く参照フォルダ（OpenCode のチャットの箱など）。メモリだけ
+in_scope = scope_hook.in_scope
+
+
+def _path() -> Path:
+    return data_dir() / "board" / "scopes.json"
+
+
+def _load() -> dict:
+    try:
+        raw = json.loads(_path().read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return raw if isinstance(raw, dict) else {}
+
+
+def _save(data: dict) -> None:
+    p = _path()
+    p.parent.mkdir(parents=True, exist_ok=True)
+    tmp = p.with_suffix(".tmp")
+    tmp.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+    os.replace(tmp, p)
+
+
+def clean_paths(scope: object) -> list[str]:
+    raw = scope.get("paths") if isinstance(scope, dict) else scope
+    return [str(p).strip() for p in (raw or []) if isinstance(p, str) and p.strip()][:50]
+
+
+def register(task_uid: str, token: object, scope: object) -> None:
+    """仕事を取った（board_claim・swarm の claim）。範囲を覚えて、動いている箱へ配る。"""
+    if not task_uid:
+        return
+    with _lock:
+        data = _load()
+        data[task_uid[:24]] = {"uid": task_uid, "token": int(token) if str(token).lstrip("-").isdigit() else 0, "paths": clean_paths(scope)}
+        _save(data)
+    publish()
+
+
+def drop(task_uid: object) -> None:
+    key = str(task_uid or "")[:24]
+    if not key:
+        return
+    with _lock:
+        data = _load()
+        if data.pop(key, None) is None:
+            return
+        _save(data)
+    for d in scope_dirs():
+        (d / f"{key}.json").unlink(missing_ok=True)
+
+
+def lookup(task_uid: object) -> dict | None:
+    return _load().get(str(task_uid or "")[:24])
+
+
+def lookup_by_branch(branch: str) -> dict | None:
+    m = scope_hook.BRANCH.match(branch or "")
+    return _load().get(m.group(1)) if m else None
+
+
+def add_dir(path: Path) -> None:
+    """箱の外の参照フォルダを登録する（OpenCode のチャットの箱）。作って最新の内容を配る。"""
+    path.mkdir(parents=True, exist_ok=True)
+    _extra_dirs.add(str(path))
+    publish()
+
+
+def scope_dirs() -> list[Path]:
+    from app.maintenance import cli_box
+
+    out = [Path(p) for p in _extra_dirs]
+    try:
+        out += [d for d in cli_box.root().glob(f"*/sock/{SCOPE_DIR_NAME}") if d.is_dir()]
+    except OSError:
+        pass
+    return out
+
+
+def _write(path: Path, data: dict) -> None:
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+    os.replace(tmp, path)
+
+
+def publish() -> int:
+    """登録してある範囲とモードを、動いている箱の参照フォルダへ書く。書いたフォルダの数を返す。"""
+    scopes, mode, n = _load(), settings.scope_mode(), 0
+    for d in scope_dirs():
+        try:
+            _write(d / "config.json", {"mode": mode})
+            keep = set()
+            for key, item in scopes.items():
+                _write(d / f"{key}.json", {"uid": item["uid"], "paths": item["paths"]})
+                keep.add(f"{key}.json")
+            for old in d.glob("*.json"):      # 取り消した仕事の範囲を消す
+                if old.name not in keep and old.name not in ("config.json", "active.json"):
+                    old.unlink(missing_ok=True)
+            n += 1
+        except OSError:
+            logger.info("担当範囲を箱へ書けませんでした: %s", d)
+    return n
+
+
+def stage(sock_dir: Path, scope: object = None) -> dict:
+    """実行の箱へ hook を用意する（実行の sock_dir の下）。Claude の `--settings` へ足す hooks の辞書を返す（モードが off・python が無ければ空）。
+    scope があれば（swarm の claim など）固定の範囲 active.json にする。"""
+    mode = settings.scope_mode()
+    if mode == "off":
+        return {}
+    d = sock_dir / SCOPE_DIR_NAME
+    d.mkdir(mode=0o700, exist_ok=True)
+    script = d / "scope_hook.py"
+    shutil.copyfile(Path(scope_hook.__file__), script)
+    if scope is not None:
+        _write(d / "active.json", {"paths": clean_paths(scope)})
+    publish()
+    _write(d / "config.json", {"mode": mode})
+    return {"hooks": {"PreToolUse": [{"matcher": HOOK_TOOLS, "hooks": [{"type": "command", "command": f"/usr/bin/python3 {script} {d}", "timeout": 10}]}]}}
+
+
+# ---- 実行後の監査 ----
+
+def _git(cwd: Path, *args: str) -> list[str]:
+    try:
+        out = subprocess.run(["git", "-C", str(cwd), *args], capture_output=True, text=True, timeout=20, check=False)
+    except (OSError, subprocess.SubprocessError):
+        return []
+    return [line for line in out.stdout.splitlines() if line.strip()]
+
+
+def branch_of(cwd: Path) -> str:
+    return next(iter(_git(cwd, "symbolic-ref", "--short", "-q", "HEAD")), "")
+
+
+def changed_files(cwd: Path) -> list[str]:
+    """作業場で変わったファイル（未コミット＋ベース〔origin/main か main〕からのコミット済み）。"""
+    files = {line[3:].split(" -> ")[-1].strip().strip('"') for line in _git(cwd, "status", "--porcelain")}
+    for base in ("origin/main", "main"):
+        found = _git(cwd, "merge-base", "HEAD", base)
+        if found:
+            files |= set(_git(cwd, "diff", "--name-only", f"{found[0]}..HEAD"))
+            break
+    return sorted(f for f in files if f)
+
+
+def audit(cwd: Path, paths: list[str]) -> list[str]:
+    """担当範囲（paths）の外で変わったファイル。paths が空なら制限なし。"""
+    if not paths:
+        return []
+    return [f for f in changed_files(cwd) if not scope_hook.in_scope(paths, f)]
+
+
+# ---- OpenCode のチャットの箱（権限プラグインが読む） ----
+
+def opencode_env(config_dir: Path) -> dict[str, str]:
+    """OpenCode のチャットの箱へ渡す環境変数（権限プラグインが担当範囲を引く）。モードが off なら空。"""
+    if settings.scope_mode() == "off":
+        return {}
+    d = config_dir / SCOPE_DIR_NAME
+    add_dir(d)
+    return {"CONTROLDECK_BOARD_SCOPE_DIR": str(d)}
