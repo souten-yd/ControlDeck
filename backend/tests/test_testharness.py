@@ -248,7 +248,10 @@ def test_sweep_stops_a_stale_scope_but_not_a_live_runs_scope(tmp_path):
         unit = f"thunit-sweep-{name}"
         subprocess.Popen(["systemd-run", "--user", "--scope", "--collect", "--quiet", f"--unit={unit}", "sleep", "120"], stdin=subprocess.DEVNULL)
         units[name] = unit
-    time.sleep(1.5)
+    deadline = time.monotonic() + 20      # 固定の 1.5 秒待ちだと、負荷で scope の作成が遅れて「止める対象がまだ無い」ことがあった（台帳 #50）
+    while time.monotonic() < deadline and not all(cordon.scope_active(u) for u in units.values()):
+        time.sleep(0.2)
+    assert all(cordon.scope_active(u) for u in units.values()), "systemd-run の scope が立たない"
     cordon.register_live(store, "live", scope="thunit-sweep-live", tmp_root=None)
     try:
         result = sweep.sweep(store, policy, grace=2, base_tmp=tmp_path / "none", log=lambda _l: None, only_pids=frozenset())

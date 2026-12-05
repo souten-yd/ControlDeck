@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import re
+import random
 import time
 from typing import Any
 
@@ -262,6 +263,9 @@ def _operate_once(
     }
 
 
+_OPERATE_ATTEMPTS = 30
+
+
 def operate(
     *, workflow_id: int, execution_id: int | None, node_id: str, operation: str,
     namespace: str, key: str, value: Any = None, value_type: str = "auto",
@@ -269,7 +273,10 @@ def operate(
     sensitive_values: set[str] | None = None,
 ) -> dict[str, Any]:
     """Retry internal CAS/SQLite contention; explicit expected-version conflicts fail immediately."""
-    for attempt in range(7):
+    # 同じキーへ多数が同時に書くと CAS（version 比較）の負けが続く。以前は 7 回・合計 約 140ms で諦め、全体実行の負荷の中で
+    # 運の悪い 1 本が「競合しました」で落ちた（台帳 #51）。回数を増やし、待ちに乱数を混ぜて同じ順で当たり続けないようにする。
+    last = _OPERATE_ATTEMPTS - 1
+    for attempt in range(_OPERATE_ATTEMPTS):
         try:
             return _operate_once(
                 workflow_id=workflow_id, execution_id=execution_id, node_id=node_id,
@@ -278,10 +285,10 @@ def operate(
                 sensitive_values=sensitive_values,
             )
         except (IntegrityError, _ConcurrentWrite):
-            if attempt == 6:
+            if attempt == last:
                 raise WorkflowStateError("stateの同時更新が競合しました。再試行してください")
         except OperationalError as exc:
-            if "locked" not in str(exc).lower() or attempt == 6:
+            if "locked" not in str(exc).lower() or attempt == last:
                 raise WorkflowStateError("stateを更新できませんでした") from exc
-        time.sleep(0.005 * (attempt + 1))
+        time.sleep(0.005 * min(attempt + 1, 8) * (0.5 + random.random()))
     raise WorkflowStateError("stateを更新できませんでした")

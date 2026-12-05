@@ -9,6 +9,16 @@
 
 ---
 
+## [対応中] 全体実行でだけ揺れる試験の束 その 2（2026-12-05）
+- **経緯**: #967 の続き。台帳に残る揺れを根本原因ごとに束ねた。
+- **束 A（早期に直っていた・閉じた）**: #35・#36・#37（`test_web_crawl`）は `asyncio.sleep` 全体を差し替えて裏の処理の待ち（30 秒など）まで数えていたのが原因。#860 の `crawl_http._sleep` の継ぎ目と `jobs.is_shutting_down` の固定で直っていた。#3・#33・#38・#39・#42・#44・#47・#48・#52・#34 は作業中ブランチの一時の失敗で、main の単独と全体実行で合格。#27・#31（e2e）は main で 7 件全合格。
+- **束 B（試験の順序・合図の取り違え）**: #4 は `test_terminal_acquire_async_opens_connection_off_loop` が同じ鍵へ世代 1・2 を同時に出し、先に付く方を OS の眠りの順に任せていた（世代 2 が先だと世代 1 の attach が `stale connection generation`）。1 本目の open が済むまで 2 本目を返さない合図（Event）で終わる順を固定。#7 は `test_durable_delay_...` が `recover_paused_workflows_once()` の戻り値 == 1 を見ていたが、セッションの回復の周期が先に拾う・前の試験の再開待ちを一緒に拾うと 0 や 2 になる。数えずに「この実行が再開され承認待ちへ進む」ことだけを見る。
+- **束 C（待ちの固定・共有の状態）**: #50 `systemd-run` の scope が立つまでの固定 1.5 秒待ち → 立つまで最大 20 秒ポーリング。#40 `watch.tick` の「通知は 1 日 1 回」の印（`patent_meta.notices_day`）と使い回された案件番号の送信済み記録が前の試験の残りで、最初の tick が 0 件 → 試験の前に空ける。#45 `monkeypatch.setattr(maya_s.subprocess, "run", ...)` が標準の subprocess を全スレッドで差し替え、裏のスレッドの subprocess.run まで偽物になる → 差し替えを試験のスレッドだけに効かせる代理（`_ThreadScopedSubprocess`）。
+- **束 D（製品）**: #51 `workflows/state.py` の `operate` は同じキーへの CAS で 7 回・約 140ms で諦め、全体実行の負荷で運の悪い 1 本が「競合しました」で落ちた → 30 回・乱数つきの待ちへ。
+- **#56・#7・#5（原因を特定）**: 診断（`engine.recovery_state` を event loop ごとに記録）つきの全体実行で、セッションの `pause_recovery_loop` が `fake_sleep`（`tests/test_news_rag_llm.py:499`）の CancelledError で死んでいたと特定した。`test_news_rag_llm` の 2 つの試験が `monkeypatch.setattr(service.asyncio, "sleep", fake_sleep)` で asyncio モジュールそのものをプロセス全体で差し替え、試験の間にセッションの常駐の周期の `asyncio.sleep(1)` が fake_sleep（0 以外なら CancelledError）に当たって周期が静かに終わった。以後の全体実行では delay・承認の期限を誰も拾わず、`test_pc_state_recovery_sample_persists_progress` が WAITING のまま落ち、その取り残しを #7 の `test_durable_delay_...` が拾って件数が 2 になった（#5 の outputs 欠けも同じ連鎖の疑い）。直し: 差し替えを対象モジュールの `asyncio` 名だけ（sleep だけ違う代理）に閉じる `_patch_module_sleep`。製品側は、内側の取り消しで周期が死なないよう `pause_recovery_loop` が `task.cancelling()` で区別するようにし、生死の記録を残す。同じ型（asyncio.sleep の全体差し替え）の `test_opencode_chat_server` は他の待ちを素通しするので残した。#9 は 409 の理由（detail）を assert の文に残す。
+- **未再現（そのまま・閉じていない）**: #43（`test_swap_scheduler` の「載っていないのに実行」。CPU を 8 本回しても出ない。12/03 以降スケジューラは変更なし）・#46（試験名が今は存在しない。未ログインの試験が認証を通ってファイルを探した形で、認証の大域の状態の残りを疑う）・#49（`test_opencode_recovery` の `recovery._command` の AsyncMock が背景の復旧の task から呼ばれ unpack で落ちた形）。
+- **担当**: Claude。
+
 ## [対応中] 全体実行でだけ揺れる試験の束（2026-12-05）
 - **経緯**: 試験の台帳 #56〜#59 が全体実行（`./deck.sh test`）でだけ落ちた（単独は合格）。
 - **束 1（固定の一時ファイル名）= #57 解決**: `app/knowledge/storage.py` の `save`・`_write_raw` が固定の `knowledge-storage.tmp` へ書いて rename しており、`store_root(LOCAL)` → `init_target` が複数のスレッドから同時に走ると一方の rename が FileNotFoundError になった。呼び出しごとに別名の一時ファイル＋書き込みの直列化（`_atomic_write`）へ直した。製品の不具合。試験: `test_concurrent_config_writes_do_not_collide_on_tmp_name`。
