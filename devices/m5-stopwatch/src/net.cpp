@@ -2,6 +2,8 @@
 #include <HTTPClient.h>
 #include <WiFi.h>
 #include <WiFiClientSecure.h>
+#include <Update.h>
+#include <mbedtls/sha256.h>
 
 namespace net {
 namespace {
@@ -28,6 +30,7 @@ String detailOf(const String &body, int code) {
 void authorize(HTTPClient &http, const Settings &s) {
   http.addHeader("Authorization", "Bearer " + s.key);
   http.addHeader("User-Agent", String("ControlDeckCompanion/") + FIRMWARE);
+  http.addHeader("X-Firmware", FIRMWARE);   // 名乗った版を ControlDeck が控える（画面の「今の版」）
 }
 }  // namespace
 
@@ -88,7 +91,7 @@ Reply talk(const Settings &s, const uint8_t *pcm, size_t bytes) {
     r.error = "ControlDeck の住所が正しくありません";
     return r;
   }
-  http.setTimeout(120000);  // 認識と返事は数十秒かかることがある
+  http.setTimeout(65000);  // 認識と返事は数十秒かかることがある（HTTPClient の上限は 65535ms。16 bit）
   http.addHeader("Content-Type", "application/octet-stream");
   authorize(http, s);
   r.status = http.POST(const_cast<uint8_t *>(pcm), bytes);
@@ -141,6 +144,15 @@ Status status(const Settings &s) {
   st.jobs = doc["jobs_running"] | 0;
   st.lastReply = String((const char *)(doc["last_reply"] | ""));
   st.speech = doc["speech"] | false;
+  st.shotRequested = doc["shot_requested"] | false;
+  if (doc["firmware"].is<JsonObject>()) {
+    st.fw.available = true;
+    st.fw.version = String((const char *)(doc["firmware"]["version"] | ""));
+    st.fw.sha256 = String((const char *)(doc["firmware"]["sha256"] | ""));
+    st.fw.size = doc["firmware"]["size"] | 0;
+    st.fw.force = doc["firmware"]["force"] | false;
+    if (!st.fw.version.length() || st.fw.sha256.length() != 64 || st.fw.size < 65536) st.fw = FwOffer();
+  }
   st.ok = true;
   return st;
 }
@@ -166,6 +178,107 @@ int history(const Settings &s, Message *out, int maxCount) {
     n++;
   }
   return n;
+}
+
+bool postDiag(const Settings &s, const String &json) {
+  HTTPClient http;
+  if (!beginHttp(http, apiUrl(s, "/diag"))) return false;
+  http.setTimeout(10000);
+  http.addHeader("Content-Type", "application/json");
+  authorize(http, s);
+  int code = http.POST(json);
+  http.end();
+  return code == 202;
+}
+
+bool postScreenshot(const Settings &s, const uint8_t *png, size_t bytes) {
+  HTTPClient http;
+  if (!beginHttp(http, apiUrl(s, "/screenshot"))) return false;
+  http.setTimeout(15000);
+  http.addHeader("Content-Type", "image/png");
+  authorize(http, s);
+  int code = http.POST(const_cast<uint8_t *>(png), bytes);
+  http.end();
+  return code == 201;
+}
+
+bool downloadFirmware(const Settings &s, const FwOffer &offer, void (*progress)(float), String &error) {
+  HTTPClient http;
+  if (!beginHttp(http, apiUrl(s, "/firmware/bin"))) {
+    error = "住所が正しくありません";
+    return false;
+  }
+  http.setTimeout(30000);
+  authorize(http, s);
+  int code = http.GET();
+  if (code != 200) {
+    String resp = code > 0 ? http.getString() : String();
+    error = detailOf(resp, code);
+    http.end();
+    return false;
+  }
+  int size = http.getSize();
+  if (size <= 0 || (size_t)size != offer.size) {
+    error = "ファームウェアの大きさが知らされた値と違います";
+    http.end();
+    return false;
+  }
+  if (!Update.begin(size, U_FLASH)) {   // ota の空いている面へ（いま動いている面は触らない）
+    error = String("書き込み先を開けません: ") + Update.errorString();
+    http.end();
+    return false;
+  }
+  mbedtls_sha256_context ctx;
+  mbedtls_sha256_init(&ctx);
+  mbedtls_sha256_starts(&ctx, 0);
+  WiFiClient *stream = http.getStreamPtr();
+  static uint8_t buf[2048];
+  size_t got = 0;
+  uint32_t last = millis();
+  bool ok = true;
+  while (got < (size_t)size) {
+    int avail = stream->available();
+    if (avail > 0) {
+      int n = stream->readBytes(buf, min((size_t)avail, min(sizeof(buf), (size_t)size - got)));
+      if (n <= 0) continue;
+      mbedtls_sha256_update(&ctx, buf, n);
+      if (Update.write(buf, n) != (size_t)n) {
+        error = String("書き込みに失敗: ") + Update.errorString();
+        ok = false;
+        break;
+      }
+      got += n;
+      last = millis();
+      if (progress) progress((float)got / size);
+    } else if (!stream->connected() || millis() - last > 20000) {
+      error = "取得が途中で切れました";
+      ok = false;
+      break;
+    } else {
+      delay(2);
+    }
+  }
+  http.end();
+  uint8_t digest[32];
+  mbedtls_sha256_finish(&ctx, digest);
+  mbedtls_sha256_free(&ctx);
+  if (ok) {
+    char hex[65];
+    for (int i = 0; i < 32; i++) sprintf(hex + i * 2, "%02x", digest[i]);
+    if (!String(hex).equalsIgnoreCase(offer.sha256)) {
+      error = "sha256 が合いません（破棄しました）";
+      ok = false;
+    }
+  }
+  if (!ok) {
+    Update.abort();    // 切り替えない。いまの面のまま
+    return false;
+  }
+  if (!Update.end(false)) {   // 画像の検査に通ったときだけ、次の起動の面を切り替える
+    error = String("画像の検査に失敗: ") + Update.errorString();
+    return false;
+  }
+  return true;
 }
 
 int16_t *speechChunk(const Settings &s, const String &turn, int index, size_t &samples, uint32_t &rate, String &error) {

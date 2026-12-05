@@ -34,7 +34,7 @@ StopWatch ──(Wi-Fi・必要なときだけ)── ControlDeck /api/v1/compan
 | 機器の鍵で触れる範囲 | `/companion/device/*` の 6 本だけ。他の API は Cookie のセッションしか見ないので 401（試験で確認）。機器側の口は CSRF の対象外（Bearer で Cookie を読まない）、画面側の口（番号・一覧・取り消し）は対象のまま |
 | 守る資料 | 機器の会話は**道具・資料検索・Web・OpenCode を使わない**直接の LLM 呼び出し。守る資料（規格・未公開特許）へ触れる道が無い |
 | クラウド | 行き先は `security/offline.local_target` でローカルの LLM に限る。機器からは変えられない |
-| 秘密の会話 | 持ち主が機器の会話に秘密の印を付けたら、その会話は機器へ返さず（履歴も LLM にも渡さず）、新しい会話へ替える |
+| 秘密の会話 | **変更（2026-12-05 利用者「ウォッチコンパニオンは秘密情報を渡していい。ローカル、私が使うだけなので」）**: 秘密の印が付いた機器の会話も機器へ返し、続けてよい（履歴も LLM の文脈に使う）。行き先は変わらず `offline.local_target` でローカルの LLM だけ（クラウドへは出ない・機器から変えられない）。守る資料（規格・未公開の特許・本など）を AI に渡す扱いは判定シートの決まりのまま。機器の会話は資料を引かないので、判定シートの外の道は増えない |
 | 他の会話 | 機器は自分の会話の、機器が話した分の発言だけを履歴にする（持ち主が PC から足した発言は使わない） |
 | 録音 | ディスクへ残さない（ASR の一時フォルダは処理後に消える）。30 秒まで・1 分 12 回まで |
 | 持ち主の権限 | `workflows.run` を失う・無効にすると機器も使えない |
@@ -80,9 +80,65 @@ pio run -e m5-stopwatch -t upload --upload-port /dev/ttyACM0
 
 ## 6. 未対応・限界
 
+- OTA は実機で未確認（サーバーの口・ビルドのみ）。巻き戻しの実機試験は未実施。
 - **実機で未確認**: 画面の見え方・A/B ボタンがどちらの物理ボタンか・マイクの音量・スピーカーの音量と音質・振動の強さ・電池の持ち。コンパイルが通っただけ。
 - https は証明書を確かめない（`setInsecure`）。http も含め、鍵は LAN の中を平文か未検証の TLS で流れる。家の LAN の中だけで使う前提。固定（ピン留め）は今後。
 - 待ち受けの消費電力: ライトスリープ・ボタンでの起床・ウェイクワード・常時表示は未対応。
 - 読み上げはサーバーで合成するので、返事の後に数秒の間がある。区切りごとに先読みして短くしている。
 - 認識の言語は ASR の設定（日英自動）に従う。機器から設定は変えられない。
 - 画面の表示の自動試験なし（ホストでの描画の試験は未作成）。サーバー側の口の試験（`test_companion.py`）のみ。
+
+## 7. ファームウェアの更新（OTA。2026-12-05 追加）
+
+### 7.1 置き場（決定: data の下）
+`data/companion/firmware/m5-stopwatch.bin` と `.json`（版・sha256・大きさ・登録時刻）。**Release の資産にはしない**: ビルドはこの PC（PlatformIO）で行い、GitHub を通さず管理者が載せるだけでよく、本体の更新・取り込みに左右されないため。登録は管理者（`settings.manage`）の `PUT /api/v1/companion/firmware?version=0.2.0`（`firmware.bin` をそのまま本文に）。ESP32 のアプリ（先頭 0xE9）・64KiB〜4MiB・版は 1.2.3 の形・今より古い版は拒否。監査 `companion.firmware.publish`。
+```
+curl -sS -X PUT -H "X-Requested-With: ControlDeck" -H "Content-Type: application/octet-stream" --cookie <ログイン> \
+  --data-binary @devices/m5-stopwatch/.pio/build/m5-stopwatch/firmware.bin "http://localhost:8765/api/v1/companion/firmware?version=0.2.0"
+```
+ファームの版は `platformio.ini` の `-DFW_VERSION="x.y.z"`（上げたらビルドして登録する）。
+
+### 7.2 流れ
+1. 機器は ControlDeck を呼ぶたびに `X-Firmware: <版>` を名乗る → ControlDeck が機器ごとに控える（画面の「今の版」）。
+2. `GET /device/status` の `firmware`（無ければ新しい版なし）: `{version, size, sha256, force}`。`force` は画面の「更新する」が押されている印。
+3. 機器は起きたとき・状態の更新のとき（5 分に 1 回まで）に受け取り、条件を満たせば更新する。条件: 充電中、または電池 50% 以上（`force` のときは 20% 以上か充電中）。
+4. `GET /device/firmware/bin`（機器の鍵・監査 `companion.firmware.download`）を取りながら、**いま動いている面ではない ota の空き面**へ `Update` で書き、同時に sha256 を数える。大きさ・sha256 が知らせた値と違えば `Update.abort()`（切り替えない）。合えば `Update.end()` が次の起動の面を切り替え、再起動する。
+5. 新しい面は「確認待ち」（`ESP_OTA_IMG_PENDING_VERIFY`）で起動する。ControlDeck と話せた（状態の取得が成功）か、60 秒落ちずに動いたら `esp_ota_mark_app_valid_cancel_rollback()` で正常にする。
+6. 画面（Settings › アカウント › コンパニオン機器）に「ファーム 今の版・新しい版」と「更新する」（`POST /companion/devices/{id}/update`。次に機器が起きたとき `force` で入る）。機器が新しい版を名乗ったら要求は消える。
+
+### 7.3 失敗したとき
+| 失敗 | 結果 |
+|---|---|
+| 取得が途中で切れた・書き込み失敗・sha256 不一致 | 切り替えない（いまの面のまま）。画面に「更新に失敗しました: 理由」。同じ版は再起動か「更新する」まで繰り返さない |
+| 新しい版が起動してすぐクラッシュ・ウォッチドッグ・電源断 | 正常の印が無いので、**ブートローダーが前の面へ戻す**（`CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE` はこの核のビルド済みブートローダー qio_opi で有効なのを確認済み。Arduino の既定の「起動直後に正常」を `verifyRollbackLater()` で止めた） |
+| 起動はするが ControlDeck と話せない（Wi-Fi 圏外など） | 60 秒動けば正常にする（巻き戻さない）。話せない原因は版ではなく環境のことが多いため。設定ページ（B 長押し）は使える |
+| 書き込み中に電源を失う | 空き面だけを書いているので、いまの面は無事（切り替え前） |
+| 巻き戻らないほど壊れた版を配った | ControlDeck に直した版を（より新しい版番号で）登録する。機器が動けなければ USB で書く（4 章） |
+
+初回（OTA を含む版）は USB で書く（司令塔）。パーティションは `default_16MB.csv`（app0・app1 が各 6.5MB・otadata あり）で、現行の機器と同じ。
+
+### 7.4 今回直した不具合
+`/device/talk` の `HTTPClient::setTimeout(120000)` は 16 ビットで 54464ms に丸められていた。上限の 65000ms に明示。返事に 65 秒以上かかると機器側が切れる（サーバーは処理を続け会話には残る）。
+
+## 8. 診断と画面の写し（2026-12-05 追加）
+
+利用者「私がいちいち画面を見なくてもいいように診断機能みたいなのを入れて Wi-Fi でデータ取れるように」。
+
+### 8.1 診断の送り
+- 機器は**状態の更新のついで**（同じ起床・同じ接続。追加の起床は増やさない）に `POST /device/diag`（機器の鍵）で JSON を送る。サーバーは知っている項目だけ残し（`diag._KEYS`）、文字は 160 字・1 件 8KiB までに切る。話した内容・Wi-Fi のパスワード・鍵は項目に無い。
+- 項目: `fw`・`uptime_s`・`reset`（前回のリセットの理由: poweron / software / panic / int_wdt / task_wdt / wdt / brownout …）・`panic`（パニックなら coredump の要約: 落ちたタスク・pc・バックトレース 12 件。送れたら coredump を消す）・`battery`（mv・pct・charging）・`wifi`（rssi・connect_s＝つながるまでの秒・fail＝失敗の回数）・`mem`（heap・heap_min・psram）・`screen`（on・dim・mode）・`rec`（最後の録音の長さ ms・ピーク・送信の成否）・`play`（最後の読み上げの成否・取れた区切り／全体）・`errors`（直近 50 件のリングバッファ。起動してからの秒と 80 字の文）・`ota`（none / downloading / installed / failed ＋版・確認待ちか）。
+- 置き場: `data/companion/diag/<機器 id>.json`（機器ごとに直近 50 件。1 件 8KiB 以下＝最大でも約 400KB。古いものから捨てる）。
+- 限界: エラーの記録は RAM なので再起動で消える（直前のリセットの理由と coredump の要約は残る）。coredump は `default_16MB.csv` の coredump 領域（64KB）に入る分だけ。
+
+### 8.2 画面の写し
+- 調べた結果: CO5300 の QSPI は書き込み専用の想定で、`readRect` で画面から読み戻す道は使わない。代わりに、**この版の UI は画面を必ずスプライト `cv`（466×466・PSRAM）へ描いてから `pushSprite` する作り**なので、今の画面は常に `cv` に残っている。写しはその `cv` を半分（233×233）に縮めて `createPng` で PNG にする（UI は黒地が多く数 KB〜数十 KB）。作りを寄せる必要は無かった。
+- 流れ: 管理者が画面の「画面を撮る」（`POST /companion/devices/{id}/screenshot`）→ 印が付く → 機器が次に状態を更新したとき `status.shot_requested: true` を見て、画面を出した後に `POST /device/screenshot`（頼まれていなければ 409 で受けない）→ `data/companion/shots/<id>.png`（最新の 1 枚だけ）。
+- 秘密の会話を表示中でも写る。写しの行き先は ControlDeck の `data` の中だけで、取れるのは管理者の Cookie の API（`GET /companion/devices/{id}/screenshot`・`no-store`）だけ。外へ出す道は作っていない。
+
+### 8.3 読み口（1 つに集約）
+- 読む関数は `app/companion/diag.py` の `read_device(device_id, limit)` **1 つ**。管理者の API（`GET /companion/devices/{id}/diag?limit=N`）・Settings の「詳細」（電池・Wi-Fi・メモリ・稼働・最後のエラー・OTA・写し）・司令塔（本番の venv の中から `from app.companion import diag; diag.read_device("<id>")`）がこの 1 つを使う。返す形: `summary`（最新の要約）・`reports`（古い順）・`screenshot`（大きさ・撮った時刻）・`shot_requested`。
+- 画像は `diag.shot_path(<id>)` のファイルをそのまま読む。
+- 権限: 診断・写しの API は `settings.manage`（管理者）。機器の鍵では読めない（試験で 401）。
+
+### 8.4 未検証
+実機での `createPng`・`pushRotateZoom` の縮小の見え方・PNG の大きさ、coredump の要約の取得、電池の電圧の値は実機でしか確かめられない（コンパイルのみ）。

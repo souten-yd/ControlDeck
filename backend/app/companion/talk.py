@@ -4,7 +4,9 @@
 - 会話は機器ごとの 1 つ（持ち主の会話一覧に「機器: 名前」で出る）。機器は他の会話を読めない・選べない。
 - 機器の会話は **道具・資料検索・Web・OpenCode を使わない**直接の LLM 呼び出し（chat_router._llm）。守る資料（規格・未公開特許）へ
   触れる道が無い。行き先は security/offline.local_target でローカルの LLM に限る（クラウドへは出ない。機器からは変えられない）。
-- 持ち主が会話に秘密の印を付けた場合は、その会話を機器へ返さず新しい会話へ替える（秘密の会話の中身を機器へ出さない）。
+- 秘密の印が付いた会話も機器へ返し、続けてよい（利用者 2026-12-05「ウォッチコンパニオンは秘密情報を渡していい。ローカル、私が使うだけなので」）。
+  ただし行き先は上のとおり手元の LLM だけ（クラウドへは出ない・機器から変えられない）。守る資料を AI に渡す扱いは判定シートの決まりのまま
+  （機器の会話は資料を引かないので、判定シートの外の道は増えない）。
 - 音声は 16 kHz・16 bit・1 ch。認識と合成は既存の ASR・TTS（設定の選択に従う）。録音はディスクに残さない
   （ASR の一時フォルダは処理後に消える）。
 """
@@ -172,11 +174,11 @@ def _is_device_message(m: ChatMessage, device_id: str) -> bool:
 
 
 def prepare(device_id: str, user_id: int, name: str) -> tuple[str, list[dict]]:
-    """機器の会話と、直近の履歴（この機器が話した分だけ）。秘密の印・アーカイブ・削除された会話は使わず新しく作る。"""
+    """機器の会話と、直近の履歴（この機器が話した分だけ）。アーカイブ・削除された会話は使わず新しく作る（秘密の印は問わない）。"""
     with SessionLocal() as db:
         device = db.get(CompanionDevice, device_id)
         conv = db.get(Conversation, device.conversation_id) if device and device.conversation_id else None
-        if conv is None or conv.owner_user_id != user_id or conv.confidential_at is not None or conv.archived_at is not None:
+        if conv is None or conv.owner_user_id != user_id or conv.archived_at is not None:
             conv = Conversation(id=uuid.uuid4().hex, owner_user_id=user_id, title=f"機器: {name}"[:200])
             db.add(conv)
             if device is not None:
@@ -209,7 +211,7 @@ def history(device_id: str, user_id: int, limit: int = 6) -> list[dict]:
         if device is None or not device.conversation_id:
             return []
         conv = db.get(Conversation, device.conversation_id)
-        if conv is None or conv.owner_user_id != user_id or conv.confidential_at is not None:
+        if conv is None or conv.owner_user_id != user_id:
             return []
         rows = db.execute(select(ChatMessage).where(ChatMessage.conversation_id == conv.id)
                           .order_by(ChatMessage.created_at.desc()).limit(limit * 4)).scalars().all()
