@@ -43,7 +43,10 @@ log = logging.getLogger(__name__)
 OPS_DEFAULT = "read"
 EGRESS_PORT = 3128            # 箱の中で待つ外向きの proxy のポート（127.0.0.1）
 RELAY_PORT = 18900            # 箱の中で待つ ControlDeck の中継のポート
-STALE_SECONDS = 6 * 3600
+# 落ちた実行の残りを片付けてよくなるまでの時間。箱（コンテナ）が生きている間は時間によらず触らない（sweep_stale が
+# podman で確かめる）ので、箱を起こす前の準備（スキルの配置など）を待つ程度でよい。以前は 6 時間で、しかも次の実行を
+# 作るときにしか見なかったため、サーバー再起動で落ちた実行の中継（sandbox_gateway）が数時間残った（2026-12-05 に実測）。
+STALE_SECONDS = 30 * 60
 # 箱の HOME のうち、成果物が置かれ得る場所（箱を消す前に保管へ写す）。Codex の画像生成は ~/.codex/generated_images へ書く
 OUTPUT_DIRS = (".codex/generated_images",)
 OUTPUT_KEEP_BYTES = 512 * 1024 * 1024
@@ -198,13 +201,14 @@ def ensure_egress(profile: str) -> Path:
     raise BoxError(f"外向きの proxy が起動しませんでした（journalctl --user -u {egress_unit(profile)}）: {_unit_tail(egress_unit(profile))}")
 
 
-def sweep_stale() -> None:
-    """落ちた実行の残り（HOME・ソケット・中継）を片付ける。動いている箱のものは触らない。"""
+def sweep_stale() -> int:
+    """落ちた実行の残り（HOME・ソケット・中継）を片付ける。動いている箱のものは触らない。片付けた数を返す。"""
     now = time.time()
+    swept = 0
     try:
         runs = list(root().iterdir())
     except OSError:
-        return
+        return 0
     for run in runs:
         try:
             if not run.is_dir() or now - run.stat().st_mtime < STALE_SECONDS:
@@ -217,8 +221,10 @@ def sweep_stale() -> None:
             _stop_unit(run_egress_unit(run.name))
             shutil.rmtree(egress_dir() / f"run-{run.name}", ignore_errors=True)
             shutil.rmtree(run, ignore_errors=True)
+            swept += 1
         except OSError:
             continue
+    return swept
 
 
 # ---------------------------------------------------------------- 守る場所の検査
