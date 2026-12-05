@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 406 ファイル、4508 テスト（目的の未記入 7 ファイル）
+- backend: 406 ファイル、4512 テスト（目的の未記入 7 ファイル）
 - E2E: 197 spec、505 テスト
 
 ## backend（backend/tests）
@@ -2365,6 +2365,7 @@
 - `test_strata_judgement`
 - `test_variants_and_params`
 - `test_official_first_with_ordered_placements_and_derivatives_below`
+- `test_uncensored_models_of_unknown_makers_are_hidden` — 目的: 無検閲（uncensored・abliterated・heretic）の派生は、白名単の作り手のものだけが検索結果に出ること。
 - `test_derivatives_can_be_excluded_and_tts_hidden_by_default`
 - `test_runtime_strata_keeps_only_rows_with_strata_placement`
 - `test_pagination_follows_cursor`
@@ -3344,11 +3345,13 @@
 
 ### backend/tests/test_model_catalog_models.py
 
-目的: 目的: Models の目録（系列 → 検閲あり／無検閲 → 量子化。容量・必要メモリ・載るか）を、ランタイム本体の目録の 実データで確かめる。 根拠: 2026-11-28 利用者「目録はまず大きな種類（Qwen・Hy4・Inkling など）を選ばせ、検閲・無検閲、量子化を選べる ように。載るかどうかと容量を調査して、Strata・Maya・Radiance それぞれの目録を作って。Maya は DeepSeek・GLM・ （Tencent の）Hy4 など。llama.cpp は目録をやめて従来のファイル選択に戻す」。調査は docs/research-model-catalog-20261128.md。 試験データ: tests/fixtures/strata-catalog-0.2.23.json（本番の Strata 0.2.23 の `Catalog().rows()`）・ tests/fixtures/maya-catalog-1.1.84.json（本番の Maya 1.1.84 の probe）。
+目的: 目的: Models の目録（系列 → 検閲あり／無検閲 → 量子化。容量・必要メモリ・載るか）を、ランタイム本体の目録の 実データで確かめる。 根拠: 2026-11-28 利用者「目録はまず大きな種類（Qwen・Hy4・Inkling など）を選ばせ、検閲・無検閲、量子化を選べる ように。載るかどうかと容量を調査して、Strata・Maya・Radiance それぞれの目録を作って。Maya は DeepSeek・GLM・ （Tencent の）Hy4 など。llama.cpp は目録をやめて従来のファイル選択に戻す」。調査は docs/research-model-catalog-20261128.md。 試験データ: tests/fixtures/strata-catalog-0.2.27.json（本番の Strata 0.2.27（control 0.1.74.4） の `Catalog().rows()`）・ tests/fixtures/maya-catalog-1.1.84.json（本番の Maya 1.1.84 の probe）。
 
 - `test_llama_has_no_catalog` — llama.cpp は目録をやめた（手元のファイルを選んで登録する）。
 - `test_strata_families_come_from_strata_itself` — Strata の系列は本体の目録から: Hy4-Flash・Inkling・Ornith・Gyro を含む。NVIDIA だけの NVFP4 と提供終了は出さない。
-- `test_strata_uncensored_variants_sit_in_the_same_family` — 無検閲版は同じ系列のカードの中（検閲あり／無検閲を切り替える）。必要メモリと判定は公式の同じ量子化から。
+- `test_strata_uncensored_variants_are_whitelisted_makers_in_the_same_family` — 目的: Strata の無検閲版が白名単の作り手（huihui-ai）の GSQ-RCO だけで、同じ系列のカードの中に出ること。
+- `test_strata_lists_qwen4_and_ling_from_the_live_catalog` — 目的: Strata 0.2.26 の Qwen4-35B-A3B（.strata 3 段と Unsloth の GGUF 3 種）と 0.2.25 の Ling-3.2-Air が登録画面に出ること。
+- `test_every_uncensored_row_is_from_a_whitelisted_maker` — 目的: どのランタイムの目録でも、無検閲の行の repo の作り手が白名単にあること（外は出さない）。
 - `test_maya_families_come_from_maya_itself` — Maya は本体の probe から: GLM・DeepSeek・MiniMax・Hy4。Derisked は GLM の無検閲。未公開は選べない。登録済みを出す。
 - `test_radiance_lists_text_models_with_sizes` — Radiance は作者の文章の LLM（画像・動画・音楽は載せない）。大きさは HF の一覧の値・載るかは VRAM と比べる。
 - `test_user_text_has_no_developer_notes` — 利用者向けの文（系列名・説明・量子化の名前）に、引数・環境変数・内部の経路を出さない。
@@ -3358,7 +3361,7 @@
 - `test_details_reads_sizes_once_and_marks_missing` — Radiance の行は開いたときに HF の一覧で取得済みかを見る（24 時間覚える）。HF に無いファイルは選べない印。
 - `test_details_reports_downloaded` — 取得先に HF と同じ大きさのファイルがそろっていれば取得済みと登録の入口を返す。足りなければ返さない。
 - `test_details_do_not_touch_network_for_rows_runtimes_fetch_themselves` — Strata が初回の起動で取る行・Maya の行は、本体の値を使い HF を読まない。
-- `test_acquire_uses_listed_files_for_the_inkling_heretic` — 目録にファイル名を書いた行（Inkling の無検閲版は本体と DSpark の 2 つ）は、そのファイルを取る（DSpark を漏らさない）。
+- `test_acquire_uses_listed_files_for_the_inkling_abliterated` — 目録にファイル名を書いた行（huihui-ai の Inkling の GSQ-RCO）は、その 1 ファイルだけを取る（mmproj・他の量子化を漏らさない）。
 
 ### backend/tests/test_model_choice.py
 
@@ -5833,6 +5836,7 @@
 - `test_nvidia_only_family_is_hidden_without_nvidia` — NVIDIA の無い PC では nvfp4 を画面に出さない。目録自体からは消さない。
 - `test_fit_compares_memory_estimate_with_ram_plus_vram` — 「載る／ぎりぎり／載らない／不明」が RAM+VRAM と目安の比べで決まる。
 - `test_api_payload_shape_and_sync_endpoint` — 目録 API が画面に必要な形を返し、同期 endpoint で event loop を塞がない。
+- `test_qwen4_and_ling_are_registerable_and_unwhitelisted_uncensored_is_hidden` — 目的: Strata 0.2.26 の Qwen4-35B-A3B と 0.2.25 の Ling-3.2-Air が登録できる系列で、白名単の外の無検閲（OrcaRouter）は画面に出ないこと。
 
 ### backend/tests/test_strata_gateway.py
 
@@ -7283,7 +7287,7 @@
 
 ### frontend/e2e/model-add.spec.ts
 
-目的: 目的: Models の「モデル登録」の目録（系列 → 検閲あり／無検閲 → 量子化。容量・メモリ・載るか）を、本番と同じ 目録のデータ（fixtures/model-catalog-20261128.json。backend の api_payload を、本番から読んだ Strata 0.2.23 の 目録・Maya 1.1.84 の probe と本番の PC の RAM・VRAM で組み立てたもの）で確かめる。 根拠: 2026-11-28 利用者「目録はまず大きな種類（Qwen・Hy4・Inkling など）を選ばせ、検閲・無検閲、量子化を選べる ように。載るかどうかと容量を調査して目録を作って。llama.cpp は目録をやめて従来のファイル選択に戻す」。
+目的: 目的: Models の「モデル登録」の目録（系列 → 検閲あり／無検閲 → 量子化。容量・メモリ・載るか）を、本番と同じ 目録のデータ（fixtures/model-catalog-20261205.json。backend の api_payload を、本番から読んだ Strata 0.2.27 の 目録・Maya 1.1.84 の probe と本番の PC の RAM・VRAM で組み立てたもの）で確かめる。 根拠: 2026-11-28 利用者「目録はまず大きな種類（Qwen・Hy4・Inkling など）を選ばせ、検閲・無検閲、量子化を選べる ように。載るかどうかと容量を調査して目録を作って。llama.cpp は目録をやめて従来のファイル選択に戻す」。
 
 - Strata: 系列 → 通常／無検閲 → 量子化（${width}px ${scheme}）
 - Maya: GLM・DeepSeek・MiniMax・Hy4 を取得して登録（${width}px ${scheme}）
@@ -8040,7 +8044,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 603・試験 5013・目的の未記入 2（ラベル無しの従来の説明 176・対象を書いていない 405）
+- 試験ファイル 603・試験 5017・目的の未記入 2（ラベル無しの従来の説明 175・対象を書いていない 405）
 - 対象が消えた試験（統廃合の候補）: 23 件
 
   - `backend/tests/test_commander_team_defaults.py`: `api:PUT /commander/settings/team-default-values`（api の一覧に無い（消えた・改名した））
