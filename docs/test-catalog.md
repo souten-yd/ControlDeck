@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 425 ファイル、4718 テスト（目的の未記入 7 ファイル）
+- backend: 426 ファイル、4728 テスト（目的の未記入 7 ファイル）
 - E2E: 202 spec、515 テスト
 
 ## backend（backend/tests）
@@ -4025,6 +4025,21 @@
 - `test_csrf_still_applies_to_cookie_and_other_routes`
 - `test_done_releases_worktrees_but_blocked_keeps_them`
 - `test_set_status_releases_only_on_done`
+
+### backend/tests/test_nexarch_outputs_handoff_20261205.py
+
+目的: Nexarch の箱の成果物の保管を全部の箱へ広げ、担い手どうしの受け渡し道（/team-outputs）を足した（2026-12-05）。 目的: - review・explore（読むだけ）とチームリーダーの箱でも、成果物（.codex/generated_images と担い手が明示した出力のフォルダ）が 片付けの前にチームの保管へ写る。以前は tools_mcp があり readonly でない担い手だけで、review の絵は消えた。 鍵・ログインの写し・リンクは写さない。明示した出力のフォルダは絶対パス・..・ログインの置き場を拒む。 - チームの保管は後の担い手の箱へ /team-outputs として「読むだけ」で見える（書ける役でも書けない）。 - 結果に保管の一覧が載り、blocked でも summary に道と一覧が書かれる。Project Lab のチームの画面から取り出せる（一覧にあるものだけ）。 評価: 実ファイルで写しを確かめ、podman の argv で mount の mode を確かめ、_finalize の結果を読む。 対象: file:backend/app/maintenance/cli_box.py, file:backend/app/commander/team_runner.py, file:backend/app/commander/team_leader.py, file:backend/app/project_lab/team_view.py 根拠: 2026-12-05 チーム t3167d30d（review と確かめの箱の絵が消え、implement へ渡す道が無かった）。 隔離テストは env -u CONTROL_DECK_CONFIG で流す。
+
+- `test_readonly_reviewer_and_leader_boxes_also_keep_outputs`
+- `test_box_without_team_is_unchanged`
+- `test_rescue_copies_explicit_output_dirs_but_not_secrets_or_links`
+- `test_safe_output_dirs_rules`
+- `test_team_outputs_is_mounted_read_only_in_box_argv`
+- `test_task_notes_and_leader_prompt_mention_handoff`
+- `test_list_outputs_skips_links_and_text_lists_paths`
+- `test_blocked_summary_carries_outputs_and_result_has_list`
+- `test_done_result_lists_outputs_without_changing_summary`
+- `test_project_lab_output_file_only_from_listing`
 
 ### backend/tests/test_node_agent.py
 
@@ -8380,7 +8395,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 627・試験 5233・目的の未記入 2（ラベル無しの従来の説明 183・対象を書いていない 411）
+- 試験ファイル 628・試験 5243・目的の未記入 2（ラベル無しの従来の説明 184・対象を書いていない 411）
 - 対象が消えた試験（統廃合の候補）: 32 件
 
   - `backend/tests/test_commander_team_defaults.py`: `api:PUT /commander/settings/team-default-values`（api の一覧に無い（消えた・改名した））
@@ -8440,14 +8455,14 @@
 | `memory` | 0 | 0 |
 | `models` | 15 | 98 |
 | `news` | 1 | 31 |
-| `nexarch` | 5 | 40 |
+| `nexarch` | 5 | 41 |
 | `opencode` | 3 | 30 |
 | `patents` | 0 | 10 |
 | `platform-core` | 1 | 1 |
-| `project-lab` | 5 | 15 |
+| `project-lab` | 5 | 16 |
 | `remote` | 2 | 3 |
 | `route-map` | 0 | 1 |
-| `self-update` | 4 | 98 |
+| `self-update` | 4 | 99 |
 | `settings` | 2 | 15 |
 | `shell` | 3 | 1 |
 | `skills` | 1 | 8 |
