@@ -16,6 +16,12 @@
 - **追加（同日）**: 役割を柔軟に変える道（司令塔の依頼の roles・リーダーの update_roles・司令塔の nexarch_team_roles）。読むだけの役は書ける役にせず新設で扱う。
 - **試験**: `backend/tests/test_commander_team_capabilities.py`・`test_commander_team_roles_flex.py`。
 - **担当**: Claude
+## [対応済み] 司令塔の依頼から参考の資料を担い手へ渡す道が無い（2026-12-05）
+- **起きたこと**: 時計の相棒の絵を Codex に作らせたとき、利用者の参考の絵（Git の対象外）を担い手の worktree へ渡せず、担い手が「参照の PNG がありません」と質問で止まった。司令塔が手で各 worktree に置いた。
+- **原因**: `create_and_start` の `input_paths` は画面の道（作業場所の .nexarch/inputs＝worktree に置く）で、司令塔の依頼（agent_mcp の `_run_nexarch`）からは渡せなかった。Git の外の私物を全員へ見せる保管も無かった。
+- **対処**: 依頼に `inputs`・`local_only`。チームの保管 `team-inputs` へ写し、箱へ `/team-inputs` で読むだけに見せる。許す場所・鍵の拒否・上限・守る資料は local_only のチームだけ。
+- **試験**: `backend/tests/test_nexarch_inputs_20261205.py`。
+
 ## [対応済み] 箱の成果物が review・リーダーの箱で消える・担い手どうしに受け渡す道が無い（2026-12-05）
 - **起きたこと**: チーム t3167d30d で絵を作ったのは review（読むだけ）の Codex とリーダーの確かめの箱で、#990 の保管の対象外のため絵が箱の片付けで消え、書く役（implement）にも渡せなかった。利用者は「Project Lab から見える場所で作業するから残るはず」と考えていたが、Codex の画像生成は既定で箱の HOME（`$CODEX_HOME/generated_images`）へ保存し、作業場所には書かない。
 - **原因**: `team_runner.build_launch` が `tools_mcp and not readonly` のときだけ `run.keep_to` を渡していた（readonly と mcp のリーダーが対象外）。保管を後の担い手へ見せる道も無かった。

@@ -11,6 +11,12 @@
 - review・explore・リーダーを含むチームに結び付く全部の箱で、片付けの前に成果物（generated_images・担い手が明示した出力のフォルダ）をチームの保管へ写す。保管は後の担い手の箱へ `/team-outputs`（読むだけ）で見える。結果に `outputs`、blocked の summary に道と一覧。Project Lab のチームの画面から一覧と取り出し。
 - 試験: `backend/tests/test_nexarch_outputs_handoff_20261205.py`。詳細: `docs/HANDOFF-nexarch-devx.md`。
 
+## 2026-12-05 司令塔の依頼に参考の資料を添える
+
+- 司令塔の依頼に任意の `inputs`（絶対パス）と `local_only`。チームの保管 `data/ai-commander/team-inputs/<チーム id>/` へ読み取り専用で写し、全部の担い手・リーダーの箱へ `/team-inputs`（読むだけ）で見せる。worktree には置かない（Git に入らない）。
+- 許す場所は作業場所の許可の範囲と data の決まった場所だけ・鍵と秘密は断る・上限 200MB／1000 件。守る資料は `local_only` のチームにだけ。
+- 試験: `backend/tests/test_nexarch_inputs_20261205.py`。詳細: `docs/HANDOFF-nexarch-devx.md`。
+
 ## 2026-12-05 Nexarch の実使用で見つけた 3 件の修正（fix/nexarch-dogfood-20261205）
 
 - worktree の道をチームごとに（`.nexarch-wt/<チーム id>/team`・`/<n>`）。完了（done・完了にする）で自分の worktree だけ片付けブランチは残す。旧い道で動いているチームは壊さず、別のブランチを指す道は作り直す。

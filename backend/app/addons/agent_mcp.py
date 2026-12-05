@@ -276,6 +276,14 @@ def _nexarch_tools(project_id: object, permissions: set[str], *, orchestrator: b
             "items": {"type": "object", "additionalProperties": False, "required": ["name"], "properties": {
                 "name": {"type": "string", "maxLength": 20}, "primary": _ep, "secondary": {"type": "array", "maxItems": 3, "items": _ep},
                 "count": {"type": "integer", "minimum": 1, "maximum": 4}, "note": text(200, "役の説明")}}}
+        tools[0]["inputSchema"]["properties"]["inputs"] = {
+            "type": "array", "maxItems": 20, "items": {"type": "string", "maxLength": 4096}, "description": (
+                "チーム全員へ渡す参考の資料（ホスト上のファイルかフォルダの絶対パス・合計 200MB・1000 ファイルまで）。"
+                "Git に入れない私物の絵などはこれで渡す。保管へ写され、担い手の箱では /team-inputs（読むだけ）に見える。"
+                "許す場所は作業場所の許可の範囲と data の chat-uploads などだけ。鍵・設定・秘密の置き場は断る。"
+                "守る資料（規格・非公開の特許）は local_only=true のチームにだけ渡せる")}
+        tools[0]["inputSchema"]["properties"]["local_only"] = {
+            "type": "boolean", "description": "ローカル LLM だけのチームにする（守る資料を inputs に渡すとき）"}
         tools.append({"name": NEXARCH_ROLES_TOOL, "description": (
             "走っているチームの役割の担い手を変える（changes は 1〜6 件）。op=set_primary（role のプライマリを endpoint に入れ替え）・"
             "add_secondary（セカンダリへ足す）・add_role（書ける役を新設）。explore・review を書ける役にする変更はできない。"
@@ -388,14 +396,15 @@ def _run_nexarch(name: str, arguments: dict[str, Any], claims: dict[str, Any], p
     if name == NEXARCH_REQUEST_TOOL and is_orchestrator(claims):
         # 司令塔（利用者が 2026-12-05 に許可）: 下書きを挟まず、画面の「作業場所を選んで頼む」（POST /teams/auto）と同じ
         # create_and_start で始める。作業場所の検査（許可の範囲・git の作業場）は create_and_start が画面と同じに行う
-        allowed = {"goal", "name", "workdir", "roles"}
+        allowed = {"goal", "name", "workdir", "roles", "inputs", "local_only"}
         if not set(arguments) <= allowed or not isinstance(arguments.get("goal"), str) or not isinstance(arguments.get("workdir"), str):
             raise HTTPException(status_code=422, detail="司令塔は goal（目的）と workdir（作業場所）を渡してください（name は任意）")
         owner = claims.get("actor_user_id")
         try:
             team = team_leader.create_and_start(arguments["goal"], str(arguments.get("name") or ""), arguments["workdir"],
                                                 owner_user_id=owner if isinstance(owner, int) else 0,
-                                                roles=arguments.get("roles"))
+                                                roles=arguments.get("roles"), inputs=arguments.get("inputs"),
+                                                local_only=arguments.get("local_only") is True)
         except (teams.TeamError, ValueError) as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
         return {"team_id": team["id"], "state": "started", "name": team["name"]}
@@ -1584,7 +1593,8 @@ async def call_tool(
             raise HTTPException(status_code=403, detail="司令塔の鍵では Nexarch の道具だけを使えます")
         audit.record(db, "nexarch.orchestrator_tool", user=user, resource_type="commander_team",
                      resource_id=str(body.arguments.get("team_id") or "-")[:16], request=request,
-                     metadata={"tool": body.name.rsplit(".", 1)[-1]})
+                     metadata={"tool": body.name.rsplit(".", 1)[-1],
+                               **({"inputs": len(body.arguments["inputs"])} if isinstance(body.arguments.get("inputs"), list) else {})})
     if body.name == CONTRACT_TOOL:
         if _contract_threshold() <= 0 or set(body.arguments) != {"name"}:
             raise HTTPException(status_code=404, detail="tool contract toolが見つかりません")

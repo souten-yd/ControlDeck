@@ -326,6 +326,10 @@ def build_launch(member: dict, text: str, cwd: Path, last_file: Path, *,
             run.keep_to = store / f"task{int(task_no)}-{getattr(run, 'id', secrets.token_hex(3))}"
             store.mkdir(parents=True, exist_ok=True, mode=0o700)
             run.team_outputs = store
+            from app.commander import team_attachments    # 依頼に添えた資料（あれば）を箱へ読むだけで見せる
+            attached = team_attachments.inputs_dir(str(team_id))
+            if attached.is_dir():
+                run.team_inputs = attached
             run.extra_outputs = tuple(str(x) for x in (member.get("output_dirs") or ()) if isinstance(x, str))
     except (cli_box.BoxError, OSError) as exc:
         raise LaunchError(f"箱を作れません: {exc}") from exc
@@ -1191,7 +1195,9 @@ SECURITY_CHECKLIST = (
 
 HANDOFF_NOTE = ("【成果物の受け渡し】他の担い手が作った絵などの成果物は /team-outputs にある（読むだけ・task<番号>-<実行>/ の下）。"
                 "自分が作った絵・ファイルも、作業場所の外（箱の HOME）に置いたものは箱の片付けで消えるが、Nexarch がチームの保管へ写す。"
-                "リポジトリに入れるときは /team-outputs から作業場所へ写してコミットすること。")
+                "リポジトリに入れるときは /team-outputs から作業場所へ写してコミットすること。"
+                "【添えられた資料】依頼に参考の資料が添えられていれば /team-inputs にある（読むだけ・Git には入っていない）。"
+                "依頼文に一覧がある。私物の絵などは、頼まれない限りリポジトリへ入れないこと。")
 
 
 def task_notes(readonly: bool, tier: str) -> str:
