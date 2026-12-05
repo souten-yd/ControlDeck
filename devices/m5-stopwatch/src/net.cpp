@@ -79,6 +79,103 @@ int postBytes(const Settings &s, const String &path, const char *type, const uin
   }
   return code;
 }
+
+// 本文を PSRAM へ小分けに読む（Content-Length が分かるものだけ。maxBytes を超えるものは断る）。
+// 返事のヘッダ X-Sample-Rate・X-Chunks・X-Center-Id を拾う。失敗は nullptr と error。
+uint8_t *getBody(const Settings &s, const String &path, size_t maxBytes, uint32_t timeoutMs, size_t &len, uint32_t *rate,
+                 int *chunks, long *center, String &error) {
+  HTTPClient http;
+  if (!beginHttp(http, apiUrl(s, path))) {
+    error = "住所が正しくありません";
+    return nullptr;
+  }
+  http.setTimeout(timeoutMs);
+  const char *want[] = {"X-Sample-Rate", "X-Chunks", "X-Center-Id"};
+  http.collectHeaders(want, 3);
+  authorize(http, s);
+  int code = http.GET();
+  if (code != 200) {
+    String resp = code > 0 ? http.getString() : String();
+    error = detailOf(resp, code);
+    http.end();
+    return nullptr;
+  }
+  int size = http.getSize();
+  if (size <= 0 || (size_t)size > maxBytes) {
+    error = "応答の大きさが不正です";
+    http.end();
+    return nullptr;
+  }
+  if (rate && http.hasHeader("X-Sample-Rate")) *rate = http.header("X-Sample-Rate").toInt();
+  if (chunks && http.hasHeader("X-Chunks")) *chunks = http.header("X-Chunks").toInt();
+  if (center && http.hasHeader("X-Center-Id")) *center = http.header("X-Center-Id").toInt();
+  uint8_t *buf = (uint8_t *)ps_malloc(size);
+  if (!buf) {
+    error = "メモリが足りません";
+    http.end();
+    return nullptr;
+  }
+  WiFiClient *stream = http.getStreamPtr();
+  size_t got = 0;
+  uint32_t last = millis();
+  while (got < (size_t)size && millis() - last < 20000) {
+    int avail = stream->available();
+    if (avail > 0) {
+      got += stream->readBytes(buf + got, min((size_t)avail, (size_t)size - got));
+      last = millis();
+    } else if (!stream->connected()) {
+      break;
+    } else {
+      delay(2);
+    }
+  }
+  http.end();
+  if (got < (size_t)size) {
+    free(buf);
+    error = "取得が途中で切れました";
+    return nullptr;
+  }
+  len = size;
+  return buf;
+}
+
+// JSON を GET して doc に読む。失敗は理由を error に（ControlDeck の detail をそのまま）。
+bool getJson(const Settings &s, const String &path, JsonDocument &doc, String &error) {
+  HTTPClient http;
+  if (!beginHttp(http, apiUrl(s, path))) {
+    error = "住所が正しくありません";
+    return false;
+  }
+  http.setTimeout(30000);   // Noesis の読みを待つ
+  authorize(http, s);
+  int code = http.GET();
+  String resp = code > 0 ? http.getString() : String();
+  http.end();
+  if (code != 200) {
+    error = detailOf(resp, code);
+    return false;
+  }
+  if (deserializeJson(doc, resp)) {
+    error = "応答を読めません";
+    return false;
+  }
+  return true;
+}
+
+String urlEncode(const String &v) {
+  static const char *hex = "0123456789ABCDEF";
+  String out;
+  for (size_t i = 0; i < v.length(); i++) {
+    uint8_t c = v[i];
+    if (isalnum(c) || c == '-' || c == '_' || c == '.' || c == '~') out += (char)c;
+    else {
+      out += '%';
+      out += hex[c >> 4];
+      out += hex[c & 15];
+    }
+  }
+  return out;
+}
 }  // namespace
 
 void wifiBegin(const Settings &s) {
@@ -313,58 +410,57 @@ bool downloadFirmware(const Settings &s, const FwOffer &offer, void (*progress)(
 }
 
 int16_t *speechChunk(const Settings &s, const String &turn, int index, size_t &samples, uint32_t &rate, String &error) {
-  HTTPClient http;
-  if (!beginHttp(http, apiUrl(s, "/turns/" + turn + "/speech/" + String(index)))) {
-    error = "住所が正しくありません";
-    return nullptr;
+  size_t len = 0;
+  uint8_t *buf = getBody(s, "/turns/" + turn + "/speech/" + String(index), 1024 * 1024, 60000, len, &rate, nullptr, nullptr, error);  // 合成を待つ
+  if (!buf) return nullptr;
+  samples = len / 2;
+  return (int16_t *)buf;
+}
+
+int16_t *newsSpeech(const Settings &s, int articleId, int index, size_t &samples, uint32_t &rate, int &chunks, String &error) {
+  size_t len = 0;
+  uint8_t *buf = getBody(s, "/news/" + String(articleId) + "/speech?n=" + String(index), 1024 * 1024, 60000, len, &rate, &chunks, nullptr, error);
+  if (!buf) return nullptr;
+  samples = len / 2;
+  return (int16_t *)buf;
+}
+
+uint8_t *kgmapPng(const Settings &s, const String &entity, size_t &len, long &centerId, String &error) {
+  String path = "/kgmap";
+  if (entity.length()) path += "?entity=" + urlEncode(entity);
+  return getBody(s, path, 200 * 1024, 40000, len, nullptr, nullptr, &centerId, error);   // Noesis の読みと描画を待つ
+}
+
+int news(const Settings &s, NewsItem *out, int maxCount, String &error) {
+  JsonDocument doc;
+  if (!getJson(s, "/news?limit=" + String(maxCount), doc, error)) return -1;
+  int n = 0;
+  for (JsonObject it : doc["items"].as<JsonArray>()) {
+    if (n >= maxCount) break;
+    out[n].id = it["id"] | 0;
+    out[n].headline = String((const char *)(it["headline"] | ""));
+    out[n].source = String((const char *)(it["source"] | ""));
+    out[n].when = String((const char *)(it["when"] | ""));
+    out[n].summary = String((const char *)(it["summary"] | ""));
+    if (out[n].id > 0 && out[n].headline.length()) n++;
   }
-  http.setTimeout(60000);  // 合成を待つ
-  const char *want[] = {"X-Sample-Rate"};
-  http.collectHeaders(want, 1);
-  authorize(http, s);
-  int code = http.GET();
-  if (code != 200) {
-    String resp = code > 0 ? http.getString() : String();
-    error = detailOf(resp, code);
-    http.end();
-    return nullptr;
+  if (n == 0) error = "いまのニュースはありません";
+  return n;
+}
+
+int kgNeighbors(const Settings &s, long centerId, Neighbor *out, int maxCount, String &centerName, String &error) {
+  JsonDocument doc;
+  if (!getJson(s, "/kgmap/neighbors?entity=" + String(centerId), doc, error)) return -1;
+  centerName = String((const char *)(doc["center"]["name"] | ""));
+  int n = 0;
+  for (JsonObject it : doc["neighbors"].as<JsonArray>()) {
+    if (n >= maxCount) break;
+    out[n].id = it["id"] | 0L;
+    out[n].name = String((const char *)(it["name"] | ""));
+    out[n].rel = String((const char *)(it["rel_label"] | ""));
+    if (out[n].id > 0) n++;
   }
-  int size = http.getSize();
-  if (size <= 0 || size > 1024 * 1024) {
-    error = "読み上げの大きさが不正です";
-    http.end();
-    return nullptr;
-  }
-  if (http.hasHeader("X-Sample-Rate")) rate = http.header("X-Sample-Rate").toInt();
-  int16_t *buf = (int16_t *)ps_malloc(size & ~1);
-  if (!buf) {
-    error = "メモリが足りません";
-    http.end();
-    return nullptr;
-  }
-  WiFiClient *stream = http.getStreamPtr();
-  size_t got = 0, want_bytes = size & ~1;
-  uint32_t last = millis();
-  uint8_t *dst = (uint8_t *)buf;
-  while (got < want_bytes && millis() - last < 20000) {
-    int avail = stream->available();
-    if (avail > 0) {
-      int n = stream->readBytes(dst + got, min((size_t)avail, want_bytes - got));
-      got += n;
-      last = millis();
-    } else if (!stream->connected()) {
-      break;
-    } else {
-      delay(2);
-    }
-  }
-  http.end();
-  if (got < want_bytes) {
-    free(buf);
-    error = "読み上げの取得が途中で切れました";
-    return nullptr;
-  }
-  samples = want_bytes / 2;
-  return buf;
+  if (n == 0) error = "つながる物はまだありません";
+  return n;
 }
 }  // namespace net

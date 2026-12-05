@@ -8,6 +8,7 @@
 #include <esp_system.h>
 #include <sys/time.h>
 #include <time.h>
+#include <functional>
 #include <vector>
 #include "net.h"
 #include "portal.h"
@@ -26,7 +27,7 @@ constexpr size_t MAX_REC_SAMPLES = MIC_RATE * 20;   // 録音は 20 秒まで（
 constexpr size_t MIC_CHUNK = 512;
 constexpr uint32_t DIM_MS = 12000, SLEEP_MS = 45000, WIFI_OFF_MS = 15000, STATUS_EVERY_MS = 300000;
 
-enum class Mode { Idle, Reader, Setup };
+enum class Mode { Idle, Reader, Setup, News, Map, MapList };
 
 Settings cfg;
 M5Canvas cv(&M5.Display);
@@ -42,6 +43,19 @@ int connState = 0;  // 0 未確認 1 良好 2 失敗 3 鍵が無効
 bool talkRequestedByButton = false;
 bool pendingVerify = false;   // OTA で入った版が、まだ「正常」と確かめられていない
 String otaFailedVersion;
+
+// ---- Noesis のニュースと知識の地図（0.4.0）
+constexpr int MAX_NEWS = 8, MAX_NB = 12, NB_ROWS = 6;
+constexpr uint32_t NEWS_KEEP_MS = 300000, BROWSE_IDLE_MS = 40000;
+net::NewsItem news[MAX_NEWS];
+int newsCount = 0, newsIndex = 0, newsTitleLines = 0;
+uint32_t newsAt = 0;
+uint8_t *mapPng = nullptr;     // 今出している地図の PNG（PSRAM。出し直しに使う。待ち受けへ戻るとき捨てる）
+size_t mapLen = 0;
+long mapCenter = 0;
+net::Neighbor nbs[MAX_NB];
+int nbCount = 0, nbPage = 0;
+String nbCenterName;
 
 // ---- 診断（ControlDeck へ状態の更新のついでに送る。docs/design-companion-stopwatch.md 8 章）
 struct ErrEntry {
@@ -160,8 +174,7 @@ int rowWidth(int row) {
 
 int utf8Len(uint8_t c) { return c < 0x80 ? 1 : (c >> 5) == 6 ? 2 : (c >> 4) == 14 ? 3 : 4; }
 
-void layout(const String &text) {
-  lines.clear();
+void layoutMore(const String &text) {
   cv.setFont(&fonts::lgfxJapanGothicP_28);
   String cur;
   int row = 0;
@@ -185,6 +198,11 @@ void layout(const String &text) {
     i += n;
   }
   if (cur.length()) lines.push_back(cur);
+}
+
+void layout(const String &text) {
+  lines.clear();
+  layoutMore(text);
 }
 
 int pageCount() { return max(1, ((int)lines.size() + ROWS - 1) / ROWS); }
@@ -258,6 +276,11 @@ void drawIdle() {
   cv.setTextDatum(top_center);
   cv.setTextColor(C_ACCENT);
   cv.drawString(clockKnown() && connState != 3 ? "ボタンを押して話す" : "BtnB 長押しで設定", CX, 384);
+  if (cfg.ready() && connState != 3) {
+    cv.setFont(&fonts::lgfxJapanGothicP_20);
+    cv.setTextColor(C_DIM);
+    cv.drawString("← ニュース　地図 →", CX, 414);   // 左右のスワイプ
+  }
   present();
 }
 
@@ -286,6 +309,70 @@ void drawReader() {
   cv.setTextColor(C_DIM);
   char foot[32];
   snprintf(foot, sizeof(foot), "%s%d/%d", pageCount() > 1 ? "▼ " : "", page + 1, pageCount());
+  cv.drawString(foot, CX, 392);
+  present();
+}
+
+void drawNews() {
+  cv.fillSprite(C_BG);
+  rim(M5.Power.getBatteryLevel() / 100.0f);
+  const net::NewsItem &n = news[newsIndex];
+  cv.setFont(&fonts::lgfxJapanGothicP_24);
+  cv.setTextDatum(top_center);
+  cv.setTextColor(C_ACCENT);
+  char head[32];
+  snprintf(head, sizeof(head), "ニュース %d/%d", newsIndex + 1, newsCount);
+  cv.drawString(head, CX, 40);
+  cv.setFont(&fonts::lgfxJapanGothicP_28);
+  cv.setTextDatum(top_left);
+  for (int r = 0; r < ROWS; r++) {
+    int idx = page * ROWS + r;
+    if (idx >= (int)lines.size()) break;
+    cv.setTextColor(idx < newsTitleLines ? C_FG : C_DIM);   // 見出しは白・要約は薄く
+    cv.drawString(lines[idx], CX - rowWidth(r) / 2, ROW_Y0 + r * ROW_H);
+  }
+  cv.setTextDatum(top_center);
+  cv.setFont(&fonts::lgfxJapanGothicP_24);
+  cv.setTextColor(C_DIM);
+  String foot = n.source;
+  while (foot.length() > 3 && cv.textWidth(foot) > 150) foot.remove(foot.length() - 3);
+  foot += " " + n.when + (pageCount() > 1 ? " ▼" : "");
+  cv.drawString(foot, CX, 392);
+  present();
+}
+
+void drawMap() {
+  cv.fillSprite(C_BG);
+  if (mapPng) cv.drawPng(mapPng, mapLen, 0, 0);
+  present();
+}
+
+void drawMapList() {
+  cv.fillSprite(C_BG);
+  rim(M5.Power.getBatteryLevel() / 100.0f);
+  cv.setFont(&fonts::lgfxJapanGothicP_24);
+  cv.setTextDatum(top_center);
+  cv.setTextColor(C_ACCENT);
+  String head = nbCenterName;
+  while (head.length() > 3 && cv.textWidth(head) > 250) head.remove(head.length() - 3);
+  cv.drawString(head, CX, 40);
+  cv.setFont(&fonts::lgfxJapanGothicP_28);
+  cv.setTextDatum(top_left);
+  cv.setTextColor(C_FG);
+  for (int r = 0; r < NB_ROWS; r++) {
+    int idx = nbPage * NB_ROWS + r;
+    if (idx >= nbCount) break;
+    String name = nbs[idx].name;
+    int w = rowWidth(r);
+    while (name.length() > 3 && cv.textWidth(name) > w) name.remove(name.length() - 3);
+    cv.drawString(name, CX - w / 2, ROW_Y0 + r * ROW_H);
+  }
+  cv.setTextDatum(top_center);
+  cv.setFont(&fonts::lgfxJapanGothicP_24);
+  cv.setTextColor(C_DIM);
+  int pages = max(1, (nbCount + NB_ROWS - 1) / NB_ROWS);
+  char foot[40];
+  snprintf(foot, sizeof(foot), "選ぶと移ります %s%d/%d", pages > 1 ? "▼ " : "", nbPage + 1, pages);
   cv.drawString(foot, CX, 392);
   present();
 }
@@ -336,11 +423,25 @@ void drawSetup() {
 void show() {
   if (mode == Mode::Idle) drawIdle();
   else if (mode == Mode::Reader) drawReader();
+  else if (mode == Mode::News) drawNews();
+  else if (mode == Mode::Map) drawMap();
+  else if (mode == Mode::MapList) drawMapList();
   else drawSetup();
   lastDraw = millis();
 }
 
 // ---------------------------------------------------------------- 画面の電源
+
+void freeMap() {
+  if (mapPng) free(mapPng);
+  mapPng = nullptr;
+  mapLen = 0;
+}
+
+void goIdle() {
+  freeMap();
+  mode = Mode::Idle;
+}
 
 void wake() {
   lastActive = millis();
@@ -365,7 +466,7 @@ void powerTick() {
   if (screenOn && idle > SLEEP_MS) {
     M5.Display.sleep();
     screenOn = false;
-    mode = Mode::Idle;
+    goIdle();
   }
   if (net::wifiUp() && millis() - lastNetUse > WIFI_OFF_MS) net::wifiOff();
   if (!screenOn && !net::wifiUp() && getCpuFrequencyMhz() != 80) setCpuFrequencyMhz(80);
@@ -492,7 +593,7 @@ String buildDiag() {
   JsonObject sc = d["screen"].to<JsonObject>();
   sc["on"] = screenOn;
   sc["dim"] = dimmed;
-  sc["mode"] = mode == Mode::Idle ? "idle" : mode == Mode::Reader ? "reader" : "setup";
+  sc["mode"] = mode == Mode::Idle ? "idle" : mode == Mode::Reader ? "reader" : mode == Mode::News ? "news" : mode == Mode::Map ? "map" : mode == Mode::MapList ? "maplist" : "setup";
   JsonObject r = d["rec"].to<JsonObject>();
   r["ms"] = dg.recMs;
   r["peak"] = dg.recPeak;
@@ -590,30 +691,33 @@ size_t record(int16_t *buf, Held held) {
   return idx;
 }
 
+// 区切りを 1 つ取る関数（番号 → PCM。総数が分かれば total に入れる。失敗は nullptr と err）
+using ChunkFetch = std::function<int16_t *(int, size_t &, uint32_t &, int &, String &)>;
+
 // 読み上げ。次の区切りを取りながら鳴らす。ボタン B・タップで止める。A を押したら話し直す（talkRequestedByButton）
-void speak(const net::Reply &r) {
+void speakWith(ChunkFetch fetch, int total, uint32_t rate) {
   M5.Speaker.begin();
   M5.Speaker.setVolume(cfg.volume);
   int16_t *cur = nullptr;
   size_t curN = 0;
-  uint32_t rate = r.rate;
   String err;
   bool stop = false;
   dg.playChunksOk = 0;
-  dg.playChunksTotal = r.chunks;
+  dg.playChunksTotal = total;
   dg.playOk = 1;
-  cur = net::speechChunk(cfg, r.turn, 0, curN, rate, err);
+  cur = fetch(0, curN, rate, total, err);
+  dg.playChunksTotal = total;
   if (!cur) {
     dg.playOk = 0;
     logErr("読み上げの取得に失敗: " + err);
   }
-  for (int i = 0; i < r.chunks && cur && !stop; i++) {
+  for (int i = 0; i < total && cur && !stop; i++) {
     M5.Speaker.playRaw(cur, curN, rate, false, 1, 0, true);
     int16_t *next = nullptr;
     size_t nextN = 0;
     dg.playChunksOk++;
-    if (i + 1 < r.chunks) {
-      next = net::speechChunk(cfg, r.turn, i + 1, nextN, rate, err);
+    if (i + 1 < total) {
+      next = fetch(i + 1, nextN, rate, total, err);
       if (!next) {
         dg.playOk = 0;   // 次の区切りを取れず途切れる
         logErr("読み上げが途切れました: " + err);
@@ -639,6 +743,10 @@ void speak(const net::Reply &r) {
   }
   if (cur) free(cur);
   M5.Speaker.end();
+}
+
+void speak(const net::Reply &r) {
+  speakWith([&r](int i, size_t &n, uint32_t &rate, int &, String &err) { return net::speechChunk(cfg, r.turn, i, n, rate, err); }, r.chunks, r.rate);
 }
 
 template <typename Held>
@@ -696,6 +804,159 @@ void talkTurn(Held held) {
   show();
   if (r.chunks > 0) speak(r);
   lastActive = millis();
+}
+
+// ---------------------------------------------------------------- Noesis のニュースと知識の地図
+
+void showError(const String &text) {
+  addMsg("error", text);
+  openMsg(msgCount - 1);
+  wake();
+}
+
+void layoutNews() {
+  const net::NewsItem &n = news[newsIndex];
+  lines.clear();
+  layoutMore(n.headline);
+  newsTitleLines = lines.size();
+  layoutMore(n.summary);
+  page = 0;
+}
+
+void openNewsCard(int index) {
+  newsIndex = constrain(index, 0, max(0, newsCount - 1));
+  layoutNews();
+  mode = Mode::News;
+}
+
+// 待ち受けで左へスワイプ。一覧は 5 分覚える（毎回 Noesis へ聞かない）
+void openNews() {
+  wake();
+  if (!newsCount || millis() - newsAt > NEWS_KEEP_MS) {
+    drawBanner("ニュースを取っています", "Noesis から読みます", C_ACCENT);
+    if (!ensureNet(12000)) {
+      connState = 2;
+      showError("Wi-Fi につながりません");
+      return;
+    }
+    String err;
+    int n = net::news(cfg, news, MAX_NEWS, err);
+    lastNetUse = millis();
+    if (n <= 0) {
+      showError(err.length() ? err : "ニュースを読めません");
+      return;
+    }
+    newsCount = n;
+    newsAt = millis();
+    newsIndex = 0;
+    connState = 1;
+  }
+  openNewsCard(newsIndex);
+}
+
+void speakNews() {
+  int id = news[newsIndex].id;
+  drawBanner("読み上げます", "要約を合成しています", C_ACCENT);
+  if (!ensureNet(12000)) {
+    showError("Wi-Fi につながりません");
+    return;
+  }
+  speakWith([id](int i, size_t &n, uint32_t &rate, int &total, String &err) { return net::newsSpeech(cfg, id, i, n, rate, total, err); }, 0, net::SPEECH_RATE_DEFAULT);
+  lastActive = millis();
+}
+
+// 地図を取って出す（entity は id か名前。空は今日のニュースで目立つ物）。失敗したら今の画面のまま理由だけ出す
+void openMap(const String &entity) {
+  wake();
+  drawBanner("地図を描いています", "Noesis の知識の地図", C_ACCENT);
+  if (!ensureNet(12000)) {
+    connState = 2;
+    showError("Wi-Fi につながりません");
+    return;
+  }
+  String err;
+  size_t len = 0;
+  long center = 0;
+  uint8_t *png = net::kgmapPng(cfg, entity, len, center, err);
+  lastNetUse = millis();
+  if (!png) {
+    showError(err.length() ? err : "地図を読めません");
+    return;
+  }
+  connState = 1;
+  freeMap();
+  mapPng = png;
+  mapLen = len;
+  mapCenter = center;
+  nbCount = 0;
+  mode = Mode::Map;
+}
+
+// 地図をタップ: 隣の一覧
+void openMapList() {
+  if (!nbCount) {
+    drawBanner("つながりを取っています", "", C_ACCENT);
+    if (!ensureNet(12000)) {
+      showError("Wi-Fi につながりません");
+      return;
+    }
+    String err;
+    nbCount = max(0, net::kgNeighbors(cfg, mapCenter, nbs, MAX_NB, nbCenterName, err));
+    lastNetUse = millis();
+    if (!nbCount) {
+      showError(err.length() ? err : "つながる物はまだありません");
+      mode = Mode::Map;
+      return;
+    }
+  }
+  nbPage = 0;
+  mode = Mode::MapList;
+}
+
+// 待ち受け以外の見るだけの画面の操作。true なら何か変わった（再描画する）
+bool browseInput(const m5::touch_detail_t &t) {
+  bool flick = t.wasFlicked() || t.wasDragged();
+  int dx = flick ? t.distanceX() : 0, dy = flick ? t.distanceY() : 0;
+  bool horizontal = flick && abs(dx) > abs(dy) && abs(dx) > 60;
+  bool vertical = flick && abs(dy) >= abs(dx) && abs(dy) > 40;
+  if (mode == Mode::News) {
+    if (M5.BtnB.wasClicked()) {
+      goIdle();
+    } else if (t.wasClicked()) {
+      speakNews();
+    } else if (horizontal) {
+      openNewsCard(newsIndex + (dx < 0 ? 1 : -1));    // 左へ: 次のニュース、右へ: 前
+    } else if (vertical) {
+      if (dy < 0 && page + 1 < pageCount()) page++;
+      else if (dy > 0 && page > 0) page--;
+      else if (dy > 0) goIdle();                       // 先頭で下へ: 閉じる
+    } else {
+      return false;
+    }
+    return true;
+  }
+  if (mode == Mode::Map) {
+    if (M5.BtnB.wasClicked() || (vertical && dy > 0)) goIdle();
+    else if (t.wasClicked()) openMapList();
+    else return false;
+    return true;
+  }
+  // MapList
+  if (M5.BtnB.wasClicked() || (vertical && dy > 0 && nbPage == 0)) {
+    mode = Mode::Map;
+  } else if (t.wasClicked()) {
+    int r = (t.y - ROW_Y0) / ROW_H, idx = nbPage * NB_ROWS + r;
+    if (t.y < ROW_Y0) mode = Mode::Map;                      // 見出しをタップ: 地図へ戻る
+    else if (r < NB_ROWS && idx < nbCount) openMap(String(nbs[idx].id));   // 選んだ物を中心に描き直す
+    else return false;
+  } else if (vertical) {
+    int pages = max(1, (nbCount + NB_ROWS - 1) / NB_ROWS);
+    if (dy < 0 && nbPage + 1 < pages) nbPage++;
+    else if (dy > 0 && nbPage > 0) nbPage--;
+  } else {
+    return false;
+  }
+  return true;
 }
 
 // ---------------------------------------------------------------- 設定モード
@@ -793,7 +1054,11 @@ void loop() {
   }
 
   if (mode == Mode::Idle) {
-    if (t.wasClicked() && msgCount > 0) {
+    if (cfg.ready() && (t.wasFlicked() || t.wasDragged()) && abs(t.distanceX()) > 60 && abs(t.distanceX()) > abs(t.distanceY())) {
+      if (t.distanceX() < 0) openNews();      // 左へスワイプ: ニュース
+      else openMap("");                        // 右へスワイプ: 知識の地図
+      show();
+    } else if (t.wasClicked() && msgCount > 0) {
       openMsg(msgCount - 1);
       show();
     } else if (M5.BtnB.wasClicked() && msgCount > 0) {
@@ -804,11 +1069,17 @@ void loop() {
     } else if (screenOn && !dimmed && millis() - lastDraw > 5000) {
       show();
     }
+  } else if (mode == Mode::News || mode == Mode::Map || mode == Mode::MapList) {
+    if (browseInput(t)) show();
+    if (millis() - lastActive > BROWSE_IDLE_MS) {   // 見終わったら待ち受けへ
+      goIdle();
+      show();
+    }
   } else if (mode == Mode::Reader) {
     bool changed = false;
     if (M5.BtnB.wasClicked() || t.wasClicked()) {
       if (page + 1 < pageCount()) page++;
-      else mode = Mode::Idle;
+      else goIdle();
       changed = true;
     } else if (t.wasFlicked() || t.wasDragged()) {
       int dx = t.distanceX(), dy = t.distanceY();
@@ -823,7 +1094,7 @@ void loop() {
     }
     if (changed) show();
     if (millis() - lastActive > 25000) {   // 見終わったら待ち受けへ
-      mode = Mode::Idle;
+      goIdle();
       show();
     }
   }

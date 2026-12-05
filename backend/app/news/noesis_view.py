@@ -360,6 +360,48 @@ def _count_nodes(data: bytes) -> int:
         return 0
 
 
+# ---- 知識グラフの周り（コンパニオン機器の地図が使う。読むだけ・公開の区分だけ） ----
+
+GRAPH_LIMIT = 40
+
+
+def graph_neighbors(entity_id: int, limit: int = GRAPH_LIMIT) -> dict:
+    """物 1 つの 1 段の周り（POST /graph/neighbors。Noesis が読むだけと決めた API）。中心・近い物・辺（非公開は落とす）。"""
+    reply = _read("POST", "/graph/neighbors", json_body={"ids": [int(entity_id)], "depth": 1, "limit": max(1, min(int(limit), 200)), "order": "weight", "confidential": False})
+    seeds = [n for n in (reply.get("seeds") or []) if _public(n)] if isinstance(reply, dict) else []
+    if not seeds:
+        raise Unavailable("unsupported", "その物は見つかりません")
+    nodes, edges = {}, []
+    for level in (reply.get("levels") or []):
+        for n in level.get("nodes") or []:
+            if _public(n) and n.get("id"):
+                nodes[int(n["id"])] = {"id": int(n["id"]), "name": _s(n.get("name"), 100), "type": _s(n.get("type"), 20), "article_count": int(n.get("article_count") or 0)}
+        edges += [e for e in (level.get("edges") or []) if _public(e)]
+    c = seeds[0]
+    return {"center": {"id": int(c["id"]), "name": _s(c.get("name"), 100), "type": _s(c.get("type"), 20), "article_count": int(c.get("article_count") or 0)},
+            "nodes": list(nodes.values()), "edges": [{"source": int(e["source"]), "target": int(e["target"]), "type": _s(e.get("type"), 20), "confidence": float(e.get("confidence") or 0),
+                                                      "evidence_count": int(e.get("evidence_count") or 0)} for e in edges if e.get("source") and e.get("target")]}
+
+
+def graph_seeds(limit: int = 12) -> list[dict]:
+    """地図の入り口の候補（関係をもつ物のうち記事の多い順。GET /graph/seeds）。"""
+    reply = _read("GET", "/graph/seeds", params={"limit": max(1, min(int(limit), 50)), "confidential": "false"})
+    return [{"id": int(n["id"]), "name": _s(n.get("name"), 100), "type": _s(n.get("type"), 20)} for n in (reply.get("items") or []) if _public(n) and n.get("id")] if isinstance(reply, dict) else []
+
+
+def find_thing(name: str) -> dict | None:
+    """名前から物を 1 つ探す（POST /retrieve/seeds の物だけ。名前が完全に合うものを先に）。"""
+    name = _s(name, 100)
+    if not name:
+        return None
+    reply = _read("POST", "/retrieve/seeds", json_body={"q": name, "kinds": ["entity"], "limit": 8, "confidential": False, "budget_ms": 3000})
+    rows = [r for r in _seed_rows(reply, "") if r["kind"] == "thing"]
+    if not rows:
+        return None
+    pick = next((r for r in rows if r["title"].casefold() == name.casefold()), rows[0])
+    return {"id": pick["id"], "name": pick["title"], "type": pick["source"]}
+
+
 def reset() -> None:
     """試験用: 地図の写しを捨てる。"""
     with _map_lock:

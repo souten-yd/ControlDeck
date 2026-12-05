@@ -46,6 +46,16 @@ struct Message {
   String role, text;
 };
 
+// Noesis のニュース（ControlDeck の GET /device/news）と知識の地図（GET /device/kgmap。PNG）
+struct NewsItem {
+  int id = 0;
+  String headline, source, when, summary;
+};
+struct Neighbor {
+  long id = 0;
+  String name, rel;
+};
+
 void wifiBegin(const Settings &s);          // つなぎ始める（待たない）
 bool wifiWait(uint32_t timeoutMs);          // つながるまで待つ
 bool wifiUp();
@@ -61,6 +71,14 @@ bool postScreenshot(const Settings &s, const uint8_t *png, size_t bytes);
 // ファームウェアを落として ota の空き面へ書く。sha256 が合ったときだけ切り替える（合わなければ破棄して false）。
 // progress(0..1) を呼ぶ。切り替えたら true（呼び出し側が再起動する）。
 bool downloadFirmware(const Settings &s, const FwOffer &offer, void (*progress)(float), String &error);
+// ニュースの一覧。件数を返す（失敗は -1 で error に理由）。理由は ControlDeck の detail（Noesis に届かない等）
+int news(const Settings &s, NewsItem *out, int maxCount, String &error);
+// ニュースの要約の読み上げ（n 番目の区切り）。chunks に区切りの総数が入る。呼び出し側が free する
+int16_t *newsSpeech(const Settings &s, int articleId, int index, size_t &samples, uint32_t &rate, int &chunks, String &error);
+// 知識の地図の PNG を PSRAM に取る（entity は id か名前。空は今日目立つ物）。呼び出し側が free する。centerId に中心の id
+uint8_t *kgmapPng(const Settings &s, const String &entity, size_t &len, long &centerId, String &error);
+// 地図に出ている隣の一覧。件数（失敗は -1）。centerName に中心の名前
+int kgNeighbors(const Settings &s, long centerId, Neighbor *out, int maxCount, String &centerName, String &error);
 // 読み上げの区切りを PSRAM に取る（呼び出し側が free する）。成功なら samples を返す
 int16_t *speechChunk(const Settings &s, const String &turn, int index, size_t &samples, uint32_t &rate, String &error);
 }  // namespace net

@@ -21,7 +21,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.audit import service as audit
-from app.companion import diag, firmware, service, talk
+from app.companion import diag, firmware, kgmap, news, service, talk
 from app.database import SessionLocal, get_db
 from app.models import CompanionDevice, User
 from app.security.deps import require_permission
@@ -312,3 +312,61 @@ async def device_screenshot_post(request: Request, ctx: service.DeviceContext = 
     result = await asyncio.to_thread(diag.store_shot, ctx.device.id, bytes(body))
     await asyncio.to_thread(_audit_talk, ctx, "screenshot", result["size"])
     return result
+
+
+# ---------------------------------------------------------------- Noesis のニュースと知識の地図（機器の鍵。読むだけ・公開の区分だけ）
+
+
+def _noesis_limit(ctx: service.DeviceContext) -> None:
+    ok, wait = api_rate_limiter.check("companion-noesis", ctx.device.id, 40)
+    if not ok:
+        raise HTTPException(status_code=429, detail="操作が多すぎます。少し待ってください", headers={"Retry-After": str(wait)})
+
+
+async def _noesis(fn, *args):
+    """Noesis へ読みに行く（同期の通信なので別スレッド）。読めないときは理由つきの 503（機器の画面に出せる detail と reason）。"""
+    from app.news import noesis_view
+
+    try:
+        return await asyncio.to_thread(fn, *args)
+    except noesis_view.Unavailable as exc:
+        status = 404 if exc.reason == "not_found" else 503
+        raise HTTPException(status_code=status, detail=exc.message) from None
+    except kgmap.NoFont as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from None
+
+
+@router.get("/device/news")
+async def device_news(limit: int = 8, ctx: service.DeviceContext = Depends(service.current_device)):
+    """Noesis の主なニュース（見出し・出所・時刻・短い要約・記事 id）。"""
+    _noesis_limit(ctx)
+    return await _noesis(news.latest, limit)
+
+
+@router.get("/device/news/{article_id}/speech")
+async def device_news_speech(article_id: int, n: int = 0, ctx: service.DeviceContext = Depends(service.current_device)):
+    """ニュースの要約の読み上げ。n 番目の区切りを生 PCM（s16le・24 kHz）で返す。X-Chunks が区切りの総数（機器は 0 から順に取る）。"""
+    _noesis_limit(ctx)
+    pieces = news.chunks_of(await _noesis(news.text_for, article_id))
+    if not pieces or not 0 <= n < len(pieces):
+        raise HTTPException(status_code=404, detail="読み上げる文がありません")
+    pcm = await talk.synthesize_pcm(pieces[n])
+    return Response(content=pcm, media_type="application/octet-stream",
+                    headers={"Cache-Control": "no-store", "X-Chunks": str(len(pieces)), "X-Sample-Rate": str(talk.SPEECH_RATE), "X-Sample-Format": "s16le-mono"})
+
+
+@router.get("/device/kgmap")
+async def device_kgmap(entity: str = "", ctx: service.DeviceContext = Depends(service.current_device)):
+    """知識の地図（中心の物と近い隣）を 466×466 の PNG で返す。entity は名前か id。省くと今日のニュースで目立つ物。X-Center-Id が中心の id。"""
+    _noesis_limit(ctx)
+    data = await _noesis(kgmap.build, entity[:100])
+    png = await _noesis(kgmap.render, data)
+    return Response(content=png, media_type="image/png", headers={"Cache-Control": "no-store", "X-Center-Id": str(data["center"]["id"]), "X-Neighbors": str(len(data["neighbors"]))})
+
+
+@router.get("/device/kgmap/neighbors")
+async def device_kgmap_neighbors(entity: str = "", ctx: service.DeviceContext = Depends(service.current_device)):
+    """地図に出ている隣の一覧（機器で次の物へ移る用）。"""
+    _noesis_limit(ctx)
+    data = await _noesis(kgmap.build, entity[:100])
+    return {"center": data["center"], "neighbors": [{k: n[k] for k in ("id", "name", "type", "rel", "rel_label")} for n in data["neighbors"]]}
