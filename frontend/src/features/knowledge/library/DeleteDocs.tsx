@@ -1,5 +1,5 @@
-/** 資料を選んで消す（backend/app/knowledge/trash.py と対）。消した資料は 7 日間「ごみ箱」に入り、戻せる。
- *  - DeleteConfirm: 確かめの小窓（件数・7 日間は戻せる）。同じ公報のまとめの行は、どの写しを消すかを選べる（既定は全部）。
+/** 資料を選んで消す（backend/app/knowledge/trash.py と対）。消した資料は 30 日間「ごみ箱」に入り、戻せる。
+ *  - DeleteConfirm: 確かめの小窓（件数・30 日間は戻せる）。同じ公報のまとめの行は、どの写しを消すかを選べる（既定は全部）。
  *  - TrashSheet: ごみ箱の一覧と「戻す」（エキスパートのときだけ入口を出す）。
  *  - DocMenu: 詳細の「…」から「この資料を消す」。 */
 import { useState } from "react";
@@ -48,7 +48,7 @@ export function DeleteConfirm({ groups, extraRefs = [], keep = [], onClose, onDo
     mutationFn: () => knowledgeApi.deleteDocuments(refs),
     onSuccess: (done) => {
       refresh();
-      show(`${done.length} 件をごみ箱へ入れました。7 日間は戻せます`, "success", {
+      show(`${done.length} 件をごみ箱へ入れました。30 日間は戻せます`, "success", {
         label: "元に戻す",
         onClick: () => { knowledgeApi.restoreDocuments(done).then(() => refresh()).catch((e) => show(e instanceof Error ? e.message : String(e), "error")); },
       }, 10_000);
@@ -59,7 +59,7 @@ export function DeleteConfirm({ groups, extraRefs = [], keep = [], onClose, onDo
   const names = groups.filter((g) => g.refs.length === 1).slice(0, 3).map((g) => g.label);
   return (
     <ConfirmDialog title={`${refs.length} 件の資料を消しますか`} confirmLabel={`消す（${refs.length} 件）`} busy={del.isPending} disabled={refs.length === 0}
-      message="消した資料は 7 日間ごみ箱に入り、一覧・検索・AI から見えなくなります。7 日以内なら戻せます（資料の「ごみ箱」から）。7 日を過ぎると原本も含めて完全に消えます。"
+      message="消した資料は 30 日間ごみ箱に入り、一覧・検索・AI から見えなくなります。30 日以内なら戻せます（資料の「ごみ箱」から）。30 日を過ぎると原本も含めて完全に消えます。"
       onConfirm={() => del.mutate()} onClose={onClose}>
       <div data-testid="delete-confirm" className="mt-3 space-y-2 text-sm">
         {names.length > 0 && <p className="text-xs text-zinc-500 [overflow-wrap:anywhere]">{names.join("、")}{refs.length > names.length ? ` ほか ${refs.length - names.length} 件` : ""}</p>}
@@ -92,12 +92,28 @@ export function TrashSheet({ onClose }: { onClose: () => void }) {
     },
     onError: (e) => show(e instanceof Error ? e.message : String(e), "error"),
   });
+  const restoreColl = useMutation({
+    mutationFn: (name: string) => knowledgeApi.restoreCollection(name),
+    onSuccess: ({ restored }) => { refresh(); show(`${restored.length} 件を置き場ごと戻しました`, "success"); },
+    onError: (e) => show(e instanceof Error ? e.message : String(e), "error"),
+  });
   return (
     <BottomSheet title="ごみ箱" onClose={onClose} wide>
       <div data-testid="trash-sheet" className="space-y-3">
-        <p className="text-xs leading-relaxed text-zinc-500">消してから 7 日たつと、原本も含めて完全に消えます。それまでは戻せます。</p>
+        <p className="text-xs leading-relaxed text-zinc-500">消してから 30 日たつと、原本も含めて完全に消えます。それまでは戻せます。</p>
         {isLoading ? <Skeleton className="h-16" /> : !data?.items.length ? <p className="py-6 text-center text-sm text-zinc-500">ごみ箱は空です。</p> : (
           <>
+            {data.collections?.length > 0 && (
+              <div data-testid="trash-collections" className="space-y-1 rounded-xl border border-zinc-200 p-2 dark:border-zinc-700">
+                <p className="text-xs font-medium text-zinc-600 dark:text-zinc-300">置き場ごとに戻す</p>
+                {data.collections.map((c) => (
+                  <div key={c.collection} className="flex items-center gap-3">
+                    <span className="min-w-0 flex-1 text-xs text-zinc-500 [overflow-wrap:anywhere]">{c.collection} · {c.count} 件 · あと {c.days_left} 日</span>
+                    <button type="button" className={secondaryButtonClass} disabled={restoreColl.isPending} onClick={() => restoreColl.mutate(c.collection)}>{c.collection}を戻す</button>
+                  </div>
+                ))}
+              </div>
+            )}
             <div className="flex justify-end"><button type="button" className={secondaryButtonClass} disabled={restore.isPending} onClick={() => restore.mutate(data.items.map((i) => i.ref))}>すべて戻す（{data.items.length} 件）</button></div>
             <ul className="divide-y divide-zinc-100 dark:divide-zinc-800">
               {data.items.map((i) => (
