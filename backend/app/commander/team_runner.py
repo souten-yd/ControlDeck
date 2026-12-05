@@ -265,6 +265,7 @@ def build_launch(member: dict, text: str, cwd: Path, last_file: Path, *,
                  mcp: dict | None = None,
                  readonly: bool = False, tools_mcp: dict | None = None,
                  skills: set[str] | None | bool = False, use_context: dict | None = None,
+                 outputs_for: tuple[str, int] | None = None,
                  ) -> tuple[list[str], dict[str, str], object]:
     """(argv, env, cleanup)。CLI ごとの引数の組み立て。実行ファイルは accounts.executable_path。
 
@@ -274,6 +275,8 @@ def build_launch(member: dict, text: str, cwd: Path, last_file: Path, *,
     短命 token を発行。OpenCode は provider の設定へ、claude・codex は橋渡しへ）。
     readonly は explore・review の担い手（書かない: claude は plan＋読む道具だけ・codex は read-only・opencode は plan の agent）。
     skills は許可したスキルを渡すか（False = 渡さない（チームリーダー）・None = 範囲に入っている全部・集合 = 役割で選んだ id だけ）。
+    outputs_for は (チーム id, 仕事の番号。リーダーは 0)。あれば、役割（読むだけの review・explore・リーダーを含む）に関わらず、
+    箱の成果物をチームの保管へ写し、保管を箱の /team-outputs へ読むだけで見せる（2026-12-05）。
     token は argv に出さない（claude は 0600 の設定ファイル・codex と opencode は環境変数／0600 の設定）。
     """
     cli_id = str(member.get("cli") or "")
@@ -315,8 +318,15 @@ def build_launch(member: dict, text: str, cwd: Path, last_file: Path, *,
     try:
         run = cli_box.Run(cli_id, cwd, readonly=readonly or bool(mcp), account_env=account_env or None,
                           skills=skills, skill_context=use_context)
-        if tools_mcp and not readonly:   # 担い手の成果物（画像など）は箱ごと消える前にチームの保管へ写す
-            run.keep_to = teams.outputs_dir(str(tools_mcp["team"])) / f"task{int(tools_mcp['task'])}-{getattr(run, 'id', secrets.token_hex(3))}"
+        # 担い手・リーダーの成果物（画像など）は箱ごと消える前にチームの保管へ写す（読むだけの役・リーダーも。2026-12-05
+        # 以前は書く役（tools_mcp あり・readonly でない）だけで、review・リーダーの絵は消えた）。保管は後の担い手の箱へ読むだけで見せる
+        team_id, task_no = outputs_for if outputs_for else ((str(tools_mcp["team"]), int(tools_mcp["task"])) if tools_mcp else (None, 0))
+        if team_id:
+            store = teams.outputs_dir(str(team_id))
+            run.keep_to = store / f"task{int(task_no)}-{getattr(run, 'id', secrets.token_hex(3))}"
+            store.mkdir(parents=True, exist_ok=True, mode=0o700)
+            run.team_outputs = store
+            run.extra_outputs = tuple(str(x) for x in (member.get("output_dirs") or ()) if isinstance(x, str))
     except (cli_box.BoxError, OSError) as exc:
         raise LaunchError(f"箱を作れません: {exc}") from exc
     try:
@@ -790,7 +800,8 @@ def _execute(key: tuple[str, int], member: dict, text: str, cwd: Path,
         os.chmod(tmp, 0o700)
         out_path, err_path, last_path = tmp / "stdout", tmp / "stderr", tmp / "last"
         argv, env, cleanup = build_launch(member, text, cwd, last_path, mcp=mcp,
-                                         readonly=readonly, tools_mcp=tools_mcp, skills=skills, use_context=use_context)
+                                         readonly=readonly, tools_mcp=tools_mcp, skills=skills, use_context=use_context,
+                                         outputs_for=key if key[0] else None)
         out_fd = os.open(out_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
         err_fd = os.open(err_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
         try:
@@ -1178,6 +1189,11 @@ SECURITY_CHECKLIST = (
 )
 
 
+HANDOFF_NOTE = ("【成果物の受け渡し】他の担い手が作った絵などの成果物は /team-outputs にある（読むだけ・task<番号>-<実行>/ の下）。"
+                "自分が作った絵・ファイルも、作業場所の外（箱の HOME）に置いたものは箱の片付けで消えるが、Nexarch がチームの保管へ写す。"
+                "リポジトリに入れるときは /team-outputs から作業場所へ写してコミットすること。")
+
+
 def task_notes(readonly: bool, tier: str) -> str:
     """担い手の本文の後ろに付ける決まり（読み取り・調べ方・点検表・コミット）。"""
     notes = []
@@ -1190,6 +1206,7 @@ def task_notes(readonly: bool, tier: str) -> str:
     if not readonly:
         notes.append("【コミット】コミットはしなくてよい（箱の中では本体の .git は読み取り専用）。変更をファイルに残せば、"
                      "結果を集めるときに Nexarch がコミットする。")
+    notes.append(HANDOFF_NOTE)
     return "".join("\n\n" + n for n in notes)
 
 

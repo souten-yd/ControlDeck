@@ -126,9 +126,12 @@ export interface ProjectLabTeam {
   files: Array<{ path: string; added: number | null; removed: number | null }>;
   added: number;
   removed: number;
+  outputs?: Array<{ path: string; size: number }>;
 }
 
 export const projectLabApi = {
+  teamOutputUrl: (id: string, path: string) =>
+    `/api/v1/project-lab/projects/${encodeURIComponent(id)}/team/output?path=${encodeURIComponent(path)}`,
   team: (id: string) => api<{ team: ProjectLabTeam | null }>(`/project-lab/projects/${encodeURIComponent(id)}/team`),
   teamDiff: (id: string, path: string) => api<{ path: string; diff: string; truncated: boolean }>(
     `/project-lab/projects/${encodeURIComponent(id)}/team/diff?path=${encodeURIComponent(path)}`),

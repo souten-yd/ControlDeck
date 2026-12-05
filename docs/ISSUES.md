@@ -9,6 +9,14 @@
 
 ---
 
+## [対応済み] 箱の成果物が review・リーダーの箱で消える・担い手どうしに受け渡す道が無い（2026-12-05）
+- **起きたこと**: チーム t3167d30d で絵を作ったのは review（読むだけ）の Codex とリーダーの確かめの箱で、#990 の保管の対象外のため絵が箱の片付けで消え、書く役（implement）にも渡せなかった。利用者は「Project Lab から見える場所で作業するから残るはず」と考えていたが、Codex の画像生成は既定で箱の HOME（`$CODEX_HOME/generated_images`）へ保存し、作業場所には書かない。
+- **原因**: `team_runner.build_launch` が `tools_mcp and not readonly` のときだけ `run.keep_to` を渡していた（readonly と mcp のリーダーが対象外）。保管を後の担い手へ見せる道も無かった。
+- **対処**: `outputs_for` で全部のチームの箱に保管の道を渡す・保管を `/team-outputs` へ読み取り専用で見せる・担い手とリーダーへの指示に書く・結果と blocked の summary に一覧・Project Lab のチームの画面に一覧と取り出し。
+- **試験**: `backend/tests/test_nexarch_outputs_handoff_20261205.py`。
+
+---
+
 ## [対応済み] Nexarch の実使用で見つけた 3 件: worktree の道がチームで混ざる・箱の成果物が消える・司令塔の鍵が CSRF で 403（2026-12-05）
 - **起きたこと**: 別リポジトリ（ControlDeckWatchCompanion）を作業場所にして司令塔が 2 チームを続けて動かした。①1 つ目（t30a112a8）が終わった後も `.nexarch-wt/team`・`.nexarch-wt/5` が残り、2 つ目（tb688d817）が同じ道を使って前のブランチを指し、担い手への委任が invalid reference で失敗、blocked で止まった。②2 つ目の担い手（Codex）が箱の home（`data/sandboxes/.cli/<id>/home/.codex/generated_images/`）に作った画像と ZIP が、箱の片付けで全部消えた（`landed: false`）。③司令塔の鍵（Bearer）で `/api/v1/addons/agent-mcp/call` を呼ぶと `X-Requested-With` が無く CSRF で 403。
 - **原因**: ①`team_git` の worktree の道が `.nexarch-wt/team`・`.nexarch-wt/<n>` でチームに依らず、`is_dir()` だけで使い回していた（別のブランチを指していても使う）。完了したチームの worktree を片付ける所も無く、`cleanup` はチームを消すときだけで、しかも `.nexarch-wt/` の全部（他のチームのものも）を消していた。②`cli_box.Run.cleanup` が実行のたびに箱の dir を丸ごと消し、成果物の保管が無かった。③`main.py` の CSRF の除外が hooks・llm・addon-runtime・companion/device だけで、Bearer だけの agent-mcp が入っていなかった。

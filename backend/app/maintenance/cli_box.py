@@ -48,6 +48,27 @@ STALE_SECONDS = 6 * 3600
 OUTPUT_DIRS = (".codex/generated_images",)
 OUTPUT_KEEP_BYTES = 512 * 1024 * 1024
 OUTPUT_KEEP_FILES = 500
+TEAM_OUTPUTS_BOX = "/team-outputs"
+# 明示した出力のフォルダに選べない最初の名前（ログイン・設定・鍵の置き場）
+OUTPUT_DENY_FIRST = {".claude", ".codex", ".ssh", ".config", ".gnupg", ".local", ".aws", "tmp"}
+
+
+def safe_output_dirs(values) -> list[str]:
+    """担い手が明示した出力のフォルダ（HOME からの相対）の検査。絶対パス・.. ・ログインや鍵の置き場は捨てる。
+    .codex/generated_images（OUTPUT_DIRS）だけは .codex の下でも許す。"""
+    out: list[str] = []
+    for raw in values or ():
+        rel = str(raw or "").strip().strip("/")
+        parts = rel.split("/") if rel else []
+        if not parts or len(rel) > 200 or any(p in ("", ".", "..") for p in parts) or "\\" in rel or str(raw).startswith("/"):
+            continue
+        if parts[0] in OUTPUT_DENY_FIRST and rel not in OUTPUT_DIRS:
+            continue
+        if rel not in out:
+            out.append(rel)
+    return out[:8]
+
+
 BRIDGE_DIR = Path(__file__).resolve().parents[1] / "integrations" / "opencode"
 PROFILE_OF = {"claude": "claude", "codex": "codex", "opencode": "opencode"}
 # 箱へ写すログインのファイル（アカウントの設定フォルダからの相対）
@@ -317,6 +338,8 @@ class Run:
     skill_context: dict | None = None
     skill_ids: list[str] = field(default_factory=list)       # この実行に実際に渡したスキル（段 7: 断った宛先・関所の断りを結ぶ）
     extra_hosts: list[str] = field(default_factory=list)     # そのスキルが許可された外への宛先（この実行の proxy にだけ足す）
+    team_outputs: Path | None = None   # チームの保管。箱の /team-outputs へ「読むだけ」で見せる（書ける担い手でも書けない）
+    extra_outputs: tuple[str, ...] = ()   # 担い手が明示した出力のフォルダ（HOME からの相対）。OUTPUT_DIRS と同じく保管へ写す
     keep_to: Path | None = None   # 箱の HOME に作られた成果物（OUTPUT_DIRS）を、箱を消す前に写す先（チームごとの保管）
     _finished: bool = False
 
@@ -456,10 +479,13 @@ class Run:
             writable.append(self.cwd)
         guard([*readonly, *writable, *(t for _s, t in overlays)],
               allowed=[self.dir, egress_dir(), *writable_files])
+        if self.team_outputs is not None and self.team_outputs.is_symlink():
+            raise BoxError("チームの保管がリンクなので箱へは見せられません")
         argv = sandbox.container_argv(
             ["/usr/bin/python3", str(forwarder), *mappings, "--", *command],
             workdir=self.cwd, writable=writable, readonly=readonly, overlays=overlays, env=box_env,
             name=self.name, network="none", binds=[(self.tmp, Path("/tmp"))],            # /tmp は実行ごと（他の作業場の下書きを見せない）
+            ro_binds=[(self.team_outputs, Path(TEAM_OUTPUTS_BOX))] if self.team_outputs is not None and self.team_outputs.is_dir() else [],
             hide=provider._sibling_projects(self.cwd))  # noqa: SLF001
         host_env = {k: os.environ[k] for k in ("PATH", "HOME", "XDG_RUNTIME_DIR", "LANG", "DBUS_SESSION_BUS_ADDRESS")
                     if os.environ.get(k)}
@@ -473,7 +499,7 @@ class Run:
         if self.keep_to is None:
             return 0
         copied = total = 0
-        for rel in OUTPUT_DIRS:
+        for rel in (*OUTPUT_DIRS, *safe_output_dirs(getattr(self, "extra_outputs", ()))):
             src = self.home / rel
             if not src.is_dir() or src.is_symlink():
                 continue
