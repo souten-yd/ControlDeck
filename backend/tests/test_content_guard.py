@@ -204,3 +204,11 @@ def test_public_text_inside_protected_data_is_not_blocked(knowledge, cloud_store
     content_guard.rebuild()                       # 起動時に裏で作り始めた索引と競らないよう、ここで作り直す
     assert _post(client, _request(public[50:250])).status_code == 200      # 公開の部分は通る
     assert _post(client, _request(own[50:250])).status_code == 403         # 自分のアイデアの部分は断る
+
+
+def test_digit_heavy_windows_are_not_fingerprints_but_labelled_numbers_are():
+    """窓の半分超が数字の指紋は持たない（年の並び・表の値で止めない）。ラベルが付けば止める（取りこぼしの縛り）。"""
+    digits = "".join(str(random.Random(5).randrange(10)) for _ in range(1)) + "".join(str(random.Random(i).randrange(10)) for i in range(80))
+    assert len(cg.fingerprint(digits)) == 0
+    labelled = " ".join(f"{_japanese(i, 6)}{100 + i}" for i in range(30))
+    assert len(cg.fingerprint(labelled)) > 0

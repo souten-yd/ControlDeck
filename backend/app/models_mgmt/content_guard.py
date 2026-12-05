@@ -34,6 +34,7 @@ N = 16
 W = 4
 K = 3
 SPAN = 60
+NUMERIC_MAX = 0.5   # 窓（N 文字）のうち文字（字・かな・漢字）でないもの（数字・記号）がこの割合を超える窓は指紋にしない。数字の並び（年・表の値）は公開の文でも同じになる
 DF_MAX = 8   # この数以上の文書に出る指紋は定型文（請求項の決まり文句・規格の定型）なので持たない
 MAX_CASE_FIELD = 200_000
 REFUSAL = "守るデータ（規格・自分のアイデア・案件）の本文を含むため、外部のモデルへは送れません"
@@ -76,14 +77,43 @@ def _rolling_tail(cp: np.ndarray, m: int, r: int, count: int) -> np.ndarray:
     return t
 
 
+_NOHASH = np.uint64(0xFFFFFFFFFFFFFFFF)   # 指紋にしない窓の印（winnowing の最小に選ばれず、最後に捨てる）
+
+
+def _numeric_windows(cp: np.ndarray) -> np.ndarray:
+    """各窓（N 文字）で、文字でないもの（数字・記号）が NUMERIC_MAX を超える窓の印。窓の中身だけで決まる
+    ので、守る側と要求側で同じ窓は同じ判定になる（写しは同じ窓を共有する保証は変わらない）。"""
+    uniq, inv = np.unique(cp, return_inverse=True)
+    alpha = np.fromiter((chr(int(u)).isalpha() for u in uniq), dtype=bool, count=len(uniq))[inv]
+    cs = np.concatenate(([0], np.cumsum(~alpha)))
+    return (cs[N:] - cs[:-N]) > NUMERIC_MAX * N
+
+
+def window_hashes(text: str) -> np.ndarray:
+    """winnowing も数字の除外もしない全ての窓の hash（公開の言い回しの集合を作る用）。"""
+    flat = _flat(text)
+    if len(flat) < N:
+        return np.empty(0, dtype=np.uint64)
+    return np.unique(_rolling(np.frombuffer(flat.encode("utf-32-le"), dtype=np.uint32).astype(np.uint64)))
+
+
 def fingerprint_pos(text: str) -> tuple[np.ndarray, np.ndarray]:
-    """本文の指紋（winnowing 後の hash と、平らにした本文での位置。位置の重複は除く）。窓が作れなければ空。"""
+    """本文の指紋（winnowing 後の hash と、平らにした本文での位置。位置の重複は除く）。窓が作れなければ空。
+    窓の大半が数字・記号のものは持たない（NUMERIC_MAX）。"""
     flat = _flat(text)
     n = len(flat)
     if n < N:
         return np.empty(0, dtype=np.uint64), np.empty(0, dtype=np.int64)
     cp = np.frombuffer(flat.encode("utf-32-le"), dtype=np.uint32).astype(np.uint64)
     h = _rolling(cp)
+    if NUMERIC_MAX < 1.0:
+        h = np.where(_numeric_windows(cp), _NOHASH, h)
+    h, pos = _winnow(h)
+    keep = h != _NOHASH
+    return h[keep], pos[keep]
+
+
+def _winnow(h: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     count = len(h)
     if count >= W:
         # 窓 W 個ごとの最小（同値は右）の位置。位置は単調に増えるので、前と違うものだけ残せば重複がない
@@ -141,7 +171,7 @@ class Index:
         return int(np.isin(doc, docs_ok).sum()), int(len(docs_ok))
 
 
-def build_index(items: list[tuple[str, str]], public: np.ndarray | None = None) -> Index:
+def build_index(items: list[tuple[str, str]], public: np.ndarray | None = None, builtin: bool = True) -> Index:
     """(文書の参照, 本文) の一覧から作る。public（公開・守らない文書の指紋。ソート済み）に出る指紋は持たない:
     守るデータの中の公開の文章（論文・公報の引用・公開の論文を取り込んだ PDF）で、公開の文書を送る要求まで断らない
     ようにする。残るのは自分のアイデア・規格にしか無い文章の指紋だけ（2026-11-29 本番の写しで、公開の論文 30 件を
@@ -164,6 +194,10 @@ def build_index(items: list[tuple[str, str]], public: np.ndarray | None = None) 
         common = np.repeat(counts >= DF_MAX, counts)
         if public is not None and len(public):
             common |= np.isin(h, public, assume_unique=False)
+        if builtin:
+            from app.models_mgmt import content_guard_public
+
+            common |= np.isin(h, content_guard_public.hashes())
         if common.any():
             h, d = h[~common], d[~common]
     else:
@@ -348,7 +382,7 @@ def stats() -> dict:
     idx = _index
     return {"ready": idx is not None, "docs": len(idx.refs) if idx else 0, "fingerprints": len(idx.hashes) if idx else 0,
             "bytes": idx.nbytes if idx else 0, "build_seconds": round(idx.seconds, 3) if idx else None,
-            "building": _building.is_set(), "N": N, "W": W, "K": K, "SPAN": SPAN}
+            "building": _building.is_set(), "NUMERIC_MAX": NUMERIC_MAX, "N": N, "W": W, "K": K, "SPAN": SPAN}
 
 
 def _strings(value, out: list[str]) -> None:
