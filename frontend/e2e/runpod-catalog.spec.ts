@@ -29,7 +29,7 @@ const plan = (gpu: string, count: number, rate: number, hours: number, pod: bool
 });
 const row = (id: string, title: string, model: string, use: string[], extra: Record<string, unknown>) => ({
   id, title, model, use, kind: "chat", eval_ok: false, family: "", params_b: null, active_b: null, quant: "FP8", weights_gb: null, vram_need_gb: null, license: "apache-2.0",
-  source: "https://huggingface.co/" + model, serve: true, serve_note: "", notes: "", recommended_shape: "pod", plans: {}, ...extra,
+  source: "https://huggingface.co/" + model, serve: true, serve_note: "", notes: "", recommended_shape: "pod", plans: {}, measured: null, ...extra,
 });
 const opts = (rows: [string, string, number, number, string][]) => rows.map(([gpu_id, name, vram_gb, rate_per_hr, availability]) => ({ gpu_id, name, count: 1, vram_gb, rate_per_hr, availability, cloud: "SECURE" }));
 const SMALL_OPTS = opts([["NVIDIA RTX A4000", "RTX A4000", 16, 0.17, "HIGH"], ["NVIDIA L4", "L4", 24, 0.39, "MEDIUM"], ["NVIDIA GeForce RTX 4090", "RTX 4090", 24, 0.69, "LOW"]]);
@@ -96,8 +96,9 @@ for (const [label, width, height] of [["320", 320, 900], ["1280", 1280, 1000]] a
     const panel = page.locator("[data-runpod-catalog]");
     await expect(panel).toBeVisible();
     await expect(panel.locator("[data-catalog-oneline]")).toContainText("Pod");
-    await expect(panel.locator('[data-catalog-row="qwen3.8-27b"] [data-catalog-plan="pod"]')).toContainText("NVIDIA L40S ×1");
+    await expect(panel.locator('[data-catalog-row="qwen3.8-27b"] [data-cell="gpu"]')).toContainText("NVIDIA L40S ×1");
     await expect(panel.locator('[data-catalog-row="glm-5.4"] [data-catalog-unavailable]')).toContainText("重みが公開されていません");
+    await expect(panel.locator('[data-catalog-row="glm-5.4"]')).toHaveAttribute("data-catalog-ok", "0");
     await expect(panel.locator("[data-catalog-detail]")).toHaveCount(0);       // 細則はエキスパートだけ
     await noOverflow(page);
     await shot(page, width, "01-catalog");
@@ -121,7 +122,7 @@ for (const [label, width, height] of [["320", 320, 900], ["1280", 1280, 1000]] a
     await mockRunpod(page, []);
     await page.goto("/models?tab=runpod");
     await expect(page.locator("[data-catalog-guide]")).toContainText("選び方の決まり");
-    await expect(page.locator("[data-catalog-detail]").first()).toContainText("ライセンス");
+    await expect(page.locator("[data-catalog-detail]").first()).toContainText("ライセンス");   // エキスパートでは行が開いている
     await noOverflow(page);
     await shot(page, width, "03-catalog-expert");
   });
@@ -176,4 +177,79 @@ for (const [label, width, height] of [["320", 320, 900], ["1280", 1280, 1000]] a
     await noOverflow(page);
     await shot(page, width, "08-eval-result");
   });
+}
+
+/** 一覧（2026-12-05 利用者「箇条書きのリストで、費用・性能・容量・名前で並べ替え、サーバーレスとポッドを選べ、ボタンが押せる」）。 */
+for (const [label, width, height] of [["320", 320, 900], ["390", 390, 900], ["1280", 1280, 1000]] as const) {
+  for (const dark of [false, true]) {
+    test(`RunPod の一覧 ${label}px${dark ? "（ダーク）" : ""}: 並べ替え・Pod／サーバーレスの切り替え・ボタン`, async ({ page, context }) => {
+      test.skip(!hasSession(), "ログイン情報がありません");
+      await page.setViewportSize({ width, height });
+      await page.emulateMedia({ colorScheme: dark ? "dark" : "light" });
+      await presetExpert(page, false);
+      await establishSession(page, context);
+      const rowsRef = CATALOG.rows as Array<Record<string, unknown>>;
+      rowsRef[0].measured = { tok_s: 32.1, startup_s: 140, infer_s: 1.9, gpu: "RTX A4000", at: 1 };
+      evalState = { running: null, history: [] };
+      const calls: string[] = [];
+      try {
+        await mockRunpod(page, calls);
+        await page.goto("/models?tab=runpod");
+        const panel = page.locator("[data-runpod-catalog]");
+        const ids = () => panel.locator("[data-catalog-row]").evaluateAll((els) => els.map((e) => e.getAttribute("data-catalog-row")));
+        await expect(panel.locator("[data-catalog-row]").first()).toBeVisible();
+        // 既定は Pod・費用の安い順（用意できない行は最後）
+        expect((await ids()).slice(0, 4)).toEqual(["qwen3-4b-instruct", "qwen3-embedding-0.6b", "qwen3.8-27b", "glm-5.3-flash"]);
+        await expect(panel.locator('[data-catalog-row="qwen3-4b-instruct"] [data-cell=perf]')).toContainText("32.1");
+        await expect(panel.locator('[data-catalog-row="qwen3-4b-instruct"] [data-cell=rate]')).toContainText("0.17");
+        await expect(panel.locator('[data-catalog-row="glm-5.4"]')).toHaveAttribute("data-catalog-ok", "0");
+        await noOverflow(page);
+        await shot(page, width, `10-list${dark ? "-dark" : ""}`);
+        // 降順
+        await panel.locator("[data-catalog-dir]").click();
+        expect((await ids())[0]).toBe("glm-5.3-flash");
+        await panel.locator("[data-catalog-dir]").click();
+        // 容量の昇順 → 埋め込み 1.2 GB が先頭
+        await panel.locator("[data-catalog-sort]").selectOption("size");
+        expect((await ids())[0]).toBe("qwen3-embedding-0.6b");
+        // 性能（実測がある行が先頭）
+        await panel.locator("[data-catalog-sort]").selectOption("perf");
+        expect((await ids())[0]).toBe("qwen3-4b-instruct");
+        // 名前
+        await panel.locator("[data-catalog-sort]").selectOption("name");
+        const names = await panel.locator("[data-catalog-row] h4, [data-catalog-row] b.text-sm").allTextContents();
+        expect(names.length).toBeGreaterThan(3);
+        await panel.locator("[data-catalog-sort]").selectOption("cost");
+        // サーバーレスへ: 費用が変わり、埋め込み（Serverless 無し）は薄く理由が出る
+        await panel.locator('[data-catalog-shape="serverless"]').click();
+        await expect(panel.locator('[data-catalog-row="qwen3-4b-instruct"] [data-cell=rate]')).toContainText("0.30");
+        await expect(panel.locator('[data-catalog-row="qwen3-embedding-0.6b"]')).toHaveAttribute("data-catalog-ok", "0");
+        await expect(panel.locator('[data-catalog-row="glm-5.3-flash"] [data-catalog-unavailable]')).toContainText("サーバーレス");
+        await expect(panel.locator('[data-catalog-row="qwen3-4b-instruct"] [data-catalog-go]')).toHaveAttribute("data-catalog-go", "serverless");
+        await noOverflow(page);
+        await shot(page, width, `11-serverless${dark ? "-dark" : ""}`);
+        // 行ごとのボタンは 44px 以上・用意するは見積りが先
+        const box = await panel.locator('[data-catalog-row="qwen3-4b-instruct"] [data-catalog-go]').boundingBox();
+        expect(box!.height).toBeGreaterThanOrEqual(44);
+        await panel.locator('[data-catalog-shape="pod"]').click();
+        await panel.locator('[data-catalog-row="qwen3.8-27b"] [data-catalog-go]').click();
+        await expect(page.locator("[data-catalog-prepare]")).toBeDisabled();
+        await page.getByRole("button", { name: "見積りを確かめる" }).click();
+        await expect(page.locator("[data-catalog-estimate]")).toContainText("今日の残り");
+        await page.keyboard.press("Escape");
+        // 細かい内容は行を開くと出る（GPU 候補・出典）
+        const small = panel.locator('[data-catalog-row="qwen3-4b-instruct"]');
+        await expect(small.locator("[data-catalog-detail]")).toHaveCount(0);
+        await small.locator("[data-catalog-open]").click();
+        await expect(small.locator("[data-catalog-detail]")).toContainText("RTX 4090");
+        await shot(page, width, `12-detail${dark ? "-dark" : ""}`);
+        // 試しに動かす（対象の行だけ）
+        await small.locator("[data-catalog-eval]").click();
+        await page.locator("[data-eval-start]").click();
+        await expect.poll(() => calls.filter((c) => c.startsWith("POST eval")).length).toBe(1);
+        expect(calls[0]).toContain("qwen3-4b-instruct");
+        await noOverflow(page);
+      } finally { rowsRef[0].measured = null; }
+    });
+  }
 }

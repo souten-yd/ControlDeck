@@ -122,7 +122,10 @@ export interface CatalogGpuOption { gpu_id: string; name: string; count: number;
 export interface CatalogRow {
   id: string; use: string[]; model: string; title: string; family: string; params_b: number | null; active_b: number | null; quant: string;
   kind: "chat" | "embedding"; eval_ok: boolean; weights_gb: number | null; vram_need_gb: number | null; license: string; source: string; serve: boolean; serve_note: string; notes: string;
-  recommended_shape: "pod" | "serverless" | ""; plans: { pod?: CatalogPlan; serverless?: CatalogPlan };
+  recommended_shape: "pod" | "serverless" | "";
+  /** 試しに動かした最新の成功の実測（無ければ null） */
+  measured: { tok_s: number | null; startup_s: number | null; infer_s: number | null; dims?: number | null; gpu: string; at: number } | null;
+  plans: { pod?: CatalogPlan; serverless?: CatalogPlan };
 }
 export interface CatalogGuide {
   one_line: string; rules: { when: string; choose: "pod" | "serverless" | "none"; why: string }[]; details: string[]; sources: Record<string, string>;
