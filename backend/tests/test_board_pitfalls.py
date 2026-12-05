@@ -71,6 +71,24 @@ def test_gate_failure_then_pass_becomes_occurrence_and_fix():
     assert other[0]["fp"] == recs[0]["fp"]
 
 
+def test_records_carry_work_keys_for_board_threads():
+    # 目的: 板が 1 つの開発を 1 スレッドにまとめる鍵（本文の work）を、関門・直し・試験の出来事に付ける。鍵が無い源（利用者の訂正）は付けない。根拠: 利用者の依頼（2026-12-05）・Noesis の board_story.py
+    recs = pf.from_gate([gr(7, 0, "fail", "この変更で新しく落ちた 3 件"), gr(7, 40, "pass")])
+    assert [r["body"]["work"] for r in recs] == ["pr:ControlDeck#7", "pr:ControlDeck#7"]
+    assert pf.pr_work("#964") == "pr:ControlDeck#964" and pf.pr_work("x") == "" and pf.branch_work("main") == "" and pf.branch_work("feat/x") == "branch:feat/x" and pf.branch_work("a b") == ""
+    assert "work" not in pf.from_events([{"kind": "correction", "work_id": "w1", "ts": T0, "note": "直した"}])[0]["body"]
+
+
+def test_board_post_tool_accepts_and_validates_work_key():
+    import asyncio
+
+    from app.board import tools
+
+    bad = asyncio.run(tools.post({"kind": "message", "body": {"text": "x"}, "work": "bad key"}))
+    assert bad["is_error"] and "まとめの鍵" in bad["fix"]
+    assert "work" in next(d for d in tools.definitions() if d["name"] == tools.POST_TOOL)["inputSchema"]["properties"]
+
+
 def make_ledger(tmp_path, with_flaky=True):
     db = tmp_path / "results.sqlite3"
     con = sqlite3.connect(db)

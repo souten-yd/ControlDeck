@@ -11,12 +11,14 @@
 from __future__ import annotations
 
 import logging
+import re
 import shutil
 import time
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
 from app.board import guard, outbox
+from app.board.pitfalls import pr_work
 from app.maintenance import dev_metrics
 
 logger = logging.getLogger("control_deck.board.events")
@@ -24,6 +26,7 @@ logger = logging.getLogger("control_deck.board.events")
 BACKFILL_DAYS = 14
 SLOW_SECONDS = 6 * 3600
 REASON_CHARS = 160
+_FLAKY = re.compile(r"揺れ\s*(\d+)")
 _state: dict = {"mtime": 0.0, "slow_at": 0.0}
 
 
@@ -36,6 +39,7 @@ def _author() -> dict:
 
 
 def _post(uid: str, body: dict, pr: int, ts: str) -> dict:
+    body = {**body, "work": pr_work(pr)}      # まとめの鍵（Noesis の板が 1 つの PR を 1 スレッドにする）
     return {"uid": uid, "kind": "outcome", "sens": "public", "schema_v": 1, "author": _author(), "body": body, "refs": [f"pr#{pr}"], "task_uid": None, "thread": "", "ts": ts}
 
 
@@ -56,7 +60,11 @@ def gate_posts(runs: list[dev_metrics.GateRun], since: datetime) -> list[dict]:
             continue
         ts = r.at.strftime("%Y-%m-%dT%H:%M:%SZ")
         stamp = r.at.strftime("%Y%m%d%H%M")
-        out.append(_post(f"gate-{r.pr}-{stamp}", {"event": "gate_attempt", "pr": r.pr, "passed": r.verdict == "pass", "verdict": r.verdict, "reason": _reason(r.reason)}, r.pr, ts))
+        body = {"event": "gate_attempt", "pr": r.pr, "passed": r.verdict == "pass", "verdict": r.verdict, "reason": _reason(r.reason)}
+        m = _FLAKY.search(r.reason or "")
+        if m:
+            body["flaky"] = int(m.group(1))      # 揺れの件数（Noesis は「関門: 不合格（揺れ N 件）」と読む）
+        out.append(_post(f"gate-{r.pr}-{stamp}", body, r.pr, ts))
         if r.state == "MERGED":
             out.append(_post(f"merged-{r.pr}", {"event": "merged", "pr": r.pr}, r.pr, ts))
     return out
@@ -65,7 +73,8 @@ def gate_posts(runs: list[dev_metrics.GateRun], since: datetime) -> list[dict]:
 def post_merge_fix_posts(prs: list[dict]) -> list[dict]:
     """マージ後の直し（元の PR → 直しの PR）を、dev_metrics と同じ決まりで結ぶ。"""
     now = datetime.now().strftime("%Y-%m-%dT%H:%M:%SZ")
-    return [_post(f"pmf-{orig}-{fix}", {"event": "post_merge_fix", "pr": orig, "fix_pr": fix}, orig, now)
+    titles = {p["number"]: _reason(str(p.get("title") or ""))[:90] for p in prs or []}
+    return [_post(f"pmf-{orig}-{fix}", {"event": "post_merge_fix", "pr": orig, "fix_pr": fix, **({"title": titles[orig]} if titles.get(orig) else {})}, orig, now)
             for orig, fixes in dev_metrics.link_post_merge_fixes(prs).items() for fix in fixes]
 
 
