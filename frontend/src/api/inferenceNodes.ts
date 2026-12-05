@@ -38,10 +38,26 @@ export interface InferenceNode {
   p95_ms?: number | null;
   loaded?: string[] | null;
   switching?: boolean;
+  /** ノードの GPU（node-agent と ControlDeck の /node が同じ語で返す。計測が無い機械は各値が null・ノード自体が古いと null）。 */
+  gpu?: NodeGpu | null;
+  /** ノードの自己紹介（機械の名前・OS・版・役割）。口の無い古い代理は null。 */
+  info?: { id?: string; name?: string; kind?: string; os?: string; version?: string; agent_version?: string; roles?: string[] } | null;
+  /** モデルごとの詳細（種類・読み込み済みか・コンテキスト長・埋め込みの次元）。 */
+  model_info?: NodeModelInfo[] | null;
   /** 電源の情報。wake=wol で Wake-on-LAN（broadcast 空 = ノードの /24）。auto_wake は寝ていたら振り分けから自動で起こす。この機械は can_suspend=false 固定。 */
   power: NodePower;
   /** 直近の Wake-on-LAN の結果（無ければ空のオブジェクト）。 */
   wake_last?: { ok?: boolean; error?: string; waited_s?: number; at?: string };
+}
+
+export interface NodeGpu {
+  vendor?: string | null; name?: string | null; busy_percent?: number | null;
+  vram_used_mb?: number | null; vram_total_mb?: number | null; vram_free_mb?: number | null; temperature_c?: number | null;
+}
+
+export interface NodeModelInfo {
+  id: string; kind: "chat" | "embedding" | "rerank" | "asr" | "tts" | "vlm" | string; loaded: boolean;
+  context_length?: number | null; embedding_dim?: number | null; runtime?: string;
 }
 
 export interface NodePower {
