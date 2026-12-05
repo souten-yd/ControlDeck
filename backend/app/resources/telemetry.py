@@ -248,12 +248,20 @@ class ResourceTelemetry:
             }
             self._counters["oom.incident"] += 1
 
+    # OOM の学びの期限（2026-12-05: GPU の取り合いで 1 度落ちた値が下がらず、総量を超えた下限で Qwen4 を再起動まで断り続けた）。
+    # 期限を過ぎた記録は使わない（次に落ちればまた学ぶ）。
+    OOM_PROFILE_TTL_SEC = 6 * 3600
+
     def oom_recommendation(self, residency_key: str, device_id: str) -> int:
         key = residency_key.strip()[:128]
         device = device_id.strip()[:64]
         with self._lock:
             profile = self._oom_profiles.get((key, device))
-            return int(profile.get("recommended_bytes", 0)) if profile else 0
+            if not profile:
+                return 0
+            if self._clock() - float(profile.get("last_incident_at", 0)) > self.OOM_PROFILE_TTL_SEC:
+                return 0
+            return int(profile.get("recommended_bytes", 0))
 
     def oom_retry_after(self, residency_key: str, device_id: str) -> float:
         key = residency_key.strip()[:128]
