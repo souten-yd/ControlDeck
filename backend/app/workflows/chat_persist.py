@@ -613,28 +613,34 @@ def _opencode_meta(conv_id: str, message_id: str, user_id: int) -> dict:
     return meta
 
 
-@router.post("/conversations/{conv_id}/opencode/permission", status_code=204)
-async def opencode_permission(
-    conv_id: str, body: OpenCodePermissionBody, request: Request,
-    user: User = Depends(require_permission("workflows.run")),
-):
-    """OpenCode が求めた許可に答える（今回だけ・常に・拒否）。"""
+async def reply_opencode_permission(conv_id: str, message_id: str, request_id: str, decision: str, user_id: int) -> None:
+    """OpenCode が求めた許可に答える本体（画面の口とコンパニオン機器の口が共通で使う。許可の状態を確かめてから OpenCode へ返す）。"""
     from app.integrations.opencode import chat_server
 
-    meta = await asyncio.to_thread(_opencode_meta, conv_id, body.message_id, user.id)
+    meta = await asyncio.to_thread(_opencode_meta, conv_id, message_id, user_id)
     pending = {str(p.get("id")): p for p in meta.get("permissions") or [] if p.get("status") == "pending"}
-    if body.request_id not in pending:
+    if request_id not in pending:
         raise HTTPException(status_code=409, detail="この許可はもう答えられません")
-    target_session = str(pending[body.request_id].get("sessionID") or meta["opencode_session"])
+    target_session = str(pending[request_id].get("sessionID") or meta["opencode_session"])
     if not target_session.startswith("ses_"):
         raise HTTPException(status_code=409, detail="この許可はもう答えられません")
     server = await asyncio.to_thread(chat_server.load, str(meta["server_key"]))
     if server is None:
         raise HTTPException(status_code=409, detail="OpenCode のサーバーが止まっています")
     try:
-        await chat_server.reply_permission(server, target_session, body.request_id, body.decision)
+        await chat_server.reply_permission(server, target_session, request_id, decision)
     except chat_server.ChatServerError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+
+@router.post("/conversations/{conv_id}/opencode/permission", status_code=204)
+async def opencode_permission(
+    conv_id: str, body: OpenCodePermissionBody, request: Request,
+    user: User = Depends(require_permission("workflows.run")),
+):
+    """OpenCode が求めた許可に答える（今回だけ・常に・拒否）。"""
+    await reply_opencode_permission(conv_id, body.message_id, body.request_id, body.decision, user.id)
+
     def record() -> None:
         with SessionLocal() as db:
             audit.record(db, "opencode.permission", user=user, resource_type="conversation",

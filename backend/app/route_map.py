@@ -201,12 +201,17 @@ ROUTES: tuple[Route, ...] = (
           _o("companion/router.py", "companion/service.py"), "ui",
           "鍵（cdk_…）は組み付けの応答で機器へ 1 度だけ返し、DB には sha256 だけ。番号の誤りは 5 回で全体を 10 分止める"),
     Route("companion-device-api", "companion", "assistant", "api",
-          "機器の話す（録音 → 既存の ASR → ローカルの LLM に道具なしで直接 → 既存の TTS を区切りごと）・状態（ホームの要約の小さな写し）・履歴",
+          "機器の話す（録音 → 既存の ASR → アシスタントの会話の本体（chat_persist._start_send。行き先は手元の LLM だけ）→ 既存の TTS を区切りごと）・承認（はい／いいえ）・裏で続く仕事の結果・状態（ホームの要約の小さな写し）・履歴",
           ("auth", "audit", "local_only", "confidential"),
           _o("companion/router.py", "companion/service.py", "companion/talk.py"), "assistant",
           "機器の鍵（Bearer）は /companion/device/* だけ。会話・設定・ファイル・端末の API は Cookie のセッションしか見ないので通らない。"
-          "機器の会話は機器ごとに 1 つで、道具・資料検索・Web・OpenCode を使わない（守る資料へ触れる道が無い）。行き先は offline.local_target でローカルに限る。"
-          "秘密の印が付いた会話も機器へ返し続けてよい（利用者 2026-12-05。行き先は常にローカルの LLM だけ）。診断（diag.py。機器ごとに直近 50 件）と画面の写し（PNG 1 枚）は data/companion の中だけで、読めるのは管理者の Cookie の API（read_device 1 つ）。ファームウェア（OTA）は data/companion/firmware から機器の鍵で配る（sha256 つき）。監査は機器ごと（話した内容は入れず長さだけ）"),
+          "機器の会話は機器ごとに 1 つで、アシスタントの会話の本体をそのまま使う（道具の配り方・Web 検索・ナレッジ・OpenCode への引き継ぎ・秘密の会話の扱い・記憶が同じ。道具の表で狭めず、機器だけ緩めもしない）。同じ会話をアシスタントの画面でも読める。承認の要る操作（OpenCode の許可）は機器で勝手に実行せず、「はい／いいえ」の発話か機器のボタン（/device/approve）で答えてから chat_persist.reply_opencode_permission で実行する（今回だけ・「常に」は機器から選べない）。約 40 秒で終わらない仕事は受け付けを返して裏で続け、終わったら status の unread で知らせる。行き先は offline.local_target でローカルに限る。"
+          "秘密の印が付いた会話も機器へ返し続けてよい（利用者 2026-12-05。行き先は常にローカルの LLM だけ）。秘密の会話の外部の調査・OpenCode の断ち方はアシスタントと同じ（機器だけ緩めない）。診断（diag.py。機器ごとに直近 50 件）と画面の写し（PNG 1 枚）は data/companion の中だけで、読めるのは管理者の Cookie の API（read_device 1 つ）。ファームウェア（OTA）は data/companion/firmware から機器の鍵で配る（sha256 つき）。監査は機器ごと（話した内容は入れず長さだけ）"),
+    Route("companion-device-web", "companion", "web", "egress",
+          "機器の会話からの Web 検索・ページの取得（時計で天気などを聞いたとき。アシスタントの会話の本体が配る web_search・read_page。機器専用の道具の入り口は作らない）",
+          ("confidential", "ssrf_guard", "local_only"), _o("companion/talk.py", "workflows/research_tools.py"), "assistant",
+          "秘密の印の会話は Web の道具を渡さず、通信の直前の ensure_external_allowed も止める（アシスタントと同じ）。"
+          "検索語はモデルが作る短い語（会話の文をそのまま入れない指示は research_tools.guidance）。取得した文は資料として扱う"),
     Route("companion-device-noesis", "companion", "news_hub", "api",
           "機器の Noesis のニュース（今週の流れのカード）と要約の読み上げ・知識の地図（物とその近い隣を 466×466 の PNG に描く）。News の画面と同じ news/noesis_view（hub_route.read）で読む",
           ("auth", "confidential"),
