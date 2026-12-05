@@ -49,6 +49,7 @@ OUTPUT_DIRS = (".codex/generated_images",)
 OUTPUT_KEEP_BYTES = 512 * 1024 * 1024
 OUTPUT_KEEP_FILES = 500
 TEAM_OUTPUTS_BOX = "/team-outputs"
+TEAM_INPUTS_BOX = "/team-inputs"     # 依頼に添えた資料（読むだけ・Git の外）
 # 明示した出力のフォルダに選べない最初の名前（ログイン・設定・鍵の置き場）
 OUTPUT_DENY_FIRST = {".claude", ".codex", ".ssh", ".config", ".gnupg", ".local", ".aws", "tmp"}
 
@@ -339,6 +340,7 @@ class Run:
     skill_ids: list[str] = field(default_factory=list)       # この実行に実際に渡したスキル（段 7: 断った宛先・関所の断りを結ぶ）
     extra_hosts: list[str] = field(default_factory=list)     # そのスキルが許可された外への宛先（この実行の proxy にだけ足す）
     team_outputs: Path | None = None   # チームの保管。箱の /team-outputs へ「読むだけ」で見せる（書ける担い手でも書けない）
+    team_inputs: Path | None = None    # 依頼に添えた参考の資料の保管。箱の /team-inputs へ「読むだけ」で見せる（2026-12-05）
     extra_outputs: tuple[str, ...] = ()   # 担い手が明示した出力のフォルダ（HOME からの相対）。OUTPUT_DIRS と同じく保管へ写す
     keep_to: Path | None = None   # 箱の HOME に作られた成果物（OUTPUT_DIRS）を、箱を消す前に写す先（チームごとの保管）
     _finished: bool = False
@@ -481,11 +483,18 @@ class Run:
               allowed=[self.dir, egress_dir(), *writable_files])
         if self.team_outputs is not None and self.team_outputs.is_symlink():
             raise BoxError("チームの保管がリンクなので箱へは見せられません")
+        if self.team_inputs is not None and self.team_inputs.is_symlink():
+            raise BoxError("チームの資料の保管がリンクなので箱へは見せられません")
+        ro_binds = []
+        if self.team_outputs is not None and self.team_outputs.is_dir():
+            ro_binds.append((self.team_outputs, Path(TEAM_OUTPUTS_BOX)))
+        if self.team_inputs is not None and self.team_inputs.is_dir():
+            ro_binds.append((self.team_inputs, Path(TEAM_INPUTS_BOX)))
         argv = sandbox.container_argv(
             ["/usr/bin/python3", str(forwarder), *mappings, "--", *command],
             workdir=self.cwd, writable=writable, readonly=readonly, overlays=overlays, env=box_env,
             name=self.name, network="none", binds=[(self.tmp, Path("/tmp"))],            # /tmp は実行ごと（他の作業場の下書きを見せない）
-            ro_binds=[(self.team_outputs, Path(TEAM_OUTPUTS_BOX))] if self.team_outputs is not None and self.team_outputs.is_dir() else [],
+            ro_binds=ro_binds,
             hide=provider._sibling_projects(self.cwd))  # noqa: SLF001
         host_env = {k: os.environ[k] for k in ("PATH", "HOME", "XDG_RUNTIME_DIR", "LANG", "DBUS_SESSION_BUS_ADDRESS")
                     if os.environ.get(k)}

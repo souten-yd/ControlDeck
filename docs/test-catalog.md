@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 426 ファイル、4737 テスト（目的の未記入 7 ファイル）
+- backend: 427 ファイル、4750 テスト（目的の未記入 7 ファイル）
 - E2E: 202 spec、516 テスト
 
 ## backend（backend/tests）
@@ -4032,6 +4032,24 @@
 - `test_csrf_still_applies_to_cookie_and_other_routes`
 - `test_done_releases_worktrees_but_blocked_keeps_them`
 - `test_set_status_releases_only_on_done`
+
+### backend/tests/test_nexarch_inputs_20261205.py
+
+目的: 司令塔の依頼に添える参考の資料（inputs → チームの保管 → 箱の /team-inputs）の試験（2026-12-05）。 目的: Git の対象外の私物の絵などを、担い手の worktree へ置かずに全員へ渡す。 - 添付がチームの保管（data/ai-commander/team-inputs/<team>/）へ読み取り専用で写り、箱へ /team-inputs として読むだけで見える。 - 許されない場所（鍵・.ssh・.config・data の決まった場所の外・作業場所の外・リンクでの逃げ）は断る。上限（合計・ファイル数・件数）。 - 守る資料はローカル LLM だけのチーム（local_only）にだけ渡す。区分の無い私物はクラウドの担い手でも通る。 - worktree・作業場所へは置かない（Git に入らない）。依頼文・担い手・リーダーの説明に /team-inputs が載る。 評価: 実ファイルで写しと権限を確かめ、podman の argv で mount の mode を確かめ、依頼の経路（agent_mcp → create_and_start）を通す。 対象: file:backend/app/commander/team_attachments.py, file:backend/app/commander/team_leader.py, file:backend/app/addons/agent_mcp.py, file:backend/app/maintenance/cli_box.py 根拠: 2026-12-05 時計の相棒の絵を Codex に作らせたとき、参考の絵を担い手へ渡す道が無く質問で止まった。 隔離テストは env -u CONTROL_DECK_CONFIG で流す。
+
+- `test_inputs_are_copied_read_only_to_store_and_not_to_worktree`
+- `test_folder_copy_skips_links_secrets_and_git`
+- `test_refuses_secret_places_outside_roots_and_bad_forms`
+- `test_data_allowed_place_passes_and_other_data_refused`
+- `test_limits_total_and_file_count`
+- `test_protected_blob_only_goes_to_local_only_team`
+- `test_create_and_start_stages_and_tells_the_leader`
+- `test_create_and_start_protected_refused_for_cloud_team_and_allowed_when_closed`
+- `test_stage_failure_removes_team_and_store`
+- `test_delete_team_removes_inputs`
+- `test_orchestrator_request_passes_inputs_and_schema`
+- `test_box_gets_team_inputs_read_only`
+- `test_real_box_source_mounts_inputs_read_only`
 
 ### backend/tests/test_nexarch_outputs_handoff_20261205.py
 
@@ -8405,7 +8423,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 628・試験 5253・目的の未記入 2（ラベル無しの従来の説明 184・対象を書いていない 411）
+- 試験ファイル 629・試験 5266・目的の未記入 2（ラベル無しの従来の説明 184・対象を書いていない 411）
 - 対象が消えた試験（統廃合の候補）: 32 件
 
   - `backend/tests/test_commander_team_defaults.py`: `api:PUT /commander/settings/team-default-values`（api の一覧に無い（消えた・改名した））
@@ -8459,20 +8477,20 @@
 | `files` | 2 | 6 |
 | `github` | 0 | 1 |
 | `hardware-tuning` | 1 | 6 |
-| `knowledge` | 21 | 56 |
+| `knowledge` | 21 | 57 |
 | `llm-gateway` | 3 | 8 |
 | `logs` | 2 | 0 |
 | `memory` | 0 | 0 |
 | `models` | 15 | 98 |
 | `news` | 1 | 31 |
-| `nexarch` | 5 | 41 |
+| `nexarch` | 5 | 42 |
 | `opencode` | 3 | 30 |
 | `patents` | 0 | 10 |
 | `platform-core` | 1 | 1 |
 | `project-lab` | 5 | 16 |
 | `remote` | 2 | 3 |
 | `route-map` | 0 | 1 |
-| `self-update` | 4 | 99 |
+| `self-update` | 4 | 100 |
 | `settings` | 2 | 15 |
 | `shell` | 3 | 1 |
 | `skills` | 1 | 8 |
