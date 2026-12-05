@@ -324,7 +324,7 @@ ROUTES: tuple[Route, ...] = (
           "P4: 設定 internal_admission（既定は切）が入なら、runtime_provider の complete・stream_chat・post_json（chat）が llm_admission の受け入れ"
           "（実行中の数・載せ替えの順番・貸し出し中/専有中の上限つきの待ち）を通す。HTTP は通さない。切でも入なら待ったか・実行中を切るおそれがあったかを llm.admit.shadow.* に数える"),
     Route("llm-local-llama", "gateway", "llama", "gateway", "ローカル LLM への転送（GPU の受け入れ制御・必要なら読み込み）", ("loopback", "audit"),
-          _o("models_mgmt/gateway.py", "models_mgmt/llama.py"), "llm", "呼ばれたらロードする方式（起動中だけに絞らない）。アイドル解放の待ちは、降ろした同じモデルを 15 分以内に読み直すことが 2 回続いたら自動で伸ばす（P2。RuntimePolicy.idle_adaptive_extend・上限 idle_extend_max_minutes。載せ替え・Add-on への貸し出しの解放は待ちを見ないので邪魔しない）"),
+          _o("models_mgmt/gateway.py", "models_mgmt/gateway_infer.py", "models_mgmt/llama.py"), "llm", "呼ばれたらロードする方式（起動中だけに絞らない）。アイドル解放の待ちは、降ろした同じモデルを 15 分以内に読み直すことが 2 回続いたら自動で伸ばす（P2。RuntimePolicy.idle_adaptive_extend・上限 idle_extend_max_minutes。載せ替え・Add-on への貸し出しの解放は待ちを見ないので邪魔しない）"),
     Route("llm-local-strata", "gateway", "strata", "gateway", "Strata への転送", ("loopback",),
           _o("models_mgmt/strata_gateway.py", "models_mgmt/strata.py"), "llm",
           "アイドル解放の待ちは、降ろした同じモデルを 15 分以内に読み直すことが 2 回続いたら自動で伸ばす（P2。RuntimePolicy.idle_adaptive_extend・上限 idle_extend_max_minutes。載せ替え・Add-on への貸し出しの解放は待ちを見ないので邪魔しない）"),
@@ -355,6 +355,15 @@ ROUTES: tuple[Route, ...] = (
           ("confidential", "local_only", "audit"), _o("models_mgmt/node_router.py", "models_mgmt/gateway.py"), "llm",
           "守る資料（機密の印）は手元（local・home_lan）のノードだけ。手元が全部落ちていてもクラウド・external へ逃がさず 503。失敗はストリーム開始前だけ次の候補へ、開始後は再送せず「中断」を返す。"
           "busy（ゲーム中）の応答・中断は即座にそのノードを外す。先頭の候補がこの機械なら従来の経路（llm-local-*）へ"),
+    Route("llm-gw-infer", "gateway", "inference_nodes", "gateway",
+          "ゲートウェイの埋め込み・reranker・音声認識・音声合成の口（POST /api/v1/llm/v1/embeddings・rerank・audio/transcriptions・audio/speech。"
+          "OpenAI／Cohere・Jina 互換。司令塔が別の機械でも推論 PC の bge-m3・ruri・Parakeet・Supertonic を使う）",
+          ("auth", "confidential", "audit"), _o("models_mgmt/gateway_infer.py", "models_mgmt/node_router.py", "models_mgmt/gateway.py"), "llm",
+          "鍵はゲートウェイと同じ Bearer。この機械で動かすときは llm_admission（調停・GPU の借り受け・起動の確認）を通る（呼ばれたらロードする方式のまま）。"
+          "振り分けはチャットと同じ node_router（plan_sync の role 付き）。守る資料（機密の印・守る区分）と音声（中身を照合できない）は手元のノードだけ。"
+          "埋め込みは次元の違うノードへ振らない（覚えた次元と申告・返ってきた長さで確かめる。索引が壊れるため）。ノードの対応は GET /v1/models?kind=infer を健康確認のときに読む。"
+          "内部の呼び出し側（rag の埋め込み・rerank、会話の音声入力 asr.transcribe_local、時計・TTS）はこの機械で使えるときは今までの道（HTTP を経ない）で、"
+          "使えないときだけ gateway_infer.remote_* で手元のノードへ"),
     Route("llm-node-egress", "backend", "inference_nodes", "egress",
           "推論ノードへの通信（要求の中継・30 秒ごとの健康確認 /v1/models・/health・/status・/slots）。鍵はノードごとの Bearer",
           ("confidential", "approval", "audit", "ssrf_guard", "no_secrets"), _o("models_mgmt/nodes.py", "models_mgmt/node_router.py"), "llm",
