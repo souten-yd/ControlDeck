@@ -99,3 +99,16 @@ def test_secret_conversation_gets_no_web_tools_like_the_assistant(admin_client, 
     offered = {name for names in assistant_body["tools"] for name in names}
     assert not offered & {"web_search", "read_page", "huggingface_models", "hand_off_to_opencode"}
     assert assistant_body["searches"] == [] and assistant_body["confidential"] is True
+
+
+def test_watch_reply_drops_citation_marks_and_reference_list():
+    """時計では出典の印（[R1]・[K2] など）と末尾の参考文献・URL を表示も読み上げもしない（利用者 2026-12-05）。"""
+    from app.companion import talk
+
+    text = ("東京は晴れです[R1]。最高気温は 14 度【R2】、夜は冷えます [R1, R3]。詳しくは https://example.com/a を。\n\n"
+            "参考文献:\n[R1] 気象庁 — https://www.jma.go.jp\n[R2] tenki.jp")
+    out = talk.clean_reply(text)
+    assert "R1" not in out and "R2" not in out and "R3" not in out
+    assert "http" not in out and "参考文献" not in out
+    assert out.startswith("東京は晴れです。最高気温は 14 度、夜は冷えます。")
+    assert talk.clean_reply("K2 という名前の山があります。") == "K2 という名前の山があります。"
