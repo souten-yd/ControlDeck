@@ -136,8 +136,9 @@ async def ensure_server(*, model: str, data_class: str | None, cfg: dict) -> dic
                     raise                                    # 費用・数の守りの断りは作り直しても同じ
                 runpod.logger.warning("止めた Pod %s を起こせませんでした（作り直します）: %s", pod_id, exc)
     row = next(r for r in runpod_catalog.ENTRIES if r["model"] == model)
-    info = await life.prepare(model=model, duration_min=hours * 60, data_class=data_class, vram_gb=runpod_catalog.vram_need_gb(row["weights_gb"]),
-                              shape=cfg["shape"], gpu_id=cfg.get("gpu_id") or None, max_usd=cfg.get("limit_usd"), idle_min=cfg["idle_min"])
+    info = await life.prepare(model=model, duration_min=hours * 60, data_class=data_class, vram_gb=runpod_catalog.row_vram_need(row),
+                              shape=cfg["shape"], gpu_id=cfg.get("gpu_id") or None, max_usd=cfg.get("limit_usd"), idle_min=cfg["idle_min"],
+                              row=row if row.get("engine", "vllm") != "vllm" else None)
     return {"shape": info["shape"], "id": info["id"], "created": True, "est_usd": info.get("est_usd")}
 
 

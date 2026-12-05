@@ -125,15 +125,20 @@ function EvalHistory({ items }: { items: EvalRecord[] }) {
 }
 
 /** 一覧の 1 行ぶんの値（選んだ形で決まる）。費用・性能・容量・名前の並べ替えもこの値で行う。 */
-interface Line { row: CatalogRow; plan?: CatalogPlan; ok: boolean; reason: string; cost: number | null; tokS: number | null; scale: number | null; size: number | null }
+interface Line { row: CatalogRow; plan?: CatalogPlan; ok: boolean; reason: string; note: string; cost: number | null; tokS: number | null; scale: number | null; size: number | null }
 const SORTS = { cost: "費用", perf: "性能", size: "容量", name: "名前" } as const;
 type SortKey = keyof typeof SORTS;
 
 function lineOf(row: CatalogRow, shape: Shape): Line {
   const plan = row.plans[shape];
-  const ok = !!row.serve && !!plan?.ok;
-  const reason = !row.serve ? `用意できません: ${row.serve_note}` : ok ? "" : `${SHAPE_LABEL[shape]} では用意できません: ${plan?.reason ?? "価格・在庫が未確認"}`;
-  return { row, plan, ok, reason, cost: ok ? plan!.rate_per_hr ?? null : null, tokS: row.measured?.tok_s ?? null, scale: row.active_b ?? row.params_b ?? null, size: row.weights_gb };
+  // 形ごとの可否と理由は backend（runpod_engines.shape_support）の shapes が正。無い古い応答だけ plan から決める。
+  const sup = row.shapes?.[shape];
+  const ok = !!row.serve && (sup ? sup.ok : true) && !!plan?.ok;
+  const reason = !row.serve ? `用意できません: ${row.serve_note}`
+    : sup && !sup.ok ? `${SHAPE_LABEL[shape]}は使えません: ${sup.reason}`
+      : ok ? "" : `${SHAPE_LABEL[shape]}では用意できません: ${plan?.reason ?? "価格・在庫が未確認"}`;
+  const note = ok && sup?.reason ? sup.reason : "";
+  return { row, plan, ok, reason, note, cost: ok ? plan!.rate_per_hr ?? null : null, tokS: row.measured?.tok_s ?? null, scale: row.active_b ?? row.params_b ?? null, size: row.weights_gb };
 }
 /** null は昇順でも降順でも最後。性能は「実測の tok/s がある行」を先、無い行は規模（B）。 */
 function compareLines(key: SortKey, dir: 1 | -1) {
@@ -146,12 +151,21 @@ function compareLines(key: SortKey, dir: 1 | -1) {
   };
 }
 
+const ENGINE_LABEL: Record<string, string> = { strata: "Strata", maya: "Maya" };
+function EngineLine({ row }: { row: CatalogRow }) {
+  if (!row.engine || row.engine === "vllm") return null;
+  return (
+    <p data-catalog-engine className="text-[11px] text-zinc-600 dark:text-zinc-300">
+      エンジン: {ENGINE_LABEL[row.engine]}（GPU 1 枚＋RAM {row.ram_gb ?? "?"} GB＋ディスク {row.disk_gb ?? "?"} GB）・ボリューム {row.volume_gb ?? "?"} GB は月 {row.volume_usd_month ?? "?"} ドル（Pod を消しても残る）
+    </p>
+  );
+}
 const gbText = (n: number | null | undefined) => (n == null ? "—" : `約 ${n} GB`);
-function Cells({ l, shape }: { l: Line; shape: Shape }) {
+function Cells({ l }: { l: Line }) {
   const m = l.row.measured;
   return {
     size: <><span data-cell="weights">重み {gbText(l.row.weights_gb)}</span><span className="block text-[11px] text-zinc-500" data-cell="vram">VRAM {gbText(l.row.vram_need_gb)}</span></>,
-    cost: l.ok ? <><b data-cell="rate">{l.plan!.rate_per_hr!.toFixed(2)} ドル/時間</b><span className="block text-[11px] text-zinc-500">{shape === "pod" ? `${l.plan!.hours} 時間で約 ${l.plan!.est_usd!.toFixed(2)} ドル` : `${l.plan!.hours} 時間なら約 ${l.plan!.est_usd!.toFixed(2)} ドル`}</span></> : <span data-cell="rate">—</span>,
+    cost: l.ok ? <><b data-cell="rate">{l.plan!.rate_per_hr!.toFixed(2)} ドル/時間</b><span className="block whitespace-nowrap text-[11px] text-zinc-500">{l.plan!.hours} 時間で約 {l.plan!.est_usd!.toFixed(2)} ドル</span></> : <span data-cell="rate">—</span>,
     perf: m?.tok_s != null ? <><b data-cell="perf">{m.tok_s.toFixed(1)} tok/s</b><span className="block text-[11px] text-zinc-500">実測</span></>
       : m?.dims != null ? <><b data-cell="perf">{m.dims} 次元</b><span className="block text-[11px] text-zinc-500">実測</span></>
         : l.scale != null ? <><span data-cell="perf">—</span><span className="block text-[11px] text-zinc-500">{l.row.active_b != null ? `有効 ${l.row.active_b}B` : `${l.row.params_b}B`}</span></> : <span data-cell="perf">—</span>,
@@ -161,7 +175,7 @@ function Cells({ l, shape }: { l: Line; shape: Shape }) {
 type RowActions = { shape: Shape; expert: boolean; uses: Record<string, string>; onPrepare: () => void; onEval: () => void };
 
 function Buttons({ l, shape, onPrepare, onEval }: { l: Line; shape: Shape; onPrepare: () => void; onEval: () => void }) {
-  const evalOk = l.row.eval_ok && !!l.row.plans.pod?.ok;
+  const evalOk = l.row.eval_ok && !!l.row.plans.pod?.ok && (l.row.shapes?.pod.ok ?? true);
   return (
     <div className="flex min-w-0 flex-wrap gap-2">
       {l.row.eval_ok && <button type="button" data-catalog-eval disabled={!evalOk} onClick={onEval} title="最小の Pod で 1 回だけ動かして測り、必ず消します"
@@ -188,7 +202,7 @@ function Detail({ l, uses, shape }: { l: Line; uses: Record<string, string>; sha
 
 /** 1 行 = 1 件。PC は表の行、スマホはカード（項目は 2 列で詰める）。 */
 function CardRow({ l, a, open, toggle }: { l: Line; a: RowActions; open: boolean; toggle: () => void }) {
-  const c = Cells({ l, shape: a.shape });
+  const c = Cells({ l });
   return (
     <li data-catalog-row={l.row.id} data-catalog-ok={l.ok ? "1" : "0"} className={`min-w-0 rounded-2xl border border-zinc-200 bg-white p-3 dark:border-zinc-800 dark:bg-zinc-900 ${l.ok ? "" : "opacity-60"}`}>
       <h4 className="min-w-0 break-words text-sm font-semibold">{l.row.title}</h4>
@@ -199,7 +213,9 @@ function CardRow({ l, a, open, toggle }: { l: Line; a: RowActions; open: boolean
         <div className="min-w-0"><p className="text-[10px] text-zinc-500">性能</p>{c.perf}</div>
         <div className="min-w-0"><p className="text-[10px] text-zinc-500">GPU（最安）</p>{c.gpu}</div>
       </div>
+      <div className="mt-2"><EngineLine row={l.row} /></div>
       {l.reason && <p data-catalog-unavailable className="mt-2 break-words text-xs text-zinc-600 dark:text-zinc-300">{l.reason}</p>}
+      {l.note && <p data-catalog-note className="mt-1 break-words text-[11px] text-zinc-500">{l.note}</p>}
       <div className="mt-2"><Buttons l={l} shape={a.shape} onPrepare={a.onPrepare} onEval={a.onEval} /></div>
       <button type="button" data-catalog-open aria-expanded={open} onClick={toggle} className="mt-1 min-h-11 text-xs text-zinc-500 underline">{open ? "閉じる" : "細かい内容"}</button>
       {open && <Detail l={l} uses={a.uses} shape={a.shape} />}
@@ -212,11 +228,11 @@ function TableRows({ lines, a, openIds, toggle }: { lines: Line[]; a: (l: Line) 
     <div className="overflow-x-auto rounded-2xl border border-zinc-200 dark:border-zinc-800">
       <table data-catalog-table className="w-full min-w-0 table-fixed text-left text-xs">
         <thead className="bg-zinc-50 text-[11px] text-zinc-500 dark:bg-zinc-800/60">
-          <tr><th className="w-[26%] p-2">名前・用途</th><th className="w-[14%] p-2">容量</th><th className="w-[16%] p-2">費用</th><th className="w-[11%] p-2">性能</th><th className="w-[13%] p-2">GPU（最安）</th><th className="w-[20%] p-2">操作</th></tr>
+          <tr><th className="w-[23%] p-2">名前・用途</th><th className="w-[13%] p-2">容量</th><th className="w-[19%] p-2">費用</th><th className="w-[11%] p-2">性能</th><th className="w-[13%] p-2">GPU（最安）</th><th className="w-[21%] p-2">操作</th></tr>
         </thead>
         {lines.map((l) => {
           const act = a(l);
-          const c = Cells({ l, shape: act.shape });
+          const c = Cells({ l });
           const open = openIds.has(l.row.id);
           return (
             <tbody key={l.row.id} data-catalog-row={l.row.id} data-catalog-ok={l.ok ? "1" : "0"} className="border-t border-zinc-200 align-top dark:border-zinc-800">
@@ -226,7 +242,9 @@ function TableRows({ lines, a, openIds, toggle }: { lines: Line[]; a: (l: Line) 
                 <td className="p-2">{c.size}</td><td className="p-2">{c.cost}</td><td className="p-2">{c.perf}</td><td className="p-2">{c.gpu}</td>
                 <td className="p-2"><Buttons l={l} shape={act.shape} onPrepare={act.onPrepare} onEval={act.onEval} /></td>
               </tr>
-              {(l.reason || open) && <tr className={l.ok ? "" : "opacity-80"}><td colSpan={6} className="min-w-0 px-2 pb-2">
+              {(l.reason || l.note || l.row.engine !== "vllm" && l.row.engine || open) && <tr className={l.ok ? "" : "opacity-80"}><td colSpan={6} className="min-w-0 px-2 pb-2">
+                <EngineLine row={l.row} />
+                {l.note && <p data-catalog-note className="break-words text-[11px] text-zinc-500">{l.note}</p>}
                 {l.reason && <p data-catalog-unavailable className="break-words text-xs text-zinc-600 dark:text-zinc-300">{l.reason}</p>}
                 {open && <Detail l={l} uses={act.uses} shape={act.shape} />}</td></tr>}
             </tbody>
@@ -301,13 +319,13 @@ export function RunpodCatalogPanel() {
               className={`min-h-11 rounded-full px-4 text-xs font-medium ${shape === k ? "bg-accent-600 text-white" : ""}`}>{k === "pod" ? "Pod" : "サーバーレス"}</button>
           ))}
         </div>
-        <label className="flex min-w-0 items-center gap-1 text-xs">並べ替え
+        <label className="flex shrink-0 items-center gap-1 text-xs">並べ替え
           <select data-catalog-sort value={sortKey} onChange={(e) => setSortKey(e.target.value as SortKey)} className="min-h-11 rounded-xl border border-zinc-300 bg-white px-2 text-xs dark:border-zinc-700 dark:bg-zinc-900">
             {Object.entries(SORTS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
           </select>
         </label>
         <button type="button" data-catalog-dir aria-label={dir === 1 ? "昇順（押すと降順）" : "降順（押すと昇順）"} onClick={() => setDir((d) => (d === 1 ? -1 : 1))}
-          className="min-h-11 rounded-xl border border-zinc-300 px-3 text-xs dark:border-zinc-700">{dir === 1 ? "昇順 ↑" : "降順 ↓"}</button>
+          className="min-h-11 shrink-0 whitespace-nowrap rounded-xl border border-zinc-300 px-2 text-xs dark:border-zinc-700">{dir === 1 ? "昇順↑" : "降順↓"}</button>
       </div>
       <div className="mb-3 flex flex-wrap gap-2" role="group" aria-label="用途で絞る">
         {[["all", "すべて"], ...Object.entries(cat.uses)].map(([id, label]) => (

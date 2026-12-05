@@ -131,8 +131,22 @@ def _research() -> list[dict]:
                     {"name": "dr_writing", "label": f"Deep Research: 問いの種類でレポートの型を変える（冒頭の結論・確信度・表・限界と反対の見方・洞察の節。0 か 1。章が 6→7 に増え、LLM 呼び出しが章の編集を含め約 +2 回。今 {rk.limits()['dr_writing']}）",
                      "configured": True, "plain": True},
                     {"name": "dr_citation", "label": f"Deep Research: 引用の専任の段（支持されない主張の引用を別の資料で付け直す・外して弱める・一部だけ支持の文言を根拠に合わせる・主張ごとの根拠の抜粋。0 か 1。LLM 呼び出しが最大 約 +36 回・時間は progress の verify_citation で測る。今 {rk.limits()['dr_citation']}）",
+                     "configured": True, "plain": True},
+                    {"name": "dr_scale", "label": f"Deep Research: 問いの種類で規模（周・検索の回数・読む資料・出典の数）を変える（0 か 1。簡単な問いは小さく・数値の多い技術は大きく。LLM 呼び出しは増えず、簡単な問いでは減る。深さを数で指定したときは使わない。今 {rk.limits()['dr_scale']}）",
+                     "configured": True, "plain": True},
+                    {"name": "dr_roles", "label": f"Deep Research: 段ごとにモデルを使い分ける（0 か 1。下の「段ごとのモデル」を使う。今 {rk.limits()['dr_roles']}）",
+                     "configured": True, "plain": True},
+                    {"name": "dr_plan_confirm", "label": f"Deep Research: 調査の前に計画をチャットで見せ、続ける・直す・やめるを選べる（0 か 1。0 は確認なしで続ける。今 {rk.limits()['dr_plan_confirm']}）",
                      "configured": True, "plain": True}],
          "used_by": "AI アシスタントの Web 調査・調査モード", "manage": ""},
+        {"id": "research:roles", "group": "research", "name": "Deep Research の段ごとのモデル（エキスパート）",
+         "note": "「段ごとにモデルを使い分ける」（dr_roles）が 1 のときだけ使う。空の欄は今のモデル。並列が伸びるモデル（Sly-Radiance など）を検索の語・抜き出し・照合へ、質の要るモデルを執筆へ。"
+                 "モデル名はチャットで選ぶ名前と同じ。守る資料・秘密の会話ではローカルでないモデルは使わない。指定したモデルが失敗したら今のモデルでやり直す",
+         "signup": "", "configured": any(rk.roles().values()), "hint": "・".join(f"{r}={v}" for r, v in rk.roles().items() if v),
+         "fields": [{"name": f"role_{r}", "label": f"{label}（今 {rk.roles()[r] or '今のモデル'}）", "configured": bool(rk.roles()[r]), "plain": True}
+                    for r, label in (("search", "検索の語の生成（計画・不足の評価）のモデル"), ("extract", "資料の抜き出し（学びのメモ）のモデル"),
+                                     ("verify", "照合（主張の検証・引用の段）のモデル"), ("write", "執筆（章・編集）のモデル"))],
+         "used_by": "Deep Research", "manage": ""},
     ]
 
 
@@ -198,7 +212,7 @@ def _apply(key_id: str, values: dict[str, str], db) -> None:
 
         allowed = {"reddit": {"reddit_client_id", "reddit_client_secret", "reddit_username"},
                    "stackexchange": {"stackexchange_key"}, "forums": {"domains"},
-                   "limits": set(rk.LIMITS)}.get(name)
+                   "limits": set(rk.LIMITS), "roles": {f"role_{r}" for r in rk.ROLES}}.get(name)
         if allowed is None or set(values) - allowed:
             raise HTTPException(status_code=422 if allowed else 404, detail="この項目は保存できません" if allowed else "知らないキーです")
         try:
@@ -206,6 +220,8 @@ def _apply(key_id: str, values: dict[str, str], db) -> None:
                 rk.set_extra_forums([*rk.extra_forums(), *[d for d in re.split(r"[,\s、]+", values["domains"]) if d]])
             elif name == "limits":
                 rk.set_limits(values)
+            elif name == "roles":
+                rk.set_roles({k.removeprefix("role_"): v for k, v in values.items()})
             else:
                 rk.set_keys(values)
         except rk.ResearchKeyError as exc:
@@ -262,7 +278,7 @@ def delete_key(key_id: str, request: Request, user: User = MANAGE, db=Depends(ge
         from app.workflows import research_keys as rk
 
         fields = {"reddit": ("reddit_client_id", "reddit_client_secret", "reddit_username"), "stackexchange": ("stackexchange_key",),
-                  "forums": (), "limits": ()}.get(name)
+                  "forums": (), "limits": (), "roles": ()}.get(name)
         if fields is None:
             raise HTTPException(status_code=404, detail="知らないキーです")
         rk.set_keys({f: "" for f in fields})
@@ -270,6 +286,8 @@ def delete_key(key_id: str, request: Request, user: User = MANAGE, db=Depends(ge
             rk.set_extra_forums([])
         elif name == "limits":
             rk.reset_limits()
+        elif name == "roles":
+            rk.reset_roles()
     elif key_id == "gpu:runpod":
         from app.models_mgmt import runpod
 

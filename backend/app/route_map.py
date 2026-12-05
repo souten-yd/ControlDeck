@@ -201,12 +201,17 @@ ROUTES: tuple[Route, ...] = (
           _o("companion/router.py", "companion/service.py"), "ui",
           "鍵（cdk_…）は組み付けの応答で機器へ 1 度だけ返し、DB には sha256 だけ。番号の誤りは 5 回で全体を 10 分止める"),
     Route("companion-device-api", "companion", "assistant", "api",
-          "機器の話す（録音 → 既存の ASR → ローカルの LLM に道具なしで直接 → 既存の TTS を区切りごと）・状態（ホームの要約の小さな写し）・履歴",
+          "機器の話す（録音 → 既存の ASR → アシスタントの会話の本体（chat_persist._start_send。行き先は手元の LLM だけ）→ 既存の TTS を区切りごと）・承認（はい／いいえ）・裏で続く仕事の結果・状態（ホームの要約の小さな写し）・履歴",
           ("auth", "audit", "local_only", "confidential"),
           _o("companion/router.py", "companion/service.py", "companion/talk.py"), "assistant",
           "機器の鍵（Bearer）は /companion/device/* だけ。会話・設定・ファイル・端末の API は Cookie のセッションしか見ないので通らない。"
-          "機器の会話は機器ごとに 1 つで、道具・資料検索・Web・OpenCode を使わない（守る資料へ触れる道が無い）。行き先は offline.local_target でローカルに限る。"
-          "秘密の印が付いた会話は機器へ返さず新しい会話へ替える。監査は機器ごと（話した内容は入れず長さだけ）"),
+          "機器の会話は機器ごとに 1 つで、アシスタントの会話の本体をそのまま使う（道具の配り方・Web 検索・ナレッジ・OpenCode への引き継ぎ・秘密の会話の扱い・記憶が同じ。道具の表で狭めず、機器だけ緩めもしない）。同じ会話をアシスタントの画面でも読める。承認の要る操作（OpenCode の許可）は機器で勝手に実行せず、「はい／いいえ」の発話か機器のボタン（/device/approve）で答えてから chat_persist.reply_opencode_permission で実行する（今回だけ・「常に」は機器から選べない）。約 40 秒で終わらない仕事は受け付けを返して裏で続け、終わったら status の unread で知らせる。行き先は offline.local_target でローカルに限る。"
+          "秘密の印が付いた会話も機器へ返し続けてよい（利用者 2026-12-05。行き先は常にローカルの LLM だけ）。秘密の会話の外部の調査・OpenCode の断ち方はアシスタントと同じ（機器だけ緩めない）。診断（diag.py。機器ごとに直近 50 件）と画面の写し（PNG 1 枚）は data/companion の中だけで、読めるのは管理者の Cookie の API（read_device 1 つ）。ファームウェア（OTA）は data/companion/firmware から機器の鍵で配る（sha256 つき）。監査は機器ごと（話した内容は入れず長さだけ）"),
+    Route("companion-device-web", "companion", "web", "egress",
+          "機器の会話からの Web 検索・ページの取得（時計で天気などを聞いたとき。アシスタントの会話の本体が配る web_search・read_page。機器専用の道具の入り口は作らない）",
+          ("confidential", "ssrf_guard", "local_only"), _o("companion/talk.py", "workflows/research_tools.py"), "assistant",
+          "秘密の印の会話は Web の道具を渡さず、通信の直前の ensure_external_allowed も止める（アシスタントと同じ）。"
+          "検索語はモデルが作る短い語（会話の文をそのまま入れない指示は research_tools.guidance）。取得した文は資料として扱う"),
     Route("ui-api-workflows", "frontend", "workflows", "api", "Workflow・フロー App・Project Lab の編集と実行", ("auth", "audit"),
           _o("workflows/router.py", "flow_app/router.py", "project_lab/router.py"), "ui"),
     Route("ui-api-knowledge", "frontend", "knowledge", "api", "ナレッジ・特許・規格・メモリの検索と管理", ("auth", "confidential"),
@@ -346,7 +351,7 @@ ROUTES: tuple[Route, ...] = (
           "settings.manage だけ。鍵は暗号化して data/nodes.json（0600・原子的に書く）へ保存し、返さない・監査にも残さない。宛先か鍵を変えると手元の昇格は取り消す（もう一度明示が要る）。"
           "空き枠は GET /inference-nodes/capacity と models_mgmt/capacity.snapshot の nodes（スウォームの capacity と同じ形）"),
     Route("runpod-inference", "gateway", "runpod", "gateway",
-          "RunPod の Serverless endpoint（https://api.runpod.ai/v2/<id>/openai/v1）と、ControlDeck が作った vLLM の Pod（https://{podId}-{port}.proxy.runpod.net/v1）へ推論を中継する。endpoint・Pod は推論ノード（provider=runpod・trust=external・on_demand）として自動登録され、ローカルと同じモデルの並びに「RunPod」の印だけ違って出る",
+          "RunPod の Serverless endpoint（https://api.runpod.ai/v2/<id>/openai/v1）と、ControlDeck が作った vLLM・Strata（試作・設定 engines_enabled）の Pod（https://{podId}-{port}.proxy.runpod.net/v1）へ推論を中継する。endpoint・Pod は推論ノード（provider=runpod・trust=external・on_demand）として自動登録され、ローカルと同じモデルの並びに「RunPod」の印だけ違って出る",
           ("confidential", "local_only", "content_fingerprint", "approval", "audit", "ssrf_guard", "no_secrets"),
           _o("models_mgmt/runpod.py", "models_mgmt/node_router.py", "models_mgmt/nodes.py", "models_mgmt/gateway.py"), "llm",
           "公開の重みのローカル LLM だけ。trust=external 固定（昇格できない）なので、秘密の印・守る資料・閉じたチーム（local_only）は振られない。印が無くても、本文が守るデータの指紋と一致したら外の候補から外す（照合できないときも外す）。"
@@ -367,10 +372,12 @@ ROUTES: tuple[Route, ...] = (
           "健康確認は health だけ（worker を起こさない・課金しない）。Pod の起動は 1 日の上限が決まっていて余裕があるときだけ。使わない Pod・上限に達したときは ControlDeck が起動した Pod を止める"),
     Route("runpod-catalog", "frontend", "runpod", "api",
           "Models 画面の RunPod の「使えるもの目録」: 用途ごとの公開の重み × 必要な VRAM × GPU の実カタログの価格・在庫 × Pod か Serverless か。見積り→確認→「この構成で用意する」（GET /runpod/catalog・POST /runpod/catalog/estimate・prepare）",
-          ("auth", "audit", "approval", "no_secrets"), _o("models_mgmt/runpod_catalog.py", "models_mgmt/runpod_eval.py", "models_mgmt/runpod_api.py", "models_mgmt/runpod_lifecycle.py"), "llm",
+          ("auth", "audit", "approval", "no_secrets"), _o("models_mgmt/runpod_catalog.py", "models_mgmt/runpod_eval.py", "models_mgmt/runpod_api.py", "models_mgmt/runpod_lifecycle.py",
+             "models_mgmt/runpod_engines.py"), "llm",
           "読む・見積りは terminal.use、用意は settings.manage。元の表はコードの中（版つき・重みの大きさは公開メタデータからの計算で推測の数字は入れない）。価格・在庫は既存の GPU 一覧だけを読む（新しい宛先なし）。"
           "用意は confirm=true の確認と、runpod_lifecycle.prepare の守り（送ってよい区分 public・open・dev・1 日の上限・同時 Pod 数）を必ず通る。"
-          "「試しに動かす」（POST /runpod/catalog/eval）は必要 VRAM 24 GB 以下の行だけ・区分は public 固定・1 回の上限 0.5 ドル・Pod を起こして Pod の中継（Pod ごとの鍵）へ 1 回だけ推論し、成功・失敗のどれでも作った Pod を削除して履歴（data/runpod.json の evals）に残す"),
+          "行ごとに Pod／Serverless の可否と理由（shapes）を持つ。エンジン（Strata・Maya）の行は試作で既定は使わず（設定 engines_enabled）、Strata の Pod だけ作れる（公式イメージ・環境変数の台本・Pod ごとの鍵・重みのボリュームは Secure のみ・Maya と Serverless は理由つきで断る）。使っていないボリュームは POST /runpod/volumes/cleanup-unused で消せる。"
+          "「試しに動かす」（POST /runpod/catalog/eval）は必要 VRAM 24 GB 以下の行だけ・区分は public 固定・1 回の上限 0.5 ドル（エンジンの行は 1 ドル）・Pod を起こして Pod の中継（Pod ごとの鍵）へ 1 回だけ推論し、成功・失敗のどれでも作った Pod を削除して履歴（data/runpod.json の evals）に残す"),
     Route("nexarch-runpod-server", "backend", "runpod", "egress",
           "Nexarch のチームの担い手「RunPod の API サーバー（OpenAI 互換）」。担い手が走る直前に vLLM の Pod（または Serverless）を起こし・使い回し、使われないまま idle_min 分で止める。推論は ControlDeck のゲートウェイ経由で、OpenCode の設定が区分のヘッダを付ける",
           ("confidential", "local_only", "approval", "audit", "ssrf_guard", "no_secrets"),
@@ -448,6 +455,7 @@ ROUTES: tuple[Route, ...] = (
     Route("mcp-research", "mcp", "web", "mcp", "調査（Web・学術・Deep・複合）の実行", ("auth", "confidential", "ssrf_guard"),
           _o("addons/agent_mcp.py", "workflows/deep_research.py", "workflows/research_verify.py", "workflows/research_numbers.py", "workflows/research_quality.py"), "mcp",
           "外部へ出る調査。秘密の会話・オフライン指定では出口で止まる。Deep の章の執筆は models_mgmt/parallel_slots.free_slots の本数（モデルの空き枠。予備の既定 0）で同時に流す。"
+          "段 5 規模と役割（2026-12-05）: 設定 dr_scale（問いの種類で周・検索回数・読む資料・出典数を変える。workflows/research_scale.py。LLM なし）・dr_roles（検索の語・抜き出し・照合・執筆のモデルを分ける。workflows/research_roles.py。守る資料・秘密の会話ではローカルでないモデルを外し、失敗は今のモデルでやり直す）・dr_plan_confirm（計画をチャットに見せ、続ける・直す・やめる。workflows/research_plan_confirm.py）。どれも既定 切・新しい出口なし。progress の段名と LLM の呼び出し数（research.stage_log・research.llm.by_role）を残す。"
           "段 4 引用（設定 dr_citation・既定 切。workflows/research_citation_stage.py）: 照合で支持されない主張の引用を別の出典で LLM 照合し付け直す・できなければ外して弱める・一部だけ支持は文言を根拠へ合わせる（同じ complete・最大 約 +36 回・progress の verify_citation）。"
           "レポートの後ろに検証の段（workflows/research_verify.py・research_numbers.py）: 主張を 1 事実ずつに分け、引用先の本文と照合して 7 値（supported・partially_supported・contradicted・derived・inferred・not_found・unverifiable）と別の 4 値（支持度・出典の信頼性・技術的正確性・適用可能性）で判定、"
           "数値は単位を揃えて決定論で再計算（比・dB・表皮深さ）。根拠の無い数値（not_found・unverifiable・not_checked）は数値と条件・出典の題名・DOI で狙いを絞って再検索し（予算は数値を先に・収集の段の残りも借りる）、それでも無ければ本文から外す（段落は LLM で書き直し、数値が増えていないことを決定論で確かめ、通らなければ文ごと消す。workflows/research_quality.py）。統合では章の担当範囲を先に決め、重複を統合し、章ごとの最後の編集（検査つき）をかける。LLM は呼び出し元が渡した手元のモデルだけ（新しい出口なし）。検索の予算は段ごとに予約（全体 4・定量 6・原著 3・不足の補完 9・矛盾と反証 2）、重大な誤りが残れば「要確認」で確定しない。照合は同じ・ほぼ同じ主張を 1 回にまとめ（dup_of）、同じ出典の短い主張は 1 回の呼び出しでバッチ判定し、件数でなく時間の予算（設定 research:limits の verify_minutes・既定 20 分）を重要度（数値・比較・結論・推奨）の順に使う。決定論の検査（比・表皮深さ。金属箔の厚みと dB を含む）は予算の外で全件に走る。LLM の失敗は by=fallback で数えて関門と末尾の「検証の結果」へ、出典の印の崩れ（[RD]・範囲外）も warnings へ", tools=("control_deck.research",)),
@@ -459,9 +467,11 @@ ROUTES: tuple[Route, ...] = (
           "MCP の相手のモデルは分からないので公開の区分だけ（行ごとに区分と protection を検査）。見張りの一覧・好み・調査の記録・金庫の分野は出さない（見張りの変化は notify-noesis-watch のローカルの仕事だけが引く）。ハブへは読む API だけ（LAN）。件数・大きさに上限",
           tools=("control_deck.noesis_search", "control_deck.noesis_read", "control_deck.noesis_changes")),
     Route("mcp-board", "mcp", "news_hub", "mcp", "分散の掲示板（Noesis が正本）の道具 4 本: board_post（送り箱へ書く）・board_read（件数＋最大 5 行・他の担い手の書き込みは信頼しない資料の印）・board_ask（質問・期限と既定の動き）・board_claim（仕事の取得・延長・状態）", ("auth", "confidential", "no_secrets"),
-          _o("addons/agent_mcp.py", "board/tools.py", "board/guard.py", "board/outbox.py", "board/pitfalls.py", "board/events.py", "board/heartbeat.py"), "mcp",
+          _o("addons/agent_mcp.py", "board/tools.py", "board/guard.py", "board/outbox.py", "board/pitfalls.py", "board/events.py", "board/heartbeat.py",
+            "board/scope_guard.py", "board/scope_hook.py", "board/swarm_claim.py", "board/run_record.py", "board/settings.py"), "mcp",
           "書く前に判定シート（policy_sheet）を読むだけで区分を決める（公開で守る資料でなく Noesis へ送ってよいものだけ・区分が分からなければ書かない）・本文を守る資料の指紋（content_guard）と秘密らしい値の検査に通す・照合できなければ断る。"
           "つまずきの台帳（段 2）: 関門・試験の台帳・訂正・マージ後の直しの出来事を指紋（型＋場所＋正規化した文）つきの stumble にして同じ送り箱・同じ関所で送り（board/pitfalls.py・news_loop から 1 日 1 回・揺れの失敗は入れない・./deck.sh pitfalls ingest）。引くのは関門の添え書き（pitfalls hint）だけで、Noesis の GET /board/pitfalls（完全一致・同じファイルだけ）を読み、同じ指紋で直し済みの物を最大 2 行。MCP の道具 board_pitfalls は 2026-12-05 に廃止（定義が毎回文脈を食う割に使われなかった）。添え書きの効果は ./deck.sh pitfalls rate が関門の台本の記録（pitfall-hints.tsv）から出す。"
+          "段 1 の残り: 担当範囲の外の編集は箱の Claude の PreToolUse hook（board/scope_hook.py・--settings）・OpenCode の権限プラグイン・実行後の git 差分の監査（scope_guard.audit）で警告（既定）／止める（settings.scope_mode=block）。Nexarch の swarm は settings.swarm_claim が入のときだけ板の claim_next・期限・延長で取り（board/swarm_claim.py・既定は切＝今のまま）、実行の終わりに環境（env）と費用（cost）を同じ送り箱・同じ関所で板へ書く（board/run_record.py）。" 
           "仕事の定義（task）と関門の出来事（outcome）は MCP から書けない。送り箱（手元の SQLite・uid で冪等）に溜めて news/hub_link.call の 1 本で正本へ送る（新しい経路なし）。取得は正本の原子的な claim（期限・取得の番号つき）を直接呼ぶ",
           tools=("control_deck.board_post", "control_deck.board_read", "control_deck.board_ask", "control_deck.board_claim")),
     Route("mcp-patent", "mcp", "backend", "mcp",

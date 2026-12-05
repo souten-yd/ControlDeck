@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 import json
 import re
+import time
 from collections.abc import Awaitable, Callable
 from typing import Any
 from urllib.parse import urlsplit
@@ -129,6 +130,21 @@ async def _make_plan(query: str, complete: Complete, preview: str = "", search_m
         return DeepPlan.model_validate(_json_object(raw))
     except Exception:
         return _fallback_plan(query)
+
+
+async def revise_plan(plan: dict, instruction: str, complete: Complete) -> dict | None:
+    """計画の確認（dr_plan_confirm）: 利用者の直しの指示を反映した計画を返す。直せなかったら None（元の計画のまま）。"""
+    prompt = (
+        "次の調査計画を、利用者の指示に沿って直してください。指示に無い部分は変えません。"
+        "検索語・問い・情報源の種類は指示に関わるものだけ足す・消す・言い換える。指定JSONだけを返してください。"
+    )
+    user = f"現在の計画:\n{json.dumps(plan, ensure_ascii=False)}\n\n利用者の指示:\n{instruction[:1500]}"
+    try:
+        raw = await complete([{"role": "system", "content": prompt}, {"role": "user", "content": user}], max_tokens=1400,
+                             response_format={"type": "json_schema", "name": "deep_research_plan", "schema": PLAN_SCHEMA, "strict": True})
+        return DeepPlan.model_validate(_json_object(raw)).model_dump()
+    except Exception:  # noqa: BLE001
+        return None
 
 
 def _source_key(source: dict) -> str:
@@ -533,30 +549,50 @@ async def run_deep_research(
     verify_parallel: "int | Callable[[], int] | None" = None,
     context_mode: bool = False, search_mode: bool = False, writing_mode: bool = False, citation_mode: bool = False, resolve_oa: Callable[[str], Awaitable[str]] | None = None,
     check_links: "Callable[[list[str]], Awaitable[dict[str, str]]] | None" = None,
+    scale_mode: bool = False, roles: "dict[str, Complete] | None" = None,
+    plan_only: bool = False, plan_override: dict | None = None, role_notes: list[str] | None = None,
 ) -> dict:
-    # LLM 呼び出しの数と最大同時数を測る（llm_parallel=1 なら従来どおり 1）
-    llm_stats = {"calls": 0, "active": 0, "max_active": 0}
+    # LLM 呼び出しの数と最大同時数を測る（llm_parallel=1 なら従来どおり 1）。段 5: 役割（search・extract・verify・write）ごとの数も数える
+    llm_stats: dict[str, Any] = {"calls": 0, "active": 0, "max_active": 0, "by_role": {}}
     raw_complete = complete
+    started = time.monotonic()
+    stage_log: list[dict] = []     # 物差し用: 段の名前・開始からの秒・その時点の LLM 呼び出し数
 
-    async def complete(*args: Any, **kwargs: Any) -> str:  # type: ignore[no-redef]
-        llm_stats["calls"] += 1
-        llm_stats["active"] += 1
-        llm_stats["max_active"] = max(llm_stats["max_active"], llm_stats["active"])
-        try:
-            return await raw_complete(*args, **kwargs)
-        finally:
-            llm_stats["active"] -= 1
+    def _counted(role: str, fn: Complete) -> Complete:
+        async def call(*args: Any, **kwargs: Any) -> str:
+            llm_stats["calls"] += 1
+            llm_stats["by_role"][role] = llm_stats["by_role"].get(role, 0) + 1
+            llm_stats["active"] += 1
+            llm_stats["max_active"] = max(llm_stats["max_active"], llm_stats["active"])
+            try:
+                return await fn(*args, **kwargs)
+            finally:
+                llm_stats["active"] -= 1
+        return call
+
+    c_search, c_extract, c_verify, c_write = (_counted(r, (roles or {}).get(r) or raw_complete) for r in ("search", "extract", "verify", "write"))
 
     def emit(phase: str, label: str, round_number: int = 0, **details: Any) -> None:
+        stage_log.append({"phase": phase, "t": round(time.monotonic() - started, 1), "llm_calls": llm_stats["calls"]})
         if progress:
-            progress(phase, label, round_number, details)
+            progress(phase, label, round_number, {**details, "llm_calls": llm_stats["calls"]})
+
+    # 段 5: 問いの種類で規模を決める（語の規則だけ・LLM なし）
+    scale = None
+    fetch_limit = 8
+    if scale_mode:
+        from app.workflows import research_scale
+
+        scale = research_scale.decide(query, max_rounds, max_search_calls, max_sources)
+        max_rounds, max_search_calls, max_sources, fetch_limit = scale.rounds, scale.search_calls, scale.max_sources, scale.fetch_per_round
+        emit("scale", f"問いの種類「{scale.kind}」で規模を決定: {scale.rounds}周・検索{scale.search_calls}回・本文{scale.fetch_per_round}件/周・出典{scale.max_sources}件", details=scale.as_dict())
 
     from app.workflows.research_verify import BudgetLedger
 
     ledger = BudgetLedger(max_search_calls)  # 検索の予算を段ごとに予約（不足の補完・矛盾と反証は検証の段のために残す）
     search_calls = 0
     preview = ""
-    if search_mode and "web" in (requested_source_types or ["web"]):
+    if search_mode and not plan_override and "web" in (requested_source_types or ["web"]):
         # 段 2: 計画の前に下見の検索を 1 回（LLM は呼ばない・検索予算の「概観」から 1 件）
         emit("preview", "下見の検索で計画の手がかりを集める")
         if ledger.take("overview"):
@@ -567,13 +603,19 @@ async def run_deep_research(
             except Exception:  # noqa: BLE001  下見の失敗で調査は止めない
                 preview = ""
     emit("plan", "調査計画を作成中")
-    plan = await _make_plan(query, complete, preview, search_mode)
+    if plan_override:
+        plan = DeepPlan.model_validate(plan_override)
+    else:
+        plan = await _make_plan(query, c_search, preview, search_mode)
     if requested_source_types:
         allowed = {"web", "academic", "github", "patent", "market", "direct", "rag", "local_code"}
         selected_types = [value for value in requested_source_types if value in allowed]
         if selected_types:
             plan.source_types = list(dict.fromkeys(selected_types))[:6]
     emit("plan_ready", f"{len(plan.sub_questions)}個の検証項目を計画", details=plan.model_dump())
+    if plan_only:   # 計画の確認（dr_plan_confirm）: ここで止めて計画を返す。続きは plan_override で再開する
+        return {"mode": "deep_plan", "plan": plan.model_dump(), "scale": scale.as_dict() if scale else None, "sources": [],
+                "llm": {"calls": llm_stats["calls"], "by_role": llm_stats["by_role"]}}
     pending = list(plan.search_queries)
     purposes: dict[str, str] = {}      # 検索語 → 何を知るためか（段 2）
     for q_text, purpose in zip(plan.search_queries, plan.query_purposes):
@@ -690,7 +732,7 @@ async def run_deep_research(
             if source.get("url") and source["url"] not in fetched_urls
             and "github.com" not in str(source["url"]).casefold()
             and not str(source.get("source") or "").startswith("academic")
-        ][:8]
+        ][:fetch_limit]
         if fetch_candidates:
             emit("fetch", f"{len(fetch_candidates)}ページの本文を取得", round_number)
         texts = await asyncio.gather(
@@ -735,7 +777,7 @@ async def run_deep_research(
             if batch:
                 emit("notes", f"{len(batch)}件の資料から学びのメモを作成", round_number)
                 noted_keys.update(item[0] for item in batch)
-                new_notes, st = await rc.extract_notes(complete, query + " / " + " / ".join(plan.sub_questions[:4]), batch)
+                new_notes, st = await rc.extract_notes(c_extract, query + " / " + " / ".join(plan.sub_questions[:4]), batch)
                 notes.extend(new_notes)
                 notes_stats["calls"] += 1
                 notes_stats["raw"] += st.get("raw", 0)
@@ -744,7 +786,7 @@ async def run_deep_research(
         current_sources = list(source_by_key.values())
         emit("assess", f"{len(current_sources)}件の根拠coverageを評価", round_number, new_sources=new_count)
         learned = "\n".join("- " + n["text"] for n in notes[-12:]) if search_mode else ""
-        assessment = await _assess(query, plan, current_sources, round_number, complete, learned, search_mode)
+        assessment = await _assess(query, plan, current_sources, round_number, c_search, learned, search_mode)
         for q_text, purpose in zip(assessment.next_queries, assessment.next_purposes):
             purposes[" ".join(q_text.split()).casefold()] = purpose[:200]
         emit(
@@ -770,7 +812,7 @@ async def run_deep_research(
     selected = _select_evidence(list(source_by_key.values()), max_sources=max_sources)
     emit("synthesize", f"{len(selected)}件の根拠からレポートを統合", rounds)
     report, metrics = await _synthesize(
-        query, plan, selected, assessment, coverage_limits, complete,
+        query, plan, selected, assessment, coverage_limits, c_write,
         max_context_chars=max_evidence_chars, max_report_tokens=max_report_tokens,
         llm_parallel=llm_parallel, weak_note=not verify,
         context_mode=context_mode, fulltext=fulltext, notes=notes, search_mode=search_mode, writing_mode=writing_mode,
@@ -793,7 +835,7 @@ async def run_deep_research(
             verify_time_budget_s = 60.0 * research_keys.limits()["verify_minutes"]
         try:
             outcome = await verify_report(
-                report, selected, complete=complete, ledger=ledger, search=followup_search, fetch=followup_fetch,
+                report, selected, complete=c_verify, ledger=ledger, search=followup_search, fetch=followup_fetch,
                 parallel=max(1, verify_parallel() if callable(verify_parallel) else (verify_parallel or llm_parallel)),
                 emit=lambda phase, label, **d: emit(phase, label, rounds, **d),
                 time_budget_s=verify_time_budget_s, citation_stage=citation_mode,
@@ -852,6 +894,9 @@ async def run_deep_research(
             "coverage_limits": coverage_limits[:30], "plan": plan.model_dump(),
             "verification": verification, "search_budget": ledger.snapshot(),
             **extra, "search_mode": search_mode, "context_mode": context_mode, "notes": notes_stats if context_mode else None,
-            "llm": {"calls": llm_stats["calls"], "max_concurrent": llm_stats["max_active"], "parallel": llm_parallel},
+            "llm": {"calls": llm_stats["calls"], "max_concurrent": llm_stats["max_active"], "parallel": llm_parallel,
+                    "by_role": llm_stats["by_role"], "roles": {r: bool((roles or {}).get(r)) for r in ("search", "extract", "verify", "write")},
+                    "fallbacks": llm_stats.get("fallbacks", {}), "role_notes": role_notes or []},
+            "scale": scale.as_dict() if scale else None, "stage_log": stage_log[:120], "elapsed_s": round(time.monotonic() - started, 1),
         },
     }

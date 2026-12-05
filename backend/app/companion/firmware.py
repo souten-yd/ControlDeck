@@ -1,0 +1,77 @@
+"""機器のファームウェアの置き場（OTA で配る物）。設計は docs/design-companion-stopwatch.md 7 章。
+
+置き場は `data/companion/firmware/<kind>.bin` と `<kind>.json`（版・sha256・大きさ・登録した時刻）。Release の資産ではなく data に置く
+理由: ビルドはこの PC（PlatformIO）で行い、GitHub を通さず `PUT /companion/firmware` で載せるため。本体の更新で消えない。
+受け付けるのは ESP32 のアプリのイメージ（先頭 0xE9）で、4 MiB まで（アプリの領域は 6.5 MB）。登録は管理者だけ・監査つき。
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+from datetime import datetime, timezone
+from pathlib import Path
+
+from fastapi import HTTPException
+
+from app.config import data_dir
+
+KIND = "m5-stopwatch"
+MAX_BYTES = 4 * 1024 * 1024
+MIN_BYTES = 64 * 1024
+_VERSION = re.compile(r"^\d{1,3}\.\d{1,3}\.\d{1,3}$")
+
+
+def root() -> Path:
+    return data_dir() / "companion" / "firmware"
+
+
+def version_tuple(version: str) -> tuple[int, ...]:
+    try:
+        return tuple(int(p) for p in version.split("."))
+    except ValueError:
+        return ()
+
+
+def info(kind: str = KIND) -> dict | None:
+    meta = root() / f"{kind}.json"
+    binary = root() / f"{kind}.bin"
+    if not meta.is_file() or not binary.is_file():
+        return None
+    try:
+        data = json.loads(meta.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return None
+    if binary.stat().st_size != data.get("size"):
+        return None
+    return data
+
+
+def path(kind: str = KIND) -> Path:
+    return root() / f"{kind}.bin"
+
+
+def is_newer(latest: str, current: str) -> bool:
+    a, b = version_tuple(latest), version_tuple(current)
+    return bool(a) and (not b or a > b)
+
+
+def publish(version: str, data: bytes, kind: str = KIND) -> dict:
+    if not _VERSION.match(version):
+        raise HTTPException(status_code=422, detail="版は 1.2.3 の形で指定してください")
+    if not MIN_BYTES <= len(data) <= MAX_BYTES:
+        raise HTTPException(status_code=422, detail="ファームウェアの大きさが範囲外です（64KiB〜4MiB）")
+    if data[0] != 0xE9:
+        raise HTTPException(status_code=422, detail="ESP32 のアプリのイメージではありません")
+    current = info(kind)
+    if current and version_tuple(version) < version_tuple(str(current.get("version", ""))):
+        raise HTTPException(status_code=409, detail=f"いまの版 {current['version']} より古い版は登録できません")
+    folder = root()
+    folder.mkdir(parents=True, exist_ok=True)
+    meta = {"kind": kind, "version": version, "size": len(data), "sha256": hashlib.sha256(data).hexdigest(),
+            "published_at": datetime.now(timezone.utc).isoformat()}
+    tmp = folder / f"{kind}.bin.tmp"
+    tmp.write_bytes(data)
+    tmp.replace(path(kind))
+    (folder / f"{kind}.json").write_text(json.dumps(meta, ensure_ascii=False), encoding="utf-8")
+    return meta

@@ -19,9 +19,10 @@ MAX_SECONDS = 4 * 3600
 _beats: dict[str, dict] = {}
 
 
-def register(task: str, token: int, lease_seconds: int = 900) -> None:
+def register(task: str, token: int, lease_seconds: int = 900, alive=None) -> None:
+    """alive は「いま実行が生きているか」を返す関数（swarm の claim: 担い手が板の道具を呼ばなくても、実行が走っている間は生きているとみなす）。"""
     now = time.time()
-    _beats[task] = {"token": int(token), "lease": max(60, min(int(lease_seconds), 3600)), "since": now, "touched": now, "sent": now}
+    _beats[task] = {"token": int(token), "lease": max(60, min(int(lease_seconds), 3600)), "since": now, "touched": now, "sent": now, "alive": alive}
 
 
 def touch(task: object, token: object = None) -> None:
@@ -38,11 +39,14 @@ def touch(task: object, token: object = None) -> None:
 
 
 def drop(task: object) -> None:
-    _beats.pop(str(task or ""), None)
+    if _beats.pop(str(task or ""), None) is not None:
+        from app.board import scope_guard
+
+        scope_guard.drop(task)      # 取得が終わった仕事の担当範囲も手放す
 
 
 def active() -> dict[str, dict]:
-    return {k: dict(v) for k, v in _beats.items()}
+    return {k: {a: c for a, c in v.items() if a != "alive"} for k, v in _beats.items()}
 
 
 def tick_once(now: float | None = None) -> int:
@@ -50,6 +54,12 @@ def tick_once(now: float | None = None) -> int:
     now = time.time() if now is None else now
     sent = 0
     for task, b in list(_beats.items()):
+        if b.get("alive") is not None:
+            try:
+                if b["alive"]():
+                    b["touched"] = now
+            except Exception:  # noqa: BLE001
+                pass
         if now - b["touched"] > ACTIVE_SECONDS or now - b["since"] > MAX_SECONDS:
             drop(task)
             continue

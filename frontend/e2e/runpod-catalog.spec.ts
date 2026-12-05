@@ -56,6 +56,10 @@ const CATALOG = {
       plans: { pod: plan("NVIDIA H200 SXM", 4, 14.36, 2, true), serverless: { ok: false, reason: "必要な VRAM を満たす GPU の在庫がありません" } } }),
     row("qwen3.8-27b", "Qwen3.8 27B（FP8）", "Qwen/Qwen3.8-27B-FP8", ["chat", "code"], {
       weights_gb: 30.9, vram_need_gb: 39.1, recommended_shape: "serverless", plans: { pod: plan("NVIDIA L40S", 1, 0.86, 2, true), serverless: plan("NVIDIA L40S", 1, 1.9, 0.5, false) } }),
+    row("strata-test", "Strata 試験の行（UD-Q4）", "unsloth/test-GGUF", ["chat"], {
+      engine: "strata", ram_gb: 64, disk_gb: 80, volume_gb: 60, volume_usd_month: 4.2, eval_ok: true, weights_gb: 20, vram_need_gb: 26, recommended_shape: "pod",
+      shapes: { pod: { ok: true, reason: "" }, serverless: { ok: false, reason: "Strata は Serverless 未対応（試作）" } },
+      plans: { pod: plan("NVIDIA RTX 5090", 1, 15, 2, true), serverless: { ok: false, reason: "未対応" } } }),
     row("glm-5.4", "GLM-5.4", "", ["chat", "code"], { serve: false, recommended_shape: "", license: "", quant: "", source: "https://letsdatascience.com/news/zai-launches-glm-54-its-first-loop-transformer-flagship-7b50e4c7",
       serve_note: "重みが公開されていません。Z.ai の API／Coding Plan で提供。RunPod では動かせません", notes: "公開された時点で行を足します" }),
     row("qwen3-embedding-8b", "Qwen3 Embedding 8B（BF16）", "Qwen/Qwen3-Embedding-8B", ["embedding"], { serve: false, weights_gb: 15.1, vram_need_gb: 20.1, quant: "BF16",
@@ -207,7 +211,7 @@ for (const [label, width, height] of [["320", 320, 900], ["390", 390, 900], ["12
         await shot(page, width, `10-list${dark ? "-dark" : ""}`);
         // 降順
         await panel.locator("[data-catalog-dir]").click();
-        expect((await ids())[0]).toBe("glm-5.3-flash");
+        expect((await ids())[0]).toBe("strata-test");
         await panel.locator("[data-catalog-dir]").click();
         // 容量の昇順 → 埋め込み 1.2 GB が先頭
         await panel.locator("[data-catalog-sort]").selectOption("size");
@@ -225,6 +229,9 @@ for (const [label, width, height] of [["320", 320, 900], ["390", 390, 900], ["12
         await expect(panel.locator('[data-catalog-row="qwen3-4b-instruct"] [data-cell=rate]')).toContainText("0.30");
         await expect(panel.locator('[data-catalog-row="qwen3-embedding-0.6b"]')).toHaveAttribute("data-catalog-ok", "0");
         await expect(panel.locator('[data-catalog-row="glm-5.3-flash"] [data-catalog-unavailable]')).toContainText("サーバーレス");
+        await expect(panel.locator('[data-catalog-row="strata-test"]')).toHaveAttribute("data-catalog-ok", "0");              // #981 の shapes を使う
+        await expect(panel.locator('[data-catalog-row="strata-test"] [data-catalog-unavailable]')).toContainText("Serverless 未対応");
+        await expect(panel.locator('[data-catalog-row="strata-test"] [data-catalog-engine]')).toContainText("Strata");
         await expect(panel.locator('[data-catalog-row="qwen3-4b-instruct"] [data-catalog-go]')).toHaveAttribute("data-catalog-go", "serverless");
         await noOverflow(page);
         await shot(page, width, `11-serverless${dark ? "-dark" : ""}`);
@@ -232,6 +239,7 @@ for (const [label, width, height] of [["320", 320, 900], ["390", 390, 900], ["12
         const box = await panel.locator('[data-catalog-row="qwen3-4b-instruct"] [data-catalog-go]').boundingBox();
         expect(box!.height).toBeGreaterThanOrEqual(44);
         await panel.locator('[data-catalog-shape="pod"]').click();
+        await expect(panel.locator('[data-catalog-row="strata-test"] [data-catalog-eval]')).toBeEnabled();   // Strata の行も試せる（取得 25GB 以下）
         await panel.locator('[data-catalog-row="qwen3.8-27b"] [data-catalog-go]').click();
         await expect(page.locator("[data-catalog-prepare]")).toBeDisabled();
         await page.getByRole("button", { name: "見積りを確かめる" }).click();

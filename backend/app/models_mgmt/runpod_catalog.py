@@ -12,7 +12,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from app.models_mgmt import runpod, runpod_lifecycle as life
+from app.models_mgmt import runpod, runpod_engines as engines, runpod_lifecycle as life
 from app.models_mgmt.runpod import RunpodError
 
 CATALOG_VERSION = "2026-12-05"
@@ -36,7 +36,10 @@ def _gb(*parts: tuple[float, float]) -> float:
 
 
 def _entry(**kw: Any) -> dict:
-    return {"serve": True, "kind": "chat", "serve_note": "", "weights_gb": None, "params_b": None, "active_b": None, "license": "", "notes": "", **kw}
+    return {"serve": True, "kind": "chat", "serve_note": "", "weights_gb": None, "params_b": None, "active_b": None, "license": "", "notes": "",
+            # エンジン（vllm｜strata｜maya）。vllm 以外は GPU 1 枚＋RAM＋ボリュームの条件（docs/design-runpod-strata-maya.md）
+            "engine": "vllm", "vram_gb": None, "ram_gb": None, "disk_gb": None, "volume_gb": None, "eval_min": None, "ready_wait_s": None,
+            "strata_family": "", "strata_model": "", "context": "", **kw}
 
 
 # 重みの大きさは各モデルの safetensors のメタデータ（HF の API・2026-12-05 に閲覧）から計算した。
@@ -90,6 +93,33 @@ ENTRIES: list[dict] = [
            source="https://huggingface.co/Qwen/Qwen-Image-2.1", serve=False,
            serve_note="diffusers のモデルで vLLM（OpenAI 互換）では配信できません。画像は手元の MediaForge を使います（目録のみ）",
            notes="ライセンスは研究用途。商用は別に確認"),
+    # ---- Strata・Maya（GPU 1 枚＋RAM＋SSD。重みの大きさは各エンジンの公式の表の値。VRAM・RAM は公式の「目安」で、実測ではない）----
+    _entry(id="inkling-2-mini-strata-sq20", use=["chat"], model="strata/inkling-2-mini-sq-20", title="Inkling-2-Mini（Strata SQ-20）", family="Inkling",
+           engine="strata", strata_family="inkling-2-mini", strata_model="SQ-20", context="32k",
+           params_b=26, quant="SQ-20", weights_gb=19.4, vram_gb=24, ram_gb=32, disk_gb=60, volume_gb=40, eval_min=45, ready_wait_s=1500,
+           source="https://github.com/Niko1221/Strata/blob/main/docs/MODELS.md",
+           notes="公式の表: 24 GB の GPU で動く（別に画像の読み取り 0.64 GB・DFlash 0.55 GB）。手元の本番と同じ構成。思考は出さない・Qwen 用の引数は渡さない。"
+                 "安い 24 GB 級（RTX 3090・4090・L4・A5000）で足りる。RAM の最小は公式に無く、32 GB は保守的な見積り"),
+    _entry(id="inkling-2-mini-strata-sq15", use=["chat"], model="strata/inkling-2-mini-sq-15", title="Inkling-2-Mini（Strata SQ-15）", family="Inkling",
+           engine="strata", strata_family="inkling-2-mini", strata_model="SQ-15", context="32k",
+           params_b=26, quant="SQ-15", weights_gb=14.3, vram_gb=16, ram_gb=32, disk_gb=50, volume_gb=30, eval_min=45, ready_wait_s=1500,
+           source="https://github.com/Niko1221/Strata/blob/main/docs/MODELS.md",
+           notes="公式の表: 16 GB の GPU（RTX A4000・A4500・RTX 4000 級）。いちばん安く Strata の動作を確かめられる行"),
+    _entry(id="qwen3.8-flash-next-strata", use=["chat", "code"], model="strata/qwen3.8-flash-next-iq3-xxs", title="Qwen3.8-Flash-Next（Strata IQ3_XXS）", family="Qwen",
+           engine="strata", strata_family="qwen", strata_model="IQ3_XXS", context="32k",
+           quant="IQ3_XXS", weights_gb=76.0, vram_gb=24, ram_gb=64, disk_gb=120, volume_gb=100, eval_min=90, ready_wait_s=1800,
+           source="https://github.com/Niko1221/Strata/blob/main/docs/MODELS.md",
+           notes="公式の表: 取得 66〜76 GB・RAM＋VRAM で 47 GB・専門家の層 43 GB を RAM に載せる（RAM は専門家＋約 10 GB ＝ 64 GB なら全部入る）。"
+                 "12 GB の GPU でも動く実測（RTX 5070・62 tok/s）。24 GB は余裕を見た見積り"),
+    _entry(id="glm-5.3-flash-maya-xs", use=["chat", "code"], model="maya/glm-5.3-flash-maya-xs", title="GLM-5.3 Flash（Maya-XS）", family="GLM",
+           engine="maya", params_b=321, active_b=18, quant="Maya-XS", weights_gb=73.4, vram_gb=24, ram_gb=64, disk_gb=100, volume_gb=100,
+           source="https://github.com/mw00/project-maya/blob/main/docs/MODELS.md",
+           notes="公式の表: 64 GB の RAM＋24 GB の GPU・文脈 128K（setup id glm-maya-xs）。24 GB 以下の GPU 向けは Maya-S24（94.7 GB）。"
+                 "Maya は公式の Docker イメージが無く、自前で作る（docs/DOCKER.md）。作るまで Pod は作れない"),
+    _entry(id="deepseek-v4.1-flash-maya-xs", use=["chat", "code"], model="maya/deepseek-v4.1-flash-maya-xs", title="DeepSeek-V4.1-Flash（Maya-XS）", family="DeepSeek",
+           engine="maya", params_b=748, quant="Maya-XS", weights_gb=277.0, vram_gb=24, ram_gb=128, disk_gb=320, volume_gb=320,
+           source="https://github.com/mw00/project-maya/blob/main/docs/MODELS.md",
+           notes="公式の表: 277 GB・128 GB の PC のメモリに全部入る（Engram の表は SSD）。取得が大きいのでボリュームがほぼ必須（月 22 ドル級）"),
 ]
 _BY_ID = {e["id"]: e for e in ENTRIES}
 
@@ -99,11 +129,23 @@ def vram_need_gb(weights_gb: float | None) -> float | None:
     return round(weights_gb * 1.2 + 2, 1) if weights_gb else None
 
 
+def row_vram_need(row: dict) -> float | None:
+    """行の必要 VRAM（GB）。エンジンの行は公式の「GPU の目安」（vram_gb）、vLLM の行は重み × 1.2 ＋ 2。"""
+    return float(row["vram_gb"]) if row.get("vram_gb") else vram_need_gb(row["weights_gb"])
+
+
+def volume_usd_month(row: dict) -> float | None:
+    return round(life.VOLUME_USD_GB_MONTH * row["volume_gb"], 2) if row.get("volume_gb") else None
+
+
+EVAL_ENGINE_WEIGHTS_MAX_GB = 25.0     # エンジンの行の「試しに動かす」: 取得が小さい行だけ（時間と費用の上限のため）
 EVAL_VRAM_MAX_GB = 24.0              # 「試しに動かす」の対象: 必要 VRAM の目安がこれ以下（24 GB 級の GPU 1 枚）
 
 
 def eval_ok(row: dict) -> bool:
-    need = vram_need_gb(row["weights_gb"])
+    need = row_vram_need(row)
+    if engines.is_engine(row) and (row["engine"] != "strata" or (row["weights_gb"] or 1e9) > EVAL_ENGINE_WEIGHTS_MAX_GB):
+        return False
     return bool(row["serve"] and need is not None and need <= EVAL_VRAM_MAX_GB)
 
 
@@ -145,7 +187,7 @@ def _shape_hint(row: dict) -> str:
 
 def _plan_for(row: dict, shape: str, catalogs: dict[str, list[dict]]) -> dict | None:
     """この行・この形でいちばん安い構成（decide の結果を縮める）。カタログが無い・足りない・在庫が無いときは理由つき。"""
-    need = vram_need_gb(row["weights_gb"])
+    need = row_vram_need(row)
     cat = catalogs.get("POD" if shape == "pod" else "SERVERLESS")
     if cat is None:
         return {"ok": False, "reason": "RunPod の価格・在庫を読めていません（鍵が未設定か通信できません）"}
@@ -191,14 +233,18 @@ async def build() -> dict:
     measured = _measured()
     for row in ENTRIES:
         item = {k: row[k] for k in ("id", "use", "model", "title", "family", "params_b", "active_b", "quant", "weights_gb", "license",
-                                      "source", "serve", "kind", "serve_note", "notes")}
-        item["vram_need_gb"] = vram_need_gb(row["weights_gb"])
+                                      "source", "serve", "kind", "serve_note", "notes", "engine", "ram_gb", "disk_gb", "volume_gb")}
+        item["vram_need_gb"] = row_vram_need(row)
+        item["shapes"] = engines.shape_support(row, serverless_weight_max=SERVERLESS_WEIGHT_GB_MAX)
+        item["volume_usd_month"] = volume_usd_month(row)
         item["measured"] = measured.get(row["id"])          # 試しに動かした実測（最新の成功）。無ければ None
         item["eval_ok"] = eval_ok(row)
-        item["recommended_shape"] = _shape_hint(row) if row["serve"] else ""
+        item["recommended_shape"] = ("pod" if engines.is_engine(row) else _shape_hint(row)) if row["serve"] else ""
         item["plans"] = {}
         if row["serve"]:
             for shape in ("pod", "serverless"):
+                if not item["shapes"][shape]["ok"]:
+                    continue          # 使えない形は構成を出さない（理由は shapes にある）
                 plan = _plan_for(row, shape, catalogs)
                 if plan and plan.get("ok"):
                     hours = POD_HOURS_DEFAULT if shape == "pod" else SERVERLESS_HOURS_DEFAULT
@@ -208,9 +254,28 @@ async def build() -> dict:
         rows.append(item)
     limit = cfg["daily_limit_usd"]
     return {"version": CATALOG_VERSION, "uses": USES, "rows": rows, "guide": guide(), "live_note": note, "live": bool(catalogs),
+            "engines_enabled": cfg["engines_enabled"], "volumes": await volumes_summary(),
             "key_set": cfg["key_set"], "daily_limit_usd": limit, "spend_today": round(runpod.spend_today(), 4),
             "remaining_usd": None if limit is None else round(max(0.0, limit - runpod.spend_today()), 2),
             "max_pods": cfg["max_pods"], "idle_stop_min": cfg["idle_stop_min"]}
+
+
+VOLUME_WARNING = "ネットワークボリュームは Pod を消しても残り、消さない限り課金が続きます（1 GB あたり月 0.07 ドル）。使わなくなったら消してください"
+
+
+async def volumes_summary() -> dict:
+    """ControlDeck が作ったボリュームの一覧と月額の合計（鍵が無い・読めないときは空）。使っていないものは画面から消せる。"""
+    out: dict[str, Any] = {"items": [], "total_usd_month": 0.0, "unused_usd_month": 0.0, "warning": VOLUME_WARNING}
+    if not runpod.settings()["key_set"]:
+        return out
+    try:
+        items = [v for v in await life.list_volumes() if v["created"]]
+    except RunpodError:
+        return out
+    out["items"] = items
+    out["total_usd_month"] = round(sum(v["est_usd_per_month"] for v in items), 2)
+    out["unused_usd_month"] = round(sum(v["est_usd_per_month"] for v in items if not v["in_use"]), 2)
+    return out
 
 
 def _resolve(entry_id: str, shape: str, hours: float | None, gpu_id: str | None) -> tuple[dict, str, float]:
@@ -219,6 +284,9 @@ def _resolve(entry_id: str, shape: str, hours: float | None, gpu_id: str | None)
         raise RunpodError(row["serve_note"] or "この行は自動の準備の対象外です")
     if shape not in ("pod", "serverless"):
         raise RunpodError("形は pod か serverless です")
+    support = engines.shape_support(row, serverless_weight_max=SERVERLESS_WEIGHT_GB_MAX)[shape]
+    if not support["ok"]:
+        raise RunpodError(support["reason"])
     h = float(hours) if hours else (POD_HOURS_DEFAULT if shape == "pod" else SERVERLESS_HOURS_DEFAULT)
     if not 0.05 <= h <= life.MAX_POD_HOURS:
         raise RunpodError(f"見込み時間は 0.05〜{life.MAX_POD_HOURS:g} 時間です")
@@ -232,20 +300,24 @@ async def estimate(*, entry_id: str, shape: str, hours: float | None = None, gpu
     cat = catalogs.get("POD" if shape == "pod" else "SERVERLESS")
     if cat is None:
         raise RunpodError(note or "価格・在庫を読めません")
+    vol = await life.engine_volume(row) if engines.is_engine(row) else None
     cfg = runpod.settings()
     limit = cfg["daily_limit_usd"]
     if not limit:
         raise RunpodError(runpod.NEED_LIMIT)
     await life._ensure_spend()  # noqa: SLF001 - 今日の使用額を最新にする（読めなければ断る）
     remaining = max(0.0, limit - runpod.spend_today())
-    plan = life.decide(model=row["model"], catalog=cat, vram_gb=vram_need_gb(row["weights_gb"]), duration_min=h * 60,
-                       remaining_usd=remaining, shape=shape, gpu_id=gpu_id or None)
+    plan = life.decide(model=row["model"], catalog=cat, vram_gb=row_vram_need(row), duration_min=h * 60,
+                       remaining_usd=remaining, shape=shape, gpu_id=gpu_id or None, cloud_only="SECURE" if vol else None)
     best = plan["candidates"][0] if plan["candidates"] else None
     return {"ok": bool(plan["ok"]), "reason": plan["reason"], "entry_id": entry_id, "model": row["model"], "shape": shape, "hours": h,
             "gpu": best["name"] if best else "", "gpu_id": best["gpu_id"] if best else "", "count": best["count"] if best else 0,
             "rate_per_hr": best["rate_per_hr"] if best else None, "est_usd": plan["est_usd"],
             "remaining_usd": round(remaining, 2), "limit_usd": limit, "spent_usd": round(runpod.spend_today(), 4),
-            "need_gb": plan["vram_gb"]}
+            "need_gb": plan["vram_gb"], "engine": row["engine"], "ram_gb": row["ram_gb"],
+            # ボリューム: 既にあれば使う（月額は消さない限り続く）。無ければボリュームなしで毎回取得する
+            "volume": None if not engines.is_engine(row) else {"existing": bool(vol), "size_gb": row["volume_gb"],
+                                                               "usd_month": volume_usd_month(row), "warning": VOLUME_WARNING}}
 
 
 async def prepare(*, entry_id: str, shape: str, hours: float | None, gpu_id: str | None, data_class: str | None, confirm: bool) -> dict:
@@ -253,5 +325,5 @@ async def prepare(*, entry_id: str, shape: str, hours: float | None, gpu_id: str
     row, shape, h = _resolve(entry_id, shape, hours, gpu_id)
     if confirm is not True:
         raise RunpodError("見積りを確かめてから用意してください（confirm が要ります）")
-    return await life.prepare(model=row["model"], duration_min=h * 60, data_class=data_class, vram_gb=vram_need_gb(row["weights_gb"]),
-                              shape=shape, gpu_id=gpu_id or None)
+    return await life.prepare(model=row["model"], duration_min=h * 60, data_class=data_class, vram_gb=row_vram_need(row),
+                              shape=shape, gpu_id=gpu_id or None, row=row if engines.is_engine(row) else None)

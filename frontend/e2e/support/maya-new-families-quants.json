@@ -1,0 +1,655 @@
+[
+ {
+  "family": "ling",
+  "setup_id": "ling-3.2-air-maya-s",
+  "tier": "Maya-S",
+  "quant": "maya-s",
+  "size_gb": 36.9,
+  "memory_gb": 38,
+  "published": true,
+  "repo": "peasantsmith/Ling-3.2-air-Maya-GGUF",
+  "folder_name": "",
+  "subfolder": "Ling-3.2-air",
+  "revision": "eb1c04217e13453bf509f2c62d6688eb1757d844",
+  "license": "MIT",
+  "hf": "hf download peasantsmith/Ling-3.2-air-Maya-GGUF --revision eb1c04217e13453bf509f2c62d6688eb1757d844 --include \"Ling-3.2-air-Maya-S-IQ2_XXS.gguf\" --local-dir /data1tb/LLM/Ling-3.2-air",
+  "thinking": {
+   "levels": [
+    "none",
+    "high"
+   ],
+   "default": "high",
+   "sampling": {
+    "temperature": 1.0,
+    "top_p": 0.95,
+    "top_k": 20
+   }
+  },
+  "model_dir": "/data1tb/LLM/Ling-3.2-air",
+  "models_dir": "/data1tb/LLM",
+  "repo_root": "/data1tb/LLM/Ling-3.2-air",
+  "files": [
+   {
+    "path": "/data1tb/LLM/Ling-3.2-air/Ling-3.2-air-Maya-S-IQ2_XXS.gguf",
+    "name": "Ling-3.2-air-Maya-S-IQ2_XXS.gguf",
+    "size": 36912008640,
+    "present": false,
+    "required": true,
+    "what": "model",
+    "sha256": "9fed99fc3beff053b96f8ef1cc40bb1b1cf926e201a121803d38f7927f60dd74",
+    "remote": "Ling-3.2-air-Maya-S-IQ2_XXS.gguf"
+   },
+   {
+    "path": "/data1tb/LLM/Ling-3.2-air/Ling-3.2-air-mmproj-BF16.gguf",
+    "name": "Ling-3.2-air-mmproj-BF16.gguf",
+    "size": 869332480,
+    "present": false,
+    "required": false,
+    "what": "vision",
+    "sha256": "4a6c6063070714617b62093baba9dfb040e4bee1f9019be6c81b6a16880117bb",
+    "remote": "vision/Ling-3.2-air-mmproj-BF16.gguf"
+   }
+  ],
+  "model": "Ling-3.2-air",
+  "blockers": [],
+  "notes": [
+   "思考の段階: なし・high（既定 high）",
+   "サンプリング: temperature 1.0・top_p 0.95・top_k 20",
+   "ライセンス: MIT",
+   "エンジン maya-ling。置けないエキスパートは CPU が計算する"
+  ],
+  "alias": "maya-ling",
+  "registered": "",
+  "ready": false,
+  "missing_gb": 36.9,
+  "download_files": [],
+  "can_download": false
+ },
+ {
+  "family": "ling",
+  "setup_id": "ling-3.2-air-maya-m",
+  "tier": "Maya-M",
+  "quant": "maya-m",
+  "size_gb": 46.0,
+  "memory_gb": 47,
+  "published": true,
+  "repo": "peasantsmith/Ling-3.2-air-Maya-GGUF",
+  "folder_name": "",
+  "subfolder": "Ling-3.2-air",
+  "revision": "eb1c04217e13453bf509f2c62d6688eb1757d844",
+  "license": "MIT",
+  "hf": "hf download peasantsmith/Ling-3.2-air-Maya-GGUF --revision eb1c04217e13453bf509f2c62d6688eb1757d844 --include \"Ling-3.2-air-Maya-M-IQ2_S.gguf\" --local-dir /data1tb/LLM/Ling-3.2-air",
+  "thinking": {
+   "levels": [
+    "none",
+    "high"
+   ],
+   "default": "high",
+   "sampling": {
+    "temperature": 1.0,
+    "top_p": 0.95,
+    "top_k": 20
+   }
+  },
+  "model_dir": "/data1tb/LLM/Ling-3.2-air",
+  "models_dir": "/data1tb/LLM",
+  "repo_root": "/data1tb/LLM/Ling-3.2-air",
+  "files": [
+   {
+    "path": "/data1tb/LLM/Ling-3.2-air/Ling-3.2-air-Maya-M-IQ2_S.gguf",
+    "name": "Ling-3.2-air-Maya-M-IQ2_S.gguf",
+    "size": 45971705280,
+    "present": false,
+    "required": true,
+    "what": "model",
+    "sha256": "1b43c9956d6ac3706744b0f043113a9b4d9269d51f77a56fb506d1332c9f4a88",
+    "remote": "Ling-3.2-air-Maya-M-IQ2_S.gguf"
+   },
+   {
+    "path": "/data1tb/LLM/Ling-3.2-air/Ling-3.2-air-mmproj-BF16.gguf",
+    "name": "Ling-3.2-air-mmproj-BF16.gguf",
+    "size": 869332480,
+    "present": false,
+    "required": false,
+    "what": "vision",
+    "sha256": "4a6c6063070714617b62093baba9dfb040e4bee1f9019be6c81b6a16880117bb",
+    "remote": "vision/Ling-3.2-air-mmproj-BF16.gguf"
+   }
+  ],
+  "model": "Ling-3.2-air",
+  "blockers": [],
+  "notes": [
+   "思考の段階: なし・high（既定 high）",
+   "サンプリング: temperature 1.0・top_p 0.95・top_k 20",
+   "ライセンス: MIT",
+   "エンジン maya-ling。置けないエキスパートは CPU が計算する"
+  ],
+  "alias": "maya-ling",
+  "registered": "",
+  "ready": false,
+  "missing_gb": 46.0,
+  "download_files": [],
+  "can_download": false
+ },
+ {
+  "family": "ling",
+  "setup_id": "ling-3.2-air-maya-l",
+  "tier": "Maya-L",
+  "quant": "maya-l",
+  "size_gb": 59.2,
+  "memory_gb": 59,
+  "published": true,
+  "repo": "peasantsmith/Ling-3.2-air-Maya-GGUF",
+  "folder_name": "",
+  "subfolder": "Ling-3.2-air",
+  "revision": "eb1c04217e13453bf509f2c62d6688eb1757d844",
+  "license": "MIT",
+  "hf": "hf download peasantsmith/Ling-3.2-air-Maya-GGUF --revision eb1c04217e13453bf509f2c62d6688eb1757d844 --include \"Ling-3.2-air-Maya-L-IQ3_S-00001-of-00002.gguf\" --include \"Ling-3.2-air-Maya-L-IQ3_S-00002-of-00002.gguf\" --local-dir /data1tb/LLM/Ling-3.2-air",
+  "thinking": {
+   "levels": [
+    "none",
+    "high"
+   ],
+   "default": "high",
+   "sampling": {
+    "temperature": 1.0,
+    "top_p": 0.95,
+    "top_k": 20
+   }
+  },
+  "model_dir": "/data1tb/LLM/Ling-3.2-air",
+  "models_dir": "/data1tb/LLM",
+  "repo_root": "/data1tb/LLM/Ling-3.2-air",
+  "files": [
+   {
+    "path": "/data1tb/LLM/Ling-3.2-air/Ling-3.2-air-Maya-L-IQ3_S-00001-of-00002.gguf",
+    "name": "Ling-3.2-air-Maya-L-IQ3_S-00001-of-00002.gguf",
+    "size": 49602151040,
+    "present": false,
+    "required": true,
+    "what": "model",
+    "sha256": "aeed7796e48c713c6b1d5efd8c0db8c231fb8a0908542be881da6f0cea330def",
+    "remote": "Ling-3.2-air-Maya-L-IQ3_S-00001-of-00002.gguf"
+   },
+   {
+    "path": "/data1tb/LLM/Ling-3.2-air/Ling-3.2-air-Maya-L-IQ3_S-00002-of-00002.gguf",
+    "name": "Ling-3.2-air-Maya-L-IQ3_S-00002-of-00002.gguf",
+    "size": 9581612064,
+    "present": false,
+    "required": true,
+    "what": "model",
+    "sha256": "799e308aa227dc1faaa52a414d67c87b0d9adccd387c1c265b8eeb2b7a4842c8",
+    "remote": "Ling-3.2-air-Maya-L-IQ3_S-00002-of-00002.gguf"
+   },
+   {
+    "path": "/data1tb/LLM/Ling-3.2-air/Ling-3.2-air-mmproj-BF16.gguf",
+    "name": "Ling-3.2-air-mmproj-BF16.gguf",
+    "size": 869332480,
+    "present": false,
+    "required": false,
+    "what": "vision",
+    "sha256": "4a6c6063070714617b62093baba9dfb040e4bee1f9019be6c81b6a16880117bb",
+    "remote": "vision/Ling-3.2-air-mmproj-BF16.gguf"
+   }
+  ],
+  "model": "Ling-3.2-air",
+  "blockers": [],
+  "notes": [
+   "思考の段階: なし・high（既定 high）",
+   "サンプリング: temperature 1.0・top_p 0.95・top_k 20",
+   "ライセンス: MIT",
+   "エンジン maya-ling。置けないエキスパートは CPU が計算する"
+  ],
+  "alias": "maya-ling",
+  "registered": "",
+  "ready": false,
+  "missing_gb": 59.2,
+  "download_files": [],
+  "can_download": false
+ },
+ {
+  "family": "qwen",
+  "setup_id": "cyber-frost-3.8-ps-q5_k_m",
+  "tier": "CYBER-FROST Q5_K_M",
+  "quant": "q5_k_m",
+  "size_gb": 112.5,
+  "memory_gb": 84,
+  "published": true,
+  "repo": "peasantsmith/CYBER-FROST-3.8-PS-GUFF",
+  "folder_name": "",
+  "subfolder": "CYBER-FROST-3.8-PS",
+  "revision": "32867bb9e228afac427c136dd657b34b7c3f0e86",
+  "license": "Qwen Community License 1.0 (LICENSE.qwen-community-1.0)",
+  "hf": "hf download peasantsmith/CYBER-FROST-3.8-PS-GUFF --revision 32867bb9e228afac427c136dd657b34b7c3f0e86 --include \"CYBER-FROST-3.8-PS-GUFF-Q5_K_M.gguf\" --local-dir /data1tb/LLM/CYBER-FROST-3.8-PS",
+  "thinking": {
+   "levels": [
+    "low",
+    "medium",
+    "xhigh"
+   ],
+   "default": "xhigh",
+   "sampling": {
+    "temperature": 1.0,
+    "top_p": 0.95,
+    "top_k": 20
+   }
+  },
+  "model_dir": "/data1tb/LLM/CYBER-FROST-3.8-PS",
+  "models_dir": "/data1tb/LLM",
+  "repo_root": "/data1tb/LLM/CYBER-FROST-3.8-PS",
+  "files": [
+   {
+    "path": "/data1tb/LLM/CYBER-FROST-3.8-PS/CYBER-FROST-3.8-PS-GUFF-Q5_K_M.gguf",
+    "name": "CYBER-FROST-3.8-PS-GUFF-Q5_K_M.gguf",
+    "size": 112534603328,
+    "present": false,
+    "required": true,
+    "what": "model",
+    "sha256": "1c03787fc8f5b53481213f92689e33f8ad124151e834362295458d6a89dca9c5",
+    "remote": "CYBER-FROST-3.8-PS-GUFF-Q5_K_M.gguf"
+   },
+   {
+    "path": "/data1tb/LLM/CYBER-FROST-3.8-PS/mmproj-F16.gguf",
+    "name": "mmproj-F16.gguf",
+    "size": 904004000,
+    "present": false,
+    "required": false,
+    "what": "vision",
+    "sha256": "1f7b7f0b984cf065c604360c29c8098362ed61b290db0ff12c6f360bb1a8a980",
+    "remote": "mmproj-F16.gguf"
+   }
+  ],
+  "model": "Qwen-3.8-Flash-Next",
+  "blockers": [],
+  "notes": [
+   "思考の段階: low・medium・xhigh（既定 xhigh）",
+   "サンプリング: temperature 1.0・top_p 0.95・top_k 20",
+   "ライセンス: Qwen Community License 1.0 (LICENSE.qwen-community-1.0)",
+   "思考は常に有効（段階で深さだけ変わる）。エンジンは maya の Qwen 経路"
+  ],
+  "alias": "maya-qwen",
+  "registered": "",
+  "ready": false,
+  "missing_gb": 112.5,
+  "download_files": [],
+  "can_download": false
+ },
+ {
+  "family": "qwen",
+  "setup_id": "qwen-ud-iq2_xs",
+  "tier": "unsloth UD-IQ2_XS",
+  "quant": "ud-iq2_xs",
+  "size_gb": 80.0,
+  "memory_gb": 47,
+  "published": true,
+  "repo": "unsloth/Qwen3.8-Flash-Next-GGUF",
+  "folder_name": "",
+  "subfolder": "Qwen3.8-Flash-Next-UD-IQ2_XS",
+  "revision": "d96201194f103c906994f283f504209dc8d2a10c",
+  "license": "Qwen Community License 1.0 (LICENSE.qwen-community-1.0)",
+  "hf": "hf download unsloth/Qwen3.8-Flash-Next-GGUF --revision d96201194f103c906994f283f504209dc8d2a10c --include \"UD-IQ2_XS/Qwen3.8-Flash-Next-UD-IQ2_XS-00001-of-00003.gguf\" --include \"UD-IQ2_XS/Qwen3.8-Flash-Next-UD-IQ2_XS-00002-of-00003.gguf\" --include \"Qwen3.8-Flash-Next-UD-IQ2_XS-00003-of-00003.gguf\" --include \"mtp-Qwen3.8-Flash-Next-Q8_0.gguf\" --local-dir /data1tb/LLM/Qwen3.8-Flash-Next-UD-IQ2_XS",
+  "thinking": {
+   "levels": [
+    "low",
+    "medium",
+    "xhigh"
+   ],
+   "default": "xhigh",
+   "sampling": {
+    "temperature": 1.0,
+    "top_p": 0.95,
+    "top_k": 20
+   }
+  },
+  "model_dir": "/data1tb/LLM/Qwen3.8-Flash-Next-UD-IQ2_XS",
+  "models_dir": "/data1tb/LLM",
+  "repo_root": "/data1tb/LLM/Qwen3.8-Flash-Next-UD-IQ2_XS",
+  "files": [
+   {
+    "path": "/data1tb/LLM/Qwen3.8-Flash-Next-UD-IQ2_XS/Qwen3.8-Flash-Next-UD-IQ2_XS-00001-of-00003.gguf",
+    "name": "Qwen3.8-Flash-Next-UD-IQ2_XS-00001-of-00003.gguf",
+    "size": 10946618,
+    "present": false,
+    "required": true,
+    "what": "model",
+    "sha256": "91e8dc8f1428ce25d48fd1f711e4bf1f42215c5bac0f32eeb5608e6ec7ae91e9",
+    "remote": "UD-IQ2_XS/Qwen3.8-Flash-Next-UD-IQ2_XS-00001-of-00003.gguf"
+   },
+   {
+    "path": "/data1tb/LLM/Qwen3.8-Flash-Next-UD-IQ2_XS/Qwen3.8-Flash-Next-UD-IQ2_XS-00002-of-00003.gguf",
+    "name": "Qwen3.8-Flash-Next-UD-IQ2_XS-00002-of-00003.gguf",
+    "size": 47021008288,
+    "present": false,
+    "required": true,
+    "what": "model",
+    "sha256": "11a67c82f54a9edf683d6b708062de78d803921a18a6cb2bf1dd55949b4ef9bd",
+    "remote": "UD-IQ2_XS/Qwen3.8-Flash-Next-UD-IQ2_XS-00002-of-00003.gguf"
+   },
+   {
+    "path": "/data1tb/LLM/Qwen3.8-Flash-Next-UD-IQ2_XS/Qwen3.8-Flash-Next-UD-IQ2_XS-00003-of-00003.gguf",
+    "name": "Qwen3.8-Flash-Next-UD-IQ2_XS-00003-of-00003.gguf",
+    "size": 28800138432,
+    "present": false,
+    "required": true,
+    "what": "tables",
+    "sha256": "05716382c280d999b81afff92b2d527fadbfd926ac225ffdc273f2d1d13331c6",
+    "remote": "Qwen3.8-Flash-Next-ngram/Qwen3.8-Flash-Next-UD-IQ2_XS-00003-of-00003.gguf",
+    "source_repo": "peasantsmith/CYBER-FROST-3.8-PS-GUFF"
+   },
+   {
+    "path": "/data1tb/LLM/Qwen3.8-Flash-Next-UD-IQ2_XS/mtp-Qwen3.8-Flash-Next-Q8_0.gguf",
+    "name": "mtp-Qwen3.8-Flash-Next-Q8_0.gguf",
+    "size": 4137429120,
+    "present": false,
+    "required": true,
+    "what": "model",
+    "sha256": "58a47d6a216307e9b97172d5bfdc3436a8994b632f5e436b9bb6edf8951da8d1",
+    "remote": "mtp-Qwen3.8-Flash-Next-Q8_0.gguf",
+    "source_repo": "unsloth/Qwen3.8-Flash-Next-GGUF"
+   }
+  ],
+  "multi_repo": [
+   "peasantsmith/CYBER-FROST-3.8-PS-GUFF",
+   "unsloth/Qwen3.8-Flash-Next-GGUF"
+  ],
+  "model": "Qwen-3.8-Flash-Next",
+  "blockers": [],
+  "notes": [
+   "思考の段階: low・medium・xhigh（既定 xhigh）",
+   "サンプリング: temperature 1.0・top_p 0.95・top_k 20",
+   "ライセンス: Qwen Community License 1.0 (LICENSE.qwen-community-1.0)",
+   "思考は常に有効（段階で深さだけ変わる）。エンジンは maya の Qwen 経路",
+   "ファイルが複数の repo にあるため、この画面から取得できません: peasantsmith/CYBER-FROST-3.8-PS-GUFF、unsloth/Qwen3.8-Flash-Next-GGUF"
+  ],
+  "alias": "maya-qwen",
+  "registered": "",
+  "ready": false,
+  "missing_gb": 80.0,
+  "download_files": [],
+  "can_download": false
+ },
+ {
+  "family": "ik2",
+  "setup_id": "inkling-2-mini-maya-l",
+  "tier": "Mini · Maya-L",
+  "quant": "maya-l",
+  "size_gb": 17.6,
+  "memory_gb": 24,
+  "published": true,
+  "repo": "peasantsmith/Inkling-2-Mini-Maya-GGUF",
+  "folder_name": "",
+  "subfolder": "Inkling-2-Mini",
+  "revision": "f5bef914e8098c2f9920f59050c80ea3f17a54a4",
+  "license": "Apache 2.0",
+  "hf": "hf download peasantsmith/Inkling-2-Mini-Maya-GGUF --revision f5bef914e8098c2f9920f59050c80ea3f17a54a4 --include \"Maya-L/Inkling-2-Mini-Maya-L-NVFP4.gguf\" --local-dir /data1tb/LLM/Inkling-2-Mini",
+  "thinking": {
+   "levels": [
+    "none",
+    "low",
+    "medium",
+    "high",
+    "max"
+   ],
+   "default": "high",
+   "sampling": {
+    "temperature": 1.0,
+    "top_p": 1.0
+   }
+  },
+  "model_dir": "/data1tb/LLM/Inkling-2-Mini",
+  "models_dir": "/data1tb/LLM",
+  "repo_root": "/data1tb/LLM/Inkling-2-Mini",
+  "files": [
+   {
+    "path": "/data1tb/LLM/Inkling-2-Mini/Inkling-2-Mini-Maya-L-NVFP4.gguf",
+    "name": "Inkling-2-Mini-Maya-L-NVFP4.gguf",
+    "size": 17629759680,
+    "present": false,
+    "required": true,
+    "what": "model",
+    "sha256": "1945d7b212601f429ef9dc4f6b8208062f3b9f22a1ebbdc1665373f412ebf54a",
+    "remote": "Maya-L/Inkling-2-Mini-Maya-L-NVFP4.gguf"
+   },
+   {
+    "path": "/data1tb/LLM/Inkling-2-Mini/mmproj-Inkling-2-Mini-BF16.gguf",
+    "name": "mmproj-Inkling-2-Mini-BF16.gguf",
+    "size": 641805760,
+    "present": false,
+    "required": false,
+    "what": "vision",
+    "sha256": "2c165c78790e78a3f45a2d1e9e931083e52ee69d45ff2a0dc9c281fdf1a666e7",
+    "remote": "vision/mmproj-Inkling-2-Mini-BF16.gguf"
+   },
+   {
+    "path": "/data1tb/LLM/Inkling-2-Mini/dspark-Inkling-2-Mini-Q8_0.gguf",
+    "name": "dspark-Inkling-2-Mini-Q8_0.gguf",
+    "size": 402278560,
+    "present": false,
+    "required": false,
+    "what": "draft",
+    "sha256": "2ec78510da837e8fc3be54a14757a0c5fbd2d8d9e85a0d92853fafdf674f3773",
+    "remote": "drafter/dspark-Inkling-2-Mini-Q8_0.gguf"
+   }
+  ],
+  "model": "Inkling 2",
+  "blockers": [],
+  "notes": [
+   "思考の段階: なし・low・medium・high・max（既定 high）",
+   "サンプリング: temperature 1.0・top_p 1.0",
+   "ライセンス: Apache 2.0",
+   "エンジン maya-ik2（NVIDIA か AMD RDNA 3 以降・Linux）。メモリは RAM と VRAM の合計の下限"
+  ],
+  "alias": "maya-ik2",
+  "registered": "",
+  "ready": false,
+  "missing_gb": 17.6,
+  "download_files": [],
+  "can_download": false
+ },
+ {
+  "family": "ik2",
+  "setup_id": "inkling-2-small-iq2_xxs-mix",
+  "tier": "Small · IQ2_XXS-mix",
+  "quant": "iq2_xxs-mix",
+  "size_gb": 150.0,
+  "memory_gb": 150,
+  "published": true,
+  "repo": "peasantsmith/Inkling-2-Small-GGUF",
+  "folder_name": "",
+  "subfolder": "Inkling-2-Small",
+  "revision": "929dc580eef5d7bbf32c53bcbce1c2280813f3c7",
+  "license": "Apache 2.0",
+  "hf": "hf download peasantsmith/Inkling-2-Small-GGUF --revision 929dc580eef5d7bbf32c53bcbce1c2280813f3c7 --include \"Inkling-2-Small-IQ2_XXS-mix-00001-of-00004.gguf\" --include \"Inkling-2-Small-IQ2_XXS-mix-00002-of-00004.gguf\" --include \"Inkling-2-Small-IQ2_XXS-mix-00003-of-00004.gguf\" --include \"Inkling-2-Small-IQ2_XXS-mix-00004-of-00004.gguf\" --local-dir /data1tb/LLM/Inkling-2-Small",
+  "thinking": {
+   "levels": [
+    "none",
+    "low",
+    "medium",
+    "high",
+    "max"
+   ],
+   "default": "high",
+   "sampling": {
+    "temperature": 1.0,
+    "top_p": 1.0
+   }
+  },
+  "model_dir": "/data1tb/LLM/Inkling-2-Small",
+  "models_dir": "/data1tb/LLM",
+  "repo_root": "/data1tb/LLM/Inkling-2-Small",
+  "files": [
+   {
+    "path": "/data1tb/LLM/Inkling-2-Small/Inkling-2-Small-IQ2_XXS-mix-00001-of-00004.gguf",
+    "name": "Inkling-2-Small-IQ2_XXS-mix-00001-of-00004.gguf",
+    "size": 47542073792,
+    "present": false,
+    "required": true,
+    "what": "model",
+    "sha256": "a6db219302258a24624b8fc30d66767d3d940a4c37aacd13e5d65a7822661355",
+    "remote": "Inkling-2-Small-IQ2_XXS-mix-00001-of-00004.gguf"
+   },
+   {
+    "path": "/data1tb/LLM/Inkling-2-Small/Inkling-2-Small-IQ2_XXS-mix-00002-of-00004.gguf",
+    "name": "Inkling-2-Small-IQ2_XXS-mix-00002-of-00004.gguf",
+    "size": 47737423904,
+    "present": false,
+    "required": true,
+    "what": "model",
+    "sha256": "6142dea565316e1d1f71689fa04ade629f4b71f11d3242e042f0bf7c09c56594",
+    "remote": "Inkling-2-Small-IQ2_XXS-mix-00002-of-00004.gguf"
+   },
+   {
+    "path": "/data1tb/LLM/Inkling-2-Small/Inkling-2-Small-IQ2_XXS-mix-00003-of-00004.gguf",
+    "name": "Inkling-2-Small-IQ2_XXS-mix-00003-of-00004.gguf",
+    "size": 47672469440,
+    "present": false,
+    "required": true,
+    "what": "model",
+    "sha256": "79ef9c2084c348a5d163f950baf8960a50554c7d245029d383d7875e51e4f43a",
+    "remote": "Inkling-2-Small-IQ2_XXS-mix-00003-of-00004.gguf"
+   },
+   {
+    "path": "/data1tb/LLM/Inkling-2-Small/Inkling-2-Small-IQ2_XXS-mix-00004-of-00004.gguf",
+    "name": "Inkling-2-Small-IQ2_XXS-mix-00004-of-00004.gguf",
+    "size": 7060083040,
+    "present": false,
+    "required": true,
+    "what": "model",
+    "sha256": "8b819c2bcee20f0176e27356408dafa5481be9562794545e73c9189667bd4d2f",
+    "remote": "Inkling-2-Small-IQ2_XXS-mix-00004-of-00004.gguf"
+   },
+   {
+    "path": "/data1tb/LLM/Inkling-2-Small/mmproj-Inkling-2-Small-F16.gguf",
+    "name": "mmproj-Inkling-2-Small-F16.gguf",
+    "size": 658222560,
+    "present": false,
+    "required": false,
+    "what": "vision",
+    "sha256": "22061516ac3a28b71438b2ecf3f0be3b2451a3bd0fc53f7c481e802c66ec4c8c",
+    "remote": "mmproj-Inkling-2-Small-F16.gguf"
+   },
+   {
+    "path": "/data1tb/LLM/Inkling-2-Small/Inkling-2-Small-MTP-BF16.gguf",
+    "name": "Inkling-2-Small-MTP-BF16.gguf",
+    "size": 3423427936,
+    "present": false,
+    "required": false,
+    "what": "draft",
+    "sha256": "db9d85f0e779cd51ce653c3d8529610b362252bb0d404b93d747ffe4218202eb",
+    "remote": "Inkling-2-Small-MTP-BF16.gguf"
+   }
+  ],
+  "model": "Inkling 2",
+  "blockers": [],
+  "notes": [
+   "思考の段階: なし・low・medium・high・max（既定 high）",
+   "サンプリング: temperature 1.0・top_p 1.0",
+   "ライセンス: Apache 2.0",
+   "エンジン maya-ik2（NVIDIA か AMD RDNA 3 以降・Linux）。メモリは RAM と VRAM の合計の下限"
+  ],
+  "alias": "maya-ik2",
+  "registered": "",
+  "ready": false,
+  "missing_gb": 150.0,
+  "download_files": [],
+  "can_download": false
+ },
+ {
+  "family": "ik2",
+  "setup_id": "inkling-2-small-iq1_s-mix",
+  "tier": "Small · IQ1_S-mix",
+  "quant": "iq1_s-mix",
+  "size_gb": 129.7,
+  "memory_gb": 130,
+  "published": true,
+  "repo": "peasantsmith/Inkling-2-Small-GGUF",
+  "folder_name": "",
+  "subfolder": "Inkling-2-Small",
+  "revision": "a2df5495e1f01de834aef1d4f8807dac830a0776",
+  "license": "Apache 2.0",
+  "hf": "hf download peasantsmith/Inkling-2-Small-GGUF --revision a2df5495e1f01de834aef1d4f8807dac830a0776 --include \"Inkling-2-Small-IQ1_S-mix-00001-of-00003.gguf\" --include \"Inkling-2-Small-IQ1_S-mix-00002-of-00003.gguf\" --include \"Inkling-2-Small-IQ1_S-mix-00003-of-00003.gguf\" --local-dir /data1tb/LLM/Inkling-2-Small",
+  "thinking": {
+   "levels": [
+    "none",
+    "low",
+    "medium",
+    "high",
+    "max"
+   ],
+   "default": "high",
+   "sampling": {
+    "temperature": 1.0,
+    "top_p": 1.0
+   }
+  },
+  "model_dir": "/data1tb/LLM/Inkling-2-Small",
+  "models_dir": "/data1tb/LLM",
+  "repo_root": "/data1tb/LLM/Inkling-2-Small",
+  "files": [
+   {
+    "path": "/data1tb/LLM/Inkling-2-Small/Inkling-2-Small-IQ1_S-mix-00001-of-00003.gguf",
+    "name": "Inkling-2-Small-IQ1_S-mix-00001-of-00003.gguf",
+    "size": 44265834752,
+    "present": false,
+    "required": true,
+    "what": "model",
+    "sha256": "60c2eee1690ad4708c430466c3d56aa2fbcdf37193abdf398073e6d1be06dbe3",
+    "remote": "Inkling-2-Small-IQ1_S-mix-00001-of-00003.gguf"
+   },
+   {
+    "path": "/data1tb/LLM/Inkling-2-Small/Inkling-2-Small-IQ1_S-mix-00002-of-00003.gguf",
+    "name": "Inkling-2-Small-IQ1_S-mix-00002-of-00003.gguf",
+    "size": 44967140320,
+    "present": false,
+    "required": true,
+    "what": "model",
+    "sha256": "b253703eb2cc3bda458c5b3da86c672602bfa115d33cc7810ddc200f64a5a490",
+    "remote": "Inkling-2-Small-IQ1_S-mix-00002-of-00003.gguf"
+   },
+   {
+    "path": "/data1tb/LLM/Inkling-2-Small/Inkling-2-Small-IQ1_S-mix-00003-of-00003.gguf",
+    "name": "Inkling-2-Small-IQ1_S-mix-00003-of-00003.gguf",
+    "size": 40509324448,
+    "present": false,
+    "required": true,
+    "what": "model",
+    "sha256": "49836594594cf219e07be3405cb0d59a7810d9d70fa99d138e12811199d2b37f",
+    "remote": "Inkling-2-Small-IQ1_S-mix-00003-of-00003.gguf"
+   },
+   {
+    "path": "/data1tb/LLM/Inkling-2-Small/mmproj-Inkling-2-Small-F16.gguf",
+    "name": "mmproj-Inkling-2-Small-F16.gguf",
+    "size": 658222560,
+    "present": false,
+    "required": false,
+    "what": "vision",
+    "sha256": "22061516ac3a28b71438b2ecf3f0be3b2451a3bd0fc53f7c481e802c66ec4c8c",
+    "remote": "mmproj-Inkling-2-Small-F16.gguf"
+   },
+   {
+    "path": "/data1tb/LLM/Inkling-2-Small/Inkling-2-Small-MTP-BF16.gguf",
+    "name": "Inkling-2-Small-MTP-BF16.gguf",
+    "size": 3423427936,
+    "present": false,
+    "required": false,
+    "what": "draft",
+    "sha256": "db9d85f0e779cd51ce653c3d8529610b362252bb0d404b93d747ffe4218202eb",
+    "remote": "Inkling-2-Small-MTP-BF16.gguf"
+   }
+  ],
+  "model": "Inkling 2",
+  "blockers": [],
+  "notes": [
+   "思考の段階: なし・low・medium・high・max（既定 high）",
+   "サンプリング: temperature 1.0・top_p 1.0",
+   "ライセンス: Apache 2.0",
+   "エンジン maya-ik2（NVIDIA か AMD RDNA 3 以降・Linux）。メモリは RAM と VRAM の合計の下限"
+  ],
+  "alias": "maya-ik2",
+  "registered": "",
+  "ready": false,
+  "missing_gb": 129.7,
+  "download_files": [],
+  "can_download": false
+ }
+]

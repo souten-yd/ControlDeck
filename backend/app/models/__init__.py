@@ -888,6 +888,10 @@ class CompanionDevice(Base):
     last_ip: Mapped[str] = mapped_column(String(64), default="")
     firmware: Mapped[str] = mapped_column(String(32), default="")
     conversation_id: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    # 画面の「更新する」を押した時刻。機器が最新の版になったら消す（条件を無視して更新してよい印）
+    update_requested_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # 時計が待てなかった（約 40 秒を超えた）返事のメッセージ ID。裏で続け、終わったら status で知らせ、読み上げたら消す
+    pending_message_id: Mapped[str | None] = mapped_column(String(32), nullable=True)
 
 
 class CompanionPairing(Base):

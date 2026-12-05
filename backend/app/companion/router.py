@@ -11,16 +11,17 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import time
 
 from fastapi import APIRouter, Depends, HTTPException, Request
-from fastapi.responses import Response
+from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.audit import service as audit
-from app.companion import service, talk
+from app.companion import diag, firmware, service, talk
 from app.database import SessionLocal, get_db
 from app.models import CompanionDevice, User
 from app.security.deps import require_permission
@@ -54,6 +55,84 @@ def revoke_device(device_id: str, request: Request, user: User = Depends(require
                   db: Session = Depends(get_db)):
     service.revoke(db, user, device_id, request)
     return Response(status_code=204)
+
+
+@router.get("/firmware")
+def firmware_info(user: User = Depends(require_permission("workflows.run"))):
+    """置いてあるファームウェア（最新の版）。無ければ latest は null。"""
+    return {"latest": firmware.info()}
+
+
+@router.put("/firmware")
+async def publish_firmware(request: Request, version: str, user: User = Depends(require_permission("settings.manage"))):
+    """ビルドしたファームウェア（firmware.bin そのまま）を登録する。管理者だけ。版は 1.2.3 の形。"""
+    body = bytearray()
+    async for part in request.stream():
+        body += part
+        if len(body) > firmware.MAX_BYTES:
+            raise HTTPException(status_code=413, detail="ファームウェアが大きすぎます")
+    meta = await asyncio.to_thread(firmware.publish, version, bytes(body))
+    await asyncio.to_thread(_audit_firmware, user, meta)
+    return {"latest": meta}
+
+
+def _audit_firmware(user: User, meta: dict) -> None:
+    with SessionLocal() as db:
+        audit.record(db, "companion.firmware.publish", username=user.username, resource_type="companion",
+                     resource_id=meta["kind"], metadata={"version": meta["version"], "size": meta["size"], "sha256": meta["sha256"]})
+
+
+def _known_device(db: Session, device_id: str) -> CompanionDevice:
+    device = db.get(CompanionDevice, device_id)
+    if device is None:
+        raise HTTPException(status_code=404, detail="機器が見つかりません")
+    return device
+
+
+@router.get("/devices/{device_id}/diag")
+def device_diag(device_id: str, limit: int = 10, user: User = Depends(require_permission("settings.manage")),
+                db: Session = Depends(get_db)):
+    """機器の診断（管理者）。読む関数は diag.read_device 1 つで、司令塔も同じ関数で読む。"""
+    device = _known_device(db, device_id)
+    return {"device": service.device_out(device)} | diag.read_device(device.id, limit)
+
+
+@router.post("/devices/{device_id}/screenshot", status_code=202)
+def request_screenshot(device_id: str, request: Request, user: User = Depends(require_permission("settings.manage")),
+                       db: Session = Depends(get_db)):
+    """画面を撮る頼み。機器が次に起きたとき縮小した PNG を送る（追加の起床はしない）。"""
+    device = _known_device(db, device_id)
+    diag.request_shot(device.id)
+    audit.record(db, "companion.screenshot.request", user=user, resource_type="companion", resource_id=device.id, request=request)
+    return {"requested": True}
+
+
+@router.get("/devices/{device_id}/screenshot")
+def get_screenshot(device_id: str, user: User = Depends(require_permission("settings.manage")), db: Session = Depends(get_db)):
+    device = _known_device(db, device_id)
+    path = diag.shot_path(device.id)
+    if not path.is_file():
+        raise HTTPException(status_code=404, detail="画面の写しはまだありません")
+    return FileResponse(path, media_type="image/png", headers={"Cache-Control": "no-store"})
+
+
+@router.post("/devices/{device_id}/update", status_code=202)
+def request_update(device_id: str, request: Request, user: User = Depends(require_permission("workflows.run")),
+                   db: Session = Depends(get_db)):
+    """画面の「更新する」。機器が次に状態を取りに来たとき、電池・充電の条件を問わず更新する（条件の確認は最低限の電池だけ）。"""
+    device = db.get(CompanionDevice, device_id)
+    if device is None or device.user_id != user.id:
+        raise HTTPException(status_code=404, detail="機器が見つかりません")
+    latest = firmware.info()
+    if latest is None:
+        raise HTTPException(status_code=409, detail="配るファームウェアがまだ登録されていません")
+    if not firmware.is_newer(latest["version"], device.firmware):
+        raise HTTPException(status_code=409, detail="この機器はすでに最新の版です")
+    device.update_requested_at = service._now()
+    db.commit()
+    audit.record(db, "companion.firmware.request", user=user, resource_type="companion", resource_id=device.id, request=request,
+                 metadata={"from": device.firmware, "to": latest["version"]})
+    return {"requested": True, "to": latest["version"]}
 
 
 # ---------------------------------------------------------------- 機器側
@@ -123,6 +202,28 @@ async def device_ask(body: AskBody, ctx: service.DeviceContext = Depends(service
     return result
 
 
+class ApproveBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    id: str = Field(min_length=1, max_length=128)
+    decision: str = Field(pattern="^(yes|no)$")
+
+
+@router.post("/device/approve")
+async def device_approve(body: ApproveBody, ctx: service.DeviceContext = Depends(service.current_device)):
+    """機器のボタンで承認を返す（はい／いいえ）。承認待ちの `approval.id` を添える。許可は「今回だけ」で、「常に」は機器からは選べない。"""
+    _limit(ctx)
+    result = await talk.approve(ctx.device.id, ctx.user.id, ctx.device.name, body.id, body.decision)
+    await asyncio.to_thread(_audit_talk, ctx, f"approve_{body.decision}", 0)
+    return result
+
+
+@router.post("/device/result")
+async def device_result(ctx: service.DeviceContext = Depends(service.current_device)):
+    """裏で終わった結果（status の unread.ready）を取り出す。短い読み上げの返事と区切りを返し、印を消す。全文はアシスタントの画面。"""
+    _limit(ctx)
+    return await talk.take_result(ctx.device.id)
+
+
 @router.get("/device/turns/{turn_id}/speech/{index}")
 async def device_speech(turn_id: str, index: int, ctx: service.DeviceContext = Depends(service.current_device)):
     pcm = await talk.speech_chunk(ctx.device.id, turn_id, index)
@@ -136,7 +237,7 @@ async def device_history(ctx: service.DeviceContext = Depends(service.current_de
 
 
 @router.get("/device/status")
-async def device_status(ctx: service.DeviceContext = Depends(service.current_device)):
+async def device_status(request: Request, ctx: service.DeviceContext = Depends(service.current_device)):
     """時計の画面に出す小さな要約。ホームの要約（home/summary.build）を再利用し、持ち主の権限で見える分だけ。"""
     from app.home import summary
 
@@ -149,13 +250,88 @@ async def device_status(ctx: service.DeviceContext = Depends(service.current_dev
     last = next((m["text"] for m in reversed(messages) if m["role"] == "assistant"), "")
     now = time.time()
     offset = -time.timezone if not time.localtime(now).tm_isdst else -time.altzone
+    update = await asyncio.to_thread(_firmware_for, ctx, request.headers.get("x-firmware", "").strip()[:32])
     return {
+        "firmware": update,
+        "shot_requested": await asyncio.to_thread(diag.shot_requested, ctx.device.id),
         "now": int(now), "utc_offset_min": offset // 60, "name": ctx.device.name,
         "attention": {"total": int(attention.get("total", 0)),
                       "top": str(items[0].get("title", ""))[:60] if items else "",
                       "level": str(items[0].get("level", "")) if items else ""},
         "jobs_running": int(jobs.get("running", 0)),
         "busy": bool(body.get("busy")), "last_reply": last[:120],
+        "unread": await talk.unread(ctx.device.id),
         "speech": await asyncio.to_thread(talk.tts_ready),
         "key_expires_at": service._aware(ctx.device.expires_at).isoformat(),
     }
+
+
+def _firmware_for(ctx: service.DeviceContext, reported: str) -> dict | None:
+    """機器が名乗った版を控え、新しい版があれば知らせる。`force` は画面の「更新する」が押されている印。"""
+    latest = firmware.info()
+    with SessionLocal() as db:
+        device = db.get(CompanionDevice, ctx.device.id)
+        if device is None:
+            return None
+        if reported and reported != device.firmware:
+            device.firmware = reported
+        if latest and device.update_requested_at is not None and not firmware.is_newer(latest["version"], device.firmware):
+            device.update_requested_at = None      # 最新になったので要求は済み
+        db.commit()
+        force = device.update_requested_at is not None
+        current = device.firmware
+    if latest is None or not firmware.is_newer(latest["version"], current):
+        return None
+    return {"version": latest["version"], "size": latest["size"], "sha256": latest["sha256"], "force": force}
+
+
+@router.get("/device/firmware")
+def device_firmware(ctx: service.DeviceContext = Depends(service.current_device)):
+    return {"latest": firmware.info()}
+
+
+@router.get("/device/firmware/bin")
+def device_firmware_bin(ctx: service.DeviceContext = Depends(service.current_device)):
+    """ファームウェアの本体。機器は X-Sha256 と照合してから切り替える。監査（機器ごと）。"""
+    meta = firmware.info()
+    if meta is None:
+        raise HTTPException(status_code=404, detail="配るファームウェアがありません")
+    with SessionLocal() as db:
+        audit.record(db, "companion.firmware.download", username="(device)", resource_type="companion", resource_id=ctx.device.id,
+                     metadata={"version": meta["version"]})
+    return FileResponse(firmware.path(), media_type="application/octet-stream",
+                        headers={"X-Sha256": meta["sha256"], "X-Firmware-Version": meta["version"], "Cache-Control": "no-store"})
+
+
+MAX_DIAG_BODY = 16 * 1024
+
+
+@router.post("/device/diag", status_code=202)
+async def device_diag_post(request: Request, ctx: service.DeviceContext = Depends(service.current_device)):
+    """機器の診断（状態の更新のついでに）。知っている項目だけ残す。"""
+    raw = await request.body()
+    if len(raw) > MAX_DIAG_BODY:
+        raise HTTPException(status_code=413, detail="診断が大きすぎます")
+    try:
+        report = json.loads(raw)
+    except json.JSONDecodeError as exc:
+        raise HTTPException(status_code=422, detail="JSON を読めません") from exc
+    if not isinstance(report, dict):
+        raise HTTPException(status_code=422, detail="診断は JSON のオブジェクトにしてください")
+    await asyncio.to_thread(diag.record, ctx.device.id, report)
+    return {"ok": True}
+
+
+@router.post("/device/screenshot", status_code=201)
+async def device_screenshot_post(request: Request, ctx: service.DeviceContext = Depends(service.current_device)):
+    """頼まれた画面の写し（縮小した PNG）。頼まれていないときは受け取らない。"""
+    if not await asyncio.to_thread(diag.shot_requested, ctx.device.id):
+        raise HTTPException(status_code=409, detail="画面の写しは頼まれていません")
+    body = bytearray()
+    async for part in request.stream():
+        body += part
+        if len(body) > diag.MAX_SHOT_BYTES:
+            raise HTTPException(status_code=413, detail="写しが大きすぎます")
+    result = await asyncio.to_thread(diag.store_shot, ctx.device.id, bytes(body))
+    await asyncio.to_thread(_audit_talk, ctx, "screenshot", result["size"])
+    return result
