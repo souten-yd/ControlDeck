@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 419 ファイル、4662 テスト（目的の未記入 7 ファイル）
+- backend: 420 ファイル、4671 テスト（目的の未記入 7 ファイル）
 - E2E: 200 spec、512 テスト
 
 ## backend（backend/tests）
@@ -1458,6 +1458,20 @@
 
 - `test_weather_question_uses_the_assistant_web_search_and_is_saved_in_the_conversation`
 - `test_secret_conversation_gets_no_web_tools_like_the_assistant` — 秘密の会話はアシスタントと同じく Web の道具を渡さない（機器だけ緩めない）。検索は 1 回も走らない。
+
+### backend/tests/test_companion_noesis.py
+
+目的: 目的: コンパニオン機器（M5 StopWatch）が Noesis のニュースと知識の地図を見る口（app/companion/news.py・kgmap.py と /api/v1/companion/device/news・kgmap）の試験。外へ通信しない（hub_route.read を偽物に差し替える）。 ①ニュースの一覧（分野をまたいで 1 枚目ずつ・見出し/出所/時刻/要約/記事 id）②Noesis が落ちているときは理由つきの 503（機器が画面に出せる detail） ③地図の PNG は 466×466 で、円の外は黒・隣の一覧が JSON で返る（id で呼び直せる）・名前でも引ける ④非公開の物・辺は描かない ⑤機器の鍵が無ければ 401 ⑥読み上げは区切りごとの生 PCM（X-Chunks）・読むだけ（POST は読むだけと決まった API だけ・confidential=false） 評価: 偽物のハブに届いた要求（メソッド・道・引数）と、返した PNG の寸法・画素・ヘッダを見る。実機・実 Noesis は PR に記録。 対象: file:backend/app/companion/news.py, file:backend/app/companion/kgmap.py, api:GET /companion/device/news, api:GET /companion/device/news/{article_id}/speech, api:GET /companion/device/kgmap, api:GET /companion/device/kgmap/neighbors 根拠: 2026-12-05 利用者「Noesis のニュースとか、地図とか見られない？」→「地図は知識の地図のこと」。機器は秘密の会話も可だが、Noesis の資料の区分は既存どおり（公開だけ）。
+
+- `test_news_list_round_robins_fields_and_skips_cards_without_article_id`
+- `test_news_when_noesis_is_down_returns_reason`
+- `test_device_key_required`
+- `test_kgmap_png_is_466_square_black_outside_circle_and_lists_neighbors`
+- `test_kgmap_resolves_name_and_defaults_to_todays_prominent_thing`
+- `test_kgmap_unknown_name_is_404_and_noesis_down_is_503`
+- `test_kgmap_hides_nonpublic_center`
+- `test_news_speech_returns_pcm_chunks`
+- `test_render_handles_long_japanese_names_and_zero_neighbors`
 
 ### backend/tests/test_compression.py
 
@@ -8281,8 +8295,8 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 619・試験 5174・目的の未記入 2（ラベル無しの従来の説明 180・対象を書いていない 409）
-- 対象が消えた試験（統廃合の候補）: 27 件
+- 試験ファイル 620・試験 5183・目的の未記入 2（ラベル無しの従来の説明 180・対象を書いていない 409）
+- 対象が消えた試験（統廃合の候補）: 31 件
 
   - `backend/tests/test_commander_team_defaults.py`: `api:PUT /commander/settings/team-default-values`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_commander_team_defaults.py`: `api:GET /commander/settings/team-default-values`（api の一覧に無い（消えた・改名した））
@@ -8292,6 +8306,10 @@
   - `backend/tests/test_commander_team_t3c.py`: `api:POST /commander/teams/{team_id}/leader/resume`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_commander_teams.py`: `api:GET /commander/teams`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_companion.py`: `route:companion-device`（route の一覧に無い（消えた・改名した））
+  - `backend/tests/test_companion_noesis.py`: `api:GET /companion/device/news`（api の一覧に無い（消えた・改名した））
+  - `backend/tests/test_companion_noesis.py`: `api:GET /companion/device/news/{article_id}/speech`（api の一覧に無い（消えた・改名した））
+  - `backend/tests/test_companion_noesis.py`: `api:GET /companion/device/kgmap`（api の一覧に無い（消えた・改名した））
+  - `backend/tests/test_companion_noesis.py`: `api:GET /companion/device/kgmap/neighbors`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_inference_nodes.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
   - `backend/tests/test_malware_scan.py`: `route:external`（route の一覧に無い（消えた・改名した））
   - `backend/tests/test_news_noesis_view.py`: `api:GET /news/noesis/status`（api の一覧に無い（消えた・改名した））
@@ -8322,9 +8340,9 @@
 | `app-studio` | 4 | 1 |
 | `apps` | 8 | 5 |
 | `assistant` | 6 | 45 |
-| `auth-access` | 16 | 48 |
+| `auth-access` | 16 | 49 |
 | `board` | 0 | 4 |
-| `companion` | 0 | 2 |
+| `companion` | 0 | 3 |
 | `diagnostics` | 3 | 13 |
 | `features-registry` | 10 | 19 |
 | `files` | 2 | 6 |
@@ -8335,7 +8353,7 @@
 | `logs` | 2 | 0 |
 | `memory` | 0 | 0 |
 | `models` | 15 | 98 |
-| `news` | 1 | 30 |
+| `news` | 1 | 31 |
 | `nexarch` | 5 | 37 |
 | `opencode` | 3 | 29 |
 | `patents` | 0 | 10 |
@@ -8343,7 +8361,7 @@
 | `project-lab` | 5 | 15 |
 | `remote` | 2 | 3 |
 | `route-map` | 0 | 1 |
-| `self-update` | 4 | 94 |
+| `self-update` | 4 | 95 |
 | `settings` | 2 | 15 |
 | `shell` | 3 | 1 |
 | `skills` | 1 | 8 |
