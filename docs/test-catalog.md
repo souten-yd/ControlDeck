@@ -3,8 +3,8 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 415 ファイル、4605 テスト（目的の未記入 7 ファイル）
-- E2E: 199 spec、511 テスト
+- backend: 419 ファイル、4662 テスト（目的の未記入 7 ファイル）
+- E2E: 200 spec、512 テスト
 
 ## backend（backend/tests）
 
@@ -622,6 +622,34 @@
 - `test_hint_stats_reads_tsv_and_compares_next_gate`
 - `test_weekly_metric_columns_and_known_rate`
 - `test_tick_runs_once_per_interval`
+
+### backend/tests/test_board_scope_swarm.py
+
+目的: 目的: 掲示板の段 1 の残り 3 つ — 担当範囲の外の編集の阻止（board/scope_hook.py・scope_guard.py）・Nexarch の swarm を板の取得へ（board/swarm_claim.py）・環境と費用の記録（board/run_record.py）— を守る。 評価: ①担当の宣言（ファイル・ディレクトリ・*）の中は通し、外は warn（既定・通して警告）／block（deny）／off（見ない）。hook は Edit・Write と apply_patch の本文を読み、作業場の外は見ない。.github のような点で始まる範囲を壊さない ②担い手が board_claim した仕事は範囲を登録し、箱の参照フォルダへ配り、手放すと消える。ブランチ task/<uid24>-<token> から範囲を引く ③実行後の git 差分の監査が範囲外のファイルを拾う（シェルの書き込みも） ④Claude の実行の設定へ hooks が入り、モード off では入らない ⑤swarm の取得は既定で何もせず（今のまま）、入のときだけ送り箱→claim_next→この仕事でなければ手放して名指し・板が断れば待つ・板が使えなければ今まで通り・区分が public でないと送らない・done で関門、dropped で canceled ⑥実行の終わりに env・cost を task_uid つきで書く（課金の種類・定額の使用率・RunPod の累計）・秘密らしい値を含めない・範囲外は message で記録・結び付かない実行は何も書かない。 対象: file:backend/app/board/scope_hook.py, file:backend/app/board/scope_guard.py, file:backend/app/board/swarm_claim.py, file:backend/app/board/run_record.py, file:backend/app/board/settings.py, file:backend/app/integrations/opencode/plugins/controldeck-permission/index.mjs, route:mcp-board 根拠: docs/PLAN-board-and-skills.md 6.3（取得は助言でしかないので hooks で止める）・8（swarm を板の上へ。既定は今のまま）・9（env・cost）・利用者の決定「既定は警告、設定で阻止」。外へ通信しない（hub_link.call は偽物・git は一時リポジトリ）。
+
+- `test_scope_matching_files_dirs_globs_and_dotted_paths`
+- `test_hook_warn_block_off_and_outside_workdir`
+- `test_hook_reads_apply_patch_and_survives_garbage`
+- `test_claim_registers_scope_and_branch_lookup_and_drop`
+- `test_audit_catches_uncommitted_and_committed_outside_files`
+- `test_stage_writes_hooks_only_when_not_off`
+- `test_claim_tool_registers_scope_and_heartbeat`
+- `test_opencode_plugin_blocks_and_warns`
+- `test_swarm_flag_default_off_does_nothing`
+- `test_swarm_claim_next_links_and_registers`
+- `test_swarm_other_task_is_released_and_this_one_claimed_by_name`
+- `test_swarm_board_refusal_waits_and_outage_falls_back`
+- `test_swarm_does_not_send_non_public_team_or_secret_goal`
+- `test_swarm_needs_team_swarm_on`
+- `test_settle_closes_done_and_dropped`
+- `test_alive_heartbeat_lasts_while_run_is_active`
+- `test_billing_kinds`
+- `test_cost_body_subscription_quota_delta_runpod_and_metered`
+- `test_after_run_writes_env_cost_and_violation_for_swarm_link`
+- `test_after_run_by_branch_and_nothing_when_not_linked`
+- `test_after_run_refuses_secret_like_values`
+- `test_swarm_finish_run_transitions`
+- `test_runner_hooks_are_empty_for_readonly_or_no_tools`
 
 ### backend/tests/test_book_detail_progress.py
 
@@ -1397,7 +1425,7 @@
 
 ### backend/tests/test_companion.py
 
-目的: コンパニオン機器（M5Stack StopWatch）の口: app/companion/*。 目的: - 組み付け: 6 桁の番号は 1 回・10 分だけ。番号の誤りが続くと全体で止まる（総当たりの防止）。鍵は 1 度だけ返し、DB には sha256 だけ。 - 鍵の範囲: 機器の鍵は /companion/device/* だけ。通常の API（会話の一覧・設定・ファイル・端末）には通らない。期限切れ・取り消しは 401。 - 話す: 録音 → 文字 → アシスタント → 返事と読み上げの区切り。機器の会話は機器ごとで、秘密の印が付いた会話は機器へ返さない。 - 守り: 機器の LLM は道具なしでローカルだけ（offline.local_target を通る）。 - 状態: ホームの要約を再利用した小さな要約（要対応の数・実行中の仕事・最後の返事）。 評価: 上の各点を API で確かめる（ASR・LLM・TTS は模擬。実機・実モデルは PR に記録）。 対象: route:ui-api-companion, route:companion-device, file:backend/app/companion/service.py, file:backend/app/companion/talk.py 根拠: 2026-12-05 利用者「ControlDeck のコンパニオンを作って M5 StopWatch に入れたい」。機器は LAN の外に持ち出せる小さな端末で、 鍵が盗まれても被害を会話と音声に閉じ、取り消せることが要る。
+目的: コンパニオン機器（M5Stack StopWatch）の口: app/companion/*。 目的: - 組み付け: 6 桁の番号は 1 回・10 分だけ。番号の誤りが続くと全体で止まる（総当たりの防止）。鍵は 1 度だけ返し、DB には sha256 だけ。 - 鍵の範囲: 機器の鍵は /companion/device/* だけ。通常の API（会話の一覧・設定・ファイル・端末）には通らない。期限切れ・取り消しは 401。 - 話す: 録音 → 文字 → アシスタント → 返事と読み上げの区切り。機器の会話は機器ごとで、秘密の印が付いた会話は機器へ返さない。 - 守り: 機器の会話はアシスタントの会話の本体を使い、行き先はローカルだけ（offline.local_target を通る）。 - 状態: ホームの要約を再利用した小さな要約（要対応の数・実行中の仕事・最後の返事）。 評価: 上の各点を API で確かめる（ASR・LLM・TTS は模擬。実機・実モデルは PR に記録）。 対象: route:ui-api-companion, route:companion-device, file:backend/app/companion/service.py, file:backend/app/companion/talk.py 根拠: 2026-12-05 利用者「ControlDeck のコンパニオンを作って M5 StopWatch に入れたい」。機器は LAN の外に持ち出せる小さな端末で、 鍵が盗まれても被害を会話と音声に閉じ、取り消せることが要る。
 
 - `test_pairing_code_is_six_digits_once_and_key_is_hashed`
 - `test_expired_code_is_refused`
@@ -1408,11 +1436,28 @@
 - `test_talk_runs_asr_assistant_and_returns_speech_chunks`
 - `test_other_device_cannot_fetch_speech`
 - `test_wav_and_raw_pcm_are_accepted_and_bad_recordings_refused`
-- `test_confidential_conversation_is_not_returned_to_the_device`
-- `test_history_uses_only_device_messages`
-- `test_assistant_answer_uses_local_target_only` — 機器の LLM 呼び出しはローカルの行き先に限り、道具を渡さない（_llm は messages だけ）。
+- `test_confidential_conversation_is_continued_on_the_device_but_stays_local` — 利用者 2026-12-05「ウォッチコンパニオンは秘密情報を渡していい」: 秘密の印が付いた会話も機器へ返し、続ける。行き先はローカルのまま。
+- `test_history_is_the_same_conversation_as_the_assistant_screen` — 機器の会話はアシスタントの画面と同じ会話（2026-12-05 利用者「AIアシスタントと同等の機能」）。画面で足した発言も履歴に出る。
 - `test_split_sentences_and_clean_reply`
 - `test_status_works_without_tts`
+- `test_publish_firmware_validates_and_is_admin_only`
+- `test_device_sees_newer_firmware_downloads_it_and_manual_update_sets_force`
+- `test_update_request_needs_a_published_firmware`
+- `test_version_compare`
+- `test_device_diag_is_stored_filtered_and_read_by_one_function`
+- `test_screenshot_request_flow_is_admin_only_and_unrequested_upload_refused`
+- `test_diag_rejects_path_like_device_ids`
+- `test_approval_is_not_run_without_the_owner_saying_yes` — 承認の要る操作は、機器の「はい」「ボタン」が無ければ実行されない。聞き違い（はい以外の文）も承認にしない。
+- `test_device_button_approves_or_rejects_and_stale_ids_are_refused`
+- `test_yes_no_words_are_exact`
+- `test_long_job_is_accepted_then_finishes_in_background_and_shows_unread` — 40 秒で終わらない仕事は「受け付けました」で返し（時計は 65 秒で切れる）、終わったら履歴と status の印に出る。
+
+### backend/tests/test_companion_assistant_path.py
+
+目的: コンパニオン機器の会話が、AI アシスタントの会話の本体（chat_persist._start_send → _run_chat_job）を通ること。 目的: - 機器で天気を聞くと、アシスタントと同じ Web 検索の道具（web_search）が配られ、呼ばれて使われる（「調べられない」と返らない）。 - 道具の表で狭めない・機器だけ緩めない: 渡る道具はアシスタントの自動の会話と同じ。ファイル・端末などはアシスタントの会話にも無い。 - 秘密の印の会話は、アシスタントと同じく Web の道具を渡さない（検索語に秘密の文が混ざる道そのものが無い）。 - 行き先は手元の LLM（offline.local_target）で、機器の発言もアシスタントの会話に保存される（画面で同じ会話が読める）。 評価: 模擬の LLM（道具を呼ぶ）・模擬の検索。実モデル・実検索は呼ばない。 対象: route:companion-device-api, route:companion-device-web, file:backend/app/companion/talk.py 根拠: 2026-12-05 利用者「時計で天気を聞くと『調べられない』と返る」「AIアシスタントと同等のきのうをもたせたい」。
+
+- `test_weather_question_uses_the_assistant_web_search_and_is_saved_in_the_conversation`
+- `test_secret_conversation_gets_no_web_tools_like_the_assistant` — 秘密の会話はアシスタントと同じく Web の道具を渡さない（機器だけ緩めない）。検索は 1 回も走らない。
 
 ### backend/tests/test_compression.py
 
@@ -1453,6 +1498,15 @@
 - `test_gateway_does_not_block_public_patent_documents`
 - `test_gateway_refuses_cloud_when_the_index_cannot_be_built` — 守るデータとの照合ができない（索引を作れない）ときは、クラウドへ通さない（fail-closed）。
 - `test_public_text_inside_protected_data_is_not_blocked` — 守るデータの中に公開の文書と同じ文章（論文・公報の引用、公開の論文を取り込んだ PDF）があっても、その公開の文章を
+- `test_regular_digit_runs_are_not_fingerprints_but_irregular_numbers_are` — 年・連番・繰り返しの並びの窓は持たない（公開の文でも同じ）。不規則な値の数字だけの塊は持つ（取りこぼしの縛り）。
+
+### backend/tests/test_content_guard_eval.py
+
+目的: クラウド行きの守り（content_guard）の「取りこぼし」と「誤検知」を数で測る評価（2026-12-05）。 目的: - 取りこぼし: 守る資料の写し・一部の抜き出し・書式の違う写し・数値表の写しが 403 になるか（止めた件数 / 試した件数）。 - 誤検知: 公開の文の決まり文句（論文誌の名前・用語の定義・年の並び・表の見出し）を含む公開の文が止まらないか。 - 直す前（REGULAR_DIGITS 無効・同梱の公開の言い回し無し）と直した後を同じ作り物で比べ、取りこぼしが増えないことを縛る。 根拠: docs/ISSUES.md「クラウド行きの守り（content_guard）が公開の文の決まり文句・数字の並びで止める」。 守る資料の本文は使わない（本番の本・規格は読まない）。乱数で作った語（互いに衝突しない）と、公開の事実としての 論文誌の名前・用語だけを使う。作り物の語は同梱の公開の言い回しに入っていない（循環を避ける）。 表を出すには `pytest -s tests/test_content_guard_eval.py`。
+
+- `test_print_table`
+- `test_after_fix_does_not_lose_detection_of_real_copies` — 直した後の取りこぼし（止められなかった件数）は、直す前より増えない。写し・書式違い・参考文献・ラベル付き表・数値データ行は全部止める。
+- `test_after_fix_has_fewer_false_positives`
 
 ### backend/tests/test_context_budget.py
 
@@ -3311,6 +3365,11 @@
 - `test_hy4_xs_files_cover_trunk_ngram_and_mmproj_in_one_folder`
 - `test_hy4_bigger_sizes_keep_the_shared_ngram_and_mmproj_in_the_xs_folder`
 - `test_glm_derisked_files_are_at_the_repo_root` — Maya-M-Derisked は repo の直下にファイルがある（Maya 本体の "folder": ""）。取得の道へ手元のフォルダ名を付けない。
+- `test_extra_quants_come_from_the_manifests_not_a_fixed_list`
+- `test_ik2_small_reads_memory_thinking_and_remote_paths`
+- `test_qwen_unsloth_spans_repos_and_is_not_downloadable_here`
+- `test_ling_lists_only_sizes_with_files_and_takes_memory_from_maya`
+- `test_every_family_has_a_maker_and_the_new_ones_get_notes`
 
 ### backend/tests/test_maya_register.py
 
@@ -3341,6 +3400,8 @@
 - `test_hy4_download_plan_counts_the_shared_ngram_table` — Hy4-Flash の「ダウンロードして登録」の見積もり: trunk と共通の n-gram 表（S・M・L も
 - `test_hy4_bigger_sizes_need_the_shared_ngram_placed_or_linked` — S・M・L の n-gram 表（全サイズ共通、XS のフォルダに在り）: このサイズのフォルダにも在るか、
 - `test_selftest_warns_when_the_running_engine_and_the_vision_judgement_disagree` — 同じ食い違い（エンジンは読めるのに判定は読めない）が起きたら、自己診断で気付けるように。
+- `test_flat_families_download_by_their_repo_path_and_multi_repo_is_refused` — qwen・ik2・ling は手元ではファイル名だけで並ぶが、repo の中の道は違う（Mini は Maya-L/ の下）。取得は
+- `test_new_family_aliases_are_accepted_and_labelled`
 
 ### backend/tests/test_maya_s_addon.py
 
@@ -5081,6 +5142,21 @@
 - `test_edit_sections_rejects_dropped_citations` — 目的: 最後の編集が出典の印を落とした章は採らない（出典つきの文の割合が下がるのを防ぐ・12/03 の評価）。
 - `test_not_checked_numbers_are_not_ungrounded_but_counted_as_unchecked` — 目的: 時間切れで照合していない数値を「根拠の無い数値」として外さない（12/04 B0）。評価: not_found は外す対象・not_checked は別に数える。
 
+### backend/tests/test_research_scale_roles.py
+
+目的: DeepResearch 段 5「規模と役割」（設定 dr_scale・dr_roles・dr_plan_confirm）。 目的: 問いの種類で調べる量が変わる（簡単は小さく・数値の多い技術は多く）・段ごとに別のモデルを使い、失敗なら今のモデルでやり直す・ 守る資料ではローカルでないモデルを外す・計画の確認で続ける／直す／やめるが分かれる・段の名前と LLM の呼び出し数が残ること。 フラグ切（既定）では今までと同じ。 評価: 模擬の LLM・検索・取得だけ（外へは出ない）。規模の値は表どおり、役割は呼び出し先の記録で確かめる。 対象: file:backend/app/workflows/research_scale.py, file:backend/app/workflows/research_roles.py, file:backend/app/workflows/research_plan_confirm.py, file:backend/app/workflows/deep_research.py 根拠: docs/PLAN-deepresearch-product-level.md 段 5（基準値で 1 問平均 27 分・LLM 244 回。簡単な問いを小さくして時間を減らす）。
+
+- `test_kind_and_scale_table`
+- `test_scale_off_is_unchanged_and_on_changes_amount`
+- `test_roles_route_calls_to_the_chosen_models_and_fall_back`
+- `test_usable_roles_drop_non_local_for_protected`
+- `test_roles_settings_validate_and_default`
+- `test_plan_only_stops_after_plan_and_override_skips_planning`
+- `test_plan_confirm_reply_classification_and_render`
+- `test_revise_plan_returns_none_on_failure`
+- `test_settings_api_saves_roles_and_flags`
+- `test_chat_flow_off_shows_plan_then_go_edit_cancel`
+
 ### backend/tests/test_research_search_stage.py
 
 目的: Deep Research 段 2（検索）の回帰試験。 目的: 下見の検索・検索語の目的・資料の質の印・単独の出典の印・リンクの生死・論文の open access 本文が働くこと、 search_mode=False では従来の挙動のままであること（物差しで入・切を比べるため）。 根拠: docs/PLAN-deepresearch-product-level.md 段 2（OSS 4・5、コミュニティ 3・8・9、製品 5）。模擬だけを使い、外へは出ない。
@@ -6389,6 +6465,7 @@
 - `test_llama_persisted_boot_units_receive_margin_without_restart`
 - `test_same_displayed_default_in_legacy_policy_refreshes_units`
 - `test_maya_duplicate_original_reserves_and_native_edits_are_preserved`
+- `test_maya_ik2_has_no_reserve_flag_and_ling_uses_gib` — Inkling 2（maya-ik2）のエンジンには VRAM の余白の設定が無く（Maya の set_vram_reserve が None を返す）、
 
 ### backend/tests/test_watchdog_liveness.py
 
@@ -7411,6 +7488,12 @@
 - DS-XS shows the vision badge and its read-images switch at ${width}px
 - a DeepSeek model without the vision tower cannot switch images on
 
+### frontend/e2e/maya-new-families.spec.ts
+
+目的: Maya v1.1.94 の新しい系列（Qwen-3.8-Flash-Next・Inkling 2・Ling-3.2-air）が、登録画面（Models の「＋」→ Maya）に出る。 目的: 系列ごとの量子化・必要メモリ・思考の段階が目録に出て、選ぶと違い（notes）が見え、複数 repo の物は この画面から取得できない理由が出ること。幅 320・1280 の両方で、横に溢れないこと。 根拠: 2026-12-05 #966 の調査。旧 probe は 4 系列（glm・deepseek・minimax・hy4）を決め打ちし、本番の Maya v1.1.94 の qwen・ik2・ling が目録に出なかった。行の中身は本番の Maya の probe を実際に動かした出力 （support/maya-new-families-quants.json）。API は page.route で模擬し、取得・登録はしない。 */
+
+- Maya の新しい系列（qwen・ik2・ling）が登録画面に出る（${width}px）
+
 ### frontend/e2e/maya-register.spec.ts
 
 目的: Maya のモデル登録（手元のファイル／ダウンロード）を、共通 UI の導線で確かめる。 目的: 目録の量子化ごとの案内（不足ファイル・フォルダ名の規則・ライセンス）が出て、ファイルが揃った 量子化だけ登録できること。未準備のモデルでは一覧に準備カードを出さないこと。 根拠: 2026-11-18 の Maya 登録画面と、Nexarch #11（共通目録・登録・設定への置換）。 #24 で旧ラベル・旧導線を共通 UI に追随させた。レビュー #25 / 2026-11-28 の要修正で、 フォルダ欄は既定（エキスパート切）では読むだけになったため、欄を触る試験ではエキスパートを入れる。 ダウンロードを伴う登録は確認ダイアログを挟む（利用者の明示操作）。 API は page.route で模擬し、実モデルの取得はしない。 共有の注意: 共通 RuntimeSettings の保存／登録ボタンは「登録する」（初期値がある個別設定は「設定を保存」）。 旧「登録」ボタンは存在しない。 */
@@ -8198,7 +8281,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 614・試験 5116・目的の未記入 2（ラベル無しの従来の説明 178・対象を書いていない 407）
+- 試験ファイル 619・試験 5174・目的の未記入 2（ラベル無しの従来の説明 180・対象を書いていない 409）
 - 対象が消えた試験（統廃合の候補）: 27 件
 
   - `backend/tests/test_commander_team_defaults.py`: `api:PUT /commander/settings/team-default-values`（api の一覧に無い（消えた・改名した））
@@ -8238,22 +8321,22 @@
 | `alerts` | 2 | 11 |
 | `app-studio` | 4 | 1 |
 | `apps` | 8 | 5 |
-| `assistant` | 6 | 44 |
+| `assistant` | 6 | 45 |
 | `auth-access` | 16 | 48 |
 | `board` | 0 | 4 |
-| `companion` | 0 | 1 |
+| `companion` | 0 | 2 |
 | `diagnostics` | 3 | 13 |
 | `features-registry` | 10 | 19 |
 | `files` | 2 | 6 |
 | `github` | 0 | 1 |
 | `hardware-tuning` | 1 | 6 |
 | `knowledge` | 21 | 56 |
-| `llm-gateway` | 3 | 7 |
+| `llm-gateway` | 3 | 8 |
 | `logs` | 2 | 0 |
 | `memory` | 0 | 0 |
-| `models` | 15 | 96 |
+| `models` | 15 | 98 |
 | `news` | 1 | 30 |
-| `nexarch` | 5 | 36 |
+| `nexarch` | 5 | 37 |
 | `opencode` | 3 | 29 |
 | `patents` | 0 | 10 |
 | `platform-core` | 1 | 1 |
@@ -8268,7 +8351,7 @@
 | `system` | 4 | 11 |
 | `terminal` | 9 | 10 |
 | `web-egress` | 0 | 10 |
-| `workflows` | 35 | 45 |
+| `workflows` | 35 | 46 |
 
 試験の無い機能: `memory`
 
