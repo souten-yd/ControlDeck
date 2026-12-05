@@ -9,6 +9,13 @@
 
 ---
 
+## [対応中] 全体実行でだけ揺れる試験の束（2026-12-05）
+- **経緯**: 試験の台帳 #56〜#59 が全体実行（`./deck.sh test`）でだけ落ちた（単独は合格）。
+- **束 1（固定の一時ファイル名）= #57 解決**: `app/knowledge/storage.py` の `save`・`_write_raw` が固定の `knowledge-storage.tmp` へ書いて rename しており、`store_root(LOCAL)` → `init_target` が複数のスレッドから同時に走ると一方の rename が FileNotFoundError になった。呼び出しごとに別名の一時ファイル＋書き込みの直列化（`_atomic_write`）へ直した。製品の不具合。試験: `test_concurrent_config_writes_do_not_collide_on_tmp_name`。
+- **束 2（大域の状態の持ち越し）= #58・#59 解決**: `test_multi_noesis`・`test_news_hub_link`・`test_news_noesis_view` などが `data_dir/news/hub.json` に Noesis のつなぎ先を 2 件のまま残し（全体実行で `links=2` を実測）、後の `test_noesis_tools` の `hub_route.read` が「2 台」と見て、遅いとき 2 台目へも投げ（hedge）て偽ハブの呼び出しが 1 回多くなった。`conftest.py` の autouse fixture `_isolate_noesis_links` で hub.json と `hub_route` の統計を試験ごとに元へ戻す。試験側の問題。
+- **束 3（待ちの短さ）= #56 対策済み・原因は未確定**: `control.delay` の再開は `pause_recovery_loop`（1 秒周期）に頼り、試験の待ちは約 5 秒だった。30 秒（時間で数える）へ延ばした。ただし 30 秒でも WAITING のまま落ちた全体実行が 1 回あり（同時に `test_workflow_pauses` の durable delay も、取り残された実行を拾って `2 == 1` で落ちた）、回復の周期が止まっていたと見る（`_running` に古い実行が残る、または `asyncio.to_thread` の既定のスレッドが埋まっている疑い。未証明）。再現できていない（5 回中 1 回）。次に出たら、待ちの超過時にスレッドの dump を取って特定する。
+- **担当**: Claude。
+
 ## [未対応] クラウド行きの守り（content_guard）が公開の文の決まり文句・数字の並びで止める（誤検知・根本）（2026-12-05）
 - **経緯**: DeepResearch の物差しの基準値（15 問・出典はすべて Web の公開資料）を OpenRouter の審判で採点したら、7 問（パワー半導体・LLC・EMC・SSCG・シールド材・チップレット・ローカル LLM の推論サーバー）が 403 で止まり 0 点になった。手元で同じ判定をかけると、本 1 冊（ai_use=local_only）と規格 4 件の指紋と一致していた。レポート側の一致箇所は「IEEE Transactions on Power Electronics」「junction field-effect transistor」・Y コンデンサの一般的な説明・表の数字の並び（2021〜2033）など、公開の文の決まり文句。
 - **状況**: 守りは fail-closed のとおり正しく働いている（漏れではない）。ただ、公開の資料から作ったレポート・調査を外の AI へ送れない場面がある（物差しの採点・公開の話題の DeepResearch の外部モデルでの仕上げなど）。`build_index` の public（公開の文書の指紋を除く）は手元の Knowledge の公開文書だけで、Web の決まり文句・数字の並びは除けていない。
