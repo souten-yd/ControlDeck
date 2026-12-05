@@ -318,3 +318,73 @@ async def auto_release(item_id: str, request: Request, db: Session = Depends(get
 async def emergency_stop(request: Request, db: Session = Depends(get_db), user: User = MANAGE):
     """「全部止める」: ControlDeck の Pod を全部止め、endpoint の worker を 0 にし、お任せを切る。"""
     return await _run(life.emergency_stop(), db, user, request, "runpod.emergency_stop")
+
+
+# ---- 使えるもの目録（用途ごとのモデル × VRAM × GPU の価格・在庫 × Pod か Serverless か）。中身は runpod_catalog ----
+
+class CatalogBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    entry_id: str = Field(max_length=60)
+    shape: str = Field(pattern="^(pod|serverless)$")
+    hours: float | None = Field(default=None, ge=0.05, le=72)
+    gpu_id: str | None = Field(default=None, max_length=80)
+
+
+class CatalogPrepare(CatalogBody):
+    data_class: str | None = Field(default=None, max_length=40)
+    confirm: bool = False
+
+
+@router.get("/catalog")
+async def catalog(user: User = USE):
+    """目録の 1 表（行ごとの構成・時間単価・費用の目安）と選び方。鍵が無いときは価格なしの目録だけ。"""
+    from app.models_mgmt import runpod_catalog
+
+    return await runpod_catalog.build()
+
+
+@router.post("/catalog/estimate")
+async def catalog_estimate(body: CatalogBody, user: User = USE):
+    """「この構成で用意する」の見積り（何も作らない）。"""
+    from app.models_mgmt import runpod_catalog
+
+    try:
+        return await runpod_catalog.estimate(**body.model_dump())
+    except runpod.RunpodError as exc:
+        _fail(exc)
+
+
+@router.post("/catalog/prepare")
+async def catalog_prepare(body: CatalogPrepare, request: Request, db: Session = Depends(get_db), user: User = MANAGE):
+    """目録の 1 行から用意する。confirm=true と送ってよい区分が要る。上限・区分の守りは lifecycle.prepare の中。"""
+    from app.models_mgmt import runpod_catalog
+
+    return await _run(runpod_catalog.prepare(**body.model_dump()), db, user, request, "runpod.catalog.prepare",
+                      meta={"entry": body.entry_id, "shape": body.shape})
+
+
+class CatalogEval(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    entry_id: str = Field(max_length=60)
+    gpu_id: str | None = Field(default=None, max_length=80)
+    max_usd: float | None = Field(default=None, ge=0.05, le=2.0)
+    confirm: bool = False
+
+
+@router.post("/catalog/eval")
+async def catalog_eval(body: CatalogEval, request: Request, db: Session = Depends(get_db), user: User = MANAGE):
+    """「試しに動かす」を裏で始める（Pod を起こす→1 回推論→速さ・秒・費用を記録→必ず消す）。confirm=true が要る。区分は public 固定。"""
+    from app.models_mgmt import runpod_eval
+
+    async def go():
+        return runpod_eval.start(**body.model_dump())
+
+    return await _run(go(), db, user, request, "runpod.catalog.eval", meta={"entry": body.entry_id})
+
+
+@router.get("/catalog/evals")
+async def catalog_evals(user: User = USE):
+    """動いている評価と履歴（新しい順）。"""
+    from app.models_mgmt import runpod_eval
+
+    return {"running": runpod_eval.running(), "history": await asyncio.to_thread(runpod_eval.history)}
