@@ -96,6 +96,13 @@ def dead_letters(limit: int = 5) -> list[dict]:
     return [{"uid": r[0], "reason": r[1]} for r in rows]
 
 
+def requeue_dead(match: str = "") -> int:
+    """死んだ手紙を送り直しに戻す（note に match を含むものだけ。空なら全部）。権限を与えたあとなど、理由が解けたときに使う。戻した件数を返す。"""
+    with _lock:
+        cur = _db().execute("UPDATE posts SET state = 'pending', next_at = 0 WHERE state = 'dead' AND note LIKE ?", (f"%{match}%",))
+        return cur.rowcount
+
+
 def result_of(uid: str) -> dict:
     r = _db().execute("SELECT state, note, server_id, tries FROM posts WHERE uid = ?", (uid,)).fetchone()
     return {"uid": uid, "state": r[0], "note": r[1], "id": r[2], "tries": r[3]} if r else {"uid": uid, "state": "unknown"}

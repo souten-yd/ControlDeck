@@ -1,5 +1,26 @@
 # 実装状況
 
+## 2026-12-05 分散の掲示板 段 1 の残り（ControlDeck 側: 関門・マージの自動の書き込みと延長の自動）
+
+- 目的: 日々の承認は 0 の決定どおり、人が打たなくても板に関門の結果と期限の延長が入るようにする。Noesis 側の画面・通知は Noesis の feat/board-ui（`docs/HANDOFF.md` の掲示板の節）。
+- `backend/app/board/events.py`: 関門の記録（`maintenance/dev_metrics.read_gate_runs`）から gate_attempt・merged を、gh の読み取り（6 時間に 1 回）から post_merge_fix を、送り箱へ書く。関門の台本（queue.sh・gate.sh）には触らない。uid 固定で何度読んでも 1 件。理由の秘密らしい値は省く。14 日より古い記録は書かない。権限（gate）を Noesis で与える前に溜まった死んだ手紙は、6 時間ごとに（理由が権限のものだけ）送り直しに戻す。
+- `backend/app/board/heartbeat.py`: 取得中の仕事の延長を、担い手が最近（20 分以内）その仕事の板の道具を呼んでいる間だけ・合計 4 時間までサーバー側で打つ（死んだ担い手の期限を延ばし続けない）。断られたら止める。
+- 1 分ごとの news_loop（送り箱の送信と同じ所）から呼ぶ。関門の記録の無い機械（本番など）では何もしない。
+- 試験: `backend/tests/test_board_auto.py`（8 件）。route-map の mcp-board にファイルと説明を追記。
+- 未対応: hooks による担当範囲の編集の阻止・Nexarch の swarm を claim_next へ・env/cost の自動の書き込み・ControlDeck 側の板の画面。
+
+
+## 2026-12-05 Nexarch: 要対応のカードから片付ける・司令塔の鍵（feat/nexarch-room-tidy）
+- 管制室の要対応のカード（止まった・取り込み待ち・停止・下書き）に「要らなければ片付ける」（確認つき・チームの削除と同じ）。前は チームを開く → 設定 → いちばん下 だけで、利用者が消し方を見つけられなかった。質問の行には出さない。
+- 司令塔（Claude Code の Opus）の MCP の鍵 `agent_mcp.issue_orchestrator_token`（subject `opencode:claude-orchestrator`・期限 8 時間）。Nexarch の道具だけを見せ・呼べ（ほかはサーバー側で 403）、呼ぶたびに監査 `nexarch.orchestrator_tool`。依頼は下書きを挟まず、画面の「作業場所を選んで頼む」と同じ `create_and_start`（作業場所の検査も同じ）で始まる。利用者の許可（2026-12-05「司令塔用の鍵を作る」）。発行は本番の venv の中だけ（鍵を表示・保存しない）。
+
+## 2026-12-05 分散の掲示板 段 3: スキルの台帳を Noesis へ
+
+- 目的: 利用者の決定（台帳は Noesis の中・独自の台帳は移したら消す・ダウンロードは変えない・自作は磨き込み可・使った結果を記録して再評価）。設計は `docs/design-skill-ledger.md`（ControlDeck と Noesis の役割の分け方・移行と戻し方）。
+- ControlDeck: `skills/ledger.py`（向きのフラグ・台帳の読み書き・届かない間の読みの写し・停止/無効化の手元の上書き・使った記録・移行 migrate→switch→finalize）。registry の `_read_state/_write_state` をここへ向けた（既定は local＝今のまま）。API `/api/v1/skills/ledger*`。渡したとき `delivery.record_use`・箱の終了時 `cli_box` が板の skill_use を送り箱へ。route_map に `skills-ledger`。
+- Noesis（別 PR・feat/skills-registry）: 表 skill_docs・skill_versions・API・評価・画面 `/skills`・突き合わせ。
+- 試験: `backend/tests/test_skill_ledger.py`（6 件）。**本番の移行は未実施**（司令塔が行う）。未対応は設計書 7 節。
+
 ## 2026-12-05 取り込むファイルのマルウェア混入の検査
 
 - 利用者の依頼（2026-12-05）「最近ウィルスとかあるから、マルウェア混入チェック機能をつけて」。設計・脅威・採らなかった物・時間の実測は `docs/design-malware-scan.md`。

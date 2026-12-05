@@ -3,8 +3,8 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 411 ファイル、4561 テスト（目的の未記入 7 ファイル）
-- E2E: 198 spec、509 テスト
+- backend: 413 ファイル、4576 テスト（目的の未記入 7 ファイル）
+- E2E: 198 spec、510 テスト
 
 ## backend（backend/tests）
 
@@ -31,6 +31,7 @@
 - `test_project_output_grant_tool_is_project_scoped_and_opaque`
 - `test_project_input_grant_tool_reads_only_files_inside_the_project` — project へ置いた絵を Add-on に読ませる券。
 - `test_team_worker_readonly_scope_rejects_write_tools` — 目的: Nexarch のチームの担い手が ControlDeck の MCP を使うとき、読み取りの役割（explore・review）には
+- `test_orchestrator_token_sees_and_calls_only_nexarch_tools` — 目的: 司令塔（Claude）の鍵は Nexarch の道具だけを見せ・呼べ、ほかの道具（Add-on・診断・報告など）はサーバー側で断る。呼ぶたびに監査へ残る。
 - `test_published_tool_schema_drops_length_bounds_but_validation_keeps_them` — モデルへ出すスキーマから長さ制約を落とす（検証側の制約は残す）。
 - `test_mcp_token_renews_itself_while_the_session_is_in_use` — OpenCode の session は何日も開く。使われている限り期限で切らさない。
 - `test_mcp_token_renewal_refuses_claims_it_cannot_trust`
@@ -587,6 +588,19 @@
 - `test_claim_returns_a_compact_view_with_the_token`
 - `test_claim_extend_transition_and_errors`
 - `test_tool_definitions_match_the_tool_names`
+
+### backend/tests/test_board_auto.py
+
+目的: 目的: 関門・マージの出来事を送り箱へ自動で書く係（board/events.py）と、取得中の仕事の期限を自動で延ばす係（board/heartbeat.py）を守る。 評価: ①関門の記録（q-*.log）から gate_attempt・merged の投稿ができ、何度読んでも 1 件（uid が決まっている）・14 日より古い記録は書かない・記録が変わらなければ読まない ②post_merge_fix は dev_metrics と同じ決まりで元の PR と直しの PR を結ぶ ③理由に秘密らしい値があれば省く ④権限が理由の死んだ手紙だけ送り直しに戻る（権限を与えたあとに届く） ⑤延長は担い手が最近その仕事の道具を呼んでいる間だけ・間隔は期限の 1/3・合計 4 時間まで・断られたら止める（死んだ担い手の期限を延ばし続けない）。 対象: file:backend/app/board/events.py, file:backend/app/board/heartbeat.py, file:backend/app/board/outbox.py, route:mcp-board 根拠: docs/PLAN-board-and-skills.md 3.1・6.3・7（心拍で延長・止まれば自然に失効）・利用者の決定「日々の承認は 0」。外へ通信しない（hub_link.call と gh は偽物）。
+
+- `test_gate_log_becomes_outcome_posts_once`
+- `test_old_runs_are_not_backfilled`
+- `test_post_merge_fix_links_follow_dev_metrics_rule`
+- `test_requeue_dead_only_for_role_reason`
+- `test_heartbeat_extends_only_while_holder_is_active`
+- `test_heartbeat_touch_keeps_it_alive_and_cap_stops_it`
+- `test_heartbeat_stops_when_noesis_refuses`
+- `test_claim_tool_registers_and_transition_drops`
 
 ### backend/tests/test_board_pitfalls.py
 
@@ -5730,6 +5744,17 @@
 - `test_execution_checks_public_contract`
 - `test_skill_config_is_not_called_synchronously_in_async_provider`
 
+### backend/tests/test_skill_ledger.py
+
+目的: スキルの台帳の向き先（skills/ledger.py）の試験。Noesis は模擬（hub_link.call を差し替える）。 目的: ①フラグが無い・local の間は今までの state.json のまま（既定は今のまま） ②移行は dry-run が既定で何も書かず、apply で写して照合し、フラグは変えない ③switch で noesis へ向きを変えると state.json は退避され（消えない）、読み書きは台帳へ向く。local へ戻すと台帳の中身が state.json へ戻る ④Noesis が止まっていても、読みは写しで続き、書き換え（導入など）は ファイルを動かす前に断る。ただし停止スイッチと「無効にする」は手元に先に書いて効かせ、届いたら台帳へ写す（守りを弱めない） ⑤使った記録は noesis のときだけ送り箱へ入る。 根拠: docs/PLAN-board-and-skills.md の 3.4・10 の 7（Noesis が長く止まっても今のスキルは使い続け、新しい導入だけ止める）・利用者の決定（台帳は Noesis の中・移したら独自の台帳は消す）2026-12-03/05。
+
+- `test_default_is_local_and_state_json_unchanged`
+- `test_migrate_dry_run_then_apply_then_switch_and_back`
+- `test_finalize_removes_backup_only`
+- `test_noesis_down_reads_continue_but_changes_refused_before_touching_files`
+- `test_kill_switch_and_auto_disable_work_offline_and_sync_later`
+- `test_use_records_only_in_noesis_mode_and_through_outbox`
+
 ### backend/tests/test_skill_scan.py
 
 目的: スキルの検査の土台（設計書 docs/design-skill-system.md 11 章の段 1）。 - 静的な検査: 試作（tools/skill-scan-proto）の危ない見本 22・害の無い見本。数が試作と大きく違わないこと。 見本は tests/fixtures/skill_samples/make_samples.py が毎回作る（見えない文字を差分に混ぜない）。送り先は `*.example.invalid`（名前が引けない）で、見本は実行しない（読むだけ）。 - 隔離の置き場・中身のハッシュ・書き換えで自動無効・取得の関所・API の権限。 - 外へは取りに行かない。取得は egress.pinned_get_sync を差し替えて、手元の tarball だけで確かめる。
@@ -7567,6 +7592,7 @@
 - 管制室 390px エキスパート入・ダーク: 細かい数（トークン）が出る
 - 管制室: ナビに要対応の印が出る。「…」から元の画面へ戻せて、また新しい画面にできる
 - 管制室の比較画像（前）${width}px
+- 管制室: 要らなくなった要対応のチームを、カードから確認つきで片付けられる（質問の行には出さない）
 
 ### frontend/e2e/nexarch-team-visual.spec.ts
 
@@ -8127,7 +8153,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 609・試験 5070・目的の未記入 2（ラベル無しの従来の説明 177・対象を書いていない 405）
+- 試験ファイル 611・試験 5086・目的の未記入 2（ラベル無しの従来の説明 177・対象を書いていない 406）
 - 対象が消えた試験（統廃合の候補）: 25 件
 
   - `backend/tests/test_commander_team_defaults.py`: `api:PUT /commander/settings/team-default-values`（api の一覧に無い（消えた・改名した））
@@ -8167,7 +8193,7 @@
 | `apps` | 8 | 5 |
 | `assistant` | 6 | 44 |
 | `auth-access` | 16 | 47 |
-| `board` | 0 | 2 |
+| `board` | 0 | 4 |
 | `diagnostics` | 3 | 13 |
 | `features-registry` | 10 | 19 |
 | `files` | 2 | 6 |
@@ -8178,7 +8204,7 @@
 | `logs` | 2 | 0 |
 | `memory` | 0 | 0 |
 | `models` | 15 | 94 |
-| `news` | 1 | 28 |
+| `news` | 1 | 30 |
 | `nexarch` | 5 | 36 |
 | `opencode` | 3 | 29 |
 | `patents` | 0 | 10 |
@@ -8189,7 +8215,7 @@
 | `self-update` | 4 | 92 |
 | `settings` | 2 | 15 |
 | `shell` | 3 | 1 |
-| `skills` | 1 | 7 |
+| `skills` | 1 | 8 |
 | `speech` | 1 | 2 |
 | `system` | 4 | 11 |
 | `terminal` | 9 | 10 |

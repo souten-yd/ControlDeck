@@ -198,3 +198,24 @@ for (const [width, height] of [[390, 900], [1280, 1000]] as const) {
     await shot(page, "before", width, "04-detail");
   });
 }
+
+test("管制室: 要らなくなった要対応のチームを、カードから確認つきで片付けられる（質問の行には出さない）", async ({ page, context }) => {
+  test.skip(!hasSession(), "ログイン情報がありません");
+  await page.setViewportSize({ width: 390, height: 900 });
+  await establishSession(page, context);
+  const world = makeWorld();
+  await mockRoom(page, world);
+  await page.goto("/commander?view=team");
+  const room = page.locator("[data-nexarch-room]");
+  await expect(room.locator('[data-room-group="attention"] [data-room-row]')).toHaveCount(3);
+  await expect(row(page, IDS.csv).locator("[data-room-tidy]")).toHaveCount(0);       // 質問は答える側（片付けは出さない）
+  const tidy = row(page, IDS.pdf).locator("[data-room-tidy]");
+  await expect(tidy).toBeVisible();
+  expect((await tidy.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+  await tidy.click();
+  await expect(page.getByRole("alertdialog").or(page.getByRole("dialog")).filter({ hasText: "取り消せません" })).toBeVisible();
+  await page.getByRole("button", { name: "片付ける", exact: true }).click();
+  await expect.poll(() => world.calls).toContain(`DELETE teams/${IDS.pdf}`);
+  await expect(room.locator('[data-room-group="attention"] [data-room-row]')).toHaveCount(2);
+  await noOverflow(page);
+});

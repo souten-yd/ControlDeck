@@ -39,7 +39,7 @@ from collections.abc import Callable
 from typing import ParamSpec, TypeVar
 
 from app.config import data_dir
-from app.skills import assets, catalog, fetch, scan, sources, views
+from app.skills import assets, catalog, fetch, ledger, scan, sources, views
 from app.skills.scan import combine
 
 _LOCK = threading.RLock()
@@ -66,12 +66,20 @@ def _contained(path: Path) -> Path:
     return path
 
 
+SOFT_WRITES = frozenset({"_auto_disable", "set_kill_switch"})      # 守りを強める書き込み: 台帳に届かなくても手元で先に効かせる（ledger.write_state の上書き）
+
+
 def _mutating(function: Callable[P, T]) -> Callable[P, T]:
     @functools.wraps(function)
     def wrapped(*args: P.args, **kwargs: P.kwargs) -> T:
         with _LOCK:
             root = skills_root()
             root.mkdir(parents=True, exist_ok=True, mode=0o700)
+            if function.__name__ not in SOFT_WRITES:      # 台帳（Noesis）へ書けないなら、ファイルを動かす前に断る
+                try:
+                    ledger.preflight()
+                except ledger.LedgerError as exc:
+                    raise SkillError(str(exc)) from exc
             descriptor = os.open(root / ".lock", os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
             try:
                 fcntl.flock(descriptor, fcntl.LOCK_EX)
@@ -90,22 +98,18 @@ def _state_path() -> Path:
 
 
 def _read_state() -> dict:
+    """導入の記録（台帳）を読む。向き先は ledger.mode()（local＝<data>/skills/state.json・noesis＝Noesis の台帳）。"""
     try:
-        raw = json.loads(_state_path().read_text(encoding="utf-8"))
-        return raw if isinstance(raw, dict) else {}
-    except FileNotFoundError:
-        return {}
-    except (OSError, json.JSONDecodeError) as exc:
-        raise SkillError("skillの導入記録を読み込めません") from exc
+        return ledger.read_state()
+    except ledger.LedgerError as exc:
+        raise SkillError(str(exc)) from exc
 
 
 def _write_state(state: dict) -> None:
-    root = skills_root()
-    root.mkdir(parents=True, exist_ok=True)
-    path = _state_path()
-    temp = _contained(path.with_suffix(".tmp"))
-    temp.write_text(json.dumps(state, ensure_ascii=False, indent=2), encoding="utf-8")
-    os.replace(temp, path)
+    try:
+        ledger.write_state(state)
+    except ledger.LedgerError as exc:
+        raise SkillError(str(exc)) from exc
 
 
 def _custom_entry(record: dict) -> catalog.SkillEntry:

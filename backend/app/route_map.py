@@ -448,7 +448,7 @@ ROUTES: tuple[Route, ...] = (
           "MCP の相手のモデルは分からないので公開の区分だけ（行ごとに区分と protection を検査）。見張りの一覧・好み・調査の記録・金庫の分野は出さない（見張りの変化は notify-noesis-watch のローカルの仕事だけが引く）。ハブへは読む API だけ（LAN）。件数・大きさに上限",
           tools=("control_deck.noesis_search", "control_deck.noesis_read", "control_deck.noesis_changes")),
     Route("mcp-board", "mcp", "news_hub", "mcp", "分散の掲示板（Noesis が正本）の道具 5 本: board_pitfalls（つまずきの台帳を引く・直し方つき最大 5 行・信頼しない資料）・board_post（送り箱へ書く）・board_read（件数＋最大 5 行・他の担い手の書き込みは信頼しない資料の印）・board_ask（質問・期限と既定の動き）・board_claim（仕事の取得・延長・状態）", ("auth", "confidential", "no_secrets"),
-          _o("addons/agent_mcp.py", "board/tools.py", "board/guard.py", "board/outbox.py", "board/pitfalls.py"), "mcp",
+          _o("addons/agent_mcp.py", "board/tools.py", "board/guard.py", "board/outbox.py", "board/pitfalls.py", "board/events.py", "board/heartbeat.py"), "mcp",
           "書く前に判定シート（policy_sheet）を読むだけで区分を決める（公開で守る資料でなく Noesis へ送ってよいものだけ・区分が分からなければ書かない）・本文を守る資料の指紋（content_guard）と秘密らしい値の検査に通す・照合できなければ断る。"
           "つまずきの台帳（段 2）: 関門・試験の台帳・訂正・マージ後の直しの出来事を指紋（型＋場所＋正規化した文）つきの stumble にして同じ送り箱・同じ関所で送り（board/pitfalls.py・news_loop から 1 時間ごと・./deck.sh pitfalls ingest）、道具 board_pitfalls と関門の添え書き（pitfalls hint）は Noesis の GET /board/pitfalls を読むだけ。"
           "仕事の定義（task）と関門の出来事（outcome）は MCP から書けない。送り箱（手元の SQLite・uid で冪等）に溜めて news/hub_link.call の 1 本で正本へ送る（新しい経路なし）。取得は正本の原子的な claim（期限・取得の番号つき）を直接呼ぶ",
@@ -550,6 +550,10 @@ ROUTES: tuple[Route, ...] = (
           ("audit", "no_secrets", "loopback"), _o("maintenance/egress_proxy.py", "maintenance/cli_box.py"), "nexarch",
           "443 だけ・IP 直指定と平文 HTTP は断る・名前の解決結果がすべて公開アドレスのときだけ通す（許可した名前が LAN を指しても断る）・TLS の中身は見ない。断った宛先は egress/denied.jsonl（0600）に残る。"
           "計測・エラー送信の宛先は許可しない（箱の環境で出させない）。スキルごとの許可（grants.egress。設計書 9 章）は、そのスキルを渡した実行専用の proxy にだけ足す（全体の PROFILES は変えない・既定は何も足さない）"),
+    Route("skills-ledger", "backend", "news_hub", "api", "スキルの台帳（段 3）: 導入・出どころ・検査の要約・許可・停止スイッチの記録の読み書きを Noesis の台帳へ向ける（フラグ ledger.mode。既定は今の state.json）。使った記録は送り箱経由で板の skill_use へ", ("auth", "no_secrets", "audit"),
+          _o("skills/ledger.py", "skills/registry.py", "skills/delivery.py", "skills/router.py", "board/outbox.py"), "sandbox",
+          "news/hub_link.call の 1 本（新しい経路なし）。変えた分だけを rev の比較つきで書く・届かない間の読みは最後の写しで続け、書き換えはファイルを動かす前に断る。停止スイッチと無効化だけは手元に先に効かせて後で写す（守りを弱めない）。"
+          "検査・許可・配り・外への通信の許可リストの強制は手元に残る。隔離の置き場の所見の全文は Noesis へ送らない。移行は dry-run が既定・switch で退避（消さない）・finalize で消す"),
     Route("skills-watch-egress", "egress_proxy", "skill_store", "file",
           "箱が断った宛先（egress/denied.jsonl）と、その実行に渡していたスキルを結んで記録する（段 7。専用の proxy の実行は run で、共有の proxy は実行の間の時刻で）。診断の「スキル」欄・ホームの要対応へ出す",
           ("audit", "no_secrets"), _o("skills/watch.py", "maintenance/cli_box.py", "maintenance/egress_proxy.py"), "sandbox",
