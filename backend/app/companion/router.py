@@ -202,6 +202,28 @@ async def device_ask(body: AskBody, ctx: service.DeviceContext = Depends(service
     return result
 
 
+class ApproveBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    id: str = Field(min_length=1, max_length=128)
+    decision: str = Field(pattern="^(yes|no)$")
+
+
+@router.post("/device/approve")
+async def device_approve(body: ApproveBody, ctx: service.DeviceContext = Depends(service.current_device)):
+    """機器のボタンで承認を返す（はい／いいえ）。承認待ちの `approval.id` を添える。許可は「今回だけ」で、「常に」は機器からは選べない。"""
+    _limit(ctx)
+    result = await talk.approve(ctx.device.id, ctx.user.id, ctx.device.name, body.id, body.decision)
+    await asyncio.to_thread(_audit_talk, ctx, f"approve_{body.decision}", 0)
+    return result
+
+
+@router.post("/device/result")
+async def device_result(ctx: service.DeviceContext = Depends(service.current_device)):
+    """裏で終わった結果（status の unread.ready）を取り出す。短い読み上げの返事と区切りを返し、印を消す。全文はアシスタントの画面。"""
+    _limit(ctx)
+    return await talk.take_result(ctx.device.id)
+
+
 @router.get("/device/turns/{turn_id}/speech/{index}")
 async def device_speech(turn_id: str, index: int, ctx: service.DeviceContext = Depends(service.current_device)):
     pcm = await talk.speech_chunk(ctx.device.id, turn_id, index)
@@ -238,6 +260,7 @@ async def device_status(request: Request, ctx: service.DeviceContext = Depends(s
                       "level": str(items[0].get("level", "")) if items else ""},
         "jobs_running": int(jobs.get("running", 0)),
         "busy": bool(body.get("busy")), "last_reply": last[:120],
+        "unread": await talk.unread(ctx.device.id),
         "speech": await asyncio.to_thread(talk.tts_ready),
         "key_expires_at": service._aware(ctx.device.expires_at).isoformat(),
     }

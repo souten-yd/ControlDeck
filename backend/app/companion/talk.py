@@ -1,12 +1,14 @@
 """機器との会話の本体: 録音 → 音声認識 → アシスタント → 読み上げ（区切りごと）。
 
 守り（docs/design-companion-stopwatch.md）:
-- 会話は機器ごとの 1 つ（持ち主の会話一覧に「機器: 名前」で出る）。機器は他の会話を読めない・選べない。
-- 機器の会話は **道具・資料検索・Web・OpenCode を使わない**直接の LLM 呼び出し（chat_router._llm）。守る資料（規格・未公開特許）へ
-  触れる道が無い。行き先は security/offline.local_target でローカルの LLM に限る（クラウドへは出ない。機器からは変えられない）。
-- 秘密の印が付いた会話も機器へ返し、続けてよい（利用者 2026-12-05「ウォッチコンパニオンは秘密情報を渡していい。ローカル、私が使うだけなので」）。
-  ただし行き先は上のとおり手元の LLM だけ（クラウドへは出ない・機器から変えられない）。守る資料を AI に渡す扱いは判定シートの決まりのまま
-  （機器の会話は資料を引かないので、判定シートの外の道は増えない）。
+- 機器の会話は **AI アシスタントの会話の本体そのもの**（chat_persist._start_send → _run_chat_job。道具の配り方・Web 検索・ナレッジ・
+  OpenCode への引き継ぎ・秘密の会話の扱い・出典・記憶が同じ）。違いは入り口が機器であることと、行き先が手元の LLM
+  （security/offline.local_target。クラウドへは出ない・機器から変えられない）であることだけ。道具の表で狭めず、機器だけ緩めもしない。
+- 会話は機器ごとの 1 つで、持ち主の会話一覧に「機器: 名前」で出る（アシスタントの画面で同じ会話を読める・続けられる）。機器は他の会話を読めない・選べない。
+- 承認が要る操作（OpenCode の許可）は機器で勝手に実行しない。「〜をします。よいですか」と返し、機器のボタン（/device/approve）か次の発話の
+  「はい／いいえ」で確かめてから、アシスタントの許可の答え（chat_persist.reply_opencode_permission）で実行する。待ちはアシスタントの画面にも出る。
+- 時計は 65 秒で切れる。約 40 秒で終わらない仕事は「受け付けました」を返して裏で続け、結果は会話に残し、status の `unread` で知らせる。
+- 秘密の印が付いた会話も機器へ返し、続けてよい（利用者 2026-12-05）。扱いはアシスタントと同じ（外部の調査・OpenCode を断つ）。
 - 音声は 16 kHz・16 bit・1 ch。認識と合成は既存の ASR・TTS（設定の選択に従う）。録音はディスクに残さない
   （ASR の一時フォルダは処理後に消える）。
 """
@@ -47,6 +49,7 @@ SYSTEM_PROMPT = (
     "あなたは ControlDeck の AI アシスタントです。利用者の腕時計型の小さな機器から、声で話しかけられています。"
     "返事は声で読み上げられ、丸い小さな画面にも出ます。日本語で、短く（3 文以内・200 字以内）、"
     "結論から答えてください。Markdown・箇条書き・記号・絵文字は使わず、話し言葉の文だけにします。"
+    "天気・ニュース・今の情報など、自分の知識で答えられないことは、道具で調べてから答えます。"
     "分からないことは分からないと言ってください。機器からはファイルや設定は触れません。"
 )
 
@@ -161,51 +164,43 @@ async def synthesize_pcm(text: str) -> bytes:
 # ---------------------------------------------------------------- 会話
 
 
-def _meta(device_id: str) -> str:
-    return json.dumps({"source": "companion", "device_id": device_id}, ensure_ascii=False)
+WAIT_SECONDS = 40.0                 # 時計は 65 秒で切れる。ここまで待って終わらなければ「受け付けました」で返し、裏で続ける
+POLL_SECONDS = 0.25
+SPOKEN_CHARS = 200                  # 読み上げは短く。全文はアシスタントの画面で読める
+ACCEPTED_TEXT = "受け付けました。終わったら知らせます。"
+BUSY_TEXT = "前の依頼がまだ続いています。終わってからお話しください。"
+MORE_TEXT = "続きはアシスタントの画面で読めます。"
+_YES = {"はい", "ハイ", "うん", "ええ", "いいよ", "いいです", "いいですよ", "お願いします", "おねがいします", "お願い", "ok", "okay", "オーケー",
+        "オッケー", "実行して", "やって", "やってください", "承認", "承認します", "yes"}
+_NO = {"いいえ", "イイエ", "いや", "いやです", "ううん", "やめて", "やめてください", "やめる", "やめます", "だめ", "ダメ", "だめです", "キャンセル",
+       "拒否", "しない", "no", "ノー"}
+_PUNCT = re.compile(r"[\s、。，．,.!！?？]+")
 
 
-def _is_device_message(m: ChatMessage, device_id: str) -> bool:
-    try:
-        meta = json.loads(m.meta_json or "{}")
-    except json.JSONDecodeError:
-        return False
-    return meta.get("source") == "companion" and meta.get("device_id") == device_id
+def yes_no(said: str) -> str | None:
+    """承認の返事（「はい」「いいえ」だけ。文が混ざるものは承認としない＝聞き違いで実行しない）。"""
+    word = _PUNCT.sub("", said).lower()
+    word = word.removesuffix("です") if word not in _YES and word not in _NO else word
+    return "yes" if word in {w.lower() for w in _YES} else "no" if word in {w.lower() for w in _NO} else None
 
 
-def prepare(device_id: str, user_id: int, name: str) -> tuple[str, list[dict]]:
-    """機器の会話と、直近の履歴（この機器が話した分だけ）。アーカイブ・削除された会話は使わず新しく作る（秘密の印は問わない）。"""
+def prepare(device_id: str, user_id: int, name: str) -> str:
+    """機器の会話の ID。アーカイブ・削除された会話は使わず新しく作る（秘密の印は問わない）。"""
     with SessionLocal() as db:
         device = db.get(CompanionDevice, device_id)
         conv = db.get(Conversation, device.conversation_id) if device and device.conversation_id else None
         if conv is None or conv.owner_user_id != user_id or conv.archived_at is not None:
-            conv = Conversation(id=uuid.uuid4().hex, owner_user_id=user_id, title=f"機器: {name}"[:200])
+            conv = Conversation(id=uuid.uuid4().hex[:16], owner_user_id=user_id, title=f"機器: {name}"[:200])
             db.add(conv)
             if device is not None:
                 device.conversation_id = conv.id
+                device.pending_message_id = None
             db.commit()
-            return conv.id, []
-        rows = db.execute(select(ChatMessage).where(ChatMessage.conversation_id == conv.id)
-                          .order_by(ChatMessage.created_at.desc()).limit(HISTORY_TURNS * 4)).scalars().all()
-        mine = [m for m in reversed(rows) if _is_device_message(m, device_id) and m.status == "completed" and m.content]
-        return conv.id, [{"role": m.role, "content": m.content} for m in mine[-HISTORY_TURNS * 2:]]
-
-
-def save_turn(conv_id: str, device_id: str, said: str, reply: str, model: str) -> None:
-    with SessionLocal() as db:
-        conv = db.get(Conversation, conv_id)
-        if conv is None:
-            return
-        db.add(ChatMessage(id=uuid.uuid4().hex, conversation_id=conv_id, role="user", content=said, status="completed",
-                           meta_json=_meta(device_id)))
-        db.add(ChatMessage(id=uuid.uuid4().hex, conversation_id=conv_id, role="assistant", content=reply, status="completed",
-                           model=model[:128], meta_json=_meta(device_id)))
-        conv.updated_at = utcnow()
-        db.commit()
+        return conv.id
 
 
 def history(device_id: str, user_id: int, limit: int = 6) -> list[dict]:
-    """画面に出す履歴（新しい順ではなく古い順）。"""
+    """画面に出す履歴（古い順）。機器の会話はアシスタントの画面と同じ会話なので、そこで話した分も含む。"""
     with SessionLocal() as db:
         device = db.get(CompanionDevice, device_id)
         if device is None or not device.conversation_id:
@@ -213,47 +208,201 @@ def history(device_id: str, user_id: int, limit: int = 6) -> list[dict]:
         conv = db.get(Conversation, device.conversation_id)
         if conv is None or conv.owner_user_id != user_id:
             return []
-        rows = db.execute(select(ChatMessage).where(ChatMessage.conversation_id == conv.id)
-                          .order_by(ChatMessage.created_at.desc()).limit(limit * 4)).scalars().all()
-        mine = [m for m in reversed(rows) if _is_device_message(m, device_id) and m.content]
+        rows = db.execute(select(ChatMessage).where(ChatMessage.conversation_id == conv.id, ChatMessage.status == "completed")
+                          .order_by(ChatMessage.created_at.desc()).limit(limit * 2)).scalars().all()
+        mine = [m for m in reversed(rows) if m.role in ("user", "assistant") and m.content]
         return [{"role": m.role, "text": m.content[:MAX_REPLY_CHARS]} for m in mine[-limit * 2:]]
 
 
-async def answer(said: str, past: list[dict]) -> tuple[str, str]:
-    """ローカルの LLM に直接聞く（道具なし）。返事の文とモデル名を返す。"""
+def _meta_of(row: ChatMessage) -> dict:
+    try:
+        meta = json.loads(row.meta_json or "{}")
+    except json.JSONDecodeError:
+        return {}
+    return meta if isinstance(meta, dict) else {}
+
+
+def _approval_text(item: dict) -> str:
+    resources = [str(r) for r in (item.get("resources") or [])][:2]
+    what = " ".join(x for x in [str(item.get("action") or item.get("tool") or "作業"), *resources] if x)[:80]
+    return f"OpenCode が「{what}」をしようとしています。実行してよいですか。はい、か、いいえで答えてください。"
+
+
+def _pending_approval(row: ChatMessage) -> dict | None:
+    for item in _meta_of(row).get("permissions") or []:
+        if isinstance(item, dict) and item.get("status") == "pending" and item.get("id"):
+            return {"id": str(item["id"]), "message_id": row.id, "text": _approval_text(item)}
+    return None
+
+
+def message_state(message_id: str) -> dict:
+    with SessionLocal() as db:
+        row = db.get(ChatMessage, message_id)
+        if row is None:
+            return {"status": "failed", "content": "", "error": "メッセージがありません", "approval": None}
+        return {"status": row.status, "content": row.content or "", "error": row.error or "",
+                "approval": _pending_approval(row) if row.status == "generating" else None}
+
+
+def active_message(conv_id: str) -> dict | None:
+    """この会話で裏で動いている（承認待ちを含む）最新の回答。"""
+    with SessionLocal() as db:
+        row = db.execute(select(ChatMessage).where(ChatMessage.conversation_id == conv_id, ChatMessage.role == "assistant",
+                                                   ChatMessage.status == "generating")
+                         .order_by(ChatMessage.created_at.desc()).limit(1)).scalar_one_or_none()
+        if row is None:
+            return None
+        return {"id": row.id, "approval": _pending_approval(row)}
+
+
+def set_pending(device_id: str, message_id: str | None) -> None:
+    with SessionLocal() as db:
+        device = db.get(CompanionDevice, device_id)
+        if device is not None and device.pending_message_id != message_id:
+            device.pending_message_id = message_id
+            db.commit()
+
+
+def speakable(text: str) -> str:
+    """読み上げ用に短くする。長ければ文の切れ目で切り、続きは画面で読めると添える。"""
+    text = clean_reply(text) if len(text) <= MAX_REPLY_CHARS * 4 else clean_reply(text[:MAX_REPLY_CHARS * 4])
+    if len(text) <= SPOKEN_CHARS:
+        return text
+    cut = max(text.rfind(c, 0, SPOKEN_CHARS) for c in "。！？\n")
+    return (text[:cut + 1] if cut > 40 else text[:SPOKEN_CHARS]) + MORE_TEXT
+
+
+async def wait_result(message_id: str, seconds: float | None = None) -> dict:
+    """回答が終わるのを約 40 秒まで待つ。終わった・承認待ち・まだ続いている（受け付けた）のどれかを返す。"""
+    end = time.monotonic() + (WAIT_SECONDS if seconds is None else seconds)
+    while True:
+        state = await asyncio.to_thread(message_state, message_id)
+        if state["status"] == "completed":
+            return {"state": "done", "text": state["content"], "message_id": message_id}
+        if state["status"] != "generating":
+            raise HTTPException(status_code=502, detail=state["error"] or "返事を作れませんでした")
+        if state["approval"]:
+            return {"state": "approval", "approval": state["approval"], "message_id": message_id}
+        if time.monotonic() >= end:
+            return {"state": "accepted", "message_id": message_id}
+        await asyncio.sleep(POLL_SECONDS)
+
+
+async def send(conv_id: str, user_id: int, said: str) -> str:
+    """アシスタントの会話の本体へ発言を送る（画面の送信と同じ _start_send）。行き先は手元の LLM だけ（local_only。offline.local_target）。回答のメッセージ ID を返す。"""
     from app.models_mgmt import gateway
     from app.security import offline
-    from app.workflows.chat_router import _llm
+    from app.workflows import chat_persist
 
     try:
         base_url, model = await asyncio.to_thread(offline.local_target, gateway.base_url(), gateway.AUTO_MODEL)
     except offline.LocalModelUnavailable as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     now = datetime.now().strftime("%Y年%m月%d日 %H:%M")
-    messages = [{"role": "system", "content": SYSTEM_PROMPT + f"\nいまの日時: {now}"}, *past,
-                {"role": "user", "content": said}]
-    text = await _llm(messages, base_url, model, "", temperature=0.5, max_tokens=512, disable_thinking=True,
-                      timeout_seconds=120)
-    reply = clean_reply(text)
-    if not reply:
-        raise HTTPException(status_code=502, detail="返事を作れませんでした")
-    return reply, model
+    body = chat_persist.SendBody(content=said, mode="chat", mode_choice="auto", base_url=base_url, model=model,
+                                 system=SYSTEM_PROMPT + f"\nいまの日時: {now}", thinking="off")
+    with SessionLocal() as db:
+        conv = db.get(Conversation, conv_id)
+        if conv is None or conv.owner_user_id != user_id:
+            raise HTTPException(status_code=404, detail="会話が見つかりません")
+        started = await chat_persist._start_send(db, conv, body, user_id)
+    return str(started["assistant_message_id"])
+
+
+async def decide(approval: dict, verdict: str, conv_id: str, user_id: int) -> None:
+    """承認の答え（今回だけ許可 or 拒否。「常に」は機器からは選べない）。アシスタントの画面と同じ答えの本体を使う。"""
+    from app.workflows import chat_persist
+
+    await chat_persist.reply_opencode_permission(conv_id, approval["message_id"], approval["id"],
+                                                 "once" if verdict == "yes" else "reject", user_id)
 
 
 def lock_for(device_id: str) -> asyncio.Lock:
     return _locks.setdefault(device_id, asyncio.Lock())
 
 
-async def turn(device_id: str, user_id: int, name: str, said: str) -> dict:
-    """1 回のやり取り（文字になった発言 → 返事と読み上げの区切り）。同じ機器の同時の発言は順番に処理する。"""
-    async with lock_for(device_id):
-        conv_id, past = await asyncio.to_thread(prepare, device_id, user_id, name)
-        reply, model = await answer(said, past)
-        await asyncio.to_thread(save_turn, conv_id, device_id, said, reply, model)
+async def _finish(device_id: str, said: str, outcome: dict) -> dict:
+    """待った結果を機器への返事（文・読み上げの区切り・状態）にする。"""
+    state = outcome["state"]
+    extra: dict = {}
+    if state == "done":
+        reply = speakable(outcome["text"])
+        if not reply:
+            raise HTTPException(status_code=502, detail="返事を作れませんでした")
+        await asyncio.to_thread(set_pending, device_id, None)
+    elif state == "approval":
+        reply = outcome["approval"]["text"]
+        extra["approval"] = outcome["approval"]
+        await asyncio.to_thread(set_pending, device_id, outcome["message_id"])
+    else:
+        reply = outcome.get("reply") or ACCEPTED_TEXT
+        await asyncio.to_thread(set_pending, device_id, outcome["message_id"])
     chunks = split_sentences(reply) if await asyncio.to_thread(tts_ready) else []
     turn_id = register_turn(device_id, chunks)
     return {"turn": turn_id, "said": said, "reply": reply, "chunks": len(chunks), "sample_rate": SPEECH_RATE,
-            "speech": bool(chunks)}
+            "speech": bool(chunks), "state": state} | extra
+
+
+async def turn(device_id: str, user_id: int, name: str, said: str) -> dict:
+    """1 回のやり取り（文字になった発言 → 返事と読み上げの区切り）。同じ機器の同時の発言は順番に処理する。
+    承認待ちがあれば、発話の「はい／いいえ」を承認の答えとして扱う（ほかの発話は承認にしない）。"""
+    async with lock_for(device_id):
+        conv_id = await asyncio.to_thread(prepare, device_id, user_id, name)
+        active = await asyncio.to_thread(active_message, conv_id)
+        if active and active["approval"]:
+            verdict = yes_no(said)
+            if verdict is None:
+                return await _finish(device_id, said, {"state": "approval", "approval": active["approval"], "message_id": active["id"]})
+            await decide(active["approval"], verdict, conv_id, user_id)
+            outcome = await wait_result(active["id"])
+        elif active:
+            return await _finish(device_id, said, {"state": "accepted", "message_id": active["id"], "reply": BUSY_TEXT})
+        else:
+            outcome = await wait_result(await send(conv_id, user_id, said))
+        return await _finish(device_id, said, outcome)
+
+
+async def approve(device_id: str, user_id: int, name: str, request_id: str, verdict: str) -> dict:
+    """機器のボタンでの承認（はい／いいえ）。承認待ちの ID が今のものと違えば断る（古い画面の押し間違い）。"""
+    async with lock_for(device_id):
+        conv_id = await asyncio.to_thread(prepare, device_id, user_id, name)
+        active = await asyncio.to_thread(active_message, conv_id)
+        if not active or not active["approval"] or active["approval"]["id"] != request_id:
+            raise HTTPException(status_code=409, detail="この承認はもう答えられません")
+        await decide(active["approval"], verdict, conv_id, user_id)
+        return await _finish(device_id, "", await wait_result(active["id"]))
+
+
+async def unread(device_id: str) -> dict:
+    """status に載せる、裏の仕事の印。ready＝終わった結果がある・pending＝まだ続いている・approval＝承認待ち。"""
+    with SessionLocal() as db:
+        device = db.get(CompanionDevice, device_id)
+        message_id = device.pending_message_id if device else None
+    if not message_id:
+        return {"ready": False, "pending": False, "approval": None}
+    state = await asyncio.to_thread(message_state, message_id)
+    if state["status"] == "generating":
+        return {"ready": False, "pending": True, "approval": state["approval"]}
+    return {"ready": True, "pending": False, "approval": None}
+
+
+async def take_result(device_id: str) -> dict:
+    """裏で終わった結果を取り出し、読み上げの区切りにする（取り出したら印を消す）。無ければ 404。"""
+    with SessionLocal() as db:
+        device = db.get(CompanionDevice, device_id)
+        message_id = device.pending_message_id if device else None
+    if not message_id:
+        raise HTTPException(status_code=404, detail="新しい結果はありません")
+    state = await asyncio.to_thread(message_state, message_id)
+    if state["status"] == "generating":
+        return await _finish(device_id, "", {"state": "accepted", "message_id": message_id, "reply": "まだ続いています。"})
+    await asyncio.to_thread(set_pending, device_id, None)
+    if state["status"] != "completed":
+        text = "うまくいきませんでした。アシスタントの画面で確かめてください。"
+        outcome = {"state": "done", "text": text}
+    else:
+        outcome = {"state": "done", "text": state["content"]}
+    return await _finish(device_id, "", outcome)
 
 
 # ---------------------------------------------------------------- 読み上げの区切り

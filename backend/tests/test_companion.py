@@ -4,7 +4,7 @@
 - 組み付け: 6 桁の番号は 1 回・10 分だけ。番号の誤りが続くと全体で止まる（総当たりの防止）。鍵は 1 度だけ返し、DB には sha256 だけ。
 - 鍵の範囲: 機器の鍵は /companion/device/* だけ。通常の API（会話の一覧・設定・ファイル・端末）には通らない。期限切れ・取り消しは 401。
 - 話す: 録音 → 文字 → アシスタント → 返事と読み上げの区切り。機器の会話は機器ごとで、秘密の印が付いた会話は機器へ返さない。
-- 守り: 機器の LLM は道具なしでローカルだけ（offline.local_target を通る）。
+- 守り: 機器の会話はアシスタントの会話の本体を使い、行き先はローカルだけ（offline.local_target を通る）。
 - 状態: ホームの要約を再利用した小さな要約（要対応の数・実行中の仕事・最後の返事）。
 評価: 上の各点を API で確かめる（ASR・LLM・TTS は模擬。実機・実モデルは PR に記録）。
 対象: route:ui-api-companion, route:companion-device, file:backend/app/companion/service.py, file:backend/app/companion/talk.py
@@ -14,6 +14,8 @@
 from __future__ import annotations
 
 import io
+import json
+import uuid
 import wave
 from datetime import timedelta
 
@@ -56,15 +58,29 @@ def fake_pipeline(monkeypatch):
     async def transcribe(wav):
         return {"text": "今日の予定は", "language": "ja"}
 
-    async def answer(said, past):
-        calls["said"].append((said, list(past)))
-        return "予定は特にありません。ゆっくりしてください。", "local-test"
+    async def send(conv_id, user_id, said):
+        """アシスタントの会話の本体（_start_send）の代わり。発言と回答を会話へ書く（本体の経路は別の試験で通す）。"""
+        calls["said"].append(said)
+        calls["conv"] = conv_id
+        mode = calls.get("mode", "done")
+        with SessionLocal() as db:
+            db.add(ChatMessage(id=uuid.uuid4().hex[:16], conversation_id=conv_id, role="user", content=said, status="completed"))
+            row = ChatMessage(id=uuid.uuid4().hex[:16], conversation_id=conv_id, role="assistant", model="local-test",
+                              content="予定は特にありません。ゆっくりしてください。" if mode == "done" else "",
+                              status="completed" if mode == "done" else "generating")
+            if mode == "approval":
+                row.meta_json = json.dumps({"mode": "code", "permissions": [
+                    {"id": "per_1", "status": "pending", "action": "edit", "resources": ["/tmp/x.txt"]}]})
+            db.add(row)
+            db.commit()
+            calls["assistant"] = row.id
+            return row.id
 
     async def synth(text):
         return b"\x01\x00" * 100
 
     monkeypatch.setattr(talk, "transcribe", transcribe)
-    monkeypatch.setattr(talk, "answer", answer)
+    monkeypatch.setattr(talk, "send", send)
     monkeypatch.setattr(talk, "tts_ready", lambda: True)
     monkeypatch.setattr(talk, "synthesize_pcm", synth)
     return calls
@@ -209,48 +225,23 @@ def test_confidential_conversation_is_continued_on_the_device_but_stays_local(ad
     hist = admin_client.get("/api/v1/companion/device/history", headers=_auth(key)).json()["messages"]
     assert any("試験の言葉" in m["text"] for m in hist)
     admin_client.post("/api/v1/companion/device/ask", json={"text": "次の話"}, headers=_auth(key))
-    past = fake_pipeline["said"][-1][1]
-    assert any("試験の言葉" in m["content"] for m in past)      # 秘密の会話の履歴も文脈に使う
+    assert fake_pipeline["said"][-1] == "次の話" and fake_pipeline["conv"] == conv_id      # 同じ会話で続ける（本体が履歴を文脈にする）
     with SessionLocal() as db:
         assert db.get(CompanionDevice, paired["device_id"]).conversation_id == conv_id   # 会話は替えない
         assert db.get(Conversation, conv_id).confidential_at is not None
 
 
-def test_history_uses_only_device_messages(admin_client, fake_pipeline):
+def test_history_is_the_same_conversation_as_the_assistant_screen(admin_client, fake_pipeline):
+    """機器の会話はアシスタントの画面と同じ会話（2026-12-05 利用者「AIアシスタントと同等の機能」）。画面で足した発言も履歴に出る。"""
     paired = _pair(admin_client)
     key = paired["key"]
     admin_client.post("/api/v1/companion/device/ask", json={"text": "一つ目"}, headers=_auth(key))
     with SessionLocal() as db:
         conv_id = db.get(CompanionDevice, paired["device_id"]).conversation_id
-        db.add(ChatMessage(id="x" * 32, conversation_id=conv_id, role="user", content="持ち主が PC から足した発言",
-                           status="completed"))
+        db.add(ChatMessage(id="x" * 16, conversation_id=conv_id, role="user", content="持ち主が PC から足した発言", status="completed"))
         db.commit()
-    admin_client.post("/api/v1/companion/device/ask", json={"text": "二つ目"}, headers=_auth(key))
-    past = fake_pipeline["said"][-1][1]
-    assert all("PC から" not in m["content"] for m in past) and any(m["content"] == "一つ目" for m in past)
-
-
-def test_assistant_answer_uses_local_target_only(monkeypatch):
-    """機器の LLM 呼び出しはローカルの行き先に限り、道具を渡さない（_llm は messages だけ）。"""
-    import asyncio
-
-    from app.security import offline
-    from app.workflows import chat_router
-
-    seen = {}
-
-    def local_target(base_url, model):
-        seen["target"] = (base_url, model)
-        return "http://127.0.0.1:1/v1", "m"
-
-    async def fake_llm(messages, base_url, model, api_key, **kw):
-        seen["llm"] = (base_url, model, kw)
-        return "<think>x</think>**はい**。了解です"
-
-    monkeypatch.setattr(offline, "local_target", local_target)
-    monkeypatch.setattr(chat_router, "_llm", fake_llm)
-    reply, model = asyncio.run(talk.answer("こんにちは", []))
-    assert reply == "はい。了解です" and seen["llm"][0] == "http://127.0.0.1:1/v1" and "tools" not in seen["llm"][2]
+    texts = [m["text"] for m in admin_client.get("/api/v1/companion/device/history", headers=_auth(key)).json()["messages"]]
+    assert "持ち主が PC から足した発言" in texts and "一つ目" in texts
 
 
 def test_split_sentences_and_clean_reply():
@@ -399,3 +390,88 @@ def test_screenshot_request_flow_is_admin_only_and_unrequested_upload_refused(ad
 
 def test_diag_rejects_path_like_device_ids(admin_client, diag_dir):
     assert admin_client.get("/api/v1/companion/devices/..%2Fx/diag").status_code in (404, 422)
+
+
+# ---------------------------------------------------------------- 承認・時間（アシスタントの本体は send の模擬。本体の経路は test_companion_assistant_path.py）
+
+
+@pytest.fixture()
+def approvals(monkeypatch):
+    """OpenCode の許可の答え（reply_opencode_permission）を記録する模擬。答えたら回答が終わる。"""
+    from app.workflows import chat_persist
+
+    seen: list[tuple] = []
+
+    async def reply(conv_id, message_id, request_id, decision, user_id):
+        seen.append((message_id, request_id, decision, user_id))
+        with SessionLocal() as db:
+            row = db.get(ChatMessage, message_id)
+            row.status, row.content, row.meta_json = "completed", "直しました。", "{}"
+            db.commit()
+
+    monkeypatch.setattr(chat_persist, "reply_opencode_permission", reply)
+    return seen
+
+
+def test_approval_is_not_run_without_the_owner_saying_yes(admin_client, fake_pipeline, approvals):
+    """承認の要る操作は、機器の「はい」「ボタン」が無ければ実行されない。聞き違い（はい以外の文）も承認にしない。"""
+    key = _pair(admin_client)["key"]
+    fake_pipeline["mode"] = "approval"
+    first = admin_client.post("/api/v1/companion/device/ask", json={"text": "ファイルを直して"}, headers=_auth(key)).json()
+    assert first["state"] == "approval" and first["approval"]["id"] == "per_1" and "よいですか" in first["reply"] or "実行してよいですか" in first["reply"]
+    assert approvals == []
+    # 別の話・「はい」を含む文は承認にならない（同じ承認待ちが返る）
+    for said in ("今日の天気は", "はい、でもやめたい気もする"):
+        again = admin_client.post("/api/v1/companion/device/ask", json={"text": said}, headers=_auth(key)).json()
+        assert again["state"] == "approval"
+    assert approvals == [] and fake_pipeline["said"] == ["ファイルを直して"]       # 新しい発言として送られてもいない
+    status = admin_client.get("/api/v1/companion/device/status", headers=_auth(key)).json()
+    assert status["unread"]["pending"] is True and status["unread"]["approval"]["id"] == "per_1"
+    yes = admin_client.post("/api/v1/companion/device/ask", json={"text": "はい"}, headers=_auth(key)).json()
+    assert approvals == [(fake_pipeline["assistant"], "per_1", "once", approvals[0][3])]
+    assert yes["state"] == "done" and "直しました" in yes["reply"]
+
+
+def test_device_button_approves_or_rejects_and_stale_ids_are_refused(admin_client, fake_pipeline, approvals):
+    key = _pair(admin_client)["key"]
+    fake_pipeline["mode"] = "approval"
+    admin_client.post("/api/v1/companion/device/ask", json={"text": "消して"}, headers=_auth(key))
+    assert admin_client.post("/api/v1/companion/device/approve", json={"id": "per_old", "decision": "yes"}, headers=_auth(key)).status_code == 409
+    assert admin_client.post("/api/v1/companion/device/approve", json={"id": "per_1", "decision": "always"}, headers=_auth(key)).status_code == 422
+    r = admin_client.post("/api/v1/companion/device/approve", json={"id": "per_1", "decision": "no"}, headers=_auth(key))
+    assert r.status_code == 200 and approvals[-1][2] == "reject"
+    # 答え済みの承認は二度と実行できない
+    assert admin_client.post("/api/v1/companion/device/approve", json={"id": "per_1", "decision": "yes"}, headers=_auth(key)).status_code == 409
+
+
+def test_yes_no_words_are_exact():
+    assert talk.yes_no("はい。") == "yes" and talk.yes_no("お願いします") == "yes" and talk.yes_no("いいえ") == "no"
+    assert talk.yes_no("やめて") == "no" and talk.yes_no("はい、天気も教えて") is None and talk.yes_no("") is None
+
+
+def test_long_job_is_accepted_then_finishes_in_background_and_shows_unread(admin_client, fake_pipeline, monkeypatch):
+    """40 秒で終わらない仕事は「受け付けました」で返し（時計は 65 秒で切れる）、終わったら履歴と status の印に出る。"""
+    monkeypatch.setattr(talk, "WAIT_SECONDS", 0.4)
+    paired = _pair(admin_client)
+    key = paired["key"]
+    fake_pipeline["mode"] = "generating"
+    r = admin_client.post("/api/v1/companion/device/ask", json={"text": "深く調べて"}, headers=_auth(key)).json()
+    assert r["state"] == "accepted" and "受け付けました" in r["reply"]
+    st = admin_client.get("/api/v1/companion/device/status", headers=_auth(key)).json()["unread"]
+    assert st == {"ready": False, "pending": True, "approval": None}
+    # 続けて話しても二重に送らない
+    busy = admin_client.post("/api/v1/companion/device/ask", json={"text": "まだ？"}, headers=_auth(key)).json()
+    assert "まだ続いて" in busy["reply"] and fake_pipeline["said"] == ["深く調べて"]
+    assert admin_client.post("/api/v1/companion/device/result", headers=_auth(key)).json()["reply"] == "まだ続いています。"
+    with SessionLocal() as db:        # 裏の仕事が終わった
+        row = db.get(ChatMessage, fake_pipeline["assistant"])
+        row.status, row.content = "completed", "調べた結果です。" + "詳しい説明。" * 60
+        db.commit()
+    st = admin_client.get("/api/v1/companion/device/status", headers=_auth(key)).json()["unread"]
+    assert st["ready"] is True
+    done = admin_client.post("/api/v1/companion/device/result", headers=_auth(key)).json()
+    assert done["state"] == "done" and done["reply"].startswith("調べた結果です") and talk.MORE_TEXT in done["reply"] and len(done["reply"]) < 260
+    assert admin_client.get("/api/v1/companion/device/status", headers=_auth(key)).json()["unread"]["ready"] is False
+    assert admin_client.post("/api/v1/companion/device/result", headers=_auth(key)).status_code == 404
+    hist = [m["text"] for m in admin_client.get("/api/v1/companion/device/history", headers=_auth(key)).json()["messages"]]
+    assert any("調べた結果です" in t for t in hist)         # 全文は会話の履歴（アシスタントの画面と同じ会話）に残る
