@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 422 ファイル、4688 テスト（目的の未記入 7 ファイル）
+- backend: 423 ファイル、4699 テスト（目的の未記入 7 ファイル）
 - E2E: 202 spec、515 テスト
 
 ## backend（backend/tests）
@@ -3980,6 +3980,22 @@
 - `test_external_model_respects_egress_permission`
 - `test_reader_takes_turn_before_prep_and_prep_yields` — リーダーが順番を待っている間は、下ごしらえが次のバッチの前に譲る（CPU の LLM を 2 つ起動しない）。
 - `test_reader_failed_flag_only_for_failed_extraction` — 目的: 本文の取り出しに失敗した記事だけ、一覧・ホームの応答に reader_failed=true が付く（成功・未取得・要約だけ失敗は false）。
+
+### backend/tests/test_nexarch_dogfood_20261205.py
+
+目的: Nexarch を実際に使って見つけた不具合（2026-12-05 別リポジトリを作業場所にした 2 チーム）の再発防止。 目的: - worktree の道がチームごとに分かれ、2 つ目のチームが 1 つ目の残りを踏まない（別のブランチを指す道は使わず作り直す・他のチームのものは消さない）。 終わった（done）チームの worktree は片付くが結果のブランチは残る。blocked などは片付けない（続きがあり得る）。 - 担い手の箱の HOME にだけ作られた成果物（Codex の generated_images）は、箱を消す前にチームの保管へ写る（シンボリックリンクは写さない・上限つき）。 - Bearer だけの /addons/agent-mcp/ の呼び出しは CSRF で断られない。Cookie が付く呼び出し・他の口・Bearer 無しは従来どおり 403。 評価: 実際の git で 2 チームを続けて通し、保管への写しを実ファイルで確かめ、HTTP で CSRF の分岐を確かめる。 対象: file:backend/app/commander/team_git.py, file:backend/app/maintenance/cli_box.py, file:backend/app/main.py, route:agent-mcp 根拠: 2026-12-05 司令塔の実使用（チーム t30a112a8 の後に tb688d817 が invalid reference で blocked・成果物が箱の片付けで消えた・司令塔の鍵が CSRF で 403）。 隔離テストは env -u CONTROL_DECK_CONFIG で流す。
+
+- `test_two_teams_use_separate_worktree_roads_and_release_keeps_branch`
+- `test_stale_road_pointing_at_another_branch_is_rebuilt_not_used`
+- `test_running_team_on_legacy_road_keeps_its_worktree`
+- `test_cleanup_deletes_only_own_branches`
+- `test_box_outputs_are_copied_to_team_storage_before_the_box_is_erased`
+- `test_box_output_copy_respects_file_limit`
+- `test_team_outputs_dir_rejects_bad_ids`
+- `test_agent_mcp_bearer_call_is_not_blocked_by_csrf`
+- `test_csrf_still_applies_to_cookie_and_other_routes`
+- `test_done_releases_worktrees_but_blocked_keeps_them`
+- `test_set_status_releases_only_on_done`
 
 ### backend/tests/test_node_agent.py
 
@@ -8335,8 +8351,8 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 624・試験 5203・目的の未記入 2（ラベル無しの従来の説明 182・対象を書いていない 409）
-- 対象が消えた試験（統廃合の候補）: 31 件
+- 試験ファイル 625・試験 5214・目的の未記入 2（ラベル無しの従来の説明 183・対象を書いていない 409）
+- 対象が消えた試験（統廃合の候補）: 32 件
 
   - `backend/tests/test_commander_team_defaults.py`: `api:PUT /commander/settings/team-default-values`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_commander_team_defaults.py`: `api:GET /commander/settings/team-default-values`（api の一覧に無い（消えた・改名した））
@@ -8359,6 +8375,7 @@
   - `backend/tests/test_news_noesis_view.py`: `api:GET /news/noesis/items/{article_id}`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_news_noesis_view.py`: `api:GET /news/noesis/things/{entity_id}`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_news_noesis_view.py`: `api:GET /news/noesis/search`（api の一覧に無い（消えた・改名した））
+  - `backend/tests/test_nexarch_dogfood_20261205.py`: `route:agent-mcp`（route の一覧に無い（消えた・改名した））
   - `backend/tests/test_node_wake.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
   - `backend/tests/test_runpod.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
   - `backend/tests/test_runpod_auto.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
@@ -8394,14 +8411,14 @@
 | `memory` | 0 | 0 |
 | `models` | 15 | 98 |
 | `news` | 1 | 31 |
-| `nexarch` | 5 | 37 |
+| `nexarch` | 5 | 38 |
 | `opencode` | 3 | 29 |
 | `patents` | 0 | 10 |
 | `platform-core` | 1 | 1 |
 | `project-lab` | 5 | 15 |
 | `remote` | 2 | 3 |
 | `route-map` | 0 | 1 |
-| `self-update` | 4 | 97 |
+| `self-update` | 4 | 98 |
 | `settings` | 2 | 15 |
 | `shell` | 3 | 1 |
 | `skills` | 1 | 8 |

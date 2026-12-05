@@ -18,6 +18,7 @@ import logging
 import os
 import re
 import secrets
+import shutil
 import threading
 import time
 from pathlib import Path
@@ -574,6 +575,14 @@ def _clean_fallback(team: dict, value: object) -> list[str]:
     return out
 
 
+def outputs_dir(team_id: str) -> Path:
+    """チームごとの成果物の保管（`data/ai-commander/team-outputs/<team_id>/`）。箱（担い手の HOME）の成果物は箱を消す前にここへ写す。
+    チームを消すとき一緒に消す。2026-12-05: 箱の home にだけ置かれた画像が、箱の片付けで消えた。"""
+    if not re.fullmatch(r"[A-Za-z0-9._-]{1,64}", team_id):
+        raise TeamError("チーム id が正しくありません")
+    return data_dir() / "ai-commander" / "team-outputs" / team_id
+
+
 def delete_team(team_id: str) -> dict:
     with _lock:
         teams = _load()
@@ -590,6 +599,10 @@ def delete_team(team_id: str) -> dict:
         team_runner.stop_team(team_id)
     except Exception:  # noqa: BLE001 - チームの削除は止めない
         logger.exception("チームの実行を止められませんでした")
+    try:
+        shutil.rmtree(outputs_dir(team_id), ignore_errors=True)
+    except TeamError:
+        pass
     if (team.get("git") or {}).get("enabled") and team.get("workdir"):
         try:  # worktree とブランチを片付ける（T3c）
             from app.commander import team_git

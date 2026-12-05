@@ -125,3 +125,9 @@ env -u CONTROL_DECK_CONFIG ./deck.sh dev-check --base origin/main --skip-visual
 
 - 2026-11-28: 依頼の全文・`AGENTS.md`・`docs/PLAN-nexarch-team.md`・`docs/ROUTE-MAP.md` を読んだ。A〜F の計画と、公式資料 8 製品の比較表（URL つき、事実と提案を区別）を `docs/PLAN-nexarch-team.md` に書いた。`docs/implementation-status.md` の先頭に「計画のみ・未検証」の節を足した。この引き継ぎを作り、`CLAUDE.md` からたどれるようにした。コード・試験・画面は変えていない（文書だけ）。
 - 2026-11-28: コミットを試したが、共有の `.git` が読み取り専用のため `git add` が "Read-only file system" で失敗した。**変更は作業ツリーに残した**（未コミット）。統括が書き込める場所でコミットするか、この箱の mount を直してから `git add docs/HANDOFF-nexarch-devx.md docs/PLAN-nexarch-team.md docs/implementation-status.md CLAUDE.md` する。
+
+## 2026-12-05 実使用で見つけた worktree・成果物・CSRF（fix/nexarch-dogfood-20261205）
+
+- worktree: `team_git.team_root` = `.nexarch-wt/<チーム id>/`。`_ensure_worktree` は旧い道の実在の worktree を使い、別のブランチを指す道は作り直す。`team_git.release` は完了時（`team_leader._set_status("done")`・`close`）に呼ぶ（ブランチは残す）。
+- 成果物: `cli_box.Run.keep_to`・`rescue_outputs`（`OUTPUT_DIRS`）。保管の道は `teams.outputs_dir`。リーダー（tools_mcp なし）の箱は対象外。担い手が owner 不明（tools_mcp なし）のチームも対象外。
+- CSRF: `main.py` の `bearer_only`（agent-mcp・Bearer・Cookie 無し）。

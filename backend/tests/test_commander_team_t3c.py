@@ -376,7 +376,7 @@ def test_worktree_per_implement_task_readonly_for_explore_and_merge(env):
     a, b, c = tasks[one["run_id"]], tasks[two["run_id"]], tasks[explore["run_id"]]
     assert a["cwd"] != b["cwd"] and a["branch"] == f"nexarch/{team['id']}-{a['id']}" and "/.nexarch-wt/" in a["cwd"]
     assert Path(a["cwd"], f"f{a['id']}.txt").exists() and not Path(team["workdir"], f"f{a['id']}.txt").exists()  # 元の作業場所は汚さない
-    assert c["readonly"] is True and "branch" not in c and c["cwd"].endswith("/.nexarch-wt/team")
+    assert c["readonly"] is True and "branch" not in c and c["cwd"].endswith(f"/.nexarch-wt/{team['id']}/team")
     assert get_team(team["id"])["git"]["team_branch"] == f"nexarch/{team['id']}"
     status = {r["run_id"]: r for r in res["results"]}
     assert status[one["run_id"]]["changes"]["files"] == [f"f{a['id']}.txt"] and status[one["run_id"]]["checks"] == ""

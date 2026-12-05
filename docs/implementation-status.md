@@ -1,5 +1,12 @@
 # 実装状況
 
+## 2026-12-05 Nexarch の実使用で見つけた 3 件の修正（fix/nexarch-dogfood-20261205）
+
+- worktree の道をチームごとに（`.nexarch-wt/<チーム id>/team`・`/<n>`）。完了（done・完了にする）で自分の worktree だけ片付けブランチは残す。旧い道で動いているチームは壊さず、別のブランチを指す道は作り直す。
+- 担い手の箱の成果物（Codex の generated_images）を箱を消す前にチームの保管 `data/ai-commander/team-outputs/<チーム id>/` へ写す。結果に `outputs_dir`。チームを消すとき保管も消す。
+- `/api/v1/addons/agent-mcp/` の Bearer だけ（Cookie 無し）の呼び出しは CSRF の対象外。Cookie 付き・他の口は従来どおり。
+- 記録: `docs/ISSUES.md`。試験: `backend/tests/test_nexarch_dogfood_20261205.py`。
+
 ## 2026-12-05 分散の掲示板 段 1 の最後の 3 つ（担当範囲の阻止・swarm の claim・env/cost）
 
 - 目的: 取得は助言でしかない（計画 6.3）ので担当外の編集を見張り、swarm の割り振りを板の取得に乗せられるようにし、仕事ごとの機械・モデル・費用を残す。既定は今まで通り（警告だけ・swarm は切）。

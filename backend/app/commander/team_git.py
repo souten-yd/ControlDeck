@@ -87,6 +87,57 @@ def wt_root(workdir: Path | str) -> Path:
     return Path(workdir) / WT_DIR
 
 
+def team_root(workdir: Path | str, team_id: str) -> Path:
+    """チームごとの worktree の置き場（`.nexarch-wt/<team_id>/`）。
+
+    2026-12-05 の実使用: 道が `.nexarch-wt/team`・`.nexarch-wt/<n>` でチームに依らず、終わった 1 つ目のチームの残りを
+    2 つ目のチームが踏んで（別のブランチを指したまま）担い手への委任が invalid reference で失敗した。チーム id で分ける。"""
+    if not re.fullmatch(r"[A-Za-z0-9._-]{1,64}", team_id):
+        raise GitError("チーム id が正しくありません")
+    return wt_root(workdir) / team_id
+
+
+def _worktrees(path: Path) -> dict[str, str]:
+    """{ブランチ名: worktree の絶対パス}（git worktree list --porcelain。分離 HEAD は含めない）。"""
+    code, out = run(path, "worktree", "list", "--porcelain")
+    if code != 0:
+        return {}
+    found: dict[str, str] = {}
+    cur = ""
+    for line in out.splitlines():
+        if line.startswith("worktree "):
+            cur = line[len("worktree "):]
+        elif line.startswith("branch refs/heads/") and cur:
+            found[line[len("branch refs/heads/"):]] = cur
+    return found
+
+
+def _ensure_worktree(path: Path, wt: Path, branch: str, base: str) -> Path:
+    """wt にブランチ branch の worktree を用意する（冪等）。
+
+    - すでに別の場所（以前の道 `.nexarch-wt/team` など）でそのブランチを出していて実在するなら、それを使う（動いている仕事を壊さない）。
+    - wt があるのに別のブランチを指していたら使わず、その wt だけ消して作り直す（他の worktree は触らない）。
+    - ブランチが無ければ base から作る。"""
+    held = _worktrees(path).get(branch)
+    if held and Path(held).is_dir():
+        return Path(held)
+    if wt.exists():
+        code, cur = run(wt, "rev-parse", "--abbrev-ref", "HEAD")
+        if code == 0 and cur.strip() == branch:
+            return wt
+        logger.warning("worktree %s が別のブランチを指していたので作り直します", wt)
+        run(path, "worktree", "remove", "--force", str(wt))
+        shutil.rmtree(wt, ignore_errors=True)
+    run(path, "worktree", "prune")
+    wt.parent.mkdir(parents=True, exist_ok=True)
+    code, _ = run(path, "rev-parse", "--verify", branch)
+    if code == 0:
+        _ok(path, "worktree", "add", str(wt), branch)
+    else:
+        _ok(path, "worktree", "add", "-b", branch, str(wt), base)
+    return wt
+
+
 def _toplevel(path: Path) -> Path | None:
     code, out = run(path, "rev-parse", "--show-toplevel")
     if code != 0:
@@ -152,13 +203,7 @@ def ensure_repo(workdir: str, team_id: str, *, git_init: bool = True) -> dict:
     info["base_branch"] = branch
     team_branch = branch_name(team_id)
     info["team_branch"] = team_branch
-    team_wt = wt_root(path) / "team"
-    if not team_wt.is_dir():
-        code, _ = run(path, "rev-parse", "--verify", team_branch)
-        if code == 0:
-            _ok(path, "worktree", "add", str(team_wt), team_branch)
-        else:
-            _ok(path, "worktree", "add", "-b", team_branch, str(team_wt), "HEAD")
+    team_wt = _ensure_worktree(path, team_root(path, team_id) / "team", team_branch, "HEAD")
     info["team_wt"] = str(team_wt)
     info["enabled"] = True
     return info
@@ -205,13 +250,9 @@ def create_item_worktree(workdir: str, info: dict, team_id: str, n: int) -> tupl
 
     path = Path(workdir).resolve()
     branch = branch_name(team_id, n)
-    wt = wt_root(path) / str(n)
-    if not wt.is_dir():
-        code, _ = run(path, "rev-parse", "--verify", branch)
-        if code == 0:
-            _ok(path, "worktree", "add", str(wt), branch)
-        else:
-            _ok(path, "worktree", "add", "-b", branch, str(wt), info["team_branch"])
+    fresh = _worktrees(path).get(branch) is None
+    wt = _ensure_worktree(path, team_root(path, team_id) / str(n), branch, info["team_branch"])
+    if fresh:
         _copy_includes(path, wt)
     try:
         team_inputs.share_worktree(str(path), str(wt))
@@ -318,18 +359,45 @@ def fast_forward_base(workdir: str, info: dict) -> bool:
     return code == 0
 
 
-def cleanup(workdir: str, team_id: str) -> None:
-    """チームを消すとき: worktree とブランチを片付ける（失敗しても止めない）。"""
-    path = Path(workdir)
-    root = wt_root(path)
-    if not root.is_dir():
-        return
-    for wt in sorted(root.iterdir()):
-        run(path, "worktree", "remove", "--force", str(wt))
-    shutil.rmtree(root, ignore_errors=True)
-    run(path, "worktree", "prune")
+def _team_branches(path: Path, team_id: str) -> list[str]:
+    """このチームのブランチ（`nexarch/<id>` と `nexarch/<id>-<n>`。別のチームの id が前方一致しても拾わない）。"""
     code, out = run(path, "branch", "--list", f"nexarch/{team_id}*")
-    for line in out.splitlines():
-        name = line.strip().lstrip("*+ ").strip()
-        if name and _BRANCH_OK.fullmatch(name):
-            run(path, "branch", "-D", name)
+    own = re.compile(rf"^nexarch/{re.escape(team_id)}(-\d+)?$")
+    names = [line.strip().lstrip("*+ ").strip() for line in out.splitlines()] if code == 0 else []
+    return [n for n in names if own.fullmatch(n) and _BRANCH_OK.fullmatch(n)]
+
+
+def release(workdir: str, team_id: str) -> int:
+    """チームが終わったとき: このチームの worktree だけ片付ける（ブランチは結果として残す）。消した数を返す。
+
+    他のチームの worktree・以前の道（`.nexarch-wt/team`・`<n>`）のうちこのチームのブランチを出しているものも対象。失敗しても止めない。"""
+    path = Path(workdir)
+    if not path.is_dir():
+        return 0
+    removed = 0
+    mine = set(_team_branches(path, team_id))
+    for branch, wt in _worktrees(path).items():
+        if branch in mine and Path(wt).resolve() != path.resolve():
+            run(path, "worktree", "remove", "--force", wt)
+            shutil.rmtree(wt, ignore_errors=True)
+            removed += 1
+    try:
+        shutil.rmtree(team_root(path, team_id), ignore_errors=True)
+    except GitError:
+        pass
+    run(path, "worktree", "prune")
+    return removed
+
+
+def cleanup(workdir: str, team_id: str) -> None:
+    """チームを消すとき: このチームの worktree とブランチを片付ける（他のチームのものは触らない・失敗しても止めない）。"""
+    release(workdir, team_id)
+    path = Path(workdir)
+    for name in _team_branches(path, team_id):
+        run(path, "branch", "-D", name)
+    root = wt_root(path)
+    try:
+        if root.is_dir() and not any(root.iterdir()):
+            root.rmdir()
+    except OSError:
+        pass

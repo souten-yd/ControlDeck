@@ -317,9 +317,15 @@ async def csrf_protect(request: Request, call_next):
     #   /llm/   OpenAI互換ゲートウェイ（Bearer APIキーで保護。標準クライアントは
     #           独自ヘッダーを付けられず、Cookieも持たないためCSRFの前提が成立しない）
     #   /companion/device/ コンパニオン機器（Bearer の機器の鍵。Cookie を読まない。画面側 /companion/ は対象のまま）
+    #   /addons/agent-mcp/ の Bearer の呼び出し（司令塔の鍵・担い手の短命 token。Cookie を読まない口。
+    #           Authorization が Bearer で Cookie が無いときだけ。Cookie が付いていれば従来どおり対象。2026-12-05 実使用で 403 になった）
     csrf_exempt = (f"{API}/hooks/", f"{API}/llm/", f"{API}/addon-runtime/", f"{API}/companion/device/")
+    bearer_only = (request.url.path.startswith(f"{API}/addons/agent-mcp/")
+                   and request.headers.get("authorization", "").startswith("Bearer ")
+                   and not request.headers.get("cookie"))
     if request.url.path.startswith("/api/") and request.method in {"POST", "PUT", "PATCH", "DELETE"}:
-        if not request.url.path.startswith(csrf_exempt) and request.headers.get("x-requested-with") != "ControlDeck":
+        if (not request.url.path.startswith(csrf_exempt) and not bearer_only
+                and request.headers.get("x-requested-with") != "ControlDeck"):
             return JSONResponse(status_code=403, content={"detail": "CSRF チェックに失敗しました"})
     response = await call_next(request)
     response.headers.setdefault("X-Content-Type-Options", "nosniff")
