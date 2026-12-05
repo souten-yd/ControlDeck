@@ -1,12 +1,13 @@
 """コンパニオン機器の API。
 
 - 画面側（Cookie のセッション。CSRF あり）: `POST /companion/pairing-codes`（6 桁の番号を出す）・`GET /companion/devices`・
-  `DELETE /companion/devices/{id}`（取り消し）。
+  `DELETE /companion/devices/{id}`（取り消し）・`GET /companion/models`・`PUT /companion/devices/{id}/model`（機器の使う LLM）。
 - 機器側（`Authorization: Bearer cdk_…`。Cookie は見ない。CSRF の対象外）: `/companion/device/*`
   - `POST /pair`（番号 → 鍵。鍵は認証なし・番号が証明）
   - `POST /talk`（録音 → 文字 → 返事 → 読み上げの区切りの数）・`POST /ask`（文字で聞く）
   - `GET /turns/{turn}/speech/{n}`（読み上げの区切り。生 PCM s16le・24 kHz）
   - `GET /status`（時計の画面に出す小さな要約）・`GET /history`
+  - `GET /models`（選べる LLM と今の選択）・`PUT /model`（この機器だけの LLM。一覧にあるものだけ・空で既定）
 """
 from __future__ import annotations
 
@@ -21,7 +22,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.audit import service as audit
-from app.companion import diag, firmware, kgmap, news, service, talk
+from app.companion import diag, firmware, kgmap, llm, news, service, talk
 from app.database import SessionLocal, get_db
 from app.models import CompanionDevice, User
 from app.security.deps import require_permission
@@ -87,6 +88,33 @@ def _known_device(db: Session, device_id: str) -> CompanionDevice:
     if device is None:
         raise HTTPException(status_code=404, detail="機器が見つかりません")
     return device
+
+
+class ModelBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    model: str = Field(default="", max_length=200)
+
+
+@router.get("/models")
+async def list_models(user: User = Depends(require_permission("workflows.run"))):
+    """機器が使える LLM の一覧（画面の機器の行の選択。機器の GET /device/models と同じ部品 companion/llm.choices）。"""
+    return {"models": await llm.choices()}
+
+
+@router.put("/devices/{device_id}/model")
+async def set_device_model(device_id: str, body: ModelBody, request: Request,
+                           user: User = Depends(require_permission("workflows.run")), db: Session = Depends(get_db)):
+    """画面からその機器の使う LLM を決める（持ち主だけ。空で既定へ戻す）。機器の PUT /device/model と同じ検証・監査。"""
+    device = db.get(CompanionDevice, device_id)
+    if device is None or device.user_id != user.id:
+        raise HTTPException(status_code=404, detail="機器が見つかりません")
+    chosen = await llm.validate(body.model)
+    before = device.model
+    device.model = chosen
+    db.commit()
+    audit.record(db, "companion.model.set", user=user, resource_type="companion", resource_id=device.id, request=request,
+                 metadata={"from": before, "to": chosen, "by": "screen"})
+    return {"device": service.device_out(device)}
 
 
 @router.get("/devices/{device_id}/diag")
@@ -236,6 +264,30 @@ async def device_history(ctx: service.DeviceContext = Depends(service.current_de
     return {"messages": await asyncio.to_thread(talk.history, ctx.device.id, ctx.user.id)}
 
 
+@router.get("/device/models")
+async def device_models(ctx: service.DeviceContext = Depends(service.current_device)):
+    """機器が選べる LLM の一覧と今の選択。where=local|cloud。既定（id 空）は手元の LLM の自動。"""
+    items = await llm.choices()
+    chosen = await asyncio.to_thread(llm.current, ctx.device.id)
+    return {"models": items, "current": llm.describe(chosen, items)}
+
+
+@router.put("/device/model")
+async def device_set_model(body: ModelBody, ctx: service.DeviceContext = Depends(service.current_device)):
+    """機器で使う LLM を決める（この機器だけ。一覧にあるものだけ・空で既定へ戻す）。ControlDeck の設定は変えない。監査を残す。"""
+    chosen = await llm.validate(body.model)
+    before = await asyncio.to_thread(llm.current, ctx.device.id)
+    await asyncio.to_thread(llm.save, ctx.device.id, chosen)
+
+    def record() -> None:
+        with SessionLocal() as db:
+            audit.record(db, "companion.model.set", username="(device)", resource_type="companion", resource_id=ctx.device.id,
+                         metadata={"from": before, "to": chosen, "by": "device", "owner": ctx.user.id})
+
+    await asyncio.to_thread(record)
+    return {"current": llm.describe(chosen, await llm.choices())}
+
+
 @router.get("/device/status")
 async def device_status(request: Request, ctx: service.DeviceContext = Depends(service.current_device)):
     """時計の画面に出す小さな要約。ホームの要約（home/summary.build）を再利用し、持ち主の権限で見える分だけ。"""
@@ -262,6 +314,7 @@ async def device_status(request: Request, ctx: service.DeviceContext = Depends(s
         "busy": bool(body.get("busy")), "last_reply": last[:120],
         "unread": await talk.unread(ctx.device.id),
         "speech": await asyncio.to_thread(talk.tts_ready),
+        "model": llm.describe(await asyncio.to_thread(llm.current, ctx.device.id)),
         "key_expires_at": service._aware(ctx.device.expires_at).isoformat(),
     }
 
