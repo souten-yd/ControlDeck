@@ -166,7 +166,7 @@ def test_news_speech_returns_pcm_chunks(admin_client, key, hub, monkeypatch):
     hub()
     spoken = []
 
-    async def synth(text):
+    async def synth(text, *_args, **_kw):
         spoken.append(text)
         return b"\x01\x00" * 50
 

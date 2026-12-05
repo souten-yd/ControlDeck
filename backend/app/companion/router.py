@@ -1,13 +1,15 @@
 """コンパニオン機器の API。
 
 - 画面側（Cookie のセッション。CSRF あり）: `POST /companion/pairing-codes`（6 桁の番号を出す）・`GET /companion/devices`・
-  `DELETE /companion/devices/{id}`（取り消し）・`GET /companion/models`・`PUT /companion/devices/{id}/model`（機器の使う LLM）。
+  `DELETE /companion/devices/{id}`（取り消し）・`GET /companion/models`・`PUT /companion/devices/{id}/model`（機器の使う LLM）・
+  `GET /companion/voices`・`PUT /companion/devices/{id}/voice`（機器の読み上げの声と速さ。試聴は既存の POST /speech/tts）。
 - 機器側（`Authorization: Bearer cdk_…`。Cookie は見ない。CSRF の対象外）: `/companion/device/*`
   - `POST /pair`（番号 → 鍵。鍵は認証なし・番号が証明）
   - `POST /talk`（録音 → 文字 → 返事 → 読み上げの区切りの数）・`POST /ask`（文字で聞く）
   - `GET /turns/{turn}/speech/{n}`（読み上げの区切り。生 PCM s16le・24 kHz）
   - `GET /status`（時計の画面に出す小さな要約）・`GET /history`
   - `GET /models`（選べる LLM と今の選択）・`PUT /model`（この機器だけの LLM。一覧にあるものだけ・空で既定）
+  - `GET /voices`（選べる声・速さの範囲と今の選択）・`PUT /voice`（この機器だけの声・速さ）・`POST /voice/sample`（試しの文を PCM で）
 """
 from __future__ import annotations
 
@@ -22,7 +24,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.audit import service as audit
-from app.companion import diag, firmware, kgmap, llm, news, service, talk
+from app.companion import diag, firmware, kgmap, llm, news, service, talk, voice
 from app.database import SessionLocal, get_db
 from app.models import CompanionDevice, User
 from app.security.deps import require_permission
@@ -114,6 +116,37 @@ async def set_device_model(device_id: str, body: ModelBody, request: Request,
     db.commit()
     audit.record(db, "companion.model.set", user=user, resource_type="companion", resource_id=device.id, request=request,
                  metadata={"from": before, "to": chosen, "by": "screen"})
+    return {"device": service.device_out(device)}
+
+
+class VoiceBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    voice: str | None = Field(default=None, max_length=16)       # None＝変えない・空＝既定
+    speed: float | None = Field(default=None, ge=0, le=10)       # None＝変えない・0＝既定（範囲は voice.validate が見る）
+
+
+@router.get("/voices")
+async def list_voices(user: User = Depends(require_permission("workflows.run"))):
+    """機器が選べる読み上げの声と速さの範囲（画面の機器の行の選択。機器の GET /device/voices と同じ部品 companion/voice）。"""
+    return {"voices": voice.voices(), "speed": voice.speed_info()}
+
+
+@router.put("/devices/{device_id}/voice")
+async def set_device_voice(device_id: str, body: VoiceBody, request: Request,
+                           user: User = Depends(require_permission("workflows.run")), db: Session = Depends(get_db)):
+    """画面からその機器の読み上げの声・速さを決める（持ち主だけ）。機器の PUT /device/voice と同じ検証・監査。"""
+    device = db.get(CompanionDevice, device_id)
+    if device is None or device.user_id != user.id:
+        raise HTTPException(status_code=404, detail="機器が見つかりません")
+    chosen, rate = voice.validate(body.voice, body.speed)
+    before = {"voice": device.voice, "speed": device.speech_rate}
+    if chosen is not None:
+        device.voice = chosen
+    if rate is not None:
+        device.speech_rate = float(rate)
+    db.commit()
+    audit.record(db, "companion.voice.set", user=user, resource_type="companion", resource_id=device.id, request=request,
+                 metadata={"from": before, "to": {"voice": device.voice, "speed": device.speech_rate}, "by": "screen"})
     return {"device": service.device_out(device)}
 
 
@@ -288,6 +321,50 @@ async def device_set_model(body: ModelBody, ctx: service.DeviceContext = Depends
     return {"current": llm.describe(chosen, await llm.choices())}
 
 
+def _voice_limit(ctx: service.DeviceContext) -> None:
+    ok, wait = api_rate_limiter.check("companion-voice", ctx.device.id, 20)
+    if not ok:
+        raise HTTPException(status_code=429, detail="試聴が多すぎます。少し待ってください", headers={"Retry-After": str(wait)})
+
+
+@router.get("/device/voices")
+async def device_voices(ctx: service.DeviceContext = Depends(service.current_device)):
+    """機器が選べる読み上げの声（id・name・short・gender）・速さの範囲と段（steps）・今の選択。先頭（id 空）は全体の既定の声。"""
+    chosen, rate = await asyncio.to_thread(voice.current, ctx.device.id)
+    return {"voices": voice.voices(), "speed": voice.speed_info(), "current": voice.describe(chosen, rate)}
+
+
+@router.put("/device/voice")
+async def device_set_voice(body: VoiceBody, ctx: service.DeviceContext = Depends(service.current_device)):
+    """機器で使う読み上げの声・速さを決める（この機器だけ。一覧にある声・範囲内の速さだけ・空/0 で既定）。ControlDeck の設定は変えない。監査を残す。"""
+    chosen, rate = voice.validate(body.voice, body.speed)
+    before = await asyncio.to_thread(voice.current, ctx.device.id)
+    await asyncio.to_thread(voice.save, ctx.device.id, chosen, rate)
+    after = await asyncio.to_thread(voice.current, ctx.device.id)
+
+    def record() -> None:
+        with SessionLocal() as db:
+            audit.record(db, "companion.voice.set", username="(device)", resource_type="companion", resource_id=ctx.device.id,
+                         metadata={"from": {"voice": before[0], "speed": before[1]}, "to": {"voice": after[0], "speed": after[1]},
+                                   "by": "device", "owner": ctx.user.id})
+
+    await asyncio.to_thread(record)
+    return {"current": voice.describe(*after)}
+
+
+@router.post("/device/voice/sample")
+async def device_voice_sample(body: VoiceBody, ctx: service.DeviceContext = Depends(service.current_device)):
+    """選ぶ前の試聴。声・速さ（保存はしない。省くと今の選択）で短い試しの文を、機器の speech と同じ形（生 PCM s16le・24 kHz）で返す。"""
+    _voice_limit(ctx)
+    chosen, rate = voice.validate(body.voice, body.speed)
+    saved, saved_rate = await asyncio.to_thread(voice.current, ctx.device.id)     # 省いた方は今の選択で鳴らす
+    chosen = saved if chosen is None else chosen
+    rate = saved_rate if rate is None else rate
+    pcm = await talk.synthesize_pcm(voice.SAMPLE_TEXT, None, voice=chosen or None, speed=rate or None)
+    return Response(content=pcm, media_type="application/octet-stream",
+                    headers={"Cache-Control": "no-store", "X-Sample-Rate": str(talk.SPEECH_RATE), "X-Sample-Format": "s16le-mono"})
+
+
 @router.get("/device/status")
 async def device_status(request: Request, ctx: service.DeviceContext = Depends(service.current_device)):
     """時計の画面に出す小さな要約。ホームの要約（home/summary.build）を再利用し、持ち主の権限で見える分だけ。"""
@@ -315,6 +392,7 @@ async def device_status(request: Request, ctx: service.DeviceContext = Depends(s
         "unread": await talk.unread(ctx.device.id),
         "speech": await asyncio.to_thread(talk.tts_ready),
         "model": llm.describe(await asyncio.to_thread(llm.current, ctx.device.id)),
+        "voice": voice.describe(*await asyncio.to_thread(voice.current, ctx.device.id)),
         "key_expires_at": service._aware(ctx.device.expires_at).isoformat(),
     }
 
@@ -426,7 +504,7 @@ async def device_news_speech(article_id: int, n: int = 0, ctx: service.DeviceCon
     pieces = news.chunks_of(await _noesis(news.text_for, article_id))
     if not pieces or not 0 <= n < len(pieces):
         raise HTTPException(status_code=404, detail="読み上げる文がありません")
-    pcm = await talk.synthesize_pcm(pieces[n])
+    pcm = await talk.synthesize_pcm(pieces[n], ctx.device.id)
     return Response(content=pcm, media_type="application/octet-stream",
                     headers={"Cache-Control": "no-store", "X-Chunks": str(len(pieces)), "X-Sample-Rate": str(talk.SPEECH_RATE), "X-Sample-Format": "s16le-mono"})
 
