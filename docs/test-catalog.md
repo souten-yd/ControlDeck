@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 407 ファイル、4519 テスト（目的の未記入 7 ファイル）
+- backend: 407 ファイル、4522 テスト（目的の未記入 7 ファイル）
 - E2E: 197 spec、505 テスト
 
 ## backend（backend/tests）
@@ -3221,6 +3221,9 @@
 - `test_download_quarantines_a_dangerous_file_and_does_not_register`
 - `test_download_refuses_before_fetching_when_hf_says_unsafe`
 - `test_clamav_is_used_only_when_installed`
+- `test_genuine_remote_model_code_is_a_warning_not_a_block`
+- `test_python_with_unrelated_dangerous_calls_is_blocked`
+- `test_existing_files_are_never_moved_to_quarantine`
 
 ### backend/tests/test_maya_probe.py
 
@@ -8056,7 +8059,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 604・試験 5024・目的の未記入 2（ラベル無しの従来の説明 176・対象を書いていない 405）
+- 試験ファイル 604・試験 5027・目的の未記入 2（ラベル無しの従来の説明 176・対象を書いていない 405）
 - 対象が消えた試験（統廃合の候補）: 24 件
 
   - `backend/tests/test_commander_team_defaults.py`: `api:PUT /commander/settings/team-default-values`（api の一覧に無い（消えた・改名した））
