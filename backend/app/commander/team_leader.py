@@ -158,8 +158,22 @@ def _set_status(team_id: str, status: str, reason: str = "", notify: str = "") -
         leader_mcp._mutate(team_id, save)  # noqa: SLF001
     except leader_mcp.ToolError:
         return
+    if status == "done":
+        release_worktrees(team_id)
     if notify_text:
         team_runner._notify([{"title": "Nexarch", "message": notify_text, "notify_kind": "team_finish", "team": team_id}])  # noqa: SLF001
+
+
+def release_worktrees(team_id: str) -> None:
+    """完了（done）したチームの worktree を片付ける。結果のブランチは残す（取り込む・見るのはブランチで足りる）。
+    blocked・stopped・failed は続きがあり得るので片付けない。2026-12-05: 終わったチームの worktree が残り、次のチームの邪魔をした。"""
+    try:
+        team = leader_mcp._read(team_id)  # noqa: SLF001
+        if (team.get("git") or {}).get("enabled") and team.get("workdir"):
+            with leader_mcp._git_lock:  # noqa: SLF001
+                team_git.release(str(team["workdir"]), team_id)
+    except Exception:  # noqa: BLE001 - 片付けの失敗でチームの完了を止めない
+        logger.exception("チームの worktree を片付けられませんでした")
 
 
 def _attempt(team_id: str, ep: dict, text: str, cwd, token: str) -> dict:
@@ -203,6 +217,9 @@ def _finalize(team_id: str) -> None:
                                                                    and finish.get("outcome") == "done" and changes and changes["count"]),
             "landed": landed, "team_branch": info.get("team_branch") or "", "base_branch": info.get("base_branch") or "",
         }
+        kept = teams.outputs_dir(team_id)   # 担い手の成果物（箱の home から写した画像など）。blocked でも残す
+        if kept.is_dir() and any(kept.iterdir()):
+            team["result"]["outputs_dir"] = str(kept)
         if team.get("notify", True) is not False:
             ok = finish.get("outcome") == "done"
             notify = f"Nexarch: チーム『{team['name'][:40]}』" + ("が完了しました" if ok else "が止まりました（結果を見てください）")
@@ -571,6 +588,7 @@ def close(team_id: str, summary: str, *, landed: bool = False) -> dict:
         leader_mcp.add_timeline(team, "finish", "完了: " + text[:150] + (f"（残りの仕事 {len(left)} 件を取り下げ）" if left else ""))
 
     leader_mcp._mutate(team_id, save)  # noqa: SLF001
+    release_worktrees(team_id)
     return leader_mcp._read(team_id)  # noqa: SLF001
 
 

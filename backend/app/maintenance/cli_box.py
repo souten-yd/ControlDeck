@@ -44,6 +44,10 @@ OPS_DEFAULT = "read"
 EGRESS_PORT = 3128            # 箱の中で待つ外向きの proxy のポート（127.0.0.1）
 RELAY_PORT = 18900            # 箱の中で待つ ControlDeck の中継のポート
 STALE_SECONDS = 6 * 3600
+# 箱の HOME のうち、成果物が置かれ得る場所（箱を消す前に保管へ写す）。Codex の画像生成は ~/.codex/generated_images へ書く
+OUTPUT_DIRS = (".codex/generated_images",)
+OUTPUT_KEEP_BYTES = 512 * 1024 * 1024
+OUTPUT_KEEP_FILES = 500
 BRIDGE_DIR = Path(__file__).resolve().parents[1] / "integrations" / "opencode"
 PROFILE_OF = {"claude": "claude", "codex": "codex", "opencode": "opencode"}
 # 箱へ写すログインのファイル（アカウントの設定フォルダからの相対）
@@ -313,6 +317,7 @@ class Run:
     skill_context: dict | None = None
     skill_ids: list[str] = field(default_factory=list)       # この実行に実際に渡したスキル（段 7: 断った宛先・関所の断りを結ぶ）
     extra_hosts: list[str] = field(default_factory=list)     # そのスキルが許可された外への宛先（この実行の proxy にだけ足す）
+    keep_to: Path | None = None   # 箱の HOME に作られた成果物（OUTPUT_DIRS）を、箱を消す前に写す先（チームごとの保管）
     _finished: bool = False
 
     def __post_init__(self) -> None:
@@ -460,6 +465,35 @@ class Run:
                     if os.environ.get(k)}
         return argv, host_env, self.cleanup
 
+    def rescue_outputs(self) -> int:
+        """箱の HOME の成果物（Codex の generated_images など）を keep_to へ写す（箱ごと消えるので、消す前に）。写した数を返す。
+
+        2026-12-05: Codex が作った画像と ZIP が箱の home にだけあり、箱の片付けで全部消えた。シンボリックリンクは写さず、
+        上限（1 実行 {OUTPUT_KEEP_BYTES} バイト・{OUTPUT_KEEP_FILES} 件）を超えた分は写さない。失敗しても片付けは止めない。"""
+        if self.keep_to is None:
+            return 0
+        copied = total = 0
+        for rel in OUTPUT_DIRS:
+            src = self.home / rel
+            if not src.is_dir() or src.is_symlink():
+                continue
+            for item in sorted(src.rglob("*")):
+                try:
+                    if item.is_symlink() or not item.is_file():
+                        continue
+                    size = item.stat().st_size
+                    if copied >= OUTPUT_KEEP_FILES or total + size > OUTPUT_KEEP_BYTES:
+                        log.warning("箱の成果物が上限を超えたので残りは写しません")
+                        return copied
+                    target = self.keep_to / rel / item.relative_to(src)
+                    target.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+                    shutil.copy2(item, target)
+                    copied += 1
+                    total += size
+                except OSError:
+                    continue
+        return copied
+
     def cleanup(self) -> None:
         podman = shutil.which("podman") or "podman"
         subprocess.run([podman, "rm", "-f", "-t", "2", self.name], capture_output=True, timeout=60, check=False)
@@ -480,6 +514,7 @@ class Run:
 
             ledger.record_result(self.cli_id, self.id, self.skill_ids, "blocked" if blocked else "ended")      # 客観の結果: 外への通信を断られたか（成否は仕事の状態・関門から Noesis が読む）
         self._finished = True
+        self.rescue_outputs()
         shutil.rmtree(self.dir, ignore_errors=True)
         if self.dir.exists():     # 箱が作ったマウントの足場（subuid の持ち主）は、箱の uid の名前空間で消す
             subprocess.run([podman, "unshare", "rm", "-rf", str(self.dir)], capture_output=True, timeout=60, check=False)

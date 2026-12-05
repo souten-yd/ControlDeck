@@ -658,9 +658,14 @@ ROUTES: tuple[Route, ...] = (
           "チームリーダーの research(knowledge): ナレッジの検索（公開・AI 利用可の文書だけ。cloud 扱い）",
           ("auth", "confidential"), _o("commander/leader_mcp.py", "knowledge/context.py"), "nexarch"),
     Route("nx-team-worktree-merge", "backend", "workdir", "subprocess",
-          "implement の仕事ごとに git の worktree＋ブランチ（作業場所の .nexarch-wt/ の中）を作り、統合はチームのブランチへ merge --no-ff（競合は abort して implement へ戻す）・「取り込む」は元のブランチへ。shell なし・フックは動かさない",
+          "implement の仕事ごとに git の worktree＋ブランチ（作業場所の .nexarch-wt/<チーム id>/ の中。チームごとに道を分ける）を作り、統合はチームのブランチへ merge --no-ff（競合は abort して implement へ戻す）・「取り込む」は元のブランチへ。shell なし・フックは動かさない",
           ("audit", "path_check"), _o("commander/team_git.py", "commander/leader_mcp.py", "commander/team_leader.py"), "nexarch",
-          "作業フォルダの許可の中だけ・.git/info/exclude へ足す・Nexarch が git init した作業場所は終わりに fast-forward だけ"),
+          "作業フォルダの許可の中だけ・.git/info/exclude へ足す・Nexarch が git init した作業場所は終わりに fast-forward だけ。"
+          "完了（done）で自分の worktree だけ片付けブランチは残す・別のブランチを指す道は使わず作り直す（他のチームのものは消さない）"),
+    Route("nx-team-box-outputs", "backend", "workdir", "file",
+          "担い手の箱（Claude・Codex）の HOME にだけできた成果物（Codex の generated_images）を、箱を消す前にチームの保管（data/ai-commander/team-outputs/<チーム id>/）へ写す",
+          ("path_check", "no_secrets"), _o("maintenance/cli_box.py", "commander/team_runner.py", "commander/teams.py"), "nexarch",
+          "写すのは成果物の場所だけ（ログインの写し・HOME の他は写さない）・シンボリックリンクは写さない・上限つき・チームを消すとき保管も消す"),
     Route("nx-team-assistant-request", "mcp", "board", "mcp",
           "AI アシスタントの会話の OpenCode から、その作業場所で依頼書の下書きのチームを作る（走らせない・利用者が会話のカードで確かめて始める）・"
           "状態・結果と 1 ファイルの差分・伝言/質問への回答/終わったチームへの追加の依頼（CT1・2026-11-29）",

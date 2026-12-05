@@ -9,6 +9,13 @@
 
 ---
 
+## [対応済み] Nexarch の実使用で見つけた 3 件: worktree の道がチームで混ざる・箱の成果物が消える・司令塔の鍵が CSRF で 403（2026-12-05）
+- **起きたこと**: 別リポジトリ（ControlDeckWatchCompanion）を作業場所にして司令塔が 2 チームを続けて動かした。①1 つ目（t30a112a8）が終わった後も `.nexarch-wt/team`・`.nexarch-wt/5` が残り、2 つ目（tb688d817）が同じ道を使って前のブランチを指し、担い手への委任が invalid reference で失敗、blocked で止まった。②2 つ目の担い手（Codex）が箱の home（`data/sandboxes/.cli/<id>/home/.codex/generated_images/`）に作った画像と ZIP が、箱の片付けで全部消えた（`landed: false`）。③司令塔の鍵（Bearer）で `/api/v1/addons/agent-mcp/call` を呼ぶと `X-Requested-With` が無く CSRF で 403。
+- **原因**: ①`team_git` の worktree の道が `.nexarch-wt/team`・`.nexarch-wt/<n>` でチームに依らず、`is_dir()` だけで使い回していた（別のブランチを指していても使う）。完了したチームの worktree を片付ける所も無く、`cleanup` はチームを消すときだけで、しかも `.nexarch-wt/` の全部（他のチームのものも）を消していた。②`cli_box.Run.cleanup` が実行のたびに箱の dir を丸ごと消し、成果物の保管が無かった。③`main.py` の CSRF の除外が hooks・llm・addon-runtime・companion/device だけで、Bearer だけの agent-mcp が入っていなかった。
+- **対処**: ①道を `.nexarch-wt/<チーム id>/{team,<n>}` に。別の場所でそのブランチを出している実在の worktree（旧い道で動いているチーム）はそのまま使い、同じ道が別のブランチを指していたらその worktree だけ作り直す。完了（done・「完了にする」）で `team_git.release`（自分の worktree だけ消す・ブランチは結果として残す）。blocked・stopped・failed は続きがあり得るので消さない。`cleanup` も自分のチームのブランチだけに。②箱を消す直前に `Run.rescue_outputs` が `~/.codex/generated_images` をチームの保管 `data/ai-commander/team-outputs/<チーム id>/task<N>-<run>/` へ写す（担い手の実行・シンボリックリンクは写さない・512MB/500 件の上限・ログインは写さない）。結果に `outputs_dir` を載せ、チームを消すとき保管も消す。箱は実行ごとに使い捨てなので「blocked の間は箱を消さない」にはせず、保管へ写してから消す形にした（箱に鍵・ログインの写しが入るので残さない）。③`/api/v1/addons/agent-mcp/` で Authorization が Bearer かつ Cookie が無いときだけ CSRF の対象外（Cookie が付く・他の口・Bearer 無しは従来どおり 403）。
+- **試験**: `backend/tests/test_nexarch_dogfood_20261205.py`。
+- **担当**: Claude
+
 ## [対応中] 全体実行でだけ揺れる試験の束 その 2（2026-12-05）
 - **経緯**: #967 の続き。台帳に残る揺れを根本原因ごとに束ねた。
 - **束 A（早期に直っていた・閉じた）**: #35・#36・#37（`test_web_crawl`）は `asyncio.sleep` 全体を差し替えて裏の処理の待ち（30 秒など）まで数えていたのが原因。#860 の `crawl_http._sleep` の継ぎ目と `jobs.is_shutting_down` の固定で直っていた。#3・#33・#38・#39・#42・#44・#47・#48・#52・#34 は作業中ブランチの一時の失敗で、main の単独と全体実行で合格。#27・#31（e2e）は main で 7 件全合格。

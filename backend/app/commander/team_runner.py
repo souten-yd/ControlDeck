@@ -315,6 +315,8 @@ def build_launch(member: dict, text: str, cwd: Path, last_file: Path, *,
     try:
         run = cli_box.Run(cli_id, cwd, readonly=readonly or bool(mcp), account_env=account_env or None,
                           skills=skills, skill_context=use_context)
+        if tools_mcp and not readonly:   # 担い手の成果物（画像など）は箱ごと消える前にチームの保管へ写す
+            run.keep_to = teams.outputs_dir(str(tools_mcp["team"])) / f"task{int(tools_mcp['task'])}-{getattr(run, 'id', secrets.token_hex(3))}"
     except (cli_box.BoxError, OSError) as exc:
         raise LaunchError(f"箱を作れません: {exc}") from exc
     try:
