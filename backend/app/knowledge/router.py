@@ -47,7 +47,7 @@ class FindBody(BaseModel):
     query: str = Field(min_length=1, max_length=2000)
     scope: str = Field(default="all", pattern="^(all|general|patents|standards|news)$")
     limit: int = Field(default=10, ge=1, le=30)
-    include_conversations: bool = False
+    include_conversations: bool = False   # 互換のため受けるだけ。会話の資料は横断検索へ出さない（2026-12-05・検索の精度を守る）
     include_superseded: bool = False   # 規格の旧版（現行の要求として使わない）。既定は除く
     include_noesis: bool = True        # Noesis（つないでいれば）の公開の行も 1 回の問いで合わせる（knowledge/federated。守る資料が結果にあるときは問わない）
 
@@ -60,7 +60,7 @@ async def find(body: FindBody, user: User = VIEW):
         for c in store.list_collections():
             if SCOPES[body.scope] and c["shard"] != SCOPES[body.scope]:
                 continue
-            if c["kind"] == "conversation" and not body.include_conversations:
+            if c["kind"] == "conversation":
                 continue
             out.append(c["collection"])
         return out
@@ -71,7 +71,7 @@ async def find(body: FindBody, user: User = VIEW):
 
     types = {"all": unified_search.LOCAL_TYPES, "general": ("paper", "general"), "patents": ("patent",), "standards": ("standard",), "news": ("news",)}[body.scope]
     params = unified_search.Params(q=body.query, types=tuple(types), per_page=body.limit, collections=tuple(collections), consumer="human",
-                                   noesis=False, rerank=False, translate=False, conversations=body.include_conversations, related=True)
+                                   noesis=False, rerank=False, translate=False, conversations=False, related=True)
     found = await unified_search.search(params)
     items = found["items"]
     ranked = [{"ref": i["local_ref"], "title": i["title"], "collection": i["collection"], "sensitivity": i["sensitivity"], "ai_use": "allowed",

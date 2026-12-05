@@ -1808,22 +1808,12 @@ async def _run_chat_job_impl(job: jobs.Job, assistant_id: str, conv_id: str,
                 return {"assistant_message_id": assistant_id}
             if search_history is None:  # deep はここで完結（レポートを content に保存済み）
                 query = str((buf.get("meta") or {}).get("deep_query") or query)   # 確認のあとは元の問いで保存する
-                # レポートを会話コレクションへ登録し、以後の会話・別質問で再利用できるようにする
-                try:
-                    await register_chat_document(conv_id, buf["content"], f"{mode}: {query[:60]}")
-                except Exception:
-                    pass  # 埋め込み未導入等では登録スキップ（本文は保存済み）
+                # レポートは知識の「調査」にだけ残す（会話コレクションへは入れない・2026-12-05 利用者。検索の精度を守る）
                 await asyncio.to_thread(_save_deep_research, conv_id, query, buf)
                 await asyncio.to_thread(checkpoint, True, "completed")
                 await asyncio.to_thread(_maybe_title, conv_id)
                 return {"assistant_message_id": assistant_id}
-            # 検索資料（システム文脈の抜粋）も会話コレクションへ蓄積する
-            try:
-                await register_chat_document(
-                    conv_id, str(search_history[0].get("content") or ""), f"{mode}検索: {query[:60]}",
-                )
-            except Exception:
-                pass
+            # 検索資料の抜粋は会話コレクションへ入れない（今の回の文脈にだけ使う）
             history = search_history
         except asyncio.CancelledError:
             await asyncio.to_thread(checkpoint, True, "canceled", "キャンセルされました")
@@ -1832,7 +1822,7 @@ async def _run_chat_job_impl(job: jobs.Job, assistant_id: str, conv_id: str,
             await asyncio.to_thread(checkpoint, True, "failed", f"{type(e).__name__}: {e}")
             raise
 
-    # 会話コレクション（📎添付・過去の検索資料・レポート）があれば、関連抜粋を文脈に加える。
+    # 会話コレクション（📎添付だけ。答え・検索資料は入れない）があれば、関連抜粋を文脈に加える。
     # 大きい資料は、道具を呼べるモデルには検索の道具を渡し、モデル自身が要るときに探す（chat_tools）
     material_tool: dict | None = None
     if mode == "chat":
@@ -2188,23 +2178,8 @@ async def _run_chat_job_impl(job: jobs.Job, assistant_id: str, conv_id: str,
             buf["content"] = chat_tools.strip_tool_markup(buf["content"])
         emit_stats(final=True)
         await asyncio.to_thread(checkpoint, True, "completed")
-        # 調査系モードは最終回答と参照文献一覧も会話コレクションへ保存し、後続の
-        # 質問・別会話からの再利用（RAG検索）に使えるようにする
-        if mode in ("web", "academic", "research") or web_sources:
-            source_hint = user_query[:60] if user_query else mode
-            try:
-                # AI の回答は「推論」として残す（後の質問で原文の根拠と取り違えない）
-                await register_chat_document(conv_id, buf["content"],
-                                             f"{'web' if web_sources else mode}回答: {source_hint}", basis="model_inference")
-                sources = (buf.get("meta") or {}).get("sources") or []
-                if sources:
-                    lines = [
-                        f"[{s.get('reference_id', '')}] {s.get('title', '')} — {s.get('url', '')}"
-                        for s in sources
-                    ]
-                    await register_chat_document(conv_id, "\n".join(lines), f"参照文献: {source_hint}")
-            except Exception:
-                pass  # 埋め込み未導入等では登録スキップ（回答の保存には影響なし）
+        # 答えと参照文献の一覧は会話コレクションへ入れない（2026-12-05 利用者。会話の答えが検索の精度を落とす）。
+        # 価値のある調査は下の「調査」（auto_save_mode）にだけ残る
         # 調べた答えは、根拠の資料ごと知識の「調査」へ入れる（設定 auto_save_mode: 既定 deep では普通の会話の検索は入れない・all のときだけ入る。守る会話は手元の資料集へ・外へ出ない）
         if web_sources or tool_log:
             try:

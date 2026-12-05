@@ -34,6 +34,7 @@
 #   ./deck.sh knowledge-migrate [--apply] 旧 RAG・ResearchDataHub のデータを統合ナレッジへ取り込む（既定は計画の表示だけ）
 #   ./deck.sh knowledge-rebuild [--apply] ナレッジの作り直し（AI の回答の区別・埋め込み・PDF の取り込み直し。既定は計画の表示）
 #   ./deck.sh knowledge-storage ...  ナレッジの保存先・保存対象・バックアップ（status|add-target|place|backup|verify|restore-to|relocate|move-db）
+#   ./deck.sh knowledge-chat-autosave [--list|--apply]  会話コレクションに溜まった自動登録の文書を数える（既定 dry-run）・--apply でごみ箱へ
 #   ./deck.sh knowledge-import COLLECTION PATH [--format ndjson|csv] [--apply]  ナレッジを一括取り込む（既定は計画の表示だけ）
 #   ./deck.sh knowledge-export COLLECTION PATH [--format ndjson|csv] [--force]  ナレッジを一括書き出す（1 文書ずつ）
 #   ./deck.sh approval ... L2 の承認を依頼する（request|list）。利用者はホーム画面で承認・却下
@@ -890,6 +891,12 @@ cmd_knowledge_storage() {
   exec "$VENV/bin/python" -m app.knowledge.storage_cli "$@"
 }
 
+cmd_knowledge_chat_autosave() {
+  check_root; check_python; ensure_venv
+  cd "$REPO_ROOT/backend"
+  exec "$VENV/bin/python" -m app.knowledge.chat_autosave_cleanup "$@"
+}
+
 cmd_knowledge_import() {
   check_root; check_python; ensure_venv
   cd "$REPO_ROOT/backend"
@@ -1135,6 +1142,7 @@ case "${1:-start}" in
   ui-review) shift; cmd_ui_review "$@" ;;
   knowledge-migrate) shift; cmd_knowledge_migrate "$@" ;;
   knowledge-storage) shift; cmd_knowledge_storage "$@" ;;
+  knowledge-chat-autosave) shift; cmd_knowledge_chat_autosave "$@" ;;
   knowledge-import) shift; cmd_knowledge_import "$@" ;;
   knowledge-export) shift; cmd_knowledge_export "$@" ;;
   knowledge-rebuild) shift; cmd_knowledge_rebuild "$@" ;;
