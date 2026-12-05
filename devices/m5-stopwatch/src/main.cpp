@@ -717,6 +717,9 @@ void setup() {
   c.internal_spk = true;
   c.output_power = false;
   M5.begin(c);
+  // 電源の緑のライトを消す（利用者 2026-12-05「電源の緑のライト消せるか」）。M5Unified は StopWatch の起動で
+  // M5PM1 の LED_EN を入れる（Power_Class.inl）。充電の表示が別の部品で直に光る場合はここでは消えない。
+  M5.Power.M5pm1.setLedEnLevel(false);
   M5.Display.setBrightness(140);
   cv.setColorDepth(16);
   cv.setPsram(true);
