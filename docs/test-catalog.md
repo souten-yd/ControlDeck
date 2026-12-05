@@ -3,8 +3,8 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 407 ファイル、4522 テスト（目的の未記入 7 ファイル）
-- E2E: 197 spec、505 テスト
+- backend: 411 ファイル、4561 テスト（目的の未記入 7 ファイル）
+- E2E: 198 spec、509 テスト
 
 ## backend（backend/tests）
 
@@ -587,6 +587,22 @@
 - `test_claim_returns_a_compact_view_with_the_token`
 - `test_claim_extend_transition_and_errors`
 - `test_tool_definitions_match_the_tool_names`
+
+### backend/tests/test_board_pitfalls.py
+
+目的: 目的: つまずきの台帳（board/pitfalls.py）の ControlDeck 側 — 指紋・出来事の集め方・関所・送り・引き方（道具 board_pitfalls・関門の添え書き）・再発率（dev-metrics の列）を守る。 評価: ①指紋は実行ごとに変わる部分（数・パス・時刻・ID・引用）に依らず、違う原因では変わる ②関門・試験の台帳・訂正・マージ後の直しが出来事＋直しになり、揺れ（flaky）は数えない ③30 分以内の連続は 1 件にまとめる・同じ出来事は再集計しても増えない（uid が決まっている・送り箱が重複を入れない） ④秘密らしい値・守る資料の指紋は送り箱に入れない ⑤引く道具は最大 5 行・直し方つき・信頼しない資料の印・Noesis に届かなくても失敗で止めない ⑥再発率（既知の指紋が再び出た割合・直した後の再発）が週ごとに出る。 対象: file:backend/app/board/pitfalls.py, file:backend/app/board/pitfalls_tick.py, file:backend/app/board/tools.py, file:backend/app/maintenance/dev_metrics.py, route:mcp-board 根拠: docs/PLAN-board-and-skills.md の 3.2・6.4・段 2（過去 1 か月分を取り込み、再発率が出る）。外へ通信しない（Noesis は偽物）。
+
+- `test_fingerprint_ignores_volatile_parts_but_not_the_cause`
+- `test_gate_failure_then_pass_becomes_occurrence_and_fix`
+- `test_ledger_failures_skip_flaky_and_link_fixed_commit`
+- `test_events_and_post_merge_fixes`
+- `test_ingest_goes_through_outbox_once_and_guard`
+- `test_ingest_while_noesis_is_down_keeps_in_outbox`
+- `test_pitfalls_tool_returns_lines_with_fix_and_untrusted_mark`
+- `test_pitfalls_tool_when_noesis_unreachable`
+- `test_gate_hint_only_for_known_matches`
+- `test_weekly_metric_columns_and_known_rate`
+- `test_tick_runs_once_per_interval`
 
 ### backend/tests/test_book_detail_progress.py
 
@@ -2365,6 +2381,7 @@
 - `test_strata_judgement`
 - `test_variants_and_params`
 - `test_official_first_with_ordered_placements_and_derivatives_below`
+- `test_uncensored_models_of_unknown_makers_are_hidden` — 目的: 無検閲（uncensored・abliterated・heretic）の派生は、白名単の作り手のものだけが検索結果に出ること。
 - `test_derivatives_can_be_excluded_and_tts_hidden_by_default`
 - `test_runtime_strata_keeps_only_rows_with_strata_placement`
 - `test_pagination_follows_cursor`
@@ -2668,6 +2685,27 @@
 - `test_standards_shard_is_refused_for_bulk_import_and_export` — 規格の分野のコレクションは一括で出し入れしない（購入した規格はライセンスの判定を通る PDF の取り込みだけ）。
 - `test_csv_field_limit_is_not_restored_mid_import` — 1 セルの上限はモジュールで一度だけ上げ、取り込みのあとも下げない（同時の取り込みの途中で戻さない）。
 
+### backend/tests/test_knowledge_collection_groups.py
+
+目的: Knowledge の置き場所（コレクション）の一覧を、利用者に分かるカテゴリのまとまりで返すこと（knowledge/collection_groups.py・GET /knowledge/collections）。 目的: - 内部の名前（books・patent-sources・chat-<会話ID> …）を、本・特許・規格・調査・Deep Research・自分で作った置き場・会話・その他のカテゴリと表示名へ振り分ける。 名前の規則 → meta（kind・分野）の順で決め、分からないものは「その他」。会話の置き場は会話の題名で出し、会話が消えていれば「消えた会話（日付）」で置き場は残す。 - API の既存の項目（collection・documents・chunks …）は消さず、category・category_label・label を足すだけ。データは動かさない・消さない。 評価: 純粋な分類は表で確かめ、API は隔離した data に作り物の置き場と会話を作って確かめる。LLM・埋め込みは呼ばない。 対象: feature:knowledge, api:GET /api/v1/knowledge/collections, file:backend/app/knowledge/collection_groups.py 根拠: 2026-12-05 利用者「books・chat-… と内部の名前のまま並び何が何だか分からない。特許は特許でまとめて、調査・Deep Research・規格とカテゴリごとに。会話は『会話』という文言で残して」。
+
+- `test_classify_each_kind_and_unknown_goes_to_other`
+- `test_conversation_by_name_or_kind_and_every_category_has_a_heading`
+- `test_annotate_uses_the_conversation_title_or_marks_a_gone_conversation`
+- `test_api_returns_category_and_label_and_keeps_existing_fields`
+
+### backend/tests/test_knowledge_collection_trash.py
+
+目的: 置き場（コレクション）ごとの削除もごみ箱を通ること（trash.trash_collection・DELETE /knowledge/collections/{name}・POST …/restore）。 目的: - 利用者が作った置き場を消すと中身は 30 日間ごみ箱に入り（置き場の行は消える）、戻すと同じ名前・設定・中身で作り直される。30 日後の掃除で本当に消える。 - 本・規格のような決まった置き場は、置き場そのものを残して中身だけをごみ箱へ入れる（消えない）。規格・守る資料も同じ後始末で、判定シートの記録（meta.policy）は戻すと残っている。 - 消す前の確認が、消える件数と種類（本・守る資料・規格）を返す。ニュースの置き場・ごみ箱の予約名は消せない。監査に件数だけ残り、題名は残らない。 評価: 隔離した data に作り物の文書を直接入れ、関数と API の応答を確かめる（時計は now を渡して進める）。LLM・埋め込みは呼ばない。 対象: feature:knowledge, api:DELETE /api/v1/knowledge/collections/{name}, api:POST /api/v1/knowledge/collections/{name}/restore, file:backend/app/knowledge/trash.py 根拠: 2026-12-05 利用者「置き場を全部削除したら本（11,922 チャンク）が完全に消えた。データベースとしては不具合では？」。
+
+- `test_deleting_a_user_collection_moves_contents_to_trash_and_restore_recreates_it`
+- `test_thirty_days_later_the_sweep_really_deletes_but_not_before`
+- `test_fixed_collections_stay_and_only_contents_go_to_trash_standards_included`
+- `test_preview_counts_books_protected_and_standards_without_writing`
+- `test_preview_counts_documents_not_chunks`
+- `test_news_and_reserved_names_are_refused`
+- `test_api_preview_delete_restore_and_audit_keep_titles_out`
+
 ### backend/tests/test_knowledge_documents.py
 
 目的: 文書を単位にした RAG（書誌の関係・全文か骨格・規格・PDF・AI アシスタントの道具）。 目的: - 特許・規格は文書を単位に探し、入るなら全文、入らなければ骨格（要約・請求項・適用範囲・引用規格）と該当箇所を 元の順で渡すこと。reranker の上位 k 件で文書の中身を削らないこと。 - 公報番号・規格番号で書誌の関係（引用する・引用される・別の版）を結び、検索で 1 hop 広げること。 - 規格は条項で分割し、番号で引け、利用判定で本文の保存・AI 利用を止めること。旧版を現行にしないこと。 - PDF からページの文章・図のページの画像・原本を保存し、ページを locator に持つこと。 - AI アシスタントの道具は、cloud のモデルへ機密・AI 利用の許されない規格を渡さないこと。 根拠: 2026-11-21 利用者「特許・規格は書誌全体が関係する。上位何件に絞れない。コンテキストが十分なら全文を入れて回答」 「PDF から画像・文章・波形グラフ・表を抽出して記録し、体系的に引き出す規格検索」。docs/research-patent-standards-rag.md。
@@ -2823,12 +2861,12 @@
 
 ### backend/tests/test_knowledge_trash.py
 
-目的: 資料を選んで消す（ごみ箱つき）: DELETE /knowledge/documents/{ref}・POST …/documents/delete|restore・GET /knowledge/trash。 目的: 消した文書が、一覧・検索（find・/search・番号）・AI の文脈・Noesis の同期の候補から消えること。7 日間はごみ箱から戻せ、 戻すと元どおり（断片・検索）に見えること。7 日後の掃除で本当に消え（断片・埋め込み・索引・使う文書の無い原本の blob）、 ほかの文書が使う blob は残ること。守る資料も同じに消せること。権限の無い人は消せないこと。監査に件数と ref だけが残り題名は残らないこと。 評価: 隔離した data に文書を直接入れ、trash.py の関数と API の応答を確かめる（時計は now を渡して進める）。 対象: feature:knowledge, api:DELETE /api/v1/knowledge/documents/{ref}, api:POST /api/v1/knowledge/documents/delete, file:backend/app/knowledge/trash.py 根拠: 2026-12-02 利用者「資料について、一般の項目は全て削除して。各資料選択して削除できる機能をつけて」。元に戻せる期間は 7 日。
+目的: 資料を選んで消す（ごみ箱つき）: DELETE /knowledge/documents/{ref}・POST …/documents/delete|restore・GET /knowledge/trash。 目的: 消した文書が、一覧・検索（find・/search・番号）・AI の文脈・Noesis の同期の候補から消えること。30 日間はごみ箱から戻せ、 戻すと元どおり（断片・検索）に見えること。30 日後の掃除で本当に消え（断片・埋め込み・索引・使う文書の無い原本の blob）、 ほかの文書が使う blob は残ること。守る資料も同じに消せること。権限の無い人は消せないこと。監査に件数と ref だけが残り題名は残らないこと。 評価: 隔離した data に文書を直接入れ、trash.py の関数と API の応答を確かめる（時計は now を渡して進める）。 対象: feature:knowledge, api:DELETE /api/v1/knowledge/documents/{ref}, api:POST /api/v1/knowledge/documents/delete, file:backend/app/knowledge/trash.py 根拠: 2026-12-02 利用者「資料について、一般の項目は全て削除して。各資料選択して削除できる機能をつけて」。元に戻せる期間は 7 日→2026-12-05 に 30 日へ（置き場ごと消した事故のあと）。
 
 - `test_trashed_documents_vanish_from_list_search_and_identifier`
 - `test_restore_brings_back_chunks_and_search`
 - `test_restore_recreates_missing_collection_and_reports_ext_id_conflict`
-- `test_sweep_deletes_after_seven_days_only`
+- `test_sweep_deletes_after_thirty_days_only`
 - `test_purge_removes_unshared_blob_and_keeps_shared_one`
 - `test_noesis_candidates_exclude_trashed_so_retract_picks_them_up`
 - `test_protected_documents_delete_the_same_way`
@@ -3363,11 +3401,13 @@
 
 ### backend/tests/test_model_catalog_models.py
 
-目的: 目的: Models の目録（系列 → 検閲あり／無検閲 → 量子化。容量・必要メモリ・載るか）を、ランタイム本体の目録の 実データで確かめる。 根拠: 2026-11-28 利用者「目録はまず大きな種類（Qwen・Hy4・Inkling など）を選ばせ、検閲・無検閲、量子化を選べる ように。載るかどうかと容量を調査して、Strata・Maya・Radiance それぞれの目録を作って。Maya は DeepSeek・GLM・ （Tencent の）Hy4 など。llama.cpp は目録をやめて従来のファイル選択に戻す」。調査は docs/research-model-catalog-20261128.md。 試験データ: tests/fixtures/strata-catalog-0.2.23.json（本番の Strata 0.2.23 の `Catalog().rows()`）・ tests/fixtures/maya-catalog-1.1.84.json（本番の Maya 1.1.84 の probe）。
+目的: 目的: Models の目録（系列 → 検閲あり／無検閲 → 量子化。容量・必要メモリ・載るか）を、ランタイム本体の目録の 実データで確かめる。 根拠: 2026-11-28 利用者「目録はまず大きな種類（Qwen・Hy4・Inkling など）を選ばせ、検閲・無検閲、量子化を選べる ように。載るかどうかと容量を調査して、Strata・Maya・Radiance それぞれの目録を作って。Maya は DeepSeek・GLM・ （Tencent の）Hy4 など。llama.cpp は目録をやめて従来のファイル選択に戻す」。調査は docs/research-model-catalog-20261128.md。 試験データ: tests/fixtures/strata-catalog-0.2.27.json（本番の Strata 0.2.27（control 0.1.74.4） の `Catalog().rows()`）・ tests/fixtures/maya-catalog-1.1.84.json（本番の Maya 1.1.84 の probe）。
 
 - `test_llama_has_no_catalog` — llama.cpp は目録をやめた（手元のファイルを選んで登録する）。
 - `test_strata_families_come_from_strata_itself` — Strata の系列は本体の目録から: Hy4-Flash・Inkling・Ornith・Gyro を含む。NVIDIA だけの NVFP4 と提供終了は出さない。
-- `test_strata_uncensored_variants_sit_in_the_same_family` — 無検閲版は同じ系列のカードの中（検閲あり／無検閲を切り替える）。必要メモリと判定は公式の同じ量子化から。
+- `test_strata_uncensored_variants_are_whitelisted_makers_in_the_same_family` — 目的: Strata の無検閲版が白名単の作り手（huihui-ai）の GSQ-RCO だけで、同じ系列のカードの中に出ること。
+- `test_strata_lists_qwen4_and_ling_from_the_live_catalog` — 目的: Strata 0.2.26 の Qwen4-35B-A3B（.strata 3 段と Unsloth の GGUF 3 種）と 0.2.25 の Ling-3.2-Air が登録画面に出ること。
+- `test_every_uncensored_row_is_from_a_whitelisted_maker` — 目的: どのランタイムの目録でも、無検閲の行の repo の作り手が白名単にあること（外は出さない）。
 - `test_maya_families_come_from_maya_itself` — Maya は本体の probe から: GLM・DeepSeek・MiniMax・Hy4。Derisked は GLM の無検閲。未公開は選べない。登録済みを出す。
 - `test_radiance_lists_text_models_with_sizes` — Radiance は作者の文章の LLM（画像・動画・音楽は載せない）。大きさは HF の一覧の値・載るかは VRAM と比べる。
 - `test_user_text_has_no_developer_notes` — 利用者向けの文（系列名・説明・量子化の名前）に、引数・環境変数・内部の経路を出さない。
@@ -3377,7 +3417,7 @@
 - `test_details_reads_sizes_once_and_marks_missing` — Radiance の行は開いたときに HF の一覧で取得済みかを見る（24 時間覚える）。HF に無いファイルは選べない印。
 - `test_details_reports_downloaded` — 取得先に HF と同じ大きさのファイルがそろっていれば取得済みと登録の入口を返す。足りなければ返さない。
 - `test_details_do_not_touch_network_for_rows_runtimes_fetch_themselves` — Strata が初回の起動で取る行・Maya の行は、本体の値を使い HF を読まない。
-- `test_acquire_uses_listed_files_for_the_inkling_heretic` — 目録にファイル名を書いた行（Inkling の無検閲版は本体と DSpark の 2 つ）は、そのファイルを取る（DSpark を漏らさない）。
+- `test_acquire_uses_listed_files_for_the_inkling_abliterated` — 目録にファイル名を書いた行（huihui-ai の Inkling の GSQ-RCO）は、その 1 ファイルだけを取る（mmproj・他の量子化を漏らさない）。
 
 ### backend/tests/test_model_choice.py
 
@@ -5312,6 +5352,24 @@
 - `test_opencode_config_carries_data_class_header_only_when_given`
 - `test_clean_config_bounds`
 
+### backend/tests/test_runpod_eval.py
+
+目的: RunPod の「試しに動かす（評価）」と、目録の小さな GPU の行・GPU の選択の試験。 目的: (1) 小さなモデル（4B・14B FP8・埋め込み 0.6B）の行が重みの計算値つきで目録にあり、「試しに動かす」の対象（必要 VRAM 24 GB 以下）になる。大きい行は対象外 (2) 行・見積りに必要 VRAM を満たす GPU の候補（安い順・在庫つき）が出て、gpu_id で選ぶとその GPU で作る。足りない・知らない GPU は作らない (3) 評価は 起こす→1 回推論→速さ（tok/s）・起動までの秒・費用を記録→削除 を 1 操作で行い、履歴に残る。成功・推論失敗・起動失敗・削除失敗のどれでも作った Pod が残らない（削除の失敗は結果に出す） (4) 守り: confirm なしでは始めない・1 回の上限（既定 0.5 ドル）を超える構成は作らない・同時に 2 つは動かさない・区分は public 固定（1 日の上限・同時 Pod 数は prepare の中） (5) チームの担い手にできるのはチャットの行だけ 根拠: 2026-12-05 利用者「RunPod はもっと小さな GPU で評価できるように」。RunPod の API は全部模擬（httpx.MockTransport）。本物の API・お金のかかる操作は呼ばない。 対象: feature:ai-gateway, api:POST /api/v1/runpod/catalog/eval, file:backend/app/models_mgmt/runpod_eval.py
+
+- `test_small_models_are_in_the_catalog_with_computed_weights_and_sources`
+- `test_plan_lists_gpu_options_cheapest_first_with_availability`
+- `test_chosen_gpu_is_used_and_unknown_or_too_small_gpu_is_refused`
+- `test_team_model_must_be_a_chat_row`
+- `test_eval_runs_once_records_speed_seconds_cost_and_deletes_the_pod`
+- `test_eval_embedding_reports_dimensions_without_made_up_speed`
+- `test_eval_failure_still_leaves_no_pod`
+- `test_eval_delete_failure_is_reported_not_hidden`
+- `test_eval_refuses_over_per_run_limit_and_big_rows_before_creating`
+- `test_eval_respects_daily_limit_and_pod_slots`
+- `test_start_needs_confirm_and_runs_one_at_a_time_in_background`
+- `test_eval_api_is_audited_and_history_is_readable`
+- `test_eval_cost_is_rate_times_elapsed_seconds`
+
 ### backend/tests/test_runpod_lifecycle.py
 
 目的: RunPod の「準備から片付けまで」（作成・削除・お任せ）の試験。 目的: (1) 作った物に cd- の印と記録が付き、**削除・自動削除は ControlDeck が作った物だけ**（利用者が RunPod で作った物は force_foreign が要る） (2) 費用の守りが backend で掛かる: 見込み額が今日の残りを超えれば断る・同時の Pod の数・止まったまま N 時間の Pod は削除・Serverless の worker 最小は 0 固定 (3) 環境変数に ControlDeck・ゲートウェイ・RunPod の鍵を入れさせない (4) お任せの判断（形・GPU・上限・片付け）: 短い推論は Serverless・30 分以上は Pod・必要 VRAM を満たす最安・在庫なしは次・上限に収まらなければ作らない・ 守る区分の資料は送り先を選ぶ段で断る・作った endpoint は推論ノードに登録され、消せば外れる (5) 全操作が監査に残り、鍵・環境変数の値は残らない 根拠: 2026-12-04 利用者「Pod を作ったり…準備を丸々やってほしい／ユーザは RunPod の操作を一切せずに ControlDeck からいい感じに操作したい」。1 日 5 ドルの上限が最優先。 RunPod の API は模擬（httpx.MockTransport）。実際の RunPod へは呼ばない（鍵が無い・費用がかかる）。 対象: feature:ai-gateway, api:POST /api/v1/runpod/pods, file:backend/app/models_mgmt/runpod_lifecycle.py
@@ -5852,6 +5910,7 @@
 - `test_nvidia_only_family_is_hidden_without_nvidia` — NVIDIA の無い PC では nvfp4 を画面に出さない。目録自体からは消さない。
 - `test_fit_compares_memory_estimate_with_ram_plus_vram` — 「載る／ぎりぎり／載らない／不明」が RAM+VRAM と目安の比べで決まる。
 - `test_api_payload_shape_and_sync_endpoint` — 目録 API が画面に必要な形を返し、同期 endpoint で event loop を塞がない。
+- `test_qwen4_and_ling_are_registerable_and_unwhitelisted_uncensored_is_hidden` — 目的: Strata 0.2.26 の Qwen4-35B-A3B と 0.2.25 の Ling-3.2-Air が登録できる系列で、白名単の外の無検閲（OrcaRouter）は画面に出ないこと。
 
 ### backend/tests/test_strata_gateway.py
 
@@ -7148,9 +7207,17 @@
 - 本: 空のときは説明と「本を入れる」が出て、端末のファイルを送れる（${width}px）
 - 本: エキスパートではサーバーのパスでも入れられる（${width}px）
 
+### frontend/e2e/knowledge-collection-groups.spec.ts
+
+目的: Knowledge › 入れる › 置き場所（コレクション）: カテゴリの見出しごとにまとまること・置き場の削除がごみ箱を通ること。 目的: 内部の名前（books・chat-<会話ID>）のまま並ばず、本・特許・規格・調査・自分で作った置き場・会話・その他の見出し（件数つき）にまとまり、 表示名は利用者の言葉（books→本。会話は題名、消えた会話は「消えた会話（日付）」）で出ること。会話のまとまりは普段は畳まれ、開けること。 内部の名前はエキスパートのときだけ出ること。消すときの確認が件数と種類（本・守る資料・規格）を出し、決まった置き場は 「中身をごみ箱へ」（置き場は残る）、自分で作った置き場は「削除する」になること。1280px と 320px で横にはみ出さないこと。 評価: 一覧・確認・削除の API を作り物の応答に差し替えて画面を確かめる（分類と削除の本物は backend/tests/test_knowledge_collection_groups.py・test_knowledge_collection_trash.py）。 GROUPS_PHOTO_DIR を渡すと、各画面の写真をそこへ撮る。 対象: feature:knowledge, api:GET /api/v1/knowledge/collections, api:DELETE /api/v1/knowledge/collections/{name}, file:frontend/src/features/knowledge/CollectionGroups.tsx 根拠: 2026-12-05 利用者「books・chat-… と内部の名前のまま並び何が何だか分からない。カテゴリごとにまとめて」「置き場を全部消したら本が完全に消えた」。 */
+
+- 置き場所はカテゴリの見出しごとにまとまり、会話は畳まれている（${width}px）
+- エキスパートでは内部の名前が小さく出る
+- 消す確認が件数と種類を出し、決まった置き場は中身だけ・自分の置き場は削除になる
+
 ### frontend/e2e/knowledge-delete.spec.ts
 
-目的: Knowledge › 資料: 資料を選んで消す・ごみ箱から戻す。 目的: 「選ぶ」か長押しで複数選択でき、「消す（n 件）」で確かめの小窓（件数・7 日間は戻せる）が出ること。消すと一覧から外れ、 ごみ箱（エキスパート）に入り、「戻す」で一覧へ戻ること。同じ公報のまとめの行は、消す写しを選べること（既定は全部）。 「この分類を全部選ぶ」で、ページに関係なく全部が選ばれること。詳細の「…」から 1 件を消せること。 390・320・1280px で横にはみ出さないこと。 評価: 一覧・消す・戻す・ごみ箱の API を状態つきの差し替えで確かめる（本物の削除は backend/tests/test_knowledge_trash.py）。 DELETE_PHOTO_DIR を渡すと、各画面の写真をそこへ撮る。 対象: feature:knowledge, api:POST /api/v1/knowledge/documents/delete, file:frontend/src/features/knowledge/library/DeleteDocs.tsx 根拠: 2026-12-02 利用者「資料について、一般の項目は全て削除して。各資料選択して削除できる機能をつけて」。 */
+目的: Knowledge › 資料: 資料を選んで消す・ごみ箱から戻す。 目的: 「選ぶ」か長押しで複数選択でき、「消す（n 件）」で確かめの小窓（件数・30 日間は戻せる）が出ること。消すと一覧から外れ、 ごみ箱（エキスパート）に入り、「戻す」で一覧へ戻ること。同じ公報のまとめの行は、消す写しを選べること（既定は全部）。 「この分類を全部選ぶ」で、ページに関係なく全部が選ばれること。詳細の「…」から 1 件を消せること。 390・320・1280px で横にはみ出さないこと。 評価: 一覧・消す・戻す・ごみ箱の API を状態つきの差し替えで確かめる（本物の削除は backend/tests/test_knowledge_trash.py）。 DELETE_PHOTO_DIR を渡すと、各画面の写真をそこへ撮る。 対象: feature:knowledge, api:POST /api/v1/knowledge/documents/delete, file:frontend/src/features/knowledge/library/DeleteDocs.tsx 根拠: 2026-12-02 利用者「資料について、一般の項目は全て削除して。各資料選択して削除できる機能をつけて」。 */
 
 - 資料を選んで消す・ごみ箱から戻す（${width}px）
 - 同じ公報のまとめの行は、消す写しを選べる・この分類を全部選ぶ・詳細の「…」から消す（390px）
@@ -7302,7 +7369,7 @@
 
 ### frontend/e2e/model-add.spec.ts
 
-目的: 目的: Models の「モデル登録」の目録（系列 → 検閲あり／無検閲 → 量子化。容量・メモリ・載るか）を、本番と同じ 目録のデータ（fixtures/model-catalog-20261128.json。backend の api_payload を、本番から読んだ Strata 0.2.23 の 目録・Maya 1.1.84 の probe と本番の PC の RAM・VRAM で組み立てたもの）で確かめる。 根拠: 2026-11-28 利用者「目録はまず大きな種類（Qwen・Hy4・Inkling など）を選ばせ、検閲・無検閲、量子化を選べる ように。載るかどうかと容量を調査して目録を作って。llama.cpp は目録をやめて従来のファイル選択に戻す」。
+目的: 目的: Models の「モデル登録」の目録（系列 → 検閲あり／無検閲 → 量子化。容量・メモリ・載るか）を、本番と同じ 目録のデータ（fixtures/model-catalog-20261205.json。backend の api_payload を、本番から読んだ Strata 0.2.27 の 目録・Maya 1.1.84 の probe と本番の PC の RAM・VRAM で組み立てたもの）で確かめる。 根拠: 2026-11-28 利用者「目録はまず大きな種類（Qwen・Hy4・Inkling など）を選ばせ、検閲・無検閲、量子化を選べる ように。載るかどうかと容量を調査して目録を作って。llama.cpp は目録をやめて従来のファイル選択に戻す」。
 
 - Strata: 系列 → 通常／無検閲 → 量子化（${width}px ${scheme}）
 - Maya: GLM・DeepSeek・MiniMax・Hy4 を取得して登録（${width}px ${scheme}）
@@ -7646,6 +7713,7 @@
 - RunPod の目録 ${label}px: 構成と単価が並び、用意するは見積りを確かめてから
 - RunPod の目録 ${label}px（エキスパート）: 選び方の細則・出典・ライセンスが開く
 - Nexarch ${label}px: 区分が決まっていないチームでは RunPod を選べない（理由が出る）
+- RunPod の小さなモデル ${label}px: GPU を選べて、試しに動かすの結果（秒・速さ・費用・削除）が出る
 
 ### frontend/e2e/runpod-cost.spec.ts
 
@@ -8059,8 +8127,8 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 604・試験 5027・目的の未記入 2（ラベル無しの従来の説明 176・対象を書いていない 405）
-- 対象が消えた試験（統廃合の候補）: 24 件
+- 試験ファイル 609・試験 5070・目的の未記入 2（ラベル無しの従来の説明 177・対象を書いていない 405）
+- 対象が消えた試験（統廃合の候補）: 25 件
 
   - `backend/tests/test_commander_team_defaults.py`: `api:PUT /commander/settings/team-default-values`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_commander_team_defaults.py`: `api:GET /commander/settings/team-default-values`（api の一覧に無い（消えた・改名した））
@@ -8082,6 +8150,7 @@
   - `backend/tests/test_runpod.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
   - `backend/tests/test_runpod_auto.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
   - `backend/tests/test_runpod_catalog.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
+  - `backend/tests/test_runpod_eval.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
   - `backend/tests/test_runpod_lifecycle.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
   - `frontend/e2e/runpod-catalog.spec.ts`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
   - `frontend/e2e/settings-ux-shots.spec.ts`: `route:/settings`（route の一覧に無い（消えた・改名した））
@@ -8098,18 +8167,18 @@
 | `apps` | 8 | 5 |
 | `assistant` | 6 | 44 |
 | `auth-access` | 16 | 47 |
-| `board` | 0 | 1 |
+| `board` | 0 | 2 |
 | `diagnostics` | 3 | 13 |
 | `features-registry` | 10 | 19 |
 | `files` | 2 | 6 |
 | `github` | 0 | 1 |
 | `hardware-tuning` | 1 | 6 |
-| `knowledge` | 18 | 56 |
+| `knowledge` | 21 | 56 |
 | `llm-gateway` | 3 | 7 |
 | `logs` | 2 | 0 |
 | `memory` | 0 | 0 |
-| `models` | 15 | 93 |
-| `news` | 1 | 27 |
+| `models` | 15 | 94 |
+| `news` | 1 | 28 |
 | `nexarch` | 5 | 36 |
 | `opencode` | 3 | 29 |
 | `patents` | 0 | 10 |
@@ -8117,7 +8186,7 @@
 | `project-lab` | 5 | 15 |
 | `remote` | 2 | 3 |
 | `route-map` | 0 | 1 |
-| `self-update` | 4 | 91 |
+| `self-update` | 4 | 92 |
 | `settings` | 2 | 15 |
 | `shell` | 3 | 1 |
 | `skills` | 1 | 7 |
