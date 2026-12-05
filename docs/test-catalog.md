@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 415 ファイル、4628 テスト（目的の未記入 7 ファイル）
+- backend: 416 ファイル、4638 テスト（目的の未記入 7 ファイル）
 - E2E: 199 spec、511 テスト
 
 ## backend（backend/tests）
@@ -5116,6 +5116,21 @@
 - `test_edit_sections_rejects_dropped_citations` — 目的: 最後の編集が出典の印を落とした章は採らない（出典つきの文の割合が下がるのを防ぐ・12/03 の評価）。
 - `test_not_checked_numbers_are_not_ungrounded_but_counted_as_unchecked` — 目的: 時間切れで照合していない数値を「根拠の無い数値」として外さない（12/04 B0）。評価: not_found は外す対象・not_checked は別に数える。
 
+### backend/tests/test_research_scale_roles.py
+
+目的: DeepResearch 段 5「規模と役割」（設定 dr_scale・dr_roles・dr_plan_confirm）。 目的: 問いの種類で調べる量が変わる（簡単は小さく・数値の多い技術は多く）・段ごとに別のモデルを使い、失敗なら今のモデルでやり直す・ 守る資料ではローカルでないモデルを外す・計画の確認で続ける／直す／やめるが分かれる・段の名前と LLM の呼び出し数が残ること。 フラグ切（既定）では今までと同じ。 評価: 模擬の LLM・検索・取得だけ（外へは出ない）。規模の値は表どおり、役割は呼び出し先の記録で確かめる。 対象: file:backend/app/workflows/research_scale.py, file:backend/app/workflows/research_roles.py, file:backend/app/workflows/research_plan_confirm.py, file:backend/app/workflows/deep_research.py 根拠: docs/PLAN-deepresearch-product-level.md 段 5（基準値で 1 問平均 27 分・LLM 244 回。簡単な問いを小さくして時間を減らす）。
+
+- `test_kind_and_scale_table`
+- `test_scale_off_is_unchanged_and_on_changes_amount`
+- `test_roles_route_calls_to_the_chosen_models_and_fall_back`
+- `test_usable_roles_drop_non_local_for_protected`
+- `test_roles_settings_validate_and_default`
+- `test_plan_only_stops_after_plan_and_override_skips_planning`
+- `test_plan_confirm_reply_classification_and_render`
+- `test_revise_plan_returns_none_on_failure`
+- `test_settings_api_saves_roles_and_flags`
+- `test_chat_flow_off_shows_plan_then_go_edit_cancel`
+
 ### backend/tests/test_research_search_stage.py
 
 目的: Deep Research 段 2（検索）の回帰試験。 目的: 下見の検索・検索語の目的・資料の質の印・単独の出典の印・リンクの生死・論文の open access 本文が働くこと、 search_mode=False では従来の挙動のままであること（物差しで入・切を比べるため）。 根拠: docs/PLAN-deepresearch-product-level.md 段 2（OSS 4・5、コミュニティ 3・8・9、製品 5）。模擬だけを使い、外へは出ない。
@@ -8221,7 +8236,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 614・試験 5139・目的の未記入 2（ラベル無しの従来の説明 178・対象を書いていない 407）
+- 試験ファイル 615・試験 5149・目的の未記入 2（ラベル無しの従来の説明 178・対象を書いていない 407）
 - 対象が消えた試験（統廃合の候補）: 26 件
 
   - `backend/tests/test_commander_team_defaults.py`: `api:PUT /commander/settings/team-default-values`（api の一覧に無い（消えた・改名した））
@@ -8290,7 +8305,7 @@
 | `system` | 4 | 11 |
 | `terminal` | 9 | 10 |
 | `web-egress` | 0 | 10 |
-| `workflows` | 35 | 44 |
+| `workflows` | 35 | 45 |
 
 試験の無い機能: `memory`
 

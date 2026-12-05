@@ -72,6 +72,14 @@
 - 通信は既存の `runpod._request` だけ（新しい宛先なし）。route_map に `runpod-catalog`・`nexarch-runpod-server` を足した。
 - 試験: `tests/test_runpod_catalog.py`（模擬の RunPod。目録・見積り・確認・区分の拒否・上限超え・チームの上限・アイドルの停止・ヘッダ）・E2E `runpod-catalog.spec.ts`。
 - 未対応: 埋め込み・画像は目録のみ（vLLM の埋め込み用の起動引数・diffusers の配信を実機で確かめていないため。用意するボタンなし）／チームごとの累計の上限は無く 1 回の準備の上限と 1 日の全体の上限のみ／Pod の起動の待ち時間の実測は未収集（実 RunPod を叩いていない）／GPU は自動（最安）のみで、チームの設定から GPU の指定はできない。
+## 2026-12-05 DeepResearch 段 5: 規模と役割（dr_scale・dr_roles・dr_plan_confirm・既定 すべて切）
+
+- 目的: 簡単な問いの時間を減らし（基準値 1 問平均 27 分・LLM 244 回）、数値の多い技術は資料を多く読む。並列が伸びるモデルへ検索・抜き出し・照合を、質の要るモデルへ執筆を分ける。利用者が計画を見て直せる段を足す。
+- 規模の表と根拠・役割の分け方・計画の確認の流れは `docs/PLAN-deepresearch-product-level.md` 段 5。新しいファイルは `research_scale.py`（種類の判定は段 3 の語の規則を再利用）・`research_roles.py`・`research_plan_confirm.py`。設定は「調べる量」の 3 項目と「Deep Research の段ごとのモデル（エキスパート）」。
+- 物差し用: `research.stage_log`・`research.llm.by_role`・`research.scale`。
+- 試験: `backend/tests/test_research_scale_roles.py`（表・範囲・切で同一・役割の振り分けと失敗時のやり直し・守る資料でローカル以外を外す・設定 API・計画の確認の 続ける／直す／やめる）。
+- 未対応: 物差し（15 問）での `dr_scale`・`dr_roles` の前後の測定／表の値の調整／計画を画面で直接編集する UI（今は文章で指示）／MCP・ワークフローノードからの計画の確認。
+
 ## 2026-12-05 DeepResearch 段 4: 引用の専任の段（dr_citation・既定 切）
 
 - 目的: 基準値で最も弱かった引用先と事実の一致（C.Acc 平均 0.42）を上げる。`research_citation_stage.py`: 支持されない主張を別の出典で付け直す・できなければ外して弱める・一部だけ支持は文言を根拠へ合わせる。推測で付けない・数値を直さない。主張ごとの根拠の箇所を返し、画面の「主張ごとの根拠」で印を押すと抜粋が出る（`ClaimEvidence.tsx`）。
