@@ -287,3 +287,26 @@ def test_a_waiting_request_is_not_cut_off_by_the_clock():
     assert asked.deadline_at > original, "申告しても期限が延びていない"
     assert still.state == RequestState.WAITING, "頼んでいるのに時計で切られた"
     assert gone.state == RequestState.EXPIRED, "誰も待っていないのに残り続けた"
+
+
+def test_oom_floor_above_device_total_is_ignored_and_expires():
+    """目的: OOM から学んだ下限が機器の総量を超えたら使わない（重みが載るなら一度は載せる既定の道へ戻す）。期限（6 時間）を過ぎた学びも使わない。
+    根拠: 2026-12-05、GPU の取り合いで 1 度落ちた Qwen4 の下限 34.9GiB が下がらず、総量 31.9GiB の GPU で再起動まで断り続けた。"""
+    now = [10.0]
+    telemetry = ResourceTelemetry(clock=lambda: now[0])
+    telemetry.record_oom("model:big", "gpu0", observed_peak_bytes=110, requested_bytes=100)      # 学んだ下限 121 > 総量 100
+
+    async def scenario():
+        broker = ResourceBroker(fake_devices(100), clock=lambda: now[0], telemetry=telemetry)
+        value = request("llm:big", "load", 70, mode="shared-safe").model_copy(update={"residency_key": "model:big"})
+        assert broker._physically_possible(value)          # 総量を超える下限は無視
+        assert broker._floor_bytes(value, "gpu0") == value.vram.floor_bytes
+        telemetry.record_oom("model:mid", "gpu0", observed_peak_bytes=80, requested_bytes=70)   # 88: 総量の内なら使う
+        mid = value.model_copy(update={"residency_key": "model:mid"})
+        assert broker._floor_bytes(mid, "gpu0") == 88
+        now[0] = 10 + ResourceTelemetry.OOM_PROFILE_TTL_SEC + 1          # 期限を過ぎたら使わない
+        assert telemetry.oom_recommendation("model:mid", "gpu0") == 0
+        assert broker._floor_bytes(mid, "gpu0") == mid.vram.floor_bytes
+
+    asyncio.run(scenario())
+
