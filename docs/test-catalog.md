@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 428 ファイル、4758 テスト（目的の未記入 7 ファイル）
+- backend: 429 ファイル、4766 テスト（目的の未記入 7 ファイル）
 - E2E: 202 spec、516 テスト
 
 ## backend（backend/tests）
@@ -3536,6 +3536,19 @@
 - `test_start_lowers_ondemand_helpers_but_refuses_other_llms` — 資料検索の補助（埋め込み・並べ替え）は Maya の起動を塞がず、先に降ろす。本物の LLM は 409。
 - `test_chat_starts_the_requested_maya_model_when_stopped` — 止まっている Maya を AI チャットから使うと、要求したモデルを起動してから答える（他の runtime と同じ）。
 - `test_verify_download_accepts_a_list_of_sha256` — 上流のマニフェストの sha256 は 1 つの値か、当てはまる値のリスト（どれかと一致すればよい）。
+
+### backend/tests/test_memory_guard.py
+
+目的: 常駐プロセスのメモリの肥大を抑える（glibc の arena の絞り・定期の返却）と、落ちた CLI の箱の中継の定期掃除。 目的: - 起動の最初に arena の数を絞る（server.main が thread を作る前に呼ぶ）。環境変数 MALLOC_ARENA_MAX があればそちらを尊重する。 - trim が空きを OS へ返し、結果（返した量・残りの匿名メモリ）を返す。返す量が大きいとき・残りが大きいときだけ記録する。 - 定期の返却が回り、失敗しても止まらない。 - 落ちた実行の中継（sandbox_gateway）を、箱（コンテナ）が無いものだけ定期に止める。動いている箱のものは触らない。 根拠: 2026-12-06 の実測。本番の RSS が再起動直後 0.4 GB から数時間で伸びる原因は、スレッドごとの glibc arena の積み上がり （smaps で 12 本の arena が 5 分ごとに 7〜9 MB 増加）。arena を 2 本に絞り malloc_trim すると、同じ負荷の模擬で 243 → 43 MB。 箱を使い終えた後の中継が、サーバー再起動で後片付けされず数時間残っていた（35〜46 MB が 3 本）。 対象: file:backend/app/maintenance/memory_guard.py, file:backend/app/maintenance/cli_box.py, file:backend/app/server.py
+
+- `test_limit_arenas_calls_mallopt_unless_env_given`
+- `test_limit_arenas_is_noop_without_glibc`
+- `test_server_main_limits_arenas_before_anything_else`
+- `test_trim_returns_freed_memory_from_other_threads` — 別の thread の arena に残った空きを返せる（返せた量は 0 以上・anon が数字で返る）。
+- `test_report_logs_only_large_events`
+- `test_trim_loop_runs_periodically_and_survives_errors`
+- `test_sweep_stale_stops_relay_of_dead_box_but_not_of_running_box`
+- `test_stale_window_is_short_and_maintenance_runs_the_sweep`
 
 ### backend/tests/test_memory_net_usage.py
 
@@ -8436,7 +8449,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 630・試験 5274・目的の未記入 2（ラベル無しの従来の説明 185・対象を書いていない 412）
+- 試験ファイル 631・試験 5282・目的の未記入 2（ラベル無しの従来の説明 186・対象を書いていない 412）
 - 対象が消えた試験（統廃合の候補）: 32 件
 
   - `backend/tests/test_commander_team_defaults.py`: `api:PUT /commander/settings/team-default-values`（api の一覧に無い（消えた・改名した））
@@ -8503,7 +8516,7 @@
 | `project-lab` | 5 | 16 |
 | `remote` | 2 | 3 |
 | `route-map` | 0 | 1 |
-| `self-update` | 4 | 100 |
+| `self-update` | 4 | 101 |
 | `settings` | 2 | 15 |
 | `shell` | 3 | 1 |
 | `skills` | 1 | 8 |

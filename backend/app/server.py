@@ -10,7 +10,7 @@ import os
 import uvicorn
 
 from app.config import get_config
-from app.maintenance import signal_origin
+from app.maintenance import memory_guard, signal_origin
 
 # 停止の合図を受けてから、残っている接続を切って落ちるまでの上限（秒）。
 #
@@ -27,6 +27,8 @@ GRACEFUL_SHUTDOWN_SECONDS = 30
 
 
 def main() -> None:
+    # glibc の arena の数は、thread を作る前に絞る（本番は MALLOC_ARENA_MAX を持たず、thread ごとに arena が膨らんでいた）
+    memory_guard.limit_arenas()
     # 停止の合図の見張りは、他の thread を作る前に置く。block は呼んだ thread の
     # mask であり、以後に作る thread が引き継ぐためで、順序を違えると引き継がな
     # かった thread に配送されて素通りする。
