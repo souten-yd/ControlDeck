@@ -9,6 +9,13 @@
 
 ---
 
+## [対応済み] Nexarch: 役割の割り当てが能力を見ず、画像生成が blocked になる（2026-12-05）
+- **経緯**: 時計の相棒の絵を Codex の画像生成で作るチームを 4 回走らせた。書ける implement は全部 OpenCode・Codex は読むだけの review だけ。1〜3 回目は review の Codex が絵を作ったが書ける箱から見えず blocked、4 回目は「implement は全部 OpenCode で委譲できない」と blocked（司令塔が手で roles を直して再開）。
+- **原因**: 担い手の選びが段（役）だけで、仕事が要る能力を持たなかった。既定の implement に Codex が無かった。
+- **対処**: 仕事の `needs` と CLI の能力の表（`team_roles.CAPABILITIES`）で担い手を選ぶ。書ける他の役へ移す／無ければ理由つきで断る。既定の implement の secondary に Codex（`only_if_needed`）。リーダーの説明に needs と「同じ担い手が保存・コミットまで」。箱の成果物の保管は別の修正（#990 系）。
+- **追加（同日）**: 役割を柔軟に変える道（司令塔の依頼の roles・リーダーの update_roles・司令塔の nexarch_team_roles）。読むだけの役は書ける役にせず新設で扱う。
+- **試験**: `backend/tests/test_commander_team_capabilities.py`・`test_commander_team_roles_flex.py`。
+- **担当**: Claude
 ## [対応済み] 箱の成果物が review・リーダーの箱で消える・担い手どうしに受け渡す道が無い（2026-12-05）
 - **起きたこと**: チーム t3167d30d で絵を作ったのは review（読むだけ）の Codex とリーダーの確かめの箱で、#990 の保管の対象外のため絵が箱の片付けで消え、書く役（implement）にも渡せなかった。利用者は「Project Lab から見える場所で作業するから残るはず」と考えていたが、Codex の画像生成は既定で箱の HOME（`$CODEX_HOME/generated_images`）へ保存し、作業場所には書かない。
 - **原因**: `team_runner.build_launch` が `tools_mcp and not readonly` のときだけ `run.keep_to` を渡していた（readonly と mcp のリーダーが対象外）。保管を後の担い手へ見せる道も無かった。

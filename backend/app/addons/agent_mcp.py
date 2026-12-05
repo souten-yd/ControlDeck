@@ -132,10 +132,14 @@ NEXARCH_CONTROL_TOOL = "control_deck.nexarch_team_control"
 # アクセスでき、管理できるように」。処理は既存の関数（leader_mcp・team_roles・team_leader）を呼ぶだけ。
 NEXARCH_TASK_TOOL = "control_deck.nexarch_team_task"
 NEXARCH_FINISH_TOOL = "control_deck.nexarch_team_finish"
+# 走っているチームの役割を変える（司令塔だけ。2026-12-05 利用者「チームの役割は柔軟に変えて下さい」）
+NEXARCH_ROLES_TOOL = "control_deck.nexarch_team_roles"
 NEXARCH_TOOLS = (NEXARCH_REQUEST_TOOL, NEXARCH_STATUS_TOOL, NEXARCH_RESULT_TOOL, NEXARCH_MESSAGE_TOOL,
                  NEXARCH_LIST_TOOL, NEXARCH_CONTROL_TOOL, NEXARCH_TASK_TOOL, NEXARCH_FINISH_TOOL)
+# 司令塔の鍵が使える Nexarch の道具（会話の道具＋司令塔だけの道具）
+NEXARCH_ORCHESTRATOR_TOOLS = (*NEXARCH_TOOLS, NEXARCH_ROLES_TOOL)
 # 監査に残す（状態を変える）道具
-NEXARCH_MUTATING_TOOLS = (NEXARCH_MESSAGE_TOOL, NEXARCH_CONTROL_TOOL, NEXARCH_TASK_TOOL, NEXARCH_FINISH_TOOL)
+NEXARCH_MUTATING_TOOLS = (NEXARCH_MESSAGE_TOOL, NEXARCH_CONTROL_TOOL, NEXARCH_TASK_TOOL, NEXARCH_FINISH_TOOL, NEXARCH_ROLES_TOOL)
 _TEAM_ID = {"type": "string", "pattern": "^t[0-9a-f]{8}$"}
 
 # スウォーム（チームの設定 swarm が入のときだけ、チームの担い手の token にだけ出す。docs/PLAN-nexarch-team.md「スウォーム」）
@@ -201,7 +205,7 @@ def _nexarch_tools(project_id: object, permissions: set[str], *, orchestrator: b
     if (not isinstance(project_id, str) and not orchestrator) or "terminal.use" not in permissions:
         return []
     text = lambda limit, desc: {"type": "string", "maxLength": limit, "description": desc}  # noqa: E731
-    return [
+    tools = [
         {"name": NEXARCH_REQUEST_TOOL,
          "description": ("Nexarch の AI チーム（チームリーダーが調べ・計画し・担い手へ振り・評価・統合・試験する）への依頼書の下書きを作る。"
                          "この会話で話して決めたことを、一文に潰さず欄ごとに書く。チームは**まだ走らない**: 利用者が会話の画面のカードで"
@@ -263,6 +267,27 @@ def _nexarch_tools(project_id: object, permissions: set[str], *, orchestrator: b
              "confirmed_by_user": {"type": "boolean"}, "summary": text(4000, "close のまとめ"),
              "landed_outside": {"type": "boolean"}}}},
     ]
+    if orchestrator:    # 司令塔だけ: 依頼の役割の上書きと、走っているチームの役割の変更
+        _ep = {"type": "object", "description": "担い手 {cli, account, model, effort}（kind は headless）"}
+        tools[0]["inputSchema"]["properties"]["roles"] = {
+            "type": "array", "maxItems": 8, "description": (
+                "役ごとの担い手の上書き（このチームだけ。既定の割り当て・他のチームは変わらない）。書いていない役・欄は既定のまま。"
+                "新しい name は書ける役の新設。explore・review は読むだけのまま"),
+            "items": {"type": "object", "additionalProperties": False, "required": ["name"], "properties": {
+                "name": {"type": "string", "maxLength": 20}, "primary": _ep, "secondary": {"type": "array", "maxItems": 3, "items": _ep},
+                "count": {"type": "integer", "minimum": 1, "maximum": 4}, "note": text(200, "役の説明")}}}
+        tools.append({"name": NEXARCH_ROLES_TOOL, "description": (
+            "走っているチームの役割の担い手を変える（changes は 1〜6 件）。op=set_primary（role のプライマリを endpoint に入れ替え）・"
+            "add_secondary（セカンダリへ足す）・add_role（書ける役を新設）。explore・review を書ける役にする変更はできない。"
+            "利用者が頼んだときだけ使う。変更は監査に残る。"),
+            "inputSchema": {"type": "object", "additionalProperties": False, "required": ["team_id", "changes"], "properties": {
+                "team_id": _TEAM_ID, "changes": {"type": "array", "minItems": 1, "maxItems": 6, "items": {
+                    "type": "object", "required": ["op", "role"], "properties": {
+                        "op": {"type": "string", "enum": ["set_primary", "add_secondary", "add_role"]},
+                        "role": {"type": "string", "maxLength": 20}, "endpoint": _ep, "primary": _ep,
+                        "secondary": {"type": "array", "maxItems": 3, "items": _ep},
+                        "count": {"type": "integer", "minimum": 1, "maximum": 4}, "note": text(200, "役の説明")}}}}}})
+    return tools
 
 
 def _conversation_of(claims: dict[str, Any]) -> str:
@@ -354,7 +379,7 @@ def _status_of(team: dict) -> dict:
 
 def _run_nexarch(name: str, arguments: dict[str, Any], claims: dict[str, Any], permissions: set[str]) -> dict:
     """同期の処理（下書きを作る・状態・結果・伝える）。呼び出し側が to_thread へ出す。"""
-    from app.commander import leader_mcp, team_leader, teams
+    from app.commander import leader_mcp, team_leader, team_roles, teams
     from app.project_lab import team_view
 
     project_id = claims.get("project_id")
@@ -363,13 +388,14 @@ def _run_nexarch(name: str, arguments: dict[str, Any], claims: dict[str, Any], p
     if name == NEXARCH_REQUEST_TOOL and is_orchestrator(claims):
         # 司令塔（利用者が 2026-12-05 に許可）: 下書きを挟まず、画面の「作業場所を選んで頼む」（POST /teams/auto）と同じ
         # create_and_start で始める。作業場所の検査（許可の範囲・git の作業場）は create_and_start が画面と同じに行う
-        allowed = {"goal", "name", "workdir"}
+        allowed = {"goal", "name", "workdir", "roles"}
         if not set(arguments) <= allowed or not isinstance(arguments.get("goal"), str) or not isinstance(arguments.get("workdir"), str):
             raise HTTPException(status_code=422, detail="司令塔は goal（目的）と workdir（作業場所）を渡してください（name は任意）")
         owner = claims.get("actor_user_id")
         try:
             team = team_leader.create_and_start(arguments["goal"], str(arguments.get("name") or ""), arguments["workdir"],
-                                                owner_user_id=owner if isinstance(owner, int) else 0)
+                                                owner_user_id=owner if isinstance(owner, int) else 0,
+                                                roles=arguments.get("roles"))
         except (teams.TeamError, ValueError) as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
         return {"team_id": team["id"], "state": "started", "name": team["name"]}
@@ -407,6 +433,13 @@ def _run_nexarch(name: str, arguments: dict[str, Any], claims: dict[str, Any], p
         recent = [brief(t) for t in rows[:10] if t["id"] not in {m["team_id"] for m in mine}]
         return {"in_this_conversation": mine, "recent": recent}
     team = _team_for(arguments.get("team_id"), claims)
+    if name == NEXARCH_ROLES_TOOL:
+        if not is_orchestrator(claims) or set(arguments) != {"team_id", "changes"}:
+            raise HTTPException(status_code=404 if not is_orchestrator(claims) else 422, detail="team_id と changes だけを渡してください")
+        try:
+            return team_roles.change_roles(team["id"], arguments["changes"], by="司令塔", restrict_to_known=False)
+        except teams.TeamError as exc:
+            raise HTTPException(status_code=getattr(exc, "status_code", 422), detail=str(exc)) from exc
     if name == NEXARCH_CONTROL_TOOL:
         if set(arguments) != {"team_id", "action"} or arguments.get("action") not in ("stop", "resume"):
             raise HTTPException(status_code=422, detail="action は stop か resume です")
@@ -1198,7 +1231,7 @@ def worker_scope(claims: dict[str, Any] | None) -> dict | None:
 # report・research・knowledge・lab の見る道具は結果を出すだけなので渡す。
 _WORKER_WRITE_TOOLS = frozenset({
     NEXARCH_REQUEST_TOOL, NEXARCH_TASK_TOOL, NEXARCH_FINISH_TOOL, LAB_RUN_START_TOOL, LAB_RUN_STOP_TOOL,
-    PROJECT_OUTPUT_GRANT_TOOL, PROJECT_INPUT_GRANT_TOOL,
+    PROJECT_OUTPUT_GRANT_TOOL, PROJECT_INPUT_GRANT_TOOL, NEXARCH_ROLES_TOOL,
 })
 
 
@@ -1504,7 +1537,7 @@ async def list_tools(
     if level:
         tools.extend(t for t in ops_tools.tool_definitions() if ops_tool_allowed(level, t["name"]))
     if is_orchestrator(claims):      # 司令塔には Nexarch の道具だけを見せる（呼び出しも call_tool で断る）
-        tools = [t for t in tools if t.get("name") in NEXARCH_TOOLS]
+        tools = [t for t in tools if t.get("name") in NEXARCH_ORCHESTRATOR_TOOLS]
     return {"tools": tools}
 
 
@@ -1547,7 +1580,7 @@ async def call_tool(
         _reject_readonly_worker(scope, body.name)
     if is_orchestrator(claims):
         # 司令塔は Nexarch の道具だけ。読む道具も含めて呼ぶたびに監査へ残す
-        if body.name not in NEXARCH_TOOLS:
+        if body.name not in NEXARCH_ORCHESTRATOR_TOOLS:
             raise HTTPException(status_code=403, detail="司令塔の鍵では Nexarch の道具だけを使えます")
         audit.record(db, "nexarch.orchestrator_tool", user=user, resource_type="commander_team",
                      resource_id=str(body.arguments.get("team_id") or "-")[:16], request=request,
@@ -1589,7 +1622,7 @@ async def call_tool(
         audit.record(db, "nexarch.worker_tool", user=user, resource_type="commander_team", resource_id=scope["team"], request=request,
                      metadata={"tool": body.name.rsplit(".", 1)[-1], "task_id": scope["task"]})
         return out
-    if body.name in NEXARCH_TOOLS:
+    if body.name in NEXARCH_ORCHESTRATOR_TOOLS:
         import asyncio as _asyncio
 
         out = await _asyncio.to_thread(_run_nexarch, body.name, body.arguments, claims, permissions)

@@ -73,6 +73,20 @@ PROMPT = """あなたは Nexarch のチームリーダーです。利用者の�
 - review: 評価・レビュー（強い担い手。読むだけ）
 - hard: 難しい設計・判断の要る不具合だけ（自分でやるより hard へ）
 
+【読むだけの段に書く仕事を振らない】explore・review は読むだけです（ファイルを作る・保存する・コミットする仕事は振らない）。
+作る・保存する・コミットが要る仕事は implement（か hard）へ振ります。
+
+【要る能力（needs）】担い手によってできることが違います。仕事に特別な能力が要るときは、delegate・write_plan の項目に needs を付けます。
+- needs: ["image_generation"]: 画像を作る仕事（今は Codex の担い手だけが作れる）。付けると、その能力のある担い手へだけ振られます。
+- 画像生成は、同じ担い手が作って保存・コミットまでします。別の担い手へ受け渡さないこと（別の担い手の箱からは作った画像が見えません）。
+  そのため「画像を作る」と「リポジトリへ入れる」は 1 つの仕事（needs 付きの implement）にまとめます。
+- 能力のある担い手が書ける役にいないと delegate が理由つきで断ります。その理由を report と ask_user で利用者へ伝え
+  （設定の役割に Codex を足す）、できないことを別の担い手でごまかさないこと。
+
+【役割の変更】仕事の中身に合わせて、update_roles で自分のチームの役割の担い手を変えられます（プライマリの入れ替え・セカンダリの追加・
+書ける役の新設）。このチームがいま使っている CLI・アカウントの中だけです。それ以外が要るときは ask_user で利用者に頼む。
+explore・review を書ける役にはできません（書く仕事が要るなら書ける役を新設する）。変えたら report に理由を 1 行残すこと。
+
 【進め方】
 1. team_status を最初に呼ぶ（状態・計画・質問が分かる。再開のときも同じ）。
 2. 調べる: 作業場所のファイルは読める（書かない）。広い調べものは explore へ振る。Web・資料・コードの検索は research。
@@ -460,7 +474,7 @@ def start(team_id: str, goal: object, *, resume: bool = False, input_paths: obje
 
 
 def create_and_start(goal: object, name: object = "", work_path: object = "", *, owner_user_id: int = 0,
-                     input_paths: object = None) -> dict:
+                     input_paths: object = None, roles: object = None) -> dict:
     """「頼む」: チームを作り（役割・チームリーダーは既定を写す。名前は依頼から短く）、チームリーダーを走らせる。"""
     goal_text = teams.clean_text(goal, "依頼", GOAL_MAX)
     if not goal_text:
@@ -474,7 +488,13 @@ def create_and_start(goal: object, name: object = "", work_path: object = "", *,
             path = str(workdir.resolve_dir(work_path))
         except (OSError, ValueError) as exc:
             raise teams.TeamError(f"作業場所を使えません: {exc}") from exc
+    merged = None
+    if roles is not None:    # 司令塔の依頼の役割の上書き（このチームだけ。既定の割り当て・他のチームは変えない）
+        merged = team_roles.merge_role_overrides(team_roles.new_team_roles(), roles)
+        team_roles.clean_roles(merged)    # 作る前に検査する（不正ならチームを作らない）
     team = teams.create_team(title, workdir_path=path, owner_user_id=owner_user_id)
+    if merged is not None:
+        teams.set_roles(team["id"], merged)
     return start(team["id"], goal_text, input_paths=input_paths)
 
 

@@ -50,7 +50,81 @@ _GLM = {"cli": "opencode", "model": "opencode-go/glm-5.3", "zen": True}
 _HY4 = {"cli": "opencode", "model": "opencode/hy4-flash-free", "zen": True}
 _LOCAL = {"cli": "opencode", "model": ""}
 _WORKER_CHAIN = (_GLM, _HY4, _LOCAL)
-SUGGESTED = {"explore": _WORKER_CHAIN, "implement": _WORKER_CHAIN, "hard": _WORKER_CHAIN, "review": ({"cli": "codex"},)}
+# implement の最後に Codex を 1 つ足す（2026-12-05 実使用: 画像生成の仕事を担える書ける担い手がいなかった）。
+# only_if_needed なので、能力（needs）の無い仕事では選ばない・上限の引き継ぎ先にもしない（順序は GLM → 無料 → ローカルのまま）。
+_CODEX_FOR_NEEDS = {"cli": "codex", "only_if_needed": True}
+SUGGESTED = {"explore": _WORKER_CHAIN, "implement": _WORKER_CHAIN + (_CODEX_FOR_NEEDS,), "hard": _WORKER_CHAIN,
+             "review": ({"cli": "codex"},)}
+# 書ける役（leader_mcp.WRITE_TIERS と同じ。worktree で書く役）。能力で担い手を探すときの「同じチームの他の書ける役」。
+WRITABLE_ROLE_NAMES = ("implement", "hard")
+READONLY_ROLE_NAMES = ("explore", "review")   # 読むだけの役（名前を変えて書ける役にはできない。書ける役は add_role で新設する）
+
+# ---------------------------------------------------------------- 能力（capability）
+# 仕事の needs（要る能力）と、CLI ごとの能力の表。**分かるものだけ**を書く（推測で足さない）。
+# - image_generation: Codex だけ。根拠 = 2026-12-05 の実使用で、Codex（review の担い手）が時計の相棒の絵を実際に作った。
+#   OpenCode・Claude Code は画像を作る道具を持たない（画像は読めるが作れない）ので載せない。
+# - web・gpu など: CLI 単位では確かめられていないので表に入れない（needs に書くと「未対応の能力」と断る）。足すときは根拠を添えて足す。
+# writes=True の能力は、成果物を書く（ファイルを作って保存・コミットまでする）ので読むだけの役には振らない。
+CAPABILITIES: dict[str, dict] = {
+    "image_generation": {"label": "画像生成", "clis": ("codex",), "writes": True},
+}
+NEEDS_MAX = 4
+
+
+def clean_needs(value: object) -> list[str]:
+    """仕事の needs の検証。未知の能力は断る（ValueError）。重複は畳む。"""
+    if value in (None, ""):
+        return []
+    if not isinstance(value, list) or len(value) > NEEDS_MAX or not all(isinstance(v, str) for v in value):
+        raise ValueError(f"needs は能力の名前のリスト（{NEEDS_MAX} 個まで）です")
+    bad = [v for v in value if v not in CAPABILITIES]
+    if bad:
+        raise ValueError(f"未対応の能力です: {', '.join(bad)}（使えるのは {' / '.join(CAPABILITIES)}）")
+    return list(dict.fromkeys(value))
+
+
+def needs_write(needs: list[str] | None) -> bool:
+    return any(CAPABILITIES.get(n, {}).get("writes") for n in needs or [])
+
+
+def endpoint_satisfies(ep: dict, needs: list[str] | None) -> bool:
+    return all(ep.get("cli") in CAPABILITIES.get(n, {}).get("clis", ()) for n in needs or [])
+
+
+def usable_chain(role: dict, needs: list[str] | None = None) -> list[dict]:
+    """役割の chain のうち、この仕事に使えるもの。needs があれば満たす担い手だけ（順は chain のまま）。
+    needs が無ければ only_if_needed の担い手（能力が要る仕事専用）を除く。"""
+    eps = chain(role)
+    if needs:
+        return [e for e in eps if endpoint_satisfies(e, needs)]
+    return [e for e in eps if not e.get("only_if_needed")]
+
+
+def needs_label(needs: list[str] | None) -> str:
+    return "・".join(CAPABILITIES.get(n, {}).get("label", n) for n in needs or [])
+
+
+def no_capable_reason(needs: list[str] | None) -> str:
+    label = needs_label(needs)
+    clis = sorted({c for n in needs or [] for c in CAPABILITIES.get(n, {}).get("clis", ())})
+    names = " / ".join({"claude": "Claude Code", "codex": "Codex", "opencode": "OpenCode"}.get(c, c) for c in clis) or "対応する担い手"
+    return f"{label}ができる担い手が書ける役にいません。設定の役割に {names} を足してください"
+
+
+def is_writable_role(role: dict) -> bool:
+    """書ける役: implement・hard、または役の新設（add_role）で作った writable の役。explore・review は何をしても読むだけ。"""
+    return role.get("name") in WRITABLE_ROLE_NAMES or (role.get("writable") is True and role.get("name") not in READONLY_ROLE_NAMES)
+
+
+def writable_role_with(team: dict, needs: list[str] | None, exclude: str = "") -> dict | None:
+    """同じチームの書ける役のうち、needs を満たす担い手がいる最初の役（implement → hard → 新設の書ける役の順）。"""
+    ordered = [find_role_by_name(team, n) for n in WRITABLE_ROLE_NAMES] + [r for r in team.get("roles", []) if r.get("writable") is True]
+    for role in ordered:
+        if role is not None and is_writable_role(role) and role.get("id") != exclude and usable_chain(role, needs):
+            return role
+    return None
+
+
 MEMBER_ROLE_OF_NAME = {"review": "reviewer", "explore": "researcher"}
 
 
@@ -80,7 +154,10 @@ def clean_endpoint(item: object, label: str = "担い手") -> dict:
         effort = models.clean_effort(item.get("effort"))
     except ValueError as exc:
         raise teams.TeamError(str(exc)) from exc
-    return {"kind": kind, "cli": cli, "account": account, "model": model, "effort": effort}
+    out = {"kind": kind, "cli": cli, "account": account, "model": model, "effort": effort}
+    if item.get("only_if_needed") is True:    # 能力（needs）が要る仕事のときだけ使う担い手（既定の implement の Codex）
+        out["only_if_needed"] = True
+    return out
 
 
 def clean_endpoint_or_none(item: object, label: str = "担い手") -> dict | None:
@@ -139,6 +216,7 @@ def clean_roles(value: object, *, previous: list[dict] | None = None) -> list[di
             "primary": clean_endpoint_or_none(item.get("primary"), "プライマリ"),
             "secondary": [clean_endpoint(s, "セカンダリ") for s in secondary],
             "skills": None if skills is None else list(dict.fromkeys(skills)),
+            **({"writable": True} if item.get("writable") is True else {}),
             "last_index": last if isinstance(last, int) and not isinstance(last, bool) and 0 <= last <= SECONDARY_MAX else 0,
         })
     return out
@@ -164,7 +242,8 @@ def suggested_roles() -> list[dict]:
                 continue
             try:
                 if accounts.is_installed(accounts.CLIS[want["cli"]]):
-                    eps.append(clean_endpoint({"kind": "headless", "cli": want["cli"], "model": want.get("model", "")}))
+                    eps.append(clean_endpoint({"kind": "headless", "cli": want["cli"], "model": want.get("model", ""),
+                                               "only_if_needed": want.get("only_if_needed", False)}))
             except Exception:  # noqa: BLE001 - 接続の一覧を取れない等。入れない
                 continue
         out.append({**r, "primary": eps[0] if eps else None, "secondary": eps[1:1 + SECONDARY_MAX]})
@@ -316,15 +395,27 @@ def doing_in_role(team: dict, role: dict) -> int:
 def pick_for_task(team: dict, task: dict, now: float | None = None) -> tuple[str, dict | None]:
     """役割のタスクの担い手を選ぶ。(mode, member)。team は直接書き換える（保存は呼び出し側）。
 
+    - ("nocap", None): 仕事の needs（要る能力）を満たす担い手が書ける役にいない → 配らず理由を出す（no_capable_reason）。
     - ("legacy", None): 役割が無い・役割に endpoint が 1 つも無い → 従来の選び方（担当・候補の順）へ。
     - ("wait", None): 役割の数が埋まっている・使える endpoint が無い（全部回復待ち）・コンソールが開けない → 今は配らない。
     - ("pick", member): この担い手へ。プライマリへ戻ったときは履歴に残す。
     """
     now = now or time.time()
     role = find_role(team, task.get("role"))
-    eps = chain(role) if role else []
+    needs = task.get("needs") or []
+    eps = usable_chain(role, needs) if role else []
     if team.get("local_only"):  # 閉じたチーム: ローカル LLM の endpoint だけ（brief C・2026-11-28）
         eps = [e for e in eps if not teams.endpoint_local_problem(e)]
+    if needs and not eps:
+        # この役の担い手は能力を満たさない → 同じチームの他の書ける役（読むだけの仕事には移さない）。無ければ理由を出して待つ。
+        alt = None if task.get("readonly") else writable_role_with(team, needs, exclude=(role or {}).get("id", ""))
+        alt_eps = [e for e in (usable_chain(alt, needs) if alt else [])
+                   if not (team.get("local_only") and teams.endpoint_local_problem(e))]
+        if not alt_eps:
+            return "nocap", None
+        role, eps = alt, alt_eps
+        task["role"] = alt["id"]
+        teams._event(task, f"{needs_label(needs)}ができる担い手がいる役（{alt['name']}）へ移しました", "Nexarch")  # noqa: SLF001
     if role is None or not eps:
         return "legacy", None
     from app.commander import team_swarm
@@ -343,16 +434,19 @@ def pick_for_task(team: dict, task: dict, now: float | None = None) -> tuple[str
             return "wait", None
         if swarm and len(team.get("members", [])) > before:
             team_swarm.mark_spawned(team, member, now)
-        if index == 0 and int(role.get("last_index") or 0) > 0:
+        if endpoint_key(ep) == endpoint_key(chain(role)[0]) and int(role.get("last_index") or 0) > 0:
             teams._event(task, f"プライマリ（{endpoint_label(ep)}）に戻りました", "Nexarch")  # noqa: SLF001
-        role["last_index"] = index
+        full = [endpoint_key(e) for e in chain(role)]
+        role["last_index"] = full.index(endpoint_key(ep)) if endpoint_key(ep) in full else index
         return "pick", member
     return "wait", None
 
 
 def next_after_limit(team: dict, task: dict, role: dict, limited_keys: set[str], now: float) -> dict | None:
     """上限で止まった担い手の次の担い手（chain の使える次の endpoint）。無ければ None。"""
-    for index, ep in enumerate(chain(role)):
+    full = [endpoint_key(e) for e in chain(role)]
+    for ep in usable_chain(role, task.get("needs")):
+        index = full.index(endpoint_key(ep))
         if team.get("local_only") and teams.endpoint_local_problem(ep):
             continue  # 閉じたチーム: ローカル LLM の endpoint だけ（brief C・2026-11-28）
         if cooling_until(team, ep, now) is not None or endpoint_key(ep) in limited_keys:
@@ -383,6 +477,119 @@ def role_views(team: dict, now: float | None = None) -> list[dict]:
                     "on_secondary": bool(role.get("primary") and primary_recovers is not None),
                     "primary_recovers_at": primary_recovers})
     return out
+
+
+# ---------------------------------------------------------------- 役割を柔軟に変える（2026-12-05 利用者「チームの役割は柔軟に変えて下さい」）
+# 司令塔の依頼（roles の上書き）・チームリーダー（update_roles）・司令塔（走っているチームの変更）が使う。
+# 守り: 読むだけの役（explore・review）を書ける役に変える道は無い（名前は変えない・writable は新設の役だけ）。書く仕事が要るなら
+# 書ける役を新設する（箱の守り＝読むだけは書けない、は task の tier が決めるので崩れない）。リーダーは、いまチームが使っている
+# CLI・アカウント（役割・リーダー）の組の中でだけ入れ替える。
+
+CHANGE_OPS = ("set_primary", "add_secondary", "add_role")
+CHANGES_MAX = 6
+OVERRIDE_KEYS = {"name", "primary", "secondary", "count", "note"}
+
+
+def known_cli_accounts(team: dict) -> set[tuple[str, str]]:
+    """このチームがいま使っている CLI・アカウントの組（役割の担い手とリーダー）。"""
+    eps = [e for r in team.get("roles", []) for e in chain(r)]
+    leader = team.get("leader")
+    if isinstance(leader, dict):
+        eps.append(leader)
+    return {(str(e.get("cli")), str(e.get("account") or accounts.DEFAULT_ACCOUNT)) for e in eps}
+
+
+def merge_role_overrides(current: list[dict], overrides: object) -> list[dict]:
+    """役ごとの primary／secondary（・count・note）の上書きを、いまの役割へ名前で重ねる。無い名前は書ける役の新設。
+    書いていない役・欄はそのまま。検査は clean_roles（呼び出し側）。"""
+    if not isinstance(overrides, list) or not 1 <= len(overrides) <= ROLES_MAX:
+        raise teams.TeamError(f"roles は 1〜{ROLES_MAX} 件のリストで指定してください")
+    out = [dict(r) for r in current]
+    for item in overrides:
+        if not isinstance(item, dict) or not isinstance(item.get("name"), str) or not set(item) <= OVERRIDE_KEYS:
+            raise teams.TeamError("roles の各項目は name と、primary・secondary・count・note だけで指定してください")
+        row = next((r for r in out if r.get("name") == item["name"]), None)
+        if row is None:
+            if item["name"] in TIERS:
+                raise teams.TeamError(f"役割 {item['name']} はこのチームにありません")
+            row = {"id": None, "name": item["name"], "count": 1, "note": "", "primary": None, "secondary": [], "writable": True}
+            out.append(row)
+        for key in ("primary", "secondary", "count", "note"):
+            if key in item:
+                row[key] = item[key]
+    return out
+
+
+def _change_endpoint(team: dict, ep: object, restrict: bool, label: str) -> dict:
+    cleaned = clean_endpoint(ep, label)
+    if restrict and (cleaned["cli"], cleaned["account"]) not in known_cli_accounts(team):
+        raise teams.TeamError(f"{label}はこのチームで使っていない CLI・アカウントです（リーダーは、いま使っている組の中でだけ入れ替えられます）。"
+                              "ほかの担い手を使いたいときは ask_user で利用者に頼んでください")
+    if team.get("local_only") and teams.endpoint_local_problem(cleaned):
+        raise teams.TeamError(f"{label}: このチームは閉じたチーム（ローカル LLM だけ）です")
+    return cleaned
+
+
+def apply_role_changes(team: dict, changes: object, *, restrict_to_known: bool) -> list[str]:
+    """役割の変更を team へ直接当てる（保存は呼び出し側）。変えた内容の文の一覧を返す。"""
+    if not isinstance(changes, list) or not 1 <= len(changes) <= CHANGES_MAX:
+        raise teams.TeamError(f"changes は 1〜{CHANGES_MAX} 件のリストで指定してください")
+    notes: list[str] = []
+    roles = team.setdefault("roles", [])
+    for change in changes:
+        if not isinstance(change, dict) or change.get("op") not in CHANGE_OPS or not isinstance(change.get("role"), str):
+            raise teams.TeamError(f"変更は op（{' / '.join(CHANGE_OPS)}）と role（役の名前）が要ります")
+        op, name = change["op"], change["role"]
+        row = find_role_by_name(team, name)
+        if op == "add_role":
+            if row is not None or name in TIERS:
+                raise teams.TeamError(f"役割 {name} は既にあります（読むだけの役は書ける役に変えられません。別の名前で新設してください）")
+            if len(roles) >= ROLES_MAX:
+                raise teams.TeamError(f"役割は {ROLES_MAX} 個までです")
+            sec = [_change_endpoint(team, e, restrict_to_known, "セカンダリ") for e in change.get("secondary") or []]
+            primary = _change_endpoint(team, change["primary"], restrict_to_known, "プライマリ") if change.get("primary") else None
+            new = clean_roles([{"name": name, "count": change.get("count", 1), "note": change.get("note") or "", "primary": primary,
+                                "secondary": sec, "writable": True}])[0]
+            roles.append(new)
+            notes.append(f"役割 {name}（書ける）を新設: " + " → ".join(endpoint_label(e) for e in chain(new)))
+            continue
+        if row is None:
+            raise teams.TeamError(f"役割 {name} がありません")
+        ep = _change_endpoint(team, change.get("endpoint"), restrict_to_known, "担い手")
+        key = endpoint_key(ep)
+        if op == "set_primary":
+            old = row.get("primary")
+            row["secondary"] = [e for e in row.get("secondary") or [] if endpoint_key(e) != key]
+            row["primary"] = ep
+            if old and endpoint_key(old) != key and len(row["secondary"]) < SECONDARY_MAX:
+                row["secondary"].insert(0, old)     # 入れ替え: 前のプライマリは最初のセカンダリへ
+            row["last_index"] = 0
+            notes.append(f"{name} のプライマリを {endpoint_label(ep)} に変更（前: {endpoint_label(old) if old else '未設定'}）")
+        else:
+            if key in {endpoint_key(e) for e in chain(row)}:
+                raise teams.TeamError(f"{name} には {endpoint_label(ep)} が既にあります")
+            if len(row.get("secondary") or []) >= SECONDARY_MAX:
+                raise teams.TeamError(f"セカンダリは {SECONDARY_MAX} 個までです")
+            row.setdefault("secondary", []).append(ep)
+            notes.append(f"{name} のセカンダリに {endpoint_label(ep)} を追加")
+    team["roles"] = clean_roles(roles, previous=roles)
+    return notes
+
+
+def change_roles(team_id: str, changes: object, *, by: str, restrict_to_known: bool) -> dict:
+    """走っているチームの役割を変える（保存・進み具合・既定の役割への印）。by は変えた人（リーダー・司令塔）。"""
+    from app.commander import leader_mcp, team_defaults
+
+    with teams._lock:  # noqa: SLF001
+        all_teams = teams._load()  # noqa: SLF001
+        team = teams._find_team(all_teams, team_id)  # noqa: SLF001
+        notes = apply_role_changes(team, changes, restrict_to_known=restrict_to_known)
+        team_defaults.mark(team, [team_defaults.ROLES])   # 手で変えた役割は、既定の役割の変更で上書きしない
+        for note in notes:
+            leader_mcp.add_timeline(team, "roles", f"役割を変更（{by}）: {note}")
+        teams._save(all_teams)  # noqa: SLF001
+        views = [{"name": r["name"], "writable": is_writable_role(r), "chain": [endpoint_label(e) for e in chain(r)]} for r in team["roles"]]
+    return {"changed": notes, "roles": views}
 
 
 # ---------------------------------------------------------------- 引き継ぎ先を選ぶ
