@@ -1,5 +1,15 @@
 # 実装状況
 
+## 2026-12-05 ゲートウェイに埋め込み・reranker・音声の口（feat/gateway-embed-rerank）
+
+- 背景: 点検 `~/ControlDeck-評価/2026-12-05-API サーバ化の点検.md`。rag が 127.0.0.1 のランタイムを直接叩いていて、Mac の司令塔から推論 PC の bge-m3・ruri・Parakeet・Supertonic を使えなかった。
+- 口（`backend/app/models_mgmt/gateway_infer.py`・`gateway.py` に薄い入口）: `POST /api/v1/llm/v1/embeddings`（OpenAI 互換: model・input〔文字列か配列〕→ data[].embedding）、`/rerank`（Cohere／Jina 互換: model・query・documents〔文字列か {text}〕・top_n・return_documents → results[{index, relevance_score}]。点の高い順）、`/audio/transcriptions`（multipart の file・model・language → {text}。25MiB まで）、`/audio/speech`（model・input・voice・speed・response_format〔wav・mp3・opus・flac・aac・pcm〕→ 音声のバイト。voice が Supertonic に無ければ既定の声、speed は 0.7〜2.0 に丸める。拡張の lang・steps も可）。鍵はゲートウェイと同じ Bearer（同じ機械の loopback は鍵なしも同じ）。
+- 受け入れ: この機械の llama-server の埋め込み・reranker は `llm_admission.admit`（調停・GPU の借り受け・起動の確認＝呼ばれたらロードする方式のまま）を通る。ruri（GPU の worker）・音声認識・Supertonic は各部品の中の仕組み（worker の起動・Semaphore）のまま。
+- 振り分け: チャットと同じ `node_router.plan_sync`（`role=embedding|reranker|asr|tts`）。ノードの対応は健康確認のとき `GET /v1/models?kind=infer`（チャットの一覧には混ぜない）を読み、`nodes.json` の `infer_models` に覚える。1 回きりの中継は `node_router.dispatch_raw`（失敗・busy・次元違いは次の候補へ、全部だめなら 503）。守る資料（機密の印・守る区分）は手元（home_lan）のノードだけ。音声は中身を照合できないので常に手元のノードだけ。テキストは external が候補に入るとき守るデータの指紋で照合（guard_external）。
+- 埋め込みの次元: 覚えた次元（`data/embed-dims.json`）とノードの申告が違えば振らず（次元違いしか無ければ 409）、申告が無いノードは返ってきた長さで確かめて違えば次の候補へ。
+- 内部の呼び出し側: rag の埋め込み（`rag.embed`）は、この機械に無く手元のノードだけが持つモデルのときだけ `gateway_infer.remote_embed`、rerank（`rag._rerank`）は GPU・CPU の reranker が無いときだけ `_rerank_remote`、会話の音声入力・時計の ASR（`asr.transcribe_local`）と TTS（`speech/router` の /tts・`companion.talk.synthesize_pcm`）は入っていないときだけ手元のノードへ。この機械で使えるときは今までの道（HTTP を経ない・追加は登録の有無の判定 1 回 ≒ 0.01ms）。
+- 速さ（模擬・隔離の data）: ノードの登録が無い同じ機械の埋め込みで増えるのは `nodes_serving_role` 0.009ms だけ（ノードがあるときも `local_llm.find` を足して 0.25ms。埋め込み 1 回は数十〜数百 ms）。
+- 試験: `backend/tests/test_gateway_infer.py`（形・鍵・受け入れ・ノードの振り分け・次元違い・守る資料・音声・rag と音声入力の道・オーバーヘッド）。route_map に `llm-gw-infer`。
 ## 2026-12-05 ノードの自己紹介と状態の口・司令塔の健康確認の整合（feat/node-status）
 
 - 点検（~/ControlDeck-評価/2026-12-05-API サーバ化の点検.md）: 司令塔の probe は `/health`・`/slots` を読むが、フルの ControlDeck のゲートウェイには両方無く、GPU・VRAM・空き枠・読み込み済みが取れなかった。

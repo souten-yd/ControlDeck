@@ -664,6 +664,11 @@ async def gateway_models(request: Request):
     OpenAI 仕様には無い項目なので、互換性を壊さない追加フィールドで示す。
     """
     _authorize(request)
+    if request.query_params.get("kind") == "infer":
+        # 埋め込み・reranker・音声認識・音声合成（他の機械のゲートウェイが、振り分けの候補を知るため。チャットの一覧には混ぜない）
+        from app.models_mgmt import gateway_infer
+
+        return {"object": "list", "data": await asyncio.to_thread(gateway_infer.local_models)}
     upstream = upstream_base()
     if upstream:
         return await _relay_to_upstream(request, upstream, "GET", "/models")
@@ -898,6 +903,42 @@ async def gateway_status(request: Request):
     return {"active_requests": _usage["foreground"], "background_requests": _usage["background"],
             "last_foreground_at": _usage["last_foreground_at"],
             "loaded": [str(i["alias"]) for i in llms if i.get("loaded")], "now": time.time()}
+
+
+@router.post("/v1/embeddings")
+async def gateway_embeddings(request: Request):
+    """OpenAI 互換の埋め込み。鍵・受け入れ・ノードへの振り分け（次元の違うノードへは振らない）は gateway_infer。"""
+    _authorize(request)
+    from app.models_mgmt import gateway_infer
+
+    return await gateway_infer.http_embeddings(request)
+
+
+@router.post("/v1/rerank")
+async def gateway_rerank(request: Request):
+    """Cohere／Jina 互換の rerank（model・query・documents・top_n → results[{index, relevance_score}]）。"""
+    _authorize(request)
+    from app.models_mgmt import gateway_infer
+
+    return await gateway_infer.http_rerank(request)
+
+
+@router.post("/v1/audio/transcriptions")
+async def gateway_transcriptions(request: Request):
+    """OpenAI 互換の音声認識（multipart: file・model・language → {text}）。25MiB まで。"""
+    _authorize(request)
+    from app.models_mgmt import gateway_infer
+
+    return await gateway_infer.http_transcriptions(request)
+
+
+@router.post("/v1/audio/speech")
+async def gateway_speech(request: Request):
+    """OpenAI 互換の音声合成（model・input・voice・speed・response_format → 音声のバイト）。"""
+    _authorize(request)
+    from app.models_mgmt import gateway_infer
+
+    return await gateway_infer.http_speech(request)
 
 
 @router.get("/v1/node")

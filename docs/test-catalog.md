@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 430 ファイル、4772 テスト（目的の未記入 7 ファイル）
+- backend: 431 ファイル、4789 テスト（目的の未記入 7 ファイル）
 - E2E: 203 spec、517 テスト
 
 ## backend（backend/tests）
@@ -2413,6 +2413,28 @@
 - `test_overlapping_cold_calls_remeasure_after_shared_start`
 - `test_interrupted_startup_waiter_does_not_hold_the_model_lock`
 - `test_failed_model_start_releases_lease_and_allows_the_next_call`
+
+### backend/tests/test_gateway_infer.py
+
+目的: ゲートウェイの埋め込み・reranker・音声認識・音声合成の口（gateway_infer）と、ノードへの振り分け・守り・内部の呼び出し側。 目的: (1) POST /llm/v1/embeddings（OpenAI 互換）・/rerank（Cohere／Jina 互換）・/audio/transcriptions・/audio/speech の形と、ゲートウェイの鍵（Bearer） (2) この機械で動かすときは llm_admission の受け入れを通ること（呼ばれたらロードする方式は ensure_ready のまま） (3) 登録したノードへの振り分け（チャットと同じ node_router）。埋め込みは次元の違うノードへ振らない（索引が壊れる） (4) 守る資料（機密の印・音声）は手元（home_lan）のノードだけ。external へは出さず、全部落ちていれば 503 (5) rag・時計・音声入力は、この機械で使えるなら今までの道、無いときだけノード（同じ結果） 根拠: 2026-12-05 API サーバ化の点検（司令塔が Mac でも推論 PC の bge-m3・ruri・Parakeet・Supertonic を使う）。 対象: feature:ai-gateway, file:backend/app/models_mgmt/gateway_infer.py, file:backend/app/models_mgmt/node_router.py 評価: 模擬のノード・模擬のランタイム（別ポートの実 HTTP サーバ）。実モデルは呼ばない。
+
+- `test_all_four_need_the_gateway_key`
+- `test_embeddings_local_shape_admission_and_dim_learning`
+- `test_rerank_local_cohere_jina_shape`
+- `test_rerank_gpu_ruri_worker_path`
+- `test_speech_local_formats_and_voice_fallback`
+- `test_transcriptions_local_and_size_limit`
+- `test_models_infer_listing_is_separate_from_chat`
+- `test_embeddings_routed_to_node_with_node_key`
+- `test_embeddings_never_go_to_a_node_with_another_dimension`
+- `test_unadvertised_dimension_is_checked_on_the_answer`
+- `test_protected_requests_only_reach_hand_nodes`
+- `test_rerank_and_audio_routed_and_audio_is_always_protected`
+- `test_rag_embed_uses_node_when_machine_lacks_model_and_matches_direct`
+- `test_rag_embed_same_machine_keeps_the_existing_road` — 同じ機械にあるモデルは今までの道（ensure_ready → post_llm）。ノードは見ない。
+- `test_rag_rerank_falls_back_to_node_only_without_local`
+- `test_asr_and_tts_internal_use_node_only_when_not_installed_locally`
+- `test_same_machine_overhead_is_negligible` — 速さ: 同じ機械の埋め込みで増えるのは remote 判定 1 回だけ（nodes.json は更新時刻が同じなら使い回す）。
 
 ### backend/tests/test_gateway_reuse_instances.py
 
@@ -8466,8 +8488,8 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 633・試験 5289・目的の未記入 2（ラベル無しの従来の説明 186・対象を書いていない 413）
-- 対象が消えた試験（統廃合の候補）: 33 件
+- 試験ファイル 634・試験 5306・目的の未記入 2（ラベル無しの従来の説明 187・対象を書いていない 413）
+- 対象が消えた試験（統廃合の候補）: 34 件
 
   - `backend/tests/test_commander_team_defaults.py`: `api:PUT /commander/settings/team-default-values`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_commander_team_defaults.py`: `api:GET /commander/settings/team-default-values`（api の一覧に無い（消えた・改名した））
@@ -8481,6 +8503,7 @@
   - `backend/tests/test_companion_noesis.py`: `api:GET /companion/device/news/{article_id}/speech`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_companion_noesis.py`: `api:GET /companion/device/kgmap`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_companion_noesis.py`: `api:GET /companion/device/kgmap/neighbors`（api の一覧に無い（消えた・改名した））
+  - `backend/tests/test_gateway_infer.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
   - `backend/tests/test_inference_nodes.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
   - `backend/tests/test_malware_scan.py`: `route:external`（route の一覧に無い（消えた・改名した））
   - `backend/tests/test_news_noesis_view.py`: `api:GET /news/noesis/status`（api の一覧に無い（消えた・改名した））
@@ -8525,7 +8548,7 @@
 | `llm-gateway` | 3 | 8 |
 | `logs` | 2 | 0 |
 | `memory` | 0 | 0 |
-| `models` | 15 | 99 |
+| `models` | 15 | 100 |
 | `news` | 1 | 31 |
 | `nexarch` | 5 | 42 |
 | `opencode` | 3 | 30 |
@@ -8542,7 +8565,7 @@
 | `system` | 4 | 12 |
 | `terminal` | 9 | 10 |
 | `web-egress` | 0 | 10 |
-| `workflows` | 35 | 47 |
+| `workflows` | 35 | 48 |
 
 試験の無い機能: `memory`
 

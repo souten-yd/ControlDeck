@@ -169,7 +169,16 @@ async def synthesize_pcm(text: str, device_id: str | None = None, *, voice: str 
                 raise
             wav = await supertonic.synthesize(text, voice=str(chosen["tts_voice"]), lang=lang, speed=float(chosen["tts_speed"]), steps=steps)
     except (ValueError, supertonic.SupertonicError) as exc:
-        raise HTTPException(status_code=502, detail="音声合成に失敗しました") from exc
+        wav = None
+        if not supertonic.ready():
+            # この機械に Supertonic が入っていない（Mac の司令塔など）ときだけ、手元のノードの音声合成をゲートウェイ経由で使う。
+            # 入っているときは今までの道のまま（HTTP を経ない）
+            from app.models_mgmt import gateway_infer
+
+            wav = await gateway_infer.remote_speech(text, voice=own_voice or str(chosen["tts_voice"]), lang=lang,
+                                                    speed=own_speed or float(chosen["tts_speed"]), steps=steps)
+        if wav is None:
+            raise HTTPException(status_code=502, detail="音声合成に失敗しました") from exc
     ffmpeg = shutil.which("ffmpeg")
     if not ffmpeg:
         raise HTTPException(status_code=503, detail="音声変換に必要な ffmpeg がありません")
