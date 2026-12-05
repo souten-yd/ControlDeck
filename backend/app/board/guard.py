@@ -67,3 +67,31 @@ async def check_content(texts: list[str]) -> None:
         await deep_check.guard_outgoing(texts)
     except deep_check.Refused as exc:
         raise Refused(str(exc)) from None
+
+
+def check_content_sync(texts: list[str]) -> None:
+    """同期の呼び出し側（Nexarch の実行スレッド・配りの見回り）から、守る資料の指紋との照合を通す。
+    すでにイベントループが動いている場合は別のスレッドで走らせる。照合できないときは断る（fail-closed）。"""
+    import asyncio
+    import threading
+
+    texts = [t for t in texts if t]
+    if not texts:
+        return
+    box: list[BaseException] = []
+
+    def run() -> None:
+        try:
+            asyncio.run(check_content(texts))
+        except BaseException as exc:  # noqa: BLE001
+            box.append(exc)
+
+    worker = threading.Thread(target=run, daemon=True)
+    worker.start()
+    worker.join(60)
+    if worker.is_alive():
+        raise Refused("守る資料との照合が終わらなかったので書けません")
+    if box:
+        if isinstance(box[0], Refused):
+            raise box[0]
+        raise Refused("守る資料との照合ができなかったので書けません") from box[0]
