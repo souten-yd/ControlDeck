@@ -416,6 +416,9 @@ def dispatch_team(team_id: str, rows: dict[str, dict] | None = None) -> int:
                 task = next((t for t in team["tasks"] if t["id"] == task["id"]), task)
             if task.get("role") and not task.get("assignee"):
                 mode, role_member = _role_pick(team_id, task["id"])
+                if mode == "nocap":   # 要る能力（needs）を満たす担い手が書ける役にいない。blocked にせず、理由を出して待つ
+                    _wait_reasons[(team_id, task["id"])] = team_roles.no_capable_reason(task.get("needs"))
+                    continue
                 if mode == "wait":
                     _wait_reasons[(team_id, task["id"])] = "役割の担い手が上限などで止まっていて、引き継ぎ先も空いていません"
                     continue

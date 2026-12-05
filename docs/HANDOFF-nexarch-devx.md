@@ -3,6 +3,16 @@
 別の AI・開発者がここから続けられるように書く。進み具合が動いたら、必ずこの文書の「作業一覧」「作業記録」を更新する（`AGENTS.md`「引き継ぎ資料の決まり」）。
 計画と Web 調査の比較表は `docs/PLAN-nexarch-team.md` の「2026-11-28 devx」節、全体の順番は `docs/ROADMAP.md` 方針 3。
 
+## 2026-12-05 能力（capability）で担い手を選ぶ（feat/nexarch-capabilities）
+
+- 実使用: 画像生成（Codex）のチームで、書ける implement が全部 OpenCode・Codex は読むだけの review だけ。絵は作れても書ける箱から見えず blocked／「implement は全部 OpenCode」で委譲できず blocked。
+- 仕事に `needs`（要る能力。今は `image_generation` だけ）。write_plan の項目・delegate の引数。表は `team_roles.CAPABILITIES`（codex: image_generation。根拠は 2026-12-05 の実使用。web・gpu は確かめるまで載せない）。
+- 選び方: `team_roles.usable_chain(role, needs)`（needs があれば満たす担い手だけ・無ければ `only_if_needed` の担い手を除く）。`_make_task` で段の役に満たす担い手がいなければ他の書ける役（implement → hard）へ段を移す（読むだけの段に置かない）。どこにも無ければ 409 で「画像生成ができる担い手が書ける役にいません。設定の役割に Codex を足してください」。配り手（`pick_for_task`）でも同じ。満たせないときは blocked にせず待ちのまま理由（`wait_reason`）を出す。
+- 既定の implement の secondary の末尾に Codex（`only_if_needed: true`）。GLM → 無料 → ローカルの順は不変。能力の無い仕事・上限の引き継ぎには使わない。既存のチームの roles は書き換えない（足すなら設定の役割で Codex を追加）。
+- リーダーへの説明: `team_leader.PROMPT` に「読むだけの段へ書く仕事を振らない」「needs の付け方」「画像生成は同じ担い手が作って保存・コミットまで」。delegate・write_plan の道具の説明と schema にも needs。
+- 役割を柔軟に変える（利用者 2026-12-05「チームの役割は柔軟に変えて下さい」）: ①司令塔の依頼（`control_deck.nexarch_team_request`）に任意の `roles`（名前で重ねる上書き。`team_roles.merge_role_overrides`＋`clean_roles` で検査・不正ならチームを作らない・既定と他のチームは不変）。②リーダーの道具 `update_roles`（set_primary 入れ替え・add_secondary・add_role＝書ける役の新設。チームがいま使う CLI・アカウントの中だけ。進み具合 timeline と監査 `nexarch.leader_roles_changed`）。③司令塔の道具 `control_deck.nexarch_team_roles`（司令塔だけ・NEXARCH_ORCHESTRATOR_TOOLS（会話の NEXARCH_TOOLS には足さない）／NEXARCH_MUTATING_TOOLS・監査 `nexarch.assistant_tool`）。守り: explore・review は書ける役にできない（`writable` は新設の役だけ。`is_writable_role`）。書ける新設の役は needs の仕事を受ける。試験: `backend/tests/test_commander_team_roles_flex.py`。
+- 未対応: swarm が作る子の仕事への needs の引き継ぎ。試験: `backend/tests/test_commander_team_capabilities.py`。
+
 ## 1. 目的
 
 利用者（2026-11-28）「AI チームの表示をもう少しグラフィカルにしてかっこよく。Hermes Agent やその他オープンソースの AI チーム・エージェントのアプリを調査して、進んでいるのを見るのがワクワクするような見た目に。ただし機能は損なわずに」「Nexarch の OpenCode の守りは適切に。厳しすぎると開発ができないので、OpenCode・Codex・Claude に合わせて開発ができる仕組みに」「調査などの道具は適切に持たせ、必要な機能は各自に配分して」「AI チームの停止と再開。PC の再起動や更新のときに、事前の状況を記録しておき、途中から再開できるように。データが消えないか心配」「使えるモデルを事前に抽出して選択肢から選べるように」「大量のファイルを受け渡すときは、場所を指定して読み込ませるなど工夫できないか」「ControlDeck の検索（Deep Research など）を OpenCode と AI チームの開発でも使い、使いにくい点・情報が不足している点を評価して改良」。
