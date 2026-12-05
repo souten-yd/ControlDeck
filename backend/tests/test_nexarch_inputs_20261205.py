@@ -152,9 +152,9 @@ def test_protected_blob_only_goes_to_local_only_team(env, monkeypatch):  # noqa:
             pass
 
     monkeypatch.setattr(store, "connect", lambda shard: Conn())
-    from app.knowledge import protection
+    from app.knowledge import policy_sheet
 
-    monkeypatch.setattr(protection, "is_protected_doc", lambda doc: False)
+    monkeypatch.setattr(policy_sheet, "read", lambda doc: {"protected": False})
     assert not att.classify([str(blob)])[0].protected
 
 
