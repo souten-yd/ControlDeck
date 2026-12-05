@@ -13,6 +13,9 @@ download_gguf.json）をそのまま使い、ファイル名・大きさの食�
 - DeepSeek-V4.1-Flash: <folder> は DeepSeek-V4.1-Flash-1017-Maya-GGUF（Maya の n-gram 表をそこから
   共有するため、この名前が要る）。<folder>/Maya-XS/ と <folder>/dspark/
 - MiniMax-M3.1-Flash: <folder>/Maya-XS/ など
+- Qwen-3.8-Flash-Next・Inkling 2・Ling-3.2-air: <folder>/<Maya の既定のフォルダ名>/（GGUF が直下。
+  CYBER-FROST-3.8-PS・Qwen3.8-Flash-Next-UD-IQ2_XS・Inkling-2-Mini・Inkling-2-Small・Ling-3.2-air）。
+  行は maya_quants.QUANTS（ling）と各 manifest（qwen・ik2）から作り、知らない系列は unknown_families へ残す
 - Hy4-Flash: <folder>/Maya-XS/（trunk・n-gram 表・mmproj、repo の XS フォルダと同じ形）。
   S・M・L の n-gram 表（全サイズで同じ 1 ファイル）と mmproj は XS のフォルダに在り、
   S・M・L の setup が --models-dir から hard-link する
@@ -26,7 +29,14 @@ import sys
 from pathlib import Path
 
 FAMILY_LABEL = {"glm": "GLM-5.3-Flash", "deepseek": "DeepSeek-V4.1-Flash", "minimax": "MiniMax-M3.1-Flash",
-                "hy4": "Hy4-Flash"}
+                "hy4": "Hy4-Flash", "qwen": "Qwen-3.8-Flash-Next", "ik2": "Inkling 2", "ling": "Ling-3.2-air"}
+
+# 新しい系列（qwen・ik2・ling）の思考の段階。Maya 本体 v1.1.94 の見方:
+#   qwen: maya.py の QWEN の注記「thinking always on, reasoning effort low / medium / xhigh」
+#   ik2:  docs/SETTINGS.md「none / low / medium / high / max」（thinkingmachines の template が名前で受ける）
+#   ling: serve/frontend.py の thinking_levels（Hy4 と同じ none / high の 2 段）
+THINKING_LEVELS = {"qwen": ["low", "medium", "xhigh"], "ik2": ["none", "low", "medium", "high", "max"],
+                   "ling": ["none", "high"]}
 
 
 def _quiet(fn, *args):
@@ -191,6 +201,173 @@ def hy4_entry(maya, key: str, tier: str, setup_id: str, folder: Path | None) -> 
     return row
 
 
+def _read(maya, *parts: str) -> dict:
+    return json.loads((Path(maya.ROOT).joinpath(*parts)).read_text(encoding="utf-8"))
+
+
+def _flat_row(maya, family: str, key: str, tier: str, setup_id: str, folder: Path | None, *, sub: str, man: dict,
+              files: dict, memory_gb: float, model_key: str, ngram: str = "", extra: list[tuple] | None = None) -> dict:
+    """モデルのファイルが 1 つのフォルダの直下に並ぶ系列（qwen・ik2・ling）の行。
+
+    Maya 本体の setup はこの系列の --model-dir を「GGUF の入ったフォルダ」として読む（hy4・glm のような
+    <量子化>/ の入れ子ではない）。画面で選ぶのは GLM と同じく親のフォルダで、その下の `sub`（Maya の
+    既定のフォルダ名）を使う。選んだフォルダ自身が `sub` という名前ならそこを使う。
+    files: {repo の中の道: [大きさ, sha256]}。道はフォルダ付きでもよく、手元ではファイル名だけで並べる
+    （repo の道は "remote" に残す。取得はその道で行う）。extra: 任意の部品 [(what, repo の道, [大きさ, sha], required)]。"""
+    sha = {Path(k).name: v[1] for k, v in files.items() if isinstance(v, list) and len(v) > 1}
+    revision = str(man.get("revision") or "")
+    repo = str(man.get("repo") or "")
+    values = list(files.values())
+    row = {"family": family, "setup_id": setup_id, "tier": tier, "quant": key,
+           "size_gb": round(sum(v[0] for v in values) / 1e9, 1), "memory_gb": int(round(memory_gb)),
+           "published": bool(files and revision and repo and all(isinstance(v, list) and len(v) == 2 and v[0] and v[1]
+                                                                    for v in values)),
+           "repo": repo, "folder_name": "", "subfolder": sub, "revision": revision, "license": str(man.get("license") or "")}
+    includes = list(files)
+    row["hf"] = _hf(repo, revision, includes, "<フォルダ>/" + sub)
+    defaults = getattr(getattr(maya, "Q", None), "MODEL_DEFAULTS", {}).get(model_key)
+    row["thinking"] = {"levels": THINKING_LEVELS.get(family, []),
+                       "default": defaults[1] if defaults else "",
+                       "sampling": dict(defaults[0]) if defaults else {}}
+    if folder is not None:
+        d = folder if folder.name == sub else folder / sub
+        row["model_dir"] = str(d)
+        row["models_dir"] = str(folder if d != folder else folder.parent)
+        row["repo_root"] = str(d)
+        row["files"] = [{**f, "remote": rel} for rel, f in zip(
+            files, _files(d, {Path(k).name: v[0] for k, v in files.items()}, what="model", sha=sha))]
+        if ngram:
+            for f in row["files"]:
+                if f["name"] == ngram:
+                    f["what"] = "tables"
+        for what, rel, meta, required in extra or []:
+            row["files"] += [{**f, "remote": rel} for f in _files(
+                d, {Path(rel).name: meta[0]}, required=required, what=what, sha={Path(rel).name: meta[1]})]
+        row["hf"] = _hf(repo, revision, includes, str(d))
+    return row
+
+
+def qwen_entry(maya, key: str, tier: str, setup_id: str, folder: Path | None) -> dict:
+    """Qwen-3.8-Flash-Next（エンジン maya の Qwen 経路）: tools/qwen/download.json（CYBER-FROST の Q5_K_M）と
+    download_unsloth.json（unsloth の UD-IQ2_XS）から読む。UD は n-gram 表（3 つ目のシャード）と MTP の頭が
+    別の repo にあるので、取得は目録のファイルを別の repo から取る形ではできない（multi_repo）。"""
+    unsloth = key == "ud-iq2_xs"
+    man = _read(maya, "tools", "qwen", "download_unsloth.json" if unsloth else "download.json")
+    sources = man.get("sources") or {}
+    files = {(f"{man['folder']}/{k}" if man.get("folder") and k not in sources else k): v
+             for k, v in (man.get("files") or {}).items()}
+    row = _flat_row(maya, "qwen", key, tier, setup_id, folder, sub=str(man.get("name") or ""), man=man, files=files,
+                    memory_gb=float(man.get("memory_gb") or 0), model_key="qwen", ngram=str(man.get("ngram") or ""),
+                    extra=[] if unsloth else [("vision", Path(next(iter((man.get("vision") or {}).get("files") or {}),
+                                                                 "mmproj-F16.gguf")).name,
+                                               next(iter(((man.get("vision") or {}).get("files") or {}).values()),
+                                                    [0, ""]), False)])
+    if unsloth:
+        row["multi_repo"] = sorted({str(v.get("repo")) for v in sources.values() if v.get("repo")})
+    if row.get("files"):
+        # 別の repo から来るファイルの取得先は、その repo の中の道（folder 付き）で残す
+        for f in row["files"]:
+            if f["name"] in sources:
+                f["remote"] = "/".join(x for x in (str(sources[f["name"]].get("folder") or ""), f["name"]) if x)
+                f["source_repo"] = str(sources[f["name"]].get("repo") or "")
+    return row
+
+
+def ik2_entry(maya, key: str, tier: str, setup_id: str, folder: Path | None) -> dict:
+    """Inkling 2（エンジン maya-ik2）: tools/ik2/download.json の Mini（先頭の 1 組）と small（本体・"sizes"）から読む。
+    unsloth の UD-Q4_K_XL（"earlier"）は以前の setup の物で、今は出さない。メモリは Maya の ik2_fit の
+    必要量（RAM と VRAM の合計の下限）。"""
+    full = _read(maya, "tools", "ik2", "download.json")
+    small = full.get("small") or {}
+    if key == full.get("quant"):
+        man, sub, model_key = full, "Inkling-2-Mini", "ik2-mini"
+    else:
+        man, sub, model_key = (small if key == small.get("quant") else (small.get("sizes") or {}).get(key) or {}),             "Inkling-2-Small", "ik2"
+    vision = (small if sub.endswith("Small") else full).get("vision") or {}
+    draft = (small if sub.endswith("Small") else full).get("drafter") or {}
+    folder_in_repo = str(man.get("folder") or "")
+    files = {(f"{folder_in_repo}/{k}" if folder_in_repo else k): v for k, v in (man.get("files") or {}).items()}
+    fit = getattr(maya, "IK2F", None)
+    fit_key = maya.Q.ik2_fit_size(key) if getattr(maya, "Q", None) and hasattr(maya.Q, "ik2_fit_size") else "mini"
+    memory = float(fit.size(fit_key).get("min_total") or 0) if fit is not None else 0.0
+    extra = []
+    for what, sec, pick in (("vision", vision, next(iter((vision.get("files") or {}).items()), None)),
+                            ("draft", draft, next(((n, v) for n, v in (draft.get("files") or {}).items()
+                                                   if n == draft.get("default")), None))):
+        if pick:   # 画像の部品・ドラフター: 任意（無ければ文字だけ・ドラフトなしで使える）。別の revision なのでこの取得では取らない
+            extra.append((what, "/".join(x for x in (str(sec.get("folder") or ""), pick[0]) if x), pick[1], False))
+    return _flat_row(maya, "ik2", key, tier, setup_id, folder, sub=sub, man=man, files=files, memory_gb=memory,
+                     model_key=model_key, extra=extra)
+
+
+def ling_entry(maya, key: str, tier: str, setup_id: str, folder: Path | None) -> dict:
+    """Ling-3.2-air（エンジン maya-ling）: tools/ling/download.json の quants から読む。ファイルを載せていない
+    サイズは published=False（選べない）。メモリは Maya の ling_fit（ファイルから）。"""
+    man = _read(maya, "tools", "ling", "download.json")
+    name = (getattr(maya, "LING_QUANTS", {}) or {}).get(key, "")
+    q = (man.get("quants") or {}).get(name) or {}
+    files = {k: v for k, v in (q.get("files") or {}).items()}
+    fit = getattr(maya, "LINGF", None)
+    memory = float(q.get("memory_gb") or 0)
+    if not memory and fit is not None and files:
+        memory = float(fit.quant_spec(name).get("memory_gb") or 0)
+    vis = man.get("vision") or {}
+    vfile = next(iter((vis.get("files") or {}).items()), None)
+    return _flat_row(maya, "ling", key, tier, setup_id, folder, sub=str(man.get("name") or "Ling-3.2-air"), man=man,
+                     files=files, memory_gb=memory, model_key="ling",
+                     extra=[("vision", "/".join(x for x in (str(vis.get("folder") or ""), vfile[0]) if x), vfile[1], False)]
+                     if vfile else [])
+
+
+# 目録に追加で出す行（maya_quants.QUANTS に無い系列・量子化）を、Maya 自身の manifest から数える。
+# qwen・ik2 は Maya 本体の目録（QUANTS）に載らず、setup の id（--model）で指す系列。
+def extra_quants(maya) -> list[tuple]:
+    rows: list[tuple] = []
+    for key, tier, sid in (("q5_k_m", "CYBER-FROST Q5_K_M", "cyber-frost-3.8-ps-q5_k_m"),
+                           ("ud-iq2_xs", "unsloth UD-IQ2_XS", "qwen-ud-iq2_xs")):
+        try:
+            _read(maya, "tools", "qwen", "download_unsloth.json" if key == "ud-iq2_xs" else "download.json")
+        except (OSError, ValueError):
+            continue
+        rows.append(("qwen", key, tier, sid))
+    try:
+        full = _read(maya, "tools", "ik2", "download.json")
+    except (OSError, ValueError):
+        return rows
+    if full.get("quant"):
+        rows.append(("ik2", full["quant"], f"Mini · {full.get('folder') or full['quant']}", f"inkling-2-mini-{full['quant']}"))
+    small = full.get("small") or {}
+    for key in [k for k in (small.get("quant"), *(small.get("sizes") or {})) if k]:
+        man = small if key == small.get("quant") else small["sizes"][key]
+        rows.append(("ik2", key, "Small · " + str(man.get("name") or key).removeprefix("Inkling-2-Small-"),
+                     f"inkling-2-small-{key}"))
+    return rows
+
+
+def notes(family: str, row: dict) -> list[str]:
+    """画面に出す系列ごとの違い（日本語）。値は Maya の manifest・MODEL_DEFAULTS から来た物だけ。"""
+    out = []
+    think = row.get("thinking") or {}
+    if think.get("levels"):
+        names = {"none": "なし", "low": "low", "medium": "medium", "high": "high", "max": "max", "xhigh": "xhigh"}
+        out.append("思考の段階: " + "・".join(names.get(x, x) for x in think["levels"])
+                   + (f"（既定 {think['default']}）" if think.get("default") else ""))
+    sampling = think.get("sampling") or {}
+    if sampling:
+        out.append("サンプリング: " + "・".join(f"{k} {v}" for k, v in sampling.items()))
+    if row.get("license"):
+        out.append(f"ライセンス: {row['license']}")
+    if family == "qwen":
+        out.append("思考は常に有効（段階で深さだけ変わる）。エンジンは maya の Qwen 経路")
+    elif family == "ik2":
+        out.append("エンジン maya-ik2（NVIDIA か AMD RDNA 3 以降・Linux）。メモリは RAM と VRAM の合計の下限")
+    elif family == "ling":
+        out.append("エンジン maya-ling。置けないエキスパートは CPU が計算する")
+    if row.get("multi_repo"):
+        out.append("ファイルが複数の repo にあるため、この画面から取得できません: " + "、".join(row["multi_repo"]))
+    return out
+
+
 def blockers(family: str) -> list[str]:
     """Things the setup would have to download (and so must not run without the owner's go-ahead)."""
     out = []
@@ -203,6 +380,10 @@ def blockers(family: str) -> list[str]:
     return out
 
 
+MAKERS = {"glm": glm_entry, "deepseek": ds4_entry, "minimax": mm3_entry, "hy4": hy4_entry,
+          "qwen": qwen_entry, "ik2": ik2_entry, "ling": ling_entry}
+
+
 def main(argv: list[str]) -> int:
     engine = Path(argv[1]).resolve()
     folder = Path(argv[2]).resolve() if len(argv) > 2 and argv[2] not in ("", "-") else None
@@ -211,11 +392,14 @@ def main(argv: list[str]) -> int:
         import maya  # type: ignore[import-not-found]
         from tools import maya_quants as Q  # type: ignore[import-not-found]
     rows = []
+    unknown: list[str] = []
     build = {"maya": (engine / "build-hip" / "maya").is_file(),
              "maya-ds4": (engine / "build-hip" / "maya-ds4").is_file()}
-    for family, key, tier, setup_id in Q.QUANTS:
-        maker = {"glm": glm_entry, "deepseek": ds4_entry, "minimax": mm3_entry, "hy4": hy4_entry}.get(family)
+    for family, key, tier, setup_id in [*Q.QUANTS, *extra_quants(maya)]:
+        maker = MAKERS.get(family)
         if maker is None:
+            if family not in unknown:   # 知らない系列は黙って落とさず、JSON に名前を残す（診断）
+                unknown.append(family)
             continue
         try:
             row = maker(maya, key, tier, setup_id, folder)
@@ -223,9 +407,12 @@ def main(argv: list[str]) -> int:
             row = {"family": family, "setup_id": setup_id, "tier": tier, "quant": key, "error": str(exc)[:200]}
         row["model"] = FAMILY_LABEL.get(family, family)
         row["blockers"] = blockers(family)
+        if family in THINKING_LEVELS:
+            row["notes"] = notes(family, row)
         rows.append(row)
     print(json.dumps({"version": (engine / "VERSION").read_text(encoding="utf-8").strip()
-                      if (engine / "VERSION").is_file() else "", "build": build, "quants": rows}))
+                      if (engine / "VERSION").is_file() else "", "build": build, "quants": rows,
+                      "unknown_families": unknown}))
     return 0
 
 

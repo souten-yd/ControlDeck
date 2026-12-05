@@ -479,10 +479,10 @@ async def prepare_model_stream(job=None, *, gpu_index: int = 0, download_dir: st
 # beside it (instances.json). One Maya model holds the card at a time.
 
 FAMILY_LABEL = {"glm": "GLM-5.3-Flash", "deepseek": "DeepSeek-V4.1-Flash", "minimax": "MiniMax-M3.1-Flash",
-                "hy4": "Hy4-Flash"}
+                "hy4": "Hy4-Flash", "qwen": "Qwen-3.8-Flash-Next", "ik2": "Inkling 2", "ling": "Ling-3.2-air"}
 _PORTS = range(8100, 8140)
 _CONFIG_NAME = re.compile(r"^maya-[a-z0-9._-]{1,120}\.json$")
-_NEW_ALIAS = re.compile(r"^maya-(glm|deepseek|minimax|hy4)-[a-z0-9-]{1,40}$")
+_NEW_ALIAS = re.compile(r"^maya-(glm|deepseek|minimax|hy4|qwen|ik2|ling)-[a-z0-9-]{1,40}$")
 
 
 def _registry_path() -> Path:
@@ -547,7 +547,9 @@ def _apply_vram_margin(record: dict) -> Path:
     family = record.get("family", "glm")
     # 各エンジンが受け取る余白の引数（Maya v1.1.73 の set_vram_reserve と同じ）: GLM/Qwen は MiB、DeepSeek は
     # MiB、MiniMax は GiB、Hy4 は GB（10^9 バイト）— どちらもフラグは --reserve-gb で単位が違う。
-    flag = {"deepseek": "--reserve-mib", "minimax": "--reserve-gb", "hy4": "--reserve-gb"}.get(
+    if family == "ik2":
+        return path          # Inkling 2（maya-ik2）のエンジンには VRAM の余白の設定が無い（set_vram_reserve が None を返す系列）
+    flag = {"deepseek": "--reserve-mib", "minimax": "--reserve-gb", "hy4": "--reserve-gb", "ling": "--reserve-gb"}.get(
         family, "--vram-reserve-mib")
     args = list(cfg.get("args") or [])
 
@@ -578,7 +580,7 @@ def _apply_vram_margin(record: dict) -> Path:
                 restored.append(args[index])
                 index += 1
         args = restored + ([flag, original] if original is not None else [])
-    cfg["args"] = with_margin_arg(args, flag, gib=family == "minimax", gb10=family == "hy4")
+    cfg["args"] = with_margin_arg(args, flag, gib=family in ("minimax", "ling"), gb10=family == "hy4")
     cfg["control_deck_vram_margin"] = {"flag": flag, "original": original, "applied": cfg["args"][-1]}
     temp = path.with_suffix(".tmp")
     temp.touch(mode=0o600, exist_ok=True)
@@ -1463,7 +1465,10 @@ def _download_plan(item: dict, folder: Path) -> dict:
     return {"download_root": str(root), "download_gb": round(need / 1e9, 1), "free_gb": round(free / 1e9, 1),
             "download_files": [f["name"] for f in wanted], "can_download": bool(
                 wanted and item.get("repo") and item.get("published", True) and not item.get("error")
-                and need + 2e9 <= free)}
+                and not item.get("multi_repo")      # 複数の repo にまたがる物は、この取得（1 repo・1 revision）では取れない
+                and need + 2e9 <= free),
+            "download_note": ("ファイルが複数の repo にあるため、この画面からは取得できません（自分で取得してください）"
+                              if item.get("multi_repo") and wanted else "")}
 
 
 def _sha256(path: Path) -> str:
@@ -1500,8 +1505,9 @@ def _pending_files(item: dict, root: Path) -> list[tuple[str, Path, int]]:
         if f.get("present"):
             continue
         target = Path(f["path"])
-        rel = target.resolve().relative_to(real_root)      # 外なら ValueError
-        out.append((rel.as_posix(), target, int(f.get("size") or 0)))
+        rel = target.resolve().relative_to(real_root)      # 外なら ValueError（保存先が取得先の外へ出ないことの確認）
+        # repo の中の道が手元の並びと違う系列（qwen・ik2・ling は手元ではファイル名だけで並ぶ）は "remote" の道で取る
+        out.append((str(f.get("remote") or rel.as_posix()), target, int(f.get("size") or 0)))
     return out
 
 
