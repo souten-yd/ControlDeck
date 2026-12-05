@@ -322,6 +322,27 @@ def test_alternating_models_swap_less_than_arrival_order():
     run(scenario())
 
 
+def test_snapshot_taken_across_a_finished_swap_is_not_used_to_admit():
+    """snapshot を取っている間に載せ替えが終わったら、その古い snapshot（A が載っている）で A を通さない。
+    根拠: 台帳 #43。全体の実行の負荷で to_thread が遅れ、載せ替え前の snapshot で決めて「A が載っていないのに実行」した。"""
+    async def scenario():
+        world = World(["A"])
+        sched = world.scheduler()
+        stale = world.snapshot()
+
+        def snapshot_during_swap():
+            world.loaded = {"B"}          # 載せ替えが終わった（実体は B）
+            sched._swap_epoch += 1
+            return stale                   # だが取れたのは載せ替え前の姿
+
+        sched._snapshot = snapshot_during_swap
+        ticket = ss.Ticket("A", "chat", 0.0, sched, asyncio.get_running_loop().create_future())
+        sched._waiters.append(ticket)
+        await sched._pump_once()
+        assert not ticket.fut.done() and sched._event.is_set()
+    run(scenario())
+
+
 def test_prefetch_only_with_enough_memory_and_failures_are_ignored(tmp_path):
     """先読みはメモリが足りないときにしない・失敗しても載せ替えは続く。GGUF の分割も全部読む。"""
     shards = [tmp_path / f"m-0000{i}-of-00003.gguf" for i in (1, 2, 3)]
