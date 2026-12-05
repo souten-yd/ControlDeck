@@ -1,0 +1,176 @@
+"""目的: ノードの自己紹介と状態の口（GET /api/v1/llm/v1/node）の形・鍵・GPU 計測なしの無事と、司令塔の健康確認（nodes.probe）が
+フルの ControlDeck のノード（/health 無し・/node 有り）と node-agent のノード（/health・/status 有り・server{} の入れ子）の両方の形を読めること。
+根拠: 2026-12-05 API サーバ化の点検（司令塔の probe は /health と /slots だけを読み、フルの ControlDeck には両方無かった。
+GPU・VRAM・空き枠・読み込み済みが取れなかった）。同じ意味の物を 2 つの形で持たない＝node-agent の /status と同じ語に合わせる。"""
+from __future__ import annotations
+
+import asyncio
+import json
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+import pytest
+
+from app.models_mgmt import node_router, node_status, nodes
+from tests.conftest import CSRF_HEADERS
+
+INSTANCES = [
+    {"alias": "chat-a", "role": "llm", "runtime": "llama.cpp", "loaded": True, "ctx_size": 32768, "n_parallel": 2},
+    {"alias": "vlm-a", "role": "llm", "runtime": "llama.cpp", "loaded": False, "mmproj_path": "/x/mmproj.gguf", "ctx_size": 8192},
+    {"alias": "embed-a", "role": "embedding", "runtime": "llama.cpp", "loaded": True, "ctx_size": 8192, "embedding_dim": 1024},
+    {"alias": "rank-a", "role": "reranker", "runtime": "llama.cpp", "loaded": False},
+]
+GPU = {"name": "AMD Radeon AI PRO R9700", "utilization_percent": 37.4, "vram_used_bytes": 10 * 1024 ** 3,
+       "vram_total_bytes": 32 * 1024 ** 3, "temperature_c": 61.0}
+
+
+@pytest.fixture()
+def fake_machine(monkeypatch):
+    from app.models_mgmt import local_llm
+    from app.monitoring.collector import collector
+
+    monkeypatch.setattr(local_llm, "list_instances", lambda **kw: [dict(i) for i in INSTANCES])
+    monkeypatch.setattr(collector, "latest", {"gpu": dict(GPU)}, raising=False)
+
+
+def test_build_shape_matches_node_agent_words(fake_machine):
+    body = node_status.build({"foreground": 1, "background": 2, "last_foreground_at": 5.0})
+    assert body["schema"] == "controldeck-node/1"             # node-agent の SCHEMA と同じ
+    assert {"node", "busy", "reason", "gpu", "server", "inflight"} <= set(body)
+    assert body["busy"] is False and body["inflight"] == 3
+    assert {"vendor", "busy_percent", "vram_used_mb", "vram_total_mb"} <= set(body["gpu"])   # node-agent の gpu の欄はそのまま
+    assert body["gpu"]["vram_used_mb"] == 10240 and body["gpu"]["vram_total_mb"] == 32768 and body["gpu"]["vram_free_mb"] == 22528
+    assert body["gpu"]["busy_percent"] == 37 and body["gpu"]["temperature_c"] == 61.0 and body["gpu"]["name"].startswith("AMD")
+    assert body["server"]["loaded"] == ["chat-a", "embed-a"]
+    assert body["server"]["available"] == ["chat-a", "embed-a", "rank-a", "vlm-a"]
+    assert body["server"]["slots"]["total"] >= 1 and body["server"]["slots"]["in_use"] == 0
+    kinds = {m["id"]: m for m in body["models"]}
+    assert kinds["chat-a"]["kind"] == "chat" and kinds["chat-a"]["context_length"] == 32768 and kinds["chat-a"]["loaded"] is True
+    assert kinds["vlm-a"]["kind"] == "vlm" and kinds["embed-a"]["kind"] == "embedding" and kinds["embed-a"]["embedding_dim"] == 1024
+    assert kinds["rank-a"]["kind"] == "rerank" and kinds["rank-a"]["embedding_dim"] is None
+    assert {"chat", "embedding", "rerank", "vlm"} <= set(body["node"]["roles"]) and body["node"]["kind"] == "controldeck"
+    assert body["power"]["can_suspend"] is False and body["jobs"]["background"] == 2
+
+
+def test_build_survives_missing_gpu_and_models(monkeypatch):
+    from app.models_mgmt import local_llm
+    from app.monitoring.collector import collector
+
+    class NoGpu:
+        def sample(self):
+            raise RuntimeError("no gpu")
+
+    monkeypatch.setattr(collector, "latest", None, raising=False)
+    monkeypatch.setattr(collector, "gpu", NoGpu(), raising=False)
+    monkeypatch.setattr(local_llm, "list_instances", lambda **kw: (_ for _ in ()).throw(RuntimeError("broken config")))
+    body = node_status.build()
+    assert body["gpu"]["vram_total_mb"] is None and body["gpu"]["vram_free_mb"] is None and body["gpu"]["name"] is None
+    assert body["models"] == [] and body["server"]["loaded"] == []
+    json.dumps(body)
+
+
+def test_endpoint_requires_the_gateway_key(admin_client, fake_machine):
+    key = admin_client.post("/api/v1/models/llm-gateway/key", headers=CSRF_HEADERS).json()["api_key"]
+    assert admin_client.get("/api/v1/llm/v1/node").status_code == 401
+    assert admin_client.get("/api/v1/llm/v1/node", headers={"Authorization": "Bearer wrong"}).status_code == 401
+    ok = admin_client.get("/api/v1/llm/v1/node", headers={"Authorization": f"Bearer {key}"})
+    assert ok.status_code == 200
+    assert ok.json()["schema"] == "controldeck-node/1" and ok.json()["server"]["loaded"] == ["chat-a", "embed-a"]
+
+
+# ---- 司令塔の probe: 2 つの形のノードが通る ----
+
+class FakeNode:
+    """full=True: フルの ControlDeck（/health・/status 無し・/v1/node 有り）。full=False: node-agent（/health・/status 有り・入れ子の server）。"""
+
+    def __init__(self, full: bool):
+        outer = self
+        self.full, self.paths = full, []
+
+        class H(BaseHTTPRequestHandler):
+            def log_message(self, *a):
+                pass
+
+            def _json(self, code, body):
+                data = json.dumps(body).encode()
+                self.send_response(code)
+                self.send_header("content-type", "application/json")
+                self.send_header("content-length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+
+            def do_GET(self):  # noqa: N802
+                outer.paths.append(self.path)
+                if self.path == "/v1/models":
+                    return self._json(200, {"data": [{"id": "chat-a"}]})
+                if self.path == "/v1/node" and outer.full:
+                    return self._json(200, {"schema": "controldeck-node/1", "node": {"name": "pc", "os": "linux", "version": "abc", "kind": "controldeck", "roles": ["chat"]},
+                                            "busy": False, "reason": None,
+                                            "gpu": {"name": "R9700", "busy_percent": 5, "vram_used_mb": 100, "vram_total_mb": 1000, "vram_free_mb": 900, "temperature_c": 50.0},
+                                            "server": {"state": "running", "loaded": ["chat-a"], "available": ["chat-a", "embed-a"], "slots": {"total": 4, "in_use": 1}},
+                                            "models": [{"id": "chat-a", "kind": "chat", "loaded": True, "context_length": 4096, "embedding_dim": None}]})
+                if outer.full is False and self.path == "/health":
+                    return self._json(200, {"status": "ok", "busy": False, "reason": None, "game": None})
+                if outer.full is False and self.path == "/status":
+                    return self._json(200, {"schema": "controldeck-node/1", "node": {"id": "deck", "kind": "steamos", "agent_version": "1"}, "busy": False, "reason": None,
+                                            "gpu": {"vendor": "amd", "busy_percent": 9, "vram_used_mb": 200, "vram_total_mb": 2000},
+                                            "server": {"state": "running", "loaded": ["chat-a"], "available": ["chat-a", "m2"], "slots": {"total": 2, "in_use": 1}}})
+                self._json(404, {})
+
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), H)
+        self.url = f"http://127.0.0.1:{self.server.server_address[1]}"
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+
+    def close(self):
+        self.server.shutdown()
+        self.server.server_close()
+
+
+@pytest.fixture()
+def fresh_nodes():
+    nodes.reset()
+    node_router.reset()
+    for n in nodes.list_nodes():
+        nodes.delete(n["id"])
+    made = []
+    yield made
+    for n in nodes.list_nodes():
+        nodes.delete(n["id"])
+    nodes.reset()
+    node_router.reset()
+    for m in made:
+        m.close()
+
+
+def _probe(fake):
+    node = nodes.create(name="n", base_url=fake.url, api_key="k", trust="home_lan", trust_ack=True)
+    result = asyncio.run(nodes.probe(node))
+    return result, nodes.view(nodes.get(node["id"]))
+
+
+def test_probe_reads_full_controldeck_node(fresh_nodes):
+    fake = FakeNode(full=True)
+    fresh_nodes.append(fake)
+    result, view = _probe(fake)
+    assert result["ok"] and "/slots" not in fake.paths                # /node で枠が取れたので /slots は読まない
+    assert view["gpu"]["vram_free_mb"] == 900 and view["loaded"] == ["chat-a"]
+    assert view["slots_total"] == 4 and view["slots_busy"] == 1
+    assert view["info"]["os"] == "linux" and view["model_info"][0]["context_length"] == 4096
+    assert sorted(view["models"]) == ["chat-a", "embed-a"]            # 置いてあるモデルも「持っている」
+
+
+def test_probe_still_reads_node_agent_shape(fresh_nodes):
+    fake = FakeNode(full=False)
+    fresh_nodes.append(fake)
+    result, view = _probe(fake)
+    assert result["ok"] and "/v1/node" not in fake.paths             # 代理には新しい口を叩かない（llama-swap へ流れてしまう）
+    assert view["gpu"]["vram_total_mb"] == 2000 and view["loaded"] == ["chat-a"]
+    assert view["slots_total"] == 2 and view["slots_busy"] == 1 and view["info"]["kind"] == "steamos"
+
+
+def test_probe_old_node_without_any_status_still_up(fresh_nodes):
+    fake = FakeNode(full=False)
+    fresh_nodes.append(fake)
+    fake.full = None                                                  # 全部 404（/v1/models 以外）
+    result, view = _probe(fake)
+    assert result["ok"] and view["gpu"] is None and view["info"] is None and view["status"] == "up"

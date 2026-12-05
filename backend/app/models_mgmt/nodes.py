@@ -451,7 +451,7 @@ def auth_headers(node: dict) -> dict[str, str]:
 
 class State:
     __slots__ = ("stat", "healthy", "fails", "cooldown_until", "busy", "busy_reason", "inflight", "last_checked",
-                 "last_error", "slots_auto", "slots_busy_remote", "gpu", "vram", "chosen", "loaded", "switching", "switch_cost_ms", "ca_verified")
+                 "last_error", "slots_auto", "slots_busy_remote", "gpu", "vram", "info", "model_info", "chosen", "loaded", "switching", "switch_cost_ms", "ca_verified")
 
     def __init__(self) -> None:
         self.stat = Stat()
@@ -467,6 +467,8 @@ class State:
         self.slots_busy_remote = 0
         self.gpu: Any = None
         self.vram: Any = None
+        self.info: Any = None                   # ノードの自己紹介（node: name・os・version・roles）。口が無い古い代理は None
+        self.model_info: list | None = None     # モデルごとの詳細（kind・loaded・context_length・embedding_dim）
         self.chosen = 0
         self.loaded: list[str] | None = None   # ノードの代理が /status で返す「読み込み済み」のモデル（None = 代理でない・不明）
         self.switching = False                  # busy_switching: モデルを切り替え中（避ける）
@@ -538,6 +540,20 @@ def parse_status(body: Any) -> dict:
         if code in BUSY_CODES:
             return {"busy": True, "reason": str(err.get("reason") or code)}
     out: dict = {}
+    server = body.get("server")
+    if isinstance(server, dict):             # node-agent の /status と ControlDeck の /node は server{loaded・available・slots} に入れて返す。平らな形へ直す
+        body = {**{k: v for k, v in server.items() if k not in body}, **body}
+        slots = body.get("slots")
+        if isinstance(slots, dict):
+            total, in_use = slots.get("total"), slots.get("in_use")
+            if isinstance(total, int) and not isinstance(total, bool):
+                body["slots"] = total
+            if isinstance(in_use, int) and not isinstance(in_use, bool):
+                out["slots_in_use"] = in_use
+            if body["slots"] is slots:
+                body.pop("slots")
+    if isinstance(body.get("node"), dict):
+        out["info"] = {k: body["node"][k] for k in ("id", "name", "kind", "os", "version", "agent_version", "roles") if k in body["node"]}
     if "busy" in body:
         out["busy"] = bool(body.get("busy"))
         out["reason"] = str(body.get("reason") or "")
@@ -692,8 +708,13 @@ async def probe(node: dict) -> dict:
             s_status, s_body, _ = await _get(client, _root(base) + "/status", headers, HEALTH_TIMEOUT)
             if s_status == 200:
                 parsed = {**parsed, **parse_status(s_body)}
+        elif m_status == 200 and parsed.get("busy") is None:
+            # フルの ControlDeck のノードには /health が無い。ゲートウェイの自己紹介と状態の口（GET <base>/node）を読む（node-agent と同じ語）
+            n_status, n_body, _ = await _get(client, base + "/node", headers, HEALTH_TIMEOUT)
+            if n_status == 200 and isinstance(n_body, dict) and n_body.get("schema"):
+                parsed = {**parsed, **parse_status(n_body)}
         slots_total = 0
-        if not parsed.get("busy") and m_status == 200 and not node.get("slots") and not parsed.get("slots"):
+        if not parsed.get("busy") and m_status == 200 and not node.get("slots") and not parsed.get("slots") and parsed.get("slots_in_use") is None:
             sl_status, sl_body, _ = await _get(client, _root(base) + "/slots", headers, HEALTH_TIMEOUT)
             if sl_status == 200 and isinstance(sl_body, list):
                 slots_total = len(sl_body)
@@ -720,7 +741,11 @@ async def probe(node: dict) -> dict:
                 st.slots_auto = slots_total
             elif isinstance(parsed.get("slots"), int):
                 st.slots_auto = int(parsed["slots"])
+            if parsed.get("slots_in_use") is not None:
+                st.slots_busy_remote = int(parsed["slots_in_use"])
             st.gpu, st.vram = parsed.get("gpu"), parsed.get("vram")
+            st.info = parsed.get("info")
+            st.model_info = parsed["models"] if isinstance(parsed.get("models"), list) else None
             st.loaded = parsed.get("loaded")
             st.switching = bool(parsed.get("busy_switching"))
             st.switch_cost_ms = float(parsed.get("switch_cost") or 0.0) * 1000.0
@@ -915,7 +940,7 @@ def view(node: dict) -> dict:
         "slots_busy": slots_busy(node), "on_demand": bool(node.get("on_demand")), "enabled": bool(node.get("enabled", True)),
         "status": status, "busy_reason": st.busy_reason, "last_error": st.last_error,
         "last_checked": st.last_checked, "latency_ms": round(st.stat.ema, 1) if st.stat.ema is not None else None,
-        "p95_ms": round(st.stat.p95(), 1) if st.stat.ring else None, "gpu": st.gpu, "vram": st.vram,
+        "p95_ms": round(st.stat.p95(), 1) if st.stat.ring else None, "gpu": st.gpu, "vram": st.vram, "info": st.info, "model_info": st.model_info,
         "loaded": st.loaded, "switching": st.switching, "power": power,
     }
 

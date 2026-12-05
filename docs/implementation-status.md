@@ -10,6 +10,15 @@
 - 内部の呼び出し側: rag の埋め込み（`rag.embed`）は、この機械に無く手元のノードだけが持つモデルのときだけ `gateway_infer.remote_embed`、rerank（`rag._rerank`）は GPU・CPU の reranker が無いときだけ `_rerank_remote`、会話の音声入力・時計の ASR（`asr.transcribe_local`）と TTS（`speech/router` の /tts・`companion.talk.synthesize_pcm`）は入っていないときだけ手元のノードへ。この機械で使えるときは今までの道（HTTP を経ない・追加は登録の有無の判定 1 回 ≒ 0.01ms）。
 - 速さ（模擬・隔離の data）: ノードの登録が無い同じ機械の埋め込みで増えるのは `nodes_serving_role` 0.009ms だけ（ノードがあるときも `local_llm.find` を足して 0.25ms。埋め込み 1 回は数十〜数百 ms）。
 - 試験: `backend/tests/test_gateway_infer.py`（形・鍵・受け入れ・ノードの振り分け・次元違い・守る資料・音声・rag と音声入力の道・オーバーヘッド）。route_map に `llm-gw-infer`。
+## 2026-12-05 ノードの自己紹介と状態の口・司令塔の健康確認の整合（feat/node-status）
+
+- 点検（~/ControlDeck-評価/2026-12-05-API サーバ化の点検.md）: 司令塔の probe は `/health`・`/slots` を読むが、フルの ControlDeck のゲートウェイには両方無く、GPU・VRAM・空き枠・読み込み済みが取れなかった。
+- **口**: `GET /api/v1/llm/v1/node`（`models_mgmt/gateway.py`・本文は `models_mgmt/node_status.py`・ゲートウェイの鍵で守る＝他の口と同じ `_authorize`）。形は node-agent の `/status`（schema=`controldeck-node/1`）と同じ語: `node`（id・name・kind=controldeck・os・version・roles）・`busy`/`reason`（フルは常に false）・`gpu`（vendor・name・busy_percent・vram_used_mb・vram_total_mb・vram_free_mb・temperature_c）・`server`（state・loaded・available・slots{total・in_use}）・`inflight`・`time` に、フルだけが足す `models`（id・kind=chat/embedding/rerank/vlm・loaded・context_length・embedding_dim・runtime）・`jobs`（前景・背景の数）・`power`（can_suspend=false 固定・wake）。
+- **既存の計測を使い回す**: GPU は `monitoring.collector` の標本（新しい計測は足さない）・モデルは `local_llm.list_instances`・空き枠は `parallel_slots` と `nodes._local_busy`。GPU の計測が無い・設定が壊れていても落ちず、値が null になるだけ。ASR/TTS のモデルは今は載らない（口が無いため）。
+- **probe の整合**（`models_mgmt/nodes.py`）: `parse_status` が node-agent の入れ子（`server{loaded・available・slots{total・in_use}}`・`node`）を平らな形へ直す（これまで `/status` の `server.loaded` は読まれていなかった）。`/health` に busy が無い・`/v1/models` が 200 のノードだけ `<base>/node` を読む（node-agent には叩かない＝llama-swap へ流れるため）。古い `/health`・`/status`・`/slots` は node-agent・llama-server 向けに残す。
+- **画面**（設定 → 推論の機械・`InferenceNodesSettings.tsx`）: 各ノードの行に GPU 名・VRAM 使用/総量（空き）・使用率・温度と、読み込み済みのモデルを常に出す（以前は読み込み済みがエキスパートだけ）。エキスパートには機械の自己紹介とモデルごとの種類・ctx・次元。
+- 試験: tests/test_node_status.py（口の形・鍵・GPU なし・両方の形の probe）。
+- 未確認: 実機の 2 台目（Mac など）への接続・本番のゲートウェイの `/node`・AMD の温度の実値（模擬の標本のみ）。`CONTROL_DECK` 上流中継（upstream）の機械では `/node` は中継しない（その機械自身の状態を返す）。
 
 ## 2026-12-05 会話の答えを知識の会話コレクションへ自動登録しない（fix/no-chat-autosave-to-knowledge）
 

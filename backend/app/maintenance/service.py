@@ -176,6 +176,13 @@ def _clean_project_tmp() -> dict:
     return project_tmp.run()
 
 
+def _sweep_cli_boxes() -> dict:
+    """落ちた CLI の箱の残り（中継 sandbox_gateway・proxy・HOME）を定期に片付ける。以前は次の箱を作るときだけ見ていた。"""
+    from app.maintenance import cli_box
+
+    return {"swept": cli_box.sweep_stale()}
+
+
 TASKS = {
     "rotate_app_logs": _rotate_app_logs,
     "purge_sessions": _purge_sessions,
@@ -184,6 +191,7 @@ TASKS = {
     "clean_project_tmp": _clean_project_tmp,
     "optimize_db": _optimize_db,
     "check_disk": _check_disk,
+    "sweep_cli_boxes": _sweep_cli_boxes,
 }
 
 

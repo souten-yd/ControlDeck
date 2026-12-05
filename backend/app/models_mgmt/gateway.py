@@ -941,6 +941,16 @@ async def gateway_speech(request: Request):
     return await gateway_infer.http_speech(request)
 
 
+@router.get("/v1/node")
+async def gateway_node(request: Request):
+    """ノードの自己紹介と状態（機械・版・役割・モデル・GPU・空き枠・仕事の数・電源）。形は node-agent の /status と同じ語（node_status.py）。
+    司令塔（別の機械の ControlDeck）の健康確認が読む。鍵はゲートウェイの鍵（他の口と同じ _authorize）。"""
+    _authorize(request)
+    from app.models_mgmt import node_status
+
+    return await asyncio.to_thread(node_status.build, dict(_usage))
+
+
 @router.post("/v1/chat/completions")
 async def gateway_chat(request: Request):
     """処理中の数を数えてから _gateway_chat へ渡す。ストリームは送り終わり・切断で戻す。"""
