@@ -317,7 +317,7 @@ def list_collections() -> list[dict]:
             out.append({"collection": ref.name, "shard": shard, "kind": ref.kind,
                         "sensitivity": ref.sensitivity, "config": ref.config,
                         "documents": int(row["docs"]), "chunks": int(row["chunk_total"]),
-                        "description": row["description"]})
+                        "description": row["description"], "updated": row["updated"]})
     return out
 
 

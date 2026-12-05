@@ -7,6 +7,31 @@
 - 入口: `hf.download`（取る前に HF の `securityStatus` の unsafe で断る・取った後に検査）・Maya の取得・llama.cpp ランタイム・Add-on の Release。危険なら登録せず `.quarantine` へ隔離（消さない）・Job のエラー・監査 `malware_scan.blocked`・診断（自己診断・`GET /diagnostics/malware-scan`・レポート）。
 - 実測: 8.6GB の GGUF/safetensors の構造検査は 0.1 秒未満、sha256 は約 5 秒。pickle は大きさに比例（torch の新形式は data.pkl だけ）。
 - 試験: `tests/test_malware_scan.py`。未対応: 「それでも使う」・隔離の画面・picklescan 等の導入（提案のみ）。
+## 2026-12-05 掲示板 段 2: つまずきの台帳（ControlDeck 側・Noesis の feat/pitfalls と対）
+
+- 目的: 同じ失敗を繰り返さない（計画の主の物差し 1＝既知のつまずきの再発率）。生の記録＋整理の層の 2 層。正本は Noesis（stumble の書き込みを指紋で畳む整理の層。別の表なし）。
+- 記録: `board/pitfalls.py` が関門の不合格（q-*.log）・試験の台帳の失敗（揺れは除く・fixed は直しの印）・利用者の訂正・マージ後 7 日以内の直し（`--github` のときだけ）を、指紋（型＋場所＋正規化した文）つきの stumble にする。送りは既存の送り箱と関所（弱めていない）。`board/pitfalls_tick.py` が news_loop から 1 時間ごと（直近 3 日・GitHub は読まない）。手動は `./deck.sh pitfalls ingest [--days 35] [--github] [--dry-run]`。同じ指紋の 30 分以内の連続は 1 件にまとめて送る（QNAP の書き込みを減らす）。uid は決定的で再集計しても増えない。
+- 使う: MCP の道具 `board_pitfalls`（files・text・fingerprint で引く・直し方つき最大 5 行・信頼しない資料の印）。関門の不合格は `./deck.sh pitfalls hint "<理由>" [--file F]`（既知の指紋だけ直し方を添える・Noesis に届かなくても空）。
+- 物差し: dev-metrics に `つまずき`（週の回数）・`既知の再発率`（その週の回のうち前に同じ指紋の回があった割合）・`直後の再発`（直しの印の後の回）を足した。LLM は使っていない（指紋の一致で足りた。似た文の埋め込みは計画 11.3 どおり後回し）。
+- 試験: `backend/tests/test_board_pitfalls.py`（11 件）。route_map の mcp-board・news-hub に反映。
+
+## 2026-12-05 Knowledge の置き場所をカテゴリごとに・置き場の削除もごみ箱へ（30 日）
+
+- 利用者「`books`・`chat-<ID>` と内部の名前のまま並び何が何だか分からない。特許・調査・Deep Research・規格とカテゴリごとに。会話は『会話』で残して」「置き場を全部削除したら本（11,922 チャンク）が完全に消えた。不具合では？」。
+- **カテゴリ**（`knowledge/collection_groups.py`・GET `/knowledge/collections` に `category`・`category_label`・`label`・`fixed`・`conversation_id`・`conversation_gone`・`updated` を足す。既存の項目は消さない）: 本・特許・規格・調査（Web 収集など）・Deep Research・自分で作った置き場・会話・その他。判定は名前の規則（books・standards・patent-sources・patent-literature・research・research-sources・news・papers・`rdh-*`・`deep-research*`・`chat-*`）→ meta（kind・分野 shard）→ 分からなければその他。表示名は利用者の言葉。会話は会話の DB の題名（他の人の会話は「他の人の会話」・消えた会話は「消えた会話（日付）」）。データは動かさない。
+- **画面**（`features/knowledge/CollectionGroups.tsx`）: 見出しに件数。会話のまとまりは既定で畳む。内部の名前はエキスパートだけ小さく出す。規格の置き場も出す（以前は隠れて消せなかった）。
+- **削除はごみ箱へ**（`knowledge/trash.py` の既存のごみ箱を再利用。保存期間を 7 日から **30 日**へ）: 置き場の削除は中身をごみ箱へ移し（利用者が作った置き場は空の行を消す）、戻すと同じ名前・設定で作り直す。決まった置き場（`collection_groups.FIXED`: books・standards・patent-*・research*・news・papers）は置き場を残して中身だけ（操作名は「中身をごみ箱へ」）。守る資料・規格も同じ後始末で、判定シートの記録（meta.policy）は文書に付いたまま動く。API: GET `/knowledge/collections/{name}/delete-preview`（本・守る資料・規格の件数。確認画面に出す）・DELETE（ごみ箱へ）・POST `…/restore`・GET `/knowledge/trash` に `collections`（置き場ごとの戻す入口）。画面: 削除の確認（`DeleteCollection.tsx`）・消した直後の「元に戻す」・エキスパートの「ごみ箱」の「置き場ごとに戻す」。監査 `knowledge.collection_trash`・`knowledge.collection_restore`（件数だけ）。
+- 未対応: ニュースの置き場（news 分野）はごみ箱の対象外のまま（集め直せる写し。既存の決定）なので置き場からは消せない（ニュースの設定から）。置き場を消したときの GraphRAG の三つ組のファイルは残す（戻したとき使う。完全に消えるときの掃除は未対応）。会話を消したとき置き場も消すかは別に判断（変えていない）。Deep Research 専用の置き場は今は無い（名前の規則だけ用意）。
+- 試験: `tests/test_knowledge_collection_groups.py`・`tests/test_knowledge_collection_trash.py`・E2E `knowledge-collection-groups.spec.ts`（写真 `~/ControlDeck-評価/knowledge-groups-20261205/`）。
+## 2026-12-05 RunPod を小さな GPU で評価する（目録の小さなモデル・試しに動かす・GPU の選択）
+
+- 利用者の依頼（2026-12-05）「RunPod はもっと小さな GPU で評価できるように」。#958（目録・Nexarch の担い手）の上に積んだ。
+- **小さなモデルの行**（重みは HF の公開メタデータからの計算値・出典つき）: Qwen3 4B Instruct 2507 FP8（約 5.2 GB・必要 VRAM の目安 約 8 GB）・Qwen3 14B FP8（約 16.3 GB・約 22 GB）・Qwen3 Embedding 0.6B（約 1.2 GB）。埋め込み 8B も用意できる行にした（vLLM は埋め込みモデルを自動で見分けて /v1/embeddings で答える、と vLLM の資料にある。実機は「試しに動かす」で確かめる）。担い手（Nexarch）にできるのはチャットの行だけ。
+- **試しに動かす**（`models_mgmt/runpod_eval.py`・`POST /runpod/catalog/eval`・`GET /runpod/catalog/evals`・Models の RunPod タブの各行）: 必要 VRAM 24 GB 以下の行だけ。Pod を起こす → Pod の OpenAI 互換の口へ 1 回推論（決まった短い文・最大 128 トークン）→ 起動までの秒・推論の秒・tok/s（vLLM の usage の生成トークン数 ÷ 秒。usage が無ければ出さない）・費用の目安（単価 × 経過秒）を記録 → 止めて消す、を 1 操作で。裏で 1 つずつ動き、結果は画面と履歴（data/runpod.json の evals・50 件）に残る。
+- **守り**: 区分は public 固定・confirm=true が要る・1 回の上限 0.5 ドル（見込みが超える GPU は作らない）・既定 15 分で止める印・1 日の上限と同時 Pod 数は prepare の中。**成功・推論失敗・起動失敗・例外のどれでも、作った Pod を必ず削除**（削除に失敗したら結果に出し、期限切れの掃除と見張りが消す）。自分が作った Pod だけを消す。
+- **GPU を選べる**: 目録の行・見積り・チームの設定で、必要 VRAM を満たす GPU の候補を安い順・価格・在庫つきで選ぶ（既定は最安・`decide` の候補を 8 件まで）。
+- 試験: `tests/test_runpod_eval.py`（模擬の RunPod・14 件。後片付け・上限・削除失敗・同時 1 つ・GPU の選択）・E2E `runpod-catalog.spec.ts`（小さな行・GPU の選択・結果）。写真: `~/ControlDeck-評価/runpod-small-eval-20261205/`（1280・320px・作り物の価格）。
+- 未対応: 実際の RunPod での起動秒・tok/s は未計測（本物を叩いていない。鍵のある本番で「試しに動かす」を 1 回流して実測値を取る）／試しの対象は Pod のみ（Serverless は無し）／費用は目安（実際の請求は RunPod の課金履歴）／埋め込みの vLLM の自動検出は実機で未確認。
 
 ## 2026-12-05 RunPod の「使えるもの目録」と、Nexarch の担い手「RunPod の API サーバー」
 
@@ -7330,3 +7355,5 @@ Settings > ファンコントロールにamdgpuのファンカーブを使う多
 
 - **LLM 経路 P2: アイドルの待ちの自動延長（2026-12-04）**: 降ろした同じモデルを 15 分以内に読み直すことが 2 回続いたら待ちを 2〜3 倍（上限 90 分）に伸ばす。設定 `idle_adaptive_extend`（既定 入）・`idle_extend_max_minutes`。載せ替え・貸し出し・更新前の解放は待ちを見ないので変わらない。見込みは journal 再現で読み直し 28 回・26.0 分減。設計 `docs/design-llm-route-optimization.md` 段 3。
 - **LLM 経路 P4: 内部の直結の受け入れ（2026-12-04）**: `gateway_chat` の「調停 → 起動の直列 → 借り受け → 起動の確認」を `models_mgmt/llm_admission.py` の `admit()` に移し（ゲートウェイの振る舞いは同じ）、内部の直結（`runtime_provider` の complete・stream_chat・post_json）と Add-on 用 AI ゲートウェイも設定 `internal_admission`（既定 切）が入のとき同じものを通す。切のときは「入なら待ったか」を `llm.admit.shadow.*` に数える。調べの表は設計書 §7。
+
+- **Models の目録の更新と無検閲の白名単（2026-12-05）**: Strata 0.2.27（本番の control 0.1.74.4）の Qwen4-35B-A3B（Compact・Balanced・Ultra・UD-Q4_K_XL・UD-IQ4_XS・UD-IQ3_XXS）と Ling-3.2-Air を `strata_catalog` へ、Radiance 2.5.0 の Qwen4（IQ8R＋DFlash2）・Sly 1.15.7 の Swift-Inkling-2-Mini を目録へ追加（以前は表に無い系列が「まだ使えません」になっていた）。無検閲は `models_mgmt/uncensored_whitelist.py` の作り手（huihui-ai・AtomicChat・DavidAU・dphn・mradermacher・bartowski とランタイム作者）だけを目録・Strata の系列・HF 検索に出す（SC117・JoaoZaokk・OrcaRouter は外した）。試験: `test_model_catalog_models`・`test_runtime_catalog`・`test_hf_search`・E2E `model-add`。Maya の probe の拡張（qwen・ik2・ling）は未実施。調査表: `~/ControlDeck-評価/uncensored-whitelist-20261205.md`。

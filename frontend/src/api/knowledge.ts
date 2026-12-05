@@ -157,6 +157,11 @@ export interface TrashItem {
   ref: string; category: LibraryCategory; number: string; title: string; sensitivity: string; from: string;
   deleted_at: number; purge_at: number; days_left: number;
 }
+export interface TrashedCollection { collection: string; count: number; deleted_at: number; purge_at: number; days_left: number }
+export interface CollectionDeletePreview {
+  collection: string; documents: number; chunks: number; protected: number; books: number; standards: number;
+  fixed: boolean; keeps_collection: boolean; retention_days: number; legacy?: boolean;
+}
 export interface LibraryFacet { name: string; count: number }
 export interface LibraryPage {
   items: LibraryItem[]; total: number; page: number; per_page: number; pages: number;
@@ -247,7 +252,7 @@ export const knowledgeApi = {
     for (const [key, value] of Object.entries(query)) if (value !== undefined && value !== "" && key !== "page" && key !== "per_page") params.set(key, String(value));
     return api<{ refs: string[]; rows: number }>(`/knowledge/documents?${params}`);
   },
-  /** 資料を消す（ごみ箱へ。7 日間は戻せる）。500 件ずつに分けて送る。 */
+  /** 資料を消す（ごみ箱へ。30 日間は戻せる）。500 件ずつに分けて送る。 */
   deleteDocuments: async (refs: string[]) => {
     const trashed: string[] = [];
     for (let i = 0; i < refs.length; i += 500) {
@@ -266,7 +271,12 @@ export const knowledgeApi = {
     }
     return { restored, conflicts };
   },
-  trash: () => api<{ items: TrashItem[]; retention_days: number }>("/knowledge/trash"),
+  trash: () => api<{ items: TrashItem[]; collections: TrashedCollection[]; retention_days: number }>("/knowledge/trash"),
+  /** 置き場を消すと何がごみ箱へ入るか（読むだけ） */
+  collectionDeletePreview: (name: string) => api<CollectionDeletePreview>(`/knowledge/collections/${encodeURIComponent(name)}/delete-preview`),
+  /** 置き場を消す = 中身をごみ箱へ（決まった置き場は置き場を残す） */
+  deleteCollection: (name: string) => api<CollectionDeletePreview & { trashed: number; collection_removed: boolean }>(`/knowledge/collections/${encodeURIComponent(name)}`, { method: "DELETE" }),
+  restoreCollection: (name: string) => api<{ restored: string[]; conflicts: string[] }>(`/knowledge/collections/${encodeURIComponent(name)}/restore`, { method: "POST" }),
   copies: (ref: string) => api<{ copies: LibraryCopy[] }>(`/knowledge/documents/${encodeURIComponent(ref)}/copies`),
   /** 図・表・グラフの一覧。paging を渡すとページ送り（offset・limit）とページの範囲（章）。渡さなければ全部（total は全件）。 */
   figures: (ref: string, paging?: ListPaging) => api<{ figures: DocumentFigure[]; total?: number }>(`/knowledge/documents/${encodeURIComponent(ref)}/figures${pagingQuery(paging)}`),
