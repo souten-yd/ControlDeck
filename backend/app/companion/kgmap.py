@@ -171,6 +171,8 @@ def _wrap(d: ImageDraw.ImageDraw, text: str, f: ImageFont.FreeTypeFont, width: f
             cut -= 1
         if cut < len(rest) and " " in rest[:cut] and rest[:cut].rfind(" ") > 2:      # 英語は語の切れ目で折る
             cut = rest[:cut].rfind(" ") + 1
+        elif 0 < len(rest) - cut <= 2 and d.textlength(rest, font=f) <= width * 1.2:
+            cut = len(rest)          # 「ベンチマー/ク」「OpenRoute/r」のように 1〜2 字だけ次の行へ落とさない（2 割まではみ出してよい）
         out.append(rest[:cut].rstrip())
         rest = rest[cut:].lstrip()
     if rest:
@@ -208,7 +210,7 @@ def render(data: dict) -> bytes:
         if a and b:
             line(a, b, NODE_R, NODE_R, _rgb(REL_COLOR.get(e["type"], REL_COLOR["other"]), 0.35), 0.8)
     for n, p in zip(neighbors, pos):
-        line((c, c), p, CENTER_R, NODE_R, _rgb(REL_COLOR[n["rel"]]), 1.4 + 1.3 * min(1.0, n["confidence"]))     # 今までの 2/3 ほどの太さ
+        line((c, c), p, CENTER_R, NODE_R, _rgb(REL_COLOR.get(n.get("rel"), REL_COLOR["other"])), 1.4 + 1.3 * min(1.0, float(n.get("confidence") or 0.5)))     # 今までの 2/3 ほどの太さ
 
     cc = THING_COLOR.get(center["type"], THING_COLOR["other"])
     d.ellipse((cx - CENTER_R * s, cy - CENTER_R * s, cx + CENTER_R * s, cy + CENTER_R * s), fill=_rgb(cc), outline=(255, 255, 255), width=2 * s)
