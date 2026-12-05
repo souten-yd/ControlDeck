@@ -87,6 +87,7 @@ async def lifespan(app: FastAPI):
     from app.knowledge import translate_queue
     from app.commander.resume import resume_loop as commander_resume_loop
     from app.commander.team_watch import watch_loop as commander_team_watch_loop
+    from app.maintenance import memory_guard
     from app.maintenance.watchdog import (
         _loop_ticker,
         notify_ready,
@@ -174,6 +175,7 @@ async def lifespan(app: FastAPI):
         asyncio.create_task(llama_resource_provider().lending_loop()),
         asyncio.create_task(watchdog_loop()),
         asyncio.create_task(_loop_ticker()),
+        asyncio.create_task(memory_guard.trim_loop()),   # glibc の空きを定期に OS へ返す（thread ごとの arena の肥大を抑える）
         asyncio.create_task(health_check_loop()),
         asyncio.create_task(addon_health_loop()),
         asyncio.create_task(addon_residency_provider.refresh_loop()),

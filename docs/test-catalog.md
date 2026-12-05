@@ -3,8 +3,8 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 428 ファイル、4758 テスト（目的の未記入 7 ファイル）
-- E2E: 202 spec、516 テスト
+- backend: 430 ファイル、4772 テスト（目的の未記入 7 ファイル）
+- E2E: 203 spec、517 テスト
 
 ## backend（backend/tests）
 
@@ -3537,6 +3537,19 @@
 - `test_chat_starts_the_requested_maya_model_when_stopped` — 止まっている Maya を AI チャットから使うと、要求したモデルを起動してから答える（他の runtime と同じ）。
 - `test_verify_download_accepts_a_list_of_sha256` — 上流のマニフェストの sha256 は 1 つの値か、当てはまる値のリスト（どれかと一致すればよい）。
 
+### backend/tests/test_memory_guard.py
+
+目的: 常駐プロセスのメモリの肥大を抑える（glibc の arena の絞り・定期の返却）と、落ちた CLI の箱の中継の定期掃除。 目的: - 起動の最初に arena の数を絞る（server.main が thread を作る前に呼ぶ）。環境変数 MALLOC_ARENA_MAX があればそちらを尊重する。 - trim が空きを OS へ返し、結果（返した量・残りの匿名メモリ）を返す。返す量が大きいとき・残りが大きいときだけ記録する。 - 定期の返却が回り、失敗しても止まらない。 - 落ちた実行の中継（sandbox_gateway）を、箱（コンテナ）が無いものだけ定期に止める。動いている箱のものは触らない。 根拠: 2026-12-06 の実測。本番の RSS が再起動直後 0.4 GB から数時間で伸びる原因は、スレッドごとの glibc arena の積み上がり （smaps で 12 本の arena が 5 分ごとに 7〜9 MB 増加）。arena を 2 本に絞り malloc_trim すると、同じ負荷の模擬で 243 → 43 MB。 箱を使い終えた後の中継が、サーバー再起動で後片付けされず数時間残っていた（35〜46 MB が 3 本）。 対象: file:backend/app/maintenance/memory_guard.py, file:backend/app/maintenance/cli_box.py, file:backend/app/server.py
+
+- `test_limit_arenas_calls_mallopt_unless_env_given`
+- `test_limit_arenas_is_noop_without_glibc`
+- `test_server_main_limits_arenas_before_anything_else`
+- `test_trim_returns_freed_memory_from_other_threads` — 別の thread の arena に残った空きを返せる（返せた量は 0 以上・anon が数字で返る）。
+- `test_report_logs_only_large_events`
+- `test_trim_loop_runs_periodically_and_survives_errors`
+- `test_sweep_stale_stops_relay_of_dead_box_but_not_of_running_box`
+- `test_stale_window_is_short_and_maintenance_runs_the_sweep`
+
 ### backend/tests/test_memory_net_usage.py
 
 目的: RAM の正味の利用量。 目的: Home・履歴・警告の RAM の割合が、プログラムが映して使っているファイル（モデル）を含めた正味の量になること。 根拠: 2026-11-17 DS-XS（Maya）でモデル約 75GiB をメモリに映して RAM をほぼ使い切っていたのに、psutil の percent（キャッシュを数えない）で 15% と出ていた（利用者「正味の利用量を出して欲しい」）。
@@ -4113,6 +4126,17 @@
 - `test_not_running_and_nothing_to_serve_does_not_start`
 - `test_rollback_swaps_and_restarts_and_uninstall_keeps_config`
 - `test_install_from_unpacked_folder_still_works_and_old_layout_is_migrated`
+
+### backend/tests/test_node_status.py
+
+目的: 目的: ノードの自己紹介と状態の口（GET /api/v1/llm/v1/node）の形・鍵・GPU 計測なしの無事と、司令塔の健康確認（nodes.probe）が フルの ControlDeck のノード（/health 無し・/node 有り）と node-agent のノード（/health・/status 有り・server{} の入れ子）の両方の形を読めること。 根拠: 2026-12-05 API サーバ化の点検（司令塔の probe は /health と /slots だけを読み、フルの ControlDeck には両方無かった。 GPU・VRAM・空き枠・読み込み済みが取れなかった）。同じ意味の物を 2 つの形で持たない＝node-agent の /status と同じ語に合わせる。
+
+- `test_build_shape_matches_node_agent_words`
+- `test_build_survives_missing_gpu_and_models`
+- `test_endpoint_requires_the_gateway_key`
+- `test_probe_reads_full_controldeck_node`
+- `test_probe_still_reads_node_agent_shape`
+- `test_probe_old_node_without_any_status_still_up`
 
 ### backend/tests/test_node_wake.py
 
@@ -7885,6 +7909,12 @@
 - Nexarch のチーム: 動きを減らす端末では流れる・回る動きを止め、状態の明滅は残す
 - Nexarch のチーム 1280px: 動きを減らす端末では計画の線を流さない
 
+### frontend/e2e/node-status.spec.ts
+
+目的: 推論の機械（別のノード）の GPU・VRAM・空き・読み込み済みモデルの表示（2026-12-05 ノードの自己紹介と状態の口）。 目的: 司令塔の画面が、ノードの /node（フルの ControlDeck）・/status（node-agent）から取った GPU 名・VRAM の使用/総量/空き・使用率・温度と 読み込み済みのモデルを、普段の画面（エキスパートでなくても）の各ノードの行に出すこと。計測が無いノードは行を出さないこと。 PC 幅と 320px で横にはみ出さないこと。 評価: API（/inference-nodes）を差し替えた状態を実画面で見る。NODE_SHOT_DIR があれば写しを残す。 対象: route:/settings/nodes, file:frontend/src/features/settings/InferenceNodesSettings.tsx 根拠: docs/implementation-status.md「ノードの自己紹介と状態の口」。外部へは何も取りに行かない。 */
+
+- 推論の機械: GPU・VRAM・空き・読み込み済みが行に出る（${label}）
+
 ### frontend/e2e/notification-settings.spec.ts
 
 目的: 目的: - 設定 → 通知 の「通知の種類」で、種類ごとのスイッチの保存（再読み込みしても残る）と、既定（調査の完了は有効・ ふつうの会話は無効）が出る。 - 「お休みモード」の開始・終了の時刻が保存され、表示に出る。今の状態（お休み中かどうか）が出る。 - 320px と 1280px で横にあふれず、ライト・ダークで読める（撮影を test-results に残す）。 根拠: 2026-11-23 利用者の依頼（お休みモード・通知の種類の拡充）。実の API（検証用インスタンス）で確かめる。
@@ -8436,8 +8466,8 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 630・試験 5274・目的の未記入 2（ラベル無しの従来の説明 185・対象を書いていない 412）
-- 対象が消えた試験（統廃合の候補）: 32 件
+- 試験ファイル 633・試験 5289・目的の未記入 2（ラベル無しの従来の説明 186・対象を書いていない 413）
+- 対象が消えた試験（統廃合の候補）: 33 件
 
   - `backend/tests/test_commander_team_defaults.py`: `api:PUT /commander/settings/team-default-values`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_commander_team_defaults.py`: `api:GET /commander/settings/team-default-values`（api の一覧に無い（消えた・改名した））
@@ -8468,6 +8498,7 @@
   - `backend/tests/test_runpod_engines.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
   - `backend/tests/test_runpod_eval.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
   - `backend/tests/test_runpod_lifecycle.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
+  - `frontend/e2e/node-status.spec.ts`: `route:/settings/nodes`（route の一覧に無い（消えた・改名した））
   - `frontend/e2e/runpod-catalog.spec.ts`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
   - `frontend/e2e/settings-ux-shots.spec.ts`: `route:/settings`（route の一覧に無い（消えた・改名した））
   - `frontend/e2e/settings-ux.spec.ts`: `route:/settings`（route の一覧に無い（消えた・改名した））
@@ -8494,7 +8525,7 @@
 | `llm-gateway` | 3 | 8 |
 | `logs` | 2 | 0 |
 | `memory` | 0 | 0 |
-| `models` | 15 | 98 |
+| `models` | 15 | 99 |
 | `news` | 1 | 31 |
 | `nexarch` | 5 | 42 |
 | `opencode` | 3 | 30 |
@@ -8503,12 +8534,12 @@
 | `project-lab` | 5 | 16 |
 | `remote` | 2 | 3 |
 | `route-map` | 0 | 1 |
-| `self-update` | 4 | 100 |
+| `self-update` | 4 | 101 |
 | `settings` | 2 | 15 |
 | `shell` | 3 | 1 |
 | `skills` | 1 | 8 |
 | `speech` | 1 | 3 |
-| `system` | 4 | 11 |
+| `system` | 4 | 12 |
 | `terminal` | 9 | 10 |
 | `web-egress` | 0 | 10 |
 | `workflows` | 35 | 47 |

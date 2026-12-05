@@ -6,7 +6,7 @@ import { ConfirmDialog, Skeleton } from "../../components/ui";
 import { ExpertHint, useExpert } from "../../components/ExpertSwitch";
 import { useToasts } from "../../stores";
 import {
-  type InferenceNode, type NodeCreateBody, type NodeStatus, createNode, deleteNode, fetchNodes, nodesKey, patchNode, probeNode, setChatMain,
+  type InferenceNode, type NodeGpu, type NodeCreateBody, type NodeStatus, createNode, deleteNode, fetchNodes, nodesKey, patchNode, probeNode, setChatMain,
 } from "../../api/inferenceNodes";
 import { Link } from "react-router-dom";
 import { WakeButton, WakeFailure, WakeFields, WakeSettings } from "./NodeWake";
@@ -105,6 +105,27 @@ export function InferenceNodesSettings() {
   );
 }
 
+const gb = (mb: number) => (mb / 1024).toFixed(1);
+
+/** GPU・VRAM の空き・読み込み済みのモデルを 1 〜 2 行で出す（普段の画面）。ノードが何も返さなければ何も出さない。 */
+function NodeGpuLine({ gpu, loaded }: { gpu?: NodeGpu | null; loaded?: string[] | null }) {
+  const hasVram = typeof gpu?.vram_total_mb === "number" && gpu.vram_total_mb > 0 && typeof gpu.vram_used_mb === "number";
+  const free = hasVram ? (gpu.vram_free_mb ?? Math.max(0, (gpu.vram_total_mb as number) - (gpu.vram_used_mb as number))) : null;
+  const parts = [
+    gpu?.name ?? gpu?.vendor ?? (hasVram ? "GPU" : null),
+    hasVram ? `VRAM ${gb(gpu.vram_used_mb as number)}/${gb(gpu.vram_total_mb as number)} GB（空き ${gb(free as number)} GB）` : null,
+    typeof gpu?.busy_percent === "number" ? `使用率 ${gpu.busy_percent}%` : null,
+    typeof gpu?.temperature_c === "number" ? `${Math.round(gpu.temperature_c)}℃` : null,
+  ].filter(Boolean);
+  if (parts.length === 0 && !loaded) return null;
+  return (
+    <div className="mt-1 space-y-0.5 text-xs text-zinc-500" data-testid="node-gpu-line">
+      {parts.length > 0 && <p className="break-words">{parts.join("・")}</p>}
+      {loaded && <p className="break-words">読み込み済み: {loaded.join(", ") || "なし"}</p>}
+    </div>
+  );
+}
+
 function NodeRow({ node, expert, onChanged }: { node: InferenceNode; expert: boolean; onChanged: () => void }) {
   const show = useToasts((s) => s.show);
   const [removing, setRemoving] = useState(false);
@@ -139,6 +160,7 @@ function NodeRow({ node, expert, onChanged }: { node: InferenceNode; expert: boo
         {isLocal ? "この機械のモデル" : node.kind === "mac" ? "Mac" : "Linux"}・モデル {node.models.length} 個・枠 {node.slots_busy}/{node.slots_total}
         {node.effective_trust === "external" && !isLocal && <span className="ml-1 text-amber-700 dark:text-amber-300">・守る資料には使いません</span>}
       </p>
+      <NodeGpuLine gpu={node.gpu} loaded={node.loaded} />
       {node.last_error && node.status !== "up" && node.status !== "waking" && <p className="mt-1 text-xs text-red-600">{node.last_error}</p>}
       <WakeFailure node={node} />
       {expert && !isLocal && (
@@ -146,7 +168,13 @@ function NodeRow({ node, expert, onChanged }: { node: InferenceNode; expert: boo
           <p className="break-all font-mono">{node.base_url}</p>
           <p>区分: {TRUST[node.effective_trust]}{node.trust_reason ? `（${node.trust_reason}）` : ""}・鍵 {node.has_key ? "あり" : "なし"}・通信 {node.secure_transport ? (node.tls_pinned ? "暗号化（ピン留め）" : "暗号化") : "暗号化なし"}
             ・遅延 {node.latency_ms ?? "-"} ms{node.on_demand ? "・使えるときだけ" : ""}</p>
-          {node.loaded && <p>読み込み済み: {node.loaded.join(", ") || "なし"}{node.switching ? "（切り替え中）" : ""}</p>}
+          {node.switching && <p>モデルを切り替え中です。</p>}
+          {node.info && <p>機械: {[node.info.name, node.info.os, node.info.version, node.info.roles?.join("・")].filter(Boolean).join(" / ")}</p>}
+          {node.model_info && node.model_info.length > 0 && (
+            <ul className="font-mono text-[11px]">
+              {node.model_info.map((m) => <li key={m.id} className="break-all">{m.id}（{m.kind}{m.loaded ? "・読み込み済み" : ""}{m.context_length ? `・ctx ${m.context_length}` : ""}{m.embedding_dim ? `・${m.embedding_dim} 次元` : ""}）</li>)}
+            </ul>
+          )}
           <SwitchRow label="自分の機械として使う（守る資料も扱う）" checked={node.trust === "home_lan"} onChange={(v) => trust.mutate(v)} ariaLabel={`${node.name} を自分の機械にする`}
             hint="宛先か鍵を変えると取り消されます" />
           <WakeSettings node={node} onChanged={onChanged} />
