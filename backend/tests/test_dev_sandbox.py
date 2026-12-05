@@ -401,10 +401,14 @@ def _fake_opencode(monkeypatch, outputs):
     real = sandbox.subprocess.Popen
 
     class Proc(real):
-        def __new__(cls, argv, **kw):
-            return real(argv, **kw) if argv[0] == "git" else object.__new__(cls)
+        # OpenCode の実行（argv に --format がある）だけを偽物にする。git 以外を全部吸うと、全体の実行で他の試験が残した
+        # スレッドの Popen まで吸い込み、outputs の数がずれて IndexError になる（2026-12-05 揺れ #17。_patch_opencode_popen と同じ考え）
+        def __new__(cls, argv, *args, **kw):
+            if not (isinstance(argv, (list, tuple)) and len(argv) > 1 and argv[1] == "run" and "--format" in argv):
+                return real(argv, *args, **kw)
+            return object.__new__(cls)
 
-        def __init__(self, argv, **kw):
+        def __init__(self, argv, *args, **kw):
             self.argv = argv
             lines, self.code = outputs[len(calls)]
             self.stdout = iter(json.dumps(x) + "\n" for x in lines)
