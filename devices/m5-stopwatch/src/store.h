@@ -10,6 +10,10 @@ struct Settings {
   String name = "StopWatch";
   uint8_t volume = 200;    // 0〜255
   int16_t tzMin = 540;     // 時計の時差（分）。状態の応答で更新する
+  // 設定アプリ（A+B 長押し）で変える項目（0.4.1）。既存の項目の保存の形は変えず、キーを足しただけ
+  uint8_t bright = 4;      // 画面の明るさ 1〜5（30/60/100/140/200）
+  uint16_t dimSec = 12;    // 操作が無くて暗くなるまでの秒
+  uint16_t sleepSec = 45;  // 操作が無くて画面を消すまでの秒
   bool ready() const { return ssid.length() && url.length() && key.length(); }
 };
 
@@ -28,6 +32,9 @@ inline void load(Settings &s) {
   s.name = p.getString("name", "StopWatch");
   s.volume = p.getUChar("vol", 200);
   s.tzMin = p.getShort("tz", 540);
+  s.bright = constrain(p.getUChar("bri", 4), 1, 5);
+  s.dimSec = constrain(p.getUShort("dim", 12), 3, 600);
+  s.sleepSec = constrain(p.getUShort("slp", 45), s.dimSec + 5, 900);
   p.end();
 }
 inline void save(const Settings &s) {
@@ -40,6 +47,9 @@ inline void save(const Settings &s) {
   p.putString("name", s.name);
   p.putUChar("vol", s.volume);
   p.putShort("tz", s.tzMin);
+  p.putUChar("bri", s.bright);
+  p.putUShort("dim", s.dimSec);
+  p.putUShort("slp", s.sleepSec);
   p.end();
 }
 inline void clearKey(Settings &s) {

@@ -25,9 +25,9 @@ constexpr int MAX_MSGS = 8;
 constexpr uint32_t MIC_RATE = 16000;
 constexpr size_t MAX_REC_SAMPLES = MIC_RATE * 20;   // 録音は 20 秒まで（PSRAM 640KB）
 constexpr size_t MIC_CHUNK = 512;
-constexpr uint32_t DIM_MS = 12000, SLEEP_MS = 45000, WIFI_OFF_MS = 15000, STATUS_EVERY_MS = 300000, STATUS_WAIT_MS = 30000;
+constexpr uint32_t WIFI_OFF_MS = 15000, STATUS_EVERY_MS = 300000, STATUS_WAIT_MS = 30000;
 
-enum class Mode { Idle, Reader, Setup, News, Map, MapList, Approve };
+enum class Mode { Idle, Reader, Setup, News, Map, MapList, Approve, Menu };
 
 Settings cfg;
 M5Canvas cv(&M5.Display);
@@ -61,6 +61,19 @@ String nbCenterName;
 String apId, apText, apNotified;   // 承認待ち（id が空なら無い）・知らせ済みの id
 bool bgPending = false;            // 裏の仕事の結果待ち（待つあいだは状態を 30 秒ごとに見る）
 bool readyNotified = false;
+
+// ---- 設定アプリ（A+B を 1 秒押し続ける。0.4.1）
+enum class MenuView { List, Info, Confirm };
+MenuView menuView = MenuView::List;
+int menuPage = 0, confirmAction = 0;   // confirmAction: 0 ペアリングをやり直す・1 再起動
+String infoRows[7];
+constexpr int MENU_ROWS = 6, MENU_ITEMS = 10;
+const uint8_t BRIGHT_LV[5] = {30, 60, 100, 140, 200};
+const uint8_t VOLUME_LV[5] = {40, 90, 140, 200, 255};
+const uint16_t DIM_LV[5] = {5, 12, 30, 60, 120};   // 暗くなるまでの秒。画面を消すのは +33 秒（既定 12→45 の比）
+uint32_t dimMs() { return (uint32_t)cfg.dimSec * 1000; }
+uint32_t sleepMs() { return (uint32_t)cfg.sleepSec * 1000; }
+int brightVal() { return BRIGHT_LV[constrain((int)cfg.bright, 1, 5) - 1]; }
 
 // ---- 診断（ControlDeck へ状態の更新のついでに送る。docs/design-companion-stopwatch.md 8 章）
 struct ErrEntry {
@@ -283,20 +296,22 @@ void drawIdle() {
   if (st.ok && apId.length()) {
     cv.setFont(&fonts::lgfxJapanGothicP_20);
     cv.setTextColor(C_WARN);
-    cv.drawString("承認待ち・タップで開く", CX, 386);
+    cv.drawString("承認待ち・タップで開く", CX, 376);
     cv.setFont(&fonts::lgfxJapanGothicP_24);
   } else if (st.ok && st.unreadReady) {
     cv.setFont(&fonts::lgfxJapanGothicP_20);
     cv.setTextColor(C_WARN);
-    cv.drawString("結果があります・タップで読む", CX, 386);
+    cv.drawString("結果があります・タップで読む", CX, 376);
     cv.setFont(&fonts::lgfxJapanGothicP_24);
   } else {
-    cv.drawString(clockKnown() && connState != 3 ? "ボタンを押して話す" : "BtnB 長押しで設定", CX, 384);
+    cv.drawString(clockKnown() && connState != 3 ? "ボタンを押して話す" : "BtnB 長押しで設定", CX, 372);
   }
   if (cfg.ready() && connState != 3) {
     cv.setFont(&fonts::lgfxJapanGothicP_20);
     cv.setTextColor(C_DIM);
-    cv.drawString("← ニュース　地図 →", CX, 414);   // 左右のスワイプ
+    cv.drawString("← ニュース　地図 →", CX, 398);   // 左右のスワイプ
+    cv.setFont(&fonts::lgfxJapanGothicP_16);
+    cv.drawString("A+B 長押しで設定", CX, 421);
   }
   present();
 }
@@ -415,6 +430,79 @@ void drawApprove() {
   present();
 }
 
+const char *menuLabel(int i, char *buf, size_t n) {
+  int vol = 0;
+  for (int k = 0; k < 5; k++)
+    if (abs((int)cfg.volume - VOLUME_LV[k]) < abs((int)cfg.volume - VOLUME_LV[vol])) vol = k;
+  int dim = 0;
+  for (int k = 0; k < 5; k++)
+    if (abs((int)cfg.dimSec - DIM_LV[k]) < abs((int)cfg.dimSec - DIM_LV[dim])) dim = k;
+  switch (i) {
+    case 0: return "情報";
+    case 1: return "更新を確かめる";
+    case 2: snprintf(buf, n, "明るさ  %d/5", cfg.bright); return buf;
+    case 3: snprintf(buf, n, "音量  %d/5", vol + 1); return buf;
+    case 4: snprintf(buf, n, "暗くなる  %d 秒", cfg.dimSec); (void)dim; return buf;
+    case 5: return "Wi-Fi をやり直す";
+    case 6: return "ペアリングをやり直す";
+    case 7: return "診断を今すぐ送る";
+    case 8: return "画面の写しを送る";
+    default: return "再起動";
+  }
+}
+
+void drawMenu() {
+  cv.fillSprite(C_BG);
+  rim(M5.Power.getBatteryLevel() / 100.0f);
+  cv.setTextDatum(top_center);
+  cv.setFont(&fonts::lgfxJapanGothicP_24);
+  cv.setTextColor(C_ACCENT);
+  if (menuView == MenuView::Confirm) {
+    cv.drawString("確認してください", CX, 40);
+    cv.setFont(&fonts::lgfxJapanGothicP_28);
+    cv.setTextColor(C_FG);
+    cv.setTextDatum(top_left);
+    layout(confirmAction == 0 ? "鍵を消してペアリングをやり直します。よいですか。" : "再起動します。よいですか。");
+    for (int r = 0; r < 5 && r < (int)lines.size(); r++) cv.drawString(lines[r], CX - rowWidth(r) / 2, ROW_Y0 + r * ROW_H);
+    cv.fillRoundRect(60, 296, 166, 76, 16, 0x8000);
+    cv.fillRoundRect(240, 296, 166, 76, 16, 0x0400);
+    cv.setTextDatum(middle_center);
+    cv.setTextColor(C_FG);
+    cv.drawString("いいえ", 143, 334);
+    cv.drawString("はい", 323, 334);
+  } else if (menuView == MenuView::Info) {
+    cv.drawString("情報", CX, 40);
+    cv.setTextDatum(top_left);
+    cv.setTextColor(C_FG);
+    for (int r = 0; r < 7; r++) {
+      String row = infoRows[r];
+      int w = rowWidth(r);
+      while (row.length() > 3 && cv.textWidth(row) > w) {
+        int n = row.length() - 1;
+        while (n > 0 && ((uint8_t)row[n] & 0xC0) == 0x80) n--;   // UTF-8 の 1 字ぶん
+        row.remove(n);
+      }
+      cv.drawString(row, CX - w / 2, ROW_Y0 - 6 + r * 38);
+    }
+  } else {
+    cv.drawString("設定", CX, 40);
+    cv.setFont(&fonts::lgfxJapanGothicP_28);
+    cv.setTextDatum(top_left);
+    cv.setTextColor(C_FG);
+    char buf[40];
+    for (int r = 0; r < MENU_ROWS; r++) {
+      int idx = menuPage * MENU_ROWS + r;
+      if (idx >= MENU_ITEMS) break;
+      cv.drawString(menuLabel(idx, buf, sizeof(buf)), CX - rowWidth(r) / 2, ROW_Y0 + r * ROW_H);
+    }
+    cv.setTextDatum(top_center);
+    cv.setFont(&fonts::lgfxJapanGothicP_24);
+    cv.setTextColor(C_DIM);
+    cv.drawString(menuPage == 0 ? "◀ 戻る(B)   ▼ 次" : "◀ 戻る(B)   ▲ 前", CX, 392);
+  }
+  present();
+}
+
 void drawBanner(const char *title, const char *sub, uint16_t color, float level = -1) {
   cv.fillSprite(C_BG);
   rim(M5.Power.getBatteryLevel() / 100.0f);
@@ -465,6 +553,7 @@ void show() {
   else if (mode == Mode::Map) drawMap();
   else if (mode == Mode::MapList) drawMapList();
   else if (mode == Mode::Approve) drawApprove();
+  else if (mode == Mode::Menu) drawMenu();
   else drawSetup();
   lastDraw = millis();
 }
@@ -490,7 +579,7 @@ void wake() {
     screenOn = true;
   }
   if (dimmed) {
-    M5.Display.setBrightness(140);
+    M5.Display.setBrightness(brightVal());
     dimmed = false;
   }
 }
@@ -498,11 +587,11 @@ void wake() {
 void powerTick() {
   uint32_t idle = millis() - lastActive;
   if (mode == Mode::Setup) return;
-  if (screenOn && !dimmed && idle > DIM_MS) {
+  if (screenOn && !dimmed && idle > dimMs()) {
     M5.Display.setBrightness(20);
     dimmed = true;
   }
-  if (screenOn && idle > SLEEP_MS) {
+  if (screenOn && idle > sleepMs()) {
     M5.Display.sleep();
     screenOn = false;
     goIdle();
@@ -632,7 +721,7 @@ String buildDiag() {
   JsonObject sc = d["screen"].to<JsonObject>();
   sc["on"] = screenOn;
   sc["dim"] = dimmed;
-  sc["mode"] = mode == Mode::Idle ? "idle" : mode == Mode::Reader ? "reader" : mode == Mode::News ? "news" : mode == Mode::Map ? "map" : mode == Mode::MapList ? "maplist" : mode == Mode::Approve ? "approve" : "setup";
+  sc["mode"] = mode == Mode::Idle ? "idle" : mode == Mode::Reader ? "reader" : mode == Mode::News ? "news" : mode == Mode::Map ? "map" : mode == Mode::MapList ? "maplist" : mode == Mode::Approve ? "approve" : mode == Mode::Menu ? "menu" : "setup";
   JsonObject r = d["rec"].to<JsonObject>();
   r["ms"] = dg.recMs;
   r["peak"] = dg.recPeak;
@@ -1021,6 +1110,189 @@ void fetchResult() {
   handleReply(net::result(cfg));
 }
 
+// ---- 設定アプリ
+
+void enterSetup();   // 下の「設定モード」（Wi-Fi の設定ページ）
+
+void openMenu() {
+  wake();
+  freeMap();
+  menuView = MenuView::List;
+  menuPage = 0;
+  mode = Mode::Menu;
+}
+
+void buildInfo() {
+  drawBanner("つないでいます…", "情報を集めています", C_ACCENT);
+  ensureNet(8000);
+  char b[96];
+  int up = millis() / 1000;
+  infoRows[0] = String("版 ") + net::FIRMWARE;
+  infoRows[1] = String("名前 ") + cfg.name;
+  infoRows[2] = net::wifiUp() ? String("IP ") + WiFi.localIP().toString() : String("IP 未接続");
+  snprintf(b, sizeof(b), "Wi-Fi %s %s", cfg.ssid.c_str(), net::wifiUp() ? (String(WiFi.RSSI()) + "dBm").c_str() : "");
+  infoRows[3] = b;
+  snprintf(b, sizeof(b), "電池 %d%% %.2fV%s", M5.Power.getBatteryLevel(), M5.Power.getBatteryVoltage() / 1000.0f, M5.Power.isCharging() ? " 充電中" : "");
+  infoRows[4] = b;
+  infoRows[5] = cfg.url;
+  snprintf(b, sizeof(b), "稼働 %dh%02dm", up / 3600, up / 60 % 60);
+  infoRows[6] = b;
+  menuView = MenuView::Info;
+}
+
+void toast(const char *title, const char *sub, uint16_t color) {
+  drawBanner(title, sub, color);
+  delay(1600);
+}
+
+void menuUpdate() {
+  drawBanner("確かめています", "ControlDeck に聞いています", C_ACCENT);
+  if (!ensureNet(12000)) {
+    toast("つながりません", "Wi-Fi を確かめてください", C_ERR);
+    return;
+  }
+  net::Status s = net::status(cfg);
+  lastNetUse = millis();
+  if (!s.ok) {
+    toast("確かめられません", s.error.c_str(), C_ERR);
+    return;
+  }
+  st = s;
+  connState = 1;
+  if (!s.fw.available) {
+    toast("最新です", net::FIRMWARE, C_OK);
+    return;
+  }
+  if (!(M5.Power.isCharging() || M5.Power.getBatteryLevel() >= (s.fw.force ? 20 : 50))) {
+    toast("電池が足りません", "充電するか 50% 以上で", C_WARN);
+    return;
+  }
+  maybeUpdate(s.fw);   // 成功すれば再起動する。ここへ戻るのは失敗か、見送り
+  toast("更新できませんでした", otaFailedVersion.c_str(), C_ERR);
+}
+
+void menuSendDiag() {
+  drawBanner("送っています", "診断", C_ACCENT);
+  if (!ensureNet(12000)) {
+    toast("つながりません", "Wi-Fi を確かめてください", C_ERR);
+    return;
+  }
+  bool ok = net::postDiag(cfg, buildDiag());
+  lastNetUse = millis();
+  toast(ok ? "送りました" : "送れませんでした", "診断", ok ? C_OK : C_ERR);
+}
+
+void menuSendShot() {
+  drawBanner("送っています", "画面の写し", C_ACCENT);
+  if (!ensureNet(12000)) {
+    toast("つながりません", "Wi-Fi を確かめてください", C_ERR);
+    return;
+  }
+  bool ok = sendScreenshot();   // ControlDeck が頼んでいるときだけ受け取る（頼まれていないと 409）
+  lastNetUse = millis();
+  toast(ok ? "送りました" : "送れませんでした", ok ? "画面の写し" : "ControlDeck の画面で頼むと送れます", ok ? C_OK : C_WARN);
+}
+
+void cycleLevel(int item) {
+  if (item == 2) {
+    cfg.bright = cfg.bright % 5 + 1;
+    M5.Display.setBrightness(brightVal());
+  } else if (item == 3) {
+    int cur = 0;
+    for (int k = 0; k < 5; k++)
+      if (abs((int)cfg.volume - VOLUME_LV[k]) < abs((int)cfg.volume - VOLUME_LV[cur])) cur = k;
+    cfg.volume = VOLUME_LV[(cur + 1) % 5];
+    M5.Speaker.begin();
+    M5.Speaker.setVolume(cfg.volume);
+    M5.Speaker.tone(880, 120);    // 変えた音量で短く鳴らす
+    delay(160);
+    M5.Speaker.end();
+  } else {
+    int cur = 0;
+    for (int k = 0; k < 5; k++)
+      if (abs((int)cfg.dimSec - DIM_LV[k]) < abs((int)cfg.dimSec - DIM_LV[cur])) cur = k;
+    cfg.dimSec = DIM_LV[(cur + 1) % 5];
+    cfg.sleepSec = cfg.dimSec + 33;
+  }
+  store::save(cfg);
+}
+
+void menuPick(int item) {
+  switch (item) {
+    case 0: buildInfo(); break;
+    case 1: menuUpdate(); break;
+    case 2: case 3: case 4: cycleLevel(item); break;
+    case 5: enterSetup(); break;                  // Wi-Fi の設定ページ（既存の portal）
+    case 6: confirmAction = 0; menuView = MenuView::Confirm; break;
+    case 7: menuSendDiag(); break;
+    case 8: menuSendShot(); break;
+    case 9: confirmAction = 1; menuView = MenuView::Confirm; break;
+  }
+}
+
+bool menuInput(const m5::touch_detail_t &t) {
+  if (M5.BtnA.isPressed() || M5.BtnB.isPressed()) return false;   // 入ったときの押しっぱなしを使わない
+  bool flick = t.wasFlicked() || t.wasDragged();
+  bool vertical = flick && abs(t.distanceY()) >= abs(t.distanceX()) && abs(t.distanceY()) > 40;
+  if (menuView == MenuView::Confirm) {
+    if (M5.BtnB.wasClicked()) menuView = MenuView::List;
+    else if (t.wasClicked() && t.y >= 290 && t.y <= 380) {
+      if (t.x < CX) menuView = MenuView::List;
+      else if (confirmAction == 0) {
+        store::clearKey(cfg);     // 鍵を消し、既存の設定ページで番号を入れ直す
+        enterSetup();
+      } else {
+        drawBanner("再起動します", "", C_WARN);
+        delay(600);
+        ESP.restart();
+      }
+    } else return false;
+    return true;
+  }
+  if (menuView == MenuView::Info) {
+    if (M5.BtnB.wasClicked() || t.wasClicked() || (vertical && t.distanceY() > 0)) menuView = MenuView::List;
+    else return false;
+    return true;
+  }
+  if (M5.BtnB.wasClicked() || (t.wasClicked() && t.y >= 372)) {
+    goIdle();
+  } else if (t.wasClicked()) {
+    int r = (t.y - ROW_Y0) / ROW_H, idx = menuPage * MENU_ROWS + r;
+    if (t.y >= ROW_Y0 && r < MENU_ROWS && idx < MENU_ITEMS) menuPick(idx);
+    else return false;
+  } else if (vertical) {
+    if (t.distanceY() < 0 && (menuPage + 1) * MENU_ROWS < MENU_ITEMS) menuPage++;
+    else if (t.distanceY() > 0 && menuPage > 0) menuPage--;
+    else if (t.distanceY() > 0) goIdle();
+  } else {
+    return false;
+  }
+  return true;
+}
+
+// A+B を 1 秒押し続けたか（途中で離したら false）
+bool chordHeld(uint32_t ms) {
+  uint32_t t0 = millis();
+  while (M5.BtnA.isPressed() && M5.BtnB.isPressed()) {
+    if (millis() - t0 >= ms) return true;
+    delay(10);
+    M5.update();
+  }
+  return false;
+}
+
+// A を押した直後に B が来るかを短く待つ（来れば同時押し。来なければ今までどおり話す）
+bool chordSoon(uint32_t ms) {
+  uint32_t t0 = millis();
+  while (millis() - t0 < ms) {
+    if (M5.BtnB.isPressed()) return true;
+    if (!M5.BtnA.isPressed()) return false;
+    delay(5);
+    M5.update();
+  }
+  return false;
+}
+
 // 待ち受け以外の見るだけの画面の操作。true なら何か変わった（再描画する）
 bool browseInput(const m5::touch_detail_t &t) {
   bool flick = t.wasFlicked() || t.wasDragged();
@@ -1080,7 +1352,7 @@ void enterSetup() {
   net::wifiOff();
   portal::begin(cfg);
   mode = Mode::Setup;
-  M5.Display.setBrightness(140);
+  M5.Display.setBrightness(brightVal());
   show();
 }
 
@@ -1095,7 +1367,7 @@ void setup() {
   // 電源の緑のライトを消す（利用者 2026-12-05「電源の緑のライト消せるか」）。M5Unified は StopWatch の起動で
   // M5PM1 の LED_EN を入れる（Power_Class.inl）。充電の表示が別の部品で直に光る場合はここでは消えない。
   M5.Power.M5pm1.setLedEnLevel(false);
-  M5.Display.setBrightness(140);
+  M5.Display.setBrightness(brightVal());
   cv.setColorDepth(16);
   cv.setPsram(true);
   cv.createSprite(M5.Display.width(), M5.Display.height());
@@ -1148,6 +1420,21 @@ void loop() {
     }
   }
 
+  // 設定アプリ: A と B を同時に 1 秒（どの画面からでも）。A が先でも B が先でも、押し間違いでは入らない。
+  // A を押した瞬間に B も押されていれば（または 150ms 以内に B が来れば）同時押し。そうでなければ今までどおり話し始め
+  if (M5.BtnA.wasPressed()) {
+    if (M5.BtnB.isPressed() || chordSoon(150)) {
+      if (chordHeld(1000)) {
+        buzz(80);
+        openMenu();
+        show();
+      }
+      return;     // 同時押しは話し始めにしない
+    }
+    if (M5.BtnA.isPressed()) talkRequestedByButton = true;   // 待っているあいだに押し始めを使い切ったので、ここで話し始めにする
+    else return;                                              // 一瞬だけ押して離した（話し始めにしない）
+  }
+
   // 押して話す: A ボタン、または画面の長押し（押している間。離すと送る）
   if (M5.BtnA.wasPressed() || talkRequestedByButton) {
     talkRequestedByButton = false;
@@ -1187,6 +1474,12 @@ void loop() {
     } else if (screenOn && (millis() - lastDraw > 20000)) {
       show();   // 時刻を進める（暗いあいだは 20 秒ごと）
     } else if (screenOn && !dimmed && millis() - lastDraw > 5000) {
+      show();
+    }
+  } else if (mode == Mode::Menu) {
+    if (menuInput(t)) show();
+    if (millis() - lastActive > 60000) {    // 60 秒操作が無ければ待ち受けへ
+      goIdle();
       show();
     }
   } else if (mode == Mode::News || mode == Mode::Map || mode == Mode::MapList || mode == Mode::Approve) {
