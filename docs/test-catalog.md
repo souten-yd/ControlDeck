@@ -3,8 +3,8 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 429 ファイル、4766 テスト（目的の未記入 7 ファイル）
-- E2E: 202 spec、516 テスト
+- backend: 430 ファイル、4772 テスト（目的の未記入 7 ファイル）
+- E2E: 203 spec、517 テスト
 
 ## backend（backend/tests）
 
@@ -4127,6 +4127,17 @@
 - `test_rollback_swaps_and_restarts_and_uninstall_keeps_config`
 - `test_install_from_unpacked_folder_still_works_and_old_layout_is_migrated`
 
+### backend/tests/test_node_status.py
+
+目的: 目的: ノードの自己紹介と状態の口（GET /api/v1/llm/v1/node）の形・鍵・GPU 計測なしの無事と、司令塔の健康確認（nodes.probe）が フルの ControlDeck のノード（/health 無し・/node 有り）と node-agent のノード（/health・/status 有り・server{} の入れ子）の両方の形を読めること。 根拠: 2026-12-05 API サーバ化の点検（司令塔の probe は /health と /slots だけを読み、フルの ControlDeck には両方無かった。 GPU・VRAM・空き枠・読み込み済みが取れなかった）。同じ意味の物を 2 つの形で持たない＝node-agent の /status と同じ語に合わせる。
+
+- `test_build_shape_matches_node_agent_words`
+- `test_build_survives_missing_gpu_and_models`
+- `test_endpoint_requires_the_gateway_key`
+- `test_probe_reads_full_controldeck_node`
+- `test_probe_still_reads_node_agent_shape`
+- `test_probe_old_node_without_any_status_still_up`
+
 ### backend/tests/test_node_wake.py
 
 目的: 推論の機械の Wake-on-LAN（パケットの形・宛先の検査・1 本化・起きるまで待つ・上限で諦める・振り分けからの自動の起こし）。 目的: 寝ている推論ノードを、家の LAN の外へ何も出さずに起こせること。 (1) マジックパケットが FF×6＋MAC×16（102 バイト）であること (2) 送り先が家の LAN（プライベート）だけで、公開 IP・loopback・multicast は登録でも送る直前でも断ること (3) 同じノードへ同時に何度頼んでも、パケットを送る起こしは 1 本にまとまること (4) 起きたら（健康確認が通ったら）待ちを終え、上限を過ぎたら理由つきで失敗し、直後の自動の起こしは控えること (5) ゲートウェイは「寝ているノードにしかないモデル」を auto_wake が入のときだけ起こして振り、切なら起こさず 503、守る資料は手元でないノードを起こさないこと 根拠: 2026-12-04 利用者「推論の機械の設定は、寝ている場合も想定して WoL などの機能もつけて」。設計案 ~/ControlDeck-評価/2026-12-03-複数の機械の構成の設計案.md「第 2 段の状態」。 対象: feature:ai-gateway, api:POST /api/v1/inference-nodes, file:backend/app/models_mgmt/node_wake.py, file:backend/app/models_mgmt/node_router.py 評価: 本物のパケットは送らない（node_wake._send_udp を差し替える）。「起きる」は、同じポートで模擬のノードを立て直して表す。
@@ -7898,6 +7909,12 @@
 - Nexarch のチーム: 動きを減らす端末では流れる・回る動きを止め、状態の明滅は残す
 - Nexarch のチーム 1280px: 動きを減らす端末では計画の線を流さない
 
+### frontend/e2e/node-status.spec.ts
+
+目的: 推論の機械（別のノード）の GPU・VRAM・空き・読み込み済みモデルの表示（2026-12-05 ノードの自己紹介と状態の口）。 目的: 司令塔の画面が、ノードの /node（フルの ControlDeck）・/status（node-agent）から取った GPU 名・VRAM の使用/総量/空き・使用率・温度と 読み込み済みのモデルを、普段の画面（エキスパートでなくても）の各ノードの行に出すこと。計測が無いノードは行を出さないこと。 PC 幅と 320px で横にはみ出さないこと。 評価: API（/inference-nodes）を差し替えた状態を実画面で見る。NODE_SHOT_DIR があれば写しを残す。 対象: route:/settings/nodes, file:frontend/src/features/settings/InferenceNodesSettings.tsx 根拠: docs/implementation-status.md「ノードの自己紹介と状態の口」。外部へは何も取りに行かない。 */
+
+- 推論の機械: GPU・VRAM・空き・読み込み済みが行に出る（${label}）
+
 ### frontend/e2e/notification-settings.spec.ts
 
 目的: 目的: - 設定 → 通知 の「通知の種類」で、種類ごとのスイッチの保存（再読み込みしても残る）と、既定（調査の完了は有効・ ふつうの会話は無効）が出る。 - 「お休みモード」の開始・終了の時刻が保存され、表示に出る。今の状態（お休み中かどうか）が出る。 - 320px と 1280px で横にあふれず、ライト・ダークで読める（撮影を test-results に残す）。 根拠: 2026-11-23 利用者の依頼（お休みモード・通知の種類の拡充）。実の API（検証用インスタンス）で確かめる。
@@ -8449,8 +8466,8 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 631・試験 5282・目的の未記入 2（ラベル無しの従来の説明 186・対象を書いていない 412）
-- 対象が消えた試験（統廃合の候補）: 32 件
+- 試験ファイル 633・試験 5289・目的の未記入 2（ラベル無しの従来の説明 186・対象を書いていない 413）
+- 対象が消えた試験（統廃合の候補）: 33 件
 
   - `backend/tests/test_commander_team_defaults.py`: `api:PUT /commander/settings/team-default-values`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_commander_team_defaults.py`: `api:GET /commander/settings/team-default-values`（api の一覧に無い（消えた・改名した））
@@ -8481,6 +8498,7 @@
   - `backend/tests/test_runpod_engines.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
   - `backend/tests/test_runpod_eval.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
   - `backend/tests/test_runpod_lifecycle.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
+  - `frontend/e2e/node-status.spec.ts`: `route:/settings/nodes`（route の一覧に無い（消えた・改名した））
   - `frontend/e2e/runpod-catalog.spec.ts`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
   - `frontend/e2e/settings-ux-shots.spec.ts`: `route:/settings`（route の一覧に無い（消えた・改名した））
   - `frontend/e2e/settings-ux.spec.ts`: `route:/settings`（route の一覧に無い（消えた・改名した））
@@ -8507,7 +8525,7 @@
 | `llm-gateway` | 3 | 8 |
 | `logs` | 2 | 0 |
 | `memory` | 0 | 0 |
-| `models` | 15 | 98 |
+| `models` | 15 | 99 |
 | `news` | 1 | 31 |
 | `nexarch` | 5 | 42 |
 | `opencode` | 3 | 30 |
@@ -8521,7 +8539,7 @@
 | `shell` | 3 | 1 |
 | `skills` | 1 | 8 |
 | `speech` | 1 | 3 |
-| `system` | 4 | 11 |
+| `system` | 4 | 12 |
 | `terminal` | 9 | 10 |
 | `web-egress` | 0 | 10 |
 | `workflows` | 35 | 47 |
