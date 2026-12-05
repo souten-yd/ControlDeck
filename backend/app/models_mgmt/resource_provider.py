@@ -102,10 +102,14 @@ class LocalLlmCapacityProvider(ResourceProvider):
         loaded = bool(current.get("loaded"))
         # Strata uses many sharded MoE weights, not one model_path; reserve a
         # conservative VRAM envelope rather than reporting a zero-size model.
-        model_bytes = llm_adapters.gpu_footprint(instance)
+        # 登録（get_instance）は runtime を持たないことがある。見積りはランタイムごとに違う（llama.cpp は lazy の
+        # テンソルを差し引く・#934）ので、稼働の一覧（find）の runtime で補ってから渡す（2026-12-05: 補わずに一般の
+        # 計算へ回り、Qwen4 を 34.4GiB と見積もって総量 31.9GiB の GPU で断り続けた）。
+        typed = {**instance, "runtime": current.get("runtime") or instance.get("runtime") or ""}
+        model_bytes = llm_adapters.gpu_footprint(typed)
         device = self._devices.get("gpu0")
         headroom = 0 if loaded else 512 * 1024 * 1024
-        peak = 0 if loaded else llm_adapters.cold_load_peak({**instance, "runtime": current.get("runtime", instance.get("runtime", ""))}, model_bytes)
+        peak = 0 if loaded else llm_adapters.cold_load_peak(typed, model_bytes)
         if device is not None:
             peak = min(
                 peak,
