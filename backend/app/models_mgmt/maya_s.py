@@ -1561,6 +1561,14 @@ async def _fetch_files(job, item: dict, root: Path, plan: dict) -> None:
                 raise
             except hf.HfError as exc:
                 raise MayaError(f"{exc}。もう一度実行すると続きから取ります") from exc
+    # 取得の後・登録の前の検査（形・ClamAV。SHA-256 の照合はこの後の _verify_download がマニフェストの値で行う）
+    from app.security import malware_scan
+
+    try:
+        await asyncio.to_thread(malware_scan.gate, [(target, "") for _rel, target, _size in pending],
+                                source=f"maya:{item.get('setup_id', '')}", quarantine_root=root / ".quarantine")
+    except malware_scan.MalwareBlocked as exc:
+        raise MayaError(str(exc)) from exc
 
 
 def _verify_download(setup_id: str, root: Path, job=None) -> dict:

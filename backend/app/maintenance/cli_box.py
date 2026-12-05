@@ -473,9 +473,12 @@ class Run:
         if self.skill_ids and not self._finished:
             from app.skills import watch
 
-            watch.collect_egress(self.skill_ids, run=self.id, profile=self.profile, started=self.started, agent=self.cli_id,
-                                 dedicated=bool(self.extra_hosts))
+            blocked = watch.collect_egress(self.skill_ids, run=self.id, profile=self.profile, started=self.started, agent=self.cli_id,
+                                           dedicated=bool(self.extra_hosts))
             watch.end_run(self.cli_id, self.id)
+            from app.skills import ledger
+
+            ledger.record_result(self.cli_id, self.id, self.skill_ids, "blocked" if blocked else "ended")      # 客観の結果: 外への通信を断られたか（成否は仕事の状態・関門から Noesis が読む）
         self._finished = True
         shutil.rmtree(self.dir, ignore_errors=True)
         if self.dir.exists():     # 箱が作ったマウントの足場（subuid の持ち主）は、箱の uid の名前空間で消す

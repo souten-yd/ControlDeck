@@ -8,7 +8,10 @@ from pydantic import BaseModel, Field
 
 from app.audit import service as audit
 from app.database import get_db
-from app.models import User
+from sqlalchemy.orm import Session
+
+from app.knowledge import collection_groups
+from app.models import Conversation, User
 from app.security.deps import require_permission
 from app.workflows import rag
 
@@ -56,8 +59,18 @@ class SearchBody(BaseModel):
 
 
 @router.get("/collections")
-def list_collections(user: User = Depends(require_permission("workflows.run"))):
-    return rag.list_collections()
+def list_collections(user: User = Depends(require_permission("workflows.run")), db: Session = Depends(get_db)):
+    """置き場所の一覧。各項目に category（本・特許・規格・調査・Deep Research・自分で作った置き場・会話・その他）と表示名 label を付ける
+    （knowledge/collection_groups。会話の置き場の題名は会話の DB から引く。消えた会話の置き場も残る）。"""
+    items = rag.list_collections()
+    ids = {i[5:] for i in (c["collection"] for c in items) if i.startswith("chat-") and len(i) > 5}
+    convs: dict[str, str | None] = {}
+    if ids:
+        for conv in db.query(Conversation).filter(Conversation.id.in_(ids)).all():
+            # 他の人の会話の題名は見せない（置き場は残る）
+            mine = conv.owner_user_id in (None, user.id)
+            convs[conv.id] = (conv.title if mine else "他の人の会話")
+    return collection_groups.annotate(items, convs)
 
 
 @router.get("/defaults")
@@ -113,19 +126,66 @@ def patch_collection(
     return {"collection": name, "config": rag.set_config(name, body.config)}
 
 
+def _trash_errors(fn, *args):
+    from app.knowledge import store as kstore
+
+    try:
+        return fn(*args)
+    except kstore.KnowledgeError as e:
+        raise HTTPException(status_code=404 if "ありません" in str(e) else 422, detail=str(e))
+
+
+@router.get("/collections/{name}/delete-preview")
+async def delete_preview(name: str, user: User = Depends(require_permission("workflows.edit"))):
+    """置き場を消すと、何件（本・守る資料・規格の数）がごみ箱へ入るか。確認の画面が出す（読むだけ）。"""
+    from app.knowledge import store as kstore, trash
+
+    if not rag.collection_exists(name):
+        raise HTTPException(status_code=404, detail="コレクションが見つかりません")
+    if kstore.find_collection(name) is None:     # まだ取り込んでいない旧コレクション（ごみ箱は通らない）
+        return {"collection": name, "documents": 0, "chunks": 0, "protected": 0, "books": 0, "standards": 0, "fixed": False,
+                "keeps_collection": False, "retention_days": trash.RETENTION_DAYS, "legacy": True}
+    return await asyncio.to_thread(_trash_errors, trash.preview_collection, name)
+
+
 @router.delete("/collections/{name}")
-def delete_collection(
+async def delete_collection(
     name: str,
     request: Request,
     user: User = Depends(require_permission("workflows.edit")),
     db=Depends(get_db),
 ):
-    try:
-        rag.delete_collection(name)
-    except rag.RagError as e:
-        raise HTTPException(status_code=422, detail=str(e))
-    audit.record(db, "knowledge.delete", user=user, resource_type="knowledge", resource_id=name, request=request)
-    return {"ok": True}
+    """置き場を消す = 中身をごみ箱へ（30 日間は戻せる）。本・規格・ニュースなど決まった置き場は置き場を残して中身だけ。
+    まだ取り込んでいない旧コレクションだけは、従来どおり取り込み済みとして外す。"""
+    from app.knowledge import store as kstore, trash
+
+    if kstore.find_collection(name) is None:
+        try:
+            await asyncio.to_thread(rag.delete_collection, name)
+        except rag.RagError as e:
+            raise HTTPException(status_code=422, detail=str(e))
+        audit.record(db, "knowledge.delete", user=user, resource_type="knowledge", resource_id=name, request=request)
+        return {"ok": True, "trashed": 0, "collection_removed": True, "retention_days": trash.RETENTION_DAYS}
+    out = await asyncio.to_thread(_trash_errors, trash.trash_collection, name)
+    audit.record(db, "knowledge.collection_trash", user=user, resource_type="knowledge", resource_id=name, request=request,
+                 metadata={k: out[k] for k in ("trashed", "documents", "protected", "books", "standards", "fixed", "collection_removed")})
+    return {"ok": True, **out}
+
+
+@router.post("/collections/{name}/restore")
+async def restore_collection(
+    name: str,
+    request: Request,
+    user: User = Depends(require_permission("workflows.edit")),
+    db=Depends(get_db),
+):
+    """ごみ箱から、この置き場の資料をまとめて戻す（置き場が消えていれば同じ名前・設定で作り直す）。"""
+    from app.knowledge import trash
+
+    out = await asyncio.to_thread(_trash_errors, trash.restore_collection, name)
+    audit.record(db, "knowledge.collection_restore", user=user, resource_type="knowledge", resource_id=name, request=request,
+                 metadata={"count": len(out["restored"]), "conflicts": len(out["conflicts"])})
+    return out
 
 
 @router.post("/collections/{name}/documents", status_code=201)

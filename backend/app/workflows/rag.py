@@ -530,6 +530,7 @@ def list_collections() -> list[dict]:
             "strategy": cfg["strategy"], "search_mode": cfg["search_mode"], "embed_model": cfg["embed_model"],
             "description": item.get("description") or cfg.get("description", ""),
             "shard": item["shard"], "kind": item["kind"], "sensitivity": item["sensitivity"],
+            "updated": item.get("updated"),
         })
     # まだ取り込んでいない旧コレクションも一覧に出す（読み取りだけ。取り込みは初回利用時）
     for plan in migrate.pending_legacy(skip=names):

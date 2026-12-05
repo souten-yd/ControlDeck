@@ -206,6 +206,17 @@ def _strata_starts() -> list[dict]:
         return []
 
 
+def _malware_scan() -> dict | None:
+    """最後のマルウェア検査と、見つかった物。記録が無い・読めないときは None。"""
+    try:
+        from app.security import malware_scan
+
+        data = malware_scan.summary(30)
+        return data if data["last"] else None
+    except Exception:  # noqa: BLE001
+        return None
+
+
 def _load_summary(hours: float) -> dict | None:
     """負荷の記録（長く残す集計）の要約。記録が無い・読めないときは None（報告は止めない）。"""
     try:
@@ -275,6 +286,7 @@ def build(hours: float = 24.0, include_tests: bool = False) -> dict:
         "console_locks": _console_locks(),
         "nexarch_stalls": _nexarch_stalls(),
         "strata_starts": _strata_starts(),
+        "malware_scan": _malware_scan(),
         "load": _load_summary(min(hours, 24.0)),
         "llm_usage": _llm_usage(min(hours, 24.0)),
     }
@@ -380,6 +392,16 @@ def to_markdown(data: dict) -> str:
             out.append(f"- {_fmt(r['at'])} {r['alias']}: {'成功' if r.get('ok') else '失敗'}・合計 {r.get('total_seconds')} 秒"
                        f"（{stages}）・メモリ空き {r.get('mem_available_gib_start')}→{r.get('mem_available_gib_end')} GiB"
                        + (f"・{r['error'][:80]}" if r.get("error") else ""))
+    scan = data.get("malware_scan")
+    if scan:
+        last = scan["last"]
+        out += ["", "## マルウェア検査（取り込んだファイル）", "",
+                f"- 最後の検査: {_fmt(last['ts'])} {last['source']}・{last['files']} 件・{last['seconds']} 秒・判定 {last['verdict']}"
+                f"（ClamAV: {scan['clamav']}）",
+                f"- 30 日以内: 危険 {scan['blocked']} 件・注意 {scan['warned']} 件"]
+        out += [f"- {_fmt(f['ts'])} {f['source']} {f['name']} [{f['verdict']}] "
+                + "; ".join(x["detail"][:100] for x in f["findings"][:2]) + (f" → 隔離 {f['quarantined_to']}" if f.get("quarantined_to") else "")
+                for f in scan["found"][:10]]
     load = data.get("load")
     if load:
         out += ["", f"## 負荷の記録（直近 {load['hours']:.0f} 時間、{load['minutes']} 分、平均 / 95 パーセンタイル（1 分平均の）/ 最大）", ""]

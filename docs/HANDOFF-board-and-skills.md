@@ -18,12 +18,23 @@ Noesis のバックアップ → 段 0（物差しの土台）→ 段 1（掲示
 - Noesis のバックアップ: 着手（Noesis の feat/backup-generations）。
 - 段 0: 着手（ControlDeck の feat/board-stage0-metrics）。
 - 段 1（掲示板）: 実装済み・PR 待ち（ControlDeck の feat/board-stage1 ＋ Noesis の feat/board-stage1）。Noesis: 板の表・API・claim（取得の番号＝世代<<32｜回数）・期限の回収・突き合わせ・書く時点の検査。ControlDeck: 送り箱（`backend/app/board/outbox.py`）・関所（guard.py）・MCP の道具 4 本（tools.py）・route_map の mcp-board。
-- 段 2〜4: 未着手。
+- 段 2（つまずきの台帳）: 実装済み・PR 待ち（ControlDeck の feat/board-stage2-pitfalls ＋ Noesis の feat/pitfalls）。ControlDeck: `board/pitfalls.py`（指紋・出来事の集め方・送り・引き・再発率）・`pitfalls_tick.py`（1 時間ごと）・MCP `board_pitfalls`・`./deck.sh pitfalls ingest|hint|rate`・dev-metrics の再発率の列。Noesis: `pitfalls.py`（stumble を畳む整理の層）・`GET /board/pitfalls`・画面 `/pitfalls`。
+- 段 3（スキルの台帳）: 実装済み・PR 待ち（ControlDeck の feat/board-stage3-skills ＋ Noesis の feat/skills-registry）。設計は `docs/design-skill-ledger.md`。向きは `ledger.mode`（既定 local＝今のまま）。**本番の移行は未実施**（司令塔が `/api/v1/skills/ledger/migrate`→`switch`→`finalize` の順に。先に Noesis で機械へ `skills` の権限を与える）。
+- 段 4: 未着手。
 
 ## 次の手
 1. Noesis の世代のバックアップ（オンラインバックアップ API か VACUUM INTO・別のディスク・N 世代・戻す試験・QNAP は保守の時間にまとめて）。
 2. 段 0: 仕事の ID・関門の回数と不合格の理由・利用者の訂正の記録・マージ後 7 日以内の直しの検出・指紋と直しのコミットの結び付け。対策前の基準値を取る。
 3. 段 1 の残り: 画面（板の健康・スレッド・機械・仕事）・通知の合図（WebSocket）・input_required の通知（既存の通知へ）・閉じた仕事の保管・hooks による担当範囲の編集の阻止（6.3）・延長（心拍）を自動で打つ係・Nexarch の swarm を claim_next へ・環境（env）と費用（cost）・関門とマージの出来事の自動の書き込み（サーバー側）・分かれた状態の 2 プロセスの突き合わせの試験・QNAP のディスク満杯の試験。機械の名前はつないだときの名前（hub_link.pair の name）なので、機械ごとに別の名前でつなぐこと。
+
+## 段 2 の残り・注意
+- 関門の添え書きの組み込み: 関門の実体（`~/.local/share/controldeck-gate/gate.sh`）はリポジトリの外。不合格のとき `./deck.sh pitfalls hint "<判定の理由>"` を呼んで出力を足す 1 行を、司令塔が gate.sh に入れる（ControlDeck 側は命令を用意しただけ）。
+- 指紋の源が増えるときは `pitfalls.collect` に足す（出来事＋直しの印を返す）。関門の理由には試験名が無いので、不合格の指紋は粗い（試験の指紋は試験のファイルまで入る）。
+- Noesis の stumble を書けるのは post 権限のある機械（既定で持つ）。`ingest` は Noesis へ届くまで送り箱に残る。Noesis 側の整理の層はメモリ（再起動で畳み直し）。
+- 次の手: 似た症状の埋め込み・整理の層の知識の札への昇格（段 4）・6〜8 週後に再発率が基準（過去 35 日: 60 回中 既知 10＝16.7%）より下がるか見る。
+
+## スキルの台帳の移行（段 3）
+`design-skill-ledger.md` の 3 節。権限 `skills` を `PUT /board/machines/<名前>` で与えてから。
 
 ## 権限の移行（段 1・Noesis 側の既定を絞った）
 - Noesis で新しくつないだ機械の既定の権限は read・post・ask・claim だけ。**仕事を配る（task の投稿）機械と、関門・マージの出来事（outcome の gate_attempt・merged・post_merge_fix）を書く機械**には、管理者が Noesis へログインして `PUT /api/v1/board/machines/<つないだ名前>`（本文 `{"roles": ["read","post","ask","claim","dispatch","gate"]}`）で与える。MCP の担い手の機械は既定のままでよい（MCP は仕事の定義・関門の出来事を書けない）。

@@ -426,11 +426,25 @@ def _test_leftovers():
     return "warn", f"試験の残りのプロセスが {s['count']} 個・約 {s['rss_mb']} MB（作業場の 1 時間より古いもの。設定 → サーバーモードで片付けられます）"
 
 
+def _malware_scan():
+    """取り込んだファイルのマルウェア検査: 最後の検査と、30 日以内に見つかった物（読むだけ）。"""
+    from app.security import malware_scan
+
+    data = malware_scan.summary(30)
+    if data["blocked"]:
+        first = data["found"][0]
+        return "warn", f"30 日以内に危険と判定して隔離した物 {data['blocked']} 件（{first['name']}）。診断の「マルウェア検査」を見てください"
+    last = data["last"]
+    if not last:
+        return True, f"まだ取り込みの検査の記録なし（ClamAV: {data['clamav']}）"
+    return True, f"最後の検査 {time.strftime('%m/%d %H:%M', time.localtime(last['ts']))}・{last['source']}・{last['files']} 件・異常なし（ClamAV: {data['clamav']}）"
+
+
 # 目標超えがこの回数を超えたら警告（全力の始まりの 1 回ずつは起こりうるので、数回までは許す）
 DEVIATION_WARN = 3
 
 
-CHECKS = [("データベース", _database), ("ディスク", _disk), ("メモリ", _memory), ("応答（event loop）", _event_loop),
+CHECKS = [("マルウェア検査", _malware_scan), ("データベース", _database), ("ディスク", _disk), ("メモリ", _memory), ("応答（event loop）", _event_loop),
           ("常駐サービス", _failed_units), ("戻した版の保留", _update_hold), ("ローカル LLM", _llms), ("ホームの要約", _home_summary), ("画面の build", _frontend),
           ("必要なコマンド", _tools), ("メトリクス収集", _collector), ("ファン制御", _fan), ("OpenCode の箱", _opencode_box),
           ("Maya の画像の読み取り", _maya_vision),

@@ -676,6 +676,7 @@ async def _run_skill_tool(name: str, arguments: dict[str, Any], user: User) -> d
 NOESIS_SEARCH_TOOL, NOESIS_READ_TOOL, NOESIS_CHANGES_TOOL = noesis_tools.SEARCH_TOOL, noesis_tools.READ_TOOL, noesis_tools.CHANGES_TOOL      # route_map・route_verify が *_TOOL を拾う
 NOESIS_TOOLS = (NOESIS_SEARCH_TOOL, NOESIS_READ_TOOL, NOESIS_CHANGES_TOOL)
 BOARD_POST_TOOL, BOARD_READ_TOOL, BOARD_ASK_TOOL, BOARD_CLAIM_TOOL = board_tools.POST_TOOL, board_tools.READ_TOOL, board_tools.ASK_TOOL, board_tools.CLAIM_TOOL      # route_map・route_verify が *_TOOL を拾う
+BOARD_PITFALLS_TOOL = board_tools.PITFALLS_TOOL
 BOARD_TOOLS = board_tools.TOOLS
 
 

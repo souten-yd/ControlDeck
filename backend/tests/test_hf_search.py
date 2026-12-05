@@ -103,13 +103,13 @@ def world():
         row("zed/Qwen3.8-27B-Q8-GGUF", base="Qwen/Qwen3.8-27B", files=["z-Q8_0.gguf"]),
         row("bartowski/Qwen3.8-27B-GGUF", base="Qwen/Qwen3.8-27B", files=["b-Q4_K_S.gguf", "b-IQ3_S.gguf"]),
         row("ggml-org/Qwen3.6-27B-GGUF", base="Qwen/Qwen3.6-27B", files=["c-Q8_0.gguf"]),
-        row("evil/Qwen3.8-27B-Uncensored", base="Qwen/Qwen3.8-27B", relation="finetune", updated="2026-11-22T00:00:00.000Z"),
-        row("mrad/Qwen3.8-27B-Uncensored-GGUF", base="evil/Qwen3.8-27B-Uncensored", files=["u-Q8_0.gguf"]),
+        row("huihui-ai/Qwen3.8-27B-abliterated", base="Qwen/Qwen3.8-27B", relation="finetune", updated="2026-11-22T00:00:00.000Z"),
+        row("bartowski/Qwen3.8-27B-abliterated-GGUF", base="huihui-ai/Qwen3.8-27B-abliterated", files=["u-Q8_0.gguf"]),
     ]
     trees = {"unsloth/Qwen3.8-27B-GGUF": [("a-Q8_0.gguf", 29), ("a-UD-IQ4_XS.gguf", 15), ("a-Q4_K_S.gguf", 16)],
              "ISTA-DASLab/Qwen3.8-27B-GSQ-RCO-GGUF": [("g-IQ3_S.gguf", 24)], "zed/Qwen3.8-27B-Q8-GGUF": [("z-Q8_0.gguf", 29)],
              "bartowski/Qwen3.8-27B-GGUF": [("b-Q4_K_S.gguf", 16), ("b-IQ3_S.gguf", 12)],
-             "ggml-org/Qwen3.6-27B-GGUF": [("c-Q8_0.gguf", 29)], "mrad/Qwen3.8-27B-Uncensored-GGUF": [("u-Q8_0.gguf", 29)]}
+             "ggml-org/Qwen3.6-27B-GGUF": [("c-Q8_0.gguf", 29)], "bartowski/Qwen3.8-27B-abliterated-GGUF": [("u-Q8_0.gguf", 29)]}
     return rows, trees
 
 
@@ -119,24 +119,42 @@ def test_official_first_with_ordered_placements_and_derivatives_below(hub):
     ids = [i["id"] for i in r["items"]]
     assert r["official"] == "Qwen"
     assert ids[:2] == ["Qwen/Qwen3.8-27B", "Qwen/Qwen3.6-27B"] or ids[0] == "Qwen/Qwen3.8-27B"    # 公式が先、作成日の新しい順
-    assert ids.index("Qwen/Qwen3.8-27B") < ids.index("evil/Qwen3.8-27B-Uncensored")              # 派生はベースの下
-    assert ids.index("evil/Qwen3.8-27B-Uncensored") < ids.index("Qwen/Qwen3.6-27B")
+    assert ids.index("Qwen/Qwen3.8-27B") < ids.index("huihui-ai/Qwen3.8-27B-abliterated")              # 派生はベースの下
+    assert ids.index("huihui-ai/Qwen3.8-27B-abliterated") < ids.index("Qwen/Qwen3.6-27B")
     head = r["items"][0]
     # 置き場: UD・GSQ が先、Q8_0 は後。Q4_K_S だけの bartowski は入らない
     assert [p["id"] for p in head["placements"]] == ["unsloth/Qwen3.8-27B-GGUF", "ISTA-DASLab/Qwen3.8-27B-GSQ-RCO-GGUF", "zed/Qwen3.8-27B-Q8-GGUF"]
     assert head["placements"][0]["basis"][0]["quant"] == "UD-IQ4_XS" and head["placements"][0]["basis"][0]["size"] == 15
     assert not head["derivative"]
-    deriv = next(i for i in r["items"] if i["id"] == "evil/Qwen3.8-27B-Uncensored")
-    assert deriv["derivative"] and [p["id"] for p in deriv["placements"]] == ["mrad/Qwen3.8-27B-Uncensored-GGUF"]
+    deriv = next(i for i in r["items"] if i["id"] == "huihui-ai/Qwen3.8-27B-abliterated")
+    assert deriv["derivative"] and [p["id"] for p in deriv["placements"]] == ["bartowski/Qwen3.8-27B-abliterated-GGUF"]
     text = hs.render(r)
     assert "派生" in text and "調べた件数" in text and "見つけた公式モデル" in text and "起動時" in text
+
+
+def test_uncensored_models_of_unknown_makers_are_hidden(hub):
+    """目的: 無検閲（uncensored・abliterated・heretic）の派生は、白名単の作り手のものだけが検索結果に出ること。
+
+    根拠: 2026-12-05 利用者「無検閲は有名どころだけ。無名だと危険」。白名単は uncensored_whitelist.WHITELIST。
+    名前が似ているだけの別人（atomic）も出さない。
+    """
+    rows, trees = world()
+    rows += [row("evil/Qwen3.8-27B-Uncensored", base="Qwen/Qwen3.8-27B", relation="finetune", updated="2026-11-23T00:00:00.000Z"),
+             row("atomic/Qwen3.8-27B-Heretic", base="Qwen/Qwen3.8-27B", relation="finetune", updated="2026-11-23T00:00:00.000Z"),
+             row("AtomicChat/Qwen3.8-27B-Uncensored", base="Qwen/Qwen3.8-27B", relation="finetune", updated="2026-11-23T00:00:00.000Z")]
+    hub(Hub(rows, trees))
+    r = run(query="Qwen")
+    ids = [i["id"] for i in r["items"]]
+    assert "evil/Qwen3.8-27B-Uncensored" not in ids and "atomic/Qwen3.8-27B-Heretic" not in ids
+    assert "AtomicChat/Qwen3.8-27B-Uncensored" in ids and "huihui-ai/Qwen3.8-27B-abliterated" in ids
+    assert r["counts"]["uncensored_hidden"] == 2
 
 
 def test_derivatives_can_be_excluded_and_tts_hidden_by_default(hub):
     hub(Hub(*world()))
     r = run(query="Qwen", include_derivatives=False)
     ids = [i["id"] for i in r["items"]]
-    assert "evil/Qwen3.8-27B-Uncensored" not in ids and r["counts"]["derivatives_found"] >= 1
+    assert "huihui-ai/Qwen3.8-27B-abliterated" not in ids and r["counts"]["derivatives_found"] >= 1
     assert "Qwen/Qwen3-TTS-1.7B" not in ids                       # TTS は既定で出ない
     hs.clear_cache()
     assert "Qwen/Qwen3-TTS-1.7B" in [i["id"] for i in run(query="Qwen", pipeline="any")["items"]]

@@ -273,6 +273,9 @@ def record_use(agent: str, run: str, deliveries: list[Delivered], *, context: di
                                        "tree_sha256": item.tree_sha256, **(context or {})})
     except Exception:  # noqa: BLE001 - 監査の失敗で実行を止めない
         logger.exception("skill.use の監査記録に失敗しました")
+    from app.skills import ledger
+
+    ledger.record_use(agent, run, deliveries, context=context)      # 台帳（Noesis）の使った記録。noesis のときだけ・失敗しても実行は止めない
 
 
 __all__ = ["Delivered", "resolve", "paths", "stage", "record_use", "skill_folders", "is_script", "sanitize_frontmatter"]

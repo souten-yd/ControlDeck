@@ -116,6 +116,8 @@ _RADIANCE: tuple[tuple, ...] = (
      "qwen3.6-35b-a3b-iq8r.rad", 37.6, False, ()),
     ("radiance-inkling2-mini-iq4r-v4", "inkling-2-mini", "Inkling-2-Mini", "IQ4R-V4", _R + "inkling-2-mini-iq4r-v4",
      "inkling-2-mini-iq4r-v4.rad", 15.5, False, ("画像も読む",)),
+    ("radiance-qwen4-35b-a3b-iq8r-df2", "qwen4-35b-a3b", "Qwen4-35B-A3B", "IQ8R（RTN）＋先読み（DFlash2）",
+     _R + "qwen4-35b-a3b-iq8r-rtn", "qwen4-35b-a3b-iq8r-df2.rad", 58.2, False, ("画像も読む", "Radiance 2.5.0〜")),
     ("radiance-gemma4-26b-a4b-dflash-fp8", "gemma4-26b", "Gemma4-26B-A4B", "FP8＋先読み（DFlash）",
      _R + "gemma4-26b-a4b-dflash-fp8", "gemma4-26b-a4b-dflash-fp8.rad", 36.4, False, ()),
     ("radiance-gemma4-26b-a4b-dflash-i8", "gemma4-26b", "Gemma4-26B-A4B", "I8＋先読み（DFlash）",
@@ -135,21 +137,23 @@ _RADIANCE: tuple[tuple, ...] = (
      _R + "muse-glimmer-30b-iq8r-dflash", "muse-glimmer-30b-iq8r-dflash.rad", 38.3, False, ("試験的",)),
 )
 
-# ---------------------------------------------------------------- Strata の無検閲版（第三者の HF・調査で確かめたもの）
+# ---------------------------------------------------------------- Strata の無検閲版（白名単の作り手の HF だけ）
+# 2026-12-05 利用者「無検閲は有名どころだけ」: uncensored_whitelist.WHITELIST の作り手（repo の先頭）だけ載せる。
+# Strata が動かす量子化は GSQ-RCO・Unsloth UD-*・Q8_0 だけなので、huihui-ai の GSQ-RCO（Swift 版）と Inkling の
+# GSQ-RCO だけ。huihui-ai の unsloth-* は Unsloth 本体の SHA256 検査に通らず（作者の README）、AtomicChat の
+# Qwen4（AD-IQ*・Q4_K_M など）は Strata の量子化ではないので載せない（評価の文書に理由）。
 # (id, 系列, 量子化, repo, files, GB, 作った人)。必要メモリ・判定は Strata 本体の同じ量子化の行から取る。
-_SC_QWEN = "SC117/Qwen3.8-Flash-Next-GSQ-RCO-abliterated-GGUF"
-_SC_SWIFT = "SC117/Swift-1.5-Qwen3.8-Flash-Next-GSQ-RCO-abliterated-GGUF"
+# Swift 版は files を空にして量子化名（フォルダ swift-IQ2_XS など）で全片を選ぶ（取得時に HF の一覧で全片を確かめる）。
+_HH_QWEN = "huihui-ai/Huihui-Qwen3.8-Flash-Next-abliterated-v2-GGUF"
+_HH_INKLING = "huihui-ai/Huihui-Inkling-2-Mini-abliterated-GGUF"
+
+
 _STRATA_UNCENSORED: tuple[tuple, ...] = (
-    ("sc117-qwen-abliterated-q2_0", "qwen", "q2_0", _SC_QWEN, (), 66.8, "SC117"),
-    ("sc117-qwen-abliterated-iq2_xs", "qwen", "iq2_xs", _SC_QWEN, (), 68.5, "SC117"),
-    ("gsq-qwen38-abliterated-iq3_xxs", "qwen", "iq3_xxs", _SC_QWEN, (), 76.1, "SC117"),   # id は以前の目録と同じ（取得の記録と合わせる）
-    ("sc117-qwen-abliterated-iq3_s", "qwen", "iq3_s", _SC_QWEN, (), 83.9, "SC117"),
-    ("sc117-swift-abliterated-q2_0", "swift", "q2_0", _SC_SWIFT, (), 66.5, "SC117"),
-    ("sc117-swift-abliterated-iq2_xs", "swift", "iq2_xs", _SC_SWIFT, (), 68.2, "SC117"),
-    ("sc117-swift-abliterated-iq3_xxs", "swift", "iq3_xxs", _SC_SWIFT, (), 75.8, "SC117"),
-    ("sc117-swift-abliterated-iq3_s", "swift", "iq3_s", _SC_SWIFT, (), 83.5, "SC117"),
-    ("joaozaokk-inkling2-mini-heretic-ud-q4_k_xl", "inkling-2-mini", "ud-q4_k_xl", "JoaoZaokk/Inkling-2-Mini-Heretic-GGUF",
-     ("Inkling-2-Mini-Heretic-UD-Q4_K_XL.gguf", "dspark-Inkling-2-Mini-Q8_0.gguf"), 18.0, "JoaoZaokk（heretic）"),
+    ("huihui-swift-abliterated-iq2_xs", "swift", "iq2_xs", _HH_QWEN, (), 68.2, "huihui-ai"),
+    ("huihui-swift-abliterated-iq3_xxs", "swift", "iq3_xxs", _HH_QWEN, (), 76.0, "huihui-ai"),
+    ("huihui-swift-abliterated-iq3_s", "swift", "iq3_s", _HH_QWEN, (), 83.7, "huihui-ai"),
+    ("huihui-inkling2-mini-abliterated-gsq-rco-iq3_s", "inkling-2-mini", "gsq-rco-iq3_s", _HH_INKLING,
+     ("GSQ-RCO/Huihui-Inkling-2-Mini-abliterated-GSQ-RCO-IQ3_S.gguf",), 11.4, "huihui-ai"),
 )
 
 # Strata の系列の画面の名前と説明（Strata の題は英語なので、ここで言い換える）
@@ -163,6 +167,8 @@ _STRATA_MODEL: dict[str, tuple[str, str]] = {
     "ornith": ("Ornith-1.5-35B-A3B", "Qwen3.6-35B-A3B と同じ形の 35B MoE"),
     "hy4-flash": ("Tencent Hy4-Flash", "Tencent の MoE。n-gram の表は SSD から読む"),
     "inkling-2-mini": ("Inkling-2-Mini", "Thinking Machines の 26B MoE（有効 3.4B）。画像も読む・思考なし"),
+    "qwen4-35b-a3b": ("Qwen4-35B-A3B", "Qwen の 35B（有効 3B）MoE。Strata 0.2.26〜の専用エンジン。.strata の 3 段と Unsloth の GGUF"),
+    "ling-3.2-air": ("Ling-3.2-Air", "inclusionAI の MoE。画像も読む・ビルドは 1 つ（約 89GB）。Strata 0.2.25〜"),
 }
 _STRATA_FIT = {"fits": "fits", "slower": "slow", "tight": "tight", "no": "no", "disk": "tight"}
 
@@ -257,7 +263,7 @@ def _strata_entries() -> list[Entry]:
             continue                                        # 本体に同じ量子化が無い（この PC で出ない系列）
         out.append(Entry(
             runtime="strata", id=entry_id, name=f"{base.group_name} 無検閲 · {base.label}", format="gguf", repo=repo,
-            quantization=quant.upper() if family != "inkling-2-mini" else "UD-Q4_K_XL", size_gib=gb,
+            quantization=quant.upper(), size_gib=gb,
             memory_gib=base.memory_gib, uncensored=True, acquire="hf", source="hf", family=family, files=files,
             group=base.group, group_name=base.group_name, label=base.label, maker=maker, fit=base.fit,
             tags=base.tags))
@@ -298,7 +304,7 @@ def _maya_entries() -> list[Entry]:
     return out
 
 
-def entries_for(runtime: str) -> list[Entry]:
+def _raw_entries(runtime: str) -> list[Entry]:
     if runtime == "radiance":
         return _radiance_entries()
     if runtime == "sly-radiance":
@@ -308,6 +314,13 @@ def entries_for(runtime: str) -> list[Entry]:
     if runtime == "maya":
         return _maya_entries()
     return []                                    # llama.cpp は目録なし（手元のファイルを選ぶ）
+
+
+def entries_for(runtime: str) -> list[Entry]:
+    """目録の行。無検閲の行は作り手（repo の先頭）が白名単にあるものだけ（2026-12-05 利用者）。"""
+    from app.models_mgmt import uncensored_whitelist
+
+    return [e for e in _raw_entries(runtime) if uncensored_whitelist.allowed(uncensored=e.uncensored, repo=e.repo)]
 
 
 def get_entry(runtime: str, entry_id: str) -> Entry | None:

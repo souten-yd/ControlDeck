@@ -63,6 +63,8 @@ def candidates(team: dict, current_key: str, exclude: set[str], rows: dict[str, 
     members = [m for m in team.get("members", []) if teams.member_key(m) not in exclude | {current_key}]
     if team.get("local_only"):
         members = [m for m in members if not teams.member_local_problem(m)]
+    if any(m.get("runpod") for m in members) and teams.runpod_problem(team):
+        members = [m for m in members if not m.get("runpod")]
     order = [k for k in team.get("fallback", []) if isinstance(k, str)]
     if order:
         rank = {k: i for i, k in enumerate(order)}
@@ -102,6 +104,10 @@ def _local_running(team: dict, task: dict) -> int:  # noqa: D401
 def blocker(team: dict, task: dict, member: dict, *, check_overlap: bool, retry: bool = False) -> str:  # noqa: ARG001
     """今このタスクをこの担い手で走らせられない理由（空なら走らせてよい）。"""
     key = teams.member_key(member)
+    if member.get("runpod"):   # RunPod の API サーバー: 守る資料・区分が分からない・閉じたチームでは走らせない
+        why = teams.runpod_problem(team)
+        if why:
+            return why
     others = [t for t in team.get("tasks", []) if t.get("status") == "doing" and t.get("id") != task.get("id")]
     if any(t.get("assignee") == key for t in others):
         return "担当は別のタスクの作業中です（担い手ごとに同時に 1 つ）"

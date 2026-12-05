@@ -102,3 +102,17 @@ def test_api_payload_shape_and_sync_endpoint(monkeypatch):
     assert all(item["manual"] for item in orca["quantizations"])
     assert not inspect.iscoroutinefunction(router.strata_catalog_endpoint)
     assert router.strata_catalog_endpoint(user=object())["families"]
+
+
+def test_qwen4_and_ling_are_registerable_and_unwhitelisted_uncensored_is_hidden():
+    """目的: Strata 0.2.26 の Qwen4-35B-A3B と 0.2.25 の Ling-3.2-Air が登録できる系列で、白名単の外の無検閲（OrcaRouter）は画面に出ないこと。
+
+    根拠: 2026-12-05 利用者「Qwen4 の Strata 追加があったはず」「無検閲は有名どころの白名単だけ」。値は本番の Strata 本体の目録
+    （control 0.1.74.4）。表に無い系列は本体が出しても supported が偽になり「まだ使えません」と出る。
+    """
+    for quant in ("compact", "balanced", "ultra", "ud-q4_k_xl", "ud-iq4_xs", "ud-iq3_xxs"):
+        assert strata_catalog.is_valid("qwen4-35b-a3b", quant), quant
+    assert strata_catalog.is_valid("ling-3.2-air", "sq-96")
+    assert strata_catalog.is_other_engine("qwen4-35b-a3b")          # Qwen3.8 用の引数を渡さない
+    assert not strata_catalog.visible("orca", nvidia=False)
+    assert strata_catalog.visible("qwen4-35b-a3b", nvidia=False)

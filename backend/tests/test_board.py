@@ -295,7 +295,7 @@ def test_claim_extend_transition_and_errors(hub):
 
 
 def test_tool_definitions_match_the_tool_names():
-    # 目的: 道具の定義と実行の名前が食い違わない・MCP に出る 4 本と route_map の tools が一致する（route_verify が突き合わせる）
+    # 目的: 道具の定義と実行の名前が食い違わない・MCP に出る 5 本と route_map の tools が一致する（route_verify が突き合わせる）
     assert [d["name"] for d in tools.definitions()] == list(tools.TOOLS)
     assert all(d["inputSchema"]["additionalProperties"] is False for d in tools.definitions())
     assert json.dumps(tools.definitions())

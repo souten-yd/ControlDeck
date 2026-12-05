@@ -28,6 +28,7 @@ from app.http_tls import shared_ssl_context
 
 from app.config import data_dir
 from app.models_mgmt import release_assets
+from app.security import malware_scan
 
 logger = logging.getLogger("control_deck.llama")
 
@@ -1063,10 +1064,13 @@ async def _fetch_backend(job, backend: str, tag: str, assets: list[dict],
             job, asset, archive, expected_sha256=expected,
             label=f"ダウンロード中（{BACKEND_LABELS.get(backend, backend)}）",
         )
+        # 展開の前に ClamAV（あれば）と記録。公開 SHA256 が無いときは「照合できていない」と記録に残す
+        await asyncio.to_thread(malware_scan.scan_release_archive, archive, source=f"llama.cpp:{tag}/{backend}",
+                                has_published_hash=bool(expected))
         if job is not None:
             job.set_progress(f"展開中（{BACKEND_LABELS.get(backend, backend)}）")
         extracted = release_assets.extract_archive(archive, dest_root / "extracted")
-    except release_assets.ReleaseError as exc:
+    except (release_assets.ReleaseError, malware_scan.MalwareBlocked) as exc:
         shutil.rmtree(dest_root, ignore_errors=True)
         raise RuntimeError(str(exc)) from exc
     finally:
