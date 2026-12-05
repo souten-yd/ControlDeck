@@ -25,9 +25,9 @@ constexpr int MAX_MSGS = 8;
 constexpr uint32_t MIC_RATE = 16000;
 constexpr size_t MAX_REC_SAMPLES = MIC_RATE * 20;   // 録音は 20 秒まで（PSRAM 640KB）
 constexpr size_t MIC_CHUNK = 512;
-constexpr uint32_t DIM_MS = 12000, SLEEP_MS = 45000, WIFI_OFF_MS = 15000, STATUS_EVERY_MS = 300000;
+constexpr uint32_t DIM_MS = 12000, SLEEP_MS = 45000, WIFI_OFF_MS = 15000, STATUS_EVERY_MS = 300000, STATUS_WAIT_MS = 30000;
 
-enum class Mode { Idle, Reader, Setup, News, Map, MapList };
+enum class Mode { Idle, Reader, Setup, News, Map, MapList, Approve };
 
 Settings cfg;
 M5Canvas cv(&M5.Display);
@@ -56,6 +56,11 @@ long mapCenter = 0;
 net::Neighbor nbs[MAX_NB];
 int nbCount = 0, nbPage = 0;
 String nbCenterName;
+
+// ---- 承認と裏の仕事（#984）。state が approval なら「はい／いいえ」の画面、accepted なら裏で続く
+String apId, apText, apNotified;   // 承認待ち（id が空なら無い）・知らせ済みの id
+bool bgPending = false;            // 裏の仕事の結果待ち（待つあいだは状態を 30 秒ごとに見る）
+bool readyNotified = false;
 
 // ---- 診断（ControlDeck へ状態の更新のついでに送る。docs/design-companion-stopwatch.md 8 章）
 struct ErrEntry {
@@ -275,7 +280,19 @@ void drawIdle() {
   cv.drawString(label[0] ? label : (connState == 0 ? "未確認" : ""), CX - 56, 338);
   cv.setTextDatum(top_center);
   cv.setTextColor(C_ACCENT);
-  cv.drawString(clockKnown() && connState != 3 ? "ボタンを押して話す" : "BtnB 長押しで設定", CX, 384);
+  if (st.ok && apId.length()) {
+    cv.setFont(&fonts::lgfxJapanGothicP_20);
+    cv.setTextColor(C_WARN);
+    cv.drawString("承認待ち・タップで開く", CX, 386);
+    cv.setFont(&fonts::lgfxJapanGothicP_24);
+  } else if (st.ok && st.unreadReady) {
+    cv.setFont(&fonts::lgfxJapanGothicP_20);
+    cv.setTextColor(C_WARN);
+    cv.drawString("結果があります・タップで読む", CX, 386);
+    cv.setFont(&fonts::lgfxJapanGothicP_24);
+  } else {
+    cv.drawString(clockKnown() && connState != 3 ? "ボタンを押して話す" : "BtnB 長押しで設定", CX, 384);
+  }
   if (cfg.ready() && connState != 3) {
     cv.setFont(&fonts::lgfxJapanGothicP_20);
     cv.setTextColor(C_DIM);
@@ -377,6 +394,27 @@ void drawMapList() {
   present();
 }
 
+void drawApprove() {
+  cv.fillSprite(C_BG);
+  rim(M5.Power.getBatteryLevel() / 100.0f);
+  cv.setFont(&fonts::lgfxJapanGothicP_24);
+  cv.setTextDatum(top_center);
+  cv.setTextColor(C_WARN);
+  cv.drawString("確認してください", CX, 40);
+  layout(apText);
+  cv.setFont(&fonts::lgfxJapanGothicP_28);
+  cv.setTextDatum(top_left);
+  cv.setTextColor(C_FG);
+  for (int r = 0; r < 5 && r < (int)lines.size(); r++) cv.drawString(lines[r], CX - rowWidth(r) / 2, ROW_Y0 + r * ROW_H);
+  cv.fillRoundRect(60, 296, 166, 76, 16, 0x8000);    // いいえ（左・赤）
+  cv.fillRoundRect(240, 296, 166, 76, 16, 0x0400);   // はい（右・緑）
+  cv.setTextDatum(middle_center);
+  cv.setTextColor(C_FG);
+  cv.drawString("いいえ", 143, 334);
+  cv.drawString("はい", 323, 334);
+  present();
+}
+
 void drawBanner(const char *title, const char *sub, uint16_t color, float level = -1) {
   cv.fillSprite(C_BG);
   rim(M5.Power.getBatteryLevel() / 100.0f);
@@ -426,6 +464,7 @@ void show() {
   else if (mode == Mode::News) drawNews();
   else if (mode == Mode::Map) drawMap();
   else if (mode == Mode::MapList) drawMapList();
+  else if (mode == Mode::Approve) drawApprove();
   else drawSetup();
   lastDraw = millis();
 }
@@ -593,7 +632,7 @@ String buildDiag() {
   JsonObject sc = d["screen"].to<JsonObject>();
   sc["on"] = screenOn;
   sc["dim"] = dimmed;
-  sc["mode"] = mode == Mode::Idle ? "idle" : mode == Mode::Reader ? "reader" : mode == Mode::News ? "news" : mode == Mode::Map ? "map" : mode == Mode::MapList ? "maplist" : "setup";
+  sc["mode"] = mode == Mode::Idle ? "idle" : mode == Mode::Reader ? "reader" : mode == Mode::News ? "news" : mode == Mode::Map ? "map" : mode == Mode::MapList ? "maplist" : mode == Mode::Approve ? "approve" : "setup";
   JsonObject r = d["rec"].to<JsonObject>();
   r["ms"] = dg.recMs;
   r["peak"] = dg.recPeak;
@@ -620,7 +659,32 @@ String buildDiag() {
   return out;
 }
 
-void refreshStatus(bool force = false) {
+// 結果・承認の知らせ。承認は画面を開いて振動、結果は待ち受けに印を出して振動（M5 StopWatch には振動がある）
+void notifyUnread() {
+  bgPending = st.unreadPending;
+  apId = st.approvalId;
+  apText = st.approvalText;
+  if (apId.length() && apId != apNotified) {
+    apNotified = apId;
+    wake();
+    freeMap();
+    mode = Mode::Approve;
+    buzz(200);
+    show();
+  } else if (!apId.length()) {
+    apNotified = "";
+  }
+  if (st.unreadReady && !readyNotified) {
+    readyNotified = true;
+    wake();
+    buzz(200);
+    if (mode == Mode::Idle) show();
+  } else if (!st.unreadReady) {
+    readyNotified = false;
+  }
+}
+
+void refreshStatus(bool force = false, bool quiet = false) {
   if (!cfg.ready()) return;
   if (!force && lastStatusAt && millis() - lastStatusAt < STATUS_EVERY_MS) return;
   if (!ensureNet(12000)) {
@@ -635,6 +699,8 @@ void refreshStatus(bool force = false) {
     connState = 1;
     validateOta();
     if (s.now > 1735689600) setClock(s.now, s.utcOffsetMin);
+    notifyUnread();
+    if (quiet) return;     // 結果待ちの 30 秒ごとの見張りは、知らせの確認だけ（診断・更新・履歴は 5 分の通常の更新で）
     if (!historyLoaded) {
       net::Message tmp[MAX_MSGS];
       int n = net::history(cfg, tmp, MAX_MSGS);
@@ -749,6 +815,36 @@ void speak(const net::Reply &r) {
   speakWith([&r](int i, size_t &n, uint32_t &rate, int &, String &err) { return net::speechChunk(cfg, r.turn, i, n, rate, err); }, r.chunks, r.rate);
 }
 
+// 返事（話した・承認の答え・裏の結果。どれも同じ形）を受けたあとの共通の流れ。承認が要るなら「はい／いいえ」の画面
+void handleReply(const net::Reply &r) {
+  lastNetUse = millis();
+  if (!r.ok) {
+    connState = r.status == 401 || r.status == 403 ? 3 : (r.status > 0 ? 1 : 2);
+    addMsg("error", r.error);
+    openMsg(msgCount - 1);
+    wake();
+    return;
+  }
+  connState = 1;
+  if (r.said.length()) addMsg("user", r.said);
+  addMsg("assistant", r.text);
+  bgPending = r.state == "accepted";    // 裏で続く: 結果を 30 秒ごとに見に行く
+  if (bgPending) st.unreadReady = false;
+  if (r.state == "approval" && r.approvalId.length()) {
+    apId = apNotified = r.approvalId;
+    apText = r.approvalText.length() ? r.approvalText : r.text;
+    mode = Mode::Approve;
+  } else {
+    apId = "";
+    openMsg(msgCount - 1);
+  }
+  buzz(120);   // 返事が来た
+  wake();
+  show();
+  if (r.chunks > 0) speak(r);
+  lastActive = millis();
+}
+
 template <typename Held>
 void talkTurn(Held held) {
   wake();
@@ -786,24 +882,8 @@ void talkTurn(Held held) {
   }
   net::Reply r = net::talk(cfg, (const uint8_t *)buf, samples * 2);
   free(buf);
-  lastNetUse = millis();
   dg.recSent = r.ok ? 1 : 0;
-  if (!r.ok) {
-    connState = r.status == 401 || r.status == 403 ? 3 : (r.status > 0 ? 1 : 2);
-    addMsg("error", r.error);
-    openMsg(msgCount - 1);
-    wake();
-    return;
-  }
-  connState = 1;
-  addMsg("user", r.said);
-  addMsg("assistant", r.text);
-  openMsg(msgCount - 1);
-  buzz(120);   // 返事が来た
-  wake();
-  show();
-  if (r.chunks > 0) speak(r);
-  lastActive = millis();
+  handleReply(r);
 }
 
 // ---------------------------------------------------------------- Noesis のニュースと知識の地図
@@ -913,12 +993,46 @@ void openMapList() {
   mode = Mode::MapList;
 }
 
+// 承認の答え（画面のボタン）。返事は talk と同じ形なので、読み上げまで続ける
+void decide(const char *decision) {
+  String id = apId;
+  drawBanner("送っています", decision[0] == 'y' ? "はい" : "いいえ", C_ACCENT);
+  if (!ensureNet(12000)) {
+    connState = 2;
+    showError("Wi-Fi につながりません");
+    return;
+  }
+  apId = "";
+  st.approvalId = "";
+  net::Reply r = net::approve(cfg, id, decision);
+  handleReply(r);
+}
+
+// 待ち受けのタップ: 裏で終わった結果を読む
+void fetchResult() {
+  drawBanner("結果を取っています", "", C_ACCENT);
+  if (!ensureNet(12000)) {
+    connState = 2;
+    showError("Wi-Fi につながりません");
+    return;
+  }
+  st.unreadReady = false;
+  readyNotified = false;
+  handleReply(net::result(cfg));
+}
+
 // 待ち受け以外の見るだけの画面の操作。true なら何か変わった（再描画する）
 bool browseInput(const m5::touch_detail_t &t) {
   bool flick = t.wasFlicked() || t.wasDragged();
   int dx = flick ? t.distanceX() : 0, dy = flick ? t.distanceY() : 0;
   bool horizontal = flick && abs(dx) > abs(dy) && abs(dx) > 60;
   bool vertical = flick && abs(dy) >= abs(dx) && abs(dy) > 40;
+  if (mode == Mode::Approve) {
+    if (t.wasClicked() && t.y >= 290 && t.y <= 380) decide(t.x >= CX ? "yes" : "no");    // 声の「はい／いいえ」も A ボタンで使える
+    else if (M5.BtnB.wasClicked()) goIdle();     // 決めずに閉じる（承認待ちは待ち受けに残る）
+    else return false;
+    return true;
+  }
   if (mode == Mode::News) {
     if (M5.BtnB.wasClicked()) {
       goIdle();
@@ -1058,6 +1172,12 @@ void loop() {
       if (t.distanceX() < 0) openNews();      // 左へスワイプ: ニュース
       else openMap("");                        // 右へスワイプ: 知識の地図
       show();
+    } else if (t.wasClicked() && st.ok && apId.length()) {
+      mode = Mode::Approve;      // 承認待ちを開く
+      show();
+    } else if (t.wasClicked() && st.ok && st.unreadReady) {
+      fetchResult();
+      show();
     } else if (t.wasClicked() && msgCount > 0) {
       openMsg(msgCount - 1);
       show();
@@ -1069,9 +1189,9 @@ void loop() {
     } else if (screenOn && !dimmed && millis() - lastDraw > 5000) {
       show();
     }
-  } else if (mode == Mode::News || mode == Mode::Map || mode == Mode::MapList) {
+  } else if (mode == Mode::News || mode == Mode::Map || mode == Mode::MapList || mode == Mode::Approve) {
     if (browseInput(t)) show();
-    if (millis() - lastActive > BROWSE_IDLE_MS) {   // 見終わったら待ち受けへ
+    if (mode != Mode::Approve && millis() - lastActive > BROWSE_IDLE_MS) {   // 見終わったら待ち受けへ
       goIdle();
       show();
     }
@@ -1099,6 +1219,8 @@ void loop() {
     }
   }
 
+  // 裏の結果を待つあいだは 30 秒ごとに知らせの有無だけ見る（待ちが無ければ今の 5 分のまま）
+  if (bgPending && mode != Mode::Setup && millis() - lastStatusAt > STATUS_WAIT_MS) refreshStatus(true, true);
   if (pendingVerify && millis() > 60000) validateOta();   // 60 秒落ちずに動いた
   powerTick();
   delay(screenOn ? 10 : 30);

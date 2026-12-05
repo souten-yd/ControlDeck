@@ -19,6 +19,8 @@ struct Reply {
   String turn;
   int chunks = 0;
   uint32_t rate = SPEECH_RATE_DEFAULT;
+  String state;                 // "done" / "accepted"（裏で続ける）/ "approval"（承認待ち）
+  String approvalId, approvalText;
 };
 
 struct FwOffer {
@@ -40,6 +42,9 @@ struct Status {
   bool speech = false;
   FwOffer fw;
   bool shotRequested = false;   // 画面の写しを頼まれている
+  bool unreadReady = false;     // 裏で終わった結果がある（POST /result で取り出す）
+  bool unreadPending = false;   // 裏の仕事がまだ続いている
+  String approvalId, approvalText;   // 承認待ち（無ければ空）
 };
 
 struct Message {
@@ -64,6 +69,9 @@ void wifiOff();
 bool pair(const Settings &s, const String &code, String &keyOut, String &error);
 Reply talk(const Settings &s, const uint8_t *pcm, size_t bytes);
 Status status(const Settings &s);
+// 承認の答え（decision は "yes" / "no"）と、裏で終わった結果の取り出し。返事は talk と同じ形
+Reply approve(const Settings &s, const String &id, const char *decision);
+Reply result(const Settings &s);
 int history(const Settings &s, Message *out, int maxCount);
 // 診断（JSON）と画面の写し（PNG）を送る。どちらも状態の更新と同じ起床・同じ接続のついでに呼ぶ
 bool postDiag(const Settings &s, const String &json);

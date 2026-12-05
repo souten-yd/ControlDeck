@@ -228,26 +228,58 @@ bool pair(const Settings &s, const String &code, String &keyOut, String &error) 
   return true;
 }
 
-Reply talk(const Settings &s, const uint8_t *pcm, size_t bytes) {
-  Reply r;
-  String resp;
-  r.status = postBytes(s, "/talk", "application/octet-stream", pcm, bytes, 120000, &resp);  // 認識と返事は数十秒かかることがある
-  if (r.status != 200) {
-    r.error = detailOf(resp, r.status);
-    return r;
+// talk・approve・result の返事（同じ形）を読む
+void parseReply(int status, const String &resp, Reply &r) {
+  r.status = status;
+  if (status != 200) {
+    r.error = detailOf(resp, status);
+    return;
   }
   JsonDocument doc;
   if (deserializeJson(doc, resp)) {
     r.error = "応答を読めません";
-    return r;
+    return;
   }
   r.said = String((const char *)(doc["said"] | ""));
   r.text = String((const char *)(doc["reply"] | ""));
   r.turn = String((const char *)(doc["turn"] | ""));
+  r.state = String((const char *)(doc["state"] | "done"));
   r.chunks = doc["chunks"] | 0;
   r.rate = doc["sample_rate"] | SPEECH_RATE_DEFAULT;
+  if (doc["approval"].is<JsonObject>()) {
+    r.approvalId = String((const char *)(doc["approval"]["id"] | ""));
+    r.approvalText = String((const char *)(doc["approval"]["text"] | ""));
+  }
   r.ok = r.text.length() > 0;
   if (!r.ok) r.error = "返事が空でした";
+}
+
+Reply talk(const Settings &s, const uint8_t *pcm, size_t bytes) {
+  Reply r;
+  String resp;
+  int code = postBytes(s, "/talk", "application/octet-stream", pcm, bytes, 120000, &resp);  // 認識と返事は数十秒かかることがある
+  parseReply(code, resp, r);
+  return r;
+}
+
+Reply approve(const Settings &s, const String &id, const char *decision) {
+  Reply r;
+  String resp, body;
+  JsonDocument req;
+  req["id"] = id;
+  req["decision"] = decision;
+  serializeJson(req, body);
+  int code = postBytes(s, "/approve", "application/json", (const uint8_t *)body.c_str(), body.length(), 70000, &resp);  // 続きを最大 40 秒待つ
+  parseReply(code, resp, r);
+  return r;
+}
+
+Reply result(const Settings &s) {
+  Reply r;
+  String resp;
+  static const uint8_t empty[] = {'{', '}'};
+  int code = postBytes(s, "/result", "application/json", empty, 2, 30000, &resp);
+  parseReply(code, resp, r);
   return r;
 }
 
@@ -280,6 +312,12 @@ Status status(const Settings &s) {
   st.lastReply = String((const char *)(doc["last_reply"] | ""));
   st.speech = doc["speech"] | false;
   st.shotRequested = doc["shot_requested"] | false;
+  st.unreadReady = doc["unread"]["ready"] | false;
+  st.unreadPending = doc["unread"]["pending"] | false;
+  if (doc["unread"]["approval"].is<JsonObject>()) {
+    st.approvalId = String((const char *)(doc["unread"]["approval"]["id"] | ""));
+    st.approvalText = String((const char *)(doc["unread"]["approval"]["text"] | ""));
+  }
   if (doc["firmware"].is<JsonObject>()) {
     st.fw.available = true;
     st.fw.version = String((const char *)(doc["firmware"]["version"] | ""));

@@ -146,90 +146,151 @@ def reset() -> None:
 
 # ---- 描く ----
 
+EDGE = 12                        # 円の縁からここまでは文字を置かない
+NODE_R, CENTER_R = 8, 17
+
+
 def _positions(n: int) -> list[tuple[float, float]]:
-    """隣の置き場所。6 つまでは 1 周、多いときは内側・外側を交互にして文字が重ならないようにする。"""
+    """隣の置き場所（だ円）。左右の隣は中心の近くへ寄せ、文字を外側へ置く余地を残す。上下の隣は遠くへ置く（文字の幅は上下のほうが広く取れる）。"""
     cx = cy = SIZE / 2
+    a, b = (110, 125) if n <= 6 else (95, 150)
     out = []
     for i in range(n):
         ang = -math.pi / 2 + 2 * math.pi * i / max(n, 1)
-        r = 128 if n <= 6 else (108 if i % 2 == 0 else 170)
-        out.append((cx + r * math.cos(ang), cy + r * math.sin(ang)))
+        out.append((cx + a * math.cos(ang), cy + b * math.sin(ang)))
+    return out
+
+
+def _wrap(d: ImageDraw.ImageDraw, text: str, f: ImageFont.FreeTypeFont, width: float, lines: int = 2) -> list[str]:
+    """幅に収まるように字で折り返す（最大 lines 行。入りきらなければ最後に「…」）。"""
+    out: list[str] = []
+    rest = text
+    while rest and len(out) < lines:
+        cut = len(rest)
+        while cut > 1 and d.textlength(rest[:cut], font=f) > width:
+            cut -= 1
+        if cut < len(rest) and " " in rest[:cut] and rest[:cut].rfind(" ") > 2:      # 英語は語の切れ目で折る
+            cut = rest[:cut].rfind(" ") + 1
+        out.append(rest[:cut].rstrip())
+        rest = rest[cut:].lstrip()
+    if rest:
+        last = out[-1]
+        while len(last) > 1 and d.textlength(last + "…", font=f) > width:
+            last = last[:-1]
+        out[-1] = last + "…"
     return out
 
 
 def render(data: dict) -> bytes:
     s = SCALE
     big = SIZE * s
-    img = Image.new("RGB", (big, big), (0, 0, 0))
+    img = Image.new("RGBA", (big, big), (0, 0, 0, 255))
     d = ImageDraw.Draw(img)
+    c = SIZE / 2
     cx = cy = big / 2
-    # 丸い縁
     d.ellipse((cx - R * s, cy - R * s, cx + R * s, cy + R * s), outline=(30, 34, 44), width=2 * s)
     center, neighbors = data["center"], data["neighbors"]
     pos = _positions(len(neighbors))
-    where = {center["id"]: (SIZE / 2, SIZE / 2)}
+    where = {center["id"]: (c, c)}
     for n, p in zip(neighbors, pos):
         where[n["id"]] = p
 
-    def P(p: tuple[float, float]) -> tuple[float, float]:
-        return p[0] * s, p[1] * s
+    def line(a: tuple[float, float], b: tuple[float, float], ra: float, rb: float, color: tuple[int, int, int], w: float) -> None:
+        """点の手前で止める線（両端を点の半径ぶん縮める）。"""
+        dx, dy = b[0] - a[0], b[1] - a[1]
+        dist = math.hypot(dx, dy) or 1.0
+        ux, uy = dx / dist, dy / dist
+        p0, p1 = (a[0] + ux * (ra + 3), a[1] + uy * (ra + 3)), (b[0] - ux * (rb + 3), b[1] - uy * (rb + 3))
+        d.line((p0[0] * s, p0[1] * s, p1[0] * s, p1[1] * s), fill=color, width=max(1, int(round(w * s))))
 
     for e in data.get("side_edges", []):
         a, b = where.get(e["source"]), where.get(e["target"])
         if a and b:
-            d.line((*P(a), *P(b)), fill=_rgb(REL_COLOR.get(e["type"], REL_COLOR["other"]), 0.35), width=1 * s)
+            line(a, b, NODE_R, NODE_R, _rgb(REL_COLOR.get(e["type"], REL_COLOR["other"]), 0.35), 0.8)
     for n, p in zip(neighbors, pos):
-        d.line((*P(where[center["id"]]), *P(p)), fill=_rgb(REL_COLOR[n["rel"]]), width=int(round((2 + 2 * min(1.0, n["confidence"])) * s)))
+        line((c, c), p, CENTER_R, NODE_R, _rgb(REL_COLOR[n["rel"]]), 1.4 + 1.3 * min(1.0, n["confidence"]))     # 今までの 2/3 ほどの太さ
 
-    # 点（中心は大きく）
     cc = THING_COLOR.get(center["type"], THING_COLOR["other"])
-    d.ellipse((cx - 17 * s, cy - 17 * s, cx + 17 * s, cy + 17 * s), fill=_rgb(cc), outline=(255, 255, 255), width=2 * s)
+    d.ellipse((cx - CENTER_R * s, cy - CENTER_R * s, cx + CENTER_R * s, cy + CENTER_R * s), fill=_rgb(cc), outline=(255, 255, 255), width=2 * s)
     for n, p in zip(neighbors, pos):
-        x, y = P(p)
-        d.ellipse((x - 8 * s, y - 8 * s, x + 8 * s, y + 8 * s), fill=_rgb(THING_COLOR.get(n["type"], THING_COLOR["other"])), outline=(0, 0, 0), width=1 * s)
+        x, y = p[0] * s, p[1] * s
+        d.ellipse((x - NODE_R * s, y - NODE_R * s, x + NODE_R * s, y + NODE_R * s), fill=_rgb(THING_COLOR.get(n["type"], THING_COLOR["other"])), outline=(0, 0, 0), width=1 * s)
 
-    # 文字（隣は点の外側へ。円の内側へ収め、先に置いた文字と重ならないよう少しずらす）
-    font = _font((17 if len(neighbors) > 8 else 20) * s)
-    placed: list[tuple[float, float, float, float]] = []
+    limit = (R - EDGE) * s
+    placed: list[list[float]] = []
 
-    def inside(box: tuple[float, float, float, float]) -> bool:
-        x0, y0, x1, y1 = box
-        return all(math.hypot(px - cx, py - cy) <= (R - 3) * s for px in (x0, x1) for py in (y0, y1))
+    def overlaps(box: list[float]) -> bool:
+        return any(box[0] < o[2] and box[2] > o[0] and box[1] < o[3] and box[3] > o[1] for o in placed)
 
-    def free(box: tuple[float, float, float, float]) -> bool:
-        return not any(box[0] < o[2] and box[2] > o[0] and box[1] < o[3] and box[3] > o[1] for o in placed)
+    def outside(box: list[float]) -> bool:
+        return any(math.hypot(px - cx, py - cy) > limit for px in (box[0], box[2]) for py in (box[1], box[3]))
 
-    def label(text: str, x: float, y: float, fill: tuple[int, int, int], f: ImageFont.FreeTypeFont, tries: tuple[tuple[int, int], ...]) -> None:
-        x, y = x * s, y * s
-        w = d.textlength(text, font=f)
-        h = f.size * 1.25
-        for dx, dy in tries:
-            bx, by = x + dx * s - w / 2, y + dy * s - h / 2
-            box = (bx, by, bx + w, by + h)
-            if inside(box) and free(box):
+    def shift(box: list[float], dx: float, dy: float) -> None:
+        box[0] += dx; box[2] += dx; box[1] += dy; box[3] += dy      # noqa: E702
+
+    def put(rows: list[str], f: ImageFont.FreeTypeFont, box: list[float], align: str, fill: tuple[int, int, int], push: float) -> None:
+        """box（左上と右下）へ行を重ねて書く。ほかの文字と重なれば縦に（push の向きへ）ずらし、円の縁から出れば中心へ寄せる。"""
+        for _ in range(6):                      # 重なりを縦にずらす → 縁から出たら中心へ寄せる、を数回
+            for _ in range(8):
+                if not overlaps(box):
+                    break
+                shift(box, 0, push * 6 * s)
+            for _ in range(30):
+                if not outside(box):
+                    break
+                mx, my = (box[0] + box[2]) / 2, (box[1] + box[3]) / 2
+                shift(box, (cx - mx) * 0.04, (cy - my) * 0.04)
+            if not overlaps(box) and not outside(box):
                 break
-        else:
-            dx, dy = tries[0]
-            bx, by = x + dx * s - w / 2, y + dy * s - h / 2
-            bx = min(max(bx, cx - R * s * 0.9), cx + R * s * 0.9 - w)
-            box = (bx, by, bx + w, by + h)
         placed.append(box)
-        d.text((box[0], box[1] - f.size * 0.08), text, font=f, fill=fill, stroke_width=2 * s, stroke_fill=(0, 0, 0))
+        lh = f.size * 1.2
+        for i, row in enumerate(rows):
+            w = d.textlength(row, font=f)
+            x = box[0] if align == "left" else box[2] - w if align == "right" else (box[0] + box[2]) / 2 - w / 2
+            d.text((x, box[1] + i * lh), row, font=f, fill=fill, stroke_width=3 * s, stroke_fill=(0, 0, 0))
 
-    big_font = _font(26 * s)
-    name = center["name"] or "?"
-    # 中心の名前は点の下（長ければ 2 行）
-    lines = [name] if d.textlength(name, font=big_font) <= 250 * s else [name[:len(name) // 2], name[len(name) // 2:]]
-    for i, line in enumerate(lines[:2]):
-        label(_clip(line, 12), cx / s, cy / s + (40 + 29 * i), (255, 255, 255), big_font, ((0, 0),))
-    for n, p in zip(neighbors, pos):
-        ang = math.atan2(p[1] - SIZE / 2, p[0] - SIZE / 2)
-        t = _clip(n["name"], 10)
-        up, side = math.sin(ang), math.cos(ang)
-        tries = ((int(side * 6), int(up * 22 + (-4 if up < 0 else 0))), (0, 24), (0, -24), (int(side * 30), 0), (int(-side * 30), 0), (0, 40), (0, -40))
-        label(t, p[0], p[1], (230, 232, 238), font, tries)
+    # 中心の名前: 中心の点の下。半透明の黒い下地つき
+    bf = _font(24 * s)
+    clines = _wrap(d, center["name"] or "?", bf, 230 * s)
+    lh = bf.size * 1.2
+    cw = max(d.textlength(r_, font=bf) for r_ in clines)
+    plate = [cx - cw / 2 - 8 * s, cy + (CENTER_R + 6) * s, cx + cw / 2 + 8 * s, cy + (CENTER_R + 6) * s + lh * len(clines) + 4 * s]
+    overlay = Image.new("RGBA", img.size, (0, 0, 0, 0))
+    ImageDraw.Draw(overlay).rounded_rectangle(plate, radius=8 * s, fill=(0, 0, 0, 170))
+    img.alpha_composite(overlay)
+    d = ImageDraw.Draw(img)
+    for i, row in enumerate(clines):
+        w = d.textlength(row, font=bf)
+        d.text((cx - w / 2, plate[1] + 2 * s + i * lh), row, font=bf, fill=(255, 255, 255), stroke_width=3 * s, stroke_fill=(0, 0, 0))
+    placed.append(plate)
 
-    out = img.resize((SIZE, SIZE), Image.LANCZOS)
+    font = _font((17 if len(neighbors) > 8 else 19) * s)
+    lh = font.size * 1.2
+    for i, (n, p) in enumerate(zip(neighbors, pos)):
+        ax, ay = p[0] * s, p[1] * s
+        ang = -math.pi / 2 + 2 * math.pi * i / max(len(neighbors), 1)      # 置いた向き（だ円でなく角度で左右・上下を決める）
+        ux, uy = math.cos(ang), math.sin(ang)
+        gap = (NODE_R + 5) * s
+        text = n["name"]
+        if abs(ux) < 0.4:                                   # 真上・真下の隣: 点の上か下へ中央揃え
+            far = abs(ay - cy) + gap + 2 * lh      # 2 行ぶん外へ出た端での円の幅に収める
+            rows = _wrap(d, text, font, min(2 * math.sqrt(max(0.0, limit ** 2 - far ** 2)), 210 * s))
+            w = max(d.textlength(r_, font=font) for r_ in rows)
+            h = lh * len(rows)
+            top = ay - gap - h if uy < 0 else ay + gap
+            put(rows, font, [ax - w / 2, top, ax + w / 2, top + h], "center", (240, 242, 246), -1 if uy < 0 else 1)
+        else:
+            right = ux > 0
+            x0 = ax + gap if right else ax - gap
+            span = math.sqrt(max(0.0, limit ** 2 - (abs(ay - cy) + lh) ** 2))      # 2 行ぶんの縦の端で
+            avail = (cx + span - x0) if right else (x0 - (cx - span))
+            rows = _wrap(d, text, font, max(avail, 40 * s))
+            w = max(d.textlength(r_, font=font) for r_ in rows)
+            h = lh * len(rows)
+            box = [x0, ay - h / 2, x0 + w, ay + h / 2] if right else [x0 - w, ay - h / 2, x0, ay + h / 2]
+            put(rows, font, box, "left" if right else "right", (240, 242, 246), 1 if uy >= 0 else -1)
+
+    out = img.convert("RGB").resize((SIZE, SIZE), Image.LANCZOS)
     buf = io.BytesIO()
     out.save(buf, "PNG", optimize=True)
     return buf.getvalue()
