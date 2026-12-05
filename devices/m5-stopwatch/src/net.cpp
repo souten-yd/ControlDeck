@@ -32,12 +32,59 @@ void authorize(HTTPClient &http, const Settings &s) {
   http.addHeader("User-Agent", String("ControlDeckCompanion/") + FIRMWARE);
   http.addHeader("X-Firmware", FIRMWARE);   // 名乗った版を ControlDeck が控える（画面の「今の版」）
 }
+
+// 送る本文を小分けに読むための入れ物（HTTPClient が 1 回に TCP の大きさずつ書く）。
+class MemStream : public Stream {
+ public:
+  MemStream(const uint8_t *p, size_t n) : p_(p), n_(n) {}
+  int available() override { return (int)(n_ - i_); }
+  int read() override { return i_ < n_ ? p_[i_++] : -1; }
+  int peek() override { return i_ < n_ ? p_[i_] : -1; }
+  size_t readBytes(char *buf, size_t len) override {
+    size_t k = min(len, n_ - i_);
+    memcpy(buf, p_ + i_, k);
+    i_ += k;
+    return k;
+  }
+  size_t write(uint8_t) override { return 0; }
+  void flush() override {}
+ private:
+  const uint8_t *p_;
+  size_t n_, i_ = 0;
+};
+
+// 返事を受ける前に切れた失敗（相手に届いていない）だけ、1 回送り直してよい。
+bool notDelivered(int code) {
+  return code == HTTPC_ERROR_CONNECTION_REFUSED || code == HTTPC_ERROR_SEND_HEADER_FAILED ||
+         code == HTTPC_ERROR_SEND_PAYLOAD_FAILED || code == HTTPC_ERROR_NOT_CONNECTED;
+}
+
+// 大きな本文の POST。省電力の Wi-Fi で一度に書くと send payload failed になる（0.3.1 の診断で 3 回）。
+// 小分けに書き、届く前に切れたときだけ 1 回送り直す。resp に返事の本文を入れる。
+int postBytes(const Settings &s, const String &path, const char *type, const uint8_t *data, size_t bytes,
+              uint32_t timeoutMs, String *resp) {
+  int code = HTTPC_ERROR_CONNECTION_REFUSED;
+  for (int attempt = 0; attempt < 2; attempt++) {
+    if (attempt) delay(400);
+    HTTPClient http;
+    if (!beginHttp(http, apiUrl(s, path))) return HTTPC_ERROR_CONNECTION_REFUSED;
+    http.setTimeout(timeoutMs);
+    http.addHeader("Content-Type", type);
+    authorize(http, s);
+    MemStream body(data, bytes);
+    code = http.sendRequest("POST", &body, bytes);
+    if (resp) *resp = code > 0 ? http.getString() : String();
+    http.end();
+    if (!notDelivered(code)) break;
+  }
+  return code;
+}
 }  // namespace
 
 void wifiBegin(const Settings &s) {
   if (WiFi.status() == WL_CONNECTED) return;
   WiFi.mode(WIFI_STA);
-  WiFi.setSleep(true);
+  WiFi.setSleep(false);  // 使うときだけ点け、15 秒で切る（wifiOff）。省電力のままだと大きな送信が失敗する
   WiFi.begin(s.ssid.c_str(), s.wifiPass.c_str());
 }
 
@@ -86,17 +133,8 @@ bool pair(const Settings &s, const String &code, String &keyOut, String &error) 
 
 Reply talk(const Settings &s, const uint8_t *pcm, size_t bytes) {
   Reply r;
-  HTTPClient http;
-  if (!beginHttp(http, apiUrl(s, "/talk"))) {
-    r.error = "ControlDeck の住所が正しくありません";
-    return r;
-  }
-  http.setTimeout(65000);  // 認識と返事は数十秒かかることがある（HTTPClient の上限は 65535ms。16 bit）
-  http.addHeader("Content-Type", "application/octet-stream");
-  authorize(http, s);
-  r.status = http.POST(const_cast<uint8_t *>(pcm), bytes);
-  String resp = r.status > 0 ? http.getString() : String();
-  http.end();
+  String resp;
+  r.status = postBytes(s, "/talk", "application/octet-stream", pcm, bytes, 120000, &resp);  // 認識と返事は数十秒かかることがある
   if (r.status != 200) {
     r.error = detailOf(resp, r.status);
     return r;
@@ -192,14 +230,7 @@ bool postDiag(const Settings &s, const String &json) {
 }
 
 bool postScreenshot(const Settings &s, const uint8_t *png, size_t bytes) {
-  HTTPClient http;
-  if (!beginHttp(http, apiUrl(s, "/screenshot"))) return false;
-  http.setTimeout(15000);
-  http.addHeader("Content-Type", "image/png");
-  authorize(http, s);
-  int code = http.POST(const_cast<uint8_t *>(png), bytes);
-  http.end();
-  return code == 201;
+  return postBytes(s, "/screenshot", "image/png", png, bytes, 15000, nullptr) == 201;
 }
 
 bool downloadFirmware(const Settings &s, const FwOffer &offer, void (*progress)(float), String &error) {
