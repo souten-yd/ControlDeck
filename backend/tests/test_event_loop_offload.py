@@ -164,10 +164,22 @@ def test_terminal_acquire_async_opens_connection_off_loop():
         def close(self) -> None:
             self.closed += 1
 
+    # 同じ鍵の 2 要求（世代 1・2）の終わる順を決めておく。以前は両方が 0.3 秒眠って先着を OS に任せたので、負荷で世代 2 が先に
+    # 付くと世代 1 の attach が "stale connection generation" で落ちた（台帳 #4）。1 本目の open が済むまで 2 本目の open は返さない。
+    entered = threading.Event()
+    gate = threading.Event()
+    calls = []
+
     class FakeManager:
         def open_connection(self, *_args):
             assert threading.get_ident() != main, "open_connection が event loop で呼ばれた"
-            time.sleep(0.3)
+            calls.append(1)
+            if len(calls) == 2:
+                entered.set()
+            if len(calls) >= 3:
+                assert gate.wait(10)
+            else:
+                time.sleep(0.3)
             opened.append(FakeConnection())
             return opened[-1]
 
@@ -178,9 +190,13 @@ def test_terminal_acquire_async_opens_connection_off_loop():
         assert created is True and ticks_a >= 10
         registry.release(stream, queue)
         # 同じ鍵で同時に来ても、接続は 1 つだけ残る（負けた側の接続は閉じる）
-        first, second = await asyncio.gather(
-            registry.acquire_async("0123abcd", "streamtestclient0002", 1, 24, 80),
-            registry.acquire_async("0123abcd", "streamtestclient0002", 2, 24, 80))
+        task_one = asyncio.create_task(registry.acquire_async("0123abcd", "streamtestclient0002", 1, 24, 80))
+        while not entered.is_set():
+            await asyncio.sleep(0.01)
+        task_two = asyncio.create_task(registry.acquire_async("0123abcd", "streamtestclient0002", 2, 24, 80))
+        first = await task_one
+        gate.set()      # 1 本目が登録された後に 2 本目の open を返す（負けた側の接続を閉じる経路を確かめる）
+        second = await task_two
         assert first[0] is second[0]
         assert sum(1 for c in opened if c.closed) == 1
         for item in (first, second):

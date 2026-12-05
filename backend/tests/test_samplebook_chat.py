@@ -5,6 +5,29 @@ import time
 from tests.conftest import CSRF_HEADERS
 
 
+def _dump_stuck(execution_id: int, detail: dict) -> None:
+    """待ちが尽きたとき、原因（台帳 #56・#5）を次の全体実行で特定できるよう、回復の周期の状態を標準エラーへ出す（試験の結果は変えない）。
+    見るもの: engine._running（古い実行が残っていないか）・待っている pause の行・生きているスレッド数と名前（to_thread の既定の枠が埋まっていないか）・
+    全スレッドの呼び出し元。"""
+    import faulthandler
+    import sys
+    import threading
+
+    from sqlalchemy import select
+
+    from app.database import SessionLocal
+    from app.models import WorkflowPause
+    from app.workflows import engine
+
+    with SessionLocal() as db:
+        pauses = [(p.id, p.execution_id, p.pause_type, p.status, str(p.expires_at)) for p in db.execute(
+            select(WorkflowPause).where(WorkflowPause.execution_id == execution_id)).scalars()]
+    print(f"[待ちが尽きた] execution={execution_id} status={detail.get('status')} _running={sorted(engine._running)} "
+          f"pauses={pauses} threads={len(threading.enumerate())} names={sorted({t.name.split('_')[0] for t in threading.enumerate()})}",
+          file=sys.stderr)
+    faulthandler.dump_traceback(file=sys.stderr, all_threads=True)
+
+
 def _wait_execution(admin_client, execution_id: int, timeout: float = 30.0) -> dict:
     # 待機（control.delay）の再開は pause_recovery_loop が 1 秒おきに拾う。以前は約 5 秒（160 回×0.03 秒）で、負荷の高い全体実行では
     # 回復の周期 4 回分しか無く WAITING のまま落ちた（台帳 #56）。時間で数え、終われば即返すので速い時は遅くならない。
@@ -15,6 +38,7 @@ def _wait_execution(admin_client, execution_id: int, timeout: float = 30.0) -> d
         if detail.get("status") not in ("QUEUED", "RUNNING", "WAITING"):
             return detail
         time.sleep(0.05)
+    _dump_stuck(execution_id, detail)
     return detail
 
 
@@ -180,6 +204,8 @@ def test_regression_batch_sample_executes_and_asserts_typed_output(admin_client)
     assert started.status_code == 200, started.text
     execution = _wait_execution(admin_client, started.json()["execution_id"])
     assert execution["status"] == "SUCCEEDED", execution
+    # 台帳 #5: 全体実行で outputs に batches が無く KeyError になった。次に出たとき原因（context が古いのか別の実行か）が分かるよう実行の中身を残す
+    assert "batches" in execution["outputs"], {k: execution.get(k) for k in ("id", "status", "outputs", "context", "error", "started_at", "finished_at")}
     assert execution["outputs"]["batches"]["value"] == [[1, 2], [3, 4], [5]]
     assert admin_client.delete(f"/api/v1/workflows/{workflow_id}", headers=CSRF_HEADERS).status_code == 200
 

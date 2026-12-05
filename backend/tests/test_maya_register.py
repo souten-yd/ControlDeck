@@ -14,6 +14,38 @@ import pytest
 from app.models_mgmt import maya_s
 
 
+class _ThreadScopedSubprocess:
+    """maya_s.subprocess の身代わり。`monkeypatch.setattr(maya_s.subprocess, "run", ...)` が標準の subprocess モジュールそのものを
+    差し替えると、試験の間は裏のスレッド（nvidia-smi・systemctl などを呼ぶ常駐の係）の subprocess.run まで偽物になり、全体実行の負荷の中で
+    refresh の結果が別の値になって揺れた（台帳 #45）。差し替えは試験を動かしているスレッドだけに効かせ、ほかのスレッドは本物を使う。"""
+
+    def __init__(self):
+        object.__setattr__(self, "_owner", __import__("threading").get_ident())
+        object.__setattr__(self, "_override", None)
+
+    def _dispatch(self, *args, **kwargs):
+        override = object.__getattribute__(self, "_override")
+        if override is not None and __import__("threading").get_ident() == object.__getattribute__(self, "_owner"):
+            return override(*args, **kwargs)
+        return subprocess.run(*args, **kwargs)
+
+    def __getattr__(self, name):
+        if name == "run":
+            return self._dispatch
+        return getattr(subprocess, name)
+
+    def __setattr__(self, name, value):
+        if name == "run":
+            object.__setattr__(self, "_override", None if value == self._dispatch else value)
+        else:
+            object.__setattr__(self, name, value)
+
+
+@pytest.fixture(autouse=True)
+def _thread_scoped_subprocess(monkeypatch):
+    monkeypatch.setattr(maya_s, "subprocess", _ThreadScopedSubprocess())
+
+
 @pytest.fixture
 def engine(tmp_path, monkeypatch):
     monkeypatch.setattr(maya_s, "data_dir", lambda: tmp_path)

@@ -202,7 +202,8 @@ def test_review_fixes_hold_restore_and_a_failing_group_does_not_block_the_rest(a
     monkeypatch.setattr(chat_persist, "_start_send", picky)
     bad = admin_client.post(base, headers=CSRF_HEADERS, json={"content": "だめな要望", "mode": "chat", "model": "test", "hold": True}).json()
     admin_client.post(base, headers=CSRF_HEADERS, json={"content": "よい要望", "mode": "web", "model": "test", "hold": True})
-    assert admin_client.post(f"{base}/dispatch", headers=CSRF_HEADERS).status_code == 200
+    dispatched = admin_client.post(f"{base}/dispatch", headers=CSRF_HEADERS)
+    assert dispatched.status_code == 200, dispatched.text      # 台帳 #9: 全体実行で 409 が出た。理由（detail）を残して次に原因を特定する
     _wait(lambda: any(m["content"] == "よい要望" for m in _messages(admin_client, conv)), "後ろの要望が送られない")
     items = admin_client.get(base).json()["items"]
     assert [(i["id"], i["status"], i["error"]) for i in items] == [(bad["item"]["id"], "failed", "送れない内容")]
@@ -211,7 +212,8 @@ def test_review_fixes_hold_restore_and_a_failing_group_does_not_block_the_rest(a
     # 回答が終わった後に戻した要望は、そのまま送る
     later = admin_client.post(base, headers=CSRF_HEADERS, json={"content": "戻す要望", "mode": "chat", "model": "test", "hold": True}).json()
     admin_client.delete(f"{base}/{later['item']['id']}", headers=CSRF_HEADERS)
-    assert admin_client.post(f"{base}/{later['item']['id']}/restore", headers=CSRF_HEADERS).status_code == 200
+    restored = admin_client.post(f"{base}/{later['item']['id']}/restore", headers=CSRF_HEADERS)
+    assert restored.status_code == 200, restored.text
     _wait(lambda: any(m["content"] == "戻す要望" for m in _messages(admin_client, conv)), "戻した要望が送られない")
 
 

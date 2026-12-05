@@ -132,6 +132,15 @@ def test_deadline_notices_once_per_threshold_without_case_names(monkeypatch):
         sent.append(title + message)
 
     monkeypatch.setattr(auto_update, "notify", notify)
+    # tick の「通知は 1 日 1 回」の印（patent_meta.notices_day）と案件番号ごとの送信済みの記録は、同じ日に tick を回した前の試験や、
+    # 使い回された案件番号のものが残っている。全体実行ではこの試験の最初の tick が 0 件で終わって落ちた（台帳 #40）。この試験の前に空ける。
+    conn = watch.connect()
+    try:
+        conn.execute("DELETE FROM patent_meta WHERE key='notices_day'")
+        conn.execute("DELETE FROM patent_notices WHERE key LIKE ?", (f"{case['id']}:%",))
+        conn.commit()
+    finally:
+        conn.close()
     first = asyncio.run(watch.tick())
     assert first["notices"] >= 1 and sent and "極秘" not in sent[0] and "インバータ" not in sent[0]
     assert asyncio.run(watch.tick())["notices"] == 0        # 同じ日・同じしきい値では 2 度知らせない
