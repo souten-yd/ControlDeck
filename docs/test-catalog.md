@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 414 ファイル、4598 テスト（目的の未記入 7 ファイル）
+- backend: 415 ファイル、4605 テスト（目的の未記入 7 ファイル）
 - E2E: 199 spec、511 テスト
 
 ## backend（backend/tests）
@@ -5393,6 +5393,18 @@
 - `test_opencode_config_carries_data_class_header_only_when_given`
 - `test_clean_config_bounds`
 
+### backend/tests/test_runpod_engines.py
+
+目的: RunPod の Strata・Maya のエンジンの行（試作）の試験。 目的: (1) 目録にエンジンの行があり、行ごとに Pod／Serverless の可否と理由（shapes）を持つ。既定（設定を切ったまま）は Pod も作れない (2) 設定「エンジンを使う」を入れると Strata の行だけ Pod が作れ、Maya は公式イメージが無いので理由つきで断る。Serverless は理由つきで断る (3) Strata の Pod は公式イメージ・環境変数の台本・Pod ごとの鍵（環境変数 API_KEY）・8080 の口で作られ、ControlDeck の鍵は渡さず、ノードは 8080 の中継へ登録される (4) ボリュームがあれば Secure Cloud で付ける（無ければ付けない）。見積りに月額と「消さない限り課金が続く」を出す。使っていないボリュームだけを消せる (5) 「試しに動かす」は Strata の行でも 起こす→1 回推論→必ず消す。上限は 1 回 1 ドルまで 根拠: 2026-12-05 利用者「Strata とか Maya を使って大きなモデルを動かせるように」「Inkling を安い GPU で Strata で起動できるか確認」。RunPod の API は全部模擬。 対象: feature:ai-gateway, api:POST /api/v1/runpod/catalog/eval, file:backend/app/models_mgmt/runpod_engines.py
+
+- `test_engine_rows_have_shapes_and_are_off_by_default`
+- `test_flag_enables_strata_pod_but_never_serverless_or_maya`
+- `test_strata_pod_uses_official_image_env_script_pod_key_and_8080`
+- `test_existing_volume_is_mounted_secure_only_and_estimate_shows_monthly_cost`
+- `test_unused_volumes_can_be_deleted_but_used_and_foreign_ones_stay`
+- `test_eval_on_strata_row_runs_infers_and_deletes_with_one_dollar_cap`
+- `test_eval_on_strata_row_refuses_when_flag_off`
+
 ### backend/tests/test_runpod_eval.py
 
 目的: RunPod の「試しに動かす（評価）」と、目録の小さな GPU の行・GPU の選択の試験。 目的: (1) 小さなモデル（4B・14B FP8・埋め込み 0.6B）の行が重みの計算値つきで目録にあり、「試しに動かす」の対象（必要 VRAM 24 GB 以下）になる。大きい行は対象外 (2) 行・見積りに必要 VRAM を満たす GPU の候補（安い順・在庫つき）が出て、gpu_id で選ぶとその GPU で作る。足りない・知らない GPU は作らない (3) 評価は 起こす→1 回推論→速さ（tok/s）・起動までの秒・費用を記録→削除 を 1 操作で行い、履歴に残る。成功・推論失敗・起動失敗・削除失敗のどれでも作った Pod が残らない（削除の失敗は結果に出す） (4) 守り: confirm なしでは始めない・1 回の上限（既定 0.5 ドル）を超える構成は作らない・同時に 2 つは動かさない・区分は public 固定（1 日の上限・同時 Pod 数は prepare の中） (5) チームの担い手にできるのはチャットの行だけ 根拠: 2026-12-05 利用者「RunPod はもっと小さな GPU で評価できるように」。RunPod の API は全部模擬（httpx.MockTransport）。本物の API・お金のかかる操作は呼ばない。 対象: feature:ai-gateway, api:POST /api/v1/runpod/catalog/eval, file:backend/app/models_mgmt/runpod_eval.py
@@ -8186,8 +8198,8 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 613・試験 5109・目的の未記入 2（ラベル無しの従来の説明 178・対象を書いていない 407）
-- 対象が消えた試験（統廃合の候補）: 26 件
+- 試験ファイル 614・試験 5116・目的の未記入 2（ラベル無しの従来の説明 178・対象を書いていない 407）
+- 対象が消えた試験（統廃合の候補）: 27 件
 
   - `backend/tests/test_commander_team_defaults.py`: `api:PUT /commander/settings/team-default-values`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_commander_team_defaults.py`: `api:GET /commander/settings/team-default-values`（api の一覧に無い（消えた・改名した））
@@ -8210,6 +8222,7 @@
   - `backend/tests/test_runpod.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
   - `backend/tests/test_runpod_auto.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
   - `backend/tests/test_runpod_catalog.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
+  - `backend/tests/test_runpod_engines.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
   - `backend/tests/test_runpod_eval.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
   - `backend/tests/test_runpod_lifecycle.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
   - `frontend/e2e/runpod-catalog.spec.ts`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
@@ -8238,7 +8251,7 @@
 | `llm-gateway` | 3 | 7 |
 | `logs` | 2 | 0 |
 | `memory` | 0 | 0 |
-| `models` | 15 | 95 |
+| `models` | 15 | 96 |
 | `news` | 1 | 30 |
 | `nexarch` | 5 | 36 |
 | `opencode` | 3 | 29 |

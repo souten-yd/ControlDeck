@@ -232,13 +232,14 @@ def _ports(ports: list[str] | None) -> list[str]:
 async def create_pod(*, name: str, image: str, gpu_type_id: str | None = None, gpu_count: int = 1, cpu_id: str | None = None,
                      vcpu_count: int = 2, disk_gb: int = 30, volume_id: str | None = None, volume_path: str = "/workspace",
                      env: dict | None = None, ports: list[str] | None = None, cloud: str = "SECURE", expected_hours: float = 1.0,
-                     cmd: list[str] | None = None, auto: bool = False, model: str = "", dry_run: bool = False,
-                     serve_model: str = "") -> dict:
+                     cmd: list[str] | None = None, auto: bool = False, model: str = "", dry_run: bool = False, data_center: str = "",
+                     serve_model: str = "", engine_spec: dict | None = None) -> dict:
     """Pod を作る（GPU でも CPU でも）。費用の見込みが今日の残りに収まり、同時の数の上限の中のときだけ。
 
     serve_model（Hugging Face の「組織/名前」）を渡すと vLLM の推論 Pod として作る: --api-key に Pod ごとの新しい乱数の鍵を付け
     （鍵は暗号化して保存・ControlDeck の鍵は使わない）、作ったら推論ノード（trust=external）へ「起動中」で登録する。
-    準備ができたら見張り（reconcile_pod_nodes）か prepare が使えるようにする。"""
+    準備ができたら見張り（reconcile_pod_nodes）か prepare が使えるようにする。
+    engine_spec（runpod_engines.launch_spec・Strata）を渡すと vLLM の代わりにそのイメージ・環境変数・ポートで作る（鍵は同じく Pod ごとの乱数・環境変数 API_KEY）。"""
     if cloud not in ("SECURE", "COMMUNITY"):
         raise RunpodError("クラウドの種類は SECURE か COMMUNITY です")
     if not _IMAGE_RE.match(image or ""):
@@ -254,7 +255,20 @@ async def create_pod(*, name: str, image: str, gpu_type_id: str | None = None, g
     safe_env = check_env(env)
     port_list = _ports(ports)
     pod_key = ""
-    if serve_model:
+    serve_port = runpod.POD_SERVE_PORT
+    if serve_model and engine_spec:
+        if not _MODEL_RE.fullmatch(serve_model):
+            raise RunpodError("モデル名は「組織/名前」の形で渡してください")
+        if gpu_type_id is None:
+            raise RunpodError("推論の Pod には GPU が要ります")
+        pod_key = runpod.new_pod_key()
+        model = model or serve_model
+        serve_port = int(engine_spec["port"])
+        port_list = port_list + [f"{serve_port}/http"]
+        safe_env = {**safe_env, **engine_spec["env"], engine_spec["key_env"]: pod_key}    # 呼び出し側の env は check_env を通した後。台本の env は信頼する
+        volume_path = engine_spec.get("volume_path") or volume_path
+        cmd = None
+    elif serve_model:
         if not _MODEL_RE.fullmatch(serve_model):
             raise RunpodError("モデル名は Hugging Face の「組織/名前」の形で渡してください")
         if gpu_type_id is None:
@@ -268,6 +282,8 @@ async def create_pod(*, name: str, image: str, gpu_type_id: str | None = None, g
         cmd = list(cmd or ["--model", serve_model, "--max-model-len", "8192"])
     if volume_id:
         _check_id(volume_id, "ネットワークボリューム")
+        if cloud != "SECURE":
+            raise RunpodError("ネットワークボリュームは Secure Cloud の Pod にしか付けられません（RunPod の資料）")
     if gpu_type_id:
         gpu = next((g for g in await gpu_catalog() if g["id"] == gpu_type_id), None)
         rate = _pod_rate(gpu, cloud) if gpu else None
@@ -282,6 +298,8 @@ async def create_pod(*, name: str, image: str, gpu_type_id: str | None = None, g
     await _pod_slots_gate()
     pod_name = cd_name(name)
     body: dict[str, Any] = {"name": pod_name, "cloud": cloud, "image": image, "disk": int(disk_gb), **spec}
+    if engine_spec and engine_spec.get("min_ram_gb"):
+        body["minRAMPerGPU"] = int(engine_spec["min_ram_gb"])          # 未確認: REST の項目名（設計書の「未確認の点」）
     if safe_env:
         body["env"] = safe_env
     if port_list:
@@ -290,6 +308,8 @@ async def create_pod(*, name: str, image: str, gpu_type_id: str | None = None, g
         body["cmd"] = [str(c) for c in cmd][:40] + (["--api-key", pod_key] if pod_key else [])
     if volume_id:
         body["mounts"] = {"network": [{"volumeId": volume_id, "path": volume_path}]}
+        if data_center:
+            body["dataCenterIds"] = [data_center]          # ボリュームのあるデータセンターに限る（未確認: 項目名）
     plan = {"name": pod_name, "rate_per_hr": round(rate_hr, 4), "hours": float(expected_hours), **gate, "cpu": gpu_type_id is None}
     if dry_run:
         return {"dry_run": True, **plan}
@@ -298,7 +318,7 @@ async def create_pod(*, name: str, image: str, gpu_type_id: str | None = None, g
     if not _ID_RE.match(pod_id):
         raise RunpodError("RunPod が Pod の id を返しませんでした")
     runpod.remember_created(pod_id, "pod", pod_name, auto=auto, model=model, rate_per_hr=round(rate_hr, 4), stopped_at=0,
-                            serve=bool(serve_model), expires_at=round(time.time() + float(expected_hours) * 3600 * 1.5 + 900) if auto else 0)
+                            serve=bool(serve_model), volume_id=volume_id or "", port=serve_port, engine=(engine_spec or {}).get("engine", "vllm"), expires_at=round(time.time() + float(expected_hours) * 3600 * 1.5 + 900) if auto else 0)
     runpod.touch_pod(pod_id)
     runpod._audit_log.info("audit action=runpod.pod.create pod=%s rate=%.3f auto=%s serve=%s", pod_id, rate_hr, auto, bool(serve_model))  # noqa: SLF001
     node_id = ""
@@ -307,7 +327,7 @@ async def create_pod(*, name: str, image: str, gpu_type_id: str | None = None, g
 
         await asyncio.to_thread(runpod.set_pod_key, pod_id, pod_key)
         try:
-            node = await asyncio.to_thread(nodes.register_pod_node, pod_id, model=serve_model, name=pod_name, pending=True)
+            node = await asyncio.to_thread(nodes.register_pod_node, pod_id, model=serve_model, name=pod_name, port=serve_port, pending=True)
             node_id = node["id"]
             runpod._audit_log.info("audit action=runpod.pod.node_register pod=%s node=%s", pod_id, node_id)  # noqa: SLF001
         except (ValueError, nodes.NodeError) as exc:
@@ -401,9 +421,46 @@ async def delete_template(template_id: str, *, force_foreign: bool = False) -> d
     return {"id": template_id, "deleted": True}
 
 
+def _volume_in_use(volume_id: str) -> bool:
+    """記録のある Pod（ControlDeck が作った物）が、このボリュームを付けているか。"""
+    return any(rec.get("kind") == "pod" and rec.get("volume_id") == volume_id for rec in runpod.created_items().values())
+
+
 async def list_volumes() -> list[dict]:
-    return [{"id": str(r["id"]), "name": str(r.get("name") or r["id"])[:60], "size_gb": r.get("size"), "data_center": str(r.get("dataCenterId") or r.get("dataCenter") or ""),
-             "created": runpod.is_created(str(r["id"]))} for r in await _list("/v2/network-volumes", "networkVolumes")]
+    out = []
+    for r in await _list("/v2/network-volumes", "networkVolumes"):
+        vid = str(r["id"])
+        size = r.get("size")
+        out.append({"id": vid, "name": str(r.get("name") or vid)[:60], "size_gb": size, "data_center": str(r.get("dataCenterId") or r.get("dataCenter") or ""),
+                    "created": runpod.is_created(vid), "in_use": _volume_in_use(vid),
+                    # 消さない限り課金が続く（Pod を消しても残る）
+                    "est_usd_per_month": round(VOLUME_USD_GB_MONTH * float(size or 0), 2)})
+    return out
+
+
+def volume_name(engine: str) -> str:
+    return cd_name(f"models-{engine}", fallback="models")
+
+
+async def engine_volume(row: dict) -> dict | None:
+    """このエンジンの重みを置く ControlDeck のボリューム（あれば）。無ければ None（ボリュームなしで毎回取得する）。"""
+    try:
+        return next((v for v in await list_volumes() if v["created"] and v["name"] == volume_name(str(row.get("engine") or "vllm"))), None)
+    except RunpodError:
+        return None
+
+
+async def delete_unused_volumes(*, confirm: bool) -> dict:
+    """ControlDeck が作り、どの Pod にも付いていないボリュームを全部消す（課金を止める。中の重みも消える＝次は取り直し）。confirm=true が要る。"""
+    if confirm is not True:
+        raise RunpodError("中の重みも消えます。確かめてから消してください（confirm が要ります）")
+    deleted, saved = [], 0.0
+    for vol in await list_volumes():
+        if vol["created"] and not vol["in_use"]:
+            await delete_volume(vol["id"])
+            deleted.append(vol["id"])
+            saved += vol["est_usd_per_month"]
+    return {"deleted": deleted, "saved_usd_per_month": round(saved, 2)}
 
 
 async def create_volume(*, name: str, size_gb: int, data_center: str) -> dict:
@@ -540,7 +597,7 @@ def estimate_vram_gb(model: str) -> float:
 
 def decide(*, model: str, catalog: list[dict], vram_gb: float | None = None, duration_min: float = 10.0,
            remaining_usd: float | None = None, volume_gb: int = 0, active_pods: int = 0, max_pods: int = 1,
-           shape: str | None = None, gpu_id: str | None = None, max_candidates: int = 4) -> dict:
+           shape: str | None = None, gpu_id: str | None = None, max_candidates: int = 4, cloud_only: str | None = None) -> dict:
     """形・GPU の候補・見込み額を決める（純粋な関数）。{ok, shape, candidates, est_usd, hours, vram_gb, reason}。
     shape（pod・serverless）を渡すと時間による自動の判定を使わない（目録・Nexarch の指定）。gpu_id を渡すとその GPU だけを候補にする。"""
     need = float(vram_gb) if vram_gb else estimate_vram_gb(model)
@@ -565,7 +622,8 @@ def decide(*, model: str, catalog: list[dict], vram_gb: float | None = None, dur
             price = gpu.get("price_serverless")      # Serverless の単価だけで比べる（0＝使えない形は None）
             cloud = "SECURE"
         else:
-            options = [(p, c) for p, c in ((gpu.get("price_community"), "COMMUNITY"), (gpu.get("price_secure"), "SECURE")) if p is not None]
+            options = [(p, c) for p, c in ((gpu.get("price_community"), "COMMUNITY"), (gpu.get("price_secure"), "SECURE"))
+                       if p is not None and cloud_only in (None, c)]      # cloud_only: ボリュームを付ける Pod は Secure だけ
             price, cloud = min(options) if options else (None, "SECURE")
         if price is None:
             continue
@@ -665,10 +723,13 @@ async def cleanup_expired() -> list[str]:
 
 async def prepare(*, model: str, duration_min: float = 10.0, data_class: str | None, vram_gb: float | None = None,
                   use_volume: bool = False, shape: str | None = None, gpu_id: str | None = None,
-                  max_usd: float | None = None, idle_min: int | None = None) -> dict:
+                  max_usd: float | None = None, idle_min: int | None = None, row: dict | None = None) -> dict:
     """お任せ: 仕事に要る GPU を決めて、作る→待つ→（使えるよう登録）。片付けは release か見張りが行う。
     shape・gpu_id は目録・Nexarch の明示の指定（無ければ時間と単価で自動）。max_usd はこの準備 1 回の見込み額の上限（チームの上限）。
-    idle_min は Pod を使わないまま止めるまでの分（無ければ全体の設定）。"""
+    idle_min は Pod を使わないまま止めるまでの分（無ければ全体の設定）。
+    row は目録のエンジン（Strata・Maya）の行。渡すと vLLM の代わりにその起動の台本（runpod_engines.launch_spec）で作る。"""
+    from app.models_mgmt import runpod_engines as engines
+    spec = engines.launch_spec(row) if row and engines.is_engine(row) else None
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,80}/[A-Za-z0-9][A-Za-z0-9._-]{0,120}", model or ""):
         raise RunpodError("モデル名は Hugging Face の「組織/名前」の形で渡してください")
     cfg = runpod.settings()
@@ -694,9 +755,15 @@ async def prepare(*, model: str, duration_min: float = 10.0, data_class: str | N
     catalog = await gpu_catalog(product="POD" if is_pod else "SERVERLESS")     # 形ごとの在庫
     active = len(await _active_pods()) if is_pod else 0
     volume_gb = 50 if use_volume else 0
+    volume_dc = ""
+    volume_id = ""
+    if spec:
+        found = await engine_volume(row)          # 重みのボリュームがあれば使う（Secure Cloud に限る）。無ければ毎回取得する
+        if found:
+            volume_id, volume_dc = found["id"], found["data_center"]
     plan = decide(model=model, catalog=catalog, vram_gb=vram_gb, duration_min=duration_min, remaining_usd=remaining,
                   volume_gb=volume_gb, active_pods=active, max_pods=cfg["max_pods"],
-                  shape="pod" if is_pod else "serverless", gpu_id=gpu_id)
+                  shape="pod" if is_pod else "serverless", gpu_id=gpu_id, cloud_only="SECURE" if volume_id else None)
     if not plan["ok"]:
         runpod.auto_log_add(f"作らない（{model}）", plan["reason"], 0.0)
         raise RunpodError(plan["reason"])
@@ -705,8 +772,7 @@ async def prepare(*, model: str, duration_min: float = 10.0, data_class: str | N
                   "上限を上げるか、見込み時間・GPU を見直してください")
         runpod.auto_log_add(f"作らない（{model}）", reason, 0.0)
         raise RunpodError(reason)
-    volume_id = ""
-    if use_volume:
+    if use_volume and not spec:
         existing = next((v for v in await list_volumes() if v["created"] and v["name"] == cd_name("models")), None)
         if existing:
             volume_id = existing["id"]
@@ -720,14 +786,15 @@ async def prepare(*, model: str, duration_min: float = 10.0, data_class: str | N
                                              expected_hours=plan["hours"], auto=True)
                 runpod.auto_log_add(f"endpoint {made['id']} を作成（{model}）", why, made["est_usd"])
                 return {"shape": "serverless", "id": made["id"], "node_id": made["node_id"], "gpu": cand["name"], "est_usd": made["est_usd"], "plan": plan}
-            made = await create_pod(name=model.split("/")[-1], image=VLLM_POD_IMAGE, gpu_type_id=cand["gpu_id"], gpu_count=cand["count"],
-                                    disk_gb=60, cloud=cand["cloud"], expected_hours=plan["hours"], ports=["8000/http"],
-                                    env={"HF_HOME": "/workspace/hf"} if volume_id else None, volume_id=volume_id or None,
+            made = await create_pod(name=model.split("/")[-1], image=spec["image"] if spec else VLLM_POD_IMAGE, gpu_type_id=cand["gpu_id"],
+                                    gpu_count=cand["count"], disk_gb=spec["disk_gb"] if spec else 60, cloud=cand["cloud"], expected_hours=plan["hours"],
+                                    ports=[] if spec else ["8000/http"], engine_spec=spec, data_center=volume_dc,
+                                    env=None if spec else ({"HF_HOME": "/workspace/hf"} if volume_id else None), volume_id=volume_id or None,
                                     auto=True, model=model, serve_model=model)
             if idle_min:
                 runpod.update_created(made["id"], idle_min=int(idle_min))
             runpod.auto_log_add(f"Pod {made['id']} を作成（{model}）", why, made["est_usd"])
-            ready = await wait_pod_serving(made["id"], float(cfg["cold_start_wait_s"]))
+            ready = await wait_pod_serving(made["id"], float(max(cfg["cold_start_wait_s"], spec["ready_wait_s"]) if spec else cfg["cold_start_wait_s"]))
             if not ready:
                 await delete_pod(made["id"])
                 runpod.auto_log_add(f"Pod {made['id']} を削除", "準備が待ち時間内に終わらなかったので課金を止めた", 0.0)

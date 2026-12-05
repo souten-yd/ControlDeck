@@ -346,7 +346,7 @@ ROUTES: tuple[Route, ...] = (
           "settings.manage だけ。鍵は暗号化して data/nodes.json（0600・原子的に書く）へ保存し、返さない・監査にも残さない。宛先か鍵を変えると手元の昇格は取り消す（もう一度明示が要る）。"
           "空き枠は GET /inference-nodes/capacity と models_mgmt/capacity.snapshot の nodes（スウォームの capacity と同じ形）"),
     Route("runpod-inference", "gateway", "runpod", "gateway",
-          "RunPod の Serverless endpoint（https://api.runpod.ai/v2/<id>/openai/v1）と、ControlDeck が作った vLLM の Pod（https://{podId}-{port}.proxy.runpod.net/v1）へ推論を中継する。endpoint・Pod は推論ノード（provider=runpod・trust=external・on_demand）として自動登録され、ローカルと同じモデルの並びに「RunPod」の印だけ違って出る",
+          "RunPod の Serverless endpoint（https://api.runpod.ai/v2/<id>/openai/v1）と、ControlDeck が作った vLLM・Strata（試作・設定 engines_enabled）の Pod（https://{podId}-{port}.proxy.runpod.net/v1）へ推論を中継する。endpoint・Pod は推論ノード（provider=runpod・trust=external・on_demand）として自動登録され、ローカルと同じモデルの並びに「RunPod」の印だけ違って出る",
           ("confidential", "local_only", "content_fingerprint", "approval", "audit", "ssrf_guard", "no_secrets"),
           _o("models_mgmt/runpod.py", "models_mgmt/node_router.py", "models_mgmt/nodes.py", "models_mgmt/gateway.py"), "llm",
           "公開の重みのローカル LLM だけ。trust=external 固定（昇格できない）なので、秘密の印・守る資料・閉じたチーム（local_only）は振られない。印が無くても、本文が守るデータの指紋と一致したら外の候補から外す（照合できないときも外す）。"
@@ -367,10 +367,12 @@ ROUTES: tuple[Route, ...] = (
           "健康確認は health だけ（worker を起こさない・課金しない）。Pod の起動は 1 日の上限が決まっていて余裕があるときだけ。使わない Pod・上限に達したときは ControlDeck が起動した Pod を止める"),
     Route("runpod-catalog", "frontend", "runpod", "api",
           "Models 画面の RunPod の「使えるもの目録」: 用途ごとの公開の重み × 必要な VRAM × GPU の実カタログの価格・在庫 × Pod か Serverless か。見積り→確認→「この構成で用意する」（GET /runpod/catalog・POST /runpod/catalog/estimate・prepare）",
-          ("auth", "audit", "approval", "no_secrets"), _o("models_mgmt/runpod_catalog.py", "models_mgmt/runpod_eval.py", "models_mgmt/runpod_api.py", "models_mgmt/runpod_lifecycle.py"), "llm",
+          ("auth", "audit", "approval", "no_secrets"), _o("models_mgmt/runpod_catalog.py", "models_mgmt/runpod_eval.py", "models_mgmt/runpod_api.py", "models_mgmt/runpod_lifecycle.py",
+             "models_mgmt/runpod_engines.py"), "llm",
           "読む・見積りは terminal.use、用意は settings.manage。元の表はコードの中（版つき・重みの大きさは公開メタデータからの計算で推測の数字は入れない）。価格・在庫は既存の GPU 一覧だけを読む（新しい宛先なし）。"
           "用意は confirm=true の確認と、runpod_lifecycle.prepare の守り（送ってよい区分 public・open・dev・1 日の上限・同時 Pod 数）を必ず通る。"
-          "「試しに動かす」（POST /runpod/catalog/eval）は必要 VRAM 24 GB 以下の行だけ・区分は public 固定・1 回の上限 0.5 ドル・Pod を起こして Pod の中継（Pod ごとの鍵）へ 1 回だけ推論し、成功・失敗のどれでも作った Pod を削除して履歴（data/runpod.json の evals）に残す"),
+          "行ごとに Pod／Serverless の可否と理由（shapes）を持つ。エンジン（Strata・Maya）の行は試作で既定は使わず（設定 engines_enabled）、Strata の Pod だけ作れる（公式イメージ・環境変数の台本・Pod ごとの鍵・重みのボリュームは Secure のみ・Maya と Serverless は理由つきで断る）。使っていないボリュームは POST /runpod/volumes/cleanup-unused で消せる。"
+          "「試しに動かす」（POST /runpod/catalog/eval）は必要 VRAM 24 GB 以下の行だけ・区分は public 固定・1 回の上限 0.5 ドル（エンジンの行は 1 ドル）・Pod を起こして Pod の中継（Pod ごとの鍵）へ 1 回だけ推論し、成功・失敗のどれでも作った Pod を削除して履歴（data/runpod.json の evals）に残す"),
     Route("nexarch-runpod-server", "backend", "runpod", "egress",
           "Nexarch のチームの担い手「RunPod の API サーバー（OpenAI 互換）」。担い手が走る直前に vLLM の Pod（または Serverless）を起こし・使い回し、使われないまま idle_min 分で止める。推論は ControlDeck のゲートウェイ経由で、OpenCode の設定が区分のヘッダを付ける",
           ("confidential", "local_only", "approval", "audit", "ssrf_guard", "no_secrets"),
