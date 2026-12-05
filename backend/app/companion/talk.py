@@ -117,7 +117,22 @@ def split_sentences(text: str) -> list[str]:
     return merged[:MAX_CHUNKS]
 
 
+# 出典の印（[R1]・[K2]・[R1, R3]・【R1】・(R1) など）と、末尾の参考文献・出典の一覧と URL。時計では表示も読み上げもしない
+# （利用者 2026-12-05「ウォッチでのソースの表示、RH とか RK とかリファレンスの表示の音読は不要」）。全文と出典はアシスタントの画面で見られる
+_CITE = re.compile(r"\s*[\[【(（]\s*[A-Z]{1,3}\d+(?:[-–]\d+)?(?:\s*[,、，]\s*[A-Z]{1,3}\d+(?:[-–]\d+)?)*\s*[\]】)）]")
+_REF_TAIL = re.compile(r"\n\s*(?:#+\s*)?(?:参考文献|参考資料|出典|引用元|ソース|Sources?|References?)\s*[:：]?\s*\n.*\Z", re.S | re.I)
+_URL = re.compile(r"\(?https?://\S+\)?")
+
+
+def strip_citations(text: str) -> str:
+    text = _REF_TAIL.sub("", text)
+    text = _CITE.sub("", text)
+    text = _URL.sub("", text)
+    return re.sub(r"[ \t]+([。、．，！？])", r"\1", text)
+
+
 def clean_reply(text: str) -> str:
+    text = strip_citations(text)
     text = re.sub(r"<think>.*?</think>", "", text, flags=re.S)
     text = re.sub(r"```.*?```", "", text, flags=re.S)
     text = re.sub(r"[*_`#>]+", "", text)
