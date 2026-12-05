@@ -5,13 +5,16 @@ import time
 from tests.conftest import CSRF_HEADERS
 
 
-def _wait_execution(admin_client, execution_id: int, attempts: int = 160) -> dict:
+def _wait_execution(admin_client, execution_id: int, timeout: float = 30.0) -> dict:
+    # 待機（control.delay）の再開は pause_recovery_loop が 1 秒おきに拾う。以前は約 5 秒（160 回×0.03 秒）で、負荷の高い全体実行では
+    # 回復の周期 4 回分しか無く WAITING のまま落ちた（台帳 #56）。時間で数え、終われば即返すので速い時は遅くならない。
     detail: dict = {}
-    for _ in range(attempts):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
         detail = admin_client.get(f"/api/v1/workflow-executions/{execution_id}").json()
         if detail.get("status") not in ("QUEUED", "RUNNING", "WAITING"):
             return detail
-        time.sleep(0.03)
+        time.sleep(0.05)
     return detail
 
 

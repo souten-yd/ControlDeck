@@ -14,6 +14,7 @@ from datetime import datetime, timedelta
 import pytest
 
 from app.board import events, heartbeat, outbox, tools
+from app.maintenance import dev_metrics
 from app.news import hub_link
 
 
@@ -83,7 +84,16 @@ def test_post_merge_fix_links_follow_dev_metrics_rule():
            {"number": 12, "title": "fix: 別の所", "merged_at": (base + timedelta(days=2)).isoformat() + "+00:00", "files": ["backend/app/b.py"]}]
     assert events.emit_post_merge_fixes(lambda repo, since: prs) == 1
     (uid, post), = pending()
-    assert uid == "pmf-10-11" and post["body"] == {"event": "post_merge_fix", "pr": 10, "fix_pr": 11}
+    assert uid == "pmf-10-11" and post["body"] == {"event": "post_merge_fix", "pr": 10, "fix_pr": 11, "title": "機能を足す", "work": "pr:ControlDeck#10"}
+
+
+def test_gate_bodies_carry_work_key_and_shape_noesis_reads():
+    # 目的: events.py が書く本文が、まとめの鍵（work）と、Noesis の humanize が読む形（passed・flaky）を持つ。Noesis 側の試験（test_board_story.py）が同じ本文を人の言葉へ通す。根拠: Noesis #191
+    at = datetime.now() - timedelta(hours=1)
+    runs = [dev_metrics.GateRun(5, at, "fail", "この変更で新しく落ちた 3 件・揺れ 2 件", ""), dev_metrics.GateRun(5, at + timedelta(minutes=9), "pass", "", "MERGED")]
+    bodies = [p["body"] for p in events.gate_posts(runs, at - timedelta(days=1))]
+    assert bodies[0] == {"event": "gate_attempt", "pr": 5, "passed": False, "verdict": "fail", "reason": "この変更で新しく落ちた 3 件・揺れ 2 件", "flaky": 2, "work": "pr:ControlDeck#5"}
+    assert bodies[1]["passed"] is True and "flaky" not in bodies[1] and bodies[2] == {"event": "merged", "pr": 5, "work": "pr:ControlDeck#5"}
 
 
 def test_requeue_dead_only_for_role_reason():
