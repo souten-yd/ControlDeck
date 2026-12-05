@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 416 ファイル、4638 テスト（目的の未記入 7 ファイル）
+- backend: 417 ファイル、4642 テスト（目的の未記入 7 ファイル）
 - E2E: 199 spec、511 テスト
 
 ## backend（backend/tests）
@@ -1488,6 +1488,15 @@
 - `test_gateway_does_not_block_public_patent_documents`
 - `test_gateway_refuses_cloud_when_the_index_cannot_be_built` — 守るデータとの照合ができない（索引を作れない）ときは、クラウドへ通さない（fail-closed）。
 - `test_public_text_inside_protected_data_is_not_blocked` — 守るデータの中に公開の文書と同じ文章（論文・公報の引用、公開の論文を取り込んだ PDF）があっても、その公開の文章を
+- `test_regular_digit_runs_are_not_fingerprints_but_irregular_numbers_are` — 年・連番・繰り返しの並びの窓は持たない（公開の文でも同じ）。不規則な値の数字だけの塊は持つ（取りこぼしの縛り）。
+
+### backend/tests/test_content_guard_eval.py
+
+目的: クラウド行きの守り（content_guard）の「取りこぼし」と「誤検知」を数で測る評価（2026-12-05）。 目的: - 取りこぼし: 守る資料の写し・一部の抜き出し・書式の違う写し・数値表の写しが 403 になるか（止めた件数 / 試した件数）。 - 誤検知: 公開の文の決まり文句（論文誌の名前・用語の定義・年の並び・表の見出し）を含む公開の文が止まらないか。 - 直す前（REGULAR_DIGITS 無効・同梱の公開の言い回し無し）と直した後を同じ作り物で比べ、取りこぼしが増えないことを縛る。 根拠: docs/ISSUES.md「クラウド行きの守り（content_guard）が公開の文の決まり文句・数字の並びで止める」。 守る資料の本文は使わない（本番の本・規格は読まない）。乱数で作った語（互いに衝突しない）と、公開の事実としての 論文誌の名前・用語だけを使う。作り物の語は同梱の公開の言い回しに入っていない（循環を避ける）。 表を出すには `pytest -s tests/test_content_guard_eval.py`。
+
+- `test_print_table`
+- `test_after_fix_does_not_lose_detection_of_real_copies` — 直した後の取りこぼし（止められなかった件数）は、直す前より増えない。写し・書式違い・参考文献・ラベル付き表・数値データ行は全部止める。
+- `test_after_fix_has_fewer_false_positives`
 
 ### backend/tests/test_context_budget.py
 
@@ -8236,7 +8245,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 615・試験 5149・目的の未記入 2（ラベル無しの従来の説明 178・対象を書いていない 407）
+- 試験ファイル 616・試験 5153・目的の未記入 2（ラベル無しの従来の説明 179・対象を書いていない 408）
 - 対象が消えた試験（統廃合の候補）: 26 件
 
   - `backend/tests/test_commander_team_defaults.py`: `api:PUT /commander/settings/team-default-values`（api の一覧に無い（消えた・改名した））
@@ -8288,7 +8297,7 @@
 | `llm-gateway` | 3 | 7 |
 | `logs` | 2 | 0 |
 | `memory` | 0 | 0 |
-| `models` | 15 | 95 |
+| `models` | 15 | 96 |
 | `news` | 1 | 30 |
 | `nexarch` | 5 | 37 |
 | `opencode` | 3 | 29 |
