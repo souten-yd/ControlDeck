@@ -2,8 +2,8 @@
  *  根拠は 1 件ずつ資料（知識の文書）として開ける。答えの文ごとに、どの根拠のどこに拠るかを出す。 */
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { knowledgeApi, type ResearchClaim, type ResearchEvidence } from "../../../api/knowledge";
-import { Skeleton } from "../../../components/ui";
+import { knowledgeApi, type ResearchAutoSaveMode, type ResearchClaim, type ResearchEvidence } from "../../../api/knowledge";
+import { SegmentedTabs, Skeleton } from "../../../components/ui";
 import { CitationProvider, CitedText, flashListItem } from "../CitationMarks";
 import type { CiteKind, CiteSource } from "../citations";
 
@@ -143,17 +143,24 @@ export function CitedBy({ docRef, onOpen }: { docRef: string; onOpen: (ref: stri
   );
 }
 
-/** 会話の終わりに調査として自動で入れるか（既定は入。守る資料の会話は手元だけ）。 */
+const AUTO_SAVE_TABS = [["deep", "Deep だけ"], ["all", "全部"], ["off", "残さない"]] as const;
+const AUTO_SAVE_HELP: Record<ResearchAutoSaveMode, string> = {
+  deep: "Deep Research の結果だけ自動で残します（単純な検索は残しません）。",
+  all: "AI アシスタントの調べた答えを、単純な検索も含めて全部、根拠の資料ごと自動で残します。",
+  off: "自動では残しません（手で保存したものだけ残ります）。",
+};
+
+/** 調べた答えを調査として自動で残す範囲（既定は Deep だけ。守る資料の会話は手元だけ。利用者が手で保存したものはどの設定でも残る）。 */
 export function AutoSaveToggle({ canEdit }: { canEdit: boolean }) {
   const qc = useQueryClient();
   const { data } = useQuery({ queryKey: ["knowledge-research-settings"], queryFn: knowledgeApi.researchSettings });
   const set = useMutation({ mutationFn: knowledgeApi.setResearchSettings, onSuccess: (v) => qc.setQueryData(["knowledge-research-settings"], v) });
   if (!data) return null;
   return (
-    <label className="flex min-h-9 items-center gap-1.5 text-xs text-zinc-500">
-      <input type="checkbox" className="h-4 w-4 accent-accent-600" checked={data.auto_save} disabled={!canEdit || set.isPending}
-        onChange={(e) => set.mutate(e.target.checked)} />
-      AI アシスタントの調べた答えを、根拠の資料ごと自動で入れる
-    </label>
+    <div data-testid="research-auto-save" className={`space-y-1 ${!canEdit || set.isPending ? "pointer-events-none opacity-60" : ""}`}>
+      <p className="text-xs font-medium text-zinc-600 dark:text-zinc-300">調査の自動保存</p>
+      <SegmentedTabs ariaLabel="調査の自動保存" value={data.auto_save_mode} tabs={AUTO_SAVE_TABS} onChange={(m) => set.mutate(m)} />
+      <p data-testid="research-auto-save-help" className="text-xs text-zinc-500">{AUTO_SAVE_HELP[data.auto_save_mode]}</p>
+    </div>
   );
 }

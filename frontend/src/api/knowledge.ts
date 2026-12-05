@@ -231,6 +231,9 @@ const pagingQuery = (p?: ListPaging) => {
   return q ? `?${q}` : "";
 };
 
+/** 調査の自動保存: deep=Deep Research などだけ（既定）・all=普通の会話の検索も・off=自動では残さない。 */
+export type ResearchAutoSaveMode = "deep" | "all" | "off";
+
 export const knowledgeApi = {
   layout: (ref: string) => api<{ layout: LayoutSummary | null }>(`/knowledge/documents/${encodeURIComponent(ref)}/layout`),
   buildLayout: (ref: string) => api<Record<string, unknown>>(`/knowledge/documents/${encodeURIComponent(ref)}/layout`, { method: "POST" }),
@@ -244,8 +247,8 @@ export const knowledgeApi = {
   },
   research: (ref: string) => api<ResearchDetail>(`/knowledge/research/${encodeURIComponent(ref)}`),
   citedBy: (ref: string) => api<{ research: CitedResearch[] }>(`/knowledge/documents/${encodeURIComponent(ref)}/cited-by`),
-  researchSettings: () => api<{ auto_save: boolean }>("/knowledge/research/settings"),
-  setResearchSettings: (auto_save: boolean) => api<{ auto_save: boolean }>("/knowledge/research/settings", { method: "PUT", json: { auto_save } }),
+  researchSettings: () => api<{ auto_save_mode: ResearchAutoSaveMode }>("/knowledge/research/settings"),
+  setResearchSettings: (auto_save_mode: ResearchAutoSaveMode) => api<{ auto_save_mode: ResearchAutoSaveMode }>("/knowledge/research/settings", { method: "PUT", json: { auto_save_mode } }),
   /** 「この分類を全部選ぶ」: 絞り込みに当たる全部の文書の ref（同じ公報の写しも含む。ページに関係なく） */
   libraryRefs: (query: LibraryQuery) => {
     const params = new URLSearchParams({ refs_only: "true" });

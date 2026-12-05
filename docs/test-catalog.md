@@ -3,8 +3,8 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 426 ファイル、4728 テスト（目的の未記入 7 ファイル）
-- E2E: 202 spec、515 テスト
+- backend: 426 ファイル、4730 テスト（目的の未記入 7 ファイル）
+- E2E: 202 spec、516 テスト
 
 ## backend（backend/tests）
 
@@ -5195,7 +5195,9 @@
 - `test_evidence_validation`
 - `test_library_lists_research_with_counts`
 - `test_mcp_tools_save_and_get`
-- `test_from_chat_auto_save_and_setting`
+- `test_from_chat_auto_save_modes` — 目的: 既定（deep）では普通の会話の検索を自動で残さず Deep・コードの前の調べものは残す。all は従来どおり・off は自動なし・force はどのモードでも残す。
+- `test_legacy_auto_save_setting_is_migrated` — 目的: 古い設定 auto_save の真偽を読み替える（入→deep・切→off）。根拠: 今入の人は deep になるのが利用者の決定。
+- `test_deep_save_entry_follows_mode` — 目的: Deep の保存の入口（save_verified_research）は deep で残り、off では残らない。
 - `test_api_endpoints`
 - `test_claim_verdict_container_and_save`
 - `test_cross_search_finds_research_by_its_after_write_index` — 串刺し検索（unified_search）: 調査は intake.write の after_write で索引に入り、種類 research の行として出る。
@@ -7529,6 +7531,7 @@
 目的: 調査と根拠（Knowledge › 資料 › 調査）: 調査を入れる → 一覧に出る → 詳細で答え・主張ごとの根拠・根拠の資料 → 根拠の資料から「この資料を根拠にした調査」。 目的（利用者 2026-12-02「AI アシスタントなどでも調査した結果は、その根拠となる資料含めてデータベースに格納し、根拠資料として参照できるように」）: - 入れ方は本物の API（POST /knowledge/research。AI アシスタントの会話の終わり・MCP の research_save も同じ関数）。差し替えなし。 - 一覧の「調査」に問い・根拠の件数が出る。詳細は答え・主張と根拠（本文のどこに拠るか）・根拠の資料の一覧。 - 根拠の資料（Web ページの文書）を開くと、逆引きで調査へ戻れる。PC 幅と 390px で横にはみ出さない。 写真は環境変数 RESEARCH_PHOTO_DIR があれば撮る。 対象: feature:knowledge, file:frontend/src/features/knowledge/library/ResearchView.tsx */
 
 - 調査: 入れる → 一覧 → 答えと根拠 → 根拠から逆引き（${width}px）
+- 調査の自動保存: 3 択の切り替えと説明（${width}px）
 
 ### frontend/e2e/knowledge-search-books.spec.ts
 
@@ -8395,7 +8398,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 628・試験 5243・目的の未記入 2（ラベル無しの従来の説明 184・対象を書いていない 411）
+- 試験ファイル 628・試験 5246・目的の未記入 2（ラベル無しの従来の説明 184・対象を書いていない 411）
 - 対象が消えた試験（統廃合の候補）: 32 件
 
   - `backend/tests/test_commander_team_defaults.py`: `api:PUT /commander/settings/team-default-values`（api の一覧に無い（消えた・改名した））

@@ -10,6 +10,7 @@
 """
 from __future__ import annotations
 
+import json
 import shutil
 
 import pytest
@@ -160,19 +161,49 @@ def test_mcp_tools_save_and_get():
     assert research.run_mcp(research.MCP_GET, {"ref": "general:999"})["is_error"]
 
 
-def test_from_chat_auto_save_and_setting(monkeypatch):
+def test_from_chat_auto_save_modes(monkeypatch):
+    """目的: 既定（deep）では普通の会話の検索を自動で残さず Deep・コードの前の調べものは残す。all は従来どおり・off は自動なし・force はどのモードでも残す。
+    根拠: 単純な検索まで調査に溜めると価値のあるものが埋もれる（利用者 2026-12-05）。"""
     srcs = [{"reference_id": "R1", "title": "給電の効率", "url": "https://example.com/a", "excerpt_preview": PAGE[:60]},
             {"reference_id": "R2", "title": "使わない", "url": "https://example.com/b"}]
     args = dict(conversation_id="c1", question="給電は？", answer=ANSWER + "。" * 80, web_sources=srcs, tool_log=[], confidential=False)
-    assert research.settings()["auto_save"] is True
-    done = research.from_chat(**args)
+    assert research.settings() == {"auto_save_mode": "deep"}
+    assert research.from_chat(**args) is None                             # 普通の会話の検索は残さない
+    done = research.from_chat(**args, kind="deep")
     assert done and len(research.get(done["ref"])["evidence"]) == 1       # 答えで触れた出典だけ
-    research.set_settings(False)
-    assert research.from_chat(**args) is None
-    assert research.from_chat(**args, force=True)                         # 利用者の「保存」は設定に関わらず入る
+    assert research.from_chat(**args, kind="code")
+    assert research.from_chat(**args, force=True)
+    research.set_settings("all")
+    assert research.from_chat(**args)                                     # all は従来どおり
+    research.set_settings("off")
+    assert research.from_chat(**args) is None and research.from_chat(**args, kind="deep") is None and research.from_chat(**args, kind="code") is None
+    assert research.from_chat(**args, force=True)                         # 利用者の「保存」はどのモードでも入る
     assert research.from_chat(**{**args, "web_sources": []}, force=True) is None   # 根拠が無ければ入れない
-    research.set_settings(True)
+    research.set_settings("all")
     assert research.from_chat(**{**args, "answer": "短い"}) is None
+    with pytest.raises(ValueError):
+        research.set_settings("x")
+
+
+def test_legacy_auto_save_setting_is_migrated():
+    """目的: 古い設定 auto_save の真偽を読み替える（入→deep・切→off）。根拠: 今入の人は deep になるのが利用者の決定。"""
+    path = research._settings_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    for old, want in ((True, "deep"), (False, "off")):
+        path.write_text(json.dumps({"auto_save": old}), "utf-8")
+        assert research.settings()["auto_save_mode"] == want
+    path.write_text("{}", "utf-8")
+    assert research.settings()["auto_save_mode"] == "deep"
+
+
+def test_deep_save_entry_follows_mode(monkeypatch):
+    """目的: Deep の保存の入口（save_verified_research）は deep で残り、off では残らない。"""
+    from app.workflows.research_verify import save_verified_research
+    srcs = [{"reference_id": "R1", "title": "給電の効率", "url": "https://example.com/a", "excerpt_preview": PAGE[:60]}]
+    kw = dict(conversation_id="c1", question="給電は？", answer=ANSWER + "。" * 80, web_sources=srcs, verification=None, confidential=False)
+    assert save_verified_research(**kw)
+    research.set_settings("off")
+    assert save_verified_research(**kw) is None
 
 
 def test_api_endpoints(admin_client):
@@ -183,8 +214,9 @@ def test_api_endpoints(admin_client):
     assert got["question"] == "Q" and got["evidence"][0]["doc_ref"]
     cited = admin_client.get(f"/api/v1/knowledge/documents/{got['evidence'][0]['doc_ref']}/cited-by").json()
     assert cited["research"][0]["ref"] == ref
-    assert admin_client.put("/api/v1/knowledge/research/settings", headers=H, json={"auto_save": False}).json() == {"auto_save": False}
-    assert admin_client.get("/api/v1/knowledge/research/settings").json()["auto_save"] is False
+    assert admin_client.put("/api/v1/knowledge/research/settings", headers=H, json={"auto_save_mode": "off"}).json() == {"auto_save_mode": "off"}
+    assert admin_client.get("/api/v1/knowledge/research/settings").json()["auto_save_mode"] == "off"
+    assert admin_client.put("/api/v1/knowledge/research/settings", headers=H, json={"auto_save_mode": "bad"}).status_code == 422
     assert admin_client.get("/api/v1/knowledge/documents?category=research").json()["counts"]["research"] == 1
 
 

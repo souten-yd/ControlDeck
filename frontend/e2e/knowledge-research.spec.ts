@@ -45,3 +45,32 @@ for (const width of [1280, 390]) {
     expect(overflow).toBeLessThanOrEqual(0);
   });
 }
+
+/** 調査の自動保存の設定（deep〔既定〕・all・off の 3 択）。目的: 単純な検索まで調査に溜めず Deep Research だけを自動で残す（利用者 2026-12-05）。
+ *  本物の API で切り替え、画面の選択・説明・横はみ出しなし（PC 幅と 320px）を確かめる。終わりに既定へ戻す。
+ *  対象: feature:knowledge, file:frontend/src/features/knowledge/library/ResearchView.tsx */
+for (const width of [1280, 320]) {
+  test(`調査の自動保存: 3 択の切り替えと説明（${width}px）`, async ({ page, context }) => {
+    test.skip(!hasSession(), "ログイン情報がありません");
+    await page.setViewportSize({ width, height: width === 320 ? 700 : 900 });
+    await establishSession(page, context);
+    await page.goto("/knowledge?tab=collections&cat=research");
+    const box = page.getByTestId("research-auto-save");
+    await expect(box).toBeVisible();
+    const help = page.getByTestId("research-auto-save-help");
+    const put = (mode: string) => page.waitForResponse((r) => r.url().includes("/knowledge/research/settings") && r.request().method() === "PUT" && r.ok() && r.request().postData()?.includes(mode) === true);
+    try {
+      for (const [label, text, mode] of [["全部", "単純な検索も含めて全部", "all"], ["残さない", "自動では残しません", "off"], ["Deep だけ", "単純な検索は残しません", "deep"]] as const) {
+        const done = put(mode);
+        await box.getByRole("button", { name: label }).click();
+        await done;
+        await expect(help).toContainText(text);
+        await expect(box.getByRole("button", { name: label })).toHaveAttribute("aria-pressed", "true");
+      }
+      const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+      expect(overflow).toBeLessThanOrEqual(0);
+    } finally {
+      await page.request.put("/api/v1/knowledge/research/settings", { headers: { "X-Requested-With": "ControlDeck" }, data: { auto_save_mode: "deep" } });
+    }
+  });
+}

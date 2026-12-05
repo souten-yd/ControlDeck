@@ -13,7 +13,7 @@
   ``{"v":1, "question", "answer", "points":[…], "created_by": assistant|nexarch|workflow|mcp, "created", "conversation": 会話 ID,
      "bound": 守る側か, "evidence":[{"id":"e1","type":web|doc|noesis|patent|standard,"label":"R1","title","url","fetched_at","excerpt",
      "doc_ref": 知識の文書の ref, "noesis_ref","number"}], "claims":[{"text","evidence":[{"id":"e1","quote","at"}],"verdict":{"label":未判定|Supported…,"scores":{支持度・出典の信頼性・技術的正確性・適用可能性},"note","by","at"}}]}``
-- 自動で入れる道（AI アシスタントの答え）は ``from_chat``。設定 ``auto_save``（既定は入）。守る資料の会話は手元の資料集へ入る（外へ出ない）。
+- 自動で入れる道（AI アシスタントの答え）は ``from_chat``。設定 ``auto_save_mode``（deep=既定・all・off）。守る資料の会話は手元の資料集へ入る（外へ出ない）。
 """
 from __future__ import annotations
 
@@ -54,20 +54,43 @@ def _settings_path():
     return data_dir() / "knowledge" / "research.json"
 
 
+AUTO_SAVE_MODES = ("deep", "all", "off")   # deep=Deep Research と OpenCode 前の調べものだけ・all=会話の検索も全部・off=自動では入れない
+DEFAULT_AUTO_SAVE_MODE = "deep"
+
+
+def _mode_of(raw) -> str:
+    if not isinstance(raw, dict):
+        return DEFAULT_AUTO_SAVE_MODE
+    mode = raw.get("auto_save_mode")
+    if mode in AUTO_SAVE_MODES:
+        return mode
+    if "auto_save" in raw:   # 古い設定（真偽）の読み替え: 入だった人は deep・切は off
+        return "deep" if raw["auto_save"] else "off"
+    return DEFAULT_AUTO_SAVE_MODE
+
+
 def settings() -> dict:
     try:
         raw = json.loads(_settings_path().read_text("utf-8"))
     except (OSError, json.JSONDecodeError):
         raw = {}
-    return {"auto_save": bool(raw.get("auto_save", True)) if isinstance(raw, dict) else True}
+    return {"auto_save_mode": _mode_of(raw)}
 
 
-def set_settings(auto_save: bool) -> dict:
+def set_settings(auto_save_mode: str) -> dict:
+    if auto_save_mode not in AUTO_SAVE_MODES:
+        raise ValueError(f"auto_save_mode は {', '.join(AUTO_SAVE_MODES)} のどれか")
     with _lock:
         path = _settings_path()
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps({"auto_save": bool(auto_save)}), "utf-8")
+        path.write_text(json.dumps({"auto_save_mode": auto_save_mode}), "utf-8")
     return settings()
+
+
+def auto_save_allows(kind: str) -> bool:
+    """自動で入れてよい道か。kind: chat=普通の会話の検索・deep=Deep Research・code=OpenCode の前の調べもの。"""
+    mode = settings()["auto_save_mode"]
+    return mode == "all" or (mode == "deep" and kind in ("deep", "code"))
 
 
 # ---------------------------------------------------------------------------------------------
@@ -593,10 +616,10 @@ def _reference_excerpts(conversation_id: str, ids: list[str]) -> dict[str, str]:
 
 
 def from_chat(*, conversation_id: str, question: str, answer: str, web_sources: list[dict], tool_log: list[dict],
-              confidential: bool, created_by: str = "assistant", force: bool = False) -> dict | None:
-    """会話の終わり（か利用者の「保存」＝force）に、答えと根拠を調査として入れる。設定が切・根拠が無い・答えが短いときは入れない（None）。
+              confidential: bool, created_by: str = "assistant", force: bool = False, kind: str = "chat") -> dict | None:
+    """会話の終わり（か利用者の「保存」＝force）に、答えと根拠を調査として入れる。設定が自動で入れない道（kind: chat/deep/code）・根拠が無い・答えが短いときは入れない（None）。
     失敗は呼び出し側で握る（答えの保存には影響させない）。"""
-    if not force and not settings()["auto_save"]:
+    if not force and not auto_save_allows(kind):
         return None
     if len((answer or "").strip()) < 80 or not (question or "").strip():
         return None
