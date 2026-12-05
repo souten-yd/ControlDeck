@@ -79,6 +79,23 @@ def test_provider_resource_request_and_reservations_use_the_same_numbers_as_befo
     assert [r.reserved_bytes for r in small] == [16 * GIB]
 
 
+
+def test_resource_request_uses_the_runtime_from_find_when_the_registration_lacks_it(monkeypatch):
+    """目的: 登録（get_instance）に runtime が無くても、稼働の一覧（find）の runtime で llama.cpp の見積り（lazy の
+    テンソルを差し引く・#934）を使う。根拠: 2026-12-05、補わずに一般の計算へ回り、Qwen4-35B-A3B（ファイル 36GB・
+    lazy の PLE を除くと約 22GiB）を 34.4GiB と見積もって総量 31.9GiB の GPU で断り続けた。"""
+    from app.models_mgmt import gguf_tensors
+    registration = {"alias": "q", "model_path": "/m.gguf", "loaded": False, "port": 1}      # runtime なし
+    running = {**registration, "runtime": "llama.cpp"}
+    monkeypatch.setattr(local_llm, "get_instance", lambda alias: registration)
+    monkeypatch.setattr(local_llm, "find", lambda alias: running)
+    monkeypatch.setattr(local_llm, "residency_key", lambda item: "k:q")
+    monkeypatch.setattr(llm_adapters, "file_bytes", lambda inst, keys: 36 * GIB if "model_path" in keys else 0)
+    monkeypatch.setattr(gguf_tensors, "lazy_tensor_bytes", lambda path: 14 * GIB)
+    request = _provider().resource_request("q", "job")
+    assert request.vram.resident_bytes == 22 * GIB              # 36 − 14（llama.cpp の見積り）。補わないと 36
+
+
 def test_chat_endpoint_matches_the_old_gateway_rule(monkeypatch):
     for runtime in local_llm.RUNTIMES:
         instance = {"alias": "a-" + runtime, "runtime": runtime, "port": 8123}

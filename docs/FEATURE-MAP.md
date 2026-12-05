@@ -33,7 +33,7 @@
 | Patent（`patents`） | `/patents`<br>`/patents/:id` | 42 | 23 | 7 | 3 | 0 | 4 |
 | Models（`models`） | `/models` | 93 | 78 | 89 | 19 | 10 | 19 |
 | LLM ゲートウェイ（`llm-gateway`） | - | 61 | 23 | 9 | 0 | 5 | 29 |
-| AI リソース仲介（`ai-resources`） | - | 5 | 11 | 22 | 0 | 2 | 1 |
+| AI リソース仲介（`ai-resources`） | - | 5 | 11 | 21 | 0 | 2 | 1 |
 
 ## 情報
 
@@ -257,7 +257,7 @@ AI。GPU・メモリの貸し借り（Resource Broker・スケジューラ）
 
 - API（5 本）: `/resources`（1）、`/resources/leases`（1）、`/resources/requests`（3）
 - ファイル（11 件）: `backend/app/resources/`（11）
-- 試験（backend 22 件）: `test_addon_gpu_lending.py`、`test_addon_residency_provider.py`、`test_event_loop_offload.py`、`test_gateway_cold_start.py`、`test_gateway_reuse_instances.py`、`test_gguf_lazy_footprint.py`、`test_jobs_persistence.py`、`test_llama_reload_cost.py`、`test_llama_resource_provider.py`、`test_llm_adapters.py`、`test_llm_admission.py`、`test_llm_trace.py`、`test_perf_diag_fixes.py`、`test_resource_api.py`、`test_resource_broker.py`、`test_resource_devices.py`、`test_resource_exclusive_step_aside.py`、`test_resource_host_placement.py`、`test_resource_load_profile_persistence.py`、`test_resource_queue_receipt.py`、`test_resource_scheduler.py`、`test_resource_telemetry.py`
+- 試験（backend 21 件）: `test_addon_gpu_lending.py`、`test_addon_residency_provider.py`、`test_event_loop_offload.py`、`test_gateway_cold_start.py`、`test_gateway_reuse_instances.py`、`test_gguf_lazy_footprint.py`、`test_jobs_persistence.py`、`test_llama_reload_cost.py`、`test_llama_resource_provider.py`、`test_llm_admission.py`、`test_llm_trace.py`、`test_perf_diag_fixes.py`、`test_resource_api.py`、`test_resource_broker.py`、`test_resource_devices.py`、`test_resource_exclusive_step_aside.py`、`test_resource_host_placement.py`、`test_resource_load_profile_persistence.py`、`test_resource_queue_receipt.py`、`test_resource_scheduler.py`、`test_resource_telemetry.py`
 - 資料: `docs/design-ai-resource-broker.md`、`docs/models-vram-margin.md`
 - ルートマップ（1 本）: `ui-api-models`
 

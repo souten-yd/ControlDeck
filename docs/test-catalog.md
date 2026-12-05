@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 414 ファイル、4597 テスト（目的の未記入 7 ファイル）
+- backend: 414 ファイル、4598 テスト（目的の未記入 7 ファイル）
 - E2E: 198 spec、510 テスト
 
 ## backend（backend/tests）
@@ -3098,6 +3098,7 @@
 - `test_large_runtimes_keep_the_old_28gib_value`
 - `test_llama_and_unknown_footprint_is_the_weight_file_size`
 - `test_provider_resource_request_and_reservations_use_the_same_numbers_as_before`
+- `test_resource_request_uses_the_runtime_from_find_when_the_registration_lacks_it` — 目的: 登録（get_instance）に runtime が無くても、稼働の一覧（find）の runtime で llama.cpp の見積り（lazy の
 - `test_chat_endpoint_matches_the_old_gateway_rule`
 - `test_only_maya_and_sly_shrink_the_output`
 - `test_unmanaged_destinations_are_treated_differently_and_the_caller_aligns_them` — local_llm は管理外 False、llama は True。runtime_lifecycle は管理外を（例外なしで）通す。
@@ -8179,7 +8180,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 612・試験 5107・目的の未記入 2（ラベル無しの従来の説明 177・対象を書いていない 406）
+- 試験ファイル 612・試験 5108・目的の未記入 2（ラベル無しの従来の説明 177・対象を書いていない 406）
 - 対象が消えた試験（統廃合の候補）: 26 件
 
   - `backend/tests/test_commander_team_defaults.py`: `api:PUT /commander/settings/team-default-values`（api の一覧に無い（消えた・改名した））
@@ -8214,7 +8215,7 @@
 | 機能 | 宣言 | 推定 |
 |---|---|---|
 | `addons` | 25 | 16 |
-| `ai-resources` | 9 | 13 |
+| `ai-resources` | 9 | 12 |
 | `alerts` | 2 | 11 |
 | `app-studio` | 4 | 1 |
 | `apps` | 8 | 5 |
