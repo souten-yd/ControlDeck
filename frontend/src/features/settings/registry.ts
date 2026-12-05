@@ -49,7 +49,7 @@ const manageOrRuns: SettingsFace["allowed"] = (can) => can("settings.manage") ||
 
 export const SETTINGS_CATEGORIES: SettingsCategory[] = [
   { id: "account", group: "personal", label: "アカウント", summary: "パスワード・二要素認証・パスキー・ログイン中の端末", icon: "user",
-    keywords: ["パスワード", "二要素", "TOTP", "パスキー", "顔認証", "指紋", "セッション", "ログアウト", "端末"], allowed: () => true },
+    keywords: ["パスワード", "二要素", "TOTP", "パスキー", "顔認証", "指紋", "セッション", "ログアウト", "端末", "コンパニオン", "StopWatch", "M5Stack", "腕時計", "機器", "組み付け"], allowed: () => true },
   { id: "appearance", group: "personal", label: "表示と操作", summary: "テーマ・色・画面の動き・フリックなどの操作・メニューに出す項目", icon: "palette",
     keywords: ["履歴", "グラフ", "Home", "ホーム", "祝い", "分", "テーマ", "ダーク", "ライト", "アクセント", "色", "OLED", "動き", "アニメーション", "ナビゲーション", "モバイル", "メニュー", "表示", "非表示", "隠す",
       "操作性", "フリック", "スワイプ", "ジェスチャー", "画面を消さない", "スリープ", "消灯", "読み上げ", "先頭", "スクロール", "便利", "よく使う機能", "切り分け"], allowed: () => true },
