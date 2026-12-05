@@ -866,3 +866,38 @@ def _confidential_is_one_way(mapper, connection, target) -> None:  # noqa: ARG00
     history = inspect(target).attrs.confidential_at.history
     if history.deleted and history.deleted[0] is not None and (not history.added or history.added[0] is None):
         raise ValueError("秘密の会話の印は解除できません")
+
+
+class CompanionDevice(Base):
+    """コンパニオン機器（M5Stack StopWatch など）。組み付け（6 桁の番号）で作り、機器専用の鍵を 1 つ持つ。
+
+    鍵は sha256 だけを保存する（値は組み付けの応答で 1 度だけ返す）。権限は機器の口（/companion/device/*）だけで、
+    会話・設定・ファイル・端末には使えない。期限と取り消しがある。conversation_id はこの機器の会話（秘密の印が付いたら使わない）。"""
+
+    __tablename__ = "companion_devices"
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    name: Mapped[str] = mapped_column(String(64), default="")
+    kind: Mapped[str] = mapped_column(String(32), default="m5-stopwatch")
+    key_hash: Mapped[str] = mapped_column(String(64), unique=True, index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_seen_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_ip: Mapped[str] = mapped_column(String(64), default="")
+    firmware: Mapped[str] = mapped_column(String(32), default="")
+    conversation_id: Mapped[str | None] = mapped_column(String(32), nullable=True)
+
+
+class CompanionPairing(Base):
+    """組み付けの番号（6 桁・10 分・1 回だけ）。番号そのものは保存せず、sha256 を持つ。"""
+
+    __tablename__ = "companion_pairings"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    code_hash: Mapped[str] = mapped_column(String(64), unique=True, index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
