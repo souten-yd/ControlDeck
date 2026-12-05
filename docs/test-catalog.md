@@ -3,8 +3,8 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 422 ファイル、4690 テスト（目的の未記入 7 ファイル）
-- E2E: 201 spec、514 テスト
+- backend: 423 ファイル、4699 テスト（目的の未記入 7 ファイル）
+- E2E: 202 spec、515 テスト
 
 ## backend（backend/tests）
 
@@ -1484,6 +1484,20 @@
 - `test_kgmap_hides_nonpublic_center`
 - `test_news_speech_returns_pcm_chunks`
 - `test_render_handles_long_japanese_names_and_zero_neighbors`
+
+### backend/tests/test_companion_voice.py
+
+目的: コンパニオン機器ごとの「読み上げの声と速さ」: app/companion/voice.py と router の /device/voices・/device/voice・/device/voice/sample。 目的: - 既定（空）は今までどおり Models の TTS の声・速さ。選んだ声・速さはその機器だけに効き、ほかの機器・全体の TTS 設定（speech-engines.json）・アシスタントは変わらない。 - 選べるのは Models の TTS と同じ声の一覧（F1〜F5・M1〜M5）・速さの範囲（0.7〜2.0）だけ。外れたものは 422 で何も変わらない。空/0 で既定へ戻る。 - 試聴は保存せずに選ぶ前の声で試しの文を合成する（省いた方は今の選択）。 - その声で合成できない（Supertonic が失敗した等）ときは全体の既定の声・速さで合成し直して止めない。 - 選択の変更は監査に残る。画面（Cookie）からも持ち主が同じ検証で選べる。 評価: Supertonic の合成は模擬（呼ばれた声・速さを記録）。本番の TTS は呼ばない。 対象: route:companion-device-api, route:ui-api-companion, file:backend/app/companion/voice.py, file:backend/app/companion/talk.py 根拠: 2026-12-05 利用者「Supertonic3 のボイス設定もウォッチから変えられるように。設定はウォッチだけ。ControlDeck などは元の設定を維持」。
+
+- `test_default_list_matches_models_tts_and_synthesis_is_unchanged`
+- `test_choice_applies_to_that_device_only_and_global_settings_stay`
+- `test_spoken_reply_uses_device_voice_but_other_synthesis_does_not`
+- `test_out_of_list_voice_and_out_of_range_speed_are_422`
+- `test_partial_update_and_reset`
+- `test_sample_tries_candidate_without_saving`
+- `test_missing_voice_falls_back_to_the_default_voice`
+- `test_stale_stored_voice_is_ignored`
+- `test_change_is_audited_and_screen_can_set_it`
 
 ### backend/tests/test_compression.py
 
@@ -7240,6 +7254,12 @@
 
 - picks the LLM per companion device without overflow
 
+### frontend/e2e/companion-voice.spec.ts
+
+目的: 目的: 設定 › アカウント › コンパニオン機器の行で、その機器だけの「読み上げの声」と速さを選べ、試聴できる。PC 幅と 320px で崩れない。 評価: 実在の機器（API で組み付け）の行に声・速さの選択と試聴ボタンが出て、選ぶと PUT /companion/devices/{id}/voice に声・速さが飛び、 試聴は既存の POST /speech/tts へ選んだ声・速さで飛ぶ。横にはみ出さない。一覧・保存・合成は模擬（本番の TTS は呼ばない）。 対象: route:ui-api-companion, file:frontend/src/features/settings/CompanionSettings.tsx, file:frontend/e2e/companion-voice.spec.ts
+
+- picks the reading voice per companion device without overflow
+
 ### frontend/e2e/dev-workspace-settings.spec.ts
 
 目的: 目的: 設定 → 機能ごとの AI → 開発（OpenCode）（前の名前: 開発（作業場））に、役割の要約・隔離・ディスクの下限が出て、編集が既存の API（workflow・settings）へ届くこと。 根拠: 開発の設定が OpenCode 画面・AI アシスタントに散らばっていたので 1 か所に集めた（ROADMAP U10）。新しい設定値は持たない。
@@ -8331,7 +8351,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 623・試験 5204・目的の未記入 2（ラベル無しの従来の説明 182・対象を書いていない 409）
+- 試験ファイル 625・試験 5214・目的の未記入 2（ラベル無しの従来の説明 183・対象を書いていない 409）
 - 対象が消えた試験（統廃合の候補）: 32 件
 
   - `backend/tests/test_commander_team_defaults.py`: `api:PUT /commander/settings/team-default-values`（api の一覧に無い（消えた・改名した））
@@ -8377,9 +8397,9 @@
 | `app-studio` | 4 | 1 |
 | `apps` | 8 | 5 |
 | `assistant` | 6 | 45 |
-| `auth-access` | 16 | 50 |
+| `auth-access` | 16 | 51 |
 | `board` | 0 | 4 |
-| `companion` | 0 | 4 |
+| `companion` | 0 | 5 |
 | `diagnostics` | 3 | 13 |
 | `features-registry` | 10 | 19 |
 | `files` | 2 | 6 |
@@ -8398,11 +8418,11 @@
 | `project-lab` | 5 | 15 |
 | `remote` | 2 | 3 |
 | `route-map` | 0 | 1 |
-| `self-update` | 4 | 97 |
+| `self-update` | 4 | 98 |
 | `settings` | 2 | 15 |
 | `shell` | 3 | 1 |
 | `skills` | 1 | 8 |
-| `speech` | 1 | 2 |
+| `speech` | 1 | 3 |
 | `system` | 4 | 11 |
 | `terminal` | 9 | 10 |
 | `web-egress` | 0 | 10 |
@@ -8414,12 +8434,12 @@
 
 - 0.83 `backend/tests/test_patent_pages.py` ↔ `backend/tests/test_public_standards.py`（評価が近い 0.78 / 同じ機能（推定）: feature:knowledge）
 - 0.82 `frontend/e2e/workflow-durable-cache.spec.ts` ↔ `frontend/e2e/workflow-durable-state.spec.ts`（目的が近い 0.67 / 同じ対象: feature:workflows）
+- 0.80 `frontend/e2e/companion-model.spec.ts` ↔ `frontend/e2e/companion-voice.spec.ts`（目的が近い 0.65 / 同じ対象: file:frontend/src/features/settings/CompanionSettings.tsx, route:ui-api-companion）
+- 0.69 `backend/tests/test_companion_model.py` ↔ `backend/tests/test_companion_voice.py`（目的が近い 0.54 / 同じ対象: file:backend/app/companion/talk.py, route:companion-device-api, route:ui-api-companion）
 - 0.56 `backend/tests/test_skill_scan.py` ↔ `backend/tests/test_skill_sources.py`（目的が近い 0.51 / 同じ機能（推定）: feature:skills）
 - 0.53 `backend/tests/test_opencode_tui_resume.py` ↔ `frontend/e2e/opencode-resume.spec.ts`（目的が近い 0.48 / 同じ機能（推定）: feature:opencode）
 - 0.50 `backend/tests/test_news.py` ↔ `backend/tests/test_news_channels.py`（目的が近い 0.45 / 同じ機能（推定）: feature:news）
 - 0.50 `frontend/e2e/workflow-durable-cache.spec.ts` ↔ `frontend/e2e/workflow-durable-queue.spec.ts`（目的が近い 0.35 / 同じ対象: feature:workflows）
 - 0.50 `backend/tests/test_knowledge_links.py` ↔ `backend/tests/test_knowledge_map.py`（目的が近い 0.45 / 同じ機能（推定）: feature:knowledge）
 - 0.47 `frontend/e2e/knowledge-essence.spec.ts` ↔ `frontend/e2e/knowledge-map.spec.ts`（目的が近い 0.41 / 同じ機能（推定）: feature:knowledge）
-- 0.46 `backend/tests/test_workflow_resilience.py` ↔ `frontend/e2e/workflow-resilience.spec.ts`（目的が近い 0.31 / 同じ対象: feature:workflows）
-- 0.46 `frontend/e2e/workflow-durable-queue.spec.ts` ↔ `frontend/e2e/workflow-durable-state.spec.ts`（目的が近い 0.31 / 同じ対象: feature:workflows）
 
