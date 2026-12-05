@@ -316,7 +316,8 @@ async def csrf_protect(request: Request, call_next):
     #   /hooks/ 外部 Webhook（トークンで保護）
     #   /llm/   OpenAI互換ゲートウェイ（Bearer APIキーで保護。標準クライアントは
     #           独自ヘッダーを付けられず、Cookieも持たないためCSRFの前提が成立しない）
-    csrf_exempt = (f"{API}/hooks/", f"{API}/llm/", f"{API}/addon-runtime/")
+    #   /companion/device/ コンパニオン機器（Bearer の機器の鍵。Cookie を読まない。画面側 /companion/ は対象のまま）
+    csrf_exempt = (f"{API}/hooks/", f"{API}/llm/", f"{API}/addon-runtime/", f"{API}/companion/device/")
     if request.url.path.startswith("/api/") and request.method in {"POST", "PUT", "PATCH", "DELETE"}:
         if not request.url.path.startswith(csrf_exempt) and request.headers.get("x-requested-with") != "ControlDeck":
             return JSONResponse(status_code=403, content={"detail": "CSRF チェックに失敗しました"})
@@ -400,6 +401,7 @@ from app.workflows.hooks_router import router as hooks_router  # noqa: E402
 from app.workflows.chat_persist import router as chat_persist_router  # noqa: E402
 from app.workflows.asr import router as chat_asr_router  # noqa: E402
 from app.speech.router import router as speech_router  # noqa: E402
+from app.companion.router import router as companion_router  # noqa: E402
 from app.jobs.router import router as jobs_router  # noqa: E402
 from app.models_mgmt.gateway import router as llm_gateway_router
 from app.models_mgmt.router import router as models_router  # noqa: E402
@@ -470,6 +472,7 @@ app.include_router(chat_router, prefix=API)
 app.include_router(chat_persist_router, prefix=API)
 app.include_router(chat_asr_router, prefix=API)
 app.include_router(speech_router, prefix=API)
+app.include_router(companion_router, prefix=API)  # コンパニオン機器（M5Stack StopWatch）。機器側は Bearer の鍵
 app.include_router(hooks_router, prefix=API)
 app.include_router(jobs_router, prefix=API)
 app.include_router(models_router, prefix=API)
