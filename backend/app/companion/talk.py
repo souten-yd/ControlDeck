@@ -131,17 +131,28 @@ def tts_ready() -> bool:
     return supertonic.ready()
 
 
-async def synthesize_pcm(text: str) -> bytes:
-    """区切り 1 つを 24 kHz・16 bit・モノラルの生 PCM にする（機器がそのまま鳴らす）。"""
+async def synthesize_pcm(text: str, device_id: str | None = None, *, voice: str | None = None, speed: float | None = None) -> bytes:
+    """区切り 1 つを 24 kHz・16 bit・モノラルの生 PCM にする（機器がそのまま鳴らす）。
+
+    device_id があれば、その機器だけの声・速さ（companion/voice.py）で合成する。voice・speed を直接渡すと試聴用（保存前の候補）。
+    機器の声で失敗したら（その声が無い・Supertonic が落ちた等）、全体の既定の声・速さで合成し直して会話を止めない。"""
+    from app.companion import voice as device_voice
     from app.speech import settings, supertonic
 
     chosen = settings.load()
     lang = str(chosen["tts_language"])
     if lang == "auto":
         lang = "ja" if _JA.search(text) else "en"
+    own_voice, own_speed = (voice, speed) if voice or speed else await asyncio.to_thread(device_voice.effective, device_id)
+    steps = int(chosen["tts_steps"])
     try:
-        wav = await supertonic.synthesize(text, voice=str(chosen["tts_voice"]), lang=lang,
-                                          speed=float(chosen["tts_speed"]), steps=int(chosen["tts_steps"]))
+        try:
+            wav = await supertonic.synthesize(text, voice=own_voice or str(chosen["tts_voice"]), lang=lang,
+                                              speed=own_speed or float(chosen["tts_speed"]), steps=steps)
+        except (ValueError, supertonic.SupertonicError):
+            if not (own_voice or own_speed):
+                raise
+            wav = await supertonic.synthesize(text, voice=str(chosen["tts_voice"]), lang=lang, speed=float(chosen["tts_speed"]), steps=steps)
     except (ValueError, supertonic.SupertonicError) as exc:
         raise HTTPException(status_code=502, detail="音声合成に失敗しました") from exc
     ffmpeg = shutil.which("ffmpeg")
@@ -449,7 +460,7 @@ def _start(entry: dict, index: int) -> asyncio.Task | None:
         return None
     task = entry["tasks"].get(index)
     if task is None:
-        task = asyncio.get_running_loop().create_task(synthesize_pcm(entry["chunks"][index]))
+        task = asyncio.get_running_loop().create_task(synthesize_pcm(entry["chunks"][index], entry["device"]))
         entry["tasks"][index] = task
     return task
 

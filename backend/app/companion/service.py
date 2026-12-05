@@ -131,7 +131,7 @@ def device_out(d: CompanionDevice) -> dict:
     state = "revoked" if d.revoked_at else "expired" if expires <= _now() else "active"
     return {"id": d.id, "name": d.name, "kind": d.kind, "state": state, "created_at": d.created_at.isoformat(),
             "expires_at": expires.isoformat(), "last_seen_at": d.last_seen_at.isoformat() if d.last_seen_at else "",
-            "last_ip": d.last_ip, "firmware": d.firmware, "model": d.model or "", "update_requested": d.update_requested_at is not None}
+            "last_ip": d.last_ip, "firmware": d.firmware, "model": d.model or "", "voice": d.voice or "", "speech_rate": float(d.speech_rate or 0.0), "update_requested": d.update_requested_at is not None}
 
 
 def revoke(db: Session, user: User, device_id: str, request: Request | None = None) -> None:

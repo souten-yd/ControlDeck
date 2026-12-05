@@ -5,13 +5,18 @@
 import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "../../api/client";
+import { synthesizeSpeech } from "../../api/speech";
 import { useToasts } from "../../stores";
+
+const fieldCls = "min-h-11 max-w-full rounded-xl border border-zinc-300 bg-white px-2 text-sm text-zinc-900 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100";
 
 interface Device {
   id: string; name: string; state: "active" | "expired" | "revoked"; created_at: string; expires_at: string;
-  last_seen_at: string; last_ip: string; firmware: string; model: string; update_requested: boolean;
+  last_seen_at: string; last_ip: string; firmware: string; model: string; voice: string; speech_rate: number; update_requested: boolean;
 }
 interface ModelChoice { id: string; name: string; where: "local" | "cloud"; hint: string }
+interface VoiceChoice { id: string; name: string; gender: string }
+interface VoiceList { voices: VoiceChoice[]; speed: { min: number; max: number; default: number; steps: number[] } }
 interface DiagSummary {
   fw?: string; uptime_s?: number; reset?: string; battery_pct?: number; battery_mv?: number; charging?: boolean;
   rssi?: number; wifi_fail?: number; heap_free?: number; psram_free?: number; ota?: string; received_at?: string;
@@ -107,6 +112,24 @@ export function CompanionSettings() {
     onError: (e) => show(e instanceof Error ? e.message : "LLM を変えられませんでした", "error"),
   });
   const choices = models.data?.models ?? [];
+  const voices = useQuery({ queryKey: ["companion-voices"], queryFn: () => api<VoiceList>("/companion/voices"), staleTime: 60000 });
+  const setVoice = useMutation({
+    mutationFn: (v: { id: string; voice?: string; speed?: number }) =>
+      api(`/companion/devices/${v.id}/voice`, { method: "PUT", json: { voice: v.voice, speed: v.speed } }),
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ["companion-devices"] }); show("この機器の読み上げの声を変えました（ControlDeck の設定は変わりません）"); },
+    onError: (e) => show(e instanceof Error ? e.message : "声を変えられませんでした", "error"),
+  });
+  const sample = useMutation({
+    // 試聴は既存の TTS（POST /speech/tts・Models の TTS と同じ合成）。選んだ声・速さ（空は既定）で鳴らす
+    mutationFn: async (d: Device) => {
+      const blob = await synthesizeSpeech({ text: "この声で話します。", lang: "ja", voice: d.voice || undefined, speed: d.speech_rate || undefined });
+      const url = URL.createObjectURL(blob);
+      const audio = new Audio(url);
+      audio.onended = () => URL.revokeObjectURL(url);
+      await audio.play();
+    },
+    onError: (e) => show(e instanceof Error ? e.message : "試聴できませんでした", "error"),
+  });
   const newer = (a: string, b: string) => {
     const x = a.split(".").map(Number), y = b.split(".").map(Number);
     for (let i = 0; i < 3; i++) if ((x[i] ?? 0) !== (y[i] ?? 0)) return (x[i] ?? 0) > (y[i] ?? 0);
@@ -150,6 +173,25 @@ export function CompanionSettings() {
                       {choices.map((c) => <option key={c.id} value={c.id}>{c.name}（{c.where === "cloud" ? "クラウド・外へ出ます" : "手元"}）</option>)}
                     </select>
                   </label>
+                )}
+                {d.state === "active" && voices.data && (
+                  <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-zinc-500" data-companion-voice-row={d.id}>
+                    <span>読み上げの声（この機器だけ）</span>
+                    <select value={voices.data.voices.some((v) => v.id === d.voice) ? d.voice : ""} data-companion-voice={d.id} aria-label="読み上げの声"
+                      onChange={(e) => setVoice.mutate({ id: d.id, voice: e.target.value })} disabled={setVoice.isPending}
+                      className={fieldCls}>
+                      {voices.data.voices.map((v) => <option key={v.id} value={v.id}>{v.name}</option>)}
+                    </select>
+                    <select value={String(d.speech_rate || 0)} data-companion-speed={d.id} aria-label="読み上げの速さ"
+                      onChange={(e) => setVoice.mutate({ id: d.id, speed: Number(e.target.value) })} disabled={setVoice.isPending}
+                      className={fieldCls}>
+                      <option value="0">速さ: 既定（{voices.data.speed.default}）</option>
+                      {[...new Set([...voices.data.speed.steps, ...(d.speech_rate ? [d.speech_rate] : [])])].sort((a, b) => a - b)
+                        .map((n) => <option key={n} value={String(n)}>速さ {n}</option>)}
+                    </select>
+                    <button type="button" data-companion-voice-sample={d.id} onClick={() => sample.mutate(d)} disabled={sample.isPending}
+                      className="min-h-11 rounded-xl border border-zinc-300 px-3 text-xs dark:border-zinc-700">試聴</button>
+                  </div>
                 )}
               </div>
               {d.state === "active" && (
