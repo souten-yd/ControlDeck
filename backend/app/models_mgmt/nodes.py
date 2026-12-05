@@ -59,6 +59,7 @@ MAX_NODES = 16
 _ID_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,30}$")
 _TAILSCALE_V4 = ipaddress.ip_network("100.64.0.0/10")
 _TAILSCALE_V6 = ipaddress.ip_network("fd7a:115c:a1e0::/48")
+INFER_ROLES = ("embedding", "reranker", "asr", "tts")
 BUSY_CODES = ("node_busy", "node_aborted", "busy", "gaming")
 
 _lock = threading.RLock()
@@ -727,6 +728,7 @@ async def probe(node: dict) -> dict:
             if extra not in ids:
                 ids.append(extra)               # 置いてある（まだ読み込んでいない）モデルも「持っている」
         _remember_models(node["id"], sorted(set(ids)))
+        _remember_infer(node["id"], await _probe_infer(node, base, headers))
         result.update(ok=True, models=ids)
         return result
     if m_status == 0 and m_body == PIN_MISMATCH:
@@ -737,6 +739,56 @@ async def probe(node: dict) -> dict:
     report_failure(node, error)
     result["error"] = error
     return result
+
+
+async def _probe_infer(node: dict, base: str, headers: dict) -> dict[str, dict]:
+    """ノードの埋め込み・reranker・音声認識・音声合成（/v1/models?kind=infer。ControlDeck のゲートウェイが返す）。
+    返さないノード（llama-server など）は空。失敗してもチャットの健康確認には影響させない。"""
+    try:
+        async with http_client(node, base) as client:
+            status, body, _ = await _get(client, base + "/models?kind=infer", headers, PROBE_TIMEOUT)
+    except Exception:  # noqa: BLE001
+        return {}
+    if status != 200 or not isinstance(body, dict) or not isinstance(body.get("data"), list):
+        return {}
+    out: dict[str, dict] = {}
+    for item in body["data"]:
+        if isinstance(item, dict) and item.get("id") and item.get("role") in INFER_ROLES:
+            out[str(item["id"])] = {"role": item["role"], "dim": int(item.get("dim") or 0)}
+    return out
+
+
+def _remember_infer(node_id: str, models: dict[str, dict]) -> None:
+    with _lock:
+        data = _load()
+        for node in data["nodes"]:
+            if node["id"] == node_id:
+                if (node.get("infer_models") or {}) != models:
+                    node["infer_models"] = models
+                    _save(data)
+                return
+
+
+def nodes_serving_role(model: str, role: str) -> list[dict]:
+    """埋め込み・reranker・音声認識・音声合成（role）としてそのモデルを持つ有効なノード。"""
+    return [n for n in list_nodes() if n.get("enabled", True)
+            and (n.get("infer_models") or {}).get(model, {}).get("role") == role]
+
+
+def node_dim(node: dict, model: str) -> int:
+    """ノードが申告する埋め込みの次元（0 = 不明）。"""
+    return int((node.get("infer_models") or {}).get(model, {}).get("dim") or 0)
+
+
+def first_serving_role(role: str, *, hand_only: bool) -> tuple[str, dict] | None:
+    """その役の最初のモデル名とノード（使える手元のノード優先。守る資料は hand_only）。"""
+    for node in list_nodes():
+        if not node.get("enabled", True) or not is_available(node) or (hand_only and not is_hand(node)):
+            continue
+        for mid, info in sorted((node.get("infer_models") or {}).items()):
+            if info.get("role") == role:
+                return mid, node
+    return None
 
 
 def _remember_models(node_id: str, models: list[str]) -> None:

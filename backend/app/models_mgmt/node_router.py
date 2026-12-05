@@ -88,6 +88,12 @@ def _remote_candidate(node: dict, model: str) -> Candidate:
                      0.0 if loaded else cost, nodes.is_hand(node))
 
 
+def _remote_role_candidate(node: dict) -> Candidate:
+    st = nodes.state(node["id"])
+    free = nodes.slots_total(node) - nodes.slots_busy(node)
+    return Candidate(node["id"], node, True, max(1, free), st.stat.ema or 0.0, st.switching, 0.0, nodes.is_hand(node))
+
+
 def order(cands: list[Candidate], *, model: str, intent: str, chat_main: str) -> list[Candidate]:
     """候補の並べ替え（上の docstring の順）。"""
     loaded_free = any(c.loaded and c.free > 0 for c in cands)
@@ -162,17 +168,40 @@ def decisions() -> list[dict]:
     return list(_decisions)[-20:]
 
 
-def plan_sync(model: str, intent: str, confidential: bool, data_class: str = "") -> list[Candidate] | None:
+def _local_role_candidate(model: str, role: str) -> Candidate | None:
+    """埋め込み・reranker・音声認識・音声合成の、この機械の候補。"""
+    if role == "llm":
+        return _local_candidate(model)
+    from app.models_mgmt import gateway_infer
+
+    state = gateway_infer.local_state(model, role)
+    if state is None:
+        return None
+    loaded, slots = state
+    return Candidate(nodes.LOCAL_ID, None, loaded, slots, 0.0, False, 0.0 if loaded else LOCAL_SWITCH_COST_MS, True)
+
+
+def plan_sync(model: str, intent: str, confidential: bool, data_class: str = "", *,
+              role: str = "llm", expect_dim: int = 0) -> list[Candidate] | None:
     """振り分けの候補（順に試す）。None = ノードが関わらない（従来どおりこの機械へ）。守る資料で使える手元が無ければ HTTPException。
     data_class は要求が名乗る資料の区分。Pod のノードとお任せで作った endpoint は、送ってよい区分（public・open・dev）を名乗る要求にだけ振る
     （区分が分からない要求は RunPod へ回さない）。"""
-    if not model or model == "auto":
+    if role == "llm" and (not model or model == "auto"):
         return None
-    serving = nodes.nodes_serving(model)
-    local = _local_candidate(model)
+    serving = nodes.nodes_serving(model) if role == "llm" else nodes.nodes_serving_role(model, role)
+    local = _local_role_candidate(model, role)
     if not serving:
         return None
-    cands = [_remote_candidate(n, model) for n in serving if nodes.is_available(n)]
+    if role == "embedding" and expect_dim:
+        # 次元の違うノードへは振らない（索引のベクトルが壊れる）。申告が無い（0）ものは返ってきた長さで確かめる
+        same = [n for n in serving if nodes.node_dim(n, model) in (0, expect_dim)]
+        if not same and local is None:
+            raise HTTPException(status_code=409, detail=f"埋め込み {model} の次元が違うノードしかありません（{expect_dim} 次元が要ります）")
+        serving = same
+        if not serving:
+            return None
+    cands = [_remote_candidate(n, model) if role == "llm" else _remote_role_candidate(n)
+             for n in serving if nodes.is_available(n)]
     excluded_unhealthy = len(serving) - len(cands)
     class_blocked = False
     if confidential:
@@ -399,6 +428,75 @@ async def _relay(node: dict, payload: dict):
         if not handed_over:
             st.inflight = max(0, st.inflight - 1)
             await client.aclose()
+
+
+@dataclass
+class RawResult:
+    status: int
+    content: bytes
+    media_type: str
+
+
+async def _relay_raw(node: dict, path: str, *, json_body: Any = None, data: dict | None = None,
+                     files: dict | None = None, check=None) -> RawResult:
+    """埋め込み・rerank・音声の 1 回きりの中継（ストリームなし。応答の本文はそのまま返す）。使えなければ _Retry。
+    check(RawResult) が False なら（次元が違うなど）その候補は使わない。"""
+    managed = bool(node.get("provider"))
+    try:
+        if managed:
+            from app.models_mgmt import runpod
+
+            base = runpod.node_base_url(node)
+        else:
+            base = nodes.normalize_url(node["base_url"])
+    except ValueError as exc:
+        nodes.report_failure(node, str(exc))
+        raise _Retry from exc
+    st = nodes.state(node["id"])
+    started = time.monotonic()
+    client = nodes.http_client(node, base, timeout=httpx.Timeout(600, connect=10))
+    st.inflight += 1
+    try:
+        try:
+            response = await client.post(base + path, headers=nodes.auth_headers(node), json=json_body, data=data, files=files)
+        except httpx.HTTPError as exc:
+            nodes.note_connect_error(node, exc)
+            raise _Retry from exc
+        body = _json_or_none(response.content) if response.headers.get("content-type", "").startswith("application/json") else None
+        reason = nodes.is_busy_error(response.status_code, body, response.headers)
+        if reason and not managed:
+            nodes.report_busy(node, reason)
+            raise _Retry
+        if response.status_code >= 500:
+            nodes.report_failure(node, f"HTTP {response.status_code}")
+            raise _Retry
+        result = RawResult(response.status_code, response.content, response.headers.get("content-type", "application/json"))
+        if response.status_code < 400 and check is not None and not check(result):
+            raise _Retry
+        nodes.report_success(node, (time.monotonic() - started) * 1000, response.status_code)
+        return result
+    finally:
+        st.inflight = max(0, st.inflight - 1)
+        await client.aclose()
+
+
+async def dispatch_raw(model: str, ordered: list[Candidate], path: str, *, confidential: bool, **kwargs) -> RawResult | None:
+    """dispatch の 1 回きり版。この機械の番になったら None（呼び出し側がこの機械の処理へ進む）。全部だめなら 503。"""
+    for cand in ordered:
+        if cand.node is None:
+            _record(model=model, chosen=nodes.LOCAL_ID, confidential=confidential, path=path)
+            return None
+        try:
+            result = await _relay_raw(cand.node, path, **kwargs)
+        except _Retry:
+            _record(model=model, skipped=cand.id, confidential=confidential, path=path)
+            continue
+        nodes.state(cand.id).chosen += 1
+        _record(model=model, chosen=cand.id, confidential=confidential, path=path)
+        return result
+    detail = ("守る資料の仕事を受けられる手元のノードが落ちています（クラウドへは回しません）" if confidential
+              else f"モデル {model} を持つノードが全部使えません")
+    raise HTTPException(status_code=503, detail=detail, headers={"Retry-After": "30"})
 
 
 def snapshot() -> dict:
