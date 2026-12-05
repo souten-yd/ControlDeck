@@ -27,6 +27,7 @@ export function RunpodSummaryCard() {
     onSuccess: (r) => { show(`止めました（Pod ${r.stopped.length} 個・endpoint ${r.scaled_down.length} 個）。お任せも切りました`); refresh(); },
     onError: fail,
   });
+  const engines = useMutation({ mutationFn: (on: boolean) => saveRunpodSettings({ engines_enabled: on }), onSuccess: refresh, onError: fail });
   const auto = useMutation({ mutationFn: (on: boolean) => saveRunpodSettings({ auto_enabled: on }), onSuccess: refresh, onError: fail });
   if (!data || !data.configured) return null;
   const running = data.pods.filter((p) => !["EXITED", "TERMINATED"].includes(p.status));
@@ -52,6 +53,8 @@ export function RunpodSummaryCard() {
       </ul>
       <div className="mt-3"><SwitchRow label="お任せを使う" hint="切ると ControlDeck は RunPod の物を自動では作りません（手元の GPU だけ）" checked={data.settings.auto_enabled !== false}
         onChange={(v) => auto.mutate(v)} ariaLabel="お任せを使う" /></div>
+      <div className="mt-3"><SwitchRow label="エンジン（Strata）を使う（試作）" hint="大きなモデルを GPU 1 枚＋RAM で動かす行を使えるようにします。既定は使いません。重みを置くボリュームは消すまで課金が続きます"
+        checked={data.settings.engines_enabled === true} onChange={(v) => engines.mutate(v)} ariaLabel="エンジンを使う" /></div>
       <div className="mt-3">
         <button type="button" data-runpod-emergency className={`${btn} bg-red-600 text-white`} disabled={stopAll.isPending}
           onClick={() => { if (window.confirm("ControlDeck の Pod を全部止め、endpoint の worker を 0 にして、お任せを切ります。よろしいですか？")) stopAll.mutate(); }}>全部止める</button>

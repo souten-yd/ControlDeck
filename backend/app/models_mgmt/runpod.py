@@ -120,12 +120,14 @@ def settings() -> dict:
         "delete_stopped_after_h": int(_num(data.get("delete_stopped_after_h"), 0, 720, DEFAULT_DELETE_STOPPED_H)
                                       if data.get("delete_stopped_after_h") is not None else DEFAULT_DELETE_STOPPED_H),
         "auto_enabled": bool(data.get("auto_enabled", True)),
+        "engines_enabled": bool(data.get("engines_enabled", False)),      # Strata・Maya の行（試作・既定は使わない）
     }
 
 
 def update_settings(*, api_key_value: str | None = None, clear_key: bool = False, daily_limit_usd: Any = "keep",
                     idle_stop_min: Any = None, cold_start_wait_s: Any = None, max_pods: Any = None,
-                    delete_stopped_after_h: Any = None, auto_enabled: Any = None) -> tuple[dict, list[str]]:
+                    delete_stopped_after_h: Any = None, auto_enabled: Any = None,
+                    engines_enabled: Any = None) -> tuple[dict, list[str]]:
     """設定を更新する。変えた項目の名前を返す（鍵の値は返さない・残さない）。"""
     from app.security.crypto import encrypt_text
 
@@ -165,6 +167,9 @@ def update_settings(*, api_key_value: str | None = None, clear_key: bool = False
         if auto_enabled is not None:
             data["auto_enabled"] = bool(auto_enabled)
             changed.append("auto_enabled")
+        if engines_enabled is not None:
+            data["engines_enabled"] = bool(engines_enabled)
+            changed.append("engines_enabled")
         _save(data)
     if "key" in changed:
         _spend.update(at=0.0)
