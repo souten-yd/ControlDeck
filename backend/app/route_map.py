@@ -206,7 +206,7 @@ ROUTES: tuple[Route, ...] = (
           _o("companion/router.py", "companion/service.py", "companion/talk.py"), "assistant",
           "機器の鍵（Bearer）は /companion/device/* だけ。会話・設定・ファイル・端末の API は Cookie のセッションしか見ないので通らない。"
           "機器の会話は機器ごとに 1 つで、道具・資料検索・Web・OpenCode を使わない（守る資料へ触れる道が無い）。行き先は offline.local_target でローカルに限る。"
-          "秘密の印が付いた会話は機器へ返さず新しい会話へ替える。監査は機器ごと（話した内容は入れず長さだけ）"),
+          "秘密の印が付いた会話も機器へ返し続けてよい（利用者 2026-12-05。行き先は常にローカルの LLM だけ）。診断（diag.py。機器ごとに直近 50 件）と画面の写し（PNG 1 枚）は data/companion の中だけで、読めるのは管理者の Cookie の API（read_device 1 つ）。ファームウェア（OTA）は data/companion/firmware から機器の鍵で配る（sha256 つき）。監査は機器ごと（話した内容は入れず長さだけ）"),
     Route("ui-api-workflows", "frontend", "workflows", "api", "Workflow・フロー App・Project Lab の編集と実行", ("auth", "audit"),
           _o("workflows/router.py", "flow_app/router.py", "project_lab/router.py"), "ui"),
     Route("ui-api-knowledge", "frontend", "knowledge", "api", "ナレッジ・特許・規格・メモリの検索と管理", ("auth", "confidential"),

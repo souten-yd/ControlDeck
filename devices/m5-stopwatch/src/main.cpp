@@ -1,12 +1,21 @@
 // ControlDeck コンパニオン（M5Stack StopWatch / C152）。
 // 待ち受け（時刻・要対応）→ 押して話す → 返事の表示と読み上げ。設計: docs/design-companion-stopwatch.md
 #include <M5Unified.h>
+#include <ArduinoJson.h>
+#include <WiFi.h>
+#include <esp_core_dump.h>
+#include <esp_ota_ops.h>
+#include <esp_system.h>
 #include <sys/time.h>
 #include <time.h>
 #include <vector>
 #include "net.h"
 #include "portal.h"
 #include "store.h"
+
+// OTA の巻き戻し: Arduino の既定は起動直後に「正常」と印を付けてしまうので、自分で印を付ける（下の validateOta）。
+// 新しい面が起動して印を付ける前に再起動（クラッシュ・電源断・ウォッチドッグ）すると、ブートローダーが前の面へ戻す。
+bool verifyRollbackLater() { return true; }
 
 namespace {
 constexpr int W = 466, CX = 233, CY = 233;
@@ -31,6 +40,70 @@ bool historyLoaded = false, screenOn = true, dimmed = false;
 uint32_t lastActive = 0, lastStatusAt = 0, lastNetUse = 0, lastDraw = 0;
 int connState = 0;  // 0 未確認 1 良好 2 失敗 3 鍵が無効
 bool talkRequestedByButton = false;
+bool pendingVerify = false;   // OTA で入った版が、まだ「正常」と確かめられていない
+String otaFailedVersion;
+
+// ---- 診断（ControlDeck へ状態の更新のついでに送る。docs/design-companion-stopwatch.md 8 章）
+struct ErrEntry {
+  uint32_t t;
+  char m[80];
+};
+ErrEntry errRing[50];
+int errCount = 0;           // 入れた総数（リングは古いものから上書き）
+struct DiagState {
+  uint32_t wifiConnectMs = 0;
+  int wifiFail = 0;
+  uint32_t recMs = 0;
+  int recPeak = 0;
+  int recSent = -1;         // -1 まだ / 0 失敗 / 1 成功
+  int playOk = -1;
+  int playChunksOk = 0, playChunksTotal = 0;
+  String ota = "none";
+  String panicJson;         // 起動時に読んだ前回のクラッシュの要約（送ったら消す）
+} dg;
+bool shotPending = false;
+
+void logErr(const String &text) {
+  ErrEntry &e = errRing[errCount % 50];
+  e.t = millis() / 1000;
+  strlcpy(e.m, text.c_str(), sizeof(e.m));
+  errCount++;
+}
+
+const char *resetName() {
+  switch (esp_reset_reason()) {
+    case ESP_RST_POWERON: return "poweron";
+    case ESP_RST_SW: return "software";
+    case ESP_RST_PANIC: return "panic";
+    case ESP_RST_INT_WDT: return "int_wdt";
+    case ESP_RST_TASK_WDT: return "task_wdt";
+    case ESP_RST_WDT: return "wdt";
+    case ESP_RST_DEEPSLEEP: return "deepsleep";
+    case ESP_RST_BROWNOUT: return "brownout";
+    default: return "other";
+  }
+}
+
+void readCoredump() {
+  if (esp_core_dump_image_check() != ESP_OK) return;
+  auto *sum = (esp_core_dump_summary_t *)calloc(1, sizeof(esp_core_dump_summary_t));
+  if (!sum) return;
+  if (esp_core_dump_get_summary(sum) == ESP_OK) {
+    JsonDocument d;
+    d["task"] = (const char *)sum->exc_task;
+    char pc[12];
+    snprintf(pc, sizeof(pc), "0x%08x", (unsigned)sum->exc_pc);
+    d["pc"] = pc;
+    JsonArray bt = d["bt"].to<JsonArray>();
+    for (uint32_t i = 0; i < sum->exc_bt_info.depth && i < 12; i++) {
+      char a[12];
+      snprintf(a, sizeof(a), "0x%08x", (unsigned)sum->exc_bt_info.bt[i]);
+      bt.add(a);
+    }
+    serializeJson(d, dg.panicJson);
+  }
+  free(sum);
+}      // 失敗した版は、再起動か「更新する」まで繰り返さない
 
 const uint16_t C_BG = 0x0000, C_FG = 0xFFFF, C_DIM = 0x7BEF, C_ACCENT = 0x07FF, C_WARN = 0xFD20, C_ERR = 0xF800, C_OK = 0x07E0;
 
@@ -301,6 +374,7 @@ void powerTick() {
 // ---------------------------------------------------------------- 返事・履歴
 
 void addMsg(const String &role, const String &text) {
+  if (role == "error") logErr(text);
   if (msgCount == MAX_MSGS) {
     for (int i = 1; i < MAX_MSGS; i++) msgs[i - 1] = msgs[i];
     msgCount--;
@@ -324,10 +398,125 @@ void buzz(int ms, int level = 160) {
 bool ensureNet(uint32_t timeoutMs) {
   setCpuFrequencyMhz(240);
   lastNetUse = millis();
+  uint32_t began = millis();
   net::wifiBegin(cfg);
   bool ok = net::wifiWait(timeoutMs);
+  if (ok) dg.wifiConnectMs = millis() - began;
+  else dg.wifiFail++;
   lastNetUse = millis();
   return ok;
+}
+
+void detectPendingVerify() {
+  esp_ota_img_states_t state;
+  if (esp_ota_get_state_partition(esp_ota_get_running_partition(), &state) == ESP_OK && state == ESP_OTA_IMG_PENDING_VERIFY)
+    pendingVerify = true;
+}
+
+// 動いて ControlDeck と話せた（または 60 秒落ちずに動いた）ら、この版を正常とする。以後は巻き戻らない
+void validateOta() {
+  if (!pendingVerify) return;
+  esp_ota_mark_app_valid_cancel_rollback();
+  pendingVerify = false;
+}
+
+void otaProgress(float f) {
+  static uint32_t at = 0;
+  if (millis() - at < 250) return;
+  at = millis();
+  drawBanner("更新しています", "電源を切らないでください", C_WARN, f);
+}
+
+// 新しい版があれば入れる。条件: 充電中か電池 50% 以上（画面の「更新する」を押したときは 20% 以上か充電中）
+void maybeUpdate(const net::FwOffer &o) {
+  if (!o.available) return;
+  if (o.version == otaFailedVersion && !o.force) return;
+  int batt = M5.Power.getBatteryLevel();
+  bool charging = M5.Power.isCharging();
+  bool allowed = o.force ? (charging || batt >= 20) : (charging || batt >= 50);
+  if (!allowed) return;
+  wake();
+  drawBanner("更新しています", o.version.c_str(), C_WARN, 0);
+  String err;
+  dg.ota = "downloading " + o.version;
+  if (net::downloadFirmware(cfg, o, otaProgress, err)) {
+    dg.ota = "installed " + o.version;
+    drawBanner("更新しました", "再起動します", C_OK);
+    delay(1200);
+    ESP.restart();   // 新しい面が起動し、正常と確かめられなければ前の面へ戻る
+  }
+  otaFailedVersion = o.version;
+  dg.ota = "failed " + o.version;
+  addMsg("error", "更新に失敗しました: " + err);
+}
+
+// 画面の写し: 画面は必ず `cv`（スプライト）を経由して出すので、今の画面は cv にある。半分に縮めて PNG にする
+bool sendScreenshot() {
+  M5Canvas small(&M5.Display);
+  small.setColorDepth(16);
+  small.setPsram(true);
+  if (!small.createSprite(cv.width() / 2, cv.height() / 2)) return false;
+  small.fillSprite(0);
+  cv.pushRotateZoom(&small, small.width() / 2.0f, small.height() / 2.0f, 0, 0.5f, 0.5f);
+  size_t len = 0;
+  void *png = small.createPng(&len);
+  bool ok = png && len > 0 && len < 190 * 1024 && net::postScreenshot(cfg, (const uint8_t *)png, len);
+  if (png) free(png);
+  small.deleteSprite();
+  if (!ok) logErr("画面の写しを送れませんでした");
+  return ok;
+}
+
+String buildDiag() {
+  JsonDocument d;
+  d["fw"] = net::FIRMWARE;
+  d["uptime_s"] = millis() / 1000;
+  d["reset"] = resetName();
+  if (dg.panicJson.length()) {
+    JsonDocument p;
+    deserializeJson(p, dg.panicJson);
+    d["panic"] = p;
+  }
+  JsonObject b = d["battery"].to<JsonObject>();
+  b["mv"] = M5.Power.getBatteryVoltage();
+  b["pct"] = M5.Power.getBatteryLevel();
+  b["charging"] = M5.Power.isCharging();
+  JsonObject w = d["wifi"].to<JsonObject>();
+  w["rssi"] = WiFi.status() == WL_CONNECTED ? WiFi.RSSI() : 0;
+  w["connect_s"] = dg.wifiConnectMs / 1000.0f;
+  w["fail"] = dg.wifiFail;
+  JsonObject m = d["mem"].to<JsonObject>();
+  m["heap"] = ESP.getFreeHeap();
+  m["heap_min"] = ESP.getMinFreeHeap();
+  m["psram"] = ESP.getFreePsram();
+  JsonObject sc = d["screen"].to<JsonObject>();
+  sc["on"] = screenOn;
+  sc["dim"] = dimmed;
+  sc["mode"] = mode == Mode::Idle ? "idle" : mode == Mode::Reader ? "reader" : "setup";
+  JsonObject r = d["rec"].to<JsonObject>();
+  r["ms"] = dg.recMs;
+  r["peak"] = dg.recPeak;
+  r["sent"] = dg.recSent;
+  JsonObject pl = d["play"].to<JsonObject>();
+  pl["ok"] = dg.playOk;
+  pl["chunks_ok"] = dg.playChunksOk;
+  pl["chunks"] = dg.playChunksTotal;
+  d["ota"] = dg.ota + (pendingVerify ? " (pending verify)" : "");
+  JsonArray errs = d["errors"].to<JsonArray>();
+  int n = min(errCount, 50);
+  for (int i = max(0, errCount - n); i < errCount; i++) {
+    JsonObject e = errs.add<JsonObject>();
+    e["t"] = errRing[i % 50].t;
+    e["m"] = errRing[i % 50].m;
+  }
+  String out;
+  serializeJson(d, out);
+  while (out.length() > 7500 && errs.size() > 0) {   // 大きすぎたら古いエラーから落とす
+    errs.remove(0);
+    out = "";
+    serializeJson(d, out);
+  }
+  return out;
 }
 
 void refreshStatus(bool force = false) {
@@ -343,6 +532,7 @@ void refreshStatus(bool force = false) {
   if (s.ok) {
     st = s;
     connState = 1;
+    validateOta();
     if (s.now > 1735689600) setClock(s.now, s.utcOffsetMin);
     if (!historyLoaded) {
       net::Message tmp[MAX_MSGS];
@@ -351,6 +541,12 @@ void refreshStatus(bool force = false) {
       for (int i = 0; i < n; i++) addMsg(tmp[i].role, tmp[i].text);
       historyLoaded = true;
     }
+    shotPending = s.shotRequested;
+    if (net::postDiag(cfg, buildDiag()) && dg.panicJson.length()) {
+      dg.panicJson = "";
+      esp_core_dump_image_erase();   // 送れたので消す（次は別のクラッシュだけを報告する）
+    }
+    maybeUpdate(s.fw);
   } else {
     connState = s.status == 401 || s.status == 403 ? 3 : 2;
     st.ok = false;
@@ -403,12 +599,26 @@ void speak(const net::Reply &r) {
   uint32_t rate = r.rate;
   String err;
   bool stop = false;
+  dg.playChunksOk = 0;
+  dg.playChunksTotal = r.chunks;
+  dg.playOk = 1;
   cur = net::speechChunk(cfg, r.turn, 0, curN, rate, err);
+  if (!cur) {
+    dg.playOk = 0;
+    logErr("読み上げの取得に失敗: " + err);
+  }
   for (int i = 0; i < r.chunks && cur && !stop; i++) {
     M5.Speaker.playRaw(cur, curN, rate, false, 1, 0, true);
     int16_t *next = nullptr;
     size_t nextN = 0;
-    if (i + 1 < r.chunks) next = net::speechChunk(cfg, r.turn, i + 1, nextN, rate, err);
+    dg.playChunksOk++;
+    if (i + 1 < r.chunks) {
+      next = net::speechChunk(cfg, r.turn, i + 1, nextN, rate, err);
+      if (!next) {
+        dg.playOk = 0;   // 次の区切りを取れず途切れる
+        logErr("読み上げが途切れました: " + err);
+      }
+    }
     lastNetUse = millis();
     while (M5.Speaker.isPlaying()) {
       M5.update();
@@ -450,8 +660,16 @@ void talkTurn(Held held) {
     openMsg(msgCount - 1);
     return;
   }
+  dg.recMs = samples * 1000 / MIC_RATE;
+  {
+    int peak = 0;
+    for (size_t i = 0; i < samples; i += 4) peak = max(peak, (int)abs((int)buf[i]));
+    dg.recPeak = peak;
+  }
   drawBanner("考えています…", "聞き取って返事を作っています", C_WARN);
   if (!net::wifiWait(15000)) {
+    dg.wifiFail++;
+    dg.recSent = 0;
     free(buf);
     connState = 2;
     addMsg("error", "Wi-Fi につながりません。BtnB 長押しで設定を見直せます");
@@ -461,6 +679,7 @@ void talkTurn(Held held) {
   net::Reply r = net::talk(cfg, (const uint8_t *)buf, samples * 2);
   free(buf);
   lastNetUse = millis();
+  dg.recSent = r.ok ? 1 : 0;
   if (!r.ok) {
     connState = r.status == 401 || r.status == 403 ? 3 : (r.status > 0 ? 1 : 2);
     addMsg("error", r.error);
@@ -502,6 +721,8 @@ void setup() {
   cv.setColorDepth(16);
   cv.setPsram(true);
   cv.createSprite(M5.Display.width(), M5.Display.height());
+  detectPendingVerify();
+  readCoredump();
   restoreClockFromRtc();
   store::load(cfg);
   lastActive = millis();
@@ -512,6 +733,10 @@ void setup() {
   drawBanner("つないでいます…", cfg.name.c_str(), C_ACCENT);
   refreshStatus(true);
   show();
+  if (shotPending) {
+    shotPending = false;
+    sendScreenshot();
+  }
 }
 
 void loop() {
@@ -537,6 +762,10 @@ void loop() {
     if (wasOff) {
       refreshStatus();
       show();
+      if (shotPending) {
+        shotPending = false;
+        sendScreenshot();
+      }
       return;   // 起こした入力は使わない（ボタンが話し始めなど意図しない動作にならないように）
     }
   }
@@ -596,6 +825,7 @@ void loop() {
     }
   }
 
+  if (pendingVerify && millis() > 60000) validateOta();   // 60 秒落ちずに動いた
   powerTick();
   delay(screenOn ? 10 : 30);
 }

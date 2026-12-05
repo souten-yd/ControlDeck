@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 414 ファイル、4598 テスト（目的の未記入 7 ファイル）
+- backend: 414 ファイル、4605 テスト（目的の未記入 7 ファイル）
 - E2E: 199 spec、511 テスト
 
 ## backend（backend/tests）
@@ -1408,11 +1408,18 @@
 - `test_talk_runs_asr_assistant_and_returns_speech_chunks`
 - `test_other_device_cannot_fetch_speech`
 - `test_wav_and_raw_pcm_are_accepted_and_bad_recordings_refused`
-- `test_confidential_conversation_is_not_returned_to_the_device`
+- `test_confidential_conversation_is_continued_on_the_device_but_stays_local` — 利用者 2026-12-05「ウォッチコンパニオンは秘密情報を渡していい」: 秘密の印が付いた会話も機器へ返し、続ける。行き先はローカルのまま。
 - `test_history_uses_only_device_messages`
 - `test_assistant_answer_uses_local_target_only` — 機器の LLM 呼び出しはローカルの行き先に限り、道具を渡さない（_llm は messages だけ）。
 - `test_split_sentences_and_clean_reply`
 - `test_status_works_without_tts`
+- `test_publish_firmware_validates_and_is_admin_only`
+- `test_device_sees_newer_firmware_downloads_it_and_manual_update_sets_force`
+- `test_update_request_needs_a_published_firmware`
+- `test_version_compare`
+- `test_device_diag_is_stored_filtered_and_read_by_one_function`
+- `test_screenshot_request_flow_is_admin_only_and_unrequested_upload_refused`
+- `test_diag_rejects_path_like_device_ids`
 
 ### backend/tests/test_compression.py
 
@@ -8186,7 +8193,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 613・試験 5109・目的の未記入 2（ラベル無しの従来の説明 178・対象を書いていない 407）
+- 試験ファイル 613・試験 5116・目的の未記入 2（ラベル無しの従来の説明 178・対象を書いていない 407）
 - 対象が消えた試験（統廃合の候補）: 26 件
 
   - `backend/tests/test_commander_team_defaults.py`: `api:PUT /commander/settings/team-default-values`（api の一覧に無い（消えた・改名した））
@@ -8226,7 +8233,7 @@
 | `app-studio` | 4 | 1 |
 | `apps` | 8 | 5 |
 | `assistant` | 6 | 44 |
-| `auth-access` | 16 | 48 |
+| `auth-access` | 16 | 47 |
 | `board` | 0 | 4 |
 | `companion` | 0 | 1 |
 | `diagnostics` | 3 | 13 |
@@ -8247,7 +8254,7 @@
 | `project-lab` | 5 | 15 |
 | `remote` | 2 | 3 |
 | `route-map` | 0 | 1 |
-| `self-update` | 4 | 94 |
+| `self-update` | 4 | 93 |
 | `settings` | 2 | 15 |
 | `shell` | 3 | 1 |
 | `skills` | 1 | 8 |
@@ -8255,7 +8262,7 @@
 | `system` | 4 | 11 |
 | `terminal` | 9 | 10 |
 | `web-egress` | 0 | 10 |
-| `workflows` | 35 | 45 |
+| `workflows` | 35 | 44 |
 
 試験の無い機能: `memory`
 
