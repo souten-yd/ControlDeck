@@ -142,6 +142,18 @@ env -u CONTROL_DECK_CONFIG ./deck.sh dev-check --base origin/main --skip-visual
 - 成果物: `cli_box.Run.keep_to`・`rescue_outputs`（`OUTPUT_DIRS`）。保管の道は `teams.outputs_dir`。（#990 の時点ではリーダー・読むだけの役は対象外だった。下の「箱の成果物の保管を全部の箱へ」で直した）
 - CSRF: `main.py` の `bearer_only`（agent-mcp・Bearer・Cookie 無し）。
 
+## 2026-12-05 司令塔の依頼に参考の資料を添える（feat/nexarch-inputs）
+
+- 背景: 時計の相棒の絵を Codex に作らせたとき、利用者の参考の絵（Git の対象外・公開リポジトリに入れない）を担い手の worktree へ渡す道が無く、担い手が「参照の PNG がありません」と質問で止まった。
+- 依頼: `control_deck.nexarch_team_request`（司令塔の鍵だけ）に任意の `inputs`（絶対パスの配列・最大 20）と `local_only`（真偽）。`agent_mcp._run_nexarch` → `team_leader.create_and_start(inputs=, local_only=)`。
+- 保管: `commander/team_attachments.py`。`classify`（検証・写さない）→ `require_local_for`（守る資料）→ チームを作る → `stage`（`data/ai-commander/team-inputs/<チーム id>/` へ読み取り専用で写す）。チームの `attachments` に行（label・source・size・files・protected）。写せなければチームごと消す。`teams.delete_team` が保管も消す。
+- 箱: `team_runner.build_launch` が `run.team_inputs` を渡し、`cli_box.Run.finish` が `/team-inputs` へ読み取り専用で bind（`TEAM_INPUTS_BOX`）。OpenCode は箱でないので依頼文の実体の道を読む。worktree・作業場所には置かない（Git に入らない）。`.nexarch/inputs`（画面の `input_paths`・`team_inputs.py`）とは別の道。
+- 依頼文: `team_leader.start` が `team_attachments.note_text` を足す（再開でも同じ）。`request_text` は画面の依頼の欄から外す。`team_leader.PROMPT`・`team_runner.HANDOFF_NOTE` に /team-inputs。
+- 許す場所: `workdir.roots()` と data の `DATA_PLACES`（chat-uploads・addon-outputs・ai-commander/team-outputs・knowledge/blobs）だけ。files の拒否の表・`cli_box.protected_paths`・~/.config など `_HOME_SECRETS` は断る（存在より先に）。リンクは realpath で解決、中のリンクは写さない。鍵の名前・.git は写さない。上限 200MB・1000 ファイル・20 件。
+- 守る資料: knowledge の原本（blobs/<sha>）は `store.blob_info` の分野と `protection.is_protected_doc`（intake の方針）で判定。patents・standards・方針が protected・原本が分からない・読めない、は守る側。守る資料は `local_only` のチームにだけ（クラウドの Claude・Codex・OpenRouter は閉じたチームでは選べない既存の守り）。添付後に `local_only` は外せない（`teams.apply_fields`）。区分の無い私物（chat-uploads・作業場所の画像）は守る資料の判定に当たらず通る。
+- 試験: `backend/tests/test_nexarch_inputs_20261205.py`。route_map: `nx-team-box-inputs`。
+- 未確認: 実機の podman で /team-inputs の bind（/team-outputs と同じ作り・試験は argv の mode まで）。実際の Codex が /team-inputs の絵を読むところ。作業場所の資料の中身が守る資料かは判定しない（区分の無い場所の資料は利用者が選んだものとして通す）。
+
 ## 2026-12-05 箱の成果物の保管を全部の箱へ・担い手どうしの受け渡し（feat/nexarch-outputs-handoff）
 
 - 原因: `team_runner.build_launch` が `if tools_mcp and not readonly:` のときだけ `run.keep_to` を渡していた。review・explore（readonly）とリーダー（tools_mcp なし・mcp あり）の箱は対象外で、絵は箱の片付けで消えた。直し: `build_launch(outputs_for=(チーム id, 仕事の番号。リーダーは 0))` を `_execute` が key から渡し、役割に関わらずチームに結び付く箱は `keep_to`（`task<N>-<run>/`）を持つ。

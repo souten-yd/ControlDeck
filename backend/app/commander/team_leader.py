@@ -26,7 +26,7 @@ import shlex
 import threading
 import time
 
-from app.commander import leader_mcp, team_git, team_inputs, team_roles, team_runner, teams, workdir
+from app.commander import leader_mcp, team_attachments, team_git, team_inputs, team_roles, team_runner, teams, workdir
 from app.config import get_config
 
 logger = logging.getLogger(__name__)
@@ -94,6 +94,8 @@ explore・review を書ける役にはできません（書く仕事が要るな
 4. delegate で仕事を振る。独立した implement は同時に振ってよい（worktree で隔離される）。wait で結果を待つ。
    他の担い手（review・explore を含む）が作った絵などの成果物は、Nexarch がチームの保管へ写し、後の担い手の箱では /team-outputs（読むだけ）に見える。
    リポジトリに入れたいときは、implement への指示に「/team-outputs から写してコミットする」と書くこと。
+   依頼に添えられた参考の資料（依頼文に一覧がある）は /team-inputs にあり、全部の担い手の箱から読むだけで見える（Git には入っていない）。
+   担い手への指示には「/team-inputs/<名前> を参考にする」と書く（作業場所には置かない）。
 5. 結果を確かめる: wait の 5 行の報告と確認の合否・変更ファイル、必要なら read_result(diff)。足りなければ note つきで delegate して直させる。
 6. integrate で終わった implement をチームのブランチへ統合する。競合は implement へ戻す。
 7. run_checks(where="team") で統合後の全体を確かめ、review の担い手に全体を評価させる。
@@ -403,7 +405,7 @@ OLD_RESUME_MARK = "（再開: team_status の状態の続きから）"
 def request_text(goal: str) -> str:
     """leader_run.goal・requests の文から、利用者の依頼の本文だけを取り出す（資料の一覧・古い再開の印より前）。"""
     text = goal
-    for mark in ("\n\n" + INPUTS_HEAD, "\n" + OLD_RESUME_MARK):
+    for mark in ("\n\n" + INPUTS_HEAD, "\n\n【依頼に添えられた参考の資料】", "\n" + OLD_RESUME_MARK):
         pos = text.find(mark)
         if pos >= 0:
             text = text[:pos]
@@ -459,6 +461,9 @@ def start(team_id: str, goal: object, *, resume: bool = False, input_paths: obje
             requests.append({"at": teams._now(), "text": text[:600]})  # noqa: SLF001
             del requests[:-REQUESTS_KEPT]
         goal_text = goal_with_inputs(text, rows)
+        attached = team_attachments.note_text(team_id, [r for r in team.get("attachments") or [] if isinstance(r, dict)])
+        if attached:    # 依頼に添えられた参考の資料（司令塔の inputs）。再開でも同じ一覧を付ける
+            goal_text += "\n\n" + attached
         if rows:
             team["inputs"] = rows
         team["leader_run"] = {"status": "running", "n": int((run or {}).get("n") or 0), "goal": goal_text,  # noqa: SLF001
@@ -474,7 +479,7 @@ def start(team_id: str, goal: object, *, resume: bool = False, input_paths: obje
 
 
 def create_and_start(goal: object, name: object = "", work_path: object = "", *, owner_user_id: int = 0,
-                     input_paths: object = None, roles: object = None) -> dict:
+                     input_paths: object = None, roles: object = None, inputs: object = None, local_only: bool = False) -> dict:
     """「頼む」: チームを作り（役割・チームリーダーは既定を写す。名前は依頼から短く）、チームリーダーを走らせる。"""
     goal_text = teams.clean_text(goal, "依頼", GOAL_MAX)
     if not goal_text:
@@ -492,9 +497,26 @@ def create_and_start(goal: object, name: object = "", work_path: object = "", *,
     if roles is not None:    # 司令塔の依頼の役割の上書き（このチームだけ。既定の割り当て・他のチームは変えない）
         merged = team_roles.merge_role_overrides(team_roles.new_team_roles(), roles)
         team_roles.clean_roles(merged)    # 作る前に検査する（不正ならチームを作らない）
+    # 司令塔の依頼に添える参考の資料（Git の外・保管から全部の箱へ /team-inputs）。チームを作る前に検証して断る
+    items = team_attachments.classify(inputs)
+    if items:
+        from app.commander import team_defaults
+        team_attachments.require_local_for(items, bool(local_only) or bool(team_defaults.new_team_values().get("local_only")))
     team = teams.create_team(title, workdir_path=path, owner_user_id=owner_user_id)
-    if merged is not None:
-        teams.set_roles(team["id"], merged)
+    try:
+        if merged is not None:
+            teams.set_roles(team["id"], merged)
+        if local_only:
+            teams.update_team(team["id"], {"local_only": True})
+        if items:
+            rows = team_attachments.stage(team["id"], items)
+            with teams._lock:  # noqa: SLF001
+                all_teams = teams._load()  # noqa: SLF001
+                teams._find_team(all_teams, team["id"])["attachments"] = rows  # noqa: SLF001
+                teams._save(all_teams)  # noqa: SLF001
+    except Exception:
+        teams.delete_team(team["id"])    # 資料を渡せないままチームだけ残さない
+        raise
     return start(team["id"], goal_text, input_paths=input_paths)
 
 
