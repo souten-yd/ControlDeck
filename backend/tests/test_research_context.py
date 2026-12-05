@@ -19,7 +19,7 @@ def run(coro):
 
 def test_validate_note_rejects_bad_refs_marks_and_numbers():
     passages = {1: "銅の導電率は 5.8e7 S/m で、厚み 35 um。", 2: "別の資料"}
-    assert rc.validate_note({"text": "導電率は 5.8e7 S/m[1]", "refs": [1]}, passages) == {"text": "導電率は 5.8e7 S/m", "refs": [1]}
+    assert rc.validate_note({"text": "導電率は 5.8e7 S/m[1]", "refs": [1]}, passages) == {"text": "導電率は 5.8e7 S/m", "refs": [1], "conditions": ""}
     assert rc.validate_note({"text": "導電率は 5.8e7 S/m", "refs": [1]}, passages)            # 印が無くても refs があれば通る
     assert rc.validate_note({"text": "x [2]", "refs": [1]}, passages) is None                # 印の集合と refs の食い違い
     assert rc.validate_note({"text": "x", "refs": [9]}, passages) is None                     # 範囲外の番号
@@ -95,7 +95,7 @@ def test_context_mode_passes_relevant_chunks_notes_and_stops_when_nothing_new():
     result = run(run_deep_research("合金の透磁率", complete=complete, web_search=web, academic_search=academic, page_fetch=fetch,
                                    verify=False, context_mode=True, max_rounds=4))
     r = result["research"]
-    assert r["rounds"] == 2 and any("新しい資料が出なかった" in x for x in r["coverage_limits"])   # 新しい情報が出なければ止まる
+    assert r["rounds"] == 2 and r["stop"]["reason"] == "no_new_queries"   # 新しい情報が出なければ止まる（同じ検索語しか残らない）
     assert r["notes"]["calls"] == 1 and r["notes"]["raw"] == 2 and r["notes"]["kept"] == 1         # 数値が根拠に無いメモは捨てられる
     section_prompts = [p for p in prompts if "章だけを書いて" in p]
     assert len(section_prompts) >= 6
@@ -123,3 +123,86 @@ def test_context_overflow_in_section_retries_with_less_material():
     assert result["research"]["citation_metrics"]["completed_sections"] == 6
     sizes = [len(p) for p in prompts if "章だけを書いて" in p]
     assert min(sizes[:2]) < max(sizes)   # 超過後のやり直しは小さい
+
+
+# ---- 2026-12-06 直し: 条件・元の塊つきのメモ・止め条件・塊のみ・要約の途切れ ----
+
+def test_notes_carry_conditions_and_original_excerpt_and_are_rendered():
+    passages = {1: "銅箔の導電率は 5.8e7 S/m（20 度・焼鈍後）。別の文。"}
+    ok = rc.validate_note({"text": "導電率は 5.8e7 S/m", "refs": [1], "conditions": "20 度・焼鈍後"}, passages)
+    assert ok["conditions"] == "20 度・焼鈍後"
+    assert rc.validate_note({"text": "導電率は 5.8e7 S/m", "refs": [1], "conditions": "測定温度 99 度"}, passages) is None   # 条件の数値も根拠に無ければ捨てる
+
+    async def complete(messages, *, max_tokens, response_format=None):
+        return json.dumps({"notes": [{"text": "導電率は 5.8e7 S/m[1]", "refs": [1], "conditions": "20 度"}]})
+
+    text = "前置き。" * 50 + "銅箔の導電率は 5.8e7 S/m（20 度・焼鈍後）。" + "後書き。" * 50
+    notes, st = run(rc.extract_notes(complete, "銅の導電率", [("k1", {"title": "T"}, text)]))
+    assert st["kept"] == 1 and "5.8e7" in notes[0]["excerpt"] and notes[0]["conditions"] == "20 度"
+    memo, refs = rc.render_notes(notes, {"k1": 1}, "導電率")
+    assert "条件: 20 度" in memo and "元の塊:" in memo and "5.8e7" in memo and refs == {1}
+
+
+def test_chunks_only_makes_no_note_calls_and_prompts_have_no_memo():
+    prompts: list[str] = []
+    complete, web, academic, fetch = _harness(prompts)
+    result = run(run_deep_research("合金の透磁率", complete=complete, web_search=web, academic_search=academic, page_fetch=fetch,
+                                   verify=False, context_mode=True, chunks_only_mode=True, max_rounds=2))
+    r = result["research"]
+    assert r["notes"] is None and r["chunks_only"] is True
+    section_prompts = [p for p in prompts if "章だけを書いて" in p]
+    assert section_prompts and all("学びのメモ" not in p and NEEDLE in p for p in section_prompts)
+    both = run(run_deep_research("合金の透磁率", complete=complete, web_search=web, academic_search=academic, page_fetch=fetch,
+                                 verify=False, context_mode=True, max_rounds=2))
+    assert both["research"]["notes"]["calls"] >= 1 and both["research"]["chunks_only"] is False
+
+
+def test_stops_after_two_rounds_without_new_notes_ignoring_self_score():
+    state = {"n": 0}
+    prompts: list[str] = []
+    complete, web, academic, fetch = _harness(prompts)
+
+    async def web2(query, limit):   # 毎ラウンド新しい資料は出るが、メモは 1 周目だけ（2 周目以降は空）
+        state["n"] += 1
+        return [{"title": f"R{state['n']}-{i}", "url": f"https://r{state['n']}-{i}.test/a", "snippet": "要約 " * 60} for i in range(3)]
+
+    async def complete2(messages, *, max_tokens, response_format=None):
+        name = (response_format or {}).get("name")
+        if name == "deep_research_assessment":
+            return json.dumps({"sufficient": True, "coverage_score": 0, "gaps": [], "contradictions": [], "next_queries": [f"more {state['n']}"]})
+        if name == "deep_research_notes":
+            state["calls"] = state.get("calls", 0) + 1
+            notes = [{"text": f"{NEEDLE}[1]", "refs": [1], "conditions": ""}] if state["calls"] == 1 else []
+            return json.dumps({"notes": notes})
+        return await complete(messages, max_tokens=max_tokens, response_format=response_format)
+
+    result = run(run_deep_research("合金の透磁率", complete=complete2, web_search=web2, academic_search=academic, page_fetch=fetch,
+                                   verify=False, context_mode=True, max_rounds=6))
+    r = result["research"]
+    assert r["stop"]["reason"] == "no_new_notes_2_rounds" and r["rounds"] == 3   # sufficient=True でも止まらず、メモが 2 周出なかった所で止まる
+    assert any("coverage" in e.get("phase", "") for e in r["stage_log"])
+
+
+def test_continuation_joins_mid_sentence_and_truncated_summary_is_rewritten():
+    from app.workflows import deep_research as dr
+
+    assert dr._merge_continuation("本文の途中で高速", "化された。") == "本文の途中で高速化された。"
+    assert dr._merge_continuation("文が完結した。", "次の文。") == "文が完結した。\n\n次の文。"
+    prompts: list[str] = []
+    complete, web, academic, fetch = _harness(prompts)
+    calls = {"summary": 0}
+
+    async def complete3(messages, *, max_tokens, response_format=None):
+        user = messages[-1]["content"]
+        if response_format is None and "「## エグゼクティブサマリー」章だけ" in user:
+            calls["summary"] += 1
+            if "800字以内" in user:
+                return "## エグゼクティブサマリー\n\n簡潔な結論。[1]\n<!-- CONTROLDECK_SECTION_COMPLETE -->"
+            return "## エグゼクティブサマリー\n\n- 結論1。[1]\n- 結論"   # 印が無い（途切れ）
+        if response_format is None and "途切れました" in user:
+            return "の続きだが印が無い"
+        return await complete(messages, max_tokens=max_tokens, response_format=response_format)
+
+    result = run(run_deep_research("合金の透磁率", complete=complete3, web_search=web, academic_search=academic, page_fetch=fetch,
+                                   verify=False, context_mode=True, max_rounds=2))
+    assert "簡潔な結論" in result["report"] and result["research"]["citation_metrics"]["summary_repaired"] is True

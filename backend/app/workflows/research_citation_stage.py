@@ -2,7 +2,8 @@
 
 目的: 基準値で最も弱かった「引用先と事実が一致した割合（C.Acc）」を上げる。照合の結果（claims）だけを根拠にし、推測で引用を付けない・数値を直さない。
 - 支持されない（not_found・contradicted。LLM の判定だけ）主張: 集めた資料のうち、まだ照合していない別の出典（語の重なりの上位 MAX_CANDIDATES 件）を LLM で照合し、
-  supported になれば引用を付け直す。見つからなければ、支えていない引用を外し「（根拠は確認できていません）」を添えて主張を弱める。
+  supported になれば引用を付け直す。見つからなければ本文は変えず、「検証の結果」の別の一覧（unsupported_claims）に残す
+  （以前は本文へ「（根拠は確認できていません）」を挿入した。方法・範囲を述べる地の文にまで付き、レポートを読みづらくし審判の引用照合も壊したため 2026-12-06 にやめた）。
 - 一部だけ支持（partially_supported）: 根拠の抜粋が支える範囲だけに文言を合わせる（LLM 1 回）。新しい数値・引用の印の増減が出たら採らず、元の文のまま印だけ付ける。
 - 各主張に根拠の箇所（出典の番号・抜粋・出典の本文の中の位置）を持たせる（画面で主張の印を押すと抜粋が出る）。LLM は使わず照合の結果を読むだけ。
 LLM の呼び出しは「別の出典の照合」と「文言の合わせ」だけ増える。件数は record["llm_calls"]、時間は progress の段 verify_citation で測る。
@@ -22,8 +23,6 @@ MAX_CANDIDATES = 3      # 付け直しの候補にする別の出典の数（1 �
 MAX_REJUDGE = 12        # 付け直しを試す主張の上限（1 回の調査あたり）
 MAX_REWRITE = 12        # 文言を合わせる文の上限
 TIME_BUDGET_S = 300.0   # この段が LLM を使う時間の予算（超えたら残りは弱める・外すだけ）
-HEDGE = "（根拠は確認できていません）"
-HEDGE_CONTRA = "（資料と食い違う可能性があります）"
 _CITE = re.compile(r"\[(\d{1,3})\]")
 _NOT_SUPPORTED = ("not_found", "contradicted")
 
@@ -153,7 +152,7 @@ async def run_stage(report: str, claims: list[dict], sources: list[dict], comple
 
     edits: list[tuple[int, int, str]] = []
     changes: list[dict] = []
-    counts = {"reattached": 0, "dropped": 0, "weakened": 0, "aligned": 0, "partial_kept": 0}
+    counts = {"reattached": 0, "unsupported": 0, "aligned": 0, "partial_kept": 0}
     for i, c, kind in todo:
         s = sents[i]
         body = s["text"]
@@ -185,25 +184,16 @@ async def run_stage(report: str, claims: list[dict], sources: list[dict], comple
             c["reattached_to"] = n
             changes.append({"id": c["id"], "action": "reattached", "text": s["clean"][:80], "removed": drop, "added": [n]})
             continue
-        # 付け直せない: 支えていない引用を外し、主張を弱める（二重に付けない）。元の文に残る他の引用は触らない
-        support = rc.claim_support(c)
-        drop = [m for m in s["cited"] if support.get(m) is False]
-        for m in drop:
-            body = body.replace(f"[{m}]", "")
-        hedge = HEDGE_CONTRA if c["verdict"] == "contradicted" else HEDGE
-        if hedge not in body:
-            body = body.rstrip() + hedge
-        edits.append((s["at"], s["end"], body))
-        counts["weakened"] += 1
-        counts["dropped"] += len(drop)
-        c["citation_action"] = "weakened"
-        changes.append({"id": c["id"], "action": "weakened", "text": s["clean"][:80], "removed": drop})
+        # 付け直せない: 本文は変えない（引用も外さない・文言も足さない）。別の一覧（検証の結果）に残す
+        counts["unsupported"] += 1
+        c["citation_action"] = "unsupported"
+        changes.append({"id": c["id"], "action": "unsupported", "text": s["clean"][:80]})
     out = report
     for start, end, new in sorted(edits, key=lambda e: e[0], reverse=True):
         out = out[:start] + new + out[end:]
     after = rc.citation_scores(rq.fact_sentences(out), claims) if edits else None
     record = {**counts, "targets": len(todo), "retried": len(reattach), "aligned_tried": len(align), "llm_calls": calls,
               "seconds": round(time.monotonic() - started, 1), "after": after, "changes": changes[:40]}
-    note("verify_citation_done", f"引用の段: 付け直し {counts['reattached']}・弱めた {counts['weakened']}・文言を合わせた {counts['aligned']}"
+    note("verify_citation_done", f"引用の段: 付け直し {counts['reattached']}・根拠なしを一覧へ {counts['unsupported']}・文言を合わせた {counts['aligned']}"
          f"（LLM {calls} 回・{record['seconds']} 秒）")
     return out, record

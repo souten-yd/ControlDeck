@@ -1259,6 +1259,11 @@ async def _finalize(report: str, claims: list[dict], facts: list[dict], sources:
             out = out.replace(c["text"], c["text"] + f"（計算: {d['formula']} = {d['value']} {d['unit']}）", 1)
     remaining_ids = {c["id"] for c in remaining}
     fixed = [c for c in bad if c["id"] not in remaining_ids]   # 誤りと判定して直した・削った主張（決定論も LLM も）。関門へ件数を渡す
+    # 段 4: 根拠を確認できなかった主張は、本文を変えず別の一覧に残す（LLM の判定だけ。付け直せた・数値を外した主張は含めない）
+    unsupported_claims = [{"id": c["id"], "text": c["text"], "verdict": c["verdict"], "cited": c.get("cited")}
+                          for c in claims if citation_stage and c.get("by") == "llm" and c["verdict"] in ("not_found", "contradicted")
+                          and not c.get("removed") and not c.get("dup_of") and c.get("citation_action") != "reattached"
+                          and c["text"][:20] in _CITE.sub("", out)] if citation_stage else []
     health = llm_health(claims)
     gate = quality_gate(remaining, inconsistencies, report_findings, fixed=fixed, health=health, citation=issues,
                         not_checked=verdict_counts(claims)[NOT_CHECKED])
@@ -1294,6 +1299,12 @@ async def _finalize(report: str, claims: list[dict], facts: list[dict], sources:
                   f"再現 {pct(b['citation_recall'])} → {pct(a['citation_recall'])}（支える資料がある文 {a['recall_sentences']} 件中 引用済み {b['recall_hit']} → {a['recall_hit']}）。"
                   f"支えていない引用を {citation_audit['removed']} 件外し、照合で確認できた出典を {citation_audit['added']} 件付けた"
                   f"（外して付け替えた文 {citation_audit['swapped_sentences']}・引用が無くなった文 {citation_audit['sentences_left_uncited']}）。", ""]
+    if unsupported_claims:
+        block += [f"### 根拠を確認できなかった主張（本文は変えていません・{len(unsupported_claims)} 件）", "",
+                  "照合で引用先にも別の出典にも根拠が見つからなかった主張です。本文には残していますが、確認済みとは見なさないでください。", ""]
+        for u in unsupported_claims[:30]:
+            block.append(f"- 「{u['text'][:90]}」（{'資料と食い違う' if u['verdict'] == 'contradicted' else '根拠が見当たらない'}・引用 {u['cited'] or '—'}）")
+        block.append("")
     if unit_suspects:
         block += [f"### 単位・用語の疑い（決まりによる検査。数値は直していません・{len(unit_suspects)} 件）", ""]
         for u in unit_suspects[:20]:
@@ -1315,7 +1326,7 @@ async def _finalize(report: str, claims: list[dict], facts: list[dict], sources:
             "new_sources": new_sources, "revised": revised, "budget": ledger.snapshot() if ledger else None,
             "internal_conflicts": inconsistencies, "stats": st, "health": health, "citation_issues": issues,
             "removed_numbers": removed_numbers, "unchecked_numbers": len(unchecked_numbers),
-            "citation_audit": citation_audit, "citation_stage": citation_stage_record, "unit_suspects": unit_suspects, "quality": rq.report_metrics(out.split("\n## 検証の結果")[0], len(sources), claims)}
+            "citation_audit": citation_audit, "citation_stage": citation_stage_record, "unsupported_claims": unsupported_claims, "unit_suspects": unit_suspects, "quality": rq.report_metrics(out.split("\n## 検証の結果")[0], len(sources), claims)}
 
 
 # ---- 調査の保存（knowledge/research.py・#891）への書き出し ---------------------------------------------------

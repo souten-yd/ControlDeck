@@ -12,6 +12,7 @@ export interface ClaimRow {
 const MARK: Record<string, { s: string; label: string; cls: string }> = {
   reattached: { s: "↺", label: "別の出典へ付け直した", cls: "bg-accent-100 text-accent-700 dark:bg-accent-950/60 dark:text-accent-300" },
   weakened: { s: "？", label: "根拠が確認できず弱めた", cls: "bg-amber-100 text-amber-800 dark:bg-amber-500/20 dark:text-amber-200" },
+  unsupported: { s: "？", label: "根拠を確認できず（本文は変えず一覧に記録）", cls: "bg-amber-100 text-amber-800 dark:bg-amber-500/20 dark:text-amber-200" },
   aligned: { s: "≈", label: "文言を根拠に合わせた", cls: "bg-sky-100 text-sky-800 dark:bg-sky-500/20 dark:text-sky-200" },
   partial: { s: "△", label: "一部だけ支持", cls: "bg-amber-100 text-amber-800 dark:bg-amber-500/20 dark:text-amber-200" },
   supported: { s: "✓", label: "根拠を確認した", cls: "bg-emerald-100 text-emerald-800 dark:bg-emerald-500/20 dark:text-emerald-200" },

@@ -17,16 +17,20 @@ from app.workflows.claim_check import _terms
 
 FETCH_CHARS = 30_000          # 本文の取得上限（以前は 6,000）
 FULLTEXT_KEEP = 30_000
-NOTE_PASSAGE_CHARS = 1_800    # メモ抽出で 1 資料に見せる塊の長さ
-NOTE_BATCH = 8                # 1 回の抽出で読む資料の数
-NOTES_PER_BATCH = 14
+NOTE_PASSAGE_CHARS = 3_600    # メモ抽出で 1 資料に見せる塊の長さ（以前は 1,800。要約で数値の前後関係を落とさない）
+NOTE_BATCH = 5                # 1 回の抽出で読む資料の数（以前は 8。1 回の入力を 16k トークン以下に保つ）
+NOTE_CALLS_PER_ROUND = 2      # 1 ラウンドに抽出を回す最大の回数（5 件ずつ。合計 10 件）
+NOTES_PER_BATCH = 24          # 以前は 14
+EXCERPT_CHARS = 500           # メモに添える元の塊（抜粋）の長さ
+NOTES_RENDER_CHARS = 24_000   # 章へ渡すメモ（条件・抜粋を含む）の上限。以前は 14,000
 SHRINK_SCALES = (1.0, 0.6, 0.35)
 
 NOTES_SCHEMA = {
     "type": "object", "additionalProperties": False, "required": ["notes"],
     "properties": {"notes": {"type": "array", "maxItems": NOTES_PER_BATCH, "items": {
-        "type": "object", "additionalProperties": False, "required": ["text", "refs"],
+        "type": "object", "additionalProperties": False, "required": ["text", "refs", "conditions"],
         "properties": {"text": {"type": "string", "maxLength": 400},
+                       "conditions": {"type": "string", "maxLength": 240},
                        "refs": {"type": "array", "minItems": 1, "maxItems": 4, "items": {"type": "integer"}}}}}},
 }
 
@@ -112,24 +116,36 @@ def validate_note(raw: dict, passages: dict[int, str]) -> dict | None:
     if marks and marks != refs:
         return None
     clean = _MARK.sub("", text).strip()
+    conditions = _MARK.sub("", str(raw.get("conditions") or "")).strip()[:240]
     haystack = " ".join(passages[r] for r in refs).replace(",", "")
-    if any(n not in haystack for n in _numbers(clean)):
+    if any(n not in haystack for n in _numbers(clean) | _numbers(conditions)):
         return None
-    return {"text": clean, "refs": sorted(refs)}
+    return {"text": clean, "refs": sorted(refs), "conditions": conditions}
 
 
-async def extract_notes(complete: Callable[..., Awaitable[str]], focus: str, batch: list[tuple[str, dict, str]]) -> tuple[list[dict], dict]:
-    """batch=[(source_key, source, 全文)]。1 回の LLM 呼び出しで学びのメモを作る。返り値は ([{text, keys}], 統計)。"""
+async def _excerpt_for(note_text: str, passage: str) -> str:
+    """メモの元になった塊（抜粋）。メモの語に近い文とその前後だけ（LLM なし）。メモは目次・抜粋が根拠。"""
+    from app.workflows.research_verify import candidate_passages
+
+    parts = await candidate_passages(note_text, passage, k=2, max_chars=EXCERPT_CHARS, window=1)
+    return (parts[0] if parts else passage[:EXCERPT_CHARS])[:EXCERPT_CHARS]
+
+
+async def extract_notes(complete: Callable[..., Awaitable[str]], focus: str, batch: list[tuple[str, dict, str]],
+                        depth: float = 1.0) -> tuple[list[dict], dict]:
+    """batch=[(source_key, source, 全文)]。1 回の LLM 呼び出しで学びのメモを作る。
+    返り値は ([{text, keys, conditions, excerpt}], 統計)。depth は読む深さの倍率（段 5: 数値の多い問いは 2）。"""
     from app.workflows.deep_research import _json_object
 
     passages: dict[int, str] = {}
     blocks = []
     for i, (_, source, text) in enumerate(batch, 1):
-        passages[i] = await pick_passages(focus, text, NOTE_PASSAGE_CHARS, k=3)
+        passages[i] = await pick_passages(focus, text, int(NOTE_PASSAGE_CHARS * max(0.5, depth)), k=3)
         blocks.append(f"[{i}] {source.get('title', '')}\n{passages[i]}")
     prompt = (
         f"調査の問い: {focus}\n\n次の資料から、問いに役立つ事実を短いメモにしてください。"
-        "各メモは 1 文で、固有名・数値・条件（単位・測定法・年）を資料のとおりに残し、資料に無い数値を書かない。"
+        "各メモは 1 文で、固有名・数値を資料のとおりに残し、資料に無い数値を書かない。"
+        "conditions には、その事実が成り立つ前提（対象・単位・測定方法・範囲・年・比較の相手）を資料のとおり短く書く。数値だけのメモを作らない（条件が資料に無ければ空にする）。"
         "refs には根拠にした資料の番号を入れ、メモの文末にも同じ[番号]を付ける。指定 JSON だけを返す。\n\n" + "\n\n".join(blocks)
     )
     stats = {"sources": len(batch), "raw": 0, "kept": 0}
@@ -147,12 +163,13 @@ async def extract_notes(complete: Callable[..., Awaitable[str]], focus: str, bat
         stats["raw"] += 1
         ok = validate_note(item, passages) if isinstance(item, dict) else None
         if ok:
-            notes.append({"text": ok["text"], "keys": [batch[r - 1][0] for r in ok["refs"]]})
+            excerpt = await _excerpt_for(ok["text"], passages[ok["refs"][0]])
+            notes.append({"text": ok["text"], "keys": [batch[r - 1][0] for r in ok["refs"]], "conditions": ok["conditions"], "excerpt": excerpt})
     stats["kept"] = len(notes)
     return notes, stats
 
 
-def render_notes(notes: list[dict], number_of: dict[str, int], focus: str = "", max_chars: int = 14_000) -> tuple[str, set[int]]:
+def render_notes(notes: list[dict], number_of: dict[str, int], focus: str = "", max_chars: int = NOTES_RENDER_CHARS) -> tuple[str, set[int]]:
     """最終の出典番号でメモを書き出す。focus との語の重なりが多い順に max_chars まで。"""
     own = _terms(focus) if focus else set()
     rows = []
@@ -161,7 +178,12 @@ def render_notes(notes: list[dict], number_of: dict[str, int], focus: str = "", 
         if not nums:
             continue
         score = len(own & _terms(note["text"])) if own else 0
-        rows.append((score, note["text"] + "".join(f"[{n}]" for n in nums), nums))
+        line = note["text"] + "".join(f"[{n}]" for n in nums)
+        if note.get("conditions"):
+            line += f"\n  条件: {note['conditions']}"
+        if note.get("excerpt"):
+            line += f"\n  元の塊: {' '.join(str(note['excerpt']).split())}"
+        rows.append((score, line, nums))
     rows.sort(key=lambda r: -r[0])
     lines, used, refs = [], 0, set()
     for _, line, nums in rows:

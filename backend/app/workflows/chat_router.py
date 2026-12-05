@@ -277,6 +277,13 @@ async def _deep_search_impl(body: SearchBody, progress=None) -> dict:
         api_key = secrets.get("PATENTSVIEW_API_KEY", "") if source_type == "patent" else ""
         return await ext.search(source_type, query, limit, api_key=api_key)
 
+    async def _embed_texts(texts: list[str]) -> list[list[float]]:
+        # 段 2: 検索語の重複・関連の見積り用。管理中の埋め込みモデル（ループバックだけ）。使えなければ呼び出し側が語の一致へ戻る
+        from app.workflows import rag
+
+        vectors = await rag._embed_batched(texts, rag._merged({}), body.api_key)  # noqa: SLF001
+        return [v.tolist() for v in vectors]
+
     async def _link_checker(urls: list[str]) -> dict[str, str]:
         from app.workflows.research_links import check_links
 
@@ -319,6 +326,8 @@ async def _deep_search_impl(body: SearchBody, progress=None) -> dict:
             max_evidence_chars=evidence_chars, max_report_tokens=report_tokens,
             requested_source_types=requested_sources, llm_parallel=llm_parallel,
             context_mode=await asyncio.to_thread(research_keys.flag, "dr_context"),
+            chunks_only_mode=await asyncio.to_thread(research_keys.flag, "dr_chunks_only"),
+            embed=_embed_texts if search_mode else None,
             writing_mode=await asyncio.to_thread(research_keys.flag, "dr_writing"),
             citation_mode=await asyncio.to_thread(research_keys.flag, "dr_citation"),
             search_mode=search_mode, resolve_oa=ext.unpaywall_pdf if search_mode else None,

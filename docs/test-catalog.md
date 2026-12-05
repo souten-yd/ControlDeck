@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 430 ファイル、4772 テスト（目的の未記入 7 ファイル）
+- backend: 430 ファイル、4780 テスト（目的の未記入 7 ファイル）
 - E2E: 203 spec、517 テスト
 
 ## backend（backend/tests）
@@ -5215,7 +5215,7 @@
 目的: DeepResearch 段 4「引用」（設定 dr_citation）。 目的: 照合で支持されない主張の引用を別の出典で付け直す・付け直せなければ外して弱める・一部だけ支持は文言を根拠に合わせる・各主張の根拠の箇所を返す。 推測で引用を付けない・数値を直さない。フラグ切（既定）では今までと同じ出力。 評価: 模擬の LLM で、付け直し・外す＋弱める・文言を合わせる（不正な言い直しは採らない）・切のとき同一出力を確かめる。 対象: file:backend/app/workflows/research_citation_stage.py, file:backend/app/workflows/research_verify.py, route:mcp-research 根拠: docs/PLAN-deepresearch-product-level.md 段 4（基準値で C.Acc 平均 0.42 が最も弱かった）。
 
 - `test_reattach_to_another_source_and_evidence_position`
-- `test_unfindable_claim_is_weakened_and_unsupported_citation_dropped`
+- `test_unfindable_claim_keeps_body_and_goes_to_separate_list`
 - `test_partial_support_wording_aligned_and_bad_rewrite_rejected`
 - `test_flag_off_is_identical_to_before`
 
@@ -5243,6 +5243,10 @@
 - `test_context_mode_passes_relevant_chunks_notes_and_stops_when_nothing_new`
 - `test_legacy_mode_cuts_at_6000_and_makes_no_note_calls`
 - `test_context_overflow_in_section_retries_with_less_material`
+- `test_notes_carry_conditions_and_original_excerpt_and_are_rendered`
+- `test_chunks_only_makes_no_note_calls_and_prompts_have_no_memo`
+- `test_stops_after_two_rounds_without_new_notes_ignoring_self_score`
+- `test_continuation_joins_mid_sentence_and_truncated_summary_is_rewritten`
 
 ### backend/tests/test_research_evidence.py
 
@@ -5329,6 +5333,10 @@
 - `test_check_links_states`
 - `test_search_mode_preview_purposes_quality_oa_and_links`
 - `test_legacy_search_mode_off_changes_nothing`
+- `test_academic_search_only_for_academic_questions`
+- `test_ranking_is_quality_times_relevance_not_quality_alone`
+- `test_relevance_falls_back_to_embedding_then_lexical`
+- `test_dedupe_queries_by_embedding_and_lexical`
 
 ### backend/tests/test_research_tools.py
 
@@ -8466,7 +8474,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 633・試験 5289・目的の未記入 2（ラベル無しの従来の説明 186・対象を書いていない 413）
+- 試験ファイル 633・試験 5297・目的の未記入 2（ラベル無しの従来の説明 186・対象を書いていない 413）
 - 対象が消えた試験（統廃合の候補）: 33 件
 
   - `backend/tests/test_commander_team_defaults.py`: `api:PUT /commander/settings/team-default-values`（api の一覧に無い（消えた・改名した））
@@ -8512,7 +8520,7 @@
 | `alerts` | 2 | 11 |
 | `app-studio` | 4 | 1 |
 | `apps` | 8 | 5 |
-| `assistant` | 6 | 46 |
+| `assistant` | 6 | 45 |
 | `auth-access` | 16 | 51 |
 | `board` | 0 | 4 |
 | `companion` | 0 | 5 |
