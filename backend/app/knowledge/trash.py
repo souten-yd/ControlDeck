@@ -313,7 +313,7 @@ def _collection_docs(name: str) -> tuple[str, list[dict]]:
 
 def preview_collection(name: str) -> dict:
     """置き場を消すと何がごみ箱へ入るか（件数と種類。本文は読まない・書き込まない）。画面の確認に出す。"""
-    from app.knowledge import collection_groups, protection
+    from app.knowledge import collection_groups, policy_sheet
 
     shard, rows = _collection_docs(name)
     ref = store.require_collection(name)
@@ -326,7 +326,7 @@ def preview_collection(name: str) -> dict:
     for r in rows:
         meta = _meta(r["meta"])
         doc = {"shard": shard, "sensitivity": r["sensitivity"], "ai_use": r["ai_use"], "meta": meta, "collection": name}
-        protected += 1 if protection.is_protected_doc(doc) else 0
+        protected += 1 if policy_sheet.read(doc).get("protected", True) else 0      # 扱いの判定は判定シートだけが決める（読むだけ）
         books += 1 if ref.kind == "book" or meta.get("category") == "book" else 0
         standards += 1 if shard == "standards" else 0
     fixed = collection_groups.is_fixed(name)
