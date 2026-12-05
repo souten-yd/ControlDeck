@@ -8,6 +8,16 @@
 - **削除はごみ箱へ**（`knowledge/trash.py` の既存のごみ箱を再利用。保存期間を 7 日から **30 日**へ）: 置き場の削除は中身をごみ箱へ移し（利用者が作った置き場は空の行を消す）、戻すと同じ名前・設定で作り直す。決まった置き場（`collection_groups.FIXED`: books・standards・patent-*・research*・news・papers）は置き場を残して中身だけ（操作名は「中身をごみ箱へ」）。守る資料・規格も同じ後始末で、判定シートの記録（meta.policy）は文書に付いたまま動く。API: GET `/knowledge/collections/{name}/delete-preview`（本・守る資料・規格の件数。確認画面に出す）・DELETE（ごみ箱へ）・POST `…/restore`・GET `/knowledge/trash` に `collections`（置き場ごとの戻す入口）。画面: 削除の確認（`DeleteCollection.tsx`）・消した直後の「元に戻す」・エキスパートの「ごみ箱」の「置き場ごとに戻す」。監査 `knowledge.collection_trash`・`knowledge.collection_restore`（件数だけ）。
 - 未対応: ニュースの置き場（news 分野）はごみ箱の対象外のまま（集め直せる写し。既存の決定）なので置き場からは消せない（ニュースの設定から）。置き場を消したときの GraphRAG の三つ組のファイルは残す（戻したとき使う。完全に消えるときの掃除は未対応）。会話を消したとき置き場も消すかは別に判断（変えていない）。Deep Research 専用の置き場は今は無い（名前の規則だけ用意）。
 - 試験: `tests/test_knowledge_collection_groups.py`・`tests/test_knowledge_collection_trash.py`・E2E `knowledge-collection-groups.spec.ts`（写真 `~/ControlDeck-評価/knowledge-groups-20261205/`）。
+## 2026-12-05 RunPod を小さな GPU で評価する（目録の小さなモデル・試しに動かす・GPU の選択）
+
+- 利用者の依頼（2026-12-05）「RunPod はもっと小さな GPU で評価できるように」。#958（目録・Nexarch の担い手）の上に積んだ。
+- **小さなモデルの行**（重みは HF の公開メタデータからの計算値・出典つき）: Qwen3 4B Instruct 2507 FP8（約 5.2 GB・必要 VRAM の目安 約 8 GB）・Qwen3 14B FP8（約 16.3 GB・約 22 GB）・Qwen3 Embedding 0.6B（約 1.2 GB）。埋め込み 8B も用意できる行にした（vLLM は埋め込みモデルを自動で見分けて /v1/embeddings で答える、と vLLM の資料にある。実機は「試しに動かす」で確かめる）。担い手（Nexarch）にできるのはチャットの行だけ。
+- **試しに動かす**（`models_mgmt/runpod_eval.py`・`POST /runpod/catalog/eval`・`GET /runpod/catalog/evals`・Models の RunPod タブの各行）: 必要 VRAM 24 GB 以下の行だけ。Pod を起こす → Pod の OpenAI 互換の口へ 1 回推論（決まった短い文・最大 128 トークン）→ 起動までの秒・推論の秒・tok/s（vLLM の usage の生成トークン数 ÷ 秒。usage が無ければ出さない）・費用の目安（単価 × 経過秒）を記録 → 止めて消す、を 1 操作で。裏で 1 つずつ動き、結果は画面と履歴（data/runpod.json の evals・50 件）に残る。
+- **守り**: 区分は public 固定・confirm=true が要る・1 回の上限 0.5 ドル（見込みが超える GPU は作らない）・既定 15 分で止める印・1 日の上限と同時 Pod 数は prepare の中。**成功・推論失敗・起動失敗・例外のどれでも、作った Pod を必ず削除**（削除に失敗したら結果に出し、期限切れの掃除と見張りが消す）。自分が作った Pod だけを消す。
+- **GPU を選べる**: 目録の行・見積り・チームの設定で、必要 VRAM を満たす GPU の候補を安い順・価格・在庫つきで選ぶ（既定は最安・`decide` の候補を 8 件まで）。
+- 試験: `tests/test_runpod_eval.py`（模擬の RunPod・14 件。後片付け・上限・削除失敗・同時 1 つ・GPU の選択）・E2E `runpod-catalog.spec.ts`（小さな行・GPU の選択・結果）。写真: `~/ControlDeck-評価/runpod-small-eval-20261205/`（1280・320px・作り物の価格）。
+- 未対応: 実際の RunPod での起動秒・tok/s は未計測（本物を叩いていない。鍵のある本番で「試しに動かす」を 1 回流して実測値を取る）／試しの対象は Pod のみ（Serverless は無し）／費用は目安（実際の請求は RunPod の課金履歴）／埋め込みの vLLM の自動検出は実機で未確認。
+
 ## 2026-12-05 RunPod の「使えるもの目録」と、Nexarch の担い手「RunPod の API サーバー」
 
 - 利用者の依頼（2026-12-04）「どういう判断で Pod かサーバーレスか・どういうものが使えるか。Models にカタログを／RunPod を開発用の API サーバーとして Nexarch に柔軟に組み込む」。利用者は RunPod の操作をせず、ControlDeck から全部行う。

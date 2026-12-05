@@ -361,3 +361,30 @@ async def catalog_prepare(body: CatalogPrepare, request: Request, db: Session = 
 
     return await _run(runpod_catalog.prepare(**body.model_dump()), db, user, request, "runpod.catalog.prepare",
                       meta={"entry": body.entry_id, "shape": body.shape})
+
+
+class CatalogEval(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    entry_id: str = Field(max_length=60)
+    gpu_id: str | None = Field(default=None, max_length=80)
+    max_usd: float | None = Field(default=None, ge=0.05, le=2.0)
+    confirm: bool = False
+
+
+@router.post("/catalog/eval")
+async def catalog_eval(body: CatalogEval, request: Request, db: Session = Depends(get_db), user: User = MANAGE):
+    """「試しに動かす」を裏で始める（Pod を起こす→1 回推論→速さ・秒・費用を記録→必ず消す）。confirm=true が要る。区分は public 固定。"""
+    from app.models_mgmt import runpod_eval
+
+    async def go():
+        return runpod_eval.start(**body.model_dump())
+
+    return await _run(go(), db, user, request, "runpod.catalog.eval", meta={"entry": body.entry_id})
+
+
+@router.get("/catalog/evals")
+async def catalog_evals(user: User = USE):
+    """動いている評価と履歴（新しい順）。"""
+    from app.models_mgmt import runpod_eval
+
+    return {"running": runpod_eval.running(), "history": await asyncio.to_thread(runpod_eval.history)}
