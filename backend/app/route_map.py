@@ -212,6 +212,13 @@ ROUTES: tuple[Route, ...] = (
           ("confidential", "ssrf_guard", "local_only"), _o("companion/talk.py", "workflows/research_tools.py"), "assistant",
           "秘密の印の会話は Web の道具を渡さず、通信の直前の ensure_external_allowed も止める（アシスタントと同じ）。"
           "検索語はモデルが作る短い語（会話の文をそのまま入れない指示は research_tools.guidance）。取得した文は資料として扱う"),
+    Route("companion-device-noesis", "companion", "news_hub", "api",
+          "機器の Noesis のニュース（今週の流れのカード）と要約の読み上げ・知識の地図（物とその近い隣を 466×466 の PNG に描く）。News の画面と同じ news/noesis_view（hub_route.read）で読む",
+          ("auth", "confidential"),
+          _o("companion/news.py", "companion/kgmap.py", "companion/router.py", "news/noesis_view.py"), "assistant",
+          "機器の鍵（Bearer）の /companion/device/news・kgmap だけ（利用者 2026-12-05「Noesis のニュースとか、地図とか見られない？」）。読むだけ（GET /station・/items/{id}・/graph/seeds と、Noesis が読むだけと決めた POST /graph/neighbors・/retrieve/seeds）・"
+          "confidential=false・非公開の行・辺は落とす（資料の区分は既存どおり）。新しい通信の道は作らない（ext-news-hub-link の 1 本）。LLM・クラウドへは渡さない。"
+          "地図は手元の Pillow とシステムの日本語フォントで描く（外から取得しない）。読み上げは機器の会話と同じ手元の TTS"),
     Route("ui-api-workflows", "frontend", "workflows", "api", "Workflow・フロー App・Project Lab の編集と実行", ("auth", "audit"),
           _o("workflows/router.py", "flow_app/router.py", "project_lab/router.py"), "ui"),
     Route("ui-api-knowledge", "frontend", "knowledge", "api", "ナレッジ・特許・規格・メモリの検索と管理", ("auth", "confidential"),
