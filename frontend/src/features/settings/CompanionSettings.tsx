@@ -70,6 +70,41 @@ function DeviceDetail({ id }: { id: string }) {
   );
 }
 
+interface WatchApp { id: string; name: string; repo: string; importable: boolean; device: boolean; latest: Firmware | null }
+
+function WatchApps() {
+  const qc = useQueryClient();
+  const show = useToasts((s) => s.show);
+  const apps = useQuery({ queryKey: ["companion-apps"], queryFn: () => api<{ apps: WatchApp[] }>("/companion/apps") });
+  const run = useMutation({
+    mutationFn: (id: string) => api(`/companion/apps/${id}/import`, { method: "POST" }),
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ["companion-apps"] }); show("GitHub の最新 Release を取り込みました（sha256 を照合済み）"); },
+    onError: (e) => show(e instanceof Error ? e.message : "取り込めませんでした", "error"),
+  });
+  return (
+    <div className="mt-4 border-t border-zinc-200 pt-3 dark:border-zinc-800" data-watch-apps>
+      <h3 className="text-sm font-semibold">時計のアプリ</h3>
+      <p className="mt-1 text-xs leading-relaxed text-zinc-500">ランチャーが入れるアプリの目録です。取り込みは押したときだけ GitHub の最新 Release を取りに行きます。</p>
+      <ul className="mt-2 space-y-2">
+        {(apps.data?.apps ?? []).map((a) => (
+          <li key={a.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-xl border border-zinc-200 p-3 text-sm dark:border-zinc-800" data-watch-app={a.id}>
+            <div className="min-w-0 flex-1 basis-40">
+              <div className="truncate font-medium">{a.name} <span className="font-normal text-zinc-500">({a.id})</span></div>
+              <div className="text-xs text-zinc-500 tabular-nums">
+                {a.latest ? `版 ${a.latest.version}・${(a.latest.size / 1024).toFixed(0)} KiB` : "未登録"}{a.device ? "" : "・記録のみ（配らない）"}
+              </div>
+            </div>
+            {a.importable && (
+              <button type="button" onClick={() => run.mutate(a.id)} disabled={run.isPending}
+                className="min-h-11 rounded-xl border border-zinc-300 px-3 dark:border-zinc-700">{run.isPending && run.variables === a.id ? "取り込み中…" : "最新を取り込む"}</button>
+            )}
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
 export function CompanionSettings() {
   const qc = useQueryClient();
   const show = useToasts((s) => s.show);
@@ -211,6 +246,7 @@ export function CompanionSettings() {
           ))}
         </ul>
       )}
+      <WatchApps />
     </section>
   );
 }

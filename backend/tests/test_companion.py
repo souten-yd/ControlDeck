@@ -475,3 +475,133 @@ def test_long_job_is_accepted_then_finishes_in_background_and_shows_unread(admin
     assert admin_client.post("/api/v1/companion/device/result", headers=_auth(key)).status_code == 404
     hist = [m["text"] for m in admin_client.get("/api/v1/companion/device/history", headers=_auth(key)).json()["messages"]]
     assert any("調べた結果です" in t for t in hist)         # 全文は会話の履歴（アシスタントの画面と同じ会話）に残る
+
+
+# ---------------------------------------------------------------- 時計のアプリの目録・GitHub Release の取り込み
+
+
+def _release(app_repo, data, *, digest="ok", manifest_sha="ok", mid=None, prerelease=False, name="chaoswatch-launcher.bin", file=None):
+    import hashlib
+
+    sha = hashlib.sha256(data).hexdigest()
+    base = f"https://github.com/{app_repo}/releases/download/v1.2.3"
+    assets = [{"name": name, "browser_download_url": f"{base}/{name}",
+               **({"digest": "sha256:" + (sha if digest == "ok" else "0" * 64)} if digest else {})},
+              {"name": "manifest.json", "browser_download_url": f"{base}/manifest.json"}]
+    manifest = {"id": mid or "chaoswatch", "version": "1.2.3", "sha256": sha if manifest_sha == "ok" else "f" * 64, **({"file": file} if file else {})}
+    files = {f"{base}/{name}": data, f"{base}/manifest.json": json.dumps(manifest).encode(),
+             f"https://api.github.com/repos/{app_repo}/releases/latest":
+                 json.dumps({"tag_name": "v1.2.3", "name": "1.2.3 の Release", "prerelease": prerelease, "assets": assets}).encode()}
+    return files
+
+
+@pytest.fixture()
+def fake_github(monkeypatch, fw_dir):
+    from app.companion import apps
+
+    state = {"files": {}, "urls": []}
+
+    def fetch(url, hosts, limit):
+        state["urls"].append(url)
+        return state["files"][url]
+
+    monkeypatch.setattr(apps, "fetch", fetch)
+    return state
+
+
+def test_apps_import_catalog_and_device_download(admin_client, fake_github):
+    h = CSRF_HEADERS
+    key = _pair(admin_client)["key"]
+    data = _image(800_000)
+    assert admin_client.get("/api/v1/companion/device/apps", headers=_auth(key)).json() == {"apps": []}
+    fake_github["files"] = _release("souten-yd/ChaosWatch", data)
+    got = admin_client.post("/api/v1/companion/apps/chaoswatch/import", headers=h)
+    assert got.status_code == 200 and got.json()["latest"]["version"] == "1.2.3"
+    assert all(u.startswith("https://api.github.com/repos/souten-yd/ChaosWatch/") or "/souten-yd/ChaosWatch/" in u for u in fake_github["urls"])
+    apps_ = admin_client.get("/api/v1/companion/device/apps", headers=_auth(key)).json()["apps"]
+    assert [a["id"] for a in apps_] == ["chaoswatch"] and apps_[0]["size"] == len(data)
+    assert apps_[0]["url"] == "/api/v1/companion/device/apps/chaoswatch/bin" and apps_[0]["min_launcher"] and apps_[0]["notes"]
+    # 時計は Accept-Encoding を送らない（gzip を受けるクライアントには SelectiveGZip が Content-Length を外す）
+    bin_ = admin_client.get("/api/v1/companion/device/apps/chaoswatch/bin", headers={**_auth(key), "Accept-Encoding": "identity"})
+    assert bin_.headers["content-length"] == str(len(data))      # ランチャーは Content-Length が無いと拒否する
+    assert bin_.content == data and bin_.headers["x-sha256"] == apps_[0]["sha256"]
+    # 画面の一覧
+    ui = {a["id"]: a for a in admin_client.get("/api/v1/companion/apps").json()["apps"]}
+    assert ui["chaoswatch"]["latest"]["version"] == "1.2.3" and ui["launcher"]["importable"] is False
+    # companion の古い口は別のまま（kind 省略）
+    assert admin_client.get("/api/v1/companion/device/firmware", headers=_auth(key)).json()["latest"] is None
+    actions = {r.action for r in _audit_rows()}
+    assert {"companion.app.import", "companion.firmware.download"} <= actions
+
+
+def _audit_rows():
+    with SessionLocal() as db:
+        return db.execute(select(AuditLog)).scalars().all()
+
+
+def test_apps_import_rejects_unlisted_and_mismatch(admin_client, fake_github):
+    h = CSRF_HEADERS
+    assert admin_client.post("/api/v1/companion/apps/evil/import", headers=h).status_code == 422
+    assert admin_client.post("/api/v1/companion/apps/launcher/import", headers=h).status_code == 422   # repo なし（記録のみ）
+    data = _image(300_000)
+    for kw in ({"digest": "bad"}, {"manifest_sha": "bad"}, {"digest": None, "manifest_sha": "bad"}, {"mid": "other"}, {"prerelease": True}):
+        fake_github["files"] = _release("souten-yd/ChaosWatch", data, **kw)
+        assert admin_client.post("/api/v1/companion/apps/chaoswatch/import", headers=h).status_code == 422, kw
+    from app.companion import firmware
+
+    assert firmware.info("chaoswatch") is None                       # 照合に失敗したら登録しない
+    # 資産が別の repo の URL なら取りに行かない
+    files = _release("souten-yd/ChaosWatch", data)
+    files = {k.replace("souten-yd/ChaosWatch/releases/download", "evil/x/releases/download"): v for k, v in files.items()}
+    files["https://api.github.com/repos/souten-yd/ChaosWatch/releases/latest"] = json.dumps(
+        {"tag_name": "v1.2.3", "assets": [{"name": "firmware.bin", "digest": "sha256:" + "0" * 64,
+                                           "browser_download_url": "https://github.com/evil/x/releases/download/v1/firmware.bin"}]}).encode()
+    fake_github["files"] = files
+    assert admin_client.post("/api/v1/companion/apps/chaoswatch/import", headers=h).status_code == 422
+    # 単体用の firmware.bin しか無い Release（manifest あり）は取らない
+    fake_github["files"] = _release("souten-yd/ChaosWatch", data, name="firmware.bin")
+    assert admin_client.post("/api/v1/companion/apps/chaoswatch/import", headers=h).status_code == 422
+    assert firmware.info("chaoswatch") is None
+
+
+def test_apps_import_manifest_file_name(admin_client, fake_github):
+    fake_github["files"] = _release("souten-yd/ChaosWatch", _image(300_000), name="custom-l.bin", file="custom-l.bin")
+    assert admin_client.post("/api/v1/companion/apps/chaoswatch/import", headers=CSRF_HEADERS).status_code == 200
+    fake_github["files"] = _release("souten-yd/ChaosWatch", _image(300_000), file="../x.bin")
+    assert admin_client.post("/api/v1/companion/apps/chaoswatch/import", headers=CSRF_HEADERS).status_code == 422
+
+
+def test_apps_need_device_key_and_admin(admin_client, fake_github):
+    assert admin_client.get("/api/v1/companion/device/apps", headers={"Authorization": "Bearer cdk_nope"}).status_code == 401
+    assert admin_client.get("/api/v1/companion/device/apps/chaoswatch/bin", headers={"Authorization": "Bearer cdk_nope"}).status_code == 401
+    key = _pair(admin_client)["key"]
+    assert admin_client.get("/api/v1/companion/device/apps/chaoswatch/bin", headers=_auth(key)).status_code == 404
+    assert admin_client.get("/api/v1/companion/device/apps/launcher/bin", headers=_auth(key)).status_code == 404
+    from fastapi.testclient import TestClient
+
+    from app.main import app
+
+    with TestClient(app) as bare:
+        assert bare.post("/api/v1/companion/apps/chaoswatch/import", headers={**_auth(key), **CSRF_HEADERS}).status_code == 401
+
+
+def test_publish_kind_is_separate_and_old_default_unchanged(admin_client, fw_dir):
+    h = CSRF_HEADERS
+    assert admin_client.put("/api/v1/companion/firmware?version=0.2.0", content=_image(), headers=h).status_code == 200
+    assert admin_client.put("/api/v1/companion/firmware?version=0.1.0&kind=launcher", content=_image(), headers=h).status_code == 200
+    assert admin_client.put("/api/v1/companion/firmware?version=0.1.0&kind=nope", content=_image(), headers=h).status_code == 422
+    assert admin_client.get("/api/v1/companion/firmware").json()["latest"]["version"] == "0.2.0"
+    assert (fw_dir / "fw" / "m5-stopwatch.bin").is_file() and (fw_dir / "fw" / "launcher.bin").is_file()
+    key = _pair(admin_client)["key"]
+    ids = [a["id"] for a in admin_client.get("/api/v1/companion/device/apps", headers=_auth(key)).json()["apps"]]
+    assert ids == ["companion"]                                                                          # launcher は配らない
+
+
+def test_diag_keeps_launcher_keys(admin_client):
+    from app.companion import diag
+
+    clean = diag.sanitize({"kind": "launcher", "slots": ["companion|0.5.0", ""], "ledger": {"try": 2, "ok": 2}, "evil": 1, "fw": "0.1.0",
+                            "ui": {"frame_ms": 30, "push_ms": 9, "max_ms": 80, "frames": 100, "rain": 1, "rain_cfg": 2, "talk_view": 0},
+                            "status_calls": {"tries": 5, "ok": 4, "net_fail": 1, "fail": 0, "last_try_s_ago": 3, "last_ok_s_ago": 9}})
+    assert clean["ui"]["frame_ms"] == 30 and clean["status_calls"]["net_fail"] == 1
+    assert clean["kind"] == "launcher" and clean["ledger"]["ok"] == 2 and "evil" not in clean and clean["fw"] == "0.1.0"

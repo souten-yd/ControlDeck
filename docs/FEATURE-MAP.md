@@ -5,7 +5,7 @@
 画面・API・ファイル・オプション機能がどの機能にも属さない、2 つの機能が同じパスを持つ、などは `./deck.sh feature-map --check`（dev-check の 1 項目）が落とす。
 関数単位の地図は作らない。同じ内容は画面（ルートマップの「機能」）と `GET /api/v1/feature-map` でも引ける。
 
-- 機能: 36 件、画面: 29 本、API: 974 本、ファイル: 986 件、資料: 106 件、オプション機能: 32 件、ルートマップのルート: 186 本
+- 機能: 36 件、画面: 29 本、API: 978 本、ファイル: 987 件、資料: 106 件、オプション機能: 32 件、ルートマップのルート: 187 本
 - どの機能にも属さない: API 0・画面 0・ファイル 0・オプション機能 0（資料 11・backend の試験 13・E2E 29 は持ち主が決まらないだけで不合格にしない）
 
 ## 開発
@@ -25,7 +25,7 @@
 | 機能 | 画面 | API | ファイル | 試験 | E2E | 資料 | ルート |
 |---|---|---|---|---|---|---|---|
 | AI Assistant（`assistant`） | `/assistant` | 29 | 71 | 16 | 35 | 7 | 16 |
-| コンパニオン機器（StopWatch）（`companion`） | - | 34 | 11 | 5 | 0 | 1 | 5 |
+| コンパニオン機器（StopWatch）（`companion`） | - | 38 | 12 | 5 | 0 | 1 | 6 |
 | 音声（入力・読み上げ）（`speech`） | - | 8 | 13 | 4 | 0 | 3 | 2 |
 | 会話の記憶（`memory`） | - | 10 | 6 | 0 | 0 | 0 | 1 |
 | Skills（`skills`） | - | 35 | 26 | 9 | 0 | 1 | 17 |
@@ -67,7 +67,7 @@
 | 機能 | 画面 | API | ファイル | 試験 | E2E | 資料 | ルート |
 |---|---|---|---|---|---|---|---|
 | 基盤（起動・設定・DB）（`platform-core`） | - | 2 | 14 | 2 | 0 | 6 | 2 |
-| 外への取得（Web 収集）（`web-egress`） | - | 7 | 18 | 10 | 0 | 3 | 9 |
+| 外への取得（Web 収集）（`web-egress`） | - | 7 | 18 | 10 | 0 | 3 | 10 |
 
 ## 機能ごと
 
@@ -170,11 +170,11 @@ AI。AI との会話・調査（Deep Research）・コードモード・会話�
 
 AI。M5Stack StopWatch などの小さな機器から声でアシスタントへ。組み付け・機器の鍵・話す・状態
 
-- API（34 本）: `/companion/device`（21）、`/companion/devices`（8）、`/companion/firmware`（2）、`/companion/models`（1）、`/companion/pairing-codes`（1）、`/companion/voices`（1）
-- ファイル（11 件）: `backend/app/companion/`（10）、`frontend/src/features/settings/`（1）
+- API（38 本）: `/companion/apps`（2）、`/companion/device`（23）、`/companion/devices`（8）、`/companion/firmware`（2）、`/companion/models`（1）、`/companion/pairing-codes`（1）、`/companion/voices`（1）
+- ファイル（12 件）: `backend/app/companion/`（11）、`frontend/src/features/settings/`（1）
 - 試験（backend 5 件）: `test_companion.py`、`test_companion_assistant_path.py`、`test_companion_model.py`、`test_companion_noesis.py`、`test_companion_voice.py`
 - 資料: `docs/design-companion-stopwatch.md`
-- ルートマップ（5 本）: `ui-api-companion`、`companion-device-api`、`companion-device-llm`、`companion-device-web`、`companion-device-noesis`
+- ルートマップ（6 本）: `ui-api-companion`、`companion-device-api`、`companion-apps-github`、`companion-device-llm`、`companion-device-web`、`companion-device-noesis`
 
 ### 音声（入力・読み上げ）（`speech`）
 
@@ -462,7 +462,7 @@ AI。GPU・メモリの貸し借り（Resource Broker・スケジューラ）
 - ファイル（18 件）: `backend/app/web_collector/`（16）、`frontend/src/api/`（1）、`frontend/src/features/knowledge/`（1）
 - 試験（backend 10 件）: `test_feature_search_tools.py`、`test_hf_search.py`、`test_js_detect.py`、`test_js_render.py`、`test_patent_pages.py`、`test_research_tools.py`、`test_security_small_holes.py`、`test_web_browser.py`、`test_web_crawl.py`、`test_web_data_api.py`
 - 資料: `docs/HANDOFF-web-collector.md`、`docs/PLAN-web-collector.md`、`docs/research-web-collector.md`
-- ルートマップ（9 本）: `ext-web-collector`、`ext-runtime-fetch`、`skills-fetch`、`skills-source-api`、`skills-asset-fetch`、`ext-app-health`、`ext-knowledge-sources`、`ext-release-update`、`ext-box-playwright`
+- ルートマップ（10 本）: `companion-apps-github`、`ext-web-collector`、`ext-runtime-fetch`、`skills-fetch`、`skills-source-api`、`skills-asset-fetch`、`ext-app-health`、`ext-knowledge-sources`、`ext-release-update`、`ext-box-playwright`
 - オプション機能: `playwright-browsers`、`searxng`、`system-ocr`、`web-browser`、`web-extract`、`web-robots`
 
 ## 持ち主が決まらないもの（不合格にはしない）
