@@ -223,7 +223,7 @@ def test_find_keeps_one_hop_relations(admin_client):
     assert (rb, "cites") in [(r["ref"], r["relation"]) for r in new["results"]] and new["results"][0]["ref"] == ra
 
 
-def test_conversation_notes_are_demoted_and_news_cues_help():
+def test_conversation_notes_are_left_out_and_news_cues_help():
     from app.knowledge import store
 
     store.create_collection("chat-abc", shard="general", kind="general", sensitivity="confidential")
@@ -231,9 +231,9 @@ def test_conversation_notes_are_demoted_and_news_cues_help():
     store.create_collection("news", shard="news", kind="news", sensitivity="public")
     store.add_document("news", [store.NewChunk("リリース 新機能 発表")], title="新機能のリリース", url="https://n/1", ext_id="n1")
     out = _run("リリース 新機能 発表")
-    assert out["items"][0]["type"] == "news"                       # 会話のメモは明示しない限り下がる
+    assert out["items"][0]["type"] == "news"
     out = _run("参照文献 リリース 新機能 発表")
-    assert {i["type"] for i in out["items"]} == {"news", "general"}
+    assert {i["type"] for i in out["items"]} == {"news"}           # 会話の置き場（chat-*）は kind=conversation になり、一般の分野の検索へ出ない（2026-12-05）
 
 
 def test_index_is_updated_after_intake_write_not_at_search_time(monkeypatch):

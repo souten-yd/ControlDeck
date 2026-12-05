@@ -386,8 +386,7 @@ def test_auto_mode_lets_the_model_search_the_web_and_cites_sources(client, monke
     assert "2026年11月22日（日）15時40分" in "".join(str(m.get("content")) for m in requests[0].messages)   # 今の日時を渡す
     events = [e for e in job.events if e.get("message") == "sources"]
     assert events and events[-1]["sources"][0]["url"] == "https://example.invalid/w"
-    assert saved and saved[0].startswith("web回答")
-    assert bases[0] == "model_inference"     # AI の回答は推論として保存（2026-11-21）
+    assert saved == []                       # 答えは会話コレクションへ自動で入れない（2026-12-05 利用者。検索の精度を守る）
     # 「自動」以外（対話を選んだ）では Web の道具を渡さない
     requests.clear()
     _setup_job("tt-cvx", "tt-amx")

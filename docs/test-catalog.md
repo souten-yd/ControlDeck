@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 426 ファイル、4737 テスト（目的の未記入 7 ファイル）
+- backend: 427 ファイル、4744 テスト（目的の未記入 7 ファイル）
 - E2E: 202 spec、516 テスト
 
 ## backend（backend/tests）
@@ -757,6 +757,18 @@
 - `test_midway_secret_api_protects_memories_made_before`
 - `test_audit_records_create_and_delete_without_the_text`
 - `test_new_database_file_is_separate_from_the_main_database`
+
+### backend/tests/test_chat_no_autosave_to_knowledge.py
+
+目的: 会話の答え・検索の資料・Deep のレポートを、知識の会話コレクション（chat-<会話ID>）へ自動で入れないこと。 目的: - 普通の会話・web/academic の答え・Deep のレポートで、会話コレクションへの登録（register_chat_document）が 1 回も呼ばれない。 利用者が会話に添付したファイルの登録は今までどおり増える（会話の中で読むのに要る）。 - 知識の検索（store.search_all・documents.search_documents・横断検索 POST /knowledge/find）に他の会話の資料が出ない。 今の会話の添付だけは、その会話の collection を bound に渡したときに引ける（会話の中でだけ）。include_conversations を付けても横断検索には出ない。 - 既に溜まった自動登録の文書の掃除（knowledge/chat_autosave_cleanup）の dry-run は、自動の書式（deep: / 〜検索: / 〜回答: / 参照文献:）の物だけを数え、 添付（ファイル名）は数えない。何も書かない。--apply で自動の物だけがごみ箱へ移る。 根拠: 2026-12-05 利用者「チャットの結果とか入ってて検索対象とすると精度が落ちる気がする。会話などは不要としたはず」。 実際の LLM・埋め込み・外部へは通信しない（すべてモック）。
+
+- `test_plain_chat_registers_nothing`
+- `test_web_answer_and_search_excerpt_register_nothing`
+- `test_deep_report_registers_nothing_in_conversation_collection`
+- `test_attachment_still_registers_into_the_conversation`
+- `test_searches_exclude_conversation_collections_except_the_bound_one`
+- `test_cleanup_dry_run_counts_only_auto_documents_and_apply_trashes_them`
+- `test_conversation_collections_are_kind_conversation_even_when_made_by_rag_and_old_ones_are_fixed` — 実機では rag の _ensure が種類を渡さず、chat-* が general で作られていた（他の会話の資料が一般の検索へ混ざる原因）。
 
 ### backend/tests/test_chat_persist.py
 
@@ -6508,7 +6520,7 @@
 - `test_old_find_entrance_returns_the_engine_result`
 - `test_result_cache_is_dropped_when_data_changes`
 - `test_find_keeps_one_hop_relations` — find は上位の文書から書誌の関係（引用する）を 1 段だけ足す（元の search_documents の 1 hop と同じ）。
-- `test_conversation_notes_are_demoted_and_news_cues_help`
+- `test_conversation_notes_are_left_out_and_news_cues_help`
 - `test_index_is_updated_after_intake_write_not_at_search_time`
 - `test_slow_embedding_returns_words_first_then_remembers`
 - `test_clean_translation_keeps_english_around_japanese_names` — 訳に日本語の固有名詞が混ざっても英語の語だけ使う（2026-12-03 評価: 捨てると英語の資料への橋が無くなる）。日本語だけなら使わない。
@@ -8405,7 +8417,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 628・試験 5253・目的の未記入 2（ラベル無しの従来の説明 184・対象を書いていない 411）
+- 試験ファイル 629・試験 5260・目的の未記入 2（ラベル無しの従来の説明 185・対象を書いていない 412）
 - 対象が消えた試験（統廃合の候補）: 32 件
 
   - `backend/tests/test_commander_team_defaults.py`: `api:PUT /commander/settings/team-default-values`（api の一覧に無い（消えた・改名した））
@@ -8450,7 +8462,7 @@
 | `alerts` | 2 | 11 |
 | `app-studio` | 4 | 1 |
 | `apps` | 8 | 5 |
-| `assistant` | 6 | 45 |
+| `assistant` | 6 | 46 |
 | `auth-access` | 16 | 51 |
 | `board` | 0 | 4 |
 | `companion` | 0 | 5 |
@@ -8459,7 +8471,7 @@
 | `files` | 2 | 6 |
 | `github` | 0 | 1 |
 | `hardware-tuning` | 1 | 6 |
-| `knowledge` | 21 | 56 |
+| `knowledge` | 21 | 57 |
 | `llm-gateway` | 3 | 8 |
 | `logs` | 2 | 0 |
 | `memory` | 0 | 0 |

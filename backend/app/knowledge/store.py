@@ -158,6 +158,9 @@ AI_USE = ("prohibited", "local_only", "allowed")
 
 def _add_missing_columns(conn: sqlite3.Connection) -> None:
     conn.execute(STAGES_DDL)   # 後から足した表（冪等）
+    # 会話の置き場（chat-<会話ID>）が種類 general で作られていた分を conversation へ直す（冪等・2026-12-05）。
+    # 直さないと「他の会話の答え」が一般の分野の検索・横断検索の索引へ混ざる
+    conn.execute("UPDATE collections SET kind='conversation' WHERE kind='general' AND name LIKE 'chat-%'")
     for table, columns in _LATE_COLUMNS.items():
         have = {r[1] for r in conn.execute(f"PRAGMA table_info({table})")}
         for name, decl in columns:
@@ -216,6 +219,8 @@ def create_collection(name: str, *, shard: str = "general", kind: str = "general
         raise KnowledgeError(f"コレクションは既に存在します: {name}")
     if name.startswith("__trash_") and kind != "trash":
         raise KnowledgeError("この名前は ごみ箱 が使います")
+    if name.startswith("chat-") and kind == "general":
+        kind = "conversation"   # 会話の置き場。種類が general のままだと、他の会話の資料が一般の分野の検索へ混ざる（2026-12-05）
     now = _now()
     conn = connect(shard)
     try:

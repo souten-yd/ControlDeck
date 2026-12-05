@@ -1,5 +1,12 @@
 # 実装状況
 
+## 2026-12-05 会話の答えを知識の会話コレクションへ自動登録しない（fix/no-chat-autosave-to-knowledge）
+
+- 利用者「チャットの結果とか入ってて検索対象とすると精度が落ちる気がする」。web・academic・research の答えと参照文献の一覧・検索の資料の抜粋・Deep のレポートを `chat-<会話ID>` へ自動登録していたのをやめた（chat_persist）。添付ファイルの登録は残す。Deep は #993 の「調査」にだけ残る。
+- 原因の 1 つ: rag の `_ensure` が種類を渡さず、実機の chat-* が kind=general で作られていた＝他の会話の答えが一般の分野の検索・欄の索引へ混ざっていた。store.create_collection が chat-* を conversation にし、DB を開くとき既存の chat-*（general）を conversation へ直す。POST /knowledge/find の include_conversations も無効（横断検索へ出さない）。今の会話の添付は bound でその会話の中だけ引ける（変更なし）。
+- 溜まった自動登録の文書: `./deck.sh knowledge-chat-autosave [--list|--apply]`（既定 dry-run・自動の書式の物だけ・--apply でごみ箱＝30 日で消える）。実行は利用者の確認のあと。
+- 試験: tests/test_chat_no_autosave_to_knowledge.py。
+
 ## 2026-12-05 Nexarch: 能力（capability）で担い手を選ぶ（feat/nexarch-capabilities）
 
 - 仕事に needs（`image_generation`）。CLI の能力の表 `team_roles.CAPABILITIES`（codex だけ）から満たす担い手を選び、読むだけの段には書く仕事を置かず書ける役へ移す。満たす担い手がいなければ「設定の役割に Codex を足してください」の理由つきで断る／待つ。
