@@ -21,9 +21,10 @@ import { MODEL_FILE_PICKER_SOURCE, RuntimeRegisterFromFile } from "./RuntimeRegi
 import { RuntimeSettings } from "./RuntimeSettings";
 import { applyInspectValues, type SettingValues } from "./runtimeSettings";
 
+export type MayaFamily = "glm" | "deepseek" | "minimax" | "hy4" | "qwen" | "ik2" | "ling";
 export interface MayaQuantFile { name: string; path: string; size: number | null; present: boolean; required: boolean; what: string; sha256?: string }
 export interface MayaQuant {
-  family: "glm" | "deepseek" | "minimax" | "hy4";
+  family: MayaFamily;
   setup_id: string;
   tier: string;
   model: string;
@@ -47,10 +48,14 @@ export interface MayaQuant {
   free_gb?: number;
   download_files?: string[];
   can_download?: boolean;
+  /** 取得できない理由（ファイルが複数の repo にある等）。 */
+  download_note?: string;
+  /** 系列ごとの違い（思考の段階・サンプリング・ライセンス・エンジン）。新しい系列（qwen・ik2・ling）だけ。 */
+  notes?: string[];
 }
 export interface MayaCatalog { folder: string; memory: { ram_gb: number; vram_gb: number }; quants: MayaQuant[] }
 
-const FAMILY_ORDER: MayaQuant["family"][] = ["glm", "deepseek", "minimax", "hy4"];
+const FAMILY_ORDER: MayaFamily[] = ["glm", "deepseek", "minimax", "hy4", "qwen", "ik2", "ling"];
 
 export function mayaModelName(model: string, tier: string) {
   return `${model} · ${tier}`;
@@ -267,6 +272,9 @@ export function MayaRegisterPanel({ onDone }: { onDone: () => void }) {
       {pick.family === "hy4" && <p className="text-[11px] text-zinc-500">Tencent Hy License。{pick.ngram_gb
         ? <>n-gram テーブル（約 {pick.ngram_gb} GB、全サイズ共通）は SSD から読み、RAM には載せません。</>
         : null}</p>}
+      {(pick.notes ?? []).length > 0 && <ul className="space-y-0.5 text-[11px] text-zinc-500" aria-label="この系列の違い">
+        {(pick.notes ?? []).map((n) => <li key={n}>{n}</li>)}
+      </ul>}
       {pick.folder_error && <p className="text-xs text-amber-700 dark:text-amber-400">{pick.folder_error}</p>}
       {pick.blockers.map((b) => <p key={b} className="text-xs text-amber-700 dark:text-amber-400">{b}</p>)}
       {pick.error && <p className="text-xs text-red-600">{pick.error}</p>}
@@ -283,7 +291,7 @@ export function MayaRegisterPanel({ onDone }: { onDone: () => void }) {
         <p className="font-medium">ダウンロードして登録</p>
         <p className="num text-[11px] text-zinc-600 dark:text-zinc-300">約 {pick.download_gb} GB · 空き {pick.free_gb} GB</p>
         <p className="break-all font-mono text-[11px] text-zinc-500">保存先: {pick.download_root}</p>
-        {!pick.can_download && <p className="text-[11px] text-amber-700 dark:text-amber-400">空き容量が足りません。別のフォルダを選んでください。</p>}
+        {!pick.can_download && <p className="text-[11px] text-amber-700 dark:text-amber-400">{pick.download_note || "空き容量が足りません。別のフォルダを選んでください。"}</p>}
       </div>}
       {pick.hf && !pick.ready && <details className="text-[11px]">
         <summary className="min-h-11 cursor-pointer py-2 text-xs text-zinc-500">自分で取得する場合のコマンド</summary>
@@ -322,7 +330,7 @@ export function MayaRegisterPanel({ onDone }: { onDone: () => void }) {
 }
 
 interface MayaInstanceSettings {
-  family: "glm" | "deepseek" | "minimax" | "hy4";
+  family: MayaFamily;
   context: number; parallel: number; gpu_index: number;
   reasoning_effort: "low" | "medium" | "high" | "max"; thinking_budget: number;
   temperature: number; top_p: number; vram_reserve_mib: number;

@@ -1,5 +1,13 @@
 # 実装状況
 
+## 2026-12-05 分散の掲示板 段 1 の最後の 3 つ（担当範囲の阻止・swarm の claim・env/cost）
+
+- 目的: 取得は助言でしかない（計画 6.3）ので担当外の編集を見張り、swarm の割り振りを板の取得に乗せられるようにし、仕事ごとの機械・モデル・費用を残す。既定は今まで通り（警告だけ・swarm は切）。
+- 担当範囲: `board/scope_hook.py`（標準ライブラリだけ・箱の Claude の PreToolUse。Edit・Write・apply_patch を読み、範囲外は warn〔警告を担い手の文脈へ〕か block〔deny〕）・`scope_guard.py`（範囲の登録 `data/board/scopes.json`・箱の参照フォルダへ配る・実行後の git 差分の監査）・`settings.py`（`scope_mode` warn 既定｜block｜off）。Claude は `--settings` の hooks（`team_runner._scope_hooks`）、OpenCode は権限プラグインの evaluate（`scopeCheck`・チャットの箱へ `CONTROLDECK_BOARD_SCOPE_DIR`）。Codex は hook なしで監査だけ。`board_claim` で仕事を取ると範囲を登録（ブランチ `task/<uid24>-<token>` で引く）、手放すと消える。
+- swarm: `board/swarm_claim.py` を `team_dispatch.dispatch_team` が（`swarm_claim` の入のときだけ）呼ぶ。`team_leader.py` は触っていない。`heartbeat.register(alive=…)` で、実行が走っている間は担い手が板の道具を呼ばなくても延長を続ける。
+- 記録: `board/run_record.py` を `team_runner._worker`（ロックの外・実行の終わり）が呼ぶ。env・cost・範囲外の message。
+- 試験: `backend/tests/test_board_scope_swarm.py`（29 件）。route-map の mcp-board にファイルと説明を追記。未確認: 実機の箱での hook の deny・swarm の往復・Codex の hook。
+
 ## 2026-12-05 分散の掲示板 段 1 の残り（ControlDeck 側: 関門・マージの自動の書き込みと延長の自動）
 
 - 目的: 日々の承認は 0 の決定どおり、人が打たなくても板に関門の結果と期限の延長が入るようにする。Noesis 側の画面・通知は Noesis の feat/board-ui（`docs/HANDOFF.md` の掲示板の節）。
@@ -64,6 +72,14 @@
 - 通信は既存の `runpod._request` だけ（新しい宛先なし）。route_map に `runpod-catalog`・`nexarch-runpod-server` を足した。
 - 試験: `tests/test_runpod_catalog.py`（模擬の RunPod。目録・見積り・確認・区分の拒否・上限超え・チームの上限・アイドルの停止・ヘッダ）・E2E `runpod-catalog.spec.ts`。
 - 未対応: 埋め込み・画像は目録のみ（vLLM の埋め込み用の起動引数・diffusers の配信を実機で確かめていないため。用意するボタンなし）／チームごとの累計の上限は無く 1 回の準備の上限と 1 日の全体の上限のみ／Pod の起動の待ち時間の実測は未収集（実 RunPod を叩いていない）／GPU は自動（最安）のみで、チームの設定から GPU の指定はできない。
+## 2026-12-05 DeepResearch 段 5: 規模と役割（dr_scale・dr_roles・dr_plan_confirm・既定 すべて切）
+
+- 目的: 簡単な問いの時間を減らし（基準値 1 問平均 27 分・LLM 244 回）、数値の多い技術は資料を多く読む。並列が伸びるモデルへ検索・抜き出し・照合を、質の要るモデルへ執筆を分ける。利用者が計画を見て直せる段を足す。
+- 規模の表と根拠・役割の分け方・計画の確認の流れは `docs/PLAN-deepresearch-product-level.md` 段 5。新しいファイルは `research_scale.py`（種類の判定は段 3 の語の規則を再利用）・`research_roles.py`・`research_plan_confirm.py`。設定は「調べる量」の 3 項目と「Deep Research の段ごとのモデル（エキスパート）」。
+- 物差し用: `research.stage_log`・`research.llm.by_role`・`research.scale`。
+- 試験: `backend/tests/test_research_scale_roles.py`（表・範囲・切で同一・役割の振り分けと失敗時のやり直し・守る資料でローカル以外を外す・設定 API・計画の確認の 続ける／直す／やめる）。
+- 未対応: 物差し（15 問）での `dr_scale`・`dr_roles` の前後の測定／表の値の調整／計画を画面で直接編集する UI（今は文章で指示）／MCP・ワークフローノードからの計画の確認。
+
 ## 2026-12-05 DeepResearch 段 4: 引用の専任の段（dr_citation・既定 切）
 
 - 目的: 基準値で最も弱かった引用先と事実の一致（C.Acc 平均 0.42）を上げる。`research_citation_stage.py`: 支持されない主張を別の出典で付け直す・できなければ外して弱める・一部だけ支持は文言を根拠へ合わせる。推測で付けない・数値を直さない。主張ごとの根拠の箇所を返し、画面の「主張ごとの根拠」で印を押すと抜粋が出る（`ClaimEvidence.tsx`）。
@@ -7381,6 +7397,7 @@ Settings > ファンコントロールにamdgpuのファンカーブを使う多
 
 - **コンパニオン機器（M5Stack StopWatch）の口とファームウェア（2026-12-05）**: 組み付け（Settings › アカウントの「コンパニオン機器」で 6 桁の番号・10 分・1 回 → 機器が送ると機器専用の鍵 `cdk_…`、DB は sha256 だけ・期限 90 日・取り消し・機器ごとの監査）、話す（`POST /companion/device/talk`: 録音 → 既存の ASR → ローカルの LLM に道具なしで直接 → 既存の TTS を区切りごと）、状態（ホームの要約 `home/summary.build` を再利用した小さな要約）。機器の鍵は `/companion/device/*` だけ（他の API は Cookie のセッションしか見ない）。ファームは `devices/m5-stopwatch/`（PlatformIO・Arduino・M5Unified 0.3.1）。設計・書き込み手順・未対応は `docs/design-companion-stopwatch.md`。試験 `backend/tests/test_companion.py`（ASR・LLM・TTS は模擬。実機・実モデルは未検証）。
 
+- **Maya の新しい系列（Qwen-3.8-Flash-Next・Inkling 2・Ling-3.2-air）を Models の登録画面へ（2026-12-05、#966 の続き）**: `maya_probe.py` が 4 系列の決め打ちだったため、Maya v1.1.94 の qwen・ik2・ling が出なかった。Maya 自身の manifest（`tools/{qwen,ik2,ling}/download.json`・`maya_quants.QUANTS`・`ik2_fit`・`ling_fit`）から行を作る形にし、知らない系列は `unknown_families` に残す。量子化・大きさ・必要メモリ・思考の段階（qwen: low/medium/xhigh、ik2: なし〜max、ling: なし/high）を目録へ。手元が「GGUF が直下」の系列のため、取得は各ファイルの `remote`（repo の中の道）で行い、複数の repo にまたがる unsloth の UD-IQ2_XS は取得しない（理由を出す）。ik2 は VRAM 余白の設定が無い（余白を書かない）、ling は `--reserve-gb`（GiB）。既存 4 系列の行は変えていない。試験: `test_maya_probe`（+5）・`test_maya_register`（+2）・`test_vram_margin`（+1）・E2E `maya-new-families`（320・1280）。**未確認**: 新 3 系列の setup 実行（engine の build と取得が要るため、利用者の許可待ち）。
 - **コンパニオンの OTA と秘密の会話（2026-12-05）**: ファームウェアを ControlDeck（`data/companion/firmware`・`PUT /companion/firmware`）から機器の鍵で配り、機器が版を比べて ota の空き面へ落とし sha256 を照合して切り替える（起動確認前に落ちたら esp_ota のロールバックで前の面へ）。画面（アカウント › コンパニオン機器）に今の版・新しい版・「更新する」。秘密の印が付いた機器の会話も機器へ返し続けてよい（行き先はローカルの LLM だけのまま。利用者 2026-12-05）。ファーム 0.2.0。`/device/talk` の timeout の 16 bit 丸めを修正。設計 `docs/design-companion-stopwatch.md` 7 章。
 
 - **コンパニオンの診断と画面の写し（2026-12-05）**: 機器が状態の更新のついでに診断（版・稼働・前回のリセット・coredump の要約・電池・Wi-Fi・メモリ・録音・再生・エラー 50 件・OTA）を `POST /companion/device/diag` で送り、サーバーが機器ごとに直近 50 件を `data/companion/diag` に持つ。画面の写し（頼まれたとき `cv` を 233×233 の PNG にして送る）は最新の 1 枚だけ `data/companion/shots`。読む関数は `diag.read_device` の 1 つ（管理者の API `GET /companion/devices/{id}/diag`・画面の「詳細」・司令塔）。ファーム 0.3.0。設計 8 章。

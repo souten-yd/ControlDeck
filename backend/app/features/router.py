@@ -658,6 +658,8 @@ async def maya_download(request: Request, body: MayaDownloadBody,
     if body.replace and item["registered"] != body.replace:
         raise HTTPException(status_code=422, detail="更新するモデルが一致しません")
     if item.get("download_files") and not item.get("can_download"):
+        if item.get("download_note"):
+            raise HTTPException(status_code=422, detail=str(item["download_note"]))
         raise HTTPException(status_code=422, detail=f"空き容量が足りません（必要 約{item.get('download_gb')}GB・"
                                                     f"空き {item.get('free_gb')}GB）")
 

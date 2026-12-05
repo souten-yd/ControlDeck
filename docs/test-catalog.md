@@ -3,8 +3,8 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 415 ファイル、4610 テスト（目的の未記入 7 ファイル）
-- E2E: 199 spec、511 テスト
+- backend: 420 ファイル、4671 テスト（目的の未記入 7 ファイル）
+- E2E: 200 spec、512 テスト
 
 ## backend（backend/tests）
 
@@ -622,6 +622,34 @@
 - `test_hint_stats_reads_tsv_and_compares_next_gate`
 - `test_weekly_metric_columns_and_known_rate`
 - `test_tick_runs_once_per_interval`
+
+### backend/tests/test_board_scope_swarm.py
+
+目的: 目的: 掲示板の段 1 の残り 3 つ — 担当範囲の外の編集の阻止（board/scope_hook.py・scope_guard.py）・Nexarch の swarm を板の取得へ（board/swarm_claim.py）・環境と費用の記録（board/run_record.py）— を守る。 評価: ①担当の宣言（ファイル・ディレクトリ・*）の中は通し、外は warn（既定・通して警告）／block（deny）／off（見ない）。hook は Edit・Write と apply_patch の本文を読み、作業場の外は見ない。.github のような点で始まる範囲を壊さない ②担い手が board_claim した仕事は範囲を登録し、箱の参照フォルダへ配り、手放すと消える。ブランチ task/<uid24>-<token> から範囲を引く ③実行後の git 差分の監査が範囲外のファイルを拾う（シェルの書き込みも） ④Claude の実行の設定へ hooks が入り、モード off では入らない ⑤swarm の取得は既定で何もせず（今のまま）、入のときだけ送り箱→claim_next→この仕事でなければ手放して名指し・板が断れば待つ・板が使えなければ今まで通り・区分が public でないと送らない・done で関門、dropped で canceled ⑥実行の終わりに env・cost を task_uid つきで書く（課金の種類・定額の使用率・RunPod の累計）・秘密らしい値を含めない・範囲外は message で記録・結び付かない実行は何も書かない。 対象: file:backend/app/board/scope_hook.py, file:backend/app/board/scope_guard.py, file:backend/app/board/swarm_claim.py, file:backend/app/board/run_record.py, file:backend/app/board/settings.py, file:backend/app/integrations/opencode/plugins/controldeck-permission/index.mjs, route:mcp-board 根拠: docs/PLAN-board-and-skills.md 6.3（取得は助言でしかないので hooks で止める）・8（swarm を板の上へ。既定は今のまま）・9（env・cost）・利用者の決定「既定は警告、設定で阻止」。外へ通信しない（hub_link.call は偽物・git は一時リポジトリ）。
+
+- `test_scope_matching_files_dirs_globs_and_dotted_paths`
+- `test_hook_warn_block_off_and_outside_workdir`
+- `test_hook_reads_apply_patch_and_survives_garbage`
+- `test_claim_registers_scope_and_branch_lookup_and_drop`
+- `test_audit_catches_uncommitted_and_committed_outside_files`
+- `test_stage_writes_hooks_only_when_not_off`
+- `test_claim_tool_registers_scope_and_heartbeat`
+- `test_opencode_plugin_blocks_and_warns`
+- `test_swarm_flag_default_off_does_nothing`
+- `test_swarm_claim_next_links_and_registers`
+- `test_swarm_other_task_is_released_and_this_one_claimed_by_name`
+- `test_swarm_board_refusal_waits_and_outage_falls_back`
+- `test_swarm_does_not_send_non_public_team_or_secret_goal`
+- `test_swarm_needs_team_swarm_on`
+- `test_settle_closes_done_and_dropped`
+- `test_alive_heartbeat_lasts_while_run_is_active`
+- `test_billing_kinds`
+- `test_cost_body_subscription_quota_delta_runpod_and_metered`
+- `test_after_run_writes_env_cost_and_violation_for_swarm_link`
+- `test_after_run_by_branch_and_nothing_when_not_linked`
+- `test_after_run_refuses_secret_like_values`
+- `test_swarm_finish_run_transitions`
+- `test_runner_hooks_are_empty_for_readonly_or_no_tools`
 
 ### backend/tests/test_book_detail_progress.py
 
@@ -1431,6 +1459,20 @@
 - `test_weather_question_uses_the_assistant_web_search_and_is_saved_in_the_conversation`
 - `test_secret_conversation_gets_no_web_tools_like_the_assistant` — 秘密の会話はアシスタントと同じく Web の道具を渡さない（機器だけ緩めない）。検索は 1 回も走らない。
 
+### backend/tests/test_companion_noesis.py
+
+目的: 目的: コンパニオン機器（M5 StopWatch）が Noesis のニュースと知識の地図を見る口（app/companion/news.py・kgmap.py と /api/v1/companion/device/news・kgmap）の試験。外へ通信しない（hub_route.read を偽物に差し替える）。 ①ニュースの一覧（分野をまたいで 1 枚目ずつ・見出し/出所/時刻/要約/記事 id）②Noesis が落ちているときは理由つきの 503（機器が画面に出せる detail） ③地図の PNG は 466×466 で、円の外は黒・隣の一覧が JSON で返る（id で呼び直せる）・名前でも引ける ④非公開の物・辺は描かない ⑤機器の鍵が無ければ 401 ⑥読み上げは区切りごとの生 PCM（X-Chunks）・読むだけ（POST は読むだけと決まった API だけ・confidential=false） 評価: 偽物のハブに届いた要求（メソッド・道・引数）と、返した PNG の寸法・画素・ヘッダを見る。実機・実 Noesis は PR に記録。 対象: file:backend/app/companion/news.py, file:backend/app/companion/kgmap.py, api:GET /companion/device/news, api:GET /companion/device/news/{article_id}/speech, api:GET /companion/device/kgmap, api:GET /companion/device/kgmap/neighbors 根拠: 2026-12-05 利用者「Noesis のニュースとか、地図とか見られない？」→「地図は知識の地図のこと」。機器は秘密の会話も可だが、Noesis の資料の区分は既存どおり（公開だけ）。
+
+- `test_news_list_round_robins_fields_and_skips_cards_without_article_id`
+- `test_news_when_noesis_is_down_returns_reason`
+- `test_device_key_required`
+- `test_kgmap_png_is_466_square_black_outside_circle_and_lists_neighbors`
+- `test_kgmap_resolves_name_and_defaults_to_todays_prominent_thing`
+- `test_kgmap_unknown_name_is_404_and_noesis_down_is_503`
+- `test_kgmap_hides_nonpublic_center`
+- `test_news_speech_returns_pcm_chunks`
+- `test_render_handles_long_japanese_names_and_zero_neighbors`
+
 ### backend/tests/test_compression.py
 
 目的: 応答の圧縮。逐次流すものは縮めない。
@@ -1470,6 +1512,15 @@
 - `test_gateway_does_not_block_public_patent_documents`
 - `test_gateway_refuses_cloud_when_the_index_cannot_be_built` — 守るデータとの照合ができない（索引を作れない）ときは、クラウドへ通さない（fail-closed）。
 - `test_public_text_inside_protected_data_is_not_blocked` — 守るデータの中に公開の文書と同じ文章（論文・公報の引用、公開の論文を取り込んだ PDF）があっても、その公開の文章を
+- `test_regular_digit_runs_are_not_fingerprints_but_irregular_numbers_are` — 年・連番・繰り返しの並びの窓は持たない（公開の文でも同じ）。不規則な値の数字だけの塊は持つ（取りこぼしの縛り）。
+
+### backend/tests/test_content_guard_eval.py
+
+目的: クラウド行きの守り（content_guard）の「取りこぼし」と「誤検知」を数で測る評価（2026-12-05）。 目的: - 取りこぼし: 守る資料の写し・一部の抜き出し・書式の違う写し・数値表の写しが 403 になるか（止めた件数 / 試した件数）。 - 誤検知: 公開の文の決まり文句（論文誌の名前・用語の定義・年の並び・表の見出し）を含む公開の文が止まらないか。 - 直す前（REGULAR_DIGITS 無効・同梱の公開の言い回し無し）と直した後を同じ作り物で比べ、取りこぼしが増えないことを縛る。 根拠: docs/ISSUES.md「クラウド行きの守り（content_guard）が公開の文の決まり文句・数字の並びで止める」。 守る資料の本文は使わない（本番の本・規格は読まない）。乱数で作った語（互いに衝突しない）と、公開の事実としての 論文誌の名前・用語だけを使う。作り物の語は同梱の公開の言い回しに入っていない（循環を避ける）。 表を出すには `pytest -s tests/test_content_guard_eval.py`。
+
+- `test_print_table`
+- `test_after_fix_does_not_lose_detection_of_real_copies` — 直した後の取りこぼし（止められなかった件数）は、直す前より増えない。写し・書式違い・参考文献・ラベル付き表・数値データ行は全部止める。
+- `test_after_fix_has_fewer_false_positives`
 
 ### backend/tests/test_context_budget.py
 
@@ -3328,6 +3379,11 @@
 - `test_hy4_xs_files_cover_trunk_ngram_and_mmproj_in_one_folder`
 - `test_hy4_bigger_sizes_keep_the_shared_ngram_and_mmproj_in_the_xs_folder`
 - `test_glm_derisked_files_are_at_the_repo_root` — Maya-M-Derisked は repo の直下にファイルがある（Maya 本体の "folder": ""）。取得の道へ手元のフォルダ名を付けない。
+- `test_extra_quants_come_from_the_manifests_not_a_fixed_list`
+- `test_ik2_small_reads_memory_thinking_and_remote_paths`
+- `test_qwen_unsloth_spans_repos_and_is_not_downloadable_here`
+- `test_ling_lists_only_sizes_with_files_and_takes_memory_from_maya`
+- `test_every_family_has_a_maker_and_the_new_ones_get_notes`
 
 ### backend/tests/test_maya_register.py
 
@@ -3358,6 +3414,8 @@
 - `test_hy4_download_plan_counts_the_shared_ngram_table` — Hy4-Flash の「ダウンロードして登録」の見積もり: trunk と共通の n-gram 表（S・M・L も
 - `test_hy4_bigger_sizes_need_the_shared_ngram_placed_or_linked` — S・M・L の n-gram 表（全サイズ共通、XS のフォルダに在り）: このサイズのフォルダにも在るか、
 - `test_selftest_warns_when_the_running_engine_and_the_vision_judgement_disagree` — 同じ食い違い（エンジンは読めるのに判定は読めない）が起きたら、自己診断で気付けるように。
+- `test_flat_families_download_by_their_repo_path_and_multi_repo_is_refused` — qwen・ik2・ling は手元ではファイル名だけで並ぶが、repo の中の道は違う（Mini は Maya-L/ の下）。取得は
+- `test_new_family_aliases_are_accepted_and_labelled`
 
 ### backend/tests/test_maya_s_addon.py
 
@@ -5098,6 +5156,21 @@
 - `test_edit_sections_rejects_dropped_citations` — 目的: 最後の編集が出典の印を落とした章は採らない（出典つきの文の割合が下がるのを防ぐ・12/03 の評価）。
 - `test_not_checked_numbers_are_not_ungrounded_but_counted_as_unchecked` — 目的: 時間切れで照合していない数値を「根拠の無い数値」として外さない（12/04 B0）。評価: not_found は外す対象・not_checked は別に数える。
 
+### backend/tests/test_research_scale_roles.py
+
+目的: DeepResearch 段 5「規模と役割」（設定 dr_scale・dr_roles・dr_plan_confirm）。 目的: 問いの種類で調べる量が変わる（簡単は小さく・数値の多い技術は多く）・段ごとに別のモデルを使い、失敗なら今のモデルでやり直す・ 守る資料ではローカルでないモデルを外す・計画の確認で続ける／直す／やめるが分かれる・段の名前と LLM の呼び出し数が残ること。 フラグ切（既定）では今までと同じ。 評価: 模擬の LLM・検索・取得だけ（外へは出ない）。規模の値は表どおり、役割は呼び出し先の記録で確かめる。 対象: file:backend/app/workflows/research_scale.py, file:backend/app/workflows/research_roles.py, file:backend/app/workflows/research_plan_confirm.py, file:backend/app/workflows/deep_research.py 根拠: docs/PLAN-deepresearch-product-level.md 段 5（基準値で 1 問平均 27 分・LLM 244 回。簡単な問いを小さくして時間を減らす）。
+
+- `test_kind_and_scale_table`
+- `test_scale_off_is_unchanged_and_on_changes_amount`
+- `test_roles_route_calls_to_the_chosen_models_and_fall_back`
+- `test_usable_roles_drop_non_local_for_protected`
+- `test_roles_settings_validate_and_default`
+- `test_plan_only_stops_after_plan_and_override_skips_planning`
+- `test_plan_confirm_reply_classification_and_render`
+- `test_revise_plan_returns_none_on_failure`
+- `test_settings_api_saves_roles_and_flags`
+- `test_chat_flow_off_shows_plan_then_go_edit_cancel`
+
 ### backend/tests/test_research_search_stage.py
 
 目的: Deep Research 段 2（検索）の回帰試験。 目的: 下見の検索・検索語の目的・資料の質の印・単独の出典の印・リンクの生死・論文の open access 本文が働くこと、 search_mode=False では従来の挙動のままであること（物差しで入・切を比べるため）。 根拠: docs/PLAN-deepresearch-product-level.md 段 2（OSS 4・5、コミュニティ 3・8・9、製品 5）。模擬だけを使い、外へは出ない。
@@ -5409,6 +5482,18 @@
 - `test_pod_is_stopped_after_the_teams_idle_minutes_not_the_global_ones`
 - `test_opencode_config_carries_data_class_header_only_when_given`
 - `test_clean_config_bounds`
+
+### backend/tests/test_runpod_engines.py
+
+目的: RunPod の Strata・Maya のエンジンの行（試作）の試験。 目的: (1) 目録にエンジンの行があり、行ごとに Pod／Serverless の可否と理由（shapes）を持つ。既定（設定を切ったまま）は Pod も作れない (2) 設定「エンジンを使う」を入れると Strata の行だけ Pod が作れ、Maya は公式イメージが無いので理由つきで断る。Serverless は理由つきで断る (3) Strata の Pod は公式イメージ・環境変数の台本・Pod ごとの鍵（環境変数 API_KEY）・8080 の口で作られ、ControlDeck の鍵は渡さず、ノードは 8080 の中継へ登録される (4) ボリュームがあれば Secure Cloud で付ける（無ければ付けない）。見積りに月額と「消さない限り課金が続く」を出す。使っていないボリュームだけを消せる (5) 「試しに動かす」は Strata の行でも 起こす→1 回推論→必ず消す。上限は 1 回 1 ドルまで 根拠: 2026-12-05 利用者「Strata とか Maya を使って大きなモデルを動かせるように」「Inkling を安い GPU で Strata で起動できるか確認」。RunPod の API は全部模擬。 対象: feature:ai-gateway, api:POST /api/v1/runpod/catalog/eval, file:backend/app/models_mgmt/runpod_engines.py
+
+- `test_engine_rows_have_shapes_and_are_off_by_default`
+- `test_flag_enables_strata_pod_but_never_serverless_or_maya`
+- `test_strata_pod_uses_official_image_env_script_pod_key_and_8080`
+- `test_existing_volume_is_mounted_secure_only_and_estimate_shows_monthly_cost`
+- `test_unused_volumes_can_be_deleted_but_used_and_foreign_ones_stay`
+- `test_eval_on_strata_row_runs_infers_and_deletes_with_one_dollar_cap`
+- `test_eval_on_strata_row_refuses_when_flag_off`
 
 ### backend/tests/test_runpod_eval.py
 
@@ -6394,6 +6479,7 @@
 - `test_llama_persisted_boot_units_receive_margin_without_restart`
 - `test_same_displayed_default_in_legacy_policy_refreshes_units`
 - `test_maya_duplicate_original_reserves_and_native_edits_are_preserved`
+- `test_maya_ik2_has_no_reserve_flag_and_ling_uses_gib` — Inkling 2（maya-ik2）のエンジンには VRAM の余白の設定が無く（Maya の set_vram_reserve が None を返す）、
 
 ### backend/tests/test_watchdog_liveness.py
 
@@ -7416,6 +7502,12 @@
 - DS-XS shows the vision badge and its read-images switch at ${width}px
 - a DeepSeek model without the vision tower cannot switch images on
 
+### frontend/e2e/maya-new-families.spec.ts
+
+目的: Maya v1.1.94 の新しい系列（Qwen-3.8-Flash-Next・Inkling 2・Ling-3.2-air）が、登録画面（Models の「＋」→ Maya）に出る。 目的: 系列ごとの量子化・必要メモリ・思考の段階が目録に出て、選ぶと違い（notes）が見え、複数 repo の物は この画面から取得できない理由が出ること。幅 320・1280 の両方で、横に溢れないこと。 根拠: 2026-12-05 #966 の調査。旧 probe は 4 系列（glm・deepseek・minimax・hy4）を決め打ちし、本番の Maya v1.1.94 の qwen・ik2・ling が目録に出なかった。行の中身は本番の Maya の probe を実際に動かした出力 （support/maya-new-families-quants.json）。API は page.route で模擬し、取得・登録はしない。 */
+
+- Maya の新しい系列（qwen・ik2・ling）が登録画面に出る（${width}px）
+
 ### frontend/e2e/maya-register.spec.ts
 
 目的: Maya のモデル登録（手元のファイル／ダウンロード）を、共通 UI の導線で確かめる。 目的: 目録の量子化ごとの案内（不足ファイル・フォルダ名の規則・ライセンス）が出て、ファイルが揃った 量子化だけ登録できること。未準備のモデルでは一覧に準備カードを出さないこと。 根拠: 2026-11-18 の Maya 登録画面と、Nexarch #11（共通目録・登録・設定への置換）。 #24 で旧ラベル・旧導線を共通 UI に追随させた。レビュー #25 / 2026-11-28 の要修正で、 フォルダ欄は既定（エキスパート切）では読むだけになったため、欄を触る試験ではエキスパートを入れる。 ダウンロードを伴う登録は確認ダイアログを挟む（利用者の明示操作）。 API は page.route で模擬し、実モデルの取得はしない。 共有の注意: 共通 RuntimeSettings の保存／登録ボタンは「登録する」（初期値がある個別設定は「設定を保存」）。 旧「登録」ボタンは存在しない。 */
@@ -8203,8 +8295,8 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 614・試験 5121・目的の未記入 2（ラベル無しの従来の説明 179・対象を書いていない 407）
-- 対象が消えた試験（統廃合の候補）: 26 件
+- 試験ファイル 620・試験 5183・目的の未記入 2（ラベル無しの従来の説明 180・対象を書いていない 409）
+- 対象が消えた試験（統廃合の候補）: 31 件
 
   - `backend/tests/test_commander_team_defaults.py`: `api:PUT /commander/settings/team-default-values`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_commander_team_defaults.py`: `api:GET /commander/settings/team-default-values`（api の一覧に無い（消えた・改名した））
@@ -8214,6 +8306,10 @@
   - `backend/tests/test_commander_team_t3c.py`: `api:POST /commander/teams/{team_id}/leader/resume`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_commander_teams.py`: `api:GET /commander/teams`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_companion.py`: `route:companion-device`（route の一覧に無い（消えた・改名した））
+  - `backend/tests/test_companion_noesis.py`: `api:GET /companion/device/news`（api の一覧に無い（消えた・改名した））
+  - `backend/tests/test_companion_noesis.py`: `api:GET /companion/device/news/{article_id}/speech`（api の一覧に無い（消えた・改名した））
+  - `backend/tests/test_companion_noesis.py`: `api:GET /companion/device/kgmap`（api の一覧に無い（消えた・改名した））
+  - `backend/tests/test_companion_noesis.py`: `api:GET /companion/device/kgmap/neighbors`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_inference_nodes.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
   - `backend/tests/test_malware_scan.py`: `route:external`（route の一覧に無い（消えた・改名した））
   - `backend/tests/test_news_noesis_view.py`: `api:GET /news/noesis/status`（api の一覧に無い（消えた・改名した））
@@ -8227,6 +8323,7 @@
   - `backend/tests/test_runpod.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
   - `backend/tests/test_runpod_auto.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
   - `backend/tests/test_runpod_catalog.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
+  - `backend/tests/test_runpod_engines.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
   - `backend/tests/test_runpod_eval.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
   - `backend/tests/test_runpod_lifecycle.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
   - `frontend/e2e/runpod-catalog.spec.ts`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
@@ -8243,9 +8340,9 @@
 | `app-studio` | 4 | 1 |
 | `apps` | 8 | 5 |
 | `assistant` | 6 | 45 |
-| `auth-access` | 16 | 48 |
+| `auth-access` | 16 | 49 |
 | `board` | 0 | 4 |
-| `companion` | 0 | 2 |
+| `companion` | 0 | 3 |
 | `diagnostics` | 3 | 13 |
 | `features-registry` | 10 | 19 |
 | `files` | 2 | 6 |
@@ -8255,16 +8352,16 @@
 | `llm-gateway` | 3 | 8 |
 | `logs` | 2 | 0 |
 | `memory` | 0 | 0 |
-| `models` | 15 | 95 |
-| `news` | 1 | 30 |
-| `nexarch` | 5 | 36 |
+| `models` | 15 | 98 |
+| `news` | 1 | 31 |
+| `nexarch` | 5 | 37 |
 | `opencode` | 3 | 29 |
 | `patents` | 0 | 10 |
 | `platform-core` | 1 | 1 |
 | `project-lab` | 5 | 15 |
 | `remote` | 2 | 3 |
 | `route-map` | 0 | 1 |
-| `self-update` | 4 | 94 |
+| `self-update` | 4 | 95 |
 | `settings` | 2 | 15 |
 | `shell` | 3 | 1 |
 | `skills` | 1 | 8 |
@@ -8272,7 +8369,7 @@
 | `system` | 4 | 11 |
 | `terminal` | 9 | 10 |
 | `web-egress` | 0 | 10 |
-| `workflows` | 35 | 45 |
+| `workflows` | 35 | 46 |
 
 試験の無い機能: `memory`
 

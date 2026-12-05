@@ -18,10 +18,11 @@ from typing import Any
 
 import httpx
 
-from app.models_mgmt import runpod, runpod_catalog as cat, runpod_lifecycle as life
+from app.models_mgmt import runpod, runpod_catalog as cat, runpod_engines as engines, runpod_lifecycle as life
 from app.models_mgmt.runpod import RunpodError
 
 EVAL_MAX_USD = 0.5
+EVAL_ENGINE_MAX_USD = 1.0             # エンジン（Strata）の行は重みの取得と読み込みで時間が延びる。1 回の上限（既定・最大）は 1 ドル
 EVAL_IDLE_MIN = 15
 EVAL_MINUTES = 15
 PROMPT = "日本語で、GPU を借りて試すときの注意を 1 文で答えてください。"
@@ -29,6 +30,10 @@ EMBED_INPUT = ["RunPod の試しの文です"]
 MAX_TOKENS = 128
 _state: dict[str, Any] = {"running": None, "task": None}
 _now = time.time
+
+
+def _max_default(row: dict) -> float:
+    return EVAL_ENGINE_MAX_USD if engines.is_engine(row) else EVAL_MAX_USD
 
 
 def running() -> dict | None:
@@ -39,9 +44,9 @@ def history() -> list[dict]:
     return runpod.eval_log()
 
 
-async def _infer(pod_id: str, model: str, kind: str) -> dict:
+async def _infer(pod_id: str, model: str, kind: str, port: int = runpod.POD_SERVE_PORT) -> dict:
     """Pod の OpenAI 互換の口へ 1 回。宛先は記録のある Pod の中継だけ（node_base_url の検査）。"""
-    base = runpod.node_base_url({"base_url": runpod.pod_proxy_url(pod_id), "pod_id": pod_id})
+    base = runpod.node_base_url({"base_url": runpod.pod_proxy_url(pod_id, port), "pod_id": pod_id})
     key = runpod.pod_key(pod_id)
     if not key:
         raise RunpodError("Pod の推論の鍵がありません")
@@ -81,25 +86,36 @@ async def _infer(pod_id: str, model: str, kind: str) -> dict:
     return {"infer_s": round(secs, 2), "tokens": tokens if isinstance(tokens, int) else None, "tok_s": tok_s}
 
 
-async def run_eval(*, entry_id: str, gpu_id: str | None = None, max_usd: float = EVAL_MAX_USD) -> dict:
+async def run_eval(*, entry_id: str, gpu_id: str | None = None, max_usd: float | None = None) -> dict:
     """1 回の評価を最後まで行い、履歴に残して返す（例外は出さず ok=False と理由で返す）。作った Pod は必ず削除する。"""
     row = cat.entry(entry_id)
+    engine = engines.is_engine(row)
+    max_usd = max_usd if max_usd is not None else _max_default(row)
     rec: dict[str, Any] = {"at": _now(), "entry_id": entry_id, "model": row["model"], "title": row["title"], "kind": row.get("kind", "chat"),
                            "ok": False, "error": "", "gpu": "", "count": 0, "rate_per_hr": None, "startup_s": None, "infer_s": None,
-                           "tokens": None, "tok_s": None, "cost_usd": 0.0, "deleted": None, "pod_id": "", "max_usd": max_usd}
+                           "tokens": None, "tok_s": None, "cost_usd": 0.0, "deleted": None, "pod_id": "", "max_usd": max_usd, "engine": row.get("engine", "vllm")}
     pod_id = ""
     t_start = life._mono()  # noqa: SLF001
     try:
         if not cat.eval_ok(row):
             raise RunpodError("この行は「試しに動かす」の対象外です（必要 VRAM の目安が 24 GB を超える、または用意できない行）")
-        info = await life.prepare(model=row["model"], duration_min=EVAL_MINUTES, data_class="public", vram_gb=cat.vram_need_gb(row["weights_gb"]),
-                                  shape="pod", gpu_id=gpu_id or None, max_usd=max_usd, idle_min=EVAL_IDLE_MIN)
+        if engine and not 0 < max_usd <= EVAL_ENGINE_MAX_USD:
+            raise RunpodError(f"エンジンの行の 1 回の上限は {EVAL_ENGINE_MAX_USD:g} ドルまでです")
+        info = await life.prepare(model=row["model"], duration_min=(row.get("eval_min") or EVAL_MINUTES) if engine else EVAL_MINUTES,
+                                  data_class="public", vram_gb=cat.row_vram_need(row), shape="pod", gpu_id=gpu_id or None, max_usd=max_usd,
+                                  idle_min=EVAL_IDLE_MIN, row=row if engine else None)
         pod_id = str(info["id"])
         rec.update(pod_id=pod_id, startup_s=round(life._mono() - t_start, 1))  # noqa: SLF001
         plan = info.get("plan") or {}
         cand = (plan.get("candidates") or [{}])[0]
         rec.update(gpu=info.get("gpu") or cand.get("name", ""), count=cand.get("count", 1), rate_per_hr=cand.get("rate_per_hr"))
-        rec.update(await _infer(pod_id, row["model"], rec["kind"]))
+        served = row["model"]
+        if engine:       # Strata が名乗るモデル名は台帳の名前と違う。準備のとき /v1/models から入ったノードの名前を使う
+            from app.models_mgmt import nodes
+
+            node = await asyncio.to_thread(nodes.get, runpod.POD_NODE_PREFIX + pod_id)
+            served = ((node or {}).get("models") or [served])[0]
+        rec.update(await _infer(pod_id, served, rec["kind"], int(runpod.created_items().get(pod_id, {}).get("port") or runpod.POD_SERVE_PORT)))
         rec["ok"] = True
     except RunpodError as exc:
         rec["error"] = str(exc)[:300]
@@ -140,9 +156,11 @@ def start(*, entry_id: str, gpu_id: str | None = None, confirm: bool = False, ma
     row = cat.entry(entry_id)
     if not cat.eval_ok(row):
         raise RunpodError("この行は「試しに動かす」の対象外です")
-    limit = float(max_usd) if max_usd else EVAL_MAX_USD
-    if not 0.05 <= limit <= 2.0:
-        raise RunpodError("1 回の上限は 0.05〜2 ドルです")
+    limit = float(max_usd) if max_usd else _max_default(row)
+    if not 0.05 <= limit <= (EVAL_ENGINE_MAX_USD if engines.is_engine(row) else 2.0):
+        raise RunpodError("1 回の上限は 0.05〜2 ドルです（エンジンの行は 1 ドルまで）")
+    if engines.is_engine(row) and not engines.shape_support(row, serverless_weight_max=0)["pod"]["ok"]:
+        raise RunpodError(engines.shape_support(row, serverless_weight_max=0)["pod"]["reason"])
     _state["running"] = {"entry_id": entry_id, "title": row["title"], "model": row["model"], "started_at": _now(), "gpu_id": gpu_id or "", "max_usd": limit}
     _state["task"] = asyncio.ensure_future(_guarded(entry_id, gpu_id, limit))
     return {"started": True, **_state["running"]}

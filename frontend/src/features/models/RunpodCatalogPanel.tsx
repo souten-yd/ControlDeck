@@ -146,11 +146,20 @@ function RowCard({ row, uses, expert, onPrepare, onEval }: { row: CatalogRow; us
       <p className="mt-1 text-xs">
         重み {row.weights_gb != null ? `約 ${row.weights_gb} GB` : "未確認"}・必要な VRAM の目安 {row.vram_need_gb != null ? `約 ${row.vram_need_gb} GB` : "未確認"}
       </p>
+      {row.engine && row.engine !== "vllm" && (
+        <p data-catalog-engine className="mt-1 text-xs text-zinc-600 dark:text-zinc-300">
+          エンジン: {row.engine === "strata" ? "Strata" : "Maya"}（GPU 1 枚＋RAM {row.ram_gb ?? "?"} GB＋ディスク {row.disk_gb ?? "?"} GB）
+          ・重みを置くボリューム {row.volume_gb ?? "?"} GB は月 {row.volume_usd_month ?? "?"} ドル（Pod を消しても残り、消すまで課金が続きます）
+        </p>
+      )}
       {row.serve ? (<>
         <div className="mt-2 grid gap-2 sm:grid-cols-2">
           <PlanLine shape="pod" plan={row.plans.pod} recommended={row.recommended_shape === "pod"} />
           <PlanLine shape="serverless" plan={row.plans.serverless} recommended={row.recommended_shape === "serverless"} />
         </div>
+        {(["pod", "serverless"] as const).map((s) => row.shapes && !row.shapes[s].ok && row.shapes[s].reason && (
+          <p key={s} data-catalog-shape-reason={s} className="mt-1 break-words text-[11px] text-zinc-500">{SHAPE_LABEL[s]}は使えません: {row.shapes[s].reason}</p>
+        ))}
         <div className="mt-2 flex flex-wrap gap-2">
           {(["pod", "serverless"] as const).map((s) => (
             <button key={s} type="button" data-catalog-go={s} disabled={!row.plans[s]?.ok} onClick={() => onPrepare(s)}

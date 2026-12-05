@@ -32,6 +32,7 @@ class SettingsBody(BaseModel):
     max_pods: int | None = Field(default=None, ge=0, le=20)
     delete_stopped_after_h: int | None = Field(default=None, ge=0, le=720)
     auto_enabled: bool | None = None
+    engines_enabled: bool | None = None
 
 
 class PodAction(BaseModel):
@@ -62,7 +63,8 @@ async def put_settings(body: SettingsBody, request: Request, db: Session = Depen
             runpod.update_settings, api_key_value=body.api_key, clear_key=body.clear_key,
             daily_limit_usd=body.daily_limit_usd if "daily_limit_usd" in fields else "keep",
             idle_stop_min=body.idle_stop_min, cold_start_wait_s=body.cold_start_wait_s,
-            max_pods=body.max_pods, delete_stopped_after_h=body.delete_stopped_after_h, auto_enabled=body.auto_enabled)
+            max_pods=body.max_pods, delete_stopped_after_h=body.delete_stopped_after_h, auto_enabled=body.auto_enabled,
+            engines_enabled=body.engines_enabled)
     except runpod.RunpodError as exc:
         audit.record(db, "runpod.settings", user=user, resource_type="runpod", result="denied", request=request,
                      metadata={"reason": str(exc)})
@@ -268,6 +270,17 @@ async def create_volume(body: VolumeCreate, request: Request, db: Session = Depe
 async def delete_volume(volume_id: str, request: Request, force_foreign: bool = False, db: Session = Depends(get_db), user: User = MANAGE):
     return await _run(life.delete_volume(volume_id, force_foreign=force_foreign), db, user, request, "runpod.volume.delete", volume_id,
                       {"force_foreign": force_foreign})
+
+
+class VolumeCleanup(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    confirm: bool = False
+
+
+@router.post("/volumes/cleanup-unused")
+async def cleanup_unused_volumes(body: VolumeCleanup, request: Request, db: Session = Depends(get_db), user: User = MANAGE):
+    """ControlDeck が作り、どの Pod にも付いていないボリュームを消す（月額の課金を止める。中の重みも消える）。"""
+    return await _run(life.delete_unused_volumes(confirm=body.confirm), db, user, request, "runpod.volume.cleanup")
 
 
 @router.post("/endpoints")

@@ -16,8 +16,10 @@
 """
 from __future__ import annotations
 
+import functools
 import logging
 import os
+import re
 import threading
 import time
 import unicodedata
@@ -34,6 +36,7 @@ N = 16
 W = 4
 K = 3
 SPAN = 60
+REGULAR_DIGITS = True   # 窓の中の長い数字の並びが規則的（等差・連番・同じ数字の繰り返し）なら指紋にしない。年の並び・番号・ページ番号は公開の文でも同じになる。不規則な値（実際の表の値）は持つ
 DF_MAX = 8   # この数以上の文書に出る指紋は定型文（請求項の決まり文句・規格の定型）なので持たない
 MAX_CASE_FIELD = 200_000
 REFUSAL = "守るデータ（規格・自分のアイデア・案件）の本文を含むため、外部のモデルへは送れません"
@@ -76,14 +79,73 @@ def _rolling_tail(cp: np.ndarray, m: int, r: int, count: int) -> np.ndarray:
     return t
 
 
+_NOHASH = np.uint64(0xFFFFFFFFFFFFFFFF)   # 指紋にしない窓の印（winnowing の最小に選ばれず、最後に捨てる）
+
+
+_RUN_MIN = 8   # 規則的かを見る数字の並びの最小の長さ（これより短い並びは見ない）
+_DIGITS = re.compile(r"\d+")
+
+
+@functools.lru_cache(maxsize=65536)
+def _regular_run(window: str) -> bool:
+    """窓の中の最も長い数字の並びが、等差の数の並び（連番・年の並び・同じ数字の繰り返し。桁が増えてもよい。
+    始まりの位置は問わない・3 個以上）か。窓の文字だけで決まる。"""
+    run = max(_DIGITS.findall(window), key=len, default="")
+    if len(run) < _RUN_MIN:
+        return False
+    for o in range(4):                       # 先頭の o 文字は前の数の末尾（窓の端で切れた分）
+        rest = run[o:]
+        for w1 in (1, 2, 3, 4):
+            for w2 in (w1, w1 + 1):          # 9→10・99→100 のように桁が増える並びも見る
+                if len(rest) < w1 + 2 * w2 or rest[0] == "0" and w1 > 1:
+                    continue
+                first, second = int(rest[:w1]), int(rest[w1:w1 + w2])
+                step, want, cur = second - first, [], first
+                while sum(map(len, want)) < len(rest) and cur >= 0:
+                    want.append(str(cur))
+                    cur += step
+                if "".join(want)[:len(rest)] == rest:
+                    return True
+    return False
+
+
+def _regular_windows(flat: str, cp: np.ndarray) -> np.ndarray:
+    """各窓（N 文字）が規則的な数字の並びを持つか。数字が _RUN_MIN 個以上ある窓だけ調べる（ほとんどの文では 0 個）。"""
+    isdig = np.fromiter((c.isdecimal() for c in flat), dtype=bool, count=len(flat)) if len(flat) < 4096 else np.isin(
+        cp, np.arange(0x30, 0x3A, dtype=np.uint64))
+    cs = np.concatenate(([0], np.cumsum(isdig)))
+    cand = np.flatnonzero((cs[N:] - cs[:-N]) >= _RUN_MIN)
+    out = np.zeros(len(cp) - N + 1, dtype=bool)
+    for i in cand:
+        out[i] = _regular_run(flat[i:i + N])
+    return out
+
+
+def window_hashes(text: str) -> np.ndarray:
+    """winnowing も数字の除外もしない全ての窓の hash（公開の言い回しの集合を作る用）。"""
+    flat = _flat(text)
+    if len(flat) < N:
+        return np.empty(0, dtype=np.uint64)
+    return np.unique(_rolling(np.frombuffer(flat.encode("utf-32-le"), dtype=np.uint32).astype(np.uint64)))
+
+
 def fingerprint_pos(text: str) -> tuple[np.ndarray, np.ndarray]:
-    """本文の指紋（winnowing 後の hash と、平らにした本文での位置。位置の重複は除く）。窓が作れなければ空。"""
+    """本文の指紋（winnowing 後の hash と、平らにした本文での位置。位置の重複は除く）。窓が作れなければ空。
+    規則的な数字の並びの窓は持たない（REGULAR_DIGITS）。"""
     flat = _flat(text)
     n = len(flat)
     if n < N:
         return np.empty(0, dtype=np.uint64), np.empty(0, dtype=np.int64)
     cp = np.frombuffer(flat.encode("utf-32-le"), dtype=np.uint32).astype(np.uint64)
     h = _rolling(cp)
+    if REGULAR_DIGITS:
+        h = np.where(_regular_windows(flat, cp), _NOHASH, h)
+    h, pos = _winnow(h)
+    keep = h != _NOHASH
+    return h[keep], pos[keep]
+
+
+def _winnow(h: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     count = len(h)
     if count >= W:
         # 窓 W 個ごとの最小（同値は右）の位置。位置は単調に増えるので、前と違うものだけ残せば重複がない
@@ -141,7 +203,7 @@ class Index:
         return int(np.isin(doc, docs_ok).sum()), int(len(docs_ok))
 
 
-def build_index(items: list[tuple[str, str]], public: np.ndarray | None = None) -> Index:
+def build_index(items: list[tuple[str, str]], public: np.ndarray | None = None, builtin: bool = True) -> Index:
     """(文書の参照, 本文) の一覧から作る。public（公開・守らない文書の指紋。ソート済み）に出る指紋は持たない:
     守るデータの中の公開の文章（論文・公報の引用・公開の論文を取り込んだ PDF）で、公開の文書を送る要求まで断らない
     ようにする。残るのは自分のアイデア・規格にしか無い文章の指紋だけ（2026-11-29 本番の写しで、公開の論文 30 件を
@@ -164,6 +226,10 @@ def build_index(items: list[tuple[str, str]], public: np.ndarray | None = None) 
         common = np.repeat(counts >= DF_MAX, counts)
         if public is not None and len(public):
             common |= np.isin(h, public, assume_unique=False)
+        if builtin:
+            from app.models_mgmt import content_guard_public
+
+            common |= np.isin(h, content_guard_public.hashes())
         if common.any():
             h, d = h[~common], d[~common]
     else:
@@ -348,7 +414,7 @@ def stats() -> dict:
     idx = _index
     return {"ready": idx is not None, "docs": len(idx.refs) if idx else 0, "fingerprints": len(idx.hashes) if idx else 0,
             "bytes": idx.nbytes if idx else 0, "build_seconds": round(idx.seconds, 3) if idx else None,
-            "building": _building.is_set(), "N": N, "W": W, "K": K, "SPAN": SPAN}
+            "building": _building.is_set(), "REGULAR_DIGITS": REGULAR_DIGITS, "N": N, "W": W, "K": K, "SPAN": SPAN}
 
 
 def _strings(value, out: list[str]) -> None:

@@ -47,6 +47,7 @@
 - DeepSeek-V4.1-Flash-1017（`maya-ds4`）: Maya-S（340GB）・Maya-XS（登録済みの DS-XS）・unsloth GGUF（IQ1_M・IQ3_S・Q8_K_XL）・EXL3（2.25/2.9/3.5bpw）・**orcarouter の abliterated（無検閲。Mix-128G 約 114GB / Mix-256G）**。abliterated は gated（HF の規約の承諾とトークンが要る）・AMD は未検証
 - MiniMax-M3.1-Flash: Maya-XS・Maya-S
 - Hy4-Flash: Maya-XS・S・M・L
+- Qwen-3.8-Flash-Next・Inkling 2（Mini・Small）・Ling-3.2-air: 2026-12-05 に追加（下の「Maya: 本体の probe を読む作り」の項）
 
 ### Sly-Radiance（2026-11-27 追加）
 
@@ -367,7 +368,7 @@ run3 の `GET /api/v1/models/settings/capabilities` の契約（①〜⑥の順�
 ### Radiance・Sly・Maya・llama.cpp
 - Radiance: `StillDeadcode/qwen4-35b-a3b-iq8r-rtn`（IQ8R の RTN＋DFlash2 同梱・58.2 GB・2.5.0 以上・RDNA4）を足した。
 - Sly-Radiance: `slybase/Swift-Inkling-2-Mini-MXFP4-GPTQ-DFlash2`（17.6 GB・1.15.7 以上で動く・先読み同梱）を足した。ThinkingCap は gated で取れないので足さない。
-- Maya: 本体の probe を読む作り。probe（`maya_probe.py`）は GLM・DeepSeek・MiniMax・Hy4 の 4 系列だけを知っている。Maya v1.1.94 の `tools/maya_quants.py` は qwen・ik2（Inkling-2-Mini/Small）・ling も持つので、目録へ足すには probe の拡張（系列ごとの manifest の読み）が要る。**今回は足していない**（別の変更として提案）。
+- Maya: 本体の probe を読む作り（2026-12-05 に系列を manifest から読む形へ拡張。`feat/maya-families`）。`maya_probe.py` は GLM・DeepSeek・MiniMax・Hy4 に加えて、**Qwen-3.8-Flash-Next**（CYBER-FROST Q5_K_M 112.5 GB・メモリ 84 GB／unsloth UD-IQ2_XS 80 GB・47 GB）、**Inkling 2**（Mini Maya-L 17.6 GB・24 GB／Small IQ2_XXS-mix 150 GB・150 GB／Small IQ1_S-mix 129.7 GB・130 GB）、**Ling-3.2-air**（Maya-S 36.9 GB・M 46.0 GB・L 59.2 GB）を `tools/{qwen,ik2,ling}/download.json` と `maya_quants.QUANTS` から読んで出す（出典: Maya v1.1.94 https://github.com/mw00/project-maya/releases/tag/v1.1.94 と同タグの README）。知らない系列は黙って落とさず JSON の `unknown_families` に残す。系列の違い（思考の段階・サンプリング・ライセンス・エンジン）は行の `notes`。手元はどれも「GGUF が直下」の並びで、repo の中の道は各ファイルの `remote`。**未確認・未了**: (1) 登録（setup の実行）はこの 3 系列では未検証（エンジン maya-ik2・maya-ling が本番では未ビルドで、setup が画像・ドラフターを取りに行く。利用者の許可が要る）。(2) unsloth の UD-IQ2_XS は 2 つの repo にまたがるため「ダウンロードして登録」では取れない（自分で取得）。(3) ik2 のドラフター・画像の部品は revision が本体と違うので、この取得には含めない。(4) 無検閲の印は付けていない（白名単 `uncensored_whitelist.py` の作り手 peasantsmith の通常版で、無検閲ではない）。
 - llama.cpp: 目録なし（手元のファイルを選ぶ）。Qwen4 は b12973 で動く（登録済み）。b13002 への更新は利用者の許可待ち。
 
 ### 古い・取れない印
