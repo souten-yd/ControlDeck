@@ -1,5 +1,5 @@
 /** 目的: Models の「モデル登録」の目録（系列 → 検閲あり／無検閲 → 量子化。容量・メモリ・載るか）を、本番と同じ
- *        目録のデータ（fixtures/model-catalog-20261128.json。backend の api_payload を、本番から読んだ Strata 0.2.23 の
+ *        目録のデータ（fixtures/model-catalog-20261205.json。backend の api_payload を、本番から読んだ Strata 0.2.27 の
  *        目録・Maya 1.1.84 の probe と本番の PC の RAM・VRAM で組み立てたもの）で確かめる。
  *  根拠: 2026-11-28 利用者「目録はまず大きな種類（Qwen・Hy4・Inkling など）を選ばせ、検閲・無検閲、量子化を選べる
  *        ように。載るかどうかと容量を調査して目録を作って。llama.cpp は目録をやめて従来のファイル選択に戻す」。
@@ -8,7 +8,7 @@ import { readFileSync } from "node:fs";
 import { expect, test, type BrowserContext, type Page } from "@playwright/test";
 import { establishSession, hasSession } from "./support/session";
 
-const catalog = JSON.parse(readFileSync(new URL("./fixtures/model-catalog-20261128.json", import.meta.url), "utf8"));
+const catalog = JSON.parse(readFileSync(new URL("./fixtures/model-catalog-20261205.json", import.meta.url), "utf8"));
 type Variant = { id: string; acquire: string; size_gib: number | null; fit: string; supported: boolean; reason: string };
 type Model = { id: string; name: string; variants: Variant[] };
 const block = (id: string) => catalog.runtimes.find((item: { id: string }) => item.id === id) as { models: Model[] };
@@ -95,6 +95,11 @@ const card = (sheet: ReturnType<Page["getByRole"]>, runtime: string, name: strin
     has: sheet.page().locator("> button .font-semibold", { hasText: new RegExp(`^${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`) }),
   });
 
+/** カードを開く（すでに開いていれば何もしない）。 */
+const openCard = async (c: ReturnType<typeof card>) => {
+  if ((await c.locator("> button").getAttribute("aria-expanded")) !== "true") await c.locator("> button").click();
+};
+
 for (const [width, scheme] of [[320, "dark"], [1280, "light"], [320, "light"], [1280, "dark"]] as const) {
   test(`Strata: 系列 → 通常／無検閲 → 量子化（${width}px ${scheme}）`, async ({ page, context }) => {
     await page.emulateMedia({ colorScheme: scheme });
@@ -104,7 +109,7 @@ for (const [width, scheme] of [[320, "dark"], [1280, "light"], [320, "light"], [
     await sheet.getByRole("button", { name: "Strata", exact: true }).click();
     const list = sheet.locator('[data-runtime-catalog="strata"]');
     await expect(list.locator("[data-catalog-model]").first()).toBeVisible();
-    for (const name of ["Qwen3.8-Flash-Next", "Tencent Hy4-Flash", "Inkling-2-Mini", "Ornith-1.5-35B-A3B"]) {
+    for (const name of ["Qwen3.8-Flash-Next", "Tencent Hy4-Flash", "Inkling-2-Mini", "Ornith-1.5-35B-A3B", "Qwen4-35B-A3B", "Ling-3.2-Air"]) {
       await expect(card(sheet, "strata", name)).toHaveCount(1);
     }
     expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
@@ -113,17 +118,29 @@ for (const [width, scheme] of [[320, "dark"], [1280, "light"], [320, "light"], [
 
     const flash = card(sheet, "strata", "Qwen3.8-Flash-Next");
     await flash.locator("> button").click();
-    await expect(flash.getByRole("tab", { name: "通常" })).toHaveAttribute("aria-selected", "true");
     await expect(flash.getByRole("radio")).toHaveCount(4);
     await expect(flash.getByRole("radio").first()).toContainText("容量 66 GB");
     await expect(flash.getByRole("radio").first()).toContainText("メモリ 35 GB");
     await page.screenshot({ path: `test-results/model-add-strata-open-${width}-${scheme}.png` });
-    await flash.getByRole("tab", { name: "無検閲" }).click();
-    await expect(flash.getByRole("radio")).toHaveCount(4);
-    await expect(flash.getByRole("radio").first()).toContainText("SC117 の版");
-    await expect(flash.getByTestId("catalog-primary")).toHaveText(/^取得する（約 \d+ GB）$/);
+    // SC117 など白名単の外の無検閲版は出ない（2026-12-05）。無検閲があるのは白名単の作り手の系列だけ
+    await expect(flash.getByRole("tab", { name: "無検閲" })).toHaveCount(0);
+    const swift = card(sheet, "strata", "Swift 1.5");
+    await openCard(swift);
+    await swift.getByRole("tab", { name: "無検閲" }).click();
+    await expect(swift.getByRole("radio")).toHaveCount(3);
+    await expect(swift.getByRole("radio").first()).toContainText("huihui-ai の版");
+    await expect(swift.getByTestId("uncensored-whitelist-note")).toBeVisible();
+    await expect(swift.getByTestId("catalog-primary")).toHaveText(/^取得する（約 \d+ GB）$/);
     await page.screenshot({ path: `test-results/model-add-strata-uncensored-${width}-${scheme}.png` });
-    await flash.getByRole("tab", { name: "通常" }).click();
+    // Qwen4-35B-A3B（Strata 0.2.26〜）: .strata の 3 段と Unsloth の GGUF 3 種が出る
+    const qwen4 = card(sheet, "strata", "Qwen4-35B-A3B");
+    await openCard(qwen4);
+    await expect(qwen4.getByRole("radio")).toHaveCount(6);
+    await expect(qwen4.getByRole("radio").first()).toContainText("Compact");
+    await expect(qwen4.getByRole("radio").first()).toContainText("容量 23 GB");
+    await expect(qwen4.getByTestId("catalog-primary")).toBeEnabled();
+    await page.screenshot({ path: `test-results/model-add-strata-qwen4-${width}-${scheme}.png` });
+    await openCard(flash);
     await flash.getByRole("radio").filter({ hasText: "IQ2_XS" }).click();
     await expect(flash.getByTestId("catalog-primary")).toHaveText("登録する（初回の起動で取得）");
     await flash.getByTestId("catalog-primary").click();
@@ -177,6 +194,12 @@ test("Radiance: 作者の文章の LLM を系列ごとに・無検閲の切り�
   await expect(q27.getByRole("radio")).toHaveCount(18);
   await q27.getByRole("tab", { name: "無検閲" }).click();
   await expect(q27.getByRole("radio")).toHaveCount(2);
+  await expect(q27.getByTestId("uncensored-whitelist-note")).toBeVisible();
+  // Radiance 2.5.0 の Qwen4-35B-A3B（IQ8R＋先読み）が出る
+  const q4 = card(sheet, "radiance", "Qwen4-35B-A3B");
+  await openCard(q4);
+  await expect(q4.getByRole("radio")).toHaveCount(1);
+  await expect(q4.getByRole("radio").first()).toContainText("58 GB");
   await noForbidden(sheet);
   await page.screenshot({ path: "test-results/model-add-radiance-390.png" });
 });

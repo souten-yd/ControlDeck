@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 410 ファイル、4543 テスト（目的の未記入 7 ファイル）
+- backend: 411 ファイル、4561 テスト（目的の未記入 7 ファイル）
 - E2E: 198 spec、509 テスト
 
 ## backend（backend/tests）
@@ -2381,6 +2381,7 @@
 - `test_strata_judgement`
 - `test_variants_and_params`
 - `test_official_first_with_ordered_placements_and_derivatives_below`
+- `test_uncensored_models_of_unknown_makers_are_hidden` — 目的: 無検閲（uncensored・abliterated・heretic）の派生は、白名単の作り手のものだけが検索結果に出ること。
 - `test_derivatives_can_be_excluded_and_tts_hidden_by_default`
 - `test_runtime_strata_keeps_only_rows_with_strata_placement`
 - `test_pagination_follows_cursor`
@@ -3243,6 +3244,25 @@
 - `test_self_status_api`
 - `test_sd_notify_without_socket`
 
+### backend/tests/test_malware_scan.py
+
+目的: 目的: 外から取り込んだファイル（モデル・ランタイム）のマルウェア混入を、登録の前に見つけて隔離すること。 評価: 危険な pickle（os.system を呼ぶ形。試験の中で作り、読むだけで実行しない）を blocked にし、安全な pickle・safetensors・ GGUF は通す。公開 SHA-256 の不一致・GGUF のテンプレートの悪用・偽装した実行ファイルを断る。HF の unsafe の印では 1 バイトも取らない。 取得（hf.download）で危険なら隔離へ移し、登録せず、診断に残る。 対象: file:backend/app/security/malware_scan.py, file:backend/app/models_mgmt/hf.py, route:external 根拠: 2026-12-05 利用者「最近ウィルスとかあるから、マルウェア混入チェック機能をつけて」。pickle の読み込みは任意コード実行になる （https://huggingface.co/docs/hub/security-pickle）。docs/design-malware-scan.md。
+
+- `test_dangerous_pickle_is_blocked_without_executing`
+- `test_dangerous_pickle_inside_torch_zip_is_blocked`
+- `test_safe_pickle_safetensors_and_gguf_pass`
+- `test_malformed_safetensors_is_a_warning_not_a_block`
+- `test_gguf_template_abuse_is_blocked`
+- `test_hash_mismatch_is_refused_and_match_passes`
+- `test_executables_and_disguised_executables_are_blocked`
+- `test_hf_unsafe_mark_is_read_from_the_api_json`
+- `test_download_quarantines_a_dangerous_file_and_does_not_register`
+- `test_download_refuses_before_fetching_when_hf_says_unsafe`
+- `test_clamav_is_used_only_when_installed`
+- `test_genuine_remote_model_code_is_a_warning_not_a_block`
+- `test_python_with_unrelated_dangerous_calls_is_blocked`
+- `test_existing_files_are_never_moved_to_quarantine`
+
 ### backend/tests/test_maya_probe.py
 
 目的: maya_probe の Hy4-Flash の行（hy4_entry）: tools/hy4/download.json を catalog の形へ正しく写す。 目的: Models の Maya 登録画面に Hy4 の 4 サイズ（XS・S・M・L）を出し、n-gram テーブル（全サイズで 同じ 1 ファイル）と mmproj（画像）の在り処を Maya 本体（maya.py の hy4_entry・write_config_hy4）と 同じに保つこと。対応する登録の流れは test_maya_register.py の Hy4 の行で確かめる。 根拠: 2026-11-22 の依頼「Maya の設定に hy4 の対応を追加して」。Hy4 は mm3 と違い、trunk と n-gram テーブルが別々（00001 と 00002 のシャード）で、テーブルが XS のフォルダ 1 か所にだけ在る （S・M・L の setup が --models-dir から hard-link する）。この写し方が違うと、ファイルが在っても 「足りない」と出たり、登録が通っても setup がテーブルを見つけられない。 Maya 本体（v1.1.73、GitHub の mw00/project-maya）の maya.py の hy4_entry・hy4_model_step と tools/hy4/download.json で確かめた見方。
@@ -3381,11 +3401,13 @@
 
 ### backend/tests/test_model_catalog_models.py
 
-目的: 目的: Models の目録（系列 → 検閲あり／無検閲 → 量子化。容量・必要メモリ・載るか）を、ランタイム本体の目録の 実データで確かめる。 根拠: 2026-11-28 利用者「目録はまず大きな種類（Qwen・Hy4・Inkling など）を選ばせ、検閲・無検閲、量子化を選べる ように。載るかどうかと容量を調査して、Strata・Maya・Radiance それぞれの目録を作って。Maya は DeepSeek・GLM・ （Tencent の）Hy4 など。llama.cpp は目録をやめて従来のファイル選択に戻す」。調査は docs/research-model-catalog-20261128.md。 試験データ: tests/fixtures/strata-catalog-0.2.23.json（本番の Strata 0.2.23 の `Catalog().rows()`）・ tests/fixtures/maya-catalog-1.1.84.json（本番の Maya 1.1.84 の probe）。
+目的: 目的: Models の目録（系列 → 検閲あり／無検閲 → 量子化。容量・必要メモリ・載るか）を、ランタイム本体の目録の 実データで確かめる。 根拠: 2026-11-28 利用者「目録はまず大きな種類（Qwen・Hy4・Inkling など）を選ばせ、検閲・無検閲、量子化を選べる ように。載るかどうかと容量を調査して、Strata・Maya・Radiance それぞれの目録を作って。Maya は DeepSeek・GLM・ （Tencent の）Hy4 など。llama.cpp は目録をやめて従来のファイル選択に戻す」。調査は docs/research-model-catalog-20261128.md。 試験データ: tests/fixtures/strata-catalog-0.2.27.json（本番の Strata 0.2.27（control 0.1.74.4） の `Catalog().rows()`）・ tests/fixtures/maya-catalog-1.1.84.json（本番の Maya 1.1.84 の probe）。
 
 - `test_llama_has_no_catalog` — llama.cpp は目録をやめた（手元のファイルを選んで登録する）。
 - `test_strata_families_come_from_strata_itself` — Strata の系列は本体の目録から: Hy4-Flash・Inkling・Ornith・Gyro を含む。NVIDIA だけの NVFP4 と提供終了は出さない。
-- `test_strata_uncensored_variants_sit_in_the_same_family` — 無検閲版は同じ系列のカードの中（検閲あり／無検閲を切り替える）。必要メモリと判定は公式の同じ量子化から。
+- `test_strata_uncensored_variants_are_whitelisted_makers_in_the_same_family` — 目的: Strata の無検閲版が白名単の作り手（huihui-ai）の GSQ-RCO だけで、同じ系列のカードの中に出ること。
+- `test_strata_lists_qwen4_and_ling_from_the_live_catalog` — 目的: Strata 0.2.26 の Qwen4-35B-A3B（.strata 3 段と Unsloth の GGUF 3 種）と 0.2.25 の Ling-3.2-Air が登録画面に出ること。
+- `test_every_uncensored_row_is_from_a_whitelisted_maker` — 目的: どのランタイムの目録でも、無検閲の行の repo の作り手が白名単にあること（外は出さない）。
 - `test_maya_families_come_from_maya_itself` — Maya は本体の probe から: GLM・DeepSeek・MiniMax・Hy4。Derisked は GLM の無検閲。未公開は選べない。登録済みを出す。
 - `test_radiance_lists_text_models_with_sizes` — Radiance は作者の文章の LLM（画像・動画・音楽は載せない）。大きさは HF の一覧の値・載るかは VRAM と比べる。
 - `test_user_text_has_no_developer_notes` — 利用者向けの文（系列名・説明・量子化の名前）に、引数・環境変数・内部の経路を出さない。
@@ -3395,7 +3417,7 @@
 - `test_details_reads_sizes_once_and_marks_missing` — Radiance の行は開いたときに HF の一覧で取得済みかを見る（24 時間覚える）。HF に無いファイルは選べない印。
 - `test_details_reports_downloaded` — 取得先に HF と同じ大きさのファイルがそろっていれば取得済みと登録の入口を返す。足りなければ返さない。
 - `test_details_do_not_touch_network_for_rows_runtimes_fetch_themselves` — Strata が初回の起動で取る行・Maya の行は、本体の値を使い HF を読まない。
-- `test_acquire_uses_listed_files_for_the_inkling_heretic` — 目録にファイル名を書いた行（Inkling の無検閲版は本体と DSpark の 2 つ）は、そのファイルを取る（DSpark を漏らさない）。
+- `test_acquire_uses_listed_files_for_the_inkling_abliterated` — 目録にファイル名を書いた行（huihui-ai の Inkling の GSQ-RCO）は、その 1 ファイルだけを取る（mmproj・他の量子化を漏らさない）。
 
 ### backend/tests/test_model_choice.py
 
@@ -5888,6 +5910,7 @@
 - `test_nvidia_only_family_is_hidden_without_nvidia` — NVIDIA の無い PC では nvfp4 を画面に出さない。目録自体からは消さない。
 - `test_fit_compares_memory_estimate_with_ram_plus_vram` — 「載る／ぎりぎり／載らない／不明」が RAM+VRAM と目安の比べで決まる。
 - `test_api_payload_shape_and_sync_endpoint` — 目録 API が画面に必要な形を返し、同期 endpoint で event loop を塞がない。
+- `test_qwen4_and_ling_are_registerable_and_unwhitelisted_uncensored_is_hidden` — 目的: Strata 0.2.26 の Qwen4-35B-A3B と 0.2.25 の Ling-3.2-Air が登録できる系列で、白名単の外の無検閲（OrcaRouter）は画面に出ないこと。
 
 ### backend/tests/test_strata_gateway.py
 
@@ -7346,7 +7369,7 @@
 
 ### frontend/e2e/model-add.spec.ts
 
-目的: 目的: Models の「モデル登録」の目録（系列 → 検閲あり／無検閲 → 量子化。容量・メモリ・載るか）を、本番と同じ 目録のデータ（fixtures/model-catalog-20261128.json。backend の api_payload を、本番から読んだ Strata 0.2.23 の 目録・Maya 1.1.84 の probe と本番の PC の RAM・VRAM で組み立てたもの）で確かめる。 根拠: 2026-11-28 利用者「目録はまず大きな種類（Qwen・Hy4・Inkling など）を選ばせ、検閲・無検閲、量子化を選べる ように。載るかどうかと容量を調査して目録を作って。llama.cpp は目録をやめて従来のファイル選択に戻す」。
+目的: 目的: Models の「モデル登録」の目録（系列 → 検閲あり／無検閲 → 量子化。容量・メモリ・載るか）を、本番と同じ 目録のデータ（fixtures/model-catalog-20261205.json。backend の api_payload を、本番から読んだ Strata 0.2.27 の 目録・Maya 1.1.84 の probe と本番の PC の RAM・VRAM で組み立てたもの）で確かめる。 根拠: 2026-11-28 利用者「目録はまず大きな種類（Qwen・Hy4・Inkling など）を選ばせ、検閲・無検閲、量子化を選べる ように。載るかどうかと容量を調査して目録を作って。llama.cpp は目録をやめて従来のファイル選択に戻す」。
 
 - Strata: 系列 → 通常／無検閲 → 量子化（${width}px ${scheme}）
 - Maya: GLM・DeepSeek・MiniMax・Hy4 を取得して登録（${width}px ${scheme}）
@@ -8104,8 +8127,8 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 608・試験 5052・目的の未記入 2（ラベル無しの従来の説明 178・対象を書いていない 405）
-- 対象が消えた試験（統廃合の候補）: 24 件
+- 試験ファイル 609・試験 5070・目的の未記入 2（ラベル無しの従来の説明 177・対象を書いていない 405）
+- 対象が消えた試験（統廃合の候補）: 25 件
 
   - `backend/tests/test_commander_team_defaults.py`: `api:PUT /commander/settings/team-default-values`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_commander_team_defaults.py`: `api:GET /commander/settings/team-default-values`（api の一覧に無い（消えた・改名した））
@@ -8115,6 +8138,7 @@
   - `backend/tests/test_commander_team_t3c.py`: `api:POST /commander/teams/{team_id}/leader/resume`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_commander_teams.py`: `api:GET /commander/teams`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_inference_nodes.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
+  - `backend/tests/test_malware_scan.py`: `route:external`（route の一覧に無い（消えた・改名した））
   - `backend/tests/test_news_noesis_view.py`: `api:GET /news/noesis/status`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_news_noesis_view.py`: `api:GET /news/noesis/today`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_news_noesis_view.py`: `api:GET /news/noesis/watch`（api の一覧に無い（消えた・改名した））
@@ -8153,7 +8177,7 @@
 | `llm-gateway` | 3 | 7 |
 | `logs` | 2 | 0 |
 | `memory` | 0 | 0 |
-| `models` | 15 | 93 |
+| `models` | 15 | 94 |
 | `news` | 1 | 28 |
 | `nexarch` | 5 | 36 |
 | `opencode` | 3 | 29 |

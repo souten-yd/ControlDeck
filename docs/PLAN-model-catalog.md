@@ -343,3 +343,39 @@ run3 の `GET /api/v1/models/settings/capabilities` の契約（①〜⑥の順�
 - **削るより足す**: 設定が少ないランタイムは、上の表にある項目を ④ か ⑥ へ足して揃える。
   逆にランタイムに無い項目（例 llama.cpp の GPU メモリ割合、Radiance の prefix cache の専用スイッチ）は**出さない**。
 - Sly の prefix cache 以外の「常時オン」項目も、切る選択肢を出さない場合は欄を作らず注記だけにする。
+
+
+## 2026-12-05 目録の更新と無検閲の白名単
+
+利用者「LLM ランタイムのモデル目録を更新して。Qwen4 の Strata 追加があったはず」「無検閲モデルは Atomic など有名どころを抽出して。あまり無名だと危険なので、有名どころをホワイトリストとして調査して目録に加えて」。評価と根拠の表: `~/ControlDeck-評価/uncensored-whitelist-20261205.md`。
+
+### ランタイムの最新版（2026-12-05 に公式を閲覧）と本番の版
+
+| ランタイム | 最新（公式） | 本番 | 出典 |
+|---|---|---|---|
+| Strata | 0.2.27（2026-12-04） | control 0.1.74.4 = 0.2.27（Strata 本体の目録で Qwen4・Ling を確認） | https://github.com/Niko1221/Strata/releases/tag/v0.2.27 |
+| Maya | v1.1.94（2026-12-04） | v1.1.94 | https://github.com/mw00/project-maya/releases/tag/v1.1.94 |
+| Radiance | 2.5.0（2026-12-04） | 2.5.0 | https://hub.docker.com/r/stilldeadcode/radiance/tags |
+| Sly-Radiance | v1.15.7（2026-12-04） | 1.15.7-rocm10.1 | https://github.com/SlyBase/vllm-sly-radiance/releases/tag/v1.15.7 |
+| llama.cpp | b13002（2026-12-04） | b12973（Qwen4 は b12973 で登録済み） | https://github.com/ggml-org/llama.cpp/releases |
+
+### Strata の追加（`strata_catalog.py`）
+- **Qwen4-35B-A3B**（0.2.26〜・専用エンジン strata-q4-lite。`https://github.com/Niko1221/Strata/releases/tag/v0.2.26`）: `.strata` の Compact（23.4 GB）・Balanced（34.5）・Ultra（40.0）と、Unsloth の GGUF の UD-Q4_K_XL（38.1）・UD-IQ4_XS（33.9）・UD-IQ3_XXS（30.6）。値は本番の Strata 本体の目録（読み取り専用）。文脈は `.strata` が 512K・GGUF が 1M まで。0.2.27 で投機デコードを切れる。エンジンは Qwen3.8 と別なので Qwen 用の引数は渡さない（`other`）。
+- **Ling-3.2-Air**（0.2.25〜・専用エンジン strata-ling32）: SQ-96 の 1 つ（88.7 GB・画像も読む・文脈 128K）。
+- 以前の表の誤り: Strata 本体の目録（`strata_live`）は読めているのに、`supported = strata_catalog.is_valid(...)` が表の系列に無いと偽になり、新しい系列は「このランタイムではまだ使えません」になる。表に足したので解消。
+
+### Radiance・Sly・Maya・llama.cpp
+- Radiance: `StillDeadcode/qwen4-35b-a3b-iq8r-rtn`（IQ8R の RTN＋DFlash2 同梱・58.2 GB・2.5.0 以上・RDNA4）を足した。
+- Sly-Radiance: `slybase/Swift-Inkling-2-Mini-MXFP4-GPTQ-DFlash2`（17.6 GB・1.15.7 以上で動く・先読み同梱）を足した。ThinkingCap は gated で取れないので足さない。
+- Maya: 本体の probe を読む作り。probe（`maya_probe.py`）は GLM・DeepSeek・MiniMax・Hy4 の 4 系列だけを知っている。Maya v1.1.94 の `tools/maya_quants.py` は qwen・ik2（Inkling-2-Mini/Small）・ling も持つので、目録へ足すには probe の拡張（系列ごとの manifest の読み）が要る。**今回は足していない**（別の変更として提案）。
+- llama.cpp: 目録なし（手元のファイルを選ぶ）。Qwen4 は b12973 で動く（登録済み）。b13002 への更新は利用者の許可待ち。
+
+### 古い・取れない印
+- Strata 本体の目録の `offered: false`（例: Inkling UD-Q8_K_XL「no longer offered」）は従来どおり出さない。
+- 既存の SC117・JoaoZaokk の行は白名単の外なので目録から外した（消す提案ではなく、白名単の方針による非表示。登録済みのモデルには影響しない）。
+- 取れなくなった物（HF の repo が 404）の検査: StillDeadcode の LLM の repo は HF の一覧で全件実在（2026-12-05）。
+
+### 無検閲の白名単（`uncensored_whitelist.py`）
+- 目録（`runtime_catalog.entries_for`）・Strata の系列の表示（`strata_catalog.visible`）・HF 検索（`hf_search`）の 3 か所で、白名単の外の作り手の無検閲版を出さない。照合は repo id の先頭（HF の組織名）の完全一致。
+- 白名単: huihui-ai・AtomicChat・DavidAU・dphn・mradermacher・bartowski、およびランタイム作者の StillDeadcode・slybase・peasantsmith。理由・数値・外した候補は評価の文書。
+- 画面: 無検閲の行があるカードに「白名単の作り手の版だけ」の注記（`data-testid="uncensored-whitelist-note"`）と、行ごとの作り手名。

@@ -17,6 +17,7 @@ AI へは MCP の道具 `control_deck.diagnostics` と「AI 用レポートを�
 | Nexarch の実行の固まり（出力も CPU も動かず止めた） | 担い手・リーダーの実行が 30 分出力せず CPU も動かないとき止めて続きからやり直し、監査 `commander.team.stalled`・チームの `stall_total`・timeline に残す。診断レポートの「Nexarch の固まり」 | 2026-11-29 更新でチームの実行が固まり、打ち切りの 2〜6 時間まで止まって見えた |
 | Strata の起動の段ごとの時間 | 起動のたびに、段（準備・launch・確認・仕上げ）の秒・launch ログの各行が出た時刻・メモリの空き（開始と終了）・失敗時のログの末尾を `data/runtimes/strata/start-timings.jsonl`（最新 100 件）へ。`GET /models/strata/start-timings`、診断レポートの「Strata の起動の段ごとの時間」。調停役が起動中のモデルを待っている間は `swap_scheduler` の status の `waiting_for_start` | 2026-11-29 launch が 37 分かかったが、Strata のログが消えて何を待ったか分からなかった |
 | チームの板（teams.json）の破損からの復元 | 読み込みのときに teams.json が壊れていたら 1 世代前の teams.json.bak から復元（両方壊れていたら空として扱う）。復元・喪失を `teams_store_recovered` として記録し、WARNING ログも出す（レポートの「警告・エラー」へ出る） | 2026-11-28 利用者「PC の再起動や更新のときに、途中から再開できるように。データが消えないか心配」。tmp → os.replace は原子だが、壊れたときに前の状態へ戻れる根拠を残す |
+| 取り込んだファイルのマルウェア検査 | 取得の後・登録の前に毎回、形・ハッシュ・ClamAV（あれば）を検査し、結果を `data/security/malware-scan.jsonl`（最新 300 件）へ。危険なら隔離（`<ライブラリ>/.quarantine/`）して登録しない。自己診断「マルウェア検査」（30 日以内に隔離があれば warn）・`GET /diagnostics/malware-scan`・診断レポートの「マルウェア検査」（最後の検査・見つかった物） | 2026-12-05 利用者「最近ウィルスとかあるから、マルウェア混入チェック機能をつけて」。設計は `docs/design-malware-scan.md` |
 
 ## 負荷の記録（`load.py`・`loadstore.py`・`procstats.py`、長く残す）
 

@@ -29,6 +29,15 @@ async def summary(hours: float = Query(24.0, ge=1, le=168), user: User = Depends
     return await asyncio.to_thread(report.build, hours)
 
 
+@router.get("/malware-scan")
+async def malware_scan_status(days: float = Query(30.0, ge=1, le=365), user: User = Depends(ADMIN)):
+    """診断の「マルウェア検査」: 最後の検査・見つかった物（隔離の場所つき）・検査の履歴。読むだけ。"""
+    del user
+    from app.security import malware_scan
+
+    return await asyncio.to_thread(lambda: {**malware_scan.summary(days), "history": malware_scan.history(30)})
+
+
 @router.get("/test-ledger")
 async def test_ledger(user: User = Depends(ADMIN)):
     """診断の「試験」欄: テスト管理ハーネスの台帳（最新の実行・新しい失敗・揺れ・隔離・放置）。読むだけ。"""

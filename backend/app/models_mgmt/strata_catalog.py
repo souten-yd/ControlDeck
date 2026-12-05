@@ -1,8 +1,10 @@
-"""Strata 0.2.22 の系列・量子化の目録（唯一の情報源）。
+"""Strata 0.2.27 の系列・量子化の目録（唯一の情報源）。
 
 表示名・大きさ・メモリの目安・エンジン・思考・GPU の制限をここだけに持ち、
 gateway・router・表示名・HF 検索・画面（API 経由）はここから読む。
-出典: Strata 公式 README と docs/MODELS.md（0.2.22、2026-11-26 に確認）。
+出典: Strata 公式 README と docs/MODELS.md（0.2.22、2026-11-26 に確認）。0.2.25〜0.2.27 の Ling-3.2-Air・Qwen4-35B-A3B は
+リリースノート（https://github.com/Niko1221/Strata/releases/tag/v0.2.26 ほか）と本番の Strata 本体（control 0.1.74.4）の目録の値
+（2026-12-05 に読み取り専用で確認）。
 小さい unsloth 6 種は README の表に無いが、同梱の gguf_fingerprints.json に載るので
 「大きさは未確認」（None）として含める。公式の目録に無い OrcaRouter は無検閲・手作業の
 案内行として含め、登録には使えない（manual=True）。
@@ -50,6 +52,7 @@ class Family:
     requires_nvidia: bool = False
     uncensored: bool = False
     manual: bool = False            # 手作業の変換が要る。目録には出すが登録できない
+    maker: str = ""                 # 無検閲の系列の作り手（HF の組織名）。白名単の外は画面に出さない
 
 
 def _q(quant_id: str, download: float | None, memory: float | None) -> Quantization:
@@ -81,6 +84,14 @@ _INKLING = (
     _q("gsq-rco-iq3_s", 12.6, 11.4),       # Strata 0.2.23（ISTA-DASLab/Inkling-2-Mini-GSQ-RCO-GGUF）
 )
 
+# Qwen4-35B-A3B（Strata 0.2.26〜・専用エンジン strata-q4-lite）。.strata の 3 段（Compact・Balanced・Ultra）と
+# Unsloth の GGUF 3 種（UD-Q4_K_XL・UD-IQ4_XS・UD-IQ3_XXS）だけ。値は本体の目録（download_gb・memory_gb）。
+_QWEN4 = (
+    Quantization("compact", "Compact", 23.4, 27.5), Quantization("balanced", "Balanced", 34.5, 38.7),
+    Quantization("ultra", "Ultra", 40.0, 44.1),
+    _q("ud-q4_k_xl", 38.1, 36.2), _q("ud-iq4_xs", 33.9, 32.0), _q("ud-iq3_xxs", 30.6, 28.7),
+)
+
 _FAMILIES: tuple[Family, ...] = (
     Family("qwen", "Qwen3.8-Flash-Next（ISTA-DASLab GSQ-RCO・推奨）", "Qwen3.8-Flash-Next",
            "qwen", True, _QWEN),
@@ -109,6 +120,14 @@ _FAMILIES: tuple[Family, ...] = (
            "other", True, _INKLING,
            "0.2.22 で思考の段（none/minimal/low/medium/high/xhigh/max・0〜0.99）に対応。既定 low。"
            "渡し方は Qwen と同じ経路で、実機での効きは未確認"),
+    # Strata 0.2.26 の Qwen4-35B-A3B（専用エンジン。Qwen3.8 用の引数は渡さない）。
+    Family("qwen4-35b-a3b", "Qwen4-35B-A3B", "Qwen4-35B-A3B",
+           "other", True, _QWEN4,
+           ".strata は文脈 512K まで・Unsloth の GGUF は 1M まで。MTP の下書きとループは任意（0.2.27 で投機デコードを切れる）"),
+    # Strata 0.2.25 の inclusionAI Ling-3.2-Air（専用エンジン strata-ling32・画像も読む・ビルドは 1 つ）。
+    Family("ling-3.2-air", "inclusionAI Ling-3.2-Air", "Ling-3.2-Air",
+           "other", True, (Quantization("sq-96", "SQ-96", 88.7, 86.5),),
+           "既定の文脈 128K・MTP は自動。メモリの目安は VRAM と RAM の合計"),
     Family("deepseek41", "DeepSeek V4.1 Flash", "DeepSeek-V4.1-Flash",
            "other", True, (_q("ista-das-coder", None, None), _q("ist-das-2.00bpw", None, None)),
            "エンジンは 0.1.59 で凍結"),
@@ -118,7 +137,7 @@ _FAMILIES: tuple[Family, ...] = (
     Family("orca", "OrcaRouter Qwen3.8-Flash-Next-Uncensored IQ3_XXS（85.2GB・RAM 約 50GiB）",
            "OrcaRouter Uncensored", "other", True, (_q("iq3_xxs", 85.2, 50.0),),
            "公式の目録に無い。docs/ORCA.md の手作業の変換が要る（M6 で自動化）",
-           False, True, True),
+           False, True, True, "OrcaRouter"),
 )
 
 
@@ -187,6 +206,10 @@ def visible(family_id: str, nvidia: bool | None = None) -> bool:
         return False
     if item.requires_nvidia and not (has_nvidia_gpu() if nvidia is None else nvidia):
         return False
+    if item.uncensored:
+        from app.models_mgmt import uncensored_whitelist
+
+        return uncensored_whitelist.is_whitelisted(item.maker)        # 白名単の外の無検閲は出さない
     return True
 
 

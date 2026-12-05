@@ -4,7 +4,7 @@
 根拠: 2026-11-28 利用者「目録はまず大きな種類（Qwen・Hy4・Inkling など）を選ばせ、検閲・無検閲、量子化を選べる
 ように。載るかどうかと容量を調査して、Strata・Maya・Radiance それぞれの目録を作って。Maya は DeepSeek・GLM・
 （Tencent の）Hy4 など。llama.cpp は目録をやめて従来のファイル選択に戻す」。調査は docs/research-model-catalog-20261128.md。
-試験データ: tests/fixtures/strata-catalog-0.2.23.json（本番の Strata 0.2.23 の `Catalog().rows()`）・
+試験データ: tests/fixtures/strata-catalog-0.2.27.json（本番の Strata 0.2.27（control 0.1.74.4） の `Catalog().rows()`）・
 tests/fixtures/maya-catalog-1.1.84.json（本番の Maya 1.1.84 の probe）。
 """
 from __future__ import annotations
@@ -26,7 +26,7 @@ def live(monkeypatch):
     """Strata・Maya の本体の目録を、本番から読んだ実データにする。"""
     from app.models_mgmt import maya_s, strata_catalog, strata_live
 
-    monkeypatch.setattr(strata_live, "rows", lambda **kw: json.loads((FIX / "strata-catalog-0.2.23.json").read_text()))
+    monkeypatch.setattr(strata_live, "rows", lambda **kw: json.loads((FIX / "strata-catalog-0.2.27.json").read_text()))
     monkeypatch.setattr(strata_catalog, "has_nvidia_gpu", lambda: False)
     monkeypatch.setattr(maya_s, "installed", lambda: True)
     monkeypatch.setattr(maya_s, "catalog", lambda folder="": json.loads((FIX / "maya-catalog-1.1.84.json").read_text()))
@@ -62,20 +62,59 @@ def test_strata_families_come_from_strata_itself(live):
     assert q8["fit"] == "slow"                                        # 本体の判定 slower → 遅い
 
 
-def test_strata_uncensored_variants_sit_in_the_same_family(live):
-    """無検閲版は同じ系列のカードの中（検閲あり／無検閲を切り替える）。必要メモリと判定は公式の同じ量子化から。"""
+def test_strata_uncensored_variants_are_whitelisted_makers_in_the_same_family(live):
+    """目的: Strata の無検閲版が白名単の作り手（huihui-ai）の GSQ-RCO だけで、同じ系列のカードの中に出ること。
+
+    根拠: 2026-12-05 利用者「無検閲は有名どころだけ（白名単）」。SC117・JoaoZaokk は白名単の外なので出さない。
+    必要メモリと判定は公式の同じ量子化から。
+    """
     models = _by_name("strata")
-    flash = models["Qwen3.8-Flash-Next"]
-    assert flash["has_uncensored"] and flash["has_censored"] and not flash["uncensored"]
-    unc = [v for v in flash["variants"] if v["uncensored"]]
-    assert [v["label"] for v in unc] == ["Q2_0", "IQ2_XS", "IQ3_XXS", "IQ3_S"]
-    assert all(v["acquire"] == "hf" and v["maker"] == "SC117" for v in unc)
-    official = {v["label"]: v for v in flash["variants"] if not v["uncensored"]}
+    swift = models["Swift 1.5"]
+    assert swift["has_uncensored"] and swift["has_censored"] and not swift["uncensored"]
+    unc = [v for v in swift["variants"] if v["uncensored"]]
+    assert [v["label"] for v in unc] == ["IQ2_XS", "IQ3_XXS", "IQ3_S"]
+    assert all(v["acquire"] == "hf" and v["maker"] == "huihui-ai" and v["repo"].startswith("huihui-ai/") for v in unc)
+    official = {v["label"]: v for v in swift["variants"] if not v["uncensored"]}
     assert all(v["memory_gib"] == official[v["label"]]["memory_gib"] for v in unc)
     inkling = models["Inkling-2-Mini"]
-    heretic = next(v for v in inkling["variants"] if v["uncensored"])
-    assert heretic["files"] == ["Inkling-2-Mini-Heretic-UD-Q4_K_XL.gguf", "dspark-Inkling-2-Mini-Q8_0.gguf"]
+    one = [v for v in inkling["variants"] if v["uncensored"]]
+    assert [v["label"] for v in one] == ["GSQ-RCO-IQ3_S"]
+    assert one[0]["files"] == ["GSQ-RCO/Huihui-Inkling-2-Mini-abliterated-GSQ-RCO-IQ3_S.gguf"]
     assert not models["Tencent Hy4-Flash"]["has_uncensored"]          # Hy4 の無検閲版は Strata で動かない（調査）
+    assert not models["Qwen3.8-Flash-Next"]["has_uncensored"]          # SC117 は白名単の外
+
+
+def test_strata_lists_qwen4_and_ling_from_the_live_catalog(live):
+    """目的: Strata 0.2.26 の Qwen4-35B-A3B（.strata 3 段と Unsloth の GGUF 3 種）と 0.2.25 の Ling-3.2-Air が登録画面に出ること。
+
+    根拠: 2026-12-05 利用者「Qwen4 の Strata 追加があったはず」。本体の目録の行（0.2.27）と同じ量子化・大きさ。
+    出ない（supported が偽）と「このランタイムではまだ使えません」になる。
+    """
+    models = _by_name("strata")
+    q4 = models["Qwen4-35B-A3B"]
+    assert [v["label"] for v in q4["variants"]] == ["Compact", "Balanced", "Ultra", "UD-Q4_K_XL", "UD-IQ4_XS", "UD-IQ3_XXS"]
+    assert all(v["supported"] and v["acquire"] == "runtime" for v in q4["variants"])
+    assert next(v for v in q4["variants"] if v["label"] == "Compact")["size_gib"] == 23.4
+    ling = models["Ling-3.2-Air"]
+    assert [v["label"] for v in ling["variants"]] == ["SQ-96"] and ling["variants"][0]["supported"]
+
+
+def test_every_uncensored_row_is_from_a_whitelisted_maker():
+    """目的: どのランタイムの目録でも、無検閲の行の repo の作り手が白名単にあること（外は出さない）。
+
+    根拠: 2026-12-05 利用者「あまり無名だと危険なので、有名どころをホワイトリストに」。
+    """
+    from app.models_mgmt import uncensored_whitelist as wl
+
+    for runtime in ("radiance", "sly-radiance", "strata"):
+        for entry in rc.entries_for(runtime):
+            if entry.uncensored:
+                assert wl.is_whitelisted(entry.repo), (runtime, entry.id, entry.repo)
+    assert not wl.is_whitelisted("atomic/Qwen4-Uncensored")           # 名前が似ているだけの別人は通さない
+    assert wl.is_whitelisted("AtomicChat/Qwen4-35B-A3B-Uncensored-GGUF") and wl.is_whitelisted("huihui-ai/x")
+    assert not wl.is_whitelisted("SC117/Qwen3.8-Flash-Next-GSQ-RCO-abliterated-GGUF")
+    assert not wl.allowed(uncensored=True, repo="JoaoZaokk/Inkling-2-Mini-Heretic-GGUF")
+    assert wl.allowed(uncensored=False, repo="someone/plain-model")
 
 
 def test_maya_families_come_from_maya_itself(live):
@@ -204,8 +243,8 @@ def test_details_do_not_touch_network_for_rows_runtimes_fetch_themselves(monkeyp
         assert asyncio.run(catalog_details.model_details(runtime, model["id"]))["variants"]
 
 
-def test_acquire_uses_listed_files_for_the_inkling_heretic(live, admin_client, monkeypatch):
-    """目録にファイル名を書いた行（Inkling の無検閲版は本体と DSpark の 2 つ）は、そのファイルを取る（DSpark を漏らさない）。"""
+def test_acquire_uses_listed_files_for_the_inkling_abliterated(live, admin_client, monkeypatch):
+    """目録にファイル名を書いた行（huihui-ai の Inkling の GSQ-RCO）は、その 1 ファイルだけを取る（mmproj・他の量子化を漏らさない）。"""
     from app.models_mgmt import router as models_router
     from tests.conftest import CSRF_HEADERS
 
@@ -217,8 +256,8 @@ def test_acquire_uses_listed_files_for_the_inkling_heretic(live, admin_client, m
     monkeypatch.setattr(models_router.jobs, "create", lambda *a, **kw: captured.append(kw) or _Job())
     monkeypatch.setattr(models_router.jobs, "resume_records", lambda kind: [])
     response = admin_client.post("/api/v1/models/acquire-jobs", headers=CSRF_HEADERS, json={
-        "runtime": "strata", "entry_id": "joaozaokk-inkling2-mini-heretic-ud-q4_k_xl"})
+        "runtime": "strata", "entry_id": "huihui-inkling2-mini-abliterated-gsq-rco-iq3_s"})
     assert response.status_code == 201, response.text
     resume = captured[0]["resume"]
-    assert resume["files"] == ["Inkling-2-Mini-Heretic-UD-Q4_K_XL.gguf", "dspark-Inkling-2-Mini-Q8_0.gguf"]
+    assert resume["files"] == ["GSQ-RCO/Huihui-Inkling-2-Mini-abliterated-GSQ-RCO-IQ3_S.gguf"]
     assert resume["quantization"] == ""

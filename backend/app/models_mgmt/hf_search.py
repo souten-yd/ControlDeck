@@ -189,7 +189,12 @@ def summarize(raw: dict, *, via: str = "search") -> dict:
     vision = pipeline in _VISION_TAGS or any(t in _VISION_TAGS for t in tags) or any(
         s["name"].lower().startswith("mmproj") or "mmproj" in s["name"].lower() for s in siblings)
     relation = next((t.split(":")[1] for t in tags if t.startswith("base_model:") and t.count(":") == 2), "")
+    from app.models_mgmt import uncensored_whitelist
+
     return {
+        # 無検閲の印: 名前・タグ・ベースに uncensor/abliterat/heretic。白名単の作り手だけが結果に残る（search の中で選別）
+        "uncensored": uncensored_whitelist.looks_uncensored(" ".join([repo, *tags])),
+        "whitelisted": uncensored_whitelist.is_whitelisted(repo),
         "relation": relation, "derivative_name": bool(_DERIV_NAME.search(repo.split("/", 1)[-1])),
         "id": repo, "url": f"https://huggingface.co/{repo}", "author": repo.split("/", 1)[0],
         "updated": str(raw.get("lastModified") or "")[:10], "created": str(raw.get("createdAt") or "")[:10],
@@ -438,6 +443,9 @@ async def search(query: str, *, author: str = "", sort: str = "updated", limit: 
         await asyncio.gather(*(run(f"派生 {h['id']}", [("filter", f"base_model:{h['id']}")])
                                for h in heads[:MAX_BASE_MODELS]))
         items = [summarize(row, via=label) for row, label in raw_by_id.values()]
+        # 白名単の外の作り手の無検閲版は出さない（2026-12-05 利用者「無名だと危険」）。公式の行は無検閲ではないので影響しない
+        hidden_uncensored = [i for i in items if i["uncensored"] and not i["whitelisted"]]
+        items = [i for i in items if not (i["uncensored"] and not i["whitelisted"])]
         total_found = len(items)
         by_id = {i["id"]: i for i in items}
         head_ids = {h["id"] for h in heads}
@@ -552,6 +560,7 @@ async def search(query: str, *, author: str = "", sort: str = "updated", limit: 
     mark_registered(_all_repos(rows))
     counts = {"searched": total_found, "official": official_count, "official_shown": len(head_rows),
               "with_strata": sum(1 for r in rows if r["strata_found"]), "derivatives_found": derivative_total,
+              "uncensored_hidden": len(hidden_uncensored),
               "derivatives_shown": len(deriv_rows)}
     result = {
         "query": query, "author": author, "official": official, "sort": sort, "runtime": runtime, "limit": limit,

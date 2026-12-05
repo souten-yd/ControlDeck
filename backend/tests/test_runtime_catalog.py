@@ -53,8 +53,8 @@ def test_catalog_has_every_runtime_and_no_guessed_sizes():
     blocks = {block["id"]: block for block in payload["runtimes"]}
     assert list(blocks) == ["llama", "radiance", "sly-radiance", "strata", "maya"]
     assert blocks["llama"]["entries"] == []                       # 手元のファイルを選んで登録する
-    assert len(blocks["radiance"]["entries"]) == 39
-    assert len(blocks["sly-radiance"]["entries"]) == 6
+    assert len(blocks["radiance"]["entries"]) == 40
+    assert len(blocks["sly-radiance"]["entries"]) == 7
     for runtime, block in blocks.items():
         ids = [row["id"] for row in block["entries"]]
         assert len(ids) == len(set(ids)), runtime
@@ -532,7 +532,7 @@ def test_strata_new_rows_use_only_supported_quantizations():
     assert new_rows and all(entry.uncensored for entry in new_rows)
     for entry in new_rows:
         quant = entry.quantization.casefold()
-        assert quant in ("q2_0", "iq2_xs", "iq3_xxs", "iq3_s", "ud-q4_k_xl"), entry.id
+        assert quant in ("iq2_xs", "iq3_xxs", "iq3_s", "gsq-rco-iq3_s"), entry.id
         assert entry.family in ("qwen", "swift", "inkling-2-mini"), entry.id
 
 def test_all_five_runtimes_can_start_the_common_hf_job(admin_client, monkeypatch):
@@ -558,7 +558,7 @@ def test_all_five_runtimes_can_start_the_common_hf_job(admin_client, monkeypatch
     cases = [
         ("radiance", "radiance-minicpm5-2b-bf16", {"alias": "rad-x"}),
         ("sly-radiance", "swift-heretic", {"alias": "sly-x"}),
-        ("strata", "gsq-qwen38-abliterated-iq3_xxs", {"alias": "strata-x"}),
+        ("strata", "huihui-swift-abliterated-iq3_xxs", {"alias": "strata-x"}),
     ]
     for index, (runtime, entry_id, register) in enumerate(cases):
         body = {"runtime": runtime, "entry_id": entry_id}
@@ -572,7 +572,7 @@ def test_all_five_runtimes_can_start_the_common_hf_job(admin_client, monkeypatch
         assert resume["fetch_sizes"] is True and resume["expected_bytes"] == 0
         if runtime in ("strata",):
             assert resume["quantization"] == "IQ3_XXS"
-            assert resume["register"]["family"] == "qwen"
+            assert resume["register"]["family"] == "swift"
             assert resume["register"]["model"] == "iq3_xxs"
 
 
@@ -588,21 +588,21 @@ def test_catalog_files_endpoint_lists_only_the_selected_quantization(admin_clien
     async def fake_tree(repo, revision="main"):
         return [
             {"type": "file", "path": "README.md", "size": 10},
-            {"type": "file", "path": "Q2_0/model-Q2_0-00001-of-00002.gguf", "size": 100},
-            {"type": "file", "path": "Q2_0/model-Q2_0-00002-of-00002.gguf", "size": 200},
-            {"type": "file", "path": "Q8_0/model-Q8_0-00001-of-00002.gguf", "size": 300},
-            {"type": "file", "path": "Q8_0/model-Q8_0-00002-of-00002.gguf", "size": 400},
+            {"type": "file", "path": "swift-IQ2_XS/m-IQ2_XS-00001-of-00002.gguf", "size": 100},
+            {"type": "file", "path": "swift-IQ2_XS/m-IQ2_XS-00002-of-00002.gguf", "size": 200},
+            {"type": "file", "path": "swift-IQ3_S/m-IQ3_S-00001-of-00002.gguf", "size": 300},
+            {"type": "file", "path": "swift-IQ3_S/m-IQ3_S-00002-of-00002.gguf", "size": 400},
         ]
 
     monkeypatch.setattr(hf_module, "_repo_tree", fake_tree)
     response = admin_client.get(
-        "/api/v1/models/catalog/strata/entries/sc117-qwen-abliterated-q2_0/files"   # llama.cpp の目録は 2026-11-28 に無くした
+        "/api/v1/models/catalog/strata/entries/huihui-swift-abliterated-iq2_xs/files"   # llama.cpp の目録は 2026-11-28 に無くした
     )
     assert response.status_code == 200, response.text
     body = response.json()
     assert [item["path"] for item in body["files"]] == [
-        "Q2_0/model-Q2_0-00001-of-00002.gguf",
-        "Q2_0/model-Q2_0-00002-of-00002.gguf",
+        "swift-IQ2_XS/m-IQ2_XS-00001-of-00002.gguf",
+        "swift-IQ2_XS/m-IQ2_XS-00002-of-00002.gguf",
     ]
     assert body["total_bytes"] == 300
 
