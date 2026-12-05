@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 409 ファイル、4532 テスト（目的の未記入 7 ファイル）
+- backend: 410 ファイル、4543 テスト（目的の未記入 7 ファイル）
 - E2E: 198 spec、509 テスト
 
 ## backend（backend/tests）
@@ -587,6 +587,22 @@
 - `test_claim_returns_a_compact_view_with_the_token`
 - `test_claim_extend_transition_and_errors`
 - `test_tool_definitions_match_the_tool_names`
+
+### backend/tests/test_board_pitfalls.py
+
+目的: 目的: つまずきの台帳（board/pitfalls.py）の ControlDeck 側 — 指紋・出来事の集め方・関所・送り・引き方（道具 board_pitfalls・関門の添え書き）・再発率（dev-metrics の列）を守る。 評価: ①指紋は実行ごとに変わる部分（数・パス・時刻・ID・引用）に依らず、違う原因では変わる ②関門・試験の台帳・訂正・マージ後の直しが出来事＋直しになり、揺れ（flaky）は数えない ③30 分以内の連続は 1 件にまとめる・同じ出来事は再集計しても増えない（uid が決まっている・送り箱が重複を入れない） ④秘密らしい値・守る資料の指紋は送り箱に入れない ⑤引く道具は最大 5 行・直し方つき・信頼しない資料の印・Noesis に届かなくても失敗で止めない ⑥再発率（既知の指紋が再び出た割合・直した後の再発）が週ごとに出る。 対象: file:backend/app/board/pitfalls.py, file:backend/app/board/pitfalls_tick.py, file:backend/app/board/tools.py, file:backend/app/maintenance/dev_metrics.py, route:mcp-board 根拠: docs/PLAN-board-and-skills.md の 3.2・6.4・段 2（過去 1 か月分を取り込み、再発率が出る）。外へ通信しない（Noesis は偽物）。
+
+- `test_fingerprint_ignores_volatile_parts_but_not_the_cause`
+- `test_gate_failure_then_pass_becomes_occurrence_and_fix`
+- `test_ledger_failures_skip_flaky_and_link_fixed_commit`
+- `test_events_and_post_merge_fixes`
+- `test_ingest_goes_through_outbox_once_and_guard`
+- `test_ingest_while_noesis_is_down_keeps_in_outbox`
+- `test_pitfalls_tool_returns_lines_with_fix_and_untrusted_mark`
+- `test_pitfalls_tool_when_noesis_unreachable`
+- `test_gate_hint_only_for_known_matches`
+- `test_weekly_metric_columns_and_known_rate`
+- `test_tick_runs_once_per_interval`
 
 ### backend/tests/test_book_detail_progress.py
 
@@ -8088,7 +8104,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 607・試験 5041・目的の未記入 2（ラベル無しの従来の説明 178・対象を書いていない 405）
+- 試験ファイル 608・試験 5052・目的の未記入 2（ラベル無しの従来の説明 178・対象を書いていない 405）
 - 対象が消えた試験（統廃合の候補）: 24 件
 
   - `backend/tests/test_commander_team_defaults.py`: `api:PUT /commander/settings/team-default-values`（api の一覧に無い（消えた・改名した））
@@ -8127,7 +8143,7 @@
 | `apps` | 8 | 5 |
 | `assistant` | 6 | 44 |
 | `auth-access` | 16 | 47 |
-| `board` | 0 | 1 |
+| `board` | 0 | 2 |
 | `diagnostics` | 3 | 13 |
 | `features-registry` | 10 | 19 |
 | `files` | 2 | 6 |
@@ -8138,7 +8154,7 @@
 | `logs` | 2 | 0 |
 | `memory` | 0 | 0 |
 | `models` | 15 | 93 |
-| `news` | 1 | 27 |
+| `news` | 1 | 28 |
 | `nexarch` | 5 | 36 |
 | `opencode` | 3 | 29 |
 | `patents` | 0 | 10 |
@@ -8146,7 +8162,7 @@
 | `project-lab` | 5 | 15 |
 | `remote` | 2 | 3 |
 | `route-map` | 0 | 1 |
-| `self-update` | 4 | 91 |
+| `self-update` | 4 | 92 |
 | `settings` | 2 | 15 |
 | `shell` | 3 | 1 |
 | `skills` | 1 | 7 |
