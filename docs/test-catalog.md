@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 427 ファイル、4744 テスト（目的の未記入 7 ファイル）
+- backend: 428 ファイル、4758 テスト（目的の未記入 7 ファイル）
 - E2E: 202 spec、516 テスト
 
 ## backend（backend/tests）
@@ -4045,6 +4045,24 @@
 - `test_done_releases_worktrees_but_blocked_keeps_them`
 - `test_set_status_releases_only_on_done`
 
+### backend/tests/test_nexarch_inputs_20261205.py
+
+目的: 司令塔の依頼に添える参考の資料（inputs → チームの保管 → 箱の /team-inputs）の試験（2026-12-05）。 目的: Git の対象外の私物の絵などを、担い手の worktree へ置かずに全員へ渡す。 - 添付がチームの保管（data/ai-commander/team-inputs/<team>/）へ読み取り専用で写り、箱へ /team-inputs として読むだけで見える。 - 許されない場所（鍵・.ssh・.config・data の決まった場所の外・作業場所の外・リンクでの逃げ）は断る。上限（合計・ファイル数・件数）。 - 守る資料はローカル LLM だけのチーム（local_only）にだけ渡す。区分の無い私物はクラウドの担い手でも通る。 - worktree・作業場所へは置かない（Git に入らない）。依頼文・担い手・リーダーの説明に /team-inputs が載る。 評価: 実ファイルで写しと権限を確かめ、podman の argv で mount の mode を確かめ、依頼の経路（agent_mcp → create_and_start）を通す。 対象: file:backend/app/commander/team_attachments.py, file:backend/app/commander/team_leader.py, file:backend/app/addons/agent_mcp.py, file:backend/app/maintenance/cli_box.py 根拠: 2026-12-05 時計の相棒の絵を Codex に作らせたとき、参考の絵を担い手へ渡す道が無く質問で止まった。 隔離テストは env -u CONTROL_DECK_CONFIG で流す。
+
+- `test_inputs_are_copied_read_only_to_store_and_not_to_worktree`
+- `test_folder_copy_skips_links_secrets_and_git`
+- `test_refuses_secret_places_outside_roots_and_bad_forms`
+- `test_data_allowed_place_passes_and_other_data_refused`
+- `test_limits_total_and_file_count`
+- `test_protected_blob_only_goes_to_local_only_team`
+- `test_create_and_start_stages_and_tells_the_leader`
+- `test_create_and_start_protected_refused_for_cloud_team_and_allowed_when_closed`
+- `test_stage_failure_removes_team_and_store`
+- `test_delete_team_removes_inputs`
+- `test_orchestrator_request_passes_inputs_and_schema`
+- `test_box_gets_team_inputs_read_only`
+- `test_real_box_source_mounts_inputs_read_only`
+
 ### backend/tests/test_nexarch_outputs_handoff_20261205.py
 
 目的: Nexarch の箱の成果物の保管を全部の箱へ広げ、担い手どうしの受け渡し道（/team-outputs）を足した（2026-12-05）。 目的: - review・explore（読むだけ）とチームリーダーの箱でも、成果物（.codex/generated_images と担い手が明示した出力のフォルダ）が 片付けの前にチームの保管へ写る。以前は tools_mcp があり readonly でない担い手だけで、review の絵は消えた。 鍵・ログインの写し・リンクは写さない。明示した出力のフォルダは絶対パス・..・ログインの置き場を拒む。 - チームの保管は後の担い手の箱へ /team-outputs として「読むだけ」で見える（書ける役でも書けない）。 - 結果に保管の一覧が載り、blocked でも summary に道と一覧が書かれる。Project Lab のチームの画面から取り出せる（一覧にあるものだけ）。 評価: 実ファイルで写しを確かめ、podman の argv で mount の mode を確かめ、_finalize の結果を読む。 対象: file:backend/app/maintenance/cli_box.py, file:backend/app/commander/team_runner.py, file:backend/app/commander/team_leader.py, file:backend/app/project_lab/team_view.py 根拠: 2026-12-05 チーム t3167d30d（review と確かめの箱の絵が消え、implement へ渡す道が無かった）。 隔離テストは env -u CONTROL_DECK_CONFIG で流す。
@@ -6240,6 +6258,7 @@
 - `test_waiting_requests_are_not_refused_and_a_client_that_leaves_is_dropped` — 待たせても 503 にしない。クライアントが切ったら待ち行列から外れ（499）、載せ替えもしない。
 - `test_failed_swap_returns_503_with_reason_then_pauses_after_two_failures` — 載せ替えの失敗は、そのモデルの待ちに理由つきの 503（ログにも出す）。2 回続いたら少し間を置く。
 - `test_alternating_models_swap_less_than_arrival_order` — 交互に来る 2 つのモデルの要求（開発と調査）で、載せ替えの回数が到着順（FIFO）より少ない。
+- `test_snapshot_taken_across_a_finished_swap_is_not_used_to_admit` — snapshot を取っている間に載せ替えが終わったら、その古い snapshot（A が載っている）で A を通さない。
 - `test_prefetch_only_with_enough_memory_and_failures_are_ignored` — 先読みはメモリが足りないときにしない・失敗しても載せ替えは続く。GGUF の分割も全部読む。
 - `test_run_prefetch_skips_unreadable_files` — 読めないファイル・fadvise の失敗は無視して残りを続ける。
 - `test_auxiliary_and_unknown_models_are_not_scheduled` — 補助のモデル（embedding）と設定に無いモデルは対象外。載せ替え中でも待たず、実行中に数えない。
@@ -8417,7 +8436,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 629・試験 5260・目的の未記入 2（ラベル無しの従来の説明 185・対象を書いていない 412）
+- 試験ファイル 630・試験 5274・目的の未記入 2（ラベル無しの従来の説明 185・対象を書いていない 412）
 - 対象が消えた試験（統廃合の候補）: 32 件
 
   - `backend/tests/test_commander_team_defaults.py`: `api:PUT /commander/settings/team-default-values`（api の一覧に無い（消えた・改名した））
@@ -8471,20 +8490,20 @@
 | `files` | 2 | 6 |
 | `github` | 0 | 1 |
 | `hardware-tuning` | 1 | 6 |
-| `knowledge` | 21 | 57 |
+| `knowledge` | 21 | 58 |
 | `llm-gateway` | 3 | 8 |
 | `logs` | 2 | 0 |
 | `memory` | 0 | 0 |
 | `models` | 15 | 98 |
 | `news` | 1 | 31 |
-| `nexarch` | 5 | 41 |
+| `nexarch` | 5 | 42 |
 | `opencode` | 3 | 30 |
 | `patents` | 0 | 10 |
 | `platform-core` | 1 | 1 |
 | `project-lab` | 5 | 16 |
 | `remote` | 2 | 3 |
 | `route-map` | 0 | 1 |
-| `self-update` | 4 | 99 |
+| `self-update` | 4 | 100 |
 | `settings` | 2 | 15 |
 | `shell` | 3 | 1 |
 | `skills` | 1 | 8 |
