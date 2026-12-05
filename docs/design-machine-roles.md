@@ -74,6 +74,81 @@
 | cli-box | **不可（当面）** | 箱・作業場・ログインが同じ機械に閉じる（点検 §9）。Executor 抽象ができるまで「同機」固定 |
 | fan-control / os-server-mode / power(sleep) | **同機のみ** | 機械の性質に付く部品。割り当ての対象にしない |
 
+### 1.4 音声（ASR・TTS）を機械の部品として扱う
+
+利用者の追加（2026-12-05「TTS・ASR なども」）。ゲートウェイには別の担い手が `audio/transcriptions`（ASR）・`audio/speech`（TTS）の口を足している。
+**この口ができれば、ASR・TTS は chat と同じ道（node_router）で別の機械へ振り分けられる**。それまでは同機の直叩き
+（`workflows/asr.py`・`speech/supertonic.py`・`speech/router.py`）。部品は P5（asr）・P6（tts）、加えて **P5v（音声の前処理: VAD・雑音除去）** を分けて持つ。
+
+| 使い手（機能） | 経路（今） | 遅れの敏感さ | 守る資料に触れるか |
+|---|---|---|---|
+| AI アシスタントの音声入力・読み上げ（`chat/asr`・speech router） | 画面 → 同機の ASR・TTS | **高い**（話し終えてから返事が出るまでの体感。読み上げは途切れると聞こえに出る） | 秘密の会話は手元の機械だけ（confidential_scope） |
+| 時計のコンパニオン（`companion/talk.py`: ASR → 会話 → TTS） | 機器 → 司令塔の `/companion` → 同機の ASR・LLM・TTS | **最も高い**（時計は **65 秒で切れる**。約 40 秒で終わらなければ「受け付けました」を返して裏で続ける〔`WAIT_SECONDS=40`〕。声は機器ごとに選べる） | 持ち主だけ・手元の LLM だけ（秘密の会話も可の決定。12/05） |
+| Noesis の音声 | （音声の口は Noesis には今 無い。QNAP は音声をやめる決定〔QnapAssistant 統合〕） | 低い | 該当なし（将来、会議の文字起こし等を足すなら取り込みの非同期） |
+
+**置き場所の考え方（遅れ優先）**
+1. **ASR と TTS は、会話の LLM と「同じ機械か、同じ LAN で RTT が数十 ms の機械」に置く**。会話は ASR→LLM→TTS を直列に通るので、機械をまたぐ回数が増えるほど体感の遅れと 65 秒の枠の余裕が減る。
+2. **時計の会話は、第 1 候補を「司令塔と同じ機械」（Mac）か「会話の LLM がある機械」にする**。ASR（CPU・RSS 0.3〜1.5 GB）と TTS（Supertonic・合成が速い）は CPU で足りるので、GPU を取り合う推論 PC より **常時起きている司令塔に置く方が眠り・ビジー・載せ替えの影響を受けない**（既定）。LLM が推論 PC なら、時計の 65 秒の枠は「LLM の生成」が大半を占めるので、ASR・TTS を司令塔に寄せるのは枠の余裕を減らさない。
+3. **読み上げは「文ごとに鳴らすと前後 0.4 秒の無音が出て途切れる」**（実測 memory）。TTS は **文をまとめて合成し、再生側へ 1 本で渡す**形にし、TTS の機械が遠いと途切れが増えるので、**TTS は再生に近い機械（司令塔）を第 1 候補**にする。
+4. **ASR の第 2 候補は、推論 PC の CPU（遅い・RSS 1.5 GB）でなく、遅延 EMA が低い別の機械**。node_router の遅延（`latency_stats.Stat`）を割り当ての検査の「遅れの警告」に使う（2.4 の `latency`）。
+5. **眠る機械には置かない**: ゲーム用 PC（使えるときだけ）や WoL で眠る推論 PC を、時計・音声入力の第 1 候補にしない（起こすのに 120 秒かかり、65 秒の枠を超える）。割り当ての検査で block（`latency_sensitive_asleep`）。
+6. 守る資料を含む音声（秘密の会話・守る資料を読んだ会話）は、どの機能でも **is_hand の機械だけ**。
+
+遅れに敏感な物の一覧（検査 `latency` が見る属性 `latency: realtime|interactive|batch`）:
+- `realtime`: 時計の会話（ASR・TTS）・音声入力・読み上げ → 眠る機械・busy になり得る機械・external を第 1 にできない（warn/block）。
+- `interactive`: チャット・知識の検索（embed・rerank）→ 第 2 候補で救う。
+- `batch`: ニュースの分析・索引づくり・翻訳・DeepResearch・評価・バックアップ → どの機械でもよい（眠りは起こして使う）。
+
+### 1.5 追加の部品（機械に置き得る物の洗い出し）
+
+利用者の追加（2026-12-05「他にもあれば」）。コードを確かめて **実在** と **将来**（ゲートウェイの口がまだ無い物・本体に無い物）に分ける。
+資源の凡例: G=GPU/VRAM・C=CPU・R=RAM・D=ディスク・N=外への通信。守る資料: ○=触れる（手元の機械だけ）・×=触れない（公開のみ）・△=区分による（判定シートが決める）。
+「自然な置き場」: 司=司令塔（Mac）・推=推論 PC・ゲ=ゲーム用 PC・Q=QNAP・RP=RunPod（公開の重みだけ・家の秘密は渡さない）。
+
+**画像・文書・言語の処理（実在）**
+| # | 部品 | 実在の根拠 | 資源 | 遅れ | 守る資料 | 自然な置き場 |
+|---|---|---|---|---|---|---|
+| P24 | `vlm-chat`（画像の理解・チャットへの画像添付） | `workflows/chat_attachments.py`・手元の vision | G・R | 高（対話） | △（local_only は手元のみ） | 推（G 要）・司の Metal は将来 |
+| P25 | `doc-read`（PDF 解析・表・OCR。`knowledge/pdf_ingest.py`・`pdf_tables.py`・`docextract.py`・`pdfium_guard`） | 本体にある | C・R | 低（バッチ） | ○ | 同機（取り込み先の機械）。守る資料は手元のみ |
+| P26 | `doc-vlm`（文書専用 VLM: PaddleOCR-VL・MinerU2.5。専用 venv／像に閉じる） | `news/catalog.json`・`pdf_tables.py` に参照。取得は許可済み（12/04） | G or C | 低 | ○（local_only 可・規格 prohibited は不可） | 推（専用 venv） |
+| P27 | `translate`（翻訳。`news/translate.py`・`doc_translate.py`・queue） | 本体にある | C/G（LLM 経由） | 低 | △（公開は OpenRouter 無料可・規格と未公開特許はローカルだけ） | 推（または司の LLM）。守る資料は手元のみ |
+| P28 | `extract`（要約・抽出・知識グラフの関係の抽出。Noesis のニュースの抽出・`knowledge/` の関係） | 本体にある | G（LLM）・C | 低 | △ | 推。公開は他機も可 |
+| P29 | `deep-research`（多数の LLM 呼び出し・検索・取得。`workflows/deep_research.py`） | 本体にある | G（LLM）・N | 低（長い） | △（外部検索を含む。秘密の会話では外部を断つ） | 司（段取り）＋推（LLM）。LLM の呼び出しだけ別の機械へ |
+| P30 | `web-search-fetch`（検索・取得・egress の守り。SearXNG・`web_collector`・`web-extract`・`web-robots`） | features にある | C・R・N | 低 | ×（外へ出す）。取得は守る資料を載せない | **司令塔 1 か所**（外への口を 1 つに）。web-extract 182 MB（実測） |
+| P31 | `index-build`（知識の索引づくり＝埋め込みの一括。`knowledge/ingest.py`） | 本体にある | G or C・R | 低（バッチ） | △ | 推（P3 を使う）。**P3 と同じモデルを必ず使う**（embed_mismatch） |
+| P32 | `speech-pre`（VAD〔Silero VAD v5〕・雑音除去〔GTCRN。英語で害なので既定 off〕） | `workflows/asr.py` | C（小） | 高 | ○ | ASR と同じ機械（P5 とセット） |
+| P33 | `diarization`（話者の分離） | **無い**（`diariz` の実装は見当たらない） | — | — | — | **将来**（Noesis の音声が出てから） |
+
+**メディアの生成**
+| # | 部品 | 実在の根拠 | 資源 | 遅れ | 守る資料 | 置き場 |
+|---|---|---|---|---|---|---|
+| P8・P9（再掲） | `mediaforge`（画像・3D）・`sonicforge`（音楽・効果音） | Add-on | G・R | 低（生成の待ち） | ○ | 推（GPU 要）。同時に 1 つ（音楽と画像は不可） |
+| P34 | `image-gen-openai`（画像生成の OpenAI 互換の口） | **無い**（口は Add-on 経由・ゲートウェイ外） | — | — | — | **将来** |
+| P35 | `game-studio`（ゲームの Studio Add-on） | **本体に無い**（grep で実体が見つからない。Add-on の外） | — | — | — | **将来**（入るなら Add-on の residency と同じ扱い） |
+
+**開発・運用（本体の機能）**
+| # | 部品 | 実在の根拠 | 資源 | 遅れ | 守る資料 | 置き場 |
+|---|---|---|---|---|---|---|
+| P36 | `opencode-run`（OpenCode のチャットの実行。`integrations/opencode/chat_server.py`・箱） | あり | R（0.3〜0.6 GB 見積り）・C | 中 | ○（守る資料は箱に見せない） | 同機（箱・作業場）＝CLI の担い手と同じ |
+| P37 | `nexarch-leader`（チームのリーダー・`commander/team_runner.py`） | あり | R | 中 | ○ | 司（管理）。実行は P10 の機械 |
+| P38 | `gate`（関門＝試験の実行。`./deck.sh tests`・`tools/testharness`） | あり | C・R（重い。load 12 の実績） | 低（バッチ） | × | 推（CPU の余裕がある機械）。**1〜2 本ずつ** |
+| P39 | `build`（npm・pio〔PlatformIO〕等のビルド。`maintenance/devices.py`・`integrations/opencode/usb.py`・Android SDK） | あり（pio は devices/usb の周辺） | C・R・D・N（初回のみ） | 低 | × | CLI の担い手と同じ機械 |
+| P40 | `eval`（評価・DeepResearch の物差し。`models_mgmt/runpod_eval.py`・`tools/llm-route-eval`・`diagnostics`） | あり | G（LLM 呼び出し）・C | 低 | △（審判は手元の LLM。クラウドは守りで誤検知した例） | 推（審判の LLM が近い所） |
+| P41 | `backup`（バックアップ。`knowledge/backup.py`・Noesis の世代のバックアップ） | あり | D・C | 低 | ○ | データのある機械（司令塔・QNAP）。**別の機械へ移すときは暗号化の中** |
+| P42 | `metrics`（計測・負荷の記録・診断。`monitoring/`・`diagnostics/recorder`・`load.sqlite3`） | あり | C・D（小） | 低 | × | 機械ごと（同機）。司令塔へ要約を集める（3.3） |
+| P43 | `runpod-manage`（RunPod の作成〜削除・保護。`models_mgmt/runpod*.py`） | あり | N | 低 | ×（公開の重みだけ） | **司令塔**（家から始める通信だけ）。Pod は「機械」として登録簿に入る（`provider`） |
+| P44 | `companion-port`（時計のコンパニオンの口。`companion/*`） | あり | C・R（小）・LAN の Wi-Fi | **最も高い**（65 秒） | ○（持ち主だけ） | **司令塔**（機器の LAN から近い・常時起きている）。会話の ASR・TTS・LLM を第 1 に寄せる（1.4） |
+| P45 | `launcher-dist`（ランチャーのアプリ配布。route_map にあり） | あり | D・N（LAN） | 低 | × | 司令塔 |
+
+**機械でない所（置き場）**
+- **QNAP（Noesis の正本）**: `noesis-sync`（P13）の相手。読み書き最小・LLM は機密に触れない。4B 程度の LLM を載せる計画（QnapAssistant）は将来。ControlDeck の部品としては管理せず、**Noesis の登録（ピア）に任せる**。この設計では「機械の一覧」に **QNAP を kind=peer の読み取り専用の行**（状態・版・同期の遅れ）で出すだけに留める。
+- **RunPod**: 登録簿に Pod として出る機械（`provider` あり）。部品は llm-runtime（P2）だけ・公開の重みだけ・外部扱い。管理は P43（司令塔）。
+
+### 1.6 能力の表の拡張
+1.3 の能力に次を足す（`parts_catalog` の `capability`）:
+`ocr`/`doc-read`→P25・P26、`translate`→P27、`extract`→P28、`research`→P29、`web`→P30、`index`→P31、`vad`→P32、`gate`→P38、`build`→P39、`eval`→P40、`backup`→P41。
+別の機械の物でよいか: chat・embed・rerank・asr・tts・vision・translate・extract・index・eval は可（守る資料は手元のみ）。doc-read・doc-vlm は **取り込み先の機械の近く**（ファイルを送る量が大きい。守る資料は手元のみ）。web は司令塔の 1 か所に固定。build・gate は CLI の担い手と同機（作業場）。backup はデータのある機械。
+
 ## 2. 管理の形
 
 ### 2.1 3 つの層
@@ -117,6 +192,11 @@
 | 音声入力・読み上げ | asr・tts | 司令塔 | 推論 PC |
 | 画像・音の生成 | image・music | 推論 PC | なし |
 | Nexarch の箱 | cli-box | 推論 PC | 司令塔 |
+| 時計の会話（65 秒の枠） | asr・tts（＋chat） | **司令塔**（ASR・TTS）＋推論 PC（LLM） | 推論 PC |
+| AI アシスタントの音声入力・読み上げ | asr・tts | 司令塔 | 推論 PC |
+| 翻訳・要約・抽出 | translate・extract | 推論 PC | 司令塔（LLM を遠隔） |
+| 文書の取り込み（図表の読み取り） | doc-read・doc-vlm・index | 推論 PC | なし（守る資料は手元のみ） |
+| DeepResearch | research（chat・web） | 司令塔（段取り・web）＋推論 PC（LLM） | 推論 PC |
 
 利用者の例「reranker はニュースの分析に要るので入れておく／Mac で統括するから不要」は次の 2 操作で表せる。
 (a) 推論 PC の reranker を **常駐 / 入れない** に切り替える（①）。(b) 「ニュースの分析」の rerank の第 1 候補を 推論 PC → 司令塔 にする（②）。
@@ -133,6 +213,7 @@
 | `not_hand` | 守る資料を扱う機能の候補が、手元でない機械（external・鍵なし・平文 HTTP） | block | 「この機械は手元の判定を満たしません（鍵・暗号化・明示の昇格）」 |
 | `no_fallback` | 第 2 候補が無く、第 1 が down／眠り | warn | 「推論 PC が眠ると『ニュースの分析』が止まります」 |
 | `capacity` | 同じ機械の常駐の合計メモリ・VRAM が、機械が申告した合計を超える見込み（実測・見積り値で足し算） | warn（見積りのとき）／block（実測で超過） | 「VRAM 27 + 1.3 + 14 = 42GB で 32GB を超える見込みです（見積りを含む）」 |
+| `latency_sensitive_asleep` | 遅れに敏感（realtime）な能力の第 1 候補が、眠る・busy になり得る・external・遅延 EMA が枠を超える機械 | block（眠る・external）／warn（遅延） | 「時計の会話は 65 秒で切れます。ゲーム用 PC は眠るので第 1 にできません。司令塔の ASR・TTS を選んでください」 |
 | `restart_required` | 反映に再起動が要る変更 | info | 「適用すると推論 PC が 1〜2 分再起動します。使用中の処理がない時間に行います」 |
 | `would_stop_in_use` | 反映すると今動いている処理（ジョブ・ストリーム）が止まる | block（強制の確認で解除可） | 「推論 PC の mediaforge は生成中です」 |
 
@@ -195,7 +276,7 @@
 - `machine-roles-mock-2-assignments.png` … 機能ごとの割り当て。
 - `machine-roles-mock-3-phone.png` … スマホ幅（縦 1 列・タブで切替）。
 
-（画像は PR のコメントに添える。リポジトリには入れない。）
+（画像はリポジトリに入れない。作業場の scratchpad に `machine-roles-mock-*.png` として保存済み。）
 
 ### 4.1 構成
 設定 →「機械」（今の「推論ノード」の節 `InferenceNodesSettings.tsx` を、この画面の「機械」に統合する。新しいページは増やさない）。3 つのタブ:
@@ -250,13 +331,17 @@
 | **S8** Mac を司令塔の役割で起動 | launchd・計測の分岐・Python 依存・知識 DB の移行（点検 #11）。部品のうち Mac で動くのは P1・P11〜18・（任意で P3・P4 の CPU 版・MLX/Metal の LLM をノードとして） | 大（1 週間） | 実機。割り当ての既定（司令塔 = Mac）を実測で確定 | **届いてから** |
 | **S9** 実機の確認 | WoL（Mac→推論 PC・Tailscale 越しは中継）・サスペンド・守る資料の経路・司令塔が落ちたときの機械の動き | 中（1〜2 日） | 実機の確認の手順書 | **届いてから** |
 
+| **S10**（将来）音声の振り分け | 別の担い手が足す `audio/transcriptions`・`audio/speech` を割り当ての順位表で解決（時計・音声入力）。遅れの検査 `latency`・時計の 65 秒枠の実測（機械をまたいだ ASR→LLM→TTS の合計） | 中（2 日） | 第 1 落ち→第 2・65 秒を超える構成の警告・読み上げの途切れの確認（実機） | 前（口ができてから） |
+| **S11**（将来）VLM・文書の遠隔 | VLM の画像入力の振り分け（口が無い）・文書専用 VLM の別機械化・画像生成の OpenAI 互換の口（P34）・GameStudio（P35。本体に無い） | 大 | 守る資料の経路を実データの写しで | 後 |
+| **S12**（将来）バッチの分散 | translate・extract・index・DeepResearch の LLM 呼び出し・eval・gate を、遅れに敏感でない能力として他機へ（負荷と実効果を測って、価値が出るものだけ採る） | 中 | 測定（効果と処理時間）で採否 | 後 |
+
 Mac が届く前にできる: S0〜S6（推論 PC と開発機の 2 台で Tailscale 越しの実証ができる）。届いてから: S8・S9（および Mac を第 2 候補にした割り当ての実測）。
 S7 は独立で、利用者の優先に応じていつでも。
 
 進め方の決まり: 各段で route_map・feature_map・ISSUES を更新し、関門は 1〜2 本ずつ。本番の更新は「本番の checkout で pull しない」の決まりどおり。守る資料の経路は、合成データでなく**実データの写しの検査**で確かめる（実データの写しで確かめる決まり）。
 
 ## 7. 未確認・要実測
-- P5（日本語 ASR・VAD）・P6（Supertonic）・P7（VLM）の RSS・VRAM は**未測定**。S1 の測定で確定する。
+- P5（日本語 ASR・VAD）・P6（Supertonic）・P7（VLM）・P24〜P45 の大半（実測が無い。資源の欄は分類で、数字は S1 の測定後）の RSS・VRAM は**未測定**。S1 の測定で確定する。
 - CLI の箱の本体（Claude Code 0.5〜0.9 GB など）は見積り。
 - 並行(1)（本番の 0.4→2.3 GB）の原因が分かれば、P1 の RSS の目安が変わる（役割ごとの RSS の測定は並行(1)の手法を使う）。
 - Mac mini の搭載メモリ・MLX 系ランタイムの同時実行性能は未確認（点検 §5）。割り当ての既定（司令塔 = Mac の第 2 候補にどこまで載せるか）はそのあとで決める。
