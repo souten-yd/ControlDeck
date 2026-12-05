@@ -5,7 +5,7 @@
 画面・API・ファイル・オプション機能がどの機能にも属さない、2 つの機能が同じパスを持つ、などは `./deck.sh feature-map --check`（dev-check の 1 項目）が落とす。
 関数単位の地図は作らない。同じ内容は画面（ルートマップの「機能」）と `GET /api/v1/feature-map` でも引ける。
 
-- 機能: 36 件、画面: 29 本、API: 979 本、ファイル: 991 件、資料: 106 件、オプション機能: 32 件、ルートマップのルート: 188 本
+- 機能: 36 件、画面: 29 本、API: 979 本、ファイル: 992 件、資料: 106 件、オプション機能: 32 件、ルートマップのルート: 188 本
 - どの機能にも属さない: API 0・画面 0・ファイル 0・オプション機能 0（資料 11・backend の試験 13・E2E 30 は持ち主が決まらないだけで不合格にしない）
 
 ## 開発
@@ -24,7 +24,7 @@
 
 | 機能 | 画面 | API | ファイル | 試験 | E2E | 資料 | ルート |
 |---|---|---|---|---|---|---|---|
-| AI Assistant（`assistant`） | `/assistant` | 29 | 71 | 17 | 35 | 7 | 16 |
+| AI Assistant（`assistant`） | `/assistant` | 29 | 72 | 16 | 35 | 7 | 16 |
 | コンパニオン機器（StopWatch）（`companion`） | - | 38 | 12 | 5 | 0 | 1 | 6 |
 | 音声（入力・読み上げ）（`speech`） | - | 8 | 13 | 4 | 0 | 3 | 2 |
 | 会話の記憶（`memory`） | - | 10 | 6 | 0 | 0 | 0 | 1 |
@@ -160,8 +160,8 @@ AI。AI との会話・調査（Deep Research）・コードモード・会話�
 
 - 画面: `/assistant`（`frontend/src/pages/Assistant.tsx`）
 - API（29 本）: `/chat/conversations`（24）、`/chat/opencode`（2）、`/chat/register-workflow`（1）、`/chat/route`（1）、`/chat/searxng-warmup`（1）
-- ファイル（71 件）: `backend/app/schemas/`（1）、`backend/app/workflows/`（37）、`frontend/src/features/workflows/`（32）、`frontend/src/pages/`（1）
-- 試験（backend 17 件）: `test_archive_import.py`、`test_assistant_planner.py`、`test_auto_projects.py`、`test_chat_memory.py`、`test_chat_no_autosave_to_knowledge.py`、`test_chat_persist.py`、`test_chat_queue.py`、`test_chat_references.py`、`test_code_research.py`、`test_companion_assistant_path.py`、`test_context_budget.py`、`test_deep_research.py`、`test_research_context.py`、`test_research_search_stage.py`、`test_research_writing.py`、`test_searxng_helper.py`、`test_source_url.py`
+- ファイル（72 件）: `backend/app/schemas/`（1）、`backend/app/workflows/`（38）、`frontend/src/features/workflows/`（32）、`frontend/src/pages/`（1）
+- 試験（backend 16 件）: `test_archive_import.py`、`test_assistant_planner.py`、`test_auto_projects.py`、`test_chat_memory.py`、`test_chat_no_autosave_to_knowledge.py`、`test_chat_persist.py`、`test_chat_queue.py`、`test_chat_references.py`、`test_code_research.py`、`test_companion_assistant_path.py`、`test_context_budget.py`、`test_deep_research.py`、`test_research_context.py`、`test_research_writing.py`、`test_searxng_helper.py`、`test_source_url.py`
 - E2E（35 件）: `assistant-chat-list-workspace-badge.spec.ts`、`assistant-claude-layout.spec.ts`、`assistant-code-copy.spec.ts`、`assistant-code-run.spec.ts`、`assistant-dev-targets.spec.ts`、`assistant-dev-workspace-diff-merge.spec.ts`、`assistant-dev-workspace-result.spec.ts`、`assistant-dev-workspace.spec.ts`、`assistant-diff-ask-review.spec.ts`、`assistant-live-status.spec.ts`、`assistant-lock-sheet.spec.ts`、`assistant-message-actions.spec.ts`、`assistant-mobile.spec.ts`、`assistant-model-picker.spec.ts`、`assistant-model-wait-phase.spec.ts`、`assistant-offline-research.spec.ts`、`assistant-opencode-progress.spec.ts`、`assistant-plan.spec.ts`、`assistant-plus-menu.spec.ts`、`assistant-question-buttons-model-pill.spec.ts`、`assistant-queue-voice.spec.ts`、`assistant-restore-checkpoint.spec.ts`、`assistant-run-inline.spec.ts`、`assistant-secret-lock-topbar.spec.ts`、`assistant-team-conversation.spec.ts`、`assistant-usb-devices.spec.ts`、`assistant-voice-modes.spec.ts`、`assistant-workspace-header-and-plan-card.spec.ts`、`assistant-workspace-media.spec.ts`、`assistant-workspace-resume.spec.ts`、`chat-memory.spec.ts`、`citation-marks.spec.ts`、`dr-claim-evidence.spec.ts`、`project-lab-workspaces.spec.ts`、`settings-android-sdk.spec.ts`
 - 資料: `docs/design-ai-chat-auto-mode-asr.md`、`docs/design-ai-chat-reference-registry.md`、`docs/design-chat-memory.md`、`docs/design-context-budget.md`、`docs/design-deep-research-engine.md`、`docs/design-model-runtime-assistant.md`、`docs/design-parallel-roles.md`
 - ルートマップ（16 本）: `ui-api-chat`、`companion-device-web`、`llm-gw-assistant`、`asst-opencode-serve`、`mcp-research`、`mcp-patent`、`mcp-research-store`、`nx-team-leader-research-web`、`ws-auto-project`、`ext-research-search`、`ext-github-research`、`skills-serve-assistant`、`ext-hub-expand`、`notify-assistant`、`notify-workspace`、`sec-research-keys`
