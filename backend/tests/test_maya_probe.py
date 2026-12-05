@@ -117,3 +117,126 @@ def test_glm_derisked_files_are_at_the_repo_root(tmp_path):
     plain = maya_probe.glm_entry(maya, "Maya-M", "Maya-M", "glm-maya-m", tmp_path / "models")
     assert plain["repo_root"] == str(tmp_path / "models")
     assert Path(plain["files"][0]["path"]).relative_to(plain["repo_root"]).parts[0] == "Maya-M"
+
+
+# ---- Maya v1.1.94 の新しい系列（qwen・ik2〔Inkling 2 Mini / Small〕・ling）。2026-12-05（#966 の調査）。
+# 目的: Models の Maya 登録画面に出る系列を、決め打ちでなく Maya 自身の manifest から読む。根拠: v1.1.94 の
+# maya_quants.QUANTS には ling だけが載り、qwen・ik2 は setup の --model（id）で指す系列で、系列を 4 つ決め打ちした
+# 旧 probe には出なかった。以下の形は本番の Maya（v1.1.94）の tools/{qwen,ik2,ling}/download.json から写した。
+
+def _new_engine(tmp_path: Path) -> SimpleNamespace:
+    def put(rel: str, data: dict) -> None:
+        path = tmp_path / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(data), encoding="utf-8")
+
+    put("tools/qwen/download.json", {
+        "name": "CYBER-FROST-3.8-PS", "repo": "peasantsmith/CYBER-FROST-3.8-PS-GUFF", "revision": "32867bb9",
+        "license": "Qwen Community License 1.0", "memory_gb": 84,
+        "files": {"CYBER-FROST-3.8-PS-GUFF-Q5_K_M.gguf": [112534603328, "qsha"]},
+        "vision": {"repo": "unsloth/Qwen3.8-Flash-Next-GGUF", "files": {"mmproj-F16.gguf": [904004000, "vsha"]}}})
+    put("tools/qwen/download_unsloth.json", {
+        "name": "Qwen3.8-Flash-Next-UD-IQ2_XS", "repo": "unsloth/Qwen3.8-Flash-Next-GGUF", "revision": "d9620119",
+        "folder": "UD-IQ2_XS", "license": "Qwen Community License 1.0", "memory_gb": 47,
+        "files": {"UD-1.gguf": [10946618, "a"], "UD-2.gguf": [47021008288, "b"], "UD-3.gguf": [28800138432, "c"],
+                  "mtp.gguf": [4137429120, "d"]},
+        "ngram": "UD-3.gguf", "mtp": "mtp.gguf",
+        "sources": {"UD-3.gguf": {"repo": "peasantsmith/CYBER-FROST-3.8-PS-GUFF", "revision": "b8069f8e",
+                                   "folder": "Qwen3.8-Flash-Next-ngram"},
+                    "mtp.gguf": {"repo": "unsloth/Qwen3.8-Flash-Next-GGUF", "revision": "d9620119", "folder": ""}}})
+    put("tools/ik2/download.json", {
+        "name": "Inkling-2-Mini-Maya-L-NVFP4", "quant": "maya-l", "repo": "peasantsmith/Inkling-2-Mini-Maya-GGUF",
+        "revision": "f5bef914", "folder": "Maya-L", "license": "Apache 2.0",
+        "files": {"Inkling-2-Mini-Maya-L-NVFP4.gguf": [17629759680, "msha"]}, "gguf": "Inkling-2-Mini-Maya-L-NVFP4.gguf",
+        "vision": {"folder": "vision", "files": {"mmproj-Inkling-2-Mini-BF16.gguf": [641805760, "vsha"]}},
+        "drafter": {"folder": "drafter", "files": {"dspark-Inkling-2-Mini-Q8_0.gguf": [402278560, "dsha"]},
+                    "default": "dspark-Inkling-2-Mini-Q8_0.gguf"},
+        "small": {
+            "name": "Inkling-2-Small-IQ2_XXS-mix", "quant": "iq2_xxs-mix", "repo": "peasantsmith/Inkling-2-Small-GGUF",
+            "revision": "929dc580", "folder": "", "license": "Apache 2.0",
+            "files": {"Inkling-2-Small-IQ2_XXS-mix-00001-of-00002.gguf": [47e9, "s1"],
+                      "Inkling-2-Small-IQ2_XXS-mix-00002-of-00002.gguf": [7e9, "s2"]},
+            "vision": {"folder": "", "files": {"mmproj-Inkling-2-Small-F16.gguf": [658222560, "v2"]}},
+            "drafter": {"folder": "", "files": {"Inkling-2-Small-MTP-BF16.gguf": [3423427936, "d2"]},
+                        "default": "Inkling-2-Small-MTP-BF16.gguf"},
+            "sizes": {"iq1_s-mix": {"name": "Inkling-2-Small-IQ1_S-mix", "repo": "peasantsmith/Inkling-2-Small-GGUF",
+                                     "revision": "a2df5495", "folder": "", "license": "Apache 2.0",
+                                     "files": {"Inkling-2-Small-IQ1_S-mix-00001-of-00001.gguf": [44e9, "q1"]}}}}})
+    put("tools/ling/download.json", {
+        "name": "Ling-3.2-air", "repo": "peasantsmith/Ling-3.2-air-Maya-GGUF", "revision": "eb1c0421", "license": "MIT",
+        "vision": {"folder": "vision", "files": {"Ling-3.2-air-mmproj-BF16.gguf": [869332480, "lv"]}},
+        "quants": {"Ling-3.2-air-Maya-S": {"files": {"Ling-3.2-air-Maya-S-IQ2_XXS.gguf": [36912008640, "ls"]}},
+                   "Ling-3.2-air-Maya-M": {"files": {}}}})
+    Q = SimpleNamespace(MODEL_DEFAULTS={"qwen": ({"temperature": 1.0, "top_p": 0.95, "top_k": 20}, "xhigh"),
+                                        "ik2-mini": ({"temperature": 1.0, "top_p": 1.0}, "high"),
+                                        "ik2": ({"temperature": 1.0, "top_p": 1.0}, "high"),
+                                        "ling": ({"temperature": 1.0, "top_p": 0.95, "top_k": 20}, "high")},
+                        ik2_fit_size=lambda key: {"maya-l": "mini", "iq2_xxs-mix": "small"}.get(key, "small-iq1s"))
+    fit = SimpleNamespace(size=lambda k: {"mini": {"min_total": 24.0}, "small": {"min_total": 150.0},
+                                          "small-iq1s": {"min_total": 130.0}}[k])
+    ling_fit = SimpleNamespace(quant_spec=lambda name: {"memory_gb": 38.4})
+    return SimpleNamespace(ROOT=tmp_path, Q=Q, IK2F=fit, LINGF=ling_fit,
+                           LING_QUANTS={"maya-s": "Ling-3.2-air-Maya-S", "maya-m": "Ling-3.2-air-Maya-M"})
+
+
+def test_extra_quants_come_from_the_manifests_not_a_fixed_list(tmp_path):
+    maya = _new_engine(tmp_path)
+    rows = {(f, k): (tier, sid) for f, k, tier, sid in maya_probe.extra_quants(maya)}
+    assert rows[("ik2", "maya-l")] == ("Mini · Maya-L", "inkling-2-mini-maya-l")
+    assert rows[("ik2", "iq2_xxs-mix")] == ("Small · IQ2_XXS-mix", "inkling-2-small-iq2_xxs-mix")
+    assert rows[("ik2", "iq1_s-mix")][1] == "inkling-2-small-iq1_s-mix"          # "sizes" の行も拾う
+    assert rows[("qwen", "ud-iq2_xs")][1] == "qwen-ud-iq2_xs"
+    (tmp_path / "tools" / "ik2" / "download.json").unlink()                       # manifest が無ければその系列だけ消える
+    assert {f for f, *_ in maya_probe.extra_quants(maya)} == {"qwen"}
+
+
+def test_ik2_small_reads_memory_thinking_and_remote_paths(tmp_path):
+    maya = _new_engine(tmp_path)
+    folder = tmp_path / "LLM"
+    folder.mkdir()
+    row = maya_probe.ik2_entry(maya, "iq2_xxs-mix", "Small · IQ2_XXS-mix", "inkling-2-small-iq2_xxs-mix", folder)
+    assert row["memory_gb"] == 150 and row["size_gb"] == 54.0 and row["published"] is True
+    assert row["model_dir"] == str(folder / "Inkling-2-Small")           # 親のフォルダを選ぶと Maya 既定の名前の下
+    assert row["thinking"] == {"levels": ["none", "low", "medium", "high", "max"], "default": "high",
+                               "sampling": {"temperature": 1.0, "top_p": 1.0}}
+    by = {f["name"]: f for f in row["files"]}
+    assert by["Inkling-2-Small-IQ2_XXS-mix-00001-of-00002.gguf"]["required"] is True
+    assert by["mmproj-Inkling-2-Small-F16.gguf"]["required"] is False       # 画像・ドラフトは任意（取得にも含めない）
+    assert by["Inkling-2-Small-MTP-BF16.gguf"]["what"] == "draft"
+    # 選んだフォルダ自身が Maya 既定の名前ならそこを使う
+    own = folder / "Inkling-2-Small"
+    assert maya_probe.ik2_entry(maya, "iq2_xxs-mix", "t", "i", own)["model_dir"] == str(own)
+    # Mini は repo の中の Maya-L/ にあるが、手元は直下に並べる（remote が repo の道）
+    mini = maya_probe.ik2_entry(maya, "maya-l", "Mini · Maya-L", "inkling-2-mini-maya-l", folder)
+    assert mini["memory_gb"] == 24 and mini["files"][0]["remote"] == "Maya-L/Inkling-2-Mini-Maya-L-NVFP4.gguf"
+    assert mini["files"][0]["path"] == str(folder / "Inkling-2-Mini" / "Inkling-2-Mini-Maya-L-NVFP4.gguf")
+
+
+def test_qwen_unsloth_spans_repos_and_is_not_downloadable_here(tmp_path):
+    maya = _new_engine(tmp_path)
+    folder = tmp_path / "LLM"
+    folder.mkdir()
+    ud = maya_probe.qwen_entry(maya, "ud-iq2_xs", "unsloth UD-IQ2_XS", "qwen-ud-iq2_xs", folder)
+    assert ud["multi_repo"] == ["peasantsmith/CYBER-FROST-3.8-PS-GUFF", "unsloth/Qwen3.8-Flash-Next-GGUF"]
+    by = {f["name"]: f for f in ud["files"]}
+    assert by["UD-1.gguf"]["remote"] == "UD-IQ2_XS/UD-1.gguf"
+    assert by["UD-3.gguf"]["remote"] == "Qwen3.8-Flash-Next-ngram/UD-3.gguf" and by["UD-3.gguf"]["what"] == "tables"
+    assert ud["memory_gb"] == 47 and ud["thinking"]["levels"] == ["low", "medium", "xhigh"]
+    q5 = maya_probe.qwen_entry(maya, "q5_k_m", "CYBER-FROST Q5_K_M", "cyber-frost-3.8-ps-q5_k_m", None)
+    assert "multi_repo" not in q5 and q5["memory_gb"] == 84 and q5["size_gb"] == 112.5
+
+
+def test_ling_lists_only_sizes_with_files_and_takes_memory_from_maya(tmp_path):
+    maya = _new_engine(tmp_path)
+    s = maya_probe.ling_entry(maya, "maya-s", "Maya-S", "ling-3.2-air-maya-s", tmp_path)
+    assert s["published"] is True and s["memory_gb"] == 38 and s["thinking"]["levels"] == ["none", "high"]
+    assert maya_probe.ling_entry(maya, "maya-m", "Maya-M", "ling-3.2-air-maya-m", None)["published"] is False
+
+
+def test_every_family_has_a_maker_and_the_new_ones_get_notes(tmp_path):
+    assert {"glm", "deepseek", "minimax", "hy4", "qwen", "ik2", "ling"} == set(maya_probe.MAKERS)
+    maya = _new_engine(tmp_path)
+    row = maya_probe.ik2_entry(maya, "maya-l", "Mini · Maya-L", "inkling-2-mini-maya-l", None)
+    notes = maya_probe.notes("ik2", row)
+    assert any("なし・low・medium・high・max（既定 high）" in n for n in notes)
+    assert any("Apache 2.0" in n for n in notes)

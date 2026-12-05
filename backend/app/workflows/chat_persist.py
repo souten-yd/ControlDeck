@@ -613,28 +613,34 @@ def _opencode_meta(conv_id: str, message_id: str, user_id: int) -> dict:
     return meta
 
 
-@router.post("/conversations/{conv_id}/opencode/permission", status_code=204)
-async def opencode_permission(
-    conv_id: str, body: OpenCodePermissionBody, request: Request,
-    user: User = Depends(require_permission("workflows.run")),
-):
-    """OpenCode が求めた許可に答える（今回だけ・常に・拒否）。"""
+async def reply_opencode_permission(conv_id: str, message_id: str, request_id: str, decision: str, user_id: int) -> None:
+    """OpenCode が求めた許可に答える本体（画面の口とコンパニオン機器の口が共通で使う。許可の状態を確かめてから OpenCode へ返す）。"""
     from app.integrations.opencode import chat_server
 
-    meta = await asyncio.to_thread(_opencode_meta, conv_id, body.message_id, user.id)
+    meta = await asyncio.to_thread(_opencode_meta, conv_id, message_id, user_id)
     pending = {str(p.get("id")): p for p in meta.get("permissions") or [] if p.get("status") == "pending"}
-    if body.request_id not in pending:
+    if request_id not in pending:
         raise HTTPException(status_code=409, detail="この許可はもう答えられません")
-    target_session = str(pending[body.request_id].get("sessionID") or meta["opencode_session"])
+    target_session = str(pending[request_id].get("sessionID") or meta["opencode_session"])
     if not target_session.startswith("ses_"):
         raise HTTPException(status_code=409, detail="この許可はもう答えられません")
     server = await asyncio.to_thread(chat_server.load, str(meta["server_key"]))
     if server is None:
         raise HTTPException(status_code=409, detail="OpenCode のサーバーが止まっています")
     try:
-        await chat_server.reply_permission(server, target_session, body.request_id, body.decision)
+        await chat_server.reply_permission(server, target_session, request_id, decision)
     except chat_server.ChatServerError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+
+@router.post("/conversations/{conv_id}/opencode/permission", status_code=204)
+async def opencode_permission(
+    conv_id: str, body: OpenCodePermissionBody, request: Request,
+    user: User = Depends(require_permission("workflows.run")),
+):
+    """OpenCode が求めた許可に答える（今回だけ・常に・拒否）。"""
+    await reply_opencode_permission(conv_id, body.message_id, body.request_id, body.decision, user.id)
+
     def record() -> None:
         with SessionLocal() as db:
             audit.record(db, "opencode.permission", user=user, resource_type="conversation",
@@ -1750,6 +1756,16 @@ async def _run_chat_job_impl(job: jobs.Job, assistant_id: str, conv_id: str,
         await asyncio.to_thread(_maybe_title, conv_id)
         return {"assistant_message_id": assistant_id, "opencode_session": buf["meta"]["opencode_session"]}
 
+    # 段 5（dr_plan_confirm）: 前の回が「調査計画の確認待ち」なら、この発言は計画への返事（続ける・やめる・直す）。調査モードへ戻す
+    if mode != "code":
+        from app.workflows import research_keys as _rk
+
+        if await asyncio.to_thread(_rk.flag, "dr_plan_confirm"):
+            pending = await asyncio.to_thread(_pending_deep_plan, conv_id, assistant_id)
+            if pending:
+                params = {**params, "deep_pending": pending, "deep_reply": user_query, "plan": None}
+                mode = "deep"
+
     # APIからautoが直接送られた場合もサーバー側で判定する。UIが先にroute APIで判定した
     # 場合は、検証済みplanを再利用して余分なLLM呼び出しを避ける。
     plan_data = params.get("plan")
@@ -1786,7 +1802,12 @@ async def _run_chat_job_impl(job: jobs.Job, assistant_id: str, conv_id: str,
             else:
                 search_history = await _server_search(job, buf, conv_id, mode, query, params, checkpoint,
                                                       recent=_recent_text(history))
+            if search_history is None and (buf.get("meta") or {}).get("mode") == "deep_plan":   # 計画の確認: 計画を見せて止まる（調査はまだ）
+                await asyncio.to_thread(checkpoint, True, "completed")
+                await asyncio.to_thread(_maybe_title, conv_id)
+                return {"assistant_message_id": assistant_id}
             if search_history is None:  # deep はここで完結（レポートを content に保存済み）
+                query = str((buf.get("meta") or {}).get("deep_query") or query)   # 確認のあとは元の問いで保存する
                 # レポートを会話コレクションへ登録し、以後の会話・別質問で再利用できるようにする
                 try:
                     await register_chat_document(conv_id, buf["content"], f"{mode}: {query[:60]}")
@@ -2213,6 +2234,60 @@ async def _run_chat_job_impl(job: jobs.Job, assistant_id: str, conv_id: str,
             wait_watch.cancel()
 
 
+def _pending_deep_plan(conv_id: str, assistant_id: str) -> dict | None:
+    """この回より前の、いちばん近い assistant メッセージが「調査計画の確認待ち」ならその計画（{query, plan}）。"""
+    from app.workflows import research_plan_confirm as rpc
+
+    with SessionLocal() as db:
+        rows = _ordered_messages(db, conv_id)
+        ids = [m.id for m in rows]
+        before = rows[: ids.index(assistant_id)] if assistant_id in ids else rows
+        for row in reversed(before):
+            if row.role == "assistant":
+                return rpc.pending_from_meta(row.meta_json)
+    return None
+
+
+async def _deep_plan_step(job: jobs.Job, buf: dict, query: str, params: dict, sb, progress) -> bool:
+    """計画の確認（dr_plan_confirm）。True なら計画（または終了の知らせ）を見せて止まった。False なら調査を続ける（sb を確認済みの計画へ更新）。"""
+    from app.workflows import chat_router as cr
+    from app.workflows import deep_research
+    from app.workflows import research_keys as rk
+    from app.workflows import research_plan_confirm as rpc
+
+    pending = params.get("deep_pending")
+    if not pending and not await asyncio.to_thread(rk.flag, "dr_plan_confirm"):
+        return False
+
+    def show(text: str, record: dict) -> bool:
+        buf["content"] = text
+        buf["meta"] = {**buf.get("meta", {}), "mode": "deep_plan", "deep_plan": record}
+        job.log("delta", delta=text)
+        return True
+
+    if pending:
+        kind = rpc.classify_reply(str(params.get("deep_reply") or ""))
+        if kind == "cancel":
+            return show("調査をやめました。", {"status": "canceled", "query": pending["query"]})
+        if kind == "go":
+            sb.query, sb.plan_override = pending["query"], pending["plan"]
+            buf.setdefault("meta", {})["deep_query"] = pending["query"]
+            return False
+
+        async def complete(messages, *, max_tokens, response_format=None):
+            return await cr._llm(messages, sb.base_url, sb.model, sb.api_key, temperature=0.25, max_tokens=max_tokens,
+                                 disable_thinking=response_format is not None, response_format=response_format)
+
+        revised = await deep_research.revise_plan(pending["plan"], str(params.get("deep_reply") or ""), complete)
+        note = "" if revised else "（計画を直せませんでした。元の計画のままです）\n\n"
+        plan = revised or pending["plan"]
+        return show(note + rpc.render(pending["query"], plan, None), {"status": "awaiting", "query": pending["query"], "plan": plan})
+    sb.plan_only = True
+    res = await cr._deep_search(sb, progress=progress)
+    plan = res["plan"]
+    return show(rpc.render(query, plan, res.get("scale")), {"status": "awaiting", "query": query, "plan": plan})
+
+
 async def _server_search(
     job: jobs.Job, buf: dict, conv_id: str, mode: str, query: str, params: dict,
     checkpoint_fn=None, recent: str = "",
@@ -2243,6 +2318,8 @@ async def _server_search(
         if checkpoint_fn is not None:
             checkpoint_fn()
 
+    if await _deep_plan_step(job, buf, query, params, sb, deep_progress):
+        return None
     res = await cr._deep_search(sb, progress=deep_progress)
     raw_sources = res.get("sources", [])
     sources = await asyncio.to_thread(_register_conversation_sources, conv_id, raw_sources)

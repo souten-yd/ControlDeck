@@ -697,3 +697,26 @@ def test_selftest_warns_when_the_running_engine_and_the_vision_judgement_disagre
     monkeypatch.setattr(maya_s, "list_instances", lambda: [{"alias": "maya-deepseek-xs", "port": 8101,
                                                             "loaded": True, "vision": True}])
     assert selftest._maya_vision()[0] is True
+
+
+# ---- 新しい系列（qwen・ik2・ling。2026-12-05、#966 の続き）の取得・登録の取り回し
+
+def test_flat_families_download_by_their_repo_path_and_multi_repo_is_refused(engine, tmp_path):
+    """qwen・ik2・ling は手元ではファイル名だけで並ぶが、repo の中の道は違う（Mini は Maya-L/ の下）。取得は
+    "remote" の道で行う。複数の repo にまたがる物（unsloth の UD）は 1 repo・1 revision の取得では取れないので断る。"""
+    root = tmp_path / "Inkling-2-Mini"
+    row = {"repo": "r/x", "published": True, "size_gb": 1.0, "repo_root": str(root), "files": [
+        {"name": "m.gguf", "path": str(root / "m.gguf"), "size": 1000, "present": False, "required": True,
+         "what": "model", "remote": "Maya-L/m.gguf"}]}
+    root.mkdir()
+    assert maya_s._pending_files(row, root) == [("Maya-L/m.gguf", root / "m.gguf", 1000)]
+    assert maya_s._download_plan(row, root)["can_download"]
+    row["multi_repo"] = ["a/b", "c/d"]
+    plan = maya_s._download_plan(row, root)
+    assert not plan["can_download"] and "複数の repo" in plan["download_note"]
+
+
+def test_new_family_aliases_are_accepted_and_labelled():
+    for family in ("qwen", "ik2", "ling"):
+        assert maya_s._NEW_ALIAS.fullmatch(maya_s._alias_for(family, "Small · IQ2_XXS-mix"))
+        assert family in maya_s.FAMILY_LABEL

@@ -204,3 +204,13 @@ def test_public_text_inside_protected_data_is_not_blocked(knowledge, cloud_store
     content_guard.rebuild()                       # 起動時に裏で作り始めた索引と競らないよう、ここで作り直す
     assert _post(client, _request(public[50:250])).status_code == 200      # 公開の部分は通る
     assert _post(client, _request(own[50:250])).status_code == 403         # 自分のアイデアの部分は断る
+
+
+def test_regular_digit_runs_are_not_fingerprints_but_irregular_numbers_are():
+    """年・連番・繰り返しの並びの窓は持たない（公開の文でも同じ）。不規則な値の数字だけの塊は持つ（取りこぼしの縛り）。"""
+    assert len(cg.fingerprint("2021 22 23 24 25 26 27 28 29 30 31 32 33 34 35")) == 0
+    assert len(cg.fingerprint(" ".join(str(i) for i in range(1, 40)))) == 0
+    assert len(cg.fingerprint("0" * 60)) == 0
+    r = random.Random(3)
+    irregular = " ".join(str(r.randint(100, 999)) for _ in range(40))
+    assert len(cg.fingerprint(irregular)) > 0
