@@ -550,6 +550,10 @@ ROUTES: tuple[Route, ...] = (
           ("audit", "no_secrets", "loopback"), _o("maintenance/egress_proxy.py", "maintenance/cli_box.py"), "nexarch",
           "443 だけ・IP 直指定と平文 HTTP は断る・名前の解決結果がすべて公開アドレスのときだけ通す（許可した名前が LAN を指しても断る）・TLS の中身は見ない。断った宛先は egress/denied.jsonl（0600）に残る。"
           "計測・エラー送信の宛先は許可しない（箱の環境で出させない）。スキルごとの許可（grants.egress。設計書 9 章）は、そのスキルを渡した実行専用の proxy にだけ足す（全体の PROFILES は変えない・既定は何も足さない）"),
+    Route("skills-ledger", "backend", "news_hub", "api", "スキルの台帳（段 3）: 導入・出どころ・検査の要約・許可・停止スイッチの記録の読み書きを Noesis の台帳へ向ける（フラグ ledger.mode。既定は今の state.json）。使った記録は送り箱経由で板の skill_use へ", ("auth", "no_secrets", "audit"),
+          _o("skills/ledger.py", "skills/registry.py", "skills/delivery.py", "skills/router.py", "board/outbox.py"), "sandbox",
+          "news/hub_link.call の 1 本（新しい経路なし）。変えた分だけを rev の比較つきで書く・届かない間の読みは最後の写しで続け、書き換えはファイルを動かす前に断る。停止スイッチと無効化だけは手元に先に効かせて後で写す（守りを弱めない）。"
+          "検査・許可・配り・外への通信の許可リストの強制は手元に残る。隔離の置き場の所見の全文は Noesis へ送らない。移行は dry-run が既定・switch で退避（消さない）・finalize で消す"),
     Route("skills-watch-egress", "egress_proxy", "skill_store", "file",
           "箱が断った宛先（egress/denied.jsonl）と、その実行に渡していたスキルを結んで記録する（段 7。専用の proxy の実行は run で、共有の proxy は実行の間の時刻で）。診断の「スキル」欄・ホームの要対応へ出す",
           ("audit", "no_secrets"), _o("skills/watch.py", "maintenance/cli_box.py", "maintenance/egress_proxy.py"), "sandbox",
