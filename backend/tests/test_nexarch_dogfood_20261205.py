@@ -127,11 +127,13 @@ def _csrf(resp) -> bool:
 
 
 def test_agent_mcp_bearer_call_is_not_blocked_by_csrf(client):
+    client.cookies.clear()   # session 共有の client に他の試験のログインの Cookie が残っていると、Cookie 付きとして従来どおり断られる
     resp = client.post(CALL, json={}, headers={"Authorization": "Bearer not-a-real-token"})
     assert not _csrf(resp)   # 鍵の検証（401 など）へ進む。CSRF では断られない
 
 
 def test_csrf_still_applies_to_cookie_and_other_routes(client):
+    client.cookies.clear()
     assert _csrf(client.post(CALL, json={}))                                                              # Bearer 無し
     assert _csrf(client.post(CALL, json={}, headers={"Authorization": "Bearer x", "Cookie": "session=abc"}))  # Cookie 付き
     assert _csrf(client.post(CALL, json={}, headers={"Authorization": "Basic x"}))
