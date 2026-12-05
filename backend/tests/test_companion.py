@@ -480,16 +480,16 @@ def test_long_job_is_accepted_then_finishes_in_background_and_shows_unread(admin
 # ---------------------------------------------------------------- 時計のアプリの目録・GitHub Release の取り込み
 
 
-def _release(app_repo, data, *, digest="ok", manifest_sha="ok", mid=None, prerelease=False):
+def _release(app_repo, data, *, digest="ok", manifest_sha="ok", mid=None, prerelease=False, name="chaoswatch-launcher.bin", file=None):
     import hashlib
 
     sha = hashlib.sha256(data).hexdigest()
     base = f"https://github.com/{app_repo}/releases/download/v1.2.3"
-    assets = [{"name": "firmware.bin", "browser_download_url": f"{base}/firmware.bin",
+    assets = [{"name": name, "browser_download_url": f"{base}/{name}",
                **({"digest": "sha256:" + (sha if digest == "ok" else "0" * 64)} if digest else {})},
               {"name": "manifest.json", "browser_download_url": f"{base}/manifest.json"}]
-    manifest = {"version": "1.2.3", "sha256": sha if manifest_sha == "ok" else "f" * 64, **({"id": mid} if mid else {})}
-    files = {f"{base}/firmware.bin": data, f"{base}/manifest.json": json.dumps(manifest).encode(),
+    manifest = {"id": mid or "chaoswatch", "version": "1.2.3", "sha256": sha if manifest_sha == "ok" else "f" * 64, **({"file": file} if file else {})}
+    files = {f"{base}/{name}": data, f"{base}/manifest.json": json.dumps(manifest).encode(),
              f"https://api.github.com/repos/{app_repo}/releases/latest":
                  json.dumps({"tag_name": "v1.2.3", "name": "1.2.3 の Release", "prerelease": prerelease, "assets": assets}).encode()}
     return files
@@ -558,6 +558,17 @@ def test_apps_import_rejects_unlisted_and_mismatch(admin_client, fake_github):
                                            "browser_download_url": "https://github.com/evil/x/releases/download/v1/firmware.bin"}]}).encode()
     fake_github["files"] = files
     assert admin_client.post("/api/v1/companion/apps/chaoswatch/import", headers=h).status_code == 422
+    # 単体用の firmware.bin しか無い Release（manifest あり）は取らない
+    fake_github["files"] = _release("souten-yd/ChaosWatch", data, name="firmware.bin")
+    assert admin_client.post("/api/v1/companion/apps/chaoswatch/import", headers=h).status_code == 422
+    assert firmware.info("chaoswatch") is None
+
+
+def test_apps_import_manifest_file_name(admin_client, fake_github):
+    fake_github["files"] = _release("souten-yd/ChaosWatch", _image(300_000), name="custom-l.bin", file="custom-l.bin")
+    assert admin_client.post("/api/v1/companion/apps/chaoswatch/import", headers=CSRF_HEADERS).status_code == 200
+    fake_github["files"] = _release("souten-yd/ChaosWatch", _image(300_000), file="../x.bin")
+    assert admin_client.post("/api/v1/companion/apps/chaoswatch/import", headers=CSRF_HEADERS).status_code == 422
 
 
 def test_apps_need_device_key_and_admin(admin_client, fake_github):

@@ -281,3 +281,4 @@ A ボタン・画面の長押しの「押して話す」はどの画面でも変
 - 画面: 設定 › アカウント › コンパニオン機器の下の「時計のアプリ」（id・版・大きさ・「最新を取り込む」）。
 - 試験: `backend/tests/test_companion.py`（模擬の GitHub。目録・bin・sha256・古い口の互換・表の外 422・照合失敗は登録しない・鍵なし 401）。
 - 未検証: 実際の GitHub Release の取り込み（ChaosWatch の CI が Release を出すのは別 PR）・実機。
+- 取る資産（追記）: ランチャー用の `<id>-launcher.bin` と `manifest.json`（`{id,version,size,sha256}`）。manifest があれば id が一致必須で、bin の名前は manifest の `file`/`bin`（あれば）→ `<id>-launcher.bin`。単体用の `firmware.bin` は manifest が無い古い Release のときだけ。

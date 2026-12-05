@@ -22,6 +22,7 @@ APPS: dict[str, dict] = {
 }
 ASSET = "firmware.bin"
 MANIFEST = "manifest.json"
+_NAME = re.compile(r"^[A-Za-z0-9._-]{1,80}\.bin$")
 _SHA = re.compile(r"^[0-9a-f]{64}$")
 _TAG_VERSION = re.compile(r"(\d{1,3}\.\d{1,3}\.\d{1,3})$")
 
@@ -71,31 +72,38 @@ def import_latest(app_id: str) -> dict:
     if not isinstance(release, dict) or release.get("draft") or release.get("prerelease"):
         raise HTTPException(status_code=422, detail="正式な Release がありません")
     assets = {a.get("name"): a for a in release.get("assets") or [] if isinstance(a, dict)}
-    asset = assets.get(ASSET)
-    if asset is None:
-        raise HTTPException(status_code=422, detail=f"Release に {ASSET} がありません")
     expected: dict[str, str] = {}      # 出どころ → sha256（全部一致しなければ登録しない）
-    digest = str(asset.get("digest") or "")
-    if digest.startswith("sha256:"):
-        expected["Release の digest"] = digest[7:].lower()
     version = ""
     m = _TAG_VERSION.search(str(release.get("tag_name") or ""))
     if m:
         version = m.group(1)
+    # 配るのはランチャー用の bin（<id>-launcher.bin）。単体用（firmware.bin）は manifest が無い古い Release だけ。
+    names = [f"{app_id}-launcher.bin"]
     if MANIFEST in assets:
         raw = _get(_asset_url(assets[MANIFEST], repo), egress.GITHUB_DOWNLOAD, 100_000)
         try:
             manifest = json.loads(raw)
         except ValueError as exc:
             raise HTTPException(status_code=422, detail="manifest.json を読めません") from exc
-        if not isinstance(manifest, dict):
-            raise HTTPException(status_code=422, detail="manifest.json が不正です")
-        if manifest.get("id") not in (None, app_id):
-            raise HTTPException(status_code=422, detail="manifest の id が違います")
+        if not isinstance(manifest, dict) or manifest.get("id") != app_id:
+            raise HTTPException(status_code=422, detail="manifest の id が違います（このアプリの Release ではありません）")
+        named = str(manifest.get("file") or manifest.get("bin") or "")
+        if named:
+            if not _NAME.match(named):
+                raise HTTPException(status_code=422, detail="manifest の bin の名前が不正です")
+            names.insert(0, named)
         if manifest.get("sha256"):
             expected["manifest"] = str(manifest["sha256"]).lower()
         if manifest.get("version"):
             version = str(manifest["version"])
+    else:
+        names.append(ASSET)
+    asset = next((assets[n] for n in names if n in assets), None)
+    if asset is None:
+        raise HTTPException(status_code=422, detail=f"Release に {names[0]} がありません")
+    digest = str(asset.get("digest") or "")
+    if digest.startswith("sha256:"):
+        expected["Release の digest"] = digest[7:].lower()
     if not expected:
         raise HTTPException(status_code=422, detail="照合に使う sha256（digest か manifest）がありません")
     if any(not _SHA.match(v) for v in expected.values()) or len(set(expected.values())) != 1:
