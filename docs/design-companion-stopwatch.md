@@ -3,6 +3,9 @@
 状態: 2026-12-05 第 1 版（サーバーの口とファームウェア。実機への書き込み・実機での動作確認は未実施）。
 依頼（2026-12-05 利用者）: 「ControlDeck のコンパニオンを作って、M5 StopWatch にインストールできるか。AI アシスタントを直感的に操作できるように。音声入力や TTS を使えるなら使えるように」。
 
+
+**ファームウェアは 2026-12-05 に別のリポジトリ [souten-yd/ControlDeckWatchCompanion](https://github.com/souten-yd/ControlDeckWatchCompanion)（非公開）へ履歴ごと移した（利用者の指示）。このリポジトリはサーバーの口（`backend/app/companion/`）だけを持つ。下の「ファームウェア」の節の `devices/m5-stopwatch` は、そのリポジトリの最上位に読み替える。機器の画面・操作の設計の正本もそちら（`docs/design.md`）。**
+
 ## 1. 機器（公式・M5Unified の資料で確認した事実）
 
 - StopWatch（C152）: ESP32-S3R8（16MB フラッシュ・8MB PSRAM・Wi-Fi 2.4GHz）、1.75 インチ丸型 AMOLED 466×466（CO5300・QSPI）、タッチ CST820B、MEMS マイク＋ES8311、スピーカー 1W（AW8737A）、BMI270、RX8130CE（RTC）、振動モーター、ボタン 2 つ＋電源、電池 450mAh（M5PM1）。出典: https://docs.m5stack.com/en/core/StopWatch
@@ -80,7 +83,7 @@ StopWatch ──(Wi-Fi・必要なときだけ)── ControlDeck /api/v1/compan
 
 返事を文の区切り（60 字程度）に分け、`GET /turns/{id}/speech/{n}` が区切りごとに TTS して 24 kHz・16 bit・モノラルの生 PCM を返す。次の区切りはサーバーが先に合成する。機器は 1 つ目を鳴らしながら次を取る。TTS が未導入なら文字だけ。
 
-## 3. ファームウェア（`devices/m5-stopwatch/`）
+## 3. ファームウェア（ControlDeckWatchCompanion。旧 `devices/m5-stopwatch/`）
 
 - 待ち受け: 時刻・日付・要対応の数と最上位の題・実行中の仕事・接続の状態・電池（縁の弧）。
 - **押して話す**: A ボタンを押している間、または画面の長押しの間録音（20 秒まで。音の大きさの帯を出す）→ 離すと送る → 「考えています」→ 返事を表示（振動）→ 読み上げ。
