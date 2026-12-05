@@ -130,6 +130,9 @@ class SearchBody(BaseModel):
     max_search_calls: int = Field(default=0, ge=0, le=48)
     max_evidence_chars: int = Field(default=0, ge=0, le=500000)
     max_report_tokens: int = Field(default=0, ge=0, le=262144)
+    # 段 5: 計画の確認（dr_plan_confirm）。plan_only=計画だけ作って返す・plan_override=確認済み（直した）計画で続ける
+    plan_only: bool = False
+    plan_override: dict | None = None
 
 
 async def _web_results(body: SearchBody, query: str, limit: int) -> list[dict]:
@@ -228,13 +231,17 @@ async def _deep_search_impl(body: SearchBody, progress=None) -> dict:
             {"context_profile": context_state},
         )
 
-    async def complete(messages: list[dict], *, max_tokens: int, response_format: dict | None = None) -> str:
-        return await _llm(
-            messages, body.base_url, body.model, body.api_key, temperature=0.25,
-            max_tokens=max_tokens, disable_thinking=response_format is not None,
-            response_format=response_format, context_window=request_context,
-            timeout_seconds=settings.timeout_seconds,
-        )
+    def make_complete(model_name: str):
+        async def complete(messages: list[dict], *, max_tokens: int, response_format: dict | None = None) -> str:
+            return await _llm(
+                messages, body.base_url, model_name, body.api_key, temperature=0.25,
+                max_tokens=max_tokens, disable_thinking=response_format is not None,
+                response_format=response_format, context_window=request_context,
+                timeout_seconds=settings.timeout_seconds,
+            )
+        return complete
+
+    complete = make_complete(body.model)
 
     async def web_search(query: str, limit: int) -> list[dict]:
         return await _web_results(body, query, limit)
@@ -280,11 +287,33 @@ async def _deep_search_impl(body: SearchBody, progress=None) -> dict:
     from app.workflows import research_keys
 
     limits = await asyncio.to_thread(research_keys.limits)
-    llm_parallel = parallel_slots.free_slots(body.base_url, body.model, limits["llm_parallel"], limits["llm_reserve"])  # イベントループ上で調停の使用中を読む
+    # 段 5（dr_roles）: 段ごとのモデル。守る資料・秘密の会話ではローカルでないモデルは使わない。失敗したら今のモデルでやり直す
+    from app.workflows import research_roles
+
+    role_complete: dict = {}
+    role_models: dict[str, str] = {}
+    role_notes: list[str] = []
+    role_stats: dict = {}
+    if await asyncio.to_thread(research_keys.flag, "dr_roles"):
+        from app.knowledge import protection as _protection
+        from app.security import offline as _offline
+
+        local_only = bool(body.rag_collection and _protection.is_protected_collection(body.rag_collection)) or _offline.in_confidential_scope() or external_research_blocked()
+        role_models, role_notes = await asyncio.to_thread(
+            research_roles.usable_roles, await asyncio.to_thread(research_keys.roles), body.base_url, body.model, local_only=local_only)
+        for role, name in role_models.items():
+            role_complete[role] = research_roles.with_fallback(make_complete(name), complete, role_stats, role)
+        if role_notes and progress:
+            progress("roles", "役割ごとのモデル: " + "・".join(role_notes), 0, {"role_notes": role_notes})
+    write_model = role_models.get("write", body.model)
+    verify_model = role_models.get("verify", body.model)
+    llm_parallel = parallel_slots.free_slots(body.base_url, write_model, limits["llm_parallel"], limits["llm_reserve"])  # イベントループ上で調停の使用中を読む
     try:
         result = await deep_research.run_deep_research(
             body.query, complete=complete, web_search=web_search, academic_search=academic_search,
             specialized_search=specialized_search, page_fetch=_page_text, progress=progress,
+            scale_mode=bool(await asyncio.to_thread(research_keys.flag, "dr_scale")) and not (body.max_rounds or body.max_search_calls),
+            roles=role_complete or None, plan_only=body.plan_only, plan_override=body.plan_override, role_notes=role_notes,
             max_rounds=max_rounds, max_search_calls=max_search_calls,
             max_sources=budget.research_max_sources if budget else 36,
             max_evidence_chars=evidence_chars, max_report_tokens=report_tokens,
@@ -295,7 +324,7 @@ async def _deep_search_impl(body: SearchBody, progress=None) -> dict:
             search_mode=search_mode, resolve_oa=ext.unpaywall_pdf if search_mode else None,
             check_links=_link_checker if search_mode else None,
             # 照合の段の本数は、その時点のモデルの空き枠で決め直す（Strata など伸びないモデルは 1。他の要求が枠を使っていれば減る）
-            verify_parallel=lambda: parallel_slots.free_slots(body.base_url, body.model, limits["llm_parallel"], limits["llm_reserve"]),
+            verify_parallel=lambda: parallel_slots.free_slots(body.base_url, verify_model, limits["llm_parallel"], limits["llm_reserve"]),
         )
     except RuntimeError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
@@ -307,7 +336,13 @@ async def _deep_search_impl(body: SearchBody, progress=None) -> dict:
                 "context_restore", f"Deep Research CTX: {restore_state['restore_reason']}", 0,
                 {"context_profile": context_state},
             )
+    if result.get("mode") == "deep_plan":   # 計画の確認: ここで止める（資料もレポートも無い）
+        result["report"] = ""
+        result["research"] = {"context_profile": context_state}
+        return result
     result["research"]["context_profile"] = context_state
+    if isinstance(result["research"].get("llm"), dict):
+        result["research"]["llm"]["fallbacks"] = role_stats.get("fallbacks", {})
     if external_research_blocked():
         result["research"]["offline_research"] = True
         result["report"] = f"> {OFFLINE_NOTICE}。添付・資料とローカルのコードだけで調べました。\n\n{result.get('report', '')}"
