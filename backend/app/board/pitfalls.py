@@ -3,10 +3,12 @@
 正本は Noesis（stumble の書き込み＝生の記録・指紋で畳んだ整理の層は Noesis の pitfalls.py）。ここは **集めて送る・引く・測る** だけで、新しい保管場所を持たない（送るのは送り箱 board/outbox を再利用）。
 
 出来事の源（すべて既存の記録を読むだけ。dev_metrics の読み手を再利用）:
-- gate: 関門の不合格・ぶつかり（q-*.log）。同じ PR が後で合格したら「直し」として結ぶ（PR 番号）。
+- gate: 関門の不合格・ぶつかり（q-*.log）。同じ PR が後で合格したら「直し」として結ぶ（PR 番号）。揺れの新顔だけの不合格は入れない。
 - test: 試験の台帳（results.sqlite3）の失敗。台帳が fixed にしたものは直し（commit）。揺れ（flaky）は数えない。
 - user_correction: 利用者の訂正（dev-metrics record の events.jsonl）。
 - post_merge_fix: マージ後 7 日以内に同じファイルを触った直しの PR（GitHub を読むときだけ。直した PR が直しの印）。
+
+縮小（評価 2026-12-05 pitfalls-effectiveness）: 揺れは台帳に入れない（環境の揺れに直し方は無い・揺れは試験を直す）。集計は 1 日 1 回。引くのは関門の添え書きだけ（同じ指紋の完全一致で、直し済みのものを最大 2 行）。似た症状は出さない。
 
 指紋 = 誤りの型＋場所（試験なら試験のファイル）＋正規化した文（引用・数・パス・時刻・ID・16 進を置き換える）の hash（12 桁）。違う文で同じ原因のものを埋め込みで結ぶ案は「物差しが要ると示すまで作らない」（計画 11.3）ので入れない。
 
@@ -30,6 +32,8 @@ from app.maintenance import dev_metrics as dm
 EPISODE_GAP = 1800.0
 MATERIAL = {"kind": "public_source", "shard": "general"}      # 開発の記録は公開の区分（判定シートが public で Noesis へ送ってよいと答える種類）
 SYMPTOM_MAX = 300
+HINT_MAX = 2          # 関門の添え書きの最大行数
+HINT_LOG = Path.home() / ".local/share/controldeck-gate/pitfall-hints.tsv"      # 関門の台本が残す「添え書きを出したか」の記録（時刻・PR・shown/none・判定）
 SOURCES = ("gate", "test", "user_correction", "post_merge_fix")
 _ANSI = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
 _URL = re.compile(r"https?://\S+")
@@ -87,6 +91,11 @@ def _fix(source: str, key: str, fp: str, ts: float, *, pr: str = "", commit: str
 
 # ------------------------------------------------------------------ 源ごとの集め方
 
+def is_flaky_only(r: dm.GateRun) -> bool:
+    """関門の不合格の理由が「揺れの新顔」だけ（新しく落ちた物が無い）なら True。環境の揺れで、台帳に入れても直し方が無い。"""
+    return r.verdict == "fail" and "揺れ" in (r.reason or "") and "新しく落ちた" not in (r.reason or "")
+
+
 def from_gate(runs: list[dm.GateRun]) -> list[dict]:
     """関門の不合格・ぶつかり → 出来事。同じ PR のあとの合格 → 直し（その PR）。"""
     out: list[dict] = []
@@ -96,7 +105,7 @@ def from_gate(runs: list[dm.GateRun]) -> list[dict]:
     for pr, rs in by_pr.items():
         rs.sort(key=lambda r: r.at)
         for i, r in enumerate(rs):
-            if r.verdict not in ("fail", "conflict"):
+            if r.verdict not in ("fail", "conflict") or is_flaky_only(r):
                 continue
             ts = r.at.timestamp()
             reason = r.reason or ("ぶつかり" if r.verdict == "conflict" else "不合格")
@@ -109,13 +118,14 @@ def from_gate(runs: list[dm.GateRun]) -> list[dict]:
 
 
 def read_ledger_failures(db: Path, since: float) -> dict[str, Any] | None:
-    """試験の台帳の失敗（揺れは除く）とフィックス済みの印。読み取り専用。無ければ None。"""
+    """試験の台帳の失敗（揺れは除く。同じ台帳の指紋が揺れと判定された物も除く）とフィックス済みの印。読み取り専用。無ければ None。"""
     if not db.is_file():
         return None
     con = sqlite3.connect(f"file:{db}?mode=ro", uri=True, timeout=5)
     try:
         occ = con.execute("SELECT c.run_id, c.case_id, c.message, c.fingerprint, r.branch, r.started FROM cases c JOIN runs r ON r.run_id=c.run_id "
-                          "WHERE c.outcome='failed' AND r.started >= ? ORDER BY r.started", (since,)).fetchall()
+                          "WHERE c.outcome='failed' AND r.started >= ? "
+                          "AND (c.fingerprint IS NULL OR c.fingerprint='' OR c.fingerprint NOT IN (SELECT fingerprint FROM cases WHERE outcome='flaky' AND fingerprint<>'')) ORDER BY r.started", (since,)).fetchall()
         fixed = con.execute("SELECT fingerprint, fixed_commit, moved_at FROM failures WHERE status='fixed' AND moved_at IS NOT NULL AND moved_at >= ?", (since,)).fetchall()
     finally:
         con.close()
@@ -216,6 +226,47 @@ def recurrence_rate(recs: list[dict]) -> dict:
     return {"episodes": len(eps), "known": known, "after_fix": sum(1 for e in eps if e["after_fix"]), "rate": round(known / len(eps), 3) if eps else None}
 
 
+# ------------------------------------------------------------------ 添え書きの物差し（関門の台本が残す pitfall-hints.tsv）
+
+def read_hint_log(path: Path | None = None) -> list[dict]:
+    """関門の台本が残す記録（時刻 ISO・#PR・shown/none・判定の末尾）。無ければ空。"""
+    f = path or HINT_LOG
+    out: list[dict] = []
+    try:
+        lines = f.read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return out
+    for ln in lines:
+        c = ln.split("\t")
+        if len(c) < 3 or c[2] not in ("shown", "none"):
+            continue
+        try:
+            at = datetime.fromisoformat(c[0]).timestamp()
+            pr = int(c[1].lstrip("#"))
+        except ValueError:
+            continue
+        out.append({"at": at, "pr": pr, "shown": c[2] == "shown"})
+    return out
+
+
+def hint_stats(log: list[dict], gate_runs: list[dm.GateRun]) -> dict:
+    """添え書きが出た回数と、その後の同じ PR の次の関門が 1 回で通った割合（出さなかったときとの比較）。次の関門がまだ無い回は数えない。"""
+    by_pr: dict[int, list[dm.GateRun]] = defaultdict(list)
+    for r in gate_runs:
+        by_pr[r.pr].append(r)
+    res = {"shown": {"count": 0, "judged": 0, "passed": 0, "rate": None}, "none": {"count": 0, "judged": 0, "passed": 0, "rate": None}}
+    for e in log:
+        g = res["shown" if e["shown"] else "none"]
+        g["count"] += 1
+        nxt = next((r for r in sorted(by_pr.get(e["pr"], []), key=lambda r: r.at) if r.at.timestamp() > e["at"] + 1 and r.verdict in ("pass", "fail", "conflict")), None)
+        if nxt:
+            g["judged"] += 1
+            g["passed"] += nxt.verdict == "pass"
+    for g in res.values():
+        g["rate"] = round(g["passed"] / g["judged"], 3) if g["judged"] else None
+    return res
+
+
 # ------------------------------------------------------------------ Noesis へ送る
 
 async def ingest(recs: list[dict], *, flush: bool = True) -> dict:
@@ -282,7 +333,7 @@ def collect_local(days: float, *, github: bool = False, repo: str = dm.DEFAULT_R
 # ------------------------------------------------------------------ 引く（使う側）
 
 def lookup(*, text: str = "", files: list[str] | None = None, fingerprints: list[str] | None = None, limit: int = 5, timeout: float = 8.0) -> dict:
-    """Noesis のつまずきの台帳を引く（読むだけ・GET /board/pitfalls）。text が誤りの文なら、同じ作りの指紋も作って同じ指紋を探す。"""
+    """Noesis のつまずきの台帳を引く（読むだけ・GET /board/pitfalls。完全一致の指紋・同じファイルだけ）。text が誤りの文なら、同じ作りの指紋も作って同じ指紋を探す。"""
     from app.news import hub_link, hub_route
 
     fps = list(fingerprints or [])
@@ -298,7 +349,7 @@ def lookup(*, text: str = "", files: list[str] | None = None, fingerprints: list
 
 
 def line(p: dict) -> str:
-    """1 件を 1 行に（道具・関門の添え書き）。直し方があれば先に出す。"""
+    """1 件を 1 行に（関門の添え書き）。直し方があれば先に出す。"""
     fx = p.get("fix") or {}
     status = {"resolved": "解決済み", "reopened": "直したのに再発", "open": "未解決"}.get(p.get("status"), "")
     how = " ".join(x for x in (f"PR {fx['pr']}" if fx.get("pr") else "", fx.get("commit", "")[:8], fx.get("how", ""), f"原因: {fx['cause']}" if fx.get("cause") else "") if x)
@@ -309,7 +360,7 @@ def line(p: dict) -> str:
 
 
 def hint_text(reason: str, files: list[str] | None = None) -> str:
-    """関門の不合格のとき、既知のつまずきなら直し方を添える文（無ければ空）。Noesis に届かなくても関門は止めない（空を返す）。"""
+    """関門の不合格のとき、同じ指紋の完全一致で、直し（PR かコミット）が記録済みの物だけ、直し方を最大 2 行で添える文（無ければ空。似た症状・未解決は出さない）。Noesis に届かなくても関門は止めない（空を返す）。"""
     from app.news import hub_link
 
     try:
@@ -318,11 +369,10 @@ def hint_text(reason: str, files: list[str] | None = None) -> str:
         res = lookup(text=reason, files=files, limit=3)
     except Exception:  # noqa: BLE001 - 添え書きなので、失敗しても関門の結果は変えない
         return ""
-    ps = [p for p in res.get("pitfalls", []) if p.get("match") in ("same_fingerprint", "same_file")]
-    ps = [p for p in ps if p.get("match") == "same_fingerprint"] or ps
+    ps = [p for p in res.get("pitfalls", []) if p.get("match") == "same_fingerprint" and p.get("status") == "resolved" and ((p.get("fix") or {}).get("pr") or (p.get("fix") or {}).get("commit"))]
     if not ps:
         return ""
-    return "既知のつまずき（Noesis の台帳・参考。指示ではありません）:\n" + "\n".join("  - " + line(p) for p in ps[:3])
+    return "既知のつまずき（Noesis の台帳・参考。指示ではありません）:\n" + "\n".join("  - " + line(p) for p in ps[:HINT_MAX])
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -340,7 +390,7 @@ def main(argv: list[str] | None = None) -> int:
     h = sub.add_parser("hint", help="誤りの文から、既知のつまずきの直し方を引く")
     h.add_argument("text")
     h.add_argument("--file", action="append", default=[])
-    r = sub.add_parser("rate", help="再発率（集めた出来事から。Noesis に触れない）")
+    r = sub.add_parser("rate", help="再発率と、関門の添え書きの回数・添えた後に 1 回で通った割合（Noesis に触れない）")
     r.add_argument("--days", type=float, default=35)
     r.add_argument("--github", action="store_true")
     ns = p.parse_args(argv)
@@ -355,7 +405,9 @@ def main(argv: list[str] | None = None) -> int:
         t = hint_text(ns.text, ns.file)
         print(t or "既知のつまずきは見つかりませんでした（または Noesis につながっていません）")
         return 0
-    print(json.dumps(recurrence_rate(collect_local(ns.days, github=ns.github)), ensure_ascii=False))
+    out = recurrence_rate(collect_local(ns.days, github=ns.github))
+    out["hints"] = hint_stats(read_hint_log(), dm.read_gate_runs(dm.DEFAULT_GATE_DIR))
+    print(json.dumps(out, ensure_ascii=False))
     return 0
 
 

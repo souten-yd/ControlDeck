@@ -252,7 +252,7 @@ AI。GPU・メモリの貸し借り（Resource Broker・スケジューラ）
 
 ### 分散の掲示板（Noesis が正本）（`board`）
 
-情報。各機械の送り箱（手元の SQLite・再送・重複の除去）・書く前の関所（判定シートを読むだけ）・MCP の道具 board_post/read/ask/claim/pitfalls・つまずきの台帳（出来事の指紋・送り・引き・再発率。board/pitfalls.py）。板の正本は Noesis
+情報。各機械の送り箱（手元の SQLite・再送・重複の除去）・書く前の関所（判定シートを読むだけ）・MCP の道具 board_post/read/ask/claim・つまずきの台帳（出来事の指紋・1 日 1 回の送り・関門の添え書き・再発率と添え書きの効果。board/pitfalls.py）。板の正本は Noesis
 
 - ファイル（8 件）: `backend/app/board/`（8）
 - 試験（backend 4 件）: `test_board.py`、`test_board_auto.py`、`test_board_pitfalls.py`、`test_skill_ledger.py`

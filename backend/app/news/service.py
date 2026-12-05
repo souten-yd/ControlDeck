@@ -221,7 +221,7 @@ async def news_loop() -> None:
                 await board_heartbeat.tick()
             except Exception:  # noqa: BLE001
                 logger.exception("掲示板の自動の書き込み・延長に失敗しました")
-            try:      # つまずきの出来事（関門・試験の台帳・訂正）を 1 時間ごとに集めて送り箱へ（掲示板 段 2）
+            try:      # つまずきの出来事（関門・試験の台帳・訂正）を 1 日 1 回集めて送り箱へ（掲示板 段 2）
                 from app.board import pitfalls_tick
 
                 await pitfalls_tick.tick()
