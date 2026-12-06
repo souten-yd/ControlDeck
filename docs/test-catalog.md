@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 433 ファイル、4816 テスト（目的の未記入 7 ファイル）
+- backend: 433 ファイル、4817 テスト（目的の未記入 7 ファイル）
 - E2E: 204 spec、518 テスト
 
 ## backend（backend/tests）
@@ -1546,6 +1546,7 @@
 - `test_handshake_timeout_is_not_called_a_wrong_password` — 実機の StopWatch（2026-12-06）: reason 15 はパスワードが一致していても出た（同名の AP・弱い電波）。言い切らず、周りの様子を添える。
 - `test_busy_port_and_non_launcher_are_refused_and_key_revoked`
 - `test_provision_requires_saved_wifi_and_admin`
+- `test_registered_device_is_recognised_and_reregistering_revokes_the_old_key` — 利用者（2026-12-06）「登録済みの機器は判別可能？可能なら登録名を表示して」。USB の名乗り（MAC）で覚え、一覧に名前を出す。
 
 ### backend/tests/test_companion_voice.py
 
@@ -7423,7 +7424,7 @@
 
 ### frontend/e2e/companion-usb.spec.ts
 
-目的: 目的: 設定 › アカウント › コンパニオン機器の「USB でつないで登録」で、家の Wi-Fi を預け（パスワードは画面へ戻らない）、 USB の機器を選んで登録し、結果（つながった／パスワード違い）が読める。使用中の口は押せない。PC 幅と 320px・ライトとダークで崩れない。 評価: /companion/usb・/usb/wifi・/usb/provision は模擬（実機の USB は触らない。実機は PR に記録）。保存の本文にパスワードが入り、 空のときは送らないこと、使用中の口のボタンが無効なこと、横にはみ出さないことを確かめる。 対象: route:companion-usb-provision, file:frontend/src/features/settings/CompanionSettings.tsx, file:frontend/e2e/companion-usb.spec.ts
+目的: 目的: 設定 › アカウント › コンパニオン機器の「USB でつないで登録」で、家の Wi-Fi を預け（パスワードは画面へ戻らない）、登録済みの機器は名前で見分け、 USB の機器を選んで登録し、結果（つながった／パスワード違い）が読める。使用中の口は押せない。PC 幅と 320px・ライトとダークで崩れない。 評価: /companion/usb・/usb/wifi・/usb/provision は模擬（実機の USB は触らない。実機は PR に記録）。保存の本文にパスワードが入り、 空のときは送らないこと、使用中の口のボタンが無効なこと、横にはみ出さないことを確かめる。 対象: route:companion-usb-provision, file:frontend/src/features/settings/CompanionSettings.tsx, file:frontend/e2e/companion-usb.spec.ts
 
 - registers a USB device with the saved Wi-Fi
 
@@ -8531,7 +8532,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 637・試験 5334・目的の未記入 2（ラベル無しの従来の説明 187・対象を書いていない 414）
+- 試験ファイル 637・試験 5335・目的の未記入 2（ラベル無しの従来の説明 187・対象を書いていない 414）
 - 対象が消えた試験（統廃合の候補）: 34 件
 
   - `backend/tests/test_commander_team_defaults.py`: `api:PUT /commander/settings/team-default-values`（api の一覧に無い（消えた・改名した））

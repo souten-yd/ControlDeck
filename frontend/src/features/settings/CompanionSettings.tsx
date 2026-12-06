@@ -70,7 +70,7 @@ function DeviceDetail({ id }: { id: string }) {
   );
 }
 
-interface UsbPort { port: string; serial: string; busy: boolean }
+interface UsbPort { port: string; serial: string; busy: boolean; device?: Device }
 interface UsbStatus { ports: UsbPort[]; wifi: { ssid: string; url: string; has_pass: boolean }; url_hint: string }
 interface UsbResult { message: string; launcher: string; test: { ok?: number }; device: Device }
 
@@ -94,7 +94,7 @@ function UsbSetup() {
   });
   const prov = useMutation({
     mutationFn: (port: string) => api<UsbResult>("/companion/usb/provision", { method: "POST", json: { port, name } }),
-    onSuccess: (r) => { setResult(r); qc.invalidateQueries({ queryKey: ["companion-devices"] }); },
+    onSuccess: (r) => { setResult(r); qc.invalidateQueries({ queryKey: ["companion-devices"] }); qc.invalidateQueries({ queryKey: ["companion-usb"] }); },
     onError: (e) => show(e instanceof Error ? e.message : "書き込めませんでした", "error"),
   });
   if (status.isError || !status.data) return null;   // 管理者だけ
@@ -133,12 +133,15 @@ function UsbSetup() {
         <ul className="mt-2 space-y-1">
           {ports.map((p) => (
             <li key={p.port} className="flex flex-wrap items-center gap-2 text-xs" data-usb-port={p.port}>
-              <span className="font-medium">M5 の機器 {p.serial ? `…${p.serial.slice(-5)}` : ""}</span>
+              <span className="font-medium">{p.device ? p.device.name : `M5 の機器 ${p.serial ? `…${p.serial.slice(-5)}` : ""}`}</span>
+              {p.device
+                ? <span className="text-emerald-700 dark:text-emerald-300" data-usb-registered>登録済み・最後の通信 {when(p.device.last_seen_at)}</span>
+                : <span className="text-zinc-500">未登録</span>}
               <span className="font-mono text-[11px] text-zinc-500">{p.port.replace("/dev/", "")}</span>
               {p.busy && <span className="text-amber-700 dark:text-amber-300">別のプログラムが使用中</span>}
               <button type="button" onClick={() => { setResult(null); prov.mutate(p.port); }} disabled={!ready || p.busy || prov.isPending}
                 className="min-h-11 rounded-xl bg-accent-600 px-4 text-sm font-medium text-white disabled:opacity-40">
-                {prov.isPending && prov.variables === p.port ? "書き込み中…（最長 1 分）" : "登録する"}</button>
+                {prov.isPending && prov.variables === p.port ? "書き込み中…（最長 1 分）" : p.device ? "登録し直す" : "登録する"}</button>
             </li>
           ))}
         </ul>

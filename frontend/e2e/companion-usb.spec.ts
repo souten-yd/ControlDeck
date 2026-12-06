@@ -1,5 +1,5 @@
 /**
- * 目的: 設定 › アカウント › コンパニオン機器の「USB でつないで登録」で、家の Wi-Fi を預け（パスワードは画面へ戻らない）、
+ * 目的: 設定 › アカウント › コンパニオン機器の「USB でつないで登録」で、家の Wi-Fi を預け（パスワードは画面へ戻らない）、登録済みの機器は名前で見分け、
  *       USB の機器を選んで登録し、結果（つながった／パスワード違い）が読める。使用中の口は押せない。PC 幅と 320px・ライトとダークで崩れない。
  * 評価: /companion/usb・/usb/wifi・/usb/provision は模擬（実機の USB は触らない。実機は PR に記録）。保存の本文にパスワードが入り、
  *       空のときは送らないこと、使用中の口のボタンが無効なこと、横にはみ出さないことを確かめる。
@@ -27,6 +27,8 @@ test("registers a USB device with the saved Wi-Fi", async ({ page }) => {
     ports: [
       { port: "/dev/ttyACM1", serial: "B8:1F:3F:00:00:01", busy: false },
       { port: "/dev/ttyACM0", serial: "44:1B:F6:00:00:02", busy: true },
+      { port: "/dev/ttyACM2", serial: "44:1B:F6:00:00:03", busy: false,
+        device: { id: "d3", name: "机の CoreS3", state: "active", last_seen_at: "2026-12-06T14:00:00Z" } },
     ],
     wifi, url_hint: "http://192.0.2.10:8765",
   } }));
@@ -55,6 +57,11 @@ test("registers a USB device with the saved Wi-Fi", async ({ page }) => {
   expect(saves[0]).toMatchObject({ ssid: "home", password: "pw-for-e2e", url: "http://192.0.2.10:8765" });
   await expect(box.locator("[data-usb-pass]")).toHaveValue("");   // 画面に残さない
   await expect(box.locator('[data-usb-port="/dev/ttyACM0"] button')).toBeDisabled();   // 使用中
+  // 登録済みの機器は名前と「登録済み」を出し、ボタンは「登録し直す」
+  const known = box.locator('[data-usb-port="/dev/ttyACM2"]');
+  await expect(known).toContainText("机の CoreS3");
+  await expect(known.locator("[data-usb-registered]")).toBeVisible();
+  await expect(known.getByRole("button")).toHaveText("登録し直す");
   await box.locator("[data-usb-name]").fill("うでどけい");
   await register.click();
   await expect(box.locator("[data-usb-result]")).toContainText("うでどけい: Wi-Fi のパスワードが違います");

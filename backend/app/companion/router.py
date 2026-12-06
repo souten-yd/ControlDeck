@@ -82,7 +82,17 @@ class UsbProvisionBody(BaseModel):
 async def usb_status(request: Request, user: User = Depends(require_permission("settings.manage"))):
     """USB でつながった M5 の機器と、預かった Wi-Fi（パスワードは返さない）。住所の候補はこの画面を開いた住所。"""
     ports = await asyncio.to_thread(usb.list_ports)
-    return {"ports": [p.out() for p in ports], "wifi": usb.load_wifi(),
+    known = usb.known_devices()
+    out = []
+    with SessionLocal() as db:
+        for p in ports:
+            row = p.out()
+            device = db.get(CompanionDevice, known[p.serial]) if p.serial in known else None
+            # 登録済み = この名乗りで USB 登録し、その鍵が今も使える（取り消し・別の持ち主は出さない）
+            if device is not None and device.user_id == user.id and device.revoked_at is None:
+                row["device"] = service.device_out(device)
+            out.append(row)
+    return {"ports": out, "wifi": usb.load_wifi(),
             "url_hint": f"{request.url.scheme}://{request.url.netloc}"}
 
 
@@ -105,8 +115,15 @@ async def usb_provision(body: UsbProvisionBody, request: Request,
     except Exception:
         service.revoke(db, user, device.id, request)
         raise
+    # 同じ機器を登録し直したら、前の鍵（機器にはもう無い）を取り消す。一覧に使えない行が残らないように
+    old = usb.remember(result.pop("serial", ""), device.id)   # 名乗りは書く前に読んだもの（再起動で口の番号が変わっても同じ）
+    if old:
+        previous = db.get(CompanionDevice, old)
+        if previous is not None and previous.user_id == user.id and previous.revoked_at is None:
+            service.revoke(db, user, old, request)
     audit.record(db, "companion.usb.provision", user=user, resource_type="companion", resource_id=device.id, request=request,
-                 metadata={"port": body.port, "launcher": result.get("launcher", ""), "ok": bool(result["test"].get("ok"))})
+                 metadata={"port": body.port, "launcher": result.get("launcher", ""), "ok": bool(result["test"].get("ok")),
+                           "replaced": old or ""})
     return {**result, "device": service.device_out(device)}
 
 

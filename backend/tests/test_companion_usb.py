@@ -74,9 +74,12 @@ class FakeLauncher:
 @pytest.fixture(autouse=True)
 def _clean():
     path = data_dir() / "companion" / "usb-wifi.json"
+    known = data_dir() / "companion" / "usb-devices.json"
     path.unlink(missing_ok=True)
+    known.unlink(missing_ok=True)
     yield
     path.unlink(missing_ok=True)
+    known.unlink(missing_ok=True)
     with SessionLocal() as db:
         for row in db.execute(select(CompanionDevice)).scalars():
             db.delete(row)
@@ -187,3 +190,36 @@ def test_provision_requires_saved_wifi_and_admin(admin_client, client, monkeypat
     assert r.status_code == 409
     r = admin_client.post("/api/v1/companion/usb/provision", headers=CSRF_HEADERS, json={"port": "/etc/passwd"})
     assert r.status_code == 422
+
+
+def _provision_once(admin_client, monkeypatch, name):
+    fake = FakeLauncher()
+    monkeypatch.setattr(usb, "list_ports", lambda: [usb.Port("/dev/ttyACM7", "B8:1F:00:00:00:01", False)])
+    real_serial = usb.Serial
+    monkeypatch.setattr(usb, "Serial", lambda path: real_serial(fake.path))
+    try:
+        r = admin_client.post("/api/v1/companion/usb/provision", headers=CSRF_HEADERS, json={"port": "/dev/ttyACM7", "name": name})
+    finally:
+        fake.close()
+        monkeypatch.setattr(usb, "Serial", real_serial)
+    assert r.status_code == 200, r.text
+    return r.json()["device"]
+
+
+def test_registered_device_is_recognised_and_reregistering_revokes_the_old_key(admin_client, monkeypatch):
+    """利用者（2026-12-06）「登録済みの機器は判別可能？可能なら登録名を表示して」。USB の名乗り（MAC）で覚え、一覧に名前を出す。
+    登録し直したら前の鍵（機器にはもう無い）を取り消し、使えない行を残さない。"""
+    _save_wifi(admin_client)
+    status = admin_client.get("/api/v1/companion/usb").json()
+    assert "device" not in status["ports"][0]
+    first = _provision_once(admin_client, monkeypatch, "うでどけい")
+    port = admin_client.get("/api/v1/companion/usb").json()["ports"][0]
+    assert port["device"]["id"] == first["id"] and port["device"]["name"] == "うでどけい"
+    second = _provision_once(admin_client, monkeypatch, "うでどけい2")
+    port = admin_client.get("/api/v1/companion/usb").json()["ports"][0]
+    assert port["device"]["id"] == second["id"]
+    listed = [d["id"] for d in admin_client.get("/api/v1/companion/devices").json()["devices"]]
+    assert first["id"] not in listed and second["id"] in listed
+    # 一覧から取り消したら、USB の行も「未登録」に戻る
+    admin_client.delete(f"/api/v1/companion/devices/{second['id']}", headers=CSRF_HEADERS)
+    assert "device" not in admin_client.get("/api/v1/companion/usb").json()["ports"][0]
