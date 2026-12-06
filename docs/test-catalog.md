@@ -4,7 +4,7 @@
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
 - backend: 433 ファイル、4816 テスト（目的の未記入 7 ファイル）
-- E2E: 203 spec、517 テスト
+- E2E: 204 spec、518 テスト
 
 ## backend（backend/tests）
 
@@ -7421,6 +7421,12 @@
 
 - picks the LLM per companion device without overflow
 
+### frontend/e2e/companion-usb.spec.ts
+
+目的: 目的: 設定 › アカウント › コンパニオン機器の「USB でつないで登録」で、家の Wi-Fi を預け（パスワードは画面へ戻らない）、 USB の機器を選んで登録し、結果（つながった／パスワード違い）が読める。使用中の口は押せない。PC 幅と 320px・ライトとダークで崩れない。 評価: /companion/usb・/usb/wifi・/usb/provision は模擬（実機の USB は触らない。実機は PR に記録）。保存の本文にパスワードが入り、 空のときは送らないこと、使用中の口のボタンが無効なこと、横にはみ出さないことを確かめる。 対象: route:companion-usb-provision, file:frontend/src/features/settings/CompanionSettings.tsx, file:frontend/e2e/companion-usb.spec.ts
+
+- registers a USB device with the saved Wi-Fi
+
 ### frontend/e2e/companion-voice.spec.ts
 
 目的: 目的: 設定 › アカウント › コンパニオン機器の行で、その機器だけの「読み上げの声」と速さを選べ、試聴できる。PC 幅と 320px で崩れない。 評価: 実在の機器（API で組み付け）の行に声・速さの選択と試聴ボタンが出て、選ぶと PUT /companion/devices/{id}/voice に声・速さが飛び、 試聴は既存の POST /speech/tts へ選んだ声・速さで飛ぶ。横にはみ出さない。一覧・保存・合成は模擬（本番の TTS は呼ばない）。 対象: route:ui-api-companion, file:frontend/src/features/settings/CompanionSettings.tsx, file:frontend/e2e/companion-voice.spec.ts
@@ -8525,7 +8531,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 636・試験 5333・目的の未記入 2（ラベル無しの従来の説明 187・対象を書いていない 414）
+- 試験ファイル 637・試験 5334・目的の未記入 2（ラベル無しの従来の説明 187・対象を書いていない 414）
 - 対象が消えた試験（統廃合の候補）: 34 件
 
   - `backend/tests/test_commander_team_defaults.py`: `api:PUT /commander/settings/team-default-values`（api の一覧に無い（消えた・改名した））
@@ -8573,7 +8579,7 @@
 | `app-studio` | 4 | 1 |
 | `apps` | 8 | 5 |
 | `assistant` | 6 | 45 |
-| `auth-access` | 16 | 51 |
+| `auth-access` | 16 | 52 |
 | `board` | 0 | 4 |
 | `companion` | 0 | 6 |
 | `diagnostics` | 3 | 13 |

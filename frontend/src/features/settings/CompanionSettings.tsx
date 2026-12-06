@@ -133,8 +133,8 @@ function UsbSetup() {
         <ul className="mt-2 space-y-1">
           {ports.map((p) => (
             <li key={p.port} className="flex flex-wrap items-center gap-2 text-xs" data-usb-port={p.port}>
-              <span className="font-mono tabular-nums">{p.port}</span>
-              <span className="text-zinc-500">{p.serial}</span>
+              <span className="font-medium">M5 の機器 {p.serial ? `…${p.serial.slice(-5)}` : ""}</span>
+              <span className="font-mono text-[11px] text-zinc-500">{p.port.replace("/dev/", "")}</span>
               {p.busy && <span className="text-amber-700 dark:text-amber-300">別のプログラムが使用中</span>}
               <button type="button" onClick={() => { setResult(null); prov.mutate(p.port); }} disabled={!ready || p.busy || prov.isPending}
                 className="min-h-11 rounded-xl bg-accent-600 px-4 text-sm font-medium text-white disabled:opacity-40">
