@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 431 ファイル、4797 テスト（目的の未記入 7 ファイル）
+- backend: 431 ファイル、4799 テスト（目的の未記入 7 ファイル）
 - E2E: 203 spec、517 テスト
 
 ## backend（backend/tests）
@@ -1492,12 +1492,14 @@
 - `test_device_button_approves_or_rejects_and_stale_ids_are_refused`
 - `test_yes_no_words_are_exact`
 - `test_long_job_is_accepted_then_finishes_in_background_and_shows_unread` — 40 秒で終わらない仕事は「受け付けました」で返し（時計は 65 秒で切れる）、終わったら履歴と status の印に出る。
+- `test_apps_import_splashbox` — SplashBox（水とおもちゃの箱）も ChaosWatch と同じ形（<id>-launcher.bin と manifest.json）で取り込めて、機器の目録に出る。
 - `test_apps_import_catalog_and_device_download`
 - `test_apps_import_rejects_unlisted_and_mismatch`
 - `test_apps_import_manifest_file_name`
 - `test_apps_need_device_key_and_admin`
 - `test_publish_kind_is_separate_and_old_default_unchanged`
 - `test_diag_keeps_launcher_keys`
+- `test_apps_table_matches_firmware_stems` — 目録の表（apps.APPS）のアプリは、置き場の表（firmware.STEMS）にも必ずある。
 
 ### backend/tests/test_companion_assistant_path.py
 
@@ -8496,7 +8498,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 634・試験 5314・目的の未記入 2（ラベル無しの従来の説明 187・対象を書いていない 413）
+- 試験ファイル 634・試験 5316・目的の未記入 2（ラベル無しの従来の説明 186・対象を書いていない 413）
 - 対象が消えた試験（統廃合の候補）: 34 件
 
   - `backend/tests/test_commander_team_defaults.py`: `api:PUT /commander/settings/team-default-values`（api の一覧に無い（消えた・改名した））

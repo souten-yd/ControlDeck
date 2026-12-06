@@ -19,7 +19,7 @@ from app.config import data_dir
 KIND = "companion"      # 既定（kind 省略）。0.4.x の時計が使っている今の口はこれ
 # kind → 置き場のファイル名。companion は昔の名前（m5-stopwatch）のまま＝すでに登録した版・OTA がそのまま読める。
 # launcher は記録のみ（時計へは配らない。書き込みは USB）。
-STEMS = {"companion": "m5-stopwatch", "chaoswatch": "chaoswatch", "launcher": "launcher"}
+STEMS = {"companion": "m5-stopwatch", "chaoswatch": "chaoswatch", "splashbox": "splashbox", "launcher": "launcher"}
 MAX_BYTES = 4 * 1024 * 1024
 MIN_BYTES = 64 * 1024
 _VERSION = re.compile(r"^\d{1,3}\.\d{1,3}\.\d{1,3}$")
