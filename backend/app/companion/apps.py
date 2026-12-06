@@ -18,6 +18,7 @@ from app.web_collector import egress
 APPS: dict[str, dict] = {
     "companion": {"name": "ControlDeck コンパニオン", "repo": "souten-yd/ControlDeckWatchCompanion", "device": True},
     "chaoswatch": {"name": "ChaosWatch", "repo": "souten-yd/ChaosWatch", "device": True},
+    "splashbox": {"name": "SplashBox", "repo": "souten-yd/SplashBox", "device": True},
     "launcher": {"name": "ランチャー", "repo": "", "device": False},
 }
 ASSET = "firmware.bin"

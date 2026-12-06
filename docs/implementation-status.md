@@ -1,5 +1,11 @@
 # 実装状況
 
+## 2026-12-06 時計のランチャーの目録に SplashBox を足す（feat/splashbox-catalog）
+
+- SplashBox（水の粒子の流体と 100 種のおもちゃ、souten-yd/SplashBox）を `companion/apps.py` の `APPS` と `firmware.py` の `STEMS` に足した。取り込みは ChaosWatch と同じ（Release の `splashbox-launcher.bin` と `manifest.json`、sha256 照合）。
+- 弱点の発見: `APPS` にだけ足すと `firmware.info` が 422 を出し、機器の目録（`/device/apps`）全体が取れなくなる。両表の一致を試験に（`test_apps_table_matches_firmware_stems`）。
+- 試験: test_companion.py（取り込み・id 違いの拒否・表の一致）。未確認: 本番での取り込み（repo の Release が出てから）。
+
 ## 2026-12-06 DeepResearch 段 1・2・4・5 を測定で悪くなった原因に沿って直す（fix/deepresearch-stage-fixes）
 
 - 根拠: ~/ControlDeck-評価/DeepResearch-物差し/2026-12-06-調査-有用性と改善策.md。どの段も既定は切のまま。詳細は docs/PLAN-deepresearch-product-level.md の各段の「2026-12-06 の直し」。

@@ -511,6 +511,24 @@ def fake_github(monkeypatch, fw_dir):
     return state
 
 
+def test_apps_import_splashbox(admin_client, fake_github):
+    """SplashBox（水とおもちゃの箱）も ChaosWatch と同じ形（<id>-launcher.bin と manifest.json）で取り込めて、機器の目録に出る。
+    目的: 目録の表に足しただけで、取り込みの照合（repo・id・sha256）を通ることを確かめる。"""
+    h = CSRF_HEADERS
+    key = _pair(admin_client)["key"]
+    data = _image(700_000)
+    fake_github["files"] = _release("souten-yd/SplashBox", data, mid="splashbox", name="splashbox-launcher.bin",
+                                    file="splashbox-launcher.bin")
+    got = admin_client.post("/api/v1/companion/apps/splashbox/import", headers=h)
+    assert got.status_code == 200 and got.json()["latest"]["version"] == "1.2.3"
+    assert all("souten-yd/SplashBox" in u for u in fake_github["urls"])
+    apps_ = admin_client.get("/api/v1/companion/device/apps", headers=_auth(key)).json()["apps"]
+    assert [a["id"] for a in apps_] == ["splashbox"] and apps_[0]["name"] == "SplashBox"
+    # 別のアプリの Release（id が違う）は取り込まない
+    fake_github["files"] = _release("souten-yd/SplashBox", data, mid="chaoswatch", name="splashbox-launcher.bin")
+    assert admin_client.post("/api/v1/companion/apps/splashbox/import", headers=h).status_code == 422
+
+
 def test_apps_import_catalog_and_device_download(admin_client, fake_github):
     h = CSRF_HEADERS
     key = _pair(admin_client)["key"]
@@ -607,3 +625,11 @@ def test_diag_keeps_launcher_keys(admin_client):
                             "status_calls": {"tries": 5, "ok": 4, "net_fail": 1, "fail": 0, "last_try_s_ago": 3, "last_ok_s_ago": 9}})
     assert clean["ui"]["frame_ms"] == 30 and clean["status_calls"]["net_fail"] == 1
     assert clean["kind"] == "launcher" and clean["ledger"]["ok"] == 2 and "evil" not in clean and clean["fw"] == "0.1.0"
+
+
+def test_apps_table_matches_firmware_stems():
+    """目録の表（apps.APPS）のアプリは、置き場の表（firmware.STEMS）にも必ずある。
+    根拠: 2026-12-06、APPS にだけ splashbox を足すと firmware.info が 422 を出し、機器の目録（/device/apps）全体が取れなくなった。"""
+    from app.companion import apps, firmware
+
+    assert set(apps.APPS) <= set(firmware.STEMS)
