@@ -1,5 +1,14 @@
 # 実装状況
 
+## 2026-12-06 M5 の機器を USB でつないで登録（feat/m5-usb-provision）
+
+- 利用者の依頼: 「M5 ランチャーは、わざわざ設定したり Wi-Fi 設定するのめんどい。ControlDeck に登録したら Wi-Fi でダウンロードできるのであればそっちを」。家の Wi-Fi は ControlDeck に預けてよい（同日の回答）。
+- 設定 › アカウント › コンパニオン機器に「USB でつないで登録」（管理者だけ）。家の Wi-Fi（名前・パスワード）と機器から見た住所を 1 回だけ預け（パスワードは `security.crypto` で暗号化・`data/companion/usb-wifi.json` 0600・API は返さない）、USB の機器を選んで「登録する」と、番号なしで鍵を作り（`service.register_direct`。台数の上限は同じ）、ランチャーへ `prov {json}` で書き、`prov test` の結果を言葉で返す（`companion/usb.py`）。書けなければ鍵は取り消す。
+- 守り: 書く先は /sys で Espressif（303a）と分かった `/dev/ttyACM*` だけ。別のプログラムが開いている口（開発の中継など）は「使用中」で触らない。ランチャーが `ver` に答えなければ書かない。口を開いたら起動の出力が静まるまで待ってから書く（起動の途中に書くと ESP32-S3 の USB-Serial-JTAG が詰まる。実機で再現）。
+- ランチャー側は souten-yd/M5BootLoader #5（`prov`・`prov test`・USB 再起動のときは 10 秒命令を待って留まる・切断の理由 reason）。
+- 実機（StopWatch）: 検出 → USB 再起動 → `ver` 3.3 秒 → `prov` 保存 → `prov test` が `status 6・reason 15`（保存済みのパスワード違い）を返し、画面は「Wi-Fi のパスワードが違います」と出す。未検証: 正しいパスワードでの成功の経路（利用者がパスワードを預けてから）・画面の実機での操作。
+- 試験: `backend/tests/test_companion_usb.py`（擬似端末でランチャーをまねる: 暗号化と非返却・書き込みの中身・理由の説明・使用中と非ランチャーの拒否と鍵の取り消し・権限）。地図: `companion-usb-provision`。
+
 ## 2026-12-06 時計のランチャーの目録に SplashBox を足す（feat/splashbox-catalog）
 
 - SplashBox（水の粒子の流体と 100 種のおもちゃ、souten-yd/SplashBox）を `companion/apps.py` の `APPS` と `firmware.py` の `STEMS` に足した。取り込みは ChaosWatch と同じ（Release の `splashbox-launcher.bin` と `manifest.json`、sha256 照合）。

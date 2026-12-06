@@ -200,6 +200,13 @@ ROUTES: tuple[Route, ...] = (
     Route("ui-api-companion", "frontend", "backend", "api", "コンパニオン機器の組み付けの番号（6 桁・10 分・1 回）の発行・機器の一覧・取り消し", ("auth", "audit"),
           _o("companion/router.py", "companion/service.py"), "ui",
           "鍵（cdk_…）は組み付けの応答で機器へ 1 度だけ返し、DB には sha256 だけ。番号の誤りは 5 回で全体を 10 分止める"),
+    Route("companion-usb-provision", "backend", "host_usb", "file",
+          "USB でつないだ M5 の機器（ランチャー入り）へ、預かった家の Wi-Fi（名前・パスワード）・ControlDeck の住所・新しい機器の鍵を書き込み、機器から Wi-Fi と目録に届くかを試す",
+          ("auth", "audit", "path_check", "approval", "no_secrets"),
+          _o("companion/usb.py", "companion/router.py", "companion/service.py"), "ui",
+          "利用者の依頼（2026-12-06）: 機器ごとの Wi-Fi 設定と番号入れをやめる。Wi-Fi のパスワードは data/companion/usb-wifi.json に security.crypto で暗号化（0600）し、画面へは返さない。"
+          "操作は管理者だけ（settings.manage・監査 companion.usb.wifi / companion.usb.provision）で、押したときだけ。書く先は /sys で Espressif（303a）と分かった /dev/ttyACM* だけで、別のプログラムが開いている口は触らない。"
+          "ランチャーが `ver` に答えなければ書かない。書けなければ作った鍵はその場で取り消す。"),
     Route("companion-device-api", "companion", "assistant", "api",
           "機器の話す（録音 → 既存の ASR → アシスタントの会話の本体（chat_persist._start_send。行き先は既定で手元の LLM。機器ごとに選んだモデルがあればそれ）→ 既存の TTS を区切りごと。声・速さは機器ごとに選べば companion/voice.py の上書き）・承認（はい／いいえ）・裏で続く仕事の結果・状態（ホームの要約の小さな写し）・履歴",
           ("auth", "audit", "local_only", "confidential"),

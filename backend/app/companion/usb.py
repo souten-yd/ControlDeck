@@ -1,0 +1,280 @@
+"""USB でつないだ M5 の機器（ランチャー入りの StopWatch・CoreS3）へ、Wi-Fi・ControlDeck の住所・機器の鍵を書き込む。
+
+利用者の依頼（2026-12-06）: 「機器ごとに Wi-Fi を設定したり組み付けの番号を入れるのは面倒。ControlDeck に登録したら Wi-Fi で
+落とせるようにしたい」。家の Wi-Fi は ControlDeck に 1 回だけ預ける（パスワードは security.crypto で暗号化し、data の中・0600）。
+画面で機器を選ぶと、番号を使わずに機器の鍵を作り（service.register_direct）、USB シリアルでランチャーへ送る。
+
+ランチャーとの約束（souten-yd/M5BootLoader の src/main.cpp）:
+- `ver` → `launcher <版> ...`。ランチャーでなければ書かない（アプリが動いているときは USB から再起動させてランチャーへ戻す）。
+- `prov {json}` → 1 行の JSON（ok・ssid・url・key の有無。パスワードと鍵は返さない）。
+- `prov test` → 保存した Wi-Fi につなぎ、ControlDeck の目録まで取れたかを 1 行の JSON（つながらなければ段と理由）。
+- USB から再起動させたとき（reset 理由 usb）は、ランチャーが 10 秒、命令を待って留まる。
+
+注意（実機で確かめたこと）: ESP32-S3 の USB-Serial-JTAG は、起動の途中に書くと口が詰まる。起動の出力が静まってから書く。
+口を他のプログラムが開いているときは触らない（開発の中継など）。
+"""
+from __future__ import annotations
+
+import json
+import os
+import select as _select
+import termios
+import time
+import fcntl
+import struct
+from dataclasses import dataclass
+from pathlib import Path
+
+from fastapi import HTTPException
+
+from app.config import data_dir
+from app.security.crypto import decrypt_text, encrypt_text
+
+ESPRESSIF_VID = "303a"
+_TIOCMGET = getattr(termios, "TIOCMGET", 0x5415)
+_TIOCMSET = getattr(termios, "TIOCMSET", 0x5418)
+_TIOCM_DTR = getattr(termios, "TIOCM_DTR", 0x002)
+_TIOCM_RTS = getattr(termios, "TIOCM_RTS", 0x004)
+
+
+# ---------------------------------------------------------------- 預かった Wi-Fi
+
+
+def _wifi_path() -> Path:
+    return data_dir() / "companion" / "usb-wifi.json"
+
+
+def load_wifi() -> dict:
+    """{ssid, url, has_pass}。パスワードは返さない。"""
+    try:
+        raw = json.loads(_wifi_path().read_text())
+    except (OSError, ValueError):
+        return {"ssid": "", "url": "", "has_pass": False}
+    return {"ssid": raw.get("ssid", ""), "url": raw.get("url", ""), "has_pass": bool(raw.get("pass"))}
+
+
+def _wifi_secret() -> tuple[str, str, str]:
+    try:
+        raw = json.loads(_wifi_path().read_text())
+    except (OSError, ValueError):
+        return "", "", ""
+    password = decrypt_text(raw["pass"]) if raw.get("pass") else ""
+    return raw.get("ssid", ""), password, raw.get("url", "")
+
+
+def save_wifi(ssid: str, password: str | None, url: str) -> dict:
+    """password が None なら今の値のまま（画面に値を戻さないため）。"""
+    path = _wifi_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    old = {}
+    try:
+        old = json.loads(path.read_text())
+    except (OSError, ValueError):
+        pass
+    data = {"ssid": ssid, "url": url.rstrip("/"),
+            "pass": old.get("pass", "") if password is None else (encrypt_text(password) if password else "")}
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w") as f:
+        json.dump(data, f)
+    return load_wifi()
+
+
+# ---------------------------------------------------------------- 機器を探す
+
+
+@dataclass
+class Port:
+    path: str
+    serial: str     # Espressif の USB-Serial-JTAG は MAC を名乗る
+    busy: bool
+
+    def out(self) -> dict:
+        return {"port": self.path, "serial": self.serial, "busy": self.busy}
+
+
+def _usb_attr(tty: str, name: str) -> str:
+    node = Path("/sys/class/tty") / tty / "device"
+    try:
+        node = node.resolve()
+    except OSError:
+        return ""
+    for parent in [node, *node.parents][:4]:
+        f = parent / name
+        if f.exists():
+            try:
+                return f.read_text().strip()
+            except OSError:
+                return ""
+    return ""
+
+
+def _open_by_others(dev: str) -> bool:
+    for pid in os.listdir("/proc"):
+        if not pid.isdigit():
+            continue
+        try:
+            for fd in os.listdir(f"/proc/{pid}/fd"):
+                if os.readlink(f"/proc/{pid}/fd/{fd}") == dev:
+                    return True
+        except OSError:
+            continue
+    return False
+
+
+def list_ports() -> list[Port]:
+    ports = []
+    for tty in sorted(os.listdir("/sys/class/tty")) if Path("/sys/class/tty").exists() else []:
+        if not tty.startswith("ttyACM"):
+            continue
+        if _usb_attr(tty, "idVendor").lower() != ESPRESSIF_VID:
+            continue
+        dev = f"/dev/{tty}"
+        ports.append(Port(dev, _usb_attr(tty, "serial"), _open_by_others(dev)))
+    return ports
+
+
+# ---------------------------------------------------------------- シリアル
+
+
+class Serial:
+    def __init__(self, path: str) -> None:
+        self.fd = os.open(path, os.O_RDWR | os.O_NOCTTY | os.O_NONBLOCK)
+        attrs = termios.tcgetattr(self.fd)
+        attrs[0] = 0                                   # iflag
+        attrs[1] = 0                                   # oflag
+        attrs[2] = termios.CS8 | termios.CREAD | termios.CLOCAL
+        attrs[3] = 0                                   # lflag
+        attrs[4] = attrs[5] = termios.B115200
+        termios.tcsetattr(self.fd, termios.TCSANOW, attrs)
+        self.buf = b""
+
+    def close(self) -> None:
+        os.close(self.fd)
+
+    def _lines(self, dtr: bool, rts: bool) -> None:
+        bits = struct.unpack("I", fcntl.ioctl(self.fd, _TIOCMGET, struct.pack("I", 0)))[0]
+        bits = (bits | _TIOCM_DTR) if dtr else (bits & ~_TIOCM_DTR)
+        bits = (bits | _TIOCM_RTS) if rts else (bits & ~_TIOCM_RTS)
+        fcntl.ioctl(self.fd, _TIOCMSET, struct.pack("I", bits))
+
+    def hard_reset(self) -> None:
+        """esptool の hard reset と同じ（RTS で EN を引く）。USB-Serial-JTAG はこれでチップを再起動する。"""
+        self._lines(False, True)
+        time.sleep(0.1)
+        self._lines(False, False)
+
+    def read(self, seconds: float) -> bytes:
+        out = b""
+        end = time.monotonic() + seconds
+        while (left := end - time.monotonic()) > 0:
+            ready, _, _ = _select.select([self.fd], [], [], min(left, 0.2))
+            if ready:
+                try:
+                    chunk = os.read(self.fd, 4096)
+                except OSError:
+                    chunk = b""
+                if not chunk:   # 口が消えた（再列挙）
+                    time.sleep(0.1)
+                    continue
+                out += chunk
+        return out
+
+    def quiet(self, idle: float, limit: float) -> bytes:
+        """出力が idle 秒止まるまで読む（最長 limit 秒）。"""
+        out = b""
+        end = time.monotonic() + limit
+        while time.monotonic() < end:
+            chunk = self.read(idle)
+            if not chunk:
+                break
+            out += chunk
+        return out
+
+    def write(self, data: bytes) -> None:
+        end = time.monotonic() + 3
+        while data:
+            if time.monotonic() > end:
+                raise HTTPException(status_code=504, detail="機器が受け取りません（USB の口が詰まっています。抜き差ししてください）")
+            _, ready, _ = _select.select([], [self.fd], [], 0.2)
+            if ready:
+                n = os.write(self.fd, data)
+                data = data[n:]
+
+    def command(self, line: str, want: str, seconds: float) -> str:
+        """1 行を送り、want で始まる行が来るまで待つ。"""
+        self.write((line + "\n").encode())
+        got = b""
+        end = time.monotonic() + seconds
+        while time.monotonic() < end:
+            got += self.read(0.3)
+            for raw in got.split(b"\n"):
+                text = raw.decode("utf-8", "replace").strip()
+                if text.startswith(want):
+                    return text
+        return ""
+
+
+def _launcher(ser: Serial) -> str:
+    # 機器が起動の途中なら、書くと口が詰まる。出力が静まるのを待ってから最初の 1 行を書く
+    ser.quiet(idle=1.5, limit=8.0)
+    reply = ser.command("ver", "launcher ", 2.0)
+    if reply:
+        return reply
+    # アプリが動いている（またはランチャーが起動の途中）: USB から再起動させ、起動が静まってから聞く。
+    # 再起動の理由が usb のとき、ランチャーは 10 秒命令を待って留まる。
+    ser.hard_reset()
+    ser.quiet(idle=1.5, limit=8.0)
+    return ser.command("ver", "launcher ", 3.0)
+
+
+def provision(port: str, name: str, key: str) -> dict:
+    """預かった Wi-Fi・住所と鍵を書き込み、機器から Wi-Fi と ControlDeck に届くかを試す。"""
+    ssid, password, url = _wifi_secret()
+    if not ssid or not url:
+        raise HTTPException(status_code=409, detail="先に家の Wi-Fi と ControlDeck の住所を保存してください")
+    found = {p.path: p for p in list_ports()}
+    if port not in found:
+        raise HTTPException(status_code=404, detail="その USB の機器が見つかりません")
+    if found[port].busy:
+        raise HTTPException(status_code=409, detail="その USB の口は別のプログラムが使っています")
+    ser = Serial(port)
+    try:
+        ver = _launcher(ser)
+        if not ver:
+            raise HTTPException(status_code=422, detail="ランチャーが応答しません（ランチャーの入った M5 の機器だけに書き込めます）")
+        body = json.dumps({"ssid": ssid, "pass": password, "url": url, "key": key, "name": name}, ensure_ascii=False)
+        saved = ser.command("prov " + body, "{", 5.0)
+        try:
+            saved_json = json.loads(saved)
+        except ValueError:
+            saved_json = {}
+        if not saved_json.get("ok"):
+            raise HTTPException(status_code=422, detail="ランチャーが設定を受け取りませんでした（ランチャーが古いかもしれません）")
+        test = ser.command("prov test", "{", 45.0)
+        try:
+            test_json = json.loads(test)
+        except ValueError:
+            test_json = {"ok": 0, "stage": "timeout"}
+    finally:
+        ser.close()
+    return {"launcher": ver.split()[1] if len(ver.split()) > 1 else "", "saved": saved_json, "test": test_json,
+            "message": _explain(test_json)}
+
+
+def _explain(test: dict) -> str:
+    if test.get("ok"):
+        return f"Wi-Fi と ControlDeck につながりました（アプリ {test.get('apps', 0)} 件）"
+    stage = test.get("stage")
+    if stage == "wifi":
+        status = test.get("status")
+        reason = test.get("reason")   # esp-idf の wifi_err_reason_t（2026-12-06 の実機: パスワード違いで 15）
+        if reason in (15, 202, 204):
+            return "Wi-Fi のパスワードが違います（鍵の交換に失敗しました）"
+        if reason == 201 or status == 1:
+            return "Wi-Fi が見つかりません（名前の誤りか、5GHz だけの Wi-Fi。機器は 2.4GHz だけ）"
+        if status in (4, 6):
+            return "Wi-Fi のパスワードが違う可能性があります"
+        return f"Wi-Fi につながりませんでした（status {status}）"
+    if stage == "controldeck":
+        return f"Wi-Fi にはつながりましたが、ControlDeck に届きません: {test.get('error', '')}（住所を確かめてください）"
+    return "機器から結果が返りませんでした"

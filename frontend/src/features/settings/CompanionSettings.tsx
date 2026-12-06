@@ -70,6 +70,88 @@ function DeviceDetail({ id }: { id: string }) {
   );
 }
 
+interface UsbPort { port: string; serial: string; busy: boolean }
+interface UsbStatus { ports: UsbPort[]; wifi: { ssid: string; url: string; has_pass: boolean }; url_hint: string }
+interface UsbResult { message: string; launcher: string; test: { ok?: number }; device: Device }
+
+/** USB でつないだ M5 の機器（ランチャー入り）へ、預けた Wi-Fi・住所・鍵をまとめて書き込む（管理者だけ。番号も機器の設定ページも要らない）。 */
+function UsbSetup() {
+  const qc = useQueryClient();
+  const show = useToasts((s) => s.show);
+  const status = useQuery({ queryKey: ["companion-usb"], queryFn: () => api<UsbStatus>("/companion/usb"), refetchInterval: 5000, retry: false });
+  const [ssid, setSsid] = useState<string | null>(null);
+  const [pass, setPass] = useState("");
+  const [url, setUrl] = useState<string | null>(null);
+  const [name, setName] = useState("StopWatch");
+  const [result, setResult] = useState<UsbResult | null>(null);
+  const wifi = status.data?.wifi;
+  const curSsid = ssid ?? wifi?.ssid ?? "";
+  const curUrl = url ?? (wifi?.url || status.data?.url_hint || "");
+  const save = useMutation({
+    mutationFn: () => api("/companion/usb/wifi", { method: "PUT", json: { ssid: curSsid, url: curUrl, ...(pass ? { password: pass } : {}) } }),
+    onSuccess: () => { setPass(""); setSsid(null); setUrl(null); qc.invalidateQueries({ queryKey: ["companion-usb"] }); show("Wi-Fi を預かりました"); },
+    onError: (e) => show(e instanceof Error ? e.message : "保存できませんでした", "error"),
+  });
+  const prov = useMutation({
+    mutationFn: (port: string) => api<UsbResult>("/companion/usb/provision", { method: "POST", json: { port, name } }),
+    onSuccess: (r) => { setResult(r); qc.invalidateQueries({ queryKey: ["companion-devices"] }); },
+    onError: (e) => show(e instanceof Error ? e.message : "書き込めませんでした", "error"),
+  });
+  if (status.isError || !status.data) return null;   // 管理者だけ
+  const ready = !!wifi?.ssid && wifi.has_pass && !!wifi.url;
+  const ports = status.data.ports;
+  return (
+    <div className="mt-3 rounded-xl border border-zinc-200 p-3 dark:border-zinc-800" data-companion-usb>
+      <h3 className="text-sm font-medium">USB でつないで登録</h3>
+      <p className="mt-1 text-xs leading-relaxed text-zinc-500">
+        ランチャーの入った M5 の機器をこの PC に USB でつなぎ、「登録する」を押すと、Wi-Fi・ControlDeck の住所・機器の鍵をまとめて書き込みます。
+        以後、機器は Wi-Fi でアプリを取れます。
+      </p>
+      <details className="mt-2" open={!ready}>
+        <summary className="min-h-11 cursor-pointer py-2 text-xs text-zinc-600 dark:text-zinc-400">
+          家の Wi-Fi {ready ? `: ${wifi!.ssid}（預かり済み）` : "（先に 1 回だけ入れてください）"}
+        </summary>
+        <div className="flex flex-wrap items-end gap-2">
+          <label className="flex flex-col text-xs text-zinc-500">Wi-Fi の名前（2.4GHz）
+            <input className={fieldCls} value={curSsid} onChange={(e) => setSsid(e.target.value)} autoComplete="off" data-usb-ssid /></label>
+          <label className="flex flex-col text-xs text-zinc-500">パスワード
+            <input className={fieldCls} type="password" value={pass} onChange={(e) => setPass(e.target.value)} autoComplete="new-password"
+              placeholder={wifi?.has_pass ? "（変えないなら空のまま）" : ""} data-usb-pass /></label>
+          <label className="flex flex-col text-xs text-zinc-500">機器から見た ControlDeck の住所
+            <input className={fieldCls} value={curUrl} onChange={(e) => setUrl(e.target.value)} data-usb-url /></label>
+          <button type="button" onClick={() => save.mutate()} disabled={save.isPending || !curSsid || !curUrl || (!pass && !wifi?.has_pass)}
+            className="min-h-11 rounded-xl border border-zinc-300 px-3 text-sm disabled:opacity-40 dark:border-zinc-700">保存</button>
+        </div>
+      </details>
+      <div className="mt-2 flex flex-wrap items-end gap-2">
+        <label className="flex flex-col text-xs text-zinc-500">機器の名前
+          <input className={fieldCls} value={name} maxLength={32} onChange={(e) => setName(e.target.value)} data-usb-name /></label>
+      </div>
+      {ports.length === 0 ? (
+        <p className="mt-2 text-xs text-zinc-500">USB の M5 の機器は見つかりません（つなぐと数秒で出ます）</p>
+      ) : (
+        <ul className="mt-2 space-y-1">
+          {ports.map((p) => (
+            <li key={p.port} className="flex flex-wrap items-center gap-2 text-xs" data-usb-port={p.port}>
+              <span className="font-mono tabular-nums">{p.port}</span>
+              <span className="text-zinc-500">{p.serial}</span>
+              {p.busy && <span className="text-amber-700 dark:text-amber-300">別のプログラムが使用中</span>}
+              <button type="button" onClick={() => { setResult(null); prov.mutate(p.port); }} disabled={!ready || p.busy || prov.isPending}
+                className="min-h-11 rounded-xl bg-accent-600 px-4 text-sm font-medium text-white disabled:opacity-40">
+                {prov.isPending && prov.variables === p.port ? "書き込み中…（最長 1 分）" : "登録する"}</button>
+            </li>
+          ))}
+        </ul>
+      )}
+      {result && (
+        <p role="status" data-usb-result className={`mt-2 text-sm ${result.test.ok ? "text-emerald-700 dark:text-emerald-300" : "text-amber-700 dark:text-amber-300"}`}>
+          {result.device.name}: {result.message}
+        </p>
+      )}
+    </div>
+  );
+}
+
 interface WatchApp { id: string; name: string; repo: string; importable: boolean; device: boolean; latest: Firmware | null }
 
 function WatchApps() {
@@ -188,6 +270,7 @@ export function CompanionSettings() {
           </div>
         )}
       </div>
+      <UsbSetup />
       {list.length > 0 && (
         <ul className="mt-4 divide-y divide-zinc-200 dark:divide-zinc-800">
           {list.map((d) => (
