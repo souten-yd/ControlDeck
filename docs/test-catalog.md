@@ -1543,7 +1543,7 @@
 - `test_unknown_port_is_refused` — 一覧（/sys で Espressif と分かった口）に無い口には書かない。
 - `test_provision_end_to_end`
 - `test_wifi_failure_is_explained`
-- `test_wrong_password_is_named_from_the_disconnect_reason` — 実機の StopWatch（2026-12-06）: パスワード違いは status 6・reason 15 で返る。理由で「パスワード」と言い当てる。
+- `test_handshake_timeout_is_not_called_a_wrong_password` — 実機の StopWatch（2026-12-06）: reason 15 はパスワードが一致していても出た（同名の AP・弱い電波）。言い切らず、周りの様子を添える。
 - `test_busy_port_and_non_launcher_are_refused_and_key_revoked`
 - `test_provision_requires_saved_wifi_and_admin`
 
