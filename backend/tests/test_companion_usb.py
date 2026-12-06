@@ -4,6 +4,9 @@
 - 家の Wi-Fi は 1 回だけ預かる。パスワードは暗号化してファイルに置き（平文で残さない・0600）、API は返さない。
 - 書き込み: 番号なしで鍵を作り、ランチャーへ `prov {json}` で Wi-Fi・住所・鍵を送り、`prov test` の結果を利用者の言葉で返す。
 - 守り: ランチャーが答えない機器・別のプログラムが開いている口には書かない。書けなかったら作った鍵は取り消す。管理者だけ。
+- つながらない理由の言葉: reason 15（鍵の交換の時間切れ）を「パスワードが違います」と言い切らない。ランチャーが返す
+  同名の AP の数・最も強い電波・認証方式で、同名の別の AP・弱い電波・WPA3 だけを言い分ける（2026-12-06 の StopWatch は、
+  正しいパスワードのまま 15 が続いた）。
 評価: 擬似端末（pty）でランチャーの返事をまねて API を通す。実機（StopWatch・CoreS3）は PR に記録。
 対象: route:companion-usb-provision, file:backend/app/companion/usb.py
 根拠: 2026-12-06 利用者「M5 ランチャーは、わざわざ設定したり Wi-Fi 設定するのめんどい。ControlDeck に登録したら Wi-Fi で
@@ -148,7 +151,8 @@ def test_wifi_failure_is_explained(admin_client, monkeypatch):
 
 
 def test_handshake_timeout_is_not_called_a_wrong_password(admin_client, monkeypatch):
-    """実機の StopWatch（2026-12-06）: reason 15 はパスワードが一致していても出た（同名の AP・弱い電波）。言い切らず、周りの様子を添える。"""
+    """実機の StopWatch（2026-12-06）: status 6・reason 15 は、正しいパスワード（前日につながっていた値と、入れ直した値が同じ）でも続いた。
+    15 は鍵の交換の時間切れで、同じ名前の別の AP・弱い電波でも出る。「パスワードが違います」と言い切らず、確かめることを並べる。"""
     _save_wifi(admin_client)
     fake = FakeLauncher(test_reply={"ok": 0, "stage": "wifi", "status": 6, "reason": 15, "aps": 2, "rssi": -80, "channel": 6, "auth": 3})
     monkeypatch.setattr(usb, "list_ports", lambda: [usb.Port("/dev/ttyACM7", "AA:BB", False)])
@@ -159,7 +163,33 @@ def test_handshake_timeout_is_not_called_a_wrong_password(admin_client, monkeypa
     finally:
         fake.close()
     msg = r.json()["message"]
-    assert "鍵の交換に失敗" in msg and "同じ名前の Wi-Fi が複数" in msg and "-80" in msg and "パスワードが違います" not in msg
+    assert "パスワードが違います" not in msg
+    assert "鍵の交換に失敗" in msg and "電波" in msg and "同じ名前" in msg
+
+
+@pytest.mark.parametrize("test, must, must_not", [
+    # ランチャー（M5BootLoader #8 から）が返す同名の AP の数・最も強い電波で言葉を選ぶ
+    ({"ok": 0, "stage": "wifi", "status": 6, "reason": 15, "aps": 3, "rssi": -55, "channel": 6, "auth": 3},
+     ["同じ名前の Wi-Fi が 3 個", "-55 dBm", "チャンネル 6"], ["パスワードが違います"]),
+    ({"ok": 0, "stage": "wifi", "status": 6, "reason": 15, "aps": 1, "rssi": -86, "channel": 11, "auth": 3},
+     ["電波が弱く", "-86 dBm"], ["パスワードが違います"]),
+    ({"ok": 0, "stage": "wifi", "status": 6, "reason": 15, "aps": 1, "rssi": -60, "channel": 1, "auth": 6},
+     ["WPA3 だけ"], []),
+    ({"ok": 0, "stage": "wifi", "status": 6, "reason": 15, "aps": 1, "rssi": -60, "channel": 1, "auth": 3},
+     ["鍵の交換に失敗", "-60 dBm"], ["パスワードが違います"]),
+    ({"ok": 0, "stage": "wifi", "status": 6, "reason": 202, "aps": 1, "rssi": -50, "channel": 1, "auth": 3},
+     ["パスワードが違います"], []),
+    ({"ok": 0, "stage": "wifi", "status": 1, "reason": 201, "aps": 0, "rssi": 0, "channel": 0, "auth": -1},
+     ["見つかりません", "2.4GHz"], []),
+    ({"ok": 0, "stage": "wifi", "status": 6, "reason": 15, "aps": 0, "rssi": 0, "channel": 0, "auth": -1},
+     ["見つかりません"], ["パスワード"]),
+])
+def test_wifi_failure_words_use_the_scan(test, must, must_not):
+    msg = usb._explain(test)
+    for w in must:
+        assert w in msg
+    for w in must_not:
+        assert w not in msg
 
 
 def test_busy_port_and_non_launcher_are_refused_and_key_revoked(admin_client, monkeypatch):

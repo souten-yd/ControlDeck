@@ -303,29 +303,48 @@ def _provision(port: str, name: str, key: str, ssid: str, password: str, url: st
             "message": _explain(test_json)}
 
 
+_WEAK_RSSI = -80   # これより弱いと鍵の交換が落ちやすい（dBm）
+_AUTH_WPA3_ONLY = 6   # wifi_auth_mode_t の WPA3_PSK（WPA2 との混在は 7）
+
+
 def _explain(test: dict) -> str:
     if test.get("ok"):
         return f"Wi-Fi と ControlDeck につながりました（アプリ {test.get('apps', 0)} 件）"
     stage = test.get("stage")
     if stage == "wifi":
-        status = test.get("status")
-        reason = test.get("reason")   # esp-idf の wifi_err_reason_t
-        aps, rssi = test.get("aps"), test.get("rssi")
-        around = ""
-        if isinstance(aps, int) and aps > 0:
-            around = f"（同じ名前の Wi-Fi {aps} 台・いちばん強い電波 {rssi} dBm）"
-        if reason in (15, 202, 204):
-            # 15 はパスワード違いだけでなく、同じ名前の別の Wi-Fi・弱い電波でも出る（2026-12-06 StopWatch: パスワードは一致していた）
-            if isinstance(aps, int) and aps > 1:
-                return "鍵の交換に失敗しました。同じ名前の Wi-Fi が複数あります" + around + "。パスワードか、つなぐ先を確かめてください"
-            if isinstance(rssi, int) and rssi and rssi < -75:
-                return "鍵の交換に失敗しました。電波が弱いようです" + around + "。機器を Wi-Fi の近くに置いてください"
-            return "鍵の交換に失敗しました" + around + "。パスワード違い・電波の弱さ・同じ名前の別の Wi-Fi のどれかです"
-        if reason == 201 or status == 1 or aps == 0:
-            return "Wi-Fi が見つかりません（名前の誤りか、5GHz だけの Wi-Fi。機器は 2.4GHz だけ）"
-        if status in (4, 6):
-            return "Wi-Fi のパスワードが違う可能性があります"
-        return f"Wi-Fi につながりませんでした（status {status}）"
+        return _explain_wifi(test)
     if stage == "controldeck":
         return f"Wi-Fi にはつながりましたが、ControlDeck に届きません: {test.get('error', '')}（住所を確かめてください）"
     return "機器から結果が返りませんでした"
+
+
+def _explain_wifi(test: dict) -> str:
+    """Wi-Fi でつまずいた理由の言葉。
+
+    reason（esp-idf の wifi_err_reason_t）15・204 は鍵の交換の時間切れで、パスワード違いと決めつけない
+    （2026-12-06 の StopWatch: 前日につながっていた値と、利用者が入れ直した値が同じパスワードのまま 15 が続いた）。
+    同じ名前の別の AP（近所の初期名の機器・中継器）や弱い電波でも出る。ランチャーの prov test が返す
+    aps（同じ名前の AP の数）・rssi（最も強い電波）・channel・auth（M5BootLoader #8 から）があれば、それで言葉を選ぶ。
+    """
+    status = test.get("status")
+    reason = test.get("reason")
+    aps = test.get("aps")          # 無い（古いランチャー）は None
+    rssi = test.get("rssi")
+    channel = test.get("channel")
+    auth = test.get("auth")
+    where = f"（いちばん強い電波 {rssi} dBm・チャンネル {channel}）" if aps and rssi is not None else ""
+    if aps == 0 or reason == 201 or status == 1:
+        return "Wi-Fi が見つかりません（名前の誤りか、5GHz だけの Wi-Fi。機器は 2.4GHz だけ）"
+    if reason in (2, 15, 202, 204) or status in (4, 6):
+        if aps is not None and aps >= 2:
+            return (f"同じ名前の Wi-Fi が {aps} 個見えます{where}。メッシュ・中継器なら正常ですが、近所に同じ名前（初期名）の機器があると"
+                    "そちらへつなぎに行って鍵の交換に失敗します。パスワードが正しければ、ルーターの Wi-Fi の名前を他と重ならない名前に変えてください")
+        if aps == 1 and rssi is not None and rssi < _WEAK_RSSI:
+            return f"Wi-Fi の電波が弱く、鍵の交換が間に合いません{where}。機器を Wi-Fi の親機の近くに置いて、もう一度登録してください"
+        if auth == _AUTH_WPA3_ONLY:
+            return f"Wi-Fi が WPA3 だけの設定です{where}。ルーターを WPA2/WPA3 の混在にしてください"
+        if reason == 202:
+            return f"Wi-Fi のパスワードが違います{where}"
+        return (f"Wi-Fi の鍵の交換に失敗しました{where}。パスワードの誤り・電波の弱さ・同じ名前の別の Wi-Fi のどれかです。"
+                "パスワードを確かめ、機器を親機の近くに置いて、もう一度登録してください")
+    return f"Wi-Fi につながりませんでした（status {status}）"
