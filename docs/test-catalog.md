@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 431 ファイル、4799 テスト（目的の未記入 7 ファイル）
+- backend: 432 ファイル、4809 テスト（目的の未記入 7 ファイル）
 - E2E: 203 spec、517 テスト
 
 ## backend（backend/tests）
@@ -5362,6 +5362,21 @@
 - `test_relevance_falls_back_to_embedding_then_lexical`
 - `test_dedupe_queries_by_embedding_and_lexical`
 
+### backend/tests/test_research_snowball.py
+
+目的: Deep Research 段 2b（引用のたどり・飽和の判定）の試験。 目的: dr_snowball（snowball_mode）が、学術の問いか DOI つきの資料があるときだけ動き、守る資料・秘密の会話では切れ、 関連判定で無関係な候補を落とし、上限・飽和で止まり、OpenAlex の失敗で調査全体が落ちないこと。既定（snowball_mode=False）では何も変わらないこと。 根拠: ~/ControlDeck-評価/DeepResearch-物差し/2026-12-06-Imozuru-分析.md §4（Imozuru の考え方・MIT）。OpenAlex・関連判定は模擬（外へ出ない）。
+
+- `test_doi_of_and_eligibility`
+- `test_adds_only_relevant_and_respects_cap_and_seed_limit`
+- `test_unrelated_candidates_are_dropped_even_when_all_are_unrelated`
+- `test_known_sources_are_removed_and_saturation_stops_second_run`
+- `test_first_run_is_not_cut_by_saturation`
+- `test_openalex_failure_is_recorded_not_raised`
+- `test_integration_default_off_does_not_call_openalex`
+- `test_integration_on_adds_sources_and_records`
+- `test_integration_skipped_in_confidential_scope`
+- `test_integration_openalex_failure_does_not_fail_research`
+
 ### backend/tests/test_research_tools.py
 
 目的: サイト指定の調査・依頼の理解・時の解決・本文での日付の確認のテスト（HTTP・LLM・SearXNG はすべてモック）。 目的と根拠: 2026-11-22 利用者の依頼（Reddit・GIGAZINE・公式ページの中を調べる／『なんとかについて調べて』で関係ないものを選ぶ／ 『今日の横浜の天気』で過去の天気を拾う）。守ること: 検索の件数が足りること（語を広げても site を保つ）、ページは focus に近い段落が上に来て リンクを辿れること、今日がいつかを全部の段へ渡し「今日」を日付に直すこと、日付の合わないページを捨てて探し直すこと、 秘密の会話・社内のアドレスへは通信しないこと。
@@ -8498,7 +8513,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 634・試験 5316・目的の未記入 2（ラベル無しの従来の説明 186・対象を書いていない 413）
+- 試験ファイル 635・試験 5326・目的の未記入 2（ラベル無しの従来の説明 186・対象を書いていない 414）
 - 対象が消えた試験（統廃合の候補）: 34 件
 
   - `backend/tests/test_commander_team_defaults.py`: `api:PUT /commander/settings/team-default-values`（api の一覧に無い（消えた・改名した））
@@ -8575,7 +8590,7 @@
 | `system` | 4 | 12 |
 | `terminal` | 9 | 10 |
 | `web-egress` | 0 | 10 |
-| `workflows` | 35 | 48 |
+| `workflows` | 35 | 49 |
 
 試験の無い機能: `memory`
 

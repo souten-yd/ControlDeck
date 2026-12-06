@@ -103,22 +103,52 @@ async def openalex(query: str, limit: int) -> list[dict]:
         r = await client.get("https://api.openalex.org/works", params={"search": query, "per-page": limit, "mailto": "research@example.com"})
     if r.status_code >= 400:
         raise SearchError(f"OpenAlex エラー {r.status_code}")
-    out = []
-    for w in r.json().get("results", []):
-        # abstract は inverted index なので語順復元
-        inv = w.get("abstract_inverted_index") or {}
-        abstract = ""
-        if inv:
-            positions = sorted((pos, word) for word, poss in inv.items() for pos in poss)
-            abstract = " ".join(w for _, w in positions)[:1000]
-        out.append({
-            "title": w.get("title", "") or "",
-            "snippet": abstract,
-            "url": w.get("doi") or w.get("id", ""),
-            "meta": {"year": w.get("publication_year"), "cited_by": w.get("cited_by_count"),
-                     "authors": [a.get("author", {}).get("display_name", "") for a in (w.get("authorships") or [])][:8],
-                     "oa": (w.get("open_access") or {}).get("oa_url", "")},
-        })
+    return [_openalex_item(w) for w in r.json().get("results", [])]
+
+
+def _openalex_item(w: dict) -> dict:
+    # abstract は inverted index なので語順復元
+    inv = w.get("abstract_inverted_index") or {}
+    abstract = ""
+    if inv:
+        positions = sorted((pos, word) for word, poss in inv.items() for pos in poss)
+        abstract = " ".join(w for _, w in positions)[:1000]
+    return {
+        "title": w.get("title", "") or "",
+        "snippet": abstract,
+        "url": w.get("doi") or w.get("id", ""),
+        "meta": {"year": w.get("publication_year"), "cited_by": w.get("cited_by_count"),
+                 "authors": [a.get("author", {}).get("display_name", "") for a in (w.get("authorships") or [])][:8],
+                 "oa": (w.get("open_access") or {}).get("oa_url", "")},
+    }
+
+
+async def openalex_links(doi: str, per_side: int = 10) -> dict[str, list[dict]]:
+    """OpenAlex の引用のたどり（Deep Research 段 2b・1 ホップ）。DOI の作品の後方（参考文献）と前方（被引用）を、
+    それぞれ被引用数の多い順に最大 per_side 件。通信は _client（egress・秘密の会話では止まる）。キー不要。"""
+    fields = "id,doi,title,publication_year,cited_by_count,authorships,open_access,abstract_inverted_index"
+    base = "https://api.openalex.org/works"
+    common = {"mailto": "research@example.com"}
+    async with _client(timeout=25, headers={"User-Agent": UA}) as client:
+        r = await client.get(base, params={"filter": f"doi:https://doi.org/{doi}", "select": "id,referenced_works", **common})
+        if r.status_code >= 400:
+            raise SearchError(f"OpenAlex エラー {r.status_code}")
+        found = (r.json().get("results") or [None])[0]
+        if not found:
+            return {"backward": [], "forward": []}
+        refs = [str(x).rsplit("/", 1)[-1] for x in (found.get("referenced_works") or [])][:50]
+        work_id = str(found.get("id") or "").rsplit("/", 1)[-1]
+        out: dict[str, list[dict]] = {"backward": [], "forward": []}
+        if refs:
+            r = await client.get(base, params={"filter": "openalex:" + "|".join(refs), "sort": "cited_by_count:desc",
+                                               "per-page": per_side, "select": fields, **common})
+            if r.status_code < 400:
+                out["backward"] = [_openalex_item(w) for w in r.json().get("results", [])]
+        if work_id:
+            r = await client.get(base, params={"filter": f"cites:{work_id}", "sort": "cited_by_count:desc",
+                                               "per-page": per_side, "select": fields, **common})
+            if r.status_code < 400:
+                out["forward"] = [_openalex_item(w) for w in r.json().get("results", [])]
     return out
 
 

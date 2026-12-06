@@ -567,6 +567,35 @@ def _citation_view(outcome: dict) -> dict:
     return {"claims": rows[:200], "record": outcome.get("citation_stage")}
 
 
+async def _snowball_step(query: str, plan: "DeepPlan", academic_gated: bool, source_by_key: dict[str, dict], state: dict,
+                         links: Any, embed: Any, emit: Callable[..., None], round_number: int) -> None:
+    """段 2b: 学術の問いか DOI つきの資料があるときだけ、引用をたどって関連する資料を加える（失敗しても調査は続ける）。"""
+    from app.workflows import research_relevance as rr
+    from app.workflows import research_snowball as rsn
+
+    sources = list(source_by_key.values())
+    if not rsn.is_eligible(rr.is_academic_question(query), "academic" in plan.source_types and not academic_gated, sources):
+        state["skipped_reason"] = "not_academic"
+        return
+    if links is None:
+        from app.workflows import external_search
+
+        links = external_search.openalex_links
+    emit("snowball", "引用をたどって関連する資料を探す", round_number)
+    try:
+        items = await rsn.run_once(query, sources, state, links=links, key_of=_source_key, embed=embed)
+    except Exception as exc:  # noqa: BLE001  たどりの失敗で調査全体を落とさない
+        state["skipped_reason"] = f"error:{type(exc).__name__}"
+        return
+    for item in items:
+        if len(source_by_key) >= 120:
+            break
+        source = _normalize_source(item, "academic", query)
+        source["source"] = "academic:OpenAlex 引用"
+        source_by_key[_source_key(source)] = source
+    emit("snowball_done", f"引用のたどり: {len(items)}件を追加（後方 {state['backward']}・前方 {state['forward']}・既知の割合 {state['overlap']}）", round_number)
+
+
 async def run_deep_research(
     query: str, *, complete: Complete, web_search: Search, academic_search: Search,
     page_fetch: Fetch, specialized_search: SpecializedSearch | None = None,
@@ -582,6 +611,7 @@ async def run_deep_research(
     scale_mode: bool = False, roles: "dict[str, Complete] | None" = None,
     plan_only: bool = False, plan_override: dict | None = None, role_notes: list[str] | None = None,
     chunks_only_mode: bool = False, embed: "Callable[[list[str]], Awaitable[list[list[float]]]] | None" = None,
+    snowball_mode: bool = False, snowball_links: "Callable[[str, int], Awaitable[dict[str, list[dict]]]] | None" = None,
 ) -> dict:
     # LLM 呼び出しの数と最大同時数を測る（llm_parallel=1 なら従来どおり 1）。段 5: 役割（search・extract・verify・write）ごとの数も数える
     llm_stats: dict[str, Any] = {"calls": 0, "active": 0, "max_active": 0, "by_role": {}}
@@ -651,6 +681,16 @@ async def run_deep_research(
         # 段 2: 学術系は問いが学術の物のときだけ（実務の問いで無関係な論文が先頭に出る悪化の主因）。利用者が直した計画（plan_override）は尊重する
         plan.source_types = [t for t in plan.source_types if t != "academic"] or ["web"]
         academic_gated = True
+    # 段 2b: 引用のたどり（dr_snowball）。守る資料・秘密の会話・外部調査の禁止では常に切（DOI・題名を OpenAlex へ送らない）
+    snow = None
+    if snowball_mode:
+        from app.workflows import research_snowball as rsn
+
+        snow = rsn.new_state()
+        from app.security import offline as _off
+
+        if _off.in_confidential_scope() or _off.external_research_blocked():
+            snow["skipped_reason"], snowball_mode = "protected", False
     emit("plan_ready", f"{len(plan.sub_questions)}個の検証項目を計画", details=plan.model_dump())
     if plan_only:   # 計画の確認（dr_plan_confirm）: ここで止めて計画を返す。続きは plan_override で再開する
         return {"mode": "deep_plan", "plan": plan.model_dump(), "scale": scale.as_dict() if scale else None, "sources": [],
@@ -750,6 +790,9 @@ async def run_deep_research(
             if key and key not in source_by_key and len(source_by_key) < 120:
                 source_by_key[key] = source
                 new_count += 1
+
+        if snowball_mode and snow is not None and not snow["saturated"]:
+            await _snowball_step(query, plan, academic_gated, source_by_key, snow, snowball_links, embed, emit, round_number)
 
         # GitHub repositoryはmetadata/tree/主要コード/静的symbol索引まで展開する。
         from app.workflows.github_research import extract_repositories, inspect_repository
@@ -961,7 +1004,7 @@ async def run_deep_research(
             "coverage": assessment.model_dump(), "citation_metrics": metrics,
             "coverage_limits": coverage_limits[:30], "plan": plan.model_dump(),
             "verification": verification, "search_budget": ledger.snapshot(),
-            **extra, "search_mode": search_mode, "context_mode": context_mode, "chunks_only": bool(context_mode and chunks_only_mode),
+            **extra, "snowball": rsn.record(snow) if snow is not None else None, "search_mode": search_mode, "context_mode": context_mode, "chunks_only": bool(context_mode and chunks_only_mode),
             "notes": notes_stats if use_notes else None, "stop": {"reason": stop_reason, "stale_rounds": stale_rounds},
             "llm": {"calls": llm_stats["calls"], "max_concurrent": llm_stats["max_active"], "parallel": llm_parallel,
                     "by_role": llm_stats["by_role"], "roles": {r: bool((roles or {}).get(r)) for r in ("search", "extract", "verify", "write")},
