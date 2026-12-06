@@ -87,6 +87,16 @@ def parse_reset(text: str, now: datetime | None = None) -> datetime | None:
         local_now = now.astimezone(tz)
         year = int(m[3]) if m[3] else local_now.year
         return datetime(year, _MONTHS[m[1].lower()[:3]], int(m[2]), _hour24(int(m[4]), m[6]), int(m[5]), tzinfo=tz)
+    # Codex: try again at 10:19 AM（日付なし・時刻だけ。2026-12-07 に読めず、30 分ごとの再試行の予定になっていた）。
+    # 時刻だけの文言は Claude の「resets 10:20pm」と同じく、12 時間より前なら翌日の時刻と読む
+    m = re.search(r"try again at (\d{1,2}):(\d{2})\s?([AP]M)", text, re.I)
+    if m:
+        tz = _tz(None)
+        local_now = now.astimezone(tz)
+        when = local_now.replace(hour=_hour24(int(m[1]), m[3]), minute=int(m[2]), second=0, microsecond=0)
+        if when < local_now - timedelta(hours=12):
+            when += timedelta(days=1)
+        return when
     # Codex など: try again in 2 hours 5 minutes / in 45 minutes
     m = re.search(r"try again in ((?:\d+\s*(?:days?|hours?|hrs?|minutes?|mins?|seconds?|secs?)[ ,and]*)+)", text, re.I)
     if m:

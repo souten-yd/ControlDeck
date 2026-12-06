@@ -1,5 +1,9 @@
 # 実装状況
 
+## 2026-12-07 Codex の「try again at 10:19 AM」を読む（AI Commander の自動再開）
+
+- Codex が日付なしの時刻だけで上限の戻りを出すと読めず、時刻不明の既定（30 分ごとの再試行）で予定を立てていた（画面の予定 08:37・本当の戻り 10:19）。`commander/resume.py::parse_reset` に時刻だけの形を足した。12 時間より前なら翌日の時刻と読む（Claude の「resets 10:20pm」と同じ扱い）。試験 `test_parse_codex_time_only`。
+
 ## 2026-12-06 USB 登録: 登録済みの機器を名前で見分ける（feat/companion-usb-known）
 
 - 利用者「登録済みの機器は判別可能ですか？可能な場合は、登録済みであれば登録名を表示するなどして」。USB の名乗り（Espressif の USB-Serial-JTAG は MAC）と USB 登録した機器の id を `data/companion/usb-devices.json` に覚え、`GET /companion/usb` の口ごとに登録済みの機器（取り消していないもの）を返す。画面は名前・「登録済み・最後の通信」・ボタン「登録し直す」。
