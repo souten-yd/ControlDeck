@@ -117,6 +117,25 @@ def codex_usage(account: str, now: float | None = None) -> dict | None:
     return None
 
 
+def codex_window_fingerprint(account: str) -> str:
+    """Codex の同じアカウントかを疑うための外形: 5 時間・週の窓の「戻る時刻」（秒）。
+
+    鍵の入った auth.json は読まない。同じアカウントなら両方の窓の終わりが同じ秒になる。
+    どちらかが無い・過ぎている（回復済み）ときは空（判定しない）。
+    """
+    found = codex_usage(account)
+    if not found:
+        return ""
+    parts = []
+    for key in ("five_hour", "seven_day"):
+        window = found.get(key) or {}
+        resets = window.get("resets_at")
+        if not isinstance(resets, (int, float)):
+            return ""
+        parts.append(str(int(resets)))
+    return "|".join(parts)
+
+
 def _find_rate_limits(value: object) -> dict | None:
     """JSON の中の最初の rate_limits（入れ子の深さは記録の版で変わるので探す）。"""
     if isinstance(value, dict):
