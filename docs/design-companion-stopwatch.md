@@ -282,6 +282,14 @@ A ボタン・画面の長押しの「押して話す」はどの画面でも変
 - 試験: `backend/tests/test_companion.py`（模擬の GitHub。目録・bin・sha256・古い口の互換・表の外 422・照合失敗は登録しない・鍵なし 401）。
 - 未検証: 実際の GitHub Release の取り込み（ChaosWatch の CI が Release を出すのは別 PR）・実機。
 - 取る資産（追記）: ランチャー用の `<id>-launcher.bin` と `manifest.json`（`{id,version,size,sha256}`）。manifest があれば id が一致必須で、bin の名前は manifest の `file`/`bin`（あれば）→ `<id>-launcher.bin`。単体用の `firmware.bin` は manifest が無い古い Release のときだけ。
+- 機種ごとの目録（2026-12-06 追加。利用者「M5CoreS3 用の ChaosWatch を ControlDeck に登録しておいて。繋げた機器に対応するアプリだけ選択できるようにして」）:
+  - 機種は `firmware.BOARDS`（`stopwatch`＝既定・`cores3`）。置き場は StopWatch が従来の名前のまま（`chaoswatch.bin` など＝本番に登録済みの版・0.4.x の OTA が無変更）、ほかの機種は `<stem>-<board>.bin|json`（例 `chaoswatch-cores3.bin`）。`PUT /companion/firmware?version=&kind=&board=` に board を足した（省略は stopwatch）。
+  - `apps.APPS` の各アプリに `boards`（機種 → Release の資産の既定の名前）。コンパニオンは `stopwatch` だけ、ChaosWatch・SplashBox は `stopwatch: <id>-launcher.bin`・`cores3: <id>-cores3-launcher.bin`。表に無い名前の資産は取らない（SplashBox v0.2.0 の `splashbox-cores3.bin` は単体用＝ランチャーへ戻れないので取らない）。
+  - manifest は 2 つの形を読む。古い形 `{id,version,size,sha256[,file]}` は上の段が StopWatch 用。新しい形は上に加えて `boards: {"cores3": {"file","sha256","size"}, ...}`（その機種では上の段より優先）。古い ControlDeck は上の段だけを読むので、新しい Release も StopWatch 用は取り込める。
+  - 取り込みは機種ごとに照合し、全部が合ったときだけ全部を登録する（1 機種でも食い違い・古い版・manifest が名指しした資産が無い → 422 で何も書かない）。既定の名前の資産が無い機種は飛ばす。応答は `{latest（StopWatch 用。無ければ最初の機種）, boards: {機種: 版}}`。
+  - 機器の口: `GET /companion/device/apps?board=stopwatch|cores3` はその機種の bin があるアプリだけを返す。各項目に `board` を入れ、新しいランチャーは自分の機種と違う項目（board なしは StopWatch 扱い）を捨てる（board を知らない古い ControlDeck が StopWatch 用を返しても CoreS3 は入れない）。board を送らない古いランチャーは stopwatch。知らない機種は空の目録。CoreS3 の url は `/api/v1/companion/device/apps/{id}/bin?board=cores3`、StopWatch の url は従来のまま。`GET /device/apps/{id}/bin?board=` は機種の bin を配り、無ければ 404。監査 `companion.firmware.download` に board。
+  - ランチャー（souten-yd/M5BootLoader）は自分の機種（`board::kId`）を目録の要求と bin の取得に `?board=` で付ける。
+  - 画面の「時計のアプリ」は機種ごとの版（`StopWatch 版 x / CoreS3 未登録`）を出す。試験は `test_apps_per_board_*`・`test_apps_old_manifest_and_old_registration_still_work`。
 
 ## 13. USB でつないで登録（2026-12-06 追加）
 

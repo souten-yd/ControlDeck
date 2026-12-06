@@ -17,7 +17,7 @@ import asyncio
 import json
 import time
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
@@ -134,14 +134,15 @@ def firmware_info(user: User = Depends(require_permission("workflows.run"))):
 
 
 @router.put("/firmware")
-async def publish_firmware(request: Request, version: str, kind: str = firmware.KIND, user: User = Depends(require_permission("settings.manage"))):
-    """ビルドしたファームウェア（firmware.bin そのまま）を登録する。管理者だけ。版は 1.2.3 の形。"""
+async def publish_firmware(request: Request, version: str, kind: str = firmware.KIND, board: str = firmware.BOARD,
+                           user: User = Depends(require_permission("settings.manage"))):
+    """ビルドしたファームウェア（firmware.bin そのまま）を登録する。管理者だけ。版は 1.2.3 の形。board は機種（既定 stopwatch）。"""
     body = bytearray()
     async for part in request.stream():
         body += part
         if len(body) > firmware.MAX_BYTES:
             raise HTTPException(status_code=413, detail="ファームウェアが大きすぎます")
-    meta = await asyncio.to_thread(firmware.publish, version, bytes(body), kind)
+    meta = await asyncio.to_thread(firmware.publish, version, bytes(body), kind, "", board)
     await asyncio.to_thread(_audit_firmware, user, meta)
     return {"latest": meta}
 
@@ -154,14 +155,18 @@ def list_apps(user: User = Depends(require_permission("workflows.run"))):
 
 @router.post("/apps/{app_id}/import")
 async def import_app(app_id: str, user: User = Depends(require_permission("settings.manage"))):
-    """GitHub の最新 Release（firmware.bin）を取り込む。管理者が押したときだけ。sha256 が一致したときだけ登録する。"""
+    """GitHub の最新 Release から機種ごとの bin を取り込む。管理者が押したときだけ。sha256 が全部一致したときだけ登録する。
+    latest は StopWatch 用（無ければ最初の機種）・boards は機種ごと。"""
     try:
-        meta = await asyncio.to_thread(apps.import_latest, app_id)
+        boards = await asyncio.to_thread(apps.import_latest, app_id)
     except HTTPException as exc:
         await asyncio.to_thread(_audit_app, user, app_id, "companion.app.import_failed", {"reason": str(exc.detail)[:200]})
         raise
-    await asyncio.to_thread(_audit_app, user, app_id, "companion.app.import", {"version": meta["version"], "sha256": meta["sha256"]})
-    return {"latest": meta}
+    meta = boards.get(firmware.BOARD) or next(iter(boards.values()))
+    await asyncio.to_thread(_audit_app, user, app_id, "companion.app.import",
+                            {"version": meta["version"], "sha256": meta["sha256"],
+                             "boards": {b: m["sha256"] for b, m in boards.items()}})
+    return {"latest": meta, "boards": boards}
 
 
 def _audit_app(user: User, app_id: str, action: str, metadata: dict) -> None:
@@ -172,7 +177,7 @@ def _audit_app(user: User, app_id: str, action: str, metadata: dict) -> None:
 def _audit_firmware(user: User, meta: dict) -> None:
     with SessionLocal() as db:
         audit.record(db, "companion.firmware.publish", username=user.username, resource_type="companion",
-                     resource_id=meta["kind"], metadata={"version": meta["version"], "size": meta["size"], "sha256": meta["sha256"]})
+                     resource_id=meta["kind"], metadata={"board": meta.get("board", firmware.BOARD), "version": meta["version"], "size": meta["size"], "sha256": meta["sha256"]})
 
 
 def _known_device(db: Session, device_id: str) -> CompanionDevice:
@@ -525,21 +530,23 @@ def device_firmware_bin(ctx: service.DeviceContext = Depends(service.current_dev
 
 
 @router.get("/device/apps")
-def device_apps(ctx: service.DeviceContext = Depends(service.current_device)):
-    """ランチャーが取る目録。時計は GitHub と話さず、ここだけを見る。"""
-    return {"apps": apps.catalog()}
+def device_apps(board: str = Query(firmware.BOARD, max_length=32), ctx: service.DeviceContext = Depends(service.current_device)):
+    """ランチャーが取る目録（その機種の bin があるアプリだけ）。時計は GitHub と話さず、ここだけを見る。
+    board を送らない古いランチャーは StopWatch 用。知らない機種には空の目録を返す。"""
+    return {"apps": apps.catalog(board)}
 
 
 @router.get("/device/apps/{app_id}/bin")
-def device_app_bin(app_id: str, ctx: service.DeviceContext = Depends(service.current_device)):
+def device_app_bin(app_id: str, board: str = Query(firmware.BOARD, max_length=32),
+                   ctx: service.DeviceContext = Depends(service.current_device)):
     spec = apps.APPS.get(app_id)
-    meta = firmware.info(app_id) if spec and spec["device"] else None
+    meta = firmware.info(app_id, board) if spec and spec["device"] and board in firmware.BOARDS else None
     if meta is None:
-        raise HTTPException(status_code=404, detail="配るアプリがありません")
+        raise HTTPException(status_code=404, detail="配るアプリがありません（この機種の版がありません）")
     with SessionLocal() as db:
         audit.record(db, "companion.firmware.download", username="(device)", resource_type="companion", resource_id=ctx.device.id,
-                     metadata={"app": app_id, "version": meta["version"]})
-    return FileResponse(firmware.path(app_id), media_type="application/octet-stream",
+                     metadata={"app": app_id, "board": board, "version": meta["version"]})
+    return FileResponse(firmware.path(app_id, board), media_type="application/octet-stream",
                         headers={"Content-Length": str(meta["size"]), "X-Sha256": meta["sha256"], "X-Firmware-Version": meta["version"], "Cache-Control": "no-store"})
 
 

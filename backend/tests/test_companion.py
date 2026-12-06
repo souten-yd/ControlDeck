@@ -630,6 +630,133 @@ def test_diag_keeps_launcher_keys(admin_client):
     assert clean["kind"] == "launcher" and clean["ledger"]["ok"] == 2 and "evil" not in clean and clean["fw"] == "0.1.0"
 
 
+def _board_release(app_repo, sw, s3, *, app_id="chaoswatch", s3_sha=None, s3_name=None, boards=True, extra=None):
+    """StopWatch 用と CoreS3 用の bin を持つ Release（新しい形の manifest: 上の段は StopWatch・boards に機種ごと）。"""
+    import hashlib
+
+    base = f"https://github.com/{app_repo}/releases/download/v1.3.0"
+    sw_name, s3_name = f"{app_id}-launcher.bin", s3_name or f"{app_id}-cores3-launcher.bin"
+    sha = {n: hashlib.sha256(d).hexdigest() for n, d in ((sw_name, sw), (s3_name, s3))}
+    manifest = {"id": app_id, "version": "1.3.0", "size": len(sw), "sha256": sha[sw_name], "file": sw_name}
+    if boards:
+        manifest["boards"] = {"stopwatch": {"file": sw_name, "sha256": sha[sw_name], "size": len(sw)},
+                              "cores3": {"file": s3_name, "sha256": s3_sha or sha[s3_name], "size": len(s3)}}
+    files = {f"{base}/{sw_name}": sw, f"{base}/{s3_name}": s3, f"{base}/manifest.json": json.dumps(manifest).encode()}
+    assets = [{"name": n, "browser_download_url": f"{base}/{n}", "digest": "sha256:" + sha[n]} for n in (sw_name, s3_name)]
+    assets.append({"name": "manifest.json", "browser_download_url": f"{base}/manifest.json"})
+    for n, d in (extra or {}).items():
+        files[f"{base}/{n}"] = d
+        assets.append({"name": n, "browser_download_url": f"{base}/{n}", "digest": "sha256:" + hashlib.sha256(d).hexdigest()})
+    files[f"https://api.github.com/repos/{app_repo}/releases/latest"] = json.dumps(
+        {"tag_name": "v1.3.0", "name": "1.3.0", "assets": assets}).encode()
+    return files
+
+
+def test_apps_per_board_catalog_and_download(admin_client, fake_github, fw_dir):
+    """機種ごとの目録: CoreS3 のランチャーには CoreS3 用の bin があるアプリだけを出し、bin も機種ごとに配る。
+    board を送らない古いランチャーは今までどおり StopWatch 用（URL も置き場の名前も変えない）。
+    根拠: 2026-12-06 利用者「M5CoreS3 用の ChaosWatch を ControlDeck に登録しておいて。繋げた機器に対応するアプリだけ選択できるように」。
+    StopWatch 用の bin を CoreS3 に入れると起動しない（画面・区画が違う）ので、機種を取り違えて配らないことが要る。"""
+    h = CSRF_HEADERS
+    key = _pair(admin_client)["key"]
+    sw, s3 = _image(500_000), b"\xe9" + b"\x03" * 599_999
+    fake_github["files"] = _board_release("souten-yd/ChaosWatch", sw, s3)
+    got = admin_client.post("/api/v1/companion/apps/chaoswatch/import", headers=h)
+    assert got.status_code == 200, got.text
+    body = got.json()
+    assert body["latest"]["board"] == "stopwatch" and set(body["boards"]) == {"stopwatch", "cores3"}
+    # StopWatch 用は今までの名前、CoreS3 用は別の名前で置く
+    assert (fw_dir / "fw" / "chaoswatch.bin").read_bytes() == sw and (fw_dir / "fw" / "chaoswatch-cores3.bin").read_bytes() == s3
+    # コンパニオン（StopWatch だけ）も登録しておく → CoreS3 の目録には出ない
+    assert admin_client.put("/api/v1/companion/firmware?version=0.5.0", content=_image(), headers=h).status_code == 200
+    old = admin_client.get("/api/v1/companion/device/apps", headers=_auth(key)).json()["apps"]
+    assert [a["id"] for a in old] == ["companion", "chaoswatch"]
+    assert old[1]["url"] == "/api/v1/companion/device/apps/chaoswatch/bin" and old[1]["size"] == len(sw)
+    assert admin_client.get("/api/v1/companion/device/apps?board=stopwatch", headers=_auth(key)).json()["apps"] == old
+    s3_apps = admin_client.get("/api/v1/companion/device/apps?board=cores3", headers=_auth(key)).json()["apps"]
+    assert [a["id"] for a in s3_apps] == ["chaoswatch"]
+    assert s3_apps[0]["url"] == "/api/v1/companion/device/apps/chaoswatch/bin?board=cores3" and s3_apps[0]["size"] == len(s3)
+    assert s3_apps[0]["board"] == "cores3" and old[1]["board"] == "stopwatch"     # ランチャーは自分の機種と違う項目を捨てる
+    ident = {**_auth(key), "Accept-Encoding": "identity"}
+    assert admin_client.get(s3_apps[0]["url"], headers=ident).content == s3
+    assert admin_client.get("/api/v1/companion/device/apps/chaoswatch/bin", headers=ident).content == sw
+    assert admin_client.get("/api/v1/companion/device/apps/companion/bin?board=cores3", headers=_auth(key)).status_code == 404
+    # 知らない機種には何も配らない
+    assert admin_client.get("/api/v1/companion/device/apps?board=nope", headers=_auth(key)).json() == {"apps": []}
+    assert admin_client.get("/api/v1/companion/device/apps/chaoswatch/bin?board=nope", headers=_auth(key)).status_code == 404
+    # 画面の一覧は機種ごとの版（コンパニオンは CoreS3 の欄を持たない）
+    ui = {a["id"]: a for a in admin_client.get("/api/v1/companion/apps").json()["apps"]}
+    assert ui["chaoswatch"]["boards"]["cores3"]["version"] == "1.3.0" and ui["chaoswatch"]["latest"]["version"] == "1.3.0"
+    assert set(ui["companion"]["boards"]) == {"stopwatch"} and ui["splashbox"]["boards"] == {"stopwatch": None, "cores3": None}
+
+
+def test_apps_old_manifest_and_old_registration_still_work(admin_client, fake_github, fw_dir):
+    """古い形の manifest（boards なし・今の ChaosWatch v0.3.0）は StopWatch 用だけを取り込み、CoreS3 には何も出さない。
+    すでに本番に登録済みの版（board の項目が無い json）もそのまま配る。単体用の CoreS3 の bin（SplashBox v0.2.0 の
+    splashbox-cores3.bin）はランチャーへ戻れないので、CoreS3 用として取り込まない。
+    根拠: 2026-12-06 機種ごとの目録へ移すとき、本番に登録済みの StopWatch の版と古い Release を壊さないため。"""
+    h = CSRF_HEADERS
+    key = _pair(admin_client)["key"]
+    folder = fw_dir / "fw"
+    folder.mkdir(parents=True)
+    old = _image(300_000)
+    import hashlib
+
+    (folder / "chaoswatch.bin").write_bytes(old)
+    (folder / "chaoswatch.json").write_text(json.dumps({"kind": "chaoswatch", "version": "0.3.0", "size": len(old),
+                                                        "sha256": hashlib.sha256(old).hexdigest(), "notes": ""}))
+    assert [a["id"] for a in admin_client.get("/api/v1/companion/device/apps", headers=_auth(key)).json()["apps"]] == ["chaoswatch"]
+    assert admin_client.get("/api/v1/companion/device/apps?board=cores3", headers=_auth(key)).json() == {"apps": []}
+    fake_github["files"] = _release("souten-yd/ChaosWatch", _image(310_000))      # 古い形（boards なし・file なし）
+    got = admin_client.post("/api/v1/companion/apps/chaoswatch/import", headers=h)
+    assert got.status_code == 200 and set(got.json()["boards"]) == {"stopwatch"}
+    assert admin_client.get("/api/v1/companion/device/apps?board=cores3", headers=_auth(key)).json() == {"apps": []}
+    # SplashBox v0.2.0 の形: splashbox-launcher.bin（StopWatch）と単体用の splashbox-cores3.bin
+    sw, standalone = _image(400_000), _image(410_000)
+    files = _release("souten-yd/SplashBox", sw, mid="splashbox", name="splashbox-launcher.bin", file="splashbox-launcher.bin")
+    rel_url = "https://api.github.com/repos/souten-yd/SplashBox/releases/latest"
+    rel = json.loads(files[rel_url])
+    base = "https://github.com/souten-yd/SplashBox/releases/download/v1.2.3"
+    rel["assets"].append({"name": "splashbox-cores3.bin", "browser_download_url": f"{base}/splashbox-cores3.bin",
+                          "digest": "sha256:" + hashlib.sha256(standalone).hexdigest()})
+    files[rel_url], files[f"{base}/splashbox-cores3.bin"] = json.dumps(rel).encode(), standalone
+    fake_github["files"] = files
+    got = admin_client.post("/api/v1/companion/apps/splashbox/import", headers=h)
+    assert got.status_code == 200 and set(got.json()["boards"]) == {"stopwatch"}
+    assert not (folder / "splashbox-cores3.bin").exists()
+
+
+def test_apps_per_board_mismatch_registers_nothing(admin_client, fake_github, fw_dir):
+    """機種のどれか 1 つでも sha256 が合わなければ、どの機種も登録しない（片方だけ新しい版になるのを防ぐ）。
+    manifest が名指しした機種の bin が Release に無いときも取り込まない。
+    根拠: 2026-12-06 機種ごとの取り込みを足したとき、照合の甘さで StopWatch 用だけ更新されると版が機種でずれるため。"""
+    h = CSRF_HEADERS
+    from app.companion import firmware
+
+    sw, s3 = _image(300_000), _image(320_000)
+    fake_github["files"] = _board_release("souten-yd/ChaosWatch", sw, s3, s3_sha="a" * 64)
+    assert admin_client.post("/api/v1/companion/apps/chaoswatch/import", headers=h).status_code == 422
+    assert firmware.info("chaoswatch") is None and firmware.info("chaoswatch", "cores3") is None
+    files = _board_release("souten-yd/ChaosWatch", sw, s3)
+    files = {k: v for k, v in files.items() if not k.endswith("chaoswatch-cores3-launcher.bin")}
+    rel_url = "https://api.github.com/repos/souten-yd/ChaosWatch/releases/latest"
+    rel = json.loads(files[rel_url])
+    rel["assets"] = [a for a in rel["assets"] if a["name"] != "chaoswatch-cores3-launcher.bin"]
+    files[rel_url] = json.dumps(rel).encode()
+    fake_github["files"] = files
+    assert admin_client.post("/api/v1/companion/apps/chaoswatch/import", headers=h).status_code == 422
+    assert firmware.info("chaoswatch") is None
+    # manifest の boards の名前も検査する
+    fake_github["files"] = _board_release("souten-yd/ChaosWatch", sw, s3, s3_name="../evil.bin")
+    assert admin_client.post("/api/v1/companion/apps/chaoswatch/import", headers=h).status_code == 422
+    # 機種の名前も置き場の表で検査する（PUT の board）
+    assert admin_client.put("/api/v1/companion/firmware?version=0.1.0&kind=chaoswatch&board=nope", content=_image(),
+                            headers=h).status_code == 422
+    assert admin_client.put("/api/v1/companion/firmware?version=0.1.0&kind=chaoswatch&board=cores3", content=_image(),
+                            headers=h).status_code == 200
+    assert firmware.info("chaoswatch", "cores3")["board"] == "cores3" and firmware.info("chaoswatch") is None
+
+
 def test_apps_table_matches_firmware_stems():
     """目録の表（apps.APPS）のアプリは、置き場の表（firmware.STEMS）にも必ずある。
     根拠: 2026-12-06、APPS にだけ splashbox を足すと firmware.info が 422 を出し、機器の目録（/device/apps）全体が取れなくなった。"""
