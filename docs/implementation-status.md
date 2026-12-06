@@ -11,6 +11,13 @@
 - 利用者「何度も登録失敗してるから取り消し済みの表示がいっぱい出てる。消したい」: `GET /companion/devices` は取り消した機器を既定で出さない（行は監査のため残す。`include_revoked=true` で全部）。
 - USB 登録の失敗の言葉: reason 15/202/204 を「パスワードが違います」と言い切らない。StopWatch ではパスワードが一致していても 15 が出た（同名の AP・弱い電波の疑い）。ランチャー（M5BootLoader #8）が返す同名の AP の数・電波の強さで言い分ける。
 - 試験: test_companion.py・test_companion_usb.py。
+## 2026-12-06 USB 登録の Wi-Fi の失敗を「パスワード違い」と言い切らない（fix/companion-usb-wifi-explain）
+
+- 不具合: StopWatch は `prov test` が `status 6・reason 15` を返し、画面に「Wi-Fi のパスワードが違います」と出た。調べると、機器に入っていたパスワード・利用者が入れ直したパスワード・前日（12-05）につながっていたときのパスワードはどれも同じ値だった（値は出さず、同じかどうかだけを比べた）。reason 15 は鍵の交換の時間切れで、同じ名前の別の AP や弱い電波でも出る。
+- 直し: `companion/usb.py` の `_explain_wifi`。ランチャー（M5BootLoader #8）が失敗のときに返す `aps`（同名の AP の数）・`rssi`（最も強い電波）・`channel`・`auth` で言葉を分ける: 同名の AP が複数／電波が弱い（-80 dBm より下）／WPA3 だけ／202 はパスワード違い／それ以外は「パスワード・電波・同名の別の Wi-Fi のどれか」と確かめることを並べる。`aps` を返さない古いランチャーでも 15 は言い切らない。
+- 試験: `backend/tests/test_companion_usb.py`（API を通して 15 を言い切らないこと・`_explain` の言葉を 7 通り）。
+- 機器の側: コンパニオン 0.5.6（ControlDeckWatchCompanion #15）は全チャンネルを調べて最も強い同名の AP へつなぎ、ランチャー入りでは Wi-Fi を書かない（正本はランチャーの cdwifi）。ランチャーの `wifi scan`（M5BootLoader #7）。
+- 未検証: 実機で利用者が登録した後の言葉（司令塔が StopWatch のランチャーを #8 の版で書き直し、利用者の登録待ち）。
 
 ## 2026-12-06 M5 の機器を USB でつないで登録（feat/m5-usb-provision）
 
