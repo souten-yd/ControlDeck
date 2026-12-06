@@ -22,6 +22,7 @@ import termios
 import time
 import fcntl
 import struct
+import threading
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -35,6 +36,7 @@ _TIOCMGET = getattr(termios, "TIOCMGET", 0x5415)
 _TIOCMSET = getattr(termios, "TIOCMSET", 0x5418)
 _TIOCM_DTR = getattr(termios, "TIOCM_DTR", 0x002)
 _TIOCM_RTS = getattr(termios, "TIOCM_RTS", 0x004)
+_busy = threading.Lock()   # 書き込みは 1 台ずつ（2 度押し・2 つの画面から同じ口を開かない）
 
 
 # ---------------------------------------------------------------- 預かった Wi-Fi
@@ -237,6 +239,15 @@ def provision(port: str, name: str, key: str) -> dict:
         raise HTTPException(status_code=404, detail="その USB の機器が見つかりません")
     if found[port].busy:
         raise HTTPException(status_code=409, detail="その USB の口は別のプログラムが使っています")
+    if not _busy.acquire(blocking=False):
+        raise HTTPException(status_code=409, detail="ほかの機器へ書き込み中です。終わってから押してください")
+    try:
+        return _provision(port, name, key, ssid, password, url)
+    finally:
+        _busy.release()
+
+
+def _provision(port: str, name: str, key: str, ssid: str, password: str, url: str) -> dict:
     ser = Serial(port)
     try:
         ver = _launcher(ser)
