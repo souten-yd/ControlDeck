@@ -175,6 +175,8 @@ def test_news_speech_returns_pcm_chunks(admin_client, key, hub, monkeypatch):
     r = _get(admin_client, key, "/news/101/speech?n=0")
     assert r.status_code == 200 and r.content == b"\x01\x00" * 50 and r.headers["x-sample-rate"] == "24000" and int(r.headers["x-chunks"]) >= 1
     assert "llama.cpp" in spoken[0]
+    from urllib.parse import unquote
+    assert unquote(r.headers["x-chunk-text"]) == " ".join(spoken[0].split()) and r.headers["x-chunk-text"].isascii()  # 字幕は読み上げた区切りと同じ文字
     assert _get(admin_client, key, f"/news/101/speech?n={r.headers['x-chunks']}").status_code == 404
     # 一覧に無い記事は Noesis から 1 件読む
     r2 = _get(admin_client, key, "/news/301/speech")

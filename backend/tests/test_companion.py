@@ -182,6 +182,8 @@ def test_talk_runs_asr_assistant_and_returns_speech_chunks(admin_client, fake_pi
     assert body["said"] == "今日の予定は" and "予定は" in body["reply"] and body["chunks"] >= 1 and body["speech"]
     pcm = admin_client.get(f"/api/v1/companion/device/turns/{body['turn']}/speech/0", headers=_auth(key))
     assert pcm.status_code == 200 and pcm.headers["x-sample-rate"] == "24000" and len(pcm.content) == 200
+    from urllib.parse import unquote
+    assert unquote(pcm.headers["x-chunk-text"]) and unquote(pcm.headers["x-chunk-text"]) in body["reply"].replace(" ", "")  # 字幕は読み上げる区切りと同じ文字
     assert admin_client.get(f"/api/v1/companion/device/turns/{body['turn']}/speech/99", headers=_auth(key)).status_code == 404
     hist = admin_client.get("/api/v1/companion/device/history", headers=_auth(key)).json()["messages"]
     assert [m["role"] for m in hist[-2:]] == ["user", "assistant"]

@@ -312,7 +312,7 @@ async def device_result(ctx: service.DeviceContext = Depends(service.current_dev
 async def device_speech(turn_id: str, index: int, ctx: service.DeviceContext = Depends(service.current_device)):
     pcm = await talk.speech_chunk(ctx.device.id, turn_id, index)
     return Response(content=pcm, media_type="application/octet-stream",
-                    headers={"Cache-Control": "no-store", "X-Sample-Rate": str(talk.SPEECH_RATE), "X-Sample-Format": "s16le-mono"})
+                    headers={"Cache-Control": "no-store", "X-Chunk-Text": talk.chunk_caption(talk.turn_chunk_text(turn_id, index)), "X-Sample-Rate": str(talk.SPEECH_RATE), "X-Sample-Format": "s16le-mono"})
 
 
 @router.get("/device/history")
@@ -548,7 +548,7 @@ async def device_news_speech(article_id: int, n: int = 0, ctx: service.DeviceCon
         raise HTTPException(status_code=404, detail="読み上げる文がありません")
     pcm = await talk.synthesize_pcm(pieces[n], ctx.device.id)
     return Response(content=pcm, media_type="application/octet-stream",
-                    headers={"Cache-Control": "no-store", "X-Chunks": str(len(pieces)), "X-Sample-Rate": str(talk.SPEECH_RATE), "X-Sample-Format": "s16le-mono"})
+                    headers={"Cache-Control": "no-store", "X-Chunks": str(len(pieces)), "X-Chunk-Text": talk.chunk_caption(pieces[n]), "X-Sample-Rate": str(talk.SPEECH_RATE), "X-Sample-Format": "s16le-mono"})
 
 
 @router.get("/device/kgmap")
