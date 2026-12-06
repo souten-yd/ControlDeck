@@ -50,6 +50,10 @@
 
 ## 進捗
 - 段 1（資料の渡し方）: 実装（`research_context.py`・設定 `dr_context`・環境変数 `CD_DR_CONTEXT=0/1`）。XX: 実装（`research_source_quality.py`・`research_links.py`・`external_search.unpaywall_pdf`・設定 `dr_search`・`CD_DR_SEARCH`）。外への通信（Unpaywall・HEAD）は route_map の ext-research-search に記載。
+- 段 2b（引用のたどり・2026-12-06 実装・既定 切）: `research_snowball.py`・設定 `dr_snowball`・環境変数 `CD_DR_SNOWBALL=0/1`・run.py の `--modes snowball`（`snowball_mode=True`）。出典: Imozuru（MaryCache・MIT）の考え方のみ（コードは写さない）。設計と判断: `~/ControlDeck-評価/DeepResearch-物差し/2026-12-06-Imozuru-分析.md` §4。
+  段 2 の検索の後・本文取得の前（各ラウンド）。DOI つきの学術の上位資料（質×関連の上位 5 件）から OpenAlex（`external_search.openalex_links`・既存の `_client`＝egress 検査つき）で後方（参考文献）・前方（被引用）を被引用数の多い順に各 10 件（1 ホップ）。既知（URL・DOI・題名）を除き、`research_relevance.rank` の関連判定を必ず通す（起点の資料と一緒に正規化し、関連 0.3 未満は捨てる）。上位 6 件だけ加える（LLM は増えない）。
+  動かす条件: `dr_snowball` が入、かつ（学術の問いで学術系が有効、または DOI つきの資料がある）。守る資料・秘密の会話・外部調査の禁止では常に切（`skipped_reason: protected`）。飽和: 2 回目以降の実行で候補のうち既知の割合が 0.7 以上なら加えず、以後実行しない。OpenAlex が全滅したら以後実行しない（調査は続く）。
+  記録: `research.snowball` = {ran, runs, added, backward, forward, saturated, skipped_reason, overlap, relevance_method}。progress 段名は `snowball`・`snowball_done`。物差しでの測定は未了（分析の §4 の合格条件: 学術の問い 4 問以上・点 +0.05・C.Acc 不変・秒 +20% 以内。段 2 の測定が先）。
 - 段 3（書き方）: 実装（`research_writing.py`・設定 `dr_writing`・`CD_DR_WRITING`）。表のセルは主張の照合（fact_sentences）の対象外なので、セルの数値は「資料なし」の規則と段 4 の引用の段で扱う。
 - 段 4（引用）: 実装（`research_citation_stage.py`・設定 `dr_citation`・`CD_DR_CITATION`・既定 切）。照合の後・根拠の無い数値を外す前に走る。
   (a) 支持されない（not_found・contradicted。LLM の判定だけ）主張は、まだ照合していない別の出典（語の重なりの上位 3 件・最大 12 主張）を LLM で照合し、supported なら引用を付け直す（判定も更新するので数値は外されない）。

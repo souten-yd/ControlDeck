@@ -10,6 +10,7 @@
 
 - 根拠: ~/ControlDeck-評価/DeepResearch-物差し/2026-12-06-調査-有用性と改善策.md。どの段も既定は切のまま。詳細は docs/PLAN-deepresearch-product-level.md の各段の「2026-12-06 の直し」。
 - 段 2: 学術系は学術の問いだけ・出典の並びを質×関連（reranker→埋め込み→語）・検索語の重複を除く（`research_relevance.py`）。
+- 段 2b（既定 切）: 引用のたどり（後方・前方の snowballing）と飽和の判定（`research_snowball.py`・設定 `dr_snowball`・`--modes snowball`）。出典: Imozuru の考え方（MIT）。OpenAlex は模擬の試験のみ（test_research_snowball.py）。未確認: 実際の OpenAlex 応答での動作・物差しでの効果。
 - 段 4: 本文への「（根拠は確認できていません）」挿入をやめ、根拠なしの主張は検証の結果の別の一覧へ（付け直しだけ残す）。書く段で出典番号を持たせる規則。要約の途切れ（Q12）を直す。
 - 段 1: メモに条件・元の塊・上限拡大・止め条件「新しいメモが 2 周なし」。`dr_chunks_only`（run.py の `--modes context,chunks_only`）で「塊のみ」と「塊＋メモ」を測り分ける。
 - 段 5: 規模の表を「読む深さ」へ・coverage の自己採点を止め条件から外す。
