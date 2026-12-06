@@ -489,6 +489,18 @@ def _start(entry: dict, index: int) -> asyncio.Task | None:
     return task
 
 
+def chunk_caption(text: str) -> str:
+    """区切りの文字を HTTP ヘッダ X-Chunk-Text の値（UTF-8 のパーセント符号化）にする。機器が読み上げと同じ文字を字幕に出す。"""
+    from urllib.parse import quote
+
+    return quote(" ".join(text.split()), safe="")
+
+
+def turn_chunk_text(turn_id: str, index: int) -> str:
+    entry = _turns.get(turn_id)
+    return entry["chunks"][index] if entry and 0 <= index < len(entry["chunks"]) else ""
+
+
 async def speech_chunk(device_id: str, turn_id: str, index: int) -> bytes:
     entry = _turns.get(turn_id)
     if entry is None or entry["device"] != device_id:
