@@ -47,9 +47,14 @@ def create_pairing_code(request: Request, user: User = Depends(require_permissio
 
 
 @router.get("/devices")
-def list_devices(user: User = Depends(require_permission("workflows.run")), db: Session = Depends(get_db)):
-    rows = db.execute(select(CompanionDevice).where(CompanionDevice.user_id == user.id)
-                      .order_by(CompanionDevice.created_at.desc())).scalars().all()
+def list_devices(include_revoked: bool = False, user: User = Depends(require_permission("workflows.run")),
+                 db: Session = Depends(get_db)):
+    # 取り消した機器は既定で出さない（USB 登録を何度か試すと取り消し済みの行が並ぶ・2026-12-06 利用者「消したい」）。
+    # 行は監査のために残す。include_revoked=true で全部
+    query = select(CompanionDevice).where(CompanionDevice.user_id == user.id)
+    if not include_revoked:
+        query = query.where(CompanionDevice.revoked_at.is_(None))
+    rows = db.execute(query.order_by(CompanionDevice.created_at.desc())).scalars().all()
     return {"devices": [service.device_out(d) for d in rows]}
 
 

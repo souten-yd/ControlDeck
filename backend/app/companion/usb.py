@@ -278,10 +278,19 @@ def _explain(test: dict) -> str:
     stage = test.get("stage")
     if stage == "wifi":
         status = test.get("status")
-        reason = test.get("reason")   # esp-idf の wifi_err_reason_t（2026-12-06 の実機: パスワード違いで 15）
+        reason = test.get("reason")   # esp-idf の wifi_err_reason_t
+        aps, rssi = test.get("aps"), test.get("rssi")
+        around = ""
+        if isinstance(aps, int) and aps > 0:
+            around = f"（同じ名前の Wi-Fi {aps} 台・いちばん強い電波 {rssi} dBm）"
         if reason in (15, 202, 204):
-            return "Wi-Fi のパスワードが違います（鍵の交換に失敗しました）"
-        if reason == 201 or status == 1:
+            # 15 はパスワード違いだけでなく、同じ名前の別の Wi-Fi・弱い電波でも出る（2026-12-06 StopWatch: パスワードは一致していた）
+            if isinstance(aps, int) and aps > 1:
+                return "鍵の交換に失敗しました。同じ名前の Wi-Fi が複数あります" + around + "。パスワードか、つなぐ先を確かめてください"
+            if isinstance(rssi, int) and rssi and rssi < -75:
+                return "鍵の交換に失敗しました。電波が弱いようです" + around + "。機器を Wi-Fi の近くに置いてください"
+            return "鍵の交換に失敗しました" + around + "。パスワード違い・電波の弱さ・同じ名前の別の Wi-Fi のどれかです"
+        if reason == 201 or status == 1 or aps == 0:
             return "Wi-Fi が見つかりません（名前の誤りか、5GHz だけの Wi-Fi。機器は 2.4GHz だけ）"
         if status in (4, 6):
             return "Wi-Fi のパスワードが違う可能性があります"

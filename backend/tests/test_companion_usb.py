@@ -144,10 +144,10 @@ def test_wifi_failure_is_explained(admin_client, monkeypatch):
     assert r.status_code == 200 and "2.4GHz" in r.json()["message"]
 
 
-def test_wrong_password_is_named_from_the_disconnect_reason(admin_client, monkeypatch):
-    """実機の StopWatch（2026-12-06）: パスワード違いは status 6・reason 15 で返る。理由で「パスワード」と言い当てる。"""
+def test_handshake_timeout_is_not_called_a_wrong_password(admin_client, monkeypatch):
+    """実機の StopWatch（2026-12-06）: reason 15 はパスワードが一致していても出た（同名の AP・弱い電波）。言い切らず、周りの様子を添える。"""
     _save_wifi(admin_client)
-    fake = FakeLauncher(test_reply={"ok": 0, "stage": "wifi", "status": 6, "reason": 15})
+    fake = FakeLauncher(test_reply={"ok": 0, "stage": "wifi", "status": 6, "reason": 15, "aps": 2, "rssi": -80, "channel": 6, "auth": 3})
     monkeypatch.setattr(usb, "list_ports", lambda: [usb.Port("/dev/ttyACM7", "AA:BB", False)])
     real_serial = usb.Serial
     monkeypatch.setattr(usb, "Serial", lambda path: real_serial(fake.path))
@@ -155,7 +155,8 @@ def test_wrong_password_is_named_from_the_disconnect_reason(admin_client, monkey
         r = admin_client.post("/api/v1/companion/usb/provision", headers=CSRF_HEADERS, json={"port": "/dev/ttyACM7"})
     finally:
         fake.close()
-    assert "パスワードが違います" in r.json()["message"]
+    msg = r.json()["message"]
+    assert "鍵の交換に失敗" in msg and "同じ名前の Wi-Fi が複数" in msg and "-80" in msg and "パスワードが違います" not in msg
 
 
 def test_busy_port_and_non_launcher_are_refused_and_key_revoked(admin_client, monkeypatch):

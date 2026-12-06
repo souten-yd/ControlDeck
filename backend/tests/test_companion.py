@@ -165,7 +165,10 @@ def test_revoked_and_expired_keys_are_refused(admin_client):
     assert r.status_code == 204
     assert admin_client.get("/api/v1/companion/device/status", headers=_auth(key)).status_code == 401
     states = {d["id"]: d["state"] for d in admin_client.get("/api/v1/companion/devices").json()["devices"]}
-    assert states[paired["device_id"]] == "revoked" and states[expired["device_id"]] == "expired"
+    # 取り消した機器は既定の一覧に出さない（行は残り、include_revoked で読める）。期限切れは出す
+    assert paired["device_id"] not in states and states[expired["device_id"]] == "expired"
+    states = {d["id"]: d["state"] for d in admin_client.get("/api/v1/companion/devices?include_revoked=true").json()["devices"]}
+    assert states[paired["device_id"]] == "revoked"
     with SessionLocal() as db:
         assert "companion.revoke" in [a.action for a in db.execute(select(AuditLog)).scalars()]
 

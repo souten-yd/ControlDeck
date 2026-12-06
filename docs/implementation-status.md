@@ -1,5 +1,11 @@
 # 実装状況
 
+## 2026-12-06 コンパニオン: 取り消し済みを一覧に出さない・鍵の交換の失敗を言い切らない（feat/companion-hide-revoked）
+
+- 利用者「何度も登録失敗してるから取り消し済みの表示がいっぱい出てる。消したい」: `GET /companion/devices` は取り消した機器を既定で出さない（行は監査のため残す。`include_revoked=true` で全部）。
+- USB 登録の失敗の言葉: reason 15/202/204 を「パスワードが違います」と言い切らない。StopWatch ではパスワードが一致していても 15 が出た（同名の AP・弱い電波の疑い）。ランチャー（M5BootLoader #8）が返す同名の AP の数・電波の強さで言い分ける。
+- 試験: test_companion.py・test_companion_usb.py。
+
 ## 2026-12-06 M5 の機器を USB でつないで登録（feat/m5-usb-provision）
 
 - 利用者の依頼: 「M5 ランチャーは、わざわざ設定したり Wi-Fi 設定するのめんどい。ControlDeck に登録したら Wi-Fi でダウンロードできるのであればそっちを」。家の Wi-Fi は ControlDeck に預けてよい（同日の回答）。
