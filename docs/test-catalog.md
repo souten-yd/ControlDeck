@@ -3,8 +3,8 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 432 ファイル、4809 テスト（目的の未記入 7 ファイル）
-- E2E: 203 spec、517 テスト
+- backend: 433 ファイル、4816 テスト（目的の未記入 7 ファイル）
+- E2E: 204 spec、518 テスト
 
 ## backend（backend/tests）
 
@@ -1534,6 +1534,18 @@
 - `test_kgmap_hides_nonpublic_center`
 - `test_news_speech_returns_pcm_chunks`
 - `test_render_handles_long_japanese_names_and_zero_neighbors`
+
+### backend/tests/test_companion_usb.py
+
+目的: USB でつないだ M5 の機器への設定の書き込み: app/companion/usb.py と /companion/usb*。 目的: - 家の Wi-Fi は 1 回だけ預かる。パスワードは暗号化してファイルに置き（平文で残さない・0600）、API は返さない。 - 書き込み: 番号なしで鍵を作り、ランチャーへ `prov {json}` で Wi-Fi・住所・鍵を送り、`prov test` の結果を利用者の言葉で返す。 - 守り: ランチャーが答えない機器・別のプログラムが開いている口には書かない。書けなかったら作った鍵は取り消す。管理者だけ。 評価: 擬似端末（pty）でランチャーの返事をまねて API を通す。実機（StopWatch・CoreS3）は PR に記録。 対象: route:companion-usb-provision, file:backend/app/companion/usb.py 根拠: 2026-12-06 利用者「M5 ランチャーは、わざわざ設定したり Wi-Fi 設定するのめんどい。ControlDeck に登録したら Wi-Fi で ダウンロードできるのであればそっちをやりたい」。Wi-Fi は ControlDeck に預けてよい（同日の回答）。
+
+- `test_wifi_is_encrypted_and_never_returned`
+- `test_unknown_port_is_refused` — 一覧（/sys で Espressif と分かった口）に無い口には書かない。
+- `test_provision_end_to_end`
+- `test_wifi_failure_is_explained`
+- `test_wrong_password_is_named_from_the_disconnect_reason` — 実機の StopWatch（2026-12-06）: パスワード違いは status 6・reason 15 で返る。理由で「パスワード」と言い当てる。
+- `test_busy_port_and_non_launcher_are_refused_and_key_revoked`
+- `test_provision_requires_saved_wifi_and_admin`
 
 ### backend/tests/test_companion_voice.py
 
@@ -7409,6 +7421,12 @@
 
 - picks the LLM per companion device without overflow
 
+### frontend/e2e/companion-usb.spec.ts
+
+目的: 目的: 設定 › アカウント › コンパニオン機器の「USB でつないで登録」で、家の Wi-Fi を預け（パスワードは画面へ戻らない）、 USB の機器を選んで登録し、結果（つながった／パスワード違い）が読める。使用中の口は押せない。PC 幅と 320px・ライトとダークで崩れない。 評価: /companion/usb・/usb/wifi・/usb/provision は模擬（実機の USB は触らない。実機は PR に記録）。保存の本文にパスワードが入り、 空のときは送らないこと、使用中の口のボタンが無効なこと、横にはみ出さないことを確かめる。 対象: route:companion-usb-provision, file:frontend/src/features/settings/CompanionSettings.tsx, file:frontend/e2e/companion-usb.spec.ts
+
+- registers a USB device with the saved Wi-Fi
+
 ### frontend/e2e/companion-voice.spec.ts
 
 目的: 目的: 設定 › アカウント › コンパニオン機器の行で、その機器だけの「読み上げの声」と速さを選べ、試聴できる。PC 幅と 320px で崩れない。 評価: 実在の機器（API で組み付け）の行に声・速さの選択と試聴ボタンが出て、選ぶと PUT /companion/devices/{id}/voice に声・速さが飛び、 試聴は既存の POST /speech/tts へ選んだ声・速さで飛ぶ。横にはみ出さない。一覧・保存・合成は模擬（本番の TTS は呼ばない）。 対象: route:ui-api-companion, file:frontend/src/features/settings/CompanionSettings.tsx, file:frontend/e2e/companion-voice.spec.ts
@@ -8513,7 +8531,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 635・試験 5326・目的の未記入 2（ラベル無しの従来の説明 186・対象を書いていない 414）
+- 試験ファイル 637・試験 5334・目的の未記入 2（ラベル無しの従来の説明 187・対象を書いていない 414）
 - 対象が消えた試験（統廃合の候補）: 34 件
 
   - `backend/tests/test_commander_team_defaults.py`: `api:PUT /commander/settings/team-default-values`（api の一覧に無い（消えた・改名した））
@@ -8561,9 +8579,9 @@
 | `app-studio` | 4 | 1 |
 | `apps` | 8 | 5 |
 | `assistant` | 6 | 45 |
-| `auth-access` | 16 | 51 |
+| `auth-access` | 16 | 52 |
 | `board` | 0 | 4 |
-| `companion` | 0 | 5 |
+| `companion` | 0 | 6 |
 | `diagnostics` | 3 | 13 |
 | `features-registry` | 10 | 19 |
 | `files` | 2 | 6 |
@@ -8582,7 +8600,7 @@
 | `project-lab` | 5 | 16 |
 | `remote` | 2 | 3 |
 | `route-map` | 0 | 1 |
-| `self-update` | 4 | 101 |
+| `self-update` | 4 | 102 |
 | `settings` | 2 | 15 |
 | `shell` | 3 | 1 |
 | `skills` | 1 | 8 |

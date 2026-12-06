@@ -1,0 +1,188 @@
+"""USB でつないだ M5 の機器への設定の書き込み: app/companion/usb.py と /companion/usb*。
+
+目的:
+- 家の Wi-Fi は 1 回だけ預かる。パスワードは暗号化してファイルに置き（平文で残さない・0600）、API は返さない。
+- 書き込み: 番号なしで鍵を作り、ランチャーへ `prov {json}` で Wi-Fi・住所・鍵を送り、`prov test` の結果を利用者の言葉で返す。
+- 守り: ランチャーが答えない機器・別のプログラムが開いている口には書かない。書けなかったら作った鍵は取り消す。管理者だけ。
+評価: 擬似端末（pty）でランチャーの返事をまねて API を通す。実機（StopWatch・CoreS3）は PR に記録。
+対象: route:companion-usb-provision, file:backend/app/companion/usb.py
+根拠: 2026-12-06 利用者「M5 ランチャーは、わざわざ設定したり Wi-Fi 設定するのめんどい。ControlDeck に登録したら Wi-Fi で
+ダウンロードできるのであればそっちをやりたい」。Wi-Fi は ControlDeck に預けてよい（同日の回答）。
+"""
+from __future__ import annotations
+
+import json
+import os
+import stat
+import threading
+
+import pytest
+from sqlalchemy import select
+
+from app.companion import usb
+from app.config import data_dir
+from app.database import SessionLocal
+from app.models import CompanionDevice
+from tests.conftest import CSRF_HEADERS
+
+
+class FakeLauncher:
+    """擬似端末の向こうでランチャーの返事をまねる。"""
+
+    def __init__(self, test_reply: dict | None = None, launcher: bool = True) -> None:
+        self.master, slave = os.openpty()
+        self.path = os.ttyname(slave)
+        self._slave = slave
+        self.got: list[str] = []
+        self.test_reply = test_reply or {"ok": 1, "ip": "10.0.0.9", "rssi": -50, "apps": 3}
+        self.launcher = launcher
+        self._stop = False
+        self.thread = threading.Thread(target=self._run, daemon=True)
+        self.thread.start()
+
+    def _run(self) -> None:
+        buf = b""
+        while not self._stop:
+            try:
+                chunk = os.read(self.master, 4096)
+            except OSError:
+                return
+            buf += chunk
+            while b"\n" in buf:
+                line, buf = buf.split(b"\n", 1)
+                text = line.decode().strip()
+                self.got.append(text)
+                if not self.launcher:
+                    continue
+                if text == "ver":
+                    reply = "launcher 0.3.1 reset=usb heap=1 psram=2"
+                elif text.startswith("prov {"):
+                    body = json.loads(text[5:])
+                    reply = json.dumps({"ok": 1, "ssid": body["ssid"], "url": body["url"], "key": 1, "name": body["name"]})
+                elif text == "prov test":
+                    reply = json.dumps(self.test_reply)
+                else:
+                    continue
+                os.write(self.master, (reply + "\r\n").encode())
+
+    def close(self) -> None:
+        self._stop = True
+        os.close(self.master)
+        os.close(self._slave)
+
+
+@pytest.fixture(autouse=True)
+def _clean():
+    path = data_dir() / "companion" / "usb-wifi.json"
+    path.unlink(missing_ok=True)
+    yield
+    path.unlink(missing_ok=True)
+    with SessionLocal() as db:
+        for row in db.execute(select(CompanionDevice)).scalars():
+            db.delete(row)
+        db.commit()
+
+
+def _save_wifi(admin_client, password="secret-pass-1"):
+    r = admin_client.put("/api/v1/companion/usb/wifi", headers=CSRF_HEADERS,
+                         json={"ssid": "home", "password": password, "url": "http://10.0.0.2:8765/"})
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+def test_wifi_is_encrypted_and_never_returned(admin_client):
+    out = _save_wifi(admin_client)
+    assert out == {"ssid": "home", "url": "http://10.0.0.2:8765", "has_pass": True}
+    path = data_dir() / "companion" / "usb-wifi.json"
+    assert "secret-pass-1" not in path.read_text()
+    assert stat.S_IMODE(path.stat().st_mode) == 0o600
+    status = admin_client.get("/api/v1/companion/usb").json()
+    assert "secret-pass-1" not in json.dumps(status)
+    # password を省くと今の値のまま
+    admin_client.put("/api/v1/companion/usb/wifi", headers=CSRF_HEADERS, json={"ssid": "home2", "url": "http://10.0.0.2:8765"})
+    assert usb._wifi_secret()[:2] == ("home2", "secret-pass-1")
+
+
+def test_unknown_port_is_refused(admin_client, monkeypatch):
+    """一覧（/sys で Espressif と分かった口）に無い口には書かない。"""
+    _save_wifi(admin_client)
+    monkeypatch.setattr(usb, "list_ports", lambda: [usb.Port("/dev/ttyACM7", "AA:BB", False)])
+    r = admin_client.post("/api/v1/companion/usb/provision", headers=CSRF_HEADERS, json={"port": "/dev/ttyACM0"})
+    assert r.status_code == 404
+
+
+def test_provision_end_to_end(admin_client, monkeypatch):
+    _save_wifi(admin_client)
+    fake = FakeLauncher()
+    monkeypatch.setattr(usb, "list_ports", lambda: [usb.Port("/dev/ttyACM7", "AA:BB", False)])
+    real_serial = usb.Serial
+    monkeypatch.setattr(usb, "Serial", lambda path: real_serial(fake.path))
+    try:
+        r = admin_client.post("/api/v1/companion/usb/provision", headers=CSRF_HEADERS, json={"port": "/dev/ttyACM7", "name": "時計"})
+    finally:
+        fake.close()
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["test"]["ok"] == 1 and "つながりました" in body["message"]
+    assert body["device"]["state"] == "active" and body["device"]["name"] == "時計"
+    sent = json.loads(next(x for x in fake.got if x.startswith("prov {"))[5:])
+    assert sent["ssid"] == "home" and sent["pass"] == "secret-pass-1" and sent["url"] == "http://10.0.0.2:8765"
+    assert sent["key"].startswith("cdk_")
+    assert "cdk_" not in json.dumps(body) and "secret-pass-1" not in json.dumps(body)
+
+
+def test_wifi_failure_is_explained(admin_client, monkeypatch):
+    _save_wifi(admin_client)
+    fake = FakeLauncher(test_reply={"ok": 0, "stage": "wifi", "status": 1})
+    monkeypatch.setattr(usb, "list_ports", lambda: [usb.Port("/dev/ttyACM7", "AA:BB", False)])
+    real_serial = usb.Serial
+    monkeypatch.setattr(usb, "Serial", lambda path: real_serial(fake.path))
+    try:
+        r = admin_client.post("/api/v1/companion/usb/provision", headers=CSRF_HEADERS, json={"port": "/dev/ttyACM7"})
+    finally:
+        fake.close()
+    assert r.status_code == 200 and "2.4GHz" in r.json()["message"]
+
+
+def test_wrong_password_is_named_from_the_disconnect_reason(admin_client, monkeypatch):
+    """実機の StopWatch（2026-12-06）: パスワード違いは status 6・reason 15 で返る。理由で「パスワード」と言い当てる。"""
+    _save_wifi(admin_client)
+    fake = FakeLauncher(test_reply={"ok": 0, "stage": "wifi", "status": 6, "reason": 15})
+    monkeypatch.setattr(usb, "list_ports", lambda: [usb.Port("/dev/ttyACM7", "AA:BB", False)])
+    real_serial = usb.Serial
+    monkeypatch.setattr(usb, "Serial", lambda path: real_serial(fake.path))
+    try:
+        r = admin_client.post("/api/v1/companion/usb/provision", headers=CSRF_HEADERS, json={"port": "/dev/ttyACM7"})
+    finally:
+        fake.close()
+    assert "パスワードが違います" in r.json()["message"]
+
+
+def test_busy_port_and_non_launcher_are_refused_and_key_revoked(admin_client, monkeypatch):
+    _save_wifi(admin_client)
+    monkeypatch.setattr(usb, "list_ports", lambda: [usb.Port("/dev/ttyACM7", "AA:BB", True)])
+    r = admin_client.post("/api/v1/companion/usb/provision", headers=CSRF_HEADERS, json={"port": "/dev/ttyACM7"})
+    assert r.status_code == 409
+
+    fake = FakeLauncher(launcher=False)
+    monkeypatch.setattr(usb, "list_ports", lambda: [usb.Port("/dev/ttyACM7", "AA:BB", False)])
+    real_serial = usb.Serial
+    monkeypatch.setattr(usb, "Serial", lambda path: real_serial(fake.path))
+    monkeypatch.setattr(real_serial, "hard_reset", lambda self: None)
+    monkeypatch.setattr(real_serial, "quiet", lambda self, idle, limit: b"")
+    try:
+        r = admin_client.post("/api/v1/companion/usb/provision", headers=CSRF_HEADERS, json={"port": "/dev/ttyACM7"})
+    finally:
+        fake.close()
+    assert r.status_code == 422
+    with SessionLocal() as db:
+        states = [d.revoked_at is not None for d in db.execute(select(CompanionDevice)).scalars()]
+    assert states and all(states)   # 作った鍵は 2 つとも取り消し済み
+
+
+def test_provision_requires_saved_wifi_and_admin(admin_client, client, monkeypatch):
+    monkeypatch.setattr(usb, "list_ports", lambda: [usb.Port("/dev/ttyACM7", "AA:BB", False)])
+    r = admin_client.post("/api/v1/companion/usb/provision", headers=CSRF_HEADERS, json={"port": "/dev/ttyACM7"})
+    assert r.status_code == 409
+    r = admin_client.post("/api/v1/companion/usb/provision", headers=CSRF_HEADERS, json={"port": "/etc/passwd"})
+    assert r.status_code == 422

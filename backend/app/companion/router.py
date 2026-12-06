@@ -24,7 +24,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.audit import service as audit
-from app.companion import apps, diag, firmware, kgmap, llm, news, service, talk, voice
+from app.companion import apps, diag, firmware, kgmap, llm, news, service, talk, usb, voice
 from app.database import SessionLocal, get_db
 from app.models import CompanionDevice, User
 from app.security.deps import require_permission
@@ -58,6 +58,51 @@ def revoke_device(device_id: str, request: Request, user: User = Depends(require
                   db: Session = Depends(get_db)):
     service.revoke(db, user, device_id, request)
     return Response(status_code=204)
+
+
+class UsbWifiBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    ssid: str = Field(min_length=1, max_length=32)
+    password: str | None = Field(default=None, max_length=63)   # None = 今のまま
+    url: str = Field(min_length=8, max_length=200, pattern=r"^https?://")
+
+
+class UsbProvisionBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    port: str = Field(pattern=r"^/dev/ttyACM\d{1,3}$")
+    name: str = Field(default="StopWatch", min_length=1, max_length=32)
+
+
+@router.get("/usb")
+async def usb_status(request: Request, user: User = Depends(require_permission("settings.manage"))):
+    """USB でつながった M5 の機器と、預かった Wi-Fi（パスワードは返さない）。住所の候補はこの画面を開いた住所。"""
+    ports = await asyncio.to_thread(usb.list_ports)
+    return {"ports": [p.out() for p in ports], "wifi": usb.load_wifi(),
+            "url_hint": f"{request.url.scheme}://{request.url.netloc}"}
+
+
+@router.put("/usb/wifi")
+def usb_save_wifi(body: UsbWifiBody, request: Request, user: User = Depends(require_permission("settings.manage")),
+                  db: Session = Depends(get_db)):
+    out = usb.save_wifi(body.ssid, body.password, body.url)
+    audit.record(db, "companion.usb.wifi", user=user, resource_type="companion", request=request,
+                 metadata={"ssid": body.ssid, "url": body.url, "password_changed": body.password is not None})
+    return out
+
+
+@router.post("/usb/provision")
+async def usb_provision(body: UsbProvisionBody, request: Request,
+                        user: User = Depends(require_permission("settings.manage")), db: Session = Depends(get_db)):
+    """USB の機器へ Wi-Fi・住所・新しい鍵を書き込む。書けなかったら作った鍵は取り消す。"""
+    key, device = service.register_direct(db, user, body.name, "", request)
+    try:
+        result = await asyncio.to_thread(usb.provision, body.port, body.name, key)
+    except Exception:
+        service.revoke(db, user, device.id, request)
+        raise
+    audit.record(db, "companion.usb.provision", user=user, resource_type="companion", resource_id=device.id, request=request,
+                 metadata={"port": body.port, "launcher": result.get("launcher", ""), "ok": bool(result["test"].get("ok"))})
+    return {**result, "device": service.device_out(device)}
 
 
 @router.get("/firmware")

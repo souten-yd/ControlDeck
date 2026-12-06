@@ -113,17 +113,34 @@ def pair(db: Session, code: str, name: str, firmware: str, request: Request) -> 
     if user is None or not user.is_active or DEVICE_PERMISSION not in user_permissions(user):
         raise HTTPException(status_code=403, detail="この利用者は機器を使えません")
     row.used_at = _now()
+    key, device = _new_device(db, user, name, firmware, request)
+    audit.record(db, "companion.pair", user=user, resource_type="companion", resource_id=device.id, request=request,
+                 metadata={"name": device.name, "firmware": device.firmware})
+    return {"key": key, "device_id": device.id, "expires_at": device.expires_at.isoformat()}
+
+
+def register_direct(db: Session, user: User, name: str, firmware: str, request: Request | None = None) -> tuple[str, CompanionDevice]:
+    """番号を使わずに鍵を作る（持ち主が画面から、USB でつないだ機器へ直接書き込むとき）。台数の上限は番号のときと同じ。"""
+    active = db.execute(select(CompanionDevice).where(
+        CompanionDevice.user_id == user.id, CompanionDevice.revoked_at.is_(None))).scalars().all()
+    if len([d for d in active if _aware(d.expires_at) > _now()]) >= MAX_DEVICES_PER_USER:
+        raise HTTPException(status_code=409, detail=f"機器は {MAX_DEVICES_PER_USER} 台までです。使わない機器を取り消してください")
+    key, device = _new_device(db, user, name, firmware, request)
+    audit.record(db, "companion.pair", user=user, resource_type="companion", resource_id=device.id, request=request,
+                 metadata={"name": device.name, "firmware": device.firmware, "via": "usb"})
+    return key, device
+
+
+def _new_device(db: Session, user: User, name: str, firmware: str, request: Request | None) -> tuple[str, CompanionDevice]:
     key = KEY_PREFIX + secrets.token_urlsafe(32)
     now = _now()
     device = CompanionDevice(
         id=uuid.uuid4().hex, user_id=user.id, name=(name.strip() or "StopWatch")[:64], key_hash=_hash(key),
         created_at=now, expires_at=now + KEY_TTL, last_seen_at=now,
-        last_ip=(request.client.host if request.client else "")[:64], firmware=firmware[:32])
+        last_ip=(request.client.host if request and request.client else "")[:64], firmware=firmware[:32])
     db.add(device)
     db.commit()
-    audit.record(db, "companion.pair", user=user, resource_type="companion", resource_id=device.id, request=request,
-                 metadata={"name": device.name, "firmware": device.firmware})
-    return {"key": key, "device_id": device.id, "expires_at": device.expires_at.isoformat()}
+    return key, device
 
 
 def device_out(d: CompanionDevice) -> dict:
