@@ -260,6 +260,32 @@ def _prepare_dir(path: Path) -> Path:
     return path
 
 
+CODEX_STORE_LINE = 'cli_auth_credentials_store = "file"'
+
+
+def ensure_codex_file_store(directory: Path) -> None:
+    """Codex のアカウントのフォルダの config.toml に、ログインの保存先を file（そのフォルダの auth.json）と書く。
+
+    根拠: 公式の認証の文書は cli_auth_credentials_store を file・keyring・auto・ephemeral とし、
+    file は CODEX_HOME の auth.json、keyring・auto は OS の鍵束。保存先をアカウントのフォルダに固定して、
+    OS の鍵束・他の設定に左右されないようにする（鍵束の項目は CODEX_HOME のパスのハッシュごとだが、
+    アカウントのフォルダの外へ資格情報が出ないことを保証しておく）。auth.json には触れない。
+    既に利用者が書いた値があれば尊重する。
+    """
+    config = directory / "config.toml"
+    try:
+        text = config.read_text(encoding="utf-8") if config.exists() else ""
+    except OSError:
+        return
+    if re.search(r"^\s*cli_auth_credentials_store\s*=", text, re.M):
+        return
+    try:
+        config.write_text(CODEX_STORE_LINE + "\n" + text, encoding="utf-8")
+        os.chmod(config, 0o600)
+    except OSError:
+        pass
+
+
 def create_account(cli: CliDef, name: str) -> Path:
     """アカウントのフォルダを作る。中身は空（ログインは利用者が CLI の中で行う）。"""
     if name == DEFAULT_ACCOUNT:
@@ -275,6 +301,8 @@ def create_account(cli: CliDef, name: str) -> Path:
     for _var, target in cli.env_targets:
         if target != "dir":
             _prepare_dir(directory / target)
+    if cli.id == "codex":
+        ensure_codex_file_store(directory)
     return directory
 
 
@@ -419,7 +447,12 @@ def _login_pair(cli_id: str, account: str) -> tuple[str, str]:
         if cli_id == "claude":
             shown, ident = _claude_login(account)
         else:
-            shown, ident = _codex_login(account), ""   # Codex は鍵の入った auth.json を開かないので、同じアカウントの判定はしない
+            # Codex は鍵の入った auth.json を開かない。同じアカウントかは使用率の窓の「戻る時刻」の一致で疑う
+            # （同じアカウントなら 5 時間・週の窓の終わりが秒まで同じ。usage.codex_window_fingerprint）。
+            from app.commander import usage
+
+            shown = _codex_login(account)
+            ident = _identity_hash("codex-window", usage.codex_window_fingerprint(account))
     except (ValueError, KeyError):
         shown, ident = "", ""
     _login_cache[key] = (time.monotonic(), shown, ident)
@@ -578,6 +611,8 @@ def env_for(cli: CliDef, account: str) -> dict[str, str] | None:
     directory = account_dir(cli, validate_name(account))
     if not directory.is_dir():
         raise FileNotFoundError("アカウントが見つかりません")
+    if cli.id == "codex":
+        ensure_codex_file_store(directory)   # 既存のアカウントのフォルダにも（開くたびに確かめる）
     env: dict[str, str] = {}
     for var, target in cli.env_targets:
         target_dir = directory if target == "dir" else _prepare_dir(directory / target)

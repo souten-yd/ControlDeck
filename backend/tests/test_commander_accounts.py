@@ -426,3 +426,56 @@ def test_codex_auth_json_is_never_opened(monkeypatch, tmp_path):
     assert not rows["default"]["duplicate_login"] and rows["second"]["same_login_as"] == ""
     accounts.delete_account(codex, "second")
     accounts._login_cache.clear()
+
+
+# ---- 2026-12-07: Codex の別アカウントでログインしても同じアカウントになる件 --------------------------------
+
+def test_codex_account_dir_pins_file_store_and_keeps_user_value(tmp_path, monkeypatch):
+    """Codex のアカウントのフォルダは config.toml で保存先を file に固定する。利用者が書いた値は尊重し、auth.json は触らない。
+
+    根拠: 公式の認証の文書（cli_auth_credentials_store は file・keyring・auto・ephemeral。file は CODEX_HOME の
+    auth.json、keyring・auto は OS の鍵束）。アカウントごとの資格情報をそのフォルダの外へ出さないため。
+    """
+    codex = accounts.CLIS["codex"]
+    directory = accounts.create_account(codex, "store-probe")
+    text = (directory / "config.toml").read_text(encoding="utf-8")
+    assert 'cli_auth_credentials_store = "file"' in text
+    (directory / "auth.json").write_text("SECRET", encoding="utf-8")
+    (directory / "config.toml").write_text('cli_auth_credentials_store = "keyring"\n', encoding="utf-8")
+    accounts.env_for(codex, "store-probe")
+    assert (directory / "config.toml").read_text(encoding="utf-8") == 'cli_auth_credentials_store = "keyring"\n'
+    assert (directory / "auth.json").read_text(encoding="utf-8") == "SECRET"
+    # 既存のアカウント（config.toml が無い）も開くときに固定される
+    (directory / "config.toml").unlink()
+    accounts.env_for(codex, "store-probe")
+    assert 'cli_auth_credentials_store = "file"' in (directory / "config.toml").read_text(encoding="utf-8")
+    accounts.delete_account(codex, "store-probe")
+
+
+def test_codex_same_account_suspected_by_window_fingerprint(monkeypatch):
+    """Codex は auth.json を読まず、使用率の窓の終わり（秒）が同じなら同じアカウントを疑う。窓が無ければ判定しない。"""
+    from app.commander import usage
+
+    def fake(account):
+        return {"a": "100|200", "b": "100|200", "c": "100|300", "d": ""}[account]
+
+    monkeypatch.setattr(usage, "codex_window_fingerprint", fake)
+    monkeypatch.setattr(accounts, "_codex_login", lambda account: "ChatGPT でログイン")
+    accounts._login_cache.clear()
+    assert accounts.login_identity("codex", "a") == accounts.login_identity("codex", "b") != ""
+    assert accounts.login_identity("codex", "c") != accounts.login_identity("codex", "a")
+    assert accounts.login_identity("codex", "d") == ""
+    accounts._login_cache.clear()
+
+
+def test_codex_window_fingerprint_needs_both_windows(tmp_path, monkeypatch):
+    from app.commander import usage
+
+    monkeypatch.setattr(usage, "codex_usage", lambda account: {
+        "five_hour": {"resets_at": 1000.4}, "seven_day": {"resets_at": 2000.9}})
+    assert usage.codex_window_fingerprint("x") == "1000|2000"
+    monkeypatch.setattr(usage, "codex_usage", lambda account: {
+        "five_hour": {"resets_at": None}, "seven_day": {"resets_at": 2000}})
+    assert usage.codex_window_fingerprint("x") == ""
+    monkeypatch.setattr(usage, "codex_usage", lambda account: None)
+    assert usage.codex_window_fingerprint("x") == ""

@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 433 ファイル、4822 テスト（目的の未記入 7 ファイル）
+- backend: 433 ファイル、4825 テスト（目的の未記入 7 ファイル）
 - E2E: 205 spec、519 テスト
 
 ## backend（backend/tests）
@@ -938,6 +938,9 @@
 - `test_hiding_default_never_touches_credentials` — 既定のアカウントを一覧から外しても、CLI 自身の設定フォルダ・資格情報は消さない。
 - `test_in_use_counts_consoles_and_team_slots` — 削除の前に知らせるため、そのアカウントを使うコンソールとチームの担い手の件数を返す（名前と件数だけ）。
 - `test_codex_auth_json_is_never_opened` — Codex は鍵・トークンの入った auth.json を開かない。同じアカウントの判定はしない（識別できない）。
+- `test_codex_account_dir_pins_file_store_and_keeps_user_value` — Codex のアカウントのフォルダは config.toml で保存先を file に固定する。利用者が書いた値は尊重し、auth.json は触らない。
+- `test_codex_same_account_suspected_by_window_fingerprint` — Codex は auth.json を読まず、使用率の窓の終わり（秒）が同じなら同じアカウントを疑う。窓が無ければ判定しない。
+- `test_codex_window_fingerprint_needs_both_windows`
 
 ### backend/tests/test_commander_console_lock.py
 
@@ -8543,7 +8546,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 638・試験 5341・目的の未記入 2（ラベル無しの従来の説明 187・対象を書いていない 414）
+- 試験ファイル 638・試験 5344・目的の未記入 2（ラベル無しの従来の説明 187・対象を書いていない 414）
 - 対象が消えた試験（統廃合の候補）: 34 件
 
   - `backend/tests/test_commander_team_defaults.py`: `api:PUT /commander/settings/team-default-values`（api の一覧に無い（消えた・改名した））

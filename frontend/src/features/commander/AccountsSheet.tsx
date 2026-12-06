@@ -56,14 +56,16 @@ function UsageStatuslineSwitch({ cli, account }: { cli: CommanderCli; account: C
 }
 
 /** 同じアカウントに 2 回ログインしている印と、直し方。 */
-function DuplicateNotice({ account }: { account: CommanderAccount }) {
+function DuplicateNotice({ cli, account }: { cli: CommanderCli; account: CommanderAccount }) {
   if (!account.duplicate_login) return null;
+  const codex = cli.id === "codex";
   return (
     <span role="alert" data-duplicate-login className="order-last mb-2 block w-full basis-full rounded-lg bg-amber-50 px-2 py-1.5 text-[11px] leading-relaxed text-amber-800 dark:bg-amber-950/40 dark:text-amber-200">
-      別のアカウントと同じアカウントにログインしています。
+      {codex ? "別のアカウントと同じアカウントにログインしている疑いがあります（使用率の窓の終わりが同じです）。" : "別のアカウントと同じアカウントにログインしています。"}
       <span className="block text-amber-700 dark:text-amber-300">
-        直し方: 不要なほうを削除するか、別のアカウントでログインし直してください。ログインの URL はプライベートウィンドウで開く、
-        または先に claude.ai などで使いたいアカウントへ切り替えてから承認すると、別のアカウントになります。
+        {codex
+          ? "直し方: このアカウントのコンソールで /logout（または codex logout）→ 新しいコンソールで codex login。ブラウザの URL はプライベートウィンドウで開くか、先に chatgpt.com で使いたいアカウントへ切り替えてから承認してください（ブラウザが前のアカウントのまま承認すると同じアカウントになります）。"
+          : "直し方: 不要なほうを削除するか、別のアカウントでログインし直してください。ログインの URL はプライベートウィンドウで開く、または先に claude.ai などで使いたいアカウントへ切り替えてから承認すると、別のアカウントになります。"}
       </span>
     </span>
   );
@@ -139,7 +141,7 @@ function AccountRow({ cli, account, onDelete }: { cli: CommanderCli; account: Co
           🗑️
         </button>
       )}
-      <DuplicateNotice account={account} />
+      <DuplicateNotice cli={cli} account={account} />
     </li>
   );
 }
@@ -284,6 +286,13 @@ export function AccountsSheet({ clis, onClose }: { clis: CommanderCli[]; onClose
         ログインは、そのアカウントでコンソールを開き、CLI の中で行ってください。
         ControlDeck はログインの情報（鍵・トークン）を読みません・画面にも出しません。
       </p>
+      {cli?.id === "codex" && (
+        <p data-codex-login-note className="mt-2 rounded-xl bg-amber-50 px-3 py-2.5 text-xs leading-relaxed text-amber-800 dark:bg-amber-950/40 dark:text-amber-200">
+          Codex を別のアカウントでログインするとき: ブラウザが前のアカウントでサインインしたままだと、そのまま承認されて同じアカウントになります（device-auth も同じ）。
+          ログインの URL はプライベートウィンドウで開くか、先に chatgpt.com を使いたいアカウントへ切り替えてください。
+          入り直すときはそのコンソールで /logout（または codex logout）してから codex login。アカウントのログインは、そのフォルダの auth.json だけに保存します（config.toml で固定）。
+        </p>
+      )}
     </BottomSheet>
   );
 }
