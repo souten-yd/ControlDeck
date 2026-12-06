@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 433 ファイル、4821 テスト（目的の未記入 7 ファイル）
+- backend: 433 ファイル、4822 テスト（目的の未記入 7 ファイル）
 - E2E: 205 spec、519 テスト
 
 ## backend（backend/tests）
@@ -1027,6 +1027,7 @@
 目的: AI Commander の上限からの自動再開（C3・LLM なし）の試験。 目的: 上限で止まったコンソールを回復の時刻に「続けて」で再開する。空振り（まだ上限）・送りすぎ・ 利用者が続けた後の誤送信を防ぐ歯止めを守る。 根拠: docs/PLAN-ai-commander.md C3。上限の文言は C0 の実機の記録（c1-spec.md）と Codex の表示。 既存の試験に同じ観点は無い（test-catalog で確認。Terminal の automation は条件つきの送信で、上限は扱わない）。
 
 - `test_parse_claude_and_codex_reset_times` — Claude の「resets 10:20pm (Asia/Tokyo)」「resets Nov 30, 12am」・Codex の「try again at/in」。
+- `test_parse_codex_time_only` — 2026-12-07: Codex の「try again at 10:19 AM」（日付なし）が読めず、30 分ごとの再試行の予定（08:37）になっていた。
 - `test_plan_waits_until_reset_then_sends_with_guards` — 回復の時刻＋猶予までは待ち、過ぎたら送る。送った後は 10 分空ける・10 回で止める・止めたら送らない。
 - `test_tick_sends_only_when_still_limited_and_records` — 送る直前に画面を読み直し、まだ上限のときだけ「続けてください」を送って回数・時刻を残す。
 - `test_tick_clears_and_schedules` — 止まっていないコンソールは印を消し、待ちのコンソールは次の予定を残す（画面に出す）。
@@ -8542,7 +8543,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 638・試験 5340・目的の未記入 2（ラベル無しの従来の説明 187・対象を書いていない 414）
+- 試験ファイル 638・試験 5341・目的の未記入 2（ラベル無しの従来の説明 187・対象を書いていない 414）
 - 対象が消えた試験（統廃合の候補）: 34 件
 
   - `backend/tests/test_commander_team_defaults.py`: `api:PUT /commander/settings/team-default-values`（api の一覧に無い（消えた・改名した））

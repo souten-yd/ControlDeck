@@ -32,6 +32,16 @@ def test_parse_claude_and_codex_reset_times():
     assert resume.parse_reset("rate limit exceeded", NOW) is None
 
 
+def test_parse_codex_time_only():
+    """2026-12-07: Codex の「try again at 10:19 AM」（日付なし）が読めず、30 分ごとの再試行の予定（08:37）になっていた。"""
+    assert resume.parse_reset("■ You've hit your usage limit. Upgrade to Pro … or try again at 10:19 PM.", NOW) == \
+        datetime(2026, 11, 27, 22, 19, tzinfo=TOKYO)
+    # 20:00 から見て 12 時間より前の朝の時刻は翌朝
+    assert resume.parse_reset("or try again at 7:05 AM.", NOW) == datetime(2026, 11, 28, 7, 5, tzinfo=TOKYO)
+    # 日付つきの形は今までどおり日付つきの読み方が先に効く
+    assert resume.parse_reset("try again at Nov 28th, 2026 3:05 AM.", NOW) == datetime(2026, 11, 28, 3, 5, tzinfo=TOKYO)
+
+
 def _row(**kw):
     row = {"id": "aa000001", "commander_cli": "claude", "commander_account": "default",
            "commander_state": status.LIMITED, "commander_detail": "resets 10:20pm (Asia/Tokyo)"}
