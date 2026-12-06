@@ -81,6 +81,37 @@ def save_wifi(ssid: str, password: str | None, url: str) -> dict:
     return load_wifi()
 
 
+# ---------------------------------------------------------------- USB の名乗りと登録した機器の対応
+
+
+def _known_path() -> Path:
+    return data_dir() / "companion" / "usb-devices.json"
+
+
+def known_devices() -> dict[str, str]:
+    """USB の名乗り（Espressif の USB-Serial-JTAG は MAC）→ 登録した機器の id。USB で登録したときだけ記録する。"""
+    try:
+        data = json.loads(_known_path().read_text())
+    except (OSError, ValueError):
+        return {}
+    return {str(k): str(v) for k, v in data.items()} if isinstance(data, dict) else {}
+
+
+def remember(serial: str, device_id: str) -> str | None:
+    """この名乗りの機器を device_id として覚える。前に覚えていた id を返す（登録し直しの古い鍵を取り消すため）。"""
+    if not serial:
+        return None
+    data = known_devices()
+    old = data.get(serial)
+    data[serial] = device_id
+    path = _known_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(data))
+    tmp.replace(path)
+    return old if old != device_id else None
+
+
 # ---------------------------------------------------------------- 機器を探す
 
 
@@ -242,7 +273,7 @@ def provision(port: str, name: str, key: str) -> dict:
     if not _busy.acquire(blocking=False):
         raise HTTPException(status_code=409, detail="ほかの機器へ書き込み中です。終わってから押してください")
     try:
-        return _provision(port, name, key, ssid, password, url)
+        return {**_provision(port, name, key, ssid, password, url), "serial": found[port].serial}
     finally:
         _busy.release()
 

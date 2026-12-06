@@ -1,5 +1,11 @@
 # 実装状況
 
+## 2026-12-06 USB 登録: 登録済みの機器を名前で見分ける（feat/companion-usb-known）
+
+- 利用者「登録済みの機器は判別可能ですか？可能な場合は、登録済みであれば登録名を表示するなどして」。USB の名乗り（Espressif の USB-Serial-JTAG は MAC）と USB 登録した機器の id を `data/companion/usb-devices.json` に覚え、`GET /companion/usb` の口ごとに登録済みの機器（取り消していないもの）を返す。画面は名前・「登録済み・最後の通信」・ボタン「登録し直す」。
+- 同じ機器を登録し直したら前の鍵（機器にはもう無い）を自動で取り消す（監査 metadata.replaced）。番号で組み付けた機器は対応が無いので「未登録」と出る（1 度 USB で登録し直せば結ばれる）。
+- 試験: test_companion_usb.py（見分け・登録し直しで古い鍵の取り消し・取り消し後は未登録）・E2E companion-usb.spec.ts。
+
 ## 2026-12-06 コンパニオン: 取り消し済みを一覧に出さない・鍵の交換の失敗を言い切らない（feat/companion-hide-revoked）
 
 - 利用者「何度も登録失敗してるから取り消し済みの表示がいっぱい出てる。消したい」: `GET /companion/devices` は取り消した機器を既定で出さない（行は監査のため残す。`include_revoked=true` で全部）。
