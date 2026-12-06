@@ -15,12 +15,18 @@ from app.companion import firmware
 from app.web_collector import egress
 
 # 取り込める repo の表（ここに無い repo へは取りに行かない）。launcher は記録のみ（repo なし）。
+# boards: 機種 → Release の資産の既定の名前（ランチャーから起動して戻れる bin）。manifest の file・boards の file が優先。
+# 表に無い機種の bin は取り込まない（例 SplashBox v0.2.0 の splashbox-cores3.bin は単体用でランチャーへ戻れない）。
 APPS: dict[str, dict] = {
-    "companion": {"name": "ControlDeck コンパニオン", "repo": "souten-yd/ControlDeckWatchCompanion", "device": True},
-    "chaoswatch": {"name": "ChaosWatch", "repo": "souten-yd/ChaosWatch", "device": True},
-    "splashbox": {"name": "SplashBox", "repo": "souten-yd/SplashBox", "device": True},
-    "launcher": {"name": "ランチャー", "repo": "", "device": False},
+    "companion": {"name": "ControlDeck コンパニオン", "repo": "souten-yd/ControlDeckWatchCompanion", "device": True,
+                  "boards": {"stopwatch": "companion-launcher.bin"}},
+    "chaoswatch": {"name": "ChaosWatch", "repo": "souten-yd/ChaosWatch", "device": True,
+                   "boards": {"stopwatch": "chaoswatch-launcher.bin", "cores3": "chaoswatch-cores3-launcher.bin"}},
+    "splashbox": {"name": "SplashBox", "repo": "souten-yd/SplashBox", "device": True,
+                  "boards": {"stopwatch": "splashbox-launcher.bin", "cores3": "splashbox-cores3-launcher.bin"}},
+    "launcher": {"name": "ランチャー", "repo": "", "device": False, "boards": {}},
 }
+BOARD_NAMES = {"stopwatch": "StopWatch", "cores3": "CoreS3"}
 ASSET = "firmware.bin"
 MANIFEST = "manifest.json"
 _NAME = re.compile(r"^[A-Za-z0-9._-]{1,80}\.bin$")
@@ -44,24 +50,63 @@ def _get(url: str, hosts: tuple[str, ...], limit: int) -> bytes:
         raise HTTPException(status_code=502, detail=f"GitHub から取得できませんでした: {type(exc).__name__}") from exc
 
 
-def catalog() -> list[dict]:
-    """機器へ配る目録（登録済みで device のものだけ）。"""
+def catalog(board: str = firmware.BOARD) -> list[dict]:
+    """機器へ配る目録（登録済みで device のもの・その機種の bin があるものだけ）。知らない機種には何も配らない。
+    各項目に board を入れる: 新しいランチャーは自分の機種と違う項目（board なしは StopWatch 扱い）を捨てる。
+    ＝ board を知らない古い ControlDeck が StopWatch 用を CoreS3 へ返しても、CoreS3 は入れない。"""
+    if board not in firmware.BOARDS:
+        return []
+    suffix = "" if board == firmware.BOARD else f"?board={board}"     # StopWatch は今までの URL のまま（古いランチャー）
     out = []
     for app_id, spec in APPS.items():
-        meta = firmware.info(app_id) if spec["device"] else None
+        meta = firmware.info(app_id, board) if spec["device"] else None
         if meta:
-            out.append({"id": app_id, "name": spec["name"], "version": meta["version"], "size": meta["size"],
-                        "sha256": meta["sha256"], "min_launcher": meta.get("min_launcher", "0.0.0"), "url": f"/api/v1/companion/device/apps/{app_id}/bin", "notes": meta.get("notes", "")})
+            out.append({"id": app_id, "name": spec["name"], "board": board, "version": meta["version"], "size": meta["size"],
+                        "sha256": meta["sha256"], "min_launcher": meta.get("min_launcher", "0.0.0"),
+                        "url": f"/api/v1/companion/device/apps/{app_id}/bin{suffix}", "notes": meta.get("notes", "")})
     return out
 
 
 def listing() -> list[dict]:
-    """画面の一覧（未登録も含む）。"""
-    return [{"id": i, "name": s["name"], "repo": s["repo"], "importable": bool(s["repo"]), "device": s["device"],
-             "latest": firmware.info(i)} for i, s in APPS.items()]
+    """画面の一覧（未登録も含む）。latest は StopWatch 用（古い画面の互換）、boards は機種ごと（対応しない機種は出さない）。"""
+    out = []
+    for i, s in APPS.items():
+        boards = {b: firmware.info(i, b) for b in firmware.BOARDS if b in s["boards"] or firmware.info(i, b)}
+        out.append({"id": i, "name": s["name"], "repo": s["repo"], "importable": bool(s["repo"]), "device": s["device"],
+                    "latest": firmware.info(i), "boards": boards})
+    return out
 
 
-def import_latest(app_id: str) -> dict:
+def _manifest(assets: dict, repo: str, app_id: str) -> dict | None:
+    if MANIFEST not in assets:
+        return None
+    raw = _get(_asset_url(assets[MANIFEST], repo), egress.GITHUB_DOWNLOAD, 100_000)
+    try:
+        manifest = json.loads(raw)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail="manifest.json を読めません") from exc
+    if not isinstance(manifest, dict) or manifest.get("id") != app_id:
+        raise HTTPException(status_code=422, detail="manifest の id が違います（このアプリの Release ではありません）")
+    if manifest.get("boards") is not None and not isinstance(manifest["boards"], dict):
+        raise HTTPException(status_code=422, detail="manifest の boards が不正です")
+    return manifest
+
+
+def _named(entry: dict) -> str:
+    named = str(entry.get("file") or entry.get("bin") or "")
+    if named and not _NAME.match(named):
+        raise HTTPException(status_code=422, detail="manifest の bin の名前が不正です")
+    return named
+
+
+def import_latest(app_id: str) -> dict[str, dict]:
+    """最新の Release から、表の機種ごとの bin を取り込む。返すのは 機種 → 登録した版。
+
+    manifest の形は 2 つとも読む:
+      古い形 `{"id","version","size","sha256"[,"file"]}` … 上の段は StopWatch 用。
+      新しい形 上に加えて `"boards": {"cores3": {"file","sha256","size"}, ...}` … 機種ごと（その機種では上の段より優先）。
+    機種ごとに Release の digest と manifest の sha256 の両方（あるもの）と照合し、全部が合ったときだけ全部を登録する。
+    既定の名前の資産が無い機種は飛ばす（その機種には配らない）。manifest が名指しした資産が無ければ取り込まない。"""
     spec = APPS.get(app_id)
     if spec is None or not spec["repo"]:
         raise HTTPException(status_code=422, detail="取り込めないアプリです（許可した repo の表にありません）")
@@ -73,49 +118,57 @@ def import_latest(app_id: str) -> dict:
     if not isinstance(release, dict) or release.get("draft") or release.get("prerelease"):
         raise HTTPException(status_code=422, detail="正式な Release がありません")
     assets = {a.get("name"): a for a in release.get("assets") or [] if isinstance(a, dict)}
-    expected: dict[str, str] = {}      # 出どころ → sha256（全部一致しなければ登録しない）
     version = ""
     m = _TAG_VERSION.search(str(release.get("tag_name") or ""))
     if m:
         version = m.group(1)
-    # 配るのはランチャー用の bin（<id>-launcher.bin）。単体用（firmware.bin）は manifest が無い古い Release だけ。
-    names = [f"{app_id}-launcher.bin"]
-    if MANIFEST in assets:
-        raw = _get(_asset_url(assets[MANIFEST], repo), egress.GITHUB_DOWNLOAD, 100_000)
-        try:
-            manifest = json.loads(raw)
-        except ValueError as exc:
-            raise HTTPException(status_code=422, detail="manifest.json を読めません") from exc
-        if not isinstance(manifest, dict) or manifest.get("id") != app_id:
-            raise HTTPException(status_code=422, detail="manifest の id が違います（このアプリの Release ではありません）")
-        named = str(manifest.get("file") or manifest.get("bin") or "")
+    manifest = _manifest(assets, repo, app_id)
+    if manifest and manifest.get("version"):
+        version = str(manifest["version"])
+    # 配るのはランチャー用の bin。単体用（firmware.bin）は manifest が無い古い Release の StopWatch だけ。
+    plans: list[tuple[str, dict, dict[str, str]]] = []     # (機種, 資産, 出どころ → sha256)
+    for board, default in spec["boards"].items():
+        names = [default]
+        expected: dict[str, str] = {}
+        entry = (manifest.get("boards") or {}).get(board) if manifest else None
+        named = ""
+        if isinstance(entry, dict):
+            named = _named(entry)
+            if entry.get("sha256"):
+                expected["manifest"] = str(entry["sha256"]).lower()
+        elif manifest and board == firmware.BOARD:
+            named = _named(manifest)
+            if manifest.get("sha256"):
+                expected["manifest"] = str(manifest["sha256"]).lower()
+        elif manifest is None and board == firmware.BOARD:
+            names.append(ASSET)
         if named:
-            if not _NAME.match(named):
-                raise HTTPException(status_code=422, detail="manifest の bin の名前が不正です")
             names.insert(0, named)
-        if manifest.get("sha256"):
-            expected["manifest"] = str(manifest["sha256"]).lower()
-        if manifest.get("version"):
-            version = str(manifest["version"])
-    else:
-        names.append(ASSET)
-    asset = next((assets[n] for n in names if n in assets), None)
-    if asset is None:
-        raise HTTPException(status_code=422, detail=f"Release に {names[0]} がありません")
-    digest = str(asset.get("digest") or "")
-    if digest.startswith("sha256:"):
-        expected["Release の digest"] = digest[7:].lower()
-    if not expected:
-        raise HTTPException(status_code=422, detail="照合に使う sha256（digest か manifest）がありません")
-    if any(not _SHA.match(v) for v in expected.values()) or len(set(expected.values())) != 1:
-        raise HTTPException(status_code=422, detail="Release の sha256 が食い違っています")
-    data = _get(_asset_url(asset, repo), egress.GITHUB_DOWNLOAD, firmware.MAX_BYTES)
-    actual = hashlib.sha256(data).hexdigest()
-    if actual != next(iter(expected.values())):
-        raise HTTPException(status_code=422, detail="sha256 が一致しません。登録しません")
-    return firmware.publish(version, data, app_id, notes=str(release.get("name") or release.get("tag_name") or ""))
-
-
+        asset = next((assets[n] for n in names if n in assets), None)
+        if asset is None:
+            if named:
+                raise HTTPException(status_code=422, detail=f"Release に {named} がありません（manifest が名指ししています）")
+            continue
+        digest = str(asset.get("digest") or "")
+        if digest.startswith("sha256:"):
+            expected["Release の digest"] = digest[7:].lower()
+        if not expected:
+            raise HTTPException(status_code=422, detail=f"照合に使う sha256（digest か manifest）がありません: {asset.get('name')}")
+        if any(not _SHA.match(v) for v in expected.values()) or len(set(expected.values())) != 1:
+            raise HTTPException(status_code=422, detail=f"Release の sha256 が食い違っています: {asset.get('name')}")
+        plans.append((board, asset, expected))
+    if not plans:
+        want = "・".join(spec["boards"].values())
+        raise HTTPException(status_code=422, detail=f"Release に {want} がありません")
+    notes = str(release.get("name") or release.get("tag_name") or "")
+    got: list[tuple[str, bytes]] = []
+    for board, asset, expected in plans:
+        data = _get(_asset_url(asset, repo), egress.GITHUB_DOWNLOAD, firmware.MAX_BYTES)
+        if hashlib.sha256(data).hexdigest() != next(iter(expected.values())):
+            raise HTTPException(status_code=422, detail=f"sha256 が一致しません（{BOARD_NAMES.get(board, board)}）。登録しません")
+        firmware.check(version, data, app_id, board)
+        got.append((board, data))
+    return {board: firmware.publish(version, data, app_id, notes=notes, board=board) for board, data in got}
 def _asset_url(asset: dict, repo: str) -> str:
     url = str(asset.get("browser_download_url") or "")
     if not url.startswith(f"https://github.com/{repo}/releases/download/"):

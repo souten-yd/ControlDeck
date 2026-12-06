@@ -3,8 +3,8 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 433 ファイル、4818 テスト（目的の未記入 7 ファイル）
-- E2E: 204 spec、518 テスト
+- backend: 433 ファイル、4821 テスト（目的の未記入 7 ファイル）
+- E2E: 205 spec、519 テスト
 
 ## backend（backend/tests）
 
@@ -1499,6 +1499,9 @@
 - `test_apps_need_device_key_and_admin`
 - `test_publish_kind_is_separate_and_old_default_unchanged`
 - `test_diag_keeps_launcher_keys`
+- `test_apps_per_board_catalog_and_download` — 機種ごとの目録: CoreS3 のランチャーには CoreS3 用の bin があるアプリだけを出し、bin も機種ごとに配る。
+- `test_apps_old_manifest_and_old_registration_still_work` — 古い形の manifest（boards なし・今の ChaosWatch v0.3.0）は StopWatch 用だけを取り込み、CoreS3 には何も出さない。
+- `test_apps_per_board_mismatch_registers_nothing` — 機種のどれか 1 つでも sha256 が合わなければ、どの機種も登録しない（片方だけ新しい版になるのを防ぐ）。
 - `test_apps_table_matches_firmware_stems` — 目録の表（apps.APPS）のアプリは、置き場の表（firmware.STEMS）にも必ずある。
 
 ### backend/tests/test_companion_assistant_path.py
@@ -7417,6 +7420,12 @@
 - 自動で戻す（全体）: エキスパートのときだけ出て、切った設定を覚える（1280px・ライト/ダーク）
 - 設定: AI の CLI（Nexarch）の分類に 3 つの CLI が出る（320px）
 
+### frontend/e2e/companion-apps.spec.ts
+
+目的: 目的: 設定 › アカウント › コンパニオン機器の「時計のアプリ」に、機種ごと（StopWatch・CoreS3）の版が出て、未登録の機種も分かる。 コンパニオン（StopWatch だけ）は CoreS3 の欄を出さない。古い応答（boards なし）でも StopWatch の版を出す。PC 幅と 320px・ライトとダークで崩れない。 評価: /companion/apps と取り込みは模擬（GitHub へは行かない）。取り込みのボタンが該当のアプリの id で呼ばれること、横にはみ出さないことを確かめる。 根拠: 2026-12-06 利用者「M5CoreS3 用の ChaosWatch を ControlDeck に登録しておいて。繋げた機器に対応するアプリだけ選択できるようにして」。 対象: route:companion-apps-github, file:frontend/src/features/settings/CompanionSettings.tsx, file:frontend/e2e/companion-apps.spec.ts
+
+- shows the app versions per board
+
 ### frontend/e2e/companion-model.spec.ts
 
 目的: 目的: 設定 › アカウント › コンパニオン機器の行で、その機器だけの「使う LLM」を選べる。PC 幅と 320px で崩れない。 評価: 実在の機器（API で組み付け）の行に選択が出て、クラウドを選ぶと PUT /companion/devices/{id}/model にそのモデルの id が飛び、 手元／クラウドの別が選択肢に出る。横にはみ出さない。一覧と保存の応答は模擬（実 OpenRouter は呼ばない）。 対象: route:ui-api-companion, file:frontend/src/features/settings/CompanionSettings.tsx, file:frontend/e2e/companion-model.spec.ts
@@ -8533,7 +8542,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 637・試験 5336・目的の未記入 2（ラベル無しの従来の説明 187・対象を書いていない 414）
+- 試験ファイル 638・試験 5340・目的の未記入 2（ラベル無しの従来の説明 187・対象を書いていない 414）
 - 対象が消えた試験（統廃合の候補）: 34 件
 
   - `backend/tests/test_commander_team_defaults.py`: `api:PUT /commander/settings/team-default-values`（api の一覧に無い（消えた・改名した））
@@ -8581,7 +8590,7 @@
 | `app-studio` | 4 | 1 |
 | `apps` | 8 | 5 |
 | `assistant` | 6 | 45 |
-| `auth-access` | 16 | 52 |
+| `auth-access` | 16 | 53 |
 | `board` | 0 | 4 |
 | `companion` | 0 | 6 |
 | `diagnostics` | 3 | 13 |

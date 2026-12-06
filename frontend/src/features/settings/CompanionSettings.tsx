@@ -155,7 +155,18 @@ function UsbSetup() {
   );
 }
 
-interface WatchApp { id: string; name: string; repo: string; importable: boolean; device: boolean; latest: Firmware | null }
+interface WatchApp { id: string; name: string; repo: string; importable: boolean; device: boolean; latest: Firmware | null; boards?: Record<string, Firmware | null> }
+
+const BOARD_LABEL: Record<string, string> = { stopwatch: "StopWatch", cores3: "CoreS3" };
+
+// 機種ごとの版（ランチャーは自分の機種の版だけを目録で受け取る）。古い応答（boards なし）は StopWatch の版だけ
+function boardVersions(a: WatchApp) {
+  const boards = a.boards ?? { stopwatch: a.latest };
+  const parts = Object.entries(boards).map(([b, f]) => `${BOARD_LABEL[b] ?? b} ${f ? `版 ${f.version}・${(f.size / 1024).toFixed(0)} KiB` : "未登録"}`);
+  if (!parts.length) return "未登録";
+  // 機種ごとに 1 かたまり（狭い幅では機種の切れ目で折り返す）
+  return parts.map((p, i) => <span key={p} className="mr-2 inline-block whitespace-nowrap" data-watch-board>{p}{i < parts.length - 1 ? " /" : ""}</span>);
+}
 
 function WatchApps() {
   const qc = useQueryClient();
@@ -169,14 +180,14 @@ function WatchApps() {
   return (
     <div className="mt-4 border-t border-zinc-200 pt-3 dark:border-zinc-800" data-watch-apps>
       <h3 className="text-sm font-semibold">時計のアプリ</h3>
-      <p className="mt-1 text-xs leading-relaxed text-zinc-500">ランチャーが入れるアプリの目録です。取り込みは押したときだけ GitHub の最新 Release を取りに行きます。</p>
+      <p className="mt-1 text-xs leading-relaxed text-zinc-500">ランチャーが入れるアプリの目録です。時計には、その機種の版があるアプリだけが出ます。取り込みは押したときだけ GitHub の最新 Release を取りに行きます。</p>
       <ul className="mt-2 space-y-2">
         {(apps.data?.apps ?? []).map((a) => (
           <li key={a.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-xl border border-zinc-200 p-3 text-sm dark:border-zinc-800" data-watch-app={a.id}>
             <div className="min-w-0 flex-1 basis-40">
               <div className="truncate font-medium">{a.name} <span className="font-normal text-zinc-500">({a.id})</span></div>
               <div className="text-xs text-zinc-500 tabular-nums">
-                {a.latest ? `版 ${a.latest.version}・${(a.latest.size / 1024).toFixed(0)} KiB` : "未登録"}{a.device ? "" : "・記録のみ（配らない）"}
+                {a.device ? boardVersions(a) : `${a.latest ? `版 ${a.latest.version}` : "未登録"}・記録のみ（配らない）`}
               </div>
             </div>
             {a.importable && (

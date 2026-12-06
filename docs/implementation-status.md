@@ -28,6 +28,14 @@
 - 実機（StopWatch）: 検出 → USB 再起動 → `ver` 3.3 秒 → `prov` 保存 → `prov test` が `status 6・reason 15`（保存済みのパスワード違い）を返し、画面は「Wi-Fi のパスワードが違います」と出す。未検証: 正しいパスワードでの成功の経路（利用者がパスワードを預けてから）・画面の実機での操作。
 - 試験: `backend/tests/test_companion_usb.py`（擬似端末でランチャーをまねる: 暗号化と非返却・書き込みの中身・理由の説明・使用中と非ランチャーの拒否と鍵の取り消し・権限）。地図: `companion-usb-provision`。
 
+## 2026-12-06 時計のアプリを機種ごとに配る（CoreS3 の ChaosWatch・feat/companion-board-apps）
+
+- 利用者「M5CoreS3 用の ChaosWatch を ControlDeck に登録しておいて。繋げた機器に対応するアプリだけ選択できるようにして」。
+- `firmware.py` に機種（`BOARDS`: stopwatch・cores3）。StopWatch は従来の置き場の名前のまま、CoreS3 は `<stem>-cores3`。`apps.APPS` に機種ごとの資産の名前（`boards`）、取り込みは機種ごとに sha256 照合して全部合ったときだけ全部を登録。manifest は古い形（上の段＝StopWatch）と新しい形（`boards`）の両方を読む。
+- 機器の口 `GET /device/apps?board=` はその機種の bin があるアプリだけ、bin も `?board=` で機種別。board なしの古いランチャーは StopWatch。画面は機種ごとの版。設計は design-companion-stopwatch.md 12 章。
+- 試験: test_companion.py（機種ごとの目録と bin・古い manifest と登録済みの版の互換・単体用の CoreS3 の bin は取らない・1 機種でも食い違えば何も登録しない）。
+- 未確認: 本番での取り込み（ChaosWatch の CoreS3 版の Release が出てから）・CoreS3 の実機での入れ替え（ランチャーの `?board=` 対応と合わせて）。
+
 ## 2026-12-06 時計のランチャーの目録に SplashBox を足す（feat/splashbox-catalog）
 
 - SplashBox（水の粒子の流体と 100 種のおもちゃ、souten-yd/SplashBox）を `companion/apps.py` の `APPS` と `firmware.py` の `STEMS` に足した。取り込みは ChaosWatch と同じ（Release の `splashbox-launcher.bin` と `manifest.json`、sha256 照合）。
