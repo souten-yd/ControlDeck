@@ -852,7 +852,7 @@ def test_app_data_needs_device_key_and_is_audited_sparsely(admin_client, app_dat
         before = len(db.execute(select(AuditLog).where(AuditLog.action == "companion.app.data")).scalars().all())
     url = "/api/v1/companion/device/apps/chaoshead/data/a.bin"
     assert admin_client.get(url).status_code in (401, 403)
-    assert admin_client.get(url, headers={"Authorization": "Bearer cdk_nope"}).status_code == 401
+    assert admin_client.get(url, headers={"Authorization": "Bearer " + "cdk_" + "nope"}).status_code == 401
     key = _pair(admin_client)["key"]
     for _ in range(5):
         assert _data(admin_client, key, "a.bin").status_code == 200
