@@ -630,12 +630,12 @@ def test_diag_keeps_launcher_keys(admin_client):
     assert clean["kind"] == "launcher" and clean["ledger"]["ok"] == 2 and "evil" not in clean and clean["fw"] == "0.1.0"
 
 
-def _board_release(app_repo, sw, s3, *, app_id="chaoswatch", s3_sha=None, s3_name=None, boards=True, extra=None):
+def _board_release(app_repo, sw, s3, *, app_id="chaoswatch", s3_sha=None, s3_name=None, sw_name=None, boards=True, extra=None):
     """StopWatch 用と CoreS3 用の bin を持つ Release（新しい形の manifest: 上の段は StopWatch・boards に機種ごと）。"""
     import hashlib
 
     base = f"https://github.com/{app_repo}/releases/download/v1.3.0"
-    sw_name, s3_name = f"{app_id}-launcher.bin", s3_name or f"{app_id}-cores3-launcher.bin"
+    sw_name, s3_name = sw_name or f"{app_id}-launcher.bin", s3_name or f"{app_id}-cores3-launcher.bin"
     sha = {n: hashlib.sha256(d).hexdigest() for n, d in ((sw_name, sw), (s3_name, s3))}
     manifest = {"id": app_id, "version": "1.3.0", "size": len(sw), "sha256": sha[sw_name], "file": sw_name}
     if boards:
@@ -763,3 +763,154 @@ def test_apps_table_matches_firmware_stems():
     from app.companion import apps, firmware
 
     assert set(apps.APPS) <= set(firmware.STEMS)
+
+
+# ---- アプリの素材の配信（ChaosHead の取り寄せ）----
+
+@pytest.fixture()
+def app_data(monkeypatch, fw_dir):
+    """素材の置き場を一時の場所へ（本番の data に書かない）。"""
+    from app.companion import appdata
+
+    base = fw_dir / "apps"
+    monkeypatch.setattr(appdata, "root", lambda app_id: base / app_id / "data")
+    d = base / "chaoshead" / "data"
+    (d / "sub").mkdir(parents=True)
+    (d / "a.bin").write_bytes(bytes(range(100)))
+    (d / "sub" / "b.txt").write_bytes(b"hello")
+    (d / "empty.bin").write_bytes(b"")
+    return d
+
+
+def _data(client, key, path, rng=None, method="GET", app="chaoshead"):
+    h = _auth(key)
+    if rng:
+        h["Range"] = rng
+    return client.request(method, f"/api/v1/companion/device/apps/{app}/data/{path}", headers=h)
+
+
+def test_app_data_full_head_and_range(admin_client, app_data):
+    """素材は全体・HEAD・Range（a-b・a-・-n）で取れ、常に Content-Length があり、範囲外は 416。
+    目的: ChaosHead が HEAD で大きさを見て Range で分けて取り寄せる約束（Content-Length 必須・chunked 不可）を守る。
+    根拠: 2026-12-07 ChaosHead の取り寄せ（runtime/HttpAssets.h）の仕様。
+    対象: api:GET /api/v1/companion/device/apps/{app_id}/data/{path}, file:backend/app/companion/appdata.py"""
+    key = _pair(admin_client)["key"]
+    raw = bytes(range(100))
+    r = _data(admin_client, key, "a.bin")
+    assert r.status_code == 200 and r.content == raw and r.headers["content-length"] == "100" and r.headers["accept-ranges"] == "bytes"
+    assert "transfer-encoding" not in r.headers
+    h = _data(admin_client, key, "a.bin", method="HEAD")
+    assert h.status_code == 200 and h.headers["content-length"] == "100" and h.content == b""
+    r = _data(admin_client, key, "a.bin", "bytes=10-19")
+    assert r.status_code == 206 and r.content == raw[10:20] and r.headers["content-range"] == "bytes 10-19/100" and r.headers["content-length"] == "10"
+    r = _data(admin_client, key, "a.bin", "bytes=90-")
+    assert r.status_code == 206 and r.content == raw[90:] and r.headers["content-range"] == "bytes 90-99/100"
+    r = _data(admin_client, key, "a.bin", "bytes=95-500")
+    assert r.status_code == 206 and r.content == raw[95:] and r.headers["content-range"] == "bytes 95-99/100"
+    r = _data(admin_client, key, "a.bin", "bytes=-5")
+    assert r.status_code == 206 and r.content == raw[95:]
+    h = _data(admin_client, key, "a.bin", "bytes=0-9", method="HEAD")
+    assert h.status_code == 206 and h.headers["content-length"] == "10"
+    for bad in ("bytes=100-", "bytes=200-300", "bytes=5-2"):
+        r = _data(admin_client, key, "a.bin", bad)
+        assert r.status_code == 416 and r.headers["content-range"] == "bytes */100", bad
+    assert _data(admin_client, key, "sub/b.txt").content == b"hello"
+    assert _data(admin_client, key, "empty.bin").headers["content-length"] == "0"
+
+
+def test_app_data_refuses_escapes_unknown_and_missing(admin_client, app_data):
+    """`..`・絶対パス・外へ向く symlink・ディレクトリは配らない。知らない app・無いファイルは 404。
+    目的: 素材の口から置き場の外（機器の鍵・設定・DB）が読めないこと。
+    根拠: AGENTS.md「パスは resolve して許可ルート配下か検証」。
+    対象: api:GET /api/v1/companion/device/apps/{app_id}/data/{path}, file:backend/app/companion/appdata.py"""
+    key = _pair(admin_client)["key"]
+    secret = app_data.parent.parent.parent / "secret.txt"
+    secret.write_text("x")
+    (app_data / "link").symlink_to(secret)
+    (app_data / "dirlink").symlink_to(secret.parent)
+    for p in ("link", "dirlink/secret.txt", "..%2F..%2F..%2Fsecret.txt", "sub/..%2F..%2F..%2F..%2Fsecret.txt", "%2Fetc%2Fpasswd",
+              "..%5C..%5Csecret.txt", "sub", "a.bin%00"):
+        assert _data(admin_client, key, p).status_code in (400, 404), p
+        assert _data(admin_client, key, p).content != b"x"
+    assert _data(admin_client, key, "//etc/passwd").status_code in (400, 404)
+    assert _data(admin_client, key, "nope.bin").status_code == 404
+    assert _data(admin_client, key, "a.bin", app="nonexistent").status_code == 404
+    assert _data(admin_client, key, "a.bin", app="launcher").status_code == 404      # device でないアプリ
+    assert _data(admin_client, key, "a.bin", app="splashbox").status_code == 404     # 素材が無いアプリ
+
+
+def test_app_data_needs_device_key_and_is_audited_sparsely(admin_client, app_data):
+    """鍵なし・不正な鍵は 401。監査は同じ機器・同じアプリで 1 回だけ（毎ファイルは残さない）。
+    目的: 機器の鍵だけが入口であることと、取り寄せ（何十ファイル）で監査が溢れないこと。
+    根拠: /bin は毎回監査だが素材は数が多いため間引く（判断は PR に記録）。
+    対象: api:GET /api/v1/companion/device/apps/{app_id}/data/{path}"""
+    from app.companion import router as r
+    from app.models import AuditLog
+
+    r._data_audited.clear()
+    with SessionLocal() as db:
+        before = len(db.execute(select(AuditLog).where(AuditLog.action == "companion.app.data")).scalars().all())
+    url = "/api/v1/companion/device/apps/chaoshead/data/a.bin"
+    assert admin_client.get(url).status_code in (401, 403)
+    assert admin_client.get(url, headers={"Authorization": "Bearer cdk_nope"}).status_code == 401
+    key = _pair(admin_client)["key"]
+    for _ in range(5):
+        assert _data(admin_client, key, "a.bin").status_code == 200
+    with SessionLocal() as db:
+        rows = db.execute(select(AuditLog).where(AuditLog.action == "companion.app.data")).scalars().all()
+    assert len(rows) - before == 1
+
+
+def test_app_data_zip_import_replaces_and_rejects_slip(admin_client, app_data):
+    """管理者が zip を入れると置き場が丸ごと入れ替わる。zip slip・symlink・壊れた zip は 422 で何も変えない。管理者以外は不可。
+    目的: 素材の入れ方が安全（外へ書けない・途中で壊れた状態が残らない）。
+    根拠: zip slip（CVE 多数）の定番の対策。
+    対象: api:PUT /api/v1/companion/apps/{app_id}/data, file:backend/app/companion/appdata.py"""
+    import zipfile
+
+    def make(entries, symlink=None):
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w") as z:
+            for name, data in entries.items():
+                z.writestr(name, data)
+            if symlink:
+                zi = zipfile.ZipInfo(symlink)
+                zi.external_attr = (0o120777 << 16)
+                z.writestr(zi, "/etc/passwd")
+        return buf.getvalue()
+
+    h = CSRF_HEADERS
+    url = "/api/v1/companion/apps/chaoshead/data"
+    ok = admin_client.put(url, content=make({"new.txt": "n", "d/e.txt": "e"}), headers=h)
+    assert ok.status_code == 200 and ok.json()["files"] == 2
+    assert (app_data / "new.txt").read_text() == "n" and (app_data / "d" / "e.txt").read_text() == "e" and not (app_data / "a.bin").exists()
+    assert not [p for p in app_data.parent.iterdir() if p.name.startswith(".data-")]
+    for blob in (make({"../evil.txt": "x"}), make({"/abs.txt": "x"}), make({"ok.txt": "x"}, symlink="ln"), b"not a zip", make({})):
+        assert admin_client.put(url, content=blob, headers=h).status_code == 422
+    assert (app_data / "new.txt").exists() and not (app_data.parent / "evil.txt").exists()
+    assert admin_client.put("/api/v1/companion/apps/nonexistent/data", content=make({"a": "b"}), headers=h).status_code == 404
+    key = _pair(admin_client)["key"]
+    from fastapi.testclient import TestClient
+
+    from app.main import app
+
+    with TestClient(app) as bare:      # Cookie なし＋機器の鍵 → 管理者の口は通らない
+        assert bare.put(url, content=make({"a": "b"}), headers={**_auth(key), **h}).status_code in (401, 403)
+
+
+def test_chaoshead_is_in_catalog_per_board(admin_client, fake_github, fw_dir):
+    """ChaosHead は目録（表）に入り、機種ごとの bin が登録されると StopWatch・CoreS3 の目録に出る。
+    目的: 表に足した app が置き場の表（STEMS）と揃い、機種ごとの名前（chaoshead-<board>-launcher.bin）で取り込める。
+    根拠: 2026-12-07 ChaosHead をランチャーから入れる依頼。
+    対象: api:GET /api/v1/companion/device/apps, file:backend/app/companion/apps.py"""
+    from app.companion import apps
+
+    assert apps.APPS["chaoshead"]["repo"] == "souten-yd/ChaosHead"
+    assert apps.APPS["chaoshead"]["boards"] == {"stopwatch": "chaoshead-stopwatch-launcher.bin", "cores3": "chaoshead-cores3-launcher.bin"}
+    key = _pair(admin_client)["key"]
+    sw, s3 = _image(300_000), _image(310_000)
+    fake_github["files"] = _board_release("souten-yd/ChaosHead", sw, s3, app_id="chaoshead", sw_name="chaoshead-stopwatch-launcher.bin")
+    assert admin_client.post("/api/v1/companion/apps/chaoshead/import", headers=CSRF_HEADERS).status_code == 200
+    for board, size in (("stopwatch", len(sw)), ("cores3", len(s3))):
+        got = admin_client.get(f"/api/v1/companion/device/apps?board={board}", headers=_auth(key)).json()["apps"]
+        assert [(a["id"], a["board"], a["size"]) for a in got] == [("chaoshead", board, size)]

@@ -24,6 +24,8 @@ APPS: dict[str, dict] = {
                    "boards": {"stopwatch": "chaoswatch-launcher.bin", "cores3": "chaoswatch-cores3-launcher.bin"}},
     "splashbox": {"name": "SplashBox", "repo": "souten-yd/SplashBox", "device": True,
                   "boards": {"stopwatch": "splashbox-launcher.bin", "cores3": "splashbox-cores3-launcher.bin"}},
+    "chaoshead": {"name": "ChaosHead", "repo": "souten-yd/ChaosHead", "device": True,
+                  "boards": {"stopwatch": "chaoshead-stopwatch-launcher.bin", "cores3": "chaoshead-cores3-launcher.bin"}},
     "launcher": {"name": "ランチャー", "repo": "", "device": False, "boards": {}},
 }
 BOARD_NAMES = {"stopwatch": "StopWatch", "cores3": "CoreS3"}
