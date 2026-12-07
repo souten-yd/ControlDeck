@@ -17,9 +17,11 @@ from fastapi import HTTPException
 
 from app.config import data_dir
 
-MAX_ZIP_BYTES = 256 * 1024 * 1024       # 包み（zip）の大きさ
-MAX_TOTAL_BYTES = 512 * 1024 * 1024     # 展開後の合計
-MAX_FILES = 4096
+# ChaosHead は台詞の声（約 2,300 本・約 400MB の 16 kHz WAV）を足すと、包み 約 310MB・展開後 約 460MB・約 4,100 件になる（2026-12-08）。
+# 置き場は 1 アプリ 1 つで管理者だけが入れる。上限は zip 爆弾と取り違えを止めるためのもの。
+MAX_ZIP_BYTES = 768 * 1024 * 1024       # 包み（zip）の大きさ
+MAX_TOTAL_BYTES = 1024 * 1024 * 1024    # 展開後の合計
+MAX_FILES = 8192
 CHUNK = 64 * 1024
 
 
