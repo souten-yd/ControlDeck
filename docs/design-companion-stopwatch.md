@@ -296,3 +296,11 @@ A ボタン・画面の長押しの「押して話す」はどの画面でも変
 機器ごとに設定ページ（キャプティブ）で Wi-Fi と番号を入れる代わりに、ControlDeck の PC に USB でつないで画面の「登録する」を押す。
 家の Wi-Fi は ControlDeck に 1 回だけ預ける（暗号化）。書き込みは `companion/usb.py` → ランチャーの `prov` / `prov test`
 （約束は M5BootLoader の docs/rules.md）。番号の方式はそのまま残す（USB の無い所・ランチャーの無いファーム）。
+
+## 14. アプリの素材の配信と ChaosHead（2026-12-07 追加）
+- 目録に `chaoshead`（repo `souten-yd/ChaosHead`・stopwatch は `chaoshead-stopwatch-launcher.bin`・cores3 は `chaoshead-cores3-launcher.bin`。置き場は `chaoshead[-cores3].bin`）。
+- 素材の口（機器の鍵）: `GET`／`HEAD /companion/device/apps/{app_id}/data/{path}`。置き場は `data/companion/apps/<id>/data/`（実装は `companion/appdata.py`）。app_id は目録の device のアプリだけ（無ければ 404）。パスは `..`・`.`・空の段・絶対・`\`・NUL を 400、resolve して置き場の外（symlink 含む）も 400、無い・ディレクトリは 404。
+- Range: `bytes=a-b`・`a-`・`-n` → 206 と `Content-Range`、範囲外・逆転は 416（`Content-Range: bytes */size`）、複数範囲・不正な形は全体（200）。常に `Content-Length`・`Accept-Ranges: bytes`（chunked にしない）。HEAD は同じ見出しで本文なし。
+- 守り: 機器 1 台あたり毎分 600 回まで（超えると 429）。監査 `companion.app.data` は同じ機器・同じアプリで 10 分に 1 回だけ（`/bin` は毎回だが、素材は 1 回の取り寄せで数十ファイルになるため間引く）。
+- 入れ方（管理者・settings.manage）: `PUT /companion/apps/{id}/data`（本文は zip）。一時の場所へ展開してから丸ごと入れ替える。zip slip・symlink・壊れた zip・空・過大（包み 256MiB・展開後 512MiB・4096 件）は拒否して何も変えない。監査 `companion.app.data.import`。
+- 試験: `test_app_data_*`・`test_chaoshead_is_in_catalog_per_board`。未検証: 実機・実際の ChaosHead の素材。

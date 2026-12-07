@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 433 ファイル、4825 テスト（目的の未記入 7 ファイル）
+- backend: 433 ファイル、4830 テスト（目的の未記入 7 ファイル）
 - E2E: 205 spec、519 テスト
 
 ## backend（backend/tests）
@@ -1507,6 +1507,11 @@
 - `test_apps_old_manifest_and_old_registration_still_work` — 古い形の manifest（boards なし・今の ChaosWatch v0.3.0）は StopWatch 用だけを取り込み、CoreS3 には何も出さない。
 - `test_apps_per_board_mismatch_registers_nothing` — 機種のどれか 1 つでも sha256 が合わなければ、どの機種も登録しない（片方だけ新しい版になるのを防ぐ）。
 - `test_apps_table_matches_firmware_stems` — 目録の表（apps.APPS）のアプリは、置き場の表（firmware.STEMS）にも必ずある。
+- `test_app_data_full_head_and_range` — 素材は全体・HEAD・Range（a-b・a-・-n）で取れ、常に Content-Length があり、範囲外は 416。
+- `test_app_data_refuses_escapes_unknown_and_missing` — `..`・絶対パス・外へ向く symlink・ディレクトリは配らない。知らない app・無いファイルは 404。
+- `test_app_data_needs_device_key_and_is_audited_sparsely` — 鍵なし・不正な鍵は 401。監査は同じ機器・同じアプリで 1 回だけ（毎ファイルは残さない）。
+- `test_app_data_zip_import_replaces_and_rejects_slip` — 管理者が zip を入れると置き場が丸ごと入れ替わる。zip slip・symlink・壊れた zip は 422 で何も変えない。管理者以外は不可。
+- `test_chaoshead_is_in_catalog_per_board` — ChaosHead は目録（表）に入り、機種ごとの bin が登録されると StopWatch・CoreS3 の目録に出る。
 
 ### backend/tests/test_companion_assistant_path.py
 
@@ -8546,8 +8551,8 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 638・試験 5344・目的の未記入 2（ラベル無しの従来の説明 187・対象を書いていない 414）
-- 対象が消えた試験（統廃合の候補）: 34 件
+- 試験ファイル 638・試験 5349・目的の未記入 2（ラベル無しの従来の説明 187・対象を書いていない 414）
+- 対象が消えた試験（統廃合の候補）: 35 件
 
   - `backend/tests/test_commander_team_defaults.py`: `api:PUT /commander/settings/team-default-values`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_commander_team_defaults.py`: `api:GET /commander/settings/team-default-values`（api の一覧に無い（消えた・改名した））
@@ -8557,6 +8562,7 @@
   - `backend/tests/test_commander_team_t3c.py`: `api:POST /commander/teams/{team_id}/leader/resume`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_commander_teams.py`: `api:GET /commander/teams`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_companion.py`: `route:companion-device`（route の一覧に無い（消えた・改名した））
+  - `backend/tests/test_companion.py`: `api:GET /api/v1/companion/device/apps/{app_id}/data/{path}`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_companion_noesis.py`: `api:GET /companion/device/news`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_companion_noesis.py`: `api:GET /companion/device/news/{article_id}/speech`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_companion_noesis.py`: `api:GET /companion/device/kgmap`（api の一覧に無い（消えた・改名した））

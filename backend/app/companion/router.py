@@ -18,13 +18,13 @@ import json
 import time
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
-from fastapi.responses import FileResponse, Response
+from fastapi.responses import FileResponse, Response, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.audit import service as audit
-from app.companion import apps, diag, firmware, kgmap, llm, news, service, talk, usb, voice
+from app.companion import appdata, apps, diag, firmware, kgmap, llm, news, service, talk, usb, voice
 from app.database import SessionLocal, get_db
 from app.models import CompanionDevice, User
 from app.security.deps import require_permission
@@ -548,6 +548,55 @@ def device_app_bin(app_id: str, board: str = Query(firmware.BOARD, max_length=32
                      metadata={"app": app_id, "board": board, "version": meta["version"]})
     return FileResponse(firmware.path(app_id, board), media_type="application/octet-stream",
                         headers={"Content-Length": str(meta["size"]), "X-Sha256": meta["sha256"], "X-Firmware-Version": meta["version"], "Cache-Control": "no-store"})
+
+
+DATA_PER_MINUTE = 600       # 機器 1 台あたり。ChaosHead が素材を一気に取り寄せる量に余裕を持たせた上限
+_DATA_AUDIT_EVERY = 600     # 同じ機器・同じアプリの素材の監査は 10 分に 1 回だけ（毎ファイルは多すぎる）
+_data_audited: dict[tuple[str, str], float] = {}
+
+
+@router.api_route("/device/apps/{app_id}/data/{path:path}", methods=["GET", "HEAD"])
+def device_app_data(app_id: str, path: str, request: Request, ctx: service.DeviceContext = Depends(service.current_device)):
+    """アプリの素材（data/companion/apps/<id>/data/ の下）。HEAD で大きさ、Range（bytes=a-b・a-・-n）で分けて取る。
+    常に Content-Length つき（chunked にしない）。範囲外は 416。置き場の外へ出るパスは 400。"""
+    ok, wait = api_rate_limiter.check("companion-appdata", ctx.device.id, DATA_PER_MINUTE)
+    if not ok:
+        raise HTTPException(status_code=429, detail="素材の取得が多すぎます", headers={"Retry-After": str(wait)})
+    target = appdata.resolve(app_id, path)
+    size = target.stat().st_size
+    rng = appdata.parse_range(request.headers.get("range"), size)
+    now = time.monotonic()
+    if now - _data_audited.get((ctx.device.id, app_id), -1e9) >= _DATA_AUDIT_EVERY:
+        _data_audited[(ctx.device.id, app_id)] = now
+        with SessionLocal() as db:
+            audit.record(db, "companion.app.data", username="(device)", resource_type="companion", resource_id=ctx.device.id,
+                         metadata={"app": app_id, "first_path": path[:120]})
+    # Content-Encoding を付けておくと gzip の層が触らない（圧縮されると Content-Length・Range の意味が変わる）
+    headers = {"Accept-Ranges": "bytes", "Cache-Control": "no-store", "Content-Encoding": "identity"}
+    start, end = rng if rng else (0, size - 1)
+    length = end - start + 1 if size else 0
+    headers["Content-Length"] = str(length)
+    if rng:
+        headers["Content-Range"] = f"bytes {start}-{end}/{size}"
+    status = 206 if rng else 200
+    media = "application/octet-stream"
+    if request.method == "HEAD":
+        return Response(status_code=status, headers=headers, media_type=media)
+    return StreamingResponse(appdata.iter_range(target, start, end), status_code=status, headers=headers, media_type=media)
+
+
+@router.put("/apps/{app_id}/data")
+async def put_app_data(app_id: str, request: Request, user: User = Depends(require_permission("settings.manage"))):
+    """素材の包み（zip）を置き場へ展開して丸ごと入れ替える。管理者だけ・監査つき。"""
+    appdata.check_app(app_id)
+    body = bytearray()
+    async for part in request.stream():
+        body += part
+        if len(body) > appdata.MAX_ZIP_BYTES:
+            raise HTTPException(status_code=413, detail="包みが大きすぎます")
+    result = await asyncio.to_thread(appdata.import_zip, app_id, bytes(body))
+    await asyncio.to_thread(_audit_app, user, app_id, "companion.app.data.import", result)
+    return result
 
 
 MAX_DIAG_BODY = 16 * 1024

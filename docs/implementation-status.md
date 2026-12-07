@@ -1,5 +1,9 @@
 # 実装状況
 
+## 2026-12-07 アプリの素材の配信口・ChaosHead を目録へ（feat/companion-app-data）
+
+- ランチャー入りの機器（StopWatch・CoreS3）へアプリの素材を配る口 `GET`／`HEAD /companion/device/apps/{id}/data/{path}`（機器の鍵・Range 206/416・Content-Length 常時・置き場の外/symlink は 400・毎分 600 回・監査は 10 分に 1 回）と、管理者が zip を入れる `PUT /companion/apps/{id}/data`（zip slip 拒否・丸ごと入れ替え）。目録に ChaosHead（`souten-yd/ChaosHead`）。実装 `companion/appdata.py`・設計 14 章・試験 `test_app_data_*`・`test_chaoshead_is_in_catalog_per_board`。
+
 ## 2026-12-07 Codex の「try again at 10:19 AM」を読む（AI Commander の自動再開）
 
 - Codex が日付なしの時刻だけで上限の戻りを出すと読めず、時刻不明の既定（30 分ごとの再試行）で予定を立てていた（画面の予定 08:37・本当の戻り 10:19）。`commander/resume.py::parse_reset` に時刻だけの形を足した。12 時間より前なら翌日の時刻と読む（Claude の「resets 10:20pm」と同じ扱い）。試験 `test_parse_codex_time_only`。
