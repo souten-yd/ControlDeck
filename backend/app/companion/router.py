@@ -532,8 +532,15 @@ def device_firmware_bin(ctx: service.DeviceContext = Depends(service.current_dev
 @router.get("/device/apps")
 def device_apps(board: str = Query(firmware.BOARD, max_length=32), ctx: service.DeviceContext = Depends(service.current_device)):
     """ランチャーが取る目録（その機種の bin があるアプリだけ）。時計は GitHub と話さず、ここだけを見る。
-    board を送らない古いランチャーは StopWatch 用。知らない機種には空の目録を返す。"""
+    board を送らない古いランチャーは StopWatch 用。知らない機種には空の目録を返す。
+    問い合わせのたびに、間隔の過ぎたアプリの新しい Release を取り込む（apps.refresh_on_query。待つのは数秒まで）。"""
+    apps.refresh_on_query(board, _audit_auto)
     return {"apps": apps.catalog(board)}
+
+
+def _audit_auto(app_id: str, action: str, metadata: dict) -> None:
+    with SessionLocal() as db:
+        audit.record(db, action, username="(device)", resource_type="companion", resource_id=app_id, metadata=metadata)
 
 
 @router.get("/device/apps/{app_id}/bin")

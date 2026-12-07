@@ -1,13 +1,18 @@
 """時計のランチャーへ配るアプリの目録と、GitHub Release の取り込み。設計は docs/design-companion-stopwatch.md 12 章。
 
 置き場は firmware.py（kind ごと）。ここは「どのアプリを・どの repo から取り込めるか」の表と、取り込みの照合だけ。
-取り込みは管理者が画面で押したときだけ（自動で外へ取りに行かない）。時計は GitHub と話さない（LAN の ControlDeck だけ）。
+取り込みは管理者が画面で押したとき、と、機器が目録を問い合わせたとき（2026-12-07 利用者の指定。refresh_on_query・
+アプリごとに REFRESH_SECONDS に 1 回まで・同時に 1 本だけ・版が変わったときだけ取り込む）。時計は GitHub と話さない（LAN の ControlDeck だけ）。
 """
 from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import re
+import threading
+import time
+from collections.abc import Callable
 
 from fastapi import HTTPException
 
@@ -34,6 +39,14 @@ MANIFEST = "manifest.json"
 _NAME = re.compile(r"^[A-Za-z0-9._-]{1,80}\.bin$")
 _SHA = re.compile(r"^[0-9a-f]{64}$")
 _TAG_VERSION = re.compile(r"(\d{1,3}\.\d{1,3}\.\d{1,3})$")
+log = logging.getLogger(__name__)
+
+# 目録の問い合わせで新しい Release を取り込む（試験では conftest が切る）
+AUTO_REFRESH = True
+REFRESH_SECONDS = 600          # アプリごとに GitHub を見る間隔の下限
+WAIT_SECONDS = 3.0             # 機器の問い合わせを待たせる上限（越えたら今の目録を返し、取り込みは裏で続ける）
+_checked: dict[str, float] = {}
+_refresh_lock = threading.Lock()
 
 
 def fetch(url: str, hosts: tuple[str, ...], limit: int) -> bytes:
@@ -171,6 +184,63 @@ def import_latest(app_id: str) -> dict[str, dict]:
         firmware.check(version, data, app_id, board)
         got.append((board, data))
     return {board: firmware.publish(version, data, app_id, notes=notes, board=board) for board, data in got}
+def _release_version(app_id: str) -> str:
+    """最新の正式 Release の版（tag の末尾の x.y.z）。軽い問い合わせだけで、bin は取らない。"""
+    release = json.loads(_get(f"https://api.github.com/repos/{APPS[app_id]['repo']}/releases/latest", egress.GITHUB_API, 2_000_000))
+    if not isinstance(release, dict) or release.get("draft") or release.get("prerelease"):
+        return ""
+    m = _TAG_VERSION.search(str(release.get("tag_name") or ""))
+    return m.group(1) if m else ""
+
+
+def refresh(board: str, audit: Callable[[str, str, dict], None] | None = None) -> list[str]:
+    """その機種へ配るアプリのうち、間隔の過ぎたものの最新 Release を見て、登録した版と違えば取り込む。返すのは取り込んだ id。
+    失敗は記録して飛ばす（目録はそのまま返す）。manifest の版が tag と違う Release は、取り込んでも版が合わないので、
+    同じ間隔でしか見直さない。"""
+    done: list[str] = []
+    now = time.monotonic()
+    for app_id, spec in APPS.items():
+        if not spec["repo"] or board not in spec["boards"]:
+            continue
+        if now - _checked.get(app_id, -1e9) < REFRESH_SECONDS:
+            continue
+        _checked[app_id] = now
+        try:
+            current = firmware.info(app_id, board)
+            version = _release_version(app_id)
+            if not version or (current and current.get("version") == version):
+                continue
+            boards = import_latest(app_id)
+            done.append(app_id)
+            if audit:
+                audit(app_id, "companion.app.auto_import",
+                      {"version": version, "boards": {b: m["sha256"] for b, m in boards.items()}, "trigger": board})
+        except Exception as exc:     # 外の失敗で目録を止めない
+            detail = str(getattr(exc, "detail", "") or type(exc).__name__)[:200]
+            log.warning("時計のアプリの自動取り込みに失敗: %s %s", app_id, detail)
+            if audit:
+                audit(app_id, "companion.app.auto_import_failed", {"reason": detail})
+    return done
+
+
+def refresh_on_query(board: str, audit: Callable[[str, str, dict], None] | None = None) -> None:
+    """機器の目録の問い合わせから呼ぶ。同時に 1 本だけ裏で動かし、WAIT_SECONDS だけ待つ（済めば新しい目録を返せる）。"""
+    if not AUTO_REFRESH or board not in firmware.BOARDS:
+        return
+    if not _refresh_lock.acquire(blocking=False):
+        return
+
+    def run() -> None:
+        try:
+            refresh(board, audit)
+        finally:
+            _refresh_lock.release()
+
+    worker = threading.Thread(target=run, name="companion-app-refresh", daemon=True)
+    worker.start()
+    worker.join(WAIT_SECONDS)
+
+
 def _asset_url(asset: dict, repo: str) -> str:
     url = str(asset.get("browser_download_url") or "")
     if not url.startswith(f"https://github.com/{repo}/releases/download/"):

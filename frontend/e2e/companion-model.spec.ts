@@ -44,7 +44,7 @@ test("picks the LLM per companion device without overflow", async ({ page }) => 
   try {
     for (const width of [1280, 320]) {
       await page.setViewportSize({ width, height: 800 });
-      await page.goto("/settings/account");
+      await page.goto("/settings/companion");
       const select = page.locator(`[data-companion-model="${paired.device_id}"]`);
       await expect(select).toBeVisible();
       await expect(select.locator("option", { hasText: "クラウド・外へ出ます" })).toHaveCount(1);

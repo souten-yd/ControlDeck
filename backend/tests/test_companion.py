@@ -914,3 +914,29 @@ def test_chaoshead_is_in_catalog_per_board(admin_client, fake_github, fw_dir):
     for board, size in (("stopwatch", len(sw)), ("cores3", len(s3))):
         got = admin_client.get(f"/api/v1/companion/device/apps?board={board}", headers=_auth(key)).json()["apps"]
         assert [(a["id"], a["board"], a["size"]) for a in got] == [("chaoshead", board, size)]
+
+
+def test_apps_catalog_query_imports_new_release(admin_client, fake_github, monkeypatch):
+    """機器が目録を問い合わせたら、新しい Release を取り込んで同じ問い合わせで返す（2026-12-07 利用者の指定）。
+    目的: 管理者が押さなくても時計のアプリが最新になること・同じ版は取り直さないこと・間隔の内は GitHub を見ないこと・
+    失敗しても目録は返ることを確かめる。"""
+    from app.companion import apps
+
+    monkeypatch.setattr(apps, "AUTO_REFRESH", True)
+    key = _pair(admin_client)["key"]
+    data = _image(800_000)
+    files = _release("souten-yd/ChaosWatch", data)
+    fake_github["files"] = files          # ChaosWatch だけ。他の repo は KeyError（失敗）になる
+    got = admin_client.get("/api/v1/companion/device/apps", headers=_auth(key)).json()["apps"]
+    assert [(a["id"], a["version"]) for a in got] == [("chaoswatch", "1.2.3")]
+    actions = [r.action for r in _audit_rows()]
+    assert actions.count("companion.app.auto_import") == 1 and "companion.app.auto_import_failed" in actions
+    # 間隔の内はもう GitHub を見ない
+    n = len(fake_github["urls"])
+    admin_client.get("/api/v1/companion/device/apps", headers=_auth(key))
+    assert len(fake_github["urls"]) == n
+    # 間隔が過ぎても、同じ版なら tag を見るだけで bin は取らない
+    apps._checked.clear()
+    admin_client.get("/api/v1/companion/device/apps", headers=_auth(key))
+    assert all(u.startswith("https://api.github.com/") for u in fake_github["urls"][n:])
+    assert [r.action for r in _audit_rows()].count("companion.app.auto_import") == 1

@@ -194,6 +194,19 @@ def _fresh_feature_cache():
 
 
 @pytest.fixture(autouse=True)
+def _no_companion_auto_refresh():
+    """時計の目録の問い合わせで GitHub へ取りに行かない（確かめる試験だけ有効にする）。"""
+    from app.companion import apps
+
+    original = apps.AUTO_REFRESH
+    apps.AUTO_REFRESH = False
+    apps._checked.clear()
+    yield
+    apps.AUTO_REFRESH = original
+    apps._checked.clear()
+
+
+@pytest.fixture(autouse=True)
 def _no_auto_browser():
     """静的で足りないページの「自動のブラウザ」を試験では起こさない（Chrome を勝手に起動しない）。
     使う試験（test_web_browser.py・test_js_render.py）は monkeypatch で明示的に有効にする。"""

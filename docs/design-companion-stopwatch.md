@@ -24,7 +24,7 @@ StopWatch ──(Wi-Fi・必要なときだけ)── ControlDeck /api/v1/compan
 
 ### 2.1 組み付けと鍵
 
-1. 利用者が Settings › アカウント › 「コンパニオン機器」で「組み付けの番号を出す」→ 6 桁（10 分・1 回）。
+1. 利用者が Settings › コンパニオン機器（/settings/companion。2026-12-07 にアカウントから分けた）で「組み付けの番号を出す」→ 6 桁（10 分・1 回）。
 2. 機器の設定ページ（機器のアクセスポイント）に番号を入れる → 機器が `POST /companion/device/pair` → 鍵 `cdk_…` を 1 度だけ受け取り NVS に保存。
 3. 鍵: 期限 90 日・取り消し可（画面の「取り消す」）。DB には sha256 だけ。1 人 5 台まで。
 4. 総当たりの防止: 番号の誤り 5 回で、組み付け全体を 10 分止める（番号は誰が出したか分からないので全体で数える）。IP ごとの回数制限も併用。
@@ -140,7 +140,7 @@ curl -sS -X PUT -H "X-Requested-With: ControlDeck" -H "Content-Type: application
 3. 機器は起きたとき・状態の更新のとき（5 分に 1 回まで）に受け取り、条件を満たせば更新する。条件: 充電中、または電池 50% 以上（`force` のときは 20% 以上か充電中）。
 4. `GET /device/firmware/bin`（機器の鍵・監査 `companion.firmware.download`）を取りながら、**いま動いている面ではない ota の空き面**へ `Update` で書き、同時に sha256 を数える。大きさ・sha256 が知らせた値と違えば `Update.abort()`（切り替えない）。合えば `Update.end()` が次の起動の面を切り替え、再起動する。
 5. 新しい面は「確認待ち」（`ESP_OTA_IMG_PENDING_VERIFY`）で起動する。ControlDeck と話せた（状態の取得が成功）か、60 秒落ちずに動いたら `esp_ota_mark_app_valid_cancel_rollback()` で正常にする。
-6. 画面（Settings › アカウント › コンパニオン機器）に「ファーム 今の版・新しい版」と「更新する」（`POST /companion/devices/{id}/update`。次に機器が起きたとき `force` で入る）。機器が新しい版を名乗ったら要求は消える。
+6. 画面（Settings › コンパニオン機器）に「ファーム 今の版・新しい版」と「更新する」（`POST /companion/devices/{id}/update`。次に機器が起きたとき `force` で入る）。機器が新しい版を名乗ったら要求は消える。
 
 ### 7.3 失敗したとき
 | 失敗 | 結果 |
@@ -257,7 +257,7 @@ A ボタン・画面の長押しの「押して話す」はどの画面でも変
 - 一覧（`companion/llm.choices`）: 画面のモデルの札と同じ部品（`workflows/router.build_model_choices`）から、チャットに使えるものだけ。手元の LLM 各種と、外部送信を許可して登録済みのクラウド（OpenRouter など。費用の上限・データの扱いはゲートウェイが送る直前に判定＝アシスタントと同じ）。Claude の API・OpenCode（Zen）は入れない（定額の CLI・API キーを作らない決まり）。`where` は local / cloud。
 - 口: 機器 `GET /device/models`（一覧と今の選択）・`PUT /device/model`（一覧にあるものだけ・無ければ 422・空で既定）、`GET /device/status` の `model`。画面（持ち主）`GET /companion/models`・`PUT /companion/devices/{id}/model`。変更は監査 `companion.model.set`（from/to/by）。
 - 守り（機器だけ緩めない）: 秘密の会話ではクラウドを選んでいても手元に落とし、返事の頭に「この会話は手元のモデルで答えます。」。守る資料（規格・非公開の特許）はクラウドのモデルの検索から外れ（consumer=cloud）、読んだ会話は自動で秘密になり次の発話から手元。選んだモデルが使えない・答える途中で失敗したときは手元で答え直し「選んだモデルが使えないので、手元のモデルで答えます。」。裏で続く（受け付けました）場合の一言は付けるが、後から取り出す結果には付かない。
-- 管理画面: 設定 › アカウント › コンパニオン機器の各行に「使う LLM（この機器だけ）」の選択（クラウドは「外へ出ます」と表示）。
+- 管理画面: 設定 › コンパニオン機器の各行に「使う LLM（この機器だけ）」の選択（クラウドは「外へ出ます」と表示）。
 - ファーム 0.4.3: 設定アプリに「使う LLM」。丸い画面の一覧（手元／クラウドを小さく表示・今の選択に印）から選び PUT。待ち受けに今のモデルの短い名前を小さく出す。
 - 未検証: 実機・実 OpenRouter（試験は模擬）。上限に達したときの実際の失敗の形（失敗は手元へ落とす一般処理で受ける）。
 
@@ -269,7 +269,7 @@ A ボタン・画面の長押しの「押して話す」はどの画面でも変
 - 一覧（`companion/voice.py`）: Models の TTS と同じ部品（`speech/settings.TTS_VOICES` = F1〜F5・M1〜M5、`SPEED_RANGE` = 0.7〜2.0）。先頭（id 空）は全体の既定の声。速さの段は 0.85・0.95・1.05・1.25・1.5（時計の「速さ n/5」）。品質（steps）・読む言語は全体のまま（機器では変えない）。
 - 口: 機器 `GET /device/voices`（声・速さの範囲と段・今の選択）・`PUT /device/voice`（声と速さ。省いた方は変えない・一覧に無い声と範囲外の速さは 422・空/0 で既定）・`POST /device/voice/sample`（保存せず、選ぶ前の声で試しの文「この声で話します。」を生 PCM s16le・24 kHz で。省いた方は今の選択。毎分 20 回まで）、`GET /device/status` の `voice`。画面（持ち主）`GET /companion/voices`・`PUT /companion/devices/{id}/voice`、試聴は既存の `POST /speech/tts`。変更は監査 `companion.voice.set`（from/to/by）。
 - 合成（`talk.synthesize_pcm(text, device_id)`）: 機器の返事・ニュースの読み上げは機器の声・速さ。声が今の一覧に無い・合成に失敗したときは全体の既定の声・速さで合成し直して止めない（既定でも失敗すれば今まで通り 502）。
-- 管理画面: 設定 › アカウント › コンパニオン機器の各行に「読み上げの声（この機器だけ）」「速さ」の選択と「試聴」。
+- 管理画面: 設定 › コンパニオン機器の各行に「読み上げの声（この機器だけ）」「速さ」の選択と「試聴」。
 - ファーム 0.4.4: 設定アプリの 2 ページ目に「読み上げの声」（丸い画面の一覧 → 試しの文 → これにする／戻る → PUT）と「速さ n/5」。
 - 未検証: 実機・実際の Supertonic の声の聞こえ方（試験は模擬）。
 
@@ -278,8 +278,9 @@ A ボタン・画面の長押しの「押して話す」はどの画面でも変
 - 置き場の一般化（`firmware.py`）: kind は `companion`（既定。kind 省略はこれ。ファイル名は従来の `m5-stopwatch.*` のまま＝0.4.x の時計・登録済みの版が無変更で動く）・`chaoswatch`・`launcher`（記録のみ。時計へは配らない）。知らない kind は 422。`PUT /companion/firmware?version=&kind=` に kind を足した（古い呼び出しは変わらない）。
 - 機器の口（機器の鍵・無ければ 401）: `GET /companion/device/apps` → `{apps:[{id, name, version, size, sha256, min_launcher, url, notes}]}`（url は /api/v1/... の形・bin は Content-Length つき）。診断は kind・slots・ledger も残す（登録済みで配るものだけ）、`GET /companion/device/apps/{id}/bin`（`X-Sha256`・`X-Firmware-Version`・監査 `companion.firmware.download`）。従来の `/device/firmware`・`/device/firmware/bin`・`/device/status` の `firmware` は companion 用にそのまま残す。
 - 取り込み（管理者・Cookie）: `GET /companion/apps`（画面の一覧）、`POST /companion/apps/{id}/import`。押したときだけ、`apps.APPS` の表の repo（ControlDeckWatchCompanion・ChaosWatch）の `releases/latest` を GitHub API から取り、`firmware.bin`（と任意の `manifest.json`）を取る。照合: Release の資産の `digest`（sha256）と manifest の `sha256`（あるもの全部）が取った本体の sha256 と一致したときだけ `firmware.publish`。照合の元が 1 つも無い・食い違い・manifest の id 違い・draft/prerelease・資産の URL が repo の Release の外 → 422 で登録しない。表に無い id（launcher を含む）→ 422。取得は `egress.pinned_get_sync`（GitHub のホストだけ）。監査 `companion.app.import`・`companion.app.import_failed`。
-- 画面: 設定 › アカウント › コンパニオン機器の下の「時計のアプリ」（id・版・大きさ・「最新を取り込む」）。
+- 画面: 設定 › コンパニオン機器の下の「時計のアプリ」（id・版・大きさ・「最新を取り込む」）。
 - 試験: `backend/tests/test_companion.py`（模擬の GitHub。目録・bin・sha256・古い口の互換・表の外 422・照合失敗は登録しない・鍵なし 401）。
+- 自動の取り込み（2026-12-07 利用者の指定「目録の問い合わせがあれば更新する」）: 機器の `GET /device/apps` のたびに `apps.refresh_on_query`。その機種へ配るアプリのうち、前に見てから 10 分（`REFRESH_SECONDS`）過ぎたものだけ `releases/latest` の tag を見て、登録した版と違えば上と同じ `import_latest`（照合も同じ）。同時に 1 本だけ裏で動かし、機器は 3 秒（`WAIT_SECONDS`）まで待つ（済めばその問い合わせで新しい版が出る。間に合わなければ次の問い合わせで）。失敗しても目録はそのまま返す。監査 `companion.app.auto_import`・`companion.app.auto_import_failed`（username は (device)）。
 - 未検証: 実際の GitHub Release の取り込み（ChaosWatch の CI が Release を出すのは別 PR）・実機。
 - 取る資産（追記）: ランチャー用の `<id>-launcher.bin` と `manifest.json`（`{id,version,size,sha256}`）。manifest があれば id が一致必須で、bin の名前は manifest の `file`/`bin`（あれば）→ `<id>-launcher.bin`。単体用の `firmware.bin` は manifest が無い古い Release のときだけ。
 - 機種ごとの目録（2026-12-06 追加。利用者「M5CoreS3 用の ChaosWatch を ControlDeck に登録しておいて。繋げた機器に対応するアプリだけ選択できるようにして」）:

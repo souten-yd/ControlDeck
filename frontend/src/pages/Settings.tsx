@@ -98,7 +98,7 @@ export default function SettingsPage() {
 
 const ICONS: Record<IconName, (p: SVGProps<SVGSVGElement>) => ReactNode> = {
   user: IconUser, palette: IconPalette, news: IconNews, sparkle: IconSparkle, chip: IconChip, key: IconKey, chat: IconChat,
-  shield: IconShieldCheck, bell: IconBell, fan: IconChip, plugin: IconPlugin, users: IconUsers, update: IconShield,
+  shield: IconShieldCheck, bell: IconBell, fan: IconChip, plugin: IconPlugin, users: IconUsers, update: IconShield, watch: IconChip,
 };
 
 /** 検索の結果から開いたとき、その枠まで送って縁を少し光らせる（どこを見ればよいかが分かるように）。 */
@@ -340,7 +340,8 @@ function SettingsFaceBody({ id, from }: { id: FaceId; from: string }) {
   const expert = useExpert();
   const opencodePath = useOpenCodePath();
   switch (id) {
-    case "account": return <><AccountSection /><SessionsSection /><CompanionSettings /></>;
+    case "account": return <><AccountSection /><SessionsSection /></>;
+    case "companion": return <CompanionSettings />;
     case "appearance": return <AppearanceAndOperation focusOperation={from === "experience"} />;
     case "news": return <NewsSettings />;
     case "features": return <FeaturesSection />;
