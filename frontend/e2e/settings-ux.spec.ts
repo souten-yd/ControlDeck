@@ -39,7 +39,8 @@ test("Settings: AI は 5 つのカテゴリと面で並び、前の URL は移�
   await page.goto("/settings/models");
   const nav = page.getByRole("navigation", { name: "設定のカテゴリ" });
   const names = (await nav.getByRole("link").allInnerTexts()).map((n) => n.trim());
-  expect(names.slice(3, 8)).toEqual(["モデル", "計算の場所", "API キー", "機能ごとの AI", "守りと費用"]);
+  expect(names.slice(0, 4)).toEqual(["アカウント", "コンパニオン機器", "表示と操作", "ニュース"]);
+  expect(names.slice(4, 9)).toEqual(["モデル", "計算の場所", "API キー", "機能ごとの AI", "守りと費用"]);
 
   // モデル: 値を変える画面（Models）への案内の行。共通設定は URL で直接開く。
   await expect(page.getByRole("heading", { level: 2, name: "モデル" })).toBeVisible();

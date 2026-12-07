@@ -1,4 +1,4 @@
-/** コンパニオン機器（M5Stack StopWatch など）の組み付けと取り消し（アカウントの中）。
+/** コンパニオン機器（M5Stack StopWatch など）の組み付けと取り消し（設定 › コンパニオン機器。2026-12-07 にアカウントから分けた）。
  *
  * 6 桁の番号を出す → 機器の設定ページに入れる → 機器専用の鍵が機器へ渡る（鍵は画面には出ない）。機器の鍵は
  * アシスタントとの会話・音声だけに使える。判断と強制はサーバー（backend/app/companion/）。設計は docs/design-companion-stopwatch.md。 */
@@ -269,7 +269,7 @@ export function CompanionSettings() {
   const list = devices.data?.devices ?? [];
   return (
     <section className="mb-4 rounded-2xl border border-zinc-200 bg-white p-4 dark:border-zinc-800 dark:bg-zinc-900 md:p-5" data-companion-settings>
-      <h2 className="text-sm font-semibold">コンパニオン機器</h2>
+      <h2 className="text-sm font-semibold">機器の登録</h2>
       <p className="mt-1 text-xs leading-relaxed text-zinc-500">
         M5Stack StopWatch などの小さな機器から、AI アシスタントへ声で話しかけられます。機器の設定ページ（機器の画面に出ます）に、
         下の 6 桁の番号を入れてください。機器の鍵はアシスタントの会話と音声にだけ使え、いつでも取り消せます。

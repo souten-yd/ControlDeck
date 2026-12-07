@@ -44,7 +44,7 @@ test("registers a USB device with the saved Wi-Fi", async ({ page }) => {
   } }));
 
   await page.setViewportSize({ width: 1280, height: 900 });
-  await page.goto("/settings/account");
+  await page.goto("/settings/companion");
   const box = page.locator("[data-companion-usb]");
   await expect(box).toBeVisible();
   const register = box.locator('[data-usb-port="/dev/ttyACM1"] button');

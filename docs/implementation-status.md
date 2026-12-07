@@ -1,5 +1,10 @@
 # 実装状況
 
+## 2026-12-07 時計のアプリを目録の問い合わせで更新・コンパニオン機器を設定の別の項目に（feat/companion-auto-import）
+
+- 利用者「時計のアプリは、目録の問い合わせあれば更新すること」: 機器の `GET /companion/device/apps` のたびに `apps.refresh_on_query`。その機種へ配るアプリのうち、前に見てから 10 分過ぎたものだけ GitHub の `releases/latest` の版を見て、登録した版と違えば管理者の取り込みと同じ `import_latest`（照合も同じ）。同時に 1 本・機器は 3 秒まで待つ・失敗しても目録は返す。監査 `companion.app.auto_import`・`companion.app.auto_import_failed`。地図 `companion-apps-github` を更新。試験 `test_apps_catalog_query_imports_new_release`（他の試験は conftest で自動の取り込みを切る）。
+- 利用者「コンパニオン機器は、Setting の項目をわけること」: 設定 › 自分と端末に「コンパニオン機器」（`/settings/companion`）を足し、アカウントから移した。検索の項目 3 つ（登録・USB・時計のアプリ）。E2E の companion-* は新しい URL、settings-ux はカテゴリの並びを確かめる。
+
 ## 2026-12-07 アプリの素材の配信口・ChaosHead を目録へ（feat/companion-app-data）
 
 - ランチャー入りの機器（StopWatch・CoreS3）へアプリの素材を配る口 `GET`／`HEAD /companion/device/apps/{id}/data/{path}`（機器の鍵・Range 206/416・Content-Length 常時・置き場の外/symlink は 400・毎分 600 回・監査は 10 分に 1 回）と、管理者が zip を入れる `PUT /companion/apps/{id}/data`（zip slip 拒否・丸ごと入れ替え）。目録に ChaosHead（`souten-yd/ChaosHead`）。実装 `companion/appdata.py`・設計 14 章・試験 `test_app_data_*`・`test_chaoshead_is_in_catalog_per_board`。

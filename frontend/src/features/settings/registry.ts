@@ -11,10 +11,10 @@
 
 export type Can = (permission: string) => boolean;
 export type GroupId = "personal" | "ai" | "system";
-export type CategoryId = "account" | "appearance" | "news" | "models" | "compute" | "keys" | "usage" | "guard"
+export type CategoryId = "account" | "companion" | "appearance" | "news" | "models" | "compute" | "keys" | "usage" | "guard"
   | "notifications" | "gpu" | "features" | "users" | "system";
 export type FaceId = CategoryId | "nodes" | "runpod" | "cloud" | "research" | "library" | "dev" | "team" | "hardware";
-export type IconName = "user" | "palette" | "news" | "sparkle" | "chip" | "key" | "chat" | "shield" | "bell" | "fan" | "plugin" | "users" | "update";
+export type IconName = "user" | "palette" | "news" | "sparkle" | "chip" | "key" | "chat" | "shield" | "bell" | "fan" | "plugin" | "users" | "update" | "watch";
 
 export interface SettingsFace {
   id: FaceId;
@@ -49,7 +49,10 @@ const manageOrRuns: SettingsFace["allowed"] = (can) => can("settings.manage") ||
 
 export const SETTINGS_CATEGORIES: SettingsCategory[] = [
   { id: "account", group: "personal", label: "アカウント", summary: "パスワード・二要素認証・パスキー・ログイン中の端末", icon: "user",
-    keywords: ["パスワード", "二要素", "TOTP", "パスキー", "顔認証", "指紋", "セッション", "ログアウト", "端末", "コンパニオン", "StopWatch", "M5Stack", "腕時計", "機器", "組み付け"], allowed: () => true },
+    keywords: ["パスワード", "二要素", "TOTP", "パスキー", "顔認証", "指紋", "セッション", "ログアウト", "端末"], allowed: () => true },
+  { id: "companion", group: "personal", label: "コンパニオン機器", summary: "時計（StopWatch・CoreS3）の登録・USB での登録・診断・時計のアプリ", icon: "watch",
+    keywords: ["コンパニオン", "StopWatch", "CoreS3", "M5Stack", "腕時計", "時計", "機器", "組み付け", "USB", "ランチャー", "ChaosWatch", "ChaosHead", "SplashBox", "ファームウェア"],
+    allowed: runs },
   { id: "appearance", group: "personal", label: "表示と操作", summary: "テーマ・色・画面の動き・フリックなどの操作・メニューに出す項目", icon: "palette",
     keywords: ["履歴", "グラフ", "Home", "ホーム", "祝い", "分", "テーマ", "ダーク", "ライト", "アクセント", "色", "OLED", "動き", "アニメーション", "ナビゲーション", "モバイル", "メニュー", "表示", "非表示", "隠す",
       "操作性", "フリック", "スワイプ", "ジェスチャー", "画面を消さない", "スリープ", "消灯", "読み上げ", "先頭", "スクロール", "便利", "よく使う機能", "切り分け"], allowed: () => true },
@@ -165,6 +168,9 @@ export const SETTINGS_ITEMS: SettingsItem[] = [
   { label: "二要素認証（TOTP）", face: "account", keywords: ["二要素", "2FA", "認証アプリ"] },
   { label: "顔認証・指紋・パスキー", face: "account", keywords: ["パスキー", "passkey", "Face ID", "生体"] },
   { label: "ログイン中の端末", face: "account", keywords: ["セッション", "ログアウト", "失効"] },
+  { label: "コンパニオン機器（時計）の登録・診断", face: "companion", was: "アカウント › コンパニオン機器", keywords: ["組み付け", "コード", "StopWatch", "CoreS3", "腕時計"] },
+  { label: "USB でつないで登録", face: "companion", keywords: ["USB", "Wi-Fi", "prov"] },
+  { label: "時計のアプリ（目録・取り込み）", face: "companion", keywords: ["ChaosWatch", "ChaosHead", "SplashBox", "ランチャー", "Release", "取り込み"] },
   { label: "テーマ・アクセントカラー・OLED 完全黒", face: "appearance", keywords: ["ダーク", "ライト", "色", "見た目"] },
   { label: "画面の動き", face: "appearance", keywords: ["アニメーション", "動きを減らす"] },
   { label: "フリックでメニューを開閉・題名で先頭へ", face: "appearance", was: "操作性", keywords: ["スワイプ", "ジェスチャー", "読み上げ中は画面を消さない"] },

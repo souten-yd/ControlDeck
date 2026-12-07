@@ -50,7 +50,7 @@ test("picks the reading voice per companion device without overflow", async ({ p
   try {
     for (const width of [1280, 320]) {
       await page.setViewportSize({ width, height: 800 });
-      await page.goto("/settings/account");
+      await page.goto("/settings/companion");
       const voice = page.locator(`[data-companion-voice="${paired.device_id}"]`);
       await expect(voice).toBeVisible();
       await voice.selectOption("M3");

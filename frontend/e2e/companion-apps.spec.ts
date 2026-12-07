@@ -40,7 +40,7 @@ test("shows the app versions per board", async ({ page }) => {
   });
 
   await page.setViewportSize({ width: 1280, height: 900 });
-  await page.goto("/settings/account");
+  await page.goto("/settings/companion");
   const box = page.locator("[data-watch-apps]");
   await expect(box).toBeVisible();
   await expect(box.locator('[data-watch-app="chaoswatch"]')).toContainText("StopWatch 版 0.4.0");
