@@ -557,6 +557,42 @@ def device_app_bin(app_id: str, board: str = Query(firmware.BOARD, max_length=32
                         headers={"Content-Length": str(meta["size"]), "X-Sha256": meta["sha256"], "X-Firmware-Version": meta["version"], "Cache-Control": "no-store"})
 
 
+@router.get("/device/launcher")
+def device_launcher(board: str = Query(firmware.BOARD, max_length=32), ctx: service.DeviceContext = Depends(service.current_device)):
+    """ランチャー自身の更新の目録（機器が自分を Wi-Fi で更新する。管理者が PUT /firmware?kind=launcher&board=… で登録した版）。
+    登録が無い・知らない機種は 404。像は /device/launcher/firmware（Range 可）。機器は sha256 を照合してから切り替える。"""
+    meta = firmware.info("launcher", board) if board in firmware.BOARDS else None
+    if meta is None:
+        raise HTTPException(status_code=404, detail="配るランチャーがありません（この機種の版がありません）")
+    return {"version": meta["version"], "size": meta["size"], "sha256": meta["sha256"],
+            "url": f"/api/v1/companion/device/launcher/firmware?board={board}"}
+
+
+@router.api_route("/device/launcher/firmware", methods=["GET", "HEAD"])
+def device_launcher_firmware(request: Request, board: str = Query(firmware.BOARD, max_length=32),
+                             ctx: service.DeviceContext = Depends(service.current_device)):
+    """ランチャーの像。GET・HEAD、Range（bytes=a-b・a-・-n）で分けて取る。常に Content-Length つき・Content-Encoding identity。"""
+    meta = firmware.info("launcher", board) if board in firmware.BOARDS else None
+    if meta is None:
+        raise HTTPException(status_code=404, detail="配るランチャーがありません（この機種の版がありません）")
+    size = meta["size"]
+    rng = appdata.parse_range(request.headers.get("range"), size)
+    if request.method == "GET" and rng is None:
+        with SessionLocal() as db:
+            audit.record(db, "companion.firmware.download", username="(device)", resource_type="companion", resource_id=ctx.device.id,
+                         metadata={"app": "launcher", "board": board, "version": meta["version"]})
+    start, end = rng if rng else (0, size - 1)
+    headers = {"Accept-Ranges": "bytes", "Cache-Control": "no-store", "Content-Encoding": "identity", "Content-Length": str(end - start + 1),
+               "X-Sha256": meta["sha256"], "X-Firmware-Version": meta["version"]}
+    if rng:
+        headers["Content-Range"] = f"bytes {start}-{end}/{size}"
+    status = 206 if rng else 200
+    if request.method == "HEAD":
+        return Response(status_code=status, headers=headers, media_type="application/octet-stream")
+    return StreamingResponse(appdata.iter_range(firmware.path("launcher", board), start, end), status_code=status, headers=headers,
+                             media_type="application/octet-stream")
+
+
 DATA_PER_MINUTE = 600       # 機器 1 台あたり。ChaosHead が素材を一気に取り寄せる量に余裕を持たせた上限
 _DATA_AUDIT_EVERY = 600     # 同じ機器・同じアプリの素材の監査は 10 分に 1 回だけ（毎ファイルは多すぎる）
 _data_audited: dict[tuple[str, str], float] = {}

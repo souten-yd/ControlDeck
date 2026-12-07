@@ -19,7 +19,7 @@ from app.config import data_dir
 
 KIND = "companion"      # 既定（kind 省略）。0.4.x の時計が使っている今の口はこれ
 # kind → 置き場のファイル名。companion は昔の名前（m5-stopwatch）のまま＝すでに登録した版・OTA がそのまま読める。
-# launcher は記録のみ（時計へは配らない。書き込みは USB）。
+# launcher は機器へ配る（ランチャー自身の更新。GET /device/launcher・/device/launcher/firmware）。初回の書き込みは USB。
 STEMS = {"companion": "m5-stopwatch", "chaoswatch": "chaoswatch", "splashbox": "splashbox", "chaoshead": "chaoshead", "launcher": "launcher"}
 # 機種。stopwatch が既定（board を送らない古いランチャー・コンパニオンの OTA はこれ）。置き場の名前は stopwatch だけ接尾辞なし。
 BOARD = "stopwatch"
