@@ -6,6 +6,8 @@
 """
 from __future__ import annotations
 
+import base64
+import binascii
 import hashlib
 import json
 import logging
@@ -38,6 +40,8 @@ ASSET = "firmware.bin"
 MANIFEST = "manifest.json"
 _NAME = re.compile(r"^[A-Za-z0-9._-]{1,80}\.bin$")
 _SHA = re.compile(r"^[0-9a-f]{64}$")
+_COLOR = re.compile(r"^#[0-9A-Fa-f]{6}$")
+ICON_BYTES = 32 * 32 * 2        # 32×32 の RGB565（リトルエンディアン）
 _TAG_VERSION = re.compile(r"(\d{1,3}\.\d{1,3}\.\d{1,3})$")
 log = logging.getLogger(__name__)
 
@@ -78,7 +82,8 @@ def catalog(board: str = firmware.BOARD) -> list[dict]:
         if meta:
             out.append({"id": app_id, "name": spec["name"], "board": board, "version": meta["version"], "size": meta["size"],
                         "sha256": meta["sha256"], "min_launcher": meta.get("min_launcher", "0.0.0"),
-                        "url": f"/api/v1/companion/device/apps/{app_id}/bin{suffix}", "notes": meta.get("notes", "")})
+                        "url": f"/api/v1/companion/device/apps/{app_id}/bin{suffix}", "notes": meta.get("notes", ""),
+                        **{k: meta[k] for k in ("icon", "color") if meta.get(k)}})
     return out
 
 
@@ -105,6 +110,30 @@ def _manifest(assets: dict, repo: str, app_id: str) -> dict | None:
     if manifest.get("boards") is not None and not isinstance(manifest["boards"], dict):
         raise HTTPException(status_code=422, detail="manifest の boards が不正です")
     return manifest
+
+
+def _look(app_id: str, *sources: dict | None) -> dict[str, str]:
+    """manifest の icon・color を、形を確かめて返す（ランチャーのホームの絵。docs/app-guide.md 5.1）。
+    sources は優先順（機種ごとの段 → 上の段）。形が違う値は捨てて警告だけ（取り込みは止めない）。"""
+    out: dict[str, str] = {}
+    for key in ("color", "icon"):
+        for src in sources:
+            if not isinstance(src, dict) or src.get(key) is None:
+                continue
+            value = src[key]
+            ok = False
+            if key == "color":
+                ok = isinstance(value, str) and bool(_COLOR.match(value))
+            elif isinstance(value, str) and len(value) == 2732:
+                try:
+                    ok = len(base64.b64decode(value, validate=True)) == ICON_BYTES
+                except (binascii.Error, ValueError):
+                    ok = False
+            if ok:
+                out[key] = value
+                break
+            log.warning("時計のアプリの manifest の %s の形が違うので捨てました: %s", key, app_id)
+    return out
 
 
 def _named(entry: dict) -> str:
@@ -141,7 +170,7 @@ def import_latest(app_id: str) -> dict[str, dict]:
     if manifest and manifest.get("version"):
         version = str(manifest["version"])
     # 配るのはランチャー用の bin。単体用（firmware.bin）は manifest が無い古い Release の StopWatch だけ。
-    plans: list[tuple[str, dict, dict[str, str]]] = []     # (機種, 資産, 出どころ → sha256)
+    plans: list[tuple[str, dict, dict[str, str], dict[str, str]]] = []     # (機種, 資産, 出どころ → sha256)
     for board, default in spec["boards"].items():
         names = [default]
         expected: dict[str, str] = {}
@@ -171,19 +200,22 @@ def import_latest(app_id: str) -> dict[str, dict]:
             raise HTTPException(status_code=422, detail=f"照合に使う sha256（digest か manifest）がありません: {asset.get('name')}")
         if any(not _SHA.match(v) for v in expected.values()) or len(set(expected.values())) != 1:
             raise HTTPException(status_code=422, detail=f"Release の sha256 が食い違っています: {asset.get('name')}")
-        plans.append((board, asset, expected))
+        plans.append((board, asset, expected, _look(app_id, entry if isinstance(entry, dict) else None, manifest)))
     if not plans:
         want = "・".join(spec["boards"].values())
         raise HTTPException(status_code=422, detail=f"Release に {want} がありません")
     notes = str(release.get("name") or release.get("tag_name") or "")
     got: list[tuple[str, bytes]] = []
-    for board, asset, expected in plans:
+    for board, asset, expected, look in plans:
         data = _get(_asset_url(asset, repo), egress.GITHUB_DOWNLOAD, firmware.MAX_BYTES)
         if hashlib.sha256(data).hexdigest() != next(iter(expected.values())):
             raise HTTPException(status_code=422, detail=f"sha256 が一致しません（{BOARD_NAMES.get(board, board)}）。登録しません")
         firmware.check(version, data, app_id, board)
-        got.append((board, data))
-    return {board: firmware.publish(version, data, app_id, notes=notes, board=board) for board, data in got}
+        got.append((board, data, look))
+    return {board: firmware.publish(version, data, app_id, notes=notes, board=board, look=look) for board, data, look in got}
+
+
+
 def _release_version(app_id: str) -> str:
     """最新の正式 Release の版（tag の末尾の x.y.z）。軽い問い合わせだけで、bin は取らない。"""
     release = json.loads(_get(f"https://api.github.com/repos/{APPS[app_id]['repo']}/releases/latest", egress.GITHUB_API, 2_000_000))

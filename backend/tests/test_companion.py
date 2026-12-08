@@ -916,6 +916,41 @@ def test_chaoshead_is_in_catalog_per_board(admin_client, fake_github, fw_dir):
         assert [(a["id"], a["board"], a["size"]) for a in got] == [("chaoshead", board, size)]
 
 
+def test_apps_catalog_carries_icon_and_color_only_when_valid(admin_client, fake_github, fw_dir):
+    """manifest の icon・color は、形が合うものだけ目録に付く（合わない値は捨てて取り込みは続く・無ければ鍵ごと出さない）。
+    目的: ランチャー 0.4.0 以降がホームの絵を目録から読む（SD の app.json の次の出どころ）ので、壊れた値を機器へ流さない。
+    根拠: M5BootLoader docs/app-guide.md 5.1（icon は 32×32 RGB565 リトルエンディアン 2048 バイトの base64＝2732 文字・color は #RRGGBB）。
+    対象: api:GET /api/v1/companion/device/apps, file:backend/app/companion/apps.py"""
+    import base64
+
+    good = base64.b64encode(bytes(range(256)) * 8).decode()
+    assert len(good) == 2732
+    key = _pair(admin_client)["key"]
+    sw, s3 = _image(300_000), _image(310_000)
+
+    def run(manifest_extra):
+        files = _board_release("souten-yd/ChaosHead", sw, s3, app_id="chaoshead", sw_name="chaoshead-stopwatch-launcher.bin")
+        url = "https://github.com/souten-yd/ChaosHead/releases/download/v1.3.0/manifest.json"
+        files[url] = json.dumps({**json.loads(files[url]), **manifest_extra}).encode()
+        fake_github["files"] = files
+        assert admin_client.post("/api/v1/companion/apps/chaoshead/import", headers=CSRF_HEADERS).status_code == 200
+        return admin_client.get("/api/v1/companion/device/apps?board=cores3", headers=_auth(key)).json()["apps"][0]
+
+    got = run({})
+    assert "icon" not in got and "color" not in got
+    got = run({"icon": good, "color": "#1A2b3C"})
+    assert got["icon"] == good and got["color"] == "#1A2b3C"
+    # 形が違う（長さ・base64 でない・色の書式）は捨てる。取り込み（200）は止まらない
+    got = run({"icon": good[:-4], "color": "red"})
+    assert "icon" not in got and "color" not in got
+    got = run({"icon": "!" * 2732, "color": 123})
+    assert "icon" not in got and "color" not in got
+    # 機種ごとの段が上の段より優先
+    got = run({"color": "#111111", "boards": {"cores3": {"file": "chaoshead-cores3-launcher.bin", "color": "#222222"},
+                                               "stopwatch": {"file": "chaoshead-stopwatch-launcher.bin"}}})
+    assert got["color"] == "#222222"
+
+
 def test_apps_catalog_query_imports_new_release(admin_client, fake_github, monkeypatch):
     """機器が目録を問い合わせたら、新しい Release を取り込んで同じ問い合わせで返す（2026-12-07 利用者の指定）。
     目的: 管理者が押さなくても時計のアプリが最新になること・同じ版は取り直さないこと・間隔の内は GitHub を見ないこと・
