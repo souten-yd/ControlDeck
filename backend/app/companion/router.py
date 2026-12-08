@@ -639,8 +639,9 @@ async def device_app_data_index(app_id: str, request: Request, ctx: service.Devi
     text = await asyncio.to_thread(appdata.get_index, app_id)
     etag = f'"{appdata.index_rev(text)}"'
     headers = {"ETag": etag, "Cache-Control": "no-store", "Content-Encoding": "identity"}
-    tags = {t.strip().removeprefix("W/") for t in (request.headers.get("if-none-match") or "").split(",")}
-    if etag in tags or "*" in tags:
+    # 機器は rev をそのまま（引用符なし）送ることがある。引用符の有無・弱い印 W/ を外して比べる
+    tags = {t.strip().removeprefix("W/").strip('"') for t in (request.headers.get("if-none-match") or "").split(",")}
+    if appdata.index_rev(text) in tags or "*" in tags:
         return Response(status_code=304, headers=headers)
     raw = text.encode("utf-8")
     headers["Content-Length"] = str(len(raw))

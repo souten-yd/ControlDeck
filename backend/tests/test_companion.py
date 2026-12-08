@@ -1056,6 +1056,8 @@ def test_data_index_format_etag_and_head(admin_client, app_data):
     not_modified = _idx(admin_client, key, **{"If-None-Match": f'"{rev}"'})
     assert not_modified.status_code == 304 and not not_modified.content and not_modified.headers["etag"] == f'"{rev}"'
     assert _idx(admin_client, key, **{"If-None-Match": '"0000000000000000"'}).status_code == 200
+    # 機器（ランチャー）は rev を引用符なしで送る。それでも 304 になる
+    assert _idx(admin_client, key, **{"If-None-Match": rev}).status_code == 304
     h = _idx(admin_client, key, method="HEAD")
     assert h.status_code == 200 and not h.content and h.headers["content-length"] == str(len(r.content))
 
