@@ -134,7 +134,7 @@ def worker_tools_note(team: dict | None) -> str:
     return ("\n\n【担い手の道具（ControlDeck の MCP）】書ける担い手（implement・hard）の会話には、ControlDeck の MCP が付き、"
             f"Add-on の道具（MediaForge の画像・スプライトの生成、SonicForge の音など）を呼べます{listed}。"
             "自分の道具の一覧に無くても「道具が無い」「呼べない」と終わらせず、delegate の指示に「<道具名> を実際に呼んで作る」と書いて"
-            "担い手に呼ばせること（担い手は Code Mode の tools.controldeck_addons.<道具名> から呼ぶ）。"
+            "担い手に呼ばせること（担い手は Code Mode の tools.controldeck_addons.<道具名の . を _ にした名前> から呼ぶ。例: media.sprite.generate → tools.controldeck_addons.media_sprite_generate）。"
             "読むだけの担い手（explore・review）には書く道具・重い道具は渡らず断られるので、振らないこと。")
 
 
