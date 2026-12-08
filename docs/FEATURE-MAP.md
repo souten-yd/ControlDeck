@@ -5,7 +5,7 @@
 画面・API・ファイル・オプション機能がどの機能にも属さない、2 つの機能が同じパスを持つ、などは `./deck.sh feature-map --check`（dev-check の 1 項目）が落とす。
 関数単位の地図は作らない。同じ内容は画面（ルートマップの「機能」）と `GET /api/v1/feature-map` でも引ける。
 
-- 機能: 36 件、画面: 29 本、API: 988 本、ファイル: 996 件、資料: 107 件、オプション機能: 32 件、ルートマップのルート: 190 本
+- 機能: 36 件、画面: 29 本、API: 990 本、ファイル: 996 件、資料: 107 件、オプション機能: 32 件、ルートマップのルート: 190 本
 - どの機能にも属さない: API 0・画面 0・ファイル 0・オプション機能 0（資料 12・backend の試験 13・E2E 30 は持ち主が決まらないだけで不合格にしない）
 
 ## 開発
@@ -25,7 +25,7 @@
 | 機能 | 画面 | API | ファイル | 試験 | E2E | 資料 | ルート |
 |---|---|---|---|---|---|---|---|
 | AI Assistant（`assistant`） | `/assistant` | 29 | 73 | 16 | 35 | 7 | 16 |
-| コンパニオン機器（StopWatch）（`companion`） | - | 43 | 14 | 6 | 0 | 1 | 7 |
+| コンパニオン機器（StopWatch）（`companion`） | - | 45 | 14 | 6 | 0 | 1 | 7 |
 | 音声（入力・読み上げ）（`speech`） | - | 8 | 13 | 4 | 0 | 3 | 2 |
 | 会話の記憶（`memory`） | - | 10 | 6 | 0 | 0 | 0 | 1 |
 | Skills（`skills`） | - | 35 | 26 | 9 | 0 | 1 | 17 |
@@ -170,7 +170,7 @@ AI。AI との会話・調査（Deep Research）・コードモード・会話�
 
 AI。M5Stack StopWatch などの小さな機器から声でアシスタントへ。組み付け・機器の鍵・話す・状態
 
-- API（43 本）: `/companion/apps`（3）、`/companion/device`（24）、`/companion/devices`（8）、`/companion/firmware`（2）、`/companion/models`（1）、`/companion/pairing-codes`（1）、`/companion/usb`（3）、`/companion/voices`（1）
+- API（45 本）: `/companion/apps`（3）、`/companion/device`（26）、`/companion/devices`（8）、`/companion/firmware`（2）、`/companion/models`（1）、`/companion/pairing-codes`（1）、`/companion/usb`（3）、`/companion/voices`（1）
 - ファイル（14 件）: `backend/app/companion/`（13）、`frontend/src/features/settings/`（1）
 - 試験（backend 6 件）: `test_companion.py`、`test_companion_assistant_path.py`、`test_companion_model.py`、`test_companion_noesis.py`、`test_companion_usb.py`、`test_companion_voice.py`
 - 資料: `docs/design-companion-stopwatch.md`
