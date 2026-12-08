@@ -292,6 +292,8 @@ def test_secondary_wifi_saved_encrypted_and_password_not_returned(admin_client):
     assert usb._wifi_secondary()["pass2"] == "new-pass-2"
     _put(admin_client, ssid2="phone")
     assert usb._wifi_secondary()["pass2"] == "new-pass-2"
+    _put(admin_client, ssid2="car-hotspot")   # 名前を変えてパスワードを渡さないと、前の鍵を持ち越さない
+    assert usb._wifi_secondary() == {"ssid2": "car-hotspot", "pass2": ""}
     assert admin_client.put("/api/v1/companion/usb/wifi", headers=CSRF_HEADERS,
                             json={"ssid": "h", "url": "http://x.example", "ssid2": "x" * 33}).status_code == 422
 

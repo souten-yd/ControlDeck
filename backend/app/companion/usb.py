@@ -99,7 +99,9 @@ def save_wifi(ssid: str, password: str | None, url: str, ssid2: str | None = Non
         if not new2:
             data["pass2"] = ""
         else:
-            data["pass2"] = old.get("pass2", "") if password2 is None else (encrypt_text(password2) if password2 else "")
+            # 名前を変えてパスワードを渡さないときは、前の接続先の鍵を新しい名前へ持ち越さない（空にする）
+            keep = old.get("pass2", "") if new2 == old.get("ssid2", "") else ""
+            data["pass2"] = keep if password2 is None else (encrypt_text(password2) if password2 else "")
     fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     with os.fdopen(fd, "w") as f:
         json.dump(data, f)
