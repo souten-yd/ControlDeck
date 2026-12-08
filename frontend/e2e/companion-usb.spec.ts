@@ -66,6 +66,8 @@ test("registers a USB device with the saved Wi-Fi", async ({ page }) => {
   await register.click();
   await expect(box.locator("[data-usb-result]")).toContainText("うでどけい: Wi-Fi のパスワードが違います");
 
+  // 一時の知らせ（トースト）が消えてから撮る（撮影にボタンを覆う知らせが写らないように）
+  await expect(page.getByText("Wi-Fi を預かりました")).toBeHidden({ timeout: 15000 });
   for (const width of [1280, 320]) {
     for (const scheme of ["light", "dark"] as const) {
       await page.emulateMedia({ colorScheme: scheme });
@@ -122,6 +124,8 @@ test("saves a secondary Wi-Fi and warns when the launcher does not support it", 
   await box.locator('[data-usb-port="/dev/ttyACM1"] button').click();
   await expect(box.locator("[data-usb-result]")).toContainText("予備の接続先に未対応");
 
+  // 一時の知らせ（トースト）が消えてから撮る（撮影にボタンを覆う知らせが写らないように）
+  await expect(page.getByText("Wi-Fi を預かりました")).toBeHidden({ timeout: 15000 });
   for (const width of [1280, 320]) {
     for (const scheme of ["light", "dark"] as const) {
       await page.emulateMedia({ colorScheme: scheme });

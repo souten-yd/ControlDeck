@@ -4,7 +4,7 @@
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
 - backend: 433 ファイル、4850 テスト（目的の未記入 7 ファイル）
-- E2E: 205 spec、519 テスト
+- E2E: 205 spec、520 テスト
 
 ## backend（backend/tests）
 
@@ -7466,6 +7466,7 @@
 目的: 目的: 設定 › アカウント › コンパニオン機器の「USB でつないで登録」で、家の Wi-Fi を預け（パスワードは画面へ戻らない）、登録済みの機器は名前で見分け、 USB の機器を選んで登録し、結果（つながった／パスワード違い）が読める。使用中の口は押せない。PC 幅と 320px・ライトとダークで崩れない。 評価: /companion/usb・/usb/wifi・/usb/provision は模擬（実機の USB は触らない。実機は PR に記録）。保存の本文にパスワードが入り、 空のときは送らないこと、使用中の口のボタンが無効なこと、横にはみ出さないことを確かめる。 対象: route:companion-usb-provision, file:frontend/src/features/settings/CompanionSettings.tsx, file:frontend/e2e/companion-usb.spec.ts
 
 - registers a USB device with the saved Wi-Fi
+- saves a secondary Wi-Fi and warns when the launcher does not support it
 
 ### frontend/e2e/companion-voice.spec.ts
 
@@ -8571,7 +8572,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 638・試験 5369・目的の未記入 2（ラベル無しの従来の説明 187・対象を書いていない 414）
+- 試験ファイル 638・試験 5370・目的の未記入 2（ラベル無しの従来の説明 187・対象を書いていない 414）
 - 対象が消えた試験（統廃合の候補）: 35 件
 
   - `backend/tests/test_commander_team_defaults.py`: `api:PUT /commander/settings/team-default-values`（api の一覧に無い（消えた・改名した））
