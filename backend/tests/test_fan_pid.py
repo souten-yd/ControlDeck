@@ -37,8 +37,21 @@ def test_fan_for_interpolates_and_extrapolates():
     linear_below = 40 - (0.30 - 0.25) * 20 / 0.07
     assert linear_below < below < 40
     assert abs(below - 40 * (0.25 / 0.30) ** (1 / 1.5)) < 0.01        # 低い側の指数は 1.5 以上
-    assert model.fan_for("t", 0.10, 20, 100) > 86                       # 直線（約 83%）より多い
-    assert model.fan_for("t", 0.01, 20, 100) == 100
+    # 測った最大（60%）より上は、先読みは測った最大 + FF_BEYOND_MEASURED_PERCENT まで。その先は PI と上限の最大回転
+    # （2026-12-09 本番: 高い側が平らな熱モデルで先読みが 100% を出し、hotspot 69〜78°C でも全開だった）
+    ceiling = 60 + pid.FF_BEYOND_MEASURED_PERCENT
+    assert model.fan_for("t", 0.10, 20, 100) == ceiling
+    assert model.fan_for("t", 0.01, 20, 100) == ceiling
+
+
+def test_fan_for_does_not_go_full_when_the_high_end_is_flat():
+    """本番の熱モデル（2026-12-09）: 60〜70% の hotspot の熱抵抗が平ら。足りない分で 100% を返さない。"""
+    model = pid.ThermalModel(idle_c={"t": 42}, idle_power_w=13,
+                             points=[{"fan": 55, "power_w": 171, "r": {"t": 0.224}},
+                                     {"fan": 60, "power_w": 195, "r": {"t": 0.218}},
+                                     {"fan": 65, "power_w": 192, "r": {"t": 0.241}},
+                                     {"fan": 70, "power_w": 192, "r": {"t": 0.233}}])
+    assert model.fan_for("t", 47 / 230, 20, 100) <= 70 + pid.FF_BEYOND_MEASURED_PERCENT
 
 
 def test_simc_gains_are_bounded_and_calm():

@@ -56,13 +56,14 @@ def gpu(tmp_path, monkeypatch):
     # 診断の記録（fan_log）も一時ディレクトリへ（本番の data/diagnostics に書かない）
     monkeypatch.setattr(fan.fan_log, "data_dir", lambda: tmp_path)
     monkeypatch.setattr(fan.fan_log, "_recorder", fan.fan_log.Recorder())
+    monkeypatch.setattr(fan.fan_log, "memory", fan.fan_log.MemoryRecord(80 * 100))
     for key, value in {
         "_active_bdf": None, "_last_curve": None, "_applied_percent": 0, "_sensor_ids": set(),
         "_zero_rpm_checks": 0, "_state": "disabled", "_error": "", "_last_sample": {},
         "_pending_reset_bdf": None, "_last_reset_retry": 0.0, "_reset_retry_failures": 0,
         "_last_tick_at": None, "_no_restore_bdfs": set(), "_model_bdf": None,
         "_controller": fan_core.Controller(), "_tracker": fan_pid.SteadyTracker(),
-        "_history": __import__("collections").deque(maxlen=1200),
+        "_last_memory_at": -1e18,
     }.items():
         monkeypatch.setattr(fan, key, value)
     monkeypatch.setattr(fan_tune, "_tune", fan_tune._Tune())
@@ -159,6 +160,21 @@ def test_history_records_limits_targets_and_fan(gpu):
     assert sample["fan_percent"] >= 20 and "smoothed_temps" in sample
 
 
+def test_control_ticks_every_half_second_and_records_every_second(gpu, monkeypatch):
+    """2026-12-09 利用者「0.5 秒刻みで制御」「1 秒毎に記録」。制御は毎回、記録は 1 秒に 1 回。"""
+    fan, _, _, _, _ = gpu
+    assert fan.INTERVAL == 0.5
+    clock = [10_000.0]
+    monkeypatch.setattr(fan.time, "time", lambda: clock[0])
+    fan.configure(fan.FanSettings(enabled=True, bdf="0000:03:00.0"))
+    for _ in range(6):
+        clock[0] += 0.5
+        fan.tick()
+    times = [r["t"] for r in fan.record()]
+    assert times == [10_000.0, 10_001.0, 10_002.0, 10_003.0]
+    assert fan.status()["record"]["samples"] == 4
+
+
 def test_autotune_requires_control_and_an_llm(gpu, monkeypatch):
     from app.monitoring import fan_tune
 
@@ -203,6 +219,9 @@ def test_zero_rpm_under_heat_trips_fault(gpu):
     (hwmon / "temp3_input").write_text("92000")  # 上限超え → 最大回転なのに 0 rpm
     fan.configure(fan.FanSettings(enabled=True, bdf="0000:03:00.0"))
     fan.tick()
+    assert fan.status()["state"] != "fault"   # 回り始め（ZERO_RPM_SECONDS 未満）では止めない
+    for _ in range(int(fan.ZERO_RPM_SECONDS / fan.INTERVAL)):
+        fan.tick()
     assert fan.status()["state"] == "fault"
     assert fan._load().enabled is False
     assert calls[-1][0] == "reset"

@@ -37,6 +37,8 @@ HOTSPOT_FF_LAG_S = 12.0
 # 放熱板の空気側は b≈1.8（hotspot）。本番の点（50〜70%）の傾きは 1.1〜1.3 で、ダイの分（回転で変わらない）を含む
 LOW_EXPONENT_MIN = 1.5
 HIGH_EXPONENT_MAX = 1.0
+# 先読みが熱モデルの測った最大の回転を超えてよい幅（%）。模擬で選んだ（docs/design-amd-smart-fan.md「0.5 秒の周期」）
+FF_BEYOND_MEASURED_PERCENT = 10.0
 # Steady state for idle / equilibrium detection.
 STABLE_SLOPE_C_PER_MIN = 0.5
 IDLE_STABLE_SECONDS = 120.0
@@ -189,12 +191,17 @@ class ThermalModel:
                 if r0 - r1 <= 1e-9:
                     return clamp(f1, minimum, maximum)
                 return clamp(f0 + (r0 - r_required) * (f1 - f0) / (r0 - r1), minimum, maximum)
+        # 測った範囲より上: 先読みは「測った最大の回転 + FF_BEYOND_MEASURED_PERCENT」まで。その先は実際の温度を見る
+        # PI と上限の最大回転に任せる。以前は最大（100%）を返していた: hotspot の熱抵抗はダイの分が回転で変わらず、
+        # 高い回転の点が平ら（65% と 70% で同じ）になると「どれだけ回しても足りない」と見て、hotspot が 69〜78°C
+        # （目標 89°C）でも 100% で回し続けた（R9700 本番 2026-12-08〜09。1 分記録の先読み 79〜100%）
         f1, r1 = mono[-1]
+        ceiling = clamp(f1 + FF_BEYOND_MEASURED_PERCENT, minimum, maximum)
         b = exponent(mono[-2], mono[-1])
         if b <= 0:
-            return maximum
+            return ceiling
         b = min(b, HIGH_EXPONENT_MAX)
-        return clamp(f1 * (r1 / r_required) ** (1 / b), minimum, maximum)
+        return clamp(f1 * (r1 / r_required) ** (1 / b), minimum, ceiling)
 
 
 def simc_gains(gain_c_per_percent: float, tau_s: float, dead_time_s: float = LOOP_DEAD_TIME_S,
@@ -356,17 +363,21 @@ def slope_c_per_min(history: list[tuple[float, float]], now: float, window: floa
     return sum((t - mt) * (v - mv) for t, v in pts) / den * 60.0
 
 
+TRACKER_LEN = 1200
+
+
 class SteadyTracker:
     """Per-sensor history for idle / equilibrium detection."""
 
     def __init__(self) -> None:
+        # 制御の周期 0.5 秒で 10 分ぶん（周期 3 秒のときの 200 件と同じ長さではなく、窓 90〜300 秒が収まる量）
         self.temps: dict[str, deque] = {}
-        self.power: deque = deque(maxlen=200)
-        self.fan: deque = deque(maxlen=200)
+        self.power: deque = deque(maxlen=TRACKER_LEN)
+        self.fan: deque = deque(maxlen=TRACKER_LEN)
 
     def add(self, now: float, sensors: list[dict], power_w: float | None, fan: float) -> None:
         for sensor in sensors:
-            self.temps.setdefault(sensor["id"], deque(maxlen=200)).append((now, float(sensor["value_c"])))
+            self.temps.setdefault(sensor["id"], deque(maxlen=TRACKER_LEN)).append((now, float(sensor["value_c"])))
         if power_w is not None:
             self.power.append((now, float(power_w)))
         self.fan.append((now, float(fan)))

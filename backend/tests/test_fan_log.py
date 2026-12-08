@@ -6,6 +6,9 @@
   - 目標 +2°C が 60 秒続いたときだけ逸脱として数える（全力の始まりの一瞬は数えない）。緊急も数える
   - 記録の「全力で落ち着いた 3 分」「休みで落ち着いた 3 分」から、熱モデルとゲインを作り直せる
   - 自己診断は、逸脱や緊急があれば「記録から作り直す」を勧める
+2026-12-09 利用者「記録は温度変動とファンの回転数の記録。診断や再調整に使う」「メモリへ、50MB 程度まで」「1 秒毎に」:
+  - 1 秒ごとの値をメモリの輪（固定長 80 バイト）へ。50 MB で 約 7.5 日。いっぱいになったら古いものから上書き
+  - 画面のグラフは同じ記録を 3 秒へ間引いて返す。取り出しは CSV（AI・表計算へ渡す形）
 """
 from __future__ import annotations
 
@@ -133,3 +136,57 @@ def test_selftest_recommends_refit_after_deviations(monkeypatch):
         "minutes": 600, "deviations": 1, "deviation_seconds": 70, "emergency_minutes": 0,
         "peak_c": {"hot": 91.0, "mem": 66.0}})
     assert selftest._fan()[0] is True
+
+
+def test_summary_counts_loud_minutes_while_cold_and_selftest_warns(monkeypatch):
+    """2026-12-09 本番: 回転 100% なのに hotspot は目標より 10°C 以上低い分が続いた（先読みの回しすぎ）。"""
+    from app.diagnostics import selftest
+    from app.monitoring import fan_control
+
+    rows = [{"t": 60.0 * i, "pct": 100.0, "err_hi": -12.0, "emerg": 0} for i in range(6)]
+    rows += [{"t": 1000.0, "pct": 100.0, "err_hi": 1.0, "emerg": 3},      # 緊急は数えない
+             {"t": 1060.0, "pct": 40.0, "err_hi": -12.0, "emerg": 0}]     # 静かなら数えない
+    assert fan_log.summary(rows)["loud_cold_minutes"] == 6
+    summary = {"minutes": 600, "deviations": 0, "deviation_seconds": 0, "emergency_minutes": 0,
+               "loud_cold_minutes": 6, "peak_c": {"hot": 80.0, "mem": 60.0}}
+    monkeypatch.setattr(fan_control, "_load", lambda: fan_control.FanSettings(enabled=True))
+    monkeypatch.setattr(fan_control, "log_summary", lambda hours: summary)
+    status, text = selftest._fan()
+    assert status == "warn" and "回しすぎ" in text
+
+
+# ---- 1 秒ごとの記録（メモリの輪） ----
+
+def _mem_add(record, t, **extra):
+    record.add(t, fan_percent=40.0, rpm=1500, power_w=200.0, temps={"junction": 88.0, "mem": 70.0, "edge": 65.0},
+               smoothed={"junction": 87.5}, targets=TARGETS, limits={"junction": 95, "mem": 90, "edge": 85},
+               ff=35.0, p=2.0, i=3.0, floor=30.0, reserve_c=1.5, **extra)
+
+
+def test_memory_record_holds_about_a_week_in_50mb():
+    """50 MB・1 件 80 バイトで、1 秒ごとなら 7 日以上持てる（dict で持つと 1 日も持てない）。"""
+    assert fan_log.MEMORY_RECORD_BYTES == 80
+    info = fan_log.MemoryRecord().info()
+    assert info["bytes_reserved"] <= 50 * 1024 * 1024 and info["capacity_hours"] >= 7 * 24
+
+
+def test_memory_record_overwrites_oldest_and_reads_since():
+    record = fan_log.MemoryRecord(fan_log.MEMORY_RECORD_BYTES * 5)
+    for t in range(8):
+        _mem_add(record, 1000.0 + t, emergency=t == 7)
+    rows = record.read()
+    assert [r["t"] for r in rows] == [1003.0, 1004.0, 1005.0, 1006.0, 1007.0]
+    assert rows[-1]["emergency"] and not rows[0]["emergency"]
+    assert rows[-1]["temps"]["junction"] == 88.0 and rows[-1]["limits"]["junction"] == 95
+    assert rows[-1]["reserve_c"] == 1.5 and rows[-1]["smoothed_temps"]["mem"] is None
+    assert [r["t"] for r in record.read(since=1005.0)] == [1006.0, 1007.0]
+    assert [r["t"] for r in record.read(every_s=2.0)] == [1003.0, 1005.0, 1007.0]
+
+
+def test_memory_record_exports_csv():
+    record = fan_log.MemoryRecord(fan_log.MEMORY_RECORD_BYTES * 10)
+    _mem_add(record, 1000.0)
+    lines = fan_log.memory_csv(record.read()).strip().splitlines()
+    assert lines[0].split(",") == list(fan_log.MEMORY_CSV_FIELDS)
+    row = dict(zip(fan_log.MEMORY_CSV_FIELDS, lines[1].split(",")))
+    assert row["junction"] == "88.0" and row["rpm"] == "1500.0" and row["emergency"] == "0"

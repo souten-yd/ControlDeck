@@ -8,7 +8,7 @@
 * 上乗せ（積分）は「先読みの不足分」= 外気温・季節・埃のずれを覚えている。休み中も捨てず、
   熱モデルのファイルに保存して再起動後も引き継ぐ（外気温 37°C でも目標に戻るため）。
 * 温度の上がる側は遅らせずに見る。下がる側と電力の下がる側はゆっくり（往復負荷で回転を落としすぎない）。
-* 上限を超えたら最大回転にする。ソフトは直近 3 回（9 秒）の中央値で判定（hotspot の 1 秒の跳ねでは入らない）、ファームウェアのカーブは上限 +1°C で最大。目標まで下がるまで保持。
+* 上限を超えたら最大回転にする。ソフトは直近 4 秒の中央値で判定（hotspot の 1 秒の跳ねでは入らない）、ファームウェアのカーブは上限 +1°C で最大。目標まで下がるまで保持。
 * 回転数の振れは気にしない（利用者の指示 2026-11-18: 温度の変動を小さくするほうを優先）。
 
 模擬（``Plant``）は学習済みの熱モデルから温度を計算し、テストに使う。
@@ -54,8 +54,10 @@ COLD_DECAY_SHARE = 0.1
 FLOOR_NEGATIVE_I_MAX = 5.0
 # （電力の跳ね上がりに一定の % を足す案は採らなかった: 下の「重い局面への余白」があれば緊急は 0 回のまま、足すと
 #  一定の全力で目標より冷やしすぎた。模擬 2026-11-18）
-# 上限の判定に使う直近の読みの中央値の幅（秒）。周期 3 秒で 3 回分だった
-EMERGENCY_WINDOW_S = 9.0
+# 上限の判定に使う直近の読みの中央値の幅（秒）。周期 3 秒のときは 3 回分（9 秒）。周期 0.5 秒では 4 秒（8 回分）:
+# hotspot の 1 秒の跳ね（2 回分）は除き、続く上限超えには 2 秒ほどで入る。実際の電力の流れの模擬で、9 秒より
+# 95°C 以上の時間が短く、回転 80% 以上の時間は同じだった（2026-12-09、docs/design-amd-smart-fan.md）
+EMERGENCY_WINDOW_S = 4.0
 # 重い局面の先読み: hotspot は電力が上がると 3 秒以内に「ダイの係数 × 電力の差」だけ跳ね、その瞬間は回転では防げない
 # （模型 2026-11-18: 154→223 W で 85.8→94.8°C）。今の温度に、直近 PEAK_WINDOW_S 秒の最大電力へ戻ったときの跳ねを足し、
 # 目標 ＋ PREDICT_ON_C に届く見込みなら、最大電力でも目標温度を保てる回転まで先に上げて保つ（目標 − PREDICT_OFF_C を
@@ -64,6 +66,8 @@ EMERGENCY_WINDOW_S = 9.0
 # 温度の誤差には足さない（足すと上乗せが一時的な余白を外気温の分として覚えた。レビュー指摘）。電力は 3 回の中央値で、
 # 1 回だけの跳ね（254 W など）を最大電力と見ない
 PEAK_WINDOW_S = 180.0
+# 最大電力の判定に使う電力の中央値の幅（秒）。周期 3 秒の 3 回分（1 回だけの跳ねを最大と見ない）。周期によらず秒で持つ
+POWER_MEDIAN_S = 9.0
 PREDICT_ON_C = -4.0
 PREDICT_OFF_C = 6.0
 
@@ -130,7 +134,8 @@ class Step:
 
 
 class Controller:
-    """3 秒ごとに呼ぶ。返す回転数はなめらかさの上限つき（緊急時を除く）。"""
+    """制御の周期（fan_control.INTERVAL、0.5 秒）ごとに呼ぶ。時間の窓はすべて秒で持つ（周期によらない）。
+    返す回転数はなめらかさの上限つき（緊急時を除く）。"""
 
     def __init__(self) -> None:
         self.raw: dict[str, deque] = {}
@@ -143,7 +148,7 @@ class Controller:
         self.t = 0.0
         self.integral_loaded = False
         self.peaks: deque = deque()
-        self.recent_power: deque = deque(maxlen=3)
+        self.recent_power: deque = deque()
         self.reserve_c = 0.0
         self.prepared = False
 
@@ -245,8 +250,10 @@ class Controller:
         floor = clamp(ff + max(min(self.integral, 0.0), -FLOOR_NEGATIVE_I_MAX), settings.min_percent, settings.max_percent) if loaded else 0.0
         self.reserve_c = 0.0
         if power_w is not None:
-            self.recent_power.append(float(power_w))
-            steady_w = median(self.recent_power)
+            self.recent_power.append((self.t, float(power_w)))
+            while self.recent_power[0][0] <= self.t - POWER_MEDIAN_S:
+                self.recent_power.popleft()
+            steady_w = median(w for _, w in self.recent_power)
             self.peaks.append((self.t, steady_w))
             while self.peaks and self.peaks[0][0] < self.t - PEAK_WINDOW_S:
                 self.peaks.popleft()
