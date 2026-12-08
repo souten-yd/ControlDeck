@@ -536,7 +536,7 @@ def test_apps_import_catalog_and_device_download(admin_client, fake_github):
     h = CSRF_HEADERS
     key = _pair(admin_client)["key"]
     data = _image(800_000)
-    assert admin_client.get("/api/v1/companion/device/apps", headers=_auth(key)).json() == {"apps": []}
+    assert admin_client.get("/api/v1/companion/device/apps", headers=_auth(key)).json() == {"apps": [], "updating": False}
     fake_github["files"] = _release("souten-yd/ChaosWatch", data)
     got = admin_client.post("/api/v1/companion/apps/chaoswatch/import", headers=h)
     assert got.status_code == 200 and got.json()["latest"]["version"] == "1.2.3"
@@ -682,7 +682,7 @@ def test_apps_per_board_catalog_and_download(admin_client, fake_github, fw_dir):
     assert admin_client.get("/api/v1/companion/device/apps/chaoswatch/bin", headers=ident).content == sw
     assert admin_client.get("/api/v1/companion/device/apps/companion/bin?board=cores3", headers=_auth(key)).status_code == 404
     # 知らない機種には何も配らない
-    assert admin_client.get("/api/v1/companion/device/apps?board=nope", headers=_auth(key)).json() == {"apps": []}
+    assert admin_client.get("/api/v1/companion/device/apps?board=nope", headers=_auth(key)).json() == {"apps": [], "updating": False}
     assert admin_client.get("/api/v1/companion/device/apps/chaoswatch/bin?board=nope", headers=_auth(key)).status_code == 404
     # 画面の一覧は機種ごとの版（コンパニオンは CoreS3 の欄を持たない）
     ui = {a["id"]: a for a in admin_client.get("/api/v1/companion/apps").json()["apps"]}
@@ -706,11 +706,11 @@ def test_apps_old_manifest_and_old_registration_still_work(admin_client, fake_gi
     (folder / "chaoswatch.json").write_text(json.dumps({"kind": "chaoswatch", "version": "0.3.0", "size": len(old),
                                                         "sha256": hashlib.sha256(old).hexdigest(), "notes": ""}))
     assert [a["id"] for a in admin_client.get("/api/v1/companion/device/apps", headers=_auth(key)).json()["apps"]] == ["chaoswatch"]
-    assert admin_client.get("/api/v1/companion/device/apps?board=cores3", headers=_auth(key)).json() == {"apps": []}
+    assert admin_client.get("/api/v1/companion/device/apps?board=cores3", headers=_auth(key)).json() == {"apps": [], "updating": False}
     fake_github["files"] = _release("souten-yd/ChaosWatch", _image(310_000))      # 古い形（boards なし・file なし）
     got = admin_client.post("/api/v1/companion/apps/chaoswatch/import", headers=h)
     assert got.status_code == 200 and set(got.json()["boards"]) == {"stopwatch"}
-    assert admin_client.get("/api/v1/companion/device/apps?board=cores3", headers=_auth(key)).json() == {"apps": []}
+    assert admin_client.get("/api/v1/companion/device/apps?board=cores3", headers=_auth(key)).json() == {"apps": [], "updating": False}
     # SplashBox v0.2.0 の形: splashbox-launcher.bin（StopWatch）と単体用の splashbox-cores3.bin
     sw, standalone = _image(400_000), _image(410_000)
     files = _release("souten-yd/SplashBox", sw, mid="splashbox", name="splashbox-launcher.bin", file="splashbox-launcher.bin")
@@ -975,6 +975,115 @@ def test_apps_catalog_query_imports_new_release(admin_client, fake_github, monke
     admin_client.get("/api/v1/companion/device/apps", headers=_auth(key))
     assert all(u.startswith("https://api.github.com/") for u in fake_github["urls"][n:])
     assert [r.action for r in _audit_rows()].count("companion.app.auto_import") == 1
+
+
+def _updating_setup(monkeypatch, *, version="9.9.9", fail=False):
+    """裏の仕事を Event で制御する（GitHub へは出ない）。chaoshead だけを対象にし、取り込みは gate が開くまで止まる。"""
+    import threading
+
+    from app.companion import apps
+
+    monkeypatch.setattr(apps, "AUTO_REFRESH", True)
+    monkeypatch.setattr(apps, "WAIT_SECONDS", 0.05)
+    monkeypatch.setattr(apps, "APPS", {"chaoshead": {**apps.APPS["chaoshead"]}})
+    ctl = {"gate": threading.Event(), "started": threading.Event(), "calls": 0, "checks": 0}
+
+    def release_version(app_id):
+        ctl["checks"] += 1
+        return version
+
+    def import_latest(app_id):
+        ctl["calls"] += 1
+        ctl["started"].set()
+        assert ctl["gate"].wait(5)
+        if fail:
+            raise RuntimeError("GitHub が落ちた")
+        return {"stopwatch": {"sha256": "a" * 64}}
+
+    monkeypatch.setattr(apps, "_release_version", release_version)
+    monkeypatch.setattr(apps, "import_latest", import_latest)
+    return ctl
+
+
+def _finish_job():
+    from app.companion import apps
+
+    job = apps._job
+    if job is not None:
+        job["thread"].join(5)
+
+
+def test_apps_catalog_reports_updating_while_importing(admin_client, monkeypatch):
+    """取り込みが WAIT を越えたら updating=true・retry_after・update（id と版）を返し、問い合わせ直しで仕事を増やさない。終われば false。
+    目的: ランチャーが「更新中」を出して待ち、終わりしだい新しい目録を取り直せること（2026-12-09 利用者の依頼）。
+    根拠: 以前は WAIT を越えると今の目録だけを返し、機器には更新中が伝わらなかった。
+    対象: api:GET /api/v1/companion/device/apps, file:backend/app/companion/apps.py"""
+    key = _pair(admin_client)["key"]
+    ctl = _updating_setup(monkeypatch)
+    url = "/api/v1/companion/device/apps?board=stopwatch"
+    first = admin_client.get(url, headers=_auth(key)).json()
+    assert ctl["started"].wait(5)
+    assert first["updating"] is True and first["retry_after"] == 3 and first["update"] == {"id": "chaoshead", "version": "9.9.9"}
+    # 問い合わせ直し: 新しい仕事を起こさず（確認も取り込みも 1 回のまま）、状態だけ返す
+    for _ in range(3):
+        again = admin_client.get(url, headers=_auth(key)).json()
+        assert again["updating"] is True and again["update"]["version"] == "9.9.9"
+    assert ctl["checks"] == 1 and ctl["calls"] == 1
+    ctl["gate"].set()
+    _finish_job()
+    done = admin_client.get(url, headers=_auth(key)).json()
+    assert done["updating"] is False and "retry_after" not in done and "update" not in done and "apps" in done
+    assert ctl["checks"] == 1 and ctl["calls"] == 1            # 間隔の内なので見直さない
+
+
+def test_apps_catalog_not_updating_when_no_new_version(admin_client, monkeypatch):
+    """確認だけで新しい版が無ければ、WAIT の内に済んで updating=false（待たされない）。
+    目的: 更新があったときだけランチャーを待たせる。対象: api:GET /api/v1/companion/device/apps"""
+    from app.companion import apps, firmware
+
+    key = _pair(admin_client)["key"]
+    ctl = _updating_setup(monkeypatch)
+    monkeypatch.setattr(firmware, "info", lambda app_id, board=firmware.BOARD: {"version": "9.9.9", "size": 1, "sha256": "a" * 64})
+    monkeypatch.setattr(apps, "WAIT_SECONDS", 5.0)
+    got = admin_client.get("/api/v1/companion/device/apps?board=stopwatch", headers=_auth(key)).json()
+    assert got["updating"] is False and ctl["checks"] == 1 and ctl["calls"] == 0
+
+
+def test_apps_catalog_import_failure_clears_updating(admin_client, monkeypatch):
+    """取り込みが失敗したら updating=false に戻り、失敗は監査に残る。
+    目的: 失敗でランチャーを待たせ続けない。対象: api:GET /api/v1/companion/device/apps"""
+    key = _pair(admin_client)["key"]
+    ctl = _updating_setup(monkeypatch, fail=True)
+    url = "/api/v1/companion/device/apps?board=stopwatch"
+    assert admin_client.get(url, headers=_auth(key)).json()["updating"] is True
+    ctl["gate"].set()
+    _finish_job()
+    assert admin_client.get(url, headers=_auth(key)).json()["updating"] is False
+    assert "companion.app.auto_import_failed" in [r.action for r in _audit_rows()]
+
+
+def test_apps_updating_time_limits(monkeypatch):
+    """上限時間: 1 段階が UPDATE_MAX_SECONDS を越えたら updating=false を返す（仕事は続く）。
+    ABANDON_SECONDS を越えて固まった仕事は見捨て、新しい仕事を起こせる（古い仕事の報告は無視）。
+    目的: GitHub が固まってもランチャーを待たせ続けず、更新の確認も永久には止まらない。対象: file:backend/app/companion/apps.py"""
+    from app.companion import apps
+
+    ctl = _updating_setup(monkeypatch)
+    assert apps.refresh_on_query("stopwatch")["updating"] is True
+    assert ctl["started"].wait(5)
+    monkeypatch.setattr(apps, "UPDATE_MAX_SECONDS", -1.0)
+    assert apps.update_status() == {"updating": False}
+    monkeypatch.setattr(apps, "UPDATE_MAX_SECONDS", 100.0)
+    old = apps._job
+    monkeypatch.setattr(apps, "ABANDON_SECONDS", -1.0)
+    apps._checked.clear()
+    ctl["started"].clear()
+    assert apps.refresh_on_query("stopwatch")["updating"] is True
+    assert apps._job is not old and ctl["started"].wait(5)
+    ctl["gate"].set()
+    old["thread"].join(5)
+    _finish_job()
+    assert apps._job is None          # 古い仕事の終了が新しい仕事の状態を消さない（世代で見分ける）
 
 
 def test_launcher_self_update_endpoints(admin_client, fw_dir):

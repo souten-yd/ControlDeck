@@ -537,9 +537,10 @@ def device_firmware_bin(ctx: service.DeviceContext = Depends(service.current_dev
 def device_apps(board: str = Query(firmware.BOARD, max_length=32), ctx: service.DeviceContext = Depends(service.current_device)):
     """ランチャーが取る目録（その機種の bin があるアプリだけ）。時計は GitHub と話さず、ここだけを見る。
     board を送らない古いランチャーは StopWatch 用。知らない機種には空の目録を返す。
-    問い合わせのたびに、間隔の過ぎたアプリの新しい Release を取り込む（apps.refresh_on_query。待つのは数秒まで）。"""
-    apps.refresh_on_query(board, _audit_auto)
-    return {"apps": apps.catalog(board)}
+    問い合わせのたびに、間隔の過ぎたアプリの新しい Release を取り込む（apps.refresh_on_query。待つのは数秒まで）。
+    裏の仕事（確認・取り込み）が動いていれば updating=true・retry_after・（取り込み中は）update {id, version} を足す。機器は retry_after 秒ごとに問い合わせ直す。"""
+    status = apps.refresh_on_query(board, _audit_auto)
+    return {"apps": apps.catalog(board), **status}
 
 
 def _audit_auto(app_id: str, action: str, metadata: dict) -> None:

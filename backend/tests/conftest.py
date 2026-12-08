@@ -201,9 +201,11 @@ def _no_companion_auto_refresh():
     original = apps.AUTO_REFRESH
     apps.AUTO_REFRESH = False
     apps._checked.clear()
+    apps._job = None
     yield
     apps.AUTO_REFRESH = original
     apps._checked.clear()
+    apps._job = None
 
 
 @pytest.fixture(autouse=True)

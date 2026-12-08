@@ -63,8 +63,13 @@ log = logging.getLogger(__name__)
 AUTO_REFRESH = True
 REFRESH_SECONDS = 600          # アプリごとに GitHub を見る間隔の下限
 WAIT_SECONDS = 3.0             # 機器の問い合わせを待たせる上限（越えたら今の目録を返し、取り込みは裏で続ける）
+RETRY_AFTER = 3                # 「更新中」の返事で、機器へ伝える問い合わせ直しの間隔（秒）
+UPDATE_MAX_SECONDS = 100.0     # 1 アプリの確認・取り込みがこれを越えたら、機器へは updating=false を返す（機器側は 120 秒で諦める）
+ABANDON_SECONDS = 600.0        # 裏の仕事がこれを越えて固まっていたら見捨てる（新しい仕事を許す。古い仕事の報告は無視）
 _checked: dict[str, float] = {}
-_refresh_lock = threading.Lock()
+_state_lock = threading.Lock()
+_job: dict | None = None       # 動いている裏の仕事 {gen, thread, started, phase, app, version, phase_started}（_state_lock の下だけで触る）
+_gen = 0
 
 
 def fetch(url: str, hosts: tuple[str, ...], limit: int) -> bytes:
@@ -238,10 +243,11 @@ def _release_version(app_id: str) -> str:
     return m.group(1) if m else ""
 
 
-def refresh(board: str, audit: Callable[[str, str, dict], None] | None = None) -> list[str]:
+def refresh(board: str, audit: Callable[[str, str, dict], None] | None = None,
+            progress: Callable[[str, str, str], None] | None = None) -> list[str]:
     """その機種へ配るアプリのうち、間隔の過ぎたものの最新 Release を見て、登録した版と違えば取り込む。返すのは取り込んだ id。
     失敗は記録して飛ばす（目録はそのまま返す）。manifest の版が tag と違う Release は、取り込んでも版が合わないので、
-    同じ間隔でしか見直さない。"""
+    同じ間隔でしか見直さない。progress(段階, id, 版) は「確認中」「取り込み中」を伝える（機器へ「更新中」を返すため）。"""
     done: list[str] = []
     now = time.monotonic()
     for app_id, spec in APPS.items():
@@ -252,9 +258,13 @@ def refresh(board: str, audit: Callable[[str, str, dict], None] | None = None) -
         _checked[app_id] = now
         try:
             current = firmware.info(app_id, board)
+            if progress:
+                progress("checking", app_id, "")
             version = _release_version(app_id)
             if not version or (current and current.get("version") == version):
                 continue
+            if progress:
+                progress("importing", app_id, version)
             boards = import_latest(app_id)
             done.append(app_id)
             if audit:
@@ -268,22 +278,58 @@ def refresh(board: str, audit: Callable[[str, str, dict], None] | None = None) -
     return done
 
 
-def refresh_on_query(board: str, audit: Callable[[str, str, dict], None] | None = None) -> None:
-    """機器の目録の問い合わせから呼ぶ。同時に 1 本だけ裏で動かし、WAIT_SECONDS だけ待つ（済めば新しい目録を返せる）。"""
+def update_status() -> dict:
+    """目録の返事へ足す「更新中」の知らせ。裏の仕事が動いていて、1 アプリの段階が UPDATE_MAX_SECONDS 以内なら
+    {"updating": True, "retry_after": 秒[, "update": {"id", "version"}]}（update は取り込みの段階だけ）、でなければ {"updating": False}。
+    状態を読むだけで、仕事は起こさない。"""
+    with _state_lock:
+        job = _job
+        if job is None or not job["thread"].is_alive() or time.monotonic() - job["phase_started"] > UPDATE_MAX_SECONDS:
+            return {"updating": False}
+        out: dict = {"updating": True, "retry_after": RETRY_AFTER}
+        if job["phase"] == "importing":
+            out["update"] = {"id": job["app"], "version": job["version"]}
+        return out
+
+
+def refresh_on_query(board: str, audit: Callable[[str, str, dict], None] | None = None) -> dict:
+    """機器の目録の問い合わせから呼ぶ。裏の仕事は同時に 1 本だけ。新しく起こしたときだけ WAIT_SECONDS 待つ（済めば新しい目録を返せる）。
+    仕事が動いている間の問い合わせは何も起こさず待たず、状態（update_status）だけ返す＝問い合わせ直しが確認の間隔の判定を壊さない。
+    固まった仕事（ABANDON_SECONDS 超）は見捨てて新しく起こす（古い仕事の報告は世代が違うので無視）。"""
+    global _job, _gen
     if not AUTO_REFRESH or board not in firmware.BOARDS:
-        return
-    if not _refresh_lock.acquire(blocking=False):
-        return
+        return {"updating": False}
+    with _state_lock:
+        job = _job
+        if job is not None and job["thread"].is_alive() and time.monotonic() - job["started"] <= ABANDON_SECONDS:
+            job = None
+            started = False
+        else:
+            _gen += 1
+            gen = _gen
 
-    def run() -> None:
-        try:
-            refresh(board, audit)
-        finally:
-            _refresh_lock.release()
+            def progress(phase: str, app_id: str, version: str) -> None:
+                with _state_lock:
+                    if _job is not None and _job["gen"] == gen:
+                        _job.update(phase=phase, app=app_id, version=version, phase_started=time.monotonic())
 
-    worker = threading.Thread(target=run, name="companion-app-refresh", daemon=True)
-    worker.start()
-    worker.join(WAIT_SECONDS)
+            def run() -> None:
+                global _job
+                try:
+                    refresh(board, audit, progress)
+                finally:
+                    with _state_lock:
+                        if _job is not None and _job["gen"] == gen:
+                            _job = None
+
+            now = time.monotonic()
+            worker = threading.Thread(target=run, name="companion-app-refresh", daemon=True)
+            job = _job = {"gen": gen, "thread": worker, "started": now, "phase": "checking", "app": "", "version": "", "phase_started": now}
+            started = True
+    if started:
+        job["thread"].start()
+        job["thread"].join(WAIT_SECONDS)
+    return update_status()
 
 
 def _asset_url(asset: dict, repo: str) -> str:
