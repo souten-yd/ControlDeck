@@ -129,7 +129,7 @@ test("saves a secondary Wi-Fi and warns when the launcher does not support it", 
   for (const width of [1280, 320]) {
     for (const scheme of ["light", "dark"] as const) {
       await page.emulateMedia({ colorScheme: scheme });
-      await page.setViewportSize({ width, height: 900 });
+      await page.setViewportSize({ width, height: 1600 });   // 予備の欄を開くと 320px で 900 を越える。全体を撮る
       await box.scrollIntoViewIfNeeded();
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)).toBe(true);
       await box.screenshot({ path: `test-results/companion-usb-secondary-${width}-${scheme}.png` });
