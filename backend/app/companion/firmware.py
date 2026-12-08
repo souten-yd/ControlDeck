@@ -86,13 +86,14 @@ def check(version: str, data: bytes, kind: str = KIND, board: str = BOARD) -> No
         raise HTTPException(status_code=409, detail=f"いまの版 {current['version']} より古い版は登録できません")
 
 
-def publish(version: str, data: bytes, kind: str = KIND, notes: str = "", board: str = BOARD) -> dict:
+def publish(version: str, data: bytes, kind: str = KIND, notes: str = "", board: str = BOARD, look: dict | None = None) -> dict:
     check(version, data, kind, board)
     name = stem(kind, board)
     folder = root()
     folder.mkdir(parents=True, exist_ok=True)
     meta = {"kind": kind, "board": board, "version": version, "size": len(data), "sha256": hashlib.sha256(data).hexdigest(),
             "notes": notes[:300], "published_at": datetime.now(timezone.utc).isoformat()}
+    meta.update({k: v for k, v in (look or {}).items() if k in ("icon", "color")})     # ホームの絵（apps.py が形を確かめたものだけ）
     tmp = folder / f"{name}.bin.tmp"
     tmp.write_bytes(data)
     tmp.replace(path(kind, board))
