@@ -162,14 +162,16 @@ async def import_app(app_id: str, user: User = Depends(require_permission("setti
     """GitHub の最新 Release から機種ごとの bin を取り込む。管理者が押したときだけ。sha256 が全部一致したときだけ登録する。
     latest は StopWatch 用（無ければ最初の機種）・boards は機種ごと。"""
     try:
-        boards = await asyncio.to_thread(apps.import_latest, app_id)
+        rep: dict = {}
+        boards = await asyncio.to_thread(apps.import_latest, app_id, None, rep)
     except HTTPException as exc:
         await asyncio.to_thread(_audit_app, user, app_id, "companion.app.import_failed", {"reason": str(exc.detail)[:200]})
         raise
     meta = boards.get(firmware.BOARD) or next(iter(boards.values()))
     await asyncio.to_thread(_audit_app, user, app_id, "companion.app.import",
                             {"version": meta["version"], "sha256": meta["sha256"],
-                             "boards": {b: m["sha256"] for b, m in boards.items()}})
+                             "boards": {b: m["sha256"] for b, m in boards.items()},
+                             **({"data": rep["data"]} if rep.get("data") else {})})
     return {"latest": meta, "boards": boards}
 
 

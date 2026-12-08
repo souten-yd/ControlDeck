@@ -1,8 +1,13 @@
 """時計のランチャーへ配るアプリの目録と、GitHub Release の取り込み。設計は docs/design-companion-stopwatch.md 12 章。
 
-置き場は firmware.py（kind ごと）。ここは「どのアプリを・どの repo から取り込めるか」の表と、取り込みの照合だけ。
+置き場は firmware.py（kind ごと）。素材（data）は appdata.py。ここは「どのアプリを・どの repo から取り込めるか」の表と、取り込みの照合だけ。
 取り込みは管理者が画面で押したとき、と、機器が目録を問い合わせたとき（2026-12-07 利用者の指定。refresh_on_query・
 アプリごとに REFRESH_SECONDS に 1 回まで・同時に 1 本だけ・版が変わったときだけ取り込む）。時計は GitHub と話さない（LAN の ControlDeck だけ）。
+
+本体と素材は対で取り込む（2026-12-09）。manifest.json に最上位の `"data"`（file・size・sha256・root・files・bytes・catalogCrc）が
+あるアプリだけ、bin を全部取って照合 → 素材が今と同じでなければ zip を一時ファイルへ取って root の項目だけを一時の場所へ展開・照合
+→ 置き場を入れ替え → bin を公開、の順。途中の失敗は何も変えず、bin の公開で失敗したら置き場を古い物へ戻す。
+`data` が無いアプリは従来どおり bin だけ（ChaosHead の素材の目録 CRC が bin と合わず INVALID MANIFEST になるのを避ける）。
 """
 from __future__ import annotations
 
@@ -12,13 +17,17 @@ import hashlib
 import json
 import logging
 import re
+import shutil
+import tempfile
 import threading
 import time
 from collections.abc import Callable
 
 from fastapi import HTTPException
 
-from app.companion import firmware
+from pathlib import Path
+
+from app.companion import appdata, firmware
 from app.web_collector import egress
 
 # 取り込める repo の表（ここに無い repo へは取りに行かない）。launcher は GitHub からは取り込まず（repo なし）、管理者の PUT /firmware?kind=launcher で登録し /device/launcher で配る。
@@ -77,6 +86,30 @@ def fetch(url: str, hosts: tuple[str, ...], limit: int) -> bytes:
     return egress.pinned_get_sync(url, hosts=hosts, limit=limit,
                                   headers={"Accept": "application/vnd.github+json, application/octet-stream",
                                            "User-Agent": "ControlDeck-Companion"})
+
+
+def fetch_file(url: str, hosts: tuple[str, ...], limit: int, dest: Path) -> None:
+    """大きい資産を dest へストリームで書く外への取得の出口（メモリに載せない。試験はここを差し替える）。"""
+    with egress.pinned_stream_sync(url, hosts=hosts, timeout=60,
+                                   headers={"Accept": "application/octet-stream", "User-Agent": "ControlDeck-Companion"}) as response:
+        if int(response.headers.get("content-length") or 0) > limit:
+            raise egress.EgressRejected(f"取得が上限（{limit} バイト）を超えました")
+        written = 0
+        with dest.open("wb") as out:
+            for chunk in response.iter_bytes(1024 * 1024):
+                written += len(chunk)
+                if written > limit:
+                    raise egress.EgressRejected(f"取得が上限（{limit} バイト）を超えました")
+                out.write(chunk)
+
+
+def _get_file(url: str, hosts: tuple[str, ...], limit: int, dest: Path) -> None:
+    try:
+        fetch_file(url, hosts, limit, dest)
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"GitHub から取得できませんでした: {type(exc).__name__}") from exc
 
 
 def _get(url: str, hosts: tuple[str, ...], limit: int) -> bytes:
@@ -162,12 +195,57 @@ def _named(entry: dict) -> str:
     return named
 
 
-def import_latest(app_id: str) -> dict[str, dict]:
+_ZIP_NAME = re.compile(r"^[A-Za-z0-9._-]{1,80}\.zip$")
+
+
+def _int(value, name: str, lo: int = 0) -> int:
+    if not isinstance(value, int) or isinstance(value, bool) or value < lo:
+        raise HTTPException(status_code=422, detail=f"manifest の data.{name} が不正です")
+    return value
+
+
+def _data_spec(manifest: dict | None, assets: dict) -> dict | None:
+    """manifest の `data`（素材の包み）を形を確かめて返す。無ければ None（従来どおり bin だけ）。"""
+    raw = manifest.get("data") if manifest else None
+    if raw is None:
+        return None
+    if not isinstance(raw, dict):
+        raise HTTPException(status_code=422, detail="manifest の data が不正です")
+    name = str(raw.get("file") or "")
+    if not _ZIP_NAME.match(name):
+        raise HTTPException(status_code=422, detail="manifest の data.file の名前が不正です")
+    if name not in assets:
+        raise HTTPException(status_code=422, detail=f"Release に {name} がありません（manifest が名指ししています）")
+    sha = str(raw.get("sha256") or "").lower()
+    if not _SHA.match(sha):
+        raise HTTPException(status_code=422, detail="manifest の data.sha256 が不正です")
+    digest = str(assets[name].get("digest") or "")
+    if digest.startswith("sha256:") and digest[7:].lower() != sha:
+        raise HTTPException(status_code=422, detail="素材の sha256 が Release の digest と食い違っています")
+    prefix = str(raw.get("root") or "")
+    parts = prefix.split("/")
+    if not prefix.endswith("/") or any(p in ("", ".", "..") for p in parts[:-1]) or "\\" in prefix or prefix.startswith("/"):
+        raise HTTPException(status_code=422, detail="manifest の data.root が不正です")
+    size = _int(raw.get("size"), "size", 1)
+    if size > appdata.MAX_ZIP_BYTES:
+        raise HTTPException(status_code=413, detail="素材の包みが大きすぎます")
+    crc = raw.get("catalogCrc")
+    if crc is not None:
+        crc = _int(crc, "catalogCrc")
+        if crc > 0xFFFFFFFF:
+            raise HTTPException(status_code=422, detail="manifest の data.catalogCrc が不正です")
+    return {"file": name, "asset": assets[name], "size": size, "sha256": sha, "root": prefix, "catalogCrc": crc,
+            "files": _int(raw.get("files"), "files", 1), "bytes": _int(raw.get("bytes"), "bytes")}
+
+
+def import_latest(app_id: str, progress: Callable[[str], None] | None = None, report: dict | None = None) -> dict[str, dict]:
     """最新の Release から、表の機種ごとの bin を取り込む。返すのは 機種 → 登録した版。
 
     manifest の形は 2 つとも読む:
       古い形 `{"id","version","size","sha256"[,"file"]}` … 上の段は StopWatch 用。
       新しい形 上に加えて `"boards": {"cores3": {"file","sha256","size"}, ...}` … 機種ごと（その機種では上の段より優先）。
+    manifest に `data`（素材の包み）があれば本体と素材を対で入れる（モジュールの説明）。progress("data") は素材を取る段の前に呼ぶ。
+    report があれば report["data"] に {fetched, files, bytes, catalogCrc} を入れる（監査用）。
     機種ごとに Release の digest と manifest の sha256 の両方（あるもの）と照合し、全部が合ったときだけ全部を登録する。
     既定の名前の資産が無い機種は飛ばす（その機種には配らない）。manifest が名指しした資産が無ければ取り込まない。"""
     spec = APPS.get(app_id)
@@ -188,6 +266,7 @@ def import_latest(app_id: str) -> dict[str, dict]:
     manifest = _manifest(assets, repo, app_id)
     if manifest and manifest.get("version"):
         version = str(manifest["version"])
+    data_spec = _data_spec(manifest, assets)
     # 配るのはランチャー用の bin。単体用（firmware.bin）は manifest が無い古い Release の StopWatch だけ。
     plans: list[tuple[str, dict, dict[str, str], dict[str, str]]] = []     # (機種, 資産, 出どころ → sha256, ホームの絵と色)
     for board, default in spec["boards"].items():
@@ -231,7 +310,47 @@ def import_latest(app_id: str) -> dict[str, dict]:
             raise HTTPException(status_code=422, detail=f"sha256 が一致しません（{BOARD_NAMES.get(board, board)}）。登録しません")
         firmware.check(version, data, app_id, board)
         got.append((board, data, look))
-    return {board: firmware.publish(version, data, app_id, notes=notes, board=board, look=look) for board, data, look in got}
+    if data_spec is None:
+        return {board: firmware.publish(version, data, app_id, notes=notes, board=board, look=look) for board, data, look in got}
+    return _import_paired(app_id, repo, version, notes, got, data_spec, progress, report)
+
+
+def _import_paired(app_id: str, repo: str, version: str, notes: str, got: list[tuple[str, bytes, dict]], spec: dict,
+                   progress: Callable[[str], None] | None, report: dict | None) -> dict[str, dict]:
+    """bin を取って照合し終えた後の、素材つきの取り込み。素材がそろい照合に通ってから置き場を入れ替え、bin を公開する。"""
+    prefix, crc = spec["root"], spec["catalogCrc"]
+    same = appdata.current_matches(app_id, prefix, spec["files"], spec["bytes"], crc)
+    info = {"fetched": not same, "files": spec["files"], "bytes": spec["bytes"], "catalogCrc": crc}
+    if report is not None:
+        report["data"] = info
+    if same:     # 例: manifest だけが差し替わった Release で、素材を取り直さない
+        return {board: firmware.publish(version, data, app_id, notes=notes, board=board, look=look) for board, data, look in got}
+    if progress:
+        progress("data")
+    parent = appdata.root(app_id).parent
+    parent.mkdir(parents=True, exist_ok=True)
+    tmp_dir = Path(tempfile.mkdtemp(prefix=".data-new-zip-", dir=parent))
+    stage: Path | None = None
+    old: Path | None = None
+    try:
+        zpath = tmp_dir / "data.zip"
+        _get_file(_asset_url(spec["asset"], repo), egress.GITHUB_DOWNLOAD, appdata.MAX_ZIP_BYTES, zpath)
+        if zpath.stat().st_size != spec["size"] or appdata.sha256_file(zpath) != spec["sha256"]:
+            raise HTTPException(status_code=422, detail="素材の大きさか sha256 が一致しません。登録しません")
+        stage = appdata.stage_zip_file(app_id, zpath, prefix, spec["files"], spec["bytes"], crc)
+        zpath.unlink(missing_ok=True)
+        old = appdata.swap_in(app_id, stage)
+        stage = None
+        try:
+            out = {board: firmware.publish(version, data, app_id, notes=notes, board=board, look=look) for board, data, look in got}
+        except BaseException:
+            appdata.rollback(app_id, old)      # bin の公開に失敗したら、置き場を古い物へ戻す
+            raise
+        appdata.finish(old)
+        return out
+    finally:
+        appdata.discard(stage)
+        shutil.rmtree(tmp_dir, ignore_errors=True)
 
 
 def _release_version(app_id: str) -> str:
@@ -265,11 +384,13 @@ def refresh(board: str, audit: Callable[[str, str, dict], None] | None = None,
                 continue
             if progress:
                 progress("importing", app_id, version)
-            boards = import_latest(app_id)
+            rep: dict = {}
+            boards = import_latest(app_id, (lambda ph: progress(ph, app_id, version)) if progress else None, rep)
             done.append(app_id)
             if audit:
                 audit(app_id, "companion.app.auto_import",
-                      {"version": version, "boards": {b: m["sha256"] for b, m in boards.items()}, "trigger": board})
+                      {"version": version, "boards": {b: m["sha256"] for b, m in boards.items()}, "trigger": board,
+                       **({"data": rep["data"]} if rep.get("data") else {})})
         except Exception as exc:     # 外の失敗で目録を止めない
             detail = str(getattr(exc, "detail", "") or type(exc).__name__)[:200]
             log.warning("時計のアプリの自動取り込みに失敗: %s %s", app_id, detail)
@@ -287,7 +408,7 @@ def update_status() -> dict:
         if job is None or not job["thread"].is_alive() or time.monotonic() - job["phase_started"] > UPDATE_MAX_SECONDS:
             return {"updating": False}
         out: dict = {"updating": True, "retry_after": RETRY_AFTER}
-        if job["phase"] == "importing":
+        if job["phase"] in ("importing", "data"):
             out["update"] = {"id": job["app"], "version": job["version"]}
         return out
 

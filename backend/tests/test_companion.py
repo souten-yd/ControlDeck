@@ -992,7 +992,7 @@ def _updating_setup(monkeypatch, *, version="9.9.9", fail=False):
         ctl["checks"] += 1
         return version
 
-    def import_latest(app_id):
+    def import_latest(app_id, *_):
         ctl["calls"] += 1
         ctl["started"].set()
         assert ctl["gate"].wait(5)
@@ -1276,3 +1276,161 @@ def test_data_index_last_lists_only_existing_in_order(admin_client, app_data):
     assert text.split("\n")[0].endswith(" last=ChaosHead/voice/index.bin,ChaosHead/manifest.bin")
     paths = [x.split(" ", 2)[2] for x in text.split("\n")[1:-1]]
     assert paths == sorted(paths, key=str.encode)
+
+
+# ---------------------------------------------------------------- 本体（bin）と素材（data）を対で取り込む
+
+def _crc_bin(crc):
+    return b"CHMF" + b"\x00" * 12 + int(crc).to_bytes(4, "little") + b"\x00" * 8
+
+
+def _paired(app_data, monkeypatch, *, crc=1234, json_crc=None, bin_crc=None, sha_ok=True, files=None, total=None,
+            extra=None, entries=None, data_key=True):
+    """ChaosHead の Release（2 機種の bin + manifest.json + 素材の zip）を模擬する。返すのは (state, release の files)。"""
+    import hashlib
+    import zipfile
+
+    from app.companion import apps
+
+    body = {"ChaosHead/manifest.json": json.dumps({"catalogCrc": crc if json_crc is None else json_crc}).encode(),
+            "ChaosHead/manifest.bin": _crc_bin(crc if bin_crc is None else bin_crc),
+            "ChaosHead/img/a.bin": b"A" * 100}
+    body.update(entries or {})
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        for k, v in {**body, "apps/x.bin": b"no", "INSTALL.txt": b"no"}.items():
+            z.writestr(k, v)
+        for k, v in (extra or {}).items():
+            z.writestr(k, v)
+    zdata = buf.getvalue()
+    root = {k: v for k, v in body.items() if k.startswith("ChaosHead/")}
+    base = "https://github.com/souten-yd/ChaosHead/releases/download/v1.2.3"
+    bins = {"stopwatch": _image(70_000), "cores3": _image(71_000)}
+    manifest = {"id": "chaoshead", "version": "1.2.3",
+                "boards": {b: {"file": f"chaoshead-{b}-launcher.bin", "sha256": hashlib.sha256(d).hexdigest()} for b, d in bins.items()}}
+    if data_key:
+        manifest["data"] = {"file": "d.zip", "size": len(zdata), "sha256": hashlib.sha256(zdata).hexdigest() if sha_ok else "0" * 64,
+                            "root": "ChaosHead/", "catalogCrc": crc, "files": len(root) if files is None else files,
+                            "bytes": sum(map(len, root.values())) if total is None else total}
+    assets = [{"name": "manifest.json", "browser_download_url": f"{base}/manifest.json"}]
+    files_ = {f"{base}/manifest.json": json.dumps(manifest).encode()}
+    for b, d in bins.items():
+        n = f"chaoshead-{b}-launcher.bin"
+        assets.append({"name": n, "browser_download_url": f"{base}/{n}"})
+        files_[f"{base}/{n}"] = d
+    if data_key:
+        assets.append({"name": "d.zip", "browser_download_url": f"{base}/d.zip"})
+    files_["https://api.github.com/repos/souten-yd/ChaosHead/releases/latest"] = json.dumps(
+        {"tag_name": "v1.2.3", "name": "r", "assets": assets}).encode()
+    state = {"zip_fetches": 0, "tmp_seen": []}
+
+    def fetch(url, hosts, limit):
+        return files_[url]
+
+    def fetch_file(url, hosts, limit, dest):
+        state["zip_fetches"] += 1
+        state["tmp_seen"].append(dest)
+        dest.write_bytes(zdata)
+
+    monkeypatch.setattr(apps, "fetch", fetch)
+    monkeypatch.setattr(apps, "fetch_file", fetch_file)
+    return state, root
+
+
+def _leftovers(app_data):
+    return sorted(p.name for p in app_data.parent.iterdir() if p.name.startswith(".data-"))
+
+
+def test_paired_import_puts_bin_and_data_together(admin_client, app_data, fw_dir, monkeypatch):
+    """data 付きの Release は、素材の root の項目だけを置き場へ入れ（apps/・INSTALL.txt は除く）、目録を作り直し、bin も公開する。
+    素材が既に同じなら zip は取らない。一時の物は残らない。監査に素材の情報が入る。
+    目的: ChaosHead の bin と素材の目録 CRC が必ず対になる（INVALID MANIFEST を防ぐ）。
+    根拠: 2026-12-09 利用者の決定（案 2: 本体と素材を対で取り込む）。
+    対象: api:POST /api/v1/companion/apps/{app_id}/import, file:backend/app/companion/apps.py, file:backend/app/companion/appdata.py"""
+    from app.companion import appdata
+
+    state, root = _paired(app_data, monkeypatch)
+    r = admin_client.post("/api/v1/companion/apps/chaoshead/import", headers=CSRF_HEADERS)
+    assert r.status_code == 200 and set(r.json()["boards"]) == {"stopwatch", "cores3"}
+    assert state["zip_fetches"] == 1
+    base = appdata.root("chaoshead")
+    got = sorted(p.relative_to(base).as_posix() for p in base.rglob("*") if p.is_file())
+    assert got == sorted(root)                      # 古い a.bin・sub/ は入れ替わり、apps/・INSTALL.txt は入らない
+    assert appdata.get_index("chaoshead").startswith(f"CDIDX1 count={len(root)} bytes={sum(map(len, root.values()))} ")
+    assert _leftovers(app_data) == [] and not state["tmp_seen"][0].exists()
+    with SessionLocal() as db:
+        rows = [a.metadata_json for a in db.execute(select(AuditLog)).scalars() if a.action == "companion.app.import"]
+    assert any("data" in str(x) and "1234" in str(x) for x in rows)
+    # 同じ素材の Release（manifest だけ差し替わった想定）→ zip を取らず bin だけ公開
+    r = admin_client.post("/api/v1/companion/apps/chaoshead/import", headers=CSRF_HEADERS)
+    assert r.status_code == 200 and state["zip_fetches"] == 1
+    # catalogCrc が違えば取り直す
+    state2, _ = _paired(app_data, monkeypatch, crc=999)
+    assert admin_client.post("/api/v1/companion/apps/chaoshead/import", headers=CSRF_HEADERS).status_code == 200
+    assert state2["zip_fetches"] == 1
+
+
+@pytest.mark.parametrize("kw", [
+    {"sha_ok": False}, {"files": 99}, {"total": 5}, {"json_crc": 7}, {"bin_crc": 7},
+    {"extra": {"ChaosHead/../evil": b"x"}}, {"entries": {"ChaosHead/../../evil": b"x"}},
+])
+def test_paired_import_rejects_mismatch_and_changes_nothing(admin_client, app_data, fw_dir, monkeypatch, kw):
+    """sha256・files・bytes・manifest.json/manifest.bin の catalogCrc の不一致・zip slip は 422 で、置き場も bin も変わらず、一時の物が残らない。
+    目的: 半端な素材が機器へ配られない。根拠: 2026-12-09 案 2（素材がそろってから bin を出す）。
+    対象: api:POST /api/v1/companion/apps/{app_id}/import, file:backend/app/companion/apps.py"""
+    from app.companion import firmware
+
+    before = sorted(p.relative_to(app_data).as_posix() for p in app_data.rglob("*") if p.is_file())
+    state, _ = _paired(app_data, monkeypatch, **kw)
+    r = admin_client.post("/api/v1/companion/apps/chaoshead/import", headers=CSRF_HEADERS)
+    assert r.status_code == 422
+    assert sorted(p.relative_to(app_data).as_posix() for p in app_data.rglob("*") if p.is_file()) == before
+    assert firmware.info("chaoshead", "stopwatch") is None and firmware.info("chaoshead", "cores3") is None
+    assert _leftovers(app_data) == []
+
+
+def test_paired_import_symlink_is_rejected(admin_client, app_data, fw_dir, monkeypatch):
+    """素材の zip に symlink があれば拒否する（既存の import_zip と同じ検査）。対象: file:backend/app/companion/appdata.py
+    目的: 取り込みの素材も symlink で外を指せない。根拠: zip slip・symlink の定番の対策。"""
+    import zipfile
+
+    from app.companion import appdata
+
+    z = app_data.parent / "t.zip"
+    with zipfile.ZipFile(z, "w") as f:
+        zi = zipfile.ZipInfo("ChaosHead/link")
+        zi.external_attr = 0o120777 << 16
+        f.writestr(zi, "/etc/passwd")
+    with pytest.raises(Exception) as e:
+        appdata.stage_zip_file("chaoshead", z, "ChaosHead/", 1, 11, None)
+    assert getattr(e.value, "status_code", 0) == 422 and _leftovers(app_data) == []
+
+
+def test_paired_import_rolls_back_data_when_publish_fails(admin_client, app_data, fw_dir, monkeypatch):
+    """bin の公開が失敗したら、置き場（と目録）を古い物へ戻す。
+    目的: bin が出ないのに素材だけ新しくなる状態を残さない。根拠: 2026-12-09 案 2（途中で失敗したら何も変えない）。
+    対象: file:backend/app/companion/apps.py"""
+    from app.companion import appdata, firmware
+
+    old_index = appdata.get_index("chaoshead")
+    _paired(app_data, monkeypatch)
+
+    def boom(*a, **k):
+        raise RuntimeError("disk full")
+
+    monkeypatch.setattr(firmware, "publish", boom)
+    with pytest.raises(RuntimeError):
+        from app.companion import apps
+        apps.import_latest("chaoshead")
+    assert (app_data / "a.bin").read_bytes() == bytes(range(100)) and not (app_data / "ChaosHead").exists()
+    assert appdata.get_index("chaoshead") == old_index
+    assert _leftovers(app_data) == []
+
+
+def test_import_without_data_key_is_unchanged(admin_client, app_data, fw_dir, monkeypatch):
+    """manifest に data が無いアプリは今までどおり bin だけ。素材は触らず、zip も取らない。
+    目的: 既存のアプリへの影響なし。根拠: 2026-12-09 案 2。対象: file:backend/app/companion/apps.py"""
+    state, _ = _paired(app_data, monkeypatch, data_key=False)
+    r = admin_client.post("/api/v1/companion/apps/chaoshead/import", headers=CSRF_HEADERS)
+    assert r.status_code == 200 and state["zip_fetches"] == 0
+    assert (app_data / "a.bin").exists() and _leftovers(app_data) == []
