@@ -940,3 +940,39 @@ def test_apps_catalog_query_imports_new_release(admin_client, fake_github, monke
     admin_client.get("/api/v1/companion/device/apps", headers=_auth(key))
     assert all(u.startswith("https://api.github.com/") for u in fake_github["urls"][n:])
     assert [r.action for r in _audit_rows()].count("companion.app.auto_import") == 1
+
+
+def test_launcher_self_update_endpoints(admin_client, fw_dir):
+    """ランチャー自身の更新口: 登録→目録→像（HEAD・Range）→別の機種→未登録 404→鍵なし 401。"""
+    h = CSRF_HEADERS
+    key = _pair(admin_client)["key"]
+    ident = {**_auth(key), "Accept-Encoding": "identity"}
+    assert admin_client.get("/api/v1/companion/device/launcher", headers=ident).status_code == 404       # 未登録
+    img = _image(70_000)
+    assert admin_client.put("/api/v1/companion/firmware?version=0.4.1&kind=launcher&board=stopwatch", content=img, headers=h).status_code == 200
+    info = admin_client.get("/api/v1/companion/device/launcher?board=stopwatch", headers=ident).json()
+    import hashlib
+    assert info == {"version": "0.4.1", "size": len(img), "sha256": hashlib.sha256(img).hexdigest(),
+                    "url": "/api/v1/companion/device/launcher/firmware?board=stopwatch"}
+    assert admin_client.get("/api/v1/companion/device/launcher", headers=ident).json()["version"] == "0.4.1"   # board 省略は stopwatch
+    full = admin_client.get(info["url"], headers=ident)
+    assert full.status_code == 200 and full.content == img and full.headers["content-length"] == str(len(img))
+    assert full.headers["content-encoding"] == "identity" and full.headers["x-sha256"] == info["sha256"]
+    head = admin_client.head(info["url"], headers=ident)
+    assert head.status_code == 200 and head.headers["content-length"] == str(len(img)) and head.content == b""
+    part = admin_client.get(info["url"], headers={**ident, "Range": "bytes=10-19"})
+    assert part.status_code == 206 and part.content == img[10:20] and part.headers["content-range"] == f"bytes 10-19/{len(img)}"
+    assert admin_client.get(info["url"], headers={**ident, "Range": "bytes=-5"}).content == img[-5:]
+    assert admin_client.get(info["url"], headers={**ident, "Range": f"bytes={len(img)}-"}).status_code == 416
+    # 別の機種は未登録 404・知らない機種も 404
+    assert admin_client.get("/api/v1/companion/device/launcher?board=cores3", headers=ident).status_code == 404
+    assert admin_client.get("/api/v1/companion/device/launcher/firmware?board=cores3", headers=ident).status_code == 404
+    assert admin_client.get("/api/v1/companion/device/launcher?board=nope", headers=ident).status_code == 404
+    img3 = _image(80_000)
+    assert admin_client.put("/api/v1/companion/firmware?version=0.4.1&kind=launcher&board=cores3", content=img3, headers=h).status_code == 200
+    assert admin_client.get("/api/v1/companion/device/launcher/firmware?board=cores3", headers=ident).content == img3
+    assert admin_client.get(info["url"], headers=ident).content == img                                     # stopwatch は変わらない
+    # 鍵なし・不正な鍵は 401
+    for url in ("/api/v1/companion/device/launcher", "/api/v1/companion/device/launcher/firmware"):
+        assert admin_client.get(url, headers={"Authorization": "Bearer cdk_nope"}).status_code == 401
+        assert admin_client.get(url, headers={"Accept-Encoding": "identity"}).status_code in (401, 403)

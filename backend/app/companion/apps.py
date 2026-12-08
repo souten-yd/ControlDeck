@@ -19,7 +19,7 @@ from fastapi import HTTPException
 from app.companion import firmware
 from app.web_collector import egress
 
-# 取り込める repo の表（ここに無い repo へは取りに行かない）。launcher は記録のみ（repo なし）。
+# 取り込める repo の表（ここに無い repo へは取りに行かない）。launcher は GitHub からは取り込まず（repo なし）、管理者の PUT /firmware?kind=launcher で登録し /device/launcher で配る。
 # boards: 機種 → Release の資産の既定の名前（ランチャーから起動して戻れる bin）。manifest の file・boards の file が優先。
 # 表に無い機種の bin は取り込まない（例 SplashBox v0.2.0 の splashbox-cores3.bin は単体用でランチャーへ戻れない）。
 APPS: dict[str, dict] = {
