@@ -303,5 +303,5 @@ A ボタン・画面の長押しの「押して話す」はどの画面でも変
 - 素材の口（機器の鍵）: `GET`／`HEAD /companion/device/apps/{app_id}/data/{path}`。置き場は `data/companion/apps/<id>/data/`（実装は `companion/appdata.py`）。app_id は目録の device のアプリだけ（無ければ 404）。パスは `..`・`.`・空の段・絶対・`\`・NUL を 400、resolve して置き場の外（symlink 含む）も 400、無い・ディレクトリは 404。
 - Range: `bytes=a-b`・`a-`・`-n` → 206 と `Content-Range`、範囲外・逆転は 416（`Content-Range: bytes */size`）、複数範囲・不正な形は全体（200）。常に `Content-Length`・`Accept-Ranges: bytes`（chunked にしない）。HEAD は同じ見出しで本文なし。
 - 守り: 機器 1 台あたり毎分 600 回まで（超えると 429）。監査 `companion.app.data` は同じ機器・同じアプリで 10 分に 1 回だけ（`/bin` は毎回だが、素材は 1 回の取り寄せで数十ファイルになるため間引く）。
-- 入れ方（管理者・settings.manage）: `PUT /companion/apps/{id}/data`（本文は zip）。一時の場所へ展開してから丸ごと入れ替える。zip slip・symlink・壊れた zip・空・過大（包み 256MiB・展開後 512MiB・4096 件）は拒否して何も変えない。監査 `companion.app.data.import`。
+- 入れ方（管理者・settings.manage）: `PUT /companion/apps/{id}/data`（本文は zip）。一時の場所へ展開してから丸ごと入れ替える。zip slip・symlink・壊れた zip・空・過大（包み 768MiB・展開後 1GiB・8192 件。2026-12-08 に ChaosHead の声のため 256MiB・512MiB・4096 件から上げた）は拒否して何も変えない。監査 `companion.app.data.import`。
 - 試験: `test_app_data_*`・`test_chaoshead_is_in_catalog_per_board`。未検証: 実機・実際の ChaosHead の素材。

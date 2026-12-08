@@ -1,5 +1,10 @@
 # 実装状況
 
+## 2026-12-08 アプリの素材の上限を広げる（feat/appdata-voice-limits）
+
+- ChaosHead に台詞の声（16 kHz の WAV・約 2,300 本・約 400MB）が入り、StopWatch へ配る素材の包みが 約 310MB・展開後 約 460MB・約 4,100 件になった。今の上限（包み 256MiB・展開後 512MiB・4096 件）を超えるので、768MiB・1GiB・8192 件に上げた（`backend/app/companion/appdata.py`）。管理者だけが入れる口で、上限は zip 爆弾と取り違えを止めるためのもの。
+- 注意: 入れるときは包みを丸ごとメモリに持つ（最大 768MiB）。試験: `pytest -k "appdata or companion"` 84 件合格。
+
 ## 2026-12-07 時計のアプリを目録の問い合わせで更新・コンパニオン機器を設定の別の項目に（feat/companion-auto-import）
 
 - 利用者「時計のアプリは、目録の問い合わせあれば更新すること」: 機器の `GET /companion/device/apps` のたびに `apps.refresh_on_query`。その機種へ配るアプリのうち、前に見てから 10 分過ぎたものだけ GitHub の `releases/latest` の版を見て、登録した版と違えば管理者の取り込みと同じ `import_latest`（照合も同じ）。同時に 1 本・機器は 3 秒まで待つ・失敗しても目録は返す。監査 `companion.app.auto_import`・`companion.app.auto_import_failed`。地図 `companion-apps-github` を更新。試験 `test_apps_catalog_query_imports_new_release`（他の試験は conftest で自動の取り込みを切る）。
