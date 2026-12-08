@@ -536,7 +536,7 @@ def test_apps_import_catalog_and_device_download(admin_client, fake_github):
     h = CSRF_HEADERS
     key = _pair(admin_client)["key"]
     data = _image(800_000)
-    assert admin_client.get("/api/v1/companion/device/apps", headers=_auth(key)).json() == {"apps": []}
+    assert admin_client.get("/api/v1/companion/device/apps", headers=_auth(key)).json() == {"apps": [], "updating": False}
     fake_github["files"] = _release("souten-yd/ChaosWatch", data)
     got = admin_client.post("/api/v1/companion/apps/chaoswatch/import", headers=h)
     assert got.status_code == 200 and got.json()["latest"]["version"] == "1.2.3"
@@ -682,7 +682,7 @@ def test_apps_per_board_catalog_and_download(admin_client, fake_github, fw_dir):
     assert admin_client.get("/api/v1/companion/device/apps/chaoswatch/bin", headers=ident).content == sw
     assert admin_client.get("/api/v1/companion/device/apps/companion/bin?board=cores3", headers=_auth(key)).status_code == 404
     # 知らない機種には何も配らない
-    assert admin_client.get("/api/v1/companion/device/apps?board=nope", headers=_auth(key)).json() == {"apps": []}
+    assert admin_client.get("/api/v1/companion/device/apps?board=nope", headers=_auth(key)).json() == {"apps": [], "updating": False}
     assert admin_client.get("/api/v1/companion/device/apps/chaoswatch/bin?board=nope", headers=_auth(key)).status_code == 404
     # 画面の一覧は機種ごとの版（コンパニオンは CoreS3 の欄を持たない）
     ui = {a["id"]: a for a in admin_client.get("/api/v1/companion/apps").json()["apps"]}
@@ -706,11 +706,11 @@ def test_apps_old_manifest_and_old_registration_still_work(admin_client, fake_gi
     (folder / "chaoswatch.json").write_text(json.dumps({"kind": "chaoswatch", "version": "0.3.0", "size": len(old),
                                                         "sha256": hashlib.sha256(old).hexdigest(), "notes": ""}))
     assert [a["id"] for a in admin_client.get("/api/v1/companion/device/apps", headers=_auth(key)).json()["apps"]] == ["chaoswatch"]
-    assert admin_client.get("/api/v1/companion/device/apps?board=cores3", headers=_auth(key)).json() == {"apps": []}
+    assert admin_client.get("/api/v1/companion/device/apps?board=cores3", headers=_auth(key)).json() == {"apps": [], "updating": False}
     fake_github["files"] = _release("souten-yd/ChaosWatch", _image(310_000))      # 古い形（boards なし・file なし）
     got = admin_client.post("/api/v1/companion/apps/chaoswatch/import", headers=h)
     assert got.status_code == 200 and set(got.json()["boards"]) == {"stopwatch"}
-    assert admin_client.get("/api/v1/companion/device/apps?board=cores3", headers=_auth(key)).json() == {"apps": []}
+    assert admin_client.get("/api/v1/companion/device/apps?board=cores3", headers=_auth(key)).json() == {"apps": [], "updating": False}
     # SplashBox v0.2.0 の形: splashbox-launcher.bin（StopWatch）と単体用の splashbox-cores3.bin
     sw, standalone = _image(400_000), _image(410_000)
     files = _release("souten-yd/SplashBox", sw, mid="splashbox", name="splashbox-launcher.bin", file="splashbox-launcher.bin")
@@ -977,6 +977,115 @@ def test_apps_catalog_query_imports_new_release(admin_client, fake_github, monke
     assert [r.action for r in _audit_rows()].count("companion.app.auto_import") == 1
 
 
+def _updating_setup(monkeypatch, *, version="9.9.9", fail=False):
+    """裏の仕事を Event で制御する（GitHub へは出ない）。chaoshead だけを対象にし、取り込みは gate が開くまで止まる。"""
+    import threading
+
+    from app.companion import apps
+
+    monkeypatch.setattr(apps, "AUTO_REFRESH", True)
+    monkeypatch.setattr(apps, "WAIT_SECONDS", 0.05)
+    monkeypatch.setattr(apps, "APPS", {"chaoshead": {**apps.APPS["chaoshead"]}})
+    ctl = {"gate": threading.Event(), "started": threading.Event(), "calls": 0, "checks": 0}
+
+    def release_version(app_id):
+        ctl["checks"] += 1
+        return version
+
+    def import_latest(app_id, *_):
+        ctl["calls"] += 1
+        ctl["started"].set()
+        assert ctl["gate"].wait(5)
+        if fail:
+            raise RuntimeError("GitHub が落ちた")
+        return {"stopwatch": {"sha256": "a" * 64}}
+
+    monkeypatch.setattr(apps, "_release_version", release_version)
+    monkeypatch.setattr(apps, "import_latest", import_latest)
+    return ctl
+
+
+def _finish_job():
+    from app.companion import apps
+
+    job = apps._job
+    if job is not None:
+        job["thread"].join(5)
+
+
+def test_apps_catalog_reports_updating_while_importing(admin_client, monkeypatch):
+    """取り込みが WAIT を越えたら updating=true・retry_after・update（id と版）を返し、問い合わせ直しで仕事を増やさない。終われば false。
+    目的: ランチャーが「更新中」を出して待ち、終わりしだい新しい目録を取り直せること（2026-12-09 利用者の依頼）。
+    根拠: 以前は WAIT を越えると今の目録だけを返し、機器には更新中が伝わらなかった。
+    対象: api:GET /api/v1/companion/device/apps, file:backend/app/companion/apps.py"""
+    key = _pair(admin_client)["key"]
+    ctl = _updating_setup(monkeypatch)
+    url = "/api/v1/companion/device/apps?board=stopwatch"
+    first = admin_client.get(url, headers=_auth(key)).json()
+    assert ctl["started"].wait(5)
+    assert first["updating"] is True and first["retry_after"] == 3 and first["update"] == {"id": "chaoshead", "version": "9.9.9"}
+    # 問い合わせ直し: 新しい仕事を起こさず（確認も取り込みも 1 回のまま）、状態だけ返す
+    for _ in range(3):
+        again = admin_client.get(url, headers=_auth(key)).json()
+        assert again["updating"] is True and again["update"]["version"] == "9.9.9"
+    assert ctl["checks"] == 1 and ctl["calls"] == 1
+    ctl["gate"].set()
+    _finish_job()
+    done = admin_client.get(url, headers=_auth(key)).json()
+    assert done["updating"] is False and "retry_after" not in done and "update" not in done and "apps" in done
+    assert ctl["checks"] == 1 and ctl["calls"] == 1            # 間隔の内なので見直さない
+
+
+def test_apps_catalog_not_updating_when_no_new_version(admin_client, monkeypatch):
+    """確認だけで新しい版が無ければ、WAIT の内に済んで updating=false（待たされない）。
+    目的: 更新があったときだけランチャーを待たせる。対象: api:GET /api/v1/companion/device/apps"""
+    from app.companion import apps, firmware
+
+    key = _pair(admin_client)["key"]
+    ctl = _updating_setup(monkeypatch)
+    monkeypatch.setattr(firmware, "info", lambda app_id, board=firmware.BOARD: {"version": "9.9.9", "size": 1, "sha256": "a" * 64})
+    monkeypatch.setattr(apps, "WAIT_SECONDS", 5.0)
+    got = admin_client.get("/api/v1/companion/device/apps?board=stopwatch", headers=_auth(key)).json()
+    assert got["updating"] is False and ctl["checks"] == 1 and ctl["calls"] == 0
+
+
+def test_apps_catalog_import_failure_clears_updating(admin_client, monkeypatch):
+    """取り込みが失敗したら updating=false に戻り、失敗は監査に残る。
+    目的: 失敗でランチャーを待たせ続けない。対象: api:GET /api/v1/companion/device/apps"""
+    key = _pair(admin_client)["key"]
+    ctl = _updating_setup(monkeypatch, fail=True)
+    url = "/api/v1/companion/device/apps?board=stopwatch"
+    assert admin_client.get(url, headers=_auth(key)).json()["updating"] is True
+    ctl["gate"].set()
+    _finish_job()
+    assert admin_client.get(url, headers=_auth(key)).json()["updating"] is False
+    assert "companion.app.auto_import_failed" in [r.action for r in _audit_rows()]
+
+
+def test_apps_updating_time_limits(monkeypatch):
+    """上限時間: 1 段階が UPDATE_MAX_SECONDS を越えたら updating=false を返す（仕事は続く）。
+    ABANDON_SECONDS を越えて固まった仕事は見捨て、新しい仕事を起こせる（古い仕事の報告は無視）。
+    目的: GitHub が固まってもランチャーを待たせ続けず、更新の確認も永久には止まらない。対象: file:backend/app/companion/apps.py"""
+    from app.companion import apps
+
+    ctl = _updating_setup(monkeypatch)
+    assert apps.refresh_on_query("stopwatch")["updating"] is True
+    assert ctl["started"].wait(5)
+    monkeypatch.setattr(apps, "UPDATE_MAX_SECONDS", -1.0)
+    assert apps.update_status() == {"updating": False}
+    monkeypatch.setattr(apps, "UPDATE_MAX_SECONDS", 100.0)
+    old = apps._job
+    monkeypatch.setattr(apps, "ABANDON_SECONDS", -1.0)
+    apps._checked.clear()
+    ctl["started"].clear()
+    assert apps.refresh_on_query("stopwatch")["updating"] is True
+    assert apps._job is not old and ctl["started"].wait(5)
+    ctl["gate"].set()
+    old["thread"].join(5)
+    _finish_job()
+    assert apps._job is None          # 古い仕事の終了が新しい仕事の状態を消さない（世代で見分ける）
+
+
 def test_launcher_self_update_endpoints(admin_client, fw_dir):
     """ランチャー自身の更新口: 登録→目録→像（HEAD・Range）→別の機種→未登録 404→鍵なし 401。"""
     h = CSRF_HEADERS
@@ -1167,3 +1276,186 @@ def test_data_index_last_lists_only_existing_in_order(admin_client, app_data):
     assert text.split("\n")[0].endswith(" last=ChaosHead/voice/index.bin,ChaosHead/manifest.bin")
     paths = [x.split(" ", 2)[2] for x in text.split("\n")[1:-1]]
     assert paths == sorted(paths, key=str.encode)
+
+
+# ---------------------------------------------------------------- 本体（bin）と素材（data）を対で取り込む
+
+def _crc_bin(crc):
+    return b"CHMF" + b"\x00" * 12 + int(crc).to_bytes(4, "little") + b"\x00" * 8
+
+
+def _paired(app_data, monkeypatch, *, crc=1234, json_crc=None, bin_crc=None, sha_ok=True, files=None, total=None,
+            extra=None, entries=None, data_key=True):
+    """ChaosHead の Release（2 機種の bin + manifest.json + 素材の zip）を模擬する。返すのは (state, release の files)。"""
+    import hashlib
+    import zipfile
+
+    from app.companion import apps
+
+    body = {"ChaosHead/manifest.json": json.dumps({"catalogCrc": crc if json_crc is None else json_crc}).encode(),
+            "ChaosHead/manifest.bin": _crc_bin(crc if bin_crc is None else bin_crc),
+            "ChaosHead/img/a.bin": b"A" * 100}
+    body.update(entries or {})
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        for k, v in {**body, "apps/x.bin": b"no", "INSTALL.txt": b"no"}.items():
+            z.writestr(k, v)
+        for k, v in (extra or {}).items():
+            z.writestr(k, v)
+    zdata = buf.getvalue()
+    root = {k: v for k, v in body.items() if k.startswith("ChaosHead/")}
+    base = "https://github.com/souten-yd/ChaosHead/releases/download/v1.2.3"
+    bins = {"stopwatch": _image(70_000), "cores3": _image(71_000)}
+    manifest = {"id": "chaoshead", "version": "1.2.3",
+                "boards": {b: {"file": f"chaoshead-{b}-launcher.bin", "sha256": hashlib.sha256(d).hexdigest()} for b, d in bins.items()}}
+    if data_key:
+        manifest["data"] = {"file": "d.zip", "size": len(zdata), "sha256": hashlib.sha256(zdata).hexdigest() if sha_ok else "0" * 64,
+                            "root": "ChaosHead/", "catalogCrc": crc, "files": len(root) if files is None else files,
+                            "bytes": sum(map(len, root.values())) if total is None else total}
+    assets = [{"name": "manifest.json", "browser_download_url": f"{base}/manifest.json"}]
+    files_ = {f"{base}/manifest.json": json.dumps(manifest).encode()}
+    for b, d in bins.items():
+        n = f"chaoshead-{b}-launcher.bin"
+        assets.append({"name": n, "browser_download_url": f"{base}/{n}"})
+        files_[f"{base}/{n}"] = d
+    if data_key:
+        assets.append({"name": "d.zip", "browser_download_url": f"{base}/d.zip"})
+    files_["https://api.github.com/repos/souten-yd/ChaosHead/releases/latest"] = json.dumps(
+        {"tag_name": "v1.2.3", "name": "r", "assets": assets}).encode()
+    state = {"zip_fetches": 0, "tmp_seen": []}
+
+    def fetch(url, hosts, limit):
+        return files_[url]
+
+    def fetch_file(url, hosts, limit, dest):
+        state["zip_fetches"] += 1
+        state["tmp_seen"].append(dest)
+        dest.write_bytes(zdata)
+
+    monkeypatch.setattr(apps, "fetch", fetch)
+    monkeypatch.setattr(apps, "fetch_file", fetch_file)
+    return state, root
+
+
+def _leftovers(app_data):
+    return sorted(p.name for p in app_data.parent.iterdir() if p.name.startswith(".data-"))
+
+
+def test_paired_import_puts_bin_and_data_together(admin_client, app_data, fw_dir, monkeypatch):
+    """data 付きの Release は、素材の root の項目だけを置き場へ入れ（apps/・INSTALL.txt は除く）、目録を作り直し、bin も公開する。
+    素材が既に同じなら zip は取らない。一時の物は残らない。監査に素材の情報が入る。
+    目的: ChaosHead の bin と素材の目録 CRC が必ず対になる（INVALID MANIFEST を防ぐ）。
+    根拠: 2026-12-09 利用者の決定（案 2: 本体と素材を対で取り込む）。
+    対象: api:POST /api/v1/companion/apps/{app_id}/import, file:backend/app/companion/apps.py, file:backend/app/companion/appdata.py"""
+    from app.companion import appdata
+
+    state, root = _paired(app_data, monkeypatch)
+    r = admin_client.post("/api/v1/companion/apps/chaoshead/import", headers=CSRF_HEADERS)
+    assert r.status_code == 200 and set(r.json()["boards"]) == {"stopwatch", "cores3"}
+    assert state["zip_fetches"] == 1
+    base = appdata.root("chaoshead")
+    got = sorted(p.relative_to(base).as_posix() for p in base.rglob("*") if p.is_file())
+    assert got == sorted(root)                      # 古い a.bin・sub/ は入れ替わり、apps/・INSTALL.txt は入らない
+    assert appdata.get_index("chaoshead").startswith(f"CDIDX1 count={len(root)} bytes={sum(map(len, root.values()))} ")
+    assert _leftovers(app_data) == [] and not state["tmp_seen"][0].exists()
+    with SessionLocal() as db:
+        rows = [a.metadata_json for a in db.execute(select(AuditLog)).scalars() if a.action == "companion.app.import"]
+    assert any("data" in str(x) and "1234" in str(x) for x in rows)
+    # 同じ素材の Release（manifest だけ差し替わった想定）→ zip を取らず bin だけ公開
+    r = admin_client.post("/api/v1/companion/apps/chaoshead/import", headers=CSRF_HEADERS)
+    assert r.status_code == 200 and state["zip_fetches"] == 1
+    # catalogCrc が違えば取り直す
+    state2, _ = _paired(app_data, monkeypatch, crc=999)
+    assert admin_client.post("/api/v1/companion/apps/chaoshead/import", headers=CSRF_HEADERS).status_code == 200
+    assert state2["zip_fetches"] == 1
+
+
+@pytest.mark.parametrize("kw", [
+    {"sha_ok": False}, {"files": 99}, {"total": 5}, {"json_crc": 7}, {"bin_crc": 7},
+    {"extra": {"ChaosHead/../evil": b"x"}}, {"entries": {"ChaosHead/../../evil": b"x"}},
+])
+def test_paired_import_rejects_mismatch_and_changes_nothing(admin_client, app_data, fw_dir, monkeypatch, kw):
+    """sha256・files・bytes・manifest.json/manifest.bin の catalogCrc の不一致・zip slip は 422 で、置き場も bin も変わらず、一時の物が残らない。
+    目的: 半端な素材が機器へ配られない。根拠: 2026-12-09 案 2（素材がそろってから bin を出す）。
+    対象: api:POST /api/v1/companion/apps/{app_id}/import, file:backend/app/companion/apps.py"""
+    from app.companion import firmware
+
+    before = sorted(p.relative_to(app_data).as_posix() for p in app_data.rglob("*") if p.is_file())
+    state, _ = _paired(app_data, monkeypatch, **kw)
+    r = admin_client.post("/api/v1/companion/apps/chaoshead/import", headers=CSRF_HEADERS)
+    assert r.status_code == 422
+    assert sorted(p.relative_to(app_data).as_posix() for p in app_data.rglob("*") if p.is_file()) == before
+    assert firmware.info("chaoshead", "stopwatch") is None and firmware.info("chaoshead", "cores3") is None
+    assert _leftovers(app_data) == []
+
+
+def test_paired_import_symlink_is_rejected(admin_client, app_data, fw_dir, monkeypatch):
+    """素材の zip に symlink があれば拒否する（既存の import_zip と同じ検査）。対象: file:backend/app/companion/appdata.py
+    目的: 取り込みの素材も symlink で外を指せない。根拠: zip slip・symlink の定番の対策。"""
+    import zipfile
+
+    from app.companion import appdata
+
+    z = app_data.parent / "t.zip"
+    with zipfile.ZipFile(z, "w") as f:
+        zi = zipfile.ZipInfo("ChaosHead/link")
+        zi.external_attr = 0o120777 << 16
+        f.writestr(zi, "/etc/passwd")
+    with pytest.raises(Exception) as e:
+        appdata.stage_zip_file("chaoshead", z, "ChaosHead/", 1, 11, None)
+    assert getattr(e.value, "status_code", 0) == 422 and _leftovers(app_data) == []
+
+
+def test_paired_import_rolls_back_data_when_publish_fails(admin_client, app_data, fw_dir, monkeypatch):
+    """bin の公開が失敗したら、置き場（と目録）を古い物へ戻す。
+    目的: bin が出ないのに素材だけ新しくなる状態を残さない。根拠: 2026-12-09 案 2（途中で失敗したら何も変えない）。
+    対象: file:backend/app/companion/apps.py"""
+    from app.companion import appdata, firmware
+
+    old_index = appdata.get_index("chaoshead")
+    _paired(app_data, monkeypatch)
+
+    def boom(*a, **k):
+        raise RuntimeError("disk full")
+
+    monkeypatch.setattr(firmware, "publish", boom)
+    with pytest.raises(RuntimeError):
+        from app.companion import apps
+        apps.import_latest("chaoshead")
+    assert (app_data / "a.bin").read_bytes() == bytes(range(100)) and not (app_data / "ChaosHead").exists()
+    assert appdata.get_index("chaoshead") == old_index
+    assert _leftovers(app_data) == []
+
+
+def test_paired_import_restores_first_board_bin_when_second_publish_fails(admin_client, app_data, fw_dir, monkeypatch):
+    """2 機種目の公開が失敗したら、先に公開した機種の bin も前の物へ戻す（素材だけ戻して bin が新しいままの組を残さない）。
+    目的: 素材と bin の組を崩さない。根拠: 2026-12-09 案 2 のレビュー（機種ごとの公開の途中失敗）。対象: file:backend/app/companion/apps.py"""
+    from app.companion import apps, firmware
+
+    _paired(app_data, monkeypatch)
+    real = firmware.publish
+    before = {b: (firmware.path("chaoshead", b).read_bytes() if firmware.path("chaoshead", b).exists() else None) for b in ("stopwatch", "cores3")}
+    calls = []
+
+    def second_fails(version, data, kind, notes="", board="stopwatch", look=None):
+        calls.append(board)
+        if len(calls) == 2:
+            raise RuntimeError("disk full")
+        return real(version, data, kind, notes=notes, board=board, look=look)
+
+    monkeypatch.setattr(firmware, "publish", second_fails)
+    with pytest.raises(RuntimeError):
+        apps.import_latest("chaoshead")
+    assert len(calls) == 2
+    after = {b: (firmware.path("chaoshead", b).read_bytes() if firmware.path("chaoshead", b).exists() else None) for b in ("stopwatch", "cores3")}
+    assert after == before
+    assert not (app_data / "ChaosHead").exists() and _leftovers(app_data) == []
+
+
+def test_import_without_data_key_is_unchanged(admin_client, app_data, fw_dir, monkeypatch):
+    """manifest に data が無いアプリは今までどおり bin だけ。素材は触らず、zip も取らない。
+    目的: 既存のアプリへの影響なし。根拠: 2026-12-09 案 2。対象: file:backend/app/companion/apps.py"""
+    state, _ = _paired(app_data, monkeypatch, data_key=False)
+    r = admin_client.post("/api/v1/companion/apps/chaoshead/import", headers=CSRF_HEADERS)
+    assert r.status_code == 200 and state["zip_fetches"] == 0
+    assert (app_data / "a.bin").exists() and _leftovers(app_data) == []

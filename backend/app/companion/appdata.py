@@ -1,13 +1,15 @@
 """アプリの素材（画像・音・設定など）の置き場と配信の部品。設計は docs/design-companion-stopwatch.md 14 章。
 
 置き場は `data/companion/apps/<app_id>/data/` の下。機器（ランチャー入りの StopWatch・CoreS3）が HEAD で大きさを見て、
-Range で分けて取り寄せる（ChaosHead など。Content-Length 必須・chunked 不可）。入れるのは管理者だけ（zip を展開して丸ごと入れ替え）。
+Range で分けて取り寄せる（ChaosHead など。Content-Length 必須・chunked 不可）。入れるのは管理者だけ（zip を展開して丸ごと入れ替え）と、
+GitHub Release の取り込み（apps.import_latest が bin と対で。stage_zip_file → swap_in → finish/rollback）。
 パスは resolve して置き場の中か確かめる（`..`・絶対パス・symlink で外へ出るものは拒否）。
 """
 from __future__ import annotations
 
 import hashlib
 import io
+import json
 import logging
 import os
 import re
@@ -113,6 +115,57 @@ def iter_range(path: Path, start: int, end: int):
             yield chunk
 
 
+def _extract(zf: zipfile.ZipFile, infos: list[zipfile.ZipInfo], stage: Path) -> int:
+    """検査しながら stage へ展開する（symlink・不正なパス・置き場の外・展開後の過大は 422/413）。返すのは書いた合計バイト数。
+    import_zip と stage_zip_file の共通部分。"""
+    total = 0
+    for info in infos:
+        if stat.S_ISLNK(info.external_attr >> 16):
+            raise HTTPException(status_code=422, detail=f"symlink は入れられません: {info.filename}")
+        try:
+            rel = _clean(info.filename)
+        except HTTPException:
+            raise HTTPException(status_code=422, detail=f"パスが不正です: {info.filename}") from None
+        dest = stage.joinpath(*rel.parts)
+        if stage.resolve() not in dest.resolve().parents:
+            raise HTTPException(status_code=422, detail=f"置き場の外へ出るパスです: {info.filename}")
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        with zf.open(info) as src, dest.open("wb") as out:
+            while True:
+                chunk = src.read(CHUNK)
+                if not chunk:
+                    break
+                total += len(chunk)
+                if total > MAX_TOTAL_BYTES:       # 申告の大きさを偽る zip 爆弾
+                    raise HTTPException(status_code=413, detail="展開後が大きすぎます")
+                out.write(chunk)
+    return total
+
+
+def _new_stage(app_id: str) -> Path:
+    parent = root(app_id).parent
+    parent.mkdir(parents=True, exist_ok=True)
+    stage = parent / f".data-new-{uuid.uuid4().hex[:8]}"
+    stage.mkdir()
+    return stage
+
+
+def _swap(app_id: str, stage: Path) -> Path | None:
+    """stage を置き場と入れ替える（rename）。古い置き場の行き先（無ければ None）を返す。目録は作り直す（失敗しても入れ替えは成功）。"""
+    base = root(app_id)
+    old = None
+    if base.exists():
+        old = base.parent / f".data-old-{uuid.uuid4().hex[:8]}"
+        base.rename(old)
+    stage.rename(base)
+    try:
+        with _index_lock:
+            write_index(app_id)
+    except Exception:      # 目録が作れなくても入れ替えは成功（次の要求で作り直す）
+        log.exception("素材の目録を作れませんでした: %s", app_id)
+    return old
+
+
 def import_zip(app_id: str, blob: bytes) -> dict:
     """zip を一時の場所へ展開し、検査が済んだら置き場を丸ごと入れ替える。zip slip・symlink・過大は拒否して何も変えない。"""
     check_app(app_id)
@@ -127,47 +180,139 @@ def import_zip(app_id: str, blob: bytes) -> dict:
         raise HTTPException(status_code=422, detail="包みが空か、ファイル数が多すぎます")
     if sum(i.file_size for i in infos) > MAX_TOTAL_BYTES:
         raise HTTPException(status_code=413, detail="展開後が大きすぎます")
-    base = root(app_id)
-    parent = base.parent
-    parent.mkdir(parents=True, exist_ok=True)
-    stage = parent / f".data-new-{uuid.uuid4().hex[:8]}"
-    stage.mkdir()
-    total = 0
+    stage = _new_stage(app_id)
     try:
-        for info in infos:
-            if stat.S_ISLNK(info.external_attr >> 16):
-                raise HTTPException(status_code=422, detail=f"symlink は入れられません: {info.filename}")
-            try:
-                rel = _clean(info.filename)
-            except HTTPException:
-                raise HTTPException(status_code=422, detail=f"パスが不正です: {info.filename}") from None
-            dest = stage.joinpath(*rel.parts)
-            if stage.resolve() not in dest.resolve().parents:
-                raise HTTPException(status_code=422, detail=f"置き場の外へ出るパスです: {info.filename}")
-            dest.parent.mkdir(parents=True, exist_ok=True)
-            with zf.open(info) as src, dest.open("wb") as out:
-                while True:
-                    chunk = src.read(CHUNK)
-                    if not chunk:
-                        break
-                    total += len(chunk)
-                    if total > MAX_TOTAL_BYTES:       # 申告の大きさを偽る zip 爆弾
-                        raise HTTPException(status_code=413, detail="展開後が大きすぎます")
-                    out.write(chunk)
-        old = parent / f".data-old-{uuid.uuid4().hex[:8]}"
-        if base.exists():
-            base.rename(old)
-        stage.rename(base)
-        shutil.rmtree(old, ignore_errors=True)
-        try:
-            with _index_lock:
-                write_index(app_id)
-        except Exception:      # 目録が作れなくても入れ替えは成功（次の要求で作り直す）
-            log.exception("素材の目録を作れませんでした: %s", app_id)
+        total = _extract(zf, infos, stage)
+        old = _swap(app_id, stage)
+        if old is not None:
+            shutil.rmtree(old, ignore_errors=True)
     except BaseException:
         shutil.rmtree(stage, ignore_errors=True)
         raise
     return {"files": len(infos), "bytes": total}
+
+
+# ---- 本体（bin）と素材を対で取り込む部品（apps.import_latest が使う）----
+# 順: stage_zip_file（一時の場所へ展開・照合）→ swap_in（置き場を入れ替え・古い置き場は残す）→ bin を公開
+#     → 成功なら finish（古い置き場を捨てる）、失敗なら rollback（古い置き場を戻す）。途中で失敗したら discard で一時の物を捨てる。
+
+def sha256_file(path: Path) -> str:
+    h = hashlib.sha256()
+    with path.open("rb") as f:
+        while True:
+            chunk = f.read(CRC_CHUNK)
+            if not chunk:
+                break
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def catalog_crc_of_json(directory: Path, prefix: str) -> int | None:
+    """`<directory>/<prefix>manifest.json` の catalogCrc（無い・読めない・整数でない → None）。"""
+    try:
+        value = json.loads((directory / prefix / "manifest.json").read_text(encoding="utf-8")).get("catalogCrc")
+    except (OSError, ValueError, AttributeError):
+        return None
+    return value if isinstance(value, int) and not isinstance(value, bool) else None
+
+
+def _crc_of_bin(directory: Path, prefix: str) -> int | None:
+    """`<directory>/<prefix>manifest.bin`（先頭 magic `CHMF`・オフセット 16 から uint32 LE）の CRC。形が違えば None。"""
+    try:
+        head = (directory / prefix / "manifest.bin").open("rb").read(20)
+    except OSError:
+        return None
+    if len(head) < 20 or head[:4] != b"CHMF":
+        return None
+    return int.from_bytes(head[16:20], "little")
+
+
+def verify_catalog(directory: Path, prefix: str, crc: int | None) -> None:
+    """ChaosHead の形（manifest.json か manifest.bin が展開先にある）のときだけ、両方の目録 CRC が crc と一致するか確かめる。
+    どちらも無い zip・crc の指定が無いときは飛ばす（数・大きさ・sha256 の照合だけ）。"""
+    if crc is None:
+        return
+    has_json = (directory / prefix / "manifest.json").is_file()
+    has_bin = (directory / prefix / "manifest.bin").is_file()
+    if not (has_json or has_bin):
+        return
+    if catalog_crc_of_json(directory, prefix) != crc:
+        raise HTTPException(status_code=422, detail="素材の manifest.json の catalogCrc が Release の宣言と合いません。登録しません")
+    if _crc_of_bin(directory, prefix) != crc:
+        raise HTTPException(status_code=422, detail="素材の manifest.bin の目録 CRC が Release の宣言と合いません。登録しません")
+
+
+def current_matches(app_id: str, prefix: str, files: int, total: int, crc: int | None) -> bool:
+    """今の置き場が宣言と同じか（取り直し不要か）。目録の count・bytes が files・bytes と同じで、かつ catalogCrc が指定されていて
+    今の `<prefix>manifest.json` のそれと同じときだけ True（CRC の指定が無ければ中身を判別できないので False）。"""
+    if crc is None:
+        return False
+    try:
+        m = _HEADER.match(get_index(app_id).split("\n", 1)[0])
+    except HTTPException:
+        return False
+    if not m or int(m.group(1)) != files or int(m.group(2)) != total:
+        return False
+    return catalog_crc_of_json(root(app_id), prefix) == crc
+
+
+def stage_zip_file(app_id: str, zip_path: Path, prefix: str, files: int, total: int, crc: int | None) -> Path:
+    """ファイルの zip から prefix で始まる項目だけを一時の場所（置き場の親の `.data-new-*`）へ展開し、数・合計・目録 CRC を照合する。
+    検査（zip slip・symlink・過大・数の上限）は import_zip と同じ。不一致・不正は一時の物を捨てて 422/413。成功なら一時の場所を返す。"""
+    check_app(app_id)
+    try:
+        zf = zipfile.ZipFile(zip_path)
+    except (zipfile.BadZipFile, OSError):
+        raise HTTPException(status_code=422, detail="zip として読めません") from None
+    with zf:
+        infos = [i for i in zf.infolist() if not i.is_dir() and i.filename.startswith(prefix)]
+        if not infos or len(zf.infolist()) > MAX_FILES:
+            raise HTTPException(status_code=422, detail="包みに素材がないか、ファイル数が多すぎます")
+        if sum(i.file_size for i in infos) > MAX_TOTAL_BYTES:
+            raise HTTPException(status_code=413, detail="展開後が大きすぎます")
+        stage = _new_stage(app_id)
+        try:
+            written = _extract(zf, infos, stage)
+            if len(infos) != files or written != total:
+                raise HTTPException(status_code=422, detail=f"素材の数・大きさが Release の宣言と合いません（{len(infos)} 件 {written} B）。登録しません")
+            verify_catalog(stage, prefix, crc)
+        except BaseException:
+            shutil.rmtree(stage, ignore_errors=True)
+            raise
+    return stage
+
+
+def swap_in(app_id: str, stage: Path) -> Path | None:
+    """一時の場所を置き場と入れ替えて目録を作り直す。古い置き場（rollback / finish へ渡す）を残して返す。"""
+    return _swap(app_id, stage)
+
+
+def finish(old: Path | None) -> None:
+    if old is not None:
+        shutil.rmtree(old, ignore_errors=True)
+
+
+def rollback(app_id: str, old: Path | None) -> None:
+    """swap_in を元に戻す（今の置き場を捨て、古い置き場を戻して目録を作り直す。古い置き場が無かったなら置き場と目録を消す）。"""
+    base = root(app_id)
+    shutil.rmtree(base, ignore_errors=True)
+    if old is not None:
+        old.rename(base)
+        try:
+            with _index_lock:
+                write_index(app_id)
+        except Exception:
+            log.exception("素材の目録を作れませんでした: %s", app_id)
+    else:
+        index_path(app_id).unlink(missing_ok=True)
+
+
+def discard(path: Path | None) -> None:
+    if path is not None:
+        if path.is_dir():
+            shutil.rmtree(path, ignore_errors=True)
+        else:
+            path.unlink(missing_ok=True)
 
 
 # ---- 素材の目録（ランチャーが SD の素材を Wi-Fi で差分更新するための一覧）----

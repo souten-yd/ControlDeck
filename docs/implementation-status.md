@@ -5,6 +5,13 @@
 - 利用者の依頼「優先は ControlDeck で登録したプライマリ、2 つめも登録し、プライマリが見えずセカンダリが見えればセカンダリへ」。設定 › コンパニオン機器 › USB でつないで登録に「予備の接続先（任意）」（畳んだ欄）を足し、`prov` に `ssid2`・`pass2` を載せる（機器側の順序は M5BootLoader #18）。
 - 一度も設定していなければ送らない（ControlDeck 以外で入れた予備を消さない）。空にして保存すると `"ssid2":""` で機器からも消す。名前を変えてパスワードを渡さないときは前の鍵を持ち越さない。古いランチャー（返事に `ssid2` が無い）は失敗にせず「未対応」と出す。パスワードは API にも監査にも出さない。
 - 試験: `test_companion_usb.py`（4 本追加）・E2E `companion-usb.spec.ts`（予備の保存・未対応の表示・PC 幅と 320px・ライトとダーク）。実機での切り替えは未確認。
+## 2026-12-09 コンパニオンの目録に「更新中」の知らせ（feat/companion-catalog-updating）
+
+- `GET /companion/device/apps` の返事に `updating`（裏の確認・取り込みが動いているか）を常に、動いているときだけ `retry_after`（3 秒）と、取り込み段階の `update: {id, version}` を足した。古いランチャーは無視する。
+- 裏の仕事は 1 本だけ（`apps._job`・世代つき）。動いている間の問い合わせは仕事を起こさず待たず状態だけ返す（確認の間隔 REFRESH_SECONDS を壊さない）。新しく起こした問い合わせだけ WAIT_SECONDS 待つ。
+- 上限: 1 段階が 100 秒を越えたら updating=false（ランチャーは 120 秒で諦める）。600 秒越えで固まった仕事は見捨てて新しく起こせる。失敗は監査に残り updating=false。
+- 試験は `test_companion.py` の `test_apps_catalog_*`・`test_apps_updating_time_limits`。
+- 本体と素材の対の取り込み（2026-12-09・案 2）: manifest.json の最上位 `data`（file・size・sha256・root・files・bytes・catalogCrc）があるアプリだけ、bin を取って照合 → 素材が今と同じ（目録の count・bytes と置き場の `<root>manifest.json` の catalogCrc が一致）なら zip を取らず、違えば zip を一時ファイルへストリームで取って（egress の GITHUB_DOWNLOAD・上限 MAX_ZIP_BYTES）size・sha256（と Release の digest）を照合し、root の項目だけを `.data-new-*` へ展開（zip slip・symlink・過大は import_zip と共通の `_extract`）、数・大きさ・catalogCrc（manifest.json と manifest.bin `CHMF` の offset 16 の uint32 LE の両方。どちらのファイルも無い zip は飛ばす）を照合 → 置き場を入れ替え → bin を公開。公開が失敗したら置き場を古い物へ戻す。照合に落ちれば置き場も bin も変えない。一時の物は成功・失敗とも消す。`data` の無いアプリは従来どおり。進み具合は段階 "data"（機器へは importing と同じ update を返す）、監査（auto_import・import）に data（fetched・files・bytes・catalogCrc）。試験は `test_paired_import_*`・`test_import_without_data_key_is_unchanged`。
 
 ## 2026-12-09 Nexarch のリーダーへ、担い手の Add-on の道具（ControlDeck の MCP）を伝える（fix/nexarch-leader-worker-tools）
 
