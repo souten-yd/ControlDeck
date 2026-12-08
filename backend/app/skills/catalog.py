@@ -67,6 +67,14 @@ BUNDLED = (
         license="MIT",
     ),
     SkillEntry(
+        id="controldeck-pixel-art",
+        name="ドット絵・アニメ素材",
+        summary="サイズ・パレット・向き・出力を決めて media.sprite.*（生成・アニメ・VFX・後処理）へ渡す手順。1 枚絵は controldeck-image。",
+        version="1.0.0",
+        source="bundled",
+        license="MIT",
+    ),
+    SkillEntry(
         id="controldeck-addon-development",
         name="Add-on 開発",
         summary="ControlDeck Add-on の契約・安全境界・UI 規約と、実画面で確かめてから完成とする手順。",
