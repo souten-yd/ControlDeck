@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 433 ファイル、4833 テスト（目的の未記入 7 ファイル）
+- backend: 433 ファイル、4838 テスト（目的の未記入 7 ファイル）
 - E2E: 205 spec、519 テスト
 
 ## backend（backend/tests）
@@ -1515,6 +1515,11 @@
 - `test_apps_catalog_carries_icon_and_color_only_when_valid` — manifest の icon・color は、形が合うものだけ目録に付く（合わない値は捨てて取り込みは続く・無ければ鍵ごと出さない）。
 - `test_apps_catalog_query_imports_new_release` — 機器が目録を問い合わせたら、新しい Release を取り込んで同じ問い合わせで返す（2026-12-07 利用者の指定）。
 - `test_launcher_self_update_endpoints` — ランチャー自身の更新口: 登録→目録→像（HEAD・Range）→別の機種→未登録 404→鍵なし 401。
+- `test_data_index_format_etag_and_head` — 目録は見出し・並び（パスのバイト順）・crc32・rev・root の形で返り、ETag と 304、HEAD が使える。
+- `test_data_index_rebuilds_on_import_and_when_data_is_newer` — 入れ替え（PUT）で目録が作り直され、置き場が目録より新しいときも作り直す。目録は置き場の外に置く。
+- `test_data_index_skips_suspicious_paths` — 空白・改行・制御文字を含む名前と symlink は目録に載せない（1 行 3 項目の形を壊さない）。
+- `test_data_index_default_root_missing_auth_and_rate_limit` — root の既定は /apps/<id>/data（chaoshead は /）。素材の無い・知らない・device でないアプリは 404。鍵なしは 401/403。毎分の上限を超えると 429 と Retry-After。
+- `test_data_index_last_lists_only_existing_in_order` — 見出しの last= は表（sd_last）の並びのまま、置き場に実在する物だけ。無ければ last=（空）。本文の並びは昇順のまま。
 
 ### backend/tests/test_companion_assistant_path.py
 
@@ -8554,7 +8559,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 638・試験 5352・目的の未記入 2（ラベル無しの従来の説明 187・対象を書いていない 414）
+- 試験ファイル 638・試験 5357・目的の未記入 2（ラベル無しの従来の説明 187・対象を書いていない 414）
 - 対象が消えた試験（統廃合の候補）: 35 件
 
   - `backend/tests/test_commander_team_defaults.py`: `api:PUT /commander/settings/team-default-values`（api の一覧に無い（消えた・改名した））

@@ -5,6 +5,10 @@
 - MediaForge の `media.sprite.postprocess|generate|animate|vfx`（契約は MediaForge の docs/design-game-asset-authoring.md §8.3）を迷わず使うための同梱スキルを足した。サイズ・パレット・向き・出力を先に決め、エフェクトは必ず `vfx`・人は `generate`→`animate`。`controldeck-image` とは相互に一行で使い分けを書いた（ドット絵・アニメ・エフェクト＝pixel-art、1 枚絵＝image）。
 - ルートマップ・機能マップは addon.json の道具から自動のため変化なし（`--check` 合格）。同梱スキルの数の試験（9 件・合格 8）を更新。
 
+## 2026-12-08 素材の目録 data-index（feat/companion-appdata-index）
+
+- ランチャーが SD の素材を差分更新するための目録 `GET`／`HEAD /companion/device/apps/{id}/data-index`（CDIDX1・ETag=rev・304・root・last）。`import_zip` が入れ替えのとき `data-index.txt` を作り、無い・古いときは初回の要求で作る。試験 `test_data_index_*`。
+
 ## 2026-12-08 アプリの素材の上限を広げる（feat/appdata-voice-limits）
 
 - ChaosHead に台詞の声（16 kHz の WAV・約 2,300 本・約 400MB）が入り、StopWatch へ配る素材の包みが 約 310MB・展開後 約 460MB・約 4,100 件になった。今の上限（包み 256MiB・展開後 512MiB・4096 件）を超えるので、768MiB・1GiB・8192 件に上げた（`backend/app/companion/appdata.py`）。管理者だけが入れる口で、上限は zip 爆弾と取り違えを止めるためのもの。

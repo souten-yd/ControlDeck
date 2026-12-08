@@ -1011,3 +1011,157 @@ def test_launcher_self_update_endpoints(admin_client, fw_dir):
     for url in ("/api/v1/companion/device/launcher", "/api/v1/companion/device/launcher/firmware"):
         assert admin_client.get(url, headers={"Authorization": "Bearer cdk_nope"}).status_code == 401
         assert admin_client.get(url, headers={"Accept-Encoding": "identity"}).status_code in (401, 403)
+
+
+# ---- 素材の目録（data-index。SD の差分更新用）----
+
+_IDX = "/api/v1/companion/device/apps/{}/data-index"
+
+
+def _idx(client, key, app="chaoshead", method="GET", **headers):
+    return client.request(method, _IDX.format(app), headers={**_auth(key), **headers})
+
+
+def _idx_lines(text):
+    head, *rows = text.split("\n")
+    assert rows[-1] == ""
+    return head, rows[:-1]
+
+
+def test_data_index_format_etag_and_head(admin_client, app_data):
+    """目録は見出し・並び（パスのバイト順）・crc32・rev・root の形で返り、ETag と 304、HEAD が使える。
+    目的: ランチャーが SD の素材を差分更新するときの契約（CDIDX1）を守る。1 行 3 項目・Content-Length 必須・identity。
+    根拠: 2026-12-08 ランチャー側の担い手と共有した契約（形を変えない）。
+    対象: api:GET /api/v1/companion/device/apps/{app_id}/data-index, file:backend/app/companion/appdata.py"""
+    import hashlib
+    import zlib
+
+    (app_data / "Z.bin").write_bytes(b"z")
+    (app_data / "sub" / "c.txt").write_bytes(b"c" * 3000000)    # 1MB の区切りをまたぐ
+    key = _pair(admin_client)["key"]
+    r = _idx(admin_client, key)
+    assert r.status_code == 200 and r.headers["content-type"].startswith("text/plain")
+    assert r.headers["content-encoding"] == "identity" and r.headers["content-length"] == str(len(r.content))
+    head, rows = _idx_lines(r.content.decode("utf-8"))
+    paths = [x.split(" ", 2)[2] for x in rows]
+    assert paths == ["Z.bin", "a.bin", "empty.bin", "sub/b.txt", "sub/c.txt"]      # 大文字が先（バイト順）
+    expect = {"a.bin": bytes(range(100)), "sub/b.txt": b"hello", "empty.bin": b"", "Z.bin": b"z", "sub/c.txt": b"c" * 3000000}
+    for row in rows:
+        size, crc, p = row.split(" ", 2)
+        assert int(size) == len(expect[p]) and crc == f"{zlib.crc32(expect[p]):08x}"
+    body = "".join(x + "\n" for x in rows)
+    rev = hashlib.sha256(body.encode()).hexdigest()[:16]
+    assert head == f"CDIDX1 count=5 bytes={sum(map(len, expect.values()))} rev={rev} root=/ last="
+    assert r.headers["etag"] == f'"{rev}"'
+    not_modified = _idx(admin_client, key, **{"If-None-Match": f'"{rev}"'})
+    assert not_modified.status_code == 304 and not not_modified.content and not_modified.headers["etag"] == f'"{rev}"'
+    assert _idx(admin_client, key, **{"If-None-Match": '"0000000000000000"'}).status_code == 200
+    h = _idx(admin_client, key, method="HEAD")
+    assert h.status_code == 200 and not h.content and h.headers["content-length"] == str(len(r.content))
+
+
+def test_data_index_rebuilds_on_import_and_when_data_is_newer(admin_client, app_data):
+    """入れ替え（PUT）で目録が作り直され、置き場が目録より新しいときも作り直す。目録は置き場の外に置く。
+    目的: 毎回は計算せず（数秒かかる）、素材が変わったら必ず新しい rev になる。
+    根拠: 532MB・4,218 件で数秒。古い目録を返すと機器が古い素材のまま「最新」と信じる。
+    対象: api:GET /api/v1/companion/device/apps/{app_id}/data-index, api:PUT /api/v1/companion/apps/{app_id}/data, file:backend/app/companion/appdata.py"""
+    import os
+    import zipfile
+
+    from app.companion import appdata
+
+    key = _pair(admin_client)["key"]
+    idx_file = app_data.parent / "data-index.txt"
+    assert not idx_file.exists()
+    first = _idx(admin_client, key)
+    assert idx_file.exists() and not (app_data / "data-index.txt").exists()      # 初回の要求で作る・置き場の外
+    calls = []
+    real = appdata.build_index
+    appdata.build_index = lambda a: (calls.append(a), real(a))[1]
+    try:
+        assert _idx(admin_client, key).content == first.content and not calls       # 使い回す
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w") as z:
+            z.writestr("ChaosHead/x.bin", b"xx")
+        assert admin_client.put("/api/v1/companion/apps/chaoshead/data", content=buf.getvalue(), headers=CSRF_HEADERS).status_code == 200
+        assert len(calls) == 1                                                     # 入れ替えで作った
+        second = _idx(admin_client, key)
+        assert len(calls) == 1 and second.headers["etag"] != first.headers["etag"]
+        assert _idx_lines(second.text)[1][0].endswith(" ChaosHead/x.bin") and "count=1 bytes=2" in second.text
+        (app_data / "late.bin").write_bytes(b"late")          # 置き場が目録より新しい
+        t = idx_file.stat().st_mtime_ns
+        os.utime(app_data, ns=(t + 5_000_000_000, t + 5_000_000_000))
+        third = _idx(admin_client, key)
+        assert len(calls) == 2 and "late.bin" in third.text
+    finally:
+        appdata.build_index = real
+
+
+def test_data_index_skips_suspicious_paths(admin_client, app_data):
+    """空白・改行・制御文字を含む名前と symlink は目録に載せない（1 行 3 項目の形を壊さない）。
+    目的: import_zip は入れない想定だが、置き場に紛れ込んでも機器が解釈を誤らない。
+    根拠: 区切りが空白・改行なので、名前に入ると行が割れて別のファイルに見える。
+    対象: api:GET /api/v1/companion/device/apps/{app_id}/data-index, file:backend/app/companion/appdata.py"""
+    from app.companion import appdata
+
+    (app_data / "has space.bin").write_bytes(b"1")
+    (app_data / "new\nline.bin").write_bytes(b"1")
+    (app_data / "tab\t.bin").write_bytes(b"1")
+    (app_data / "ln").symlink_to(app_data / "a.bin")
+    assert [appdata._safe_rel(p) for p in ("../x", "/x", "a/../b", "a//b", "a\\b", "ok/f.bin")] == [False] * 5 + [True]
+    key = _pair(admin_client)["key"]
+    _, rows = _idx_lines(_idx(admin_client, key).text)
+    assert [x.split(" ", 2)[2] for x in rows] == ["a.bin", "empty.bin", "sub/b.txt"]
+
+
+def test_data_index_default_root_missing_auth_and_rate_limit(admin_client, app_data, fw_dir):
+    """root の既定は /apps/<id>/data（chaoshead は /）。素材の無い・知らない・device でないアプリは 404。鍵なしは 401/403。毎分の上限を超えると 429 と Retry-After。
+    目的: SD の置き場が表（sd_root）で決まり、素材の口と同じ認証・制限が目録にもかかる（差分更新は多数のファイルを取る）。
+    根拠: 差分更新で何百回も取る。上限を超えたら機器は Retry-After を見て待つ約束。
+    対象: api:GET /api/v1/companion/device/apps/{app_id}/data-index, file:backend/app/companion/apps.py"""
+    from app.companion import apps
+    from app.companion import router as r
+
+    assert apps.sd_root("chaoshead") == "/" and apps.sd_root("splashbox") == "/apps/splashbox/data"
+    key = _pair(admin_client)["key"]
+    other = app_data.parent.parent / "splashbox" / "data"
+    other.mkdir(parents=True)
+    (other / "f.bin").write_bytes(b"f")
+    assert "root=/apps/splashbox/data" in _idx(admin_client, key, app="splashbox").text.split("\n")[0]
+    assert _idx(admin_client, key, app="chaoswatch").status_code == 404        # 素材が無い
+    assert _idx(admin_client, key, app="nonexistent").status_code == 404
+    assert _idx(admin_client, key, app="launcher").status_code == 404
+    url = _IDX.format("chaoshead")
+    assert admin_client.get(url).status_code in (401, 403)
+    assert admin_client.get(url, headers={"Authorization": "Bearer cdk_nope"}).status_code == 401
+    old = r.DATA_PER_MINUTE
+    r.DATA_PER_MINUTE = 3
+    key = _pair(admin_client)["key"]        # 新しい機器（数えは機器ごと）
+    try:
+        codes = [_idx(admin_client, key).status_code for _ in range(5)]
+        assert codes[:3] == [200, 200, 200] and codes[3:] == [429, 429]
+        limited = _idx(admin_client, key)
+        assert int(limited.headers["retry-after"]) >= 1
+        assert _data(admin_client, key, "a.bin").status_code == 429 and "retry-after" in _data(admin_client, key, "a.bin").headers
+    finally:
+        r.DATA_PER_MINUTE = old
+
+
+def test_data_index_last_lists_only_existing_in_order(admin_client, app_data):
+    """見出しの last= は表（sd_last）の並びのまま、置き場に実在する物だけ。無ければ last=（空）。本文の並びは昇順のまま。
+    目的: ランチャーが manifest.bin を最後に置いて「完了」にできる（途中で切れても半端な素材が有効にならない）。
+    根拠: 2026-12-08 司令塔からの契約追加。
+    対象: api:GET /api/v1/companion/device/apps/{app_id}/data-index, file:backend/app/companion/apps.py"""
+    key = _pair(admin_client)["key"]
+    assert _idx(admin_client, key).text.split("\n")[0].endswith(" last=")
+    for name in ("ChaosHead/manifest.bin", "ChaosHead/voice/index.bin", "ChaosHead/other.bin"):
+        (app_data / name).parent.mkdir(parents=True, exist_ok=True)
+        (app_data / name).write_bytes(b"1")
+    (app_data / "a.bin").touch()
+    import os
+    t = (app_data.parent / "data-index.txt").stat().st_mtime_ns + 5_000_000_000
+    os.utime(app_data, ns=(t, t))
+    text = _idx(admin_client, key).text
+    assert text.split("\n")[0].endswith(" last=ChaosHead/voice/index.bin,ChaosHead/manifest.bin")
+    paths = [x.split(" ", 2)[2] for x in text.split("\n")[1:-1]]
+    assert paths == sorted(paths, key=str.encode)
