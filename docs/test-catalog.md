@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 433 ファイル、4838 テスト（目的の未記入 7 ファイル）
+- backend: 433 ファイル、4846 テスト（目的の未記入 7 ファイル）
 - E2E: 205 spec、519 テスト
 
 ## backend（backend/tests）
@@ -1066,6 +1066,8 @@
 - `test_make_task_explains_when_no_writable_role_can`
 - `test_delegate_tool_rejects_unknown_needs`
 - `test_suggested_implement_has_codex_for_needs_last`
+- `test_leader_prompt_tells_about_worker_addon_tools_only_when_bridge_mounts`
+- `test_worker_addon_tool_names_are_capped_and_failure_safe`
 
 ### backend/tests/test_commander_team_check_errors.py
 
@@ -2209,6 +2211,7 @@
 - `test_v068_settings_with_the_old_default_ti_get_the_new_default` — v0.68 で保存した設定は、画面が既定の Ti 50 秒も一緒に書いていた。今の既定（80 秒）へ。手で変えた値は残す。
 - `test_margin_below_two_degrees_is_rejected`
 - `test_history_records_limits_targets_and_fan`
+- `test_control_ticks_every_half_second_and_records_every_second` — 2026-12-09 利用者「0.5 秒刻みで制御」「1 秒毎に記録」。制御は毎回、記録は 1 秒に 1 回。
 - `test_autotune_requires_control_and_an_llm`
 - `test_autotune_cancel_during_verify_restores_settings_and_stops_load` — 確認のために仮に保存した値は、中止したら元に戻る。負荷役も止める。
 - `test_missing_sensor_stops_and_resets`
@@ -2253,7 +2256,7 @@
 
 ### backend/tests/test_fan_log.py
 
-目的: ファン制御の診断の記録（fan_log）と、記録からの作り直しのテスト。 目的: 2026-11-18 利用者の依頼「温度を診断に記録して、PID が逸脱したとき長い自動調整をせずに直したい」 「全部記録すると容量がパンクするので、AI に読み込める程度の容量に」を満たすこと。 - 3 秒ごとの値を 1 分 1 行にまとめる（1 日分でも AI が読める大きさ）。2 日より古い記録は消す - 目標 +2°C が 60 秒続いたときだけ逸脱として数える（全力の始まりの一瞬は数えない）。緊急も数える - 記録の「全力で落ち着いた 3 分」「休みで落ち着いた 3 分」から、熱モデルとゲインを作り直せる - 自己診断は、逸脱や緊急があれば「記録から作り直す」を勧める
+目的: ファン制御の診断の記録（fan_log）と、記録からの作り直しのテスト。 目的: 2026-11-18 利用者の依頼「温度を診断に記録して、PID が逸脱したとき長い自動調整をせずに直したい」 「全部記録すると容量がパンクするので、AI に読み込める程度の容量に」を満たすこと。 - 3 秒ごとの値を 1 分 1 行にまとめる（1 日分でも AI が読める大きさ）。2 日より古い記録は消す - 目標 +2°C が 60 秒続いたときだけ逸脱として数える（全力の始まりの一瞬は数えない）。緊急も数える - 記録の「全力で落ち着いた 3 分」「休みで落ち着いた 3 分」から、熱モデルとゲインを作り直せる - 自己診断は、逸脱や緊急があれば「記録から作り直す」を勧める 2026-12-09 利用者「記録は温度変動とファンの回転数の記録。診断や再調整に使う」「メモリへ、50MB 程度まで」「1 秒毎に」: - 1 秒ごとの値をメモリの輪（固定長 80 バイト）へ。50 MB で 約 7.5 日。いっぱいになったら古いものから上書き - 画面のグラフは同じ記録を 3 秒へ間引いて返す。取り出しは CSV（AI・表計算へ渡す形）
 
 - `test_one_row_per_minute_and_a_day_fits_an_ai_context`
 - `test_deviation_needs_a_minute_over_target_and_emergencies_are_counted`
@@ -2261,12 +2264,17 @@
 - `test_refit_rebuilds_idle_points_and_gain_from_the_log`
 - `test_refit_needs_idle_and_loaded_records`
 - `test_selftest_recommends_refit_after_deviations`
+- `test_summary_counts_loud_minutes_while_cold_and_selftest_warns` — 2026-12-09 本番: 回転 100% なのに hotspot は目標より 10°C 以上低い分が続いた（先読みの回しすぎ）。
+- `test_memory_record_holds_about_a_week_in_50mb` — 50 MB・1 件 80 バイトで、1 秒ごとなら 7 日以上持てる（dict で持つと 1 日も持てない）。
+- `test_memory_record_overwrites_oldest_and_reads_since`
+- `test_memory_record_exports_csv`
 
 ### backend/tests/test_fan_pid.py
 
 目的: PID fan control, thermal-model feedforward and auto-tune (no hardware).
 
 - `test_fan_for_interpolates_and_extrapolates`
+- `test_fan_for_does_not_go_full_when_the_high_end_is_flat` — 本番の熱モデル（2026-12-09）: 60〜70% の hotspot の熱抵抗が平ら。足りない分で 100% を返さない。
 - `test_simc_gains_are_bounded_and_calm`
 - `test_pid_raises_when_hot_and_antiwindup_holds_at_max`
 - `test_single_noisy_reading_barely_moves_the_output`
@@ -8559,7 +8567,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 638・試験 5357・目的の未記入 2（ラベル無しの従来の説明 187・対象を書いていない 414）
+- 試験ファイル 638・試験 5365・目的の未記入 2（ラベル無しの従来の説明 187・対象を書いていない 414）
 - 対象が消えた試験（統廃合の候補）: 35 件
 
   - `backend/tests/test_commander_team_defaults.py`: `api:PUT /commander/settings/team-default-values`（api の一覧に無い（消えた・改名した））
@@ -8615,7 +8623,7 @@
 | `features-registry` | 10 | 19 |
 | `files` | 2 | 6 |
 | `github` | 0 | 1 |
-| `hardware-tuning` | 1 | 6 |
+| `hardware-tuning` | 1 | 5 |
 | `knowledge` | 21 | 58 |
 | `llm-gateway` | 3 | 8 |
 | `logs` | 2 | 0 |
@@ -8623,7 +8631,7 @@
 | `models` | 15 | 100 |
 | `news` | 1 | 31 |
 | `nexarch` | 5 | 42 |
-| `opencode` | 3 | 30 |
+| `opencode` | 3 | 29 |
 | `patents` | 0 | 10 |
 | `platform-core` | 1 | 1 |
 | `project-lab` | 5 | 16 |

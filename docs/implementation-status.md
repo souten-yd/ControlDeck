@@ -1,5 +1,9 @@
 # 実装状況
 
+## 2026-12-09 Nexarch のリーダーへ、担い手の Add-on の道具（ControlDeck の MCP）を伝える（fix/nexarch-leader-worker-tools）
+
+- リーダーが自分の道具に無い Add-on の道具（MediaForge の画像生成など）を「呼べない」と終えた不具合。橋が渡るときだけ、リーダーの説明へ「書ける担い手には Add-on の道具が付く・担い手に呼ばせる」と道具名（最大 12 件）を足す（`team_leader.worker_tools_note`）。橋が無いときは出さない。`docs/ISSUES.md` に記録。試験は `test_commander_team_capabilities.py`。
+
 ## 2026-12-08 同梱スキル controldeck-pixel-art（feat/pixel-art-skill）
 
 - MediaForge の `media.sprite.postprocess|generate|animate|vfx`（契約は MediaForge の docs/design-game-asset-authoring.md §8.3）を迷わず使うための同梱スキルを足した。サイズ・パレット・向き・出力を先に決め、エフェクトは必ず `vfx`・人は `generate`→`animate`。`controldeck-image` とは相互に一行で使い分けを書いた（ドット絵・アニメ・エフェクト＝pixel-art、1 枚絵＝image）。
