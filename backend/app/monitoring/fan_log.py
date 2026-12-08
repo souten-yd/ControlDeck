@@ -34,6 +34,8 @@ FIELDS = ("t", "n", "p", "p_lo", "p_hi", "edge", "hot", "hot_hi", "mem", "mem_hi
 KIND_COLUMN = {"edge": "edge", "junction": "hot", "mem": "mem"}
 DEVIATION_C = 2.0
 DEVIATION_SECONDS = 60.0
+LOUD_PERCENT = 80.0
+LOUD_COLD_C = 5.0
 # 作り直しに使う落ち着いた区間: 連続 3 分、各分の回転の幅 3 ポイント・電力の幅 15%・温度の変化 2°C 以内
 STEADY_MINUTES = 3
 STEADY_FAN_SPAN = 3.0
@@ -209,10 +211,14 @@ def summary(rows: list[dict]) -> dict:
     peak = {name: max((r[f"{name}_hi"] for r in rows if r.get(f"{name}_hi") is not None), default=None)
             for name in ("hot", "mem")}
     emergency_minutes = [r["t"] for r in rows if r.get("emerg")]
+    # 冷えているのに高回転: 回転 LOUD_PERCENT 以上なのに、どのセンサーも目標より LOUD_COLD_C 以上低い 1 分（緊急を除く）。
+    # 先読みの外挿が回しすぎた不具合（R9700 本番 2026-12-08〜09、hotspot 69〜78°C で 100%）を見つける
+    loud = [r["t"] for r in rows if (r.get("pct") or 0) >= LOUD_PERCENT and r.get("err_hi") is not None
+            and r["err_hi"] <= -LOUD_COLD_C and not r.get("emerg")]
     deviation_minutes = [r["t"] for r in rows if r.get("dev")]
     return {"minutes": len(rows), "deviations": int(sum(r.get("dev") or 0 for r in rows)),
             "deviation_seconds": int(sum(r.get("over_s") or 0 for r in rows)),
-            "emergency_minutes": len(emergency_minutes), "peak_c": peak,
+            "emergency_minutes": len(emergency_minutes), "loud_cold_minutes": len(loud), "peak_c": peak,
             "last_deviation": max(deviation_minutes, default=None),
             "last_emergency": max(emergency_minutes, default=None),
             "from": rows[0]["t"] if rows else None, "to": rows[-1]["t"] if rows else None}
@@ -356,3 +362,136 @@ def read_raw(since: float = 0.0) -> list[dict]:
         except OSError:
             continue
     return out
+
+
+# ---- 1 秒ごとの記録（メモリの輪。診断と再調整に使う） ----
+# 2026-12-09 利用者「記録は温度変動とファンの回転数の記録のこと。診断や再調整をするときに使う」
+# 「メモリへ記録し、50MB 程度まで」「1 秒毎にデータを記録して」。
+# 1 件 80 バイト（MEMORY_RECORD_BYTES）の固定長で bytearray の輪に詰める（dict で持つと 1 件 1.5 KB を超え、50 MB で 1 日分も持てない）。
+# 50 MB で 約 65 万件 = 約 7.5 日分。古いものから上書きする。サービスを再起動すると消える
+# （再起動をまたいで要る 1 分ごとのまとめ fan-*.csv と、模型の当てはめ用の直近 2 時間 fanraw-*.csv は従来どおりディスク）。
+
+import struct  # noqa: E402
+
+MEMORY_BYTES = 50 * 1024 * 1024
+MEMORY_INTERVAL_S = 1.0
+# 種類の並び: 温度・平滑した温度・目標・上限は (edge, junction, mem) の順
+MEMORY_KINDS = ("edge", "junction", "mem")
+_MEMORY_STRUCT = struct.Struct("<d17f3BB")
+MEMORY_RECORD_BYTES = _MEMORY_STRUCT.size
+FLAG_EMERGENCY, FLAG_TUNING, FLAG_PREPARED = 1, 2, 4
+_NAN = float("nan")
+
+
+def _f(value) -> float:
+    return _NAN if value is None else float(value)
+
+
+def _o(value: float, digits: int = 1):
+    return None if value != value else round(value, digits)
+
+
+class MemoryRecord:
+    """固定長の輪。add は 1 件 約 5 µs、読みは新しい範囲だけ取り出す。"""
+
+    def __init__(self, max_bytes: int = MEMORY_BYTES) -> None:
+        self.capacity = max(1, max_bytes // MEMORY_RECORD_BYTES)
+        self.buf = bytearray(self.capacity * MEMORY_RECORD_BYTES)
+        self.count = 0          # これまでに書いた件数（輪の位置は count % capacity）
+        self.lock = threading.Lock()
+
+    def add(self, t: float, *, fan_percent, rpm, power_w, temps: dict, smoothed: dict, targets: dict,
+            limits: dict, ff=None, p=None, i=None, floor=None, reserve_c=None,
+            emergency: bool = False, tuning: bool = False, prepared: bool = False) -> None:
+        flags = (FLAG_EMERGENCY if emergency else 0) | (FLAG_TUNING if tuning else 0) \
+            | (FLAG_PREPARED if prepared else 0)
+        packed = _MEMORY_STRUCT.pack(
+            t, _f(fan_percent), _f(rpm), _f(power_w),
+            *(_f(temps.get(k)) for k in MEMORY_KINDS), *(_f(smoothed.get(k)) for k in MEMORY_KINDS),
+            *(_f(targets.get(k)) for k in MEMORY_KINDS),
+            _f(ff), _f(p), _f(i), _f(floor), _f(reserve_c),
+            *(max(0, min(255, int(limits.get(k) or 0))) for k in MEMORY_KINDS), flags)
+        with self.lock:
+            at = (self.count % self.capacity) * MEMORY_RECORD_BYTES
+            self.buf[at:at + MEMORY_RECORD_BYTES] = packed
+            self.count += 1
+
+    def _unpack(self, at: int) -> dict:
+        v = _MEMORY_STRUCT.unpack_from(self.buf, at)
+        temps, pv, tg = v[4:7], v[7:10], v[10:13]
+        flags = v[21]
+        return {
+            "t": round(v[0], 1), "fan_percent": _o(v[1]), "rpm": _o(v[2], 0), "power_w": _o(v[3]),
+            "temps": {k: _o(x) for k, x in zip(MEMORY_KINDS, temps)},
+            "smoothed_temps": {k: _o(x) for k, x in zip(MEMORY_KINDS, pv)},
+            "targets": {k: _o(x) for k, x in zip(MEMORY_KINDS, tg)},
+            "limits": {k: x for k, x in zip(MEMORY_KINDS, v[18:21]) if x},
+            "feedforward_percent": _o(v[13]), "p_percent": _o(v[14]), "i_percent": _o(v[15]),
+            "floor_percent": _o(v[16]), "reserve_c": _o(v[17]),
+            "emergency": bool(flags & FLAG_EMERGENCY), "tuning": bool(flags & FLAG_TUNING),
+            "prepared": bool(flags & FLAG_PREPARED),
+        }
+
+    def read(self, since: float = 0.0, until: float | None = None, every_s: float = 0.0) -> list[dict]:
+        """古い順。every_s を渡すとその間隔へ間引く（画面のグラフ用）。"""
+        with self.lock:
+            n = min(self.count, self.capacity)
+            start = self.count - n
+            # t は増える一方なので、since より新しい最初の件を二分探索で探す
+            lo, hi = start, self.count
+            while lo < hi:
+                mid = (lo + hi) // 2
+                if struct.unpack_from("<d", self.buf, (mid % self.capacity) * MEMORY_RECORD_BYTES)[0] > since:
+                    hi = mid
+                else:
+                    lo = mid + 1
+            out: list[dict] = []
+            last = -1e18
+            for index in range(lo, self.count):
+                at = (index % self.capacity) * MEMORY_RECORD_BYTES
+                t = struct.unpack_from("<d", self.buf, at)[0]
+                if until is not None and t > until:
+                    break
+                if every_s and t - last < every_s - 0.05:
+                    continue
+                last = t
+                out.append(self._unpack(at))
+            return out
+
+    def info(self) -> dict:
+        with self.lock:
+            n = min(self.count, self.capacity)
+            first = struct.unpack_from("<d", self.buf, ((self.count - n) % self.capacity) * MEMORY_RECORD_BYTES)[0] \
+                if n else None
+            last = struct.unpack_from("<d", self.buf, ((self.count - 1) % self.capacity) * MEMORY_RECORD_BYTES)[0] \
+                if n else None
+        return {"interval_seconds": MEMORY_INTERVAL_S, "record_bytes": MEMORY_RECORD_BYTES,
+                "capacity": self.capacity, "samples": n, "bytes_used": n * MEMORY_RECORD_BYTES,
+                "bytes_reserved": len(self.buf),
+                "capacity_hours": round(self.capacity * MEMORY_INTERVAL_S / 3600, 1),
+                "from": first, "to": last}
+
+
+memory = MemoryRecord()
+
+MEMORY_CSV_FIELDS = ("t", "fan_percent", "rpm", "power_w", "edge", "junction", "mem", "pv_edge", "pv_junction",
+                     "pv_mem", "target_edge", "target_junction", "target_mem", "ff", "p", "i", "floor", "reserve_c",
+                     "emergency", "tuning", "prepared")
+
+
+def memory_csv(rows: list[dict]) -> str:
+    """AI・表計算に渡す形（1 行 1 秒）。"""
+    import io
+
+    stream = io.StringIO()
+    writer = csv.writer(stream)
+    writer.writerow(MEMORY_CSV_FIELDS)
+    for r in rows:
+        writer.writerow([
+            r["t"], r["fan_percent"], r["rpm"], r["power_w"],
+            *(r["temps"].get(k) for k in ("edge", "junction", "mem")),
+            *(r["smoothed_temps"].get(k) for k in ("edge", "junction", "mem")),
+            *(r["targets"].get(k) for k in ("edge", "junction", "mem")),
+            r["feedforward_percent"], r["p_percent"], r["i_percent"], r["floor_percent"], r["reserve_c"],
+            int(r["emergency"]), int(r["tuning"]), int(r["prepared"])])
+    return stream.getvalue()

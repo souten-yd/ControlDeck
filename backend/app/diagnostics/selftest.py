@@ -117,6 +117,10 @@ def _collector():
     return age < 120, f"メトリクス収集の最終更新 {age:.0f} 秒前"
 
 
+# 冷えているのに高回転の分がこれ以上あれば知らせる（1 日に数分の負荷の始まりは数えない）
+LOUD_COLD_WARN = 5
+
+
 def _fan():
     """ファン制御が目標から外れていないか（直近 24 時間の記録）。外れていたら「記録から作り直す」を勧める。"""
     from app.monitoring import fan_control
@@ -129,6 +133,10 @@ def _fan():
     peak = s["peak_c"].get("hot")
     text = (f"直近 {s['minutes']} 分: 目標超え（+{fan_control.fan_log.DEVIATION_C:.0f}°C が 1 分以上）{s['deviations']} 回・"
             f"緊急の最大回転 {s['emergency_minutes']} 分・hotspot 最高 {peak if peak is not None else '—'}°C")
+    if s.get("loud_cold_minutes", 0) >= LOUD_COLD_WARN:
+        return "warn", (text + f"・冷えているのに回転 {fan_control.fan_log.LOUD_PERCENT:.0f}% 以上 "
+                        f"{s['loud_cold_minutes']} 分。先読み（熱モデル）が回しすぎています。"
+                        "設定のファン制御で「記録から作り直す」を試してください")
     if s["emergency_minutes"] or s["deviations"] >= DEVIATION_WARN:
         return "warn", text + "。設定のファン制御で「記録から作り直す」を試してください"
     return True, text

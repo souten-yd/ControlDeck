@@ -5,6 +5,11 @@
 - MediaForge の `media.sprite.postprocess|generate|animate|vfx`（契約は MediaForge の docs/design-game-asset-authoring.md §8.3）を迷わず使うための同梱スキルを足した。サイズ・パレット・向き・出力を先に決め、エフェクトは必ず `vfx`・人は `generate`→`animate`。`controldeck-image` とは相互に一行で使い分けを書いた（ドット絵・アニメ・エフェクト＝pixel-art、1 枚絵＝image）。
 - ルートマップ・機能マップは addon.json の道具から自動のため変化なし（`--check` 合格）。同梱スキルの数の試験（9 件・合格 8）を更新。
 
+## 2026-12-09 ファン制御を 0.5 秒周期に・先読みの全開を止める・1 秒ごとの記録をメモリへ（fix/fan-fast-loop）
+
+- 熱モデルの高い側が平らなとき先読みが 100% を返し、hotspot 69〜78°C でも全開だった。先読みは測った最大の回転まで（`fan_pid.FF_BEYOND_MEASURED_PERCENT`）。制御は 0.5 秒、上限判定の中央値 4 秒。
+- 1 秒ごとの記録を 80 バイト固定長の輪で 50MB（約 7.5 日、`fan_log.memory`）。`GET /system/fan-control/record`（CSV）。自己診断に「冷えているのに高回転」。評価は docs/design-amd-smart-fan.md。
+
 ## 2026-12-08 素材の目録 data-index（feat/companion-appdata-index）
 
 - ランチャーが SD の素材を差分更新するための目録 `GET`／`HEAD /companion/device/apps/{id}/data-index`（CDIDX1・ETag=rev・304・root・last）。`import_zip` が入れ替えのとき `data-index.txt` を作り、無い・古いときは初回の要求で作る。試験 `test_data_index_*`。

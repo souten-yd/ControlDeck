@@ -229,6 +229,7 @@ const TUNE_STEPS: ReadonlyArray<{ phase: TunePhase; label: string; hint: string 
 
 type LogSummary = {
   minutes: number; deviations: number; deviation_seconds: number; emergency_minutes: number;
+  loud_cold_minutes?: number;
   peak_c: { hot?: number | null; mem?: number | null };
 };
 
@@ -255,7 +256,8 @@ function RefitSection({ enabled }: { enabled: boolean }) {
       setBusy(false);
     }
   };
-  const warn = summary && (summary.emergency_minutes > 0 || summary.deviations >= 3);
+  const loud = summary?.loud_cold_minutes ?? 0;
+  const warn = summary && (summary.emergency_minutes > 0 || summary.deviations >= 3 || loud >= 5);
   return (
     <section aria-labelledby="fan-refit-title" className={card}>
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -267,11 +269,17 @@ function RefitSection({ enabled }: { enabled: boolean }) {
       <p className={"mt-1 " + muted}>
         制御中の温度・電力・回転を 1 分ごとに記録しています（直近 2 日）。目標から外れるようになったら、
         この記録の「全力で落ち着いていた区間」と「休みの区間」から熱の特性と効き具合を数秒で作り直せます。GPU は使いません。
+        細かい診断用に、温度と回転を 1 秒ごとにメモリへも記録しています（50 MB・約 7.5 日。再起動で消えます）。
       </p>
+      <a href="/api/v1/system/fan-control/record?format=csv" download
+        className="mt-2 inline-flex min-h-11 items-center text-xs font-medium text-accent-700 underline-offset-2 hover:underline dark:text-accent-300">
+        1 秒ごとの記録を CSV で保存
+      </a>
       {summary && (
         <p role="status" className={"mt-2 text-xs tabular-nums " + (warn ? "text-amber-700 dark:text-amber-300" : "text-zinc-600 dark:text-zinc-300")}>
           直近 24 時間（記録 {summary.minutes} 分）: 目標超え {summary.deviations} 回・緊急の最大回転 {summary.emergency_minutes} 分・
           hotspot 最高 {summary.peak_c.hot ?? "—"}°C
+          {loud > 0 && `・冷えているのに高回転 ${loud} 分`}
           {warn && "。作り直しをおすすめします"}
         </p>
       )}

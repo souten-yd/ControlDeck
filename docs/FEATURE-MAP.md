@@ -5,7 +5,7 @@
 画面・API・ファイル・オプション機能がどの機能にも属さない、2 つの機能が同じパスを持つ、などは `./deck.sh feature-map --check`（dev-check の 1 項目）が落とす。
 関数単位の地図は作らない。同じ内容は画面（ルートマップの「機能」）と `GET /api/v1/feature-map` でも引ける。
 
-- 機能: 36 件、画面: 29 本、API: 991 本、ファイル: 996 件、資料: 107 件、オプション機能: 32 件、ルートマップのルート: 190 本
+- 機能: 36 件、画面: 29 本、API: 992 本、ファイル: 996 件、資料: 107 件、オプション機能: 32 件、ルートマップのルート: 190 本
 - どの機能にも属さない: API 0・画面 0・ファイル 0・オプション機能 0（資料 12・backend の試験 13・E2E 30 は持ち主が決まらないだけで不合格にしない）
 
 ## 開発
@@ -51,7 +51,7 @@
 | Files（`files`） | `/files` | 25 | 6 | 6 | 2 | 0 | 2 |
 | Remote（`remote`） | `/remote` | 11 | 19 | 4 | 1 | 0 | 1 |
 | System（`system`） | `/system` | 5 | 8 | 16 | 0 | 0 | 1 |
-| ファン・GPU 調整・電源（`hardware-tuning`） | - | 17 | 20 | 7 | 0 | 1 | 1 |
+| ファン・GPU 調整・電源（`hardware-tuning`） | - | 18 | 20 | 6 | 0 | 1 | 1 |
 | ControlDeck の更新・保守（`self-update`） | - | 10 | 37 | 105 | 0 | 10 | 23 |
 | オプション機能の導入（`features-registry`） | - | 28 | 16 | 26 | 0 | 1 | 9 |
 | Add-on（`addons`） | `/x/:addonId/:viewId/*` | 57 | 38 | 34 | 0 | 8 | 25 |
@@ -340,9 +340,9 @@ AI。GPU・メモリの貸し借り（Resource Broker・スケジューラ）
 
 管理。ファン制御・GPU の周波数調整・電源の予約・再起動・停止
 
-- API（17 本）: `/system/cpu-fan`（2）、`/system/fan-control`（6）、`/system/gpu-tuning`（3）、`/system/power`（4）、`/system/reboot`（1）、`/system/shutdown`（1）
+- API（18 本）: `/system/cpu-fan`（2）、`/system/fan-control`（7）、`/system/gpu-tuning`（3）、`/system/power`（4）、`/system/reboot`（1）、`/system/shutdown`（1）
 - ファイル（20 件）: `backend/app/maintenance/`（1）、`backend/app/monitoring/`（12）、`backend/app/power/`（4）、`frontend/src/features/settings/`（3）
-- 試験（backend 7 件）: `test_electricity.py`、`test_fan_control.py`、`test_fan_core.py`、`test_fan_log.py`、`test_fan_plant.py`、`test_fan_two_stage.py`、`test_power_schedule.py`
+- 試験（backend 6 件）: `test_electricity.py`、`test_fan_control.py`、`test_fan_core.py`、`test_fan_plant.py`、`test_fan_two_stage.py`、`test_power_schedule.py`
 - 資料: `docs/design-amd-smart-fan.md`
 - ルートマップ（1 本）: `ui-api-monitor`
 - オプション機能: `system-nct6775`

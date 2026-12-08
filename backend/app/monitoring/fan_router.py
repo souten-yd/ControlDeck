@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from typing import Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import BaseModel, Field, ValidationError
 
 from app.audit import service as audit
@@ -26,6 +26,18 @@ def get_fan_control(user: User = Depends(require_permission("system.view"))):
 @router.get("/history")
 def get_fan_history(since: float = 0.0, user: User = Depends(require_permission("system.view"))):
     return fan_control.history(since)
+
+
+@router.get("/record")
+def get_fan_record(minutes: float | None = Query(default=None, gt=0, le=60 * 24 * 14),
+                   format: Literal["csv", "json"] = "csv",
+                   user: User = Depends(require_permission("system.view"))):
+    """診断・再調整用の 1 秒ごとの記録（メモリ、50 MB・約 7.5 日）。既定は CSV（AI・表計算へ渡す形）。"""
+    rows = fan_control.record(minutes)
+    if format == "json":
+        return {"interval_seconds": fan_control.fan_log.MEMORY_INTERVAL_S, "samples": rows}
+    return Response(fan_control.fan_log.memory_csv(rows), media_type="text/csv; charset=utf-8",
+                    headers={"Content-Disposition": 'attachment; filename="fan-record.csv"'})
 
 
 class AutoTuneRequest(BaseModel):

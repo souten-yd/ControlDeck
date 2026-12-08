@@ -17,7 +17,6 @@ import re
 import subprocess
 import threading
 import time
-from collections import deque
 from pathlib import Path
 from typing import Literal
 
@@ -35,7 +34,13 @@ BDF_RE = re.compile(r"^[0-9a-f]{4}:[0-9a-f]{2}:[0-9a-f]{2}\.[0-7]$")
 SENSOR_RE = re.compile(r"^temp[1-9][0-9]*$")
 STATE_FILE = "amd-fan-control.json"
 _MODEL_FILE = "amd-fan-model.json"
-INTERVAL = 3.0
+# 制御の周期（秒）。2026-12-09 利用者の指示で 3 秒 → 0.5 秒。電力が跳ねたとき先読み（フィードフォワード）が
+# 3 秒待たずに回転を上げ始める。hotspot の 1 秒の跳ねは中央値（fan_core.EMERGENCY_WINDOW_S、秒で持つ）で除く
+INTERVAL = 0.5
+# 観測がこれ以上途切れたら制御の内部状態を初期化する（一時停止・スリープ）。周期の 4 倍では helper の待ちで誤検知する
+STALL_SECONDS = 12.0
+# 高温なのに 0 rpm がこの秒数続いたら止める（周期 3 秒の 2 回分＝6 秒。回り始めの 1〜2 秒では止めない）
+ZERO_RPM_SECONDS = 6.0
 # 既定の上限温度（センサーの種類ごと）。ハードウェアの crit−5 / emergency−10 を超えない。
 # hotspot は 95°C を超えたら最大、普段は 90°C 以下（マージン 5°C）（2026-11-17 利用者の指示）
 DEFAULT_LIMIT_C = {"junction": 95, "mem": 90, "edge": 85}
@@ -112,8 +117,10 @@ _last_model_save = 0.0
 _saved_integral = 0.0
 _last_passive = 0.0
 _last_log_prune = -1e9
+# 画面のグラフ（直近 1 時間・3 秒間隔）。中身はメモリの 1 秒ごとの記録（fan_log.memory）から間引いて返す
 HISTORY_SECONDS = 3600
-_history: deque = deque(maxlen=int(HISTORY_SECONDS / INTERVAL))
+HISTORY_STEP_S = 3.0
+_last_memory_at = -1e18
 
 
 def _setting_path() -> Path:
@@ -471,7 +478,7 @@ def tick() -> None:
     global _active_bdf, _last_curve, _applied_percent, _state, _error, _last_sample
     global _sensor_ids, _zero_rpm_checks, _last_tick_at, _model, _model_bdf, _tracker, _last_model_save
     global _saved_integral, _last_log_prune
-    global _last_passive
+    global _last_passive, _last_memory_at
     from app.monitoring import fan_tune
 
     with _lock:
@@ -481,7 +488,7 @@ def tick() -> None:
             _failure(exc, _active_bdf)
             return
         now = time.monotonic()
-        if _last_tick_at is not None and (now < _last_tick_at or now - _last_tick_at > 4 * INTERVAL):
+        if _last_tick_at is not None and (now < _last_tick_at or now - _last_tick_at > max(4 * INTERVAL, STALL_SECONDS)):
             # 一時停止・スリープの後は平滑の途中の値が古い。今の回転数から始め直す
             _controller.reset(float(_applied_percent) if _applied_percent else None)
             logger.warning("GPU温度の継続観測が途絶えたため制御の内部状態を初期化")
@@ -525,7 +532,7 @@ def tick() -> None:
             hot = max(item["value_c"] for item in sensors)
             rpm = device["fan_rpm"]
             _zero_rpm_checks = _zero_rpm_checks + 1 if rpm == 0 and hot >= 60 and percent >= 50 else 0
-            if _zero_rpm_checks >= 2:
+            if _zero_rpm_checks >= max(2, math.ceil(ZERO_RPM_SECONDS / INTERVAL)):
                 raise FanControlError("高温時にファンRPMが0のままです。制御を停止しました")
             if curve != _last_curve:
                 _helper("apply", bdf, curve)
@@ -538,23 +545,24 @@ def tick() -> None:
                 "power_w": device["power_w"], "control": step.as_dict(),
                 "governing_sensor": step.governing, "observed_at": time.time(), "curve": _last_curve,
             }
-            by_kind = {s["kind"]: s for s in sensors}
-            _history.append({
-                "t": round(time.time(), 1),
-                "temps": {k: v["value_c"] for k, v in by_kind.items()},
-                "smoothed_temps": {k: round(step.pv_c.get(v["id"], v["value_c"]), 1) for k, v in by_kind.items()},
-                "limits": {k: v["limit_c"] for k, v in by_kind.items()},
-                "targets": {k: v["target_c"] for k, v in by_kind.items()},
-                "fan_percent": percent, "rpm": rpm, "power_w": device["power_w"],
-                "feedforward_percent": round(step.feedforward, 1),
-                "emergency": step.emergency, "tuning": held is not None,
-            })
-            # 診断用の記録（1 分ごとのまとめ、直近 2 日）。逸脱の検知と、記録からの作り直しに使う
-            fan_log.add(time.time(), temps={k: v["value_c"] for k, v in by_kind.items()},
-                        targets={k: v["target_c"] for k, v in by_kind.items()}, power_w=device["power_w"],
-                        rpm=rpm, percent=percent, ff=step.feedforward, integral=step.i_term,
-                        error_c=step.error_c, emergency=step.emergency, tuning=held is not None,
-                        floor=step.floor, reserve_c=step.reserve_c)
+            wall = time.time()
+            if wall - _last_memory_at >= fan_log.MEMORY_INTERVAL_S - 0.05 or wall < _last_memory_at:
+                # 記録は 1 秒ごと（制御は 0.5 秒ごと）。メモリの輪（診断・再調整用、50 MB で約 7.5 日）と、
+                # 1 分ごとのまとめ（ディスク、直近 2 日。逸脱の検知と記録からの作り直し）
+                _last_memory_at = wall
+                by_kind = {s["kind"]: s for s in sensors}
+                temps = {k: v["value_c"] for k, v in by_kind.items()}
+                targets = {k: v["target_c"] for k, v in by_kind.items()}
+                fan_log.memory.add(
+                    wall, fan_percent=percent, rpm=rpm, power_w=device["power_w"], temps=temps,
+                    smoothed={k: step.pv_c.get(v["id"]) for k, v in by_kind.items()}, targets=targets,
+                    limits={k: v["limit_c"] for k, v in by_kind.items()}, ff=step.feedforward, p=step.p_term,
+                    i=step.i_term, floor=step.floor, reserve_c=step.reserve_c, emergency=step.emergency,
+                    tuning=held is not None, prepared=_controller.prepared)
+                fan_log.add(wall, temps=temps, targets=targets, power_w=device["power_w"],
+                            rpm=rpm, percent=percent, ff=step.feedforward, integral=step.i_term,
+                            error_c=step.error_c, emergency=step.emergency, tuning=held is not None,
+                            floor=step.floor, reserve_c=step.reserve_c)
             if now - _last_log_prune >= 3600:
                 fan_log.prune()
                 _last_log_prune = now
@@ -631,6 +639,7 @@ def status() -> dict:
             "error": _error, "pending_auto_restore": _pending_reset_bdf is not None,
             "active": _last_sample if settings.enabled else None,
             "poll_interval_seconds": INTERVAL,
+            "record": fan_log.memory.info(),
             "model": {
                 "usable": model.usable, "idle_c": model.idle_c, "idle_power_w": model.idle_power_w,
                 "tau_s": model.tau_s, "points": len(model.points),
@@ -643,9 +652,15 @@ def status() -> dict:
 
 
 def history(since: float = 0.0) -> dict:
-    """毎回記録する（軽い）。画面は表示中だけ取りに来る。"""
-    with _lock:
-        return {"interval_seconds": INTERVAL, "samples": [item for item in _history if item["t"] > since]}
+    """画面のグラフ用（直近 1 時間・3 秒間隔）。画面は表示中だけ取りに来る。"""
+    since = max(since, time.time() - HISTORY_SECONDS)
+    return {"interval_seconds": HISTORY_STEP_S, "samples": fan_log.memory.read(since, every_s=HISTORY_STEP_S)}
+
+
+def record(minutes: float | None = None) -> list[dict]:
+    """診断・再調整用の 1 秒ごとの記録（メモリ）。minutes を渡せば直近だけ。"""
+    since = time.time() - minutes * 60 if minutes else 0.0
+    return fan_log.memory.read(since)
 
 
 BOOT_ID_PATH = Path("/proc/sys/kernel/random/boot_id")
@@ -690,8 +705,7 @@ RAW_INTERVAL = 1.0
 
 def sample_raw() -> None:
     """1 秒ごとの記録（熱の模型の当てはめ用）。制御している GPU だけ。読むだけ（1 回 約 2 ms）。
-    制御の周期は 3 秒のまま: 1 秒にすると hotspot の 1 秒の跳ね（+3〜+7°C）に反応して、模擬で緊急の最大回転が
-    かえって増えた（2026-11-18）。"""
+    制御の周期は 0.5 秒（2026-12-09）。hotspot の 1 秒の跳ね（+3〜+7°C）は上限の判定の中央値（秒で持つ）で除く。"""
     if not _active_bdf or _state != "controlling":
         return
     device = next((d for d in _devices() if d["bdf"] == _active_bdf), None)
@@ -704,20 +718,27 @@ def sample_raw() -> None:
 
 async def run() -> None:
     await asyncio.to_thread(startup)
-    every = max(1, round(INTERVAL / RAW_INTERVAL))
+    raw_every = max(1, round(RAW_INTERVAL / INTERVAL))
     count = 0
+    loop = asyncio.get_running_loop()
+    deadline = loop.time()
     while True:
-        if count % every == 0:
-            try:
-                await asyncio.to_thread(tick)
-            except Exception:  # noqa: BLE001 - 監視をウェブサーバーから切り離す
-                logger.exception("GPU fan controller tick failed")
         try:
-            await asyncio.to_thread(sample_raw)
-        except Exception:  # noqa: BLE001 - 記録の失敗で制御を止めない
-            logger.debug("1 秒ごとの記録に失敗しました", exc_info=True)
+            await asyncio.to_thread(tick)
+        except Exception:  # noqa: BLE001 - 監視をウェブサーバーから切り離す
+            logger.exception("GPU fan controller tick failed")
+        if count % raw_every == 0:
+            try:
+                await asyncio.to_thread(sample_raw)
+            except Exception:  # noqa: BLE001 - 記録の失敗で制御を止めない
+                logger.debug("1 秒ごとの記録に失敗しました", exc_info=True)
         count += 1
-        await asyncio.sleep(RAW_INTERVAL)
+        # 周期を一定に保つ（処理の時間ぶん遅れていかない）。大きく遅れたら今から数え直す
+        deadline += INTERVAL
+        delay = deadline - loop.time()
+        if delay < -INTERVAL:
+            deadline, delay = loop.time(), 0.0
+        await asyncio.sleep(max(0.0, delay))
 
 
 def shutdown() -> None:
