@@ -1,5 +1,10 @@
 # 実装状況
 
+## 2026-12-08 ChaosDiving 目録登録準備（feat/chaosdiving-catalog）
+
+- APPS/STEMS に両機種のランチャー資産名を追加。素材は既定 `/apps/chaosdiving/data`、manifest.json は最後に配置。既存取り込み・認証・配信を再利用。既存機種別試験をパラメータ化し、ChaosDivingの取込/取得バイトを検証する。
+- Draftのみ。ChaosDiving PR #1 の実機合格と正式Release、ControlDeckローカル試験（`./deck.sh tests catalog`、`./deck.sh tests run --suite backend`）、frontend build、実機配信確認まで未マージ。自前PCにアクセスできず未実行。CIの手動起動なし。本番の素材・ファームウェア登録は行わない。
+
 ## 2026-12-08 同梱スキル controldeck-pixel-art（feat/pixel-art-skill）
 
 - MediaForge の `media.sprite.postprocess|generate|animate|vfx`（契約は MediaForge の docs/design-game-asset-authoring.md §8.3）を迷わず使うための同梱スキルを足した。サイズ・パレット・向き・出力を先に決め、エフェクトは必ず `vfx`・人は `generate`→`animate`。`controldeck-image` とは相互に一行で使い分けを書いた（ドット絵・アニメ・エフェクト＝pixel-art、1 枚絵＝image）。

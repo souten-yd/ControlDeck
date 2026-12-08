@@ -35,6 +35,9 @@ APPS: dict[str, dict] = {
                   "sd_last": ["ChaosHead/voice/index.bin", "ChaosHead/voice/catalog.json", "ChaosHead/manifest.json", "ChaosHead/manifest.bin"],
                   "sd_root": "/",      # 素材の置き場の中に ChaosHead/ があり、CoreS3 の SD では /ChaosHead/... に置く古い形
                   "boards": {"stopwatch": "chaoshead-stopwatch-launcher.bin", "cores3": "chaoshead-cores3-launcher.bin"}},
+    "chaosdiving": {"name": "ChaosDiving", "repo": "souten-yd/ChaosDiving", "device": True,
+                    "sd_last": ["manifest.json"],
+                    "boards": {"stopwatch": "chaosdiving-launcher.bin", "cores3": "chaosdiving-cores3-launcher.bin"}},
     "launcher": {"name": "ランチャー", "repo": "", "device": False, "boards": {}},
 }
 
