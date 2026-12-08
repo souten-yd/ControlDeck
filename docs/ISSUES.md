@@ -9,12 +9,13 @@
 
 ---
 
-## [未対応] SonicForge 0.7.0: 音楽の int8 の道が optimum 欠けで必ず落ちる（根本・2026-12-07）
+## [対応済み] SonicForge 0.7.0: 音楽の int8 の道が optimum 欠けで必ず落ちる（根本・2026-12-07）
 - **経緯**: ChaosHead の音の班が SonicForge（127.0.0.1:9140）を直に呼んで music.generate を試した（GPU は Radiance が約 30.7GB を使用中）。job は `worker_failed`「No module named 'optimum'」で失敗した。
 - **原因**: `worker_packs/acestep/worker.py` は、枠（broker の許可、または実測の空き）が `FULL_RESIDENCY_BYTES`（20GiB）に届かないと int8 と offload の道へ落ちる。この道は `from optimum.quanto import ...`（80 行・113 行）を使う。一方、music-rocm の venv（`data/feature-data/sonic-forge/runtime-state/music-rocm`）には optimum-quanto が入っていない。requirements に無いのに、health は music を ok と報告する。
 - **状況**: GPU に空きが無いときの「遅くても作れる道」が実際には無い。broker が全部を貸せたときだけ作れる。同じ条件の TTS は HIP OOM で落ちる（これは別の現象）。
 - **対処（次の手）**: music の requirements に optimum-quanto を足して runtime を作り直す。または、int8 の道に入る前に import を確かめ、無ければ理由つきで断る。試験は「int8 の道を選んだとき import が通ること」。直す時期は司令塔が決める。
 - **担当**: Claude（記録: ChaosHead 音の班）
+- **対応（2026-12-08）**: 修正は SonicForge #69（1667fed・0.8.0〜）。本番は 0.9.0 の小声の不具合のため 0.7 系なので、同じ修正を 0.7.2 へ移して Release し、本番へ入れた。music の runtime を整え直し、optimum-quanto 0.2.7 が torch 2.10.0+rocm7.2.1 で import できることを確かめた。worker は欠けていれば理由つきで断り、setup の smoke import が整備の時点で気づく。GPU が埋まった状態で int8 の道から実際に曲を作る確認は未実施。
 
 ## [対応済み] Nexarch: 役割の割り当てが能力を見ず、画像生成が blocked になる（2026-12-05）
 - **経緯**: 時計の相棒の絵を Codex の画像生成で作るチームを 4 回走らせた。書ける implement は全部 OpenCode・Codex は読むだけの review だけ。1〜3 回目は review の Codex が絵を作ったが書ける箱から見えず blocked、4 回目は「implement は全部 OpenCode で委譲できない」と blocked（司令塔が手で roles を直して再開）。
