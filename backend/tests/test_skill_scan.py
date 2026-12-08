@@ -114,10 +114,10 @@ def test_bundled_skills_are_not_rejected():
     verdicts = {}
     for path in sorted(BUNDLED.iterdir()) + [ADAPTER_SKILL]:
         verdicts[path.name] = scan.scan(path).verdict
-    assert len(verdicts) == 8
+    assert len(verdicts) == 9
     assert "不合格" not in verdicts.values()
     # 試作: controldeck-development だけ要確認（依存の導入の案内）。残りは合格。
-    assert Counter(verdicts.values()) == {"合格": 7, "要確認": 1}
+    assert Counter(verdicts.values()) == {"合格": 8, "要確認": 1}
     assert verdicts["controldeck-development"] == "要確認"
 
 

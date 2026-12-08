@@ -9,6 +9,8 @@ metadata:
 
 # 画像制作
 
+**使い分け**: ドット絵・スプライト・アニメ・エフェクトは `controldeck-pixel-art`（`media.sprite.*`）。背景・タイトル絵・立ち絵などの 1 枚絵はこのスキル。
+
 実行先は `media.generate`（MediaForge）。ローカル GPU で動く。
 
 ## この手順が要る理由
