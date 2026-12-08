@@ -1,5 +1,11 @@
 # 実装状況
 
+## 2026-12-09 コンパニオンの USB 登録に予備（2 つめ）の Wi-Fi 接続先（feat/companion-wifi-secondary）
+
+- 利用者の依頼「優先は ControlDeck で登録したプライマリ、2 つめも登録し、プライマリが見えずセカンダリが見えればセカンダリへ」。設定 › コンパニオン機器 › USB でつないで登録に「予備の接続先（任意）」（畳んだ欄）を足し、`prov` に `ssid2`・`pass2` を載せる（機器側の順序は M5BootLoader #18）。
+- 一度も設定していなければ送らない（ControlDeck 以外で入れた予備を消さない）。空にして保存すると `"ssid2":""` で機器からも消す。名前を変えてパスワードを渡さないときは前の鍵を持ち越さない。古いランチャー（返事に `ssid2` が無い）は失敗にせず「未対応」と出す。パスワードは API にも監査にも出さない。
+- 試験: `test_companion_usb.py`（4 本追加）・E2E `companion-usb.spec.ts`（予備の保存・未対応の表示・PC 幅と 320px・ライトとダーク）。実機での切り替えは未確認。
+
 ## 2026-12-09 Nexarch のリーダーへ、担い手の Add-on の道具（ControlDeck の MCP）を伝える（fix/nexarch-leader-worker-tools）
 
 - リーダーが自分の道具に無い Add-on の道具（MediaForge の画像生成など）を「呼べない」と終えた不具合。橋が渡るときだけ、リーダーの説明へ「書ける担い手には Add-on の道具が付く・担い手に呼ばせる」と道具名（最大 12 件）を足す（`team_leader.worker_tools_note`）。橋が無いときは出さない。`docs/ISSUES.md` に記録。試験は `test_commander_team_capabilities.py`。

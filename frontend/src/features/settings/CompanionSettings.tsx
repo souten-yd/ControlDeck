@@ -126,8 +126,6 @@ function UsbSetup() {
               placeholder={wifi?.has_pass ? "（変えないなら空のまま）" : ""} data-usb-pass /></label>
           <label className="flex flex-col text-xs text-zinc-500">機器から見た ControlDeck の住所
             <input className={fieldCls} value={curUrl} onChange={(e) => setUrl(e.target.value)} data-usb-url /></label>
-          <button type="button" onClick={() => save.mutate()} disabled={save.isPending || !curSsid || !curUrl || (!pass && !wifi?.has_pass) || (!!curSsid2 && !pass2 && (!wifi?.has_pass2 || curSsid2 !== wifi?.ssid2))}
-            className="min-h-11 rounded-xl border border-zinc-300 px-3 text-sm disabled:opacity-40 dark:border-zinc-700">保存</button>
         </div>
         <details className="mt-1" open={!!wifi?.ssid2} data-usb-secondary>
           <summary className="min-h-11 cursor-pointer py-2 text-xs text-zinc-600 dark:text-zinc-400">
@@ -142,6 +140,10 @@ function UsbSetup() {
                 placeholder={wifi?.has_pass2 ? "（変えないなら空のまま）" : ""} data-usb-pass2 /></label>
           </div>
         </details>
+        <div className="mt-2">
+          <button type="button" onClick={() => save.mutate()} disabled={save.isPending || !curSsid || !curUrl || (!pass && !wifi?.has_pass) || (!!curSsid2 && !pass2 && (!wifi?.has_pass2 || curSsid2 !== wifi?.ssid2))}
+            className="min-h-11 rounded-xl border border-zinc-300 px-3 text-sm disabled:opacity-40 dark:border-zinc-700">保存</button>
+        </div>
       </details>
       <div className="mt-2 flex flex-wrap items-end gap-2">
         <label className="flex flex-col text-xs text-zinc-500">機器の名前
