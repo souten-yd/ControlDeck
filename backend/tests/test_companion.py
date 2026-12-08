@@ -898,22 +898,30 @@ def test_app_data_zip_import_replaces_and_rejects_slip(admin_client, app_data):
         assert bare.put(url, content=make({"a": "b"}), headers={**_auth(key), **h}).status_code in (401, 403)
 
 
-def test_chaoshead_is_in_catalog_per_board(admin_client, fake_github, fw_dir):
-    """ChaosHead は目録（表）に入り、機種ごとの bin が登録されると StopWatch・CoreS3 の目録に出る。
-    目的: 表に足した app が置き場の表（STEMS）と揃い、機種ごとの名前（chaoshead-<board>-launcher.bin）で取り込める。
-    根拠: 2026-12-07 ChaosHead をランチャーから入れる依頼。
+@pytest.mark.parametrize("app_id,repo,sw_name", [
+    ("chaoshead", "souten-yd/ChaosHead", "chaoshead-stopwatch-launcher.bin"),
+    ("chaosdiving", "souten-yd/ChaosDiving", "chaosdiving-launcher.bin"),
+])
+def test_extra_game_is_in_catalog_per_board(admin_client, fake_github, fw_dir, app_id, repo, sw_name):
+    """目的: アプリ目録・機種別資産名・STEMS が一致し、適切な機種へ配信できる。
+    根拠: 2026-12-07 ChaosHead 登録、2026-12-08 ChaosDiving の両機種対応計画。
     対象: api:GET /api/v1/companion/device/apps, file:backend/app/companion/apps.py"""
-    from app.companion import apps
+    from app.companion import apps, firmware
 
-    assert apps.APPS["chaoshead"]["repo"] == "souten-yd/ChaosHead"
-    assert apps.APPS["chaoshead"]["boards"] == {"stopwatch": "chaoshead-stopwatch-launcher.bin", "cores3": "chaoshead-cores3-launcher.bin"}
+    assert apps.APPS[app_id]["repo"] == repo
+    assert apps.APPS[app_id]["boards"] == {"stopwatch": sw_name, "cores3": f"{app_id}-cores3-launcher.bin"}
+    assert app_id in firmware.STEMS
+    if app_id == "chaosdiving":
+        assert apps.sd_root(app_id) == "/apps/chaosdiving/data"
+        assert apps.sd_last(app_id) == ["manifest.json"]
     key = _pair(admin_client)["key"]
-    sw, s3 = _image(300_000), _image(310_000)
-    fake_github["files"] = _board_release("souten-yd/ChaosHead", sw, s3, app_id="chaoshead", sw_name="chaoshead-stopwatch-launcher.bin")
-    assert admin_client.post("/api/v1/companion/apps/chaoshead/import", headers=CSRF_HEADERS).status_code == 200
-    for board, size in (("stopwatch", len(sw)), ("cores3", len(s3))):
+    sw, s3 = _image(300_000), b"\xe9" + b"\x03" * 309_999
+    fake_github["files"] = _board_release(repo, sw, s3, app_id=app_id, sw_name=sw_name)
+    assert admin_client.post(f"/api/v1/companion/apps/{app_id}/import", headers=CSRF_HEADERS).status_code == 200
+    for board, data in (("stopwatch", sw), ("cores3", s3)):
         got = admin_client.get(f"/api/v1/companion/device/apps?board={board}", headers=_auth(key)).json()["apps"]
-        assert [(a["id"], a["board"], a["size"]) for a in got] == [("chaoshead", board, size)]
+        assert [(a["id"], a["board"], a["size"]) for a in got] == [(app_id, board, len(data))]
+        assert admin_client.get(got[0]["url"], headers={**_auth(key), "Accept-Encoding": "identity"}).content == data
 
 
 def test_apps_catalog_carries_icon_and_color_only_when_valid(admin_client, fake_github, fw_dir):
