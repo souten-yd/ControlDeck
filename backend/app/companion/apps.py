@@ -170,7 +170,7 @@ def import_latest(app_id: str) -> dict[str, dict]:
     if manifest and manifest.get("version"):
         version = str(manifest["version"])
     # 配るのはランチャー用の bin。単体用（firmware.bin）は manifest が無い古い Release の StopWatch だけ。
-    plans: list[tuple[str, dict, dict[str, str], dict[str, str]]] = []     # (機種, 資産, 出どころ → sha256)
+    plans: list[tuple[str, dict, dict[str, str], dict[str, str]]] = []     # (機種, 資産, 出どころ → sha256, ホームの絵と色)
     for board, default in spec["boards"].items():
         names = [default]
         expected: dict[str, str] = {}
@@ -213,7 +213,6 @@ def import_latest(app_id: str) -> dict[str, dict]:
         firmware.check(version, data, app_id, board)
         got.append((board, data, look))
     return {board: firmware.publish(version, data, app_id, notes=notes, board=board, look=look) for board, data, look in got}
-
 
 
 def _release_version(app_id: str) -> str:
