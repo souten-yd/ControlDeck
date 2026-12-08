@@ -325,9 +325,9 @@ def refresh_on_query(board: str, audit: Callable[[str, str, dict], None] | None 
             now = time.monotonic()
             worker = threading.Thread(target=run, name="companion-app-refresh", daemon=True)
             job = _job = {"gen": gen, "thread": worker, "started": now, "phase": "checking", "app": "", "version": "", "phase_started": now}
+            worker.start()   # 鍵の中で起こす（起こす前の隙に別の問い合わせが「止まっている」と見て 2 本目を起こさないように）
             started = True
     if started:
-        job["thread"].start()
         job["thread"].join(WAIT_SECONDS)
     return update_status()
 
