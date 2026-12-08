@@ -28,6 +28,7 @@ import time
 
 from app.commander import leader_mcp, team_attachments, team_git, team_inputs, team_roles, team_runner, teams, workdir
 from app.config import get_config
+from app.security.permissions import ALL_PERMISSIONS
 
 logger = logging.getLogger(__name__)
 
@@ -106,8 +107,39 @@ explore・review を書ける役にはできません（書く仕事が要るな
 外部からの取得・本番データの変更・秘密に関わることは、設定にかかわらず ask_user(required=true) で聞く。"""
 
 
-def build_prompt(goal: str, *, resume: bool, follow_up: bool) -> str:
-    head = PROMPT + f"\n\n【依頼】\n{goal}"
+WORKER_TOOLS_NAMES_MAX = 12
+
+
+def _addon_tool_names() -> list[str]:
+    """担い手の ControlDeck の MCP に載る Add-on の道具の名前（取れなければ空。説明が増えすぎないよう上限つき）。"""
+    try:
+        from app.addons import execution
+
+        items = execution.discover("agent_tools", set(ALL_PERMISSIONS))
+    except Exception:  # noqa: BLE001 - 名前が取れなくても説明の本体は出す
+        return []
+    return sorted({str(i["id"]) for i in items})[:WORKER_TOOLS_NAMES_MAX]
+
+
+def worker_tools_note(team: dict | None) -> str:
+    """書ける担い手の会話に ControlDeck の MCP（Add-on の道具）が付くことをリーダーへ伝える（橋が渡るときだけ）。
+
+    リーダーの道具（Nexarch の MCP と読むだけ）に Add-on の道具は無いので、知らないと「道具が無い」と諦める
+    （2026-12-09 ChaosDiving の素材生成）。橋の条件は担い手と同じ（team_runner.tools_mcp_for）。
+    """
+    if not team or team_runner.tools_mcp_for(team, {"id": 0}) is None:
+        return ""
+    names = _addon_tool_names()
+    listed = f"（例: {', '.join(names)}。権限により変わる）" if names else ""
+    return ("\n\n【担い手の道具（ControlDeck の MCP）】書ける担い手（implement・hard）の会話には、ControlDeck の MCP が付き、"
+            f"Add-on の道具（MediaForge の画像・スプライトの生成、SonicForge の音など）を呼べます{listed}。"
+            "自分の道具の一覧に無くても「道具が無い」「呼べない」と終わらせず、delegate の指示に「<道具名> を実際に呼んで作る」と書いて"
+            "担い手に呼ばせること（担い手は Code Mode の tools.controldeck_addons.<道具名> から呼ぶ）。"
+            "読むだけの担い手（explore・review）には書く道具・重い道具は渡らず断られるので、振らないこと。")
+
+
+def build_prompt(goal: str, *, resume: bool, follow_up: bool, team: dict | None = None) -> str:
+    head = PROMPT + worker_tools_note(team) + f"\n\n【依頼】\n{goal}"
     if resume:
         head += "\n\n【再開です】前の実行が途中で止まりました。team_status を最初に読み、ここまでの計画と状態の続きから進めてください。やり直さないこと。"
     elif follow_up:
@@ -288,7 +320,7 @@ def _loop(team_id: str, goal: str, follow_up: bool, resume: bool = False) -> Non
             _set_status(team_id, "failed", f"作業場所を使えません: {exc}", "の作業場所を使えません")
             return
         n = _begin(team_id, goal, resume=resume, ep=ep, carry={"resumes": resumes, "crashes": crashes})
-        text = build_prompt(goal, resume=resume, follow_up=follow_up and n == 1)
+        text = build_prompt(goal, resume=resume, follow_up=follow_up and n == 1, team=team)
         started = time.monotonic()
         result = _attempt(team_id, ep, text, cwd, leader_mcp.issue_token(team_id, n))
         seconds = round(time.monotonic() - started, 1)

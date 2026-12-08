@@ -450,3 +450,10 @@
 - **起きたこと**: 2026-12-04 14:00 に端末から送った本の PDF（45MB）の取り込み Job が、14:06 の自動更新の再起動（v0.283）で中断され、送ったファイルも捨てられていて再開できなかった。
 - **原因**: 本番の `updates/auto.json` に `force` の項目が無く、既定の `force=True`（2026-11-28 利用者「使われている時でも更新する。既定 On」）が効いた。`auto_update.tick` の force の枝は `busy_reasons`（Job を見る）より前で更新を始めるので、実行中の Job を見ていなかった。取り込みの finally は再開の有無にかかわらず `upload.discard` していた。
 - **対処**: 強制でも Job（queued・running）がある間は待つ（`auto_update.job_reasons`）。本・PDF・規格（PDF）の取り込みを Job 基盤の再開に載せ（`knowledge/ingest_resume.py`）、端末から送ったファイルは終わるまで消さない。
+
+## [対応済み] Nexarch のチームリーダーが担い手の Add-on の道具（MediaForge など）を知らず、「道具が無い」と終わる（根本）
+- **経緯**: 2026-12-09、ChaosDiving の素材生成の試験 1 回目。「MediaForge で画像を生成する」依頼をリーダー（Codex）が受け、自分の道具一覧（`LEADER_TOOLS`＝Nexarch の MCP と読むだけ）に無いことから「道具が無い・呼べない」と記録し、担い手に呼ばせずに終わった。依頼文に「担い手に実際に呼ばせて」と書いた 2 回目は、担い手（OpenCode）の Code Mode から `tools.controldeck_addons.media_sprite_generate` を呼べて成功した。
+- **原因**: 書ける担い手の会話には ControlDeck の MCP（`controldeck_addons`＝Add-on の道具。`team_runner.tools_mcp_for`）が付くが、リーダーへ渡す説明（`team_leader.PROMPT`）にそのことが書かれていなかった。リーダーは自分の一覧だけを世界の全部と見なす。
+- **対処**: `team_leader.worker_tools_note` が、橋が実際に渡るとき（`tools_mcp_for` が非 None＝作成者あり・MCP の口あり）に限り、リーダーの説明へ「書ける担い手には Add-on の道具が付く・無くても担い手に呼ばせる・explore／review は書く道具を断られる」と、道具の名前（最大 12 件）を足す。橋が無いときは何も足さない（コンテキストを増やさない）。
+- **試験**: `backend/tests/test_commander_team_capabilities.py`（`test_leader_prompt_tells_about_worker_addon_tools_only_when_bridge_mounts`・`test_worker_addon_tool_names_are_capped_and_failure_safe`）。
+- **担当**: Claude

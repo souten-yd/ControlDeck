@@ -135,3 +135,41 @@ def test_suggested_implement_has_codex_for_needs_last(monkeypatch):
         ("opencode", "opencode-go/glm-5.3"), ("opencode", "opencode/hy4-flash-free"), ("opencode", ""), ("codex", "")]
     assert chain[-1].get("only_if_needed") is True and not any(e.get("only_if_needed") for e in chain[:-1])
     assert [e["cli"] for e in team_roles.usable_chain(roles["implement"])] == ["opencode"] * 3
+
+
+# ---- リーダーへ「担い手には ControlDeck の MCP（Add-on の道具）が付く」と伝える（2026-12-09）
+# 目的: リーダーが自分の道具に無い Add-on の道具（MediaForge の画像生成など）を「呼べない」と記録して終わらず、担い手に呼ばせる。
+# 評価: 橋が渡る（owner あり・口あり）ときだけ説明が出る・名前の一覧は上限つき・橋が無いときは出ない（コンテキストを増やさない）。
+# 対象: file:backend/app/commander/team_leader.py
+# 根拠: 2026-12-09 ChaosDiving の素材生成の 1 回目（リーダーが「道具が無い」と終えた）。docs/ISSUES.md。
+def test_leader_prompt_tells_about_worker_addon_tools_only_when_bridge_mounts(monkeypatch):
+    from app.commander import team_leader, team_runner
+
+    team = {"id": "t12345678", "owner_user_id": 7}
+    monkeypatch.setattr(team_leader, "_addon_tool_names", lambda: ["media.sprite.generate", "sonic.generate"])
+    monkeypatch.setattr(team_runner, "_agent_mcp_mounted", lambda: True)
+    text = team_leader.build_prompt("画像を作る", resume=False, follow_up=False, team=team)
+    assert "【担い手の道具（ControlDeck の MCP）】" in text and "media.sprite.generate" in text
+    assert "実際に呼んで" in text and "explore・review" in text
+    assert text.index("【担い手の道具") < text.index("【依頼】")
+
+    monkeypatch.setattr(team_runner, "_agent_mcp_mounted", lambda: False)          # 口が無い
+    assert "担い手の道具" not in team_leader.build_prompt("x", resume=False, follow_up=False, team=team)
+    monkeypatch.setattr(team_runner, "_agent_mcp_mounted", lambda: True)
+    assert "担い手の道具" not in team_leader.build_prompt("x", resume=False, follow_up=False, team={"id": "t1"})  # 作成者が不明
+    assert "担い手の道具" not in team_leader.build_prompt("x", resume=False, follow_up=False)                    # team なし
+
+
+def test_worker_addon_tool_names_are_capped_and_failure_safe(monkeypatch):
+    from app.addons import execution
+    from app.commander import team_leader
+
+    many = [{"id": f"tool.{i:02d}", "addon_id": "a"} for i in range(40)]
+    monkeypatch.setattr(execution, "discover", lambda kind, perms: many)
+    assert len(team_leader._addon_tool_names()) == team_leader.WORKER_TOOLS_NAMES_MAX  # noqa: SLF001
+
+    def boom(kind, perms):
+        raise RuntimeError("x")
+
+    monkeypatch.setattr(execution, "discover", boom)
+    assert team_leader._addon_tool_names() == []  # noqa: SLF001
