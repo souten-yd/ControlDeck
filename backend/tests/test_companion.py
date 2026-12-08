@@ -1427,6 +1427,31 @@ def test_paired_import_rolls_back_data_when_publish_fails(admin_client, app_data
     assert _leftovers(app_data) == []
 
 
+def test_paired_import_restores_first_board_bin_when_second_publish_fails(admin_client, app_data, fw_dir, monkeypatch):
+    """2 機種目の公開が失敗したら、先に公開した機種の bin も前の物へ戻す（素材だけ戻して bin が新しいままの組を残さない）。
+    目的: 素材と bin の組を崩さない。根拠: 2026-12-09 案 2 のレビュー（機種ごとの公開の途中失敗）。対象: file:backend/app/companion/apps.py"""
+    from app.companion import apps, firmware
+
+    _paired(app_data, monkeypatch)
+    real = firmware.publish
+    before = {b: (firmware.path("chaoshead", b).read_bytes() if firmware.path("chaoshead", b).exists() else None) for b in ("stopwatch", "cores3")}
+    calls = []
+
+    def second_fails(version, data, kind, notes="", board="stopwatch", look=None):
+        calls.append(board)
+        if len(calls) == 2:
+            raise RuntimeError("disk full")
+        return real(version, data, kind, notes=notes, board=board, look=look)
+
+    monkeypatch.setattr(firmware, "publish", second_fails)
+    with pytest.raises(RuntimeError):
+        apps.import_latest("chaoshead")
+    assert len(calls) == 2
+    after = {b: (firmware.path("chaoshead", b).read_bytes() if firmware.path("chaoshead", b).exists() else None) for b in ("stopwatch", "cores3")}
+    assert after == before
+    assert not (app_data / "ChaosHead").exists() and _leftovers(app_data) == []
+
+
 def test_import_without_data_key_is_unchanged(admin_client, app_data, fw_dir, monkeypatch):
     """manifest に data が無いアプリは今までどおり bin だけ。素材は触らず、zip も取らない。
     目的: 既存のアプリへの影響なし。根拠: 2026-12-09 案 2。対象: file:backend/app/companion/apps.py"""

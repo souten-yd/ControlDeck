@@ -315,6 +315,34 @@ def import_latest(app_id: str, progress: Callable[[str], None] | None = None, re
     return _import_paired(app_id, repo, version, notes, got, data_spec, progress, report)
 
 
+def _snapshot_bins(app_id: str, boards: list[str]) -> list[tuple[Path, bytes | None, Path, str | None]]:
+    """公開の前の bin と記録（無ければ None）。途中の機種で公開が失敗したとき _restore_bins で戻す。"""
+    out = []
+    for board in boards:
+        bin_path = firmware.path(app_id, board)
+        meta_path = bin_path.with_suffix(".json")
+        out.append((bin_path, bin_path.read_bytes() if bin_path.exists() else None,
+                    meta_path, meta_path.read_text(encoding="utf-8") if meta_path.exists() else None))
+    return out
+
+
+def _restore_bins(saved: list[tuple[Path, bytes | None, Path, str | None]]) -> None:
+    for bin_path, data, meta_path, meta in saved:
+        try:
+            if data is None:
+                bin_path.unlink(missing_ok=True)
+            else:
+                tmp = bin_path.with_name(bin_path.name + ".tmp")
+                tmp.write_bytes(data)
+                tmp.replace(bin_path)
+            if meta is None:
+                meta_path.unlink(missing_ok=True)
+            else:
+                meta_path.write_text(meta, encoding="utf-8")
+        except OSError:
+            log.exception("bin を戻せませんでした: %s", bin_path)
+
+
 def _import_paired(app_id: str, repo: str, version: str, notes: str, got: list[tuple[str, bytes, dict]], spec: dict,
                    progress: Callable[[str], None] | None, report: dict | None) -> dict[str, dict]:
     """bin を取って照合し終えた後の、素材つきの取り込み。素材がそろい照合に通ってから置き場を入れ替え、bin を公開する。"""
@@ -341,9 +369,11 @@ def _import_paired(app_id: str, repo: str, version: str, notes: str, got: list[t
         zpath.unlink(missing_ok=True)
         old = appdata.swap_in(app_id, stage)
         stage = None
+        saved = _snapshot_bins(app_id, [board for board, _, _ in got])
         try:
             out = {board: firmware.publish(version, data, app_id, notes=notes, board=board, look=look) for board, data, look in got}
         except BaseException:
+            _restore_bins(saved)               # 先に公開できた機種の bin も戻す（素材と bin の組を崩さない）
             appdata.rollback(app_id, old)      # bin の公開に失敗したら、置き場を古い物へ戻す
             raise
         appdata.finish(old)
