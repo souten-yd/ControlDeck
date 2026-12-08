@@ -66,6 +66,8 @@ test("registers a USB device with the saved Wi-Fi", async ({ page }) => {
   await register.click();
   await expect(box.locator("[data-usb-result]")).toContainText("うでどけい: Wi-Fi のパスワードが違います");
 
+  // 一時の知らせ（トースト）が消えてから撮る（撮影にボタンを覆う知らせが写らないように）
+  await expect(page.getByText("Wi-Fi を預かりました")).toBeHidden({ timeout: 15000 });
   for (const width of [1280, 320]) {
     for (const scheme of ["light", "dark"] as const) {
       await page.emulateMedia({ colorScheme: scheme });
@@ -73,6 +75,64 @@ test("registers a USB device with the saved Wi-Fi", async ({ page }) => {
       await box.scrollIntoViewIfNeeded();
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)).toBe(true);
       await box.screenshot({ path: `test-results/companion-usb-${width}-${scheme}.png` });
+    }
+  }
+});
+
+// 予備（2 つめ）の Wi-Fi: 畳んだ欄を開いて入れると ssid2/password2 が保存に載り、予備の名前だけでパスワードが無いと保存できない。
+// 古いランチャー（secondary_supported:false）なら結果に「未対応」を添える。開いた欄が PC 幅と 320px で崩れない。
+test("saves a secondary Wi-Fi and warns when the launcher does not support it", async ({ page }) => {
+  await login(page);
+  let wifi = { ssid: "home", url: "http://192.0.2.10:8765", has_pass: true, ssid2: "", has_pass2: false };
+  const saves: Record<string, unknown>[] = [];
+  await page.route("**/api/v1/companion/usb", (route) => route.fulfill({ json: {
+    ports: [{ port: "/dev/ttyACM1", serial: "B8:1F:3F:00:00:01", busy: false }], wifi, url_hint: "http://192.0.2.10:8765",
+  } }));
+  await page.route("**/api/v1/companion/usb/wifi", async (route) => {
+    const body = route.request().postDataJSON();
+    saves.push(body);
+    wifi = { ...wifi, ssid2: body.ssid2 ?? wifi.ssid2, has_pass2: wifi.has_pass2 || !!body.password2 };
+    await route.fulfill({ json: wifi });
+  });
+  await page.route("**/api/v1/companion/usb/provision", (route) => route.fulfill({ json: {
+    launcher: "0.4.1", message: "つながりました", test: { ok: 1 }, saved: { ok: 1 }, secondary_supported: false,
+    device: { id: "x", name: "StopWatch", state: "active" },
+  } }));
+
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.goto("/settings/companion");
+  const box = page.locator("[data-companion-usb]");
+  await expect(box).toBeVisible();
+  // Wi-Fi の欄（外側の details）が畳まれていれば開く
+  const ssidField = box.locator("[data-usb-ssid]");
+  if (!(await ssidField.isVisible())) await box.locator("summary").first().click();
+  const spare = box.locator("[data-usb-secondary]");
+  await expect(spare.locator("[data-usb-ssid2]")).toBeHidden();   // 普段は畳んである
+  await spare.locator("summary").click();
+  await spare.locator("[data-usb-ssid2]").fill("phone");
+  const saveBtn = box.getByRole("button", { name: "保存", exact: true });
+  await expect(saveBtn).toBeDisabled();   // 予備の名前だけでパスワードが無い
+  await spare.locator("[data-usb-pass2]").fill("pw2-for-e2e");
+  await expect(saveBtn).toBeEnabled();
+  await saveBtn.click();
+  await expect.poll(() => saves.length).toBe(1);
+  expect(saves[0]).toMatchObject({ ssid: "home", ssid2: "phone", password2: "pw2-for-e2e" });
+  expect(saves[0]).not.toHaveProperty("password");
+  await expect(spare.locator("[data-usb-pass2]")).toHaveValue("");   // 画面に残さない
+  await expect(spare.locator("summary")).toContainText("phone");
+
+  await box.locator('[data-usb-port="/dev/ttyACM1"] button').click();
+  await expect(box.locator("[data-usb-result]")).toContainText("予備の接続先に未対応");
+
+  // 一時の知らせ（トースト）が消えてから撮る（撮影にボタンを覆う知らせが写らないように）
+  await expect(page.getByText("Wi-Fi を預かりました")).toBeHidden({ timeout: 15000 });
+  for (const width of [1280, 320]) {
+    for (const scheme of ["light", "dark"] as const) {
+      await page.emulateMedia({ colorScheme: scheme });
+      await page.setViewportSize({ width, height: 1600 });   // 予備の欄を開くと 320px で 900 を越える。全体を撮る
+      await box.scrollIntoViewIfNeeded();
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)).toBe(true);
+      await box.screenshot({ path: `test-results/companion-usb-secondary-${width}-${scheme}.png` });
     }
   }
 });

@@ -6,7 +6,7 @@
 
 ランチャーとの約束（souten-yd/M5BootLoader の src/main.cpp）:
 - `ver` → `launcher <版> ...`。ランチャーでなければ書かない（アプリが動いているときは USB から再起動させてランチャーへ戻す）。
-- `prov {json}` → 1 行の JSON（ok・ssid・url・key の有無。パスワードと鍵は返さない）。
+- `prov {json}` → 1 行の JSON（ok・ssid・ssid2・url・key の有無。パスワードと鍵は返さない）。
 - `prov test` → 保存した Wi-Fi につなぎ、ControlDeck の目録まで取れたかを 1 行の JSON（つながらなければ段と理由）。
 - USB から再起動させたとき（reset 理由 usb）は、ランチャーが 10 秒、命令を待って留まる。
 
@@ -47,12 +47,13 @@ def _wifi_path() -> Path:
 
 
 def load_wifi() -> dict:
-    """{ssid, url, has_pass}。パスワードは返さない。"""
+    """{ssid, url, has_pass, ssid2, has_pass2}。パスワードは返さない。ssid2 は予備の接続先（無ければ空）。"""
     try:
         raw = json.loads(_wifi_path().read_text())
     except (OSError, ValueError):
-        return {"ssid": "", "url": "", "has_pass": False}
-    return {"ssid": raw.get("ssid", ""), "url": raw.get("url", ""), "has_pass": bool(raw.get("pass"))}
+        return {"ssid": "", "url": "", "has_pass": False, "ssid2": "", "has_pass2": False}
+    return {"ssid": raw.get("ssid", ""), "url": raw.get("url", ""), "has_pass": bool(raw.get("pass")),
+            "ssid2": raw.get("ssid2", ""), "has_pass2": bool(raw.get("pass2"))}
 
 
 def _wifi_secret() -> tuple[str, str, str]:
@@ -64,8 +65,25 @@ def _wifi_secret() -> tuple[str, str, str]:
     return raw.get("ssid", ""), password, raw.get("url", "")
 
 
-def save_wifi(ssid: str, password: str | None, url: str) -> dict:
-    """password が None なら今の値のまま（画面に値を戻さないため）。"""
+def _wifi_secondary() -> dict:
+    """機器へ送る予備の接続先。一度も設定していない（保存の記録にキーが無い）ときは {}＝prov に入れない
+    （機器はキーが無ければ今の値を保つので、ControlDeck 以外で入れた予備を黙って消さない）。
+    設定済みは {ssid2, pass2}、消した（空）は {ssid2: "", pass2: ""}＝機器は予備を消す。"""
+    try:
+        raw = json.loads(_wifi_path().read_text())
+    except (OSError, ValueError):
+        return {}
+    if "ssid2" not in raw:
+        return {}
+    ssid2 = raw.get("ssid2", "")
+    pass2 = decrypt_text(raw["pass2"]) if ssid2 and raw.get("pass2") else ""
+    return {"ssid2": ssid2, "pass2": pass2}
+
+
+def save_wifi(ssid: str, password: str | None, url: str, ssid2: str | None = None, password2: str | None = None) -> dict:
+    """password が None なら今の値のまま（画面に値を戻さないため）。
+    予備: ssid2 が None なら予備は触らない（password2 だけは変えられる）。ssid2 が空なら予備を消す（password2 も消える）。
+    password2 が None なら今の値のまま。"""
     path = _wifi_path()
     path.parent.mkdir(parents=True, exist_ok=True)
     old = {}
@@ -75,6 +93,15 @@ def save_wifi(ssid: str, password: str | None, url: str) -> dict:
         pass
     data = {"ssid": ssid, "url": url.rstrip("/"),
             "pass": old.get("pass", "") if password is None else (encrypt_text(password) if password else "")}
+    if ssid2 is not None or "ssid2" in old:
+        new2 = old.get("ssid2", "") if ssid2 is None else ssid2
+        data["ssid2"] = new2
+        if not new2:
+            data["pass2"] = ""
+        else:
+            # 名前を変えてパスワードを渡さないときは、前の接続先の鍵を新しい名前へ持ち越さない（空にする）
+            keep = old.get("pass2", "") if new2 == old.get("ssid2", "") else ""
+            data["pass2"] = keep if password2 is None else (encrypt_text(password2) if password2 else "")
     fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     with os.fdopen(fd, "w") as f:
         json.dump(data, f)
@@ -273,18 +300,19 @@ def provision(port: str, name: str, key: str) -> dict:
     if not _busy.acquire(blocking=False):
         raise HTTPException(status_code=409, detail="ほかの機器へ書き込み中です。終わってから押してください")
     try:
-        return {**_provision(port, name, key, ssid, password, url), "serial": found[port].serial}
+        return {**_provision(port, name, key, ssid, password, url, _wifi_secondary()), "serial": found[port].serial}
     finally:
         _busy.release()
 
 
-def _provision(port: str, name: str, key: str, ssid: str, password: str, url: str) -> dict:
+def _provision(port: str, name: str, key: str, ssid: str, password: str, url: str, secondary: dict | None = None) -> dict:
     ser = Serial(port)
     try:
         ver = _launcher(ser)
         if not ver:
             raise HTTPException(status_code=422, detail="ランチャーが応答しません（ランチャーの入った M5 の機器だけに書き込めます）")
-        body = json.dumps({"ssid": ssid, "pass": password, "url": url, "key": key, "name": name}, ensure_ascii=False)
+        body = json.dumps({"ssid": ssid, "pass": password, "url": url, "key": key, "name": name, **(secondary or {})},
+                          ensure_ascii=False)
         saved = ser.command("prov " + body, "{", 5.0)
         try:
             saved_json = json.loads(saved)
@@ -299,8 +327,12 @@ def _provision(port: str, name: str, key: str, ssid: str, password: str, url: st
             test_json = {"ok": 0, "stage": "timeout"}
     finally:
         ser.close()
-    return {"launcher": ver.split()[1] if len(ver.split()) > 1 else "", "saved": saved_json, "test": test_json,
-            "message": _explain(test_json)}
+    out = {"launcher": ver.split()[1] if len(ver.split()) > 1 else "", "saved": saved_json, "test": test_json,
+           "message": _explain(test_json)}
+    # 古いランチャーは返事に ssid2 を入れない＝予備に未対応（登録そのものは失敗にしない）。予備を送ったときだけ言う。
+    if secondary and secondary.get("ssid2"):
+        out["secondary_supported"] = "ssid2" in saved_json
+    return out
 
 
 _WEAK_RSSI = -80   # これより弱いと鍵の交換が落ちやすい（dBm）

@@ -3,6 +3,8 @@
 目的:
 - 家の Wi-Fi は 1 回だけ預かる。パスワードは暗号化してファイルに置き（平文で残さない・0600）、API は返さない。
 - 書き込み: 番号なしで鍵を作り、ランチャーへ `prov {json}` で Wi-Fi・住所・鍵を送り、`prov test` の結果を利用者の言葉で返す。
+- 予備（2 つめ）の Wi-Fi: 保存・暗号化・API で返さない（有無だけ）。prov に ssid2/pass2 を載せ、空で消す（"ssid2":""）。
+  一度も設定していなければキーを送らない（機器は今の値を保つ）。古いランチャー（返事に ssid2 が無い）でも登録は失敗にしない。
 - 守り: ランチャーが答えない機器・別のプログラムが開いている口には書かない。書けなかったら作った鍵は取り消す。管理者だけ。
 - つながらない理由の言葉: reason 15（鍵の交換の時間切れ）を「パスワードが違います」と言い切らない。ランチャーが返す
   同名の AP の数・最も強い電波・認証方式で、同名の別の AP・弱い電波・WPA3 だけを言い分ける（2026-12-06 の StopWatch は、
@@ -32,7 +34,8 @@ from tests.conftest import CSRF_HEADERS
 class FakeLauncher:
     """擬似端末の向こうでランチャーの返事をまねる。"""
 
-    def __init__(self, test_reply: dict | None = None, launcher: bool = True) -> None:
+    def __init__(self, test_reply: dict | None = None, launcher: bool = True, secondary_aware: bool = True) -> None:
+        self.secondary_aware = secondary_aware
         self.master, slave = os.openpty()
         self.path = os.ttyname(slave)
         self._slave = slave
@@ -61,7 +64,10 @@ class FakeLauncher:
                     reply = "launcher 0.3.1 reset=usb heap=1 psram=2"
                 elif text.startswith("prov {"):
                     body = json.loads(text[5:])
-                    reply = json.dumps({"ok": 1, "ssid": body["ssid"], "url": body["url"], "key": 1, "name": body["name"]})
+                    reply = {"ok": 1, "ssid": body["ssid"], "url": body["url"], "key": 1, "name": body["name"]}
+                    if self.secondary_aware:   # 古いランチャーは ssid2 を返事に入れない
+                        reply["ssid2"] = body.get("ssid2", "")
+                    reply = json.dumps(reply)
                 elif text == "prov test":
                     reply = json.dumps(self.test_reply)
                 else:
@@ -98,7 +104,7 @@ def _save_wifi(admin_client, password="secret-pass-1"):
 
 def test_wifi_is_encrypted_and_never_returned(admin_client):
     out = _save_wifi(admin_client)
-    assert out == {"ssid": "home", "url": "http://10.0.0.2:8765", "has_pass": True}
+    assert out == {"ssid": "home", "url": "http://10.0.0.2:8765", "has_pass": True, "ssid2": "", "has_pass2": False}
     path = data_dir() / "companion" / "usb-wifi.json"
     assert "secret-pass-1" not in path.read_text()
     assert stat.S_IMODE(path.stat().st_mode) == 0o600
@@ -253,3 +259,70 @@ def test_registered_device_is_recognised_and_reregistering_revokes_the_old_key(a
     # 一覧から取り消したら、USB の行も「未登録」に戻る
     admin_client.delete(f"/api/v1/companion/devices/{second['id']}", headers=CSRF_HEADERS)
     assert "device" not in admin_client.get("/api/v1/companion/usb").json()["ports"][0]
+
+
+def _prov_sent(admin_client, monkeypatch, secondary_aware=True):
+    fake = FakeLauncher(secondary_aware=secondary_aware)
+    monkeypatch.setattr(usb, "list_ports", lambda: [usb.Port("/dev/ttyACM7", "AA:BB", False)])
+    real_serial = usb.Serial
+    monkeypatch.setattr(usb, "Serial", lambda path: real_serial(fake.path))
+    try:
+        r = admin_client.post("/api/v1/companion/usb/provision", headers=CSRF_HEADERS, json={"port": "/dev/ttyACM7"})
+    finally:
+        fake.close()
+    assert r.status_code == 200, r.text
+    return r.json(), json.loads(next(x for x in fake.got if x.startswith("prov {"))[5:])
+
+
+def _put(admin_client, **extra):
+    r = admin_client.put("/api/v1/companion/usb/wifi", headers=CSRF_HEADERS,
+                         json={"ssid": "home", "url": "http://10.0.0.2:8765", **extra})
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+def test_secondary_wifi_saved_encrypted_and_password_not_returned(admin_client):
+    _put(admin_client, password="p1", ssid2="phone", password2="secret-pass-2")
+    out = _put(admin_client)   # 予備を触らない保存では保たれる
+    assert out["ssid2"] == "phone" and out["has_pass2"] is True
+    assert "secret-pass-2" not in (data_dir() / "companion" / "usb-wifi.json").read_text()
+    assert "secret-pass-2" not in json.dumps(admin_client.get("/api/v1/companion/usb").json())
+    assert usb._wifi_secondary() == {"ssid2": "phone", "pass2": "secret-pass-2"}
+    _put(admin_client, ssid2="phone", password2="new-pass-2")   # password2 を省くと今のまま・指定すれば変わる
+    assert usb._wifi_secondary()["pass2"] == "new-pass-2"
+    _put(admin_client, ssid2="phone")
+    assert usb._wifi_secondary()["pass2"] == "new-pass-2"
+    _put(admin_client, ssid2="car-hotspot")   # 名前を変えてパスワードを渡さないと、前の鍵を持ち越さない
+    assert usb._wifi_secondary() == {"ssid2": "car-hotspot", "pass2": ""}
+    assert admin_client.put("/api/v1/companion/usb/wifi", headers=CSRF_HEADERS,
+                            json={"ssid": "h", "url": "http://x.example", "ssid2": "x" * 33}).status_code == 422
+
+
+def test_prov_carries_secondary_and_clearing_sends_empty(admin_client, monkeypatch):
+    _put(admin_client, password="p1", ssid2="phone", password2="secret-pass-2")
+    body, sent = _prov_sent(admin_client, monkeypatch)
+    assert sent["ssid2"] == "phone" and sent["pass2"] == "secret-pass-2"
+    assert body["secondary_supported"] is True
+    _put(admin_client, ssid2="")   # 消す
+    assert load_after_clear(admin_client) == {"ssid2": "", "has_pass2": False}
+    body, sent = _prov_sent(admin_client, monkeypatch)
+    assert sent["ssid2"] == "" and sent["pass2"] == ""
+    assert "secondary_supported" not in body
+
+
+def load_after_clear(admin_client):
+    w = admin_client.get("/api/v1/companion/usb").json()["wifi"]
+    return {"ssid2": w["ssid2"], "has_pass2": w["has_pass2"]}
+
+
+def test_prov_omits_secondary_when_never_set(admin_client, monkeypatch):
+    """一度も設定していなければキーを送らない（機器は今の値を保つ）。"""
+    _put(admin_client, password="p1")
+    _, sent = _prov_sent(admin_client, monkeypatch)
+    assert "ssid2" not in sent and "pass2" not in sent
+
+
+def test_old_launcher_without_ssid2_reply_does_not_fail(admin_client, monkeypatch):
+    _put(admin_client, password="p1", ssid2="phone", password2="secret-pass-2")
+    body, _ = _prov_sent(admin_client, monkeypatch, secondary_aware=False)
+    assert body["secondary_supported"] is False and body["test"]["ok"] == 1

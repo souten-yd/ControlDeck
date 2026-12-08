@@ -70,6 +70,9 @@ class UsbWifiBody(BaseModel):
     ssid: str = Field(min_length=1, max_length=32)
     password: str | None = Field(default=None, max_length=63)   # None = 今のまま
     url: str = Field(min_length=8, max_length=200, pattern=r"^https?://")
+    # 予備の接続先（任意）。ssid2 が None = 予備は触らない・空 = 予備を消す。password2 が None = 今のまま
+    ssid2: str | None = Field(default=None, max_length=32)
+    password2: str | None = Field(default=None, max_length=63)
 
 
 class UsbProvisionBody(BaseModel):
@@ -99,9 +102,10 @@ async def usb_status(request: Request, user: User = Depends(require_permission("
 @router.put("/usb/wifi")
 def usb_save_wifi(body: UsbWifiBody, request: Request, user: User = Depends(require_permission("settings.manage")),
                   db: Session = Depends(get_db)):
-    out = usb.save_wifi(body.ssid, body.password, body.url)
+    out = usb.save_wifi(body.ssid, body.password, body.url, body.ssid2, body.password2)
     audit.record(db, "companion.usb.wifi", user=user, resource_type="companion", request=request,
-                 metadata={"ssid": body.ssid, "url": body.url, "password_changed": body.password is not None})
+                 metadata={"ssid": body.ssid, "url": body.url, "password_changed": body.password is not None,
+                           "ssid2": body.ssid2, "password2_changed": body.password2 is not None})
     return out
 
 

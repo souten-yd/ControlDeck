@@ -71,8 +71,8 @@ function DeviceDetail({ id }: { id: string }) {
 }
 
 interface UsbPort { port: string; serial: string; busy: boolean; device?: Device }
-interface UsbStatus { ports: UsbPort[]; wifi: { ssid: string; url: string; has_pass: boolean }; url_hint: string }
-interface UsbResult { message: string; launcher: string; test: { ok?: number }; device: Device }
+interface UsbStatus { ports: UsbPort[]; wifi: { ssid: string; url: string; has_pass: boolean; ssid2: string; has_pass2: boolean }; url_hint: string }
+interface UsbResult { message: string; secondary_supported?: boolean; launcher: string; test: { ok?: number }; device: Device }
 
 /** USB でつないだ M5 の機器（ランチャー入り）へ、預けた Wi-Fi・住所・鍵をまとめて書き込む（管理者だけ。番号も機器の設定ページも要らない）。 */
 function UsbSetup() {
@@ -82,14 +82,21 @@ function UsbSetup() {
   const [ssid, setSsid] = useState<string | null>(null);
   const [pass, setPass] = useState("");
   const [url, setUrl] = useState<string | null>(null);
+  const [ssid2, setSsid2] = useState<string | null>(null);
+  const [pass2, setPass2] = useState("");
   const [name, setName] = useState("StopWatch");
   const [result, setResult] = useState<UsbResult | null>(null);
   const wifi = status.data?.wifi;
   const curSsid = ssid ?? wifi?.ssid ?? "";
   const curUrl = url ?? (wifi?.url || status.data?.url_hint || "");
+  const curSsid2 = ssid2 ?? wifi?.ssid2 ?? "";
   const save = useMutation({
-    mutationFn: () => api("/companion/usb/wifi", { method: "PUT", json: { ssid: curSsid, url: curUrl, ...(pass ? { password: pass } : {}) } }),
-    onSuccess: () => { setPass(""); setSsid(null); setUrl(null); qc.invalidateQueries({ queryKey: ["companion-usb"] }); show("Wi-Fi を預かりました"); },
+    mutationFn: () => api("/companion/usb/wifi", { method: "PUT", json: {
+      ssid: curSsid, url: curUrl, ...(pass ? { password: pass } : {}),
+      // 予備は触ったときだけ送る。名前を空にして保存すると予備を消す
+      ...(ssid2 !== null ? { ssid2 } : {}), ...(pass2 ? { password2: pass2 } : {}),
+    } }),
+    onSuccess: () => { setPass(""); setSsid(null); setUrl(null); setSsid2(null); setPass2(""); qc.invalidateQueries({ queryKey: ["companion-usb"] }); show("Wi-Fi を預かりました"); },
     onError: (e) => show(e instanceof Error ? e.message : "保存できませんでした", "error"),
   });
   const prov = useMutation({
@@ -119,7 +126,22 @@ function UsbSetup() {
               placeholder={wifi?.has_pass ? "（変えないなら空のまま）" : ""} data-usb-pass /></label>
           <label className="flex flex-col text-xs text-zinc-500">機器から見た ControlDeck の住所
             <input className={fieldCls} value={curUrl} onChange={(e) => setUrl(e.target.value)} data-usb-url /></label>
-          <button type="button" onClick={() => save.mutate()} disabled={save.isPending || !curSsid || !curUrl || (!pass && !wifi?.has_pass)}
+        </div>
+        <details className="mt-1" open={!!wifi?.ssid2} data-usb-secondary>
+          <summary className="min-h-11 cursor-pointer py-2 text-xs text-zinc-600 dark:text-zinc-400">
+            予備の接続先（任意）{wifi?.ssid2 ? `: ${wifi.ssid2}` : ""}
+          </summary>
+          <p className="text-xs text-zinc-500">上の Wi-Fi が見つからないときだけ、機器はこちらへつなぎます。名前を空にして保存すると予備を消します。</p>
+          <div className="mt-1 flex flex-wrap items-end gap-2">
+            <label className="flex flex-col text-xs text-zinc-500">予備の Wi-Fi の名前
+              <input className={fieldCls} value={curSsid2} onChange={(e) => setSsid2(e.target.value)} autoComplete="off" maxLength={32} data-usb-ssid2 /></label>
+            <label className="flex flex-col text-xs text-zinc-500">予備のパスワード
+              <input className={fieldCls} type="password" value={pass2} onChange={(e) => setPass2(e.target.value)} autoComplete="new-password"
+                placeholder={wifi?.has_pass2 ? "（変えないなら空のまま）" : ""} data-usb-pass2 /></label>
+          </div>
+        </details>
+        <div className="mt-2">
+          <button type="button" onClick={() => save.mutate()} disabled={save.isPending || !curSsid || !curUrl || (!pass && !wifi?.has_pass) || (!!curSsid2 && !pass2 && (!wifi?.has_pass2 || curSsid2 !== wifi?.ssid2))}
             className="min-h-11 rounded-xl border border-zinc-300 px-3 text-sm disabled:opacity-40 dark:border-zinc-700">保存</button>
         </div>
       </details>
@@ -149,6 +171,7 @@ function UsbSetup() {
       {result && (
         <p role="status" data-usb-result className={`mt-2 text-sm ${result.test.ok ? "text-emerald-700 dark:text-emerald-300" : "text-amber-700 dark:text-amber-300"}`}>
           {result.device.name}: {result.message}
+          {result.secondary_supported === false && " （この機器のランチャーは予備の接続先に未対応です。ランチャーを更新すると使えます）"}
         </p>
       )}
     </div>
