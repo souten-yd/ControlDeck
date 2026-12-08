@@ -6,11 +6,17 @@ Range で分けて取り寄せる（ChaosHead など。Content-Length 必須・c
 """
 from __future__ import annotations
 
+import hashlib
 import io
+import logging
+import os
+import re
 import shutil
 import stat
+import threading
 import uuid
 import zipfile
+import zlib
 from pathlib import Path, PurePosixPath
 
 from fastapi import HTTPException
@@ -23,6 +29,11 @@ MAX_ZIP_BYTES = 768 * 1024 * 1024       # 包み（zip）の大きさ
 MAX_TOTAL_BYTES = 1024 * 1024 * 1024    # 展開後の合計
 MAX_FILES = 8192
 CHUNK = 64 * 1024
+CRC_CHUNK = 1024 * 1024                 # 目録の CRC32 を 1MB ずつ計算する
+INDEX_MAGIC = "CDIDX1"
+log = logging.getLogger(__name__)
+_index_lock = threading.Lock()          # 目録の作り直しは同時に 1 本（532MB で数秒かかるため、重複を避ける）
+_HEADER = re.compile(r"^CDIDX1 count=(\d+) bytes=(\d+) rev=([0-9a-f]{16}) root=(\S*) last=(.*)$")
 
 
 def root(app_id: str) -> Path:
@@ -148,7 +159,123 @@ def import_zip(app_id: str, blob: bytes) -> dict:
             base.rename(old)
         stage.rename(base)
         shutil.rmtree(old, ignore_errors=True)
+        try:
+            with _index_lock:
+                write_index(app_id)
+        except Exception:      # 目録が作れなくても入れ替えは成功（次の要求で作り直す）
+            log.exception("素材の目録を作れませんでした: %s", app_id)
     except BaseException:
         shutil.rmtree(stage, ignore_errors=True)
         raise
     return {"files": len(infos), "bytes": total}
+
+
+# ---- 素材の目録（ランチャーが SD の素材を Wi-Fi で差分更新するための一覧）----
+# 契約（ランチャー側と共有。変えない）: 1 行目 `CDIDX1 count=<件数> bytes=<合計> rev=<16 桁 hex> root=<SD の置き場>`、
+# 2 行目以降 `<size> <crc32 8 桁 hex 小文字> <置き場からの相対パス>`（パスのバイト順の昇順・改行は \n）。
+# rev は 2 行目以降を連結した本文の sha256 の先頭 16 桁。置き場の外（data-index.txt）へ原子的に書いて使い回す。
+
+def index_path(app_id: str) -> Path:
+    return root(app_id).parent / "data-index.txt"
+
+
+def _crc32(path: Path) -> int:
+    crc = 0
+    with path.open("rb") as f:
+        while True:
+            chunk = f.read(CRC_CHUNK)
+            if not chunk:
+                break
+            crc = zlib.crc32(chunk, crc)
+    return crc & 0xFFFFFFFF
+
+
+def _safe_rel(rel: str) -> bool:
+    """目録に載せてよい相対パスか。空白・改行・制御文字・`..`・先頭 `/`・`\\` を含むものは載せない（1 行 3 項目の形が壊れるため）。"""
+    if not rel or rel.startswith("/") or "\\" in rel:
+        return False
+    if any(c.isspace() or ord(c) < 0x20 or ord(c) == 0x7F for c in rel):
+        return False
+    return all(p not in ("", ".", "..") for p in rel.split("/"))
+
+
+def build_index(app_id: str) -> str:
+    """置き場を歩いて目録の本文を作る（通常のファイルだけ・symlink は辿らない・怪しいパスはログへ出して載せない）。"""
+    from app.companion import apps
+
+    base = root(app_id)
+    entries: list[tuple[bytes, int, int, str]] = []
+    for dirpath, dirnames, filenames in os.walk(base, followlinks=False):
+        dirnames[:] = [d for d in dirnames if not os.path.islink(os.path.join(dirpath, d))]
+        for name in filenames:
+            full = Path(dirpath) / name
+            rel = full.relative_to(base).as_posix()
+            if full.is_symlink() or not full.is_file():
+                continue
+            if not _safe_rel(rel):
+                log.warning("素材の目録に載せないパス（空白・制御文字・不正な段）: %s %r", app_id, rel)
+                continue
+            entries.append((rel.encode("utf-8"), full.stat().st_size, _crc32(full), rel))
+    entries.sort(key=lambda e: e[0])
+    body = "".join(f"{size} {crc:08x} {rel}\n" for _, size, crc, rel in entries)
+    rev = hashlib.sha256(body.encode("utf-8")).hexdigest()[:16]
+    total = sum(e[1] for e in entries)
+    present = {e[3] for e in entries}
+    last = ",".join(p for p in apps.sd_last(app_id) if p in present)      # 後から置くファイル（置き場に実在する物だけ・この順）
+    return f"{INDEX_MAGIC} count={len(entries)} bytes={total} rev={rev} root={apps.sd_root(app_id)} last={last}\n{body}"
+
+
+def write_index(app_id: str) -> str:
+    """目録を作り直して置き場の外へ原子的に書く（temp → os.replace）。返すのは本文。"""
+    text = build_index(app_id)
+    path = index_path(app_id)
+    tmp = path.with_name(f".{path.name}.{uuid.uuid4().hex[:8]}")
+    try:
+        tmp.write_text(text, encoding="utf-8", newline="\n")
+        os.replace(tmp, path)
+    finally:
+        tmp.unlink(missing_ok=True)
+    return text
+
+
+def index_rev(text: str) -> str:
+    m = _HEADER.match(text.split("\n", 1)[0])
+    return m.group(3) if m else ""
+
+
+def _header_ok(app_id: str, text: str) -> bool:
+    """控えた目録の root・last が今の表と合うか（表を変えたら作り直す。last は実在する物だけなので、表の並びの部分列であること）。"""
+    from app.companion import apps
+
+    m = _HEADER.match(text.split("\n", 1)[0])
+    if not m or m.group(4) != apps.sd_root(app_id):
+        return False
+    got = [p for p in m.group(5).split(",") if p]
+    want = iter(apps.sd_last(app_id))
+    return all(p in want for p in got)
+
+
+def get_index(app_id: str) -> str:
+    """目録の本文。無い・置き場より古い・root が今の表と違う・壊れているときは、作り直してから返す。素材が無いアプリは 404。
+    古さは置き場（data/）の更新時刻と目録のそれの比べ（import_zip は入れ替えのたびに目録も作り直すので通常は常に新しい）。"""
+    check_app(app_id)
+    base = root(app_id)
+    if not base.is_dir():
+        raise HTTPException(status_code=404, detail="素材がありません")
+    path = index_path(app_id)
+    try:
+        if path.stat().st_mtime_ns >= base.stat().st_mtime_ns:
+            text = path.read_text(encoding="utf-8")
+            if _header_ok(app_id, text):
+                return text
+    except (OSError, UnicodeDecodeError):
+        pass
+    with _index_lock:                    # 待っている間に別の要求が作り終えていれば使う
+        try:
+            if path.stat().st_mtime_ns >= base.stat().st_mtime_ns:
+                text = path.read_text(encoding="utf-8")
+                if _header_ok(app_id, text):
+                    return text
+        except (OSError, UnicodeDecodeError):
+            pass
+        return write_index(app_id)

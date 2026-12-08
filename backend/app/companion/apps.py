@@ -32,9 +32,23 @@ APPS: dict[str, dict] = {
     "splashbox": {"name": "SplashBox", "repo": "souten-yd/SplashBox", "device": True,
                   "boards": {"stopwatch": "splashbox-launcher.bin", "cores3": "splashbox-cores3-launcher.bin"}},
     "chaoshead": {"name": "ChaosHead", "repo": "souten-yd/ChaosHead", "device": True,
+                  "sd_last": ["ChaosHead/voice/index.bin", "ChaosHead/voice/catalog.json", "ChaosHead/manifest.json", "ChaosHead/manifest.bin"],
+                  "sd_root": "/",      # 素材の置き場の中に ChaosHead/ があり、CoreS3 の SD では /ChaosHead/... に置く古い形
                   "boards": {"stopwatch": "chaoshead-stopwatch-launcher.bin", "cores3": "chaoshead-cores3-launcher.bin"}},
     "launcher": {"name": "ランチャー", "repo": "", "device": False, "boards": {}},
 }
+
+
+def sd_root(app_id: str) -> str:
+    """素材（data/）を SD のどこへ置くか。表に sd_root が無ければ /apps/<id>/data。"""
+    return str(APPS.get(app_id, {}).get("sd_root") or f"/apps/{app_id}/data")
+
+
+def sd_last(app_id: str) -> list[str]:
+    """SD へ後から（この順で）置くファイルの相対パス。manifest のように「最後に置いて初めて完了」になるもの。既定は空。"""
+    return list(APPS.get(app_id, {}).get("sd_last") or [])
+
+
 BOARD_NAMES = {"stopwatch": "StopWatch", "cores3": "CoreS3"}
 ASSET = "firmware.bin"
 MANIFEST = "manifest.json"

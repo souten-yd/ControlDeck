@@ -628,6 +628,26 @@ def device_app_data(app_id: str, path: str, request: Request, ctx: service.Devic
     return StreamingResponse(appdata.iter_range(target, start, end), status_code=status, headers=headers, media_type=media)
 
 
+@router.api_route("/device/apps/{app_id}/data-index", methods=["GET", "HEAD"])
+async def device_app_data_index(app_id: str, request: Request, ctx: service.DeviceContext = Depends(service.current_device)):
+    """素材の目録（ランチャーが SD の素材を差分更新するための一覧。形は appdata.py の「素材の目録」）。
+    ETag は rev。If-None-Match が合えば 304。作り直しは重いので別スレッド。素材が無いアプリは 404。取得の制限は素材と同じ枠。"""
+    ok, wait = api_rate_limiter.check("companion-appdata", ctx.device.id, DATA_PER_MINUTE)
+    if not ok:
+        raise HTTPException(status_code=429, detail="素材の取得が多すぎます", headers={"Retry-After": str(wait)})
+    appdata.check_app(app_id)
+    text = await asyncio.to_thread(appdata.get_index, app_id)
+    etag = f'"{appdata.index_rev(text)}"'
+    headers = {"ETag": etag, "Cache-Control": "no-store", "Content-Encoding": "identity"}
+    # 機器は rev をそのまま（引用符なし）送ることがある。引用符の有無・弱い印 W/ を外して比べる
+    tags = {t.strip().removeprefix("W/").strip('"') for t in (request.headers.get("if-none-match") or "").split(",")}
+    if appdata.index_rev(text) in tags or "*" in tags:
+        return Response(status_code=304, headers=headers)
+    raw = text.encode("utf-8")
+    headers["Content-Length"] = str(len(raw))
+    return Response(content=b"" if request.method == "HEAD" else raw, headers=headers, media_type="text/plain; charset=utf-8")
+
+
 @router.put("/apps/{app_id}/data")
 async def put_app_data(app_id: str, request: Request, user: User = Depends(require_permission("settings.manage"))):
     """素材の包み（zip）を置き場へ展開して丸ごと入れ替える。管理者だけ・監査つき。"""
