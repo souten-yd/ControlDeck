@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 433 ファイル、4850 テスト（目的の未記入 7 ファイル）
+- backend: 433 ファイル、4860 テスト（目的の未記入 7 ファイル）
 - E2E: 205 spec、520 テスト
 
 ## backend（backend/tests）
@@ -1516,12 +1516,22 @@
 - `test_chaoshead_is_in_catalog_per_board` — ChaosHead は目録（表）に入り、機種ごとの bin が登録されると StopWatch・CoreS3 の目録に出る。
 - `test_apps_catalog_carries_icon_and_color_only_when_valid` — manifest の icon・color は、形が合うものだけ目録に付く（合わない値は捨てて取り込みは続く・無ければ鍵ごと出さない）。
 - `test_apps_catalog_query_imports_new_release` — 機器が目録を問い合わせたら、新しい Release を取り込んで同じ問い合わせで返す（2026-12-07 利用者の指定）。
+- `test_apps_catalog_reports_updating_while_importing` — 取り込みが WAIT を越えたら updating=true・retry_after・update（id と版）を返し、問い合わせ直しで仕事を増やさない。終われば false。
+- `test_apps_catalog_not_updating_when_no_new_version` — 確認だけで新しい版が無ければ、WAIT の内に済んで updating=false（待たされない）。
+- `test_apps_catalog_import_failure_clears_updating` — 取り込みが失敗したら updating=false に戻り、失敗は監査に残る。
+- `test_apps_updating_time_limits` — 上限時間: 1 段階が UPDATE_MAX_SECONDS を越えたら updating=false を返す（仕事は続く）。
 - `test_launcher_self_update_endpoints` — ランチャー自身の更新口: 登録→目録→像（HEAD・Range）→別の機種→未登録 404→鍵なし 401。
 - `test_data_index_format_etag_and_head` — 目録は見出し・並び（パスのバイト順）・crc32・rev・root の形で返り、ETag と 304、HEAD が使える。
 - `test_data_index_rebuilds_on_import_and_when_data_is_newer` — 入れ替え（PUT）で目録が作り直され、置き場が目録より新しいときも作り直す。目録は置き場の外に置く。
 - `test_data_index_skips_suspicious_paths` — 空白・改行・制御文字を含む名前と symlink は目録に載せない（1 行 3 項目の形を壊さない）。
 - `test_data_index_default_root_missing_auth_and_rate_limit` — root の既定は /apps/<id>/data（chaoshead は /）。素材の無い・知らない・device でないアプリは 404。鍵なしは 401/403。毎分の上限を超えると 429 と Retry-After。
 - `test_data_index_last_lists_only_existing_in_order` — 見出しの last= は表（sd_last）の並びのまま、置き場に実在する物だけ。無ければ last=（空）。本文の並びは昇順のまま。
+- `test_paired_import_puts_bin_and_data_together` — data 付きの Release は、素材の root の項目だけを置き場へ入れ（apps/・INSTALL.txt は除く）、目録を作り直し、bin も公開する。
+- `test_paired_import_rejects_mismatch_and_changes_nothing` — sha256・files・bytes・manifest.json/manifest.bin の catalogCrc の不一致・zip slip は 422 で、置き場も bin も変わらず、一時の物が残らない。
+- `test_paired_import_symlink_is_rejected` — 素材の zip に symlink があれば拒否する（既存の import_zip と同じ検査）。対象: file:backend/app/companion/appdata.py
+- `test_paired_import_rolls_back_data_when_publish_fails` — bin の公開が失敗したら、置き場（と目録）を古い物へ戻す。
+- `test_paired_import_restores_first_board_bin_when_second_publish_fails` — 2 機種目の公開が失敗したら、先に公開した機種の bin も前の物へ戻す（素材だけ戻して bin が新しいままの組を残さない）。
+- `test_import_without_data_key_is_unchanged` — manifest に data が無いアプリは今までどおり bin だけ。素材は触らず、zip も取らない。
 
 ### backend/tests/test_companion_assistant_path.py
 
@@ -8572,7 +8582,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 638・試験 5370・目的の未記入 2（ラベル無しの従来の説明 187・対象を書いていない 414）
+- 試験ファイル 638・試験 5380・目的の未記入 2（ラベル無しの従来の説明 187・対象を書いていない 414）
 - 対象が消えた試験（統廃合の候補）: 35 件
 
   - `backend/tests/test_commander_team_defaults.py`: `api:PUT /commander/settings/team-default-values`（api の一覧に無い（消えた・改名した））
