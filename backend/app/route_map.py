@@ -562,6 +562,13 @@ ROUTES: tuple[Route, ...] = (
     Route("mcp-project-grants", "mcp", "addons", "mcp", "Project のファイルを Add-on へ渡す・Add-on の出力を受ける（許可の付与）",
           ("auth", "path_check", "approval"), _o("addons/agent_mcp.py", "addons/execution.py"), "mcp",
           tools=("control_deck.project_output_grant", "control_deck.project_input_grant")),
+    Route("mcp-project-cast", "mcp", "backend", "mcp",
+          "Project Lab「声と立ち絵」の道具（人物の台帳の取り込み・状態の読み取り・直す依頼・全台詞のまとめての作業）。プロジェクトは token の claims から決める",
+          ("auth", "path_check", "audit"), _o("addons/agent_mcp.py", "project_lab/cast_tools.py", "project_lab/cast_flow.py", "project_lab/cast_bulk.py", "project_lab/cast_store.py"), "mcp",
+          "権限は画面の API と同じ（見る・見積り = project_lab.view、取り込み・依頼・開始 = project_lab.run と workflows.run。足りなければ道具が出ず呼んでも 404）。"
+          "取り込みはプロジェクトの中の .json だけ（safe_relative）。候補を選ぶ・採用・取り消しは道具にしない（画面だけ＝人の確認）。まとめての開始は見積りの人数・行数を引数に要る。"
+          "重い処理は作業列へ積むだけで、道具の呼び出しは軽い（件数＋最大 5 行）ため子エージェントへ分けず主の会話に載せる。読み取りの担い手には書く 3 本を渡さない。箱の中継（MCP_ALLOWED_TOOLS）には入れない。操作は監査（project_lab.cast.*・via agent_mcp）",
+          tools=("control_deck.project_cast_import", "control_deck.project_cast_status", "control_deck.project_cast_request", "control_deck.project_cast_lines")),
     Route("mcp-addon-tools", "mcp", "addons", "mcp", "Add-on が宣言した道具（動的）。名前は Add-on ごと", ("auth", "approval", "audit"),
           _o("addons/agent_mcp.py", "addons/execution.py", "addons/registry.py"), "mcp"),
     # ------------------------------------------------------------ nexarch
