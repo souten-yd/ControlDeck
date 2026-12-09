@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 434 ファイル、4895 テスト（目的の未記入 7 ファイル）
+- backend: 434 ファイル、4896 テスト（目的の未記入 7 ファイル）
 - E2E: 206 spec、521 テスト
 
 ## backend（backend/tests）
@@ -4987,6 +4987,7 @@
 - `test_lines_cancel_and_large_line_list_loaded` — 目的: 順番待ちの作業は取り消せ、台詞の一覧は 20 行を超えても全部読む（試作は先頭の 4 行のまま）。根拠: 利用者 12/09。
 - `test_import_existing_voices_as_version_zero_with_asr_report` — 目的: 採用した声が無い人物に、SonicForge の既存の声を名前の決まりで探して版 0 で登録し、台詞の asr を lines-report（版 0）に直す。
 - `test_bulk_reread_review_rebuild_and_cancel` — 目的: まとめての操作は人ごとに列へ積み、見積り（人数・行数・時間）を先に出す。要確認だけ読み直す・全台詞を作り直す・取り消す。
+- `test_bulk_rebuild_without_selection_targets_only_stale_lines` — 目的: 人を選ばずに「全台詞を作り直す」を押したとき、全員（ChaosHead なら約 2,200 行・3 時間）ではなく、
 - `test_bulk_asr_reevaluates_without_synth` — 目的: 今の音を作り直さず ASR だけで評価し直す（synth を呼ばない）。誤読の箇所と聞こえた文を残す。根拠: 利用者 12/09。
 - `test_asr_judge_and_clean_asr`
 
@@ -8628,7 +8629,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 640・試験 5416・目的の未記入 2（ラベル無しの従来の説明 187・対象を書いていない 415）
+- 試験ファイル 640・試験 5417・目的の未記入 2（ラベル無しの従来の説明 187・対象を書いていない 415）
 - 対象が消えた試験（統廃合の候補）: 35 件
 
   - `backend/tests/test_commander_team_defaults.py`: `api:PUT /commander/settings/team-default-values`（api の一覧に無い（消えた・改名した））

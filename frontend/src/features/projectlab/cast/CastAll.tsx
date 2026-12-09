@@ -61,6 +61,7 @@ export function AllLinesBox({ project, canRun, show, onOpen, onChanged }: {
   const t = data?.total;
   const toggle = (id: string) => setPicked((cur) => (cur.includes(id) ? cur.filter((x) => x !== id) : [...cur, id]));
   const scope = picked.length ? `選んだ ${picked.length} 人` : "全員";
+  const rebuildScope = picked.length ? `選んだ ${picked.length} 人` : `声を作り直した人（台詞が前の声のまま ${t?.stale ?? 0} 人）`;
   return (
     <details className="rounded-2xl border border-zinc-200 p-3 dark:border-zinc-800" data-testid="all-lines"
       onToggle={(e) => setOpened((e.currentTarget as HTMLDetailsElement).open)}>
@@ -87,6 +88,7 @@ export function AllLinesBox({ project, canRun, show, onOpen, onChanged }: {
                 <div className="flex flex-wrap items-center gap-x-2 gap-y-1 pl-7">
                   <span className="text-[11px]">合格 {p.ok}/{target(p)}</span>
                   {p.review > 0 && <span className="rounded-full bg-orange-100 px-2 text-[11px] font-semibold text-orange-700 dark:bg-orange-500/20 dark:text-orange-300">要確認 {p.review}</span>}
+                  {p.stale && <span className="rounded-full bg-amber-100 px-2 text-[11px] font-semibold text-amber-800 dark:bg-amber-500/20 dark:text-amber-200">台詞が前の声のまま</span>}
                   {p.pending > 0 && <span className="text-[11px] text-zinc-500">未評価 {p.pending}</span>}
                   {p.skipped > 0 && <span className="text-[11px] text-zinc-400">外した {p.skipped}</span>}
                   {p.job && <span className="text-[11px] text-indigo-600">{p.job.state === "running" ? "作業中" : "順番待ち"}{p.progress ? ` ${p.progress.done}/${p.progress.total}` : ""}</span>}
@@ -100,14 +102,15 @@ export function AllLinesBox({ project, canRun, show, onOpen, onChanged }: {
           </ul>
           {canRun && (
             <div className="space-y-2">
-              <p className="text-xs text-zinc-500">まとめての操作（対象: {scope}）。押すと見積もりを出し、確かめてから作業列へ入れます。GPU は 1 本ずつです。</p>
+              <p className="text-xs text-zinc-500">まとめての操作。対象は、読み直し・評価が {scope}、全台詞の作り直しが {rebuildScope}。押すと見積もりを出し、確かめてから作業列へ入れます。GPU は 1 本ずつです。</p>
               <div className="flex flex-wrap gap-2">
                 {ACTIONS.map((a) => (
                   <button key={a.key} type="button" className={secondaryButtonClass} disabled={askPlan.isPending} title={a.hint}
                     onClick={() => askPlan.mutate(a.key)}>{a.label}</button>
                 ))}
                 {t.working > 0 && <button type="button" className={secondaryButtonClass} disabled={cancel.isPending} onClick={() => cancel.mutate()}>作業を取り消す</button>}
-                {picked.length > 0 && <button type="button" className={secondaryButtonClass} onClick={() => setPicked([])}>選びを外す</button>}
+                {picked.length > 0 ? <button type="button" className={secondaryButtonClass} onClick={() => setPicked([])}>選びを外す</button>
+                  : <button type="button" className={secondaryButtonClass} onClick={() => setPicked((data?.people ?? []).map((p) => p.id))}>全員を選ぶ</button>}
               </div>
               {plan && (
                 <div className="space-y-2 rounded-xl bg-indigo-50 p-3 text-sm dark:bg-indigo-500/10" role="status" data-testid="bulk-plan">

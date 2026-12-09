@@ -44,6 +44,13 @@ def _counts(project: Path, pid: str, lines: list[dict[str, Any]], report: dict[s
     return {"ok": 0, "review": 0, "skipped": skipped, "pending": len(lines) - skipped, "total": len(lines)}
 
 
+def lines_stale(preset: dict[str, Any] | None, report: dict[str, Any] | None) -> bool:
+    """声を採用し直したのに、台詞がまだ前の声のまま（台詞の報告の版が声の版と違う）か。取り込んだ声（版 0）は対象外。"""
+    if not (preset and preset.get("voice_id")) or int(preset.get("version") or 0) < 1:
+        return False
+    return report is None or report.get("version") != preset.get("version")
+
+
 def overview(project: Path) -> dict[str, Any]:
     """全員の台詞の一覧。要確認の多い順（同数なら未評価の多い順）。"""
     state = cast_store.load_state(project)
@@ -64,13 +71,15 @@ def overview(project: Path) -> dict[str, Any]:
             "version": preset.get("version") if preset else None,
             "imported_voice": bool(preset and preset.get("imported_voice")),
             "evaluated_at": (report or {}).get("at"), "has_report": report is not None,
+            "stale": lines_stale(preset, report),
             "job": {"kind": job.get("kind"), "state": job.get("state")} if job else None,
             "progress": fl.get("progress") if job else None, "error": fl.get("error"),
         })
     rows.sort(key=lambda r: (-r["review"], -r["pending"], r["id"]))
     total = {k: sum(r[k] for r in rows) for k in ("ok", "review", "skipped", "pending", "total")}
     total.update(people=len(rows), with_voice=sum(1 for r in rows if r["has_voice"]),
-                 with_review=sum(1 for r in rows if r["review"] > 0), working=sum(1 for r in rows if r["job"]))
+                 with_review=sum(1 for r in rows if r["review"] > 0), working=sum(1 for r in rows if r["job"]),
+                 stale=sum(1 for r in rows if r["stale"]))
     return {"people": rows, "total": total, "voice_prefix": cast_store.load_settings(project)["voice_prefix"]}
 
 
@@ -102,6 +111,9 @@ def plan(project: Path, action: str, ids: list[str] | None) -> dict[str, Any]:
             rows = len(only)
             if not only:
                 reason = "要確認の行がありません"
+        elif action == "rebuild" and ids is None and not lines_stale(preset, report):
+            # 人を選ばずに押したときは「声を作り直したのに台詞が前の声のまま」の人だけ（全員を作り直すのは、人を選んだときだけ）
+            reason = "台詞は今の声で作ってあります（作り直すなら人を選んでください）"
         elif action == "rebuild":
             rows = sum(1 for item in lines if not cast_flow.skip_reason(item))
             if not rows:
