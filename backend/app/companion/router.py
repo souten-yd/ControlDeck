@@ -78,7 +78,8 @@ class UsbWifiBody(BaseModel):
 class UsbProvisionBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
     port: str = Field(pattern=r"^/dev/ttyACM\d{1,3}$")
-    name: str = Field(default="StopWatch", min_length=1, max_length=32)
+    # 空（None・空白だけ）なら機種から自動で付ける。古い画面が "StopWatch" を送ってきたらそれを使う
+    name: str | None = Field(default=None, max_length=32)
 
 
 @router.get("/usb")
@@ -109,16 +110,30 @@ def usb_save_wifi(body: UsbWifiBody, request: Request, user: User = Depends(requ
     return out
 
 
+async def _taken_names(db: Session, user: User, port: str) -> list[str]:
+    """自動で名前を付けるために、使える機器（取り消し済み・期限切れを除く）の名前を集める（スレッドへ入る前に）。
+    同じ USB の名乗りで前に登録した機器は、登録し直しで取り消されるので数えない。"""
+    ports = await asyncio.to_thread(usb.list_ports)
+    serial = next((p.serial for p in ports if p.path == port), "")
+    previous = usb.known_devices().get(serial) if serial else None
+    return service.active_names(db, user, exclude_id=previous)
+
+
 @router.post("/usb/provision")
 async def usb_provision(body: UsbProvisionBody, request: Request,
                         user: User = Depends(require_permission("settings.manage")), db: Session = Depends(get_db)):
     """USB の機器へ Wi-Fi・住所・新しい鍵を書き込む。書けなかったら作った鍵は取り消す。"""
-    key, device = service.register_direct(db, user, body.name, "", request)
+    given = (body.name or "").strip() or None
+    taken = await _taken_names(db, user, body.port) if given is None else []
+    key, device = service.register_direct(db, user, given or "M5", "", request)
     try:
-        result = await asyncio.to_thread(usb.provision, body.port, body.name, key)
+        result = await asyncio.to_thread(usb.provision, body.port, given, key, taken)
     except Exception:
         service.revoke(db, user, device.id, request)
         raise
+    if result.get("name") and result["name"] != device.name:
+        device.name = result["name"][:64]   # 機器へ送った名前に合わせる
+        db.commit()
     # 同じ機器を登録し直したら、前の鍵（機器にはもう無い）を取り消す。一覧に使えない行が残らないように
     old = usb.remember(result.pop("serial", ""), device.id)   # 名乗りは書く前に読んだもの（再起動で口の番号が変わっても同じ）
     if old:

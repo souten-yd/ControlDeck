@@ -1,6 +1,6 @@
 /**
  * 目的: 設定 › アカウント › コンパニオン機器の「USB でつないで登録」で、家の Wi-Fi を預け（パスワードは画面へ戻らない）、登録済みの機器は名前で見分け、
- *       USB の機器を選んで登録し、結果（つながった／パスワード違い）が読める。使用中の口は押せない。PC 幅と 320px・ライトとダークで崩れない。
+ *       USB の機器を選んで登録し（名前は空なら送らず機種から自動・入れたらそれを送る。2026-12-09 利用者「名前勝手につけてくれない？」）、結果（つながった／パスワード違い）が読める。使用中の口は押せない。PC 幅と 320px・ライトとダークで崩れない。
  * 評価: /companion/usb・/usb/wifi・/usb/provision は模擬（実機の USB は触らない。実機は PR に記録）。保存の本文にパスワードが入り、
  *       空のときは送らないこと、使用中の口のボタンが無効なこと、横にはみ出さないことを確かめる。
  * 対象: route:companion-usb-provision, file:frontend/src/features/settings/CompanionSettings.tsx, file:frontend/e2e/companion-usb.spec.ts
@@ -23,6 +23,7 @@ test("registers a USB device with the saved Wi-Fi", async ({ page }) => {
   await login(page);
   let wifi = { ssid: "", url: "", has_pass: false };
   const saves: Record<string, unknown>[] = [];
+  const provs: Record<string, unknown>[] = [];
   await page.route("**/api/v1/companion/usb", (route) => route.fulfill({ json: {
     ports: [
       { port: "/dev/ttyACM1", serial: "B8:1F:3F:00:00:01", busy: false },
@@ -38,10 +39,14 @@ test("registers a USB device with the saved Wi-Fi", async ({ page }) => {
     wifi = { ssid: body.ssid, url: body.url, has_pass: wifi.has_pass || !!body.password };
     await route.fulfill({ json: wifi });
   });
-  await page.route("**/api/v1/companion/usb/provision", (route) => route.fulfill({ json: {
-    launcher: "0.3.1", message: "Wi-Fi のパスワードが違います（鍵の交換に失敗しました）", test: { ok: 0, stage: "wifi", status: 6, reason: 15 },
-    saved: { ok: 1 }, device: { id: "x", name: route.request().postDataJSON().name, state: "active" },
-  } }));
+  await page.route("**/api/v1/companion/usb/provision", (route) => {
+    const sent = route.request().postDataJSON();
+    provs.push(sent);
+    return route.fulfill({ json: {
+      launcher: "0.3.1", message: "Wi-Fi のパスワードが違います（鍵の交換に失敗しました）", test: { ok: 0, stage: "wifi", status: 6, reason: 15 },
+      saved: { ok: 1 }, device: { id: "x", name: sent.name ?? "CoreS3", state: "active" },
+    } });
+  });
 
   await page.setViewportSize({ width: 1280, height: 900 });
   await page.goto("/settings/companion");
@@ -62,8 +67,18 @@ test("registers a USB device with the saved Wi-Fi", async ({ page }) => {
   await expect(known).toContainText("机の CoreS3");
   await expect(known.locator("[data-usb-registered]")).toBeVisible();
   await expect(known.getByRole("button")).toHaveText("登録し直す");
-  await box.locator("[data-usb-name]").fill("うでどけい");
+  // 名前は畳んである（自動）。入れなければ name は送らず、機種から自動で付く
+  const nameBox = box.locator("[data-usb-name-box]");
+  await expect(nameBox.locator("[data-usb-name]")).toBeHidden();
+  await expect(nameBox.locator("summary")).toContainText("自動");
   await register.click();
+  await expect(box.locator("[data-usb-result]")).toContainText("CoreS3: Wi-Fi のパスワードが違います");
+  expect(provs[0]).toEqual({ port: "/dev/ttyACM1" });
+  await nameBox.locator("summary").click();
+  await expect(nameBox.locator("[data-usb-name]")).toHaveAttribute("placeholder", "自動（StopWatch・CoreS3 など）");
+  await nameBox.locator("[data-usb-name]").fill("うでどけい");
+  await register.click();
+  expect(provs[1]).toEqual({ port: "/dev/ttyACM1", name: "うでどけい" });
   await expect(box.locator("[data-usb-result]")).toContainText("うでどけい: Wi-Fi のパスワードが違います");
 
   // 一時の知らせ（トースト）が消えてから撮る（撮影にボタンを覆う知らせが写らないように）

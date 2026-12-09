@@ -9,10 +9,14 @@
 - つながらない理由の言葉: reason 15（鍵の交換の時間切れ）を「パスワードが違います」と言い切らない。ランチャーが返す
   同名の AP の数・最も強い電波・認証方式で、同名の別の AP・弱い電波・WPA3 だけを言い分ける（2026-12-06 の StopWatch は、
   正しいパスワードのまま 15 が続いた）。
+- 機器の名前の自動: 名前を入れなければ、ランチャーの `selfupdate status` の board= から stopwatch→StopWatch・cores3→CoreS3・不明（古いランチャー）→M5。
+  使える機器に同じ名前があれば " 2"・" 3"。同じ USB の名乗りで登録し直す物と取り消し済みは数えない。決めた名前は prov の name で機器へ送り DB にも入る。
+  利用者が入れた名前（古い画面の "StopWatch" も）はそのまま。
 評価: 擬似端末（pty）でランチャーの返事をまねて API を通す。実機（StopWatch・CoreS3）は PR に記録。
 対象: route:companion-usb-provision, file:backend/app/companion/usb.py
 根拠: 2026-12-06 利用者「M5 ランチャーは、わざわざ設定したり Wi-Fi 設定するのめんどい。ControlDeck に登録したら Wi-Fi で
 ダウンロードできるのであればそっちをやりたい」。Wi-Fi は ControlDeck に預けてよい（同日の回答）。
+2026-12-09 利用者「名前勝手につけてくれない？」（名前の欄を全部の口で共有していて、CoreS3 が「StopWatch」、StopWatch が「M5CoreS3」になった）。
 """
 from __future__ import annotations
 
@@ -34,7 +38,9 @@ from tests.conftest import CSRF_HEADERS
 class FakeLauncher:
     """擬似端末の向こうでランチャーの返事をまねる。"""
 
-    def __init__(self, test_reply: dict | None = None, launcher: bool = True, secondary_aware: bool = True) -> None:
+    def __init__(self, test_reply: dict | None = None, launcher: bool = True, secondary_aware: bool = True,
+                 board: str | None = "stopwatch") -> None:
+        self.board = board   # None は古いランチャー（selfupdate status に board= を載せない）
         self.secondary_aware = secondary_aware
         self.master, slave = os.openpty()
         self.path = os.ttyname(slave)
@@ -62,6 +68,8 @@ class FakeLauncher:
                     continue
                 if text == "ver":
                     reply = "launcher 0.3.1 reset=usb heap=1 psram=2"
+                elif text == "selfupdate status":
+                    reply = f"launcher 0.5.0 board={self.board} mark=1" if self.board else "launcher 0.3.1 mark=1"
                 elif text.startswith("prov {"):
                     body = json.loads(text[5:])
                     reply = {"ok": 1, "ssid": body["ssid"], "url": body["url"], "key": 1, "name": body["name"]}
@@ -326,3 +334,91 @@ def test_old_launcher_without_ssid2_reply_does_not_fail(admin_client, monkeypatc
     _put(admin_client, password="p1", ssid2="phone", password2="secret-pass-2")
     body, _ = _prov_sent(admin_client, monkeypatch, secondary_aware=False)
     assert body["secondary_supported"] is False and body["test"]["ok"] == 1
+
+
+# ---- 機器の名前の自動（2026-12-09 利用者「名前勝手につけてくれない？」。画面の名前の欄が全部の口で共有で、
+#      CoreS3 が「StopWatch」・StopWatch が「M5CoreS3」になっていた）
+
+
+def test_parse_board_reads_the_status_line():
+    assert usb.parse_board("launcher 0.5.0 board=cores3 mark=abc") == "cores3"
+    assert usb.parse_board("launcher 0.3.1 mark=abc") == ""   # 古いランチャー
+
+
+@pytest.mark.parametrize("board,expected", [("stopwatch", "StopWatch"), ("cores3", "CoreS3"), ("", "M5"), ("mystery", "M5")])
+def test_auto_name_by_board(board, expected):
+    assert usb.auto_name(board, []) == expected
+
+
+def test_auto_name_numbers_duplicates():
+    assert usb.auto_name("cores3", ["CoreS3"]) == "CoreS3 2"
+    assert usb.auto_name("cores3", ["CoreS3", "CoreS3 2", "StopWatch"]) == "CoreS3 3"
+    assert usb.auto_name("stopwatch", ["CoreS3"]) == "StopWatch"
+    assert usb.auto_name("cores3", [" coreS3 "]) == "CoreS3 2"   # 大文字小文字・前後の空白は同じ名前とみなす
+
+
+def _auto_once(admin_client, monkeypatch, serial, board, name=None):
+    fake = FakeLauncher(board=board)
+    monkeypatch.setattr(usb, "list_ports", lambda: [usb.Port("/dev/ttyACM7", serial, False)])
+    real_serial = usb.Serial
+    monkeypatch.setattr(usb, "Serial", lambda path: real_serial(fake.path))
+    try:
+        payload = {"port": "/dev/ttyACM7", **({"name": name} if name is not None else {})}
+        r = admin_client.post("/api/v1/companion/usb/provision", headers=CSRF_HEADERS, json=payload)
+    finally:
+        fake.close()
+        monkeypatch.setattr(usb, "Serial", real_serial)
+    assert r.status_code == 200, r.text
+    sent = json.loads(next(x for x in fake.got if x.startswith("prov {"))[5:])
+    return r.json(), sent
+
+
+def _names(admin_client):
+    return sorted(d["name"] for d in admin_client.get("/api/v1/companion/devices").json()["devices"])
+
+
+def test_provision_names_by_board_and_sends_it_to_the_device(admin_client, monkeypatch):
+    _save_wifi(admin_client)
+    body, sent = _auto_once(admin_client, monkeypatch, "AA:01", "cores3")
+    assert body["device"]["name"] == "CoreS3" and sent["name"] == "CoreS3"
+    body, sent = _auto_once(admin_client, monkeypatch, "AA:02", "stopwatch")
+    assert body["device"]["name"] == "StopWatch" and sent["name"] == "StopWatch"
+    assert _names(admin_client) == ["CoreS3", "StopWatch"]   # DB の名前も変わっている
+
+
+def test_old_launcher_without_board_is_named_m5(admin_client, monkeypatch):
+    _save_wifi(admin_client)
+    body, sent = _auto_once(admin_client, monkeypatch, "AA:03", None)
+    assert body["device"]["name"] == "M5" and sent["name"] == "M5"
+
+
+def test_same_board_twice_is_numbered_but_reregistering_is_not(admin_client, monkeypatch):
+    _save_wifi(admin_client)
+    _auto_once(admin_client, monkeypatch, "AA:01", "cores3")
+    body, _ = _auto_once(admin_client, monkeypatch, "AA:02", "cores3")
+    assert body["device"]["name"] == "CoreS3 2"
+    # 同じ名乗りで登録し直すと、前の物は取り消されるので数えない（名前は引き継がず、機種から付け直す）
+    body, _ = _auto_once(admin_client, monkeypatch, "AA:02", "cores3")
+    assert body["device"]["name"] == "CoreS3 2"
+    body, _ = _auto_once(admin_client, monkeypatch, "AA:01", "stopwatch")   # 機種を取り違えていた機器の名前を直せる
+    assert body["device"]["name"] == "StopWatch"
+    assert _names(admin_client) == ["CoreS3 2", "StopWatch"]
+
+
+def test_revoked_device_names_are_not_counted(admin_client, monkeypatch):
+    _save_wifi(admin_client)
+    first, _ = _auto_once(admin_client, monkeypatch, "AA:01", "cores3")
+    admin_client.delete(f"/api/v1/companion/devices/{first['device']['id']}", headers=CSRF_HEADERS)
+    body, _ = _auto_once(admin_client, monkeypatch, "AA:02", "cores3")
+    assert body["device"]["name"] == "CoreS3"
+
+
+def test_user_given_name_is_used_as_is(admin_client, monkeypatch):
+    _save_wifi(admin_client)
+    _auto_once(admin_client, monkeypatch, "AA:01", "cores3", name="机")
+    body, sent = _auto_once(admin_client, monkeypatch, "AA:02", "cores3", name="机")   # 入れた名前は番号を付けない
+    assert body["device"]["name"] == "机" and sent["name"] == "机"
+    body, sent = _auto_once(admin_client, monkeypatch, "AA:03", "cores3", name="StopWatch")   # 古い画面の既定値もそのまま
+    assert body["device"]["name"] == "StopWatch" and sent["name"] == "StopWatch"
+    body, sent = _auto_once(admin_client, monkeypatch, "AA:04", "stopwatch", name="   ")   # 空白だけは自動
+    assert body["device"]["name"] == "StopWatch 2"

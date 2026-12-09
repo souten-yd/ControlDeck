@@ -84,7 +84,7 @@ function UsbSetup() {
   const [url, setUrl] = useState<string | null>(null);
   const [ssid2, setSsid2] = useState<string | null>(null);
   const [pass2, setPass2] = useState("");
-  const [name, setName] = useState("StopWatch");
+  const [name, setName] = useState("");
   const [result, setResult] = useState<UsbResult | null>(null);
   const wifi = status.data?.wifi;
   const curSsid = ssid ?? wifi?.ssid ?? "";
@@ -100,7 +100,7 @@ function UsbSetup() {
     onError: (e) => show(e instanceof Error ? e.message : "保存できませんでした", "error"),
   });
   const prov = useMutation({
-    mutationFn: (port: string) => api<UsbResult>("/companion/usb/provision", { method: "POST", json: { port, name } }),
+    mutationFn: (port: string) => api<UsbResult>("/companion/usb/provision", { method: "POST", json: { port, ...(name.trim() ? { name: name.trim() } : {}) } }),
     onSuccess: (r) => { setResult(r); qc.invalidateQueries({ queryKey: ["companion-devices"] }); qc.invalidateQueries({ queryKey: ["companion-usb"] }); },
     onError: (e) => show(e instanceof Error ? e.message : "書き込めませんでした", "error"),
   });
@@ -145,10 +145,14 @@ function UsbSetup() {
             className="min-h-11 rounded-xl border border-zinc-300 px-3 text-sm disabled:opacity-40 dark:border-zinc-700">保存</button>
         </div>
       </details>
-      <div className="mt-2 flex flex-wrap items-end gap-2">
-        <label className="flex flex-col text-xs text-zinc-500">機器の名前
-          <input className={fieldCls} value={name} maxLength={32} onChange={(e) => setName(e.target.value)} data-usb-name /></label>
-      </div>
+      <details className="mt-2" open={!!name} data-usb-name-box>
+        <summary className="min-h-11 cursor-pointer py-2 text-xs text-zinc-600 dark:text-zinc-400">
+          機器の名前{name.trim() ? `: ${name.trim()}` : "（自動）"}
+        </summary>
+        <label className="flex flex-col text-xs text-zinc-500">名前（任意。入れなければ機種から自動で付けます）
+          <input className={fieldCls} value={name} maxLength={32} placeholder="自動（StopWatch・CoreS3 など）"
+            onChange={(e) => setName(e.target.value)} data-usb-name /></label>
+      </details>
       {ports.length === 0 ? (
         <p className="mt-2 text-xs text-zinc-500">USB の M5 の機器は見つかりません（つなぐと数秒で出ます）</p>
       ) : (
