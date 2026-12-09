@@ -15,7 +15,9 @@ function Heard({ row }: { row: LineRow }) {
   );
 }
 
-function Row({ project, row, busy, onReread }: { project: string; row: LineRow; busy: boolean; onReread?: () => void }) {
+function Row({ project, row, busy, onReread, onAccept, onUndo }: {
+  project: string; row: LineRow; busy: boolean; onReread?: () => void; onAccept?: () => void; onUndo?: () => void;
+}) {
   return (
     <li className="flex items-start gap-2" data-testid="line-row">
       {row.file ? <PlayButton src={castApi.fileUrl(project, row.file)} label="この行を聞く" /> : <span className="h-11 w-11 shrink-0" />}
@@ -24,7 +26,18 @@ function Row({ project, row, busy, onReread }: { project: string; row: LineRow; 
         {row.status === "review" && <p className="text-xs text-amber-700 dark:text-amber-300">{row.reason ?? "要確認"}</p>}
         {row.status !== "skipped" && <Heard row={row} />}
         {row.status === "skipped" && <p className="text-xs text-zinc-500">{row.reason}</p>}
-        {onReread && <button type="button" className={secondaryButtonClass} disabled={busy} onClick={onReread}>読み直す</button>}
+        {row.accepted && (
+          <p className="flex flex-wrap items-center gap-2 text-xs text-emerald-700 dark:text-emerald-300" data-testid="line-accepted">
+            <span className="rounded-full bg-emerald-50 px-2 py-0.5 dark:bg-emerald-500/10">人が OK</span>
+            {onUndo && <button type="button" className="min-h-11 rounded-xl px-3 text-xs text-zinc-600 underline dark:text-zinc-300" disabled={busy} onClick={onUndo}>取り消す</button>}
+          </p>
+        )}
+        {(onAccept || onReread) && (
+          <div className="flex flex-wrap gap-2">
+            {onAccept && <button type="button" className={secondaryButtonClass} disabled={busy} data-testid="line-accept" onClick={onAccept}>これでよい</button>}
+            {onReread && <button type="button" className={secondaryButtonClass} disabled={busy} onClick={onReread}>読み直す</button>}
+          </div>
+        )}
       </div>
     </li>
   );
@@ -47,6 +60,8 @@ export function LinesBody({ project, view, busy, run }: {
   const rows = report.data?.report?.rows ?? [];
   const review = rows.filter((r) => r.status === "review");
   const skipped = rows.filter((r) => r.status === "skipped");
+  // 聞いて決める行: 要確認・音のある読み飛ばし・人が OK にした行（取り消せるよう残す）
+  const decide = rows.filter((r) => r.status === "review" || r.accepted || (r.status === "skipped" && r.file));
   const job = summary?.job;
   const progress = summary?.progress;
   const stale = Boolean(view.lines_stale);
@@ -66,16 +81,18 @@ export function LinesBody({ project, view, busy, run }: {
       )}
       <ErrorLine error={summary?.error} busy={busy} onRetry={() => run(() => castApi.retry(project, id, "lines"))} />
       {summary && summary.total > 0 && !summary.complete && !job && <p className="text-xs text-amber-700 dark:text-amber-300">途中で止まっています（読んだ分は残っています）。</p>}
-      {review.length > 0 && (
+      {decide.length > 0 && (
         <ul className="space-y-3" aria-label="要確認の台詞">
-          {review.map((r) => (
+          {decide.map((r) => (
             <Row key={r.id} project={project} row={r} busy={busy || !!job}
-              onReread={() => run(() => castApi.linesRebuild(project, id, { only: [r.id], readings: names }))} />
+              onAccept={!r.accepted && r.file ? () => run(() => castApi.linesAccept(project, id, r.stem)) : undefined}
+              onUndo={r.accepted ? () => run(() => castApi.linesAcceptUndo(project, id, r.stem)) : undefined}
+              onReread={r.accepted ? undefined : () => run(() => castApi.linesRebuild(project, id, { only: [r.id], readings: names }))} />
           ))}
         </ul>
       )}
       {review.length === 0 && summary && summary.total > 0 && <p className="text-xs text-zinc-500">要確認の台詞はありません。</p>}
-      {(review.length > 0 || rows.length > 0) && (
+      {(decide.length > 0 || rows.length > 0) && (
         <More summary="読みの辞書を足す">
           <label className="block text-xs text-zinc-500">読みの辞書（足して読み直すとき。複数は , で区切る）
             <input className={inputClass} value={readings} onChange={(e) => setReadings(e.target.value)} placeholder="例: names-ja" />
@@ -85,7 +102,7 @@ export function LinesBody({ project, view, busy, run }: {
       {rows.length > 0 && (
         <More summary={`全部の台詞（${rows.length}）`}>
           <ul className="space-y-3">
-            {rows.filter((r) => r.status !== "review").slice(0, 200).map((r) => <Row key={r.id} project={project} row={r} busy />)}
+            {rows.filter((r) => !decide.includes(r)).slice(0, 200).map((r) => <Row key={r.id} project={project} row={r} busy />)}
           </ul>
           {skipped.length > 0 && <p className="text-xs text-zinc-500">外した行 {skipped.length}（独白・鳴き声は読ませません）</p>}
           {!job && <button type="button" className={secondaryButtonClass} disabled={busy} onClick={() => run(() => castApi.linesRebuild(project, id))}>この人の全台詞を作り直す</button>}

@@ -102,6 +102,8 @@ export interface LineRow {
   cer: number | null; added_ratio: number | null; spoken_sec: number | null; attempts: number; reason: string | null; file: string;
   /** 取り込んだ・聞き取り直した評価（ASR）。聞こえた文と誤読の箇所（正→聞） */
   heard?: string; misread?: string[];
+  /** 人が聞いて「これでよい」にした印（元の判定は prev_*） */
+  accepted?: { by: string; at: string; prev_status: string; prev_reason: string | null };
 }
 export interface LinesSummary {
   ok: number; review: number; skipped: number; pending: number; total: number; version?: number | null; at: string | null; complete: boolean;
@@ -187,6 +189,8 @@ export const castApi = {
   bulkStart: (project: string, action: BulkAction, ids: string[] | null = null) => post<BulkPlan>(`${base(project)}/lines/bulk`, { action, ids }),
   bulkCancel: (project: string) => post<{ stopped: number }>(`${base(project)}/lines/bulk/cancel`),
   importVoices: (project: string, ids: string[] | null, prefix: string) => post<VoiceImportResult>(`${base(project)}/voices/import`, { ids, prefix }),
+  linesAccept: (project: string, id: string, stem: string) => post(`${person(project, id)}/lines/${encodeURIComponent(stem)}/accept`),
+  linesAcceptUndo: (project: string, id: string, stem: string) => post(`${person(project, id)}/lines/${encodeURIComponent(stem)}/accept/undo`),
   linesCancel: (project: string, id: string) => post(`${person(project, id)}/lines/cancel`),
   reregister: (project: string, id: string) => post(`${person(project, id)}/voice/reregister`),
   summary: (project: string) => api<CastSummary>(`${base(project)}/summary`),
