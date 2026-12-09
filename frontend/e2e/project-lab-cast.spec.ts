@@ -372,6 +372,7 @@ for (const [width, height] of SIZES) {
       await page.emulateMedia({ colorScheme: scheme });
       await page.goto("/project-lab/demo/cast");
       await expect(world.people.length).toBeGreaterThan(0);
+      await expect(page.getByTestId("person-card").first()).toBeVisible();   // 読み込み中を撮らない（dev-check の画面レビューで 1 度落ちた）
       await shot(page, `list-${scheme}`, width);
       expect(await noOverflow(page)).toBe(0);
     }
