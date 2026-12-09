@@ -1,5 +1,10 @@
 # 実装状況
 
+
+## 2026-12-09 声と立ち絵: 取り込む JSON を一覧から選ぶ
+
+- 本番で、欄の初期値 `cast.json` と置いたファイルの名前が違い「ファイルが見つかりません」になった。`GET …/cast/import-candidates` がプロジェクト内の人物の台帳らしい JSON（`characters` か id つきの配列）を浅い順に返し、画面は選択肢で出す。パスの手入力は畳んだ。試験 `test_import_candidates_lists_cast_json_only`。
+- 「直したいこと」の性別・年齢の初期値を今の設定にした（台帳の値。空なら声の説明文の先頭「30歳前後の女性。」から読む）。違う所だけ直せばよい（利用者 12/09「現状の設定を初期値に」）。E2E `project-lab-cast.spec.ts` に初期値と取り込みの選択肢の確認を足した。
 ## 2026-12-09 Project Lab「声と立ち絵」（feat/project-cast-review）
 
 - Project Lab のプロジェクトに「声と立ち絵」（`/project-lab/<project>/cast[/<人物>]`）を足した。人物ごとに、声（SonicForge `sonic.voice.cast`: 候補 4 → 選ぶ → 台詞で試作 → 採用／別の候補／作り直す）と立ち絵（MediaForge `media.generate` の image.edit・reference で今の絵を参照し 4 案 → 選ぶ → 採用／別の案／作り直す）を画面のボタンだけで回す。新しい人物は 設定 → 顔の指示文 → image.generate 4 案 → 手元の VLM で声の説明文 → 声の流れ。

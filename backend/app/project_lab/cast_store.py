@@ -186,6 +186,50 @@ def import_cast(project: Path, relative: str) -> list[dict[str, Any]]:
     return people
 
 
+_SKIP_DIRS = {"node_modules", "__pycache__", "venv", "dist", "build"}
+
+
+def _looks_like_cast(raw: object) -> bool:
+    items = raw.get("characters") if isinstance(raw, dict) else raw
+    return (isinstance(items, list) and bool(items)
+            and all(isinstance(item, dict) and isinstance(item.get("id"), str) for item in items[:5]))
+
+
+def import_candidates(project: Path, *, max_depth: int = 3, max_files: int = 400, limit: int = 30) -> list[dict[str, Any]]:
+    """取り込みの欄で選べる、プロジェクト内の人物の台帳らしい JSON（隠しフォルダ・依存は見ない）。"""
+    found: list[dict[str, Any]] = []
+    scanned = 0
+    stack: list[tuple[Path, int]] = [(project, 0)]
+    while stack and scanned < max_files and len(found) < limit:
+        folder, depth = stack.pop()
+        try:
+            entries = sorted(folder.iterdir(), key=lambda e: e.name)
+        except OSError:
+            continue
+        for entry in entries:
+            if entry.name.startswith(".") or entry.is_symlink():
+                continue
+            if entry.is_dir():
+                if depth < max_depth and entry.name not in _SKIP_DIRS:
+                    stack.append((entry, depth + 1))
+                continue
+            if entry.suffix.lower() != ".json":
+                continue
+            scanned += 1
+            try:
+                if entry.stat().st_size > MAX_CAST_BYTES:
+                    continue
+                raw = json.loads(entry.read_text(encoding="utf-8"))
+            except (OSError, json.JSONDecodeError, UnicodeDecodeError):
+                continue
+            if _looks_like_cast(raw):
+                items = raw.get("characters") if isinstance(raw, dict) else raw
+                found.append({"path": relative_to_project(project, entry), "people": len(items)})
+            if scanned >= max_files or len(found) >= limit:
+                break
+    return sorted(found, key=lambda item: (item["path"].count("/"), item["path"]))
+
+
 def add_person(project: Path, raw: dict[str, Any]) -> dict[str, Any]:
     """「新しい人物」を台帳へ足す（id が既にあれば断る）。"""
     person = _clean_person(project, {**raw, "origin": "new"}, 0)

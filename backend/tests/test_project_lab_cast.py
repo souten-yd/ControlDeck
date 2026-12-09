@@ -408,3 +408,16 @@ def test_paths_never_leave_project(tmp_path):
     for bad in ("../x", "/abs", "a/../../x", "link/x.png", "a\\b", "~/x"):
         with pytest.raises(cast_store.CastError):
             cast_store.safe_relative(project, bad)
+
+
+def test_import_candidates_lists_cast_json_only(env):
+    """目的: 取り込みの欄でパスを手で打たずに選べる（本番で初期値 cast.json と置いた名前が違い「見つかりません」になった 12/09）。
+    根拠: 人物の台帳の形の JSON だけを浅い順に出し、隠しフォルダ・台帳でない JSON・symlink は出さない。"""
+    client, project, _ = env
+    (project / "cast.json").write_text(json.dumps([{"id": "q1", "name": "架空の丙"}], ensure_ascii=False), encoding="utf-8")
+    (project / "package.json").write_text(json.dumps({"name": "x"}), encoding="utf-8")
+    (project / ".controldeck" / "cast").mkdir(parents=True, exist_ok=True)
+    (project / ".controldeck" / "hidden.json").write_text(json.dumps({"characters": [{"id": "h"}]}), encoding="utf-8")
+    (project / "link.json").symlink_to(project / "cast.json")
+    items = client.get(BASE + "/import-candidates").json()["items"]
+    assert items == [{"path": "cast.json", "people": 1}, {"path": "art/cast-src.json", "people": 2}]

@@ -143,19 +143,31 @@ function PersonCard({ project, view, selected, onOpen }: { project: string; view
 }
 
 function ImportBox({ project, onDone, show }: { project: string; onDone: () => void; show: (m: string, kind?: "error") => void }) {
-  const [path, setPath] = useState("cast.json");
+  const [path, setPath] = useState("");
+  const candidates = useQuery({ queryKey: ["project-cast-import", project], queryFn: () => castApi.importCandidates(project) });
+  const items = candidates.data?.items ?? [];
+  const chosen = path || items[0]?.path || "";
   const mutation = useMutation({
-    mutationFn: () => castApi.importCast(project, path.trim()),
+    mutationFn: () => castApi.importCast(project, chosen.trim()),
     onSuccess: (r) => { show(`${r.imported} 人を取り込みました`); onDone(); },
     onError: (e) => show(e instanceof Error ? e.message : "取り込めません", "error"),
   });
   return (
     <More summary="人物を取り込む">
-      <label className="block text-xs text-zinc-500">プロジェクト内の JSON のパス（形は docs/project-lab-cast.md）
-        <input className={inputClass} value={path} onChange={(e) => setPath(e.target.value)} />
-      </label>
+      {items.length > 0 ? (
+        <label className="block text-xs text-zinc-500">プロジェクトの中で見つかった人物の一覧
+          <select className={inputClass} value={chosen} onChange={(e) => setPath(e.target.value)}>
+            {items.map((item) => <option key={item.path} value={item.path}>{item.path}（{item.people} 人）</option>)}
+          </select>
+        </label>
+      ) : (
+        <p className="text-xs text-zinc-500">{candidates.isLoading ? "プロジェクトの中を探しています…" : "人物の一覧（cast.json の形）が見つかりません。下の欄にパスを入れてください。"}</p>
+      )}
+      <More summary="パスを直接入れる（形は docs/project-lab-cast.md）">
+        <input className={inputClass} value={path} placeholder="art/cast.json" onChange={(e) => setPath(e.target.value)} />
+      </More>
       <p className="text-[11px] text-zinc-500">参照の声・立ち絵に実在の人の声や絵を使わないでください。</p>
-      <button type="button" className={secondaryButtonClass} disabled={mutation.isPending || !path.trim()} onClick={() => mutation.mutate()}>取り込む</button>
+      <button type="button" className={secondaryButtonClass} disabled={mutation.isPending || !chosen.trim()} onClick={() => mutation.mutate()}>取り込む</button>
     </More>
   );
 }
