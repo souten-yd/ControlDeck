@@ -499,6 +499,21 @@ async def lines_cancel(project_id: str, pid: str, request: Request,
                       lambda project: cast_flow.lines_cancel(project, project_id, pid))
 
 
+@router.post("/people/{pid}/lines/{stem}/accept")
+async def lines_accept(project_id: str, pid: str, stem: str, request: Request,
+                       user: User = Depends(_runner), db: Session = Depends(get_db)):
+    """要確認・読み飛ばしの行を、聞いて「これでよい」（合格）にする。元の判定は残る。"""
+    return await _act(project_id, pid, "lines_accept", request, db, user,
+                      lambda project: cast_flow.lines_accept(project, pid, stem))
+
+
+@router.post("/people/{pid}/lines/{stem}/accept/undo")
+async def lines_accept_undo(project_id: str, pid: str, stem: str, request: Request,
+                            user: User = Depends(_runner), db: Session = Depends(get_db)):
+    return await _act(project_id, pid, "lines_accept_undo", request, db, user,
+                      lambda project: cast_flow.lines_accept_undo(project, pid, stem))
+
+
 @router.post("/people/{pid}/voice/retrial")
 async def voice_retrial(project_id: str, pid: str, body: RetrialBody, request: Request,
                         user: User = Depends(_runner), db: Session = Depends(get_db)):

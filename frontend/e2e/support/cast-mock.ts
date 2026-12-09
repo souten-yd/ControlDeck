@@ -32,6 +32,7 @@ export const lineRows = [
   { id: "l1", stem: "l1", text: "状況を報告する。", status: "ok", cer: 0.02, added_ratio: 1, spoken_sec: 2, attempts: 1, reason: null, file: ".controldeck/cast/adopted/p4/lines/l1.wav" },
   { id: "l2", stem: "l2", text: "三番ゲート、閉鎖します。", status: "review", cer: 0.8, added_ratio: 1.3, spoken_sec: 4, attempts: 3, reason: "誤り率が高い", file: ".controldeck/cast/adopted/p4/lines/l2.wav", heard: "三番ゲート、平和します", misread: ["閉鎖→平和"] },
   { id: "m1", stem: "m1", text: "〈ここは危ない〉", kind: "monologue", status: "skipped", cer: null, added_ratio: null, spoken_sec: null, attempts: 0, reason: "独白・鳴き声のため外しました", file: "" },
+  { id: "l3", stem: "l3", text: "了解、以上。", status: "skipped", cer: null, added_ratio: null, spoken_sec: 1, attempts: 3, reason: "読みが安定せず読み飛ばしました", file: ".controldeck/cast/adopted/p4/lines/l3.wav" },
 ];
 export const linesSummary = (extra: J = {}) => ({ ok: 1, review: 1, skipped: 1, pending: 0, total: 3, version: 2, at: "2026-12-09T17:00:00+0900", complete: true, progress: null, job: null, error: null, ...extra });
 const preset = { id: "p4", name: "架空の通信士", version: 2, at: "2026-12-09T16:00:00+0900", voice_name: "demo-p4", voice_id: "v", sample: ".controldeck/cast/adopted/p4/s.wav", lines: [], previous: [], caption: "", ref_text: "", seed: 1, round: 1, candidate: 2, gender: "男", age: 43, readings: [], caption_source: {}, engine: {} };
@@ -48,13 +49,15 @@ export const summaryOf = (extra: J = {}, lines: J = {}): J => ({
 export interface World {
   people: J[]; summary: J; plan: J; calls: { method: string; path: string; body: unknown }[];
   onPost?: (path: string, body: any, world: World) => J | undefined; settings: J; presets: J[];
+  /** 台詞の報告の行。「これでよい」で書き換わる */
+  lineRows: J[];
 }
 export function newWorld(): World {
   return {
     people: [voiceSelect("p1", "架空の司令官"), person("p2", "架空の副官", { status: "working", flow: { voice: { stage: "design", job: { kind: "voice_design", state: "running" }, error: null, round: 1, notes: [], candidates: [], chosen: null, readings: [], variant: 0 } } }),
       person("p3", "架空の整備士", { person: { caption: "30歳前後の女性。平らな声。", gender: "", age: null } }),
       donePerson("p4", "架空の通信士"), donePerson("p5", "架空の斥候", { lines_stale: true, needs_lines: true, lines_summary: linesSummary({ version: 1, review: 0 }) })],
-    summary: summaryOf(), calls: [], settings: { llm_model: "", voice_prefix: "demo-irodori-", auto_lines_after_adopt: false }, presets: [],
+    lineRows: structuredClone(lineRows), summary: summaryOf(), calls: [], settings: { llm_model: "", voice_prefix: "demo-irodori-", auto_lines_after_adopt: false }, presets: [],
     plan: { action: "todo", people: [{ id: "p5", name: "架空の斥候", rows: 140, why: "stale" }, { id: "p3", name: "架空の整備士", rows: 120, why: "stale" }], excluded: [{ id: "p6", name: "架空の技師", reason: "採用した声も取り込んだ声もありません" }],
       rows: 260, seconds: 1300, seconds_per_line: 5, first_time: false },
   };
@@ -74,7 +77,7 @@ export async function mockCast(page: Page, world: World, project = "demo") {
       if (path === "/settings") return route.fulfill({ json: world.settings });
       if (path === "/import-candidates") return route.fulfill({ json: { items: [{ path: "cast.json", people: 3 }] } });
       let m = /^\/people\/([^/]+)\/lines$/.exec(path);
-      if (m) return route.fulfill({ json: { report: { version: 2, complete: true, rows: lineRows }, summary: linesSummary(), readings: [] } });
+      if (m) return route.fulfill({ json: { report: { version: 2, complete: true, rows: world.lineRows }, summary: linesSummary(), readings: [] } });
       m = /^\/people\/([^/]+)$/.exec(path);
       if (m) return route.fulfill({ json: find(m[1]) });
       if (path === "/presets/sonic-status") return route.fulfill({ json: { ok: true, status: {} } });
@@ -86,6 +89,15 @@ export async function mockCast(page: Page, world: World, project = "demo") {
     world.calls.push({ method, path, body });
     if (path === "/settings") { world.settings = { ...world.settings, ...(body as J) }; return route.fulfill({ json: world.settings }); }
     if (path === "/lines/bulk") return route.fulfill({ json: { ...world.plan, queued: [{ id: "p5", kind: "lines_rebuild" }] } });
+    const acc = /^\/people\/([^/]+)\/lines\/([^/]+)\/accept(\/undo)?$/.exec(path);
+    if (acc) {
+      const row = world.lineRows.find((r) => r.stem === acc[2]);
+      if (row && !acc[3]) { row.accepted = { by: "human", at: "2026-12-09T18:00:00+0900", prev_status: row.status, prev_reason: row.reason }; row.status = "ok"; row.reason = null; }
+      if (row && acc[3]) { row.status = row.accepted.prev_status; row.reason = row.accepted.prev_reason; delete row.accepted; }
+      const owner = find(acc[1]);   // 本物は報告の at が変わり、画面が行を取り直す
+      owner.lines_summary = { ...owner.lines_summary, at: `2026-12-09T18:00:${String(world.calls.length).padStart(2, "0")}+0900` };
+      return route.fulfill({ json: owner });
+    }
     if (path === "/lines/bulk/cancel") return route.fulfill({ json: { stopped: 1 } });
     if (path === "/voices/import") return route.fulfill({ json: { prefix: "demo-irodori-", imported: [], missing: [], ambiguous: [], has_preset: [] } });
     if (path === "/import") return route.fulfill({ json: { imported: 3 } });

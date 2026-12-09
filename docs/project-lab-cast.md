@@ -110,6 +110,7 @@
 - 採用の後の自動の積みは、設定 `auto_lines_after_adopt` が true のときだけ（既定は積まない）。人物の画面の「全台詞」の節のボタンでも積める（「全台詞を作り直す（人を選ばなければ、声を採用し直したのに台詞が前の声のままの人だけ。全員は「全員を選ぶ」で選んだときだけ）」）。順番待ちなら「取り消す」で外せる。動いていれば、いまの 20 行を終えたところで止まり、ここまでの結果は残る。GPU は 1 本の列のまま。
 - SonicForge `sonic.voice.cast` の stage synth は 1 回 20 行までなので、20 行ずつ回す（進み具合「台詞 40/120」を作業列と一覧のカードに出す）。
 - 判定は synth が返す ASR の関門（誤り率・付け足しの比・長さ）。通らなかった行は句読点だけ変えて読み直す（`punctuation_variant`。最初 + 2 回、合計 3 回まで）。それでも落ちた行（と ASR で確かめられなかった行）は「要確認」で残す。`kind` が monologue・cry の行と〈〉・記号の多い行は読ませず「外した行」として数える。
+- **「これでよい」**: 要確認と音のある読み飛ばしの行は、人物の画面の台詞の節で ▶ で聞いて「これでよい」で合格にできる（人が OK の印と「取り消す」つき）。元の判定は `accepted.prev_status`・`prev_reason` に残る。読み直せば新しい判定で置き換わる。
 - 保存: `adopted/<id>/lines/<台詞 id>.wav`（id はファイル名に使える形へ直す。試作の `line-N.wav` と混ざらない）と `adopted/<id>/lines-report.json`（`rows[]`: id・stem・text・kind・status（ok／review／skipped）・cer・added_ratio・spoken_sec・attempts・reason・file）。20 行ごとに書くので途中でも残る。要約は presets の `lines_report` にも入る。再採用では前の版の `lines/` と報告が `v<N>/` へ移る。
 - 1 行だけの読み直し（読みの辞書つき）は `POST …/lines/rebuild` の `{only:[台詞 id], readings:[辞書名]}`。前の試行の続きの句読点で読む。
 - ゲームの素材への書き出しはしない（別の段）。
@@ -143,6 +144,7 @@
 | GET `/presets/sonic-status` | 各プリセットの声が SonicForge に今あるか（present・missing・name_conflict） |
 | GET `/people/{id}/lines` | 全台詞の報告（行ごとの判定・ファイル）と要約 |
 | POST `/people/{id}/lines/rebuild`・`/lines/cancel` | 全台詞（または `only` の行）の読み直しを列へ／取り消す |
+| POST `/people/{id}/lines/{stem}/accept`・`/accept/undo` | 要確認・読み飛ばし（音のある行）を人が聞いて「これでよい」にする／取り消す。行を status ok にし `accepted: {by, at, prev_status, prev_reason}` を残す（元の判定は消さない）。音の無い行・作業中は断る。数（合格・要確認）は `report_counts` が status から数えるので、人物・一覧・summary・MCP が同じ数になる |
 | POST `/people/{id}/voice/reregister` | 保管した見本の音から声を登録し直す（作業列） |
 | GET `/summary` | 軽い要約（帯・大きなボタン用。読むだけ・130 人で約 17 ms・0.5 KB。`addons`・`lines.todo`・`lines.running` ほか） |
 | GET `/lines/overview` | 全員の台詞の一覧と合計 |

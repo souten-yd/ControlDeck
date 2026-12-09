@@ -6,6 +6,10 @@
 - 直し: `jobs.service._result_snapshot` は大きすぎる結果を読める印（truncated・bytes・preview）に置き換える。`_row_to_dict` は壊れた JSON でも一覧を落とさない。本番の壊れた 12 件は印に置き換え済み（元の値は控えを取った）。
 - 試験: `tests/test_jobs_result_snapshot.py`。
 
+## 2026-12-09 声と立ち絵: 要確認の台詞を「これでよい」にする（feat/cast-accept-line）
+
+- 要確認・読み飛ばし（音のある行）を人が聞いて合格にできる（`POST …/lines/{stem}/accept`・`/accept/undo`）。元の判定は `accepted` に残し、取り消せる。数は `report_counts` の 1 か所で、受け入れた行は ok と数える。人物の画面の台詞の節に ▶ と「これでよい」・「人が OK」の印・「取り消す」。試験: backend 1 件・E2E（project-lab-cast.spec.ts）。
+
 ## 2026-12-09 声と立ち絵: 作り直した立ち絵・声が古いまま表示される・長いだけの声の候補を落とさない（fix/cast-image-cache）
 
 - 不具合: 作り直しは同じ名前（`adopted/<id>/image.png`・`rounds/<id>/image-N/cand-K.png`）へ上書きし、画面の URL も同じだったため、ブラウザが古い絵を出し続けた（利用者の指摘）。
@@ -17,7 +21,7 @@
 - 設計書どおりに一覧・人物・Project Lab の帯を作り直した（`docs/project-lab-cast.md`）。大きなボタン 1 本（`bulk` の新しい action `todo`）・確認の 1 枚・人物の段と下の主ボタン・「その他」・SonicForge/MediaForge が使えないときの案内。
 - 声を採用しても全台詞の作り直しを既定では積まない（`auto_lines_after_adopt` 既定 false。司令塔の決定）。
 - API: `GET …/cast/summary`（軽い要約・読むだけ）、`bulk` の `todo`、人物の `lines_stale`・`needs_lines`・`lines_summary.version`、settings の `auto_lines_after_adopt`。
-- 未実装: 要確認の台詞の「これでよい」（次の PR）。
+- 要確認の台詞の「これでよい」は次の項で実装した。
 
 ## 2026-12-09 声と立ち絵: 立ち絵の作り直しを元の絵の縦横比で描く（fix/cast-image-aspect）
 

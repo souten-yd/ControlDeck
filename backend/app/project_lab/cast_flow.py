@@ -739,6 +739,52 @@ def lines_cancel(project: Path, project_id: str, pid: str) -> list[str]:
     return []
 
 
+def _find_row(report: dict[str, Any] | None, stem: str) -> dict[str, Any]:
+    row = next((r for r in (report or {}).get("rows") or [] if r.get("stem") == stem or r.get("id") == stem), None)
+    if row is None:
+        raise CastError("その台詞が見つかりません")
+    return row
+
+
+def _lines_idle(project: Path, pid: str) -> None:
+    with cast_store.mutate(project) as state:
+        if _flow(_person_state(state, pid), "lines").get("job"):
+            raise CastError("台詞の作業の途中です。終わってから押してください")
+
+
+def lines_accept(project: Path, pid: str, stem: str) -> dict[str, Any]:
+    """要確認・読み飛ばしの行を、人が聞いて「これでよい」にする。status を ok にし、元の判定は accepted に残す。
+    数（合格・要確認）は report_counts が status から数えるので、ここで別の数え方は持たない。"""
+    _lines_idle(project, pid)
+    report = cast_presets.load_report(project, pid)
+    row = _find_row(report, stem)
+    if row.get("accepted"):
+        return row
+    if row.get("status") not in ("review", "skipped"):
+        raise CastError("要確認か読み飛ばしの行だけ「これでよい」にできます")
+    if not row.get("file"):
+        raise CastError("音がありません。読み直してください")
+    row["accepted"] = {"by": "human", "at": now(), "prev_status": row["status"], "prev_reason": row.get("reason")}
+    row.update(status="ok", reason=None)
+    report["at"] = now()   # 画面の取り直しの鍵
+    cast_presets.save_report(project, pid, report)
+    return row
+
+
+def lines_accept_undo(project: Path, pid: str, stem: str) -> dict[str, Any]:
+    """「これでよい」を取り消し、元の status・reason に戻す。"""
+    _lines_idle(project, pid)
+    report = cast_presets.load_report(project, pid)
+    row = _find_row(report, stem)
+    acc = row.pop("accepted", None)
+    if not acc:
+        raise CastError("「これでよい」にした行ではありません")
+    row.update(status=acc.get("prev_status") or "review", reason=acc.get("prev_reason"))
+    report["at"] = now()
+    cast_presets.save_report(project, pid, report)
+    return row
+
+
 def image_pick(project: Path, pid: str, index: int) -> None:
     with cast_store.mutate(project) as state:
         _ps, fl = _flow_of(state, pid, "image")

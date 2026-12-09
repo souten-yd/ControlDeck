@@ -747,6 +747,48 @@ def test_import_existing_voices_as_version_zero_with_asr_report(env):
     assert (project / ".controldeck/cast/adopted/p1/v0/lines-report.json").is_file()
 
 
+def test_accept_review_line_counts_undo_and_refusals(env):
+    """目的: 要確認の行を人が聞いて「これでよい」にすると合格として数えられ（人物・一覧・合計が同じ数え方）、取り消すと元に戻る。
+    音の無い行・要確認でない行・作業中は断る。根拠: 利用者 12/09「要確認項目を OK にする方法がない」。"""
+    client, project, fake = env
+    _asr_cast(project)
+    _reimport(client)
+    fake.voices["voice:aaa"] = "pre-p1"
+    _post(client, "/voices/import", {"prefix": "pre-"})
+    path = project / ".controldeck/cast/adopted/p1/lines-report.json"
+    before = client.get(BASE + "/lines/overview").json()
+    assert (before["people"][0]["ok"], before["people"][0]["review"], before["total"]["review"]) == (2, 1, 1)
+    # 音の無い読み飛ばし・合格済み・存在しない行は断る
+    assert client.post(BASE + "/people/p1/lines/m1/accept", headers=CSRF_HEADERS).status_code == 422
+    assert client.post(BASE + "/people/p1/lines/l1/accept", headers=CSRF_HEADERS).status_code == 422
+    assert client.post(BASE + "/people/p1/lines/zz/accept", headers=CSRF_HEADERS).status_code == 422
+    assert client.post(BASE + "/people/p1/lines/l2/accept/undo", headers=CSRF_HEADERS).status_code == 422   # まだ受け入れていない
+    _post(client, "/people/p1/lines/l2/accept")
+    saved = {r["id"]: r for r in json.loads(path.read_text(encoding="utf-8"))["rows"]}
+    row = saved["l2"]
+    assert row["status"] == "ok" and row["accepted"]["by"] == "human" and row["accepted"]["prev_status"] == "review"
+    prev_reason = row["accepted"]["prev_reason"]
+    assert prev_reason and row["misread"] == ["閉鎖→平和"]   # 元の判定は消さない
+    after = client.get(BASE + "/lines/overview").json()
+    assert (after["people"][0]["ok"], after["people"][0]["review"], after["total"]["review"]) == (3, 0, 0)
+    summary = _person(client)["lines_summary"]
+    assert (summary["ok"], summary["review"]) == (3, 0)
+    # 取り消すと元の判定へ戻る
+    _post(client, "/people/p1/lines/l2/accept/undo")
+    back = {r["id"]: r for r in json.loads(path.read_text(encoding="utf-8"))["rows"]}["l2"]
+    assert back["status"] == "review" and "accepted" not in back and back["reason"] == prev_reason
+    assert client.get(BASE + "/lines/overview").json()["people"][0]["review"] == 1
+    # 作業中は断る（途中の報告を上書きしない）
+    _post(client, "/people/p1/lines/rebuild", {})
+    assert client.post(BASE + "/people/p1/lines/l2/accept", headers=CSRF_HEADERS).status_code in (409, 422)
+    # 権限: 未ログインは通らない
+    from fastapi.testclient import TestClient
+    from app.main import app
+
+    with TestClient(app) as anonymous:
+        assert anonymous.post(BASE + "/people/p1/lines/l2/accept", headers=CSRF_HEADERS).status_code in (401, 403)
+
+
 def test_bulk_reread_review_rebuild_and_cancel(env):
     """目的: まとめての操作は人ごとに列へ積み、見積り（人数・行数・時間）を先に出す。要確認だけ読み直す・全台詞を作り直す・取り消す。
     根拠: 利用者 12/09。GPU は 1 本の列のまま。"""

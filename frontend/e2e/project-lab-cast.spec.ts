@@ -281,9 +281,24 @@ for (const [width, height] of SIZES) {
     await page.goto("/project-lab/demo/cast/p4");
     await expect(page.getByTestId("lines-fold")).toHaveAttribute("open", "");
     await expect(page.getByTestId("line-heard")).toContainText("平和します");
-    await page.getByRole("button", { name: "読み直す" }).click();
+    await page.getByRole("button", { name: "読み直す" }).first().click();
     await expect.poll(() => world.calls.find((c) => c.path === "/people/p4/lines/rebuild")?.body).toEqual({ only: ["l2"], readings: [] });
     await shot(page, "person-lines", width);
+    // 「これでよい」: 要確認の行と音のある読み飛ばしの行に出る。押すと合格になり「人が OK」と「取り消す」が出る
+    await expect(page.getByTestId("line-accept")).toHaveCount(2);
+    const accept = page.getByTestId("line-row").filter({ hasText: "三番ゲート" }).getByTestId("line-accept");
+    expect((await accept.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+    await accept.click();
+    await expect.poll(() => world.calls.some((c) => c.path === "/people/p4/lines/l2/accept")).toBe(true);
+    await expect(page.getByTestId("line-accepted")).toContainText("人が OK");
+    await expect(page.getByTestId("line-accept")).toHaveCount(1);
+    expect(await noOverflow(page)).toBe(0);
+    await page.getByTestId("line-accepted").scrollIntoViewIfNeeded();
+    await shot(page, "person-lines-accepted", width);
+    await page.getByRole("button", { name: "取り消す" }).click();
+    await expect.poll(() => world.calls.some((c) => c.path === "/people/p4/lines/l2/accept/undo")).toBe(true);
+    await expect(page.getByTestId("line-accepted")).toHaveCount(0);
+    await expect(page.getByTestId("line-accept")).toHaveCount(2);
     // 台詞が古いと黄色の 1 行
     await page.goto("/project-lab/demo/cast/p5");
     await page.getByTestId("lines-fold").locator("summary").first().click();
