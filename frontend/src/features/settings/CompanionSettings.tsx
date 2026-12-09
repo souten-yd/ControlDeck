@@ -271,7 +271,7 @@ function AppRegistry({ apps }: { apps: WatchApp[] }) {
       <ul className="mt-2 space-y-1">
         {apps.filter((a) => a.removable).map((a) => (
           <li key={a.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs" data-registered-app={a.id}>
-            <span className="min-w-0 flex-1 basis-40 break-all text-zinc-500">{a.repo}{a.checked_at ? `・確かめた ${new Date(a.checked_at).toLocaleString()}` : ""}</span>
+            <span className="min-w-0 flex-1 basis-40 break-all text-zinc-500">{a.repo}{a.checked_at ? `・確かめた ${new Date(a.checked_at).toLocaleString("ja-JP", { dateStyle: "short", timeStyle: "short" })}` : ""}</span>
             {a.error && <span className="basis-full text-red-600" data-app-error>{a.error}</span>}
             {expert && <span className="basis-full text-zinc-500 break-all">置き場 {a.sd_root}{a.sd_last?.length ? `・最後 ${a.sd_last.join(", ")}` : ""}{a.latest_release ? `・最新 Release ${a.latest_release}` : ""}</span>}
             <button type="button" onClick={() => { if (window.confirm(`「${a.name}」を目録から外しますか${purge ? "（置き場も消します）" : ""}？`)) remove.mutate(a.id); }}
