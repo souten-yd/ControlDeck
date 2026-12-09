@@ -36,8 +36,8 @@ export const lineRows = [
 export const linesSummary = (extra: J = {}) => ({ ok: 1, review: 1, skipped: 1, pending: 0, total: 3, version: 2, at: "2026-12-09T17:00:00+0900", complete: true, progress: null, job: null, error: null, ...extra });
 const preset = { id: "p4", name: "架空の通信士", version: 2, at: "2026-12-09T16:00:00+0900", voice_name: "demo-p4", voice_id: "v", sample: ".controldeck/cast/adopted/p4/s.wav", lines: [], previous: [], caption: "", ref_text: "", seed: 1, round: 1, candidate: 2, gender: "男", age: 43, readings: [], caption_source: {}, engine: {} };
 export const donePerson = (id: string, name: string, extra: J = {}) => person(id, name, {
-  status: "done", request: locked(), result: { done: true }, lines_summary: linesSummary(), preset: { ...preset, id },
-  current: { voice: { voice_name: `demo-${id}`, voice_id: "v", sample: preset.sample, lines: [], at: preset.at, version: 2 } }, ...extra });
+  status: "done", request: locked(), result: { done: true }, lines_summary: linesSummary(), preset: { ...preset, id, sample: `.controldeck/cast/adopted/${id}/s.wav` },
+  current: { voice: { voice_name: `demo-${id}`, voice_id: "v", sample: `.controldeck/cast/adopted/${id}/s.wav`, lines: [], at: preset.at, version: 2 } }, ...extra });
 
 export const summaryOf = (extra: J = {}, lines: J = {}): J => ({
   project_name: "架空の砦", addons: { sonic: { ok: true, state: "ok" }, media: { ok: true, state: "ok" } },

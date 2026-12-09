@@ -84,8 +84,8 @@ export default function CastPage() {
               <p className="text-base font-semibold">まだ人物がいません</p>
               {canRun ? (
                 <>
-                  <ImportBox project={project} show={show} onDone={changed} />
-                  <NewPersonBox project={project} show={show} onCreated={(id) => { changed(); open(id); }} />
+                  <section className="space-y-2"><h2 className="text-sm font-semibold">人物を取り込む</h2><ImportBox project={project} show={show} onDone={changed} /></section>
+                  <section className="space-y-2"><h2 className="text-sm font-semibold">新しい人物を作る</h2><NewPersonBox project={project} show={show} onCreated={(id) => { changed(); open(id); }} /></section>
                 </>
               ) : <p className="text-sm text-zinc-500">実行の権限がありません。</p>}
             </div>
