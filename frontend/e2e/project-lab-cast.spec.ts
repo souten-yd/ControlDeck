@@ -17,7 +17,7 @@ const voiceReview = person("p1", "架空の司令官", {
     caption_used: "43歳の男性。低い声。", caption_by: { by: "llm", model: "local-llm" },
     candidates: [1, 2, 3, 4].map((i) => ({ index: i, seed: i, status: "ok", sec: 6, f0: 120, violations: i === 3 ? ["性別の高さ"] : [], cer: 0.05 * i, asset_id: `asset:${i}`, file: `.controldeck/cast/rounds/p1/voice-1/cand-${i}.wav`, star: false })) } },
 });
-const idleZero = person("p3", "架空の整備士", { person: { ...person("p3", "架空の整備士", {}).person, gender: "", age: null, caption: "30歳前後の女性。平らな声。" } });
+const idleZero = person("p3", "架空の整備士", { person: { ...person("p3", "架空の整備士", {}).person, gender: "", age: null, caption: "30歳前後の女性。平らな声。", look: "短い黒髪・義体の右腕", speech_style: "報告調" } });
 const overview = {
   people: [voiceReview, person("p2", "架空の副官", { status: "working", flow: {} }), idleZero],
   counts: { review: 1, working: 1, idle: 1 }, review_count: 1,
@@ -52,6 +52,10 @@ for (const [width, height] of [[320, 700], [1280, 900]] as const) {
 
     // 直す欄の初期値は今の設定（台帳に無ければ声の説明文の先頭から読む）。
     await page.goto("/project-lab/demo/cast/p3");
+    await expect(page.getByRole("heading", { name: "キャラの設定" })).toBeVisible();
+    await expect(page.locator("input[inputmode=numeric]")).toHaveCount(0);   // 直す方を選ぶまで欄は出さない
+    await page.getByRole("radio", { name: "声" }).click();
+    await expect(page.getByText("立ち絵の指示文を自分で書く")).toHaveCount(0);  // 声だけなら立ち絵の欄は出さない
     await expect(page.getByRole("combobox").filter({ has: page.locator("option[value='女']") }).first()).toHaveValue("女");
     await expect(page.locator("input[inputmode=numeric]")).toHaveValue("30");
     await page.screenshot({ path: `test-results/project-lab-cast-request-${width}.png`, fullPage: true });
