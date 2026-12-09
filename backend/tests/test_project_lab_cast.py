@@ -182,6 +182,9 @@ def test_unauthenticated_and_file_endpoint(env):
     client, project, _ = env
     r = client.get(f"{BASE}/file", params={"path": "art/a.png"})
     assert r.status_code == 200 and r.headers["content-type"] == "image/png"
+    # 作り直しは同じ名前へ上書きするので、毎回 ETag で確かめさせる（古い立ち絵が出た・2026-12-09）。画面が付ける v は受け流す
+    assert r.headers["cache-control"] == "private, no-cache" and r.headers.get("etag")
+    assert client.get(f"{BASE}/file", params={"path": "art/a.png", "v": "2026-12-09T21:29:28+0900"}).status_code == 200
     assert client.get(f"{BASE}/file", params={"path": "../x.png"}).status_code == 404
     assert client.get(f"{BASE}/file", params={"path": "art/lines.json"}).status_code == 404   # 媒体だけ
     from fastapi.testclient import TestClient

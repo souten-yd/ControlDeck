@@ -36,7 +36,7 @@ export function VoiceHear({ project, view }: StepCtx) {
   if (!sample && lines.length === 0) return <p className="text-sm text-zinc-500">まだ声がありません。「声を直す」から作ります。</p>;
   return (
     <div className="space-y-2">
-      {sample && <div className="flex items-center gap-2"><PlayButton src={castApi.fileUrl(project, sample)} label="今の声を聞く" /><span className="text-sm">今の声（見本）</span></div>}
+      {sample && <div className="flex items-center gap-2"><PlayButton src={castApi.fileUrl(project, sample, view.current.voice?.at)} label="今の声を聞く" /><span className="text-sm">今の声（見本）</span></div>}
       {lines.map((l) => (
         <div key={l.file} className="flex items-center gap-2"><PlayButton src={castApi.fileUrl(project, l.file)} label="台詞を聞く" /><p className="min-w-0 text-sm text-zinc-700 dark:text-zinc-200">{l.text}</p></div>
       ))}
@@ -115,7 +115,7 @@ export function VoiceCandidates({ project, view, busy, expert, run, picked, onPi
           const on = picked === c.index;
           return (
             <li key={c.index} className={`flex items-center gap-1 rounded-xl border p-1 ${on ? "border-accent-600 bg-accent-50 dark:bg-accent-500/10" : "border-zinc-200 dark:border-zinc-800"} ${rejected ? "opacity-60" : ""}`}>
-              {c.file ? <PlayButton src={castApi.fileUrl(project, c.file)} label={`候補 ${c.index} を聞く`} /> : <span className="h-11 w-11 shrink-0" />}
+              {c.file ? <PlayButton src={castApi.fileUrl(project, c.file, c.asset_id)} label={`候補 ${c.index} を聞く`} /> : <span className="h-11 w-11 shrink-0" />}
               <button type="button" role="radio" aria-checked={on} disabled={!c.file} onClick={() => onPick(c.index)}
                 className="flex min-h-11 min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-0.5 px-1 text-left text-sm">
                 <strong>候補 {c.index}</strong>

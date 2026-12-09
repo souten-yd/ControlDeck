@@ -44,7 +44,7 @@ export function PersonCard({ project, view, selected, onOpen }: { project: strin
     <li data-testid="person-card" data-row={st.row} className={`flex items-center gap-1 rounded-2xl border p-2 ${border} ${selected ? "bg-zinc-50 dark:bg-zinc-800/40" : ""}`}>
       <button type="button" onClick={onOpen} className="flex min-h-[56px] min-w-0 flex-1 items-center gap-3 text-left" aria-label={`${p.name} を開く`}>
         {view.display_image
-          ? <img src={castApi.fileUrl(project, view.display_image)} alt="" loading="lazy" className="h-14 w-14 shrink-0 rounded-xl bg-zinc-100 object-cover dark:bg-zinc-800" />
+          ? <img src={castApi.fileUrl(project, view.display_image, view.current.image?.at)} alt="" loading="lazy" className="h-14 w-14 shrink-0 rounded-xl bg-zinc-100 object-cover dark:bg-zinc-800" />
           : <span className="grid h-14 w-14 shrink-0 place-items-center rounded-xl bg-zinc-100 text-[11px] text-zinc-400 dark:bg-zinc-800">絵なし</span>}
         <span className="min-w-0 flex-1">
           <span className="block truncate text-sm font-semibold">{p.name}</span>
@@ -56,7 +56,7 @@ export function PersonCard({ project, view, selected, onOpen }: { project: strin
           </span>
         </span>
       </button>
-      {sample && <PlayButton src={castApi.fileUrl(project, sample)} label={`${p.name} の今の声を聞く`} />}
+      {sample && <PlayButton src={castApi.fileUrl(project, sample, view.current.voice?.at)} label={`${p.name} の今の声を聞く`} />}
     </li>
   );
 }

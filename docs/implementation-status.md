@@ -1,5 +1,10 @@
 # 実装状況
 
+## 2026-12-09 声と立ち絵: 作り直した立ち絵・声が古いまま表示される（fix/cast-image-cache）
+
+- 不具合: 作り直しは同じ名前（`adopted/<id>/image.png`・`rounds/<id>/image-N/cand-K.png`）へ上書きし、画面の URL も同じだったため、ブラウザが古い絵を出し続けた（利用者の指摘）。
+- 直し: `castApi.fileUrl(project, path, v)` に版（採用の時刻 `current.*.at`・候補の `asset_id`）を付ける。`/cast/file` は `Cache-Control: private, no-cache`（ETag で毎回確かめる・304 なら中身は送らない）。
+
 ## 2026-12-09 声と立ち絵の画面の作り直し（feat/cast-ux-redesign）
 
 - 設計書どおりに一覧・人物・Project Lab の帯を作り直した（`docs/project-lab-cast.md`）。大きなボタン 1 本（`bulk` の新しい action `todo`）・確認の 1 枚・人物の段と下の主ボタン・「その他」・SonicForge/MediaForge が使えないときの案内。

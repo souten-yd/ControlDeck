@@ -171,7 +171,9 @@ const put = <T = CastPersonView>(path: string, json: unknown) => api<T>(path, { 
 export const castApi = {
   overview: (project: string) => api<CastOverview>(base(project)),
   person: (project: string, id: string) => api<CastPersonView>(person(project, id)),
-  fileUrl: (project: string, path: string) => `/api/v1${base(project)}/file?path=${encodeURIComponent(path)}`,
+  // 作り直しは同じ名前のファイルへ上書きするので、v（採用の時刻・asset_id など）を付けて古い絵・音を出さない（2026-12-09）
+  fileUrl: (project: string, path: string, v?: string | number | null) =>
+    `/api/v1${base(project)}/file?path=${encodeURIComponent(path)}${v ? `&v=${encodeURIComponent(String(v))}` : ""}`,
   importCandidates: (project: string) => api<{ items: { path: string; people: number }[] }>(`${base(project)}/import-candidates`),
   importCast: (project: string, path: string) => post<{ imported: number }>(`${base(project)}/import`, { path }),
   newPerson: (project: string, body: NewPersonInput) => post<CastPerson>(`${base(project)}/people`, body),
