@@ -131,6 +131,13 @@ def register_direct(db: Session, user: User, name: str, firmware: str, request: 
     return key, device
 
 
+def active_names(db: Session, user: User, exclude_id: str | None = None) -> list[str]:
+    """その利用者の使える機器（取り消し済み・期限切れを除く）の名前。exclude_id の機器は数えない。"""
+    rows = db.execute(select(CompanionDevice).where(
+        CompanionDevice.user_id == user.id, CompanionDevice.revoked_at.is_(None))).scalars().all()
+    return [d.name for d in rows if d.id != exclude_id and _aware(d.expires_at) > _now()]
+
+
 def _new_device(db: Session, user: User, name: str, firmware: str, request: Request | None) -> tuple[str, CompanionDevice]:
     key = KEY_PREFIX + secrets.token_urlsafe(32)
     now = _now()

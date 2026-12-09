@@ -287,8 +287,38 @@ def _launcher(ser: Serial) -> str:
     return ser.command("ver", "launcher ", 3.0)
 
 
-def provision(port: str, name: str, key: str) -> dict:
-    """預かった Wi-Fi・住所と鍵を書き込み、機器から Wi-Fi と ControlDeck に届くかを試す。"""
+_BOARD_NAMES = {"stopwatch": "StopWatch", "cores3": "CoreS3"}
+_UNKNOWN_BOARD_NAME = "M5"
+
+
+def parse_board(reply: str) -> str:
+    """`selfupdate status` の返事（`launcher 0.5.0 board=cores3 mark=...`）から機種を読む。読めなければ空（古いランチャー）。"""
+    for token in reply.split():
+        if token.startswith("board="):
+            return token[len("board="):].strip().lower()
+    return ""
+
+
+def auto_name(board: str, taken: list[str] | tuple[str, ...] | set[str]) -> str:
+    """機器の名前を機種から決める（利用者が名前を入れなかったとき）。
+    stopwatch → StopWatch・cores3 → CoreS3・不明 → M5。taken（その利用者の使える機器の名前）に同じ名前があれば " 2"・" 3" … を足す。"""
+    base = _BOARD_NAMES.get(board, _UNKNOWN_BOARD_NAME)
+    used = {t.strip().casefold() for t in taken}
+    name, n = base, 1
+    while name.casefold() in used:
+        n += 1
+        name = f"{base} {n}"
+    return name
+
+
+def _board(ser: Serial) -> str:
+    """ランチャー 0.4.1 以上は `selfupdate status` に board= を載せる。答えない・載せない（古い）なら空。"""
+    return parse_board(ser.command("selfupdate status", "launcher ", 1.5))
+
+
+def provision(port: str, name: str | None, key: str, taken: list[str] | None = None) -> dict:
+    """預かった Wi-Fi・住所と鍵を書き込み、機器から Wi-Fi と ControlDeck に届くかを試す。
+    name が空（None）なら機種から自動で決める（taken は使える機器の名前。決めた名前は返事の name）。"""
     ssid, password, url = _wifi_secret()
     if not ssid or not url:
         raise HTTPException(status_code=409, detail="先に家の Wi-Fi と ControlDeck の住所を保存してください")
@@ -300,17 +330,20 @@ def provision(port: str, name: str, key: str) -> dict:
     if not _busy.acquire(blocking=False):
         raise HTTPException(status_code=409, detail="ほかの機器へ書き込み中です。終わってから押してください")
     try:
-        return {**_provision(port, name, key, ssid, password, url, _wifi_secondary()), "serial": found[port].serial}
+        return {**_provision(port, name, key, ssid, password, url, _wifi_secondary(), taken or []), "serial": found[port].serial}
     finally:
         _busy.release()
 
 
-def _provision(port: str, name: str, key: str, ssid: str, password: str, url: str, secondary: dict | None = None) -> dict:
+def _provision(port: str, name: str | None, key: str, ssid: str, password: str, url: str, secondary: dict | None = None,
+               taken: list[str] | None = None) -> dict:
     ser = Serial(port)
     try:
         ver = _launcher(ser)
         if not ver:
             raise HTTPException(status_code=422, detail="ランチャーが応答しません（ランチャーの入った M5 の機器だけに書き込めます）")
+        if not name:
+            name = auto_name(_board(ser), taken or [])
         body = json.dumps({"ssid": ssid, "pass": password, "url": url, "key": key, "name": name, **(secondary or {})},
                           ensure_ascii=False)
         saved = ser.command("prov " + body, "{", 5.0)
@@ -327,7 +360,7 @@ def _provision(port: str, name: str, key: str, ssid: str, password: str, url: st
             test_json = {"ok": 0, "stage": "timeout"}
     finally:
         ser.close()
-    out = {"launcher": ver.split()[1] if len(ver.split()) > 1 else "", "saved": saved_json, "test": test_json,
+    out = {"name": name, "launcher": ver.split()[1] if len(ver.split()) > 1 else "", "saved": saved_json, "test": test_json,
            "message": _explain(test_json)}
     # 古いランチャーは返事に ssid2 を入れない＝予備に未対応（登録そのものは失敗にしない）。予備を送ったときだけ言う。
     if secondary and secondary.get("ssid2"):
