@@ -1,166 +1,380 @@
-// 目的: Project Lab「声と立ち絵」の画面が、一覧（状態の印・確認待ちの件数・作業列）と人物の画面（その段で押すボタン）を出し、320・1280 で横にはみ出さない。
-// 根拠: 2026-12-09 利用者の依頼（声と立ち絵の見直しを画面のボタンだけで回す）。API は模擬する（本物の SonicForge・MediaForge は使わない）。
-import { expect, test } from "@playwright/test";
+// 目的: Project Lab「声と立ち絵」の画面（帯からの入口と行き来・一覧の大きなボタン 1 本とカード・確認の 1 枚・人物の段と下の主ボタン・その他・
+//       SonicForge が使えないときの案内）が、設計（2026-12-09）どおりに出て、320・1280 で横にはみ出さず、押す物が 44px 以上である。
+// 根拠: 2026-12-09 利用者「Project Lab から戻ってこれない」「1 人ずつ直してから、まとめて台詞を作る」。API は模擬する（SonicForge・MediaForge・実データは使わない）。
+import { expect, test, type Page } from "@playwright/test";
 import { establishSession, hasSession } from "./support/session";
+import { PNG, WAV, donePerson, imageSelect, linesSummary, mockCast, newWorld, noOverflow, person, summaryOf, voiceSelect, voiceTrial, type World } from "./support/cast-mock";
 
-const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==", "base64");
-const person = (id: string, name: string, extra: Record<string, unknown>) => ({
-  person: { id, name, group: "第一班", role: "司令官", profile: "", look: "", personality: "", speech_style: "", caption: "43歳の男性。低い声。",
-    ref_text: "灰の傭兵団の代表だ。受け入れろとは言わない。", gender: "男", age: 43, image: "art/a.png", lines: "", voice_audio: "", origin: "existing" },
-  status: "idle", has_error: false, request: null, flow: {}, current: {}, result: null, history: [], lines: [], warnings: [], all_rejected: false,
-  display_image: "art/a.png", display_voice: "", ...extra,
-});
-const voiceReview = person("p1", "架空の司令官", {
-  status: "review",
-  request: { rid: "p1-1", at: "2026-12-09T12:00:00+0900", fix: "voice", gender: "男", age: 43, note: "もう少し低めで", image_prompt: "", locked: true },
-  flow: { voice: { stage: "select", job: null, error: null, round: 1, notes: [], chosen: null, recommended: 2, readings: [], variant: 0,
-    caption_used: "43歳の男性。低い声。", caption_by: { by: "llm", model: "local-llm" },
-    candidates: [1, 2, 3, 4].map((i) => ({ index: i, seed: i, status: "ok", sec: 6, f0: 120, violations: i === 3 ? ["性別の高さ"] : [], cer: 0.05 * i, asset_id: `asset:${i}`, file: `.controldeck/cast/rounds/p1/voice-1/cand-${i}.wav`, star: false })) } },
-});
-const prevVer = { version: 1, at: "2026-12-08T10:00:00+0900", voice_name: "demo-p1", voice_id: "voice:old", caption: "43歳の男性。", ref_text: "x", seed: 11, round: 1,
-  sample: ".controldeck/cast/adopted/p1/v1/voice-sample.wav", lines: [] };
-const presetP1 = { ...prevVer, id: "p1", name: "架空の司令官", version: 2, at: "2026-12-09T16:00:00+0900", voice_id: "voice:new", seed: 12, candidate: 2, gender: "男", age: 43, readings: [],
-  caption_source: { by: "llm", model: "local-llm" }, engine: {}, sample: ".controldeck/cast/adopted/p1/voice-sample.wav", previous: [prevVer] };
-const presetP2 = { ...presetP1, id: "p2", name: "架空の副官", voice_name: "demo-p2", version: 1, previous: [] };
-const idleZero = person("p3", "架空の整備士", { person: { ...person("p3", "架空の整備士", {}).person, gender: "", age: null, caption: "30歳前後の女性。平らな声。", look: "短い黒髪・義体の右腕", speech_style: "報告調" } });
-const linesRows = [
-  { id: "l1", stem: "l1", text: "状況を報告する。", status: "ok", cer: 0.02, added_ratio: 1, spoken_sec: 2, attempts: 1, reason: null, file: ".controldeck/cast/adopted/p4/lines/l1.wav" },
-  { id: "l2", stem: "l2", text: "三番ゲート、閉鎖します。", status: "review", cer: 0.8, added_ratio: 1.3, spoken_sec: 4, attempts: 3, reason: "誤り率が高い", file: ".controldeck/cast/adopted/p4/lines/l2.wav" },
-  { id: "l3", stem: "l3", text: "了解。", status: "ok", cer: 0, added_ratio: 1, spoken_sec: 1, attempts: 1, reason: null, file: ".controldeck/cast/adopted/p4/lines/l3.wav" },
-  { id: "m1", stem: "m1", text: "〈ここは危ない〉", kind: "monologue", status: "skipped", cer: null, added_ratio: null, spoken_sec: null, attempts: 0, reason: "独白・鳴き声の印が付いているため外しました", file: "" },
-];
-const linesSummary = { ok: 2, review: 1, skipped: 1, pending: 0, total: 4, at: "2026-12-09T17:00:00+0900", complete: true, progress: { done: 3, total: 3 }, job: null, error: null };
-const adoptedP4 = person("p4", "架空の通信士", {
-  lines_summary: linesSummary,
-  status: "done", current: { voice: { voice_name: "demo-p4", voice_id: "voice:new", sample: presetP1.sample, lines: [], at: presetP1.at, version: 2 } },
-  preset: { ...presetP1, id: "p4", voice_name: "demo-p4" },
-});
-const overview = {
-  people: [voiceReview, person("p2", "架空の副官", { status: "working", flow: {} }), idleZero, adoptedP4],
-  counts: { review: 1, working: 1, idle: 1, done: 1 }, review_count: 1, presets: [presetP1, presetP2],
-  queue: { pending: [], current: { project: "demo", id: "p2", kind: "image_generate", started_at: "x", step: "立ち絵の案 2/4 を作っています" }, waiting: 0 },
-  gpu: { vram_used_bytes: 1e9, vram_total_bytes: 32e9, utilization_percent: 3, free_bytes: 31e9 },
-};
+const SIZES = [[320, 700], [1280, 900]] as const;
 
-const allLines = {
-  people: [
-    { id: "p4", name: "架空の通信士", ok: 40, review: 5, skipped: 2, pending: 0, total: 47, has_voice: true, version: 2, imported_voice: false, evaluated_at: "2026-12-09T17:00:00+0900", has_report: true, job: null, progress: null, error: null },
-    { id: "p5", name: "架空の斥候", ok: 18, review: 0, skipped: 1, pending: 3, total: 22, has_voice: true, version: 0, imported_voice: true, evaluated_at: "2026-12-09T17:00:00+0900", has_report: true, job: { kind: "lines_rebuild", state: "running" }, progress: { done: 8, total: 20 }, error: null },
-    { id: "p6", name: "架空の技師", ok: 0, review: 0, skipped: 0, pending: 12, total: 12, has_voice: false, version: null, imported_voice: false, evaluated_at: null, has_report: false, job: null, progress: null, error: null },
-  ],
-  total: { ok: 58, review: 5, skipped: 3, pending: 15, total: 81, people: 3, with_voice: 2, with_review: 1, working: 1 },
-  voice_prefix: "demo-irodori-",
-};
-const bulkPlan = { action: "review", people: [{ id: "p4", name: "架空の通信士", rows: 5 }], excluded: [{ id: "p6", name: "架空の技師", reason: "採用した声も取り込んだ声もありません" }],
-  rows: 5, seconds: 25, seconds_per_line: 5 };
+async function setup(page: Page, context: Parameters<typeof establishSession>[1], width: number, height: number, world: World = newWorld()) {
+  test.skip(!hasSession(), "E2E credentials required");
+  await page.setViewportSize({ width, height });
+  await establishSession(page, context);
+  await page.addInitScript(() => {
+    const w = window as unknown as { __plays: string[]; __pauses: number };
+    w.__plays = []; w.__pauses = 0;
+    HTMLMediaElement.prototype.play = function play() { w.__plays.push(this.src); return Promise.resolve(); };
+    HTMLMediaElement.prototype.pause = function pause() { w.__pauses += 1; };
+  });
+  await mockCast(page, world);
+  return world;
+}
+const shot = (page: Page, name: string, width: number) => page.screenshot({ path: `test-results/project-lab-cast-${name}-${width}.png` });
+const plays = (page: Page) => page.evaluate(() => (window as unknown as { __plays: string[] }).__plays);
 
-for (const [width, height] of [[320, 700], [1280, 900]] as const) {
-  test(`声と立ち絵: 一覧と人物の画面（${width}px）`, async ({ page, context }) => {
-    test.skip(!hasSession(), "E2E credentials required");
-    await page.setViewportSize({ width, height });
-    await establishSession(page, context);
-    await page.route(/\/api\/v1\/project-lab\/projects\/demo\/cast\/file/, (route) => route.fulfill({ body: PNG, contentType: "image/png" }));
-    let reregistered = 0;
-    await page.route(/\/api\/v1\/project-lab\/projects\/demo\/cast\/presets\/sonic-status$/, (route) =>
-      route.fulfill({ json: { ok: true, status: { p1: "present", p2: "missing" } } }));
-    await page.route(/\/api\/v1\/project-lab\/projects\/demo\/cast\/people\/p2\/voice\/reregister$/, (route) => { reregistered += 1; return route.fulfill({ json: overview.people[1] }); });
-    await page.route(/\/api\/v1\/project-lab\/projects\/demo\/cast\/settings$/, (route) => route.fulfill({ json: { llm_model: "" } }));
-    await page.route(/\/api\/v1\/project-lab\/projects\/demo\/cast\/people\/p1$/, (route) => route.fulfill({ json: voiceReview }));
-    await page.route(/\/api\/v1\/project-lab\/projects\/demo\/cast\/import-candidates$/, (route) => route.fulfill({ json: { items: [{ path: "cast.json", people: 3 }] } }));
-    let rereads: unknown[] = [];
-    await page.route(/\/api\/v1\/project-lab\/projects\/demo\/cast\/people\/p4\/lines$/, (route) =>
-      route.fulfill({ json: { report: { version: 2, complete: true, rows: linesRows }, summary: linesSummary, readings: [] } }));
-    await page.route(/\/api\/v1\/project-lab\/projects\/demo\/cast\/people\/p4\/lines\/rebuild$/, (route) => { rereads.push(route.request().postDataJSON()); return route.fulfill({ json: adoptedP4 }); });
-    await page.route(/\/api\/v1\/project-lab\/projects\/demo\/cast\/people\/p4$/, (route) => route.fulfill({ json: adoptedP4 }));
-    await page.route(/\/api\/v1\/project-lab\/projects\/demo\/cast\/people\/p3$/, (route) => route.fulfill({ json: idleZero }));
-    const bulkPosts: unknown[] = [];
-    const importPosts: unknown[] = [];
-    await page.route(/\/api\/v1\/project-lab\/projects\/demo\/cast\/lines\/overview$/, (route) => route.fulfill({ json: allLines }));
-    await page.route(/\/api\/v1\/project-lab\/projects\/demo\/cast\/lines\/bulk\/plan$/, (route) => route.fulfill({ json: bulkPlan }));
-    await page.route(/\/api\/v1\/project-lab\/projects\/demo\/cast\/lines\/bulk$/, (route) => { bulkPosts.push(route.request().postDataJSON()); return route.fulfill({ json: { ...bulkPlan, queued: [{ id: "p4", kind: "lines_rebuild" }] } }); });
-    await page.route(/\/api\/v1\/project-lab\/projects\/demo\/cast\/voices\/import$/, (route) => { importPosts.push(route.request().postDataJSON()); return route.fulfill({ json: { prefix: "demo-irodori-", imported: [{ id: "p6", voice_name: "demo-irodori-p6", rows: 12 }], missing: [], ambiguous: [], has_preset: [] } }); });
-    await page.route(/\/api\/v1\/project-lab\/projects\/demo\/cast$/, (route) => route.fulfill({ json: overview }));
-    await page.goto("/project-lab/demo/cast");
+async function projectLab(page: Page, projects: { id: string; name: string }[]) {
+  await page.route(/\/api\/v1\/project-lab\/settings$/, (r) => r.fulfill({ json: { allow_external_preview: false, project_root: "/CodeDEV" } }));
+  await page.route(/\/api\/v1\/project-lab\/runs/, (r) => r.fulfill({ json: [] }));
+  const sum = (p: { id: string; name: string }) => ({ ...p, description: "", createdBy: null, modifiedAt: "2026-12-09T06:00:00+00:00", technologies: [], git: null, diagnostics: [], capabilities: {}, artifactCount: 0, profileCount: 0 });
+  await page.route(/\/api\/v1\/project-lab\/projects$/, (r) => r.fulfill({ json: projects.map(sum) }));
+  for (const p of projects) {
+    await page.route(new RegExp(`/api/v1/project-lab/projects/${p.id}$`), (r) => r.fulfill({ json: { ...sum(p), path: `/CodeDEV/${p.id}`, manifest: null, artifacts: [] } }));
+  }
+}
+
+for (const [width, height] of SIZES) {
+  test(`入口と行き来: 帯・パンくず・戻ってもう一度入れる（${width}px）`, async ({ page, context }) => {
+    const world = await setup(page, context, width, height);
+    world.summary = summaryOf({ people: 130, review: 1 }, { todo: { people: 2, rows: 100, seconds: 500, stale: 2, missing: 0, incomplete: 0, names: [] } });
+    await projectLab(page, [{ id: "demo", name: "架空の砦" }]);
+    await page.goto("/project-lab");
+    const band = page.getByTestId("cast-band");
+    await expect(band).toBeVisible();
+    await expect(band).toContainText("声と立ち絵");
+    await expect(band).toContainText("130 人");
+    await expect(band).toContainText("確認待ち 1");
+    await expect(band).toContainText("台詞が古い 2");
+    expect((await band.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+    await shot(page, "band", width);
+    expect(await noOverflow(page)).toBe(0);
+    await band.click();
+    await expect(page).toHaveURL(/\/project-lab\/demo\/cast$/);
     await expect(page.getByRole("heading", { name: "声と立ち絵" })).toBeVisible();
-    await expect(page.getByText("確認待ち 1 件")).toBeVisible();
-    await expect(page.getByText("立ち絵の案 2/4 を作っています")).toBeVisible();
-    // 声のプリセット: 畳んだ節。開いたときだけ SonicForge の有無を確かめ、無い人にだけ登録し直しを出す。
-    await expect(page.getByText("声のプリセット（2 人）")).toBeVisible();
-    await expect(page.getByTestId("preset-state")).toHaveCount(0);
-    await expect(page.getByTestId("lines-badge")).toHaveText(/台詞 2\/3 合格 · 要確認 1/);   // 一覧のカードの印
-    await page.getByText("声のプリセット（2 人）").click();
-    await expect(page.getByTestId("preset-state")).toHaveCount(2);
-    await expect(page.getByRole("button", { name: "SonicForge に登録し直す" })).toHaveCount(1);
-    await page.screenshot({ path: `test-results/project-lab-cast-presets-${width}.png`, fullPage: true });
-    await page.getByText("声のプリセット（2 人）").click();   // 畳む（開いたままだと下の写真で一覧が隠れる）
-    await page.screenshot({ path: `test-results/project-lab-cast-list-${width}.png` });
-    expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBe(0);
+    // パンくず「（プロジェクト名）」→ Project Lab へ戻り、同じプロジェクトが選ばれ、帯が見える。もう一度入れる（再発防止）
+    await page.getByRole("navigation", { name: "パンくず" }).getByRole("link", { name: "架空の砦" }).click();
+    await expect(page).toHaveURL(/\/project-lab/);
+    await expect(page.getByTestId("cast-band")).toBeVisible();
+    await page.getByTestId("cast-band").click();
+    await expect(page).toHaveURL(/\/project-lab\/demo\/cast$/);
+    // 人物を開いたパンくずの「声と立ち絵」で一覧へ戻り、絞り込みが保たれる
+    await page.getByRole("tab", { name: /対応が要る/ }).click();
+    await expect(page).toHaveURL(/f=todo/);
+    await page.getByRole("button", { name: "架空の司令官 を開く" }).click();
+    await expect(page.getByTestId("person-detail")).toBeVisible();
+    await page.getByRole("navigation", { name: "パンくず" }).getByRole("link", { name: "声と立ち絵" }).last().click();
+    await expect(page.getByRole("tab", { name: /対応が要る/ })).toHaveAttribute("aria-selected", "true");
+  });
 
-    await page.goto("/project-lab/demo/cast/p1");
-    await expect(page.getByRole("button", { name: "この声で試す" }).first()).toBeVisible();
-    await expect(page.getByText("候補が全部、判定で落ちました")).toHaveCount(0);
-    await expect(page.getByRole("button", { name: /作り直す/ })).toBeVisible();
-    await page.screenshot({ path: `test-results/project-lab-cast-person-${width}.png`, fullPage: true });
-    expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBe(0);
+  test(`入口: 人物が 0 人のプロジェクトでは帯が無く、情報の中から始められる（${width}px）`, async ({ page, context }) => {
+    const world = await setup(page, context, width, height);
+    world.summary = summaryOf({ people: 0, with_voice: 0, review: 0 });
+    await projectLab(page, [{ id: "demo", name: "架空の砦" }]);
+    await page.goto("/project-lab");
+    await expect(page.getByRole("button", { name: "プロジェクト情報" })).toBeVisible();
+    await expect(page.getByTestId("cast-band")).toHaveCount(0);
+    await page.getByRole("button", { name: "プロジェクト情報" }).click();
+    await page.getByRole("button", { name: "声と立ち絵を始める" }).click();
+    await expect(page).toHaveURL(/\/project-lab\/demo\/cast$/);
+  });
 
-    // 人物の画面: 今の声に版と、畳んだ「前の版」（聴ける）。
-    await page.goto("/project-lab/demo/cast/p4");
-    await expect(page.getByText(/^版 2（/)).toBeVisible();
-    await page.getByText("前の版（1）").click();
-    await expect(page.getByTestId("preset-previous")).toHaveCount(1);
-    // 全台詞: 合格・要確認・外した。要確認の行を上に出し、辞書を足して 1 行だけ読み直せる。
-    await expect(page.getByText("合格 2 · 要確認 1 · 外した 1（全 4 行）")).toBeVisible();
-    await expect(page.getByLabel("要確認の台詞").getByTestId("line-row")).toHaveCount(1);
-    await page.getByPlaceholder("例: names-ja").fill("names-ja");
-    await page.getByRole("button", { name: "この行を読み直す" }).click();
-    await expect.poll(() => rereads.length).toBe(1);
-    expect(rereads[0]).toEqual({ only: ["l2"], readings: ["names-ja"] });
-    await page.getByText("全部の台詞（4）").click();
-    await page.screenshot({ path: `test-results/project-lab-cast-previous-${width}.png`, fullPage: true });
-    expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBe(0);
-
-    // 直す欄の初期値は今の設定（台帳に無ければ声の説明文の先頭から読む）。
-    await page.goto("/project-lab/demo/cast/p3");
-    await expect(page.getByRole("heading", { name: "キャラの設定" })).toBeVisible();
-    await expect(page.locator("input[inputmode=numeric]")).toHaveCount(0);   // 直す方を選ぶまで欄は出さない
-    await page.getByRole("radio", { name: "声" }).click();
-    await expect(page.getByText("立ち絵の指示文を自分で書く")).toHaveCount(0);  // 声だけなら立ち絵の欄は出さない
-    await expect(page.getByRole("combobox").filter({ has: page.locator("option[value='女']") }).first()).toHaveValue("女");
-    await expect(page.locator("input[inputmode=numeric]")).toHaveValue("30");
-    await page.screenshot({ path: `test-results/project-lab-cast-request-${width}.png`, fullPage: true });
-
-    // 取り込みは、プロジェクトの中で見つかった一覧から選ぶ。
+  test(`一覧: 大きなボタンの状態・確認の 1 枚・絞り込み・カード・消したもの（${width}px）`, async ({ page, context }) => {
+    const world = await setup(page, context, width, height);
     await page.goto("/project-lab/demo/cast");
-    await page.getByText("人物を取り込む").click();
-    await expect(page.getByRole("combobox").filter({ has: page.locator("option[value='cast.json']") })).toHaveValue("cast.json");
-    await page.screenshot({ path: `test-results/project-lab-cast-import-${width}.png`, fullPage: true });
+    const big = page.getByTestId("lines-button");
+    // 2 回目以降
+    await expect(big).toContainText("台詞を作り直す");
+    await expect(big).toContainText("声を変えた 3 人・412 行・約 34 分");
+    expect((await big.boundingBox())!.height).toBeGreaterThanOrEqual(56);
+    // 消したもの（全員の台詞の表・作業列の帯・受け付ける・声のプリセットの畳み・今の声を聴く）が無い
+    for (const t of ["全員の台詞", "作業列", "受け付ける", "今の声を聴く", "声のプリセット"]) await expect(page.getByText(t, { exact: true })).toHaveCount(0);
+    await shot(page, "list", width);
+    expect(await noOverflow(page)).toBe(0);
+    // 確認の 1 枚: 人数・行数・時間・名前（理由ごと）。やめる = bulk を呼ばない
+    await big.click();
+    const sheet = page.getByTestId("bulk-sheet");
+    await expect(sheet.getByTestId("bulk-numbers")).toHaveText("2 人 ・ 260 行 ・ 約 22 分");
+    await expect(sheet).toContainText("声を変えた人（2）");
+    await expect(sheet).toContainText("架空の斥候");
+    await expect(sheet).toContainText("対象にならない 1 人");
+    await shot(page, "bulk-sheet", width);
+    await sheet.getByRole("button", { name: "やめる" }).click();
+    expect(world.calls.filter((c) => c.path === "/lines/bulk")).toHaveLength(0);
+    await big.click();
+    await page.getByTestId("bulk-start").click();
+    await expect.poll(() => world.calls.filter((c) => c.path === "/lines/bulk").length).toBe(1);
+    expect(world.calls.find((c) => c.path === "/lines/bulk")?.body).toEqual({ action: "todo", ids: null });
+    // 初回の文言
+    world.summary = summaryOf({}, { first_time: true, todo: { people: 12, rows: 1430, seconds: 7150, stale: 0, missing: 12, incomplete: 0, names: [] } });
+    await page.reload();
+    await expect(page.getByTestId("lines-button")).toContainText("全員の台詞を作る");
+    await expect(page.getByTestId("lines-button")).toContainText("12 人・1,430 行・約 2.0 時間");
+    // 進みの箱 + 止める
+    world.summary = summaryOf({}, { running: { people_total: 3, people_done: 1, current: { id: "p5", name: "架空の斥候", done: 40, total: 120 } } });
+    await page.reload();
+    const run = page.getByTestId("lines-running");
+    await expect(run).toContainText("台詞を作っています　2 / 3 人");
+    await expect(run).toContainText("いま: 架空の斥候 40/120 行");
+    await shot(page, "running", width);
+    await run.getByRole("button", { name: "止める" }).click();
+    await expect.poll(() => world.calls.some((c) => c.path === "/lines/bulk/cancel")).toBe(true);
+    await expect(run).toContainText("止めています（いまの 20 行の後）");
+    // そろっています + 要確認を見る（絞り込みではなくその他の確認の 1 枚へ）
+    world.summary = summaryOf({}, { todo: { people: 0, rows: 0, seconds: 0, stale: 0, missing: 0, incomplete: 0, names: [] } });
+    await page.reload();
+    await expect(page.getByTestId("lines-ready")).toContainText("台詞は今の声でそろっています");
+    await expect(page.getByTestId("see-review")).toContainText("要確認 14 行を見る");
+    // 声なし
+    world.summary = summaryOf({ with_voice: 0 }, { todo: { people: 0, rows: 0, seconds: 0, stale: 0, missing: 0, incomplete: 0, names: [] } });
+    await page.reload();
+    await expect(page.getByText("声を採用すると、ここからまとめて台詞を作れます")).toBeVisible();
+  });
 
-    // 全員の台詞: 畳んだ節。人ごとの数・合計・絞り込み・見積もり（人数・行数・時間）を確かめてから作業列へ。
-    await expect(page.getByTestId("all-lines-row")).toHaveCount(0);
-    await page.getByText("全員の台詞", { exact: true }).click();
-    await expect(page.getByTestId("all-lines-row")).toHaveCount(3);
-    await expect(page.getByTestId("all-lines-total")).toHaveText(/3 人 · 合格 58\/78 · 要確認 5（1 人）· 外した 3 · 未評価 15/);
-    await expect(page.getByTestId("all-lines-row").first()).toContainText("要確認 5");
-    await expect(page.getByTestId("all-lines-row").nth(1)).toContainText("取り込んだ声（版 0）");
-    await page.screenshot({ path: `test-results/project-lab-cast-all-lines-${width}.png`, fullPage: true });
-    await page.getByLabel("要確認がある人だけ").check();
-    await expect(page.getByTestId("all-lines-row")).toHaveCount(1);
-    await page.getByLabel("要確認がある人だけ").uncheck();
-    await page.getByRole("button", { name: "要確認の行だけ読み直す" }).click();
-    await expect(page.getByTestId("bulk-plan")).toContainText("1 人 · 5 行 · 見込み 約 25 秒");
-    await expect(page.getByText("対象にならない 1 人")).toBeVisible();
-    await page.screenshot({ path: `test-results/project-lab-cast-all-lines-plan-${width}.png`, fullPage: true });
-    expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBe(0);
-    await page.getByRole("button", { name: "作業列へ入れる" }).click();
-    await expect.poll(() => bulkPosts.length).toBe(1);
-    expect(bulkPosts[0]).toEqual({ action: "review", ids: null });
-    await page.getByRole("button", { name: "今の声を取り込む" }).first().click();   // 声の無い人 1 人だけ
-    await expect.poll(() => importPosts.length).toBe(1);
-    expect(importPosts[0]).toEqual({ ids: ["p6"], prefix: "demo-irodori-" });
+  test(`一覧: カードの印・絞り込み・▶・名前で探す（${width}px）`, async ({ page, context }) => {
+    const world = await setup(page, context, width, height);
+    world.people = [...world.people, person("p6", "架空の技師", { has_error: true, status: "working", flow: { voice: { stage: "trial", job: null, error: "声が作れません", failed_kind: "voice_trial", candidates: [] } } }),
+      person("p7", "架空の斥候長", { status: "draft", request: { locked: false, fix: "voice" } })];
+    await page.goto("/project-lab/demo/cast");
+    const card = (name: string) => page.getByTestId("person-card").filter({ hasText: name });
+    await expect(card("架空の司令官")).toContainText("確認待ち");
+    await expect(card("架空の司令官")).toContainText("候補を選ぶ");
+    await expect(card("架空の斥候").first()).toContainText("台詞が古い");
+    await expect(card("架空の通信士")).toContainText("要確認 1");
+    await expect(card("架空の副官")).toContainText("作業中");
+    await expect(card("架空の技師")).toContainText("失敗");
+    await expect(card("架空の斥候長")).toContainText("直す途中");
+    // 並び: 対応が要る人（確認待ち・失敗・台詞が古い・要確認）が先、作業中・直す途中・未着手が後
+    await expect(page.getByTestId("person-card").first()).toContainText("確認待ち");
+    await expect(page.getByTestId("person-card").last()).not.toContainText("失敗");
+    // 絞り込み 3 つ・数が合う
+    await expect(page.getByRole("tab")).toHaveCount(3);
+    await page.getByRole("tab", { name: /対応が要る/ }).click();
+    await expect(page.getByTestId("person-card")).toHaveCount(4);   // 失敗・確認待ち・台詞が古い・要確認の台詞
+    await page.getByRole("tab", { name: /完了/ }).click();
+    await expect(page.getByText("該当する人物はいません。")).toBeVisible();
+    await page.getByRole("tab", { name: /全員/ }).click();
+    // ▶ で鳴り、人物は開かない。別の ▶ で前が止まる（共有の再生器）
+    const plays0 = card("架空の通信士").getByTestId("play");
+    await plays0.click();
+    await expect(page).toHaveURL(/\/cast$/);
+    expect((await plays(page)).length).toBe(1);
+    await expect(plays0).toHaveAttribute("aria-pressed", "true");
+    await card("架空の斥候").first().getByTestId("play").click();
+    await expect(plays0).toHaveAttribute("aria-pressed", "false");
+    expect((await plays(page)).length).toBe(2);
+    expect(await page.evaluate(() => (window as unknown as { __pauses: number }).__pauses)).toBeGreaterThanOrEqual(1);
+    // 名前で探す: 20 人では出ない・21 人で出る
+    await expect(page.getByLabel("名前で探す")).toHaveCount(0);
+    world.people = [...world.people, ...Array.from({ length: 21 - world.people.length + 0 }, (_, i) => person(`f${i}`, `架空の兵${i}`))];
+    expect(world.people.length).toBe(21);
+    await page.reload();
+    await page.getByLabel("名前で探す").fill("兵3");
+    await expect(page.getByTestId("person-card")).toHaveCount(1);
+    await shot(page, "cards", width);
+    expect(await noOverflow(page)).toBe(0);
+  });
 
-    // 無い声は「登録し直す」で作業列へ入る（最後に押す。トーストが写真に写らないように）。
-    await page.getByText("声のプリセット（2 人）").click();
-    await page.getByRole("button", { name: "SonicForge に登録し直す" }).click();
-    await expect.poll(() => reregistered).toBe(1);
+  test(`一覧: 人物 0 人は取り込みと新しい人物が中央に出る（${width}px）`, async ({ page, context }) => {
+    const world = await setup(page, context, width, height);
+    world.people = []; world.summary = summaryOf({ people: 0 });
+    await page.goto("/project-lab/demo/cast");
+    await expect(page.getByTestId("no-people")).toContainText("まだ人物がいません");
+    await expect(page.getByText("人物を取り込む", { exact: true })).toBeVisible();
+    await expect(page.getByText("新しい人物を作る", { exact: false })).toBeVisible();
+    await expect(page.getByTestId("lines-button")).toHaveCount(0);
+  });
+
+  test(`人物: 声の段ごとの主ボタン・下書きの保存・選ぶ・試す・採用・次の人へ（${width}px）`, async ({ page, context }) => {
+    const world = await setup(page, context, width, height);
+    // ①聞く → ②直す: 「声を直す」で下書き、「候補を 4 本作る」で request → submit の順
+    world.onPost = (path, body, w) => {
+      if (path === "/people/p3/request") { w.people[2] = person("p3", "架空の整備士", { status: "draft", request: { ...(body as object), locked: false, rid: null, at: "x" }, person: { caption: "30歳前後の女性。平らな声。", gender: "", age: null } }); return w.people[2]; }
+      return undefined;
+    };
+    await page.goto("/project-lab/demo/cast/p3");
+    const primary = page.getByTestId("primary-action");
+    await expect(page.getByTestId("stepper").locator("[aria-current=step]")).toContainText("聞く");
+    await expect(primary).toHaveText("声を直す");
+    await expect(page.getByTestId("warnings")).toHaveCount(0);   // 黄色の注意は ②直す の中だけ
+    await shot(page, "person-hear", width);
+    await primary.click();
+    await expect(primary).toHaveText("候補を 4 本作る");
+    await expect(page.getByTestId("stepper").locator("[aria-current=step]")).toContainText("直す");
+    await expect(page.getByLabel("年齢")).toHaveValue("30");   // 初期値は今の設定
+    await page.getByLabel("どう直したいか").fill("もう少し低めで");
+    await shot(page, "person-fix", width);
+    await primary.click();
+    await expect.poll(() => world.calls.some((c) => c.path === "/people/p3/submit")).toBe(true);
+    const seq = world.calls.filter((c) => c.path.startsWith("/people/p3/")).map((c) => `${c.method} ${c.path}`);
+    expect(seq.at(-1)).toBe("POST /people/p3/submit");   // request → submit の順
+    expect(seq.slice(0, -1).every((x) => x === "PUT /people/p3/request")).toBe(true);
+    const puts = world.calls.filter((c) => c.path === "/people/p3/request");
+    expect(puts.at(-1)?.body).toMatchObject({ fix: "voice", note: "もう少し低めで", age: 30 });   // 欄を離れたとき・押したときに下書きが保存される
+    // 既定では誤り率・F0・seed・記録が見えない（エキスパートで見える）
+    await page.goto("/project-lab/demo/cast/p1");
+    await expect(primary).toHaveText("候補を選んでください");
+    await expect(primary).toBeDisabled();
+    await expect(page.getByText(/誤り率|F0|seed/)).toHaveCount(0);
+    await expect(page.getByTestId("all-rejected")).toHaveCount(0);
+    await page.getByRole("radio", { name: /候補 2/ }).click();
+    await expect(primary).toHaveText("候補 2 で試す");
+    await expect(page.getByText("性別が合わない")).toBeVisible();   // 判定で落ちた候補は日本語の理由
+    await shot(page, "person-select", width);
+    const bar = await page.getByTestId("action-bar").boundingBox();
+    expect(bar!.y + bar!.height).toBeLessThanOrEqual(height + 1);   // 画面の下で隠れない
+    expect((await primary.boundingBox())!.height).toBeGreaterThanOrEqual(52);
+    await primary.click();
+    await expect.poll(() => world.calls.find((c) => c.path === "/people/p1/voice/pick")?.body).toEqual({ index: 2 });
+    // どれも違う → 作り直す: 注文の欄が開き、主ボタンが変わり、voice/redo に注文が入る
+    await page.getByRole("button", { name: "どれも違う → 作り直す" }).click();
+    await expect(primary).toHaveText("この注文で 4 本作り直す");
+    await page.getByLabel(/足したい注文/).fill("もっと落ち着いて");
+    await primary.click();
+    await expect.poll(() => world.calls.find((c) => c.path === "/people/p1/voice/redo")?.body).toEqual({ note: "もっと落ち着いて" });
+    // ④試す → 採用する → ⑤ 次の人へ
+    world.people = [voiceTrial("p9", "架空の伝令"), ...world.people.filter((p) => p.person.id !== "p9")];
+    world.onPost = (path, _b, w) => {
+      if (path === "/people/p9/voice/adopt") { w.people[0] = donePerson("p9", "架空の伝令", { flow: { voice: { stage: "adopted", job: null, error: null, candidates: [] } } }); return w.people[0]; }
+      return undefined;
+    };
+    await page.goto("/project-lab/demo/cast/p9");
+    await expect(primary).toHaveText("採用する");
+    await expect(page.getByTestId("stepper").locator("[aria-current=step]")).toContainText("試す");
+    await page.getByTestId("person-detail").getByTestId("play").first().click();
+    await primary.click();
+    await expect(page.getByTestId("adopted-note")).toContainText("台詞は一覧の「台詞を作り直す」でまとめて作れます");
+    await expect(primary).toHaveText("次の人へ ›");
+    await page.getByRole("button", { name: "この人の台詞だけ今すぐ作る" }).click();
+    await expect.poll(() => world.calls.some((c) => c.path === "/people/p9/lines/rebuild")).toBe(true);
+    await shot(page, "person-adopted", width);
+    await primary.click();
+    await expect(page).not.toHaveURL(/\/cast\/p9/);
+    expect(await noOverflow(page)).toBe(0);
+  });
+
+  test(`人物: 失敗は 1 回だけ・立ち絵は 1 段で採用・台詞の節（${width}px）`, async ({ page, context }) => {
+    const world = await setup(page, context, width, height);
+    world.people = [
+      person("e1", "架空の兵長", { has_error: true, status: "working", request: { locked: true, fix: "voice", rid: "r", at: "x", gender: "男", age: 40, note: "", image_prompt: "" },
+        flow: { voice: { stage: "trial", job: null, error: "声を作れません（invalid_voice_cast）", failed_kind: "voice_trial", candidates: [] } } }),
+      imageSelect("i1", "架空の斥候長"), donePerson("p4", "架空の通信士"), donePerson("p5", "架空の斥候", { lines_stale: true, lines_summary: linesSummary({ version: 1, review: 0 }) })];
+    await page.goto("/project-lab/demo/cast/e1");
+    await expect(page.getByTestId("step-error")).toHaveCount(1);
+    await expect(page.getByText("invalid_voice_cast")).toHaveCount(1);
+    await expect(page.getByTestId("primary-action")).toHaveText("もう一度");
+    await page.getByTestId("primary-action").click();
+    await expect.poll(() => world.calls.find((c) => c.path === "/people/e1/retry")?.body).toEqual({ target: "voice" });
+    // 立ち絵: 案をタップ → 「案 3 を採用する」。両方のとき切り替えの橙の点が確認待ちの側に付く
+    await page.goto("/project-lab/demo/cast/i1");
+    await expect(page.getByRole("tab", { name: "立ち絵" })).toBeVisible();
+    await expect(page.getByRole("tab", { name: "立ち絵" }).locator("span[aria-hidden]")).toHaveCount(1);
+    await expect(page.getByRole("tab", { name: "声" }).locator("span[aria-hidden]")).toHaveCount(0);
+    await expect(page.getByTestId("primary-action")).toBeDisabled();
+    world.onPost = (path, _b, w) => { if (path === "/people/i1/image/pick") { w.people[1] = imageSelect("i1", "架空の斥候長", 3); return w.people[1]; } return undefined; };
+    await page.getByRole("button", { name: "案 3" }).click();
+    await expect.poll(() => world.calls.some((c) => c.path === "/people/i1/image/pick")).toBe(true);
+    await expect(page.getByTestId("primary-action")).toHaveText("案 3 を採用する");
+    await shot(page, "person-image", width);
+    await page.getByTestId("primary-action").click();
+    await expect.poll(() => world.calls.some((c) => c.path === "/people/i1/image/adopt")).toBe(true);
+    // 台詞の節: 要確認があると開いている・「読み直す」で {only:[id], readings}
+    await page.goto("/project-lab/demo/cast/p4");
+    await expect(page.getByTestId("lines-fold")).toHaveAttribute("open", "");
+    await expect(page.getByTestId("line-heard")).toContainText("平和します");
+    await page.getByRole("button", { name: "読み直す" }).click();
+    await expect.poll(() => world.calls.find((c) => c.path === "/people/p4/lines/rebuild")?.body).toEqual({ only: ["l2"], readings: [] });
+    await shot(page, "person-lines", width);
+    // 台詞が古いと黄色の 1 行
+    await page.goto("/project-lab/demo/cast/p5");
+    await page.getByTestId("lines-fold").locator("summary").first().click();
+    await expect(page.getByTestId("lines-stale")).toContainText("台詞は前の声のままです。");
+    expect(await noOverflow(page)).toBe(0);
+  });
+
+  test(`その他: 各項目が開き、今と同じ API が飛ぶ・確認の 1 枚（${width}px）`, async ({ page, context }) => {
+    const world = await setup(page, context, width, height);
+    world.presets = [{ id: "p4", name: "架空の通信士", voice_name: "demo-p4", version: 2, at: "2026-12-09T16:00:00+0900", sample: "" }];
+    await page.goto("/project-lab/demo/cast");
+    const other = page.getByRole("button", { name: "その他" });
+    await other.click();
+    const dialog = page.getByRole("dialog");
+    await shot(page, "other", width);
+    for (const t of ["人物を取り込む", "新しい人物を作る", "今の声を SonicForge から取り込む", "声のプリセット（1 人）", "要確認の行だけ読み直す（14 行）", "全員の台詞を作り直す", "今の音を評価し直す（ASR）", "手元の LLM のモデル", "Irodori（声のモデル）の注意", "作業の列"]) {
+      await expect(dialog.getByText(t, { exact: false }).first()).toBeVisible();
+    }
+    // 採用したら台詞も作る（既定は切）
+    const sw = dialog.getByRole("switch", { name: "採用したら台詞も作る" });
+    await expect(sw).toHaveAttribute("aria-checked", "false");
+    await sw.click();
+    await expect.poll(() => world.calls.find((c) => c.path === "/settings")?.body).toEqual({ auto_lines_after_adopt: true });
+    // 取り込み
+    await dialog.getByText("人物を取り込む").click();
+    await page.getByRole("dialog").getByRole("button", { name: "取り込む", exact: true }).click();
+    await expect.poll(() => world.calls.find((c) => c.path === "/import")?.body).toEqual({ path: "cast.json" });
+    await page.getByRole("dialog").getByText("今の声を SonicForge から取り込む").click();
+    await page.getByRole("button", { name: /声がまだ無い .* 人を取り込む/ }).click();
+    await expect.poll(() => world.calls.find((c) => c.path === "/voices/import")?.body).toEqual({ ids: null, prefix: "demo-irodori-" });
+    // 全員の台詞を作り直す: 赤字の注意つきの確認 → 全 ID を渡す
+    world.plan = { ...world.plan, action: "rebuild" };
+    await page.getByRole("button", { name: "‹ その他" }).click();
+    await page.getByRole("dialog").getByText("全員の台詞を作り直す").click();
+    await expect(page.getByTestId("bulk-sheet")).toContainText("今の声で合っている台詞も、全部作り直します。");
+    await page.getByTestId("bulk-start").click();
+    await expect.poll(() => (world.calls.find((c) => c.path === "/lines/bulk")?.body as { action: string; ids: string[] })?.action).toBe("rebuild");
+    expect((world.calls.find((c) => c.path === "/lines/bulk")?.body as { ids: string[] }).ids).toHaveLength(world.people.length);
+    // 要確認の行だけ読み直す
+    world.plan = { ...world.plan, action: "review" };
+    await other.click();
+    await page.getByRole("dialog").getByText("要確認の行だけ読み直す").click();
+    await expect(page.getByTestId("bulk-sheet")).toBeVisible();
+    await expect(page.getByTestId("bulk-sheet")).not.toContainText("今の声で合っている台詞も");
+  });
+
+  test(`SonicForge が無いとき: 声の段のボタンを出さず案内を出す。MediaForge が無いと立ち絵も同様（${width}px）`, async ({ page, context }) => {
+    const world = await setup(page, context, width, height);
+    world.summary = summaryOf({ addons: { sonic: { ok: false, state: "missing" }, media: { ok: true, state: "ok" } } });
+    await projectLab(page, [{ id: "demo", name: "架空の砦" }]);
+    await page.goto("/project-lab");
+    await expect(page.getByTestId("cast-band")).toContainText("SonicForge なし");   // 帯は出し、印で分かる
+    await page.goto("/project-lab/demo/cast");
+    await expect(page.getByTestId("addon-notice-sonic")).toContainText("声を作るには SonicForge が要ります（設定の機能から入れる）");
+    await expect(page.getByTestId("lines-button")).toHaveCount(0);   // まとめて台詞を作るボタンも出さない
+    await page.goto("/project-lab/demo/cast/p1");
+    await expect(page.getByTestId("action-bar").getByTestId("addon-notice-sonic")).toBeVisible();
+    await expect(page.getByTestId("primary-action")).toHaveCount(0);
+    await shot(page, "no-sonic", width);
+    // 立ち絵の担い手だけが無い
+    world.summary = summaryOf({ addons: { sonic: { ok: true, state: "ok" }, media: { ok: false, state: "disabled" } } });
+    world.people = [imageSelect("i1", "架空の斥候長")];
+    await page.goto("/project-lab/demo/cast/i1");
+    await page.getByRole("tab", { name: "立ち絵" }).click();
+    await expect(page.getByTestId("addon-notice-media")).toContainText("立ち絵を作るには MediaForge が要ります");
+    await expect(page.getByTestId("primary-action")).toHaveCount(0);
+    await page.getByRole("tab", { name: "声" }).click();
+    await expect(page.getByTestId("addon-notice-media")).toHaveCount(0);   // 声の段は SonicForge だけで進められる
+  });
+
+  test(`見た目: エキスパートの切と入・ダークとライト・押す物は 44px 以上（${width}px）`, async ({ page, context }) => {
+    const world = await setup(page, context, width, height);
+    await page.goto("/project-lab/demo/cast/p1");
+    await page.getByRole("radio", { name: /候補 2/ }).click();
+    for (const el of [page.getByTestId("primary-action"), page.getByTestId("person-detail").getByTestId("play").first(), page.getByRole("radio", { name: /候補 2/ })]) {
+      expect((await el.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+    }
+    await page.evaluate(() => localStorage.setItem("control-deck:commander-expert", "1"));
+    await page.reload();
+    await expect(page.getByText(/誤り率 0\.\d\d/).first()).toBeVisible();   // エキスパートで数値が見える
+    await expect(page.getByText("記録")).toBeVisible();
+    await shot(page, "person-expert", width);
+    expect(await noOverflow(page)).toBe(0);
+    await page.evaluate(() => localStorage.setItem("control-deck:commander-expert", "0"));
+    for (const scheme of ["dark", "light"] as const) {
+      await page.emulateMedia({ colorScheme: scheme });
+      await page.goto("/project-lab/demo/cast");
+      await expect(world.people.length).toBeGreaterThan(0);
+      await shot(page, `list-${scheme}`, width);
+      expect(await noOverflow(page)).toBe(0);
+    }
   });
 }
+void PNG; void WAV;

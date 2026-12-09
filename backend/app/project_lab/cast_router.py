@@ -82,6 +82,7 @@ class CaptionBody(_Body):
 class SettingsBody(_Body):
     llm_model: str | None = Field(default=None, max_length=200)
     voice_prefix: str | None = Field(default=None, max_length=200)
+    auto_lines_after_adopt: bool | None = None
 
 
 class RetrialBody(_Body):
@@ -225,6 +226,15 @@ async def cast_overview(project_id: str, user: User = Depends(require_permission
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     data["gpu"] = await asyncio.to_thread(_gpu)
     return data
+
+
+@router.get("/summary")
+async def cast_summary(project_id: str, user: User = Depends(require_permission("project_lab.view"))):
+    """帯・一覧の大きなボタン用の軽い要約（読むだけ。人物の詳しい状態は作らない）。"""
+    from app.security.deps import user_permissions
+
+    project = _project(project_id)
+    return await asyncio.to_thread(cast_bulk.summary, project, user_permissions(user))
 
 
 @router.get("/people/{pid}")
@@ -587,7 +597,8 @@ async def cast_settings(project_id: str, user: User = Depends(require_permission
 async def cast_save_settings(project_id: str, body: SettingsBody, request: Request,
                              user: User = Depends(_runner), db: Session = Depends(get_db)):
     try:
-        result = await asyncio.to_thread(cast_store.save_settings, _project(project_id), body.llm_model, body.voice_prefix)
+        result = await asyncio.to_thread(cast_store.save_settings, _project(project_id), body.llm_model, body.voice_prefix,
+                                            body.auto_lines_after_adopt)
     except CastError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     _audit(db, user, request, project_id, "settings")

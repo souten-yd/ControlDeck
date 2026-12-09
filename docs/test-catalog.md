@@ -3,8 +3,8 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 434 ファイル、4903 テスト（目的の未記入 7 ファイル）
-- E2E: 206 spec、521 テスト
+- backend: 434 ファイル、4906 テスト（目的の未記入 7 ファイル）
+- E2E: 207 spec、536 テスト
 
 ## backend（backend/tests）
 
@@ -4990,6 +4990,9 @@
 - `test_bulk_rebuild_without_selection_targets_only_stale_lines` — 目的: 人を選ばずに「全台詞を作り直す」を押したとき、全員（ChaosHead なら約 2,200 行・3 時間）ではなく、
 - `test_bulk_asr_reevaluates_without_synth` — 目的: 今の音を作り直さず ASR だけで評価し直す（synth を呼ばない）。誤読の箇所と聞こえた文を残す。根拠: 利用者 12/09。
 - `test_asr_judge_and_clean_asr`
+- `test_summary_is_read_only_and_empty_project_has_no_cast_dir` — 目的: 帯・一覧の大きなボタン用の要約は何も書かない（声を使わないプロジェクトに .controldeck を作らない）。
+- `test_todo_targets_stale_missing_incomplete_and_rejects_ids` — 目的: 一覧の大きなボタン（action=todo）の対象が、声を変えた人（stale）・台詞がまだ無い人（missing）・途中で止まった人（incomplete）
+- `test_adopt_queues_lines_only_when_setting_is_on` — 目的: 声を採用しても全台詞の作り直しは既定では積まない（1 人ずつ直す間、次の人の候補作りを待たせない）。
 - `test_mcp_cast_tools_listed_only_with_project`
 - `test_mcp_import_reports_all_errors_and_warnings`
 - `test_mcp_request_then_status_and_no_adopt_tool`
@@ -8146,11 +8149,31 @@
 
 - persistent login survives restored browser context (${width}px)
 
+### frontend/e2e/project-lab-cast-state.spec.ts
+
+目的: 目的: 声と立ち絵の「状態 → 見せ方」（カードの印 13 通り・絞り込みと並び・大きなボタンの状態・人物の段と主ボタン・帯）が、 画面を持たない関数 castState.ts のまま正しい（画面と試験が同じ表を見る）。ブラウザ・ログインは使わない。 根拠: 2026-12-09 声と立ち絵の見直し（設計 §2-2 (d)・§5）。vitest が無いため Playwright の node 実行で単体試験にしている。
+
+- カードの印 13 通り
+- 絞り込みと並び: 対応が要る → 作業中 → 直す途中 → 未着手 → 完了。同じ中は台帳の順
+- 大きなボタンの状態
+- Project Lab の帯: 人物が 0 人なら出さない・要対応の印を並べる
+- 人物の段と主ボタンは常に 1 つ（声）
+- 人物の段と主ボタン（立ち絵・両方・新しい人物）
+
 ### frontend/e2e/project-lab-cast.spec.ts
 
-目的: 目的: Project Lab「声と立ち絵」の画面が、一覧（状態の印・確認待ちの件数・作業列）と人物の画面（その段で押すボタン）を出し、320・1280 で横にはみ出さない。 根拠: 2026-12-09 利用者の依頼（声と立ち絵の見直しを画面のボタンだけで回す）。API は模擬する（本物の SonicForge・MediaForge は使わない）。
+目的: 目的: Project Lab「声と立ち絵」の画面（帯からの入口と行き来・一覧の大きなボタン 1 本とカード・確認の 1 枚・人物の段と下の主ボタン・その他・ SonicForge が使えないときの案内）が、設計（2026-12-09）どおりに出て、320・1280 で横にはみ出さず、押す物が 44px 以上である。 根拠: 2026-12-09 利用者「Project Lab から戻ってこれない」「1 人ずつ直してから、まとめて台詞を作る」。API は模擬する（SonicForge・MediaForge・実データは使わない）。
 
-- 声と立ち絵: 一覧と人物の画面（${width}px）
+- 入口と行き来: 帯・パンくず・戻ってもう一度入れる（${width}px）
+- 入口: 人物が 0 人のプロジェクトでは帯が無く、情報の中から始められる（${width}px）
+- 一覧: 大きなボタンの状態・確認の 1 枚・絞り込み・カード・消したもの（${width}px）
+- 一覧: カードの印・絞り込み・▶・名前で探す（${width}px）
+- 一覧: 人物 0 人は取り込みと新しい人物が中央に出る（${width}px）
+- 人物: 声の段ごとの主ボタン・下書きの保存・選ぶ・試す・採用・次の人へ（${width}px）
+- 人物: 失敗は 1 回だけ・立ち絵は 1 段で採用・台詞の節（${width}px）
+- その他: 各項目が開き、今と同じ API が飛ぶ・確認の 1 枚（${width}px）
+- SonicForge が無いとき: 声の段のボタンを出さず案内を出す。MediaForge が無いと立ち絵も同様（${width}px）
+- 見た目: エキスパートの切と入・ダークとライト・押す物は 44px 以上（${width}px）
 
 ### frontend/e2e/project-lab-rename.spec.ts
 
@@ -8636,7 +8659,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 640・試験 5424・目的の未記入 2（ラベル無しの従来の説明 187・対象を書いていない 415）
+- 試験ファイル 641・試験 5442・目的の未記入 2（ラベル無しの従来の説明 187・対象を書いていない 416）
 - 対象が消えた試験（統廃合の候補）: 35 件
 
   - `backend/tests/test_commander_team_defaults.py`: `api:PUT /commander/settings/team-default-values`（api の一覧に無い（消えた・改名した））
@@ -8703,7 +8726,7 @@
 | `opencode` | 3 | 29 |
 | `patents` | 0 | 10 |
 | `platform-core` | 1 | 1 |
-| `project-lab` | 6 | 17 |
+| `project-lab` | 6 | 18 |
 | `remote` | 2 | 3 |
 | `route-map` | 0 | 1 |
 | `self-update` | 4 | 102 |

@@ -332,17 +332,21 @@ def _all_rejected(fl: dict[str, Any] | None) -> bool:
     return bool(cands) and all(c.get("violations") for c in cands)
 
 
-def lines_summary(project: Path, pid: str, fl: dict[str, Any] | None) -> dict[str, Any] | None:
-    """全台詞の作り直しの要約（一覧のカード・人物の画面の見出し用）。報告が無く作業も無ければ None。"""
+def _report_of(project: Path, pid: str) -> dict[str, Any] | None:
     try:
-        report = cast_presets.load_report(project, pid)
+        return cast_presets.load_report(project, pid)
     except CastError:
-        report = None
+        return None
+
+
+def lines_summary(project: Path, pid: str, fl: dict[str, Any] | None, report: dict[str, Any] | None = None) -> dict[str, Any] | None:
+    """全台詞の作り直しの要約（一覧のカード・人物の画面の見出し用）。報告が無く作業も無ければ None。"""
+    report = report if report is not None else _report_of(project, pid)
     fl = fl or {}
     if report is None and not fl.get("job") and not fl.get("error"):
         return None
     counts = cast_presets.report_counts(report)
-    return {**counts, "at": (report or {}).get("at"), "complete": bool((report or {}).get("complete")),
+    return {**counts, "version": (report or {}).get("version"), "at": (report or {}).get("at"), "complete": bool((report or {}).get("complete")),
             "progress": fl.get("progress"), "job": ({k: v for k, v in fl["job"].items() if k not in PRIVATE_KEYS}
                                                      if fl.get("job") else None), "error": fl.get("error")}
 
@@ -361,6 +365,14 @@ def person_view(project: Path, person: dict[str, Any], person_state: dict[str, A
     flows = {t: public_flow(project, fl) for t, fl in (person_state.get("flow") or {}).items()}
     has_error = any(fl.get("error") for fl in flows.values())
     current = person_state.get("current") or {}
+    lines = cast_store.load_lines(project, person, cast_store.MAX_LINES)
+    report = _report_of(project, person["id"])
+    try:
+        raw_preset = cast_presets.load_preset(project, person["id"])
+    except CastError:
+        raw_preset = None
+    lines_job = bool((flows.get("lines") or {}).get("job"))
+    why = cast_presets.todo_why(raw_preset, report) if lines and not lines_job else None
     return {
         "person": person,
         "status": status,
@@ -370,8 +382,10 @@ def person_view(project: Path, person: dict[str, Any], person_state: dict[str, A
         "current": current,
         "result": person_state.get("result"),
         "history": (person_state.get("history") or [])[-30:],
-        "lines": cast_store.load_lines(project, person, cast_store.MAX_LINES),
-        "lines_summary": lines_summary(project, person["id"], flows.get("lines")),
+        "lines": lines,
+        "lines_summary": lines_summary(project, person["id"], flows.get("lines"), report),
+        "lines_stale": bool(lines) and cast_presets.lines_stale(raw_preset, report),
+        "needs_lines": why is not None,
         "warnings": lint_person(person, person_state.get("request")),
         "all_rejected": _all_rejected(flows.get("voice")),
         "display_image": (current.get("image") or {}).get("file") or person.get("image") or "",
@@ -1277,7 +1291,12 @@ async def handle_voice_adopt(project: Path, project_id: str, pid: str, user: dic
 
 
 async def _queue_lines_after_adopt(project: Path, project_id: str, pid: str, user_id: int, person: dict[str, Any]) -> None:
-    """採用の後、その人物の台詞が全部ある場合は、全台詞の作り直しを列へ積む。"""
+    """採用の後、その人物の台詞が全部ある場合は、全台詞の作り直しを列へ積む。
+    設定 auto_lines_after_adopt が true のときだけ（既定は積まない。1 人ずつ直す間、次の人の候補作りを待たせないため。
+    まとめては一覧の大きなボタン、その人だけは人物の画面の副ボタンで作る）。"""
+    settings = await _to(cast_store.load_settings, project)
+    if not settings.get("auto_lines_after_adopt"):
+        return
     lines = await _to(cast_store.load_lines, project, person)
     if not lines:
         return

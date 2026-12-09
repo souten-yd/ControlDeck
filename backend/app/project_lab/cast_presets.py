@@ -329,6 +329,27 @@ def load_report(project: Path, pid: str) -> dict[str, Any] | None:
     return value if isinstance(value, dict) else None
 
 
+def lines_stale(preset: dict[str, Any] | None, report: dict[str, Any] | None) -> bool:
+    """声を採用し直したのに、台詞がまだ前の声のまま（台詞の報告の版が声の版と違う）か。取り込んだ声（版 0）は対象外。"""
+    if not (preset and preset.get("voice_id")) or int(preset.get("version") or 0) < 1:
+        return False
+    return report is None or report.get("version") != preset.get("version")
+
+
+def todo_why(preset: dict[str, Any] | None, report: dict[str, Any] | None) -> str | None:
+    """「台詞を作る・作り直す」の対象になる理由。stale（声を変えたのに台詞が前の声のまま）・
+    missing（取り込んだ声で台詞の報告がまだ無い）・incomplete（前の作り直しが途中で止まった）。対象でなければ None。"""
+    if not (preset and preset.get("voice_id")):
+        return None
+    if lines_stale(preset, report):
+        return "stale"
+    if report is None:
+        return "missing"
+    if report.get("complete") is False:
+        return "incomplete"
+    return None
+
+
 def report_counts(report: dict[str, Any] | None) -> dict[str, int]:
     rows = (report or {}).get("rows") or []
     counts = {"ok": 0, "review": 0, "skipped": 0, "pending": 0}

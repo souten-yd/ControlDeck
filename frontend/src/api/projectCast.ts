@@ -80,6 +80,9 @@ export interface CastPersonView {
   display_voice: string;
   preset?: VoicePreset | null;
   lines_summary?: LinesSummary | null;
+  /** 声を採用し直したのに台詞が前の声のまま／まとめての「台詞を作る」の対象か（backend の cast_presets.todo_why） */
+  lines_stale?: boolean;
+  needs_lines?: boolean;
   queue?: CastQueue;
 }
 
@@ -101,12 +104,13 @@ export interface LineRow {
   heard?: string; misread?: string[];
 }
 export interface LinesSummary {
-  ok: number; review: number; skipped: number; pending: number; total: number; at: string | null; complete: boolean;
+  ok: number; review: number; skipped: number; pending: number; total: number; version?: number | null; at: string | null; complete: boolean;
   progress: { done: number; total: number } | null; job: CastJob | null; error: string | null;
 }
 export interface LinesReport { report: { version?: number; at?: string; complete?: boolean; rows: LineRow[] } | null; summary: LinesSummary | null; readings: string[] }
 
-export type BulkAction = "review" | "rebuild" | "asr";
+export type BulkAction = "review" | "rebuild" | "asr" | "todo";
+export type TodoWhy = "stale" | "missing" | "incomplete";
 export interface AllLinesPerson {
   id: string; name: string; ok: number; review: number; skipped: number; pending: number; total: number;
   has_voice: boolean; version: number | null; imported_voice: boolean; evaluated_at: string | null; has_report: boolean; stale: boolean;
@@ -118,9 +122,23 @@ export interface AllLines {
   voice_prefix: string;
 }
 export interface BulkPlan {
-  action: BulkAction; people: { id: string; name: string; rows: number }[]; excluded: { id: string; name: string; reason: string }[];
-  rows: number; seconds: number; seconds_per_line: number; queued?: { id: string; kind: string }[];
+  action: BulkAction; people: { id: string; name: string; rows: number; why?: TodoWhy }[]; excluded: { id: string; name: string; reason: string }[];
+  rows: number; seconds: number; seconds_per_line: number; first_time?: boolean; queued?: { id: string; kind: string }[];
 }
+export type AddonState = { ok: boolean; state: "ok" | "missing" | "disabled" | "unavailable" };
+/** Project Lab の帯・一覧の大きなボタン用の軽い要約（GET …/cast/summary。読むだけ） */
+export interface CastSummary {
+  project_name: string;
+  addons: { sonic: AddonState; media: AddonState };
+  people: number; with_voice: number; review: number; errors: number; working: number;
+  lines: {
+    first_time: boolean;
+    todo: { people: number; rows: number; seconds: number; stale: number; missing: number; incomplete: number; names: string[] };
+    review_rows: number; review_people: number;
+    running: null | { people_total: number; people_done: number; current: { id: string; name: string; done: number; total: number } };
+  };
+}
+export interface CastSettings { llm_model: string; voice_prefix: string; auto_lines_after_adopt: boolean }
 export interface VoiceImportResult {
   prefix: string; imported: { id: string; voice_name: string; rows: number }[]; missing: string[]; ambiguous: string[]; has_preset: string[];
 }
@@ -163,14 +181,15 @@ export const castApi = {
   lines: (project: string, id: string) => api<LinesReport>(`${person(project, id)}/lines`),
   linesRebuild: (project: string, id: string, body: { only?: string[]; readings?: string[] } = {}) => post(`${person(project, id)}/lines/rebuild`, body),
   allLines: (project: string) => api<AllLines>(`${base(project)}/lines/overview`),
-  bulkPlan: (project: string, action: BulkAction, ids: string[] | null) => post<BulkPlan>(`${base(project)}/lines/bulk/plan`, { action, ids }),
-  bulkStart: (project: string, action: BulkAction, ids: string[] | null) => post<BulkPlan>(`${base(project)}/lines/bulk`, { action, ids }),
+  bulkPlan: (project: string, action: BulkAction, ids: string[] | null = null) => post<BulkPlan>(`${base(project)}/lines/bulk/plan`, { action, ids }),
+  bulkStart: (project: string, action: BulkAction, ids: string[] | null = null) => post<BulkPlan>(`${base(project)}/lines/bulk`, { action, ids }),
   bulkCancel: (project: string) => post<{ stopped: number }>(`${base(project)}/lines/bulk/cancel`),
   importVoices: (project: string, ids: string[] | null, prefix: string) => post<VoiceImportResult>(`${base(project)}/voices/import`, { ids, prefix }),
   linesCancel: (project: string, id: string) => post(`${person(project, id)}/lines/cancel`),
   reregister: (project: string, id: string) => post(`${person(project, id)}/voice/reregister`),
-  settings: (project: string) => api<{ llm_model: string; voice_prefix: string }>(`${base(project)}/settings`),
-  saveSettings: (project: string, llm_model: string) => put<{ llm_model: string; voice_prefix: string }>(`${base(project)}/settings`, { llm_model }),
+  summary: (project: string) => api<CastSummary>(`${base(project)}/summary`),
+  settings: (project: string) => api<CastSettings>(`${base(project)}/settings`),
+  saveSettings: (project: string, body: Partial<Pick<CastSettings, "llm_model" | "auto_lines_after_adopt">>) => put<CastSettings>(`${base(project)}/settings`, body),
   saveRequest: (project: string, id: string, body: { fix: CastFix; gender?: string; age?: number | null; note: string; image_prompt: string }) =>
     put(`${person(project, id)}/request`, body),
   submit: (project: string, id: string) => post(`${person(project, id)}/submit`),
