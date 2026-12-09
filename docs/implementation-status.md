@@ -1,5 +1,11 @@
 # 実装状況
 
+## 2026-12-09 ジョブの一覧が大きな結果で壊れる（fix/jobs-result-truncation）
+
+- 不具合: 結果を `[:20000]` で文字列の途中で切って保存していたため、2 万字を超える結果（`sonic.voice.list`）が JSON として読めず、ジョブの一覧と stream が毎回 500 になった（本番で 12 件。声と立ち絵の作業を止められなかった）。
+- 直し: `jobs.service._result_snapshot` は大きすぎる結果を読める印（truncated・bytes・preview）に置き換える。`_row_to_dict` は壊れた JSON でも一覧を落とさない。本番の壊れた 12 件は印に置き換え済み（元の値は控えを取った）。
+- 試験: `tests/test_jobs_result_snapshot.py`。
+
 ## 2026-12-09 声と立ち絵: 作り直した立ち絵・声が古いまま表示される・長いだけの声の候補を落とさない（fix/cast-image-cache）
 
 - 不具合: 作り直しは同じ名前（`adopted/<id>/image.png`・`rounds/<id>/image-N/cand-K.png`）へ上書きし、画面の URL も同じだったため、ブラウザが古い絵を出し続けた（利用者の指摘）。
