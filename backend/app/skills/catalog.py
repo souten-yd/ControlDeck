@@ -24,6 +24,8 @@ class ExecutionRequirement:
     capability_path: str
     capability: str
     schema_version: str
+    # capability_path が空なら、Add-on の健全性の問い合わせはせず、有効で使える contribution が揃っているかだけを見る
+    executor_ids: tuple[str, ...] = ()      # workflow_executors の contribution（例: sonic.voice.cast）
 
 
 @dataclass(frozen=True)
@@ -113,6 +115,21 @@ BUNDLED = (
         version="1.0.0",
         source="bundled",
         license="MIT",
+    ),
+    SkillEntry(
+        id="controldeck-cast-voice",
+        name="キャラクターの声づくり",
+        summary="人物の設定と台詞を書き、取り込み→声の依頼→利用者が画面で聴いて採用→全台詞を作る手順。Irodori の注意つき。",
+        version="1.0.0",
+        source="bundled",
+        requires="SonicForge（声）が入っていて有効で動いていること。立ち絵も作るなら MediaForge。無い環境ではスキルは使えない扱いになります（設定の機能から入れてください）。",
+        license="MIT",
+        execution=ExecutionRequirement(
+            addon_id="sonic-forge",
+            tool_ids=("sonic.voice.create", "sonic.voice.list", "sonic.transcribe"),
+            capability_path="", capability="", schema_version="",
+            executor_ids=("sonic.voice.cast",),
+        ),
     ),
     SkillEntry(
         id="controldeck-3d-scene",

@@ -155,8 +155,41 @@ def _audit(db: Session, user: User, request: Request, project_id: str, action: s
                  metadata={"project_id": project_id, "person": pid})
 
 
-async def _act(project_id: str, pid: str, action: str, request: Request, db: Session, user: User, fn, *args) -> dict[str, Any]:
+# 作業列へ積みうる操作（SonicForge が要る）。積む前に使えるか確かめ、使えなければ何も変えずに 409 で理由を返す
+_VOICE_ACTIONS = frozenset({"submit", "retry", "voice_pick", "voice_other", "voice_redo", "voice_adopt", "voice_reregister",
+                            "voice_retrial", "lines_rebuild", "describe_confirm"})
+_IMAGE_ACTIONS = frozenset({"image_redo", "submit", "retry"})   # submit・retry は依頼・対象が立ち絵のときだけ（下）
+
+
+async def ensure_ready(user: User, project, pid: str, action: str, target: str | None = None) -> None:
+    from app.security.deps import user_permissions
+
+    image = False
+    if action in _IMAGE_ACTIONS:
+        if action == "image_redo" or (action == "retry" and target == "image"):
+            image = True
+        elif action == "submit":
+            def wants_image() -> bool:
+                person = cast_store.find_person(project, pid)
+                request = (cast_store.load_state(project)["people"].get(pid) or {}).get("request") or {}
+                return "image" in cast_flow.targets_of(request, person)
+
+            try:
+                image = await asyncio.to_thread(wants_image)
+            except CastError:
+                image = False   # 人物が無い等は本処理が理由を返す
+    voice = action in _VOICE_ACTIONS and not (action == "retry" and target == "image")
+    if not (voice or image):
+        return
+    reason = await asyncio.to_thread(cast_exec.availability, user_permissions(user), image=image)
+    if reason:
+        raise HTTPException(status_code=409, detail=reason)
+
+
+async def _act(project_id: str, pid: str, action: str, request: Request, db: Session, user: User, fn, *args,
+               target: str | None = None) -> dict[str, Any]:
     project = _project(project_id)
+    await ensure_ready(user, project, pid, action, target)
     cast_store.person_id(pid) if pid else None
     try:
         queued = await asyncio.to_thread(fn, project, *args)
@@ -198,8 +231,10 @@ async def cast_overview(project_id: str, user: User = Depends(require_permission
 @router.get("/summary")
 async def cast_summary(project_id: str, user: User = Depends(require_permission("project_lab.view"))):
     """帯・一覧の大きなボタン用の軽い要約（読むだけ。人物の詳しい状態は作らない）。"""
+    from app.security.deps import user_permissions
+
     project = _project(project_id)
-    return await asyncio.to_thread(cast_bulk.summary, project)
+    return await asyncio.to_thread(cast_bulk.summary, project, user_permissions(user))
 
 
 @router.get("/people/{pid}")
@@ -291,7 +326,7 @@ async def cast_cancel(project_id: str, pid: str, request: Request,
 async def cast_retry(project_id: str, pid: str, body: RetryBody, request: Request,
                      user: User = Depends(_runner), db: Session = Depends(get_db)):
     return await _act(project_id, pid, "retry", request, db, user,
-                      lambda project: cast_flow.retry(project, project_id, pid, body.target, user.id))
+                      lambda project: cast_flow.retry(project, project_id, pid, body.target, user.id), target=body.target)
 
 
 # ---- 声 ----
@@ -408,6 +443,7 @@ async def lines_bulk(project_id: str, body: BulkBody, request: Request,
                      user: User = Depends(_runner), db: Session = Depends(get_db)):
     """人ごとに作業列へ積む（要確認だけ読み直す・全台詞を作り直す・今の音を ASR で評価し直す）。"""
     project = _project(project_id)
+    await ensure_ready(user, project, "", "lines_rebuild")
     try:
         made = await asyncio.to_thread(cast_bulk.start, project, project_id, body.action, body.ids, user.id)
     except CastError as exc:

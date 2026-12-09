@@ -5,11 +5,11 @@
 地図に無いルート（ゲートウェイの呼び出し元・MCP の道具・通知の種類・外部への出口・tmux への送り込み）は `backend/tests/test_route_map.py` が落とす。`./deck.sh route-verify` は、地図がコードの実際（実在・逆向き・守りの裏付け・地図の外の出口）と合っているかも確かめる。
 秘密（鍵の値）は書かない。「どこに保存されるか」だけを書く。
 
-- ルート: 192 本、ノード: 58 個
+- ルート: 193 本、ノード: 58 個
 
 ## 検証の結果（`./deck.sh route-verify`）
 
-- 検査 1213 件: 合格 1213・既知の不合格 0・新しい不合格 0
+- 検査 1225 件: 合格 1225・既知の不合格 0・新しい不合格 0
 - 守りなしのルート: `dev-test-run`
 
 | 検査 | 合格 | 既知の不合格 | 新しい不合格 |
@@ -17,11 +17,11 @@
 | `egress_call_internal_only` | 10 | 0 | 0 |
 | `egress_internal_only` | 27 | 0 | 0 |
 | `gateway_caller_exists` | 5 | 0 | 0 |
-| `guard` | 492 | 0 | 0 |
+| `guard` | 495 | 0 | 0 |
 | `llm_call_is_mapped` | 15 | 0 | 0 |
-| `mcp_tool_exists` | 65 | 0 | 0 |
+| `mcp_tool_exists` | 69 | 0 | 0 |
 | `notify_kind_exists` | 24 | 0 | 0 |
-| `owner_exists` | 575 | 0 | 0 |
+| `owner_exists` | 580 | 0 | 0 |
 
 ## 守りの印（guards）
 
@@ -263,7 +263,7 @@ flowchart LR
 | `skills-serve-assistant` | 導入したスキルの置き場（data/skills/versions と、台本を除いた写し delivered） | AI アシスタント（チャット） | api | AI アシスタントの会話で、モデルが skill_list（目録）・skill_load（本文）・skill_read（資料 1 つ）を呼ぶ（段 6。範囲に assistant があるスキルだけ） | `path_check` `audit` `local_only` `content_fingerprint` | `backend/app/skills/serve.py`<br>`backend/app/skills/delivery.py`<br>`backend/app/workflows/chat_tools.py`<br>`backend/app/workflows/chat_persist.py` | 台本（scripts/・実行ビット・#!・台本の拡張子）は目録の資料にも出さず skill_read でも読ませない。目録は件数＋最大 20 行。手元のフォルダから入れたスキルはクラウドのモデルへ出さない（ローカルのモデルだけ）。クラウドのモデルへ返す本文・資料は content_guard（守る資料の指紋）へ通し、写しがあれば断る（照合できなければ断る）。本文・資料を返したときだけ監査 skill.use（担い手・会話・スキル・どの道具か）。道具を受け付けないモデルには出さない |
 | `skills-serve-workflow` | 導入したスキルの置き場（data/skills/versions と、台本を除いた写し delivered） | Workflow エンジン・Project Lab | api | Workflow の LLM ノード（llm.chat）の設定「スキル」で選んだものの本文だけを system へ差し込む（段 6。範囲に workflow があるスキルだけ。目録・資料・台本は入れない） | `path_check` `audit` `local_only` `content_fingerprint` | `backend/app/skills/serve.py`<br>`backend/app/workflows/nodes.py` | 自動では選ばない（フローは再現できることが大事）。選んだものが使えない・クラウドのモデルへ渡せない・守る資料の写しを含むときは黙って抜かずノードを止める。監査 skill.use |
 
-### ControlDeck の MCP の道具（15 本）
+### ControlDeck の MCP の道具（16 本）
 
 ```mermaid
 flowchart LR
@@ -290,6 +290,7 @@ flowchart LR
   mcp -->|"mcp-ops (mcp)"| host_systemd
   mcp -->|"mcp-contract (mcp)"| backend
   mcp -->|"mcp-project-grants (mcp)"| addons
+  mcp -->|"mcp-project-cast (mcp)"| backend
   mcp -->|"mcp-addon-tools (mcp)"| addons
   skill_store -->|"skills-serve-mcp (mcp)"| mcp
 ```
@@ -309,6 +310,7 @@ flowchart LR
 | `mcp-ops` | ControlDeck の MCP サーバー | systemd・Podman・ホストの CLI | mcp | 本番の操作の道具（状態・ログ・資源・履歴・git・健康確認・バックアップ・config・ジョブ・Add-on・ランタイムの読み取りと、unit の再起動・停止・起動・本体と Add-on の更新・前の版へ戻す・ランタイムの起動停止・ジョブを止める）。capability `ops`（読む + 操作）か `ops_read`（読むだけ）の箱だけ | `auth` `approval` `audit` `no_secrets` `loopback` `content_fingerprint` | `backend/app/addons/agent_mcp.py`<br>`backend/app/addons/ops_tools.py`<br>`backend/app/maintenance/self_update.py`<br>`backend/app/maintenance/auto_update.py`<br>`backend/app/maintenance/sandbox_gateway.py`<br>`backend/app/models_mgmt/content_guard.py` | 許可は 3 重: 中継が箱の段階（ops=全部・ops_read=読む道具だけ）に応じて通す・agent_mcp が token の持ち主と箱の一致・箱の段階・settings.manage を確かめる（AI チームの担い手は不可）・unit と版を固定の集合に絞る。操作は成否とも監査（ops.tool）。止める系は dry_run と confirmed_by_user が要る。ログ・履歴・ジョブの出力は redact を通し、ログとジョブの題は content_guard の索引で守る資料に当たる行を伏せる（照合できなければ返さない）。薄い操作は既存の関所を呼ぶだけ（unit = systemctl の許可集合・Add-on の更新 = features/router.start_update_job・ランタイム = models_mgmt/local_llm・ジョブ = jobs/router.cancel_visible_job）。戻した版は自動更新の対象から外す（auto_update の保留。新しい Release か手動の更新で解ける）。守る資料の DB・ファイルを読む道具は第 3 段まで作らない |
 | `mcp-contract` | ControlDeck の MCP サーバー | backend（FastAPI） | mcp | 道具の契約（引数の仕様）の取得 | `auth` | `backend/app/addons/agent_mcp.py`<br>`backend/app/addons/contract.py` |  |
 | `mcp-project-grants` | ControlDeck の MCP サーバー | Add-on（外部アプリ） | mcp | Project のファイルを Add-on へ渡す・Add-on の出力を受ける（許可の付与） | `auth` `path_check` `approval` | `backend/app/addons/agent_mcp.py`<br>`backend/app/addons/execution.py` |  |
+| `mcp-project-cast` | ControlDeck の MCP サーバー | backend（FastAPI） | mcp | Project Lab「声と立ち絵」の道具（人物の台帳の取り込み・状態の読み取り・直す依頼・全台詞のまとめての作業）。プロジェクトは token の claims から決める | `auth` `path_check` `audit` | `backend/app/addons/agent_mcp.py`<br>`backend/app/project_lab/cast_tools.py`<br>`backend/app/project_lab/cast_flow.py`<br>`backend/app/project_lab/cast_bulk.py`<br>`backend/app/project_lab/cast_store.py` | 権限は画面の API と同じ（見る・見積り = project_lab.view、取り込み・依頼・開始 = project_lab.run と workflows.run。足りなければ道具が出ず呼んでも 404）。取り込みはプロジェクトの中の .json だけ（safe_relative）。候補を選ぶ・採用・取り消しは道具にしない（画面だけ＝人の確認）。まとめての開始は見積りの人数・行数を引数に要る。重い処理は作業列へ積むだけで、道具の呼び出しは軽い（件数＋最大 5 行）ため子エージェントへ分けず主の会話に載せる。読み取りの担い手には書く 3 本を渡さない。箱の中継（MCP_ALLOWED_TOOLS）には入れない。操作は監査（project_lab.cast.*・via agent_mcp） |
 | `mcp-addon-tools` | ControlDeck の MCP サーバー | Add-on（外部アプリ） | mcp | Add-on が宣言した道具（動的）。名前は Add-on ごと | `auth` `approval` `audit` | `backend/app/addons/agent_mcp.py`<br>`backend/app/addons/execution.py`<br>`backend/app/addons/registry.py` |  |
 | `skills-serve-mcp` | 導入したスキルの置き場（data/skills/versions と、台本を除いた写し delivered） | ControlDeck の MCP サーバー | mcp | 箱の外の CLI（Gemini・Grok など）へ、MCP の道具 skill_list・skill_load・skill_read で同じ 3 段を出す（段 6。範囲に mcp があるスキルだけ。相手のモデルが分からないのでクラウド扱い） | `auth` `path_check` `audit` `local_only` `content_fingerprint` | `backend/app/skills/serve.py`<br>`backend/app/addons/agent_mcp.py` | 台本は出さない・手元のフォルダのスキルは出さない・本文は守る資料の関所を通す（assistant と同じ skills/serve.py）。監査 skill.use |
 
@@ -703,6 +705,10 @@ flowchart LR
 | `control_deck.tool_contract` | `mcp-contract` |
 | `control_deck.project_output_grant` | `mcp-project-grants` |
 | `control_deck.project_input_grant` | `mcp-project-grants` |
+| `control_deck.project_cast_import` | `mcp-project-cast` |
+| `control_deck.project_cast_status` | `mcp-project-cast` |
+| `control_deck.project_cast_request` | `mcp-project-cast` |
+| `control_deck.project_cast_lines` | `mcp-project-cast` |
 | `control_deck.team_split_task` | `nx-team-swarm-tools` |
 | `control_deck.team_handoff` | `nx-team-swarm-tools` |
 | `control_deck.nexarch_team_request` | `nx-team-assistant-request` |

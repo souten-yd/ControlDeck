@@ -24,6 +24,7 @@ from app.board import tools as board_tools
 from app.knowledge import noesis_tools, patent_tools
 from app.knowledge import research as research_store
 from app.models import User
+from app.project_lab import cast_tools
 from app.project_lab import service as project_lab
 from app.security.deps import user_permissions
 from app.skills import serve as skill_serve
@@ -53,6 +54,10 @@ _OUTPUT_CAPABILITIES = {"projects.pick", "files.export"}
 # 画面からしか届かず、agent からは手が出せない。
 PROJECT_INPUT_GRANT_TOOL = "control_deck.project_input_grant"
 _INPUT_CAPABILITIES = {"projects.pick", "files.pick"}
+# Project Lab「声と立ち絵」の道具（project_lab/cast_tools.py）。プロジェクトは token の claims から決める。
+CAST_IMPORT_TOOL, CAST_STATUS_TOOL, CAST_REQUEST_TOOL, CAST_LINES_TOOL = (
+    cast_tools.IMPORT_TOOL, cast_tools.STATUS_TOOL, cast_tools.REQUEST_TOOL, cast_tools.LINES_TOOL)      # route_map・route_verify が *_TOOL を拾う
+CAST_TOOLS = cast_tools.TOOLS
 # 一覧から外した契約を取りに来るための道具。
 #
 # 一覧に全部の契約を載せると、使わない道具のぶんまで毎ターン払うことになる。
@@ -1241,6 +1246,7 @@ def worker_scope(claims: dict[str, Any] | None) -> dict | None:
 _WORKER_WRITE_TOOLS = frozenset({
     NEXARCH_REQUEST_TOOL, NEXARCH_TASK_TOOL, NEXARCH_FINISH_TOOL, LAB_RUN_START_TOOL, LAB_RUN_STOP_TOOL,
     PROJECT_OUTPUT_GRANT_TOOL, PROJECT_INPUT_GRANT_TOOL, NEXARCH_ROLES_TOOL,
+    CAST_IMPORT_TOOL, CAST_REQUEST_TOOL, CAST_LINES_TOOL,
 })
 
 
@@ -1521,6 +1527,9 @@ async def list_tools(
         project_tool = factory(claims.get("project_id"), permissions)
         if project_tool is not None:
             tools.append(project_tool)
+    for cast_tool in cast_tools.definitions(claims.get("project_id"), permissions):
+        if not (readonly_worker and cast_tool["name"] in cast_tools.WRITE_TOOLS):
+            tools.append({**cast_tool, "inputSchema": execution.model_facing_schema(cast_tool["inputSchema"])})
     if threshold > 0 and tools:
         tools.append(_contract_tool())
     tools.append(_report_tool())
@@ -1683,6 +1692,10 @@ async def call_tool(
         if "workflows.run" not in permissions:
             raise HTTPException(status_code=404, detail="board toolが見つかりません")
         return await board_tools.run_async(body.name, body.arguments)
+    if body.name in CAST_TOOLS:
+        out = await cast_tools.run(body.name, body.arguments, project_id=claims.get("project_id"), user=user,
+                                   permissions=permissions, db=db, request=request)
+        return out
     if body.name == PROJECT_OUTPUT_GRANT_TOOL:
         project_id = claims.get("project_id")
         available = _project_output_tool(project_id, permissions)

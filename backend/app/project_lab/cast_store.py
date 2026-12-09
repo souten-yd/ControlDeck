@@ -190,6 +190,35 @@ def save_cast(project: Path, people: list[dict[str, Any]]) -> None:
         write_json(directory / "cast.json", {"version": 1, "characters": people})
 
 
+def collect_cast_errors(project: Path, relative: str) -> tuple[Any, list[str]]:
+    """取り込む前の点検。最初の 1 件で止めず、人物ごとの誤りを全部集める（MCP の道具が一度で直せるように）。
+    返り値は (読めた JSON か None, 誤りの文の一覧)。誤りが空なら import_cast は通る。"""
+    try:
+        source = safe_relative(project, relative, must_exist=True, suffixes={".json"})
+        if source.stat().st_size > MAX_CAST_BYTES:
+            return None, ["JSON が大きすぎます（2MB まで）"]
+        raw = json.loads(source.read_text(encoding="utf-8"))
+    except CastError as exc:
+        return None, [str(exc)]
+    except (OSError, json.JSONDecodeError, UnicodeDecodeError):
+        return None, ["JSON として読めません"]
+    people = raw.get("characters") if isinstance(raw, dict) else raw
+    if not isinstance(people, list) or not people:
+        return raw, ["characters が空です（人物の配列、または {\"characters\": [...]} の形にしてください）"]
+    errors: list[str] = []
+    if len(people) > MAX_PEOPLE:
+        errors.append(f"人物は {MAX_PEOPLE} 人までです")
+    ids: list[str] = []
+    for index, item in enumerate(people[:MAX_PEOPLE]):
+        try:
+            ids.append(_clean_person(project, item, index)["id"])
+        except CastError as exc:
+            errors.append(str(exc))
+    if len(set(ids)) != len(ids):
+        errors.append("人物 ID が重複しています")
+    return raw, errors
+
+
 def import_cast(project: Path, relative: str) -> list[dict[str, Any]]:
     """プロジェクト内の JSON を読んで台帳にする。既存の人物の状態は id が同じなら残す。"""
     source = safe_relative(project, relative, must_exist=True, suffixes={".json"})

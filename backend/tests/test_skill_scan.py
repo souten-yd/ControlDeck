@@ -114,10 +114,10 @@ def test_bundled_skills_are_not_rejected():
     verdicts = {}
     for path in sorted(BUNDLED.iterdir()) + [ADAPTER_SKILL]:
         verdicts[path.name] = scan.scan(path).verdict
-    assert len(verdicts) == 9
+    assert len(verdicts) == 10
     assert "不合格" not in verdicts.values()
     # 試作: controldeck-development だけ要確認（依存の導入の案内）。残りは合格。
-    assert Counter(verdicts.values()) == {"合格": 8, "要確認": 1}
+    assert Counter(verdicts.values()) == {"合格": 9, "要確認": 1}
     assert verdicts["controldeck-development"] == "要確認"
 
 
@@ -430,7 +430,8 @@ def test_bundled_install_goes_through_quarantine_and_records_the_hash(_root):
 def test_every_bundled_skill_installs_through_the_scan(_root):
     for entry in catalog.BUNDLED:
         assert registry.install(entry.id)["integrity"] == "ok", entry.id
-    assert len(registry.enabled_paths()) == len(catalog.BUNDLED)
+    # 要る Add-on（SonicForge など）が使えない環境では、実行前提つきの同梱スキルは渡さない（試験の環境には Add-on が無い）
+    assert len(registry.enabled_paths()) == len([e for e in catalog.BUNDLED if e.execution is None])
 
 
 def test_rejected_skill_is_quarantined_and_never_installed(_root, monkeypatch, danger):

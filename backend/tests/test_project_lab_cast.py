@@ -125,6 +125,7 @@ def env(admin_client, tmp_path, monkeypatch):
     fake = FakeExecutors()
     monkeypatch.setattr(cast_exec, "executors", fake)
     monkeypatch.setattr(cast_flow, "kick", lambda: None)   # 列は試験が自分で回す（drain）
+    monkeypatch.setattr(cast_exec, "availability", lambda permissions, *, image=False: None)   # Add-on は使える前提（使えない場合は専用の試験）
     r = admin_client.post("/api/v1/project-lab/projects/demo/cast/import", json={"path": "art/cast-src.json"},
                           headers=CSRF_HEADERS)
     assert r.status_code == 200, r.text
@@ -849,12 +850,11 @@ def test_summary_is_read_only_and_empty_project_has_no_cast_dir(env, monkeypatch
     assert empty["people"] == 0 and empty["lines"]["todo"]["people"] == 0
     assert _snapshot(root) == before
     assert not (root / "empty" / ".controldeck").exists()
-    # 担い手（SonicForge・MediaForge）が使えるかも返す（画面が声・立ち絵のボタンを出し分ける）
-    from app.project_lab import cast_bulk
-
-    monkeypatch.setattr(cast_bulk, "_addon_state", lambda addon_id: {"ok": addon_id == "media-forge", "state": "ok" if addon_id == "media-forge" else "missing"})
+    # 担い手（SonicForge・MediaForge）が使えるかも返す（画面が声・立ち絵のボタンを出し分ける。判定は cast_exec.availability）
+    assert client.get(BASE + "/summary").json()["addons"]["sonic"] == {"ok": True, "state": "ok"}
+    monkeypatch.setattr(cast_exec, "availability", lambda permissions, *, image=False: "SonicForge（声）が入っていません。設定の機能から入れて、有効にして起動してください")
     got = client.get(BASE + "/summary").json()["addons"]
-    assert got == {"sonic": {"ok": False, "state": "missing"}, "media": {"ok": True, "state": "ok"}}
+    assert got["sonic"] == {"ok": False, "state": "missing"}
 
 
 def test_todo_targets_stale_missing_incomplete_and_rejects_ids(env):
@@ -926,3 +926,148 @@ def test_adopt_queues_lines_only_when_setting_is_on(env):
     assert view["needs_lines"] is True and view["lines_stale"] is True   # 台詞は無い → 一覧の大きなボタンの対象
     assert client.get(BASE + "/summary").json()["lines"]["todo"]["stale"] == 1
     assert _post(client, "/settings", {"auto_lines_after_adopt": True}, method="put")["auto_lines_after_adopt"] is True
+# ---------------------------------------------------------------- MCP の道具（cast_tools）
+
+def _local(client):
+    """MCP の口だけを載せた loopback の client（agent_mcp は loopback からだけ受ける）。"""
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from app.addons import agent_mcp
+    from app.database import SessionLocal, get_db
+
+    app = FastAPI()
+    app.include_router(agent_mcp.router, prefix="/api/v1")
+
+    def database():
+        with SessionLocal() as db:
+            yield db
+
+    app.dependency_overrides[get_db] = database
+    return TestClient(app)
+
+
+def _mcp(admin_client, project="demo"):
+    from app.addons import agent_mcp
+    from app.database import SessionLocal
+    from app.models import User
+
+    with SessionLocal() as db:
+        user = db.query(User).first()
+        token = agent_mcp.issue_opencode_token(user.id, "cast-tools", project_id=project)
+    return {"Authorization": f"Bearer {token}", "X-Requested-With": "ControlDeck"}
+
+
+def _call(_c, headers, name, arguments):
+    r = _local(_c).post("/api/v1/addons/agent-mcp/call", json={"name": name, "arguments": arguments}, headers=headers)
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+def test_mcp_cast_tools_listed_only_with_project(env):
+    from app.addons import agent_mcp
+
+    client, _project, _ = env
+    names = {t["name"] for t in _local(client).get("/api/v1/addons/agent-mcp/tools", headers=_mcp(client)).json()["tools"]}
+    assert set(agent_mcp.CAST_TOOLS) <= names
+    from app.addons import agent_mcp as am
+    from app.database import SessionLocal
+    from app.models import User
+    with SessionLocal() as db:
+        token = am.issue_opencode_token(db.query(User).first().id, "no-project")
+    plain = {"Authorization": f"Bearer {token}", "X-Requested-With": "ControlDeck"}
+    assert not set(agent_mcp.CAST_TOOLS) & {t["name"] for t in _local(client).get("/api/v1/addons/agent-mcp/tools", headers=plain).json()["tools"]}
+
+
+def test_mcp_import_reports_all_errors_and_warnings(env):
+    client, project, _ = env
+    h = _mcp(client)
+    (project / "art" / "bad.json").write_text(json.dumps({"characters": [{"id": "a", "gender": "x"}, {"id": "../b"}, {"id": "c", "image": "../../e.png"}]}))
+    out = _call(client, h, "control_deck.project_cast_import", {"relative_path": "art/bad.json"})
+    assert out["imported"] == 0 and len(out["errors"]) == 3
+    out = _call(client, h, "control_deck.project_cast_import", {"relative_path": "../x.json"})
+    assert out["imported"] == 0 and out["errors"]
+    out = _call(client, h, "control_deck.project_cast_import", {"relative_path": "art/cast-src.json"})
+    assert out["imported"] == 2 and out["url"] == "/project-lab/demo/cast"
+    (project / "art" / "warn.json").write_text(json.dumps({"characters": [{"id": "w1", "caption": "A deep voice", "ref_text": "短い"}]}))
+    warned = _call(client, h, "control_deck.project_cast_import", {"relative_path": "art/warn.json"})
+    assert warned["imported"] == 1 and {w["field"] for w in warned["warnings"]} == {"caption", "ref_text"}
+
+
+def test_mcp_request_then_status_and_no_adopt_tool(env):
+    from app.addons import agent_mcp
+
+    client, _project, fake = env
+    h = _mcp(client)
+    out = _call(client, h, "control_deck.project_cast_request",
+                {"person_id": "p1", "fix": "voice", "gender": "女", "age": 35, "note": "低め", "caption": "35歳の女性。低めの落ち着いた声。"})
+    assert out["accepted"] and out["queued"] == ["voice_design"] and out["url"].endswith("/cast/p1")
+    assert cast_flow.queue_snapshot("demo")["waiting"] == 1
+    again = _call(client, h, "control_deck.project_cast_request", {"person_id": "p1", "fix": "voice"})
+    assert again.get("is_error")
+    bad = _call(client, h, "control_deck.project_cast_request", {"person_id": "p2", "fix": "adopt"})
+    assert bad.get("is_error")
+    st = _call(client, h, "control_deck.project_cast_status", {})
+    assert st["people"] == 2 and st["rows"][0]["id"] == "p1" and st["rows"][0]["status"] == "submitted"
+    detail = _call(client, h, "control_deck.project_cast_status", {"person_id": "p1"})
+    assert detail["person"]["caption"].startswith("35歳") and detail["person"]["request"]["locked"]
+    assert not any("adopt" in n for n in agent_mcp.CAST_TOOLS)
+    other = _call(client, h, "control_deck.project_cast_status", {"person_id": "zz"})
+    assert other.get("is_error")
+
+
+def test_mcp_lines_start_needs_matching_estimate(env):
+    client, project, _ = env
+    h = _mcp(client)
+    plan = _call(client, h, "control_deck.project_cast_lines", {"action": "plan", "mode": "asr"})
+    assert plan["people"] == 0 and plan["excluded"] >= 1
+    refused = _call(client, h, "control_deck.project_cast_lines", {"action": "start", "mode": "asr"})
+    assert refused.get("is_error")
+    mismatch = _call(client, h, "control_deck.project_cast_lines", {"action": "start", "mode": "asr", "expect_people": 5, "expect_rows": 9})
+    assert mismatch.get("is_error") and cast_flow.queue_snapshot("demo")["waiting"] == 0
+    ok = _call(client, h, "control_deck.project_cast_lines", {"action": "start", "mode": "asr", "expect_people": 0, "expect_rows": 0})
+    assert ok["queued"] == 0
+
+
+def test_unavailable_sonicforge_blocks_queue_tools_and_skill(env, monkeypatch):
+    """SonicForge が無い・無効・止まっているとき、作業列へ積まず、MCP の書く道具は一覧に出ず、スキルは使えない扱い。"""
+    from app.addons import agent_mcp
+    from app.skills import execution as skill_execution
+    from app.skills.catalog import BY_ID
+
+    client, _project, _ = env
+    reason = "SonicForge（声）が入っていません。設定の機能から入れて、有効にして起動してください"
+    monkeypatch.setattr(cast_exec, "availability", lambda permissions, *, image=False: reason)
+    before = len(cast_flow.queue_snapshot("demo")["pending"])
+    client.put(BASE + "/people/p1/request", json={"fix": "voice"}, headers=CSRF_HEADERS)   # 下書きは保存できる
+    r = client.post(BASE + "/people/p1/submit", headers=CSRF_HEADERS)
+    assert r.status_code == 409 and "SonicForge" in r.json()["detail"]
+    assert client.post(BASE + "/lines/bulk", json={"action": "asr"}, headers=CSRF_HEADERS).status_code == 409
+    assert len(cast_flow.queue_snapshot("demo")["pending"]) == before
+    assert _person(client)["status"] == "draft"   # 受け付けられていない（固定されない）
+    h = _mcp(client)
+    names = {t["name"] for t in _local(client).get("/api/v1/addons/agent-mcp/tools", headers=h).json()["tools"]}
+    assert agent_mcp.CAST_STATUS_TOOL in names
+    assert not names & {agent_mcp.CAST_IMPORT_TOOL, agent_mcp.CAST_REQUEST_TOOL, agent_mcp.CAST_LINES_TOOL}
+    called = _call(client, h, agent_mcp.CAST_REQUEST_TOOL, {"person_id": "p2", "fix": "voice"})
+    assert called["is_error"] and "SonicForge" in called["error"]
+    st = _call(client, h, agent_mcp.CAST_STATUS_TOOL, {})
+    assert st["sonicforge_ready"] is False and "SonicForge" in st["unavailable"]
+    # スキル: 要る Add-on が使えない環境では ready にならない（effective にならず渡されない）
+    assert BY_ID["controldeck-cast-voice"].execution is not None
+    from app.addons import registry
+    monkeypatch.setattr(registry, "status", lambda addon_id: {"enabled": False})
+    assert skill_execution.check(BY_ID["controldeck-cast-voice"])["state"] == "unavailable"
+
+
+def test_mediaforge_missing_refuses_image_request_only(env, monkeypatch):
+    client, _project, _ = env
+    reason = "MediaForge（立ち絵）が無効です。"
+    monkeypatch.setattr(cast_exec, "availability", lambda permissions, *, image=False: reason if image else None)
+    h = _mcp(client)
+    refused = _call(client, h, "control_deck.project_cast_request", {"person_id": "p1", "fix": "both"})
+    assert refused["is_error"] and "MediaForge" in refused["error"]
+    assert client.put(BASE + "/people/p1/request", json={"fix": "image"}, headers=CSRF_HEADERS).status_code == 200
+    assert client.post(BASE + "/people/p1/submit", headers=CSRF_HEADERS).status_code == 409
+    ok = _call(client, h, "control_deck.project_cast_request", {"person_id": "p2", "fix": "voice"})
+    assert ok["accepted"]

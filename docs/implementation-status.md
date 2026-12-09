@@ -1,5 +1,11 @@
 # 実装状況
 
+## 2026-12-09 声と立ち絵を LLM（MCP）から使う（feat/cast-mcp-tools）
+
+- MCP の道具 4 本（`backend/app/project_lab/cast_tools.py`）: `control_deck.project_cast_import`（cast.json を検証して取り込む・誤りは人物ごとに全部返す・Irodori の注意つき）・`project_cast_status`（人物ごとの状態・台詞の合格/要確認・台詞が古い・作業列。読み取り専用）・`project_cast_request`（人物 1 人に直す依頼。画面の「受け付ける」と同じ道）・`project_cast_lines`（まとめての台詞の見積りと開始。開始は見積りの人数・行数が要る）。プロジェクトは token の claims から決める。候補を選ぶ・採用は道具にしない（画面だけ）。
+- SonicForge（`sonic.voice.cast`）が使えないとき: 書く道具は一覧に出ない・呼んでも理由つきで断る・status は読めて `sonicforge_ready:false`。立ち絵（fix image/both・新しい人物）は MediaForge の `media.generate` が無ければ断る。backend の作業（受付・やり直し・声の操作・全台詞）も列へ積む前に 409 で理由を返す（`cast_exec.availability`）。
+- スキル `controldeck-cast-voice`（要る Add-on を宣言。SonicForge が使えない環境では有効にならない）。route map `mcp-project-cast`。
+
 
 
 

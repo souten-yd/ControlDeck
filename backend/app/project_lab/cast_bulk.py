@@ -112,29 +112,31 @@ def _project_name(project: Path) -> str:
     return (manifest.name if manifest else None) or project.name
 
 
-def _addon_state(addon_id: str) -> dict[str, Any]:
-    """担い手（SonicForge・MediaForge）が使えるか。ok / missing（入っていない）/ disabled（無効）/ unavailable（止まっている）。読むだけ。"""
-    from app.addons import registry
-
-    try:
-        current = registry.status(addon_id)
-    except Exception:  # noqa: BLE001 - 入っていない・読めない
-        return {"ok": False, "state": "missing"}
-    if not current.get("enabled"):
-        return {"ok": False, "state": "disabled"}
-    if current.get("state") in ("healthy", "degraded"):
+def _state_of(reason: str | None) -> dict[str, Any]:
+    if reason is None:
         return {"ok": True, "state": "ok"}
-    return {"ok": False, "state": "unavailable"}
+    state = "missing" if "入っていません" in reason else "disabled" if "無効" in reason else "unavailable"
+    return {"ok": False, "state": state}
 
 
-def addons_available() -> dict[str, dict[str, Any]]:
-    return {"sonic": _addon_state(cast_exec.SONIC), "media": _addon_state(cast_exec.MEDIA)}
+def addons_available(permissions: set[str]) -> dict[str, dict[str, Any]]:
+    """声（SonicForge）・立ち絵（MediaForge）が使えるか。判定は cast_exec.availability の 1 か所（作業を積む前に断るのと同じもの）。読むだけ。"""
+    sonic = cast_exec.availability(permissions)
+    if sonic is None:
+        media = cast_exec.availability(permissions, image=True)
+    else:   # 声が使えないときの立ち絵は、同じ判定を立ち絵の担い手だけに向けて見る
+        try:
+            cast_exec.execution.find_for_user("agent_tools", cast_exec.MEDIA, "media.generate", permissions)
+            media = None
+        except cast_exec.execution.AddonExecutionError as exc:
+            media = {"addon_not_found": "入っていません", "addon_disabled": "無効です"}.get(exc.code, "使えません")
+    return {"sonic": _state_of(sonic), "media": _state_of(media)}
 
 
-def summary(project: Path) -> dict[str, Any]:
+def summary(project: Path, permissions: set[str] | None = None) -> dict[str, Any]:
     """Project Lab の帯・一覧の大きなボタン用の軽い要約。**読むだけ**（何も書かない。プリセットの自動取り込みもしない）。
     人物ごとの詳しい状態（記録・台詞の一覧・候補）は作らず、台詞の行数は対象になる人だけ数える。"""
-    out: dict[str, Any] = {"project_name": _project_name(project), "addons": addons_available(), "people": 0, "with_voice": 0, "review": 0, "errors": 0, "working": 0,
+    out: dict[str, Any] = {"project_name": _project_name(project), "addons": addons_available(permissions or set()), "people": 0, "with_voice": 0, "review": 0, "errors": 0, "working": 0,
                            "lines": {"first_time": True, "todo": {"people": 0, "rows": 0, "seconds": 0, "stale": 0, "missing": 0, "incomplete": 0, "names": []},
                                      "review_rows": 0, "review_people": 0, "running": None}}
     try:
