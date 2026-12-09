@@ -27,37 +27,94 @@ from fastapi import HTTPException
 
 from pathlib import Path
 
-from app.companion import appdata, firmware
+from app.companion import appdata, firmware, registry
 from app.web_collector import egress
 
-# 取り込める repo の表（ここに無い repo へは取りに行かない）。launcher は GitHub からは取り込まず（repo なし）、管理者の PUT /firmware?kind=launcher で登録し /device/launcher で配る。
+# 取り込める repo の初期値（2026-12-10 から登録簿 data/companion/registry.json が正本）。登録簿が無い初回の読み込みで、
+# ここの 5 つをそのまま書き写す（既存の置き場・版・動きを変えない）。以後は登録簿だけが決める（管理者が URL で足す・外す）。
+# launcher は GitHub からは取り込まず（repo なし）、管理者の PUT /firmware?kind=launcher で登録し /device/launcher で配る特別扱い（登録簿には入れない）。
 # boards: 機種 → Release の資産の既定の名前（ランチャーから起動して戻れる bin）。manifest の file・boards の file が優先。
 # 表に無い機種の bin は取り込まない（例 SplashBox v0.2.0 の splashbox-cores3.bin は単体用でランチャーへ戻れない）。
-APPS: dict[str, dict] = {
-    "companion": {"name": "ControlDeck コンパニオン", "repo": "souten-yd/ControlDeckWatchCompanion", "device": True,
+# stem: 置き場のファイル名（companion だけ昔の名前 m5-stopwatch のまま＝すでに登録した版・OTA がそのまま読める）。
+_SEED: dict[str, dict] = {
+    "companion": {"name": "ControlDeck コンパニオン", "repo": "souten-yd/ControlDeckWatchCompanion", "stem": "m5-stopwatch",
                   "boards": {"stopwatch": "companion-launcher.bin"}},
-    "chaoswatch": {"name": "ChaosWatch", "repo": "souten-yd/ChaosWatch", "device": True,
+    "chaoswatch": {"name": "ChaosWatch", "repo": "souten-yd/ChaosWatch",
                    "boards": {"stopwatch": "chaoswatch-launcher.bin", "cores3": "chaoswatch-cores3-launcher.bin"}},
-    "splashbox": {"name": "SplashBox", "repo": "souten-yd/SplashBox", "device": True,
+    "splashbox": {"name": "SplashBox", "repo": "souten-yd/SplashBox",
                   "boards": {"stopwatch": "splashbox-launcher.bin", "cores3": "splashbox-cores3-launcher.bin"}},
-    "chaoshead": {"name": "ChaosHead", "repo": "souten-yd/ChaosHead", "device": True,
+    "chaoshead": {"name": "ChaosHead", "repo": "souten-yd/ChaosHead",
                   "sd_last": ["ChaosHead/voice/index.bin", "ChaosHead/voice/catalog.json", "ChaosHead/manifest.json", "ChaosHead/manifest.bin"],
                   "sd_root": "/",      # 素材の置き場の中に ChaosHead/ があり、CoreS3 の SD では /ChaosHead/... に置く古い形
                   "boards": {"stopwatch": "chaoshead-stopwatch-launcher.bin", "cores3": "chaoshead-cores3-launcher.bin"}},
-    "karaage": {"name": "唐揚げダンジョン", "repo": "souten-yd/KarageDungeon", "device": True,
+    "karaage": {"name": "唐揚げダンジョン", "repo": "souten-yd/KarageDungeon",
                 "sd_last": ["kd/manifest.txt"],   # 素材の包みの中は kd/ の下（manifest は最後に置く）
                 "boards": {"stopwatch": "karaage-launcher.bin", "cores3": "karaage-cores3-launcher.bin"}},
-    "launcher": {"name": "ランチャー", "repo": "", "device": False, "boards": {}},
 }
+_LAUNCHER = {"name": "ランチャー", "repo": "", "device": False, "boards": {}}
+
+# 生きている表（登録簿から sync() が作る。置き換えず中身だけ入れ替える）。
+_reg_lock = threading.RLock()
+_reg_key: tuple | None = None
+_status: dict[str, dict] = {}      # id → {checked_at, version, error}（最後に GitHub を見た結果。メモリだけ）
+
+
+def _spec(entry: dict) -> dict:
+    spec = {"name": entry["name"], "repo": entry["repo"], "device": True, "boards": dict(entry.get("boards") or {})}
+    for key in ("sd_root", "sd_last", "stem"):
+        if entry.get(key):
+            spec[key] = entry[key]
+    return spec
+
+
+APPS: dict[str, dict] = {"launcher": dict(_LAUNCHER), **{i: _spec(e) for i, e in _SEED.items()}}     # 起動直後は初期値（最初の sync が登録簿に置き換える）
+
+
+def sync(force: bool = False) -> None:
+    """登録簿（data/companion/registry.json）を読み、表（APPS）と置き場の表（firmware.STEMS）へ反映する。
+    ファイルが変わっていなければ何もしない（stat だけ）。無ければ初期値（_SEED）を書き写す。壊れていれば初期値で動き、ファイルは触らない。"""
+    global _reg_key
+    with _reg_lock:
+        p = registry.path()
+        try:
+            st = p.stat()
+            key: tuple = (str(p), st.st_mtime_ns, st.st_size)
+        except FileNotFoundError:
+            key = (str(p), None, None)
+        if not force and key == _reg_key:
+            return
+        try:
+            entries = registry.read()
+            if entries is None:
+                stamp = registry.now()
+                entries = {i: {**e, "builtin": True, "added_at": stamp, "added_by": "(migration)"} for i, e in _SEED.items()}
+                registry.write(entries)
+                st = p.stat()
+                key = (str(p), st.st_mtime_ns, st.st_size)
+        except (OSError, ValueError) as exc:
+            log.warning("時計のアプリの登録簿を読めないので初期値で動きます: %s", type(exc).__name__)
+            entries = {i: dict(e) for i, e in _SEED.items()}
+        _reg_key = key
+        for app_id in [i for i in APPS if i not in entries and i not in registry.RESERVED_IDS]:
+            del APPS[app_id]
+        for app_id in [i for i in firmware.STEMS if i not in entries and i not in registry.RESERVED_IDS]:
+            del firmware.STEMS[app_id]
+        for app_id, entry in entries.items():
+            APPS[app_id] = _spec(entry)
+            firmware.STEMS[app_id] = registry.stem_of(app_id, entry)
+        APPS.setdefault("launcher", dict(_LAUNCHER))
+        firmware.STEMS.setdefault("launcher", "launcher")
 
 
 def sd_root(app_id: str) -> str:
     """素材（data/）を SD のどこへ置くか。表に sd_root が無ければ /apps/<id>/data。"""
+    sync()
     return str(APPS.get(app_id, {}).get("sd_root") or f"/apps/{app_id}/data")
 
 
 def sd_last(app_id: str) -> list[str]:
     """SD へ後から（この順で）置くファイルの相対パス。manifest のように「最後に置いて初めて完了」になるもの。既定は空。"""
+    sync()
     return list(APPS.get(app_id, {}).get("sd_last") or [])
 
 
@@ -128,6 +185,7 @@ def catalog(board: str = firmware.BOARD) -> list[dict]:
     """機器へ配る目録（登録済みで device のもの・その機種の bin があるものだけ）。知らない機種には何も配らない。
     各項目に board を入れる: 新しいランチャーは自分の機種と違う項目（board なしは StopWatch 扱い）を捨てる。
     ＝ board を知らない古い ControlDeck が StopWatch 用を CoreS3 へ返しても、CoreS3 は入れない。"""
+    sync()
     if board not in firmware.BOARDS:
         return []
     suffix = "" if board == firmware.BOARD else f"?board={board}"     # StopWatch は今までの URL のまま（古いランチャー）
@@ -143,16 +201,25 @@ def catalog(board: str = firmware.BOARD) -> list[dict]:
 
 
 def listing() -> list[dict]:
-    """画面の一覧（未登録も含む）。latest は StopWatch 用（古い画面の互換）、boards は機種ごと（対応しない機種は出さない）。"""
+    """画面の一覧（未登録も含む）。latest は StopWatch 用（古い画面の互換）、boards は機種ごと（対応しない機種は出さない）。
+    builtin・checked_at・latest_release・error・sd_root・sd_last は登録簿の画面（エキスパート）用。"""
+    sync()
+    try:
+        entries = registry.read() or {}
+    except (OSError, ValueError):
+        entries = {}
     out = []
-    for i, s in APPS.items():
+    for i, s in list(APPS.items()):
         boards = {b: firmware.info(i, b) for b in firmware.BOARDS if b in s["boards"] or firmware.info(i, b)}
+        st = _status.get(i, {})
         out.append({"id": i, "name": s["name"], "repo": s["repo"], "importable": bool(s["repo"]), "device": s["device"],
-                    "latest": firmware.info(i), "boards": boards})
+                    "latest": firmware.info(i), "boards": boards, "builtin": bool(entries.get(i, {}).get("builtin")),
+                    "removable": bool(s["repo"]), "sd_root": sd_root(i) if s["device"] else "", "sd_last": sd_last(i),
+                    "checked_at": st.get("checked_at", ""), "latest_release": st.get("version", ""), "error": st.get("error", "")})
     return out
 
 
-def _manifest(assets: dict, repo: str, app_id: str) -> dict | None:
+def _manifest(assets: dict, repo: str, app_id: str | None) -> dict | None:
     if MANIFEST not in assets:
         return None
     raw = _get(_asset_url(assets[MANIFEST], repo), egress.GITHUB_DOWNLOAD, 100_000)
@@ -160,7 +227,7 @@ def _manifest(assets: dict, repo: str, app_id: str) -> dict | None:
         manifest = json.loads(raw)
     except ValueError as exc:
         raise HTTPException(status_code=422, detail="manifest.json を読めません") from exc
-    if not isinstance(manifest, dict) or manifest.get("id") != app_id:
+    if not isinstance(manifest, dict) or (app_id is not None and manifest.get("id") != app_id):
         raise HTTPException(status_code=422, detail="manifest の id が違います（このアプリの Release ではありません）")
     if manifest.get("boards") is not None and not isinstance(manifest["boards"], dict):
         raise HTTPException(status_code=422, detail="manifest の boards が不正です")
@@ -251,9 +318,10 @@ def import_latest(app_id: str, progress: Callable[[str], None] | None = None, re
     report があれば report["data"] に {fetched, files, bytes, catalogCrc} を入れる（監査用）。
     機種ごとに Release の digest と manifest の sha256 の両方（あるもの）と照合し、全部が合ったときだけ全部を登録する。
     既定の名前の資産が無い機種は飛ばす（その機種には配らない）。manifest が名指しした資産が無ければ取り込まない。"""
+    sync()
     spec = APPS.get(app_id)
     if spec is None or not spec["repo"]:
-        raise HTTPException(status_code=422, detail="取り込めないアプリです（許可した repo の表にありません）")
+        raise HTTPException(status_code=422, detail="取り込めないアプリです（登録した repo にありません）")
     repo = spec["repo"]
     try:
         release = json.loads(_get(f"https://api.github.com/repos/{repo}/releases/latest", egress.GITHUB_API, 2_000_000))
@@ -386,6 +454,12 @@ def _import_paired(app_id: str, repo: str, version: str, notes: str, got: list[t
         shutil.rmtree(tmp_dir, ignore_errors=True)
 
 
+def note(app_id: str, version: str = "", error: str = "") -> None:
+    """最後に GitHub を見た結果（画面の「最後に確かめた時刻・失敗の理由」）。メモリだけ（再起動で消える）。"""
+    prev = _status.get(app_id, {})
+    _status[app_id] = {"checked_at": registry.now(), "version": version or prev.get("version", ""), "error": error[:200]}
+
+
 def _release_version(app_id: str) -> str:
     """最新の正式 Release の版（tag の末尾の x.y.z）。軽い問い合わせだけで、bin は取らない。"""
     release = json.loads(_get(f"https://api.github.com/repos/{APPS[app_id]['repo']}/releases/latest", egress.GITHUB_API, 2_000_000))
@@ -400,9 +474,10 @@ def refresh(board: str, audit: Callable[[str, str, dict], None] | None = None,
     """その機種へ配るアプリのうち、間隔の過ぎたものの最新 Release を見て、登録した版と違えば取り込む。返すのは取り込んだ id。
     失敗は記録して飛ばす（目録はそのまま返す）。manifest の版が tag と違う Release は、取り込んでも版が合わないので、
     同じ間隔でしか見直さない。progress(段階, id, 版) は「確認中」「取り込み中」を伝える（機器へ「更新中」を返すため）。"""
+    sync()
     done: list[str] = []
     now = time.monotonic()
-    for app_id, spec in APPS.items():
+    for app_id, spec in list(APPS.items()):
         if not spec["repo"] or board not in spec["boards"]:
             continue
         if now - _checked.get(app_id, -1e9) < REFRESH_SECONDS:
@@ -413,6 +488,7 @@ def refresh(board: str, audit: Callable[[str, str, dict], None] | None = None,
             if progress:
                 progress("checking", app_id, "")
             version = _release_version(app_id)
+            note(app_id, version)
             if not version or (current and current.get("version") == version):
                 continue
             if progress:
@@ -427,9 +503,45 @@ def refresh(board: str, audit: Callable[[str, str, dict], None] | None = None,
         except Exception as exc:     # 外の失敗で目録を止めない
             detail = str(getattr(exc, "detail", "") or type(exc).__name__)[:200]
             log.warning("時計のアプリの自動取り込みに失敗: %s %s", app_id, detail)
+            note(app_id, error=detail)
             if audit:
                 audit(app_id, "companion.app.auto_import_failed", {"reason": detail})
     return done
+
+
+def check_all(audit: Callable[[str, str, dict], None] | None = None) -> list[dict]:
+    """登録済みの全アプリの最新 Release を今すぐ確かめ、どれかの機種の版が違えば取り込む（管理者の「今すぐ確かめる」）。
+    返すのは アプリごとの {id, version, imported, error}。1 つの失敗で他を止めない。"""
+    sync()
+    out: list[dict] = []
+    for app_id, spec in list(APPS.items()):
+        if not spec["repo"] or not spec["boards"]:
+            continue
+        item: dict = {"id": app_id, "version": "", "imported": False, "error": ""}
+        out.append(item)
+        _checked[app_id] = time.monotonic()
+        try:
+            version = _release_version(app_id)
+            if not version:
+                raise HTTPException(status_code=422, detail="正式な Release がありません")
+            item["version"] = version
+            note(app_id, version)
+            if all((firmware.info(app_id, b) or {}).get("version") == version for b in spec["boards"]):
+                continue
+            rep: dict = {}
+            boards = import_latest(app_id, None, rep)
+            item["imported"] = True
+            if audit:
+                audit(app_id, "companion.app.auto_import",
+                      {"version": version, "boards": {b: m["sha256"] for b, m in boards.items()}, "trigger": "check_now",
+                       **({"data": rep["data"]} if rep.get("data") else {})})
+        except Exception as exc:
+            detail = str(getattr(exc, "detail", "") or type(exc).__name__)[:200]
+            item["error"] = detail
+            note(app_id, error=detail)
+            if audit:
+                audit(app_id, "companion.app.auto_import_failed", {"reason": detail, "trigger": "check_now"})
+    return out
 
 
 def update_status() -> dict:
@@ -484,6 +596,99 @@ def refresh_on_query(board: str, audit: Callable[[str, str, dict], None] | None 
     if started:
         job["thread"].join(WAIT_SECONDS)
     return update_status()
+
+
+def inspect(text: str) -> dict:
+    """GitHub の URL から、最新の Release の manifest.json を読んで登録できるかを確かめる（登録簿は変えない）。
+    返すのは登録に使う値（repo・id・name・boards・sd_root・sd_last・version・data）。登録できない理由は problems に入れる
+    （URL・manifest の形の不正は 422、id・repo の重複は problems だけ）。取りに行くのは api.github.com の Release と manifest.json だけ。"""
+    sync()
+    repo = registry.parse_repo(text)
+    try:
+        release = json.loads(_get(f"https://api.github.com/repos/{repo}/releases/latest", egress.GITHUB_API, 2_000_000))
+    except ValueError as exc:
+        raise HTTPException(status_code=502, detail="Release の応答を読めません") from exc
+    if not isinstance(release, dict) or release.get("draft") or release.get("prerelease"):
+        raise HTTPException(status_code=422, detail="正式な Release がありません")
+    m = re.match(r"^https://github\.com/([A-Za-z0-9._-]+/[A-Za-z0-9._-]+)/releases/", str(release.get("html_url") or ""))
+    if m and m.group(1).lower() == repo.lower():
+        repo = registry.check_repo(m.group(1))            # GitHub が返す正しい大文字小文字（資産の URL の検査はこれと突き合わせる）
+    assets = {a.get("name"): a for a in release.get("assets") or [] if isinstance(a, dict)}
+    manifest = _manifest(assets, repo, None)
+    if manifest is None:
+        raise HTTPException(status_code=422, detail="最新の Release に manifest.json がありません（アプリの作り方の docs/app-guide.md を参照）")
+    app_id = registry.check_id(manifest.get("id"))
+    boards = registry.check_boards(manifest, app_id)
+    for board, name in boards.items():
+        if name not in assets:
+            raise HTTPException(status_code=422, detail=f"Release に {name} がありません（{BOARD_NAMES.get(board, board)}）")
+    data = manifest.get("data") if isinstance(manifest.get("data"), dict) else {}
+    spec = _data_spec(manifest, assets)
+    sroot = registry.check_sd_root(data.get("sd_root", manifest.get("sd_root")), app_id)
+    slast = registry.check_sd_last(data.get("sd_last", manifest.get("sd_last")))
+    version = str(manifest.get("version") or "")
+    if not version:
+        t = _TAG_VERSION.search(str(release.get("tag_name") or ""))
+        version = t.group(1) if t else ""
+    problems: list[str] = []
+    try:
+        registry.check_free(app_id, repo, {i: {"repo": s["repo"], "stem": s.get("stem")} for i, s in APPS.items() if s["repo"]})
+    except HTTPException as exc:
+        problems.append(str(exc.detail))
+    return {"repo": repo, "id": app_id, "name": registry.check_name(manifest.get("name"), repo.split("/")[1]), "version": version,
+            "boards": boards, "sd_root": sroot or f"/apps/{app_id}/data", "sd_root_custom": sroot, "sd_last": slast,
+            "data": {"root": spec["root"], "files": spec["files"], "bytes": spec["bytes"]} if spec else None,
+            "problems": problems, "ok": not problems}
+
+
+def register(text: str, user: str) -> dict:
+    """URL から確かめ直して登録簿へ足す（最初の取り込みは呼び出し側）。重複・衝突は 409。返すのは inspect の結果。"""
+    info = inspect(text)
+    if info["problems"]:
+        raise HTTPException(status_code=409, detail=info["problems"][0])
+    with _reg_lock:
+        entries = registry.read() or {}
+        registry.check_free(info["id"], info["repo"], entries)
+        entry = {"name": info["name"], "repo": info["repo"], "boards": info["boards"], "added_at": registry.now(), "added_by": user}
+        if info["sd_root_custom"]:
+            entry["sd_root"] = info["sd_root_custom"]
+        if info["sd_last"]:
+            entry["sd_last"] = info["sd_last"]
+        entries[info["id"]] = entry
+        registry.write(entries)
+        sync(force=True)
+    return info
+
+
+def unregister(app_id: str, purge: bool = False) -> dict:
+    """目録から外す。purge なら置き場の bin・素材も消す（既定は残す＝登録し直せばそのまま使える）。launcher は外せない。"""
+    sync()
+    spec = APPS.get(app_id)
+    if spec is None or not spec["repo"]:
+        raise HTTPException(status_code=404, detail="登録されていないアプリです")
+    registry.check_id(app_id)
+    removed: list[str] = []
+    with _reg_lock:
+        entries = registry.read() or {}
+        if app_id not in entries:
+            raise HTTPException(status_code=404, detail="登録されていないアプリです")
+        if purge:
+            for board in firmware.BOARDS:
+                for suffix in (".bin", ".json"):
+                    f = firmware.root() / f"{firmware.stem(app_id, board)}{suffix}"
+                    if f.is_file():
+                        f.unlink()
+                        removed.append(f.name)
+            folder = appdata.root(app_id).parent
+            if folder.is_dir():
+                shutil.rmtree(folder, ignore_errors=True)
+                removed.append(f"apps/{app_id}")
+        entries.pop(app_id)
+        registry.write(entries)
+        sync(force=True)
+    _status.pop(app_id, None)
+    _checked.pop(app_id, None)
+    return {"id": app_id, "purged": removed}
 
 
 def _asset_url(asset: dict, repo: str) -> str:

@@ -306,3 +306,18 @@ A ボタン・画面の長押しの「押して話す」はどの画面でも変
 - 守り: 機器 1 台あたり毎分 600 回まで（超えると 429）。監査 `companion.app.data` は同じ機器・同じアプリで 10 分に 1 回だけ（`/bin` は毎回だが、素材は 1 回の取り寄せで数十ファイルになるため間引く）。
 - 入れ方（管理者・settings.manage）: `PUT /companion/apps/{id}/data`（本文は zip）。一時の場所へ展開してから丸ごと入れ替える。zip slip・symlink・壊れた zip・空・過大（包み 768MiB・展開後 1GiB・8192 件。2026-12-08 に ChaosHead の声のため 256MiB・512MiB・4096 件から上げた）は拒否して何も変えない。監査 `companion.app.data.import`。
 - 試験: `test_app_data_*`・`test_chaoshead_is_in_catalog_per_board`。未検証: 実機・実際の ChaosHead の素材。
+
+## 15. 登録簿: GitHub の URL でアプリを登録する（2026-12-10 追加）
+12 章の `apps.APPS`（コードの直書きの表）は、`data/companion/registry.json`（登録簿）に置き換わった。新しいアプリを足すのに ControlDeck の PR・Release は要らない。M5BootLoader の `docs/app-guide.md`（アプリの作り方）は、この章の手順を参照する。
+
+**アプリ側（Release に置くもの）**: 12 章の `<id>-launcher.bin`（機種ごとは `<id>-cores3-launcher.bin`）と `manifest.json`。manifest の項目:
+- `id`（必須。`[a-z0-9_-]{1,12}`・`launcher` 不可・既存と重複不可）、`name`（目録とホームに出す名前。無ければ repo 名）、`version`、`boards: {"stopwatch": {"file": "…bin", "sha256", "size"}, "cores3": {…}}`（機種は stopwatch・cores3 だけ。上の段の `file` は StopWatch 用）。
+- 素材があるときは `data`（`file`・`size`・`sha256`・`root`・`files`・`bytes`・`catalogCrc`。14 章）。素材の SD の置き場は任意で `sd_root`（既定 `/apps/<id>/data`・`/` か `/a/b` の形）と、最後に置くファイルの `sd_last`（相対パスの配列・最大 16 件）を `data` の中か manifest の最上位に書く。
+- 登録の時に最新の Release の manifest を読んで決まる値は、登録簿に写る（以後の変更は反映されない。変えるときは解除して登録し直す）。
+
+**管理者の手順**（設定 › コンパニオン機器 › 時計のアプリ。管理者だけ）: GitHub の URL（`https://github.com/souten-yd/<repo>` か `souten-yd/<repo>`）を貼って「確かめる」（id・名前・機種・素材を見せる。登録簿は変えない）→「登録して取り込む」（最初の取り込みまで行う。取り込みに失敗しても登録は残り、理由が出る）。**登録できるのは持ち主 `souten-yd` の repo だけ**（`registry.OWNERS` の 1 か所・他の持ち主・余計なパス・クエリ・`..` は取りに行く前に 422）。以後は 12 章の自動の取り込み（機器の目録の問い合わせ・10 分に 1 回まで）が登録済み全部に効き、「今すぐ確かめる」で全部を今すぐ見る。「解除」は目録から外す（置き場の bin・素材は既定で残る。エキスパートの「置き場も消す」で消す）。
+
+**API**（管理者）: `POST /companion/apps/inspect {url}`・`POST /companion/apps/register {url}`（201・`{app, imported, import_error}`）・`DELETE /companion/apps/{id}?purge=`・`POST /companion/apps/check`・既存の `GET /companion/apps`（builtin・checked_at・latest_release・error・sd_root・sd_last を足した）。監査 `companion.app.register`・`companion.app.unregister`（取り込みは今までの `import`・`auto_import`）。
+
+**移行**: 登録簿が無い初回の読み込みで、旧表の 5 つ（companion・chaoswatch・splashbox・chaoshead・karaage）を同じ値で書き写す（companion の置き場名 `m5-stopwatch`・chaoshead の `sd_root: "/"` と `sd_last` の 4 つを含む。`builtin: true`）。`firmware.STEMS` は登録簿から決まる（`stem` を持つのは companion だけ）。launcher は登録簿に入れない特別扱い。壊れた登録簿は初期値で動き、ファイルを上書きしない。試験は `backend/tests/test_companion_registry.py`。
+

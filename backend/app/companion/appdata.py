@@ -46,6 +46,7 @@ def check_app(app_id: str) -> None:
     """app_id は目録（apps.APPS）の device のアプリだけ。同じ規則を 1 か所に。"""
     from app.companion import apps
 
+    apps.sync()
     spec = apps.APPS.get(app_id)
     if spec is None or not spec["device"]:
         raise HTTPException(status_code=404, detail="知らないアプリです")

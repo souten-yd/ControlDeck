@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 435 ファイル、4910 テスト（目的の未記入 7 ファイル）
+- backend: 436 ファイル、4925 テスト（目的の未記入 7 ファイル）
 - E2E: 207 spec、536 テスト
 
 ## backend（backend/tests）
@@ -1514,6 +1514,7 @@
 - `test_app_data_needs_device_key_and_is_audited_sparsely` — 鍵なし・不正な鍵は 401。監査は同じ機器・同じアプリで 1 回だけ（毎ファイルは残さない）。
 - `test_app_data_zip_import_replaces_and_rejects_slip` — 管理者が zip を入れると置き場が丸ごと入れ替わる。zip slip・symlink・壊れた zip は 422 で何も変えない。管理者以外は不可。
 - `test_chaoshead_is_in_catalog_per_board` — ChaosHead は目録（表）に入り、機種ごとの bin が登録されると StopWatch・CoreS3 の目録に出る。
+- `test_karaage_is_in_catalog_per_board` — 唐揚げダンジョンは目録（表）に入り、機種ごとの bin が登録されると StopWatch・CoreS3 の目録に出る。
 - `test_apps_catalog_carries_icon_and_color_only_when_valid` — manifest の icon・color は、形が合うものだけ目録に付く（合わない値は捨てて取り込みは続く・無ければ鍵ごと出さない）。
 - `test_apps_catalog_query_imports_new_release` — 機器が目録を問い合わせたら、新しい Release を取り込んで同じ問い合わせで返す（2026-12-07 利用者の指定）。
 - `test_apps_catalog_reports_updating_while_importing` — 取り込みが WAIT を越えたら updating=true・retry_after・update（id と版）を返し、問い合わせ直しで仕事を増やさない。終われば false。
@@ -1566,6 +1567,25 @@
 - `test_kgmap_hides_nonpublic_center`
 - `test_news_speech_returns_pcm_chunks`
 - `test_render_handles_long_japanese_names_and_zero_neighbors`
+
+### backend/tests/test_companion_registry.py
+
+目的: 時計のアプリの登録簿（GitHub の URL で目録に足す・外す・自動で更新）: app/companion/registry.py・apps.py。 目的: - 登録できるのは souten-yd の repo だけ。URL の形・id・boards・sd_root・sd_last を厳しく検査し、重複・置き場の衝突は通さない。 - 「確かめる」（inspect）は登録簿を変えず、「登録」で足して最初の取り込みまで行う。解除は既定で置き場を残し、purge で消す。 - 今の表の 5 つ（companion の古い置き場名・chaoshead の sd_root/sd_last を含む）は初回に登録簿へ写り、値が変わらない。 - 登録済みのアプリは、最新 Release の版が違えば自動（目録の問い合わせ）と「今すぐ確かめる」で取り込まれる。 根拠: 2026-12-10 利用者「GitHub の URL を登録すると、リリースを見て更新対処できないか」（登録範囲は souten-yd 内で合意）。 新しいアプリを足すたびに ControlDeck の PR と Release が要る（唐揚げダンジョンで #1043）のをなくす。 対象: route:companion-apps-github, file:backend/app/companion/registry.py, file:backend/app/companion/apps.py
+
+- `test_parse_repo_accepts_only_owner_repo_forms`
+- `test_parse_repo_rejects_everything_else`
+- `test_manifest_field_checks`
+- `test_first_load_migrates_the_five_builtin_apps_unchanged` — 登録簿が無い初回の読み込みで、今の 5 つが同じ値で写る（置き場・版・動きを変えない）。
+- `test_registry_is_the_source_after_migration_and_a_broken_file_falls_back` — 移行の後は登録簿が正本（外した既定のアプリは再起動しても戻らない）。壊れたファイルは初期値で動き、上書きしない。
+- `test_inspect_does_not_change_registry_and_register_imports` — 確かめる（inspect）は何も変えず、登録で足して最初の取り込みまで行い、機器の目録へ出る。監査が残る。
+- `test_register_keeps_registration_when_first_import_fails` — 最初の取り込みが失敗（sha256 不一致）しても登録は残り、理由を返す・一覧に失敗の理由が出る。
+- `test_register_rejects_other_owners_and_odd_urls_without_fetching` — souten-yd 以外・変な URL は GitHub へ取りに行く前に 422。
+- `test_register_rejects_bad_manifests_and_collisions` — manifest の不正（id・boards・sd_root）と、id・置き場の衝突は登録しない。
+- `test_register_takes_sd_root_and_sd_last_from_manifest` — manifest の sd_root・sd_last が登録簿に入り、素材の目録の規則（apps.sd_root/sd_last）へ効く。
+- `test_registry_endpoints_need_admin` — 登録・確かめる・解除・今すぐ確かめるは管理者だけ（未ログインは 401/403）。目的: 目録を誰でも変えられない。根拠: 2026-12-10 依頼 6。
+- `test_unregister_keeps_files_by_default_and_purge_removes` — 解除は目録から外すだけ（置き場の bin は残す）。purge なら bin・素材の置き場も消す。launcher・未登録は外せない。
+- `test_registered_app_is_auto_imported_when_release_is_newer` — 登録したアプリも、目録の問い合わせ（apps.refresh）で最新 Release の版が違えば取り込まれ、確かめた時刻が残る。
+- `test_check_now_imports_and_reports_per_app` — 「今すぐ確かめる」: 登録済み全部を見て、版が違うものだけ取り込み、失敗は理由つきで返して他を止めない。
 
 ### backend/tests/test_companion_usb.py
 
@@ -8668,7 +8688,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 642・試験 5446・目的の未記入 2（ラベル無しの従来の説明 187・対象を書いていない 417）
+- 試験ファイル 643・試験 5461・目的の未記入 2（ラベル無しの従来の説明 187・対象を書いていない 417）
 - 対象が消えた試験（統廃合の候補）: 35 件
 
   - `backend/tests/test_commander_team_defaults.py`: `api:PUT /commander/settings/team-default-values`（api の一覧に無い（消えた・改名した））
@@ -8719,7 +8739,7 @@
 | `assistant` | 6 | 45 |
 | `auth-access` | 16 | 53 |
 | `board` | 0 | 4 |
-| `companion` | 0 | 6 |
+| `companion` | 0 | 7 |
 | `diagnostics` | 3 | 13 |
 | `features-registry` | 10 | 20 |
 | `files` | 2 | 6 |

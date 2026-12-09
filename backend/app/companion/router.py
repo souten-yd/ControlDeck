@@ -168,8 +168,62 @@ async def publish_firmware(request: Request, version: str, kind: str = firmware.
 
 @router.get("/apps")
 def list_apps(user: User = Depends(require_permission("workflows.run"))):
-    """時計のアプリの一覧（画面）。取り込める repo は apps.APPS の表だけ。"""
+    """時計のアプリの一覧（画面）。取り込める repo は登録簿（data/companion/registry.json）に登録した souten-yd の repo だけ。"""
     return {"apps": apps.listing()}
+
+
+class RepoBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    url: str = Field(min_length=1, max_length=200)
+
+
+@router.post("/apps/inspect")
+async def inspect_app(body: RepoBody, user: User = Depends(require_permission("settings.manage"))):
+    """登録の前の「確かめる」。GitHub の URL（souten-yd の repo だけ）から最新 Release の manifest.json を読み、id・名前・機種・素材を返す。登録簿は変えない。"""
+    return await asyncio.to_thread(apps.inspect, body.url)
+
+
+@router.post("/apps/register", status_code=201)
+async def register_app(body: RepoBody, user: User = Depends(require_permission("settings.manage"))):
+    """目録に登録する（確かめ直して登録簿へ足し、最初の取り込みも行う）。取り込みに失敗しても登録は残り、import_error に理由を返す。"""
+    info = await asyncio.to_thread(apps.register, body.url, user.username)
+    await asyncio.to_thread(_audit_app, user, info["id"], "companion.app.register",
+                            {"repo": info["repo"], "name": info["name"], "boards": info["boards"], "version": info["version"]})
+    out: dict = {"app": info, "imported": False, "import_error": ""}
+    try:
+        rep: dict = {}
+        boards = await asyncio.to_thread(apps.import_latest, info["id"], None, rep)
+        out["imported"] = True
+        apps.note(info["id"], info["version"])
+        await asyncio.to_thread(_audit_app, user, info["id"], "companion.app.import",
+                                {"version": info["version"], "boards": {b: m["sha256"] for b, m in boards.items()}, "trigger": "register",
+                                 **({"data": rep["data"]} if rep.get("data") else {})})
+    except HTTPException as exc:
+        out["import_error"] = str(exc.detail)[:200]
+        apps.note(info["id"], error=out["import_error"])
+        await asyncio.to_thread(_audit_app, user, info["id"], "companion.app.import_failed", {"reason": out["import_error"], "trigger": "register"})
+    return out
+
+
+@router.delete("/apps/{app_id}")
+async def unregister_app(app_id: str, purge: bool = False, user: User = Depends(require_permission("settings.manage"))):
+    """目録から外す（管理者）。purge=true なら置き場の bin・素材も消す（既定は残す）。"""
+    out = await asyncio.to_thread(apps.unregister, app_id, purge)
+    await asyncio.to_thread(_audit_app, user, app_id, "companion.app.unregister", {"purge": purge, "removed": out["purged"]})
+    return out
+
+
+@router.post("/apps/check")
+async def check_apps(user: User = Depends(require_permission("settings.manage"))):
+    """登録済みの全アプリの最新 Release を今すぐ確かめ、版が違えば取り込む（管理者）。"""
+    results = await asyncio.to_thread(apps.check_all, _audit_auto_by(user))
+    return {"results": results, "apps": apps.listing()}
+
+
+def _audit_auto_by(user: User):
+    def run(app_id: str, action: str, metadata: dict) -> None:
+        _audit_app(user, app_id, action, metadata)
+    return run
 
 
 @router.post("/apps/{app_id}/import")
@@ -568,6 +622,7 @@ def _audit_auto(app_id: str, action: str, metadata: dict) -> None:
 @router.get("/device/apps/{app_id}/bin")
 def device_app_bin(app_id: str, board: str = Query(firmware.BOARD, max_length=32),
                    ctx: service.DeviceContext = Depends(service.current_device)):
+    apps.sync()
     spec = apps.APPS.get(app_id)
     meta = firmware.info(app_id, board) if spec and spec["device"] and board in firmware.BOARDS else None
     if meta is None:
