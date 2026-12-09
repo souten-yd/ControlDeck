@@ -1,5 +1,11 @@
 # 実装状況
 
+## 2026-12-09 声と立ち絵: 立ち絵の作り直しを元の絵の縦横比で描く（fix/cast-image-aspect）
+
+- 不具合: MediaForge へ寸法を渡しておらず、縦長の立ち絵（例 437×709）の作り直しが 1024×1024 の正方形で描かれ、横に広がった（利用者の指摘）。
+- 直し: `cast_flow.portrait_canvas` が元の絵の縦横比から寸法（長い辺 1024・16 の倍数）を出し、`image_job(size=)` で `constraints.width/height` に渡す。元の絵が無い（新しい人物）・読めないときは縦長 640×1024。MediaForge は reference の編集で明示の寸法を優先する。
+- 試験: `test_portrait_canvas_keeps_the_source_aspect`、立ち絵の流れの試験で正方形にしないことを確かめる。
+
 ## 2026-12-09 声と立ち絵を LLM（MCP）から使う（feat/cast-mcp-tools）
 
 - MCP の道具 4 本（`backend/app/project_lab/cast_tools.py`）: `control_deck.project_cast_import`（cast.json を検証して取り込む・誤りは人物ごとに全部返す・Irodori の注意つき）・`project_cast_status`（人物ごとの状態・台詞の合格/要確認・台詞が古い・作業列。読み取り専用）・`project_cast_request`（人物 1 人に直す依頼。画面の「受け付ける」と同じ道）・`project_cast_lines`（まとめての台詞の見積りと開始。開始は見積りの人数・行数が要る）。プロジェクトは token の claims から決める。候補を選ぶ・採用は道具にしない（画面だけ）。

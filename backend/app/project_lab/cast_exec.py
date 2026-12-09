@@ -129,9 +129,12 @@ class Executors:
         return found
 
     async def image_job(self, user: dict[str, Any], *, operation: str, intent: str, seed: int,
-                        grant_id: str | None) -> str:
-        """画像 1 枚を作り、asset_id を返す（終わるまで待つ）。"""
+                        grant_id: str | None, size: tuple[int, int] | None = None) -> str:
+        """画像 1 枚を作り、asset_id を返す（終わるまで待つ）。size は (幅, 高さ)。
+        渡さないと MediaForge は 1024×1024 で描く（縦長の立ち絵が正方形になる・2026-12-09）。"""
         constraints: dict[str, Any] = {"seed": seed}
+        if size:
+            constraints["width"], constraints["height"] = size
         args: dict[str, Any] = {"operation": operation, "intent": intent, "constraints": constraints}
         if operation == "image.edit":
             constraints["edit_mode"] = "reference"

@@ -1599,6 +1599,33 @@ async def handle_lines_asr(project: Path, project_id: str, pid: str, user: dict[
     await _to(_update, project, pid, finish)
 
 
+CANVAS_LONG = 1024          # 立ち絵の長い辺
+CANVAS_STEP = 16            # 拡散モデルの寸法の刻み
+DEFAULT_PORTRAIT = (640, 1024)   # 元の絵が無いとき（新しい人物）の縦長の立ち絵
+
+
+def portrait_canvas(source: Path | None) -> tuple[int, int]:
+    """元の立ち絵と同じ縦横比の寸法（長い辺 1024・16 の倍数）。読めなければ縦長の既定。
+    寸法を渡さないと MediaForge は正方形で描き、縦長の立ち絵が横に広がる（2026-12-09 利用者の指摘）。"""
+    if source is None:
+        return DEFAULT_PORTRAIT
+    try:
+        from PIL import Image
+
+        with Image.open(source) as im:
+            w, h = im.size
+    except Exception:  # noqa: BLE001 - 壊れた・読めない画像は既定へ
+        return DEFAULT_PORTRAIT
+    if w <= 0 or h <= 0:
+        return DEFAULT_PORTRAIT
+    ratio = min(max(w / h, 0.5), 2.0)
+
+    def snap(v: float) -> int:
+        return max(CANVAS_STEP * 16, int(round(v / CANVAS_STEP)) * CANVAS_STEP)
+
+    return (CANVAS_LONG, snap(CANVAS_LONG / ratio)) if ratio >= 1 else (snap(CANVAS_LONG * ratio), CANVAS_LONG)
+
+
 async def handle_image_generate(project: Path, project_id: str, pid: str, user: dict[str, Any]) -> None:
     person = await _to(cast_store.find_person, project, pid)
     state = await _to(cast_store.load_state, project)
@@ -1611,12 +1638,14 @@ async def handle_image_generate(project: Path, project_id: str, pid: str, user: 
     if notes:
         prompt = prompt.rstrip() + " Additional requests: " + " ".join(notes)
     grant = None
+    source = None
     if mode == "edit":
         rel = ((ps0.get("current") or {}).get("image") or {}).get("file") or person.get("image")
         if not rel:
             raise CastError("今の立ち絵がありません（cast.json の image を設定してください）")
         source = await _to(lambda: cast_store.safe_relative(project, rel, must_exist=True, suffixes=cast_store.MEDIA_SUFFIXES))
         grant = await _to(cast_exec.executors.read_grant, user, source)
+    size = await _to(portrait_canvas, source)
     directory = await _to(cast_store.round_dir, project, pid, "image", round_no)
     seeds = seed_list(project_id, pid, "image", round_no, IMAGE_CANDIDATES)
     subject = f"cast:{project_id}:{pid}"
@@ -1626,7 +1655,7 @@ async def handle_image_generate(project: Path, project_id: str, pid: str, user: 
         try:
             asset = await cast_exec.executors.image_job(
                 user, operation="image.edit" if mode == "edit" else "image.generate",
-                intent=prompt, seed=seed, grant_id=grant)
+                intent=prompt, seed=seed, grant_id=grant, size=size)
             data = await cast_exec.executors.fetch(user, cast_exec.MEDIA, asset, subject=subject)
             rel_file = await _to(cast_store.store_bytes, project, directory, f"cand-{index}", data)
         except (cast_exec.ExecError, CastError) as exc:

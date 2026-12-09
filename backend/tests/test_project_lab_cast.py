@@ -25,6 +25,7 @@ class FakeExecutors:
         self.deleted: list[str] = []
         self.seq = 0
         self.fail_image = False
+        self.sizes: list = []
         self.reject: dict[str, int] = {}
         self.describe_answer = "説明文: 28歳の女性。落ち着いた中音で、ゆっくり話す。\n読む文: ここから先は、私が案内します。"
 
@@ -81,8 +82,9 @@ class FakeExecutors:
         self.calls.append(("grant", str(path)))
         return "grant:00000000-0000-0000-0000-000000000001"
 
-    async def image_job(self, user, *, operation, intent, seed, grant_id):
+    async def image_job(self, user, *, operation, intent, seed, grant_id, size=None):
         self.calls.append(("image", operation, intent, seed, grant_id))
+        self.sizes.append(size)
         if self.fail_image:
             raise cast_exec.ExecError("画像を作れません")
         return f"asset_{seed:032d}"
@@ -327,6 +329,7 @@ def test_image_flow_four_candidates_other_redo_adopt(env):
     assert len(edit) == 4 and all(c[1] == "image.edit" and c[4].startswith("grant:") for c in edit)
     assert "60 years old" in edit[0][2] and "Keep the exact same art style" in edit[0][2]
     assert len({c[3] for c in edit}) == 4
+    assert fake.sizes and all(size and size[1] > size[0] for size in fake.sizes)   # 正方形にしない（縦長の既定）
     grants = [c for c in fake.calls if c[0] == "grant"]
     assert Path(grants[0][1]).resolve().is_relative_to(project.resolve())
     _post(client, "/people/p1/image/pick", {"index": 2})
@@ -1071,3 +1074,21 @@ def test_mediaforge_missing_refuses_image_request_only(env, monkeypatch):
     assert client.post(BASE + "/people/p1/submit", headers=CSRF_HEADERS).status_code == 409
     ok = _call(client, h, "control_deck.project_cast_request", {"person_id": "p2", "fix": "voice"})
     assert ok["accepted"]
+
+
+def test_portrait_canvas_keeps_the_source_aspect(tmp_path):
+    """目的: 立ち絵の作り直しが元の絵の縦横比で描かれる（寸法を渡さないと MediaForge は正方形で描き、
+    縦長の立ち絵が横に広がった・2026-12-09 利用者の指摘）。根拠: 元の 437×709 → 長い辺 1024 の縦長・16 の倍数。"""
+    from PIL import Image
+
+    tall = tmp_path / "tall.png"
+    Image.new("RGBA", (437, 709)).save(tall)
+    w, h = cast_flow.portrait_canvas(tall)
+    assert h == 1024 and w % 16 == 0 and abs(w / h - 437 / 709) < 0.02
+    wide = tmp_path / "wide.png"
+    Image.new("RGB", (1600, 900)).save(wide)
+    assert cast_flow.portrait_canvas(wide)[0] == 1024
+    broken = tmp_path / "broken.png"
+    broken.write_bytes(b"not an image")
+    assert cast_flow.portrait_canvas(broken) == cast_flow.DEFAULT_PORTRAIT
+    assert cast_flow.portrait_canvas(None) == cast_flow.DEFAULT_PORTRAIT
