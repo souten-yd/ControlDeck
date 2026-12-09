@@ -1,5 +1,14 @@
 # 実装状況
 
+## 2026-12-10 時計のアプリを GitHub の URL で登録する（feat/app-registry）
+
+- 利用者「M5 のランチャーの目録への登録は、GitHub の URL を登録すると、リリースを見て更新対処できないか」（登録範囲は souten-yd 内で合意）。新しいアプリを足すたびに PR・Release が要った（唐揚げダンジョンで #1043）のをなくす。
+- 登録簿 `data/companion/registry.json`（`companion/registry.py`）が `apps.APPS` の正本になった。初回に旧表の 5 つを同じ値で書き写す（companion の `m5-stopwatch`・chaoshead の `sd_root`/`sd_last` も）。`apps.sync()` が登録簿から表と `firmware.STEMS` を作る（stat だけで読み直し）。
+- API（管理者）: `POST /companion/apps/inspect`（確かめる）・`/register`（登録＋最初の取り込み）・`DELETE /companion/apps/{id}?purge=`・`POST /companion/apps/check`（今すぐ確かめる）。登録は持ち主 `souten-yd` の repo だけ（URL・id・boards・sd_root・sd_last を厳しく検査）。manifest は `name`・`sd_root`・`sd_last` を新しく読む。自動の更新は既存の目録の問い合わせが登録済み全部に効く。監査 `companion.app.register`・`unregister`。
+- 画面: 設定 › コンパニオン機器 › 時計のアプリに、URL を貼る → 確かめる → 登録、解除、今すぐ確かめる、確かめた時刻・失敗の理由。置き場・sd_last・外すとき置き場も消す、はエキスパートだけ。
+- 文書: `docs/design-companion-stopwatch.md` 15 章（アプリ側の manifest と管理者の手順）。route_map の `companion-apps-github` を更新。
+- 試験: `tests/test_companion_registry.py`（URL・id・manifest の検査、移行の同値、解除・purge、自動・今すぐ確かめる）。
+
 ## 2026-12-10 目録に唐揚げダンジョンを足す（feat/karaage-catalog）
 
 - `apps.APPS` に `karaage`（souten-yd/KarageDungeon・StopWatch は `karaage-launcher.bin`・CoreS3 は `karaage-cores3-launcher.bin`・素材は `/apps/karaage/data`、最後に `kd/manifest.txt`）。`firmware.STEMS` にも足した。

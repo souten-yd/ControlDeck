@@ -18,7 +18,7 @@ from fastapi import HTTPException
 from app.config import data_dir
 
 KIND = "companion"      # 既定（kind 省略）。0.4.x の時計が使っている今の口はこれ
-# kind → 置き場のファイル名。companion は昔の名前（m5-stopwatch）のまま＝すでに登録した版・OTA がそのまま読める。
+# kind → 置き場のファイル名。初期値で、2026-12-10 から登録簿（apps.sync）が入れ替える。companion は昔の名前（m5-stopwatch）のまま＝すでに登録した版・OTA がそのまま読める。
 # launcher は機器へ配る（ランチャー自身の更新。GET /device/launcher・/device/launcher/firmware）。初回の書き込みは USB。
 STEMS = {"companion": "m5-stopwatch", "chaoswatch": "chaoswatch", "splashbox": "splashbox", "chaoshead": "chaoshead", "karaage": "karaage", "launcher": "launcher"}
 # 機種。stopwatch が既定（board を送らない古いランチャー・コンパニオンの OTA はこれ）。置き場の名前は stopwatch だけ接尾辞なし。
@@ -34,6 +34,10 @@ def root() -> Path:
 
 
 def stem(kind: str, board: str = BOARD) -> str:
+    if kind not in STEMS:
+        from app.companion import apps     # 登録簿で足されたアプリ（STEMS は登録から決まる）。まだ読んでいなければここで読む
+
+        apps.sync()
     if kind not in STEMS:
         raise HTTPException(status_code=422, detail=f"知らない kind です: {kind}")
     if board not in BOARDS:

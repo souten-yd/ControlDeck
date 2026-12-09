@@ -6,7 +6,8 @@ import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "../../api/client";
 import { synthesizeSpeech } from "../../api/speech";
-import { useToasts } from "../../stores";
+import { useAuth, useToasts } from "../../stores";
+import { useExpert } from "../../components/ExpertSwitch";
 
 const fieldCls = "min-h-11 max-w-full rounded-xl border border-zinc-300 bg-white px-2 text-sm text-zinc-900 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100";
 
@@ -182,7 +183,14 @@ function UsbSetup() {
   );
 }
 
-interface WatchApp { id: string; name: string; repo: string; importable: boolean; device: boolean; latest: Firmware | null; boards?: Record<string, Firmware | null> }
+interface WatchApp {
+  id: string; name: string; repo: string; importable: boolean; device: boolean; latest: Firmware | null; boards?: Record<string, Firmware | null>;
+  builtin?: boolean; removable?: boolean; sd_root?: string; sd_last?: string[]; checked_at?: string; latest_release?: string; error?: string;
+}
+interface Inspect {
+  repo: string; id: string; name: string; version: string; boards: Record<string, string>; sd_root: string; sd_last: string[];
+  data: { root: string; files: number; bytes: number } | null; problems: string[]; ok: boolean;
+}
 
 const BOARD_LABEL: Record<string, string> = { stopwatch: "StopWatch", cores3: "CoreS3" };
 
@@ -195,9 +203,90 @@ function boardVersions(a: WatchApp) {
   return parts.map((p, i) => <span key={p} className="mr-2 inline-block whitespace-nowrap" data-watch-board>{p}{i < parts.length - 1 ? " /" : ""}</span>);
 }
 
+/** 登録の管理（管理者だけ）。URL を貼る → 確かめる（最新 Release の manifest を読んで id・名前を見せる）→ 登録（最初の取り込みも）。
+ *  登録できるのは souten-yd の repo だけ（判断はサーバー）。細部（置き場・sd_last・直近の失敗の詳細）はエキスパートの時だけ。 */
+function AppRegistry({ apps }: { apps: WatchApp[] }) {
+  const qc = useQueryClient();
+  const show = useToasts((s) => s.show);
+  const expert = useExpert();
+  const [url, setUrl] = useState("");
+  const [seen, setSeen] = useState<Inspect | null>(null);
+  const [purge, setPurge] = useState(false);
+  const refresh = () => qc.invalidateQueries({ queryKey: ["companion-apps"] });
+  const fail = (e: unknown) => show(e instanceof Error ? e.message : "失敗しました", "error");
+  const inspect = useMutation({
+    mutationFn: () => api<Inspect>("/companion/apps/inspect", { method: "POST", json: { url } }),
+    onSuccess: (r) => setSeen(r), onError: (e) => { setSeen(null); fail(e); },
+  });
+  const register = useMutation({
+    mutationFn: () => api<{ app: Inspect; imported: boolean; import_error: string }>("/companion/apps/register", { method: "POST", json: { url } }),
+    onSuccess: (r) => {
+      setSeen(null); setUrl(""); refresh();
+      show(r.imported ? `「${r.app.name}」を登録して取り込みました` : `「${r.app.name}」を登録しました（取り込みは失敗: ${r.import_error}）`, r.imported ? "success" : "error");
+    },
+    onError: fail,
+  });
+  const check = useMutation({
+    mutationFn: () => api<{ results: { id: string; imported: boolean; error: string }[] }>("/companion/apps/check", { method: "POST" }),
+    onSuccess: (r) => {
+      refresh();
+      const n = r.results.filter((x) => x.imported).length; const bad = r.results.filter((x) => x.error).length;
+      show(`確かめました（取り込み ${n} 件${bad ? `・失敗 ${bad} 件` : ""}）`, bad ? "error" : "success");
+    },
+    onError: fail,
+  });
+  const remove = useMutation({
+    mutationFn: (id: string) => api(`/companion/apps/${id}?purge=${purge}`, { method: "DELETE" }),
+    onSuccess: () => { refresh(); show("目録から外しました"); }, onError: fail,
+  });
+  return (
+    <div className="mt-3 rounded-xl border border-zinc-200 p-3 dark:border-zinc-800" data-app-registry>
+      <div className="flex flex-wrap items-center gap-2">
+        <h4 className="flex-1 text-sm font-semibold">アプリを登録する</h4>
+        <button type="button" onClick={() => check.mutate()} disabled={check.isPending}
+          className="min-h-11 rounded-xl border border-zinc-300 px-3 text-sm dark:border-zinc-700">{check.isPending ? "確かめ中…" : "今すぐ確かめる"}</button>
+      </div>
+      <p className="mt-1 text-xs leading-relaxed text-zinc-500">GitHub の URL を貼ると、最新の Release を読んで目録に載せます。以後は新しい Release が出ると自動で取り込みます。登録できるのは souten-yd の repo だけです。</p>
+      <div className="mt-2 flex flex-wrap gap-2">
+        <input value={url} onChange={(e) => { setUrl(e.target.value); setSeen(null); }} placeholder="https://github.com/souten-yd/…" aria-label="アプリの GitHub の URL"
+          className={`${fieldCls} min-w-0 flex-1 basis-60`} />
+        <button type="button" onClick={() => inspect.mutate()} disabled={!url.trim() || inspect.isPending}
+          className="min-h-11 rounded-xl border border-zinc-300 px-3 text-sm disabled:opacity-50 dark:border-zinc-700">{inspect.isPending ? "確認中…" : "確かめる"}</button>
+      </div>
+      {seen && (
+        <div className="mt-2 rounded-lg bg-zinc-50 p-2 text-xs leading-relaxed dark:bg-zinc-800/50" data-app-inspect>
+          <div className="text-sm font-medium">{seen.name} <span className="font-normal text-zinc-500">({seen.id}・版 {seen.version})</span></div>
+          <div className="text-zinc-500">{seen.repo}・{Object.keys(seen.boards).map((b) => BOARD_LABEL[b] ?? b).join(" / ")}{seen.data ? `・素材 ${seen.data.files} 件` : ""}</div>
+          {expert && <div className="break-all text-zinc-500">置き場 {seen.sd_root}{seen.sd_last.length ? `・最後 ${seen.sd_last.join(", ")}` : ""}</div>}
+          {seen.problems.map((p) => <div key={p} className="text-red-600">{p}</div>)}
+          <button type="button" onClick={() => register.mutate()} disabled={!seen.ok || register.isPending}
+            className="mt-2 min-h-11 rounded-xl bg-zinc-900 px-4 text-sm text-white disabled:opacity-50 dark:bg-zinc-100 dark:text-zinc-900">{register.isPending ? "登録中…" : "登録して取り込む"}</button>
+        </div>
+      )}
+      {expert && (
+        <label className="mt-2 flex items-center gap-2 text-xs text-zinc-500">
+          <input type="checkbox" checked={purge} onChange={(e) => setPurge(e.target.checked)} />外すとき置き場の bin・素材も消す（既定は残す）
+        </label>
+      )}
+      <ul className="mt-2 space-y-1">
+        {apps.filter((a) => a.removable).map((a) => (
+          <li key={a.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs" data-registered-app={a.id}>
+            <span className="min-w-0 flex-1 basis-40 break-all text-zinc-500">{a.repo}{a.checked_at ? `・確かめた ${new Date(a.checked_at).toLocaleString("ja-JP", { dateStyle: "short", timeStyle: "short" })}` : ""}</span>
+            {a.error && <span className="basis-full text-red-600" data-app-error>{a.error}</span>}
+            {expert && <span className="basis-full text-zinc-500 break-all">置き場 {a.sd_root}{a.sd_last?.length ? `・最後 ${a.sd_last.join(", ")}` : ""}{a.latest_release ? `・最新 Release ${a.latest_release}` : ""}</span>}
+            <button type="button" onClick={() => { if (window.confirm(`「${a.name}」を目録から外しますか${purge ? "（置き場も消します）" : ""}？`)) remove.mutate(a.id); }}
+              disabled={remove.isPending} className="min-h-11 rounded-xl border border-zinc-300 px-3 dark:border-zinc-700">解除</button>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
 function WatchApps() {
   const qc = useQueryClient();
   const show = useToasts((s) => s.show);
+  const canManage = useAuth((st) => st.can)("settings.manage");
   const apps = useQuery({ queryKey: ["companion-apps"], queryFn: () => api<{ apps: WatchApp[] }>("/companion/apps") });
   const run = useMutation({
     mutationFn: (id: string) => api(`/companion/apps/${id}/import`, { method: "POST" }),
@@ -207,7 +296,7 @@ function WatchApps() {
   return (
     <div className="mt-4 border-t border-zinc-200 pt-3 dark:border-zinc-800" data-watch-apps>
       <h3 className="text-sm font-semibold">時計のアプリ</h3>
-      <p className="mt-1 text-xs leading-relaxed text-zinc-500">ランチャーが入れるアプリの目録です。時計には、その機種の版があるアプリだけが出ます。取り込みは押したときだけ GitHub の最新 Release を取りに行きます。</p>
+      <p className="mt-1 text-xs leading-relaxed text-zinc-500">ランチャーが入れるアプリの目録です。時計には、その機種の版があるアプリだけが出ます。新しい Release は自動で取り込みます（時計が目録を見に来たとき）。押すと今すぐ取り込みます。</p>
       <ul className="mt-2 space-y-2">
         {(apps.data?.apps ?? []).map((a) => (
           <li key={a.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-xl border border-zinc-200 p-3 text-sm dark:border-zinc-800" data-watch-app={a.id}>
@@ -224,6 +313,7 @@ function WatchApps() {
           </li>
         ))}
       </ul>
+      {canManage && <AppRegistry apps={apps.data?.apps ?? []} />}
     </div>
   );
 }
