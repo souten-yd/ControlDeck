@@ -56,6 +56,7 @@ const DiagnosticsPage = lazyPage(() => import("./pages/Diagnostics"));
 const RouteMapPage = lazyPage(() => import("./pages/RouteMap"));
 const ApplicationsPage = lazyPage(() => import("./pages/Applications"));
 const ProjectLabPage = lazyPage(() => import("./pages/ProjectLab"));
+const ProjectCastPage = lazyPage(() => import("./features/projectlab/cast/CastPage"));
 
 function LazyPage({ children }: { children: React.ReactNode }) {
   return <Suspense fallback={<div className="p-6 text-sm text-zinc-400">読み込み中...</div>}>{children}</Suspense>;
@@ -141,6 +142,8 @@ function buildRouter() {
       { path: "workflows/:id", element: <WorkflowsPage /> },
       { path: "applications", element: <LazyPage><ApplicationsPage /></LazyPage> },
       { path: "project-lab", element: <LazyPage><ProjectLabPage /></LazyPage> },
+      { path: "project-lab/:project/cast", element: <LazyPage><ProjectCastPage /></LazyPage> },
+      { path: "project-lab/:project/cast/:person", element: <LazyPage><ProjectCastPage /></LazyPage> },
       { path: "remote", element: <RemotePage /> },
       { path: "github", element: <GitHubPage /> },
       { path: "knowledge", element: <KnowledgePage /> },

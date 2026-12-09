@@ -3,8 +3,8 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 433 ファイル、4868 テスト（目的の未記入 7 ファイル）
-- E2E: 205 spec、520 テスト
+- backend: 434 ファイル、4883 テスト（目的の未記入 7 ファイル）
+- E2E: 206 spec、521 テスト
 
 ## backend（backend/tests）
 
@@ -4958,6 +4958,26 @@
 - `test_project_delete_refuses_while_running_or_published` — 走っているもの・公開しているものは消さない。先に止める／取り下げてもらう。
 - `test_project_delete_permission_is_administrator_only`
 
+### backend/tests/test_project_lab_cast.py
+
+目的: 目的: Project Lab「声と立ち絵」が、プロジェクトの中だけに保存し、作業列で順に回り、確認待ちから採用／別の候補／作り直しまで進めること。 評価: SonicForge・MediaForge・VLM は偽物（cast_exec.executors）に差し替える。人物の取り込み・パス脱出の拒否・声（候補4→選ぶ→試作→採用／別の候補／作り直し・同名の声は消さず失敗）・立ち絵（4案→選ぶ→別の案／作り直し→採用）・新しい人物（立ち絵→説明文→声）・再起動からの復旧・Irodori の注意（日本語・長さ・〈〉の独白を外す）を確かめる。 根拠: 2026-12-09 利用者の依頼（声と立ち絵の見直しを画面のボタンだけで回す）。本番の Add-on は試験で使わない（AGENTS.md）。 対象: feature:project-lab, file:backend/app/project_lab/cast_flow.py, file:backend/app/project_lab/cast_store.py, file:backend/app/project_lab/cast_router.py
+
+- `test_import_rejects_escape_and_bad_shape`
+- `test_unauthenticated_and_file_endpoint`
+- `test_voice_full_flow_design_trial_adopt`
+- `test_caption_falls_back_to_rule_when_llm_is_down_and_user_edit_wins`
+- `test_image_prompt_is_written_by_local_llm_and_editable`
+- `test_cast_settings_model_is_passed_to_llm`
+- `test_voice_other_and_redo_change_seed_and_clean_trial_voice`
+- `test_voice_adopt_refuses_when_same_name_exists`
+- `test_image_flow_four_candidates_other_redo_adopt`
+- `test_image_failure_then_retry`
+- `test_either_done_with_one_and_match_is_done_at_once`
+- `test_new_person_flow_profile_image_describe_voice`
+- `test_recover_marks_running_failed_and_requeues_queued`
+- `test_irodori_lint_and_line_filter`
+- `test_paths_never_leave_project`
+
 ### backend/tests/test_project_lab_export.py
 
 目的: プロジェクトの持ち出しで秘密情報が混ざらないことを守る。 ここは画面で1つずつ開く経路と違い、ソース一式が対象になる。allowlistが 効かない代わりに「危ないものを落とす」で選ぶので、落とし漏れは即そのまま 手元のZIPへ入る。落ちること自体をテストで固定する。
@@ -8106,6 +8126,12 @@
 
 - persistent login survives restored browser context (${width}px)
 
+### frontend/e2e/project-lab-cast.spec.ts
+
+目的: 目的: Project Lab「声と立ち絵」の画面が、一覧（状態の印・確認待ちの件数・作業列）と人物の画面（その段で押すボタン）を出し、320・1280 で横にはみ出さない。 根拠: 2026-12-09 利用者の依頼（声と立ち絵の見直しを画面のボタンだけで回す）。API は模擬する（本物の SonicForge・MediaForge は使わない）。
+
+- 声と立ち絵: 一覧と人物の画面（${width}px）
+
 ### frontend/e2e/project-lab-rename.spec.ts
 
 目的: 目的: Project Lab のプロジェクト情報で、表示名をその場で書き換えられる（✏️ 名前を変える）。 自動で作られた作業場所には「どこから作られたか」の小さな印（Nexarch・チーム・AI アシスタント）が出る。 根拠: 2026-11-27 利用者「作業場所は既定の作業場所に自動で名前を振ってもらって、後で書き換えられるようにし、 そこを Project Lab からも見られればよくないか？」。API は模擬する。320・1280 で横にはみ出さない。
@@ -8590,7 +8616,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 638・試験 5388・目的の未記入 2（ラベル無しの従来の説明 187・対象を書いていない 414）
+- 試験ファイル 640・試験 5404・目的の未記入 2（ラベル無しの従来の説明 187・対象を書いていない 415）
 - 対象が消えた試験（統廃合の候補）: 35 件
 
   - `backend/tests/test_commander_team_defaults.py`: `api:PUT /commander/settings/team-default-values`（api の一覧に無い（消えた・改名した））
@@ -8657,7 +8683,7 @@
 | `opencode` | 3 | 29 |
 | `patents` | 0 | 10 |
 | `platform-core` | 1 | 1 |
-| `project-lab` | 5 | 16 |
+| `project-lab` | 6 | 17 |
 | `remote` | 2 | 3 |
 | `route-map` | 0 | 1 |
 | `self-update` | 4 | 102 |

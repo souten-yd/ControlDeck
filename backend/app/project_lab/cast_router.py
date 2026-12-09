@@ -1,0 +1,407 @@
+"""Project Lab「声と立ち絵」API（/project-lab/projects/{project_id}/cast）。
+
+閲覧は project_lab.view。変える・作業列へ入れるのは project_lab.run と workflows.run の両方。
+変えた操作は監査へ（人物 ID・操作名だけ。台詞・説明文の本文は残さない）。
+"""
+from __future__ import annotations
+
+import asyncio
+import mimetypes
+from typing import Any
+
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi.responses import FileResponse
+from pydantic import BaseModel, ConfigDict, Field
+from sqlalchemy.orm import Session
+
+from app.audit import service as audit
+from app.database import get_db
+from app.models import User
+from app.project_lab import cast_flow, cast_store
+from app.project_lab.cast_store import CastError
+from app.security.deps import require_permission
+
+router = APIRouter(prefix="/projects/{project_id}/cast", tags=["project-lab-cast"])
+
+
+class _Body(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class ImportBody(_Body):
+    path: str = Field(min_length=1, max_length=512)
+
+
+class NewPersonBody(_Body):
+    id: str = Field(min_length=1, max_length=64)
+    name: str = Field(default="", max_length=120)
+    gender: str = ""
+    age: int | None = Field(default=None, ge=1, le=120)
+    role: str = Field(default="", max_length=120)
+    personality: str = Field(default="", max_length=1000)
+    look: str = Field(default="", max_length=1000)
+    speech_style: str = Field(default="", max_length=1000)
+    profile: str = Field(default="", max_length=2000)
+    group: str = Field(default="", max_length=120)
+
+
+class PersonEditBody(_Body):
+    caption: str | None = Field(default=None, max_length=1000)
+    ref_text: str | None = Field(default=None, max_length=400)
+    look: str | None = Field(default=None, max_length=1000)
+    profile: str | None = Field(default=None, max_length=2000)
+    name: str | None = Field(default=None, max_length=120)
+
+
+class RequestBody(_Body):
+    fix: str = "voice"
+    gender: str | None = None
+    age: int | None = Field(default=None, ge=1, le=120)
+    note: str = Field(default="", max_length=600)
+    image_prompt: str = Field(default="", max_length=4000)
+
+
+class IndexBody(_Body):
+    index: int = Field(ge=1, le=16)
+
+
+class NoteBody(_Body):
+    note: str = Field(default="", max_length=400)
+    prompt: str | None = Field(default=None, max_length=4000)
+
+
+class PromptBody(_Body):
+    prompt: str = Field(min_length=1, max_length=4000)
+
+
+class CaptionBody(_Body):
+    caption: str = Field(min_length=1, max_length=1000)
+
+
+class SettingsBody(_Body):
+    llm_model: str = Field(default="", max_length=200)
+
+
+class RetrialBody(_Body):
+    mode: str
+    readings: list[str] | None = None
+
+
+class ReadingsBody(_Body):
+    readings: list[str] = Field(default_factory=list, max_length=8)
+
+
+class DescribeBody(_Body):
+    caption: str | None = Field(default=None, max_length=1000)
+    ref_text: str | None = Field(default=None, max_length=400)
+
+
+class RetryBody(_Body):
+    target: str
+
+
+def _runner(user: User = Depends(require_permission("project_lab.run")),
+            _workflows: User = Depends(require_permission("workflows.run"))) -> User:
+    return user
+
+
+def _project(project_id: str):
+    try:
+        return cast_store.project_dir(project_id)
+    except CastError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+def _bad(exc: CastError) -> HTTPException:
+    return HTTPException(status_code=409 if "受付" in str(exc) or "作業" in str(exc) else 422, detail=str(exc))
+
+
+def _gpu() -> dict[str, Any] | None:
+    try:
+        from app.monitoring import gpu
+
+        sample = gpu.detect_provider().sample()
+    except Exception:  # noqa: BLE001 - 取れなければ「不明」（GPU 監視の失敗で画面を落とさない）
+        return None
+    if not sample:
+        return None
+    used, total = sample.get("vram_used_bytes"), sample.get("vram_total_bytes")
+    return {"vram_used_bytes": used, "vram_total_bytes": total,
+            "utilization_percent": sample.get("utilization_percent"),
+            "free_bytes": (total - used) if used is not None and total else None}
+
+
+def _audit(db: Session, user: User, request: Request, project_id: str, action: str, pid: str = "") -> None:
+    audit.record(db, f"project_lab.cast.{action}", user=user, resource_type="project_lab_cast",
+                 resource_id=f"{project_id}/{pid}" if pid else project_id, request=request,
+                 metadata={"project_id": project_id, "person": pid})
+
+
+async def _act(project_id: str, pid: str, action: str, request: Request, db: Session, user: User, fn, *args) -> dict[str, Any]:
+    project = _project(project_id)
+    cast_store.person_id(pid) if pid else None
+    try:
+        queued = await asyncio.to_thread(fn, project, *args)
+    except CastError as exc:
+        raise _bad(exc) from exc
+    _audit(db, user, request, project_id, action, pid)
+    for kind in queued or []:
+        cast_flow.enqueue(project_id, pid, kind, user.id)
+    if queued:
+        cast_flow.kick()
+    return await _person_response(project, project_id, pid)
+
+
+async def _person_response(project, project_id: str, pid: str) -> dict[str, Any]:
+    def build() -> dict[str, Any]:
+        person = cast_store.find_person(project, pid)
+        state = cast_store.load_state(project)
+        view = cast_flow.person_view(project, person, state["people"].get(pid))
+        view["queue"] = cast_flow.queue_snapshot(project_id)
+        return view
+
+    try:
+        return await asyncio.to_thread(build)
+    except CastError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@router.get("")
+async def cast_overview(project_id: str, user: User = Depends(require_permission("project_lab.view"))):
+    project = _project(project_id)
+    try:
+        data = await asyncio.to_thread(cast_flow.list_view, project, project_id)
+    except CastError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    data["gpu"] = await asyncio.to_thread(_gpu)
+    return data
+
+
+@router.get("/people/{pid}")
+async def cast_person(project_id: str, pid: str, user: User = Depends(require_permission("project_lab.view"))):
+    return await _person_response(_project(project_id), project_id, pid)
+
+
+@router.get("/file")
+def cast_file(project_id: str, path: str = Query(min_length=1, max_length=512),
+              user: User = Depends(require_permission("project_lab.view"))):
+    project = _project(project_id)
+    try:
+        target = cast_store.safe_relative(project, path, must_exist=True, suffixes=cast_store.MEDIA_SUFFIXES)
+    except CastError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    media = mimetypes.guess_type(target.name)[0] or "application/octet-stream"
+    return FileResponse(target, media_type=media, headers={
+        "X-Content-Type-Options": "nosniff", "Content-Security-Policy": "default-src 'none'; sandbox",
+        "Cache-Control": "private, max-age=60"})
+
+
+@router.post("/import")
+async def cast_import(project_id: str, body: ImportBody, request: Request,
+                      user: User = Depends(_runner), db: Session = Depends(get_db)):
+    project = _project(project_id)
+    try:
+        people = await asyncio.to_thread(cast_store.import_cast, project, body.path)
+    except CastError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    _audit(db, user, request, project_id, "import")
+    return {"imported": len(people)}
+
+
+@router.post("/people", status_code=201)
+async def cast_new_person(project_id: str, body: NewPersonBody, request: Request,
+                          user: User = Depends(_runner), db: Session = Depends(get_db)):
+    project = _project(project_id)
+    try:
+        person = await asyncio.to_thread(cast_store.add_person, project, body.model_dump())
+    except CastError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    _audit(db, user, request, project_id, "new_person", person["id"])
+    return person
+
+
+@router.put("/people/{pid}")
+async def cast_edit_person(project_id: str, pid: str, body: PersonEditBody, request: Request,
+                           user: User = Depends(_runner), db: Session = Depends(get_db)):
+    def edit(project):
+        cast_store.update_person(project, pid, body.model_dump(exclude_none=True))
+        return []
+
+    return await _act(project_id, pid, "edit_person", request, db, user, edit)
+
+
+@router.put("/people/{pid}/request")
+async def cast_request(project_id: str, pid: str, body: RequestBody, request: Request,
+                       user: User = Depends(_runner), db: Session = Depends(get_db)):
+    def save(project):
+        data = body.model_dump()
+        if data.get("gender") is None:
+            data.pop("gender")
+        cast_flow.save_request(project, pid, data)
+        return []
+
+    return await _act(project_id, pid, "request", request, db, user, save)
+
+
+@router.post("/people/{pid}/submit")
+async def cast_submit(project_id: str, pid: str, request: Request,
+                      user: User = Depends(_runner), db: Session = Depends(get_db)):
+    return await _act(project_id, pid, "submit", request, db, user,
+                      lambda project: cast_flow.submit(project, project_id, pid, user.id))
+
+
+@router.post("/people/{pid}/cancel")
+async def cast_cancel(project_id: str, pid: str, request: Request,
+                      user: User = Depends(_runner), db: Session = Depends(get_db)):
+    return await _act(project_id, pid, "cancel", request, db, user,
+                      lambda project: cast_flow.cancel_request(project, project_id, pid, user.id))
+
+
+@router.post("/people/{pid}/retry")
+async def cast_retry(project_id: str, pid: str, body: RetryBody, request: Request,
+                     user: User = Depends(_runner), db: Session = Depends(get_db)):
+    return await _act(project_id, pid, "retry", request, db, user,
+                      lambda project: cast_flow.retry(project, project_id, pid, body.target, user.id))
+
+
+# ---- 声 ----
+
+@router.post("/people/{pid}/voice/pick")
+async def voice_pick(project_id: str, pid: str, body: IndexBody, request: Request,
+                     user: User = Depends(_runner), db: Session = Depends(get_db)):
+    return await _act(project_id, pid, "voice_pick", request, db, user,
+                      lambda project: cast_flow.voice_pick(project, project_id, pid, body.index, user.id))
+
+
+@router.post("/people/{pid}/voice/star")
+async def voice_star(project_id: str, pid: str, body: IndexBody, request: Request,
+                     user: User = Depends(_runner), db: Session = Depends(get_db)):
+    return await _act(project_id, pid, "voice_star", request, db, user,
+                      lambda project: (cast_flow.star(project, pid, "voice", body.index), [])[1])
+
+
+@router.post("/people/{pid}/voice/other")
+async def voice_other(project_id: str, pid: str, request: Request,
+                      user: User = Depends(_runner), db: Session = Depends(get_db)):
+    return await _act(project_id, pid, "voice_other", request, db, user,
+                      lambda project: cast_flow.voice_other(project, project_id, pid, user.id))
+
+
+@router.post("/people/{pid}/voice/redo")
+async def voice_redo(project_id: str, pid: str, body: NoteBody, request: Request,
+                     user: User = Depends(_runner), db: Session = Depends(get_db)):
+    return await _act(project_id, pid, "voice_redo", request, db, user,
+                      lambda project: cast_flow.voice_redo(project, project_id, pid, body.note, user.id))
+
+
+@router.post("/people/{pid}/voice/adopt")
+async def voice_adopt(project_id: str, pid: str, request: Request,
+                      user: User = Depends(_runner), db: Session = Depends(get_db)):
+    return await _act(project_id, pid, "voice_adopt", request, db, user,
+                      lambda project: cast_flow.voice_adopt(project, project_id, pid, user.id))
+
+
+@router.post("/people/{pid}/voice/retrial")
+async def voice_retrial(project_id: str, pid: str, body: RetrialBody, request: Request,
+                        user: User = Depends(_runner), db: Session = Depends(get_db)):
+    return await _act(project_id, pid, "voice_retrial", request, db, user,
+                      lambda project: cast_flow.voice_retrial(project, project_id, pid, body.mode, body.readings, user.id))
+
+
+@router.put("/people/{pid}/voice/readings")
+async def voice_readings(project_id: str, pid: str, body: ReadingsBody, request: Request,
+                         user: User = Depends(_runner), db: Session = Depends(get_db)):
+    return await _act(project_id, pid, "voice_readings", request, db, user,
+                      lambda project: (cast_flow.voice_readings(project, pid, body.readings), [])[1])
+
+
+# ---- 立ち絵 ----
+
+@router.post("/people/{pid}/image/pick")
+async def image_pick(project_id: str, pid: str, body: IndexBody, request: Request,
+                     user: User = Depends(_runner), db: Session = Depends(get_db)):
+    return await _act(project_id, pid, "image_pick", request, db, user,
+                      lambda project: (cast_flow.image_pick(project, pid, body.index), [])[1])
+
+
+@router.post("/people/{pid}/image/star")
+async def image_star(project_id: str, pid: str, body: IndexBody, request: Request,
+                     user: User = Depends(_runner), db: Session = Depends(get_db)):
+    return await _act(project_id, pid, "image_star", request, db, user,
+                      lambda project: (cast_flow.star(project, pid, "image", body.index), [])[1])
+
+
+@router.post("/people/{pid}/image/other")
+async def image_other(project_id: str, pid: str, request: Request,
+                      user: User = Depends(_runner), db: Session = Depends(get_db)):
+    return await _act(project_id, pid, "image_other", request, db, user,
+                      lambda project: (cast_flow.image_other(project, pid), [])[1])
+
+
+@router.post("/people/{pid}/image/redo")
+async def image_redo(project_id: str, pid: str, body: NoteBody, request: Request,
+                     user: User = Depends(_runner), db: Session = Depends(get_db)):
+    return await _act(project_id, pid, "image_redo", request, db, user,
+                      lambda project: cast_flow.image_redo(project, project_id, pid, body.note, user.id, body.prompt))
+
+
+@router.post("/people/{pid}/image/adopt")
+async def image_adopt(project_id: str, pid: str, request: Request,
+                      user: User = Depends(_runner), db: Session = Depends(get_db)):
+    return await _act(project_id, pid, "image_adopt", request, db, user,
+                      lambda project: cast_flow.image_adopt(project, project_id, pid, user.id))
+
+
+@router.put("/people/{pid}/image/prompt")
+async def image_prompt(project_id: str, pid: str, body: PromptBody, request: Request,
+                       user: User = Depends(_runner), db: Session = Depends(get_db)):
+    return await _act(project_id, pid, "image_prompt", request, db, user,
+                      lambda project: (cast_flow.image_prompt(project, pid, body.prompt), [])[1])
+
+
+# ---- 新しい人物の説明文 ----
+
+@router.put("/people/{pid}/describe")
+async def describe_save(project_id: str, pid: str, body: DescribeBody, request: Request,
+                        user: User = Depends(_runner), db: Session = Depends(get_db)):
+    return await _act(project_id, pid, "describe_save", request, db, user,
+                      lambda project: (cast_flow.describe_save(project, pid, body.caption, body.ref_text), [])[1])
+
+
+@router.post("/people/{pid}/describe/redo")
+async def describe_redo(project_id: str, pid: str, request: Request,
+                        user: User = Depends(_runner), db: Session = Depends(get_db)):
+    return await _act(project_id, pid, "describe_redo", request, db, user,
+                      lambda project: cast_flow.describe_redo(project, project_id, pid, user.id))
+
+
+@router.post("/people/{pid}/describe/confirm")
+async def describe_confirm(project_id: str, pid: str, request: Request,
+                           user: User = Depends(_runner), db: Session = Depends(get_db)):
+    return await _act(project_id, pid, "describe_confirm", request, db, user,
+                      lambda project: cast_flow.describe_confirm(project, project_id, pid, user.id))
+
+
+@router.put("/people/{pid}/voice/caption")
+async def voice_caption(project_id: str, pid: str, body: CaptionBody, request: Request,
+                        user: User = Depends(_runner), db: Session = Depends(get_db)):
+    return await _act(project_id, pid, "voice_caption", request, db, user,
+                      lambda project: (cast_flow.voice_caption(project, pid, body.caption), [])[1])
+
+
+# ---- 設定（手元の LLM のモデル。空ならゲートウェイが選んだ手元のモデル）----
+
+@router.get("/settings")
+async def cast_settings(project_id: str, user: User = Depends(require_permission("project_lab.view"))):
+    return await asyncio.to_thread(cast_store.load_settings, _project(project_id))
+
+
+@router.put("/settings")
+async def cast_save_settings(project_id: str, body: SettingsBody, request: Request,
+                             user: User = Depends(_runner), db: Session = Depends(get_db)):
+    try:
+        result = await asyncio.to_thread(cast_store.save_settings, _project(project_id), body.llm_model)
+    except CastError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    _audit(db, user, request, project_id, "settings")
+    return result

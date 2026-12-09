@@ -159,11 +159,15 @@ async def lifespan(app: FastAPI):
 
     content_guard._rebuild_bg()   # クラウド行きの要求を照らす守るデータの指紋を、起動時に裏で作る（スレッド）
 
+    from app.project_lab.cast_flow import recover_all as project_cast_recover
+
     tasks = [
         *diagnostics_recorder.start(),
         # 再起動で中断された取得などの Job を、起動後に裏で続きから作り直す
         # （保存した引数と登録済みの種類だけ。回数と期限の歯止めは jobs/service.py）。
         asyncio.create_task(jobs_service.resume_after_startup()),
+        # Project Lab「声と立ち絵」: 再起動で止まった作業を直す（途中は失敗・待ちは再開）
+        asyncio.create_task(project_cast_recover()),
         asyncio.create_task(collector.run()),
         # 資料の全文の翻訳キュー（順番に・止まっても続きから・対話に道を譲る）。待ちが無ければ 2 秒ごとに見るだけ
         asyncio.create_task(translate_queue.queue_loop()),

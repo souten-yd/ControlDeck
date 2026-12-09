@@ -16,13 +16,14 @@ from sqlalchemy.orm import Session
 from app.audit import service as audit
 from app.database import get_db
 from app.models import ProjectRun, User
-from app.project_lab import export, publish, runs, service
+from app.project_lab import cast_router, export, publish, runs, service
 from app.schemas.project_lab import (
     ProjectFileRunCreate, ProjectLabSettingsBody, ProjectPublishBody, ProjectRunCreate,
 )
 from app.security.deps import require_permission
 
 router = APIRouter(prefix="/project-lab", tags=["project-lab"])
+router.include_router(cast_router.router)   # 声と立ち絵（docs/project-lab-cast.md）
 
 # 変わっていないかの判定だけ借りる。配信そのものはしない。
 _static_files = StaticFiles()

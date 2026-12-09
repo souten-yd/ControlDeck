@@ -1,5 +1,12 @@
 # 実装状況
 
+## 2026-12-09 Project Lab「声と立ち絵」（feat/project-cast-review）
+
+- Project Lab のプロジェクトに「声と立ち絵」（`/project-lab/<project>/cast[/<人物>]`）を足した。人物ごとに、声（SonicForge `sonic.voice.cast`: 候補 4 → 選ぶ → 台詞で試作 → 採用／別の候補／作り直す）と立ち絵（MediaForge `media.generate` の image.edit・reference で今の絵を参照し 4 案 → 選ぶ → 採用／別の案／作り直す）を画面のボタンだけで回す。新しい人物は 設定 → 顔の指示文 → image.generate 4 案 → 手元の VLM で声の説明文 → 声の流れ。
+- データは `<プロジェクト>/.controldeck/cast/`（cast.json・state.json・rounds・adopted）。パスは realpath でプロジェクトの中だけ。作業は 1 本の列（再起動で running は失敗・もう一度、queued は再開）。説明文・指示文は手元の LLM（local_only・無ければ規則へ戻る）で書き、画面で直せる。推しの印は判定の数値で決める。Irodori の注意を生成と画面に組み込んだ。
+- 詳細・形・API は `docs/project-lab-cast.md`。試験は `backend/tests/test_project_lab_cast.py`（外の担い手は偽物）。ルートマップに `project-lab-cast-addons`・`project-lab-cast-llm` を追加。
+- 未検証: 本物の SonicForge・MediaForge・手元の LLM/VLM・GPU での実行（試験は偽物）。
+
 ## 2026-12-09 コンパニオンの USB 登録に予備（2 つめ）の Wi-Fi 接続先（feat/companion-wifi-secondary）
 
 - 利用者の依頼「優先は ControlDeck で登録したプライマリ、2 つめも登録し、プライマリが見えずセカンダリが見えればセカンダリへ」。設定 › コンパニオン機器 › USB でつないで登録に「予備の接続先（任意）」（畳んだ欄）を足し、`prov` に `ssid2`・`pass2` を載せる（機器側の順序は M5BootLoader #18）。

@@ -1,0 +1,1297 @@
+"""Project Lab「声と立ち絵」の状態の動きと作業列。
+
+状態（人物ごと・state.json）:
+  status   idle（未着手）/ draft（下書き）/ submitted（受付）/ working（作業中）/ review（確認待ち）/ done（完了）
+           ※ 保存はせず flow から導く（derive_status）。ずれない。
+  request  {rid, at, fix(match|image|voice|both|either), gender, age, note, image_prompt, locked}
+           受付（submit）で固定。固定後は直せない（直したいときは取り消して出し直す）。
+  flow     voice / image / describe の 3 本。それぞれ stage と job（queued|running）と error を持つ。
+             voice    : idle → design → select → trial → adopted
+             image    : idle → generate → select → picked → adopted
+             describe : （新しい人物だけ）idle → ready → done。選んだ立ち絵と設定から caption・ref_text を作る
+  current  採用で基準になった物（gender・age・image・voice）。history に日時つきで残る
+作業列: GPU は 1 枚なので 1 本の列で順に回す。再起動で running は「失敗・もう一度」、queued は再開。
+外の担い手は cast_exec.executors だけを呼ぶ（試験は偽物に差し替える）。
+"""
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import logging
+import re
+import shutil
+import time
+from collections import deque
+from datetime import datetime
+from pathlib import Path
+from typing import Any
+
+from app.project_lab import cast_exec, cast_store, service
+from app.project_lab.cast_store import CastError
+
+logger = logging.getLogger("controldeck.project_lab.cast")
+
+FIXES = ("match", "image", "voice", "both", "either")
+VOICE_CANDIDATES = 4
+IMAGE_CANDIDATES = 4
+TRIAL_LINES = 4
+MAX_NOTE = 400
+MAX_NOTES = 6
+PRIVATE_KEYS = {"user_id"}
+
+
+def now() -> str:
+    return datetime.now().astimezone().strftime("%Y-%m-%dT%H:%M:%S%z")
+
+
+# ---------------------------------------------------------------- 文面
+
+_HEAD = re.compile(r"^\s*(\d+歳|\d+代|年配|年老いた|壮年|中年|若い|成熟した|老|若)?[のな]?"
+                   r"(男性|女性|男の子|女の子|少年|少女|青年|老人|中性的な人|男|女)?")
+
+
+def gender_word(gender: str, age: int | None) -> str:
+    child = age is not None and age < 13
+    if gender in ("女", "F"):
+        return "女の子" if child else "女性"
+    if gender in ("男", "M"):
+        return "男の子" if child else "男性"
+    return "中性的な人"
+
+
+def retarget_caption(caption: str, gender: str, age: int | None) -> str:
+    """説明文の最初の一文（歳・性別）だけを新しい値に直す（SonicForge の voice_cast と同じ考え方）。"""
+    if not gender and age is None:
+        return caption
+    head, sep, rest = caption.partition("。")
+    new = (f"{age}歳の" if age is not None else "") + gender_word(gender, age)
+    if not sep:
+        return new + "。"
+    stripped = _HEAD.sub("", head, count=1).lstrip("、の ")
+    return new + ("、" + stripped if stripped else "") + "。" + rest
+
+
+def effective_caption(person: dict[str, Any], request: dict[str, Any] | None, notes: list[str]) -> str:
+    request = request or {}
+    caption = retarget_caption(str(person.get("caption") or ""), str(request.get("gender") or ""),
+                               request.get("age"))
+    if notes:
+        caption = caption.rstrip() + " 追加の注文: " + " ".join(n.rstrip("。") + "。" for n in notes)
+    return caption[:1000]
+
+
+def default_image_prompt(person: dict[str, Any], request: dict[str, Any], *, edit: bool) -> str:
+    """立ち絵の指示文の初期値（画面で直せる）。今の絵を参照する加工と、新しく作る場合で変える。"""
+    age = request.get("age")
+    gender = {"男": "male", "女": "female"}.get(str(request.get("gender") or ""), "")
+    note = str(request.get("note") or "").strip()
+    if edit:
+        text = "Same character as the reference portrait, but "
+        text += f"{age} years old" if age else "with the requested change"
+        if gender:
+            text += f", {gender}"
+        text += ". "
+        if note:
+            text += f"Additional direction: {note}. "
+        text += ("Keep the exact same art style, lighting, colors, framing, bust-up composition and plain "
+                 "background as the reference.")
+        return text
+    parts = [f"Bust-up character portrait of a {age}-year-old {gender or 'person'}".replace("  ", " ")]
+    for label, key in (("role", "role"), ("appearance", "look"), ("personality", "personality")):
+        value = str(person.get(key) or "").strip()
+        if value:
+            parts.append(f"{label}: {value}")
+    if note:
+        parts.append(f"additional direction: {note}")
+    parts.append("plain background, clean character art, front-facing, facing the viewer")
+    return ". ".join(parts) + "."
+
+
+_JA = re.compile(r"[\u3040-\u30ff\u3400-\u9fff]")
+_SYMBOLS = re.compile(r"[^\w\s\u3040-\u30ff\u3400-\u9fff、。！？…「」ー]")
+_MONOLOGUE = re.compile(r"[〈〉<>＜＞]")
+
+
+def japanese_ratio(text: str) -> float:
+    letters = [c for c in text if not c.isspace() and c not in "、。！？…「」・ー"]
+    return sum(1 for c in letters if _JA.match(c)) / len(letters) if letters else 1.0
+
+
+def punctuation_variant(text: str, index: int) -> str:
+    """言葉は変えず句読点だけを変えた別の読ませ方（同じ文・同じ声・同じ seed は毎回同じ音になるため）。"""
+    body = text.rstrip("。！？…")
+    options = [text, "……" + text, text.replace("、", "。"), body + "……", body + "！", "……" + text.replace("、", "。")]
+    options = list(dict.fromkeys(options))
+    return options[index % len(options)]
+
+
+def line_problem(text: str) -> str | None:
+    """試す台詞から外す理由（〈〉の独白・記号の多い行は止まらずに喋りやすい）。"""
+    if _MONOLOGUE.search(text):
+        return "〈〉で囲んだ独白は止まらずに喋りやすいため外しました"
+    if len(text) > 8 and len(_SYMBOLS.findall(text)) / len(text) > 0.15:
+        return "記号が多い行は止まらずに喋りやすいため外しました"
+    return None
+
+
+def lint_person(person: dict[str, Any], request: dict[str, Any] | None, caption: str | None = None) -> list[dict[str, str]]:
+    """Irodori（日本語専用）の入力の注意。画面に出す（作業は止めない）。"""
+    out: list[dict[str, str]] = []
+    cap = caption if caption is not None else str(person.get("caption") or "")
+    ref = str(person.get("ref_text") or "")
+    if cap and japanese_ratio(cap) < 0.5:
+        out.append({"field": "caption", "text": "声の説明文は日本語の自然文で書いてください（Irodori は日本語専用です。英語の説明文は使えません）"})
+    if cap and not re.match(r"^\s*(\d+歳|\d+代)?[のな]?(男性|女性|男の子|女の子|少年|少女|青年|老人|中性的な人)", cap):
+        out.append({"field": "caption", "text": "先頭の一文に歳と性別をはっきり書くと外しにくくなります（例: 43歳の男性。）"})
+    if ref:
+        if japanese_ratio(ref) < 0.5:
+            out.append({"field": "ref_text", "text": "読む文（ref_text）は日本語にしてください"})
+        n = len(ref)
+        if n < 15 or n > 40:
+            out.append({"field": "ref_text", "text": f"読む文は 15〜40 字の台詞にしてください（いま {n} 字。短すぎ・長すぎると候補が 4〜10 秒に入りません）"})
+    return out
+
+
+def seed_list(project_id: str, pid: str, kind: str, round_no: int, count: int) -> list[int]:
+    """回ごとに変わる seed。同じ回・同じ人物なら同じ（再現できる）。"""
+    base = int(hashlib.sha256(f"{project_id}/{pid}/{kind}".encode()).hexdigest()[:6], 16) % 100000
+    return [base + round_no * 1000 + k * 37 for k in range(count)]
+
+
+# ---------------------------------------------------------------- 状態
+
+def new_person_state() -> dict[str, Any]:
+    return {"request": None, "flow": {}, "result": None, "current": {}, "history": []}
+
+
+def _flow(person_state: dict[str, Any], target: str) -> dict[str, Any]:
+    flows = person_state.setdefault("flow", {})
+    if target not in flows:
+        base: dict[str, Any] = {"stage": "idle", "job": None, "error": None, "round": 0, "notes": []}
+        if target in ("voice", "image"):
+            base.update(candidates=[], chosen=None)
+        if target == "voice":
+            base.update(readings=[], variant=0)
+        if target == "image":
+            base.update(prompt="", mode="edit")
+        if target == "describe":
+            base.update(caption="", ref_text="")
+        flows[target] = base
+    return flows[target]
+
+
+def targets_of(request: dict[str, Any] | None, person: dict[str, Any]) -> list[str]:
+    fix = (request or {}).get("fix")
+    if person.get("origin") == "new":
+        return ["image", "describe", "voice"]
+    return {"image": ["image"], "voice": ["voice"], "both": ["image", "voice"],
+            "either": ["image", "voice"]}.get(fix, [])
+
+
+def _awaiting(target: str, fl: dict[str, Any], voice_blocked: bool = False) -> bool:
+    if fl.get("job") or fl.get("error"):
+        return False
+    stage = fl.get("stage")
+    if target == "voice":
+        return stage == "select" or (stage == "trial" and bool(fl.get("trial")))
+    if target == "image":
+        return stage in ("select", "picked")
+    if target == "describe":
+        return stage == "ready"
+    return False
+
+
+def _finished(target: str, fl: dict[str, Any]) -> bool:
+    return fl.get("stage") in ("adopted", "done")
+
+
+def derive_status(person: dict[str, Any], person_state: dict[str, Any] | None) -> str:
+    if not person_state or not person_state.get("request"):
+        return "idle"
+    request = person_state["request"]
+    if not request.get("locked"):
+        return "draft"
+    if person_state.get("result", {}) and person_state["result"].get("done"):
+        return "done"
+    targets = targets_of(request, person)
+    flows = person_state.get("flow", {})
+    if not targets:
+        return "done"
+    states = {t: flows.get(t) or {} for t in targets}
+    if request.get("fix") == "either":
+        if any(_finished(t, fl) for t, fl in states.items()):
+            return "done"
+    elif all(_finished(t, fl) for t, fl in states.items()):
+        return "done"
+    jobs = [fl.get("job") for fl in states.values() if fl.get("job")]
+    if any(job.get("state") == "running" for job in jobs):
+        return "working"
+    if jobs:
+        return "submitted"
+    if any(_awaiting(t, fl) for t, fl in states.items()):
+        return "review"
+    return "working"   # 失敗で止まっている（view の has_error で印を出す）
+
+
+# ---------------------------------------------------------------- 作業列
+
+_PENDING: deque[tuple[str, str, str, int]] = deque()
+_TASK: asyncio.Task | None = None
+_CURRENT: dict[str, Any] | None = None
+
+
+def queue_snapshot(project_id: str | None = None) -> dict[str, Any]:
+    pending = [{"project": p, "id": i, "kind": k} for p, i, k, _u in _PENDING if project_id in (None, p)]
+    current = dict(_CURRENT) if _CURRENT and project_id in (None, _CURRENT.get("project")) else None
+    return {"pending": pending, "current": current, "waiting": len(pending)}
+
+
+def enqueue(project_id: str, pid: str, kind: str, user_id: int) -> None:
+    _PENDING.append((project_id, pid, kind, user_id))
+
+
+def kick() -> None:
+    """列を回す task が無ければ作る（いまの event loop の中で呼ぶ）。"""
+    global _TASK
+    if _TASK is None or _TASK.done():
+        _TASK = asyncio.get_running_loop().create_task(drain())
+
+
+async def drain() -> None:
+    while _PENDING:
+        item = _PENDING.popleft()
+        try:
+            await run_item(*item)
+        except Exception:  # noqa: BLE001 - 1 件の失敗で列を止めない
+            logger.exception("cast job failed unexpectedly: %s", item[:3])
+
+
+async def wait_idle() -> None:
+    """試験用: 列が空になるまで待つ。"""
+    while _PENDING or (_TASK is not None and not _TASK.done()):
+        if _TASK is not None and not _TASK.done():
+            await asyncio.shield(_TASK)
+        else:
+            await asyncio.sleep(0)
+
+
+def reset_for_tests() -> None:
+    global _TASK, _CURRENT
+    _PENDING.clear()
+    _TASK = None
+    _CURRENT = None
+
+
+async def recover_all() -> int:
+    """起動時: 途中で止まった作業を直す。running は失敗（もう一度）、queued は列へ戻す。"""
+    def scan() -> list[tuple[str, str, str, int]]:
+        found: list[tuple[str, str, str, int]] = []
+        try:
+            root = service.project_root()
+            names = sorted(p.name for p in root.iterdir() if p.is_dir() and not p.name.startswith("."))
+        except OSError:
+            return found
+        for name in names:
+            try:
+                project = service.resolve_project(name)
+                if not (cast_store.cast_dir(project) / "state.json").is_file():
+                    continue
+                with cast_store.mutate(project) as state:
+                    for pid, person_state in state["people"].items():
+                        for target, fl in (person_state.get("flow") or {}).items():
+                            job = fl.get("job")
+                            if not job:
+                                continue
+                            if job.get("state") == "running":
+                                fl["job"] = None
+                                fl["error"] = "再起動で作業が中断されました。もう一度押してください。"
+                                fl["failed_kind"] = job.get("kind")
+                            else:
+                                found.append((name, pid, job["kind"], int(job.get("user_id") or 0)))
+            except (CastError, service.ProjectLabError, OSError, KeyError):
+                logger.warning("cast の復旧をスキップ: %s", name)
+        return found
+
+    items = await asyncio.to_thread(scan)
+    for item in items:
+        enqueue(*item)
+    if items:
+        kick()
+    return len(items)
+
+
+# ---------------------------------------------------------------- 外へ出す形
+
+def public_flow(project: Path, fl: dict[str, Any]) -> dict[str, Any]:
+    return {k: v for k, v in fl.items() if k not in {"trial_voice_id"}} | {
+        "job": ({k: v for k, v in fl["job"].items() if k not in PRIVATE_KEYS} if fl.get("job") else None)}
+
+
+def _all_rejected(fl: dict[str, Any] | None) -> bool:
+    cands = [c for c in (fl or {}).get("candidates") or [] if c.get("file")]
+    return bool(cands) and all(c.get("violations") for c in cands)
+
+
+def person_view(project: Path, person: dict[str, Any], person_state: dict[str, Any] | None) -> dict[str, Any]:
+    person_state = person_state or {}
+    status = derive_status(person, person_state)
+    flows = {t: public_flow(project, fl) for t, fl in (person_state.get("flow") or {}).items()}
+    has_error = any(fl.get("error") for fl in flows.values())
+    current = person_state.get("current") or {}
+    return {
+        "person": person,
+        "status": status,
+        "has_error": has_error,
+        "request": person_state.get("request"),
+        "flow": flows,
+        "current": current,
+        "result": person_state.get("result"),
+        "history": (person_state.get("history") or [])[-30:],
+        "lines": cast_store.load_lines(project, person),
+        "warnings": lint_person(person, person_state.get("request")),
+        "all_rejected": _all_rejected(flows.get("voice")),
+        "display_image": (current.get("image") or {}).get("file") or person.get("image") or "",
+        "display_voice": (current.get("voice") or {}).get("sample") or person.get("voice_audio") or "",
+    }
+
+
+def list_view(project: Path, project_id: str) -> dict[str, Any]:
+    people = cast_store.load_cast(project)
+    state = cast_store.load_state(project)
+    rows = [person_view(project, p, state["people"].get(p["id"])) for p in people]
+    counts: dict[str, int] = {}
+    for row in rows:
+        counts[row["status"]] = counts.get(row["status"], 0) + 1
+    return {"people": rows, "counts": counts, "review_count": counts.get("review", 0),
+            "queue": queue_snapshot(project_id)}
+
+
+# ---------------------------------------------------------------- 操作（状態を動かす・同期）
+
+def _person_state(state: dict[str, Any], pid: str) -> dict[str, Any]:
+    return state["people"].setdefault(pid, new_person_state())
+
+
+def _history(person_state: dict[str, Any], kind: str, **extra: Any) -> None:
+    person_state.setdefault("history", []).append({"kind": kind, "at": now(), **extra})
+
+
+def _text(value: object, limit: int) -> str:
+    if value is None:
+        return ""
+    if not isinstance(value, str):
+        raise CastError("文字列で指定してください")
+    return value.strip()[:limit]
+
+
+def save_request(project: Path, pid: str, body: dict[str, Any]) -> dict[str, Any]:
+    person = cast_store.find_person(project, pid)
+    fix = body.get("fix", "both" if person.get("origin") == "new" else "voice")
+    if fix not in FIXES:
+        raise CastError("fix は match・image・voice・both・either のどれかです")
+    gender = body.get("gender", person.get("gender", ""))
+    if gender not in ("", "男", "女", "中性"):
+        raise CastError("gender は 男・女・中性 です")
+    age = body.get("age", person.get("age"))
+    if age is not None and (isinstance(age, bool) or not isinstance(age, int) or not 1 <= age <= 120):
+        raise CastError("age は 1〜120 の整数です")
+    with cast_store.mutate(project) as state:
+        ps = _person_state(state, pid)
+        if ps.get("request") and ps["request"].get("locked") and derive_status(person, ps) != "done":
+            raise CastError("受付済みの変更は直せません。取り消してから出し直してください")
+        ps["request"] = {
+            "rid": None, "at": now(), "fix": fix, "gender": gender, "age": age,
+            "note": _text(body.get("note"), 600), "image_prompt": _text(body.get("image_prompt"), 4000),
+            "locked": False,
+        }
+        ps["result"] = None
+        return ps["request"]
+
+
+def submit(project: Path, project_id: str, pid: str, user_id: int) -> list[str]:
+    """下書きを受け付けて固定し、最初の作業を列へ入れる。"""
+    person = cast_store.find_person(project, pid)
+    queued: list[str] = []
+    with cast_store.mutate(project) as state:
+        ps = _person_state(state, pid)
+        request = ps.get("request")
+        if not request:
+            raise CastError("先に変更の内容を保存してください")
+        if request.get("locked"):
+            raise CastError("すでに受け付けています")
+        request.update(locked=True, rid=f"{pid}-{int(time.time())}", at=now())
+        _history(ps, "request", **{k: request.get(k) for k in ("rid", "fix", "gender", "age", "note")})
+        ps["flow"] = {}
+        ps["result"] = None
+        if request["fix"] == "match":
+            ps["result"] = {"done": True, "at": now(), "summary": "今のままで一致（変更なし）"}
+            _history(ps, "accept", note="一致")
+            return []
+        targets = targets_of(request, person)
+        if "image" in targets:
+            fl = _flow(ps, "image")
+            edit = person.get("origin") != "new" and bool(
+                (ps.get("current", {}).get("image") or {}).get("file") or person.get("image"))
+            fl["mode"] = "edit" if edit else "generate"
+            fl["prompt"] = request.get("image_prompt") or default_image_prompt(person, request, edit=edit)
+            fl["prompt_by"] = {"by": "user"} if request.get("image_prompt") else {"by": "rule"}
+        if "voice" in targets and person.get("origin") != "new":
+            _flow(ps, "voice")
+        if "describe" in targets:
+            _flow(ps, "describe")
+        if "image" in targets:
+            _start_image(ps, project_id, pid, user_id, queued, first_prompt=not request.get("image_prompt"))
+        if "voice" in targets and person.get("origin") != "new":
+            _start_voice_design(ps, project_id, pid, user_id, queued)
+    return queued
+
+
+def _job(fl: dict[str, Any], kind: str, user_id: int) -> None:
+    fl["job"] = {"kind": kind, "state": "queued", "user_id": user_id, "at": now()}
+    fl["error"] = None
+    fl["failed_kind"] = None
+
+
+def _start_voice_design(ps: dict[str, Any], project_id: str, pid: str, user_id: int, queued: list[str]) -> None:
+    fl = _flow(ps, "voice")
+    fl["round"] = int(fl.get("round") or 0) + 1
+    fl.update(stage="design", candidates=[], chosen=None, trial=None, recommended=None)
+    _job(fl, "voice_design", user_id)
+    queued.append("voice_design")
+
+
+def _start_image(ps: dict[str, Any], project_id: str, pid: str, user_id: int, queued: list[str], *,
+                 first_prompt: bool = False) -> None:
+    fl = _flow(ps, "image")
+    fl["round"] = int(fl.get("round") or 0) + 1
+    fl.update(stage="generate", candidates=[], chosen=None)
+    first = "image_prompt" if first_prompt else "image_generate"
+    _job(fl, first, user_id)
+    queued.append(first)
+
+
+def cancel_request(project: Path, project_id: str, pid: str, user_id: int) -> list[str]:
+    """受付済み（または下書き）を取り消す。動いている作業があれば断る。試作の仮の声は片付ける。"""
+    queued: list[str] = []
+    with cast_store.mutate(project) as state:
+        ps = _person_state(state, pid)
+        flows = ps.get("flow") or {}
+        if any((fl.get("job") or {}).get("state") == "running" for fl in flows.values()):
+            raise CastError("作業中は取り消せません。終わってからにしてください")
+        for fl in flows.values():
+            fl["job"] = None
+        voice = flows.get("voice")
+        ps["request"] = None
+        ps["flow"] = {}
+        _history(ps, "cancel")
+        if voice and voice.get("trial_voice_id"):
+            keep = _flow(ps, "voice")
+            keep.update(stage="idle", trial_voice_id=voice["trial_voice_id"], after="idle")
+            _job(keep, "voice_cleanup", user_id)
+            queued.append("voice_cleanup")
+    return queued
+
+
+def _require(fl: dict[str, Any], stage: str | tuple[str, ...], what: str) -> None:
+    stages = (stage,) if isinstance(stage, str) else stage
+    if fl.get("job"):
+        raise CastError("作業の途中です。終わってから押してください")
+    if fl.get("stage") not in stages:
+        raise CastError(f"いまは{what}できる段ではありません")
+
+
+def _flow_of(state: dict[str, Any], pid: str, target: str) -> tuple[dict[str, Any], dict[str, Any]]:
+    ps = state["people"].get(pid)
+    if not ps or not ps.get("request") or not ps["request"].get("locked"):
+        raise CastError("受付済みの変更がありません")
+    return ps, _flow(ps, target)
+
+
+def _check_index(fl: dict[str, Any], index: object) -> dict[str, Any]:
+    for cand in fl.get("candidates") or []:
+        if cand.get("index") == index and cand.get("file"):
+            return cand
+    raise CastError("その候補はありません")
+
+
+def voice_pick(project: Path, project_id: str, pid: str, index: int, user_id: int) -> list[str]:
+    with cast_store.mutate(project) as state:
+        ps, fl = _flow_of(state, pid, "voice")
+        _require(fl, ("select", "trial"), "選ぶ")
+        cand = _check_index(fl, index)
+        fl["chosen"] = cand["index"]
+        fl["stage"] = "trial"
+        fl["trial"] = None
+        fl["variant"] = 0
+        fl["reuse_trial"] = False
+        # 前の試作の仮の声が残っていれば、試作の前に片付ける（trial ハンドラが行う）
+        _job(fl, "voice_trial", user_id)
+    return ["voice_trial"]
+
+
+def star(project: Path, pid: str, target: str, index: int) -> bool:
+    """推しの印（候補への付け外し）。作業には影響しない。"""
+    if target not in ("voice", "image"):
+        raise CastError("target が不正です")
+    with cast_store.mutate(project) as state:
+        _ps, fl = _flow_of(state, pid, target)
+        cand = _check_index(fl, index)
+        cand["star"] = not cand.get("star")
+        return bool(cand["star"])
+
+
+def voice_other(project: Path, project_id: str, pid: str, user_id: int) -> list[str]:
+    """別の候補: 仮の声を消して、選ぶ段へ戻る。"""
+    with cast_store.mutate(project) as state:
+        _ps, fl = _flow_of(state, pid, "voice")
+        _require(fl, "trial", "別の候補にする")
+        fl["after"] = "select"
+        _job(fl, "voice_cleanup", user_id)
+    return ["voice_cleanup"]
+
+
+def add_note(fl: dict[str, Any], note: object) -> None:
+    text = _text(note, MAX_NOTE)
+    if text:
+        fl["notes"] = (list(fl.get("notes") or []) + [text])[-MAX_NOTES:]
+
+
+def voice_redo(project: Path, project_id: str, pid: str, note: object, user_id: int) -> list[str]:
+    """作り直す: 注文を足して design へ（仮の声があれば先に消す）。"""
+    queued: list[str] = []
+    with cast_store.mutate(project) as state:
+        ps, fl = _flow_of(state, pid, "voice")
+        _require(fl, ("select", "trial", "failed"), "作り直す") if fl.get("stage") != "adopted" else None
+        if fl.get("stage") == "adopted":
+            raise CastError("採用済みです")
+        add_note(fl, note)
+        if fl.get("trial_voice_id"):
+            fl["after"] = "design"
+            _job(fl, "voice_cleanup", user_id)
+            queued.append("voice_cleanup")
+        else:
+            _start_voice_design(ps, project_id, pid, user_id, queued)
+    return queued
+
+
+def voice_retrial(project: Path, project_id: str, pid: str, mode: str, readings: object, user_id: int) -> list[str]:
+    """試作の読み直し。mode=punctuation は句読点だけ変える（言葉は変えない）、mode=readings は辞書を足して読み直す。"""
+    if mode not in ("punctuation", "readings"):
+        raise CastError("mode は punctuation か readings です")
+    names: list[str] | None = None
+    if readings is not None:
+        if not isinstance(readings, list) or len(readings) > 8 or any(
+                not isinstance(r, str) or not re.fullmatch(r"[A-Za-z0-9_.\-぀-ヿ㐀-鿿]{1,64}", r) for r in readings):
+            raise CastError("読みの辞書の名前が不正です")
+        names = list(readings)
+    with cast_store.mutate(project) as state:
+        _ps, fl = _flow_of(state, pid, "voice")
+        _require(fl, "trial", "読み直す")
+        if names is not None:
+            fl["readings"] = names
+        if mode == "punctuation":
+            fl["variant"] = int(fl.get("variant") or 0) + 1
+        fl["reuse_trial"] = bool(fl.get("trial_voice_id"))
+        _job(fl, "voice_trial", user_id)
+    return ["voice_trial"]
+
+
+def voice_readings(project: Path, pid: str, readings: object) -> list[str]:
+    """試す前に読みの辞書の名前を決めておく（synth へ渡す）。"""
+    if not isinstance(readings, list) or len(readings) > 8:
+        raise CastError("読みの辞書は 8 件までです")
+    names = [r for r in readings if isinstance(r, str) and re.fullmatch(r"[A-Za-z0-9_.\-぀-ヿ㐀-鿿]{1,64}", r)]
+    if len(names) != len(readings):
+        raise CastError("読みの辞書の名前が不正です")
+    with cast_store.mutate(project) as state:
+        _ps, fl = _flow_of(state, pid, "voice")
+        fl["readings"] = names
+    return names
+
+
+def voice_caption(project: Path, pid: str, caption: object) -> str:
+    """声の説明文を利用者が直す。次の「作り直す」でそのまま使う（LLM は書き直さない）。"""
+    text = _text(caption, 1000)
+    if not text:
+        raise CastError("説明文が空です")
+    with cast_store.mutate(project) as state:
+        _ps, fl = _flow_of(state, pid, "voice")
+        if fl.get("job"):
+            raise CastError("作業の途中です。終わってから直してください")
+        fl["caption_override"] = text
+    return text
+
+
+def voice_adopt(project: Path, project_id: str, pid: str, user_id: int) -> list[str]:
+    with cast_store.mutate(project) as state:
+        _ps, fl = _flow_of(state, pid, "voice")
+        _require(fl, "trial", "採用")
+        if not fl.get("trial"):
+            raise CastError("試作の台詞がまだできていません")
+        _job(fl, "voice_adopt", user_id)
+    return ["voice_adopt"]
+
+
+def image_pick(project: Path, pid: str, index: int) -> None:
+    with cast_store.mutate(project) as state:
+        _ps, fl = _flow_of(state, pid, "image")
+        _require(fl, ("select", "picked"), "選ぶ")
+        fl["chosen"] = _check_index(fl, index)["index"]
+        fl["stage"] = "picked"
+
+
+def image_other(project: Path, pid: str) -> None:
+    """別の案にする: 選ぶ段へ戻る。"""
+    with cast_store.mutate(project) as state:
+        _ps, fl = _flow_of(state, pid, "image")
+        _require(fl, "picked", "別の案にする")
+        fl["chosen"] = None
+        fl["stage"] = "select"
+
+
+def image_prompt(project: Path, pid: str, prompt: object) -> str:
+    text = _text(prompt, 4000)
+    if not text:
+        raise CastError("指示文が空です")
+    with cast_store.mutate(project) as state:
+        _ps, fl = _flow_of(state, pid, "image")
+        fl["prompt"] = text
+    return text
+
+
+def image_redo(project: Path, project_id: str, pid: str, note: object, user_id: int, prompt: object = None) -> list[str]:
+    """作り直す: 注文を足して 4 案を作り直す。"""
+    queued: list[str] = []
+    with cast_store.mutate(project) as state:
+        ps, fl = _flow_of(state, pid, "image")
+        if fl.get("stage") == "adopted":
+            raise CastError("採用済みです")
+        if fl.get("job"):
+            raise CastError("作業の途中です。終わってから押してください")
+        if prompt:
+            fl["prompt"] = _text(prompt, 4000)
+        add_note(fl, note)
+        _start_image(ps, project_id, pid, user_id, queued)
+    return queued
+
+
+def image_adopt(project: Path, project_id: str, pid: str, user_id: int) -> list[str]:
+    """採用: adopted/ へ置く（ゲームの素材へは触らない）。新しい人物なら説明文の作成を列へ入れる。"""
+    person = cast_store.find_person(project, pid)
+    queued: list[str] = []
+    with cast_store.mutate(project) as state:
+        ps, fl = _flow_of(state, pid, "image")
+        _require(fl, "picked", "採用")
+        cand = _check_index(fl, fl.get("chosen"))
+        source = cast_store.safe_relative(project, cand["file"], must_exist=True)
+        target = cast_store.adopted_dir(project, pid) / f"image{source.suffix.lower()}"
+        shutil.copyfile(source, target)
+        rel = cast_store.relative_to_project(project, target)
+        ps.setdefault("current", {})["image"] = {"file": rel, "round": fl["round"], "seed": cand.get("seed"),
+                                                 "at": now()}
+        fl["stage"] = "adopted"
+        _history(ps, "adopt", target="image", file=rel)
+        if person.get("origin") == "new":
+            dl = _flow(ps, "describe")
+            dl["stage"] = "describe"
+            _job(dl, "describe", user_id)
+            queued.append("describe")
+        else:
+            _maybe_done(person, ps)
+    return queued
+
+
+def describe_save(project: Path, pid: str, caption: object, ref_text: object) -> None:
+    """説明文と読む文を直す（画面で直せる）。"""
+    cap = _text(caption, 1000)
+    ref = _text(ref_text, 400)
+    with cast_store.mutate(project) as state:
+        _ps, fl = _flow_of(state, pid, "describe")
+        _require(fl, "ready", "直す")
+        if cap:
+            fl["caption"] = cap
+        if ref:
+            fl["ref_text"] = ref
+
+
+def describe_redo(project: Path, project_id: str, pid: str, user_id: int) -> list[str]:
+    with cast_store.mutate(project) as state:
+        _ps, fl = _flow_of(state, pid, "describe")
+        _require(fl, ("ready",), "作り直す")
+        fl["stage"] = "describe"
+        _job(fl, "describe", user_id)
+    return ["describe"]
+
+
+def describe_confirm(project: Path, project_id: str, pid: str, user_id: int) -> list[str]:
+    """説明文を確定して台帳へ書き、声の流れ（候補 4）を始める。"""
+    queued: list[str] = []
+    with cast_store.mutate(project) as state:
+        ps, fl = _flow_of(state, pid, "describe")
+        _require(fl, "ready", "確定")
+        if not fl.get("caption") or not fl.get("ref_text"):
+            raise CastError("説明文と読む文の両方が要ります")
+        cast_store.update_person(project, pid, {"caption": fl["caption"], "ref_text": fl["ref_text"]})
+        fl["stage"] = "done"
+        _history(ps, "describe", caption=fl["caption"][:200])
+        _start_voice_design(ps, project_id, pid, user_id, queued)
+    return queued
+
+
+def retry(project: Path, project_id: str, pid: str, target: str, user_id: int) -> list[str]:
+    """失敗した作業をもう一度（同じ種類を列へ）。"""
+    with cast_store.mutate(project) as state:
+        ps = state["people"].get(pid)
+        if not ps:
+            raise CastError("人物が見つかりません")
+        fl = _flow(ps, target)
+        if not fl.get("error") or not fl.get("failed_kind"):
+            raise CastError("やり直す作業がありません")
+        kind = fl["failed_kind"]
+        if kind in ("voice_design",):
+            fl["round"] = int(fl.get("round") or 1) - 1   # 同じ回をやり直す（回は design 開始で進む）
+            queued: list[str] = []
+            _start_voice_design(ps, project_id, pid, user_id, queued)
+            return queued
+        if kind == "image_generate":
+            fl["round"] = int(fl.get("round") or 1) - 1
+            queued = []
+            _start_image(ps, project_id, pid, user_id, queued)
+            return queued
+        _job(fl, kind, user_id)
+        return [kind]
+
+
+def _maybe_done(person: dict[str, Any], ps: dict[str, Any]) -> None:
+    status = derive_status(person, ps)
+    if status == "done" and not (ps.get("result") or {}).get("done"):
+        parts = []
+        current = ps.get("current") or {}
+        if current.get("image"):
+            parts.append("立ち絵を採用")
+        if current.get("voice"):
+            parts.append("声を採用")
+        ps["result"] = {"done": True, "at": now(), "summary": "・".join(parts) or "完了"}
+        _history(ps, "accept", note=ps["result"]["summary"])
+
+
+# ---------------------------------------------------------------- 作業の中身（非同期）
+
+async def _to(fn, *args):
+    return await asyncio.to_thread(fn, *args)
+
+
+def _update(project: Path, pid: str, fn) -> Any:
+    with cast_store.mutate(project) as state:
+        return fn(_person_state(state, pid))
+
+
+def _load_user(user_id: int) -> dict[str, Any]:
+    from app.database import SessionLocal
+    from app.models import User
+    from app.security.deps import user_permissions
+
+    with SessionLocal() as db:
+        user = db.get(User, user_id)
+        if user is None or not getattr(user, "is_active", True):
+            raise CastError("依頼した利用者が見つかりません")
+        permissions = user_permissions(user)
+    if "workflows.run" not in permissions:
+        raise CastError("workflows.run の権限がありません")
+    return {"id": user_id, "permissions": permissions}
+
+
+KIND_TARGET = {"image_prompt": "image", "voice_design": "voice", "voice_trial": "voice", "voice_adopt": "voice", "voice_cleanup": "voice",
+               "image_generate": "image", "describe": "describe"}
+
+
+async def run_item(project_id: str, pid: str, kind: str, user_id: int) -> None:
+    global _CURRENT
+    target = KIND_TARGET.get(kind)
+    try:
+        project = service.resolve_project(project_id)
+    except service.ProjectLabError:
+        return
+    if target is None:
+        return
+
+    def begin(ps: dict[str, Any]) -> bool:
+        fl = _flow(ps, target)
+        job = fl.get("job")
+        if not job or job.get("kind") != kind:
+            return False   # 取り消し等で不要になった
+        job["state"] = "running"
+        job["started_at"] = now()
+        return True
+
+    try:
+        if not await _to(_update, project, pid, begin):
+            return
+    except CastError:
+        return
+    _CURRENT = {"project": project_id, "id": pid, "kind": kind, "started_at": now(), "step": "開始"}
+    error: str | None = None
+    try:
+        user = await _to(_load_user, user_id)
+        handler = HANDLERS[kind]
+        await handler(project, project_id, pid, user)
+    except (CastError, cast_exec.ExecError) as exc:
+        error = str(exc)
+    except Exception as exc:  # noqa: BLE001
+        logger.exception("cast %s failed", kind)
+        error = f"想定外の失敗: {type(exc).__name__}"
+    finally:
+        _CURRENT = None
+
+    def finish(ps: dict[str, Any]) -> None:
+        fl = _flow(ps, target)
+        if (fl.get("job") or {}).get("kind") == kind and (fl["job"].get("state") == "running"):
+            fl["job"] = None
+        if error:
+            fl["job"] = None
+            fl["error"] = error
+            fl["failed_kind"] = kind
+            _history(ps, "error", target=target, message=error[:300])
+
+    try:
+        await _to(_update, project, pid, finish)
+    except CastError:
+        logger.exception("cast state write failed")
+
+
+def _step(text: str) -> None:
+    if _CURRENT is not None:
+        _CURRENT["step"] = text
+
+
+
+async def _llm(project: Path, system: str, prompt: str) -> tuple[str, str]:
+    settings = await _to(cast_store.load_settings, project)
+    return await cast_exec.executors.llm_text(system, prompt, settings.get("llm_model") or "")
+
+
+IMAGE_PROMPT_SYSTEM = (
+    "You write a single English instruction for an image model. Output only the instruction text, no quotes, "
+    "no explanation, at most 90 words.")
+
+
+def _image_prompt_request(person: dict[str, Any], request: dict[str, Any], base: str, edit: bool) -> str:
+    facts = "\n".join(filter(None, [
+        f"Gender: {request.get('gender') or person.get('gender') or 'unspecified'}",
+        f"Age: {request.get('age') or person.get('age') or 'unspecified'}",
+        f"Role: {person.get('role')}", f"Personality: {person.get('personality')}",
+        f"Appearance: {person.get('look')}", f"Background: {person.get('profile')}",
+        f"User note (Japanese, may be informal): {request.get('note')}"]))
+    if edit:
+        goal = ("Edit instruction for a character portrait given as the reference image. Keep the same character, "
+                "art style, lighting, colors, framing, bust-up composition and plain background; change only what the "
+                "facts require (age, gender, appearance). Start with: Same character as the reference portrait.")
+    else:
+        goal = ("Instruction to generate a bust-up character portrait (front-facing, plain background, clean "
+                "character art) of a new character.")
+    return f"{goal}\n\nFacts:\n{facts}\n\nDraft you may improve:\n{base}"
+
+
+async def handle_image_prompt(project: Path, project_id: str, pid: str, user: dict[str, Any]) -> None:
+    """立ち絵の指示文を手元の LLM で作る（失敗したら規則の文のまま）。作ったら続けて生成を列へ。"""
+    person = await _to(cast_store.find_person, project, pid)
+    state = await _to(cast_store.load_state, project)
+    ps0 = state["people"][pid]
+    fl0 = ps0["flow"]["image"]
+    request = ps0.get("request") or {}
+    base = fl0.get("prompt") or default_image_prompt(person, request, edit=fl0.get("mode") == "edit")
+    _step("手元の LLM で立ち絵の指示文を作っています")
+    by: dict[str, Any] = {"by": "rule"}
+    prompt = base
+    try:
+        text, model = await _llm(project, IMAGE_PROMPT_SYSTEM,
+                                 _image_prompt_request(person, request, base, fl0.get("mode") == "edit"))
+        if text.strip() and japanese_ratio(text) < 0.3:
+            prompt, by = text.strip().strip('"')[:4000], {"by": "llm", "model": model}
+    except cast_exec.ExecError as exc:
+        by = {"by": "rule", "fallback": str(exc)[:120]}
+
+    def done(ps: dict[str, Any]) -> None:
+        fl = _flow(ps, "image")
+        fl.update(prompt=prompt, prompt_by=by)
+        _job(fl, "image_generate", user["id"])
+
+    await _to(_update, project, pid, done)
+    enqueue(project_id, pid, "image_generate", user["id"])
+
+
+VOICE_CAPTION_SYSTEM = (
+    "あなたは日本語の声の演出家です。出力は声の説明文だけ（日本語の自然文・200字以内・説明や引用符なし）。"
+    "先頭の一文は必ず「43歳の男性。」のように歳と性別だけを言う。続けて声の高さ・質感・話す速さ・間・感情の出し方を具体的に書く。"
+    "英語は使わない。")
+
+
+def pick_recommended(candidates: list[dict[str, Any]]) -> int | None:
+    """推しの印は判定の数値で決める（違反の少ない順 → 誤り率の低い順。LLM の判断にしない）。"""
+    ok = [c for c in candidates if c.get("file")]
+    if not ok:
+        return None
+    best = min(ok, key=lambda c: (len(c.get("violations") or []), c["cer"] if c.get("cer") is not None else 9.0,
+                                  abs((c.get("sec") or 6.0) - 6.0)))
+    return best["index"]
+
+
+async def make_caption(project: Path, person: dict[str, Any], request: dict[str, Any] | None,
+                       fl: dict[str, Any]) -> tuple[str, dict[str, Any]]:
+    """声の説明文: 利用者が直した文があればそのまま。メモ・注文があれば手元の LLM に書き直させ、だめなら規則で足す。"""
+    if fl.get("caption_override"):
+        return str(fl["caption_override"])[:1000], {"by": "user"}
+    base = retarget_caption(str(person.get("caption") or ""), str((request or {}).get("gender") or ""),
+                            (request or {}).get("age"))
+    wishes = [n for n in [str((request or {}).get("note") or "").strip(), *(fl.get("notes") or [])] if n]
+    if not wishes:
+        return base[:1000], {"by": "rule"}
+    prompt = ("今の声の説明文:\n" + base + "\n\n利用者の注文（口語でよい）:\n- " + "\n- ".join(wishes) +
+              f"\n\n正解の性別: {(request or {}).get('gender') or '指定なし'}、年齢: {(request or {}).get('age') or '指定なし'}。"
+              "注文を反映して、声の説明文を書き直してください。")
+    try:
+        text, model = await _llm(project, VOICE_CAPTION_SYSTEM, prompt)
+        text = text.strip().strip('"「」')[:1000]
+        if japanese_ratio(text) >= 0.6 and len(text) >= 10:
+            return retarget_caption(text, str((request or {}).get("gender") or ""), (request or {}).get("age")), \
+                {"by": "llm", "model": model}
+    except cast_exec.ExecError as exc:
+        return effective_caption(person, request, wishes), {"by": "rule", "fallback": str(exc)[:120]}
+    return effective_caption(person, request, wishes), {"by": "rule", "fallback": "LLM の文が日本語として使えませんでした"}
+
+
+def _character(person: dict[str, Any], caption: str) -> dict[str, Any]:
+    ref = (person.get("ref_text") or "").strip()
+    if not ref or not caption.strip():
+        raise CastError("声の説明文と読む文（ref_text）が要ります。人物の設定を直してください")
+    return {"id": person["id"], "name": person.get("name") or person["id"], "caption": caption, "ref_text": ref}
+
+
+async def handle_voice_design(project: Path, project_id: str, pid: str, user: dict[str, Any]) -> None:
+    person = await _to(cast_store.find_person, project, pid)
+    state = await _to(cast_store.load_state, project)
+    ps = state["people"][pid]
+    fl = ps["flow"]["voice"]
+    round_no = int(fl["round"])
+    _step("声の説明文を整えています")
+    caption, caption_by = await make_caption(project, person, ps.get("request"), fl)
+    seeds = seed_list(project_id, pid, "voice", round_no, VOICE_CANDIDATES)
+    _step("声の候補を作っています")
+    subject = f"cast:{project_id}:{pid}"
+    result = await cast_exec.executors.voice_cast(user, {
+        "stage": "design", "character": _character(person, caption),
+        "candidates": VOICE_CANDIDATES, "seeds": seeds}, subject=subject)
+    directory = await _to(cast_store.round_dir, project, pid, "voice", round_no)
+    candidates: list[dict[str, Any]] = []
+    for row in result.get("candidates") or []:
+        cand = {"index": row.get("index"), "seed": row.get("seed"), "status": row.get("status"),
+                "sec": row.get("sec"), "f0": row.get("f0_median_hz"), "violations": row.get("violations") or [],
+                "cer": row.get("cer"), "asset_id": row.get("asset_id"), "star": False, "file": None}
+        if row.get("status") == "ok" and row.get("asset_id"):
+            _step(f"候補 {row.get('index')} を保存しています")
+            data = await cast_exec.executors.fetch(user, cast_exec.SONIC, row["asset_id"], subject=subject)
+            cand["file"] = await _to(cast_store.store_bytes, project, directory, f"cand-{row.get('index')}", data)
+        candidates.append(cand)
+    if not any(c["file"] for c in candidates):
+        raise CastError("声の候補を 1 本も作れませんでした")
+    recommended = pick_recommended(candidates)
+
+    def done(ps2: dict[str, Any]) -> None:
+        voice = _flow(ps2, "voice")
+        voice.update(stage="select", candidates=candidates, recommended=recommended,
+                     caption_used=caption, caption_by=caption_by, reason=result.get("reason"),
+                     caption_override=None)
+
+    await _to(_update, project, pid, done)
+
+
+def _voice_name(project_id: str, pid: str, trial: bool) -> str:
+    return f"{project_id}-{pid}" + ("-trial" if trial else "")
+
+
+async def handle_voice_trial(project: Path, project_id: str, pid: str, user: dict[str, Any]) -> None:
+    person = await _to(cast_store.find_person, project, pid)
+    state = await _to(cast_store.load_state, project)
+    fl = state["people"][pid]["flow"]["voice"]
+    cand = _check_index(fl, fl.get("chosen"))
+    subject = f"cast:{project_id}:{pid}"
+    caption = fl.get("caption_used") or person.get("caption") or ""
+    name = _voice_name(project_id, pid, True)
+    voice_id = fl.get("trial_voice_id")
+    reuse = bool(fl.get("reuse_trial")) and bool(voice_id)
+    if voice_id and not reuse:
+        _step("前の仮の声を片付けています")
+        await cast_exec.executors.voice_delete(user, voice_id)
+
+        def cleared(ps: dict[str, Any]) -> None:
+            _flow(ps, "voice")["trial_voice_id"] = None
+
+        await _to(_update, project, pid, cleared)
+        voice_id = None
+    if not voice_id:
+        _step("仮の声を登録しています")
+        preset = await cast_exec.executors.voice_cast(user, {
+            "stage": "preset", "character": _character(person, caption), "voice_name": name,
+            "asset_id": cand["asset_id"], "seed": cand.get("seed")}, subject=subject)
+        voice_id = preset.get("voice_id")
+        if not voice_id:
+            raise CastError("仮の声を登録できませんでした")
+
+        def remember(ps: dict[str, Any]) -> None:
+            _flow(ps, "voice").update(trial_voice_id=voice_id, trial_voice_name=name)
+
+        await _to(_update, project, pid, remember)   # 失敗しても後で片付けられるよう、すぐ残す
+    lines = await _to(cast_store.load_lines, project, person)
+    chosen_lines: list[str] = []
+    excluded: list[dict[str, str]] = []
+    for item in lines:
+        reason = ("独白・鳴き声の印が付いているため外しました" if item.get("kind") in ("monologue", "cry")
+                  else line_problem(item["text"]))
+        if reason:
+            excluded.append({"text": item["text"][:60], "reason": reason})
+        elif len(chosen_lines) < TRIAL_LINES:
+            chosen_lines.append(item["text"])
+    if not chosen_lines:
+        chosen_lines = [person.get("ref_text") or ""]
+    variant = int(fl.get("variant") or 0)
+    spoken = [punctuation_variant(text, variant) for text in chosen_lines]
+    payload: dict[str, Any] = {
+        "stage": "synth", "voice_id": voice_id, "attempts": 2,
+        "lines": [{"key": f"l{i + 1}", "text": text} for i, text in enumerate(spoken)]}
+    if fl.get("readings"):
+        payload["reading_dictionaries"] = list(fl["readings"])
+    _step("台詞を読ませています")
+    synth = await cast_exec.executors.voice_cast(user, payload, subject=subject)
+    directory = await _to(cast_store.round_dir, project, pid, "voice", int(fl["round"]))
+    out: list[dict[str, Any]] = []
+    for i, row in enumerate(synth.get("lines") or []):
+        best_asset = row.get("asset_id")
+        attempts = row.get("attempts") or []
+        if not best_asset:
+            usable = [a for a in attempts if a.get("asset_id")]
+            best_asset = usable[-1]["asset_id"] if usable else None
+        gate = next((a for a in attempts if a.get("asset_id") == best_asset), {})
+        entry = {"key": row.get("key"), "text": chosen_lines[i] if i < len(chosen_lines) else row.get("text"),
+                 "status": row.get("status"), "cer": row.get("cer", gate.get("cer")),
+                 "added_ratio": row.get("added_ratio", gate.get("added_ratio")),
+                 "reason": row.get("reason") or gate.get("reason"), "spoken_sec": gate.get("spoken_sec"),
+                 "file": None}
+        if best_asset:
+            data = await cast_exec.executors.fetch(user, cast_exec.SONIC, best_asset, subject=subject)
+            entry["file"] = await _to(cast_store.store_bytes, project, directory,
+                                      f"trial-{cand['index']}-v{variant}-{i + 1}", data)
+        out.append(entry)
+    if not any(item["file"] for item in out):
+        raise CastError("試作の台詞を 1 行も作れませんでした")
+
+    def done(ps: dict[str, Any]) -> None:
+        voice = _flow(ps, "voice")
+        voice["reuse_trial"] = False
+        voice["trial"] = {"voice_name": name, "voice_id": voice_id, "lines": out, "excluded": excluded,
+                          "ok_count": synth.get("ok_count"), "rejected_count": synth.get("rejected_count"),
+                          "candidate": cand["index"], "variant": variant,
+                          "readings": list(voice.get("readings") or [])}
+
+    await _to(_update, project, pid, done)
+
+
+async def handle_voice_cleanup(project: Path, project_id: str, pid: str, user: dict[str, Any]) -> None:
+    state = await _to(cast_store.load_state, project)
+    fl = state["people"][pid]["flow"]["voice"]
+    after = fl.get("after") or "select"
+    if fl.get("trial_voice_id"):
+        _step("仮の声を消しています")
+        await cast_exec.executors.voice_delete(user, fl["trial_voice_id"])
+
+    def done(ps: dict[str, Any]) -> None:
+        voice = _flow(ps, "voice")
+        voice.update(trial_voice_id=None, trial_voice_name=None, trial=None, after=None)
+        if after == "select":
+            voice.update(stage="select", chosen=None)
+        elif after == "idle":
+            voice.update(stage="idle")
+        else:
+            voice["queue_design"] = True
+
+    await _to(_update, project, pid, done)
+    if after == "design":
+        # 続けて design を列へ（同じ依頼者）
+        queued: list[str] = []
+
+        def start(ps: dict[str, Any]) -> None:
+            _start_voice_design(ps, project_id, pid, user["id"], queued)
+            _flow(ps, "voice").pop("queue_design", None)
+
+        await _to(_update, project, pid, start)
+        enqueue(project_id, pid, "voice_design", user["id"])
+
+
+async def handle_voice_adopt(project: Path, project_id: str, pid: str, user: dict[str, Any]) -> None:
+    person = await _to(cast_store.find_person, project, pid)
+    state = await _to(cast_store.load_state, project)
+    fl = state["people"][pid]["flow"]["voice"]
+    cand = _check_index(fl, fl.get("chosen"))
+    trial = fl.get("trial") or {}
+    final = _voice_name(project_id, pid, False)
+    subject = f"cast:{project_id}:{pid}"
+    _step("同じ名前の声が無いか確かめています")
+    existing = [v for v in await cast_exec.executors.voice_list(user) if v.get("name") == final]
+    known = fl.get("adopted_voice_id")
+    if existing and not (known and existing[0].get("voice_id") == known):
+        raise CastError(f"同じ名前（{final}）の別の声が既にあります。消さずに止めました。SonicForge で名前を確かめてください")
+    caption = fl.get("caption_used") or person.get("caption") or ""
+    if existing:
+        voice_id = existing[0]["voice_id"]
+    else:
+        _step("声を登録しています")
+        preset = await cast_exec.executors.voice_cast(user, {
+            "stage": "preset", "character": _character(person, caption), "voice_name": final,
+            "asset_id": cand["asset_id"], "seed": cand.get("seed")}, subject=subject)
+        voice_id = preset.get("voice_id")
+        if not voice_id:
+            raise CastError("声を登録できませんでした")
+
+        def remember(ps: dict[str, Any]) -> None:
+            _flow(ps, "voice")["adopted_voice_id"] = voice_id
+
+        await _to(_update, project, pid, remember)
+    if fl.get("trial_voice_id"):
+        _step("仮の声を消しています")
+        await cast_exec.executors.voice_delete(user, fl["trial_voice_id"])
+
+    def files() -> dict[str, Any]:
+        directory = cast_store.adopted_dir(project, pid)
+        sample_src = cast_store.safe_relative(project, cand["file"], must_exist=True)
+        sample = directory / f"voice-sample{sample_src.suffix.lower()}"
+        shutil.copyfile(sample_src, sample)
+        lines_out = []
+        (directory / "lines").mkdir(exist_ok=True)
+        for i, row in enumerate(trial.get("lines") or []):
+            item = {"text": row.get("text"), "file": ""}
+            if row.get("file"):
+                src = cast_store.safe_relative(project, row["file"], must_exist=True)
+                dst = directory / "lines" / f"line-{i + 1}{src.suffix.lower()}"
+                shutil.copyfile(src, dst)
+                item["file"] = cast_store.relative_to_project(project, dst)
+            lines_out.append(item)
+        record = {"voice_name": final, "voice_id": voice_id, "caption": caption, "ref_text": person.get("ref_text"),
+                  "seed": cand.get("seed"), "round": fl.get("round"), "at": now(),
+                  "sample": cast_store.relative_to_project(project, sample), "lines": lines_out}
+        from app.jsonfile import write_json
+
+        write_json(directory / "voice.json", record)
+        return record
+
+    record = await _to(files)
+
+    def done(ps: dict[str, Any]) -> None:
+        voice = _flow(ps, "voice")
+        voice.update(stage="adopted", trial_voice_id=None, trial_voice_name=None)
+        ps.setdefault("current", {})["voice"] = {
+            "voice_name": final, "voice_id": voice_id, "sample": record["sample"], "lines": record["lines"],
+            "at": record["at"]}
+        _history(ps, "adopt", target="voice", voice_name=final)
+        _maybe_done(person, ps)
+
+    await _to(_update, project, pid, done)
+
+
+async def handle_image_generate(project: Path, project_id: str, pid: str, user: dict[str, Any]) -> None:
+    person = await _to(cast_store.find_person, project, pid)
+    state = await _to(cast_store.load_state, project)
+    ps0 = state["people"][pid]
+    fl0 = ps0["flow"]["image"]
+    round_no = int(fl0["round"])
+    mode = fl0.get("mode", "edit")
+    notes = fl0.get("notes") or []
+    prompt = fl0.get("prompt") or default_image_prompt(person, ps0.get("request") or {}, edit=mode == "edit")
+    if notes:
+        prompt = prompt.rstrip() + " Additional requests: " + " ".join(notes)
+    grant = None
+    if mode == "edit":
+        rel = ((ps0.get("current") or {}).get("image") or {}).get("file") or person.get("image")
+        if not rel:
+            raise CastError("今の立ち絵がありません（cast.json の image を設定してください）")
+        source = await _to(lambda: cast_store.safe_relative(project, rel, must_exist=True, suffixes=cast_store.MEDIA_SUFFIXES))
+        grant = await _to(cast_exec.executors.read_grant, user, source)
+    directory = await _to(cast_store.round_dir, project, pid, "image", round_no)
+    seeds = seed_list(project_id, pid, "image", round_no, IMAGE_CANDIDATES)
+    subject = f"cast:{project_id}:{pid}"
+    errors: list[str] = []
+    for index, seed in enumerate(seeds, start=1):
+        _step(f"立ち絵の案 {index}/{len(seeds)} を作っています")
+        try:
+            asset = await cast_exec.executors.image_job(
+                user, operation="image.edit" if mode == "edit" else "image.generate",
+                intent=prompt, seed=seed, grant_id=grant)
+            data = await cast_exec.executors.fetch(user, cast_exec.MEDIA, asset, subject=subject)
+            rel_file = await _to(cast_store.store_bytes, project, directory, f"cand-{index}", data)
+        except (cast_exec.ExecError, CastError) as exc:
+            errors.append(str(exc))
+            continue
+        cand = {"index": index, "seed": seed, "asset_id": asset, "file": rel_file, "star": False}
+
+        def add(ps: dict[str, Any], cand=cand) -> None:
+            fl = _flow(ps, "image")
+            fl["candidates"] = [*fl.get("candidates", []), cand]
+
+        await _to(_update, project, pid, add)   # 1 案ごとに見えるようにする
+    if len(errors) == len(seeds):
+        raise CastError("立ち絵を 1 枚も作れませんでした: " + errors[0])
+
+    def done(ps: dict[str, Any]) -> None:
+        fl = _flow(ps, "image")
+        fl.update(stage="select", skipped=len(errors))
+
+    await _to(_update, project, pid, done)
+
+
+DESCRIBE_PROMPT = (
+    "この画像は、ある人物の立ち絵です。下の設定と画像から、この人物の「声の説明文」と「読ませる文」を日本語で作ってください。\n"
+    "声の説明文: 先頭の一文は「43歳の男性。」のように歳と性別だけを言い、続けて声の高さ・質感・話す速さ・間・感情の出し方を"
+    "具体的に（全体で 200 字以内）。\n読ませる文: その人物らしい短い一文（30〜60 字、読みの割れる固有名詞は避ける）。\n"
+    "出力は次の 2 行だけ。\n説明文: ...\n読む文: ...\n\n設定:\n{profile}")
+
+
+def parse_describe(text: str) -> tuple[str, str]:
+    caption = re.search(r"説明文\s*[:：]\s*(.+)", text)
+    ref = re.search(r"読む文\s*[:：]\s*(.+)", text)
+    if not caption or not ref:
+        raise CastError("VLM の答えから説明文と読む文を取り出せませんでした。もう一度押してください")
+    return caption.group(1).strip()[:1000], ref.group(1).strip().strip("「」")[:400]
+
+
+async def handle_describe(project: Path, project_id: str, pid: str, user: dict[str, Any]) -> None:
+    person = await _to(cast_store.find_person, project, pid)
+    state = await _to(cast_store.load_state, project)
+    ps0 = state["people"][pid]
+    request = ps0.get("request") or {}
+    image_rel = ((ps0.get("current") or {}).get("image") or {}).get("file")
+    if not image_rel:
+        raise CastError("採用した立ち絵がありません")
+    data = await _to(lambda: cast_store.safe_relative(project, image_rel, must_exist=True, suffixes=cast_store.MEDIA_SUFFIXES).read_bytes())
+    profile = "\n".join(filter(None, [
+        f"名前: {person.get('name')}", f"性別: {request.get('gender') or person.get('gender') or '指定なし'}",
+        f"年齢: {request.get('age') or person.get('age') or '指定なし'}",
+        f"役: {person.get('role')}", f"性格: {person.get('personality')}", f"見た目: {person.get('look')}",
+        f"話し方: {person.get('speech_style')}", f"設定: {person.get('profile')}", f"メモ: {request.get('note')}"]))
+    _step("手元の VLM で声の説明文を作っています")
+    settings = await _to(cast_store.load_settings, project)
+    answer, vlm_model = await cast_exec.executors.describe(DESCRIBE_PROMPT.format(profile=profile), data,
+                                                           settings.get("llm_model") or "")
+    caption, ref_text = parse_describe(answer)
+    caption = retarget_caption(caption, str(request.get("gender") or person.get("gender") or ""),
+                               request.get("age") or person.get("age"))
+
+    def done(ps: dict[str, Any]) -> None:
+        fl = _flow(ps, "describe")
+        fl.update(stage="ready", caption=caption, ref_text=ref_text, by={"by": "vlm", "model": vlm_model})
+
+    await _to(_update, project, pid, done)
+
+
+HANDLERS = {"image_prompt": handle_image_prompt, 
+    "voice_design": handle_voice_design, "voice_trial": handle_voice_trial,
+    "voice_cleanup": handle_voice_cleanup, "voice_adopt": handle_voice_adopt,
+    "image_generate": handle_image_generate, "describe": handle_describe,
+}
