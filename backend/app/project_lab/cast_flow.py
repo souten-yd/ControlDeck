@@ -332,6 +332,21 @@ def _all_rejected(fl: dict[str, Any] | None) -> bool:
     return bool(cands) and all(c.get("violations") for c in cands)
 
 
+def lines_summary(project: Path, pid: str, fl: dict[str, Any] | None) -> dict[str, Any] | None:
+    """全台詞の作り直しの要約（一覧のカード・人物の画面の見出し用）。報告が無く作業も無ければ None。"""
+    try:
+        report = cast_presets.load_report(project, pid)
+    except CastError:
+        report = None
+    fl = fl or {}
+    if report is None and not fl.get("job") and not fl.get("error"):
+        return None
+    counts = cast_presets.report_counts(report)
+    return {**counts, "at": (report or {}).get("at"), "complete": bool((report or {}).get("complete")),
+            "progress": fl.get("progress"), "job": ({k: v for k, v in fl["job"].items() if k not in PRIVATE_KEYS}
+                                                     if fl.get("job") else None), "error": fl.get("error")}
+
+
 def preset_of(project: Path, pid: str) -> dict[str, Any] | None:
     try:
         preset = cast_presets.load_preset(project, pid)
@@ -355,7 +370,8 @@ def person_view(project: Path, person: dict[str, Any], person_state: dict[str, A
         "current": current,
         "result": person_state.get("result"),
         "history": (person_state.get("history") or [])[-30:],
-        "lines": cast_store.load_lines(project, person),
+        "lines": cast_store.load_lines(project, person, cast_store.MAX_LINES),
+        "lines_summary": lines_summary(project, person["id"], flows.get("lines")),
         "warnings": lint_person(person, person_state.get("request")),
         "all_rejected": _all_rejected(flows.get("voice")),
         "display_image": (current.get("image") or {}).get("file") or person.get("image") or "",
@@ -655,6 +671,36 @@ def voice_reregister(project: Path, project_id: str, pid: str, user_id: int) -> 
     return ["voice_reregister"]
 
 
+def lines_rebuild(project: Path, project_id: str, pid: str, user_id: int, *, only: list[str] | None = None,
+                  readings: list[str] | None = None) -> list[str]:
+    """採用した声で全台詞（only があればその行だけ）を読み直す作業を列へ積む。"""
+    cast_presets.ensure_imported(project)
+    if cast_presets.load_preset(project, pid) is None:
+        raise CastError("採用した声がありません。先に声を採用してください")
+    with cast_store.mutate(project) as state:
+        fl = _flow(_person_state(state, pid), "lines")
+        if fl.get("job"):
+            raise CastError("台詞の作業の途中です。終わってから押してください")
+        fl.update(only=list(only) if only else None, readings=list(readings or []), cancel=False, progress=None)
+        _job(fl, "lines_rebuild", user_id)
+    return ["lines_rebuild"]
+
+
+def lines_cancel(project: Path, project_id: str, pid: str) -> list[str]:
+    """順番待ちなら取り消す。動いていれば、いまの 20 行を終えたところで止める（ここまでの結果は残る）。"""
+    with cast_store.mutate(project) as state:
+        fl = _flow(_person_state(state, pid), "lines")
+        job = fl.get("job")
+        if not job:
+            raise CastError("取り消す台詞の作業がありません")
+        if job.get("state") == "running":
+            fl["cancel"] = True
+        else:
+            fl["job"] = None
+            fl["progress"] = None
+    return []
+
+
 def image_pick(project: Path, pid: str, index: int) -> None:
     with cast_store.mutate(project) as state:
         _ps, fl = _flow_of(state, pid, "image")
@@ -824,7 +870,7 @@ def _load_user(user_id: int) -> dict[str, Any]:
     return {"id": user_id, "permissions": permissions}
 
 
-KIND_TARGET = {"image_prompt": "image", "voice_design": "voice", "voice_trial": "voice", "voice_adopt": "voice", "voice_cleanup": "voice", "voice_reregister": "voice",
+KIND_TARGET = {"image_prompt": "image", "voice_design": "voice", "voice_trial": "voice", "voice_adopt": "voice", "voice_cleanup": "voice", "voice_reregister": "voice", "lines_rebuild": "lines",
                "image_generate": "image", "describe": "describe"}
 
 
@@ -1214,6 +1260,25 @@ async def handle_voice_adopt(project: Path, project_id: str, pid: str, user: dic
         _maybe_done(person, ps)
 
     await _to(_update, project, pid, done)
+    await _queue_lines_after_adopt(project, project_id, pid, user["id"], person)
+
+
+async def _queue_lines_after_adopt(project: Path, project_id: str, pid: str, user_id: int, person: dict[str, Any]) -> None:
+    """採用の後、その人物の台詞が全部ある場合は、全台詞の作り直しを列へ積む。"""
+    lines = await _to(cast_store.load_lines, project, person)
+    if not lines:
+        return
+
+    def queue(ps: dict[str, Any]) -> bool:
+        fl = _flow(ps, "lines")
+        if fl.get("job"):
+            return False
+        fl.update(only=None, readings=[], cancel=False, progress=None)
+        _job(fl, "lines_rebuild", user_id)
+        return True
+
+    if await _to(_update, project, pid, queue):
+        enqueue(project_id, pid, "lines_rebuild", user_id)
 
 
 async def handle_voice_reregister(project: Path, project_id: str, pid: str, user: dict[str, Any]) -> None:
@@ -1250,6 +1315,135 @@ async def handle_voice_reregister(project: Path, project_id: str, pid: str, user
         _history(ps, "reregister", target="voice", voice_name=name)
 
     await _to(_update, project, pid, done)
+
+
+LINE_CHUNK = 20          # synth は 1 回 20 行まで
+LINE_VARIANT_TRIES = 3   # 最初 + 句読点を変えて読み直し 2 回
+PASS_STATUS = {"ok"}
+
+
+def line_stems(lines: list[dict[str, Any]]) -> list[str]:
+    """台詞 id から、ファイル名に使える重ならない名前を作る（line-N は試作のファイルと混ざるので避ける）。"""
+    seen: set[str] = set()
+    out: list[str] = []
+    for index, item in enumerate(lines):
+        stem = re.sub(r"[^A-Za-z0-9_.-]", "_", str(item.get("id") or f"l{index + 1}"))[:64].strip(".") or f"l{index + 1}"
+        if re.fullmatch(r"line-\d+", stem):
+            stem = "l_" + stem
+        base, n = stem, 1
+        while stem in seen:
+            n += 1
+            stem = f"{base}-{n}"[:64]
+        seen.add(stem)
+        out.append(stem)
+    return out
+
+
+async def handle_lines_rebuild(project: Path, project_id: str, pid: str, user: dict[str, Any]) -> None:
+    """採用した声で台詞を 20 行ずつ読み直す。ASR の関門を通らなかった行は句読点だけ変えて 2 回まで読み直し、
+    それでも落ちた行は「要確認」で残す。〈〉の独白・鳴き声は読ませず「外した行」にする。"""
+    person = await _to(cast_store.find_person, project, pid)
+    preset = await _to(cast_presets.load_preset, project, pid)
+    if not preset or not preset.get("voice_id"):
+        raise CastError("採用した声がありません")
+    state = await _to(cast_store.load_state, project)
+    fl = (state["people"].get(pid) or {}).get("flow", {}).get("lines") or {}
+    only = set(fl.get("only") or [])
+    readings = list(fl.get("readings") or [])
+    lines = await _to(cast_store.load_lines, project, person)
+    if not lines:
+        raise CastError("台詞の一覧がありません")
+    stems = line_stems(lines)
+    subject = f"cast:{project_id}:{pid}"
+    old = await _to(cast_presets.load_report, project, pid)
+    old_rows = {r.get("id"): r for r in (old or {}).get("rows") or []} if (only and old) else {}
+    rows: list[dict[str, Any]] = []
+    todo: list[int] = []
+    for i, item in enumerate(lines):
+        reason = ("独白・鳴き声の印が付いているため外しました" if item.get("kind") in ("monologue", "cry")
+                  else line_problem(item["text"]))
+        prior = old_rows.get(item["id"])
+        row = {"id": item["id"], "stem": stems[i], "text": item["text"], "kind": item.get("kind"),
+               "status": "pending", "cer": None, "added_ratio": None, "spoken_sec": None, "attempts": 0,
+               "reason": None, "file": ""}
+        if reason:
+            row.update(status="skipped", reason=reason)
+        elif only and item["id"] not in only and prior:
+            row = prior            # 指定の行だけ読み直す。ほかは前の結果を残す
+        elif only and item["id"] not in only:
+            pass
+        else:
+            if only and prior:
+                row["attempts"] = int(prior.get("attempts") or 0)   # 前の試行の続きの句読点で読む
+            todo.append(i)
+        rows.append(row)
+    total = len(todo)
+    report: dict[str, Any] = {"schema": 1, "voice_name": preset["voice_name"], "voice_id": preset["voice_id"],
+                              "version": preset.get("version"), "at": now(), "complete": False, "rows": rows,
+                              "chunk": LINE_CHUNK}
+    done_count = 0
+    directory = await _to(cast_presets.lines_dir, project, pid)
+    cancelled = False
+
+    def progress(ps: dict[str, Any]) -> bool:
+        flow = _flow(ps, "lines")
+        flow["progress"] = {"done": done_count, "total": total}
+        return bool(flow.get("cancel"))
+
+    await _to(_update, project, pid, progress)
+    for start in range(0, total, LINE_CHUNK):
+        chunk = todo[start:start + LINE_CHUNK]
+        waiting = list(chunk)
+        base = {i: int(rows[i].get("attempts") or 0) if only else 0 for i in chunk}
+        for attempt in range(LINE_VARIANT_TRIES):
+            if not waiting:
+                break
+            _step(f"台詞 {done_count}/{total} を読ませています" + (f"（読み直し {attempt}）" if attempt else ""))
+            payload: dict[str, Any] = {
+                "stage": "synth", "voice_id": preset["voice_id"], "attempts": 1,
+                "lines": [{"key": rows[i]["stem"], "text": punctuation_variant(rows[i]["text"], base[i] + attempt)}
+                          for i in waiting]}
+            if readings:
+                payload["reading_dictionaries"] = readings
+            synth = await cast_exec.executors.voice_cast(user, payload, subject=subject)
+            by_key = {r.get("key"): r for r in synth.get("lines") or []}
+            retry: list[int] = []
+            for i in waiting:
+                res = by_key.get(rows[i]["stem"]) or {}
+                tries = res.get("attempts") or []
+                asset = res.get("asset_id") or next((a["asset_id"] for a in reversed(tries) if a.get("asset_id")), None)
+                gate = next((a for a in tries if a.get("asset_id") == asset), {})
+                rows[i].update(
+                    status="ok" if res.get("status") in PASS_STATUS else "review", attempts=base[i] + attempt + 1,
+                    cer=res.get("cer", gate.get("cer")), added_ratio=res.get("added_ratio", gate.get("added_ratio")),
+                    spoken_sec=gate.get("spoken_sec"),
+                    reason=None if res.get("status") in PASS_STATUS else (res.get("reason") or gate.get("reason") or res.get("status") or "結果が返りませんでした"))
+                if asset:
+                    data = await cast_exec.executors.fetch(user, cast_exec.SONIC, asset, subject=subject)
+                    path = await _to(cast_store.store_bytes, project, directory, rows[i]["stem"], data)
+                    rows[i]["file"] = path
+                if rows[i]["status"] != "ok":
+                    retry.append(i)
+            waiting = retry
+        done_count += len(chunk)
+        report["at"] = now()
+        await _to(cast_presets.save_report, project, pid, report)
+        if await _to(_update, project, pid, progress):
+            cancelled = start + LINE_CHUNK < total
+            if cancelled:
+                break
+    report["complete"] = not cancelled
+    report["at"] = now()
+    await _to(cast_presets.save_report, project, pid, report)
+
+    def finish(ps: dict[str, Any]) -> None:
+        flow = _flow(ps, "lines")
+        flow.update(cancel=False, progress={"done": done_count, "total": total})
+        counts = cast_presets.report_counts(report)
+        _history(ps, "lines_rebuild", ok=counts["ok"], review=counts["review"], skipped=counts["skipped"],
+                 total=counts["total"], cancelled=cancelled)
+
+    await _to(_update, project, pid, finish)
 
 
 async def handle_image_generate(project: Path, project_id: str, pid: str, user: dict[str, Any]) -> None:
@@ -1349,5 +1543,6 @@ async def handle_describe(project: Path, project_id: str, pid: str, user: dict[s
 HANDLERS = {"image_prompt": handle_image_prompt, 
     "voice_design": handle_voice_design, "voice_trial": handle_voice_trial,
     "voice_cleanup": handle_voice_cleanup, "voice_adopt": handle_voice_adopt, "voice_reregister": handle_voice_reregister,
+    "lines_rebuild": handle_lines_rebuild,
     "image_generate": handle_image_generate, "describe": handle_describe,
 }

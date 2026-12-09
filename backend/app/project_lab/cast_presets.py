@@ -24,7 +24,8 @@ logger = logging.getLogger("controldeck.project_lab.cast")
 PRESETS_DIRNAME = "presets"
 SCHEMA = 1
 ENGINE_KEYS = ("engine", "model", "revision")
-SNAPSHOT_KEYS = ("version", "at", "voice_name", "voice_id", "caption", "ref_text", "seed", "round", "candidate",
+REPORT_NAME = "lines-report.json"
+SNAPSHOT_KEYS = ("lines_report", "version", "at", "voice_name", "voice_id", "caption", "ref_text", "seed", "round", "candidate",
                  "caption_source", "engine", "sample", "lines")
 
 
@@ -207,6 +208,11 @@ def _archive(project: Path, directory: Path, previous: dict[str, Any]) -> dict[s
             item["file"] = cast_store.relative_to_project(project, moved) if moved.is_file() else ""
         moved_lines.append(item)
     snap["lines"] = moved_lines
+    report_src = directory / REPORT_NAME
+    if report_src.is_file():
+        shutil.move(str(report_src), target / REPORT_NAME)
+    if isinstance(snap.get("lines_report"), dict) and snap["lines_report"].get("path"):
+        snap["lines_report"] = {**snap["lines_report"], "path": cast_store.relative_to_project(project, target / REPORT_NAME)}
     write_json(target / "voice.json", {k: snap.get(k) for k in (
         "voice_name", "voice_id", "caption", "ref_text", "seed", "round", "at", "sample", "lines")})
     return snap
@@ -275,3 +281,45 @@ def set_voice_id(project: Path, pid: str, voice_id: str, engine: dict[str, Any],
             except (OSError, json.JSONDecodeError):
                 pass
     return preset
+
+
+# ---- 全台詞の作り直しの報告（adopted/<id>/lines-report.json） ----
+
+def lines_dir(project: Path, pid: str) -> Path:
+    directory = cast_store.adopted_dir(project, pid) / "lines"
+    directory.mkdir(exist_ok=True)
+    return directory
+
+
+def load_report(project: Path, pid: str) -> dict[str, Any] | None:
+    cast_store.person_id(pid)
+    path = cast_store.cast_dir(project) / "adopted" / pid / REPORT_NAME
+    if not path.is_file():
+        return None
+    try:
+        value = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return None
+    return value if isinstance(value, dict) else None
+
+
+def report_counts(report: dict[str, Any] | None) -> dict[str, int]:
+    rows = (report or {}).get("rows") or []
+    counts = {"ok": 0, "review": 0, "skipped": 0, "pending": 0}
+    for row in rows:
+        counts[row.get("status") if row.get("status") in counts else "pending"] += 1
+    counts["total"] = len(rows)
+    return counts
+
+
+def save_report(project: Path, pid: str, report: dict[str, Any]) -> None:
+    """報告を書き、presets の要約（lines_report）も合わせる。"""
+    with cast_store._LOCK:
+        directory = cast_store.adopted_dir(project, pid)
+        write_json(directory / REPORT_NAME, report)
+        preset = load_preset(project, pid)
+        if preset is not None:
+            preset["lines_report"] = {
+                "path": cast_store.relative_to_project(project, directory / REPORT_NAME),
+                "at": report.get("at"), "complete": bool(report.get("complete")), **report_counts(report)}
+            save_preset(project, preset)

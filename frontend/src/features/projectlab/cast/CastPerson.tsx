@@ -2,6 +2,7 @@ import { useState, Fragment } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { castApi, type CastFix, type CastPersonView, type ImageFlow, type VoiceFlow } from "../../../api/projectCast";
 import { useToasts } from "../../../stores";
+import { LinesSection } from "./CastLines";
 import {
   ByBadge, ErrorLine, IrodoriNotes, JobLine, More, Section, StatusChip, inputClass, primaryButtonClass, secondaryButtonClass,
 } from "./castParts";
@@ -85,6 +86,8 @@ export function PersonDetail({ project, view, onBack }: { project: string; view:
           )}
         </Section>
       )}
+
+      <LinesSection project={project} view={view} busy={busy} run={run} />
 
       {view.warnings.length > 0 && (
         <ul className="space-y-1 rounded-xl bg-amber-50 p-3 text-xs text-amber-800 dark:bg-amber-500/10 dark:text-amber-200">

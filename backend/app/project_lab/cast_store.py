@@ -23,7 +23,9 @@ from app.project_lab import service
 CAST_DIRNAME = "cast"
 MAX_CAST_BYTES = 2 * 1024 * 1024
 MAX_PEOPLE = 200
-MAX_LINES = 20
+MAX_LINES = 20                 # 試作・画面の一覧に出す行数
+MAX_ALL_LINES = 2000           # 全台詞の作り直しで読み込む行数
+MAX_LINES_BYTES = 2 * 1024 * 1024
 ID_PATTERN = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}$")
 MEDIA_SUFFIXES = {".png", ".jpg", ".jpeg", ".webp", ".wav", ".ogg", ".opus", ".mp3", ".m4a", ".flac"}
 TEXT_FIELDS = {"name": 120, "group": 120, "role": 120, "profile": 2000, "look": 1000, "caption": 1000,
@@ -270,13 +272,18 @@ def find_person(project: Path, pid: str) -> dict[str, Any]:
     raise CastError("人物が見つかりません")
 
 
-def load_lines(project: Path, person: dict[str, Any]) -> list[dict[str, Any]]:
-    """台詞の一覧（JSON: 文字列の配列、または {text|t, audio|a} の配列）。無ければ空。"""
+def load_lines(project: Path, person: dict[str, Any], limit: int = MAX_ALL_LINES) -> list[dict[str, Any]]:
+    """台詞の一覧（JSON: 文字列の配列、または {text|t, audio|a} の配列。2MB・2000 行まで）。無ければ空。
+
+    試作は先頭から選ぶだけ、画面の一覧は limit=MAX_LINES、全台詞の作り直しは全部を使う。
+    """
     relative = person.get("lines")
     if not relative:
         return []
     try:
         path = safe_relative(project, relative, must_exist=True, suffixes={".json"})
+        if path.stat().st_size > MAX_LINES_BYTES:
+            return []
         raw = json.loads(path.read_text(encoding="utf-8"))
     except (CastError, OSError, json.JSONDecodeError):
         return []
@@ -300,7 +307,7 @@ def load_lines(project: Path, person: dict[str, Any]) -> list[dict[str, Any]]:
             "kind": kind,
             "source": clean_source(item.get("source"), "manual"),
         })
-        if len(out) >= MAX_LINES:
+        if len(out) >= limit:
             break
     return out
 

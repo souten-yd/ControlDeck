@@ -25,6 +25,7 @@ class FakeExecutors:
         self.deleted: list[str] = []
         self.seq = 0
         self.fail_image = False
+        self.reject: dict[str, int] = {}
         self.describe_answer = "説明文: 28歳の女性。落ち着いた中音で、ゆっくり話す。\n読む文: ここから先は、私が案内します。"
 
     async def voice_cast(self, user, payload, *, subject):
@@ -40,9 +41,16 @@ class FakeExecutors:
             voice_id = f"voice:{self.seq:036d}"
             self.voices[voice_id] = payload["voice_name"]
             return {"stage": "preset", "voice_id": voice_id}
-        lines = [{"key": l["key"], "text": l["text"], "status": "ok", "asset_id": f"asset:t{i}", "cer": 0.02,
-                  "attempts": [{"asset_id": f"asset:t{i}", "cer": 0.02, "added_ratio": 1.0, "spoken_sec": 3.0}]}
-                 for i, l in enumerate(payload["lines"])]
+        lines = []
+        for i, l in enumerate(payload["lines"]):
+            left = self.reject.get(l["key"], 0)
+            if left:   # 関門を通らない行（reject[key] 回まで）
+                self.reject[l["key"]] = left - 1
+                lines.append({"key": l["key"], "text": l["text"], "status": "rejected", "asset_id": f"asset:r{i}", "cer": 0.9,
+                              "reason": "誤り率が高い", "attempts": [{"asset_id": f"asset:r{i}", "cer": 0.9, "reason": "誤り率が高い"}]})
+                continue
+            lines.append({"key": l["key"], "text": l["text"], "status": "ok", "asset_id": f"asset:t{i}", "cer": 0.02,
+                          "attempts": [{"asset_id": f"asset:t{i}", "cer": 0.02, "added_ratio": 1.0, "spoken_sec": 3.0}]})
         return {"stage": "synth", "lines": lines, "ok_count": len(lines), "rejected_count": 0}
 
     async def voice_list(self, user):
@@ -219,7 +227,7 @@ def test_voice_full_flow_design_trial_adopt(env):
     record = json.loads((adopted / "voice.json").read_text(encoding="utf-8"))
     assert record["voice_name"] == "demo-p1" and (project / record["sample"]).is_file()
     assert view["current"]["voice"]["voice_name"] == "demo-p1"
-    assert [h["kind"] for h in view["history"]][-2:] == ["adopt", "accept"]
+    assert [h["kind"] for h in view["history"]][-3:] == ["adopt", "accept", "lines_rebuild"]   # 採用の後、全台詞の作り直しが自動で走る
     # 別プロジェクトや CodeDEV の他の場所には何も書かれていない
     assert not (project.parent / ".controldeck").exists()
 
@@ -546,3 +554,107 @@ def test_reregister_refuses_same_name_other_voice_and_reports_failure(env):
     # プリセットが無い人物は断る
     r = client.post(BASE + "/people/p2/voice/reregister", json={}, headers=CSRF_HEADERS)
     assert r.status_code == 422
+
+
+# ---- 全台詞の作り直し ----
+
+def _lines_json(project, count, extra=None):
+    items = [{"id": f"l{i + 1}", "text": f"これは{i + 1}番目の台詞です。"} for i in range(count)]
+    items += extra or []
+    (project / "art" / "lines.json").write_text(json.dumps(items, ensure_ascii=False), encoding="utf-8")
+
+
+def _synth_calls(fake):
+    return [c[1] for c in fake.calls if c[0] == "voice_cast" and c[1]["stage"] == "synth"]
+
+
+def test_lines_rebuild_runs_in_chunks_of_20_and_reports(env):
+    """目的: 採用の後、全台詞を 20 行ずつ読み直し、行ごとの判定を lines-report.json に残す。独白は読ませず外す。
+    落ちた行は句読点だけ変えて 2 回まで読み直し、それでも落ちたら要確認で残す。根拠: 利用者 12/09（全台詞の作り直しと ASR 自動評価）。"""
+    client, project, fake = env
+    _lines_json(project, 44, [{"id": "m1", "text": "〈ここは危ない〉", "kind": "monologue"}, {"id": "c1", "text": "ぎゃあ", "kind": "cry"}])
+    _submit(client, "p1", fix="voice")
+    _run()
+    _post(client, "/people/p1/voice/pick", {"index": 2})
+    _run()
+    fake.reject.update({"l3": 1, "l7": 5})   # 試作の後に仕込む。l3 は 2 回目で通る・l7 は落ち続ける
+    before = len(_synth_calls(fake))
+    _post(client, "/people/p1/voice/adopt")
+    _run()
+    calls = _synth_calls(fake)[before:]
+    assert [len(c["lines"]) for c in calls if len(c["lines"]) > 2] == [20, 20, 4]   # 読み直し（落ちた行だけ）は小さい呼び出し
+    assert all(len(c["lines"]) <= 20 and c["attempts"] == 1 for c in calls)
+    report = json.loads((project / ".controldeck/cast/adopted/p1/lines-report.json").read_text(encoding="utf-8"))
+    rows = {r["id"]: r for r in report["rows"]}
+    assert report["complete"] and len(rows) == 46
+    assert rows["m1"]["status"] == "skipped" and rows["c1"]["status"] == "skipped" and not rows["m1"]["file"]
+    assert rows["l3"]["status"] == "ok" and rows["l3"]["attempts"] == 2
+    assert rows["l7"]["status"] == "review" and rows["l7"]["attempts"] == 3 and rows["l7"]["reason"] and rows["l7"]["file"]
+    assert rows["l1"]["status"] == "ok" and (project / rows["l1"]["file"]).is_file()
+    assert rows["l1"]["file"].endswith("adopted/p1/lines/l1.wav")
+    # 句読点だけ変えた読み直し（言葉は変えない）
+    l7_texts = [x["text"] for c in calls for x in c["lines"] if x["key"] == "l7"]
+    assert len(l7_texts) == 3 and len(set(l7_texts)) == 3
+    view = _person(client)
+    summary = view["lines_summary"]
+    assert (summary["ok"], summary["review"], summary["skipped"], summary["total"]) == (43, 1, 2, 46)
+    assert summary["progress"] == {"done": 44, "total": 44} and summary["complete"]
+    full = client.get(BASE + "/people/p1/lines").json()
+    assert len(full["report"]["rows"]) == 46
+    assert len(view["lines"]) <= 20   # 一覧の応答には全部は載せない
+    assert view["preset"]["lines_report"]["review"] == 1
+
+
+def test_lines_reread_one_line_with_readings_and_versions_move(env):
+    """目的: 要確認の行だけを読みの辞書つきで読み直せる。再採用では前の版の台詞と報告が v<N>/ へ移る。
+    根拠: 利用者 12/09。presets の版と同じ扱い。"""
+    client, project, fake = env
+    _lines_json(project, 5)
+    _submit(client, "p1", fix="voice")
+    _run()
+    fake.reject["l2"] = 10
+    _adopt_voice(client)
+    adopted = project / ".controldeck/cast/adopted/p1"
+    rows = {r["id"]: r for r in json.loads((adopted / "lines-report.json").read_text(encoding="utf-8"))["rows"]}
+    assert rows["l2"]["status"] == "review"
+    fake.reject.clear()
+    n = len(_synth_calls(fake))
+    _post(client, "/people/p1/lines/rebuild", {"only": ["l2"], "readings": ["dict-a"]})
+    _run()
+    calls = _synth_calls(fake)[n:]
+    assert len(calls) == 1 and [x["key"] for x in calls[0]["lines"]] == ["l2"] and calls[0]["reading_dictionaries"] == ["dict-a"]
+    rows = {r["id"]: r for r in json.loads((adopted / "lines-report.json").read_text(encoding="utf-8"))["rows"]}
+    assert rows["l2"]["status"] == "ok" and rows["l2"]["attempts"] == 4 and rows["l1"]["status"] == "ok" and len(rows) == 5
+    # 再採用: 前の版の台詞は v1/ へ
+    _post(client, "/people/p1/cancel")
+    _submit(client, "p1", fix="voice")
+    _run()
+    _adopt_voice(client, pick=3)
+    assert (adopted / "v1/lines-report.json").is_file() and (adopted / "v1/lines/l1.wav").is_file()
+    new = json.loads((adopted / "lines-report.json").read_text(encoding="utf-8"))
+    assert new["version"] == 2 and (adopted / "lines/l1.wav").is_file()
+    preset = _person(client)["preset"]
+    assert preset["lines_report"]["path"].endswith("adopted/p1/lines-report.json")
+    assert preset["previous"][0]["lines_report"]["path"].endswith("adopted/p1/v1/lines-report.json")
+
+
+def test_lines_cancel_and_large_line_list_loaded(env):
+    """目的: 順番待ちの作業は取り消せ、台詞の一覧は 20 行を超えても全部読む（試作は先頭の 4 行のまま）。根拠: 利用者 12/09。"""
+    client, project, fake = env
+    _lines_json(project, 120)
+    _submit(client, "p1", fix="voice")
+    _run()
+    _adopt_voice(client)
+    assert len(json.loads((project / ".controldeck/cast/adopted/p1/lines-report.json").read_text(encoding="utf-8"))["rows"]) == 120
+    assert [len(c["lines"]) for c in fake_trial_lines(fake)] == [4]   # 試作は先頭の 4 行の 1 回だけ
+    _post(client, "/people/p1/lines/rebuild", {})
+    assert _person(client)["lines_summary"]["job"]["state"] == "queued"
+    _post(client, "/people/p1/lines/cancel")
+    assert _person(client)["lines_summary"]["job"] is None
+    _run()   # 取り消した作業は動かない
+    r = client.post(BASE + "/people/p2/lines/rebuild", json={}, headers=CSRF_HEADERS)
+    assert r.status_code == 422   # 採用した声が無い
+
+
+def fake_trial_lines(fake):
+    return [c for c in _synth_calls(fake) if len(c["lines"]) <= 4 and c["lines"][0]["key"] == "l1" and len(c["lines"]) == 4]

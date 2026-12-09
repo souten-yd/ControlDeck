@@ -179,6 +179,15 @@ function PersonCard({ project, view, selected, onOpen }: { project: string; view
           <span className="block truncate text-sm font-semibold">{p.name}</span>
           <span className="block truncate text-xs text-zinc-500">{[p.group, p.role].filter(Boolean).join(" · ") || p.id}</span>
           <StatusChip status={view.status} hasError={view.has_error} />
+          {view.lines_summary && view.lines_summary.total > 0 && (
+            <span className="ml-1 text-[11px] text-zinc-500" data-testid="lines-badge">
+              台詞 {view.lines_summary.ok}/{view.lines_summary.total - view.lines_summary.skipped} 合格
+              {view.lines_summary.review > 0 ? ` · 要確認 ${view.lines_summary.review}` : ""}
+            </span>
+          )}
+          {view.lines_summary?.job && view.lines_summary.progress && (
+            <span className="ml-1 text-[11px] text-indigo-600">台詞 {view.lines_summary.progress.done}/{view.lines_summary.progress.total}</span>
+          )}
         </span>
       </button>
       {(sample || lineFile) && (

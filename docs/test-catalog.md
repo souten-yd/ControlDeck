@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 434 ファイル、4888 テスト（目的の未記入 7 ファイル）
+- backend: 434 ファイル、4891 テスト（目的の未記入 7 ファイル）
 - E2E: 206 spec、521 テスト
 
 ## backend（backend/tests）
@@ -4982,6 +4982,9 @@
 - `test_existing_adoption_is_imported_into_presets` — 目的: presets が無く adopted/<id>/voice.json だけがある既存の採用を、一覧の読み込みで取り込む。根拠: 本番の採用済み（ChaosHead f0_9）は presets 導入前に作られた。
 - `test_sonic_status_and_reregister` — 目的: SonicForge の声の有無を present/missing で返し、無いときは保管した見本の音から同じ名前で作り直して voice_id を書き換える（版は増えない）。根拠: 声の実体が消えると戻す道が無かった。
 - `test_reregister_refuses_same_name_other_voice_and_reports_failure` — 目的: 同名の別の声があるときは消さず失敗にし、clone の失敗は画面へ理由つきで出す。プリセットが無い人は断る。根拠: 既存の決まり（別の声を勝手に消さない）。
+- `test_lines_rebuild_runs_in_chunks_of_20_and_reports` — 目的: 採用の後、全台詞を 20 行ずつ読み直し、行ごとの判定を lines-report.json に残す。独白は読ませず外す。
+- `test_lines_reread_one_line_with_readings_and_versions_move` — 目的: 要確認の行だけを読みの辞書つきで読み直せる。再採用では前の版の台詞と報告が v<N>/ へ移る。
+- `test_lines_cancel_and_large_line_list_loaded` — 目的: 順番待ちの作業は取り消せ、台詞の一覧は 20 行を超えても全部読む（試作は先頭の 4 行のまま）。根拠: 利用者 12/09。
 
 ### backend/tests/test_project_lab_export.py
 
@@ -8621,7 +8624,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 640・試験 5409・目的の未記入 2（ラベル無しの従来の説明 187・対象を書いていない 415）
+- 試験ファイル 640・試験 5412・目的の未記入 2（ラベル無しの従来の説明 187・対象を書いていない 415）
 - 対象が消えた試験（統廃合の候補）: 35 件
 
   - `backend/tests/test_commander_team_defaults.py`: `api:PUT /commander/settings/team-default-values`（api の一覧に無い（消えた・改名した））

@@ -5,7 +5,7 @@
 画面・API・ファイル・オプション機能がどの機能にも属さない、2 つの機能が同じパスを持つ、などは `./deck.sh feature-map --check`（dev-check の 1 項目）が落とす。
 関数単位の地図は作らない。同じ内容は画面（ルートマップの「機能」）と `GET /api/v1/feature-map` でも引ける。
 
-- 機能: 36 件、画面: 31 本、API: 1024 本、ファイル: 1005 件、資料: 108 件、オプション機能: 32 件、ルートマップのルート: 192 本
+- 機能: 36 件、画面: 31 本、API: 1027 本、ファイル: 1006 件、資料: 108 件、オプション機能: 32 件、ルートマップのルート: 192 本
 - どの機能にも属さない: API 0・画面 0・ファイル 0・オプション機能 0（資料 13・backend の試験 13・E2E 30 は持ち主が決まらないだけで不合格にしない）
 
 ## 開発
@@ -14,7 +14,7 @@
 |---|---|---|---|---|---|---|---|
 | Workflows（`workflows`） | `/workflows`<br>`/runner`<br>`/workflows/:id` | 60 | 40 | 62 | 19 | 4 | 5 |
 | App Studio（`app-studio`） | `/applications` | 6 | 9 | 1 | 0 | 1 | 2 |
-| Project Lab（`project-lab`） | `/project-lab`<br>`/project-lab/:project/cast`<br>`/project-lab/:project/cast/:person` | 76 | 23 | 13 | 9 | 1 | 8 |
+| Project Lab（`project-lab`） | `/project-lab`<br>`/project-lab/:project/cast`<br>`/project-lab/:project/cast/:person` | 79 | 24 | 13 | 9 | 1 | 8 |
 | Terminal（`terminal`） | `/terminal` | 22 | 25 | 8 | 11 | 3 | 5 |
 | Nexarch（`nexarch`） | `/commander` | 54 | 50 | 36 | 11 | 3 | 43 |
 | OpenCode（`opencode`） | - | 50 | 22 | 28 | 3 | 6 | 25 |
@@ -100,8 +100,8 @@
 開発。プロジェクト単位の作業場（実行・公開・チームの見た目）
 
 - 画面: `/project-lab`（`frontend/src/pages/ProjectLab.tsx`）、`/project-lab/:project/cast`（`frontend/src/features/projectlab/cast/CastPage.tsx`）、`/project-lab/:project/cast/:person`（`frontend/src/features/projectlab/cast/CastPage.tsx`）
-- API（76 本）: `/project-lab/preview`（1）、`/project-lab/projects`（50）、`/project-lab/runs`（4）、`/project-lab/settings`（2）、`/project-view/r`（7）、`/project-view/w`（6）、`/project-view/{run_id}`（6）
-- ファイル（23 件）: `backend/app/project_lab/`（16）、`frontend/src/api/`（2）、`frontend/src/features/projectlab/`（1）、`frontend/src/features/projectlab/cast/`（3）、`frontend/src/pages/`（1）
+- API（79 本）: `/project-lab/preview`（1）、`/project-lab/projects`（53）、`/project-lab/runs`（4）、`/project-lab/settings`（2）、`/project-view/r`（7）、`/project-view/w`（6）、`/project-view/{run_id}`（6）
+- ファイル（24 件）: `backend/app/project_lab/`（16）、`frontend/src/api/`（2）、`frontend/src/features/projectlab/`（1）、`frontend/src/features/projectlab/cast/`（4）、`frontend/src/pages/`（1）
 - 試験（backend 13 件）: `test_lab_mcp_tools.py`、`test_nexarch_outputs_handoff_20261205.py`、`test_project_lab.py`、`test_project_lab_cast.py`、`test_project_lab_export.py`、`test_project_lab_live_config.py`、`test_project_lab_live_preview.py`、`test_project_lab_live_supervisor.py`、`test_project_lab_publish.py`、`test_project_lab_team_view.py`、`test_project_view_websocket.py`、`test_web_push.py`、`test_workspace_lab.py`
 - E2E（9 件）: `addon-v2-execution.spec.ts`、`project-lab-cast.spec.ts`、`project-lab-rename.spec.ts`、`project-lab-team.spec.ts`、`project-lab-web.spec.ts`、`project-lab-workspaces.spec.ts`、`project-lab.spec.ts`、`projectlab-audio.spec.ts`、`web-push.spec.ts`
 - 資料: `docs/design-workflow-runner-project-lab.md`
