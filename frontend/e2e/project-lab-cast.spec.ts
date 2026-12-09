@@ -61,9 +61,7 @@ for (const [width, height] of [[320, 700], [1280, 900]] as const) {
     await expect(page.getByTestId("preset-state")).toHaveCount(2);
     await expect(page.getByRole("button", { name: "SonicForge に登録し直す" })).toHaveCount(1);
     await page.screenshot({ path: `test-results/project-lab-cast-presets-${width}.png`, fullPage: true });
-    await page.getByRole("button", { name: "SonicForge に登録し直す" }).click();
-    await expect.poll(() => reregistered).toBe(1);
-    await page.getByText("声のプリセット（2 人）").click();
+    await page.getByText("声のプリセット（2 人）").click();   // 畳む（開いたままだと下の写真で一覧が隠れる）
     await page.screenshot({ path: `test-results/project-lab-cast-list-${width}.png` });
     expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBe(0);
 
@@ -97,5 +95,10 @@ for (const [width, height] of [[320, 700], [1280, 900]] as const) {
     await page.getByText("人物を取り込む").click();
     await expect(page.getByRole("combobox").filter({ has: page.locator("option[value='cast.json']") })).toHaveValue("cast.json");
     await page.screenshot({ path: `test-results/project-lab-cast-import-${width}.png`, fullPage: true });
+
+    // 無い声は「登録し直す」で作業列へ入る（最後に押す。トーストが写真に写らないように）。
+    await page.getByText("声のプリセット（2 人）").click();
+    await page.getByRole("button", { name: "SonicForge に登録し直す" }).click();
+    await expect.poll(() => reregistered).toBe(1);
   });
 }
