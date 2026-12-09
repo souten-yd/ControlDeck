@@ -253,7 +253,8 @@ def cast_file(project_id: str, path: str = Query(min_length=1, max_length=512),
     media = mimetypes.guess_type(target.name)[0] or "application/octet-stream"
     return FileResponse(target, media_type=media, headers={
         "X-Content-Type-Options": "nosniff", "Content-Security-Policy": "default-src 'none'; sandbox",
-        "Cache-Control": "private, max-age=60"})
+        # 作り直しは同じ名前へ上書きする。毎回 ETag で確かめさせ、古い絵・音を出さない（304 なら中身は送らない）
+        "Cache-Control": "private, no-cache"})
 
 
 @router.get("/import-candidates")

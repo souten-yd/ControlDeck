@@ -327,9 +327,19 @@ def public_flow(project: Path, fl: dict[str, Any]) -> dict[str, Any]:
         "job": ({k: v for k, v in fl["job"].items() if k not in PRIVATE_KEYS} if fl.get("job") else None)}
 
 
+LONG_OK_SEC = 10.0   # SonicForge の「長さ」は 4〜10 秒の外。長いだけなら声は使える（2026-12-09 利用者）
+
+
+def hard_violations(c: dict[str, Any]) -> list[str]:
+    """候補を落とす違反だけ。長いだけ（10 秒を超える）の「長さ」は落とさない（画面は「長め」と出すだけ）。"""
+    sec = c.get("sec")
+    return [v for v in c.get("violations") or []
+            if not (v in ("長さ", "too_long") and isinstance(sec, (int, float)) and sec > LONG_OK_SEC)]
+
+
 def _all_rejected(fl: dict[str, Any] | None) -> bool:
     cands = [c for c in (fl or {}).get("candidates") or [] if c.get("file")]
-    return bool(cands) and all(c.get("violations") for c in cands)
+    return bool(cands) and all(hard_violations(c) for c in cands)
 
 
 def _report_of(project: Path, pid: str) -> dict[str, Any] | None:
@@ -1028,7 +1038,7 @@ def pick_recommended(candidates: list[dict[str, Any]]) -> int | None:
     ok = [c for c in candidates if c.get("file")]
     if not ok:
         return None
-    best = min(ok, key=lambda c: (len(c.get("violations") or []), c["cer"] if c.get("cer") is not None else 9.0,
+    best = min(ok, key=lambda c: (len(hard_violations(c)), c["cer"] if c.get("cer") is not None else 9.0,
                                   abs((c.get("sec") or 6.0) - 6.0)))
     return best["index"]
 

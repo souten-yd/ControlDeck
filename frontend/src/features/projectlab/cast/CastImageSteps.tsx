@@ -3,14 +3,14 @@ import { castApi } from "../../../api/projectCast";
 import { ByBadge, More, inputClass, secondaryButtonClass } from "./castParts";
 import { RedoNote, type StepCtx } from "./CastVoiceSteps";
 
-export function Img({ project, path, className = "" }: { project: string; path: string; className?: string }) {
-  return <img src={castApi.fileUrl(project, path)} alt="" loading="lazy" className={`rounded-xl bg-zinc-100 object-cover dark:bg-zinc-800 ${className}`} />;
+export function Img({ project, path, v, className = "" }: { project: string; path: string; v?: string | number | null; className?: string }) {
+  return <img src={castApi.fileUrl(project, path, v)} alt="" loading="lazy" className={`rounded-xl bg-zinc-100 object-cover dark:bg-zinc-800 ${className}`} />;
 }
 
 /** ①見る: 今の立ち絵。 */
 export function ImageSee({ project, view }: StepCtx) {
   const current = view.current.image?.file ?? view.person.image;
-  return current ? <Img project={project} path={current} className="aspect-[3/4] w-40" /> : <p className="text-sm text-zinc-500">まだ立ち絵がありません。</p>;
+  return current ? <Img project={project} path={current} v={view.current.image?.at} className="aspect-[3/4] w-40" /> : <p className="text-sm text-zinc-500">まだ立ち絵がありません。</p>;
 }
 
 /** ③選ぶ: 今の絵と 4 案を 2 列で並べ、案をタップで選ぶ（1 段。下の主ボタンで採用する）。 */
@@ -28,11 +28,11 @@ export function ImageCandidates({ project, view, busy, run, redoOpen, note, onNo
     <div className="space-y-3">
       <p className="text-sm text-zinc-600 dark:text-zinc-300">案をタップして選びます</p>
       <div className="grid grid-cols-2 gap-2">
-        {current && <figure className="space-y-1"><Img project={project} path={current} className="aspect-[3/4] w-full" /><figcaption className="text-center text-xs text-zinc-500">今の絵</figcaption></figure>}
+        {current && <figure className="space-y-1"><Img project={project} path={current} v={view.current.image?.at} className="aspect-[3/4] w-full" /><figcaption className="text-center text-xs text-zinc-500">今の絵</figcaption></figure>}
         {image.candidates.map((c) => (
           <button key={c.index} type="button" disabled={busy} aria-pressed={image.chosen === c.index} aria-label={`案 ${c.index}`} onClick={() => tap(c.index)}
             className={`space-y-1 rounded-xl p-1 text-center ${image.chosen === c.index ? "ring-2 ring-accent-500" : ""}`}>
-            <Img project={project} path={c.file} className="aspect-[3/4] w-full" />
+            <Img project={project} path={c.file} v={c.asset_id} className="aspect-[3/4] w-full" />
             <span className="block text-xs">案 {c.index}</span>
           </button>
         ))}

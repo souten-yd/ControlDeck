@@ -275,7 +275,7 @@ def _status(project: Path, project_id: str, args: dict[str, Any]) -> dict[str, A
             detail.setdefault("flows", {})[target] = {
                 "stage": fl.get("stage"), "round": fl.get("round"), "job": (fl.get("job") or {}).get("state"),
                 "error": _clip(fl.get("error"), 160) or None, "candidates": len(cands),
-                "rejected": sum(1 for c in cands if c.get("violations"))}
+                "rejected": sum(1 for c in cands if cast_flow.hard_violations(c))}
         return {**summary, "person": detail}
     rows = [_row(v, by_lines.get(i)) for i, v in views.items()]
     if want is not None:

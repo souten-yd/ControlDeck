@@ -182,6 +182,9 @@ def test_unauthenticated_and_file_endpoint(env):
     client, project, _ = env
     r = client.get(f"{BASE}/file", params={"path": "art/a.png"})
     assert r.status_code == 200 and r.headers["content-type"] == "image/png"
+    # 作り直しは同じ名前へ上書きするので、毎回 ETag で確かめさせる（古い立ち絵が出た・2026-12-09）。画面が付ける v は受け流す
+    assert r.headers["cache-control"] == "private, no-cache" and r.headers.get("etag")
+    assert client.get(f"{BASE}/file", params={"path": "art/a.png", "v": "2026-12-09T21:29:28+0900"}).status_code == 200
     assert client.get(f"{BASE}/file", params={"path": "../x.png"}).status_code == 404
     assert client.get(f"{BASE}/file", params={"path": "art/lines.json"}).status_code == 404   # 媒体だけ
     from fastapi.testclient import TestClient
@@ -1092,3 +1095,17 @@ def test_portrait_canvas_keeps_the_source_aspect(tmp_path):
     broken.write_bytes(b"not an image")
     assert cast_flow.portrait_canvas(broken) == cast_flow.DEFAULT_PORTRAIT
     assert cast_flow.portrait_canvas(None) == cast_flow.DEFAULT_PORTRAIT
+
+
+def test_long_only_candidate_is_not_rejected():
+    """目的: 長いだけ（10 秒超）の候補は落とさない（読み間違い 0 の 13.6 秒が 4 本とも落ち、「性別と年齢を確かめて」と出た・2026-12-09 利用者）。
+    根拠: 長さは使えるかどうかに関わらない。短すぎ・性別の高さは今までどおり落とす。"""
+    long_only = {"file": "a.wav", "sec": 13.6, "violations": ["長さ"], "cer": 0.0, "index": 1}
+    short = {"file": "b.wav", "sec": 2.5, "violations": ["長さ"], "cer": 0.0, "index": 2}
+    gender = {"file": "c.wav", "sec": 13.6, "violations": ["長さ", "性別の高さ"], "cer": 0.0, "index": 3}
+    assert cast_flow.hard_violations(long_only) == []
+    assert cast_flow.hard_violations(short) == ["長さ"]
+    assert cast_flow.hard_violations(gender) == ["性別の高さ"]
+    assert not cast_flow._all_rejected({"candidates": [long_only, long_only | {"index": 4}]})
+    assert cast_flow._all_rejected({"candidates": [short, gender]})
+    assert cast_flow.pick_recommended([gender, long_only]) == 1

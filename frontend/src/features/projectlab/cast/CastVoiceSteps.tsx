@@ -36,7 +36,7 @@ export function VoiceHear({ project, view }: StepCtx) {
   if (!sample && lines.length === 0) return <p className="text-sm text-zinc-500">まだ声がありません。「声を直す」から作ります。</p>;
   return (
     <div className="space-y-2">
-      {sample && <div className="flex items-center gap-2"><PlayButton src={castApi.fileUrl(project, sample)} label="今の声を聞く" /><span className="text-sm">今の声（見本）</span></div>}
+      {sample && <div className="flex items-center gap-2"><PlayButton src={castApi.fileUrl(project, sample, view.current.voice?.at)} label="今の声を聞く" /><span className="text-sm">今の声（見本）</span></div>}
       {lines.map((l) => (
         <div key={l.file} className="flex items-center gap-2"><PlayButton src={castApi.fileUrl(project, l.file)} label="台詞を聞く" /><p className="min-w-0 text-sm text-zinc-700 dark:text-zinc-200">{l.text}</p></div>
       ))}
@@ -86,6 +86,14 @@ export function RequestFields({ view, draft, onChange, onBlur, locked, expert }:
 }
 
 const VIOLATION: Record<string, string> = { gender: "性別が合わない", "性別の高さ": "性別が合わない", cer: "読み間違い", too_short: "短すぎる", too_long: "長すぎる" };
+/** 候補を落とす違反だけ。長いだけ（10 秒超）の「長さ」は落とさない（backend の hard_violations と同じ決まり）。 */
+const LONG_OK_SEC = 10;
+function isLongOnly(v: string, sec: number | null | undefined): boolean {
+  return (v === "長さ" || v === "too_long") && sec != null && sec > LONG_OK_SEC;
+}
+function hardViolations(c: { violations: string[]; sec?: number | null }): string[] {
+  return c.violations.filter((v) => !isLongOnly(v, c.sec));
+}
 function violationText(v: string): string {
   if (VIOLATION[v]) return VIOLATION[v];
   if (/性別|gender|f0/i.test(v)) return "性別が合わない";
@@ -106,22 +114,25 @@ export function VoiceCandidates({ project, view, busy, expert, run, picked, onPi
       <p className="text-sm text-zinc-600 dark:text-zinc-300">候補を聞いて 1 本選びます</p>
       {view.all_rejected && (
         <div className="rounded-xl bg-amber-50 p-3 text-sm text-amber-800 dark:bg-amber-500/10 dark:text-amber-200" data-testid="all-rejected">
-          4 本とも判定で落ちました。性別と年齢を確かめて作り直してください。
+          4 本とも判定で落ちました（{[...new Set(voice.candidates.flatMap((c) => hardViolations(c).map(violationText)))].join("・") || "作れませんでした"}）。{voice.candidates.some((c) => hardViolations(c).some((v) => violationText(v) === "性別が合わない")) ? "性別と年齢を確かめて、" : ""}作り直してください。
         </div>
       )}
       <ul className="space-y-2" role="radiogroup" aria-label="声の候補">
         {voice.candidates.map((c) => {
-          const rejected = c.violations.length > 0 || !c.file;
+          const hard = hardViolations(c);
+          const rejected = hard.length > 0 || !c.file;
+          const longOnly = c.violations.some((v) => isLongOnly(v, c.sec));
           const on = picked === c.index;
           return (
             <li key={c.index} className={`flex items-center gap-1 rounded-xl border p-1 ${on ? "border-accent-600 bg-accent-50 dark:bg-accent-500/10" : "border-zinc-200 dark:border-zinc-800"} ${rejected ? "opacity-60" : ""}`}>
-              {c.file ? <PlayButton src={castApi.fileUrl(project, c.file)} label={`候補 ${c.index} を聞く`} /> : <span className="h-11 w-11 shrink-0" />}
+              {c.file ? <PlayButton src={castApi.fileUrl(project, c.file, c.asset_id)} label={`候補 ${c.index} を聞く`} /> : <span className="h-11 w-11 shrink-0" />}
               <button type="button" role="radio" aria-checked={on} disabled={!c.file} onClick={() => onPick(c.index)}
                 className="flex min-h-11 min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-0.5 px-1 text-left text-sm">
                 <strong>候補 {c.index}</strong>
                 {voice.recommended === c.index && !rejected && <span className="rounded bg-accent-100 px-1.5 text-[11px] text-accent-700 dark:bg-accent-500/20 dark:text-accent-200">おすすめ</span>}
                 {!c.file && <span className="text-[11px] text-red-600">作れませんでした</span>}
-                {[...new Set(c.violations.map(violationText))].map((v) => <span key={v} className="text-[11px] text-red-600 dark:text-red-300">{v}</span>)}
+                {[...new Set(hard.map(violationText))].map((v) => <span key={v} className="text-[11px] text-red-600 dark:text-red-300">{v}</span>)}
+                {longOnly && <span className="text-[11px] text-zinc-500">長め（使えます）</span>}
                 {expert && <span className="w-full text-[11px] text-zinc-500">{c.sec != null ? `${c.sec.toFixed(1)} 秒` : ""}{c.cer != null ? ` · 誤り率 ${c.cer.toFixed(2)}` : ""}{c.f0 != null ? ` · F0 ${Math.round(c.f0)}Hz` : ""} · seed {c.seed}</span>}
               </button>
               {c.file && <button type="button" disabled={busy} aria-pressed={c.star} aria-label={c.star ? "推しを外す" : "推しにする"} className="grid h-11 w-11 shrink-0 place-items-center text-lg text-zinc-500"

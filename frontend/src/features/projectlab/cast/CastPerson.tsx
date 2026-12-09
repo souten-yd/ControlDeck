@@ -169,14 +169,14 @@ export function PersonDetail({ project, view: listView, summary, index, total, p
   return (
     <div className="space-y-3 pb-2" data-testid="person-detail">
       <div className="flex items-start gap-3">
-        {view.display_image && <Img project={project} path={view.display_image} className="h-[72px] w-[72px] shrink-0" />}
+        {view.display_image && <Img project={project} path={view.display_image} v={view.current.image?.at} className="h-[72px] w-[72px] shrink-0" />}
         <div className="min-w-0 flex-1">
           <h2 className="truncate text-lg font-semibold">{person.name}</h2>
           <p className="truncate text-xs text-zinc-500">{[person.group, person.role].filter(Boolean).join(" · ") || person.id}</p>
           <div className="mt-1 flex flex-wrap items-center gap-1.5"><Pill tone={st.tone}>{st.label}</Pill>{st.next && <span className="text-[11px] text-zinc-500">{st.next}</span>}</div>
         </div>
         <div className="flex shrink-0 flex-col items-end">
-          {nowSample && <PlayButton src={castApi.fileUrl(project, nowSample)} label="今の声を聞く" />}
+          {nowSample && <PlayButton src={castApi.fileUrl(project, nowSample, view.current.voice?.at)} label="今の声を聞く" />}
           <div className="flex items-center text-xs text-zinc-500" aria-label="前の人・次の人">
             <button type="button" className="grid h-11 w-9 place-items-center" aria-label="前の人" disabled={!prevId || total < 2} onClick={() => prevId && onOpen(prevId)}>‹</button>
             <span className="tabular-nums">{index + 1}/{total}</span>
