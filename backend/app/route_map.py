@@ -320,6 +320,16 @@ ROUTES: tuple[Route, ...] = (
           "常駐の保持は ai_residency.py（residency hold）。GPU の借り受けは gateway._acquire_gateway_lease を借りる。調停役の載せ替えの順番には、"
           "設定 internal_admission が入のときだけ llm_admission.admit で並ぶ（切は今までどおり並ばない。切でも入なら待ったかを llm.admit.shadow.* に数える）。"
           "特許・ナレッジの LLM 呼び出しも同じ ai._complete_with_host_admission を通る"),
+    Route("project-lab-cast-addons", "workflows", "addons", "api",
+          "Project Lab「声と立ち絵」: 人物の声（SonicForge sonic.voice.cast・声の削除）と立ち絵（MediaForge media.generate。今の絵は読み取り grant で渡す）を頼み、生成物を受け取ってプロジェクトの .controldeck/cast/ へ保存する",
+          ("auth", "audit", "path_check"), _o("project_lab/cast_exec.py", "project_lab/cast_flow.py", "project_lab/cast_router.py", "project_lab/cast_store.py", "addons/execution.py"), "ui",
+          "作業列は 1 本（GPU は 1 枚・声と画像を同時に回さない）。権限は project_lab.run と workflows.run。保存先はプロジェクトの中だけ（realpath 検査）。ゲームの素材へは書かない。"
+          "出力の取り出しは execution.fetch_asset（登録済み runtime の origin だけ）"),
+    Route("project-lab-cast-llm", "workflows", "ai_gateway", "api",
+          "Project Lab「声と立ち絵」: 声の説明文・立ち絵の指示文（手元の LLM）と、選んだ立ち絵＋設定から声の説明文（手元の VLM）を作る",
+          ("local_only", "loopback", "audit"), _o("project_lab/cast_exec.py", "project_lab/cast_flow.py"), "ui",
+          "text.generate は ai_gateway.resolve_ai_target → require_local_target → ai._complete_with_host_admission（local_only=True）。VLM は knowledge/pdf_ingest.vlm_ask の 1 口。クラウド・Claude へは出ない。"
+          "LLM が使えないときは規則の文へ戻る（画面に「規則」と出る）。使ったモデル名は state.json に残す"),
     Route("llm-addon-ai-runtime", "ai_gateway", "runtime_provider", "gateway",
           "Add-on の生成（capability text.generate・vision.analyze）を、選択中のローカルのランタイムへ内部の直結で渡す",
           ("local_only", "loopback"), _o("models_mgmt/ai_gateway.py", "addon_runtime/ai.py"), "llm",

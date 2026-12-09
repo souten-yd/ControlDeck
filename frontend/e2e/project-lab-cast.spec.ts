@@ -1,0 +1,50 @@
+// 目的: Project Lab「声と立ち絵」の画面が、一覧（状態の印・確認待ちの件数・作業列）と人物の画面（その段で押すボタン）を出し、320・1280 で横にはみ出さない。
+// 根拠: 2026-12-09 利用者の依頼（声と立ち絵の見直しを画面のボタンだけで回す）。API は模擬する（本物の SonicForge・MediaForge は使わない）。
+import { expect, test } from "@playwright/test";
+import { establishSession, hasSession } from "./support/session";
+
+const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==", "base64");
+const person = (id: string, name: string, extra: Record<string, unknown>) => ({
+  person: { id, name, group: "第一班", role: "司令官", profile: "", look: "", personality: "", speech_style: "", caption: "43歳の男性。低い声。",
+    ref_text: "灰の傭兵団の代表だ。受け入れろとは言わない。", gender: "男", age: 43, image: "art/a.png", lines: "", voice_audio: "", origin: "existing" },
+  status: "idle", has_error: false, request: null, flow: {}, current: {}, result: null, history: [], lines: [], warnings: [], all_rejected: false,
+  display_image: "art/a.png", display_voice: "", ...extra,
+});
+const voiceReview = person("p1", "架空の司令官", {
+  status: "review",
+  request: { rid: "p1-1", at: "2026-12-09T12:00:00+0900", fix: "voice", gender: "男", age: 43, note: "もう少し低めで", image_prompt: "", locked: true },
+  flow: { voice: { stage: "select", job: null, error: null, round: 1, notes: [], chosen: null, recommended: 2, readings: [], variant: 0,
+    caption_used: "43歳の男性。低い声。", caption_by: { by: "llm", model: "local-llm" },
+    candidates: [1, 2, 3, 4].map((i) => ({ index: i, seed: i, status: "ok", sec: 6, f0: 120, violations: i === 3 ? ["性別の高さ"] : [], cer: 0.05 * i, asset_id: `asset:${i}`, file: `.controldeck/cast/rounds/p1/voice-1/cand-${i}.wav`, star: false })) } },
+});
+const overview = {
+  people: [voiceReview, person("p2", "架空の副官", { status: "working", flow: {} }), person("p3", "架空の整備士", {})],
+  counts: { review: 1, working: 1, idle: 1 }, review_count: 1,
+  queue: { pending: [], current: { project: "demo", id: "p2", kind: "image_generate", started_at: "x", step: "立ち絵の案 2/4 を作っています" }, waiting: 0 },
+  gpu: { vram_used_bytes: 1e9, vram_total_bytes: 32e9, utilization_percent: 3, free_bytes: 31e9 },
+};
+
+for (const [width, height] of [[320, 700], [1280, 900]] as const) {
+  test(`声と立ち絵: 一覧と人物の画面（${width}px）`, async ({ page, context }) => {
+    test.skip(!hasSession(), "E2E credentials required");
+    await page.setViewportSize({ width, height });
+    await establishSession(page, context);
+    await page.route(/\/api\/v1\/project-lab\/projects\/demo\/cast\/file/, (route) => route.fulfill({ body: PNG, contentType: "image/png" }));
+    await page.route(/\/api\/v1\/project-lab\/projects\/demo\/cast\/settings$/, (route) => route.fulfill({ json: { llm_model: "" } }));
+    await page.route(/\/api\/v1\/project-lab\/projects\/demo\/cast\/people\/p1$/, (route) => route.fulfill({ json: voiceReview }));
+    await page.route(/\/api\/v1\/project-lab\/projects\/demo\/cast$/, (route) => route.fulfill({ json: overview }));
+    await page.goto("/project-lab/demo/cast");
+    await expect(page.getByRole("heading", { name: "声と立ち絵" })).toBeVisible();
+    await expect(page.getByText("確認待ち 1 件")).toBeVisible();
+    await expect(page.getByText("立ち絵の案 2/4 を作っています")).toBeVisible();
+    await page.screenshot({ path: `test-results/project-lab-cast-list-${width}.png` });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBe(0);
+
+    await page.goto("/project-lab/demo/cast/p1");
+    await expect(page.getByRole("button", { name: "この声で試す" }).first()).toBeVisible();
+    await expect(page.getByText("候補が全部、判定で落ちました")).toHaveCount(0);
+    await expect(page.getByRole("button", { name: /作り直す/ })).toBeVisible();
+    await page.screenshot({ path: `test-results/project-lab-cast-person-${width}.png`, fullPage: true });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBe(0);
+  });
+}

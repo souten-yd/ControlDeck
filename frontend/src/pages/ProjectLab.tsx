@@ -433,6 +433,7 @@ export default function ProjectLabPage() {
                 onRun={() => startFileRun.mutate(artifact)}
                 onRuns={() => setSheet("runs")}
                 onInfo={() => setSheet("info")}
+                onCast={() => navigate(`/project-lab/${encodeURIComponent(detail.id)}/cast`)}
               />
             )}
           </section>
@@ -719,6 +720,9 @@ function Stage({
   if (!detail || !artifact) {
     return (
       <Centered>
+        {detail && (
+          <a href={`/project-lab/${encodeURIComponent(detail.id)}/cast`} className="mb-3 inline-flex min-h-11 items-center rounded-xl border border-zinc-300 px-4 text-sm font-medium dark:border-zinc-700">声と立ち絵</a>
+        )}
         <p className="text-base font-semibold">表示できるファイルがありません</p>
         <p className="mt-1.5 text-sm text-zinc-500">HTML・画像・CSV・JSON・Markdown・PDF・音声・動画・Python・JavaScript・CSS などを検出します。</p>
       </Centered>
@@ -885,7 +889,7 @@ function TableView({ value }: { value: unknown }) {
 }
 
 function Dock({
-  detail, artifact, sourceMode, fit, onToggleFit, running, onFiles, onReload, onToggleSource, onRun, onRuns, onInfo,
+  detail, artifact, sourceMode, fit, onToggleFit, running, onFiles, onReload, onToggleSource, onRun, onRuns, onInfo, onCast,
 }: {
   detail: ProjectLabDetail;
   artifact: ProjectLabArtifact;
@@ -899,6 +903,7 @@ function Dock({
   onRun: () => void;
   onRuns: () => void;
   onInfo: () => void;
+  onCast: () => void;
 }) {
   const [menuOpen, setMenuOpen] = useState(false);
   // プレビュー中のアプリ自身が画面下部にボタンを置くことがあるため、ドックは畳める。
@@ -920,6 +925,7 @@ function Dock({
 
   const items: Array<{ label: string; onSelect: () => void }> = [
     ...(artifact.kind === "html" ? [{ label: sourceMode ? "プレビューに戻す" : "ソースを表示", onSelect: onToggleSource }] : []),
+    { label: "声と立ち絵", onSelect: onCast },
     { label: "実行ログ", onSelect: onRuns },
     { label: "プロジェクト情報", onSelect: onInfo },
   ];

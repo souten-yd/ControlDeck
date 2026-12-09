@@ -1,0 +1,127 @@
+# Project Lab「声と立ち絵」（キャストの見直し）
+
+プロジェクトごとに、登場人物の声（SonicForge・Irodori）と立ち絵（MediaForge）を、画面のボタンだけで「作る → 選ぶ → 試す → 採用／別の候補／作り直す」まで回す。
+画面: `/project-lab/<project>/cast`（人物は `/project-lab/<project>/cast/<人物 id>`）。Project Lab の「…」メニューの「声と立ち絵」から開く。
+実装: `backend/app/project_lab/cast_store.py`（保存）・`cast_flow.py`（状態と作業列）・`cast_exec.py`（外の担い手への口）・`cast_router.py`（API）、`frontend/src/features/projectlab/cast/`。
+
+## 使い方
+
+1. 「人物を取り込む」でプロジェクト内の JSON（下の cast.json の形）を選ぶ。または「新しい人物を作る」。
+2. 人物を開き、直す方（一致／画像／声／両方／どちらか）・正解の性別と年齢・メモを決めて「受け付ける」。受け付けると内容は固定される（直したいときは「取り消す」）。
+3. 作業は 1 本の列で順に回る（GPU は 1 枚。声と画像は同時に回さない）。確認待ちになった人物は橙に光り、一覧の上に件数が出る。
+4. 声: 候補 4 本を聴く（数値のおすすめつき）→「この声で試す」→ 台詞で試作 →「採用」／「別の候補」（選ぶ段へ戻る）／「作り直す」（注文を足して候補 4 本を作り直す）。
+5. 立ち絵: 今の絵を参照して 4 案 → 「選ぶ」→「採用」／「別の案にする」（選ぶ段へ戻る）／「作り直す」（注文を足して 4 案を作り直す）。採用は `adopted/` に置くだけで、ゲームの素材の差し替えはしない。
+6. 新しい人物: 設定（年齢・性別・役・性格・見た目・話し方）→ 顔の指示文（手元の LLM・画面で直せる）→ 4 案 → 1 つ選んで採用 → 選んだ画像と設定から声の説明文と読む文（手元の VLM・画面で直せる）→ 声の流れ。
+7. 再起動で途中だった作業は「失敗・もう一度」、待っていた作業は再開する。失敗は人物の画面に理由と「もう一度」が出る。
+
+## 手元の LLM・VLM（クラウドの LLM や Claude には頼らない）
+
+| 段 | 担い手 | 戻り先 |
+|---|---|---|
+| メモ・正解の性別年齢から声の説明文を書き直す | 手元の LLM（ゲートウェイ text.generate・local_only） | LLM が無い・失敗・日本語でない → 規則（先頭の歳・性別を直し、注文を末尾に足す） |
+| 立ち絵の指示文（英文。image.edit は今の絵を参照、image.generate は設定から） | 手元の LLM | 規則の文 |
+| 新しい人物: 選んだ画像＋設定 → 声の説明文と ref_text | 手元の VLM（`knowledge/pdf_ingest.vlm_ask` の 1 口・local_only） | 失敗は画面に出して「作り直す」 |
+| 候補の推しの印 | 判定の数値（違反の少ない順 → 誤り率 → 長さ）。LLM の判断にしない | — |
+
+- 作った文は画面で見せて直せる。どの方法（LLM／規則／自分で直した）で作ったかと使ったモデル名は `state.json` に残る。
+- モデルは「手元の LLM のモデル」（`.controldeck/cast/settings.json` の `llm_model`）で選べる。空ならゲートウェイが選んだ手元のモデル。止まっていれば呼んだときにゲートウェイが載せる（既存の決まり）。
+- 宛先は `require_local_target` を通らなければ断る。クラウド・OpenRouter・RunPod へは出ない（ルートマップ `project-lab-cast-llm`）。
+
+## データの置き場（プロジェクトの中だけ）
+
+```
+<プロジェクト>/.controldeck/cast/
+  cast.json            人物の台帳
+  state.json           人物ごとの状態（status は flow から導く。request・flow・result・current・history）
+  settings.json        手元の LLM のモデル
+  rounds/<id>/voice-N/ 声の候補（cand-K.*）と試作の台詞（trial-*）
+  rounds/<id>/image-N/ 立ち絵の案（cand-K.*）
+  adopted/<id>/        採用した声（voice.json・voice-sample.*・lines/）と立ち絵（image.*）
+```
+
+パスは必ず `resolve` した後にプロジェクトの中か確かめる（`..`・絶対パス・symlink の脱出は断る）。別のプロジェクトとは混ざらない。
+
+### cast.json（手で書いても、前の段の出力でも同じ形）
+
+```json
+{
+  "version": 1,
+  "characters": [
+    {
+      "id": "p1",                      // 必須。英数字・_ . -（64 字まで）
+      "name": "架空の司令官",
+      "group": "第一班", "role": "司令官",
+      "profile": "設定の文", "personality": "冷静", "look": "短い黒髪", "speech_style": "短く言い切る",
+      "gender": "男",                  // 男 | 女 | 中性（正解。省略可）
+      "age": 43,                       // 1〜120（正解。省略可）
+      "image": "art/p1.png",           // 立ち絵（プロジェクト相対）
+      "voice_audio": "art/p1-ref.wav", // 今の声の見本（任意）
+      "caption": "43歳の男性。低くかすれた声で…",   // 声の説明文。日本語の自然文。先頭に歳と性別
+      "ref_text": "灰の傭兵団の代表だ。受け入れろとは言わない。", // 見本として読ませる 15〜40 字の台詞
+      "lines": "art/p1-lines.json",    // 台詞の一覧（下）
+      "source": {"by": "manual"}       // 出どころ（下）
+    }
+  ]
+}
+```
+トップが人物の配列だけでも読める。人物は 200 人まで。未知の項目は無視する。
+
+### 台詞の一覧（lines の JSON）
+
+文字列の配列、または次の形の配列（20 行まで）。
+```json
+[
+  {"id": "l1", "speaker": "p1", "text": "分かってる。", "kind": "line", "audio": "art/p1-l1.wav", "source": {"by": "llm", "model": "local-llm"}},
+  {"id": "l2", "speaker": "p1", "text": "〈ここは危ない〉", "kind": "monologue"}
+]
+```
+- `id`: 台詞の ID（省略時は `l<番号>`）。`speaker`: 話者の人物 id。`kind`: `line`（通常）／`monologue`（独白）／`cry`（鳴き声）。
+- `monologue`・`cry`、および〈〉で囲んだ行・記号の多い行は、声の試作の台詞から外す（外した行と理由は画面に出す）。
+- `audio`: 今の声で読んだ見本（任意）。
+
+### 出どころ（source）
+人物・台詞とも `{"by": "manual" | "import" | "llm", "model": "…", "at": "…", "note": "…"}`。手入力は manual、取り込みは import、生成は llm（model 名つき）。取り込み口は省略時 manual として扱う。
+
+### state.json の要点
+- `request`: `{rid, at, fix, gender, age, note, image_prompt, locked}`。受付（submit）で `locked` になり固定。
+- `flow.voice`: `stage`（idle→design→select→trial→adopted）・`job`（queued|running）・`error`・`round`・`notes`（足した注文）・`candidates`（file・seed・cer・f0・violations・star）・`recommended`・`trial`（lines・excluded・variant）・`caption_used`/`caption_by`。
+- `flow.image`: `stage`（idle→generate→select→picked→adopted）・`candidates`（4 案）・`prompt`/`prompt_by`・`mode`（edit|generate）。
+- `flow.describe`（新しい人物だけ）: `stage`（describe→ready→done）・`caption`・`ref_text`・`by`。
+- `current`: 採用で基準になった物（image・voice）。`history`: 日時つきの記録（request・adopt・accept・cancel・error ほか）。
+
+## API（`/api/v1/project-lab/projects/{project}/cast/…`）
+
+権限: 閲覧は `project_lab.view`、変更・作業の依頼は `project_lab.run` と `workflows.run` の両方。変更は監査（人物 ID と操作名だけ。本文は残さない）。
+
+| メソッド・パス | 内容 |
+|---|---|
+| GET `` | 人物一覧・件数・確認待ち件数・作業列・GPU の空き |
+| GET `/people/{id}` | 人物 1 人の詳しい状態 |
+| GET `/file?path=` | プロジェクト内の画像・音声を返す（媒体の拡張子だけ） |
+| POST `/import` | `{path}` プロジェクト内の JSON を取り込む |
+| POST `/people` | 新しい人物を足す |
+| PUT `/people/{id}` | caption・ref_text・設定を直す |
+| PUT `/people/{id}/request`・POST `/submit`・`/cancel`・`/retry` | 下書き保存・受付（固定）・取り消し・失敗のやり直し |
+| POST `/people/{id}/voice/pick｜star｜other｜redo｜adopt｜retrial`・PUT `/voice/caption｜readings` | 声の操作 |
+| POST `/people/{id}/image/pick｜star｜other｜redo｜adopt`・PUT `/image/prompt` | 立ち絵の操作 |
+| PUT `/people/{id}/describe`・POST `/describe/redo｜confirm` | 新しい人物の説明文 |
+| GET/PUT `/settings` | 手元の LLM のモデル |
+
+## Irodori を使うときの注意
+
+声のモデル Irodori-TTS は次の性質がある（根拠: SonicForge の `docs/voicecast.md` 4・5 章、`docs/19-hq-audio-models.md` 1.1・2 章）。画面にも同じ注意を出す。
+
+1. **日本語専用**。声の説明文・読む文・台詞は日本語の自然文。英語の説明文（Qwen3 の英文 description）は渡さない。日本語でない入力は画面で注意し、LLM が書いた説明文が日本語でなければ規則へ戻す。
+2. **読む文（ref_text）は 15〜40 字の台詞**。短すぎ・長すぎると候補の長さが 4〜10 秒に入らない。画面で字数を注意する。
+3. **同じ文・同じ声・同じ seed は毎回同じ音**。候補の作り直しは seed を回ごとに変える。台詞の再試行は言葉を変えず句読点だけ変える。clone（参照の声で読む）は要求の seed でなく声の seed を使うので、試作の作り直しは句読点を変えて行う（画面の「句読点を変えて読み直す」）。
+4. **〈〉で囲んだ独白・鳴き声・記号の多い行は止まらずに喋りやすい**。試す台詞から外し、外したことを表示する。数字・固有名詞は誤りやすいので、SonicForge の読みの辞書（readings）の名前を画面から指定して synth へ渡せる。
+5. **判定は SonicForge の関門の結果をそのまま見せる**（誤り率・付け足しの比 1.12・短すぎ／長すぎ・F0 の性別検査）。F0 は「説明文の性別を外した声を落とす」ための検査で、声の高さの評価ではない。rejected が続くときは「読みを直す」「句読点を変えて読み直す」を出す。
+6. **説明文の性別・年齢を外すことがある**。候補が全部落ちたら、「説明文の先頭に歳と性別をはっきり書く」案内と作り直しのボタンを出す。
+7. **1 本ずつ・GPU 1 枚**。作業列は直列で、Irodori と画像生成（MediaForge）は同時に回さない。
+8. **透かし（SilentCipher）は入らない**。上流はなりすましなどの悪用を禁止している。**実在の人の声を参照に使わない**（参照音声を取り込む所に表示する）。
+
+## 前の段（ストーリー概略 → 人物の設定 → 台詞）をつなぐ口の案
+
+前の 2 段は画面ではなく agent（ControlDeck の OpenCode など）が行う想定。つなぎ口は 2 つ。
+1. **ファイルを置けば読む**（今回の実装）: agent がプロジェクトへ `cast.json` と台詞の一覧を書き、画面の「人物を取り込む」（または `POST …/cast/import`）で読み込ませる。形は上の通りで、agent は `source: {"by":"llm","model":"…"}` を付ける。取り込みは既存の人物の state を残す。
+2. **MCP の道具**（次の PR の案）: `control_deck.project_cast_import`（`relative_path` を 1 つ受け、`cast_store.import_cast` と同じ検証をして `{imported, errors[]}` を返す。`project_input_grant` と同様に project の claims からプロジェクトを決め、パスは project の中だけ）と、`control_deck.project_cast_status`（人物ごとの status と確認待ちの件数を返す読み取り専用）。道具を足すときは先にルートマップ（`mcp-project-grants` の隣）へ書く。

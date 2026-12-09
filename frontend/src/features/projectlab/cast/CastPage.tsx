@@ -1,0 +1,206 @@
+import { useMemo, useState } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useNavigate, useParams } from "react-router-dom";
+import { castApi, type CastOverview, type CastPersonView, type CastStatus } from "../../../api/projectCast";
+import { useAuth, useToasts } from "../../../stores";
+import { Skeleton } from "../../../components/ui";
+import { PersonDetail } from "./CastPerson";
+import { JOB_LABEL, More, StatusChip, STATUS_LABEL, inputClass, primaryButtonClass, secondaryButtonClass } from "./castParts";
+
+type Filter = "all" | CastStatus;
+const FILTERS: Filter[] = ["all", "idle", "draft", "working", "review", "done"];
+
+function gb(bytes: number | null | undefined): string {
+  return bytes == null ? "不明" : `${(bytes / 1024 ** 3).toFixed(1)} GB`;
+}
+
+export default function CastPage() {
+  const { project = "", person: personId } = useParams<{ project: string; person?: string }>();
+  const navigate = useNavigate();
+  const show = useToasts((s) => s.show);
+  const queryClient = useQueryClient();
+  const can = useAuth((s) => s.can);
+  const canRun = can("project_lab.run") && can("workflows.run");
+  const [filter, setFilter] = useState<Filter>("all");
+  const query = useQuery({
+    queryKey: ["project-cast", project],
+    queryFn: () => castApi.overview(project),
+    enabled: !!project,
+    refetchInterval: (q) => {
+      const data = q.state.data;
+      const active = data && (data.queue.current || data.queue.waiting > 0 || data.people.some((p) => p.status === "working" || p.status === "submitted"));
+      return active ? 2500 : 15_000;
+    },
+  });
+  const data: CastOverview | undefined = query.data;
+  const people = data?.people ?? [];
+  const visible = useMemo(() => people.filter((p) => {
+    if (filter === "all") return true;
+    if (filter === "working") return p.status === "working" || p.status === "submitted";
+    return p.status === filter;
+  }), [people, filter]);
+  const selected: CastPersonView | undefined = people.find((p) => p.person.id === personId);
+  const open = (id: string | null) => navigate(id ? `/project-lab/${encodeURIComponent(project)}/cast/${encodeURIComponent(id)}` : `/project-lab/${encodeURIComponent(project)}/cast`);
+
+  return (
+    <div className="mx-auto flex h-full min-h-0 w-full max-w-7xl flex-col gap-3 p-3">
+      <header className="flex flex-wrap items-center gap-2">
+        <button type="button" className="min-h-11 rounded-xl px-2 text-sm text-zinc-500" onClick={() => navigate(`/project-lab?project=${encodeURIComponent(project)}`)}>← {project}</button>
+        <h1 className="text-lg font-semibold">声と立ち絵</h1>
+        {(data?.review_count ?? 0) > 0 && (
+          <button type="button" onClick={() => setFilter("review")}
+            className="rounded-full bg-orange-100 px-3 py-1 text-xs font-semibold text-orange-700 shadow-[0_0_8px_rgba(251,146,60,0.85)] dark:bg-orange-500/20 dark:text-orange-300">
+            確認待ち {data?.review_count} 件
+          </button>
+        )}
+      </header>
+
+      <QueueBar data={data} />
+
+      <div className="grid min-h-0 flex-1 gap-3 lg:grid-cols-[minmax(0,26rem)_minmax(0,1fr)]">
+        <div className={`${selected ? "hidden lg:block" : ""} min-h-0 space-y-3 overflow-y-auto`}>
+          <div className="flex flex-wrap gap-1.5" role="tablist" aria-label="絞り込み">
+            {FILTERS.map((key) => (
+              <button key={key} type="button" role="tab" aria-selected={filter === key} onClick={() => setFilter(key)}
+                className={`min-h-11 rounded-xl border px-3 text-xs ${filter === key ? "border-accent-600 bg-accent-50 font-semibold dark:bg-accent-500/10" : "border-zinc-300 dark:border-zinc-700"}`}>
+                {key === "all" ? "すべて" : STATUS_LABEL[key]}
+                {key !== "all" && data?.counts[key] ? ` ${data.counts[key]}` : ""}
+              </button>
+            ))}
+          </div>
+          {query.isLoading && <Skeleton className="h-24 rounded-2xl" />}
+          {query.error && <p className="text-sm text-red-600">{query.error instanceof Error ? query.error.message : "読み込めません"}</p>}
+          {!query.isLoading && people.length === 0 && (
+            <p className="rounded-2xl border border-dashed border-zinc-300 p-4 text-sm text-zinc-500 dark:border-zinc-700">
+              人物がいません。下の「人物を取り込む」で cast.json を選ぶか、「新しい人物を作る」から始めます。
+            </p>
+          )}
+          <ul className="space-y-2">
+            {visible.map((p) => (
+              <PersonCard key={p.person.id} project={project} view={p} selected={p.person.id === personId} onOpen={() => open(p.person.id)} />
+            ))}
+          </ul>
+          {canRun && (
+            <>
+              <ImportBox project={project} onDone={() => { void queryClient.invalidateQueries({ queryKey: ["project-cast", project] }); }} show={show} />
+              <NewPersonBox project={project} show={show} onCreated={(id) => { void queryClient.invalidateQueries({ queryKey: ["project-cast", project] }); open(id); }} />
+              <ModelSetting project={project} show={show} />
+            </>
+          )}
+        </div>
+        <div className={`${selected ? "" : "hidden lg:block"} min-h-0 overflow-y-auto`}>
+          {selected ? (
+            <PersonDetail project={project} view={selected} onBack={() => open(null)} />
+          ) : (
+            <p className="hidden rounded-2xl border border-dashed border-zinc-300 p-6 text-sm text-zinc-500 lg:block dark:border-zinc-700">左の一覧から人物を選ぶと、その段で押すボタンが出ます。</p>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function QueueBar({ data }: { data: CastOverview | undefined }) {
+  if (!data) return null;
+  const cur = data.queue.current;
+  const gpu = data.gpu;
+  return (
+    <div className="flex flex-wrap items-center gap-x-4 gap-y-1 rounded-2xl border border-zinc-200 px-3 py-2 text-xs dark:border-zinc-800" role="status">
+      <span className="font-semibold">作業列</span>
+      <span>{cur ? `いま: ${JOB_LABEL[cur.kind] ?? cur.kind}（${cur.id}）${cur.step ? ` · ${cur.step}` : ""}` : "いま: なし"}</span>
+      <span>待ち {data.queue.waiting} 件</span>
+      <span className="text-zinc-500">GPU 空き {gpu ? `${gb(gpu.free_bytes)} / ${gb(gpu.vram_total_bytes)}` : "不明"}（作業は 1 本ずつ）</span>
+    </div>
+  );
+}
+
+function PersonCard({ project, view, selected, onOpen }: { project: string; view: CastPersonView; selected: boolean; onOpen: () => void }) {
+  const p = view.person;
+  const sample = view.current.voice?.sample ?? view.display_voice;
+  const line = view.current.voice?.lines?.find((l) => l.file) ?? view.lines.find((l) => l.audio);
+  const lineFile = line ? ("file" in line ? line.file : line.audio) : "";
+  return (
+    <li className={`rounded-2xl border p-2 ${view.status === "review" ? "border-orange-400 shadow-[0_0_0_2px_rgba(251,146,60,0.35)]" : "border-zinc-200 dark:border-zinc-800"} ${selected ? "bg-zinc-50 dark:bg-zinc-800/40" : ""}`}>
+      <button type="button" onClick={onOpen} className="flex min-h-11 w-full items-center gap-3 text-left">
+        {view.display_image
+          ? <img src={castApi.fileUrl(project, view.display_image)} alt="" loading="lazy" className="h-16 w-16 shrink-0 rounded-xl bg-zinc-100 object-cover dark:bg-zinc-800" />
+          : <span className="grid h-16 w-16 shrink-0 place-items-center rounded-xl bg-zinc-100 text-xs text-zinc-400 dark:bg-zinc-800">絵なし</span>}
+        <span className="min-w-0 flex-1">
+          <span className="block truncate text-sm font-semibold">{p.name}</span>
+          <span className="block truncate text-xs text-zinc-500">{[p.group, p.role].filter(Boolean).join(" · ") || p.id}</span>
+          <StatusChip status={view.status} hasError={view.has_error} />
+        </span>
+      </button>
+      {(sample || lineFile) && (
+        <details className="mt-1">
+          <summary className="min-h-8 cursor-pointer text-xs text-zinc-500">今の声を聴く</summary>
+          {sample && <audio controls preload="none" src={castApi.fileUrl(project, sample)} className="mt-1 h-9 w-full" />}
+          {lineFile && <audio controls preload="none" src={castApi.fileUrl(project, lineFile)} className="mt-1 h-9 w-full" />}
+        </details>
+      )}
+    </li>
+  );
+}
+
+function ImportBox({ project, onDone, show }: { project: string; onDone: () => void; show: (m: string, kind?: "error") => void }) {
+  const [path, setPath] = useState("cast.json");
+  const mutation = useMutation({
+    mutationFn: () => castApi.importCast(project, path.trim()),
+    onSuccess: (r) => { show(`${r.imported} 人を取り込みました`); onDone(); },
+    onError: (e) => show(e instanceof Error ? e.message : "取り込めません", "error"),
+  });
+  return (
+    <More summary="人物を取り込む">
+      <label className="block text-xs text-zinc-500">プロジェクト内の JSON のパス（形は docs/project-lab-cast.md）
+        <input className={inputClass} value={path} onChange={(e) => setPath(e.target.value)} />
+      </label>
+      <p className="text-[11px] text-zinc-500">参照の声・立ち絵に実在の人の声や絵を使わないでください。</p>
+      <button type="button" className={secondaryButtonClass} disabled={mutation.isPending || !path.trim()} onClick={() => mutation.mutate()}>取り込む</button>
+    </More>
+  );
+}
+
+function NewPersonBox({ project, show, onCreated }: { project: string; show: (m: string, kind?: "error") => void; onCreated: (id: string) => void }) {
+  const [f, setF] = useState({ id: "", name: "", gender: "", age: "", role: "", personality: "", look: "", speech_style: "", profile: "" });
+  const set = (key: keyof typeof f) => (e: { target: { value: string } }) => setF((cur) => ({ ...cur, [key]: e.target.value }));
+  const mutation = useMutation({
+    mutationFn: () => castApi.newPerson(project, { ...f, age: f.age ? Number(f.age) : null }),
+    onSuccess: (p) => { show("人物を追加しました。年齢・性別・メモを決めて受け付けます"); onCreated(p.id); },
+    onError: (e) => show(e instanceof Error ? e.message : "追加できません", "error"),
+  });
+  return (
+    <More summary="新しい人物を作る（設定 → 立ち絵 → 声）">
+      <div className="grid grid-cols-2 gap-2">
+        <label className="text-xs text-zinc-500">ID（英数字）<input className={inputClass} value={f.id} onChange={set("id")} /></label>
+        <label className="text-xs text-zinc-500">名前<input className={inputClass} value={f.name} onChange={set("name")} /></label>
+        <label className="text-xs text-zinc-500">性別
+          <select className={inputClass} value={f.gender} onChange={set("gender")}><option value="">指定なし</option><option>男</option><option>女</option><option>中性</option></select>
+        </label>
+        <label className="text-xs text-zinc-500">年齢<input className={inputClass} type="number" min={1} max={120} value={f.age} onChange={set("age")} /></label>
+      </div>
+      <label className="block text-xs text-zinc-500">役<input className={inputClass} value={f.role} onChange={set("role")} /></label>
+      <label className="block text-xs text-zinc-500">性格<input className={inputClass} value={f.personality} onChange={set("personality")} /></label>
+      <label className="block text-xs text-zinc-500">見た目<input className={inputClass} value={f.look} onChange={set("look")} /></label>
+      <label className="block text-xs text-zinc-500">話し方<input className={inputClass} value={f.speech_style} onChange={set("speech_style")} /></label>
+      <button type="button" className={primaryButtonClass} disabled={mutation.isPending || !f.id.trim()} onClick={() => mutation.mutate()}>人物を追加</button>
+    </More>
+  );
+}
+
+function ModelSetting({ project, show }: { project: string; show: (m: string, kind?: "error") => void }) {
+  const query = useQuery({ queryKey: ["project-cast", project, "settings"], queryFn: () => castApi.settings(project) });
+  const [model, setModel] = useState<string | null>(null);
+  const mutation = useMutation({
+    mutationFn: () => castApi.saveSettings(project, (model ?? "").trim()),
+    onSuccess: () => { show("保存しました"); setModel(null); void query.refetch(); },
+    onError: (e) => show(e instanceof Error ? e.message : "保存できません", "error"),
+  });
+  return (
+    <More summary="手元の LLM のモデル（説明文・指示文を作る）">
+      <label className="block text-xs text-zinc-500">モデル名（空ならゲートウェイが選んだ手元のモデル。止まっていれば呼んだときに載せます）
+        <input className={inputClass} value={model ?? query.data?.llm_model ?? ""} onChange={(e) => setModel(e.target.value)} />
+      </label>
+      <button type="button" className={secondaryButtonClass} disabled={mutation.isPending || model === null} onClick={() => mutation.mutate()}>保存</button>
+    </More>
+  );
+}

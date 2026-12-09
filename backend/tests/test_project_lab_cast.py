@@ -1,0 +1,410 @@
+"""目的: Project Lab「声と立ち絵」が、プロジェクトの中だけに保存し、作業列で順に回り、確認待ちから採用／別の候補／作り直しまで進めること。
+評価: SonicForge・MediaForge・VLM は偽物（cast_exec.executors）に差し替える。人物の取り込み・パス脱出の拒否・声（候補4→選ぶ→試作→採用／別の候補／作り直し・同名の声は消さず失敗）・立ち絵（4案→選ぶ→別の案／作り直し→採用）・新しい人物（立ち絵→説明文→声）・再起動からの復旧・Irodori の注意（日本語・長さ・〈〉の独白を外す）を確かめる。
+根拠: 2026-12-09 利用者の依頼（声と立ち絵の見直しを画面のボタンだけで回す）。本番の Add-on は試験で使わない（AGENTS.md）。
+対象: feature:project-lab, file:backend/app/project_lab/cast_flow.py, file:backend/app/project_lab/cast_store.py, file:backend/app/project_lab/cast_router.py
+"""
+from __future__ import annotations
+
+import asyncio
+import json
+from pathlib import Path
+
+import pytest
+
+from app.project_lab import cast_exec, cast_flow, cast_store, service
+from tests.conftest import CSRF_HEADERS
+
+WAV = b"RIFF\x24\x00\x00\x00WAVEfmt " + b"\x00" * 32
+PNG = b"\x89PNG\r\n\x1a\n" + b"\x00" * 32
+
+
+class FakeExecutors:
+    def __init__(self) -> None:
+        self.calls: list[tuple] = []
+        self.voices: dict[str, str] = {}
+        self.deleted: list[str] = []
+        self.seq = 0
+        self.fail_image = False
+        self.describe_answer = "説明文: 28歳の女性。落ち着いた中音で、ゆっくり話す。\n読む文: ここから先は、私が案内します。"
+
+    async def voice_cast(self, user, payload, *, subject):
+        self.calls.append(("voice_cast", payload))
+        stage = payload["stage"]
+        if stage == "design":
+            rows = [{"index": i + 1, "seed": s, "status": "ok", "asset_id": f"asset:v{payload['seeds'][0]}-{i}",
+                     "sec": 6.0, "f0_median_hz": 200.0, "violations": [], "cer": 0.05 * i}
+                    for i, s in enumerate(payload["seeds"][:payload["candidates"]])]
+            return {"stage": "design", "candidates": rows, "chosen_asset_id": rows[1]["asset_id"], "reason": "テスト"}
+        if stage == "preset":
+            self.seq += 1
+            voice_id = f"voice:{self.seq:036d}"
+            self.voices[voice_id] = payload["voice_name"]
+            return {"stage": "preset", "voice_id": voice_id}
+        lines = [{"key": l["key"], "text": l["text"], "status": "ok", "asset_id": f"asset:t{i}", "cer": 0.02,
+                  "attempts": [{"asset_id": f"asset:t{i}", "cer": 0.02, "added_ratio": 1.0, "spoken_sec": 3.0}]}
+                 for i, l in enumerate(payload["lines"])]
+        return {"stage": "synth", "lines": lines, "ok_count": len(lines), "rejected_count": 0}
+
+    async def voice_list(self, user):
+        return [{"voice_id": k, "name": v} for k, v in self.voices.items()]
+
+    async def voice_delete(self, user, voice_id):
+        self.deleted.append(voice_id)
+        self.voices.pop(voice_id, None)
+
+    def read_grant(self, user, path):
+        self.calls.append(("grant", str(path)))
+        return "grant:00000000-0000-0000-0000-000000000001"
+
+    async def image_job(self, user, *, operation, intent, seed, grant_id):
+        self.calls.append(("image", operation, intent, seed, grant_id))
+        if self.fail_image:
+            raise cast_exec.ExecError("画像を作れません")
+        return f"asset_{seed:032d}"
+
+    async def fetch(self, user, addon, asset_id, *, subject):
+        return PNG if addon == cast_exec.MEDIA else WAV
+
+    async def describe(self, prompt, image, model=""):
+        self.calls.append(("describe", prompt))
+        return self.describe_answer, "fake-vlm"
+
+    llm_fail = False
+
+    async def llm_text(self, system, prompt, model=""):
+        self.calls.append(("llm", system, prompt, model))
+        if self.llm_fail:
+            raise cast_exec.ExecError("手元の LLM が使えません")
+        if "声の演出家" in system:
+            return "35歳の女性。低めで落ち着いた、少し色気のある大人の声。ゆっくり話す。", "fake-llm"
+        return "Same character as the reference portrait, but 60 years old, male, white hair. Keep the exact same art style.", "fake-llm"
+
+
+@pytest.fixture()
+def env(admin_client, tmp_path, monkeypatch):
+    cast_flow.reset_for_tests()
+    root = tmp_path / "CodeDEV"
+    project = root / "demo"
+    (project / "art").mkdir(parents=True)
+    (project / "art" / "a.png").write_bytes(PNG)
+    (project / "art" / "lines.json").write_text(json.dumps(
+        ["分かってる。", "〈心の声〉ここは危ない", "連れている避難民は四十六人。冬を越す屋根がいる。", "読め。", "もう一度言う。", "最後の台詞です。"],
+        ensure_ascii=False), encoding="utf-8")
+    cast = {"characters": [
+        {"id": "p1", "name": "架空の甲", "role": "司令官", "gender": "男", "age": 43, "image": "art/a.png",
+         "caption": "43歳の男性。低くかすれた声。", "ref_text": "灰の傭兵団の代表だ。受け入れろとは言わない。", "lines": "art/lines.json"},
+        {"id": "p2", "name": "架空の乙", "gender": "女", "age": 30, "image": "art/a.png",
+         "caption": "30歳の女性。落ち着いた声。", "ref_text": "こちら通信室、聞こえますか。応答をください。"}]}
+    (project / "art" / "cast-src.json").write_text(json.dumps(cast, ensure_ascii=False), encoding="utf-8")
+    monkeypatch.setattr(service, "project_root", lambda: root.resolve())
+    fake = FakeExecutors()
+    monkeypatch.setattr(cast_exec, "executors", fake)
+    monkeypatch.setattr(cast_flow, "kick", lambda: None)   # 列は試験が自分で回す（drain）
+    r = admin_client.post("/api/v1/project-lab/projects/demo/cast/import", json={"path": "art/cast-src.json"},
+                          headers=CSRF_HEADERS)
+    assert r.status_code == 200, r.text
+    yield admin_client, project, fake
+    cast_flow.reset_for_tests()
+
+
+BASE = "/api/v1/project-lab/projects/demo/cast"
+
+
+def _post(client, path, body=None, method="post"):
+    r = getattr(client, method)(BASE + path, json=body if body is not None else {}, headers=CSRF_HEADERS)
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+def _run():
+    asyncio.run(cast_flow.drain())
+
+
+def _person(client, pid="p1"):
+    return client.get(f"{BASE}/people/{pid}").json()
+
+
+def _submit(client, pid, **request):
+    _post(client, f"/people/{pid}/request", request, method="put")
+    out = _post(client, f"/people/{pid}/submit")
+    _enqueue_from_state(client, pid)
+    return out
+
+
+def _enqueue_from_state(client, pid):
+    """kick を無効にしているので、API が列へ入れた分は _PENDING に入っている。"""
+    return None
+
+
+def test_import_rejects_escape_and_bad_shape(env, tmp_path):
+    client, project, _ = env
+    for bad in ("../x.json", "/etc/passwd", "art/missing.json", "art/a.png"):
+        r = client.post(BASE + "/import", json={"path": bad}, headers=CSRF_HEADERS)
+        assert r.status_code == 422, bad
+    (project / "art" / "bad.json").write_text(json.dumps({"characters": [{"id": "../x"}]}), encoding="utf-8")
+    assert client.post(BASE + "/import", json={"path": "art/bad.json"}, headers=CSRF_HEADERS).status_code == 422
+    (project / "art" / "evil.json").write_text(json.dumps({"characters": [{"id": "z", "image": "../../etc/x.png"}]}))
+    assert client.post(BASE + "/import", json={"path": "art/evil.json"}, headers=CSRF_HEADERS).status_code == 422
+    overview = client.get(BASE).json()
+    assert [p["person"]["id"] for p in overview["people"]] == ["p1", "p2"]
+    assert overview["counts"] == {"idle": 2}
+
+
+def test_unauthenticated_and_file_endpoint(env):
+    client, project, _ = env
+    r = client.get(f"{BASE}/file", params={"path": "art/a.png"})
+    assert r.status_code == 200 and r.headers["content-type"] == "image/png"
+    assert client.get(f"{BASE}/file", params={"path": "../x.png"}).status_code == 404
+    assert client.get(f"{BASE}/file", params={"path": "art/lines.json"}).status_code == 404   # 媒体だけ
+    from fastapi.testclient import TestClient
+    from app.main import app
+
+    with TestClient(app) as anonymous:
+        assert anonymous.get(BASE).status_code == 401
+        assert anonymous.post(BASE + "/people/p1/submit", headers=CSRF_HEADERS).status_code in (401, 403)
+
+
+def test_voice_full_flow_design_trial_adopt(env):
+    client, project, fake = env
+    _post(client, "/people/p1/request", {"fix": "voice", "gender": "女", "age": 35, "note": "低めで色っぽく"}, method="put")
+    assert _person(client)["status"] == "draft"
+    view = _post(client, "/people/p1/submit")
+    assert view["request"]["locked"] and view["status"] == "submitted"
+    assert _post_locked_edit_refused(client)
+    _run()
+    view = _person(client)
+    assert view["status"] == "review"
+    voice = view["flow"]["voice"]
+    assert voice["stage"] == "select" and len(voice["candidates"]) == 4 and voice["recommended"] == 1
+    design = [c for c in fake.calls if c[0] == "voice_cast" and c[1]["stage"] == "design"][0][1]
+    assert design["character"]["caption"].startswith("35歳の女性")   # 先頭の歳・性別だけ直る
+    assert voice["caption_by"] == {"by": "llm", "model": "fake-llm"}   # メモは手元の LLM が説明文へ反映する
+    assert any(c[0] == "llm" and "低めで色っぽく" in c[2] for c in fake.calls)
+    for cand in voice["candidates"]:
+        assert (project / cand["file"]).is_file()
+        assert cand["file"].startswith(".controldeck/cast/rounds/p1/voice-1/")
+    _post(client, "/people/p1/voice/star", {"index": 3})
+    _post(client, "/people/p1/voice/pick", {"index": 2})
+    _run()
+    trial = _person(client)["flow"]["voice"]["trial"]
+    texts = [row["text"] for row in trial["lines"]]
+    assert len(texts) == 4 and not any("〈" in t for t in texts)
+    assert trial["excluded"] and "独白" in trial["excluded"][0]["reason"]
+    assert fake.voices and list(fake.voices.values()) == ["demo-p1-trial"]
+    # 句読点だけ変えて読み直す（同じ仮の声を使い回す）
+    _post(client, "/people/p1/voice/retrial", {"mode": "punctuation"})
+    _run()
+    again = _person(client)["flow"]["voice"]["trial"]
+    assert again["variant"] == 1 and again["lines"][0]["text"] == texts[0]
+    spoken = [c for c in fake.calls if c[0] == "voice_cast" and c[1]["stage"] == "synth"][-1][1]["lines"][0]["text"]
+    assert spoken != texts[0] and texts[0].rstrip("。") in spoken
+    assert len(fake.voices) == 1
+    _post(client, "/people/p1/voice/adopt")
+    _run()
+    view = _person(client)
+    assert view["status"] == "done" and view["flow"]["voice"]["stage"] == "adopted"
+    assert list(fake.voices.values()) == ["demo-p1"] and len(fake.deleted) == 1
+    adopted = project / ".controldeck/cast/adopted/p1"
+    record = json.loads((adopted / "voice.json").read_text(encoding="utf-8"))
+    assert record["voice_name"] == "demo-p1" and (project / record["sample"]).is_file()
+    assert view["current"]["voice"]["voice_name"] == "demo-p1"
+    assert [h["kind"] for h in view["history"]][-2:] == ["adopt", "accept"]
+    # 別プロジェクトや CodeDEV の他の場所には何も書かれていない
+    assert not (project.parent / ".controldeck").exists()
+
+
+def test_caption_falls_back_to_rule_when_llm_is_down_and_user_edit_wins(env):
+    client, project, fake = env
+    fake.llm_fail = True
+    _submit(client, "p1", fix="voice", gender="女", age=35, note="低めで")
+    _run()
+    voice = _person(client)["flow"]["voice"]
+    assert voice["caption_by"]["by"] == "rule" and "追加の注文" in voice["caption_used"] and voice["caption_used"].startswith("35歳の女性")
+    _post(client, "/people/p1/voice/caption", {"caption": "35歳の女性。自分で直した説明文です。"}, method="put")
+    _post(client, "/people/p1/voice/redo", {"note": ""})
+    _run()
+    voice = _person(client)["flow"]["voice"]
+    assert voice["caption_by"] == {"by": "user"} and voice["caption_used"].endswith("自分で直した説明文です。")
+
+
+def test_image_prompt_is_written_by_local_llm_and_editable(env):
+    client, project, fake = env
+    _submit(client, "p1", fix="image", age=60, gender="男", note="白髪にして")
+    _run()
+    image = _person(client)["flow"]["image"]
+    assert image["prompt_by"] == {"by": "llm", "model": "fake-llm"} and "white hair" in image["prompt"]
+    assert any("white hair" in c[2] for c in fake.calls if c[0] == "image")
+    _post(client, "/people/p1/image/prompt", {"prompt": "Edited by the user."}, method="put")
+    _post(client, "/people/p1/image/redo", {"note": ""})
+    _run()
+    assert any(c[2].startswith("Edited by the user.") for c in fake.calls if c[0] == "image")
+
+
+def test_cast_settings_model_is_passed_to_llm(env):
+    client, project, fake = env
+    _post(client, "/settings", {"llm_model": "my-local-model"}, method="put")
+    _submit(client, "p1", fix="image", age=60, gender="男")
+    _run()
+    assert [c for c in fake.calls if c[0] == "llm"][0][3] == "my-local-model"
+
+
+def _post_locked_edit_refused(client) -> bool:
+    r = client.put(BASE + "/people/p1/request", json={"fix": "image"}, headers=CSRF_HEADERS)
+    return r.status_code in (409, 422)
+
+
+def test_voice_other_and_redo_change_seed_and_clean_trial_voice(env):
+    client, project, fake = env
+    _submit(client, "p1", fix="voice")
+    _run()
+    first = _person(client)["flow"]["voice"]
+    _post(client, "/people/p1/voice/pick", {"index": 1})
+    _run()
+    assert len(fake.voices) == 1
+    _post(client, "/people/p1/voice/other")
+    _run()
+    voice = _person(client)["flow"]["voice"]
+    assert voice["stage"] == "select" and voice["chosen"] is None and not fake.voices and len(fake.deleted) == 1
+    _post(client, "/people/p1/voice/pick", {"index": 3})
+    _run()
+    _post(client, "/people/p1/voice/redo", {"note": "もっと低く"})
+    _run()
+    voice = _person(client)["flow"]["voice"]
+    assert voice["stage"] == "select" and voice["round"] == 2 and not fake.voices
+    assert [c["seed"] for c in voice["candidates"]] != [c["seed"] for c in first["candidates"]]
+    assert any(c[0] == "llm" and "もっと低く" in c[2] for c in fake.calls)
+    assert voice["candidates"][0]["file"].startswith(".controldeck/cast/rounds/p1/voice-2/")
+
+
+def test_voice_adopt_refuses_when_same_name_exists(env):
+    client, project, fake = env
+    fake.voices["voice:other"] = "demo-p1"
+    _submit(client, "p1", fix="voice")
+    _run()
+    _post(client, "/people/p1/voice/pick", {"index": 1})
+    _run()
+    _post(client, "/people/p1/voice/adopt")
+    _run()
+    view = _person(client)
+    assert view["flow"]["voice"]["stage"] == "trial" and "同じ名前" in view["flow"]["voice"]["error"]
+    assert "voice:other" in fake.voices and "voice:other" not in fake.deleted   # 消さない
+    assert view["status"] != "done" and view["has_error"]
+
+
+def test_image_flow_four_candidates_other_redo_adopt(env):
+    client, project, fake = env
+    _submit(client, "p1", fix="image", age=60, gender="男", note="白髪にする")
+    _run()
+    image = _person(client)["flow"]["image"]
+    assert image["stage"] == "select" and len(image["candidates"]) == 4 and image["mode"] == "edit"
+    edit = [c for c in fake.calls if c[0] == "image"]
+    assert len(edit) == 4 and all(c[1] == "image.edit" and c[4].startswith("grant:") for c in edit)
+    assert "60 years old" in edit[0][2] and "Keep the exact same art style" in edit[0][2]
+    assert len({c[3] for c in edit}) == 4
+    grants = [c for c in fake.calls if c[0] == "grant"]
+    assert Path(grants[0][1]).resolve().is_relative_to(project.resolve())
+    _post(client, "/people/p1/image/pick", {"index": 2})
+    assert _person(client)["flow"]["image"]["stage"] == "picked"
+    _post(client, "/people/p1/image/other")
+    assert _person(client)["flow"]["image"]["stage"] == "select"
+    _post(client, "/people/p1/image/pick", {"index": 1})
+    _post(client, "/people/p1/image/redo", {"note": "もう少し若く"})
+    _run()
+    image = _person(client)["flow"]["image"]
+    assert image["round"] == 2 and len(image["candidates"]) == 4 and image["stage"] == "select"
+    assert image["candidates"][0]["file"].startswith(".controldeck/cast/rounds/p1/image-2/")
+    assert any("もう少し若く" in c[2] for c in fake.calls if c[0] == "image")
+    _post(client, "/people/p1/image/pick", {"index": 3})
+    _post(client, "/people/p1/image/adopt")
+    view = _person(client)
+    assert view["status"] == "done" and (project / view["current"]["image"]["file"]).is_file()
+    assert (project / "art" / "a.png").read_bytes() == PNG   # ゲームの素材（元の絵）には触らない
+
+
+def test_image_failure_then_retry(env):
+    client, project, fake = env
+    fake.fail_image = True
+    _submit(client, "p1", fix="image", age=50)
+    _run()
+    view = _person(client)
+    assert view["has_error"] and view["flow"]["image"]["error"]
+    fake.fail_image = False
+    _post(client, "/people/p1/retry", {"target": "image"})
+    _run()
+    assert _person(client)["flow"]["image"]["stage"] == "select"
+
+
+def test_either_done_with_one_and_match_is_done_at_once(env):
+    client, project, fake = env
+    out = _submit(client, "p2", fix="match")
+    assert out["status"] == "done"
+    _submit(client, "p1", fix="either")
+    _run()
+    _post(client, "/people/p1/image/pick", {"index": 1})
+    _post(client, "/people/p1/image/adopt")
+    assert _person(client)["status"] == "done"
+
+
+def test_new_person_flow_profile_image_describe_voice(env):
+    client, project, fake = env
+    r = client.post(BASE + "/people", json={"id": "n1", "name": "新人", "gender": "女", "age": 28, "role": "通信士",
+                                            "personality": "冷静", "look": "短い黒髪", "speech_style": "丁寧"},
+                    headers=CSRF_HEADERS)
+    assert r.status_code == 201
+    assert client.post(BASE + "/people", json={"id": "n1"}, headers=CSRF_HEADERS).status_code == 422
+    _submit(client, "n1")
+    _run()
+    view = _person(client, "n1")
+    assert view["flow"]["image"]["mode"] == "generate"
+    assert [c for c in fake.calls if c[0] == "image"][0][1] == "image.generate"
+    assert view["flow"]["image"]["prompt_by"]["by"] == "llm"
+    _post(client, "/people/n1/image/pick", {"index": 1})
+    _post(client, "/people/n1/image/adopt")
+    _run()
+    view = _person(client, "n1")
+    assert view["flow"]["describe"]["stage"] == "ready" and view["status"] == "review"
+    assert view["flow"]["describe"]["caption"].startswith("28歳の女性")
+    _post(client, "/people/n1/describe", {"caption": "28歳の女性。柔らかい低めの声。"}, method="put")
+    _post(client, "/people/n1/describe/confirm")
+    _run()
+    view = _person(client, "n1")
+    assert view["flow"]["voice"]["stage"] == "select"
+    saved = cast_store.find_person(project, "n1")
+    assert saved["caption"].startswith("28歳の女性。柔らかい") and saved["ref_text"]
+
+
+def test_recover_marks_running_failed_and_requeues_queued(env, tmp_path):
+    client, project, fake = env
+    _submit(client, "p1", fix="voice")
+    cast_flow.reset_for_tests()
+    with cast_store.mutate(project) as state:
+        state["people"]["p1"]["flow"]["voice"]["job"]["state"] = "running"
+    assert asyncio.run(cast_flow.recover_all()) == 0
+    view = _person(client)
+    assert "再起動" in view["flow"]["voice"]["error"] and view["has_error"]
+    _post(client, "/people/p1/retry", {"target": "voice"})
+    cast_flow.reset_for_tests()
+    assert asyncio.run(cast_flow.recover_all()) == 1   # queued は列へ戻る
+    _run()
+    assert _person(client)["flow"]["voice"]["stage"] == "select"
+
+
+def test_irodori_lint_and_line_filter():
+    person = {"caption": "A calm voice, 40 years old man", "ref_text": "短い"}
+    texts = [w["text"] for w in cast_flow.lint_person(person, None)]
+    assert any("日本語" in t for t in texts) and any("歳と性別" in t for t in texts) and any("15〜40" in t for t in texts)
+    assert cast_flow.lint_person({"caption": "43歳の男性。低い声。", "ref_text": "灰の傭兵団の代表だ。受け入れろとは言わない。"}, None) == []
+    assert cast_flow.line_problem("〈独白〉聞こえる") and cast_flow.line_problem("普通の台詞です。") is None
+    assert cast_flow.line_problem("★★★★★★★★★★★") is not None
+    assert len({cast_flow.punctuation_variant("行くぞ、急げ。", i) for i in range(4)}) == 4
+    assert cast_flow.retarget_caption("43歳の男性、元傭兵。低い声。", "女", 35) == "35歳の女性、元傭兵。低い声。"
+
+
+def test_paths_never_leave_project(tmp_path):
+    project = (tmp_path / "p").resolve()
+    project.mkdir()
+    (tmp_path / "out").mkdir()
+    (project / "link").symlink_to(tmp_path / "out")
+    for bad in ("../x", "/abs", "a/../../x", "link/x.png", "a\\b", "~/x"):
+        with pytest.raises(cast_store.CastError):
+            cast_store.safe_relative(project, bad)

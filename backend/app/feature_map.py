@@ -71,7 +71,7 @@ FEATURES: tuple[Feature, ...] = (
        api=["/flow-apps"], code=[_B + "flow_app/**", _F + "pages/Applications.tsx", _F + "api/flowApp.ts"],
        docs=["design-application-builder.md"], addons=["pyinstaller"]),
     _f("project-lab", "Project Lab", "dev", "プロジェクト単位の作業場（実行・公開・チームの見た目）",
-       api=["/project-lab", "/project-view"], code=[_B + "project_lab/**", _F + "pages/ProjectLab.tsx", _F + "features/projectlab/**", _F + "api/projectLab.ts"],
+       api=["/project-lab", "/project-view"], code=[_B + "project_lab/**", _F + "pages/ProjectLab.tsx", _F + "features/projectlab/**", _F + "api/projectLab.ts", _F + "api/projectCast.ts"],
        docs=["design-workflow-runner-project-lab.md"]),
     _f("terminal", "Terminal", "dev", "Web ターミナル（tmux）と端末の自動化",
        api=["/terminals", "/terminal-automation"], code=[_B + "terminals/**", _F + "pages/Terminal.tsx", _F + "features/terminal/**", _F + "api/terminalAutomation.ts"],

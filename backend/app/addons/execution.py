@@ -316,6 +316,40 @@ async def invoke(
             pass
 
 
+_ASSET_ID_PATTERN = re.compile(r"^(asset[_:][A-Za-z0-9._:-]{1,128})$")
+
+
+async def fetch_asset(addon_id: str, path_template: str, asset_id: str, *, subject: str,
+                      actor_user_id: int | None = None, limit: int = 64 * 1024 * 1024) -> bytes:
+    """Add-on が作った asset の中身を受け取る（Project Lab「声と立ち絵」が rounds へ保存するための 1 本道）。
+
+    path_template は `/addon/v1/assets/{id}/content` のように `{id}` を 1 つ含む、Add-on 自身の読み出し口。
+    宛先は登録済みの runtime の origin だけ（_url が approved_health_url を通す）。大きさは limit で打ち切る。
+    """
+    if not _ASSET_ID_PATTERN.fullmatch(asset_id) or "{id}" not in path_template:
+        raise AddonExecutionError("asset の指定が不正です", code="invalid_asset", status_code=422)
+    try:
+        async with _client(60.0) as client:
+            async with client.stream(
+                "GET", _url(addon_id, path_template.replace("{id}", asset_id)),
+                headers=_headers(addon_id, subject, actor_user_id=actor_user_id),
+            ) as response:
+                if response.status_code != 200:
+                    raise AddonExecutionError("asset を取り出せません", code="asset_unavailable",
+                                              status_code=502)
+                chunks: list[bytes] = []
+                total = 0
+                async for chunk in response.aiter_bytes():
+                    total += len(chunk)
+                    if total > limit:
+                        raise AddonExecutionError("asset が大きすぎます", code="asset_too_large",
+                                                  status_code=502)
+                    chunks.append(chunk)
+    except (httpx.HTTPError, registry.AddonRegistryError) as exc:
+        raise AddonExecutionError("拡張機能serviceへ接続できません", code="upstream_unavailable") from exc
+    return b"".join(chunks)
+
+
 async def workflow_schemas(addon_id: str, contribution_id: str, *, permissions: set[str] | None = None) -> tuple[dict[str, Any], dict[str, Any]]:
     contribution = (
         find_for_runtime("workflow_executors", addon_id, contribution_id)
