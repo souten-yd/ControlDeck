@@ -773,6 +773,27 @@ def test_bulk_reread_review_rebuild_and_cancel(env):
     assert r.status_code == 422
 
 
+def test_bulk_rebuild_without_selection_targets_only_stale_lines(env):
+    """目的: 人を選ばずに「全台詞を作り直す」を押したとき、全員（ChaosHead なら約 2,200 行・3 時間）ではなく、
+    声を採用し直したのに台詞が前の声のままの人だけを対象にする。取り込んだ声（版 0）の人は対象外。
+    根拠: 利用者 12/09「全台詞を作り直すは、作り直しの項目だけ作り直す感じですよね？」。"""
+    from app.project_lab import cast_bulk
+
+    client, project, fake = env
+    _asr_cast(project)
+    _reimport(client)
+    fake.voices["voice:aaa"] = "pre-p1"
+    _post(client, "/voices/import", {"prefix": "pre-"})   # p1 は取り込んだ声（版 0）で、台詞の報告も版 0
+    plan = _post(client, "/lines/bulk/plan", {"action": "rebuild"})
+    assert plan["people"] == [] and any("人を選んで" in x["reason"] for x in plan["excluded"])
+    assert _post(client, "/lines/bulk/plan", {"action": "rebuild", "ids": ["p1"]})["rows"] == 4   # 選べば作り直せる
+    assert cast_bulk.lines_stale({"voice_id": "voice:x", "version": 2}, {"version": 1}) is True
+    assert cast_bulk.lines_stale({"voice_id": "voice:x", "version": 2}, {"version": 2}) is False
+    assert cast_bulk.lines_stale({"voice_id": "voice:x", "version": 1}, None) is True
+    assert cast_bulk.lines_stale({"voice_id": "voice:x", "version": 0}, None) is False
+    assert client.get(BASE + "/lines/overview").json()["total"]["stale"] == 0
+
+
 def test_bulk_asr_reevaluates_without_synth(env):
     """目的: 今の音を作り直さず ASR だけで評価し直す（synth を呼ばない）。誤読の箇所と聞こえた文を残す。根拠: 利用者 12/09。"""
     client, project, fake = env

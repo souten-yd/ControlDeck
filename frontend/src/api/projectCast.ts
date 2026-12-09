@@ -109,12 +109,12 @@ export interface LinesReport { report: { version?: number; at?: string; complete
 export type BulkAction = "review" | "rebuild" | "asr";
 export interface AllLinesPerson {
   id: string; name: string; ok: number; review: number; skipped: number; pending: number; total: number;
-  has_voice: boolean; version: number | null; imported_voice: boolean; evaluated_at: string | null; has_report: boolean;
+  has_voice: boolean; version: number | null; imported_voice: boolean; evaluated_at: string | null; has_report: boolean; stale: boolean;
   job: { kind: string; state: "queued" | "running" } | null; progress: { done: number; total: number } | null; error: string | null;
 }
 export interface AllLines {
   people: AllLinesPerson[];
-  total: { ok: number; review: number; skipped: number; pending: number; total: number; people: number; with_voice: number; with_review: number; working: number };
+  total: { ok: number; review: number; skipped: number; pending: number; total: number; people: number; with_voice: number; with_review: number; working: number; stale: number };
   voice_prefix: string;
 }
 export interface BulkPlan {
