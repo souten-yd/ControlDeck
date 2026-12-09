@@ -1,8 +1,9 @@
 # 実装状況
 
-## 2026-12-09 声と立ち絵: 作り直した立ち絵・声が古いまま表示される（fix/cast-image-cache）
+## 2026-12-09 声と立ち絵: 作り直した立ち絵・声が古いまま表示される・長いだけの声の候補を落とさない（fix/cast-image-cache）
 
 - 不具合: 作り直しは同じ名前（`adopted/<id>/image.png`・`rounds/<id>/image-N/cand-K.png`）へ上書きし、画面の URL も同じだったため、ブラウザが古い絵を出し続けた（利用者の指摘）。
+- 声の候補: 長いだけ（10 秒超の「長さ」）は落とさない（`cast_flow.hard_violations`・画面は「長め（使えます）」）。4 本とも落ちたときの文は実際の理由を出し、「性別と年齢を確かめて」は性別の違反のときだけ（13.6 秒・誤り率 0 が 4 本とも落ちた・利用者の指摘）。
 - 直し: `castApi.fileUrl(project, path, v)` に版（採用の時刻 `current.*.at`・候補の `asset_id`）を付ける。`/cast/file` は `Cache-Control: private, no-cache`（ETag で毎回確かめる・304 なら中身は送らない）。
 
 ## 2026-12-09 声と立ち絵の画面の作り直し（feat/cast-ux-redesign）

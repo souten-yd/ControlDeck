@@ -1095,3 +1095,17 @@ def test_portrait_canvas_keeps_the_source_aspect(tmp_path):
     broken.write_bytes(b"not an image")
     assert cast_flow.portrait_canvas(broken) == cast_flow.DEFAULT_PORTRAIT
     assert cast_flow.portrait_canvas(None) == cast_flow.DEFAULT_PORTRAIT
+
+
+def test_long_only_candidate_is_not_rejected():
+    """目的: 長いだけ（10 秒超）の候補は落とさない（読み間違い 0 の 13.6 秒が 4 本とも落ち、「性別と年齢を確かめて」と出た・2026-12-09 利用者）。
+    根拠: 長さは使えるかどうかに関わらない。短すぎ・性別の高さは今までどおり落とす。"""
+    long_only = {"file": "a.wav", "sec": 13.6, "violations": ["長さ"], "cer": 0.0, "index": 1}
+    short = {"file": "b.wav", "sec": 2.5, "violations": ["長さ"], "cer": 0.0, "index": 2}
+    gender = {"file": "c.wav", "sec": 13.6, "violations": ["長さ", "性別の高さ"], "cer": 0.0, "index": 3}
+    assert cast_flow.hard_violations(long_only) == []
+    assert cast_flow.hard_violations(short) == ["長さ"]
+    assert cast_flow.hard_violations(gender) == ["性別の高さ"]
+    assert not cast_flow._all_rejected({"candidates": [long_only, long_only | {"index": 4}]})
+    assert cast_flow._all_rejected({"candidates": [short, gender]})
+    assert cast_flow.pick_recommended([gender, long_only]) == 1
