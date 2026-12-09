@@ -98,11 +98,18 @@ export const textButtonClass = "min-h-11 rounded-xl px-3 text-sm text-zinc-600 h
 
 /** パンくず。最後は押せない。 */
 export function Breadcrumb({ items }: { items: { label: string; to?: string }[] }) {
+  // 4 つ以上（人物を開いたとき）は、狭い画面では先頭 2 つを「…」に畳む
+  const fold = items.length > 3;
   return (
     <nav aria-label="パンくず" className="flex min-w-0 flex-wrap items-center text-xs text-zinc-500">
+      {fold && (
+        <span className="flex min-w-0 items-center sm:hidden">
+          <Link to={items[1].to ?? "/project-lab"} aria-label={`${items[1].label} へ戻る`} className="inline-flex min-h-11 items-center rounded-lg px-1.5">…</Link>
+        </span>
+      )}
       {items.map((it, i) => (
-        <span key={`${it.label}-${i}`} className="flex min-w-0 items-center">
-          {i > 0 && <span aria-hidden className="px-0.5 text-zinc-300">›</span>}
+        <span key={`${it.label}-${i}`} className={`min-w-0 items-center ${fold && i < 2 ? "hidden sm:flex" : "flex"}`}>
+          {(i > 0 || fold) && <span aria-hidden className={`px-0.5 text-zinc-300 ${fold && i === 0 ? "hidden" : ""}`}>›</span>}
           {it.to
             ? <Link to={it.to} className="inline-flex min-h-11 max-w-[10rem] items-center truncate rounded-lg px-1.5 hover:text-zinc-800 dark:hover:text-zinc-100">{it.label}</Link>
             : <span aria-current="page" className="inline-flex min-h-11 max-w-[10rem] items-center truncate px-1.5 font-semibold text-zinc-800 dark:text-zinc-100">{it.label}</span>}
