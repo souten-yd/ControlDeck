@@ -36,7 +36,11 @@
   settings.json        手元の LLM のモデル
   rounds/<id>/voice-N/ 声の候補（cand-K.*）と試作の台詞（trial-*）
   rounds/<id>/image-N/ 立ち絵の案（cand-K.*）
-  adopted/<id>/        採用した声（voice.json・voice-sample.*・lines/）と立ち絵（image.*）
+  presets/<id>.json    声のプリセットの正本（1 人 1 ファイル。いまの版と previous）
+  presets/index.json   全員の要約（id・name・voice_name・version・at）
+  adopted/<id>/        いまの版の声（voice.json は互換のため書き続ける・voice-sample.*・lines/）と立ち絵（image.*）
+  adopted/<id>/v<N>/   前の版の音・voice.json・lines/・lines-report.json（再採用の前に移す）
+  adopted/<id>/lines/<台詞 id>.wav と lines-report.json   全台詞の作り直しの結果
 ```
 
 パスは必ず `resolve` した後にプロジェクトの中か確かめる（`..`・絶対パス・symlink の脱出は断る）。別のプロジェクトとは混ざらない。
@@ -68,7 +72,7 @@
 
 ### 台詞の一覧（lines の JSON）
 
-文字列の配列、または次の形の配列（20 行まで）。
+文字列の配列、または次の形の配列（2MB・2000 行まで読む。試作は先頭から 4 行を選ぶだけ・画面の一覧に載せるのは 20 行、全台詞の作り直しは全部を使う）。
 ```json
 [
   {"id": "l1", "speaker": "p1", "text": "分かってる。", "kind": "line", "audio": "art/p1-l1.wav", "source": {"by": "llm", "model": "local-llm"}},
@@ -89,6 +93,24 @@
 - `flow.describe`（新しい人物だけ）: `stage`（describe→ready→done）・`caption`・`ref_text`・`by`。
 - `current`: 採用で基準になった物（image・voice）。`history`: 日時つきの記録（request・adopt・accept・cancel・error ほか）。
 
+## 声のプリセット（正本）
+
+- 採用すると `presets/<id>.json` を書く: `voice_name`・`voice_id`・`caption`・`ref_text`・`seed`・`round`・`candidate`・`gender`・`age`・`readings`・`sample`（プロジェクト相対）・`lines`・`caption_source`（by・model）・`engine`（SonicForge の結果に engine・model・revision があれば）・`at`・`version`（採用の回数）・`previous`（前の版の同じ形）。
+- 再採用（取り消して出し直した採用）は、前の版の音と JSON を `adopted/<id>/v<N>/` へ移してから新しい版を書く。前の版の声の実体（SonicForge の voice）は、新しい見本で作り直すため消す（同名の別の声は消さず止める）。記録（history）に版が残る。
+- presets が無く `adopted/<id>/voice.json` がある人物は、一覧を読み込んだときに presets を作る（版 1・`imported: true`）。
+- 画面: 一覧の「声のプリセット（N 人）」（畳んである）。開いたときだけ `sonic.voice.list` で SonicForge の有無を確かめ、無い人に「SonicForge に登録し直す」を出す。人物の画面の「今の声」に版と「前の版」（畳む・聴ける）。
+- 登録し直し（`POST …/people/{id}/voice/reregister`・作業列）: 保管した `voice-sample.*` を読み取り grant で渡し、`sonic.voice.create`（method clone・engine tts.irodori・reference_text・rights_confirmed）で同じ voice_name の声を作り、新しい `voice_id` を presets と voice.json に書く。同名の別の声があれば消さず失敗にする。
+  - 選んだ理由: `sonic.voice.cast` の preset 段は SonicForge 側の asset_id（期限で消える）が要るが、保管した音は手元のファイルで、clone なら要らない。SonicForge の voicecast ツール自身の登録も「選んだ見本の clone」で、同じ作りの声になる。
+
+## 全台詞の作り直し
+
+- 採用の後、その人物の台詞（`lines`）が全部あれば、採用した声で読み直す作業（`lines_rebuild`）を作業列へ自動で積む。人物の画面の「全台詞」の節のボタンでも積める（「全台詞を作り直す」）。順番待ちなら「取り消す」で外せる。動いていれば、いまの 20 行を終えたところで止まり、ここまでの結果は残る。GPU は 1 本の列のまま。
+- SonicForge `sonic.voice.cast` の stage synth は 1 回 20 行までなので、20 行ずつ回す（進み具合「台詞 40/120」を作業列と一覧のカードに出す）。
+- 判定は synth が返す ASR の関門（誤り率・付け足しの比・長さ）。通らなかった行は句読点だけ変えて読み直す（`punctuation_variant`。最初 + 2 回、合計 3 回まで）。それでも落ちた行（と ASR で確かめられなかった行）は「要確認」で残す。`kind` が monologue・cry の行と〈〉・記号の多い行は読ませず「外した行」として数える。
+- 保存: `adopted/<id>/lines/<台詞 id>.wav`（id はファイル名に使える形へ直す。試作の `line-N.wav` と混ざらない）と `adopted/<id>/lines-report.json`（`rows[]`: id・stem・text・kind・status（ok／review／skipped）・cer・added_ratio・spoken_sec・attempts・reason・file）。20 行ごとに書くので途中でも残る。要約は presets の `lines_report` にも入る。再採用では前の版の `lines/` と報告が `v<N>/` へ移る。
+- 1 行だけの読み直し（読みの辞書つき）は `POST …/lines/rebuild` の `{only:[台詞 id], readings:[辞書名]}`。前の試行の続きの句読点で読む。
+- ゲームの素材への書き出しはしない（別の段）。
+
 ## API（`/api/v1/project-lab/projects/{project}/cast/…`）
 
 権限: 閲覧は `project_lab.view`、変更・作業の依頼は `project_lab.run` と `workflows.run` の両方。変更は監査（人物 ID と操作名だけ。本文は残さない）。
@@ -105,6 +127,10 @@
 | POST `/people/{id}/voice/pick｜star｜other｜redo｜adopt｜retrial`・PUT `/voice/caption｜readings` | 声の操作 |
 | POST `/people/{id}/image/pick｜star｜other｜redo｜adopt`・PUT `/image/prompt` | 立ち絵の操作 |
 | PUT `/people/{id}/describe`・POST `/describe/redo｜confirm` | 新しい人物の説明文 |
+| GET `/presets/sonic-status` | 各プリセットの声が SonicForge に今あるか（present・missing・name_conflict） |
+| GET `/people/{id}/lines` | 全台詞の報告（行ごとの判定・ファイル）と要約 |
+| POST `/people/{id}/lines/rebuild`・`/lines/cancel` | 全台詞（または `only` の行）の読み直しを列へ／取り消す |
+| POST `/people/{id}/voice/reregister` | 保管した見本の音から声を登録し直す（作業列） |
 | GET/PUT `/settings` | 手元の LLM のモデル |
 
 ## Irodori を使うときの注意

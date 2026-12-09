@@ -69,7 +69,7 @@ export interface CastPersonView {
   flow: { voice?: VoiceFlow; image?: ImageFlow; describe?: DescribeFlow };
   current: {
     image?: { file: string; at: string };
-    voice?: { voice_name: string; voice_id: string; sample: string; lines: { text: string; file: string }[]; at: string };
+    voice?: { voice_name: string; voice_id: string; sample: string; lines: { text: string; file: string }[]; at: string; version?: number };
   };
   result: { done?: boolean; at?: string; summary?: string } | null;
   history: CastHistory[];
@@ -78,8 +78,31 @@ export interface CastPersonView {
   all_rejected: boolean;
   display_image: string;
   display_voice: string;
+  preset?: VoicePreset | null;
+  lines_summary?: LinesSummary | null;
   queue?: CastQueue;
 }
+
+export interface PresetVersion {
+  version: number; at: string; voice_name: string; voice_id: string; sample: string;
+  lines: { text: string; file: string }[]; caption: string; ref_text: string; seed: number | null; round: number | null;
+}
+export interface VoicePreset extends PresetVersion {
+  id: string; name: string; candidate: number | null; gender: string; age: number | null; readings: string[];
+  caption_source: { by?: string; model?: string }; engine: { engine?: string; model?: string; revision?: string };
+  previous: PresetVersion[]; reregistered_at?: string; imported?: boolean;
+}
+export type PresetSonicState = "present" | "missing" | "name_conflict";
+
+export interface LineRow {
+  id: string; stem: string; text: string; kind?: string; status: "ok" | "review" | "skipped" | "pending";
+  cer: number | null; added_ratio: number | null; spoken_sec: number | null; attempts: number; reason: string | null; file: string;
+}
+export interface LinesSummary {
+  ok: number; review: number; skipped: number; pending: number; total: number; at: string | null; complete: boolean;
+  progress: { done: number; total: number } | null; job: CastJob | null; error: string | null;
+}
+export interface LinesReport { report: { version?: number; at?: string; complete?: boolean; rows: LineRow[] } | null; summary: LinesSummary | null; readings: string[] }
 
 export interface CastQueue {
   pending: { project: string; id: string; kind: string }[];
@@ -91,6 +114,7 @@ export interface CastOverview {
   people: CastPersonView[];
   counts: Partial<Record<CastStatus, number>>;
   review_count: number;
+  presets: VoicePreset[];
   queue: CastQueue;
   gpu: { vram_used_bytes: number | null; vram_total_bytes: number | null; utilization_percent: number | null; free_bytes: number | null } | null;
 }
@@ -114,13 +138,18 @@ export const castApi = {
   newPerson: (project: string, body: NewPersonInput) => post<CastPerson>(`${base(project)}/people`, body),
   editPerson: (project: string, id: string, body: Partial<Pick<CastPerson, "caption" | "ref_text" | "look" | "profile" | "name">>) =>
     put(person(project, id), body),
+  presetStatus: (project: string) => api<{ ok: boolean; reason?: string; status: Record<string, PresetSonicState> }>(`${base(project)}/presets/sonic-status`),
+  lines: (project: string, id: string) => api<LinesReport>(`${person(project, id)}/lines`),
+  linesRebuild: (project: string, id: string, body: { only?: string[]; readings?: string[] } = {}) => post(`${person(project, id)}/lines/rebuild`, body),
+  linesCancel: (project: string, id: string) => post(`${person(project, id)}/lines/cancel`),
+  reregister: (project: string, id: string) => post(`${person(project, id)}/voice/reregister`),
   settings: (project: string) => api<{ llm_model: string }>(`${base(project)}/settings`),
   saveSettings: (project: string, llm_model: string) => put<{ llm_model: string }>(`${base(project)}/settings`, { llm_model }),
   saveRequest: (project: string, id: string, body: { fix: CastFix; gender?: string; age?: number | null; note: string; image_prompt: string }) =>
     put(`${person(project, id)}/request`, body),
   submit: (project: string, id: string) => post(`${person(project, id)}/submit`),
   cancel: (project: string, id: string) => post(`${person(project, id)}/cancel`),
-  retry: (project: string, id: string, target: "voice" | "image" | "describe") => post(`${person(project, id)}/retry`, { target }),
+  retry: (project: string, id: string, target: "voice" | "image" | "describe" | "lines") => post(`${person(project, id)}/retry`, { target }),
   voice: {
     pick: (p: string, id: string, index: number) => post(`${person(p, id)}/voice/pick`, { index }),
     star: (p: string, id: string, index: number) => post(`${person(p, id)}/voice/star`, { index }),

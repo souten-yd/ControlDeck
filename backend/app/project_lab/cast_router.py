@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import asyncio
 import mimetypes
+import re
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
@@ -17,7 +18,7 @@ from sqlalchemy.orm import Session
 from app.audit import service as audit
 from app.database import get_db
 from app.models import User
-from app.project_lab import cast_flow, cast_store
+from app.project_lab import cast_exec, cast_flow, cast_presets, cast_store
 from app.project_lab.cast_store import CastError
 from app.security.deps import require_permission
 
@@ -98,6 +99,11 @@ class DescribeBody(_Body):
 
 class RetryBody(_Body):
     target: str
+
+
+class LinesBody(_Body):
+    only: list[str] | None = Field(default=None, max_length=200)   # 指定した台詞 id だけ読み直す（無ければ全部）
+    readings: list[str] | None = Field(default=None, max_length=8)
 
 
 def _runner(user: User = Depends(require_permission("project_lab.run")),
@@ -304,6 +310,73 @@ async def voice_adopt(project_id: str, pid: str, request: Request,
                       user: User = Depends(_runner), db: Session = Depends(get_db)):
     return await _act(project_id, pid, "voice_adopt", request, db, user,
                       lambda project: cast_flow.voice_adopt(project, project_id, pid, user.id))
+
+
+@router.post("/people/{pid}/voice/reregister")
+async def voice_reregister(project_id: str, pid: str, request: Request,
+                           user: User = Depends(_runner), db: Session = Depends(get_db)):
+    return await _act(project_id, pid, "voice_reregister", request, db, user,
+                      lambda project: cast_flow.voice_reregister(project, project_id, pid, user.id))
+
+
+@router.get("/presets/sonic-status")
+async def preset_sonic_status(project_id: str, user: User = Depends(require_permission("project_lab.run")),
+                              _workflows: User = Depends(require_permission("workflows.run"))):
+    """各プリセットの声が SonicForge に今あるか（sonic.voice.list を 1 回。開いたときだけ呼ぶ）。"""
+    project = _project(project_id)
+    presets = await asyncio.to_thread(cast_presets.list_presets, project)
+    try:
+        user_ctx = await asyncio.to_thread(cast_flow._load_user, user.id)
+        voices = await cast_exec.executors.voice_list(user_ctx)
+    except (CastError, cast_exec.ExecError) as exc:
+        return {"ok": False, "reason": str(exc), "status": {}}
+    by_id = {v.get("voice_id") for v in voices}
+    by_name = {v.get("name") for v in voices}
+    status = {}
+    for p in presets:
+        if p.get("voice_id") in by_id:
+            status[p["id"]] = "present"
+        elif p.get("voice_name") in by_name:
+            status[p["id"]] = "name_conflict"
+        else:
+            status[p["id"]] = "missing"
+    return {"ok": True, "status": status}
+
+
+@router.get("/people/{pid}/lines")
+async def lines_report(project_id: str, pid: str, user: User = Depends(require_permission("project_lab.view"))):
+    """全台詞の作り直しの報告（行ごとの判定・ファイル）。"""
+    project = _project(project_id)
+    cast_store.person_id(pid)
+
+    def build() -> dict[str, Any]:
+        state = cast_store.load_state(project)
+        fl = ((state["people"].get(pid) or {}).get("flow") or {}).get("lines")
+        report = cast_presets.load_report(project, pid)
+        return {"report": report, "summary": cast_flow.lines_summary(project, pid, fl),
+                "readings": list((fl or {}).get("readings") or [])}
+
+    try:
+        return await asyncio.to_thread(build)
+    except CastError as exc:
+        raise _bad(exc) from exc
+
+
+@router.post("/people/{pid}/lines/rebuild")
+async def lines_rebuild(project_id: str, pid: str, body: LinesBody, request: Request,
+                        user: User = Depends(_runner), db: Session = Depends(get_db)):
+    names = body.readings
+    if names is not None and any(not re.fullmatch(r"[A-Za-z0-9_.\-぀-ヿ㐀-鿿]{1,64}", r) for r in names):
+        raise HTTPException(status_code=422, detail="読みの辞書の名前が不正です")
+    return await _act(project_id, pid, "lines_rebuild", request, db, user,
+                      lambda project: cast_flow.lines_rebuild(project, project_id, pid, user.id, only=body.only, readings=names))
+
+
+@router.post("/people/{pid}/lines/cancel")
+async def lines_cancel(project_id: str, pid: str, request: Request,
+                       user: User = Depends(_runner), db: Session = Depends(get_db)):
+    return await _act(project_id, pid, "lines_cancel", request, db, user,
+                      lambda project: cast_flow.lines_cancel(project, project_id, pid))
 
 
 @router.post("/people/{pid}/voice/retrial")

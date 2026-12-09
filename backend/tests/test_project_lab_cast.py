@@ -25,6 +25,7 @@ class FakeExecutors:
         self.deleted: list[str] = []
         self.seq = 0
         self.fail_image = False
+        self.reject: dict[str, int] = {}
         self.describe_answer = "説明文: 28歳の女性。落ち着いた中音で、ゆっくり話す。\n読む文: ここから先は、私が案内します。"
 
     async def voice_cast(self, user, payload, *, subject):
@@ -40,9 +41,16 @@ class FakeExecutors:
             voice_id = f"voice:{self.seq:036d}"
             self.voices[voice_id] = payload["voice_name"]
             return {"stage": "preset", "voice_id": voice_id}
-        lines = [{"key": l["key"], "text": l["text"], "status": "ok", "asset_id": f"asset:t{i}", "cer": 0.02,
-                  "attempts": [{"asset_id": f"asset:t{i}", "cer": 0.02, "added_ratio": 1.0, "spoken_sec": 3.0}]}
-                 for i, l in enumerate(payload["lines"])]
+        lines = []
+        for i, l in enumerate(payload["lines"]):
+            left = self.reject.get(l["key"], 0)
+            if left:   # 関門を通らない行（reject[key] 回まで）
+                self.reject[l["key"]] = left - 1
+                lines.append({"key": l["key"], "text": l["text"], "status": "rejected", "asset_id": f"asset:r{i}", "cer": 0.9,
+                              "reason": "誤り率が高い", "attempts": [{"asset_id": f"asset:r{i}", "cer": 0.9, "reason": "誤り率が高い"}]})
+                continue
+            lines.append({"key": l["key"], "text": l["text"], "status": "ok", "asset_id": f"asset:t{i}", "cer": 0.02,
+                          "attempts": [{"asset_id": f"asset:t{i}", "cer": 0.02, "added_ratio": 1.0, "spoken_sec": 3.0}]})
         return {"stage": "synth", "lines": lines, "ok_count": len(lines), "rejected_count": 0}
 
     async def voice_list(self, user):
@@ -51,6 +59,17 @@ class FakeExecutors:
     async def voice_delete(self, user, voice_id):
         self.deleted.append(voice_id)
         self.voices.pop(voice_id, None)
+
+    clone_fail = False
+
+    async def voice_clone(self, user, *, name, path, ref_text, model=""):
+        self.calls.append(("voice_clone", name, str(path), ref_text, model))
+        if self.clone_fail:
+            raise cast_exec.ExecError("clone できません")
+        self.seq += 1
+        voice_id = f"voice:{self.seq:036d}"
+        self.voices[voice_id] = name
+        return {"voice_id": voice_id, "engine": "tts.irodori"}
 
     def read_grant(self, user, path):
         self.calls.append(("grant", str(path)))
@@ -208,7 +227,7 @@ def test_voice_full_flow_design_trial_adopt(env):
     record = json.loads((adopted / "voice.json").read_text(encoding="utf-8"))
     assert record["voice_name"] == "demo-p1" and (project / record["sample"]).is_file()
     assert view["current"]["voice"]["voice_name"] == "demo-p1"
-    assert [h["kind"] for h in view["history"]][-2:] == ["adopt", "accept"]
+    assert [h["kind"] for h in view["history"]][-3:] == ["adopt", "accept", "lines_rebuild"]   # 採用の後、全台詞の作り直しが自動で走る
     # 別プロジェクトや CodeDEV の他の場所には何も書かれていない
     assert not (project.parent / ".controldeck").exists()
 
@@ -421,3 +440,221 @@ def test_import_candidates_lists_cast_json_only(env):
     (project / "link.json").symlink_to(project / "cast.json")
     items = client.get(BASE + "/import-candidates").json()["items"]
     assert items == [{"path": "cast.json", "people": 1}, {"path": "art/cast-src.json", "people": 2}]
+
+
+# ---- 声のプリセット（正本）----
+
+def _adopt_voice(client, pick=2):
+    _post(client, "/people/p1/voice/pick", {"index": pick})
+    _run()
+    _post(client, "/people/p1/voice/adopt")
+    _run()
+
+
+def test_adopt_writes_preset_and_index_and_versions(env):
+    """目的: 採用が presets/<id>.json（正本）と index.json に残り、再採用で前の版の音と JSON が v<N>/ へ移って版が増える。根拠: 利用者 12/09「声のプリセットは Project Lab に保管して欲しい」。上書きで前の声が失われていた。"""
+    client, project, fake = env
+    _submit(client, "p1", fix="voice")
+    _run()
+    _adopt_voice(client)
+    presets = project / ".controldeck/cast/presets"
+    p1 = json.loads((presets / "p1.json").read_text(encoding="utf-8"))
+    assert p1["version"] == 1 and p1["voice_name"] == "demo-p1" and p1["candidate"] == 2
+    assert p1["caption_source"]["by"] and p1["previous"] == [] and p1["sample"].endswith("voice-sample.wav")
+    assert (project / p1["sample"]).is_file() and all((project / row["file"]).is_file() for row in p1["lines"] if row["file"])
+    index = json.loads((presets / "index.json").read_text(encoding="utf-8"))
+    assert [(r["id"], r["version"], r["voice_name"]) for r in index["presets"]] == [("p1", 1, "demo-p1")]
+    first_voice = p1["voice_id"]
+    # 再採用: 前の版の音と JSON は v1/ へ移り、版が増える。前の声は消え、新しい見本で作り直す
+    _post(client, "/people/p1/cancel")
+    _submit(client, "p1", fix="voice")
+    _run()
+    _adopt_voice(client, pick=3)
+    p2 = json.loads((presets / "p1.json").read_text(encoding="utf-8"))
+    assert p2["version"] == 2 and p2["voice_id"] != first_voice and first_voice in fake.deleted
+    assert len(p2["previous"]) == 1 and p2["previous"][0]["version"] == 1
+    old = p2["previous"][0]
+    assert old["sample"].startswith(".controldeck/cast/adopted/p1/v1/") and (project / old["sample"]).is_file()
+    assert (project / ".controldeck/cast/adopted/p1/v1/voice.json").is_file()
+    assert (project / p2["sample"]).is_file() and p2["sample"] != old["sample"]
+    legacy = json.loads((project / ".controldeck/cast/adopted/p1/voice.json").read_text(encoding="utf-8"))
+    assert legacy["voice_id"] == p2["voice_id"]
+    view = _person(client)
+    assert view["preset"]["version"] == 2 and view["current"]["voice"]["version"] == 2
+    assert list(fake.voices.values()) == ["demo-p1"]
+
+
+def test_existing_adoption_is_imported_into_presets(env):
+    """目的: presets が無く adopted/<id>/voice.json だけがある既存の採用を、一覧の読み込みで取り込む。根拠: 本番の採用済み（ChaosHead f0_9）は presets 導入前に作られた。"""
+    client, project, _ = env
+    folder = project / ".controldeck/cast/adopted/p2"
+    (folder / "lines").mkdir(parents=True)
+    (folder / "voice-sample.wav").write_bytes(WAV)
+    (folder / "lines/line-1.wav").write_bytes(WAV)
+    (folder / "voice.json").write_text(json.dumps({
+        "voice_name": "demo-p2", "voice_id": "voice:old", "caption": "30歳の女性。", "ref_text": "こちら通信室。",
+        "seed": 7, "round": 1, "at": "2026-12-09T16:00:00+0900",
+        "sample": ".controldeck/cast/adopted/p2/voice-sample.wav",
+        "lines": [{"text": "あ", "file": ".controldeck/cast/adopted/p2/lines/line-1.wav"}]}, ensure_ascii=False), encoding="utf-8")
+    overview = client.get(BASE).json()
+    assert [p["id"] for p in overview["presets"]] == ["p2"]
+    preset = overview["presets"][0]
+    assert preset["version"] == 1 and preset["voice_id"] == "voice:old" and preset["gender"] == "女" and preset["name"] == "架空の乙"
+    assert (project / ".controldeck/cast/presets/index.json").is_file()
+    assert client.get(BASE).json()["presets"][0]["version"] == 1   # 2 回目は作り直さない
+
+
+def test_sonic_status_and_reregister(env):
+    """目的: SonicForge の声の有無を present/missing で返し、無いときは保管した見本の音から同じ名前で作り直して voice_id を書き換える（版は増えない）。根拠: 声の実体が消えると戻す道が無かった。"""
+    client, project, fake = env
+    _submit(client, "p1", fix="voice")
+    _run()
+    _adopt_voice(client)
+    voice_id = _person(client)["preset"]["voice_id"]
+    status = client.get(BASE + "/presets/sonic-status").json()
+    assert status["ok"] and status["status"] == {"p1": "present"}
+    # 声の実体が消えた
+    fake.voices.clear()
+    assert client.get(BASE + "/presets/sonic-status").json()["status"] == {"p1": "missing"}
+    _post(client, "/people/p1/voice/reregister")
+    _run()
+    view = _person(client)
+    new_id = view["preset"]["voice_id"]
+    assert new_id != voice_id and fake.voices == {new_id: "demo-p1"} and view["preset"]["version"] == 1
+    call = [c for c in fake.calls if c[0] == "voice_clone"][0]
+    assert call[1] == "demo-p1" and call[2].endswith("adopted/p1/voice-sample.wav") and call[3]
+    assert not view["flow"]["voice"]["error"] and view["history"][-1]["kind"] == "reregister"
+    assert client.get(BASE + "/presets/sonic-status").json()["status"] == {"p1": "present"}
+    # 既にあるなら何もしない
+    n = len([c for c in fake.calls if c[0] == "voice_clone"])
+    _post(client, "/people/p1/voice/reregister")
+    _run()
+    assert len([c for c in fake.calls if c[0] == "voice_clone"]) == n
+
+
+def test_reregister_refuses_same_name_other_voice_and_reports_failure(env):
+    """目的: 同名の別の声があるときは消さず失敗にし、clone の失敗は画面へ理由つきで出す。プリセットが無い人は断る。根拠: 既存の決まり（別の声を勝手に消さない）。"""
+    client, project, fake = env
+    _submit(client, "p1", fix="voice")
+    _run()
+    _adopt_voice(client)
+    fake.voices.clear()
+    fake.voices["voice:other"] = "demo-p1"
+    _post(client, "/people/p1/voice/reregister")
+    _run()
+    view = _person(client)
+    assert "同じ名前" in view["flow"]["voice"]["error"] and "voice:other" in fake.voices and not fake.deleted[1:]
+    assert not [c for c in fake.calls if c[0] == "voice_clone"]
+    assert client.get(BASE + "/presets/sonic-status").json()["status"] == {"p1": "name_conflict"}
+    fake.voices.clear()
+    fake.clone_fail = True
+    _post(client, "/people/p1/retry", {"target": "voice"})
+    _run()
+    assert "clone できません" in _person(client)["flow"]["voice"]["error"]
+    # プリセットが無い人物は断る
+    r = client.post(BASE + "/people/p2/voice/reregister", json={}, headers=CSRF_HEADERS)
+    assert r.status_code == 422
+
+
+# ---- 全台詞の作り直し ----
+
+def _lines_json(project, count, extra=None):
+    items = [{"id": f"l{i + 1}", "text": f"これは{i + 1}番目の台詞です。"} for i in range(count)]
+    items += extra or []
+    (project / "art" / "lines.json").write_text(json.dumps(items, ensure_ascii=False), encoding="utf-8")
+
+
+def _synth_calls(fake):
+    return [c[1] for c in fake.calls if c[0] == "voice_cast" and c[1]["stage"] == "synth"]
+
+
+def test_lines_rebuild_runs_in_chunks_of_20_and_reports(env):
+    """目的: 採用の後、全台詞を 20 行ずつ読み直し、行ごとの判定を lines-report.json に残す。独白は読ませず外す。
+    落ちた行は句読点だけ変えて 2 回まで読み直し、それでも落ちたら要確認で残す。根拠: 利用者 12/09（全台詞の作り直しと ASR 自動評価）。"""
+    client, project, fake = env
+    _lines_json(project, 44, [{"id": "m1", "text": "〈ここは危ない〉", "kind": "monologue"}, {"id": "c1", "text": "ぎゃあ", "kind": "cry"}])
+    _submit(client, "p1", fix="voice")
+    _run()
+    _post(client, "/people/p1/voice/pick", {"index": 2})
+    _run()
+    fake.reject.update({"l3": 1, "l7": 5})   # 試作の後に仕込む。l3 は 2 回目で通る・l7 は落ち続ける
+    before = len(_synth_calls(fake))
+    _post(client, "/people/p1/voice/adopt")
+    _run()
+    calls = _synth_calls(fake)[before:]
+    assert [len(c["lines"]) for c in calls if len(c["lines"]) > 2] == [20, 20, 4]   # 読み直し（落ちた行だけ）は小さい呼び出し
+    assert all(len(c["lines"]) <= 20 and c["attempts"] == 1 for c in calls)
+    report = json.loads((project / ".controldeck/cast/adopted/p1/lines-report.json").read_text(encoding="utf-8"))
+    rows = {r["id"]: r for r in report["rows"]}
+    assert report["complete"] and len(rows) == 46
+    assert rows["m1"]["status"] == "skipped" and rows["c1"]["status"] == "skipped" and not rows["m1"]["file"]
+    assert rows["l3"]["status"] == "ok" and rows["l3"]["attempts"] == 2
+    assert rows["l7"]["status"] == "review" and rows["l7"]["attempts"] == 3 and rows["l7"]["reason"] and rows["l7"]["file"]
+    assert rows["l1"]["status"] == "ok" and (project / rows["l1"]["file"]).is_file()
+    assert rows["l1"]["file"].endswith("adopted/p1/lines/l1.wav")
+    # 句読点だけ変えた読み直し（言葉は変えない）
+    l7_texts = [x["text"] for c in calls for x in c["lines"] if x["key"] == "l7"]
+    assert len(l7_texts) == 3 and len(set(l7_texts)) == 3
+    view = _person(client)
+    summary = view["lines_summary"]
+    assert (summary["ok"], summary["review"], summary["skipped"], summary["total"]) == (43, 1, 2, 46)
+    assert summary["progress"] == {"done": 44, "total": 44} and summary["complete"]
+    full = client.get(BASE + "/people/p1/lines").json()
+    assert len(full["report"]["rows"]) == 46
+    assert len(view["lines"]) <= 20   # 一覧の応答には全部は載せない
+    assert view["preset"]["lines_report"]["review"] == 1
+
+
+def test_lines_reread_one_line_with_readings_and_versions_move(env):
+    """目的: 要確認の行だけを読みの辞書つきで読み直せる。再採用では前の版の台詞と報告が v<N>/ へ移る。
+    根拠: 利用者 12/09。presets の版と同じ扱い。"""
+    client, project, fake = env
+    _lines_json(project, 5)
+    _submit(client, "p1", fix="voice")
+    _run()
+    fake.reject["l2"] = 10
+    _adopt_voice(client)
+    adopted = project / ".controldeck/cast/adopted/p1"
+    rows = {r["id"]: r for r in json.loads((adopted / "lines-report.json").read_text(encoding="utf-8"))["rows"]}
+    assert rows["l2"]["status"] == "review"
+    fake.reject.clear()
+    n = len(_synth_calls(fake))
+    _post(client, "/people/p1/lines/rebuild", {"only": ["l2"], "readings": ["dict-a"]})
+    _run()
+    calls = _synth_calls(fake)[n:]
+    assert len(calls) == 1 and [x["key"] for x in calls[0]["lines"]] == ["l2"] and calls[0]["reading_dictionaries"] == ["dict-a"]
+    rows = {r["id"]: r for r in json.loads((adopted / "lines-report.json").read_text(encoding="utf-8"))["rows"]}
+    assert rows["l2"]["status"] == "ok" and rows["l2"]["attempts"] == 4 and rows["l1"]["status"] == "ok" and len(rows) == 5
+    # 再採用: 前の版の台詞は v1/ へ
+    _post(client, "/people/p1/cancel")
+    _submit(client, "p1", fix="voice")
+    _run()
+    _adopt_voice(client, pick=3)
+    assert (adopted / "v1/lines-report.json").is_file() and (adopted / "v1/lines/l1.wav").is_file()
+    new = json.loads((adopted / "lines-report.json").read_text(encoding="utf-8"))
+    assert new["version"] == 2 and (adopted / "lines/l1.wav").is_file()
+    preset = _person(client)["preset"]
+    assert preset["lines_report"]["path"].endswith("adopted/p1/lines-report.json")
+    assert preset["previous"][0]["lines_report"]["path"].endswith("adopted/p1/v1/lines-report.json")
+
+
+def test_lines_cancel_and_large_line_list_loaded(env):
+    """目的: 順番待ちの作業は取り消せ、台詞の一覧は 20 行を超えても全部読む（試作は先頭の 4 行のまま）。根拠: 利用者 12/09。"""
+    client, project, fake = env
+    _lines_json(project, 120)
+    _submit(client, "p1", fix="voice")
+    _run()
+    _adopt_voice(client)
+    assert len(json.loads((project / ".controldeck/cast/adopted/p1/lines-report.json").read_text(encoding="utf-8"))["rows"]) == 120
+    assert [len(c["lines"]) for c in fake_trial_lines(fake)] == [4]   # 試作は先頭の 4 行の 1 回だけ
+    _post(client, "/people/p1/lines/rebuild", {})
+    assert _person(client)["lines_summary"]["job"]["state"] == "queued"
+    _post(client, "/people/p1/lines/cancel")
+    assert _person(client)["lines_summary"]["job"] is None
+    _run()   # 取り消した作業は動かない
+    r = client.post(BASE + "/people/p2/lines/rebuild", json={}, headers=CSRF_HEADERS)
+    assert r.status_code == 422   # 採用した声が無い
+
+
+def fake_trial_lines(fake):
+    return [c for c in _synth_calls(fake) if len(c["lines"]) <= 4 and c["lines"][0]["key"] == "l1" and len(c["lines"]) == 4]

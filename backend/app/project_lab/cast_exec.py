@@ -3,7 +3,7 @@
 作業列（cast_flow）はここの `executors` だけを呼ぶ。試験は `executors` を偽物に差し替える
 （本番の Add-on は試験で使わない）。実体は既存の道の薄い写し:
   声      : execution.invoke(workflow_executors, sonic-forge, sonic.voice.cast)   同期で結果を返す
-  声の削除・一覧: agent tool sonic.voice.delete / sonic.voice.list（Job 経由）
+  声の削除・一覧・作り直し: agent tool sonic.voice.delete / list / create（clone。Job 経由）
   立ち絵  : agent tool media.generate（image.edit / image.generate。券 grant で今の絵を渡す。
             workflow 版は券を取り込まないため、終わるまで待って asset_id を返す agent 版を使う）
   取り出し: execution.fetch_asset（Add-on の asset 読み出し口）
@@ -76,6 +76,26 @@ class Executors:
             raise ExecError(f"今の立ち絵を Add-on へ渡せません: {exc}") from exc
         except Exception as exc:  # files.FileAccessError など（許可された場所の外）
             raise ExecError(f"今の立ち絵を Add-on へ渡せません: {exc}") from exc
+
+    async def voice_clone(self, user: dict[str, Any], *, name: str, path: Path, ref_text: str,
+                          model: str = "") -> dict[str, Any]:
+        """保管した見本の音から、同じ名前で声を作り直す（sonic.voice.create の clone・Irodori）。
+
+        見本は ControlDeck が Irodori で作った合成音声。読み取り grant は本体の中から作る（image と同じ道）。
+        """
+        try:
+            grant = runtime_grants.create(SONIC, user["id"], str(path), "read")["grant_id"]
+        except Exception as exc:  # noqa: BLE001 - grant・許可された場所の外など
+            raise ExecError(f"保管した見本の音を Add-on へ渡せません: {exc}") from exc
+        args: dict[str, Any] = {"name": name, "method": "clone", "languages": ["ja"], "reference_grant": grant,
+                                "rights_confirmed": True, "engine": "tts.irodori"}
+        if ref_text:
+            args["reference_text"] = ref_text
+        if model:
+            args["model"] = model
+        result = await self._agent(SONIC, "sonic.voice.create", user, args)
+        output = result.get("output") if isinstance(result, dict) else None
+        return output if isinstance(output, dict) else {}
 
     async def image_job(self, user: dict[str, Any], *, operation: str, intent: str, seed: int,
                         grant_id: str | None) -> str:

@@ -27,7 +27,7 @@ export function StatusChip({ status, hasError }: { status: CastStatus; hasError?
 }
 
 export const JOB_LABEL: Record<string, string> = {
-  voice_design: "声の候補を作成", voice_trial: "台詞で試作", voice_adopt: "声を登録", voice_cleanup: "仮の声を片付け",
+  voice_design: "声の候補を作成", voice_trial: "台詞で試作", voice_adopt: "声を登録", voice_cleanup: "仮の声を片付け", voice_reregister: "声を登録し直し", lines_rebuild: "全台詞を作り直し",
   image_prompt: "立ち絵の指示文を作成", image_generate: "立ち絵を作成", describe: "声の説明文を作成",
 };
 
