@@ -42,6 +42,18 @@ const overview = {
   gpu: { vram_used_bytes: 1e9, vram_total_bytes: 32e9, utilization_percent: 3, free_bytes: 31e9 },
 };
 
+const allLines = {
+  people: [
+    { id: "p4", name: "架空の通信士", ok: 40, review: 5, skipped: 2, pending: 0, total: 47, has_voice: true, version: 2, imported_voice: false, evaluated_at: "2026-12-09T17:00:00+0900", has_report: true, job: null, progress: null, error: null },
+    { id: "p5", name: "架空の斥候", ok: 18, review: 0, skipped: 1, pending: 3, total: 22, has_voice: true, version: 0, imported_voice: true, evaluated_at: "2026-12-09T17:00:00+0900", has_report: true, job: { kind: "lines_rebuild", state: "running" }, progress: { done: 8, total: 20 }, error: null },
+    { id: "p6", name: "架空の技師", ok: 0, review: 0, skipped: 0, pending: 12, total: 12, has_voice: false, version: null, imported_voice: false, evaluated_at: null, has_report: false, job: null, progress: null, error: null },
+  ],
+  total: { ok: 58, review: 5, skipped: 3, pending: 15, total: 81, people: 3, with_voice: 2, with_review: 1, working: 1 },
+  voice_prefix: "demo-irodori-",
+};
+const bulkPlan = { action: "review", people: [{ id: "p4", name: "架空の通信士", rows: 5 }], excluded: [{ id: "p6", name: "架空の技師", reason: "採用した声も取り込んだ声もありません" }],
+  rows: 5, seconds: 25, seconds_per_line: 5 };
+
 for (const [width, height] of [[320, 700], [1280, 900]] as const) {
   test(`声と立ち絵: 一覧と人物の画面（${width}px）`, async ({ page, context }) => {
     test.skip(!hasSession(), "E2E credentials required");
@@ -61,6 +73,12 @@ for (const [width, height] of [[320, 700], [1280, 900]] as const) {
     await page.route(/\/api\/v1\/project-lab\/projects\/demo\/cast\/people\/p4\/lines\/rebuild$/, (route) => { rereads.push(route.request().postDataJSON()); return route.fulfill({ json: adoptedP4 }); });
     await page.route(/\/api\/v1\/project-lab\/projects\/demo\/cast\/people\/p4$/, (route) => route.fulfill({ json: adoptedP4 }));
     await page.route(/\/api\/v1\/project-lab\/projects\/demo\/cast\/people\/p3$/, (route) => route.fulfill({ json: idleZero }));
+    const bulkPosts: unknown[] = [];
+    const importPosts: unknown[] = [];
+    await page.route(/\/api\/v1\/project-lab\/projects\/demo\/cast\/lines\/overview$/, (route) => route.fulfill({ json: allLines }));
+    await page.route(/\/api\/v1\/project-lab\/projects\/demo\/cast\/lines\/bulk\/plan$/, (route) => route.fulfill({ json: bulkPlan }));
+    await page.route(/\/api\/v1\/project-lab\/projects\/demo\/cast\/lines\/bulk$/, (route) => { bulkPosts.push(route.request().postDataJSON()); return route.fulfill({ json: { ...bulkPlan, queued: [{ id: "p4", kind: "lines_rebuild" }] } }); });
+    await page.route(/\/api\/v1\/project-lab\/projects\/demo\/cast\/voices\/import$/, (route) => { importPosts.push(route.request().postDataJSON()); return route.fulfill({ json: { prefix: "demo-irodori-", imported: [{ id: "p6", voice_name: "demo-irodori-p6", rows: 12 }], missing: [], ambiguous: [], has_preset: [] } }); });
     await page.route(/\/api\/v1\/project-lab\/projects\/demo\/cast$/, (route) => route.fulfill({ json: overview }));
     await page.goto("/project-lab/demo/cast");
     await expect(page.getByRole("heading", { name: "声と立ち絵" })).toBeVisible();
@@ -116,6 +134,29 @@ for (const [width, height] of [[320, 700], [1280, 900]] as const) {
     await page.getByText("人物を取り込む").click();
     await expect(page.getByRole("combobox").filter({ has: page.locator("option[value='cast.json']") })).toHaveValue("cast.json");
     await page.screenshot({ path: `test-results/project-lab-cast-import-${width}.png`, fullPage: true });
+
+    // 全員の台詞: 畳んだ節。人ごとの数・合計・絞り込み・見積もり（人数・行数・時間）を確かめてから作業列へ。
+    await expect(page.getByTestId("all-lines-row")).toHaveCount(0);
+    await page.getByText("全員の台詞", { exact: true }).click();
+    await expect(page.getByTestId("all-lines-row")).toHaveCount(3);
+    await expect(page.getByTestId("all-lines-total")).toHaveText(/3 人 · 合格 58\/78 · 要確認 5（1 人）· 外した 3 · 未評価 15/);
+    await expect(page.getByTestId("all-lines-row").first()).toContainText("要確認 5");
+    await expect(page.getByTestId("all-lines-row").nth(1)).toContainText("取り込んだ声（版 0）");
+    await page.screenshot({ path: `test-results/project-lab-cast-all-lines-${width}.png`, fullPage: true });
+    await page.getByLabel("要確認がある人だけ").check();
+    await expect(page.getByTestId("all-lines-row")).toHaveCount(1);
+    await page.getByLabel("要確認がある人だけ").uncheck();
+    await page.getByRole("button", { name: "要確認の行だけ読み直す" }).click();
+    await expect(page.getByTestId("bulk-plan")).toContainText("1 人 · 5 行 · 見込み 約 25 秒");
+    await expect(page.getByText("対象にならない 1 人")).toBeVisible();
+    await page.screenshot({ path: `test-results/project-lab-cast-all-lines-plan-${width}.png`, fullPage: true });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBe(0);
+    await page.getByRole("button", { name: "作業列へ入れる" }).click();
+    await expect.poll(() => bulkPosts.length).toBe(1);
+    expect(bulkPosts[0]).toEqual({ action: "review", ids: null });
+    await page.getByRole("button", { name: "今の声を取り込む" }).first().click();   // 声の無い人 1 人だけ
+    await expect.poll(() => importPosts.length).toBe(1);
+    expect(importPosts[0]).toEqual({ ids: ["p6"], prefix: "demo-irodori-" });
 
     // 無い声は「登録し直す」で作業列へ入る（最後に押す。トーストが写真に写らないように）。
     await page.getByText("声のプリセット（2 人）").click();

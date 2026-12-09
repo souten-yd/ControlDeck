@@ -9,7 +9,12 @@ function Row({ project, row, busy, onReread }: { project: string; row: LineRow; 
       <p className="text-xs text-zinc-700 dark:text-zinc-200">{row.text}</p>
       {row.status === "review" && (
         <p className="text-xs text-amber-700 dark:text-amber-300">
-          {row.reason ?? "要確認"}{row.cer != null ? `（誤り率 ${row.cer}）` : ""} · 試した回数 {row.attempts}
+          {row.reason ?? "要確認"}{row.cer != null ? `（誤り率 ${row.cer}）` : ""} · {row.attempts > 0 ? `試した回数 ${row.attempts}` : "今の音の評価"}
+        </p>
+      )}
+      {row.heard && row.status !== "skipped" && (
+        <p className="text-xs text-zinc-500" data-testid="line-heard">
+          聞こえた文: {row.heard}{row.misread?.length ? `（誤読 ${row.misread.join("、")}）` : ""}
         </p>
       )}
       {row.status === "skipped" && <p className="text-xs text-zinc-500">{row.reason}</p>}

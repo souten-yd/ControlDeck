@@ -97,6 +97,20 @@ class Executors:
         output = result.get("output") if isinstance(result, dict) else None
         return output if isinstance(output, dict) else {}
 
+    async def transcribe(self, user: dict[str, Any], path: Path) -> str:
+        """プロジェクトの音 1 本を SonicForge の ASR（sonic.transcribe）で書き起こす。作り直さず聞き取りだけ。"""
+        try:
+            grant = runtime_grants.create(SONIC, user["id"], str(path), "read")["grant_id"]
+        except Exception as exc:  # noqa: BLE001 - grant・許可された場所の外など
+            raise ExecError(f"音を Add-on へ渡せません: {exc}") from exc
+        result = await self._agent(SONIC, "sonic.transcribe", user, {
+            "task": "speech.asr.transcribe", "input": {"grant_id": grant}, "content_language": "ja", "quality": "balanced"})
+        output = result.get("output") if isinstance(result, dict) else None
+        found = _transcript_text(output)
+        if found is None:
+            raise ExecError("ASR の答えから文字を取り出せませんでした")
+        return found
+
     async def image_job(self, user: dict[str, Any], *, operation: str, intent: str, seed: int,
                         grant_id: str | None) -> str:
         """画像 1 枚を作り、asset_id を返す（終わるまで待つ）。"""
@@ -164,6 +178,26 @@ class Executors:
         if not (answer or "").strip():
             raise ExecError("手元の LLM の答えが空でした")
         return answer.strip(), str(target.model)
+
+
+def _transcript_text(output: object) -> str | None:
+    """sonic.transcribe の output から書き起こしの文字を取り出す（text / transcript / segments[].text のどれでも）。"""
+    if isinstance(output, str):
+        return output
+    if not isinstance(output, dict):
+        return None
+    for key in ("text", "transcript"):
+        if isinstance(output.get(key), str):
+            return output[key]
+    for key in ("result", "transcription", "output"):
+        inner = _transcript_text(output.get(key))
+        if inner is not None:
+            return inner
+    segments = output.get("segments")
+    if isinstance(segments, list):
+        parts = [str(x.get("text") or "") for x in segments if isinstance(x, dict)]
+        return "".join(parts)
+    return None
 
 
 def _as_png(data: bytes) -> bytes:

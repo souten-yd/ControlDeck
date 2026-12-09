@@ -97,12 +97,33 @@ export type PresetSonicState = "present" | "missing" | "name_conflict";
 export interface LineRow {
   id: string; stem: string; text: string; kind?: string; status: "ok" | "review" | "skipped" | "pending";
   cer: number | null; added_ratio: number | null; spoken_sec: number | null; attempts: number; reason: string | null; file: string;
+  /** 取り込んだ・聞き取り直した評価（ASR）。聞こえた文と誤読の箇所（正→聞） */
+  heard?: string; misread?: string[];
 }
 export interface LinesSummary {
   ok: number; review: number; skipped: number; pending: number; total: number; at: string | null; complete: boolean;
   progress: { done: number; total: number } | null; job: CastJob | null; error: string | null;
 }
 export interface LinesReport { report: { version?: number; at?: string; complete?: boolean; rows: LineRow[] } | null; summary: LinesSummary | null; readings: string[] }
+
+export type BulkAction = "review" | "rebuild" | "asr";
+export interface AllLinesPerson {
+  id: string; name: string; ok: number; review: number; skipped: number; pending: number; total: number;
+  has_voice: boolean; version: number | null; imported_voice: boolean; evaluated_at: string | null; has_report: boolean;
+  job: { kind: string; state: "queued" | "running" } | null; progress: { done: number; total: number } | null; error: string | null;
+}
+export interface AllLines {
+  people: AllLinesPerson[];
+  total: { ok: number; review: number; skipped: number; pending: number; total: number; people: number; with_voice: number; with_review: number; working: number };
+  voice_prefix: string;
+}
+export interface BulkPlan {
+  action: BulkAction; people: { id: string; name: string; rows: number }[]; excluded: { id: string; name: string; reason: string }[];
+  rows: number; seconds: number; seconds_per_line: number; queued?: { id: string; kind: string }[];
+}
+export interface VoiceImportResult {
+  prefix: string; imported: { id: string; voice_name: string; rows: number }[]; missing: string[]; ambiguous: string[]; has_preset: string[];
+}
 
 export interface CastQueue {
   pending: { project: string; id: string; kind: string }[];
@@ -141,10 +162,15 @@ export const castApi = {
   presetStatus: (project: string) => api<{ ok: boolean; reason?: string; status: Record<string, PresetSonicState> }>(`${base(project)}/presets/sonic-status`),
   lines: (project: string, id: string) => api<LinesReport>(`${person(project, id)}/lines`),
   linesRebuild: (project: string, id: string, body: { only?: string[]; readings?: string[] } = {}) => post(`${person(project, id)}/lines/rebuild`, body),
+  allLines: (project: string) => api<AllLines>(`${base(project)}/lines/overview`),
+  bulkPlan: (project: string, action: BulkAction, ids: string[] | null) => post<BulkPlan>(`${base(project)}/lines/bulk/plan`, { action, ids }),
+  bulkStart: (project: string, action: BulkAction, ids: string[] | null) => post<BulkPlan>(`${base(project)}/lines/bulk`, { action, ids }),
+  bulkCancel: (project: string) => post<{ stopped: number }>(`${base(project)}/lines/bulk/cancel`),
+  importVoices: (project: string, ids: string[] | null, prefix: string) => post<VoiceImportResult>(`${base(project)}/voices/import`, { ids, prefix }),
   linesCancel: (project: string, id: string) => post(`${person(project, id)}/lines/cancel`),
   reregister: (project: string, id: string) => post(`${person(project, id)}/voice/reregister`),
-  settings: (project: string) => api<{ llm_model: string }>(`${base(project)}/settings`),
-  saveSettings: (project: string, llm_model: string) => put<{ llm_model: string }>(`${base(project)}/settings`, { llm_model }),
+  settings: (project: string) => api<{ llm_model: string; voice_prefix: string }>(`${base(project)}/settings`),
+  saveSettings: (project: string, llm_model: string) => put<{ llm_model: string; voice_prefix: string }>(`${base(project)}/settings`, { llm_model }),
   saveRequest: (project: string, id: string, body: { fix: CastFix; gender?: string; age?: number | null; note: string; image_prompt: string }) =>
     put(`${person(project, id)}/request`, body),
   submit: (project: string, id: string) => post(`${person(project, id)}/submit`),

@@ -18,7 +18,7 @@ from sqlalchemy.orm import Session
 from app.audit import service as audit
 from app.database import get_db
 from app.models import User
-from app.project_lab import cast_exec, cast_flow, cast_presets, cast_store
+from app.project_lab import cast_bulk, cast_exec, cast_flow, cast_presets, cast_store
 from app.project_lab.cast_store import CastError
 from app.security.deps import require_permission
 
@@ -80,7 +80,8 @@ class CaptionBody(_Body):
 
 
 class SettingsBody(_Body):
-    llm_model: str = Field(default="", max_length=200)
+    llm_model: str | None = Field(default=None, max_length=200)
+    voice_prefix: str | None = Field(default=None, max_length=200)
 
 
 class RetrialBody(_Body):
@@ -104,6 +105,16 @@ class RetryBody(_Body):
 class LinesBody(_Body):
     only: list[str] | None = Field(default=None, max_length=200)   # 指定した台詞 id だけ読み直す（無ければ全部）
     readings: list[str] | None = Field(default=None, max_length=8)
+
+
+class BulkBody(_Body):
+    action: str
+    ids: list[str] | None = Field(default=None, max_length=200)   # 無ければ全員
+
+
+class ImportVoicesBody(_Body):
+    ids: list[str] | None = Field(default=None, max_length=200)
+    prefix: str | None = Field(default=None, max_length=200)
 
 
 def _runner(user: User = Depends(require_permission("project_lab.run")),
@@ -362,6 +373,70 @@ async def lines_report(project_id: str, pid: str, user: User = Depends(require_p
         raise _bad(exc) from exc
 
 
+@router.get("/lines/overview")
+async def lines_overview(project_id: str, user: User = Depends(require_permission("project_lab.view"))):
+    """全員の台詞（人ごとの合格・要確認・外した・未評価と合計）。"""
+    project = _project(project_id)
+    try:
+        return await asyncio.to_thread(cast_bulk.overview, project)
+    except CastError as exc:
+        raise _bad(exc) from exc
+
+
+@router.post("/lines/bulk/plan")
+async def lines_bulk_plan(project_id: str, body: BulkBody, user: User = Depends(require_permission("project_lab.view"))):
+    """押す前の見積り（対象の人数・行数・見込み時間と、対象にならない人）。何も積まない。"""
+    project = _project(project_id)
+    try:
+        made = await asyncio.to_thread(cast_bulk.plan, project, body.action, body.ids)
+    except CastError as exc:
+        raise _bad(exc) from exc
+    made.pop("_only", None)
+    return made
+
+
+@router.post("/lines/bulk")
+async def lines_bulk(project_id: str, body: BulkBody, request: Request,
+                     user: User = Depends(_runner), db: Session = Depends(get_db)):
+    """人ごとに作業列へ積む（要確認だけ読み直す・全台詞を作り直す・今の音を ASR で評価し直す）。"""
+    project = _project(project_id)
+    try:
+        made = await asyncio.to_thread(cast_bulk.start, project, project_id, body.action, body.ids, user.id)
+    except CastError as exc:
+        raise _bad(exc) from exc
+    _audit(db, user, request, project_id, f"lines_bulk_{body.action}")
+    for pid, kind in made["queued"]:
+        cast_flow.enqueue(project_id, pid, kind, user.id)
+    if made["queued"]:
+        cast_flow.kick()
+    made["queued"] = [{"id": pid, "kind": kind} for pid, kind in made["queued"]]
+    return made
+
+
+@router.post("/lines/bulk/cancel")
+async def lines_bulk_cancel(project_id: str, request: Request,
+                            user: User = Depends(_runner), db: Session = Depends(get_db)):
+    """順番待ちは外し、動いている人はいまの 20 行を終えたところで止める。"""
+    project = _project(project_id)
+    stopped = await asyncio.to_thread(cast_bulk.cancel_all, project, project_id)
+    _audit(db, user, request, project_id, "lines_bulk_cancel")
+    return {"stopped": stopped}
+
+
+@router.post("/voices/import")
+async def voices_import(project_id: str, body: ImportVoicesBody, request: Request,
+                        user: User = Depends(_runner), db: Session = Depends(get_db)):
+    """SonicForge にある既存の声を「取り込んだ声（版 0）」として登録する（声は作り直さない）。"""
+    project = _project(project_id)
+    try:
+        user_ctx = await asyncio.to_thread(cast_flow._load_user, user.id)
+        result = await cast_bulk.import_voices(project, user_ctx, body.ids, body.prefix)
+    except (CastError, cast_exec.ExecError) as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    _audit(db, user, request, project_id, "voices_import")
+    return result
+
+
 @router.post("/people/{pid}/lines/rebuild")
 async def lines_rebuild(project_id: str, pid: str, body: LinesBody, request: Request,
                         user: User = Depends(_runner), db: Session = Depends(get_db)):
@@ -478,7 +553,7 @@ async def cast_settings(project_id: str, user: User = Depends(require_permission
 async def cast_save_settings(project_id: str, body: SettingsBody, request: Request,
                              user: User = Depends(_runner), db: Session = Depends(get_db)):
     try:
-        result = await asyncio.to_thread(cast_store.save_settings, _project(project_id), body.llm_model)
+        result = await asyncio.to_thread(cast_store.save_settings, _project(project_id), body.llm_model, body.voice_prefix)
     except CastError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     _audit(db, user, request, project_id, "settings")

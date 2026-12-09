@@ -686,6 +686,20 @@ def lines_rebuild(project: Path, project_id: str, pid: str, user_id: int, *, onl
     return ["lines_rebuild"]
 
 
+def lines_asr(project: Path, project_id: str, pid: str, user_id: int) -> list[str]:
+    """今の音を作り直さずに ASR（sonic.transcribe）で聞き取り直して評価する作業を列へ積む。"""
+    person = cast_store.find_person(project, pid)
+    if not cast_store.load_lines(project, person):
+        raise CastError("台詞の一覧がありません")
+    with cast_store.mutate(project) as state:
+        fl = _flow(_person_state(state, pid), "lines")
+        if fl.get("job"):
+            raise CastError("台詞の作業の途中です。終わってから押してください")
+        fl.update(only=None, readings=[], cancel=False, progress=None)
+        _job(fl, "lines_asr", user_id)
+    return ["lines_asr"]
+
+
 def lines_cancel(project: Path, project_id: str, pid: str) -> list[str]:
     """順番待ちなら取り消す。動いていれば、いまの 20 行を終えたところで止める（ここまでの結果は残る）。"""
     with cast_store.mutate(project) as state:
@@ -870,7 +884,7 @@ def _load_user(user_id: int) -> dict[str, Any]:
     return {"id": user_id, "permissions": permissions}
 
 
-KIND_TARGET = {"image_prompt": "image", "voice_design": "voice", "voice_trial": "voice", "voice_adopt": "voice", "voice_cleanup": "voice", "voice_reregister": "voice", "lines_rebuild": "lines",
+KIND_TARGET = {"image_prompt": "image", "voice_design": "voice", "voice_trial": "voice", "voice_adopt": "voice", "voice_cleanup": "voice", "voice_reregister": "voice", "lines_rebuild": "lines", "lines_asr": "lines",
                "image_generate": "image", "describe": "describe"}
 
 
@@ -1114,8 +1128,7 @@ async def handle_voice_trial(project: Path, project_id: str, pid: str, user: dic
     chosen_lines: list[str] = []
     excluded: list[dict[str, str]] = []
     for item in lines:
-        reason = ("独白・鳴き声の印が付いているため外しました" if item.get("kind") in ("monologue", "cry")
-                  else line_problem(item["text"]))
+        reason = skip_reason(item)
         if reason:
             excluded.append({"text": item["text"][:60], "reason": reason})
         elif len(chosen_lines) < TRIAL_LINES:
@@ -1339,6 +1352,13 @@ def line_stems(lines: list[dict[str, Any]]) -> list[str]:
     return out
 
 
+def skip_reason(item: dict[str, Any]) -> str | None:
+    """読ませずに外す行の理由（独白・鳴き声の印、〈〉・記号の多い行）。無ければ None。"""
+    if item.get("kind") in ("monologue", "cry"):
+        return "独白・鳴き声の印が付いているため外しました"
+    return line_problem(item["text"])
+
+
 async def handle_lines_rebuild(project: Path, project_id: str, pid: str, user: dict[str, Any]) -> None:
     """採用した声で台詞を 20 行ずつ読み直す。ASR の関門を通らなかった行は句読点だけ変えて 2 回まで読み直し、
     それでも落ちた行は「要確認」で残す。〈〉の独白・鳴き声は読ませず「外した行」にする。"""
@@ -1360,8 +1380,7 @@ async def handle_lines_rebuild(project: Path, project_id: str, pid: str, user: d
     rows: list[dict[str, Any]] = []
     todo: list[int] = []
     for i, item in enumerate(lines):
-        reason = ("独白・鳴き声の印が付いているため外しました" if item.get("kind") in ("monologue", "cry")
-                  else line_problem(item["text"]))
+        reason = skip_reason(item)
         prior = old_rows.get(item["id"])
         row = {"id": item["id"], "stem": stems[i], "text": item["text"], "kind": item.get("kind"),
                "status": "pending", "cer": None, "added_ratio": None, "spoken_sec": None, "attempts": 0,
@@ -1441,6 +1460,121 @@ async def handle_lines_rebuild(project: Path, project_id: str, pid: str, user: d
         flow.update(cancel=False, progress={"done": done_count, "total": total})
         counts = cast_presets.report_counts(report)
         _history(ps, "lines_rebuild", ok=counts["ok"], review=counts["review"], skipped=counts["skipped"],
+                 total=counts["total"], cancelled=cancelled)
+
+    await _to(_update, project, pid, finish)
+
+
+ASR_CER_MAX = 0.15       # 聞き取り直しの合格線（SonicForge の synth の関門とは別の、ControlDeck 側の線）
+ASR_ADDED_MAX = 1.12     # 聞こえた文字数 / 台詞の文字数がこれを超えたら付け足し・暴走
+
+
+def _norm(text: str) -> str:
+    import unicodedata
+
+    return re.sub(r"[^\w]", "", unicodedata.normalize("NFKC", text or ""))
+
+
+def asr_judge(text: str, heard: str) -> dict[str, Any]:
+    """台詞と聞き取り結果を突き合わせる。cer（文字の編集距離 / 台詞の文字数）・誤読の箇所（正→聞）・合否。"""
+    import difflib
+
+    ref, got = _norm(text), _norm(heard)
+    if not ref:
+        return {"status": "unchecked", "cer": None, "misread": []}
+    previous = list(range(len(got) + 1))
+    for i, a in enumerate(ref, 1):
+        row = [i]
+        for j, b in enumerate(got, 1):
+            row.append(min(previous[j] + 1, row[j - 1] + 1, previous[j - 1] + (a != b)))
+        previous = row
+    cer = previous[-1] / len(ref)
+    misread: list[str] = []
+    for tag, i1, i2, j1, j2 in difflib.SequenceMatcher(None, ref, got, autojunk=False).get_opcodes():
+        if tag != "equal":
+            misread.append(f"{ref[i1:i2] or '∅'}→{got[j1:j2] or '∅'}")
+    ok = cer <= ASR_CER_MAX and len(got) / len(ref) <= ASR_ADDED_MAX
+    return {"status": "ok" if ok else "rejected", "cer": round(cer, 4), "misread": misread[:12]}
+
+
+def report_row(item: dict[str, Any], stem: str, *, file: str, asr: dict[str, Any] | None) -> dict[str, Any]:
+    """台詞 1 行の報告の行。asr（過去の評価）があれば判定に使う。外す行は skipped。"""
+    row: dict[str, Any] = {"id": item["id"], "stem": stem, "text": item["text"], "kind": item.get("kind"),
+                           "status": "pending", "cer": None, "added_ratio": None, "spoken_sec": None, "attempts": 0,
+                           "reason": None, "file": file}
+    reason = skip_reason(item)
+    if reason:
+        row.update(status="skipped", reason=reason, file="")
+    elif asr and asr.get("status") in ("ok", "rejected"):
+        row.update(status="ok" if asr["status"] == "ok" else "review", cer=asr.get("cer"),
+                   heard=asr.get("heard") or "", misread=list(asr.get("misread") or []),
+                   reason=None if asr["status"] == "ok" else "ASR の評価で合格線に届きませんでした")
+    return row
+
+
+async def handle_lines_asr(project: Path, project_id: str, pid: str, user: dict[str, Any]) -> None:
+    """今の音を作り直さず、ASR で聞き取り直して評価する。20 行ごとに報告を書く。取り消しは 20 行の区切りで止まる。"""
+    person = await _to(cast_store.find_person, project, pid)
+    lines = await _to(cast_store.load_lines, project, person)
+    if not lines:
+        raise CastError("台詞の一覧がありません")
+    stems = line_stems(lines)
+    old = await _to(cast_presets.load_report, project, pid)
+    prior = {r.get("id"): r for r in (old or {}).get("rows") or []}
+    preset = await _to(cast_presets.load_preset, project, pid) or {}
+    rows: list[dict[str, Any]] = []
+    for item, stem in zip(lines, stems):
+        if item["id"] in prior:
+            rows.append(prior[item["id"]])
+            continue
+        file = ""
+        if item.get("audio"):
+            try:
+                file = await _to(lambda a=item["audio"]: cast_store.relative_to_project(
+                    project, cast_store.safe_relative(project, a, must_exist=True, suffixes=cast_store.MEDIA_SUFFIXES)))
+            except CastError:
+                file = ""
+        rows.append(report_row(item, stem, file=file, asr=item.get("asr")))
+    todo = [i for i, r in enumerate(rows) if r.get("status") != "skipped" and r.get("file")]
+    total = len(todo)
+    report: dict[str, Any] = {"schema": 1, "voice_name": preset.get("voice_name"), "voice_id": preset.get("voice_id"),
+                              "version": preset.get("version", (old or {}).get("version")), "at": now(),
+                              "complete": False, "rows": rows, "chunk": LINE_CHUNK,
+                              "evaluated_by": "asr", "imported": bool((old or {}).get("imported"))}
+    done_count = 0
+    cancelled = False
+
+    def progress(ps: dict[str, Any]) -> bool:
+        flow = _flow(ps, "lines")
+        flow["progress"] = {"done": done_count, "total": total}
+        return bool(flow.get("cancel"))
+
+    await _to(_update, project, pid, progress)
+    for start in range(0, total, LINE_CHUNK):
+        for i in todo[start:start + LINE_CHUNK]:
+            _step(f"台詞 {done_count}/{total} を聞き取り直しています")
+            path = await _to(lambda f=rows[i]["file"]: cast_store.safe_relative(project, f, must_exist=True))
+            heard = await cast_exec.executors.transcribe(user, path)
+            judged = asr_judge(rows[i]["text"], heard)
+            ok = judged["status"] == "ok"
+            rows[i].update(status="ok" if ok else "review", cer=judged["cer"], heard=heard[:400],
+                           misread=judged["misread"], reason=None if ok else "ASR の聞き取りが台詞と合いません")
+            done_count += 1
+        report["at"] = now()
+        await _to(cast_presets.save_report, project, pid, report)
+        if await _to(_update, project, pid, progress):
+            cancelled = start + LINE_CHUNK < total
+            if cancelled:
+                break
+    report["complete"] = not cancelled
+    report["at"] = now()
+    await _to(cast_presets.save_report, project, pid, report)
+
+    def finish(ps: dict[str, Any]) -> None:
+        flow = _flow(ps, "lines")
+        flow.update(cancel=False, progress={"done": done_count, "total": total})
+        counts = cast_presets.report_counts(report)
+        _history(ps, "lines_asr", ok=counts["ok"], review=counts["review"], skipped=counts["skipped"],
                  total=counts["total"], cancelled=cancelled)
 
     await _to(_update, project, pid, finish)
@@ -1543,6 +1677,6 @@ async def handle_describe(project: Path, project_id: str, pid: str, user: dict[s
 HANDLERS = {"image_prompt": handle_image_prompt, 
     "voice_design": handle_voice_design, "voice_trial": handle_voice_trial,
     "voice_cleanup": handle_voice_cleanup, "voice_adopt": handle_voice_adopt, "voice_reregister": handle_voice_reregister,
-    "lines_rebuild": handle_lines_rebuild,
+    "lines_rebuild": handle_lines_rebuild, "lines_asr": handle_lines_asr,
     "image_generate": handle_image_generate, "describe": handle_describe,
 }
