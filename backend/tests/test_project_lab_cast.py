@@ -52,6 +52,17 @@ class FakeExecutors:
         self.deleted.append(voice_id)
         self.voices.pop(voice_id, None)
 
+    clone_fail = False
+
+    async def voice_clone(self, user, *, name, path, ref_text, model=""):
+        self.calls.append(("voice_clone", name, str(path), ref_text, model))
+        if self.clone_fail:
+            raise cast_exec.ExecError("clone できません")
+        self.seq += 1
+        voice_id = f"voice:{self.seq:036d}"
+        self.voices[voice_id] = name
+        return {"voice_id": voice_id, "engine": "tts.irodori"}
+
     def read_grant(self, user, path):
         self.calls.append(("grant", str(path)))
         return "grant:00000000-0000-0000-0000-000000000001"
@@ -421,3 +432,117 @@ def test_import_candidates_lists_cast_json_only(env):
     (project / "link.json").symlink_to(project / "cast.json")
     items = client.get(BASE + "/import-candidates").json()["items"]
     assert items == [{"path": "cast.json", "people": 1}, {"path": "art/cast-src.json", "people": 2}]
+
+
+# ---- 声のプリセット（正本）----
+
+def _adopt_voice(client, pick=2):
+    _post(client, "/people/p1/voice/pick", {"index": pick})
+    _run()
+    _post(client, "/people/p1/voice/adopt")
+    _run()
+
+
+def test_adopt_writes_preset_and_index_and_versions(env):
+    """目的: 採用が presets/<id>.json（正本）と index.json に残り、再採用で前の版の音と JSON が v<N>/ へ移って版が増える。根拠: 利用者 12/09「声のプリセットは Project Lab に保管して欲しい」。上書きで前の声が失われていた。"""
+    client, project, fake = env
+    _submit(client, "p1", fix="voice")
+    _run()
+    _adopt_voice(client)
+    presets = project / ".controldeck/cast/presets"
+    p1 = json.loads((presets / "p1.json").read_text(encoding="utf-8"))
+    assert p1["version"] == 1 and p1["voice_name"] == "demo-p1" and p1["candidate"] == 2
+    assert p1["caption_source"]["by"] and p1["previous"] == [] and p1["sample"].endswith("voice-sample.wav")
+    assert (project / p1["sample"]).is_file() and all((project / row["file"]).is_file() for row in p1["lines"] if row["file"])
+    index = json.loads((presets / "index.json").read_text(encoding="utf-8"))
+    assert [(r["id"], r["version"], r["voice_name"]) for r in index["presets"]] == [("p1", 1, "demo-p1")]
+    first_voice = p1["voice_id"]
+    # 再採用: 前の版の音と JSON は v1/ へ移り、版が増える。前の声は消え、新しい見本で作り直す
+    _post(client, "/people/p1/cancel")
+    _submit(client, "p1", fix="voice")
+    _run()
+    _adopt_voice(client, pick=3)
+    p2 = json.loads((presets / "p1.json").read_text(encoding="utf-8"))
+    assert p2["version"] == 2 and p2["voice_id"] != first_voice and first_voice in fake.deleted
+    assert len(p2["previous"]) == 1 and p2["previous"][0]["version"] == 1
+    old = p2["previous"][0]
+    assert old["sample"].startswith(".controldeck/cast/adopted/p1/v1/") and (project / old["sample"]).is_file()
+    assert (project / ".controldeck/cast/adopted/p1/v1/voice.json").is_file()
+    assert (project / p2["sample"]).is_file() and p2["sample"] != old["sample"]
+    legacy = json.loads((project / ".controldeck/cast/adopted/p1/voice.json").read_text(encoding="utf-8"))
+    assert legacy["voice_id"] == p2["voice_id"]
+    view = _person(client)
+    assert view["preset"]["version"] == 2 and view["current"]["voice"]["version"] == 2
+    assert list(fake.voices.values()) == ["demo-p1"]
+
+
+def test_existing_adoption_is_imported_into_presets(env):
+    """目的: presets が無く adopted/<id>/voice.json だけがある既存の採用を、一覧の読み込みで取り込む。根拠: 本番の採用済み（ChaosHead f0_9）は presets 導入前に作られた。"""
+    client, project, _ = env
+    folder = project / ".controldeck/cast/adopted/p2"
+    (folder / "lines").mkdir(parents=True)
+    (folder / "voice-sample.wav").write_bytes(WAV)
+    (folder / "lines/line-1.wav").write_bytes(WAV)
+    (folder / "voice.json").write_text(json.dumps({
+        "voice_name": "demo-p2", "voice_id": "voice:old", "caption": "30歳の女性。", "ref_text": "こちら通信室。",
+        "seed": 7, "round": 1, "at": "2026-12-09T16:00:00+0900",
+        "sample": ".controldeck/cast/adopted/p2/voice-sample.wav",
+        "lines": [{"text": "あ", "file": ".controldeck/cast/adopted/p2/lines/line-1.wav"}]}, ensure_ascii=False), encoding="utf-8")
+    overview = client.get(BASE).json()
+    assert [p["id"] for p in overview["presets"]] == ["p2"]
+    preset = overview["presets"][0]
+    assert preset["version"] == 1 and preset["voice_id"] == "voice:old" and preset["gender"] == "女" and preset["name"] == "架空の乙"
+    assert (project / ".controldeck/cast/presets/index.json").is_file()
+    assert client.get(BASE).json()["presets"][0]["version"] == 1   # 2 回目は作り直さない
+
+
+def test_sonic_status_and_reregister(env):
+    """目的: SonicForge の声の有無を present/missing で返し、無いときは保管した見本の音から同じ名前で作り直して voice_id を書き換える（版は増えない）。根拠: 声の実体が消えると戻す道が無かった。"""
+    client, project, fake = env
+    _submit(client, "p1", fix="voice")
+    _run()
+    _adopt_voice(client)
+    voice_id = _person(client)["preset"]["voice_id"]
+    status = client.get(BASE + "/presets/sonic-status").json()
+    assert status["ok"] and status["status"] == {"p1": "present"}
+    # 声の実体が消えた
+    fake.voices.clear()
+    assert client.get(BASE + "/presets/sonic-status").json()["status"] == {"p1": "missing"}
+    _post(client, "/people/p1/voice/reregister")
+    _run()
+    view = _person(client)
+    new_id = view["preset"]["voice_id"]
+    assert new_id != voice_id and fake.voices == {new_id: "demo-p1"} and view["preset"]["version"] == 1
+    call = [c for c in fake.calls if c[0] == "voice_clone"][0]
+    assert call[1] == "demo-p1" and call[2].endswith("adopted/p1/voice-sample.wav") and call[3]
+    assert not view["flow"]["voice"]["error"] and view["history"][-1]["kind"] == "reregister"
+    assert client.get(BASE + "/presets/sonic-status").json()["status"] == {"p1": "present"}
+    # 既にあるなら何もしない
+    n = len([c for c in fake.calls if c[0] == "voice_clone"])
+    _post(client, "/people/p1/voice/reregister")
+    _run()
+    assert len([c for c in fake.calls if c[0] == "voice_clone"]) == n
+
+
+def test_reregister_refuses_same_name_other_voice_and_reports_failure(env):
+    """目的: 同名の別の声があるときは消さず失敗にし、clone の失敗は画面へ理由つきで出す。プリセットが無い人は断る。根拠: 既存の決まり（別の声を勝手に消さない）。"""
+    client, project, fake = env
+    _submit(client, "p1", fix="voice")
+    _run()
+    _adopt_voice(client)
+    fake.voices.clear()
+    fake.voices["voice:other"] = "demo-p1"
+    _post(client, "/people/p1/voice/reregister")
+    _run()
+    view = _person(client)
+    assert "同じ名前" in view["flow"]["voice"]["error"] and "voice:other" in fake.voices and not fake.deleted[1:]
+    assert not [c for c in fake.calls if c[0] == "voice_clone"]
+    assert client.get(BASE + "/presets/sonic-status").json()["status"] == {"p1": "name_conflict"}
+    fake.voices.clear()
+    fake.clone_fail = True
+    _post(client, "/people/p1/retry", {"target": "voice"})
+    _run()
+    assert "clone できません" in _person(client)["flow"]["voice"]["error"]
+    # プリセットが無い人物は断る
+    r = client.post(BASE + "/people/p2/voice/reregister", json={}, headers=CSRF_HEADERS)
+    assert r.status_code == 422

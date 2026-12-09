@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 434 ファイル、4884 テスト（目的の未記入 7 ファイル）
+- backend: 434 ファイル、4888 テスト（目的の未記入 7 ファイル）
 - E2E: 206 spec、521 テスト
 
 ## backend（backend/tests）
@@ -4978,6 +4978,10 @@
 - `test_irodori_lint_and_line_filter`
 - `test_paths_never_leave_project`
 - `test_import_candidates_lists_cast_json_only` — 目的: 取り込みの欄でパスを手で打たずに選べる（本番で初期値 cast.json と置いた名前が違い「見つかりません」になった 12/09）。
+- `test_adopt_writes_preset_and_index_and_versions` — 目的: 採用が presets/<id>.json（正本）と index.json に残り、再採用で前の版の音と JSON が v<N>/ へ移って版が増える。根拠: 利用者 12/09「声のプリセットは Project Lab に保管して欲しい」。上書きで前の声が失われていた。
+- `test_existing_adoption_is_imported_into_presets` — 目的: presets が無く adopted/<id>/voice.json だけがある既存の採用を、一覧の読み込みで取り込む。根拠: 本番の採用済み（ChaosHead f0_9）は presets 導入前に作られた。
+- `test_sonic_status_and_reregister` — 目的: SonicForge の声の有無を present/missing で返し、無いときは保管した見本の音から同じ名前で作り直して voice_id を書き換える（版は増えない）。根拠: 声の実体が消えると戻す道が無かった。
+- `test_reregister_refuses_same_name_other_voice_and_reports_failure` — 目的: 同名の別の声があるときは消さず失敗にし、clone の失敗は画面へ理由つきで出す。プリセットが無い人は断る。根拠: 既存の決まり（別の声を勝手に消さない）。
 
 ### backend/tests/test_project_lab_export.py
 
@@ -8617,7 +8621,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 640・試験 5405・目的の未記入 2（ラベル無しの従来の説明 187・対象を書いていない 415）
+- 試験ファイル 640・試験 5409・目的の未記入 2（ラベル無しの従来の説明 187・対象を書いていない 415）
 - 対象が消えた試験（統廃合の候補）: 35 件
 
   - `backend/tests/test_commander_team_defaults.py`: `api:PUT /commander/settings/team-default-values`（api の一覧に無い（消えた・改名した））

@@ -69,9 +69,20 @@ export function PersonDetail({ project, view, onBack }: { project: string; view:
       {(view.current.voice || view.display_voice) && (
         <Section title="今の声" hint={view.current.voice ? `採用した声: ${view.current.voice.voice_name}` : "取り込んだ見本"}>
           {(view.current.voice?.sample ?? view.display_voice) && <Audio project={project} path={view.current.voice?.sample ?? view.display_voice} />}
+          {view.preset && <p className="text-xs text-zinc-500">版 {view.preset.version}（{view.preset.at?.slice(0, 16).replace("T", " ")}）</p>}
           {(view.current.voice?.lines ?? view.lines.map((l) => ({ text: l.text, file: l.audio }))).filter((l) => l.file).slice(0, 4).map((l) => (
             <div key={l.file} className="space-y-1"><p className="text-xs text-zinc-600 dark:text-zinc-300">{l.text}</p><Audio project={project} path={l.file} /></div>
           ))}
+          {view.preset && view.preset.previous.length > 0 && (
+            <More summary={`前の版（${view.preset.previous.length}）`}>
+              {[...view.preset.previous].reverse().map((old) => (
+                <div key={old.version} className="space-y-1" data-testid="preset-previous">
+                  <p className="text-xs font-medium">版 {old.version} · {old.at?.slice(0, 16).replace("T", " ")} · seed {old.seed ?? "?"}</p>
+                  {old.sample && <Audio project={project} path={old.sample} />}
+                </div>
+              ))}
+            </More>
+          )}
         </Section>
       )}
 

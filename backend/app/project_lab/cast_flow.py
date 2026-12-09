@@ -26,7 +26,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from app.project_lab import cast_exec, cast_store, service
+from app.project_lab import cast_exec, cast_presets, cast_store, service
 from app.project_lab.cast_store import CastError
 
 logger = logging.getLogger("controldeck.project_lab.cast")
@@ -332,6 +332,14 @@ def _all_rejected(fl: dict[str, Any] | None) -> bool:
     return bool(cands) and all(c.get("violations") for c in cands)
 
 
+def preset_of(project: Path, pid: str) -> dict[str, Any] | None:
+    try:
+        preset = cast_presets.load_preset(project, pid)
+        return cast_presets.public(project, preset) if preset else None
+    except CastError:
+        return None
+
+
 def person_view(project: Path, person: dict[str, Any], person_state: dict[str, Any] | None) -> dict[str, Any]:
     person_state = person_state or {}
     status = derive_status(person, person_state)
@@ -352,18 +360,20 @@ def person_view(project: Path, person: dict[str, Any], person_state: dict[str, A
         "all_rejected": _all_rejected(flows.get("voice")),
         "display_image": (current.get("image") or {}).get("file") or person.get("image") or "",
         "display_voice": (current.get("voice") or {}).get("sample") or person.get("voice_audio") or "",
+        "preset": preset_of(project, person["id"]),
     }
 
 
 def list_view(project: Path, project_id: str) -> dict[str, Any]:
     people = cast_store.load_cast(project)
     state = cast_store.load_state(project)
+    presets = cast_presets.list_presets(project)   # 無ければ adopted/ から取り込む
     rows = [person_view(project, p, state["people"].get(p["id"])) for p in people]
     counts: dict[str, int] = {}
     for row in rows:
         counts[row["status"]] = counts.get(row["status"], 0) + 1
     return {"people": rows, "counts": counts, "review_count": counts.get("review", 0),
-            "queue": queue_snapshot(project_id)}
+            "presets": presets, "queue": queue_snapshot(project_id)}
 
 
 # ---------------------------------------------------------------- 操作（状態を動かす・同期）
@@ -632,6 +642,19 @@ def voice_adopt(project: Path, project_id: str, pid: str, user_id: int) -> list[
     return ["voice_adopt"]
 
 
+def voice_reregister(project: Path, project_id: str, pid: str, user_id: int) -> list[str]:
+    """保管した声のプリセットを SonicForge に登録し直す（作業列へ）。"""
+    cast_presets.ensure_imported(project)
+    if cast_presets.load_preset(project, pid) is None:
+        raise CastError("声のプリセットがありません")
+    with cast_store.mutate(project) as state:
+        fl = _flow(_person_state(state, pid), "voice")
+        if fl.get("job"):
+            raise CastError("作業の途中です。終わってから登録し直してください")
+        _job(fl, "voice_reregister", user_id)
+    return ["voice_reregister"]
+
+
 def image_pick(project: Path, pid: str, index: int) -> None:
     with cast_store.mutate(project) as state:
         _ps, fl = _flow_of(state, pid, "image")
@@ -801,7 +824,7 @@ def _load_user(user_id: int) -> dict[str, Any]:
     return {"id": user_id, "permissions": permissions}
 
 
-KIND_TARGET = {"image_prompt": "image", "voice_design": "voice", "voice_trial": "voice", "voice_adopt": "voice", "voice_cleanup": "voice",
+KIND_TARGET = {"image_prompt": "image", "voice_design": "voice", "voice_trial": "voice", "voice_adopt": "voice", "voice_cleanup": "voice", "voice_reregister": "voice",
                "image_generate": "image", "describe": "describe"}
 
 
@@ -1136,9 +1159,16 @@ async def handle_voice_adopt(project: Path, project_id: str, pid: str, user: dic
     subject = f"cast:{project_id}:{pid}"
     _step("同じ名前の声が無いか確かめています")
     existing = [v for v in await cast_exec.executors.voice_list(user) if v.get("name") == final]
-    known = fl.get("adopted_voice_id")
+    stored = await _to(cast_presets.load_preset, project, pid)
+    known = fl.get("adopted_voice_id") or (stored or {}).get("voice_id")   # 取り消して出し直しても、自分の前の声は分かる
+    same_sample = bool(known) and fl.get("adopted_voice_asset") == cand["asset_id"]   # 同じ見本のやり直しだけ使い回す
     if existing and not (known and existing[0].get("voice_id") == known):
         raise CastError(f"同じ名前（{final}）の別の声が既にあります。消さずに止めました。SonicForge で名前を確かめてください")
+    if existing and not same_sample:
+        _step("前の版の声を消しています")   # 前の版の音は presets に残る。声の実体は新しい見本で作り直す
+        await cast_exec.executors.voice_delete(user, existing[0]["voice_id"])
+        existing = []
+    engine: dict[str, Any] = dict(fl.get("adopted_engine") or {}) if existing else {}
     caption = fl.get("caption_used") or person.get("caption") or ""
     if existing:
         voice_id = existing[0]["voice_id"]
@@ -1150,9 +1180,13 @@ async def handle_voice_adopt(project: Path, project_id: str, pid: str, user: dic
         voice_id = preset.get("voice_id")
         if not voice_id:
             raise CastError("声を登録できませんでした")
+        inner = preset.get("preset") if isinstance(preset.get("preset"), dict) else {}
+        engine = {k: (inner.get(k) or preset.get(k)) for k in cast_presets.ENGINE_KEYS
+                  if isinstance(inner.get(k) or preset.get(k), str)}
 
         def remember(ps: dict[str, Any]) -> None:
-            _flow(ps, "voice")["adopted_voice_id"] = voice_id
+            _flow(ps, "voice").update(adopted_voice_id=voice_id, adopted_voice_asset=cand["asset_id"],
+                                      adopted_engine=engine)
 
         await _to(_update, project, pid, remember)
     if fl.get("trial_voice_id"):
@@ -1160,27 +1194,13 @@ async def handle_voice_adopt(project: Path, project_id: str, pid: str, user: dic
         await cast_exec.executors.voice_delete(user, fl["trial_voice_id"])
 
     def files() -> dict[str, Any]:
-        directory = cast_store.adopted_dir(project, pid)
         sample_src = cast_store.safe_relative(project, cand["file"], must_exist=True)
-        sample = directory / f"voice-sample{sample_src.suffix.lower()}"
-        shutil.copyfile(sample_src, sample)
-        lines_out = []
-        (directory / "lines").mkdir(exist_ok=True)
-        for i, row in enumerate(trial.get("lines") or []):
-            item = {"text": row.get("text"), "file": ""}
-            if row.get("file"):
-                src = cast_store.safe_relative(project, row["file"], must_exist=True)
-                dst = directory / "lines" / f"line-{i + 1}{src.suffix.lower()}"
-                shutil.copyfile(src, dst)
-                item["file"] = cast_store.relative_to_project(project, dst)
-            lines_out.append(item)
-        record = {"voice_name": final, "voice_id": voice_id, "caption": caption, "ref_text": person.get("ref_text"),
-                  "seed": cand.get("seed"), "round": fl.get("round"), "at": now(),
-                  "sample": cast_store.relative_to_project(project, sample), "lines": lines_out}
-        from app.jsonfile import write_json
-
-        write_json(directory / "voice.json", record)
-        return record
+        return cast_presets.adopt(
+            project, pid, voice_name=final, voice_id=voice_id, caption=caption, ref_text=person.get("ref_text") or "",
+            seed=cand.get("seed"), round_no=fl.get("round"), candidate=cand.get("index"),
+            gender=person.get("gender") or "", age=person.get("age"), readings=list(fl.get("readings") or []),
+            caption_source=cast_presets._caption_source(fl), engine=engine, at=now(), sample_src=sample_src,
+            trial_lines=list(trial.get("lines") or []), name=person.get("name") or "")
 
     record = await _to(files)
 
@@ -1189,9 +1209,45 @@ async def handle_voice_adopt(project: Path, project_id: str, pid: str, user: dic
         voice.update(stage="adopted", trial_voice_id=None, trial_voice_name=None)
         ps.setdefault("current", {})["voice"] = {
             "voice_name": final, "voice_id": voice_id, "sample": record["sample"], "lines": record["lines"],
-            "at": record["at"]}
-        _history(ps, "adopt", target="voice", voice_name=final)
+            "at": record["at"], "version": record["version"]}
+        _history(ps, "adopt", target="voice", voice_name=final, version=record["version"])
         _maybe_done(person, ps)
+
+    await _to(_update, project, pid, done)
+
+
+async def handle_voice_reregister(project: Path, project_id: str, pid: str, user: dict[str, Any]) -> None:
+    """保管した見本の音（presets の sample）から、同じ voice_name で SonicForge に声を作り直す。"""
+    preset = await _to(cast_presets.load_preset, project, pid)
+    if not preset or not preset.get("voice_name") or not preset.get("sample"):
+        raise CastError("登録し直す声のプリセットがありません")
+    name = preset["voice_name"]
+    _step("SonicForge の声を確かめています")
+    voices = await cast_exec.executors.voice_list(user)
+    same = [v for v in voices if v.get("name") == name]
+    if any(v.get("voice_id") == preset.get("voice_id") for v in voices):
+        return   # 既にある。何もしない
+    if same:
+        raise CastError(f"同じ名前（{name}）の別の声が既にあります。消さずに止めました。SonicForge で名前を確かめてください")
+    sample = cast_store.safe_relative(project, preset["sample"], must_exist=True)
+    _step("保管した見本の音から声を作り直しています")
+    made = await cast_exec.executors.voice_clone(
+        user, name=name, path=sample, ref_text=preset.get("ref_text") or "",
+        model=str((preset.get("engine") or {}).get("model") or ""))
+    voice_id = made.get("voice_id")
+    if not isinstance(voice_id, str) or not voice_id:
+        raise CastError("声を作り直せませんでした（voice_id が返りませんでした）")
+    engine = {k: made[k] for k in cast_presets.ENGINE_KEYS if isinstance(made.get(k), str)}
+    await _to(cast_presets.set_voice_id, project, pid, voice_id, engine, now())
+
+    def done(ps: dict[str, Any]) -> None:
+        cur = ps.setdefault("current", {}).get("voice")
+        if cur:
+            cur["voice_id"] = voice_id
+        fl = _flow(ps, "voice")
+        fl["adopted_voice_id"] = voice_id
+        fl["adopted_voice_asset"] = None
+        _history(ps, "reregister", target="voice", voice_name=name)
 
     await _to(_update, project, pid, done)
 
@@ -1292,6 +1348,6 @@ async def handle_describe(project: Path, project_id: str, pid: str, user: dict[s
 
 HANDLERS = {"image_prompt": handle_image_prompt, 
     "voice_design": handle_voice_design, "voice_trial": handle_voice_trial,
-    "voice_cleanup": handle_voice_cleanup, "voice_adopt": handle_voice_adopt,
+    "voice_cleanup": handle_voice_cleanup, "voice_adopt": handle_voice_adopt, "voice_reregister": handle_voice_reregister,
     "image_generate": handle_image_generate, "describe": handle_describe,
 }

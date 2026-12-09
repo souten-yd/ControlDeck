@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useParams } from "react-router-dom";
-import { castApi, type CastOverview, type CastPersonView, type CastStatus } from "../../../api/projectCast";
+import { castApi, type CastOverview, type CastPersonView, type CastStatus, type PresetSonicState, type VoicePreset } from "../../../api/projectCast";
 import { useAuth, useToasts } from "../../../stores";
 import { Skeleton } from "../../../components/ui";
 import { PersonDetail } from "./CastPerson";
@@ -80,6 +80,10 @@ export default function CastPage() {
               <PersonCard key={p.person.id} project={project} view={p} selected={p.person.id === personId} onOpen={() => open(p.person.id)} />
             ))}
           </ul>
+          {(data?.presets.length ?? 0) > 0 && (
+            <PresetsBox project={project} presets={data?.presets ?? []} canRun={canRun} show={show}
+              onChanged={() => { void queryClient.invalidateQueries({ queryKey: ["project-cast", project] }); }} />
+          )}
           {canRun && (
             <>
               <ImportBox project={project} onDone={() => { void queryClient.invalidateQueries({ queryKey: ["project-cast", project] }); }} show={show} />
@@ -97,6 +101,52 @@ export default function CastPage() {
         </div>
       </div>
     </div>
+  );
+}
+
+const SONIC_LABEL: Record<PresetSonicState, string> = {
+  present: "SonicForge にあります", missing: "SonicForge にありません", name_conflict: "同じ名前の別の声があります",
+};
+
+/** 採用した声の正本（.controldeck/cast/presets）。開いたときだけ SonicForge の声の一覧と突き合わせる。 */
+function PresetsBox({ project, presets, canRun, show, onChanged }: {
+  project: string; presets: VoicePreset[]; canRun: boolean; show: (m: string, kind?: "error") => void; onChanged: () => void;
+}) {
+  const [opened, setOpened] = useState(false);
+  const status = useQuery({ queryKey: ["project-cast-presets-status", project], queryFn: () => castApi.presetStatus(project), enabled: opened && canRun });
+  const again = useMutation({
+    mutationFn: (id: string) => castApi.reregister(project, id),
+    onSuccess: () => { show("登録し直しを作業列へ入れました"); onChanged(); void status.refetch(); },
+    onError: (e) => show(e instanceof Error ? e.message : "登録し直せません", "error"),
+  });
+  return (
+    <details className="rounded-2xl border border-zinc-200 p-3 dark:border-zinc-800" onToggle={(e) => setOpened((e.currentTarget as HTMLDetailsElement).open)} data-testid="presets-box">
+      <summary className="min-h-8 cursor-pointer select-none text-sm font-semibold">声のプリセット（{presets.length} 人）</summary>
+      <p className="mt-1 text-xs text-zinc-500">採用した声の正本です。SonicForge の声が消えても、保管した見本の音から作り直せます。</p>
+      {opened && status.data && !status.data.ok && <p className="mt-1 text-xs text-amber-700">SonicForge を確かめられません: {status.data.reason}</p>}
+      <ul className="mt-2 space-y-3">
+        {presets.map((p) => {
+          const state = status.data?.ok ? status.data.status[p.id] : undefined;
+          return (
+            <li key={p.id} className="space-y-1 border-t border-zinc-100 pt-2 first:border-t-0 first:pt-0 dark:border-zinc-800" data-testid="preset-row">
+              <div className="flex flex-wrap items-baseline gap-x-2">
+                <span className="text-sm font-semibold">{p.name}</span>
+                <span className="text-xs text-zinc-500">{p.voice_name} · 版 {p.version} · {p.at?.slice(0, 16).replace("T", " ")}</span>
+              </div>
+              {p.sample && <audio controls preload="none" src={castApi.fileUrl(project, p.sample)} className="h-9 w-full min-w-0 max-w-full" />}
+              <div className="flex flex-wrap items-center gap-2 text-xs">
+                {canRun && (state
+                  ? <span className={state === "present" ? "text-emerald-700 dark:text-emerald-300" : "text-amber-700 dark:text-amber-300"} data-testid="preset-state">{SONIC_LABEL[state]}</span>
+                  : <span className="text-zinc-400">{status.isFetching ? "確かめています…" : ""}</span>)}
+                {canRun && state === "missing" && (
+                  <button type="button" className={secondaryButtonClass} disabled={again.isPending} onClick={() => again.mutate(p.id)}>SonicForge に登録し直す</button>
+                )}
+              </div>
+            </li>
+          );
+        })}
+      </ul>
+    </details>
   );
 }
 

@@ -321,8 +321,8 @@ ROUTES: tuple[Route, ...] = (
           "設定 internal_admission が入のときだけ llm_admission.admit で並ぶ（切は今までどおり並ばない。切でも入なら待ったかを llm.admit.shadow.* に数える）。"
           "特許・ナレッジの LLM 呼び出しも同じ ai._complete_with_host_admission を通る"),
     Route("project-lab-cast-addons", "workflows", "addons", "api",
-          "Project Lab「声と立ち絵」: 人物の声（SonicForge sonic.voice.cast・声の削除）と立ち絵（MediaForge media.generate。今の絵は読み取り grant で渡す）を頼み、生成物を受け取ってプロジェクトの .controldeck/cast/ へ保存する",
-          ("auth", "audit", "path_check"), _o("project_lab/cast_exec.py", "project_lab/cast_flow.py", "project_lab/cast_router.py", "project_lab/cast_store.py", "addons/execution.py"), "ui",
+          "Project Lab「声と立ち絵」: 人物の声（SonicForge sonic.voice.cast・声の削除・保管した見本の音からの登録し直し sonic.voice.create clone。見本は読み取り grant で渡す）と立ち絵（MediaForge media.generate。今の絵は読み取り grant で渡す）を頼み、生成物を受け取ってプロジェクトの .controldeck/cast/ へ保存する",
+          ("auth", "audit", "path_check"), _o("project_lab/cast_exec.py", "project_lab/cast_flow.py", "project_lab/cast_router.py", "project_lab/cast_store.py", "project_lab/cast_presets.py", "addons/execution.py"), "ui",
           "作業列は 1 本（GPU は 1 枚・声と画像を同時に回さない）。権限は project_lab.run と workflows.run。保存先はプロジェクトの中だけ（realpath 検査）。ゲームの素材へは書かない。"
           "出力の取り出しは execution.fetch_asset（登録済み runtime の origin だけ）"),
     Route("project-lab-cast-llm", "workflows", "ai_gateway", "api",

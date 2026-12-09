@@ -17,7 +17,7 @@ from sqlalchemy.orm import Session
 from app.audit import service as audit
 from app.database import get_db
 from app.models import User
-from app.project_lab import cast_flow, cast_store
+from app.project_lab import cast_exec, cast_flow, cast_presets, cast_store
 from app.project_lab.cast_store import CastError
 from app.security.deps import require_permission
 
@@ -304,6 +304,37 @@ async def voice_adopt(project_id: str, pid: str, request: Request,
                       user: User = Depends(_runner), db: Session = Depends(get_db)):
     return await _act(project_id, pid, "voice_adopt", request, db, user,
                       lambda project: cast_flow.voice_adopt(project, project_id, pid, user.id))
+
+
+@router.post("/people/{pid}/voice/reregister")
+async def voice_reregister(project_id: str, pid: str, request: Request,
+                           user: User = Depends(_runner), db: Session = Depends(get_db)):
+    return await _act(project_id, pid, "voice_reregister", request, db, user,
+                      lambda project: cast_flow.voice_reregister(project, project_id, pid, user.id))
+
+
+@router.get("/presets/sonic-status")
+async def preset_sonic_status(project_id: str, user: User = Depends(require_permission("project_lab.run")),
+                              _workflows: User = Depends(require_permission("workflows.run"))):
+    """各プリセットの声が SonicForge に今あるか（sonic.voice.list を 1 回。開いたときだけ呼ぶ）。"""
+    project = _project(project_id)
+    presets = await asyncio.to_thread(cast_presets.list_presets, project)
+    try:
+        user_ctx = await asyncio.to_thread(cast_flow._load_user, user.id)
+        voices = await cast_exec.executors.voice_list(user_ctx)
+    except (CastError, cast_exec.ExecError) as exc:
+        return {"ok": False, "reason": str(exc), "status": {}}
+    by_id = {v.get("voice_id") for v in voices}
+    by_name = {v.get("name") for v in voices}
+    status = {}
+    for p in presets:
+        if p.get("voice_id") in by_id:
+            status[p["id"]] = "present"
+        elif p.get("voice_name") in by_name:
+            status[p["id"]] = "name_conflict"
+        else:
+            status[p["id"]] = "missing"
+    return {"ok": True, "status": status}
 
 
 @router.post("/people/{pid}/voice/retrial")

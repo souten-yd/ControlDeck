@@ -17,10 +17,19 @@ const voiceReview = person("p1", "架空の司令官", {
     caption_used: "43歳の男性。低い声。", caption_by: { by: "llm", model: "local-llm" },
     candidates: [1, 2, 3, 4].map((i) => ({ index: i, seed: i, status: "ok", sec: 6, f0: 120, violations: i === 3 ? ["性別の高さ"] : [], cer: 0.05 * i, asset_id: `asset:${i}`, file: `.controldeck/cast/rounds/p1/voice-1/cand-${i}.wav`, star: false })) } },
 });
+const prevVer = { version: 1, at: "2026-12-08T10:00:00+0900", voice_name: "demo-p1", voice_id: "voice:old", caption: "43歳の男性。", ref_text: "x", seed: 11, round: 1,
+  sample: ".controldeck/cast/adopted/p1/v1/voice-sample.wav", lines: [] };
+const presetP1 = { ...prevVer, id: "p1", name: "架空の司令官", version: 2, at: "2026-12-09T16:00:00+0900", voice_id: "voice:new", seed: 12, candidate: 2, gender: "男", age: 43, readings: [],
+  caption_source: { by: "llm", model: "local-llm" }, engine: {}, sample: ".controldeck/cast/adopted/p1/voice-sample.wav", previous: [prevVer] };
+const presetP2 = { ...presetP1, id: "p2", name: "架空の副官", voice_name: "demo-p2", version: 1, previous: [] };
 const idleZero = person("p3", "架空の整備士", { person: { ...person("p3", "架空の整備士", {}).person, gender: "", age: null, caption: "30歳前後の女性。平らな声。", look: "短い黒髪・義体の右腕", speech_style: "報告調" } });
+const adoptedP4 = person("p4", "架空の通信士", {
+  status: "done", current: { voice: { voice_name: "demo-p4", voice_id: "voice:new", sample: presetP1.sample, lines: [], at: presetP1.at, version: 2 } },
+  preset: { ...presetP1, id: "p4", voice_name: "demo-p4" },
+});
 const overview = {
-  people: [voiceReview, person("p2", "架空の副官", { status: "working", flow: {} }), idleZero],
-  counts: { review: 1, working: 1, idle: 1 }, review_count: 1,
+  people: [voiceReview, person("p2", "架空の副官", { status: "working", flow: {} }), idleZero, adoptedP4],
+  counts: { review: 1, working: 1, idle: 1, done: 1 }, review_count: 1, presets: [presetP1, presetP2],
   queue: { pending: [], current: { project: "demo", id: "p2", kind: "image_generate", started_at: "x", step: "立ち絵の案 2/4 を作っています" }, waiting: 0 },
   gpu: { vram_used_bytes: 1e9, vram_total_bytes: 32e9, utilization_percent: 3, free_bytes: 31e9 },
 };
@@ -31,15 +40,30 @@ for (const [width, height] of [[320, 700], [1280, 900]] as const) {
     await page.setViewportSize({ width, height });
     await establishSession(page, context);
     await page.route(/\/api\/v1\/project-lab\/projects\/demo\/cast\/file/, (route) => route.fulfill({ body: PNG, contentType: "image/png" }));
+    let reregistered = 0;
+    await page.route(/\/api\/v1\/project-lab\/projects\/demo\/cast\/presets\/sonic-status$/, (route) =>
+      route.fulfill({ json: { ok: true, status: { p1: "present", p2: "missing" } } }));
+    await page.route(/\/api\/v1\/project-lab\/projects\/demo\/cast\/people\/p2\/voice\/reregister$/, (route) => { reregistered += 1; return route.fulfill({ json: overview.people[1] }); });
     await page.route(/\/api\/v1\/project-lab\/projects\/demo\/cast\/settings$/, (route) => route.fulfill({ json: { llm_model: "" } }));
     await page.route(/\/api\/v1\/project-lab\/projects\/demo\/cast\/people\/p1$/, (route) => route.fulfill({ json: voiceReview }));
     await page.route(/\/api\/v1\/project-lab\/projects\/demo\/cast\/import-candidates$/, (route) => route.fulfill({ json: { items: [{ path: "cast.json", people: 3 }] } }));
+    await page.route(/\/api\/v1\/project-lab\/projects\/demo\/cast\/people\/p4$/, (route) => route.fulfill({ json: adoptedP4 }));
     await page.route(/\/api\/v1\/project-lab\/projects\/demo\/cast\/people\/p3$/, (route) => route.fulfill({ json: idleZero }));
     await page.route(/\/api\/v1\/project-lab\/projects\/demo\/cast$/, (route) => route.fulfill({ json: overview }));
     await page.goto("/project-lab/demo/cast");
     await expect(page.getByRole("heading", { name: "声と立ち絵" })).toBeVisible();
     await expect(page.getByText("確認待ち 1 件")).toBeVisible();
     await expect(page.getByText("立ち絵の案 2/4 を作っています")).toBeVisible();
+    // 声のプリセット: 畳んだ節。開いたときだけ SonicForge の有無を確かめ、無い人にだけ登録し直しを出す。
+    await expect(page.getByText("声のプリセット（2 人）")).toBeVisible();
+    await expect(page.getByTestId("preset-state")).toHaveCount(0);
+    await page.getByText("声のプリセット（2 人）").click();
+    await expect(page.getByTestId("preset-state")).toHaveCount(2);
+    await expect(page.getByRole("button", { name: "SonicForge に登録し直す" })).toHaveCount(1);
+    await page.screenshot({ path: `test-results/project-lab-cast-presets-${width}.png`, fullPage: true });
+    await page.getByRole("button", { name: "SonicForge に登録し直す" }).click();
+    await expect.poll(() => reregistered).toBe(1);
+    await page.getByText("声のプリセット（2 人）").click();
     await page.screenshot({ path: `test-results/project-lab-cast-list-${width}.png` });
     expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBe(0);
 
@@ -48,6 +72,14 @@ for (const [width, height] of [[320, 700], [1280, 900]] as const) {
     await expect(page.getByText("候補が全部、判定で落ちました")).toHaveCount(0);
     await expect(page.getByRole("button", { name: /作り直す/ })).toBeVisible();
     await page.screenshot({ path: `test-results/project-lab-cast-person-${width}.png`, fullPage: true });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBe(0);
+
+    // 人物の画面: 今の声に版と、畳んだ「前の版」（聴ける）。
+    await page.goto("/project-lab/demo/cast/p4");
+    await expect(page.getByText(/^版 2（/)).toBeVisible();
+    await page.getByText("前の版（1）").click();
+    await expect(page.getByTestId("preset-previous")).toHaveCount(1);
+    await page.screenshot({ path: `test-results/project-lab-cast-previous-${width}.png`, fullPage: true });
     expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBe(0);
 
     // 直す欄の初期値は今の設定（台帳に無ければ声の説明文の先頭から読む）。

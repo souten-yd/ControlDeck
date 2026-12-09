@@ -2,6 +2,13 @@
 
 
 
+## 2026-12-09 声のプリセットを Project Lab に保管（feat/cast-voice-presets）
+
+- 採用した声を `.controldeck/cast/presets/<id>.json`（正本）と `presets/index.json` に保管する。再採用では前の版の音と JSON を `adopted/<id>/v<N>/` へ移して版を増やす。既存の採用（adopted/<id>/voice.json だけ）は一覧の読み込みで取り込む。`adopted/<id>/voice.json` は互換のため書き続ける。
+- 一覧に畳んだ「声のプリセット（N 人）」（開いたときだけ SonicForge の有無を確かめる）、人物の画面に版と「前の版」。SonicForge に無い声は「SonicForge に登録し直す」で、保管した見本の音から `sonic.voice.create`（clone・Irodori）で同じ名前に作り直す（作業列・同名の別の声は消さず失敗）。
+- 直した不具合: 取り消して出し直した再採用は、自分が作った前の声を「同名の別の声」と見て止まっていた。また同じ声の実体を使い回して新しい見本が反映されなかった。
+- 詳細は `docs/project-lab-cast.md`。試験は `test_project_lab_cast.py` に 4 件、E2E に 1 節。未検証: 本物の SonicForge での clone（reference_grant の受け渡し）。
+
 ## 2026-12-09 声と立ち絵: キャラの設定を併記・直す方を選んでから欄を出す
 
 - 人物の画面に「キャラの設定」（年齢・性別・見た目・性格・話し方・設定・声の説明文・見本の文。長い所は畳む）を出す。直すときの正解の目安（利用者 12/09）。
