@@ -1,5 +1,12 @@
 # 実装状況
 
+## 2026-12-09 声と立ち絵の画面の作り直し（feat/cast-ux-redesign）
+
+- 設計書どおりに一覧・人物・Project Lab の帯を作り直した（`docs/project-lab-cast.md`）。大きなボタン 1 本（`bulk` の新しい action `todo`）・確認の 1 枚・人物の段と下の主ボタン・「その他」・SonicForge/MediaForge が使えないときの案内。
+- 声を採用しても全台詞の作り直しを既定では積まない（`auto_lines_after_adopt` 既定 false。司令塔の決定）。
+- API: `GET …/cast/summary`（軽い要約・読むだけ）、`bulk` の `todo`、人物の `lines_stale`・`needs_lines`・`lines_summary.version`、settings の `auto_lines_after_adopt`。
+- 未実装: 要確認の台詞の「これでよい」（次の PR）。
+
 ## 2026-12-09 声と立ち絵: 立ち絵の作り直しを元の絵の縦横比で描く（fix/cast-image-aspect）
 
 - 不具合: MediaForge へ寸法を渡しておらず、縦長の立ち絵（例 437×709）の作り直しが 1024×1024 の正方形で描かれ、横に広がった（利用者の指摘）。

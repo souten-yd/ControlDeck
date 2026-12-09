@@ -1,18 +1,20 @@
 # Project Lab「声と立ち絵」（キャストの見直し）
 
 プロジェクトごとに、登場人物の声（SonicForge・Irodori）と立ち絵（MediaForge）を、画面のボタンだけで「作る → 選ぶ → 試す → 採用／別の候補／作り直す」まで回す。
-画面: `/project-lab/<project>/cast`（人物は `/project-lab/<project>/cast/<人物 id>`）。Project Lab の「…」メニューの「声と立ち絵」から開く。
+画面: `/project-lab/<project>/cast`（人物は `/project-lab/<project>/cast/<人物 id>`）。Project Lab の見出しの下の「声と立ち絵」の帯（人物が 1 人以上のとき）から開く。人物がまだいないプロジェクトは、プロジェクト情報の「声と立ち絵を始める」と「…」メニューから。
 実装: `backend/app/project_lab/cast_store.py`（保存）・`cast_flow.py`（状態と作業列）・`cast_exec.py`（外の担い手への口）・`cast_router.py`（API）、`frontend/src/features/projectlab/cast/`。
 
-## 使い方
+## 使い方（2026-12-09 に画面を作り直した）
 
-1. 「人物を取り込む」で、プロジェクトの中で見つかった人物の一覧（下の cast.json の形の JSON。隠しフォルダ・依存のフォルダは探さない・深さ 3 まで）から選ぶ。見つからなければ「パスを直接入れる」。または「新しい人物を作る」。
-2. 人物を開くと「キャラの設定」（台帳の項目）が出る。直す方（一致／画像／声／両方／どちらか）を選ぶと、それに合う欄（正解の性別と年齢・メモ、画像なら立ち絵の指示文）が出る。初期値は今の設定。決めたら「受け付ける」。受け付けると内容は固定される（直したいときは「取り消す」）。
-3. 作業は 1 本の列で順に回る（GPU は 1 枚。声と画像は同時に回さない）。確認待ちになった人物は橙に光り、一覧の上に件数が出る。
-4. 声: 候補 4 本を聴く（数値のおすすめつき）→「この声で試す」→ 台詞で試作 →「採用」／「別の候補」（選ぶ段へ戻る）／「作り直す」（注文を足して候補 4 本を作り直す）。
-5. 立ち絵: 今の絵を参照して 4 案 → 「選ぶ」→「採用」／「別の案にする」（選ぶ段へ戻る）／「作り直す」（注文を足して 4 案を作り直す）。採用は `adopted/` に置くだけで、ゲームの素材の差し替えはしない。
-6. 新しい人物: 設定（年齢・性別・役・性格・見た目・話し方）→ 顔の指示文（手元の LLM・画面で直せる）→ 4 案 → 1 つ選んで採用 → 選んだ画像と設定から声の説明文と読む文（手元の VLM・画面で直せる）→ 声の流れ。
-7. 再起動で途中だった作業は「失敗・もう一度」、待っていた作業は再開する。失敗は人物の画面に理由と「もう一度」が出る。
+設計: `~/ControlDeck-評価/2026-12-09-声と立ち絵-UX見直し/design.md`。画面の部品: `frontend/src/features/projectlab/cast/`（`castState.ts` が状態→見せ方の 1 か所。カード・絞り込み・並び・段・大きなボタン・帯が同じ関数を使う）。
+
+1. **入口**: Project Lab の見出しの下に帯（人数・確認待ち・台詞が古い・要確認の台詞・作業中）。SonicForge が使えないときは帯に「SonicForge なし」の印。パンくず「Project Lab › （プロジェクト名） › 声と立ち絵」で、プロジェクトを選んだ Project Lab へ戻れ、帯からまた入れる。
+2. **一覧**: 大きなボタン 1 本（対象は画面が決める。`GET …/cast/summary` の `lines.todo`＝声を変えたのに台詞が前の声のままの人・台詞がまだ無い人・途中で止まった人。初回は「全員の台詞を作る」）→ 確認の 1 枚（人数・行数・時間・名前）→「作り始める」（`bulk` `{action:"todo"}`）。絞り込みは 全員／対応が要る／完了（URL の `?f=`）。20 人を超えると名前で探せる。カードの ▶ で今の声を 1 回で聞く。
+3. **人物**: 段の表示（声: 聞く → 直す → 選ぶ → 試す → 採用。立ち絵: 見る → 直す → 選ぶ → 採用）と、画面の下に貼り付く主ボタン 1 つ。下書きは欄を離れたとき・画面を離れたときに自動で保存。立ち絵は案をタップで選び、主ボタンで採用（1 段）。確認待ちの人は「次の人へ」で対応が要る人へ進む。聞く部品は ▶ のボタン 1 つで、共有の再生器（別の ▶ を押すと前は止まる）。
+4. **声を採用しても、台詞は既定では作らない**。1 人ずつ直す間に次の人の候補作りを待たせないため。まとめては一覧の大きなボタン、その人だけは人物の画面の「この人の台詞だけ今すぐ作る」。「その他 › 採用したら台詞も作る」（`settings.json` の `auto_lines_after_adopt`・既定 false）で従来の自動に戻せる。
+5. **SonicForge・MediaForge が使えないとき**: `summary.addons`（判定は `cast_exec.availability`）で、声の段のボタンを出さず「声を作るには SonicForge が要ります（設定の機能から入れる）」を出す。立ち絵は MediaForge。作業列へ積む前に断るのは backend（MCP の道具と同じ）。
+6. 「その他」: 人物の取り込み・新しい人物・声の取り込み・声のプリセット・要確認の行だけ読み直す・全員の台詞を作り直す・ASR・手元の LLM のモデル・採用したら台詞も作る・Irodori の注意・作業の列・エキスパート。
+7. 作業は 1 本の列で順に回る（GPU は 1 枚）。再起動で途中だった作業は「失敗・もう一度」、待っていた作業は再開する。立ち絵の採用は `adopted/` に置くだけで、ゲームの素材の差し替えはしない。
 
 ## 手元の LLM・VLM（クラウドの LLM や Claude には頼らない）
 
@@ -105,7 +107,7 @@
 
 ## 全台詞の作り直し
 
-- 採用の後、その人物の台詞（`lines`）が全部あれば、採用した声で読み直す作業（`lines_rebuild`）を作業列へ自動で積む。人物の画面の「全台詞」の節のボタンでも積める（「全台詞を作り直す（人を選ばなければ、声を採用し直したのに台詞が前の声のままの人だけ。全員は「全員を選ぶ」で選んだときだけ）」）。順番待ちなら「取り消す」で外せる。動いていれば、いまの 20 行を終えたところで止まり、ここまでの結果は残る。GPU は 1 本の列のまま。
+- 採用の後の自動の積みは、設定 `auto_lines_after_adopt` が true のときだけ（既定は積まない）。人物の画面の「全台詞」の節のボタンでも積める（「全台詞を作り直す（人を選ばなければ、声を採用し直したのに台詞が前の声のままの人だけ。全員は「全員を選ぶ」で選んだときだけ）」）。順番待ちなら「取り消す」で外せる。動いていれば、いまの 20 行を終えたところで止まり、ここまでの結果は残る。GPU は 1 本の列のまま。
 - SonicForge `sonic.voice.cast` の stage synth は 1 回 20 行までなので、20 行ずつ回す（進み具合「台詞 40/120」を作業列と一覧のカードに出す）。
 - 判定は synth が返す ASR の関門（誤り率・付け足しの比・長さ）。通らなかった行は句読点だけ変えて読み直す（`punctuation_variant`。最初 + 2 回、合計 3 回まで）。それでも落ちた行（と ASR で確かめられなかった行）は「要確認」で残す。`kind` が monologue・cry の行と〈〉・記号の多い行は読ませず「外した行」として数える。
 - 保存: `adopted/<id>/lines/<台詞 id>.wav`（id はファイル名に使える形へ直す。試作の `line-N.wav` と混ざらない）と `adopted/<id>/lines-report.json`（`rows[]`: id・stem・text・kind・status（ok／review／skipped）・cer・added_ratio・spoken_sec・attempts・reason・file）。20 行ごとに書くので途中でも残る。要約は presets の `lines_report` にも入る。再採用では前の版の `lines/` と報告が `v<N>/` へ移る。
@@ -114,7 +116,7 @@
 
 ## 全員の台詞（一覧・取り込み・まとめての操作）
 
-実装: `backend/app/project_lab/cast_bulk.py`、画面 `frontend/src/features/projectlab/cast/CastAll.tsx`（一覧の上部の畳んだ節「全員の台詞」）。
+実装: `backend/app/project_lab/cast_bulk.py`、画面は一覧の大きなボタン（`CastLinesButton.tsx`）と「その他」（`CastOther.tsx`）。
 
 - **今の声の取り込み（版 0）**: 採用した声が無い人物に、SonicForge の声を名前 `<接頭辞><人物 id>`（接頭辞は画面で入れ、`settings.json` の `voice_prefix` に残る）で探し、presets へ `version: 0`・`imported_voice: true` で登録する。`voice_id` と名前だけ記録し、声は作り直さない。見本は人物の `voice_audio`（元の素材。動かさない）。同名が複数ある人は選ばず「同名が複数」で返す。採用すると版 1 になり、版 0 は `previous` に残る。
 - **評価の取り込み**: 取り込みと同時に、台詞の `asr` と `audio` から `adopted/<id>/lines-report.json`（`version: 0`・`imported: true`・`complete: true`）を作る。行は通常の報告と同じ形（`file` は元の音のパス、`heard`・`misread` が付く）。報告が既にあれば触らない。
@@ -142,10 +144,11 @@
 | GET `/people/{id}/lines` | 全台詞の報告（行ごとの判定・ファイル）と要約 |
 | POST `/people/{id}/lines/rebuild`・`/lines/cancel` | 全台詞（または `only` の行）の読み直しを列へ／取り消す |
 | POST `/people/{id}/voice/reregister` | 保管した見本の音から声を登録し直す（作業列） |
+| GET `/summary` | 軽い要約（帯・大きなボタン用。読むだけ・130 人で約 17 ms・0.5 KB。`addons`・`lines.todo`・`lines.running` ほか） |
 | GET `/lines/overview` | 全員の台詞の一覧と合計 |
-| POST `/lines/bulk/plan`・`/lines/bulk`・`/lines/bulk/cancel` | `{action: review｜rebuild｜asr, ids?: [人物 id]}`。見積り／作業列へ積む／全員分を取り消す |
+| POST `/lines/bulk/plan`・`/lines/bulk`・`/lines/bulk/cancel` | `{action: todo｜review｜rebuild｜asr, ids?: [人物 id]}`（`todo` は人を選べない＝ids があれば 422。`plan` の `people[].why` は stale｜missing｜incomplete、`first_time` つき）。見積り／作業列へ積む／全員分を取り消す |
 | POST `/voices/import` | `{ids?, prefix?}` SonicForge の既存の声を版 0 として登録（評価も取り込む） |
-| GET/PUT `/settings` | 手元の LLM のモデル |
+| GET/PUT `/settings` | 手元の LLM のモデル・`voice_prefix`・`auto_lines_after_adopt` |
 
 ## Irodori を使うときの注意
 
