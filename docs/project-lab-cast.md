@@ -164,4 +164,20 @@
 
 前の 2 段は画面ではなく agent（ControlDeck の OpenCode など）が行う想定。つなぎ口は 2 つ。
 1. **ファイルを置けば読む**（今回の実装）: agent がプロジェクトへ `cast.json` と台詞の一覧を書き、画面の「人物を取り込む」（または `POST …/cast/import`）で読み込ませる。形は上の通りで、agent は `source: {"by":"llm","model":"…"}` を付ける。取り込みは既存の人物の state を残す。
-2. **MCP の道具**（次の PR の案）: `control_deck.project_cast_import`（`relative_path` を 1 つ受け、`cast_store.import_cast` と同じ検証をして `{imported, errors[]}` を返す。`project_input_grant` と同様に project の claims からプロジェクトを決め、パスは project の中だけ）と、`control_deck.project_cast_status`（人物ごとの status と確認待ちの件数を返す読み取り専用）。道具を足すときは先にルートマップ（`mcp-project-grants` の隣）へ書く。
+2. **MCP の道具**（実装済み）: 下の「LLM から使う」。
+
+## LLM から使う（MCP の道具・スキル）
+
+実装: `backend/app/project_lab/cast_tools.py`（`agent_mcp.py` が配る）。プロジェクトは agent の token（claims の project_id）で決まり、引数では選べない。結果は件数＋最大 5 行。
+
+| 道具 | 引数 | 内容 |
+|---|---|---|
+| `control_deck.project_cast_import` | `relative_path` | プロジェクト内の cast.json を検証して取り込む。返り値 `{imported, errors[], warnings[], url}`。誤りが 1 つでもあれば何も取り込まず人物ごとの誤りを全部返す。warnings は Irodori の注意 |
+| `control_deck.project_cast_status` | `person_id?` `status?` `stale_lines?` `limit?` | 読み取り専用。人物ごとの状態・採用した声の版・台詞の合格/要確認/外した/未評価・台詞が古い・失敗の理由と作業列。`sonicforge_ready` も返す |
+| `control_deck.project_cast_request` | `person_id` `fix`(voice\|image\|both) `gender?` `age?` `note?` `caption?` `ref_text?` `image_prompt?` | 画面の「受け付ける」と同じ（固定・作業列）。受付済みは断る。採用は道具にない |
+| `control_deck.project_cast_lines` | `action`(plan\|start) `mode`(rebuild\|review\|asr) `person_ids?` `expect_people` `expect_rows` | 見積りと開始。start は plan の人数・行数を渡さないと断る。rebuild は person_ids を省くと「台詞が古い人」だけ |
+
+- 権限は画面の API と同じ: status は `project_lab.view`、他は `project_lab.run` と `workflows.run`。監査は `project_lab.cast.*`（metadata に `via: agent_mcp`）。
+- **SonicForge が使えない（未導入・無効・止まっている）とき**: import・request・lines は一覧に出ず、呼んでも理由つきで断る。status は読めて `sonicforge_ready:false`。立ち絵（fix image/both、新しい人物）は MediaForge の `media.generate` も要る。画面の API も、作業列へ積む前に 409 で同じ理由を返す。
+- 主の会話に載せる（子へ分けない）: 呼び出しは軽く（列へ積むだけ・出力は絞る）、GPU を直に要求する `sonic.*` とは違う。
+- スキル `controldeck-cast-voice`: 人物と台詞を書く → import → request → 利用者へ画面のリンクを渡して聴いてもらう（採用は人）→ 見積りを見せて lines。Irodori の注意を含む。SonicForge が使えない環境では有効にならない。

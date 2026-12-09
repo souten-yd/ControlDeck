@@ -25,6 +25,23 @@ SONIC_ASSET = "/addon/v1/assets/{id}/content"
 MEDIA_ASSET = "/api/v1/assets/{id}/content"
 
 
+def availability(permissions: set[str], *, image: bool = False) -> str | None:
+    """声（SonicForge の sonic.voice.cast）、立ち絵なら MediaForge（media.generate）が、いま使えるか。
+    使えなければ利用者へ見せる理由、使えるなら None。作業を列へ積む前に呼ぶ（積んでから executor が失敗しない）。
+    同期（レジストリの読み取り）。呼び出し側が to_thread へ出す。試験は差し替える。"""
+    checks = [("SonicForge（声）", SONIC, "workflow_executors", "sonic.voice.cast")]
+    if image:
+        checks.append(("MediaForge（立ち絵）", MEDIA, "agent_tools", "media.generate"))
+    for label, addon, kind, contribution in checks:
+        try:
+            execution.find_for_user(kind, addon, contribution, permissions)
+        except execution.AddonExecutionError as exc:
+            hint = {"addon_not_found": "入っていません", "addon_disabled": "無効です",
+                    "contribution_unavailable": "いまは使えません（止まっている・契約が合わない）"}.get(exc.code, "使えません")
+            return f"{label}が{hint}。設定の機能から入れて、有効にして起動してください"
+    return None
+
+
 class ExecError(RuntimeError):
     """利用者に見せてよい失敗の理由。"""
 
