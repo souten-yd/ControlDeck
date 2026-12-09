@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, Fragment } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { castApi, type CastFix, type CastPersonView, type ImageFlow, type VoiceFlow } from "../../../api/projectCast";
 import { useToasts } from "../../../stores";
@@ -64,6 +64,8 @@ export function PersonDetail({ project, view, onBack }: { project: string; view:
         </div>
       </div>
 
+      <ProfileSection person={person} />
+
       {(view.current.voice || view.display_voice) && (
         <Section title="今の声" hint={view.current.voice ? `採用した声: ${view.current.voice.voice_name}` : "取り込んだ見本"}>
           {(view.current.voice?.sample ?? view.display_voice) && <Audio project={project} path={view.current.voice?.sample ?? view.display_voice} />}
@@ -112,7 +114,7 @@ export function PersonDetail({ project, view, onBack }: { project: string; view:
 function RequestForm({ project, view, busy, run }: { project: string; view: CastPersonView; busy: boolean; run: (fn: () => Promise<unknown>) => void }) {
   const person = view.person;
   const req = view.request;
-  const [fix, setFix] = useState<CastFix>(req?.fix ?? (person.origin === "new" ? "both" : "voice"));
+  const [fix, setFix] = useState<CastFix | "">(req?.fix ?? (person.origin === "new" ? "both" : ""));
   // 初期値は今の設定（台帳の性別・年齢、無ければ声の説明文の先頭「30歳前後の女性。」から）。直す所だけ変えればよい。
   const fromCaption = captionProfile(person.caption ?? "");
   const [gender, setGender] = useState(req?.gender || person.gender || fromCaption.gender || "");
@@ -121,8 +123,12 @@ function RequestForm({ project, view, busy, run }: { project: string; view: Cast
   const [prompt, setPrompt] = useState(req?.image_prompt ?? "");
   const isNew = person.origin === "new";
   const save = () => castApi.saveRequest(project, person.id, {
-    fix: isNew ? "both" : fix, gender, age: age ? Number(age) : null, note, image_prompt: prompt,
+    fix: isNew ? "both" : (fix || "match"), gender, age: age ? Number(age) : null, note, image_prompt: fix === "voice" ? "" : prompt,
   });
+  const chosen = isNew ? "both" : fix;
+  const wantsImage = chosen === "image" || chosen === "both" || chosen === "either";
+  const notePlaceholder = chosen === "voice" ? "例: もう少し低めで色っぽく大人な感じ"
+    : chosen === "image" ? "例: 髪を短く・傷を薄く・もう少し若く" : "例: 声は低めに、絵はもう少し若く";
   return (
     <Section title={view.status === "done" ? "もう一度直す" : "直したいこと"} hint="初期値は今の設定です。違う所だけ直し、メモを書いて「受け付ける」。受け付けると内容は固定されます。">
       {!isNew && (
@@ -135,6 +141,9 @@ function RequestForm({ project, view, busy, run }: { project: string; view: Cast
           ))}
         </div>
       )}
+      {!chosen && <p className="text-xs text-zinc-500">まず直す方を選んでください。選ぶと、それに合わせた欄が出ます。</p>}
+      {chosen === "match" && <p className="text-xs text-zinc-500">今の立ち絵と声で合っている、として記録します。</p>}
+      {chosen && chosen !== "match" && (<>
       <div className="grid grid-cols-2 gap-2">
         <label className="text-xs text-zinc-500">性別
           <select className={inputClass} value={gender} onChange={(e) => setGender(e.target.value)}>
@@ -147,16 +156,19 @@ function RequestForm({ project, view, busy, run }: { project: string; view: Cast
       </div>
       <label className="block text-xs text-zinc-500">メモ（口語でよい。手元の LLM が説明文・指示文へ直します）
         <textarea className={inputClass} rows={2} maxLength={600} value={note} onChange={(e) => setNote(e.target.value)}
-          placeholder="例: もう少し低めで色っぽく大人な感じ" />
+          placeholder={notePlaceholder} />
       </label>
-      <More summary="立ち絵の指示文を自分で書く（空なら手元の LLM が作ります）">
-        <textarea className={inputClass} rows={3} maxLength={4000} value={prompt} onChange={(e) => setPrompt(e.target.value)} />
-      </More>
-      <div className="flex flex-wrap gap-2">
+      {wantsImage && (
+        <More summary="立ち絵の指示文を自分で書く（空なら手元の LLM が作ります）">
+          <textarea className={inputClass} rows={3} maxLength={4000} value={prompt} onChange={(e) => setPrompt(e.target.value)} />
+        </More>
+      )}
+      </>)}
+      {chosen && <div className="flex flex-wrap gap-2">
         <button type="button" className={primaryButtonClass} disabled={busy}
           onClick={() => run(async () => { await save(); return castApi.submit(project, person.id); })}>受け付ける</button>
         <button type="button" className={secondaryButtonClass} disabled={busy} onClick={() => run(save)}>下書きを保存</button>
-      </div>
+      </div>}
     </Section>
   );
 }
@@ -381,5 +393,28 @@ function captionProfile(caption: string): { gender?: string; age?: number } {
   const gender = /女性|女の子|少女/.test(head) ? "女" : /男性|男の子|少年/.test(head) ? "男" : undefined;
   const n = age ? Number(age[1]) : NaN;
   return { gender, age: n >= 1 && n <= 120 ? n : undefined };
+}
+
+
+/** キャラの設定（台帳の項目）。直す判断の材料として、立ち絵・声の横に並べる。長い所は畳む。 */
+function ProfileSection({ person }: { person: CastPersonView["person"] }) {
+  const rows: [string, string][] = ([
+    ["年齢・性別", [person.age ? `${person.age}歳` : "", person.gender ?? ""].filter(Boolean).join("・")],
+    ["見た目", person.look], ["性格", person.personality], ["話し方", person.speech_style], ["設定", person.profile],
+    ["声の説明文", person.caption], ["見本の文", person.ref_text],
+  ] as [string, string | undefined][]).filter((r): r is [string, string] => Boolean(r[1]?.trim()));
+  if (rows.length === 0) return null;
+  const [head, rest] = [rows.slice(0, 3), rows.slice(3)];
+  const dl = (items: [string, string][]) => (
+    <dl className="grid grid-cols-[5.5rem_1fr] gap-x-2 gap-y-1 text-xs">
+      {items.map(([k, v]) => (<Fragment key={k}><dt className="text-zinc-500">{k}</dt><dd className="whitespace-pre-wrap text-zinc-700 dark:text-zinc-200">{v}</dd></Fragment>))}
+    </dl>
+  );
+  return (
+    <Section title="キャラの設定" hint="直すときの正解の目安">
+      {dl(head)}
+      {rest.length > 0 && <More summary="設定をすべて見る">{dl(rest)}</More>}
+    </Section>
+  );
 }
 
