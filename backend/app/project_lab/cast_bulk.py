@@ -8,15 +8,19 @@
 """
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from typing import Any
 
-from app.project_lab import cast_exec, cast_flow, cast_presets, cast_store
+from app.jsonfile import write_json
+from app.project_lab import cast_exec, cast_flow, cast_presets, cast_store, service
 from app.project_lab.cast_store import CastError
 
-ACTIONS = ("review", "rebuild", "asr")
+ACTIONS = ("review", "rebuild", "asr", "todo")
 SECONDS_PER_LINE = 5     # 見込み時間の概算（1 行 5 秒。読み直しや混雑で延びる）
-ACTION_KIND = {"review": "lines_rebuild", "rebuild": "lines_rebuild", "asr": "lines_asr"}
+ACTION_KIND = {"review": "lines_rebuild", "rebuild": "lines_rebuild", "asr": "lines_asr", "todo": "lines_rebuild"}
+BULK_RUN = "bulk-run.json"
+TODO_WHY_LABEL = {"stale": "声を変えた人", "missing": "台詞がまだ無い人", "incomplete": "途中で止まった人"}
 
 
 def _targets(project: Path, ids: list[str] | None) -> list[dict[str, Any]]:
@@ -44,11 +48,19 @@ def _counts(project: Path, pid: str, lines: list[dict[str, Any]], report: dict[s
     return {"ok": 0, "review": 0, "skipped": skipped, "pending": len(lines) - skipped, "total": len(lines)}
 
 
-def lines_stale(preset: dict[str, Any] | None, report: dict[str, Any] | None) -> bool:
-    """声を採用し直したのに、台詞がまだ前の声のまま（台詞の報告の版が声の版と違う）か。取り込んだ声（版 0）は対象外。"""
-    if not (preset and preset.get("voice_id")) or int(preset.get("version") or 0) < 1:
-        return False
-    return report is None or report.get("version") != preset.get("version")
+lines_stale = cast_presets.lines_stale   # 判定は cast_presets の 1 か所（人物の一覧の印・要約・まとめての操作で同じものを使う）
+
+
+def first_time(project: Path, people: list[dict[str, Any]]) -> bool:
+    """このプロジェクトで、声の台詞の作り直しを 1 度も終えていない（どの人にも版 1 以上・取り込みでない台詞の報告が無い）か。"""
+    for person in people:
+        try:
+            report = cast_presets.load_report(project, person["id"])
+        except CastError:
+            continue
+        if report and int(report.get("version") or 0) >= 1 and not report.get("imported"):
+            return False
+    return True
 
 
 def overview(project: Path) -> dict[str, Any]:
@@ -83,10 +95,114 @@ def overview(project: Path) -> dict[str, Any]:
     return {"people": rows, "total": total, "voice_prefix": cast_store.load_settings(project)["voice_prefix"]}
 
 
+def _bulk_ids(project: Path) -> list[str]:
+    try:
+        value = json.loads((cast_store.cast_dir(project) / BULK_RUN).read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError, CastError):
+        return []
+    ids = value.get("ids") if isinstance(value, dict) else None
+    return [i for i in ids if isinstance(i, str)] if isinstance(ids, list) else []
+
+
+def _project_name(project: Path) -> str:
+    try:
+        manifest, _diag = service._read_manifest(project)
+    except Exception:  # noqa: BLE001 - 名前が読めなくてもフォルダ名で出す
+        manifest = None
+    return (manifest.name if manifest else None) or project.name
+
+
+def _addon_state(addon_id: str) -> dict[str, Any]:
+    """担い手（SonicForge・MediaForge）が使えるか。ok / missing（入っていない）/ disabled（無効）/ unavailable（止まっている）。読むだけ。"""
+    from app.addons import registry
+
+    try:
+        current = registry.status(addon_id)
+    except Exception:  # noqa: BLE001 - 入っていない・読めない
+        return {"ok": False, "state": "missing"}
+    if not current.get("enabled"):
+        return {"ok": False, "state": "disabled"}
+    if current.get("state") in ("healthy", "degraded"):
+        return {"ok": True, "state": "ok"}
+    return {"ok": False, "state": "unavailable"}
+
+
+def addons_available() -> dict[str, dict[str, Any]]:
+    return {"sonic": _addon_state(cast_exec.SONIC), "media": _addon_state(cast_exec.MEDIA)}
+
+
+def summary(project: Path) -> dict[str, Any]:
+    """Project Lab の帯・一覧の大きなボタン用の軽い要約。**読むだけ**（何も書かない。プリセットの自動取り込みもしない）。
+    人物ごとの詳しい状態（記録・台詞の一覧・候補）は作らず、台詞の行数は対象になる人だけ数える。"""
+    out: dict[str, Any] = {"project_name": _project_name(project), "addons": addons_available(), "people": 0, "with_voice": 0, "review": 0, "errors": 0, "working": 0,
+                           "lines": {"first_time": True, "todo": {"people": 0, "rows": 0, "seconds": 0, "stale": 0, "missing": 0, "incomplete": 0, "names": []},
+                                     "review_rows": 0, "review_people": 0, "running": None}}
+    try:
+        people = cast_store.load_cast(project)
+        state = cast_store.load_state(project) if people else {"people": {}}
+    except CastError:
+        return out
+    out["people"] = len(people)
+    if not people:
+        return out
+    todo = out["lines"]["todo"]
+    jobbing: list[tuple[str, dict[str, Any], str]] = []
+    first = True
+    for person in people:
+        pid = person["id"]
+        ps = state["people"].get(pid) or {}
+        flows = ps.get("flow") or {}
+        status = cast_flow.derive_status(person, ps)
+        out["review"] += status == "review"
+        out["errors"] += any(fl.get("error") for fl in flows.values())
+        out["working"] += status in ("working", "submitted") and not any(fl.get("error") for fl in flows.values())
+        try:
+            preset = cast_presets.load_preset(project, pid)
+            report = cast_presets.load_report(project, pid)
+        except CastError:
+            continue
+        out["with_voice"] += bool(preset and preset.get("voice_id"))
+        if report and int(report.get("version") or 0) >= 1 and not report.get("imported"):
+            first = False
+        counts = cast_presets.report_counts(report)
+        if counts["review"]:
+            out["lines"]["review_rows"] += counts["review"]
+            out["lines"]["review_people"] += 1
+        job = (flows.get("lines") or {}).get("job")
+        if job:
+            jobbing.append((pid, flows["lines"], person.get("name") or pid))
+            continue
+        why = cast_presets.todo_why(preset, report)
+        if why is None:
+            continue
+        lines = cast_store.load_lines(project, person)
+        rows = sum(1 for item in lines if not cast_flow.skip_reason(item))
+        if not rows:
+            continue
+        todo["people"] += 1
+        todo["rows"] += rows
+        todo[why] += 1
+        if len(todo["names"]) < 10:
+            todo["names"].append(person.get("name") or pid)
+    todo["seconds"] = todo["rows"] * SECONDS_PER_LINE
+    out["lines"]["first_time"] = first
+    if jobbing:
+        ids = [pid for pid, _fl, _n in jobbing]
+        bulk = _bulk_ids(project)
+        total = len(bulk) if bulk and set(ids) <= set(bulk) else len(ids)
+        current = next((j for j in jobbing if (j[1].get("job") or {}).get("state") == "running"), jobbing[0])
+        progress = current[1].get("progress") or {}
+        out["lines"]["running"] = {"people_total": total, "people_done": total - len(ids), "current": {
+            "id": current[0], "name": current[2], "done": progress.get("done", 0), "total": progress.get("total", 0)}}
+    return out
+
+
 def plan(project: Path, action: str, ids: list[str] | None) -> dict[str, Any]:
     """押す前の見積り。対象の人数・行数・見込み時間と、対象にならない人とその理由。"""
     if action not in ACTIONS:
         raise CastError("操作の種類が不正です")
+    if action == "todo" and ids is not None:
+        raise CastError("todo は人を選べません（対象は画面が決めます）")
     state = cast_store.load_state(project)
     included: list[dict[str, Any]] = []
     excluded: list[dict[str, str]] = []
@@ -97,6 +213,7 @@ def plan(project: Path, action: str, ids: list[str] | None) -> dict[str, Any]:
         fl = ((state["people"].get(pid) or {}).get("flow") or {}).get("lines") or {}
         reason = None
         only: list[str] | None = None
+        why: str | None = None
         rows = 0
         report = cast_presets.load_report(project, pid)
         preset = cast_presets.load_preset(project, pid)
@@ -104,7 +221,7 @@ def plan(project: Path, action: str, ids: list[str] | None) -> dict[str, Any]:
             reason = "台詞の一覧がありません"
         elif fl.get("job"):
             reason = "台詞の作業の途中です"
-        elif action in ("review", "rebuild") and not (preset and preset.get("voice_id")):
+        elif action in ("review", "rebuild", "todo") and not (preset and preset.get("voice_id")):
             reason = "採用した声も取り込んだ声もありません"
         elif action == "review":
             only = [r["id"] for r in (report or {}).get("rows") or [] if r.get("status") == "review"]
@@ -114,6 +231,14 @@ def plan(project: Path, action: str, ids: list[str] | None) -> dict[str, Any]:
         elif action == "rebuild" and ids is None and not lines_stale(preset, report):
             # 人を選ばずに押したときは「声を作り直したのに台詞が前の声のまま」の人だけ（全員を作り直すのは、人を選んだときだけ）
             reason = "台詞は今の声で作ってあります（作り直すなら人を選んでください）"
+        elif action == "todo":
+            why = cast_presets.todo_why(preset, report)
+            if why is None:
+                reason = "台詞は今の声で作ってあります"
+            else:
+                rows = sum(1 for item in lines if not cast_flow.skip_reason(item))
+                if not rows:
+                    reason = "読ませる行がありません"
         elif action == "rebuild":
             rows = sum(1 for item in lines if not cast_flow.skip_reason(item))
             if not rows:
@@ -127,11 +252,11 @@ def plan(project: Path, action: str, ids: list[str] | None) -> dict[str, Any]:
         if reason:
             excluded.append({"id": pid, "name": name, "reason": reason})
         else:
-            included.append({"id": pid, "name": name, "rows": rows, "only": only})
+            included.append({"id": pid, "name": name, "rows": rows, "only": only, **({"why": why} if why else {})})
     rows_total = sum(p["rows"] for p in included)
     return {"action": action, "people": [{k: v for k, v in p.items() if k != "only"} for p in included],
             "excluded": excluded, "rows": rows_total, "seconds": rows_total * SECONDS_PER_LINE,
-            "seconds_per_line": SECONDS_PER_LINE, "_only": {p["id"]: p["only"] for p in included}}
+            "seconds_per_line": SECONDS_PER_LINE, "first_time": first_time(project, cast_store.load_cast(project)), "_only": {p["id"]: p["only"] for p in included}}
 
 
 def start(project: Path, project_id: str, action: str, ids: list[str] | None, user_id: int) -> dict[str, Any]:
@@ -153,6 +278,8 @@ def start(project: Path, project_id: str, action: str, ids: list[str] | None, us
         queued += [(pid, kind) for kind in kinds]
     made["excluded"] = skipped
     made["queued"] = queued
+    if queued:   # 進みの箱（「2 / 3 人」）の分母。人ごとの作業が終わると job が消えるので、押した時点の人を覚える
+        write_json(cast_store.cast_dir(project, create=True) / BULK_RUN, {"at": cast_flow.now(), "ids": sorted({pid for pid, _k in queued})})
     return made
 
 

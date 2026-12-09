@@ -412,7 +412,8 @@ def store_bytes(project: Path, directory: Path, stem: str, data: bytes) -> str:
 # ---- 設定（手元の LLM のモデル） ----
 
 def load_settings(project: Path) -> dict[str, Any]:
-    """llm_model: 空ならゲートウェイが選んだ手元のモデル（既定）。voice_prefix: 既存の声を探す名前の接頭辞。"""
+    """llm_model: 空ならゲートウェイが選んだ手元のモデル（既定）。voice_prefix: 既存の声を探す名前の接頭辞。
+    auto_lines_after_adopt: 声を採用したら、その人の全台詞の作り直しも自動で積むか（既定 false。まとめては一覧の大きなボタンで作る）。"""
     path = cast_dir(project) / "settings.json"
     try:
         value = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
@@ -420,10 +421,12 @@ def load_settings(project: Path) -> dict[str, Any]:
         value = {}
     value = value if isinstance(value, dict) else {}
     model, prefix = value.get("llm_model"), value.get("voice_prefix")
-    return {"llm_model": model if isinstance(model, str) else "", "voice_prefix": prefix if isinstance(prefix, str) else ""}
+    return {"llm_model": model if isinstance(model, str) else "", "voice_prefix": prefix if isinstance(prefix, str) else "",
+            "auto_lines_after_adopt": value.get("auto_lines_after_adopt") is True}
 
 
-def save_settings(project: Path, llm_model: str | None = None, voice_prefix: str | None = None) -> dict[str, Any]:
+def save_settings(project: Path, llm_model: str | None = None, voice_prefix: str | None = None,
+                  auto_lines_after_adopt: bool | None = None) -> dict[str, Any]:
     for value in (llm_model, voice_prefix):
         if value is not None and (len(value) > 200 or any(ord(c) < 32 for c in value)):
             raise CastError("設定の文字列が不正です")
@@ -433,5 +436,7 @@ def save_settings(project: Path, llm_model: str | None = None, voice_prefix: str
             cur["llm_model"] = llm_model.strip()
         if voice_prefix is not None:
             cur["voice_prefix"] = voice_prefix.strip()
+        if auto_lines_after_adopt is not None:
+            cur["auto_lines_after_adopt"] = bool(auto_lines_after_adopt)
         write_json(cast_dir(project, create=True) / "settings.json", cur)
     return load_settings(project)

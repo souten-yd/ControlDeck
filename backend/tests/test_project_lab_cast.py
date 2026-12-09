@@ -233,7 +233,7 @@ def test_voice_full_flow_design_trial_adopt(env):
     record = json.loads((adopted / "voice.json").read_text(encoding="utf-8"))
     assert record["voice_name"] == "demo-p1" and (project / record["sample"]).is_file()
     assert view["current"]["voice"]["voice_name"] == "demo-p1"
-    assert [h["kind"] for h in view["history"]][-3:] == ["adopt", "accept", "lines_rebuild"]   # 採用の後、全台詞の作り直しが自動で走る
+    assert [h["kind"] for h in view["history"]][-2:] == ["adopt", "accept"]   # 採用の後、全台詞の作り直しは既定では積まない（auto_lines_after_adopt）
     # 別プロジェクトや CodeDEV の他の場所には何も書かれていない
     assert not (project.parent / ".controldeck").exists()
 
@@ -578,6 +578,7 @@ def test_lines_rebuild_runs_in_chunks_of_20_and_reports(env):
     """目的: 採用の後、全台詞を 20 行ずつ読み直し、行ごとの判定を lines-report.json に残す。独白は読ませず外す。
     落ちた行は句読点だけ変えて 2 回まで読み直し、それでも落ちたら要確認で残す。根拠: 利用者 12/09（全台詞の作り直しと ASR 自動評価）。"""
     client, project, fake = env
+    _post(client, "/settings", {"auto_lines_after_adopt": True}, method="put")   # 採用の後の自動の作り直しは設定で入れる
     _lines_json(project, 44, [{"id": "m1", "text": "〈ここは危ない〉", "kind": "monologue"}, {"id": "c1", "text": "ぎゃあ", "kind": "cry"}])
     _submit(client, "p1", fix="voice")
     _run()
@@ -615,6 +616,7 @@ def test_lines_reread_one_line_with_readings_and_versions_move(env):
     """目的: 要確認の行だけを読みの辞書つきで読み直せる。再採用では前の版の台詞と報告が v<N>/ へ移る。
     根拠: 利用者 12/09。presets の版と同じ扱い。"""
     client, project, fake = env
+    _post(client, "/settings", {"auto_lines_after_adopt": True}, method="put")   # 採用の後の自動の作り直しは設定で入れる
     _lines_json(project, 5)
     _submit(client, "p1", fix="voice")
     _run()
@@ -647,6 +649,7 @@ def test_lines_reread_one_line_with_readings_and_versions_move(env):
 def test_lines_cancel_and_large_line_list_loaded(env):
     """目的: 順番待ちの作業は取り消せ、台詞の一覧は 20 行を超えても全部読む（試作は先頭の 4 行のまま）。根拠: 利用者 12/09。"""
     client, project, fake = env
+    _post(client, "/settings", {"auto_lines_after_adopt": True}, method="put")   # 採用の後の自動の作り直しは設定で入れる
     _lines_json(project, 120)
     _submit(client, "p1", fix="voice")
     _run()
@@ -825,3 +828,101 @@ def test_asr_judge_and_clean_asr():
     assert cast_flow.asr_judge("短い。", "短い。あとから足された長い言葉が続きます")["status"] == "rejected"
     assert clean_asr(None) is None and clean_asr({"status": "??"})["status"] == "unchecked"
     assert clean_asr({"status": "ok", "cer": -1, "misread": "x"}) == {"status": "ok", "cer": None, "heard": "", "misread": []}
+
+
+# ---- 見直し（2026-12-09）: 軽い要約・まとめての「台詞を作る」（todo）・採用後の自動の作り直しの設定 ----
+
+def _snapshot(root):
+    return sorted((str(p.relative_to(root)), p.stat().st_mtime_ns) for p in root.rglob("*") if p.is_file())
+
+
+def test_summary_is_read_only_and_empty_project_has_no_cast_dir(env, monkeypatch):
+    """目的: 帯・一覧の大きなボタン用の要約は何も書かない（声を使わないプロジェクトに .controldeck を作らない）。
+    根拠: 設計書 6-1。Project Lab を開いただけでプロジェクトを汚さない。"""
+    client, project, _fake = env
+    root = project.parent
+    (root / "empty").mkdir()
+    before = _snapshot(root)
+    data = client.get(BASE + "/summary").json()
+    assert data["people"] == 2 and data["with_voice"] == 0 and data["lines"]["running"] is None
+    empty = client.get("/api/v1/project-lab/projects/empty/cast/summary").json()
+    assert empty["people"] == 0 and empty["lines"]["todo"]["people"] == 0
+    assert _snapshot(root) == before
+    assert not (root / "empty" / ".controldeck").exists()
+    # 担い手（SonicForge・MediaForge）が使えるかも返す（画面が声・立ち絵のボタンを出し分ける）
+    from app.project_lab import cast_bulk
+
+    monkeypatch.setattr(cast_bulk, "_addon_state", lambda addon_id: {"ok": addon_id == "media-forge", "state": "ok" if addon_id == "media-forge" else "missing"})
+    got = client.get(BASE + "/summary").json()["addons"]
+    assert got == {"sonic": {"ok": False, "state": "missing"}, "media": {"ok": True, "state": "ok"}}
+
+
+def test_todo_targets_stale_missing_incomplete_and_rejects_ids(env):
+    """目的: 一覧の大きなボタン（action=todo）の対象が、声を変えた人（stale）・台詞がまだ無い人（missing）・途中で止まった人（incomplete）
+    の 3 通りで合い、声の無い人・作業中の人・ids 付きは対象外（422）。first_time は版 1 以上の台詞の報告が無いときだけ真。
+    根拠: 設計書 6-2・8 章 A。"""
+    from app.project_lab import cast_presets
+
+    client, project, fake = env
+    _asr_cast(project)
+    _reimport(client)
+    fake.voices["voice:aaa"] = "pre-p1"
+    _post(client, "/voices/import", {"prefix": "pre-"})   # p1: 取り込んだ声（版 0）・台詞の報告（版 0・完了）
+    s = _post(client, "/lines/bulk/plan", {"action": "todo"})
+    assert s["people"] == [] and s["first_time"] is True
+    assert client.get(BASE + "/summary").json()["lines"]["todo"]["people"] == 0
+    report_path = project / ".controldeck/cast/adopted/p1/lines-report.json"
+    saved = report_path.read_text(encoding="utf-8")
+    # missing: 取り込んだ声で報告がまだ無い
+    report_path.unlink()
+    todo = client.get(BASE + "/summary").json()["lines"]["todo"]
+    assert (todo["people"], todo["rows"], todo["missing"], todo["stale"], todo["incomplete"], todo["names"]) == (1, 4, 1, 0, 0, ["架空の甲"])
+    plan = _post(client, "/lines/bulk/plan", {"action": "todo"})
+    assert [(p["id"], p["why"], p["rows"]) for p in plan["people"]] == [("p1", "missing", 4)]
+    assert any(x["id"] == "p2" for x in plan["excluded"])   # 声の無い人は対象外
+    # incomplete: 前の作り直しが途中で止まった
+    rep = json.loads(saved)
+    rep["complete"] = False
+    report_path.write_text(json.dumps(rep), encoding="utf-8")
+    assert client.get(BASE + "/summary").json()["lines"]["todo"]["incomplete"] == 1
+    # stale: 声を採用し直した（版 1）のに台詞は版 0 のまま
+    preset_path = cast_presets.presets_dir(project) / "p1.json"
+    preset = json.loads(preset_path.read_text(encoding="utf-8"))
+    preset["version"] = 1
+    preset_path.write_text(json.dumps(preset), encoding="utf-8")
+    rep["complete"] = True
+    report_path.write_text(json.dumps(rep), encoding="utf-8")
+    sm = client.get(BASE + "/summary").json()["lines"]
+    assert sm["todo"]["stale"] == 1 and sm["todo"]["incomplete"] == 0
+    view = _person(client)
+    assert view["lines_stale"] is True and view["needs_lines"] is True and view["lines_summary"]["version"] == 0
+    # ids は受けない
+    r = client.post(BASE + "/lines/bulk/plan", json={"action": "todo", "ids": ["p1"]}, headers=CSRF_HEADERS)
+    assert r.status_code == 422
+    # 押す: 積んだ人は進みの箱の分母になり、積んだ後は対象から外れる
+    made = _post(client, "/lines/bulk", {"action": "todo"})
+    assert made["queued"] == [{"id": "p1", "kind": "lines_rebuild"}]
+    running = client.get(BASE + "/summary").json()["lines"]["running"]
+    assert running["people_total"] == 1 and running["people_done"] == 0 and running["current"]["id"] == "p1"
+    assert client.get(BASE + "/summary").json()["lines"]["todo"]["people"] == 0
+    _run()
+    after = client.get(BASE + "/summary").json()["lines"]
+    assert after["running"] is None and after["first_time"] is False and after["todo"]["people"] == 0
+
+
+def test_adopt_queues_lines_only_when_setting_is_on(env):
+    """目的: 声を採用しても全台詞の作り直しは既定では積まない（1 人ずつ直す間、次の人の候補作りを待たせない）。
+    設定 auto_lines_after_adopt が true のときだけ積む。根拠: 設計書 7-1・司令塔の決定。"""
+    client, project, fake = env
+    assert client.get(BASE + "/settings").json()["auto_lines_after_adopt"] is False
+    _submit(client, "p1", fix="voice")
+    _run()
+    _post(client, "/people/p1/voice/pick", {"index": 2})
+    _run()
+    _post(client, "/people/p1/voice/adopt")
+    _run()
+    view = _person(client)
+    assert view["lines_summary"] is None and "lines_rebuild" not in [h["kind"] for h in view["history"]]
+    assert view["needs_lines"] is True and view["lines_stale"] is True   # 台詞は無い → 一覧の大きなボタンの対象
+    assert client.get(BASE + "/summary").json()["lines"]["todo"]["stale"] == 1
+    assert _post(client, "/settings", {"auto_lines_after_adopt": True}, method="put")["auto_lines_after_adopt"] is True

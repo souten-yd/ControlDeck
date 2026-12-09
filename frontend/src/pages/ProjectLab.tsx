@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useNavigate, useSearchParams } from "react-router-dom";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
+import { CastBand } from "../features/projectlab/cast/CastBand";
+import { useCastSummary } from "../features/projectlab/cast/castSummary";
 import { useAuth } from "../stores";
 import { api } from "../api/client";
 import { useMeta } from "../api/hooks";
@@ -144,6 +146,8 @@ export default function ProjectLabPage() {
     enabled: projectId !== null,
   });
   const detail = detailQuery.data;
+  // 「声と立ち絵」の帯（見出しの下）。人物が 0 人・権限なし・作業場の表示のときは出さない
+  const castSummary = useCastSummary(labView === "projects" && can("project_lab.view") ? (detail?.id ?? "") : "");
   // チームの作業場所なら見出しに「AI チーム」の札（押すと情報の枠の「AI チームの成果」）
   const teamQuery = useQuery({
     queryKey: ["project-lab-team", detail?.id], queryFn: () => projectLabApi.team(detail?.id ?? ""),
@@ -333,12 +337,15 @@ export default function ProjectLabPage() {
                   canRename={can("project_lab.run")}
                   onRename={(name) => renameProject.mutateAsync({ id: detail.id, name }).then(() => undefined, () => undefined)}
                   onDelete={() => setDeleting({ id: detail.id, name: detail.name })}
+                  castStart={castSummary.data?.people === 0 ? () => { setSheet(null); navigate(`/project-lab/${encodeURIComponent(detail.id)}/cast`); } : undefined}
                 />
               )}
             </Popover>
           </div>
         </div>
       </header>
+
+      {labView === "projects" && detail && <CastBand project={detail.id} summary={castSummary.data} />}
 
       <div className="flex min-h-0 flex-1 gap-3 px-2 pb-2 md:px-3 md:pb-3">
         <aside className="hidden w-72 shrink-0 flex-col overflow-hidden rounded-2xl border border-zinc-200 bg-white dark:border-zinc-800 dark:bg-zinc-900 md:flex">
@@ -721,7 +728,7 @@ function Stage({
     return (
       <Centered>
         {detail && (
-          <a href={`/project-lab/${encodeURIComponent(detail.id)}/cast`} className="mb-3 inline-flex min-h-11 items-center rounded-xl border border-zinc-300 px-4 text-sm font-medium dark:border-zinc-700">声と立ち絵</a>
+          <Link to={`/project-lab/${encodeURIComponent(detail.id)}/cast`} className="mb-3 inline-flex min-h-11 items-center rounded-xl border border-zinc-300 px-4 text-sm font-medium dark:border-zinc-700">声と立ち絵</Link>
         )}
         <p className="text-base font-semibold">表示できるファイルがありません</p>
         <p className="mt-1.5 text-sm text-zinc-500">HTML・画像・CSV・JSON・Markdown・PDF・音声・動画・Python・JavaScript・CSS などを検出します。</p>
@@ -1142,7 +1149,7 @@ function FilesSheet({
 
 function InfoPanel({
   detail, busy, onRunProfile, allowExternal, onToggleExternal, canExport, canPublish,
-  canDelete, onDelete, canRename, onRename,
+  canDelete, onDelete, canRename, onRename, castStart,
 }: {
   detail: ProjectLabDetail;
   busy: boolean;
@@ -1155,6 +1162,8 @@ function InfoPanel({
   onDelete: () => void;
   canRename: boolean;
   onRename: (name: string) => Promise<void>;
+  /** 人物がまだいないプロジェクトで「声と立ち絵」を始める入口（人物がいれば見出しの下の帯から入る） */
+  castStart?: () => void;
 }) {
   const profiles = detail.manifest?.profiles ?? [];
   return (
@@ -1163,6 +1172,7 @@ function InfoPanel({
       {detail.createdBy && <p className="mt-1"><CreatedByBadge createdBy={detail.createdBy} /></p>}
       <p className="mt-0.5 break-all font-mono text-[11px] text-zinc-400">{detail.path}</p>
       {detail.description && <p className="mt-2 text-sm text-zinc-600 dark:text-zinc-300">{detail.description}</p>}
+      {castStart && <button type="button" onClick={castStart} className="mt-2 min-h-11 w-full rounded-xl border border-zinc-300 px-3 text-sm font-medium dark:border-zinc-700">声と立ち絵を始める</button>}
       <dl className="mt-3 grid grid-cols-2 gap-2">
         <Fact label="技術" value={detail.technologies.join(" · ") || "未検出"} />
         <Fact label="Git" value={detail.git ? `${detail.git.branch}${detail.git.dirty ? "（変更あり）" : detail.git.dirty === false ? "（clean）" : ""}` : "未使用"} />
