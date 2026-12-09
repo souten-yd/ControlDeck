@@ -916,6 +916,26 @@ def test_chaoshead_is_in_catalog_per_board(admin_client, fake_github, fw_dir):
         assert [(a["id"], a["board"], a["size"]) for a in got] == [("chaoshead", board, size)]
 
 
+def test_karaage_is_in_catalog_per_board(admin_client, fake_github, fw_dir):
+    """唐揚げダンジョンは目録（表）に入り、機種ごとの bin が登録されると StopWatch・CoreS3 の目録に出る。
+    目的: 表・置き場の表（STEMS）・素材の置き場（/apps/karaage/data・最後に kd/manifest.txt）が揃い、機種ごとの名前で取り込める。
+    根拠: 2026-12-10 唐揚げダンジョンを両機種へ移植する依頼（souten-yd/KarageDungeon）。
+    対象: api:GET /api/v1/companion/device/apps, file:backend/app/companion/apps.py"""
+    from app.companion import apps, firmware
+
+    assert apps.APPS["karaage"]["repo"] == "souten-yd/KarageDungeon"
+    assert apps.APPS["karaage"]["boards"] == {"stopwatch": "karaage-launcher.bin", "cores3": "karaage-cores3-launcher.bin"}
+    assert "karaage" in firmware.STEMS
+    assert apps.sd_root("karaage") == "/apps/karaage/data" and apps.sd_last("karaage") == ["kd/manifest.txt"]
+    key = _pair(admin_client)["key"]
+    sw, s3 = _image(300_000), _image(310_000)
+    fake_github["files"] = _board_release("souten-yd/KarageDungeon", sw, s3, app_id="karaage", sw_name="karaage-launcher.bin")
+    assert admin_client.post("/api/v1/companion/apps/karaage/import", headers=CSRF_HEADERS).status_code == 200
+    for board, size in (("stopwatch", len(sw)), ("cores3", len(s3))):
+        got = admin_client.get(f"/api/v1/companion/device/apps?board={board}", headers=_auth(key)).json()["apps"]
+        assert [(a["id"], a["board"], a["size"]) for a in got] == [("karaage", board, size)]
+
+
 def test_apps_catalog_carries_icon_and_color_only_when_valid(admin_client, fake_github, fw_dir):
     """manifest の icon・color は、形が合うものだけ目録に付く（合わない値は捨てて取り込みは続く・無ければ鍵ごと出さない）。
     目的: ランチャー 0.4.0 以降がホームの絵を目録から読む（SD の app.json の次の出どころ）ので、壊れた値を機器へ流さない。

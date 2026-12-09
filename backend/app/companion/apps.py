@@ -44,6 +44,9 @@ APPS: dict[str, dict] = {
                   "sd_last": ["ChaosHead/voice/index.bin", "ChaosHead/voice/catalog.json", "ChaosHead/manifest.json", "ChaosHead/manifest.bin"],
                   "sd_root": "/",      # 素材の置き場の中に ChaosHead/ があり、CoreS3 の SD では /ChaosHead/... に置く古い形
                   "boards": {"stopwatch": "chaoshead-stopwatch-launcher.bin", "cores3": "chaoshead-cores3-launcher.bin"}},
+    "karaage": {"name": "唐揚げダンジョン", "repo": "souten-yd/KarageDungeon", "device": True,
+                "sd_last": ["kd/manifest.txt"],   # 素材の包みの中は kd/ の下（manifest は最後に置く）
+                "boards": {"stopwatch": "karaage-launcher.bin", "cores3": "karaage-cores3-launcher.bin"}},
     "launcher": {"name": "ランチャー", "repo": "", "device": False, "boards": {}},
 }
 

@@ -1,5 +1,10 @@
 # 実装状況
 
+## 2026-12-10 目録に唐揚げダンジョンを足す（feat/karaage-catalog）
+
+- `apps.APPS` に `karaage`（souten-yd/KarageDungeon・StopWatch は `karaage-launcher.bin`・CoreS3 は `karaage-cores3-launcher.bin`・素材は `/apps/karaage/data`、最後に `kd/manifest.txt`）。`firmware.STEMS` にも足した。
+- 試験: `tests/test_companion.py::test_karaage_is_in_catalog_per_board`。
+
 ## 2026-12-09 ジョブの一覧が大きな結果で壊れる（fix/jobs-result-truncation）
 
 - 不具合: 結果を `[:20000]` で文字列の途中で切って保存していたため、2 万字を超える結果（`sonic.voice.list`）が JSON として読めず、ジョブの一覧と stream が毎回 500 になった（本番で 12 件。声と立ち絵の作業を止められなかった）。
