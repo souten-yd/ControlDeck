@@ -182,9 +182,14 @@ def _snapshot(preset: dict[str, Any]) -> dict[str, Any]:
     return {k: preset.get(k) for k in SNAPSHOT_KEYS}
 
 
+def _version(preset: dict[str, Any]) -> int:
+    value = preset.get("version")
+    return value if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else 1
+
+
 def _archive(project: Path, directory: Path, previous: dict[str, Any]) -> dict[str, Any]:
     """いまの音と voice.json を adopted/<id>/v<N>/ へ移し、移した先のパスにした前の版を返す。"""
-    version = int(previous.get("version") or 1)
+    version = _version(previous)
     target = directory / f"v{version}"
     snap = _snapshot(previous)
     if target.exists():   # 前の試みで移し済み（やり直し）
@@ -193,7 +198,7 @@ def _archive(project: Path, directory: Path, previous: dict[str, Any]) -> dict[s
     sample = previous.get("sample")
     if sample:
         src = cast_store.safe_relative(project, sample)
-        if src.is_file():
+        if src.is_file() and cast_store.inside(src.resolve(), directory.resolve()):   # 取り込んだ声（版 0）の見本は元の素材。動かさない
             shutil.move(str(src), target / src.name)
             snap["sample"] = cast_store.relative_to_project(project, target / src.name)
     lines_src = directory / "lines"
@@ -230,7 +235,7 @@ def adopt(project: Path, pid: str, *, voice_name: str, voice_id: str, caption: s
         history: list[dict[str, Any]] = list(previous.get("previous") or []) if previous else []
         version = 1
         if previous:
-            version = int(previous.get("version") or 1) + 1
+            version = _version(previous) + 1
             history.append(_archive(project, directory, previous))
         sample = directory / f"voice-sample{sample_src.suffix.lower()}"
         shutil.copyfile(sample_src, sample)
@@ -254,6 +259,27 @@ def adopt(project: Path, pid: str, *, voice_name: str, voice_id: str, caption: s
             "seed": seed, "round": round_no, "candidate": candidate, "gender": gender, "age": age,
             "readings": list(readings), "caption_source": dict(caption_source), "engine": _engine(engine),
             "at": at, "sample": sample_rel, "lines": lines_out, "previous": history[-20:],
+        }
+        save_preset(project, preset)
+    return preset
+
+
+def import_voice(project: Path, pid: str, *, voice_id: str, voice_name: str, person: dict[str, Any], at: str) -> dict[str, Any]:
+    """SonicForge にある既存の声を「取り込んだ声（版 0）」として登録する。声は作り直さず、voice_id と名前だけ記録する。
+
+    見本の音は人物の voice_audio（元の素材）を指すだけで、動かさない。採用すると版 1 になり、版 0 は previous へ残る。
+    """
+    pid = cast_store.person_id(pid)
+    with cast_store._LOCK:
+        if load_preset(project, pid) is not None:
+            raise CastError("この人物にはもう声のプリセットがあります")
+        preset = {
+            "schema": SCHEMA, "id": pid, "name": person.get("name") or pid, "version": 0,
+            "voice_name": voice_name, "voice_id": voice_id, "caption": person.get("caption") or "",
+            "ref_text": person.get("ref_text") or "", "seed": None, "round": None, "candidate": None,
+            "gender": person.get("gender") or "", "age": person.get("age"), "readings": [],
+            "caption_source": {}, "engine": {}, "at": at, "sample": person.get("voice_audio") or "",
+            "lines": [], "previous": [], "imported_voice": True,
         }
         save_preset(project, preset)
     return preset

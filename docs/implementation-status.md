@@ -2,6 +2,15 @@
 
 
 
+## 2026-12-09 全員の台詞の一覧とまとめての操作（feat/cast-all-lines）
+
+- 一覧の上部に畳んだ「全員の台詞」: 人ごとの合格・要確認・外した・未評価、合計、「要確認がある人だけ」の絞り込み（要確認の多い順）。
+- まとめての操作（人ごとに同じ作業列へ積む・GPU は 1 本）: 「要確認の行だけ読み直す」「全台詞を作り直す」「今の音を ASR で評価し直す」。押すと先に人数・行数・見込み時間（1 行 5 秒）と対象外の人を出す。取り消しは順番待ちを外し、動く分は今の 20 行の後で止まる。
+- 既存の声の取り込み（版 0）: 採用した声が無い人に、SonicForge の声を `<接頭辞><人物 id>` で探して presets へ登録（声は作り直さない・見本は人物の voice_audio を指すだけ。採用すると版 1 で、版 0 は previous に残る）。
+- 台詞の一覧に任意の `asr`（{status: ok|rejected|unchecked, cer, heard, misread[]}）を足せる。取り込み時に lines-report（版 0）へ直し、GPU を使わず「台詞 N/M 合格」が出る。
+- 今の音の ASR 評価し直しは SonicForge の agent tool `sonic.transcribe`（grant_id で音を渡す）を使う。合格線は ControlDeck 側で誤り率 0.15 以下・聞こえた文字数の比 1.12 以下。
+- 詳細は `docs/project-lab-cast.md`。試験は `test_project_lab_cast.py` に 4 件、E2E に 1 節。未検証: 本物の SonicForge での `sonic.transcribe` の返り値の形（text / transcript / segments を試す作り）と合格線の妥当性、117 人規模の実走時間。
+
 ## 2026-12-09 声のプリセットを Project Lab に保管（feat/cast-voice-presets）
 
 - 採用した声を `.controldeck/cast/presets/<id>.json`（正本）と `presets/index.json` に保管する。再採用では前の版の音と JSON を `adopted/<id>/v<N>/` へ移して版を増やす。既存の採用（adopted/<id>/voice.json だけ）は一覧の読み込みで取り込む。`adopted/<id>/voice.json` は互換のため書き続ける。

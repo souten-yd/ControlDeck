@@ -5,6 +5,7 @@ import { castApi, type CastOverview, type CastPersonView, type CastStatus, type 
 import { useAuth, useToasts } from "../../../stores";
 import { Skeleton } from "../../../components/ui";
 import { PersonDetail } from "./CastPerson";
+import { AllLinesBox } from "./CastAll";
 import { JOB_LABEL, More, StatusChip, STATUS_LABEL, inputClass, primaryButtonClass, secondaryButtonClass } from "./castParts";
 
 type Filter = "all" | CastStatus;
@@ -59,6 +60,8 @@ export default function CastPage() {
 
       <div className="grid min-h-0 flex-1 gap-3 lg:grid-cols-[minmax(0,26rem)_minmax(0,1fr)]">
         <div className={`${selected ? "hidden lg:block" : ""} min-h-0 space-y-3 overflow-y-auto`}>
+          <AllLinesBox project={project} canRun={canRun} show={show} onOpen={open}
+            onChanged={() => { void queryClient.invalidateQueries({ queryKey: ["project-cast", project] }); }} />
           <div className="flex flex-wrap gap-1.5" role="tablist" aria-label="絞り込み">
             {FILTERS.map((key) => (
               <button key={key} type="button" role="tab" aria-selected={filter === key} onClick={() => setFilter(key)}
@@ -131,7 +134,7 @@ function PresetsBox({ project, presets, canRun, show, onChanged }: {
             <li key={p.id} className="space-y-1 border-t border-zinc-100 pt-2 first:border-t-0 first:pt-0 dark:border-zinc-800" data-testid="preset-row">
               <div className="flex flex-wrap items-baseline gap-x-2">
                 <span className="text-sm font-semibold">{p.name}</span>
-                <span className="text-xs text-zinc-500">{p.voice_name} · 版 {p.version} · {p.at?.slice(0, 16).replace("T", " ")}</span>
+                <span className="text-xs text-zinc-500">{p.voice_name} · {p.version === 0 ? "取り込んだ声（版 0）" : `版 ${p.version}`} · {p.at?.slice(0, 16).replace("T", " ")}</span>
               </div>
               {p.sample && <audio controls preload="none" src={castApi.fileUrl(project, p.sample)} className="h-9 w-full min-w-0 max-w-full" />}
               <div className="flex flex-wrap items-center gap-2 text-xs">

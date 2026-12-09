@@ -82,6 +82,7 @@
 - `id`: 台詞の ID（省略時は `l<番号>`）。`speaker`: 話者の人物 id。`kind`: `line`（通常）／`monologue`（独白）／`cry`（鳴き声）。
 - `monologue`・`cry`、および〈〉で囲んだ行・記号の多い行は、声の試作の台詞から外す（外した行と理由は画面に出す）。
 - `audio`: 今の声で読んだ見本（任意）。
+- `asr`: 今の音の評価（任意）。`{"status": "ok"|"rejected"|"unchecked", "cer": 0.05, "heard": "聞こえた文", "misread": ["閉鎖→平和"]}`。取り込み時に lines-report（版 0）の行へ直す（ok→ok、rejected→review、unchecked→pending）。
 
 ### 出どころ（source）
 人物・台詞とも `{"by": "manual" | "import" | "llm", "model": "…", "at": "…", "note": "…"}`。手入力は manual、取り込みは import、生成は llm（model 名つき）。取り込み口は省略時 manual として扱う。
@@ -111,6 +112,16 @@
 - 1 行だけの読み直し（読みの辞書つき）は `POST …/lines/rebuild` の `{only:[台詞 id], readings:[辞書名]}`。前の試行の続きの句読点で読む。
 - ゲームの素材への書き出しはしない（別の段）。
 
+## 全員の台詞（一覧・取り込み・まとめての操作）
+
+実装: `backend/app/project_lab/cast_bulk.py`、画面 `frontend/src/features/projectlab/cast/CastAll.tsx`（一覧の上部の畳んだ節「全員の台詞」）。
+
+- **今の声の取り込み（版 0）**: 採用した声が無い人物に、SonicForge の声を名前 `<接頭辞><人物 id>`（接頭辞は画面で入れ、`settings.json` の `voice_prefix` に残る）で探し、presets へ `version: 0`・`imported_voice: true` で登録する。`voice_id` と名前だけ記録し、声は作り直さない。見本は人物の `voice_audio`（元の素材。動かさない）。同名が複数ある人は選ばず「同名が複数」で返す。採用すると版 1 になり、版 0 は `previous` に残る。
+- **評価の取り込み**: 取り込みと同時に、台詞の `asr` と `audio` から `adopted/<id>/lines-report.json`（`version: 0`・`imported: true`・`complete: true`）を作る。行は通常の報告と同じ形（`file` は元の音のパス、`heard`・`misread` が付く）。報告が既にあれば触らない。
+- **一覧**: 人ごとの ok・review・skipped・pending・total、声の版、作業の進み、合計（人数・要確認のある人数ほか）。要確認の多い順。
+- **まとめての操作**（`POST …/lines/bulk/plan` で見積り → `POST …/lines/bulk`）: `review`（要確認の行だけ読み直す）・`rebuild`（全台詞を作り直す・各人の presets の今の版の声）・`asr`（今の音を `sonic.transcribe` で聞き取り直す。synth は呼ばない）。人ごとに作業列へ積み、見積りは「人数・行数・1 行 5 秒の概算」と対象外の人（理由つき）。取り消しは順番待ちを外し、動いている人は今の 20 行を終えたところで止まる。
+- ASR の合否は ControlDeck 側で、聞き取りと台詞を正規化（NFKC・記号除去）して比べ、文字の誤り率 0.15 以下かつ聞こえた文字数が台詞の 1.12 倍以下で ok。誤読の箇所は「正→聞」で残す。
+
 ## API（`/api/v1/project-lab/projects/{project}/cast/…`）
 
 権限: 閲覧は `project_lab.view`、変更・作業の依頼は `project_lab.run` と `workflows.run` の両方。変更は監査（人物 ID と操作名だけ。本文は残さない）。
@@ -131,6 +142,9 @@
 | GET `/people/{id}/lines` | 全台詞の報告（行ごとの判定・ファイル）と要約 |
 | POST `/people/{id}/lines/rebuild`・`/lines/cancel` | 全台詞（または `only` の行）の読み直しを列へ／取り消す |
 | POST `/people/{id}/voice/reregister` | 保管した見本の音から声を登録し直す（作業列） |
+| GET `/lines/overview` | 全員の台詞の一覧と合計 |
+| POST `/lines/bulk/plan`・`/lines/bulk`・`/lines/bulk/cancel` | `{action: review｜rebuild｜asr, ids?: [人物 id]}`。見積り／作業列へ積む／全員分を取り消す |
+| POST `/voices/import` | `{ids?, prefix?}` SonicForge の既存の声を版 0 として登録（評価も取り込む） |
 | GET/PUT `/settings` | 手元の LLM のモデル |
 
 ## Irodori を使うときの注意

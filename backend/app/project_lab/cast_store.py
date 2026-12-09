@@ -109,6 +109,22 @@ def clean_source(raw: object, default: str) -> dict[str, Any]:
     return out
 
 
+ASR_STATUS = ("ok", "rejected", "unchecked")
+
+
+def clean_asr(raw: object) -> dict[str, Any] | None:
+    """台詞 1 行の今の音の評価（任意）。{status: ok|rejected|unchecked, cer, heard, misread[]}。無ければ None。"""
+    if not isinstance(raw, dict):
+        return None
+    status = raw.get("status") if raw.get("status") in ASR_STATUS else "unchecked"
+    cer = raw.get("cer")
+    cer = round(float(cer), 4) if isinstance(cer, (int, float)) and not isinstance(cer, bool) and cer >= 0 else None
+    heard = str(raw.get("heard") or "")[:400]
+    misread = [str(m)[:80] for m in raw.get("misread") or [] if isinstance(m, (str, int, float))][:12] \
+        if isinstance(raw.get("misread"), list) else []
+    return {"status": status, "cer": cer, "heard": heard, "misread": misread}
+
+
 def _clean_person(project: Path, raw: object, index: int) -> dict[str, Any]:
     if not isinstance(raw, dict):
         raise CastError(f"{index + 1} 人目が object ではありません")
@@ -306,6 +322,7 @@ def load_lines(project: Path, person: dict[str, Any], limit: int = MAX_ALL_LINES
             "audio": str(item.get("audio") or item.get("a") or ""),
             "kind": kind,
             "source": clean_source(item.get("source"), "manual"),
+            "asr": clean_asr(item.get("asr")),
         })
         if len(out) >= limit:
             break
@@ -395,19 +412,26 @@ def store_bytes(project: Path, directory: Path, stem: str, data: bytes) -> str:
 # ---- 設定（手元の LLM のモデル） ----
 
 def load_settings(project: Path) -> dict[str, Any]:
-    """llm_model: 空ならゲートウェイが選んだ手元のモデル（既定）。"""
+    """llm_model: 空ならゲートウェイが選んだ手元のモデル（既定）。voice_prefix: 既存の声を探す名前の接頭辞。"""
     path = cast_dir(project) / "settings.json"
     try:
         value = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
     except (OSError, json.JSONDecodeError):
         value = {}
-    model = value.get("llm_model") if isinstance(value, dict) else ""
-    return {"llm_model": model if isinstance(model, str) else ""}
+    value = value if isinstance(value, dict) else {}
+    model, prefix = value.get("llm_model"), value.get("voice_prefix")
+    return {"llm_model": model if isinstance(model, str) else "", "voice_prefix": prefix if isinstance(prefix, str) else ""}
 
 
-def save_settings(project: Path, llm_model: str) -> dict[str, Any]:
-    if len(llm_model) > 200 or any(ord(c) < 32 for c in llm_model):
-        raise CastError("モデル名が不正です")
+def save_settings(project: Path, llm_model: str | None = None, voice_prefix: str | None = None) -> dict[str, Any]:
+    for value in (llm_model, voice_prefix):
+        if value is not None and (len(value) > 200 or any(ord(c) < 32 for c in value)):
+            raise CastError("設定の文字列が不正です")
     with _LOCK:
-        write_json(cast_dir(project, create=True) / "settings.json", {"llm_model": llm_model.strip()})
+        cur = load_settings(project)
+        if llm_model is not None:
+            cur["llm_model"] = llm_model.strip()
+        if voice_prefix is not None:
+            cur["voice_prefix"] = voice_prefix.strip()
+        write_json(cast_dir(project, create=True) / "settings.json", cur)
     return load_settings(project)

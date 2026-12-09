@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 434 ファイル、4891 テスト（目的の未記入 7 ファイル）
+- backend: 434 ファイル、4895 テスト（目的の未記入 7 ファイル）
 - E2E: 206 spec、521 テスト
 
 ## backend（backend/tests）
@@ -4960,7 +4960,7 @@
 
 ### backend/tests/test_project_lab_cast.py
 
-目的: 目的: Project Lab「声と立ち絵」が、プロジェクトの中だけに保存し、作業列で順に回り、確認待ちから採用／別の候補／作り直しまで進めること。 評価: SonicForge・MediaForge・VLM は偽物（cast_exec.executors）に差し替える。人物の取り込み・パス脱出の拒否・声（候補4→選ぶ→試作→採用／別の候補／作り直し・同名の声は消さず失敗）・立ち絵（4案→選ぶ→別の案／作り直し→採用）・新しい人物（立ち絵→説明文→声）・再起動からの復旧・Irodori の注意（日本語・長さ・〈〉の独白を外す）を確かめる。 根拠: 2026-12-09 利用者の依頼（声と立ち絵の見直しを画面のボタンだけで回す）。本番の Add-on は試験で使わない（AGENTS.md）。 対象: feature:project-lab, file:backend/app/project_lab/cast_flow.py, file:backend/app/project_lab/cast_store.py, file:backend/app/project_lab/cast_router.py
+目的: 目的: Project Lab「声と立ち絵」が、プロジェクトの中だけに保存し、作業列で順に回り、確認待ちから採用／別の候補／作り直しまで進めること。 評価: SonicForge・MediaForge・VLM は偽物（cast_exec.executors）に差し替える。人物の取り込み・パス脱出の拒否・声（候補4→選ぶ→試作→採用／別の候補／作り直し・同名の声は消さず失敗）・立ち絵（4案→選ぶ→別の案／作り直し→採用）・新しい人物（立ち絵→説明文→声）・再起動からの復旧・Irodori の注意（日本語・長さ・〈〉の独白を外す）を確かめる。 根拠: 2026-12-09 利用者の依頼（声と立ち絵の見直しを画面のボタンだけで回す）。本番の Add-on は試験で使わない（AGENTS.md）。 対象: feature:project-lab, file:backend/app/project_lab/cast_flow.py, file:backend/app/project_lab/cast_store.py, file:backend/app/project_lab/cast_router.py, file:backend/app/project_lab/cast_bulk.py
 
 - `test_import_rejects_escape_and_bad_shape`
 - `test_unauthenticated_and_file_endpoint`
@@ -4985,6 +4985,10 @@
 - `test_lines_rebuild_runs_in_chunks_of_20_and_reports` — 目的: 採用の後、全台詞を 20 行ずつ読み直し、行ごとの判定を lines-report.json に残す。独白は読ませず外す。
 - `test_lines_reread_one_line_with_readings_and_versions_move` — 目的: 要確認の行だけを読みの辞書つきで読み直せる。再採用では前の版の台詞と報告が v<N>/ へ移る。
 - `test_lines_cancel_and_large_line_list_loaded` — 目的: 順番待ちの作業は取り消せ、台詞の一覧は 20 行を超えても全部読む（試作は先頭の 4 行のまま）。根拠: 利用者 12/09。
+- `test_import_existing_voices_as_version_zero_with_asr_report` — 目的: 採用した声が無い人物に、SonicForge の既存の声を名前の決まりで探して版 0 で登録し、台詞の asr を lines-report（版 0）に直す。
+- `test_bulk_reread_review_rebuild_and_cancel` — 目的: まとめての操作は人ごとに列へ積み、見積り（人数・行数・時間）を先に出す。要確認だけ読み直す・全台詞を作り直す・取り消す。
+- `test_bulk_asr_reevaluates_without_synth` — 目的: 今の音を作り直さず ASR だけで評価し直す（synth を呼ばない）。誤読の箇所と聞こえた文を残す。根拠: 利用者 12/09。
+- `test_asr_judge_and_clean_asr`
 
 ### backend/tests/test_project_lab_export.py
 
@@ -8624,7 +8628,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 640・試験 5412・目的の未記入 2（ラベル無しの従来の説明 187・対象を書いていない 415）
+- 試験ファイル 640・試験 5416・目的の未記入 2（ラベル無しの従来の説明 187・対象を書いていない 415）
 - 対象が消えた試験（統廃合の候補）: 35 件
 
   - `backend/tests/test_commander_team_defaults.py`: `api:PUT /commander/settings/team-default-values`（api の一覧に無い（消えた・改名した））

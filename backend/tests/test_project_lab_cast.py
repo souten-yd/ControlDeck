@@ -1,7 +1,7 @@
 """目的: Project Lab「声と立ち絵」が、プロジェクトの中だけに保存し、作業列で順に回り、確認待ちから採用／別の候補／作り直しまで進めること。
 評価: SonicForge・MediaForge・VLM は偽物（cast_exec.executors）に差し替える。人物の取り込み・パス脱出の拒否・声（候補4→選ぶ→試作→採用／別の候補／作り直し・同名の声は消さず失敗）・立ち絵（4案→選ぶ→別の案／作り直し→採用）・新しい人物（立ち絵→説明文→声）・再起動からの復旧・Irodori の注意（日本語・長さ・〈〉の独白を外す）を確かめる。
 根拠: 2026-12-09 利用者の依頼（声と立ち絵の見直しを画面のボタンだけで回す）。本番の Add-on は試験で使わない（AGENTS.md）。
-対象: feature:project-lab, file:backend/app/project_lab/cast_flow.py, file:backend/app/project_lab/cast_store.py, file:backend/app/project_lab/cast_router.py
+対象: feature:project-lab, file:backend/app/project_lab/cast_flow.py, file:backend/app/project_lab/cast_store.py, file:backend/app/project_lab/cast_router.py, file:backend/app/project_lab/cast_bulk.py
 """
 from __future__ import annotations
 
@@ -70,6 +70,12 @@ class FakeExecutors:
         voice_id = f"voice:{self.seq:036d}"
         self.voices[voice_id] = name
         return {"voice_id": voice_id, "engine": "tts.irodori"}
+
+    heard: dict[str, str] = {}
+
+    async def transcribe(self, user, path):
+        self.calls.append(("transcribe", str(path)))
+        return self.heard.get(Path(path).stem, "")
 
     def read_grant(self, user, path):
         self.calls.append(("grant", str(path)))
@@ -658,3 +664,143 @@ def test_lines_cancel_and_large_line_list_loaded(env):
 
 def fake_trial_lines(fake):
     return [c for c in _synth_calls(fake) if len(c["lines"]) <= 4 and c["lines"][0]["key"] == "l1" and len(c["lines"]) == 4]
+
+
+# ---- 全員の台詞（取り込み・一覧・まとめての操作） ----
+
+def _asr_cast(project):
+    """p1: 今の音と過去の ASR 評価つき（ok 2・rejected 1・unchecked 1・外す 1）。p2: 声が SonicForge に無い。"""
+    art = project / "art"
+    for name in ("a1", "a2", "a3", "a4"):
+        (art / f"{name}.wav").write_bytes(WAV)
+    (art / "ref.wav").write_bytes(WAV)
+    items = [
+        {"id": "l1", "text": "状況を報告する。", "audio": "art/a1.wav", "asr": {"status": "ok", "cer": 0.0, "heard": "状況を報告する", "misread": []}},
+        {"id": "l2", "text": "三番ゲート、閉鎖します。", "audio": "art/a2.wav",
+         "asr": {"status": "rejected", "cer": 0.4, "heard": "三番ゲート、平和します", "misread": ["閉鎖→平和"]}},
+        {"id": "l3", "text": "了解。", "audio": "art/a3.wav", "asr": {"status": "ok", "cer": 0.0}},
+        {"id": "l4", "text": "もう一度言う。", "audio": "art/a4.wav", "asr": {"status": "unchecked"}},
+        {"id": "m1", "text": "〈ここは危ない〉", "kind": "monologue"},
+    ]
+    (art / "lines.json").write_text(json.dumps(items, ensure_ascii=False), encoding="utf-8")
+    (art / "lines-p2.json").write_text(json.dumps([{"id": "x1", "text": "こちら通信室。"}], ensure_ascii=False), encoding="utf-8")
+    cast = json.loads((art / "cast-src.json").read_text(encoding="utf-8"))
+    cast["characters"][0]["voice_audio"] = "art/ref.wav"
+    cast["characters"][1]["lines"] = "art/lines-p2.json"
+    (art / "cast-src.json").write_text(json.dumps(cast, ensure_ascii=False), encoding="utf-8")
+    return None
+
+
+def _reimport(client):
+    r = client.post(BASE + "/import", json={"path": "art/cast-src.json"}, headers=CSRF_HEADERS)
+    assert r.status_code == 200, r.text
+
+
+def test_import_existing_voices_as_version_zero_with_asr_report(env):
+    """目的: 採用した声が無い人物に、SonicForge の既存の声を名前の決まりで探して版 0 で登録し、台詞の asr を lines-report（版 0）に直す。
+    声は作り直さない（synth を呼ばない）。根拠: 利用者 12/09「修正した 1 人ではなく、全体は？」。"""
+    client, project, fake = env
+    _asr_cast(project)
+    _reimport(client)
+    fake.voices["voice:aaa"] = "pre-p1"
+    r = client.post(BASE + "/voices/import", json={"prefix": ""}, headers=CSRF_HEADERS)
+    assert r.status_code == 422   # 接頭辞が空
+    out = _post(client, "/voices/import", {"prefix": "pre-"})
+    assert [i["id"] for i in out["imported"]] == ["p1"] and out["missing"] == ["p2"] and out["imported"][0]["rows"] == 5
+    assert not [c for c in fake.calls if c[0] == "voice_cast"]
+    preset = json.loads((project / ".controldeck/cast/presets/p1.json").read_text(encoding="utf-8"))
+    assert preset["version"] == 0 and preset["voice_id"] == "voice:aaa" and preset["imported_voice"] and preset["sample"] == "art/ref.wav"
+    report = json.loads((project / ".controldeck/cast/adopted/p1/lines-report.json").read_text(encoding="utf-8"))
+    rows = {r["id"]: r for r in report["rows"]}
+    assert report["version"] == 0 and report["complete"]
+    assert (rows["l1"]["status"], rows["l2"]["status"], rows["l4"]["status"], rows["m1"]["status"]) == ("ok", "review", "pending", "skipped")
+    assert rows["l2"]["misread"] == ["閉鎖→平和"] and rows["l2"]["heard"] and rows["l1"]["file"] == "art/a1.wav"
+    # 設定に接頭辞が残り、2 回目は「もうある」。評価は GPU を使わず一覧に出る
+    again = _post(client, "/voices/import", {})
+    assert again["has_preset"] == ["p1"] and again["missing"] == ["p2"] and again["imported"] == []
+    ov = client.get(BASE + "/lines/overview").json()
+    assert ov["voice_prefix"] == "pre-"
+    p1 = ov["people"][0]
+    assert (p1["id"], p1["ok"], p1["review"], p1["pending"], p1["skipped"], p1["version"], p1["imported_voice"]) == ("p1", 2, 1, 1, 1, 0, True)
+    assert ov["total"]["people"] == 2 and ov["total"]["review"] == 1 and ov["total"]["with_voice"] == 1
+    # 同名の声が 2 つあれば選ばない
+    fake.voices["voice:bbb"] = "pre-p2"
+    fake.voices["voice:ccc"] = "pre-p2"
+    assert _post(client, "/voices/import", {})["ambiguous"] == ["p2"]
+    # 元の素材（voice_audio）は採用しても動かさない。版 0 は previous へ残り、版は 1 になる
+    _submit(client, "p1", fix="voice")
+    _run()
+    _adopt_voice(client)
+    assert (project / "art/ref.wav").is_file()
+    new = _person(client)["preset"]
+    assert new["version"] == 1 and new["previous"][0]["version"] == 0 and new["previous"][0]["sample"] == "art/ref.wav"
+    assert (project / ".controldeck/cast/adopted/p1/v0/lines-report.json").is_file()
+
+
+def test_bulk_reread_review_rebuild_and_cancel(env):
+    """目的: まとめての操作は人ごとに列へ積み、見積り（人数・行数・時間）を先に出す。要確認だけ読み直す・全台詞を作り直す・取り消す。
+    根拠: 利用者 12/09。GPU は 1 本の列のまま。"""
+    client, project, fake = env
+    _asr_cast(project)
+    _reimport(client)
+    fake.voices["voice:aaa"] = "pre-p1"
+    _post(client, "/voices/import", {"prefix": "pre-"})
+    plan = _post(client, "/lines/bulk/plan", {"action": "review"})
+    assert [(p["id"], p["rows"]) for p in plan["people"]] == [("p1", 1)] and plan["seconds"] == 5
+    assert plan["excluded"][0]["id"] == "p2" and "声" in plan["excluded"][0]["reason"]
+    assert client.post(BASE + "/lines/bulk/plan", json={"action": "bogus"}, headers=CSRF_HEADERS).status_code == 422
+    n = len(_synth_calls(fake))
+    made = _post(client, "/lines/bulk", {"action": "review"})
+    assert made["queued"] == [{"id": "p1", "kind": "lines_rebuild"}]
+    _run()
+    calls = _synth_calls(fake)[n:]
+    assert len(calls) == 1 and [x["key"] for x in calls[0]["lines"]] == ["l2"] and calls[0]["voice_id"] == "voice:aaa"
+    rows = {r["id"]: r for r in client.get(BASE + "/people/p1/lines").json()["report"]["rows"]}
+    assert rows["l2"]["status"] == "ok" and rows["l2"]["file"].endswith("adopted/p1/lines/l2.wav")
+    assert rows["l1"]["file"] == "art/a1.wav" and rows["l4"]["status"] == "pending"   # 他の行は前のまま
+    # 全台詞の作り直し（選んだ人だけ）。読ませる行は 4（独白を除く）
+    plan = _post(client, "/lines/bulk/plan", {"action": "rebuild", "ids": ["p1", "p2"]})
+    assert plan["rows"] == 4 and plan["seconds"] == 20
+    n = len(_synth_calls(fake))
+    made = _post(client, "/lines/bulk", {"action": "rebuild", "ids": ["p1"]})
+    assert [q["id"] for q in made["queued"]] == ["p1"]
+    # 作業が積んである人は二重に積まない
+    assert _post(client, "/lines/bulk/plan", {"action": "rebuild", "ids": ["p1"]})["excluded"][0]["reason"].startswith("台詞の作業の途中")
+    assert _post(client, "/lines/bulk/cancel")["stopped"] == 1
+    _run()
+    assert len(_synth_calls(fake)) == n   # 取り消した作業は動かない
+    r = client.post(BASE + "/lines/bulk", json={"action": "rebuild", "ids": ["zz"]}, headers=CSRF_HEADERS)
+    assert r.status_code == 422
+
+
+def test_bulk_asr_reevaluates_without_synth(env):
+    """目的: 今の音を作り直さず ASR だけで評価し直す（synth を呼ばない）。誤読の箇所と聞こえた文を残す。根拠: 利用者 12/09。"""
+    client, project, fake = env
+    _asr_cast(project)
+    _reimport(client)
+    fake.heard.update({"a1": "状況を報告する。", "a2": "三番ゲート、閉鎖します。", "a3": "了解をしました、本当にそうです", "a4": ""})
+    plan = _post(client, "/lines/bulk/plan", {"action": "asr", "ids": ["p1"]})
+    assert plan["rows"] == 4 and [p["id"] for p in plan["people"]] == ["p1"]
+    _post(client, "/lines/bulk", {"action": "asr", "ids": ["p1"]})
+    _run()
+    assert not _synth_calls(fake) and len([c for c in fake.calls if c[0] == "transcribe"]) == 4
+    view = _person(client)
+    rows = {r["id"]: r for r in client.get(BASE + "/people/p1/lines").json()["report"]["rows"]}
+    assert rows["l1"]["status"] == "ok" and rows["l2"]["status"] == "ok" and rows["l2"]["heard"]
+    assert rows["l3"]["status"] == "review" and rows["l4"]["status"] == "review" and rows["l4"]["cer"] == 1.0
+    assert rows["m1"]["status"] == "skipped"
+    assert view["lines_summary"]["ok"] == 2 and view["lines_summary"]["review"] == 2
+    # 声が無い人は、台詞に今の音が無ければ対象にならない
+    ex = _post(client, "/lines/bulk/plan", {"action": "asr", "ids": ["p2"]})["excluded"]
+    assert ex[0]["id"] == "p2" and "audio" in ex[0]["reason"]
+
+
+def test_asr_judge_and_clean_asr():
+    from app.project_lab.cast_store import clean_asr
+
+    assert cast_flow.asr_judge("三番ゲート、閉鎖します。", "三番ゲート閉鎖します")["status"] == "ok"
+    bad = cast_flow.asr_judge("三番ゲート、閉鎖します。", "三番ゲート、平和します")
+    assert bad["status"] == "rejected" and bad["misread"] == ["閉鎖→平和"] and 0.15 < bad["cer"] < 0.5
+    assert cast_flow.asr_judge("短い。", "短い。あとから足された長い言葉が続きます")["status"] == "rejected"
+    assert clean_asr(None) is None and clean_asr({"status": "??"})["status"] == "unchecked"
+    assert clean_asr({"status": "ok", "cer": -1, "misread": "x"}) == {"status": "ok", "cer": None, "heard": "", "misread": []}
