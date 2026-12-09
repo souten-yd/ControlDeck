@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 434 ファイル、4902 テスト（目的の未記入 7 ファイル）
+- backend: 434 ファイル、4903 テスト（目的の未記入 7 ファイル）
 - E2E: 206 spec、521 テスト
 
 ## backend（backend/tests）
@@ -4996,6 +4996,7 @@
 - `test_mcp_lines_start_needs_matching_estimate`
 - `test_unavailable_sonicforge_blocks_queue_tools_and_skill` — SonicForge が無い・無効・止まっているとき、作業列へ積まず、MCP の書く道具は一覧に出ず、スキルは使えない扱い。
 - `test_mediaforge_missing_refuses_image_request_only`
+- `test_portrait_canvas_keeps_the_source_aspect` — 目的: 立ち絵の作り直しが元の絵の縦横比で描かれる（寸法を渡さないと MediaForge は正方形で描き、
 
 ### backend/tests/test_project_lab_export.py
 
@@ -8635,7 +8636,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 640・試験 5423・目的の未記入 2（ラベル無しの従来の説明 187・対象を書いていない 415）
+- 試験ファイル 640・試験 5424・目的の未記入 2（ラベル無しの従来の説明 187・対象を書いていない 415）
 - 対象が消えた試験（統廃合の候補）: 35 件
 
   - `backend/tests/test_commander_team_defaults.py`: `api:PUT /commander/settings/team-default-values`（api の一覧に無い（消えた・改名した））
