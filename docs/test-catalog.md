@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 434 ファイル、4907 テスト（目的の未記入 7 ファイル）
+- backend: 435 ファイル、4909 テスト（目的の未記入 7 ファイル）
 - E2E: 207 spec、536 テスト
 
 ## backend（backend/tests）
@@ -2854,6 +2854,13 @@
 - `test_models_acquire_keeps_job_creation_on_loop_and_offloads_audit` — 目的: POST /models/acquire-jobs が本物の jobs.create を event loop 上で呼び、
 - `test_resume_records_lists_params_of_the_kind` — 取得の二重起動を弾くため、実行中・停止中の Job の再開の記録を kind ごとに読める。
 - `test_jobs_stream_sends_heartbeat_when_idle` — 目的: 変化が無くても jobs/stream が心拍を送り、画面が無音の接続を見分けられること。
+
+### backend/tests/test_jobs_result_snapshot.py
+
+目的: ジョブの結果の保存と読み出し（大きな結果・壊れた行）。 目的: 大きな結果を文字列の途中で切って保存すると JSON として読めず、ジョブの一覧（/api/v1/jobs と stream）が毎回 500 になった （2026-12-09 本番: sonic.voice.list の結果が 2 万字を超え、12 件が壊れて「止める」が押せなくなった）。 根拠: 保存は常に読める JSON にする・古い版が残した壊れた行があっても一覧は落とさない。
+
+- `test_large_result_is_stored_as_readable_marker`
+- `test_broken_row_does_not_break_the_list`
 
 ### backend/tests/test_jobs_stream_cleanup.py
 
@@ -8660,7 +8667,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 641・試験 5443・目的の未記入 2（ラベル無しの従来の説明 187・対象を書いていない 416）
+- 試験ファイル 642・試験 5445・目的の未記入 2（ラベル無しの従来の説明 187・対象を書いていない 417）
 - 対象が消えた試験（統廃合の候補）: 35 件
 
   - `backend/tests/test_commander_team_defaults.py`: `api:PUT /commander/settings/team-default-values`（api の一覧に無い（消えた・改名した））
@@ -8713,7 +8720,7 @@
 | `board` | 0 | 4 |
 | `companion` | 0 | 6 |
 | `diagnostics` | 3 | 13 |
-| `features-registry` | 10 | 19 |
+| `features-registry` | 10 | 20 |
 | `files` | 2 | 6 |
 | `github` | 0 | 1 |
 | `hardware-tuning` | 1 | 5 |

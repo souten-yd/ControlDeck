@@ -318,7 +318,7 @@ def _db_write(job: Job, finished: bool = False) -> None:
         row.events_json = json.dumps(job.events[-DB_EVENT_SNAPSHOT:], ensure_ascii=False, default=str)
         row.error = (job.error or "")[:2000]
         if job.result is not None:
-            row.result_json = json.dumps(job.result, ensure_ascii=False, default=str)[:20000]
+            row.result_json = _result_snapshot(job.result)
         if finished:
             row.finished_at = utcnow()
         control.heartbeat_at = utcnow()
@@ -1082,13 +1082,36 @@ def _db_get(job_id: str) -> dict | None:
         db.close()
 
 
+RESULT_JSON_MAX = 20000
+
+
+def _result_snapshot(result) -> str:
+    """DB に残す結果。大きすぎるときは文字列の途中で切らず、読める JSON の印に置き換える。
+    途中で切ると JSON として読めず、ジョブの一覧が毎回失敗した（声の一覧の結果・2026-12-09）。"""
+    text = json.dumps(result, ensure_ascii=False, default=str)
+    if len(text) <= RESULT_JSON_MAX:
+        return text
+    return json.dumps({"truncated": True, "bytes": len(text.encode("utf-8")), "preview": text[:2000]}, ensure_ascii=False)
+
+
+def _loads(text: str | None, default):
+    """DB の JSON を読む。壊れていても一覧を落とさない（古い版が途中で切った行が残っている）。"""
+    if not text:
+        return default
+    try:
+        return json.loads(text)
+    except ValueError:
+        logger.warning("ジョブの JSON が壊れています（読めない値を空として扱います）")
+        return {"truncated": True} if default is None else default
+
+
 def _row_to_dict(row, control=None) -> dict:
     return {
         "id": row.id, "kind": row.kind, "title": row.title, "status": row.status,
         "phase": row.phase, "wait_reason": row.wait_reason,
-        "progress": json.loads(row.progress_json or "{}"),
-        "events": json.loads(row.events_json or "[]"),
-        "result": json.loads(row.result_json) if row.result_json else None,
+        "progress": _loads(row.progress_json, {}),
+        "events": _loads(row.events_json, []),
+        "result": _loads(row.result_json, None),
         "error": row.error, "created_at": row.created_at.timestamp() if row.created_at else None,
         "finished_at": row.finished_at.timestamp() if row.finished_at else None,
         "owner_user_id": row.owner_user_id,
