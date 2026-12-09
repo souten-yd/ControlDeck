@@ -196,6 +196,11 @@ def cast_file(project_id: str, path: str = Query(min_length=1, max_length=512),
         "Cache-Control": "private, max-age=60"})
 
 
+@router.get("/import-candidates")
+def cast_import_candidates(project_id: str, user: User = Depends(require_permission("project_lab.view"))):
+    return {"items": cast_store.import_candidates(_project(project_id))}
+
+
 @router.post("/import")
 async def cast_import(project_id: str, body: ImportBody, request: Request,
                       user: User = Depends(_runner), db: Session = Depends(get_db)):

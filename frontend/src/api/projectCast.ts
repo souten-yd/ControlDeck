@@ -109,6 +109,7 @@ export const castApi = {
   overview: (project: string) => api<CastOverview>(base(project)),
   person: (project: string, id: string) => api<CastPersonView>(person(project, id)),
   fileUrl: (project: string, path: string) => `/api/v1${base(project)}/file?path=${encodeURIComponent(path)}`,
+  importCandidates: (project: string) => api<{ items: { path: string; people: number }[] }>(`${base(project)}/import-candidates`),
   importCast: (project: string, path: string) => post<{ imported: number }>(`${base(project)}/import`, { path }),
   newPerson: (project: string, body: NewPersonInput) => post<CastPerson>(`${base(project)}/people`, body),
   editPerson: (project: string, id: string, body: Partial<Pick<CastPerson, "caption" | "ref_text" | "look" | "profile" | "name">>) =>

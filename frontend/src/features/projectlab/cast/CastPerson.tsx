@@ -113,8 +113,10 @@ function RequestForm({ project, view, busy, run }: { project: string; view: Cast
   const person = view.person;
   const req = view.request;
   const [fix, setFix] = useState<CastFix>(req?.fix ?? (person.origin === "new" ? "both" : "voice"));
-  const [gender, setGender] = useState(req?.gender ?? person.gender ?? "");
-  const [age, setAge] = useState(String(req?.age ?? person.age ?? ""));
+  // 初期値は今の設定（台帳の性別・年齢、無ければ声の説明文の先頭「30歳前後の女性。」から）。直す所だけ変えればよい。
+  const fromCaption = captionProfile(person.caption ?? "");
+  const [gender, setGender] = useState(req?.gender || person.gender || fromCaption.gender || "");
+  const [age, setAge] = useState(String(req?.age || person.age || fromCaption.age || ""));
   const [note, setNote] = useState(req?.note ?? "");
   const [prompt, setPrompt] = useState(req?.image_prompt ?? "");
   const isNew = person.origin === "new";
@@ -122,7 +124,7 @@ function RequestForm({ project, view, busy, run }: { project: string; view: Cast
     fix: isNew ? "both" : fix, gender, age: age ? Number(age) : null, note, image_prompt: prompt,
   });
   return (
-    <Section title={view.status === "done" ? "もう一度直す" : "直したいこと"} hint="正解の性別・年齢とメモを決めて「受け付ける」。受け付けると内容は固定されます。">
+    <Section title={view.status === "done" ? "もう一度直す" : "直したいこと"} hint="初期値は今の設定です。違う所だけ直し、メモを書いて「受け付ける」。受け付けると内容は固定されます。">
       {!isNew && (
         <div className="flex flex-wrap gap-1.5" role="radiogroup" aria-label="直す方">
           {(Object.keys(FIX_LABEL) as CastFix[]).map((key) => (
@@ -370,3 +372,14 @@ export function usePerson(project: string, id: string | undefined) {
     },
   });
 }
+
+
+/** 声の説明文の先頭（例「43歳の男性。」「30歳前後の女性。」）から性別と年齢を読む。読めなければ空。 */
+function captionProfile(caption: string): { gender?: string; age?: number } {
+  const head = caption.split("。")[0] ?? "";
+  const age = /(\d{1,3})\s*歳/.exec(head);
+  const gender = /女性|女の子|少女/.test(head) ? "女" : /男性|男の子|少年/.test(head) ? "男" : undefined;
+  const n = age ? Number(age[1]) : NaN;
+  return { gender, age: n >= 1 && n <= 120 ? n : undefined };
+}
+
