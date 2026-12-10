@@ -190,6 +190,7 @@ class Cand:
     final: float = 0.0
     key: str = ""
     named: bool = False               # 題名が問いとそのまま同じ（名指しの検索。物・出来事・製品名）
+    locator: dict = field(default_factory=dict)               # 当たった断片の場所（手元の chunk の locator。本なら pid・koma・lines・heading）
 
 
 _rows_cache: dict = {"at": 0.0, "rows": {}, "tokens": {}, "df": {}}
@@ -626,7 +627,9 @@ def local_candidates(p: Params, q_en: str, vector, model: str, phase: str = "all
                 typ = _type_of(ref, rows)
                 if typ not in want:
                     continue
-                _add(cands, ref, typ, name, rank, rows.get(ref), text)
+                added = _add(cands, ref, typ, name, rank, rows.get(ref), text)
+                if not added.locator and isinstance(hit.get("locator"), dict) and hit["locator"].get("pid"):
+                    added.locator = hit["locator"]        # 本のページ・行の座標（locator.pid があるときだけ。結果の book に載せる）
     info["shards_ms"] = round((time.monotonic() - t_s) * 1000, 1)
     if phase in ("all", "text") and any(t in want for t in ("patent", "standard", "paper", "general", "book", "research")):
         rows_view = {r: v for r, v in rows.items() if not scope or v["collection"] in scope}
@@ -707,7 +710,8 @@ def _noesis_cands(rows: list[dict], want: tuple[str, ...]) -> dict[str, Cand]:
         key = f"noesis:{r['ref']}"
         c = Cand(ref=key, type=typ, origin=["noesis"], noesis_ref=r["ref"],
                  row={"title": r.get("title") or "", "date": _day(r.get("date")), "media": r.get("source") if typ == "news" else "",
-                      "publisher": "", "noesis_source": r.get("source") or "", "ident": r.get("ident") or "", "category": typ},
+                      "publisher": "", "noesis_source": r.get("source") or "", "ident": r.get("ident") or "", "category": typ,
+                      "book": r.get("book") if isinstance(r.get("book"), dict) else None},
                  hit_text=r.get("point") or "")
         c.ranks["noesis"] = seen[typ]
         out[key] = c
@@ -833,6 +837,18 @@ def _origin_label(c: Cand) -> dict:
     return {**src, "acquired_from": acquired}
 
 
+_BOOK_KEYS = ("pid", "koma", "chapter", "heading", "lines")
+
+
+def book_of(c: Cand) -> dict:
+    """結果に載せる本の場所 {pid, koma, chapter, heading, lines}。手元の断片の locator（pid があるとき）か、Noesis の行の book をそのまま通す。
+    無ければ空（{}）。画面・search_knowledge・調査の出典が同じ形で読む。"""
+    src = c.row.get("book") if isinstance(c.row.get("book"), dict) else c.locator
+    if not isinstance(src, dict) or not src.get("pid"):
+        return {}
+    return {k: src.get(k, [] if k == "lines" else "" if k in ("chapter", "heading") else None) for k in _BOOK_KEYS}
+
+
 def _present(c: Cand, p: Params, q_en: str, full: dict) -> dict:
     row = c.row
     ref = next((r for r in (c.ref if ":" in c.ref and not c.ref.startswith(("noesis:", "url:")) else "", c.noesis_ref) if r), c.ref)
@@ -846,7 +862,7 @@ def _present(c: Cand, p: Params, q_en: str, full: dict) -> dict:
                  else {"via": "url", "ref": row.get("url") or ""}),
         "title": title, "title_ja": row.get("title_ja") or "", "excerpt": excerpt, "excerpt_marks": marks,
         "collection": row.get("collection") or "", "sensitivity": row.get("sensitivity") or "", "claims_hit": row.get("_claims") or [],
-        "matched_fields": row.get("_fields") or [], "locator": {},
+        "matched_fields": row.get("_fields") or [], "locator": c.locator or {}, "book": book_of(c),
         "date": _row_date(c), "origin": _origin_label(c), "detail": _details(c, full), "exact": c.exact,
         "protected": bool(full.get("protected")),
         "score": {"final": round(c.final, 5), "rrf": round(c.rrf, 5), "rerank": None if c.rerank is None else round(c.rerank, 4),

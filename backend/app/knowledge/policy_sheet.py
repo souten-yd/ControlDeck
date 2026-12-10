@@ -33,7 +33,8 @@ LOCAL_ONLY_AI_USE = ("local_only", "prohibited")
 #  既存: document bulk workflow patent_literature rebuild standard news public_source conversation web_research generated
 #  新（2026-12-02）: patent standard paper book general attachment web news idea case
 KINDS = ("document", "bulk", "workflow", "patent_literature", "rebuild", "standard", "news", "public_source", "conversation",
-         "web_research", "generated", "patent", "paper", "book", "general", "attachment", "web", "idea", "case", "research", "web_source")
+         "web_research", "generated", "patent", "paper", "book", "general", "attachment", "web", "idea", "case", "research", "web_source",
+         "public_domain")
 
 
 @dataclass(frozen=True)
@@ -51,6 +52,7 @@ class Facts:
     open_license: bool = False                       # 論文などで CC 等の再利用のライセンスが分かる
     source: str = ""                                 # 取得先（公式 API・フィード・Web など）
     bound_to: str = ""                               # 案件・アイデアへの結び付け（case / idea）
+    bibliography_only: bool = False                  # 書誌だけを持つ（本文の再利用の条件が資料ごとに違う・許諾・裁定の資料。public_domain で使う）
 
 
 @dataclass(frozen=True)
@@ -97,6 +99,7 @@ B_US_GOV = "2026-12-02 米国政府の公開文書（17 U.S.C. 105・FAA / DoD �
 B_1204 = "2026-12-04 利用者「ai_use=local_only の文書の図表を、手元の VLM（この PC の中のゲートウェイの vision）なら読ませてよい。購入した規格（prohibited）は今までどおり渡さない。クラウド・外部ノードへは渡さない」"
 B_NOESIS = "2026-12-02 利用者「Noesis への同期と検索、横断検索もお願いします」"
 B_NEW_KINDS = "2026-12-02 利用者（本・論文・案件・アイデアの扱い）"
+B_ATLAS = "2026-12-11 技術の体系（docs/PLAN-knowledge-atlas.md §4.3）。国立国会図書館デジタルコレクションの保護期間満了（PDM）の資料は公開・AI 利用可。許諾・裁定は書誌だけ"
 B_RESEARCH = "2026-12-02 利用者「AI アシスタントなどでも調査した結果は、その根拠となる資料含めてデータベースに格納し、根拠資料として参照できるようにすること」"
 
 Row = tuple[str, dict, dict, str, str]
@@ -114,6 +117,12 @@ CLASSIFY: tuple[Row, ...] = (
      "守る側に結び付かない公開のページだけ呼び出し元の公開の宣言で公開になる", B_1202),
     ("c-news", {"kind": ("news", "public_source")}, {"sensitivity": "public"},
      "ニュース・公式 API やフィードから取った公開データは公開", B_1129),
+    ("c-public-domain-biblio", {"kind": "public_domain", "bibliography_only": True},
+     {"sensitivity": "public", "ai_use": "$requested_ai_use_or_allowed", "store_fulltext": False},
+     "保護期間満了でない公開資料（許諾・裁定）は書誌だけ公開。本文の再利用の条件が資料ごとに違うので本文は持たない（読むときは出どころの画面へのリンク）", B_ATLAS),
+    ("c-public-domain", {"kind": "public_domain"},
+     {"sensitivity": "public", "ai_use": "$requested_ai_use_or_allowed", "store_fulltext": True},
+     "保護期間満了（パブリックドメイン）の資料は公開・AI 利用可・本文を持つ。出典と「加工した旨」を表示する", B_ATLAS),
     ("c-idea-case", {"kind": ("idea", "case")}, {"sensitivity": "confidential", "ai_use": "local_only"},
      "案件・アイデアは機密で手元の LLM だけ（クラウド・Noesis・書き出しへ出さない）", B_1129),
     ("c-book", {"kind": "book"}, {"sensitivity": "confidential", "ai_use": "local_only"},

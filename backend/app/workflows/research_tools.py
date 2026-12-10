@@ -1214,6 +1214,45 @@ async def run_read_page_tool(call: dict, *, register, max_chars: int, ranker=rer
     return text, {**record, "chars": len(page["text"]), "links": len(page["links"])}, registered
 
 
+KNOWLEDGE_SEARCH = "knowledge_search"
+
+
+def knowledge_consumer(base_url: str, model: str) -> str:
+    """手元の Knowledge を調査の資料に使うとき、誰に見せる扱いにするか（守りの判定は既存の consumer の 3 値に任せる）。
+    手元の管理モデルで、しかも秘密の会話の範囲（ロック済み）のときだけ local。それ以外（公開範囲・クラウドのモデル）は cloud ＝
+    機密・AI 利用の許されない資料は結果に入らない（chat_persist の search_knowledge が「公開範囲では守るデータを外す」のと同じ向き）。"""
+    from app.knowledge import context as kcontext
+    from app.security import offline
+
+    return "local" if offline.in_confidential_scope() and kcontext.is_local_model(base_url, model) else "cloud"
+
+
+async def knowledge_search(query: str, limit: int = 8, *, consumer: str = "cloud", bound=(), field: str = "") -> list[dict]:
+    """Deep Research の情報源 knowledge。手元の Knowledge（と連携した Noesis）を、画面・MCP・CLI と同じ串刺し検索
+    （knowledge/unified_search.search）で引く。守り（機密・local_only・守る資料を cloud へ出さない）は unified_search が
+    consumer で判定する（ここでは新しい判定を持たない）。戻りは調査の資料の形（title・url・source・kind・snippet・meta）。"""
+    from app.knowledge import unified_search
+
+    query = " ".join(str(query or "").split())[:500]
+    if not query:
+        return []
+    params = unified_search.Params(q=query, consumer=consumer, bound=tuple(bound), per_page=max(1, min(int(limit or 8), 30)),
+                                   fields=tuple(f for f in (field,) if f), rerank=False, translate=False)
+    found = await unified_search.search(params)
+    out: list[dict] = []
+    for it in found.get("items", []):
+        detail = it.get("detail") or {}
+        where = it.get("local_ref") or it.get("noesis_ref") or ""
+        out.append({
+            "title": str(it.get("title") or where or "無題"),
+            "url": it["open"]["ref"] if (it.get("open") or {}).get("via") == "url" else "",
+            "source": "Knowledge", "kind": "document", "snippet": str(it.get("excerpt") or ""),
+            "meta": {"ref": where, "type": it.get("type"), "collection": it.get("collection"), "date": it.get("date"),
+                     "locator": it.get("locator") or {}, "book": it.get("book") or {}, "publisher": detail.get("publisher") or detail.get("media") or "",
+                     "origin": it.get("origin")}})
+    return out
+
+
 def searx_for(params: dict, base_url: str, model: str):
     """SearXNG の呼び出し（searx(query, limit, time_range, pageno)）。検索の実体は engine_search（web.search ノードと共通）。"""
 
@@ -1227,6 +1266,6 @@ def searx_for(params: dict, base_url: str, model: str):
     return searx
 
 
-__all__ = ["TOOL_WEB_SEARCH", "TOOL_READ_PAGE", "guidance", "WEB_SEARCH", "READ_PAGE", "search_web", "read_page",
+__all__ = ["KNOWLEDGE_SEARCH", "knowledge_search", "knowledge_consumer", "TOOL_WEB_SEARCH", "TOOL_READ_PAGE", "guidance", "WEB_SEARCH", "READ_PAGE", "search_web", "read_page",
            "run_search_tool", "run_read_page_tool", "searx_for", "parse_sites", "widen_queries", "select_excerpt",
            "page_links", "rerank_scores"]

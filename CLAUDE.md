@@ -26,6 +26,8 @@
 
 **情報源の目録（awesome リスト・2026-12-04 設計）**: awesome のリストを Noesis の connector で目録にし、DeepResearch の `catalog` で引く。計画は `docs/PLAN-source-catalog.md`。
 
+**技術の体系（国会図書館の技術図書・2026-12-11〜）**: 分野ごとに体系立てて知識を抽出し、AI アシスタント・調査・CLI・OpenCode で使う。**まず `docs/HANDOFF-knowledge-atlas.md` を読む。** 計画は `docs/PLAN-knowledge-atlas.md`。
+
 **DeepResearch を製品並みに（2026-12-04〜）**: 製品・OSS・コミュニティの調査をまとめた段取り（物差し → 資料の渡し方 → 検索 → 書き方 → 引用 → 規模と役割）。計画は `docs/PLAN-deepresearch-product-level.md`。
 
 ## 読む順

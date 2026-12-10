@@ -21,6 +21,8 @@ import unicodedata
 from pathlib import Path
 
 from app.knowledge import store
+from app.knowledge.kanjivar import to_shinjitai
+from app.knowledge.textproc import compact_cjk
 
 logger = logging.getLogger("control_deck.knowledge.search_index")
 
@@ -53,7 +55,8 @@ def _stem(word: str) -> str:
 
 def fold(text: str) -> str:
     """表記ゆれをそろえる（索引と問いで同じ関数）。NFKC・小文字・ひらがな→カタカナ・語末の長音を落とす・英語の語形（複数形・ing・ed）。"""
-    t = unicodedata.normalize("NFKC", str(text or "")).lower()
+    t = to_shinjitai(unicodedata.normalize("NFKC", str(text or ""))).lower()
+    t = compact_cjk(t)
     t = "".join(chr(ord(c) + 0x60) if "ぁ" <= c <= "ゖ" else c for c in t)
     t = _KATA_LONG.sub("", t)
     t = re.sub(r"[a-z]{4,}", lambda m: _stem(m.group(0)), t)

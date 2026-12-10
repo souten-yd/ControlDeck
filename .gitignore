@@ -20,6 +20,7 @@ test-results/
 
 # Data / runtime
 data/
+!backend/app/knowledge/data/
 *.db
 *.db-wal
 *.db-shm

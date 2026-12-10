@@ -267,6 +267,11 @@ async def _deep_search_impl(body: SearchBody, progress=None) -> dict:
                 "kind": "document", "snippet": str(item.get("context") or ""),
                 "meta": {"collection": body.rag_collection, "score": item.get("score")},
             } for item in result.get("matches", [])]
+        if source_type == "knowledge":
+            from app.workflows import research_tools
+
+            return await research_tools.knowledge_search(
+                query, limit, consumer=research_tools.knowledge_consumer(body.base_url, body.model))
         if source_type == "local_code":
             if not body.local_project_path:
                 return []

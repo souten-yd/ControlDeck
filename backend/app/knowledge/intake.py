@@ -64,6 +64,9 @@ KIND_RULES: dict[str, str] = {
     # 根拠の Web ページは資料集の区分を継ぐ（守る側に結び付かない公開のページだけ、research.py が公開の宣言＝public を渡す）
     "research": "confidential",
     "web_source": "inherit",
+    # 保護期間満了の公開資料（国立国会図書館デジタルコレクションなど。docs/PLAN-knowledge-atlas.md §4.3）。区分は常に公開。
+    # 許諾・裁定の資料は admit(bibliography_only=True) で書誌だけ持つ（本文の保存の可否は判定シートの事実から決まる）
+    "public_domain": "public",
 }
 # 種類ごとの AI 利用の既定（呼び出し元が指定しなかったとき）。無い種類は allowed。
 KIND_AI_USE_DEFAULT: dict[str, str] = {"book": "local_only"}
@@ -173,12 +176,14 @@ def _decide_sensitivity(ref: store.CollectionRef, kind: str, requested: str | No
 
 def admit(collection: str, license_input: LicenseInput | None = None, *, kind: str = "document",
           sensitivity: str | None = None, ai_use: str | None = None, allow_public: bool = False,
-          public: bool = False) -> Admission:
+          public: bool = False, bibliography_only: bool = False) -> Admission:
     """書き込んでよいかと、区分・保存・AI 利用の範囲（方針）を決める（同期。スレッドで呼んでもよい）。
 
     kind: 種類（KIND_RULES）。sensitivity / ai_use: 利用者・呼び出し元の指定（規則で上書きされうる）。
     allow_public: 機密の資料集へ公開の文書を入れてよい（利用者が明示したとき）。
-    public: 利用者が「公開済みの資料」と明示した（公開の指定と allow_public を合わせたもの。公開化の唯一の道）。"""
+    public: 利用者が「公開済みの資料」と明示した（公開の指定と allow_public を合わせたもの。公開化の唯一の道）。
+    bibliography_only: 書誌だけを持つ資料（public_domain の許諾・裁定。本文は保存しない）。規格以外の store_fulltext は
+    判定シート（policy_sheet.decide）が事実から決める（規格はライセンスの判定表）。"""
     if kind not in KIND_RULES:
         raise store.KnowledgeError(f"不明な種類: {kind}")
     if ai_use is not None and ai_use not in store.AI_USE:
@@ -204,6 +209,12 @@ def admit(collection: str, license_input: LicenseInput | None = None, *, kind: s
         # 米国政府の公開文書（FAA・DoD 配布区分 A）は著作権の対象でなく AI 利用も可（判定表）。守る資料にしない
         if decided.instrument == "us_gov_public" and decided.ai_use == "allowed" and store_fulltext:
             public = us_public = True
+    else:
+        from app.knowledge import policy_sheet
+
+        # 規格以外の本文の保存の可否は判定シートの事実（種類・書誌だけか）から決める（新しい種類の行は表へ足す）
+        store_fulltext = policy_sheet.decide(policy_sheet.Facts(kind=kind, shard=ref.shard,
+                                                                bibliography_only=bibliography_only)).store_fulltext
     if public:
         sensitivity, allow_public = "public", True
     level, kept = _decide_sensitivity(ref, kind, sensitivity, allow_public)
