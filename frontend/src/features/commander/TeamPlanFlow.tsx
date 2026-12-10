@@ -20,6 +20,7 @@ export const TIER_META: Record<LeaderTier, { label: string; Icon: typeof IconSea
   implement: { label: "実装", Icon: IconHammer, chip: "bg-blue-500 text-white" },
   review: { label: "評価", Icon: IconChat, chip: "bg-amber-500 text-white" },
   hard: { label: "難所", Icon: IconSparkle, chip: "bg-fuchsia-600 text-white" },
+  prove: { label: "証明", Icon: IconSparkle, chip: "bg-emerald-600 text-white" },
 };
 
 const STATE_LABEL: Record<FlowState, string> = {

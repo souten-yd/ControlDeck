@@ -932,6 +932,19 @@ ROUTES: tuple[Route, ...] = (
           _o("features/android_sdk.py", "features/router.py", "features/registry.py"), "external",
           "自動更新・自動取得はしない。https と host（dl.google.com）を固定し、取得の直前に ensure_external_allowed。zip は sha256 を照合し、"
           "パスの逃げ出し・リンクを拒否して展開。sdkmanager は argv（shell=True 禁止）、ライセンスの yes は同意したときだけ"),
+    Route("ext-lean-toolchain", "backend", "github", "egress",
+          "Lean 4（形式検証）の toolchain の取得: 利用者が設定の機能と拡張で「導入」を押したときだけ。目録で固定した公式の Release（leanprover/lean4 の tar.zst）1 つ（sha256 照合）",
+          ("auth", "audit", "path_check", "ssrf_guard", "confidential"),
+          _o("features/lean_toolchain.py", "features/router.py", "features/registry.py", "web_collector/egress.py"), "external",
+          "出口は egress.pinned_stream_sync（https・github.com と .githubusercontent.com だけ、リダイレクトの各段を検査、秘密の会話では止まる）。"
+          "版・url・sha256・大きさは目録（lean_toolchain.CATALOG）に固定し、合わなければ置かない。tar は zstd -dc（argv・shell なし）で伸ばして逃げ出し・外を指すリンク・特殊ファイルを拒否して展開。"
+          "elan は使わない（elan は別の配布元から取りに行き、egress と sha256 の固定を通らない）。自動更新・自動取得はしない"),
+    Route("sbx-lean-check", "backend", "sandbox_box", "subprocess",
+          "Nexarch の検証の段（lean_check・checks の kind=lean）: 担い手が書いた Lean の証明を、箱（podman・ネットワークなし・メモリと pid の上限・実行ごとの一時フォルダ）で照合する。"
+          "合否は Lean の終了コードと、公理（propext・Classical.choice・Quot.sound だけ）・禁止の語・import の検査だけ（LLM なし）",
+          ("path_check", "audit"), _o("commander/lean_check.py", "commander/team_checks.py", "commander/leader_mcp.py", "features/lean_toolchain.py", "maintenance/sandbox.py"), "sandbox",
+          "仕様のファイルの sha256 を仕事を振るときに記録し、担い手が書き換えたら不合格。ファイルは読んだ bytes を一時フォルダへ写してから使う（差し替え不可）。"
+          "shell=True なし・環境変数は PATH・HOME・LEAN_PATH・LANG だけ・時間切れは箱ごと止める。podman が無いときだけホストで rlimit つき（結果に sandbox=none）"),
     Route("ext-box-playwright", "backend", "pkg_registry", "egress",
           "箱の Python の Playwright の取得: 利用者が設定の機能と拡張で「導入」「更新」を押したときだけ。目録で固定した PyPI の wheel 4 つ（playwright・greenlet・pyee・typing-extensions）と、同じ版のヘッドレス Chromium（Playwright の配布元）",
           ("auth", "audit", "path_check", "ssrf_guard", "confidential"),

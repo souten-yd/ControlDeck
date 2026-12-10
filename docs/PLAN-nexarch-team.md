@@ -274,3 +274,43 @@ ControlDeck の開発を本番の AI チームから回して、詰まった所�
 （今は `member_is_local` のものを local に数える）の対応だけ。
 
 状態: 実装と試験（`backend/tests/test_commander_team_swarm.py`）あり。本番のチーム・実 CLI での実測は未（模擬の試験のみ）。
+
+
+## 2026-12-10 Lean 4 の形式検証（検証の段）
+
+**目的**: 合否を LLM でなく Lean の照合器が決める「検証の段」を足す（利用者の決定 2026-12-10「Lean 4 の形式検証を Nexarch に適用する」）。
+LLM が書いた証明は Lean が機械的に照合するので、「通った」を信じる根拠が LLM の自己申告でなくなる。
+
+**形**:
+- 実行環境 `features/lean_toolchain.py`（機能「Lean 4（形式検証）」）: Lean 公式の Release（leanprover/lean4 v4.36.0 の tar.zst）を版・sha256 固定で
+  `data/tools/lean` へ入れる（取得は約 0.6GB・展開後は約 3.2GB。利用者が「導入」を押したときだけ・自動更新に入れない・Mathlib は入れない）。
+  elan は使わない（elan は別の配布元から toolchain を取りに行き、egress と sha256 の固定を通らないため。固定した toolchain の `bin/lean` を直接呼ぶ）。
+- 仕様と証明の分離: 仕様のファイル（例 `Spec.lean`）は `def foo_spec : Prop := ∀ …` の形の命題の定義だけをリーダーが書き（道具 `lean_spec` が
+  チームのブランチへ書いてコミットし sha256 を返す）、担い手は証明のファイル（`Proof.lean`: `import Spec` して `theorem foo : foo_spec := …`）だけを書く。
+- 仕事の checks に `{"kind":"lean","spec":"Spec.lean","proof":"Proof.lean","theorems":["foo"]}`（`theorems` は名前の文字列か `{theorem, statement}`。
+  statement の既定は `<名前>_spec`）。`spec_sha256` は delegate のときにコードが記録する。文字列のコマンドの checks と並べて書け、
+  合否・失敗の分類・再挑戦（Lean の誤りの出力が担い手へ返る）・格上げ・same_failure の流れに乗る。
+- 役割 `prove`（段 tier も prove。既定の割り当ては hard と同じ。前からあるチームで役割が無ければ hard の担い手を使う）。
+- リーダーの道具: `lean_spec`（仕様を書いて固定）・`lean_check`（ファイル・本文を照合。where=run_id なら担い手の worktree の仕様が固定と違えば不合格）。
+- 実行（`commander/lean_check.py`）: 読んだ bytes を実行ごとの一時フォルダへ写し、`lean -o` で仕様・証明をコンパイルし、`CdCheck.lean`
+  （`example : <statement> := <theorem>` と `#print axioms <theorem>`）で照合する。箱は ControlDeck の podman（`--network none`・メモリ 4GB・pid 256・
+  時間切れは箱ごと止める）。podman が無いときだけホストで rlimit つき（結果に sandbox=none）。shell=True なし・環境変数は PATH・HOME・LEAN_PATH・LANG だけ。
+
+**ずるの防ぎ方（合否は Lean の終了コードと次の検査だけ。LLM を入れない）**:
+1. 仕様は固定: 仕様のファイルの sha256 を checks に記録し、違えば不合格（証明のファイルだけ書き換えてよい）。未固定なら「実行できず」（確認の誤り扱い）。
+2. 公理: 各定理の `#print axioms` が propext・Classical.choice・Quot.sound だけ。sorry（sorryAx）・native_decide（ofReduceBool）・追加の axiom は不合格。
+3. 禁止の語（コメント・文字列の中も数える）: sorry・admit・axiom・native_decide・implemented_by・extern・unsafe・opaque・macro/syntax/elab 系・
+   `#eval`・IO・include_str・skipKernelTC など。マクロで `#print axioms` を差し替える・コンパイル時に任意の処理を走らせる・カーネルの検査を飛ばす道を塞ぐ。
+   語の検査をすり抜けても 2 が止める（試験で検査を外して確かめている）。
+4. import は Init・Std と仕様のモジュールだけ（Mathlib・Lean は不可）。
+5. 型の照合: `example : <仕様の命題> := <定理>`。仕様より弱い主張・別の定理は型が合わず不合格。
+6. パスは作業フォルダの中の `.lean` だけ（realpath・リンク不可・300KB まで）。
+
+**使いどころ**: 小さく大事な純粋な判断の関数（状態機械・電源断からの復帰・消してよい物の判定・境界の計算）だけ。普通のコード全般には義務付けない
+（研究の測定でも仕様の証明の成功率はまだ低い。Verina で約 3.6%）。
+**模型と本物のつなぎ**: C++ などの本物のコードとは、Lean の模型（`def`）の出力を固定した入力の表にして、implement に「同じ入力で同じ結果」を確かめる
+突き合わせの試験を書かせてつなぐ。Lean の証明は模型についての保証で、本物との一致は試験が受け持つ。
+**限界と次の手**: lake のプロジェクト（`lake build`）・Mathlib は未対応（導入は別の段）。仕様の書き方（正しい命題か）は人かリーダーの責任で、Lean は
+「書かれた仕様を満たす」ことしか保証しない。担い手の既定（GLM・無料モデル・ローカル）は証明が苦手なので、prove の役割へ強いモデルを割り当てる設定が効く。
+**出典**: 利用者の決定（2026-12-10）。Lean 4 の公式 Release（github.com/leanprover/lean4）・`#print axioms` の標準の公理（Lean 4 公式の文書）・
+Verina（仕様つきの検証済みコード生成の評価。証明の成功率が低いことの根拠）。試験は `backend/tests/test_lean_check.py`。

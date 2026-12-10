@@ -223,6 +223,14 @@ def clean_checks(value: object) -> list[dict]:
         raise TeamError("確認のコマンドは文字列のリストで指定してください")
     out: list[dict] = []
     for item in value:
+        if isinstance(item, dict) and item.get("kind") == "lean":   # Lean の形式検証（検証の段。commander/lean_check.py）
+            from app.commander import lean_check
+
+            try:
+                out.append(lean_check.clean_entry(item))
+            except lean_check.LeanCheckError as exc:
+                raise TeamError(str(exc)) from exc
+            continue
         if isinstance(item, dict):
             command = normalize_check_command(clean_line(item.get("command"), "確認のコマンド", CHECK_MAX, required=False))
             cwd = team_inputs.clean_cwd(item.get("cwd"))
@@ -1020,7 +1028,15 @@ def delete_task(team_id: str, task_id: int) -> dict:
 def dispatch_text(task: dict, brief: str = "") -> str:
     files = ", ".join(task.get("files") or []) or "指定なし"
     head = f"【チームの前提】\n{brief}\n\n" if brief else ""
-    return head + (
+    lean = [c for c in task.get("checks") or [] if isinstance(c, dict) and c.get("kind") == "lean"]
+    lean_note = ""
+    if lean:   # 検証の段（commander/lean_check.py）: 担い手は証明のファイルだけを書く
+        lines = [f"- 仕様 {c['spec']}（書き換え禁止・変えると不合格）／証明を書くファイル {c['proof']}／証明する定理: "
+                 + ", ".join(f"{t['theorem']} : {t['statement']}" for t in c["theorems"]) for c in lean]
+        lean_note = ("【Lean の証明】合否は Lean の照合器が決めます（sorry・admit・axiom・native_decide・マクロ・#eval・Mathlib の import は不合格。"
+                     "使える公理は propext・Classical.choice・Quot.sound だけ）。証明のファイルは `import <仕様のモジュール>` して "
+                     "`theorem <名前> : <仕様の名前> := …` の形で書きます。\n" + "\n".join(lines) + "\n")
+    return head + lean_note + (
         f"【Nexarch タスク #{task['id']}】{task['title']}\n"
         f"目的: {task.get('goal') or '（なし）'}\n"
         f"受け入れ条件: {task.get('acceptance') or '（なし）'}\n"

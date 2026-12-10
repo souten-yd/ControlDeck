@@ -5,7 +5,7 @@
 画面・API・ファイル・オプション機能がどの機能にも属さない、2 つの機能が同じパスを持つ、などは `./deck.sh feature-map --check`（dev-check の 1 項目）が落とす。
 関数単位の地図は作らない。同じ内容は画面（ルートマップの「機能」）と `GET /api/v1/feature-map` でも引ける。
 
-- 機能: 36 件、画面: 31 本、API: 1039 本、ファイル: 1017 件、資料: 108 件、オプション機能: 32 件、ルートマップのルート: 193 本
+- 機能: 36 件、画面: 31 本、API: 1039 本、ファイル: 1019 件、資料: 108 件、オプション機能: 33 件、ルートマップのルート: 195 本
 - どの機能にも属さない: API 0・画面 0・ファイル 0・オプション機能 0（資料 13・backend の試験 13・E2E 30 は持ち主が決まらないだけで不合格にしない）
 
 ## 開発
@@ -16,7 +16,7 @@
 | App Studio（`app-studio`） | `/applications` | 6 | 9 | 1 | 0 | 1 | 2 |
 | Project Lab（`project-lab`） | `/project-lab`<br>`/project-lab/:project/cast`<br>`/project-lab/:project/cast/:person` | 87 | 34 | 13 | 10 | 1 | 9 |
 | Terminal（`terminal`） | `/terminal` | 22 | 25 | 8 | 11 | 3 | 5 |
-| Nexarch（`nexarch`） | `/commander` | 54 | 50 | 36 | 11 | 3 | 43 |
+| Nexarch（`nexarch`） | `/commander` | 54 | 51 | 37 | 11 | 3 | 44 |
 | OpenCode（`opencode`） | - | 50 | 22 | 28 | 3 | 6 | 25 |
 | GitHub（`github`） | `/github` | 9 | 4 | 1 | 0 | 0 | 1 |
 
@@ -52,8 +52,8 @@
 | Remote（`remote`） | `/remote` | 11 | 19 | 4 | 1 | 0 | 1 |
 | System（`system`） | `/system` | 5 | 8 | 16 | 0 | 0 | 1 |
 | ファン・GPU 調整・電源（`hardware-tuning`） | - | 18 | 20 | 6 | 0 | 1 | 1 |
-| ControlDeck の更新・保守（`self-update`） | - | 10 | 37 | 105 | 0 | 10 | 23 |
-| オプション機能の導入（`features-registry`） | - | 28 | 16 | 27 | 0 | 1 | 9 |
+| ControlDeck の更新・保守（`self-update`） | - | 10 | 37 | 105 | 0 | 10 | 24 |
+| オプション機能の導入（`features-registry`） | - | 28 | 17 | 27 | 0 | 1 | 11 |
 | Add-on（`addons`） | `/x/:addonId/:viewId/*` | 57 | 38 | 35 | 0 | 8 | 27 |
 | Diagnostics（`diagnostics`） | `/diagnostics` | 14 | 16 | 11 | 4 | 1 | 6 |
 | ルートマップ・機能マップ（`route-map`） | `/route-map` | 2 | 11 | 0 | 1 | 3 | 0 |
@@ -67,7 +67,7 @@
 | 機能 | 画面 | API | ファイル | 試験 | E2E | 資料 | ルート |
 |---|---|---|---|---|---|---|---|
 | 基盤（起動・設定・DB）（`platform-core`） | - | 2 | 14 | 2 | 0 | 6 | 2 |
-| 外への取得（Web 収集）（`web-egress`） | - | 7 | 18 | 10 | 0 | 3 | 10 |
+| 外への取得（Web 収集）（`web-egress`） | - | 7 | 18 | 10 | 0 | 3 | 11 |
 
 ## 機能ごと
 
@@ -125,12 +125,12 @@
 
 - 画面: `/commander`（`frontend/src/pages/Commander.tsx`）
 - API（54 本）: `/commander/accounts`（6）、`/commander/clis`（1）、`/commander/consoles`（7）、`/commander/leader-mcp`（2）、`/commander/model-choices`（1）、`/commander/models`（1）、`/commander/settings`（5）、`/commander/teams`（28）、`/commander/workdir`（3）
-- ファイル（50 件）: `backend/app/commander/`（26）、`frontend/src/api/`（1）、`frontend/src/features/commander/`（22）、`frontend/src/pages/`（1）
-- 試験（backend 36 件）: `test_assistant_nexarch_tasks.py`、`test_board_scope_swarm.py`、`test_commander_accounts.py`、`test_commander_console_lock.py`、`test_commander_consoles.py`、`test_commander_leader_notes.py`、`test_commander_no_api_key.py`、`test_commander_resume.py`、`test_commander_status.py`、`test_commander_team_capabilities.py`、`test_commander_team_check_errors.py`、`test_commander_team_defaults.py`、`test_commander_team_inputs.py`、`test_commander_team_output_limit.py`、`test_commander_team_quality.py`、`test_commander_team_roles_flex.py`、`test_commander_team_stall_watch.py`、`test_commander_team_summary.py`、`test_commander_team_swarm.py`、`test_commander_team_t2b.py`、`test_commander_team_t3c.py`、`test_commander_team_watch.py`、`test_commander_team_zen.py`、`test_commander_teams.py`、`test_commander_usage.py`、`test_commander_workdir.py`、`test_dedupe_parts.py`、`test_nexarch_dogfood_20261205.py`、`test_nexarch_inputs_20261205.py`、`test_nexarch_outputs_handoff_20261205.py`、`test_project_lab_team_view.py`、`test_runpod.py`、`test_runpod_catalog.py`、`test_shutdown_hang.py`、`test_skill_checks.py`、`test_team_notify_kinds.py`
+- ファイル（51 件）: `backend/app/commander/`（27）、`frontend/src/api/`（1）、`frontend/src/features/commander/`（22）、`frontend/src/pages/`（1）
+- 試験（backend 37 件）: `test_assistant_nexarch_tasks.py`、`test_board_scope_swarm.py`、`test_commander_accounts.py`、`test_commander_console_lock.py`、`test_commander_consoles.py`、`test_commander_leader_notes.py`、`test_commander_no_api_key.py`、`test_commander_resume.py`、`test_commander_status.py`、`test_commander_team_capabilities.py`、`test_commander_team_check_errors.py`、`test_commander_team_defaults.py`、`test_commander_team_inputs.py`、`test_commander_team_output_limit.py`、`test_commander_team_quality.py`、`test_commander_team_roles_flex.py`、`test_commander_team_stall_watch.py`、`test_commander_team_summary.py`、`test_commander_team_swarm.py`、`test_commander_team_t2b.py`、`test_commander_team_t3c.py`、`test_commander_team_watch.py`、`test_commander_team_zen.py`、`test_commander_teams.py`、`test_commander_usage.py`、`test_commander_workdir.py`、`test_dedupe_parts.py`、`test_lean_check.py`、`test_nexarch_dogfood_20261205.py`、`test_nexarch_inputs_20261205.py`、`test_nexarch_outputs_handoff_20261205.py`、`test_project_lab_team_view.py`、`test_runpod.py`、`test_runpod_catalog.py`、`test_shutdown_hang.py`、`test_skill_checks.py`、`test_team_notify_kinds.py`
 - E2E（11 件）: `commander-runpod.spec.ts`、`commander-swarm.spec.ts`、`commander-team.spec.ts`、`commander.spec.ts`、`ios-keyboard-field.spec.ts`、`nexarch-room-detail.spec.ts`、`nexarch-room-settings.spec.ts`、`nexarch-room.spec.ts`、`nexarch-team-visual.spec.ts`、`runpod-catalog.spec.ts`、`runpod-cost.spec.ts`
 - 資料: `docs/HANDOFF-nexarch-devx.md`、`docs/PLAN-ai-commander.md`、`docs/PLAN-nexarch-team.md`
-- ルートマップ（43 本）: `nexarch-runpod-server`、`nx-console-open`、`nx-console-read`、`nx-console-lock`、`nx-console-lock-store`、`nx-console-vanish-watch`、`nx-console-restore`、`nx-resume-inject`、`nx-team-inject`、`nx-team-checks`、`nx-team-retry-inject`、`nx-team-run`、`nx-team-zen`、`nx-team-box`、`box-relay-cli`、`nx-team-git`、`nx-team-handoff-inject`、`nx-team-leader-run`、`nx-team-leader-mcp`、`nx-team-worker-mcp`、`nx-team-swarm-tools`、`nx-team-swarm-capacity`、`nx-team-leader-research-web`、`nx-team-leader-research-knowledge`、`nx-team-worktree-merge`、`nx-team-box-outputs`、`nx-team-box-inputs`、`nx-team-assistant-request`、`nx-team-models`、`nx-team-role-console`、`nx-team-handoff-choose`、`nx-team-root`、`nx-team-inputs`、`ws-auto-project`、`nx-team-board`、`nx-team-watch`、`nx-claude-usage`、`nx-codex-usage`、`nx-accounts`、`skills-deliver-box`、`notify-team`、`notify-commander`、`sec-cli-login`
-- オプション機能: `claude-code`、`codex-cli`、`gemini-cli`
+- ルートマップ（44 本）: `nexarch-runpod-server`、`nx-console-open`、`nx-console-read`、`nx-console-lock`、`nx-console-lock-store`、`nx-console-vanish-watch`、`nx-console-restore`、`nx-resume-inject`、`nx-team-inject`、`nx-team-checks`、`nx-team-retry-inject`、`nx-team-run`、`nx-team-zen`、`nx-team-box`、`box-relay-cli`、`nx-team-git`、`nx-team-handoff-inject`、`nx-team-leader-run`、`nx-team-leader-mcp`、`nx-team-worker-mcp`、`nx-team-swarm-tools`、`nx-team-swarm-capacity`、`nx-team-leader-research-web`、`nx-team-leader-research-knowledge`、`nx-team-worktree-merge`、`nx-team-box-outputs`、`nx-team-box-inputs`、`nx-team-assistant-request`、`nx-team-models`、`nx-team-role-console`、`nx-team-handoff-choose`、`nx-team-root`、`nx-team-inputs`、`ws-auto-project`、`nx-team-board`、`nx-team-watch`、`nx-claude-usage`、`nx-codex-usage`、`nx-accounts`、`skills-deliver-box`、`sbx-lean-check`、`notify-team`、`notify-commander`、`sec-cli-login`
+- オプション機能: `claude-code`、`codex-cli`、`gemini-cli`、`lean-toolchain`
 
 ### OpenCode（`opencode`）
 
@@ -355,17 +355,17 @@ AI。GPU・メモリの貸し借り（Resource Broker・スケジューラ）
 - ファイル（37 件）: `backend/app/database/`（6）、`backend/app/maintenance/`（29）、`frontend/src/features/approvals/`（1）、`frontend/src/features/settings/`（1）
 - 試験（backend 105 件）: `test_access_management.py`、`test_alerts.py`、`test_android_sdk.py`、`test_approvals.py`、`test_audit_aggregation.py`、`test_auth.py`、`test_auto_projects.py`、`test_auto_update.py`、`test_board_auto.py`、`test_board_pitfalls.py`、`test_bootstrap_retired_app.py`、`test_box_playwright.py`、`test_change_policy.py`、`test_chat_memory.py`、`test_chat_persist.py`、`test_chat_queue.py`、`test_cli_box.py`、`test_commander_team_t2b.py`、`test_commander_team_t3c.py`、`test_commander_teams.py`、`test_commander_workdir.py`、`test_companion_assistant_path.py`、`test_companion_model.py`、`test_companion_noesis.py`、`test_companion_usb.py`、`test_companion_voice.py`、`test_context_budget.py`、`test_control_deck_self_update.py`、`test_credential_security.py`、`test_database_runtime.py`、`test_dev_check.py`、`test_dev_metrics.py`、`test_dev_workspace_adopt.py`、`test_dev_workspace_devices.py`、`test_dev_workspace_merge.py`、`test_dev_workspace_persist.py`、`test_dev_workspace_targets.py`、`test_dev_workspace_visual_override.py`、`test_dev_workspaces.py`、`test_devices_usb.py`、`test_egress_proxy_lifecycle.py`、`test_fan_plant.py`、`test_feature_auto_update.py`、`test_files_api.py`、`test_frame_proxy_loop_safety.py`、`test_git_merge_driver.py`、`test_home_notice.py`、`test_home_summary.py`、`test_jobs_persistence.py`、`test_knowledge_upload.py`、`test_lab_mcp_tools.py`、`test_maintenance.py`、`test_memory_guard.py`、`test_metrics_history.py`、`test_migrations.py`、`test_mirror_llm_upstream.py`、`test_model_download_progress.py`、`test_nexarch_dogfood_20261205.py`、`test_nexarch_inputs_20261205.py`、`test_nexarch_outputs_handoff_20261205.py`、`test_notify_events.py`、`test_ollama_base_url_guard.py`、`test_opencode_box_git_worktree.py`、`test_opencode_dev_tools.py`、`test_opencode_recovery.py`、`test_opencode_workspace_persist.py`、`test_ops_tools.py`、`test_perf_diag_fixes.py`、`test_project_lab.py`、`test_project_tmp_cleanup.py`、`test_project_view_websocket.py`、`test_release_check.py`、`test_remote_desktop_toggle.py`、`test_runpod.py`、`test_runpod_lifecycle.py`、`test_sandbox_gateway.py`、`test_session_lifetime.py`、`test_shutdown_hang.py`、`test_signal_origin.py`、`test_skill_checks.py`、`test_skill_delivery.py`、`test_skill_scan.py`、`test_skill_serve.py`、`test_skill_watch.py`、`test_terminal_run.py`、`test_test_catalog.py`、`test_test_catalog_preserve.py`、`test_testharness.py`、`test_testledger.py`、`test_totp.py`、`test_totp_policy.py`、`test_visual_review.py`、`test_visual_review_in_box.py`、`test_watchdog_liveness.py`、`test_web_push.py`、`test_workflow_artifacts.py`、`test_workflow_cache.py`、`test_workflow_events.py`、`test_workflow_pauses.py`、`test_workflow_queue.py`、`test_workflow_resilience.py`、`test_workflow_runner.py`、`test_workflow_state.py`、`test_workspace_lab.py`、`test_workspace_media.py`
 - 資料: `docs/ISSUES.md`、`docs/POLICY-autonomous-development.md`、`docs/ROADMAP.md`、`docs/design-test-harness.md`、`docs/development-release-policy.md`、`docs/feature-boot-restore-20261018.md`、`docs/implementation-status.md`、`docs/requirements.md`、`docs/runbook-service-hangs.md`、`docs/test-catalog.md`
-- ルートマップ（23 本）: `llm-visual-review`、`mcp-ops`、`sbx-ops-level`、`nx-team-box`、`box-egress`、`skills-watch-egress`、`box-relay-cli`、`nx-team-box-outputs`、`nx-team-box-inputs`、`skills-scan-box`、`skills-deliver-box`、`skills-deep-check`、`ext-release-update`、`sbx-box-playwright`、`sbx-android-sdk`、`sbx-host-adb-stop`、`notify-update`、`sbx-relay-llm`、`sbx-relay-mcp`、`sbx-assistant-pod`、`sbx-lifecycle`、`sbx-usb-devices`、`sbx-usb-muxd`
+- ルートマップ（24 本）: `llm-visual-review`、`mcp-ops`、`sbx-ops-level`、`nx-team-box`、`box-egress`、`skills-watch-egress`、`box-relay-cli`、`nx-team-box-outputs`、`nx-team-box-inputs`、`skills-scan-box`、`skills-deliver-box`、`skills-deep-check`、`ext-release-update`、`sbx-lean-check`、`sbx-box-playwright`、`sbx-android-sdk`、`sbx-host-adb-stop`、`notify-update`、`sbx-relay-llm`、`sbx-relay-mcp`、`sbx-assistant-pod`、`sbx-lifecycle`、`sbx-usb-devices`、`sbx-usb-muxd`
 
 ### オプション機能の導入（`features-registry`）
 
 管理。オプション機能（CLI・ランタイム・ライブラリ）の導入・更新・自動更新と、Job 基盤
 
 - API（28 本）: `/features`（1）、`/features/auto-update`（3）、`/features/install-all-jobs`（1）、`/features/maya-s`（12）、`/features/{feature_id}`（6）、`/jobs`（1）、`/jobs/{job_id}`（4）
-- ファイル（16 件）: `backend/app/features/`（12）、`backend/app/jobs/`（3）、`frontend/src/features/settings/`（1）
+- ファイル（17 件）: `backend/app/features/`（13）、`backend/app/jobs/`（3）、`frontend/src/features/settings/`（1）
 - 試験（backend 27 件）: `test_addon_runtime_resources_jobs.py`、`test_agent_tool_jobs_listing.py`、`test_android_sdk.py`、`test_auto_update.py`、`test_box_playwright.py`、`test_chat_queue.py`、`test_cli_features.py`、`test_cpu_fan.py`、`test_feature_auto_update.py`、`test_feature_boot_restore.py`、`test_feature_categories.py`、`test_feature_search_tools.py`、`test_features.py`、`test_flow_app.py`、`test_jobs_persistence.py`、`test_jobs_result_snapshot.py`、`test_jobs_stream_cleanup.py`、`test_knowledge_upload.py`、`test_llama_idle_external_clients.py`、`test_model_download_progress.py`、`test_news_imagegen.py`、`test_opencode_feature.py`、`test_opencode_recovery.py`、`test_ops_tools.py`、`test_playwright_browsers_feature.py`、`test_release_bundle_feature.py`、`test_release_bundle_publisher_hardening.py`
 - 資料: `docs/design-release-bundle-features.md`
-- ルートマップ（9 本）: `ui-api-models`、`ui-api-features`、`ext-package-updates`、`ext-release-update`、`ext-android-sdk`、`ext-box-playwright`、`sbx-box-playwright`、`sbx-android-sdk`、`ext-feature-install`
+- ルートマップ（11 本）: `ui-api-models`、`ui-api-features`、`ext-package-updates`、`ext-release-update`、`ext-android-sdk`、`ext-lean-toolchain`、`sbx-lean-check`、`ext-box-playwright`、`sbx-box-playwright`、`sbx-android-sdk`、`ext-feature-install`
 - オプション機能: `system-gh`、`system-zstd`
 
 ### Add-on（`addons`）
@@ -462,7 +462,7 @@ AI。GPU・メモリの貸し借り（Resource Broker・スケジューラ）
 - ファイル（18 件）: `backend/app/web_collector/`（16）、`frontend/src/api/`（1）、`frontend/src/features/knowledge/`（1）
 - 試験（backend 10 件）: `test_feature_search_tools.py`、`test_hf_search.py`、`test_js_detect.py`、`test_js_render.py`、`test_patent_pages.py`、`test_research_tools.py`、`test_security_small_holes.py`、`test_web_browser.py`、`test_web_crawl.py`、`test_web_data_api.py`
 - 資料: `docs/HANDOFF-web-collector.md`、`docs/PLAN-web-collector.md`、`docs/research-web-collector.md`
-- ルートマップ（10 本）: `companion-apps-github`、`ext-web-collector`、`ext-runtime-fetch`、`skills-fetch`、`skills-source-api`、`skills-asset-fetch`、`ext-app-health`、`ext-knowledge-sources`、`ext-release-update`、`ext-box-playwright`
+- ルートマップ（11 本）: `companion-apps-github`、`ext-web-collector`、`ext-runtime-fetch`、`skills-fetch`、`skills-source-api`、`skills-asset-fetch`、`ext-app-health`、`ext-knowledge-sources`、`ext-release-update`、`ext-lean-toolchain`、`ext-box-playwright`
 - オプション機能: `playwright-browsers`、`searxng`、`system-ocr`、`web-browser`、`web-extract`、`web-robots`
 
 ## 持ち主が決まらないもの（不合格にはしない）

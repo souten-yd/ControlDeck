@@ -34,12 +34,13 @@ ROLE_NOTE_MAX = 200
 ROLE_ID_MAX = 16
 RECOVER_UNKNOWN = 30 * 60   # 回復の時刻が読めないときの待ち（秒）
 # 段（tier。T3c）: 役割の名前がそのまま段の名前。チームリーダーは delegate に tier を渡すだけで、担い手は Nexarch が決める。
-TIERS = ("explore", "implement", "review", "hard")
+TIERS = ("explore", "implement", "review", "hard", "prove")
 BUILTIN_ROLES = (
     {"name": "explore", "count": 2, "note": "探す・読む・調べる（安い担い手。読むだけ）"},
     {"name": "implement", "count": 3, "note": "ふつうの実装・試験を書く（worktree で書く）"},
     {"name": "review", "count": 1, "note": "評価・レビュー（強い・別の系列が望ましい。読むだけ）"},
     {"name": "hard", "count": 1, "note": "難しい設計・判断の要る不具合。チームリーダーの引き継ぎ先も兼ねる"},
+    {"name": "prove", "count": 1, "note": "Lean 4 の証明を書く（検証の段。仕様は書き換えない・worktree で書く）"},
 )
 # 既定の割り当ての例（導入済みの CLI だけ・hard は未設定＝チームリーダー自身）
 # 既定の割り当て（利用者 2026-11-28「担い手は GLM、無料モデル（OpenCode、OpenRouter）、ローカル LLM の順」）。
@@ -54,9 +55,9 @@ _WORKER_CHAIN = (_GLM, _HY4, _LOCAL)
 # only_if_needed なので、能力（needs）の無い仕事では選ばない・上限の引き継ぎ先にもしない（順序は GLM → 無料 → ローカルのまま）。
 _CODEX_FOR_NEEDS = {"cli": "codex", "only_if_needed": True}
 SUGGESTED = {"explore": _WORKER_CHAIN, "implement": _WORKER_CHAIN + (_CODEX_FOR_NEEDS,), "hard": _WORKER_CHAIN,
-             "review": ({"cli": "codex"},)}
+             "prove": _WORKER_CHAIN, "review": ({"cli": "codex"},)}
 # 書ける役（leader_mcp.WRITE_TIERS と同じ。worktree で書く役）。能力で担い手を探すときの「同じチームの他の書ける役」。
-WRITABLE_ROLE_NAMES = ("implement", "hard")
+WRITABLE_ROLE_NAMES = ("implement", "hard", "prove")
 READONLY_ROLE_NAMES = ("explore", "review")   # 読むだけの役（名前を変えて書ける役にはできない。書ける役は add_role で新設する）
 
 # ---------------------------------------------------------------- 能力（capability）
@@ -251,8 +252,11 @@ def suggested_roles() -> list[dict]:
 
 
 def tier_role(team: dict, tier: str) -> dict | None:
-    """段（tier）の役割。名前が段の名前の役割。"""
-    return find_role_by_name(team, tier)
+    """段（tier）の役割。名前が段の名前の役割。prove（検証の段）の役割が無い前からあるチームは hard の役割を使う。"""
+    role = find_role_by_name(team, tier)
+    if role is None and tier == "prove":
+        return find_role_by_name(team, "hard")
+    return role
 
 
 def new_team_roles() -> list[dict]:

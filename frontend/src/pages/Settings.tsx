@@ -1000,7 +1000,7 @@ const FEATURE_CATEGORIES: [string, string, string][] = [
 
 interface AddonState {
   id: string; name: string; summary: string;
-  kind: "npm" | "npm-global" | "pip" | "python-lib" | "managed-script" | "system-browser" | "release-bundle" | "gpu-runtime" | "opencode-plugin" | "opencode-mcp" | "speech-engine" | "playwright-browsers" | "system-packages" | "cpu-llm" | "android-sdk" | "box-playwright"; route_gated: boolean;
+  kind: "npm" | "npm-global" | "pip" | "python-lib" | "managed-script" | "system-browser" | "release-bundle" | "gpu-runtime" | "opencode-plugin" | "opencode-mcp" | "speech-engine" | "playwright-browsers" | "system-packages" | "cpu-llm" | "android-sdk" | "box-playwright" | "lean-toolchain"; route_gated: boolean;
   /** 用途の分類（opencode / runtime / addon / tools）。 */
   category?: string;
   /** 派生（例: Sly-Radiance → radiance）。独立したカードにせず、親のカードの中の切り替えで出す。 */
@@ -1018,6 +1018,8 @@ interface AddonState {
   install_command?: string; missing_packages?: string[];
   /** Android SDK（コマンドライン）。入っているもの・目録の選択肢・ライセンスの案内。 */
   android_sdk?: AndroidSdkDetail;
+  /** Lean 4（形式検証）。入っている版・大きさ・箱（podman）の有無。 */
+  lean_toolchain?: LeanToolchainDetail;
   /** 箱の Python の Playwright。入っている版・目録との版の差分・エキスパート用の版と sha256。 */
   box_playwright?: BoxPlaywrightDetail;
   /** Playwright のブラウザ。版ごとの置き場と、入っているもの・足りないもの。 */
@@ -1124,6 +1126,10 @@ function AndroidSdkPanel({ detail, busy, installing, onInstall }: {
       </button>
     </div>
   );
+}
+
+interface LeanToolchainDetail {
+  installed: boolean; root: string; version: string; catalog_version: string; size_bytes: number; zstd: boolean;
 }
 
 interface AndroidSdkDetail {
@@ -1806,6 +1812,14 @@ function AddonsSection() {
                         )}
                       </div>
                     ))}
+                    {addon.kind === "lean-toolchain" && addon.lean_toolchain && (
+                      <p data-testid="lean-toolchain-info" className="mt-2 break-all rounded-lg bg-zinc-50 p-3 text-xs text-zinc-600 dark:bg-zinc-800/50 dark:text-zinc-300">
+                        {addon.lean_toolchain.installed
+                          ? `入っている版: Lean ${addon.lean_toolchain.version}（${(addon.lean_toolchain.size_bytes / 1024 ** 3).toFixed(1)}GB）`
+                          : `Lean ${addon.lean_toolchain.catalog_version} を公式の GitHub Release から取得します（約 0.6GB・展開後は約 3.2GB）。「導入」を押したときだけ通信します。`}
+                        <span className="block font-mono text-[11px] text-zinc-400">{addon.lean_toolchain.root}</span>
+                      </p>
+                    )}
                     {addon.kind === "android-sdk" && addon.android_sdk && (
                       <AndroidSdkPanel detail={addon.android_sdk} busy={busy || mine(addon)} installing={mine(addon) && jobKind === "install"}
                         onInstall={(body) => void install(addon, body)} />

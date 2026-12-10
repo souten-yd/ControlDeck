@@ -16,7 +16,7 @@ import "./team-motion.css";
 const MarkdownMessage = lazy(() => import("../workflows/MarkdownMessage"));
 
 const inputClass = "min-h-11 w-full rounded-xl border border-zinc-300 bg-white px-3 text-sm dark:border-zinc-700 dark:bg-zinc-900";
-const TIER_LABEL = { explore: "調べる", implement: "実装", review: "評価", hard: "難所" } as const;
+const TIER_LABEL = { explore: "調べる", implement: "実装", review: "評価", hard: "難所", prove: "証明" } as const;
 const SECTION = "mb-3 rounded-xl border border-zinc-200 p-3 dark:border-zinc-700";
 const SECTION_TITLE = "mb-1.5 text-xs font-semibold text-zinc-500 dark:text-zinc-400";
 /** 時系列の点の色（出来事の種類）。 */
@@ -32,7 +32,7 @@ export function taskPhrase(task: TeamTask): string {
   if (task.status === "todo") return "順番待ち";
   if (task.status === "doing") return tier === "explore" ? "調べ中" : tier === "review" ? "評価中" : "実装中";
   if (task.status === "review") return task.checks_result?.status === "running" ? "確認中" : tier === "explore" ? "調べ済み" : tier === "review" ? "評価済み" : "実装済み（統合待ち）";
-  if (task.status === "done") return tier === "implement" || tier === "hard" ? "統合済み" : tier === "review" ? "評価済み" : "調べ済み";
+  if (task.status === "done") return tier === "implement" || tier === "hard" || tier === "prove" ? "統合済み" : tier === "review" ? "評価済み" : "調べ済み";
   return "";
 }
 
