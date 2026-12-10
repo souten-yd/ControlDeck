@@ -14,15 +14,25 @@ Noesis 側の PR: souten-yd/Noesis の `feat/ndl-books`（worktree `/data1tb/Con
 
 ## 2. いまの状態
 
-- 2026-12-11: Phase 0（棚卸し・NDL の調査・実データの見本）を終え、計画を書いた。波 1 に着手。
+- 2026-12-11: Phase 0（棚卸し・NDL の調査・実データの見本）を終え、計画を書いた。
+- 2026-12-11: 波 1 が完了し、両方の関門を通した。
+  - ControlDeck #1046: backend は 5807 passed。route-verify と feature-map も合格。
+  - Noesis #194: hub.sh check は 1503 passed。
+  - Release は波 2 の評価 E1 の後に出す。
+- 計画は §11〜§15 まで広がった。
+  - §11 どの本も体系へ・選別・後から変換・原文と現代語の層
+  - §12 鮮度と妥当性（候補 A〜F）
+  - §13 情報源の見直し（主力は OSTI・NTRS・OAPEN）
+  - §14 Wikipedia のダンプ（取得済み: /data2tb/archives/wikimedia/jawiki-20261201/・sha1 OK）
+  - §15 重点の工学 9 分野
 
 ## 3. 作業一覧
 
 | ID | 中身 | 担い手 | 状態 |
 |---|---|---|---|
-| W1-UI | 画面の設計（体系タブ・本の詳細・Noesis の connector カード）＋動く見本 | Fable | 着手 |
-| W1-N | Noesis: 汎用の cursor・connector `ndl_catalog`（P0）と `ndl_text`（P1）・分野 books・原本の置き場・体系の表（taxonomy・doc_classes・knowledge_mentions）・atlas の API・jobs の文書の種類 | Sonnet | 着手 |
-| W1-C | ControlDeck: 判定シートの種類 `public_domain`・layouttext → レイアウトの変換・本文の正規化（新旧字体・空白・〓）・Deep Research の `knowledge_search`・CLI `knowledge search` | Sonnet | 着手 |
+| W1-UI | 画面の設計（体系タブ・本の詳細・Noesis の connector カード）＋動く見本 | Fable | 済（docs/design-knowledge-atlas.md と動く見本） |
+| W1-N | Noesis: 汎用の cursor・connector `ndl_catalog`（P0）と `ndl_text`（P1）・分野 books・原本の置き場・体系の表（taxonomy・doc_classes・knowledge_mentions）・atlas の API・jobs の文書の種類 | Sonnet | 済（Noesis #194） |
+| W1-C | ControlDeck: 判定シートの種類 `public_domain`・layouttext → レイアウトの変換・本文の正規化（新旧字体・空白・〓）・Deep Research の `knowledge_search`・CLI `knowledge search` | Sonnet | 済（#1046） |
 | W2 | atlas_worker の P2・P3、体系の API の読み手、体系タブの実装、評価 E1（100 冊） | — | 未 |
 | W3 | P4（数式・図）・P5（名寄せ・論文・特許・規格との結び）、評価 E2・E3 | — | 未 |
 
@@ -40,4 +50,5 @@ Noesis 側の PR: souten-yd/Noesis の `feat/ndl-books`（worktree `/data1tb/Con
 
 ## 6. 作業記録
 
+- 2026-12-11 Opus: 波 1 の関門・PR。調査 3 本（鮮度と妥当性・海外の情報源・国会図書館の 24 冊の実測）。
 - 2026-12-11 Opus: 棚卸し 3 本（ControlDeck・Noesis・NDL の調査）、実データの見本（データセットの分布・PID 1025358 の layouttext と fulltext・PID 953452 の 403）、計画、worktree 2 つ。
