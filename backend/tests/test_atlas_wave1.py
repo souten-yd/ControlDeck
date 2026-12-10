@@ -81,8 +81,9 @@ def test_layouttext_title_page_keeps_reading_order_headings_and_toc():
     layout = docextract.from_layouttext(_xml("1025358_0000009.xml"), pid="1025358")
     page = layout["pages"][0]
     assert page["n"] == 9 and page["koma"] == 9 and page["unit"] == "px" and (page["w"], page["h"]) == (4048.0, 2864.0)
-    orders = [b["order"] for b in page["blocks"]]
-    assert orders == sorted(orders)                                     # ORDER の読み順
+    flow = [b for b in page["blocks"] if b["t"] in ("heading", "text")]
+    ys = [b["bbox"][1] for b in flow]
+    assert ys == sorted(ys) and all(b["order"] is not None for b in flow)       # 読み順は座標（Y の順）。ORDER は残すだけ
     heads = [(b["level"], b["text"]) for b in page["blocks"] if b["t"] == "heading"]
     assert heads[0] == (2, "變壓器及び非同期機") and (1, "第一編 變 壓 器") in heads and (2, "第一章 變壓器の原理及び構造") in heads
     assert all(0.0 < b["conf"] <= 1.0 for b in page["blocks"])
@@ -96,8 +97,15 @@ def test_layouttext_formula_page_orders_by_order_and_marks_furniture_figures_and
     layout = docextract.from_layouttext([(20, _xml("1025358_0000020.xml"))])
     page = layout["pages"][0]
     assert page["n"] == 20
-    text_orders = [b["order"] for b in page["blocks"] if b["t"] in ("text", "heading")]
-    assert text_orders == sorted(text_orders)
+    flow = [b for b in page["blocks"] if b["t"] in ("text", "heading")]
+    assert page["spread"] and not page["vertical"]
+    # NDL の ORDER は信じない: Y=434 の行（ORDER 5）が Y=499 の式（ORDER 0）より先。左のページ（X<2024）を先に全部読み、そのあと右
+    first = flow[0]
+    assert first["lines"][0]["bbox"][1] == 434 and first["lines"][0]["order"] == 5 and first["text"].startswith("と見る")
+    sides = [b["side"] for b in flow]
+    assert sides == sorted(sides)                                       # L が全部終わってから R
+    left = [b["bbox"][1] for b in flow if b["side"] == "L"]
+    assert left == sorted(left)
     kinds = [b["t"] for b in page["blocks"]]
     assert kinds.count("figure") == 4 and kinds.count("furniture") == 3
     assert any(b.get("role") == "caption" and "圖" in b["text"] for b in page["blocks"])
@@ -116,6 +124,27 @@ def test_layouttext_pages_are_merged_in_koma_order():
     assert layout["toc"][0]["koma"] == 9
 
 
+def test_reading_order_vertical_spread_reads_right_page_first_columns_right_to_left():
+    def col(x, text, w=40, h=600):
+        return {"type": "本文", "bbox": [x, 100, x + w, 100 + h], "conf": 0.9, "text": text}
+
+    lines = [col(300, "左頁の右の列"), col(100, "左頁の左の列"), col(1700, "右頁の右の列"), col(1500, "右頁の左の列")]
+    layout = docextract.from_layouttext({"koma": 5, "w": 2000, "h": 1000, "lines": lines})
+    page = layout["pages"][0]
+    assert page["vertical"] and page["spread"] and page["n"] == 5
+    assert [ln["text"] for b in page["blocks"] for ln in b["lines"]] == ["右頁の右の列", "右頁の左の列", "左頁の右の列", "左頁の左の列"]
+
+
+def test_layouttext_accepts_line_dicts_like_noesis_page_text_and_matches_xml():
+    xml_layout = docextract.from_layouttext(_xml("1025358_0000020.xml"))
+    page = xml_layout["pages"][0]
+    lines = [{"type": b["ndl_type"], "bbox": ln["bbox"], "conf": ln["conf"], "text": ln["text"]}
+             for b in page["blocks"] if b["t"] in ("text", "heading") for ln in b["lines"]]
+    layout = docextract.from_layouttext((20, lines))
+    texts = lambda lay: [ln["text"] for b in lay["pages"][0]["blocks"] if b["t"] in ("text", "heading") for ln in b["lines"]]
+    assert texts(layout) == texts(xml_layout) and layout["pages"][0]["n"] == 20
+
+
 def test_layouttext_page_number_is_read_from_imagename():
     layout = docextract.from_layouttext(_xml("1025358_0000020.xml"))
     assert layout["pages"][0]["n"] == 20
@@ -132,9 +161,28 @@ def test_shinjitai_table_is_general_not_a_word_list():
     assert "濾" not in "".join(kanjivar.SHINJITAI.values()) and chr(0x6FFE) not in {chr(c) for c in kanjivar.SHINJITAI}
 
 
+def test_shinjitai_data_file_is_a_clean_one_to_one_table():
+    import json
+
+    path = Path(kanjivar.__file__).with_name("data") / "kyuji_shinji.json"
+    table = json.loads(path.read_text(encoding="utf-8"))
+    assert all(len(k) == 1 and len(v) == 1 and k != v for k, v in table.items())     # 1 字→1 字・向きは旧→新
+    assert not set(table) & set(table.values())                                       # 連鎖しない（旧字体が別の字の新字体になっていない）
+    assert len(table) > 350
+    assert {chr(c): v for c, v in kanjivar.SHINJITAI.items()} == table
+
+
 def test_geta_counting():
     assert kanjivar.count_geta("〓+d〓=〓sin0") == 3
     assert kanjivar.geta_ratio("〓〓ab") == 0.5 and kanjivar.geta_ratio("") == 0.0
+
+
+def test_content_fingerprints_do_not_fold_variants():
+    """引用の照合・内容の指紋（patents/judge._flat → content_guard）は文字そのまま。検索の正規化の影響で指紋の値が変わらない。"""
+    from app.patents import judge
+
+    assert textproc.normalize("變壓器", fold_variants=False) == "變壓器" and textproc.normalize("變壓器") == "変圧器"
+    assert judge._flat("變 壓 器。") == "變壓器"
 
 
 def test_index_and_query_go_through_the_same_folding():
@@ -174,6 +222,21 @@ def test_without_folding_the_new_kanji_query_misses_the_old_kanji_page(monkeypat
     _register_sample_book()
     assert not store.search(["ndl"], "変圧器", mode="fulltext")
     assert store.search(["ndl"], "變壓器", mode="fulltext")
+
+
+def test_search_results_carry_book_location_from_chunk_locator():
+    from app.knowledge import context, unified_search
+
+    _register_sample_book()
+    out = asyncio.run(unified_search.search(unified_search.Params(q="変圧器", consumer="human", rerank=False, translate=False)))
+    books = [it["book"] for it in out["items"] if it["book"]]
+    assert books and set(books[0]) == {"pid", "koma", "chapter", "heading", "lines"} and books[0]["pid"] == "1025358" and books[0]["koma"] == 9
+    assert all("book" in it for it in out["items"])                     # 本でない結果は空 {}
+    built, ranked = asyncio.run(context.search_and_build("変圧器", consumer="cloud", budget_chars=4000))
+    assert any(src["book"].get("pid") == "1025358" for src in built.sources)
+    # Noesis の行の book はそのまま通る（欄が無ければ空）
+    c = unified_search.Cand(ref="noesis:k:books/1", type="book", origin=["noesis"], row={"book": {"pid": "9", "koma": 3}})
+    assert unified_search.book_of(c)["pid"] == "9" and unified_search.book_of(unified_search.Cand(ref="x", type="general")) == {}
 
 
 # ---------------------------------------------------------------- 4. Deep Research の情報源・CLI

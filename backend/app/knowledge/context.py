@@ -35,6 +35,16 @@ def _header(i: int, doc: dict) -> str:
     return f"[D{i}] {doc['title']}{rel}"
 
 
+def _book_of(doc: dict) -> dict:
+    """当たった断片の locator に本の場所（pid）があれば {pid, koma, chapter, heading, lines}。無ければ空（unified_search.book_of と同じ形）。"""
+    for hit in doc.get("hits", []):
+        loc = hit.get("locator") or {}
+        if loc.get("pid"):
+            return {"pid": loc["pid"], "koma": loc.get("koma"), "chapter": loc.get("chapter", ""), "heading": loc.get("heading", ""),
+                    "lines": loc.get("lines") or []}
+    return {}
+
+
 def build(question: str, ranked: list[dict], budget_chars: int, *, max_docs: int = 8) -> Built:
     docs = ranked[:max_docs]
     if not docs or budget_chars <= 0:
@@ -45,7 +55,7 @@ def build(question: str, ranked: list[dict], budget_chars: int, *, max_docs: int
         texts[doc["ref"]] = documents.document_text(doc["ref"])
         total += len(texts[doc["ref"]]) + 80
     sources = [{"label": f"D{i}", "ref": d["ref"], "title": d["title"], "collection": d["collection"],
-                "relation": d.get("relation", "match"), "protected": protection.is_protected_doc(d)}
+                "relation": d.get("relation", "match"), "protected": protection.is_protected_doc(d), "book": _book_of(d)}
                for i, d in enumerate(docs, 1)]
     if total <= budget_chars:
         body = "\n\n".join(f"{_header(i, d)}\n{texts[d['ref']]}" for i, d in enumerate(docs, 1))

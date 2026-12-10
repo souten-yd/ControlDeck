@@ -85,7 +85,7 @@ _PUNCT = re.compile(r"[「」『』（）()\[\]【】、。，．,.・:：;；\"
 
 def _flat(text: str) -> str:
     """比較用: NFKC・小文字・空白と句読点を落とす（OCR の改行や全角半角の揺れを吸収する）。"""
-    return _PUNCT.sub("", _SPACE.sub("", textproc.normalize(text or "")))
+    return _PUNCT.sub("", _SPACE.sub("", textproc.normalize(text or "", fold_variants=False)))
 
 
 def quote_found(quote: str, source_flat: str) -> bool:

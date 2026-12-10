@@ -1248,7 +1248,7 @@ async def knowledge_search(query: str, limit: int = 8, *, consumer: str = "cloud
             "url": it["open"]["ref"] if (it.get("open") or {}).get("via") == "url" else "",
             "source": "Knowledge", "kind": "document", "snippet": str(it.get("excerpt") or ""),
             "meta": {"ref": where, "type": it.get("type"), "collection": it.get("collection"), "date": it.get("date"),
-                     "locator": it.get("locator") or {}, "publisher": detail.get("publisher") or detail.get("media") or "",
+                     "locator": it.get("locator") or {}, "book": it.get("book") or {}, "publisher": detail.get("publisher") or detail.get("media") or "",
                      "origin": it.get("origin")}})
     return out
 

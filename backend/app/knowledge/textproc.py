@@ -34,13 +34,16 @@ def compact_cjk(text):
     return _CJK_GAP.sub("", str(text)) if text else ""
 
 
-def normalize(text):
+def normalize(text, fold_variants=True):
     """NFKC + 旧字体→新字体 + lower case; standard numbers are collapsed ("JIS B 1194" / "JISB1194" -> "jisb1194").
 
-    索引（tokens・index_text）と問い（parse_query・query_terms）の両方がこの関数を通るので、旧字体の本文を新字体の問いで引ける。"""
+    索引（tokens・index_text）と問い（parse_query・query_terms）の両方がこの関数を通るので、旧字体の本文を新字体の問いで引ける。
+    fold_variants=False は旧字体を寄せない（引用の照合・内容の指紋〔patents/judge._flat → models_mgmt/content_guard〕のように、
+    文字そのままの比較で指紋の値を変えたくない所。検索の索引・問いは既定の True）。"""
     if not text:
         return ""
-    t = to_shinjitai(unicodedata.normalize("NFKC", str(text))).lower()
+    t = unicodedata.normalize("NFKC", str(text))
+    t = (to_shinjitai(t) if fold_variants else t).lower()
     return _STD_RE.sub(lambda m: m.group(1) + (m.group(2) or "") + m.group(3), t)
 
 
