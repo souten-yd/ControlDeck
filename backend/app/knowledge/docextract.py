@@ -927,3 +927,162 @@ def from_docling(doc: dict) -> dict:
     for p in out:
         p["blocks"].sort(key=lambda b: (b["bbox"][1], b["bbox"][0]))
     return {"version": VERSION, "engine": "docling", "page_count": len(out), "pages": out}
+
+
+# ---------------------------------------------------------------- 国立国会図書館の layouttext を同じ形へ
+
+_NDL_FURNITURE = ("柱", "ノンブル")        # 柱（ページの上の書名・章名）・ノンブル（ページ番号）。本文の検索に入れない
+_NDL_FIGURE = ("図版",)
+_NDL_PAGE_NO = re.compile(r"_R?0*(\d+)\.[A-Za-z0-9]+$")
+_NUM_KANJI = "一二三四五六七八九十百〇０-９0-9"
+_HEAD_LEVELS: tuple[tuple[re.Pattern, int], ...] = (
+    (re.compile(rf"^\s*第\s*[{_NUM_KANJI}]+\s*[編部]"), 1),
+    (re.compile(rf"^\s*第\s*[{_NUM_KANJI}]+\s*章"), 2),
+    (re.compile(rf"^\s*第\s*[{_NUM_KANJI}]+\s*節"), 3),
+    (re.compile(rf"^\s*(?:[{_NUM_KANJI}]+|[a-zA-Zａ-ｚＡ-Ｚ])\s*[.．、)）]"), 3),
+)
+
+
+def _ndl_heading_level(text: str) -> int:
+    for pattern, level in _HEAD_LEVELS:
+        if pattern.match(text):
+            if level == 3 and re.match(r"^\s*[a-zA-Zａ-ｚＡ-Ｚ]\s*[.．、)）]", text):
+                return 4            # 「a. 鐵心のある場合」のような小見出しは 1 段下
+            return level
+    return 2
+
+
+def _ndl_page_no(imagename: str, fallback: int) -> int:
+    m = _NDL_PAGE_NO.search(imagename or "")
+    return int(m.group(1)) if m else fallback
+
+
+def _ndl_box(el) -> list[float]:
+    x, y = float(el.get("X", 0)), float(el.get("Y", 0))
+    return [x, y, x + float(el.get("WIDTH", 0)), y + float(el.get("HEIGHT", 0))]
+
+
+def _union(boxes: list[list[float]]) -> list[float]:
+    return [min(b[0] for b in boxes), min(b[1] for b in boxes), max(b[2] for b in boxes), max(b[3] for b in boxes)]
+
+
+def _ndl_page(page, fallback_n: int, koma: int | None) -> dict:
+    n = koma if koma is not None else _ndl_page_no(page.get("IMAGENAME", ""), fallback_n)
+    out = {"n": n, "koma": n, "w": float(page.get("WIDTH", 0)), "h": float(page.get("HEIGHT", 0)), "method": "ndl-ocr", "unit": "px",
+           "image": page.get("IMAGENAME", ""), "blocks": []}
+    lines: list[tuple[int, int, str, dict]] = []      # (ORDER, 出てきた順, TEXTBLOCK の番号, 行)
+    seq = 0
+    block_seq = 0
+
+    def add_line(el, block_id: str) -> None:
+        nonlocal seq
+        order = el.get("ORDER")
+        lines.append((int(order) if (order or "").isdigit() else 10 ** 6 + seq, seq, block_id, {
+            "ndl_type": el.get("TYPE", ""), "bbox": _ndl_box(el), "conf": float(el.get("CONF", 0) or 0),
+            "order": int(order) if (order or "").isdigit() else None, "text": el.get("STRING", "")}))
+        seq += 1
+
+    for child in page:
+        if child.tag == "TEXTBLOCK":
+            block_seq += 1
+            for el in child.iter("LINE"):
+                add_line(el, f"b{block_seq}")
+        elif child.tag == "LINE":
+            add_line(child, "")
+        elif child.tag == "BLOCK":
+            kind = child.get("TYPE", "")
+            blk = {"bbox": _ndl_box(child), "size": 0, "conf": float(child.get("CONF", 0) or 0), "ndl_type": kind}
+            if kind in _NDL_FIGURE:
+                out["blocks"].append({**blk, "t": "figure", "id": f"p{n}f{len(out['blocks']) + 1}", "kind": "figure", "caption": ""})
+            elif kind in _NDL_FURNITURE:
+                out["blocks"].append({**blk, "t": "furniture", "text": ""})
+    # 読み順は ORDER（ファイルの順ではない）。同じ TEXTBLOCK で ORDER が続く本文の行は 1 つの塊（段落）にする
+    lines.sort(key=lambda x: (x[0], x[1]))
+    text_blocks: list[dict] = []
+    prev_group = None
+    for order, _seq, block_id, ln in lines:
+        kind = ln["ndl_type"]
+        if kind in _NDL_FURNITURE:
+            out["blocks"].append({"t": "furniture", "bbox": ln["bbox"], "size": float(ln["bbox"][3] - ln["bbox"][1]), "text": ln["text"],
+                                  "conf": ln["conf"], "order": ln["order"], "ndl_type": kind})
+            prev_group = None
+            continue
+        if kind == "タイトル本文":
+            level = _ndl_heading_level(ln["text"])
+            text_blocks.append({"t": "heading", "bbox": ln["bbox"], "size": float(ln["bbox"][3] - ln["bbox"][1]), "text": ln["text"],
+                                "level": level, "conf": ln["conf"], "order": ln["order"], "ndl_type": kind, "lines": [ln]})
+            prev_group = None
+            continue
+        group = (kind, block_id) if block_id else None
+        last = text_blocks[-1] if text_blocks else None
+        if group is not None and group == prev_group and last is not None and last["t"] == "text":
+            last["lines"].append(ln)
+            last["text"] += ln["text"]
+            last["bbox"] = _union([last["bbox"], ln["bbox"]])
+            last["conf"] = round(sum(x["conf"] for x in last["lines"]) / len(last["lines"]), 3)
+        else:
+            blk = {"t": "text", "bbox": ln["bbox"], "size": float(ln["bbox"][3] - ln["bbox"][1]), "text": ln["text"], "conf": ln["conf"],
+                   "order": ln["order"], "ndl_type": kind, "lines": [ln]}
+            if kind == "キャプション":
+                blk["role"] = "caption"
+            text_blocks.append(blk)
+        prev_group = group
+    for b in text_blocks:       # 行ごとの順序・座標は locator（lines）に使うので残す。行の中身は短い辞書にする
+        b["lines"] = [{"bbox": x["bbox"], "conf": x["conf"], "order": x["order"], "text": x["text"]} for x in b["lines"]]
+    # 読み順（ORDER）の通りに並べ、枠だけのブロック（図版・柱・ノンブル）は後ろに付ける
+    out["blocks"] = text_blocks + out["blocks"]
+    return out
+
+
+def toc_from_layout(layout: dict, *, max_level: int = 3, min_conf: float = 0.3) -> list[dict]:
+    """レイアウトの見出しから目次（{title, koma, level}）を作る。読み順（ページ・ORDER）のまま。CONF の低い見出し・同じ題の連続は除く。"""
+    toc: list[dict] = []
+    for page in layout.get("pages", []):
+        for b in page["blocks"]:
+            if b["t"] != "heading" or b.get("level", 2) > max_level or b.get("conf", 1.0) < min_conf:
+                continue
+            title = re.sub(r"\s+", " ", b["text"]).strip()
+            if not title or (toc and toc[-1]["title"] == title and toc[-1]["koma"] == page.get("koma", page["n"])):
+                continue
+            toc.append({"title": title, "koma": page.get("koma", page["n"]), "level": b.get("level", 2)})
+    return toc
+
+
+def from_layouttext(sources: "str | tuple[int, str] | Iterable[str | tuple[int, str]]", *, pid: str = "") -> dict:
+    """NDL の layouttext（OCR の座標つき XML）を、このモジュールのレイアウトへ変換する。
+
+    sources: XML の文字列、(コマ番号, XML) の組、またはそれらの並び（本は 1 コマ 1 ファイル）。コマ番号は、与えられなければ
+    IMAGENAME（…_R0000020.jp2 → 20）から読む。座標は NDL の画像のピクセル（unit=px。原点は左上）。
+    ブロックは ORDER の読み順に並べる。見出し（TYPE=タイトル本文）は level を付け、柱・ノンブルは furniture、図版は figure にする。
+    各ブロックは conf（CONF の平均）と lines（行の bbox・conf・order・text）を持つ。目次は layout["toc"]、OCR の品質は layout["ocr"]
+    （conf_mean・geta_ratio＝判読できない 〓 の割合）。"""
+    import xml.etree.ElementTree as ET
+
+    items: list[tuple[int | None, str]] = []
+    if isinstance(sources, str):
+        sources = [sources]
+    elif isinstance(sources, tuple) and len(sources) == 2 and isinstance(sources[0], int):
+        sources = [sources]
+    for s in sources:
+        items.append((s[0], s[1]) if isinstance(s, tuple) else (None, s))
+    pages: list[dict] = []
+    for koma, xml in items:
+        root = ET.fromstring(xml)
+        for page in root.iter("PAGE"):
+            pages.append(_ndl_page(page, len(pages) + 1, koma))
+    pages.sort(key=lambda p: p["n"])
+    chars = geta = 0
+    confs: list[float] = []
+    for p in pages:
+        for b in p["blocks"]:
+            if b["t"] in ("text", "heading"):
+                for ln in b.get("lines", []):
+                    confs.append(ln["conf"])
+                    chars += len(ln["text"])
+                    geta += ln["text"].count("〓")
+    layout = {"version": VERSION, "engine": "ndl-layouttext", "page_count": len(pages), "pages": pages,
+              "ocr": {"conf_mean": round(sum(confs) / len(confs), 3) if confs else 0.0, "geta_ratio": round(geta / chars, 4) if chars else 0.0}}
+    if pid:
+        layout["pid"] = pid
+    layout["toc"] = toc_from_layout(layout)
+    return layout

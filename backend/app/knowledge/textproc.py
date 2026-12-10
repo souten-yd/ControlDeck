@@ -13,6 +13,8 @@ or external morphological analyser is needed.
 import re
 import unicodedata
 
+from app.knowledge.kanjivar import to_shinjitai
+
 _CJK = (r"぀-ヿ㐀-䶿一-鿿豈-﫿ｦ-ﾟ"
         r"々〆ー가-힯")
 _TOKEN_RE = re.compile(r"[%s]+|[0-9a-z]+(?:[._\-/][0-9a-z]+)*" % _CJK)
@@ -22,11 +24,23 @@ _CJK_RE = re.compile(r"^[%s]+$" % _CJK)
 _STD_RE = re.compile(r"\b(jis|jas|iso|iec|astm|din|bs|en|ieee|jasos|jesd|ul|ansi|api|asme|sae)\s*[-/]?\s*([a-z])?\s*-?\s*(\d{1,6})")
 
 
+# OCR（NDL の本文など）が仮名・漢字の間へ入れる空白（「と見る ことができ る から」）。索引の側だけで除く。
+# 問い側は空白が AND の区切りなので除かない（問いは語ごとに 2-gram になるので、索引の側が詰まっていれば引ける）
+_CJK_GAP = re.compile(r"(?<=[%s])[ \t\u3000]+(?=[%s])" % (_CJK, _CJK))
+
+
+def compact_cjk(text):
+    """日本語の文字の間の空白を除く（OCR の不要な空白）。英数字との境の空白は残す。"""
+    return _CJK_GAP.sub("", str(text)) if text else ""
+
+
 def normalize(text):
-    """NFKC + lower case; standard numbers are collapsed ("JIS B 1194" / "JISB1194" -> "jisb1194")."""
+    """NFKC + 旧字体→新字体 + lower case; standard numbers are collapsed ("JIS B 1194" / "JISB1194" -> "jisb1194").
+
+    索引（tokens・index_text）と問い（parse_query・query_terms）の両方がこの関数を通るので、旧字体の本文を新字体の問いで引ける。"""
     if not text:
         return ""
-    t = unicodedata.normalize("NFKC", str(text)).lower()
+    t = to_shinjitai(unicodedata.normalize("NFKC", str(text))).lower()
     return _STD_RE.sub(lambda m: m.group(1) + (m.group(2) or "") + m.group(3), t)
 
 
@@ -53,7 +67,8 @@ def tokens(text):
 
 
 def index_text(text):
-    return " ".join(tokens(text))
+    """索引へ入れる字句の列（本文の側）。仮名・漢字の間の OCR の空白は詰めてから 2-gram にする。"""
+    return " ".join(tokens(compact_cjk(text)))
 
 
 def _phrase(segment):
