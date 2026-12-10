@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 438 ファイル、4984 テスト（目的の未記入 7 ファイル）
+- backend: 438 ファイル、4989 テスト（目的の未記入 7 ファイル）
 - E2E: 207 spec、536 テスト
 
 ## backend（backend/tests）
@@ -519,12 +519,17 @@
 - `test_layouttext_title_page_keeps_reading_order_headings_and_toc`
 - `test_layouttext_formula_page_orders_by_order_and_marks_furniture_figures_and_geta`
 - `test_layouttext_pages_are_merged_in_koma_order`
+- `test_reading_order_vertical_spread_reads_right_page_first_columns_right_to_left`
+- `test_layouttext_accepts_line_dicts_like_noesis_page_text_and_matches_xml`
 - `test_layouttext_page_number_is_read_from_imagename`
 - `test_shinjitai_table_is_general_not_a_word_list`
+- `test_shinjitai_data_file_is_a_clean_one_to_one_table`
 - `test_geta_counting`
+- `test_content_fingerprints_do_not_fold_variants` — 引用の照合・内容の指紋（patents/judge._flat → content_guard）は文字そのまま。検索の正規化の影響で指紋の値が変わらない。
 - `test_index_and_query_go_through_the_same_folding`
 - `test_new_kanji_query_finds_old_kanji_page_and_old_query_too`
 - `test_without_folding_the_new_kanji_query_misses_the_old_kanji_page` — 正規化の前（旧字体のまま索引・問い）の状態: 新字体の問いは当たらない。これが正規化を足した理由。
+- `test_search_results_carry_book_location_from_chunk_locator`
 - `test_knowledge_search_for_deep_research_hides_protected_from_cloud`
 - `test_deep_research_knows_the_knowledge_source_and_default_consumer_is_cloud`
 - `test_cli_search_one_line_per_hit_and_respects_consumer`
@@ -8757,7 +8762,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 645・試験 5520・目的の未記入 2（ラベル無しの従来の説明 187・対象を書いていない 418）
+- 試験ファイル 645・試験 5525・目的の未記入 2（ラベル無しの従来の説明 187・対象を書いていない 418）
 - 対象が消えた試験（統廃合の候補）: 35 件
 
   - `backend/tests/test_commander_team_defaults.py`: `api:PUT /commander/settings/team-default-values`（api の一覧に無い（消えた・改名した））
@@ -8835,7 +8840,7 @@
 | `system` | 4 | 12 |
 | `terminal` | 9 | 10 |
 | `web-egress` | 0 | 10 |
-| `workflows` | 35 | 50 |
+| `workflows` | 35 | 49 |
 
 試験の無い機能: `memory`
 
