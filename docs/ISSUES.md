@@ -9,6 +9,13 @@
 
 ---
 
+## [未対応] intake.admit が判定シート（policy_sheet.decide）を呼ばず、規格以外の本文の保存の可否だけ呼んでいる（根本・2026-12-11）
+- **経緯**: 技術の体系（docs/PLAN-knowledge-atlas.md）の棚卸し（§1.2）で分かった。種類 `public_domain` を判定シートへ足す際、AGENTS.md の「判定は判定シート 1 枚」と入口の実装がずれていることを確かめた。
+- **状況**: `intake.admit` は区分（`_decide_sensitivity`）・守る資料か（`protected_for`）・AI 利用を自前の規則（`KIND_RULES`・`KIND_AI_USE_DEFAULT`）で決め、`meta.policy`（v1）に書く。判定シートの `decide`（v2）は呼ばない。後の段は `policy_sheet.read` が v1 を「古い」と見て legacy に読み替える。2 か所の表（`KIND_RULES` と `policy_sheet.KINDS`・`CLASSIFY`）は `test_policy_sheet` の全組み合わせの一致の試験で同じ結果であることだけを守っている。
+- **今回の対処（波 1）**: 新しい種類 `public_domain` を両方の表へ足し、一致の試験を通した。規格以外の本文の保存の可否（`store_fulltext`）だけは `admit` が `policy_sheet.decide` の事実（種類・書誌だけか）から決める道を足した。置き換えそのもの（区分・AI 利用・meta.policy v2 の書き込みを `decide` に一本化する）は未着手。
+- **次の手**: `admit` が `Facts` を作って `decide` を呼び、`Decision.to_policy()` を `meta.policy` に書く。`KIND_RULES`・`protected_for` を消し、`test_policy_sheet` の「今の intake との一致」は不要になる代わりに表の行ごとの試験にする。既存の文書の meta.policy（v1）の読み替え（移行）も要る。
+- **担当**: Claude
+
 ## [対応済み] SonicForge 0.7.0: 音楽の int8 の道が optimum 欠けで必ず落ちる（根本・2026-12-07）
 - **経緯**: ChaosHead の音の班が SonicForge（127.0.0.1:9140）を直に呼んで music.generate を試した（GPU は Radiance が約 30.7GB を使用中）。job は `worker_failed`「No module named 'optimum'」で失敗した。
 - **原因**: `worker_packs/acestep/worker.py` は、枠（broker の許可、または実測の空き）が `FULL_RESIDENCY_BYTES`（20GiB）に届かないと int8 と offload の道へ落ちる。この道は `from optimum.quanto import ...`（80 行・113 行）を使う。一方、music-rocm の venv（`data/feature-data/sonic-forge/runtime-state/music-rocm`）には optimum-quanto が入っていない。requirements に無いのに、health は music を ok と報告する。
