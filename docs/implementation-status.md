@@ -1,5 +1,13 @@
 # 実装状況
 
+## 2026-12-10 Nexarch の検証の段（Lean 4・feat/nexarch-lean）
+
+- 利用者の決定「Lean 4 の形式検証を Nexarch に適用する」。合否を LLM でなく Lean の照合器が決める段（`docs/PLAN-nexarch-team.md`「Lean 4 の形式検証」）。
+- 機能「Lean 4（形式検証）」（`features/lean_toolchain.py`・設定 → 機能と拡張の「導入」）: 公式 v4.36.0 を sha256 固定で `data/tools/lean` へ（約 0.6GB 取得・3.2GB 展開・Mathlib なし・自動更新なし）。elan は egress と sha256 固定を通らないので使わない。
+- `commander/lean_check.py`: 仕様 sha256 の固定・公理の検査（標準 3 つだけ）・禁止の語・import の制限・型の照合を箱（podman・ネットワークなし・メモリ 4GB）で。checks の `{"kind":"lean",...}`・役割と段 `prove`・リーダーの `lean_spec` / `lean_check`。
+- route_map に `ext-lean-toolchain`（外への取得）と `sbx-lean-check`（箱での実行）。画面: 設定の機能に Lean の欄、チームの段に「証明」。
+- 試験: `tests/test_lean_check.py`（形・禁止の語・公理・仕様の固定・パス・目録と展開・チームの流れは模擬。本物の Lean は入っていれば実行・無ければ skip）。
+
 ## 2026-12-10 時計のアプリを GitHub の URL で登録する（feat/app-registry）
 
 - 利用者「M5 のランチャーの目録への登録は、GitHub の URL を登録すると、リリースを見て更新対処できないか」（登録範囲は souten-yd 内で合意）。新しいアプリを足すたびに PR・Release が要った（唐揚げダンジョンで #1043）のをなくす。

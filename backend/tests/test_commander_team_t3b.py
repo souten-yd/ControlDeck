@@ -300,7 +300,7 @@ def test_console_command_gets_model_and_effort(env):
 
 def test_new_team_gets_default_roles_and_leader_copy(env):
     team = teams.create_team("班")
-    assert [(r["name"], r["count"]) for r in team["roles"]] == [("explore", 2), ("implement", 3), ("review", 1), ("hard", 1)]
+    assert [(r["name"], r["count"]) for r in team["roles"]] == [("explore", 2), ("implement", 3), ("review", 1), ("hard", 1), ("prove", 1)]
     assert team["leader"] is None and all(r["secondary"] == [] for r in team["roles"])
     # 既定の設定を写す（id は新しい・設定は後から変えても既存のチームに響かない）
     ep = team_roles.clean_endpoint(EP("claude", model="sonnet"))
@@ -309,9 +309,9 @@ def test_new_team_gets_default_roles_and_leader_copy(env):
     copy = teams.create_team("写し")
     assert [r["name"] for r in copy["roles"]] == ["設計"] and copy["roles"][0]["id"] != cleaned[0]["id"]
     assert copy["roles"][0]["primary"]["model"] == "sonnet" and copy["leader"]["model"] == "sonnet"
-    assert [r["name"] for r in get_team(team["id"])["roles"]] == ["explore", "implement", "review", "hard"]
+    assert [r["name"] for r in get_team(team["id"])["roles"]] == ["explore", "implement", "review", "hard", "prove"]
     settings.set_team_defaults(None, [])
-    assert [r["name"] for r in teams.create_team("戻し")["roles"]] == ["explore", "implement", "review", "hard"]
+    assert [r["name"] for r in teams.create_team("戻し")["roles"]] == ["explore", "implement", "review", "hard", "prove"]
 
 
 def test_set_roles_validation(env):
@@ -524,7 +524,7 @@ def test_leader_resolution_team_then_default_then_installed(env):
 def test_api_roles_leader_auto_handoff_and_defaults(admin_client, env, monkeypatch):
     base = "/api/v1/commander"
     team = admin_client.post(API, headers=CSRF_HEADERS, json={"name": "班"}).json()
-    assert len(team["roles"]) == 4
+    assert len(team["roles"]) == 5
     r = admin_client.put(f"{API}/{team['id']}/roles", headers=CSRF_HEADERS,
                          json={"roles": [role("実装", 2, EP("claude", model="opus"), [EP("codex")])]})
     assert r.status_code == 200 and r.json()["roles"][0]["primary"]["model"] == "opus"

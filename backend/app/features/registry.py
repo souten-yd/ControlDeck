@@ -229,6 +229,16 @@ FEATURES: dict[str, dict] = {
         "summary": "Android の開発用（adb・fastboot・sdkmanager・build-tools）。data/tools/android-sdk へ入れ、OpenCode の箱へ読み取り専用で渡す。"
                    "Java（JDK 17 以上）が必要。取得は Google の公式（約 0.5GB）で、ライセンスへの同意が要る",
     },
+    # Lean 4（形式検証）。Nexarch の検証の段（lean_check・prove の役割）が、合否を Lean の照合器に決めさせるための実行環境。
+    # 外部（Lean 公式の GitHub Release）から取得するので、導入は利用者のボタン操作のときだけ（自動更新にも入れない）。
+    "lean-toolchain": {
+        "name": "Lean 4（形式検証）",
+        "kind": "lean-toolchain",
+        "category": "cli",
+        "route_gated": False,
+        "summary": "Nexarch の検証の段（lean_check・prove の役割）で、仕様の証明を Lean の照合器に確かめさせる。版・sha256 を固定した公式の toolchain を "
+                   "data/tools/lean へ入れる（取得は約 0.6GB・展開後は約 3.2GB。Mathlib は入れない）。実行は箱（podman・ネットワークなし）の中",
+    },
     "pyinstaller": {
         "name": "アプリビルド環境（単一バイナリ）",
         "kind": "pip",
@@ -550,6 +560,10 @@ def executable(feature_id: str) -> Path | None:
         from app.features import android_sdk
 
         return android_sdk.adb_path() if android_sdk.installed() else None
+    if spec["kind"] == "lean-toolchain":
+        from app.features import lean_toolchain
+
+        return lean_toolchain.lean_path() if lean_toolchain.installed() else None
     if spec["kind"] == "speech-engine":
         from app.speech import supertonic
 
@@ -706,6 +720,18 @@ def _android_sdk_status(feature_id: str, spec: dict) -> dict:
     )
 
 
+def _lean_toolchain_status(feature_id: str, spec: dict) -> dict:
+    from app.features import lean_toolchain
+
+    detail = lean_toolchain.status()
+    note = "" if detail["zstd"] else "zstd が見つかりません（sudo apt install zstd）。展開に使います"
+    return _plain_status(
+        feature_id, spec, installed=detail["installed"], available=detail["zstd"], managed=False,
+        version=detail["version"], error=note if not detail["installed"] else "",
+        executable=str(lean_toolchain.lean_path()) if detail["installed"] else "", lean_toolchain=detail,
+    )
+
+
 def _system_packages_status(feature_id: str, spec: dict) -> dict:
     from app.features import system_packages
 
@@ -746,6 +772,8 @@ def status(feature_id: str) -> dict:
         return _system_packages_status(feature_id, spec)
     if spec["kind"] == "android-sdk":
         return _android_sdk_status(feature_id, spec)
+    if spec["kind"] == "lean-toolchain":
+        return _lean_toolchain_status(feature_id, spec)
     state = _read_state().get(feature_id, {})
     binary = executable(feature_id)
     # この PC の Chrome は ControlDeck の管理ではない（更新・削除のボタンを出さない）
@@ -984,6 +1012,16 @@ def install(feature_id: str, *, accept_licenses: bool = False, platform: str | N
             raise FeatureError(str(exc)) from exc
         invalidate_feature_cache()
         return status(feature_id)
+    if FEATURES[feature_id]["kind"] == "lean-toolchain":
+        from app.features import lean_toolchain
+
+        try:
+            lean_toolchain.install()
+        except lean_toolchain.LeanToolchainError as exc:
+            invalidate_feature_cache()
+            raise FeatureError(str(exc)) from exc
+        invalidate_feature_cache()
+        return status(feature_id)
     if FEATURES[feature_id]["kind"] in ("gpu-runtime", "speech-engine"):
         # 取得がネットワークI/Oのため、routerがasyncのまま gpu_runtime / speech を直接呼ぶ。
         raise FeatureError(f"{name}の導入は非同期ジョブから実行してください")
@@ -1134,7 +1172,7 @@ def update(feature_id: str) -> dict:
         raise FeatureError(f"{name}の更新は非同期ジョブから実行してください")
     if FEATURES[feature_id]["kind"] == "speech-engine":
         raise FeatureError(f"{name}は開発が終了しているため更新はありません（保管庫の版を使います）")
-    if FEATURES[feature_id]["kind"] == "cpu-llm":
+    if FEATURES[feature_id]["kind"] in ("cpu-llm", "lean-toolchain"):
         raise FeatureError(f"{name}は版を固定しています（更新はありません）")
     if FEATURES[feature_id]["kind"] == "android-sdk":
         from app.features import android_sdk
@@ -1185,7 +1223,7 @@ def enable(feature_id: str) -> dict:
     current = status(feature_id)
     if FEATURES[feature_id]["kind"] == "box-playwright":
         return _set_box_playwright(True)
-    if FEATURES[feature_id]["kind"] in ("gpu-runtime", "speech-engine", "cpu-llm", "android-sdk"):
+    if FEATURES[feature_id]["kind"] in ("gpu-runtime", "speech-engine", "cpu-llm", "android-sdk", "lean-toolchain"):
         # route_gated ではないので導入＝有効。切り替えるべき状態を持たない。
         return current
     if FEATURES[feature_id]["kind"] == "release-bundle" and current["installed"]:
@@ -1317,7 +1355,7 @@ def disable(feature_id: str) -> dict:
     _known(feature_id)
     if FEATURES[feature_id]["kind"] == "box-playwright":
         return _set_box_playwright(False)
-    if FEATURES[feature_id]["kind"] in ("gpu-runtime", "speech-engine", "cpu-llm", "android-sdk"):
+    if FEATURES[feature_id]["kind"] in ("gpu-runtime", "speech-engine", "cpu-llm", "android-sdk", "lean-toolchain"):
         return status(feature_id)
     state = _read_state()
     state[feature_id] = {**state.get(feature_id, {}), "enabled": False}
@@ -1346,6 +1384,15 @@ def uninstall(feature_id: str) -> dict:
         _forget_capture_support()
         return status(feature_id)
     disable(feature_id)
+    if FEATURES[_known(feature_id)]["kind"] == "lean-toolchain":
+        from app.features import lean_toolchain
+
+        try:
+            lean_toolchain.uninstall()    # data/tools/lean だけ
+        except lean_toolchain.LeanToolchainError as exc:
+            raise FeatureError(str(exc)) from exc
+        invalidate_feature_cache()
+        return status(feature_id)
     if FEATURES[_known(feature_id)]["kind"] == "android-sdk":
         from app.features import android_sdk
 

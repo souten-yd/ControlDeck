@@ -165,7 +165,7 @@ def real_threads(monkeypatch):
 
 def tier_roles(**primaries) -> list[dict]:
     """4 つの段の役割。primaries の段名→endpoint（無ければ未設定＝チームリーダー自身）。"""
-    counts = {"explore": 2, "implement": 3, "review": 1, "hard": 1}
+    counts = {"explore": 2, "implement": 3, "review": 1, "hard": 1, "prove": 1}
     return [role(name, counts[name], primaries.get(name)) for name in team_roles.TIERS]
 
 
@@ -203,7 +203,7 @@ def wait_until(predicate, timeout: float = 60.0, step: float = 0.1):
 
 def test_new_team_has_four_tiers_and_leader_fallback_for_unassigned(env):
     team = teams.create_team("班")
-    assert [(r["name"], r["count"]) for r in team["roles"]] == [("explore", 2), ("implement", 3), ("review", 1), ("hard", 1)]
+    assert [(r["name"], r["count"]) for r in team["roles"]] == [("explore", 2), ("implement", 3), ("review", 1), ("hard", 1), ("prove", 1)]
     assert team["git_init"] is True and team["web_research"] is True and team["autonomy"] == "high"
     assert team_roles.tier_role(team, "review")["name"] == "review"
 

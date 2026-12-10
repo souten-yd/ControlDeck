@@ -46,7 +46,7 @@ SUBJECT_RE = re.compile(r"^nexarch-team:(t[0-9a-f]{8}):(\d{1,3})$")
 ITEM_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,24}$")
 TIERS = team_roles.TIERS
 READONLY_TIERS = ("explore", "review")
-WRITE_TIERS = ("implement", "hard")
+WRITE_TIERS = ("implement", "hard", "prove")
 ITEMS_MAX = 30
 PLAN_MAX = 20000
 INSTR_MAX = 4000
@@ -210,23 +210,49 @@ def _files(value: object) -> list[str]:
         raise ToolError(str(exc)) from exc
 
 
-def clean_checks(value: object) -> tuple[list[str], list[str]]:
-    """確認のコマンドを T2b の許す形（1 行・shlex で割れる・シェルの演算子なし）だけ通す。(通ったもの, 捨てたものの記録)。"""
-    from app.commander import team_leader
+def clean_checks(value: object) -> tuple[list, list[str]]:
+    """確認のコマンドを T2b の許す形（1 行・shlex で割れる・シェルの演算子なし）だけ通す。(通ったもの, 捨てたものの記録)。
+    Lean の形式検証（{"kind":"lean",...}・検証の段）の辞書も通す（形は lean_check.clean_entry が検査する）。"""
+    from app.commander import lean_check, team_leader
 
     if value in (None, ""):
         return [], []
     if not isinstance(value, list):
-        raise ToolError("checks は文字列のリストです")
-    ok: list[str] = []
+        raise ToolError("checks は文字列か lean の確認（kind=lean の辞書）のリストです")
+    ok: list = []
     dropped: list[str] = []
     for cmd in value[:30]:
+        if isinstance(cmd, dict):
+            try:
+                entry = lean_check.clean_entry(cmd)
+            except lean_check.LeanCheckError as exc:
+                dropped.append(f"lean: {str(exc)[:70]}")
+                continue
+            if entry not in ok:
+                ok.append(entry)
+            continue
         text = team_leader.valid_check(cmd)
         if text and text not in ok:
             ok.append(text)
         else:
             dropped.append(str(cmd)[:80])
     return ok[:teams.CHECKS_MAX], dropped
+
+
+def pin_lean_checks(checks: list, base: str | Path) -> list:
+    """checks の lean の確認に、仕様のファイルの sha256 を記録する（リーダーが仕事を振るとき・base はチームのブランチ）。
+    仕様のファイルが無ければ 409。すでに sha256 のあるものはそのまま（仕様を後から差し替えて固定し直せない）。"""
+    from app.commander import lean_check
+
+    out: list = []
+    for entry in checks:
+        if isinstance(entry, dict) and entry.get("kind") == "lean":
+            try:
+                entry = lean_check.pin_entry(entry, Path(base))
+            except lean_check.LeanCheckError as exc:
+                raise ToolError(f"{exc}（仕様のファイルは lean_spec で先に書いて固定する）", 409) from exc
+        out.append(entry)
+    return out
 
 
 # ---------------------------------------------------------------- 作業場所・git
@@ -685,6 +711,8 @@ def _make_task(team_id: str, *, item: dict | None, title: str, instructions: str
     """
     info = ensure_git(team_id)
     team = _read(team_id)
+    if any(isinstance(c, dict) for c in checks):
+        checks = pin_lean_checks(checks, _review_cwd(team, info))   # 仕様の sha256 を仕事を振る時点で固定する
     needs = list(needs or [])
     forced_role = ""
     if needs:
@@ -945,13 +973,19 @@ def tool_run_checks(team_id: str, args: dict) -> dict:
         cwd = _review_cwd(team, info)
         if not commands:
             plan_items = (_read(team_id).get("plan") or {}).get("items", [])
-            commands = list(dict.fromkeys(c for i in plan_items for c in i.get("checks", [])))[:teams.CHECKS_MAX]
+            commands = []
+            for c in (c for i in plan_items for c in i.get("checks", [])):
+                if c not in commands:
+                    commands.append(c)
+            commands = commands[:teams.CHECKS_MAX]
     else:
         task = _find(team, where)
         cwd = str(task.get("cwd") or _workdir(team))
         commands = commands or list(task.get("checks") or [])
     if not commands:
         raise ToolError("実行する確認のコマンドがありません（commands を渡すか、計画の checks に書く）")
+    if any(isinstance(c, dict) for c in commands):
+        commands = pin_lean_checks(commands, _review_cwd(team, ensure_git(team_id)))
     from app.commander import team_checks
 
     result = team_checks.run_commands(cwd, commands)
@@ -964,7 +998,8 @@ def tool_run_checks(team_id: str, args: dict) -> dict:
 
     def save(t: dict) -> None:
         if where == "team":
-            t["last_team_checks"] = {"status": result["status"], "ran_at": result["ran_at"], "commands": commands}
+            t["last_team_checks"] = {"status": result["status"], "ran_at": result["ran_at"],
+                                     "commands": [c if isinstance(c, str) else (c.get("command") or c.get("proof") or "lean") for c in commands]}
         add_timeline(t, "checks", f"確認（{'チーム全体' if where == 'team' else '#' + str(where)}）: {label}")
 
     _mutate(team_id, save)
@@ -982,6 +1017,8 @@ def tool_fix_checks(team_id: str, args: dict) -> dict:
     team = _read(team_id)
     task = _find(team, args["run_id"])
     task_id = int(task["id"])
+    if any(isinstance(c, dict) for c in checks):
+        checks = pin_lean_checks(checks, _review_cwd(team, ensure_git(team_id)))
 
     def save(t: dict) -> None:
         task_ = next(x for x in t["tasks"] if x["id"] == task_id)
@@ -1008,6 +1045,88 @@ def tool_fix_checks(team_id: str, args: dict) -> dict:
         out["failed"] = {"cmd": failed["cmd"], "exit_code": failed["exit_code"], "tail": _cut(failed.get("tail"), 800),
                          "kind": (result or {}).get("kind") or ""}
     return out
+
+
+# ---------------------------------------------------------------- 検証の段（Lean 4・commander/lean_check.py）
+
+LEAN_TEXT_MAX = 100 * 1024
+
+
+def _lean_base(team_id: str, where: object) -> Path:
+    """lean_check / lean_spec の作業場所。チームのブランチ（"team"）か、仕事の worktree（run_id）。"""
+    team = _read(team_id)
+    if where in (None, "", "team"):
+        return Path(_review_cwd(team, ensure_git(team_id)))
+    task = _find(team, where)
+    return Path(str(task.get("cwd") or _workdir(team)))
+
+
+def _lean_result(result: dict) -> dict:
+    return {"status": result["status"], "reasons": result["reasons"], "errors": _cut(result.get("errors"), 1200),
+            "axioms": result["axioms"], "seconds": result["seconds"], "sandbox": result["sandbox"]}
+
+
+def tool_lean_spec(team_id: str, args: dict) -> dict:
+    """仕様（定理の主張）のファイルを書いて固定する。仕様はリーダーだけが書く（担い手は書き換えられない）。
+    チームのブランチへ書いてコミットし、sha256 を返す（以降の仕事の checks に自動で記録される）。"""
+    from app.commander import lean_check
+
+    _strict(args, {"path", "text"}, {"path", "text"})
+    try:
+        rel = lean_check._clean_relpath(args["path"], "仕様")  # noqa: SLF001
+    except lean_check.LeanCheckError as exc:
+        raise ToolError(str(exc)) from exc
+    text = args["text"]
+    if not isinstance(text, str) or not text.strip() or len(text.encode("utf-8")) > LEAN_TEXT_MAX:
+        raise ToolError(f"text は {LEAN_TEXT_MAX // 1024}KB までの Lean のソースです")
+    problems = lean_check.scan_source(text, allowed_modules=set(), label_="仕様")
+    if problems:
+        raise ToolError("; ".join(problems))
+    base = _lean_base(team_id, "team")
+    target = base / rel
+    if not (base.resolve() in target.resolve().parents):
+        raise ToolError("仕様のパスが作業場所の外です")
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(text, encoding="utf-8")
+    info = ensure_git(team_id)
+    if info.get("enabled"):
+        with _git_lock:
+            team_git.commit_all(base, f"Nexarch: Lean の仕様 {rel}")
+    sha = lean_check.sha256_of(text.encode("utf-8"))
+    timeline(team_id, "checks", f"Lean の仕様 {rel} を固定しました（sha256 {sha[:12]}…）")
+    return {"path": rel, "spec_sha256": sha, "note": "この仕様は担い手が書き換えると不合格になります。次は checks に {kind: lean, spec, proof, theorems} を付けて prove へ delegate"}
+
+
+def tool_lean_check(team_id: str, args: dict) -> dict:
+    """Lean の照合を流す（チームの作業場所・仕事の worktree の中のファイル、または本文）。"""
+    from app.commander import lean_check
+
+    _strict(args, {"where", "spec", "proof", "theorems", "spec_text", "proof_text", "timeout"})
+    raw_theorems = args.get("theorems")
+    try:
+        if "spec_text" in args or "proof_text" in args:
+            for key in ("spec_text", "proof_text"):
+                if not isinstance(args.get(key), str) or len(args[key].encode("utf-8")) > LEAN_TEXT_MAX:
+                    raise ToolError(f"{key} は {LEAN_TEXT_MAX // 1024}KB までの Lean のソースです")
+            result = lean_check.check_text(str(args.get("spec") or "Spec.lean"), args["spec_text"], str(args.get("proof") or "Proof.lean"),
+                                           args["proof_text"], lean_check.clean_entry({"kind": "lean", "spec": str(args.get("spec") or "Spec.lean"),
+                                                                                       "proof": str(args.get("proof") or "Proof.lean"),
+                                                                                       "theorems": raw_theorems})["theorems"],
+                                           timeout=_int(args, "timeout", 5, lean_check.TIMEOUT_MAX, lean_check.TIMEOUT_DEFAULT))
+        else:
+            entry = lean_check.clean_entry({"kind": "lean", "spec": args.get("spec"), "proof": args.get("proof"), "theorems": raw_theorems})
+            base = _lean_base(team_id, args.get("where"))
+            sha = lean_check.sha256_of(lean_check._read_source(base, entry["spec"], "仕様"))  # noqa: SLF001
+            # リーダー自身の確認は、チームのブランチの仕様で固定する（担い手の worktree の仕様が違えば不合格になる）
+            team_base = _lean_base(team_id, "team")
+            pinned = lean_check.pin_entry(entry, team_base) if team_base != base else {**entry, "spec_sha256": sha}
+            row = lean_check.run_entry({**pinned, "timeout": _int(args, "timeout", 5, lean_check.TIMEOUT_MAX, lean_check.TIMEOUT_DEFAULT)}, base)
+            return {"status": {0: "passed", 1: "failed"}.get(row["exit_code"], "error"), "tail": _cut(row["tail"], 1500),
+                    **(row.get("lean") or {}), "seconds": row["seconds"]}
+    except lean_check.LeanCheckError as exc:
+        raise ToolError(str(exc)) from exc
+    return _lean_result(result)
+
 
 
 def tool_integrate(team_id: str, args: dict) -> dict:
@@ -1190,16 +1309,19 @@ TOOLS = {
     "team_status": tool_team_status, "write_plan": tool_write_plan, "research": tool_research, "delegate": tool_delegate,
     "wait": tool_wait, "read_result": tool_read_result, "run_checks": tool_run_checks, "fix_checks": tool_fix_checks, "integrate": tool_integrate,
     "ask_user": tool_ask_user, "wait_answer": tool_wait_answer, "report": tool_report, "finish": tool_finish,
-    "drop_task": tool_drop_task, "update_roles": tool_update_roles,
+    "drop_task": tool_drop_task, "update_roles": tool_update_roles, "lean_spec": tool_lean_spec, "lean_check": tool_lean_check,
 }
 
 _OBJ = {"type": "object", "additionalProperties": False}
+_CHECK_ITEM = {"anyOf": [{"type": "string"}, {"type": "object", "required": ["kind"], "properties": {
+    "kind": {"type": "string", "enum": ["lean"]}, "spec": {"type": "string"}, "proof": {"type": "string"},
+    "theorems": {"type": "array", "items": {"anyOf": [{"type": "string"}, {"type": "object"}]}}, "timeout": {"type": "integer"}}}]}
 _ITEM = {"type": "object", "additionalProperties": False, "required": ["id", "title", "tier"], "properties": {
     "id": {"type": "string", "maxLength": 24, "description": "項目の id（英数字・_-）"},
     "title": {"type": "string", "maxLength": 120}, "tier": {"type": "string", "enum": list(TIERS)},
     "depends_on": {"type": "array", "items": {"type": "string"}, "description": "先に終わらせる項目の id"},
-    "files": {"type": "array", "items": {"type": "string"}}, "checks": {"type": "array", "items": {"type": "string"},
-                                                                         "description": "確認のコマンド（1 行・パイプや && なし）"},
+    "files": {"type": "array", "items": {"type": "string"}}, "checks": {"type": "array", "items": _CHECK_ITEM,
+                                                                         "description": "確認のコマンド（1 行・パイプや && なし）。Lean の検証は {kind:lean,spec,proof,theorems}"},
     "instructions": {"type": "string", "maxLength": INSTR_MAX, "description": "担い手への指示（目的・受け入れ条件）"},
     "needs": {"type": "array", "items": {"type": "string", "enum": list(team_roles.CAPABILITIES)}, "maxItems": team_roles.NEEDS_MAX,
               "description": "要る能力（任意）。今の対応は image_generation（Codex だけが作れる）。付けると、その能力のある担い手へだけ振る（tier が読むだけでも書ける役へ移す）。画像は同じ担い手が作って保存・コミットまでする（別の担い手へ受け渡さない）"}}}
@@ -1214,7 +1336,7 @@ def tool_defs() -> list[dict]:
     return [
         tool("team_status", "目標・計画・仕事の一覧と状態・待っている質問・段ごとの担い手を返す。再開したら最初に呼ぶ。"
                             "new_notes は利用者・Claude からの新しい伝言（指示・レビューの指摘）。あれば計画と仕事をそれに合わせて直す。", {}),
-        tool("write_plan", "計画を保存する（利用者の画面に出る。何度でも更新できる）。items は仕事の項目（tier は explore・implement・review・hard）。",
+        tool("write_plan", "計画を保存する（利用者の画面に出る。何度でも更新できる）。items は仕事の項目（tier は explore・implement・review・hard・prove）。",
              {"plan_markdown": {"type": "string", "maxLength": PLAN_MAX}, "items": {"type": "array", "items": _ITEM, "maxItems": ITEMS_MAX}},
              ["plan_markdown", "items"]),
         tool("research", "調べる。scope=web は query が URL ならそのページを読み、それ以外は Web を検索して上位 8 件の題・URL・抜粋を返す"
@@ -1230,7 +1352,7 @@ def tool_defs() -> list[dict]:
                          "needs（要る能力。例 [\"image_generation\"]）を付けると、その能力のある担い手だけへ振る。画像・書く必要のある仕事を explore・review（読むだけ）へ振らない。",
              {"item_id": {"type": "string"}, "title": {"type": "string", "maxLength": 120},
               "instructions": {"type": "string", "maxLength": INSTR_MAX}, "tier": {"type": "string", "enum": list(TIERS)},
-              "files": {"type": "array", "items": {"type": "string"}}, "checks": {"type": "array", "items": {"type": "string"}},
+              "files": {"type": "array", "items": {"type": "string"}}, "checks": {"type": "array", "items": _CHECK_ITEM},
               "wait": {"type": "boolean"}, "note": {"type": "string", "maxLength": INSTR_MAX},
               "needs": {"type": "array", "items": {"type": "string", "enum": list(team_roles.CAPABILITIES)}, "maxItems": team_roles.NEEDS_MAX,
                         "description": "要る能力（任意）。今の対応は image_generation（Codex だけが作れる）。付けると、その能力のある担い手へだけ振る（tier が読むだけでも書ける役へ移す）。画像は同じ担い手が作って保存・コミットまでする（別の担い手へ受け渡さない）"},
@@ -1261,12 +1383,27 @@ def tool_defs() -> list[dict]:
         tool("run_checks", "確認のコマンドを流す。where=run_id（その仕事の worktree）か \"team\"（チームのブランチ全体）。commands を省くと、run_id なら仕事の checks、"
              "team なら計画の全項目の checks。1 行・パイプや && なしの形だけ流し、捨てたものは dropped に返す。返り値は status（passed・failed・error）と"
              "コマンドごとの終了コード・秒数・出力の末尾。",
-             {"where": {"type": "string"}, "commands": {"type": "array", "items": {"type": "string"}}}, ["where"]),
+             {"where": {"type": "string"}, "commands": {"type": "array", "items": _CHECK_ITEM}}, ["where"]),
         tool("fix_checks", "確認のコマンドを直して、その場で確かめ直す。仕事が確認のコマンドの誤り（blocked_reason=check_command_error）・"
                            "同じ失敗の繰り返し（same_failure）で止まったとき・確認待ちのときに使う（担い手のコードは触らない）。checks は新しい確認のコマンド"
                            "（1 行・パイプや && なし。deck.sh test の引数は backend/ を付けない）。返り値は確認の合否と、落ちたコマンドの終了コード・出力の末尾・kind"
                            "（command_error=確認の誤り / code=コードの不合格）。コードの不合格なら担い手へ自動で再挑戦させる。",
-             {"run_id": {"type": "string"}, "checks": {"type": "array", "items": {"type": "string"}, "minItems": 1}}, ["run_id", "checks"]),
+             {"run_id": {"type": "string"}, "checks": {"type": "array", "items": _CHECK_ITEM, "minItems": 1}}, ["run_id", "checks"]),
+        tool("lean_spec", "【検証の段】Lean 4 の仕様（定理の主張）のファイルを書いて固定する（リーダーだけが書く。担い手は書き換えられない）。"
+                          "path は Spec.lean のような作業フォルダの中の相対パス（大文字で始まる名前）。text は `def foo_spec : Prop := ∀ …` の形の命題の定義"
+                          "（sorry・axiom・#eval などは不可・import は Init・Std だけ）。チームのブランチへコミットして spec_sha256 を返す。"
+                          "いつ使うか: 小さく大事な純粋な判断の関数（状態機械・電源断からの復帰・消してよい物の判定など）だけ。普通のコード全般には使わない。"
+                          "本物のコード（C++ など）との接続は、Lean の模型の `#eval` ではなく implement の突き合わせの試験（同じ入力で同じ出力）でつなぐ。",
+             {"path": {"type": "string", "maxLength": 200}, "text": {"type": "string", "maxLength": LEAN_TEXT_MAX}}, ["path", "text"]),
+        tool("lean_check", "【検証の段】Lean 4 の照合を流す（合否は Lean の終了コード・公理の検査・禁止の語の検査だけ。LLM は関与しない）。"
+                           "ファイル: spec・proof（作業場所の中の相対パス）・theorems（定理の名前。仕様の命題は既定で `<名前>_spec`。"
+                           "{theorem, statement} も可）・where（run_id か team）。本文: spec_text・proof_text を渡す。"
+                           "sorry・admit・axiom・native_decide・マクロ・#eval・Mathlib の import は不合格。合格は標準の公理（propext・Classical.choice・Quot.sound）だけ。"
+                           "仕事に付けるときは delegate の checks に {kind:\"lean\", spec, proof, theorems} を書き、tier は prove（仕様は lean_spec で先に固定する）。",
+             {"where": {"type": "string"}, "spec": {"type": "string"}, "proof": {"type": "string"},
+              "theorems": {"type": "array", "items": {"anyOf": [{"type": "string"}, {"type": "object"}]}, "minItems": 1, "maxItems": 20},
+              "spec_text": {"type": "string", "maxLength": LEAN_TEXT_MAX}, "proof_text": {"type": "string", "maxLength": LEAN_TEXT_MAX},
+              "timeout": {"type": "integer", "minimum": 5, "maximum": 600}}, ["theorems"]),
         tool("integrate", "終わった implement・hard の仕事をチームのブランチへ merge する。競合したら競合のファイルを返す（delegate の note で implement へ戻せる）。",
              {"run_ids": _RUN_IDS}, ["run_ids"]),
         tool("ask_user", "利用者へ質問する（画面に出て通知される）。聞いたら question_id を返すので wait_answer で待つ。聞かずに進める設定のチームでは聞かずに"

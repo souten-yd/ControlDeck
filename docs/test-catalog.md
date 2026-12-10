@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 436 ファイル、4925 テスト（目的の未記入 7 ファイル）
+- backend: 437 ファイル、4968 テスト（目的の未記入 7 ファイル）
 - E2E: 207 spec、536 テスト
 
 ## backend（backend/tests）
@@ -3219,6 +3219,54 @@
 - `test_reconcile_points_selection_at_the_only_loaded_runtime`
 - `test_llama_chat_model_start_frees_a_resident_large_model`
 - `test_autostart_prefers_model_without_enabling_disabled_models`
+
+### backend/tests/test_lean_check.py
+
+目的: Nexarch の「検証の段」（Lean 4）: lean_check・lean_toolchain・checks の lean の種類・prove の役割の試験（2026-12-10）。 目的: 合否を LLM でなく Lean の照合器が決める段で、**ずるを通さない**こと。 - 仕様（定理の主張）は固定: 仕様のファイルの sha256 を仕事を振るときに記録し、担い手が書き換えたら不合格。仕様が未固定なら「実行できず」。 - sorry・admit・axiom・native_decide・マクロ・#eval・Mathlib の import は不合格。標準の公理（propext・Classical.choice・Quot.sound）以外に頼る定理も不合格。 - パスは作業フォルダの中の .lean だけ（リンクで外へ出られない）。時間切れは不合格。Lean 未導入は「確認の誤り」（担い手へ再挑戦させずリーダーへ）。 - Lean の toolchain は版・sha256 固定で、合わなければ置かない。tar の逃げ出し・外を指すリンクを拒否する。導入は自動更新に入らない。 - チームの仕事: tier=prove・checks の kind=lean・リーダーの lean_spec/lean_check の道具・確認の合否と再挑戦の流れ。 根拠: 利用者の決定（2026-12-10）「Lean 4 の形式検証を Nexarch に適用する」。研究の測定でも仕様の証明の成功率はまだ低い（Verina 約 3.6%）ので、 合否を決める側（照合器）がずるを通さないことが肝心。docs/PLAN-nexarch-team.md「Lean 4 の形式検証（検証の段）」。 本物の Lean を使う試験は、Lean が入っていない環境では skip（入っていれば本物の `lean` を箱で動かす。環境変数 CD_LEAN_TEST_ROOT で置き場を指せる）。 それ以外（形の検査・仕様の固定・パス検証・目録・取得の照合）は Lean を使わない模擬。
+
+- `test_clean_entry_accepts_the_documented_shape`
+- `test_clean_entry_rejects_bad_shapes`
+- `test_teams_clean_checks_keeps_lean_dicts_next_to_command_strings`
+- `test_leader_clean_checks_drops_bad_lean_entries_and_keeps_good_ones`
+- `test_scan_blocks_forbidden_words_even_in_comments`
+- `test_scan_blocks_notation_and_resolution_changing_commands_in_proofs`
+- `test_instance_and_attribute_are_proof_only_bans_and_the_spec_may_use_them`
+- `test_scan_blocks_eval_but_not_similar_names`
+- `test_scan_import_whitelist`
+- `test_parse_axioms`
+- `test_passes_with_standard_axioms_only_and_builds_the_check_file`
+- `test_rejects_nonstandard_axioms`
+- `test_rejects_when_axiom_report_is_missing_or_statement_mismatch`
+- `test_rejects_compile_errors_sorry_warning_and_timeouts`
+- `test_rejects_forbidden_words_before_running_lean`
+- `test_spec_must_match_the_pinned_hash_and_unpinned_is_an_error_not_a_failure`
+- `test_lean_not_installed_is_an_error`
+- `test_run_entry_rows_follow_the_team_checks_convention`
+- `test_run_entry_refuses_paths_outside_and_links_and_big_files`
+- `test_pin_entry_records_the_hash_once`
+- `test_classify_failure_treats_lean_unavailable_as_a_check_error_and_proof_errors_as_code`
+- `test_catalog_is_pinned_to_the_official_release`
+- `test_install_verifies_sha256_extracts_and_records_the_pinned_version`
+- `test_install_refuses_a_sha256_mismatch_and_leaves_nothing`
+- `test_safe_extract_tar_refuses_escapes`
+- `test_uninstall_refuses_outside_the_managed_area`
+- `test_feature_is_registered_but_never_auto_updated_or_auto_fetched`
+- `test_fetch_refuses_hosts_outside_the_catalog`
+- `test_new_teams_have_a_prove_role_and_old_teams_fall_back_to_hard`
+- `test_lean_spec_pins_and_delegate_records_the_hash_for_prove`
+- `test_prove_task_goes_through_checks_pass_and_fail_with_lean_output_for_the_worker`
+- `test_leader_lean_check_tool_text_mode_and_file_mode_detect_a_rewritten_spec`
+- `test_run_checks_tool_handles_lean_dicts_and_dedupes_plan_checks`
+- `test_real_lean_accepts_a_correct_proof_with_standard_axioms`
+- `test_real_lean_rejects_cheats_by_word_scan`
+- `test_real_lean_catches_cheats_at_the_kernel_level_even_if_the_scan_is_bypassed` — 禁止の語の検査が万一すり抜けられても、公理の検査（#print axioms）と Lean 自身が止める（二重の守り）。
+- `test_real_lean_rejects_a_weaker_theorem_wrong_proofs_and_missing_names`
+- `test_real_lean_spec_rewrite_is_rejected_by_the_pinned_hash`
+- `test_real_lean_times_out_and_leaves_no_container`
+- `test_real_lean_rejects_hijacking_the_statement_with_notation` — 証明のファイルが notation で仕様の名前を別の命題（True）に差し替えても通さない（12/10 Opus のレビューで見つけた穴）。
+- `test_real_lean_hijack_is_rejected_by_the_meta_check_even_if_the_scan_is_bypassed` — 二重の守りの 2 枚目: 語の検査を外しても、名前を文字列から引く照合が型の違い（True ≠ 仕様）で落とす。
+- `test_real_lean_other_resolution_attacks_are_rejected_when_the_theorem_is_not_the_spec`
+- `test_real_lean_open_in_and_reducible_helpers_still_allow_a_genuine_proof` — 守りが厳しすぎて正しい証明まで落とさないこと（open ... in・namespace・補題の定義は使える）。
 
 ### backend/tests/test_live_stats.py
 
@@ -8688,7 +8736,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 643・試験 5461・目的の未記入 2（ラベル無しの従来の説明 187・対象を書いていない 417）
+- 試験ファイル 644・試験 5504・目的の未記入 2（ラベル無しの従来の説明 187・対象を書いていない 418）
 - 対象が消えた試験（統廃合の候補）: 35 件
 
   - `backend/tests/test_commander_team_defaults.py`: `api:PUT /commander/settings/team-default-values`（api の一覧に無い（消えた・改名した））
@@ -8751,7 +8799,7 @@
 | `memory` | 0 | 0 |
 | `models` | 15 | 100 |
 | `news` | 1 | 31 |
-| `nexarch` | 5 | 42 |
+| `nexarch` | 5 | 43 |
 | `opencode` | 3 | 29 |
 | `patents` | 0 | 10 |
 | `platform-core` | 1 | 1 |

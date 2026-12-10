@@ -161,6 +161,18 @@ def _workdir_for(sid: str) -> Path | None:
         return None
 
 
+def _is_lean(entry: object) -> bool:
+    return isinstance(entry, dict) and entry.get("kind") == "lean"
+
+
+def _run_lean(entry: dict, base: Path) -> dict:
+    """Lean の形式検証の確認（検証の段）。合否は Lean の終了コードと公理・禁止の語の検査だけ（LLM なし）。
+    終了コード 127（Lean 未導入・パスの誤り）は classify_failure が「確認の誤り」にしてリーダーへ渡す。"""
+    from app.commander import lean_check
+
+    return lean_check.run_entry(entry, base)
+
+
 def _resolve_check(entry: object, base: Path) -> tuple[str, Path | None]:
     """1 つの確認のコマンドと実行場所。{command, cwd} の cwd は実行場所（base）の中の相対パスとして
     realpath で検証する（brief E・リンクで外へ出られない・外なら None）。"""
@@ -204,6 +216,11 @@ def run_checks(team_id: str, task_id: int) -> dict:
     else:
         rows: list[dict] = []
         for entry in commands:
+            if _is_lean(entry):
+                rows.append(_run_lean(entry, cwd))
+                if rows[-1]["exit_code"] != 0:
+                    break
+                continue
             command, where = _resolve_check(entry, cwd)
             if where is None:
                 rows.append({"cmd": command, "cwd": str((entry or {}).get("cwd") or "") if isinstance(entry, dict) else "",
@@ -231,6 +248,11 @@ def run_commands(cwd: str, commands: list) -> dict:
         return {"status": "error", "ran_at": teams._now(), "results": [], "message": "実行できませんでした（作業フォルダが分からない・許可の外）"}
     rows: list[dict] = []
     for entry in commands:
+        if _is_lean(entry):
+            rows.append(_run_lean(entry, path))
+            if rows[-1]["exit_code"] != 0:
+                break
+            continue
         command, where = _resolve_check(entry, path)
         if where is None:
             rows.append({"cmd": command, "exit_code": 127, "seconds": 0.0,

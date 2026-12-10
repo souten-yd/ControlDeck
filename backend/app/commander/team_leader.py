@@ -73,6 +73,15 @@ PROMPT = """あなたは Nexarch のチームリーダーです。利用者の�
 - implement: ふつうの実装・試験を書く（worktree とブランチで書く）
 - review: 評価・レビュー（強い担い手。読むだけ）
 - hard: 難しい設計・判断の要る不具合だけ（自分でやるより hard へ）
+- prove: Lean 4 の証明を書く検証の段（下の【検証の段】。worktree で書く・仕様は書き換えられない）
+
+【検証の段（Lean 4）】合否を LLM でなく Lean の照合器が決める段です。**小さく大事な純粋な判断の関数**（状態機械・電源断からの復帰・
+消してよい物の判定・境界の計算など、入力から出力だけが決まるもの）に限って使い、普通のコード全般には使いません（仕様の証明は難しく、成功率はまだ低い）。
+手順: ①仕様（定理の主張）を **自分で** `def foo_spec : Prop := ∀ …` の形で書き、lean_spec で固定する（担い手が主張を書き換えたら不合格）。
+②delegate(tier=prove, checks=[{"kind":"lean","spec":"Spec.lean","proof":"Proof.lean","theorems":["foo"]}]) で証明を書かせる
+（証明は `import Spec` して `theorem foo : foo_spec := …`。Lean の誤りの出力は担い手へ自動で返って直させる）。③lean_check で自分でも流せる。
+sorry・admit・axiom・native_decide・マクロ・#eval・Mathlib の import は不合格。**模型と本物は突き合わせの試験でつなぐ**: C++ などの本物のコードと
+Lean の模型は、implement に「同じ入力で同じ結果」を確かめる試験（模型の出力を固定した入力の表）を書かせてつなぐ（Lean の証明は模型についての保証）。
 
 【読むだけの段に書く仕事を振らない】explore・review は読むだけです（ファイルを作る・保存する・コミットする仕事は振らない）。
 作る・保存する・コミットが要る仕事は implement（か hard）へ振ります。

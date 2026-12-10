@@ -407,13 +407,18 @@ export interface TaskReport { summary: string; changed_files: string[]; tests: s
 
 /** 確認のコマンド。cwd は作業場所の中の相対パス（省略なら作業場所の直下）。 */
 export interface TaskCheck { command: string; cwd?: string }
-export type CheckSpec = string | TaskCheck;
-/** 確認のコマンドの本文（画面・実行結果の照合に使う）。 */
-export const checkCommand = (c: CheckSpec): string => (typeof c === "string" ? c : c.command);
+/** Lean の形式検証（検証の段）。仕様の sha256 は仕事を振るときに固定される。 */
+export interface LeanCheck { kind: "lean"; spec: string; proof: string; theorems: { theorem: string; statement: string }[]; spec_sha256?: string }
+export type CheckSpec = string | TaskCheck | LeanCheck;
+/** 確認のコマンドの本文（画面・実行結果の照合に使う。Lean は backend の lean_check.label と同じ文字列）。 */
+export const checkCommand = (c: CheckSpec): string =>
+  typeof c === "string" ? c
+    : "kind" in c ? `lean_check ${c.proof}（仕様 ${c.spec}・定理 ${c.theorems.map((t) => t.theorem).join(", ")}）`
+    : c.command;
 /** 確認のコマンドの表示（作業フォルダがあれば添える）。 */
 export const checkText = (c: CheckSpec): string => {
   const command = checkCommand(c);
-  return typeof c === "string" || !c.cwd ? command : `${command}（${c.cwd}）`;
+  return typeof c === "string" || "kind" in c || !c.cwd ? command : `${command}（${c.cwd}）`;
 };
 
 export interface CheckRow { cmd: string; exit_code: number; seconds: number; tail: string }
@@ -487,9 +492,9 @@ export interface TeamTask {
   handed_off_to?: number[];
 }
 
-export type LeaderTier = "explore" | "implement" | "review" | "hard";
+export type LeaderTier = "explore" | "implement" | "review" | "hard" | "prove";
 export interface PlanItem {
-  id: string; title: string; tier: LeaderTier; depends_on: string[]; files: string[]; checks: string[];
+  id: string; title: string; tier: LeaderTier; depends_on: string[]; files: string[]; checks: CheckSpec[];
   status: "planned" | "delegated" | "done" | "integrated"; task_id: number | null; removed?: boolean;
 }
 export interface TimelineRow { at: number; kind: string; text: string }
