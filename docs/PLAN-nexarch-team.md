@@ -298,13 +298,21 @@ LLM が書いた証明は Lean が機械的に照合するので、「通った�
 
 **ずるの防ぎ方（合否は Lean の終了コードと次の検査だけ。LLM を入れない）**:
 1. 仕様は固定: 仕様のファイルの sha256 を checks に記録し、違えば不合格（証明のファイルだけ書き換えてよい）。未固定なら「実行できず」（確認の誤り扱い）。
-2. 公理: 各定理の `#print axioms` が propext・Classical.choice・Quot.sound だけ。sorry（sorryAx）・native_decide（ofReduceBool）・追加の axiom は不合格。
+2. 公理（`Lean.collectAxioms`）が propext・Classical.choice・Quot.sound だけ。sorry（sorryAx）・native_decide（ofReduceBool）・追加の axiom は不合格。
 3. 禁止の語（コメント・文字列の中も数える）: sorry・admit・axiom・native_decide・implemented_by・extern・unsafe・opaque・macro/syntax/elab 系・
    `#eval`・IO・include_str・skipKernelTC など。マクロで `#print axioms` を差し替える・コンパイル時に任意の処理を走らせる・カーネルの検査を飛ばす道を塞ぐ。
    語の検査をすり抜けても 2 が止める（試験で検査を外して確かめている）。
 4. import は Init・Std と仕様のモジュールだけ（Mathlib・Lean は不可）。
 5. 型の照合: `example : <仕様の命題> := <定理>`。仕様より弱い主張・別の定理は型が合わず不合格。
-6. パスは作業フォルダの中の `.lean` だけ（realpath・リンク不可・300KB まで）。
+6. **記法の乗っ取り**（2026-12-10 Opus のレビューで本物の Lean で再現）: 証明のファイルが `notation "foo_spec" => True` で仕様の名前を別の命題に読み替え、
+   `theorem foo : True := trivial` で通してしまう穴があった。二重に塞ぐ。(a) 記法・名前の解決を変える命令（notation・infix 系・prefix・postfix・binop%・
+   unop%・leftact%・rightact%・binder_predicate・notation3・unif_hint・export。local/scoped 付きも）を禁止語に足し、証明のファイルでは instance・attribute・
+   deriving も禁止（照合の型クラスの解決を上書きさせない。仕様のファイルでは許す）。namespace・open ... in は同じファイルの中の見え方だけで害がない。
+   (b) 照合（CdCheck.lean）を構文に頼らない形にした: `run_meta` で名前を**文字列から**（`String.toName`）作り、環境から定理（`thmInfo`）と仕様（Prop）の定数を引き、
+   定理の型が仕様の定数と defeq でなければ throwError。公理も `Lean.collectAxioms` で集める（`#print axioms` の構文を使わない）。完全な名前だけで書き open しない。
+   試験: notation・infix・hygiene 無効の 3 つの乗っ取り（語の検査を外しても型の照合で落ちる）、仕様と同名の定数を別 namespace に作る・`open ... in`・
+   `@[reducible]`・def で書く・別の補題を証明する攻撃は全て不合格、正しい補題つきの証明（namespace + `open ... in`）は合格。
+7. パスは作業フォルダの中の `.lean` だけ（realpath・リンク不可・300KB まで）。
 
 **使いどころ**: 小さく大事な純粋な判断の関数（状態機械・電源断からの復帰・消してよい物の判定・境界の計算）だけ。普通のコード全般には義務付けない
 （研究の測定でも仕様の証明の成功率はまだ低い。Verina で約 3.6%）。

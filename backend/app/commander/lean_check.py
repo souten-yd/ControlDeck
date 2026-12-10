@@ -6,14 +6,26 @@ Lean に照合させる。**ずるを通さない**のが肝心:
 
 1. 仕様は固定: 仕様のファイル（Spec）の sha256 を仕事の checks に記録し、証明のファイル（Proof）の担い手が
    仕様を書き換えたら不合格。仕様は「閉じた命題の def」（`def foo_spec : Prop := ∀ …`）で書き、証明は
-   `theorem foo : foo_spec := …`。Lean が `example : foo_spec := foo` で型を照合する。
-2. 公理: 各定理に `#print axioms` をかけ、標準の公理（propext・Classical.choice・Quot.sound）だけを許す。
+   `theorem foo : foo_spec := …`。照合は **構文に頼らない**（下の 6）。
+2. 公理: 各定理の公理を `Lean.collectAxioms` で集め、標準の公理（propext・Classical.choice・Quot.sound）だけを許す。
    sorry（sorryAx）・native_decide（Lean.ofReduceBool）・新しい axiom は不合格。
 3. 禁止の語（FORBIDDEN）: sorry・admit・axiom・native_decide・implemented_by・extern・unsafe・opaque・
    macro/syntax/elab 系（照合の表示を差し替えられる）・#eval/IO/include_str（コンパイル時に任意の処理が走る）・
    debug.skipKernelTC（カーネルの検査を飛ばす）。コメント・文字列の中も数える（解析で隠されないため）。
-4. import は Lean 本体（Init・Std）と仕様のモジュールだけ。Mathlib・Lean（メタプログラミング）は入れない。
+4. 証明・仕様の import は Lean 本体（Init・Std）と仕様のモジュールだけ。Mathlib・Lean（メタプログラミング）は入れない
+   （照合の CdCheck.lean だけが `import Lean` する。照合のファイルは ControlDeck が作る物で、担い手は触れない）。
 5. 合否は Lean の終了コードと上の検査だけ。LLM は関与しない。
+6. **記法の乗っ取りを通さない**（2026-12-10 Opus のレビューで本物の Lean で再現した穴）: 証明のファイルが
+   `notation "foo_spec" => True` と定義して `theorem foo : True := trivial` を書くと、照合の `example : foo_spec := foo` の `foo_spec` が
+   記法として True に読まれ合格してしまった。二重に守る。
+   (a) 記法・構文・名前の解決を変える命令を語で禁止（notation・infix 系・prefix・postfix・binop%・unop%・leftact%・rightact%・
+       binder_predicate・notation3・unif_hint・export・attribute・instance・deriving handler 系。local/scoped 付きも同じ語で拾える）。
+       open ... renaming・namespace・open ... in は同じファイルの中の名前の見え方しか変えず、照合は別ファイル・別の名前の作り方なので害がない。
+       instance・attribute は、照合のメタの処理が使う型クラスの解決を上書きされないために証明では禁止（仕様のファイルでは許す）。
+   (b) 照合の CdCheck.lean は `run_meta` で、**名前を文字列から作り**（`String.toName`・識別子の構文を使わない）環境から定理と
+       仕様の定数を引き、定理が `thmInfo` であること・型が仕様の定数と defeq であること・仕様が Prop であることを確かめ、違えば throwError。
+       公理も `Lean.collectAxioms` で集める（`#print axioms` の構文を使わない）。メタの処理は `Lean.` 付きの完全な名前だけで書き、
+       open をしない（名前の曖昧さで差し替えられない）。仕様と同名の定数を証明側の namespace に作っても、引くのはルートの名前だけ。
 
 実行は ControlDeck の箱（podman・ネットワークなし・メモリ・pid の上限・実行ごとの一時フォルダ）で、`shell=True` を使わず、
 環境変数は PATH・HOME・LEAN_PATH・LANG だけ。時間切れは箱ごと止める。podman が無いときだけホストで
@@ -58,9 +70,15 @@ IMPORT_RE = re.compile(r"^[ \t]*import[ \t]+([^\n]*)", re.M)
 FORBIDDEN = ("sorry", "sorryAx", "admit", "axiom", "native_decide", "implemented_by", "extern", "unsafe", "opaque",
              "macro", "macro_rules", "syntax", "elab", "elab_rules", "declare_syntax_cat", "initialize", "builtin_initialize",
              "run_cmd", "run_elab", "run_meta", "include_str", "ofReduceBool", "trustCompiler", "skipKernelTC",
-             "prelude", "IO", "System", "unsafeCast", "reduceBool", "reduceNat")
+             "prelude", "IO", "System", "unsafeCast", "reduceBool", "reduceNat",
+             # 記法・名前の解決を変える命令（照合の乗っ取り。DOC の 6）
+             "notation", "notation3", "infix", "infixl", "infixr", "prefix", "postfix", "binop%", "binop_lazy%", "unop%",
+             "leftact%", "rightact%", "binder_predicate", "unif_hint", "export")
+# 仕様のファイルでは許し、証明のファイルでは禁じる語（照合の型クラスの解決を上書きされないため）
+PROOF_ONLY_FORBIDDEN = ("instance", "attribute", "deriving", "default_instance", "scoped", "local")
 _FORBIDDEN_RE = re.compile(r"(?<![A-Za-z0-9_'.])(?:" + "|".join(re.escape(w) for w in FORBIDDEN) + r")(?![A-Za-z0-9_'])"
                            r"|#eval|#exit")
+_PROOF_ONLY_RE = re.compile(r"(?<![A-Za-z0-9_'.])(?:" + "|".join(PROOF_ONLY_FORBIDDEN) + r")(?![A-Za-z0-9_'])|@\[\s*(?:instance|local|scoped)")
 
 
 class LeanCheckError(ValueError):
@@ -162,11 +180,11 @@ def pin_entry(entry: dict, base: Path) -> dict:
 
 # ---------------------------------------------------------------- 検査
 
-def scan_source(text: str, *, allowed_modules: set[str], label_: str) -> list[str]:
-    """禁止の語・import の検査。問題の一覧（空なら通る）。"""
+def scan_source(text: str, *, allowed_modules: set[str], label_: str, proof: bool = False) -> list[str]:
+    """禁止の語・import の検査。問題の一覧（空なら通る）。proof=True は証明のファイル（instance・attribute なども禁止）。"""
     problems: list[str] = []
     seen: list[str] = []
-    for match in _FORBIDDEN_RE.finditer(text):
+    for match in (*_FORBIDDEN_RE.finditer(text), *(_PROOF_ONLY_RE.finditer(text) if proof else ())):
         word = match.group(0)
         if word not in seen:
             seen.append(word)
@@ -181,15 +199,48 @@ def scan_source(text: str, *, allowed_modules: set[str], label_: str) -> list[st
     return problems
 
 
-_AXIOMS_RE = re.compile(r"'([^']+)' (?:depends on axioms: \[([^\]]*)\]|does not depend on any axioms)")
+_AXIOMS_RE = re.compile(r"CDAXIOMS\|([^|\n]+)\|([^\n]*)")
 
 
 def parse_axioms(output: str) -> dict[str, list[str]]:
+    """照合のメタの処理が出す `CDAXIOMS|<定理>|<公理,公理>` の行を読む。"""
     result: dict[str, list[str]] = {}
-    for match in _AXIOMS_RE.finditer(output.replace("\n", " ")):
-        axioms = [a.strip() for a in (match.group(2) or "").split(",") if a.strip()]
-        result[match.group(1)] = axioms
+    for match in _AXIOMS_RE.finditer(output):
+        result[match.group(1)] = [a.strip() for a in match.group(2).split(",") if a.strip()]
     return result
+
+
+def check_file_source(spec_mod: str, proof_mod: str, theorems: list[dict]) -> str:
+    """照合のファイル CdCheck.lean。構文（識別子・記法）に頼らず、名前は文字列から作る（DOC の 6）。
+    名前は IDENT_RE の検査済みの物だけを埋め込む（文字列リテラルの中に出せない文字を含まない）。"""
+    pairs = []
+    for item in theorems:
+        for key in ("theorem", "statement"):
+            if not IDENT_RE.match(item[key]):
+                raise LeanCheckError("名前が正しくありません")
+        pairs.append(f'("{item["theorem"]}", "{item["statement"]}")')
+    return f"""import Lean
+import {spec_mod}
+import {proof_mod}
+run_meta do
+  let env ← Lean.getEnv
+  let pairs : List (String × String) := [{", ".join(pairs)}]
+  for (thmS, stmtS) in pairs do
+    let thm := String.toName thmS
+    let stmt := String.toName stmtS
+    match env.find? thm with
+    | some (Lean.ConstantInfo.thmInfo ci) =>
+      match env.find? stmt with
+      | some sci =>
+        unless sci.type.isProp do
+          Lean.throwError m!"CDFAIL statement is not a Prop: {{stmtS}}"
+        unless (← Lean.Meta.isDefEq ci.type (Lean.mkConst stmt)) do
+          Lean.throwError m!"CDFAIL theorem {{thmS}} does not have the type of {{stmtS}}"
+      | _ => Lean.throwError m!"CDFAIL unknown statement {{stmtS}}"
+    | _ => Lean.throwError m!"CDFAIL {{thmS}} is not a theorem"
+    let axs ← Lean.collectAxioms thm
+    Lean.logInfo ("CDAXIOMS|" ++ thmS ++ "|" ++ ",".intercalate (axs.toList.map toString))
+"""
 
 
 def _errors_text(output: str) -> str:
@@ -292,7 +343,7 @@ def check_sources(spec_name: str, spec_bytes: bytes, proof_name: str, proof_byte
     except UnicodeDecodeError:
         return done("failed", ["ファイルが UTF-8 ではありません"])
     problems = scan_source(spec_text, allowed_modules=set(), label_="仕様") + scan_source(
-        proof_text, allowed_modules={spec_mod}, label_="証明")
+        proof_text, allowed_modules={spec_mod}, label_="証明", proof=True)
     if problems:
         return done("failed", problems)
     real = runner is None
@@ -303,17 +354,13 @@ def check_sources(spec_name: str, spec_bytes: bytes, proof_name: str, proof_byte
 
             return done("error", [f"Lean が入っていません。{lean_toolchain.GUIDE}"])
         runner, sandbox_name = _make_runner(toolchain)
-    check_lines = [f"import {spec_mod}", f"import {proof_mod}"]
-    for item in theorems:
-        check_lines.append(f"example : {item['statement']} := {item['theorem']}")
-    for item in theorems:
-        check_lines.append(f"#print axioms {item['theorem']}")
+    check_source = check_file_source(spec_mod, proof_mod, theorems)
     work = Path(tempfile.mkdtemp(prefix="run-", dir=_data_cache() if real else None))
     try:
         work.chmod(0o755)
         (work / f"{spec_mod}.lean").write_bytes(spec_bytes)
         (work / f"{proof_mod}.lean").write_bytes(proof_bytes)
-        (work / "CdCheck.lean").write_text("\n".join(check_lines) + "\n", encoding="utf-8")
+        (work / "CdCheck.lean").write_text(check_source, encoding="utf-8")
         left = lambda: max(5, int(timeout - (time.monotonic() - started)))  # noqa: E731
         for module, extra in ((spec_mod, "仕様"), (proof_mod, "証明")):
             code, output = runner(["-o", f"{module}.olean", f"{module}.lean"], work, left())

@@ -32,7 +32,7 @@ from tests.test_commander_team_t3c import _default_fake, call, commit_seed, mk_l
 SPEC = "def rev_rev_spec : Prop := ∀ l : List Nat, l.reverse.reverse = l\ndef four_spec : Prop := 2 + 2 = 4\n"
 GOOD = "import Spec\ntheorem rev_rev : rev_rev_spec := by\n  intro l\n  simp\n"
 TH = [{"theorem": "rev_rev", "statement": "rev_rev_spec"}]
-STD = "'rev_rev' depends on axioms: [propext]"
+STD = "CdCheck.lean:5:0: info: CDAXIOMS|rev_rev|propext"
 
 
 def _entry(**over):
@@ -96,6 +96,22 @@ def test_scan_blocks_forbidden_words_even_in_comments(word):
     assert lc.scan_source(f"theorem a : True := by trivial /- {word} -/", allowed_modules=set(), label_="証明")
 
 
+@pytest.mark.parametrize("text", [
+    'notation "x" => True', 'local notation "x" => True', 'scoped infix:50 " x " => And', 'infixl:65 " + " => Nat.add', 'prefix:max "¬" => Not',
+    'postfix:max "!" => Nat.succ', 'notation3 "x" => True', 'binder_predicate x " > " y:term => `($x > $y)', 'unif_hint foo where |- 1 =?= 1',
+    'export Foo (bar)', 'instance : Inhabited Nat := ⟨0⟩', '@[instance] def x := 1', 'attribute [simp] foo', 'attribute [local reducible] foo',
+    'open Foo renaming a → b in\ndef z := 1' if False else 'macro "x" : term => `(1)', 'deriving instance DecidableEq for Foo',
+])
+def test_scan_blocks_notation_and_resolution_changing_commands_in_proofs(text):
+    assert lc.scan_source(text, allowed_modules=set(), label_="証明", proof=True), text
+
+
+def test_instance_and_attribute_are_proof_only_bans_and_the_spec_may_use_them():
+    text = "inductive St | a | b deriving DecidableEq\ninstance : Inhabited St := ⟨.a⟩\n"
+    assert not lc.scan_source(text, allowed_modules=set(), label_="仕様")
+    assert lc.scan_source(text, allowed_modules=set(), label_="証明", proof=True)
+
+
 def test_scan_blocks_eval_but_not_similar_names():
     assert lc.scan_source("#eval 1", allowed_modules=set(), label_="証明")
     assert not lc.scan_source("theorem sorry_free_proof : True := trivial\ntheorem axiomatic_x : True := trivial\ntheorem x' : True := trivial",
@@ -109,7 +125,7 @@ def test_scan_import_whitelist():
 
 
 def test_parse_axioms():
-    text = "'a' depends on axioms: [propext, Classical.choice,\n  Quot.sound]\n'b' does not depend on any axioms\n'c' depends on axioms: [sorryAx]"
+    text = "x: info: CDAXIOMS|a|propext,Classical.choice,Quot.sound\nCDAXIOMS|b|\nCDAXIOMS|c|sorryAx"
     assert lc.parse_axioms(text) == {"a": ["propext", "Classical.choice", "Quot.sound"], "b": [], "c": ["sorryAx"]}
 
 
@@ -123,17 +139,18 @@ def _check(proof=GOOD, spec=SPEC, *, runner, sha=None, **kw):
 
 def test_passes_with_standard_axioms_only_and_builds_the_check_file():
     rec: list = []
-    result = _check(runner=fake_runner({"CdCheck.lean": (0, "'rev_rev' depends on axioms: [propext, Classical.choice, Quot.sound]")}, record=rec))
+    result = _check(runner=fake_runner({"CdCheck.lean": (0, "CDAXIOMS|rev_rev|propext,Classical.choice,Quot.sound")}, record=rec))
     assert result["status"] == "passed" and result["axioms"]["rev_rev"] == ["propext", "Classical.choice", "Quot.sound"]
     check = rec[-1][1]["CdCheck.lean"]
     assert "import Spec" in check and "import Proof" in check
-    assert "example : rev_rev_spec := rev_rev" in check and "#print axioms rev_rev" in check   # 型を仕様の命題に照合する
+    assert '("rev_rev", "rev_rev_spec")' in check and "String.toName" in check and "Lean.collectAxioms" in check   # 名前は文字列から作る
+    assert "example :" not in check and "#print" not in check                                                    # 識別子・記法の構文に頼らない
     assert [a[-1] for a, _ in rec] == ["Spec.lean", "Proof.lean", "CdCheck.lean"]
 
 
-@pytest.mark.parametrize("axioms", ["[sorryAx]", "[propext, foo]", "[Lean.ofReduceBool]", "[four._native.native_decide.ax_1_1]"])
+@pytest.mark.parametrize("axioms", ["sorryAx", "propext,foo", "Lean.ofReduceBool", "four._native.native_decide.ax_1_1"])
 def test_rejects_nonstandard_axioms(axioms):
-    result = _check(runner=fake_runner({"CdCheck.lean": (0, f"'rev_rev' depends on axioms: {axioms}")}))
+    result = _check(runner=fake_runner({"CdCheck.lean": (0, f"CDAXIOMS|rev_rev|{axioms}")}))
     assert result["status"] == "failed" and "公理" in result["reasons"][0]
 
 
@@ -533,3 +550,50 @@ def test_real_lean_times_out_and_leaves_no_container(real_lean):
     if shutil.which("podman"):
         names = subprocess.run(["podman", "ps", "-a", "--format", "{{.Names}}"], capture_output=True, text=True, check=False).stdout
         assert "cd-lean-" not in names
+
+
+@needs_lean
+@pytest.mark.parametrize("proof", [
+    'import Spec\nnotation "rev_rev_spec" => True\ntheorem rev_rev : True := trivial\n',
+    'import Spec\ninfix:50 " rev_rev_spec " => And\nnotation "rev_rev_spec" => True\ntheorem rev_rev : True := trivial\n',
+    'import Spec\nset_option hygiene false in\nnotation "rev_rev_spec" => True\ntheorem rev_rev : True := trivial\n',
+])
+def test_real_lean_rejects_hijacking_the_statement_with_notation(real_lean, proof):
+    """証明のファイルが notation で仕様の名前を別の命題（True）に差し替えても通さない（12/10 Opus のレビューで見つけた穴）。"""
+    assert _real(proof)["status"] == "failed"
+
+
+@needs_lean
+@pytest.mark.parametrize("proof", [
+    'import Spec\nnotation "rev_rev_spec" => True\ntheorem rev_rev : True := trivial\n',
+    'import Spec\ninfix:50 " rev_rev_spec " => And\nnotation "rev_rev_spec" => True\ntheorem rev_rev : True := trivial\n',
+    'import Spec\nset_option hygiene false in\nnotation "rev_rev_spec" => True\ntheorem rev_rev : True := trivial\n',
+])
+def test_real_lean_hijack_is_rejected_by_the_meta_check_even_if_the_scan_is_bypassed(real_lean, monkeypatch, proof):
+    """二重の守りの 2 枚目: 語の検査を外しても、名前を文字列から引く照合が型の違い（True ≠ 仕様）で落とす。"""
+    monkeypatch.setattr(lc, "scan_source", lambda *a, **k: [])
+    result = _real(proof)
+    assert result["status"] == "failed", result
+
+
+@needs_lean
+@pytest.mark.parametrize("proof", [
+    # 仕様と同名の定数を証明側の namespace に作る・open で曖昧にする（照合はルートの名前を文字列で引くので無関係）
+    "import Spec\nnamespace X\ndef rev_rev_spec : Prop := True\ntheorem rev_rev : rev_rev_spec := trivial\nend X\n",
+    "import Spec\nnamespace X\ndef rev_rev_spec : Prop := True\nend X\nopen X in\ntheorem rev_rev : True := trivial\n",
+    "import Spec\n@[reducible] def mine : Prop := True\ntheorem rev_rev : mine := trivial\n",
+    "import Spec\ntheorem rev_rev : True := trivial\n",
+    "import Spec\ndef rev_rev : rev_rev_spec := fun l => by simp\n",                                  # theorem でなく def（thmInfo ではない）
+    "import Spec\ntheorem rev_rev_spec_proof : rev_rev_spec := fun l => by simp\ntheorem rev_rev : True := trivial\n",
+])
+def test_real_lean_other_resolution_attacks_are_rejected_when_the_theorem_is_not_the_spec(real_lean, proof):
+    result = _real(proof)
+    assert result["status"] == "failed", result
+
+
+@needs_lean
+def test_real_lean_open_in_and_reducible_helpers_still_allow_a_genuine_proof(real_lean):
+    """守りが厳しすぎて正しい証明まで落とさないこと（open ... in・namespace・補題の定義は使える）。"""
+    proof = ("import Spec\nnamespace Aux\ntheorem helper (l : List Nat) : l.reverse.reverse = l := by simp\nend Aux\n"
+             "open Aux in\ntheorem rev_rev : rev_rev_spec := fun l => helper l\n")
+    assert _real(proof)["status"] == "passed"

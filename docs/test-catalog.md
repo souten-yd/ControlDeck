@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 437 ファイル、4962 テスト（目的の未記入 7 ファイル）
+- backend: 437 ファイル、4968 テスト（目的の未記入 7 ファイル）
 - E2E: 207 spec、536 テスト
 
 ## backend（backend/tests）
@@ -3229,6 +3229,8 @@
 - `test_teams_clean_checks_keeps_lean_dicts_next_to_command_strings`
 - `test_leader_clean_checks_drops_bad_lean_entries_and_keeps_good_ones`
 - `test_scan_blocks_forbidden_words_even_in_comments`
+- `test_scan_blocks_notation_and_resolution_changing_commands_in_proofs`
+- `test_instance_and_attribute_are_proof_only_bans_and_the_spec_may_use_them`
 - `test_scan_blocks_eval_but_not_similar_names`
 - `test_scan_import_whitelist`
 - `test_parse_axioms`
@@ -3261,6 +3263,10 @@
 - `test_real_lean_rejects_a_weaker_theorem_wrong_proofs_and_missing_names`
 - `test_real_lean_spec_rewrite_is_rejected_by_the_pinned_hash`
 - `test_real_lean_times_out_and_leaves_no_container`
+- `test_real_lean_rejects_hijacking_the_statement_with_notation` — 証明のファイルが notation で仕様の名前を別の命題（True）に差し替えても通さない（12/10 Opus のレビューで見つけた穴）。
+- `test_real_lean_hijack_is_rejected_by_the_meta_check_even_if_the_scan_is_bypassed` — 二重の守りの 2 枚目: 語の検査を外しても、名前を文字列から引く照合が型の違い（True ≠ 仕様）で落とす。
+- `test_real_lean_other_resolution_attacks_are_rejected_when_the_theorem_is_not_the_spec`
+- `test_real_lean_open_in_and_reducible_helpers_still_allow_a_genuine_proof` — 守りが厳しすぎて正しい証明まで落とさないこと（open ... in・namespace・補題の定義は使える）。
 
 ### backend/tests/test_live_stats.py
 
@@ -8730,7 +8736,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 644・試験 5498・目的の未記入 2（ラベル無しの従来の説明 187・対象を書いていない 418）
+- 試験ファイル 644・試験 5504・目的の未記入 2（ラベル無しの従来の説明 187・対象を書いていない 418）
 - 対象が消えた試験（統廃合の候補）: 35 件
 
   - `backend/tests/test_commander_team_defaults.py`: `api:PUT /commander/settings/team-default-values`（api の一覧に無い（消えた・改名した））
