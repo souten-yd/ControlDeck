@@ -48,7 +48,7 @@ PLAN_SCHEMA = {
         "evaluation_criteria": {"type": "array", "maxItems": 8, "items": {"type": "string", "maxLength": 300}},
         "source_types": {
             "type": "array", "minItems": 1, "maxItems": 6, "uniqueItems": True,
-            "items": {"type": "string", "enum": ["web", "academic", "github", "patent", "market", "direct", "rag", "local_code"]},
+            "items": {"type": "string", "enum": ["web", "academic", "github", "patent", "market", "direct", "rag", "local_code", "knowledge"]},
         },
     },
 }
@@ -109,7 +109,7 @@ async def _make_plan(query: str, complete: Complete, preview: str = "", search_m
         "複雑な依頼を深く調査する計画を作ってください。単なる言い換えではなく、事実、仕組み、比較、"
         "限界・反証、実装や構造、統合可能性を検証できる問いへ分解します。GitHub URLやコード調査を含む場合は、"
         "repository構造、関数・変数、依存関係、テスト、CI、統合点も対象にします。"
-        "source_typesは必要に応じweb/academic/github/patent/market/direct/rag/local_codeから選びます。"
+        "source_typesは必要に応じweb/academic/github/patent/market/direct/rag/local_code/knowledgeから選びます（knowledgeは手元のナレッジ＝登録した資料・特許・規格・技術の本）。"
         "技術・科学はacademic、発明・競合技術はpatent、企業動向はmarketを積極的に併用します。指定JSONだけを返してください。"
     )
     user = query
@@ -672,7 +672,7 @@ async def run_deep_research(
     else:
         plan = await _make_plan(query, c_search, preview, search_mode)
     if requested_source_types:
-        allowed = {"web", "academic", "github", "patent", "market", "direct", "rag", "local_code"}
+        allowed = {"web", "academic", "github", "patent", "market", "direct", "rag", "local_code", "knowledge"}
         selected_types = [value for value in requested_source_types if value in allowed]
         if selected_types:
             plan.source_types = list(dict.fromkeys(selected_types))[:6]
@@ -772,7 +772,7 @@ async def run_deep_research(
                 tasks.append(safe_search(academic_search, search_query, 4, "academic"))
                 search_calls += 1
         if specialized_search is not None:
-            for source_type in ("patent", "market", "rag", "local_code"):
+            for source_type in ("patent", "market", "rag", "local_code", "knowledge"):
                 if source_type not in plan.source_types:
                     continue
                 for search_query in queries[:2]:

@@ -255,7 +255,10 @@ ROUTES: tuple[Route, ...] = (
     Route("search-unified", "frontend", "knowledge", "api",
           "資料の串刺し検索 GET /api/v1/search（ニュース・特許・規格・論文・一般＋Noesis の物・出来事。q・types・from/to・publisher・assignee・section・source・sort・fields・claims・page）。Knowledge の「探す」の画面はこの API を使う（2026-12-04 に POST /knowledge/find から替えた。1 件ごとの出どころ origin・守る資料の印・Noesis に問うたかの状態 query.noesis を画面に出す）。続きのページは深さを 30 →（page+1）×per_page（上限 300）に深くして探し直し、more で続きの有無を返す（cumulative＝先頭から返す・drop_superseded＝規格の旧版を除く・related＝書誌の関係を 1 段）。古い入口 POST /knowledge/find と MCP の knowledge_search は中で同じエンジンを呼ぶ",
           ("auth", "audit", "confidential"),
-          _o("knowledge/search_router.py", "knowledge/unified_search.py", "knowledge/search_index.py", "knowledge/router.py"), "ui",
+          _o("knowledge/search_router.py", "knowledge/unified_search.py", "knowledge/search_index.py", "knowledge/router.py",
+             "knowledge/search_cli.py", "workflows/research_tools.py", "workflows/chat_router.py"), "ui",
+          "呼び出し元（2026-12-11・技術の体系の波 1）: 画面（search_router）・MCP の knowledge_search・Deep Research の情報源 knowledge（research_tools.knowledge_search → unified_search.search。守りは consumer＝手元の管理モデルかつ秘密の会話の範囲だけ local・それ以外は cloud で、機密・守る資料は結果に入らない）・CLI ./deck.sh knowledge search（knowledge/search_cli.py。HTTP を経ず同じ関数を直接呼ぶ。既定の consumer は cloud）。新しいルートは作らない。"
+          "本文の正規化（2026-12-11）: 索引と問いの両方が textproc.normalize・search_index.fold を通り、旧字体は新字体へ寄る（knowledge/kanjivar.py の字の対応表。語の辞書ではない）。OCR の仮名・漢字の間の空白は索引の側で詰める（textproc.compact_cjk）。"
           "新しい検索の道は作らず既存を束ねる: 手元の store.search（FTS＋bge-m3）・番号の完全一致 documents.find_by_identifier・欄の索引 search_index（別ファイル data/knowledge/search-index.sqlite3・FTS5 trigram・揺らぎは索引と問いで同じ fold・文書の updated が変われば作り直す）・"
           "ニュースの DB の訳 summary_ja・横断 federated（Noesis へ問うかの守り・重複の除き）・reranker（rag._rerank・上位 30 件・使えなければ飛ばす）。種類ごとに引いて RRF・1 ページの 1 種類の上限で偏りを防ぐ。"
           "守る資料（案件・アイデア・未公開の特許・購入した規格・confidential）は手元の結果にだけ出す。上位か範囲に守る資料があれば Noesis へは問わない（federated.noesis_allowed）。Noesis の待ちは 0.4 秒まで（超えたら手元だけを先に返し、届いた分は覚えて次の同じ問いに足す）。"

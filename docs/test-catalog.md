@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 437 ファイル、4968 テスト（目的の未記入 7 ファイル）
+- backend: 438 ファイル、4984 テスト（目的の未記入 7 ファイル）
 - E2E: 207 spec、536 テスト
 
 ## backend（backend/tests）
@@ -507,6 +507,27 @@
 - `test_rule_plan_matches_routing_cases_and_sets_depth` — ルールで決まるべき依頼はルールで正しく決まる（LLM に回してチャットにしない）。
 - `test_frontend_and_backend_share_the_routing_words` — 画面とサーバーが同じ語の表を読む（ずれると判定が食い違う）。
 - `test_llm_plan_can_choose_deep`
+
+### backend/tests/test_atlas_wave1.py
+
+目的: 技術の体系（docs/PLAN-knowledge-atlas.md）の波 1 の試験。 目的: (1) 判定シートの種類 public_domain（保護期間満了は公開・本文あり／許諾・裁定は書誌だけ）が入口と同じ結果になること、 (2) NDL の layouttext が docextract のレイアウトへ変わること（読み順・見出し・CONF・目次）、 (3) 旧字体・OCR の空白の正規化が索引と問いの両方に効き、新字体の問いで旧字体の本文が引けること、 (4) Deep Research の情報源 knowledge と CLI が同じ串刺し検索を呼び、守りの区分（consumer）が効くこと。 評価: 見本（NDL の実データ）で、新字体の問いが旧字体の本文を引け、正規化を外すと引けなくなる。守る資料は cloud の結果に出ず、人（human）には出る。 対象: feature:knowledge, route:search-unified, file:backend/app/knowledge/policy_sheet.py, file:backend/app/knowledge/docextract.py, file:backend/app/knowledge/kanjivar.py, file:backend/app/knowledge/search_cli.py 根拠: 計画 §4.3・§5・§10。見本は tests/fixtures/ndl/（国立国会図書館デジタルコレクション・PDM。1025358 『電気機械変圧器及非同期機』）。
+
+- `test_public_domain_is_public_allowed_with_fulltext`
+- `test_public_domain_bibliography_only_keeps_no_fulltext`
+- `test_public_domain_rows_have_reason_and_basis`
+- `test_admit_decides_store_fulltext_from_the_sheet_for_non_standards`
+- `test_layouttext_title_page_keeps_reading_order_headings_and_toc`
+- `test_layouttext_formula_page_orders_by_order_and_marks_furniture_figures_and_geta`
+- `test_layouttext_pages_are_merged_in_koma_order`
+- `test_layouttext_page_number_is_read_from_imagename`
+- `test_shinjitai_table_is_general_not_a_word_list`
+- `test_geta_counting`
+- `test_index_and_query_go_through_the_same_folding`
+- `test_new_kanji_query_finds_old_kanji_page_and_old_query_too`
+- `test_without_folding_the_new_kanji_query_misses_the_old_kanji_page` — 正規化の前（旧字体のまま索引・問い）の状態: 新字体の問いは当たらない。これが正規化を足した理由。
+- `test_knowledge_search_for_deep_research_hides_protected_from_cloud`
+- `test_deep_research_knows_the_knowledge_source_and_default_consumer_is_cloud`
+- `test_cli_search_one_line_per_hit_and_respects_consumer`
 
 ### backend/tests/test_audit_aggregation.py
 
@@ -8736,7 +8757,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 644・試験 5504・目的の未記入 2（ラベル無しの従来の説明 187・対象を書いていない 418）
+- 試験ファイル 645・試験 5520・目的の未記入 2（ラベル無しの従来の説明 187・対象を書いていない 418）
 - 対象が消えた試験（統廃合の候補）: 35 件
 
   - `backend/tests/test_commander_team_defaults.py`: `api:PUT /commander/settings/team-default-values`（api の一覧に無い（消えた・改名した））
@@ -8793,7 +8814,7 @@
 | `files` | 2 | 6 |
 | `github` | 0 | 1 |
 | `hardware-tuning` | 1 | 5 |
-| `knowledge` | 21 | 58 |
+| `knowledge` | 22 | 58 |
 | `llm-gateway` | 3 | 8 |
 | `logs` | 2 | 0 |
 | `memory` | 0 | 0 |
@@ -8814,7 +8835,7 @@
 | `system` | 4 | 12 |
 | `terminal` | 9 | 10 |
 | `web-egress` | 0 | 10 |
-| `workflows` | 35 | 49 |
+| `workflows` | 35 | 50 |
 
 試験の無い機能: `memory`
 
