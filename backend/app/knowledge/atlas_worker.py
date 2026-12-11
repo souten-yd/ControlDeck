@@ -334,29 +334,39 @@ def _work_chunks(payload: dict) -> list[dict]:
     return out
 
 
-async def _apply_b(pid: str, items: list[dict], version: str) -> int:
-    """B の印（outdated の候補）を Noesis の項目へ付ける。claims の応答に id が無いので、本の概念の札から本文が同じ項目を探す。"""
-    flagged = {it["text"]: it["_b"] for it in items if it.get("_b")}
+async def _apply_b(pid: str, items: list[dict], version: str, ids: dict[int, int] | None = None) -> int:
+    """B の印（outdated の候補）を Noesis の項目へ付ける。ids（項目の番号 → Noesis の項目 id。POST /atlas/claims の応答の ids から作る）があればそれで直接付け、
+    ids の無い項目（古い Noesis は応答に ids が無い）は、本の概念の札から本文が同じ項目を探す。"""
+    ids = ids or {}
+    flagged = {k: it for k, it in enumerate(items) if it.get("_b")}
     if not flagged:
         return 0
-    done = 0
+
+    def mark(cid: int, flag: dict) -> None:
+        hub_link.call("POST", f"/atlas/claims/{cid}/status", json_body={"status": "outdated", "reason": flag["reason"], "decided_by": "rule", "note": flag["note"], "rank": "normal", "version": version})
 
     def run() -> int:
         n = 0
-        concepts = hub_link.call("GET", f"/atlas/books/{pid}/concepts").get("concepts") or []
-        for c in concepts:
-            card = hub_link.call("GET", f"/atlas/concepts/{c['id']}")
-            for cl in card.get("claims") or []:
-                flag = flagged.get(cl.get("text"))
-                if flag and cl.get("status") == "unverified":
-                    hub_link.call("POST", f"/atlas/claims/{cl['id']}/status", json_body={"status": "outdated", "reason": flag["reason"], "decided_by": "rule", "note": flag["note"], "rank": "normal", "version": version})
-                    n += 1
+        rest = {}
+        for k, it in flagged.items():
+            if k in ids:
+                mark(ids[k], it["_b"])
+                n += 1
+            else:
+                rest[it["text"]] = it["_b"]
+        if rest:      # 古い Noesis: id が無いので、本の概念の札から本文が同じ項目を探す
+            for c in hub_link.call("GET", f"/atlas/books/{pid}/concepts").get("concepts") or []:
+                for cl in hub_link.call("GET", f"/atlas/concepts/{c['id']}").get("claims") or []:
+                    flag = rest.get(cl.get("text"))
+                    if flag and cl.get("status") == "unverified":
+                        mark(cl["id"], flag)
+                        n += 1
         return n
     try:
-        done = await asyncio.to_thread(run)
+        return await asyncio.to_thread(run)
     except hub_link.HubError as exc:
         logger.warning("B の印を付けられませんでした: %s", exc.message)
-    return done
+        return 0
 
 
 async def ndl_p3_run(inp: dict, meter: atlas_store.Meter, model: str = "") -> dict:
@@ -376,13 +386,17 @@ async def ndl_p3_run(inp: dict, meter: atlas_store.Meter, model: str = "") -> di
     rows = claim_rows(items, ident, atlas_llm.model_name(model))
     mrows = mention_rows(items, ident)
     rejected = 0
+    ids: dict[int, int] = {}
     with meter.stage("write"):
         for i in range(0, len(rows), CLAIMS_PER_POST):
             res = await _acall("POST", "/atlas/claims", json_body={"version": ver, "claims": rows[i:i + CLAIMS_PER_POST]}, timeout=120)
             rejected += len(res.get("rejected") or [])
+            for e in res.get("ids") or []:
+                if isinstance(e, dict) and isinstance(e.get("index"), int) and isinstance(e.get("id"), int):
+                    ids[i + e["index"]] = e["id"]
         for i in range(0, len(mrows), 400):
             await _acall("POST", "/atlas/mentions", json_body={"shard": "books", "version": ver, "mentions": mrows[i:i + 400]}, timeout=120)
-        marked = await _apply_b(pid, items, ver)
+        marked = await _apply_b(pid, items, ver, ids)
         payload["meta"]["stage"] = "P3"
         payload["meta"]["atlas"] = {**(payload["meta"].get("atlas") or {}), "extract_ver": ver, "claims": len(rows)}
         payload["version"] = ver

@@ -61,6 +61,7 @@ class FakeNoesis:
         self.pages = {9: _page(9, "1025358_0000009.xml"), 20: _page(20, "1025358_0000020.xml")}
         self.year = koma_year
         self.fail_on: str | None = None
+        self.with_ids = False
         monkeypatch.setattr(hub_link, "ready", lambda state=None: True)
         monkeypatch.setattr(hub_link, "load", lambda link_id=None: {"ready": True})
         monkeypatch.setattr(hub_link, "call", self.call)
@@ -96,14 +97,15 @@ class FakeNoesis:
             return {"pid": PID, "verdict": body["verdict"], "updated": True}
         if path == "/atlas/claims":
             doc = self.docs[-1]
-            rejected = []
+            rejected, ids = [], []
             for i, c in enumerate(body["claims"]):
                 text = doc["chunks"][c["chunk_ord"]]["text"]
                 if "".join(c["quote"].split()) not in "".join(text.split()):
                     rejected.append({"index": i, "reason": "quote がチャンクの原文にありません"})
                 else:
                     self.claims.append({**c, "id": 100 + len(self.claims), "status": "unverified"})
-            return {"created": len(body["claims"]) - len(rejected), "updated": 0, "rejected": rejected}
+                    ids.append({"index": i, "id": 100 + len(self.claims) - 1})
+            return {"created": len(body["claims"]) - len(rejected), "updated": 0, "rejected": rejected, **({"ids": ids} if self.with_ids else {})}
         if path == "/atlas/mentions":
             self.mentions += body["mentions"]
             return {"created": len(body["mentions"])}
@@ -309,10 +311,12 @@ def test_p3_job_a_check_b_marks_stage_bump_and_metrics(monkeypatch):
     assert atlas_store.replies(f"ndl:{PID}", "p3")                            # 返事は保存される
 
 
-def test_p3_b_mark_is_posted_as_outdated_by_rule(monkeypatch):
+@pytest.mark.parametrize("with_ids", [False, True])
+def test_p3_b_mark_is_posted_as_outdated_by_rule(monkeypatch, with_ids):
     from app.knowledge import atlas_worker as aw
 
     net = FakeNoesis(monkeypatch, jobs=[_job("atlas.p3", stage="P2")])
+    net.with_ids = with_ids
     llm = FakeLlm(monkeypatch)
 
     def items(user):
@@ -323,6 +327,9 @@ def test_p3_b_mark_is_posted_as_outdated_by_rule(monkeypatch):
     marks = [s for s in net.statuses if s["decided_by"] == "rule"]
     assert marks and marks[0]["status"] == "outdated" and marks[0]["reason"] == "legacy_unit" and "kgf" in marks[0]["note"]
     assert marks[0]["path"].startswith("/atlas/claims/") and marks[0]["version"] == aw.versions()["p3"]
+    looked_up = any(p.startswith("/atlas/concepts/") for _, p, _ in net.calls)
+    assert looked_up is (not with_ids)          # ids があれば概念の札を引かない（古い Noesis だけ探す）
+    assert marks[0]["path"] == f"/atlas/claims/{net.claims[0]['id']}/status"
 
 
 def test_failed_jobs_are_returned_as_failed_and_recorded(monkeypatch):
