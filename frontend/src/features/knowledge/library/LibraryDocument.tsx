@@ -25,6 +25,7 @@ import { CategoryBadge, SectionBadge, StatusBadge, SECTION_NAME } from "./parts"
 import { BookChapters } from "./BookChapters";
 import { JobProgress } from "../JobProgress";
 import { RefreshStages } from "../RefreshStages";
+import { BookDetail, NDL_REF } from "../atlas/BookDetail";
 
 const MarkdownMessage = lazy(() => import("../../workflows/MarkdownMessage"));
 type Meta = Record<string, unknown>;
@@ -97,7 +98,7 @@ export function Handling({ doc }: { doc: Pick<DocumentDetail, "sensitivity" | "a
   return <p data-testid="doc-handling" data-ai-use={doc.ai_use} data-sensitivity={doc.sensitivity} className={`inline-flex min-h-7 items-center rounded-lg border px-2 text-xs font-medium ${tone}`}>{text}</p>;
 }
 
-export function LibraryDocument({ docRef, onBack, onOpen, mode = "page", focus, onClose, detailLink = true }: {
+function LibraryDocumentLocal({ docRef, onBack, onOpen, mode = "page", focus, onClose, detailLink = true }: {
   docRef: string; onBack: () => void; onOpen: (ref: string) => void;
   /** page: 「資料」の中のページ。sheet: シートの中（戻るボタンを出さず、「全画面で開く」を出す） */
   mode?: "page" | "sheet";
@@ -592,4 +593,13 @@ function TableBlock({ docRef, table, index, expert }: { docRef: string; table: D
       </div>
     </details>
   );
+}
+
+/** 資料の詳細の入口。NDL の本（`ndl:<PID>`・`k:books:ndl:<PID>`）は技術の体系の本の詳細（atlas/BookDetail。目次・ページの画像と原文・出典・深く読む）へ、それ以外は従来の詳細へ。
+ *  体系のタブは URL に場所（koma・根拠の印）を持ってそちらを直接開く。ここは出典の小窓・資料のシートから来る入口で、コマは手元の状態で持つ。 */
+export function LibraryDocument(props: Parameters<typeof LibraryDocumentLocal>[0]) {
+  const m = NDL_REF.exec(props.docRef);
+  const [koma, setKoma] = useState<number | null>(null);
+  if (!m) return <LibraryDocumentLocal {...props} />;
+  return <BookDetail pid={m[1]} koma={koma} onKoma={setKoma} onBack={props.onBack} onConcept={() => props.onBack()} />;
 }
