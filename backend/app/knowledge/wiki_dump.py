@@ -380,7 +380,7 @@ ROOTS: dict[str, dict] = {
              "roots": ["数学", "数学の分野", "代数学", "解析学", "幾何学", "数論", "数理論理学", "確率論", "統計学", "離散数学", "微分積分学", "線型代数学", "数値解析", "集合論", "数学の定理"],
              "why": "数学の分野の木。定理・概念の名前が記事の題になる"},
     "electrical_electronics": {"field": "electrical.electrical_electronics", "depth": 2, "focus": True,
-                               "roots": ["電気工学", "電子工学", "電気回路", "電力工学", "電子部品", "半導体", "電気機器", "発電", "送電"],
+                               "roots": ["電気工学", "電子工学", "電気回路", "電力工学", "電子部品", "半導体", "電気機器", "電力機器", "発電機", "発電", "送電"],
                                "why": "電力・回路・機器・電子。旧用語（變壓器・感應電動機）の橋になる"},
     "electromagnetism": {"field": "physics.electromagnetism", "depth": 2, "focus": True, "roots": ["電磁気学", "電磁波", "電気理論"], "why": "電場・磁場・電磁波・電気の理論"},
     "thermal": {"field": "physics.thermal", "depth": 2, "focus": True, "roots": ["熱力学", "伝熱", "熱工学", "熱機関", "内燃機関", "蒸気機関"], "why": "熱力学・伝熱・熱機関"},
@@ -409,7 +409,7 @@ PERSON_PAGE_CAT = re.compile(r"生$|没$|人物|学者|技術者|研究者|発�
 
 
 # 題で分かる組織・出来事（カテゴリで落ちなかった分）
-ORG_TITLE = re.compile(r"(学会|研究所|研究院|研究センター|大学|協会|株式会社|有限会社|工業$|電機$|製作所|事件$|事故$|賞$|選手権|大会$|規格$|条約$|訴訟|サーバー$|攻略|テロ)")
+ORG_TITLE = re.compile(r"(学会|研究所|研究院|研究センター|大学|協会|株式会社|有限会社|製作所|事件$|事故$|賞$|選手権|大会$|規格$|条約$|訴訟|サーバー$|攻略|テロ)")
 CORE_DEPTH = 1      # 深さ 0〜1 は「核」（精度が高い）。2 は「広め」（カテゴリが緩く、実例・製品・組織が混じる。評価で別に数える）
 
 
@@ -550,15 +550,13 @@ def build(work: Path, log=print) -> dict:
             title = ns0[pid]
             names: list[str] = []
             seen = {title}
-            for a in sorted(aliases.get(pid, [])):
-                if a not in seen:
-                    names.append(a)
-                    seen.add(a)
-            for a in [title] + list(names):      # 旧字体を新字体へ寄せた形も別名にする（問いの側も同じ寄せを通る）
-                f = fold_forms(a)
-                if f not in seen:
-                    names.append(f)
-                    seen.add(f)
+            redirects = sorted(set(aliases.get(pid, [])) - {title})
+            for a in [title] + redirects:      # 旧字体を新字体へ寄せた形も別名にする（問いの側も同じ寄せを通る）。題の寄せた形を先頭に
+                for form in (a, fold_forms(a)):
+                    if form not in seen:
+                        names.append(form)
+                        seen.add(form)
+            names = names[:MAX_ALIASES]      # 単位の表記ゆれなど、別名が数百ある記事は先頭だけ（Noesis の受け口の上限 60 の内側）
             lead = leads.get(pid, {}).get("lead", "")
             rec = {"page_id": pid, "title": title, "aliases": names, "en_title": t["en"].get(pid, ""), "qid": t["qid"].get(pid, ""),
                    "fields": [ROOTS[d]["field"] for d, _ in doms], "domains": [{"domain": d, "depth": dep} for d, dep in doms],
@@ -629,6 +627,7 @@ def stats(work: Path) -> dict:
 # ---------------------------------------------------------------- push（Noesis へ冪等に）
 
 BATCH = 500
+MAX_ALIASES = 50
 
 
 def iter_concepts(work: Path, max_depth: int = CORE_DEPTH) -> Iterator[dict]:
