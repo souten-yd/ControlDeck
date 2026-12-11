@@ -66,7 +66,7 @@ function NameSearch({ patch }: { patch: Patch }) {
       <label className="relative block">
         <span className="sr-only">概念・本の名前でたどる</span>
         <IconSearch aria-hidden className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-zinc-400" />
-        <input value={draft} onChange={(e) => setDraft(e.target.value)} placeholder="概念・本の名前でたどる（例: 変圧器・變壓器）"
+        <input value={draft} onChange={(e) => setDraft(e.target.value)} placeholder="概念・本の名前（例: 変圧器）"
           className="min-h-11 w-full rounded-xl border border-zinc-300 bg-white pl-9 pr-3 text-sm dark:border-zinc-700 dark:bg-zinc-900" />
       </label>
       {open && (

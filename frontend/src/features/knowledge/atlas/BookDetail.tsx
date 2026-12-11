@@ -31,26 +31,26 @@ function DeepRead({ pid, book }: { pid: string; book: Book | null }) {
     text = TEXT_STATUS_NOTE[book?.text_status ?? ""] ?? TEXT_STATUS_NOTE.no_fulltext;
     button = <a className={secondaryButtonClass} href={NDL_URL(pid)} target="_blank" rel="noreferrer">NDL の画面で読む ↗</a>;
   } else if (queued) {
-    text = `深く読む順番待ち${queued.position ? ` · ${queued.position} 番目` : ""}。数式・図の読み直しと、ほかの本との照合まで進めます。PC が空いている時間に進み、終わったらお知らせします。`;
+    text = `深く読む順番待ち${queued.position ? ` · ${queued.position} 番目` : ""}（PC が空いた時間に、数式・図とほかの本との照合まで進めます）`;
     button = edit ? <button type="button" className={secondaryButtonClass} disabled={acts.off.isPending} onClick={cancel}>取り消す</button> : null;
   } else if (verdict === "hold" || verdict === "exclude") {
-    text = `選別で「${verdict === "hold" ? "保留" : "取り込まない"}」にしました${book?.triage?.reason ? `（${book.triage.reason}）` : ""}。取り込むと、概念の抽出まで進めます。`;
+    text = `選別で「${verdict === "hold" ? "保留" : "取り込まない"}」${book?.triage?.reason ? `（${book.triage.reason}）` : ""}。取り込むと概念の抽出まで進めます。`;
     button = edit ? <button type="button" className={primaryButtonClass} disabled={acts.include.isPending}
       onClick={() => acts.include.mutate(undefined, { onSuccess: () => show("取り込む流れに戻しました"), onError: fail })}>取り込む</button> : null;
   } else if (level === "deep") {
     text = "数式・図まで読み直してあります。";
   } else if (level === "bib" || level === "loading") {
-    text = level === "loading" ? "いま本文を読み込んでいます。" : "題名・著者・分類だけを持っています。本文はまだ取っていません。";
+    text = level === "loading" ? "いま本文を読み込んでいます。" : "書誌だけ。本文はまだ取っていません。";
     button = edit && level === "bib" ? <button type="button" className={primaryButtonClass} disabled={acts.on.isPending} onClick={press}>この本を先に読み込む</button> : null;
   } else {
-    text = "本文・章の要約・概念まで読み込んであります。数式と図はまだ文字にしていません。";
+    text = "本文と概念まで読み込み済み。数式と図はまだ文字にしていません。";
     button = edit ? <button type="button" className={primaryButtonClass} disabled={acts.on.isPending} onClick={press}>この本を深く読む</button> : null;
   }
   return (
-    <section aria-label="読み込みの段" data-testid="deep-read" className={`${card} flex flex-wrap items-center gap-3`}>
-      <div className="min-w-0 flex-1 basis-60 space-y-1">
+    <section aria-label="読み込みの段" data-testid="deep-read" className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-2xl border border-zinc-200 px-3 py-2 dark:border-zinc-800">
+      <div className="flex min-w-0 flex-1 basis-60 flex-wrap items-center gap-x-2 gap-y-1">
         <StageMark stage={book?.stage} textStatus={book?.text_status} />
-        <p className="text-sm leading-relaxed" data-testid="deep-read-text">{text}</p>
+        <p className="min-w-0 text-sm leading-snug text-zinc-700 dark:text-zinc-300" data-testid="deep-read-text">{text}</p>
       </div>
       {button}
     </section>
@@ -110,14 +110,15 @@ export function BookDetail({ pid, bid, koma, marks, onKoma, onBack, onConcept }:
       {Boolean(error) && !isUnavailable(error) && <p className="text-xs text-zinc-500">この本の書誌と目次は、一覧から開くと出ます（ページの原文と画像は読めます）。</p>}
       {isUnavailable(error) && <p className="rounded-xl border border-dashed border-zinc-300 px-3 py-2 text-sm text-zinc-500 dark:border-zinc-700">Noesis につながっていません。体系は Noesis に置いています。</p>}
       <DeepRead pid={pid} book={detail} />
-      <SegmentedTabs className="max-w-sm" value={tab} onChange={setTab} ariaLabel="本の区画" tabs={[["read", "読む"], ["info", "概要"]] as const} />
+      <SegmentedTabs className="max-w-md" value={tab === "info" ? "info" : hasToc ? sub : "page"} ariaLabel="本の区画"
+        onChange={(v) => { if (v === "info") setTab("info"); else { setTab("read"); setSub(v); } }}
+        tabs={(hasToc ? [["toc", "目次"], ["page", "ページ"], ["info", "概要"]] : [["page", "ページ"], ["info", "概要"]]) as ReadonlyArray<readonly ["toc" | "page" | "info", string]>} />
       {tab === "read" ? (
         !readable ? (
           <p className={`${card} text-sm`} data-testid="no-text">{TEXT_STATUS_NOTE[detail?.text_status ?? ""] ?? "本文はまだ取っていません。"}{" "}
             <a className="text-accent-700 underline dark:text-accent-300" href={NDL_URL(pid)} target="_blank" rel="noreferrer">NDL の画面で読む ↗</a></p>
         ) : (
           <div className="space-y-3">
-            {hasToc && <SegmentedTabs className="max-w-xs" value={sub} onChange={setSub} ariaLabel="読む" tabs={[["toc", "目次"], ["page", "ページ"]] as const} />}
             {sub === "toc" && detail && hasToc ? <Toc book={detail} pid={pid} onOpen={(k) => { onKoma(k); setSub("page"); }} />
               : <BookPages pid={pid} koma={koma ?? 1} total={total} marks={marks} onKoma={(k) => onKoma(k)} />}
           </div>
