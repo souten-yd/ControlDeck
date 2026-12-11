@@ -40,6 +40,7 @@
 #   ./deck.sh knowledge-chat-autosave [--list|--apply]  会話コレクションに溜まった自動登録の文書を数える（既定 dry-run）・--apply でごみ箱へ
 #   ./deck.sh knowledge-import COLLECTION PATH [--format ndjson|csv] [--apply]  ナレッジを一括取り込む（既定は計画の表示だけ）
 #   ./deck.sh knowledge-export COLLECTION PATH [--format ndjson|csv] [--force]  ナレッジを一括書き出す（1 文書ずつ）
+#   ./deck.sh wiki-concepts build|stats|push [--dry-run]  jawiki のダンプから概念の辞書（技術・自然科学）を作り、Noesis へ送る（計画 §14。push は宛先の明示が要る）
 #   ./deck.sh approval ... L2 の承認を依頼する（request|list）。利用者はホーム画面で承認・却下
 #   ./deck.sh change-class 変更の危険度の区分（L0/L1/L2、docs/POLICY-autonomous-development.md）
 #   ./deck.sh sandbox ...  開発用の軽量サンドボックス（new|list|status|shell|exec|opencode|mirror-start|mirror-stop|allow-load|destroy）。箱は pod の中で、本番へは LLM の中継だけ届く
@@ -933,6 +934,12 @@ cmd_knowledge_export() {
   exec "$VENV/bin/python" -m app.knowledge.bulk_cli export "$@"
 }
 
+cmd_wiki_concepts() {
+  check_root; check_python; ensure_venv
+  cd "$REPO_ROOT/backend"
+  exec nice -n 19 "$VENV/bin/python" -m app.knowledge.wiki_dump "$@"
+}
+
 cmd_change_class() {
   check_root; check_python; ensure_venv
   cd "$REPO_ROOT/backend"
@@ -1171,6 +1178,7 @@ case "${1:-start}" in
   knowledge-chat-autosave) shift; cmd_knowledge_chat_autosave "$@" ;;
   knowledge-import) shift; cmd_knowledge_import "$@" ;;
   knowledge-export) shift; cmd_knowledge_export "$@" ;;
+  wiki-concepts) shift; cmd_wiki_concepts "$@" ;;
   knowledge-rebuild) shift; cmd_knowledge_rebuild "$@" ;;
   change-class) shift; cmd_change_class "$@" ;;
   approval) shift; cmd_approval "$@" ;;
