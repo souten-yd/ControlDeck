@@ -987,23 +987,59 @@ def reading_order(lines: list[dict], width: float, height: float) -> tuple[list[
         ln["side"] = ("L" if cx < width / 2 else "R") if spread else ""
         sides[ln["side"]].append(ln)
     out: list[dict] = []
+    bands_seen = 1
     for side in (("R", "L") if vertical else ("L", "R")) if spread else ("",):
-        group = sides[side]
-        if vertical:
-            group.sort(key=lambda ln: (-(ln["bbox"][0] + ln["bbox"][2]) / 2, ln["bbox"][1]))
-        else:
-            group.sort(key=lambda ln: ((ln["bbox"][1] + ln["bbox"][3]) / 2, ln["bbox"][0]))
-            rows: list[list[dict]] = []          # 同じ行（中心の Y の差が行の高さの半分以内）は X の順
-            for ln in group:
-                cy = (ln["bbox"][1] + ln["bbox"][3]) / 2
-                first = rows[-1][0]["bbox"] if rows else None
-                if first and abs(cy - (first[1] + first[3]) / 2) <= 0.5 * (first[3] - first[1]):
-                    rows[-1].append(ln)
-                else:
-                    rows.append([ln])
-            group = [ln for row in rows for ln in sorted(row, key=lambda x: x["bbox"][0])]
-        out.extend(group)
-    return out, {"spread": spread, "vertical": vertical}
+        # 段組: 縦書きは上下の段（上の段を右から左へ読み切ってから下の段）、横書きは左右の段（左の段を上から下へ読み切ってから右の段）
+        bands = _bands(sides[side], vertical)
+        bands_seen = max(bands_seen, len(bands))
+        for group in bands:
+            if vertical:
+                group.sort(key=lambda ln: (-(ln["bbox"][0] + ln["bbox"][2]) / 2, ln["bbox"][1]))
+            else:
+                group.sort(key=lambda ln: ((ln["bbox"][1] + ln["bbox"][3]) / 2, ln["bbox"][0]))
+                rows: list[list[dict]] = []          # 同じ行（中心の Y の差が行の高さの半分以内）は X の順
+                for ln in group:
+                    cy = (ln["bbox"][1] + ln["bbox"][3]) / 2
+                    first = rows[-1][0]["bbox"] if rows else None
+                    if first and abs(cy - (first[1] + first[3]) / 2) <= 0.5 * (first[3] - first[1]):
+                        rows[-1].append(ln)
+                    else:
+                        rows.append([ln])
+                group = [ln for row in rows for ln in sorted(row, key=lambda x: x["bbox"][0])]
+            out.extend(group)
+    return out, {"spread": spread, "vertical": vertical, "bands": bands_seen}
+
+
+def _bands(lines: list[dict], vertical: bool) -> list[list[dict]]:
+    """1 ページ（見開きなら片側）の行を段に分ける。縦書きは Y の上下の段、横書きは X の左右の段。段の切れ目は、行の進む向き（縦書きは Y・横書きは X）に
+    どの行も通らない帯（行の太さの中央値の半分以上）。段をまたぐ長い行（題・通しの行。長さの中央値の 1.5 倍超）は切れ目を探すときに除き、始まりのある段に入れる。
+    横書きは表（列の間に隙間がある）を段と取り違えないよう、各段が行の 25% 以上・幅の 25% 以上のときだけ分ける。分けられなければ 1 段のまま返す。"""
+    if len(lines) < 6:
+        return [list(lines)]
+    lo, hi = (1, 3) if vertical else (0, 2)               # 行の進む向きの座標
+    tlo, thi = (0, 2) if vertical else (1, 3)             # 行の太さの向きの座標
+    lengths = sorted(ln["bbox"][hi] - ln["bbox"][lo] for ln in lines)
+    median_len = lengths[len(lengths) // 2]
+    thick = sorted(ln["bbox"][thi] - ln["bbox"][tlo] for ln in lines)
+    min_gap = 0.5 * thick[len(thick) // 2]
+    core = sorted((ln for ln in lines if ln["bbox"][hi] - ln["bbox"][lo] <= 1.5 * median_len), key=lambda ln: ln["bbox"][lo])
+    cuts: list[float] = []
+    reach = None
+    for ln in core:
+        if reach is not None and ln["bbox"][lo] - reach >= min_gap:
+            cuts.append((reach + ln["bbox"][lo]) / 2)
+        reach = ln["bbox"][hi] if reach is None else max(reach, ln["bbox"][hi])
+    if not cuts:
+        return [list(lines)]
+    bands: list[list[dict]] = [[] for _ in range(len(cuts) + 1)]
+    for ln in lines:
+        bands[sum(1 for c in cuts if ln["bbox"][lo] >= c)].append(ln)
+    bands = [b for b in bands if b]
+    if not vertical:
+        extent = max(ln["bbox"][hi] for ln in lines) - min(ln["bbox"][lo] for ln in lines)
+        if any(len(b) < 0.25 * len(lines) or (max(x["bbox"][hi] for x in b) - min(x["bbox"][lo] for x in b)) < 0.25 * extent for b in bands):
+            return [list(lines)]
+    return bands
 
 
 def _adjacent(prev: dict, ln: dict, vertical: bool) -> bool:

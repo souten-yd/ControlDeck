@@ -282,3 +282,36 @@ def test_cli_search_one_line_per_hit_and_respects_consumer(capsys):
     assert "社内メモ" in capsys.readouterr().out
     assert search_cli.main(["變壓器", "--json"]) == 0 and '"items"' in capsys.readouterr().out
     assert search_cli.main(["変圧器", "--field", "nope"]) == 1
+
+
+def test_reading_order_vertical_two_tiers_reads_upper_tier_before_lower():
+    """目的: 縦書きの上下 2 段組を、上の段を右から左へ読み切ってから下の段へ進む（根拠: 2026-12-12 の E1 で 1337771『電気工作物規程』の
+    上下の段の行が交互に混ざり、P3 の引用 210 件のうち 184 件が A の照合で落ちた）。段の切れ目はどの行も通らない Y の帯。"""
+    def col(x, y, text, h=700):
+        return {"type": "本文", "bbox": [x, y, x + 60, y + h], "conf": 0.9, "text": text}
+
+    upper = [col(900 - 80 * i, 100, f"上{i}") for i in range(4)]
+    lower = [col(900 - 80 * i, 900, f"下{i}") for i in range(4)]
+    head = {"type": "本文", "bbox": [980, 100, 1040, 1600], "conf": 0.9, "text": "通しの題"}      # 両段にまたがる行は上の段に入る
+    lines = [x for pair in zip(lower, upper) for x in pair] + [head]
+    layout = docextract.from_layouttext({"koma": 3, "w": 1100, "h": 1800, "lines": lines})
+    page = layout["pages"][0]
+    assert page["vertical"] and not page["spread"]
+    assert [ln["text"] for b in page["blocks"] for ln in b["lines"]] == ["通しの題", "上0", "上1", "上2", "上3", "下0", "下1", "下2", "下3"]
+
+
+def test_reading_order_horizontal_two_columns_reads_left_column_first_but_keeps_tables_by_row():
+    """目的: 横書きの左右 2 段組は左の段を読み切ってから右の段（行ごとに左右が混ざらない）。表（狭い列）は段と見なさず行の順のまま。"""
+    def row(x, y, text, w=400):
+        return {"type": "本文", "bbox": [x, y, x + w, y + 40], "conf": 0.9, "text": text}
+
+    left = [row(100, 100 + 60 * i, f"左{i}") for i in range(4)]
+    right = [row(600, 100 + 60 * i, f"右{i}") for i in range(4)]
+    layout = docextract.from_layouttext({"koma": 4, "w": 1100, "h": 1600, "lines": left + right})
+    assert [ln["text"] for b in layout["pages"][0]["blocks"] for ln in b["lines"]] == [f"左{i}" for i in range(4)] + [f"右{i}" for i in range(4)]
+
+    body = [row(100, 100, "本文の行", w=900)]
+    table = [row(100 + 160 * c, 200 + 60 * r, f"{r}{c}", w=60) for r in range(3) for c in range(6)]
+    layout = docextract.from_layouttext({"koma": 5, "w": 1100, "h": 1600, "lines": body + table})
+    texts = [ln["text"] for b in layout["pages"][0]["blocks"] for ln in b["lines"]]
+    assert texts == ["本文の行"] + [f"{r}{c}" for r in range(3) for c in range(6)]

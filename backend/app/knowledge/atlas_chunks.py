@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from app.knowledge import atlas_modern
 
-SPLIT_VER = 1            # 分け方を変えたら上げる
+SPLIT_VER = 2            # 分け方を変えたら上げる（2: NDL の段組を段ごとに読む）
 CHUNK_CHARS = 700
 CHUNKS_MAX = 5000        # Noesis の入口の上限
 LINES_PER_LOCATOR = 400
