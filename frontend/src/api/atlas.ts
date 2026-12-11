@@ -86,7 +86,7 @@ export const useFieldBooks = (code: string, sub: string, enabled: boolean) => us
   queryKey: ["atlas", "books", code, sub], enabled: enabled && Boolean(code), initialPageParam: "", queryFn: ({ pageParam }) => atlasApi.books(code, sub, pageParam),
   getNextPageParam: (last) => last.next_cursor || undefined, ...noRetry,
 });
-export const useConcept = (id: number | null, hidden: boolean) => useQuery({ queryKey: ["atlas", "concept", id, hidden], queryFn: () => atlasApi.concept(id as number, hidden), enabled: id !== null, ...noRetry });
+export const useConcept = (id: number | null, hidden: boolean) => useQuery({ queryKey: ["atlas", "concept", id, hidden], queryFn: () => atlasApi.concept(id as number, hidden), enabled: id !== null, placeholderData: (prev) => (prev && prev.id === id ? prev : undefined), ...noRetry });
 export const useConceptBooks = (id: number | null, decade: number | null, enabled: boolean) => useInfiniteQuery({
   queryKey: ["atlas", "concept-books", id, decade], enabled: enabled && id !== null, initialPageParam: "", queryFn: ({ pageParam }) => atlasApi.conceptBooks(id as number, decade, pageParam),
   getNextPageParam: (last) => last.next_cursor || undefined, ...noRetry,
