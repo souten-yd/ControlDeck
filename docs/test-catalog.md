@@ -3,8 +3,8 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 441 ファイル、5022 テスト（目的の未記入 7 ファイル）
-- E2E: 207 spec、536 テスト
+- backend: 442 ファイル、5029 テスト（目的の未記入 7 ファイル）
+- E2E: 208 spec、539 テスト
 
 ## backend（backend/tests）
 
@@ -3006,6 +3006,18 @@
 - `test_knowledge_sources_keys_unchanged`
 - `test_zen_file_shape_is_unchanged`
 - `test_old_ciphertext_written_before_the_refactor_is_still_readable` — 統合前のコードと同じ形（Fernet・crypto.encrypt_text）で書いた鍵のファイルを読める。
+
+### backend/tests/test_knowledge_atlas_relay.py
+
+目的: 目的: 技術の体系の中継（knowledge/atlas_relay・/api/v1/knowledge/atlas/*）の試験。外へ通信しない（hub_link.call を偽物に差し替える）。 ①include_vault を Noesis へ渡さない（鍵の範囲は公開だけ）②つながっていない・届かないは 503、断られた・口が無いは 502・404 ③書くのは priority と include の 3 口だけ ④ページの画像は 200・202・204 をそのまま返す ⑤本の詳細は一覧を中継して覚えた id から引く ⑥ログインが要る 評価: 偽物のハブに届いた要求（メソッド・道・引数）と、返した形を見る。 対象: file:backend/app/knowledge/atlas_relay.py, api:GET /knowledge/atlas/taxonomy, api:GET /knowledge/atlas/status, api:POST /knowledge/atlas/books/{pid}/priority 根拠: 2026-12-11 docs/design-knowledge-atlas.md §7（ブラウザは Noesis の連携の鍵を持たない）・route_map ext-news-hub-link。
+
+- `test_never_passes_include_vault`
+- `test_not_linked_is_503_and_status_is_200`
+- `test_hub_errors_are_mapped`
+- `test_writes_are_only_three_and_audited`
+- `test_page_image_passthrough`
+- `test_book_detail_uses_remembered_id`
+- `test_needs_login`
 
 ### backend/tests/test_knowledge_books.py
 
@@ -7815,6 +7827,14 @@
 - iPhone: キーボードで visual viewport が縮むと、設定の入力欄が見える範囲に出る
 - iPhone: キーボードが出ると、シートが見える範囲に収まり入力欄が見える（Nexarch のアカウントの管理）
 
+### frontend/e2e/knowledge-atlas.spec.ts
+
+目的: Knowledge › 体系（技術の体系）: 分野 → 概念 → 札 → 本 → 目次 → ページ（画像と原文）。 目的: 体系タブで分野の木（2 段）・概念の一覧・概念の札（定義・古い記述／現行と違う可能性の札・隠した項目 n 件）・本の詳細（出典の行・目次・ページの画像と原文・読みやすく／原文のまま・〓 の箱・数式の切り抜き・深く読む）が 1280px（3 列）と 320px（1 列の掘り下げ）で崩れず、エキスパートの切と入で P の番号・CONF などの出し分けができること。Noesis につながっていないときは空の枠。 評価: /api/v1/knowledge/atlas/* を設計の約束の形で差し替える（e2e/support/atlasMock.ts。中継の本物の動きは backend/tests/test_knowledge_atlas_relay.py）。撮影は test-results/atlas-*.png。 対象: feature:knowledge, api:GET /api/v1/knowledge/atlas/taxonomy, api:GET /api/v1/knowledge/atlas/concepts/{id}, api:POST /api/v1/knowledge/atlas/books/{pid}/priority, file:frontend/src/features/knowledge/atlas/AtlasHome.tsx, file:frontend/src/features/knowledge/atlas/BookDetail.tsx, file:frontend/src/api/atlas.ts 根拠: 2026-12-11 docs/design-knowledge-atlas.md §1・§2・計画 §12.4（知識の状態の見せ方）。 */
+
+- 体系: 分野 → 概念の札 → 本 → ページ（${width}px・エキスパート${expert ?
+- 体系: Noesis につながっていないときは空の枠（320px）
+- 体系: まだ本が無いときは「取り込みを始める」（1280px）
+
 ### frontend/e2e/knowledge-block-tools.spec.ts
 
 目的: 図表 1 つ単位の読み直し（読み取りハーネス）: 軽量な原本の見比べの下の「図表の読み直し」から、 読み直す → 今の読みと並べて表示 → 採る／戻す。「崩れている」の印。 目的（利用者 2026-12-02「図が崩れていた場合個別に再変換できるようにして」「普段は目立たせず・390px でも押せる大きさ」）: - 普段は閉じた「図表の読み直し」だけ（エキスパートでなければ）。開くとこのページの表・グラフが並ぶ。 - 「読み直す」で Job が走り、終わると今の読みと新しい読みが並び、「この読みを採る」で採れる。 - 操作のボタンは 390px でも 44px 以上。横にはみ出さない。 応答は page.route で差し替える（検証用インスタンスには文書が無い）。写真は環境変数 BLOCK_PHOTO_DIR があれば撮る。 */
@@ -8810,8 +8830,8 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 648・試験 5558・目的の未記入 2（ラベル無しの従来の説明 187・対象を書いていない 421）
-- 対象が消えた試験（統廃合の候補）: 35 件
+- 試験ファイル 650・試験 5568・目的の未記入 2（ラベル無しの従来の説明 187・対象を書いていない 421）
+- 対象が消えた試験（統廃合の候補）: 39 件
 
   - `backend/tests/test_commander_team_defaults.py`: `api:PUT /commander/settings/team-default-values`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_commander_team_defaults.py`: `api:GET /commander/settings/team-default-values`（api の一覧に無い（消えた・改名した））
@@ -8828,6 +8848,9 @@
   - `backend/tests/test_companion_noesis.py`: `api:GET /companion/device/kgmap/neighbors`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_gateway_infer.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
   - `backend/tests/test_inference_nodes.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
+  - `backend/tests/test_knowledge_atlas_relay.py`: `api:GET /knowledge/atlas/taxonomy`（api の一覧に無い（消えた・改名した））
+  - `backend/tests/test_knowledge_atlas_relay.py`: `api:GET /knowledge/atlas/status`（api の一覧に無い（消えた・改名した））
+  - `backend/tests/test_knowledge_atlas_relay.py`: `api:POST /knowledge/atlas/books/{pid}/priority`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_malware_scan.py`: `route:external`（route の一覧に無い（消えた・改名した））
   - `backend/tests/test_news_noesis_view.py`: `api:GET /news/noesis/status`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_news_noesis_view.py`: `api:GET /news/noesis/today`（api の一覧に無い（消えた・改名した））
@@ -8844,6 +8867,7 @@
   - `backend/tests/test_runpod_engines.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
   - `backend/tests/test_runpod_eval.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
   - `backend/tests/test_runpod_lifecycle.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
+  - `frontend/e2e/knowledge-atlas.spec.ts`: `api:GET /api/v1/knowledge/atlas/concepts/{id}`（api の一覧に無い（消えた・改名した））
   - `frontend/e2e/node-status.spec.ts`: `route:/settings/nodes`（route の一覧に無い（消えた・改名した））
   - `frontend/e2e/runpod-catalog.spec.ts`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
   - `frontend/e2e/settings-ux-shots.spec.ts`: `route:/settings`（route の一覧に無い（消えた・改名した））
@@ -8867,12 +8891,12 @@
 | `files` | 2 | 6 |
 | `github` | 0 | 1 |
 | `hardware-tuning` | 1 | 5 |
-| `knowledge` | 22 | 61 |
+| `knowledge` | 23 | 62 |
 | `llm-gateway` | 3 | 8 |
 | `logs` | 2 | 0 |
 | `memory` | 0 | 0 |
 | `models` | 15 | 100 |
-| `news` | 1 | 31 |
+| `news` | 1 | 32 |
 | `nexarch` | 5 | 43 |
 | `opencode` | 3 | 29 |
 | `patents` | 0 | 10 |
@@ -8894,6 +8918,7 @@
 
 ### 重複の候補（上位 10。候補だけ。消すのは人が決める）
 
+- 1.05 `backend/tests/test_knowledge_atlas_relay.py` ↔ `backend/tests/test_news_noesis_view.py`（評価が近い 1.00 / 同じ機能（推定）: feature:news）
 - 0.83 `backend/tests/test_patent_pages.py` ↔ `backend/tests/test_public_standards.py`（評価が近い 0.78 / 同じ機能（推定）: feature:knowledge）
 - 0.82 `frontend/e2e/workflow-durable-cache.spec.ts` ↔ `frontend/e2e/workflow-durable-state.spec.ts`（目的が近い 0.67 / 同じ対象: feature:workflows）
 - 0.80 `frontend/e2e/companion-model.spec.ts` ↔ `frontend/e2e/companion-voice.spec.ts`（目的が近い 0.65 / 同じ対象: file:frontend/src/features/settings/CompanionSettings.tsx, route:ui-api-companion）
@@ -8903,5 +8928,4 @@
 - 0.50 `backend/tests/test_news.py` ↔ `backend/tests/test_news_channels.py`（目的が近い 0.45 / 同じ機能（推定）: feature:news）
 - 0.50 `frontend/e2e/workflow-durable-cache.spec.ts` ↔ `frontend/e2e/workflow-durable-queue.spec.ts`（目的が近い 0.35 / 同じ対象: feature:workflows）
 - 0.50 `backend/tests/test_knowledge_links.py` ↔ `backend/tests/test_knowledge_map.py`（目的が近い 0.45 / 同じ機能（推定）: feature:knowledge）
-- 0.47 `frontend/e2e/knowledge-essence.spec.ts` ↔ `frontend/e2e/knowledge-map.spec.ts`（目的が近い 0.41 / 同じ機能（推定）: feature:knowledge）
 
