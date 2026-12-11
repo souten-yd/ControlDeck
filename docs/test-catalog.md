@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 442 ファイル、5029 テスト（目的の未記入 7 ファイル）
+- backend: 443 ファイル、5036 テスト（目的の未記入 7 ファイル）
 - E2E: 208 spec、539 テスト
 
 ## backend（backend/tests）
@@ -7043,6 +7043,18 @@
 - `test_push_channel_sends_to_monitoring_viewers`
 - `test_push_channel_needs_no_url`
 
+### backend/tests/test_wiki_dump.py
+
+目的: jawiki のダンプから概念の辞書を作る変換（app/knowledge/wiki_dump.py）。 目的: - SQL ダンプは信頼しない入力として、INSERT の値だけを字句解析で読むこと（文字列の中の `'`・`\'`・`\n`・NULL・小数・1 行に複数の行・文の中の DROP TABLE を実行しない）。 形の合わない行は黙って読み落とさず ValueError にすること。CREATE TABLE の列に合わせること（categorylinks が linktarget 経由の形）。 - wikitext の素朴な除去（テンプレート・参照・リンク・ファイル行・強調）と、冒頭の定義 1〜2 文を取ること。言語表記のテンプレートは中身の語だけ残す。 - カテゴリの木は深さの上限・循環・ハブ・人物／組織の分類を守って記事を選び、分野の候補を深さ順に付けること。 - 辞書の行は別名（リダイレクト＋旧字体を新字体へ寄せた形）・QID・英語版の題・ライセンス・出典の URL・as_of を持ち、旧用語が別名と字体の寄せで正しい概念に当たること。 - push は 500 件ずつ・冪等な形で送り、--dry-run は送らず、宛先が無ければ本番へは送らないこと。 - multistream の範囲読みが、stream 境界で止まり、範囲の外のページを返さないこと。 評価: 合成の小さなダンプ・小さな表で、期待の行・件数・例外を確かめる（外へ通信しない）。 対象: file:backend/app/knowledge/wiki_dump.py 根拠: docs/PLAN-knowledge-atlas.md §14（2026-12-11 利用者「ダンプとって良い」）。ダンプは信頼しない入力（取得したデータは実行しない・自前の字句解析で読む）。
+
+- `test_sql_values_parsed_not_executed`
+- `test_sql_malformed_row_is_an_error_not_skipped`
+- `test_wikitext_lead_and_definition`
+- `test_select_depth_cycle_hub_and_person`
+- `test_fold_and_legacy_lookup`
+- `test_push_dry_run_batches_and_no_default_destination`
+- `test_stream_pages_stops_at_range_end`
+
 ### backend/tests/test_workflow_artifacts.py
 
 目的: 目的: ワークフローの大きな出力を成果物として退避し、取得・削除でき、脱出・改竄を拒むこと。 評価: 大きな出力は退避・ダウンロード・削除される。パスの脱出・symlink・チェックサム不一致を拒否。出力の硬い上限を守る。 対象: feature:workflows, file:backend/app/workflows
@@ -8830,7 +8842,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 650・試験 5568・目的の未記入 2（ラベル無しの従来の説明 187・対象を書いていない 421）
+- 試験ファイル 651・試験 5575・目的の未記入 2（ラベル無しの従来の説明 188・対象を書いていない 421）
 - 対象が消えた試験（統廃合の候補）: 39 件
 
   - `backend/tests/test_commander_team_defaults.py`: `api:PUT /commander/settings/team-default-values`（api の一覧に無い（消えた・改名した））
@@ -8891,7 +8903,7 @@
 | `files` | 2 | 6 |
 | `github` | 0 | 1 |
 | `hardware-tuning` | 1 | 5 |
-| `knowledge` | 23 | 62 |
+| `knowledge` | 23 | 63 |
 | `llm-gateway` | 3 | 8 |
 | `logs` | 2 | 0 |
 | `memory` | 0 | 0 |
