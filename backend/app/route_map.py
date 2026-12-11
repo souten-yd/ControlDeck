@@ -984,7 +984,7 @@ ROUTES: tuple[Route, ...] = (
           ("auth", "audit", "path_check"), _o("features/registry.py", "features/cli.py", "features/playwright_browsers.py"), "external"),
     Route("ext-news-hub-link", "backend", "news_hub", "egress", "Noesis とのペアリング・差分の同期・仕事の貸し出し（LAN。リダイレクトを辿らない）",
           ("auth", "no_secrets", "audit", "ssrf_guard"),
-          _o("news/hub_link.py", "news/hub_route.py", "news/hub_sync.py", "news/hub_jobs.py", "knowledge/atlas_worker.py", "news/hub_discovery.py", "knowledge/noesis_replica.py", "knowledge/noesis_migrate.py", "knowledge/noesis_docs_sync.py", "knowledge/federated.py", "knowledge/noesis_shadow.py", "knowledge/noesis_watch.py", "news/noesis_view.py", "knowledge/atlas_relay.py", "board/outbox.py", "board/tools.py", "board/pitfalls.py"), "external",
+          _o("news/hub_link.py", "news/hub_route.py", "news/hub_sync.py", "news/hub_jobs.py", "knowledge/atlas_worker.py", "news/hub_discovery.py", "knowledge/noesis_replica.py", "knowledge/noesis_migrate.py", "knowledge/noesis_docs_sync.py", "knowledge/federated.py", "knowledge/noesis_shadow.py", "knowledge/noesis_watch.py", "knowledge/wiki_dump.py", "news/noesis_view.py", "knowledge/atlas_relay.py", "board/outbox.py", "board/tools.py", "board/pitfalls.py"), "external",
           "（N3: PC の写し knowledge/noesis_replica も、同じ hub_link.call の 1 本で /changes?shard= を読む。新しい通信の道は作らない。既定は切）"
           "（N4: 一般の公開の知識の移行 noesis_migrate は POST /knowledge/documents〔Noesis の入口 intake〕と GET /knowledge/manifest だけを同じ hub_link.call で呼ぶ。本番へは --linked --confirm-production のときだけ。"
           "機密（--sensitivity confidential）は Noesis の金庫の分野 general_vault へ、同じ POST /knowledge/documents〔include_vault・連携の鍵の vault の範囲〕と GET /knowledge/shards・manifest・戻しの DELETE /knowledge/documents だけ。守る資料〔protection.is_protected_doc〕は移さない）"
@@ -994,6 +994,9 @@ ROUTES: tuple[Route, ...] = (
           "横断検索 federated は、手元の search_documents の結果と noesis_tools.search〔POST /retrieve/seeds・POST /knowledge/search の公開だけ・読むだけ〕を順位の RRF で合わせる。守る資料が結果・範囲にあれば Noesis へは問わない。設定 news.hub.features.cross_search 既定は入）"
           "（N7 の土台: 影の読み noesis_shadow は検索のあと POST /knowledge/search〔公開の general だけ・読むだけ〕を呼び、結果の一致率・時間を記録するだけ。設定 news.hub.features.shadow_read 既定は切・守る資料の検索では呼ばない）"
           "（段 2 2026-12-02: noesis_watch は 1 日 1 回、見張りの変化 GET /watch/changes と食い違い GET /watch/conflicts を〔thing を省く＝見張りの物ぜんぶ・読むだけ・confidential=false〕引く。見張りの一覧を引くのはここだけ〔MCP の道具は引かない〕。LLM・クラウドへは渡さない）"
+          "（概念の辞書 2026-12-11・計画 §14: knowledge/wiki_dump は PC で jawiki のダンプ〔SQL は自前の字句解析で値だけ読む・実行しない・取得済みの手元のファイル〕を概念の辞書 JSONL にし、"
+          "./deck.sh wiki-concepts push が POST /atlas/concepts/bulk〔連携の鍵・公開の範囲・500 件ずつ・冪等〕を同じ hub_link.call で呼ぶだけ。CC BY-SA 4.0 の出典の URL と as_of を各概念が持つ。"
+          "宛先は --url と --token-env（試験）か --production（本番・司令塔だけ）を明示したときだけ。--dry-run は件数のみ。LLM・クラウドへは渡さない）"
           "（News の画面 2026-12-02: news/noesis_view は News の画面〔今週の流れ・見張りの変化と食い違い・知識の地図・記事と物の板・検索〕のために、読む API だけを同じ hub_route.read で引く"
           "〔GET /station・/watch・/watch/changes・/watch/conflicts・/things/map/overview・/items/{id}・/entities/{id} と、Noesis が読むだけと決めた POST /things/context・/retrieve/seeds〕。"
           "どれも confidential=false・非公開の行は落とす・書かない・LLM とクラウドへ渡さない〔画面に出すだけ〕。見張りの一覧を引く /news/noesis/watch は管理の権限〔noesis_watch と同じ扱い〕。"

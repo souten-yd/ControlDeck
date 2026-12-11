@@ -33,8 +33,10 @@ Noesis 側の PR: souten-yd/Noesis の `feat/ndl-books`（worktree `/data1tb/Con
 | W1-UI | 画面の設計（体系タブ・本の詳細・Noesis の connector カード）＋動く見本 | Fable | 済（docs/design-knowledge-atlas.md と動く見本） |
 | W1-N | Noesis: 汎用の cursor・connector `ndl_catalog`（P0）と `ndl_text`（P1）・分野 books・原本の置き場・体系の表（taxonomy・doc_classes・knowledge_mentions）・atlas の API・jobs の文書の種類 | Sonnet | 済（Noesis #194） |
 | W1-C | ControlDeck: 判定シートの種類 `public_domain`・layouttext → レイアウトの変換・本文の正規化（新旧字体・空白・〓）・Deep Research の `knowledge_search`・CLI `knowledge search` | Sonnet | 済（#1046） |
-| W2-W | ControlDeck: atlas_worker（選別 P1.5・P2・P3・現代語の層・A/B・測る口・手元の本の台帳・CLI） | Sonnet | 実装済（PR 待ち。評価 E1 は未） |
-| W2 | 体系の API の読み手、体系タブの実装、評価 E1（100 冊） | — | 未 |
+| W2-W | ControlDeck: atlas_worker（選別 P1.5・P2・P3・現代語の層・A/B・測る口・手元の本の台帳・CLI） | Sonnet | 済（#1048。評価 E1 は未） |
+| W2-UI | 体系タブ・本の詳細・中継 `/api/v1/knowledge/atlas/*` | Sonnet＋Opus（磨き） | 済（#1047） |
+| W-wiki-1 | §14 の 1・2 番: jawiki ダンプ → 概念の辞書（`./deck.sh wiki-concepts build|stats|push`・`backend/app/knowledge/wiki_dump.py`）。Noesis は `POST /atlas/concepts/bulk`・`GET /atlas/concepts/lookup`・表 `concept_dict`（Noesis #196）。測定は §14 の「実測」 | Sonnet | 済（本番への投入は司令塔） |
+| W2-E1 | 評価 E1（国会図書館 100 冊・本物の LLM と Noesis） | Opus | 未 |
 | W3 | P4（数式・図）・P5（名寄せ・論文・特許・規格との結び）、評価 E2・E3 | — | 未 |
 
 ## 4. 守ること
