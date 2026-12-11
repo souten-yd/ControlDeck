@@ -115,7 +115,7 @@ FEATURES: tuple[Feature, ...] = (
        code=[_B + "knowledge/**", _B + "devdata/**", _B + "workflows/knowledge_router.py", _B + "workflows/rag*.py", _B + "workflows/cpu_reranker*.py", _B + "workflows/chunkers.py",
              _B + "workflows/pdf_import.py", _B + "workflows/archive_import.py", _F + "pages/Knowledge.tsx", _F + "pages/KnowledgeFlow.tsx",
              _F + "features/knowledge/**", _F + "api/knowledge.ts", _F + "api/searchApi.ts"],
-       docs=["*knowledge*.md", "reranker-evaluation.md", "standards-license-policy.md", "research-patent-standards-rag.md", "design-rag-*.md"]),
+       docs=["*knowledge*.md", "*atlas*.md", "reranker-evaluation.md", "standards-license-policy.md", "research-patent-standards-rag.md", "design-rag-*.md"]),
     _f("patents", "Patent", "ai", "特許の案件・検索・分析・先行文献", api=["/patents"],
        code=[_B + "patents/**", _F + "pages/Patents.tsx", _F + "pages/PatentCase.tsx", _F + "features/patents/**", _F + "api/patents.ts"]),
     _f("models", "Models", "ai", "ローカル LLM の登録・起動・設定（llama・Strata・Radiance・Maya など）とモデルの取得",

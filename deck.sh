@@ -32,6 +32,8 @@
 #   ./deck.sh dev-metrics [--weeks 8] [--json] [--no-github] [--no-save] | record <仕事の ID> <correction|user_edit> [メモ]  開発の物差し（関門の不合格・1 回で通った割合・マージ後の直し・指紋の再発）を週ごとに出す（源は読むだけ・結果は data_dir/dev-metrics/ へ。--no-save で保存しない）
 #   ./deck.sh ui-review <png...> [--spec 説明]  画面の撮影を、画像を読めるローカルのモデルに見せて見た目の問題を返させる
 #   ./deck.sh knowledge search "<問い>" [--field 欄] [--collection 名] [--limit N] [--consumer cloud|local|human] [--json]  手元の Knowledge（と Noesis）を串刺し検索の同じ関数で引く（1 行 1 件。HTTP を経ない）
+#   ./deck.sh atlas backfill [--collection 名[,名]] [--kind book] [--dry-run]  既存の文書を技術の体系（Atlas）の台帳へ積む（選別から通す・済んだ段は版で飛ばす）
+#   ./deck.sh atlas status [--json]  台帳（状態）と 1 冊ごとの測定（段ごとの時間・LLM の呼び出し数・文字数・項目の数・A で落ちた数・B の印）
 #   ./deck.sh knowledge-migrate [--apply] 旧 RAG・ResearchDataHub のデータを統合ナレッジへ取り込む（既定は計画の表示だけ）
 #   ./deck.sh knowledge-rebuild [--apply] ナレッジの作り直し（AI の回答の区別・埋め込み・PDF の取り込み直し。既定は計画の表示）
 #   ./deck.sh knowledge-storage ...  ナレッジの保存先・保存対象・バックアップ（status|add-target|place|backup|verify|restore-to|relocate|move-db）
@@ -885,6 +887,16 @@ cmd_knowledge() {
   exec "$VENV/bin/python" -m app.knowledge.search_cli "$@"
 }
 
+cmd_atlas() {
+  case "${1:-}" in
+    backfill|status) ;;
+    *) echo "使い方: ./deck.sh atlas backfill [--collection 名[,名]] [--kind book] [--dry-run]  |  ./deck.sh atlas status [--json]" >&2; exit 2 ;;
+  esac
+  check_root; check_python; ensure_venv
+  cd "$REPO_ROOT/backend"
+  exec "$VENV/bin/python" -m app.knowledge.atlas_cli "$@"
+}
+
 cmd_knowledge_migrate() {
   check_root; check_python; ensure_venv
   cd "$REPO_ROOT/backend"
@@ -1153,6 +1165,7 @@ case "${1:-start}" in
   dev-metrics) shift; cmd_dev_metrics "$@" ;;
   ui-review) shift; cmd_ui_review "$@" ;;
   knowledge) shift; cmd_knowledge "$@" ;;
+  atlas) shift; cmd_atlas "$@" ;;
   knowledge-migrate) shift; cmd_knowledge_migrate "$@" ;;
   knowledge-storage) shift; cmd_knowledge_storage "$@" ;;
   knowledge-chat-autosave) shift; cmd_knowledge_chat_autosave "$@" ;;

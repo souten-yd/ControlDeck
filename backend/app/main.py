@@ -84,7 +84,7 @@ async def lifespan(app: FastAPI):
     from app.project_lab.runs import watch_runs_loop as project_run_watch_loop
     from app.integrations.opencode.chat_server import idle_reap_loop as opencode_chat_idle_reap_loop
     from app.news.service import news_loop
-    from app.knowledge import translate_queue
+    from app.knowledge import atlas_queue, translate_queue
     from app.commander.resume import resume_loop as commander_resume_loop
     from app.commander.team_watch import watch_loop as commander_team_watch_loop
     from app.maintenance import memory_guard
@@ -171,6 +171,8 @@ async def lifespan(app: FastAPI):
         asyncio.create_task(collector.run()),
         # 資料の全文の翻訳キュー（順番に・止まっても続きから・対話に道を譲る）。待ちが無ければ 2 秒ごとに見るだけ
         asyncio.create_task(translate_queue.queue_loop()),
+        # 手元の本の Atlas の台帳（選別→分割・現代語の層→知識の項目。手元の LLM だけ・結果は文書の meta.atlas・対話に道を譲る）。待ちが無ければ 5 秒ごとに見るだけ
+        asyncio.create_task(atlas_queue.queue_loop()),
         asyncio.create_task(scheduler_loop()),
         asyncio.create_task(pause_recovery_loop()),
         asyncio.create_task(system_event_loop()),

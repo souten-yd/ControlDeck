@@ -7,6 +7,7 @@ from pathlib import Path
 import pytest
 
 os.environ.setdefault("CONTROL_DECK_TRANSLATE_LOOP", "0")  # 翻訳キューの常駐の係は試験では起こさない（試験が直接回す）
+os.environ.setdefault("CONTROL_DECK_ATLAS_LOOP", "0")  # Atlas の台帳の常駐の係も試験では起こさない（試験が直接回す）
 
 # app import 前にテスト用の隔離環境を設定する
 _tmp = tempfile.mkdtemp(prefix="cd-test-")

@@ -51,3 +51,17 @@ def stale_stage(rec: dict | None, *, embed_model: str, policy_ver: int) -> str |
     if rec["embed_done"] and rec["embed_model"] and rec["embed_model"] != embed_model:
         return "embed"
     return None
+
+
+# ---- Atlas（知識の体系）の段。取り込みの段（上の ORDER）とは別に、文書ごとに「どの版で選別・現代語の層・知識を作ったか」を持つ ----
+# 版の正は atlas_worker.versions()（プロンプト・分割・現代語の規則・古さの規則の版から作る）。ここは「飛ばす・作り直す」の判定だけを持つ。
+ATLAS_ORDER = ("triage", "p2", "p3")
+
+
+def atlas_stale(done: dict | None, current: dict) -> list[str]:
+    """作り直す Atlas の段（順）。済んだ段の版が今の版と同じなら飛ばし、違う・無い段から後ろ（先の段は前の段の結果を使うので）を返す。"""
+    done = done or {}
+    for i, stage in enumerate(ATLAS_ORDER):
+        if done.get(stage) != current.get(stage):
+            return list(ATLAS_ORDER[i:])
+    return []

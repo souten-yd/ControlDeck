@@ -33,7 +33,8 @@ Noesis 側の PR: souten-yd/Noesis の `feat/ndl-books`（worktree `/data1tb/Con
 | W1-UI | 画面の設計（体系タブ・本の詳細・Noesis の connector カード）＋動く見本 | Fable | 済（docs/design-knowledge-atlas.md と動く見本） |
 | W1-N | Noesis: 汎用の cursor・connector `ndl_catalog`（P0）と `ndl_text`（P1）・分野 books・原本の置き場・体系の表（taxonomy・doc_classes・knowledge_mentions）・atlas の API・jobs の文書の種類 | Sonnet | 済（Noesis #194） |
 | W1-C | ControlDeck: 判定シートの種類 `public_domain`・layouttext → レイアウトの変換・本文の正規化（新旧字体・空白・〓）・Deep Research の `knowledge_search`・CLI `knowledge search` | Sonnet | 済（#1046） |
-| W2 | atlas_worker の P2・P3、体系の API の読み手、体系タブの実装、評価 E1（100 冊） | — | 未 |
+| W2-W | ControlDeck: atlas_worker（選別 P1.5・P2・P3・現代語の層・A/B・測る口・手元の本の台帳・CLI） | Sonnet | 実装済（PR 待ち。評価 E1 は未） |
+| W2 | 体系の API の読み手、体系タブの実装、評価 E1（100 冊） | — | 未 |
 | W3 | P4（数式・図）・P5（名寄せ・論文・特許・規格との結び）、評価 E2・E3 | — | 未 |
 
 ## 4. 守ること
@@ -49,6 +50,8 @@ Noesis 側の PR: souten-yd/Noesis の `feat/ndl-books`（worktree `/data1tb/Con
 - 1,000 冊より先へ進むのは、評価 E1 の数字を見て決める。
 
 ## 6. 作業記録
+
+- 2026-12-11 Sonnet（実装）: atlas_worker を作った（`docs/implementation-status.md` の同日の節）。設定 `news.hub.atlas` は既定が切。評価 E1 は司令塔が本物の Noesis・LLM で行う。
 
 - 2026-12-11 Opus: 波 1 の関門・PR。調査 3 本（鮮度と妥当性・海外の情報源・国会図書館の 24 冊の実測）。
 - 2026-12-11 Opus: 棚卸し 3 本（ControlDeck・Noesis・NDL の調査）、実データの見本（データセットの分布・PID 1025358 の layouttext と fulltext・PID 953452 の 403）、計画、worktree 2 つ。
