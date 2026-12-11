@@ -268,6 +268,14 @@ ROUTES: tuple[Route, ...] = (
           ("confidential", "local_only"), _o("knowledge/unified_search.py", "models_mgmt/runtime_provider.py"), "llm",
           "問いの文字列はクラウドへ送らない（local_only=True）。評価ではサーバーの外からゲートウェイの HTTP を使う（GPU の割り当て）"),
     Route("ui-api-news", "frontend", "news", "api", "ニュースの閲覧・ソース管理・ハブの設定", ("auth",), _o("news/router.py"), "ui"),
+    Route("knowledge-atlas-llm", "knowledge", "runtime_provider", "gateway",
+          "技術の体系（Atlas）の処理の係: 本の選別（冒頭の要約と取り込むかの判定）・章ごとの概念と知識の項目の抽出（引用は原文と一字一句照合し、旧単位・旧規格は規則で古さの印）。手元の本は機密・local_only のまま",
+          ("confidential", "local_only"), _o("knowledge/atlas_llm.py", "knowledge/atlas_worker.py", "knowledge/atlas_queue.py", "knowledge/atlas_store.py"), "external",
+          "LLM はゲートウェイ（runtime_provider の宛先は doc_translate.target_for → require_local_target・local_only=True）だけ。この版にクラウドの道は無い。"
+          "手元の本（資料集 books ほか）は atlas_queue の台帳（data/knowledge/atlas/ledger.json）から引き、文書の方針（intake.effective_policy）の ai_use・機密を台帳へ写す。prohibited は入れない。"
+          "結果は ControlDeck の文書の meta.atlas に置き、Noesis へは送らない（atlas_queue は hub_link を使わない。試験が確かめる）。Noesis の本は hub_jobs と同じ借り手（ext-news-hub-link）。"
+          "前景（対話・調査）が手元の LLM を使っているあいだは動かない（atlas_llm.wait_idle）。LLM の返事は生のまま保存して再解析できる（atlas_store.save_reply）。"
+          "測る口: 1 冊ごとの段の時間・LLM の呼び出し数・文字数・項目の数・A で落ちた数・B の印を台帳へ（./deck.sh atlas status）"),
     Route("ui-api-translate", "frontend", "news", "api",
           "英語の文の「訳す」（見出し・まとめの英語の見出し・記事の板）と、資料の本文・要約・請求項の「訳す」「要約する」（章・ページ・選んだ範囲。できた塊から順に返す）",
           ("auth", "confidential", "local_only", "audit"), _o("news/translate.py", "knowledge/doc_translate.py", "knowledge/translate_queue.py", "knowledge/translate_router.py", "knowledge/router.py"), "ui",
@@ -976,7 +984,7 @@ ROUTES: tuple[Route, ...] = (
           ("auth", "audit", "path_check"), _o("features/registry.py", "features/cli.py", "features/playwright_browsers.py"), "external"),
     Route("ext-news-hub-link", "backend", "news_hub", "egress", "Noesis とのペアリング・差分の同期・仕事の貸し出し（LAN。リダイレクトを辿らない）",
           ("auth", "no_secrets", "audit", "ssrf_guard"),
-          _o("news/hub_link.py", "news/hub_route.py", "news/hub_sync.py", "news/hub_jobs.py", "news/hub_discovery.py", "knowledge/noesis_replica.py", "knowledge/noesis_migrate.py", "knowledge/noesis_docs_sync.py", "knowledge/federated.py", "knowledge/noesis_shadow.py", "knowledge/noesis_watch.py", "news/noesis_view.py", "board/outbox.py", "board/tools.py", "board/pitfalls.py"), "external",
+          _o("news/hub_link.py", "news/hub_route.py", "news/hub_sync.py", "news/hub_jobs.py", "knowledge/atlas_worker.py", "news/hub_discovery.py", "knowledge/noesis_replica.py", "knowledge/noesis_migrate.py", "knowledge/noesis_docs_sync.py", "knowledge/federated.py", "knowledge/noesis_shadow.py", "knowledge/noesis_watch.py", "news/noesis_view.py", "board/outbox.py", "board/tools.py", "board/pitfalls.py"), "external",
           "（N3: PC の写し knowledge/noesis_replica も、同じ hub_link.call の 1 本で /changes?shard= を読む。新しい通信の道は作らない。既定は切）"
           "（N4: 一般の公開の知識の移行 noesis_migrate は POST /knowledge/documents〔Noesis の入口 intake〕と GET /knowledge/manifest だけを同じ hub_link.call で呼ぶ。本番へは --linked --confirm-production のときだけ。"
           "機密（--sensitivity confidential）は Noesis の金庫の分野 general_vault へ、同じ POST /knowledge/documents〔include_vault・連携の鍵の vault の範囲〕と GET /knowledge/shards・manifest・戻しの DELETE /knowledge/documents だけ。守る資料〔protection.is_protected_doc〕は移さない）"
@@ -993,6 +1001,8 @@ ROUTES: tuple[Route, ...] = (
           "（複数の Noesis 2026-12-01: つなぎ先は一覧〔hub.json。1 件のあいだは旧い形のまま〕。通信の道は増やさず、どの宛先へ呼ぶかを news/hub_route が決めるだけ。"
           "書く・仕事を借りる・鍵を渡す・差分の同期は正本〔同じ組の role=primary で世代が最も高い〕へ。読む〔noesis_search・read・changes・hub_expand・影の読み〕は同じ機械の写しを既定に、遅れ・遅さ・届かないときは正本、遅いときだけ両方へ〔ヘッジ・読むだけ〕。"
           "別の組〔cluster_id が違う〕は読むだけで並べる。書かない・仕事を借りない。区分・鍵の守りは経路が増えても同じ: 各つなぎ先の鍵は個別に暗号化し、読む道具は公開の区分だけ）"
+          "（Atlas 2026-12-11: knowledge/atlas_worker は hub_jobs と同じ借り手の流儀で POST /jobs/claim・complete を呼び、種類 atlas.triage・atlas.p2・atlas.p3 だけを借りる〔設定 news.hub.atlas 既定は切・前景が LLM を使っていれば借りない〕。"
+          "書き戻しは Noesis の既存の口だけ: POST /atlas/books/{pid}/triage・POST /knowledge/documents〔P2。公開の本だけ・入口 intake〕・POST /atlas/claims・POST /atlas/mentions・POST /atlas/claims/{id}/status〔B の印〕と、原文を読む GET /knowledge/books/{pid}/page/{koma}/text・GET /knowledge/documents/…・GET /atlas/books/{pid}/concepts・GET /atlas/concepts/{id}。手元の本の結果は送らない）"
           "クライアントは宛先（スキーム・ホスト・ポート）ごとに 1 つを使い回す（keep-alive。作るたびに約 15 ms＋接続の張り直しだったため。timeout・トークンは要求ごと）。接続を張るたびの出口の検査は変わらない。指紋の目視確認が済むまで同期しない。トークン・秘密鍵は暗号化して保存。出口は egress.guarded_sync_client（PRIVATE_OK_POLICY: LAN・ループバックは通し、メタデータは通さない。検査済みの IP へ接続）"),
     Route("ext-hub-expand", "knowledge", "news_hub", "egress", "検索の語の拡張（問いの文をハブの検索 API へ送り、別名・上位下位の語をもらう。特許・Web 調査・RAG。LAN・読むだけ・LLM なし）",
           ("confidential", "no_secrets", "ssrf_guard"),

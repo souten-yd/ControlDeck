@@ -1,5 +1,17 @@
 # 実装状況
 
+## 2026-12-11 技術の体系の処理の係 atlas_worker（W2・feat/atlas-worker）
+
+- 計画 `docs/PLAN-knowledge-atlas.md` §4・§11・§12・§15。Noesis の jobs（`atlas.triage`・`atlas.p2`・`atlas.p3`）を借りて処理し、手元の本（資料集 books ほか）は台帳から同じ処理へ流す。
+- **借り手**: `knowledge/atlas_worker.py`（`news/hub_sync.tick` が設定 `news.hub.atlas`〔既定は切・間隔・1 回の件数・モデル〕で呼ぶ。通信は `hub_link.call` の 1 本・前景が LLM を使っていれば借りない）。
+- **台帳**: `knowledge/atlas_queue.py`（translate_queue と同じ状態・再開・前景への道譲り。実体は `atlas_store.py` の `data/knowledge/atlas/ledger.json`）。区分（ai_use・機密）を引き継ぎ、結果は文書の `meta.atlas` に置いて Noesis へ送らない。
+- **選別 P1.5**: 書誌・目次・冒頭 6,000 字 → 要約・verdict・理由・種類・分野。重点の 9 分野の外は include にしない。LLM の返事は生のまま `atlas/replies/` に保存（`parse_triage` に通し直せる）。
+- **P2**: `docextract.from_layouttext` → `atlas_chunks`（座標の読み順）→ 現代語の層 `atlas_modern`（規則だけ・edits で原文へ戻せる）→ 既存の埋め込みの道 → Noesis `POST /knowledge/documents`（stage=P2・チャンクは L0・現代語は locator.modern）。
+- **P3**: 章ごとに概念・知識の項目（as_of=刊行年）。A（引用の一字一句の照合）を必ず通し、B（`atlas_rules` の旧単位・旧規格・刊行年）に当たった項目は outdated の候補として `POST /atlas/claims/{id}/status`（rule）で印を付ける。
+- **測る口**: 1 冊ごとに段の時間・LLM の呼び出し数・文字数・項目の数・A で落ちた数・B の印（`./deck.sh atlas status`）。評価 E1 で使う。
+- CLI: `./deck.sh atlas backfill [--collection 名] [--kind book] [--dry-run]`・`./deck.sh atlas status [--json]`。段の版は `stages.ATLAS_ORDER`・`atlas_stale`。
+- route_map に `knowledge-atlas-llm` を足し、`ext-news-hub-link` の owner に atlas_worker を追加。試験: `test_atlas_modern.py`・`test_atlas_worker.py`・`test_atlas_queue.py`。
+
 ## 2026-12-10 Nexarch の検証の段（Lean 4・feat/nexarch-lean）
 
 - 利用者の決定「Lean 4 の形式検証を Nexarch に適用する」。合否を LLM でなく Lean の照合器が決める段（`docs/PLAN-nexarch-team.md`「Lean 4 の形式検証」）。

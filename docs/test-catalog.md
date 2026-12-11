@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 438 ファイル、4989 テスト（目的の未記入 7 ファイル）
+- backend: 441 ファイル、5022 テスト（目的の未記入 7 ファイル）
 - E2E: 207 spec、536 テスト
 
 ## backend（backend/tests）
@@ -508,6 +508,37 @@
 - `test_frontend_and_backend_share_the_routing_words` — 画面とサーバーが同じ語の表を読む（ずれると判定が食い違う）。
 - `test_llm_plan_can_choose_deep`
 
+### backend/tests/test_atlas_modern.py
+
+目的: 目的: 現代語の層（knowledge/atlas_modern.py・計画 §11.4 の 1 の表記の現代化）と、P2 のチャンク（atlas_chunks.py）の試験。ネットへ出ない。 守ること: - 規則だけ（LLM なし・語の辞書なし）。変えた箇所は edits に残り、revert で原文へ完全に戻せる（原文は一字も変えずに持つための検算）。 - 入れてはいけない規則（誤変換しやすいもの）を、反例の試験として残す（くわ・づ・かう・ならう・外来語のカタカナ・助詞の へ・ひとり・彼はずっと）。 - 実データの見本（tests/fixtures/ndl の 1025358『電気機械変圧器及非同期機』）で、旧字体・空白・仮名遣いが現代語になり、数式の 〓 と数値は原文のまま残る。 - P2 のチャンクは座標の読み順で、チャンクはコマをまたがず、原文と現代語の層が一対一。章は見出しで区切る。 根拠: 2026-12-11 計画 §11.4（原文は一字も変えない・知識は現代語の層で書く）・利用者「誤変換しやすい規則は入れない」。
+
+- `test_kana_rules`
+- `test_okurigana_rules_need_a_kanji_and_a_continuation`
+- `test_rules_that_would_break_modern_words_are_not_applied`
+- `test_katakana_mixed_converts_only_particles_and_endings_not_loanwords`
+- `test_katakana_is_left_alone_in_modern_hiragana_text`
+- `test_revert_restores_the_original_exactly`
+- `test_fixture_examples_five_conversions` — 実データの見本（コマ 9・20）の行が、規則で現代語になる（原文の 〓・数式・数値は変わらない）。
+- `test_chunks_follow_reading_order_one_to_one_with_modern_layer`
+- `test_chapters_split_at_headings_and_by_size`
+- `test_chunks_from_text_for_books_without_layout`
+
+### backend/tests/test_atlas_queue.py
+
+目的: 目的: 手元の本を Atlas の処理へ流す台帳と係（knowledge/atlas_queue.py・atlas_store.py・atlas_cli.py）の試験。LLM・埋め込みは模擬。 守ること: - **区分の引き継ぎ**: 手元の本（機密・local_only）は手元の LLM だけで処理し、結果は文書の meta.atlas に置く。**Noesis へは何も送らない**（hub_link.call を呼ばない。呼べば落ちる）。 利用条件で AI に入力できない（prohibited）本は台帳へ入れない（日本語の理由）。 - 選別が include 以外（hold・exclude）の本は選別で止まる（P2・P3 を作らない）。人が include にすると続く。 - 段の版: 済んだ段の版が今と同じなら飛ばし、版が違う段から後ろだけを作り直す（backfill をもう一度流しても何も積まない）。 - backfill は既存の文書を積み、--dry-run は積まずに数える。台帳は「再起動」（メモリを捨てる）で続きから。CLI の status が 1 冊ごとの測定（A で落ちた数・B の印）を見せる。 根拠: 計画 §11.1・§11.3、利用者「区分を引き継ぐ・backfill・済んだ段は版で飛ばす・測る口」（2026-12-11）。
+
+- `test_local_book_runs_all_stages_into_meta_and_never_calls_noesis`
+- `test_prohibited_book_is_refused_with_a_reason`
+- `test_hold_stops_at_triage_and_include_continues`
+- `test_out_of_focus_book_is_held_even_if_llm_says_include`
+- `test_title_rule_holds_without_llm`
+- `test_stage_versions_skip_done_stages_and_rebuild_from_the_stale_one`
+- `test_backfill_counts_and_dry_run`
+- `test_restart_resumes_running_items_and_pause_resume`
+- `test_busy_foreground_puts_the_book_back_to_waiting`
+- `test_cli_status_shows_per_book_measurements`
+- `test_ledger_survives_in_the_file_and_is_reread_when_another_process_changes_it`
+
 ### backend/tests/test_atlas_wave1.py
 
 目的: 技術の体系（docs/PLAN-knowledge-atlas.md）の波 1 の試験。 目的: (1) 判定シートの種類 public_domain（保護期間満了は公開・本文あり／許諾・裁定は書誌だけ）が入口と同じ結果になること、 (2) NDL の layouttext が docextract のレイアウトへ変わること（読み順・見出し・CONF・目次）、 (3) 旧字体・OCR の空白の正規化が索引と問いの両方に効き、新字体の問いで旧字体の本文が引けること、 (4) Deep Research の情報源 knowledge と CLI が同じ串刺し検索を呼び、守りの区分（consumer）が効くこと。 評価: 見本（NDL の実データ）で、新字体の問いが旧字体の本文を引け、正規化を外すと引けなくなる。守る資料は cloud の結果に出ず、人（human）には出る。 対象: feature:knowledge, route:search-unified, file:backend/app/knowledge/policy_sheet.py, file:backend/app/knowledge/docextract.py, file:backend/app/knowledge/kanjivar.py, file:backend/app/knowledge/search_cli.py 根拠: 計画 §4.3・§5・§10。見本は tests/fixtures/ndl/（国立国会図書館デジタルコレクション・PDM。1025358 『電気機械変圧器及非同期機』）。
@@ -533,6 +564,23 @@
 - `test_knowledge_search_for_deep_research_hides_protected_from_cloud`
 - `test_deep_research_knows_the_knowledge_source_and_default_consumer_is_cloud`
 - `test_cli_search_one_line_per_hit_and_respects_consumer`
+
+### backend/tests/test_atlas_worker.py
+
+目的: 目的: Atlas の処理の係（knowledge/atlas_worker.py）の試験。Noesis も LLM も埋め込みも全部模擬（ネットへ出ない・本物の LLM を呼ばない）。 守ること: - 選別（P1.5）: 返事を検査して判定にし、重点の 9 分野の外の本は include にしない（hold へ寄せる）。返事は生のまま保存され、同じ返事を解析へ通し直せる。 - P2: 読み順のチャンク・現代語の層（一対一）・埋め込みを作り、Noesis の POST /knowledge/documents へ stage=P2 で書く。チャンクは L0（原文）のまま、現代語は locator.modern。 - P3: **A（引用の一字一句の照合）**: 引用が原文のチャンクに無い項目は捨てる（落ちた数を測る）。quote_modern を付ける。as_of は刊行年。新しい項目は unverified。 **B（規則）**: 旧単位・旧規格・刊行年に当たった項目は outdated の候補として Noesis の状態の口へ rule で書く。 - 借り手: atlas.triage・atlas.p2・atlas.p3 を借りて処理して返す（既存の jobs/claim・complete）。前景が LLM を使っていれば借りない。失敗は失敗として返す。 - 測る口: 1 冊ごとに段ごとの時間・LLM の呼び出し数・文字数・項目の数・A で落ちた数・B の印を台帳に残す。 根拠: 計画 §11.2・§11.4・§12.2・§15、利用者「A を必ず通す・B を通す・測る口」（2026-12-11）。
+
+- `test_triage_parse_focus_guard_and_replay`
+- `test_triage_rule_skips_llm_for_local_books`
+- `test_validate_items_a_check_and_b_rules`
+- `test_year_rule_marks_old_values_but_not_definitions`
+- `test_triage_job_posts_to_noesis_and_records_metrics`
+- `test_p2_job_builds_chunks_modern_layer_and_embeds`
+- `test_p3_job_a_check_b_marks_stage_bump_and_metrics`
+- `test_p3_b_mark_is_posted_as_outdated_by_rule`
+- `test_failed_jobs_are_returned_as_failed_and_recorded`
+- `test_no_claim_while_foreground_uses_the_llm`
+- `test_only_configured_kinds_are_claimed`
+- `test_exact_span_returns_the_original_substring_ignoring_whitespace`
 
 ### backend/tests/test_audit_aggregation.py
 
@@ -8762,7 +8810,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 645・試験 5525・目的の未記入 2（ラベル無しの従来の説明 187・対象を書いていない 418）
+- 試験ファイル 648・試験 5558・目的の未記入 2（ラベル無しの従来の説明 187・対象を書いていない 421）
 - 対象が消えた試験（統廃合の候補）: 35 件
 
   - `backend/tests/test_commander_team_defaults.py`: `api:PUT /commander/settings/team-default-values`（api の一覧に無い（消えた・改名した））
@@ -8819,7 +8867,7 @@
 | `files` | 2 | 6 |
 | `github` | 0 | 1 |
 | `hardware-tuning` | 1 | 5 |
-| `knowledge` | 22 | 58 |
+| `knowledge` | 22 | 61 |
 | `llm-gateway` | 3 | 8 |
 | `logs` | 2 | 0 |
 | `memory` | 0 | 0 |
