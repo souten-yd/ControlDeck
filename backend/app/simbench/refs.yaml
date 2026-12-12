@@ -1,0 +1,194 @@
+# 参照の実装の索引（Noesis の software・種類 code_ref へ送る箇所の一覧。手で持つ小さな表）。
+# 目的: 17 repo の全ファイルは送らず、各分野で「式や制御則が実装に落ちている箇所」だけを選んで、概念の札つきで第二の脳に入れる。
+# 形: repos.<owner/repo>.dir = 写し（/data2tb/archives/sim-refs/<dir>）、items[].path = repo 内のパス、lines = [始まり, 終わり]（1 始まり・両端を含む。省略は全体）、
+#     max_chars = 本文の上限（省略は 40000 字）、title = 題、why = 選んだ理由（1〜2 文）、concepts = 概念の札（日・英。repo 共通の札に足される）。
+# 区分（copyable / read_only）・ライセンス・コミットは MANIFEST.csv が正（ここには書かない）。read_only の本文には「読んで学ぶだけ」の注記が入る。
+# 検査: tests/test_simbench_refs.py（パスの実在・重複・件数）。写しが無い環境では実在の検査を飛ばす。
+version: 1
+repos:
+  barbagroup/CFDPython:
+    dir: barbagroup__CFDPython
+    domain: fluid
+    concepts: {ja: [数値流体力学, 有限差分法], en: [computational fluid dynamics, finite difference method]}
+    items:
+      - {path: README.md, title: "CFD Python（12 steps to Navier–Stokes）の案内", why: "12 ステップの教材の全体像。流体シミュレーションを作る注文の入口になる。", concepts: {ja: [ナビエ–ストークス方程式, 教材], en: [Navier–Stokes equations, tutorial]}}
+      - {path: lessons/03_CFL_Condition.ipynb, title: "CFL 条件（時間刻みと安定性）", why: "陽解法の時間刻みの上限を式と数値で示す。", concepts: {ja: [CFL 条件, 数値安定性, 時間刻み], en: [CFL condition, numerical stability, time step]}}
+      - {path: lessons/05_Step_4.ipynb, title: "Step 4: 1 次元バーガース方程式", why: "対流＋拡散の最小のモデル。離散化と厳密解の比較がある。", concepts: {ja: [バーガース方程式, 対流拡散, 厳密解], en: [Burgers equation, convection-diffusion, exact solution]}}
+      - {path: lessons/13_Step_10.ipynb, title: "Step 10: 2 次元ポアソン方程式", why: "圧力ポアソン方程式の反復解法の基本。", concepts: {ja: [ポアソン方程式, 圧力方程式, 反復法], en: [Poisson equation, pressure equation, iterative solver]}}
+      - {path: lessons/14_Step_11.ipynb, title: "Step 11: 蓋駆動キャビティ流れ（2D ナビエ–ストークス）", why: "圧力補正法で非圧縮流れを解く手順。蓋駆動キャビティのベンチマークの手本。", concepts: {ja: [蓋駆動キャビティ, 非圧縮流れ, 圧力補正法], en: [lid-driven cavity, incompressible flow, pressure correction]}}
+      - {path: lessons/15_Step_12.ipynb, title: "Step 12: チャネル流れ（周期境界・体積力）", why: "ポアズイユ流れの数値解。解析解との比較に使える。", concepts: {ja: [ポアズイユ流れ, 周期境界条件, チャネル流れ], en: [Poiseuille flow, periodic boundary condition, channel flow]}}
+  tum-pbs/PhiFlow:
+    dir: tum-pbs__PhiFlow
+    domain: fluid
+    concepts: {ja: [数値流体力学, 微分可能シミュレーション], en: [computational fluid dynamics, differentiable simulation]}
+    items:
+      - {path: README.md, title: "PhiFlow の案内", why: "微分可能な流体シミュレーションの枠組みの概要。", concepts: {ja: [格子流体], en: [grid-based fluid]}}
+      - {path: phi/physics/fluid.py, title: "非圧縮流れの圧力投影（make_incompressible）", why: "圧力投影の実装。発散をゼロにする手続きの手本。", concepts: {ja: [圧力投影, 非圧縮条件, 発散], en: [pressure projection, incompressibility, divergence]}}
+      - {path: phi/physics/advect.py, title: "移流（セミラグランジュ・MacCormack）", why: "移流項の離散化の選択肢が並ぶ。", concepts: {ja: [移流, セミラグランジュ法, マコーマック法], en: [advection, semi-Lagrangian, MacCormack scheme]}}
+      - {path: phi/physics/diffuse.py, title: "拡散（陽解法・陰解法）", why: "拡散項の時間積分と安定性。", concepts: {ja: [拡散, 陰解法, 陽解法], en: [diffusion, implicit scheme, explicit scheme]}}
+  lettucecfd/lettuce:
+    dir: lettucecfd__lettuce
+    domain: fluid
+    concepts: {ja: [格子ボルツマン法], en: [lattice Boltzmann method]}
+    items:
+      - {path: README.md, title: "lettuce（格子ボルツマン法）の案内", why: "GPU 上の LBM の枠組みと単位変換の考え方。", concepts: {ja: [GPU 計算], en: [GPU computing]}}
+      - {path: lettuce/_simulation.py, title: "LBM の時間発展（衝突と並進）", why: "衝突・並進・境界の順序が 1 か所にある。LBM の核。", concepts: {ja: [衝突と並進, 時間発展], en: [collision and streaming, time stepping]}}
+      - {path: lettuce/ext/_stencil/d2q9.py, title: "D2Q9 の速度集合と重み", why: "2 次元 LBM の格子定数。", concepts: {ja: [D2Q9, 速度集合, 格子の重み], en: [D2Q9, velocity set, lattice weights]}}
+      - {path: lettuce/ext/_equilibrium/quadratic_equilibrium.py, title: "2 次の平衡分布関数", why: "マクスウェル分布の 2 次近似。", concepts: {ja: [平衡分布関数, マクスウェル分布], en: [equilibrium distribution, Maxwell distribution]}}
+      - {path: lettuce/ext/_collision/bgk_collision.py, title: "BGK 衝突（単一緩和時間）", why: "最も基本の衝突演算子。粘性との関係を持つ。", concepts: {ja: [BGK 衝突, 緩和時間, 動粘性], en: [BGK collision, relaxation time, kinematic viscosity]}}
+      - {path: lettuce/ext/_collision/trt_collision.py, title: "TRT 衝突（2 緩和時間）", why: "壁位置の粘性依存を抑える衝突演算子。", concepts: {ja: [TRT 衝突, 多緩和時間], en: [TRT collision, multiple relaxation time]}}
+      - {path: lettuce/ext/_boundary/bounce_back_boundary.py, title: "バウンスバック境界", why: "粘着壁の LBM での表し方。", concepts: {ja: [バウンスバック, 粘着条件, 壁境界], en: [bounce-back, no-slip condition, wall boundary]}}
+      - {path: lettuce/ext/_flows/taylorgreen.py, title: "Taylor–Green 渦の初期条件と解析解", why: "ベンチマーク Taylor–Green 渦 2D の手本。", concepts: {ja: [Taylor–Green 渦, 解析解, 初期条件], en: [Taylor–Green vortex, analytical solution, initial condition]}}
+  PyFR/PyFR:
+    dir: PyFR__PyFR
+    domain: fluid
+    concepts: {ja: [フラックス再構築法, 高次精度], en: [flux reconstruction, high-order method]}
+    items:
+      - {path: README.md, title: "PyFR の案内", why: "高次の非構造格子ソルバーの概要。", concepts: {ja: [非構造格子], en: [unstructured mesh]}}
+      - {path: pyfr/solvers/euler/elements.py, title: "圧縮性オイラー方程式の要素（フラックス・カーネル）", why: "保存則のフラックスの定義。", concepts: {ja: [オイラー方程式, 圧縮性流れ, 保存則], en: [Euler equations, compressible flow, conservation law]}}
+      - {path: pyfr/solvers/navstokes/elements.py, title: "圧縮性ナビエ–ストークスの要素（粘性項）", why: "粘性フラックスの定義。", concepts: {ja: [ナビエ–ストークス方程式, 粘性項], en: [Navier–Stokes equations, viscous flux]}}
+      - {path: pyfr/solvers/baseadvec/shockcapturing.py, title: "衝撃波の捕獲（人工粘性）", why: "不連続の扱い。Sod の衝撃波管の検証に関係する。", concepts: {ja: [衝撃波捕獲, 人工粘性, Sod の衝撃波管], en: [shock capturing, artificial viscosity, Sod shock tube]}}
+      - {path: doc/src/user_guide.rst, title: "PyFR の利用者の手引き（設定ファイルの項目）", why: "ソルバー・境界条件・時間積分の設定項目の一覧。", concepts: {ja: [設定項目, 境界条件], en: [configuration, boundary conditions]}}
+  OpenFOAM/OpenFOAM-dev:
+    dir: OpenFOAM__OpenFOAM-dev
+    domain: fluid
+    concepts: {ja: [有限体積法, OpenFOAM], en: [finite volume method, OpenFOAM]}
+    items:
+      - {path: README.org, title: "OpenFOAM の案内", why: "構成の概要。", concepts: {ja: [CFD ソルバー], en: [CFD solver]}}
+      - {path: applications/legacy/incompressible/icoFoam/icoFoam.C, title: "icoFoam（非圧縮・層流・PISO）", why: "運動量予測→圧力方程式→速度補正の PISO ループが 143 行に収まる。圧力–速度連成の手本。", concepts: {ja: [icoFoam, PISO 法, 圧力–速度連成, 非圧縮流れ], en: [icoFoam, PISO algorithm, pressure-velocity coupling, incompressible flow]}}
+      - {path: applications/legacy/incompressible/icoFoam/createFields.H, title: "icoFoam の場の定義（p・U・nu・phi）", why: "場と物性値の宣言。", concepts: {ja: [場の定義, 動粘性], en: [field definition, kinematic viscosity]}}
+      - {path: tutorials/legacy/incompressible/icoFoam/cavity/cavity/system/fvSchemes, title: "キャビティの離散化スキームの設定", why: "時間・勾配・発散・ラプラシアンの離散化の選び方。", concepts: {ja: [離散化スキーム, 蓋駆動キャビティ], en: [discretisation schemes, lid-driven cavity]}}
+      - {path: tutorials/legacy/incompressible/icoFoam/cavity/cavity/system/fvSolution, title: "キャビティの線形ソルバー・PISO の設定", why: "圧力ソルバーの許容値と PISO の補正回数。", concepts: {ja: [線形ソルバー, 収束判定], en: [linear solver, convergence criterion]}}
+      - {path: tutorials/legacy/incompressible/icoFoam/cavity/cavity/system/blockMeshDict, title: "キャビティの格子（blockMesh）", why: "構造格子の定義の例。", concepts: {ja: [格子生成, 構造格子], en: [mesh generation, structured mesh]}}
+  NGSolve/TEAM-problems:
+    dir: NGSolve__TEAM-problems
+    domain: em
+    concepts: {ja: [電磁界解析, 有限要素法, TEAM ベンチマーク], en: [electromagnetic analysis, finite element method, TEAM benchmark]}
+    items:
+      - {path: intro.md, title: "TEAM 問題集（NGSolve）の案内", why: "TEAM ベンチマークの NGSolve による解き直しの一覧。", concepts: {ja: [ベンチマーク問題集], en: [benchmark problems]}}
+      - {path: TEAM-7/team7TPhiT0_withMS.py, title: "TEAM 7: 非対称導体板の渦電流（T–Φ 法）", why: "TEAM 7 の完成した解法。A–φ・T–Ω の違い、板の渦電流、測定値との比較を含む。", concepts: {ja: [TEAM 7, 渦電流, T–Φ 法, 非対称導体板], en: [TEAM 7, eddy current, T-Phi formulation, asymmetric conductor plate]}}
+      - {path: TEAM-7/team7.ipynb, title: "TEAM 7 の解説ノート", why: "問題の設定・メッシュ・境界条件・結果の比較を文章で追える。", concepts: {ja: [渦電流解析, 境界条件, 測定値との比較], en: [eddy current analysis, boundary conditions, comparison with measurement]}}
+      - {path: TEAM-23/team23.py, title: "TEAM 23: 電磁揺動・トルクの問題", why: "非線形材料・力の計算を含む別の TEAM 問題。", concepts: {ja: [TEAM 23, 電磁力], en: [TEAM 23, electromagnetic force]}}
+      - {path: TEAM-24/team24.py, title: "TEAM 24: 非線形磁気特性を持つ回転機", why: "BH 曲線を使う非線形磁界解析の手本。", concepts: {ja: [TEAM 24, BH 曲線, 非線形磁気特性], en: [TEAM 24, BH curve, nonlinear magnetic material]}}
+      - {path: TEAM-24/bhcurve.py, title: "TEAM 24 の BH 曲線の定義", why: "BH 曲線の表現と補間。", concepts: {ja: [BH 曲線, 補間], en: [BH curve, interpolation]}}
+      - {path: TEAM-13/solution_of_team13_problem.ipynb, title: "TEAM 13: 非線形の磁気静的問題の解法", why: "非線形反復（ニュートン法）の手順。", concepts: {ja: [TEAM 13, ニュートン法, 非線形磁界解析], en: [TEAM 13, Newton method, nonlinear magnetic analysis]}}
+  mfem/mfem:
+    dir: mfem__mfem
+    domain: em
+    concepts: {ja: [有限要素法], en: [finite element method]}
+    items:
+      - {path: README.md, title: "MFEM の案内", why: "ライブラリの概要。", concepts: {ja: [高次有限要素], en: [high-order finite elements]}}
+      - {path: examples/ex1.cpp, title: "ex1: ポアソン方程式（H1 要素）", why: "有限要素の最小の手本。弱形式・組み立て・境界条件の流れ。", concepts: {ja: [ポアソン方程式, 弱形式, 境界条件], en: [Poisson equation, weak form, boundary conditions]}}
+      - {path: examples/ex3.cpp, title: "ex3: curl-curl（Maxwell）問題と Nédélec 要素", why: "電磁界の H(curl) 要素の手本。電磁気解析の核。", concepts: {ja: [Maxwell 方程式, Nédélec 要素, curl-curl 方程式, H(curl)], en: [Maxwell equations, Nedelec elements, curl-curl equation, H(curl)]}}
+      - {path: examples/ex22.cpp, title: "ex22: 減衰調和振動（複素係数）", why: "周波数領域・複素数の問題の扱い。渦電流の周波数領域に関係する。", concepts: {ja: [周波数領域, 複素係数, 調和解析], en: [frequency domain, complex coefficients, harmonic analysis]}}
+      - {path: miniapps/electromagnetics/tesla.cpp, title: "Tesla: 静磁界のミニアプリ", why: "永久磁石・電流源の静磁界。磁気ベクトルポテンシャルの手本。", concepts: {ja: [静磁界, 永久磁石, 磁気ベクトルポテンシャル], en: [magnetostatics, permanent magnet, magnetic vector potential]}}
+      - {path: miniapps/electromagnetics/joule_solver.cpp, title: "Joule: 渦電流のジュール熱の連成", why: "電磁–熱の連成の手本。", concepts: {ja: [ジュール熱, 電磁熱連成, 渦電流], en: [Joule heating, electro-thermal coupling, eddy current]}}
+      - {path: miniapps/electromagnetics/maxwell_solver.cpp, title: "Maxwell: 時間領域のマクスウェル方程式", why: "時間領域の電磁界の離散化。", concepts: {ja: [時間領域, マクスウェル方程式], en: [time domain, Maxwell equations]}}
+  kinnala/scikit-fem:
+    dir: kinnala__scikit-fem
+    domain: em
+    concepts: {ja: [有限要素法], en: [finite element method]}
+    items:
+      - {path: README.md, title: "scikit-fem の案内", why: "純 Python の有限要素ライブラリの概要。", concepts: {ja: [Python 有限要素], en: [Python finite elements]}}
+      - {path: docs/examples/ex01.py, title: "ex01: ポアソン方程式", why: "最小の弱形式の書き方。", concepts: {ja: [ポアソン方程式, 弱形式], en: [Poisson equation, weak form]}}
+      - {path: docs/examples/ex33.py, title: "ex33: Nédélec 要素による curl-curl 問題", why: "電磁界の H(curl) 要素を Python で最小に書いた例。", concepts: {ja: [Nédélec 要素, curl-curl 方程式, マクスウェル方程式], en: [Nedelec elements, curl-curl equation, Maxwell equations]}}
+      - {path: docs/examples/ex46.py, title: "ex46: 導波管のカットオフと空洞共振（固有値問題）", why: "電磁界の固有値問題。導波管のモードの検算に使える。", concepts: {ja: [導波管, カットオフ周波数, 空洞共振, 固有値問題], en: [waveguide, cutoff frequency, cavity resonance, eigenvalue problem]}}
+      - {path: docs/examples/ex37.py, title: "ex37: 混合ポアソン方程式と Raviart–Thomas 要素", why: "H(div) 要素の手本。電束密度に対応する。", concepts: {ja: [Raviart–Thomas 要素, 混合定式化, H(div)], en: [Raviart-Thomas element, mixed formulation, H(div)]}}
+      - {path: docs/examples/ex18.py, title: "ex18: ストークス方程式", why: "流体の混合有限要素（速度・圧力）の最小の例。", concepts: {ja: [ストークス方程式, 混合有限要素, クリーピング流れ], en: [Stokes equations, mixed finite elements, creeping flow]}}
+  Eomys/pyleecan:
+    dir: Eomys__pyleecan
+    domain: motor
+    concepts: {ja: [電動機設計, 同期機], en: [electric machine design, synchronous machine]}
+    items:
+      - {path: README.md, title: "pyleecan の案内", why: "電動機の設計・解析の枠組みの概要。", concepts: {ja: [電動機の解析], en: [electric machine analysis]}}
+      - {path: pyleecan/Methods/Simulation/EEC_PMSM/solve.py, title: "PMSM の等価回路（dq 軸）の解法", why: "PMSM の dq 電圧方程式を数値で解く手順。", concepts: {ja: [PMSM, dq 軸, 等価回路, 電圧方程式], en: [PMSM, dq axis, equivalent circuit, voltage equation]}}
+      - {path: pyleecan/Methods/Simulation/EEC_PMSM/comp_torque_sync_rel.py, title: "同期トルクとリラクタンストルクの計算", why: "トルクの式の分解。", concepts: {ja: [トルク, リラクタンストルク, 突極性], en: [torque, reluctance torque, saliency]}}
+      - {path: pyleecan/Methods/Simulation/ElecLUTdq/solve_MTPA.py, title: "MTPA（最大トルク電流比）の解法", why: "電流指令の最適化の実装。", concepts: {ja: [MTPA, 最大トルク電流比, 電流指令], en: [MTPA, maximum torque per ampere, current reference]}}
+      - {path: pyleecan/Methods/Simulation/EEC_PMSM/comp_BEMF_harmonics.py, title: "逆起電力の高調波", why: "逆起電力（誘起電圧）の計算。センサレスの観測器の基準に関係する。", concepts: {ja: [逆起電力, 誘起電圧, 高調波], en: [back-EMF, induced voltage, harmonics]}}
+      - {path: Tutorials/05_tuto_Elec.ipynb, title: "電気回路の解析のチュートリアル（Elec モジュール）", why: "dq 軸の解析の使い方の流れ。", concepts: {ja: [電気的な解析, チュートリアル], en: [electrical analysis, tutorial]}}
+  upb-lea/gym-electric-motor:
+    dir: upb-lea__gym-electric-motor
+    domain: motor
+    concepts: {ja: [電動機モデル, モータ制御], en: [electric motor model, motor control]}
+    items:
+      - {path: README.md, title: "gym-electric-motor の案内", why: "電動機・インバータ・負荷のシミュレーションの枠組み。", concepts: {ja: [強化学習環境, 電動機の模擬], en: [reinforcement learning environment, motor simulation]}}
+      - {path: src/gym_electric_motor/physical_systems/electric_motors/permanent_magnet_synchronous_motor.py, title: "PMSM のモデル（dq の微分方程式・トルク）", why: "PMSM の電気方程式とトルクの式が 173 行で完結する。基準の定数の組もある。", concepts: {ja: [PMSM, dq 軸, 電圧方程式, トルクの式, 基準モータ定数], en: [PMSM, dq axis, voltage equation, torque equation, reference motor parameters]}}
+      - {path: src/gym_electric_motor/physical_systems/electric_motors/synchronous_motor.py, title: "同期機の基底（座標変換・電気角）", why: "dq 変換と電気角の扱い。", concepts: {ja: [dq 変換, 電気角, 同期機], en: [dq transformation, electrical angle, synchronous machine]}}
+      - {path: src/gym_electric_motor/physical_systems/electric_motors/three_phase_motor.py, title: "三相機の基底（abc・αβ・dq 変換）", why: "クラーク・パーク変換の実装。", concepts: {ja: [クラーク変換, パーク変換, 三相座標変換], en: [Clarke transformation, Park transformation, three-phase coordinate transform]}}
+      - {path: src/gym_electric_motor/physical_systems/electric_motors/synchronous_reluctance_motor.py, title: "同期リラクタンスモータのモデル", why: "突極性だけのトルク。PMSM との違いの確認。", concepts: {ja: [同期リラクタンスモータ, 突極性], en: [synchronous reluctance motor, saliency]}}
+      - {path: src/gym_electric_motor/physical_systems/converters.py, title: "インバータ・DC チョッパのモデル", why: "スイッチングの平均モデル・デッドタイム・出力電圧の扱い。", concepts: {ja: [インバータ, PWM, デッドタイム, 電圧指令], en: [inverter, PWM, dead time, voltage reference]}}
+      - {path: docs/parts_gem/physical_systems/electric_motors/pmsm.rst, title: "PMSM の文書（式と記号）", why: "式と記号の定義が文章で書かれている。", concepts: {ja: [記号の定義, 回路方程式], en: [notation, circuit equations]}}
+  simplefoc/Arduino-FOC:
+    dir: simplefoc__Arduino-FOC
+    domain: motor
+    concepts: {ja: [FOC（磁界方向制御）, ブラシレスモータ制御], en: [field-oriented control, brushless motor control]}
+    items:
+      - {path: README.md, title: "SimpleFOC の案内", why: "FOC を教育向けに簡潔に実装したライブラリの概要。", concepts: {ja: [モータ制御ライブラリ], en: [motor control library]}}
+      - {path: src/BLDCMotor.cpp, lines: [144, 269], title: "BLDCMotor: 逆起電力の推定と相電圧の生成（setPhaseVoltage）", why: "dq 電圧から SPWM・SVPWM の相電圧への変換の核。", concepts: {ja: [空間ベクトル変調, SVPWM, 相電圧, 逆起電力], en: [space vector modulation, SVPWM, phase voltage, back-EMF]}}
+      - {path: src/common/base_classes/FOCMotor.cpp, lines: [580, 672], title: "FOCMotor::loopFOC（電流制御のループ）", why: "電流の dq 変換→PID→電圧出力の毎周期の処理。FOC の核。", concepts: {ja: [電流制御, FOC ループ, dq 変換, PI 制御], en: [current control, FOC loop, dq transformation, PI control]}}
+      - {path: src/common/base_classes/FOCMotor.cpp, lines: [673, 826], title: "FOCMotor::move（トルク・速度・位置の制御モード）", why: "制御モードごとの目標値の流れ（カスケード制御）。", concepts: {ja: [速度制御, 位置制御, カスケード制御, トルク制御], en: [velocity control, position control, cascade control, torque control]}}
+      - {path: src/common/base_classes/FOCMotor.cpp, lines: [538, 579], title: "電流制御器のゲインの自動設計（tuneCurrentController）", why: "帯域から PI ゲインを決める式。", concepts: {ja: [PI ゲイン設計, 制御帯域, 電流制御器], en: [PI gain design, control bandwidth, current controller]}}
+      - {path: src/common/base_classes/CurrentSense.cpp, lines: [35, 126], title: "電流センスの dq 変換（getFOCCurrents）", why: "相電流から αβ・dq への変換。", concepts: {ja: [電流検出, クラーク変換, パーク変換], en: [current sensing, Clarke transformation, Park transformation]}}
+      - {path: src/common/foc_utils.cpp, title: "FOC の数学部品（正規化・sin/cos・電気角）", why: "角度の折り返し・電気角の定義。", concepts: {ja: [電気角, 角度の正規化], en: [electrical angle, angle normalization]}}
+      - {path: src/common/pid.cpp, title: "PID 制御器（アンチワインドアップ・出力の傾き制限）", why: "制御器の離散実装。", concepts: {ja: [PID 制御, アンチワインドアップ, 離散制御], en: [PID control, anti-windup, discrete control]}}
+  odriverobotics/ODrive:
+    dir: odriverobotics__ODrive
+    domain: motor
+    concepts: {ja: [FOC（磁界方向制御）, ブラシレスモータ制御], en: [field-oriented control, brushless motor control]}
+    items:
+      - {path: README.md, title: "ODrive の案内", why: "高性能モータ制御の概要。", concepts: {ja: [モータドライバ], en: [motor driver]}}
+      - {path: Firmware/MotorControl/foc.cpp, title: "FOC の電流制御と SVM", why: "電流 PI・デカップリング・空間ベクトル変調が 193 行で完結する。", concepts: {ja: [電流制御, 非干渉化, 空間ベクトル変調, 電圧指令], en: [current control, decoupling, space vector modulation, voltage reference]}}
+      - {path: Firmware/MotorControl/sensorless_estimator.cpp, title: "センサレスの推定器（PLL）", why: "磁束の積分と PLL による位置・速度の推定。センサレス制御の簡潔な手本。", concepts: {ja: [センサレス制御, 磁束観測器, PLL, 位置推定, 速度推定], en: [sensorless control, flux observer, PLL, position estimation, speed estimation]}}
+      - {path: Firmware/MotorControl/motor.cpp, lines: [1, 400], title: "モータの電流計測・較正・電流制御の呼び出し", why: "相抵抗・インダクタンスの計測と制御周期への組み込み。", concepts: {ja: [パラメータ同定, 相抵抗, インダクタンス], en: [parameter identification, phase resistance, inductance]}}
+      - {path: docs/control.rst, title: "制御の考え方（カスケード・ゲインの調整）", why: "位置・速度・電流のゲイン調整の考え方。", concepts: {ja: [ゲイン調整, 制御器の設計], en: [gain tuning, controller design]}}
+      - {path: docs/control-modes.rst, title: "制御モード（トルク・速度・位置・軌道）", why: "制御モードの区別。", concepts: {ja: [制御モード, 軌道追従], en: [control modes, trajectory tracking]}}
+  modelica/ModelicaStandardLibrary:
+    dir: modelica__ModelicaStandardLibrary
+    domain: motor
+    concepts: {ja: [Modelica, 電動機モデル], en: [Modelica, electric machine model]}
+    items:
+      - {path: README.md, title: "Modelica 標準ライブラリの案内", why: "標準の電気機械モデルの出どころ。", concepts: {ja: [標準ライブラリ], en: [standard library]}}
+      - {path: Modelica/Electrical/Machines/BasicMachines/SynchronousMachines/SM_PermanentMagnet.mo, title: "永久磁石同期機（SM_PermanentMagnet）", why: "PMSM の標準モデル。パラメータの既定値と式の記述が正本に近い。", concepts: {ja: [PMSM, 永久磁石同期機, 空間ベクトル], en: [PMSM, permanent magnet synchronous machine, space phasor]}}
+      - {path: Modelica/Electrical/Machines/Examples/SynchronousMachines/SMPM_Inverter.mo, title: "PMSM + インバータ + 電流制御の標準例", why: "検証用の基準波形を作る例（ベンチマーク motor-modelica-machines-example の元）。", concepts: {ja: [PMSM, インバータ, 電流制御, 基準波形], en: [PMSM, inverter, current control, reference waveform]}}
+      - {path: Modelica/Electrical/Machines/Examples/SynchronousMachines/SMPM_VoltageSource.mo, title: "PMSM を電圧源でつないだ標準例", why: "最も簡単な PMSM の例。", concepts: {ja: [電圧源駆動, 過渡応答], en: [voltage source drive, transient response]}}
+      - {path: Modelica/Electrical/Machines/Examples/SynchronousMachines/SMPM_CurrentSource.mo, title: "PMSM を電流源でつないだ標準例", why: "電流指令で駆動する場合の挙動。", concepts: {ja: [電流源駆動, トルク応答], en: [current source drive, torque response]}}
+  vedderb/bldc:
+    dir: vedderb__bldc
+    domain: motor
+    concepts: {ja: [FOC（磁界方向制御）, センサレス制御, ブラシレスモータ制御], en: [field-oriented control, sensorless control, brushless motor control]}
+    items:
+      - {path: README.md, title: "VESC（bldc）の案内", why: "オープンソースの高機能モータコントローラ。", concepts: {ja: [モータコントローラ], en: [motor controller]}}
+      - {path: motor/foc_math.c, lines: [35, 243], title: "VESC: 磁束観測器 foc_observer_update と PLL", why: "センサレスの位置推定の実装が最も豊富。磁束の積分・ゲイン補正・PLL。", concepts: {ja: [センサレス制御, 磁束観測器, 拡張誘起電圧, 位置推定, PLL], en: [sensorless control, flux observer, back-EMF, position estimation, PLL]}}
+      - {path: motor/foc_math.c, lines: [255, 392], title: "VESC: 空間ベクトル変調 foc_svm", why: "電圧指令からデューティへの変換と過変調。SVPWM の線形限界のベンチマークに関係する。", concepts: {ja: [空間ベクトル変調, SVPWM, 過変調, 線形変調域], en: [space vector modulation, SVPWM, overmodulation, linear modulation range]}}
+      - {path: motor/foc_math.c, lines: [717, 787], title: "VESC: 弱め界磁 foc_run_fw と HFI の角度補正", why: "電圧上限に応じた d 軸電流の注入と HFI の角度調整。", concepts: {ja: [弱め界磁, d 軸電流, 電圧制限, 高周波注入], en: [field weakening, d-axis current, voltage limit, high-frequency injection]}}
+      - {path: motor/mcpwm_foc.c, lines: [4219, 4474], title: "VESC: 高周波注入 hfi_update", why: "低速・停止時の位置推定（突極性の利用）の実装。", concepts: {ja: [高周波注入, HFI, 突極性, 低速域の位置推定], en: [high-frequency injection, HFI, saliency, low-speed position estimation]}}
+      - {path: motor/mcpwm_foc.c, lines: [4575, 5053], title: "VESC: 電流制御 control_current", why: "dq 電流の PI・非干渉化・電圧制限・観測器の呼び出しが 1 関数に集約されている。", concepts: {ja: [電流制御, 非干渉化, 電圧制限, PI 制御], en: [current control, decoupling, voltage limit, PI control]}}
+      - {path: motor/mcpwm_foc.c, lines: [3938, 4182], title: "VESC: 制御周期の更新 timer_update（始動・弱め界磁電流の決定）", why: "オープンループ始動から観測器へ切り替える条件と弱め界磁の電流の決め方。", concepts: {ja: [始動, オープンループ, 弱め界磁, 観測器への切り替え], en: [startup, open-loop, field weakening, observer handover]}}
+  ElmerCSC/elmerfem:
+    dir: ElmerCSC__elmerfem
+    domain: em
+    concepts: {ja: [有限要素法, 電磁界解析], en: [finite element method, electromagnetic analysis]}
+    items:
+      - {path: README.adoc, title: "Elmer FEM の案内", why: "多物理の有限要素ソフトの概要。", concepts: {ja: [多物理連成], en: [multiphysics]}}
+      - {path: fem/src/modules/MagnetoDynamics2D.F90, lines: [122, 389], title: "2D 磁気ベクトルポテンシャルのソルバー本体", why: "2D の渦電流・非線形磁気の解法。", concepts: {ja: [磁気ベクトルポテンシャル, 2D 磁界解析, 渦電流], en: [magnetic vector potential, 2D magnetic analysis, eddy current]}}
+      - {path: fem/tests/TEAM30a_3ph_transient/TEAM30a_3ph_transient.sif, title: "TEAM 30a: 三相回転機の過渡解析の入力", why: "回転機の磁界解析の設定の手本。", concepts: {ja: [TEAM 30a, 回転機, 過渡解析], en: [TEAM 30a, rotating machine, transient analysis]}}
+      - {path: fem/tests/InductionHeating/crucible.sif, title: "誘導加熱（るつぼ）の入力", why: "渦電流と熱の連成の設定。", concepts: {ja: [誘導加熱, 渦電流, 熱連成], en: [induction heating, eddy current, thermal coupling]}}
+  NanoComp/meep:
+    dir: NanoComp__meep
+    domain: em
+    concepts: {ja: [FDTD, 電磁界解析], en: [FDTD, electromagnetic analysis]}
+    items:
+      - {path: README.md, title: "Meep の案内", why: "FDTD ソフトの概要。", concepts: {ja: [時間領域差分法], en: [finite-difference time-domain]}}
+      - {path: doc/docs/Python_Tutorials/Basics.md, title: "Meep の基本チュートリアル（導波管・曲がり導波管）", why: "FDTD で導波管を解く流れ。", concepts: {ja: [導波管, 透過率, フラックス], en: [waveguide, transmittance, flux]}}
+      - {path: doc/docs/Perfectly_Matched_Layer.md, title: "完全整合層（PML）", why: "吸収境界の理論と設定。", concepts: {ja: [完全整合層, PML, 吸収境界], en: [perfectly matched layer, PML, absorbing boundary]}}
+      - {path: doc/docs/Subpixel_Smoothing.md, title: "サブピクセル平滑化", why: "FDTD の誘電率の階段近似の誤差を減らす方法。", concepts: {ja: [サブピクセル平滑化, 階段近似, 誘電率], en: [subpixel smoothing, staircase approximation, permittivity]}}
+      - {path: doc/docs/Python_Tutorials/Mode_Decomposition.md, title: "モード分解", why: "導波管のモードの展開係数の求め方。", concepts: {ja: [モード分解, 導波管モード], en: [mode decomposition, waveguide mode]}}
+  thliebig/openEMS:
+    dir: thliebig__openEMS
+    domain: em
+    concepts: {ja: [FDTD, 電磁界解析], en: [FDTD, electromagnetic analysis]}
+    items:
+      - {path: README.md, title: "openEMS の案内", why: "EC-FDTD ソルバーの概要。", concepts: {ja: [高周波解析], en: [RF analysis]}}
+      - {path: python/Tutorials/RCS_Sphere.py, title: "導体球のレーダー散乱断面積（RCS）", why: "導体球の散乱を解析解（Mie）と比べる例。Mie 散乱のベンチマークの手本。", concepts: {ja: [Mie 散乱, レーダー断面積, 導体球, 解析解], en: [Mie scattering, radar cross section, conducting sphere, analytical solution]}}
+      - {path: python/Tutorials/Rect_Waveguide.py, title: "方形導波管（カットオフ・伝搬）", why: "導波管のモードの数値と理論値の比較。", concepts: {ja: [方形導波管, カットオフ周波数, TE モード], en: [rectangular waveguide, cutoff frequency, TE mode]}}
+      - {path: python/Tutorials/Parallel_Plate_Waveguide.py, title: "平行平板導波管", why: "最も単純な導波構造。平行平板の基準問題に関係する。", concepts: {ja: [平行平板, TEM モード, 導波管], en: [parallel plate, TEM mode, waveguide]}}
