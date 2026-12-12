@@ -1,5 +1,13 @@
 # 実装状況
 
+## 2026-12-12 横断検索の Noesis の守りを秘密だけに（fix/noesis-guard-by-results）
+
+- `federated.noesis_allowed` は、結果か範囲に**秘密**があるときだけ、家の Noesis へ問うのを止める。秘密は `protection.is_secret_doc` / `is_secret_collection` で、規格（米国政府の公開規格を除く）・特許の分野の非公開・種類 idea / case のこと。
+- 購入した本（local_only）が結果・範囲にあるだけでは止めない。本の中身をクラウドの LLM へ出さない守り（`is_protected_doc`・手元の結果の protected）は変えない。
+- 根拠: 利用者「まだ機密情報ないはず。無駄に止めなくて良い。必要な防御のみ徹底して」（2026-12-12）。『POWER ELECTRONICS HANDBOOK』（local_only）が技術の問いの上位に入り、横断検索が Noesis を一度も問わず、第二の脳の文書が引けなかった。
+- Noesis の `/knowledge/search` と `/retrieve/seeds` は、問いの言葉を保存せず、QNAP の LLM へも渡さない（司令塔がコードで確かめた）。
+- 試験: `test_unified_search.py::test_purchased_book_does_not_stop_asking_noesis_but_secrets_still_do`。
+
 ## 2026-12-12 シミュレーション知識 S2: ベンチマークと参照の実装の索引を第二の脳へ（feat/simbench-s2）
 
 - 計画 `docs/PLAN-sim-knowledge.md` §7。`./deck.sh simbench push`（15 問→Noesis の engineering・種類 benchmark・ident `simbench:<id>`）と `./deck.sh simrefs list|push`（参照の実装の索引 101 箇所→software・種類 code_ref・ident `simref:<owner>/<repo>:<path>[#L行]`）。どちらも `--dry-run`（通信しない）・`--no-link`・`--no-lookup`。

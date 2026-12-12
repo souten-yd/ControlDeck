@@ -50,10 +50,10 @@ def _public_standard(doc: dict) -> bool:
 
 
 def noesis_allowed(ranked: list[dict], names=None) -> bool:
-    """Noesis へ問いを出してよいか。守る資料が結果にある・範囲にあるときは出さない（米国政府の公開規格だけは守る資料に数えない）。"""
-    if any(protection.is_protected_doc(d) and not _public_standard(d) for d in ranked):
-        return False
-    return names is None or not [n for n in protection.protected_collections(names) if n != "standards" or not _std_collection_all_public()]
+    """Noesis（家の QNAP）へ問いを出してよいか。秘密（アイデア・案件・規格。米国政府の公開規格を除く）が結果にある・範囲にあるときは出さない。購入した本は数えない（2026-12-12）。"""
+    if any(protection.is_secret_doc(d) and not _public_standard(d) for d in ranked):
+        return False      # 秘密（アイデア・案件・規格）が結果にある。購入した本（local_only）だけなら止めない（protection.is_secret_doc）
+    return names is None or not [n for n in dict.fromkeys(names) if protection.is_secret_collection(n) and (n != "standards" or not _std_collection_all_public())]
 
 
 def _std_collection_all_public() -> bool:
