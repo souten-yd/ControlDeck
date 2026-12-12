@@ -1,5 +1,15 @@
 # 実装状況
 
+## 2026-12-12 シミュレーション知識 S2: ベンチマークと参照の実装の索引を第二の脳へ（feat/simbench-s2）
+
+- 計画 `docs/PLAN-sim-knowledge.md` §7。`./deck.sh simbench push`（15 問→Noesis の engineering・種類 benchmark・ident `simbench:<id>`）と `./deck.sh simrefs list|push`（参照の実装の索引 101 箇所→software・種類 code_ref・ident `simref:<owner>/<repo>:<path>[#L行]`）。どちらも `--dry-run`（通信しない）・`--no-link`・`--no-lookup`。
+- `backend/app/simbench/`: `noesis_push.py`（送る共通部。判定シート→POST /knowledge/documents→概念の名寄せ GET /atlas/concepts/lookup→POST /atlas/mentions）・`bench_push.py`（1 問 1 文書）・`refs.py` + `refs.yaml`（選んだ箇所の表。写しは `/data2tb/archives/sim-refs` を読むだけ）・`refs_cli.py`。通信は `hub_link.call` の 1 本。
+- 判定シート: 種類 public_source（公開・AI 利用可・Noesis へ可）。答えが違えば 1 件も送らない。read_only（GPL など）は本文の先頭の注記・meta.copy_class・read_only・abstract の先頭に持つ。
+- 概念の札は日英の組（`concepts.ja[i]`＝`concepts.en[i]`）。言及は「名前＝ja・aliases＝en」の 1 行で、辞書の名寄せは両方の名前で引く。Noesis は aliases で既存の概念を探し、別名を足して日英を 1 つの概念にそろえる。
+- 何度送っても同じ: 文書は同じ ident で上書き（中身が同じなら unchanged）、言及は（文書・チャンク・概念・役割）で 1 行。時刻・乱数を文書に入れない。
+- 試験: `backend/tests/test_simbench_push.py`（形・冪等・判定シート・表の実在〔写しが無ければ飛ばす〕・名寄せ・失敗の扱い）。Noesis の入口へ 116 文書と言及を実際に通して確かめた（使い捨ての試験で、全件受理・2 回目は全件 unchanged）。
+- 地図: ルートマップ ext-news-hub-link に追記・機能の地図・テストの目録を作り直した。本番の Noesis へ送るのは司令塔（このブランチは送らない）。
+
 ## 2026-12-12 B の刊行年の規則から数学を外す（fix/atlas-year-rule-math）
 
 - `atlas_rules.rule_check(item, year, ndc)`: NDC が 41（数学）の本では、刊行年の規則をかけない。旧単位・旧規格の検出はかける。

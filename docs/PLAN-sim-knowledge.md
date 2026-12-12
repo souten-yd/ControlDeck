@@ -110,3 +110,30 @@
 - 合否の判定 `backend/app/simbench/judge.py`: 量ごとの差・許容・合否と全体（pass / fail / reference）。数表は点ごとの差の max_abs か rms（問題が持つ）、センサレスは真の値 − 推定値の 最大・RMS・定常の偏差。reference は全体に入れない。
 - CLI: `./deck.sh simbench list|show <id>|judge <id> <出力の JSON>`。試験: `backend/tests/test_simbench.py`。
 - 次の段: S2（参照の実装）、Noesis への送り込み（engineering・software）。reference の 6 問は、原典との突き合わせか許容の根拠が揃ったら verified に上げる（`missing` に足りないものを書いてある）。
+
+## 7. S2 の結果（2026-12-12）
+
+### 作ったもの
+- **Noesis**（feat/engineering-shard）: 分野 `engineering`（技術・公開・index_only）を BUILTIN に足した。文書の種類 `benchmark`・`code_ref` を DOC_KINDS に足した。`POST /atlas/mentions` の `shard` を books・engineering・software に広げた（概念の札の `books` の数・年代・定義には books の言及だけを使い、他の分野の言及は `mentions` に shard つきで出る）。Noesis の版上げは司令塔。
+- **ControlDeck**: `./deck.sh simbench push` と `./deck.sh simrefs push`（`--dry-run`・`--no-link`・`--no-lookup`・`--repo`）。通信は hub_link.call の 1 本。写しの中のコードは読むだけで実行しない。
+
+### 送る文書の形
+- ベンチマーク: 分野 engineering・種類 benchmark・ident `simbench:<id>`。本文＝問題の定義・パラメータ・比べる量と基準値と許容（根拠つき）・（解析解の導出）・（足りないもの）・出典・利用条件・使い方。meta＝YAML をそのまま辞書にした `simbench`・`status`・`domain`・`concepts`（日英）・`cost`。
+- 参照の実装の索引: 分野 software・種類 code_ref・ident `simref:<owner>/<repo>:<path>`（行の範囲があれば `#L開始-終了`）。本文＝見出し（題・repo・コミット・ファイル・ライセンスと区分・選んだ理由・概念の札）＋原文の抜粋（既定で 40000 字まで。ノートブックは説明とコードのセルだけ）。meta＝repo・commit・path・lines・license・license_spdx・**copy_class**・**read_only**・domain・why・concepts。read_only の文書は本文の先頭と abstract の先頭に「読んで学ぶだけ。アプリへ写さない（GPL の義務が生じる）」。
+- 判定シート: 種類 public_source（公開・AI 利用可・Noesis へ可）を通す。policy の decision に copy_class・ライセンスも入れる。シートの答えが違えば 1 件も送らない。
+
+### 選んだ箇所（`backend/app/simbench/refs.yaml`・手で持つ表）
+- 17 repo・101 箇所（repo ごと 4〜8）。流体 29（CFD Python 6・PhiFlow 4・lettuce 8・PyFR 5・OpenFOAM 6）・電磁気 33・モータ制御 39。copyable 12 repo（75 箇所）・read_only 5 repo（26 箇所。VESC・OpenFOAM・Elmer・Meep・openEMS）。
+- 例: VESC の観測器・PLL・SVM・弱め界磁・HFI（foc_math.c・mcpwm_foc.c の行の範囲）／SimpleFOC の loopFOC・setPhaseVoltage・電流制御の自動設計／gym-electric-motor の PMSM／NGSolve の TEAM 7・13・23・24／MFEM の ex3（curl-curl）・tesla／scikit-fem の ex33（Nédélec）・ex46（導波管）／CFD Python の Step 4・10・11・12／lettuce の BGK・TRT・D2Q9・Taylor–Green／OpenFOAM の icoFoam。
+
+### 概念へのつなぎ方
+- 概念の札は**日英の組**（YAML の `concepts.ja[i]` と `concepts.en[i]` が同じ概念。長さが違えば形の検査・送る前の検査で止まる）。1 つの組が 1 行の言及になる: 名前＝ja（日英が同じ綴りなら別名なし）・`aliases`＝[en]。先頭のチャンク（chunk_ord 0・札が載っている）に、role=mention・basis=tag・confidence 0.8・review_status=pending・引用なしで結ぶ。
+- Noesis（`POST /atlas/mentions` の `aliases`・20 まで）: 名前で既存の概念が見つからなければ別名でも探し（正規化キー・寄せた記録・別名の表の完全一致）、見つかった・作った概念へ無い別名を EntityAlias に足す。日と英が 1 つの概念にそろい、「センサレス制御」と「sensorless control」が割れない。aliases の無い従来の言及は動きが変わらない。
+- 名寄せ（辞書）: 組の ja・en の両方で `GET /atlas/concepts/lookup` を引き、辞書（Wikipedia 由来の concept_dict）に当たれば日の題 → 英の題 → 別名の順でその `entity_id` を付ける（aliases も渡すので、辞書の概念へ対訳が別名として足る）。自前の札は辞書の口（`/atlas/concepts/bulk`）へ入れない（出どころを混ぜない）。
+- 実際の Noesis の入口へ 116 文書と言及を通した確認では、一意の名前 約 600 が概念 284（別名 273）にそろった。再送は全件更新で増えない。報告の `matched_title`・`matched_alias`・`unmatched` で辞書に当たった割合が分かる。
+- 引用（quote）は付けないので、概念の札の「定義」には混ざらない。
+
+### 次の段
+- 本番の Noesis へ送る（司令塔）: Noesis を版上げして常駐へ入れた後、`./deck.sh simbench push`・`./deck.sh simrefs push`（先に `--dry-run`）。
+- S3（理論）。S4（開発の流れが概念の網を引く）。
+

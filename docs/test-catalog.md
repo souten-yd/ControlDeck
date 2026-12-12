@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 445 ファイル、5076 テスト（目的の未記入 7 ファイル）
+- backend: 446 ファイル、5093 テスト（目的の未記入 7 ファイル）
 - E2E: 209 spec、545 テスト
 
 ## backend（backend/tests）
@@ -6285,6 +6285,28 @@
 - `test_sensorless_judge_reference_shows_per_metric_result`
 - `test_cli_list_show_judge`
 
+### backend/tests/test_simbench_push.py
+
+目的: ベンチマークと参照の実装の索引を Noesis（第二の脳）へ送る道（app/simbench/noesis_push・bench_push・refs）の試験。 目的: S2（docs/PLAN-sim-knowledge.md §6）の送り込みが、(1) 送る文書の形（ident・meta・copy_class・read_only の注記）を守り、(2) 何度送っても同じで、 (3) 判定シート（公開・AI 利用可）を通らなければ送らず、(4) 選ぶ表（refs.yaml）が写しに実在する箇所だけを指し、(5) 概念への結びが辞書の同名の概念へ寄ることを確かめる。 根拠: 第二の脳は 1 つの検索と概念の網で引く（別の置き場を作らない）。read_only（GPL など）の区分が文書から落ちると、開発の道具が GPL のコードをアプリへ写す事故になる。 外へ出ない: hub_link.call・ready を偽物に差し替える（実際の Noesis へは送らない）。写しが無い環境では実在の検査だけ飛ばす。
+
+- `test_benchmark_documents_have_expected_shape`
+- `test_benchmark_policy_is_public_ai_allowed_via_policy_sheet`
+- `test_documents_are_deterministic`
+- `test_refs_table_shape_and_counts`
+- `test_refs_table_paths_exist_in_archive_and_cover_manifest`
+- `test_ref_documents_carry_license_class_and_read_only_note`
+- `test_read_only_note_is_written_for_a_read_only_repo_with_a_fake_archive`
+- `test_notebook_text_drops_outputs_and_chunking_keeps_line_numbers`
+- `test_push_twice_is_idempotent_and_links_concepts`
+- `test_changed_document_is_updated_not_duplicated`
+- `test_refs_push_twice_is_idempotent`
+- `test_policy_sheet_gate_stops_everything`
+- `test_dry_run_sends_nothing_and_unlinked_noesis_is_refused`
+- `test_first_document_failure_stops_but_later_failures_are_reported`
+- `test_concept_pairs_become_one_mention_with_name_ja_and_alias_en`
+- `test_concepts_resolve_to_dictionary_entities_by_ja_or_en_name`
+- `test_check_docs_rejects_bad_ident_and_duplicates`
+
 ### backend/tests/test_skill_assets.py
 
 目的: スキルが使う部品（Papercraft の three.js）の置き方・更新・渡し方（設計書 docs/design-skill-system.md 3 章・7.3・段 5。route: skills-asset-fetch）。 目的（何を守るか）: - 部品は npm の registry（registry.npmjs.org）の 1 つだけから、外への出口の関所経由で取る。registry の sha512（integrity）と合わない・ 配布先が想定と違う・最初の版の sha256 が目録の固定値と違うときは置かない。置いたファイルは読み取り専用。 - 更新は押したときだけ: 隔離へ取り、差分（版・大きさ・sha256・行）と静的な検査（新しく現れた書き方）を見せる。許可するまで入れ替えない。 要確認は確かめた印が要る。前の版は残り、ハッシュが合えば戻せる。 - 渡すのは本体を書き換えない「見え方」: 雛形の CDN の行が置き場への相対パスに変わり、本体（導入した上流の中身）は無傷。部品を更新・戻すと別の写しができる。 - capture.py が箱で動かないときは、動かないと言う（取得はしない）。 根拠: 利用者の決定 2026-12-02「three.js は版固定で置く。更新ボタンで更新できるように」。外への通信は全部差し替える（本物の取得はしない）。
@@ -8903,7 +8925,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 654・試験 5621・目的の未記入 2（ラベル無しの従来の説明 188・対象を書いていない 424）
+- 試験ファイル 655・試験 5638・目的の未記入 2（ラベル無しの従来の説明 188・対象を書いていない 425）
 - 対象が消えた試験（統廃合の候補）: 39 件
 
   - `backend/tests/test_commander_team_defaults.py`: `api:PUT /commander/settings/team-default-values`（api の一覧に無い（消えた・改名した））
@@ -8964,12 +8986,12 @@
 | `files` | 2 | 6 |
 | `github` | 0 | 1 |
 | `hardware-tuning` | 1 | 5 |
-| `knowledge` | 23 | 64 |
+| `knowledge` | 23 | 65 |
 | `llm-gateway` | 3 | 8 |
 | `logs` | 2 | 0 |
 | `memory` | 0 | 0 |
 | `models` | 15 | 102 |
-| `news` | 1 | 32 |
+| `news` | 1 | 33 |
 | `nexarch` | 5 | 43 |
 | `opencode` | 3 | 29 |
 | `patents` | 0 | 10 |

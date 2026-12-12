@@ -18,6 +18,6 @@ sources:
   - {url: "https://github.com/modelica/ModelicaStandardLibrary", kind: secondary, checked: "unchecked", what: "BSD-3-Clause であることは調査の下書きで確認。今回は例の中身も読んでいない"}
 concepts:
   ja: [Modelica, 標準ライブラリ, 誘導機, 同期機, 基準の波形]
-  en: [Modelica Standard Library, induction machine, synchronous machine, reference waveform]
+  en: [Modelica, Modelica Standard Library, induction machine, synchronous machine, reference waveform]
 license_note: BSD-3-Clause（パッケージ全体）。波形はこちらで生成して持つ（同梱するなら表示義務を守る）。
 missing: 例の選定・OpenModelica での実行（取得が要る）・基準の波形の生成と許容誤差の根拠。
