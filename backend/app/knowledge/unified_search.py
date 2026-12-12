@@ -18,6 +18,7 @@
 from __future__ import annotations
 
 import asyncio
+import functools
 import json
 import logging
 import re
@@ -447,6 +448,8 @@ class Params:
     index: bool = True                     # 欄の索引（search_index）を使う（評価の前後比較で切る）
     conversations: bool = False            # 会話の資料も探す（POST /knowledge/find の include_conversations）
     claims: str = "all"                    # claims を引くとき independent（独立請求項だけ）/ all
+    noesis_kinds: tuple[str, ...] = ()     # Noesis へ求める行の種類（空＝既定の分け合い。("doc",) なら文書の行だけを深く。開発の文脈 dev_context が使う）
+    noesis_wait: float = 0.0               # Noesis を待つ上限（秒）。0＝既定の NOESIS_WAIT_S
     cumulative: bool = False               # 続きの読み込み（画面）: 先頭からこのページの終わりまでを返す。続きのページは深く探し直して順位が動くので、ページの切れ目で抜けないように
 
 
@@ -1096,12 +1099,12 @@ async def _search(p: Params, *, vector_fn=None, noesis_fn=None, rerank_fn=None) 
         else:
             try:
                 n_limit = max(40, depth)
-                late_key = q if n_limit == 40 else f"{q}\n{n_limit}"
+                late_key = (q if n_limit == 40 else f"{q}\n{n_limit}") + (f"\n{','.join(p.noesis_kinds)}" if p.noesis_kinds else "")
                 late = _noesis_late.get(late_key)
                 if late and time.monotonic() - late[0] < RESULT_TTL:
                     rows = late[1]
                 else:
-                    fut = asyncio.ensure_future(asyncio.to_thread(noesis_fn or federated.fetch_noesis, q, limit=n_limit))
+                    fut = asyncio.ensure_future(asyncio.to_thread(noesis_fn or (functools.partial(federated.fetch_noesis, kinds=list(p.noesis_kinds)) if p.noesis_kinds else federated.fetch_noesis), q, limit=n_limit))
 
                     def _keep(f, q=late_key):
                         if not f.cancelled() and f.exception() is None:
@@ -1109,7 +1112,7 @@ async def _search(p: Params, *, vector_fn=None, noesis_fn=None, rerank_fn=None) 
                                 _noesis_late.clear()
                             _noesis_late[q] = (time.monotonic(), f.result())
                     fut.add_done_callback(_keep)
-                    rows = await asyncio.wait_for(asyncio.shield(fut), NOESIS_WAIT_S)
+                    rows = await asyncio.wait_for(asyncio.shield(fut), p.noesis_wait or NOESIS_WAIT_S)
                 noesis = _link_duplicates(local, _noesis_cands(rows, p.types))
                 noesis_state = "used"
             except asyncio.TimeoutError:

@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 447 ファイル、5107 テスト（目的の未記入 7 ファイル）
+- backend: 447 ファイル、5111 テスト（目的の未記入 7 ファイル）
 - E2E: 209 spec、545 テスト
 
 ## backend（backend/tests）
@@ -1915,17 +1915,21 @@
 目的: 開発の文脈（knowledge/dev_context.py。S4・docs/PLAN-sim-knowledge.md §8）の試験。検索は差し替える（外へ出ない）。 目的: 依頼の文を既存の串刺し検索に通し、点数が近い文書だけを「関連する知識」「完了の条件」として担い手へ渡す部品が、 (1) verified のベンチマークだけを完了の条件にし、reference は知識だけにする、 (2) 読むだけの参照の実装に「写さない」を付ける、 (3) 近いものが無い・検索が壊れた・遅いときは何も足さず依頼を止めない、 (4) **語で発動しない**（同じ文書が返れば、どんな言い回しの依頼でも同じ結果。「シミュレーション」の語が無くても足される）、 (5) OpenCode の依頼の前の順序を変えず、設定で切れる、(6) Nexarch の依頼書の欄を消さず後ろへ足す、ことを守る。 根拠: 語の表で発動すると、言い回しの違いで知識が付かず、分野の外では誤って付く（利用者 2026-12-12「ワード固定はやめて」）。 完了の条件に reference が混ざると、根拠の無い基準で合否が決まる。read_only（GPL）の実装を写すと義務が生じる。
 
 - `test_picks_knowledge_and_only_verified_as_condition`
+- `test_selection_uses_absolute_closeness_not_rank`
+- `test_middle_band_needs_embedding_agreement`
+- `test_reranker_unavailable_adds_nothing`
 - `test_read_only_reference_is_marked_do_not_copy`
 - `test_unknown_copy_class_falls_back_to_read_only`
 - `test_nothing_close_adds_nothing`
 - `test_search_failure_and_timeout_are_empty_not_errors`
 - `test_does_not_depend_on_wording`
-- `test_relative_cut_hides_weak_hits_next_to_a_strong_one`
 - `test_text_limit`
 - `test_enrich_brief_appends_and_keeps_existing`
+- `test_fetch_doc_candidates_unions_terms_and_caps_per_shard`
 - `test_code_preface_order_and_setting`
 - `test_chat_note_empty_when_nothing_close`
 - `test_nexarch_request_enriched_and_switchable`
+- `test_eval_scoring_and_fixture_shape`
 
 ### backend/tests/test_dev_metrics.py
 
@@ -8944,7 +8948,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 656・試験 5652・目的の未記入 2（ラベル無しの従来の説明 188・対象を書いていない 426）
+- 試験ファイル 656・試験 5656・目的の未記入 2（ラベル無しの従来の説明 188・対象を書いていない 426）
 - 対象が消えた試験（統廃合の候補）: 39 件
 
   - `backend/tests/test_commander_team_defaults.py`: `api:PUT /commander/settings/team-default-values`（api の一覧に無い（消えた・改名した））
@@ -8991,7 +8995,7 @@
 
 | 機能 | 宣言 | 推定 |
 |---|---|---|
-| `addons` | 25 | 18 |
+| `addons` | 25 | 17 |
 | `ai-resources` | 9 | 12 |
 | `alerts` | 2 | 11 |
 | `app-studio` | 4 | 1 |

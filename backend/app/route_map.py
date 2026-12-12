@@ -258,7 +258,7 @@ ROUTES: tuple[Route, ...] = (
           _o("knowledge/search_router.py", "knowledge/unified_search.py", "knowledge/search_index.py", "knowledge/router.py",
              "knowledge/search_cli.py", "workflows/research_tools.py", "workflows/chat_router.py", "knowledge/dev_context.py"), "ui",
           "開発の文脈の内部の道（2026-12-12・S4・docs/PLAN-sim-knowledge.md §8）: knowledge/dev_context.build が依頼の文を同じ unified_search.search へ通し（新しい検索の道は作らない・types は general/paper/book/research・consumer は cloud）、"
-          "点数（score.final）の近さだけで関連する知識と verified のベンチマーク（完了の条件）を選ぶ。決まった語・分野では発動しない。守りは unified_search に任せ自前の判定を持たない。"
+          "候補を依頼の文との絶対の近さ（既存の reranker rt.rerank_scores と埋め込み context.query_vector）で測り直して、関連する知識と verified のベンチマーク（完了の条件）を選ぶ（検索の順位から作る点 score.final は相対で選ばない）。Noesis の文書の候補は Params.noesis_kinds=[doc] で federated.fetch_doc_candidates（noesis_tools.doc_rows の語ごとの和）から深く取る。物差し ./deck.sh devctx eval。決まった語・分野では発動しない。守りは unified_search に任せ自前の判定を持たない。"
           "呼び出しは 2 か所: AI アシスタント→OpenCode の依頼の前（workflows/chat_persist._dev_context_note・設定 dev_context）と、Nexarch の依頼書の下書き（addons/agent_mcp._with_dev_context。acceptance・background の後ろへ足す）。失敗・遅い・近いものが無いときは空で続ける。"
           "呼び出し元（2026-12-11・技術の体系の波 1）: 画面（search_router）・MCP の knowledge_search・Deep Research の情報源 knowledge（research_tools.knowledge_search → unified_search.search。守りは consumer＝手元の管理モデルかつ秘密の会話の範囲だけ local・それ以外は cloud で、機密・守る資料は結果に入らない）・CLI ./deck.sh knowledge search（knowledge/search_cli.py。HTTP を経ず同じ関数を直接呼ぶ。既定の consumer は cloud）。新しいルートは作らない。"
           "本文の正規化（2026-12-11）: 索引と問いの両方が textproc.normalize・search_index.fold を通り、旧字体は新字体へ寄る（knowledge/kanjivar.py の字の対応表。語の辞書ではない）。OCR の仮名・漢字の間の空白は索引の側で詰める（textproc.compact_cjk）。"

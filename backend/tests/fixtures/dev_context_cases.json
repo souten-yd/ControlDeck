@@ -1,0 +1,359 @@
+{
+  "_doc": "開発の文脈（knowledge/dev_context.py）の物差し。./deck.sh devctx eval が本番の検索を読むだけで測る。tech＝技術の依頼（expect の各グループのどれか 1 つが出れば再現。related は出てよい別の当たり）、plain＝普通の開発の依頼（何も足さないのが正解）。ident は前方一致。「シミュレーション」の語を含まない依頼を含む。",
+  "tech": [
+    {
+      "q": "円柱まわりの流れの抗力を計算するツールを作りたい",
+      "expect": [
+        [
+          "simbench:fluid-dfg-cylinder-2d1",
+          "simbench:fluid-dfg-cylinder-2d2"
+        ]
+      ],
+      "related": [
+        "simbench:fluid-",
+        "simref:lettucecfd",
+        "simref:OpenFOAM",
+        "simref:tum-pbs",
+        "simref:barbagroup",
+        "simref:PyFR"
+      ]
+    },
+    {
+      "q": "同軸ケーブルのインピーダンスを計算するアプリ",
+      "expect": [
+        [
+          "simbench:em-coax-line"
+        ]
+      ],
+      "related": [
+        "simbench:em-",
+        "simref:NanoComp",
+        "simref:thliebig",
+        "simref:mfem",
+        "simref:kinnala",
+        "simref:NGSolve",
+        "simref:ElmerCSC"
+      ]
+    },
+    {
+      "q": "PMSM の dq 軸の電圧方程式とトルクを計算するモデルを作りたい",
+      "expect": [
+        [
+          "simbench:motor-pmsm-dq-steady"
+        ]
+      ],
+      "related": [
+        "simbench:motor-",
+        "simref:Eomys",
+        "simref:upb-lea",
+        "simref:modelica",
+        "simref:simplefoc",
+        "simref:odrive",
+        "simref:vedderb"
+      ]
+    },
+    {
+      "q": "SVPWM の線形変調域の上限を確かめたい",
+      "expect": [
+        [
+          "simbench:motor-svpwm-linear-limit"
+        ]
+      ],
+      "related": [
+        "simbench:motor-",
+        "simref:vedderb",
+        "simref:odrive",
+        "simref:simplefoc",
+        "simref:upb-lea"
+      ]
+    },
+    {
+      "q": "センサレス制御のモデルを作って",
+      "expect": [
+        [
+          "simref:odriverobotics/ODrive:Firmware/MotorControl/sensorless_estimator",
+          "simref:vedderb/bldc:motor/foc_math.c#L35"
+        ]
+      ],
+      "related": [
+        "simbench:motor-",
+        "simref:odrive",
+        "simref:vedderb",
+        "simref:simplefoc",
+        "simref:upb-lea",
+        "simref:Eomys",
+        "simref:modelica"
+      ]
+    },
+    {
+      "q": "インバータの電流制御の推定器を検証したい",
+      "expect": [
+        [
+          "simref:odriverobotics/ODrive:Firmware/MotorControl/foc.cpp",
+          "simref:simplefoc/Arduino-FOC:src/common/base_classes/FOCMotor.cpp#L580",
+          "simref:modelica",
+          "simref:vedderb/bldc:motor/mcpwm_foc.c#L4575"
+        ]
+      ],
+      "related": [
+        "simbench:motor-",
+        "simref:odrive",
+        "simref:vedderb",
+        "simref:simplefoc",
+        "simref:upb-lea",
+        "simref:Eomys",
+        "simref:modelica"
+      ]
+    },
+    {
+      "q": "平行平板間のポアズイユ流れを解く流体ソルバーを数値解と厳密解で比べたい",
+      "expect": [
+        [
+          "simbench:fluid-poiseuille-couette"
+        ]
+      ],
+      "related": [
+        "simbench:fluid-",
+        "simref:barbagroup",
+        "simref:lettucecfd",
+        "simref:OpenFOAM",
+        "simref:tum-pbs"
+      ]
+    },
+    {
+      "q": "Taylor-Green 渦の減衰を数値解と比較したい",
+      "expect": [
+        [
+          "simbench:fluid-taylor-green-2d"
+        ]
+      ],
+      "related": [
+        "simbench:fluid-",
+        "simref:lettucecfd",
+        "simref:barbagroup",
+        "simref:OpenFOAM",
+        "simref:tum-pbs"
+      ]
+    },
+    {
+      "q": "蓋駆動キャビティのソルバーを書いて",
+      "expect": [
+        [
+          "simref:barbagroup/CFDPython:lessons/14",
+          "simbench:fluid-cavity-ghia-re100",
+          "simref:OpenFOAM/OpenFOAM-dev:tutorials"
+        ]
+      ],
+      "related": [
+        "simbench:fluid-",
+        "simref:lettucecfd",
+        "simref:OpenFOAM",
+        "simref:tum-pbs",
+        "simref:barbagroup"
+      ]
+    },
+    {
+      "q": "導体円柱の渦電流を解析する計算を作りたい",
+      "expect": [
+        [
+          "simbench:em-eddy-current-cylinder"
+        ]
+      ],
+      "related": [
+        "simbench:em-",
+        "simref:NGSolve",
+        "simref:ElmerCSC",
+        "simref:mfem",
+        "simref:kinnala"
+      ]
+    },
+    {
+      "q": "平行平板コンデンサの容量を数値で求めたい",
+      "expect": [
+        [
+          "simbench:em-parallel-plate-dielectric-sphere"
+        ]
+      ],
+      "related": [
+        "simbench:em-",
+        "simref:mfem",
+        "simref:kinnala",
+        "simref:NGSolve",
+        "simref:ElmerCSC",
+        "simref:NanoComp",
+        "simref:thliebig"
+      ]
+    },
+    {
+      "q": "公開のモータ定数の組で電動機モデルの既定値を揃えたい",
+      "expect": [
+        [
+          "simbench:motor-gem-default-constants"
+        ]
+      ],
+      "related": [
+        "simbench:motor-",
+        "simref:upb-lea",
+        "simref:modelica",
+        "simref:Eomys"
+      ]
+    },
+    {
+      "q": "格子ボルツマン法で流れを動かしたい",
+      "expect": [
+        [
+          "simref:lettucecfd/lettuce:"
+        ]
+      ],
+      "related": [
+        "simbench:fluid-",
+        "simref:lettucecfd",
+        "simref:OpenFOAM",
+        "simref:tum-pbs",
+        "simref:barbagroup",
+        "simref:PyFR"
+      ]
+    },
+    {
+      "q": "有限要素で curl-curl の磁界問題を解きたい",
+      "expect": [
+        [
+          "simref:mfem/mfem:examples/ex3",
+          "simref:kinnala/scikit-fem:docs/examples/ex33"
+        ]
+      ],
+      "related": [
+        "simbench:em-",
+        "simref:mfem",
+        "simref:kinnala",
+        "simref:NGSolve",
+        "simref:ElmerCSC"
+      ]
+    },
+    {
+      "q": "永久磁石同期機の MTPA 制御を実装したい",
+      "expect": [
+        [
+          "simref:Eomys/pyleecan:pyleecan/Methods/Simulation/ElecLUTdq/solve_MTPA"
+        ]
+      ],
+      "related": [
+        "simbench:motor-",
+        "simref:Eomys",
+        "simref:upb-lea",
+        "simref:modelica",
+        "simref:simplefoc",
+        "simref:odrive",
+        "simref:vedderb"
+      ]
+    },
+    {
+      "q": "導波管のカットオフ周波数を求めるプログラム",
+      "expect": [
+        [
+          "simref:thliebig/openEMS:python/Tutorials/Rect_Waveguide",
+          "simref:kinnala/scikit-fem:docs/examples/ex46"
+        ]
+      ],
+      "related": [
+        "simbench:em-",
+        "simref:thliebig",
+        "simref:NanoComp",
+        "simref:kinnala",
+        "simref:mfem"
+      ]
+    },
+    {
+      "q": "非圧縮流れの圧力ポアソン方程式を反復法で解きたい",
+      "expect": [
+        [
+          "simref:barbagroup/CFDPython:lessons/13",
+          "simref:tum-pbs/PhiFlow:phi/physics/fluid.py",
+          "simref:OpenFOAM/OpenFOAM-dev:applications"
+        ]
+      ],
+      "related": [
+        "simbench:fluid-",
+        "simref:lettucecfd",
+        "simref:OpenFOAM",
+        "simref:tum-pbs",
+        "simref:barbagroup",
+        "simref:PyFR"
+      ]
+    },
+    {
+      "q": "弱め界磁と電流制限のあるモータ制御を作る",
+      "expect": [
+        [
+          "simref:vedderb/bldc:motor/foc_math.c#L717"
+        ]
+      ],
+      "related": [
+        "simbench:motor-",
+        "simref:odrive",
+        "simref:vedderb",
+        "simref:simplefoc",
+        "simref:upb-lea",
+        "simref:Eomys",
+        "simref:modelica"
+      ]
+    },
+    {
+      "q": "Estimate the back-EMF of a PMSM and build a sensorless observer",
+      "expect": [
+        [
+          "simref:odriverobotics/ODrive:Firmware/MotorControl/sensorless_estimator",
+          "simref:vedderb/bldc:motor/foc_math.c#L35",
+          "simref:simplefoc/Arduino-FOC:src/BLDCMotor.cpp"
+        ]
+      ],
+      "related": [
+        "simbench:motor-",
+        "simref:odrive",
+        "simref:vedderb",
+        "simref:simplefoc",
+        "simref:upb-lea",
+        "simref:Eomys",
+        "simref:modelica"
+      ]
+    },
+    {
+      "q": "TEAM 7 の渦電流の問題と突き合わせたい",
+      "expect": [
+        [
+          "simbench:em-team7",
+          "simref:NGSolve/TEAM-problems:TEAM-7"
+        ]
+      ],
+      "related": [
+        "simbench:em-",
+        "simref:NGSolve",
+        "simref:ElmerCSC",
+        "simref:mfem",
+        "simref:kinnala"
+      ]
+    }
+  ],
+  "plain": [
+    "React で TODO アプリを作って",
+    "CLI で CSV を JSON に変換するコマンドを作りたい",
+    "Web ページをスクレイピングしてニュースを集めるスクリプトを書いて",
+    "SQLite のテーブルに索引を足してクエリを速くしたい",
+    "M5 の画面にボタンを 3 つ並べて表示したい",
+    "ログイン画面の文言を直して",
+    "FastAPI のエンドポイントにページングを足して",
+    "Dockerfile を軽くしたい",
+    "Git の履歴をきれいにするスクリプトを作って",
+    "Tailwind でダークモードに対応させて",
+    "ユーザー認証に JWT を使うようにして",
+    "ログを JSON で出すようにして",
+    "Python のコードに型ヒントを足したい",
+    "PDF を画像に変換するバッチを作って",
+    "設定ファイルを YAML から読むようにして",
+    "画像を非同期でアップロードできるようにして",
+    "CI でテストを並列に回したい",
+    "Excel の集計を自動化するスクリプトを書いて",
+    "ブラウザ拡張でタブを整理したい",
+    "Unity で 2D ゲームの当たり判定を作りたい"
+  ]
+}
