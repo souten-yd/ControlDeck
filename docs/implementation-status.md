@@ -11,6 +11,11 @@
 - 同日、Qwen4-35B-A3B の追加（詳細は `docs/PLAN-model-catalog.md`「2026-12-12」）: Strata の GSQ-RCO 3 種（手の表）・Radiance の IQR-V4 4 段・llama.cpp の 3 行（目録なしの方針を Qwen4 だけ改めた）・Maya の `qwen4moe` 系列（probe の MAKERS。FITQ が推奨で先頭・複数 repo の行は取得不可と出す）。Sly-Radiance の欄に API の `notice`（上流の開発終了）。
 - 画面（`RuntimeCatalog.tsx`・2026-12-12）: カードは おすすめ → 載る → ぎりぎり → 遅い → 載らない／不明 の順で、先頭の「載る」（または本体のおすすめ）に「この PC のおすすめ」の帯。同じ名前のカードは作り手・エンジン・形式の副題で見分ける（`subtitlesFor`）。量子化は普段「この PC 向け」と大きさ順の上下 1 つの 3 つだけで、「すべての量子化（N）」で開く（エキスパートは最初から全部）。メモリ・repo・ファイル名・id・出典リンク（`source_url`）・確認日（`checked`）はエキスパートだけ。取れない行は理由を出し「取得できません」で押せない。API の `notice` はランタイムの目録の上に控えめな注意で出す。fit=unknown は「不明」の印、検索は tags・作り手・repo の作り手・「無検閲」も見る。長い量子化名は印と重ならないよう折り返す。RAM・VRAM の表記は GiB。試験: `frontend/e2e/models-catalog-polish.spec.ts`（新規・fixture `model-catalog-20261212.json` は backend の `api_payload` に Maya の probe 行を差し込んだもの）、`model-add.spec.ts` はエキスパートで開くように直した。
 
+- 司令塔の直し（2026-12-12）
+  - Sly-Radiance の「同時に処理する数」のつまみ: 上限を会話用の 8（`sly_radiance.MAX_SEQS`）にした。保存 API の上限 16 は文書専用 VLM の分で、画面が 16 まで選ばせて保存で断られていた。main で落ちていた E2E sly-radiance.spec の 2 件はこの不具合だった。
+  - `test_capability_fields_match_the_save_api` は、画面の範囲が保存 API の範囲の内側であることを見るようにした（同じ値であることは求めない）。
+  - 目録: 取れる行が無いカードに「取得できません」の印を出す。取れない行を初めから選ばない。
+
 ## 2026-12-12 NDL の段組を段ごとに読む（fix/atlas-vertical-tiers）
 
 - `docextract.reading_order` は、見開きの片側ごとに、`_bands` で段に分けてから並べる。

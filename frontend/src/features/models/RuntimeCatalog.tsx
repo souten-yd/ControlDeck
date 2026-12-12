@@ -35,9 +35,10 @@ const FIT: Record<string, { label: string; tone: string }> = {
   tight: { label: "ぎりぎり", tone: "bg-amber-50 text-amber-700 dark:bg-amber-950/50 dark:text-amber-300" },
   no: { label: "載らない", tone: "bg-zinc-100 text-zinc-500 dark:bg-zinc-800 dark:text-zinc-400" },
   unknown: { label: "不明", tone: "border border-zinc-300 text-zinc-500 dark:border-zinc-600 dark:text-zinc-400" },
+  blocked: { label: "取得できません", tone: "bg-zinc-100 text-zinc-500 dark:bg-zinc-800 dark:text-zinc-400" },
 };
 /** 並び: おすすめ → 載る → ぎりぎり → 遅い → 載らない／不明（同じ順位は目録の並びのまま） */
-const FIT_RANK: Record<string, number> = { fits: 0, tight: 1, slow: 2, no: 3, unknown: 4, "": 5 };
+const FIT_RANK: Record<string, number> = { fits: 0, tight: 1, slow: 2, no: 3, unknown: 4, blocked: 5, "": 5 };
 const capacityOf = (v: { memory_gib: number | null; size_gib: number | null }) => v.memory_gib ?? v.size_gib ?? Infinity;
 /** 大きさ（GB = 10^9 バイト。Strata・Maya・HF の表示と同じ単位） */
 const gib = (value: number) => value >= 10 ? `${Math.round(value)} GB` : `${value.toFixed(1)} GB`;
@@ -263,9 +264,10 @@ export function subtitlesFor(models: RuntimeCatalogModel[]): Map<string, string>
   return out;
 }
 
-function bestFit(variants: Array<{ fit: string; supported: boolean }>): string {
+function bestFit(variants: Array<{ fit: string; supported: boolean; reason?: string | null }>): string {
   const fits = variants.filter((v) => v.supported).map((v) => v.fit);
-  if (!fits.length) return "";
+  // 取れない理由の付いた行しか無いカード（Maya の複数 repo など）は「取得できません」。理由の無い案内だけの行は印なし
+  if (!fits.length) return variants.some((v) => v.reason) ? "blocked" : "";
   if (fits.includes("fits")) return "fits";
   if (fits.includes("tight")) return "tight";
   if (fits.includes("slow")) return "slow";
@@ -328,7 +330,7 @@ function ModelCard({ runtime, model, entries, expert, pick, subtitle, hardware, 
     // 目録が「標準」と言う量子化（Sly の heretic MXFP4 など）が載るなら、それを先に選ぶ
     const standard = usable.find((v) => v.label.includes("標準"));
     if (standard) return standard.id;
-    if (!usable.length) return shown[0]?.id;
+    if (!usable.length) return (shown.find((v) => v.supported) ?? shown[0])?.id;      // 取れない行を先に選ばない
     return usable.reduce((a, b) => ((b.memory_gib ?? b.size_gib ?? 0) > (a.memory_gib ?? a.size_gib ?? 0) ? b : a)).id;
   })();
   const selected = picked && shown.some((v) => v.id === picked) ? picked : recommendedId ?? shown[0]?.id;

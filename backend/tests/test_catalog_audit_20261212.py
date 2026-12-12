@@ -293,3 +293,13 @@ def test_maya_recommended_row_comes_first_and_card_is_recommended(maya):
     assert models[0]["recommended"] and models[0]["recommended_variant"] == "qwen4-fitq-4.0bpw"
     ud = next(v for v in models[0]["variants"] if v["id"] == "qwen4-ud-iq4_xs")
     assert not ud["supported"] and "複数の repo" in ud["reason"]
+
+
+def test_sly_parallel_slider_stops_at_the_conversation_limit():
+    """目的: Sly-Radiance の「同時に処理する数」のつまみの上限を、会話用の保存の上限（sly_radiance.MAX_SEQS＝8）にそろえる。
+    根拠: 保存 API の上限 16 は文書専用 VLM の分（#925）。画面が 16 まで選ばせ、保存で断られていた（E2E sly-radiance.spec が main で落ちていた・2026-12-12）。"""
+    from app.models_mgmt import runtime_settings, sly_radiance
+
+    caps = runtime_settings.api_payload()["runtimes"]["sly-radiance"]
+    fields = [f for sec in caps["sections"] for f in sec["fields"] if f["id"] == "max_num_seqs"]
+    assert fields and all(f["max"] == sly_radiance.MAX_SEQS == 8 for f in fields)

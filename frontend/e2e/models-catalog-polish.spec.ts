@@ -116,6 +116,7 @@ test("Maya: 取れない行は理由を出し・押せない／Qwen4 の行が�
   const q4 = list(sheet, "maya").locator("[data-catalog-model]").filter({ hasText: "Qwen4-35B-A3B" });
   await expect(q4).toHaveCount(1);
   const multi = list(sheet, "maya").locator("[data-catalog-model]").filter({ hasText: "Qwen3.8-Flash-Next" });
+  await expect(multi.locator("> button")).toContainText("取得できません");      // 取れる行が無いカードは閉じたままでも分かる
   await multi.locator("> button").click();
   const row = multi.getByRole("radio").filter({ hasText: "UD-IQ2_XS" });
   await row.click();
