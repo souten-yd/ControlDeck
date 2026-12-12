@@ -61,6 +61,9 @@ DEFAULT_SETTINGS = {
     # 精密調査（ControlDeck の Deep Research を道具として渡す）。外部検索は別に許可が要る。
     "research_tool": True,
     "research_external": False,
+    # 開発の依頼（AI アシスタント→OpenCode・Nexarch の依頼書の下書き）に、第二の脳の関連する知識と検証の基準を足す
+    # （knowledge/dev_context.py。依頼の文を串刺し検索に通し、点数が近いものだけ。語では発動しない。近いものが無ければ何も足さない）。
+    "dev_context": True,
     # OpenCode をどこで動かすか。box: プロジェクトの箱（podman、書けるのはプロジェクトだけ）、
     # host: これまでどおり利用者と同じ権限で。箱が使えない（podman が無い）ときは host。
     "isolation": "box",

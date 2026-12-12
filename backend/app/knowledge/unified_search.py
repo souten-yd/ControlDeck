@@ -736,6 +736,8 @@ def _link_duplicates(local: dict[str, Cand], noesis: dict[str, Cand]) -> dict[st
             if "noesis" not in mine.origin:
                 mine.origin.append("noesis")
             mine.noesis_ref = c.noesis_ref
+            if ident and not mine.row.get("ident"):
+                mine.row = {**mine.row, "ident": ident}      # 同じ資料の識別子を結果へ出す（開発の文脈 dev_context が種類を見分ける）
             mine.ranks.setdefault("noesis", c.ranks["noesis"])
             continue
         out[key] = c
@@ -860,6 +862,7 @@ def _present(c: Cand, p: Params, q_en: str, full: dict) -> dict:
         "type": c.type, "ref": ref, "local_ref": local_ref, "noesis_ref": c.noesis_ref,
         "open": ({"via": "knowledge", "ref": local_ref} if local_ref else {"via": "noesis", "ref": c.noesis_ref} if c.noesis_ref
                  else {"via": "url", "ref": row.get("url") or ""}),
+        "ident": str(row.get("ident") or ""),
         "title": title, "title_ja": row.get("title_ja") or "", "excerpt": excerpt, "excerpt_marks": marks,
         "collection": row.get("collection") or "", "sensitivity": row.get("sensitivity") or "", "claims_hit": row.get("_claims") or [],
         "matched_fields": row.get("_fields") or [], "locator": c.locator or {}, "book": book_of(c),

@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 446 ファイル、5093 テスト（目的の未記入 7 ファイル）
+- backend: 447 ファイル、5107 テスト（目的の未記入 7 ファイル）
 - E2E: 209 spec、545 テスト
 
 ## backend（backend/tests）
@@ -1909,6 +1909,23 @@
 - `test_route_verify_check_passes_skips_and_fails`
 - `test_feature_map_check_passes_skips_and_fails`
 - `test_generated_docs_and_git_driver_checks`
+
+### backend/tests/test_dev_context.py
+
+目的: 開発の文脈（knowledge/dev_context.py。S4・docs/PLAN-sim-knowledge.md §8）の試験。検索は差し替える（外へ出ない）。 目的: 依頼の文を既存の串刺し検索に通し、点数が近い文書だけを「関連する知識」「完了の条件」として担い手へ渡す部品が、 (1) verified のベンチマークだけを完了の条件にし、reference は知識だけにする、 (2) 読むだけの参照の実装に「写さない」を付ける、 (3) 近いものが無い・検索が壊れた・遅いときは何も足さず依頼を止めない、 (4) **語で発動しない**（同じ文書が返れば、どんな言い回しの依頼でも同じ結果。「シミュレーション」の語が無くても足される）、 (5) OpenCode の依頼の前の順序を変えず、設定で切れる、(6) Nexarch の依頼書の欄を消さず後ろへ足す、ことを守る。 根拠: 語の表で発動すると、言い回しの違いで知識が付かず、分野の外では誤って付く（利用者 2026-12-12「ワード固定はやめて」）。 完了の条件に reference が混ざると、根拠の無い基準で合否が決まる。read_only（GPL）の実装を写すと義務が生じる。
+
+- `test_picks_knowledge_and_only_verified_as_condition`
+- `test_read_only_reference_is_marked_do_not_copy`
+- `test_unknown_copy_class_falls_back_to_read_only`
+- `test_nothing_close_adds_nothing`
+- `test_search_failure_and_timeout_are_empty_not_errors`
+- `test_does_not_depend_on_wording`
+- `test_relative_cut_hides_weak_hits_next_to_a_strong_one`
+- `test_text_limit`
+- `test_enrich_brief_appends_and_keeps_existing`
+- `test_code_preface_order_and_setting`
+- `test_chat_note_empty_when_nothing_close`
+- `test_nexarch_request_enriched_and_switchable`
 
 ### backend/tests/test_dev_metrics.py
 
@@ -5107,6 +5124,7 @@
 - `test_read_matches_effective_policy_for_legacy_docs`
 - `test_every_row_has_reason_and_basis`
 - `test_no_new_self_made_judgement_outside_the_sheet`
+- `test_public_for_noesis_is_true_only_for_public_ai_allowed_sources` — 目的: Noesis の公開の分野へ送ってよいかを、決定の読み方を自前で書かずに Decision.public_for_noesis で読む（simbench の送り込みが使う）。
 
 ### backend/tests/test_power_schedule.py
 
@@ -6960,6 +6978,7 @@
 - `test_named_title_beats_articles_across_types` — 題名が問いと同じ候補（名指しの物・製品名）は、記事の合算に負けず上へ出る。部分一致（長い問いに題名が入るだけ）は加点しない。
 - `test_later_pages_dig_deeper_than_the_first_30` — 目的: 30 件（POOL）で結果が止まらず、続きのページで残りが出ること。1 ページ目の深さ（POOL）は変えないこと。
 - `test_search_api_reports_more_and_drops_superseded_on_request` — 目的: GET /api/v1/search が続きの有無（more）と Noesis に問うたかの状態（query.noesis）を返し、画面の指定（drop_superseded）で規格の旧版を除くこと。
+- `test_purchased_book_does_not_stop_asking_noesis_but_secrets_still_do` — 目的: 購入した本（local_only）が結果にある・範囲にあるだけでは、家の Noesis へ問うのを止めない。秘密（非公開の特許・案件・規格）は今までどおり止める。
 
 ### backend/tests/test_validation.py
 
@@ -8925,7 +8944,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 655・試験 5638・目的の未記入 2（ラベル無しの従来の説明 188・対象を書いていない 425）
+- 試験ファイル 656・試験 5652・目的の未記入 2（ラベル無しの従来の説明 188・対象を書いていない 426）
 - 対象が消えた試験（統廃合の候補）: 39 件
 
   - `backend/tests/test_commander_team_defaults.py`: `api:PUT /commander/settings/team-default-values`（api の一覧に無い（消えた・改名した））
@@ -8972,7 +8991,7 @@
 
 | 機能 | 宣言 | 推定 |
 |---|---|---|
-| `addons` | 25 | 17 |
+| `addons` | 25 | 18 |
 | `ai-resources` | 9 | 12 |
 | `alerts` | 2 | 11 |
 | `app-studio` | 4 | 1 |
@@ -8986,14 +9005,14 @@
 | `files` | 2 | 6 |
 | `github` | 0 | 1 |
 | `hardware-tuning` | 1 | 5 |
-| `knowledge` | 23 | 65 |
+| `knowledge` | 23 | 66 |
 | `llm-gateway` | 3 | 8 |
 | `logs` | 2 | 0 |
 | `memory` | 0 | 0 |
 | `models` | 15 | 102 |
 | `news` | 1 | 33 |
 | `nexarch` | 5 | 43 |
-| `opencode` | 3 | 29 |
+| `opencode` | 3 | 30 |
 | `patents` | 0 | 10 |
 | `platform-core` | 1 | 1 |
 | `project-lab` | 6 | 18 |
@@ -9007,7 +9026,7 @@
 | `system` | 4 | 12 |
 | `terminal` | 9 | 10 |
 | `web-egress` | 0 | 10 |
-| `workflows` | 35 | 49 |
+| `workflows` | 35 | 50 |
 
 試験の無い機能: `memory`
 

@@ -137,3 +137,15 @@
 - 本番の Noesis へ送る（司令塔）: Noesis を版上げして常駐へ入れた後、`./deck.sh simbench push`・`./deck.sh simrefs push`（先に `--dry-run`）。
 - S3（理論）。S4（開発の流れが概念の網を引く）。
 
+## 8. S4 の結果（2026-12-12）: 開発の文脈（汎用の部品）
+
+利用者「シュミレーションというワード固定とかはやめてね」（2026-12-12）。S4 は「シミュレーションの技能」ではなく、**どんな開発の依頼にも付く汎用の部品**として作った。**決まった言葉・分野・正規表現で発動しない**。
+
+- **部品**: `backend/app/knowledge/dev_context.py` の `build(task_text, *, consumer)`。依頼の文をそのまま既存の串刺し検索（`unified_search.search`・新しい検索の道なし。types は general/paper/book/research）へ通し、返った**点数（score.final）の近さだけ**で選ぶ。守り（秘密・案件・規格）は consumer・`federated.noesis_allowed`・会話の鍵に任せ、自前の判定を持たない。種類の見分けは文書の ident の形（`simbench:`・`simref:`）だけ。
+- **選び方**: 点数が 下限（Noesis の 1 つのリストで 5 位＝1.5/(60+5)）以上、かつ最も近い 1 件の 7 割以上。近いものが無ければ空（何も足さない）。しきい値は暫定で、S5（実際の問い 30 個）で較正する。参照の実装は最大 3・概念や文書は最大 3・完了の条件は最大 2。
+- **完了の条件**: 目録 `simbench.catalog` で **verified** のベンチマークだけ。`./deck.sh simbench judge <id> <結果の JSON>` の使い方つき。**reference は「参考（合否に使わない）」として知識の欄にだけ**。
+- **参照の実装**: 区分（`copy_class`）を写しの MANIFEST（`simbench/refs.py`）か文書の注記から読み、read_only（確認できないときも）は「読んで学ぶだけ・写さない」と明記する。
+- **出力**: (a) 担い手に渡す文（「## 関連する知識（第二の脳）」「## 完了の条件（検証）」・上限 2,500 字・出典の ident つき）、(b) 構造化した結果（選んだ文書・点数・かかった時間・状態 ok/empty/failed/timeout）。検索が失敗・遅い（全体 4 秒）ときは空で続ける。
+- **組み込み**（設定 `dev_context`・既定は入。OpenCode の設定 `settings.json`・`PUT /feature/opencode/workflow`）: ① AI アシスタント→OpenCode（`chat_persist._run_chat_job`。直接・自動の引き渡しの両方）: 調べた結果の次・展開した圧縮ファイルの前に足す（順序は `_code_preface`）。② Nexarch の依頼書の下書き（`agent_mcp._with_dev_context`）: 完了の条件を acceptance の**後ろ**・関連する知識を background の後ろへ足す（既存の欄は消さない。下書きなので利用者がカードで直せる）。
+- 担い手の固定の指示（developer.md など）は変えない。試験 `backend/tests/test_dev_context.py`（言い回しが違っても同じ結果・語で発動しないことを含む）。
+

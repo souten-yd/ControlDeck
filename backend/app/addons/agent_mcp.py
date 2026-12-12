@@ -1582,6 +1582,28 @@ async def _call_ops(body: "AgentMcpCall", user: User, permissions: set[str], cla
     return out
 
 
+async def _with_dev_context(arguments: dict[str, Any]) -> dict[str, Any]:
+    """依頼書の下書き（AI アシスタントの nexarch_team_request）へ、完了の条件（受け入れ条件の後ろ）と関連する知識（背景の後ろ）を足す。
+    依頼の文（目的＋背景）を串刺し検索に通し、点数が近いものだけ（knowledge/dev_context.py）。下書きなので利用者がカードで直せる。
+    設定 dev_context が切・失敗・近いものが無いときは何も足さない。"""
+    from app.integrations.opencode import provider as opencode_provider
+    from app.knowledge import dev_context
+
+    try:
+        if not isinstance(arguments.get("goal"), str):
+            return arguments
+        import asyncio as _asyncio
+
+        if not (await _asyncio.to_thread(opencode_provider.get_settings)).get("dev_context", True):
+            return arguments
+        task = " ".join(str(arguments.get(k) or "") for k in ("goal", "background"))
+        ctx = await dev_context.build(task, consumer="cloud")
+        return dev_context.enrich_brief(arguments, ctx) if ctx.text else arguments
+    except Exception:  # noqa: BLE001 - 足せなくても下書きは作る
+        logger.info("依頼書への知識の追加に失敗しました（足さずに続けます）", exc_info=True)
+        return arguments
+
+
 @router.post("/call")
 async def call_tool(
     body: AgentMcpCall,
@@ -1644,7 +1666,10 @@ async def call_tool(
     if body.name in NEXARCH_ORCHESTRATOR_TOOLS:
         import asyncio as _asyncio
 
-        out = await _asyncio.to_thread(_run_nexarch, body.name, body.arguments, claims, permissions)
+        arguments = body.arguments
+        if body.name == NEXARCH_REQUEST_TOOL and not is_orchestrator(claims):
+            arguments = await _with_dev_context(arguments)      # 依頼書の下書きへ第二の脳の知識と検証の基準を足す
+        out = await _asyncio.to_thread(_run_nexarch, body.name, arguments, claims, permissions)
         if body.name in NEXARCH_MUTATING_TOOLS:
             audit.record(db, "nexarch.assistant_tool", user=user, resource_type="commander_team",
                          resource_id=str(body.arguments.get("team_id") or ""), request=request,
