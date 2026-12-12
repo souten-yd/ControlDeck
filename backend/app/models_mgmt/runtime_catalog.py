@@ -32,6 +32,7 @@ RUNTIMES: tuple[dict, ...] = (
 # Maya-M Derisked の repo（公式 docs/MODELS.md の owner は peasantsmith）。
 MAYA_DERISKED_REPO = "peasantsmith/GLM-5.3-Flash-Maya-M-Derisked-IQ2_S-GGUF"
 STRATA_GSQ_REPO = "ISTA-DASLab/Qwen3.8-Flash-Next-GSQ-RCO-GGUF"
+MAYA_HEADROOM_GB = 8     # Maya の「載る」: 必要メモリが RAM＋VRAM からこの分を引いた値以下
 
 
 @dataclass(frozen=True)
@@ -62,6 +63,9 @@ class Entry:
     tags: tuple[str, ...] = ()
     registered: str = ""           # 登録済みの名前（Maya の probe）
     folder_name: str = ""          # Maya の取得先のフォルダ名
+    reason: str = ""               # 取得・登録できない理由（利用者向け・日本語で短く。supported=False のとき）
+    source_url: str | None = None  # 出典の URL。None なら repo が HF の id のときだけ repo から作る（推測しない）
+    checked: str | None = None     # 行の内容を確かめた日（YYYY-MM-DD）。確かめた日が分からない行は None
 
     def api_row(self, fit: str) -> dict:
         return {
@@ -70,13 +74,18 @@ class Entry:
             "size_gib": self.size_gib, "memory_gib": self.memory_gib,
             "uncensored": self.uncensored, "supported": self.supported, "note": self.note,
             "acquire": self.acquire, "source": self.source, "fit": fit,
-            "family": self.family, "files": list(self.files),
+            "family": self.family, "files": list(self.files), "reason": self.reason,
+            "source_url": self.source_url or (f"https://huggingface.co/{self.repo}" if self.repo else None),
+            "checked": self.checked,
         }
 
 
 # ---------------------------------------------------------------- Radiance（StillDeadcode の .rad・文章の LLM）
 # 大きさは HF のファイル一覧（2026-11-28）。動く版は README の「Needs radiance」と本番の 2.3.0 で確認。
 _R = "StillDeadcode/"
+_RADIANCE_CHECKED = "2026-11-28"     # HF のファイル一覧で大きさを確かめた日
+_SLY_CHECKED = "2026-11-27"          # sly_radiance_catalog.py の冒頭の確認日
+_STRATA_UNCENSORED_CHECKED = "2026-12-05"   # 白名単と量子化の作り・大きさを確かめた日
 _IQR_V4 = (("iq2r", 10.9), ("iq2r-l", 12.0), ("iq3r-s", 13.2), ("iq3r", 14.3), ("iq3r-l", 15.4),
            ("iq4r-s", 16.5), ("iq4r", 17.6), ("iq4r-l", 18.7), ("iq5r-s", 19.6), ("iq5r", 20.9),
            ("iq6r-s", 23.0), ("iq6r", 24.2), ("iq6r-l", 25.9), ("iq7r", 27.5), ("iq8r", 29.6))
@@ -170,7 +179,7 @@ _STRATA_MODEL: dict[str, tuple[str, str]] = {
     "qwen4-35b-a3b": ("Qwen4-35B-A3B", "Qwen の 35B（有効 3B）MoE。Strata 0.2.26〜の専用エンジン。.strata の 3 段と Unsloth の GGUF"),
     "ling-3.2-air": ("Ling-3.2-Air", "inclusionAI の MoE。画像も読む・ビルドは 1 つ（約 89GB）。Strata 0.2.25〜"),
 }
-_STRATA_FIT = {"fits": "fits", "slower": "slow", "tight": "tight", "no": "no", "disk": "tight"}
+_STRATA_FIT = {"fits": "fits", "slower": "slow", "tight": "tight", "no": "no", "disk": "tight", "unknown": "unknown"}
 
 # Maya のモデルの説明（Maya 本体の docs/MODELS.md から）
 _MAYA_MODEL: dict[str, str] = {
@@ -185,7 +194,7 @@ def _radiance_entries() -> list[Entry]:
     return [Entry(
         runtime="radiance", id=row[0], name=f"{row[2]} {row[3]}", format="rad", repo=row[4], quantization="",
         size_gib=row[6], uncensored=row[7], acquire="hf", source="hf", files=(row[5],),
-        group=f"radiance:{row[1]}", group_name=row[2], label=row[3], tags=row[8],
+        group=f"radiance:{row[1]}", group_name=row[2], label=row[3], tags=row[8], checked=_RADIANCE_CHECKED,
     ) for row in _RADIANCE]
 
 
@@ -206,7 +215,7 @@ def _sly_entries() -> list[Entry]:
             group="sly:dflash2" if drafter else ("sly:qwen38-27b" if item.id in groups else f"sly:{item.id}"),
             group_name="先読み DFlash2" if drafter else ("Qwen3.8-27B" if item.id in groups else item.name),
             label="W4A16" if drafter else groups.get(item.id, "標準"),
-            tags=("先読み",) if drafter else (),
+            tags=("先読み",) if drafter else (), checked=_SLY_CHECKED,
         ))
     return out
 
@@ -216,6 +225,7 @@ def _strata_entries() -> list[Entry]:
     from app.models_mgmt import strata_catalog, strata_live
 
     nvidia = strata_catalog.has_nvidia_gpu()
+    ram, vram = strata_catalog.machine_gib()
     out: list[Entry] = []
     official: dict[tuple[str, str], Entry] = {}
     live = None
@@ -254,7 +264,9 @@ def _strata_entries() -> list[Entry]:
                     format="strata-quant", repo=STRATA_GSQ_REPO if family.id == "qwen" else "",
                     quantization=quant.id, size_gib=quant.download_gib, memory_gib=quant.memory_gib,
                     uncensored=family.uncensored, note=family.note, acquire="runtime", family=family.id,
-                    group=f"strata:{family.id}", group_name=name, label=quant.label)
+                    group=f"strata:{family.id}", group_name=name, label=quant.label,
+                    # 判定はダウンロード量でなく必要メモリで 1 か所（strata_catalog.fit。本体の判定と同じ考え）
+                    fit=_STRATA_FIT.get(strata_catalog.fit(family.id, quant.id, ram or 0.0, vram or 0.0), "unknown"))
                 out.append(entry)
                 official[(family.id, quant.id)] = entry
     for entry_id, family, quant, repo, files, gb, maker in _STRATA_UNCENSORED:
@@ -266,18 +278,40 @@ def _strata_entries() -> list[Entry]:
             quantization=quant.upper(), size_gib=gb,
             memory_gib=base.memory_gib, uncensored=True, acquire="hf", source="hf", family=family, files=files,
             group=base.group, group_name=base.group_name, label=base.label, maker=maker, fit=base.fit,
-            tags=base.tags))
+            tags=base.tags, checked=_STRATA_UNCENSORED_CHECKED))
     return out
 
 
+def _maya_reason(item: dict) -> str:
+    """Maya の probe の行が取得・登録できない理由（利用者向け・短く）。取れる行は空。
+
+    maya_s.py の取得の拒否（multi_repo・error・blockers・folder_error・未公開）と同じ条件を、押す前に見せる。
+    """
+    if item.get("multi_repo"):
+        return "ファイルが複数の repo にあるため、この画面からは取得できません"
+    if item.get("error"):
+        return "この量子化の情報を Maya から読めません"
+    blockers = [str(b) for b in item.get("blockers") or [] if b]
+    if blockers:
+        return "; ".join(blockers)[:160]
+    if item.get("folder_error"):
+        return str(item["folder_error"])[:160]
+    if item.get("published", True) is False or float(item.get("size_gb") or 0) <= 0:
+        return "まだ公開されていません"
+    return ""
+
+
 def _maya_entries() -> list[Entry]:
-    """Maya 本体の probe（量子化・大きさ・必要メモリ・登録済み）。読めなければ空（画面は「読めない」と出す）。"""
+    """Maya 本体の probe（量子化・大きさ・必要メモリ・登録済み）。読めなければ空（画面は「読めない」と出す）。
+
+    probe は subprocess で重いので maya_s.catalog_cached（6 時間・失敗は 10 分は試さない）を通す。
+    """
     from app.models_mgmt import maya_s
 
     try:
         if not maya_s.installed():
             return []
-        data = maya_s.catalog()
+        data = maya_s.catalog_cached()
     except Exception:  # noqa: BLE001 - 目録の表示で止まらない
         logger.warning("Maya の目録を読めませんでした", exc_info=True)
         return []
@@ -291,14 +325,14 @@ def _maya_entries() -> list[Entry]:
         fit = "unknown"
         if isinstance(need, (int, float)) and capacity:
             # Maya は使うエキスパートを GPU と RAM に置き、残りを SSD から読む: 超えても動くが遅い
-            fit = "fits" if need <= capacity - 8 else "slow"
-        published = item.get("published", True) is not False and float(item.get("size_gb") or 0) > 0
+            fit = "fits" if need <= capacity - MAYA_HEADROOM_GB else "slow"
+        reason = _maya_reason(item)
         out.append(Entry(
             runtime="maya", id=str(item["setup_id"]), name=f"{model} · {tier}", format="maya-quant",
             repo=str(item.get("repo") or ""), quantization=str(item.get("quant") or tier),
             size_gib=float(item.get("size_gb") or 0) or None, memory_gib=float(need) if isinstance(need, (int, float)) else None,
-            uncensored="derisked" in str(item["setup_id"]), supported=published,
-            note="" if published else "まだ公開されていません", acquire="maya", family=str(item.get("family") or ""),
+            uncensored="derisked" in str(item["setup_id"]), supported=not reason,
+            note=reason, reason=reason, acquire="maya", family=str(item.get("family") or ""),
             group=f"maya:{model.casefold()}", group_name=model, label=tier, fit=fit,
             registered=str(item.get("registered") or ""), folder_name=str(item.get("folder_name") or "")))
     return out
@@ -386,10 +420,10 @@ def _description(runtime: str, first: Entry) -> str:
     return ""
 
 
-def models_for(runtime: str, ram: float | None, vram: float | None) -> list[dict]:
+def models_for(runtime: str, ram: float | None, vram: float | None, entries: list[Entry] | None = None) -> list[dict]:
     """ランタイムの目録を系列ごとにまとめる（画面の 1 枚のカード → 検閲あり／無検閲 → 量子化）。"""
     groups: dict[str, list[Entry]] = {}
-    for entry in entries_for(runtime):
+    for entry in (entries if entries is not None else entries_for(runtime)):
         groups.setdefault(entry.group or entry.id, []).append(entry)
     out = []
     for index, (key, group) in enumerate(groups.items()):
@@ -401,8 +435,7 @@ def models_for(runtime: str, ram: float | None, vram: float | None) -> list[dict
                 "size_gib": entry.size_gib, "memory_gib": entry.memory_gib, "fit": _fit_for(entry, ram, vram),
                 "supported": entry.supported,
                 # 使えない理由は利用者向けの文だけ（開発者のメモはカードの note_expert へ）
-                "reason": "" if entry.supported else (
-                    entry.note if entry.runtime == "maya" and entry.note else "このランタイムではまだ使えません"),
+                "reason": "" if entry.supported else (entry.reason or "このランタイムではまだ使えません"),
                 "repo": entry.repo, "format": entry.format, "kind": entry.kind, "family": entry.family,
                 "files": list(entry.files), "state": "registered" if entry.registered else "available",
                 "registered": entry.registered, "folder_name": entry.folder_name,
@@ -450,10 +483,11 @@ def api_payload() -> dict:
         download_root = ""
     blocks = []
     for spec in RUNTIMES:
-        rows = [entry.api_row(_fit_for(entry, ram, vram)) for entry in entries_for(spec["id"])]
+        entries = entries_for(spec["id"])       # 1 回だけ作る（Maya の probe は重い）
+        rows = [entry.api_row(_fit_for(entry, ram, vram)) for entry in entries]
         blocks.append({
             "id": spec["id"], "name": spec["name"], "installed": _installed(spec["id"]),
             "formats": list(spec["formats"]), "acquire": spec["acquire"], "entries": rows,
-            "models": models_for(spec["id"], ram, vram), "download_root": download_root,
+            "models": models_for(spec["id"], ram, vram, entries), "download_root": download_root,
         })
     return {"runtimes": blocks, "hardware": {"ram_total_gib": ram, "vram_total_gib": vram}}

@@ -37,6 +37,7 @@ from app.models_mgmt import router as models_router
 _ROW_KEYS = {
     "id", "name", "kind", "format", "repo", "quantization", "size_gib", "memory_gib",
     "uncensored", "supported", "note", "acquire", "source", "fit", "family", "files",
+    "reason", "source_url", "checked",
 }
 
 

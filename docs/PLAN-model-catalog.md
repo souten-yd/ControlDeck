@@ -17,7 +17,7 @@
 | 項目 | Strata | Maya | Radiance |
 |---|---|---|---|
 | 版 | **0.2.22 に更新済み**（2026-11-26、エンジン 0.1.69。`strata components rollback` で戻せる） | v1.1.81（最新） | イメージ `stilldeadcode/radiance:2.2.0` |
-| 登録画面の目録 | 4 系列だけ（`strata_gateway.py::_FAMILIES` と `Models.tsx::STRATA_SIZES` に二重に持つ） | Maya の setup を読む probe（15 件）。GLM-5.3（744B）と DeepSeek の `--ds4-quant`（unsloth の GGUF・EXL3・abliterated）は出ない | `.rad` を選ぶだけ |
+| 登録画面の目録 | 4 系列だけ（`strata_gateway.py::_FAMILIES` と `Models.tsx::STRATA_SIZES` に二重に持つ） | Maya の setup を読む probe（11-26 時点は 15 件・4 系列。2026-12-12 現在は glm・deepseek・minimax・hy4・qwen・ik2・ling の 7 系列）。GLM-5.3（744B）と DeepSeek の `--ds4-quant`（unsloth の GGUF・EXL3・abliterated）は出ない | `.rad` を選ぶだけ |
 | 取得 | 登録の時に Strata が取る | **取らない**（ディスクにあるものだけ登録。取得の命令を見せるだけ） | — |
 | 途中からの再開 | Strata 任せ（未確認） | 「もう一度押すと続き」 | — |
 | 再起動の後 | 実行中の Job は `interrupted` になるだけ（`main.py` の `recover_on_startup`）。自動では再開しない | 同じ | 同じ |
@@ -86,7 +86,7 @@ UI 担当（共通部品・各パネル）はこの節の契約を使う。実�
 |---|---|---|
 | Sly 目録（唯一の情報源） | `backend/app/models_mgmt/sly_radiance_catalog.py`（ENTRIES 5 件 + MiniCPM 未対応） | そのまま共通目録へ集約 |
 | Strata 目録 | `strata_catalog.py`（系列×量子化、fit・メモリ目安つき） | そのまま共通目録へ集約（系列×量子化を 1 行ずつに平らげる） |
-| Maya 目録 | `maya_s.catalog()`（Maya 本体の probe を実行・件数と大きさは実データ） | probe は重いので共通目録 API では呼ばない。静的な追加行（Derisked）だけ載せ、全一覧は既存 `GET /api/v1/features/maya-s/catalog` を参照させる |
+| Maya 目録 | `maya_s.catalog()`（Maya 本体の probe を実行・件数と大きさは実データ） | （2026-12-12 改）共通目録 API は probe を呼ぶ。ただし 1 回の目録で 1 回だけ、結果は `maya_s.catalog_cached` が 6 時間（失敗は 10 分）覚え、登録・削除・準備のあとに捨てる |
 | HF 取得 Job（再開つき） | `hf.py::download` + `resume.py`（kind `model.hf_download`、`jobs.register_resumable`） | 共通取得の下請けとして再利用 |
 | Job の終端状態 | `jobs/service.py`（成功・失敗・取消で再開記録を消す。停止中は interrupted を残す） | 「停止」をここへ最小限で足す |
 | 2 ルート検証の実装例 | `commander/workdir.py`（realpath + ルート内 + data_dir/拒否領域の排除） | これと同じ考えで models 側に新規選択の検証を作る |

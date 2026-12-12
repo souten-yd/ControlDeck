@@ -1,5 +1,14 @@
 # 実装状況
 
+## 2026-12-12 Models の目録の点検の直し（feat/models-catalog-polish）
+
+- Maya の probe は 1 回の目録で 1 回だけ（`api_payload` が行を 1 回作って `models_for` へ渡す）。結果は `maya_s.catalog_cached` が 6 時間（失敗は 10 分は試さない）覚え、`_save_registry`（登録・削除）と `prepare_existing` のあとに捨てる。
+- Maya の行は probe の multi_repo・error・blockers・folder_error・未公開を見て、取れない行は supported=false と日本語の理由（`reason`）を出す（`maya_s` の取得の拒否と同じ条件）。error の行を「まだ公開されていません」と出さない。
+- Strata の手の表の行も `strata_catalog.fit`（必要メモリ）で判定する（ダウンロード量で判定しない）。
+- 行に `source_url`（repo が HF の id のとき repo から作る）と `checked`（確かめた日。Radiance 2026-11-28・Sly 2026-11-27・Strata 無検閲 2026-12-05・他は null）を出す。
+- フロントの `RuntimeCatalogEntry` の型に "maya"・"slow"・reason・source_url・checked を足した。`entries` は画面が使っているので残した。
+- 試験: `test_catalog_audit_20261212.py`（新規）。
+
 ## 2026-12-12 NDL の段組を段ごとに読む（fix/atlas-vertical-tiers）
 
 - `docextract.reading_order` は、見開きの片側ごとに、`_bands` で段に分けてから並べる。
