@@ -47,6 +47,7 @@ class WorkflowBody(BaseModel):
     workspace_media_auto_delete: bool | None = None
     research_tool: bool | None = None
     research_external: bool | None = None
+    dev_context: bool | None = None
     context7: bool | None = None
     github_cli: bool | None = None
     isolation: str | None = Field(default=None, max_length=8)
@@ -58,7 +59,7 @@ class RolesCheckBody(BaseModel):
 
 WORKFLOW_KEYS = ("superpowers", "adversarial_review", "auto_review", "auto_advisor", "review_model", "advisor_model",
                  "developer_agent", "developer_model", "roles",
-                 "ui_verify", "ui_verify_allow_external", "workspace_media_auto_delete", "research_tool", "research_external",
+                 "ui_verify", "ui_verify_allow_external", "workspace_media_auto_delete", "research_tool", "research_external", "dev_context",
                  "context7", "github_cli", "isolation")
 
 

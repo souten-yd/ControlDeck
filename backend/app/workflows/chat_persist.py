@@ -1500,6 +1500,10 @@ async def _run_chat_job_impl(job: jobs.Job, assistant_id: str, conv_id: str,
                 research_note = await _research_for_code(job, buf, conv_id, query, research_params,
                                                          budget.handoff_chars // 2)
             job.log("progress", phase="documents", label="添付した資料を用意しています", iteration=0, details={})
+            # 第二の脳の関連する知識と検証の基準（依頼の文に点数が近いものだけ。語では発動しない。設定 dev_context で切れる）
+            dev_note = ""
+            if settings.get("dev_context", True):
+                dev_note = await _dev_context_note(job, buf, query)
             document_note, documents = await asyncio.to_thread(_install_documents, conv_id, project, fresh_session)
             if documents:
                 buf["meta"]["documents"] = [{"name": d["name"], "path": d["relative"], "pages": d["pages"]} for d in documents]
@@ -1534,8 +1538,7 @@ async def _run_chat_job_impl(job: jobs.Job, assistant_id: str, conv_id: str,
                 lead.append(f"## 作業フォルダ\n今回の作業フォルダは `{project}` です（前は `{previous_project}`）。"
                             "前のフォルダのファイルはここからは見えません。")
             # 依頼の前に付けるもの: プラン・作業フォルダ → これまでの会話 → 調べた結果 → 資料 → 今回の依頼
-            preface = lead + ([handoff] if handoff else []) + ([research_note] if research_note else []) \
-                + archive_notes + ([document_note] if document_note else [])
+            preface = _code_preface(lead, handoff, research_note, dev_note, archive_notes, document_note)
             if preface:
                 query = "\n\n".join(preface) + f"\n\n## 今回の依頼\n{query}"
             if handoff:
@@ -2395,6 +2398,28 @@ async def _research_for_code(job: jobs.Job, buf: dict, conv_id: str, query: str,
             "依頼に関係するところを使い、使った根拠は出典の番号と URL を示してください。\n\n")
     body = evidence[: max(1_000, limit_chars - len(head))]
     return head + body
+
+
+def _code_preface(lead: list[str], handoff: str, research_note: str, dev_note: str,
+                  archive_notes: list[str], document_note: str) -> list[str]:
+    """OpenCode の依頼の前に付ける順: プラン・作業フォルダ（lead）→ これまでの会話 → 調べた結果 → 第二の脳の知識と検証の基準 → 展開した圧縮ファイル → 資料。"""
+    return lead + ([handoff] if handoff else []) + ([research_note] if research_note else []) \
+        + ([dev_note] if dev_note else []) + archive_notes + ([document_note] if document_note else [])
+
+
+async def _dev_context_note(job: jobs.Job, buf: dict, query: str) -> str:
+    """OpenCode へ渡す依頼に足す、第二の脳の「関連する知識」「完了の条件」（knowledge/dev_context.py）。
+    OpenCode の箱は外へ出られるので consumer は cloud（機密・守る資料は結果に入らない）。失敗・近いものが無いときは空（依頼は進む）。"""
+    from app.knowledge import dev_context
+
+    ctx = await dev_context.build(query, consumer="cloud")
+    if not ctx.text:
+        return ""
+    buf["meta"]["dev_context"] = {"took_ms": round(ctx.took_ms), "chars": len(ctx.text),
+                                  "knowledge": [p.ident or p.title for p in ctx.knowledge], "conditions": [p.ident for p in ctx.conditions]}
+    job.log("progress", phase="dev_context", label="第二の脳の関連する知識を依頼に足しました", iteration=0,
+            details={"took_ms": round(ctx.took_ms), "knowledge": len(ctx.knowledge), "conditions": len(ctx.conditions)})
+    return ctx.text
 
 
 def _recent_text(history: list[dict], limit: int = 4) -> str:

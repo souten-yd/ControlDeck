@@ -102,11 +102,53 @@ def _noesis_row(r: dict, rank: int) -> dict:
             "point": r.get("point") or "", "score": 1.0 / (RRF_K + rank), "relation": "match", "source": r.get("source") or ""}
 
 
-def fetch_noesis(question: str, *, limit: int = NOESIS_LIMIT) -> list[dict]:
-    """Noesis の行（公開だけ）。失敗は HubError / ToolInput のまま上げる（呼び出し側が握る）。"""
+DOC_PER_SHARD = 12          # 語ごとの検索で、分野（shard）ごとに採る上位の数（ハブの行は分野ごとに順位がある。分野をまたぐ並びは関連の順ではない）
+DOC_CANDIDATES_MAX = 150
+
+
+def fetch_doc_candidates(question: str, *, limit: int = DOC_CANDIDATES_MAX) -> list[dict]:
+    """Noesis の文書の候補（公開・AI 利用可の行だけ。noesis_tools.doc_rows）。依頼のような長い文は、ハブの語の検索が全部の語を要求して 0〜数件になるので、
+    文全体の検索と、語（noesis_tools.doc_terms が分けたもの）ごとの検索の和を取る。順位は信用せず、呼び出し側が文との近さで選び直す（knowledge/dev_context.py）。
+    語の表は持たない（語は文の分け方だけで決まる）。"""
+    from concurrent.futures import ThreadPoolExecutor
+
     from app.knowledge import noesis_tools
 
-    reply = noesis_tools.search(question[:500], limit=limit, raw=True)
+    question = " ".join(str(question or "").split())[:500]
+    terms = [t for t in noesis_tools.doc_terms(question).split() if len(t) >= 2]
+    queries = [question] + [t for t in terms if t != question]
+
+    def one(q: str) -> list[dict]:
+        try:
+            return noesis_tools.doc_rows(q, 50)[0]
+        except Exception as exc:  # noqa: BLE001 - 1 つの語の検索が落ちても、ほかの語の結果で続ける
+            logger.info("Noesis の文書の検索（語）に失敗: %s", type(exc).__name__)
+            return []
+
+    with ThreadPoolExecutor(max_workers=min(4, len(queries))) as pool:      # QNAP の読み書きを抑える（同時は 4 本まで）
+        groups = list(pool.map(one, queries))
+    out: list[dict] = []
+    seen: set[str] = set()
+    for rows in groups:
+        taken: dict[str, int] = {}
+        for r in rows:
+            shard = str(r.get("source") or "")
+            if taken.get(shard, 0) >= DOC_PER_SHARD or r["ref"] in seen:
+                continue
+            taken[shard] = taken.get(shard, 0) + 1
+            seen.add(r["ref"])
+            out.append(r)
+    return out[:limit]
+
+
+def fetch_noesis(question: str, *, limit: int = NOESIS_LIMIT, kinds: list[str] | None = None) -> list[dict]:
+    """Noesis の行（公開だけ）。失敗は HubError / ToolInput のまま上げる（呼び出し側が握る）。
+    kinds を渡すとその種類だけを求める（["doc"] なら文書の行だけを limit まで。省くと記事・物・出来事・文書で分け合う）。"""
+    from app.knowledge import noesis_tools
+
+    if kinds == ["doc"]:
+        return fetch_doc_candidates(question, limit=limit)
+    reply = noesis_tools.search(question[:500], kinds=kinds, limit=limit, raw=True)
     if reply.get("is_error"):
         raise hub_link.HubError(str(reply.get("error") or "Noesis の検索に失敗しました"))
     return reply.get("rows") or []

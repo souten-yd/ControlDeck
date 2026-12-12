@@ -23,6 +23,7 @@
 #   ./deck.sh bench search [--entry …] [--type …] [--save 名前] [--compare 名前] [--gold FILE] [--list]  検索の評価の物差し。全部の検索の入口を同じ問い・同じ指標で測る（本番の実データを読むだけ・書かない。結果は ~/ControlDeck-評価/bench/）
 #   ./deck.sh node-agent package [--version X] [--release [--notes F] [--dry-run]]  ノードの代理のパッケージ（tar.gz・SHA256SUMS・署名）を dist/node-agent へ作る。--release は別 Release node-agent-v<版> へ添える（署名ありだけ・latest にしない）。node-agent/README.md
 #   ./deck.sh simbench list|show <id>|judge <id> <出力の JSON>|push [--dry-run]  シミュレーション検証用ベンチマークの一覧・表示・合否の判定（verified だけが合否に入る）・Noesis（分野 engineering）へ送る（何度送っても同じ・概念へ結ぶ。docs/PLAN-sim-knowledge.md）
+#   ./deck.sh devctx eval [--show]|show "<依頼>"  開発の文脈（依頼に近い第二の脳の知識・検証の基準）の物差し。tests/fixtures/dev_context_cases.json の問いで再現・精度・普通の依頼の空・時間を測る（本番を読むだけ）
 #   ./deck.sh simrefs list|push [--dry-run] [--repo owner/repo]  参照の実装の索引（選んだ箇所 backend/app/simbench/refs.yaml）を Noesis（分野 software・種類 code_ref）へ送る。写しは /data2tb/archives/sim-refs（読むだけ）
 #   ./deck.sh route-map   情報の伝達ルートの地図 docs/ROUTE-MAP.md を backend/app/route_map.py から作り直す（手で編集しない）
 #   ./deck.sh feature-map  機能の地図 docs/FEATURE-MAP.md を backend/app/feature_map.py とコードから作り直す（手で編集しない。--check でずれの検査）
@@ -838,6 +839,11 @@ cmd_simbench() {
   run_dev_tool app.simbench.cli "$@"
 }
 
+cmd_devctx() {
+  check_root
+  run_dev_tool app.knowledge.dev_context_eval "$@"
+}
+
 cmd_simrefs() {
   check_root
   run_dev_tool app.simbench.refs_cli "$@"
@@ -1176,6 +1182,7 @@ case "${1:-start}" in
   node-agent) shift; cmd_node_agent "$@" ;;
   route-map) shift; cmd_route_map "$@" ;;
   simbench) shift; cmd_simbench "$@" ;;
+  devctx) shift; cmd_devctx "$@" ;;
   simrefs) shift; cmd_simrefs "$@" ;;
   feature-map) shift; cmd_feature_map "$@" ;;
   route-verify) shift; cmd_route_verify "$@" ;;
