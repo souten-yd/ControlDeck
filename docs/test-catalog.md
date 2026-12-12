@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 447 ファイル、5111 テスト（目的の未記入 7 ファイル）
+- backend: 448 ファイル、5119 テスト（目的の未記入 7 ファイル）
 - E2E: 209 spec、545 テスト
 
 ## backend（backend/tests）
@@ -1685,6 +1685,19 @@
 - `test_unregister_keeps_files_by_default_and_purge_removes` — 解除は目録から外すだけ（置き場の bin は残す）。purge なら bin・素材の置き場も消す。launcher・未登録は外せない。
 - `test_registered_app_is_auto_imported_when_release_is_newer` — 登録したアプリも、目録の問い合わせ（apps.refresh）で最新 Release の版が違えば取り込まれ、確かめた時刻が残る。
 - `test_check_now_imports_and_reports_per_app` — 「今すぐ確かめる」: 登録済み全部を見て、版が違うものだけ取り込み、失敗は理由つきで返して他を止めない。
+
+### backend/tests/test_companion_saves.py
+
+目的: 機器（M5）のセーブの保管と同期の口: app/companion/saves.py。 目的: - 版の管理: base_rev が合えば rev+1、違えば 409（現在の rev・sha を返す）。同じ sha は何もしない。force は食い違いでも最新にする。 - 履歴: 直近 10 版だけ残し、古い束は消える。restore は前の版を新しい最新にし、前の最新は履歴に残る。 - 検査: 先頭 CDSV・ver=1・sha256 一致・64KB まで。app 名は [a-z0-9_-]{1,32}。パスは置き場の外へ出ない。 - 持ち主: 同じ持ち主の機器は同じセーブを見る。他の持ち主のセーブは機器にも画面にも見えない。 - 監査: companion.save.put・companion.save.restore を残す（no-op・409 は残さない）。 評価: API で確かめる（機器の鍵・ログインした持ち主）。 対象: api:PUT /api/v1/companion/device/saves/{app}, api:GET /api/v1/companion/device/saves, api:POST /api/v1/companion/saves/{app}/{rev}/restore, file:backend/app/companion/saves.py 根拠: 2026-12-12 利用者「セーブデータは SD や ControlDeck に送れるようにし、機器間で自動同期したい」。両方で遊んだときも 何も失わない（直近 10 版・画面から戻せる）ことと、他人のセーブに触れないことが要る。
+
+- `test_put_conflict_noop_force_and_get`
+- `test_keeps_only_last_ten_versions`
+- `test_restore_makes_old_version_latest_and_keeps_previous`
+- `test_bad_bundles_are_refused`
+- `test_exactly_64kb_is_accepted`
+- `test_bad_app_names_are_refused`
+- `test_path_cannot_leave_the_store`
+- `test_other_owner_cannot_see_saves`
 
 ### backend/tests/test_companion_usb.py
 
@@ -8948,7 +8961,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 656・試験 5656・目的の未記入 2（ラベル無しの従来の説明 188・対象を書いていない 426）
+- 試験ファイル 657・試験 5664・目的の未記入 2（ラベル無しの従来の説明 189・対象を書いていない 426）
 - 対象が消えた試験（統廃合の候補）: 39 件
 
   - `backend/tests/test_commander_team_defaults.py`: `api:PUT /commander/settings/team-default-values`（api の一覧に無い（消えた・改名した））
@@ -9003,7 +9016,7 @@
 | `assistant` | 6 | 45 |
 | `auth-access` | 16 | 53 |
 | `board` | 0 | 4 |
-| `companion` | 0 | 7 |
+| `companion` | 0 | 8 |
 | `diagnostics` | 3 | 13 |
 | `features-registry` | 10 | 20 |
 | `files` | 2 | 6 |
@@ -9022,7 +9035,7 @@
 | `project-lab` | 6 | 18 |
 | `remote` | 2 | 3 |
 | `route-map` | 0 | 1 |
-| `self-update` | 4 | 102 |
+| `self-update` | 4 | 103 |
 | `settings` | 2 | 15 |
 | `shell` | 3 | 1 |
 | `skills` | 1 | 8 |
