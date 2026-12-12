@@ -50,7 +50,7 @@ EXCERPT = 90
 READ_ONLY_NOTE = "読んで学ぶだけ。アプリへ写さない"
 UNCHECKED_NOTE = "区分を確認できないため、読むだけとして扱う（写さない）"
 KNOWLEDGE_HEAD = "## 関連する知識（第二の脳）"
-CONDITION_HEAD = "## 完了の条件（検証）"
+CONDITION_HEAD = "## 検証の候補（完了の条件）"
 
 
 @dataclass
@@ -193,7 +193,9 @@ def render(knowledge: list[Pick], conditions: list[Pick], limit: int = MAX_CHARS
     cond = ""
     if conditions:
         cond = CONDITION_HEAD + "\n" + "\n".join(
-            ["次の検証を通ったら完了です（verified＝一次の出典または解析解で基準値を確かめたもの）。"] + [_condition_line(p) for p in conditions])
+            ["依頼の文に近い検証用の問題です（verified＝一次の出典または解析解で基準値を確かめたもの）。"
+             "依頼の対象と同じ問題なら、その合格を完了の条件にしてください。対象が違う問題（似ているが形・方式が違うなど）なら使わず、使わない理由を 1 行で書いてください。"
+             "（近さで選んだ候補で、依頼に当てはまるとは限りません。2026-12-12 司令塔の確認: マイクロストリップの依頼に同軸線路が近く出た）"] + [_condition_line(p) for p in conditions])
         if len(cond) > limit:
             cond = cond[:limit - 1] + "…"
     know = ""

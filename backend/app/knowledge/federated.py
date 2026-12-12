@@ -125,7 +125,7 @@ def fetch_doc_candidates(question: str, *, limit: int = DOC_CANDIDATES_MAX) -> l
             logger.info("Noesis の文書の検索（語）に失敗: %s", type(exc).__name__)
             return []
 
-    with ThreadPoolExecutor(max_workers=min(8, len(queries))) as pool:
+    with ThreadPoolExecutor(max_workers=min(4, len(queries))) as pool:      # QNAP の読み書きを抑える（同時は 4 本まで）
         groups = list(pool.map(one, queries))
     out: list[dict] = []
     seen: set[str] = set()
