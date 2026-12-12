@@ -38,7 +38,10 @@ OLD_STANDARDS: tuple[dict, ...] = (
 )
 
 # 刊行年の規則（数値・設計・法規の項目だけ）。cutoff より古い刊行年なら outdated の候補。
-YEAR_RULE = {"cutoff": 1960, "kinds": ("value", "design", "law", "experiment"), "reason": "rule", "label": "刊行年が古い数値・設計・法規の記述"}
+YEAR_RULE = {"cutoff": 1960, "kinds": ("value", "design", "law", "experiment"), "reason": "rule", "label": "刊行年が古い数値・設計・法規の記述",
+             # 年月で古くならない分野（NDC の先頭）。数学の式・定理は刊行年では古びない（2026-12-12 の E1 で『初等幾何学』1953 年の
+             # 「球の表面積は 4πr²」などに 136 件の印が付いた）。旧単位・旧規格の検出はこの分野にもかける
+             "timeless_ndc": ("41",)}
 
 TRIAGE_RULES: tuple[dict, ...] = (
     {"kind": "album", "reason": "写真帖・図録の型（題）", "title_words": ("写真帖", "写真集", "画報", "図録")},
@@ -81,14 +84,15 @@ def legacy_hits(*texts: str) -> list[dict]:
     return hits
 
 
-def rule_check(item: dict, year: int | None) -> dict | None:
+def rule_check(item: dict, year: int | None, ndc: str = "") -> dict | None:
     """B（規則による古さの検出）。{"reason", "note", "hits"} か None。呼び出し 0。
-    旧単位・旧規格が先（理由がはっきりしている）。次に刊行年（数値・設計・法規・実験の項目だけ）。"""
+    旧単位・旧規格が先（理由がはっきりしている）。次に刊行年（数値・設計・法規・実験の項目だけ。ndc が年月で古くならない分野なら見ない）。"""
     hits = legacy_hits(item.get("text", ""), item.get("quote", ""), item.get("value", ""))
     if hits:
         reason = hits[0]["reason"]
         return {"reason": reason, "note": "・".join(f"{h['label']}（今は {h['modern']}）" for h in hits)[:300], "hits": [h["id"] for h in hits]}
-    if year and item.get("kind") in YEAR_RULE["kinds"] and int(year) < YEAR_RULE["cutoff"]:
+    timeless = any(str(ndc or "").startswith(p) for p in YEAR_RULE["timeless_ndc"])
+    if year and not timeless and item.get("kind") in YEAR_RULE["kinds"] and int(year) < YEAR_RULE["cutoff"]:
         return {"reason": YEAR_RULE["reason"], "note": f"{YEAR_RULE['label']}（{int(year)} 年刊行）", "hits": ["year"]}
     return None
 

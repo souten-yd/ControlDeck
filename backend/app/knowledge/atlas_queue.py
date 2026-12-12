@@ -212,7 +212,7 @@ async def run_item(key: str) -> None:
         if "p3" in todo and chunks:
             if _stopped(key):
                 return
-            items, stats = await atlas_worker.p3_extract(chunks, title_year=info["year"], key=key, meter=meter, idle_wait=IDLE_WAIT)
+            items, stats = await atlas_worker.p3_extract(chunks, title_year=info["year"], key=key, meter=meter, idle_wait=IDLE_WAIT, ndc=info.get("ndc", ""))
             claims = [{k: v for k, v in it.items() if k != "_b"} | ({"status": "outdated", "reason": it["_b"]["reason"], "note": it["_b"]["note"], "decided_by": "rule"} if it.get("_b")
                                                                     else {"status": "unverified"}) for it in items]
             mentions = atlas_worker.mention_rows(items, key)
