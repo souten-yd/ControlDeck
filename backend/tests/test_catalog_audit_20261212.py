@@ -213,7 +213,83 @@ def test_every_api_row_has_source_url_or_none_and_checked_format():
             row = entry.api_row("unknown")
             if entry.repo:
                 assert row["source_url"] == f"https://huggingface.co/{entry.repo}", entry.id
-            else:
-                assert row["source_url"] is None
+            else:                      # repo の無い行は、出典を手で付けた行（Strata の GSQ-RCO）以外は null
+                assert row["source_url"] is None or row["source_url"].startswith("https://huggingface.co/"), entry.id
             assert row["checked"] is None or re.fullmatch(r"\d{4}-\d\d-\d\d", row["checked"]), entry.id
     assert all(e.checked for e in rc.entries_for("radiance"))
+
+
+# ---- 2026-12-12 の目録への追加（Qwen4-35B-A3B・Sly の注記）---------------------------------------------
+
+def test_new_rows_carry_source_and_checked_date(monkeypatch):
+    """目的: 12-12 に足した行（Radiance Qwen4 の 4 段・llama.cpp の 3 行・Strata の GSQ-RCO）に出典 URL と確認日が付くこと。
+
+    根拠: 依頼「足した行には source_url と checked（2026-12-12）」。大きさは HF の tree の値（Radiance・llama）と
+    Strata の公式 README の値で、推測の値は無い。
+    """
+    from app.models_mgmt import strata_catalog, strata_live
+
+    monkeypatch.setattr(strata_live, "rows", lambda **kw: None)
+    monkeypatch.setattr(strata_catalog, "has_nvidia_gpu", lambda: False)
+    rad = [e for e in rc.entries_for("radiance") if e.id.startswith("radiance-qwen4-35b-a3b-iq") and e.id.endswith("-v4-df2")]
+    assert {e.quantization or e.label.split("（")[0] for e in rad} == {"IQ3R", "IQ4R", "IQ5R", "IQ6R-S"}
+    assert not any("qwen4-35b-a3b-iq8r-v4" in e.id for e in rc.entries_for("radiance"))           # 1 枚に載らないので足さない
+    llama = rc.entries_for("llama")
+    strata = [e for e in rc.entries_for("strata") if e.quantization.startswith("gsq-rco") and e.family == "qwen4-35b-a3b"]
+    assert len(llama) == 3 and len(strata) == 3
+    for entry in [*rad, *llama, *strata]:
+        row = entry.api_row("unknown")
+        assert row["checked"] == "2026-12-12" and row["source_url"].startswith("https://huggingface.co/"), entry.id
+    assert all(e.files and e.acquire == "hf" for e in llama)
+    assert sorted(e.size_gib for e in rad) == [40.7, 43.5, 47.5, 48.9]
+
+
+def test_new_strata_gsq_rco_rows_follow_the_quantization_rule(monkeypatch):
+    """目的: 足した Strata の量子化が決まり（GSQ-RCO・UD-*・Q8_0）の名前で、Strata 本体が検証できる id であること。
+
+    根拠: Strata 0.2.29 README「GSQ-RCO builds in the app」の IQ2_S・IQ3_XXS・IQ3_S（id は Inkling の gsq-rco-iq3_s と同じ綴り）。
+    必要メモリは公式に無いので None（判定は不明）で、ダウンロード量で「載る」と言わない。
+    """
+    from app.models_mgmt import strata_catalog, strata_live
+
+    monkeypatch.setattr(strata_live, "rows", lambda **kw: None)
+    monkeypatch.setattr(strata_catalog, "has_nvidia_gpu", lambda: False)
+    for quant in ("gsq-rco-iq2_s", "gsq-rco-iq3_xxs", "gsq-rco-iq3_s"):
+        assert strata_catalog.is_valid("qwen4-35b-a3b", quant)
+    assert not strata_catalog.is_valid("qwen4-35b-a3b", "q4_k_m")
+    rows = {e.quantization: e for e in rc.entries_for("strata") if e.family == "qwen4-35b-a3b"}
+    assert rows["gsq-rco-iq2_s"].size_gib == 13.4 and rows["gsq-rco-iq2_s"].memory_gib is None
+    assert rows["gsq-rco-iq2_s"].fit == "unknown"
+
+
+def test_llama_uncensored_row_only_when_atomicchat_is_whitelisted(monkeypatch):
+    """目的: AtomicChat の無検閲 AD-IQ4_XS は、白名単に AtomicChat があるときだけ出ること（外れたら消える）。"""
+    from app.models_mgmt import uncensored_whitelist
+
+    assert any(e.uncensored for e in rc.entries_for("llama"))
+    monkeypatch.setattr(uncensored_whitelist, "WHITELIST", {})
+    assert not any(e.uncensored for e in rc.entries_for("llama"))
+    assert len(rc.entries_for("llama")) == 2
+
+
+def test_sly_radiance_block_has_a_discontinued_notice():
+    """目的: Sly-Radiance の欄に「上流の開発は終了」の注記が API で出て、他のランタイムには出ないこと。
+
+    根拠: 2026-12-11 に上流が開発終了・repo が archived。行は消さない（登録済みの利用者を壊さない）。
+    """
+    blocks = {b["id"]: b for b in rc.api_payload()["runtimes"]}
+    assert "開発は終了" in blocks["sly-radiance"]["notice"] and "Radiance" in blocks["sly-radiance"]["notice"]
+    assert all(b["notice"] == "" for k, b in blocks.items() if k != "sly-radiance")
+    assert blocks["sly-radiance"]["entries"]
+
+
+def test_maya_recommended_row_comes_first_and_card_is_recommended(maya):
+    """目的: probe が recommended を付けた行（qwen4moe の FITQ）が Maya の目録でおすすめになり、複数 repo の行は押せないこと。"""
+    rows = _entries(maya, [
+        _quant(family="qwen4moe", setup_id="qwen4-fitq-4.0bpw", tier="FITQ-4.0bpw", model="Qwen4-35B-A3B", recommended=True),
+        _quant(family="qwen4moe", setup_id="qwen4-ud-iq4_xs", tier="UD-IQ4_XS", model="Qwen4-35B-A3B",
+               multi_repo=["a/x", "b/y"])])
+    models = rc.models_for("maya", RAM, VRAM, list(rows.values()))
+    assert models[0]["recommended"] and models[0]["recommended_variant"] == "qwen4-fitq-4.0bpw"
+    ud = next(v for v in models[0]["variants"] if v["id"] == "qwen4-ud-iq4_xs")
+    assert not ud["supported"] and "複数の repo" in ud["reason"]

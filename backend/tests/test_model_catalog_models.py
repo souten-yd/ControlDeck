@@ -40,9 +40,9 @@ def _by_name(runtime: str) -> dict[str, dict]:
     return {m["name"]: m for m in _models(runtime)}
 
 
-def test_llama_has_no_catalog():
-    """llama.cpp は目録をやめた（手元のファイルを選んで登録する）。"""
-    assert _models("llama") == []
+def test_llama_catalog_has_only_qwen4_rows():
+    """llama.cpp の目録は Qwen4-35B-A3B の行だけ（2026-12-12 に足した。他は手元のファイルを選んで登録する）。"""
+    assert {m["name"] for m in _models("llama")} == {"Qwen4-35B-A3B"}
 
 
 def test_strata_families_come_from_strata_itself(live):

@@ -294,6 +294,8 @@ export interface RuntimeCatalogBlock {
   models?: RuntimeCatalogModel[];
   /** 取得の既定の置き場（Maya の「取得して登録」のフォルダの親） */
   download_root?: string;
+  /** 注記（Sly-Radiance の「上流の開発は終了」など）。無ければ空 */
+  notice?: string;
   /** 動的な全一覧（Maya の probe など）への既存 API。 */
   catalog_ref?: string;
   /** HF 検索の既存 API（目録に推奨行が無いランタイム）。 */

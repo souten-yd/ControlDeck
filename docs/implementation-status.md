@@ -8,6 +8,7 @@
 - 行に `source_url`（repo が HF の id のとき repo から作る）と `checked`（確かめた日。Radiance 2026-11-28・Sly 2026-11-27・Strata 無検閲 2026-12-05・他は null）を出す。
 - フロントの `RuntimeCatalogEntry` の型に "maya"・"slow"・reason・source_url・checked を足した。`entries` は画面が使っているので残した。
 - 試験: `test_catalog_audit_20261212.py`（新規）。
+- 同日、Qwen4-35B-A3B の追加（詳細は `docs/PLAN-model-catalog.md`「2026-12-12」）: Strata の GSQ-RCO 3 種（手の表）・Radiance の IQR-V4 4 段・llama.cpp の 3 行（目録なしの方針を Qwen4 だけ改めた）・Maya の `qwen4moe` 系列（probe の MAKERS。FITQ が推奨で先頭・複数 repo の行は取得不可と出す）。Sly-Radiance の欄に API の `notice`（上流の開発終了）。
 
 ## 2026-12-12 NDL の段組を段ごとに読む（fix/atlas-vertical-tiers）
 

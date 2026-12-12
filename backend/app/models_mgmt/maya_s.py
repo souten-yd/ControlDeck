@@ -479,10 +479,11 @@ async def prepare_model_stream(job=None, *, gpu_index: int = 0, download_dir: st
 # beside it (instances.json). One Maya model holds the card at a time.
 
 FAMILY_LABEL = {"glm": "GLM-5.3-Flash", "deepseek": "DeepSeek-V4.1-Flash", "minimax": "MiniMax-M3.1-Flash",
-                "hy4": "Hy4-Flash", "qwen": "Qwen-3.8-Flash-Next", "ik2": "Inkling 2", "ling": "Ling-3.2-air"}
+                "hy4": "Hy4-Flash", "qwen": "Qwen-3.8-Flash-Next", "ik2": "Inkling 2", "ling": "Ling-3.2-air",
+                "qwen4moe": "Qwen4-35B-A3B"}
 _PORTS = range(8100, 8140)
 _CONFIG_NAME = re.compile(r"^maya-[a-z0-9._-]{1,120}\.json$")
-_NEW_ALIAS = re.compile(r"^maya-(glm|deepseek|minimax|hy4|qwen|ik2|ling)-[a-z0-9-]{1,40}$")
+_NEW_ALIAS = re.compile(r"^maya-(glm|deepseek|minimax|hy4|qwen|ik2|ling|qwen4moe)-[a-z0-9-]{1,40}$")
 
 
 def _registry_path() -> Path:
