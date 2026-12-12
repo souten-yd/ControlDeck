@@ -28,6 +28,8 @@
 
 **技術の体系（国会図書館の技術図書・2026-12-11〜）**: 分野ごとに体系立てて知識を抽出し、AI アシスタント・調査・CLI・OpenCode で使う。**まず `docs/HANDOFF-knowledge-atlas.md` を読む。** 計画は `docs/PLAN-knowledge-atlas.md`。
 
+**シミュレーション開発の知識を第二の脳へ（2026-12-12〜）**: 流体・電磁気・モータ制御の注文に応えるため、理論・参照の実装・検証用のベンチマークを Noesis の網に入れ、ベンチマークの合格を完了の条件にする。**まず `docs/PLAN-sim-knowledge.md` を読む。** 調査は `docs/research-sim-knowledge.md`。
+
 **DeepResearch を製品並みに（2026-12-04〜）**: 製品・OSS・コミュニティの調査をまとめた段取り（物差し → 資料の渡し方 → 検索 → 書き方 → 引用 → 規模と役割）。計画は `docs/PLAN-deepresearch-product-level.md`。
 
 ## 読む順
