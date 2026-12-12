@@ -91,3 +91,22 @@
 | S3 | 理論: TU Delft OCW の写し（消える前に）・MIT OCW の工学・CFD Python・Wikipedia の式 | Sonnet | 家の中だけの区分で入っている |
 | S4 | 開発の流れ: Nexarch／OpenCode の技能「シミュレーションを作る」が、概念の網を引き、ベンチマークの合格を完了の条件にする | Opus＋Sonnet | 3 分野で 1 本ずつ作って合格する |
 | S5 | 物差し: 実際の問い 30 個で、必要な理論・実装・検証が上位 10 件に引けた割合を測り、何を深く入れるかを決める | Opus | 評価が `~/ControlDeck-評価/` にある |
+
+## 6. S0 の決定と S1 の結果（2026-12-12）
+
+### S0 の決定
+
+- **置き場**: Noesis の新しい分野 **engineering**（理論・ベンチマーク・作った結果）と、既存の **software**（参照の実装）。別の目録は作らない。
+- **本は YAML**: ベンチマークの本は `backend/app/simbench/benchmarks/*.yaml`（1 問 1 ファイル）。形は `backend/app/simbench/catalog.py` の Pydantic が検査する。Noesis へ送るのは**後の段**（S1 では送らない）。
+- **入口は判定シート**: 資料は intake 1 つ・判定シート 1 枚を通る決まりのまま。ライセンスが非営利に限る資料（CC BY-NC-SA など）は「家の中だけ」の区分にし、クラウドの LLM へ出さない。
+- **状態は 2 つ**: `verified`（一次の出典、または解析解の導出で基準値を確かめ、許容に根拠がある。合否に使う）と `reference`（二次情報だけ、または許容の根拠が無い。参考で合否に使わない）。
+- 利用条件の書かれていない資料（TEAM の PDF・DFG のページ）は同梱せず、数値・URL・取り方だけを持つ。
+
+### S1 の結果
+
+- 15 問（流体・電磁気・モータ制御 5 問ずつ）。verified は 9 問、reference は 6 問。
+  - verified: ポアズイユ・Taylor–Green 2D・DFG 2D-1・DFG 2D-2・渦電流の円柱（解析解）・同軸線路・平行平板と誘電体球・PMSM の dq の式・SVPWM の上限・GEM の既定定数。
+  - reference: 蓋駆動キャビティ（Ghia の転記は二次のみ）・TEAM 7（原本 PDF が画像で未照合・許容の根拠なし）・Mie（一次の出典なし）・Modelica の標準例（波形を未生成）・センサレスの誤差（公開の基準なし。測り方だけ）。
+- 合否の判定 `backend/app/simbench/judge.py`: 量ごとの差・許容・合否と全体（pass / fail / reference）。数表は点ごとの差の max_abs か rms（問題が持つ）、センサレスは真の値 − 推定値の 最大・RMS・定常の偏差。reference は全体に入れない。
+- CLI: `./deck.sh simbench list|show <id>|judge <id> <出力の JSON>`。試験: `backend/tests/test_simbench.py`。
+- 次の段: S2（参照の実装）、Noesis への送り込み（engineering・software）。reference の 6 問は、原典との突き合わせか許容の根拠が揃ったら verified に上げる（`missing` に足りないものを書いてある）。

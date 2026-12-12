@@ -1,0 +1,41 @@
+id: em-coax-line
+domain: em
+title: 同軸線路の単位長さあたりの C・L・特性インピーダンスと外側の磁界
+status: verified
+cost: trivial
+definition: >-
+  内導体の半径 a=1 mm、外導体の内半径 b=2.3 mm、誘電体 εr=2.25（μr=1）の無限長同軸線路。
+  C' = 2π ε0 εr/ln(b/a)、L'（外部インダクタンス）= μ0 ln(b/a)/(2π)、Z0 = √(L'/C')。
+  内導体の電流 1 A のときの r=1.5 mm の磁束密度 B = μ0 I/(2π r)。静電界・静磁界の 2D 解析で比べる。内部インダクタンスは含めない（高周波の極限）。
+parameters: {a_m: 0.001, b_m: 0.0023, eps_r: 2.25, mu_r: 1, current_A: 1, r_probe_m: 0.0015, eps0: 8.8541878128e-12, mu0: 1.25663706212e-6}
+quantities:
+  - name: C_per_m
+    unit: pF/m
+    kind: scalar
+    reference: 150.28426006043196
+    tolerance: {type: rel, value: 0.005, basis: "解析解。2 次の FEM でメッシュを細かくして 0.5% 以内（収束で示す）"}
+  - name: L_per_m
+    unit: nH/m
+    kind: scalar
+    reference: 166.58182467770388
+    tolerance: {type: rel, value: 0.005, basis: "同上"}
+  - name: Z0
+    unit: ohm
+    kind: scalar
+    reference: 33.29331645216999
+    tolerance: {type: rel, value: 0.005, basis: "C'・L' から導かれる（誤差は半分ずつ）"}
+  - name: B_probe
+    unit: T
+    kind: scalar
+    reference: 0.00013333333340591677
+    tolerance: {type: rel, value: 0.005, basis: "解析解（アンペールの法則）"}
+sources:
+  - {url: "https://en.wikipedia.org/wiki/Coaxial_cable", kind: secondary, checked: "unchecked", what: "式は教科書の標準（参考）。数値は式から計算"}
+concepts:
+  ja: [同軸線路, 静電容量, インダクタンス, 特性インピーダンス, アンペールの法則, 解析解]
+  en: [coaxial line, capacitance, inductance, characteristic impedance, Ampere's law, analytical solution]
+license_note: 式は事実で制約なし。定数は 2019 SI の ε0・μ0。
+analytic: true
+derivation: >-
+  ガウスの法則: E = λ/(2π ε r) → V = λ ln(b/a)/(2π ε) → C' = λ/V = 2π ε/ln(b/a)。アンペールの法則: B = μ I/(2π r) → 磁束 ∫B dr = μ I ln(b/a)/(2π) → L'。
+  Z0 = √(L'/C') = ln(b/a)/(2π) √(μ/ε) = 33.29 Ω（検算: 60/√εr · ln(b/a) = 60/1.5·0.8329 = 33.3）。

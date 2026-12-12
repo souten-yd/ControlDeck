@@ -1,0 +1,30 @@
+id: fluid-cavity-ghia-re100
+domain: fluid
+title: 蓋駆動キャビティ Re=100（Ghia ら 1982）の鉛直中心線 u
+status: reference
+cost: light
+definition: >-
+  単位正方形の 2D キャビティ。上壁（蓋）が速度 1 で動き、他の 3 壁は静止（粘着）。非圧縮定常。
+  Re = U L/ν = 100（U=1・L=1）。鉛直中心線 x=0.5 上の u(y) を表の 16 点と比べる（点ごとの差の最大）。
+parameters: {Re: 100, lid_velocity: 1.0, L: 1.0, line: "x=0.5"}
+quantities:
+  - name: u_centerline
+    unit: ""
+    kind: table
+    x_name: y
+    x: [1.0, 0.9766, 0.9688, 0.9609, 0.9531, 0.8516, 0.7344, 0.6172, 0.5, 0.4531, 0.2813, 0.1719, 0.1016, 0.0703, 0.0625, 0.0547, 0.0]
+    reference: [1.0, 0.84123, 0.78871, 0.73722, 0.68717, 0.23151, 0.00332, -0.13641, -0.20581, -0.2109, -0.15662, -0.1015, -0.06434, -0.04775, -0.04192, -0.03717, 0.0]
+    compare: max_abs
+    tolerance:
+      type: abs
+      value: 0.01
+      basis: null
+    note: "許容 0.01 は仮の目安（根拠なし）。v の数表（水平中心線）は未転記。"
+sources:
+  - {url: "https://gist.github.com/ivan-pi/3e9326d18a366ffe6a8e5bfda6353219", kind: secondary, checked: "2026-12-12", what: "Ghia 1982 Table I の転記。Re=100 の列を読んだ。同じ表の他の列に転記の誤りらしい値（Re=3200 の y=0.4531 が -0.86636、Re=10000 の y=0.5 が正の 0.03111）があり、転記は信用しきれない"}
+  - {url: "https://doi.org/10.1016/0021-9991(82)90058-4", kind: primary, checked: "unchecked", what: "原典（J. Comput. Phys. 48, 387-411）。有料誌で開けていない"}
+concepts:
+  ja: [蓋駆動キャビティ, キャビティ流れ, Ghia, 中心線の速度, 非圧縮 Navier–Stokes]
+  en: [lid-driven cavity, cavity flow, Ghia, centerline velocity, incompressible Navier-Stokes]
+license_note: 数値は事実として持つ。原典は有料誌のため数表の PDF は同梱しない。転記ファイル（gist）の権利は不明なので同梱せず、数値だけを打ち直して持つ。
+missing: 原典の数表との突き合わせ（Re=100 の u の 17 点）と、許容誤差の根拠（格子収束で決める）。v の数表。突き合わせるまで reference。

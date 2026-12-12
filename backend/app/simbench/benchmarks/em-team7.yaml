@@ -1,0 +1,51 @@
+id: em-team7
+domain: em
+title: TEAM 7 穴あきアルミ板の渦電流（50 Hz の Bz）
+status: reference
+cost: medium
+definition: >-
+  Compumag TEAM Problem 7。穴のある非対称なアルミ板（294×294×19 mm、角 (18,18) mm から 108×108 mm の穴、導電率 35.26e6 S/m）の上に角丸の矩形コイル（2742 ターン、1 A）を置き、
+  50 Hz の正弦励磁で板の上の磁束密度 Bz を線 A1–B1（y=72 mm, z=34 mm）と A2–B2（y=144 mm, z=34 mm）に沿って x=0〜288 mm の 17 点（18 mm 刻み）で比べる。
+  値は複素数（実部・虚部）、単位ガウス（1e-4 T）。コイルの形・座標は NGSolve の TEAM-problems の team7 ノートブック（MIT）のとおり。
+parameters: {sigma_plate: 35.26e6, mu: "mu0", turns: 2742, current_A: 1, frequency_Hz: 50, plate_mm: [294, 294, 19], hole_mm: [18, 18, 108, 108], lines: {A1B1: "y=72, z=34", A2B2: "y=144, z=34"}, unit_B: gauss}
+quantities:
+  - name: Bz_A1B1_50Hz_real
+    unit: gauss
+    kind: table
+    x_name: x [mm]
+    x: [0, 18, 36, 54, 72, 90, 108, 126, 144, 162, 180, 198, 216, 234, 252, 270, 288]
+    reference: [-4.9, -17.88, -22.13, -20.19, -15.67, 0.36, 43.64, 78.11, 71.55, 60.44, 53.91, 52.62, 53.81, 56.91, 59.24, 52.78, 27.61]
+    compare: max_abs
+    tolerance: {type: rel, value: 0.1, basis: null}
+  - name: Bz_A1B1_50Hz_imag
+    unit: gauss
+    kind: table
+    x_name: x [mm]
+    x: [0, 18, 36, 54, 72, 90, 108, 126, 144, 162, 180, 198, 216, 234, 252, 270, 288]
+    reference: [-1.16, 2.48, 4.15, 4.0, 3.07, 2.31, 1.89, 4.97, 12.61, 14.15, 13.04, 12.4, 12.05, 12.27, 12.66, 9.96, 2.26]
+    compare: max_abs
+    tolerance: {type: rel, value: 0.2, basis: null}
+  - name: Bz_A2B2_50Hz_real
+    unit: gauss
+    kind: table
+    x_name: x [mm]
+    x: [0, 18, 36, 54, 72, 90, 108, 126, 144, 162, 180, 198, 216, 234, 252, 270, 288]
+    reference: [-1.83, -8.5, -13.6, -15.21, -14.48, -5.62, 28.77, 60.34, 61.84, 56.64, 53.4, 52.36, 53.93, 56.82, 59.48, 52.08, 26.56]
+    compare: max_abs
+    tolerance: {type: rel, value: 0.1, basis: null}
+  - name: Bz_A2B2_50Hz_imag
+    unit: gauss
+    kind: table
+    x_name: x [mm]
+    x: [0, 18, 36, 54, 72, 90, 108, 126, 144, 162, 180, 198, 216, 234, 252, 270, 288]
+    reference: [-1.63, -0.6, -0.43, 0.11, 1.26, 3.4, 6.53, 10.25, 11.83, 11.83, 11.01, 10.58, 10.8, 10.54, 10.62, 9.03, 1.79]
+    compare: max_abs
+    tolerance: {type: rel, value: 0.2, basis: null}
+sources:
+  - {url: "https://ngsolve.github.io/TEAM-problems/TEAM-7/team7.html", kind: primary, checked: "2026-12-12", what: "NGSolve（MIT）のノートブックの「Reference values of B and J from the bench-mark」の配列を読み、幾何・導電率・ターン数も読んだ。50 Hz の Bz の 2 線 17 点を転記。Jy の配列は、図のラベルが取り違えられている（A3 の図に A4 の基準を描く）ため転記していない"}
+  - {url: "https://www.compumag.org/wp/wp-content/uploads/2018/06/problem7.pdf", kind: primary, checked: "unchecked", what: "原本の問題定義と実測。画像だけの PDF で文字が取れず、数値を突き合わせていない"}
+concepts:
+  ja: [TEAM 7, 渦電流, 穴あきアルミ板, 磁束密度, Compumag ベンチマーク]
+  en: [TEAM 7, eddy current, aluminium plate with hole, magnetic flux density, Compumag benchmark]
+license_note: Compumag の PDF は利用条件の記載なし。同梱せず、数値（NGSolve の MIT のノートブックから）・URL・取り方だけを持つ。
+missing: 原本 PDF との数値の突き合わせ（画像のみで OCR か目視が要る）。実測の不確かさと、許容誤差の根拠（目安 10% は文献の幅ではない）。200 Hz の値と Jy。

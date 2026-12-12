@@ -1,0 +1,24 @@
+id: em-mie-scattering
+domain: em
+title: Mie 散乱（誘電体球・平面波）の散乱効率
+status: reference
+cost: medium
+definition: >-
+  半径 a の誘電体球（屈折率 m=1.5、損失なし）に平面波を当てる。散乱効率 Q_sca = σ_sca/(π a²)、サイズパラメータ x = 2π a/λ。
+  小さい球の極限（レイリー散乱）: Q_sca ≈ (8/3) x⁴ |(m²−1)/(m²+2)|²。x=0.1・m=1.5 で 2.3068e-5。
+  一般の x の値は Mie 級数（Bohren & Huffman）で計算できるが、今回は基準値として確かめていない。
+parameters: {m: 1.5, x: 0.1, lossless: true}
+quantities:
+  - name: Q_sca_rayleigh_x0p1
+    unit: ""
+    kind: scalar
+    reference: 2.3068051e-05
+    tolerance: {type: rel, value: 0.01, basis: null}
+    note: "レイリーの式（記憶と代入計算）で、教科書の式との突き合わせをしていない"
+sources:
+  - {url: "https://meep.readthedocs.io/en/latest/Python_Tutorials/Basics/", kind: secondary, checked: "unchecked", what: "Meep の mie_scattering の例（解析解との差 2.2%・1.5% の記述は調査で確認したが、この問題の値としては使っていない）"}
+concepts:
+  ja: [Mie 散乱, 散乱断面積, レイリー散乱, 誘電体球, FDTD]
+  en: [Mie scattering, scattering cross section, Rayleigh scattering, dielectric sphere, FDTD]
+license_note: Meep は GPL-2.0（読むだけ。コードは写さない）。式は事実。
+missing: 一次の出典（Bohren & Huffman の式、または公開の Mie 級数の実装の検算値）で確かめた x の複数の点の Q_sca。許容誤差の根拠。確かめるまで reference。

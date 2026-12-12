@@ -1,0 +1,37 @@
+id: em-eddy-current-cylinder
+domain: em
+title: 軸方向の交流磁界中の無限長導体円柱の渦電流（解析解）
+status: verified
+cost: light
+definition: >-
+  半径 a=10 mm の無限長の導体円柱（σ=5.8e7 S/m、μ=μ0）を、軸方向の一様な正弦磁界 H0（50 Hz）の中に置く。
+  内部の磁界は H(r)/H0 = J0(k r)/J0(k a)、k² = −jωμσ（J0 は第 1 種ベッセル関数）。
+  表皮深さ δ = 1/√(π f μ σ) = 9.346 mm、|k a| = 1.513。軸（r=0）と r=5 mm の磁界の振幅比（表面を 1 とする）を比べる。2D 軸対称で足りる。
+parameters: {a_m: 0.01, sigma: 5.8e7, mu_r: 1, frequency_Hz: 50, mu0: 1.25663706212e-6}
+quantities:
+  - name: H_axis_ratio
+    unit: ""
+    kind: scalar
+    reference: 0.9264972359507496
+    tolerance: {type: rel, value: 0.005, basis: "解析解（ベッセル級数）。2D 軸対称の FEM で表皮深さを 3 要素以上に割れば 0.5% 以内。メッシュ収束で示す"}
+  - name: H_r5mm_ratio
+    unit: ""
+    kind: scalar
+    reference: 0.9312308939192526
+    tolerance: {type: rel, value: 0.005, basis: "同上"}
+  - name: H_axis_phase
+    unit: rad
+    kind: scalar
+    reference: -0.5533470937824642
+    tolerance: {type: abs, value: 0.01, basis: "解析解の位相。表面との位相差。同じ収束"}
+sources:
+  - {url: "https://en.wikipedia.org/wiki/Skin_effect", kind: secondary, checked: "unchecked", what: "表皮効果の一般論（参考）。値は導出した式を純 Python のベッセル級数で計算し直したもの"}
+concepts:
+  ja: [渦電流, 表皮効果, 導体円柱, ベッセル関数, 磁気遮蔽, 解析解]
+  en: [eddy current, skin effect, conducting cylinder, Bessel function, magnetic shielding, analytical solution]
+license_note: 式は事実で制約なし（TEAM 2 / 6 の PDF は同梱しない）。
+analytic: true
+derivation: >-
+  ∇×(∇×H) = −jωμσ H（軸方向成分）→ H'' + H'/r − (jωμσ)H = 0 → H = H0 J0(k r)/J0(k a)、k = √(−jωμσ)。
+  検算: ω→0 で J0 が 1 に近づき比は 1、a≫δ で表面へ寄る。r=a で比は厳密に 1。
+  数値は級数 J0(z)=Σ(−z²/4)^m/(m!)² で計算（80 項）。

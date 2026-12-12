@@ -1,0 +1,23 @@
+id: motor-modelica-machines-example
+domain: motor
+title: Modelica Standard Library の電動機の標準例の基準の波形
+status: reference
+cost: medium
+definition: >-
+  Modelica Standard Library（BSD-3-Clause）の Machines の例（誘導機・同期機）を OpenModelica で動かして得る、起動や負荷投入の波形を、自作の模擬と比べる。
+  どの例（例: SynchronousInductionMachines の SMPM_*）を使い、どの量（トルク・電流・速度の時刻歴）を比べるかは、まだ決めていない。
+parameters: {library: "Modelica Standard Library 4.1.0", package: "Modelica.Electrical.Machines.Examples"}
+quantities:
+  - name: torque_trace_rms_error
+    unit: N*m
+    kind: scalar
+    reference: null
+    tolerance: null
+    note: "基準の波形を生成していないので基準値が無い"
+sources:
+  - {url: "https://github.com/modelica/ModelicaStandardLibrary", kind: secondary, checked: "unchecked", what: "BSD-3-Clause であることは調査の下書きで確認。今回は例の中身も読んでいない"}
+concepts:
+  ja: [Modelica, 標準ライブラリ, 誘導機, 同期機, 基準の波形]
+  en: [Modelica Standard Library, induction machine, synchronous machine, reference waveform]
+license_note: BSD-3-Clause（パッケージ全体）。波形はこちらで生成して持つ（同梱するなら表示義務を守る）。
+missing: 例の選定・OpenModelica での実行（取得が要る）・基準の波形の生成と許容誤差の根拠。

@@ -3,8 +3,8 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 443 ファイル、5036 テスト（目的の未記入 7 ファイル）
-- E2E: 208 spec、539 テスト
+- backend: 445 ファイル、5076 テスト（目的の未記入 7 ファイル）
+- E2E: 209 spec、545 テスト
 
 ## backend（backend/tests）
 
@@ -564,6 +564,8 @@
 - `test_knowledge_search_for_deep_research_hides_protected_from_cloud`
 - `test_deep_research_knows_the_knowledge_source_and_default_consumer_is_cloud`
 - `test_cli_search_one_line_per_hit_and_respects_consumer`
+- `test_reading_order_vertical_two_tiers_reads_upper_tier_before_lower` — 目的: 縦書きの上下 2 段組を、上の段を右から左へ読み切ってから下の段へ進む（根拠: 2026-12-12 の E1 で 1337771『電気工作物規程』の
+- `test_reading_order_horizontal_two_columns_reads_left_column_first_but_keeps_tables_by_row` — 目的: 横書きの左右 2 段組は左の段を読み切ってから右の段（行ごとに左右が混ざらない）。表（狭い列）は段と見なさず行の順のまま。
 
 ### backend/tests/test_atlas_worker.py
 
@@ -581,6 +583,7 @@
 - `test_no_claim_while_foreground_uses_the_llm`
 - `test_only_configured_kinds_are_claimed`
 - `test_exact_span_returns_the_original_substring_ignoring_whitespace`
+- `test_claims_later_stages_first_so_triage_backlog_does_not_starve_extraction` — 目的: 選別の仕事が大量にたまっていても、分割・抽出の仕事を先に借りる（種類ごとに 抽出 → 分割 → 選別 の順で頼む）。
 
 ### backend/tests/test_audit_aggregation.py
 
@@ -772,6 +775,28 @@
 - `test_uninstall_removes_only_its_own_folder`
 - `test_registry_feature_lifecycle_and_exclusions`
 - `test_capture_support_becomes_ready_when_python_playwright_is_visible`
+
+### backend/tests/test_catalog_audit_20261212.py
+
+目的: Models の目録の点検（2026-12-12）で足した直しの試験。 Maya の probe が 1 回の目録で 1 回だけ・キャッシュされること、取れない Maya の行が押す前に分かること、 Strata の手の表の判定が必要メモリで 1 か所に決まること、出典と確認日が行に出ること。
+
+- `test_maya_row_shape_comes_from_probe` — 目的: Maya の行が probe の値（repo・大きさ・必要メモリ・登録済み・出典）をそのまま持つこと。
+- `test_maya_fit_boundary_is_capacity_minus_headroom` — 目的: 「載る」の境界が RAM＋VRAM−8GB（以下が載る・超えると遅い）であること。
+- `test_maya_rows_that_cannot_be_fetched_say_why_before_pressing` — 目的: 複数 repo・error・blockers・未公開の行が supported=False と日本語の理由で出ること。
+- `test_maya_probe_is_cached_and_dropped_after_registry_change` — 目的: 2 回目の目録では probe を呼ばず、登録の変更（_save_registry）のあとは呼ぶこと。
+- `test_maya_save_registry_clears_cache` — 目的: 登録・削除（_save_registry）が実際にキャッシュを捨てること。根拠: 登録済みの表示が古いままになる。
+- `test_maya_probe_failure_is_not_retried_for_a_while` — 目的: probe が失敗したら 10 分は再試行せず、目録は空の Maya で出ること。根拠: 画面のたびに 180 秒待たせない。
+- `test_api_payload_probes_maya_once` — 目的: GET /models/catalog 1 回で Maya の probe が 1 回だけ走ること（entries と models で 2 回走らせない）。
+- `test_strata_hand_table_fit_uses_required_memory` — 目的: 手の表の Strata の判定がダウンロード量でなく必要メモリ（strata_catalog.fit）であること。
+- `test_strata_hand_table_fit_boundaries` — 目的: 必要メモリの 1.1 倍以上で載る・以上で tight・未満で no（strata_catalog.fit）が手の表の行にも出ること。
+- `test_strata_third_party_rows_follow_the_quantization_rule` — 目的: 手で足した第三者の Strata の行（HF）が GSQ-RCO・UD-*・Q8_0 の決まりに合うこと。
+- `test_every_api_row_has_source_url_or_none_and_checked_format` — 目的: 全行に source_url（HF の repo から作れる行だけ）と checked（YYYY-MM-DD か null）が出ること。
+- `test_new_rows_carry_source_and_checked_date` — 目的: 12-12 に足した行（Radiance Qwen4 の 4 段・llama.cpp の 3 行・Strata の GSQ-RCO）に出典 URL と確認日が付くこと。
+- `test_new_strata_gsq_rco_rows_follow_the_quantization_rule` — 目的: 足した Strata の量子化が決まり（GSQ-RCO・UD-*・Q8_0）の名前で、Strata 本体が検証できる id であること。
+- `test_llama_uncensored_row_only_when_atomicchat_is_whitelisted` — 目的: AtomicChat の無検閲 AD-IQ4_XS は、白名単に AtomicChat があるときだけ出ること（外れたら消える）。
+- `test_sly_radiance_block_has_a_discontinued_notice` — 目的: Sly-Radiance の欄に「上流の開発は終了」の注記が API で出て、他のランタイムには出ないこと。
+- `test_maya_recommended_row_comes_first_and_card_is_recommended` — 目的: probe が recommended を付けた行（qwen4moe の FITQ）が Maya の目録でおすすめになり、複数 repo の行は押せないこと。
+- `test_sly_parallel_slider_stops_at_the_conversation_limit` — 目的: Sly-Radiance の「同時に処理する数」のつまみの上限を、会話用の保存の上限（sly_radiance.MAX_SEQS＝8）にそろえる。
 
 ### backend/tests/test_change_policy.py
 
@@ -3707,6 +3732,9 @@
 - `test_qwen_unsloth_spans_repos_and_is_not_downloadable_here`
 - `test_ling_lists_only_sizes_with_files_and_takes_memory_from_maya`
 - `test_every_family_has_a_maker_and_the_new_ones_get_notes`
+- `test_qwen4moe_rows_are_known_and_fitq_is_recommended_single_repo`
+- `test_qwen4moe_gguf_rows_span_repos_and_the_catalog_says_so`
+- `test_qwen4moe_without_manifest_adds_nothing`
 
 ### backend/tests/test_maya_register.py
 
@@ -3854,7 +3882,7 @@
 
 目的: 目的: Models の目録（系列 → 検閲あり／無検閲 → 量子化。容量・必要メモリ・載るか）を、ランタイム本体の目録の 実データで確かめる。 根拠: 2026-11-28 利用者「目録はまず大きな種類（Qwen・Hy4・Inkling など）を選ばせ、検閲・無検閲、量子化を選べる ように。載るかどうかと容量を調査して、Strata・Maya・Radiance それぞれの目録を作って。Maya は DeepSeek・GLM・ （Tencent の）Hy4 など。llama.cpp は目録をやめて従来のファイル選択に戻す」。調査は docs/research-model-catalog-20261128.md。 試験データ: tests/fixtures/strata-catalog-0.2.27.json（本番の Strata 0.2.27（control 0.1.74.4） の `Catalog().rows()`）・ tests/fixtures/maya-catalog-1.1.84.json（本番の Maya 1.1.84 の probe）。
 
-- `test_llama_has_no_catalog` — llama.cpp は目録をやめた（手元のファイルを選んで登録する）。
+- `test_llama_catalog_has_only_qwen4_rows` — llama.cpp の目録は Qwen4-35B-A3B の行だけ（2026-12-12 に足した。他は手元のファイルを選んで登録する）。
 - `test_strata_families_come_from_strata_itself` — Strata の系列は本体の目録から: Hy4-Flash・Inkling・Ornith・Gyro を含む。NVIDIA だけの NVFP4 と提供終了は出さない。
 - `test_strata_uncensored_variants_are_whitelisted_makers_in_the_same_family` — 目的: Strata の無検閲版が白名単の作り手（huihui-ai）の GSQ-RCO だけで、同じ系列のカードの中に出ること。
 - `test_strata_lists_qwen4_and_ling_from_the_live_catalog` — 目的: Strata 0.2.26 の Qwen4-35B-A3B（.strata 3 段と Unsloth の GGUF 3 種）と 0.2.25 の Ling-3.2-Air が登録画面に出ること。
@@ -6235,6 +6263,28 @@
 - `test_the_process_still_stops_the_way_it_did_before` — 記録を取るために止まらなくなっては、直した意味が無い。
 - `test_shutdown_is_bounded_so_systemd_never_has_to_sigkill` — 停止は上限付きにする。接続が空くのを待ち続けない。
 
+### backend/tests/test_simbench.py
+
+目的: シミュレーション検証用ベンチマーク（app/simbench）の試験。 目的: 注文で作ったシミュレーションの正確さを「機械が決める合否」で担保する土台（docs/PLAN-sim-knowledge.md §2）が、 (1) 本の形を壊さず、(2) 根拠のある問題だけを合否に使い、(3) 境界・参考・センサレスの形を正しく判定することを守る。 根拠: 基準値や許容を黙って緩める・参考の問題が合否に混ざる・出典の無い問題が verified を名乗る、のどれも 開発の完了の条件を無意味にする。
+
+- `test_all_yaml_pass_schema_and_ids_unique`
+- `test_verified_have_primary_source_or_derivation`
+- `test_every_benchmark_has_concepts_and_license_note`
+- `test_reference_explains_what_is_missing`
+- `test_dfg_2d1_values_match_official_page`
+- `test_verified_without_basis_is_rejected`
+- `test_search_by_domain_concept_status`
+- `test_judge_pass_with_exact_reference`
+- `test_judge_fail_when_out_of_tolerance`
+- `test_judge_boundary_is_inclusive`
+- `test_judge_missing_or_bad_output_fails`
+- `test_table_compare_max_abs`
+- `test_table_compare_rms`
+- `test_reference_status_never_counts_toward_gate`
+- `test_series_errors_metrics`
+- `test_sensorless_judge_reference_shows_per_metric_result`
+- `test_cli_list_show_judge`
+
 ### backend/tests/test_skill_assets.py
 
 目的: スキルが使う部品（Papercraft の three.js）の置き方・更新・渡し方（設計書 docs/design-skill-system.md 3 章・7.3・段 5。route: skills-asset-fetch）。 目的（何を守るか）: - 部品は npm の registry（registry.npmjs.org）の 1 つだけから、外への出口の関所経由で取る。registry の sha512（integrity）と合わない・ 配布先が想定と違う・最初の版の sha256 が目録の固定値と違うときは置かない。置いたファイルは読み取り専用。 - 更新は押したときだけ: 隔離へ取り、差分（版・大きさ・sha256・行）と静的な検査（新しく現れた書き方）を見せる。許可するまで入れ替えない。 要確認は確かめた印が要る。前の版は残り、ハッシュが合えば戻せる。 - 渡すのは本体を書き換えない「見え方」: 雛形の CDN の行が置き場への相対パスに変わり、本体（導入した上流の中身）は無傷。部品を更新・戻すと別の写しができる。 - capture.py が箱で動かないときは、動かないと言う（取得はしない）。 根拠: 利用者の決定 2026-12-02「three.js は版固定で置く。更新ボタンで更新できるように」。外への通信は全部差し替える（本物の取得はしない）。
@@ -8066,6 +8116,17 @@
 
 - uses the common provider routes for pull and model configuration
 
+### frontend/e2e/models-catalog-polish.spec.ts
+
+目的: 目的: Models の目録の磨き（2026-12-12）を確かめる。 (1) おすすめを先頭に目立たせ、並びは おすすめ → 載る → 遅い → 載らない／不明 (2) 量子化は普段 3 つ＋「すべての量子化」・エキスパートは全部で出典と確認日も (3) 取れない行は理由を出して押せない (4) ランタイムの注記 (5) 不明の印・検索（タグ・作り手・無検閲）・390px で量子化の名前が印と重ならない・GiB 表記 (6) 同じ名前のカードは副題で見分ける。 根拠: 2026-12-12 の点検（models-catalog-audit.md C1〜C6・10 番）。AGENTS.md「普段使うものだけ見せ、詳細はエキスパートで開く」。 データ: fixtures/model-catalog-20261212.json（backend の api_payload。Maya は probe の行を差し込んだもの）。
+
+- 普段: おすすめが先頭・量子化は 3 つ＋すべて・出典は出ない（${width}px）
+- エキスパート: 全部の量子化と repo・出典・確認日・メモリ（${width}px）
+- Maya: 取れない行は理由を出し・押せない／Qwen4 の行が出る（390px）
+- Sly-Radiance の注記・不明の印・検索（タグ・作り手・無検閲）（390px）
+- Radiance: 長い量子化名が「載る/遅い」の印と重ならない・単位は GiB（${width}px）
+- 同じ名前のカードは作り手・形式・エンジンの副題で見分ける（390px）
+
 ### frontend/e2e/models-runtime-common.spec.ts
 
 目的: Models の共通ランタイム部品（目録・ファイル登録・設定）の受け入れ E2E。 目的（Nexarch #14 / 2026-11-28、同日補強）: - llama.cpp / Strata / Radiance（Sly 派生を含む）/ Maya が、登録シートで 同じ順番・同じ見出しの共通 3 部品（目録 → ファイル登録 → 設定）を出すこと。 目録の見出しは「目録から取得」へ統一する要求なのでその文言に期待を固定する （docs/PLAN-model-catalog.md「共通の並び」）。レビュー #25 / 2026-11-28 の UI 修正で 旧「目録から取る／探す」と Maya の二重目録は解消済み（緩めずに同じ文言へ固定する）。 - 設定の節が ①モデル ②コンテキストの長さ ③同時に処理する数 ④速さの調整 ⑤起動 の順で、 ⑥エキスパートはエキスパート入のときだけ出ること。5 ランタイムすべてで検査する。 - 取得ジョブの「停止」→「再開」と「取り消し」が API のモックで動くこと （.part を残す/再開・取り消しで消す意味は docs/PLAN-model-catalog.md「決めた意味」を照合）。 確認パネルの「取得する」は目録の行と同名なので、確認パネル固有の「やめる」を待ってから 押す（既知の競合: 行のボタンを誤クリックしてジョブが始まらない）。 - ファイル登録の FilePicker のルートが /data1tb と /data2tb だけであること （RuntimeRegisterFromFile.MODEL_FILE_PICKER_SOURCE と defense in depth）。 - 320/1280px × ライト/ダーク × エキスパート切/入の画面写真を 5 ランタイム分残すこと。 根拠: #11（Radiance・Maya）/#12（Strata・llama.cpp）で共通部品へ寄せた後の確認。 API は page.route で差し替え、本物の設定・外部への取得は一切行わない。目録モックの Radiance も acquire="hf"（supported かつ repo ありという実 API 契約どおり。#19 で実装も hf 化）。 更新: レビュー #25 / 2026-11-28 の要修正。目録の見出し「目録から取得」を維持し、 停止済み（interrupted + can_resume）のジョブにも「取り消し」を出し、破壊操作なので 確認ダイアログ（「取得を取り消す」/「取り消す」）を挟む導線へ追随した。 実行コマンド（この箱では /dev/shm が読み取り専用なので一時 shim を PYTHONPATH に付ける）: env -u CONTROL_DECK_CONFIG PYTHONPATH=<一時 shim> \ PLAYWRIGHT_BROWSERS_PATH=/data1tb/ControlDeck/data/cache/ms-playwright \ ./deck.sh e2e models-runtime-common.spec.ts
@@ -8842,7 +8903,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 651・試験 5575・目的の未記入 2（ラベル無しの従来の説明 188・対象を書いていない 421）
+- 試験ファイル 654・試験 5621・目的の未記入 2（ラベル無しの従来の説明 188・対象を書いていない 424）
 - 対象が消えた試験（統廃合の候補）: 39 件
 
   - `backend/tests/test_commander_team_defaults.py`: `api:PUT /commander/settings/team-default-values`（api の一覧に無い（消えた・改名した））
@@ -8903,11 +8964,11 @@
 | `files` | 2 | 6 |
 | `github` | 0 | 1 |
 | `hardware-tuning` | 1 | 5 |
-| `knowledge` | 23 | 63 |
+| `knowledge` | 23 | 64 |
 | `llm-gateway` | 3 | 8 |
 | `logs` | 2 | 0 |
 | `memory` | 0 | 0 |
-| `models` | 15 | 100 |
+| `models` | 15 | 102 |
 | `news` | 1 | 32 |
 | `nexarch` | 5 | 43 |
 | `opencode` | 3 | 29 |

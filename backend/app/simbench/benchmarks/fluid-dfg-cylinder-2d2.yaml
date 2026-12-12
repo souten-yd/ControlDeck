@@ -1,0 +1,44 @@
+id: fluid-dfg-cylinder-2d2
+domain: fluid
+title: DFG 円柱まわりの流れ 2D-2（Re=100・周期的な渦放出）
+status: verified
+cost: medium
+definition: >-
+  2D-1 と同じ幾何・ν・密度。流入の最大速度 U=1.5（平均 1.0）、Re=100。非定常で渦が周期的に放出される。
+  取り方: 0 から約 3.5 秒を粗い刻みで、約 25 秒を細かい刻みで進め、25〜30 秒の間の 1 周期
+  （C_L が最小になる時刻 t0 から次に最小になる t1=t0+1/f まで。1/f は約 0.33）を測る。
+  St = L f/U_mean。min/max/mean/amp(C_D, C_L)。基準値は FeatFlow の「例示の結果」の最細格子（level 6, k=1/200）の値。
+parameters: {nu: 0.001, U_max: 1.5, U_mean: 1.0, L: 0.1, rho: 1.0, cycle_start: "C_L が最小の時刻", measure_window_s: [25, 30]}
+quantities:
+  - name: C_D_max
+    unit: ""
+    kind: scalar
+    reference: 3.2200
+    tolerance: {type: rel, value: 0.01, basis: "FeatFlow の表の level 3〜6・刻み 1/100〜1/400 で max(C_D) は 3.1624〜3.2200。格子で単調に増えており、最細より約 1% の幅を許す"}
+  - name: C_D_mean
+    unit: ""
+    kind: scalar
+    reference: 3.1884
+    tolerance: {type: rel, value: 0.01, basis: "同じ表で mean(C_D) は 3.1308〜3.1884"}
+  - name: C_L_max
+    unit: ""
+    kind: scalar
+    reference: 0.9859
+    tolerance: {type: abs, value: 0.02, basis: "同じ表で max(C_L) は 0.9805〜0.9860。幅の約 4 倍"}
+  - name: C_L_min
+    unit: ""
+    kind: scalar
+    reference: -1.0206
+    tolerance: {type: abs, value: 0.02, basis: "同じ表で min(C_L) は -1.0211〜-1.0112"}
+  - name: strouhal
+    unit: ""
+    kind: scalar
+    reference: 0.30188
+    tolerance: {type: abs, value: 0.005, basis: "同じ表で St は 0.29411〜0.30303（周期の測り方で 0.003 ほど揺れる）。1/f の読み取りが 0.01 刻みのため"}
+sources:
+  - {url: "http://www.featflow.de/en/benchmarks/cfdbenchmarking/flow/dfg_benchmark2_re100.html", kind: primary, checked: "2026-12-12", what: "設定・測り方・Q2/P1disc の level 3〜6 の min/max/mean/amp と St の表を読んだ。ページは「新しい基準値（20141124_dfg_bench2_official.zip）」で置き換える予定と書いているが、その zip は取っていない"}
+concepts:
+  ja: [円柱まわりの流れ, DFG ベンチマーク, 渦放出, ストローハル数, 非定常, 周期解]
+  en: [flow around a cylinder, DFG benchmark, vortex shedding, Strouhal number, unsteady, periodic]
+license_note: FeatFlow のページに利用条件の記載なし。ページ・zip は同梱せず、数値・URL・取り方だけを持つ。
+missing: 公式の新しい基準（zip）と Schäfer–Turek 1996 の許容の幅（C_Dmax 3.22〜3.24 などの記憶は未確認で書いていない）。Δp の基準は未転記。より厳密にするなら zip を取って置き換える。

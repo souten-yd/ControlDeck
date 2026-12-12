@@ -1,0 +1,31 @@
+id: fluid-taylor-green-2d
+domain: fluid
+title: Taylor–Green 渦 2D（減衰する厳密解）
+status: verified
+cost: trivial
+definition: >-
+  周期領域 [0,2π]² の非圧縮 Navier–Stokes の厳密解。
+  u = −cos x · sin y · e^{−2νt}、v = sin x · cos y · e^{−2νt}、p = −(1/4)(cos 2x + cos 2y) e^{−4νt}（ρ=1）。
+  初期条件は t=0 のこの場。ν=0.01 で t=1 まで進め、運動エネルギーと最大速度の減衰、厳密解との誤差を比べる。
+parameters: {nu: 0.01, t_end: 1.0, domain: "[0,2π]^2 周期", rho: 1.0}
+quantities:
+  - name: ke_ratio
+    unit: ""
+    kind: scalar
+    reference: 0.9607894391523232
+    tolerance: {type: rel, value: 0.001, basis: "解析解 e^{−4νt}。2 次精度で 64² 格子・小さな時間刻みなら 1e-3 以内（数値粘性は格子で収束する）"}
+  - name: umax_ratio
+    unit: ""
+    kind: scalar
+    reference: 0.9801986733067553
+    tolerance: {type: rel, value: 0.001, basis: "解析解 e^{−2νt}。同上"}
+sources:
+  - {url: "https://en.wikipedia.org/wiki/Taylor%E2%80%93Green_vortex", kind: secondary, checked: "unchecked", what: "教科書の標準解（参考。式は代入して検算した）"}
+concepts:
+  ja: [テイラー・グリーン渦, 厳密解, 運動エネルギーの減衰, 周期境界]
+  en: [Taylor-Green vortex, exact solution, kinetic energy decay, periodic boundary]
+license_note: 式は事実で制約なし。
+analytic: true
+derivation: >-
+  速度場は ∇²u = −2u を満たす（波数 1 の固有関数）ので、非線形項は圧力勾配と釣り合い、粘性だけが残って u は e^{−2νt} で減る。
+  運動エネルギーは速度の二乗なので e^{−4νt}。ν=0.01・t=1 で e^{−0.04}=0.96078944、e^{−0.02}=0.98019867。

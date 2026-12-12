@@ -1,0 +1,35 @@
+id: motor-sensorless-error
+domain: motor
+title: センサレス制御の推定誤差（真の値 − 推定値）の測り方
+status: reference
+cost: light
+definition: >-
+  公開のセンサレスの基準数値はほとんど無い（調査）。模擬の中では真の電気角と電気角速度が分かるので、観測器の推定値との差を同じ時系列で測る形を検証にする。
+  出力は {true: [...], estimated: [...], steady_from: 0.8} の 2 本の時系列（同じ長さ・同じ時刻）。
+  指標: max = 差の絶対値の最大、rms = 差の二乗平均平方根、steady_bias = 末尾 steady_from 以降の差の平均の絶対値。
+  角度の差は呼び出し側で ±π に折り返してから渡す。始動・低速・負荷の急変の区間は、問題ごとに区間を切って別々に測る。
+parameters: {error_definition: "true − estimated", wrap_angle: "呼び出し側で [-π, π] に折り返す", steady_from_default: 0.8}
+quantities:
+  - name: angle_error_rad
+    unit: rad
+    kind: series_error
+    metrics:
+      max: {type: abs, value: 0.35, basis: null}
+      rms: {type: abs, value: 0.1, basis: null}
+      steady_bias: {type: abs, value: 0.05, basis: null}
+    note: "許容は仮の目安（約 20°・6°・3°）。公開の根拠なし"
+  - name: speed_error_rad_s
+    unit: rad/s
+    kind: series_error
+    metrics:
+      max: {type: abs, value: 10.0, basis: null}
+      rms: {type: abs, value: 3.0, basis: null}
+      steady_bias: {type: abs, value: 1.0, basis: null}
+    note: "同上。定格速度に対する割合で決め直す"
+sources:
+  - {url: "https://csdlkhoahoc.hueuni.edu.vn/data/2026/8/Atigb_2026.pdf", kind: secondary, checked: "unchecked", what: "手法の比較論文（Luenberger/SMO/MRAS/EKF）。公開データは無く、低速で逆起電力法の精度が落ちるという共通の知見のみ（調査の下書き）"}
+concepts:
+  ja: [センサレス制御, 位置推定, 速度推定, 推定誤差, 拡張誘起電圧, オブザーバ]
+  en: [sensorless control, position estimation, speed estimation, estimation error, back-EMF, observer]
+license_note: 数値の基準は持たない（測り方だけ）。
+missing: 許容誤差の根拠（公開の基準が無い）。ここでの許容は依頼ごとに決めて judge へ渡す形にするのが次の段。それまで reference（合否に使わない）。
