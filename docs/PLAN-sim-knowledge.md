@@ -127,9 +127,11 @@
 - 例: VESC の観測器・PLL・SVM・弱め界磁・HFI（foc_math.c・mcpwm_foc.c の行の範囲）／SimpleFOC の loopFOC・setPhaseVoltage・電流制御の自動設計／gym-electric-motor の PMSM／NGSolve の TEAM 7・13・23・24／MFEM の ex3（curl-curl）・tesla／scikit-fem の ex33（Nédélec）・ex46（導波管）／CFD Python の Step 4・10・11・12／lettuce の BGK・TRT・D2Q9・Taylor–Green／OpenFOAM の icoFoam。
 
 ### 概念へのつなぎ方
-- 文書の概念の札（ベンチマークは YAML の ja・en、参照の実装は repo 共通の札＋箇所の札の日英）を、先頭のチャンク（chunk_ord 0・札が載っている）への言及（role=mention・basis=tag・confidence 0.8・review_status=pending・引用なし）にする。
-- 名寄せ: 札の名前ごとに `GET /atlas/concepts/lookup`（題・別名・旧字体の寄せは Noesis）を引き、概念の辞書（Wikipedia 由来）に同じ名前があればその概念の id（entity_id）へ結ぶ。無ければ名前だけを渡し、Noesis が type=concept の概念を作る（同じ名前なら同じ概念。`_concept` が正規化キー・名寄せの記録で解く）。日と英の札は別々の名前として結ぶ（辞書が両方持てば同じ概念に寄る）。
-- 引用（quote）は付けないので、概念の札の「定義」には混ざらない。本番で辞書の登録が少ないと新しい概念が多く生まれる。結果は `unmatched`・`matched_title`・`matched_alias` で報告に出る。
+- 概念の札は**日英の組**（YAML の `concepts.ja[i]` と `concepts.en[i]` が同じ概念。長さが違えば形の検査・送る前の検査で止まる）。1 つの組が 1 行の言及になる: 名前＝ja（日英が同じ綴りなら別名なし）・`aliases`＝[en]。先頭のチャンク（chunk_ord 0・札が載っている）に、role=mention・basis=tag・confidence 0.8・review_status=pending・引用なしで結ぶ。
+- Noesis（`POST /atlas/mentions` の `aliases`・20 まで）: 名前で既存の概念が見つからなければ別名でも探し（正規化キー・寄せた記録・別名の表の完全一致）、見つかった・作った概念へ無い別名を EntityAlias に足す。日と英が 1 つの概念にそろい、「センサレス制御」と「sensorless control」が割れない。aliases の無い従来の言及は動きが変わらない。
+- 名寄せ（辞書）: 組の ja・en の両方で `GET /atlas/concepts/lookup` を引き、辞書（Wikipedia 由来の concept_dict）に当たれば日の題 → 英の題 → 別名の順でその `entity_id` を付ける（aliases も渡すので、辞書の概念へ対訳が別名として足る）。自前の札は辞書の口（`/atlas/concepts/bulk`）へ入れない（出どころを混ぜない）。
+- 実際の Noesis の入口へ 116 文書と言及を通した確認では、一意の名前 約 600 が概念 284（別名 273）にそろった。再送は全件更新で増えない。報告の `matched_title`・`matched_alias`・`unmatched` で辞書に当たった割合が分かる。
+- 引用（quote）は付けないので、概念の札の「定義」には混ざらない。
 
 ### 次の段
 - 本番の Noesis へ送る（司令塔）: Noesis を版上げして常駐へ入れた後、`./deck.sh simbench push`・`./deck.sh simrefs push`（先に `--dry-run`）。

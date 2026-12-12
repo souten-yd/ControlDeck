@@ -84,7 +84,7 @@ def test_benchmark_documents_have_expected_shape():
         assert (p["shard"], p["kind"]) == ("engineering", "benchmark") and p["ident"] == f"simbench:{b.id}"
         assert p["meta"]["status"] == b.status and p["meta"]["simbench"]["id"] == b.id
         assert p["meta"]["concepts"] == {"ja": b.concepts.ja, "en": b.concepts.en}
-        assert set(b.concepts.ja + b.concepts.en) == set(d.concepts)
+        assert d.concepts == list(dict.fromkeys(zip(b.concepts.ja, b.concepts.en)))      # ja[i] と en[i] が同じ概念の組
         assert p["meta"]["simbench"]["quantities"][0]["name"] == b.quantities[0].name
         assert len(json.dumps(p["meta"], ensure_ascii=False)) <= 8000      # Noesis の meta の上限
         assert all(len(c["text"]) <= 8000 and c["text"].strip() for c in p["chunks"])
@@ -184,10 +184,12 @@ def test_read_only_note_is_written_for_a_read_only_repo_with_a_fake_archive(tmp_
     (root / "o__r" / "a.c").write_text("int main(){return 0;}\n" * 3, encoding="utf-8")
     manifest = {"o/r": {"repo": "o/r", "copy_class": "read_only", "license": "GPL-3.0", "commit": "a" * 40, "date": "2026-12-12"}}
     spec = {"dir": "o__r", "domain": "motor", "concepts": {"ja": ["観測器"], "en": ["observer"]}}
-    item = {"path": "a.c", "title": "t", "why": "w", "concepts": {"ja": ["観測器", "PLL"], "en": ["PLL"]}}
+    item = {"path": "a.c", "title": "t", "why": "w", "concepts": {"ja": ["観測器", "PLL"], "en": ["observer", "PLL"]}}
     d = refs.document("o/r", spec, item, manifest, root)
     assert d.payload["body"].startswith("【読んで学ぶだけ。アプリへ写さない（GPL の義務が生じる）】") and d.payload["meta"]["read_only"] is True
-    assert d.concepts == ["観測器", "PLL", "observer"]      # 重複を除く（順序は表のとおり）
+    assert d.concepts == [("観測器", "observer"), ("PLL", "PLL")]      # 日英の組・重複を除く（順序は表のとおり）
+    with pytest.raises(np_.PushError):      # 日英の長さが違うと対がずれるので送る前に止める
+        refs.document("o/r", spec, {**item, "concepts": {"ja": ["a", "b"], "en": ["a"]}}, manifest, root)
     manifest["o/r"]["copy_class"] = "copyable"
     assert refs.READ_ONLY_NOTE not in refs.document("o/r", spec, item, manifest, root).payload["body"]
     manifest["o/r"]["copy_class"] = "weird"
@@ -264,7 +266,7 @@ def test_dry_run_sends_nothing_and_unlinked_noesis_is_refused(monkeypatch):
     monkeypatch.setattr(hub_link, "call", boom)
     monkeypatch.setattr(hub_link, "ready", lambda state=None: False)
     r = np_.push(bench_push.documents(), dry_run=True)
-    assert r["docs"] == 15 and r["dry_run"] is True and r["concept_names"] > 100
+    assert r["docs"] == 15 and r["dry_run"] is True and r["concept_pairs"] > 50
     with pytest.raises(np_.PushError):
         np_.push(bench_push.documents())
     assert cli.main(["push", "--dry-run"]) == 0
@@ -286,24 +288,46 @@ def test_first_document_failure_stops_but_later_failures_are_reported(monkeypatc
     assert [f["ident"] for f in r["documents"]["failed"]] == [docs[3].ident] and r["documents"]["created"] == 14
 
 
-def test_concepts_resolve_to_dictionary_entities_by_name(monkeypatch):
-    # 目的: 概念の辞書（Wikipedia 由来）に同じ名前があれば、その概念の id へ結ぶ。無い名前は名前で結ぶ（Noesis が概念を作る）。辞書の照会が落ちても送りは止めない。
-    fake = FakeNoesis(known={"抗力係数": 77, "drag coefficient": 78})
+def test_concept_pairs_become_one_mention_with_name_ja_and_alias_en():
+    # 目的: 日英の札は 1 つの組（ja[i]・en[i]）で 1 行の言及になる（名前＝ja・aliases＝en）。同じ綴り（PMSM）は別名なし。片方が空なら残りの名前だけ。長さが違えば止める。
+    #       根拠: 日英を別の名前で結ぶと、辞書に無い言葉は別の概念に割れて網が割れる（Noesis の aliases が 1 つの概念にそろえる）。
+    doc = bench_push.documents(bench_id="motor-pmsm-dq-steady")[0]
+    rows = np_.mention_rows(doc, {})
+    assert len(rows) == len(doc.concepts) == len(set(doc.concepts))
+    by_name = {r["concept"]: r for r in rows}
+    ja, en = next((j, e) for j, e in doc.concepts if j != e)
+    assert by_name[ja]["aliases"] == [en] and "entity_id" not in by_name[ja]
+    assert all("aliases" not in r for r in rows if r["concept"] in {j for j, e in doc.concepts if j == e})
+    d2 = np_.Doc({"shard": "engineering", "ident": "simbench:x"}, [("", "only english"), ("日本語だけ", "")])
+    assert [(r["concept"], r.get("aliases")) for r in np_.mention_rows(d2, {})] == [("only english", None), ("日本語だけ", None)]
+    with pytest.raises(np_.PushError):
+        np_.concept_pairs((["a", "b"], ["a"]))
+    with pytest.raises(ValueError):      # ベンチマークの YAML も同じ（ja と en は同じ長さ）
+        catalog.Concepts(ja=["a", "b"], en=["a"])
+
+
+def test_concepts_resolve_to_dictionary_entities_by_ja_or_en_name(monkeypatch):
+    # 目的: 概念の辞書（Wikipedia 由来）に ja か en のどちらかの名前があれば、その概念の id（日の題 → 英の題 → 別名の順）へ結ぶ。無ければ名前＋別名だけで送る（Noesis が 1 つにそろえる）。
+    #       辞書の照会が落ちても送りは止めない。自前の札を /atlas/concepts/bulk（辞書の口）へ入れない。
+    fake = FakeNoesis(known={"抗力係数": 77, "pressure difference": 55})
     monkeypatch.setattr(hub_link, "call", fake.call)
     monkeypatch.setattr(hub_link, "ready", lambda state=None: True)
     docs = bench_push.documents(bench_id="fluid-dfg-cylinder-2d1")
     r = np_.push(docs)
     rows = {m["concept"]: m for m in fake.mentions.values()}
-    assert rows["抗力係数"]["entity_id"] == 77 and rows["drag coefficient"]["entity_id"] == 78 and "entity_id" not in rows["圧力差"]
-    assert r["concepts"]["matched_title"] == 2 and r["concepts"]["unmatched"] == len(docs[0].concepts) - 2 and r["concepts"]["rejected"] == []
+    assert rows["抗力係数"]["entity_id"] == 77 and rows["抗力係数"]["aliases"] == ["drag coefficient"]
+    assert rows["圧力差"]["entity_id"] == 55 and rows["圧力差"]["aliases"] == ["pressure difference"]      # 英語の名前だけ辞書にあった
+    assert "entity_id" not in rows["揚力係数"] and rows["揚力係数"]["aliases"] == ["lift coefficient"]
+    assert r["concepts"]["matched_title"] == 2 and r["concepts"]["pairs"] == len(docs[0].concepts) and r["concepts"]["unmatched"] == len(docs[0].concepts) - 2 and r["concepts"]["rejected"] == []
     assert all(m["role"] == "mention" and m["chunk_ord"] == 0 and m["basis"] == "tag" and m["quote"] == "" for m in rows.values())      # 引用は付けない（概念の札の定義へ混ぜない）
+    assert not any(p.startswith("/atlas/concepts/bulk") for _m, p in fake.calls)
 
     def flaky(method, path, **kw):
         if path == "/atlas/concepts/lookup":
             raise hub_link.HubError("無い", 404)
         return fake.call(method, path, **kw)
     monkeypatch.setattr(hub_link, "call", flaky)
-    assert np_.push(docs)["concepts"]["lookup_failed"] == len(docs[0].concepts)
+    assert np_.push(docs)["concepts"]["lookup_failed"] == len(np_.names_of(docs))
     assert np_.push(docs, lookup=False)["concepts"]["unmatched"] == len(docs[0].concepts)
 
 

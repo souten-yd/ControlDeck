@@ -14,7 +14,7 @@ from typing import Any
 
 import yaml
 
-from app.simbench.noesis_push import Doc, PushError, chunk_lines, concept_names, public_policy
+from app.simbench.noesis_push import Doc, PushError, chunk_lines, concept_names, concept_pairs, public_policy
 
 REFS_YAML = Path(__file__).parent / "refs.yaml"
 SIM_REFS_ROOT = Path("/data2tb/archives/sim-refs")
@@ -99,8 +99,9 @@ def document(repo: str, spec: dict, item: dict, manifest: dict[str, dict], root:
     if not file.is_file():
         raise PushError(f"写しにありません: {file}")
     excerpt, a, b, truncated = read_excerpt(file, item.get("lines"), int(item.get("max_chars") or MAX_CHARS))
-    concepts_ja = list(spec.get("concepts", {}).get("ja", [])) + list(item.get("concepts", {}).get("ja", []))
-    concepts_en = list(spec.get("concepts", {}).get("en", [])) + list(item.get("concepts", {}).get("en", []))
+    repo_c, item_c = spec.get("concepts", {}), item.get("concepts", {})
+    pairs = concept_pairs((repo_c.get("ja", []), repo_c.get("en", [])), (item_c.get("ja", []), item_c.get("en", [])))      # ja[i] と en[i] が同じ概念（長さが違えば PushError）
+    concepts_ja, concepts_en = [p[0] for p in pairs], [p[1] for p in pairs]
     commit, spdx = m["commit"], spdx_list(m["license"])
     where = f"{path}（行 {a}–{b}）" if item.get("lines") or truncated else path
     head = [f"参照の実装: {item['title']}", f"repo: {repo}（コミット {commit[:12]}）／ ファイル: {where}",
@@ -126,7 +127,7 @@ def document(repo: str, spec: dict, item: dict, manifest: dict[str, dict], root:
     payload = {"shard": SHARD, "ident": ident_of(repo, item), "kind": KIND, "title": f"{item['title']}（{repo}）"[:400], "url": url[:1000], "source": f"{repo}@{commit[:10]}",
                "published_at": m["date"], "version": commit, "abstract": abstract[:6000], "meta": meta, "body": body, "chunks": chunks,
                "policy": public_policy(BASIS, {"copy_class": m["copy_class"], "license": m["license"], "target_shard": SHARD})}
-    return Doc(payload, concept_names(concepts_ja, concepts_en))
+    return Doc(payload, pairs)
 
 
 def documents(repo: str | None = None, *, table: dict | None = None, root: Path | None = None) -> list[Doc]:

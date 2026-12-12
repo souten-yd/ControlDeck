@@ -32,7 +32,7 @@ class PushError(Exception):
 class Doc:
     """Noesis へ送る文書 1 件（POST /knowledge/documents の中身 + 概念の札）。"""
     payload: dict
-    concepts: list[str] = field(default_factory=list)      # 日英を並べた概念の札（重複なし・順序は表のとおり）
+    concepts: list[tuple[str, str]] = field(default_factory=list)      # 概念の札の組 (ja, en)（同じ概念の日英の名前。重複なし・順序は表のとおり。片方が空でもよい）
 
     @property
     def shard(self) -> str:
@@ -85,6 +85,24 @@ def concept_names(*groups: Iterable[str]) -> list[str]:
     return list(seen)
 
 
+def concept_pairs(*groups: tuple[Iterable[str], Iterable[str]]) -> list[tuple[str, str]]:
+    """(ja の並び, en の並び) の組を、ja[i] と en[i] の対にして並べる（空白をそろえ、同じ対は 1 つ）。長さが違えば PushError（対がずれると別の概念に訳が付く）。"""
+    seen: dict[tuple[str, str], None] = {}
+    for ja, en in groups:
+        ja, en = list(ja), list(en)
+        if len(ja) != len(en):
+            raise PushError(f"概念の札の ja と en の長さが違います（{len(ja)} と {len(en)}）: {ja[:2]}")
+        for j, e in zip(ja, en):
+            pair = (" ".join(str(j).split()), " ".join(str(e).split()))
+            if pair[0] or pair[1]:
+                seen[pair] = None
+    return list(seen)
+
+
+def names_of(docs: list["Doc"]) -> list[str]:
+    return concept_names(*([j, e] for d in docs for j, e in d.concepts))
+
+
 def check_docs(docs: list[Doc]) -> None:
     """送る前の形の検査（Noesis の入口と同じ制限）。1 件でも違えば PushError（途中まで送って止まらないよう、送る前に全件を見る）。"""
     seen: set[tuple[str, str]] = set()
@@ -125,49 +143,63 @@ def send_documents(docs: list[Doc]) -> dict:
     return res
 
 
-def resolve_concepts(names: list[str], *, lookup: bool = True) -> tuple[dict[str, int | None], dict]:
-    """概念の札を Noesis の概念（entities）へ名寄せする。
-    概念の辞書（Wikipedia 由来の concept_dict）に同じ名前（題・別名。旧字体・表記ゆれは Noesis が寄せる）があれば、その概念の id へ結ぶ。
-    無い名前は None（POST /atlas/mentions に名前を渡すと、Noesis が type=concept の概念を作る。同じ名前の概念が既にあればそれ）。"""
-    ids: dict[str, int | None] = {}
-    stat = {"names": len(names), "matched_title": 0, "matched_alias": 0, "unmatched": 0, "lookup_failed": 0}
+def resolve_concepts(names: list[str], *, lookup: bool = True) -> tuple[dict[str, tuple[int, str] | None], dict]:
+    """名前 → 概念の辞書（Wikipedia 由来の concept_dict）の同名の概念 (id, 当たり方 title|alias)。無ければ None。旧字体・表記ゆれの寄せは Noesis。"""
+    hits: dict[str, tuple[int, str] | None] = {}
+    lookup_failed = 0
     for n in names:
-        eid: int | None = None
+        found = None
         if lookup:
             try:
                 got = hub_link.call("GET", "/atlas/concepts/lookup", params={"name": n, "limit": 3}, timeout=30).get("matches") or []
             except hub_link.HubError:
-                stat["lookup_failed"] += 1
+                lookup_failed += 1
                 got = []
             best = next((m for m in got if m.get("via") == "title"), got[0] if got else None)
             if best and isinstance(best.get("id"), int):
-                eid = best["id"]
-                stat["matched_title" if best.get("via") == "title" else "matched_alias"] += 1
-        if eid is None:
-            stat["unmatched"] += 1
-        ids[n] = eid
-    return ids, stat
+                found = (best["id"], str(best.get("via") or "title"))
+        hits[n] = found
+    return hits, {"lookup_failed": lookup_failed}
 
 
-def mention_rows(doc: Doc, ids: dict[str, int | None]) -> list[dict]:
-    """文書 1 件の概念の札 → 言及の行（先頭のチャンク＝題・概念の札を持つチャンクに結ぶ。引用は付けない＝概念の札の定義には出さない）。"""
+def pair_entity(pair: tuple[str, str], hits: dict[str, tuple[int, str] | None]) -> tuple[int | None, str]:
+    """組の日英の両方で引いた結果から、結ぶ概念の id と当たり方を決める。日の題 → 英の題 → 日の別名 → 英の別名の順。当たらなければ (None, "")。"""
+    cands = [(hits.get(n), n) for n in pair if n]
+    for want in ("title", "alias"):
+        for h, _n in cands:
+            if h and h[1] == want:
+                return h[0], want
+    return None, ""
+
+
+def mention_rows(doc: Doc, hits: dict[str, tuple[int, str] | None]) -> list[dict]:
+    """文書 1 件の概念の札 → 言及の行（先頭のチャンク＝題・概念の札を持つチャンクに結ぶ。引用は付けない＝概念の札の定義には出さない）。
+    1 つの組（ja・en）が 1 行: 名前＝ja（無ければ en）・aliases＝en（日英が同じ綴りなら無し）。辞書に当たればその概念の entity_id も付ける。
+    Noesis は名前で見つからないとき別名でも既存の概念を探し、日英を 1 つの概念にそろえる。"""
     rows = []
-    for n in doc.concepts:
-        row = {"doc_ident": doc.ident, "chunk_ord": 0, "concept": n[:200], "role": "mention", "quote": "", "basis": "tag", "confidence": 0.8, "review_status": "pending"}
-        if ids.get(n):
-            row["entity_id"] = ids[n]
+    for ja, en in doc.concepts:
+        name = ja or en
+        aliases = [x for x in (en,) if x and x != name]
+        row = {"doc_ident": doc.ident, "chunk_ord": 0, "concept": name[:200], "role": "mention", "quote": "", "basis": "tag", "confidence": 0.8, "review_status": "pending"}
+        if aliases:
+            row["aliases"] = aliases
+        eid, _how = pair_entity((ja, en), hits)
+        if eid:
+            row["entity_id"] = eid
         rows.append(row)
     return rows
 
 
 def link_concepts(docs: list[Doc], *, lookup: bool = True) -> dict:
-    names = concept_names(*(d.concepts for d in docs))
-    ids, stat = resolve_concepts(names, lookup=lookup)
+    hits, stat = resolve_concepts(names_of(docs), lookup=lookup)
+    pairs = list(dict.fromkeys(p for d in docs for p in d.concepts))
+    how = [pair_entity(p, hits)[1] for p in pairs]
+    stat |= {"pairs": len(pairs), "matched_title": how.count("title"), "matched_alias": how.count("alias"), "unmatched": how.count("")}
     created = updated = 0
     rejected: list[dict] = []
     by_shard: dict[str, list[dict]] = {}
     for d in docs:
-        by_shard.setdefault(d.shard, []).extend(mention_rows(d, ids))
+        by_shard.setdefault(d.shard, []).extend(mention_rows(d, hits))
     for shard, rows in by_shard.items():
         for i in range(0, len(rows), MENTIONS_PER_POST):
             r = hub_link.call("POST", "/atlas/mentions", json_body={"shard": shard, "version": VERSION, "mentions": rows[i:i + MENTIONS_PER_POST]}, timeout=120)
@@ -185,7 +217,7 @@ def push(docs: list[Doc], *, dry_run: bool = False, link: bool = True, lookup: b
         by_shard[d.shard] = by_shard.get(d.shard, 0) + 1
     report: dict[str, Any] = {"docs": len(docs), "by_shard": by_shard, "dry_run": dry_run}
     if dry_run:
-        report["concept_names"] = len(concept_names(*(d.concepts for d in docs)))
+        report["concept_pairs"] = len({p for d in docs for p in d.concepts})
         return report
     if not hub_link.ready():
         raise PushError("Noesis とつながっていません（設定の「Noesis」でつないでください）")

@@ -8,7 +8,7 @@ from __future__ import annotations
 from typing import Any
 
 from app.simbench import catalog
-from app.simbench.noesis_push import Doc, chunk_lines, concept_names, public_policy
+from app.simbench.noesis_push import Doc, chunk_lines, concept_pairs, public_policy
 
 SHARD = "engineering"
 KIND = "benchmark"
@@ -93,7 +93,7 @@ def document(b: catalog.Benchmark) -> Doc:
         "body": body, "chunks": chunks,
         "policy": public_policy(BASIS, {"material": "simbench", "target_shard": SHARD}),
     }
-    return Doc(payload, concept_names(b.concepts.ja, b.concepts.en))
+    return Doc(payload, concept_pairs((b.concepts.ja, b.concepts.en)))
 
 
 def documents(domain: str | None = None, bench_id: str | None = None) -> list[Doc]:

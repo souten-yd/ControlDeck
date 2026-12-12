@@ -71,9 +71,16 @@ class Source(BaseModel):
 
 
 class Concepts(BaseModel):
+    """概念の札。ja[i] と en[i] は同じ概念の日英の名前（組）。Noesis へは「名前＝ja・別名＝en」で 1 つの概念にそろえて送る（同じ綴りなら同じ名前を並べる）。"""
     model_config = ConfigDict(extra="forbid")
     ja: list[str]
     en: list[str]
+
+    @model_validator(mode="after")
+    def _paired(self) -> "Concepts":
+        if len(self.ja) != len(self.en):
+            raise ValueError(f"概念の札の ja と en は同じ長さ（ja[i] と en[i] が同じ概念）: {len(self.ja)} と {len(self.en)}")
+        return self
 
 
 class Benchmark(BaseModel):

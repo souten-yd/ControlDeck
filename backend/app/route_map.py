@@ -999,7 +999,7 @@ ROUTES: tuple[Route, ...] = (
           "宛先は --url と --token-env（試験）か --production（本番・司令塔だけ）を明示したときだけ。--dry-run は件数のみ。LLM・クラウドへは渡さない）"
           "（技術の知識 2026-12-12・計画 PLAN-sim-knowledge §6 S2: simbench/noesis_push は ./deck.sh simbench push〔検証用ベンチマーク 15 問→Noesis の engineering・種類 benchmark・ident simbench:<id>〕と "
           "./deck.sh simrefs push〔参照の実装の索引 約 100 箇所→software・種類 code_ref・ident simref:<owner>/<repo>:<path>。写しは /data2tb/archives/sim-refs を読むだけ・実行しない〕を、同じ hub_link.call で "
-          "POST /knowledge/documents〔入口 intake〕・GET /atlas/concepts/lookup〔概念の辞書の同名の概念を探す・読むだけ〕・POST /atlas/mentions〔概念の札→言及・冪等〕だけ呼ぶ。"
+          "POST /knowledge/documents〔入口 intake〕・GET /atlas/concepts/lookup〔概念の辞書の同名の概念を探す・読むだけ〕・POST /atlas/mentions〔概念の札の日英の組→名前＋aliases の言及・冪等〕だけ呼ぶ。"
           "資料の扱いは判定シート 1 部品〔public_source→公開・AI 利用可・Noesis へ可でなければ 1 件も送らない〕。read_only〔GPL など〕は本文の先頭の注記と meta.copy_class・read_only に持つ。"
           "手で実行したときだけ動く〔常駐の仕事ではない〕。--dry-run は通信しない。LLM・クラウドへは渡さない）"
           "（News の画面 2026-12-02: news/noesis_view は News の画面〔今週の流れ・見張りの変化と食い違い・知識の地図・記事と物の板・検索〕のために、読む API だけを同じ hub_route.read で引く"

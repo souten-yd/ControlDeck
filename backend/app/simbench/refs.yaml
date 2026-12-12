@@ -1,5 +1,6 @@
 # 参照の実装の索引（Noesis の software・種類 code_ref へ送る箇所の一覧。手で持つ小さな表）。
 # 目的: 17 repo の全ファイルは送らず、各分野で「式や制御則が実装に落ちている箇所」だけを選んで、概念の札つきで第二の脳に入れる。
+# 概念の札: concepts.ja[i] と concepts.en[i] は同じ概念の日英の名前（組）。長さが違うと送る前に止まる。同じ綴り（PMSM・PLL など）は両方に同じ語を書く。
 # 形: repos.<owner/repo>.dir = 写し（/data2tb/archives/sim-refs/<dir>）、items[].path = repo 内のパス、lines = [始まり, 終わり]（1 始まり・両端を含む。省略は全体）、
 #     max_chars = 本文の上限（省略は 40000 字）、title = 題、why = 選んだ理由（1〜2 文）、concepts = 概念の札（日・英。repo 共通の札に足される）。
 # 区分（copyable / read_only）・ライセンス・コミットは MANIFEST.csv が正（ここには書かない）。read_only の本文には「読んで学ぶだけ」の注記が入る。
