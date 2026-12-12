@@ -1,0 +1,36 @@
+id: motor-svpwm-linear-limit
+domain: motor
+title: SVPWM の線形変調域の上限
+status: verified
+cost: trivial
+definition: >-
+  三相 2 レベルインバータ（直流母線 Vdc=48 V）の空間ベクトル PWM。基本波の相電圧の振幅の線形域の上限は、六角形の内接円の半径 Vdc/√3、線間電圧の振幅は Vdc。
+  正弦波 PWM の上限（相電圧の振幅 Vdc/2）に対する比は 2/√3 ≈ 1.1547。
+  模擬は、変調率を上げていき出力が飽和し始める点（相電圧の基本波振幅が目標に追従しなくなる点）で測る。
+parameters: {Vdc: 48.0, topology: "2-level 3-phase", modulation: SVPWM}
+quantities:
+  - name: v_phase_peak_max
+    unit: V
+    kind: scalar
+    reference: 27.71281292110204
+    tolerance: {type: rel, value: 0.01, basis: "解析解 Vdc/√3。変調率の刻み・デッドタイム・サンプル周期の離散化で 1% 程度の幅"}
+  - name: v_line_peak_max
+    unit: V
+    kind: scalar
+    reference: 48.0
+    tolerance: {type: rel, value: 0.01, basis: "解析解 Vdc。同上"}
+  - name: gain_vs_spwm
+    unit: ""
+    kind: scalar
+    reference: 1.1547005383792517
+    tolerance: {type: rel, value: 0.005, basis: "解析解 2/√3"}
+sources: []
+concepts:
+  ja: [空間ベクトル PWM, SVPWM, 線形変調域, 直流母線電圧利用率, インバータ]
+  en: [space vector PWM, SVPWM, linear modulation range, DC bus utilization, inverter]
+license_note: 式は事実で制約なし。
+analytic: true
+derivation: >-
+  8 つの電圧ベクトルの大きさは (2/3)Vdc で、有効ベクトルが作る六角形の頂点はその半径にある。回転する基準ベクトルが六角形内に収まる最大の円の半径は
+  (2/3)Vdc · cos30° = Vdc/√3（辺の中点までの距離）。線間はその √3 倍で Vdc。正弦波 PWM の Vdc/2 に対し 2/√3 倍。
+  Vdc=48 で 27.7128 V（検算: 48/1.7320508=27.7128）。

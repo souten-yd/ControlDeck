@@ -1,0 +1,43 @@
+id: motor-pmsm-dq-steady
+domain: motor
+title: PMSM の dq の電圧方程式とトルク式（定常の検算）
+status: verified
+cost: trivial
+definition: >-
+  dq 軸の電圧方程式（回転座標・電気角速度 p·ω）: u_d = R i_d + L_d di_d/dt − p ω L_q i_q、u_q = R i_q + L_q di_q/dt + p ω (L_d i_d + Ψp)。
+  トルク T = (3/2) p (Ψp + (L_d − L_q) i_d) i_q。定常（di/dt=0）で、与えた電流と速度から必要な電圧とトルクを計算し、模擬の定常値と比べる。
+  定数は gym-electric-motor の既定値（R=18 mΩ・L_d=0.37 mH・L_q=1.2 mH・p=3）に、Ψp=0.05 Wb（このベンチマークの仮定。GEM の page には Ψp の既定値が無い）を足した組。
+  運転点: i_d=−10 A・i_q=20 A・機械角速度 ω=100 rad/s。
+parameters: {Rs: 0.018, Ld: 0.00037, Lq: 0.0012, p: 3, psi_p: 0.05, i_d: -10.0, i_q: 20.0, omega_me: 100.0, sign_convention: "GEM の docs と同じ（電動機の規約）"}
+quantities:
+  - name: u_d
+    unit: V
+    kind: scalar
+    reference: -7.38
+    tolerance: {type: abs, value: 1.0e-6, basis: "代数式。浮動小数の誤差と模擬の定常到達（数値の積分の残差）より小さい値"}
+  - name: u_q
+    unit: V
+    kind: scalar
+    reference: 14.25
+    tolerance: {type: abs, value: 1.0e-6, basis: "同上"}
+  - name: torque
+    unit: N*m
+    kind: scalar
+    reference: 5.247
+    tolerance: {type: abs, value: 1.0e-6, basis: "同上"}
+  - name: u_magnitude
+    unit: V
+    kind: scalar
+    reference: 16.047644686993788
+    tolerance: {type: abs, value: 1.0e-6, basis: "√(u_d²+u_q²)。電圧円の検算"}
+sources:
+  - {url: "https://upb-lea.github.io/gym-electric-motor/parts/physical_systems/electric_motors/pmsm.html", kind: primary, checked: "2026-12-12", what: "dq の電流の微分方程式（di_d/dt, di_q/dt）とトルク式、既定定数（r_s 18e-3・l_d 0.37e-3・l_q 1.2e-3・p 3・j_rotor 0.03883）を読んだ。MIT の repo の文書"}
+concepts:
+  ja: [永久磁石同期電動機, PMSM, dq 変換, 電圧方程式, トルク式, 電圧円, 定常]
+  en: [permanent magnet synchronous motor, PMSM, dq transformation, voltage equation, torque equation, voltage circle, steady state]
+license_note: gym-electric-motor は MIT。式は一般の知識。
+analytic: true
+derivation: >-
+  GEM の d/dt(i_d)=(u_d + pωL_q i_q − R i_d)/L_d を定常 0 とおくと u_d = R i_d − pωL_q i_q = −0.18 − 7.2 = −7.38。
+  d/dt(i_q)=(u_q − pω(L_d i_d+Ψp) − R i_q)/L_q から u_q = R i_q + pω(L_d i_d+Ψp) = 0.36 + 300·0.0463 = 14.25。
+  T = 1.5·3·(0.05 + (0.37e-3−1.2e-3)(−10))·20 = 5.247。

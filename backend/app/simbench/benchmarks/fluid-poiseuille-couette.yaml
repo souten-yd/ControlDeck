@@ -1,0 +1,38 @@
+id: fluid-poiseuille-couette
+domain: fluid
+title: 平行平板間のポアズイユ流れ（厳密解）
+status: verified
+cost: trivial
+definition: >-
+  間隔 H の無限平行平板の間の、圧力勾配で駆動される定常の層流（非圧縮・ニュートン流体）。
+  Navier–Stokes の定常解は u(y) = G/(2μ) · y(H−y)（G = −dp/dx、壁 y=0, H で粘着）。
+  無次元化: H=1・μ=1・G=8 とすると u(y)=4y(1−y)、最大 1（y=0.5）、断面平均 2/3。
+  数値解法の確認は、速度分布の点ごとの差と、格子を細かくしたときの 2 次精度の傾きで行う。
+parameters: {H: 1.0, mu: 1.0, G: 8.0, boundary: "y=0,H 粘着・x 方向は周期か十分に発達"}
+quantities:
+  - name: u_profile
+    unit: ""
+    kind: table
+    x_name: y
+    x: [0.1, 0.25, 0.5, 0.75, 0.9]
+    reference: [0.36, 0.75, 1.0, 0.75, 0.36]
+    compare: max_abs
+    tolerance:
+      type: abs
+      value: 0.001
+      basis: "解析解。2 次精度の空間離散で 64 点なら誤差は h² 級（約 1e-4〜1e-3）。収束の傾きも別に確認する"
+  - name: u_mean
+    unit: ""
+    kind: scalar
+    reference: 0.6666666666666666
+    tolerance: {type: rel, value: 0.001, basis: "解析解 G H²/(12μ)。同上"}
+sources:
+  - {url: "https://en.wikipedia.org/wiki/Hagen%E2%80%93Poiseuille_flow_from_the_Navier%E2%80%93Stokes_equations", kind: secondary, checked: "unchecked", what: "平板版は教科書の標準解（Wikipedia は参考のみ。ページは今回開いていない）"}
+concepts:
+  ja: [ポアズイユ流れ, クエット流れ, 厳密解, 平行平板, 収束次数]
+  en: [Poiseuille flow, Couette flow, exact solution, parallel plates, order of convergence]
+license_note: 式は事実で制約なし。
+analytic: true
+derivation: >-
+  x 方向の運動量式 0 = −dp/dx + μ u'' を 2 回積分し u(0)=u(H)=0 を課す: u = G y (H−y)/(2μ)。
+  検算: u(H/2)=G H²/(8μ)=1、平均 = (2/3) u_max、壁せん断 μ u'(0)=G H/2。

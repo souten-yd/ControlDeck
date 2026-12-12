@@ -1,0 +1,35 @@
+id: motor-gem-default-constants
+domain: motor
+title: 公開のモータ定数の組（gym-electric-motor の PMSM 既定値）から導く量
+status: verified
+cost: trivial
+definition: >-
+  gym-electric-motor の PMSM の既定の定数（R_s=18 mΩ・L_d=0.37 mH・L_q=1.2 mH・極対数 p=3・回転子の慣性 J=0.03883 kg·m²）を使い、導かれる量を比べる。
+  電気的時定数 τ_d=L_d/R_s、τ_q=L_q/R_s、突極比 L_d/L_q。定数を正しく読み込んでいるか、単位（mH を H に）を間違えていないかの確認に使う。
+  この組は GEM の既定値で、実機の測定値ではない（出典の記載なし）。Ψp の既定値はページに無い。
+parameters: {Rs: 0.018, Ld: 0.00037, Lq: 0.0012, p: 3, J: 0.03883}
+quantities:
+  - name: tau_d
+    unit: s
+    kind: scalar
+    reference: 0.020555555555555556
+    tolerance: {type: rel, value: 1.0e-9, basis: "算術。定数の入力の単位違いを検出するための厳しい値"}
+  - name: tau_q
+    unit: s
+    kind: scalar
+    reference: 0.06666666666666667
+    tolerance: {type: rel, value: 1.0e-9, basis: "算術"}
+  - name: saliency_ratio
+    unit: ""
+    kind: scalar
+    reference: 0.30833333333333335
+    tolerance: {type: rel, value: 1.0e-9, basis: "算術"}
+sources:
+  - {url: "https://upb-lea.github.io/gym-electric-motor/parts/physical_systems/electric_motors/pmsm.html", kind: primary, checked: "2026-12-12", what: "Motor Parameter の表の既定値を読んだ（MIT の repo の文書）"}
+concepts:
+  ja: [モータ定数, PMSM, 電気的時定数, 突極比, 既定の定数]
+  en: [motor parameters, PMSM, electrical time constant, saliency ratio, default constants]
+license_note: gym-electric-motor は MIT（表示義務）。
+analytic: true
+derivation: τ_d = 0.37e-3/18e-3 = 0.0205556 s、τ_q = 1.2e-3/18e-3 = 0.0666667 s、L_d/L_q = 0.308333。
+missing: Ψp の既定値と、定数の物理的な根拠（実機の出典）は無い。実機に近い定数の組（メーカーのデータシート）は別に要る。

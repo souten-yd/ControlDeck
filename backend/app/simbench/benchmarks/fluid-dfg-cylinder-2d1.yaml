@@ -1,0 +1,34 @@
+id: fluid-dfg-cylinder-2d1
+domain: fluid
+title: DFG 円柱まわりの流れ 2D-1（Re=20・定常）
+status: verified
+cost: light
+definition: >-
+  管路 Ω=[0,2.2]×[0,0.41] から円（中心 (0.2,0.2)・半径 0.05）を除いた領域の定常 Navier–Stokes（ρ=1・ν=0.001）。
+  壁と円は粘着。左端は放物形の流入 u=(4U y(0.41−y)/0.41², 0)（U=0.3、平均 0.2）、右端は自然流出（ν∂u/∂n − p n = 0）。
+  Re = U_mean·L/ν = 0.2·0.1/0.001 = 20（L=円の直径 0.1）。
+  C_D = 2F_D/(U_mean² L)、C_L = 2F_L/(U_mean² L)（力は円周上の応力 σ=ν∇u−pI の積分）。
+  Δp = p(0.15,0.2) − p(0.25,0.2)。
+parameters: {nu: 0.001, U_max: 0.3, U_mean: 0.2, L: 0.1, rho: 1.0, cylinder_center: [0.2, 0.2], cylinder_radius: 0.05, domain: [2.2, 0.41], pressure_points: [[0.15, 0.2], [0.25, 0.2]]}
+quantities:
+  - name: C_D
+    unit: ""
+    kind: scalar
+    reference: 5.57953523384
+    tolerance: {type: rel, value: 0.01, basis: "基準は高次スペクトル法の収束値（出典 [2] Nabh 1998）で十分に正確。1% は 2 次精度の通常の格子（数万セル）が届く水準としたプロジェクトの閾値で、文献の幅ではない"}
+  - name: C_L
+    unit: ""
+    kind: scalar
+    reference: 0.010618948146
+    tolerance: {type: abs, value: 0.002, basis: "値が小さいので絶対で持つ。C_D の 1% 相当の力の誤差が C_L に混ざる大きさとしたプロジェクトの閾値"}
+  - name: delta_p
+    unit: ""
+    kind: scalar
+    reference: 0.11752016697
+    tolerance: {type: rel, value: 0.01, basis: "C_D と同じ（プロジェクトの閾値）"}
+sources:
+  - {url: "http://www.featflow.de/en/benchmarks/cfdbenchmarking/flow/dfg_benchmark1_re20.html", kind: primary, checked: "2026-12-12", what: "幾何・境界条件・Re・C_D/C_L/Δp の定義と基準値（Nabh 1998 のスペクトル法）を全部読んだ"}
+concepts:
+  ja: [円柱まわりの流れ, DFG ベンチマーク, 抗力係数, 揚力係数, 圧力差, 定常]
+  en: [flow around a cylinder, DFG benchmark, drag coefficient, lift coefficient, pressure difference, steady]
+license_note: FeatFlow のページに利用条件の記載なし。ページは同梱せず、数値・URL・取り方だけを持つ。

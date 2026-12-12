@@ -1,0 +1,36 @@
+id: em-parallel-plate-dielectric-sphere
+domain: em
+title: 平行平板コンデンサの容量と一様電界中の誘電体球
+status: verified
+cost: trivial
+definition: >-
+  (1) 面積 A=0.01 m²・間隔 d=1 mm の真空の平行平板（端の効果は無視＝理想）: C = ε0 A/d。
+  (2) 一様電界 E0 の真空中に半径 a・比誘電率 εr=4 の誘電体球を置いたときの球内の電界 E_in = 3/(εr+2) · E0（一様）と、球外の双極子モーメント p = 4π ε0 a³ (εr−1)/(εr+2) E0。
+  静電界の 2D（球は軸対称）FEM で、容量・球内の電界比を比べる。
+parameters: {A_m2: 0.01, d_m: 0.001, eps_r_sphere: 4, a_m: 0.01, E0: 1.0, eps0: 8.8541878128e-12}
+quantities:
+  - name: C_plate
+    unit: pF
+    kind: scalar
+    reference: 88.54187812800001
+    tolerance: {type: rel, value: 0.001, basis: "解析解（理想の平板）。一様な電界なので FEM は 1 次要素でもほぼ厳密。端の効果は含めない定義"}
+  - name: E_in_ratio
+    unit: ""
+    kind: scalar
+    reference: 0.5
+    tolerance: {type: rel, value: 0.005, basis: "解析解 3/(εr+2)。球の中心近傍の電界。遠方境界の有限性で数 1e-3 ずれうるため 0.5%"}
+  - name: p_over_4pi_eps0_a3_E0
+    unit: ""
+    kind: scalar
+    reference: 0.5
+    tolerance: {type: rel, value: 0.01, basis: "解析解 (εr−1)/(εr+2)。双極子モーメントは遠方の積分で、同じく境界の有限性が効く"}
+sources:
+  - {url: "https://en.wikipedia.org/wiki/Capacitor", kind: secondary, checked: "unchecked", what: "平板の C=εA/d は標準（参考）"}
+concepts:
+  ja: [平行平板コンデンサ, 誘電体球, 一様電界, 静電容量, 双極子モーメント, 解析解]
+  en: [parallel-plate capacitor, dielectric sphere, uniform field, capacitance, dipole moment, analytical solution]
+license_note: 式は事実で制約なし。
+analytic: true
+derivation: >-
+  平板: D=σ_free、E=V/d、C=Q/V=εA/d。球: 球内 φ=−E_in r cosθ、球外 φ=−E0 r cosθ + p cosθ/(4π ε0 r²) として r=a で φ と ε∂φ/∂r を接続すると
+  E_in = 3E0/(εr+2)、p = 4π ε0 a³ (εr−1)/(εr+2) E0。εr=4: 3/6=0.5、3/6=0.5。εr=1 で E_in=E0・p=0（検算）。
