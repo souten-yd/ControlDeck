@@ -33,6 +33,7 @@ KIND_OF = {"definition": "definition", "principle": "principle", "mechanism": "p
 MAX_ITEMS_PER_CHAPTER = 12
 QUOTE_MAX = 300
 CLAIMS_PER_POST = 100
+CLAIM_ORDER = ("atlas.p3", "atlas.p2", "atlas.triage")      # 借りる順（後の段から。作りかけの本を先に仕上げる）
 _lock = threading.Lock()
 
 
@@ -459,12 +460,18 @@ async def run_once(conf: dict | None = None) -> dict:
             atlas_store.borrower_note(skipped="busy")
             return {"claimed": 0, "skipped": "busy"}
         limit = cfg["max_per_run"]
+        # 後の段から 1 種類ずつ借りる（抽出 → 分割 → 選別）。Noesis は種類を問わず古い仕事から貸すので、まとめて頼むと
+        # 毎回大量に作られる選別の仕事が先に来て、分割・抽出がいつまでも回らない（2026-12-12 の E1 で 2.5 時間 0 冊）。作りかけの本を先に仕上げる
+        jobs: list[dict] = []
         try:
-            claimed = await _acall("POST", "/jobs/claim", json_body={"kinds": cfg["kinds"], "limit": limit, "lease_seconds": 3600})
+            for kind in sorted(cfg["kinds"], key=lambda k: CLAIM_ORDER.index(k) if k in CLAIM_ORDER else len(CLAIM_ORDER)):
+                claimed = await _acall("POST", "/jobs/claim", json_body={"kinds": [kind], "limit": limit, "lease_seconds": 3600})
+                jobs = [j for j in (claimed.get("jobs") if isinstance(claimed, dict) else None) or [] if isinstance(j, dict) and j.get("kind") == kind]
+                if jobs:
+                    break
         except hub_link.HubError as exc:
             atlas_store.borrower_note(last_error=f"仕事を借りられません: {exc.message}"[:300])
             return {"claimed": 0, "skipped": "", "error": exc.message}
-        jobs = [j for j in (claimed.get("jobs") if isinstance(claimed, dict) else None) or [] if isinstance(j, dict) and j.get("kind") in cfg["kinds"]]
         results, failed = [], 0
         for job in jobs:
             inp = job.get("input") or {}

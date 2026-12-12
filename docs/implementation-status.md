@@ -1,5 +1,11 @@
 # 実装状況
 
+## 2026-12-12 Atlas の仕事は後の段から借りる（fix/atlas-claim-order）
+
+- `atlas_worker.run_once` は、抽出 → 分割 → 選別 の順に 1 種類ずつ `POST /jobs/claim` を頼み、借りられたところで止める（`CLAIM_ORDER`）。
+- 根拠: E1 で選別 457 冊がたまり、「取り込む」76 冊の分割が 2.5 時間 1 冊も回らなかった。Noesis は種類を問わず古い仕事から貸すため。
+- 試験: `test_atlas_worker.py::test_claims_later_stages_first_so_triage_backlog_does_not_starve_extraction`。
+
 ## 2026-12-12 Models の目録の点検の直し（feat/models-catalog-polish）
 
 - Maya の probe は 1 回の目録で 1 回だけ（`api_payload` が行を 1 回作って `models_for` へ渡す）。結果は `maya_s.catalog_cached` が 6 時間（失敗は 10 分は試さない）覚え、`_save_registry`（登録・削除）と `prepare_existing` のあとに捨てる。

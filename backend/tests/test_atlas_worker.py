@@ -376,3 +376,17 @@ def test_exact_span_returns_the_original_substring_ignoring_whitespace():
     assert aw.exact_span("兩邊から 〓=〓sin0 を減 じ", "を減じ") == "を減 じ"
     assert aw.exact_span("abc def", "xyz") is None
     assert aw.exact_span("abc", "") is None
+
+
+def test_claims_later_stages_first_so_triage_backlog_does_not_starve_extraction(monkeypatch):
+    """目的: 選別の仕事が大量にたまっていても、分割・抽出の仕事を先に借りる（種類ごとに 抽出 → 分割 → 選別 の順で頼む）。
+    根拠: Noesis は種類を問わず古い仕事から貸し、選別の仕事は借りるたびにまとめて作られる。2026-12-12 の E1 では選別 457 冊がたまり、
+    「取り込む」76 冊の分割が 2.5 時間 1 冊も回らなかった。"""
+    from app.knowledge import atlas_worker as aw
+
+    net = FakeNoesis(monkeypatch, jobs=[_job("atlas.triage"), _job("atlas.triage"), _job("atlas.p2")])
+    FakeLlm(monkeypatch)
+    out = _run(aw.run_once(_conf()))
+    claims = [c[2]["kinds"] for c in net.calls if c[1] == "/jobs/claim"]
+    assert out["claimed"] == 1 and claims == [["atlas.p3"], ["atlas.p2"]]       # 抽出は無いので次の分割で借りて止まる。選別は頼まない
+    assert net.completed[0]["status"] in ("done", "failed") and [j["kind"] for j in net.jobs] == ["atlas.triage", "atlas.triage"]
