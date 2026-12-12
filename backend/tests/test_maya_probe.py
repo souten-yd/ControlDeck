@@ -234,9 +234,61 @@ def test_ling_lists_only_sizes_with_files_and_takes_memory_from_maya(tmp_path):
 
 
 def test_every_family_has_a_maker_and_the_new_ones_get_notes(tmp_path):
-    assert {"glm", "deepseek", "minimax", "hy4", "qwen", "ik2", "ling"} == set(maya_probe.MAKERS)
+    assert {"glm", "deepseek", "minimax", "hy4", "qwen", "ik2", "ling", "qwen4moe"} == set(maya_probe.MAKERS)
     maya = _new_engine(tmp_path)
     row = maya_probe.ik2_entry(maya, "maya-l", "Mini · Maya-L", "inkling-2-mini-maya-l", None)
     notes = maya_probe.notes("ik2", row)
     assert any("なし・low・medium・high・max（既定 high）" in n for n in notes)
     assert any("Apache 2.0" in n for n in notes)
+
+
+# ---- Maya v1.2.0〜 の qwen4moe（Qwen4-35B-A3B）。2026-12-12。
+# 目的: 新しい系列が unknown_families に落ちず、FITQ（Maya の推奨）が先頭に来て、別 repo にまたがる行が
+# multi_repo になること。根拠: Maya の docs/QWEN4.md と tools/qwen4/download.json（値は本番の写し・
+# sha256 は短縮）。FITQ は 1 repo、GSQ-RCO・UD は本体と n-gram 表が別 repo（peasantsmith/Qwen4-35B-A3B-Maya-GGUF）。
+
+def _qwen4_engine(tmp_path: Path) -> SimpleNamespace:
+    path = tmp_path / "tools" / "qwen4" / "download.json"
+    path.parent.mkdir(parents=True)
+    path.write_text(json.dumps({
+        "name": "Qwen4-35B-A3B", "repo": "unsloth/Qwen4-35B-A3B-GGUF", "revision": "85a51187", "license": "Apache 2.0",
+        "side": {"repo": "peasantsmith/Qwen4-35B-A3B-Maya-GGUF"},
+        "quants": {
+            "UD-IQ4_XS": {"key": "ud-iq4_xs", "folder": "UD-IQ4_XS", "memory_gb": 20.9,
+                          "files": {"Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf": [20516282464, "a"],
+                                    "Qwen4-35B-A3B-UD-IQ4_XS-00002-of-00002.gguf": [11520258240, "b"]},
+                          "ngram": "Qwen4-35B-A3B-UD-IQ4_XS-00002-of-00002.gguf"},
+            "GSQ-RCO-IQ2_S": {"key": "gsq-rco-iq2_s", "repo": "ISTA-DASLab/Qwen4-35B-A3B-GSQ-RCO-GGUF",
+                              "revision": "59927ab1", "folder": "", "memory_gb": 13.4,
+                              "files": {"Qwen4-35B-A3B-GSQ-RCO-IQ2_S-00001-of-00002.gguf": [13386391840, "c"]}}},
+        "fitq": {"repo": "peasantsmith/Qwen4-35B-A3B-FITQ", "revision": "8f084fb1", "quants": {
+            "FITQ-4.0bpw": {"key": "fitq-4.0bpw", "folder": "Qwen4-35B-A3B-FITQ-4.0bpw", "memory_gb": 19.2,
+                            "files": {"model.fitq": [30174578560, "d"], "config.json": [3831, "e"]},
+                            "ngram": "model.fitq"}}}}), encoding="utf-8")
+    return SimpleNamespace(ROOT=tmp_path)
+
+
+def test_qwen4moe_rows_are_known_and_fitq_is_recommended_single_repo(tmp_path):
+    maya = _qwen4_engine(tmp_path)
+    quants = maya_probe.qwen4moe_quants(maya)
+    assert [q[3] for q in quants] == ["qwen4-fitq-4.0bpw", "qwen4-ud-iq4_xs", "qwen4-gsq-rco-iq2_s"]
+    assert maya_probe.MAKERS["qwen4moe"] is maya_probe.qwen4moe_entry          # unknown_families に落ちない
+    fitq = maya_probe.qwen4moe_entry(maya, *quants[0][1:], None)
+    assert fitq["recommended"] is True and "multi_repo" not in fitq
+    assert fitq["repo"] == "peasantsmith/Qwen4-35B-A3B-FITQ" and fitq["published"] is True
+    assert fitq["size_gb"] == 30.2 and fitq["memory_gb"] == 19
+
+
+def test_qwen4moe_gguf_rows_span_repos_and_the_catalog_says_so(tmp_path):
+    maya = _qwen4_engine(tmp_path)
+    rows = {q[3]: maya_probe.qwen4moe_entry(maya, *q[1:], None) for q in maya_probe.qwen4moe_quants(maya)}
+    assert rows["qwen4-ud-iq4_xs"]["multi_repo"] == ["peasantsmith/Qwen4-35B-A3B-Maya-GGUF", "unsloth/Qwen4-35B-A3B-GGUF"]
+    assert rows["qwen4-gsq-rco-iq2_s"]["multi_repo"][0] == "ISTA-DASLab/Qwen4-35B-A3B-GSQ-RCO-GGUF"
+    # 目録（runtime_catalog）では、複数 repo の行は押す前に取得できないと分かる
+    from app.models_mgmt import runtime_catalog as rc
+    reason = rc._maya_reason(rows["qwen4-ud-iq4_xs"])
+    assert "複数の repo" in reason and rc._maya_reason(rows["qwen4-fitq-4.0bpw"]) == ""
+
+
+def test_qwen4moe_without_manifest_adds_nothing(tmp_path):
+    assert maya_probe.qwen4moe_quants(SimpleNamespace(ROOT=tmp_path)) == []        # Maya 1.1.x にはこの manifest が無い

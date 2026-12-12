@@ -2,7 +2,7 @@
 
 ## 2026-12-05 の更新（目録の更新と無検閲の白名単）
 - Strata に Qwen4-35B-A3B（Compact・Balanced・Ultra・UD-Q4_K_XL・UD-IQ4_XS・UD-IQ3_XXS）と Ling-3.2-Air を追加、Radiance に Qwen4 の IQ8R、Sly に Swift-Inkling-2-Mini を追加。無検閲は `uncensored_whitelist.py` の作り手だけ（SC117・JoaoZaokk・OrcaRouter は外した）。詳細・出典は `docs/PLAN-model-catalog.md`「2026-12-05」と `~/ControlDeck-評価/uncensored-whitelist-20261205.md`。
-- 残り: Maya の probe に qwen・ik2・ling を足す（Maya v1.1.94 は持つが `maya_probe.py` は 4 系列だけ）。llama.cpp の b13002 への更新は許可待ち。実機での取得→登録→起動は未確認（取得の許可が要る）。
+- 残り: Maya の probe は glm・deepseek・minimax・hy4・qwen・ik2・ling の 7 系列に対応済み（1.1.94）。llama.cpp の b13002 への更新は許可待ち。実機での取得→登録→起動は未確認（取得の許可が要る）。
 
 ## 最終状態（2026-11-28・Nexarch #30）
 - 下の run3/run4 の記録はその時点のもの。最終の実コードに合わせた現在値は次節のとおり。

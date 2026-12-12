@@ -479,10 +479,11 @@ async def prepare_model_stream(job=None, *, gpu_index: int = 0, download_dir: st
 # beside it (instances.json). One Maya model holds the card at a time.
 
 FAMILY_LABEL = {"glm": "GLM-5.3-Flash", "deepseek": "DeepSeek-V4.1-Flash", "minimax": "MiniMax-M3.1-Flash",
-                "hy4": "Hy4-Flash", "qwen": "Qwen-3.8-Flash-Next", "ik2": "Inkling 2", "ling": "Ling-3.2-air"}
+                "hy4": "Hy4-Flash", "qwen": "Qwen-3.8-Flash-Next", "ik2": "Inkling 2", "ling": "Ling-3.2-air",
+                "qwen4moe": "Qwen4-35B-A3B"}
 _PORTS = range(8100, 8140)
 _CONFIG_NAME = re.compile(r"^maya-[a-z0-9._-]{1,120}\.json$")
-_NEW_ALIAS = re.compile(r"^maya-(glm|deepseek|minimax|hy4|qwen|ik2|ling)-[a-z0-9-]{1,40}$")
+_NEW_ALIAS = re.compile(r"^maya-(glm|deepseek|minimax|hy4|qwen|ik2|ling|qwen4moe)-[a-z0-9-]{1,40}$")
 
 
 def _registry_path() -> Path:
@@ -506,6 +507,7 @@ def _save_registry(rows: list[dict]) -> None:
     tmp = path.with_suffix(".tmp")
     tmp.write_text(json.dumps(rows, ensure_ascii=False, indent=1), encoding="utf-8")
     os.replace(tmp, path)
+    clear_catalog_cache()                    # 登録・削除のあとは目録の「登録済み」が変わる
 
 
 def _unit(alias: str) -> str:
@@ -1116,6 +1118,7 @@ def prepare_existing() -> dict:
     _enable_fit_max_tokens(keep_env)
     _prepared_marker().write_text(json.dumps({"model": _MODEL, "gpu_index": value["gpu_index"],
                                             "port": _PORT}), encoding="utf-8")
+    clear_catalog_cache()
     return runtime_status()
 
 
@@ -1195,6 +1198,36 @@ def catalog(folder: str = "") -> dict:
         rows.append(item)
     return {"folder": str(path) if path else "", "memory": memory(), "build": data.get("build") or {},
             "version": data.get("version", ""), "quants": rows}
+
+
+# 目録の画面用の probe の結果（folder なし）。Strata の strata_live と同じ形: 6 時間覚え、失敗は 10 分は試さない。
+# probe は subprocess で最大 180 秒かかるので、画面を開くたびには走らせない。
+_CATALOG_KEEP_S = 6 * 3600
+_CATALOG_FAILED_RETRY_S = 600
+_catalog_cache: dict = {"at": 0.0, "data": None, "failed_at": 0.0}
+
+
+def clear_catalog_cache() -> None:
+    """登録・削除・準備のあとに呼ぶ（次の目録で probe を読み直す）。"""
+    _catalog_cache.update(at=0.0, data=None, failed_at=0.0)
+
+
+def catalog_cached(*, refresh: bool = False) -> dict:
+    """`catalog()`（folder なし）を覚えて返す。読めなければ MayaError（失敗後 10 分は試さず同じ失敗を返す）。"""
+    now = time.time()
+    if refresh:
+        clear_catalog_cache()
+    elif _catalog_cache["data"] is not None and now - _catalog_cache["at"] < _CATALOG_KEEP_S:
+        return _catalog_cache["data"]
+    if now - _catalog_cache["failed_at"] < _CATALOG_FAILED_RETRY_S:
+        raise MayaError("Mayaの量子化一覧を読めません（少し前に失敗したので、しばらく試しません）")
+    try:
+        data = catalog()
+    except Exception:
+        _catalog_cache["failed_at"] = time.time()
+        raise
+    _catalog_cache.update(at=time.time(), data=data)
+    return data
 
 
 def _free_port() -> int:

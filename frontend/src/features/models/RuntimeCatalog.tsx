@@ -34,7 +34,12 @@ const FIT: Record<string, { label: string; tone: string }> = {
   slow: { label: "遅い", tone: "bg-amber-50 text-amber-700 dark:bg-amber-950/50 dark:text-amber-300" },
   tight: { label: "ぎりぎり", tone: "bg-amber-50 text-amber-700 dark:bg-amber-950/50 dark:text-amber-300" },
   no: { label: "載らない", tone: "bg-zinc-100 text-zinc-500 dark:bg-zinc-800 dark:text-zinc-400" },
+  unknown: { label: "不明", tone: "border border-zinc-300 text-zinc-500 dark:border-zinc-600 dark:text-zinc-400" },
+  blocked: { label: "取得できません", tone: "bg-zinc-100 text-zinc-500 dark:bg-zinc-800 dark:text-zinc-400" },
 };
+/** 並び: おすすめ → 載る → ぎりぎり → 遅い → 載らない／不明（同じ順位は目録の並びのまま） */
+const FIT_RANK: Record<string, number> = { fits: 0, tight: 1, slow: 2, no: 3, unknown: 4, blocked: 5, "": 5 };
+const capacityOf = (v: { memory_gib: number | null; size_gib: number | null }) => v.memory_gib ?? v.size_gib ?? Infinity;
 /** 大きさ（GB = 10^9 バイト。Strata・Maya・HF の表示と同じ単位） */
 const gib = (value: number) => value >= 10 ? `${Math.round(value)} GB` : `${value.toFixed(1)} GB`;
 const sizeText = (bytes: number) => bytes >= 1e9 ? `${(bytes / 1e9).toFixed(1)} GB` : `${Math.round(bytes / 1e6)} MB`;
@@ -232,12 +237,41 @@ function summary(model: RuntimeCatalogModel): string {
   return parts.join(" · ");
 }
 
-function bestFit(variants: Array<{ fit: string; supported: boolean }>): string {
+/** 同じ名前のカードが並ぶとき、見分けられる違い（作り手・形式・エンジン）を副題にする。名前が 1 枚だけなら出さない。 */
+export function subtitlesFor(models: RuntimeCatalogModel[]): Map<string, string> {
+  const out = new Map<string, string>();
+  const byName = new Map<string, RuntimeCatalogModel[]>();
+  for (const model of models) byName.set(model.name, [...(byName.get(model.name) ?? []), model]);
+  const traits = (model: RuntimeCatalogModel) => {
+    const uniq = (items: string[]) => [...new Set(items.filter(Boolean))];
+    const own = model.variants.filter((v) => v.kind === "model");
+    const pool = own.length ? own : model.variants;
+    return {
+      maker: uniq(pool.map((v) => v.repo.split("/")[0])).join("・"),
+      format: uniq(pool.map((v) => v.format)).join("・"),
+      engine: uniq(pool.map((v) => v.family)).join("・"),
+    };
+  };
+  for (const group of byName.values()) {
+    if (group.length < 2) continue;
+    const all = group.map(traits);
+    const keys = (["maker", "engine", "format"] as const).filter((k) => new Set(all.map((t) => t[k])).size > 1);
+    group.forEach((model, i) => {
+      const parts = (keys.length ? keys : ["maker" as const]).map((k) => all[i][k]).filter(Boolean);
+      out.set(model.id, parts.join(" · ") || model.id);
+    });
+  }
+  return out;
+}
+
+function bestFit(variants: Array<{ fit: string; supported: boolean; reason?: string | null }>): string {
   const fits = variants.filter((v) => v.supported).map((v) => v.fit);
+  // 取れない理由の付いた行しか無いカード（Maya の複数 repo など）は「取得できません」。理由の無い案内だけの行は印なし
+  if (!fits.length) return variants.some((v) => v.reason) ? "blocked" : "";
   if (fits.includes("fits")) return "fits";
-  if (fits.includes("slow")) return "slow";
   if (fits.includes("tight")) return "tight";
-  if (fits.length && fits.every((f) => f === "no")) return "no";
+  if (fits.includes("slow")) return "slow";
+  if (fits.every((f) => f === "no")) return "no";
   return "unknown";
 }
 
@@ -249,6 +283,10 @@ interface CardProps {
   model: RuntimeCatalogModel;
   entries: RuntimeCatalogEntry[];
   expert: boolean;
+  /** この PC のおすすめ（並びの先頭の 1 枚）。目立たせる */
+  pick?: boolean;
+  /** 同じ名前のカードと見分けるための副題（作り手・形式など） */
+  subtitle?: string;
   hardware?: { ram_total_gib: number; vram_total_gib: number };
   jobs: JobEntry[];
   registeredPaths: Set<string>;
@@ -258,7 +296,7 @@ interface CardProps {
   onRegister?: (path: string, entry: RuntimeCatalogEntry) => void;
 }
 
-function ModelCard({ runtime, model, entries, expert, hardware, jobs, registeredPaths, onStartJob, onJobDone,
+function ModelCard({ runtime, model, entries, expert, pick, subtitle, hardware, jobs, registeredPaths, onStartJob, onJobDone,
   onJobResumed, onRegister, preferUncensored, downloadRoot }: CardProps) {
   const show = useToasts((s) => s.show);
   const qc = useQueryClient();
@@ -266,6 +304,7 @@ function ModelCard({ runtime, model, entries, expert, hardware, jobs, registered
   const [picked, setPicked] = useState<string | null>(null);   // 利用者が選んだ量子化（選ぶまでは「この PC 向け」）
   const [library, setLibrary] = useState("");
   const [busy, setBusy] = useState(false);
+  const [showAll, setShowAll] = useState(false);
   // 系列 → 検閲あり／無検閲 → 量子化（2026-11-28 利用者「大きな種類を選ばせ、検閲・無検閲、量子化を選べるように」）
   const both = !!model.has_uncensored && !!model.has_censored;
   const [mode, setMode] = useState<"censored" | "uncensored">(preferUncensored && model.has_uncensored ? "uncensored" : "censored");
@@ -291,12 +330,24 @@ function ModelCard({ runtime, model, entries, expert, hardware, jobs, registered
     // 目録が「標準」と言う量子化（Sly の heretic MXFP4 など）が載るなら、それを先に選ぶ
     const standard = usable.find((v) => v.label.includes("標準"));
     if (standard) return standard.id;
-    if (!usable.length) return shown[0]?.id;
+    if (!usable.length) return (shown.find((v) => v.supported) ?? shown[0])?.id;      // 取れない行を先に選ばない
     return usable.reduce((a, b) => ((b.memory_gib ?? b.size_gib ?? 0) > (a.memory_gib ?? a.size_gib ?? 0) ? b : a)).id;
   })();
   const selected = picked && shown.some((v) => v.id === picked) ? picked : recommendedId ?? shown[0]?.id;
   const setSelected = (id: string) => setPicked(id);
   const variant = shown.find((v) => v.id === selected) ?? shown[0];
+  // 普段は「この PC 向け」とその 1 つ上・1 つ下（大きさ順）の 3 つだけ。エキスパートは全部（2026-12-12）
+  const allOpen = expert || showAll;
+  const visible = (() => {
+    if (allOpen || shown.length <= 3) return shown;
+    const bySize = [...shown].sort((a, b) => capacityOf(a) - capacityOf(b));
+    const at = Math.max(0, bySize.findIndex((v) => v.id === recommendedId));
+    const start = Math.min(Math.max(0, at - 1), bySize.length - 3);
+    const keep = new Set(bySize.slice(start, start + 3).map((v) => v.id));
+    if (variant) keep.add(variant.id);
+    return shown.filter((v) => keep.has(v.id));
+  })();
+  const entryOf = (id?: string) => entries.find((item) => item.id === id);
   const entry = entries.find((item) => item.id === variant?.id);
   const myJobs = jobs.filter((job) => model.variants.some((v) => v.id === job.entry.id));
   const running = myJobs.some((job) => job.entry.id === variant?.id);
@@ -339,7 +390,7 @@ function ModelCard({ runtime, model, entries, expert, hardware, jobs, registered
 
   const action = (() => {
     if (!variant) return null;
-    if (!variant.supported) return { label: variant.reason || "このランタイムでは使えません", disabled: true, run: () => {} };
+    if (!variant.supported) return { label: "取得できません", disabled: true, run: () => {} };
     if (variant.state === "registered") return { label: "登録済み", disabled: true, run: () => {} };
     if (variant.acquire === "runtime") {
       return { label: "登録する（初回の起動で取得）", disabled: !onRegister || !entry,
@@ -363,19 +414,21 @@ function ModelCard({ runtime, model, entries, expert, hardware, jobs, registered
   return (
     <li className={`overflow-hidden rounded-2xl border bg-white transition-colors dark:bg-zinc-900 ${open
       ? "border-accent-300 shadow-sm dark:border-accent-800" : "border-zinc-200 dark:border-zinc-800"}`}
-      data-catalog-model={model.id}>
+      data-catalog-model={model.id} data-catalog-pick={pick ? "true" : undefined}>
+      {pick && <p className="bg-accent-600 px-4 py-1 text-[11px] font-semibold text-white">この PC のおすすめ</p>}
       <button type="button" onClick={() => setOpen(!open)} aria-expanded={open}
         className="flex min-h-14 w-full items-center gap-3 px-4 py-3 text-left">
         <span className="min-w-0 flex-1">
           <span className="flex flex-wrap items-center gap-1.5">
             <span className="min-w-0 break-words text-sm font-semibold">{model.name}</span>
-            {model.recommended && <Tag tone="accent">おすすめ</Tag>}
+            {(model.recommended || pick) && <Tag tone="accent">おすすめ</Tag>}
             {model.uncensored && <Tag tone="amber">無検閲</Tag>}
             {model.gated && <Tag>要トークン</Tag>}
             {(model.tags ?? []).filter((t) => t !== "画像も読む" || runtime !== "strata").map((t) => <Tag key={t}>{t}</Tag>)}
             {model.has_uncensored && !model.uncensored && <Tag tone="amber">無検閲あり</Tag>}
             {anyDownloaded && <Tag tone="accent">取得済み</Tag>}
           </span>
+          {subtitle && <span className="mt-0.5 block text-[11px] text-zinc-400 dark:text-zinc-500" data-catalog-subtitle>{subtitle}</span>}
           {summary(model) && <span className="mt-0.5 block text-xs text-zinc-500 dark:text-zinc-400">{summary(model)}</span>}
         </span>
         <FitPill fit={fit} />
@@ -401,7 +454,7 @@ function ModelCard({ runtime, model, entries, expert, hardware, jobs, registered
             </p>
           )}
           <div role="radiogroup" aria-label={`${model.name} の量子化`} className="space-y-1.5">
-            {shown.map((v) => {
+            {visible.map((v) => {
               const active = v.id === variant?.id;
               return (
                 <button key={v.id} type="button" role="radio" aria-checked={active} onClick={() => setSelected(v.id)}
@@ -414,9 +467,10 @@ function ModelCard({ runtime, model, entries, expert, hardware, jobs, registered
                   </span>
                   <span className="min-w-0 flex-1">
                     <span className="flex flex-wrap items-center gap-1.5">
-                      <span className={`text-sm ${v.supported ? "" : "text-zinc-400"}`}>
-                        {/* 量子化の名前（UD-Q4_K_XL など）はハイフンで折らない。折るのは語の間だけ */}
-                        {v.label.split(" ").map((word, i) => <span key={i}>{i ? " " : ""}<span className="whitespace-nowrap">{word}</span></span>)}
+                      <span className={`min-w-0 break-words text-sm ${v.supported ? "" : "text-zinc-400"}`}>
+                        {/* 量子化の名前（UD-Q4_K_XL など）はハイフンで折らない。折るのは語の間だけ。
+                            長い語（「IQ8R（RTN）＋先読み（DFlash2）」など）は印と重ならないよう折り返す */}
+                        {v.label.split(" ").map((word, i) => <span key={i}>{i ? " " : ""}<span className={word.length <= 14 ? "whitespace-nowrap" : "break-all"}>{word}</span></span>)}
                       </span>
                       {v.uncensored && !model.uncensored && !both && <Tag tone="amber">無検閲</Tag>}
                       {v.id === recommendedId && shown.length > 1 && v.fit === "fits" && <Tag>この PC 向け</Tag>}
@@ -428,7 +482,7 @@ function ModelCard({ runtime, model, entries, expert, hardware, jobs, registered
                       {/* 数字と単位の途中で折らない（区切りの「·」の後ろだけで折る） */}
                       {v.size_gib != null ? <span className="whitespace-nowrap">容量 {gib(v.size_gib)}</span>
                         : isFetching && v.acquire === "hf" ? "容量を読んでいます…" : ""}
-                      {v.memory_gib != null && <> · <span className="whitespace-nowrap">メモリ {gib(v.memory_gib)}</span></>}
+                      {expert && v.memory_gib != null && <> · <span className="whitespace-nowrap">メモリ {gib(v.memory_gib)}</span></>}
                       {v.maker && <> · <span className="whitespace-nowrap">{v.maker} の版</span></>}
                     </span>
                     {(v.note || (!v.supported && v.reason)) && (
@@ -440,6 +494,12 @@ function ModelCard({ runtime, model, entries, expert, hardware, jobs, registered
               );
             })}
           </div>
+          {!expert && shown.length > 3 && (
+            <button type="button" onClick={() => setShowAll(!showAll)} aria-expanded={showAll} data-testid="catalog-show-all"
+              className="min-h-11 w-full rounded-xl border border-dashed border-zinc-300 px-3 text-xs text-zinc-600 hover:bg-zinc-50 dark:border-zinc-700 dark:text-zinc-300 dark:hover:bg-zinc-800/50">
+              {showAll ? "この PC 向けの付近だけにする" : `すべての量子化（${shown.length}）`}
+            </button>
+          )}
           {isError && <p className="text-[11px] text-zinc-500">大きさを読めませんでした。量子化はそのまま選べます。</p>}
 
           {variant?.supported && variant.fit === "slow" && (
@@ -447,7 +507,7 @@ function ModelCard({ runtime, model, entries, expert, hardware, jobs, registered
           )}
           {variant?.supported && variant.fit === "no" && ram != null && vram != null && (
             <p className="text-xs text-amber-700 dark:text-amber-300">
-              この PC のメモリ（RAM {Math.round(ram)} GB＋VRAM {Math.round(vram)} GB）では足りない見込みです。小さい量子化を選んでください。
+              この PC のメモリ（RAM {Math.round(ram)} GiB＋VRAM {Math.round(vram)} GiB）では足りない見込みです。小さい量子化を選んでください。
             </p>
           )}
           {variant?.acquire === "runtime" && variant.supported && (
@@ -502,6 +562,13 @@ function ModelCard({ runtime, model, entries, expert, hardware, jobs, registered
               {variant?.local_path && <p className="break-all font-mono">{variant.local_path}</p>}
               {model.note_expert && <p>{model.note_expert}</p>}
               <p className="font-mono">{variant?.id}</p>
+              {variant?.memory_gib != null && <p>必要メモリの目安 {gib(variant.memory_gib)}</p>}
+              {entryOf(variant?.id)?.source_url && (
+                <p>出典 <a href={entryOf(variant?.id)?.source_url ?? undefined} target="_blank" rel="noreferrer"
+                  className="break-all font-mono text-accent-700 underline dark:text-accent-300" data-catalog-source>
+                  {entryOf(variant?.id)?.source_url}</a></p>
+              )}
+              {entryOf(variant?.id)?.checked && <p data-catalog-checked>確認日 {entryOf(variant?.id)?.checked}</p>}
             </div>
           )}
         </div>
@@ -554,12 +621,20 @@ export function RuntimeCatalog({ runtime, onRegister, expert: expertProp }: Runt
   }, [savedJobs, entries]);
 
   const shown = models.filter((model) => {
-    if (query.trim() && !`${model.name} ${model.description} ${model.variants.map((v) => v.label).join(" ")}`
-      .toLowerCase().includes(query.trim().toLowerCase())) return false;
+    // 名前・説明・量子化に加え、タグ・作り手・repo の作り手・「無検閲」も探す
+    const haystack = `${model.name} ${model.description} ${(model.tags ?? []).join(" ")} ${
+      model.uncensored || model.has_uncensored ? "無検閲" : ""} ${model.variants.map((v) => `${v.label} ${v.maker ?? ""} ${
+      v.repo.split("/")[0]} ${v.uncensored ? "無検閲" : ""}`).join(" ")}`;
+    if (query.trim() && !haystack.toLowerCase().includes(query.trim().toLowerCase())) return false;
     if (onlyUncensored && !model.uncensored && !model.variants.some((v) => v.uncensored)) return false;
     if (hideNoFit && bestFit(model.variants) === "no") return false;
     return true;
   });
+  // おすすめ → 載る → 遅い → 載らない／不明（先読みのモデルは本体ではないので、おすすめにしない）
+  const rankOf = (model: RuntimeCatalogModel) => model.recommended ? -1 : FIT_RANK[bestFit(model.variants)] ?? 5;
+  const ordered = [...shown].sort((a, b) => rankOf(a) - rankOf(b));
+  const pickId = ordered.find((model) => model.kind === "model" && (model.recommended || bestFit(model.variants) === "fits"))?.id;
+  const subtitles = subtitlesFor(ordered);
   const hidden = hideNoFit ? models.filter((model) => bestFit(model.variants) === "no").length : 0;
   const anyUncensored = models.some((model) => model.uncensored || model.variants.some((v) => v.uncensored));
 
@@ -576,6 +651,12 @@ export function RuntimeCatalog({ runtime, onRegister, expert: expertProp }: Runt
           このランタイムはまだ導入されていません。導入してから登録してください。
         </p>
       )}
+      {block?.notice && (
+        <p className="rounded-xl border border-amber-200 bg-amber-50/60 px-3 py-2 text-[11px] text-amber-800 dark:border-amber-900 dark:bg-amber-950/30 dark:text-amber-300"
+          role="note" data-catalog-notice>
+          {block.notice}
+        </p>
+      )}
       {models.length > 0 && block?.download_root && (
         <p className="text-[11px] text-zinc-500" data-download-root>
           取得先 <span className="break-all font-mono">{block.download_root}</span>（LLM 共通設定の「モデルの保存場所」の既定。そこで変えられます）
@@ -583,7 +664,7 @@ export function RuntimeCatalog({ runtime, onRegister, expert: expertProp }: Runt
       )}
       {models.length > 0 && (
         <div className="space-y-2">
-          <input type="search" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="モデル名で探す"
+          <input type="search" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="モデル名・作り手・タグで探す"
             aria-label="モデル名で探す"
             className="min-h-11 w-full rounded-xl border border-zinc-300 bg-white px-3 text-sm dark:border-zinc-700 dark:bg-zinc-900" />
           <div className="flex flex-wrap items-center gap-1.5">
@@ -607,8 +688,9 @@ export function RuntimeCatalog({ runtime, onRegister, expert: expertProp }: Runt
         </p>
       )}
       <ul className="space-y-2">
-        {shown.map((model) => (
+        {ordered.map((model) => (
           <ModelCard key={model.id} runtime={runtime} model={model} entries={entries} expert={expert}
+            pick={model.id === pickId} subtitle={subtitles.get(model.id)}
             hardware={catalog?.hardware} jobs={jobs} registeredPaths={registeredPaths}
             onStartJob={(job) => setJobs((current) => [job, ...current])}
             onJobDone={(jobId) => setJobs((current) => current.filter((item) => item.id !== jobId))}

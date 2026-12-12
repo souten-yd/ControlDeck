@@ -1,10 +1,11 @@
-"""Strata 0.2.27 の系列・量子化の目録（唯一の情報源）。
+"""Strata 0.2.29 までの系列・量子化の目録（唯一の情報源）。
 
 表示名・大きさ・メモリの目安・エンジン・思考・GPU の制限をここだけに持ち、
 gateway・router・表示名・HF 検索・画面（API 経由）はここから読む。
 出典: Strata 公式 README と docs/MODELS.md（0.2.22、2026-11-26 に確認）。0.2.25〜0.2.27 の Ling-3.2-Air・Qwen4-35B-A3B は
 リリースノート（https://github.com/Niko1221/Strata/releases/tag/v0.2.26 ほか）と本番の Strata 本体（control 0.1.74.4）の目録の値
-（2026-12-05 に読み取り専用で確認）。
+（2026-12-05 に読み取り専用で確認）。0.2.28・0.2.29 の GSQ-RCO（Qwen4-35B-A3B・ISTA-DASLab）は
+README の v0.2.29 と docs/QWEN4_35B.md 14 節（2026-12-12 に確認。必要メモリの公式の値は無いので None＝判定は不明）。
 小さい unsloth 6 種は README の表に無いが、同梱の gguf_fingerprints.json に載るので
 「大きさは未確認」（None）として含める。公式の目録に無い OrcaRouter は無検閲・手作業の
 案内行として含め、登録には使えない（manual=True）。
@@ -90,6 +91,9 @@ _QWEN4 = (
     Quantization("compact", "Compact", 23.4, 27.5), Quantization("balanced", "Balanced", 34.5, 38.7),
     Quantization("ultra", "Ultra", 40.0, 44.1),
     _q("ud-q4_k_xl", 38.1, 36.2), _q("ud-iq4_xs", 33.9, 32.0), _q("ud-iq3_xxs", 30.6, 28.7),
+    # ISTA-DASLab の GSQ-RCO（Strata 0.2.29〜でアプリの一覧に出る）。ダウンロードは公式の「13.4 / 15.5 / 16.6 GB」
+    # （メイン部分。n-gram の表は別）。メモリの目安は公式に無いので None。id は Inkling の gsq-rco-iq3_s と同じ綴り。
+    _q("gsq-rco-iq2_s", 13.4, None), _q("gsq-rco-iq3_xxs", 15.5, None), _q("gsq-rco-iq3_s", 16.6, None),
 )
 
 _FAMILIES: tuple[Family, ...] = (

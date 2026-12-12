@@ -196,12 +196,18 @@ export interface RuntimeCatalogEntry {
   uncensored: boolean;
   supported: boolean;
   note: string;
-  acquire: "hf" | "runtime" | "none";
+  acquire: "hf" | "runtime" | "maya" | "none";
   source: string;
-  fit: "fits" | "tight" | "no" | "unknown" | string;
+  fit: "fits" | "slow" | "tight" | "no" | "unknown" | string;
   /** 登録先の系列（Strata の family・Maya の tier） */
   family?: string;
   files?: string[];
+  /** 取得・登録できない理由（supported=false のとき。日本語で短く） */
+  reason?: string;
+  /** 出典の URL（HF の repo など）。分からなければ null */
+  source_url?: string | null;
+  /** 行を確かめた日 YYYY-MM-DD。分からなければ null */
+  checked?: string | null;
 }
 
 /** 目録のモデルの量子化（カードの中で選ぶ行）。id は取得・登録の API に渡す目録の行の id。 */
@@ -288,6 +294,8 @@ export interface RuntimeCatalogBlock {
   models?: RuntimeCatalogModel[];
   /** 取得の既定の置き場（Maya の「取得して登録」のフォルダの親） */
   download_root?: string;
+  /** 注記（Sly-Radiance の「上流の開発は終了」など）。無ければ空 */
+  notice?: string;
   /** 動的な全一覧（Maya の probe など）への既存 API。 */
   catalog_ref?: string;
   /** HF 検索の既存 API（目録に推奨行が無いランタイム）。 */

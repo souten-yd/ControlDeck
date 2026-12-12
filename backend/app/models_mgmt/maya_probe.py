@@ -29,7 +29,8 @@ import sys
 from pathlib import Path
 
 FAMILY_LABEL = {"glm": "GLM-5.3-Flash", "deepseek": "DeepSeek-V4.1-Flash", "minimax": "MiniMax-M3.1-Flash",
-                "hy4": "Hy4-Flash", "qwen": "Qwen-3.8-Flash-Next", "ik2": "Inkling 2", "ling": "Ling-3.2-air"}
+                "hy4": "Hy4-Flash", "qwen": "Qwen-3.8-Flash-Next", "ik2": "Inkling 2", "ling": "Ling-3.2-air",
+                "qwen4moe": "Qwen4-35B-A3B"}
 
 # 新しい系列（qwen・ik2・ling）の思考の段階。Maya 本体 v1.1.94 の見方:
 #   qwen: maya.py の QWEN の注記「thinking always on, reasoning effort low / medium / xhigh」
@@ -319,8 +320,57 @@ def ling_entry(maya, key: str, tier: str, setup_id: str, folder: Path | None) ->
                      if vfile else [])
 
 
+def qwen4moe_entry(maya, key: str, tier: str, setup_id: str, folder: Path | None) -> dict:
+    """Qwen4-35B-A3B（エンジン maya-qwen4moe・Maya v1.2.0〜）: tools/qwen4/download.json から読む（2026-12-12）。
+
+    - FITQ-4.0bpw（peasantsmith/Qwen4-35B-A3B-FITQ）: model.fitq 1 つに n-gram 表と MTP を内包。必要な
+      ファイルは 1 repo だけなのでこの画面から取れる。Maya の推奨（recommended）。
+    - GSQ-RCO（ISTA-DASLab）・UD（unsloth）: 本体の repo と、n-gram 表（Maya の peasantsmith/Qwen4-35B-A3B-Maya-GGUF の
+      engram/）が別の repo にある → multi_repo（この取得では取れない。画面は押す前に理由を出す）。
+    memory_gb は Maya の値（n-gram 表を除く、エンジンが置く分）。"""
+    man = _read(maya, "tools", "qwen4", "download.json")
+    want = key.casefold()
+    fitq = next((q for n, q in ((man.get("fitq") or {}).get("quants") or {}).items() if n.casefold() == want), None)
+    own = fitq if fitq is not None else next(
+        (q for n, q in (man.get("quants") or {}).items() if n.casefold() == want), None)
+    if own is None:
+        raise ValueError(f"manifest に {key} がありません")
+    group = man.get("fitq") or {} if fitq is not None else {}
+    repo = str(group.get("repo") or own.get("repo") or man.get("repo") or "")
+    revision = str(group.get("revision") or own.get("revision") or man.get("revision") or "")
+    prefix = str(own.get("folder") or "")
+    files = {(f"{prefix}/{k}" if prefix else k): v for k, v in (own.get("files") or {}).items()}
+    sub = prefix or f"Qwen4-35B-A3B-{key.upper()}"
+    row = _flat_row(maya, "qwen4moe", key, tier, setup_id, folder, sub=sub,
+                    man={"revision": revision, "repo": repo, "license": man.get("license") or group.get("license") or ""},
+                    files=files, memory_gb=float(own.get("memory_gb") or 0), model_key="qwen4moe",
+                    ngram=str(own.get("ngram") or ""))
+    if fitq is not None:
+        row["recommended"] = True
+    else:
+        side = str((man.get("side") or {}).get("repo") or "")
+        row["multi_repo"] = sorted({r for r in (repo, side) if r})
+    return row
+
+
 # 目録に追加で出す行（maya_quants.QUANTS に無い系列・量子化）を、Maya 自身の manifest から数える。
 # qwen・ik2 は Maya 本体の目録（QUANTS）に載らず、setup の id（--model）で指す系列。
+def qwen4moe_quants(maya) -> list[tuple]:
+    """Qwen4-35B-A3B の行（FITQ を先頭に、ISTA の GSQ-RCO 4 種、unsloth の UD-IQ4_XS・UD-Q4_K_XL）。
+    Maya 本体の QUANTS に同じ setup id があれば main が重複を落とす。setup id は Maya の docs/QWEN4.md の表の綴り。"""
+    try:
+        man = _read(maya, "tools", "qwen4", "download.json")
+    except (OSError, ValueError):
+        return []
+    rows = []
+    for name in ((man.get("fitq") or {}).get("quants") or {}):
+        rows.append(("qwen4moe", name.lower(), name, f"qwen4-{name.lower()}"))
+    for name in (man.get("quants") or {}):
+        if name.startswith("GSQ-RCO-") or name in ("UD-IQ4_XS", "UD-Q4_K_XL"):
+            rows.append(("qwen4moe", name.lower(), name, f"qwen4-{name.lower()}"))
+    return rows
+
+
 def extra_quants(maya) -> list[tuple]:
     rows: list[tuple] = []
     for key, tier, sid in (("q5_k_m", "CYBER-FROST Q5_K_M", "cyber-frost-3.8-ps-q5_k_m"),
@@ -330,6 +380,7 @@ def extra_quants(maya) -> list[tuple]:
         except (OSError, ValueError):
             continue
         rows.append(("qwen", key, tier, sid))
+    rows += qwen4moe_quants(maya)
     try:
         full = _read(maya, "tools", "ik2", "download.json")
     except (OSError, ValueError):
@@ -381,7 +432,7 @@ def blockers(family: str) -> list[str]:
 
 
 MAKERS = {"glm": glm_entry, "deepseek": ds4_entry, "minimax": mm3_entry, "hy4": hy4_entry,
-          "qwen": qwen_entry, "ik2": ik2_entry, "ling": ling_entry}
+          "qwen": qwen_entry, "ik2": ik2_entry, "ling": ling_entry, "qwen4moe": qwen4moe_entry}
 
 
 def main(argv: list[str]) -> int:
@@ -395,7 +446,11 @@ def main(argv: list[str]) -> int:
     unknown: list[str] = []
     build = {"maya": (engine / "build-hip" / "maya").is_file(),
              "maya-ds4": (engine / "build-hip" / "maya-ds4").is_file()}
+    seen: set[str] = set()
     for family, key, tier, setup_id in [*Q.QUANTS, *extra_quants(maya)]:
+        if setup_id in seen:
+            continue                     # 本体の QUANTS と extra_quants の両方に出る行は 1 度だけ
+        seen.add(setup_id)
         maker = MAKERS.get(family)
         if maker is None:
             if family not in unknown:   # 知らない系列は黙って落とさず、JSON に名前を残す（診断）
@@ -409,7 +464,11 @@ def main(argv: list[str]) -> int:
         row["blockers"] = blockers(family)
         if family in THINKING_LEVELS:
             row["notes"] = notes(family, row)
-        rows.append(row)
+        if row.get("recommended"):       # Maya の推奨は同じ系列の先頭へ（画面の量子化の並びで最初に来る）
+            at = next((i for i, r in enumerate(rows) if r.get("family") == family), len(rows))
+            rows.insert(at, row)
+        else:
+            rows.append(row)
     print(json.dumps({"version": (engine / "VERSION").read_text(encoding="utf-8").strip()
                       if (engine / "VERSION").is_file() else "", "build": build, "quants": rows,
                       "unknown_families": unknown}))

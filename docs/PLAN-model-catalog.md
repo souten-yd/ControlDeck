@@ -17,7 +17,7 @@
 | 項目 | Strata | Maya | Radiance |
 |---|---|---|---|
 | 版 | **0.2.22 に更新済み**（2026-11-26、エンジン 0.1.69。`strata components rollback` で戻せる） | v1.1.81（最新） | イメージ `stilldeadcode/radiance:2.2.0` |
-| 登録画面の目録 | 4 系列だけ（`strata_gateway.py::_FAMILIES` と `Models.tsx::STRATA_SIZES` に二重に持つ） | Maya の setup を読む probe（15 件）。GLM-5.3（744B）と DeepSeek の `--ds4-quant`（unsloth の GGUF・EXL3・abliterated）は出ない | `.rad` を選ぶだけ |
+| 登録画面の目録 | 4 系列だけ（`strata_gateway.py::_FAMILIES` と `Models.tsx::STRATA_SIZES` に二重に持つ） | Maya の setup を読む probe（11-26 時点は 15 件・4 系列。2026-12-12 現在は glm・deepseek・minimax・hy4・qwen・ik2・ling の 7 系列）。GLM-5.3（744B）と DeepSeek の `--ds4-quant`（unsloth の GGUF・EXL3・abliterated）は出ない | `.rad` を選ぶだけ |
 | 取得 | 登録の時に Strata が取る | **取らない**（ディスクにあるものだけ登録。取得の命令を見せるだけ） | — |
 | 途中からの再開 | Strata 任せ（未確認） | 「もう一度押すと続き」 | — |
 | 再起動の後 | 実行中の Job は `interrupted` になるだけ（`main.py` の `recover_on_startup`）。自動では再開しない | 同じ | 同じ |
@@ -86,7 +86,7 @@ UI 担当（共通部品・各パネル）はこの節の契約を使う。実�
 |---|---|---|
 | Sly 目録（唯一の情報源） | `backend/app/models_mgmt/sly_radiance_catalog.py`（ENTRIES 5 件 + MiniCPM 未対応） | そのまま共通目録へ集約 |
 | Strata 目録 | `strata_catalog.py`（系列×量子化、fit・メモリ目安つき） | そのまま共通目録へ集約（系列×量子化を 1 行ずつに平らげる） |
-| Maya 目録 | `maya_s.catalog()`（Maya 本体の probe を実行・件数と大きさは実データ） | probe は重いので共通目録 API では呼ばない。静的な追加行（Derisked）だけ載せ、全一覧は既存 `GET /api/v1/features/maya-s/catalog` を参照させる |
+| Maya 目録 | `maya_s.catalog()`（Maya 本体の probe を実行・件数と大きさは実データ） | （2026-12-12 改）共通目録 API は probe を呼ぶ。ただし 1 回の目録で 1 回だけ、結果は `maya_s.catalog_cached` が 6 時間（失敗は 10 分）覚え、登録・削除・準備のあとに捨てる |
 | HF 取得 Job（再開つき） | `hf.py::download` + `resume.py`（kind `model.hf_download`、`jobs.register_resumable`） | 共通取得の下請けとして再利用 |
 | Job の終端状態 | `jobs/service.py`（成功・失敗・取消で再開記録を消す。停止中は interrupted を残す） | 「停止」をここへ最小限で足す |
 | 2 ルート検証の実装例 | `commander/workdir.py`（realpath + ルート内 + data_dir/拒否領域の排除） | これと同じ考えで models 側に新規選択の検証を作る |
@@ -380,3 +380,20 @@ run3 の `GET /api/v1/models/settings/capabilities` の契約（①〜⑥の順�
 - 目録（`runtime_catalog.entries_for`）・Strata の系列の表示（`strata_catalog.visible`）・HF 検索（`hf_search`）の 3 か所で、白名単の外の作り手の無検閲版を出さない。照合は repo id の先頭（HF の組織名）の完全一致。
 - 白名単: huihui-ai・AtomicChat・DavidAU・dphn・mradermacher・bartowski、およびランタイム作者の StillDeadcode・slybase・peasantsmith。理由・数値・外した候補は評価の文書。
 - 画面: 無検閲の行があるカードに「白名単の作り手の版だけ」の注記（`data-testid="uncensored-whitelist-note"`）と、行ごとの作り手名。
+
+## 2026-12-12 Qwen4-35B-A3B の追加と Sly の終了の注記
+
+調べ方: HF の公開 API（tree の `lfs.size`）と Strata・Maya の公式 GitHub（README・docs・Release・`tools/qwen4/download.json`）を読んだだけ。重みの取得なし。足した行は全て `source_url`（HF の repo）と `checked`（2026-12-12）を持つ。調査の全文は司令塔の `models-catalog-research.md`。
+
+**足したもの**
+| ランタイム | 行 | 値の出どころ |
+|---|---|---|
+| Strata（手の表。本体の目録が読めるときは本体の行が優先） | Qwen4-35B-A3B の GSQ-RCO IQ2_S・IQ3_XXS・IQ3_S（id は `gsq-rco-iq2_s` など。Inkling の `gsq-rco-iq3_s` と同じ綴り） | Strata 0.2.29 の Release「GSQ-RCO builds in the app」（13.4 / 15.5 / 16.6 GB）と docs/QWEN4_35B.md 14 節（`GSQ-RCO-IQ2_S` の綴りと「Control が install でこの 3 つを作る」）。必要メモリは公式に無いので None（判定は「不明」）。説明に「Strata 0.2.29〜でアプリの一覧に出る」。Q2_K_XL は公式が「未確認」と書くので足さない |
+| Radiance | `StillDeadcode/qwen4-35b-a3b-iqr-v4` の iq3r・iq4r・iq5r・iq6r-s（`-v4-df2.rad`。40.7・43.5・47.5・48.9 GB） | HF の tree。Radiance 2.6.0 以上が必要（説明とタグに書く）。判定は既存の `fit_by_size` のまま。iq8r-v4 は 1 枚に載らないので足さない |
+| llama.cpp | `unsloth/Qwen4-35B-A3B-GGUF` の UD-IQ4_XS（2 ファイル・32.0 GB）・UD-Q4_K_XL（2 ファイル・36.2 GB）、`AtomicChat/Qwen4-35B-A3B-Uncensored-GGUF` の AD-IQ4_XS（2 ファイル・35.4 GB・白名単に AtomicChat がある間だけ） | HF の tree。11-28 の「llama.cpp は目録なし」を、Qwen4 のこの 3 行に限って改めた（`RUNTIMES` の llama を `acquire="hf"` に）。mmproj・MiniCPM5 は足さない |
+| Maya | `qwen4moe` の系列を `maya_probe.MAKERS` に足した（`qwen4moe_entry`・`qwen4moe_quants`）。FITQ-4.0bpw（`qwen4-fitq-4.0bpw`・約 30.2 GB・1 repo）が推奨で同じ系列の先頭。GSQ-RCO・UD は本体と n-gram 表が別 repo（`peasantsmith/Qwen4-35B-A3B-Maya-GGUF`）なので `multi_repo` → 目録は supported=false と理由を出す | Maya の docs/QWEN4.md と tools/qwen4/download.json。setup id は docs の表の綴り。メモリは Maya の値（n-gram 表を除く） |
+| Sly-Radiance | 行は足さない。API の `notice` に「上流の開発は終了（2026-12-11）。新しいモデルは Radiance へ」 | 上流の README 冒頭（2026-12-11 の commit） |
+
+**足さなかったもの**: Strata の ukisai・AtomicChat の Qwen4 GSQ-RCO（Strata 公式 docs に対応の記述なし）、Radiance の iq8r-v4・L/S 違いの全段、Maya の UD 全 23 種（UD-IQ4_XS・UD-Q4_K_XL だけ）、Maya の Hy4 M・L（大きすぎる）、MiniCPM5。
+
+**確かめていないこと**: Maya v1.2.x の実機の probe（手元は 1.1.94 で manifest が無い。試験は本番の manifest の写しの形）と qwen4moe の登録・起動（`maya_s` の alias の規則と表示名は足したが実行は未確認）。Strata の本体が GSQ-RCO の行を実際に出す版は 0.2.29。

@@ -77,6 +77,8 @@ async function mock(page: Page, calls: string[]) {
 async function openSheet(page: Page, context: BrowserContext, calls: string[]) {
   test.skip(!hasSession(), "E2E 資格情報がありません");
   await establishSession(page, context);
+  // 量子化の全部を数える試験なので、エキスパートで開く（普段は 3 つ＋「すべての量子化」。models-catalog-polish.spec.ts が確かめる）
+  await page.addInitScript(() => { try { localStorage.setItem("control-deck:commander-expert", "1"); } catch { /* 無視 */ } });
   await mock(page, calls);
   await page.goto("/models");
   await page.getByRole("button", { name: "モデル登録", exact: true }).click();

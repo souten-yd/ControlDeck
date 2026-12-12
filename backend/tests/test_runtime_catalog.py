@@ -37,6 +37,7 @@ from app.models_mgmt import router as models_router
 _ROW_KEYS = {
     "id", "name", "kind", "format", "repo", "quantization", "size_gib", "memory_gib",
     "uncensored", "supported", "note", "acquire", "source", "fit", "family", "files",
+    "reason", "source_url", "checked",
 }
 
 
@@ -52,8 +53,8 @@ def test_catalog_has_every_runtime_and_no_guessed_sizes():
     payload = runtime_catalog.api_payload()
     blocks = {block["id"]: block for block in payload["runtimes"]}
     assert list(blocks) == ["llama", "radiance", "sly-radiance", "strata", "maya"]
-    assert blocks["llama"]["entries"] == []                       # 手元のファイルを選んで登録する
-    assert len(blocks["radiance"]["entries"]) == 40
+    assert {e["name"].split()[0] for e in blocks["llama"]["entries"]} == {"Qwen4-35B-A3B"}   # 2026-12-12 に Qwen4 だけ足した
+    assert len(blocks["radiance"]["entries"]) == 44
     assert len(blocks["sly-radiance"]["entries"]) == 7
     for runtime, block in blocks.items():
         ids = [row["id"] for row in block["entries"]]
@@ -153,10 +154,12 @@ def test_capability_fields_match_the_save_api(runtime: str, body_names: tuple[st
         # 複数の API が同じ id を持つときは、両方が受け付ける範囲（共通部分）に収める。
         minimums = [v for v in (_bounds(item.metadata)[0] for item in model_fields) if v is not None]
         maximums = [v for v in (_bounds(item.metadata)[1] for item in model_fields) if v is not None]
+        # 画面の範囲は保存 API の範囲の内側（画面で選べる値が保存で 422 にならない）。用途ごとの上限が API より狭い欄
+        # （Sly の max_num_seqs: API は文書専用 VLM の 16、会話用は 8）は画面を狭くしてよい。欄が無い上限・下限は不可。
         if minimums:
-            assert field.get("min") == max(minimums), f"{runtime}.{field_id} の下限"
+            assert field.get("min") is not None and field["min"] >= max(minimums), f"{runtime}.{field_id} の下限"
         if maximums:
-            assert field.get("max") == min(maximums), f"{runtime}.{field_id} の上限"
+            assert field.get("max") is not None and field["max"] <= min(maximums), f"{runtime}.{field_id} の上限"
         # 刻み（multiple_of）も保存 API に合わせる。画面が 5000 のような値を出して
         # 保存で 422 になるのを防ぐ（run4 のレビューで kv_resident を見落としていた）。
         steps = [v for v in (_step(item.metadata) for item in model_fields) if v is not None]

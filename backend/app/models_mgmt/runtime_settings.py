@@ -302,7 +302,8 @@ def _sly_radiance() -> dict:
                        note="先読みを使うときは 8 の余白が要る（起動時に引かれる）"),
             ]),
             _section("parallel", [
-                _api_field(body, "max_num_seqs", "同時に処理する数", "int", default=4),
+                # 保存 API の上限 16 は文書専用 VLM の分。会話用は sly.MAX_SEQS（8）までで、9 以上は保存で断られる
+                {**_api_field(body, "max_num_seqs", "同時に処理する数", "int", default=4), "max": sly.MAX_SEQS},
             ]),
             _section("speed", [
                 _api_field(body, "kv_cache", "KV キャッシュの形式", "select", default="fp8",
