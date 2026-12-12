@@ -77,6 +77,11 @@ class Decision:
     reasons: tuple[str, ...]
     license: dict | None = field(default=None, compare=False)
 
+    def public_for_noesis(self) -> bool:
+        """公開・AI 利用可・本文を持てる・Noesis の公開の分野へ同期できる・守る資料でない、がそろうか。
+        公開の資料を Noesis へ送る道（simbench の送り込みなど）が、決定の読み方を自前で書かずにここを読む。"""
+        return self.sensitivity == "public" and self.ai_use == "allowed" and self.store_fulltext and self.noesis_sync == "public" and not self.protected
+
     def to_policy(self) -> dict:
         """文書の meta.policy へ書く辞書。v1 の項目（v・kind・shard・sensitivity・ai_use・protected・store_fulltext・
         sensitivity_kept・decided_by）は今のまま、v2 の項目（sheet・embed…・reasons）を足す。"""

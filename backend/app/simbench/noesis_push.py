@@ -46,7 +46,7 @@ class Doc:
 def public_policy(basis: str, extra: dict | None = None) -> dict:
     """判定シートを通して、Noesis の入口へ渡す policy を作る。公開・AI 利用可・Noesis 同期可でなければ PushError。"""
     d = policy_sheet.decide(policy_sheet.Facts(**SOURCE_FACT))
-    if not (d.sensitivity == "public" and d.ai_use == "allowed" and d.store_fulltext and d.noesis_sync == "public" and not d.protected):
+    if not d.public_for_noesis():
         raise PushError(f"判定シートが公開・AI 利用可と答えませんでした（理由: {', '.join(d.reasons)}）。送りません")
     return {"ai_use": d.ai_use, "store_fulltext": d.store_fulltext, "basis": " ".join(basis.split())[:300],
             "decision": {**d.to_policy(), **(extra or {})}}

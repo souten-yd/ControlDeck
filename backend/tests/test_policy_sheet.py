@@ -160,3 +160,12 @@ OUTSIDE_KNOWN: list[str] = [
     "knowledge/patent_meta.py", "knowledge/patent_tools.py", "knowledge/public_standards.py", "knowledge/rebuild.py",
     "knowledge/router.py", "knowledge/store.py", "models_mgmt/content_guard.py", "workflows/chat_router.py", "workflows/nodes.py",
 ]
+
+
+def test_public_for_noesis_is_true_only_for_public_ai_allowed_sources():
+    """目的: Noesis の公開の分野へ送ってよいかを、決定の読み方を自前で書かずに Decision.public_for_noesis で読む（simbench の送り込みが使う）。
+    根拠: 2026-12-12、simbench/noesis_push.py が ai_use・sensitivity を自前で比べていて、判定の畳み込みの検査に止められた。守る資料は必ず偽。"""
+    assert ps.decide(ps.Facts(kind="public_source", shard="general")).public_for_noesis() is True
+    for k in ("idea", "case"):
+        assert ps.decide(ps.Facts(kind=k)).public_for_noesis() is False
+    assert ps.decide(ps.Facts(kind="standard", shard="standards", license=sl.LicenseRecord("ISO 9001", "purchase"))).public_for_noesis() is False
