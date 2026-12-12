@@ -76,6 +76,32 @@ def is_protected_doc(doc: dict) -> bool:
     return intake.protected_for(_shard_of(doc), str(doc.get("sensitivity") or ""), str(doc.get("ai_use") or "allowed"))
 
 
+# 家の中の道（Noesis）を止める理由になる「秘密」の種類。守る対象はアイデア・案件と規格だけ（2026-11-29 の定義）。
+SECRET_KINDS = ("idea", "case")
+
+
+def is_secret_doc(doc: dict) -> bool:
+    """家の中の道（Noesis への問い）を止める理由になる文書か。is_protected_doc より狭い。
+    - 守る: 規格の分野（米国政府の公開規格を除く）・特許の分野の非公開（案件・アイデア）・種類が idea / case の文書。
+    - 止める理由にしない: 購入した本などの local_only。これは中身をクラウドの LLM へ出さない印で、問いの言葉を家の Noesis へ送ることは止めない。
+      本の中身を外へ出さない守り（is_protected_doc）は変えない。
+    根拠: 2026-12-12 利用者「無駄に止めなくて良い。必要な防御のみ徹底して」。購入した本が結果にあるだけで、技術の問いの横断検索が Noesis を問わなくなっていた。"""
+    shard = _shard_of(doc)
+    if shard == "standards":
+        return not is_public_us_gov_standard(doc)
+    if shard == "patents":
+        return is_protected_doc(doc)
+    policy = intake.policy_of(doc)
+    return bool(policy is not None and policy.get("kind") in SECRET_KINDS)
+
+
+def is_secret_collection(name: str) -> bool:
+    """範囲に指定された資料集が、家の中の道を止める理由になるか（規格・特許の分野の守る資料集だけ。本の資料集は数えない）。"""
+    if not name or not is_protected_collection(name):
+        return False
+    return _collection_shard(str(name)) in ("standards", "patents")
+
+
 def is_public_us_gov_standard(doc: dict) -> bool:
     """規格の分野の文書のうち、**米国政府の公開文書**（FAA の AC・Order、DoD 配布区分 A。著作権の対象でなく AI 利用も可と判定されたもの）を、Noesis の公開の分野へ送ってよいか。
     is_protected_doc は規格の分野を常に守る側に保つ（これは変えない）。この関数は送る道（noesis_migrate の standards）だけが呼ぶ **唯一の例外**で、全部が揃うときだけ真:

@@ -366,3 +366,28 @@ def test_search_api_reports_more_and_drops_superseded_on_request(admin_client):
     assert len(both["items"]) == 2
     kept = admin_client.get("/api/v1/search", params={"q": "耐久試験", "types": "standard", "drop_superseded": "true"}).json()
     assert len(kept["items"]) == 1 and "2020" not in (kept["items"][0]["title"] + kept["items"][0]["detail"].get("number", ""))
+
+
+def test_purchased_book_does_not_stop_asking_noesis_but_secrets_still_do(monkeypatch):
+    """目的: 購入した本（local_only）が結果にある・範囲にあるだけでは、家の Noesis へ問うのを止めない。秘密（非公開の特許・案件・規格）は今までどおり止める。
+    根拠: 2026-12-12 利用者「無駄に止めなくて良い。必要な防御のみ徹底して」。『POWER ELECTRONICS HANDBOOK』（local_only）が技術の問いの上位に入り、横断検索が Noesis を問わなくなっていた。
+    本の中身をクラウドへ出さない守り（is_protected_doc・手元の結果の protected）は変えない。"""
+    from app.knowledge import federated, protection, store, unified_search as U
+
+    monkeypatch.setattr(federated, "enabled", lambda: True)
+    asked = []
+
+    def fake(q, limit=40):
+        asked.append(q)
+        return []
+
+    store.create_collection("shelf", shard="general", kind="book", sensitivity="confidential")
+    r = store.add_document("shelf", [store.NewChunk("円柱まわりの流れの抗力係数の説明")], title="流体力学ハンドブック", sensitivity="confidential", ai_use="local_only")
+    ref = f"general:{r['doc_id']}"
+    out = asyncio.run(U.search(U.Params(q="円柱まわりの流れ 抗力係数", rerank=False, translate=False), noesis_fn=fake, use_cache=False))
+    assert asked == ["円柱まわりの流れ 抗力係数"]                                  # 本が結果にあっても Noesis に問う
+    assert any(it.get("local_ref") == ref and it.get("protected") for it in out["items"])      # 本の守り（中身を外へ出さない）は残る
+    assert protection.is_protected_doc({"ref": ref, "ai_use": "local_only"}) and not protection.is_secret_doc({"ref": ref, "ai_use": "local_only"})
+    out2 = asyncio.run(U.search(U.Params(q="円柱まわりの流れ 抗力係数", rerank=False, translate=False, collections=("shelf",)), noesis_fn=fake, use_cache=False))
+    assert out2["query"]["noesis"] == "used" and not any("守る資料" in n for n in out2["notes"])      # 本の資料集を範囲にしても止めない（同じ問いは覚えた答えを使う）
+    assert protection.is_secret_doc({"ref": "standards:1", "ai_use": "local_only"})      # 規格は秘密
