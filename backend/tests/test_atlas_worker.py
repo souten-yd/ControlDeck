@@ -238,6 +238,10 @@ def test_year_rule_marks_old_values_but_not_definitions():
     assert atlas_rules.rule_check({"kind": "principle", "text": "交流 50 サイクル", "quote": ""}, None)["reason"] == "legacy_unit"
     assert atlas_rules.rule_check({"kind": "principle", "text": "50 Hz の交流", "quote": ""}, None) is None
     assert atlas_rules.rule_check({"kind": "principle", "text": "JEC-2200 に従う", "quote": ""}, None) is None      # 今も続く規格は旧規格にしない
+    # 数学（NDC 41）は刊行年では古びない。旧単位の検出は数学の本にもかける（2026-12-12 の E1『初等幾何学』1953 年で 136 件の誤った印）
+    assert atlas_rules.rule_check({"kind": "value", "text": "球の表面積は 4πr²", "quote": ""}, 1953, "414") is None
+    assert atlas_rules.rule_check({"kind": "value", "text": "効率は 95 %", "quote": ""}, 1953, "544")["reason"] == "rule"
+    assert atlas_rules.rule_check({"kind": "principle", "text": "交流 50 サイクル", "quote": ""}, 1953, "413")["reason"] == "legacy_unit"
 
 
 # ---------------------------------------------------------------- Noesis の本（借りて処理して返す）

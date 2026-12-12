@@ -179,7 +179,7 @@ def parse_p3(raw: str) -> list[dict]:
     return [i for i in items if isinstance(i, dict)]
 
 
-def validate_items(raw_items: list[dict], chunks: list[dict], *, base: int, year: int | None) -> tuple[list[dict], dict]:
+def validate_items(raw_items: list[dict], chunks: list[dict], *, base: int, year: int | None, ndc: str = "") -> tuple[list[dict], dict]:
     """抽出の結果を A（引用の照合）と B（規則）に通す。chunks は章のチャンク（原文 text・現代語 modern）、base は章の先頭チャンクの番号（文書全体の chunk_ord に直す）。
     戻り: (項目の列, {"a_failed", "dropped", "b_flagged"})。項目 = Noesis の claims の行 + private の _b（B の印。送る前に外す）。"""
     out: list[dict] = []
@@ -211,7 +211,7 @@ def validate_items(raw_items: list[dict], chunks: list[dict], *, base: int, year
             text_modern = "【制約】" + text_modern
         item = {"concept": concept, "kind": KIND_OF[kind], "text": text_modern[:2000], "value": _clip(raw.get("value"), 120), "quote": span, "quote_modern": atlas_modern.modernize_text(span)[:QUOTE_MAX],
                 "chunk_ord": base + idx, "as_of": year, "rank": "normal"}
-        flag = atlas_rules.rule_check(item, year)
+        flag = atlas_rules.rule_check(item, year, ndc)
         if flag:
             item["_b"] = flag
             stats["b_flagged"] += 1
@@ -221,7 +221,8 @@ def validate_items(raw_items: list[dict], chunks: list[dict], *, base: int, year
     return out, stats
 
 
-async def p3_extract(chunks: list[dict], *, title_year: int | None, key: str, meter: atlas_store.Meter, model: str = "", idle_wait: float = 600.0) -> tuple[list[dict], dict]:
+async def p3_extract(chunks: list[dict], *, title_year: int | None, key: str, meter: atlas_store.Meter, model: str = "", idle_wait: float = 600.0,
+                     ndc: str = "") -> tuple[list[dict], dict]:
     """全章を順に抽出する。章ごとに前景への道譲り（idle_wait 秒待って空かなければ Busy）。戻り: (項目, 数え)。"""
     all_items: list[dict] = []
     total = {"a_failed": 0, "dropped": 0, "b_flagged": 0, "chapters": 0, "raw_items": 0}
@@ -237,7 +238,7 @@ async def p3_extract(chunks: list[dict], *, title_year: int | None, key: str, me
             except ValueError:
                 total["dropped"] += 1
                 continue
-            items, stats = validate_items(parsed, part, base=ch["start"], year=title_year)
+            items, stats = validate_items(parsed, part, base=ch["start"], year=title_year, ndc=ndc)
             all_items += items
             total["chapters"] += 1
             total["raw_items"] += len(parsed)
@@ -382,7 +383,8 @@ async def ndl_p3_run(inp: dict, meter: atlas_store.Meter, model: str = "") -> di
     payload = work["payload"]
     chunks = _work_chunks(payload)
     year = (payload["meta"].get("year") if isinstance(payload["meta"].get("year"), int) else None)
-    items, stats = await p3_extract(chunks, title_year=year, key=key, meter=meter, model=model)
+    ndc = str(payload["meta"].get("ndc") or inp.get("ndc") or "")
+    items, stats = await p3_extract(chunks, title_year=year, key=key, meter=meter, model=model, ndc=ndc)
     ver = versions()["p3"]
     rows = claim_rows(items, ident, atlas_llm.model_name(model))
     mrows = mention_rows(items, ident)

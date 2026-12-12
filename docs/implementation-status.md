@@ -1,5 +1,12 @@
 # 実装状況
 
+## 2026-12-12 B の刊行年の規則から数学を外す（fix/atlas-year-rule-math）
+
+- `atlas_rules.rule_check(item, year, ndc)`: NDC が 41（数学）の本では、刊行年の規則をかけない。旧単位・旧規格の検出はかける。
+- NDC は P3 の入口から渡す。NDL の本は文書の meta の ndc、手元の本は書誌の ndc。
+- 根拠: E1 の『初等幾何学』（1953）で、872 件中 136 件に「古い記述の候補」の印が付いた（式・定理）。
+- 試験: `test_atlas_worker.py` の規則の試験に 3 行。
+
 ## 2026-12-12 Atlas の仕事は後の段から借りる（fix/atlas-claim-order）
 
 - `atlas_worker.run_once` は、抽出 → 分割 → 選別 の順に 1 種類ずつ `POST /jobs/claim` を頼み、借りられたところで止める（`CLAIM_ORDER`）。
