@@ -24,7 +24,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.audit import service as audit
-from app.companion import appdata, apps, diag, firmware, kgmap, llm, news, service, talk, usb, voice
+from app.companion import appdata, apps, diag, firmware, kgmap, llm, news, saves, service, talk, usb, voice
 from app.database import SessionLocal, get_db
 from app.models import CompanionDevice, User
 from app.security.deps import require_permission
@@ -829,3 +829,67 @@ async def device_kgmap_neighbors(entity: str = "", ctx: service.DeviceContext = 
     _noesis_limit(ctx)
     data = await _noesis(kgmap.build, entity[:100])
     return {"center": data["center"], "neighbors": [{k: n[k] for k in ("id", "name", "type", "rel", "rel_label")} for n in data["neighbors"]]}
+
+
+# ---- セーブの同期（設計: saves.py） ----
+def _audit_save(action: str, owner_id: str, actor: str, app: str, metadata: dict) -> None:
+    with SessionLocal() as db:
+        audit.record(db, action, username=actor, resource_type="companion", resource_id=app,
+                     metadata={"owner": str(owner_id), **metadata})
+
+
+@router.get("/device/saves")
+async def device_saves(ctx: service.DeviceContext = Depends(service.current_device)):
+    return {"saves": await asyncio.to_thread(saves.list_latest, ctx.user.id)}
+
+
+@router.get("/device/saves/{app}/data")
+async def device_save_data(app: str, ctx: service.DeviceContext = Depends(service.current_device)):
+    row, data = await asyncio.to_thread(saves.read, ctx.user.id, app)
+    return Response(content=data, media_type="application/octet-stream",
+                    headers={"X-Save-Rev": str(row["rev"]), "X-Sha256": row["sha256"]})
+
+
+@router.put("/device/saves/{app}")
+async def device_save_put(app: str, request: Request, base_rev: int = Query(0, ge=0), force: int = Query(0),
+                          ctx: service.DeviceContext = Depends(service.current_device)):
+    saves.check_app(app)
+    declared = request.headers.get("content-length", "")
+    if declared.isdigit() and int(declared) > saves.MAX_BYTES:
+        raise HTTPException(status_code=413, detail="束が大きすぎます")
+    chunks, total = [], 0
+    async for chunk in request.stream():
+        total += len(chunk)
+        if total > saves.MAX_BYTES:
+            raise HTTPException(status_code=413, detail="束が大きすぎます")
+        chunks.append(chunk)
+    out = await asyncio.to_thread(saves.put, ctx.user.id, app, b"".join(chunks), request.headers.get("x-sha256", ""),
+                                  base_rev, bool(force), ctx.device.name)
+    if out["status"] == "conflict":
+        return Response(content=json.dumps({"rev": out["rev"], "sha256": out["sha256"]}), status_code=409,
+                        media_type="application/json")
+    if out["status"] == "saved":
+        await asyncio.to_thread(_audit_save, "companion.save.put", ctx.user.id, "(device)", app,
+                                {"rev": out["rev"], "device": ctx.device.id, "force": bool(force), "base_rev": base_rev})
+    return {"rev": out["rev"]}
+
+
+@router.get("/saves")
+async def list_saves(user: User = Depends(require_permission("workflows.run"))):
+    return {"saves": await asyncio.to_thread(saves.list_history, user.id)}
+
+
+@router.get("/saves/{app}/{rev}")
+async def get_save(app: str, rev: int, user: User = Depends(require_permission("workflows.run"))):
+    row, data = await asyncio.to_thread(saves.read, user.id, app, rev)
+    return Response(content=data, media_type="application/octet-stream",
+                    headers={"X-Save-Rev": str(row["rev"]), "X-Sha256": row["sha256"]})
+
+
+@router.post("/saves/{app}/{rev}/restore")
+async def restore_save(app: str, rev: int, user: User = Depends(require_permission("workflows.run"))):
+    out = await asyncio.to_thread(saves.restore, user.id, app, rev, "画面")
+    if not out["unchanged"]:
+        await asyncio.to_thread(_audit_save, "companion.save.restore", user.id, user.username, app,
+                                {"rev": out["rev"], "restored_from": rev})
+    return out
