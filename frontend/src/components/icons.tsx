@@ -392,6 +392,13 @@ export const IconCandlestick = (p: SVGProps<SVGSVGElement>) => (
     <rect x="17" y="5" width="4" height="7.5" rx="1" />
   </Icon>
 );
+/** 門と、中へ下りる階段。探検・ダンジョンの Add-on が "gate" で名乗る。 */
+export const IconGate = (p: SVGProps<SVGSVGElement>) => (
+  <Icon {...p}>
+    <path d="M5 21V10a7 7 0 0 1 14 0v11M3 21h18" />
+    <path d="M8.5 21v-3h3v-3h3v-3H19" />
+  </Icon>
+);
 /** 開いた本。 */
 export const IconBookOpen = (p: SVGProps<SVGSVGElement>) => (
   <Icon {...p}>
@@ -421,6 +428,7 @@ const ADDON_ICONS: Record<string, (p: SVGProps<SVGSVGElement>) => JSX.Element> =
   terminal: IconTerminal,
   chart: IconChart,
   candlestick: IconCandlestick,
+  gate: IconGate,
   book: IconBook,
   folder: IconFolder,
   file: IconFile,
